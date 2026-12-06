@@ -1,23 +1,23 @@
-# Ghi đè ánh xạ quan hệ trong đối tượng nhúng với @AssociationOverride
+# Overriding Association Mappings in Embedded Objects with @AssociationOverride
 
-## 1. Vì sao cần ghi đè ánh xạ quan hệ?
+## 1. Why Override Association Mappings?
 
-Trong Jakarta Persistence (JPA), **kiểu giá trị nhúng** (*embeddable value type*) cho phép gom một nhóm thuộc tính có ý nghĩa chung thành một lớp Java dùng lại được. Thay vì đưa tất cả thuộc tính vào entity, ta khai báo lớp **@Embeddable** và nhúng nó vào entity bằng **@Embedded**.
+In Jakarta Persistence (JPA), an **embeddable value type** lets you group a cohesive set of attributes into a reusable Java class. Instead of putting every attribute directly on the entity, you declare an **@Embeddable** class and embed it into an entity with **@Embedded**.
 
-Một đối tượng nhúng có thể chứa không chỉ các trường cơ bản như String, LocalDate hay BigDecimal, mà còn cả **quan hệ đến entity khác**, chẳng hạn **@ManyToOne** đến nhân viên phụ trách hoặc **@OneToOne** đến đối tượng hồ sơ. Khi nhúng đối tượng này vào những vị trí khác nhau, mỗi vị trí có thể cần **tên cột khóa ngoại** hoặc **bảng liên kết** khác nhau.
+An embedded object can contain not only basic fields such as `String`, `LocalDate`, or `BigDecimal`, but also **associations to other entities**, such as a **@ManyToOne** to an assigned staff member or a **@OneToOne** to a profile entity. When embedding that object in different places, each site may need a different **foreign key column name** or **join table**.
 
-Ví dụ, cùng một kiểu giá trị **Assignment** mô tả “người được giao và ghi chú”, nhưng entity **WorkItem** cần lưu hai vai trò:
+For example, the same **Assignment** value type describes "assignee and note," yet the **WorkItem** entity needs to store two roles:
 
-- Người phụ trách chính trong cột **primary_assignee_id**.
-- Người phụ trách dự phòng trong cột **backup_assignee_id**.
+- Primary assignee in column **primary_assignee_id**.
+- Backup assignee in column **backup_assignee_id**.
 
-Nếu cả hai đều dùng nguyên ánh xạ mặc định **assignee_id** của kiểu nhúng, chúng có thể cùng tranh chấp một cột. Nếu chỉ đổi tên cột ghi chú mà không đổi khóa ngoại, quan hệ vẫn ánh xạ sai. JPA cung cấp **@AssociationOverride** và **@AssociationOverrides** để xử lý tình huống này.
+If both use the embeddable's default **assignee_id** mapping, they would contend for the same column. If you only rename the note column without changing the foreign key, the association still maps incorrectly. JPA provides **@AssociationOverride** and **@AssociationOverrides** to handle this situation.
 
-> **Ý tưởng chính:** giữ nguyên mô hình Java của kiểu nhúng, nhưng chỉ định lại *vị trí lưu quan hệ* ở từng nơi sử dụng. Ghi đè ánh xạ quan hệ không tạo ra một entity mới cho đối tượng nhúng và không thay đổi bản chất kiểu quan hệ.
+> **Core idea:** keep the Java model of the embeddable type intact, while reassigning *where the relationship is stored* at each usage site. Overriding an association mapping does not create a new entity for the embedded object and does not change the relationship type itself.
 
-## 2. Ôn lại @Embeddable, @Embedded và quan hệ bên trong kiểu giá trị
+## 2. Reviewing @Embeddable, @Embedded, and Associations Inside Value Types
 
-Xét một kiểu giá trị mô tả người được giao công việc:
+Consider a value type describing a task assignment:
 
 ~~~java
 package com.example.work;
@@ -39,7 +39,7 @@ public class Assignment {
     private String note;
 
     protected Assignment() {
-        // JPA cần constructor không tham số phù hợp.
+        // JPA requires an appropriate no-arg constructor.
     }
 
     public Assignment(StaffMember assignee, String note) {
@@ -57,14 +57,14 @@ public class Assignment {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. **Assignment** là **@Embeddable**, không phải **@Entity**. Nó không khai báo khóa chính riêng và không mặc nhiên có bảng riêng.
-2. Trường **assignee** là quan hệ **@ManyToOne** đến entity **StaffMember**; cơ chế ánh xạ dự kiến cột khóa ngoại **assignee_id** ở bảng của entity chứa Assignment.
-3. Trường **note** là thuộc tính cơ bản và mặc định được lưu trong cột **assignment_note** của bảng chứa.
-4. Đối tượng nhúng là một phần trạng thái của entity sở hữu. Khi entity đó được quản lý, các thuộc tính của đối tượng nhúng tham gia persistence context và quá trình đồng bộ theo mapping.
+1. **Assignment** is **@Embeddable**, not **@Entity**. It declares no primary key of its own and does not have its own table by default.
+2. The **assignee** field is a **@ManyToOne** association to the **StaffMember** entity; the mapping expects an **assignee_id** foreign key column on the table of the entity containing `Assignment`.
+3. The **note** field is a basic attribute and defaults to the **assignment_note** column of the containing table.
+4. The embedded object is part of the owning entity's state. When that entity is managed, the attributes of the embedded object participate in the persistence context and synchronization according to the mapping.
 
-Một entity đích tối giản:
+A minimal target entity:
 
 ~~~java
 package com.example.work;
@@ -102,7 +102,7 @@ public class StaffMember {
 }
 ~~~
 
-Nếu một entity chỉ nhúng **Assignment** một lần, mapping mặc định có thể đã đủ:
+If an entity embeds **Assignment** only once, the default mapping may suffice:
 
 ~~~java
 @Entity
@@ -115,37 +115,37 @@ public class WorkItem {
 }
 ~~~
 
-Nhưng khi cùng kiểu nhúng xuất hiện ở nhiều field, tên cột khóa ngoại hoặc cột cơ bản thường cần được phân biệt. Đó là nơi dùng annotation ghi đè.
+However, when the same embeddable type appears on multiple fields, foreign key column names or basic column names usually need to be differentiated. That is where override annotations are used.
 
-### 2.1. Đối tượng nhúng không có danh tính độc lập
+### 2.1. An Embedded Object Has No Independent Identity
 
-Khác với **StaffMember**, một **Assignment** không có một định danh JPA riêng để quản lý như entity. Nhiều WorkItem có thể trỏ đến cùng một StaffMember; việc mỗi WorkItem có một Assignment chỉ mô tả vai trò của StaffMember trong công việc đó.
+Unlike **StaffMember**, an **Assignment** has no separate JPA identifier managed as an entity. Multiple `WorkItem` instances can point to the same `StaffMember`; each `WorkItem` having an `Assignment` simply describes the role of `StaffMember` in that work item.
 
 ~~~text
-StaffMember (entity, có ID)
+StaffMember (entity, has ID)
         ^
-        | nhiều WorkItem có thể tham chiếu
+        | many WorkItems can reference
         |
-WorkItem (entity, có ID)
+WorkItem (entity, has ID)
   |
-  +-- primaryAssignment (Assignment: giá trị nhúng)
+  +-- primaryAssignment (Assignment: embedded value)
   |       +-- assignee ----> StaffMember
   |       +-- note
   |
-  +-- backupAssignment (Assignment: giá trị nhúng)
+  +-- backupAssignment (Assignment: embedded value)
           +-- assignee ----> StaffMember
           +-- note
 ~~~
 
-Các đối tượng nhúng **không** làm phát sinh hai hàng Assignment riêng biệt. Các cột của chúng được ánh xạ vào nơi lưu của WorkItem theo quy tắc JPA.
+The embedded objects do **not** generate two separate `Assignment` rows. Their columns are mapped into `WorkItem`'s storage according to JPA rules.
 
-## 3. Các annotation dùng để ghi đè ánh xạ
+## 3. Annotations Used to Override Association Mappings
 
 ### 3.1. @AssociationOverride
 
-**@AssociationOverride** cho phép ghi đè **ánh xạ quan hệ** đã được định nghĩa trước, thường là quan hệ trong **@Embeddable** hoặc quan hệ được kế thừa từ **@MappedSuperclass**.
+**@AssociationOverride** lets you override a previously defined **association mapping**, typically an association inside an **@Embeddable** or inherited from a **@MappedSuperclass**.
 
-Một khai báo điển hình:
+A typical declaration:
 
 ~~~java
 @Embedded
@@ -159,21 +159,21 @@ Một khai báo điển hình:
 private Assignment primaryAssignment;
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| **name** | Tên thuộc tính quan hệ cần ghi đè trong kiểu nhúng, tính từ vị trí áp dụng annotation |
-| **joinColumns** | Một hoặc nhiều **@JoinColumn** mô tả cột khóa ngoại của quan hệ |
-| **joinTable** | **@JoinTable** mô tả bảng liên kết khi quan hệ được lưu qua bảng trung gian |
+| **name** | Name of the association attribute to override inside the embeddable type, relative to where the annotation is applied |
+| **joinColumns** | One or more **@JoinColumn** annotations describing the foreign key column(s) of the association |
+| **joinTable** | **@JoinTable** describing the join table when the association is stored via an intermediary table |
 
-**joinColumns** và **joinTable** là hai cách ánh xạ khác nhau; chọn cách phù hợp với quan hệ và schema, không khai báo đồng thời hai cách cho cùng một override.
+**joinColumns** and **joinTable** are two different mapping approaches; choose the one matching the association and schema, and do not declare both simultaneously for the same override.
 
-Ở ví dụ trên, **name = "assignee"** nói đến **tên thuộc tính Java bên trong Assignment**, còn **name = "primary_assignee_id"** bên trong @JoinColumn là **tên cột SQL** của bảng chứa WorkItem. Phân biệt hai loại tên này là rất quan trọng.
+In the example above, **name = "assignee"** refers to the **Java attribute name inside `Assignment`**, whereas **name = "primary_assignee_id"** inside `@JoinColumn` is the **SQL column name** on the table holding `WorkItem`. Distinguishing these two kinds of names is critical.
 
 ### 3.2. @AssociationOverrides
 
-**@AssociationOverrides** dùng khi cần khai báo **nhiều @AssociationOverride** tại cùng một vị trí:
+**@AssociationOverrides** is used when you need to declare **multiple @AssociationOverride** annotations at the same site:
 
 ~~~java
 @Embedded
@@ -190,11 +190,11 @@ Các thành phần:
 private ApprovalParticipants reviewParticipants;
 ~~~
 
-Annotation này là một nhóm các override độc lập; mỗi **name** phải trỏ đúng một thuộc tính quan hệ có mặt trong kiểu nhúng tương ứng.
+This annotation is a group of independent overrides; each **name** must point to an association attribute present in the corresponding embeddable type.
 
-### 3.3. Khác biệt với @AttributeOverride
+### 3.3. Difference from @AttributeOverride
 
-**@AttributeOverride** chỉ định lại ánh xạ **cột thuộc tính cơ bản**, ví dụ String note thành cột **primary_assignment_note**:
+**@AttributeOverride** reassigns **basic attribute column** mappings, such as `String note` to column **primary_assignment_note**:
 
 ~~~java
 @AttributeOverride(
@@ -203,7 +203,7 @@ Annotation này là một nhóm các override độc lập; mỗi **name** phả
 )
 ~~~
 
-**@AssociationOverride** chỉ định lại ánh xạ **quan hệ**, ví dụ **assignee** thành khóa ngoại **primary_assignee_id**:
+**@AssociationOverride** reassigns **association mappings**, such as **assignee** to foreign key **primary_assignee_id**:
 
 ~~~java
 @AssociationOverride(
@@ -212,23 +212,23 @@ Annotation này là một nhóm các override độc lập; mỗi **name** phả
 )
 ~~~
 
-| Thuộc tính trong @Embeddable | Annotation phù hợp | Đối tượng được cấu hình |
+| Attribute in @Embeddable | Appropriate Annotation | Configured Element |
 |---|---|---|
 | String note | @AttributeOverride | @Column |
 | BigDecimal amount | @AttributeOverride | @Column |
-| @ManyToOne StaffMember assignee | @AssociationOverride | @JoinColumn hoặc cách join phù hợp |
-| @OneToOne Profile profile | @AssociationOverride | Cột hoặc bảng liên kết của quan hệ |
-| @ManyToMany Set<Tag> tags | @AssociationOverride nếu quan hệ dùng bảng liên kết | @JoinTable |
+| @ManyToOne StaffMember assignee | @AssociationOverride | @JoinColumn or appropriate join configuration |
+| @OneToOne Profile profile | @AssociationOverride | Join column or join table of the association |
+| @ManyToMany Set<Tag> tags | @AssociationOverride if association uses a join table | @JoinTable |
 
-Đổi tên thuộc tính Java trong lớp không tự đổi mapping của các nơi nhúng; ngược lại, chỉ đổi @Column của **note** không giúp JPA biết **assignee** phải dùng cột khóa ngoại khác.
+Renaming a Java attribute inside the class does not automatically update embedding-site mappings; conversely, changing `@Column` on **note** alone does not tell JPA that **assignee** must use a different foreign key column.
 
-## 4. Ví dụ hoàn chỉnh: nhúng một kiểu hai lần
+## 4. Complete Example: Embedding One Type Twice
 
-Đây là tình huống thực tế thường gặp nhất: **một entity có nhiều nhóm dữ liệu cùng kiểu, nhưng mỗi nhóm có khóa ngoại riêng**.
+This is the most common real-world scenario: **an entity has multiple data groups of the same type, each with its own foreign key**.
 
-### 4.1. Ánh xạ WorkItem
+### 4.1. Mapping WorkItem
 
-Lớp **Assignment** và **StaffMember** đã khai báo ở phần trước. Bây giờ tạo WorkItem với hai vai trò:
+The **Assignment** and **StaffMember** classes were declared earlier. Now create `WorkItem` with two roles:
 
 ~~~java
 package com.example.work;
@@ -316,19 +316,19 @@ public class WorkItem {
 }
 ~~~
 
-Trong WorkItem:
+In `WorkItem`:
 
-- Hai trường **primaryAssignment** và **backupAssignment** đều mang cùng kiểu Java **Assignment**.
-- Trong **primaryAssignment**, **assignee** được lưu bởi khóa ngoại **primary_assignee_id**; trong **backupAssignment**, khóa ngoại là **backup_assignee_id**.
-- Tương tự, hai thuộc tính **note** lần lượt dùng **primary_assignment_note** và **backup_assignment_note**.
-- Cả hai khóa ngoại cùng tham chiếu cột **id** của bảng **staff_members**, nhưng **vai trò** của chúng khác nhau.
-- **@ManyToOne(fetch = LAZY, optional = false)** vẫn được định nghĩa trong Assignment. @AssociationOverride thay đổi cấu trúc join, không định nghĩa lại fetch hoặc cardinality.
+- Both **primaryAssignment** and **backupAssignment** share the Java type **Assignment**.
+- Inside **primaryAssignment**, **assignee** is stored via foreign key **primary_assignee_id**; inside **backupAssignment**, the foreign key is **backup_assignee_id**.
+- Similarly, the two **note** attributes use **primary_assignment_note** and **backup_assignment_note**, respectively.
+- Both foreign keys reference the **id** column of the **staff_members** table, yet their **roles** are distinct.
+- **@ManyToOne(fetch = LAZY, optional = false)** remains defined in `Assignment`. `@AssociationOverride` changes the join structure, not fetch mode or cardinality.
 
-Ở đây hai vai trò đều bắt buộc có người được giao; vì vậy ví dụ dùng **nullable = false** cho cả hai cột khóa ngoại. Nếu nghiệp vụ muốn vai trò dự phòng có thể vắng mặt, cần thiết kế tính optional/null một cách nhất quán thay vì chỉ sửa nullable ở một chỗ.
+Here both roles are required to have an assignee; thus the example sets **nullable = false** on both foreign key columns. If the business allows the backup role to be absent, optionality/nullability must be designed consistently rather than toggling `nullable` in just one place.
 
-### 4.2. Hình dung schema
+### 4.2. Visualizing the Schema
 
-Một schema PostgreSQL minh họa:
+An illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE staff_members (
@@ -350,21 +350,21 @@ CREATE TABLE work_items (
 );
 ~~~
 
-Lược đồ này mô tả các cột và ràng buộc quan hệ; cơ chế **@GeneratedValue** phải có cấu hình cấp ID tương ứng để thực hiện INSERT thực tế. SQL sinh từ provider có thể khác theo cơ sở dữ liệu, dialect và chiến lược sinh khóa.
+This schema illustrates the columns and foreign key constraints; **@GeneratedValue** must have corresponding ID-generation setup to execute actual INSERTs. Provider-generated SQL may vary by database, dialect, and key-generation strategy.
 
-Đặc biệt **không có bảng Assignment**. Dữ liệu Assignment được trải thành các cột ở **work_items**, còn StaffMember là entity có bảng riêng.
+Notably, **there is no `Assignment` table**. `Assignment` data is flattened into columns of **work_items**, while `StaffMember` is an entity with its own table.
 
-Ví dụ một hàng WorkItem:
+Example `WorkItem` row:
 
 | id | title | primary_assignee_id | primary_assignment_note | backup_assignee_id | backup_assignment_note |
 |---:|---|---:|---|---:|---|
-| 501 | Kiểm tra bản phát hành | 7 | Kiểm tra API | 19 | Thay ca buổi tối |
+| 501 | Release Verification | 7 | API Check | 19 | Evening Shift Cover |
 
-Khi tải WorkItem này, JPA biết **primaryAssignment.assignee** phải nối theo cột **primary_assignee_id**, trong khi **backupAssignment.assignee** phải nối theo **backup_assignee_id**.
+When loading this `WorkItem`, JPA knows **primaryAssignment.assignee** joins via **primary_assignee_id**, while **backupAssignment.assignee** joins via **backup_assignee_id**.
 
-### 4.3. Lưu dữ liệu qua persistence context
+### 4.3. Persisting Through the Persistence Context
 
-Giả sử có **EntityManager** loại RESOURCE_LOCAL hoạt động hợp lệ:
+Assume a valid `RESOURCE_LOCAL` **EntityManager** is active:
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -379,9 +379,9 @@ try {
     }
 
     WorkItem item = new WorkItem(
-        "Kiểm tra bản phát hành",
-        new Assignment(primary, "Kiểm tra API"),
-        new Assignment(backup, "Thay ca buổi tối")
+        "Release Verification",
+        new Assignment(primary, "API Check"),
+        new Assignment(backup, "Evening Shift Cover")
     );
 
     em.persist(item);
@@ -394,13 +394,13 @@ try {
 }
 ~~~
 
-Đoạn mã chỉ minh họa một Unit of Work; việc tạo, đóng EntityManager và EntityManagerFactory được đảm nhiệm ở tầng gọi. JPA ghi khóa ngoại theo mapping của từng field embedded trong WorkItem. Trong ví dụ này, **primary** và **backup** đã là entity managed do **find()** trả về; không cần gọi persist cho chúng.
+This snippet illustrates only one Unit of Work; creating and closing `EntityManager` and `EntityManagerFactory` are handled by the caller layer. JPA writes foreign keys according to the mapping of each embedded field in `WorkItem`. In this example, **primary** and **backup** are already managed entities returned by **find()**; there is no need to call `persist` on them.
 
-Đừng bật **CascadeType.PERSIST** trên quan hệ tới nhân viên chỉ để tránh việc tìm nhân viên hiện có. Cascade mang ý nghĩa quản lý vòng đời đối tượng và có thể kéo theo thao tác không mong muốn nếu dùng sai.
+Do not enable **CascadeType.PERSIST** on the staff relationship merely to avoid looking up existing staff members. Cascading carries object-lifecycle semantics and can trigger unintended operations if misused.
 
-### 4.4. Truy vấn với đường dẫn thuộc tính Java
+### 4.4. Querying with Java Attribute Paths
 
-Trong JPQL, truy cập quan hệ thông qua **đường dẫn thuộc tính**, không thông qua tên cột SQL:
+In JPQL, traverse relationships via **attribute paths**, not SQL column names:
 
 ~~~java
 List<WorkItem> items = em.createQuery(
@@ -414,9 +414,9 @@ List<WorkItem> items = em.createQuery(
  .getResultList();
 ~~~
 
-Ví dụ dùng text block Java 15+. Nếu ứng dụng dùng phiên bản Java cũ hơn, thay text block bằng chuỗi Java thông thường. Tên **primaryAssignment**, **assignee** và **id** xuất phát từ mapping Java. Câu SQL do provider sinh sẽ dựa vào **primary_assignee_id** mà @AssociationOverride quy định.
+The example uses Java 15+ text blocks. If the application uses an older Java version, replace the text block with a regular Java string. The names **primaryAssignment**, **assignee**, and **id** come from the Java mapping. The SQL generated by the provider will rely on **primary_assignee_id** as configured by `@AssociationOverride`.
 
-Có thể truy vấn theo vai trò dự phòng:
+You can also query by the backup role:
 
 ~~~java
 List<WorkItem> backupItems = em.createQuery(
@@ -427,13 +427,13 @@ List<WorkItem> backupItems = em.createQuery(
  .getResultList();
 ~~~
 
-Một lỗi phổ biến là viết JPQL **w.primary_assignee_id**; đây là tên cột, không phải thuộc tính Java của entity.
+A common mistake is writing **w.primary_assignee_id** in JPQL; that is a column name, not a Java attribute of the entity.
 
-## 5. @AssociationOverrides cho nhiều quan hệ trong cùng đối tượng nhúng
+## 5. @AssociationOverrides for Multiple Associations in One Embedded Object
 
-Đôi khi một kiểu nhúng chứa **hai hoặc nhiều quan hệ** và ta muốn sử dụng lại cả nhóm trong nhiều vai trò.
+Sometimes an embeddable type contains **two or more associations** and you want to reuse the whole group across roles.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Embeddable
@@ -451,7 +451,7 @@ public class ReviewParticipants {
 }
 ~~~
 
-Khi nhúng vào một entity khác, ta cần cột riêng cho cả requester và approver:
+When embedding it in another entity, we need distinct columns for both requester and approver:
 
 ~~~java
 @Entity
@@ -481,24 +481,24 @@ public class ChangeRequest {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính Java | Ánh xạ gốc trong @Embeddable | Ánh xạ sau override |
+| Java Attribute | Original Mapping in @Embeddable | Overridden Mapping |
 |---|---|---|
 | reviewParticipants.requestedBy | requester_id | review_requested_by_id |
 | reviewParticipants.approvedBy | approver_id | review_approved_by_id |
 
-Vẫn chỉ có **một ReviewParticipants** bên trong ChangeRequest nhưng chứa hai quan hệ cần ghi đè. Ngược lại, ở ví dụ WorkItem phía trên, có **hai instance Assignment** với cùng một quan hệ bên trong; mỗi vị trí embedded cần override riêng.
+There is still **one `ReviewParticipants`** inside `ChangeRequest`, yet it contains two associations needing overrides. Conversely, in the `WorkItem` example above, there are **two `Assignment` instances** with the same internal association; each embedding site needs its own override.
 
-Nếu ứng dụng dùng Jakarta Persistence và môi trường Java hỗ trợ repeatable annotations, có thể thấy nhiều @AssociationOverride viết liền nhau; **@AssociationOverrides** vẫn là cú pháp nhóm rõ ràng và dễ đọc, đặc biệt trong tài liệu hoặc codebase cần tương thích nhất quán.
+If the application uses Jakarta Persistence and a Java environment supporting repeatable annotations, you may see multiple `@AssociationOverride` annotations placed consecutively; **@AssociationOverrides** remains a clear and readable grouping syntax, especially in documentation or codebases needing consistent compatibility.
 
-## 6. Đường dẫn lồng nhau khi một @Embeddable chứa @Embeddable khác
+## 6. Nested Paths When an @Embeddable Contains Another @Embeddable
 
-Kiểu nhúng có thể chứa một kiểu nhúng sâu hơn. Khi quan hệ nằm nhiều cấp bên trong, tên trong **@AssociationOverride** sử dụng **đường dẫn thuộc tính, ngăn cách bởi dấu chấm**.
+An embeddable can contain a deeper embeddable. When an association sits multiple levels down, `name` in **@AssociationOverride** uses a **dot-separated attribute path**.
 
-### 6.1. Mô hình hai tầng
+### 6.1. Two-Level Model
 
-Giả sử một địa chỉ chứa quốc gia tham chiếu entity:
+Suppose an address contains a country entity reference:
 
 ~~~java
 @Entity
@@ -534,7 +534,7 @@ public class DeliveryDetails {
 }
 ~~~
 
-Entity **PurchaseOrder** có một nhóm thông tin giao hàng:
+The **PurchaseOrder** entity has a delivery details group:
 
 ~~~java
 @Entity
@@ -568,7 +568,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-Đường dẫn:
+Path:
 
 ~~~text
 PurchaseOrder.delivery             (@Embedded DeliveryDetails)
@@ -577,13 +577,13 @@ PurchaseOrder.delivery             (@Embedded DeliveryDetails)
        └── country                 (@ManyToOne Country)
 ~~~
 
-Ở vị trí annotation trên trường **delivery**, tên **address.country** xác định quan hệ cần ghi đè, còn **address.street** xác định thuộc tính cơ bản. Đường dẫn **không** chứa tiền tố **delivery** vì annotation đang áp dụng trực tiếp lên trường đó.
+At the annotation site on the **delivery** field, the name **address.country** identifies the association to override, while **address.street** identifies the basic attribute. The path does **not** include the **delivery** prefix because the annotation is applied directly on that field.
 
-Khi cần diễn đạt cùng override ở cấp lớp entity, quy tắc tên phải phản ánh đường dẫn từ phạm vi khai báo, chẳng hạn **delivery.address.country**. Không thể sử dụng một tên ngắn nếu nó không còn xác định đúng thuộc tính từ vị trí đặt annotation.
+When expressing the same override at the entity class level, the naming rule must reflect the path from the declaration scope, such as **delivery.address.country**. You cannot use a short name if it no longer identifies the attribute from where the annotation is placed.
 
-### 6.2. Tại sao không dùng tên cột SQL trong thuộc tính name?
+### 6.2. Why Not Use SQL Column Names in the name Attribute?
 
-Ví dụ sai về ý tưởng:
+Conceptually wrong example:
 
 ~~~java
 @AssociationOverride(
@@ -592,17 +592,17 @@ Ví dụ sai về ý tưởng:
 )
 ~~~
 
-Trong mô hình Address, **country_code** là tên cột gốc, còn quan hệ Java tên **country**. Vì @AssociationOverride cần biết **thuộc tính quan hệ nào** được ghi đè, nên phải dùng **name = "address.country"** khi áp dụng ở DeliveryDetails. Tên cột thực cần đổi đặt tại **@JoinColumn(name = "...")**.
+In the `Address` model, **country_code** is the original column name, whereas the Java association is named **country**. Because `@AssociationOverride` needs to know **which association attribute** is being overridden, you must use **name = "address.country"** when applying it on `DeliveryDetails`. The actual target column name goes inside **@JoinColumn(name = "...")**.
 
-## 7. Ghi đè bằng @JoinTable
+## 7. Overriding with @JoinTable
 
-Đối với một quan hệ được lưu bằng **bảng liên kết** thay vì khóa ngoại trực tiếp, có thể chỉ định **joinTable** trong @AssociationOverride.
+For an association stored via a **join table** rather than a direct foreign key, you can specify **joinTable** inside `@AssociationOverride`.
 
-Điển hình là quan hệ **@ManyToMany** từ một kiểu nhúng tới entity khác.
+Typically this is a **@ManyToMany** association from an embeddable type to another entity.
 
-### 7.1. Kiểu nhúng sở hữu quan hệ nhiều-nhiều
+### 7.1. Embeddable Owning a Many-to-Many Relationship
 
-Ví dụ một nhóm người được phép xem:
+Example of a viewer audience group:
 
 ~~~java
 @Entity
@@ -633,9 +633,9 @@ public class Audience {
 }
 ~~~
 
-Trong ví dụ này, Audience không có khóa chính riêng. Bảng liên kết nối **entity đang nhúng Audience** với những UserAccount liên quan. Nếu một entity cần dùng Audience cho hai mục đích, nó có thể ghi đè tên bảng và khóa ngoại của từng trường embedded.
+In this example, `Audience` has no primary key of its own. The join table links **the entity embedding `Audience`** to the related `UserAccount`s. If an entity needs to use `Audience` for two purposes, it can override the join table name and foreign keys for each embedded field.
 
-### 7.2. Hai nhóm Audience, hai bảng liên kết
+### 7.2. Two Audience Groups, Two Join Tables
 
 ~~~java
 @Entity
@@ -671,9 +671,9 @@ public class Campaign {
 }
 ~~~
 
-Giả sử các annotation còn thiếu được import từ **jakarta.persistence** và Java collections; tập **Set/HashSet** thuộc **java.util**.
+Assume the remaining annotations are imported from **jakarta.persistence** and Java collections; **Set/HashSet** come from **java.util**.
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE campaigns (
@@ -697,41 +697,41 @@ CREATE TABLE campaign_external_members (
 );
 ~~~
 
-Ở đây:
+Here:
 
-- **joinColumns** trong **@JoinTable** chỉ định cột phía entity chứa Audience, tức **Campaign**.
-- **inverseJoinColumns** chỉ định cột tham chiếu entity đích, tức **UserAccount**.
-- **name = "members"** trong @AssociationOverride vẫn là tên thuộc tính quan hệ Java của Audience.
-- **joinTable.name** được dùng làm tên bảng SQL riêng cho từng vai trò.
+- **joinColumns** in **@JoinTable** specifies the column on the side of the entity containing `Audience`, i.e., **Campaign**.
+- **inverseJoinColumns** specifies the column referencing the target entity, i.e., **UserAccount**.
+- **name = "members"** in `@AssociationOverride` remains the Java association attribute name on `Audience`.
+- **joinTable.name** serves as the dedicated SQL table name for each role.
 
-Không nên đặt cả hai vai trò vào cùng bảng liên kết nếu schema không có cột hoặc quy tắc phân biệt vai trò rõ ràng. Dùng hai bảng trong ví dụ giúp mỗi tập thành viên có ý nghĩa độc lập.
+Do not put both roles into the same join table unless the schema has an explicit role-discriminator column or rule. Using two tables in the example gives each member set independent meaning.
 
-### 7.3. @JoinColumn hay @JoinTable?
+### 7.3. @JoinColumn or @JoinTable?
 
-| Mapping gốc | Cách override thường phù hợp | Ví dụ |
+| Original Mapping | Typically Appropriate Override | Example |
 |---|---|---|
-| @ManyToOne gắn khóa ngoại trong bảng chứa | joinColumns | work_items.primary_assignee_id |
-| @OneToOne sở hữu khóa ngoại trong bảng chứa | joinColumns | documents.approver_profile_id |
-| @ManyToMany sở hữu bảng liên kết | joinTable | campaign_internal_members |
-| Quan hệ một-nhiều unidirectional dùng join table | joinTable | Bảng trung gian nối entity chứa và các entity con |
-| Quan hệ inverse có mappedBy | Phải xét lại phía sở hữu | Không thể đổi tùy tiện sang một khóa ngoại riêng trên phía inverse |
+| @ManyToOne holding foreign key in containing table | joinColumns | work_items.primary_assignee_id |
+| @OneToOne owning foreign key in containing table | joinColumns | documents.approver_profile_id |
+| @ManyToMany owning join table | joinTable | campaign_internal_members |
+| Unidirectional one-to-many using a join table | joinTable | Intermediate table linking owner entity and child entities |
+| Inverse association with mappedBy | Must reconsider owning side | Cannot arbitrarily switch to a separate foreign key on the inverse side |
 
-Đây là các trường hợp thường gặp. Khi triển khai thực tế, cần căn cứ vào **mapping gốc** và **sơ đồ sở hữu quan hệ**; không thể biến một quan hệ inverse thành quan hệ sở hữu bằng việc thay tên bảng trong annotation.
+These are common cases. In real implementations, base your choice on the **original mapping** and **relationship ownership design**; you cannot turn an inverse association into an owning one just by changing a table name in an annotation.
 
-## 8. Khóa ngoại gồm nhiều cột
+## 8. Multi-Column Foreign Keys
 
-Một quan hệ có thể tham chiếu khóa ghép của entity đích. Khi đó, **@AssociationOverride** có thể khai báo nhiều **@JoinColumn** trong mảng **joinColumns**.
+An association may reference a composite key on the target entity. In that case, **@AssociationOverride** can declare multiple **@JoinColumn** entries in the **joinColumns** array.
 
-Giả sử bảng khách hàng có khóa chính ghép:
+Suppose the customers table has a composite primary key:
 
 ~~~text
 customers
-  tenant_id     PK phần 1
-  customer_no   PK phần 2
+  tenant_id     PK part 1
+  customer_no   PK part 2
   display_name
 ~~~
 
-Entity Customer được ánh xạ đúng khóa ghép bằng **@EmbeddedId** hoặc **@IdClass**. Một kiểu nhúng chứa quan hệ:
+The `Customer` entity is mapped with that composite key via **@EmbeddedId** or **@IdClass**. An embeddable holding the association:
 
 ~~~java
 @Embeddable
@@ -753,7 +753,7 @@ public class CustomerLink {
 }
 ~~~
 
-Khi được nhúng vào phiếu dịch vụ, ta đổi cả hai cột của khóa ngoại:
+When embedded into a service ticket, we override both columns of the foreign key:
 
 ~~~java
 @Embedded
@@ -773,20 +773,20 @@ Khi được nhúng vào phiếu dịch vụ, ta đổi cả hai cột của kh�
 private CustomerLink billingCustomer;
 ~~~
 
-Điểm cần nhớ:
+Points to remember:
 
-1. Với khóa ghép, cần ánh xạ **đầy đủ các thành phần** theo khóa/unique key của entity đích.
-2. **name** trong @JoinColumn là cột khóa ngoại ở bảng đang chứa quan hệ; **referencedColumnName** là cột được tham chiếu của bảng entity đích.
-3. Nếu bỏ sót một thành phần, dùng sai referencedColumnName hoặc vô tình trỏ vào cột không phù hợp, provider có thể thất bại khi khởi tạo mapping hoặc DB có thể từ chối DDL/DML.
-4. Khi schema cho phép null, cần hiểu quy tắc toàn bộ composite foreign key và nghiệp vụ; không nên để một nửa khóa null mà không có thiết kế rõ ràng.
+1. For composite keys, **all components** must be mapped to match the target entity's key/unique key.
+2. **name** in `@JoinColumn` is the foreign key column on the table holding the association; **referencedColumnName** is the referenced column on the target entity's table.
+3. Missing a component, using the wrong `referencedColumnName`, or accidentally pointing to an unsuitable column may cause the provider to fail during mapping initialization or the DB to reject DDL/DML.
+4. When the schema allows nulls, understand full composite foreign key rules and domain logic; do not leave half of a key null without an explicit design.
 
-Ví dụ ở trên tập trung vào cách ghi đè **cột join**; phần định nghĩa hoàn chỉnh của khóa ghép Customer là một chủ đề ánh xạ định danh riêng.
+The example above focuses on overriding **join columns**; defining the complete composite key of `Customer` is a separate identifier-mapping topic.
 
-## 9. Đặt override trên field, getter hoặc lớp entity
+## 9. Placing Overrides on Field, Getter, or Entity Class
 
-### 9.1. Override trực tiếp trên vị trí @Embedded
+### 9.1. Overriding Directly on the @Embedded Site
 
-Cách dễ hiểu nhất là đặt **@AssociationOverride** ngay trên field embedded:
+The clearest approach is placing **@AssociationOverride** directly on the embedded field:
 
 ~~~java
 @Embedded
@@ -797,11 +797,11 @@ Cách dễ hiểu nhất là đặt **@AssociationOverride** ngay trên field em
 private Assignment primaryAssignment;
 ~~~
 
-Annotation này chỉ có hiệu lực đối với **vị trí primaryAssignment**. Một field embedded khác cùng kiểu Assignment có thể có cấu hình override riêng.
+This annotation applies only to **the `primaryAssignment` site**. Another embedded field of the same `Assignment` type can have its own override configuration.
 
-### 9.2. Override ở cấp lớp entity
+### 9.2. Class-Level Override on the Entity
 
-Với class-level override, **name** cần chỉ đường dẫn đầy đủ từ entity đến quan hệ cần ghi đè:
+With a class-level override, **name** must specify the full path from the entity to the association being overridden:
 
 ~~~java
 @Entity
@@ -820,11 +820,11 @@ public class WorkItem {
 }
 ~~~
 
-Ví dụ này minh họa một cách diễn đạt thay thế cho việc đặt override lên field. Không cần khai báo **cùng một override ở cả lớp và field** trừ khi có lý do và hiểu rõ quy tắc ưu tiên của provider. Một nhóm lớn override đôi khi dễ theo dõi hơn nếu đặt gần trường nhúng, nơi vai trò nghiệp vụ được xác định.
+This example illustrates an alternative way to express placing the override on the field. Do not declare **the same override on both the class and the field** unless you have a reason and understand provider precedence rules. A large block of overrides is often easier to follow when placed near the embedded field, where the domain role is defined.
 
-### 9.3. Tôn trọng chiến lược truy cập của JPA
+### 9.3. Respecting JPA Access Strategy
 
-Nếu entity dùng **field access** (ví dụ @Id đặt trên field), thường đặt @Embedded/@AssociationOverride trên field. Nếu entity dùng **property access**, đặt các annotation tương ứng trên getter:
+If an entity uses **field access** (e.g., `@Id` placed on a field), normally place `@Embedded`/`@AssociationOverride` on the field. If an entity uses **property access**, place the corresponding annotations on the getter:
 
 ~~~java
 @Embedded
@@ -837,38 +837,38 @@ public Assignment getPrimaryAssignment() {
 }
 ~~~
 
-Đặt annotation sai phía có thể khiến mapping không áp dụng như mong muốn. Khi cần trộn field và property access một cách chủ động, dùng **@Access** phù hợp theo đặc tả JPA.
+Placing annotations on the wrong side can prevent the mapping from taking effect as intended. When intentionally mixing field and property access, use **@Access** appropriately per the JPA specification.
 
-### 9.4. Override cũng có thể dùng với @MappedSuperclass
+### 9.4. Overrides Can Also Be Used with @MappedSuperclass
 
-**@AssociationOverride** không chỉ dành cho @Embeddable. Một entity kế thừa **@MappedSuperclass** có thể ghi đè mapping quan hệ đã khai báo ở superclass, ví dụ đổi tên khóa ngoại được thừa hưởng cho bảng của subclass.
+**@AssociationOverride** is not exclusively for `@Embeddable`. An entity inheriting from a **@MappedSuperclass** can override an association mapping declared in the superclass, such as renaming an inherited foreign key for the subclass table.
 
-Tuy nhiên, trong chủ đề kiểu giá trị nhúng, cách dùng quan trọng nhất vẫn là **ghi đè từ field @Embedded hoặc đường dẫn chứa nó**. Không nên nhầm superclass mapping với việc đối tượng nhúng tự có một bảng mới.
+However, in the embedded value types topic, the primary use case remains **overriding from an @Embedded field or a path containing it**. Do not confuse superclass mapping with an embedded object getting its own table.
 
-## 10. Điều gì thay đổi và điều gì giữ nguyên?
+## 10. What Changes and What Stays the Same?
 
-Phạm vi của @AssociationOverride hẹp hơn một số lập trình viên tưởng:
+The scope of `@AssociationOverride` is narrower than some developers expect:
 
-| Đặc điểm quan hệ | @AssociationOverride có thay đổi không? | Cách xử lý đúng |
+| Relationship Characteristic | Does @AssociationOverride Change It? | Proper Handling |
 |---|---|---|
-| Tên cột khóa ngoại | Có, qua joinColumns | Đặt @JoinColumn(name = ...) |
-| Cột đích được tham chiếu | Có, qua referencedColumnName khi phù hợp | Khớp khóa của entity đích và schema |
-| Tên bảng liên kết | Có, qua joinTable | Đặt @JoinTable(name = ...) |
-| Các cột của bảng liên kết | Có, qua joinColumns/inverseJoinColumns của @JoinTable | Phân biệt phía sở hữu và phía đích |
-| Loại quan hệ @ManyToOne, @OneToOne, @ManyToMany | Không | Được quyết định ở khai báo quan hệ gốc |
-| Kiểu entity đích | Không | Được xác định bởi kiểu trường/targetEntity của mapping gốc |
-| FetchType.LAZY hoặc EAGER | Không | Cấu hình trong annotation quan hệ gốc |
-| CascadeType | Không | Cấu hình trong annotation quan hệ gốc |
-| optional của @ManyToOne/@OneToOne | Không | Quy định ở quan hệ gốc |
-| orphanRemoval | Không | Phụ thuộc quan hệ gốc khi áp dụng |
-| Tên cột thuộc tính cơ bản trong embeddable | Không | Dùng @AttributeOverride |
-| Dữ liệu có được quản lý theo transaction hay không | Không | Do persistence context và transaction quyết định |
+| Foreign key column name | Yes, via joinColumns | Set `@JoinColumn(name = ...)` |
+| Referenced target column | Yes, via referencedColumnName when appropriate | Match target entity key and schema |
+| Join table name | Yes, via joinTable | Set `@JoinTable(name = ...)` |
+| Join table columns | Yes, via joinColumns/inverseJoinColumns of @JoinTable | Distinguish owning side and target side |
+| Association type @ManyToOne, @OneToOne, @ManyToMany | No | Determined at the original relationship declaration |
+| Target entity type | No | Determined by field type / `targetEntity` of original mapping |
+| FetchType.LAZY or EAGER | No | Configured in the original association annotation |
+| CascadeType | No | Configured in the original association annotation |
+| optional on @ManyToOne/@OneToOne | No | Specified on the original association |
+| orphanRemoval | No | Depends on the original association where applicable |
+| Basic attribute column names inside embeddable | No | Use `@AttributeOverride` |
+| Whether data is transactionally managed | No | Determined by persistence context and transactions |
 
-Điều này tác động trực tiếp đến thiết kế kiểu nhúng dùng lại: nếu các nơi sử dụng cần **fetch, cascade hoặc optional khác nhau**, riêng @AssociationOverride **không đủ** để biểu diễn sự khác biệt. Có thể phải thiết kế các kiểu nhúng hoặc entity khác, hoặc đưa quan hệ lên entity chủ để giữ đúng quy tắc nghiệp vụ.
+This directly impacts reusable embeddable design: if usage sites require **different fetch, cascade, or optionality**, `@AssociationOverride` alone **is not enough** to express those differences. You may need to design separate embeddable types or entities, or move the association directly onto the owning entity to preserve domain rules.
 
-### 10.1. Ví dụ về optional và nullable
+### 10.1. Example with optional and nullable
 
-Giả sử trong @Embeddable có:
+Suppose inside `@Embeddable` you have:
 
 ~~~java
 @ManyToOne(optional = false, fetch = FetchType.LAZY)
@@ -876,7 +876,7 @@ Giả sử trong @Embeddable có:
 private StaffMember assignee;
 ~~~
 
-Sau đó một vị trí nhúng ghi:
+Then one embedding site writes:
 
 ~~~java
 @AssociationOverride(
@@ -888,26 +888,26 @@ Sau đó một vị trí nhúng ghi:
 )
 ~~~
 
-**nullable = true** trong cấu hình join biểu diễn cột SQL có thể NULL khi sinh schema, nhưng **optional = false** ở mapping quan hệ vẫn thể hiện quan hệ bắt buộc có entity đích. Cấu hình này có thể làm thông điệp giữa mô hình Java và schema thiếu nhất quán. Khi nghiệp vụ yêu cầu vai trò không bắt buộc, hãy điều chỉnh thiết kế tổng thể để ý nghĩa của optional và nullable khớp nhau.
+**nullable = true** in the join configuration expresses that the SQL column may be NULL during schema generation, yet **optional = false** in the association mapping still declares that the association requires a target entity. This configuration can create inconsistency between the Java model and the schema. When the domain calls for an optional role, adjust the overall design so `optional` and `nullable` agree.
 
-Không nên xem @AssociationOverride là cách thay thế hoặc ghi đè **@ManyToOne(optional = ...)**.
+Do not treat `@AssociationOverride` as a way to replace or override **@ManyToOne(optional = ...)**.
 
-### 10.2. Khi quan hệ có mappedBy
+### 10.2. When an Association Has mappedBy
 
-Quan hệ hai chiều có **phía sở hữu** và **phía không sở hữu**. Ví dụ ở quan hệ ManyToOne/OneToMany hai chiều thông dụng, cột khóa ngoại nằm ở phía ManyToOne. Chỉ đổi @JoinColumn trên một phía **mappedBy** không làm nó trở thành phía sở hữu.
+A bidirectional association has an **owning side** and an **inverse (non-owning) side**. For example, in a standard bidirectional ManyToOne/OneToMany relationship, the foreign key column resides on the ManyToOne side. Simply adding `@JoinColumn` on a **mappedBy** side does not make it the owning side.
 
-Khi gặp mapping phức tạp trong @Embeddable:
+When encountering complex mappings inside `@Embeddable`:
 
-- Xác định entity nào thực sự lưu khóa ngoại hoặc bảng liên kết.
-- Kiểm tra quan hệ trong kiểu nhúng là owning-side hay inverse-side.
-- Đặt override trên mapping có ý nghĩa vật lý ở phía sở hữu.
-- Không cố “sửa” một quan hệ inverse bằng cách khai báo thêm @JoinColumn trái với thiết kế sở hữu.
+- Identify which entity actually stores the foreign key or join table.
+- Check whether the association in the embeddable is owning-side or inverse-side.
+- Place overrides on mappings that carry physical storage meaning on the owning side.
+- Do not try to "fix" an inverse association by adding `@JoinColumn` contrary to the ownership design.
 
-Nếu mô hình liên tục đòi hỏi đảo vai trò sở hữu ở mỗi lần nhúng, nên cân nhắc thiết kế khác thay vì dựa vào một chuỗi override khó hiểu.
+If the model repeatedly requires flipping ownership across embedding sites, reconsider the design rather than relying on a confusing chain of overrides.
 
-## 11. Kết hợp với @AttributeOverrides trong mô hình tái sử dụng
+## 11. Combining with @AttributeOverrides in Reusable Models
 
-Đối tượng nhúng thường có cả **dữ liệu giá trị** và **tham chiếu entity**. Khi lặp lại cùng kiểu nhúng, có thể cần cả hai nhóm annotation:
+Embedded objects frequently contain both **value data** and **entity references**. When repeating the same embeddable type, both annotation groups may be needed:
 
 ~~~java
 @Embeddable
@@ -926,7 +926,7 @@ public class ApprovalInfo {
 }
 ~~~
 
-Một entity có hai bước phê duyệt:
+An entity with two approval steps:
 
 ~~~java
 @Embedded
@@ -964,13 +964,13 @@ private ApprovalInfo initialApproval;
 private ApprovalInfo finalApproval;
 ~~~
 
-Đoạn mã là hai field của một entity có các import phù hợp. Cách ánh xạ này giúp type ApprovalInfo có thể dùng lại nhưng cột dữ liệu của mỗi bước được phân biệt rõ ràng.
+This snippet shows two fields of an entity with appropriate imports. This mapping allows reusing the `ApprovalInfo` type while keeping each step's columns clearly separated.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ~~~mermaid
 flowchart TD
-    A[Entity chứa 2 bước phê duyệt] --> B[initialApproval: ApprovalInfo]
+    A[Entity with 2 approval steps] --> B[initialApproval: ApprovalInfo]
     A --> C[finalApproval: ApprovalInfo]
     B --> D[initial_approver_id]
     B --> E[initial_approved_at / initial_approval_comment]
@@ -980,15 +980,15 @@ flowchart TD
     F --> H
 ~~~
 
-**@AttributeOverride** và **@AssociationOverride** bổ sung cho nhau; không có annotation nào thay thế hoàn toàn annotation còn lại.
+**@AttributeOverride** and **@AssociationOverride** complement each other; neither completely replaces the other.
 
-## 12. Kết hợp với các mapping nâng cao
+## 12. Combining with Advanced Mappings
 
-### 12.1. Kiểu nhúng được dùng trong @ElementCollection
+### 12.1. Embeddable Types Used in @ElementCollection
 
-Một entity có thể chứa tập các kiểu nhúng trong **@ElementCollection**. Khi đó, dữ liệu của mỗi embeddable thường nằm trong collection table; những quan hệ entity bên trong kiểu nhúng cũng chịu các quy tắc ánh xạ tương ứng.
+An entity can hold a collection of embeddables in an **@ElementCollection**. In that case, each embeddable's data normally lives in a collection table; entity associations inside the embeddable are also subject to the corresponding mapping rules.
 
-Ví dụ về ý tưởng:
+Conceptual example:
 
 ~~~java
 @Embeddable
@@ -1023,30 +1023,30 @@ public class Project {
 }
 ~~~
 
-Ở đây, **project_contact_roles** là collection table chứa các giá trị nhúng ContactRole; cột **contact_staff_id** trong bảng này tham chiếu staff_members. Tùy loại quan hệ và vị trí ánh xạ, một số dạng collection-valued relationship bên trong embeddable bị giới hạn theo đặc tả, nên không được suy luận rằng mọi đồ thị quan hệ đều có thể đặt tự do trong @ElementCollection.
+Here, **project_contact_roles** is the collection table holding `ContactRole` embedded values; the **contact_staff_id** column in this table references `staff_members`. Depending on association type and mapping location, certain collection-valued relationships inside embeddables are restricted by the specification, so do not assume arbitrary relationship graphs can be placed freely inside `@ElementCollection`.
 
-Đặc biệt, **@ElementCollection** lưu các giá trị nhúng, còn **@OneToMany** quản lý tập các entity có identity riêng. Hai trường hợp khác nhau về vòng đời và khóa.
+Notably, **@ElementCollection** stores embedded values, whereas **@OneToMany** manages a collection of entities with their own identities. The two differ in lifecycle and keys.
 
-### 12.2. Không lẫn với @EmbeddedId
+### 12.2. Do Not Confuse with @EmbeddedId
 
-**@EmbeddedId** dùng một embeddable làm **định danh ghép** của entity. Các quy tắc cho class dùng làm embedded ID nghiêm ngặt hơn class dùng như value object thông thường. Không nên đưa các quan hệ bất kỳ vào một embedded ID rồi giả định có thể sửa join bằng @AssociationOverride. Nếu muốn ánh xạ khóa ghép liên kết entity, cần xem các quy tắc định danh và **@MapsId** theo mô hình cụ thể.
+**@EmbeddedId** uses an embeddable as an entity's **composite identifier**. Rules for classes used as embedded IDs are stricter than for ordinary value objects. Do not place arbitrary associations inside an embedded ID and expect to adjust joins with `@AssociationOverride`. When mapping composite keys linked to entities, consult identifier rules and **@MapsId** for the specific model.
 
-### 12.3. Không phải mọi quan hệ trong embeddable đều cần override
+### 12.3. Not Every Association Inside an Embeddable Needs an Override
 
-Nếu chỉ có một vị trí embedded và tên join mặc định phù hợp với DB, có thể giữ:
+If there is only one embedded site and the default join names fit the DB, you can keep:
 
 ~~~java
 @Embedded
 private Assignment assignment;
 ~~~
 
-Ghi đè có ích khi phải thay đổi tên khóa ngoại/bảng liên kết, ánh xạ tới schema hiện hữu, hoặc phân biệt nhiều vị trí dùng lại. Không cần thêm annotation chỉ để tăng độ dài code.
+Overrides are useful when renaming foreign keys/join tables, mapping to a legacy schema, or distinguishing multiple reuse sites. Do not add annotations merely to lengthen code.
 
-## 13. Tác động đến transaction, cascade và lazy loading
+## 13. Impact on Transactions, Cascading, and Lazy Loading
 
-@AssociationOverride thay đổi **cách JPA biết quan hệ được lưu ở đâu**, không thay đổi quy trình làm việc của persistence context.
+`@AssociationOverride` changes **how JPA knows where an association is stored**, not how the persistence context operates.
 
-Khi WorkItem đang managed:
+When `WorkItem` is managed:
 
 ~~~java
 WorkItem item = em.find(WorkItem.class, 501L);
@@ -1054,17 +1054,17 @@ StaffMember primary = item.getPrimaryAssignment().getAssignee();
 StaffMember backup = item.getBackupAssignment().getAssignee();
 ~~~
 
-Nếu hai StaffMember khác nhau, JPA có thể dùng hai khóa ngoại riêng như đã khai báo. Nếu **fetch = LAZY**, việc đọc đối tượng đích có thể khiến provider truy vấn hoặc khởi tạo proxy khi cần; còn có truy vấn ngay tại lệnh getter hay không phụ thuộc provider, tình trạng entity trong context và chiến lược fetch.
+If the two `StaffMember`s differ, JPA can use the two declared foreign keys separately. With **fetch = LAZY**, reading the target object may trigger provider queries or proxy initialization when needed; whether a query fires immediately on the getter depends on the provider, entity state in context, and fetch strategy.
 
-Một số điểm cần tránh nhầm lẫn:
+Several points to avoid confusing:
 
-1. **Override không bắt đầu transaction.** Transaction được quản lý bởi EntityTransaction, JTA hoặc transaction manager của framework.
-2. **Override không bảo đảm dữ liệu được flush ngay.** Dirty checking và flush vẫn tuân thủ vòng đời persistence context.
-3. **Override không bật cascade.** Nếu quan hệ @ManyToOne không có cascade, gọi persist WorkItem không tự persist một StaffMember mới chưa được quản lý.
-4. **Override không thay fetch mode.** Nếu quan hệ gốc là EAGER, đổi join column không làm nó thành LAZY; nếu là LAZY, cần dùng entity trong bối cảnh có khả năng tải quan hệ khi cần.
-5. **Override không sửa dữ liệu cũ trong DB.** Nếu trước đây cả hai vai trò cùng dùng một cột, chuyển sang hai cột cần migration và quy tắc di chuyển dữ liệu.
+1. **Overrides do not start transactions.** Transactions are managed by `EntityTransaction`, JTA, or a framework's transaction manager.
+2. **Overrides do not cause immediate flushing.** Dirty checking and flushing still follow persistence context lifecycle rules.
+3. **Overrides do not enable cascading.** If `@ManyToOne` has no cascade, persisting `WorkItem` does not automatically persist a new unmanaged `StaffMember`.
+4. **Overrides do not change fetch mode.** If the original association is `EAGER`, changing the join column does not make it `LAZY`; if it is `LAZY`, use the entity within a context capable of loading the association when needed.
+5. **Overrides do not migrate old DB data.** If both roles previously shared one column, splitting into two columns requires migrations and data-movement rules.
 
-Ví dụ, thay đổi người phụ trách chính qua một Assignment mới:
+For example, changing the primary assignee via a new `Assignment`:
 
 ~~~java
 tx.begin();
@@ -1076,28 +1076,28 @@ if (item == null || replacement == null) {
     throw new IllegalArgumentException("Missing data");
 }
 
-// Giả định WorkItem có phương thức setPrimaryAssignment phù hợp.
+// Assumes WorkItem has an appropriate setPrimaryAssignment method.
 item.setPrimaryAssignment(
-    new Assignment(replacement, "Chuyển giao cho ca sáng")
+    new Assignment(replacement, "Handed over to morning shift")
 );
 
 tx.commit();
 ~~~
 
-Khi WorkItem managed và transaction được commit hợp lệ, provider theo dõi trạng thái của embedded Assignment để cập nhật **primary_assignee_id** và **primary_assignment_note**. Cột **backup_assignee_id** không cần đổi theo logic nghiệp vụ này. Tuy nhiên, ORM có thể tạo câu SQL UPDATE với tập cột cụ thể tùy cách triển khai; không nên phụ thuộc vào dạng SQL chính xác nếu đặc tả không bảo đảm.
+When `WorkItem` is managed and the transaction commits cleanly, the provider tracks the state of the embedded `Assignment` to update **primary_assignee_id** and **primary_assignment_note**. The **backup_assignee_id** column does not need to change under this business logic. However, the ORM may emit an SQL UPDATE with a specific set of columns depending on implementation; do not depend on exact SQL shape unless guaranteed by specification.
 
-## 14. Xử lý thay đổi schema trong dự án thực tế
+## 14. Handling Schema Changes in Real Projects
 
-Ghi đè ánh xạ thường đi kèm thay đổi thiết kế bảng. Cần kiểm tra **cột nào hiện có**, ràng buộc nào đang áp dụng, và cần xử lý dữ liệu cũ ra sao.
+Overriding mappings often accompanies table design changes. Verify **which columns currently exist**, which constraints apply, and how legacy data should be handled.
 
-Giả sử bảng work_items ban đầu chỉ có:
+Suppose `work_items` originally had only:
 
 ~~~sql
 assignee_id BIGINT,
 assignment_note VARCHAR(200)
 ~~~
 
-Sau khi bổ sung người phụ trách chính và dự phòng, ứng dụng cần:
+After adding primary and backup assignees, the application needs:
 
 ~~~sql
 primary_assignee_id BIGINT,
@@ -1106,20 +1106,20 @@ backup_assignee_id BIGINT,
 backup_assignment_note VARCHAR(200)
 ~~~
 
-Quy trình triển khai điển hình:
+Typical rollout workflow:
 
-1. Quyết định dữ liệu cũ của **assignee_id** được chuyển vào **primary_assignee_id** hay vai trò nào khác.
-2. Tạo các cột mới ở schema bằng migration (Flyway, Liquibase hoặc cơ chế tương đương).
-3. Chuyển dữ liệu theo quy tắc nghiệp vụ; xác định giá trị cho backup nếu cần.
-4. Thêm khóa ngoại và NOT NULL phù hợp sau khi dữ liệu đáp ứng yêu cầu.
-5. Cập nhật mapping JPA bằng @AssociationOverride và @AttributeOverride.
-6. Thực hiện triển khai tương thích giữa phiên bản ứng dụng và schema nếu hệ thống yêu cầu rolling deployment.
+1. Decide whether historical **assignee_id** data maps to **primary_assignee_id** or another role.
+2. Add the new columns in schema migrations (Flyway, Liquibase, or equivalent).
+3. Migrate data according to business rules; determine backup values if needed.
+4. Add foreign keys and appropriate `NOT NULL` constraints once data satisfies the requirements.
+5. Update JPA mappings with `@AssociationOverride` and `@AttributeOverride`.
+6. Execute compatible rollouts between application versions and schema if the system requires rolling deployment.
 
-Không nên giả định rằng đổi **@JoinColumn(name = "...")** trong mã sẽ tự đổi tên cột DB đang có ở production. Cơ chế schema-generation của JPA/provider khác với hệ thống migration có phiên bản; tự động update schema không bảo đảm chuyển dữ liệu và ràng buộc theo ý đồ nghiệp vụ.
+Do not assume that changing **@JoinColumn(name = "...")** in code renames existing DB columns in production. JPA/provider schema generation differs from versioned migration tooling; automatic schema updates do not guarantee data migration or constraint enforcement aligned with business intent.
 
-### 14.1. Khi sử dụng database có sẵn
+### 14.1. Working with Existing Databases
 
-Đối với một schema kế thừa, quan hệ có thể dùng tên khác nhau:
+Against a legacy schema, associations may use varying column names:
 
 ~~~text
 orders.approved_by_user_id
@@ -1127,13 +1127,13 @@ refunds.authorized_staff_id
 receipts.checked_by_id
 ~~~
 
-Cùng kiểu nhúng ApprovalInfo tham chiếu StaffMember nhưng phải được đặt **@AssociationOverride** ở từng entity để khớp tên cột, miễn là ý nghĩa nghiệp vụ và các tùy chọn quan hệ gốc tương thích.
+The same `ApprovalInfo` embeddable referencing `StaffMember` can be used, but **@AssociationOverride** must be placed on each entity to match column names, provided the business semantics and original association options are compatible.
 
-Điều này là một lợi ích lớn của kiểu giá trị nhúng: **dùng lại cấu trúc Java mà không bắt buộc tất cả bảng SQL có cùng tên cột**.
+This is a major benefit of embedded value types: **reusing Java structure without forcing all SQL tables to share identical column names**.
 
-## 15. Các lỗi thường gặp và cách xử lý
+## 15. Common Pitfalls and Fixes
 
-### 15.1. Hai field embedded dùng chung tên khóa ngoại
+### 15.1. Two Embedded Fields Sharing the Same Foreign Key Name
 
 ~~~java
 @Embedded
@@ -1143,13 +1143,13 @@ private Assignment primaryAssignment;
 private Assignment backupAssignment;
 ~~~
 
-Vì Assignment khai báo **@JoinColumn(name = "assignee_id")**, cả hai field có thể cùng ánh xạ tới **assignee_id**. Provider có thể phát hiện mapping xung đột hoặc tạo hành vi không đúng mong muốn.
+Because `Assignment` declares **@JoinColumn(name = "assignee_id")**, both fields map to **assignee_id**. The provider may detect a mapping conflict or exhibit unintended behavior.
 
-**Cách xử lý:** dùng @AssociationOverride riêng cho từng field để có **primary_assignee_id** và **backup_assignee_id**; đồng thời dùng @AttributeOverride cho các cột cơ bản trùng tên.
+**Fix:** add separate `@AssociationOverride` on each field to yield **primary_assignee_id** and **backup_assignee_id**; also use `@AttributeOverride` for colliding basic columns.
 
-### 15.2. Dùng @AttributeOverride cho quan hệ
+### 15.2. Using @AttributeOverride for an Association
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 @AttributeOverride(
@@ -1158,11 +1158,11 @@ Ví dụ sai:
 )
 ~~~
 
-**assignee** là @ManyToOne, không phải basic attribute; dùng **@AssociationOverride** với **@JoinColumn**.
+**assignee** is `@ManyToOne`, not a basic attribute; use **@AssociationOverride** with **@JoinColumn**.
 
-### 15.3. Dùng @AssociationOverride cho String
+### 15.3. Using @AssociationOverride for a String
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 @AssociationOverride(
@@ -1171,11 +1171,11 @@ Ví dụ sai:
 )
 ~~~
 
-**note** là String được @Column ánh xạ, không phải một association. Cần **@AttributeOverride**.
+**note** is a `String` mapped with `@Column`, not an association. It requires **@AttributeOverride**.
 
-### 15.4. Sai tên ở name
+### 15.4. Wrong Value in name
 
-Trong kiểu nhúng Assignment, property là **assignee**, nhưng dùng:
+In the `Assignment` embeddable, the property is **assignee**, yet code writes:
 
 ~~~java
 @AssociationOverride(
@@ -1184,73 +1184,73 @@ Trong kiểu nhúng Assignment, property là **assignee**, nhưng dùng:
 )
 ~~~
 
-Tên đầu tiên trỏ vào một cột SQL, trong khi API yêu cầu tên thuộc tính Java. Hãy sửa thành **name = "assignee"**.
+The first name points to an SQL column, whereas the API requires the Java attribute name. Fix it to **name = "assignee"**.
 
-### 15.5. Quên đường dẫn trong kiểu nhúng lồng nhau
+### 15.5. Forgetting the Path in Nested Embeddables
 
-Nếu DeliveryDetails chứa Address và Address chứa Country, khai báo trên **delivery** phải tìm đến **address.country**. Viết **country** không đủ để chỉ ra mối quan hệ nằm sâu trong Address.
+If `DeliveryDetails` contains `Address` and `Address` contains `Country`, declarations on **delivery** must target **address.country**. Writing **country** is insufficient to locate the nested association inside `Address`.
 
-### 15.6. Cấu hình @JoinTable nhưng bảng liên kết không khớp
+### 15.6. Configuring @JoinTable with Mismatched Join Table Columns
 
-Với quan hệ ManyToMany, cần phân biệt:
+For ManyToMany associations, distinguish:
 
-- Tên bảng liên kết.
-- Join column tham chiếu entity sở hữu.
-- Inverse join column tham chiếu entity đích.
+- Join table name.
+- Join column referencing the owning entity.
+- Inverse join column referencing the target entity.
 
-Đảo hai phía hoặc đặt cả hai field embedded dùng chung một join table không phân vai trò có thể dẫn đến dữ liệu trộn lẫn hoặc lỗi khóa ngoại. Kiểm tra DDL, khóa của bảng trung gian và vai trò sở hữu trong mapping gốc.
+Swapping the two sides or having both embedded fields share one join table without role differentiation can mix data or cause foreign key errors. Check DDL, join table keys, and ownership roles in the original mapping.
 
-### 15.7. Mong override thay đổi optional/fetch/cascade
+### 15.7. Expecting Overrides to Change optional/fetch/cascade
 
-**@AssociationOverride** không có tham số để ghi đè @ManyToOne(optional), fetch hoặc cascade. Khi các nơi nhúng cần chiến lược đó khác nhau, cân nhắc tách kiểu giá trị hoặc đưa quan hệ lên từng entity.
+**@AssociationOverride** has no parameters to override `@ManyToOne(optional)`, `fetch`, or `cascade`. When embedding sites require different strategies, consider splitting value types or placing the associations directly on each entity.
 
-### 15.8. Dùng tên cột trong JPQL
+### 15.8. Using Column Names in JPQL
 
-Sai về cú pháp đường dẫn:
+Invalid path syntax:
 
 ~~~sql
 select w from WorkItem w where w.primary_assignee_id = :id
 ~~~
 
-Đúng:
+Correct:
 
 ~~~sql
 select w from WorkItem w where w.primaryAssignment.assignee.id = :id
 ~~~
 
-JPQL dùng **tên thuộc tính Java**. Tên cột **primary_assignee_id** chỉ thuộc về mapping hoặc SQL native.
+JPQL uses **Java attribute names**. The column name **primary_assignee_id** belongs only in mappings or native SQL.
 
-### 15.9. Hiểu sai hiện tượng dữ liệu cũ trong persistence context
+### 15.9. Misunderstanding Stale Data in the Persistence Context
 
-Sau khi cập nhật khóa ngoại bằng native SQL, một WorkItem đang managed có thể vẫn giữ đối tượng Assignment cũ. @AssociationOverride không khiến persistence context tự cập nhật. Khi trộn JPA với bulk update hoặc native DML, cần hiểu cơ chế flush, refresh và clear phù hợp với transaction.
+After updating foreign keys via native SQL, a managed `WorkItem` may still hold the old `Assignment` object. `@AssociationOverride` does not make the persistence context refresh itself. When mixing JPA with bulk updates or native DML, handle flush, refresh, and clear appropriately for the transaction.
 
-### 15.10. Phụ thuộc vào DDL provider sinh
+### 15.10. Relying on Provider-Generated DDL
 
-Annotation có thể hỗ trợ schema generation, nhưng cách đặt tên constraint, quoting, kiểu dữ liệu và thứ tự SQL có thể khác giữa Hibernate, EclipseLink và từng database. Với ứng dụng production, hãy kiểm soát schema bằng migration và xác nhận các khóa ngoại tương ứng tồn tại.
+Annotations can assist schema generation, yet constraint naming, quoting, data types, and SQL ordering can vary across Hibernate, EclipseLink, and database engines. For production applications, control schemas through migrations and verify corresponding foreign keys exist.
 
-## 16. Hướng dẫn thiết kế ánh xạ quan hệ trong kiểu nhúng
+## 16. Guide to Designing Association Mappings in Embeddables
 
-Trước khi viết @AssociationOverride, nên trả lời theo thứ tự:
+Before writing `@AssociationOverride`, answer these questions in order:
 
-**Bước 1: Xác định kiểu nhúng có tái sử dụng hợp lý không.** Nó có đại diện một nhóm giá trị có ý nghĩa thống nhất? Nếu chỉ có quan hệ độc lập và mỗi nơi cần cascade/fetch/optional khác nhau, việc đặt quan hệ trực tiếp lên entity có thể dễ hiểu hơn.
+**Step 1: Verify whether reusing the embeddable makes sense.** Does it represent a cohesive value group? If it is purely an independent association and each usage needs different cascade/fetch/optional settings, putting the association directly on the entity may be clearer.
 
-**Bước 2: Xác định thuộc tính quan hệ trong @Embeddable.** Ví dụ **assignee**, **approver**, **country**, **members**. Đây chính là tên được đưa vào thuộc tính **name** của @AssociationOverride (hoặc đường dẫn kết hợp dấu chấm khi lồng nhau).
+**Step 2: Identify the association attribute inside @Embeddable.** For example, **assignee**, **approver**, **country**, **members**. This is the name placed in `name` of `@AssociationOverride` (or a dot-separated path when nested).
 
-**Bước 3: Xác định bên sở hữu và cách lưu.** Với quan hệ sở hữu khóa ngoại, dùng **joinColumns**; với quan hệ dùng bảng liên kết, dùng **joinTable**. Không áp đặt join mới lên phía inverse khi mapping gốc không cho phép.
+**Step 3: Identify the owning side and storage form.** For foreign-key-owning associations, use **joinColumns**; for join-table associations, use **joinTable**. Do not force new joins onto an inverse side when the original mapping disallows it.
 
-**Bước 4: Lập danh sách cột vật lý theo từng vị trí.** Cùng Assignment có thể xuất hiện tại **primaryAssignment** và **backupAssignment**; mỗi vị trí phải có join column và các cột cơ bản phù hợp.
+**Step 4: List physical columns per site.** The same `Assignment` may appear at **primaryAssignment** and **backupAssignment**; each site must have matching join columns and basic columns.
 
-**Bước 5: Đảm bảo các ràng buộc cùng ý nghĩa.** Kiểm tra optional, nullable, tham chiếu khóa đích, composite key, unique constraint và vòng đời entity liên quan.
+**Step 5: Ensure consistent constraints.** Check optionality, nullability, target key references, composite keys, unique constraints, and related entity lifecycles.
 
-**Bước 6: Kiểm tra sự tương thích với schema hiện có.** Ánh xạ JPA không tự di chuyển dữ liệu cũ hoặc giải quyết xung đột tên cột. Thiết kế migration rõ trước khi triển khai.
+**Step 6: Verify compatibility with existing schemas.** JPA mappings do not migrate legacy data or resolve existing column collisions automatically. Design migrations explicitly before deployment.
 
-**Bước 7: Viết JPQL theo đường dẫn entity.** Kiểm tra các truy vấn dùng thuộc tính nhúng và quan hệ như **workItem.primaryAssignment.assignee**.
+**Step 7: Write JPQL using entity paths.** Test queries traversing embedded attributes and associations such as **workItem.primaryAssignment.assignee**.
 
-## 17. Bài tập tự thực hành
+## 17. Self-Practice Exercises
 
-### Bài 1: Hai địa chỉ, hai quốc gia
+### Exercise 1: Two Addresses, Two Countries
 
-Cho lớp nhúng:
+Given the embeddable class:
 
 ~~~java
 @Embeddable
@@ -1266,16 +1266,16 @@ public class PostalAddress {
 }
 ~~~
 
-Một entity Customer nhúng **billingAddress** và **shippingAddress**. Schema muốn:
+A `Customer` entity embeds **billingAddress** and **shippingAddress**. The schema expects:
 
-| Vai trò | Cột đường | Khóa ngoại quốc gia |
+| Role | Street Column | Country Foreign Key |
 |---|---|---|
 | billingAddress | billing_street | billing_country_id |
 | shippingAddress | shipping_street | shipping_country_id |
 
-**Yêu cầu:** thêm các annotation ghi đè cần thiết.
+**Task:** add the required override annotations.
 
-Lời giải minh họa (hai field trong entity Customer):
+Illustrative solution (two fields in entity `Customer`):
 
 ~~~java
 @Embedded
@@ -1301,11 +1301,11 @@ private PostalAddress billingAddress;
 private PostalAddress shippingAddress;
 ~~~
 
-Đáp án dùng @AttributeOverride cho **street** và @AssociationOverride cho **country**. Nếu Country có khóa chính không phải cột ID mặc định, cần cấu hình referencedColumnName tương ứng.
+The solution uses `@AttributeOverride` for **street** and `@AssociationOverride` for **country**. If `Country` has a primary key other than the default ID column, configure `referencedColumnName` accordingly.
 
-### Bài 2: Ghi đè một quan hệ ở cấp lồng nhau
+### Exercise 2: Overriding a Nested Association
 
-Cho mô hình:
+Given the model:
 
 ~~~text
 Invoice
@@ -1314,9 +1314,9 @@ Invoice
            └── approvedBy (@ManyToOne UserAccount)
 ~~~
 
-Yêu cầu trường khóa ngoại ở bảng Invoice phải tên **payment_approved_by_id**. Đặt annotation trên field **paymentDetails**, giá trị **name** phải là gì?
+The foreign key column on the `Invoice` table must be named **payment_approved_by_id**. Placing the annotation on the **paymentDetails** field, what must the `name` value be?
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 @Embedded
@@ -1327,19 +1327,19 @@ Yêu cầu trường khóa ngoại ở bảng Invoice phải tên **payment_appr
 private PaymentDetails paymentDetails;
 ~~~
 
-Đường dẫn bắt đầu ở **PaymentDetails**, vì annotation áp dụng trực tiếp trên **paymentDetails**.
+The path begins at **PaymentDetails**, because the annotation is applied directly on **paymentDetails**.
 
-### Bài 3: Hai tập thành viên
+### Exercise 3: Two Member Sets
 
-Một lớp nhúng **Audience** có quan hệ **@ManyToMany members**. Entity Campaign có **internalAudience** và **externalAudience**.
+An embeddable class **Audience** has a **@ManyToMany members** association. The `Campaign` entity has **internalAudience** and **externalAudience**.
 
-**Câu hỏi:** Dùng **joinColumns** hay **joinTable** để đặt hai bảng **campaign_internal_members** và **campaign_external_members**?
+**Question:** Use **joinColumns** or **joinTable** to specify the two tables **campaign_internal_members** and **campaign_external_members**?
 
-**Đáp án:** Dùng **joinTable** trong @AssociationOverride cho từng vị trí embedded. Trong @JoinTable phải cấu hình đúng **name**, **joinColumns**, **inverseJoinColumns**. **joinColumns** trực tiếp trên @AssociationOverride không diễn tả tên bảng liên kết.
+**Answer:** Use **joinTable** inside `@AssociationOverride` for each embedded site. Inside `@JoinTable`, properly configure **name**, **joinColumns**, and **inverseJoinColumns**. `joinColumns` directly on `@AssociationOverride` does not express a join table name.
 
-### Bài 4: Nhận diện cấu hình không thể giải quyết bằng override
+### Exercise 4: Identifying Configuration That Overrides Cannot Solve
 
-Một kiểu nhúng có:
+An embeddable has:
 
 ~~~java
 @ManyToOne(fetch = FetchType.EAGER, optional = false)
@@ -1347,15 +1347,15 @@ Một kiểu nhúng có:
 private StaffMember manager;
 ~~~
 
-Ở một entity, developer muốn quan hệ này thành **LAZY** và **optional = true**, nhưng chỉ cho phép thay annotation tại nơi @Embedded.
+On one entity, a developer wants this association to become **LAZY** and **optional = true**, while only being allowed to change annotations at the `@Embedded` site.
 
-**Đáp án:** @AssociationOverride chỉ thay ánh xạ join, không thay **fetch** hay **optional**. Cần thiết kế lại kiểu nhúng/quan hệ hoặc điều chỉnh mapping gốc cho phù hợp với các use case.
+**Answer:** `@AssociationOverride` only changes join mapping, not **fetch** or **optional**. Either redesign the embeddable/association or adjust the original mapping to suit the use cases.
 
-### Bài 5: Khóa ngoại hai cột
+### Exercise 5: Two-Column Foreign Key
 
-Entity đích Customer có khóa ghép **tenant_id** và **customer_no**. Khi nhúng CustomerLink vào Invoice, hai cột khóa ngoại cần tên **invoice_tenant_id**, **invoice_customer_no**.
+Target entity `Customer` has a composite key **tenant_id** and **customer_no**. When embedding `CustomerLink` into `Invoice`, the two foreign key columns must be named **invoice_tenant_id** and **invoice_customer_no**.
 
-**Lời giải:**
+**Solution:**
 
 ~~~java
 @AssociationOverride(
@@ -1373,21 +1373,21 @@ Entity đích Customer có khóa ghép **tenant_id** và **customer_no**. Khi nh
 )
 ~~~
 
-Phần quan hệ CustomerLink và khóa ghép của Customer vẫn phải được ánh xạ nhất quán với cấu trúc khóa đích.
+The `CustomerLink` association and `Customer` composite key must still be mapped consistently with the target key structure.
 
-## 18. Bảng ghi nhớ nhanh
+## 18. Quick Reference Table
 
-| Nhu cầu | Cách ánh xạ |
+| Need | Mapping Approach |
 |---|---|
-| Thay tên cột khóa ngoại của quan hệ trong @Embeddable | @AssociationOverride(name = "...", joinColumns = @JoinColumn(...)) |
-| Ghi đè nhiều quan hệ tại một vị trí embedded | @AssociationOverrides({...}) |
-| Thay tên cột String, BigDecimal, LocalDate trong @Embeddable | @AttributeOverride(name = "...", column = @Column(...)) |
-| Thay tên bảng trung gian của quan hệ ManyToMany | @AssociationOverride(..., joinTable = @JoinTable(...)) |
-| Quan hệ nằm trong embeddable lồng nhau | Dùng đường dẫn thuộc tính với dấu chấm, ví dụ address.country |
-| Hai field embedded cùng kiểu, cùng quan hệ | Mỗi field có override theo tên cột hoặc join table riêng |
-| Quan hệ có khóa ngoại ghép | Khai báo nhiều @JoinColumn và referencedColumnName tương ứng |
-| Muốn thay fetch, cascade, optional, cardinality | Sửa thiết kế hoặc khai báo quan hệ gốc; @AssociationOverride không làm việc này |
-| Muốn truy vấn theo quan hệ đã override | Dùng JPQL dựa trên tên thuộc tính Java, ví dụ w.primaryAssignment.assignee.id |
-| Schema production đã có cột khác | Cấu hình override khớp schema và quản lý migration nếu cần |
+| Rename foreign key column of an association inside `@Embeddable` | `@AssociationOverride(name = "...", joinColumns = @JoinColumn(...))` |
+| Override multiple associations at one embedded site | `@AssociationOverrides({...})` |
+| Rename String, BigDecimal, LocalDate column inside `@Embeddable` | `@AttributeOverride(name = "...", column = @Column(...))` |
+| Change join table name of a ManyToMany association | `@AssociationOverride(..., joinTable = @JoinTable(...))` |
+| Association inside a nested embeddable | Use dot-separated attribute path, e.g., `address.country` |
+| Two embedded fields of the same type and association | Each field gets its own column or join-table override |
+| Association with a composite foreign key | Declare multiple `@JoinColumn`s with matching `referencedColumnName` |
+| Need to change fetch, cascade, optional, or cardinality | Change design or original association declaration; `@AssociationOverride` cannot do this |
+| Query along an overridden association | Use JPQL with Java attribute names, e.g., `w.primaryAssignment.assignee.id` |
+| Production schema already has different columns | Configure overrides to match schema and manage migrations if needed |
 
-**Ghi đè ánh xạ quan hệ trong đối tượng nhúng** là công cụ giúp tái sử dụng một lớp **@Embeddable** chứa quan hệ entity mà vẫn ánh xạ đúng các khóa ngoại hoặc bảng liên kết của từng vị trí sử dụng. Hãy xác định chính xác **thuộc tính quan hệ**, **phía sở hữu**, **cấu trúc join**, **đường dẫn lồng nhau** và **ràng buộc của schema**. Khi phân biệt rõ @AssociationOverride với @AttributeOverride, bạn có thể thiết kế value object dùng lại mà vẫn giữ database mapping minh bạch và nhất quán.
+**Overriding association mappings in embedded objects** enables reusing an **@Embeddable** class containing entity associations while still mapping the right foreign keys or join tables at every usage site. Accurately identify **the association attribute**, **the owning side**, **join structure**, **nested paths**, and **schema constraints**. By clearly distinguishing `@AssociationOverride` from `@AttributeOverride`, you can design reusable value objects while keeping database mappings transparent and consistent.

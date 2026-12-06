@@ -1,33 +1,33 @@
-# Kiểm tra cấu hình, cổng, volume và giới hạn trước khi khởi chạy
+# Checking Configuration, Ports, Volumes, and Limits Before Launch
 
-Trước khi khởi chạy container, cần xác nhận image đúng phiên bản, cấu hình đã được render đầy đủ, cổng host không xung đột, volume trỏ tới đúng dữ liệu và quyền truy cập phù hợp, đồng thời CPU, memory cùng các giới hạn tiến trình nằm trong khả năng của host. Một cấu hình YAML hợp lệ chưa bảo đảm container có thể chạy an toàn: biến môi trường có thể bị nội suy thành chuỗi rỗng, port có thể vô tình mở ra mọi interface, volume có thể mount nhầm thư mục, còn memory limit quá thấp có thể khiến ứng dụng bị OOM ngay khi khởi động.
+Before launching a container, verify that the image is the right version, the configuration is fully rendered, host ports do not conflict, volumes point to the right data with proper access permissions, and CPU, memory, and process limits fit within host capacity. Valid YAML syntax alone does not guarantee a container can run safely: environment variables may interpolate to empty strings, ports may accidentally bind to all interfaces, volumes may mount the wrong directory, and overly low memory limits can trigger an immediate OOM kill at startup.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này tập trung vào bước preflight trước khi khởi chạy: kiểm tra cấu hình, cổng, volume và giới hạn tài nguyên để phát hiện sai lệch trước khi workload nhận traffic hoặc ghi dữ liệu.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on the preflight step before launch: checking configuration, ports, volumes, and resource limits to catch discrepancies before workloads receive traffic or write data.
 
-## 1. Mục tiêu của bước preflight
+## 1. Purpose of the preflight step
 
-Preflight là bước kiểm tra có hệ thống ngay trước khi tạo hoặc khởi chạy container. Mục tiêu là trả lời được các câu hỏi:
+Preflight is a systematic check immediately before creating or launching a container. Its goal is to answer:
 
-- Container sẽ chạy image nào, đúng digest và platform chưa?
-- Docker Compose đã hợp nhất đúng các file cấu hình và biến môi trường chưa?
-- Secret có được cung cấp qua cơ chế phù hợp không?
-- Port nào được publish, bind trên interface nào và có bị chiếm không?
-- Volume nào được mount, source có tồn tại và có đúng read/write mode không?
-- Process có UID/GID và quyền truy cập dữ liệu phù hợp không?
-- CPU, memory, PID, ulimit và các giới hạn khác có phù hợp với workload không?
-- Health check, dependency, restart policy và logging đã được cấu hình hợp lý chưa?
-- Có cấu hình nào vô tình cấp privileged, host namespace hoặc mount nhạy cảm không?
+- Which image will the container run—are the digest and platform correct?
+- Has Docker Compose merged configuration files and environment variables properly?
+- Are secrets supplied through an appropriate mechanism?
+- Which ports are published, on which interfaces are they bound, and are they already occupied?
+- Which volumes are mounted, do sources exist, and are read/write modes correct?
+- Does the process have the right UID/GID and data access permissions?
+- Are CPU, memory, PID, ulimit, and other limits appropriate for the workload?
+- Are health checks, dependencies, restart policies, and logging properly configured?
+- Do any settings inadvertently grant privileged mode, host namespaces, or sensitive mounts?
 
-Preflight không chỉ kiểm tra cú pháp. Nó xác nhận cấu hình cuối cùng mà Docker sẽ nhận, các tài nguyên host thực tế và các điều kiện cần để ứng dụng khởi động.
+Preflight goes beyond syntax checking. It verifies the final configuration Docker will receive, actual host resources, and prerequisites required for the application to start.
 
-## 2. Nhìn tổng thể các lớp cần kiểm tra
+## 2. Overview of layers to inspect
 
 ~~~text
-Nguồn cấu hình
+Configuration sources
 Dockerfile / Compose / env / secrets
               |
               v
-      Render và xác thực cấu hình
+   Render and validate config
               |
        +------+------+
        |      |      |
@@ -40,23 +40,23 @@ Dockerfile / Compose / env / secrets
        Resource limits
               |
               v
-    Security và dependencies
+   Security and dependencies
               |
               v
-       Preflight decision
-          /        \
-         v          v
-       PASS        FAIL
-         |          |
-         v          v
-     Create/run   Sửa cấu hình
+      Preflight decision
+         /        \
+        v          v
+      PASS        FAIL
+        |          |
+        v          v
+    Create/run  Fix config
 ~~~
 
-Nên thực hiện theo thứ tự từ cấu hình tĩnh đến kiểm tra tài nguyên host, rồi mới tạo container. Nếu một điều kiện quan trọng chưa đạt, dừng trước khi workload có thể ghi dữ liệu hoặc nhận traffic.
+Proceed in order from static configuration to host resource checks before creating the container. If any critical condition fails, stop before the workload can write data or receive traffic.
 
-## 3. Xác nhận đúng Docker context và host
+## 3. Confirming the right Docker context and host
 
-Trước hết, xác định Docker CLI đang thao tác với daemon nào:
+First, determine which daemon the Docker CLI is talking to:
 
 ~~~bash
 docker context show
@@ -65,37 +65,37 @@ docker version
 docker info
 ~~~
 
-Docker CLI có thể kết nối local daemon, remote daemon hoặc Docker Desktop. Một port đang rảnh trên máy người dùng không có nghĩa port đó rảnh trên remote host. Đường dẫn bind mount cũng được diễn giải theo môi trường của daemon, không nhất thiết theo máy đang chạy CLI.
+The Docker CLI may connect to a local daemon, a remote daemon, or Docker Desktop. A free port on a user's workstation does not mean that port is free on the remote host. Bind mount paths are also interpreted relative to the daemon's environment, not necessarily the machine running the CLI.
 
-Ghi lại:
+Record:
 
-- Docker context và endpoint.
+- Docker context and endpoint.
 - Docker Engine version.
-- Operating system và architecture.
+- Operating system and architecture.
 - Storage driver.
-- Cgroup driver và cgroup version.
+- Cgroup driver and cgroup version.
 - Docker Root Dir.
-- Runtime mặc định.
+- Default runtime.
 
-Nếu đang triển khai lên host từ xa, mọi kiểm tra port, filesystem, disk capacity và resource phải thực hiện trên host chạy daemon.
+When deploying to a remote host, all port, filesystem, disk capacity, and resource checks must be performed on the host running the daemon.
 
-## 4. Xác định image và artifact sẽ khởi chạy
+## 4. Identifying the image and artifact to launch
 
-Không nên chỉ dựa vào tag có thể thay đổi như latest. Xác nhận image reference, tag, digest và platform.
+Do not rely solely on mutable tags like latest. Confirm the image reference, tag, digest, and platform.
 
-Liệt kê image local:
+List local images:
 
 ~~~bash
 docker image ls
 ~~~
 
-Kiểm tra metadata:
+Inspect metadata:
 
 ~~~bash
 docker image inspect example/api:1.4.2
 ~~~
 
-Xem các trường quan trọng:
+Inspect key fields:
 
 ~~~bash
 docker image inspect --format \
@@ -103,67 +103,67 @@ docker image inspect --format \
   example/api:1.4.2
 ~~~
 
-Nếu triển khai theo digest:
+If deploying by digest:
 
 ~~~bash
 docker pull registry.example.com/team/api@sha256:0123456789abcdef
 ~~~
 
-Digest trong ví dụ phải được thay bằng digest đã xác minh từ registry. Dùng digest giúp liên kết kết quả kiểm thử, scan và triển khai với cùng một artifact bất biến.
+The digest in the example must be replaced with the verified digest from the registry. Using digests ties test results, scans, and deployments to the same immutable artifact.
 
-Kiểm tra platform:
+Check the platform:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:1.4.2
 docker info
 ~~~
 
-Xác nhận image có manifest cho platform của host hoặc platform đã chọn. Sai kiến trúc có thể khiến process không khởi chạy dù pull và create thành công.
+Confirm the image provides a manifest for the host's platform or the selected platform. An architecture mismatch can prevent the process from starting even if pull and create succeed.
 
-## 5. Kiểm tra cấu hình Docker Compose đã render
+## 5. Checking the rendered Docker Compose configuration
 
-Compose có thể nhận cấu hình từ nhiều nguồn:
+Compose can pull configuration from multiple sources:
 
-- compose.yaml hoặc docker-compose.yml.
-- File override theo môi trường.
-- File .env để nội suy biến.
-- Biến môi trường của shell.
-- Secret/config được khai báo riêng.
-- Profile được bật khi chạy.
+- compose.yaml or docker-compose.yml.
+- Environment-specific override files.
+- .env files for variable interpolation.
+- Shell environment variables.
+- Separately declared secrets/configs.
+- Enabled profiles at runtime.
 
-Kiểm tra cấu hình cuối cùng:
+Inspect the final configuration:
 
 ~~~bash
 docker compose config
 ~~~
 
-Nếu dùng nhiều file:
+If using multiple files:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.prod.yaml config
 ~~~
 
-Nếu bật profile:
+If enabling a profile:
 
 ~~~bash
 docker compose --profile production config
 ~~~
 
-Lệnh config hiển thị mô hình Compose sau khi merge và interpolate. Nó giúp phát hiện:
+The config command outputs the Compose model after merging and interpolation. It helps catch:
 
-- Sai tên service hoặc image.
-- Biến chưa được khai báo.
-- Port mapping sai.
-- Volume source/target không đúng.
-- Resource limit không được render như mong đợi.
-- File override ghi đè cấu hình production.
-- Profile khiến service cần thiết không được bật.
+- Wrong service names or images.
+- Undeclared variables.
+- Incorrect port mappings.
+- Wrong volume sources/targets.
+- Resource limits not rendering as expected.
+- Override files overwriting production settings.
+- Profiles causing needed services not to be enabled.
 
-Output có thể chứa giá trị environment nhạy cảm. Không đưa nguyên output vào ticket hoặc log công khai nếu có password, token hay secret. Dùng cơ chế kiểm tra đã che dữ liệu nhạy cảm khi cần chia sẻ.
+Output may include sensitive environment values. Do not paste full output into tickets or public logs if it contains passwords, tokens, or secrets. Use inspection checks that mask sensitive data when sharing.
 
-## 6. Kiểm tra biến môi trường và interpolation
+## 6. Checking environment variables and interpolation
 
-Compose hỗ trợ nội suy biến như:
+Compose supports variable interpolation such as:
 
 ~~~yaml
 services:
@@ -174,26 +174,26 @@ services:
       DATABASE_HOST: db.internal
 ~~~
 
-Các dạng nội suy thường gặp gồm biến bắt buộc, giá trị mặc định khi chưa đặt và giá trị mặc định khi biến rỗng. Dùng cú pháp yêu cầu biến để Compose dừng sớm khi thiếu cấu hình thiết yếu, thay vì âm thầm truyền chuỗi rỗng vào ứng dụng.
+Common interpolation forms include required variables, defaults when unset, and defaults when empty. Use required-variable syntax so Compose fails early when essential configuration is missing rather than silently passing empty strings into the app.
 
-Biến nội suy được lấy từ môi trường shell và file .env theo quy tắc Compose. Không giả định file env_file trong service cũng là nguồn cho mọi phép nội suy của Compose.
+Interpolated variables come from shell environment variables and .env files according to Compose rules. Do not assume a service's env_file also supplies every Compose interpolation variable.
 
-Kiểm tra biến bắt buộc trước deploy. Xác nhận giá trị sau khi render mà không làm lộ secret.
+Check required variables before deployment. Verify rendered values without exposing secrets.
 
-Không truyền secret dưới dạng build arg hoặc environment nếu có cơ chế secret phù hợp. Giá trị environment có thể được đọc qua Docker inspect bởi người có quyền truy cập daemon.
+Do not pass secrets as build args or environment variables when a proper secret mechanism exists. Environment values can be read via Docker inspect by anyone with daemon access.
 
-## 7. Kiểm tra secret và file cấu hình nhạy cảm
+## 7. Checking secrets and sensitive configuration files
 
-Trước khi chạy, xác nhận:
+Before launching, confirm:
 
-- Secret được lấy từ secret manager hoặc cơ chế quản lý secret được tổ chức phê duyệt.
-- File secret tồn tại trên host/secret provider và có permission phù hợp.
-- Container chỉ nhận secret cần cho service đó.
-- Không commit secret vào repository hoặc build context.
-- Không ghi secret vào command line, Dockerfile layer hoặc log.
-- Có quy trình rotate và thu hồi credential.
+- Secrets come from an approved secret manager or secret management mechanism.
+- Secret files exist on the host/secret provider with proper permissions.
+- Each container receives only the secrets needed for that service.
+- No secrets are committed to repositories or build contexts.
+- No secrets are written into command lines, Dockerfile layers, or logs.
+- Credential rotation and revocation procedures exist.
 
-Với Compose secrets:
+With Compose secrets:
 
 ~~~yaml
 services:
@@ -207,19 +207,19 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Ứng dụng cần đọc secret từ đường dẫn được mount, thường dưới /run/secrets. Hành vi và mức bảo vệ phụ thuộc triển khai Compose/platform; file-based Compose secret không tương đương mọi tính năng secret manager của orchestrator.
+The app must read the secret from the mounted path, typically under /run/secrets. Behavior and protection levels depend on the Compose/platform implementation; file-based Compose secrets are not equivalent to every feature of an orchestrator's secret manager.
 
-Kiểm tra source file có tồn tại, quyền đọc của process và không in nội dung secret khi debug.
+Verify the source file exists, process read permissions are valid, and secrets are never printed while debugging.
 
-## 8. Kiểm tra port mapping
+## 8. Checking port mappings
 
-Port mapping có dạng:
+A port mapping takes the form:
 
 ~~~text
 HOST_IP:HOST_PORT:CONTAINER_PORT
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -229,107 +229,107 @@ services:
       - "127.0.0.1:8080:8080"
 ~~~
 
-Trong ví dụ, port 8080 trên loopback của host được chuyển tới port 8080 trong container. Ứng dụng bên trong container phải lắng nghe trên địa chỉ phù hợp, thường là 0.0.0.0 trong network namespace của container.
+In this example, port 8080 on host loopback is forwarded to port 8080 in the container. The app inside the container must listen on an appropriate address, typically 0.0.0.0 within the container's network namespace.
 
-Nếu chỉ định:
+If you specify:
 
 ~~~yaml
 ports:
   - "8080:8080"
 ~~~
 
-Docker thường publish trên mọi địa chỉ host phù hợp. Điều này có thể làm dịch vụ truy cập được từ các interface ngoài dự kiến, tùy firewall và network environment.
+Docker typically publishes on all applicable host addresses. This can make the service reachable from unintended interfaces depending on firewalls and the network environment.
 
-Trước khi publish, xác định:
+Before publishing, determine:
 
-- Client nào cần truy cập service.
-- Chỉ truy cập localhost, private network hay Internet.
-- Host IP nào được phép bind.
-- Host port có bị service khác sử dụng không.
-- Firewall/security group có cho phép traffic không.
-- Reverse proxy hoặc ingress đã quản lý TLS/auth chưa.
+- Which clients need access to the service.
+- Whether access should be localhost-only, private network, or Internet.
+- Which host IPs are allowed to bind.
+- Whether the host port is already used by another service.
+- Whether firewalls/security groups allow the traffic.
+- Whether a reverse proxy or ingress already handles TLS/auth.
 
-Không publish port chỉ vì ứng dụng có EXPOSE trong Dockerfile. EXPOSE là metadata, không tự mở port trên host.
+Do not publish a port merely because the app has EXPOSE in its Dockerfile. EXPOSE is metadata and does not automatically open a port on the host.
 
-## 9. Phát hiện xung đột port trước khi khởi chạy
+## 9. Detecting port conflicts before launch
 
-Trên Linux host:
+On a Linux host:
 
 ~~~bash
 ss -ltnp
 ss -lunp
 ~~~
 
-Kiểm tra các container đang publish port:
+Check containers currently publishing ports:
 
 ~~~bash
 docker ps --format "table {{.Names}}\t{{.Ports}}"
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-NetTCPConnection -State Listen
 ~~~
 
-Nếu port đã được sử dụng:
+If a port is already in use:
 
-1. Xác định process hoặc container sở hữu port.
-2. Xác định service đó có cần tiếp tục chạy không.
-3. Chọn host port khác hoặc thay đổi topology.
-4. Kiểm tra firewall và reverse proxy sau khi đổi.
+1. Identify the process or container owning the port.
+2. Determine whether that service needs to keep running.
+3. Choose a different host port or adjust the topology.
+4. Check firewalls and reverse proxies after changing.
 
-Không dừng một process chỉ vì nó giữ port nếu chưa xác định chủ sở hữu và ảnh hưởng.
+Do not stop a process just because it holds a port without first identifying its owner and impact.
 
-## 10. Phân biệt port trong container và port trên host
+## 10. Distinguishing container ports and host ports
 
-Container có network namespace riêng trong bridge mode. Ứng dụng lắng nghe port bên trong container, còn host port được publish để client bên ngoài truy cập.
+A container has its own network namespace in bridge mode. The app listens on a port inside the container, while the host port is published for external client access.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 ports:
   - "127.0.0.1:8081:8080"
 ~~~
 
-Client trên host truy cập 127.0.0.1:8081; Docker chuyển traffic tới port 8080 trong container.
+Clients on the host connect to 127.0.0.1:8081; Docker forwards traffic to port 8080 inside the container.
 
-Nếu ứng dụng chỉ bind 127.0.0.1:8080 bên trong container, traffic được chuyển tới interface container có thể không đến được socket đó. Cấu hình ứng dụng thường cần bind 0.0.0.0:8080.
+If the app only binds 127.0.0.1:8080 inside the container, traffic forwarded to the container interface may fail to reach that socket. Application configuration usually needs to bind 0.0.0.0:8080.
 
-Kiểm tra sau khi container chạy:
+Verify after the container starts:
 
 ~~~bash
 docker port api
 docker inspect --format '{{json .NetworkSettings.Ports}}' api
 ~~~
 
-Đừng nhầm cổng ứng dụng listen với cổng host publish.
+Do not confuse the port the application listens on with the published host port.
 
-## 11. Kiểm tra exposure và giao thức
+## 11. Checking exposure and protocols
 
-Port publish không tự cung cấp TLS, authentication hay authorization. Trước khi khởi chạy:
+Publishing a port does not provide TLS, authentication, or authorization. Before launch:
 
-- Xác định service có chứa dữ liệu hoặc thao tác nhạy cảm không.
-- Đặt authentication/authorization ở ứng dụng hoặc gateway.
-- Dùng TLS ở đúng điểm kết thúc kết nối.
-- Hạn chế bind host IP và firewall rule.
-- Tránh expose cổng quản trị, debug hoặc metrics ra Internet.
-- Không dùng host network nếu bridge/user-defined network đáp ứng nhu cầu.
+- Determine whether the service handles sensitive data or operations.
+- Place authentication/authorization in the app or gateway.
+- Terminate TLS at the appropriate connection boundary.
+- Restrict bound host IPs and firewall rules.
+- Avoid exposing admin, debug, or metrics ports to the Internet.
+- Do not use host networking if a bridge/user-defined network meets requirements.
 
-Nếu reverse proxy đứng trước ứng dụng, thường chỉ cần publish port proxy và giữ backend trên network riêng. Tránh publish trực tiếp mọi port nội bộ.
+If a reverse proxy sits in front of the app, typically publish only the proxy port and keep backends on a private network. Avoid publishing every internal port directly.
 
-## 12. Kiểm tra loại volume và source path
+## 12. Checking volume types and source paths
 
-Compose hỗ trợ nhiều loại mount:
+Compose supports multiple mount types:
 
-| Loại | Mục đích | Kiểm tra trước launch |
+| Type | Purpose | Pre-launch checks |
 |---|---|---|
-| Bind mount | Gắn path cụ thể của host | Source path, ownership, ACL, SELinux label |
-| Named volume | Docker quản lý dữ liệu lâu dài | Volume name, driver, lifecycle, owner |
-| tmpfs | Dữ liệu tạm trong memory | Dung lượng, mount options, tính không bền vững |
-| Volume plugin | Storage bên ngoài | Driver, endpoint, credential và availability |
+| Bind mount | Attaches a specific host path | Source path, ownership, ACLs, SELinux labels |
+| Named volume | Docker-managed persistent data | Volume name, driver, lifecycle, owner |
+| tmpfs | Temporary in-memory data | Capacity, mount options, non-persistence |
+| Volume plugin | External storage | Driver, endpoint, credentials, and availability |
 
-Bind mount ví dụ:
+Bind mount example:
 
 ~~~yaml
 services:
@@ -341,7 +341,7 @@ services:
         read_only: true
 ~~~
 
-Source path tương đối được phân giải theo quy tắc Compose và vị trí file cấu hình/project. Kiểm tra path thực tế trên host của Docker daemon, đặc biệt khi dùng remote context hoặc Docker Desktop.
+Relative source paths are resolved per Compose rules and config/project location. Verify actual paths on the Docker daemon's host, especially with remote contexts or Docker Desktop.
 
 Named volume:
 
@@ -355,27 +355,27 @@ volumes:
   app-data:
 ~~~
 
-Kiểm tra volume hiện có:
+Inspect existing volumes:
 
 ~~~bash
 docker volume ls
 docker volume inspect app-data
 ~~~
 
-Không nhầm named volume với thư mục bind mount. Named volume có lifecycle do Docker quản lý; xóa volume có thể làm mất dữ liệu bền vững.
+Do not confuse named volumes with bind mount directories. Named volumes have lifecycles managed by Docker; deleting a volume can cause persistent data loss.
 
-## 13. Kiểm tra source path của bind mount
+## 13. Checking bind mount source paths
 
-Trước khi khởi chạy, xác nhận:
+Before launch, confirm:
 
-- Source path tồn tại trên host.
-- Path trỏ tới đúng thư mục hoặc file.
-- Đường dẫn không bị typo hoặc phân giải thành thư mục khác.
-- Filesystem đã mount và sẵn sàng.
-- User của Docker daemon có thể truy cập source nếu môi trường yêu cầu.
-- Path không trỏ nhầm vào thư mục rỗng do cú pháp mount tự tạo.
+- The source path exists on the host.
+- The path points to the intended directory or file.
+- There are no typos or unexpected path resolutions.
+- The filesystem is mounted and ready.
+- The Docker daemon user can access the source if required by the environment.
+- The path does not point to an empty directory auto-created by mount syntax.
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 ls -ldn /srv/app/config /srv/app/data
@@ -384,23 +384,23 @@ df -h /srv/app/data
 df -i /srv/app/data
 ~~~
 
-Với cú pháp -v, một số trường hợp source path không tồn tại có thể được tạo thành thư mục. Cú pháp --mount thường báo lỗi nếu bind source path không tồn tại. Chọn cú pháp phù hợp và xác minh source trước.
+With -v syntax, a non-existent source path may in some cases be auto-created as a directory. --mount syntax usually throws an error if a bind source path does not exist. Choose appropriate syntax and verify sources beforehand.
 
-## 14. Kiểm tra quyền truy cập volume
+## 14. Checking volume access permissions
 
-Xác định UID/GID mà process sẽ dùng:
+Identify the UID/GID the process will use:
 
 ~~~bash
 docker image inspect --format '{{.Config.User}}' example/api:1.4.2
 ~~~
 
-Nếu Compose override user, kiểm tra cấu hình cuối:
+If Compose overrides user, check the final config:
 
 ~~~bash
 docker compose config
 ~~~
 
-Kiểm tra owner/group và mode của source:
+Check source owner/group and mode:
 
 ~~~bash
 stat -c '%u:%g %a %n' /srv/app/data
@@ -408,13 +408,13 @@ namei -l /srv/app/data
 getfacl -p /srv/app/data
 ~~~
 
-Với Linux, kernel kiểm tra UID/GID số. Username trong container không tự động tương ứng username trên host. Cần xét supplementary groups, ACL, SELinux/AppArmor và user namespace mapping nếu có.
+On Linux, the kernel checks numeric UID/GID. Usernames inside the container do not automatically map to host usernames. Consider supplementary groups, ACLs, SELinux/AppArmor, and user namespace mapping if enabled.
 
-Không dùng chmod 777 hoặc chạy ứng dụng bằng root để bỏ qua preflight. Chọn UID/GID, group hoặc ACL cần thiết và kiểm tra bằng đúng process identity.
+Do not use chmod 777 or run the app as root to bypass preflight checks. Choose the necessary UID/GID, groups, or ACLs and test with the exact process identity.
 
-## 15. Kiểm tra read-only và read-write mount
+## 15. Checking read-only and read-write mounts
 
-Các dữ liệu cấu hình, chứng thư và file chỉ cần đọc nên được mount read-only khi có thể:
+Config data, certificates, and read-only files should be mounted read-only whenever possible:
 
 ~~~yaml
 services:
@@ -424,15 +424,15 @@ services:
       - app-data:/var/lib/app
 ~~~
 
-Volume app-data vẫn có thể ghi; config được mount read-only. Cách này giảm nguy cơ ứng dụng bị xâm nhập sửa cấu hình host.
+The app-data volume remains writable; config is mounted read-only. This reduces the risk of a compromised app modifying host configuration.
 
-Xác minh:
+Verify:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api
 ~~~
 
-Ngoài mount read-only, có thể bật root filesystem read-only:
+Besides read-only mounts, you can enable a read-only root filesystem:
 
 ~~~yaml
 services:
@@ -442,27 +442,27 @@ services:
       - /tmp:rw,noexec,nosuid,size=64m
 ~~~
 
-Ứng dụng cần ghi vào các path đã thiết kế như volume data hoặc tmpfs. Kiểm tra mọi path runtime như cache, PID file, temporary file và log trước khi bật read_only.
+Applications need to write to designated paths such as data volumes or tmpfs. Check all runtime paths such as caches, PID files, temporary files, and logs before enabling read_only.
 
-## 16. Kiểm tra dữ liệu hiện có và nguy cơ mount che dữ liệu
+## 16. Checking existing data and mount-shadowing risks
 
-Mount vào một đường dẫn trong container sẽ che nội dung image tại target path trong thời gian mount.
+Mounting onto a path inside a container shadows the image's contents at that target path for the duration of the mount.
 
-Ví dụ image chứa file mặc định trong /app/config, nhưng bind mount thư mục host rỗng vào /app/config. Ứng dụng có thể không tìm thấy file dù file vẫn tồn tại trong image layer.
+For example, an image contains default files in /app/config, but you bind-mount an empty host directory onto /app/config. The app may fail to find those files even though they exist in the image layer.
 
-Trước launch:
+Before launch:
 
-- Kiểm tra nội dung source path.
-- Xác nhận target path chính xác.
-- Xác định mount có che file mặc định cần thiết không.
-- Kiểm tra volume đã tồn tại từ lần triển khai trước chưa.
-- Xác định dữ liệu cần migrate hoặc backup trước khi thay mount.
+- Inspect source path contents.
+- Confirm the exact target path.
+- Check whether the mount shadows needed default files.
+- Check if a volume already exists from a previous deployment.
+- Identify data needing migration or backup before changing mounts.
 
-Với named volume mới, Docker có thể copy dữ liệu có sẵn từ image vào volume theo hành vi khởi tạo mặc định. Volume đã tồn tại sẽ giữ dữ liệu riêng. Không giả định mỗi lần recreate container sẽ khởi tạo lại volume từ image.
+With a new named volume, Docker may copy pre-existing image data into the volume per default initialization behavior. Existing volumes retain their own data. Do not assume each container recreation re-initializes the volume from the image.
 
-## 17. Kiểm tra dung lượng volume và filesystem
+## 17. Checking volume capacity and filesystems
 
-Trước khi chạy workload ghi dữ liệu, kiểm tra dung lượng và inode:
+Before running write-heavy workloads, check capacity and inodes:
 
 ~~~bash
 df -h /srv/app/data
@@ -470,28 +470,28 @@ df -i /srv/app/data
 docker system df
 ~~~
 
-Xem filesystem backing:
+Inspect backing filesystems:
 
 ~~~bash
 findmnt -T /srv/app/data
 lsblk -o NAME,MAJ:MIN,TYPE,SIZE,FSTYPE,MOUNTPOINTS
 ~~~
 
-Với NFS/CIFS hoặc volume plugin, cần kiểm tra capacity, quota và availability ở storage server. Host có dung lượng trống không đồng nghĩa remote volume có đủ quota.
+For NFS/CIFS or volume plugins, check capacity, quotas, and availability on the storage server. Free space on the host does not guarantee sufficient quota on a remote volume.
 
-Đối với database, queue hoặc ứng dụng ghi nhiều, xác định:
+For databases, queues, or write-intensive apps, determine:
 
-- Dung lượng dữ liệu hiện tại.
-- Tốc độ tăng trưởng dự kiến.
-- Dung lượng dành cho log, index, WAL và temporary files.
-- Quota hoặc giới hạn storage.
-- Chính sách backup và retention.
+- Current data size.
+- Expected growth rate.
+- Space reserved for logs, indexes, WAL, and temporary files.
+- Storage quotas or limits.
+- Backup and retention policies.
 
-Không dùng Docker image cleanup hoặc volume prune để xử lý thiếu dung lượng khi chưa xác định dữ liệu nào có thể xóa.
+Do not use Docker image cleanup or volume prune to resolve disk exhaustion without verifying which data is safe to delete.
 
-## 18. Kiểm tra CPU limit
+## 18. Checking CPU limits
 
-CPU limit thường được biểu diễn bằng quota/period hoặc số CPU tương đương. Trong Compose, có thể cấu hình:
+CPU limits are commonly expressed as quota/period or equivalent CPU count. In Compose, you can configure:
 
 ~~~yaml
 services:
@@ -500,7 +500,7 @@ services:
     cpus: 1.5
 ~~~
 
-Hoặc dùng các thuộc tính CPU khác theo Compose Specification và nền tảng:
+Or use other CPU attributes depending on Compose Specification and platform:
 
 ~~~yaml
 services:
@@ -510,17 +510,17 @@ services:
     cpu_quota: 150000
 ~~~
 
-Quota 150000 trên period 100000 tương đương khoảng 1.5 CPU thời gian trong mỗi period, nếu kernel/controller hỗ trợ cấu hình đó.
+A quota of 150000 per 100000 period corresponds to roughly 1.5 CPUs' worth of time per period, if supported by the kernel/controller.
 
-Kiểm tra cấu hình cuối bằng docker compose config và inspect container sau create. Không chỉ nhìn giá trị YAML ban đầu.
+Verify the final config with docker compose config and inspect the container after creation. Do not look only at initial YAML values.
 
-CPU limit quá thấp có thể làm startup chậm, health check timeout hoặc ứng dụng không đạt throughput. Cân nhắc CPU reservation/weight và hard limit theo workload, đồng thời kiểm tra CPU của host.
+Overly low CPU limits can slow startup, time out health checks, or prevent the app from meeting throughput targets. Balance CPU reservations/weights and hard limits for the workload, and check host CPU capacity.
 
-## 19. Kiểm tra memory limit và memory reservation
+## 19. Checking memory limits and reservations
 
-Memory limit là giới hạn cứng đối với lượng memory cgroup cho phép workload sử dụng. Khi vượt ngưỡng, kernel có thể kích hoạt OOM kill.
+A memory limit is a hard cap on cgroup memory usage allowed for the workload. Exceeding it can trigger the kernel OOM killer.
 
-Ví dụ Compose:
+Compose example:
 
 ~~~yaml
 services:
@@ -530,22 +530,22 @@ services:
     mem_reservation: 512m
 ~~~
 
-Tên trường và semantics có thể phụ thuộc Compose version, deploy mode và engine. Xác minh bằng docker compose config, docker inspect và cgroup thực tế.
+Field names and semantics may depend on Compose version, deploy mode, and engine. Verify with docker compose config, docker inspect, and actual cgroups.
 
-Khi chọn memory limit, tính đến:
+When choosing a memory limit, account for:
 
-- Heap hoặc runtime memory của ứng dụng.
-- Native memory, thread stack và buffer.
-- Cache và page cache tính vào cgroup theo cơ chế kernel.
-- Sidecar/helper process nếu có.
-- Startup peak, migration và warm-up.
-- Số replica chạy đồng thời trên cùng host.
+- Application heap or runtime memory.
+- Native memory, thread stacks, and buffers.
+- Cache and page cache charged to the cgroup by the kernel.
+- Sidecar/helper processes, if any.
+- Startup peaks, migrations, and warm-up.
+- Number of concurrent replicas on the same host.
 
-Đặt limit bằng đúng mức sử dụng trung bình thường không đủ. Phải có headroom cho peak và kiểm tra OOM behavior.
+Setting the limit equal to average usage is usually insufficient. Include headroom for peaks and verify OOM behavior.
 
-## 20. Kiểm tra memory của host và tổng ngân sách
+## 20. Checking host memory and total budget
 
-Kiểm tra host:
+Inspect the host:
 
 ~~~bash
 free -h
@@ -553,23 +553,23 @@ docker stats
 docker info
 ~~~
 
-Đánh giá tổng ngân sách:
+Evaluate the total budget:
 
 ~~~text
-Memory khả dụng cho workload
-  = Memory host
-  - OS và daemon
-  - workload hiện hữu
-  - dự phòng cho peak và vận hành
+Memory available for workload
+  = Host memory
+  - OS and daemon
+  - Existing workloads
+  - Headroom for peaks and operations
 ~~~
 
-Tổng memory limit của các container có thể lớn hơn RAM vật lý nếu hệ thống overcommit. Điều đó không có nghĩa mọi container có thể đồng thời dùng hết limit.
+The sum of container memory limits can exceed physical RAM if the system overcommits. That does not mean every container can simultaneously consume up to its limit.
 
-Nếu nhiều service khởi động cùng lúc, startup peak có thể gây OOM dù mức sử dụng ổn định sau đó thấp hơn. Xem xét giới hạn concurrency, thứ tự start và resource headroom.
+If multiple services start simultaneously, startup peaks can trigger OOM even when steady-state usage is lower. Consider limiting concurrency, start ordering, and resource headroom.
 
-## 21. Kiểm tra PID limit và ulimit
+## 21. Checking PID limits and ulimits
 
-Ứng dụng có thể tạo nhiều process/thread, mở file descriptor hoặc socket. Giới hạn PID:
+Applications may spawn multiple processes/threads and open file descriptors or sockets. PID limit:
 
 ~~~yaml
 services:
@@ -578,7 +578,7 @@ services:
     pids_limit: 200
 ~~~
 
-Ulimit có thể cấu hình:
+Ulimits can be configured:
 
 ~~~yaml
 services:
@@ -590,33 +590,33 @@ services:
         hard: 8192
 ~~~
 
-Trước launch, kiểm tra:
+Before launch, check:
 
-- Số worker/process tối đa của ứng dụng.
-- Số thread và connection đồng thời.
-- File descriptor cần cho socket, log, file dữ liệu.
-- Giới hạn process của host và cgroup.
-- Ulimit được Docker daemon/runtime chấp nhận.
+- Maximum workers/processes for the app.
+- Concurrent threads and connections.
+- File descriptors needed for sockets, logs, and data files.
+- Host and cgroup process limits.
+- Ulimits accepted by the Docker daemon/runtime.
 
-Giới hạn quá thấp có thể gây lỗi fork, không tạo được thread, EMFILE hoặc từ chối kết nối. Giới hạn quá cao cũng có thể làm một workload chiếm tài nguyên host.
+Overly low limits can cause fork errors, inability to spawn threads, EMFILE, or connection rejections. Overly high limits can allow a single workload to exhaust host resources.
 
-## 22. Kiểm tra I/O và storage constraints
+## 22. Checking I/O and storage constraints
 
-Nếu container có block I/O limit hoặc weight, kiểm tra:
+If containers have block I/O limits or weights, verify:
 
-- Device path có đúng block device backing volume không.
-- Kernel và cgroup controller có hỗ trợ không.
-- Volume có nằm trên thiết bị đó không.
-- BPS/IOPS có đủ cho startup, recovery và workload bình thường không.
-- Weight có ý nghĩa trong môi trường tranh chấp thực tế không.
+- The device path matches the actual block device backing the volume.
+- Kernel and cgroup controllers support them.
+- The volume resides on that device.
+- BPS/IOPS suffice for startup, recovery, and normal workloads.
+- Weights behave meaningfully under actual contention.
 
-Không áp giới hạn I/O chỉ dựa trên tên mount point. Xác định thiết bị bằng findmnt và lsblk trên host.
+Do not apply I/O limits based solely on mount point names. Identify devices with findmnt and lsblk on the host.
 
-Với database, I/O limit quá thấp có thể làm chậm recovery, WAL flush, checkpoint hoặc health check. Kiểm tra latency và queue cùng throughput.
+For databases, overly low I/O limits can slow recovery, WAL flushes, checkpoints, or health checks. Check latency and queue depth alongside throughput.
 
-## 23. Kiểm tra restart policy và health check
+## 23. Checking restart policies and health checks
 
-Restart policy quyết định Docker xử lý container khi process chính thoát:
+Restart policies govern how Docker handles a container when its main process exits:
 
 ~~~yaml
 services:
@@ -625,7 +625,7 @@ services:
     restart: unless-stopped
 ~~~
 
-Các policy thường gặp gồm no, on-failure, always và unless-stopped. Chọn theo vòng đời service và cách hệ thống vận hành.
+Common policies include no, on-failure, always, and unless-stopped. Choose according to service lifecycle and operational workflow.
 
 Health check:
 
@@ -641,13 +641,13 @@ services:
       start_period: 20s
 ~~~
 
-Xác nhận healthcheck executable có trong image và có thể chạy bằng user của container. Start period cần đủ cho ứng dụng khởi tạo, nhưng không nên kéo dài để che lỗi readiness.
+Confirm the healthcheck executable exists in the image and can run under the container's user. The start period should allow initialization time without being long enough to mask readiness failures.
 
-Unhealthy không đồng nghĩa process đã exited. Restart policy thường phản ứng với process exit, không tự động restart mọi container chỉ vì health status unhealthy.
+Unhealthy does not mean the process exited. Restart policies usually react to process exits, not automatically restarting containers merely because health status becomes unhealthy.
 
-## 24. Kiểm tra dependency và thứ tự khởi chạy
+## 24. Checking dependencies and startup order
 
-Một service có thể cần database, cache, message broker hoặc service discovery. Compose có thể khai báo dependency:
+A service may depend on a database, cache, message broker, or service discovery. Compose can declare dependencies:
 
 ~~~yaml
 services:
@@ -666,30 +666,30 @@ services:
       retries: 5
 ~~~
 
-depends_on với điều kiện healthy có thể điều phối việc khởi chạy trong Compose, nhưng không thay thế retry logic của ứng dụng. Dependency có thể mất kết nối sau khi API đã chạy.
+depends_on with the healthy condition coordinates startup in Compose, but does not replace application retry logic. Dependencies can still disconnect after the API has started.
 
-Trước launch:
+Before launch:
 
-- Xác nhận service dependency được khai báo và nằm trên network phù hợp.
-- Xác nhận DNS service name.
-- Xác nhận credential và secret.
-- Kiểm tra health check thực sự phản ánh readiness cần thiết.
-- Ứng dụng có retry/backoff và xử lý reconnect không?
+- Verify service dependencies are declared and on the right networks.
+- Verify service DNS names.
+- Verify credentials and secrets.
+- Check that health checks actually reflect needed readiness.
+- Does the app implement retry/backoff and reconnect handling?
 
-## 25. Kiểm tra security options trước launch
+## 25. Checking security options before launch
 
-Kiểm tra các tùy chọn có thể làm tăng quyền:
+Inspect options that elevate privileges:
 
 - privileged.
-- network_mode: host, pid: host, ipc: host hoặc cgroup namespace host.
-- devices và device_cgroup_rules.
-- cap_add và cap_drop.
+- network_mode: host, pid: host, ipc: host, or host cgroup namespace.
+- devices and device_cgroup_rules.
+- cap_add and cap_drop.
 - security_opt.
-- bind mount host path ở chế độ ghi.
-- Docker socket hoặc host filesystem.
-- user và user namespace.
+- Read-write bind mounts of host paths.
+- Docker socket or host filesystem mounts.
+- user and user namespaces.
 
-Với service thông thường, ưu tiên:
+For standard services, prefer:
 
 ~~~yaml
 services:
@@ -705,19 +705,19 @@ services:
       - /tmp:rw,noexec,nosuid,size=64m
 ~~~
 
-Chỉ thêm capability, device hoặc host namespace khi có yêu cầu kỹ thuật cụ thể. Kiểm tra quyền mount và dữ liệu trước khi khởi chạy.
+Add capabilities, devices, or host namespaces only when specifically technically justified. Check mount and data permissions before launch.
 
-## 26. Kiểm tra logging trước khi khởi chạy
+## 26. Checking logging before launch
 
-Ứng dụng nên ghi log ra stdout/stderr hoặc có cấu hình logging driver phù hợp. Xác nhận:
+Applications should write logs to stdout/stderr or use an appropriate logging driver. Confirm:
 
-- Log không chứa password, token hoặc secret.
-- Có rotation hoặc giới hạn dung lượng log.
-- Logging driver hoạt động trên daemon.
-- Log destination có đủ dung lượng.
-- Quyền ghi log file nếu ứng dụng ghi file riêng.
+- Logs do not contain passwords, tokens, or secrets.
+- Log rotation or size limits are configured.
+- The logging driver works on the daemon.
+- The log destination has sufficient disk space.
+- File write permissions exist if the app writes separate log files.
 
-Ví dụ giới hạn log local:
+Example local log limits:
 
 ~~~yaml
 services:
@@ -730,11 +730,11 @@ services:
         max-file: "3"
 ~~~
 
-Tên driver và option cần được kiểm tra theo Docker Engine. Log không được rotate có thể làm đầy filesystem host.
+Driver names and options must be verified against the Docker Engine. Unrotated logs can fill the host filesystem.
 
-## 27. Kiểm tra cấu hình Compose hoàn chỉnh
+## 27. Reviewing a complete Compose configuration
 
-Ví dụ service có preflight rõ ràng:
+Example service with clear preflight setup:
 
 ~~~yaml
 services:
@@ -777,53 +777,53 @@ networks:
     driver: bridge
 ~~~
 
-Đây là cấu hình minh họa. Các trường resource và health check phải được xác nhận với phiên bản Compose/Engine đang dùng. Source ./config phải tồn tại trong môi trường của daemon; UID 10001 phải có quyền đọc; thư mục dữ liệu volume phải được khởi tạo phù hợp; port 8080 host phải rảnh và chỉ bind loopback theo yêu cầu.
+This is an illustrative configuration. Resource and health check fields must be verified against the Compose/Engine version in use. Source ./config must exist in the daemon's environment; UID 10001 must have read access; volume data directories must be properly initialized; host port 8080 must be free and bound only to loopback as required.
 
-Render cấu hình:
+Render the configuration:
 
 ~~~bash
 docker compose config
 ~~~
 
-Nếu cấu hình không đúng, sửa nguồn YAML hoặc biến môi trường rồi render lại trước khi khởi chạy.
+If the configuration is wrong, fix the source YAML or environment variables and re-render before launching.
 
-## 28. Preflight port, volume và tài nguyên bằng lệnh host
+## 28. Preflight ports, volumes, and resources using host commands
 
-Trên Linux host, một bộ kiểm tra ban đầu:
+On a Linux host, an initial check suite:
 
 ~~~bash
-# Docker daemon và context
+# Docker daemon and context
 docker context show
 docker version
 docker info
 
-# Port đang lắng nghe
+# Listening ports
 ss -ltnp
 ss -lunp
 
-# Dung lượng và inode
+# Space and inodes
 df -h
 df -i
 
-# Filesystem và thiết bị
+# Filesystem and block devices
 findmnt -T /srv/app/data
 lsblk -o NAME,MAJ:MIN,TYPE,SIZE,FSTYPE,MOUNTPOINTS
 
-# Owner và permission
+# Ownership and permissions
 stat -c '%u:%g %a %n' /srv/app/data
 namei -l /srv/app/data
 
-# Container và volume hiện có
+# Existing containers and volumes
 docker ps -a
 docker volume ls
 docker network ls
 ~~~
 
-Các lệnh này là điểm bắt đầu. Chạy trên đúng host Docker daemon và thay path bằng đường dẫn thật của workload.
+These commands are a starting point. Run them on the exact Docker daemon host and substitute actual workload paths.
 
-## 29. Tạo container trước, chưa start để kiểm tra cấu hình
+## 29. Creating the container first without starting to inspect config
 
-Với Docker CLI, có thể tách create khỏi start:
+With the Docker CLI, you can separate create from start:
 
 ~~~bash
 docker pull example/api:1.4.2
@@ -838,7 +838,7 @@ docker create --name api-preflight \
   example/api:1.4.2
 ~~~
 
-Sau create:
+After create:
 
 ~~~bash
 docker inspect api-preflight
@@ -847,17 +847,17 @@ docker inspect --format '{{json .Mounts}}' api-preflight
 docker inspect --format '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}}' api-preflight
 ~~~
 
-Nếu cấu hình đúng, mới start:
+Only if the configuration is correct, start it:
 
 ~~~bash
 docker start api-preflight
 ~~~
 
-Nếu create đã thất bại, sửa port, mount, resource hoặc option trước khi thử lại. Nếu create thành công nhưng start thất bại, tiếp tục kiểm tra runtime, user, entrypoint và policy host.
+If create failed, fix ports, mounts, resources, or options before retrying. If create succeeded but start fails, inspect runtime, user, entrypoint, and host policies.
 
-## 30. Kiểm tra trạng thái sau khi khởi chạy
+## 30. Checking status after launch
 
-Sau start, xác nhận:
+After starting, confirm:
 
 ~~~bash
 docker ps
@@ -868,110 +868,110 @@ docker inspect --format \
   api-preflight
 ~~~
 
-Kiểm tra port:
+Check ports:
 
 ~~~bash
 docker port api-preflight
 ~~~
 
-Kiểm tra resource:
+Check resources:
 
 ~~~bash
 docker stats --no-stream api-preflight
 ~~~
 
-Kiểm tra mount:
+Check mounts:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api-preflight
 ~~~
 
-Xác nhận ứng dụng sẵn sàng bằng health check hoặc request kiểm thử từ đúng network/client. Container ở trạng thái running chưa bảo đảm service đã ready.
+Verify application readiness via health checks or test requests from the proper network/client. A container in the running state does not guarantee the service is ready.
 
-## 31. Phát hiện các cấu hình nguy hiểm trước launch
+## 31. Detecting dangerous configurations before launch
 
-Một số cấu hình cần được xem xét kỹ:
+Certain configurations require careful review:
 
-| Cấu hình | Rủi ro | Hướng kiểm tra |
+| Configuration | Risk | How to check |
 |---|---|---|
-| Publish 0.0.0.0 hoặc bỏ host IP | Dịch vụ có thể mở trên mọi interface | Xác nhận client và firewall |
-| Publish cổng quản trị | Lộ giao diện quản trị | Chỉ bind loopback/private network hoặc dùng gateway |
-| Mount / hoặc /var/run/docker.sock | Quyền rộng lên host/daemon | Loại bỏ nếu không có yêu cầu đặc biệt |
-| Bind mount read-write toàn thư mục host | Ứng dụng có thể sửa dữ liệu ngoài phạm vi | Thu hẹp source và dùng read-only khi có thể |
-| privileged | Mở rộng capabilities/device access | Thay bằng capability/device tối thiểu |
-| Không đặt memory limit trên host dùng chung | Một workload có thể gây áp lực memory lớn | Đặt ngân sách và giám sát |
-| CPU quota quá thấp | Startup và health check có thể timeout | Đo workload và điều chỉnh |
-| Không giới hạn log | Log có thể làm đầy disk | Cấu hình rotation |
-| Restart policy không phù hợp | Restart loop hoặc khó dừng service | Chọn policy theo vận hành |
+| Publish 0.0.0.0 or omit host IP | Service may open on all interfaces | Confirm clients and firewalls |
+| Publish admin ports | Admin interface exposure | Bind loopback/private network only or use a gateway |
+| Mount / or /var/run/docker.sock | Broad privileges over host/daemon | Remove unless specifically required |
+| Read-write bind mount of broad host directory | App can alter data outside scope | Narrow source and use read-only where possible |
+| privileged | Broadened capabilities/device access | Replace with minimal capabilities/devices |
+| No memory limit on shared host | One workload can create severe memory pressure | Set budgets and monitor |
+| Overly low CPU quota | Startup and health checks may time out | Measure workload and adjust |
+| Unlimited logs | Logs can fill disk | Configure rotation |
+| Unsuitable restart policy | Restart loops or hard-to-stop services | Choose policy per operations |
 
-Không phải mọi cấu hình trong bảng đều luôn sai. Cần hiểu yêu cầu kỹ thuật, phạm vi truy cập và phương án giảm thiểu trước khi chấp nhận.
+Not every item in the table is always wrong. Understand the technical need, access scope, and mitigations before accepting them.
 
-## 32. Các lỗi preflight thường gặp
+## 32. Common preflight errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Compose config báo biến rỗng | Thiếu biến shell hoặc .env | Khai báo biến bắt buộc và render lại |
-| Image tag không khớp release | Dùng tag di chuyển hoặc sai tag | Xác minh digest |
-| Port is already allocated | Port host đang được process/container khác dùng | Xác định owner, chọn port khác |
-| Service không truy cập được từ host | Ứng dụng bind loopback bên trong container hoặc mapping sai | Kiểm tra listen address và port mapping |
-| Bind source path không tồn tại | Sai path hoặc path theo host khác | Xác minh trên daemon host |
-| Permission denied trên volume | UID/GID, ACL, LSM hoặc server policy | Kiểm tra owner số, group, ACL và policy |
-| Volume chứa dữ liệu cũ | Named volume đã tồn tại | Kiểm tra và backup trước migration |
-| Container bị OOM khi start | Memory limit thấp hoặc startup peak | Đo peak và điều chỉnh ngân sách |
-| Health check timeout | Startup chậm, command sai hoặc thiếu binary | Xác minh healthcheck và start period |
-| Không tạo được thread/process | PID limit hoặc ulimit quá thấp | Kiểm tra nhu cầu process và limits |
-| Disk đầy ngay sau start | Log, temp hoặc dữ liệu ghi tăng nhanh | Kiểm tra filesystem, rotation và quota |
-| Compose field bị bỏ qua/không hỗ trợ | Version/platform không hỗ trợ | Kiểm tra Compose/Engine và inspect kết quả |
+| Compose config reports empty variable | Missing shell variable or .env | Declare required variables and re-render |
+| Image tag does not match release | Using moving tag or wrong tag | Verify digest |
+| Port is already allocated | Host port in use by another process/container | Identify owner, pick another port |
+| Service unreachable from host | App binds loopback inside container or wrong mapping | Check listen address and port mapping |
+| Bind source path does not exist | Wrong path or path on another host | Verify on daemon host |
+| Permission denied on volume | UID/GID, ACL, LSM, or server policy | Check numeric owner, groups, ACLs, and policies |
+| Volume contains old data | Named volume already existed | Inspect and back up before migration |
+| Container OOM killed on start | Low memory limit or startup peak | Measure peak and adjust budget |
+| Health check timeout | Slow startup, wrong command, or missing binary | Verify healthcheck and start period |
+| Cannot create threads/processes | PID limit or ulimit too low | Check process needs and limits |
+| Disk full right after start | Rapidly growing logs, temp, or written data | Check filesystem, rotation, and quotas |
+| Compose field ignored/unsupported | Version/platform unsupported | Check Compose/Engine and inspect result |
 
-## 33. Checklist preflight trước khi khởi chạy
+## 33. Pre-launch preflight checklist
 
-### Image và cấu hình
+### Image and configuration
 
-- Đã xác nhận đúng Docker context và daemon host.
-- Đã xác nhận image, tag/digest, architecture và source registry.
-- Đã kiểm tra Entrypoint, Cmd, User và WorkingDir.
-- Đã render Compose config với đúng file override, profile và environment.
-- Biến bắt buộc không bị rỗng hoặc nội suy sai.
-- Secret được cung cấp qua cơ chế phù hợp và không lộ trong log.
+- Confirmed the right Docker context and daemon host.
+- Confirmed image, tag/digest, architecture, and source registry.
+- Checked Entrypoint, Cmd, User, and WorkingDir.
+- Rendered Compose config with correct override files, profiles, and environment.
+- Required variables are non-empty and properly interpolated.
+- Secrets are supplied via an appropriate mechanism and not exposed in logs.
 
-### Port và network
+### Ports and networking
 
-- Đã xác định client nào cần truy cập service.
-- Host IP và host port được bind đúng phạm vi.
-- Port chưa bị process/container khác chiếm.
-- Port container khớp với địa chỉ/port ứng dụng listen.
-- Firewall, reverse proxy và TLS đã được xem xét.
-- Không publish port quản trị hoặc debug ngoài ý muốn.
+- Identified which clients need access to the service.
+- Host IP and host port bound to the proper scope.
+- Port is not occupied by another process/container.
+- Container port matches the address/port the app listens on.
+- Firewalls, reverse proxies, and TLS reviewed.
+- No unintended admin or debug ports published.
 
-### Volume và filesystem
+### Volumes and filesystems
 
-- Source path và target path chính xác.
-- Phân biệt rõ bind mount, named volume, tmpfs và plugin volume.
-- Đã kiểm tra owner/group, UID/GID, supplementary groups và ACL.
-- SELinux/AppArmor và user namespace được xem xét nếu host sử dụng.
-- Read-only/read-write đúng mục đích.
-- Đã đánh giá mount có che dữ liệu trong image không.
-- Dung lượng, inode, quota và backup đáp ứng nhu cầu.
+- Source paths and target paths are accurate.
+- Clearly distinguished bind mounts, named volumes, tmpfs, and plugin volumes.
+- Checked owner/group, UID/GID, supplementary groups, and ACLs.
+- Considered SELinux/AppArmor and user namespaces if used by the host.
+- Read-only/read-write matches intended use.
+- Assessed whether mounts shadow image data.
+- Capacity, inodes, quotas, and backups meet requirements.
 
-### Resource và runtime
+### Resources and runtime
 
-- CPU limit/weight phù hợp workload.
-- Memory limit có headroom cho startup peak.
-- PID limit và ulimit đủ cho process/thread/file descriptor.
-- I/O constraints không làm chậm startup hoặc recovery.
-- Health check có binary và thời gian khởi tạo phù hợp.
-- Restart policy phù hợp với quy trình vận hành.
-- Dependency và network readiness đã được xác nhận.
+- CPU limit/weight fits the workload.
+- Memory limit provides headroom for startup peaks.
+- PID limit and ulimits suffice for processes/threads/file descriptors.
+- I/O constraints do not slow startup or recovery.
+- Health checks have the required binary and suitable initialization time.
+- Restart policy fits operational procedures.
+- Dependencies and network readiness confirmed.
 
-### Bảo mật và vận hành
+### Security and operations
 
-- Không bật privileged hoặc host namespace nếu không cần.
-- Không mount Docker socket hoặc host path rộng ngoài yêu cầu.
-- User không đặc quyền và capabilities được giới hạn.
-- Logging có rotation và không chứa secret.
-- Có kế hoạch quan sát, rollback và xử lý dữ liệu.
-- Cấu hình cuối đã được inspect hoặc kiểm tra bằng lệnh tương đương.
+- Privileged mode or host namespaces not enabled unnecessarily.
+- Docker socket or broad host paths not mounted unnecessarily.
+- Unprivileged user and restricted capabilities used.
+- Logging has rotation and contains no secrets.
+- Observation, rollback, and data handling plans exist.
+- Final configuration inspected or verified with equivalent commands.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra trước khi khởi chạy giúp phát hiện sớm sai cấu hình và giảm rủi ro ảnh hưởng host hoặc dữ liệu. Hãy xác nhận đúng Docker context và image digest, render Compose config với đầy đủ biến/override, kiểm tra port theo host interface và xung đột, xác minh volume source/target cùng UID/GID/ACL/LSM, rồi đánh giá CPU, memory, PID, ulimit và I/O theo workload. Sau khi create, inspect port bindings, mounts và resource limits trước khi start; sau khi start, kiểm tra logs, health, port và mức sử dụng tài nguyên. Một container chỉ nên nhận traffic và ghi dữ liệu khi các điều kiện preflight quan trọng đã được xác nhận.
+Pre-launch checks catch misconfigurations early and reduce risks to the host or data. Verify the right Docker context and image digest, render Compose config with all variables and overrides, inspect ports by host interface and conflicts, verify volume sources/targets along with UID/GID/ACLs/LSMs, and size CPU, memory, PIDs, ulimits, and I/O to the workload. After create, inspect port bindings, mounts, and resource limits before starting; after start, verify logs, health, ports, and resource usage. A container should receive traffic and write data only once critical preflight conditions are confirmed.

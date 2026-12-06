@@ -1,92 +1,92 @@
-# Kiểm thử các bước AuthenticationSteps bằng đầu vào và phản hồi giả
+# Testing AuthenticationSteps with Mock Inputs and Responses
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong chương **Authentication Steps** của module **SPRING_VAULT**, ứng dụng Java cần Vault client token để truy cập HashiCorp Vault qua `VaultTemplate`, đọc KV secrets, gọi Transit encryption hoặc PKI. Với những phương thức xác thực theo workload như AppRole, Kubernetes hay AWS, quá trình lấy token có nhiều bước: đọc credential, chuyển đổi đầu vào, gửi yêu cầu tới Vault, nhận phản hồi và tạo đối tượng token.
+In the **Authentication Steps** chapter of the **SPRING_VAULT** module, a Java application needs a Vault client token to access HashiCorp Vault via `VaultTemplate`, read KV secrets, call Transit encryption, or use PKI. For workload authentication methods such as AppRole, Kubernetes, or AWS, obtaining a token takes multiple steps: reading credentials, transforming inputs, sending a request to Vault, receiving the response, and building a token object.
 
-Spring Vault cung cấp `AuthenticationSteps` để **mô tả chuỗi thao tác xác thực**, cùng `AuthenticationStepsExecutor` hoặc `AuthenticationStepsOperator` để **thực thi** chuỗi đó. Khi phát triển, ta có thể dùng **đầu vào giả và phản hồi giả** để kiểm chứng flow mà không cần Vault server cho mọi bài test.
+Spring Vault provides `AuthenticationSteps` to **describe the authentication step chain**, along with `AuthenticationStepsExecutor` or `AuthenticationStepsOperator` to **execute** that chain. During development, we can use **mock inputs and mock responses** to verify the flow without needing a live Vault server for every test.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt test phép chuyển đổi credential, test HTTP contract của login flow và integration test với Vault thật.
-- Dùng `fromSupplier`, `map`, `zipWith`, `login(Function)`, `login(String, ...)` và HTTP mock để kiểm tra pipeline.
-- Assert HTTP method, đường dẫn, request body, cấu trúc phản hồi `auth.client_token` và metadata token.
-- Kiểm tra input không hợp lệ, `403`, `5xx`, phản hồi JSON sai, timeout, credential xoay vòng và trình tự thực thi.
-- Dùng Reactor `StepVerifier` cho `AuthenticationStepsOperator` trên ứng dụng reactive.
-- Giữ token, JWT, SecretID và private key thật ngoài source code, fixtures và log.
+- Distinguish between testing credential transformations, testing the login flow's HTTP contract, and integration testing with a real Vault.
+- Use `fromSupplier`, `map`, `zipWith`, `login(Function)`, `login(String, ...)`, and HTTP mocks to test the pipeline.
+- Assert the HTTP method, path, request body, `auth.client_token` response structure, and token metadata.
+- Test invalid inputs, `403`, `5xx`, malformed JSON responses, timeouts, rotated credentials, and execution order.
+- Use Reactor `StepVerifier` for `AuthenticationStepsOperator` in reactive applications.
+- Keep real tokens, JWTs, SecretIDs, and private keys out of source code, fixtures, and logs.
 
-> Toàn bộ tên host, RoleID, SecretID và Vault token trong ví dụ là giá trị **giả**. Những ví dụ sử dụng `RestClient`/`MockRestServiceServer` áp dụng với Spring Framework 6.1+ và dòng Spring Vault 4.x phù hợp. Nếu dự án dùng Spring Vault 3.x, cần điều chỉnh theo API đồng bộ dựa trên `RestOperations`.
+> All hostnames, RoleIDs, SecretIDs, and Vault tokens in the examples are **fake** values. Examples using `RestClient`/`MockRestServiceServer` apply to Spring Framework 6.1+ and the corresponding Spring Vault 4.x line. If your project uses Spring Vault 3.x, adapt them to the synchronous `RestOperations`-based API.
 
-## 2. AuthenticationSteps hoạt động như thế nào?
+## 2. How Does AuthenticationSteps Work?
 
-### 2.1. Các khâu của pipeline
+### 2.1. Pipeline Stages
 
-| Khâu | API | Vai trò | Ranh giới kiểm thử |
+| Stage | API | Role | Testing Boundary |
 |---|---|---|---|
-| Đầu vào | `AuthenticationSteps.fromValue(...)` | Dùng một giá trị trực tiếp; có từ Spring Vault 2.3 | Giá trị được chuyển đúng |
-| Đầu vào | `AuthenticationSteps.fromSupplier(...)` | Nhận giá trị khi flow chạy | Số lần gọi supplier, dữ liệu hiện hành |
-| HTTP đầu vào | `fromHttpRequest(...)` | Lấy credential/identity từ HTTP ngoài Vault | Method, URL, body/response từ HTTP mock |
-| HTTP Vault | `fromVaultRequest(...)` | Lấy dữ liệu từ Vault trong một bước trung gian | Vault path/header và dữ liệu trả về |
-| Chuyển đổi | `map(Function)` | Chuyển dữ liệu giữa các trạng thái | Format, validation, giá trị biến đổi |
-| Kết hợp | `zipWith(other)` | Ghép hai nguồn như RoleID và SecretID | Không đảo sai hai đầu vào |
-| Quan sát | `onNext(Consumer)` | Xử lý callback ở trạng thái trung gian | Callback chạy, không làm lộ secret |
-| Hoàn thành | `login(Function)` | Ánh xạ giá trị hiện tại thành `VaultToken` | Token giả, ngoại lệ khi mapping lỗi |
-| Hoàn thành | `login("auth/{mount}/login", mount)` | POST vào endpoint Vault và đọc login response | Request/response HTTP và token thật sự được parse |
+| Input | `AuthenticationSteps.fromValue(...)` | Uses a direct value; available since Spring Vault 2.3 | Value is passed correctly |
+| Input | `AuthenticationSteps.fromSupplier(...)` | Fetches value when the flow runs | Supplier invocation count, current data |
+| HTTP input | `fromHttpRequest(...)` | Fetches credential/identity over HTTP outside Vault | Method, URL, body/response from HTTP mock |
+| Vault HTTP | `fromVaultRequest(...)` | Fetches data from Vault in an intermediate step | Vault path/headers and returned data |
+| Transformation | `map(Function)` | Converts data between states | Format, validation, transformed values |
+| Combination | `zipWith(other)` | Combines two sources such as RoleID and SecretID | Does not swap the two inputs |
+| Observation | `onNext(Consumer)` | Executes a callback at an intermediate state | Callback runs without leaking secrets |
+| Completion | `login(Function)` | Maps current value to a `VaultToken` | Mock token, exceptions when mapping fails |
+| Completion | `login("auth/{mount}/login", mount)` | POSTs to Vault endpoint and parses login response | HTTP request/response and actual token parsing |
 
-Từ **Spring Vault 4.1**, `loginAt("approle")` là biến thể ngắn của thao tác POST vào đường dẫn `auth/approle/login`. Với các phiên bản cũ hơn, dùng `login("auth/{mount}/login", "approle")`.
+Since **Spring Vault 4.1**, `loginAt("approle")` is a concise variant for POSTing to `auth/approle/login`. On older versions, use `login("auth/{mount}/login", "approle")`.
 
-`AuthenticationSteps` **chỉ định nghĩa flow**, chưa thực hiện request hay đọc giá trị supplier. Việc chạy diễn ra khi:
+`AuthenticationSteps` **only defines the flow**; it does not yet execute requests or read supplier values. Execution happens when:
 
-- `AuthenticationStepsExecutor.login()` thực thi đồng bộ và trả `VaultToken`. Executor thực hiện `ClientAuthentication` nên có thể được kết hợp với session manager.
-- `AuthenticationStepsOperator.getVaultToken()` trả `Mono<VaultToken>` và các bước được thực thi theo reactive subscription.
+- `AuthenticationStepsExecutor.login()` runs synchronously and returns a `VaultToken`. The executor implements `ClientAuthentication`, so it can be combined with a session manager.
+- `AuthenticationStepsOperator.getVaultToken()` returns a `Mono<VaultToken>` and the steps execute upon reactive subscription.
 
 ~~~mermaid
 flowchart LR
     A[Supplier / HTTP source] --> B[AuthenticationSteps]
     B --> C[map / zipWith / onNext]
-    C --> D[login Function hoặc HTTP Vault]
+    C --> D[login Function or Vault HTTP]
     D --> E{Executor}
-    E --> F[Đồng bộ: login]
+    E --> F[Synchronous: login]
     E --> G[Reactive: getVaultToken]
-    F --> H[VaultToken hoặc exception]
+    F --> H[VaultToken or exception]
     G --> H
-    H --> I[Assertions: đầu vào, request, response]
+    H --> I[Assertions: input, request, response]
 ~~~
 
-Không có API public dành cho việc chạy tùy ý một node ở giữa pipeline bằng `executeStep(2)`. Nếu cần test riêng một phép biến đổi, hãy tách nó thành hàm Java thuần; nếu muốn test cách ghép node, hãy chạy **toàn bộ flow** với nguồn dữ liệu giả.
+There is no public API for arbitrarily running a single intermediate node like `executeStep(2)`. To test a transformation in isolation, extract it into a pure Java function; to test node composition, run **the entire flow** with mock data sources.
 
-### 2.2. Các mức test phục vụ mục đích khác nhau
+### 2.2. Different Test Levels Serve Different Purposes
 
-| Mức test | Cần Vault thật? | Phát hiện tốt nhất |
+| Test Level | Needs Real Vault? | Best at Catching |
 |---|---|---|
-| Unit test `Supplier`/`map`/`login(Function)` | Không | Chuẩn hóa, mapping, validation, đọc credential mới |
-| Test flow với HTTP mock | Không | Sai HTTP method, URL, JSON payload, JSON response, mã lỗi |
-| Integration test với Vault dev/Testcontainers | Có | Role, Vault policy, chữ ký/token, TTL thực tế, phân quyền KV/Transit |
-| Test toàn hệ thống | Có, trong môi trường kiểm thử độc lập | Vault outage, network timeout, token rotation, Pod restart, session renew |
+| Unit test `Supplier`/`map`/`login(Function)` | No | Normalization, mapping, validation, reading fresh credentials |
+| Flow test with HTTP mock | No | Wrong HTTP method, URL, JSON payload, JSON response, error status codes |
+| Integration test with Vault dev/Testcontainers | Yes | Role, Vault policy, signature/token, real TTL, KV/Transit permissions |
+| System-wide test | Yes, in an isolated test environment | Vault outage, network timeout, token rotation, Pod restarts, session renewal |
 
-Giả lập `VaultTemplate.read()` ở tầng ứng dụng **không kiểm thử** `AuthenticationSteps`, bởi request đọc KV chỉ xảy ra sau khi đã có Vault token. Để test login flow, hãy thực thi executor/operator thật và mock **nguồn credential/HTTP** ở ranh giới bên ngoài.
+Mocking `VaultTemplate.read()` at the application layer **does not test** `AuthenticationSteps`, because KV read requests only happen after a Vault token already exists. To test the login flow, execute the real executor/operator and mock **credential/HTTP sources** at the outer boundary.
 
-## 3. Chuẩn bị công cụ kiểm thử
+## 3. Preparing Testing Tools
 
-Các thư viện thường dùng gồm **JUnit Jupiter 5**, **Spring Vault Core**, **Spring Test**, **Spring Web** (cho `RestClient`), và tùy chọn **Reactor Test**/`StepVerifier` cho reactive. Mockito hữu ích khi cần mock một client hoặc nguồn thông tin, nhưng không bắt buộc đối với các ví dụ dùng `MockRestServiceServer`.
+Common libraries include **JUnit Jupiter 5**, **Spring Vault Core**, **Spring Test**, **Spring Web** (for `RestClient`), and optionally **Reactor Test**/`StepVerifier` for reactive flows. Mockito is helpful when mocking a client or provider, though not required for the `MockRestServiceServer` examples.
 
-Ví dụ dependency trong một dự án Spring Boot tương thích và có BOM quản lý phiên bản:
+Example dependencies in a compatible Spring Boot project with a BOM managing versions:
 
 ~~~groovy
 dependencies {
     implementation("org.springframework.vault:spring-vault-core")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
-    testImplementation("io.projectreactor:reactor-test") // Nếu có test reactive
+    testImplementation("io.projectreactor:reactor-test") // If testing reactive flows
 }
 ~~~
 
-Nếu không dùng Spring Boot, khai báo các dependency test tương ứng bằng đúng version phù hợp. `AuthenticationStepsExecutor(steps, RestOperations)` được dùng ở Spring Vault 3.x nhưng **deprecated trong 4.1**; bản 4.x hỗ trợ `RestClient` và bản 4.1 có constructor nhận tách biệt `VaultClient` với `RestClient` ngoài Vault.
+If not using Spring Boot, declare the matching test dependencies with compatible versions. `AuthenticationStepsExecutor(steps, RestOperations)` was used in Spring Vault 3.x but is **deprecated in 4.1**; 4.x supports `RestClient` and 4.1 adds a constructor accepting `VaultClient` separately from external `RestClient`.
 
-Đặt hostname giả như `vault.test.invalid`, sử dụng token giả. Test HTTP phải cấu hình mock chặn mọi request định thử; một request chưa khai báo phải làm test thất bại chứ không rơi sang Vault production.
+Use fake hostnames such as `vault.test.invalid` and fake tokens. HTTP tests must configure mocks to intercept every attempted request; any undeclared request should fail the test rather than falling through to a production Vault.
 
-## 4. Test với đầu vào giả, không gọi Vault
+## 4. Testing with Mock Inputs Without Calling Vault
 
-Đầu tiên dùng `fromSupplier` lấy chuỗi giả, `map` chuẩn hóa và `login(Function)` biến dữ liệu thành token giả. Test này chạy executor thật nhưng flow **không có HTTP step**, nên không gọi mạng.
+First, use `fromSupplier` to read a mock string, `map` to normalize it, and `login(Function)` to turn the data into a mock token. This test runs the real executor, yet the flow **has no HTTP steps**, so no network call occurs.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -113,7 +113,7 @@ class AuthenticationStepsInputTest {
                     return credential.get();
                 })
                 .map(String::trim)
-                // Giả lập terminal, không đăng nhập vào Vault thật.
+                // Mock terminal, does not log into a real Vault.
                 .login(id -> VaultToken.of("fake-token-" + id));
 
         AuthenticationStepsExecutor executor =
@@ -125,7 +125,7 @@ class AuthenticationStepsInputTest {
         assertEquals("fake-token-identity-A", first.getToken());
         assertEquals(1, reads.get());
 
-        // Mô phỏng nguồn credential được xoay vòng sau lần login đầu.
+        // Simulate credential source rotation after the first login.
         credential.set(" identity-B ");
         VaultToken second = executor.login();
         assertEquals("fake-token-identity-B", second.getToken());
@@ -134,13 +134,13 @@ class AuthenticationStepsInputTest {
 }
 ~~~
 
-Kết quả mong đợi cho thấy: **định nghĩa flow chưa đọc credential**, mỗi lần `executor.login()` lại lấy input và ánh xạ qua `map`, và giá trị mới không bị kẹt ở một chuỗi cache tạo khi khởi tạo bean.
+The expected results demonstrate: **defining the flow has not read the credential yet**, each `executor.login()` fetches input anew and maps it via `map`, and updated values are not stuck in a cached string created at bean initialization.
 
-Đây không phải kiểm thử JWT hợp lệ, AppRole có quyền thực hay Vault cấp token. Giá trị `fake-token-identity-A` là dữ liệu test chủ động tạo, không được dùng làm token vận hành.
+This does not test valid JWTs, real AppRole permissions, or Vault token issuance. `fake-token-identity-A` is synthetic test data and must never be used as an operational token.
 
-### 4.1. Test nhánh đầu vào sai
+### 4.1. Testing the Invalid Input Branch
 
-Flow có thể chủ động kiểm tra đầu vào trong `map`. Ví dụ từ chối credential chỉ chứa khoảng trắng:
+The flow can actively validate inputs inside `map`. For example, rejecting credentials containing only whitespace:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -174,11 +174,11 @@ class AuthenticationStepsValidationTest {
 }
 ~~~
 
-Test thứ hai kiểm tra **validation do ứng dụng tự thêm**, không có nghĩa Spring Vault mặc định luôn ném cùng loại exception và thông điệp đối với mọi nguồn trống. Nhờ validation sớm, test còn chứng minh flow sẽ không cố sinh token từ credential sai.
+This second test verifies **validation added by the application**, which does not imply Spring Vault throws that exact exception type and message for all blank sources by default. Through early validation, the test also proves the flow will not attempt to produce a token from bad credentials.
 
-## 5. Test phản hồi HTTP giả cho AppRole login
+## 5. Testing Mock HTTP Responses for AppRole Login
 
-Phần quan trọng hơn là kiểm thử HTTP request thật sự được tạo ra bởi `AuthenticationStepsExecutor`. Giả sử AppRole auth mount là `approle`. Flow sẽ gửi:
+More importantly, we must test the actual HTTP request generated by `AuthenticationStepsExecutor`. Suppose the AppRole auth mount is `approle`. The flow sends:
 
 ~~~http
 POST /v1/auth/approle/login
@@ -187,7 +187,7 @@ Content-Type: application/json
 {"role_id":"role-demo","secret_id":"secret-demo"}
 ~~~
 
-Đáp lại, Vault thành công thường trả JSON với object `auth`:
+In response, a successful Vault login typically returns JSON with an `auth` object:
 
 ~~~json
 {
@@ -204,11 +204,11 @@ Content-Type: application/json
 }
 ~~~
 
-Trong response login, trường cần quan sát nhất là `auth.client_token`. `lease_duration` và `renewable` xác định thông tin vòng đời của `LoginToken`. Đừng nhầm object `data` của một KV response với object `auth` của response đăng nhập.
+In the login response, the primary field to observe is `auth.client_token`. `lease_duration` and `renewable` establish the lifecycle metadata of `LoginToken`. Do not confuse the `data` object of a KV response with the `auth` object of a login response.
 
-### 5.1. JUnit test với MockRestServiceServer
+### 5.1. JUnit Test with MockRestServiceServer
 
-Đoạn test dùng `RestClient` của Spring Framework 6.1+, `MockRestServiceServer.bindTo(RestClient.Builder)` trong Spring Test và `AuthenticationStepsExecutor(steps, RestClient)` của Spring Vault 4.x.
+This test uses Spring Framework 6.1+'s `RestClient`, `MockRestServiceServer.bindTo(RestClient.Builder)` from Spring Test, and Spring Vault 4.x's `AuthenticationStepsExecutor(steps, RestClient)`.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -279,13 +279,13 @@ class AuthenticationStepsHttpTest {
 }
 ~~~
 
-Bài test xác nhận ba phần nối nhau: **Supplier tạo payload**, HTTP terminal gửi đúng URL/method/JSON và executor **phân tích phản hồi** để tạo Vault token với metadata TTL. Không cần Vault server, không có request thực nào tới hostname `vault.test.invalid`.
+This test verifies three linked pieces: the **Supplier builds the payload**, the HTTP terminal sends the right URL/method/JSON, and the executor **parses the response** to produce a Vault token with TTL metadata. No Vault server is needed, and no real network traffic goes to `vault.test.invalid`.
 
-**Đường dẫn của client phải khớp cách tạo Vault API client.** Ví dụ dùng base URL `https://vault.test.invalid/v1` và route tương đối `auth/approle/login`. Nếu dự án cung cấp `VaultClient`/`VaultEndpoint` riêng (Spring Vault 4.1+) hoặc tự chèn `/v1`, hãy điều chỉnh mock cho đúng request thực tế và tránh prefix hai lần. Có thể thay phần terminal bằng `loginAt("approle")` khi dùng Spring Vault 4.1+.
+**The client's base path must match how the Vault API client is configured.** The example uses base URL `https://vault.test.invalid/v1` and relative route `auth/approle/login`. If your project supplies a dedicated `VaultClient`/`VaultEndpoint` (Spring Vault 4.1+) or prepends `/v1` itself, adjust the mock to match real requests and avoid double-prefixing. You can replace the terminal step with `loginAt("approle")` on Spring Vault 4.1+.
 
-### 5.2. Test khi Vault từ chối credentials
+### 5.2. Testing When Vault Rejects Credentials
 
-Một flow login có thể trả lỗi `403 Forbidden` do credential không khớp hoặc auth role từ chối. Mock response nên mô phỏng lỗi này, và test cần assert rằng executor **không sinh token thành công**:
+A login flow can return `403 Forbidden` due to mismatched credentials or rejection by the auth role. The mock response should simulate this error, and the test must assert that the executor **does not successfully produce a token**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -333,17 +333,17 @@ class AuthenticationStepsForbiddenTest {
 }
 ~~~
 
-Loại exception cụ thể có thể thay đổi theo phiên bản của Spring Vault và HTTP adapter (ví dụ subclass `VaultLoginException`). Khi chuyển sang một release khác, hãy kiểm tra contract exception và tránh assert thông điệp lỗi tiếng Anh. `403` khi login là lỗi **xác thực Vault**, trong khi `403` ở `kv-app/data/...` sau login thường là lỗi **phân quyền trên secret path**.
+The exact exception subtype may vary across Spring Vault versions and HTTP adapters (e.g., subclass `VaultLoginException`). When upgrading releases, verify the exception contract and avoid asserting exact English error message strings. A `403` during login is a **Vault authentication error**, whereas a `403` at `kv-app/data/...` after login is typically a **secret-path authorization error**.
 
-### 5.3. Những response khác cần giả lập
+### 5.3. Other Responses to Mock
 
-Nên bổ sung test với HTTP `500/503`, timeout và JSON không hợp lệ. Với HTTP 200 nhưng thiếu `auth.client_token`, test phải chứng minh flow **không chấp nhận một token rỗng/không hợp lệ**. Lỗi có thể xuất hiện trong quá trình deserialize, xác minh phản hồi hoặc tạo token tùy phiên bản; không buộc test vào một exception message không được API bảo đảm.
+Add tests for HTTP `500/503`, timeouts, and invalid JSON. For HTTP 200 missing `auth.client_token`, the test must prove the flow **does not accept an empty/invalid token**. Failures may arise during deserialization, response validation, or token creation depending on version; do not couple tests to exception messages not guaranteed by the API.
 
-Đối với timeout, dùng client/server mock có timeout **ngắn và được kiểm soát**, không dùng sleep hoặc kết nối host thật để chờ đến timeout của hệ điều hành. Kiểm thử phải có deadline và kết thúc có thể dự đoán.
+For timeouts, use a mock client/server with **short, controlled** timeouts rather than sleeping or connecting to a real host to wait for OS timeouts. Tests must have strict deadlines and predictable termination.
 
-## 6. Giả lập hai bước HTTP: lấy identity ngoài Vault, rồi đăng nhập
+## 6. Mocking Two HTTP Steps: Fetch External Identity, Then Log In
 
-Một số auth method cần lấy chứng cứ nhận dạng từ một endpoint bên ngoài Vault, ví dụ AWS EC2 identity metadata. Trong Spring Vault, `AuthenticationSteps.fromHttpRequest(...)` cho phép diễn đạt bước này, sau đó dùng `map` để dựng payload login:
+Some auth methods must fetch identity evidence from an endpoint outside Vault, such as AWS EC2 identity metadata. In Spring Vault, `AuthenticationSteps.fromHttpRequest(...)` expresses that step, followed by `map` to construct the login payload:
 
 ~~~java
 import java.util.Map;
@@ -361,18 +361,18 @@ AuthenticationSteps steps = AuthenticationSteps
         .login("auth/aws-ec2/login");
 ~~~
 
-Đây là flow **minh họa** cách kiểm thử, không thay cho quy trình xác thực AWS EC2 thật với PKCS#7/nonce/role. Một test dành cho flow này cần hai HTTP mock:
+This flow **illustrates** how to test; it does not replace a real AWS EC2 authentication flow with PKCS#7/nonce/role. A test for this flow needs two HTTP mocks:
 
-1. **Identity endpoint giả** trả dữ liệu văn bản khi nhận GET `/identity-document`. Assert document đã được chuẩn hóa và đưa vào field `pkcs7`.
-2. **Vault endpoint giả** nhận POST `/v1/auth/aws-ec2/login` với `pkcs7` và `nonce`, rồi trả JSON `auth.client_token`.
+1. **Mock identity endpoint** returning text data on `GET /identity-document`. Assert the document is normalized and placed in the `pkcs7` field.
+2. **Mock Vault endpoint** receiving `POST /v1/auth/aws-ec2/login` with `pkcs7` and `nonce`, then returning `auth.client_token` JSON.
 
-Nếu identity endpoint trả `404` hoặc timeout, flow phải thất bại ở bước lấy identity và **không nên gửi request login**. Khi dùng Spring Vault 4.1, constructor executor nhận tách biệt `VaultClient` và `RestClient` ngoài Vault giúp tách mock cho hai tuyến; với phiên bản khác, cấu hình HTTP mocks theo adapter đang dùng.
+If the identity endpoint returns `404` or times out, the flow must fail at the identity-retrieval step and **must not send a login request**. In Spring Vault 4.1, the executor constructor taking separate `VaultClient` and external `RestClient` instances makes it easy to separate mocks for the two channels; in other versions, configure HTTP mocks according to the active adapter.
 
-Việc test luồng HTTP thành công chưa chứng minh danh tính EC2/JWT có chữ ký hợp lệ hoặc không bị replay. Xác minh cryptographic proof và role binding phải kiểm thử với Vault test server thật.
+Testing that the HTTP flow succeeds does not prove an EC2/JWT identity has a valid signature or is safe from replay. Cryptographic proof verification and role bindings must be tested against a real test Vault server.
 
-## 7. Ghép hai đầu vào bằng zipWith
+## 7. Combining Two Inputs with zipWith
 
-AppRole có thể nhận `RoleID` và `SecretID` từ hai nguồn khác nhau. `zipWith` kết hợp hai node; `map` tạo JSON payload cho login:
+AppRole may receive `RoleID` and `SecretID` from two different sources. `zipWith` combines two nodes; `map` builds the login JSON payload:
 
 ~~~java
 import java.util.Map;
@@ -392,27 +392,27 @@ AuthenticationSteps steps = roleId
         .login("auth/approle/login");
 ~~~
 
-Để test các trường hợp credential thay đổi, dùng hai `AtomicReference<String>` độc lập:
+To test changing credentials, use two independent `AtomicReference<String>` holders:
 
-| Tình huống | RoleID giả | SecretID giả | Điều cần kiểm tra |
+| Scenario | Mock RoleID | Mock SecretID | What to Verify |
 |---|---|---|---|
-| Cả hai có dữ liệu | `role-A` | `secret-A` | JSON body chứa đúng hai key và giá trị tương ứng |
-| Chỉ xoay SecretID | `role-A` | `secret-B` | Lần login sau dùng SecretID mới |
-| Chỉ xoay RoleID | `role-B` | `secret-A` | Giá trị RoleID mới không bị cache |
-| Supplier báo lỗi | `role-A` | Ném lỗi có chủ đích | Không nhận token thành công |
-| Vault từ chối cặp credential | `role-B` | `secret-B` | HTTP 403 đưa về caller, không retry vô hạn trong flow |
+| Both have data | `role-A` | `secret-A` | JSON body has exact two keys and matching values |
+| Rotate only SecretID | `role-A` | `secret-B` | Next login uses the new SecretID |
+| Rotate only RoleID | `role-B` | `secret-A` | New RoleID value is not cached stale |
+| Supplier throws error | `role-A` | Throws intentional error | No token returned successfully |
+| Vault rejects credential pair | `role-B` | `secret-B` | HTTP 403 propagates to caller, no infinite retry in flow |
 
-Đừng dựa vào thứ tự side effect của hai nhánh độc lập như một hợp đồng API cố định giữa executor đồng bộ và reactive. Hãy kiểm tra **giá trị sau khi ghép**; nếu một bước thực sự phụ thuộc bước trước, diễn đạt phụ thuộc tuần tự trong flow thay vì dựa vào thứ tự ngẫu nhiên của hai supplier.
+Do not rely on the side-effect ordering of two independent branches as a fixed API contract across synchronous and reactive executors. Assert the **combined output values**; if one step genuinely depends on a prior step, express that sequential dependency in the flow rather than relying on incidental execution order of two suppliers.
 
-## 8. Reactive: kiểm thử bằng AuthenticationStepsOperator
+## 8. Reactive: Testing with AuthenticationStepsOperator
 
-Nếu ứng dụng dùng Spring WebFlux hoặc `ReactiveVaultTemplate`, `AuthenticationStepsOperator` diễn dịch flow dưới dạng `Mono<VaultToken>`. Khác biệt quan trọng của reactive test là **subscriber kích hoạt thực thi**. Reactor `StepVerifier` có thể kiểm tra:
+If an application uses Spring WebFlux or `ReactiveVaultTemplate`, `AuthenticationStepsOperator` interprets the flow as `Mono<VaultToken>`. The key difference in reactive tests is that **subscription triggers execution**. Reactor `StepVerifier` can verify:
 
-- `onNext` mang token đúng khi flow hoàn thành.
-- `onComplete` khi kết thúc thành công.
-- `onError` khi supplier, transform hoặc HTTP login báo lỗi.
+- `onNext` carrying the expected token when the flow completes.
+- `onComplete` upon successful completion.
+- `onError` when the supplier, transformation, or HTTP login fails.
 
-Ví dụ kiểm thử bằng đầu vào/token giả, không gửi HTTP:
+Example test using mock input/token without sending HTTP:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -445,7 +445,7 @@ class ReactiveAuthenticationStepsTest {
 
         var result = operator.getVaultToken();
         assertEquals(0, calls.get(),
-                "Chưa subscribe nên chưa lấy input");
+                "Not yet subscribed, so input has not been read yet");
 
         StepVerifier.create(result)
                 .assertNext(token ->
@@ -457,46 +457,46 @@ class ReactiveAuthenticationStepsTest {
 }
 ~~~
 
-Test này cho thấy không nên gọi `block()` trong code reactive production chỉ để đợi Vault login. Với flow có HTTP, bạn có thể dùng `WebClient` cùng `ExchangeFunction` giả hoặc MockWebServer/WireMock để cấp JSON response. Một test lỗi cần đăng ký HTTP mock trả lỗi trước khi kiểm tra:
+This test shows why you should not call `block()` in production reactive code just to wait for Vault login. For flows with HTTP calls, use `WebClient` with a mock `ExchangeFunction` or MockWebServer/WireMock to return JSON responses. An error test must configure the HTTP mock to return an error before asserting:
 
 ~~~java
-// Chỉ đúng khi operator đã được cấu hình HTTP mock báo lỗi.
+// Only valid when the operator has been configured with an HTTP mock returning an error.
 StepVerifier.create(operator.getVaultToken())
         .expectError()
         .verify();
 ~~~
 
-Không dùng assertion `expectError()` cho flow thuần `login(Function)` vốn trả token thành công như ví dụ trước đó. Khi kiểm tra lỗi, ưu tiên assert **loại lỗi hoặc điều kiện công khai ổn định** thay vì raw exception message.
+Do not use `expectError()` on a pure `login(Function)` flow that returns a valid token like the preceding example. When asserting errors, prefer **error types or stable public conditions** over raw exception messages.
 
-Trong runtime reactive, Spring Vault có thể chuyển supplier đồng bộ sang scheduler để tránh chặn event-loop. Do đó, test không nên hard-code tên thread, cũng không được dựa vào thứ tự callback không được contract của API bảo đảm.
+In a reactive runtime, Spring Vault may offload synchronous suppliers onto a scheduler to avoid blocking the event loop. Therefore, tests should not hardcode thread names or depend on callback ordering not guaranteed by the API contract.
 
-## 9. Ma trận kiểm thử dữ liệu đầu vào và phản hồi
+## 9. Test Matrix for Inputs and Responses
 
-Một bộ test đầy đủ cần bao phủ cả thành công và lỗi:
+A thorough test suite should cover both success and failure cases:
 
-| Case | Đầu vào/phản hồi giả | Assertion |
+| Case | Mock Input / Response | Assertion |
 |---|---|---|
-| Đăng nhập thành công | RoleID, SecretID giả; HTTP 200 có `auth.client_token` | Đúng method/path/body, tạo token |
-| Nhận TTL và renewable | HTTP 200 có `lease_duration=600`, `renewable=true` | `LoginToken` có TTL và trạng thái renew đúng |
-| RoleID/SecretID thay đổi | Supplier đọc input B ở lần chạy kế tiếp | Body lần sau chứa input mới |
-| Thiếu credential | Supplier trả rỗng hoặc null theo test | Validation từ chối trước khi tạo token |
-| JSON body sai key | Mapping nhầm `roleId` thay vì `role_id` | HTTP mock phát hiện request không đúng contract |
-| Vault từ chối login | HTTP 403 và JSON `errors` | Không trả token; caller nhận lỗi |
-| Vault tạm lỗi | HTTP 500/503 | Flow báo lỗi; ứng dụng quyết định retry có giới hạn |
-| Network timeout | HTTP client fake mô phỏng timeout | Flow có lỗi, không chờ vô hạn |
-| HTTP 200 thiếu `auth.client_token` | JSON có `auth` rỗng/thiếu field | Không chấp nhận token rỗng |
-| JSON sai cú pháp | Body không parse được | Chuyển đổi phản hồi lỗi; không trả token |
-| External identity HTTP lỗi | HTTP 404/500 ở bước `fromHttpRequest` | Không gửi request login sau đó |
-| Hai nguồn credential | `zipWith` ghép hai supplier | Kết quả giữ đúng cặp RoleID/SecretID |
-| Login thành công nhưng đọc KV 403 | Token có thật, ACL thiếu `read` | Phân loại là lỗi authorization của KV |
-| Reactive thành công | Mock `Mono` tạo token | `onNext` rồi `onComplete` |
-| Reactive thất bại | HTTP response hoặc mapping báo lỗi | `onError` và không `onNext` token |
+| Successful login | Mock RoleID, SecretID; HTTP 200 with `auth.client_token` | Right method/path/body, token created |
+| TTL and renewability parsed | HTTP 200 with `lease_duration=600`, `renewable=true` | `LoginToken` has matching TTL and renewable status |
+| RoleID/SecretID rotated | Supplier reads input B on next run | Next body contains the new input |
+| Missing credential | Supplier returns blank or null in test | Validation rejects before creating a token |
+| Wrong JSON body key | Mapping mistakenly uses `roleId` instead of `role_id` | HTTP mock catches contract mismatch |
+| Vault rejects login | HTTP 403 and `errors` JSON | Returns no token; caller receives error |
+| Vault transient failure | HTTP 500/503 | Flow errors; application decides bounded retries |
+| Network timeout | Mock HTTP client simulates timeout | Flow errors without hanging indefinitely |
+| HTTP 200 missing `auth.client_token` | JSON has empty/missing `auth` field | Rejects empty token |
+| Malformed JSON | Unparseable body | Response conversion fails; returns no token |
+| External identity HTTP error | HTTP 404/500 in `fromHttpRequest` step | Does not send subsequent login request |
+| Two credential sources | `zipWith` combines two suppliers | Result preserves exact RoleID/SecretID pair |
+| Login succeeds, KV read 403 | Real token, ACL lacks `read` | Classified as KV authorization error |
+| Reactive success | Mock `Mono` creates token | `onNext` then `onComplete` |
+| Reactive failure | HTTP response or mapping errors | `onError` and no `onNext` token |
 
-**Không nên buộc mọi case thất bại vào cùng một exception class:** lỗi JSON parsing, lỗi credential validation và HTTP `403` được xử lý ở các tầng khác nhau. Mục tiêu chung là không cấp/không chấp nhận token sai và báo lỗi tới caller để quyết định phục hồi.
+**Do not force every failure case into the same exception class:** JSON parsing errors, credential validation errors, and HTTP `403` errors are handled at different layers. The common goal is never issuing/accepting an invalid token and surfacing the error to the caller to decide recovery.
 
-## 10. Đặt test đúng vị trí so với VaultTemplate và SessionManager
+## 10. Positioning Tests Relative to VaultTemplate and SessionManager
 
-`AuthenticationStepsExecutor` thực hiện `ClientAuthentication`. Khi Spring Vault cần Vault token, một `SessionManager` như `LifecycleAwareSessionManager` có thể gọi login, cache token, renew trước hạn và đăng nhập lại khi cần. `VaultTemplate` nhận token qua session manager để truy cập KV, Transit, PKI.
+`AuthenticationStepsExecutor` implements `ClientAuthentication`. When Spring Vault needs a Vault token, a `SessionManager` such as `LifecycleAwareSessionManager` can call login, cache the token, renew before expiration, and re-log in when needed. `VaultTemplate` receives the token through the session manager to access KV, Transit, and PKI.
 
 ~~~mermaid
 sequenceDiagram
@@ -508,89 +508,89 @@ sequenceDiagram
 
     T->>S: login()
     S->>H: POST auth/approle/login
-    H-->>S: JSON auth.client_token giả
+    H-->>S: Mock JSON auth.client_token
     S-->>T: VaultToken
-    Note over T,S: Kiểm thử này dừng tại ranh giới xác thực
-    M->>S: login() khi session cần token
-    S-->>M: VaultToken mới
+    Note over T,S: This test stops at the authentication boundary
+    M->>S: login() when session needs a token
+    S-->>M: Fresh VaultToken
     V->>M: getSessionToken()
-    M-->>V: Token dùng cho request
+    M-->>V: Token used for request
 ~~~
 
-Bài test `executor.login()` chỉ chứng minh **login flow**. Nó **không tự chứng minh**:
+An `executor.login()` test only proves the **login flow**. It **does not prove**:
 
-- `LifecycleAwareSessionManager` gia hạn hoặc revoke token đúng lịch và đúng TTL.
-- Kubernetes projected JWT xoay vòng theo vòng đời Pod, AppRole SecretID được cấp lại an toàn, hoặc mTLS certificate đã được reload vào JVM.
-- Vault policy cho phép đọc secret tại KV v2 path `data/` hoặc thao tác Transit/PKI.
-- Dynamic secret lease được gia hạn hay dữ liệu KV cached trong ứng dụng được refresh.
+- That `LifecycleAwareSessionManager` renews or revokes tokens on schedule and per TTL.
+- That Kubernetes projected JWTs rotate across Pod lifecycles, AppRole SecretIDs are safely re-issued, or mTLS certificates are reloaded into the JVM.
+- That Vault policies permit reading secrets at KV v2 path `data/` or calling Transit/PKI.
+- That dynamic secret leases are renewed or cached KV data in the app is refreshed.
 
-Các hành vi này cần bài test session lifecycle, integration test với Vault thật hoặc kiểm thử hệ thống tương ứng. Tại bước đầu tiên, HTTP mock giúp tìm lỗi format/URL một cách nhanh và ổn định trước khi kết nối Vault.
+Those behaviors require session-lifecycle tests, integration tests against a real Vault, or corresponding system tests. At the first stage, HTTP mocks catch formatting/URL bugs quickly and deterministically before connecting to Vault.
 
-## 11. Các sai lầm thường gặp
+## 11. Common Pitfalls
 
-### 11.1. Mock chính executor rồi kết luận AuthenticationSteps chạy đúng
+### 11.1. Mocking the Executor Itself and Concluding AuthenticationSteps Works
 
-Ví dụ `when(executor.login()).thenReturn(VaultToken.of("fake-token"))` chỉ kiểm tra code của **caller**. Không có bước `fromSupplier`/`map`/HTTP terminal nào chạy thật. Với mục tiêu bài học này, hãy dùng executor thật và mock **nguồn đầu vào hoặc HTTP response**.
+For example, `when(executor.login()).thenReturn(VaultToken.of("fake-token"))` only tests the **caller**. None of the `fromSupplier`/`map`/HTTP terminal steps actually execute. For this lesson's purpose, run the real executor and mock **input sources or HTTP responses**.
 
-### 11.2. Mock VaultTemplate để test login
+### 11.2. Mocking VaultTemplate to Test Login
 
-Mock `VaultTemplate.read(...)` trả một KV response giả sẽ không kích hoạt `AuthenticationSteps`. Đây là test business logic hoặc client của secrets engine, không phải test authentication flow.
+Mocking `VaultTemplate.read(...)` to return a fake KV response never triggers `AuthenticationSteps`. That tests business logic or secrets-engine consumers, not the authentication flow.
 
-### 11.3. Dùng credential thật trong fixture
+### 11.3. Using Real Credentials in Fixtures
 
-JWT, SecretID, client certificate private key hay Vault token thật không được commit vào repo hoặc in ra log test. Với HTTP mock, chỉ cần literal giả; với integration test, dùng workload/role/Vault lab cô lập và cấp credential ngắn hạn theo chính sách CI.
+Real JWTs, SecretIDs, client certificate private keys, or Vault tokens must never be committed to a repo or printed in test logs. With HTTP mocks, fake literals suffice; for integration tests, use an isolated workload/role/lab Vault and issue short-lived credentials per CI policy.
 
-### 11.4. Hiểu sai cơ chế thực thi trễ
+### 11.4. Misunderstanding Lazy Execution
 
-Định nghĩa `AuthenticationSteps.fromSupplier(...)` không đồng nghĩa supplier chạy ngay. Mặt khác, nếu tự đọc file JWT một lần rồi nhúng thành `fromValue(...)`, lần đăng nhập sau **không đọc JWT hiện hành**. Khi cần credential thay đổi, dùng supplier đọc lại đúng nguồn ở thời điểm thực thi.
+Defining `AuthenticationSteps.fromSupplier(...)` does not mean the supplier runs immediately. Conversely, reading a JWT file once and embedding it with `fromValue(...)` means the next login **will not read the current JWT**. Whenever credentials can change, use a supplier that re-reads the source at execution time.
 
-### 11.5. Chỉ kiểm tra HTTP 200
+### 11.5. Checking Only HTTP 200
 
-HTTP 200 vẫn có thể mang body thiếu `auth.client_token`, thiếu thông tin cần thiết hoặc JSON không hợp lệ. Test phải kiểm tra kết quả token và metadata có ý nghĩa, không chỉ status code. JSON key `client_token` trong response nằm ở object **`auth`**, không phải field `data.token`.
+An HTTP 200 can still carry a body missing `auth.client_token`, missing required fields, or invalid JSON. Tests must assert meaningful token values and metadata, not just the status code. The `client_token` JSON key in the response lives under **`auth`**, not `data.token`.
 
-### 11.6. Bắt lỗi rồi retry vô hạn trong map hoặc callback
+### 11.6. Catching Errors and Retrying Infinitely in map or Callbacks
 
-Credential sai hoặc Vault policy/role không đúng thường không được chữa bằng retry. Để flow phát lỗi; đặt backoff, jitter, giới hạn lần thử và deadline ở nơi quản lý phiên/request phù hợp. Không tự gọi login song song trong callback và làm lệch trạng thái session.
+Wrong credentials or incorrect Vault policies/roles usually cannot be cured by retries. Let the flow emit the error; configure backoff, jitter, retry caps, and deadlines in the proper session/request management layer. Never invoke parallel logins inside callbacks and corrupt session state.
 
-### 11.7. Dùng những assertion phụ thuộc implementation
+### 11.7. Writing Implementation-Dependent Assertions
 
-Không buộc test vào thứ tự gọi hai supplier độc lập trong `zipWith` hay tên thread của reactive pipeline. Với HTTP mock, kiểm tra contract được công bố: HTTP method, path, body, response và kết quả. Thông điệp exception chi tiết hoặc số request thêm do client internal có thể thay đổi giữa các phiên bản; nếu có khác biệt, xác định rõ yêu cầu thực sự trước khi sửa test.
+Do not lock tests to the invocation order of two independent suppliers in `zipWith` or to thread names in a reactive pipeline. With HTTP mocks, assert the published contract: HTTP method, path, body, response, and result. Detailed exception messages or extra internal client calls may change across versions; when differences arise, identify the real requirement before editing the test.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-**Bài tập A — Input rotation:** tạo `AtomicReference` giữ credential giả, dựng flow với `fromSupplier`/`map`/`login(Function)`. Gọi `executor.login()` hai lần, thay dữ liệu giữa hai lần và xác nhận token giả phản ánh input mới.
+**Exercise A — Input rotation:** create an `AtomicReference` holding a mock credential, and build a flow with `fromSupplier`/`map`/`login(Function)`. Call `executor.login()` twice, change the value between calls, and assert the mock token reflects the new input.
 
-**Bài tập B — AppRole HTTP contract:** dựng flow gửi `role_id`/`secret_id`; dùng `MockRestServiceServer` xác nhận POST `/v1/auth/approle/login`, trả JSON token, kiểm tra `LoginToken` TTL và khả năng renew.
+**Exercise B — AppRole HTTP contract:** build a flow sending `role_id`/`secret_id`; use `MockRestServiceServer` to verify `POST /v1/auth/approle/login`, return a token JSON, and verify `LoginToken` TTL and renewability.
 
-**Bài tập C — Hai kết quả liên tiếp:** mock response thành công cho lần login đầu và `403` cho lần thứ hai. Kiểm tra lần đầu có token, lần sau có exception, mỗi lần có request đúng. Không tái sử dụng token giả của lần một để che lần login hai thất bại.
+**Exercise C — Two consecutive outcomes:** mock a success response for the first login and `403` for the second. Verify the first produces a token, the second throws an exception, and each sends the expected request. Never reuse the first mock token to mask the second login failure.
 
-**Bài tập D — External identity:** thêm `fromHttpRequest`, trả dữ liệu identity giả; xác nhận phần chuyển đổi chuỗi và body login. Thử trả HTTP `500` tại bước identity và khẳng định Vault login không được gọi.
+**Exercise D — External identity:** add `fromHttpRequest`, returning mock identity data; verify string transformation and the login body. Try returning HTTP `500` at the identity step and confirm Vault login is never called.
 
-**Bài tập E — Reactive:** dùng `AuthenticationStepsOperator` với dữ liệu giả, `StepVerifier` xác nhận `onNext/onComplete`; thay nguồn giả bằng response báo lỗi rồi xác nhận `onError`.
+**Exercise E — Reactive:** use `AuthenticationStepsOperator` with mock data, verify `onNext/onComplete` with `StepVerifier`; replace the mock source with an error response and verify `onError`.
 
-**Bài tập F — Tích hợp trên Vault lab:** tạo AppRole chỉ có quyền `read` tại `kv-app/data/payments/config`; login qua flow thật, dùng `VaultTemplate` đọc đúng key. Thử path không được cấp quyền để kiểm tra riêng `403` của KV.
+**Exercise F — Integration on a lab Vault:** create an AppRole with only `read` permission on `kv-app/data/payments/config`; log in through the real flow and use `VaultTemplate` to read that key. Try an unauthorized path to verify KV `403` separately.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Tất cả token, RoleID, SecretID và JWT trong unit/HTTP mock đều là dữ liệu giả.
-- [ ] Unit test bao phủ mapping, validation, thực thi trễ và thay đổi đầu vào.
-- [ ] HTTP contract test kiểm tra đúng HTTP method, path, body, số request và cấu trúc phản hồi.
-- [ ] Có test login thành công, lỗi `403`, lỗi `5xx`, timeout và JSON thiếu/sai.
-- [ ] Test TTL/renewable khi phản hồi tạo `LoginToken` có metadata tương ứng.
-- [ ] Reactive test dùng `StepVerifier`, không dùng `block()` trong logic production.
-- [ ] Kiểm thử login flow tách biệt với kiểm thử Vault ACL và token/secret lease lifecycle.
-- [ ] Không ghi raw credential/token hoặc body login thật vào log, screenshot hay artifact CI.
-- [ ] Integration test chỉ sử dụng Vault test cô lập và dọn credential theo quy trình.
+- [ ] All tokens, RoleIDs, SecretIDs, and JWTs in unit/HTTP mock tests are fake data.
+- [ ] Unit tests cover mapping, validation, lazy execution, and changing inputs.
+- [ ] HTTP contract tests verify the right HTTP method, path, body, request count, and response structure.
+- [ ] Tests exist for successful login, `403` error, `5xx` error, timeout, and missing/malformed JSON.
+- [ ] TTL/renewable is tested when the response produces a `LoginToken` with that metadata.
+- [ ] Reactive tests use `StepVerifier`, and no `block()` is used in production logic.
+- [ ] Login flow tests are separated from Vault ACL and token/secret lease lifecycle tests.
+- [ ] No raw credentials/tokens or real login bodies appear in logs, screenshots, or CI artifacts.
+- [ ] Integration tests target only an isolated test Vault and clean up credentials per procedure.
 
-## 13. Tổng kết
+## 13. Summary
 
-Trong **SPRING_VAULT**, kiểm thử `AuthenticationSteps` bằng **đầu vào và phản hồi giả** giúp xác minh đường đi **credential → transform → HTTP login → VaultToken** trước khi hệ thống phụ thuộc vào Vault thật. Dùng `fromSupplier`/`map`/`login(Function)` để kiểm tra pipeline thuần, `MockRestServiceServer` để kiểm tra HTTP contract của executor, và `StepVerifier` để kiểm tra tín hiệu của operator reactive.
+In **SPRING_VAULT**, testing `AuthenticationSteps` with **mock inputs and responses** verifies the path **credential → transform → HTTP login → VaultToken** before the system depends on a real Vault. Use `fromSupplier`/`map`/`login(Function)` to test the pure pipeline, `MockRestServiceServer` to verify the executor's HTTP contract, and `StepVerifier` to verify the reactive operator's signals.
 
-Sau khi test flow đạt yêu cầu, kiểm thử tích hợp sẽ xác nhận Vault role và policy thực tế, token TTL, cách `VaultTemplate` truy cập KV/Transit/PKI và các tình huống vận hành. Việc giữ đúng ranh giới test làm lỗi dễ xác định, giảm chi phí chạy test và giúp phát hiện sớm các nguy cơ như cache credential cũ hoặc parse sai phản hồi.
+Once flow tests pass, integration tests confirm real Vault roles and policies, token TTLs, how `VaultTemplate` accesses KV/Transit/PKI, and operational edge cases. Keeping test boundaries sharp makes failures easy to isolate, reduces test execution overhead, and catches risks like stale credential caching or malformed response parsing early.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Vault Reference — [Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html), mục Authentication Steps.
+- Spring Vault Reference — [Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html), Authentication Steps section.
 - Spring Vault API — [`AuthenticationSteps`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationSteps.html).
 - Spring Vault API — [`AuthenticationSteps.Node`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationSteps.Node.html).
 - Spring Vault API — [`AuthenticationSteps.HttpRequestBuilder`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationSteps.HttpRequestBuilder.html).

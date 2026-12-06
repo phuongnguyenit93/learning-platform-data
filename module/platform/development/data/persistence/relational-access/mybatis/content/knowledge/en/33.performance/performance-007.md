@@ -1,60 +1,60 @@
-# Tối ưu batch theo tải thực tế và giới hạn driver
+# Optimizing Batch Operations Based on Real Load and Driver Limits
 
-Batch giúp giảm overhead khi ứng dụng ghi nhiều bản ghi, nhưng một giá trị như “1.000 dòng mỗi batch” không phải cấu hình tối ưu chung cho mọi hệ thống. Một nghìn dòng chỉ gồm vài số nguyên khác rất xa một nghìn dòng có JSON lớn, dữ liệu nhị phân và khóa sinh tự động.
+Batching reduces overhead when an application writes many records, yet a number like “1,000 rows per batch” is not a universal optimal setting across all systems. One thousand rows of only a few integers behave very differently from one thousand rows containing large JSON, binary data, and auto-generated keys.
 
-Trong MyBatis, hiệu quả batch phụ thuộc đồng thời vào hình dạng SQL, cách `BatchExecutor` nhóm lệnh, JDBC driver, kích thước dữ liệu, thời điểm flush và ranh giới transaction. Chỉ tăng kích thước batch có thể làm bộ nhớ hoặc thời gian giữ khóa tăng trong khi throughput gần như không cải thiện.
+In MyBatis, batch effectiveness depends simultaneously on SQL shape, how `BatchExecutor` groups commands, the JDBC driver, data size, flush timing, and transaction boundaries. Simply increasing batch size can increase memory usage or lock hold time while throughput barely improves.
 
-Bài học thuộc chương **Hiệu năng** của **MYBATIS**, hướng dẫn xây dựng một đường ghi batch có thể đo được, phân biệt các giới hạn kỹ thuật và chọn kích thước theo workload thực tế.
+This lesson belongs to the **Performance** chapter of **MYBATIS**, showing how to build a measurable batch write path, distinguish technical limits, and choose sizes based on real workload.
 
-## 1. Trước hết, xác định đang gọi cái gì là batch
+## 1. First, Clarify What You Are Calling a Batch
 
-Có ít nhất bốn kích thước khác nhau:
+There are at least four distinct sizes:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Số dòng đầu vào của một công việc | Tổng lượng dữ liệu cần nhập hoặc cập nhật |
-| Số lời gọi mapper giữa hai lần flush | Lượng công việc ứng dụng xếp vào executor trước khi yêu cầu thực thi |
-| Số command trong một JDBC batch | Nhóm lệnh mà một `Statement` hoặc `PreparedStatement` chuyển cho driver |
-| Số dòng trong một transaction | Phạm vi dữ liệu cùng commit hoặc rollback |
+| Input rows of a job | Total amount of data to import or update |
+| Mapper calls between two flushes | Amount of work the application queues into the executor before requesting execution |
+| Commands in one JDBC batch | Group of commands passed by one `Statement` or `PreparedStatement` to the driver |
+| Rows in one transaction | Scope of data committed or rolled back together |
 
-Các con số này không nhất thiết bằng nhau. Ví dụ:
+These numbers do not necessarily match. For example:
 
 ```text
-Một công việc:                 100.000 dòng
-Flush sau:                        500 lời gọi mapper
-Commit sau:                     5.000 dòng
-Số JDBC batch mỗi lần flush:      phụ thuộc các nhóm SQL thực tế
+One job:                        100,000 rows
+Flush every:                        500 mapper calls
+Commit every:                     5,000 rows
+JDBC batches per flush:          depends on actual SQL groups
 ```
 
-Đây là ví dụ phân biệt khái niệm, không phải một bộ giá trị khuyến nghị.
+This is an example to distinguish concepts, not a recommended set of values.
 
-### Batch JDBC và INSERT nhiều VALUES không giống nhau
+### JDBC Batching and Multi-VALUES INSERT Are Not the Same
 
-Hai hình thức thường bị gọi chung là batch:
+Two forms are often both called batching:
 
 ```sql
 INSERT INTO customer_import (external_id, display_name)
 VALUES (?, ?);
 ```
 
-Câu trên có thể được tái sử dụng qua JDBC `addBatch()` nhiều lần.
+The statement above can be reused via JDBC `addBatch()` multiple times.
 
 ```sql
 INSERT INTO customer_import (external_id, display_name)
 VALUES (?, ?), (?, ?), (?, ?);
 ```
 
-Câu thứ hai là một SQL nhiều dòng, có nhiều placeholder ngay trong một statement. Một JDBC driver còn có thể tối ưu hoặc viết lại batch theo cơ chế riêng.
+The second statement is a multi-row SQL statement with multiple placeholders inside a single statement. A JDBC driver may also optimize or rewrite batches using its own mechanism.
 
-Vì vậy, cần biết ứng dụng và driver thực sự đang thực hiện hình thức nào trước khi áp dụng một giới hạn tham số hoặc so sánh hiệu năng.
+Therefore, know which form the application and driver are actually executing before applying a parameter limit or comparing performance.
 
-## 2. BatchExecutor nhóm các lệnh như thế nào?
+## 2. How Does BatchExecutor Group Commands?
 
-Với `ExecutorType.BATCH`, MyBatis giữ các JDBC statement và gọi `addBatch` cho các lần ghi phù hợp. Khi flush, nó thực hiện các nhóm batch đã tích lũy.
+With `ExecutorType.BATCH`, MyBatis retains JDBC statements and calls `addBatch` for eligible writes. On flush, it executes the accumulated batch groups.
 
-Một đặc điểm quan trọng: khả năng tái sử dụng nhóm hiện tại phụ thuộc vào **cùng mapped statement và cùng chuỗi SQL**, với các lời gọi liên tiếp phù hợp. Không nên coi mọi lệnh xuất hiện ở bất kỳ vị trí nào trong session đều tự được gom về một nhóm toàn cục.
+An important trait: reusing the current group depends on **the same mapped statement and the same SQL string**, across suitable consecutive calls. Do not assume commands appearing anywhere in the session are automatically merged into a global group.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 insertCustomer, SQL A
@@ -62,7 +62,7 @@ insertCustomer, SQL A
 insertCustomer, SQL A
 ```
 
-Các lời gọi trên thuận lợi cho cùng một nhóm.
+These calls favor being grouped together.
 
 ```text
 insertCustomer, SQL A
@@ -70,11 +70,11 @@ updateCustomer, SQL B
 insertCustomer, SQL A
 ```
 
-Lời gọi A cuối không có nghĩa sẽ tự quay lại dùng nhóm A đầu. Việc xen kẽ có thể tạo thêm statement và nhóm batch.
+The trailing call A does not automatically go back into the first group A. Interleaving can create additional statements and batch groups.
 
-### SQL động có thể làm phân mảnh batch
+### Dynamic SQL Can Fragment Batches
 
-Ví dụ một insert chọn cột theo giá trị:
+Example of an insert that selects columns conditionally:
 
 ```xml
 <insert id="insertCustomer">
@@ -92,55 +92,55 @@ Ví dụ một insert chọn cột theo giá trị:
 </insert>
 ```
 
-Dòng có `displayName` và dòng không có `displayName` tạo hai chuỗi SQL khác nhau. Nếu chúng xen kẽ, số nhóm có thể tăng nhiều so với kỳ vọng từ số lời gọi mapper.
+A row with `displayName` and a row without `displayName` generate two different SQL strings. If they interleave, group count can grow much higher than expected from mapper call count.
 
-Giữ một hình dạng SQL ổn định có thể cải thiện việc gom batch, nhưng chỉ làm khi đúng ngữ nghĩa dữ liệu. Bỏ cột để database dùng default và truyền SQL `NULL` vào cột không phải luôn tương đương.
+Keeping a stable SQL shape can improve batch grouping, though only when it preserves data semantics. Omitting a column so the database uses a default and passing SQL `NULL` to that column are not always equivalent.
 
-Cũng không tự sắp xếp lại mọi lệnh chỉ để gom nhóm nếu thứ tự liên quan khóa ngoại, logic cập nhật, trigger hoặc yêu cầu nghiệp vụ.
+Also do not reorder commands just to group them if ordering involves foreign keys, update logic, triggers, or business rules.
 
-## 3. Flush không phải commit
+## 3. Flush Is Not Commit
 
 ```mermaid
 flowchart LR
-    A[Gọi mapper nhiều lần] --> B[Tích lũy command trong batch]
+    A[Call mapper multiple times] --> B[Accumulate commands in batch]
     B --> C[flushStatements]
-    C --> D[Driver thực thi executeBatch]
-    D --> E[Transaction vẫn đang mở]
-    E --> F[Commit hoặc rollback]
+    C --> D[Driver runs executeBatch]
+    D --> E[Transaction remains open]
+    E --> F[Commit or rollback]
 ```
 
-Với transaction không auto-commit:
+With non-auto-commit transactions:
 
-- `flushStatements()` yêu cầu thực thi các batch đang chờ.
-- Những thay đổi đã thực thi vẫn thuộc transaction hiện tại.
-- `commit()` xác nhận transaction và cũng làm các lệnh còn chờ được xử lý theo cơ chế executor.
-- `rollback()` có thể hoàn tác các thay đổi đã flush nhưng chưa commit, theo khả năng transaction của database.
+- `flushStatements()` requests execution of pending batches.
+- Executed changes still belong to the current transaction.
+- `commit()` confirms the transaction and also causes remaining pending commands to be processed per executor behavior.
+- `rollback()` can undo flushed-but-uncommitted changes according to the database's transaction semantics.
 
-Không dùng việc “flush thành công” như bằng chứng rằng dữ liệu đã được commit bền vững.
+Do not treat “flush succeeded” as proof that data is durably committed.
 
-### Flush còn có thể xảy ra ngoài điểm ứng dụng gọi tường minh
+### Flushes Can Also Occur Outside Explicit Application Calls
 
-Khi một truy vấn thực sự đi vào nhánh đọc của `BatchExecutor`, executor cần xử lý batch đang chờ trước khi thực hiện việc đọc tương ứng. Do đó, xen kẽ truy vấn với ghi có thể làm batch bị flush sớm.
+When a query actually enters `BatchExecutor`'s read path, the executor must process pending batches before performing the corresponding read. Thus, interleaving queries with writes can trigger early batch flushes.
 
-Không suy ra rằng mọi lời gọi select chắc chắn tạo một lần flush, vì cache và đường gọi thực tế còn có thể ảnh hưởng. Điều cần ghi nhớ là truy vấn trong vòng lặp ghi có khả năng phá vỡ kế hoạch tích lũy mà ứng dụng tưởng đang có.
+Do not conclude that every select call definitely triggers a flush, because caches and actual call paths can still affect it. What to remember is that querying inside a write loop can disrupt the accumulation plan the application thought it had.
 
-Ví dụ cần đo và xem lại:
+Example worth measuring and reviewing:
 
 ```text
-insert dòng 1
-select kiểm tra dòng 1
-insert dòng 2
-select kiểm tra dòng 2
+insert row 1
+select check row 1
+insert row 2
+select check row 2
 ...
 ```
 
-Nếu có thể chuẩn bị dữ liệu kiểm tra theo một lượt hoặc một truy vấn theo tập hợp mà vẫn giữ đúng quy tắc, đường batch có thể ổn định hơn.
+If verification data can be prepared in one pass or one set-based query while preserving rules, the batch path can stay more stable.
 
-## 4. Một đường ghi batch cơ bản bằng SqlSession
+## 4. A Basic Batch Write Path Using SqlSession
 
-Ví dụ dành cho mã tự quản lý session và transaction, không nằm bên trong cơ chế transaction do Spring quản lý.
+Example for code managing sessions and transactions directly, not inside a Spring-managed transaction mechanism.
 
-Mapper nhận một POJO có các getter `getExternalId()` và `getDisplayName()`:
+The mapper takes a POJO with `getExternalId()` and `getDisplayName()` getters:
 
 ```java
 package example.persistence;
@@ -150,7 +150,7 @@ public interface CustomerWriteMapper {
 }
 ```
 
-XML giữ hình dạng SQL cố định:
+XML keeps a fixed SQL shape:
 
 ```xml
 <mapper namespace="example.persistence.CustomerWriteMapper">
@@ -164,7 +164,7 @@ XML giữ hình dạng SQL cố định:
 </mapper>
 ```
 
-Một hàm nhập dữ liệu với flush định kỳ và một transaction cho toàn bộ lời gọi:
+An import method with periodic flushes and one transaction for the entire call:
 
 ```java
 import org.apache.ibatis.session.ExecutorType;
@@ -225,21 +225,21 @@ public final class CustomerImporter {
 }
 ```
 
-`submitted` là số dòng đầu vào đã được đưa qua mapper trong lời gọi thành công, không phải phép cộng update count do JDBC xác nhận. Phương thức trả về sau khi `commit()` hoàn tất bình thường; nếu flush hoặc commit thất bại, nó ném lỗi.
+`submitted` is the number of input rows passed through the mapper in a successful call, not a sum of update counts confirmed by JDBC. The method returns after `commit()` completes normally; if flush or commit fails, it throws.
 
-`Iterable` cho phép bên gọi cung cấp một nguồn dữ liệu tuần tự. Nếu bên gọi đã giữ toàn bộ file trong một `List`, flush định kỳ không làm danh sách đầu vào đó tự được giải phóng.
+`Iterable` lets the caller supply a sequential source. If the caller already holds the whole file in a `List`, periodic flushing does not automatically release that input list.
 
-### Ví dụ này giới hạn gì và chưa giới hạn gì?
+### What Does This Example Bound and Not Bound?
 
-Flush định kỳ giới hạn lượng command và các đối tượng liên quan mà executor hoặc driver cần tích lũy giữa hai lần thực thi. Tuy nhiên, toàn bộ lời gọi vẫn dùng một transaction, nên phạm vi transaction chưa được chia nhỏ.
+Periodic flushing bounds how many commands and related objects the executor or driver accumulates between executions. However, the entire call still uses one transaction, so transaction scope is not chunked.
 
-Một công việc hàng triệu dòng có thể cần transaction theo từng phần. Khi đó phải thiết kế rõ phần nào được phép hoàn tất trước, cách ghi checkpoint và cách tiếp tục sau lỗi. Không thay `flush` bằng `commit` trong vòng lặp rồi vẫn tuyên bố toàn bộ công việc có tính nguyên tử.
+A multi-million-row job may need chunked transactions. In that case, explicitly design which chunks may complete early, how checkpoints are recorded, and how to resume after failure. Never swap `flush` for `commit` inside the loop while still claiming the whole job is atomic.
 
-## 5. Trong Spring Boot, gắn BATCH vào đúng đường gọi
+## 5. In Spring Boot, Attach BATCH to the Right Call Path
 
-Khi dùng MyBatis Spring, transaction và session thường do Spring quản lý. Không tự gọi commit hoặc đóng một `SqlSessionTemplate` để mô phỏng ví dụ tự quản lý session ở trên.
+When using MyBatis Spring, transactions and sessions are usually Spring-managed. Never call commit or close on a `SqlSessionTemplate` manually to mimic the manual session example above.
 
-Có thể tạo một template dành cho mapper ghi batch:
+You can create a template dedicated to batch write mappers:
 
 ```java
 package example.config;
@@ -268,78 +268,78 @@ public class BatchMyBatisConfiguration {
 }
 ```
 
-Ví dụ giả định các mapper batch nằm trong package đã nêu và không bị một cấu hình quét khác đăng ký chồng chéo. Với nhiều datasource, phải chọn đúng factory và transaction manager cho datasource cần ghi.
+The example assumes batch mappers live in the specified package and are not overlappingly registered by another scanner. With multiple datasources, select the right factory and transaction manager for the target datasource.
 
-Ở service, dùng một ranh giới `@Transactional` thực sự có hiệu lực và gọi `flushStatements()` trên template batch khi cần. Spring sẽ quản lý commit hoặc rollback của transaction.
+In the service, use a genuinely active `@Transactional` boundary and call `flushStatements()` on the batch template when needed. Spring will manage transaction commit or rollback.
 
-Những điểm cần kiểm tra:
+Points to check:
 
-- Phương thức transactional có được gọi qua cơ chế proxy của Spring không?
-- Mapper có thực sự gắn với template `ExecutorType.BATCH` không?
-- Có đang dùng một session với executor type khác trong cùng transaction không?
-- Transaction manager có quản lý đúng datasource không?
+- Is the transactional method invoked through Spring's proxy mechanism?
+- Is the mapper actually bound to the `ExecutorType.BATCH` template?
+- Is another executor type session being used inside the same transaction?
+- Does the transaction manager manage the right datasource?
 
-MyBatis Spring không cho tùy ý đổi executor type của session đã gắn với transaction hiện tại. Nếu một luồng công việc cần cả đường ghi batch và đường executor khác, phải thiết kế phạm vi transaction phù hợp, không mở thêm session thủ công chỉ để bỏ qua lỗi.
+MyBatis Spring does not allow arbitrarily changing the executor type of a session already bound to the current transaction. If a workflow needs both a batch write path and another executor path, design proper transaction boundaries rather than opening manual sessions just to bypass errors.
 
-Nếu mapper batch được gọi ngoài transaction Spring phù hợp, các lời gọi có thể bị quản lý và hoàn tất riêng theo vòng đời session của template, làm mất khả năng gom batch như dự định. Cần kiểm chứng đường gọi thực tế thay vì chỉ thấy có bean BATCH trong cấu hình.
+If a batch mapper is called outside an appropriate Spring transaction, calls may be managed and completed individually under the template's session lifecycle, losing the intended batching. Verify the actual execution path rather than merely seeing a BATCH bean in configuration.
 
-## 6. Các giới hạn cần tính theo driver và database
+## 6. Limits to Account For by Driver and Database
 
-### 6.1 Số placeholder của một statement
+### 6.1 Placeholder Count of a Statement
 
-Với một SQL nhiều dòng, có thể ước lượng:
-
-```text
-Tổng placeholder = số dòng × số tham số mỗi dòng + số tham số cố định
-```
-
-Nếu giới hạn giả định của một hệ là 1.000 tham số, mỗi dòng dùng 6 và có 2 tham số cố định:
+For a multi-row SQL statement, you can estimate:
 
 ```text
-Số dòng tối đa theo giới hạn này = floor((1.000 - 2) / 6) = 166
+Total placeholders = row count × parameters per row + fixed parameters
 ```
 
-Con số 1.000 ở đây chỉ để minh họa phép tính, không phải giới hạn chung của JDBC.
-
-Với JDBC batch sử dụng cùng một SQL chỉ có 6 placeholder cho mỗi command, không tự áp dụng công thức “tổng dòng × 6” như thể tất cả nằm trong một statement duy nhất. Driver có thể xử lý từng command hoặc viết lại theo cách riêng; cần hiểu cách thực thi của driver và phiên bản đang sử dụng.
-
-### 6.2 Kích thước gói và dung lượng dữ liệu
-
-Giới hạn không chỉ nằm ở số dòng hoặc số tham số. Một ước lượng ban đầu:
+If a system's hypothetical limit is 1,000 parameters, with 6 per row and 2 fixed parameters:
 
 ```text
-Dung lượng batch ≈ tổng kích thước các giá trị đã mã hóa
-                + metadata tham số
-                + overhead giao thức
+Max rows under this limit = floor((1,000 - 2) / 6) = 166
 ```
 
-Kích thước Java `String.length()` không đồng nghĩa số byte driver gửi đi. Unicode, kiểu cột và encoding có thể làm số byte khác số ký tự. Dữ liệu nhị phân, JSON hoặc văn bản dài làm batch chạm giới hạn trước khi số dòng lớn.
+The number 1,000 here only illustrates the calculation, not a universal JDBC limit.
 
-Đo cả kích thước trung bình lẫn các dòng lớn ở phần đuôi phân bố. Batch được chọn theo dữ liệu nhỏ trung bình có thể thất bại khi gặp một nhóm bản ghi rất rộng.
+With JDBC batching using the same SQL that has only 6 placeholders per command, do not automatically apply “total rows × 6” as if all were in one statement. The driver may process per command or rewrite internally; understand the execution behavior of your driver and version.
 
-### 6.3 Bộ nhớ phía ứng dụng và driver
+### 6.2 Packet Size and Data Payload
 
-Giữa hai lần flush, executor giữ thông tin statement và các đối tượng tham số liên quan. Driver có thể giữ dữ liệu bind hoặc bộ đệm riêng.
+Limits are not just row or parameter counts. An initial estimate:
 
-Nếu ứng dụng giữ lại mọi `BatchResult`, mọi đối tượng đầu vào hoặc toàn bộ log chi tiết, flush không giải quyết được các tham chiếu đó. Cần quan sát allocation và heap thực tế dưới tải.
+```text
+Batch payload ≈ sum of encoded value sizes
+              + parameter metadata
+              + protocol overhead
+```
 
-### 6.4 Thời gian và tài nguyên transaction
+Java `String.length()` does not equal the number of bytes the driver sends. Unicode, column types, and encoding can make byte size differ from character count. Binary, JSON, or long text values cause batches to hit limits before row counts get large.
 
-Batch lớn hoặc transaction lớn có thể làm tăng:
+Measure both average size and large tail-distribution rows. A batch size tuned for average small rows can fail when encountering a group of very wide records.
 
-- Thời gian giữ khóa.
-- Lượng log giao dịch và chi phí rollback.
-- Thời gian chiếm connection từ pool.
-- Độ trễ của một lần flush hoặc commit.
-- Mức ảnh hưởng của một lỗi nằm cuối nhóm.
+### 6.3 Application and Driver Memory
 
-Các loại timeout có phạm vi khác nhau: chờ connection, socket, statement và transaction không phải một tham số duy nhất. Cách driver áp dụng timeout cho `executeBatch` cần được kiểm tra trong môi trường thực tế.
+Between two flushes, the executor holds statement info and associated parameter objects. The driver may keep bound data or its own buffers.
 
-## 7. Generated keys có thể thay đổi hiệu năng và vòng đời dữ liệu
+If the application keeps all `BatchResult`s, all input objects, or full verbose logs, flushing will not release those references. Observe actual allocations and heap under load.
 
-Với `useGeneratedKeys`, MyBatis có thể phân phối các khóa JDBC trả về cho những đối tượng tham số trong batch sau khi batch được thực thi.
+### 6.4 Transaction Duration and Resources
 
-Ví dụ mapping cho một bảng có ID sinh tự động theo schema phù hợp:
+Large batches or large transactions can increase:
+
+- Lock hold times.
+- Transaction log volume and rollback cost.
+- Connection hold time from the pool.
+- Latency of a single flush or commit.
+- Blast radius of a failure late in the group.
+
+Different timeouts have different scopes: connection wait, socket, statement, and transaction are not a single parameter. How the driver applies timeouts to `executeBatch` must be tested in the real environment.
+
+## 7. Generated Keys Can Change Performance and Data Lifecycle
+
+With `useGeneratedKeys`, MyBatis can distribute JDBC-returned keys back to parameter objects in the batch after execution.
+
+Example mapping for a table with auto-generated ID under a matching schema:
 
 ```xml
 <insert id="insert"
@@ -353,24 +353,24 @@ Ví dụ mapping cho một bảng có ID sinh tự động theo schema phù hợ
 </insert>
 ```
 
-Ví dụ này giả định mapper nhận trực tiếp một POJO có thuộc tính `id`; nếu POJO được bọc bằng `@Param`, đường dẫn `keyProperty` cần phù hợp với cấu trúc tham số thực tế.
+This example assumes the mapper directly accepts a POJO with an `id` property; if the POJO is wrapped with `@Param`, the `keyProperty` path must match the actual parameter structure.
 
-Không dùng `row.getId()` ngay sau mỗi lời gọi mapper với giả định khóa đã được database tạo và gán xong. Trong đường batch dùng JDBC generated keys, việc thực thi và gán khóa thường diễn ra khi flush. Các chiến lược cấp khóa trước insert, như một số cách dùng `selectKey`, là trường hợp khác.
+Do not call `row.getId()` immediately after each mapper call assuming the database has already generated and assigned the key. In batch paths using JDBC generated keys, execution and key assignment usually happen at flush. Pre-insert key allocation strategies, such as some uses of `selectKey`, are a different case.
 
-Cần kiểm thử trên driver đích:
+Test on the target driver:
 
-- Có trả đủ khóa cho các command trong batch không?
-- Các khóa có được gán đúng cho đối tượng đầu vào không?
-- Cơ chế tối ưu batch của driver có còn được áp dụng khi yêu cầu generated keys không?
-- Có cần khóa ngay để ghi bảng con, khiến đường gọi phải flush sớm không?
+- Are keys returned for all commands in the batch?
+- Are keys assigned to the right input objects?
+- Does the driver's batch optimization still apply when generated keys are requested?
+- Are keys needed immediately to write child tables, forcing early flushes?
 
-Nếu nghiệp vụ cho phép ID được cấp trước, đó có thể là một phương án kiến trúc cần đo riêng. Không thay chiến lược khóa chỉ vì một benchmark insert nhỏ nhanh hơn mà bỏ qua các yêu cầu dữ liệu khác.
+If the business allows pre-allocated IDs, that may be an architectural option worth measuring separately. Never change key strategy solely because a tiny insert benchmark is faster while ignoring other data requirements.
 
-## 8. Đọc đúng kết quả batch
+## 8. Reading Batch Results Correctly
 
-Một phương thức mapper trả `int` trong chế độ batch không nhất thiết trả số dòng đã cập nhật ngay lúc gọi. `BatchExecutor` có thể trả một giá trị đánh dấu trong khi command còn đang chờ thực thi.
+A mapper method returning `int` in batch mode does not necessarily return the updated row count when called. `BatchExecutor` may return a sentinel marker value while the command awaits execution.
 
-Vì vậy, không làm:
+Therefore, do not do:
 
 ```java
 int affected = 0;
@@ -379,117 +379,117 @@ for (CustomerRow row : rows) {
 }
 ```
 
-rồi coi `affected` là tổng số dòng đã ghi.
+and treat `affected` as total rows written.
 
-Sau flush, `List<BatchResult>` cung cấp kết quả theo các nhóm đã thực thi. Mỗi `BatchResult` có các update count do JDBC trả về.
+After flushing, `List<BatchResult>` provides results for the executed groups. Each `BatchResult` holds the update counts returned by JDBC.
 
-| Giá trị update count | Ý nghĩa JDBC |
+| Update Count Value | JDBC Meaning |
 |---|---|
-| Số không âm | Số dòng tác động mà driver báo cho command đó |
-| `Statement.SUCCESS_NO_INFO` | Command thành công nhưng không có số dòng chính xác |
-| `Statement.EXECUTE_FAILED` | Command được báo thất bại trong trường hợp driver cung cấp kết quả tương ứng |
+| Non-negative number | Affected row count reported by the driver for that command |
+| `Statement.SUCCESS_NO_INFO` | Command succeeded, but exact row count is unavailable |
+| `Statement.EXECUTE_FAILED` | Command reported as failed when the driver provides corresponding results |
 
-Không cộng các giá trị âm như số dòng. Cũng không coi `SUCCESS_NO_INFO` là thất bại chỉ vì không nhận được số 1.
+Do not sum negative values as row counts. Nor should `SUCCESS_NO_INFO` be treated as failure merely because you did not receive `1`.
 
-Với update, upsert hoặc trigger, khái niệm “số dòng tác động” còn phụ thuộc câu lệnh và cách database/driver báo kết quả. Chọn tiêu chí kiểm chứng theo nghiệp vụ, không mặc định mọi command thành công đều tương ứng đúng một dòng mới.
+With updates, upserts, or triggers, “affected row count” also depends on the statement and how the database/driver reports counts. Pick verification criteria per business rules; do not assume every successful command corresponds to exactly one new row.
 
-Nếu flush ném exception, các chi tiết cập nhật có thể nằm trong `BatchUpdateException`, chuỗi exception JDBC và exception batch mà MyBatis bọc lại. Driver có thể dừng ở lệnh lỗi hoặc tiếp tục một phần; không giả định một hình dạng update count duy nhất cho mọi driver.
+If flush throws an exception, update details may live in `BatchUpdateException`, the JDBC exception chain, and the batch exception wrapped by MyBatis. The driver may stop at the failing command or continue partially; do not assume one uniform update-count layout across all drivers.
 
-## 9. Chọn kích thước batch bằng phép đo có kiểm soát
+## 9. Choosing Batch Size Through Controlled Measurement
 
-### Bước 1: Xác định workload đại diện
+### Step 1: Define a Representative Workload
 
-Mẫu dữ liệu cần phản ánh:
+Sample data should reflect:
 
-- Loại lệnh: insert, update, upsert hoặc hỗn hợp.
-- Độ rộng cột và phân bố kích thước giá trị.
-- Tỷ lệ null và số hình dạng SQL động.
-- Index, khóa ngoại, trigger và generated keys thực tế.
-- Mức đồng thời và độ trễ mạng có liên quan.
+- Command mix: insert, update, upsert, or mixed.
+- Column widths and value size distributions.
+- Null ratios and number of dynamic SQL shapes.
+- Real indexes, foreign keys, triggers, and generated keys.
+- Relevant concurrency and network latency.
 
-Một bảng trống không có index trong database chạy cùng máy không đại diện đầy đủ cho bảng sản phẩm có nhiều ràng buộc và nhiều luồng ghi.
+An empty table without indexes on a local database does not adequately represent a production table with constraints and multiple writers.
 
-### Bước 2: Giữ cố định các yếu tố khác
+### Step 2: Hold Other Factors Constant
 
-Khi khảo sát số lời gọi giữa hai lần flush, giữ ranh giới commit, số writer và tập dữ liệu tương đương. Nếu cùng lúc thay flush size, commit size và driver option, không biết yếu tố nào tạo ra chênh lệch.
+When testing call counts between flushes, keep commit boundaries, writer count, and dataset equivalent. Changing flush size, commit size, and driver options simultaneously prevents knowing which factor caused differences.
 
-### Bước 3: Thử một dải nhỏ rồi thu hẹp
+### Step 3: Test a Small Range Then Narrow Down
 
-Một dải thử ban đầu có thể gồm 50, 100, 250, 500 và 1.000 command, nếu các kích thước đó nằm trong giới hạn đã biết của workload. Đây là các điểm khảo sát, không phải khuyến nghị chọn mặc định 1.000.
+An initial test sweep could include 50, 100, 250, 500, and 1,000 commands, if those sizes lie within known workload limits. These are exploration points, not a recommendation to default to 1,000.
 
-Với dữ liệu rất rộng, bắt đầu ở mức nhỏ hơn hoặc bổ sung giới hạn theo byte ước lượng. Với nhiều hình dạng SQL, ghi lại số nhóm JDBC thực sự tạo ra cho mỗi lần flush.
+For very wide rows, start smaller or add an estimated byte limit. With multiple SQL shapes, record how many actual JDBC groups are produced per flush.
 
-### Bước 4: Đo cả thông lượng và độ trễ
+### Step 4: Measure Both Throughput and Latency
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Dòng hoàn tất và commit thành công mỗi giây | Thông lượng công việc có ý nghĩa với ứng dụng |
-| Thời gian flush, gồm phân bố và các lần chậm | Khả năng tạo các đợt thực thi dài |
-| Thời gian commit | Chi phí hoàn tất transaction |
-| Tổng thời gian công việc | Bao gồm cả parse đầu vào và chuẩn bị dữ liệu |
-| Heap, allocation và GC | Chi phí tích lũy tham số và bộ đệm |
-| Connection và thời gian chờ pool | Ảnh hưởng lên các request khác |
-| Lock wait, log và tài nguyên database | Tác động ở phía server |
-| Lỗi, timeout và số lần retry | Độ ổn định của cấu hình dưới tải |
+| Rows completed and committed successfully per second | Useful application work throughput |
+| Flush duration, including distribution and slow outliers | Likelihood of creating long execution spikes |
+| Commit duration | Cost of finalizing the transaction |
+| Total job duration | Includes parsing inputs and preparing data |
+| Heap, allocations, and GC | Cost of retaining parameters and buffers |
+| Connections and pool wait time | Impact on other requests |
+| Lock waits, logs, and database resources | Server-side impact |
+| Errors, timeouts, and retries | Stability of the configuration under load |
 
-Nếu đo “dòng được đưa vào mapper mỗi giây” nhưng không tính flush và commit, kết quả có thể chỉ phản ánh tốc độ xếp hàng trong bộ nhớ.
+Measuring “rows passed to mapper per second” without flush and commit may reflect only in-memory queuing speed.
 
-### Bước 5: Chọn vùng hiệu quả ổn định
+### Step 5: Choose the Stable Efficiency Region
 
-Khi tăng batch từ một mức lên mức kế tiếp chỉ cải thiện throughput rất ít nhưng làm tăng mạnh heap hoặc độ trễ flush, kích thước lớn hơn chưa chắc phù hợp.
+When bumping batch size from one tier to the next improves throughput very little while sharply increasing heap or flush latency, the larger size may not be worthwhile.
 
-Ưu tiên một vùng cấu hình đạt throughput cần thiết với dư địa tài nguyên và độ trễ chấp nhận được. Sau đó chạy lại với dữ liệu lớn, mức đồng thời và các dòng rộng để kiểm tra kết luận có giữ được không.
+Prefer a configuration band that meets target throughput with acceptable resource headroom and latency. Then re-run with large datasets, concurrency, and wide rows to confirm the conclusion holds.
 
-## 10. Thiết kế transaction và khả năng tiếp tục sau lỗi
+## 10. Transaction Design and Recoverability After Failure
 
-Có hai cách tổ chức phổ biến:
+Two common organizational patterns exist:
 
-| Cách tổ chức | Hệ quả |
+| Pattern | Consequence |
 |---|---|
-| Nhiều lần flush, một commit cuối | Có thể rollback toàn bộ công việc trong một transaction; transaction có thể lớn |
-| Flush và commit theo từng phần | Giảm phạm vi transaction; các phần trước có thể đã hoàn tất khi phần sau lỗi |
+| Multiple flushes, one final commit | Entire job can roll back in one transaction; transaction may become large |
+| Flush and commit in chunks | Shrinks transaction scope; earlier chunks may already be committed when a later chunk fails |
 
-Chọn theo hợp đồng nghiệp vụ. Không tối ưu bằng cách chia commit nếu người dùng cần toàn bộ công việc cùng thành công hoặc cùng thất bại, trừ khi đã có thiết kế nghiệp vụ thay thế phù hợp.
+Choose per the business contract. Do not optimize by splitting commits if users require all-or-nothing atomicity, unless a suitable compensating business design is in place.
 
-Với commit theo phần, cần xác định:
+With chunked commits, define:
 
-- Khóa nhận diện công việc và từng dòng dữ liệu.
-- Checkpoint nào phản ánh phần đã commit.
-- Cách chạy lại mà không tạo bản ghi trùng hoặc áp dụng update lặp ngoài ý muốn.
-- Cách kiểm tra trạng thái khi kết nối đứt gần thời điểm commit.
+- Identifying keys for the job and each data row.
+- Which checkpoint reflects committed chunks.
+- How to re-run without creating duplicate records or unintended repeated updates.
+- How to check state if the connection drops right around commit time.
 
-Nếu server đã commit nhưng client không nhận được phản hồi, exception kết nối không tự chứng minh dữ liệu chưa được ghi. Một lệnh rollback sau đó cũng không phải bằng chứng chắc chắn rằng commit trước chưa xảy ra. Khả năng đối chiếu trạng thái và tính idempotent giúp xử lý tình huống này.
+If the server committed yet the client missed the response, a connection exception does not prove nothing was written. A subsequent rollback is also not guaranteed proof that the earlier commit did not occur. State reconciliation and idempotency handle this situation.
 
-Không retry toàn bộ batch mù quáng dựa trên giả định “có exception nghĩa là chưa dòng nào thành công”. Trạng thái bền vững phụ thuộc transaction và thời điểm lỗi, không chỉ phụ thuộc API batch.
+Never blindly retry an entire batch on the assumption “an exception means zero rows succeeded”. Durable state depends on transactions and failure timing, not merely the batch API.
 
-## 11. Kiểm thử những giới hạn có thể làm sai dữ liệu
+## 11. Test Boundaries That Can Corrupt Data
 
-Một bộ kiểm thử phù hợp nên xác nhận các hành vi sau trên driver và database đích:
+An adequate test suite should verify these behaviors on the target driver and database:
 
-1. Số dòng nhỏ hơn, bằng và lớn hơn ngưỡng flush đều được xử lý đủ, kể cả phần dư cuối.
-2. Có nhiều hình dạng SQL vẫn tạo kết quả đúng và số nhóm được hiểu rõ.
-3. Lỗi ràng buộc ở đầu, giữa hoặc cuối nhóm được phát hiện tại thời điểm phù hợp.
-4. Sau một lần flush thành công rồi một lần ghi lỗi, transaction chưa commit được rollback theo thiết kế.
-5. Nếu commit theo phần, phần đã commit giữ nguyên và cơ chế tiếp tục không ghi trùng.
-6. Null, Unicode và dữ liệu rộng không gây lỗi kiểu hoặc vượt giới hạn bất ngờ.
-7. Generated keys được gán đúng và không bị sử dụng trước thời điểm sẵn sàng.
-8. Update count không bị cộng nhầm với các hằng số âm của JDBC.
+1. Row counts smaller than, equal to, and larger than the flush threshold are all processed completely, including the final remainder.
+2. Multiple SQL shapes still produce correct results and group counts are understood.
+3. Constraint violations at the start, middle, or end of a group are detected at the expected time.
+4. After a successful flush followed by a write failure, the uncommitted transaction rolls back as designed.
+5. With chunked commits, committed chunks remain intact and resume logic avoids duplicates.
+6. Nulls, Unicode, and wide values do not trigger unexpected type errors or limit breaches.
+7. Generated keys are assigned properly and never read before they are ready.
+8. Update counts are never erroneously summed with negative JDBC constants.
 
-Đọc lại dữ liệu từ một ngữ cảnh phù hợp sau commit để kiểm chứng kết quả bền vững. Chỉ kiểm tra không có exception trong vòng lặp mapper là chưa đủ, vì công việc có thể còn chờ flush.
+Re-read data from an appropriate post-commit context to verify durable results. Checking only that the mapper loop threw no exceptions is insufficient, because work may still be pending flush.
 
-Database nhúng giúp kiểm thử logic cơ bản, nhưng không thay thế kiểm thử giới hạn packet, cách trả generated keys, cách tiếp tục sau lỗi hoặc cơ chế tối ưu riêng của driver sản phẩm.
+Embedded databases help test basic logic, yet they do not replace testing packet limits, generated-key behavior, failure continuation, or production-driver optimizations.
 
-## 12. Những điều chỉnh thường không đem lại kết quả mong muốn
+## 12. Adjustments That Often Fail to Deliver Expected Results
 
-| Điều chỉnh | Vì sao có thể không hiệu quả | Việc cần kiểm tra |
+| Adjustment | Why It May Be Ineffective | What to Check |
 |---|---|---|
-| Tăng batch size liên tục | Chạm vùng bão hòa, tăng heap và độ trễ | Đường cong throughput và thời gian flush |
-| Đổi sang BATCH nhưng vẫn select mỗi dòng | Có thể flush sớm và thêm round trip | Đường gọi thực tế trong vòng lặp |
-| Dùng SQL động rất nhiều biến thể | Các lệnh khó vào cùng nhóm | Chuỗi SQL và mapped statement liên tiếp |
-| Cộng giá trị trả về của mapper | Chưa có update count thật | Kết quả sau flush và hợp đồng JDBC |
-| Giữ toàn bộ BatchResult để ghi log cuối | Kéo dài vòng đời tham số và kết quả | Các tham chiếu mà ứng dụng giữ lại |
-| Chỉ benchmark trên dữ liệu nhỏ | Không bộc lộ giới hạn byte và chuyển đổi | Dữ liệu rộng, null và phân bố thực tế |
-| Bật tùy chọn tối ưu driver rồi bỏ kiểm thử | Cách thực thi hoặc trả khóa có thể thay đổi | Cùng workload, cùng yêu cầu dữ liệu và driver version |
-| Chia commit chỉ để tăng điểm benchmark | Thay đổi tính nguyên tử của công việc | Hợp đồng nghiệp vụ và cơ chế tiếp tục |
+| Continuously raising batch size | Hits saturation, increases heap and latency | Throughput curve and flush durations |
+| Switching to BATCH while still selecting every row | Can trigger early flushes and extra round trips | Actual call path inside the loop |
+| Using dynamic SQL with many variants | Commands struggle to coalesce into one group | Consecutive SQL strings and mapped statements |
+| Summing mapper return values | Real update counts are not available yet | Post-flush results and JDBC contract |
+| Retaining all BatchResults for end-of-job logging | Extends lifetime of parameters and results | References held by application code |
+| Benchmarking only on tiny data | Hides byte limits and conversion costs | Wide values, nulls, and realistic distributions |
+| Enabling driver rewrite options then skipping tests | Execution or key-return semantics can change | Same workload, data requirements, and driver version |
+| Splitting commits just to boost benchmark scores | Changes job atomicity | Business contract and resume mechanism |
 
-Một cấu hình batch tốt phải trả lời được ba câu hỏi: **mỗi lần flush đang chứa những nhóm SQL nào, transaction bao phủ bao nhiêu dữ liệu và giới hạn nào xuất hiện trước dưới workload thật?** Khi ba phần này được đo rõ, việc chọn kích thước trở thành một quyết định dựa trên thông lượng, độ trễ và tính đúng đắn thay vì một con số truyền miệng.
+A good batch configuration answers three questions: **which SQL groups does each flush contain, how much data does a transaction span, and which limit hits first under real workload?** Once those three are clearly measured, sizing becomes a decision grounded in throughput, latency, and correctness rather than word-of-mouth numbers.

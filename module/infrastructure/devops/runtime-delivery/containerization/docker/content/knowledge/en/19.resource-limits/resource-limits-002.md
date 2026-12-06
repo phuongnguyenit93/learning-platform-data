@@ -1,73 +1,73 @@
-# Giới hạn bộ nhớ và nhận diện tình huống OOM
+# Memory Limits and Identifying OOM Situations
 
-Một container xử lý ảnh có thể chạy ổn trong môi trường phát triển nhưng bị kết thúc đột ngột khi triển khai. Docker báo `Exited (137)`; ứng dụng chỉ ghi được một nửa log và không kịp trả phản hồi. Có thể tiến trình đã bị Linux **Out Of Memory (OOM) killer** kết thúc do vượt giới hạn bộ nhớ, nhưng cũng có thể nó bị gửi `SIGKILL` vì lý do khác. Nếu chỉ tăng `--memory` hoặc bật `restart: always` mà không tìm nguyên nhân, sự cố có thể lặp lại và gây mất tính sẵn sàng.
+An image-processing container might run smoothly in development yet terminate abruptly when deployed. Docker reports `Exited (137)`; the application only writes half its logs and fails to return a response. The process may have been terminated by the Linux **Out Of Memory (OOM) killer** for exceeding its memory limit, or it may have received `SIGKILL` for another reason. Simply raising `--memory` or enabling `restart: always` without finding the root cause can allow the incident to recur and degrade availability.
 
-Bài học thuộc chương **Giới hạn tài nguyên** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Kiến thức về memory limits và OOM kết nối Docker Engine, container lifecycle, Dockerfile, BuildKit, Compose, Linux cgroups, volume và networking với năng lực tối ưu tài nguyên, bảo mật tính sẵn sàng và điều tra lỗi vận hành. Mục tiêu là hiểu **bộ nhớ nào được tính**, cấu hình được mức giới hạn hợp lý và **thu thập bằng chứng** trước khi kết luận một container đã bị OOM.
+This lesson belongs to the **Resource Limits** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Understanding memory limits and OOM connects Docker Engine, container lifecycle, Dockerfiles, BuildKit, Compose, Linux cgroups, volumes, and networking with resource optimization, availability security, and operational incident investigation. The objective is to understand **what memory is counted**, configure reasonable limits, and **gather evidence** before concluding that a container suffered an OOM.
 
-## 1. OOM là gì, và vì sao container cần giới hạn bộ nhớ?
+## 1. What Is OOM, and Why Do Containers Need Memory Limits?
 
-**Out Of Memory (OOM)** là tình trạng hệ thống hoặc một nhóm tiến trình không thể đáp ứng nhu cầu cấp phát bộ nhớ trong các điều kiện ràng buộc hiện có. Trên Linux, kernel có thể kích hoạt cơ chế OOM và kết thúc một hay nhiều tiến trình để giải phóng tài nguyên.
+**Out Of Memory (OOM)** is a state where the system or a group of processes cannot satisfy a memory allocation request within current constraints. On Linux, the kernel can trigger the OOM mechanism and terminate one or more processes to free resources.
 
-Có hai phạm vi quan trọng:
+There are two critical scopes:
 
-- **OOM trong memory cgroup:** container hoặc nhóm tiến trình bị giới hạn bởi cgroup chạm giới hạn thực thi. Kernel có thể reclaim bộ nhớ rồi chọn tiến trình để kill nếu không thể đáp ứng thêm nhu cầu.
-- **OOM ở cấp host:** toàn host thiếu bộ nhớ khả dụng; hệ thống có thể chọn tiến trình để kill. Container **không có memory limit** vẫn có thể góp phần gây cạn bộ nhớ host.
+- **Memory cgroup OOM:** a container or process group constrained by a cgroup hits its enforced limit. The kernel may reclaim memory and then select a process to kill if it still cannot satisfy demand.
+- **Host-level OOM:** the entire host runs short of available memory; the system may pick processes to kill. Containers **without memory limits** can still contribute to exhausting host memory.
 
-Docker thường dùng **Linux cgroups** để quản lý memory của container. Image không tự bảo đảm giới hạn RAM: cùng image có thể chạy với 64 MiB ở môi trường test, 512 MiB ở production hoặc không có giới hạn cụ thể tùy cách tạo container.
+Docker typically uses **Linux cgroups** to manage container memory. An image does not enforce a RAM limit on its own: the same image might run with 64 MiB in test, 512 MiB in production, or no explicit limit depending on how the container is created.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng cấp phát bộ nhớ"] --> B["Memory cgroup accounting"]
-    B --> C{"Có áp lực hoặc chạm giới hạn?"}
-    C -->|Không| D["Ứng dụng tiếp tục"]
-    C -->|Có| E["Reclaim page cache / giảm sử dụng"]
-    E --> F{"Còn có thể cấp phát?"}
-    F -->|Có| D
-    F -->|Không| G["Có thể phát sinh OOM event và kill process"]
-    G --> H["Tiến trình chính thoát, container có thể dừng/restart"]
-    H --> I["Inspect, events, cgroup metrics và logs"]
+    A["Application allocates memory"] --> B["Memory cgroup accounting"]
+    B --> C{"Pressure or limit reached?"}
+    C -->|No| D["Application continues"]
+    C -->|Yes| E["Reclaim page cache / reduce usage"]
+    E --> F{"Can allocation still succeed?"}
+    F -->|Yes| D
+    F -->|No| G["OOM event may occur and kill process"]
+    G --> H["Main process exits, container may stop/restart"]
+    H --> I["Inspect, events, cgroup metrics, and logs"]
 ```
 
-**Giới hạn bộ nhớ** giúp giảm nguy cơ một workload sử dụng vô hạn RAM, bảo vệ mức độ nhất định cho các workload khác và tạo cơ sở sizing. Nhưng hạn mức quá thấp dễ làm ứng dụng bị kill; hạn mức quá cao hoặc không có hạn mức có thể khiến host chịu memory pressure, swap thrashing hoặc host-level OOM.
+**Memory limits** help reduce the risk of one workload consuming unbounded RAM, provide a degree of protection for other workloads, and establish a basis for sizing. However, a limit that is too low makes applications prone to being killed; a limit that is too high or missing can expose the host to memory pressure, swap thrashing, or host-level OOM.
 
-### Phân biệt mục tiêu hiệu năng với mục tiêu an toàn
+### Distinguishing Performance Goals From Safety Goals
 
-| Mục tiêu | Cơ chế liên quan | Điều chưa được đảm bảo |
-| --- | --- | --- |
-| Không dùng RAM vượt một ngưỡng cgroup | Hard memory limit | Ứng dụng không bị OOM |
-| Ưu tiên reclaim dưới áp lực | Memory reservation/soft threshold | Chặn cứng ở mức reservation |
-| Giảm sử dụng swap | Swap limit và policy swappiness | Hoàn toàn không có I/O hoặc latency |
-| Ổn định khi memory pressure | Capacity planning, retries, backpressure | Chỉ một cờ Docker là đủ |
-| Chẩn đoán đúng nguyên nhân chết tiến trình | OOM state/events, cgroup counters, metrics | Exit code 137 là chứng cứ duy nhất |
+| Goal | Related Mechanism | What Is Not Guaranteed |
+|---|---|---|
+| Prevent RAM usage from exceeding a cgroup threshold | Hard memory limit | That the application will not OOM |
+| Prioritize reclaim under pressure | Memory reservation/soft threshold | Hard blocking at the reservation level |
+| Reduce swap usage | Swap limit and swappiness policy | Zero I/O or zero latency impact |
+| Stability under memory pressure | Capacity planning, retries, backpressure | That a single Docker flag is sufficient |
+| Correctly diagnose process death cause | OOM state/events, cgroup counters, metrics | That exit code 137 is the sole proof |
 
-## 2. Bộ nhớ container thực sự bao gồm những gì?
+## 2. What Does Container Memory Actually Include?
 
-Cần tránh đồng nhất “memory của container” với dung lượng heap của ứng dụng.
+Avoid equating "container memory" solely with the application's heap size.
 
-Những nguồn tiêu thụ đáng chú ý:
+Notable sources of consumption:
 
-1. **Anonymous memory:** heap, stack và dữ liệu được tiến trình cấp phát (Python objects, JVM heap, Go heap, native malloc).
-2. **File-backed page cache:** trang dữ liệu file do kernel giữ lại để tăng tốc I/O; một phần có thể reclaim khi cần.
-3. **Tmpfs và shared memory:** dữ liệu trong một số mount như `/dev/shm` hoặc `--tmpfs` có thể được tính vào sử dụng memory cgroup.
-4. **Kernel memory được hạch toán:** socket buffers, page tables và các cấu trúc kernel khác trong những phiên bản/cấu hình cgroup hiện đại.
-5. **Các tiến trình phụ:** worker subprocess, side process hoặc nhiều tiến trình cùng thuộc cgroup/container.
+1. **Anonymous memory:** heap, stack, and process-allocated data (Python objects, JVM heap, Go heap, native malloc).
+2. **File-backed page cache:** file data pages retained by the kernel to speed up I/O; some portion can be reclaimed when needed.
+3. **Tmpfs and shared memory:** data in mounts such as `/dev/shm` or `--tmpfs` can be charged to cgroup memory usage.
+4. **Accounted kernel memory:** socket buffers, page tables, and other kernel structures in modern cgroup versions/configurations.
+5. **Auxiliary processes:** worker subprocesses, side processes, or multiple processes inside the same cgroup/container.
 
-Ví dụ dịch vụ có JVM heap 256 MiB chưa chắc chỉ dùng 256 MiB. Nó còn dùng thread stacks, code cache, metaspace, direct buffers, native libraries và dữ liệu kernel/cache. Tương tự, giới hạn V8 heap của Node.js **không** tương đương toàn bộ RSS của container.
+For instance, a service with a 256 MiB JVM heap will likely use more than 256 MiB. It also uses thread stacks, code cache, metaspace, direct buffers, native libraries, and kernel/cache data. Similarly, Node.js's V8 heap limit is **not** equivalent to the container's total RSS.
 
-| Chỉ số | Ý nghĩa thường gặp | Hạn chế |
-| --- | --- | --- |
-| **RSS** | Các trang bộ nhớ thực đang resident của tiến trình | Không tự cộng đúng phần chia sẻ và mọi chi phí kernel |
-| **Heap used** | Bộ nhớ mà runtime quản lý trong một heap | Không bao gồm toàn bộ native allocations |
-| **Cgroup memory usage** | Bộ nhớ được kernel hạch toán cho nhóm tiến trình | Có thể gồm cache và kernel memory, tùy phiên bản |
-| **Working set ước lượng** | Mức sử dụng sau khi trừ một số file cache có thể reclaim | Không phải một số bất biến hoặc bằng chính xác RSS |
-| **Swap usage** | Một phần dữ liệu đã được đẩy sang swap | Phụ thuộc host và cgroup policy |
-| **OOM kill count** | Số sự kiện kill do OOM theo phạm vi cgroup | Cần xác định cgroup nào và thời điểm đo |
+| Metric | Common Meaning | Limitation |
+|---|---|---|
+| **RSS** | Resident physical memory pages of a process | Does not cleanly sum shared memory or all kernel overhead |
+| **Heap used** | Memory managed by a runtime inside one heap | Excludes all native allocations |
+| **Cgroup memory usage** | Memory accounted by the kernel for the process group | May include cache and kernel memory depending on version |
+| **Estimated working set** | Usage after subtracting some reclaimable file cache | Not an immutable number or identical to exact RSS |
+| **Swap usage** | Portion of data paged out to swap | Depends on host and cgroup policy |
+| **OOM kill count** | Number of OOM kill events within the cgroup scope | Must verify which cgroup and measurement window |
 
-Khi làm capacity planning, hãy đo nhiều chỉ số cùng lúc và ghi rõ cách đo, thay vì suy ra memory từ kích thước Docker image hay một snapshot `ps` duy nhất.
+For capacity planning, measure multiple metrics together and document the measurement methodology instead of guessing memory needs from Docker image size or a single `ps` snapshot.
 
-## 3. Memory hard limit qua `docker run --memory`
+## 3. Memory Hard Limits via `docker run --memory`
 
-Cấu hình cơ bản:
+Basic configuration:
 
 ```bash
 docker run --rm \
@@ -76,21 +76,21 @@ docker run --rm \
   sh -c 'echo "memory-limited container"'
 ```
 
-`--memory` (viết ngắn `-m`) đặt giới hạn bộ nhớ cứng mà Docker yêu cầu runtime/kernel thực thi cho container.
+`--memory` (short `-m`) sets the hard memory limit that Docker asks the runtime/kernel to enforce for the container.
 
-Các đơn vị CLI thường gồm `b`, `k`, `m`, `g` tùy cờ và phiên bản Docker. Ví dụ `256m` là 256 MiB theo cách biểu diễn kích thước thường dùng của Docker; giá trị hiển thị ở cgroup sẽ ở dạng byte.
+CLI units typically include `b`, `k`, `m`, and `g` depending on the flag and Docker version. For instance, `256m` represents 256 MiB under Docker's standard size notation; the value shown in the cgroup will be in bytes.
 
 ```bash
 docker run --rm -m 512m alpine:3.21 true
 ```
 
-Với Linux cgroups được cấu hình và hỗ trợ, khi nhu cầu memory không được đáp ứng trong giới hạn này, tiến trình có thể bị OOM kill.
+When Linux cgroups are configured and supported, if memory demand cannot be satisfied within this limit, a process may be OOM-killed.
 
-**Không có hard limit** không có nghĩa container được bảo đảm dùng bao nhiêu RAM cũng được: nó vẫn phụ thuộc dung lượng host, hypervisor/VM, chính sách kernel và workloads cạnh tranh.
+**Having no hard limit** does not guarantee a container can use unlimited RAM: it still depends on host capacity, hypervisor/VM limits, kernel policies, and competing workloads.
 
-### Quan sát cấu hình được Engine lưu
+### Inspecting the Configuration Stored by the Engine
 
-Với container còn tồn tại:
+For an existing container:
 
 ```bash
 docker container inspect --format \
@@ -98,13 +98,13 @@ docker container inspect --format \
   CONTAINER_NAME
 ```
 
-Thay `CONTAINER_NAME` bằng tên/ID thực. Các trường thường được báo bằng byte. Một giá trị `0` ở phần cờ có thể biểu thị **không được cấu hình** theo ý nghĩa tương ứng, không thể tự suy luận bộ nhớ host thật sự vô hạn.
+Replace `CONTAINER_NAME` with the real name/ID. Fields are typically reported in bytes. A `0` value for a flag can indicate **unconfigured** per that field's semantics, not that host memory is truly infinite.
 
-Không nhầm `.HostConfig.Memory` với một chỉ số **memory đang sử dụng**: đây là **cấu hình**. Khi cần usage hiện thời, dùng `docker stats` và telemetry từ cgroup.
+Do not confuse `.HostConfig.Memory` with a **current memory usage** metric: this is **configuration**. For live usage, use `docker stats` and cgroup telemetry.
 
-## 4. Giới hạn mềm: `--memory-reservation` không phải hard cap
+## 4. Soft Limits: `--memory-reservation` Is Not a Hard Cap
 
-Có thể cấu hình một ngưỡng reservation:
+You can configure a reservation threshold:
 
 ```bash
 docker run --rm \
@@ -114,30 +114,30 @@ docker run --rm \
   sh -c 'echo "reservation and limit configured"'
 ```
 
-Khái niệm:
+Concepts:
 
-- `--memory=512m` là giới hạn cứng.
-- `--memory-reservation=384m` là ngưỡng mềm/ưu tiên quản lý bộ nhớ dưới áp lực theo cơ chế của kernel/cgroup.
-- Khi không có áp lực memory, container **có thể dùng trên reservation**.
-- Reservation không phải cam kết rằng Docker đã “cấp sẵn” 384 MiB RAM vật lý riêng cho container.
-- Trong các cấu hình thông dụng, reservation thấp hơn hard memory limit; khi dùng cả hai cần xem hợp lệ và hiệu quả của phiên bản Docker/Kernel.
+- `--memory=512m` is the hard limit.
+- `--memory-reservation=384m` is a soft threshold/priority for memory management under pressure per kernel/cgroup mechanisms.
+- When there is no memory pressure, the container **can exceed its reservation**.
+- A reservation is not a promise that Docker has "pre-allocated" 384 MiB of dedicated physical RAM for the container.
+- In typical setups, the reservation is lower than the hard memory limit; when using both, verify validity and behavior on your Docker/Kernel version.
 
-Ở cgroup v2, cơ chế như `memory.low` liên quan tới ưu tiên bảo vệ khỏi reclaim; cgroup v1 có cách thực thi khác. Không suy luận rằng mọi nền tảng Docker đều ánh xạ reservation sang một hành vi giống hệt hoặc hard-fail ngay khi vượt mức reservation.
+In cgroup v2, mechanisms like `memory.low` relate to reclaim protection priority; cgroup v1 implements this differently. Do not assume all Docker platforms map reservation to identical behavior or hard-fail immediately upon crossing the reservation.
 
-| Tình huống | Điều kỳ vọng |
-| --- | --- |
-| Usage dưới reservation | Chưa chạm ngưỡng mềm |
-| Usage vượt reservation nhưng dưới hard limit | Có thể tiếp tục, nhất là khi host còn dư bộ nhớ |
-| Hệ thống chịu memory pressure | Kernel có thể reclaim/ưu tiên khác nhau dựa vào cgroup policy |
-| Usage chạm hard limit và không reclaim đủ | Có nguy cơ OOM kill |
+| Situation | Expected Behavior |
+|---|---|
+| Usage below reservation | Soft threshold not yet reached |
+| Usage above reservation but below hard limit | Can continue, especially while the host has spare memory |
+| System under memory pressure | Kernel may reclaim/prioritize differently based on cgroup policy |
+| Usage hits hard limit and reclaim is insufficient | Risk of OOM kill |
 
-**Thực hành tốt:** cấu hình reservation và limit dựa trên telemetry tải thực, peak usage và chính sách chia sẻ host; không chọn reservation bằng một tỉ lệ tùy tiện rồi xem như SLA.
+**Best practice:** configure reservation and limit from real load telemetry, peak usage, and host-sharing policies; do not pick a reservation using an arbitrary ratio and treat it as an SLA.
 
-## 5. Swap: hiểu `--memory-swap` trước khi sử dụng
+## 5. Swap: Understand `--memory-swap` Before Using It
 
-`--memory-swap` thường được hiểu sai là lượng swap riêng được cấp cho container. Trong Docker CLI trên Linux, khi dùng cùng `--memory`, giá trị này chủ yếu biểu thị **tổng ngưỡng memory + swap** được phép theo chính sách Docker, không phải chỉ lượng swap.
+`--memory-swap` is frequently misunderstood as the amount of dedicated swap allocated to a container. In the Docker CLI on Linux, when used alongside `--memory`, this value primarily expresses the **combined memory + swap limit** allowed under Docker policy, not just swap alone.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run --rm \
@@ -147,34 +147,34 @@ docker run --rm \
   true
 ```
 
-Trong môi trường hỗ trợ kiểm soát swap, cấu hình trên yêu cầu **không cấp thêm dung lượng swap ngoài phần memory 256 MiB**. Nó hữu ích khi cần bài lab tái hiện OOM rõ ràng; tuy nhiên không tự ngăn mọi loại swap/host memory effect ở mọi nền tảng.
+In environments supporting swap control, this configuration requests **no additional swap allowance beyond the 256 MiB memory limit**. It is useful in labs that need reproducible OOM behavior; however, it does not automatically prevent every swap/host memory effect across all platforms.
 
-### Những trường hợp thường gặp
+### Common Cases
 
-| `--memory` | `--memory-swap` | Ý nghĩa thông dụng |
-| --- | --- | --- |
-| `256m` | `256m` | Tổng memory + swap bằng 256 MiB; về cơ bản không có quota swap cộng thêm |
-| `256m` | `512m` | Có thể dùng 256 MiB memory và tối đa khoảng 256 MiB swap thêm nếu host hỗ trợ |
-| `256m` | `-1` | Cho phép swap không giới hạn bởi riêng cờ này, nhưng vẫn chịu giới hạn/thực tế host |
-| `256m` | Không đặt hoặc đặt `0` theo semantics Docker | Trong cấu hình thông dụng có thể cho total memory + swap gấp đôi memory khi swap sẵn có |
-| Không đặt | Có đặt memory-swap | Không phải cấu hình hợp lệ/ý nghĩa riêng độc lập theo mô hình Docker thường dùng |
+| `--memory` | `--memory-swap` | Standard Meaning |
+|---|---|---|
+| `256m` | `256m` | Total memory + swap equals 256 MiB; effectively no additional swap quota |
+| `256m` | `512m` | Can use 256 MiB memory and up to roughly 256 MiB additional swap if host supports it |
+| `256m` | `-1` | Allows unlimited swap with respect to this flag, still bound by host reality/limits |
+| `256m` | Unset or `0` per Docker semantics | In common setups, may allow total memory + swap up to twice memory when swap is available |
+| Unset | Set | Not a valid/independently meaningful configuration in the standard Docker model |
 
-**Giới hạn thực tế quan trọng:**
+**Important practical constraints:**
 
-- Host/VM có thể **không có swap** dù Docker cấu hình cho phép.
-- Docker Desktop, Linux rootless, phiên bản kernel và cgroup v1/v2 có thể ảnh hưởng khả năng áp dụng/quan sát swap limit.
-- Swap có thể làm giảm đột biến OOM nhưng gây **latency rất cao** hoặc thrashing, nhất là với database/latency-sensitive services.
-- Đừng dùng swap như cách thay thế sizing và giới hạn memory hợp lý.
+- The host/VM may **have no swap** even if Docker configuration allows it.
+- Docker Desktop, Linux rootless mode, kernel version, and cgroup v1/v2 affect whether swap limits can be enforced or observed.
+- Swap can reduce sudden OOM spikes at the cost of **very high latency** or thrashing, especially for databases and latency-sensitive services.
+- Never use swap as a substitute for proper sizing and memory limits.
 
-### Trên cgroup v2, các file không dùng cùng đơn vị ngữ nghĩa
+### On Cgroup v2, Files Do Not Use the Same Semantic Unit
 
-Ở cgroup v2, `memory.max` biểu diễn ngưỡng hard của memory theo cơ chế cgroup, còn `memory.swap.max` biểu diễn **phần swap** mà nhóm được phép dùng, không phải tổng memory + swap như cách đọc cờ Docker `--memory-swap`.
+In cgroup v2, `memory.max` represents the hard memory threshold in cgroup terms, while `memory.swap.max` represents the **swap portion** the group is allowed to use, not the combined memory + swap total used by Docker's `--memory-swap` flag.
 
-Ví dụ Docker CLI `--memory=256m --memory-swap=512m` không đồng nghĩa `memory.swap.max=512 MiB`; trong cấu hình ánh xạ thông dụng phần swap riêng là khoảng **256 MiB**. Hãy đối chiếu cấu hình, kernel metrics và hành vi thực tế, không so sánh trực tiếp số ở hai giao diện rồi kết luận lỗi.
+For example, Docker CLI `--memory=256m --memory-swap=512m` does not mean `memory.swap.max=512 MiB`; in standard mappings, the swap-only allowance is around **256 MiB**. Cross-check configuration, kernel metrics, and actual behavior rather than comparing raw numbers across the two interfaces and assuming a bug.
 
-## 6. Swappiness và hành vi khi thiếu bộ nhớ
+## 6. Swappiness and Behavior Under Memory Shortage
 
-Docker có tùy chọn `--memory-swappiness` trên những nền tảng hỗ trợ:
+Docker provides `--memory-swappiness` on supported platforms:
 
 ```bash
 docker run --rm \
@@ -183,31 +183,31 @@ docker run --rm \
   alpine:3.21 true
 ```
 
-Giá trị swappiness (theo giao diện Docker truyền thống) ảnh hưởng xu hướng swap anonymous memory trong cơ chế được hỗ trợ; **không phải** hard memory cap và không bảo đảm ngăn mọi hoạt động swap của host.
+The swappiness value (in the traditional Docker interface) influences the tendency to swap anonymous memory where supported; it is **not** a hard memory cap and does not guarantee preventing all host swap activity.
 
-Những quyết định nên dựa trên workload:
+Decisions should be workload-driven:
 
-- API tương tác và database có yêu cầu latency cao có thể chịu ảnh hưởng nặng từ swap.
-- Batch jobs có thể chấp nhận trade-off memory/swap khác nếu tổng thời gian xử lý vẫn đạt.
-- Một container không thể tăng RAM vật lý hoặc swap host bằng cách thay cờ đơn giản.
-- Trên cgroup v2, không nên giả định mọi kernel hỗ trợ y nguyên hành vi swappiness kiểu cgroup v1; kiểm tra Engine và kernel thực tế.
+- Interactive APIs and databases with strict latency requirements can suffer severely from swap.
+- Batch jobs may tolerate different memory/swap trade-offs if total completion time remains acceptable.
+- A container cannot increase physical RAM or host swap simply by changing flags.
+- On cgroup v2, do not assume every kernel supports cgroup v1-style swappiness behavior identically; check the actual Engine and kernel.
 
-Không áp dụng các lệnh thay đổi kernel swappiness/host sysctl trên máy chia sẻ chỉ để làm một bài tập, vì điều đó tác động tới workload khác.
+Do not run commands that alter kernel swappiness/host sysctls on a shared machine just for an exercise, as that affects other workloads.
 
-## 7. Nhận diện OOM: exit code 137 là dấu hiệu, không phải phán quyết
+## 7. Identifying OOM: Exit Code 137 Is a Clue, Not a Verdict
 
-Trên Linux, khi một tiến trình bị kết thúc bằng `SIGKILL` (signal 9), Docker thường báo exit code **137** theo quy ước `128 + 9`.
+On Linux, when a process is terminated by `SIGKILL` (signal 9), Docker typically reports exit code **137** following the `128 + 9` convention.
 
-Nhưng `SIGKILL` có nhiều nguyên nhân:
+However, `SIGKILL` has multiple causes:
 
-- Kernel OOM killer kết thúc tiến trình vì cgroup/host thiếu bộ nhớ.
-- Người vận hành gọi `docker kill --signal=KILL CONTAINER`.
-- Một cơ chế quản lý ngoài Docker chủ động gửi kill signal.
-- Container không dừng đúng hạn sau yêu cầu stop, nên bị gửi SIGKILL theo chính sách timeout.
+- The kernel OOM killer terminated the process due to cgroup/host memory exhaustion.
+- An operator ran `docker kill --signal=KILL CONTAINER`.
+- An external management system explicitly sent a kill signal.
+- The container did not stop gracefully within the timeout after a stop request, so `SIGKILL` was sent.
 
-**Vì vậy `ExitCode=137` một mình không chứng minh OOM.**
+**Therefore, `ExitCode=137` alone does not prove OOM.**
 
-### Quan sát các trường trạng thái Docker
+### Inspecting Docker State Fields
 
 ```bash
 docker container inspect --format \
@@ -215,22 +215,22 @@ docker container inspect --format \
   CONTAINER_NAME
 ```
 
-Diễn giải:
+Interpretation:
 
-| Bằng chứng | Gợi ý | Giới hạn |
-| --- | --- | --- |
-| `ExitCode=137` | Tiến trình chính bị SIGKILL trong mô hình Linux thường gặp | Có thể không do OOM |
-| `State.OOMKilled=true` | Docker ghi nhận container bị OOM kill | Cần đối chiếu phiên bản, event, thời điểm và restart |
-| Docker event `oom` | Có sự kiện OOM được Engine ghi nhận | Chỉ phản ánh thời điểm đang được quan sát và log/event retention |
-| cgroup `oom_kill` tăng | Kernel ghi nhận OOM kill trong cgroup | Phải đọc đúng cgroup; process con hay restart có thể gây nhầm |
-| Host kernel OOM log | Có bằng chứng cấp kernel về quyết định OOM | Cần quyền host, nguồn log và thời điểm chính xác |
-| `docker stats` usage cao | Memory pressure có thể tăng | Một snapshot không chứng minh OOM |
+| Evidence | Suggestion | Limitation |
+|---|---|---|
+| `ExitCode=137` | Main process received SIGKILL in typical Linux setups | Might not be OOM |
+| `State.OOMKilled=true` | Docker recorded an OOM kill for the container | Must correlate version, events, timestamps, and restarts |
+| Docker `oom` event | An OOM event was recorded by the Engine | Reflects only the observed window and event retention |
+| Cgroup `oom_kill` increases | Kernel recorded an OOM kill in the cgroup | Must read the right cgroup; child processes or restarts can mislead |
+| Host kernel OOM log | Kernel-level evidence of the OOM decision | Requires host access, log source, and accurate timestamps |
+| High `docker stats` usage | Memory pressure may be elevated | A single snapshot does not prove OOM |
 
-`State.OOMKilled` là dấu hiệu có giá trị nhưng **không nên dùng một trường duy nhất** trong các hệ thống có restart policy, container thay mới hoặc OOM host. Mỗi lần container restart có thể thay đổi trạng thái đang quan sát; cần lấy event/log cùng thời điểm và container ID chính xác.
+`State.OOMKilled` is a valuable indicator, but **should not be relied on as the sole field** in systems with restart policies, replaced containers, or host OOMs. Each container restart can overwrite observed state; collect events/logs with exact timestamps and container IDs.
 
-### Xem sự kiện OOM theo thời gian
+### Watching OOM Events in Real Time
 
-Từ terminal giám sát **trước khi tái hiện lỗi**:
+From a monitoring terminal **before reproducing the failure**:
 
 ```bash
 docker events \
@@ -239,44 +239,44 @@ docker events \
   --filter container=CONTAINER_NAME
 ```
 
-Lệnh dạng streaming; kết thúc bằng Ctrl+C sau khi quan sát. Bộ lọc/định dạng event phụ thuộc Engine. **Không mặc định `docker events` chạy sau sự cố sẽ luôn tìm lại được toàn bộ lịch sử**: Docker events có phạm vi lịch sử giới hạn và không thay thế một hệ thống monitoring tập trung.
+This command streams events; stop it with Ctrl+C after observing. Filtering and formatting depend on the Engine. **Do not assume running `docker events` after an incident will always recover full history**: Docker events have limited retention and do not replace centralized monitoring.
 
-### Khi nào `OOMKilled=false` vẫn có vấn đề memory?
+### When Can `OOMKilled=false` Still Indicate a Memory Problem?
 
-Tiến trình có thể thoát do:
+A process can exit due to:
 
-- Ngôn ngữ/runtime tự phát hiện lỗi cấp phát và báo `MemoryError` / `OutOfMemoryError`.
-- Application hoặc supervisor tự dừng khi memory đạt ngưỡng.
-- Host OOM liên quan tới tiến trình khác hoặc container khác.
-- Cgroup ghi nhận áp lực/reclaim nhưng chưa kill.
-- Container bị restart/recreate làm mất mối liên hệ giữa trạng thái hiện tại và sự cố cũ.
+- The language/runtime catching an allocation failure and raising `MemoryError` / `OutOfMemoryError`.
+- The application or supervisor self-terminating when memory hits a threshold.
+- A host OOM involving another process or another container.
+- The cgroup experiencing pressure/reclaim without killing.
+- A container restart/recreate breaking the link between current state and the previous failure.
 
-Đừng chẩn đoán máy móc “false nghĩa là không liên quan memory”. Hãy kiểm tra app logs, events và metrics theo thời gian.
+Do not mechanically diagnose "`false` means unrelated to memory." Check application logs, events, and time-series metrics.
 
-## 8. Quan sát memory usage qua `docker stats`
+## 8. Observing Memory Usage via `docker stats`
 
-Lệnh nhanh:
+Quick command:
 
 ```bash
 docker stats
 ```
 
-Quan sát một container:
+Observe a single container:
 
 ```bash
 docker stats --no-stream CONTAINER_NAME
 ```
 
-Có thể xem `MEM USAGE / LIMIT`, `MEM %`, CPU, network I/O, block I/O và số tiến trình được Docker báo cáo. Dùng `--no-stream` để lấy snapshot, hoặc để streaming trong quá trình thực nghiệm.
+You can view `MEM USAGE / LIMIT`, `MEM %`, CPU, network I/O, block I/O, and process count reported by Docker. Use `--no-stream` for a snapshot, or stream continuously during experiments.
 
-**Chú ý cách tính của Docker CLI:** trên Linux, giá trị memory usage hiển thị ở CLI thường xử lý một phần cache (chẳng hạn trừ `inactive_file` theo cgroup v2 hoặc trường tương đương ở v1), trong khi Engine API/cgroup counters có thể báo số khác. Do đó:
+**Note on Docker CLI calculation:** on Linux, the memory usage displayed by the CLI typically adjusts for part of the cache (for example, subtracting `inactive_file` in cgroup v2 or its v1 equivalent), whereas Engine API/cgroup counters may report different figures. Hence:
 
-- `docker stats` là một góc nhìn vận hành, **không nhất thiết bằng `memory.current`**.
-- Mức usage thấp hơn hard limit trong snapshot không bác bỏ một OOM ngắn xảy ra giữa các lần lấy mẫu.
-- Page cache có thể được reclaim, nhưng không có nghĩa toàn bộ cache luôn reclaim được ngay và miễn phí.
-- `MEM %` không chứng minh runtime heap memory, và cũng không đo chất lượng garbage collection.
+- `docker stats` is an operational view, **not necessarily equal to `memory.current`**.
+- Usage below the hard limit in one snapshot does not rule out a brief OOM occurring between samples.
+- Page cache can be reclaimed, but not all cache is guaranteed to be reclaimed immediately and cost-free.
+- `MEM %` does not reveal runtime heap usage, nor does it measure garbage collection health.
 
-### Đọc giới hạn thực sự từ Docker inspect
+### Reading Actual Limits via Docker Inspect
 
 ```bash
 docker container inspect --format \
@@ -284,15 +284,15 @@ docker container inspect --format \
   CONTAINER_NAME
 ```
 
-Kết hợp số đã cấu hình và số usage thực. Nếu thấy hạn mức trong inspect nhưng ứng dụng vẫn có vẻ không bị giới hạn, kiểm tra Docker Engine/platform và cgroups; **đừng chỉ dựa vào cấu hình khai báo**.
+Combine configured limits with actual usage. If `inspect` shows a limit yet the application appears unconstrained, check the Docker Engine/platform and cgroups; **do not rely solely on declared settings**.
 
-## 9. Cgroup v1 và v2: lấy bằng chứng phía kernel
+## 9. Cgroup v1 and v2: Gathering Kernel-Side Evidence
 
-Nhiều Linux hiện đại dùng **cgroup v2**, trong khi một số hệ thống cũ hoặc cấu hình đặc thù dùng **cgroup v1**. Tên file và semantics khác nhau.
+Many modern Linux systems use **cgroup v2**, while some older systems or specific configurations use **cgroup v1**. File names and semantics differ.
 
 ### cgroup v2
 
-Các file thường gặp tại cgroup của container:
+Common files in a container's cgroup:
 
 ```text
 memory.current
@@ -304,7 +304,7 @@ memory.stat
 memory.pressure
 ```
 
-Đọc từ bên trong một container **đang chạy** nếu filesystem cgroup được mount và file có mặt:
+Read from inside a **running** container if the cgroup filesystem is mounted and files exist:
 
 ```bash
 docker exec CONTAINER_NAME sh -c \
@@ -314,9 +314,9 @@ docker exec CONTAINER_NAME sh -c \
    done'
 ```
 
-Lệnh minh họa cho Linux container có shell. `scratch`/distroless có thể không có `sh`; có thể cần lấy metrics từ host, monitoring agent hoặc debug container được cấp quyền theo chính sách.
+This illustrates a Linux container with a shell. `scratch`/distroless images may lack `sh`; metrics may need to be collected from the host, a monitoring agent, or an authorized debug container per policy.
 
-Ví dụ `memory.events` có các bộ đếm (tùy kernel):
+For example, `memory.events` contains counters (kernel-dependent):
 
 ```text
 low 0
@@ -327,19 +327,19 @@ oom_kill 1
 oom_group_kill 0
 ```
 
-Ý nghĩa khái quát:
+General meaning:
 
-- `max`: số lần nhóm đạt giới hạn và kernel phải xử lý trong đường cấp phát.
-- `oom`: số lần có tình huống OOM cgroup, không phải lúc nào cũng có kill.
-- `oom_kill`: số lần tiến trình bị OOM killer kết thúc trong phạm vi sự kiện liên quan.
-- `oom_group_kill`: xuất hiện khi kernel/cgroup hỗ trợ group OOM kill.
-- `low`/`high`: liên quan tới việc reclaim hoặc vượt ngưỡng memory protection/throttling, không tự đồng nghĩa OOM kill.
+- `max`: number of times the group hit its limit and the kernel had to intervene in the allocation path.
+- `oom`: number of cgroup OOM situations, not always resulting in a kill.
+- `oom_kill`: number of times a process was terminated by the OOM killer within the relevant scope.
+- `oom_group_kill`: appears when the kernel/cgroup supports group OOM kills.
+- `low`/`high`: relate to reclaim or crossing memory protection/throttling thresholds, not inherently equivalent to OOM kill.
 
-**Không dùng số `oom_kill 1` không có baseline để suy ra sự kiện vừa xảy ra.** Đo chênh lệch theo thời gian trong đúng cgroup, liên hệ container ID và logs. Khi container bị xóa, cgroup có thể bị giải phóng, nên việc đo cần thực hiện trước hoặc qua hệ thống metrics thu thập liên tục.
+**Do not use `oom_kill 1` without a baseline to claim an event just happened.** Measure deltas over time in the exact cgroup and correlate with container IDs and logs. Once a container is removed, its cgroup can be freed, so measurements must be taken beforehand or collected continuously by a metrics system.
 
 ### cgroup v1
 
-Một số file thường dùng:
+Commonly used files:
 
 ```text
 memory.usage_in_bytes
@@ -349,26 +349,26 @@ memory.oom_control
 memory.stat
 ```
 
-Đường dẫn trong container có thể khác với v2, chẳng hạn nằm dưới `/sys/fs/cgroup/memory/`. `memory.failcnt` **không phải** luôn là số OOM kills; nó liên quan đến số lần chạm giới hạn theo cơ chế cgroup v1.
+Paths inside a container can differ from v2, such as under `/sys/fs/cgroup/memory/`. `memory.failcnt` is **not** always the number of OOM kills; it reflects limit-hit counts under cgroup v1 semantics.
 
-### `free` hoặc `/proc/meminfo` có thể gây hiểu nhầm
+### `free` or `/proc/meminfo` Can Mislead
 
-Trong container, công cụ `free -m` hoặc `/proc/meminfo` có thể hiển thị thông tin **host/VM** chứ không trực tiếp phản ánh hard limit của cgroup. Do đó, không nên thấy “MemTotal vài GiB” rồi kết luận container không có limit 256 MiB.
+Inside a container, `free -m` or `/proc/meminfo` can display **host/VM** metrics rather than directly reflecting the cgroup hard limit. Therefore, do not see "MemTotal several GiB" and conclude the container lacks a 256 MiB limit.
 
-Một số runtime/library có cơ chế đọc cgroup-aware limits; hãy xác minh hành vi theo version thực.
+Some runtimes/libraries have cgroup-aware limit detection; verify behavior for your actual version.
 
-## 10. Bài thực hành A: chủ động tái hiện container OOM trong giới hạn nhỏ
+## 10. Lab A: Intentionally Reproducing Container OOM Within a Small Limit
 
-Bài này tạo một ứng dụng Python cấp phát memory theo từng bước để nhận diện dấu hiệu cgroup OOM. **Chỉ chạy trên Docker Engine thử nghiệm**, không chạy trên host production dùng chung. Hard limit 64 MiB giúp giảm phạm vi ảnh hưởng, nhưng hành vi thực vẫn phụ thuộc Docker Engine, kernel/cgroup và swap support.
+This exercise creates a Python app that allocates memory incrementally to observe cgroup OOM indicators. **Run only on a test Docker Engine**, never on a shared production host. A 64 MiB hard limit bounds the blast radius, though actual behavior still depends on Docker Engine, kernel/cgroup, and swap support.
 
-### Điều kiện
+### Prerequisites
 
-- Docker Engine/Docker Desktop chạy Linux containers và có thể pull `python:3.12-slim`.
-- Docker CLI có quyền build/run/inspect.
-- Tạo thư mục riêng `memory-lab/`. Không dùng tên container `memory-lab-oom` nếu tên đó đã thuộc workload khác.
-- Không đặt volume chứa dữ liệu quan trọng vào thí nghiệm.
+- Docker Engine/Docker Desktop running Linux containers and able to pull `python:3.12-slim`.
+- Docker CLI access to build/run/inspect.
+- Create a dedicated directory `memory-lab/`. Do not use the container name `memory-lab-oom` if already used by another workload.
+- Do not attach any volume holding important data to this experiment.
 
-### Bước 1 — Tạo `allocate.py`
+### Step 1 — Create `allocate.py`
 
 ```python
 import os
@@ -378,8 +378,8 @@ import time
 mode = os.environ.get("TEST_MODE", "cgroup")
 
 if mode == "application":
-    # Bài tập này dành cho Linux: giới hạn virtual address space
-    # tại process level, KHÔNG phải giới hạn cgroup của Docker.
+    # This exercise is for Linux: limits virtual address space
+    # at the process level, NOT Docker's cgroup limit.
     import resource
 
     limit = 64 * 1024 * 1024
@@ -398,7 +398,7 @@ chunks = []
 for number in range(1, 33):
     chunk = bytearray(8 * 1024 * 1024)
 
-    # Chạm vào các trang để tránh chỉ reserve virtual address space.
+    # Touch pages to avoid only reserving virtual address space.
     for index in range(0, len(chunk), 4096):
         chunk[index] = 1
 
@@ -409,11 +409,11 @@ for number in range(1, 33):
 print("Completed without a kernel OOM kill", flush=True)
 ```
 
-Đoạn code giới hạn tối đa 256 MiB dữ liệu Python được cấp phát qua vòng lặp, nhưng bài thử với Docker memory limit 64 MiB dự kiến bị OOM trước mức đó khi kernel thực thi limit. **Không có gì bảo đảm luôn OOM ở cùng `allocated_mib`**: Python runtime, shared libraries, page cache và hạch toán cgroup cũng dùng memory.
+The code caps the loop at 256 MiB of Python allocations, but under a 64 MiB Docker memory limit, it is expected to OOM before reaching that when the kernel enforces the limit. **There is no guarantee it always OOMs at the exact same `allocated_mib`**: the Python runtime, shared libraries, page cache, and cgroup accounting also consume memory.
 
-Nhánh `TEST_MODE=application` cố ý dùng giới hạn **virtual address space** cho chính process và bắt `MemoryError`; nhánh này giúp phân biệt lỗi memory ở tầng ứng dụng với kernel OOM kill.
+The `TEST_MODE=application` branch intentionally sets a **virtual address space** limit on the process itself and catches `MemoryError`; this branch helps distinguish application-level memory errors from kernel OOM kills.
 
-### Bước 2 — Tạo `Dockerfile`
+### Step 2 — Create `Dockerfile`
 
 ```dockerfile
 FROM python:3.12-slim
@@ -425,7 +425,7 @@ ENV PYTHONDONTWRITEBYTECODE=1
 CMD ["python", "-u", "/app/allocate.py"]
 ```
 
-Tạo `.dockerignore`:
+Create `.dockerignore`:
 
 ```dockerignore
 .git
@@ -437,15 +437,15 @@ __pycache__
 *.log
 ```
 
-Build image bài tập:
+Build the lab image:
 
 ```bash
 docker build --pull -t memory-lab:demo .
 ```
 
-Tham số `--pull` yêu cầu builder kiểm tra base mới theo tag, nhưng không phải chính sách patch đầy đủ. Nếu muốn thử nghiệm tái lập nghiêm túc, pin base digest được xác minh.
+The `--pull` flag asks the builder to check for a newer base matching the tag, though it is not a complete patching policy. For strict reproducibility, pin a verified base digest.
 
-### Bước 3 — Tạo container có hard limit
+### Step 3 — Create a Container With a Hard Limit
 
 ```bash
 docker run -d \
@@ -456,35 +456,35 @@ docker run -d \
   memory-lab:demo
 ```
 
-Các điểm cần nhớ:
+Key points:
 
-- `--memory=64m` yêu cầu hard limit 64 MiB.
-- `--memory-swap=64m` yêu cầu không cấp thêm swap quota ngoài ngưỡng 64 MiB trong môi trường hỗ trợ.
-- `--restart=no` tránh tự động khởi chạy lại, giúp inspect đúng sự cố.
-- **Không dùng `--rm`**, vì ta cần giữ metadata container để điều tra sau khi tiến trình thoát.
+- `--memory=64m` requests a 64 MiB hard limit.
+- `--memory-swap=64m` requests no additional swap quota beyond 64 MiB where supported.
+- `--restart=no` prevents automatic restarts so the incident can be inspected cleanly.
+- **Do not use `--rm`**, because we need to retain container metadata for post-exit investigation.
 
-Trước hoặc trong khi chạy có thể mở terminal thứ hai để quan sát:
+Before or during execution, you can open a second terminal to watch:
 
 ```bash
 docker stats memory-lab-oom
 ```
 
-Một lần chạy có thể kết thúc rất nhanh. Nếu `docker stats` không kịp lấy mẫu, điều đó không phủ nhận OOM. Hệ thống production nên có metrics scraping liên tục để không bỏ lỡ các đỉnh ngắn.
+A run can finish very quickly. If `docker stats` misses sampling it, that does not disprove OOM. Production systems should have continuous metrics scraping so short spikes are not missed.
 
-### Bước 4 — Chờ kết thúc và đọc kết quả
+### Step 4 — Wait for Exit and Read Output
 
 ```bash
 docker wait memory-lab-oom
 docker logs memory-lab-oom
 ```
 
-Trong môi trường cgroup limit hoạt động, `docker wait` thường in:
+Where cgroup limits are active, `docker wait` typically prints:
 
 ```text
 137
 ```
 
-Và logs thường có các dòng gần thời điểm bị kill:
+And logs typically show lines near the time of the kill:
 
 ```text
 Cgroup allocation test starting
@@ -493,9 +493,9 @@ allocated_mib=16
 ...
 ```
 
-Số dòng cuối cùng không cố định, vì tiến trình có thể bị kill trước khi flush được toàn bộ nội dung. `docker wait` trả mã thoát của container qua output, có thể dùng để phân loại nhưng phải đối chiếu trạng thái.
+The final line is not deterministic, since the process may be killed before flushing all output. `docker wait` returns the container's exit code, which helps classify the exit but must be cross-checked with state.
 
-### Bước 5 — Đối chiếu OOMKilled và limit
+### Step 5 — Cross-Check `OOMKilled` and Limits
 
 ```bash
 docker container inspect --format \
@@ -503,17 +503,17 @@ docker container inspect --format \
   memory-lab-oom
 ```
 
-Kết quả kỳ vọng trên Engine hỗ trợ:
+Expected output on a supporting Engine:
 
 ```text
 exit=137 oom=true memory=67108864 swap=67108864
 ```
 
-Đây là **kết quả minh họa**, không phải cam kết trên mọi máy. Nếu `oom=false`, `exit` khác hoặc thí nghiệm hoàn tất, kiểm tra loại cgroup, môi trường rootless/Desktop, quyền và việc limit có được áp dụng hay không; không tự kết luận bài tập “phải” ra 137.
+This is an **illustrative result**, not a guarantee on every machine. If `oom=false`, `exit` differs, or the run completes, inspect the cgroup type, rootless/Desktop environment, permissions, and whether limits are enforced; do not insist the lab "must" output 137.
 
-### Bước 6 — Thu thập bằng chứng trực tiếp khi cần
+### Step 6 — Capture Live Events When Needed
 
-Để quan sát `docker events` ở lần thực hành tiếp theo, mở một terminal **trước khi chạy container**:
+To observe `docker events` on a subsequent run, open a terminal **before starting the container**:
 
 ```bash
 docker events \
@@ -522,27 +522,27 @@ docker events \
   --filter container=memory-lab-oom
 ```
 
-Không bắt buộc phải lặp lại bài tập nếu môi trường chưa an toàn hoặc thiếu tài nguyên. Trên một hệ thống có monitoring, events/cgroup metrics được thu tự động là lựa chọn phù hợp hơn.
+Do not repeat the lab if the environment is unsafe or short on resources. On a monitored system, automated collection of events/cgroup metrics is the proper choice.
 
-### Bước 7 — Dọn bài tập
+### Step 7 — Clean Up the Exercise
 
-Chỉ sau khi đã ghi lại logs/inspect:
+Only after recording logs/inspect output:
 
 ```bash
 docker rm memory-lab-oom
 ```
 
-Không dùng `docker system prune -a` hay xóa cache/volumes của host dùng chung. Nếu muốn dọn image **riêng bài tập** sau khi không còn container tham chiếu:
+Do not run `docker system prune -a` or delete caches/volumes on a shared host. If you want to remove the **lab-only** image once no containers reference it:
 
 ```bash
 docker image rm memory-lab:demo
 ```
 
-## 11. Bài thực hành B: phân biệt Python `MemoryError` với Docker OOMKilled
+## 11. Lab B: Distinguishing Python `MemoryError` From Docker `OOMKilled`
 
-Dùng cùng Dockerfile và `allocate.py` của bài trước. Nếu đã xóa image, build lại từ thư mục lab.
+Use the same Dockerfile and `allocate.py` from the previous lab. If you removed the image, rebuild it from the lab directory.
 
-Lần này cấu hình Docker memory limit tương đối rộng, nhưng chương trình tự đặt **`RLIMIT_AS` 64 MiB** và thử cấp phát khối 128 MiB.
+This time configure a relatively generous Docker memory limit, while the program sets **`RLIMIT_AS` to 64 MiB** and attempts to allocate a 128 MiB chunk.
 
 ```bash
 docker run --name memory-lab-app \
@@ -552,14 +552,14 @@ docker run --name memory-lab-app \
   memory-lab:demo
 ```
 
-Output mong đợi:
+Expected output:
 
 ```text
 Trying an allocation larger than RLIMIT_AS
 APPLICATION_MEMORY_ERROR (caught by Python)
 ```
 
-Kiểm tra trạng thái sau khi container kết thúc:
+Check state after the container exits:
 
 ```bash
 docker container inspect --format \
@@ -567,64 +567,64 @@ docker container inspect --format \
   memory-lab-app
 ```
 
-Trong tình huống mong đợi:
+In the expected scenario:
 
 ```text
 exit=12 oom=false
 ```
 
-**Điểm cần học:** chương trình gặp lỗi cấp phát và tự trả exit code 12, nhưng **không có bằng chứng kernel OOM kill**. Nguyên nhân là process-level address-space limit chứ không phải hard limit 512 MiB của Docker.
+**Key takeaway:** the program hit an allocation failure and returned exit code 12 on its own, with **no evidence of a kernel OOM kill**. The cause was a process-level address-space limit, not Docker's 512 MiB hard limit.
 
-`RLIMIT_AS` không tương đương container memory cgroup; một ứng dụng có thể báo `MemoryError`, `std::bad_alloc` hoặc Java `OutOfMemoryError` mà Docker không ghi `OOMKilled=true`. Ngược lại, kernel có thể kill tiến trình ngay lập tức khiến ứng dụng không kịp tạo stack trace.
+`RLIMIT_AS` is not equivalent to a container memory cgroup; an application can raise `MemoryError`, `std::bad_alloc`, or Java `OutOfMemoryError` without Docker setting `OOMKilled=true`. Conversely, the kernel can kill a process immediately before the runtime can write a stack trace.
 
-Dọn container lab:
+Clean up the lab container:
 
 ```bash
 docker rm memory-lab-app
 ```
 
-Trong các ngôn ngữ khác, thử nghiệm tương tự cần chọn công cụ theo runtime. Không cài đặt hoặc thay đổi ngưỡng JVM/Node.js của ứng dụng production chỉ để tái hiện một lỗi chưa được xác định.
+In other languages, similar tests require runtime-appropriate mechanisms. Do not modify or lower JVM/Node.js thresholds on production apps solely to reproduce an undiagnosed error.
 
-## 12. Phân biệt OOM của container và lỗi bộ nhớ của runtime
+## 12. Distinguishing Container OOM From Runtime Memory Errors
 
 ### Java/JVM
 
-Một Java process có thể báo:
+A Java process can log:
 
 ```text
 java.lang.OutOfMemoryError: Java heap space
 ```
 
-khi heap vượt giới hạn của JVM, dù memory cgroup vẫn còn. Mặt khác, heap được cấu hình quá lớn so với memory limit Docker có thể khiến kernel kill JVM trước khi runtime kịp ghi thông báo rõ ràng.
+when the heap exceeds the JVM limit, even if cgroup memory still has headroom. On the other hand, configuring a heap too large relative to the Docker memory limit can cause the kernel to kill the JVM before the runtime prints a clear message.
 
-Cần quan sát `-Xmx`, metaspace, native/direct memory, thread stacks, container-awareness của JVM và tổng bộ nhớ cgroup. Không đặt `-Xmx` bằng **100%** `--memory`: JVM vẫn cần overhead ngoài heap.
+Monitor `-Xmx`, metaspace, native/direct memory, thread stacks, JVM container-awareness, and total cgroup memory. Never set `-Xmx` to **100%** of `--memory`: the JVM still needs non-heap overhead.
 
 ### Node.js
 
-V8 có giới hạn heap riêng, có thể điều chỉnh một số trường hợp bằng `--max-old-space-size`. Khi V8 chạm giới hạn, process có thể tự abort với thông báo JavaScript heap out of memory. Nhưng Node.js còn native buffers, C++ add-ons và phần memory ngoài V8 heap. Docker OOM kill vẫn có thể xảy ra nếu tổng cgroup vượt hạn mức.
+V8 has its own heap limit, adjustable in some cases via `--max-old-space-size`. When V8 hits that limit, the process may abort with a JavaScript heap out-of-memory error. Yet Node.js also uses native buffers, C++ add-ons, and memory outside the V8 heap. A Docker OOM kill can still happen if total cgroup usage exceeds the limit.
 
 ### Python
 
-Python có thể phát sinh `MemoryError` khi allocation thất bại, nhưng Linux có thể overcommit và OOM killer kết thúc process sau khi trang nhớ được chạm thực sự. Các phần mở rộng C, NumPy-like buffers hoặc thư viện native có thể sử dụng memory khác với số liệu `tracemalloc` chỉ tính riêng đối tượng Python.
+Python can raise `MemoryError` when an allocation fails, but Linux may overcommit and the OOM killer can terminate the process later when memory pages are actually touched. C extensions, NumPy-like buffers, or native libraries can allocate memory differently from what `tracemalloc` reports for Python objects alone.
 
 ### Go
 
-Go runtime quản lý heap và garbage collector; một giới hạn runtime như `GOMEMLIMIT` giúp định hướng quản lý memory, nhưng **không phải hard cgroup limit** và không bao gồm mọi memory mà kernel tính cho container. Các native/cgo allocations và các tình huống áp lực rất cao vẫn cần kiểm soát.
+The Go runtime manages its heap and garbage collector; a runtime soft limit like `GOMEMLIMIT` guides memory management, but **is not a hard cgroup limit** and does not cover all memory the kernel charges to the container. Native/cgo allocations and extreme pressure scenarios still require bounds.
 
-| Dấu hiệu | Có thể là | Bước xác minh |
-| --- | --- | --- |
-| Java `OutOfMemoryError` trong logs | JVM heap/metaspace/native memory limit | Đọc JVM options, metrics heap và Docker inspect |
-| Node.js heap out of memory | V8 heap limit/runtime abort | Phân tích heap, native buffers và exit code |
-| Python `MemoryError` | Process allocation thất bại | Xem traceback, RLIMIT, memory cgroup |
-| Docker `oom=true`, exit 137 | Docker/kernel ghi nhận OOM kill | Events, cgroup `oom_kill`, resource usage |
-| Exit 137, `oom=false` | SIGKILL ngoài OOM hoặc vấn đề ghi nhận trạng thái | Container events, host logs, orchestration |
-| Memory usage tăng dài hạn | Leak, cache tăng, workload thay đổi hoặc traffic | Time-series, heap profiles, cache metrics |
+| Symptom | Possible Cause | Verification Step |
+|---|---|---|
+| Java `OutOfMemoryError` in logs | JVM heap/metaspace/native memory limit | Check JVM options, heap metrics, and Docker inspect |
+| Node.js heap out of memory | V8 heap limit/runtime abort | Analyze heap, native buffers, and exit code |
+| Python `MemoryError` | Process allocation failure | Inspect traceback, RLIMIT, memory cgroup |
+| Docker `oom=true`, exit 137 | Docker/kernel recorded OOM kill | Events, cgroup `oom_kill`, resource usage |
+| Exit 137, `oom=false` | Non-OOM SIGKILL or state-reporting issue | Container events, host logs, orchestration |
+| Long-term rising memory usage | Leak, growing cache, workload shift, or traffic | Time-series, heap profiles, cache metrics |
 
-## 13. Docker Compose: cấu hình memory cho service
+## 13. Docker Compose: Configuring Memory for Services
 
-Với Docker Compose triển khai trên Engine hỗ trợ memory resource limits, có thể đặt limit trong service configuration.
+With Docker Compose running on an Engine that supports memory resource limits, limits can be declared in the service configuration.
 
-Ví dụ giả định image `example/worker:1.0` đã tồn tại:
+Example assuming image `example/worker:1.0` already exists:
 
 ```yaml
 services:
@@ -636,27 +636,27 @@ services:
     restart: "no"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `mem_limit` biểu thị hard memory limit Docker Compose được yêu cầu áp dụng.
-- `mem_reservation` thiết lập soft memory reservation.
-- `memswap_limit` trong những phiên bản Compose hỗ trợ được dùng để kiểm soát tổng memory + swap theo semantics của Docker.
-- `restart: "no"` phù hợp khi đang điều tra tình huống lỗi; production có thể dùng restart policy khác với healthcheck/alert.
+- `mem_limit` specifies the hard memory limit Docker Compose is asked to apply.
+- `mem_reservation` sets the soft memory reservation.
+- `memswap_limit` in supporting Compose versions controls combined memory + swap per Docker semantics.
+- `restart: "no"` is appropriate while investigating failures; production may use another restart policy alongside healthchecks and alerts.
 
-**Lưu ý tương thích:** các tùy chọn Compose và cách ánh xạ xuống Docker Engine phụ thuộc Compose version, platform và loại runtime. Trước khi xem đây là cấu hình production hợp lệ, chạy:
+**Compatibility note:** Compose options and how they map to Docker Engine depend on Compose version, platform, and runtime type. Before treating this as valid production config, run:
 
 ```bash
 docker compose config
 ```
 
-Sau khi tạo service, xác minh limit thực:
+After creating the service, verify actual limits:
 
 ```bash
 docker compose up -d
 docker compose ps
 ```
 
-Và inspect một container thực tế được Compose tạo:
+And inspect an actual container created by Compose:
 
 ```bash
 docker compose ps -q worker
@@ -668,11 +668,11 @@ docker container inspect --format \
   CONTAINER_ID
 ```
 
-Thay `CONTAINER_ID` bằng giá trị từ `docker compose ps -q worker`. Không dùng image giả định chưa tồn tại để khẳng định workflow hoạt động hoàn chỉnh.
+Replace `CONTAINER_ID` with the value from `docker compose ps -q worker`. Do not use a nonexistent placeholder image to claim a workflow is fully verified.
 
-### `deploy.resources` và ngữ cảnh triển khai
+### `deploy.resources` and Deployment Context
 
-Compose specification còn có mô hình:
+The Compose specification also defines:
 
 ```yaml
 services:
@@ -686,28 +686,28 @@ services:
           memory: 384M
 ```
 
-Tuy nhiên hỗ trợ/thực thi `deploy` có lịch sử khác nhau giữa Docker Compose local, Docker Swarm và các phiên bản Engine/Compose. Không nên dựa vào việc YAML parse thành công như bằng chứng limit đã được áp dụng. Nếu đồng thời dùng `mem_limit` và `deploy.resources.limits.memory`, các giá trị phải nhất quán theo specification/implementation.
+However, support/enforcement of `deploy` has differed historically across local Docker Compose, Docker Swarm, and Engine/Compose versions. Do not rely on YAML parsing cleanly as proof that limits are enforced. If using both `mem_limit` and `deploy.resources.limits.memory`, their values must remain consistent per the specification/implementation.
 
-**Quy tắc:** phân biệt **cấu hình mong muốn** trong Compose file với **cấu hình đang thực thi** ở `docker inspect` và cgroup.
+**Rule:** distinguish **desired configuration** in the Compose file from **enforced runtime configuration** in `docker inspect` and cgroups.
 
-## 14. Docker Desktop, rootless và host-level limits
+## 14. Docker Desktop, Rootless Mode, and Host-Level Limits
 
 ### Docker Desktop
 
-Trên macOS/Windows, Linux containers thường chạy trong một môi trường Linux VM/WSL do Docker Desktop quản lý. Có thể tồn tại **ít nhất hai lớp giới hạn**:
+On macOS/Windows, Linux containers generally run inside a Linux VM/WSL environment managed by Docker Desktop. There can be **at least two layers of limits**:
 
-1. Hạn mức RAM của Linux VM/WSL hoặc môi trường Docker Desktop.
-2. Hạn mức cgroup của mỗi container.
+1. The RAM limit of the Linux VM/WSL or Docker Desktop environment.
+2. Each container's cgroup limit.
 
-Ví dụ VM được cấp ít RAM hơn tổng hạn mức của nhiều container, hệ thống vẫn có thể xảy ra memory pressure/OOM ở VM dù từng container riêng lẻ chưa chạm hard limit.
+For example, if the VM is allocated less RAM than the sum of several containers' limits, the system can still hit VM memory pressure/OOM even if no single container has touched its hard limit.
 
-`docker stats` hiển thị số liệu theo container/Engine; việc đo RAM máy vật lý cần quan sát thêm hệ thống host, VM và thiết lập Docker Desktop. Không coi dashboard memory của Windows Task Manager/macOS Activity Monitor và `docker stats` là cùng một chỉ số.
+`docker stats` reports per-container/Engine metrics; measuring physical machine RAM requires looking at the host OS, VM, and Docker Desktop settings. Do not treat Windows Task Manager/macOS Activity Monitor memory numbers and `docker stats` as the exact same metric.
 
 ### Rootless Docker
 
-Một số cấu hình rootless Docker chỉ hỗ trợ memory controls đầy đủ khi có cgroup v2 và cơ chế cgroup delegation được cấu hình phù hợp. Với môi trường hạn chế, cờ resource limit có thể báo không hỗ trợ, bị bỏ qua hoặc không áp dụng như kỳ vọng.
+Some rootless Docker setups only support full memory controls when cgroup v2 and proper cgroup delegation are configured. In restricted environments, resource limit flags may emit unsupported warnings, be ignored, or behave unexpectedly.
 
-Hãy kiểm tra:
+Check:
 
 ```bash
 docker info
@@ -715,75 +715,75 @@ docker version
 docker container inspect CONTAINER_NAME
 ```
 
-Và quan sát cgroup metrics nếu được phép. Không tự sửa cấu hình systemd/cgroup của một host chia sẻ khi chưa có quyền.
+And inspect cgroup metrics if authorized. Do not alter systemd/cgroup settings on a shared host without permission.
 
-### Linux host
+### Linux Host
 
-Nếu một host có nhiều container giới hạn mỗi container 512 MiB, tổng số limit không tự trở thành một lịch phân bổ RAM đảm bảo. Kernel còn cần memory cho host processes, filesystem cache và những thành phần khác. Khi tổng áp lực vượt RAM/swap thực tế, có thể xảy ra reclaim nặng, throttling hoặc host-level OOM.
+If a host runs multiple containers each capped at 512 MiB, the sum of limits does not become a guaranteed RAM allocation schedule. The kernel also needs memory for host processes, filesystem cache, and other components. When total pressure exceeds physical RAM/swap, heavy reclaim, throttling, or host-level OOM can occur.
 
-Ngoài memory, container còn có giới hạn CPU/cgroup khác; **tăng CPU quota không trực tiếp tăng hard memory limit**. Một ứng dụng bị CPU throttling quá mức có thể tích tụ hàng đợi, giữ request lâu hơn và tăng memory pressure; vì vậy cần phân tích tương quan nhiều tài nguyên.
+Beyond memory, containers also have CPU/other cgroup limits; **increasing CPU quota does not directly raise the hard memory limit**. Conversely, an application experiencing heavy CPU throttling can accumulate request queues, hold requests longer, and raise memory pressure; analyze correlations across resources.
 
-## 15. Vì sao không nên “tắt OOM killer” để sửa sự cố?
+## 15. Why You Should Not "Disable the OOM Killer" to Fix Incidents
 
-Docker có tùy chọn như `--oom-kill-disable` trong những cấu hình Linux hỗ trợ. Đây là cơ chế rủi ro nếu dùng không có thiết kế kỹ lưỡng: thay vì xử lý bài toán thiếu bộ nhớ, hệ thống có thể tiếp tục chịu áp lực nặng, tiến trình bị treo/không được lập lịch hiệu quả hoặc dẫn tới OOM ở phạm vi rộng hơn.
+Docker provides an option like `--oom-kill-disable` on supporting Linux setups. This is risky without careful design: instead of solving memory exhaustion, the system may remain under heavy pressure, processes may hang/fail to schedule effectively, or a wider-scope OOM may occur.
 
-**Không dùng**:
+**Do not use:**
 
 ```text
 --oom-kill-disable
 ```
 
-như cách mặc định ngăn mất dữ liệu hay tăng availability. Đặc biệt nguy hiểm nếu container không có hard memory limit, vì một workload có thể làm cạn tài nguyên host.
+as a default way to prevent data loss or improve availability. It is especially dangerous if the container has no hard memory limit, because one workload can exhaust host resources.
 
-Các hướng xử lý đúng thường là:
+Proper remediation paths typically include:
 
-- Điều tra vì sao memory tăng: leak, kích thước batch, caching, concurrency, traffic hoặc dependency.
-- Giảm peak allocation và áp dụng backpressure, giới hạn queue/request.
-- Tăng limit **có căn cứ**, dựa trên telemetry và capacity host.
-- Cấu hình runtime heap/GC phù hợp memory cgroup.
-- Tách batch jobs hoặc memory-heavy workloads, tránh noisy-neighbor.
-- Dùng restart, healthchecks, graceful recovery và data consistency phù hợp.
-- Kiểm thử ở tải thực tế trước khi phát hành.
+- Investigating why memory grew: leaks, batch size, caching, concurrency, traffic, or dependencies.
+- Reducing peak allocation and applying backpressure, queue/request caps.
+- Raising limits **with evidence**, grounded in telemetry and host capacity.
+- Tuning runtime heap/GC to fit the memory cgroup.
+- Isolating batch jobs or memory-heavy workloads to avoid noisy-neighbor effects.
+- Using restarts, healthchecks, graceful recovery, and appropriate data consistency guarantees.
+- Testing under realistic load before release.
 
-**Restart policy không giải quyết memory leak.** Nếu ứng dụng khởi động lại và lặp lại chu kỳ tích lũy memory, hệ thống có thể rơi vào crash loop và làm giảm tính sẵn sàng.
+**A restart policy does not fix a memory leak.** If the app restarts and repeats the same memory-accumulation cycle, the system can enter a crash loop and degrade availability.
 
-## 16. OOM và dữ liệu: rủi ro khi tiến trình bị SIGKILL
+## 16. OOM and Data: Risks When a Process Receives `SIGKILL`
 
-Khi kernel OOM killer gửi SIGKILL:
+When the kernel OOM killer sends `SIGKILL`:
 
-- Ứng dụng **không có cơ hội bắt SIGKILL** và hoàn thành graceful shutdown theo cách thông thường.
-- Các buffer chưa được flush hoặc transaction chưa commit có thể khiến trạng thái dữ liệu không như mong đợi.
-- Container có restart policy có thể khởi động lại, nhưng không được tự suy luận dữ liệu trong writable layer hay volume luôn nhất quán.
-- Dữ liệu ở volume sống qua container recreate theo thiết kế mount, nhưng **volume không tự bảo đảm transaction durability**.
-- Nếu container được thay mới và dữ liệu chỉ lưu trong writable layer, dữ liệu đó có thể mất khi container cũ bị xóa.
+- The application **cannot catch `SIGKILL`** to perform normal graceful shutdown.
+- Unflushed buffers or uncommitted transactions may leave data in an unexpected state.
+- A container with a restart policy may come back up, but you must not assume data in the writable layer or even a volume is always consistent.
+- Volume data survives container recreation by mount design, yet **a volume does not automatically guarantee transaction durability**.
+- If a container is replaced and data lived only in its writable layer, that data can be lost when the old container is removed.
 
-Với database, ưu tiên hệ lưu trữ đã được cấu hình transaction/WAL, cơ chế backup nhất quán và kiểm thử crash recovery. Không đặt database production vào một container có memory limit quá thấp rồi tin rằng volume sẽ cứu được mọi giao dịch.
+For databases, favor storage engines configured with transactions/WAL, consistent backup mechanisms, and tested crash recovery. Do not place a production database in a container with an undersized memory limit expecting a volume alone to rescue every transaction.
 
-### Hạn chế tác động của OOM tới dịch vụ
+### Mitigating OOM Impact on Services
 
-| Rủi ro | Biện pháp |
-| --- | --- |
-| Tiến trình bị kill giữa request | Idempotency, retry có giới hạn, timeout và reconciliation |
-| Task đang xử lý bị mất | Queue có acknowledgment/retry semantics và trạng thái bền vững |
-| Tái khởi động liên tục | Backoff, circuit breaker, alert và root-cause analysis |
-| Hỏng dữ liệu/corruption | Transactions, WAL, crash recovery và backup/restore drills |
-| OOM trên toàn host | Capacity reservation, scheduling, per-service limits và monitoring |
-| Dịch vụ hết memory do input bất thường | Giới hạn upload/request, validation và streaming |
+| Risk | Mitigation |
+|---|---|
+| Process killed mid-request | Idempotency, bounded retries, timeouts, and reconciliation |
+| In-flight task lost | Queues with acknowledgment/retry semantics and durable state |
+| Continuous restarts | Backoff, circuit breakers, alerts, and root-cause analysis |
+| Data corruption | Transactions, WAL, crash recovery, and backup/restore drills |
+| Host-wide OOM | Capacity reservation, scheduling, per-service limits, and monitoring |
+| Service runs out of memory on abnormal input | Upload/request limits, validation, and streaming |
 
-Những kiểm soát này kết nối resource management với bảo mật tính sẵn sàng: một request lớn hoặc lạm dụng input có thể gây memory exhaustion và từ chối dịch vụ dù không cần khai thác quyền hệ điều hành.
+These controls link resource management to availability security: a single oversized request or abusive input can trigger memory exhaustion and denial of service without exploiting OS privileges.
 
-## 17. Chẩn đoán từng bước khi container thoát bất thường
+## 17. Step-by-Step Diagnosis When a Container Exits Abnormally
 
-### Bước 1 — Xác định đúng container và thời điểm
+### Step 1 — Identify the Exact Container and Timestamp
 
 ```bash
 docker context show
 docker ps -a
 ```
 
-Ghi lại container ID, image ID/digest, thời gian tạo, lần restart gần nhất và host Engine. Docker CLI có thể trỏ đến daemon từ xa; đọc log từ sai Engine dẫn tới kết luận sai.
+Record the container ID, image ID/digest, creation time, latest restart, and Engine host. The Docker CLI may point to a remote daemon; reading logs from the wrong Engine leads to wrong conclusions.
 
-### Bước 2 — Đọc trạng thái và logs
+### Step 2 — Read Status and Logs
 
 ```bash
 docker inspect --format \
@@ -793,9 +793,9 @@ docker inspect --format \
 docker logs --timestamps --tail 200 CONTAINER_NAME
 ```
 
-Phân biệt lỗi application, exit 137, SIGTERM, worker subprocess crash và Docker runtime error. Nếu có restart policy, trạng thái sau restart không thay được lịch sử event.
+Distinguish application errors, exit 137, `SIGTERM`, worker subprocess crashes, and Docker runtime errors. With a restart policy, post-restart state does not replace event history.
 
-### Bước 3 — Xác nhận limits
+### Step 3 — Confirm Limits
 
 ```bash
 docker inspect --format \
@@ -803,119 +803,119 @@ docker inspect --format \
   CONTAINER_NAME
 ```
 
-Nếu memory limit `0`, kiểm tra host/VM/cgroup policies và orchestration settings thay vì mặc định giới hạn 256 MiB theo tài liệu triển khai.
+If the memory limit is `0`, inspect host/VM/cgroup policies and orchestration settings instead of assuming the 256 MiB from deployment docs is active.
 
-### Bước 4 — Đọc usage trend và events
+### Step 4 — Read Usage Trends and Events
 
 ```bash
 docker stats --no-stream CONTAINER_NAME
 ```
 
-Nếu container đã dừng, lệnh không thể cung cấp một dòng usage hiện thời như khi đang chạy. Dùng hệ thống quan sát đã lưu memory time-series, OOM events, cgroup pressure và metrics host.
+If the container has already stopped, this cannot return live usage as it would while running. Use observability systems storing memory time-series, OOM events, cgroup pressure, and host metrics.
 
-Với quyền vận hành được cho phép, có thể xem kernel logs trên host theo cơ chế tương ứng:
+With authorized operational access, you can inspect host kernel logs using the appropriate tool:
 
 ```bash
-# Chạy trên đúng Linux host nếu có quyền và công cụ hỗ trợ:
+# Run on the actual Linux host if authorized and supported:
 journalctl -k
 ```
 
-Không phải mọi Docker Desktop/rootless deployment đều cung cấp trực tiếp kernel logs qua shell của laptop. Không đọc log hệ thống không được cấp phép hoặc chạy các lệnh đặc quyền phá trạng thái để chẩn đoán.
+Not every Docker Desktop/rootless deployment exposes kernel logs directly from a laptop shell. Do not read unauthorized system logs or run state-altering privileged commands just to diagnose.
 
-### Bước 5 — Phân loại phạm vi
+### Step 5 — Classify Scope
 
-| Bằng chứng | Kết luận sơ bộ |
-| --- | --- |
-| `oom=true`, cgroup OOM event tăng cùng thời điểm | Khả năng cao memory cgroup OOM |
-| Host kernel báo OOM và nhiều workload cùng bị ảnh hưởng | Cần điều tra host-level memory pressure |
-| App ghi Java/Python/Node memory error, `oom=false` | Ưu tiên phân tích runtime-level memory limit |
-| Exit 137, không có OOM evidence | Chưa đủ kết luận; kiểm tra kill/stop timeout/orchestrator |
-| Memory tăng đều theo thời gian | Nghi leak hoặc cache/queue giữ dữ liệu; cần profile |
-| Memory tăng đột biến khi một request lớn | Nghi batch allocation, payload hoặc concurrency peak |
+| Evidence | Preliminary Conclusion |
+|---|---|
+| `oom=true`, cgroup OOM events increased at the same time | Likely memory cgroup OOM |
+| Host kernel reports OOM and multiple workloads affected | Investigate host-level memory pressure |
+| App logs Java/Python/Node memory error, `oom=false` | Prioritize analyzing runtime-level memory limits |
+| Exit 137, no OOM evidence | Inconclusive; check manual kill/stop timeout/orchestrator |
+| Memory grows steadily over time | Suspect leak or unbounded cache/queue retention; profile |
+| Memory spikes sharply on one large request | Suspect batch allocation, payload size, or concurrency peak |
 
-### Bước 6 — Kiểm chứng cách sửa
+### Step 6 — Verify the Fix
 
-Sau khi chọn hướng sửa, chạy test tải có kiểm soát với cùng image/runtime và resource limits. Kiểm tra peak usage, OOM counts, latency, throughput, error rate, restart count và dữ liệu sau crash.
+After choosing a fix, run a controlled load test with the same image/runtime and resource limits. Check peak usage, OOM counts, latency, throughput, error rate, restart count, and post-crash data integrity.
 
-Không coi việc container “chạy lại được sau khi tăng memory” là bằng chứng lỗi được xử lý triệt để; có thể chỉ trì hoãn lần OOM tiếp theo.
+Do not treat "the container stays up after raising memory" as proof the bug is permanently solved; it may simply delay the next OOM.
 
-## 18. Những lỗi cấu hình và diễn giải thường gặp
+## 18. Common Configuration and Interpretation Mistakes
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
-| --- | --- | --- |
-| `Exited (137)` được gắn nhãn OOM ngay | 137 là kết quả SIGKILL, không đặc thù OOM | Đọc `.State.OOMKilled`, events/cgroup logs |
-| `OOMKilled=false` nhưng app báo heap error | Runtime limit nhỏ hơn cgroup limit | Kiểm tra `-Xmx`, V8 heap, RLIMIT và native memory |
-| `docker stats` thấp hơn `memory.current` | Docker CLI điều chỉnh một phần page cache | Phân biệt API/cgroup/CLI metrics |
-| `/proc/meminfo` hiển thị RAM host | Một số thông tin không cgroup-aware | Đọc memory.max/cgroup hoặc inspect |
-| Compose YAML có `mem_limit`, container vẫn unlimited | Limit không được hỗ trợ/áp dụng bởi runtime hiện tại | Xem Compose version, `docker inspect`, kernel |
-| Dùng `--memory-reservation=256m`, usage lên 400 MiB | Reservation là soft threshold | Đặt hard limit nếu cần chặn cứng |
-| `--memory-swap=512m` được hiểu là 512 MiB swap thêm | Cờ thường là tổng RAM+swap | Trừ phần `--memory` để ước lượng swap thêm |
-| Cấu hình cho swap nhưng usage không dùng | Host swap tắt/hạn chế hoặc kernel policy | Kiểm tra swap availability và cgroup |
-| Container OOM dù JVM `-Xmx` thấp hơn limit | Non-heap/native memory và cache vẫn tiêu thụ | Profile tổng process/cgroup usage |
-| OOM chỉ xảy ra trên Docker Desktop | VM memory cap hoặc competing workloads | Xem giới hạn VM và cgroup |
-| Container thoát trước khi `docker stats` kịp thấy peak | Sampling interval không bắt được burst | Thu metrics liên tục và OOM events |
-| Container liên tục restart vì OOM | Restart policy che lấp crash loop | Correlate restart count, memory trend và logs |
-| `--oom-kill-disable` làm host chậm/treo | Đẩy áp lực memory sang phạm vi lớn hơn | Không coi cờ này là giải pháp mặc định |
-| Container mất dữ liệu sau restart/recreate | Lưu vào writable layer hoặc transaction chưa bền | Volume, WAL, backup, kiểm tra lifecycle |
-| Chạy nhiều containers cùng giới hạn vẫn host OOM | Tổng usage/overhead vượt capacity thật | Capacity planning và giám sát host |
-| `/dev/shm` gây lỗi khác memory limit | Shared memory mount có giới hạn riêng | Xem `--shm-size`, cgroup usage, app requirement |
-| OOM khi BuildKit build, không phải lúc `docker run` | Builder/VM/build step có giới hạn riêng | Chẩn đoán builder container/cgroup, không chỉ runtime image |
-| Memory usage khác nhau trên ARM64 và AMD64 | Native deps, allocator, page size/hardware khác nhau | Benchmark trên đúng target platform |
-| Một worker bị kill nhưng container chính còn chạy | OOM killer có thể nhắm process con | Giám sát child exits và cgroup OOM counters |
+| Symptom | Common Cause | Resolution |
+|---|---|---|
+| `Exited (137)` immediately labeled OOM | 137 indicates SIGKILL, not exclusively OOM | Check `.State.OOMKilled`, events/cgroup logs |
+| `OOMKilled=false` yet app logs heap error | Runtime limit is smaller than cgroup limit | Inspect `-Xmx`, V8 heap, RLIMIT, and native memory |
+| `docker stats` lower than `memory.current` | Docker CLI adjusts for part of page cache | Distinguish API/cgroup/CLI metrics |
+| `/proc/meminfo` displays host RAM | Some interfaces are not cgroup-aware | Read `memory.max`/cgroups or inspect |
+| Compose YAML has `mem_limit`, container still unlimited | Limit unsupported/unapplied by current runtime | Check Compose version, `docker inspect`, kernel |
+| `--memory-reservation=256m` set, usage hits 400 MiB | Reservation is a soft threshold | Set a hard limit if strict capping is needed |
+| `--memory-swap=512m` read as 512 MiB extra swap | Flag typically specifies total RAM+swap | Subtract `--memory` to estimate extra swap |
+| Swap configured, yet swap usage stays zero | Host swap disabled/restricted or kernel policy | Check swap availability and cgroups |
+| Container OOMs even though JVM `-Xmx` is below limit | Non-heap/native memory and cache also consume | Profile total process/cgroup usage |
+| OOM only occurs on Docker Desktop | VM memory cap or competing workloads | Inspect VM and cgroup limits |
+| Container exits before `docker stats` catches peak | Sampling interval misses short bursts | Collect continuous metrics and OOM events |
+| Container keeps restarting due to OOM | Restart policy masks a crash loop | Correlate restart count, memory trend, and logs |
+| `--oom-kill-disable` makes host sluggish/hang | Shifts memory pressure to a broader scope | Do not treat this flag as a default fix |
+| Container loses data after restart/recreate | Written to writable layer or uncommitted transaction | Volumes, WAL, backups, lifecycle checks |
+| Running many limited containers still triggers host OOM | Combined usage/overhead exceeds real capacity | Capacity planning and host monitoring |
+| `/dev/shm` causes errors unrelated to memory limit | Shared memory mount has its own size limit | Check `--shm-size`, cgroup usage, app requirements |
+| OOM during BuildKit build, not `docker run` | Builder/VM/build step has separate limits | Diagnose builder container/cgroup, not only runtime image |
+| Memory usage differs between ARM64 and AMD64 | Native deps, allocators, page sizes/hardware differ | Benchmark on the exact target platform |
+| A worker is killed while main container keeps running | OOM killer can target a child process | Monitor child exits and cgroup OOM counters |
 
-## 19. Checklist trước khi đưa memory limits vào production
+## 19. Pre-Production Checklist for Memory Limits
 
-| Câu hỏi | Bằng chứng cần có |
-| --- | --- |
-| Workload có peak RAM ở mức nào? | Time-series theo traffic, batch size và concurrency |
-| Giới hạn memory dựa trên gì? | Baseline idle, p95/p99, worst-case, headroom |
-| Runtime heap/native memory có được tính đủ? | Heap metrics + RSS/cgroup usage |
-| Reservation và hard limit đã phân biệt rõ? | Cấu hình đã được Docker inspect xác nhận |
-| Swap có được host hỗ trợ và được kiểm soát? | Docker/Kernel cgroup metrics, swap availability |
-| Docker Desktop/VM hay host dùng bao nhiêu RAM? | Inventory và host/VM metrics |
-| Ứng dụng có xử lý memory pressure? | Backpressure, bounded queues, streaming và limits |
-| Có phân biệt app MemoryError với kernel OOM? | Tests, logs, `.State.OOMKilled`, cgroup events |
-| Có restart/backoff/alert phù hợp? | Runbook và thử crash loop |
-| Có bảo vệ dữ liệu khi SIGKILL? | WAL/transactions, idempotency, volume và backup |
-| Network/input có gây memory exhaustion? | Upload/request limits, authentication, rate limiting |
-| Multi-platform image có sizing riêng? | Benchmarks trên AMD64/ARM64 đích |
-| Có đủ logs/metrics để điều tra nhanh? | Memory trends, OOM event alerts, host status |
-| Có cân nhắc tổng tài nguyên nhiều containers? | Capacity headroom và noisy-neighbor analysis |
-| Có kiểm thử cách khắc phục? | Load test, peak memory, latency và zero unexpected OOM |
-| Cấu hình có được xác minh ở runtime thực? | Compose config + `docker inspect` + cgroup |
-| Có runbook khi container OOM? | Triage, rollback/restart, traffic control và follow-up |
+| Question | Required Evidence |
+|---|---|
+| What is the workload's peak RAM? | Time-series across traffic, batch sizes, and concurrency |
+| What are the memory limits based on? | Idle baseline, p95/p99, worst-case, headroom |
+| Are runtime heap and native memory both counted? | Heap metrics + RSS/cgroup usage |
+| Are reservation and hard limit clearly distinguished? | Configuration confirmed via `docker inspect` |
+| Is swap supported by the host and controlled? | Docker/Kernel cgroup metrics, swap availability |
+| How much RAM does Docker Desktop/VM or host use? | Inventory and host/VM metrics |
+| Does the app handle memory pressure? | Backpressure, bounded queues, streaming, and limits |
+| Are app `MemoryError` and kernel OOM distinguished? | Tests, logs, `.State.OOMKilled`, cgroup events |
+| Are restart/backoff/alerts configured appropriately? | Runbook and crash-loop testing |
+| Is data protected against `SIGKILL`? | WAL/transactions, idempotency, volumes, and backups |
+| Can network/inputs cause memory exhaustion? | Upload/request limits, authentication, rate limiting |
+| Do multi-platform images have separate sizing? | Benchmarks on target AMD64/ARM64 |
+| Are logs/metrics sufficient for fast investigation? | Memory trends, OOM event alerts, host status |
+| Is aggregate capacity across multiple containers considered? | Capacity headroom and noisy-neighbor analysis |
+| Has the remediation been tested? | Load tests, peak memory, latency, and zero unexpected OOM |
+| Is the configuration verified at runtime? | Compose config + `docker inspect` + cgroups |
+| Is there an OOM incident runbook? | Triage, rollback/restart, traffic control, and follow-up |
 
-**Không chọn limit bằng cách sao chép một giá trị từ bài blog.** Một API Python, JVM, database hoặc worker xử lý ảnh có đặc tính memory khác nhau; giới hạn cần được đo và thử trong điều kiện vận hành thật.
+**Never choose limits by copying a number from a blog post.** A Python API, JVM, database, or image-processing worker each have different memory profiles; limits must be measured and tested under real operating conditions.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. OOM ở cấp cgroup khác host-level OOM như thế nào?
-2. Vì sao một container không có `--memory` vẫn có thể bị kernel kill?
-3. Các thành phần ngoài ứng dụng heap nào được tính vào memory của container?
-4. `--memory` và `--memory-reservation` khác nhau về hard/soft semantics ra sao?
-5. Vì sao reservation không đảm bảo giữ riêng một lượng RAM vật lý cho container?
-6. `--memory=256m --memory-swap=256m` có nghĩa gì trong môi trường Docker hỗ trợ swap control?
-7. `--memory=256m --memory-swap=512m` cho phép khoảng bao nhiêu swap bổ sung?
-8. `memory.swap.max` ở cgroup v2 có cùng ngữ nghĩa với Docker `--memory-swap` không?
-9. Vì sao swappiness không thay thế memory limit?
-10. Exit code 137 nói lên điều gì, và vì sao chưa đủ để kết luận OOM?
-11. Docker `.State.OOMKilled=true` nên được đối chiếu với những bằng chứng nào?
-12. Vì sao một lần `docker stats --no-stream` có thể bỏ qua peak usage?
-13. Tại sao cgroup `memory.current` có thể khác `MEM USAGE` của Docker CLI?
-14. Các trường `memory.events` như `oom` và `oom_kill` khác nhau ra sao?
-15. Tại sao `/proc/meminfo` trong container có thể khiến người quan sát hiểu sai hard limit?
-16. Java `OutOfMemoryError` hay Python `MemoryError` có luôn làm Docker đặt `OOMKilled=true` không?
-17. Lý do gì khiến một JVM có heap 256 MiB vẫn có thể làm container 320 MiB OOM?
-18. Khi Compose khai báo `mem_limit`, làm cách nào chứng minh Engine đã áp dụng?
-19. Vì sao Docker Desktop có thể gây OOM ở VM ngay cả khi mỗi container chưa vượt limit?
-20. Khi một process nhận SIGKILL do OOM, nó có thực hiện graceful shutdown như SIGTERM không?
-21. Vì sao restart policy không xử lý được memory leak?
-22. Những rủi ro nào xuất hiện khi dùng `--oom-kill-disable` không có hard limit phù hợp?
-23. Trong lab Python, làm cách nào phân biệt cgroup OOM với `MemoryError` do `RLIMIT_AS`?
-24. Nếu memory tăng đều 20 MiB mỗi phút, cần thu thập và kiểm tra thêm những gì?
-25. Tại sao giới hạn request size, concurrency và queue length cũng là kiểm soát chống memory exhaustion?
-26. Với service đa nền tảng AMD64/ARM64, tại sao cần benchmark peak memory trên cả hai?
-27. Bằng chứng nào cần thu để kết luận lỗi do memory cgroup, không phải host pressure hoặc SIGKILL thủ công?
-28. Trước khi tăng memory limit production, cần đánh giá tác động tới các workloads khác trên cùng host ra sao?
+1. How does a cgroup-level OOM differ from a host-level OOM?
+2. Why can a container without `--memory` still be killed by the kernel?
+3. What components beyond the application heap count toward container memory?
+4. How do `--memory` and `--memory-reservation` differ in hard vs. soft semantics?
+5. Why does a reservation not guarantee dedicating a slice of physical RAM to a container?
+6. What does `--memory=256m --memory-swap=256m` mean in a Docker environment supporting swap control?
+7. Roughly how much additional swap does `--memory=256m --memory-swap=512m` allow?
+8. Does `memory.swap.max` in cgroup v2 share the exact same semantics as Docker's `--memory-swap`?
+9. Why is swappiness not a substitute for a memory limit?
+10. What does exit code 137 tell you, and why is it insufficient to conclude OOM?
+11. What evidence should Docker `.State.OOMKilled=true` be cross-checked against?
+12. Why can a single `docker stats --no-stream` miss peak usage?
+13. Why can cgroup `memory.current` differ from Docker CLI's `MEM USAGE`?
+14. How do `memory.events` fields like `oom` and `oom_kill` differ?
+15. Why can `/proc/meminfo` inside a container mislead observers about the hard limit?
+16. Do Java `OutOfMemoryError` or Python `MemoryError` always cause Docker to set `OOMKilled=true`?
+17. Why can a JVM with a 256 MiB heap still OOM inside a 320 MiB container?
+18. When Compose declares `mem_limit`, how do you prove the Engine actually applied it?
+19. Why can Docker Desktop trigger a VM OOM even when no individual container exceeded its limit?
+20. When a process receives `SIGKILL` due to OOM, does it perform graceful shutdown as with `SIGTERM`?
+21. Why doesn't a restart policy fix a memory leak?
+22. What risks appear when using `--oom-kill-disable` without an appropriate hard limit?
+23. In the Python lab, how did you distinguish a cgroup OOM from `MemoryError` caused by `RLIMIT_AS`?
+24. If memory climbs steadily at 20 MiB per minute, what additional data should you collect and inspect?
+25. Why are request size limits, concurrency limits, and queue bounds also controls against memory exhaustion?
+26. For a multi-platform AMD64/ARM64 service, why benchmark peak memory on both?
+27. What evidence is required to conclude a failure came from a memory cgroup rather than host pressure or a manual `SIGKILL`?
+28. Before raising a production memory limit, how should you assess the impact on other workloads on the same host?
 
-**Ghi nhớ:** `--memory` đặt **giới hạn cứng** cho bộ nhớ container khi kernel/cgroup hỗ trợ; `--memory-reservation` là **ngưỡng mềm**; `--memory-swap` thường chỉ **tổng memory và swap**, không phải lượng swap bổ sung. Khi thấy `Exited (137)`, cần **đối chiếu `.State.OOMKilled`, Docker events, cgroup `memory.events`, logs và time-series**, vì `SIGKILL` không đồng nghĩa chắc chắn OOM. Một lỗi `MemoryError`/`OutOfMemoryError` ở tầng runtime có thể xảy ra mà kernel chưa kill tiến trình. Hạn mức hợp lý cần gắn với **đo tải thực tế, native/heap memory, swap, headroom, bảo vệ dữ liệu, backpressure và kế hoạch vận hành**, không chỉ với một cờ `docker run`.
+**Key Takeaway:** `--memory` sets a **hard limit** on container memory where kernel/cgroups support it; `--memory-reservation` is a **soft threshold**; `--memory-swap` typically specifies **combined memory and swap**, not additional swap alone. When seeing `Exited (137)`, **cross-check `.State.OOMKilled`, Docker events, cgroup `memory.events`, logs, and time-series**, because `SIGKILL` does not automatically prove OOM. Runtime-level `MemoryError`/`OutOfMemoryError` exceptions can occur without the kernel killing the process. Reasonable limits must be grounded in **real load measurements, native/heap memory, swap, headroom, data protection, backpressure, and operational planning**, not just a single `docker run` flag.

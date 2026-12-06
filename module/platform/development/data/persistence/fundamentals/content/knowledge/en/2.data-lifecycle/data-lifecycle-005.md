@@ -1,92 +1,92 @@
-# Định danh và nhận diện một bản ghi qua nhiều lần xử lý
+# Identifying and Recognizing a Record Across Multiple Processing Passes
 
-Một bản ghi có thể được đọc, ghi, nhập lại, truyền qua nhiều dịch vụ, gửi lại sau lỗi mạng và tái tạo trong các bảng phục vụ truy vấn. Mỗi lần xử lý có thể tạo đối tượng Java mới hoặc nhận một thông điệp mới, nhưng nghiệp vụ vẫn cần biết **đó có phải cùng một thực thể đã tồn tại hay không**. Nếu nhận diện sai, hệ thống dễ tạo khách hàng trùng, ghi thanh toán hai lần, cập nhật nhầm đơn hàng hoặc bỏ qua sự kiện hợp lệ.
+A record may be read, written, re-imported, transmitted across multiple services, re-sent after network errors, and rebuilt in query-serving tables. Each processing pass may create a new Java object or receive a new message, yet the business still needs to know **whether it refers to the same existing entity**. Misidentification easily causes duplicate customers, double-recorded payments, updating the wrong order, or dropping valid events.
 
-Bài học thuộc chương **Vòng đời dữ liệu** của **DATA_PERSISTENCE_FUNDAMENTALS**. Trong phạm vi thiết kế persistence cho Java, mục tiêu là xây dựng định danh ổn định từ lúc tiếp nhận dữ liệu, ghi bền vững, truy vấn và đồng bộ, đến khi lưu trữ, xóa và tiến hóa schema. Việc nhận diện đúng gắn trực tiếp với khóa dữ liệu, ràng buộc duy nhất, giao dịch, kiểm soát đồng thời, xử lý kết nối lỗi, bảo mật và khả năng khôi phục.
+This lesson belongs to the **Data Lifecycle** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**. Within the scope of Java persistence design, the goal is to establish stable identity from data intake, durable persistence, querying, and synchronization through archival, deletion, and schema evolution. Accurate identification directly ties into data keys, unique constraints, transactions, concurrency control, connection-failure handling, security, and recoverability.
 
-## 1. Bài toán: cùng một đơn hàng xuất hiện nhiều lần
+## 1. The Problem: The Same Order Appears Multiple Times
 
-Giả sử ứng dụng bán hàng nhận dữ liệu đơn từ một hệ thống đối tác qua API và hàng đợi thông điệp:
+Suppose a sales application receives order data from a partner system via API and message queues:
 
-- Lần đầu, đối tác gửi đơn `SO-2026-0831`. Ứng dụng tạo bản ghi nội bộ với `order_id` là một UUID.
-- Mạng ngắt sau khi ứng dụng commit nhưng trước khi đối tác nhận được HTTP response. Đối tác gửi lại request.
-- Queue giao lại cùng một thông điệp vì consumer đã xử lý xong nhưng chưa xác nhận (*ack*).
-- Sau đó đối tác gửi **thông điệp khác** thông báo đơn này đã giao hàng.
-- Hệ thống báo cáo dựng một dòng dữ liệu tổng hợp để hiển thị cho nhân viên.
+- Initially, the partner sends order `SO-2026-0831`. The application creates an internal record with `order_id` as a UUID.
+- The network drops after the application commits but before the partner receives the HTTP response. The partner resends the request.
+- The queue redelivers the same message because the consumer finished processing but had not yet acknowledged (*ack*) it.
+- Later, the partner sends a **different message** notifying that this order has shipped.
+- The reporting system builds an aggregated row to display to staff.
 
-Các lần trên có thể mang cùng mã đơn của đối tác nhưng không giống nhau về ý nghĩa. Hai request đầu có thể là **cùng một ý định tạo đơn**; hai lần queue giao có thể là **cùng một thông điệp**; sự kiện giao hàng là **thay đổi mới của cùng một đơn**; bản báo cáo là **hình chiếu của đơn**, không phải một đơn mới.
+These occurrences may carry the same partner order code, yet they differ in meaning. The first two requests may represent **the same order-creation intent**; the two queue deliveries may be **the same message**; the shipping event is a **new mutation of the same order**; and the reporting row is a **projection of the order**, not a new order.
 
-Nếu chỉ so sánh nội dung JSON hoặc chỉ đếm số lần xuất hiện của mã đơn, ta không thể phân biệt chính xác các trường hợp này.
+Merely comparing JSON payloads or counting occurrences of an order code cannot accurately distinguish these cases.
 
-> **Nguyên tắc:** Trước khi hỏi “hai bản ghi có giống nhau không?”, phải xác định **cùng cái gì**: cùng thực thể, cùng yêu cầu nghiệp vụ, cùng thông điệp, cùng phiên bản trạng thái hay cùng nội dung.
+> **Principle:** Before asking "are two records the same?", determine **the same what**: the same entity, the same business request, the same message, the same state version, or the same content.
 
-## 2. Các lớp định danh và ý nghĩa của từng lớp
+## 2. Layers of Identity and What Each Layer Means
 
-| Loại | Trả lời câu hỏi | Ví dụ | Cách sử dụng |
+| Layer | Question Answered | Example | How It Is Used |
 | --- | --- | --- | --- |
-| **Định danh thực thể nội bộ** (*entity ID*) | Đây có phải cùng một đơn hàng trong hệ thống của ta? | `order_id = 8a7e...` | Khóa chính và liên kết giữa các bảng nghiệp vụ. |
-| **Khóa nghiệp vụ** (*business key*) | Nghiệp vụ nhận biết bản ghi bằng giá trị nào? | Mã đơn do hệ thống phát hành | Tra cứu/đối soát; có thể đồng thời là khóa tự nhiên nếu thật sự ổn định. |
-| **Khóa hệ thống ngoài** (*external key*) | Bản ghi của đối tác nào tương ứng với thực thể nội bộ nào? | `(partner_A, SO-2026-0831)` | Ánh xạ qua ranh giới hệ thống. |
-| **Khóa idempotency của yêu cầu** | Có phải client đang thử lại cùng một thao tác? | `(tenant, client, request-key)` | Ngăn lặp lại tác dụng của lệnh khi client retry. |
-| **ID thông điệp/sự kiện** | Đây có phải cùng một đơn vị thông điệp được giao lại? | `event_id = evt-907` | Ngăn xử lý trùng một thông điệp trong phạm vi consumer. |
-| **Correlation ID / trace ID** | Những bước kỹ thuật nào thuộc cùng luồng xử lý? | `trace_id = 39fe...` | Theo dõi log và truy vết; không quyết định có tạo bản ghi mới hay không. |
-| **Phiên bản hoặc sequence** | Trạng thái này mới hơn trạng thái nào? | `source_version = 7` | Chống cập nhật ngược khi sự kiện đến sai thứ tự; hỗ trợ optimistic locking. |
-| **Fingerprint / hash nội dung** | Hai payload có cùng nội dung theo quy tắc chuẩn hóa không? | SHA-256 của payload chuẩn hóa | Phát hiện nội dung trùng hoặc thay đổi; không chứng minh cùng thực thể. |
+| **Internal entity ID** | Is this the same order inside our system? | `order_id = 8a7e...` | Primary key and joins across business tables. |
+| **Business key** | What value does the business use to recognize the record? | System-issued order code | Lookup/reconciliation; can also be a natural key if truly stable. |
+| **External system key** | Which partner record corresponds to which internal entity? | `(partner_A, SO-2026-0831)` | Mapping across system boundaries. |
+| **Request idempotency key** | Is the client retrying the same operation? | `(tenant, client, request-key)` | Prevent repeating command effects on client retry. |
+| **Message/event ID** | Is this the same unit of message being redelivered? | `event_id = evt-907` | Prevent duplicate processing of one message within a consumer scope. |
+| **Correlation ID / trace ID** | Which technical steps belong to the same processing flow? | `trace_id = 39fe...` | Log correlation and tracing; does not decide whether to create a new record. |
+| **Version or sequence** | Which state is newer than which? | `source_version = 7` | Prevent backward updates on out-of-order events; supports optimistic locking. |
+| **Content fingerprint / hash** | Do two payloads have identical content under canonicalization rules? | SHA-256 of canonicalized payload | Detect duplicate or changed content; does not prove entity identity. |
 
-Các ID này có thể tồn tại đồng thời trên một luồng xử lý. **Không nên tái sử dụng một trường cho mọi nhiệm vụ.** Chẳng hạn `order_id` của thực thể không thể dùng để bỏ qua mọi sự kiện có cùng `order_id`: một đơn phải được phép nhận lần lượt sự kiện `CREATED`, `PAID`, `SHIPPED` và `DELIVERED`.
+These IDs can coexist within a single processing flow. **Do not reuse one field for every job.** For example, an entity's `order_id` cannot be used to ignore all events carrying that `order_id`: a single order must be allowed to receive `CREATED`, `PAID`, `SHIPPED`, and `DELIVERED` events in turn.
 
-### Định danh khác với bằng nhau về giá trị
+### Identity Differs from Value Equality
 
-Hai bản ghi có cùng tên và địa chỉ có thể thuộc về hai khách hàng khác nhau. Một khách hàng đổi tên hay địa chỉ vẫn là cùng khách hàng. Tương tự, hai order line có cùng SKU và số lượng không nhất thiết là cùng dòng hàng.
+Two records sharing the same name and address may belong to two different customers. One customer changing their name or address remains the same customer. Likewise, two order lines with the same SKU and quantity are not necessarily the same line item.
 
-Có ba quan hệ phải phân biệt:
+Three relationships must be distinguished:
 
-1. **Cùng thực thể theo thời gian:** một ID ổn định nối các trạng thái của cùng đối tượng nghiệp vụ.
-2. **Cùng trạng thái/giá trị:** các thuộc tính hiện giống nhau; điều này không khẳng định identity.
-3. **Cùng sự kiện hoặc yêu cầu đã xử lý:** cùng đơn vị công việc kỹ thuật hay cùng ý định nghiệp vụ đã được xác nhận.
+1. **Same entity over time:** a stable ID links the evolving states of the same business object.
+2. **Same state/value:** current attributes happen to match; this does not establish identity.
+3. **Same processed event or request:** the same unit of technical work or already-confirmed business intent.
 
-Đối với Java, `equals()` trên DTO hoặc `record` thường so sánh giá trị các thành phần. Điều đó hữu ích khi đối chiếu dữ liệu, nhưng không thể thay thế một quy tắc định danh nghiệp vụ đã thiết kế.
+In Java, `equals()` on a DTO or `record` usually compares component values. That is useful for data comparison, but cannot replace a well-designed business identity rule.
 
-## 3. Thiết kế khóa ổn định cho dữ liệu nghiệp vụ
+## 3. Designing Stable Keys for Business Data
 
-### 3.1. Khóa tự nhiên và khóa thay thế
+### 3.1. Natural Keys and Surrogate Keys
 
-**Khóa tự nhiên** (*natural key*) xuất phát từ thuộc tính có ý nghĩa trong miền nghiệp vụ, chẳng hạn một mã được cấp theo quy tắc chắc chắn không trùng. **Khóa thay thế** (*surrogate key*) là định danh kỹ thuật như UUID hoặc số nguyên sinh từ sequence.
+A **natural key** derives from an attribute meaningful in the business domain, such as a code issued under rules guaranteed to avoid collisions. A **surrogate key** is a technical identifier such as a UUID or sequence-generated integer.
 
-| Tiêu chí | Khóa tự nhiên | Khóa thay thế |
+| Criterion | Natural Key | Surrogate Key |
 | --- | --- | --- |
-| Ý nghĩa | Có ý nghĩa đối với nghiệp vụ hoặc hệ thống ngoài. | Chủ yếu để nhận diện ổn định trong persistence. |
-| Rủi ro thay đổi | Có thể đổi do quy tắc nghiệp vụ, đối tác hoặc nhập sai. | Nên bất biến trong vòng đời thực thể. |
-| Tính duy nhất | Phải xác định chính xác phạm vi và cơ quan cấp khóa. | DB bảo đảm duy nhất bằng ràng buộc khóa chính. |
-| Khả năng liên kết | Có thể hữu ích khi đối soát với hệ thống cấp mã. | Phù hợp làm khóa ngoại ổn định giữa các bảng. |
-| Điểm cần chú ý | Không chọn email/số điện thoại làm khóa chính nếu được phép thay đổi hoặc tái sử dụng. | UUID không tự tạo ra chính sách bảo mật hay bảo đảm thao tác idempotent. |
+| Meaning | Meaningful to the business or external system. | Primarily for stable identification in persistence. |
+| Change risk | May change due to business rules, partners, or data-entry mistakes. | Should remain immutable over the entity's lifecycle. |
+| Uniqueness | Must precisely define the scope and issuing authority. | DB guarantees uniqueness via primary key constraint. |
+| Join stability | Useful when reconciling with the issuing system. | Well suited as a stable foreign key across tables. |
+| Caveats | Do not pick email/phone as primary key if changeable or reusable. | A UUID does not automatically provide security policy or idempotency. |
 
-Phương án phổ biến là sử dụng **khóa chính nội bộ bất biến** và ràng buộc `UNIQUE` riêng cho khóa nghiệp vụ hoặc khóa từ hệ thống ngoài. Nhờ vậy, đổi nhãn hiển thị hoặc điều chỉnh mã ngoài không buộc phải sửa hàng loạt khóa ngoại.
+A common approach uses an **immutable internal primary key** alongside separate `UNIQUE` constraints for business keys or external system keys. That way, changing a display label or correcting an external code does not force bulk updates to foreign keys.
 
-Không có loại khóa tối ưu cho mọi hệ thống. `BIGINT` dùng sequence thường gọn và có tính cục bộ chỉ mục thuận lợi trong một database; UUID phù hợp khi nhiều nút cần cấp ID độc lập. UUID ngẫu nhiên không có thứ tự thời gian và có chi phí lưu trữ/chỉ mục khác số nguyên; nếu cần ID có tính sắp xếp, hãy xét tính khả dụng, chuẩn phát sinh và hệ quả khi lộ thông tin thời gian. Dù chọn cách nào, **ràng buộc uniqueness ở database vẫn cần thiết**.
+No single key type is optimal for every system. Sequence-backed `BIGINT` is typically compact and offers favorable index locality within a single database; UUIDs fit scenarios where multiple nodes must issue IDs independently. Random UUIDs lack chronological ordering and carry different storage/index costs than integers; if sortable IDs are needed, evaluate availability, generation standards, and the consequences of leaking timestamp information. Whichever you choose, **database uniqueness constraints remain essential**.
 
-### 3.2. Phạm vi duy nhất là một phần của định danh
+### 3.2. Uniqueness Scope Is Part of Identity
 
-Cùng chuỗi `SO-2026-0831` có thể xuất hiện ở hai đối tác hoặc hai tenant khác nhau. Một external key hợp lệ phải bao gồm **namespace** của nơi cấp nó:
+The same string `SO-2026-0831` can appear across two different partners or two different tenants. A valid external key must include the **namespace** of its issuer:
 
 ```text
-Sai ngữ nghĩa:  "SO-2026-0831"
+Semantically wrong:  "SO-2026-0831"
 
-Đúng trong ví dụ:
+Correct in example:
   tenant_id       = Tenant-17
   source_system   = Partner-A
   external_order  = SO-2026-0831
 
-Khóa ánh xạ = (tenant_id, source_system, external_order)
+Mapping key = (tenant_id, source_system, external_order)
 ```
 
-Nếu hệ thống ngoài chỉ bảo đảm duy nhất theo cửa hàng hoặc tài khoản, phải bổ sung cả phạm vi ấy. Không được tự mặc định mọi đối tác đều cấp mã duy nhất toàn cầu.
+If an external system guarantees uniqueness only per store or account, include that scope as well. Never assume every partner issues globally unique codes.
 
-**Chuẩn hóa có chủ đích:** cắt khoảng trắng, viết hoa/thường, bỏ dấu phân cách hoặc bỏ số 0 đầu có thể khiến hai mã vốn khác nhau thành một. Chỉ áp dụng chuẩn hóa khi hợp đồng dữ liệu của nơi cấp mã nói các biến thể đó tương đương. Nên giữ giá trị thô để đối soát khi cần và lưu phiên bản quy tắc chuẩn hóa nếu quy tắc có thể thay đổi.
+**Intentional normalization:** trimming whitespace, case folding, removing separators, or stripping leading zeros can collapse two distinct codes into one. Apply normalization only when the issuer's data contract states those variants are equivalent. Keep raw values for reconciliation when needed and store the normalization rule version if rules may evolve.
 
-### 3.3. Schema ví dụ: khóa nội bộ và bảng ánh xạ
+### 3.3. Example Schema: Internal Keys and Mapping Table
 
-Ví dụ PostgreSQL dưới đây mô tả một đơn hàng có ID nội bộ và có thể được biết đến bởi nhiều mã từ hệ thống ngoài:
+The PostgreSQL example below models an order with an internal ID that can be known by multiple external system codes:
 
 ```sql
 CREATE TABLE orders (
@@ -113,19 +113,19 @@ CREATE INDEX ix_external_order_identity_target
     ON external_order_identity (tenant_id, order_id);
 ```
 
-Các bất biến quan trọng:
+Key invariants:
 
-- Một bộ `(tenant_id, source_system, external_order_id)` chỉ được ánh xạ tới **một** đơn nội bộ tại cùng thời điểm.
-- Một đơn nội bộ có thể có nhiều mã ngoài khi có nhu cầu tích hợp nhiều nguồn. Nếu miền nghiệp vụ cấm điều này, bổ sung ràng buộc tương ứng.
-- `tenant_id` có mặt trong khóa ngoại để tránh ánh xạ đơn hàng từ tenant này sang tenant khác.
-- `row_version` là phiên bản khi **ứng dụng nội bộ** ghi thay đổi; không tự đồng nhất với phiên bản mà đối tác phát ra.
-- Chỉ mục phụ phục vụ truy vấn ngược từ đơn nội bộ sang mã ngoài. Số lượng chỉ mục cần cân đối với tải ghi và mẫu truy vấn thực tế.
+- A tuple `(tenant_id, source_system, external_order_id)` can map to only **one** internal order at a time.
+- One internal order may have multiple external codes when integrating multiple sources. If the domain forbids this, add a corresponding constraint.
+- `tenant_id` appears in the foreign key to prevent mapping an order from one tenant to another.
+- `row_version` tracks changes written by the **internal application**; do not automatically equate it with the version emitted by the partner.
+- The secondary index supports reverse lookups from an internal order to its external codes. Balance index count against write load and actual query patterns.
 
-Nếu chỉ lưu `external_order_id` mà không lưu `source_system`, hệ thống sẽ phải sửa dữ liệu khi tích hợp thêm đối tác có cùng quy tắc mã. Nếu đặt mã ngoài làm khóa chính xuyên suốt, việc đối tác sửa mã sẽ khó quản lý hơn.
+If you store only `external_order_id` without `source_system`, you will have to migrate data when integrating another partner with overlapping code formats. Making the external code the primary key everywhere makes partner code corrections much harder to manage.
 
-### 3.4. Xử lý thực thể chưa có ID và JPA
+### 3.4. Handling Entities Without IDs Yet and JPA
 
-Trong Java có thể tạo một kiểu định danh rõ nghĩa:
+In Java, you can define explicit identifier types:
 
 ```java
 import java.util.Objects;
@@ -153,78 +153,78 @@ public record ExternalOrderKey(
 }
 ```
 
-`record` tự cung cấp so sánh giá trị cho các thành phần, nên hai `OrderId` bọc cùng UUID là bằng nhau. Nhưng **thực thể JPA** có vòng đời riêng: đối tượng mới chưa có ID, đối tượng managed, detached và đối tượng nạp từ phiên khác. Nếu cài đặt `equals()/hashCode()` theo ID sinh sau khi persist, cần tránh thay đổi hash code khi đối tượng đang nằm trong `HashSet`. Không đưa các trường nghiệp vụ thường xuyên biến đổi vào equality của entity chỉ để “nhận diện bản ghi”.
+A `record` automatically provides value equality over its components, so two `OrderId` instances wrapping the same UUID are equal. However, **JPA entities** have their own lifecycle: new objects without IDs yet, managed objects, detached objects, and objects loaded in another session. If you implement `equals()/hashCode()` using an ID generated after persist, avoid mutating the hash code while the object resides in a `HashSet`. Do not include frequently changing business fields in entity equality just to "recognize the record."
 
-Nguyên tắc triển khai là chọn chiến lược cấp ID ổn định, thống nhất cách định nghĩa equality của entity với cơ chế ORM, và tách việc **so sánh nội dung** khỏi việc **nhận diện cùng bản ghi**.
+The implementation principle is to choose a stable ID-assignment strategy, align entity equality definitions with the ORM's lifecycle, and separate **content comparison** from **same-record identification**.
 
-## 4. Nhận diện qua các lần nhập, đồng bộ và cập nhật
+## 4. Recognizing Records Across Imports, Syncs, and Updates
 
-Một luồng xử lý có thể đi qua nhiều lớp:
+A processing flow may cross multiple layers:
 
 ```mermaid
 flowchart TD
-    A["Nhận API / file / event"] --> B["Xác thực nguồn và cú pháp"]
-    B --> C["Trích xuất định danh + namespace"]
-    C --> D{"Có ánh xạ ID ngoài?"}
-    D -->|Có| E["Tìm thực thể nội bộ"]
-    D -->|Chưa| F["Tạo ID và ánh xạ trong transaction"]
+    A["Receive API / file / event"] --> B["Authenticate source and syntax"]
+    B --> C["Extract identifier + namespace"]
+    C --> D{"External ID mapping exists?"}
+    D -->|Yes| E["Look up internal entity"]
+    D -->|No| F["Create ID and mapping in transaction"]
     F --> E
-    E --> G{"Phiên bản / quy tắc cập nhật hợp lệ?"}
-    G -->|Có| H["Ghi thay đổi nghiệp vụ"]
-    G -->|Không| I["Bỏ cập nhật cũ / đối soát"]
-    H --> J["Ghi event outbox cùng transaction"]
-    J --> K["Phát sự kiện và làm mới projection"]
+    E --> G{"Version / update rule valid?"}
+    G -->|Yes| H["Persist business change"]
+    G -->|No| I["Discard stale update / reconcile"]
+    H --> J["Write outbox event in same transaction"]
+    J --> K["Publish event and refresh projection"]
 ```
 
-**Bước một — xác thực nguồn:** trường `external_order_id` chỉ có ý nghĩa sau khi hệ thống đã xác định được đối tác/tài khoản gửi và đã kiểm tra quyền. Không tin `tenant_id` lấy trực tiếp từ payload nếu người gửi có thể giả mạo.
+**Step one — authenticate source:** `external_order_id` is meaningful only after authenticating the sending partner/account and checking permissions. Do not trust a `tenant_id` taken directly from a payload if the sender could spoof it.
 
-**Bước hai — phân giải identity:** tìm theo khóa ngoài có namespace; nếu chưa thấy, tạo ID nội bộ và ghi ánh xạ. Hai worker chạy cùng lúc có thể cùng thấy “chưa có”: kiểm tra bằng `SELECT` rồi `INSERT` **không đủ** ngăn trùng.
+**Step two — resolve identity:** look up by namespaced external key; if absent, allocate an internal ID and write the mapping. Two concurrent workers can both see "absent": checking with `SELECT` followed by `INSERT` is **insufficient** to prevent duplicates.
 
-**Bước ba — ràng buộc tại database:** khóa chính/`UNIQUE` là trọng tài cuối. Khi gặp xung đột do hai giao dịch tạo cùng key, một giao dịch có thể phải rollback rồi đọc lại mapping đã commit. Không biến mọi lỗi constraint thành “đã xử lý thành công”: cần phân biệt lỗi trùng khóa kỳ vọng với vi phạm dữ liệu khác.
+**Step three — database constraints:** primary key/`UNIQUE` constraints are the final arbiter. When two transactions race to create the same key, one may have to roll back and read the committed mapping. Never turn every constraint error into "already processed successfully": distinguish expected duplicate-key conflicts from other data violations.
 
-**Bước bốn — kiểm tra phiên bản:** nếu đối tác gửi trạng thái version 4 sau khi version 5 đã được áp dụng, không được cập nhật ngược. Nếu đối tác không cung cấp version đáng tin cậy, cần quy tắc chuyển trạng thái, thứ tự từ nguồn hoặc chủ động đối soát với hệ thống nguồn.
+**Step four — check version:** if a partner sends a state for version 4 after version 5 has already been applied, do not regress state. If the partner does not supply a reliable version, use transition rules, source-provided ordering, or active reconciliation with the source system.
 
-**Bước năm — cập nhật hình chiếu:** bảng đọc, cache và chỉ mục tìm kiếm có thể dùng lại `order_id` của nguồn như khóa định danh. Điều này giúp cập nhật một tài liệu đang tồn tại thay vì thêm bản ghi báo cáo mới cho mỗi lần phát sự kiện.
+**Step five — update projections:** read tables, caches, and search indexes can reuse the source's `order_id` as their key. That updates an existing document instead of appending a new reporting record on every event emission.
 
-### Cùng một bản ghi qua nhiều batch
+### The Same Record Across Multiple Batches
 
-Với import hàng ngày, không nên dùng số dòng trong tệp, thứ tự bản ghi hoặc số thứ tự batch làm ID thực thể. Ngày hôm sau dữ liệu có thể được sắp xếp khác nhưng cùng khách hàng hoặc đơn hàng vẫn phải được cập nhật đúng.
+For daily imports, do not use file line numbers, record positions, or batch sequence numbers as entity IDs. The next day's file may be sorted differently, yet the same customer or order must still update accurately.
 
-Ví dụ:
+Example:
 
-| Batch | Dòng tệp | Mã đối tác | Trạng thái | Kết quả |
+| Batch | File Line | Partner Code | Status | Result |
 | --- | ---: | --- | --- | --- |
-| Ngày 1 | 10 | `Partner-A / SO-0831` | CREATED | Tạo đơn `order_id = U1`. |
-| Ngày 2 | 47 | `Partner-A / SO-0831` | PAID | Tìm U1 và cập nhật hợp lệ. |
-| Ngày 3 | 4 | `Partner-A / SO-0831` | PAID | Nhận diện U1; bỏ cập nhật trùng hoặc không đổi. |
-| Ngày 3 | 5 | `Partner-B / SO-0831` | CREATED | Tạo/nhận diện đơn khác theo namespace đối tác. |
+| Day 1 | 10 | `Partner-A / SO-0831` | CREATED | Create order `order_id = U1`. |
+| Day 2 | 47 | `Partner-A / SO-0831` | PAID | Find U1 and apply valid update. |
+| Day 3 | 4 | `Partner-A / SO-0831` | PAID | Recognize U1; skip duplicate or no-op update. |
+| Day 3 | 5 | `Partner-B / SO-0831` | CREATED | Create/resolve a separate order under partner namespace. |
 
-Nếu dữ liệu nguồn **không có khóa đủ tin cậy**, bài toán trở thành *record linkage* hoặc đối soát xác suất: kết hợp thuộc tính, kiểm tra xung đột và có thể cần con người xác nhận. Không nên tự động gộp hai khách hàng chỉ vì cùng tên/số điện thoại; một quyết định gộp sai có thể làm lộ dữ liệu và phá hỏng lịch sử nghiệp vụ.
+If source data **lacks sufficiently reliable keys**, the problem becomes *record linkage* or probabilistic matching: combining attributes, checking conflicts, and possibly requiring human confirmation. Never automatically merge two customers just because they share a name or phone number; a bad merge can expose private data and corrupt business history.
 
-## 5. Phân biệt deduplication và idempotency
+## 5. Distinguishing Deduplication and Idempotency
 
-**Deduplication** là phát hiện hoặc loại bỏ các đầu vào/đơn vị xử lý trùng theo một tiêu chí. **Idempotency** là tính chất thao tác được gọi lặp lại mà không tạo thêm tác dụng nghiệp vụ ngoài ý định ban đầu. Có thể dùng dedup để triển khai idempotency, nhưng hai khái niệm không đồng nghĩa.
+**Deduplication** detects or eliminates duplicate inputs/processing units according to a criterion. **Idempotency** is the property where repeating an operation causes no unintended additional business effects beyond the original intent. Deduplication can help implement idempotency, but the two terms are not synonymous.
 
-| Trường hợp | Dùng khóa nào? | Hành vi mong muốn |
+| Case | Which Key to Use? | Desired Behavior |
 | --- | --- | --- |
-| HTTP client retry tạo đơn do timeout | `(tenant, actor, idempotency_key)` kết hợp fingerprint request | Trả lại kết quả thao tác đã ghi nhận, không tạo đơn thứ hai. |
-| Broker giao lại đúng event | `(consumer, message_id)` | Không áp dụng lần thứ hai tác dụng của cùng event. |
-| Đối tác gửi event `PAID` rồi `SHIPPED` cho cùng đơn | `event_id` khác nhau, `order_id` giống nhau | Phải xử lý **cả hai** event hợp lệ. |
-| Nhập lại cùng entity với dữ liệu mới | Khóa thực thể bên ngoài và version | Cập nhật entity tương ứng, không tạo entity khác. |
-| Người dùng bấm “mua lần nữa” một cách có chủ đích | Idempotency key **mới** | Được phép tạo giao dịch nghiệp vụ mới. |
+| HTTP client retries order creation after timeout | `(tenant, actor, idempotency_key)` paired with request fingerprint | Return the recorded operation result; do not create a second order. |
+| Broker redelivers the exact same event | `(consumer, message_id)` | Do not apply the effects of the same event a second time. |
+| Partner sends `PAID` then `SHIPPED` events for the same order | Different `event_id`, same `order_id` | Must process **both** valid events. |
+| Re-import the same entity with updated data | External entity key and version | Update the corresponding entity; do not create another entity. |
+| User intentionally clicks "buy again" | **New** idempotency key | Allowed to create a new business transaction. |
 
-### 5.1. Idempotency cho lệnh tạo đơn qua HTTP
+### 5.1. Idempotency for Order Creation Over HTTP
 
-Một API tạo đơn có thể yêu cầu client gửi `Idempotency-Key`. Server gắn khóa với tenant, danh tính client hoặc phạm vi yêu cầu đã quy định, lưu **fingerprint của nội dung lệnh** và trạng thái/kết quả xử lý. Khi cùng khóa được dùng lại:
+An order-creation API may require clients to pass an `Idempotency-Key`. The server scopes the key by tenant, client identity, or defined request scope, storing a **fingerprint of the command payload** and the processing status/result. When the same key is reused:
 
-- **Cùng fingerprint và hoàn tất:** trả lại kết quả đã ghi nhận theo hợp đồng API.
-- **Cùng khóa nhưng nội dung khác:** trả lỗi xung đột, không lặng lẽ thực hiện yêu cầu khác.
-- **Yêu cầu đầu vẫn đang xử lý:** đồng bộ chờ khóa hoặc trả trạng thái “đang xử lý” để client retry sau, theo giao thức API.
-- **Khóa đã hết thời gian lưu:** hành vi phải được nêu rõ trong hợp đồng, vì sau khi xóa bản ghi chống trùng, cùng khóa có thể không còn được nhận diện.
+- **Same fingerprint and completed:** return the recorded result per the API contract.
+- **Same key but different payload:** return a conflict error; do not silently run a different request.
+- **Original request still in flight:** wait on the key or return an "in progress" status for the client to retry later, per API protocol.
+- **Key retention expired:** behavior must be specified in the contract, since after purging deduplication records, the same key may no longer be recognized.
 
-Fingerprint nên tính trên **nội dung đã chuẩn hóa theo hợp đồng**, không tùy tiện lấy hash của JSON thô: thay đổi thứ tự trường, khoảng trắng hoặc biểu diễn số có thể làm khác hash dù ý định tương đương. Đồng thời, không được bỏ qua trường nghiệp vụ ảnh hưởng kết quả.
+Fingerprints should be computed over a **canonicalized payload per contract**, rather than arbitrarily hashing raw JSON: changing field order, whitespace, or numeric formatting can alter the hash despite equivalent intent. At the same time, never omit business fields that affect the outcome.
 
-Ví dụ bảng PostgreSQL lưu định danh của yêu cầu:
+Example PostgreSQL table storing request identity:
 
 ```sql
 CREATE TABLE order_requests (
@@ -244,15 +244,15 @@ CREATE TABLE order_requests (
 );
 ```
 
-Bảng này chỉ minh họa lược đồ; vận hành đúng cần một **giao thức giao dịch**. Ví dụ, server có thể giữ lock cho cùng key trong transaction rồi lưu đơn và kết quả đã hoàn tất cùng một lần commit. Nếu muốn lưu `PROCESSING` qua nhiều transaction hoặc khi có lời gọi thanh toán bên ngoài, cần cơ chế lease/timeout, recovery và chống hai worker đồng thời tiếp tục cùng công việc.
+This table only illustrates the schema; correct operation requires a **transactional protocol**. For instance, the server can hold a lock for the same key inside a transaction, then persist the order and completed outcome in one commit. If persisting `PROCESSING` across multiple transactions or involving external payment calls, you need lease/timeout handling, recovery, and protection against two workers continuing the same work concurrently.
 
-Không nên giữ transaction DB mở trong suốt lời gọi HTTP tới cổng thanh toán. Đối với hệ thống ngoài, dùng khóa idempotency mà nhà cung cấp hỗ trợ, ghi trạng thái bền vững, kết hợp outbox/saga và đối soát khi kết quả mạng không rõ. Idempotency key cũng cần retention phù hợp với khoảng retry thực tế.
+Do not hold a DB transaction open across an HTTP call to a payment gateway. For external systems, pass provider-supported idempotency keys, persist durable state, and combine outbox/saga patterns with reconciliation when network outcomes are indeterminate. Idempotency keys also need retention aligned with real retry windows.
 
-### 5.2. Xử lý một event giao lại trong consumer
+### 5.2. Handling Redelivered Events in a Consumer
 
-Thông điệp có ít nhất hai thông tin khác nhau: `message_id` nhận diện **lần phát sự kiện logic** và `entity_id` nhận diện thực thể bị thay đổi.
+A message carries at least two distinct identifiers: `message_id` identifying the **logical event emission**, and `entity_id` identifying the mutated entity.
 
-Với consumer xử lý cùng một database, có thể dùng bảng sau:
+For a consumer writing to the same database, you can use a table like:
 
 ```sql
 CREATE TABLE processed_messages (
@@ -263,43 +263,43 @@ CREATE TABLE processed_messages (
 );
 ```
 
-Sau đó, trong **cùng một transaction** với thay đổi nghiệp vụ:
+Then, inside the **same transaction** as the business mutation:
 
 ```sql
--- PostgreSQL: kết quả RETURNING có một dòng nếu claim thành công.
+-- PostgreSQL: RETURNING yields one row if claimed successfully.
 INSERT INTO processed_messages (consumer_name, message_id)
 VALUES ('order-projection-v1', :message_id)
 ON CONFLICT DO NOTHING
 RETURNING message_id;
 
--- Nếu không nhận dòng nào: message này đã được claim/commit ở lần trước.
--- Nếu nhận một dòng: thực hiện thay đổi DB và commit CÙNG transaction.
--- Nếu bất kỳ bước nào lỗi: rollback cả claim và thay đổi.
+-- If zero rows returned: this message was already claimed/committed previously.
+-- If one row returned: perform DB updates and COMMIT in the SAME transaction.
+-- If any step fails: roll back both the claim and the changes.
 ```
 
-Ở tình huống hai worker xử lý đồng thời, ràng buộc khóa chính buộc chúng cạnh tranh trên một `(consumer_name, message_id)`; transaction thua không được nhân đôi tác dụng sau khi transaction thắng commit. Khi consumer xử lý nhiều database hoặc gọi hệ thống bên ngoài, một bảng `processed_messages` riêng lẻ không bảo đảm atomicity trên tất cả tài nguyên. Khi đó phải phối hợp idempotency ở đích, outbox hoặc giao thức bù trừ.
+When two workers process concurrently, the primary key constraint forces them to contend on `(consumer_name, message_id)`; the losing transaction will not duplicate effects once the winning transaction commits. When a consumer spans multiple databases or calls external systems, a standalone `processed_messages` table cannot guarantee atomicity across all resources. In that case, coordinate target-side idempotency, outboxes, or compensating protocols.
 
-**Cảnh báo:** không được đánh dấu event là đã xử lý rồi commit, sau đó mới thực hiện thay đổi cần thiết trong transaction khác mà không có cơ chế khôi phục. Nếu tiến trình chết giữa hai bước, sự kiện sẽ bị bỏ qua mãi mãi dù tác dụng nghiệp vụ chưa xảy ra.
+**Warning:** never mark an event as processed and commit, then perform the required business changes in a separate transaction without recovery mechanisms. If the process crashes between the two steps, the event will be skipped forever even though the business effect never occurred.
 
-### 5.3. Chính sách chống trùng theo nguồn
+### 5.3. Source-Specific Deduplication Policies
 
-Trước khi chọn khóa dedup, làm rõ broker hoặc nhà cung cấp bảo đảm điều gì:
+Before choosing a deduplication key, clarify what the broker or provider guarantees:
 
-- Một lần giao lại có giữ nguyên `message_id` không?
-- Cùng một sự kiện nghiệp vụ khi phát lại thủ công có dùng ID mới không?
-- Có sequence ổn định cho mỗi aggregate hay chỉ có timestamp?
-- Có trường ID nào do người gửi kiểm soát tùy ý và có thể bị giả mạo không?
-- ID có duy nhất toàn cục hay chỉ duy nhất theo topic, partition, tenant hoặc producer?
+- Does a redelivery preserve the same `message_id`?
+- Does manually replaying the same business event generate a new ID?
+- Is there a stable sequence per aggregate, or only timestamps?
+- Are any ID fields arbitrarily controlled by the sender and potentially spoofable?
+- Is the ID globally unique, or only unique per topic, partition, tenant, or producer?
 
-Khi chỉ có `event_id` duy nhất trong một topic, khóa xử lý có thể cần `(consumer, topic, event_id)`. Khi nơi phát có thể tạo ID mới cho cùng một ý định nghiệp vụ, cần thêm ràng buộc nghiệp vụ hoặc phiên bản nguồn để đạt hiệu quả idempotent thực sự.
+When `event_id` is unique only within a topic, the processing key may need `(consumer, topic, event_id)`. When the emitter can mint new IDs for the same business intent, add business constraints or source versions to achieve true idempotency.
 
-## 6. Phiên bản, đồng thời và thứ tự cập nhật
+## 6. Versioning, Concurrency, and Update Ordering
 
-**Biết “cùng bản ghi” chưa đủ để biết “có nên ghi đè hay không”.** Hai luồng có thể cùng cập nhật một đơn. Một thông điệp cũ có thể đến muộn hơn thông điệp mới. Cần kiểm soát cả identity lẫn ordering.
+**Knowing it is the "same record" is not enough to know "whether to overwrite."** Two flows may update an order concurrently. An older message may arrive after a newer message. You must control both identity and ordering.
 
-### 6.1. Optimistic locking cho cập nhật nội bộ
+### 6.1. Optimistic Locking for Internal Updates
 
-Giả sử đơn có `row_version = 7`. Hai request cùng đọc version 7, sau đó đều muốn sửa. Để tránh request thứ hai âm thầm ghi đè, dùng cập nhật có điều kiện:
+Suppose an order has `row_version = 7`. Two requests both read version 7 and try to edit. To prevent the second request from silently overwriting, use a conditional update:
 
 ```sql
 UPDATE orders
@@ -310,36 +310,36 @@ WHERE tenant_id = :tenant_id
   AND row_version = :expected_version;
 ```
 
-Nếu số dòng cập nhật bằng 0, đó có thể là xung đột phiên bản, bản ghi đã bị xóa hoặc không thuộc tenant. Ứng dụng phải phân biệt các trường hợp và quyết định reload/retry/báo xung đột theo nghiệp vụ, thay vì luôn retry vô hạn.
+If affected rows equals 0, it could be a version conflict, a deleted record, or wrong tenant. The application must distinguish these cases and reload/retry/report conflict per business rules rather than retrying endlessly.
 
-Với JPA, `@Version` hỗ trợ optimistic locking khi entity được quản lý qua ORM. Việc dùng native SQL hoặc bulk update có thể bỏ qua cơ chế cập nhật version mặc định; cần quy định rõ cách mọi đường ghi tuân thủ cùng bất biến.
+In JPA, `@Version` supports optimistic locking when entities are managed by the ORM. Native SQL or bulk updates can bypass default version checks; define clearly how every write path upholds the same invariant.
 
-### 6.2. Phiên bản nguồn khác phiên bản DB
+### 6.2. Source Version Differs from DB Version
 
-Ví dụ đối tác gửi:
+Suppose a partner sends:
 
 ```text
 order SO-0831, source_version=5, status=SHIPPED
-order SO-0831, source_version=4, status=PAID    <- đến muộn
+order SO-0831, source_version=4, status=PAID    <- arrived late
 ```
 
-Nếu đã áp dụng version 5, không nên để version 4 đưa trạng thái quay lại `PAID`. Lưu `last_applied_source_version` **theo đúng namespace và thực thể nguồn**, rồi chỉ áp dụng sự kiện mới hơn theo hợp đồng của nguồn.
+If version 5 has already been applied, version 4 must not revert the status to `PAID`. Store `last_applied_source_version` **scoped by namespace and source entity**, and apply only newer events according to the source contract.
 
-Timestamp không luôn đủ để xác định thứ tự. Đồng hồ ở các máy có thể lệch, cùng thời điểm có nhiều thao tác, và thời gian gửi khác thời gian thực sự phát sinh sự kiện. Nếu không có version tăng đơn điệu đáng tin, hãy dùng state machine với điều kiện hợp lệ, thứ tự do nguồn xác nhận hoặc cơ chế fetch lại trạng thái hiện tại.
+Timestamps are not always reliable for ordering. Clocks across machines can drift, multiple operations can share the same timestamp, and send time differs from when an event actually occurred. Without a trustworthy monotonically increasing version, use a state machine with valid transitions, source-confirmed ordering, or active re-fetching of current state.
 
-### 6.3. Khóa đối với cập nhật có ảnh hưởng tiền và kho
+### 6.3. Locks for Updates Affecting Money and Inventory
 
-Định danh chính xác chỉ giúp chọn đúng hàng cần sửa. Nó **không tự bảo đảm tính đúng đắn của giao dịch**:
+Accurate identification only selects the right row to modify. It **does not by itself guarantee transaction correctness**:
 
-- Trừ kho cần điều kiện đủ tồn và kiểm soát cạnh tranh giữa các đơn.
-- Một lần thanh toán cần ràng buộc nghiệp vụ, ID giao dịch của provider, và cơ chế đối soát.
-- Hai event khác nhau cho cùng đơn không mặc nhiên nên cùng được chấp nhận: quy tắc chuyển trạng thái phải quyết định.
+- Deducting inventory requires sufficient stock checks and contention control across orders.
+- A payment requires business constraints, provider transaction IDs, and reconciliation.
+- Two distinct events for the same order should not automatically both be accepted: state transition rules must decide.
 
-Áp dụng mức cô lập, row lock, optimistic locking hoặc ràng buộc uniqueness/conditional update theo bất biến cần bảo vệ. Không tăng isolation một cách máy móc; hãy kiểm chứng bằng trường hợp cạnh tranh thực tế.
+Apply isolation levels, row locks, optimistic locking, or uniqueness/conditional update constraints matched to the invariant being protected. Do not raise isolation mechanically; verify with realistic contention cases.
 
-## 7. Định danh qua nhiều dịch vụ và dữ liệu dẫn xuất
+## 7. Identity Across Multiple Services and Derived Data
 
-Trong kiến trúc nhiều dịch vụ, mỗi bounded context có thể có ID nội bộ riêng, ví dụ khách hàng trong CRM và tài khoản trong billing. Không bắt buộc mọi hệ thống dùng chung một khóa chính. Nhưng mỗi ánh xạ giữa hai identity phải có **chủ sở hữu, nguồn cấp và quy tắc nhất quán**.
+In a multi-service architecture, each bounded context can maintain its own internal ID—for instance, customer in CRM and account in billing. Not every system must share a single primary key. However, every mapping between two identities must have an **owner, issuer, and consistency rules**.
 
 ```mermaid
 flowchart LR
@@ -350,138 +350,138 @@ flowchart LR
     C --> F[("Processed IDs<br/>(consumer,E9)")]
 ```
 
-Đối với projection một dòng cho mỗi đơn, dùng `order_id` làm `document_id` hoặc khóa upsert giúp nhận event nhiều lần mà không nhân bản tài liệu. Tuy nhiên, một báo cáo **nhiều dòng cho mỗi đơn** cần khóa cấp dòng đúng, ví dụ `(order_id, line_no)`, và bảng tổng hợp theo ngày có thể cần `(report_date, currency, dimension)`. Khóa projection phải phản ánh **đơn vị dữ liệu mà projection biểu diễn**, không nhất thiết luôn bằng khóa của aggregate nguồn.
+For a one-row-per-order projection, reusing the source's `order_id` as `document_id` or upsert key allows receiving events multiple times without duplicating documents. However, a report with **multiple rows per order** needs the proper row-level key, such as `(order_id, line_no)`, and a daily summary table might need `(report_date, currency, dimension)`. Projection keys must reflect the **unit of data the projection represents**, not always the source aggregate's key.
 
-Nếu bảng báo cáo dùng tên khách hàng hoặc email làm key, việc đổi tên/email có thể vô tình tạo dòng mới và để lại dòng cũ. Tốt hơn là dùng ID ổn định của nguồn, hoặc bảng mapping có quản lý lịch sử khi phải kết hợp nhiều nguồn.
+If a reporting table keys off customer name or email, renaming or changing email can accidentally create a new row and leave an orphaned old row behind. Prefer stable source IDs, or maintain history-aware mapping tables when combining multiple sources.
 
-### Truy vết không thay thế nhận diện nghiệp vụ
+### Tracing Does Not Replace Business Identification
 
-Một `trace_id` nối các span khi request đi qua gateway, service và database. Nó có thể thay đổi khi consumer retry hoặc tác vụ chạy nền; cũng có thể có nhiều order trong cùng một trace. Vì thế hãy log cả `trace_id` lẫn `entity_id`, `message_id`, `idempotency_key` (nếu được phép), với mức độ nhạy cảm và chính sách lưu log phù hợp.
+A `trace_id` connects spans as a request traverses gateways, services, and databases. It can change on consumer retries or background jobs; a single trace can also encompass multiple orders. Therefore, log `trace_id` alongside `entity_id`, `message_id`, and `idempotency_key` (when permitted), respecting sensitivity levels and log retention policies.
 
-Không đưa raw token, bí mật hoặc toàn bộ thông tin cá nhân vào log chỉ để thuận tiện tra cứu. Khi cần log định danh nhạy cảm, áp dụng che/mã hóa hoặc mã hóa băm có khóa tùy mô hình đe dọa.
+Do not place raw tokens, secrets, or full personal data in logs merely for lookup convenience. When logging sensitive identifiers is necessary, apply masking/encryption or keyed hashing according to the threat model.
 
-## 8. Vòng đời của một định danh
+## 8. The Lifecycle of an Identifier
 
-Định danh thường phải sống lâu hơn một request và đôi khi lâu hơn cả bản ghi đang hoạt động:
+An identifier often outlives a single request and sometimes outlives the active record itself:
 
-| Giai đoạn | Vấn đề cần giải quyết |
+| Stage | Questions to Solve |
 | --- | --- |
-| **Tạo mới** | Ai được cấp ID? ID phải duy nhất trong phạm vi nào? Có cần ID trước khi persist không? |
-| **Ghi và liên kết** | Khóa chính, khóa ngoại, ánh xạ hệ thống ngoài, transaction và constraint. |
-| **Đọc/nhập lại** | Phân giải về cùng thực thể; không lấy vị trí dòng, bộ nhớ hoặc hash toàn bộ nội dung làm identity. |
-| **Cập nhật** | Bảo toàn ID; kiểm soát version, trạng thái và concurrent writes. |
-| **Đổi mã ngoài** | Duy trì lịch sử mapping hoặc alias có hiệu lực theo thời gian; không đánh mất tham chiếu cũ nếu còn dữ liệu gửi trễ. |
-| **Gộp/tách thực thể** | Có quyết định nghiệp vụ được audit; chuyển tham chiếu đúng và xác định ID nào tiếp tục còn hiệu lực. |
-| **Xóa, archive, phục hồi** | Quy định có được tái sử dụng ID không; xử lý sự kiện đến trễ và tham chiếu tới bản ghi đã xóa. |
+| **Creation** | Who issues the ID? In what scope must it be unique? Is an ID needed before persisting? |
+| **Write and linking** | Primary keys, foreign keys, external system mappings, transactions, and constraints. |
+| **Read/re-import** | Resolve to the same entity; do not use row position, memory address, or full-content hash as identity. |
+| **Update** | Preserve ID; enforce versions, states, and concurrent writes. |
+| **External code change** | Maintain mapping history or time-bounded aliases; do not lose old references while late data may still arrive. |
+| **Merge/split entities** | Record audited business decisions; migrate references properly and clarify which ID remains active. |
+| **Delete, archive, restore** | Specify whether IDs may be reused; handle late-arriving events and references to deleted records. |
 
-### 8.1. Khi hai bản ghi cần gộp
+### 8.1. When Two Records Must Be Merged
 
-Giả sử hệ thống có `customer_id=A` và `customer_id=B` nhưng sau đối soát xác nhận chúng thuộc cùng khách hàng. Gộp không đơn thuần là xóa một hàng:
+Suppose the system has `customer_id=A` and `customer_id=B`, and reconciliation confirms they belong to the same customer. Merging is not simply deleting one row:
 
-1. Quyết định ID chính sau gộp và lưu biên bản đối soát.
-2. Kiểm tra các khóa ngoại, đơn hàng, giao dịch, audit, quyền truy cập và hệ thống downstream.
-3. Chuyển liên kết khi hợp lệ, hoặc giữ các ID lịch sử với mapping alias.
-4. Phát sự kiện thay đổi mapping và cập nhật projection/index.
-5. Ngăn dữ liệu import cũ vô tình tạo lại hai thực thể như trước.
+1. Decide the surviving primary ID and store a reconciliation record.
+2. Inspect foreign keys, orders, transactions, audits, access permissions, and downstream systems.
+3. Re-point links where valid, or keep historical IDs via alias mappings.
+4. Emit mapping-change events and update projections/indexes.
+5. Prevent older import files from accidentally recreating two separate entities.
 
-Một số miền dữ liệu không cho phép gộp lịch sử vì ràng buộc pháp lý hoặc kế toán; khi ấy cần quan hệ “có liên quan” hoặc hồ sơ đối chiếu thay cho cập nhật ID trực tiếp.
+Some domains forbid rewriting historical IDs due to legal or accounting rules; in those cases, use a "related to" link or reconciliation dossier instead of directly altering IDs.
 
-### 8.2. Xóa mềm, tombstone và chống tái tạo nhầm
+### 8.2. Soft Deletion, Tombstones, and Preventing Accidental Recreation
 
-Khi xóa bản ghi, thông điệp cũ có thể tiếp tục đến từ queue hoặc hệ thống ngoài. Nếu ứng dụng đơn giản “không thấy record thì INSERT”, dữ liệu vừa xóa có thể được tạo lại.
+When a record is deleted, old messages may continue arriving from queues or external systems. If the application naively does "not found, so INSERT," deleted data can be resurrected.
 
-Có thể cần **tombstone** lưu định danh và trạng thái đã xóa, hoặc danh sách sự kiện/phiên bản nguồn đã xử lý trong thời hạn phù hợp. Thiết kế chính sách này phải cân bằng tính nhất quán với quyền riêng tư: tombstone có thể chỉ giữ hash/khóa kỹ thuật tối thiểu và thời hạn xóa theo quy định. Không mặc định giữ mọi định danh cá nhân vô hạn.
+You may need a **tombstone** storing the identifier and deleted status, or a record of processed events/source versions for an appropriate window. This policy must balance consistency with privacy: a tombstone can retain minimal hashes/technical keys and an expiration period per regulations. Never assume all personal identifiers can be kept indefinitely.
 
-Cũng phải xem xét ID có được tái sử dụng bởi hệ thống nguồn không. Một mã đơn cũ nếu đối tác được phép cấp lại sau nhiều năm có thể không còn xác định duy nhất lịch sử. Khi ấy cần thêm phạm vi, ngày phát hành, phiên bản hoặc cơ chế nhận diện khác đã được thống nhất.
+Also examine whether the source system reuses IDs. An old order code reissued by a partner years later may no longer uniquely identify history. In that case, add scope, issue date, version, or another agreed-upon disambiguator.
 
-### 8.3. Di chuyển schema và thay đổi định danh
+### 8.3. Schema Migration and Changing Identifiers
 
-Khi chuyển từ khóa tự nhiên sang khóa thay thế, cần thiết kế lộ trình để không làm gãy liên kết:
+When migrating from a natural key to a surrogate key, design a path that avoids breaking links:
 
-1. Thêm khóa nội bộ mới, cấp ID ổn định cho bản ghi hiện có và tạo ràng buộc uniqueness.
-2. Tạo ánh xạ từ khóa cũ sang ID mới, kiểm tra các trường hợp trùng/mâu thuẫn.
-3. Bổ sung tham chiếu mới tại nơi đọc/ghi và chuyển dần dữ liệu liên quan.
-4. Duy trì hai đường tra cứu trong giai đoạn tương thích, sau đó ngắt đường cũ có kiểm soát.
-5. Kiểm tra backup/restore, foreign key, consumer và dữ liệu đến trễ trước khi bỏ ánh xạ cũ.
+1. Add the new internal key, assign stable IDs to existing records, and create uniqueness constraints.
+2. Build mappings from old keys to new IDs, resolving duplicates/conflicts.
+3. Populate new references across read/write paths and gradually migrate related data.
+4. Maintain dual lookup paths during the compatibility window, then retire the old path in a controlled manner.
+5. Verify backups/restores, foreign keys, consumers, and late-arriving data before dropping old mappings.
 
-Đây là một phần của **tiến hóa schema**: thay đổi khóa tác động đến dữ liệu lịch sử, dịch vụ tích hợp, index, cache và audit, không chỉ đến cột trong một bảng.
+This is part of **schema evolution**: changing keys affects historical data, integration services, indexes, caches, and audits—not just columns in a single table.
 
-## 9. Hiệu năng, bảo mật và khả năng khôi phục
+## 9. Performance, Security, and Recoverability
 
-### Chỉ mục phải đi theo truy vấn nhận diện
+### Indexes Must Follow Identification Queries
 
-Các truy vấn quan trọng thường là:
+Critical queries typically include:
 
-- `SELECT ... WHERE tenant_id = ? AND order_id = ?` để lấy một thực thể.
-- `SELECT ... WHERE tenant_id = ? AND source_system = ? AND external_order_id = ?` để giải mã từ nguồn ngoài.
-- `SELECT ... WHERE consumer_name = ? AND message_id = ?` để kiểm tra xử lý trùng.
-- Truy vấn lịch sử mapping theo ID nội bộ hoặc thời điểm hiệu lực.
+- `SELECT ... WHERE tenant_id = ? AND order_id = ?` to fetch an entity.
+- `SELECT ... WHERE tenant_id = ? AND source_system = ? AND external_order_id = ?` to resolve from an external source.
+- `SELECT ... WHERE consumer_name = ? AND message_id = ?` to check duplicate processing.
+- Lookup of mapping history by internal ID or effective timestamp.
 
-Khóa chính/unique constraint thường tạo chỉ mục tương ứng ở PostgreSQL; tránh tạo lại chỉ mục giống hệt. Kiểm tra kế hoạch thực thi trên khối lượng dữ liệu và mẫu truy vấn thực tế. Một khóa composite quá rộng làm tăng chi phí ghi/chỉ mục nhưng có thể cần thiết để thể hiện phạm vi duy nhất chính xác.
+Primary keys/unique constraints usually create corresponding indexes in PostgreSQL; avoid creating duplicate identical indexes. Check execution plans against realistic data volumes and query patterns. Overly wide composite keys increase write/index overhead, yet may be necessary to express the exact uniqueness scope.
 
-### Định danh không phải là quyền truy cập
+### An Identifier Is Not Authorization
 
-UUID khó đoán hơn ID tuần tự không có nghĩa là ai có UUID đều được xem bản ghi. Mọi truy vấn vẫn phải xác thực actor, tenant và quyền trên tài nguyên. Truy vấn bằng `order_id` mà bỏ điều kiện tenant có thể dẫn đến rò rỉ dữ liệu giữa khách hàng tổ chức.
+That a UUID is harder to guess than a sequential ID does not mean anyone possessing the UUID may view the record. Every query must still authenticate the actor, tenant, and resource permissions. Querying by `order_id` without a tenant filter can leak data across organizational customers.
 
-Các ID được đưa vào URL, log và event có thể bị lộ hoặc chứa thông tin nhạy cảm; tránh nhúng dữ liệu cá nhân trực tiếp vào ID nếu không cần thiết.
+IDs exposed in URLs, logs, and events can leak or carry sensitive information; avoid embedding personal data directly into IDs unnecessarily.
 
-### Khôi phục phải khôi phục được quan hệ identity
+### Recovery Must Restore Identity Relationships
 
-Một hệ thống backup bảng `orders` nhưng mất bảng ánh xạ `external_order_identity` có thể nhận diện nhầm các bản tin từ đối tác khi khởi động lại. Tương tự, mất trạng thái idempotency trong thời gian retry có thể làm phát sinh thao tác trùng. Vì thế phải phân loại các bảng mapping, processed IDs và idempotency store theo **yêu cầu phục hồi thực tế**, không chỉ theo tên bảng “hỗ trợ”.
+A system that backs up the `orders` table while losing `external_order_identity` can misidentify partner messages upon restart. Likewise, losing idempotency state within a retry window can cause duplicate operations. Classify mapping tables, processed IDs, and idempotency stores by **actual recovery requirements**, not merely by "helper table" labels.
 
-Kiểm tra RPO/RTO bao gồm cả khóa ánh xạ, trạng thái xử lý, outbox và các bảng cần thiết để replay an toàn. Khi phục hồi từ snapshot cũ, có thể cần reconcile với hệ thống ngoài để xử lý khoảng thời gian chưa được backup.
+Verify RPO/RTO across mapping keys, processing state, outboxes, and tables required for safe replay. When restoring from an older snapshot, you may need to reconcile with external systems to cover the gap since the last backup.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-**Dùng email hoặc số điện thoại làm ID khách hàng.** Hai giá trị này có thể đổi, được tái sử dụng hoặc thiếu/không xác thực. Nếu chỉ có chúng, cần quy trình đối soát và xác nhận identity; không tự coi là định danh bất biến.
+**Using email or phone number as customer ID.** Both can change, be recycled, or be missing/unverified. If they are all you have, use reconciliation and identity verification; do not treat them as immutable identifiers.
 
-**Dùng hash của cả bản ghi để nhận diện thực thể.** Khi địa chỉ hoặc trạng thái thay đổi, hash thay đổi dù thực thể vẫn như cũ. Hash thích hợp để phát hiện nội dung biến đổi, không mặc nhiên là khóa entity.
+**Hashing the entire record to identify an entity.** When an address or status changes, the hash changes even though the entity is the same. Hashing detects content modification; it is not an entity key by default.
 
-**Kiểm tra “không tồn tại” rồi insert mà không có UNIQUE.** Hai request đồng thời đều vượt qua bước kiểm tra và tạo hai hàng. Database constraint cùng retry có kiểm soát mới bảo vệ tính duy nhất.
+**Checking "does not exist" then inserting without `UNIQUE`.** Two concurrent requests both pass the check and insert two rows. Database constraints plus controlled retries are what enforce uniqueness.
 
-**Dùng một `order_id` để bỏ qua tất cả event về đơn đó.** Event `PAID` và `SHIPPED` khác nhau; bỏ event thứ hai làm dữ liệu mất tiến triển.
+**Using `order_id` alone to skip all events for that order.** `PAID` and `SHIPPED` events differ; skipping the second event loses order progress.
 
-**Đánh dấu thông điệp hoàn tất trước tác dụng nghiệp vụ.** Crash giữa hai bước tạo thất thoát xử lý. Claim ID và thao tác DB cần cùng transaction hoặc giao thức recovery phù hợp.
+**Marking a message complete before applying business effects.** A crash between the two steps drops processing. Claiming the ID and applying DB updates must share a transaction or use a suitable recovery protocol.
 
-**Chỉ dựa vào timestamp để quyết định sự kiện mới nhất.** Thứ tự sự kiện không được bảo đảm chỉ bằng thời gian hệ thống. Cần version từ nguồn hoặc quy tắc trạng thái.
+**Relying solely on timestamps to pick the latest event.** Event order is not guaranteed by system clocks alone. Use source versions or state-machine rules.
 
-**Coi tất cả ID ngoài là duy nhất toàn cục.** Hai đối tác có thể cấp cùng mã; phải kèm namespace và tenant phù hợp.
+**Treating all external IDs as globally unique.** Two partners can issue identical codes; include proper namespaces and tenants.
 
-**Thay đổi primary key khi tên hoặc mã ngoài thay đổi.** Điều này làm đứt liên kết và khiến consumer gặp khó khăn. Duy trì ID nội bộ ổn định và cập nhật mapping có kiểm soát.
+**Changing the primary key when a name or external code changes.** This breaks links and disrupts consumers. Maintain a stable internal ID and update mappings in a controlled way.
 
-**Tưởng UUID bảo đảm an toàn và chống trùng thao tác.** UUID chỉ giải quyết cách gán định danh với xác suất va chạm rất thấp; nó không thay thế authorization, transaction, UNIQUE hay idempotency.
+**Assuming UUIDs guarantee security and duplicate prevention.** UUIDs only provide collision-resistant ID assignment; they do not replace authorization, transactions, `UNIQUE` constraints, or idempotency.
 
-## 11. Tình huống vận dụng: thiết kế luồng nhận đơn từ đối tác
+## 11. Applied Scenario: Designing an Order Intake Flow from Partners
 
-Yêu cầu: hệ thống Java nhận đơn từ ba đối tác, mỗi đối tác có mã đơn riêng; API có thể retry, queue có thể giao lại event và sự kiện cập nhật có thể đến sai thứ tự.
+Requirement: a Java system receives orders from three partners, each with its own order codes; APIs may retry, queues may redeliver events, and update events may arrive out of order.
 
-Một thiết kế cần có các thành phần:
+A sound design needs these components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `orders` | Lưu thực thể nghiệp vụ và trạng thái nội bộ với `order_id` bất biến. |
-| `external_order_identity` | Ánh xạ `(tenant, partner, external_order_id)` đến `order_id`. |
-| `order_requests` | Ghi nhận ý định gọi API theo idempotency key và kết quả trong thời hạn retry. |
-| `processed_messages` | Ngăn cùng consumer áp dụng lại một event đã commit. |
-| `source_version` hoặc state machine | Chống event cũ ghi đè trạng thái mới. |
-| `outbox_events` | Ghi yêu cầu phát sự kiện trong cùng transaction với thay đổi nguồn. |
-| Projection/cache | Tạo dữ liệu phục vụ đọc, có thể cập nhật bằng key ổn định và rebuild. |
+| `orders` | Stores business entity and internal state with immutable `order_id`. |
+| `external_order_identity` | Maps `(tenant, partner, external_order_id)` to `order_id`. |
+| `order_requests` | Records API call intent by idempotency key and result during the retry window. |
+| `processed_messages` | Prevents the same consumer from re-applying an already-committed event. |
+| `source_version` or state machine | Prevents older events from overwriting newer state. |
+| `outbox_events` | Persists event emission requests in the same transaction as source changes. |
+| Projection/cache | Serves read workloads, updatable via stable keys and rebuildable. |
 
-**Các bước xử lý lần đầu:** xác thực đối tác; lấy external key và idempotency key; kiểm tra lệnh đã xử lý; tìm hoặc tạo ánh xạ trong transaction có ràng buộc duy nhất; ghi đơn và outbox; commit; trả kết quả có `order_id`.
+**First-time processing steps:** authenticate partner; extract external key and idempotency key; check previously processed commands; look up or insert mapping inside a uniquely constrained transaction; persist order and outbox; commit; return result with `order_id`.
 
-**Khi retry:** cùng idempotency key và nội dung sẽ nhận lại kết quả tương ứng. Nếu client tạo key mới nhưng external key vẫn là cùng đơn nguồn, ràng buộc mapping chặn tạo hai entity cho một mã nguồn; ứng dụng phải quyết định đây là cập nhật hợp lệ hay xung đột nghiệp vụ.
+**On retry:** the same idempotency key and payload return the recorded result. If the client generates a new key while the external key refers to the same source order, the mapping constraint blocks creating two entities for one source code; the application must decide whether this is a valid update or a business conflict.
 
-**Khi nhận event:** dedup theo `(consumer, message_id)`; xác định `order_id`; đối chiếu version/trạng thái; cập nhật một lần trong transaction; làm mới các projection qua outbox. Nếu gặp lỗi tạm thời, retry an toàn thay vì tạo bản ghi mới.
+**On receiving an event:** deduplicate by `(consumer, message_id)`; resolve `order_id`; check version/state; apply update once in a transaction; refresh projections via outbox. On transient errors, retry safely rather than creating a new record.
 
-### Câu hỏi tự kiểm tra
+### Self-Assessment Questions
 
-1. Vì sao hai JSON khác nhau vẫn có thể mô tả cùng một bản ghi nghiệp vụ?
-2. Khi nào nên dùng khóa composite `(tenant, source, external_id)`, và khi nào cần thêm phạm vi khác?
-3. Vì sao `message_id` không thể thay thế `order_id` trong hệ thống?
-4. Nếu client retry sau timeout nhưng dùng khóa idempotency khác, cơ chế nào vẫn có thể chống tạo trùng một đơn nhập từ đối tác?
-5. Tại sao claim thông điệp và thay đổi cơ sở dữ liệu nên nằm trong cùng transaction?
-6. Khi sự kiện version 9 đến trước version 8, làm sao bảo vệ trạng thái mới?
-7. Khi đổi mã ngoài hoặc gộp hai khách hàng, những bảng, dịch vụ và projection nào cần điều chỉnh?
-8. Sau phục hồi database từ backup cũ, làm sao tránh phát sinh đơn trùng từ các bản tin được phát lại?
+1. Why can two different JSON payloads still describe the same business record?
+2. When should you use a composite key `(tenant, source, external_id)`, and when is additional scoping required?
+3. Why can `message_id` not replace `order_id` in the system?
+4. If a client retries after a timeout using a different idempotency key, what mechanism can still prevent creating a duplicate partner order?
+5. Why should message claiming and database mutations live in the same transaction?
+6. When event version 9 arrives before version 8, how do you protect the newer state?
+7. When changing external codes or merging two customers, which tables, services, and projections need adjustment?
+8. After restoring a database from an older backup, how do you avoid creating duplicate orders from replayed messages?
 
-Để một hệ thống persistence đáng tin cậy, định danh phải thể hiện **bản ghi nào là cùng một thực thể**, còn khóa idempotency, ID thông điệp và phiên bản phải làm rõ **thao tác nào đã xảy ra và thay đổi nào được phép áp dụng**. Khi các lớp này được tách bạch, ràng buộc trong schema và bảo vệ bằng transaction, ứng dụng Java có thể xử lý retry, import lại, đồng bộ nhiều dịch vụ, phục hồi sự cố và tiến hóa dữ liệu mà vẫn giữ được lịch sử nghiệp vụ nhất quán.
+For a reliable persistence system, identity must express **which record is the same entity**, while idempotency keys, message IDs, and versions clarify **which operation already happened and which change is permitted to apply**. When these layers are cleanly separated, constrained in the schema, and protected by transactions, a Java application can handle retries, re-imports, multi-service synchronization, incident recovery, and data evolution while keeping business history consistent.

@@ -1,128 +1,128 @@
-# Xây workflow với nhánh thành công, thất bại và phê duyệt
+# Building Workflows with Success, Failure, and Approval Branches
 
-Một playbook Ansible có thể cấu hình máy chủ đúng cách, nhưng khi triển khai trên nhiều môi trường, người vận hành còn phải quyết định **bước nào được chạy tiếp khi thành công**, **bước nào phải dừng khi thất bại**, và **ai được quyền cho phép thay đổi production**. Đưa các quyết định đó vào một chuỗi lệnh shell rời rạc thường khó quan sát, khó giới hạn quyền và khó truy vết.
+An Ansible playbook can configure a server properly, yet when deploying across multiple environments, operators also have to decide **which step runs next on success**, **which step stops on failure**, and **who is authorized to approve production changes**. Burying those decisions in ad-hoc shell scripts makes them hard to observe, hard to restrict, and hard to trace.
 
-Trong **AWX** và **Ansible Automation Controller**, **Workflow Job Template** cho phép ghép nhiều Job Template và các nút phê duyệt thành một đồ thị thực thi. Các quan hệ giữa nút thể hiện điều kiện chuyển tiếp như **On Success**, **On Failure** hoặc **Always**. Nhờ đó, nhóm vận hành có thể xây quy trình từ kiểm tra inventory, chạy playbook, xác minh kết quả đến phê duyệt thay đổi và phản ứng khi xảy ra sự cố.
+In **AWX** and **Ansible Automation Controller**, a **Workflow Job Template** lets you wire multiple Job Templates and approval nodes into an execution graph. Transitions between nodes represent conditions such as **On Success**, **On Failure**, or **Always**. This enables teams to build pipelines from inventory checks, playbook execution, and result verification to change approvals and incident response.
 
-Bài thuộc chương **AWX và Controller** trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. Kiến thức inventory, kết nối SSH/WinRM, roles, collections, Vault, biến Jinja2 và chạy kiểm tra trước khi thay đổi đều được đưa vào thiết kế workflow vận hành hạ tầng nhất quán.
+This lesson belongs to the **AWX and Controller** chapter in the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE** module. Knowledge of inventory, SSH/WinRM connections, roles, collections, Vault, Jinja2 variables, and pre-change checks all feed into designing consistent infrastructure automation workflows.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Workflow Job Template**, **Job Template**, **workflow node** và **approval node**.
-2. Thiết kế luồng **staging → kiểm tra → phê duyệt → canary production → hậu kiểm → rollout**.
-3. Dùng nhánh **thành công, thất bại và always** đúng mục đích, không vô tình bỏ qua lỗi.
-4. Kiểm soát **người phê duyệt, credentials, inventory, Execution Environment, revision và host scope**.
-5. Kiểm thử các trường hợp thành công, task lỗi, phê duyệt bị từ chối và hết hạn; theo dõi bằng chứng phục vụ rollback.
+1. Distinguish **Workflow Job Template**, **Job Template**, **workflow node**, and **approval node**.
+2. Design a flow **staging → verify → approval → production canary → post-check → rollout**.
+3. Use **success, failure, and always** branches accurately without accidentally masking failures.
+4. Govern **approvers, credentials, inventories, Execution Environments, revisions, and host scope**.
+5. Test success cases, task failures, denied approvals, and timeouts; track evidence for rollback.
 
-> **Lưu ý phiên bản:** Tên nút, nhãn thao tác và bố cục Workflow Visualizer có thể khác nhau giữa các bản AWX/Automation Controller. Các khái niệm và quy trình trong bài mang tính thiết kế; khi thao tác trên hệ thống thực tế phải đối chiếu giao diện và khả năng của phiên bản đang triển khai.
+> **Version note:** Button names, action labels, and Workflow Visualizer layouts may differ across AWX/Automation Controller versions. The concepts and flows in this lesson are design-oriented; when working on a live system, cross-check the UI and capabilities of your deployed version.
 
-## 1. Workflow Job Template là gì?
+## 1. What is a Workflow Job Template?
 
-**Job Template (JT)** xác định cách chạy một tác vụ Ansible cụ thể, ví dụ playbook nào trong project, inventory nào, Execution Environment nào, các credentials và một số giới hạn thực thi. Khi launch JT, Controller tạo **job** ghi lại kết quả của lượt chạy đó.
+A **Job Template (JT)** defines how to run one specific Ansible task—such as which playbook in a project, which inventory, which Execution Environment, credentials, and execution limits. Launching a JT causes Controller to create a **job** recording that run's outcome.
 
-**Workflow Job Template (WJT)** xác định **quan hệ và điều kiện chạy giữa nhiều nút**. Một nút có thể tham chiếu đến Job Template, workflow khác hoặc bước phê duyệt, tùy khả năng của nền tảng và phiên bản. Khi launch WJT, Controller tạo một **workflow job** gồm các công việc con và trạng thái chuyển tiếp.
+A **Workflow Job Template (WJT)** defines **relationships and execution conditions across multiple nodes**. A node can reference a Job Template, another workflow, or an approval step, depending on platform and version capabilities. Launching a WJT causes Controller to create a **workflow job** tracking child jobs and branch transitions.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Project** | Chứa playbook và nguồn Git | repo cấu hình Ansible |
-| **Inventory** | Chọn host và nhóm | staging, production |
-| **Credential** | Cấp quyền SSH, become, Vault hoặc API | machine credential của staging |
-| **Execution Environment** | Image có ansible-core, collections, SDK | EE được kiểm thử |
-| **Job Template** | Quy định một tác vụ cụ thể | preflight, deploy, verify |
-| **Workflow Job Template** | Ghép các bước thành quy trình | phát hành ứng dụng |
-| **Workflow node** | Một mắt xích trong đồ thị | job Deploy Canary |
-| **Approval node** | Đợi người có quyền quyết định | Phê duyệt production |
-| **Workflow job** | Một lần chạy của workflow | release run 1042 |
+| **Project** | Holds playbooks and Git source | Ansible config repo |
+| **Inventory** | Selects hosts and groups | staging, production |
+| **Credential** | Grants SSH, become, Vault, or API access | staging machine credential |
+| **Execution Environment** | Image with ansible-core, collections, SDKs | Tested EE |
+| **Job Template** | Defines one specific task | preflight, deploy, verify |
+| **Workflow Job Template** | Chains steps into a pipeline | Application release |
+| **Workflow node** | One link in the graph | Deploy Canary job |
+| **Approval node** | Waits for an authorized person's decision | Production approval |
+| **Workflow job** | A single execution of a workflow | release run 1042 |
 
-Workflow thường được biểu diễn như **đồ thị có hướng không chu trình** (*directed acyclic graph, DAG*). Một nút không chỉ có “bước kế tiếp”; nó có thể có nhiều nhánh, và các nhánh có thể diễn ra song song nếu thiết kế cho phép.
+Workflows are typically represented as a **directed acyclic graph (DAG)**. A node does not merely have a "next step"; it can fan out into multiple branches, and branches can run in parallel when designed to do so.
 
-### Vì sao không dùng một Job Template rất dài?
+### Why not use one giant Job Template?
 
-Một playbook duy nhất với nhiều plays vẫn có thể triển khai theo từng bước. Tuy nhiên, khi cần ranh giới **quyền truy cập**, **môi trường**, **người phê duyệt**, **retry** và **dấu vết riêng cho từng bước**, workflow thường phù hợp hơn:
+A single playbook with many plays can still deploy in stages. However, when you need boundaries for **access control**, **environments**, **approvers**, **retries**, and **per-step traceability**, a workflow is usually a better fit:
 
-- JT staging dùng inventory/credentials staging; JT production dùng inventory/credentials production.
-- Kiểm tra staging thất bại thì workflow không chuyển sang phê duyệt production.
-- Người phê duyệt có thể xem kết quả trước khi cho phép công việc production chạy.
-- Kết quả từng node hiển thị và lưu riêng, giúp tìm điểm lỗi nhanh hơn.
-- Một nhánh lỗi có thể chạy job thông báo hoặc thu thập bằng chứng mà không tự ý chỉnh sửa host.
+- Staging JTs use staging inventory/credentials; production JTs use production inventory/credentials.
+- If staging verification fails, the workflow never reaches production approval.
+- Approvers can inspect results before authorizing production jobs to run.
+- Each node's outcome is displayed and stored separately, speeding up root-cause identification.
+- A failure branch can run a notification or evidence-gathering job without touching target hosts.
 
-Workflow **không thay thế** chất lượng của playbook: task vẫn cần idempotent, biến có kiểm soát, secrets được bảo vệ và hậu kiểm thực tế.
+Workflows **do not substitute** for playbook quality: tasks still need idempotency, validated variables, protected secrets, and real post-checks.
 
-## 2. Ba loại quan hệ chuyển tiếp: Success, Failure, Always
+## 2. Three transition types: Success, Failure, Always
 
-Đây là khái niệm quan trọng nhất khi thiết kế đồ thị.
+This is the most important concept when designing graphs.
 
-| Loại quan hệ | Khi nào nhánh có thể được kích hoạt? | Trường hợp sử dụng |
+| Relationship type | When can the branch trigger? | Use cases |
 | --- | --- | --- |
-| **On Success** | Nút nguồn hoàn thành với trạng thái thành công | Chạy verify sau deploy, mở approval sau staging đạt |
-| **On Failure** | Nút nguồn thất bại | Ghi nhận lỗi, thông báo, chuyển sang triage |
-| **Always** | Nút nguồn kết thúc theo điều kiện luôn chạy, bất kể thành công/thất bại theo cơ chế workflow | Thu thập metadata hoặc thông báo kết thúc của nút nguồn |
+| **On Success** | Source node finishes with successful status | Run verify after deploy, open approval after staging passes |
+| **On Failure** | Source node fails | Log errors, notify, transition to triage |
+| **Always** | Source node finishes under always-run rules, regardless of success/failure per workflow mechanics | Gather metadata or send completion notice for the source node |
 
-Hãy hiểu các liên kết là **điều kiện từ nút nguồn**, không phải điều kiện đánh giá tùy ý mọi biến. Một task trong playbook có **failed_when**, **assert**, **ignore_errors** hoặc **rescue** có thể ảnh hưởng trạng thái job cuối cùng. Nếu playbook xử lý lỗi rồi trả trạng thái success, liên kết **On Failure** của workflow có thể **không** được kích hoạt dù một task từng gặp lỗi.
+Think of links as **conditions on the source node's outcome**, not arbitrary expressions over variables. Playbook tasks using **failed_when**, **assert**, **ignore_errors**, or **rescue** affect final job status. If a playbook handles an error and exits successful, the workflow's **On Failure** edge will **not** trigger even though a task failed internally.
 
-### Ví dụ nhỏ
+### Small example
 
 ~~~mermaid
 flowchart TD
     A[Preflight production] -->|On Success| B[Deploy canary]
-    A -->|On Failure| C[Ghi nhận và báo lỗi]
+    A -->|On Failure| C[Record and alert failure]
     B -->|On Success| D[Verify canary]
     B -->|On Failure| C
-    D -->|On Success| E[Tiếp tục rollout]
+    D -->|On Success| E[Continue rollout]
     D -->|On Failure| C
 ~~~
 
-Bước **Preflight** cần thật sự thất bại khi điều kiện an toàn không đạt. Nếu đặt **ignore_errors: true** tại phép kiểm tra bắt buộc rồi để job thành công, workflow có thể đi tiếp đến deploy không mong muốn.
+The **Preflight** step must genuinely fail when safety conditions are unmet. Putting **ignore_errors: true** on a mandatory check so the job succeeds can let the workflow march straight into an unwanted deployment.
 
-### Nhánh Always không có nghĩa “finally sau toàn bộ workflow”
+### An Always branch does not mean "finally after the entire workflow"
 
-Ví dụ từ nút **Deploy Canary** nối cả **On Success → Verify Canary** và **Always → Notify**: khi Deploy Canary kết thúc, hai nhánh có thể đủ điều kiện bắt đầu mà **không chờ nhau**. Thông báo trên nhánh Always khi ấy chỉ phản ánh **nút Deploy Canary đã kết thúc**, không thể kết luận rằng **Verify Canary đã hoàn tất**.
+For example, suppose **Deploy Canary** links both **On Success → Verify Canary** and **Always → Notify**: once Deploy Canary finishes, both branches become eligible to start **without waiting on each other**. A notification triggered on that Always branch only tells you **Deploy Canary finished**, not that **Verify Canary completed**.
 
-Nếu muốn thông báo **kết quả cuối của toàn workflow**, dùng cơ chế notification phù hợp của workflow hoặc thiết kế điểm tổng hợp trạng thái rõ ràng; không coi một nhánh Always từ nút đầu là hành vi *finally* sau mọi bước.
+If you want to report **the final result of the whole workflow**, use platform-supported workflow-level notifications or an explicit status-aggregation node; never treat an Always edge off an early node as a *finally* block across all steps.
 
-## 3. Nút phê duyệt: một cổng điều khiển thực sự
+## 3. Approval nodes: a real control gate
 
-**Approval node** khiến workflow tạm chờ quyết định của người có quyền trong khoảng thời gian được cấu hình. Một số trạng thái cần phân biệt:
+An **Approval node** pauses the workflow to wait for an authorized decision within a configured timeout. Distinguish these states:
 
-- **Approved:** nút phê duyệt được chấp nhận; luồng đi tiếp qua nhánh thành công thích hợp.
-- **Denied:** đề xuất không được duyệt; không được tự chuyển sang production.
-- **Timed out / expired:** không có quyết định trước thời hạn; phải coi là **chưa có phê duyệt** và giữ nguyên chính sách không triển khai.
-- **Canceled:** workflow hoặc bước bị hủy; không coi là phê duyệt ngầm.
+- **Approved:** the approval node is accepted; flow proceeds along the appropriate success branch.
+- **Denied:** the proposal is rejected; it must never transition to production.
+- **Timed out / expired:** no decision arrived before the deadline; treat as **unapproved** and keep deployment blocked.
+- **Canceled:** the workflow or step was canceled; never treat as implicit approval.
 
-Những trạng thái bị từ chối/hết hạn phải được xử lý theo cơ chế chuyển tiếp thực tế của phiên bản Controller. Ở mức thiết kế, **deny, timeout và cancel đều không cho phép bước production**.
+Denied/expired states must be wired per your Controller version's actual transition mechanics. At the design level, **deny, timeout, and cancel must all block production execution**.
 
-### Phê duyệt khác xác nhận tự động
+### Approval differs from automated verification
 
-Một Approval node trả lời câu hỏi **“người được ủy quyền có chấp nhận thay đổi này không?”**, không thay thế những phép kiểm tra như:
+An Approval node answers **"does an authorized owner accept this change?"**; it does not replace automated checks such as:
 
-- Đúng inventory, host scope và giá trị biến hiệu lực.
-- Đúng bản release/commit cấu hình đã được review.
-- Staging đã triển khai và hậu kiểm thành công.
-- Kế hoạch rollback và điều kiện bảo vệ production đầy đủ.
-- Runner production có đúng credentials và Execution Environment.
+- Correct inventory, host scope, and effective variable values.
+- Reviewed configuration release/commit.
+- Successful staging deployment and post-check.
+- Complete rollback plan and production safety guardrails.
+- Production runners holding the right credentials and Execution Environment.
 
-Ngược lại, khi toàn bộ preflight và test đều đạt, hệ thống vẫn có thể cần phê duyệt vì rủi ro kinh doanh hoặc thay đổi theo lịch vận hành.
+Conversely, even when every preflight and test passes, a system may still require human approval due to business risk or change-window schedules.
 
-### Thời hạn và người duyệt
+### Expiration and approvers
 
-Cổng production nên có **timeout** hoặc quy định hết hiệu lực phù hợp với quy trình thay đổi. Nếu thời gian chờ quá lâu, inventory, release hoặc trạng thái hạ tầng có thể đã thay đổi; do đó **preflight production phải được thực hiện lại sau khi phê duyệt**, sát thời điểm apply.
+Production gates should enforce a **timeout** or validity window aligned with change policy. If a workflow waits too long, inventory, releases, or infrastructure state can drift; therefore **production preflight must re-run after approval**, right before apply.
 
-Quyền phê duyệt nên được cấp riêng cho nhóm chịu trách nhiệm production, không đồng nhất với quyền sửa playbook hoặc quyền launch mọi Job Template.
+Approval privileges should belong specifically to the team accountable for production, separate from those who edit playbooks or launch arbitrary Job Templates.
 
-## 4. Kịch bản xuyên suốt: phát hành ứng dụng qua AWX
+## 4. End-to-end scenario: releasing an app via AWX
 
-Giả sử ứng dụng **example-app** chạy trên hai môi trường **staging** và **production**. Production có nhóm **canary** nhỏ và nhóm **regular** còn lại. Mỗi lần phát hành cần đi qua:
+Suppose application **example-app** runs in **staging** and **production**. Production has a small **canary** group and a **regular** remaining group. Every release passes through:
 
-1. **Preflight Staging:** kiểm tra biến, host, dependency.
-2. **Deploy Staging:** áp dụng cấu hình mới.
-3. **Verify Staging:** dịch vụ và endpoint trả đúng release.
-4. **Approval Production:** người có quyền duyệt sau khi xem bằng chứng staging.
-5. **Preflight Production:** xác minh lại inventory, biến, revision, giới hạn host.
-6. **Deploy Canary:** thay đổi nhóm nhỏ.
-7. **Verify Canary:** kiểm tra trạng thái ứng dụng trên host canary.
-8. **Deploy Remaining:** triển khai phần còn lại nếu canary đạt.
-9. **Verify Production:** xác nhận toàn bộ nhóm production và lưu dấu vết.
-10. **Failure Handling:** ghi nhận kết quả, gửi thông báo hoặc điều tra; **không tự chạy rollback chỉ vì job thất bại**.
+1. **Preflight Staging:** check variables, hosts, dependencies.
+2. **Deploy Staging:** apply new configuration.
+3. **Verify Staging:** confirm service and endpoint return the right release.
+4. **Approval Production:** authorized owner approves after reviewing staging evidence.
+5. **Preflight Production:** re-verify inventory, variables, revision, and host limits.
+6. **Deploy Canary:** update small group.
+7. **Verify Canary:** check application health on canary hosts.
+8. **Deploy Remaining:** roll out remaining hosts if canary passes.
+9. **Verify Production:** confirm entire production group and record trace evidence.
+10. **Failure Handling:** log outcome, alert, or investigate; **never auto-rollback merely because a job failed**.
 
 ~~~mermaid
 flowchart TD
@@ -146,56 +146,56 @@ flowchart TD
     J -->|Success| K[Record success]
 ~~~
 
-Đây là **thiết kế logic**, không phải bảo đảm rằng mọi trạng thái nút và merge/convergence của mọi phiên bản Controller hoạt động giống hệt sơ đồ. Khi dựng trên giao diện, phải xác nhận các nút thực sự liên kết đúng loại và cách xử lý **Denied/Timed Out** phù hợp với bản đang dùng.
+This is a **logical design**, not a promise that every node state and convergence behavior in every Controller version behaves identically to the diagram. When building in the UI, confirm edges match exact types and verify how **Denied/Timed Out** transitions work in your version.
 
-**Điểm an toàn:** chỉ có **Success** của Verify Canary mới dẫn tới Deploy Remaining; nhánh lỗi chỉ đi về báo cáo/triage, không được kết nối sang rollout production.
+**Safety boundary:** only **Success** from Verify Canary leads to Deploy Remaining; failure paths go strictly to reporting/triage and never connect onward to production rollout.
 
-## 5. Chuẩn bị các Job Template trước khi vẽ workflow
+## 5. Preparing Job Templates before drawing the workflow
 
-Không nên vẽ workflow trước khi xác định rõ **hợp đồng đầu vào và đầu ra của từng Job Template**. Dùng bảng thiết kế:
+Never draw a workflow before defining **the input and output contract of every Job Template**. Use a design table:
 
-| JT | Inventory | Playbook | Credential | Tiêu chí PASS |
+| JT | Inventory | Playbook | Credential | PASS criteria |
 | --- | --- | --- | --- | --- |
-| **JT-Preflight-Staging** | staging | preflight.yml | quyền đọc staging | Biến/schema/phạm vi hợp lệ |
-| **JT-Deploy-Staging** | staging | deploy.yml | quyền ghi staging | Task triển khai hoàn tất |
-| **JT-Verify-Staging** | staging | verify.yml | quyền đọc staging | Health, release và config đạt |
-| **JT-Preflight-Prod** | production | preflight.yml | quyền đọc production | Inventory/revision/biến đúng |
-| **JT-Deploy-Canary** | production | deploy.yml | quyền ghi production | Chỉ host canary thay đổi |
-| **JT-Verify-Canary** | production | verify.yml | quyền đọc production | Canary healthy, đúng release |
-| **JT-Deploy-Remaining** | production | deploy.yml | quyền ghi production | Chỉ nhóm remaining thay đổi |
-| **JT-Verify-Prod** | production | verify.yml | quyền đọc production | Mọi host thuộc phạm vi PASS |
-| **JT-Failure-Report** | phạm vi control/reporting | report_failure.yml | quyền báo cáo tối thiểu | Bằng chứng lỗi được ghi nhận |
-| **JT-Record-Success** | phạm vi control/reporting | report_success.yml | quyền báo cáo tối thiểu | Manifest được lưu sau verify |
+| **JT-Preflight-Staging** | staging | preflight.yml | staging read access | Variables/schema/scope valid |
+| **JT-Deploy-Staging** | staging | deploy.yml | staging write access | Deployment tasks complete |
+| **JT-Verify-Staging** | staging | verify.yml | staging read access | Health, release, and config pass |
+| **JT-Preflight-Prod** | production | preflight.yml | production read access | Inventory/revision/variables right |
+| **JT-Deploy-Canary** | production | deploy.yml | production write access | Only canary hosts modified |
+| **JT-Verify-Canary** | production | verify.yml | production read access | Canary healthy, right release |
+| **JT-Deploy-Remaining** | production | deploy.yml | production write access | Only remaining group modified |
+| **JT-Verify-Prod** | production | verify.yml | production read access | All scoped hosts PASS |
+| **JT-Failure-Report** | control/reporting scope | report_failure.yml | minimal reporting rights | Failure evidence logged |
+| **JT-Record-Success** | control/reporting scope | report_success.yml | minimal reporting rights | Manifest stored post-verify |
 
-Tên JT chỉ là ví dụ; phải tạo tương ứng trong AWX. Những playbook như **report_failure.yml** chỉ mang tính minh họa cho hệ thống báo cáo nội bộ; không nhất thiết phải dùng một JT riêng nếu cơ chế notifications/monitoring sẵn có đã đủ.
+JT names are illustrative; create matching objects in AWX. Playbooks like **report_failure.yml** illustrate internal reporting hooks; you do not need a dedicated JT if built-in notifications/monitoring suffice.
 
-### Mỗi JT cần cấu hình gì?
+### What should each JT configure?
 
-Kiểm tra ít nhất:
+Verify at minimum:
 
-- **Project:** repository hoặc SCM project được kiểm soát.
-- **Playbook:** đường dẫn thật trong project.
-- **Inventory:** đúng môi trường; không để dễ chọn nhầm khi launch.
-- **Execution Environment:** image đã pin và thử với ansible-core/collections/SDK cần thiết.
-- **Credentials:** máy chủ, Vault, cloud hoặc dịch vụ tương ứng với phạm vi công việc.
-- **Instance group/runner:** đủ kết nối nhưng hạn chế network và quyền.
-- **Limit/Tags/Variables:** được cố định hoặc kiểm soát nếu cho phép prompt at launch.
-- **Job slicing/concurrency:** tránh áp dụng không mong muốn lên nhiều host hoặc chạy đè hai deployment.
+- **Project:** controlled repository or SCM project.
+- **Playbook:** actual relative path in the project.
+- **Inventory:** right environment; avoid making wrong selections easy at launch.
+- **Execution Environment:** pinned, tested image with needed ansible-core/collections/SDKs.
+- **Credentials:** host, Vault, cloud, or service credentials scoped to the task.
+- **Instance group / runner:** has needed reachability while restricting network and privileges.
+- **Limit / Tags / Variables:** fixed or strictly validated if prompted at launch.
+- **Job slicing / concurrency:** prevent unintended parallel edits to many hosts or overlapping deployments.
 
-Với **JT-Deploy-Canary**, nên cố định **limit** vào nhóm canary và kiểm chứng nhóm đó có trong inventory. Với **JT-Deploy-Remaining**, cố định nhóm còn lại. Nếu bật **Prompt on Launch** cho Limit hoặc Inventory, phải có chính sách kiểm tra đầu vào, vì một lựa chọn ngoài ý muốn có thể vượt phạm vi của workflow.
+For **JT-Deploy-Canary**, fix **limit** to the canary group and confirm that group exists in inventory. For **JT-Deploy-Remaining**, fix it to the remaining group. If enabling **Prompt on Launch** for Limit or Inventory, enforce strict input validation, as an unintended pick could break workflow scope boundaries.
 
-## 6. Playbook preflight phải thực sự chặn cấu hình sai
+## 6. Preflight playbooks must genuinely block bad configs
 
-Một preflight đáng tin cậy cần có **task assert** trả trạng thái FAILED khi điều kiện bắt buộc không đạt. Ví dụ **preflight.yml** dùng biến môi trường trong inventory và mục tiêu phát hành được cấp từ nguồn đã duyệt:
+A reliable preflight requires **`assert` tasks** that return FAILED when mandatory conditions fail. Example **preflight.yml** comparing an inventory environment variable against an independently supplied deployment target:
 
 ~~~yaml
 ---
-- name: Kiểm tra điều kiện trước triển khai
+- name: Verify pre-deployment conditions
   hosts: app
   gather_facts: false
 
   tasks:
-    - name: Xác thực môi trường và schema
+    - name: Validate environment and schema
       ansible.builtin.assert:
         that:
           - deploy_environment is defined
@@ -207,33 +207,33 @@ Một preflight đáng tin cậy cần có **task assert** trả trạng thái F
           - app_port <= 65535
           - app_tls_enabled is boolean
         fail_msg: >-
-          Inventory hoặc biến của {{ inventory_hostname }}
-          không đáp ứng điều kiện môi trường.
+          Inventory or variables for {{ inventory_hostname }}
+          do not satisfy environment requirements.
 
-    - name: Xác nhận release ID có mặt
+    - name: Confirm release ID is present
       ansible.builtin.assert:
         that:
           - requested_release is defined
           - requested_release is string
           - requested_release | length > 0
-        fail_msg: Chưa nhận release ID hợp lệ.
+        fail_msg: Valid release ID not provided.
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **deploy_environment** là định danh môi trường đến từ inventory được review.
-- **expected_environment** là mục tiêu được nguồn launch/workflow cấp riêng, ví dụ **staging** hoặc **production**.
-- **requested_release** là version/digest của bản phát hành đã được phê duyệt, không được tự lấy từ kết quả health khi kiểm tra.
+- **deploy_environment** identifies the environment from the reviewed inventory.
+- **expected_environment** is supplied separately by the launch/workflow source, e.g., **staging** or **production**.
+- **requested_release** is the approved release version/digest, never derived from a health check response.
 
-Không tạo expected_environment bằng chính deploy_environment; như vậy một inventory chọn nhầm môi trường vẫn có thể PASS. Trong production nên bổ sung kiểm tra host list, allowlist, secret source, quyền cần thiết và các biến Jinja2/role quan trọng ngay trước tác động.
+Never set `expected_environment` from `deploy_environment` itself; otherwise a misselected inventory would still PASS. In production, add checks for host lists, allowlists, secret sources, required privileges, and critical Jinja2/role variables right before making changes.
 
-**Vấn đề về scope:** một JT preflight độc lập có thể không thấy những **vars_files, role vars, include_vars hoặc set_fact** chỉ phát sinh trong JT deploy. Với các giá trị tối quan trọng, đặt assert trong chính playbook/role triển khai ở vị trí sau khi nạp nguồn biến và trước task thay đổi, hoặc bảo đảm hai JT có cùng hợp đồng biến và nguồn dữ liệu.
+**Scope caveat:** a standalone preflight JT may not see **`vars_files`, role vars, `include_vars`, or `set_fact`** produced only inside the deploy JT. For critical values, place assertions inside the deployment playbook/role right after loading variable sources and before changing tasks, or ensure both JTs share the exact same variable contract and data sources.
 
-## 7. Hậu kiểm phải kiểm tra trạng thái thực, không chỉ recap
+## 7. Post-checks must inspect real state, not just recap
 
-**JT-Deploy** trả Success thường có nghĩa các task Ansible hoàn thành theo cách playbook định nghĩa. Nó **không chứng minh** ứng dụng đã sẵn sàng, đang chạy đúng release hoặc có cấu hình đúng. Vì vậy, nối **Deploy → On Success → Verify**.
+**JT-Deploy** returning Success only means Ansible tasks finished as written in the playbook. It **does not prove** the application is ready, running the right release, or properly configured. Therefore, wire **Deploy → On Success → Verify**.
 
-Giả định ứng dụng **example-app** chạy qua systemd và có HTTP endpoint **/ready** trả JSON:
+Assume **example-app** runs via systemd and exposes an HTTP **/ready** endpoint returning JSON:
 
 ~~~json
 {
@@ -242,27 +242,27 @@ Giả định ứng dụng **example-app** chạy qua systemd và có HTTP endpo
 }
 ~~~
 
-Ví dụ **verify.yml**:
+Example **verify.yml**:
 
 ~~~yaml
 ---
-- name: Xác nhận ứng dụng sau triển khai
+- name: Verify application after deployment
   hosts: app
   gather_facts: false
   become: true
 
   tasks:
-    - name: Đọc trạng thái dịch vụ
+    - name: Read service status
       ansible.builtin.service_facts:
 
-    - name: Dịch vụ phải đang chạy
+    - name: Service must be running
       ansible.builtin.assert:
         that:
           - "'example-app.service' in ansible_facts.services"
           - "ansible_facts.services['example-app.service'].state == 'running'"
-        fail_msg: example-app.service không running.
+        fail_msg: example-app.service is not running.
 
-    - name: Chờ endpoint readiness đạt
+    - name: Wait for readiness endpoint to respond
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ app_port }}/ready"
         method: GET
@@ -275,43 +275,43 @@ Ví dụ **verify.yml**:
       delay: 3
       changed_when: false
 
-    - name: Kiểm tra nội dung readiness và phiên bản
+    - name: Verify readiness payload and version
       ansible.builtin.assert:
         that:
           - ready_result.json is defined
           - ready_result.json.status | default('') == 'ok'
           - ready_result.json.version | default('') == requested_release
-        fail_msg: Ứng dụng chưa healthy hoặc đang chạy sai release.
+        fail_msg: Application is unhealthy or running wrong release.
 ~~~
 
-Điều kiện này chỉ phù hợp khi ứng dụng cung cấp đúng endpoint và JSON giả định. Nếu ứng dụng không có endpoint version, cần nguồn quan sát khác như package version hoặc artifact/image digest.
+These assertions apply only when the service exposes the assumed endpoint and JSON structure. If an app lacks a version endpoint, observe another source such as package version or artifact/image digest.
 
-**Kết quả mong đợi:** khi dịch vụ không chạy, endpoint không phản hồi, JSON sai hoặc version không khớp, JT Verify phải FAILED. Workflow vì vậy **không kích hoạt On Success** sang bước rollout tiếp theo.
+**Expected outcome:** if the service is stopped, endpoint unreachable, JSON malformed, or version mismatched, JT Verify must FAIL. Consequently, the workflow **does not fire On Success** toward the next rollout stage.
 
-Để kiểm tra cấu hình chi tiết, có thể bổ sung **ansible.builtin.stat** lấy SHA-256 của file sau render và so với baseline theo host. Commit Git của playbook **không đồng nghĩa** checksum cấu hình trên host: template Jinja2 có thể render khác nhau từ group_vars, host_vars, Vault và facts.
+For detailed config verification, you can add **ansible.builtin.stat** to capture the rendered file's SHA-256 checksum and compare against a host baseline. A playbook's Git commit **does not equal** the host's config checksum: Jinja2 templates render differently depending on `group_vars`, `host_vars`, Vault, and facts.
 
-**An toàn:** endpoint chung sau load balancer có thể trả 200 từ host khác. Khi xác nhận canary, nên kiểm tra trực tiếp đúng host đã thay đổi và bổ sung smoke test qua đường người dùng nếu cần.
+**Safety tip:** a shared endpoint behind a load balancer might return 200 from an untouched host. When verifying canary, query the exact modified host directly, and add end-to-end user-path smoke tests as needed.
 
-## 8. Tạo Workflow Job Template trong giao diện
+## 8. Building a Workflow Job Template in the UI
 
-Trình tự thiết kế qua UI, với tên menu có thể khác giữa các phiên bản:
+Conceptual UI sequence (exact menu labels vary across versions):
 
-1. **Chuẩn bị tài nguyên:** Project, Inventories, Credentials, Execution Environments và các Job Templates đã tạo, thử chạy riêng ở môi trường không nhạy cảm.
-2. **Tạo workflow:** vào khu vực **Templates**, chọn tạo **Workflow Job Template**, đặt tên như **WF-App-Release** và cấu hình các thuộc tính cho phép (organization, survey, notification, options).
-3. **Mở Workflow Visualizer:** thêm node gốc **JT-Preflight-Staging**. Xác nhận đây là **root node** mà workflow sẽ khởi động.
-4. **Thêm nhánh thành công:** từ Preflight Staging thêm node **JT-Deploy-Staging** bằng liên kết **On Success**, rồi **JT-Verify-Staging** bằng **On Success**.
-5. **Thêm approval:** nối **Verify Staging — On Success → Approval Production**. Cấu hình mô tả quyết định, người/nhóm có quyền và thời hạn phù hợp với phiên bản Controller.
-6. **Nối phần production:** từ nhánh được phê duyệt nối tới **JT-Preflight-Prod**, rồi **JT-Deploy-Canary**, **JT-Verify-Canary**, **JT-Deploy-Remaining**, **JT-Verify-Prod**, cuối cùng **JT-Record-Success**; các liên kết nghiệp vụ này là **On Success**.
-7. **Thêm nhánh lỗi:** tại những node quan trọng, dùng **On Failure** dẫn tới bước thông báo/triage hoặc xử lý được phép. Với approval, kiểm tra hành vi và liên kết của nhánh không được phê duyệt theo phiên bản.
-8. **Lưu đồ thị và kiểm tra lại:** xem từng cạnh, JT, inventory, credential, limit và quyền người chạy trước khi thử workflow.
+1. **Prepare resources:** ensure Projects, Inventories, Credentials, Execution Environments, and individual Job Templates exist and were tested standalone in a non-sensitive environment.
+2. **Create workflow:** open **Templates**, create a **Workflow Job Template**, name it e.g. **WF-App-Release**, and configure allowed settings (organization, survey, notifications, options).
+3. **Open Workflow Visualizer:** add root node **JT-Preflight-Staging**. Confirm it is the **root node** starting the workflow.
+4. **Add success chain:** from Preflight Staging add **JT-Deploy-Staging** via **On Success**, then **JT-Verify-Staging** via **On Success**.
+5. **Add approval:** connect **Verify Staging — On Success → Approval Production**. Configure description, authorized approver users/teams, and timeout per Controller version.
+6. **Connect production stages:** from the approved branch connect **JT-Preflight-Prod**, then **JT-Deploy-Canary**, **JT-Verify-Canary**, **JT-Deploy-Remaining**, **JT-Verify-Prod**, and finally **JT-Record-Success**; these operational links are **On Success**.
+7. **Add failure branches:** from critical nodes, wire **On Failure** to notification/triage or approved handling. For approval nodes, verify denied/expired branch behavior in your exact version.
+8. **Save graph and review:** inspect every edge, JT, inventory, credential, limit, and launch permissions before running the workflow.
 
-Không phải hệ thống nào cũng cho phép mọi loại node/relationship/permission giống nhau. Khi một lựa chọn không xuất hiện trong UI, **không suy diễn rằng chỉ cần đặt tên một node là sẽ tạo được điều kiện đó**; cần xác minh tính năng thực của bản AWX/Controller đang dùng.
+Not every system supports identical node types, relationships, or permissions. If an option does not appear in the UI, **never assume naming a node creates that behavior**; verify actual capabilities on your running AWX/Controller version.
 
-### Quy tắc đặt tên
+### Naming conventions
 
-Tên node nên phản ánh rõ tác động và phạm vi:
+Node names should clearly express impact and scope:
 
-| Tên rõ nghĩa | Tên dễ gây nhầm lẫn |
+| Clear name | Ambiguous name |
 | --- | --- |
 | **Prod / Preflight / Read-only** | Check |
 | **Prod / Canary / Apply** | Run Playbook |
@@ -320,45 +320,45 @@ Tên node nên phản ánh rõ tác động và phạm vi:
 | **Failure / Triage / No auto-rollback** | Fix |
 | **Prod / Remaining / Apply** | Deploy All |
 
-Tên node không phải biện pháp bảo mật, nhưng giúp người phê duyệt nhanh chóng nhìn ra một nút sắp **đọc**, **ghi**, **xóa** hoặc **phê duyệt** điều gì.
+Node names are not a security control, yet they help approvers quickly see whether a node will **read**, **write**, **delete**, or **approve**.
 
-## 9. Thiết kế nhánh lỗi mà không “nuốt” kết quả FAILED
+## 9. Designing failure branches without swallowing FAILED outcomes
 
-Một sai lầm phổ biến là thêm **JT-Notify-Failure** vào nhánh Failure rồi thấy job thông báo thành công, sau đó **giả định toàn workflow đã được phục hồi**. Thực tế, thông báo đã gửi thành công **không đồng nghĩa** hạ tầng đã hoạt động trở lại.
+A common mistake is wiring **JT-Notify-Failure** onto an On Failure edge, seeing the notification job turn green, and **assuming the workflow recovered**. In reality, a sent alert **does not mean** infrastructure is healthy again.
 
-Hãy phân biệt ba nhóm hành động:
+Distinguish three categories of action:
 
-| Nhóm | Mục đích | Có tự làm production an toàn hơn không? |
+| Category | Purpose | Does it make production safer on its own? |
 | --- | --- | --- |
-| **Thông báo** | Gửi cảnh báo và link job | Không |
-| **Chẩn đoán/thu thập bằng chứng** | Ghi lỗi, kiểm tra host, lưu log được lọc | Có thêm thông tin, nhưng chưa sửa trạng thái |
-| **Rollback/remediation** | Khôi phục cấu hình/phiên bản theo quy trình | Có thể sửa trạng thái, nhưng cũng có rủi ro mới |
+| **Notification** | Send alert and job link | No |
+| **Diagnostics / evidence collection** | Record error, inspect host, save redacted logs | Adds context, yet does not fix state |
+| **Rollback / remediation** | Restore config/version per procedure | Can repair state, yet also carries new risk |
 
-Nhánh On Failure nên ít nhất:
+An On Failure branch should at minimum:
 
-- Xác định **nút nào** thất bại và **host nào** ảnh hưởng.
-- Lưu **workflow job ID, job ID, commit SHA, inventory, release, kết quả verification**.
-- Không in mật khẩu Vault, SSH key hoặc thông tin nhạy cảm trong output.
-- Báo người chịu trách nhiệm và **dừng bước production tiếp theo**.
-- Quy định rõ liệu phải xin phê duyệt rollback hay có cơ chế rollback tự động đã được kiểm thử.
+- Identify **which node** failed and **which hosts** were affected.
+- Record **workflow job ID, job ID, commit SHA, inventory, release, and verification result**.
+- Never print Vault passwords, SSH keys, or sensitive data to output.
+- Alert accountable owners and **halt subsequent production steps**.
+- Define explicitly whether rollback requires approval or uses a pre-tested automated rollback mechanism.
 
-### Tại sao không tự động rollback mọi lỗi?
+### Why not auto-rollback every failure?
 
-Một task xác nhận thất bại có thể do network tạm thời, nhưng cũng có thể do migration database đã thay đổi cấu trúc dữ liệu. **Đẩy code cũ trở lại** chưa chắc tương thích với schema mới. Ngoài ra, một job rollback cũng có thể không kết nối được đến host do thay đổi firewall/SSH.
+A verification check can fail due to a transient network blip, or because a database migration already altered schemas. **Pushing old code back** may be incompatible with the new schema. Additionally, a rollback job itself could fail to reach hosts if firewall/SSH rules changed.
 
-Nếu triển khai tự động rollback, cần có **điều kiện kích hoạt, phạm vi, giới hạn retry, trạng thái trước đã biết tốt và bước verify sau rollback**. Không để nhánh rollback mặc định kích hoạt từ mọi Failure chỉ nhằm làm workflow “có xử lý lỗi”.
+If implementing automated rollback, require **explicit triggers, tight scope, retry caps, a known-good prior state, and post-rollback verification**. Never wire rollback blindly from every Failure edge just to make the graph look "fault-tolerant."
 
-### Đọc trạng thái toàn workflow thế nào?
+### How to read overall workflow status
 
-Kết quả cuối của workflow và các node có thể phụ thuộc vào **đồ thị, loại cạnh và cách hội tụ (convergence)**. Một nhánh lỗi có job báo cáo thành công không bảo đảm toàn bộ deployment thành công; ngược lại, sự tồn tại của một node lỗi không nên bị bỏ qua chỉ vì giao diện hiển thị node khác màu xanh.
+Final workflow and child node statuses depend on **graph shape, edge types, and convergence rules**. A green failure-notification node does not mean the deployment succeeded; conversely, do not ignore a failed node just because another branch turned green.
 
-Trong kiểm toán, **luôn xem chi tiết các node thuộc đường triển khai chính và các điều kiện chấp nhận**, thay vì suy luận từ duy nhất một biểu tượng của workflow. Bản AWX/Controller cụ thể phải được thử để xác định trạng thái tổng cuối của thiết kế.
+During audits, **always inspect every node along the main deployment path and all acceptance criteria**, rather than trusting a single workflow icon. Test your exact AWX/Controller version to observe its final aggregate status behavior.
 
-## 10. Nhánh song song, hội tụ và Always: những bẫy thứ tự
+## 10. Parallel branches, convergence, and Always: ordering traps
 
-AWX/Controller cho phép đồ thị không chỉ là chuỗi tuyến tính. Điều này hữu ích khi phải kiểm tra nhiều phần độc lập, nhưng có rủi ro nếu không hiểu điểm hội tụ.
+AWX/Controller graphs are not limited to straight lines. Parallel branches speed up independent checks, yet introduce pitfalls when convergence is misunderstood.
 
-### Ví dụ kiểm tra song song
+### Parallel verification example
 
 ~~~mermaid
 flowchart TD
@@ -369,34 +369,34 @@ flowchart TD
     D --> E[Approval production]
 ~~~
 
-Câu hỏi bắt buộc: **E chỉ được kích hoạt khi cả B và C đạt, hay khi một nhánh đã đạt?** Những phiên bản/tùy chọn node khác nhau có thể cung cấp cơ chế hội tụ **All** hoặc **Any**. Với gate production, nguyên tắc bảo thủ là **chỉ chấp nhận khi tất cả phép kiểm tra bắt buộc đã hoàn tất và PASS**.
+Mandatory question: **does E trigger only when BOTH B and C succeed, or as soon as either finishes?** Different versions/node options provide **All** vs **Any** convergence. For production gates, the conservative rule is **proceed only when all required checks finish and PASS**.
 
-Khi dùng một nút nhận nhiều cạnh đầu vào, phải kiểm tra lại **convergence setting** và trạng thái workflow trong lab. Không suy diễn rằng một đường vẽ chụm trên sơ đồ đồng nghĩa với chờ mọi parent.
+Whenever a node receives multiple incoming edges, verify its **convergence setting** and test workflow behavior in a lab. Never assume converging arrows on a diagram automatically wait for all parents.
 
-### “Always” từ nhiều parent không tự tạo hàng rào đồng bộ
+### "Always" from multiple parents does not create a synchronization barrier
 
-Một node nhận nhánh Always có thể được kích hoạt theo logic phụ thuộc của đồ thị mà không đáp ứng giả định “tất cả nhánh trước đã xong”. Nếu cần **finalize** theo trạng thái toàn workflow, cân nhắc:
+A node receiving Always links can fire under graph dependency rules without guaranteeing "all prior branches completed." When you need to **finalize** based on overall workflow outcome, consider:
 
-- Dùng **workflow-level notifications** cho các trạng thái kết thúc được nền tảng hỗ trợ.
-- Dùng một node tổng hợp có điều kiện hội tụ rõ ràng và **tự xác minh** kết quả của mọi bước bắt buộc.
-- Đọc kết quả của từng child job qua API/monitoring đã được cấp quyền nếu cần báo cáo tổng hợp chính xác.
-- Tránh ghép dữ liệu kết quả từ các job chạy song song mà không có quy tắc giải quyết xung đột.
+- Using **workflow-level notifications** for supported terminal workflow states.
+- Using an aggregator node with explicit convergence that **independently verifies** all mandatory steps' outcomes.
+- Querying child job outcomes via authorized API/monitoring if exact aggregated reporting is needed.
+- Avoiding merging outputs from parallel jobs without clear conflict-resolution rules.
 
-**Khuyến nghị cho người mới:** với đường triển khai production, ưu tiên một chuỗi kiểm tra tuyến tính, rõ ràng. Chỉ dùng song song khi thật sự cần và có test cho convergence.
+**Recommendation for beginners:** for production deployment paths, favor a clear linear verification chain. Introduce parallelism only when genuinely needed and after testing convergence behavior.
 
-## 11. Truyền biến, survey và artifact giữa các node
+## 11. Passing variables, surveys, and artifacts between nodes
 
-Workflow cần biết **release nào** đang được triển khai. Có nhiều nguồn dữ liệu:
+Workflows must know **which release** is being deployed. Data comes from several places:
 
-- Các biến từ inventory/group_vars/host_vars.
-- Extra vars của Job Template.
-- Biến được đưa vào lúc launch workflow thông qua **survey** hoặc tham số được cho phép.
-- Dữ liệu được một job trước đó xuất ra để các node sau sử dụng, trong khả năng hỗ trợ của AWX/Controller.
+- Variables from inventory / `group_vars` / `host_vars`.
+- Job Template extra vars.
+- Variables passed at workflow launch via **surveys** or allowed launch parameters.
+- Data emitted by an earlier job for downstream nodes, within AWX/Controller's supported mechanics.
 
-Một cách thông dụng để truyền **metadata không nhạy cảm** từ playbook là dùng **ansible.builtin.set_stats** với dữ liệu workflow có thể lưu dưới dạng job artifacts:
+A common way to pass **non-sensitive metadata** from a playbook is **`ansible.builtin.set_stats`**, which workflows can carry as job artifacts:
 
 ~~~yaml
-- name: Công bố metadata của bản phát hành
+- name: Publish release metadata
   ansible.builtin.set_stats:
     data:
       verified_release: "{{ requested_release }}"
@@ -405,206 +405,206 @@ Một cách thông dụng để truyền **metadata không nhạy cảm** từ p
     aggregate: false
 ~~~
 
-Các giá trị từ **set_stats** có thể được Controller sử dụng làm **artifacts** và chuyển tiếp theo các nhánh workflow theo khả năng của phiên bản đang dùng. Tuy nhiên, **không giả định mọi biến hoặc mọi kết quả register tự động được truyền sang Job Template khác**. Phải kiểm tra cách Controller hợp nhất workflow extra vars, artifacts, survey và các nguồn trùng khóa trên phiên bản thực tế.
+Values from **set_stats** can be picked up by Controller as **artifacts** and forwarded down workflow branches depending on version capabilities. However, **never assume arbitrary variables or `register` outputs automatically flow to other Job Templates**. Test how your Controller version merges workflow extra vars, artifacts, surveys, and colliding keys.
 
-### Quy tắc đặt biến
+### Variable sourcing rules
 
-| Loại biến | Nguồn nên dùng | Ví dụ |
+| Variable type | Recommended source | Example |
 | --- | --- | --- |
-| Target environment | Cấu hình workflow/JT đã được duyệt | production |
-| Host scope | Inventory và Limit cố định hoặc được kiểm soát | app_canary |
-| Release ID | Artifact/build metadata được phê duyệt | 1.8.3 |
-| Config revision | Project SCM revision hoặc manifest được chốt | Git SHA |
-| Metadata kết quả test | set_stats hoặc hệ thống báo cáo | verified_release |
-| Mật khẩu/token | Credential manager/Vault | Không đưa vào survey hoặc set_stats |
+| Target environment | Approved workflow/JT configuration | production |
+| Host scope | Fixed or strictly controlled Inventory and Limit | app_canary |
+| Release ID | Approved artifact/build metadata | 1.8.3 |
+| Config revision | Pinned Project SCM revision or manifest | Git SHA |
+| Test result metadata | `set_stats` or reporting system | verified_release |
+| Passwords / tokens | Credential manager / Vault | Never place in surveys or `set_stats` |
 
-Biến **requested_release** là metadata có thể truyền qua survey, nhưng không nên cho phép người launch nhập tùy ý một version chưa được phát hành. Cần đối chiếu nó với artifact/commit được phê duyệt.
+`requested_release` can be passed via survey, yet callers should not be allowed to type arbitrary unreleased versions. Cross-check it against approved artifacts/commits.
 
-**Không dùng set_stats để chia sẻ secret.** Artifacts có thể xuất hiện trong dữ liệu job, API, log hoặc các node tiếp theo. Credential nhạy cảm phải được cấp theo từng Job Template và phạm vi môi trường.
+**Never use `set_stats` to share secrets.** Artifacts can appear in job metadata, APIs, logs, or downstream nodes. Sensitive credentials must be scoped and injected per Job Template and environment.
 
-### Biến ghi đè có thể phá vỡ một cổng kiểm tra
+### Overridden variables can defeat a check gate
 
-Giả sử inventory production khai báo **deploy_environment: production**, nhưng user được quyền nhập **deploy_environment** qua survey với giá trị khác. Cần kiểm tra **variable precedence**, giới hạn biến có thể nhập và đặt một nguồn kỳ vọng độc lập. Nếu cả **expected_environment** và **deploy_environment** đều do cùng người nhập và không được xác minh, assert đơn giản có thể PASS sai.
+Suppose the production inventory sets `deploy_environment: production`, yet a user can override `deploy_environment` via a survey. Review **variable precedence**, restrict survey-exposed variables, and establish an independent source of expectation. If both `expected_environment` and `deploy_environment` come from the same unverified caller, a simple assertion can falsely PASS.
 
-## 12. Phân quyền: ai được tạo, launch, approve và xem kết quả?
+## 12. Permissions: who can create, launch, approve, and view results?
 
-AWX/Controller cung cấp khả năng quản lý users, teams, organizations và quyền trên những tài nguyên như inventory, credentials, Job Template và workflow. Cấu hình RBAC cụ thể phụ thuộc phiên bản và mô hình tổ chức, nhưng nguyên tắc cần giữ là **least privilege**.
+AWX/Controller lets you manage users, teams, organizations, and permissions across inventories, credentials, Job Templates, and workflows. Exact RBAC configuration depends on version and organizational structure, while the guiding principle remains **least privilege**.
 
-| Vai trò vận hành | Quyền cần thiết | Không nên cấp mặc định |
+| Operational role | Required permissions | Should not receive by default |
 | --- | --- | --- |
-| Developer | Xem/test playbook và workflow lab, mở PR | Quản lý credentials production |
-| Release operator | Launch workflow được ủy quyền, xem tiến độ | Sửa mọi Project hoặc secret |
-| Production approver | Quyền thực hiện approval theo policy | Tùy ý sửa playbook, tự cấp credential |
-| Platform admin | Quản trị controller/EE/credentials có kiểm toán | Dùng admin cho mọi lượt deployment thường ngày |
-| Auditor | Xem metadata, kết quả, lịch sử phù hợp | Giải mã Vault hoặc lấy SSH key |
+| Developer | View/test playbooks and lab workflows, open PRs | Manage production credentials |
+| Release operator | Launch authorized workflows, monitor progress | Edit arbitrary Projects or secrets |
+| Production approver | Approve per policy | Arbitrarily edit playbooks or grant themselves credentials |
+| Platform admin | Audited controller/EE/credential administration | Use admin for routine daily deployments |
+| Auditor | View appropriate metadata, results, history | Decrypt Vault or read SSH keys |
 
-**Nút approval không tự bảo vệ được một JT production đang cho phép người khác launch trực tiếp.** Phải rà soát quyền launch của **JT-Deploy-Canary**, **JT-Deploy-Remaining**, quyền sửa workflow, credentials và inventory. Nếu một operator có thể bỏ qua Approval bằng cách chạy JT production trực tiếp, workflow không còn là cổng bắt buộc.
+**An approval node does not protect a production JT that anyone can launch directly.** Audit launch permissions on **JT-Deploy-Canary**, **JT-Deploy-Remaining**, workflow edit rights, credentials, and inventories. If an operator can bypass Approval by running the production JT directly, the workflow is no longer a mandatory gate.
 
-Các biện pháp hữu ích:
+Effective safeguards:
 
-- Chỉ cấp quyền sửa workflow cho nhóm quản trị quy trình.
-- Cấu hình nhóm được phép approve theo trách nhiệm production.
-- Dùng credential staging và production riêng, không tái sử dụng tài khoản có quyền quá rộng.
-- Giới hạn host group và các prompts như Inventory, Credentials, Limit, Job Tags, Variables.
-- Lưu audit trail về ai đã launch, ai approve/deny, khi nào và cho revision nào.
-- Áp dụng quy tắc review cho Project SCM, roles, playbooks và Execution Environment.
-- Không tự suy ra quyền của Controller có thể thay thế IAM/SSH/sudo/RBAC ở hệ thống đích; phải kiểm soát cả hai lớp.
+- Restrict workflow editing to process administrators.
+- Configure authorized approver groups matching production accountability.
+- Separate staging and production credentials; never reuse overly broad accounts.
+- Constrain host groups and prompts (Inventory, Credentials, Limit, Job Tags, Variables).
+- Maintain audit trails of who launched, who approved/denied, when, and for which revision.
+- Enforce code review on Project SCM, roles, playbooks, and Execution Environments.
+- Never assume Controller permissions replace target-side IAM/SSH/sudo/RBAC; govern both layers.
 
-### Phê duyệt không nên trở thành hình thức
+### Approvals should never become rubber stamps
 
-Thông tin hiển thị trước khi approve nên có:
+Information presented before approving should include:
 
-- PR/change request và mục tiêu nghiệp vụ.
-- **Project SCM commit** hoặc release manifest không thể thay đổi trong lúc duyệt.
-- Inventory, host list dự kiến, canary/remaining group.
-- Kết quả staging và preflight, kế hoạch check/diff an toàn.
-- Credential/Execution Environment được sử dụng ở mức ID/nguồn, không hiển thị secret.
-- Kế hoạch rollback và người trực sự cố.
+- PR/change request and business objective.
+- **Project SCM commit** or release manifest locked against changes during approval.
+- Inventory, expected host list, canary/remaining groups.
+- Staging and preflight results, plus safe check/diff plans.
+- Credential/Execution Environment IDs/sources (no secrets displayed).
+- Rollback plan and on-call responder.
 
-Nếu bằng chứng này đã cũ, cần chạy lại những kiểm tra dễ bị drift sau approval trước khi apply.
+If that evidence has gone stale, re-run drift-sensitive checks after approval before applying changes.
 
-## 13. Notifications, quan sát workflow và lưu bằng chứng
+## 13. Notifications, workflow visibility, and evidence retention
 
-Một workflow chỉ hữu ích nếu người vận hành tìm được **node đang chạy**, **node lỗi**, **lý do**, và **job nào đã thực sự tác động lên host**.
+A workflow is useful only when operators can find **which node is running**, **which node failed**, **why**, and **which jobs actually touched hosts**.
 
-Trong giao diện AWX/Controller, nên kiểm tra:
+In the AWX/Controller UI, inspect:
 
-- **Workflow job status:** tổng quan lượt chạy.
-- **Graph/Visualizer runtime:** node nào success, failed, canceled, skipped hoặc waiting for approval.
-- **Child job details:** stdout đã lọc, task/module, host, changed/failed/unreachable.
-- **Job events:** lỗi cụ thể, host bị ảnh hưởng, timestamp.
-- **Approval event:** người quyết định, thời điểm và trạng thái.
-- **Notifications:** cảnh báo khi workflow/job kết thúc theo trạng thái được cấu hình.
+- **Workflow job status:** high-level run state.
+- **Graph / Visualizer runtime:** which nodes succeeded, failed, were canceled, skipped, or await approval.
+- **Child job details:** redacted stdout, tasks/modules, hosts, changed/failed/unreachable.
+- **Job events:** exact failures, affected hosts, timestamps.
+- **Approval event:** decision maker, timestamp, and outcome.
+- **Notifications:** alerts emitted on configured workflow/job completion states.
 
-### Bản ghi tối thiểu của một đợt rollout
+### Minimum rollout record
 
-| Trường | Giá trị cần ghi |
+| Field | Value to capture |
 | --- | --- |
-| Workflow job ID | Định danh lượt chạy |
-| Project revision | Commit được dùng bởi các node quan trọng |
-| Inventory/revision | Danh sách host và nguồn biến |
-| Execution Environment | Image/version hoặc digest được thử |
-| Requested release | Version hoặc artifact digest đã phê duyệt |
-| Approval | Người duyệt, trạng thái, thời điểm |
-| Host scope | Canary và remaining |
-| Post-check | Health, version, checksum cấu hình |
-| Failure handling | Node lỗi, triage/rollback status |
+| Workflow job ID | Run identifier |
+| Project revision | Commit used by critical nodes |
+| Inventory / revision | Host list and variable sources |
+| Execution Environment | Tested image/version or digest |
+| Requested release | Approved version or artifact digest |
+| Approval | Approver, status, timestamp |
+| Host scope | Canary and remaining |
+| Post-check | Health, version, config checksum |
+| Failure handling | Failed node, triage/rollback status |
 | Final decision | Passed / failed / canceled / manual intervention |
 
-Không nên lưu **Vault password**, SSH key, token, hoặc output chứa cấu hình nhạy cảm trong file manifest hoặc thông báo. Các artifact và lịch sử job cần có retention và quyền truy cập phù hợp với chính sách của tổ chức.
+Never store **Vault passwords**, SSH keys, tokens, or secret-bearing config outputs in manifests or notifications. Configure retention and access controls on artifacts and job history per organizational policy.
 
-### Cơ chế thông báo không thay thế giám sát
+### Notifications do not replace monitoring
 
-Một node **JT-Notify-Failure** có thể không chạy nếu Controller hoặc đường truyền thông báo bị lỗi. Với môi trường quan trọng, nên có thêm giám sát ngoài luồng cho tình trạng controller, runner, workflow bị treo hoặc approval chờ quá lâu. Không coi “không nhận thông báo lỗi” là bằng chứng deployment thành công.
+A **JT-Notify-Failure** node might not run if the Controller or notification channel fails. For critical environments, add out-of-band monitoring for controller/runner health, stalled workflows, and overdue approvals. Never equate "no failure alert arrived" with "deployment succeeded."
 
-## 14. Kiểm thử đồ thị trong lab trước khi đưa vào production
+## 14. Testing graphs in a lab before production
 
-Không nên thử workflow lỗi lần đầu trên production. Tạo một workflow lab dùng **Job Templates giả lập**, không kết nối hạ tầng thật, để kiểm tra các đường chuyển tiếp.
+Never test workflow failure paths for the first time in production. Build a lab workflow using **mock Job Templates** that touch zero real infrastructure to verify graph transitions.
 
-### 14.1. Node mô phỏng success
+### 14.1. Mock success node
 
-Một playbook chỉ kiểm tra điều kiện vô hại:
+A harmless assertion-only playbook:
 
 ~~~yaml
 ---
-- name: Giả lập một node thành công
+- name: Simulate a successful node
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Xác nhận lab đang chạy
+    - name: Confirm lab mode is active
       ansible.builtin.assert:
         that:
           - lab_mode | default(false) | bool
-        fail_msg: Chỉ chạy workflow test khi lab_mode=true.
+        fail_msg: Run test workflow only when lab_mode=true.
 ~~~
 
-### 14.2. Node mô phỏng failure
+### 14.2. Mock failure node
 
 ~~~yaml
 ---
-- name: Giả lập một node thất bại có kiểm soát
+- name: Simulate a controlled failing node
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Chủ động thất bại
+    - name: Intentionally fail
       ansible.builtin.fail:
         msg: SIMULATED_FAILURE_ONLY
 ~~~
 
-Đây là mã thử nghiệm có chủ đích; không đưa JT này vào workflow triển khai production.
+This is strictly test code; never wire this JT into production deployment workflows.
 
-### 14.3. Ma trận kiểm thử
+### 14.3. Test matrix
 
-| Tình huống | Kết quả mong đợi | Điều cần xác nhận trong UI |
+| Scenario | Expected result | What to verify in the UI |
 | --- | --- | --- |
-| Preflight PASS | Deploy lab được kích hoạt | Chỉ nhánh Success chạy |
-| Preflight FAIL | Deploy lab không được kích hoạt | Nhánh Failure chạy, rollout dừng |
-| Deploy PASS, Verify FAIL | Không sang bước tiếp | Verify FAILED và có báo cáo lỗi |
-| Approval APPROVED | Bước được bảo vệ mới được phép chạy | Có dấu vết người duyệt |
-| Approval DENIED | Không chạy production | Hành vi nhánh từ chối đúng chính sách |
-| Approval TIMEOUT | Không tự approve | Trạng thái chờ/hết hạn được xử lý |
-| Always link từ một node | Có thể chạy khi node nguồn hoàn tất | Không nhầm với chờ toàn bộ workflow |
-| Có hai parent | Convergence đúng All/Any theo thiết kế | Không mở bước quan trọng quá sớm |
-| Failure handler PASS | Không giả định rollout đã PASS | Trạng thái tổng/child jobs được đối chiếu |
-| Canceled workflow | Không còn apply job tiếp tục ngoài dự kiến | Rà cơ chế hủy và job đã bắt đầu |
+| Preflight PASS | Lab deploy triggers | Only Success branch runs |
+| Preflight FAIL | Lab deploy does not trigger | Failure branch runs, rollout stops |
+| Deploy PASS, Verify FAIL | Does not proceed | Verify FAILED and failure report runs |
+| Approval APPROVED | Protected step becomes eligible | Approver trail recorded |
+| Approval DENIED | Production does not run | Denied branch handles per policy |
+| Approval TIMEOUT | Does not auto-approve | Pending/expired state handled properly |
+| Always link from one node | May run once source node finishes | Do not confuse with waiting for whole workflow |
+| Two parents | Convergence behaves as All/Any per design | Critical step does not open early |
+| Failure handler PASS | Do not assume rollout PASSED | Aggregate and child statuses cross-checked |
+| Canceled workflow | No unexpected apply jobs continue | Cancel mechanics and in-flight jobs checked |
 
-**Chỉ khi các nhánh đã được quan sát như mong đợi** mới áp dụng thiết kế vào workflow production. Việc kiểm thử một đồ thị lab cũng giúp kiểm tra sự khác biệt của phiên bản AWX/Controller về approval, convergence và kết quả cuối.
+**Only once branches behave as expected** should you promote the design to impactful environments. Testing a lab graph also surfaces AWX/Controller version quirks around approvals, convergence, and final status.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Sai sót | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Nối Deploy Remaining trực tiếp từ Deploy Canary Success | Canary chưa được hậu kiểm đã rollout tiếp | Nối qua Verify Canary Success |
-| Nối production từ nhánh Always | Chạy dù staging/preflight lỗi | Dùng Success của gate bắt buộc |
-| Approval đặt sau Deploy Production | Phê duyệt không còn chặn thay đổi | Đặt trước mọi job ghi production |
-| Không cấu hình quyền approver | Người không đúng trách nhiệm có thể approve | Rà RBAC, policy và lịch sử quyết định |
-| Ai cũng có thể launch JT production trực tiếp | Bỏ qua workflow approval | Giới hạn quyền launch ở cấp JT và workflow |
-| Failure handler Success được xem là deployment Success | Che lỗi của node chính | Tách trạng thái thông báo khỏi trạng thái hạ tầng |
-| Không chốt project revision | Node dùng source khác nhau | Pin và kiểm tra SCM revision/release |
-| JT canary không cố định Limit | Có thể tác động toàn bộ production | Khóa host scope và kiểm tra list-hosts |
-| Survey cho nhập arbitrary extra vars | Ghi đè biến/chính sách quan trọng | Giới hạn survey và xác minh ở preflight |
-| Dùng chung credential staging/prod | Phá ranh giới quyền môi trường | Tách credentials, inventory và runner |
-| Song song nhưng không kiểm tra convergence | Approval có thể được mở sớm | Chọn All/Any có chủ đích, test lab |
-| Approval chờ lâu rồi deploy với preflight cũ | Inventory/secret đã drift | Chạy lại production preflight sau approval |
-| Retry không giới hạn, ignore_errors ở gate | Lỗi bị che hoặc rollout treo | Giữ FAIL rõ và retry có giới hạn |
-| Job stdout chứa secret | Rò rỉ thông tin qua Controller | no_log, Vault, quyền đọc job events |
-| Tự rollback mọi failure | Có thể phá dữ liệu/stateful service | Thiết kế rollback có điều kiện và hậu kiểm |
-| Chỉ nhìn màu node cuối | Bỏ qua child job/host lỗi | Xem chi tiết graph và verification evidence |
+| Wiring Deploy Remaining directly from Deploy Canary Success | Rolls out before canary is verified | Route through Verify Canary Success |
+| Wiring production from an Always branch | Runs even if staging/preflight failed | Require Success from mandatory gates |
+| Placing Approval after Deploy Production | Approval no longer blocks changes | Place before any production write job |
+| Leaving approver permissions unconfigured | Unauthorized users could approve | Audit RBAC, policies, and decision logs |
+| Allowing direct launch of production JTs | Bypasses workflow approval | Restrict launch permissions at JT and workflow levels |
+| Treating Failure handler Success as deployment Success | Masks failure of primary node | Separate alert job status from infrastructure state |
+| Leaving project revision unpinned | Nodes run mismatched source commits | Pin and verify SCM revisions/releases |
+| Leaving Limit unlocked on canary JT | Can affect all of production | Lock host scope and verify `--list-hosts` |
+| Letting survey accept arbitrary extra vars | Overrides critical variables/policies | Narrow surveys and validate at preflight |
+| Sharing staging/prod credentials | Breaks environment isolation | Separate credentials, inventories, and runners |
+| Using parallel branches without checking convergence | Approval may open prematurely | Choose All/Any intentionally and test in lab |
+| Long-waiting approval followed by stale preflight | Inventory/secrets drifted | Re-run production preflight after approval |
+| Unlimited retries or `ignore_errors` on gates | Hides errors or stalls rollout | Keep FAIL loud and bound retries |
+| Secrets printed in job stdout | Data leak via Controller | `no_log`, Vault, and restricted job-event read access |
+| Auto-rolling back every failure | Can corrupt data/stateful services | Design conditional rollback with post-checks |
+| Checking only final node color | Misses failed child jobs/hosts | Inspect full graph and verification evidence |
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-**Bài 1 — Đọc nhánh.** Một Workflow có **Preflight — Success → Deploy**, **Preflight — Failure → Notify** và **Preflight — Always → Audit**. Nếu Preflight FAIL, node nào có thể chạy và node nào không được phép chạy? Tại sao Audit không chứng minh toàn workflow hoàn tất?
+**Exercise 1 — Reading branches.** A Workflow has **Preflight — Success → Deploy**, **Preflight — Failure → Notify**, and **Preflight — Always → Audit**. If Preflight FAILS, which nodes may run and which must not? Why does Audit not prove the entire workflow finished?
 
-**Bài 2 — Thiết kế phát hành.** Vẽ Workflow gồm Deploy Staging, Verify Staging, Approval, Preflight Prod, Deploy Canary, Verify Canary, Deploy Remaining, Verify All và Failure Report. Gắn nhãn cụ thể **Success/Failure** cho từng cạnh.
+**Exercise 2 — Release design.** Sketch a Workflow with Deploy Staging, Verify Staging, Approval, Preflight Prod, Deploy Canary, Verify Canary, Deploy Remaining, Verify All, and Failure Report. Label every edge explicitly with **Success/Failure**.
 
-**Bài 3 — Phê duyệt.** Approval được mở lúc 10:00 nhưng không ai phản hồi cho đến khi quá hạn. Hãy xác định các bước production được phép chạy, cách xử lý timeout và vì sao cần rà lại preflight sau một lần chờ lâu.
+**Exercise 3 — Approval.** Approval opens at 10:00 and receives no response before expiring. Determine which production steps are permitted, how to handle the timeout, and why preflight must re-run after a long wait.
 
-**Bài 4 — Preflight sai.** Một playbook preflight dùng **ignore_errors: true** cho task assert, sau đó job thành công. Phân tích vì sao nhánh Failure không chạy và sửa thiết kế để pipeline thất bại khi biến production sai.
+**Exercise 4 — Flawed preflight.** A preflight playbook sets **ignore_errors: true** on an assert task, causing the job to succeed. Analyze why the Failure branch did not run and fix the design so the pipeline fails on bad production variables.
 
-**Bài 5 — Convergence.** Staging chạy hai phép kiểm tra song song: Verify HTTP và Verify Database. Đề xuất quy tắc hội tụ trước Approval và giải thích hậu quả nếu chọn kiểu chỉ cần một parent PASS.
+**Exercise 5 — Convergence.** Staging runs two parallel checks: Verify HTTP and Verify Database. Propose a convergence rule before Approval and explain the consequence of choosing Any-parent PASS.
 
-**Bài 6 — RBAC.** Một operator không có quyền approve nhưng có thể launch **JT-Deploy-Remaining** trực tiếp. Hãy đề xuất các thay đổi RBAC ở cấp workflow, Job Template, inventory, credential và runner để approval không bị bỏ qua.
+**Exercise 6 — RBAC.** An operator lacks approval rights yet can launch **JT-Deploy-Remaining** directly. Propose RBAC adjustments across workflow, Job Template, inventory, credentials, and runners so approval cannot be bypassed.
 
-**Bài 7 — Artifact và version.** Một job staging dùng **set_stats** để công bố **verified_release**. Hãy thiết kế bước kiểm tra ở job production sao cho release khớp artifact đã duyệt, không lấy kỳ vọng từ chính version runtime của ứng dụng.
+**Exercise 7 — Artifacts and versions.** A staging job uses **set_stats** to publish **verified_release**. Design a production job check verifying the release matches the approved artifact rather than reading its expectation from the app's own runtime version.
 
-**Bài 8 — Nhánh lỗi.** Verify Canary FAIL vì HTTP 503, nhưng JT-Failure-Report gửi thông báo thành công. Giải thích vì sao không được chuyển sang Deploy Remaining và cần ghi những bằng chứng nào để phục vụ triage hoặc rollback.
+**Exercise 8 — Failure branch.** Verify Canary FAILS with HTTP 503, yet JT-Failure-Report sends the alert cleanly. Explain why the flow must not move to Deploy Remaining and list what evidence to record for triage or rollback.
 
-**Bài 9 — Drift sau approval.** Từ lúc được phê duyệt đến lúc chạy production, group_vars bị thay đổi. Hãy nêu những bước phải thực thi lại và cách dùng Git commit, inventory revision, EE digest để giữ kết quả kiểm tra có ý nghĩa.
+**Exercise 9 — Post-approval drift.** Between approval and production execution, `group_vars` changes. List which steps must re-run and how Git commit, inventory revision, and EE digest keep verification meaningful.
 
-**Bài 10 — Thử đồ thị.** Dùng các playbook giả lập success/failure trong lab để kiểm tra các nhánh và approval timeout. Lập bảng PASS/FAIL của từng kịch bản và xác định điều kiện được phép công bố workflow sẵn sàng cho production.
+**Exercise 10 — Graph testing.** Use mock success/failure playbooks in a lab to test branches and approval timeouts. Build a PASS/FAIL table per scenario and define criteria to promote the workflow to production.
 
-## 17. Ghi nhớ khi thiết kế workflow AWX/Controller
+## 17. Key takeaways when designing AWX/Controller workflows
 
-- **Job Template chạy một công việc; Workflow Job Template điều phối các công việc bằng đồ thị điều kiện.**
-- **On Success** dùng cho những bước tiếp theo được phép khi gate đạt; **On Failure** dùng để xử lý lỗi; **Always** không mặc nhiên là “finally” sau mọi nhánh.
-- **Approval phải đứng trước công việc ghi production**, có phân quyền và timeout; deny, timeout hoặc cancel không được xem là phê duyệt.
-- **Verify sau Deploy** là cổng bắt buộc. Playbook Success không chứng minh ứng dụng healthy, đúng phiên bản hay cấu hình thực tế đã phù hợp.
-- **Một job báo lỗi thành công không xóa thất bại của deployment.** Theo dõi cả graph, từng child job và các tiêu chí nghiệp vụ.
-- **Preflight production phải chạy sát lúc apply**, đặc biệt sau thời gian chờ phê duyệt, với inventory, host scope, commit và biến được kiểm soát.
-- **Kiểm soát RBAC cả ở Job Template, workflow, credentials và runner.** Không để quyền launch trực tiếp vô hiệu hóa cổng approval.
-- **Dùng Vault và credential manager**, không truyền secrets qua survey, set_stats, log hay manifest.
-- **Test riêng các nhánh success/failure/approval/convergence trong lab**, sau đó mới áp dụng cho môi trường có tác động.
+- **Job Templates run a single job; Workflow Job Templates orchestrate jobs via a conditional graph.**
+- **On Success** advances when gates pass; **On Failure** handles errors; **Always** does not automatically act as a workflow-wide "finally."
+- **Approval must precede production write jobs**, with RBAC and timeouts; deny, timeout, and cancel never count as approval.
+- **Post-deploy Verify is a mandatory gate.** Playbook Success does not prove the app is healthy, running the right version, or properly configured.
+- **A successful failure-report job does not erase a failed deployment.** Inspect the full graph, child jobs, and business criteria.
+- **Production preflight must run close to apply time**, especially after approval waits, against controlled inventories, host scopes, commits, and variables.
+- **Enforce RBAC across Job Templates, workflows, credentials, and runners.** Never let direct launch rights bypass approval gates.
+- **Use Vault and credential managers**; never pass secrets via surveys, `set_stats`, logs, or manifests.
+- **Test success/failure/approval/convergence branches independently in a lab** before applying to live environments.
 
-Khi được xây dựng đúng, workflow AWX/Controller biến một loạt thao tác Ansible rời rạc thành chuỗi có kiểm tra, phê duyệt, phạm vi rõ ràng và bằng chứng có thể truy vết. Mục tiêu không chỉ là “chạy xong playbook”, mà là **chỉ cho phép bước tiếp theo khi các điều kiện an toàn và kết quả thực tế đã được xác nhận**.
+When built cleanly, AWX/Controller workflows turn scattered Ansible commands into a controlled chain with checks, approvals, clear scopes, and traceable evidence. The goal is not merely "finishing the playbook," but **advancing to the next step only after safety conditions and real outcomes are verified**.

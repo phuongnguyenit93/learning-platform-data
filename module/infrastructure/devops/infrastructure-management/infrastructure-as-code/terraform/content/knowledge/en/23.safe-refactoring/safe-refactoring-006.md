@@ -1,23 +1,23 @@
-# Phân biệt bỏ quản lý bằng state rm hoặc removed block với hủy tài nguyên
+# Distinguishing Unmanaging via state rm or removed Block From Resource Destruction
 
-## 1. Bỏ quản lý và hủy tài nguyên là hai hành động khác nhau
+## 1. Unmanaging and Destroying Resources Are Two Different Actions
 
-Terraform dùng state để ghi nhận những resource instance mà một cấu hình đang quản lý. Khi muốn Terraform ngừng quản lý một tài nguyên, có thể gỡ liên kết giữa địa chỉ resource trong state và đối tượng thực tế. Hành động này thường được gọi là *forget* hoặc bỏ quản lý.
+Terraform uses state to record which resource instances a configuration manages. When you want Terraform to stop managing a resource, you can remove the link between the resource address in state and the real object. This action is commonly called *forgetting* or unmanaging.
 
-Bỏ quản lý không đồng nghĩa với hủy tài nguyên trên cloud. Ví dụ, nếu gỡ một EC2 instance khỏi state mà không yêu cầu provider xóa nó, máy ảo vẫn tồn tại trong AWS. Terraform chỉ không còn theo dõi máy đó qua state hiện tại.
+Unmanaging does not mean destroying the resource in the cloud. For example, if you remove an EC2 instance from state without asking the provider to delete it, the virtual machine continues to exist in AWS. Terraform simply no longer tracks that machine via the current state.
 
-Ngược lại, hủy tài nguyên là thao tác Terraform gọi provider để xóa đối tượng thực tế. Khi một resource bị loại khỏi cấu hình nhưng vẫn còn trong state, plan thường đề xuất destroy để đưa hạ tầng về đúng cấu hình.
+Conversely, destroying a resource is an operation where Terraform calls the provider to delete the actual object. When a resource is removed from configuration while still in state, the plan usually proposes destroying it to bring infrastructure in line with configuration.
 
-Hai cách phổ biến để bỏ quản lý mà giữ đối tượng thực tế là:
+Two common ways to stop managing while keeping the actual object are:
 
-- `terraform state rm`: lệnh CLI gỡ địa chỉ resource khỏi state ngay khi lệnh thành công.
-- `removed` block với `lifecycle { destroy = false }`: khai báo việc ngừng quản lý trong HCL, sau đó review plan và apply để gỡ địa chỉ khỏi state mà không xóa đối tượng.
+- `terraform state rm`: a CLI command that removes the resource address from state as soon as the command succeeds.
+- `removed` block with `lifecycle { destroy = false }`: declaring cessation of management in HCL, then reviewing the plan and applying to remove the address from state without deleting the object.
 
-Chọn đúng cách rất quan trọng. Nếu nhầm bỏ quản lý với destroy, tài nguyên có thể bị xóa ngoài ý muốn. Nếu nhầm destroy với bỏ quản lý, tài nguyên có thể tiếp tục tồn tại mà không còn được kiểm soát hoặc giám sát bởi Terraform.
+Choosing the right method is critical. Confusing unmanaging with destroy can accidentally delete resources. Confusing destroy with unmanaging can leave resources running without control or monitoring by Terraform.
 
-## 2. Terraform quản lý mối liên hệ giữa cấu hình, state và hạ tầng
+## 2. How Terraform Manages the Relationship Between Configuration, State, and Infrastructure
 
-Có thể hình dung ba thành phần:
+Think of the three components:
 
 ```mermaid
 flowchart LR
@@ -28,84 +28,84 @@ flowchart LR
   R -->|provider refresh/read| P
 ```
 
-- **Configuration** mô tả trạng thái mong muốn, chẳng hạn `aws_instance.app`.
-- **State** lưu địa chỉ Terraform và thông tin liên kết tới đối tượng thực tế.
-- **Remote object** là tài nguyên do provider quản lý trên nền tảng cloud hoặc dịch vụ bên ngoài.
+- **Configuration** describes the desired state, such as `aws_instance.app`.
+- **State** stores the Terraform address and linking information to the actual object.
+- **Remote object** is the resource managed by the provider on a cloud platform or external service.
 
-Khi Terraform còn cả khai báo resource và state binding, nó có thể so sánh cấu hình, state và dữ liệu đọc từ provider. Khi bỏ binding khỏi state, Terraform không còn biết resource đó thuộc quyền quản lý của địa chỉ cũ.
+As long as Terraform has both the resource declaration and the state binding, it can compare configuration, state, and data read from the provider. Once the binding is removed from state, Terraform no longer knows that the resource belongs under the old address's management.
 
-Nếu resource block vẫn còn trong cấu hình sau khi bị gỡ khỏi state, plan có thể đề xuất tạo một instance mới tại địa chỉ đó. Nếu resource block đã được loại khỏi cấu hình và state binding cũng được gỡ, Terraform không còn đề xuất destroy đối tượng đó vì state không còn ghi nhận nó.
+If the resource block remains in configuration after removal from state, the plan may propose creating a new instance at that address. If the resource block is removed from configuration and the state binding is also removed, Terraform no longer proposes destroying that object because state no longer tracks it.
 
-## 3. So sánh state rm, removed block và destroy
+## 3. Comparing state rm, removed Block, and destroy
 
-| Cách thực hiện | Thay đổi state | Xóa remote object | Có plan để review trước không? |
+| Method | Modifies state | Deletes remote object | Plan to review beforehand? |
 | --- | --- | --- | --- |
-| `terraform state rm ADDRESS` | Gỡ binding ngay khi lệnh thành công | Không | Có thể dry-run trước; lệnh thật là thao tác trực tiếp lên state |
-| `removed` với `destroy = false` | Gỡ binding khi apply plan | Không | Có, qua `terraform plan` |
-| `removed` mặc định hoặc `destroy = true` | Gỡ binding sau khi xử lý removal | Có, Terraform yêu cầu provider destroy | Có, qua `terraform plan` |
-| Xóa resource block khỏi cấu hình nhưng vẫn giữ binding trong state | Chưa gỡ binding trước plan | Thường có, plan đề xuất destroy | Có, nhưng đây là luồng hủy tài nguyên |
+| `terraform state rm ADDRESS` | Removes binding immediately on command success | No | Can dry-run first; real command operates directly on state |
+| `removed` with `destroy = false` | Removes binding when applying plan | No | Yes, via `terraform plan` |
+| `removed` default or `destroy = true` | Removes binding after processing removal | Yes, Terraform asks provider to destroy | Yes, via `terraform plan` |
+| Removing resource block from config while keeping binding in state | Binding not removed before plan | Usually yes, plan proposes destroy | Yes, though this is the resource destruction flow |
 
-Điểm quyết định của `removed` block là thuộc tính `lifecycle.destroy`. Nếu đặt `false`, Terraform quên resource nhưng giữ đối tượng thực tế. Nếu không đặt hoặc đặt `true`, hành vi mặc định là destroy tài nguyên khi áp dụng removal.
+The deciding point of a `removed` block is the `lifecycle.destroy` attribute. If set to `false`, Terraform forgets the resource while keeping the actual object. If omitted or set to `true`, default behavior is destroying the resource when applying removal.
 
-## 4. Dùng terraform state rm để bỏ quản lý
+## 4. Using terraform state rm to Unmanage
 
-`terraform state rm` xóa một hoặc nhiều địa chỉ khỏi state đang được Terraform sử dụng. Lệnh không gọi provider để xóa tài nguyên thực tế.
+`terraform state rm` deletes one or more addresses from the state Terraform is currently using. The command does not call the provider to delete the actual resource.
 
-Cú pháp:
+Syntax:
 
 ```bash
 terraform state rm ADDRESS
 ```
 
-Ví dụ một resource đơn:
+Example for a single resource:
 
 ```bash
 terraform state rm aws_instance.legacy
 ```
 
-Sau khi lệnh hoàn tất, địa chỉ `aws_instance.legacy` không còn trong state. EC2 instance tương ứng vẫn tồn tại trong AWS, nhưng Terraform không còn quản lý nó qua địa chỉ đó.
+After the command completes, address `aws_instance.legacy` is no longer in state. The corresponding EC2 instance still exists in AWS, but Terraform no longer manages it through that address.
 
-Có thể dùng `-dry-run` để xem những địa chỉ sẽ bị gỡ mà chưa thay đổi state:
+You can use `-dry-run` to preview addresses that would be removed without modifying state:
 
 ```bash
 terraform state rm -dry-run aws_instance.legacy
 ```
 
-Hãy kiểm tra output của dry-run và xác nhận đúng resource address trước khi chạy lệnh thật.
+Inspect the dry-run output and confirm the right resource address before running the real command.
 
-## 5. Chọn đúng địa chỉ resource instance
+## 5. Selecting the Exact Resource Instance Address
 
-Địa chỉ cần truyền cho `state rm` phải khớp với địa chỉ trong state. Với resource dùng `count` hoặc `for_each`, cần chỉ rõ instance nếu chỉ muốn bỏ quản lý một phần.
+The address passed to `state rm` must match the address in state. For resources using `count` or `for_each`, specify the instance if you only want to unmanage part of it.
 
-Resource dùng `count`:
+Resource using `count`:
 
 ```bash
 terraform state rm 'aws_instance.worker[1]'
 ```
 
-Resource dùng `for_each`:
+Resource using `for_each`:
 
 ```bash
 terraform state rm 'aws_instance.app["web"]'
 ```
 
-Resource nằm trong module:
+Resource inside a module:
 
 ```bash
 terraform state rm 'module.network.aws_subnet.private["app"]'
 ```
 
-Địa chỉ có thể bao gồm module path, resource type, tên resource và instance key/index. Nếu bỏ toàn bộ địa chỉ resource thay vì một instance, có thể gỡ nhiều binding hơn dự kiến. Trước khi thao tác, dùng:
+An address may include module path, resource type, resource name, and instance key/index. Removing the entire resource address instead of a single instance can drop more bindings than intended. Before operating, run:
 
 ```bash
 terraform state list
 ```
 
-Đối chiếu địa chỉ thực tế trong state và chỉ chọn đúng phạm vi cần bỏ quản lý. Dấu nháy đơn trong ví dụ shell giúp giữ nguyên dấu ngoặc và dấu nháy kép của key `for_each`; cách escape có thể khác nếu dùng PowerShell hoặc shell khác.
+Cross-check the actual addresses in state and select only the exact scope to unmanage. Single quotes in shell examples preserve brackets and double quotes in `for_each` keys; escaping syntax may vary in PowerShell or other shells.
 
-## 6. Điều gì xảy ra nếu resource block vẫn còn sau state rm?
+## 6. What Happens If the Resource Block Remains After state rm?
 
-Giả sử cấu hình vẫn có:
+Suppose configuration still contains:
 
 ```hcl
 resource "aws_instance" "legacy" {
@@ -114,24 +114,24 @@ resource "aws_instance" "legacy" {
 }
 ```
 
-Sau khi chạy:
+After running:
 
 ```bash
 terraform state rm aws_instance.legacy
 ```
 
-state không còn binding cho `aws_instance.legacy`, nhưng cấu hình vẫn yêu cầu resource đó tồn tại. Lần `terraform plan` tiếp theo có thể đề xuất tạo một EC2 instance mới để đáp ứng cấu hình.
+state no longer holds a binding for `aws_instance.legacy`, yet configuration still requires that resource to exist. The next `terraform plan` may propose creating a new EC2 instance to satisfy the configuration.
 
-Điều này có thể dẫn đến hai tình huống:
+This can lead to two situations:
 
-- Nếu nền tảng cho phép tạo thêm đối tượng, Terraform có thể tạo máy mới trong khi máy cũ vẫn tồn tại.
-- Nếu tên, địa chỉ hoặc thuộc tính phải duy nhất, thao tác tạo mới có thể thất bại vì đối tượng cũ vẫn chiếm định danh.
+- If the platform allows creating an additional object, Terraform may create a new machine while the old machine still exists.
+- If the name, address, or attribute must be unique, creation may fail because the old object still occupies that identifier.
 
-Vì vậy, khi mục tiêu là ngừng quản lý resource, cần loại bỏ hoặc thay thế resource block trong cấu hình cùng với thao tác gỡ binding. Không để cấu hình tiếp tục yêu cầu Terraform tạo một đối tượng mà nhóm đã quyết định giao cho hệ thống khác quản lý.
+Therefore, when the goal is stopping management of a resource, remove or replace the resource block in configuration alongside removing the binding. Do not leave configuration continuing to ask Terraform to create an object the team decided to hand over to another management system.
 
-## 7. Dùng removed block để bỏ quản lý theo quy trình khai báo
+## 7. Using removed Blocks to Unmanage Declaratively
 
-`removed` block cho phép mô tả việc loại một resource khỏi state trong HCL. Để giữ tài nguyên thực tế, đặt `destroy = false` trong lifecycle:
+The `removed` block lets you describe removing a resource from state in HCL. To keep the actual resource, set `destroy = false` in lifecycle:
 
 ```hcl
 removed {
@@ -143,15 +143,15 @@ removed {
 }
 ```
 
-Trong thay đổi này, resource block cũ `aws_instance.legacy` được bỏ khỏi cấu hình và thay bằng `removed` block. Khi chạy plan, Terraform thể hiện rằng resource sẽ không còn được quản lý trong state nhưng không bị hủy. Khi apply plan, binding được gỡ khỏi state và remote instance vẫn tồn tại.
+In this change, the old resource block `aws_instance.legacy` is removed from configuration and replaced with the `removed` block. When running plan, Terraform shows that the resource will no longer be managed in state but will not be destroyed. When applying the plan, the binding is removed from state and the remote instance continues to exist.
 
-`removed` block được hỗ trợ từ Terraform 1.7.0. Root module cần dùng phiên bản CLI tương thích. Đây là cách có thể review qua pull request, CI plan và approval trước khi thay đổi state.
+`removed` blocks have been supported since Terraform 1.7.0. The root module must use a compatible CLI version. This is an approach that can be reviewed via pull request, CI plan, and approval before altering state.
 
-Không giữ đồng thời resource block và `removed` block cho cùng địa chỉ như thể cả hai cùng quản lý một resource. Hãy dùng `removed` block thay cho khai báo resource cũ trong cấu hình của thay đổi migration.
+Do not keep both the resource block and a `removed` block for the same address as if both manage one resource. Use the `removed` block in place of the old resource declaration in the migration change's configuration.
 
-## 8. Hành vi mặc định của removed block là destroy
+## 8. Default Behavior of a removed Block Is Destroy
 
-Nếu không khai báo `lifecycle { destroy = false }`, `removed` block mặc định cho phép Terraform hủy tài nguyên:
+If `lifecycle { destroy = false }` is not declared, a `removed` block allows Terraform to destroy the resource by default:
 
 ```hcl
 removed {
@@ -159,12 +159,12 @@ removed {
 }
 ```
 
-Đây là một yêu cầu removal có destroy. Terraform sẽ lập kế hoạch hủy đối tượng theo hành vi provider, rồi loại binding khỏi state khi thao tác được áp dụng.
+This is a removal request with destroy. Terraform will plan to destroy the object per provider behavior, then remove the binding from state when the operation is applied.
 
-So sánh:
+Compare:
 
 ```hcl
-# Chỉ bỏ quản lý, giữ đối tượng thực tế
+# Unmanage only, keep the actual object
 removed {
   from = aws_instance.legacy
 
@@ -175,31 +175,31 @@ removed {
 ```
 
 ```hcl
-# Hủy đối tượng thực tế khi apply removal
+# Destroy the actual object when applying removal
 removed {
   from = aws_instance.legacy
 }
 ```
 
-Đọc kỹ plan để xác nhận hành vi. Không suy luận rằng mọi `removed` block đều giữ tài nguyên; thiếu `destroy = false` có thể dẫn đến hủy đối tượng.
+Read the plan carefully to confirm behavior. Do not assume every `removed` block keeps resources; omitting `destroy = false` can result in destroying the object.
 
-## 9. Quy trình dùng removed block an toàn
+## 9. Safe Workflow for Using removed Blocks
 
-Một quy trình có thể review được:
+A reviewable workflow:
 
-1. Xác nhận resource cần ngừng quản lý và lý do bàn giao.
-2. Xác nhận ai sẽ chịu trách nhiệm quản lý resource sau khi Terraform quên nó.
-3. Kiểm tra địa chỉ resource trong state bằng `terraform state list`.
-4. Xác nhận Terraform CLI từ phiên bản 1.7.0 trở lên.
-5. Xóa resource block cũ khỏi cấu hình và thêm `removed` block với `destroy = false`.
-6. Chạy `terraform fmt` và `terraform validate`.
-7. Chạy `terraform plan` và xác nhận plan không yêu cầu destroy đối tượng.
-8. Review thay đổi, approval theo môi trường và apply plan đã duyệt.
-9. Chạy `terraform state list` để xác nhận địa chỉ không còn trong state.
-10. Kiểm tra đối tượng vẫn tồn tại qua cloud inventory/API và xác nhận owner mới đã tiếp nhận.
-11. Lưu ticket, lý do, người phê duyệt và bằng chứng sau migration.
+1. Confirm the resource to unmanage and the reason for handoff.
+2. Confirm who will take responsibility for managing the resource after Terraform forgets it.
+3. Check the resource address in state with `terraform state list`.
+4. Confirm Terraform CLI is version 1.7.0 or newer.
+5. Delete the old resource block from configuration and add a `removed` block with `destroy = false`.
+6. Run `terraform fmt` and `terraform validate`.
+7. Run `terraform plan` and confirm the plan does not request destroying the object.
+8. Review changes, approve per environment policy, and apply the approved plan.
+9. Run `terraform state list` to confirm the address is no longer in state.
+10. Verify the object still exists via cloud inventory/API and confirm the new owner has taken over.
+11. Record the ticket, reason, approver, and post-migration evidence.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```hcl
 removed {
@@ -211,61 +211,61 @@ removed {
 }
 ```
 
-Sau apply, bucket vẫn tồn tại. Nhóm cần bảo đảm một quy trình khác chịu trách nhiệm về policy, encryption, lifecycle, backup, access và chi phí của bucket đó.
+After apply, the bucket still exists. The team must ensure another process takes responsibility for that bucket's policy, encryption, lifecycle, backup, access, and cost.
 
-## 10. Quy trình dùng terraform state rm an toàn
+## 10. Safe Workflow for Using terraform state rm
 
-`terraform state rm` thay đổi state ngay khi chạy, không đi qua chu trình plan/apply của một `removed` block. Vì vậy, cần có kiểm soát vận hành chặt hơn:
+`terraform state rm` alters state immediately when run, without going through the plan/apply cycle of a `removed` block. Therefore, tighter operational controls are needed:
 
-1. Dừng hoặc điều phối các pipeline và thao tác Terraform khác trên cùng state.
-2. Xác nhận đúng thư mục root module, backend và workspace.
-3. Chạy `terraform state list` để lấy đúng địa chỉ.
-4. Tạo backup state theo quy trình bảo mật.
-5. Chạy `terraform state rm -dry-run ADDRESS` để kiểm tra phạm vi.
-6. Chuẩn bị thay đổi cấu hình để resource block không còn yêu cầu quản lý đối tượng đó.
-7. Thực hiện lệnh `terraform state rm ADDRESS` trong cửa sổ thay đổi đã điều phối.
-8. Hoàn tất thay đổi cấu hình và không chạy plan ở trạng thái trung gian còn resource block nhưng đã mất state binding.
-9. Chạy plan sau khi cả state và cấu hình đã nhất quán.
-10. Xác minh remote object vẫn tồn tại và owner mới đã tiếp nhận.
+1. Pause or coordinate other pipelines and Terraform operations against the same state.
+2. Confirm the right root module directory, backend, and workspace.
+3. Run `terraform state list` to obtain the exact address.
+4. Create a state backup per security procedures.
+5. Run `terraform state rm -dry-run ADDRESS` to check scope.
+6. Prepare configuration changes so the resource block no longer requests managing that object.
+7. Execute `terraform state rm ADDRESS` within the coordinated change window.
+8. Complete configuration changes and do not run plan in the intermediate state where the resource block remains while the state binding is gone.
+9. Run plan after both state and configuration are consistent.
+10. Verify the remote object still exists and the new owner has taken over.
 
-Với state remote, Terraform thường dùng backend locking cho lệnh state nếu backend hỗ trợ. Không dùng `-lock=false` để né xung đột. Nếu không thể xác minh đúng state hoặc không thể ngăn thao tác đồng thời, dừng và điều phối lại.
+For remote state, Terraform normally uses backend locking for state commands if supported by the backend. Do not use `-lock=false` to bypass conflicts. If unable to verify the right state or prevent concurrent operations, stop and re-coordinate.
 
-## 11. Backup và bảo vệ state trước khi bỏ quản lý
+## 11. Backing Up and Protecting State Before Unmanaging
 
-Thao tác state có thể làm thay đổi cách Terraform nhận diện tài nguyên. Trước khi dùng `state rm` hoặc thực hiện migration, cần có bản backup phù hợp và biết cách phục hồi.
+State operations can alter how Terraform identifies resources. Before using `state rm` or executing a migration, have an appropriate backup and know how to restore it.
 
-Có thể lấy một bản sao state để kiểm tra:
+You can retrieve a copy of state for inspection:
 
 ```bash
 terraform state pull > state-before-removal.json
 ```
 
-Tệp state có thể chứa secret, dữ liệu kết nối và thông tin hạ tầng nhạy cảm. Lưu trong kho được mã hóa, giới hạn quyền truy cập và theo chính sách retention. Không commit vào repository hoặc đính kèm trong ticket công khai.
+State files can contain secrets, connection details, and sensitive infrastructure information. Store them in an encrypted repository/vault, restrict read access, and follow retention policies. Do not commit them to repositories or attach them to public tickets.
 
-Với backend có versioning, ghi nhận object version hoặc snapshot tương ứng theo quy trình của nền tảng. Backup phải thuộc đúng backend/workspace và cần được xác minh có thể đọc lại. Không sửa trực tiếp JSON state để thay cho các lệnh Terraform.
+For backends with versioning, record the corresponding object version or snapshot per platform procedures. Backups must belong to the right backend/workspace and must be verified readable. Do not directly edit state JSON as a substitute for Terraform commands.
 
-## 12. Bàn giao quyền quản lý cho hệ thống khác
+## 12. Handing Over Management Authority to Another System
 
-Bỏ resource khỏi state chỉ làm Terraform hiện tại ngừng quản lý nó. Điều đó không tự động đăng ký tài nguyên vào công cụ mới.
+Removing a resource from state only stops the current Terraform configuration from managing it. It does not automatically register the resource in the new tool.
 
-Nếu bàn giao cho một Terraform root module khác, cần phối hợp để tránh hai state cùng quản lý một remote object. Quy trình có thể gồm:
+If handing over to another Terraform root module, coordinate to avoid two states managing the same remote object. A workflow may include:
 
-- Xác định state nguồn và state đích.
-- Chọn thời điểm chuyển giao và ngăn các pipeline hai phía cùng thao tác.
-- Bỏ binding khỏi state nguồn theo quy trình đã chọn.
-- Import resource vào state đích bằng `import` block hoặc `terraform import` phù hợp.
-- Kiểm tra plan ở state đích để bảo đảm cấu hình khớp với đối tượng hiện hữu.
-- Xác nhận state nguồn không còn quản lý resource và state đích đã nhận quyền quản lý.
+- Identify source state and destination state.
+- Choose a handoff window and prevent pipelines on both sides from operating concurrently.
+- Remove the binding from the source state per the chosen procedure.
+- Import the resource into the destination state using an appropriate `import` block or `terraform import`.
+- Check the plan in the destination state to ensure configuration matches the existing object.
+- Confirm the source state no longer manages the resource and the destination state has assumed management.
 
-Nếu mục tiêu là đổi địa chỉ trong cùng một state, hãy xem xét `moved` block hoặc `terraform state mv` thay vì bỏ quản lý rồi import lại. Di chuyển địa chỉ trong cùng state thường giữ binding liên tục và tránh khoảng thời gian resource không được theo dõi.
+If the goal is changing the address within the same state, consider a `moved` block or `terraform state mv` instead of unmanaging and re-importing. Moving an address within the same state generally preserves binding continuity and avoids a window where the resource is untracked.
 
-Nếu bàn giao cho một hệ thống không phải Terraform, cần chỉ rõ nhóm sở hữu, công cụ quản lý, nguồn cấu hình chuẩn và cách phát hiện drift. Không để tài nguyên quan trọng rơi vào trạng thái không có chủ sở hữu.
+If handing over to a non-Terraform system, clearly specify the owning team, management tool, authoritative configuration source, and drift detection method. Do not leave critical resources in an ownerless state.
 
-## 13. Kiểm tra dependency trước khi bỏ quản lý
+## 13. Checking Dependencies Before Unmanaging
 
-Một resource có thể được resource khác tham chiếu qua thuộc tính. Khi bỏ resource khỏi state và cấu hình, các tham chiếu đó có thể không còn hợp lệ.
+One resource may be referenced by another resource via attributes. Removing a resource from state and configuration can invalidate those references.
 
-Ví dụ, một instance dùng output của module mạng:
+For example, an instance using a network module's resource:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -274,93 +274,93 @@ resource "aws_instance" "app" {
 }
 ```
 
-Nếu `aws_subnet.private` được bỏ khỏi module, cần thay thế cách lấy subnet ID bằng một data source, input variable hoặc module output từ hệ thống sở hữu mới. Không xóa resource block rồi để tham chiếu HCL bị lỗi.
+If `aws_subnet.private` is removed from the module, replace how the subnet ID is obtained with a data source, input variable, or module output from the new owning system. Do not delete the resource block and leave broken HCL references behind.
 
-Trước khi bỏ quản lý, kiểm tra:
+Before unmanaging, check:
 
-- Resource nào tham chiếu trực tiếp tới resource được gỡ?
-- Có `depends_on`, `replace_triggered_by` hoặc module output liên quan không?
-- Các resource phụ thuộc có cần tiếp tục tồn tại không?
-- Thông tin ID/ARN/endpoint sẽ được cung cấp từ đâu sau bàn giao?
-- Hệ thống quản lý mới có bảo đảm vòng đời và quyền truy cập tương đương không?
+- Which resources directly reference the resource being removed?
+- Are there related `depends_on`, `replace_triggered_by`, or module outputs?
+- Do dependent resources need to continue existing?
+- Where will ID/ARN/endpoint values be sourced after handoff?
+- Does the new management system guarantee equivalent lifecycle and access controls?
 
-Plan sau thay đổi phải được review để xác nhận các resource còn lại không bị replacement hoặc destroy ngoài dự kiến.
+The post-change plan must be reviewed to confirm remaining resources do not suffer unintended replacements or destruction.
 
-## 14. Xác minh sau khi bỏ quản lý
+## 14. Post-Unmanaging Verification
 
-Sau khi dùng `state rm` hoặc apply `removed` block với `destroy = false`, cần kiểm tra cả state và remote object:
+After using `state rm` or applying a `removed` block with `destroy = false`, verify both state and the remote object:
 
 ```bash
 terraform state list
 terraform plan
 ```
 
-Địa chỉ đã bỏ quản lý không còn xuất hiện trong state. Nếu resource block vẫn còn trong cấu hình, plan có thể đề xuất tạo mới; đó là dấu hiệu cần xem lại cấu hình.
+The unmanaged address should no longer appear in state. If the resource block still remains in configuration, the plan may propose creating a new one; that is a sign to revisit configuration.
 
-Kiểm tra đối tượng thực tế bằng cloud console, CLI hoặc API phù hợp. Xác nhận ID, trạng thái, tag, quyền, kết nối và dữ liệu vẫn đúng. Nếu một hệ thống khác tiếp nhận, xác minh resource đã được đăng ký hoặc import vào hệ thống đó.
+Inspect the actual object via cloud console, CLI, or appropriate API. Confirm ID, status, tags, permissions, connectivity, and data remain intact. If another system takes over, verify the resource has been registered or imported into that system.
 
-Không xem việc địa chỉ biến mất khỏi `terraform state list` là bằng chứng tài nguyên đã được xóa. Đây chỉ là bằng chứng Terraform state hiện tại không còn ghi nhận địa chỉ đó.
+Do not treat the disappearance of an address from `terraform state list` as proof that the resource was deleted. It is only proof that the current Terraform state no longer records that address.
 
-## 15. Những tình huống không nên dùng state rm hoặc removed block
+## 15. Situations Not to Use state rm or removed Blocks
 
-Không dùng thao tác bỏ quản lý nếu mục tiêu thực sự là hủy tài nguyên và không còn nhu cầu giữ nó. Trong trường hợp đó, hãy để Terraform lập kế hoạch destroy theo cấu hình và review plan.
+Do not use an unmanaging operation if the real goal is destroying the resource and there is no longer a need to keep it. In that case, let Terraform plan destruction according to configuration and review the plan.
 
-Không dùng state rm hoặc removed block để:
+Do not use `state rm` or `removed` blocks to:
 
-- Che giấu một thay đổi destroy/replacement không được phê duyệt.
-- Tránh sửa lỗi cấu hình hoặc provider.
-- Xử lý drift mà chưa hiểu nguyên nhân.
-- Bỏ tài nguyên khỏi state trong khi không có nhóm nào tiếp nhận.
-- Cho phép hai Terraform state cùng quản lý một remote object.
-- Né state locking hoặc quy trình change management.
-- Làm cho plan trông “xanh” mà không giải quyết nguồn gốc vấn đề.
+- Hide an unapproved destroy/replacement change.
+- Avoid fixing configuration or provider errors.
+- Handle drift without understanding its root cause.
+- Drop resources from state while no team takes ownership.
+- Allow two Terraform states to manage one remote object concurrently.
+- Bypass state locking or change management procedures.
+- Make a plan look "green" without resolving the underlying issue.
 
-Nếu resource đã bị xóa thủ công ngoài Terraform, việc gỡ state binding có thể phù hợp sau khi xác minh trạng thái thực tế. Tuy nhiên, nếu cấu hình vẫn yêu cầu resource tồn tại, Terraform sẽ có thể tạo lại nó. Hãy xác định mục tiêu mong muốn trước khi chọn thao tác.
+If a resource was manually deleted outside Terraform, removing the state binding may be appropriate after verifying actual status. However, if configuration still requires the resource to exist, Terraform may recreate it. Determine the desired end state before choosing an operation.
 
-## 16. So sánh bằng tình huống thực tế
+## 16. Comparison Through a Practical Scenario
 
-Giả sử một bucket log cần được chuyển từ Terraform sang một nền tảng quản trị khác, nhưng dữ liệu phải được giữ lại.
+Suppose a log bucket needs to be transferred from Terraform to another governance platform, while retaining its data.
 
-| Lựa chọn | Điều xảy ra | Đánh giá |
+| Option | What Happens | Assessment |
 | --- | --- | --- |
-| Xóa resource block rồi apply plan bình thường | Terraform có thể destroy bucket | Không phù hợp nếu cần giữ dữ liệu |
-| Chạy `terraform state rm` nhưng giữ resource block | State mất binding; plan sau đó có thể tạo bucket mới | Dễ gây xung đột tên hoặc tạo đối tượng không mong muốn |
-| Xóa resource block và dùng `removed` với `destroy = false` | Plan/apply gỡ binding, giữ bucket | Phù hợp khi cần review và audit qua HCL |
-| Chuẩn bị cấu hình bàn giao, backup rồi dùng `state rm` | Gỡ binding trực tiếp khỏi state, giữ bucket | Có thể dùng cho thao tác quản trị có điều phối chặt |
+| Delete resource block then run normal plan/apply | Terraform may destroy the bucket | Inappropriate if data must be preserved |
+| Run `terraform state rm` but keep resource block | State loses binding; next plan may create a new bucket | Prone to name conflicts or creating unwanted objects |
+| Delete resource block and use `removed` with `destroy = false` | Plan/apply removes binding, keeps bucket | Appropriate when review and audit via HCL are needed |
+| Prepare handoff config, back up, then use `state rm` | Removes binding directly from state, keeps bucket | Usable for tightly coordinated administrative operations |
 
-Trong cả hai cách bỏ quản lý, nhóm cần xác nhận hệ thống mới đã tiếp nhận bucket và tiếp tục quản lý encryption, access policy, retention, logging và chi phí.
+In both unmanaging approaches, the team must confirm the new system has adopted the bucket and continues managing encryption, access policies, retention, logging, and cost.
 
-## 17. Lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ `state rm` xóa tài nguyên cloud | Resource vẫn tồn tại nhưng không còn trong state | Kiểm tra remote object riêng; dùng destroy nếu mục tiêu là xóa |
-| Chạy state rm nhưng giữ resource block | Plan có thể đề xuất tạo resource mới | Loại bỏ khai báo cũ hoặc dùng removed block đúng cách |
-| Dùng removed block mà quên `destroy = false` | Terraform mặc định có thể destroy resource | Ghi rõ `lifecycle { destroy = false }` khi cần giữ tài nguyên |
-| Gỡ sai instance key/index | Bỏ quản lý nhầm nhiều hoặc sai resource | Đối chiếu `terraform state list` và dùng địa chỉ chính xác |
-| Không backup state | Khó phục hồi nếu thao tác sai | Tạo backup bảo mật trước khi thay đổi |
-| Không điều phối pipeline đồng thời | Có thể xảy ra xung đột state hoặc tạo lại resource | Dùng locking và cửa sổ thay đổi |
-| Không cập nhật dependency | Cấu hình còn tham chiếu resource đã bỏ | Thay bằng input/data source/output phù hợp |
-| Không bàn giao owner mới | Tài nguyên trở thành unmanaged | Ghi nhận chủ sở hữu và công cụ tiếp nhận |
-| Nhầm state list trống với tài nguyên đã bị xóa | Có thể bỏ qua resource vẫn đang chạy và phát sinh chi phí | Kiểm tra cloud inventory/API |
+| Thinking `state rm` deletes cloud resources | Resource still exists while missing from state | Inspect remote object separately; use destroy if deletion is intended |
+| Running `state rm` while keeping resource block | Plan may propose creating a new resource | Remove old declaration or use `removed` block properly |
+| Using `removed` block without `destroy = false` | Terraform destroys the resource by default | Explicitly write `lifecycle { destroy = false }` when keeping resources |
+| Removing wrong instance key/index | Unmanaging too many or the wrong resources | Cross-check `terraform state list` and use exact addresses |
+| Skipping state backup | Difficult recovery if an operation goes wrong | Create a secure backup before making changes |
+| Not coordinating concurrent pipelines | Risk of state conflicts or resource recreation | Use locking and a change window |
+| Failing to update dependencies | Configuration still references the removed resource | Replace with appropriate input/data source/output |
+| Failing to hand off to a new owner | Resource becomes unmanaged | Record new owner and receiving tool |
+| Confusing empty `state list` with deleted resources | May overlook running resources incurring cost | Check cloud inventory/API |
 
-## 18. Checklist trước khi bỏ quản lý hoặc destroy
+## 18. Pre-Unmanaging or Pre-Destroy Checklist
 
-- [ ] Mục tiêu là giữ remote object hay hủy nó đã được xác định rõ.
-- [ ] Đã xác nhận resource address và instance key/index chính xác.
-- [ ] Đã kiểm tra backend, workspace và state đang thao tác.
-- [ ] Đã kiểm tra resource phụ thuộc và tham chiếu HCL.
-- [ ] Đã xác định owner/công cụ tiếp nhận nếu resource sẽ được giữ lại.
-- [ ] Đã tạo backup state và bảo vệ dữ liệu backup.
-- [ ] Đã kiểm tra không có pipeline hoặc thao tác Terraform cạnh tranh.
-- [ ] Nếu dùng `removed`, đã đặt `destroy = false` khi cần giữ tài nguyên.
-- [ ] Nếu dùng `state rm`, đã chạy dry-run và điều phối cấu hình cùng state.
-- [ ] Đã review plan hoặc output của lệnh trước khi xác nhận.
-- [ ] Sau thao tác, đã kiểm tra state list và remote object riêng biệt.
-- [ ] Đã xác nhận owner mới và lưu audit trail.
+- [ ] Clearly determined whether the goal is keeping the remote object or destroying it.
+- [ ] Confirmed exact resource address and instance key/index.
+- [ ] Checked the backend, workspace, and state being operated on.
+- [ ] Checked dependent resources and HCL references.
+- [ ] Identified the receiving owner/tool if the resource will be kept.
+- [ ] Created a state backup and secured backup data.
+- [ ] Verified no competing pipelines or Terraform operations are running.
+- [ ] If using `removed`, set `destroy = false` when keeping the resource.
+- [ ] If using `state rm`, ran dry-run and coordinated configuration with state.
+- [ ] Reviewed the plan or command output before confirming.
+- [ ] Post-operation, checked `state list` and the remote object separately.
+- [ ] Confirmed the new owner and saved the audit trail.
 
-## 19. Kết luận
+## 19. Conclusion
 
-`terraform state rm` và `removed` block có thể gỡ một resource khỏi state mà không hủy remote object. `state rm` là lệnh CLI thay đổi state trực tiếp; `removed` block mô tả việc removal trong HCL để Terraform lập plan và apply. Với `removed`, cần khai báo `lifecycle { destroy = false }` khi muốn giữ tài nguyên; nếu không, hành vi mặc định có thể là destroy.
+`terraform state rm` and `removed` blocks can remove a resource from state without destroying the remote object. `state rm` is a CLI command that modifies state directly; `removed` blocks describe removal in HCL for Terraform to plan and apply. With `removed`, declare `lifecycle { destroy = false }` when keeping the resource; otherwise, default behavior can be destroy.
 
-Hãy phân biệt rõ việc Terraform ngừng quản lý với việc provider xóa tài nguyên. Trước khi thao tác, xác nhận mục tiêu, đúng backend/workspace/address, backup, locking, dependency và owner tiếp nhận. Sau khi bỏ quản lý, kiểm tra state và remote object bằng các nguồn riêng. Khi cần đổi địa chỉ trong cùng state, cân nhắc `moved` block hoặc `terraform state mv`; khi cần bàn giao sang state khác, lập kế hoạch import và tránh để hai state cùng quản lý một đối tượng. Những bước này giúp tái cấu trúc Terraform an toàn và tránh mất tài nguyên ngoài ý muốn.
+Clearly distinguish Terraform ceasing management from the provider deleting a resource. Before operating, confirm the goal, exact backend/workspace/address, backup, locking, dependencies, and receiving owner. After unmanaging, verify state and remote objects via independent sources. When changing addresses within the same state, consider `moved` blocks or `terraform state mv`; when handing over to another state, plan an import and avoid letting two states manage one object. These steps keep Terraform refactoring safe and prevent accidental loss of resources.

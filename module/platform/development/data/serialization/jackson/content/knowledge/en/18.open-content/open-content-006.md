@@ -1,12 +1,12 @@
-# Thiết kế tiền tố và hậu tố cho cấu trúc nhúng
+# Designing Prefixes and Suffixes for Embedded Structures
 
-Một DTO thường chứa các object con để mô hình hóa dữ liệu theo nhóm. Ví dụ, Invoice có BillingAddress và ShippingAddress; Customer có ContactInfo; một response có thể chứa thông tin người tạo và người cập nhật. Cấu trúc Java này dễ tổ chức, nhưng đôi khi hợp đồng JSON cần các field của object con xuất hiện trực tiếp ở cấp cha.
+A DTO often contains child objects to model data in logical groups. For example, Invoice has BillingAddress and ShippingAddress; Customer has ContactInfo; a response may contain creator and updater details. This Java structure is easy to organize, yet sometimes the JSON contract requires child object fields to appear directly at the parent level.
 
-Jackson hỗ trợ việc làm phẳng object con bằng annotation **@JsonUnwrapped**. Khi dùng annotation này, Jackson không ghi tên property bao quanh; thay vào đó, nó đưa các property của object con lên cùng cấp với property của object cha.
+Jackson supports flattening child objects with the **@JsonUnwrapped** annotation. When using this annotation, Jackson does not write the enclosing property name; instead, it brings the child object's properties up to the same level as the parent object's properties.
 
-Việc làm phẳng có thể tạo ra xung đột tên. Nếu hai object con đều có field city, JSON có thể chứa hai key city. Thuộc tính prefix và suffix của @JsonUnwrapped cho phép thêm tiền tố và hậu tố vào tên property được nhúng, tạo namespace rõ ràng cho từng nhóm dữ liệu.
+Flattening can create name collisions. If both child objects have a city field, the JSON could contain two city keys. The prefix and suffix attributes of @JsonUnwrapped let you prepend and append strings to embedded property names, creating a clear namespace for each data group.
 
-Ví dụ, thay vì JSON lồng nhau:
+For example, instead of nested JSON:
 
 ~~~json
 {
@@ -22,7 +22,7 @@ Ví dụ, thay vì JSON lồng nhau:
 }
 ~~~
 
-có thể thiết kế JSON phẳng:
+you can design flat JSON:
 
 ~~~json
 {
@@ -34,11 +34,11 @@ có thể thiết kế JSON phẳng:
 }
 ~~~
 
-Các field vẫn được tổ chức thành object riêng trong Java; prefix giúp chúng có tên duy nhất trong JSON.
+The fields remain organized as separate objects in Java; prefixes give them unique names in JSON.
 
-## 1. Cấu trúc nhúng và vấn đề trùng tên
+## 1. Embedded Structures and the Duplicate Name Problem
 
-Giả sử mô hình Java:
+Suppose a Java model:
 
 ~~~java
 public class Address {
@@ -57,7 +57,7 @@ public class Invoice {
 }
 ~~~
 
-Theo cách serialize mặc định, Jackson giữ cấu trúc object lồng nhau:
+With default serialization, Jackson preserves the nested object structure:
 
 ~~~json
 {
@@ -73,9 +73,9 @@ Theo cách serialize mặc định, Jackson giữ cấu trúc object lồng nhau
 }
 ~~~
 
-Cấu trúc này rõ ràng và thường là lựa chọn tốt cho API. Tuy nhiên, một số hợp đồng yêu cầu field nằm cùng cấp, ví dụ để tương thích với hệ thống cũ, định dạng biểu mẫu phẳng hoặc schema của một message broker.
+This structure is clear and is usually a good choice for APIs. However, some contracts require fields at the same level, such as for compatibility with legacy systems, flat form formats, or message broker schemas.
 
-Nếu chỉ làm phẳng hai object con mà không đổi tên property, kết quả có thể có key trùng:
+If you flatten two child objects without renaming properties, the result may contain duplicate keys:
 
 ~~~json
 {
@@ -87,9 +87,9 @@ Nếu chỉ làm phẳng hai object con mà không đổi tên property, kết q
 }
 ~~~
 
-JSON object không nên chứa các key trùng nhau. Một số parser giữ giá trị xuất hiện sau, một số công cụ có thể xử lý khác nhau; consumer có thể mất dữ liệu hoặc tạo kết quả không nhất quán.
+A JSON object should not contain duplicate keys. Some parsers keep the later value, while some tools handle them differently; consumers may lose data or produce inconsistent results.
 
-Prefix và suffix giải quyết vấn đề bằng cách biến tên property thành một tên có namespace:
+Prefixes and suffixes solve the problem by turning property names into namespaced names:
 
 ~~~text
 billingAddress.city       -> billing_city
@@ -99,11 +99,11 @@ shippingAddress.city       -> shipping_city
 shippingAddress.postalCode -> shipping_postalCode
 ~~~
 
-## 2. @JsonUnwrapped là gì?
+## 2. What Is @JsonUnwrapped?
 
-@JsonUnwrapped là annotation của Jackson Databind, thuộc package com.fasterxml.jackson.annotation. Annotation này yêu cầu Jackson đưa các property của một POJO lồng nhau lên object JSON bao quanh.
+@JsonUnwrapped is a Jackson Databind annotation in the com.fasterxml.jackson.annotation package. This annotation instructs Jackson to promote properties of a nested POJO onto the enclosing JSON object.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class UserResponse {
@@ -115,7 +115,7 @@ public class UserResponse {
 }
 ~~~
 
-Nếu ContactInfo có email và phone, JSON sẽ có dạng:
+If ContactInfo has email and phone, the JSON will look like:
 
 ~~~json
 {
@@ -125,37 +125,37 @@ Nếu ContactInfo có email và phone, JSON sẽ có dạng:
 }
 ~~~
 
-Property contactInfo không xuất hiện như một object lồng. Các field của nó được ghi trực tiếp ở cấp UserResponse.
+The contactInfo property does not appear as a nested object. Its fields are written directly at the UserResponse level.
 
-Có thể đặt @JsonUnwrapped trên field hoặc getter được Jackson sử dụng. Nếu mô hình dùng visibility hoặc annotation tùy chỉnh, hãy bảo đảm annotation nằm trên member mà Jackson nhận diện cho property.
+@JsonUnwrapped can be placed on the field or getter used by Jackson. If the model uses custom visibility or annotations, ensure the annotation sits on the member Jackson recognizes for the property.
 
-### 2.1. So sánh với serialize lồng nhau
+### 2.1. Comparing with Nested Serialization
 
-| Cách biểu diễn | JSON |
+| Representation | JSON |
 |---|---|
-| Mặc định | {"contactInfo":{"email":"an@example.com"}} |
+| Default | {"contactInfo":{"email":"an@example.com"}} |
 | @JsonUnwrapped | {"email":"an@example.com"} |
 | @JsonUnwrapped(prefix = "contact_") | {"contact_email":"an@example.com"} |
 
-@JsonUnwrapped thay đổi hình dạng JSON của property. Nó không thay đổi cấu trúc Java hoặc yêu cầu phải chuyển ContactInfo thành các field riêng trong UserResponse.
+@JsonUnwrapped changes the JSON shape of the property. It does not alter the Java structure or require moving ContactInfo's fields directly into UserResponse.
 
-### 2.2. Annotation có thể dùng cho cả đọc và ghi
+### 2.2. The Annotation Works for Both Reading and Writing
 
-@JsonUnwrapped được hỗ trợ cho serialization và deserialization trong các trường hợp POJO phù hợp. Khi ghi, Jackson làm phẳng các property con. Khi đọc, Jackson nhận các field phẳng và đưa chúng trở lại object con.
+@JsonUnwrapped is supported for both serialization and deserialization in compatible POJO cases. When writing, Jackson flattens child properties. When reading, Jackson reads flat fields and maps them back into the child object.
 
-Ví dụ:
+Example:
 
 ~~~java
 UserResponse user = mapper.readValue(json, UserResponse.class);
 ~~~
 
-Nếu JSON có email và phone ở cấp root, Jackson có thể bind chúng vào ContactInfo.
+If JSON has email and phone at the root level, Jackson can bind them into ContactInfo.
 
-Hãy kiểm tra cả hai chiều. Một cấu trúc serialize được chưa chắc đã deserialize đúng nếu có tên field xung đột, constructor không phù hợp hoặc cấu hình visibility khác nhau.
+Test both directions. A structure that serializes cleanly is not guaranteed to deserialize properly if there are conflicting field names, incompatible constructors, or differing visibility configurations.
 
-## 3. Dùng prefix để tạo namespace
+## 3. Using Prefix to Create a Namespace
 
-Prefix là chuỗi được thêm vào trước tên từng property của object nhúng.
+A prefix is a string prepended to the name of each property in the embedded object.
 
 ~~~java
 public class Invoice {
@@ -170,7 +170,7 @@ public class Invoice {
 }
 ~~~
 
-Với Address có city và postalCode, JSON:
+With Address having city and postalCode, the JSON:
 
 ~~~json
 {
@@ -182,15 +182,15 @@ Với Address có city và postalCode, JSON:
 }
 ~~~
 
-Prefix thể hiện nguồn gốc của field. Người đọc payload có thể nhận biết billing_city thuộc địa chỉ thanh toán, còn shipping_city thuộc địa chỉ giao hàng.
+The prefix expresses the origin of the field. Payload readers can tell that billing_city belongs to the billing address and shipping_city belongs to the shipping address.
 
-### 3.1. Chọn prefix có ý nghĩa
+### 3.1. Choosing Meaningful Prefixes
 
-Prefix nên phản ánh vai trò của object nhúng, không chỉ tên class Java.
+A prefix should reflect the role of the embedded object, not merely the Java class name.
 
-Ví dụ:
+Example:
 
-| Property Java | Prefix phù hợp | Field JSON |
+| Java Property | Appropriate Prefix | JSON Field |
 |---|---|---|
 | billingAddress | billing_ | billing_city |
 | shippingAddress | shipping_ | shipping_city |
@@ -199,34 +199,34 @@ Ví dụ:
 | sender | sender_ | sender_name |
 | receiver | receiver_ | receiver_name |
 
-Tên như billing_ và shipping_ thể hiện ngữ nghĩa nghiệp vụ. Tên như address1_ hoặc object2_ khó hiểu hơn và dễ bị thay đổi khi DTO được tổ chức lại.
+Names like billing_ and shipping_ convey business semantics. Names like address1_ or object2_ are harder to understand and prone to breaking when DTOs are refactored.
 
-Không nên dùng prefix phụ thuộc tên class nếu tên class chỉ là chi tiết triển khai. Hợp đồng JSON nên giữ ổn định khi class được đổi tên.
+Do not use prefixes tied to class names when class names are merely implementation details. JSON contracts should remain stable when classes are renamed.
 
-### 3.2. Prefix cần phân biệt chữ hoa/chữ thường
+### 3.2. Prefixes Are Case-Sensitive
 
-Nếu hệ thống dùng snake_case, camelCase hoặc kebab-case, hãy thống nhất quy ước:
+Whether the system uses snake_case, camelCase, or kebab-case, follow a consistent convention:
 
 - billing_city
 - billingCity
 - billing-city
 
-Không nên trộn nhiều phong cách trong cùng một object nếu không có lý do tương thích. Prefix phải khớp chính xác với naming convention của các property được serialize.
+Do not mix multiple styles inside the same object unless there is a compatibility reason. The prefix must match the exact naming convention of the serialized properties.
 
-### 3.3. Prefix rỗng
+### 3.3. Empty Prefix
 
-Nếu không khai báo prefix, Jackson dùng chuỗi rỗng. Điều đó có nghĩa tên property của object con được giữ nguyên.
+If no prefix is declared, Jackson uses an empty string. That means child object property names are preserved as-is.
 
 ~~~java
 @JsonUnwrapped
 private Address address;
 ~~~
 
-Cách này phù hợp khi chỉ có một object con và không có xung đột tên. Nếu nhiều object con có các property trùng nhau, nên thêm prefix hoặc chọn một cấu trúc JSON lồng nhau.
+This works when there is only one child object and no name collisions. If multiple child objects have overlapping properties, add prefixes or choose a nested JSON structure.
 
-## 4. Dùng suffix để đánh dấu nhóm field
+## 4. Using Suffix to Mark Field Groups
 
-Suffix là chuỗi được thêm vào sau tên từng property của object nhúng.
+A suffix is a string appended to the end of each property name in the embedded object.
 
 ~~~java
 public class Invoice {
@@ -250,22 +250,22 @@ JSON:
 }
 ~~~
 
-Suffix hữu ích khi hợp đồng đã quy định hậu tố theo nhóm, hoặc tên field cần giữ phần gốc ở đầu để phục vụ tìm kiếm và sắp xếp.
+Suffixes are useful when the contract mandates group-based trailing markers, or when field names need to keep their base name at the front for searching and sorting.
 
-Ví dụ:
+Example:
 
-| Property con | Suffix | Tên JSON |
+| Child Property | Suffix | JSON Name |
 |---|---|---|
 | city | _billing | city_billing |
 | postalCode | _billing | postalCode_billing |
 | city | _shipping | city_shipping |
 | postalCode | _shipping | postalCode_shipping |
 
-Suffix không có ý nghĩa đặc biệt về kiểu dữ liệu. Nó chỉ là phần chuỗi được thêm vào tên property.
+A suffix has no special data-type meaning. It is simply a string segment appended to the property name.
 
-### 4.1. Khi nào prefix dễ đọc hơn suffix?
+### 4.1. When Is a Prefix More Readable Than a Suffix?
 
-Prefix thường giúp nhóm field theo vai trò khi xem payload:
+Prefixes generally group fields by role when reading a payload:
 
 ~~~text
 billing_city
@@ -274,7 +274,7 @@ shipping_city
 shipping_postalCode
 ~~~
 
-Suffix giữ tên field ở đầu:
+Suffixes keep the base field name first:
 
 ~~~text
 city_billing
@@ -283,11 +283,11 @@ city_shipping
 postalCode_shipping
 ~~~
 
-Cả hai đều hợp lệ. Chọn theo quy ước của hệ thống tích hợp và khả năng đọc của consumer. Không cần dùng cả prefix và suffix nếu một phần là đủ để tránh xung đột.
+Both are valid. Choose based on the integration system's conventions and consumer readability. There is no need to use both prefix and suffix if one of them suffices to prevent collisions.
 
-## 5. Kết hợp prefix và suffix
+## 5. Combining Prefix and Suffix
 
-@JsonUnwrapped cho phép khai báo đồng thời prefix và suffix:
+@JsonUnwrapped allows declaring both prefix and suffix simultaneously:
 
 ~~~java
 public class Invoice {
@@ -300,15 +300,15 @@ public class Invoice {
 }
 ~~~
 
-Tên property được biến đổi theo dạng:
+Property names are transformed according to the pattern:
 
 ~~~text
-prefix + tên property + suffix
+prefix + property name + suffix
 ~~~
 
-Ví dụ:
+Example:
 
-| Tên property trong Address | Prefix | Suffix | Tên JSON |
+| Property Name in Address | Prefix | Suffix | JSON Name |
 |---|---|---|---|
 | city | billing_ | _address | billing_city_address |
 | postalCode | billing_ | _address | billing_postalCode_address |
@@ -322,11 +322,11 @@ JSON:
 }
 ~~~
 
-Kết hợp hai phần hữu ích khi chỉ prefix hoặc suffix vẫn có nguy cơ trùng với property khác. Tuy nhiên, tên quá dài làm payload khó đọc và khó dùng. Hãy chỉ kết hợp khi hợp đồng có nhu cầu cụ thể.
+Combining both parts is useful when a prefix or suffix alone still risks colliding with other properties. However, overly long names make payloads harder to read and work with. Combine them only when the contract has a specific need.
 
-## 6. Ví dụ đầy đủ với hai địa chỉ
+## 6. Complete Example with Two Addresses
 
-Mô hình:
+Model:
 
 ~~~java
 public class Address {
@@ -370,7 +370,7 @@ public class Address {
 }
 ~~~
 
-DTO cha:
+Parent DTO:
 
 ~~~java
 public class InvoiceResponse {
@@ -390,7 +390,7 @@ public class InvoiceResponse {
 }
 ~~~
 
-Tạo dữ liệu:
+Creating data:
 
 ~~~java
 InvoiceResponse response = new InvoiceResponse();
@@ -440,13 +440,13 @@ assertEquals(
 );
 ~~~
 
-Jackson loại bỏ prefix khi tìm property của object con. billing_city được ánh xạ về city trong billingAddress; shipping_city được ánh xạ về city trong shippingAddress.
+Jackson strips the prefix when looking up child object properties. billing_city maps to city inside billingAddress; shipping_city maps to city inside shippingAddress.
 
-## 7. Tên property sau khi áp dụng naming strategy
+## 7. Property Names After Applying a Naming Strategy
 
-Một ứng dụng có thể cấu hình PropertyNamingStrategy hoặc PropertyNamingStrategies để đổi tên Java property khi serialize.
+An application may configure PropertyNamingStrategy or PropertyNamingStrategies to rename Java properties during serialization.
 
-Ví dụ Java field postalCode có thể được ghi thành postal_code theo snake_case. Khi kết hợp với @JsonUnwrapped, cần xác nhận tên cuối cùng mà Jackson phát ra và tên mà deserializer mong đợi.
+For example, the Java field postalCode may be written as postal_code under snake_case. When combined with @JsonUnwrapped, verify the final name emitted by Jackson and the name expected by the deserializer.
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -454,29 +454,29 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Với prefix:
+With prefix:
 
 ~~~java
 @JsonUnwrapped(prefix = "billing_")
 private Address billingAddress;
 ~~~
 
-Tên JSON cuối cùng phụ thuộc vào cách property name được chuẩn hóa và name transformer được áp dụng trong phiên bản/cấu hình Jackson đang dùng. Không nên đoán bằng cách nối chuỗi thủ công trong code nghiệp vụ.
+The final JSON name depends on how property names are normalized and how name transformers are applied in your Jackson version and configuration. Do not guess by manually concatenating strings in business code.
 
-Hãy viết test output literal để xác nhận:
+Write literal output tests to verify:
 
-- Prefix có giữ đúng casing và dấu phân cách không.
-- Tên property con có được chuyển sang snake_case không.
-- Deserialization có nhận đúng các tên đó không.
-- @JsonProperty trên property con có ảnh hưởng đến tên cuối cùng như mong đợi không.
+- Whether the prefix preserves the intended casing and delimiter.
+- Whether child property names are converted to snake_case.
+- Whether deserialization recognizes those exact names.
+- Whether @JsonProperty on a child property affects the final name as expected.
 
-Nếu hợp đồng cần tên cố định bất kể global naming strategy, có thể khai báo tên property tường minh bằng @JsonProperty trên member con và kiểm thử kết quả kết hợp.
+If the contract requires fixed names regardless of global naming strategies, declare explicit property names with @JsonProperty on child members and test the combined result.
 
-## 8. Kết hợp với @JsonProperty
+## 8. Combining with @JsonProperty
 
-@JsonProperty đặt tên JSON cho property riêng lẻ. @JsonUnwrapped prefix/suffix biến đổi tên các property của object nhúng.
+@JsonProperty sets the JSON name for an individual property. @JsonUnwrapped prefix/suffix transforms the names of an embedded object's properties.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Address {
@@ -496,7 +496,7 @@ public class Invoice {
 }
 ~~~
 
-Hợp đồng mong muốn có thể chứa:
+The intended contract may contain:
 
 ~~~json
 {
@@ -505,13 +505,13 @@ Hợp đồng mong muốn có thể chứa:
 }
 ~~~
 
-Hãy kiểm tra kết quả thực tế vì tên cuối cùng được hình thành từ tên property Jackson nhìn thấy và name transformer của unwrapped property. Không viết logic phía service để tự ghép tên field; hãy để Jackson thực hiện transformation và khóa hành vi bằng test.
+Test the actual result because the final name is formed from the property name Jackson sees and the unwrapped property's name transformer. Do not write service-layer logic to assemble field names manually; let Jackson perform the transformation and lock down the behavior with tests.
 
-@JsonProperty vẫn hữu ích để đặt tên ổn định cho property con khi Java field được đổi tên. Prefix/suffix chỉ thêm namespace theo vị trí nhúng.
+@JsonProperty remains useful for giving a child property a stable name when its Java field is renamed. Prefix/suffix only adds a namespace based on the embedding location.
 
-## 9. Nhúng nhiều object con trong cùng một DTO
+## 9. Embedding Multiple Child Objects in One DTO
 
-Một DTO có thể chứa nhiều nhóm thông tin:
+A DTO can hold multiple information groups:
 
 ~~~java
 public class CustomerExport {
@@ -529,7 +529,7 @@ public class CustomerExport {
 }
 ~~~
 
-JSON có thể có dạng:
+The JSON may look like:
 
 ~~~json
 {
@@ -543,15 +543,15 @@ JSON có thể có dạng:
 }
 ~~~
 
-Mỗi nhóm có prefix riêng nên field không xung đột. Cấu trúc Java vẫn thể hiện các nhóm domain tách biệt.
+Each group has its own prefix so fields do not collide. The Java structure still represents separate domain groups.
 
-Tuy nhiên, càng nhiều nhóm được làm phẳng, JSON càng khó đọc và dễ có tên dài. Nếu payload có nhiều cấu trúc phức tạp, object lồng nhau thường dễ bảo trì hơn.
+However, the more groups are flattened, the harder the JSON becomes to read and the longer field names grow. If a payload has many complex structures, nested objects are usually easier to maintain.
 
-## 10. Nhúng nhiều cấp
+## 10. Multi-Level Embedding
 
-Có thể một object con lại chứa object khác. Nếu cả hai cấp đều dùng @JsonUnwrapped, tên property có thể nhận nhiều transformation.
+A child object can in turn contain another object. If both levels use @JsonUnwrapped, property names may undergo multiple transformations.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ContactInfo {
@@ -571,7 +571,7 @@ public class CustomerExport {
 }
 ~~~
 
-Về ý tưởng, tên của property nhúng sâu có thể kết hợp namespace của từng cấp, chẳng hạn:
+Conceptually, deeply embedded property names can combine namespaces from each level, such as:
 
 ~~~text
 contact_email
@@ -579,15 +579,15 @@ contact_emergency_name
 contact_emergency_phone
 ~~~
 
-Nhúng nhiều cấp làm hợp đồng khó theo dõi và có thể gặp giới hạn theo loại serializer/deserializer hoặc cách Jackson xử lý unwrapping lồng nhau. Không nên giả định mọi tổ hợp đều hoạt động giống nhau giữa các phiên bản.
+Multi-level embedding makes contracts harder to follow and may hit limitations depending on serializer/deserializer types or how Jackson handles nested unwrapping. Do not assume every combination behaves identically across versions.
 
-Nếu cần nested unwrapped, hãy tạo test cho đúng DTO, annotation, naming strategy và version Jackson. Với cấu trúc sâu, cân nhắc giữ một cấp object lồng nhau để schema dễ hiểu hơn.
+If nested unwrapping is required, write tests for your exact DTOs, annotations, naming strategies, and Jackson version. For deep structures, consider keeping one level of nested objects to keep the schema easier to understand.
 
-## 11. Tránh xung đột với property ở object cha
+## 11. Avoiding Collisions with Parent Object Properties
 
-Prefix/suffix cần được thiết kế không chỉ để tránh xung đột giữa các object con mà còn tránh property của object cha.
+Prefixes/suffixes must be designed not only to avoid collisions between child objects, but also with parent object properties.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Invoice {
@@ -599,9 +599,9 @@ public class Invoice {
 }
 ~~~
 
-Nếu Address cũng có property city, cả hai cùng có thể tạo key billing_city.
+If Address also has a city property, both could produce the key billing_city.
 
-Một schema tốt cần bảo đảm tên sau transformation là duy nhất trong toàn bộ JSON object:
+A well-designed schema must ensure transformed names are unique across the entire JSON object:
 
 ~~~text
 parent property names
@@ -615,15 +615,15 @@ other unwrapped properties
 unique JSON property names
 ~~~
 
-Hãy lập danh sách tên JSON cuối cùng khi thiết kế DTO. Nếu có collision, đổi prefix/suffix hoặc giữ một nhóm ở dạng nested object.
+List out the final JSON names when designing DTOs. If a collision occurs, change the prefix/suffix or keep one group as a nested object.
 
-Không nên dựa vào thứ tự serialization để giải quyết duplicate key. JSON consumer không nên phải đoán giá trị nào thắng.
+Do not rely on serialization order to resolve duplicate keys. JSON consumers should never have to guess which value wins.
 
-## 12. Null và object nhúng rỗng
+## 12. Null and Empty Embedded Objects
 
-Khi một property được unwrapped, wrapper property không còn tên riêng trong JSON. Điều này có ảnh hưởng đến cách biểu diễn null và object rỗng.
+When a property is unwrapped, the wrapper property no longer has its own name in JSON. This affects how null and empty objects are represented.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class UserResponse {
@@ -633,26 +633,26 @@ public class UserResponse {
 }
 ~~~
 
-Nếu contactInfo là null, không có các field contact_email hoặc contact_phone để ghi. Payload có thể trông giống trường hợp contactInfo bị thiếu hoàn toàn.
+If contactInfo is null, there are no contact_email or contact_phone fields to write. The payload can look identical to when contactInfo is missing altogether.
 
-Nếu ContactInfo tồn tại nhưng mọi property đều null hoặc bị bỏ qua bởi inclusion rule, kết quả cũng có thể không có field contact_ nào.
+If ContactInfo exists but all its properties are null or excluded by inclusion rules, the output may likewise contain no contact_ fields.
 
-Vì vậy, flat representation thường không thể phân biệt rõ các trạng thái:
+Therefore, a flat representation often cannot distinguish these states:
 
-- Object con bị null.
-- Object con không được cung cấp.
-- Object con tồn tại nhưng rỗng.
-- Các property con đều bị loại khỏi output do @JsonInclude.
+- The child object is null.
+- The child object was omitted.
+- The child object exists but is empty.
+- All child properties were omitted from output due to @JsonInclude.
 
-Nếu hợp đồng cần phân biệt các trạng thái này, hãy giữ wrapper property hoặc thêm một marker rõ ràng như contact_present. Marker cần có semantics cụ thể và được xử lý nhất quán ở chiều đọc.
+If the contract must distinguish these states, keep the wrapper property or add an explicit marker such as contact_present. A marker requires specific semantics and consistent handling on the read side.
 
-Đừng thêm marker chỉ để bù cho một cấu trúc phẳng khó hiểu nếu giữ object lồng nhau đơn giản hơn.
+Do not add markers merely to compensate for a confusing flat structure if keeping a nested object is simpler.
 
-## 13. Deserialization và việc tạo object con
+## 13. Deserialization and Child Object Instantiation
 
-Khi đọc JSON phẳng, Jackson phải gom các field có prefix/suffix vào property tương ứng.
+When reading flat JSON, Jackson must gather fields with the prefix/suffix into the corresponding properties.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -662,48 +662,48 @@ Ví dụ:
 }
 ~~~
 
-Jackson cần tạo Address cho billingAddress rồi bind:
+Jackson needs to instantiate Address for billingAddress and then bind:
 
 - billing_city → Address.city.
 - billing_postalCode → Address.postalCode.
 
-Điều này hoạt động tốt nhất khi kiểu nhúng là POJO có cơ chế tạo object mà Jackson hỗ trợ, chẳng hạn constructor mặc định và setter/field binding.
+This works best when the embedded type is a POJO with an instantiation mechanism supported by Jackson, such as a default constructor and setter/field binding.
 
-Nếu Address là immutable class chỉ có constructor nhiều tham số, record hoặc builder, cần xác minh hỗ trợ unwrapped creator/deserialization trong phiên bản Jackson đang dùng. Các trường hợp property-based creator có thể có ràng buộc khác với POJO mutable. Hãy test constructor thực tế; nếu binding không phù hợp, có thể dùng DTO trung gian hoặc custom deserializer.
+If Address is an immutable class with only multi-argument constructors, a record, or a builder, verify unwrapped creator/deserialization support in your Jackson version. Property-based creators may have constraints different from mutable POJOs. Test the actual constructor; if binding is unsuitable, you can use an intermediate DTO or a custom deserializer.
 
-### 13.1. Unknown property
+### 13.1. Unknown Properties
 
-Nếu JSON chứa billing_region nhưng Address không có property region, hành vi phụ thuộc cấu hình unknown property và các annotation liên quan.
+If JSON contains billing_region while Address has no region property, behavior depends on unknown-property settings and related annotations.
 
-Với FAIL_ON_UNKNOWN_PROPERTIES bật, Jackson có thể báo lỗi nếu field không được nhận diện. Khi dùng @JsonUnwrapped, cần kiểm thử chính xác field lạ được phân loại và xử lý như thế nào trong hierarchy.
+With FAIL_ON_UNKNOWN_PROPERTIES enabled, Jackson may throw an error if the field is unrecognized. When using @JsonUnwrapped, test exactly how unfamiliar fields are classified and handled across the hierarchy.
 
-Không nên tắt FAIL_ON_UNKNOWN_PROPERTIES toàn cục chỉ để bỏ qua một field không mong đợi. Nếu hợp đồng cho phép extension field, hãy quy định rõ cách lưu hoặc bỏ qua chúng.
+Do not disable FAIL_ON_UNKNOWN_PROPERTIES globally just to ignore one unexpected field. If the contract allows extension fields, explicitly define how they are stored or ignored.
 
-### 13.2. Field thiếu trong object con
+### 13.2. Missing Fields in Child Objects
 
-Nếu JSON chỉ có billing_city mà không có billing_postalCode, property còn thiếu sẽ tuân theo cách tạo Address và default Java của nó.
+If JSON contains only billing_city without billing_postalCode, the missing property follows Address's construction and Java defaults.
 
-Ví dụ Address có postalCode initializer, constructor hoặc validation riêng. Đừng giả định unwrapped binding tự tạo default nghiệp vụ. Hãy thiết kế default trong model hoặc tầng mapping và test payload thiếu field.
+For example, Address might have a postalCode initializer, constructor, or custom validation. Do not assume unwrapped binding automatically generates business defaults. Design defaults in the model or mapping layer and test payloads with missing fields.
 
-## 14. Giới hạn của @JsonUnwrapped
+## 14. Limitations of @JsonUnwrapped
 
-@JsonUnwrapped được thiết kế cho POJO. Không nên áp dụng trực tiếp như một cách làm phẳng tùy ý cho mọi kiểu dữ liệu.
+@JsonUnwrapped is designed for POJOs. Do not apply it directly as an arbitrary flattening mechanism for every data type.
 
-Các giới hạn quan trọng:
+Key limitations:
 
-- Không phù hợp với array, List, Set hoặc các collection khác.
-- Không phải cơ chế để flatten Map key/value tùy ý.
-- Không dùng để biến JsonNode tree thành một tập property theo ý muốn.
-- Không tương thích với mọi cách xử lý polymorphic type metadata như @JsonTypeInfo.
-- Không tự giải quyết collision giữa tên property.
-- Không tự bảo toàn sự phân biệt giữa null wrapper và wrapper bị thiếu.
-- Có thể gặp giới hạn khi kết hợp creator, builder, immutable object hoặc nested unwrapping tùy phiên bản.
+- Not suitable for arrays, List, Set, or other collections.
+- Not a mechanism to flatten arbitrary Map keys/values.
+- Not intended to turn a JsonNode tree into an arbitrary set of properties.
+- Incompatible with some ways of handling polymorphic type metadata such as @JsonTypeInfo.
+- Does not automatically resolve collisions between property names.
+- Does not automatically preserve the distinction between a null wrapper and a missing wrapper.
+- May have limitations when combined with creators, builders, immutable objects, or nested unwrapping depending on version.
 
-Nếu cần làm phẳng collection, Map hoặc cấu trúc polymorphic, hãy cân nhắc DTO trung gian, custom serializer/deserializer hoặc thiết kế schema khác. Đừng cố ép @JsonUnwrapped làm việc ngoài phạm vi mà nó hỗ trợ.
+If you need to flatten collections, Maps, or polymorphic structures, consider intermediate DTOs, custom serializers/deserializers, or an alternative schema design. Do not force @JsonUnwrapped to work outside its supported scope.
 
-## 15. Khi nào giữ object lồng nhau tốt hơn?
+## 15. When Is Keeping Nested Objects Better?
 
-Làm phẳng không phải lúc nào cũng là lựa chọn tốt. JSON lồng nhau có một số lợi ích:
+Flattening is not always the best choice. Nested JSON has several advantages:
 
 ~~~json
 {
@@ -719,27 +719,27 @@ Làm phẳng không phải lúc nào cũng là lựa chọn tốt. JSON lồng n
 }
 ~~~
 
-Cấu trúc này:
+This structure:
 
-- Giữ namespace tự nhiên.
-- Tránh prefix/suffix dài.
-- Dễ biểu diễn object null hoặc rỗng.
-- Dễ mở rộng object con với field mới.
-- Dễ dùng schema và validation theo nhóm.
-- Hạn chế xung đột tên.
+- Preserves natural namespaces.
+- Avoids long prefixes/suffixes.
+- Represents null or empty objects easily.
+- Makes it easy to extend child objects with new fields.
+- Simplifies schema and group-level validation.
+- Reduces name collisions.
 
-Flat representation có thể phù hợp khi:
+A flat representation can be appropriate when:
 
-- Hệ thống đích yêu cầu một object phẳng.
-- Tích hợp với format cũ hoặc schema bên ngoài cố định.
-- Consumer cần truy cập field trực tiếp ở cấp root.
-- Object con chỉ là nhóm field mang tính tổ chức, không phải resource độc lập.
+- The target system requires a flat object.
+- Integrating with legacy formats or fixed external schemas.
+- Consumers need direct field access at the root level.
+- The child object is merely an organizational group of fields rather than an independent resource.
 
-Nếu không có ràng buộc hợp đồng, giữ cấu trúc lồng nhau thường là thiết kế rõ ràng hơn.
+Without a contract constraint, keeping a nested structure is usually the cleaner design.
 
-## 16. Alternative: DTO phẳng và mapping thủ công
+## 16. Alternative: Flat DTO and Manual Mapping
 
-Nếu API yêu cầu field phẳng nhưng domain model cần cấu trúc lồng nhau, có thể dùng hai DTO riêng:
+If the API requires flat fields while the domain model needs nested structures, two separate DTOs can be used:
 
 ~~~java
 public record Address(
@@ -762,7 +762,7 @@ public record InvoiceFlatResponse(
 ) {}
 ~~~
 
-Service mapper chuyển từ domain DTO sang response DTO:
+A service mapper converts from the domain DTO to the response DTO:
 
 ~~~java
 InvoiceFlatResponse toFlat(Invoice invoice) {
@@ -776,20 +776,20 @@ InvoiceFlatResponse toFlat(Invoice invoice) {
 }
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Hợp đồng flat hiển thị rõ ngay trong kiểu response.
-- Không phụ thuộc vào unwrapping behavior.
-- Dễ validate và versioning.
-- Có thể kiểm soát null và default một cách tường minh.
+- The flat contract is visible directly in the response type.
+- No reliance on unwrapping behavior.
+- Easy to validate and version.
+- Nulls and defaults can be controlled explicitly.
 
-Nhược điểm là có thêm mapping code và các field phẳng có thể lặp lại giữa DTO.
+The drawback is extra mapping code and flat fields potentially repeating across DTOs.
 
-Hãy chọn @JsonUnwrapped khi việc làm phẳng là một quy tắc biểu diễn đơn giản của property. Chọn DTO riêng khi cấu trúc API khác đáng kể so với domain model hoặc cần kiểm soát nhiều logic chuyển đổi.
+Choose @JsonUnwrapped when flattening is a simple property presentation rule. Choose separate DTOs when the API structure differs substantially from the domain model or requires extensive transformation logic.
 
-## 17. Alternative: custom serializer/deserializer
+## 17. Alternative: Custom Serializer/Deserializer
 
-Khi quy tắc flatten phức tạp, custom serializer có thể ghi các field theo ý muốn:
+When flattening rules are complex, a custom serializer can write fields as needed:
 
 ~~~java
 public class InvoiceSerializer extends StdSerializer<Invoice> {
@@ -820,22 +820,22 @@ public class InvoiceSerializer extends StdSerializer<Invoice> {
 }
 ~~~
 
-Deserializer tương ứng phải đọc các field phẳng và tạo lại object con. Cách này linh hoạt nhưng cần tự xử lý:
+The corresponding deserializer must read the flat fields and reconstruct the child object. This approach is flexible, yet you must handle on your own:
 
-- Field missing và null.
-- Kiểu dữ liệu sai.
-- Unknown property.
-- Collision và duplicate key.
-- Constructor/default của object con.
-- Schema version và backward compatibility.
+- Missing and null fields.
+- Incorrect data types.
+- Unknown properties.
+- Collisions and duplicate keys.
+- Child object constructors/defaults.
+- Schema versions and backward compatibility.
 
-Không nên viết custom serializer/deserializer nếu @JsonUnwrapped đã đáp ứng đầy đủ yêu cầu. Custom code làm tăng trách nhiệm bảo trì và kiểm thử.
+Do not write custom serializers/deserializers if @JsonUnwrapped already meets all requirements. Custom code increases maintenance and testing overhead.
 
-## 18. Kết hợp với @JsonInclude
+## 18. Combining with @JsonInclude
 
-@JsonInclude quyết định khi nào property được đưa vào JSON, còn @JsonUnwrapped quyết định property con được biểu diễn ở cấp nào.
+@JsonInclude decides when a property is included in JSON, whereas @JsonUnwrapped decides at which level child properties are represented.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class UserResponse {
@@ -846,23 +846,23 @@ public class UserResponse {
 }
 ~~~
 
-Cần hiểu rằng inclusion có thể được áp dụng ở property wrapper và/hoặc property con theo cách Jackson xử lý serializer. Nếu muốn bỏ từng field null trong ContactInfo, có thể đặt inclusion trên ContactInfo hoặc các property con theo hợp đồng.
+Understand that inclusion may apply to the wrapper property and/or child properties depending on how Jackson processes serializers. If you want to omit individual null fields inside ContactInfo, you can place inclusion on ContactInfo or its child properties per the contract.
 
-Đừng giả định @JsonInclude trên wrapper luôn tạo ra một marker cho object con null. Khi wrapper bị unwrapped, nó không có key riêng để ghi null như một object lồng.
+Do not assume @JsonInclude on the wrapper always produces a marker for a null child object. Once a wrapper is unwrapped, it has no key of its own on which to write null like a nested object.
 
-Hãy kiểm thử các trường hợp:
+Test these cases:
 
-- contactInfo là null.
-- contactInfo tồn tại nhưng email null.
-- contactInfo tồn tại nhưng mọi field null.
-- contactInfo tồn tại với giá trị rỗng.
-- Include.ALWAYS, NON_NULL hoặc NON_EMPTY theo cấu hình.
+- contactInfo is null.
+- contactInfo exists with null email.
+- contactInfo exists with all fields null.
+- contactInfo exists with empty values.
+- Include.ALWAYS, NON_NULL, or NON_EMPTY per configuration.
 
-## 19. Kiểm thử prefix/suffix ở cả hai chiều
+## 19. Testing Prefix/Suffix in Both Directions
 
-Một test cần xác nhận tên JSON cuối cùng, không chỉ kiểm tra serializer chạy thành công.
+A test should verify the final JSON names, not merely that the serializer ran without throwing.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -881,7 +881,7 @@ void serializesAddressesWithDistinctPrefixes() throws Exception {
 }
 ~~~
 
-Test deserialize:
+Deserialization test:
 
 ~~~java
 @Test
@@ -904,80 +904,79 @@ void deserializesPrefixedAddressFields() throws Exception {
 }
 ~~~
 
-### 19.1. Test suffix và prefix kết hợp
+### 19.1. Testing Combined Suffix and Prefix
 
-Nếu hợp đồng dùng cả hai:
+If the contract uses both:
 
 ~~~java
 @JsonUnwrapped(prefix = "billing_", suffix = "_address")
 private Address billingAddress;
 ~~~
 
-Hãy assert đúng tên như billing_city_address. Test nên kiểm tra cả việc deserialize từ chính các tên đó.
+Assert the exact name such as billing_city_address. Tests should also verify deserializing from those exact names.
 
-### 19.2. Test collision
+### 19.2. Testing Collisions
 
-Tạo DTO có property cha và property con có thể tạo cùng tên. Xác nhận schema đã chọn không sinh duplicate key. Nếu có collision, thay đổi prefix/suffix hoặc đổi cấu trúc DTO.
+Create DTOs where parent and child properties could produce the same name. Verify the chosen schema does not generate duplicate keys. If a collision exists, change the prefix/suffix or change the DTO structure.
 
-### 19.3. Test null, empty và unknown
+### 19.3. Testing Null, Empty, and Unknown Cases
 
-Bổ sung test cho:
+Add tests for:
 
-- Object con null.
-- Object con rỗng.
-- Field con bị thiếu.
-- Field con explicit null.
-- Field phẳng không nhận diện.
-- Property con có tên được @JsonProperty đổi.
-- Naming strategy như SNAKE_CASE.
-- Nested unwrapped nếu dự án sử dụng.
-- Immutable/creator-based DTO.
-- Serialization qua root và khi object được lồng trong một DTO khác.
+- Null child object.
+- Empty child object.
+- Missing child field.
+- Explicit null child field.
+- Unrecognized flat field.
+- Child property renamed by @JsonProperty.
+- Naming strategy such as SNAKE_CASE.
+- Nested unwrapping if used by the project.
+- Immutable/creator-based DTOs.
+- Serialization at root and when the object is nested inside another DTO.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Solution |
 |---|---|---|
-| Hai object con tạo key trùng | Làm phẳng nhưng không có namespace | Thêm prefix hoặc suffix |
-| Prefix không khớp JSON input | Producer và consumer dùng quy ước tên khác nhau | Khóa tên bằng test contract |
-| Dùng @JsonUnwrapped cho List/Map | Annotation không dành cho collection/map | Dùng DTO, custom serializer hoặc schema khác |
-| Object con null không thể phân biệt với missing | Wrapper key đã bị bỏ khi flatten | Giữ wrapper hoặc thêm marker có semantics |
-| Creator không bind được field phẳng | Cơ chế tạo object không phù hợp với unwrapped property | Test phiên bản, dùng DTO trung gian hoặc custom deserializer |
-| Field cha trùng tên field con sau transform | Namespace chưa được thiết kế toàn cục | Đổi prefix/suffix |
-| Tên bị đổi ngoài dự kiến | Naming strategy và name transformer cùng tác động | Assert JSON literal với cấu hình mapper thật |
-| Unknown property bị lỗi | Field phẳng không khớp property con | Kiểm tra prefix, suffix và policy unknown |
-| Payload quá khó đọc | Quá nhiều cấp unwrapped hoặc tên quá dài | Giữ một số object lồng nhau |
-| Dùng unwrapped cho polymorphic subtype | Type metadata và flatten không tương thích trong một số cấu hình | Dùng discriminator/object lồng hoặc custom mapping |
+| Two child objects produce duplicate keys | Flattening without a namespace | Add prefix or suffix |
+| Prefix does not match input JSON | Producer and consumer use different naming conventions | Lock names down with contract tests |
+| Using @JsonUnwrapped on List/Map | Annotation is not intended for collections/maps | Use DTOs, custom serializers, or a different schema |
+| Null child object indistinguishable from missing | Wrapper key was removed when flattening | Keep wrapper or add a marker with defined semantics |
+| Creator cannot bind flat fields | Object instantiation mechanism is incompatible with unwrapped properties | Test your version, use an intermediate DTO, or use a custom deserializer |
+| Parent field collides with transformed child field | Namespace was not designed globally | Change prefix/suffix |
+| Names change unexpectedly | Naming strategy and name transformer interact | Assert literal JSON with the real mapper configuration |
+| Unknown property error | Flat field does not match child property | Check prefix, suffix, and unknown-property policy |
+| Payload becomes hard to read | Too many unwrapped levels or overly long names | Keep some nested objects |
+| Using unwrapped on polymorphic subtypes | Type metadata and flattening are incompatible in some configurations | Use discriminator/nested object or custom mapping |
 
-## 21. Quy trình thiết kế prefix và suffix
+## 21. Prefix and Suffix Design Workflow
 
-1. Xác định hợp đồng thực sự cần object phẳng hay có thể giữ nested object.
-2. Liệt kê các object con sẽ được nhúng.
-3. Liệt kê property JSON cuối cùng của từng object con.
-4. So sánh tên đó với property của object cha và các object con khác.
-5. Chọn prefix hoặc suffix thể hiện vai trò nghiệp vụ.
-6. Chỉ kết hợp cả hai khi cần thêm namespace.
-7. Kiểm tra tên sau @JsonProperty và naming strategy.
-8. Đánh giá trường hợp object con null, empty và field thiếu.
-9. Xác nhận kiểu con là POJO phù hợp với @JsonUnwrapped.
-10. Kiểm tra creator, builder, polymorphism và collection limitations.
-11. Viết test serialize/deserialize với JSON literal.
-12. Xem thay đổi prefix/suffix là thay đổi hợp đồng và quản lý version tương ứng.
+1. Confirm whether the contract truly requires a flat object or can keep nested objects.
+2. List the child objects to be embedded.
+3. List the final JSON properties of each child object.
+4. Compare those names against parent properties and other child objects.
+5. Choose a prefix or suffix expressing the business role.
+6. Combine both only when additional namespacing is required.
+7. Check names after @JsonProperty and naming strategies.
+8. Evaluate null child objects, empty objects, and missing fields.
+9. Confirm child types are POJOs compatible with @JsonUnwrapped.
+10. Check creator, builder, polymorphism, and collection limitations.
+11. Write serialization/deserialization tests with literal JSON.
+12. Treat prefix/suffix changes as contract changes and manage versions accordingly.
 
-## 22. Nguyên tắc nên giữ
+## 22. Principles to Keep in Mind
 
-- Dùng @JsonUnwrapped khi cần đưa property của POJO con lên cùng cấp với object cha.
-- Prefix được thêm trước tên property con; suffix được thêm sau tên property con.
-- Prefix/suffix tạo namespace, giúp tránh collision giữa nhiều object con.
-- Chọn tên theo vai trò nghiệp vụ, không phụ thuộc tên class nội bộ.
-- Kiểm tra cả tên property cha và tất cả tên sau transformation.
-- Kiểm tra tương tác với @JsonProperty và naming strategy.
-- Không dùng @JsonUnwrapped cho List, array, Map hoặc cấu trúc không được hỗ trợ.
-- Không giả định null wrapper có thể phân biệt với missing sau khi flatten.
-- Giữ nested JSON khi cấu trúc nhóm có ý nghĩa hoặc cần mở rộng độc lập.
-- Dùng DTO phẳng hoặc custom serializer khi quy tắc biến đổi vượt quá khả năng của annotation.
-- Test cả serialization và deserialization, bao gồm collision, null, empty và unknown field.
-- Xem prefix/suffix là một phần schema JSON mà consumer phụ thuộc.
+- Use @JsonUnwrapped when promoting properties of a child POJO to the same level as the parent object.
+- Prefix is prepended before child property names; suffix is appended after child property names.
+- Prefix/suffix creates namespaces, helping prevent collisions across multiple child objects.
+- Choose names based on business roles rather than internal class names.
+- Check both parent property names and all post-transformation names.
+- Check interactions with @JsonProperty and naming strategies.
+- Do not use @JsonUnwrapped for Lists, arrays, Maps, or unsupported structures.
+- Do not assume a null wrapper can be distinguished from a missing one after flattening.
+- Keep nested JSON when grouped structure carries meaning or needs independent evolution.
+- Use flat DTOs or custom serializers when transformation rules exceed what the annotation supports.
+- Test both serialization and deserialization, including collisions, nulls, empty objects, and unknown fields.
+- Treat prefix/suffix as part of the JSON schema that consumers depend on.
 
-@JsonUnwrapped cùng prefix và suffix giúp giữ mô hình Java có các object con rõ ràng trong khi tạo JSON phẳng theo hợp đồng bên ngoài. Prefix/suffix biến đổi tên property để phân biệt các nhóm field, nhưng không tự giải quyết mọi vấn đề của cấu trúc mở. Hãy thiết kế namespace không trùng, hiểu giới hạn của unwrapping, quyết định rõ semantics của null/empty và kiểm thử hai chiều với đúng cấu hình Jackson của ứng dụng.
-
+@JsonUnwrapped with prefix and suffix helps keep a Java model organized into clear child objects while emitting flat JSON matching external contracts. Prefixes/suffixes transform property names to separate field groups, yet they do not automatically solve every challenge of open structures. Design non-colliding namespaces, understand unwrapping limitations, define null/empty semantics clearly, and test bidirectionally with your application's exact Jackson configuration.

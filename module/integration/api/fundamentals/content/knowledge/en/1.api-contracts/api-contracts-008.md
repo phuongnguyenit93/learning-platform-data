@@ -1,81 +1,81 @@
-# Các yếu tố tạo nên một API dễ hiểu, dễ dùng và dễ thay đổi
+# What Makes an API Easy to Understand, Easy to Use, and Easy to Change
 
-Một API không chỉ là tập hợp các URL trả JSON. Đối với hai hệ thống cần tích hợp, API là **hợp đồng giao tiếp**: phía cung cấp cam kết những yêu cầu nào được chấp nhận, phản hồi có ý nghĩa gì, lỗi được diễn đạt ra sao và điều gì vẫn giữ nguyên khi hệ thống bên trong thay đổi. Phía sử dụng dựa vào hợp đồng đó để viết ứng dụng, lưu tham chiếu và vận hành tự động.
+An API is not merely a collection of URLs returning JSON. For two systems needing to integrate, an API is a **communication contract**: the provider commits to which requests are accepted, what responses mean, how errors are expressed, and what remains constant when internals change. The consumer relies on that contract to write application logic, store references, and run automated operations.
 
-Một API chất lượng cần đạt đồng thời ba mục tiêu:
+A quality API must achieve three goals simultaneously:
 
-- **Dễ hiểu:** người sử dụng nhận biết được tài nguyên, dữ liệu, trạng thái và quy tắc nghiệp vụ mà không phải đoán từ cách đặt tên.
-- **Dễ dùng:** các thao tác phổ biến rõ ràng, ví dụ chạy được, lỗi giúp sửa yêu cầu, bảo mật và cơ chế phân trang/giới hạn có thể tích hợp được.
-- **Dễ thay đổi:** hệ thống có thể bổ sung tính năng, cải tiến triển khai và phát hành phiên bản mới mà không làm hỏng các client đang hoạt động ngoài ý muốn.
+- **Easy to understand:** consumers recognize resources, data, states, and business rules without guessing from naming alone.
+- **Easy to use:** common operations are clear, examples work, errors help fix requests, and security, pagination, and limits integrate smoothly.
+- **Easy to change:** the system can add features, improve implementations, and release new versions without unintentionally breaking running clients.
 
-Ba mục tiêu liên hệ với nhau. Ví dụ, định nghĩa chính xác ý nghĩa của `status` giúp người lập trình hiểu dữ liệu; mô hình lỗi nhất quán giúp họ xử lý trường hợp sai; cam kết không đổi ý nghĩa trường `status` giúp tích hợp tiếp tục hoạt động sau khi triển khai phiên bản mới.
+These three goals reinforce one another. For instance, defining the exact meaning of `status` helps developers understand the data; a consistent error model helps them handle failure cases; committing not to change the meaning of `status` keeps integrations working after deploying a new release.
 
-Bài này sử dụng ví dụ **API quản lý đơn hàng** mà ứng dụng bán hàng, kho và đối tác vận chuyển cùng sử dụng. Trọng tâm là cách thiết kế một hợp đồng có thể triển khai và vận hành lâu dài, không phụ thuộc ngôn ngữ lập trình hay công nghệ cơ sở dữ liệu.
+This lesson uses an **order management API** example shared by a sales app, warehouse, and shipping partners. The focus is designing a contract that can be implemented and operated long-term, independent of programming language or database technology.
 
-## 1. Hợp đồng API phải trả lời những câu hỏi nào?
+## 1. What Questions Must an API Contract Answer?
 
-Trước khi chọn URL hoặc định dạng JSON, hãy xác định người dùng API cần làm gì. Với nghiệp vụ đơn hàng, câu hỏi có thể là:
+Before choosing URLs or JSON formats, determine what API users need to accomplish. For order workflows, questions might include:
 
-- Hệ thống bán hàng tạo đơn mới như thế nào và làm sao biết đơn đã được tạo?
-- Hệ thống kho dùng ID nào để lấy lại đơn và đọc các dòng hàng?
-- Ứng dụng đối tác phân biệt đơn chưa tồn tại, không có quyền xem, bị xung đột trạng thái hoặc hệ thống đang quá tải bằng cách nào?
-- Nếu gọi lại yêu cầu tạo đơn vì mạng gián đoạn, có vô tình tạo hai đơn không?
-- Nếu API thêm một trường mới hoặc thay đổi hệ thống lưu trữ, bên tích hợp cũ có phải sửa mã nguồn không?
+- How does the sales system create a new order and confirm it was created?
+- Which ID does the warehouse system use to fetch the order and read its line items?
+- How does a partner app distinguish an order that does not exist, lack of permission, a state conflict, or system overload?
+- If an order-creation request is retried due to a network drop, will two orders be created accidentally?
+- If the API adds a new field or changes its storage backend, will existing integrators have to edit their code?
 
-Một hợp đồng đủ rõ thường bao gồm các lớp sau:
+A sufficiently clear contract typically covers these layers:
 
-| Thành phần | Câu hỏi mà hợp đồng phải trả lời | Dấu hiệu chưa đủ rõ |
+| Component | Questions the Contract Must Answer | Signs of Insufficient Clarity |
 | --- | --- | --- |
-| Phạm vi và nghiệp vụ | API phục vụ ai, thực hiện các trường hợp sử dụng nào? | Chỉ có danh sách endpoint, thiếu ý nghĩa thao tác |
-| Tài nguyên và URI | Đối tượng nào có danh tính? URI chuẩn là gì? | Một đối tượng có nhiều địa chỉ không rõ quan hệ |
-| HTTP | Dùng method, header, status code nào và trong tình huống nào? | Mọi trường hợp đều trả `200 OK` |
-| Schema dữ liệu | Trường nào bắt buộc, kiểu dữ liệu, đơn vị và ý nghĩa là gì? | `amount` không rõ tiền tệ hoặc cách làm tròn |
-| Quy tắc nghiệp vụ | Những trạng thái và chuyển trạng thái nào hợp lệ? | Client tự suy đoán từ tên trạng thái |
-| Lỗi | Client phân loại và phục hồi từ lỗi ra sao? | Chỉ trả thông báo lỗi tự do |
-| Danh tính và phân quyền | Ai được đọc/sửa đối tượng nào? | Chỉ kiểm tra token mà bỏ qua quyền trên tài nguyên |
-| Độ tin cậy/hiệu năng | Retry, timeout, phân trang, giới hạn và xử lý dài hạn như thế nào? | Tạo trùng đơn khi gửi lại hoặc truy vấn không giới hạn |
-| Thay đổi và vận hành | Quy tắc tương thích, phiên bản, thời hạn thông báo và theo dõi lỗi? | Thay tên trường mà không báo client |
+| Scope and business logic | Whom does the API serve, and which use cases does it support? | Only a list of endpoints, lacking operation semantics |
+| Resources and URIs | Which objects have identity? What is the canonical URI? | One object has multiple addresses with unclear relationships |
+| HTTP | Which methods, headers, and status codes are used, and when? | Everything returns `200 OK` |
+| Data schema | Which fields are required, what are their types, units, and meaning? | `amount` lacks currency or rounding rules |
+| Business rules | Which states and state transitions are valid? | Clients guess from state names |
+| Errors | How do clients classify and recover from errors? | Returns only free-form error text |
+| Identity and authorization | Who may read/modify which objects? | Checks token validity while ignoring per-resource authorization |
+| Reliability/performance | How do retries, timeouts, pagination, limits, and long-running work behave? | Duplicate orders on retry or unbounded list queries |
+| Changes and operations | What are compatibility rules, versioning, notice periods, and error tracing? | Renaming fields without notifying clients |
 
-**Hợp đồng không đồng nghĩa triển khai nội bộ.** Bên cung cấp có thể thay ngôn ngữ backend, chia tách microservice hoặc chuyển database miễn các hành vi đã cam kết với client vẫn nhất quán.
+**Contract does not mean internal implementation.** The provider can switch backend languages, split microservices, or migrate databases as long as committed client-facing behaviors stay consistent.
 
-## 2. Dễ hiểu bắt đầu bằng mô hình và tên gọi nhất quán
+## 2. Understandability Starts with Consistent Models and Naming
 
-Một tên tốt phản ánh khái niệm nghiệp vụ. Ví dụ:
+Good names reflect business concepts. For example:
 
-| Nhu cầu | Hợp đồng gợi ý | Ý nghĩa |
+| Need | Suggested Contract | Meaning |
 | --- | --- | --- |
-| Xem một đơn | `GET /v1/orders/{orderId}` | Một tài nguyên đơn hàng xác định |
-| Liệt kê các đơn | `GET /v1/orders` | Một tập hợp có lọc/phân trang |
-| Tạo đơn | `POST /v1/orders` | Đề nghị tạo một tài nguyên mới |
-| Cập nhật trường được cho phép | `PATCH /v1/orders/{orderId}` | Thay đổi có kiểm soát trên đơn |
-| Xem dòng hàng | `GET /v1/orders/{orderId}/items` | Tập dòng hàng trong ngữ cảnh đơn |
+| View one order | `GET /v1/orders/{orderId}` | A specific order resource |
+| List orders | `GET /v1/orders` | A filterable/paginated collection |
+| Create order | `POST /v1/orders` | Request creation of a new resource |
+| Update allowed fields | `PATCH /v1/orders/{orderId}` | Controlled modification to an order |
+| View line items | `GET /v1/orders/{orderId}/items` | Collection of line items within an order context |
 
-Những cách đặt tên như `/getOrderDetail`, `/doCreateOrder` và `/updateOrderStatusNow` làm URI bị gắn với tên hàm xử lý. Danh từ và HTTP method thường giúp bên sử dụng đoán được công dụng, nhưng **quy ước viết tên chỉ có giá trị khi được áp dụng nhất quán và ghi thành hợp đồng**.
+Names like `/getOrderDetail`, `/doCreateOrder`, and `/updateOrderStatusNow` tie URIs to handler function names. Nouns and HTTP methods usually help consumers anticipate usage, yet **naming conventions only hold value when applied consistently and documented in the contract**.
 
-### Tài nguyên có danh tính ổn định
+### Resources Have Stable Identities
 
-Một đơn hàng `ord_517` vẫn là cùng một đơn khi trạng thái chuyển từ `draft` sang `confirmed`. Vì thế URI nên giữ là `/v1/orders/ord_517`. Tránh dùng giá trị dễ đổi như tên khách, địa chỉ email, trạng thái hoặc vị trí kho trong URI định danh.
+Order `ord_517` remains the same order when its status moves from `draft` to `confirmed`. Thus its URI should remain `/v1/orders/ord_517`. Avoid putting mutable values such as customer names, email addresses, statuses, or warehouse locations into canonical resource URIs.
 
-Nếu đơn hàng cũng có số hiển thị `SO-2026-0157` và mã bên ERP, cần chỉ rõ mã nào là **ID chuẩn**, mã nào là khóa đối chiếu. Tên trường phải có nghĩa ổn định; đừng âm thầm đổi `id` từ “ID hệ thống bán hàng” thành “mã ERP” sau một lần chuyển kiến trúc.
+If an order also has a display number `SO-2026-0157` and an ERP code, clarify which identifier is the **canonical ID** and which are cross-reference keys. Field names must keep stable meanings; never silently switch `id` from "sales system ID" to "ERP code" after an architecture migration.
 
-### Từ vựng và trạng thái
+### Vocabulary and States
 
-Hợp đồng cần định nghĩa từ ngữ nghiệp vụ thay vì chỉ liệt kê giá trị. Chẳng hạn:
+The contract needs to define business terms rather than just listing values. For example:
 
-| Giá trị `status` | Ý nghĩa | Khả năng chuyển tiếp ví dụ |
+| `status` Value | Meaning | Example Transitions |
 | --- | --- | --- |
-| `draft` | Đơn đã được ghi nhận nhưng chưa xác nhận | Có thể chuyển sang `confirmed` hoặc `cancelled` |
-| `confirmed` | Đơn đã được xác nhận và sẵn sàng xử lý | Có thể chuyển sang `fulfilled` hoặc `cancelled` theo điều kiện |
-| `fulfilled` | Việc thực hiện đơn đã hoàn tất theo quy tắc nghiệp vụ | Không tự động có nghĩa khách đã thanh toán |
-| `cancelled` | Đơn đã bị hủy theo quy trình | Thường là trạng thái cuối |
+| `draft` | Order has been recorded but not yet confirmed | Can transition to `confirmed` or `cancelled` |
+| `confirmed` | Order is confirmed and ready for processing | Can transition to `fulfilled` or `cancelled` under conditions |
+| `fulfilled` | Order fulfillment completed per business rules | Does not automatically mean the customer has paid |
+| `cancelled` | Order was cancelled per workflow | Typically a terminal state |
 
-Đây chỉ là **mô hình minh họa**; từng miền nghiệp vụ cần tự quy định ý nghĩa, người có quyền chuyển trạng thái và điều kiện đi kèm. Client không nên suy ra rằng vì một trạng thái xuất hiện trong JSON thì họ được tự gán trạng thái đó.
+This is purely an **illustrative model**; each business domain must define its own meanings, who is permitted to trigger transitions, and accompanying conditions. Clients must not assume that seeing a status in JSON grants permission to set that status directly.
 
-## 3. Dữ liệu trao đổi phải có ý nghĩa chính xác
+## 3. Exchanged Data Must Have Precise Meaning
 
-Schema JSON là một phần cốt lõi của hợp đồng. Ngoài tên và kiểu dữ liệu, hãy mô tả **đơn vị, tính bắt buộc, tính rỗng, giới hạn và cách diễn giải**.
+JSON Schema is a core part of the contract. Beyond field names and types, document **units, requiredness, nullability, bounds, and interpretation**.
 
-Ví dụ biểu diễn một đơn hàng:
+Example representation of an order:
 
 ~~~http
 GET /v1/orders/ord_517 HTTP/1.1
@@ -110,86 +110,86 @@ ETag: "order-8"
 }
 ~~~
 
-Trong ví dụ này, cần mô tả ít nhất:
+In this example, describe at minimum:
 
-- `id`: chuỗi do máy chủ cấp, bất biến và duy nhất trong phạm vi API; client xem như **opaque identifier**, không tự bóc tách cấu trúc.
-- `orderNumber`: số đơn hiển thị phục vụ nghiệp vụ; không được mặc định là khóa định danh chuẩn.
-- `customerId`: tham chiếu đến khách; máy chủ phải kiểm tra quyền truy cập của người gọi với khách và đơn.
-- `status`: một trong các giá trị đã công bố; quy tắc chuyển trạng thái cũng cần tài liệu hóa.
-- `currency`: mã tiền tệ theo quy ước công bố, ví dụ `VND`.
-- `totalAmountMinor` và `unitPriceMinor`: số nguyên biểu diễn **đơn vị tiền tệ nhỏ nhất** theo tiền tệ đã nêu; với VND trong ví dụ, `350000` là 350.000 VND. Phải quy định chính xác cách làm tròn, thuế và phí; tránh dùng số dấu phẩy động khi có yêu cầu đối soát tài chính.
-- `createdAt`: thời điểm theo ISO 8601 với múi giờ rõ ràng; ký hiệu `Z` nghĩa là UTC.
-- `items`: một mảng; thứ tự phần tử có ý nghĩa hay không phải được mô tả; mặc định không nên suy đoán.
-- `links.self`: địa chỉ tài nguyên chuẩn; client có thể dùng để mở lại đơn.
+- `id`: server-issued string, immutable and unique within the API; clients treat it as an **opaque identifier** without parsing internal structure.
+- `orderNumber`: business-facing display number; must not be assumed to be the canonical identifier.
+- `customerId`: customer reference; the server must verify the caller's access rights to both customer and order.
+- `status`: one of the published values; transition rules must also be documented.
+- `currency`: currency code per published standard, e.g., `VND`.
+- `totalAmountMinor` and `unitPriceMinor`: integers representing the **minor currency unit** for the stated currency; for VND in this example, `350000` means 350,000 VND. Rounding, taxes, and fees must be specified precisely; avoid floating-point numbers when financial reconciliation is required.
+- `createdAt`: timestamp in ISO 8601 with explicit timezone; `Z` denotes UTC.
+- `items`: an array; whether element order carries meaning must be documented; do not assume defaults.
+- `links.self`: canonical resource address; clients can use it to reopen the order.
 
-### Thiếu trường, `null` và giá trị rỗng là ba trường hợp khác nhau
+### Missing Field, `null`, and Empty Value Are Three Distinct Cases
 
-Với một trường `deliveryNote`:
+For a `deliveryNote` field:
 
 ~~~json
 {} 
 ~~~
 
-có thể mang nghĩa “không gửi trường này” trong yêu cầu cập nhật; còn:
+can mean "do not send this field" in an update request; whereas:
 
 ~~~json
 { "deliveryNote": null }
 ~~~
 
-có thể được hiểu là “xóa ghi chú”; và:
+can mean "clear the note"; and:
 
 ~~~json
 { "deliveryNote": "" }
 ~~~
 
-có thể là “ghi chú rỗng”. **Không tự gán ý nghĩa chung cho cả ba**. Đặc biệt với `PATCH`, phải chỉ rõ dùng JSON Merge Patch, JSON Patch hay quy tắc cập nhật riêng, vì ngữ nghĩa của `null` và mảng khác nhau tùy định dạng.
+can mean "empty note." **Do not conflate all three into one meaning.** Especially for `PATCH`, specify whether JSON Merge Patch, JSON Patch, or custom update rules apply, because the semantics of `null` and arrays differ across formats.
 
-Tài liệu cần phân biệt trường **bắt buộc khi tạo**, **bắt buộc khi trả về**, **chỉ đọc**, **có thể cập nhật** và **có thể null**. Một trường có mặt trong phản hồi không nhất thiết được phép xuất hiện trong yêu cầu tạo hoặc sửa.
+Documentation must distinguish fields that are **required on creation**, **required in responses**, **read-only**, **updatable**, and **nullable**. A field present in a response is not necessarily permitted in create or update requests.
 
-### Giữ cấu trúc có thể tiến hóa
+### Keep Structures Evolvable
 
-Ưu tiên tên trường đầy đủ, mô hình ổn định và kiểu nhất quán giữa các endpoint. Không tùy tiện đổi `customerId` thành `customer` ở một endpoint khác nếu cả hai đang cùng chứa một ID. Cẩn trọng với enum: client cần biết phải làm gì khi gặp giá trị tương lai mà phiên bản cũ chưa biết. Nếu hợp đồng cho phép thêm giá trị mới, hãy khuyến nghị client xử lý giá trị không nhận diện một cách an toàn; nếu client bắt buộc liệt kê hết enum, thêm giá trị có thể là thay đổi phá vỡ tương thích.
+Prefer full field names, stable models, and consistent types across endpoints. Do not arbitrarily call an ID `customerId` on one endpoint and `customer` on another if both hold the same identifier. Be cautious with enums: clients need to know what to do upon encountering future values unknown to older releases. If the contract permits adding values, advise clients to handle unrecognized values safely; if clients must enumerate every enum value exhaustively, adding a value can be a breaking change.
 
-## 4. HTTP cần được dùng theo ý nghĩa mà client có thể dự đoán
+## 4. HTTP Should Be Used in Predictable Ways for Clients
 
-HTTP cung cấp phương thức, mã trạng thái, header và cơ chế cache/điều kiện. Sử dụng chúng đúng mục đích giúp thư viện HTTP, proxy và hệ thống giám sát hoạt động ổn định.
+HTTP provides methods, status codes, headers, and caching/conditional mechanisms. Using them as intended helps HTTP libraries, proxies, and monitoring tools behave reliably.
 
-| Method | Ý nghĩa phổ biến | Thuộc tính cần nhớ |
+| Method | Common Meaning | Key Property to Remember |
 | --- | --- | --- |
-| `GET` | Đọc biểu diễn tài nguyên hoặc tập hợp | An toàn về ý nghĩa yêu cầu và idempotent; không dùng để tạo đơn |
-| `HEAD` | Lấy metadata phản hồi không có body | Hữu ích khi API hỗ trợ kiểm tra tài nguyên/cache |
-| `POST` | Yêu cầu xử lý, thường tạo tài nguyên trong tập hợp | Mặc định **không idempotent** |
-| `PUT` | Tạo/thay thế trạng thái tại URI đích theo hợp đồng | Idempotent theo ngữ nghĩa HTTP |
-| `PATCH` | Áp dụng một tập thay đổi lên tài nguyên | Không mặc định idempotent; tùy dạng patch |
-| `DELETE` | Yêu cầu gỡ/xóa tài nguyên | Idempotent theo hiệu ứng mong muốn; phản hồi các lần gọi có thể khác nhau |
+| `GET` | Read a resource or collection representation | Safe in request intent and idempotent; do not use to create orders |
+| `HEAD` | Retrieve response metadata without a body | Useful when the API supports resource/cache checks |
+| `POST` | Request processing, often creating a resource in a collection | **Not idempotent** by default |
+| `PUT` | Create or replace state at the target URI per contract | Idempotent under HTTP semantics |
+| `PATCH` | Apply a set of changes to a resource | Not inherently idempotent; depends on patch format |
+| `DELETE` | Request removal/deletion of a resource | Idempotent in intended effect; responses across calls may differ |
 
-“Idempotent” nghĩa là thực hiện cùng yêu cầu nhiều lần có **hiệu ứng dự kiến lên trạng thái máy chủ** như thực hiện một lần; không bắt buộc mọi phản hồi hoặc log phải giống nhau.
+"Idempotent" means executing the same request multiple times has the same **intended effect on server state** as executing it once; it does not require every response or log entry to be identical.
 
-Các status code thường gặp:
+Common status codes:
 
-| Status | Khi nào phù hợp |
+| Status | When Appropriate |
 | --- | --- |
-| `200 OK` | Đọc thành công hoặc thao tác thành công có body |
-| `201 Created` | Tạo tài nguyên thành công; `Location` chỉ URI mới khi thích hợp |
-| `202 Accepted` | Chấp nhận yêu cầu để xử lý tiếp, chưa khẳng định hoàn tất |
-| `204 No Content` | Thành công không có response body |
-| `400 Bad Request` | Yêu cầu không hợp lệ theo quy ước API, ví dụ JSON lỗi cú pháp |
-| `401 Unauthorized` | Chưa có hoặc có thông tin xác thực không hợp lệ |
-| `403 Forbidden` | Đã nhận diện nhưng không đủ quyền theo chính sách |
-| `404 Not Found` | Không tìm thấy tài nguyên, hoặc che giấu sự tồn tại theo chính sách bảo mật |
-| `409 Conflict` | Xung đột trạng thái hoặc ràng buộc nghiệp vụ |
-| `412 Precondition Failed` | Điều kiện như `If-Match` không được thỏa mãn |
-| `422 Unprocessable Content` | Nội dung hợp cú pháp nhưng không xử lý được theo quy tắc đã công bố |
-| `429 Too Many Requests` | Vượt giới hạn yêu cầu |
-| `500 Internal Server Error` / `503 Service Unavailable` | Lỗi hệ thống hoặc tạm không cung cấp được dịch vụ |
+| `200 OK` | Successful read or operation with a response body |
+| `201 Created` | Resource created successfully; `Location` points to the new URI when applicable |
+| `202 Accepted` | Request accepted for further processing, completion not yet asserted |
+| `204 No Content` | Success with no response body |
+| `400 Bad Request` | Invalid request per API rules, e.g., malformed JSON |
+| `401 Unauthorized` | Missing or invalid authentication credentials |
+| `403 Forbidden` | Authenticated identity lacks permission per policy |
+| `404 Not Found` | Resource not found, or existence hidden per security policy |
+| `409 Conflict` | State conflict or business constraint violation |
+| `412 Precondition Failed` | Conditions such as `If-Match` were not satisfied |
+| `422 Unprocessable Content` | Syntactically valid content that cannot be processed per published rules |
+| `429 Too Many Requests` | Rate limit exceeded |
+| `500 Internal Server Error` / `503 Service Unavailable` | System error or service temporarily unable to serve |
 
-Chọn cách phân loại nhất quán. Ví dụ có API dùng `400` cho mọi lỗi kiểm tra dữ liệu, có API tách `422` cho lỗi ngữ nghĩa; phía sử dụng cần một quy tắc rõ hơn là “bắt buộc phải dùng một mã duy nhất cho mọi hệ thống”.
+Choose a consistent classification. Some APIs use `400` for all validation errors while others separate `422` for semantic errors; consumers need a clear rule rather than insisting every system pick one single code.
 
-## 5. Một luồng tích hợp mẫu từ tạo đến đọc và cập nhật
+## 5. A Sample Integration Flow from Creation to Read and Update
 
-Giả sử ứng dụng bán hàng tạo đơn và chuyển ID cho hệ thống kho. Hợp đồng mẫu dưới đây minh họa các thành phần cần công bố.
+Suppose the sales app creates an order and passes its ID to the warehouse system. The sample contract below illustrates the elements to publish.
 
-### Bước 1: Tạo đơn có cơ chế chống gửi trùng
+### Step 1: Creating an Order with Duplicate Protection
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -221,15 +221,15 @@ Location: /v1/orders/ord_517
 }
 ~~~
 
-Máy chủ tính giá và cấp ID; client không tự gán `id` hoặc `totalAmountMinor` nếu hợp đồng không cho phép. Header `Idempotency-Key` là **quy ước ứng dụng trong ví dụ**, không phải một bảo đảm tự động từ phương thức `POST`. Hợp đồng cần nói rõ:
+The server calculates prices and assigns IDs; clients do not supply `id` or `totalAmountMinor` unless allowed by the contract. The `Idempotency-Key` header is an **application convention in this example**, not an automatic guarantee of `POST`. The contract must specify:
 
-- Phạm vi duy nhất của khóa (theo client, tài khoản hay endpoint), thời gian lưu kết quả và giới hạn độ dài.
-- Gửi lại **cùng khóa, cùng nội dung hợp lệ** thì nhận lại kết quả tương ứng thay vì tạo đơn thứ hai.
-- Dùng cùng khóa cho **nội dung khác** thì trả một lỗi xung đột được mô tả.
-- Nếu client không biết lần đầu đã thành công hay chưa, cách tra cứu kết quả bằng khóa hoặc mã tham chiếu ngoài.
-- Nếu không hỗ trợ idempotency key, client phải biết chiến lược đối soát hoặc cách phát hiện trùng khác.
+- Key uniqueness scope (per client, account, or endpoint), result retention duration, and length limits.
+- Resending the **same key with the same valid content** returns the corresponding outcome rather than creating a second order.
+- Reusing the same key for **different content** returns a documented conflict error.
+- If the client does not know whether the first attempt succeeded, how to look up the outcome by key or external reference.
+- If idempotency keys are not supported, what reconciliation or deduplication strategy the client must use instead.
 
-### Bước 2: Truy xuất một tài nguyên bằng danh tính đã được cấp
+### Step 2: Fetching a Resource by Its Issued Identity
 
 ~~~http
 GET /v1/orders/ord_517 HTTP/1.1
@@ -254,11 +254,11 @@ ETag: "order-8"
 }
 ~~~
 
-Ví dụ này cho thấy biểu diễn hiện tại có thể khác phản hồi ngay khi tạo: đơn được xác nhận sau khi phát sinh. Nhưng `ord_517` vẫn chỉ cùng một đơn. Hệ thống kho lưu **ID ổn định** và lấy lại trạng thái mới mà không cần hiểu dữ liệu lưu trữ nội bộ.
+This example shows the current representation may differ from the creation response: the order was confirmed afterward. Yet `ord_517` remains the exact same order. The warehouse system stores the **stable ID** and retrieves updated state without needing to understand internal storage.
 
-### Bước 3: Tránh ghi đè thay đổi của hệ thống khác
+### Step 3: Avoiding Overwriting Changes from Another System
 
-Khi nhiều client cùng cập nhật một đơn, dùng cơ chế cập nhật có điều kiện nếu API hỗ trợ:
+When multiple clients update the same order, use conditional updates if supported by the API:
 
 ~~~http
 PATCH /v1/orders/ord_517 HTTP/1.1
@@ -267,7 +267,7 @@ Content-Type: application/merge-patch+json
 If-Match: "order-8"
 
 {
-  "deliveryNote": "Giao trong giờ hành chính"
+  "deliveryNote": "Deliver during business hours"
 }
 ~~~
 
@@ -279,13 +279,13 @@ ETag: "order-9"
 {
   "id": "ord_517",
   "status": "confirmed",
-  "deliveryNote": "Giao trong giờ hành chính"
+  "deliveryNote": "Deliver during business hours"
 }
 ~~~
 
-Nếu một phía khác đã sửa đơn và phiên bản không còn là `"order-8"`, server có thể trả `412 Precondition Failed` để client đọc lại và giải quyết xung đột. `If-Match` giúp kiểm tra **phiên bản biểu diễn**, không thay thế quy tắc nghiệp vụ về việc ai có quyền sửa `deliveryNote` hoặc chuyển trạng thái.
+If another party modified the order and its version is no longer `"order-8"`, the server can return `412 Precondition Failed` so the client rereads and resolves the conflict. `If-Match` verifies the **representation version**, without replacing business rules on who may edit `deliveryNote` or change status.
 
-### Bước 4: Liệt kê theo điều kiện với phân trang
+### Step 4: Filtered Listing with Pagination
 
 ~~~http
 GET /v1/orders?status=confirmed&limit=2 HTTP/1.1
@@ -309,13 +309,13 @@ Content-Type: application/json
 }
 ~~~
 
-Hợp đồng phải nêu giới hạn tối đa cho `limit`, cách truyền `cursor` vào lần gọi tiếp theo, thứ tự sắp xếp ổn định và điều gì xảy ra khi danh sách thay đổi trong quá trình duyệt. Token con trỏ là dữ liệu opaque do máy chủ cấp; phía gọi không nên sửa hoặc suy diễn từ nó.
+The contract must state the maximum `limit`, how to pass `cursor` on the next call, the stable sort order, and what happens if the list changes during traversal. Cursor tokens are opaque server-issued data; callers should not edit or infer internals from them.
 
-## 6. Lỗi tốt là một phần của trải nghiệm sử dụng API
+## 6. Good Errors Are Part of API Usability
 
-Client cần quyết định khi lỗi xảy ra: sửa dữ liệu đầu vào, yêu cầu người dùng đăng nhập lại, ngừng retry, chờ trước khi thử lại hay báo vận hành. Vì thế lỗi phải **có cấu trúc ổn định** ngoài mã HTTP.
+Clients need to decide what to do on error: fix inputs, prompt user re-login, stop retrying, wait before retrying, or alert operations. Therefore, errors must have a **stable structure** beyond HTTP status codes.
 
-Một mẫu dùng `application/problem+json`:
+A sample using `application/problem+json`:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -326,39 +326,39 @@ X-Request-Id: req_92c
   "type": "https://api.example.com/problems/order-state-conflict",
   "title": "Order state conflict",
   "status": 409,
-  "detail": "Chỉ đơn ở trạng thái draft mới được xác nhận.",
+  "detail": "Only orders in draft status can be confirmed.",
   "instance": "/v1/orders/ord_517",
   "code": "ORDER_STATE_CONFLICT",
   "requestId": "req_92c"
 }
 ~~~
 
-Trong mẫu này, `type` là định danh **loại lỗi** (liên kết chỉ có tính minh họa), `title` là tóm tắt, `detail` diễn giải cho người vận hành, `code` là trường mở rộng cho ứng dụng xử lý theo chương trình và `requestId` giúp tra cứu log. Hợp đồng cần nêu các mã lỗi được hỗ trợ và ý nghĩa của chúng. Client nên xử lý theo **status code và mã ổn định**, không phân nhánh bằng cách so khớp nguyên văn `detail` vì thông báo có thể đổi hoặc được bản địa hóa.
+In this sample, `type` identifies the **error category** (link is illustrative only), `title` is a summary, `detail` explains to operators, `code` is an extension field for programmatic application handling, and `requestId` aids log lookup. The contract must list supported error codes and their meanings. Clients should handle errors by **status code and stable error code**, not by exact string matching on `detail`, since messages may change or be localized.
 
-Tránh hai mẫu gây khó khăn:
+Avoid two patterns that cause trouble:
 
-- Trả `200 OK` cùng `{"success": false}` cho mọi lỗi khiến thư viện HTTP và hệ thống giám sát khó phân biệt thành công/thất bại.
-- Trả stack trace, câu lệnh SQL hoặc thông tin nhạy cảm cho client. Cung cấp thông điệp an toàn kèm `requestId`; chi tiết nội bộ chỉ nên ở hệ thống log được bảo vệ.
+- Returning `200 OK` with `{"success": false}` for every error prevents HTTP libraries and monitoring tools from distinguishing success from failure.
+- Returning stack traces, SQL statements, or sensitive data to clients. Provide safe messages with a `requestId`; keep internal details in protected logs only.
 
-Với lỗi theo trường, có thể công bố danh sách `violations` gồm tên trường và mã vi phạm, ví dụ `{"field":"items[0].quantity","code":"MUST_BE_POSITIVE"}`. Cần chuẩn hóa cách chỉ đường dẫn trường và bảo đảm không tiết lộ thông tin mà người gọi không có quyền xem.
+For field-level errors, you can publish a `violations` list with field names and violation codes, e.g., `{"field":"items[0].quantity","code":"MUST_BE_POSITIVE"}`. Standardize how field paths are denoted and ensure no unauthorized information leaks.
 
-## 7. Dễ dùng còn là dự đoán được khi mạng và hệ thống gặp sự cố
+## 7. Usability Also Means Predictability During Network and System Failures
 
-Trong môi trường tích hợp, mạng có thể ngắt sau khi server đã xử lý nhưng trước khi client nhận được phản hồi. Đây là lý do thiết kế API phải nói rõ cách **retry** và **đối soát kết quả**.
+In integration environments, connections can drop after the server processes a request yet before the client receives the response. That is why API design must spell out **retries** and **outcome reconciliation**.
 
-Một client nên phân biệt:
+Clients should distinguish:
 
-| Tình huống | Hướng xử lý thường phù hợp |
+| Scenario | Generally Appropriate Handling |
 | --- | --- |
-| `400` hoặc lỗi dữ liệu không hợp lệ | Sửa yêu cầu, không tự retry nguyên trạng |
-| `401` | Làm mới thông tin xác thực khi quy trình cho phép |
-| `403` | Kiểm tra quyền, không retry lặp vô hạn |
-| `409` hoặc `412` | Đọc lại trạng thái hoặc phiên bản rồi áp dụng quy tắc giải quyết xung đột |
-| `429` | Giảm tốc độ; tôn trọng `Retry-After` nếu được cung cấp |
-| `503` hoặc timeout | Retry có giới hạn, giãn cách tăng dần và thêm độ lệch ngẫu nhiên; xem xét an toàn khi gửi lại |
-| Timeout sau `POST` tạo mới | Tra cứu kết quả hoặc gửi lại với cơ chế chống trùng đã cam kết |
+| `400` or invalid input error | Fix the request; do not auto-retry as-is |
+| `401` | Refresh credentials when allowed by the flow |
+| `403` | Check permissions; do not retry infinitely |
+| `409` or `412` | Reread current state or version, then apply conflict resolution rules |
+| `429` | Throttle rate; honor `Retry-After` if provided |
+| `503` or timeout | Bounded retries with exponential backoff and jitter; verify safety of resending |
+| Timeout after `POST` create | Look up outcome or resend with a committed deduplication mechanism |
 
-API cần công bố giới hạn tốc độ, timeout liên quan, kích thước request tối đa, thời hạn token và thời gian dữ liệu có thể xuất hiện sau khi ghi. Với xử lý dài, ví dụ yêu cầu xuất báo cáo hàng triệu đơn, việc giữ một kết nối HTTP mở rất lâu thường kém ổn định. Có thể dùng tài nguyên tác vụ:
+The API must publish rate limits, relevant timeouts, maximum request sizes, token lifetimes, and when written data becomes visible. For long-running work—such as exporting millions of orders—holding an HTTP connection open for minutes is fragile. A job resource can be used instead:
 
 ~~~http
 POST /v1/export-jobs HTTP/1.1
@@ -375,39 +375,39 @@ Content-Type: application/json
 { "id": "job_73", "status": "pending" }
 ~~~
 
-Client đọc `GET /v1/export-jobs/job_73` để biết `pending`, `running`, `completed` hoặc `failed`; khi hoàn tất mới truy cập kết quả theo quyền được cấp. **`202 Accepted` chỉ khẳng định đã nhận yêu cầu xử lý**, không có nghĩa tác vụ đã hoàn thành. Nếu API dùng webhook để thông báo, cần công bố cách xác thực chữ ký, phát lại sự kiện, sắp xếp thứ tự và khả năng nhận trùng.
+The client polls `GET /v1/export-jobs/job_73` to observe `pending`, `running`, `completed`, or `failed`; upon completion, it accesses results per granted permissions. **`202 Accepted` only asserts the processing request was accepted**, not that the job has finished. If the API sends webhooks for notifications, publish signature verification, event replay, ordering, and duplicate delivery expectations.
 
-### Tính nhất quán của dữ liệu
+### Data Consistency
 
-Không phải hệ thống nào cũng nhìn thấy thay đổi tức thời. Nếu hệ thống kho đọc một đơn từ bản sao dữ liệu sau khi hệ thống bán hàng xác nhận, có thể có độ trễ. API nên nói rõ mô hình nhất quán mà phía sử dụng có thể kỳ vọng, ví dụ đọc lại sau ghi có thấy ngay dữ liệu mới không, chỉ số phiên bản nào cho biết cập nhật, và có cần chờ sự kiện đồng bộ không. Sự mơ hồ này tạo lỗi tích hợp dù URI và JSON đều đúng.
+Not every system observes writes instantaneously. If the warehouse reads an order from a replica right after the sales system confirms it, lag may exist. The API should clarify the consistency model consumers may expect—for instance, whether read-after-write sees fresh data immediately, which version marker indicates updates, and whether sync events must be awaited. Ambiguity here causes integration bugs even when URIs and JSON are valid.
 
-## 8. Bảo mật phải hiện diện trong thiết kế hợp đồng
+## 8. Security Must Be Built into the Contract Design
 
-API thường là điểm giao tiếp vượt ranh giới hệ thống và tổ chức. Hợp đồng cần nêu cả **xác thực** lẫn **phân quyền**:
+APIs often sit across system and organizational boundaries. The contract must state both **authentication** and **authorization**:
 
-- **Xác thực (authentication):** xác định ai hoặc ứng dụng nào đang gọi; ví dụ dùng bearer access token qua HTTPS. Không ghi token thực trong tài liệu ví dụ hoặc log.
-- **Phân quyền (authorization):** kiểm tra phía gọi có được thực hiện thao tác trên **đúng tài nguyên cụ thể** hay không. Có token hợp lệ không có nghĩa được xem mọi đơn hàng.
-- **Phạm vi dữ liệu:** với API đa tenant, mỗi truy vấn danh sách và mỗi ID phải được kiểm tra theo tenant/tổ chức và quyền của người gọi.
-- **Quyền tối thiểu:** chỉ cấp scope cần thiết, ví dụ quyền đọc đơn khác với quyền sửa hoặc hủy; kiểm tra cả ở máy chủ.
-- **Bảo vệ thông tin:** tránh đưa thông tin cá nhân, token, mã bí mật vào path/query dễ xuất hiện trong log; giới hạn dữ liệu nhạy cảm trong JSON.
-- **Giới hạn đầu vào:** xác thực schema, độ dài chuỗi, số phần tử, quyền sở hữu đối tượng tham chiếu và kích thước payload để ngăn lạm dụng.
+- **Authentication:** identify which user or application is calling; e.g., bearer access tokens over HTTPS. Never put real tokens in documentation examples or logs.
+- **Authorization:** verify the caller is allowed to perform the operation on **that specific resource**. Holding a valid token does not grant access to every order.
+- **Data scoping:** in multi-tenant APIs, every list query and ID lookup must be checked against tenant/organization and caller permissions.
+- **Least privilege:** grant only needed scopes—for example, separating read-order permission from edit or cancel permission; enforce server-side.
+- **Information protection:** avoid placing personal data, tokens, or secrets in paths/queries that appear in logs; minimize sensitive fields in JSON.
+- **Input bounds:** validate schemas, string lengths, array sizes, ownership of referenced objects, and payload sizes to prevent abuse.
 
-Ví dụ, hệ thống giao vận biết `orderId` nhưng không được phép đọc thông tin thanh toán của khách thì phản hồi chỉ nên chứa dữ liệu giao vận cần thiết. Cách phân quyền ở mức trường hoặc biểu diễn theo mục đích nên được thiết kế cùng mô hình dữ liệu, tránh thêm vội sau khi nhiều client đã dựa vào một JSON chứa quá nhiều thông tin.
+For example, if a carrier system knows `orderId` yet is unauthorized to read customer payment details, the response must include only the shipping details needed. Field-level permissions or purpose-built representations should be designed alongside the data model rather than bolted on after clients already rely on over-exposed JSON.
 
-## 9. Hiệu năng được thiết kế vào API từ đầu
+## 9. Performance Is Designed into the API from the Start
 
-Một API “dễ dùng” không thể buộc client thực hiện hàng trăm lần gọi để hiển thị một màn hình hoặc phải tải toàn bộ dữ liệu mới lấy được 20 đơn. Các quyết định về hiệu năng nên có trong hợp đồng:
+An "easy to use" API cannot force clients to make hundreds of calls to render one screen or download an entire dataset just to fetch 20 orders. Performance decisions belong in the contract:
 
-| Nhu cầu | Quy tắc nên công bố | Lợi ích |
+| Need | Rule to Publish | Benefit |
 | --- | --- | --- |
-| Danh sách lớn | Phân trang `limit`/`cursor`, giới hạn trang tối đa | Kiểm soát tải và bộ nhớ |
-| Tìm kiếm | Bộ lọc được hỗ trợ, giới hạn giá trị, thứ tự mặc định | Tránh truy vấn mơ hồ hoặc rất nặng |
-| Giảm tải dữ liệu | Trả trường cần thiết hoặc hỗ trợ chọn trường khi thật sự có nhu cầu | Giảm băng thông và thời gian xử lý |
-| Truy vấn nhiều quan hệ | Phản hồi tổng hợp phù hợp hoặc mở rộng có giới hạn | Tránh mô hình N+1 request |
-| Dữ liệu ít đổi | `ETag`, `If-None-Match`, chính sách cache hợp lý | Giảm truyền lại biểu diễn |
-| Hệ thống quá tải | `429`, `503`, `Retry-After` và giới hạn đồng thời nếu có | Bảo vệ dịch vụ và hỗ trợ client tự điều tiết |
+| Large lists | `limit`/`cursor` pagination, max page size | Controls load and memory |
+| Search | Supported filters, value limits, default sort | Avoids ambiguous or very expensive queries |
+| Payload reduction | Return needed fields or support field selection where genuinely needed | Saves bandwidth and processing time |
+| Multi-relation queries | Suitable composite responses or bounded expansion | Prevents N+1 request patterns |
+| Infrequently changing data | `ETag`, `If-None-Match`, sensible cache policies | Reduces redundant transfers |
+| System overload | `429`, `503`, `Retry-After`, and concurrency limits if any | Protects service and helps clients self-throttle |
 
-Ví dụ, client có thể gửi:
+For example, a client can send:
 
 ~~~http
 GET /v1/orders/ord_517 HTTP/1.1
@@ -415,63 +415,63 @@ If-None-Match: "order-8"
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu biểu diễn vẫn phù hợp với điều kiện cache và quyền truy cập, server có thể trả:
+If the representation remains valid under cache and access rules, the server can return:
 
 ~~~http
 HTTP/1.1 304 Not Modified
 ETag: "order-8"
 ~~~
 
-`304` không có response body; client sử dụng biểu diễn đã lưu theo quy tắc cache. Cần cẩn trọng với cache cho dữ liệu người dùng: không mặc định cho phép cache chia sẻ tài nguyên riêng tư, và phải thiết kế cache header tương ứng.
+`304` carries no response body; the client reuses its cached representation per cache rules. Be careful caching user data: never allow shared caches on private resources by default, and configure cache headers accordingly.
 
-Hiệu năng còn là **khả năng đo lường**. Nhà cung cấp nên xác định mục tiêu độ trễ, tỷ lệ lỗi và giới hạn tải theo những hành vi quan trọng; theo dõi lỗi theo endpoint và mã lỗi, truyền `requestId` để truy vết. Không nên cam kết con số latency hoặc khả năng chịu tải nếu hệ thống chưa được kiểm chứng.
+Performance is also **measurability**. Providers should establish latency targets, error rates, and load limits around critical paths; track errors by endpoint and error code, and propagate `requestId` for tracing. Do not commit to latency or throughput numbers unless the system has been verified against them.
 
-## 10. Dễ thay đổi là giữ cam kết tương thích
+## 10. Easy to Change Means Keeping Compatibility Commitments
 
-API luôn thay đổi: thêm phương thức thanh toán, bộ lọc danh sách, thuộc tính của đơn hoặc quy tắc xử lý. Vấn đề không phải có thay đổi hay không, mà là **client cũ có còn hoạt động đúng với những gì đã được hứa không**.
+APIs always evolve: new payment methods, list filters, order attributes, or processing rules. The question is not whether changes occur, but whether **older clients keep working per prior promises**.
 
-Một thay đổi được xem là tương thích khi client tuân thủ hợp đồng cũ vẫn xử lý hợp lệ và giữ được ý nghĩa nghiệp vụ. Điều này phụ thuộc vào những điều hợp đồng đã công bố, không chỉ phụ thuộc việc JSON vẫn parse được.
+A change is considered compatible when clients complying with the old contract still process responses validly and retain business meaning. This depends on everything the contract published, not only whether JSON still parses.
 
-| Thay đổi dự kiến | Đánh giá thường gặp | Lý do/cách triển khai |
+| Proposed Change | Common Assessment | Rationale/Handling |
 | --- | --- | --- |
-| Thêm trường phản hồi tùy chọn | Thường tương thích nếu client được yêu cầu bỏ qua trường chưa biết | Không bắt client cũ phải hiểu dữ liệu mới |
-| Thêm bộ lọc truy vấn tùy chọn | Thường tương thích | Hành vi cũ khi không gửi bộ lọc vẫn giữ nguyên |
-| Thêm trường bắt buộc vào request tạo đơn | Thường phá vỡ tương thích | Client cũ không thể gửi trường chưa biết |
-| Đổi `totalAmountMinor` từ số nguyên sang chuỗi | Có nguy cơ phá vỡ | Thay kiểu dữ liệu và cách tính toán của client |
-| Đổi ý nghĩa `confirmed` thành “đã thanh toán” | Phá vỡ về mặt ngữ nghĩa | Client cũ xử lý sai quy trình |
-| Đổi mã lỗi `409` sang `200` cho xung đột | Có thể phá vỡ | Logic xử lý lỗi và giám sát thay đổi |
-| Thêm giá trị enum `on_hold` | Tùy hợp đồng | Có thể phá vỡ client xử lý enum kiểu đóng |
-| Đổi URI hoặc ID chuẩn | Thường phá vỡ | Các liên kết/bookmark và dữ liệu đối chiếu mất hiệu lực |
-| Thêm một endpoint mới | Thường tương thích | Client cũ không bị buộc sử dụng |
+| Add optional response field | Usually compatible if clients are instructed to ignore unknown fields | Does not force old clients to understand new data |
+| Add optional query filter | Usually compatible | Old behavior when filter is omitted stays intact |
+| Add required field to order creation request | Usually breaking | Old clients cannot send a field they do not know about |
+| Change `totalAmountMinor` from integer to string | Risks breaking | Breaks client data types and arithmetic |
+| Change meaning of `confirmed` to "paid" | Semantically breaking | Old clients execute wrong workflow steps |
+| Change error status from `409` to `200` on conflicts | Potentially breaking | Alters error-handling logic and monitoring |
+| Add enum value `on_hold` | Depends on contract | Can break clients treating enums as closed sets |
+| Change URI or canonical ID | Usually breaking | Invalidates links, bookmarks, and cross-references |
+| Add a new endpoint | Usually compatible | Old clients are not forced to call it |
 
-### Phiên bản hóa và vòng đời thay đổi
+### Versioning and Change Lifecycle
 
-Dùng `/v1` trong URI là một chiến lược phiên bản hóa dễ nhìn, nhưng còn các cách khác như thông qua media type hoặc header. Dù chọn cách nào, cần trả lời:
+Using `/v1` in URIs is a visible versioning strategy, alongside alternatives like media types or headers. Whichever approach is chosen, answer:
 
-1. Thế nào được xem là thay đổi cần tạo phiên bản mới?
-2. Một phiên bản được hỗ trợ trong bao lâu và client được thông báo trước như thế nào?
-3. Có cho phép hai phiên bản cùng chạy trong giai đoạn di chuyển không?
-4. Khi ngừng hỗ trợ, tài liệu hướng dẫn chuyển đổi ID, endpoint, schema và lỗi ở đâu?
-5. Có kiểm tra tự động client cũ với hợp đồng mới trước khi phát hành không?
+1. What qualifies as a change requiring a new version?
+2. How long is a version supported, and how much advance notice do clients receive?
+3. Can two versions run in parallel during migration?
+4. When retiring a version, where is the migration guide for IDs, endpoints, schemas, and errors?
+5. Are old clients tested automatically against new contracts before release?
 
-Tránh phát hành phiên bản mới cho mọi trường tùy chọn; cũng đừng đổi hành vi đã cam kết dưới cùng phiên bản chỉ vì cấu trúc triển khai đổi. Có thể đánh dấu trường/endpoint là **deprecated** trước, công bố thời hạn sử dụng cuối và kế hoạch thay thế, đồng thời duy trì tài liệu của phiên bản cũ trong giai đoạn chuyển đổi.
+Avoid releasing a new version for every optional field; equally, do not change committed behavior under the same version just because internal architecture changed. Mark fields/endpoints **deprecated** first, announce end-of-support dates and replacements, and keep old-version documentation available during transition.
 
-Đặc biệt với tích hợp nhiều tổ chức, đừng giả định mọi client sẽ cập nhật cùng ngày. Khả năng tương thích cần được quản lý như một cam kết vận hành có thời gian.
+Especially in multi-organization integrations, never assume every client will upgrade on the same day. Compatibility must be managed as a time-bound operational commitment.
 
-## 11. Tài liệu và công cụ biến hợp đồng thành thứ có thể sử dụng
+## 11. Documentation and Tooling Turn a Contract into Something Usable
 
-Một hợp đồng chỉ tồn tại trong đầu người thiết kế sẽ nhanh chóng bị hiểu khác nhau. Tài liệu tốt cần đủ thông tin để một kỹ sư chưa tham gia phát triển API tự tích hợp được:
+A contract existing only in the designer's head will quickly be interpreted differently. Good documentation gives an engineer who did not build the API enough context to integrate independently:
 
-- Mục đích, người dùng, phạm vi hệ thống và thuật ngữ nghiệp vụ.
-- Cách xác thực, quyền/scope cần thiết và môi trường thử nghiệm.
-- Endpoint, method, header, query, schema request/response, ví dụ thành công và lỗi.
-- Quy tắc bắt buộc, giá trị mặc định, tính rỗng, đơn vị, thời gian và trạng thái.
-- Giới hạn, phân trang, idempotency, concurrency, retry và timeout.
-- Chính sách tương thích, thông báo thay đổi, phiên bản và hỗ trợ vận hành.
+- Purpose, consumers, system scope, and business glossary.
+- Authentication mechanism, required scopes/permissions, and sandbox environments.
+- Endpoints, methods, headers, query parameters, request/response schemas, plus success and error examples.
+- Requiredness, defaults, nullability, units, timestamps, and state rules.
+- Limits, pagination, idempotency, concurrency, retries, and timeouts.
+- Compatibility policies, change notices, versioning, and operational support.
 
-**OpenAPI** là một cách mô tả hợp đồng HTTP có cấu trúc để sinh tài liệu và hỗ trợ kiểm tra; tuy nhiên một file OpenAPI đúng cú pháp vẫn chưa bảo đảm các **quy tắc nghiệp vụ** đã rõ. Ví dụ schema có thể định nghĩa `status` là string với vài giá trị hợp lệ, nhưng client còn cần biết trạng thái nào được phép chuyển tiếp và ai được quyền thực hiện.
+**OpenAPI** is a structured way to describe HTTP contracts for generating docs and assisting validation; however, a syntactically valid OpenAPI file does not guarantee **business rules** are clear. For example, a schema can define `status` as a string with several valid values, yet clients still need to know which transitions are permitted and who has authority to make them.
 
-Một đoạn OpenAPI tối giản cho thao tác đọc đơn:
+A minimal OpenAPI snippet for reading an order:
 
 ~~~yaml
 openapi: 3.0.3
@@ -481,17 +481,17 @@ info:
 paths:
   /v1/orders/{orderId}:
     get:
-      summary: Lấy một đơn hàng theo ID
+      summary: Get an order by ID
       parameters:
         - in: path
           name: orderId
           required: true
           schema:
             type: string
-          description: ID ổn định của đơn do hệ thống cấp
+          description: Stable system-issued order ID
       responses:
         '200':
-          description: Đọc đơn hàng thành công
+          description: Order read successfully
           content:
             application/json:
               schema:
@@ -504,54 +504,54 @@ paths:
                     type: string
                     enum: [draft, confirmed, fulfilled, cancelled]
         '404':
-          description: Không tìm thấy đơn hoặc tài nguyên bị ẩn theo chính sách quyền
+          description: Order not found or hidden by access policy
 ~~~
 
-Đây chỉ là **trích đoạn mô tả một thao tác**, chưa phải đặc tả API hoàn chỉnh: các trường khác, security scheme, các trạng thái lỗi và ví dụ cần được bổ sung. Nên duy trì tài liệu và phiên bản OpenAPI cùng mã triển khai, đồng thời có kiểm tra phát hiện khác biệt giữa hợp đồng công bố và phản hồi thực tế.
+This is merely an **excerpt describing one operation**, not a full API specification: remaining fields, security schemes, error responses, and examples must be added. Maintain docs and OpenAPI versions alongside implementation code, and verify that published contracts do not drift from actual responses.
 
-### Kiểm tra hợp đồng từ góc nhìn client
+### Testing Contracts from the Client Perspective
 
-Không chỉ kiểm tra server “trả 200”, hãy xây dựng các kịch bản chứng minh lời hứa với client:
+Do not merely test that the server "returns 200"; build scenarios proving client promises:
 
-1. Gửi request hợp lệ tạo đơn, lấy `Location` và `GET` lại đúng ID.
-2. Gửi request thiếu trường bắt buộc; nhận mã HTTP và mã lỗi có cấu trúc, dễ sửa.
-3. Gửi lại yêu cầu tạo với cùng idempotency key; không tạo hai tài nguyên ngoài ý muốn.
-4. Dùng phiên bản ETag cũ để cập nhật; nhận lỗi điều kiện phù hợp, không ghi đè dữ liệu mới.
-5. Truy cập đơn của tenant khác; không thấy dữ liệu hoặc thông tin nhạy cảm.
-6. Duyệt nhiều trang danh sách; giữ nguyên ý nghĩa bộ lọc và không phải suy ra cấu trúc cursor.
-7. Cho client dùng hợp đồng trước đây chạy với phiên bản server mới; phát hiện các thay đổi phá vỡ tương thích.
+1. Send a valid order creation request, capture `Location`, and `GET` by that exact ID.
+2. Send a request missing a required field; receive structured HTTP and error codes that are actionable.
+3. Resend a creation request with the same idempotency key; confirm no unintended second resource is created.
+4. Update with a stale ETag version; receive the appropriate precondition error without overwriting newer data.
+5. Access another tenant's order; confirm no data or sensitive details leak.
+6. Paginate through multiple pages; verify filters stay intact and clients need not parse cursor internals.
+7. Run clients built against the prior contract against the new server build; detect compatibility breaks.
 
-Các kiểm tra này có thể tự động hóa ở mức contract test, integration test hoặc kiểm tra trong pipeline triển khai. Phía tiêu thụ cũng nên có thử nghiệm thích ứng khi nhận thêm trường phản hồi hoặc khi xảy ra lỗi tạm thời.
+These checks can be automated as contract tests, integration tests, or deployment pipeline gates. Consumers should also test resilience to newly added response fields and transient errors.
 
-## 12. Những dấu hiệu cho thấy API đang khó dùng
+## 12. Warning Signs That an API Is Hard to Use
 
-| Dấu hiệu | Hậu quả cho bên tích hợp | Cách sửa từ hợp đồng |
+| Symptom | Consequence for Integrators | Contract Remedy |
 | --- | --- | --- |
-| Cùng một đối tượng có nhiều tên và URI | Không rõ nơi lưu tham chiếu | Chọn ID/URI chuẩn, công bố alias nếu có |
-| Field có tên mơ hồ như `data1`, `value`, `time` | Dễ hiểu sai nghiệp vụ | Đặt tên có nghĩa, mô tả đơn vị và múi giờ |
-| Mọi lỗi đều là `500` hoặc `200` | Không xác định được lỗi do client hay server | Chuẩn hóa status và mã lỗi |
-| Tạo đơn trùng khi retry | Mất đối soát dữ liệu, phát sinh chi phí | Quy định idempotency hoặc truy vấn đối soát |
-| Danh sách trả hết dữ liệu không giới hạn | Truy vấn chậm, timeout | Phân trang, lọc và giới hạn payload |
-| Client phải sửa mã khi có thêm trường JSON | Hệ thống khó tiến hóa | Quy tắc xử lý trường chưa biết và thay đổi tương thích |
-| Không có chỉ dẫn phân quyền trên tài nguyên | Lộ dữ liệu hoặc lỗi `403` khó chẩn đoán | Mô tả phạm vi, scope và điều kiện truy cập |
-| Không có ví dụ request/response hoàn chỉnh | Mỗi đối tác tự suy đoán | Công bố ví dụ có thể thực hiện và lỗi điển hình |
+| Same object has multiple names and URIs | Unclear which reference to store | Pick canonical ID/URI; document aliases if any |
+| Vague field names like `data1`, `value`, `time` | Easy to misinterpret business meaning | Name meaningfully; document units and timezones |
+| Every error is `500` or `200` | Cannot tell client bugs from server failures | Standardize statuses and error codes |
+| Duplicate orders on retry | Data mismatches, financial cost | Define idempotency or reconciliation lookups |
+| List endpoints return unbounded results | Slow queries, timeouts | Add pagination, filtering, and payload caps |
+| Clients break whenever a JSON field is added | System becomes brittle to evolve | Document unknown-field rules and compatible changes |
+| No guidance on per-resource authorization | Data leaks or puzzling `403` errors | Document scopes, tenancy, and access conditions |
+| No complete request/response examples | Every partner guesses differently | Publish runnable examples and typical errors |
 
-### Bảng kiểm trước khi công bố một endpoint
+### Pre-Publish Endpoint Checklist
 
-- [ ] Người sử dụng hiểu rõ mục đích, danh tính tài nguyên và các quy tắc nghiệp vụ liên quan.
-- [ ] URI, HTTP method, header và status code tuân thủ quy ước chung.
-- [ ] Schema mô tả rõ trường bắt buộc, trường chỉ đọc, `null`, kiểu dữ liệu, đơn vị và timestamp.
-- [ ] Ít nhất một ví dụ thành công và các trường hợp lỗi quan trọng đã được kiểm tra.
-- [ ] Có quy tắc xác thực, phân quyền theo tài nguyên và bảo vệ thông tin nhạy cảm.
-- [ ] Tạo mới và cập nhật có chiến lược xử lý gửi trùng, xung đột và timeout.
-- [ ] Danh sách lớn có phân trang/giới hạn; truy vấn thường dùng có thiết kế hiệu năng phù hợp.
-- [ ] Có quy tắc quản lý phiên bản, trường chưa biết, enum mới và thông báo thay đổi.
-- [ ] Tài liệu, đặc tả và hành vi thực tế được kiểm tra đồng bộ.
-- [ ] Có cách tra cứu sự cố bằng `requestId` và kênh hỗ trợ cho bên tích hợp.
+- [ ] Consumers clearly understand the purpose, resource identities, and related business rules.
+- [ ] URIs, HTTP methods, headers, and status codes follow shared conventions.
+- [ ] Schemas specify required fields, read-only fields, `null`, data types, units, and timestamps.
+- [ ] At least one success example and key failure scenarios have been verified.
+- [ ] Authentication, per-resource authorization, and protection of sensitive data are in place.
+- [ ] Creations and updates define strategies for duplicates, conflicts, and timeouts.
+- [ ] Large lists enforce pagination/limits; common queries have suitable performance design.
+- [ ] Versioning, unknown fields, new enum values, and change notices have defined rules.
+- [ ] Documentation, specifications, and runtime behavior are verified in sync.
+- [ ] Incident tracing via `requestId` and support channels exist for integrators.
 
-## 13. Tự áp dụng: đánh giá một API mới
+## 13. Apply It Yourself: Evaluating a New API
 
-Giả sử một đối tác đề xuất API tạo phiếu xuất kho:
+Suppose a partner proposes an inventory dispatch API:
 
 ~~~http
 POST /api/doExport HTTP/1.1
@@ -560,7 +560,7 @@ Content-Type: application/json
 { "order": "SO-157", "value": 1200 }
 ~~~
 
-và luôn trả:
+and always returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -569,17 +569,17 @@ Content-Type: application/json
 { "success": false, "message": "Error" }
 ~~~
 
-Hãy thử trả lời:
+Try answering:
 
-1. `order` là ID chuẩn hay số đơn hiển thị? Có duy nhất giữa các hệ thống không?
-2. `value` mang đơn vị gì và là số lượng, giá trị tiền hay trọng lượng?
-3. Client làm sao phân biệt request sai, hết quyền, tồn kho thiếu, xung đột trạng thái và sự cố tạm thời?
-4. Nếu server đã xuất kho nhưng mạng đứt trước phản hồi, gửi lại có tạo thêm phiếu xuất kho không?
-5. Nếu tác vụ xuất kho cần vài phút, khi nào client biết tác vụ thực sự hoàn tất?
-6. Làm thế nào để thêm thuộc tính `warehouseId` mà các client cũ vẫn hoạt động?
+1. Is `order` a canonical ID or a display order number? Is it unique across systems?
+2. What unit does `value` carry, and is it a quantity, monetary value, or weight?
+3. How can the client tell apart a bad request, expired permissions, insufficient stock, state conflict, and transient outage?
+4. If the server dispatched stock yet the network dropped before the response arrived, will resending create a duplicate dispatch note?
+5. If dispatch takes several minutes, when does the client know it actually finished?
+6. How can a `warehouseId` property be added so old clients keep working?
 
-**Hướng cải tiến:** thiết kế tài nguyên `/v1/warehouse-exports` hoặc `/v1/shipments` theo đúng thuật ngữ nghiệp vụ; phân biệt ID đơn chuẩn với mã tham chiếu; đặt tên trường và đơn vị rõ; dùng status code/mã lỗi có cấu trúc; công bố cơ chế idempotency và trạng thái xử lý; định nghĩa phiên bản và cách mở rộng schema. Sau đó kiểm tra lại bằng một kịch bản tích hợp end-to-end và các tình huống lỗi thực tế.
+**Improvement direction:** design resources `/v1/warehouse-exports` or `/v1/shipments` using proper business terms; separate canonical order IDs from reference numbers; give fields clear names and units; use structured status codes/error codes; publish idempotency and processing status mechanisms; define versioning and schema extensibility. Then validate with an end-to-end integration scenario and realistic failure cases.
 
-## Ghi nhớ
+## Key Takeaways
 
-Một API dễ hiểu có **tài nguyên, dữ liệu và trạng thái được định nghĩa rõ**. Một API dễ dùng có **hành vi HTTP nhất quán, lỗi hữu ích, ví dụ đủ chạy và cơ chế bảo mật/độ tin cậy/hiệu năng phù hợp**. Một API dễ thay đổi có **danh tính ổn định, quy tắc tương thích, tài liệu cập nhật và kiểm tra hợp đồng trước phát hành**. Các yếu tố này kết hợp mới giúp API giữ được vai trò hợp đồng giao tiếp đáng tin cậy giữa những hệ thống có thể phát triển độc lập.
+An easy-to-understand API has **well-defined resources, data, and states**. An easy-to-use API has **consistent HTTP behavior, helpful errors, working examples, and sound security, reliability, and performance mechanisms**. An easy-to-change API has **stable identities, compatibility rules, up-to-date docs, and pre-release contract checks**. Together, these qualities enable an API to remain a trustworthy communication contract between independently evolving systems.

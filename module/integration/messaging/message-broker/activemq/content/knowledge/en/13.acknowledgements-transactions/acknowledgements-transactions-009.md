@@ -1,86 +1,86 @@
-# Các chế độ xác nhận mở rộng của provider và tính di động của mã
+# Provider-Extended Acknowledgment Modes and Code Portability
 
-> **Chương:** Xác nhận và giao dịch  
-> **Phạm vi:** Java/JMS với Apache ActiveMQ Classic và Apache ActiveMQ Artemis; nhấn mạnh các chế độ xác nhận **ngoài chuẩn JMS** và hậu quả khi thay client, broker hoặc runtime.  
-> **Mục tiêu:** Biết khi nào dùng `INDIVIDUAL_ACKNOWLEDGE`, hiểu rủi ro của Artemis `PRE_ACKNOWLEDGE`, phân biệt tối ưu ACK với ACK mode, và thiết kế ứng dụng có khả năng chuyển provider mà không âm thầm thay đổi bảo đảm giao message.
+> **Chapter:** Acknowledgments and Transactions  
+> **Scope:** Java/JMS with Apache ActiveMQ Classic and Apache ActiveMQ Artemis; emphasizes acknowledgment modes **outside the JMS standard** and the consequences when swapping clients, brokers, or runtimes.  
+> **Objective:** Know when to use `INDIVIDUAL_ACKNOWLEDGE`, understand the risks of Artemis `PRE_ACKNOWLEDGE`, distinguish ACK optimizations from ACK modes, and design applications capable of switching providers without silently altering message delivery guarantees.
 
-## 1. Vì sao cần ACK mode mở rộng?
+## 1. Why Are Extended ACK Modes Needed?
 
-Giả sử consumer lấy hai sự kiện `M1` và `M2` từ cùng một queue. Ứng dụng xác thực `M2` nhanh, còn `M1` phải gọi một API bên ngoài chậm. Muốn xác nhận riêng `M2` nhưng để `M1` có thể được giao lại khi lỗi, ta dễ viết:
+Suppose a consumer pulls two events `M1` and `M2` from the same queue. The application validates `M2` quickly, whereas `M1` must call a slow external API. Wanting to acknowledge `M2` individually while leaving `M1` eligible for redelivery on failure, it is tempting to write:
 
 ```java
 Message m1 = consumer.receive(5_000);
 Message m2 = consumer.receive(5_000);
 
-// Xử lý M2 thành công; M1 vẫn đang chờ kết quả.
+// M2 processing succeeds; M1 is still awaiting result.
 m2.acknowledge();
 ```
 
-**Điểm mấu chốt:** nếu session dùng `Session.CLIENT_ACKNOWLEDGE` chuẩn, lời gọi `m2.acknowledge()` xác nhận **mọi message đã được session tiêu thụ**, gồm cả `M1`. Việc ACK “trên object M2” **không có nghĩa ACK riêng M2**.
+**Key point:** if the session uses standard `Session.CLIENT_ACKNOWLEDGE`, calling `m2.acknowledge()` acknowledges **every message consumed by the session**, including `M1`. Calling ACK “on object M2” **does not mean ACKing only M2**.
 
-ActiveMQ Classic và Artemis cung cấp một phần mở rộng tên giống nhau là `INDIVIDUAL_ACKNOWLEDGE` để giải quyết nhu cầu xác nhận riêng từng message. Artemis còn có `PRE_ACKNOWLEDGE`: broker xác nhận **trước khi** giao message, tối ưu chi phí ACK với cái giá có thể mất message khi consumer hoặc mạng lỗi.
+ActiveMQ Classic and Artemis provide an extension sharing the same name, `INDIVIDUAL_ACKNOWLEDGE`, to address per-message acknowledgment. Artemis also has `PRE_ACKNOWLEDGE`: the broker acknowledges **before** delivering the message, trading ACK overhead for potential message loss if the consumer or network fails.
 
-Đây là quyết định về **delivery semantics**, không chỉ là một hằng số `int` để điền vào `createSession(...)`.
+This is a decision about **delivery semantics**, not merely an `int` constant to pass into `createSession(...)`.
 
 ```mermaid
 flowchart TD
-    Q[(Queue có M1, M2)] --> C[Session nhận M1 và M2]
+    Q[(Queue with M1, M2)] --> C[Session receives M1 and M2]
     C --> A{Ack mode}
-    A -->|CLIENT_ACKNOWLEDGE| S[ACK M2 => M1 và M2 đã tiêu thụ đều được ACK]
-    A -->|INDIVIDUAL_ACKNOWLEDGE| I[ACK M2 => chỉ M2 được ACK; M1 vẫn chưa]
-    A -->|PRE_ACKNOWLEDGE trên Artemis| P[Broker ACK trước delivery; crash có thể mất M1/M2]
+    A -->|CLIENT_ACKNOWLEDGE| S[ACK M2 => both consumed M1 and M2 are ACKed]
+    A -->|INDIVIDUAL_ACKNOWLEDGE| I[ACK M2 => only M2 is ACKed; M1 remains unacked]
+    A -->|PRE_ACKNOWLEDGE on Artemis| P[Broker ACKs before delivery; crash may lose M1/M2]
 ```
 
-## 2. Ranh giới giữa chuẩn JMS và phần mở rộng
+## 2. Boundary Between the JMS Standard and Extensions
 
-Chuẩn JMS/Jakarta Messaging quy định các chế độ cơ bản cho session không giao dịch và hành vi commit của session giao dịch:
+The JMS/Jakarta Messaging standard defines basic modes for non-transacted sessions and commit behavior for transacted sessions:
 
-| Chế độ / cơ chế | API chuẩn | Khi nào message được xác nhận? | Phạm vi và lưu ý |
+| Mode / Mechanism | Standard API | When Is the Message Acknowledged? | Scope and Notes |
 | --- | --- | --- | --- |
-| `Session.AUTO_ACKNOWLEDGE` | Có | Sau `receive()` thành công hoặc listener trả về thành công theo JMS | Với xử lý nghiệp vụ **sau** synchronous `receive()`, ACK có thể xảy ra **trước** khi DB commit |
-| `Session.CLIENT_ACKNOWLEDGE` | Có | Khi gọi `Message.acknowledge()` | **Toàn bộ message đã được session tiêu thụ**, kể cả qua nhiều consumer trong cùng session |
-| `Session.DUPS_OK_ACKNOWLEDGE` | Có | Provider ACK **trì hoãn/lazy** | Có thể thấy nhiều bản giao trùng hơn khi lỗi; không dành cho logic không chịu được duplicate |
-| `Session.SESSION_TRANSACTED` hoặc `createSession(true, ...)` | Có | `session.commit()` xác nhận phần nhận trong transaction; `rollback()` hoàn lại | Transaction là một cơ chế riêng; không có ACK riêng từng message |
-| `INDIVIDUAL_ACKNOWLEDGE` | **Không** | Gọi `message.acknowledge()` đối với **message đó** | Extension của Classic và Artemis, nhưng **hằng số và triển khai khác nhau** |
-| `PRE_ACKNOWLEDGE` | **Không** | Artemis broker ACK **trước delivery** tới client | Có thể mất message sau ACK nhưng trước khi handler chạy; mất ý nghĩa transaction đối với phần nhận |
+| `Session.AUTO_ACKNOWLEDGE` | Yes | After successful `receive()` or normal listener return per JMS | With business processing **after** synchronous `receive()`, ACK may happen **before** DB commit |
+| `Session.CLIENT_ACKNOWLEDGE` | Yes | When `Message.acknowledge()` is called | **All messages consumed by the session**, including across multiple consumers in the same session |
+| `Session.DUPS_OK_ACKNOWLEDGE` | Yes | Provider ACKs **lazily** | May see more duplicate deliveries on failure; not for logic intolerant of duplicates |
+| `Session.SESSION_TRANSACTED` or `createSession(true, ...)` | Yes | `session.commit()` acknowledges receives in transaction; `rollback()` reverts | Transaction is a separate mechanism; no individual per-message ACK |
+| `INDIVIDUAL_ACKNOWLEDGE` | **No** | Calling `message.acknowledge()` for **that message** | Extension of Classic and Artemis, but **constants and implementations differ** |
+| `PRE_ACKNOWLEDGE` | **No** | Artemis broker ACKs **before delivery** to client | Can lose message after ACK and before handler runs; loses transaction semantics for reception |
 
-**Phân biệt:** `SESSION_TRANSACTED` là giá trị/session mode tiêu chuẩn, không phải “chế độ ACK mở rộng”. Khi `createSession(true, acknowledgeMode)`, đối số `acknowledgeMode` bị bỏ qua theo hợp đồng JMS trong Java SE; giao dịch local điều khiển việc xác nhận. Không truyền extension mode vào session giao dịch rồi kỳ vọng ACK từng message.
+**Distinction:** `SESSION_TRANSACTED` is a standard session mode/value, not an “extended ACK mode”. When calling `createSession(true, acknowledgeMode)`, the `acknowledgeMode` argument is ignored per the JMS contract in Java SE; the local transaction controls acknowledgment. Do not pass an extension mode into a transacted session expecting per-message ACKs.
 
-### 2.1. ACK có nghĩa gì và không có nghĩa gì?
+### 2.1. What Does ACK Mean and What Does It Not Mean?
 
-ACK là kết quả giữa **consumer/client provider và broker** về việc delivery đã được chấp nhận theo chế độ đang dùng. ACK **không** tự chứng minh:
+ACK is an outcome between the **consumer/client provider and the broker** confirming delivery acceptance per the active mode. An ACK **does not** prove by itself:
 
-- Database nghiệp vụ đã commit.
-- API downstream đã xử lý thành công.
-- Producer không thể gửi trùng cùng business event.
-- Consumer sẽ không bao giờ nhận lại một message nếu broker/client lỗi đúng lúc xác nhận.
+- That the business database has committed.
+- That downstream APIs succeeded.
+- That the producer cannot send duplicate copies of the same business event.
+- That the consumer can never receive a message again if the broker/client fails right during acknowledgment.
 
-Ví dụ: consumer đã commit DB nhưng connection đứt trước khi broker ghi nhận ACK. Message có thể được giao lại; vì vậy với nghiệp vụ quan trọng cần **idempotency theo business event ID**, ngoài việc chọn ACK mode.
+For example, the consumer committed the DB, then the connection dropped before the broker recorded the ACK. The message may be redelivered; therefore, critical business flows need **idempotency keyed by business event ID** in addition to choosing an ACK mode.
 
-### 2.2. Tính di động của API khác tính di động của semantics
+### 2.2. API Portability Differs from Semantic Portability
 
-Cùng interface `javax.jms.Session`/`jakarta.jms.Session` có phương thức nhận `int acknowledgeMode`, nhưng chuẩn chỉ định nghĩa các giá trị chuẩn. Một giá trị mở rộng có thể:
+The same `javax.jms.Session`/`jakarta.jms.Session` interface exposes a method accepting `int acknowledgeMode`, yet the standard only defines standard values. An extended value may:
 
-1. Được provider A chấp nhận.
-2. Bị provider B từ chối bằng `JMSException` hoặc lỗi tạo session.
-3. Có tên cùng ý nghĩa nhưng **giá trị số khác** hoặc chỉ có trong client artifact riêng.
-4. Không được hỗ trợ trong Jakarta EE managed connection/MDB, dù Java SE client sử dụng được.
+1. Be accepted by provider A.
+2. Be rejected by provider B with a `JMSException` or session-creation failure.
+3. Share a conceptual name while having a **different numeric value** or existing only in a vendor client artifact.
+4. Be unsupported in Jakarta EE managed connections/MDBs even when supported in a Java SE client.
 
-Do đó **“code compile được vì tham số là int” không chứng minh nó portable**.
+Hence **“the code compiles because the parameter is int” does not prove portability**.
 
-## 3. `INDIVIDUAL_ACKNOWLEDGE`: giải quyết bài toán ACK riêng từng message
+## 3. `INDIVIDUAL_ACKNOWLEDGE`: Solving Per-Message Acknowledgment
 
-### 3.1. Classic và Artemis cung cấp hằng số khác nhau
+### 3.1. Classic and Artemis Expose Different Constants
 
-| Provider/client | Hằng số phải dùng | Ý nghĩa |
+| Provider/Client | Constant to Use | Meaning |
 | --- | --- | --- |
-| ActiveMQ **Classic** 5.x (`javax.jms`) | `org.apache.activemq.ActiveMQSession.INDIVIDUAL_ACKNOWLEDGE` | ACK một `Message` được gọi |
-| ActiveMQ **Artemis** JMS client (`javax.jms` hoặc client Jakarta phù hợp) | `org.apache.activemq.artemis.api.jms.ActiveMQJMSConstants.INDIVIDUAL_ACKNOWLEDGE` | ACK một `Message` được gọi |
-| JMS chuẩn, độc lập provider | **Không có** `Session.INDIVIDUAL_ACKNOWLEDGE` | Dùng thiết kế portable khác |
+| ActiveMQ **Classic** 5.x (`javax.jms`) | `org.apache.activemq.ActiveMQSession.INDIVIDUAL_ACKNOWLEDGE` | ACKs the single `Message` invoked |
+| ActiveMQ **Artemis** JMS client (`javax.jms` or matching Jakarta client) | `org.apache.activemq.artemis.api.jms.ActiveMQJMSConstants.INDIVIDUAL_ACKNOWLEDGE` | ACKs the single `Message` invoked |
+| Standard, provider-independent JMS | **No** `Session.INDIVIDUAL_ACKNOWLEDGE` | Use another portable design |
 
-Trong API công khai tương ứng, Classic dùng **giá trị 4**, Artemis dùng **giá trị 101**. Hai giá trị này là **chi tiết provider**, không phải mã số chuẩn JMS. **Không hard-code `4` hay `101` trong module nghiệp vụ**; import hằng số do đúng client jar cung cấp.
+In their respective public APIs, Classic uses **value 4**, while Artemis uses **value 101**. Both values are **provider details**, not standard JMS codes. **Never hard-code `4` or `101` in business modules**; import the constant provided by the right client JAR.
 
-Ví dụ Java SE (Classic 5.x):
+Java SE example (Classic 5.x):
 
 ```java
 import javax.jms.Connection;
@@ -94,12 +94,12 @@ ActiveMQConnectionFactory factory =
 try (Connection connection = factory.createConnection()) {
     Session session = connection.createSession(
             false, ActiveMQSession.INDIVIDUAL_ACKNOWLEDGE);
-    // ... tạo consumer, gọi connection.start(), receive(),
-    // rồi acknowledge() trên từng message đã xử lý thành công.
+    // ... create consumer, call connection.start(), receive(),
+    // then acknowledge() each successfully processed message.
 }
 ```
 
-Ví dụ Java SE (Artemis Core client qua JMS):
+Java SE example (Artemis Core client via JMS):
 
 ```java
 import javax.jms.Connection;
@@ -113,50 +113,50 @@ ActiveMQConnectionFactory factory =
 try (Connection connection = factory.createConnection()) {
     Session session = connection.createSession(
             false, ActiveMQJMSConstants.INDIVIDUAL_ACKNOWLEDGE);
-    // ... nhận message và gọi message.acknowledge() riêng.
+    // ... receive messages and call message.acknowledge() individually.
 }
 ```
 
-Lưu ý tên `ActiveMQConnectionFactory` xuất hiện ở cả hai sản phẩm nhưng **full package name khác nhau**. Classic client nói **OpenWire**; Artemis JMS client nói **Artemis Core**. Dùng Classic client kết nối vào Artemis qua OpenWire không đồng nghĩa đó là Artemis JMS provider, và phải kiểm thử đặc tính extension trong tổ hợp thực tế.
+Note that the class name `ActiveMQConnectionFactory` appears in both products, but their **full package names differ**. Classic client speaks **OpenWire**; Artemis JMS client speaks **Artemis Core**. Connecting with the Classic client to Artemis over OpenWire does not make it the Artemis JMS provider, and extension behavior must be tested in the actual combination.
 
-### 3.2. Vì sao khác `CLIENT_ACKNOWLEDGE`?
+### 3.2. How It Differs from `CLIENT_ACKNOWLEDGE`
 
-Giả sử một session nhận lần lượt:
+Suppose a session receives in sequence:
 
 ```text
-t0: receive() -> M1 (chưa xử lý xong)
-t1: receive() -> M2 (xử lý xong)
+t0: receive() -> M1 (not finished processing yet)
+t1: receive() -> M2 (finished processing)
 t2: M2.acknowledge()
-t3: session.recover() hoặc consumer mất connection
+t3: session.recover() or consumer loses connection
 ```
 
-| Chế độ | Sau `M2.acknowledge()` | Message có thể được giao lại ở `t3` |
+| Mode | After `M2.acknowledge()` | Messages Eligible for Redelivery at `t3` |
 | --- | --- | --- |
-| `CLIENT_ACKNOWLEDGE` | `M1` và `M2` đều được ACK theo session | Không còn M1/M2 do ACK này, giả sử ACK đã đến broker |
-| `INDIVIDUAL_ACKNOWLEDGE` | Chỉ `M2` được ACK | `M1` có thể redeliver |
-| `AUTO_ACKNOWLEDGE` | Hai lần `receive()` thành công thường đã ACK theo chế độ auto | Không dùng được `M2.acknowledge()` để trì hoãn ACK như trên |
-| Session transacted | `acknowledge()` không dùng thay commit | `rollback` có thể giao lại các message đã nhận trong transaction |
+| `CLIENT_ACKNOWLEDGE` | Both `M1` and `M2` are ACKed per session | Neither M1 nor M2 due to this ACK, assuming ACK reached broker |
+| `INDIVIDUAL_ACKNOWLEDGE` | Only `M2` is ACKed | `M1` may redeliver |
+| `AUTO_ACKNOWLEDGE` | Both successful `receive()` calls are normally already ACKed | Cannot use `M2.acknowledge()` to defer ACK as above |
+| Transacted session | `acknowledge()` is not used instead of commit | `rollback` may redeliver messages received in transaction |
 
-**Không nên ngộ nhận** rằng ở `CLIENT_ACKNOWLEDGE` chỉ có một consumer thì ACK sẽ riêng từng message: phạm vi vẫn là **cả session**. Một session có nhiều consumer thì ACK trên message của consumer B cũng có thể ACK message đã tiêu thụ bởi consumer A trong session đó.
+**Do not mistakenly believe** that with only one consumer in `CLIENT_ACKNOWLEDGE`, ACKs become per-message: scope is still **the whole session**. When a session has multiple consumers, ACKing a message from consumer B can also ACK messages consumed by consumer A in that session.
 
-### 3.3. Hạn chế khi xử lý bất đồng bộ
+### 3.3. Limitations Under Asynchronous Processing
 
-INDIVIDUAL ACK hữu ích khi xử lý không hoàn tất theo thứ tự nhận, nhưng vẫn cần tôn trọng JMS threading:
+INDIVIDUAL ACK helps when processing finishes out of receive order, yet JMS threading rules still apply:
 
-- `Session`/`JMSContext` không phải vùng trạng thái dùng đồng thời tùy ý bởi nhiều worker thread.
-- Không phát tán `Message` rồi cho nhiều worker gọi `message.acknowledge()` trên cùng session mà không kiểm tra contract threading của provider; cách này khó khôi phục khi worker chạy lệch tốc độ.
-- Ưu tiên **mỗi worker một session/consumer**, xử lý và ACK trong cùng luồng. Chỉ cân nhắc extension khi thật sự cần nhiều message inflight với ACK riêng và đã kiểm thử mô hình đó.
-- Nhiều message chưa ACK giữ tài nguyên/broker delivery state; cần giới hạn inflight, timeout, giám sát redelivery và backpressure.
+- `Session`/`JMSContext` is not a state context to be used concurrently by arbitrary worker threads.
+- Do not fan out `Message` instances and let multiple workers call `message.acknowledge()` on the same session without checking the provider's threading contract; recovery becomes hard to reason about when workers run at skewed speeds.
+- Prefer **one session/consumer per worker**, processing and ACKing on the same thread. Only consider the extension when multiple in-flight messages with independent ACKs are genuinely needed and that model has been tested.
+- Many unacked messages tie up resources and broker delivery state; bound in-flight counts, set timeouts, and monitor redelivery and backpressure.
 
-Cả Classic và Artemis cho phép individual ACK trong Java SE nhưng không biến phương thức `Message.acknowledge()` thành transaction DB. Một lỗi sau DB commit và trước ACK vẫn có khả năng redelivery.
+Both Classic and Artemis permit individual ACK in Java SE, yet neither turns `Message.acknowledge()` into a DB transaction. Failure after DB commit and before ACK can still trigger redelivery.
 
-## 4. Lab kiểm chứng: ACK message thứ hai, recovery message thứ nhất
+## 4. Verification Lab: ACK the Second Message, Recover the First
 
-Bài lab dưới dùng **một queue tạm, một connection, một session, một thread**. Tập message gồm `M1` và `M2`. Sau khi ACK `M2`, gọi `session.recover()` và so sánh kết quả giữa chế độ chuẩn với extension.
+The lab below uses **one temporary queue, one connection, one session, and one thread**. The message set is `M1` and `M2`. After ACKing `M2`, we call `session.recover()` and compare outcomes between the standard mode and the extension.
 
-### 4.1. Dependency Maven
+### 4.1. Maven Dependencies
 
-Chọn **một** client phụ thuộc vào broker đang kiểm thử. Ví dụ Classic 5.18.x:
+Choose **one** client matching the broker under test. Example Classic 5.18.x:
 
 ```xml
 <dependency>
@@ -166,7 +166,7 @@ Chọn **một** client phụ thuộc vào broker đang kiểm thử. Ví dụ C
 </dependency>
 ```
 
-Hoặc ví dụ Artemis 2.50.0, namespace `javax.jms`:
+Or example Artemis 2.50.0, `javax.jms` namespace:
 
 ```xml
 <dependency>
@@ -176,11 +176,11 @@ Hoặc ví dụ Artemis 2.50.0, namespace `javax.jms`:
 </dependency>
 ```
 
-Kể từ Artemis 2.50.0, Maven `groupId` của artifact Artemis chính thức là `org.apache.artemis`; các phiên bản trước cần đối chiếu groupId theo release. Hai nhóm dependency trên dùng cho **hai phương án build riêng**; tránh nhầm class factory/namespace. Với Classic 6.x hoặc Artemis Jakarta client, phải dùng bộ `jakarta.jms` tương ứng, không trộn `javax` và `jakarta`.
+Starting with Artemis 2.50.0, the official Maven `groupId` for Artemis artifacts is `org.apache.artemis`; earlier versions require checking the release's groupId. The two dependency groups above are for **two separate build setups**; avoid mixing factory classes/namespaces. For Classic 6.x or the Artemis Jakarta client, use the corresponding `jakarta.jms` set and never mix `javax` with `jakarta`.
 
-### 4.2. Phần kiểm chứng chỉ dùng interface `javax.jms`
+### 4.2. Verification Core Using Only `javax.jms` Interfaces
 
-Tạo class `AckScopeProbe`:
+Create class `AckScopeProbe`:
 
 ```java
 import javax.jms.Connection;
@@ -225,11 +225,11 @@ public final class AckScopeProbe {
             require(m1 != null && "M1".equals(body(m1)), "Missing M1");
             require(m2 != null && "M2".equals(body(m2)), "Missing M2");
 
-            // Cùng lời gọi, nhưng scope ACK phụ thuộc session mode.
+            // Same call, but ACK scope depends on session mode.
             m2.acknowledge();
 
-            // recover() chỉ áp dụng cho session KHÔNG transacted.
-            // Delivery chưa ACK có thể được giao lại.
+            // recover() only applies to NON-transacted sessions.
+            // Unacked deliveries can be redelivered.
             session.recover();
             Message redelivered = consumer.receive(5_000);
 
@@ -237,7 +237,7 @@ public final class AckScopeProbe {
                 require(redelivered != null
                         && "M1".equals(body(redelivered)),
                         "Individual ACK must leave M1 unacknowledged");
-                redelivered.acknowledge(); // Dọn M1 sau khi kiểm chứng.
+                redelivered.acknowledge(); // Clean up M1 after verifying.
                 require(consumer.receive(500) == null,
                         "Unexpected message after acknowledging M1");
                 System.out.println("PASS: INDIVIDUAL_ACKNOWLEDGE");
@@ -251,7 +251,7 @@ public final class AckScopeProbe {
 }
 ```
 
-**Chạy với ActiveMQ Classic** (class main riêng, client dependency Classic):
+**Run with ActiveMQ Classic** (separate main class, Classic client dependency):
 
 ```java
 import javax.jms.Session;
@@ -271,7 +271,7 @@ public final class ClassicAckDemo {
 }
 ```
 
-**Chạy với ActiveMQ Artemis** (class main riêng, client dependency Artemis):
+**Run with ActiveMQ Artemis** (separate main class, Artemis client dependency):
 
 ```java
 import javax.jms.Session;
@@ -293,15 +293,15 @@ public final class ArtemisAckDemo {
 }
 ```
 
-**Điều kiện lab:** chạy broker phù hợp ở cổng ví dụ; cho phép tạo temporary queue, send/consume; không có consumer khác trên queue tạm. `Session.recover()` sẽ khởi động lại quá trình delivery các message chưa được ACK; message redeliver có thể có `JMSRedelivered=true` nhưng thứ tự redelivery **không được chuẩn JMS bảo đảm tổng quát**. Trong lab chỉ còn M1 chưa ACK nên kỳ vọng cụ thể.
+**Lab conditions:** run the matching broker on the example port; permit temporary queue creation, send, and consume; ensure no other consumers are on the temporary queue. `Session.recover()` restarts delivery of unacked messages; redelivered messages may carry `JMSRedelivered=true`, though redelivery ordering **is not universally guaranteed by the JMS standard**. In this lab only M1 remains unacked, so the expectation is unambiguous.
 
-**Điểm kiểm chứng:** với `CLIENT_ACKNOWLEDGE`, sau ACK trên M2 không còn message để recover; với `INDIVIDUAL_ACKNOWLEDGE`, M1 xuất hiện trở lại. Không dùng `TemporaryQueue` để kiểm tra mất broker/đứt kết nối qua hai lần khởi động: queue này bị xóa khi connection sở hữu nó đóng.
+**Verification point:** with `CLIENT_ACKNOWLEDGE`, after ACKing M2 no message remains to recover; with `INDIVIDUAL_ACKNOWLEDGE`, M1 reappears. Do not use `TemporaryQueue` to test broker outages or disconnects across restarts: it is deleted when its owning connection closes.
 
-### 4.3. Vì sao không dùng transaction cho bài test này?
+### 4.3. Why Not Use a Transaction for This Test?
 
-Nếu đặt `createSession(true, Session.SESSION_TRANSACTED)`, `Message.acknowledge()` không quyết định kết quả; `commit()`/`rollback()` mới là ranh giới. Vì vậy lab cố ý chọn **non-transacted** để cô lập sự khác biệt của ACK mode.
+If you pass `createSession(true, Session.SESSION_TRANSACTED)`, `Message.acknowledge()` does not govern the outcome; `commit()`/`rollback()` is the boundary. Therefore, the lab intentionally chooses **non-transacted** sessions to isolate ACK mode differences.
 
-Nếu bài toán là “chỉ xác nhận sau khi xử lý và gửi message đầu ra JMS cùng một transaction”, giải pháp portable thường là **transacted session**:
+If the requirement is “acknowledge only after processing and sending an output JMS message in the same transaction”, the portable solution is usually a **transacted session**:
 
 ```java
 Session session = connection.createSession(
@@ -310,7 +310,7 @@ Session session = connection.createSession(
 try {
     Message received = consumer.receive(5_000);
     if (received != null) {
-        // Xử lý và gửi message đầu ra qua chính session nếu cần.
+        // Process and send output message through the same session if needed.
         session.commit();
     }
 } catch (Exception failure) {
@@ -319,31 +319,31 @@ try {
 }
 ```
 
-Các biến `consumer` và `connection` trong fragment được tạo trong cùng session/connection trước đó. Local JMS transaction **không tự bao gồm database**. Nếu có hiệu ứng nghiệp vụ ngoài JMS, phải thiết kế idempotency/outbox/inbox hoặc cơ chế giao dịch phân tán phù hợp.
+The `consumer` and `connection` variables in the fragment were created earlier on the same session/connection. Local JMS transactions **do not automatically include a database**. For business side effects outside JMS, design idempotency/outbox/inbox or an appropriate distributed transaction mechanism.
 
-## 5. Artemis `PRE_ACKNOWLEDGE`: khi thừa nhận có thể mất message
+## 5. Artemis `PRE_ACKNOWLEDGE`: When Acknowledging Can Lose Messages
 
-Artemis hỗ trợ một chế độ riêng tên `PRE_ACKNOWLEDGE`. **Broker xác nhận message trước khi giao tới consumer**. Đổi lại:
+Artemis supports a proprietary mode named `PRE_ACKNOWLEDGE`. **The broker acknowledges the message before delivering it to the consumer**. In exchange:
 
-- Giảm lượng ACK đi ngược từ consumer và chi phí liên quan.
-- Nếu node, mạng hoặc consumer lỗi sau khi broker đã ACK nhưng **trước khi ứng dụng xử lý thành công**, message có thể **mất vĩnh viễn đối với queue đó**.
-- Không còn đảm bảo transaction cho phần message đã tiêu thụ: **rollback không thể hoàn tác ACK đã xảy ra trên broker**.
+- Reduces reverse ACK traffic from the consumer and related overhead.
+- If the node, network, or consumer fails after the broker ACKs but **before the application finishes processing**, the message can be **permanently lost from that queue**.
+- Transaction guarantees for consumed messages are lost: **rollback cannot undo an ACK that already happened on the broker**.
 
-Dòng thời gian:
+Timeline:
 
 ```text
                  PRE_ACKNOWLEDGE
-Broker:  chọn M --> ACK M ngay --> gửi M -------> Consumer
-                       |
-                       +--- M không còn là backlog chờ xử lý
+Broker:  picks M --> ACKs M immediately --> sends M -------> Consumer
+                        |
+                        +--- M is no longer pending backlog
 
-Lỗi:         ACK M xong --X mạng/consumer crash
-Hậu quả:     consumer chưa xử lý M, nhưng broker không tự redeliver M
+Failure:     ACK M done --X network/consumer crash
+Consequence: consumer did not process M, yet broker will not automatically redeliver M
 ```
 
-### 5.1. Ví dụ khai báo theo API
+### 5.1. API Declaration Example
 
-Với Artemis JMS client:
+With the Artemis JMS client:
 
 ```java
 import javax.jms.Connection;
@@ -357,44 +357,44 @@ ActiveMQConnectionFactory factory =
 try (Connection connection = factory.createConnection()) {
     Session session = connection.createSession(
             false, ActiveMQJMSConstants.PRE_ACKNOWLEDGE);
-    // ... tạo consumer và gọi connection.start().
-    // Broker xác nhận trước khi delivery tới consumer.
+    // ... create consumer and call connection.start().
+    // Broker acknowledges before delivery to consumer.
 }
 ```
 
-Artemis cũng cho phép cấu hình ở URL client:
+Artemis also allows configuring it on the client URL:
 
 ```text
 tcp://localhost:61616?preAcknowledge=true
 ```
 
-**Tuyệt đối không bật `preAcknowledge=true` chung cho một factory đang phục vụ luồng nghiệp vụ cần transaction/at-least-once.** Một thiết lập transport/provider có thể ảnh hưởng nhiều session dùng cùng factory, dễ làm mất các bảo đảm đang được kỳ vọng.
+**Never enable `preAcknowledge=true` globally on a factory serving business flows that require transactions or at-least-once delivery.** A transport/provider setting can affect many sessions sharing that factory, silently stripping expected guarantees.
 
-### 5.2. Kịch bản lab để thấy nguy cơ mất message
+### 5.2. Lab Scenario to Demonstrate Message Loss Risk
 
-Tạo **queue cố định, bền vững** dùng riêng cho lab, ví dụ `lab.preack.loss`. Không dùng temporary queue vì nó bị xóa khi connection đóng.
+Create a **durable, permanent queue** solely for the lab, such as `lab.preack.loss`. Do not use a temporary queue because it vanishes when the connection closes.
 
-1. Producer gửi `M1` persistent tới queue; xác nhận broker đã lưu message.
-2. Consumer Artemis dùng `PRE_ACKNOWLEDGE` nhận `M1`.
-3. Giả lập handler thất bại **sau khi nhận nhưng trước khi ghi DB** (không làm trên queue production).
-4. Đóng consumer và mở consumer chuẩn mới để kiểm tra backlog.
-5. Message `M1` **không được broker tự giao lại chỉ vì handler thất bại**, bởi nó đã được ACK trước delivery.
+1. Producer sends persistent `M1` to the queue; verify the broker stored the message.
+2. Artemis consumer using `PRE_ACKNOWLEDGE` receives `M1`.
+3. Simulate handler failure **after receive but before DB write** (never on a production queue).
+4. Close the consumer and open a new standard consumer to inspect backlog.
+5. Message `M1` **is not automatically redelivered by the broker just because the handler failed**, because it was ACKed prior to delivery.
 
-Không cần cố tình giết broker để chứng minh logic: failure của handler sau receive đã đủ chỉ ra **không có cơ chế retry bằng rollback/ACK thông thường**.
+You do not need to kill the broker to prove the logic: handler failure after receive suffices to show **there is no normal rollback/ACK-based retry**.
 
-**Trường hợp nên cân nhắc:** feed giá liên tục, chỉ cần giá mới nhất và có nguồn cập nhật lại; bản tin telemetry mà mất vài mẫu là chấp nhận được. **Trường hợp không phù hợp:** thanh toán, hóa đơn, đặt hàng, xuất kho, tác vụ không thể tự tái tạo. JMS `PERSISTENT` cũng không cứu được một message mà broker đã ACK/xóa khỏi pending delivery.
+**When to consider:** continuous price feeds where only the latest price matters and an upstream refresh exists; telemetry streams where dropping occasional samples is acceptable. **When unsuitable:** payments, invoices, orders, inventory fulfillment, or non-reconstructible tasks. Even JMS `PERSISTENT` cannot save a message the broker already ACKed/removed from pending delivery.
 
-### 5.3. Không thể suy ra `PRE_ACKNOWLEDGE` là tính năng chung của Classic
+### 5.3. Do Not Assume `PRE_ACKNOWLEDGE` Is a Common Classic Feature
 
-Classic có tối ưu acknowledgment/dispatch, nhưng **không có nghĩa Classic JMS client cung cấp đúng chế độ `PRE_ACKNOWLEDGE` của Artemis**. Đừng thay tên hằng số hoặc sửa giá trị số cho phù hợp compile. Nếu dự án thật sự cần chấp nhận loss để giảm độ trễ, hãy mô tả yêu cầu thành policy nghiệp vụ và đánh giá giải pháp được **provider đang dùng** hỗ trợ.
+Classic has acknowledgment/dispatch optimizations, but **that does not mean the Classic JMS client offers Artemis's exact `PRE_ACKNOWLEDGE` mode**. Never swap constant names or tweak numeric values just to make code compile. If a project genuinely accepts loss for lower latency, document it as a business policy and evaluate solutions supported by **the actual provider in use**.
 
-## 6. Tối ưu ACK và batching khác với ACK mode mới
+## 6. ACK Optimizations and Batching Differ from New ACK Modes
 
-Nhiều tùy chọn có chữ “acknowledge” nhưng không tạo ra bảo đảm semantics giống `INDIVIDUAL_ACKNOWLEDGE` hoặc `PRE_ACKNOWLEDGE`.
+Many options contain the word “acknowledge” without providing the same semantic guarantees as `INDIVIDUAL_ACKNOWLEDGE` or `PRE_ACKNOWLEDGE`.
 
 ### 6.1. Classic `optimizeAcknowledge`
 
-ActiveMQ Classic có tùy chọn tối ưu ACK bằng **gộp nhiều acknowledgment** để giảm traffic/overhead. Ví dụ theo tài liệu Classic:
+ActiveMQ Classic offers an ACK optimization that **batches multiple acknowledgments** to cut traffic/overhead. Example per Classic docs:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -404,44 +404,44 @@ ActiveMQConnectionFactory factory =
                 "tcp://localhost:61616?jms.optimizeAcknowledge=true");
 ```
 
-Hoặc:
+Or:
 
 ```java
 factory.setOptimizeAcknowledge(true);
 ```
 
-Các tham số Classic liên quan gồm `optimizeAcknowledgeTimeOut` và `optimizedAckScheduledAckInterval`, tùy phiên bản. Chúng giúp điều chỉnh thời điểm flush ACK, **không làm `CLIENT_ACKNOWLEDGE` bỗng nhiên ACK riêng từng message**.
+Related Classic parameters include `optimizeAcknowledgeTimeOut` and `optimizedAckScheduledAckInterval`, depending on version. They tune when ACKs flush, **without suddenly making `CLIENT_ACKNOWLEDGE` ACK individual messages**.
 
-Classic cảnh báo rằng tối ưu ACK có thể phát sinh vấn đề khi tự ACK ở thời điểm reconnect. Vì vậy:
+Classic warns that ACK optimization can cause issues with automatic ACKs during reconnects. Therefore:
 
-- Chỉ bật sau benchmark và chaos test phù hợp.
-- Đo duplicate/redelivery, unacknowledged/inflight, latency, throughput và reconnect.
-- Không xem tùy chọn này như một bảo đảm tăng độ an toàn; thường là **đánh đổi throughput/latency với trạng thái ACK đang chờ**.
+- Enable only after appropriate benchmarking and chaos testing.
+- Measure duplicates/redeliveries, unacked/in-flight counts, latency, throughput, and reconnects.
+- Do not view this option as increasing safety; it is typically a **trade-off between throughput/latency and pending ACK state**.
 
-### 6.2. `DUPS_OK_ACKNOWLEDGE` là mode chuẩn, không phải extension
+### 6.2. `DUPS_OK_ACKNOWLEDGE` Is a Standard Mode, Not an Extension
 
-`DUPS_OK_ACKNOWLEDGE` cho phép provider ACK theo cách trì hoãn, nhằm giảm overhead. Nó thuộc **chuẩn JMS**, nên portable hơn một setting chuyên biệt Classic.
+`DUPS_OK_ACKNOWLEDGE` permits the provider to ACK lazily to reduce overhead. It is part of the **JMS standard**, making it more portable than a Classic-specific setting.
 
-Tuy nhiên “DUPS_OK” có nghĩa ứng dụng **chấp nhận khả năng redelivery trùng**; nó không có nghĩa “bỏ ACK trước delivery” như PRE_ACK và cũng không cho lập trình viên ACK riêng M1/M2 theo ý muốn. Không dựa vào `DUPS_OK_ACKNOWLEDGE` để giải quyết case xử lý lệch thứ tự.
+However, “DUPS_OK” means the application **accepts potential duplicate redeliveries**; it does not mean “skip ACK before delivery” like PRE_ACK, nor does it let developers selectively ACK M1/M2 at will. Do not rely on `DUPS_OK_ACKNOWLEDGE` to handle out-of-order completion.
 
-### 6.3. Prefetch, consumer window và ACK batching
+### 6.3. Prefetch, Consumer Window, and ACK Batching
 
-| Khái niệm | Ảnh hưởng trực tiếp | Có thay đổi phạm vi `Message.acknowledge()` không? |
+| Concept | Direct Effect | Changes `Message.acknowledge()` Scope? |
 | --- | --- | --- |
-| Classic `consumer.prefetchSize` | Số message có thể dispatch sẵn tới consumer | **Không** |
-| Artemis `consumerWindowSize` | Flow control/credit cho message vào client | **Không** |
-| Classic `optimizeAcknowledge` | Gộp/thời điểm gửi ACK provider | **Không** |
-| JMS `DUPS_OK_ACKNOWLEDGE` | ACK trì hoãn theo chuẩn | Không cho ACK riêng message |
-| Provider `INDIVIDUAL_ACKNOWLEDGE` | **Phạm vi ACK của một message** | **Có** |
-| Artemis `PRE_ACKNOWLEDGE` | **Thời điểm broker xác nhận trước delivery** | Thay đổi mô hình bảo đảm delivery |
+| Classic `consumer.prefetchSize` | Number of messages pre-dispatched to consumer | **No** |
+| Artemis `consumerWindowSize` | Flow control/credits for messages sent to client | **No** |
+| Classic `optimizeAcknowledge` | Batching/timing of provider ACK sending | **No** |
+| JMS `DUPS_OK_ACKNOWLEDGE` | Standard lazy acknowledgment | Does not allow individual message ACK |
+| Provider `INDIVIDUAL_ACKNOWLEDGE` | **Single-message ACK scope** | **Yes** |
+| Artemis `PRE_ACKNOWLEDGE` | **Broker confirms before delivery** | Alters the delivery guarantee model |
 
-Khi muốn tăng throughput, nên đo từng yếu tố riêng. Giảm prefetch có thể hữu ích khi worker chậm hoặc cần kiểm soát inflight, nhưng không tự tạo exactly-once. Bật batching không thay thế xử lý duplicate trong nghiệp vụ.
+When seeking higher throughput, measure each factor in isolation. Reducing prefetch can help when workers are slow or in-flight limits matter, without creating exactly-once by itself. Enabling batching does not replace business-level duplicate handling.
 
-## 7. Thiết kế mã có thể chuyển Classic ↔ Artemis hoặc provider khác
+## 7. Designing Code That Can Migrate Between Classic <-> Artemis or Other Providers
 
-### 7.1. Đặt tính di động vào kiến trúc, không vào một hằng số
+### 7.1. Put Portability in the Architecture, Not in a Constant
 
-Dùng hằng số vendor trong lớp hạ tầng được kiểm soát và để module nghiệp vụ chỉ phụ thuộc **interface JMS chuẩn**, với các lựa chọn nghiệp vụ rõ ràng:
+Keep vendor constants inside a controlled infrastructure layer and have business modules depend only on **standard JMS interfaces**, with explicit business choices:
 
 ```text
 BusinessHandler
@@ -458,12 +458,12 @@ MessageConsumptionService
     |
     +-- ArtemisJmsAdapter
            ActiveMQJMSConstants.INDIVIDUAL_ACKNOWLEDGE
-           ActiveMQJMSConstants.PRE_ACKNOWLEDGE (chỉ khi cho phép loss)
+           ActiveMQJMSConstants.PRE_ACKNOWLEDGE (only when loss is allowed)
 ```
 
-Không tự động fallback từ `INDIVIDUAL_ACKNOWLEDGE` sang `CLIENT_ACKNOWLEDGE` nếu business dựa vào ACK riêng message: fallback im lặng sẽ ACK cả những message chưa xử lý.
+Never silently fall back from `INDIVIDUAL_ACKNOWLEDGE` to `CLIENT_ACKNOWLEDGE` if business logic relies on per-message ACK: a silent fallback would ACK unprocessed messages.
 
-Một cấu hình ứng dụng nên diễn đạt **yêu cầu semantics**, chẳng hạn:
+Application config should express **semantic requirements**, for example:
 
 ```yaml
 consumer:
@@ -472,11 +472,11 @@ consumer:
   requireProviderSupport: true
 ```
 
-Đây là **ví dụ thiết kế cấu hình ứng dụng**, không phải một khóa cấu hình sẵn có của ActiveMQ. Khi khởi động, adapter kiểm tra provider phù hợp. Nếu không hỗ trợ, **fail fast** với thông báo rõ ràng hoặc chuyển sang mô hình portable đã được đội ngũ duyệt.
+This is an **illustrative application config design**, not a built-in ActiveMQ configuration key. At startup, the adapter verifies provider support. If unsupported, **fail fast** with a clear message or switch to a team-approved portable model.
 
-### 7.2. Adapter chỉ giữ hằng số ở tầng provider
+### 7.2. Adapter Keeps Constants Confined to the Provider Layer
 
-Ví dụ interface dùng với cả hai implementation:
+Example interface shared by both implementations:
 
 ```java
 import javax.jms.Connection;
@@ -487,7 +487,7 @@ public interface SessionModeStrategy {
 }
 ```
 
-Provider Classic:
+Classic provider:
 
 ```java
 import javax.jms.Connection;
@@ -505,7 +505,7 @@ public final class ClassicIndividualMode
 }
 ```
 
-Provider Artemis:
+Artemis provider:
 
 ```java
 import javax.jms.Connection;
@@ -523,162 +523,162 @@ public final class ArtemisIndividualMode
 }
 ```
 
-Với môi trường khác provider, module dành cho provider đó chỉ được build/deploy nếu tương thích. **Không** compile đồng thời hai adapter bắt buộc khi sản phẩm chỉ triển khai một client; có thể đóng gói thành module Maven/Gradle riêng theo provider.
+For different provider environments, build/deploy only the compatible provider module. Do **not** force compiling both adapters together if the product only ships one client; package them as separate Maven/Gradle modules per provider.
 
-Điều kiện tiên quyết để adapter còn hợp lệ: `Connection` do **đúng provider** tạo ra. Đừng dùng Artemis extension mode trên connection factory của Classic hoặc ngược lại.
+Precondition for the adapter to remain valid: `Connection` must be created by **the matching provider**. Do not use Artemis extension modes on a Classic connection factory or vice versa.
 
-### 7.3. Phương án portable thường tốt hơn khi không cần extension
+### 7.3. Portable Approach Is Usually Better When Extensions Aren't Necessary
 
-Thay vì một session giữ M1 và M2 inflight rồi ACK lệch thứ tự, tách thành **một session/consumer cho mỗi worker**:
+Rather than one session holding M1 and M2 in-flight and ACKing out of order, split into **one session/consumer per worker**:
 
 ```mermaid
 flowchart TB
-    Q[(Queue chung)] --> C1[Worker 1 - Session 1]
+    Q[(Shared queue)] --> C1[Worker 1 - Session 1]
     Q --> C2[Worker 2 - Session 2]
-    C1 --> A1[Chạy nghiệp vụ M1]
-    C2 --> A2[Chạy nghiệp vụ M2]
-    A1 -->|Thành công| ACK1[ACK/commit của Session 1]
-    A2 -->|Thành công| ACK2[ACK/commit của Session 2]
+    C1 --> A1[Run M1 business logic]
+    C2 --> A2[Run M2 business logic]
+    A1 -->|Success| ACK1[Session 1 ACK/commit]
+    A2 -->|Success| ACK2[Session 2 ACK/commit]
 ```
 
-Mỗi worker dùng `Session.CLIENT_ACKNOWLEDGE` hoặc `SESSION_TRANSACTED` chuẩn, không cho một session giữ message đang xử lý bởi nhiều worker độc lập. Nhờ đó cùng một cơ chế chuẩn có thể đáp ứng “M2 hoàn tất trước M1” khi chúng thuộc **hai session khác nhau**.
+Each worker uses standard `Session.CLIENT_ACKNOWLEDGE` or `SESSION_TRANSACTED`, never letting one session hold messages handled by multiple independent workers. The same standard mechanism handles “M2 finishes before M1” because they live in **two different sessions**.
 
-Trade-off là nhiều session/consumer/connection hơn; cần giới hạn concurrency và quản lý prefetch/consumer window, DB pool. Cấu trúc này thường rõ ràng hơn về ownership và shutdown, thuận tiện dùng Spring JMS listener container hoặc managed runtime.
+The trade-off is more sessions/consumers/connections; cap concurrency and tune prefetch/consumer window and DB pools. This structure usually offers clearer ownership and shutdown semantics, fitting Spring JMS listener containers or managed runtimes well.
 
-### 7.4. Chuyển `javax.jms` sang `jakarta.jms` là migration riêng
+### 7.4. Migrating `javax.jms` to `jakarta.jms` Is a Separate Migration
 
-Classic 5.18.x thường dùng `javax.jms`; Classic 6.x sử dụng `jakarta.jms`. Artemis có artifact riêng cho client JMS và Jakarta. Dù chọn cùng broker, interface `javax.jms.Session` và `jakarta.jms.Session` là **hai kiểu Java khác nhau**.
+Classic 5.18.x typically uses `javax.jms`; Classic 6.x uses `jakarta.jms`. Artemis provides separate artifacts for JMS and Jakarta clients. Even with the same broker, `javax.jms.Session` and `jakarta.jms.Session` are **two distinct Java types**.
 
-Do đó kiểm tra đồng thời:
+Therefore verify simultaneously:
 
-1. Namespace Java/phiên bản API.
-2. Client artifact và implementation `ConnectionFactory`.
-3. Broker protocol (Classic OpenWire hay Artemis Core/AMQP).
-4. Vendor ACK constant và runtime support.
-5. Mô hình transaction/managed container.
+1. Java namespace/API version.
+2. Client artifact and `ConnectionFactory` implementation.
+3. Broker protocol (Classic OpenWire vs. Artemis Core/AMQP).
+4. Vendor ACK constants and runtime support.
+5. Transaction/managed container model.
 
-Không suy từ “đã build thành công với Jakarta” rằng mọi extension về acknowledgment tiếp tục hoạt động y hệt.
+Do not assume from “compiled cleanly with Jakarta” that all acknowledgment extensions continue behaving identically.
 
-## 8. Những môi trường extension có thể không dùng được
+## 8. Environments Where Extensions May Be Unavailable
 
-### 8.1. Jakarta EE MDB / resource adapter
+### 8.1. Jakarta EE MDB / Resource Adapter
 
-Artemis tài liệu chính thức lưu ý `INDIVIDUAL_ACKNOWLEDGE` **không được hỗ trợ qua MDB/inbound resource adapter**. MDB được quản lý theo transaction/lifecycle của container, vì vậy không thể thay một hằng số Java SE rồi kỳ vọng callback của MDB cho ACK riêng từng message.
+Official Artemis documentation notes that `INDIVIDUAL_ACKNOWLEDGE` **is not supported via MDBs/inbound resource adapters**. MDBs are governed by container transaction/lifecycle rules, so you cannot swap in a Java SE constant and expect an MDB callback to ACK individual messages.
 
-Trong Jakarta EE container, các đối số `createSession(boolean, int)` còn có thể bị container/JTA chi phối; cơ chế chuẩn phù hợp là quản lý transaction của container, không tự bật một ACK mode mở rộng để lách contract.
+In a Jakarta EE container, `createSession(boolean, int)` arguments may also be overridden by the container/JTA; the proper standard approach is container-managed transactions, not using an extended ACK mode to bypass the contract.
 
-### 8.2. Spring listener container
+### 8.2. Spring Listener Containers
 
-Với Spring JMS, cấu hình acknowledgment và transaction còn phụ thuộc container factory, connection/session cache, listener concurrency và transaction manager. Một số API của Spring dùng `sessionAcknowledgeMode` là số nguyên; việc truyền vendor constant chưa đủ để chứng minh:
+In Spring JMS, acknowledgment and transaction behavior also depend on the container factory, connection/session caching, listener concurrency, and transaction manager. Some Spring APIs take `sessionAcknowledgeMode` as an integer; passing a vendor constant alone does not prove:
 
-- Container có chấp nhận mode đó không.
-- Mỗi listener dùng session riêng hay chia sẻ.
-- Exception trong listener gây ACK/rollback/redelivery theo cách dự kiến.
-- Khi Spring quản lý transaction, mode ACK riêng có bị ghi đè không.
+- That the container accepts that mode.
+- Whether each listener gets its own session or shares one.
+- That exceptions in the listener trigger ACK/rollback/redelivery as expected.
+- Whether Spring-managed transactions override the custom ACK mode.
 
-Hãy kiểm tra **đúng Spring version và provider**, dùng integration test có lỗi thật. Đối với xử lý đáng tin cậy, ưu tiên session transaction/ack semantics mà framework hỗ trợ rõ ràng.
+Test with **your exact Spring version and provider**, using integration tests with real failures. For reliable processing, prefer session transaction/ack semantics explicitly supported by the framework.
 
-### 8.3. Đổi protocol không chuyển nguyên semantics
+### 8.3. Switching Protocols Does Not Preserve Semantics Automatically
 
-Artemis broker có thể nhận client OpenWire và Artemis Core, nhưng ACK semantics ở phía client vẫn gắn với provider/protocol implementation. `INDIVIDUAL_ACKNOWLEDGE` của Classic client **không** trở thành `ActiveMQJMSConstants.INDIVIDUAL_ACKNOWLEDGE` chỉ vì server là Artemis.
+The Artemis broker can accept both OpenWire and Artemis Core clients, yet client-side ACK semantics remain tied to the client provider/protocol implementation. The Classic client's `INDIVIDUAL_ACKNOWLEDGE` **does not** become `ActiveMQJMSConstants.INDIVIDUAL_ACKNOWLEDGE` merely because the server is Artemis.
 
-Khi bridge JMS sang AMQP 1.0, STOMP hoặc MQTT, cơ chế settlement/QoS/ack của protocol kia **không tương đương từng trường hợp** với ACK mode JMS mở rộng. Không thiết kế hợp đồng liên ngôn ngữ dựa trên con số hằng số của JMS client.
+When bridging JMS to AMQP 1.0, STOMP, or MQTT, those protocols' settlement/QoS/ack mechanisms **do not map one-to-one** onto extended JMS ACK modes. Never design cross-language contracts around a JMS client's numeric constant.
 
-## 9. Bảng quyết định theo nhu cầu nghiệp vụ
+## 9. Decision Table by Business Need
 
-| Yêu cầu | Lựa chọn nên cân nhắc | Vì sao |
+| Requirement | Option to Consider | Rationale |
 | --- | --- | --- |
-| Mỗi worker xử lý tuần tự; chỉ ACK sau khi thành công | `CLIENT_ACKNOWLEDGE` với một worker/session, hoặc local transaction | Chuẩn JMS, dễ di chuyển |
-| Nhận nhiều message trong **một session** và ACK từng cái ngoài thứ tự | `INDIVIDUAL_ACKNOWLEDGE` nếu provider hỗ trợ và đã kiểm thử | Bảo toàn message chưa ACK khác trong cùng session |
-| Phải commit đồng thời việc nhận và gửi message JMS trên cùng session | `SESSION_TRANSACTED` | ACK được quyết định bởi commit/rollback |
-| Tối ưu throughput, chịu được duplicate | `DUPS_OK_ACKNOWLEDGE` hoặc benchmark batching theo provider | Chọn trade-off duplicate rõ ràng |
-| Dữ liệu cập nhật liên tục, **được phép mất mẫu** và cần giảm chi phí ACK | Artemis `PRE_ACKNOWLEDGE`, có phê duyệt rủi ro | Broker ACK trước delivery, không phù hợp giao dịch quan trọng |
-| Payment/order/inventory không được mất tác vụ | Transaction + idempotency + retry/DLQ; không dùng PRE_ACK | Bảo vệ xử lý trước khi ACK |
-| Tích hợp đa vendor hoặc cần chuyển broker | Chỉ dùng mode chuẩn ở business layer, adapter cho extension | Giảm phụ thuộc vào vendor-specific behavior |
+| Each worker processes sequentially; ACK only after success | `CLIENT_ACKNOWLEDGE` with one worker/session, or local transaction | Standard JMS, easy to port |
+| Receive multiple messages in **one session** and ACK each out of order | `INDIVIDUAL_ACKNOWLEDGE` if provider-supported and tested | Preserves other unacked messages in the same session |
+| Must atomically commit JMS receive and send on the same session | `SESSION_TRANSACTED` | ACK is governed by commit/rollback |
+| Optimize throughput, tolerate duplicates | `DUPS_OK_ACKNOWLEDGE` or provider batching benchmark | Explicit duplicate trade-off |
+| Continuous updates where **sample loss is allowed** and ACK overhead must drop | Artemis `PRE_ACKNOWLEDGE`, with risk sign-off | Broker ACKs before delivery; unfit for critical transactions |
+| Payments/orders/inventory that must not lose work | Transactions + idempotency + retry/DLQ; never PRE_ACK | Protects processing prior to ACK |
+| Multi-vendor integration or planned broker migration | Standard modes only in business layer, adapters for extensions | Reduces coupling to vendor-specific behavior |
 
-**Hỏi trước khi bật extension:** “Nếu xử lý nghiệp vụ xong nhưng ACK chưa đến broker, điều gì xảy ra?” và “Nếu broker ACK trước khi xử lý nghiệp vụ, điều gì xảy ra?”. Hai cửa sổ lỗi này quyết định mức độ mất hoặc trùng message.
+**Ask before enabling an extension:** “If business processing finishes but the ACK never reaches the broker, what happens?” and “If the broker ACKs before business processing finishes, what happens?”. Those two failure windows define message loss and duplication risk.
 
-## 10. Kiểm thử tính di động phải xác nhận hành vi, không chỉ compile
+## 10. Portability Tests Must Verify Behavior, Not Just Compilation
 
-Một phép thử hữu ích chạy **cùng kịch bản** trên Classic client/Classic broker, Artemis client/Artemis broker và tổ hợp cross-product được hỗ trợ:
+A useful suite runs **the same scenarios** on Classic client/Classic broker, Artemis client/Artemis broker, and supported cross-product combinations:
 
-| Test | Thiết lập | Kết quả mong đợi |
+| Test | Setup | Expected Result |
 | --- | --- | --- |
-| A1 | `CLIENT_ACKNOWLEDGE`, nhận M1/M2, ACK M2, recover | M1 và M2 không được redeliver do ACK này |
-| A2 | `INDIVIDUAL_ACKNOWLEDGE`, nhận M1/M2, ACK M2, recover | M1 redeliver; M2 không |
-| A3 | `SESSION_TRANSACTED`, nhận M1/M2, rollback | Hai message có thể redeliver, không tính ACK riêng |
-| A4 | Provider khác nhận giá trị extension | Khởi tạo thất bại rõ ràng nếu không hỗ trợ; **không fallback âm thầm** |
-| A5 | Artemis `PRE_ACKNOWLEDGE`, handler thất bại sau receive | Không có retry dựa vào ACK/rollback thông thường |
-| A6 | Classic optimized ACK bật, mô phỏng reconnect | Đo duplicate/inflight/timeout; không giả định giống khi tắt |
-| A7 | Consumer crash sau DB commit, trước ACK | Business ID ngăn side effect trùng khi redelivery |
-| A8 | 2 worker, 2 session, chuẩn `CLIENT_ACKNOWLEDGE` | ACK của worker 2 không làm ACK message thuộc session 1 |
-| A9 | MDB/container với extension | Kiểm tra provider/container từ chối/không hỗ trợ, dùng phương án chuẩn |
-| A10 | Kết nối failover, queue có persistence | Kiểm tra mất/trùng message theo cơ chế đã chọn và trạng thái broker thực |
+| A1 | `CLIENT_ACKNOWLEDGE`, receive M1/M2, ACK M2, recover | Neither M1 nor M2 redelivered due to this ACK |
+| A2 | `INDIVIDUAL_ACKNOWLEDGE`, receive M1/M2, ACK M2, recover | M1 redelivers; M2 does not |
+| A3 | `SESSION_TRANSACTED`, receive M1/M2, rollback | Both messages eligible for redelivery, no per-message ACK |
+| A4 | Another provider receives extension value | Initialization fails clearly if unsupported; **no silent fallback** |
+| A5 | Artemis `PRE_ACKNOWLEDGE`, handler fails after receive | No normal ACK/rollback-based retry |
+| A6 | Classic optimized ACK enabled, simulate reconnect | Measure duplicates/in-flight/timeouts; do not assume identical to disabled |
+| A7 | Consumer crashes after DB commit, before ACK | Business ID prevents duplicate side effects on redelivery |
+| A8 | 2 workers, 2 sessions, standard `CLIENT_ACKNOWLEDGE` | Worker 2's ACK does not ACK session 1's messages |
+| A9 | MDB/container with extension | Verify provider/container rejects/unsupports, use standard approach |
+| A10 | Failover connection, persistent queue | Check message loss/duplication per chosen mechanism and actual broker state |
 
-### 10.1. Chứng cứ cần thu thập
+### 10.1. Evidence to Collect
 
-- `eventId`/business ID ổn định trên mỗi message.
-- `JMSMessageID` và `JMSRedelivered`; `JMSXDeliveryCount` khi provider cung cấp, nhưng không dùng một mình để định danh business event.
-- Thời điểm: `receive`, xử lý nghiệp vụ, DB commit, `acknowledge`/`session.commit` và ngắt kết nối.
-- Queue metrics: pending, delivering/unacknowledged, redelivery và DLQ.
-- Trạng thái session: `getTransacted()` và `getAcknowledgeMode()`.
-- Client jar, phiên bản broker, protocol và framework runtime.
+- Stable `eventId`/business ID on each message.
+- `JMSMessageID` and `JMSRedelivered`; `JMSXDeliveryCount` when provided, though never used alone to identify a business event.
+- Timestamps: `receive`, business processing, DB commit, `acknowledge`/`session.commit`, and disconnect.
+- Queue metrics: pending, delivering/unacknowledged, redelivery, and DLQ.
+- Session state: `getTransacted()` and `getAcknowledgeMode()`.
+- Client JAR, broker version, protocol, and framework runtime.
 
-Một test không có consumer cạnh tranh nên dùng queue lab riêng; nếu cần kiểm tra qua restart broker, dùng **queue bền vững + persistent message**, không dùng `TemporaryQueue`.
+Tests without competing consumers should use dedicated lab queues; if testing across broker restarts, use **durable queues + persistent messages**, not `TemporaryQueue`.
 
-### 10.2. Những lỗi dễ kết luận sai
+### 10.2. Common Misconceptions
 
-**“ACK trên M2 thì chỉ M2 được ACK.”** Sai với `CLIENT_ACKNOWLEDGE` chuẩn: scope là cả session.
+**“ACKing M2 ACKs only M2.”** False in standard `CLIENT_ACKNOWLEDGE`: scope is the entire session.
 
-**“Hai provider cùng có tên INDIVIDUAL_ACKNOWLEDGE nên cùng giá trị số.”** Sai: Classic và Artemis dùng hằng số riêng; dùng import đúng implementation.
+**“Both providers name it INDIVIDUAL_ACKNOWLEDGE, so they share the same numeric value.”** False: Classic and Artemis use distinct constants; import from the matching implementation.
 
-**“PRE_ACKNOWLEDGE bảo đảm nhanh hơn mà vẫn an toàn vì gửi persistent.”** Sai: ACK trước delivery cho phép message biến mất trước khi handler hoàn thành.
+**“PRE_ACKNOWLEDGE guarantees faster yet safe delivery because messages are sent PERSISTENT.”** False: pre-delivery ACK allows messages to disappear before the handler finishes.
 
-**“Tăng prefetch đồng nghĩa ACK theo batch.”** Sai: prefetch/consumer window liên quan điều phối và flow control, không quyết định contract phạm vi ACK.
+**“Increasing prefetch means batch ACKing.”** False: prefetch/consumer window governs dispatch and flow control, not ACK scope contracts.
 
-**“Có JMSContext thì gọi `acknowledge()` sẽ ACK riêng message gần nhất.”** Sai: `JMSContext.acknowledge()` trong `CLIENT_ACKNOWLEDGE` xác nhận theo **session**, giống cơ chế chuẩn của `Message.acknowledge()`.
+**“With JMSContext, calling `acknowledge()` ACKs only the most recent message.”** False: `JMSContext.acknowledge()` in `CLIENT_ACKNOWLEDGE` acknowledges **per session**, matching `Message.acknowledge()`'s standard mechanism.
 
-**“Local JMS transaction commit cũng commit luôn DB.”** Sai nếu không có cơ chế giao dịch chung; vẫn cần idempotency hoặc phối hợp transaction phù hợp.
+**“Local JMS transaction commit also commits the DB.”** False without a shared transaction mechanism; idempotency or proper transaction coordination is still required.
 
-## 11. Checklist khi review một PR đổi ACK mode
+## 11. Checklist When Reviewing a PR Changing ACK Mode
 
-- [ ] Mã ghi rõ **semantics mong muốn**: ACK mỗi message, cả session, theo transaction, hay trước delivery.
-- [ ] Giá trị mở rộng được tham chiếu bằng **hằng số của provider**, không hard-code `4`/`100`/`101`.
-- [ ] Không chuyển ngầm extension sang `CLIENT_ACKNOWLEDGE` nếu nghiệp vụ cần ACK riêng.
-- [ ] Một session được sử dụng theo mô hình thread-safe của JMS; không ACK từ nhiều worker tùy ý.
-- [ ] Có giới hạn inflight và timeout cho message đang chờ ACK.
-- [ ] Nếu dùng `PRE_ACKNOWLEDGE`, nghiệp vụ **chấp nhận mất message** và điều này được ghi rõ trong contract.
-- [ ] Nếu có transaction, kiểm tra `createSession(true, ...)` và `commit()/rollback()`; không trộn ACK extension với transaction một cách mơ hồ.
-- [ ] Nếu dùng Spring/Jakarta EE container, xác minh container hỗ trợ mode và lifecycle/transaction thực tế.
-- [ ] Integration test chạy với đúng provider client/broker/version; có tình huống `recover`, crash, reconnect và redelivery.
-- [ ] Theo dõi duplicate/side effect bằng `eventId` và cơ chế idempotency.
-- [ ] Tối ưu `optimizeAcknowledge`, prefetch, batching phải có benchmark riêng và không làm thay đổi ngầm ACK semantics.
-- [ ] Mọi thay đổi sang provider hoặc namespace `javax.jms`/`jakarta.jms` đều phải chạy lại các test ACK.
+- [ ] Code explicitly documents **intended semantics**: per-message ACK, session-wide, transacted, or pre-delivery.
+- [ ] Extension values reference **provider constants**, never hard-coded `4`/`100`/`101`.
+- [ ] Does not silently downgrade an extension to `CLIENT_ACKNOWLEDGE` if business logic requires per-message ACK.
+- [ ] Each session follows JMS thread-safety rules; multiple workers do not arbitrarily call ACK on one session.
+- [ ] In-flight limits and timeouts exist for messages awaiting ACK.
+- [ ] If using `PRE_ACKNOWLEDGE`, the business flow **accepts message loss** and this is explicitly documented in the contract.
+- [ ] If transactions are used, verify `createSession(true, ...)` and `commit()/rollback()`; do not ambiguously mix ACK extensions with transactions.
+- [ ] If using Spring/Jakarta EE containers, verify container support for the mode and actual lifecycle/transaction behavior.
+- [ ] Integration tests run against the exact provider client/broker/version, covering `recover`, crashes, reconnects, and redeliveries.
+- [ ] Duplicate/side-effect tracking uses `eventId` and idempotency mechanisms.
+- [ ] `optimizeAcknowledge`, prefetch, and batching optimizations have dedicated benchmarks and do not silently alter ACK semantics.
+- [ ] Any switch in provider or `javax.jms`/`jakarta.jms` namespace reruns all ACK tests.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Test Questions
 
-1. Trong `CLIENT_ACKNOWLEDGE`, session đã nhận M1 rồi M2. Gọi `M2.acknowledge()` có xác nhận M1 không?
-2. Vì sao `INDIVIDUAL_ACKNOWLEDGE` là **phần mở rộng provider** dù lời gọi `Message.acknowledge()` vẫn là method của JMS?
-3. Nếu một hằng số `INDIVIDUAL_ACKNOWLEDGE` trong Classic có giá trị 4, có nên truyền số 4 vào Artemis JMS session không?
-4. Vì sao `PRE_ACKNOWLEDGE` có thể gây mất message ngay cả khi producer gửi `PERSISTENT`?
-5. `DUPS_OK_ACKNOWLEDGE` có giúp ACK riêng M2 mà chưa ACK M1 trong cùng session không?
-6. Khi một session transacted, lúc nào message đã nhận được xác nhận với broker?
-7. Vì sao tối ưu `optimizeAcknowledge` hoặc tăng prefetch không thay thế individual ACK?
-8. Bạn có thể thiết kế thế nào để M2 xử lý xong trước M1 mà vẫn sử dụng mode JMS chuẩn?
-9. Tại sao chạy đúng trên Java SE client chưa đủ chứng minh `INDIVIDUAL_ACKNOWLEDGE` hoạt động trong MDB?
-10. Nếu DB commit thành công nhưng ACK thất bại, biện pháp nghiệp vụ nào vẫn bắt buộc?
+1. In `CLIENT_ACKNOWLEDGE`, a session received M1 then M2. Does calling `M2.acknowledge()` acknowledge M1?
+2. Why is `INDIVIDUAL_ACKNOWLEDGE` a **provider extension** even though `Message.acknowledge()` is a standard JMS method?
+3. If `INDIVIDUAL_ACKNOWLEDGE` in Classic equals 4, should you pass 4 to an Artemis JMS session?
+4. Why can `PRE_ACKNOWLEDGE` lose messages even when the producer sends `PERSISTENT` messages?
+5. Does `DUPS_OK_ACKNOWLEDGE` allow ACKing M2 individually without ACKing M1 in the same session?
+6. When a session is transacted, when are received messages acknowledged to the broker?
+7. Why don't `optimizeAcknowledge` or higher prefetch replace individual ACK?
+8. How can you design M2 to finish before M1 while using only standard JMS modes?
+9. Why is passing on a Java SE client insufficient to prove `INDIVIDUAL_ACKNOWLEDGE` works in an MDB?
+10. If a DB commit succeeds but the ACK fails, what business safeguard remains mandatory?
 
-**Định hướng trả lời:** (1) có, ACK tất cả message đã tiêu thụ trong session; (2) contract phạm vi ACK do provider mở rộng; (3) không, Artemis có hằng số riêng; (4) broker đã ACK trước delivery, crash xảy ra sau đó; (5) không; (6) `commit`; (7) tối ưu thời điểm/dispatch, không đổi phạm vi; (8) mỗi worker/session riêng với `CLIENT_ACKNOWLEDGE` hoặc transaction; (9) MDB/container có quy tắc khác và Artemis không hỗ trợ extension này qua inbound adapter; (10) idempotency/outbox/inbox hoặc phối hợp transaction phù hợp.
+**Answer guide:** (1) yes, ACKs all consumed messages in the session; (2) the ACK scope contract is extended by the provider; (3) no, Artemis has its own constant; (4) the broker already ACKed before delivery and a crash happened afterward; (5) no; (6) `commit`; (7) optimizes timing/dispatch without changing scope; (8) dedicated worker/session per task with `CLIENT_ACKNOWLEDGE` or transactions; (9) MDB/containers follow different rules and Artemis does not support this extension via inbound adapters; (10) idempotency/outbox/inbox or appropriate transaction coordination.
 
-## 13. Tài liệu đối chiếu theo phiên bản
+## 13. Version-Specific Reference Documentation
 
-1. [JMS `Session` API (Java EE 7)](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html) — `CLIENT_ACKNOWLEDGE` theo session, `DUPS_OK_ACKNOWLEDGE` và local transaction.
-2. [JMS `Connection.createSession` API](https://docs.oracle.com/javaee/7/api/javax/jms/Connection.html) — giá trị hợp lệ theo JMS và khác biệt Java SE/Jakarta EE container.
-3. [JMS `JMSContext` API](https://docs.oracle.com/javaee/7/api/javax/jms/JMSContext.html) — `JMSContext.acknowledge()` và phạm vi ACK của Simplified API.
-4. [ActiveMQ Classic `ActiveMQSession` Javadoc](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/ActiveMQSession.html) — hằng số `INDIVIDUAL_ACKNOWLEDGE`.
-5. [ActiveMQ Classic — Optimized Acknowledgement](https://activemq.apache.org/components/classic/documentation/optimized-acknowledgement) — `optimizeAcknowledge` và các lưu ý hiệu năng.
-6. [ActiveMQ Classic — Connection Configuration URI](https://activemq.apache.org/components/classic/documentation/connection-configuration-uri) — tùy chọn `optimizeAcknowledge`/timeout.
-7. [ActiveMQ Artemis — Extra Acknowledge Modes](https://artemis.apache.org/components/artemis/documentation/latest/pre-acknowledge.html) — `PRE_ACKNOWLEDGE`, `INDIVIDUAL_ACKNOWLEDGE` và hạn chế MDB.
-8. [Artemis API — Constant Field Values](https://artemis.apache.org/components/artemis/documentation/javadocs/javadoc-latest/constant-values.html) — xác nhận các giá trị extension `PRE_ACKNOWLEDGE=100` và `INDIVIDUAL_ACKNOWLEDGE=101`.
+1. [JMS `Session` API (Java EE 7)](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html) — session-scoped `CLIENT_ACKNOWLEDGE`, `DUPS_OK_ACKNOWLEDGE`, and local transactions.
+2. [JMS `Connection.createSession` API](https://docs.oracle.com/javaee/7/api/javax/jms/Connection.html) — valid JMS values and Java SE vs. Jakarta EE container differences.
+3. [JMS `JMSContext` API](https://docs.oracle.com/javaee/7/api/javax/jms/JMSContext.html) — `JMSContext.acknowledge()` and Simplified API ACK scope.
+4. [ActiveMQ Classic `ActiveMQSession` Javadoc](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/ActiveMQSession.html) — `INDIVIDUAL_ACKNOWLEDGE` constant.
+5. [ActiveMQ Classic — Optimized Acknowledgement](https://activemq.apache.org/components/classic/documentation/optimized-acknowledgement) — `optimizeAcknowledge` and performance caveats.
+6. [ActiveMQ Classic — Connection Configuration URI](https://activemq.apache.org/components/classic/documentation/connection-configuration-uri) — `optimizeAcknowledge`/timeout options.
+7. [ActiveMQ Artemis — Extra Acknowledge Modes](https://artemis.apache.org/components/artemis/documentation/latest/pre-acknowledge.html) — `PRE_ACKNOWLEDGE`, `INDIVIDUAL_ACKNOWLEDGE`, and MDB limitations.
+8. [Artemis API — Constant Field Values](https://artemis.apache.org/components/artemis/documentation/javadocs/javadoc-latest/constant-values.html) — confirms extension values `PRE_ACKNOWLEDGE=100` and `INDIVIDUAL_ACKNOWLEDGE=101`.
 
-> **Ghi nhớ:** JMS chuẩn chỉ định nghĩa ACK theo session/transaction, còn `INDIVIDUAL_ACKNOWLEDGE` và `PRE_ACKNOWLEDGE` là lựa chọn riêng của provider. Khi tính di động quan trọng, thiết kế một session cho mỗi đơn vị xử lý hoặc dùng transaction chuẩn; khi buộc phải dùng extension, đặt hằng số trong adapter, kiểm thử failure window và ghi rõ hệ quả **mất message** hoặc **giao trùng**.
+> **Remember:** Standard JMS only defines session-scoped/transaction-scoped ACK, whereas `INDIVIDUAL_ACKNOWLEDGE` and `PRE_ACKNOWLEDGE` are provider-specific choices. When portability matters, design one session per processing unit or use standard transactions; when forced to use an extension, isolate constants in an adapter, test failure windows, and document the **message loss** or **duplicate delivery** consequences.

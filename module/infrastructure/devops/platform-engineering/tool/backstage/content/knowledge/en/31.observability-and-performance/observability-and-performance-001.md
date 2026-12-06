@@ -1,33 +1,33 @@
-# Thu thập log có cấu trúc theo plugin, request hoặc Scaffolder task
+# Collecting Structured Logs by Plugin, Request, or Scaffolder Task
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-DEVOPS_BACKSTAGE tập hợp Software Catalog, ownership, Software Templates, TechDocs và các tích hợp DevOps vào một developer portal. Một thao tác đơn giản như mở trang Component có thể đi qua frontend, backend plugin, Catalog API, database và provider bên ngoài. Một workflow tạo service có thể chạy nhiều Scaffolder action, gọi Git provider, đăng ký Catalog entity và tạo tài liệu.
+DEVOPS_BACKSTAGE brings together the Software Catalog, ownership, Software Templates, TechDocs, and DevOps integrations into a single developer portal. A simple action such as opening a Component page can pass through the frontend, backend plugins, Catalog API, database, and external providers. A service-creation workflow can run multiple Scaffolder actions, call a Git provider, register a Catalog entity, and generate documentation.
 
-Khi có lỗi, một dòng log như “request failed” thường không đủ để tìm nguyên nhân. Người vận hành cần biết plugin nào phát sinh log, request hoặc task nào liên quan, entity nào đang được xử lý, action nào thất bại, lỗi xảy ra ở bước nào và mất bao lâu.
+When an error occurs, a log line like "request failed" is usually not enough to find the root cause. Operators need to know which plugin emitted the log, which request or task is involved, which entity is being processed, which action failed, at which step the error occurred, and how long it took.
 
-**Structured logging** là cách ghi log dưới dạng các trường dữ liệu có tên và kiểu rõ ràng, thường được xuất thành JSON. Thay vì nhúng mọi thông tin vào một chuỗi văn bản, mỗi sự kiện có message ngắn cùng metadata như plugin, operation, requestId, taskId, entityRef, durationMs và outcome. Hệ thống log có thể lọc, nhóm, tìm kiếm và tạo cảnh báo dựa trên các trường đó.
+**Structured logging** is the practice of writing logs as named, typed data fields, typically serialized as JSON. Instead of embedding all information into a single text string, each event has a short message along with metadata such as plugin, operation, requestId, taskId, entityRef, durationMs, and outcome. The logging system can filter, group, search, and trigger alerts based on those fields.
 
-Trong bài này, người học sẽ:
+In this lesson, learners will:
 
-1. Hiểu Logger Service và Root Logger Service của Backstage backend system mới.
-2. Inject logger theo plugin và tạo child logger có metadata.
-3. Ghi log theo request, gắn request ID để nối các bước xử lý HTTP.
-4. Ghi log trong custom Scaffolder action theo task ID và step ID.
-5. Phân biệt backend process log, Scaffolder task event và audit event.
-6. Cấu hình log level, metadata chung, JSON output và redaction.
-7. Thiết kế trường log ổn định, bảo vệ secret và tránh dữ liệu nhạy cảm.
-8. Đưa log vào hệ thống thu thập tập trung và kiểm tra chất lượng log.
+1. Understand the Logger Service and Root Logger Service in the new Backstage backend system.
+2. Inject a plugin-scoped logger and create child loggers with metadata.
+3. Log per request, attaching a request ID to correlate HTTP processing steps.
+4. Log inside a custom Scaffolder action by task ID and step ID.
+5. Distinguish between backend process logs, Scaffolder task events, and audit events.
+6. Configure log levels, shared metadata, JSON output, and redaction.
+7. Design stable log fields, protect secrets, and avoid sensitive data.
+8. Ship logs into a centralized collection system and verify log quality.
 
-## 2. Structured logging giải quyết vấn đề gì?
+## 2. What Problem Does Structured Logging Solve?
 
-Giả sử developer chạy template tạo Component payment-service. Template hoàn tất bước render file, nhưng action publish repository trả lỗi. Nếu log chỉ là chuỗi:
+Suppose a developer runs a template to create the Component `payment-service`. The template completes the file-rendering step, but the repository-publishing action returns an error. If the log is just a plain string:
 
 ~~~text
 Failed to publish repository
 ~~~
 
-người vận hành phải đoán plugin, task, template, step, entity và thời gian xảy ra lỗi. Một sự kiện có cấu trúc cung cấp thêm ngữ cảnh:
+the operator must guess the plugin, task, template, step, entity, and time of failure. A structured event provides additional context:
 
 ~~~json
 {
@@ -49,39 +49,39 @@ người vận hành phải đoán plugin, task, template, step, entity và th�
 }
 ~~~
 
-Đây là JSON minh họa schema log đề xuất, không phải output cố định của Backstage. Tên trường và giá trị phải được thống nhất trong DEVOPS_BACKSTAGE.
+This JSON illustrates a proposed log schema, not a fixed Backstage output. Field names and values must be standardized across DEVOPS_BACKSTAGE.
 
-### 2.1. Log dạng chuỗi và log có cấu trúc
+### 2.1. String Logs vs. Structured Logs
 
-| Tiêu chí | Log dạng chuỗi | Structured log |
+| Criterion | String logs | Structured logs |
 | --- | --- | --- |
-| Nội dung | Một câu văn tự do | Message cùng metadata có tên |
-| Tìm kiếm | Phải parse chuỗi hoặc tìm từ khóa | Lọc trực tiếp theo field |
-| Nhóm theo plugin | Dựa vào nội dung message | Dựa vào plugin |
-| Nối request/task | Phải dò chuỗi ID trong message | Lọc theo requestId/taskId |
-| Đo thời gian | Khó trích xuất ổn định | Có thể dùng durationMs |
-| Tương thích pipeline | Cần parsing tùy biến | Dễ đưa vào log collector và SIEM |
+| Content | A free-form text sentence | Message with named metadata |
+| Searching | Requires string parsing or keyword search | Filter directly by field |
+| Grouping by plugin | Relies on message content | Relies on plugin |
+| Correlating requests/tasks | Requires scanning ID strings in the message | Filter by requestId/taskId |
+| Timing measurement | Hard to extract reliably | Can use durationMs |
+| Pipeline compatibility | Requires custom parsing | Easy to ingest into log collectors and SIEMs |
 
-Structured logging không yêu cầu message phải là một câu dài. Message mô tả sự kiện; metadata mô tả đối tượng, ngữ cảnh và kết quả.
+Structured logging does not require the message to be a long sentence. The message describes the event; metadata describes the subject, context, and outcome.
 
-### 2.2. Ba phạm vi cần phân biệt
+### 2.2. Three Scopes to Distinguish
 
-| Phạm vi | Câu hỏi cần trả lời | Khóa thường dùng |
+| Scope | Question to answer | Commonly used keys |
 | --- | --- | --- |
-| Plugin/process | Plugin nào đang thực hiện công việc gì? | plugin, component, operation |
-| HTTP request | Những log nào thuộc cùng một request? | requestId, method, route |
-| Scaffolder task | Task và step nào đang chạy hoặc thất bại? | taskId, stepId, actionId, template |
+| Plugin/process | Which plugin is performing what work? | plugin, component, operation |
+| HTTP request | Which logs belong to the same request? | requestId, method, route |
+| Scaffolder task | Which task and step are running or failing? | taskId, stepId, actionId, template |
 
-Một log có thể có nhiều phạm vi cùng lúc. Ví dụ log từ action trong plugin Scaffolder có plugin=scaffolder, taskId và stepId. Không cần tạo một logger toàn cục riêng cho từng request hoặc task; hãy tạo child logger từ logger được Backstage cung cấp.
+A single log entry can carry multiple scopes at once. For example, a log from an action in the Scaffolder plugin includes `plugin=scaffolder`, `taskId`, and `stepId`. There is no need to create a separate global logger per request or task; instead, create child loggers from the logger provided by Backstage.
 
-## 3. Kiến trúc logging của Backstage backend
+## 3. Backstage Backend Logging Architecture
 
-Backend system mới có hai core service liên quan trực tiếp:
+The new backend system has two directly relevant core services:
 
-- **Root Logger Service:** logger gốc được các root service sử dụng. Đây là nơi cấu hình output, metadata toàn cục, log level, override và redaction.
-- **Logger Service:** logger theo plugin, được inject qua coreServices.logger. Logger này đã gắn plugin ID vào log record.
+- **Root Logger Service:** the root logger used by root services. This is where output, global metadata, log level, overrides, and redaction are configured.
+- **Logger Service:** the plugin-scoped logger injected via `coreServices.logger`. This logger already attaches the plugin ID to log records.
 
-Default plugin logger được tạo từ root logger bằng cách thêm metadata plugin. Vì vậy, log từ plugin Catalog có thể được lọc theo plugin=catalog; log từ plugin Scaffolder có thể được lọc theo plugin=scaffolder.
+The default plugin logger is created from the root logger by adding the `plugin` metadata. As a result, logs from the Catalog plugin can be filtered by `plugin=catalog`; logs from the Scaffolder plugin can be filtered by `plugin=scaffolder`.
 
 ~~~mermaid
 flowchart TD
@@ -100,21 +100,21 @@ flowchart TD
     STORE --> SEARCH["Search, dashboard, alert"]
 ~~~
 
-Logger Service mới cung cấp các method:
+The new Logger Service provides the following methods:
 
-| Method | Mục đích |
+| Method | Purpose |
 | --- | --- |
-| child(meta) | Tạo logger con với metadata bổ sung |
-| debug(message, meta?) | Thông tin chi tiết phục vụ điều tra |
-| info(message, meta?) | Sự kiện vận hành thông thường |
-| warn(message, meta?) | Tình huống bất thường cần theo dõi |
-| error(message, meta?) | Lỗi cần điều tra hoặc xử lý |
+| child(meta) | Create a child logger with additional metadata |
+| debug(message, meta?) | Detailed information for investigation |
+| info(message, meta?) | Normal operational events |
+| warn(message, meta?) | Unusual situations that need monitoring |
+| error(message, meta?) | Errors requiring investigation or remediation |
 
-Logger Service nhận metadata dạng JsonObject hoặc Error theo API. Hãy truyền dữ liệu có cấu trúc ở tham số metadata; không nối object thành chuỗi.
+The Logger Service accepts metadata as a `JsonObject` or `Error` per its API. Pass structured data in the metadata parameter; do not concatenate objects into strings.
 
-## 4. Inject logger vào backend plugin
+## 4. Injecting the Logger into a Backend Plugin
 
-Trong backend system mới, khai báo coreServices.logger trong dependencies của plugin:
+In the new backend system, declare `coreServices.logger` in the plugin's dependencies:
 
 ~~~ts
 import {
@@ -144,18 +144,18 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- pluginId là deployment, nên logger đã có metadata plugin.
-- component xác định phần chức năng phát log.
-- operation mô tả hoạt động nghiệp vụ.
-- outcome cho biết kết quả.
+- `pluginId` is `deployment`, so the logger already carries the `plugin` metadata.
+- `component` identifies the functional part emitting the log.
+- `operation` describes the business operation.
+- `outcome` indicates the result.
 
-Không cần thêm plugin vào mọi lời gọi log vì Backstage đã gắn metadata plugin thông qua plugin-scoped logger.
+You do not need to add `plugin` to every log call because Backstage already attaches the `plugin` metadata through the plugin-scoped logger.
 
-### 4.1. Tạo child logger theo thành phần
+### 4.1. Creating Component-Scoped Child Loggers
 
-Một plugin có thể có nhiều thành phần:
+A plugin can have multiple components:
 
 ~~~ts
 const catalogSyncLogger = logger.child({
@@ -175,11 +175,11 @@ deploymentLogger.info('Deployment status refresh started', {
 });
 ~~~
 
-Child logger giúp các log có cùng metadata mà không phải lặp lại trong từng câu lệnh. Nên dùng component và operation ổn định; không tạo tên component động theo entity hoặc request.
+Child loggers allow logs to share metadata without repeating it on every call. Use stable `component` and `operation` values; do not generate dynamic component names per entity or request.
 
-### 4.2. Metadata tại từng sự kiện
+### 4.2. Per-Event Metadata
 
-Metadata truyền vào từng lần log phù hợp với dữ liệu chỉ xuất hiện tại thời điểm đó:
+Metadata passed into each individual log call is suitable for data that only applies at that moment:
 
 ~~~ts
 logger.info('Catalog entity processed', {
@@ -190,49 +190,49 @@ logger.info('Catalog entity processed', {
 });
 ~~~
 
-Không thêm entityRef vào logger cấp plugin nếu logger đó được tái sử dụng cho nhiều entity. Metadata ở child logger tồn tại trong toàn bộ vòng đời logger con; dữ liệu thay đổi theo từng request nên truyền tại sự kiện hoặc tạo child logger ngắn hạn.
+Do not add `entityRef` to a plugin-level logger if that logger is reused across multiple entities. Metadata on a child logger persists for the entire lifetime of that child logger; data that varies per request should be passed on the event itself or via a short-lived child logger.
 
-## 5. Thiết kế schema log thống nhất
+## 5. Designing a Unified Log Schema
 
-Một schema thống nhất giúp các plugin có thể được tìm kiếm theo cùng một cách. Không cần mọi log có đủ mọi trường; các trường không áp dụng có thể được bỏ qua.
+A unified schema allows plugins to be searched in the same way. Not every log needs every field; inapplicable fields can be omitted.
 
-### 5.1. Các trường nền tảng
+### 5.1. Core Fields
 
-| Field | Kiểu gợi ý | Ý nghĩa |
+| Field | Suggested type | Meaning |
 | --- | --- | --- |
-| timestamp | ISO 8601 | Thời điểm sự kiện |
-| level | string | debug, info, warn hoặc error |
-| message | string | Mô tả ngắn gọn sự kiện |
-| service | string | Tên service Backstage |
-| plugin | string | Plugin phát log |
-| component | string | Thành phần trong plugin |
-| operation | string | Tên hoạt động nghiệp vụ |
-| outcome | string | started, success, failure, skipped hoặc cancelled |
-| durationMs | number | Thời gian thực hiện |
-| requestId | string | ID nối các log của một HTTP request |
-| taskId | string | ID của Scaffolder task |
-| stepId | string | ID của step trong template |
-| entityRef | string | Entity liên quan |
-| errorName | string | Loại lỗi |
-| errorCode | string | Mã lỗi ổn định |
+| timestamp | ISO 8601 | Time of the event |
+| level | string | debug, info, warn, or error |
+| message | string | Short description of the event |
+| service | string | Backstage service name |
+| plugin | string | Plugin emitting the log |
+| component | string | Component within the plugin |
+| operation | string | Business operation name |
+| outcome | string | started, success, failure, skipped, or cancelled |
+| durationMs | number | Execution duration |
+| requestId | string | ID correlating logs of an HTTP request |
+| taskId | string | ID of a Scaffolder task |
+| stepId | string | ID of a step in a template |
+| entityRef | string | Related entity |
+| errorName | string | Error type |
+| errorCode | string | Stable error code |
 
-Root Logger có thể thêm timestamp, service và plugin metadata theo cấu hình/implementation. Khi thiết kế schema, kiểm tra output thật trước để tránh tạo hai field cùng ý nghĩa.
+The Root Logger may add `timestamp`, `service`, and `plugin` metadata depending on configuration/implementation. When designing a schema, inspect the actual output first to avoid creating two fields with the same meaning.
 
-### 5.2. Tên field ổn định
+### 5.2. Stable Field Names
 
-Nên chọn một cách đặt tên và sử dụng nhất quán:
+Pick one naming convention and apply it consistently:
 
-- Dùng requestId ở tất cả plugin thay vì request_id, correlation hoặc req.
-- Dùng taskId và stepId cho Scaffolder.
-- Dùng entityRef cho Catalog entity reference.
-- Dùng durationMs cho thời gian tính bằng millisecond.
-- Dùng outcome cho kết quả của một operation.
+- Use `requestId` across all plugins instead of `request_id`, `correlation`, or `req`.
+- Use `taskId` and `stepId` for Scaffolder.
+- Use `entityRef` for Catalog entity references.
+- Use `durationMs` for duration in milliseconds.
+- Use `outcome` for the result of an operation.
 
-Không dùng cùng một field cho hai ý nghĩa. Ví dụ status có thể chỉ HTTP status, task status hoặc deployment status; nên dùng httpStatusCode, taskStatus và deploymentStatus để tránh nhập nhằng.
+Do not use the same field for two meanings. For example, `status` could mean HTTP status, task status, or deployment status; use `httpStatusCode`, `taskStatus`, and `deploymentStatus` to avoid ambiguity.
 
-### 5.3. Event name và message
+### 5.3. Event Names and Messages
 
-Message nên mô tả sự kiện đã xảy ra:
+Messages should describe the event that occurred:
 
 ~~~text
 Catalog entity refresh started
@@ -242,7 +242,7 @@ Deployment provider request timed out
 Scaffolder repository publish completed
 ~~~
 
-Tránh các message không đủ ngữ cảnh như:
+Avoid context-free messages such as:
 
 ~~~text
 Something went wrong
@@ -251,13 +251,13 @@ Processing
 Error
 ~~~
 
-Không đưa toàn bộ dữ liệu động vào message. Hãy giữ message ngắn và đặt dữ liệu vào metadata để truy vấn được.
+Do not embed all dynamic data into the message. Keep the message short and put data into metadata so it can be queried.
 
-## 6. Thu thập log theo plugin
+## 6. Collecting Logs by Plugin
 
-Log theo plugin giúp trả lời câu hỏi plugin nào gây lỗi hoặc phát sinh nhiều log bất thường. Plugin-scoped logger đã tự gắn plugin ID; developer bổ sung component và operation.
+Plugin-scoped logs help answer which plugin is causing errors or producing an abnormal volume of logs. The plugin-scoped logger automatically attaches the plugin ID; developers add `component` and `operation`.
 
-Ví dụ đồng bộ deployment inventory:
+Example of synchronizing deployment inventory:
 
 ~~~ts
 import type { LoggerService } from '@backstage/backend-plugin-api';
@@ -298,30 +298,30 @@ async function refreshDeploymentInventory(
 }
 ~~~
 
-Ví dụ này ghi một sự kiện bắt đầu, một sự kiện kết thúc hoặc thất bại. Nó không ghi một dòng cho từng entity; thay vào đó, log tổng kết số lượng đã xử lý.
+This example emits one start event and one completion or failure event. It does not emit a line per entity; instead, it logs a summary of the counts processed.
 
-### 6.1. Khi nào dùng debug, info, warn và error?
+### 6.1. When to Use debug, info, warn, and error?
 
-| Level | Ví dụ trong DEVOPS_BACKSTAGE |
+| Level | Example in DEVOPS_BACKSTAGE |
 | --- | --- |
-| debug | Chi tiết pagination khi đọc Catalog hoặc request retry đang được thử |
-| info | Bắt đầu/kết thúc một lần đồng bộ, task hoàn tất |
-| warn | Provider chậm, dữ liệu thiếu metadata tùy chọn, retry sắp chạm giới hạn |
-| error | Đồng bộ thất bại, database không ghi được, provider trả lỗi không thể phục hồi |
+| debug | Pagination details while reading Catalog or request retries in progress |
+| info | Start/completion of a sync run, task completion |
+| warn | Slow provider, optional metadata missing, retries approaching limit |
+| error | Sync failed, database write failed, provider returned unrecoverable error |
 
-Không dùng error cho một kết quả nghiệp vụ hợp lệ như không tìm thấy entity tùy chọn. Không dùng info cho từng vòng lặp nhỏ trong tác vụ lớn vì log volume có thể tăng rất nhanh.
+Do not use `error` for a valid business result such as an optional entity not being found. Do not use `info` for every small loop iteration in a large job, as log volume can grow very rapidly.
 
-## 7. Thu thập log theo HTTP request
+## 7. Collecting Logs by HTTP Request
 
-Một request thường đi qua middleware, route handler, service và provider adapter. Nếu mỗi thành phần ghi log mà không có khóa chung, việc nối các log trở nên khó khăn.
+A request typically passes through middleware, route handlers, services, and provider adapters. If each component logs without a shared key, correlating the logs becomes difficult.
 
-**Request ID** là khóa tương quan cho một request HTTP. Có thể sinh ID ở ranh giới backend, trả nó trong response header và thêm nó vào child logger của request.
+A **Request ID** is a correlation key for an HTTP request. You can generate the ID at the backend boundary, return it in a response header, and attach it to the request's child logger.
 
-Request ID không thay thế trace ID. Request ID thường đại diện một request tại một ứng dụng; trace ID có thể nối nhiều service và nhiều span trong một distributed trace.
+Request ID does not replace trace ID. A request ID typically represents one request within a single application; a trace ID can span multiple services and multiple spans in a distributed trace.
 
-### 7.1. Tạo request-scoped logger
+### 7.1. Creating a Request-Scoped Logger
 
-Ví dụ route trong deployment backend plugin:
+Example route in a deployment backend plugin:
 
 ~~~ts
 import { randomUUID } from 'node:crypto';
@@ -382,49 +382,49 @@ export function createRouter(options: {
 }
 ~~~
 
-LoggerService là type của logger được inject từ coreServices.logger. DeploymentStatus là kiểu dữ liệu nghiệp vụ do plugin định nghĩa.
+`LoggerService` is the type of the logger injected from `coreServices.logger`. `DeploymentStatus` is a business data type defined by the plugin.
 
-### 7.2. Vì sao dùng route template?
+### 7.2. Why Use a Route Template?
 
-Trong log, route được ghi là:
+In the log, the route is recorded as:
 
 ~~~text
 GET /entities/:entityRef/deployment
 ~~~
 
-Không nên ghi raw URL đầy đủ làm field route vì URL có thể chứa query string, token sai cách hoặc dữ liệu do người dùng nhập. Dùng route template giúp nhóm các request cùng endpoint và giảm cardinality.
+Do not record the full raw URL in the `route` field because URLs can contain query strings, misplaced tokens, or user-supplied input. Using a route template groups requests to the same endpoint and reduces cardinality.
 
-### 7.3. Request ID từ ingress/proxy
+### 7.3. Request ID from Ingress/Proxy
 
-Nếu ingress hoặc API gateway đã tạo request ID, có thể giữ ID đó xuyên qua hệ thống khi nguồn được tin cậy. Cần:
+If an ingress or API gateway has already generated a request ID, you can preserve that ID across the system when the source is trusted. You should:
 
-- Chỉ tin header từ proxy đã cấu hình và kiểm soát.
-- Kiểm tra độ dài và ký tự hợp lệ.
-- Không chấp nhận chuỗi tùy ý có newline hoặc dữ liệu không giới hạn.
-- Nếu không có ID hợp lệ, sinh ID mới tại backend.
-- Trả ID qua response header để người dùng gửi lại khi báo lỗi.
+- Only trust headers from configured, controlled proxies.
+- Validate length and allowed characters.
+- Reject arbitrary strings containing newlines or unbounded data.
+- Generate a new ID on the backend if no valid ID is present.
+- Return the ID in a response header so users can include it when reporting errors.
 
-Không dùng trực tiếp header do client không tin cậy gửi lên làm ID tương quan duy nhất mà không xác thực định dạng/nguồn.
+Do not directly use an untrusted client-supplied header as the sole correlation ID without validating its format and origin.
 
-### 7.4. Request logging và Root HTTP Router
+### 7.4. Request Logging and the Root HTTP Router
 
-Backstage Root HTTP Router có middleware logging request đến. Log này hữu ích để biết method, URL, status và request volume. Log nghiệp vụ trong plugin bổ sung thông tin như entityRef, operation và provider.
+The Backstage Root HTTP Router includes incoming request logging middleware. This log is useful for knowing method, URL, status, and request volume. Business logs inside plugins add information such as `entityRef`, `operation`, and `provider`.
 
-Không cần tự viết lại toàn bộ HTTP access logger chỉ để thêm một trường. Hãy dùng logger con trong route cho sự kiện nghiệp vụ, đồng thời cấu hình root logger để điều chỉnh mức log request theo plugin/service.
+You do not need to rewrite the entire HTTP access logger just to add a field. Use a child logger inside the route for business events while configuring the root logger to tune request log levels per plugin/service.
 
-## 8. Thu thập log theo Scaffolder task
+## 8. Collecting Logs by Scaffolder Task
 
-Scaffolder task có thể chạy lâu hơn một HTTP request và bao gồm nhiều step. Request tạo task kết thúc ngay sau khi task được xếp lịch; các action tiếp tục chạy ở worker. Vì vậy, request ID và task ID là hai định danh khác nhau.
+A Scaffolder task can run longer than an HTTP request and consist of multiple steps. The request that creates the task finishes as soon as the task is scheduled; actions continue executing in workers. Therefore, request ID and task ID are two distinct identifiers.
 
-Trong custom Scaffolder action, context có:
+In a custom Scaffolder action, the context provides:
 
-- ctx.logger: LoggerService để ghi log trong action.
-- ctx.task.id: ID của task hiện tại.
-- ctx.step.id và ctx.step.name: thông tin step nếu có.
-- ctx.metadata.name: tên template theo context.
-- ctx.user.ref: entity reference của user khởi tạo nếu có.
+- `ctx.logger`: `LoggerService` for logging inside the action.
+- `ctx.task.id`: ID of the current task.
+- `ctx.step.id` and `ctx.step.name`: step information if available.
+- `ctx.metadata.name`: template name from context.
+- `ctx.user.ref`: entity reference of the initiating user if available.
 
-### 8.1. Tạo logger theo task và step
+### 8.1. Creating a Task- and Step-Scoped Logger
 
 ~~~ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -499,22 +499,22 @@ export const createDeploymentProvisionAction = (options: {
   });
 ~~~
 
-Schema dùng callback z do createTemplateAction cung cấp; không cần import một biến z riêng cho dạng khai báo này. Hàm provisionDeployment được truyền vào action để có thể thay bằng mock trong unit test.
+The schema uses the `z` callback provided by `createTemplateAction`; you do not need to import a separate `z` variable for this declaration style. The `provisionDeployment` function is passed into the action so it can be replaced with a mock in unit tests.
 
-Child logger kế thừa metadata task/step cho mọi log trong action. Điều này giúp tìm tất cả sự kiện thuộc một task, hoặc lọc một step cụ thể.
+The child logger inherits task/step metadata for every log inside the action. This makes it easy to find all events belonging to a task or filter down to a specific step.
 
-### 8.2. Ghi log theo tiến độ
+### 8.2. Logging Progress
 
-Với action kéo dài, log các mốc có ý nghĩa:
+For long-running actions, log meaningful milestones:
 
-1. Bắt đầu xử lý resource.
-2. Đã xác thực input và quyền.
-3. Đã gửi yêu cầu tới provider.
-4. Provider trả kết quả.
-5. Đã lưu output hoặc checkpoint.
-6. Hoàn tất hoặc thất bại.
+1. Starting resource processing.
+2. Input and permissions validated.
+3. Request sent to provider.
+4. Provider returned a result.
+5. Output or checkpoint saved.
+6. Completed or failed.
 
-Không ghi log mỗi vài millisecond hoặc mỗi record nếu batch lớn. Dùng log theo batch và tổng kết:
+Do not log every few milliseconds or every record if the batch is large. Log per batch with summaries:
 
 ~~~ts
 taskLogger.info('Deployment batch processed', {
@@ -525,68 +525,68 @@ taskLogger.info('Deployment batch processed', {
 });
 ~~~
 
-### 8.3. Retry và task recovery
+### 8.3. Retries and Task Recovery
 
-Nếu Scaffolder task được retry hoặc khôi phục, log có thể xuất hiện nhiều lần cho cùng một task hoặc cùng step. Hãy ghi thêm attempt/checkpoint version nếu code của action có thông tin đó; không giả định taskId đồng nghĩa với một lần thực thi duy nhất.
+If a Scaffolder task is retried or recovered, logs may appear multiple times for the same task or step. Record `attempt` or checkpoint version if your action code has that information; do not assume `taskId` implies a single execution.
 
-Với action có side effect, dùng checkpoint/idempotency để tránh tạo resource trùng. Log nên phân biệt “đã yêu cầu tạo” với “provider xác nhận đã tạo”.
+For actions with side effects, use checkpoints/idempotency to avoid creating duplicate resources. Logs should distinguish "creation requested" from "provider confirmed created".
 
-## 9. Phân biệt backend log, task event và audit event
+## 9. Distinguishing Backend Logs, Task Events, and Audit Events
 
-Ba loại dữ liệu này phục vụ các mục tiêu khác nhau.
+These three data types serve different purposes.
 
-| Loại | Nơi lưu/đường đi | Mục đích |
+| Type | Storage / Path | Purpose |
 | --- | --- | --- |
-| Backend structured log | Logger Service, stdout JSON, log collector | Chẩn đoán, tìm kiếm và vận hành |
-| Scaffolder task event | Task event store và API event stream | Hiển thị tiến độ/log cho người chạy template |
-| Audit event | Auditor Service và audit backend | Ghi nhận hành động quan trọng, phục vụ kiểm tra và truy vết |
+| Backend structured log | Logger Service, stdout JSON, log collector | Diagnostics, searching, and operations |
+| Scaffolder task event | Task event store and API event stream | Displaying progress/logs to the template runner |
+| Audit event | Auditor Service and audit backend | Recording significant actions for auditing and traceability |
 
-### 9.1. Backend structured log
+### 9.1. Backend Structured Logs
 
-Backend log thường có plugin, component, level, message và timestamp. Log được thu thập từ stdout của process, sau đó gửi đến hệ thống tập trung như Elasticsearch, Datadog, Splunk hoặc nền tảng log của Kubernetes.
+Backend logs typically include `plugin`, `component`, `level`, `message`, and `timestamp`. Logs are collected from process stdout and shipped to a centralized system such as Elasticsearch, Datadog, Splunk, or a Kubernetes logging platform.
 
-### 9.2. Scaffolder task event
+### 9.2. Scaffolder Task Events
 
-Scaffolder lưu task event để frontend hiển thị tiến độ. API gồm:
+Scaffolder stores task events so the frontend can display progress. APIs include:
 
 ~~~http
 GET /api/scaffolder/v2/tasks/{taskId}/events
 GET /api/scaffolder/v2/tasks/{taskId}/eventstream
 ~~~
 
-Events có thể chứa log, completion hoặc cancelled event. Frontend Scaffolder dùng Scaffolder API và hook useTaskEventStream(taskId) để theo dõi log task.
+Events can contain log, completion, or cancelled events. The Scaffolder frontend uses the Scaffolder API and the `useTaskEventStream(taskId)` hook to follow task logs.
 
-Trong custom action, dùng ctx.logger để ghi thông tin phục vụ quan sát action. Không dùng console.log hoặc tạo log stream riêng không được quản lý bởi Scaffolder.
+In custom actions, use `ctx.logger` to write information needed to observe the action. Do not use `console.log` or create a custom log stream unmanaged by Scaffolder.
 
-### 9.3. Audit event
+### 9.3. Audit Events
 
-Scaffolder backend phát audit event cho thao tác như:
+The Scaffolder backend emits audit events for actions such as:
 
-- Lấy parameter schema.
-- Liệt kê action.
-- Tạo, liệt kê, đọc task.
-- Hủy hoặc retry task.
-- Mở event stream hoặc lấy snapshot event.
-- Chạy dry-run.
-- Bắt đầu/kết thúc thực thi task thật.
+- Fetching parameter schemas.
+- Listing actions.
+- Creating, listing, and reading tasks.
+- Cancelling or retrying tasks.
+- Opening an event stream or fetching an event snapshot.
+- Running a dry-run.
+- Starting/completing real task execution.
 
-Audit event dry-run có metadata isDryLog=true; event execute không phát sinh trong dry-run. Audit log không phải nơi ghi mọi bước debug của action.
+Dry-run audit events include `isDryLog=true` metadata; `execute` events are not emitted during dry-runs. Audit logs are not the place to write every action debug step.
 
-### 9.4. Khi nào cần cả ba?
+### 9.4. When Are All Three Needed?
 
-Khi developer tạo payment-service:
+When a developer creates `payment-service`:
 
-- Backend log cho biết request tạo task và provider API đã trả lỗi gì.
-- Scaffolder task event cho developer thấy step publish repository thất bại.
-- Audit event ghi nhận user đã tạo task từ template nào, khi nào và có retry/cancel hay không.
+- Backend logs show the task-creation request and what error the provider API returned.
+- Scaffolder task events show the developer that the repository-publishing step failed.
+- Audit events record which user created a task from which template, when, and whether it was retried or cancelled.
 
-Không ghi secret vào bất kỳ luồng nào. Task event có thể được hiển thị cho người dùng có quyền đọc task; backend log thường có phạm vi truy cập rộng hơn trong tổ chức.
+Never write secrets to any stream. Task events may be visible to users with permission to read the task; backend logs often have broader access scope within the organization.
 
-## 10. Cấu hình Root Logger Service
+## 10. Configuring the Root Logger Service
 
-Root Logger Service cấu hình qua phần backend.logger trong app-config.yaml.
+The Root Logger Service is configured via the `backend.logger` section in `app-config.yaml`.
 
-### 10.1. Cấu hình cơ bản
+### 10.1. Basic Configuration
 
 ~~~yaml
 backend:
@@ -606,65 +606,65 @@ backend:
         level: warn
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- level đặt mức log tối thiểu trên toàn backend.
-- meta thêm metadata chung vào mọi log entry.
-- overrides thay mức log cho các log phù hợp với matcher.
-- LOG_LEVEL environment variable có thể ghi đè cấu hình level.
+- `level` sets the minimum log level across the backend.
+- `meta` adds shared metadata to every log entry.
+- `overrides` changes the log level for logs matching the matchers.
+- The `LOG_LEVEL` environment variable can override the configured level.
 
-Ví dụ trên chỉ để minh họa; chỉ bật debug cho plugin Catalog trong khoảng điều tra cần thiết vì lượng log có thể tăng đáng kể.
+The example above is illustrative; only enable `debug` for the Catalog plugin during targeted investigations because log volume can increase substantially.
 
-### 10.2. Các log level
+### 10.2. Log Levels
 
-| Level | Ý nghĩa |
+| Level | Meaning |
 | --- | --- |
-| debug | Thông tin chi tiết để điều tra |
-| info | Hoạt động bình thường |
-| warn | Vấn đề có thể ảnh hưởng nhưng chưa làm thao tác thất bại |
-| error | Thao tác thất bại hoặc có lỗi cần xử lý |
+| debug | Detailed information for investigation |
+| info | Normal operation |
+| warn | Issue that may have impact but has not caused an operation to fail |
+| error | Operation failed or error requiring action |
 
-Nếu level là info, log debug bị loại bỏ. Nếu cần điều tra một plugin cụ thể, dùng overrides để tăng độ chi tiết có giới hạn thay vì bật debug toàn backend.
+If `level` is `info`, `debug` logs are dropped. When investigating a specific plugin, use `overrides` to increase verbosity selectively instead of enabling `debug` backend-wide.
 
-### 10.3. JSON output và timestamp
+### 10.3. JSON Output and Timestamps
 
-Trong production, Backstage mặc định xuất structured JSON logs ra stdout. JSON output có timestamp field. Khi tự override Root Logger hoặc format, cần giữ format.timestamp() cùng format.json() để pipeline tiếp tục có timestamp rõ ràng.
+In production, Backstage outputs structured JSON logs to stdout by default. JSON output includes a `timestamp` field. When overriding the Root Logger or format, preserve `format.timestamp()` alongside `format.json()` so pipelines continue receiving an explicit timestamp.
 
-Không parse ngày giờ từ đầu chuỗi message. Hãy dùng field timestamp.
+Do not parse dates from the beginning of the message string. Use the `timestamp` field.
 
 ### 10.4. Redaction
 
-Root Logger mặc định có cơ chế redaction cho các giá trị cấu hình nhạy cảm. Cần giữ cơ chế này khi tùy chỉnh logger.
+The Root Logger includes default redaction for sensitive configuration values. Preserve this mechanism when customizing the logger.
 
-redactAllowlist cho phép một số giá trị không bị redaction. Chỉ thêm giá trị đã xác nhận an toàn; không thêm token, password, private key hoặc secret để “dễ debug”.
+`redactAllowlist` allows specific values to bypass redaction. Only add values verified as safe; never add tokens, passwords, private keys, or secrets for "easier debugging".
 
-Nếu override root logger:
+If you override the root logger:
 
-- Dùng implementation tương thích LoggerService.
-- Giữ timestamp và JSON format trong production.
-- Giữ secret redaction.
-- Giữ metadata plugin.
-- Kiểm tra output thực tế trước khi triển khai.
+- Use a `LoggerService`-compatible implementation.
+- Keep timestamps and JSON format in production.
+- Keep secret redaction.
+- Keep plugin metadata.
+- Verify the actual output before deploying.
 
-## 11. Bảo mật và dữ liệu nhạy cảm trong log
+## 11. Security and Sensitive Data in Logs
 
-Log là một bản sao dữ liệu được lưu giữ và truy cập qua hệ thống khác. Cần xem log như một bề mặt dữ liệu có kiểm soát.
+Logs are a copy of data stored and accessed through another system. Treat logs as a controlled data surface.
 
-### 11.1. Không ghi các dữ liệu sau
+### 11.1. Do Not Log the Following Data
 
-- Authorization header, bearer token, refresh token.
-- Password, private key, client secret và kubeconfig.
-- Nội dung secret từ Scaffolder parameters.
-- Cookie hoặc session ID.
-- Toàn bộ request body nếu chứa thông tin cá nhân hoặc bí mật.
-- File source hoặc payload lớn không cần thiết.
-- Dữ liệu người dùng nhạy cảm không phục vụ điều tra.
+- `Authorization` headers, bearer tokens, refresh tokens.
+- Passwords, private keys, client secrets, and kubeconfigs.
+- Secret values from Scaffolder parameters.
+- Cookies or session IDs.
+- Full request bodies if they contain personal information or secrets.
+- Source files or unnecessarily large payloads.
+- Sensitive user data not needed for investigation.
 
-Không ghi toàn bộ ctx.input, ctx.secrets hoặc provider response vào log.
+Do not log the entire `ctx.input`, `ctx.secrets`, or provider responses.
 
-### 11.2. Ghi dữ liệu tối thiểu
+### 11.2. Log Minimal Data
 
-Thay vì ghi toàn bộ entity:
+Instead of logging the entire entity:
 
 ~~~ts
 logger.info('Catalog entity processed', {
@@ -674,48 +674,48 @@ logger.info('Catalog entity processed', {
 });
 ~~~
 
-Không ghi toàn bộ metadata/spec/annotations nếu chỉ cần biết entity ref và loại entity.
+Do not log the full metadata/spec/annotations if you only need the entity ref and entity kind.
 
-### 11.3. Sanitize dữ liệu đầu vào
+### 11.3. Sanitizing Input Data
 
-Giá trị từ user, Catalog descriptor hoặc provider có thể chứa ký tự xuống dòng và nội dung không mong muốn. Structured JSON giảm rủi ro phá vỡ cấu trúc log, nhưng vẫn cần:
+Values from users, Catalog descriptors, or providers can contain newline characters and unexpected content. Structured JSON reduces the risk of breaking log structure, but you still need to:
 
-- Giới hạn độ dài field.
-- Không ghi raw query string.
-- Không log nội dung HTML hoặc file không cần thiết.
-- Chuẩn hóa mã lỗi.
-- Không cho phép user kiểm soát field level, service hoặc plugin.
+- Limit field lengths.
+- Avoid logging raw query strings.
+- Avoid logging HTML content or unnecessary files.
+- Standardize error codes.
+- Prevent users from controlling `level`, `service`, or `plugin` fields.
 
-### 11.4. Error logging
+### 11.4. Error Logging
 
-Không phải mọi Error.message đều an toàn để ghi. Provider có thể đưa URL chứa query token hoặc payload vào message. Nên log errorName, errorCode và operation; chỉ ghi message/stack đã được lọc ở mức debug trong môi trường có kiểm soát.
+Not every `Error.message` is safe to log. Providers may include URLs containing query tokens or payloads in error messages. Log `errorName`, `errorCode`, and `operation`; only log filtered `message`/`stack` at `debug` level in controlled environments.
 
-Nếu cần ghi stack trace, dùng cơ chế error reporting có quyền truy cập và retention phù hợp. Không gửi toàn bộ error object chứa request/config nhạy cảm vào log mà chưa đánh giá.
+If stack traces must be recorded, use an error-reporting mechanism with appropriate access control and retention. Do not dump full error objects containing sensitive request/config details into logs without review.
 
-## 12. Correlation ID và Distributed Tracing
+## 12. Correlation IDs and Distributed Tracing
 
-Structured log giúp lọc theo ID; tracing giúp hiểu quan hệ cha-con và thời gian giữa các thành phần.
+Structured logs support filtering by ID; tracing helps understand parent-child relationships and timing across components.
 
-### 12.1. Phân biệt ID
+### 12.1. Distinguishing IDs
 
-| ID | Phạm vi |
+| ID | Scope |
 | --- | --- |
-| requestId | Một HTTP request tại ranh giới ứng dụng |
-| taskId | Một Scaffolder task |
-| stepId | Một bước trong template |
-| traceId | Một distributed trace có thể đi qua nhiều service |
-| spanId | Một operation/span trong trace |
-| entityRef | Entity nghiệp vụ liên quan |
+| requestId | One HTTP request at the application boundary |
+| taskId | One Scaffolder task |
+| stepId | One step within a template |
+| traceId | One distributed trace that may span multiple services |
+| spanId | One operation/span within a trace |
+| entityRef | Related business entity |
 
-Không dùng taskId làm traceId hoặc dùng entityRef làm requestId.
+Do not use `taskId` as `traceId` or `entityRef` as `requestId`.
 
-### 12.2. Tracing Service của Backstage
+### 12.2. Backstage Tracing Service
 
-Backstage có Tracing Service dựa trên OpenTelemetry, hiện được đánh dấu alpha và được import từ backend-plugin-api/alpha. Service này tạo span theo plugin, hỗ trợ context propagation và có thể làm giàu span bằng principal khi cung cấp request hoặc credentials.
+Backstage provides an OpenTelemetry-based Tracing Service, currently marked alpha and imported from `@backstage/backend-plugin-api/alpha`. This service creates plugin-scoped spans, supports context propagation, and can enrich spans with the principal when given a request or credentials.
 
-Tracing Service không tự cấu hình OpenTelemetry SDK/exporter. Ứng dụng cần khởi tạo SDK, exporter và sampler trước khi backend bắt đầu.
+The Tracing Service does not configure the OpenTelemetry SDK/exporter itself. The application must initialize the SDK, exporter, and sampler before the backend starts.
 
-Ví dụ tạo span trong plugin:
+Example of creating a span in a plugin:
 
 ~~~ts
 import { tracingServiceRef } from '@backstage/backend-plugin-api/alpha';
@@ -741,23 +741,23 @@ env.registerInit({
 });
 ~~~
 
-Ví dụ này cần đặt trong phần init phù hợp của backend plugin. Khi function kết thúc, span được đóng tự động; nếu function throw, tracing service ghi exception và đánh dấu span lỗi.
+This example belongs inside the appropriate `init` block of a backend plugin. When the function finishes, the span closes automatically; if it throws, the tracing service records the exception and marks the span as errored.
 
-### 12.3. Context propagation
+### 12.3. Context Propagation
 
-Khi request đi qua middleware HTTP đã được auto-instrumentation, span nghiệp vụ tạo bên trong thường là child span của HTTP span. Với transport không tự truyền context, plugin có thể dùng tracing.propagation.extract và tracing.context.with để khôi phục trace context từ header.
+When a request passes through auto-instrumented HTTP middleware, business spans created inside are typically child spans of the HTTP span. For transports that do not automatically propagate context, plugins can use `tracing.propagation.extract` and `tracing.context.with` to restore trace context from headers.
 
-Không tự tạo trace ID mới ở từng plugin nếu muốn giữ distributed trace. Dùng W3C trace context hoặc cơ chế propagation đã cấu hình.
+Do not generate a new trace ID in every plugin if you want to preserve distributed traces. Use W3C trace context or your configured propagation mechanism.
 
-### 12.4. Log correlation
+### 12.4. Log Correlation
 
-Nếu log pipeline hỗ trợ correlation với OpenTelemetry, có thể bổ sung traceId và spanId vào log record. Cần lấy chúng từ active context theo integration đã cấu hình; không giả định LoggerService tự thêm các field này trong mọi phiên bản.
+If your log pipeline supports OpenTelemetry correlation, you can add `traceId` and `spanId` to log records. Retrieve them from the active context via your configured integration; do not assume `LoggerService` automatically adds these fields in every version.
 
-Tracing Service hiện alpha, vì vậy kiểm tra API và khả năng tương thích theo release Backstage của workspace trước khi phụ thuộc vào nó trong code dùng lâu dài.
+The Tracing Service is currently alpha, so check API and compatibility for your workspace's Backstage release before relying on it in long-lived code.
 
-## 13. Log aggregation và truy vấn tập trung
+## 13. Log Aggregation and Centralized Querying
 
-Trong môi trường container, cách phổ biến là để Backstage ghi JSON ra stdout. Runtime/container platform giữ stdout/stderr; log agent hoặc collector thu thập và chuyển tới log store.
+In containerized environments, the standard approach is to have Backstage write JSON to stdout. The container/runtime platform captures stdout/stderr; a log agent or collector gathers and forwards them to the log store.
 
 ~~~mermaid
 flowchart LR
@@ -770,47 +770,47 @@ flowchart LR
     STORE --> SEARCH["Search by request/task/entity"]
 ~~~
 
-### 13.1. Hệ thống đích
+### 13.1. Target Systems
 
-Có thể tích hợp với:
+You can integrate with:
 
 - Elasticsearch/OpenSearch.
 - Datadog Logs.
 - Splunk.
 - Grafana Loki.
-- Cloud logging service.
-- OpenTelemetry Collector qua pipeline logging phù hợp.
+- Cloud logging services.
+- OpenTelemetry Collector via an appropriate logging pipeline.
 
-Backstage không bắt buộc dùng một sản phẩm log store cụ thể. Chọn theo nền tảng triển khai và yêu cầu retention, access control, alerting của tổ chức.
+Backstage does not mandate a specific log store product. Choose based on your deployment platform and organizational requirements for retention, access control, and alerting.
 
-### 13.2. Truy vấn theo request
+### 13.2. Querying by Request
 
-Ví dụ truy vấn logic:
+Example logical query:
 
 ~~~text
 plugin = deployment
 AND requestId = "req-6f81a"
 ~~~
 
-### 13.3. Truy vấn theo Scaffolder task
+### 13.3. Querying by Scaffolder Task
 
 ~~~text
 plugin = scaffolder
 AND taskId = "task-7d91a"
 ~~~
 
-### 13.4. Truy vấn lỗi của một entity
+### 13.4. Querying Errors for an Entity
 
 ~~~text
 entityRef = "component:default/payment-service"
 AND level = "error"
 ~~~
 
-Đây là cú pháp minh họa; cú pháp thực tế phụ thuộc log store.
+This is illustrative syntax; actual syntax depends on your log store.
 
-### 13.5. Dashboard gợi ý
+### 13.5. Suggested Dashboards
 
-| Dashboard | Trường và số liệu |
+| Dashboard | Fields and metrics |
 | --- | --- |
 | Plugin health | plugin, level, error count, operation |
 | HTTP requests | route, httpMethod, httpStatusCode, durationMs |
@@ -818,15 +818,15 @@ AND level = "error"
 | Provider integrations | provider, operation, errorCode, durationMs |
 | Catalog ingestion | entityKind, outcome, entityCount, durationMs |
 
-Không dùng requestId, taskId hoặc entityRef làm label của Prometheus metric vì số lượng giá trị có thể tăng không giới hạn. Những ID này phù hợp với log và trace; metric nên dùng label có cardinality thấp như plugin, operation, provider và outcome.
+Do not use `requestId`, `taskId`, or `entityRef` as Prometheus metric labels because their cardinality can grow without bound. These IDs belong in logs and traces; metrics should use low-cardinality labels such as `plugin`, `operation`, `provider`, and `outcome`.
 
-## 14. Kiểm thử chất lượng log
+## 14. Testing Log Quality
 
-Log cũng cần được kiểm thử. Một feature có thể hoạt động nhưng log thiếu taskId, làm lộ secret hoặc không ghi outcome khi thất bại.
+Logs should also be tested. A feature may work while its logs omit `taskId`, leak secrets, or fail to record `outcome` on error.
 
-### 14.1. Unit test cho custom action
+### 14.1. Unit Testing a Custom Action
 
-Có thể truyền logger test double vào context và xác minh sự kiện:
+You can pass a logger test double into the context and verify events:
 
 ~~~ts
 import { createMockActionContext } from '@backstage/plugin-scaffolder-node-test-utils';
@@ -870,134 +870,134 @@ it('logs task and step context when provisioning succeeds', async () => {
 });
 ~~~
 
-Đây là mẫu kiểm thử minh họa; bổ sung mock cho provisionDeployment và output theo test harness của action thực tế.
+This is an illustrative test pattern; add mocks for `provisionDeployment` and outputs according to your actual action's test harness.
 
-### 14.2. Integration test log JSON
+### 14.2. JSON Log Integration Testing
 
-Trong môi trường test backend:
+In a backend test environment:
 
-1. Inject root logger ghi vào transport test.
-2. Gọi một endpoint của plugin.
-3. Thu log output.
-4. Parse mỗi dòng JSON.
-5. Xác minh field plugin, component, requestId, operation và outcome.
-6. Xác minh không có token hoặc secret test xuất hiện.
+1. Inject a root logger writing to a test transport.
+2. Call a plugin endpoint.
+3. Collect the log output.
+4. Parse each JSON line.
+5. Verify `plugin`, `component`, `requestId`, `operation`, and `outcome` fields.
+6. Verify no test token or secret appears.
 
-### 14.3. Kiểm thử Scaffolder task log
+### 14.3. Testing Scaffolder Task Logs
 
-- Chạy một template fixture.
-- Ghi log từ custom action qua ctx.logger.
-- Đọc task events hoặc stream event.
-- Xác minh log có task ID và step context cần thiết.
-- Xác minh completion event được phát khi task kết thúc.
-- Kiểm tra quyền đọc task theo policy.
+- Run a template fixture.
+- Log from the custom action via `ctx.logger`.
+- Read task events or the event stream.
+- Verify the logs contain the required task ID and step context.
+- Verify a completion event is emitted when the task finishes.
+- Check task read permissions against policy.
 
-### 14.4. Kiểm tra redaction
+### 14.4. Testing Redaction
 
-Tạo test secret giả như TEST_TOKEN_DO_NOT_LOG và chạy qua code log. Xác minh giá trị không xuất hiện trong output JSON, task events hoặc error message.
+Create a dummy test secret such as `TEST_TOKEN_DO_NOT_LOG` and pass it through the logging code. Verify that the value does not appear in JSON output, task events, or error messages.
 
-## 15. Vận hành log trong production
+## 15. Operating Logs in Production
 
-### 15.1. Kiểm soát volume
+### 15.1. Controlling Volume
 
-- Dùng info cho mốc quan trọng.
-- Dùng debug cho chi tiết chỉ bật khi điều tra.
-- Không log từng item trong vòng lặp lớn.
-- Tổng kết batch bằng count và duration.
-- Dùng sampling có chủ đích cho request volume cao.
-- Giới hạn log lặp lại khi provider đang lỗi diện rộng.
+- Use `info` for significant milestones.
+- Use `debug` for details enabled only during investigation.
+- Do not log every item inside a large loop.
+- Summarize batches with counts and duration.
+- Apply intentional sampling for high-volume requests.
+- Rate-limit repetitive logs during widespread provider outages.
 
-### 15.2. Retention và access control
+### 15.2. Retention and Access Control
 
-Thiết lập retention theo nhu cầu vận hành và quy định dữ liệu. Quyền đọc log có thể rộng hơn quyền truy cập Backstage vì log tập trung chứa thông tin từ nhiều plugin. Hạn chế người có quyền truy cập, audit việc truy cập và phân vùng log nhạy cảm.
+Configure retention according to operational needs and data regulations. Log read access can be broader than Backstage access because centralized logs contain information from many plugins. Restrict who can access logs, audit log access, and segregate sensitive logs.
 
-### 15.3. Alert theo tín hiệu
+### 15.3. Alerting on Signals
 
-Alert nên dựa trên tỷ lệ và xu hướng, không chỉ số lượng tuyệt đối:
+Alerts should be based on rates and trends, not just raw counts:
 
-- Tỷ lệ error theo plugin tăng bất thường.
-- Request p95 vượt ngưỡng.
-- Scaffolder task failure tăng liên tục.
-- Provider timeout hoặc 429 tăng.
-- Catalog ingestion backlog tăng.
-- Scheduled task không có lần chạy thành công gần đây.
+- Abnormal spike in error rate by plugin.
+- Request p95 exceeding threshold.
+- Continuous increase in Scaffolder task failures.
+- Increase in provider timeouts or 429s.
+- Growing Catalog ingestion backlog.
+- Scheduled tasks with no recent successful run.
 
-Kết hợp log với metrics và traces. Log cho biết sự kiện cụ thể; metrics cho thấy xu hướng; trace cho thấy đường đi và thời gian của một operation.
+Combine logs with metrics and traces. Logs show specific events; metrics show trends; traces show the path and timing of an operation.
 
-### 15.4. Timestamp và đồng bộ thời gian
+### 15.4. Timestamps and Time Synchronization
 
-Giữ timestamp chuẩn ISO 8601 và đồng bộ đồng hồ trên backend node, container host và hệ thống log. Trong production JSON logs của Backstage có timestamp field; không trích ngày giờ từ message để tạo index.
+Maintain ISO 8601 timestamps and synchronize clocks across backend nodes, container hosts, and logging systems. In production, Backstage JSON logs include a `timestamp` field; do not extract dates from the message to build indices.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ ghi message tự do | Không lọc được theo entity/task/request | Thêm metadata có cấu trúc |
-| Không gắn plugin/component | Khó tìm nguồn log | Dùng plugin logger và child component |
-| Tạo logger toàn cục cho mọi request | Metadata dễ rò sang request khác | Tạo child logger trong phạm vi request |
-| Không ghi taskId/stepId | Khó điều tra template thất bại | Dùng ctx.task.id và ctx.step |
-| Log toàn bộ input | Lộ secret và dữ liệu cá nhân | Chọn field cần thiết |
-| Dùng error cho mọi tình huống | Alert nhiễu | Phân biệt warn/error |
-| Log từng record | Volume lớn và chi phí cao | Log theo batch |
-| Dùng ID làm metric label | Cardinality tăng không giới hạn | Đưa ID vào log/trace |
-| Tự override root logger thiếu timestamp | Pipeline mất thời gian sự kiện | Giữ timestamp và JSON format |
-| Bỏ redaction khi custom logger | Lộ credential | Giữ secret redaction và test |
-| Nhầm task event với audit event | Thiếu bằng chứng kiểm toán hoặc log chẩn đoán | Dùng đúng luồng theo mục tiêu |
-| Giả định requestId tự nối task | Không tìm được task sau khi request kết thúc | Ghi taskId và liên kết tường minh nếu cần |
+| Logging only free-form messages | Cannot filter by entity/task/request | Add structured metadata |
+| Omitting plugin/component | Hard to trace log source | Use plugin logger and component child logger |
+| Creating a global logger for all requests | Metadata leaks across requests | Create a request-scoped child logger |
+| Omitting taskId/stepId | Hard to debug failed templates | Use ctx.task.id and ctx.step |
+| Logging full input | Leaks secrets and personal data | Select only needed fields |
+| Using error for every situation | Noisy alerts | Distinguish warn and error |
+| Logging every record | High volume and cost | Log per batch |
+| Using IDs as metric labels | Unbounded cardinality growth | Keep IDs in logs/traces |
+| Overriding root logger without timestamp | Pipelines lose event time | Preserve timestamp and JSON format |
+| Dropping redaction in custom logger | Leaks credentials | Keep secret redaction and test it |
+| Confusing task events with audit events | Missing audit evidence or diagnostic logs | Use each stream for its intended purpose |
+| Assuming requestId automatically links tasks | Cannot find tasks after request ends | Record taskId and link explicitly if needed |
 
-## 17. Quy trình triển khai structured logging cho DEVOPS_BACKSTAGE
+## 17. Structured Logging Implementation Workflow for DEVOPS_BACKSTAGE
 
 ~~~mermaid
 flowchart TD
-    A["Chọn plugin/operation trọng yếu"] --> B["Định nghĩa schema field chung"]
+    A["Select critical plugins/operations"] --> B["Define shared field schema"]
     B --> C["Inject coreServices.logger"]
-    C --> D["Tạo child logger theo component"]
-    D --> E["Gắn requestId hoặc taskId/stepId"]
-    E --> F["Ghi outcome và duration"]
-    F --> G["Rà soát secret/PII"]
-    G --> H["Kiểm thử JSON và redaction"]
-    H --> I["Cấu hình root logger"]
-    I --> J["Thu stdout vào log collector"]
-    J --> K["Tạo truy vấn, dashboard và alert"]
+    C --> D["Create component child loggers"]
+    D --> E["Attach requestId or taskId/stepId"]
+    E --> F["Log outcome and duration"]
+    F --> G["Review for secrets/PII"]
+    G --> H["Test JSON output and redaction"]
+    H --> I["Configure root logger"]
+    I --> J["Collect stdout into log collector"]
+    J --> K["Build queries, dashboards, and alerts"]
 ~~~
 
-Các bước thực hiện:
+Implementation steps:
 
-1. Chọn các luồng quan trọng như Catalog ingestion, Scaffolder publish và deployment status.
-2. Thống nhất tên field plugin, component, operation, requestId, taskId, entityRef, outcome và durationMs.
-3. Inject coreServices.logger trong từng backend plugin.
-4. Dùng child logger theo component, request hoặc task.
-5. Ghi log bắt đầu, kết thúc và lỗi tại các ranh giới nghiệp vụ.
-6. Không ghi raw request body, token hoặc secret.
-7. Cấu hình backend.logger level, meta và overrides.
-8. Kiểm tra JSON output, timestamp và redaction.
-9. Thu stdout qua log agent/collector.
-10. Tạo truy vấn theo plugin, requestId, taskId và entityRef.
-11. Tạo alert cho error rate, latency và task failure.
-12. Review log volume và retention sau khi triển khai.
+1. Select critical flows such as Catalog ingestion, Scaffolder publish, and deployment status.
+2. Standardize field names: `plugin`, `component`, `operation`, `requestId`, `taskId`, `entityRef`, `outcome`, and `durationMs`.
+3. Inject `coreServices.logger` in each backend plugin.
+4. Use child loggers scoped by component, request, or task.
+5. Log start, completion, and error events at business boundaries.
+6. Never log raw request bodies, tokens, or secrets.
+7. Configure `backend.logger` level, `meta`, and `overrides`.
+8. Verify JSON output, timestamps, and redaction.
+9. Collect stdout through a log agent/collector.
+10. Create queries by `plugin`, `requestId`, `taskId`, and `entityRef`.
+11. Set up alerts for error rate, latency, and task failures.
+12. Review log volume and retention after deployment.
 
-## 18. Bài thực hành tổng hợp
+## 18. Capstone Lab
 
-Hãy bổ sung structured logging cho luồng tạo và triển khai payment-service:
+Add structured logging for the creation and deployment flow of `payment-service`:
 
-1. Inject coreServices.logger vào deployment backend plugin.
-2. Tạo child logger component=deployment-status.
-3. Thêm requestId cho endpoint đọc deployment status và trả ID qua response header.
-4. Ghi operation, entityRef, outcome và durationMs.
-5. Viết custom Scaffolder action acme:deployment:provision.
-6. Gắn taskId, stepId, actionId và templateName vào logger con.
-7. Ghi mốc bắt đầu, hoàn tất và thất bại của action.
-8. Phân biệt log vận hành với task event và audit event.
-9. Cấu hình backend.logger với environment metadata và mức log phù hợp.
-10. Tạo test xác minh log JSON có các field bắt buộc.
-11. Tạo test xác minh token giả không xuất hiện trong log.
-12. Thu stdout trong staging và truy vấn theo requestId/taskId.
-13. Tạo dashboard cho deployment plugin và Scaffolder.
-14. Xác định alert khi tỷ lệ lỗi provider tăng hoặc task thất bại liên tiếp.
+1. Inject `coreServices.logger` into the deployment backend plugin.
+2. Create a child logger with `component=deployment-status`.
+3. Add `requestId` to the deployment-status read endpoint and return the ID in a response header.
+4. Record `operation`, `entityRef`, `outcome`, and `durationMs`.
+5. Write the custom Scaffolder action `acme:deployment:provision`.
+6. Attach `taskId`, `stepId`, `actionId`, and `templateName` to the child logger.
+7. Log the start, completion, and failure milestones of the action.
+8. Distinguish operational logs from task events and audit events.
+9. Configure `backend.logger` with environment metadata and appropriate log levels.
+10. Write a test verifying JSON logs contain the required fields.
+11. Write a test verifying a dummy token does not appear in logs.
+12. Collect stdout in staging and query by `requestId`/`taskId`.
+13. Create a dashboard for the deployment plugin and Scaffolder.
+14. Define alerts when provider error rate spikes or tasks fail consecutively.
 
-**Kết quả mong đợi:** người học có thể thiết kế và triển khai structured logging cho Backstage backend, nối log theo plugin/request/Scaffolder task, tách biệt task event và audit event, bảo vệ dữ liệu nhạy cảm và đưa log vào hệ thống quan sát tập trung của DEVOPS_BACKSTAGE.
+**Expected outcome:** learners can design and implement structured logging for a Backstage backend, correlate logs by plugin/request/Scaffolder task, separate task events from audit events, protect sensitive data, and feed logs into the centralized observability system of DEVOPS_BACKSTAGE.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Logger Service](https://backstage.io/docs/backend-system/core-services/logger/)
 - [Backstage – Root Logger Service](https://backstage.io/docs/backend-system/core-services/root-logger/)

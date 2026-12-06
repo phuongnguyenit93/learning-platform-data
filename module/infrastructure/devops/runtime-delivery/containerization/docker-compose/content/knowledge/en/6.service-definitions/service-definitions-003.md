@@ -1,37 +1,37 @@
-# Phân biệt lệnh dạng danh sách với lệnh cần shell xử lý trong Docker Compose
+# Distinguishing List-Form Commands from Shell-Processed Commands in Docker Compose
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong phần **Khai báo service** của Docker Compose, trường `command` cho phép chỉ định lệnh được chạy khi container khởi động. Bạn có thể viết lệnh thành **danh sách đối số** hoặc thành **chuỗi**. Hai cách viết này dễ gây nhầm lẫn khi lệnh có ký tự `&&`, `|`, `>` hay biến môi trường `$VAR`.
+In the **Service Definitions** section of Docker Compose, the `command` field specifies the command run when a container starts. You can write it as a **list of arguments** or as a **string**. These two forms are easy to confuse when a command includes `&&`, `|`, `>`, or environment variables like `$VAR`.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc đúng lệnh trong `services.<service>.command` và phân biệt **chương trình cần chạy** với **các đối số truyền cho chương trình**.
-- Chọn dạng danh sách khi chạy trực tiếp một tiến trình; gọi rõ `/bin/sh -c` khi cần toán tử, nội suy biến hoặc cú pháp của shell.
-- Giải thích vì sao `command: echo ready && sleep 10` không thực hiện chuỗi lệnh như bạn có thể tưởng.
-- Phân biệt nội suy biến ở **Compose** với khai triển biến ở **shell trong container**.
-- Biết `command` và `entrypoint` tương tác với mặc định của image như thế nào; hiểu tác động đến signal, mã thoát và kiểm thử.
-- Nhận ra sự khác nhau giữa `healthcheck.test: ["CMD", ...]` và `["CMD-SHELL", ...]`.
+- Read `services.<service>.command` accurately and distinguish the **program to run** from the **arguments passed to it**.
+- Choose list form when running a process directly; explicitly invoke `/bin/sh -c` when shell operators, variable expansion, or shell syntax are needed.
+- Explain why `command: echo ready && sleep 10` does not execute a command chain the way you might expect.
+- Distinguish variable interpolation in **Compose** from variable expansion in the **in-container shell**.
+- Understand how `command` and `entrypoint` interact with image defaults, along with their effects on signals, exit codes, and testing.
+- Recognize the difference between `healthcheck.test: ["CMD", ...]` and `["CMD-SHELL", ...]`.
 
-Bối cảnh áp dụng là một stack phát triển hoặc kiểm thử tích hợp có nhiều service, network, volume và healthcheck. Chọn đúng kiểu lệnh giúp API, worker, database hoặc tiến trình khởi tạo chạy ổn định, dễ tái tạo và dễ đọc log khi có sự cố.
+The context here is a development or integration-testing stack with multiple services, networks, volumes, and healthchecks. Picking the right command form keeps APIs, workers, databases, and initialization processes reliable, reproducible, and easy to troubleshoot from logs.
 
-## 1. Container nhận một chương trình và danh sách đối số
+## 1. A Container Receives a Program and an Argument List
 
-Ở mức đơn giản hóa, container khởi động một tiến trình theo mô hình:
+At a simplified level, a container launches a process using the model:
 
 ~~~text
 program argv[1] argv[2] argv[3] ...
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 python -m http.server 8000
 ~~~
 
-Chương trình cần chạy là `python`. Các phần `-m`, `http.server` và `8000` là đối số. Với cách chạy trực tiếp, Docker không tự cần một shell đứng giữa để hiểu các đối số đó.
+The program to run is `python`. The items `-m`, `http.server`, and `8000` are arguments. With direct execution, Docker does not need an intermediate shell to parse those arguments.
 
-Trong Compose, hai cách khai báo phổ biến là:
+In Compose, the two common ways to declare this are:
 
 ~~~yaml
 services:
@@ -40,7 +40,7 @@ services:
     command: ["python", "-m", "http.server", "8000"]
 ~~~
 
-và:
+and:
 
 ~~~yaml
 services:
@@ -49,24 +49,24 @@ services:
     command: python -m http.server 8000
 ~~~
 
-Cả hai đều mô tả ý định chạy lệnh Python trên. Dạng danh sách cho thấy ranh giới từng đối số rõ ràng hơn; dạng chuỗi dễ đọc khi lệnh đơn giản. Tuy nhiên **chuỗi trong trường `command` của Compose không tự có nghĩa là “chạy qua shell”**.
+Both express the intent to run the Python command above. List form makes each argument boundary explicit; string form is concise for simple commands. However, **a string in Compose's `command` field does not automatically mean "run through a shell"**.
 
-Đây là điểm khác với cách hiểu thường gặp từ Dockerfile: Dockerfile có cú pháp shell form `CMD echo hello`, nhưng Compose Specification nêu rằng chuỗi `command` **không ngầm chạy theo `SHELL` của image**. Nếu cần khả năng của shell, hãy gọi shell một cách tường minh.
+This differs from a common assumption carried over from Dockerfiles: a Dockerfile has shell-form `CMD echo hello`, whereas the Compose Specification states that a string `command` **does not implicitly use the image's `SHELL`**. If you need shell capabilities, invoke the shell explicitly.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Cách khai báo | Chương trình và đối số | Tự xử lý `&&`, `|`, `>`, `$VAR`? |
+| Declaration | Program and arguments | Automatically evaluates `&&`, `|`, `>`, `$VAR`? |
 |---|---|---|
-| `command: ["echo", "ready"]` | Chạy `echo` với đối số `ready` | Không |
-| `command: echo ready` | Chuỗi lệnh đơn giản được Compose diễn giải thành lệnh/đối số | Không tự mở shell |
-| `command: ["sh", "-c", "echo ready && echo done"]` | Chạy `sh` với `-c` và một chuỗi script | Có, do `sh` xử lý |
-| `command: ["python", "-m", "http.server", "8000"]` | Chạy trực tiếp Python và ba đối số | Không cần shell |
+| `command: ["echo", "ready"]` | Runs `echo` with argument `ready` | No |
+| `command: echo ready` | Simple command string parsed by Compose into command/arguments | Does not automatically start a shell |
+| `command: ["sh", "-c", "echo ready && echo done"]` | Runs `sh` with `-c` and one script string | Yes, handled by `sh` |
+| `command: ["python", "-m", "http.server", "8000"]` | Runs Python directly with three arguments | Shell not needed |
 
-**Nguyên tắc:** Nếu chỉ cần thực thi một chương trình với các tham số xác định, ưu tiên **list form**. Nếu cần các phép toán của shell hoặc nhiều lệnh liên tiếp, dùng shell một cách chủ đích, đồng thời nhận thức rằng bạn đã thêm một tầng xử lý câu lệnh.
+**Rule of thumb:** If you only need to execute a program with fixed arguments, prefer **list form**. If you need shell operators or multiple chained commands, invoke a shell intentionally while keeping in mind that you have added another layer of command parsing.
 
-## 2. Dạng danh sách: rõ ràng từng đối số
+## 2. List Form: Explicit About Every Argument
 
-Với YAML list:
+With a YAML list:
 
 ~~~yaml
 services:
@@ -79,7 +79,7 @@ services:
       - "8000"
 ~~~
 
-các phần tử tương ứng với `argv` mà tiến trình nhận:
+the elements map to the `argv` received by the process:
 
 ~~~text
 argv[0] = python
@@ -88,69 +88,69 @@ argv[2] = http.server
 argv[3] = 8000
 ~~~
 
-Bạn cũng có thể viết cùng nội dung ở dạng list một dòng:
+You can also write the same thing as a single-line list:
 
 ~~~yaml
 command: ["python", "-m", "http.server", "8000"]
 ~~~
 
-Với một đối số chứa khoảng trắng, list form tránh phải suy luận cách tách từ:
+When an argument contains spaces, list form removes guesswork about word splitting:
 
 ~~~yaml
 command: ["python", "-c", "print('hello Compose')"]
 ~~~
 
-Chuỗi `print('hello Compose')` được truyền như **một đối số** cho `python -c`. Dấu cách bên trong đối số không làm nó bị tách thành hai phần.
+The string `print('hello Compose')` is passed as **one argument** to `python -c`. Spaces inside the argument do not split it into two parts.
 
-Dạng này phù hợp cho:
+This form suits:
 
-- Web server hoặc API có câu lệnh start cố định: `["node", "server.js"]`, `["python", "-m", "http.server", "8000"]`.
-- Worker chạy đúng một chương trình: `["python", "worker.py", "--queue", "emails"]`.
-- Lệnh có đường dẫn hoặc giá trị cấu hình chứa khoảng trắng.
-- Những service cần giữ cách truyền đối số tường minh, thuận tiện khi review và bảo trì.
+- Web servers or APIs with fixed start commands: `["node", "server.js"]`, `["python", "-m", "http.server", "8000"]`.
+- Workers running a single program: `["python", "worker.py", "--queue", "emails"]`.
+- Commands with file paths or configuration values containing spaces.
+- Services where argument passing should stay explicit for easier review and maintenance.
 
-### Dạng list không thực thi cú pháp shell
+### List Form Does Not Evaluate Shell Syntax
 
-Ví dụ:
+For example:
 
 ~~~yaml
 command: ["echo", "ready && echo done"]
 ~~~
 
-tiến trình `echo` nhận chuỗi `ready && echo done` làm dữ liệu và in ra chuỗi ấy. Nó **không** hiểu `&&` là “chỉ chạy lệnh sau khi lệnh trước thành công”, vì chưa có shell xử lý toán tử.
+the `echo` process receives the string `ready && echo done` as literal data and prints it. It does **not** interpret `&&` as "run the second command only if the first succeeds," because no shell parsed the operator.
 
-Tương tự:
+Similarly:
 
 ~~~yaml
 command: ["echo", "$$APP_NAME"]
 ~~~
 
-không tự dùng biến `APP_NAME` của container để tạo giá trị. Compose đổi `$$APP_NAME` thành ký tự `$APP_NAME` trong đối số, còn tiến trình `echo` nhận chuỗi đó theo nghĩa đen vì không có shell xử lý tiếp. Muốn mở rộng biến tại runtime cần shell hoặc chính ứng dụng phải đọc biến qua API môi trường của hệ điều hành.
+does not automatically read the container's `APP_NAME` variable. Compose turns `$$APP_NAME` into literal `$APP_NAME` in the argument, and `echo` receives that string literally because no shell expands it further. Runtime variable expansion requires a shell, or the application itself must read environment variables through OS APIs.
 
-## 3. Khi nào thực sự cần shell?
+## 3. When Is a Shell Actually Needed?
 
-Một shell như `/bin/sh` là chương trình biết phân tích cú pháp lệnh. Khi chạy:
+A shell such as `/bin/sh` is a program that parses command syntax. When running:
 
 ~~~text
 /bin/sh -c 'echo ready && sleep 10'
 ~~~
 
-`sh` nhận chuỗi sau `-c` như một script, thực thi `echo ready` rồi chỉ tiếp tục `sleep 10` nếu lệnh trước thành công.
+`sh` receives the string after `-c` as a script, executes `echo ready`, and proceeds to `sleep 10` only if the preceding command succeeded.
 
-Các đặc tính sau là của **shell**, không phải của Docker Compose:
+The following features belong to the **shell**, not Docker Compose:
 
-| Cú pháp | Tác dụng của shell | Ví dụ |
+| Syntax | Shell behavior | Example |
 |---|---|---|
-| `&&` | Chỉ chạy vế sau nếu vế trước có mã thoát 0 | `check-config && start-server` |
-| `||` | Chạy vế sau khi vế trước thất bại | `check || echo failed` |
-| `;` hoặc xuống dòng | Phân tách nhiều câu lệnh | `echo begin; date` |
-| `|` | Đưa stdout của lệnh trước sang stdin lệnh sau | `printf 'a\nb\n' \| grep b` |
-| `>` và `>>` | Ghi hoặc nối tiếp stdout vào file | `echo ready > /tmp/state` |
-| `$VAR`, `$(command)` | Khai triển biến và thực thi lệnh con | `echo "$$APP_NAME"` trong file Compose |
-| `*.log` | Mở rộng pattern thành tên file phù hợp | `ls /var/log/*.log` |
-| `for`, `if`, `while` | Điều khiển luồng ở mức shell | `while ...; do ...; done` |
+| `&&` | Runs the right-hand side only if the left-hand side exits 0 | `check-config && start-server` |
+| `||` | Runs the right-hand side when the left-hand side fails | `check || echo failed` |
+| `;` or newline | Separates multiple statements | `echo begin; date` |
+| `|` | Pipes stdout of the previous command to stdin of the next | `printf 'a\nb\n' \| grep b` |
+| `>` and `>>` | Writes or appends stdout to a file | `echo ready > /tmp/state` |
+| `$VAR`, `$(command)` | Expands variables and executes command substitution | `echo "$$APP_NAME"` in a Compose file |
+| `*.log` | Expands glob patterns into matching filenames | `ls /var/log/*.log` |
+| `for`, `if`, `while` | Shell-level control flow | `while ...; do ...; done` |
 
-Để shell thực sự xử lý các ký hiệu trên, khai báo rõ:
+To have the shell actually process these symbols, declare it explicitly:
 
 ~~~yaml
 services:
@@ -165,13 +165,13 @@ services:
         cat /tmp/result.txt
 ~~~
 
-Trong list trên có **ba** phần tử: đường dẫn shell, tùy chọn `-c` và một chuỗi script nhiều dòng. Dấu `|` ngay sau dấu `-` cuối trong YAML là **block scalar** của YAML (giữ xuống dòng), khác dấu `|` nằm trong script để tạo pipe.
+This list has **three** elements: the shell path, the `-c` flag, and one multiline script string. The `|` immediately after the last `-` is YAML's **block scalar** indicator (preserving newlines), distinct from the `|` inside the script that creates a pipe.
 
-> `/bin/sh` không có mặt trong mọi image. Các image tối giản như distroless có thể không chứa shell. Nếu image không có shell, hãy chạy binary trực tiếp hoặc tạo image có runtime phù hợp; đừng giả định luôn có `bash`. Alpine phổ biến dùng `/bin/sh` (BusyBox/ash), không hỗ trợ mọi tính năng riêng của Bash như `[[ ... ]]` hay mảng Bash.
+> `/bin/sh` is not present in every image. Minimal images such as distroless may contain no shell at all. If an image lacks a shell, run the binary directly or build an image with a suitable runtime; never assume `bash` is always available. Alpine commonly uses `/bin/sh` (BusyBox/ash), which does not support Bash-specific features like `[[ ... ]]` or Bash arrays.
 
-### Lỗi dễ gặp: nghĩ chuỗi `command` có shell
+### Common Pitfall: Assuming a String `command` Has a Shell
 
-Ví dụ sau **không phải cách đáng tin cậy** để chạy hai lệnh:
+The following example is **not a reliable way** to run two commands:
 
 ~~~yaml
 services:
@@ -180,9 +180,9 @@ services:
     command: echo ready && sleep 10
 ~~~
 
-Compose không tự gọi `sh -c`; trong trường hợp này các ký hiệu có thể chỉ được chuyển thành đối số của `echo`. Container in văn bản rồi kết thúc nhanh thay vì đợi 10 giây.
+Compose does not implicitly invoke `sh -c`; in this case, the symbols may simply be passed as arguments to `echo`. The container prints the text and exits right away instead of waiting 10 seconds.
 
-Cách đúng nếu mục tiêu là dùng `&&`:
+The right approach when you need `&&`:
 
 ~~~yaml
 services:
@@ -191,18 +191,18 @@ services:
     command: ["/bin/sh", "-c", "echo ready && exec sleep 10"]
 ~~~
 
-Ở đây `sh` hiểu `&&`, còn `exec sleep 10` thay thế shell bằng tiến trình `sleep` khi tới bước cuối. Tác dụng của `exec` đối với tiến trình chính sẽ được giải thích ở phần 6.
+Here `sh` interprets `&&`, and `exec sleep 10` replaces the shell with the `sleep` process at the final step. How `exec` affects the main process is explained in section 6.
 
-## 4. Hai nơi cùng có thể xử lý ký tự `$`
+## 4. Two Places That Can Evaluate `$`
 
-Một lỗi khó nhận biết khi viết Compose là **có hai thời điểm xử lý biến**:
+A subtle mistake when writing Compose files is forgetting there are **two variable-processing stages**:
 
-1. **Trước lúc chạy container:** Compose nội suy `${NAME}` hoặc `$NAME` từ biến shell, `.env` hay nguồn môi trường mà Compose đọc.
-2. **Khi container đã chạy:** Nếu dùng `sh -c`, shell trong container mới khai triển `$NAME` từ biến môi trường của **container**.
+1. **Before container startup:** Compose interpolates `${NAME}` or `$NAME` from shell variables, `.env`, or whatever environment source Compose reads.
+2. **Once the container runs:** If using `sh -c`, the shell inside the container expands `$NAME` from the **container's** environment variables.
 
-Hai môi trường biến này không nhất thiết giống nhau. Biến ở `services.<name>.environment` là biến truyền cho container, còn file `.env` chủ yếu cung cấp giá trị cho nội suy cấu hình Compose.
+These two variable environments are not necessarily the same. Variables under `services.<name>.environment` are passed into the container, whereas `.env` primarily supplies values for Compose config interpolation.
 
-### Ví dụ yêu cầu khai triển tại runtime
+### Example Requiring Runtime Expansion
 
 ~~~yaml
 services:
@@ -213,17 +213,17 @@ services:
     command: ["/bin/sh", "-c", "printf 'APP_NAME=%s\n' \"$$APP_NAME\""]
 ~~~
 
-Trong file Compose, `$$APP_NAME` làm Compose để lại một dấu `$` cho container thay vì nội suy nó trước. Shell thực thi `/bin/sh -c` mới thấy `$APP_NAME` và chuyển thành `compose-runtime`.
+In the Compose file, `$$APP_NAME` tells Compose to leave a single `$` for the container rather than interpolating it early. The `/bin/sh -c` shell then sees `$APP_NAME` and resolves it to `compose-runtime`.
 
-Nếu bỏ dấu dollar thứ hai:
+If you drop the second dollar sign:
 
 ~~~yaml
 command: ["/bin/sh", "-c", "printf '%s\n' \"$APP_NAME\""]
 ~~~
 
-Compose có thể nội suy `$APP_NAME` ngay **trên máy chạy Compose**. Nếu biến đó không được đặt ở phạm vi nội suy, kết quả có thể là chuỗi rỗng kèm cảnh báo, dù service đã khai báo `environment.APP_NAME`. Cách này không thể hiện đúng ý định “đọc biến khi container chạy”.
+Compose may interpolate `$APP_NAME` directly **on the machine running Compose**. If that variable is unset in the interpolation scope, the result can be an empty string with a warning, even though the service declares `environment.APP_NAME`. That fails to express the intent "read the variable when the container runs."
 
-### Ví dụ yêu cầu nội suy tại thời điểm Compose đọc file
+### Example Requiring Interpolation When Compose Reads the File
 
 ~~~yaml
 services:
@@ -234,22 +234,22 @@ services:
       - "127.0.0.1:${WEB_PORT:-8080}:8000"
 ~~~
 
-`${WEB_PORT:-8080}` là cú pháp **Compose**, dùng biến `WEB_PORT` nếu có hoặc mặc định 8080; không cần shell trong container. Phần này phù hợp để cấu hình port, image tag hoặc giá trị khai báo được quyết định trước khi khởi tạo service.
+`${WEB_PORT:-8080}` is **Compose** syntax, using `WEB_PORT` if set or defaulting to 8080; no in-container shell is needed. This is appropriate for configuring ports, image tags, or declarative values decided before service creation.
 
-**Nhớ nhanh:**
+**Quick Reference:**
 
-| Ý định | Cách dùng đúng |
+| Intent | Correct usage |
 |---|---|
-| Chọn cổng host từ `.env` khi dựng stack | `${WEB_PORT:-8080}` |
-| Shell trong container đọc `APP_NAME` từ `environment` | `"$$APP_NAME"` trong script `sh -c` |
-| Không cần biến, chỉ muốn truyền ký tự `$APP_NAME` cho ứng dụng | Dùng ký tự escape `$$` của Compose, không gọi shell để khai triển |
-| Ứng dụng tự đọc `APP_NAME` qua API môi trường | Truyền `environment.APP_NAME`; lệnh chạy trực tiếp vẫn đọc được biến nếu chính ứng dụng hỗ trợ |
+| Pick host port from `.env` when bringing up the stack | `${WEB_PORT:-8080}` |
+| Have the container shell read `APP_NAME` from `environment` | `"$$APP_NAME"` inside a `sh -c` script |
+| No variable needed; pass literal `$APP_NAME` to app | Use Compose `$$` escaping without calling a shell to expand |
+| App reads `APP_NAME` directly via environment APIs | Pass `environment.APP_NAME`; directly executed commands still read it if the app supports it |
 
-Chỉ sử dụng shell khi thật sự cần. Dùng shell để nối trực tiếp dữ liệu đầu vào không đáng tin cậy vào chuỗi script có thể làm phát sinh lỗi chèn lệnh. Ưu tiên truyền tham số thành các phần tử list riêng biệt, hoặc đọc dữ liệu qua biến môi trường trong ứng dụng thay vì tạo chuỗi lệnh động.
+Only use a shell when genuinely required. Using a shell to concatenate untrusted input into a script string can introduce command injection vulnerabilities. Prefer passing parameters as separate list elements or reading data via environment variables inside the application rather than building dynamic command strings.
 
-## 5. Thực hành một `compose.yaml` với cả hai kiểu lệnh
+## 5. Practicing One `compose.yaml` with Both Command Forms
 
-Ví dụ sau đủ nhỏ để chạy trên máy phát triển nhưng có các tình huống thường gặp của ứng dụng nhiều container: một web server chạy dài hạn, một lệnh trực tiếp và một lệnh cần shell. Đặt nội dung vào file `compose.yaml`:
+The following example is small enough for a development machine yet covers common multi-container patterns: a long-running web server, a direct command, and a command needing a shell. Save this into `compose.yaml`:
 
 ~~~yaml
 name: command-form-lab
@@ -297,36 +297,36 @@ services:
         cat /tmp/selected-service.txt
 ~~~
 
-### Tại sao dùng `profiles` cho các service ví dụ?
+### Why Use `profiles` for the Example Services?
 
-`direct`, `scalar` và `shell` là **tác vụ ngắn**: in kết quả rồi thoát. Nếu khởi động tất cả bằng `up -d`, những service đó có thể chuyển sang `Exited (0)` rất nhanh; đó là hành vi đúng của tác vụ, không phải lỗi.
+`direct`, `scalar`, and `shell` are **short-lived tasks**: they print output and exit. If all services were started via `up -d`, those services would quickly transition to `Exited (0)`; that is normal task behavior, not an error.
 
-Đưa chúng vào profile `examples` giúp `docker compose up -d` mặc định chỉ chạy web lâu dài. Khi gọi trực tiếp `docker compose run --rm direct` (hoặc tên tác vụ khác), Compose có thể chạy service được chỉ định dù service thuộc profile chưa bật.
+Putting them in the `examples` profile lets `docker compose up -d` run only the long-lived `web` service by default. When you call `docker compose run --rm direct` (or another task name) directly, Compose can run the specified service even if its profile is not active.
 
-### 5.1. Kiểm tra mô hình trước
+### 5.1. Check the Model First
 
 ~~~bash
 docker compose config
 docker compose config -q
 ~~~
 
-Trong kết quả, hãy quan sát:
+In the output, observe:
 
-- `web.command` có các đối số riêng của lệnh Python.
-- `direct.command` là list có hai phần tử.
-- `shell.command` là list ba phần tử, phần tử cuối là script nhiều dòng để shell xử lý.
-- `web.healthcheck.test` bắt đầu bằng `CMD`, nghĩa là chạy lệnh kiểm tra trực tiếp, không cần shell.
-- Port host của `web` được giải quyết từ `WEB_PORT` hoặc giá trị mặc định 8080.
+- `web.command` has the separate arguments of the Python command.
+- `direct.command` is a two-element list.
+- `shell.command` is a three-element list whose last item is the multiline script for the shell.
+- `web.healthcheck.test` starts with `CMD`, meaning it executes the check directly without a shell.
+- `web`'s host port resolves from `WEB_PORT` or defaults to 8080.
 
-`docker compose config -q` trả về mã thoát 0 nếu Compose chấp nhận mô hình cấu hình. Nó chưa chứng minh image có thể kéo về, port có rảnh hay service hoạt động đúng. Để xem đối số command trong JSON, nếu máy có `jq`:
+`docker compose config -q` returns exit code 0 if Compose accepts the configuration model. It does not prove the image can be pulled, the port is free, or the service works properly. To inspect the command arguments as JSON if `jq` is installed:
 
 ~~~bash
 docker compose config --format json | jq '.services.shell.command'
 ~~~
 
-Nếu có giá trị nhạy cảm trong `environment`, cần cân nhắc trước khi đưa toàn bộ output của `config` lên issue hoặc log CI.
+If `environment` holds sensitive values, be careful before pasting full `config` output into issues or CI logs.
 
-### 5.2. Chạy từng tác vụ
+### 5.2. Run Each Task
 
 ~~~bash
 docker compose run --rm direct
@@ -334,7 +334,7 @@ docker compose run --rm scalar
 docker compose run --rm shell
 ~~~
 
-Kết quả kỳ vọng theo thứ tự:
+Expected output in order:
 
 ~~~text
 hello-from-direct-list
@@ -349,9 +349,9 @@ APP_NAME=compose-shell
 db
 ~~~
 
-Ở service `shell`, dòng `printf ... | grep db > /tmp/selected-service.txt` đi qua shell nên thực sự tạo pipe và redirect. File `/tmp/selected-service.txt` thuộc filesystem tạm của container tác vụ; với `run --rm`, container bị xóa khi lệnh kết thúc và file sẽ không được giữ lại. Nếu kết quả cần lưu bền vững, hãy mount volume/bind mount phù hợp hoặc ghi qua kho lưu trữ bên ngoài.
+In the `shell` service, `printf ... | grep db > /tmp/selected-service.txt` runs through the shell and actually creates a pipe and redirection. The file `/tmp/selected-service.txt` lives in the task container's ephemeral filesystem; with `run --rm`, the container is removed on exit and the file is not retained. If results must persist, mount an appropriate volume/bind mount or write to external storage.
 
-### 5.3. Chạy service web dài hạn
+### 5.3. Run the Long-Lived Web Service
 
 ~~~bash
 docker compose up -d web
@@ -360,38 +360,38 @@ docker compose logs --tail=30 web
 curl -i http://127.0.0.1:8080/
 ~~~
 
-HTTP server Python phục vụ nội dung từ `/srv` trong container. Với thư mục trống, trang liệt kê thư mục vẫn có thể trả HTTP `200 OK`; mục đích là xác nhận server thực sự chạy và cổng host đã được publish. Trên Windows PowerShell, có thể dùng `curl.exe -i http://127.0.0.1:8080/`.
+The Python HTTP server serves `/srv` inside the container. Even with an empty directory, the directory listing returns HTTP `200 OK`; the goal is to verify the server is running and the host port is published. On Windows PowerShell, you can use `curl.exe -i http://127.0.0.1:8080/`.
 
-`web` có thể ở trạng thái `starting` trong vài chu kỳ healthcheck đầu tiên trước khi hiển thị `healthy`. Hãy đọc `docker compose ps` và log để đánh giá; kết quả `up -d` thành công không bảo đảm ngay lập tức endpoint HTTP đã sẵn sàng.
+`web` may show `starting` during the first few healthcheck intervals before reporting `healthy`. Check `docker compose ps` and logs to verify; `up -d` succeeding does not guarantee the HTTP endpoint is immediately ready.
 
-Nếu đã đặt `WEB_PORT=8081` trong shell hoặc `.env` trước khi chạy, hãy dùng `http://127.0.0.1:8081/` thay cho URL mẫu. Không cần thay lệnh Python chạy trong container, vì cổng bên trong vẫn là 8000.
+If you set `WEB_PORT=8081` in your shell or `.env` before running, use `http://127.0.0.1:8081/` instead of the sample URL. You do not need to change the Python command inside the container, since the internal port remains 8000.
 
-### 5.4. Kết thúc thực hành
+### 5.4. Finish the Lab
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này dừng và loại bỏ container/network của project. Bài mẫu không khai báo named volume; nếu mở rộng sang database có volume, `docker compose down` mặc định không xóa named volume, còn `down -v` có thể xóa dữ liệu của volume đó.
+This stops and removes the project's containers and networks. The sample declares no named volumes; if expanded to a database with a volume, `docker compose down` preserves named volumes by default, whereas `down -v` can delete their data.
 
-## 6. `command`, `entrypoint` và tiến trình chính
+## 6. `command`, `entrypoint`, and the Main Process
 
-Image Docker có thể định nghĩa sẵn `ENTRYPOINT` và `CMD`. Compose cung cấp hai trường liên quan:
+A Docker image may already define `ENTRYPOINT` and `CMD`. Compose provides two related fields:
 
-- `command` ghi đè **CMD mặc định** của image; nó không tự xóa ENTRYPOINT đã có.
-- `entrypoint` ghi đè **ENTRYPOINT mặc định** của image. Khi bạn đặt `entrypoint` khác `null`, Compose không dùng lệnh `CMD` mặc định của image như trước; hãy khai báo các đối số cần thiết.
-- Nếu không khai báo `command` (hoặc đặt `command: null`), Compose dùng lệnh mặc định của image khi phù hợp. `command: []` hoặc `command: ''` có ý nghĩa đặt command rỗng, khác với kế thừa giá trị mặc định.
+- `command` overrides the image's **default CMD**; it does not automatically clear an existing ENTRYPOINT.
+- `entrypoint` overrides the image's **default ENTRYPOINT**. When you set `entrypoint` to a non-`null` value, Compose stops using the image's default `CMD`; specify any required arguments explicitly.
+- If `command` is omitted (or set to `command: null`), Compose uses the image's default command when applicable. `command: []` or `command: ''` sets an empty command, unlike inheriting the default.
 
-Có thể hình dung khi chạy container:
+You can picture container startup as:
 
 ~~~text
-ENTRYPOINT (nếu có) + COMMAND (các đối số hoặc lệnh do Compose đặt)
+ENTRYPOINT (if any) + COMMAND (arguments or command set by Compose)
                             |
                             v
-                 tiến trình chính của container
+                 container main process
 ~~~
 
-Ví dụ xác định hẳn chương trình Python trong `entrypoint`:
+Example explicitly specifying the Python program in `entrypoint`:
 
 ~~~yaml
 services:
@@ -401,35 +401,35 @@ services:
     command: ["-m", "http.server", "8000"]
 ~~~
 
-Docker thực thi Python với các đối số `-m http.server 8000`. Khi review image có sẵn ENTRYPOINT, cần biết `command` có thể được truyền như **đối số cho ENTRYPOINT** của image; không nên mặc định mọi image đều chạy phần tử đầu của `command` như một executable hoàn toàn độc lập.
+Docker runs Python with arguments `-m http.server 8000`. When reviewing an image with an existing ENTRYPOINT, remember that `command` may be passed as **arguments to the image's ENTRYPOINT**; do not assume every image runs the first element of `command` as a standalone executable.
 
-### Tín hiệu dừng và vai trò của `exec`
+### Stop Signals and the Role of `exec`
 
-Trong container, tiến trình chính thường có PID 1. Docker gửi tín hiệu dừng (thường SIGTERM, sau đó có thể buộc dừng) tới tiến trình này khi chạy `docker compose stop` hoặc `down`.
+Inside a container, the main process usually holds PID 1. Docker sends a stop signal (typically SIGTERM, followed later by a forced kill if needed) to this process when running `docker compose stop` or `down`.
 
-Nếu service chạy trực tiếp:
+If the service runs directly:
 
 ~~~yaml
 command: ["python", "-m", "http.server", "8000"]
 ~~~
 
-Python là tiến trình chính và nhận tín hiệu của Docker. Nếu chạy qua shell:
+Python is the main process and receives Docker's signals. If run through a shell:
 
 ~~~yaml
 command: ["/bin/sh", "-c", "python -m http.server 8000"]
 ~~~
 
-shell có thể giữ vai trò tiến trình chính và khởi tạo Python như tiến trình con; việc chuyển tiếp tín hiệu và xử lý tiến trình con phụ thuộc vào shell/script. Khi shell chỉ chuẩn bị môi trường rồi khởi động một chương trình dài hạn, nên chuyển quyền cho chương trình đó bằng `exec`:
+the shell may stay as the main process and spawn Python as a child process; signal forwarding and child handling then depend on the shell/script. When a shell only prepares the environment before starting a long-running program, hand off control to that program with `exec`:
 
 ~~~yaml
 command: ["/bin/sh", "-c", "echo 'starting web'; exec python -m http.server 8000"]
 ~~~
 
-`exec` thay thế tiến trình shell bằng Python nên Python nhận vai trò tiến trình chính, dễ dừng và quan sát hơn. Đối với lệnh một lần, shell có thể cần tự thực thi nhiều bước rồi trả về exit code phù hợp; không bắt buộc dùng `exec` cho mọi script.
+`exec` replaces the shell process with Python so Python becomes the main process, making shutdown and inspection cleaner. For one-off commands, a shell may need to execute several steps and return an appropriate exit code; `exec` is not mandatory for every script.
 
-### Mã thoát và ý nghĩa với kiểm thử tích hợp
+### Exit Codes and Integration Testing Implications
 
-Tác vụ `direct` hoặc `shell` ở phần 5 chạy xong và thoát với mã 0 khi thành công. Đó là trạng thái bình thường của job ngắn. Nếu một script cần chạy nhiều bước, nên để lỗi lan ra thay vì vô tình kết thúc bằng lệnh in log luôn thành công. Ví dụ:
+Tasks like `direct` or `shell` in section 5 finish and exit with code 0 on success. That is normal for short jobs. If a script runs multiple steps, allow errors to propagate instead of accidentally ending with a logging command that always succeeds. For example:
 
 ~~~yaml
 command:
@@ -441,11 +441,11 @@ command:
     exec ./start-service.sh
 ~~~
 
-**Ví dụ minh họa:** Hai file `validate-config.sh` và `start-service.sh` phải thực sự có trong image và có quyền chạy. `set -e` thường khiến shell dừng khi một lệnh thất bại và `set -u` báo lỗi với biến chưa được khai báo, nhưng vẫn có những ngoại lệ cú pháp shell; nếu cần xử lý lỗi tinh vi, hãy viết script được kiểm thử riêng. Không nên sao chép câu lệnh này vào image không chứa hai script đó.
+**Illustrative example:** Both `validate-config.sh` and `start-service.sh` must actually exist in the image and be executable. `set -e` usually makes the shell stop on a failed command and `set -u` errors on unset variables, though shell syntax still has edge cases; for complex error handling, write a separately tested script. Do not copy this command into an image that lacks those two scripts.
 
-## 7. Phân biệt `command` của service với `healthcheck.test`
+## 7. Distinguishing Service `command` from `healthcheck.test`
 
-Healthcheck cũng chứa “lệnh”, nhưng nó không phải là lệnh chính khởi động ứng dụng.
+A healthcheck also contains a "command," but it is not the main command that starts the application.
 
 ~~~yaml
 services:
@@ -459,14 +459,14 @@ services:
       retries: 3
 ~~~
 
-Trong `healthcheck.test`:
+In `healthcheck.test`:
 
-- `["CMD", "python", "-c", "..."]` thực thi chương trình kiểm tra **trực tiếp**.
-- `["CMD-SHELL", "lệnh có && hoặc | hoặc >"]` thực thi chuỗi kiểm tra thông qua shell mặc định của container.
-- Viết `test` dưới dạng một **chuỗi** (không phải list) cũng có ngữ nghĩa tương đương `CMD-SHELL` trong Compose healthcheck.
-- `["NONE"]` dùng để vô hiệu hóa healthcheck do image khai báo (hoặc có thể dùng thuộc tính `disable: true` theo cấu trúc được Compose hỗ trợ).
+- `["CMD", "python", "-c", "..."]` runs the check command **directly**.
+- `["CMD-SHELL", "command with && or | or >"]` runs the check string through the container's default shell.
+- Writing `test` as a plain **string** (not a list) also has `CMD-SHELL` semantics in Compose healthchecks.
+- `["NONE"]` disables a healthcheck defined in the image (or you can use `disable: true` as supported by Compose).
 
-Ví dụ chuyển healthcheck từ lệnh trực tiếp sang shell:
+Example switching a healthcheck from direct command to shell:
 
 ~~~yaml
 healthcheck:
@@ -481,29 +481,29 @@ healthcheck:
   retries: 3
 ~~~
 
-Ở đây `CMD-SHELL` là thứ làm cho phép chuyển hướng `> /dev/null 2>&1` có hiệu lực. Chuỗi Python đã được đặt trong dấu nháy để shell nhận nó như một đối số của `-c`. Nếu không cần chuyển hướng hoặc toán tử shell, dùng `CMD` thường dễ đọc và giảm một tầng diễn giải.
+Here `CMD-SHELL` is what makes the redirection `> /dev/null 2>&1` take effect. The Python snippet is quoted so the shell passes it as a single argument to `-c`. If redirection or shell operators are not needed, `CMD` is usually easier to read and avoids an extra parsing layer.
 
-**Không lẫn hai quy tắc:** `services.web.command` dạng chuỗi **không tự gọi shell**, còn `healthcheck.test` dạng chuỗi **tương đương CMD-SHELL**. Hai trường có hợp đồng khác nhau.
+**Do not mix up the two rules:** a string `services.web.command` **does not automatically invoke a shell**, whereas a string `healthcheck.test` **is equivalent to CMD-SHELL**. The two fields have different contracts.
 
-Healthcheck nên kiểm tra tín hiệu thực sự thể hiện readiness của service, không chỉ kiểm tra tiến trình có tồn tại. Nếu database chưa sẵn sàng xử lý truy vấn, `depends_on: condition: service_healthy` chỉ phát huy tác dụng khi dependency có healthcheck phù hợp. Healthcheck cũng không thay thế retry trong ứng dụng khi kết nối bị mất sau khởi động.
+A healthcheck should verify a real readiness signal of the service, not merely whether a process exists. If a database is not ready for queries yet, `depends_on: condition: service_healthy` only helps when the dependency has a suitable healthcheck. Healthchecks also do not replace application-level retries if a connection drops after startup.
 
-## 8. Các lỗi thường gặp khi chọn kiểu lệnh
+## 8. Common Errors When Choosing Command Forms
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và sửa |
+| Symptom | Likely cause | How to inspect and fix |
 |---|---|---|
-| Container in ra `&& sleep 10` rồi thoát | Dùng `command: echo ready && sleep 10` nhưng không có shell phân tích `&&` | Chạy `/bin/sh -c` với chuỗi script, hoặc bỏ phép nối lệnh nếu không cần. |
-| Log chỉ in chữ `$APP_NAME` | Dạng list truyền chuỗi biến như đối số; chương trình không mở rộng nó | Dùng biến trực tiếp qua API môi trường của ứng dụng, hoặc shell với `"$$APP_NAME"` trong Compose. |
-| Biến thành rỗng dù có `environment.APP_NAME` | Compose đã nội suy `$APP_NAME` **trước** khi container nhận biến | Dùng `$$APP_NAME` nếu muốn shell runtime khai triển; kiểm tra `docker compose config`. |
-| `exec: "...": executable file not found` | Tên executable sai, thiếu package hoặc cố chạy một chuỗi chứa nhiều từ như một executable | Dùng list đối số đúng; xác nhận executable tồn tại trong image; chỉ dùng shell nếu cần. |
-| `/bin/sh: bash: not found` hoặc script lỗi `[[: not found` | Image không có Bash hoặc script dùng cú pháp chỉ Bash hỗ trợ | Dùng cú pháp POSIX `sh` hoặc cài/chọn image có Bash khi thật sự cần. |
-| Container dừng chậm, cuối cùng bị buộc kill | Shell/script giữ vai trò PID 1 nhưng không chuyển tiếp tín hiệu hoặc không thay thế bằng tiến trình chính | Dùng dạng lệnh trực tiếp; nếu shell phải khởi tạo rồi chạy server, cân nhắc `exec` ở bước cuối. |
-| Lệnh tạo file trong container nhưng chạy lại không thấy | Ghi vào filesystem tạm của container, sau đó xóa container với `run --rm` | Dùng named volume/bind mount cho dữ liệu cần lưu bền vững. |
-| `docker compose config` hợp lệ nhưng service `Exited (1)` | Mô hình YAML hợp lệ nhưng lệnh runtime lỗi hoặc ứng dụng trả exit code khác 0 | Xem `docker compose ps -a`, `docker compose logs SERVICE` và kiểm tra lệnh trực tiếp trong image. |
-| Pipeline báo thành công dù bước đầu lỗi | Shell không được cấu hình xử lý lỗi; exit code cuối có thể che giấu lỗi trước | Kiểm tra exit code từng bước, dùng `set -e` cẩn trọng hoặc script kiểm thử rõ ràng; với pipeline phức tạp cân nhắc shell hỗ trợ `pipefail` nếu đã cài. |
+| Container prints `&& sleep 10` and exits | Used `command: echo ready && sleep 10` without a shell to parse `&&` | Run `/bin/sh -c` with a script string, or remove the command chain if unneeded. |
+| Logs print literal `$APP_NAME` | List form passes the variable text as an argument; program does not expand it | Read the variable directly via app environment APIs, or use a shell with `"$$APP_NAME"` in Compose. |
+| Variable is empty despite `environment.APP_NAME` | Compose interpolated `$APP_NAME` **before** the container received it | Use `$$APP_NAME` if runtime shell expansion is intended; check `docker compose config`. |
+| `exec: "...": executable file not found` | Wrong executable name, missing package, or trying to run a multi-word string as one executable | Use a proper argument list; verify the executable exists in the image; only use a shell when needed. |
+| `/bin/sh: bash: not found` or `[[: not found` | Image lacks Bash or script uses Bash-only syntax | Use POSIX `sh` syntax or install/choose an image with Bash when truly needed. |
+| Container stops slowly and gets force-killed | Shell/script stays as PID 1 without forwarding signals or replacing itself with main process | Use direct execution; if a shell must initialize before launching a server, consider `exec` at the final step. |
+| Command writes a file in container, missing on next run | Wrote to the container's ephemeral filesystem, then removed container with `run --rm` | Use a named volume or bind mount for data that must persist. |
+| `docker compose config` passes but service is `Exited (1)` | YAML model is valid, but runtime command failed or app returned non-zero exit code | Check `docker compose ps -a`, `docker compose logs SERVICE`, and test the command directly in the image. |
+| Pipeline reports success even though first step failed | Shell is not configured for error handling; final exit code masks earlier failure | Check exit codes step by step, use `set -e` carefully or well-tested scripts; for complex pipelines consider a shell supporting `pipefail` if installed. |
 
-### Cách điều tra có hệ thống
+### Systematic Troubleshooting Steps
 
-Khi sửa trường `command` của một service, nên đi theo thứ tự:
+When editing a service's `command` field, proceed in this order:
 
 ~~~bash
 docker compose config
@@ -512,35 +512,35 @@ docker compose ps -a
 docker compose logs --tail=100 web
 ~~~
 
-Trong ví dụ, `web` là service chạy dài hạn; với các job thuộc profile `examples`, dùng `docker compose run --rm direct` hoặc `docker compose run --rm shell` như phần 5. Đừng chờ job ngắn luôn ở trạng thái `Up`.
+In the example, `web` is a long-running service; for jobs under the `examples` profile, use `docker compose run --rm direct` or `docker compose run --rm shell` as in section 5. Do not expect short-lived jobs to remain `Up`.
 
-Khi cần xem process hoặc biến trong container **đang chạy**, có thể sử dụng:
+When you need to inspect processes or variables inside a **running** container, you can use:
 
 ~~~bash
 docker compose exec web ps
 docker compose exec web python -c "import os; print(os.getenv('WEB_PORT', '<unset>'))"
 ~~~
 
-Lệnh `ps` phụ thuộc image có tiện ích `ps` hay không; một số image tối giản không có. Ví dụ `WEB_PORT` minh họa sự khác biệt giữa biến nội suy cổng host và biến **được truyền vào môi trường container**: nếu chỉ có `WEB_PORT` trong `.env` để nội suy `ports`, Python trong container thường in `<unset>` vì biến đó chưa được cấp qua `environment` hoặc `env_file`.
+Whether `ps` works depends on whether the image includes the `ps` utility; some minimal images do not. The `WEB_PORT` example illustrates the difference between a host-port interpolation variable and a variable **passed into the container environment**: if `WEB_PORT` is only in `.env` for `ports` interpolation, Python inside the container will typically print `<unset>` because it was never passed via `environment` or `env_file`.
 
-## 9. Chọn kiểu lệnh cho từng service của stack nhiều container
+## 9. Choosing Command Forms Across a Multi-Container Stack
 
-| Service/tác vụ | Cách khai báo ưu tiên | Lý do |
+| Service / task | Preferred declaration | Reason |
 |---|---|---|
-| API Node.js hoặc Python chạy liên tục | `command: ["node", "server.js"]` hoặc list Python tương đương | Chạy trực tiếp một chương trình, giữ đối số và signal rõ ràng. |
-| Worker đọc queue | `command: ["python", "worker.py", "--queue", "default"]` | Một chương trình chính; không cần shell nếu worker tự quản lý kết nối/retry. |
-| Chạy migration rồi start server | Shell script đã được đóng gói trong image, gọi bằng `["/bin/sh", "-c", "... && exec ..."]` | Có phụ thuộc thứ tự và điều kiện mã thoát; cần xử lý lỗi và signal. |
-| Tác vụ kết xuất báo cáo ra file | Shell khi cần pipe/redirect; volume khi cần giữ file | Toán tử `|`/`>` thuộc shell; file cần lưu ra ngoài container tạm. |
-| Database từ image chính thức | Thường giữ `command`/`entrypoint` của image trừ khi có lý do cụ thể | Image đã có entrypoint xử lý khởi tạo và cấu hình. |
-| Healthcheck của API/DB | `test: ["CMD", ...]` nếu công cụ chạy trực tiếp; `["CMD-SHELL", ...]` nếu cần toán tử shell | Healthcheck có ngữ nghĩa riêng; phải đo được readiness. |
+| Long-running Node.js or Python API | `command: ["node", "server.js"]` or equivalent Python list | Runs one program directly with clear arguments and signals. |
+| Queue worker | `command: ["python", "worker.py", "--queue", "default"]` | Single main process; no shell needed if worker handles connections/retries. |
+| Run migrations then start server | Shell script packaged in image, invoked with `["/bin/sh", "-c", "... && exec ..."]` | Sequential dependency and exit-code checks; needs error and signal handling. |
+| Export report to a file | Shell when pipes/redirects are needed; volume when keeping the file | `|`/`>` are shell operators; files must be stored outside ephemeral containers. |
+| Database from official image | Usually keep the image's `command`/`entrypoint` unless there is a specific reason | Image already provides an entrypoint handling initialization and config. |
+| API/DB healthcheck | `test: ["CMD", ...]` if tool runs directly; `["CMD-SHELL", ...]` if shell operators are needed | Healthcheck has its own semantics and must measure readiness. |
 
-Với database và secret, đặc biệt tránh viết password trực tiếp vào chuỗi `sh -c` rồi để nó xuất hiện trong cấu hình, lịch sử shell hoặc log. Dùng Compose `secrets` để gắn file và cơ chế `*_FILE` nếu image hỗ trợ; khi cần script, chỉ đọc dữ liệu bí mật theo đường dẫn được cấp quyền và không bật debug in lệnh chứa secret.
+For databases and secrets, especially avoid writing passwords directly into `sh -c` strings where they appear in configs, shell history, or logs. Use Compose `secrets` to mount files and `*_FILE` mechanisms if supported by the image; when scripts are necessary, read secret files from permitted paths and avoid debug flags that print commands containing secrets.
 
-Khi nhiều service cần phối hợp, `depends_on` và `healthcheck` giúp điều phối khởi tạo, còn chính ứng dụng vẫn cần timeout và retry. Kiểu viết `command` quyết định **cách tiến trình khởi chạy**, không tự giải quyết mạng, dữ liệu bền vững hay khả năng phục hồi khi dependency mất kết nối.
+When multiple services coordinate, `depends_on` and `healthcheck` help orchestrate startup, while the application itself still needs timeouts and retries. How `command` is written determines **how the process starts**, not networking, persistent storage, or recovery when a dependency disconnects.
 
-## 10. Bài tập tự thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Đoán kết quả.** Với mỗi lệnh dưới đây, cho biết shell có xử lý `&&` hay không, và container sẽ chạy chương trình nào:
+**Exercise 1 — Predict the outcome.** For each command below, state whether a shell evaluates `&&` and which program the container runs:
 
 ~~~yaml
 # A
@@ -553,37 +553,36 @@ command: echo one && echo two
 command: ["/bin/sh", "-c", "echo one && echo two"]
 ~~~
 
-Kỳ vọng: A in nguyên chuỗi chứa `&&`; B không ngầm tạo shell nên cũng không thực thi chuỗi lệnh như trong C; C thực sự in `one` rồi `two` theo điều kiện thành công.
+Expected: A prints the literal string containing `&&`; B does not implicitly spawn a shell and therefore does not execute the command chain as C does; C actually prints `one` followed by `two` upon success.
 
-**Bài 2 — Biến nội suy hay biến runtime?** Với service:
+**Exercise 2 — Interpolated variable or runtime variable?** Given the service:
 
 ~~~yaml
 environment:
-  GREETING: "Xin chào"
+  GREETING: "Hello"
 command: ["/bin/sh", "-c", "printf '%s\n' \"$$GREETING\""]
 ~~~
 
-Hãy giải thích hai ký tự `$$` trong YAML trở thành gì trước lúc container chạy và vì sao kết quả được in từ biến `GREETING` của container. Sau đó thử bỏ một dấu `$` và chạy `docker compose config` để quan sát sự khác nhau.
+Explain what `$$` in YAML turns into before the container starts and why the printed output comes from the container's `GREETING` variable. Then remove one `$` and run `docker compose config` to observe the difference.
 
-**Bài 3 — Viết lại cho rõ đối số.** Chuyển các lệnh sau sang list form, bảo đảm mỗi đối số tương ứng với một phần tử:
+**Exercise 3 — Rewrite for explicit arguments.** Convert these commands to list form, ensuring each argument is a separate element:
 
 ~~~text
 python -m http.server 8000
 node server.js --port 3000
 ~~~
 
-**Bài 4 — Khi nào cần shell?** Hãy viết khai báo service dùng Alpine để thực hiện lần lượt: in dòng `begin`, tạo file `/tmp/status.txt` có nội dung `ok`, rồi đọc file. Sử dụng `/bin/sh -c` và YAML block scalar. Sau đó tự hỏi file có tồn tại sau khi `docker compose run --rm` kết thúc không; nếu cần giữ file qua các lần chạy, nên bổ sung gì?
+**Exercise 4 — When is a shell needed?** Write a service definition using Alpine to sequentially: print `begin`, create `/tmp/status.txt` containing `ok`, and read the file back. Use `/bin/sh -c` and a YAML block scalar. Then ask yourself whether the file still exists after `docker compose run --rm` finishes; if you need to keep the file across runs, what should you add?
 
-**Bài 5 — Kiểm tra dừng service.** Trong lab, so sánh `command: ["python", "-m", "http.server", "8000"]` và `command: ["/bin/sh", "-c", "exec python -m http.server 8000"]`. Dùng `docker compose ps`, `logs` và `stop` để quan sát. Giải thích vai trò của `exec` thay vì chỉ kết luận hai lệnh “giống hệt nhau”.
+**Exercise 5 — Verify stopping a service.** In the lab, compare `command: ["python", "-m", "http.server", "8000"]` and `command: ["/bin/sh", "-c", "exec python -m http.server 8000"]`. Use `docker compose ps`, `logs`, and `stop` to observe. Explain the role of `exec` rather than simply concluding the two commands are "identical."
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Tại sao chuỗi `command: echo hello && sleep 5` trong Compose không tương đương với shell form `CMD echo hello && sleep 5` của Dockerfile?
-2. Khi truyền một tham số chứa dấu cách cho chương trình, vì sao list form dễ kiểm tra hơn?
-3. Dấu `$$` trong Compose giải quyết vấn đề gì khi shell bên trong container cần đọc biến môi trường?
-4. Vì sao `healthcheck.test` dạng chuỗi lại có ngữ nghĩa shell khác với `services.web.command` dạng chuỗi?
-5. Khi nào nên dùng `exec` trong một script khởi động service lâu dài?
-6. `docker compose config -q` có thể phát hiện được những lỗi nào, và muốn biết command có thực sự chạy thành công phải dùng thêm lệnh gì?
+1. Why is `command: echo hello && sleep 5` in Compose not equivalent to the Dockerfile shell form `CMD echo hello && sleep 5`?
+2. When passing an argument containing spaces to a program, why is list form easier to verify?
+3. What problem does `$$` solve in Compose when a shell inside the container needs to read an environment variable?
+4. Why does a string `healthcheck.test` have different shell semantics from a string `services.web.command`?
+5. When should `exec` be used in a startup script for a long-running service?
+6. What types of errors can `docker compose config -q` detect, and what additional commands are needed to verify that a command actually runs successfully?
 
-**Ghi nhớ:** `command` dạng danh sách mô tả rõ chương trình và từng đối số. Một chuỗi `command` đơn giản không mặc nhiên có shell; khi cần `&&`, pipe, redirect, vòng lặp hoặc khai triển biến tại runtime, hãy gọi `/bin/sh -c` tường minh. Đồng thời phân biệt `$` mà Compose nội suy trước khi chạy với `$$` dùng để truyền ký tự dollar cho shell trong container, và ưu tiên `exec` khi shell kết thúc giai đoạn chuẩn bị rồi khởi chạy tiến trình chính.
-
+**Key takeaway:** List-form `command` explicitly defines the program and each argument. A plain string `command` does not automatically provide a shell; whenever `&&`, pipes, redirects, loops, or runtime variable expansion are needed, invoke `/bin/sh -c` explicitly. Also distinguish `$` interpolated by Compose before startup from `$$` used to pass a dollar sign to the container shell, and prefer `exec` once a shell finishes setup and launches the main process.

@@ -1,20 +1,20 @@
-# Kiểm kê phiên bản Kubernetes, node, runtime và add-on trước nâng cấp
+# Inventorying Kubernetes Versions, Nodes, Runtimes, and Add-ons Before an Upgrade
 
-## 1. Vì sao phải kiểm kê trước khi nâng cấp cluster?
+## 1. Why Must You Inventory Before Upgrading a Cluster?
 
-Kubernetes không phải một chương trình đơn lẻ có thể thay phiên bản bằng một lệnh. Một cluster gồm các thành phần control plane, kubelet trên từng node, container runtime, lớp mạng CNI, DNS, storage CSI và nhiều controller/add-on có vòng đời độc lập. Khi nâng cấp, một thành phần có thể đã hỗ trợ phiên bản mới trong khi thành phần khác chưa tương thích. Bước kiểm kê tạo **ảnh chụp hiện trạng có bằng chứng** để xác định đường nâng cấp an toàn.
+Kubernetes is not a single program whose version can be changed with one command. A cluster consists of control plane components, the kubelet on each node, the container runtime, the CNI networking layer, DNS, CSI storage, and many controllers/add-ons with independent lifecycles. During an upgrade, one component may already support the new version while another is not yet compatible. The inventory step creates an **evidenced snapshot of the current state** to determine a safe upgrade path.
 
-Bài học thuộc module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, trong phạm vi vận hành Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling. Ở chủ đề **Nâng cấp cụm**, ta tập trung vào việc thu thập và đối chiếu phiên bản trước khi thay đổi trạng thái cluster; việc thực thi nâng cấp, cập nhật workload và khôi phục sự cố là các công đoạn riêng sau khi có kế hoạch.
+This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, covering Kubernetes operations from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling. Under the **Cluster Upgrades** topic, we focus on collecting and cross-checking versions before modifying cluster state; executing the upgrade, updating workloads, and recovering from incidents are separate stages once a plan is in place.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt phiên bản **API server**, **kubectl**, **kubeadm**, **kubelet**, **kube-proxy** và **container runtime**.
-- Kiểm kê tất cả node, kể cả node control plane, worker, node pool đặc biệt và node tạm không Ready.
-- Xác định phiên bản, cách cài đặt và người chịu trách nhiệm của các add-on, bao gồm thành phần do nhà cung cấp dịch vụ quản lý.
-- Đối chiếu **chính sách version skew**, API bị ngừng hỗ trợ và ma trận tương thích của nhà cung cấp với **phiên bản đích cụ thể**.
-- Tạo danh mục bằng chứng và danh sách vấn đề phải giải quyết trước khi bật đèn xanh cho nâng cấp.
+- Distinguish the versions of the **API server**, **kubectl**, **kubeadm**, **kubelet**, **kube-proxy**, and **container runtime**.
+- Inventory all nodes, including control plane nodes, workers, special node pools, and temporarily NotReady nodes.
+- Identify the version, installation method, and owner of add-ons, including provider-managed components.
+- Cross-check the **version skew policy**, deprecated/removed APIs, and vendor compatibility matrices against a **specific target version**.
+- Produce an evidence catalog and a list of blockers that must be resolved before giving the green light for an upgrade.
 
-### Sơ đồ các lớp phải kiểm kê
+### Diagram of Layers to Inventory
 
 ```mermaid
 flowchart TD
@@ -30,86 +30,86 @@ flowchart TD
     N --> W
 ```
 
-**Đầu ra bắt buộc:** một bản kiểm kê có thời điểm, cluster/context, phiên bản nguồn và đích, bằng chứng từ lệnh hoặc giao diện quản trị, mức tương thích, người phụ trách và các chặn nâng cấp còn tồn tại. Nếu chưa chọn phiên bản đích, chỉ có thể hoàn thành **baseline hiện trạng**, chưa thể kết luận tương thích.
+**Mandatory output:** an inventory record with a timestamp, cluster/context, source and target versions, evidence from commands or management consoles, compatibility status, owners, and remaining upgrade blockers. If a target version has not been chosen yet, you can only complete a **current-state baseline** and cannot conclude compatibility.
 
-## 2. Xác định phạm vi kiểm kê và nguồn sự thật
+## 2. Defining Inventory Scope and Sources of Truth
 
-Trước khi chạy lệnh, ghi rõ cluster thuộc loại nào: tự quản lý bằng `kubeadm`, bản phân phối riêng như K3s/RKE2/OpenShift, hay dịch vụ managed như EKS/GKE/AKS. Phương pháp nâng cấp và nơi xem phiên bản thành phần sẽ khác nhau.
+Before running commands, document what kind of cluster this is: self-managed with `kubeadm`, a dedicated distribution such as K3s/RKE2/OpenShift, or a managed service such as EKS/GKE/AKS. The upgrade method and where component versions are checked will differ.
 
-| Đối tượng | Phiên bản cần ghi | Nguồn kiểm chứng ưu tiên | Lưu ý |
+| Subject | Version to Record | Preferred Verification Source | Notes |
 | --- | --- | --- | --- |
-| Kubernetes control plane | API server hiện tại, phiên bản đích | Kubernetes API và quản trị cluster/provider | Nhiều control-plane node có thể đang khác patch trong giai đoạn rolling upgrade |
-| Công cụ quản trị | `kubectl` client | Máy vận hành | **Không** đồng nhất phiên bản client với cluster |
-| Công cụ nâng cấp | `kubeadm` hoặc công cụ của nhà cung cấp | Máy control plane, công cụ quản trị hoặc tài liệu provider | Không phải cluster nào cũng dùng `kubeadm` |
-| Node | `kubelet`, `kube-proxy`, vai trò, pool | Kubernetes Node API, DaemonSet, host | Kiểm kê từng node; các pool có thể khác nhau |
-| Runtime/OS | `containerd`/CRI-O, OS, kernel, kiến trúc | `Node.status.nodeInfo`, host inventory | Version runtime hiển thị qua CRI, không phải version Kubernetes |
-| Add-on | Phiên bản ứng dụng, image digest/tag, chart/operator | Helm/GitOps manifest, workload image, provider inventory | Chart version có thể khác app version; image tag có thể không phản ánh bản dựng thực tế |
-| API mở rộng | CRD versions, APIService, webhook | Kubernetes API, manifest/GitOps | Có thể chặn nâng cấp dù node và control plane tương thích |
+| Kubernetes control plane | Current API server, target version | Kubernetes API and cluster/provider management | Multiple control-plane nodes may temporarily run different patch versions during a rolling upgrade |
+| Management CLI | `kubectl` client | Operator workstation | **Do not** conflate client version with cluster version |
+| Upgrade tool | `kubeadm` or provider tooling | Control-plane host, management tooling, or provider docs | Not every cluster uses `kubeadm` |
+| Node | `kubelet`, `kube-proxy`, role, pool | Kubernetes Node API, DaemonSet, host | Inventory every node; pools can differ |
+| Runtime/OS | `containerd`/CRI-O, OS, kernel, architecture | `Node.status.nodeInfo`, host inventory | Runtime version is reported via CRI, not as the Kubernetes version |
+| Add-on | Application version, image digest/tag, chart/operator | Helm/GitOps manifests, workload images, provider inventory | Chart version may differ from app version; image tags may not reflect the actual build |
+| API extensions | CRD versions, APIService, webhooks | Kubernetes API, manifests/GitOps | Can block an upgrade even when nodes and control plane are compatible |
 
-Với cluster production, nên tạo mã đợt kiểm kê (ví dụ `prod-apac-2026-11-29-preupgrade`), ghi **UTC hoặc timezone đầy đủ**, tên môi trường, chủ sở hữu cluster, bản Kubernetes định nâng lên và tài liệu chính sách tương thích dùng để đối chiếu. Không xuất kubeconfig có token, secret, private key hoặc thông tin xác thực vào hồ sơ kiểm kê.
+For production clusters, create an inventory run ID (for example `prod-apac-2026-11-29-preupgrade`), record **UTC or full timezone**, environment name, cluster owner, the target Kubernetes version, and the compatibility policy documents used for cross-checking. Do not export kubeconfigs containing tokens, secrets, private keys, or credentials into the inventory record.
 
-## 3. Thu thập bằng chứng về control plane
+## 3. Collecting Control Plane Evidence
 
-Các ví dụ dưới đây giả định có `kubectl` đã cấu hình quyền đọc phù hợp; lệnh chạy từ máy quản trị. Luôn kiểm tra context trước vì có thể đang trỏ sang production hoặc cluster khác.
+The examples below assume `kubectl` is configured with appropriate read permissions; commands are run from an operator workstation. Always verify the context first, as it may be pointing to production or another cluster.
 
 ```bash
-# Nhận diện đúng cluster và thời điểm lấy bằng chứng.
+# Identify the right cluster and timestamp for the evidence.
 date -u +'%Y-%m-%dT%H:%M:%SZ'
 kubectl config current-context
 kubectl cluster-info
 
-# Phân biệt phiên bản kubectl phía client với API server.
+# Distinguish the client-side kubectl version from the API server.
 kubectl version --client
 kubectl version
 kubectl get --raw /version
 
-# Chỉ thu thập tình trạng API server; không ghi thay đổi.
+# Collect API server readiness only; do not write changes.
 kubectl get --raw='/readyz?verbose'
 ```
 
-Đọc kết quả:
+Interpreting the output:
 
-1. **Client Version** thuộc về máy chạy lệnh. Nó có thể khác phiên bản server.
-2. **Server Version** hoặc kết quả `/version` mô tả API server mà endpoint trả về. Với control plane nhiều replica, kết quả qua load balancer **không chứng minh** tất cả replica cùng phiên bản.
-3. `/readyz` cho biết tình trạng sẵn sàng của API server được truy cập tại thời điểm kiểm tra. Nó không thay thế việc đánh giá toàn bộ control plane hay etcd.
+1. **Client Version** belongs to the machine running the command. It may differ from the server version.
+2. **Server Version** or the `/version` output describes the API server that responded from the endpoint. With a multi-replica control plane, a result through a load balancer **does not prove** that all replicas are on the same version.
+3. `/readyz` reports the readiness status of the reached API server at the time of the check. It does not replace evaluating the entire control plane or etcd.
 
-Với cluster tự quản lý, đối chiếu thêm từng control-plane host hoặc mirror pod của static pod:
+For self-managed clusters, additionally cross-check each control-plane host or static pod mirror pods:
 
 ```bash
-# Xem pod điều khiển và vị trí chạy; tên/label có thể khác theo bản phân phối.
+# Inspect control-plane pods and where they run; names/labels may vary by distribution.
 kubectl -n kube-system get pods -o wide
 
-# Chỉ trên host control plane dùng kubeadm:
+# Only on control-plane hosts managed by kubeadm:
 kubeadm version
 kubeadm upgrade plan
 ```
 
-`kubeadm upgrade plan` hữu ích để tham khảo đường nâng cấp và một số kiểm tra tiền điều kiện, nhưng **không thay thế** ma trận tương thích của CNI, CSI và các operator. Không chạy các lệnh nâng cấp thực sự trong giai đoạn kiểm kê. Với managed Kubernetes, lấy phiên bản control plane, release channel/extended support, lịch hỗ trợ và các add-on do provider quản lý từ CLI/API hoặc console tương ứng; có thể không truy cập trực tiếp các tiến trình control plane hoặc etcd.
+`kubeadm upgrade plan` is useful for referencing upgrade paths and some preflight checks, but **does not replace** the compatibility matrices for CNI, CSI, and operators. Do not run actual upgrade commands during the inventory phase. With managed Kubernetes, retrieve the control plane version, release channel/extended support, support lifecycle schedule, and provider-managed add-ons from the corresponding CLI/API or console; direct access to control plane processes or etcd may not be available.
 
-### Những câu hỏi cần giải quyết
+### Questions to Resolve
 
-- Cluster có bao nhiêu control-plane replica, vùng lỗi và endpoint API?
-- Cấu hình/phiên bản control plane có đồng nhất hay đang dở một lần nâng cấp trước?
-- Cluster đang theo release channel, lịch bảo trì và chính sách hỗ trợ nào?
-- Phiên bản đích còn được hỗ trợ và đường nâng cấp từ bản nguồn có được nhà cung cấp cho phép không?
-- Với cluster tự quản lý: phiên bản etcd, phương án snapshot/khôi phục và việc tương thích etcd với Kubernetes đích đã được xác nhận chưa?
+- How many control-plane replicas, failure domains, and API endpoints does the cluster have?
+- Are the control-plane configuration and versions uniform, or is a previous upgrade partially complete?
+- Which release channel, maintenance schedule, and support policy does the cluster follow?
+- Is the target version still supported, and is the upgrade path from the source version permitted by the provider?
+- For self-managed clusters: have the etcd version, snapshot/restore procedure, and etcd compatibility with the target Kubernetes version been verified?
 
-## 4. Kiểm kê toàn bộ node, kubelet và runtime
+## 4. Inventorying All Nodes, Kubelet, and Runtime
 
-Phiên bản Kubernetes của một cluster không thể đại diện cho tất cả node: trong thực tế một nhóm node có thể còn phiên bản cũ, đã bị cordon, tạm NotReady hoặc dùng một runtime/OS khác. Vì vậy phải dùng **danh sách node thực tế**, không chỉ đếm node Ready.
+A cluster's Kubernetes version cannot represent all nodes: in practice, a group of nodes may still be on an older version, cordoned, temporarily NotReady, or running a different runtime/OS. Therefore, you must use the **actual list of nodes**, rather than merely counting Ready nodes.
 
 ```bash
 kubectl get nodes -o wide
 kubectl get nodes -o json
 
-# Danh sách node control plane (áp dụng khi cluster dùng label chuẩn này).
+# List of control-plane nodes (applies when the cluster uses this standard label).
 kubectl get nodes -l node-role.kubernetes.io/control-plane
 
-# Node đã bị đặt unschedulable/cordon vẫn cần kiểm kê.
-kubectl describe node NODE_NAME  # Thay NODE_NAME bằng tên node thực tế.
+# Nodes marked unschedulable/cordoned still need to be inventoried.
+kubectl describe node NODE_NAME  # Replace NODE_NAME with the actual node name.
 ```
 
-Khi có `jq`, có thể lấy danh sách gọn để đưa vào bảng kiểm kê:
+When `jq` is available, you can extract a concise list for the inventory table:
 
 ```bash
 kubectl get nodes -o json | jq -r '
@@ -126,229 +126,229 @@ kubectl get nodes -o json | jq -r '
   ] | @tsv'
 ```
 
-Các trường nên thu thêm từ labels, annotations, labels của node pool hoặc hệ thống inventory: **vai trò**, vùng/zone, kiến trúc CPU (`amd64`, `arm64`), phương thức quản lý node, bản image/AMI, phiên bản kernel, trạng thái `Ready`, `SchedulingDisabled`, taint, tài nguyên có thể cấp phát và node nào chạy workload quan trọng. Lệnh `kubectl get nodes -o wide` nhanh nhưng không đủ chi tiết để xuất audit.
+Additional fields to collect from labels, annotations, node pool labels, or inventory systems: **role**, region/zone, CPU architecture (`amd64`, `arm64`), node management method, node image/AMI version, kernel version, `Ready` status, `SchedulingDisabled`, taints, allocatable resources, and which nodes run critical workloads. `kubectl get nodes -o wide` is fast but not detailed enough for an audit record.
 
-**Kubelet khác kube-proxy.** `kubeletVersion` trong Node API mô tả kubelet. `kubeProxyVersion` có thể không được báo cáo đầy đủ hoặc không áp dụng ở cluster dùng dataplane thay thế kube-proxy; khi đó phải xem phiên bản image/cấu hình của DaemonSet hoặc add-on tương ứng. Đừng mặc định một cluster có kube-proxy chỉ vì đó là kiến trúc Kubernetes phổ biến.
+**Kubelet is distinct from kube-proxy.** `kubeletVersion` in the Node API describes the kubelet. `kubeProxyVersion` may not be completely reported or may not apply in clusters using a dataplane that replaces kube-proxy; in that case, check the image/configuration version of the corresponding DaemonSet or add-on. Do not assume a cluster runs kube-proxy just because it is a common Kubernetes architecture.
 
-**Runtime không đồng nhất với Docker CLI.** Ví dụ `containerd://1.x.y` trong `containerRuntimeVersion` là runtime mà kubelet dùng thông qua CRI. Nếu cần xác minh sâu, thực hiện trên từng host với quyền vận hành được cấp:
+**Runtime is not identical to the Docker CLI.** For example, `containerd://1.x.y` in `containerRuntimeVersion` is the runtime that kubelet uses through CRI. If deep verification is needed, run on each host with granted operational permissions:
 
 ```bash
-# Chỉ chạy trên host mà bạn có quyền truy cập, nếu có cài công cụ:
+# Run only on hosts you are authorized to access, if the tools are installed:
 kubelet --version
 crictl version
 crictl info
 ```
 
-`crictl info` có thể chứa địa chỉ endpoint, cấu hình hoặc chi tiết nội bộ; chỉ giữ trường cần thiết trong hồ sơ chia sẻ. Với managed node pool, đối chiếu thêm phiên bản node image, runtime và giới hạn nâng cấp do provider công bố. Đừng suy rằng runtime hoặc kernel phù hợp chỉ vì kubelet báo đúng phiên bản.
+`crictl info` may contain endpoint addresses, configurations, or internal details; keep only the necessary fields in shared records. For managed node pools, also cross-check the node image version, runtime, and upgrade constraints published by the provider. Do not infer that the runtime or kernel is compatible solely because the kubelet reports the right version.
 
-### Bảng baseline node tham khảo
+### Reference Node Baseline Table
 
-| Node/pool (minh họa) | Vai trò/zone | kubelet | Runtime | OS/arch | Tình trạng | Hành động |
+| Node/pool (illustrative) | Role/zone | kubelet | Runtime | OS/arch | Status | Action |
 | --- | --- | --- | --- | --- | --- | --- |
-| `cp-01` | control plane / zone-a | `v1.32.6` | `containerd 1.7.x` | Linux/amd64 | Ready | Đối chiếu quy tắc skew cho control plane đích |
-| `worker-a-01` | workload / zone-a | `v1.32.6` | `containerd 1.7.x` | Linux/amd64 | Ready | Xác minh node image và khả năng thay node |
-| `worker-b-01` | workload / zone-b | `v1.31.9` | `containerd 1.6.x` | Linux/arm64 | NotReady | Điều tra lỗi, kiểm tra compatibility runtime/OS |
+| `cp-01` | control plane / zone-a | `v1.32.6` | `containerd 1.7.x` | Linux/amd64 | Ready | Check skew rules for target control plane |
+| `worker-a-01` | workload / zone-a | `v1.32.6` | `containerd 1.7.x` | Linux/amd64 | Ready | Verify node image and node replacement capability |
+| `worker-b-01` | workload / zone-b | `v1.31.9` | `containerd 1.6.x` | Linux/arm64 | NotReady | Investigate failure, check runtime/OS compatibility |
 
-*Các phiên bản trong bảng chỉ minh họa cách ghi dữ liệu; không phải khuyến nghị chọn phiên bản hoặc khẳng định còn trong vòng hỗ trợ tại thời điểm đọc.*
+*Versions in the table only illustrate how to record data; they are not recommendations for choosing a version or claims that those versions remain within support at the time of reading.*
 
-## 5. Kiểm kê add-on và controller đang chạy
+## 5. Inventorying Running Add-ons and Controllers
 
-Một add-on có thể cài bằng Helm, GitOps, Operator, manifest thủ công hoặc được provider quản lý. **Khai báo version trong Helm/GitOps và image chạy thực tế phải được đối chiếu**, vì trạng thái thực tế có thể lệch trạng thái mong muốn.
+An add-on may be installed via Helm, GitOps, an Operator, manual manifests, or managed by the provider. **Declared versions in Helm/GitOps and actual running images must be cross-checked**, because live state can drift from desired state.
 
-### Tìm workload và thông tin triển khai
+### Finding Workloads and Deployment Details
 
 ```bash
-# Các workload có pod template ở mọi namespace.
+# Workloads with pod templates across all namespaces.
 kubectl get deployments,daemonsets,statefulsets -A
 
-# Hiển thị image container đang được khai báo tại workload.
+# Display container images declared on workloads.
 kubectl get deployments,daemonsets,statefulsets -A \
   -o custom-columns='NAMESPACE:.metadata.namespace,KIND:.kind,NAME:.metadata.name,IMAGES:.spec.template.spec.containers[*].image'
 
-# Các thành phần hệ thống thường tập trung ở kube-system, nhưng không phải tất cả.
+# System components are often concentrated in kube-system, though not all of them.
 kubectl -n kube-system get pods,deployments,daemonsets -o wide
 
-# Nếu có Helm và đủ quyền, xem release, chart, app version.
+# If Helm is available and you have sufficient permissions, inspect releases, charts, and app versions.
 helm list -A
 ```
 
-Đừng chỉ tìm các resource trong `kube-system`: ingress controller, service mesh, cert-manager, external-dns, observability hoặc một số CSI operator thường ở namespace riêng. Nếu image chỉ có tag `latest`, thiếu digest hoặc chart không khai báo app version rõ ràng, ghi là **chưa xác minh** thay vì đoán phiên bản. Trường hợp cần truy vết chính xác bản dựng, đối chiếu image digest thực tế, release note và SBOM/manifest của nhà cung cấp.
+Do not look only for resources in `kube-system`: ingress controllers, service meshes, cert-manager, external-dns, observability tools, or some CSI operators often live in separate namespaces. If an image only has the `latest` tag, lacks a digest, or a chart does not clearly declare an app version, record it as **unverified** rather than guessing the version. When exact build tracing is needed, cross-check the actual image digest, release notes, and the vendor's SBOM/manifests.
 
-| Nhóm | Cần kiểm kê | Điều cần đối chiếu trước nâng cấp |
+| Category | What to Inventory | What to Cross-Check Before Upgrading |
 | --- | --- | --- |
-| **CNI/network policy** | Cilium, Calico, Flannel...; operator/agent; chế độ kube-proxy replacement | Kubernetes version matrix, kernel/eBPF, dataplane, NetworkPolicy, đường đi Pod–Service |
-| **DNS và service networking** | CoreDNS, kube-proxy nếu có, NodeLocal DNSCache | Image/config, tương thích CoreDNS plugin, service discovery, kube-proxy skew |
-| **Storage** | CSI controller/node plugin, sidecars, snapshot controller, provisioner | CSI sidecar matrix, API snapshot/CRD, StorageClass, volume attach/mount/expand |
-| **Ingress/gateway** | Ingress controller, Gateway API controller, CRDs | API versions, cấu hình, routing/TLS, lifecycle của controller |
-| **Metrics/autoscaling** | metrics-server, HPA/VPA, cluster-autoscaler/Karpenter | Metrics API, hỗ trợ Kubernetes/node provider, quyền RBAC, autoscaling policy |
-| **Policy/certificate** | admission webhooks, Kyverno/Gatekeeper, cert-manager | Conversion/mutation/validation webhooks, CRD version, cert và thời gian timeout |
-| **Quan sát/bảo mật/mesh** | OpenTelemetry/Prometheus agents, Falco, Istio/Linkerd... | Quyền truy cập API, API đã deprecated, admission chain, sidecar/DaemonSet compatibility |
+| **CNI/network policy** | Cilium, Calico, Flannel...; operator/agent; kube-proxy replacement mode | Kubernetes version matrix, kernel/eBPF, dataplane, NetworkPolicy, Pod–Service path |
+| **DNS and service networking** | CoreDNS, kube-proxy if present, NodeLocal DNSCache | Image/config, CoreDNS plugin compatibility, service discovery, kube-proxy skew |
+| **Storage** | CSI controller/node plugins, sidecars, snapshot controller, provisioner | CSI sidecar matrix, snapshot API/CRDs, StorageClass, volume attach/mount/expand |
+| **Ingress/gateway** | Ingress controller, Gateway API controller, CRDs | API versions, configuration, routing/TLS, controller lifecycle |
+| **Metrics/autoscaling** | metrics-server, HPA/VPA, cluster-autoscaler/Karpenter | Metrics API, Kubernetes/node provider support, RBAC permissions, autoscaling policy |
+| **Policy/certificate** | admission webhooks, Kyverno/Gatekeeper, cert-manager | Conversion/mutation/validation webhooks, CRD versions, certificates and timeouts |
+| **Observability/security/mesh** | OpenTelemetry/Prometheus agents, Falco, Istio/Linkerd... | API access permissions, deprecated APIs, admission chain, sidecar/DaemonSet compatibility |
 
-Lệnh kiểm kê bổ sung theo nhóm:
+Additional inventory commands by category:
 
 ```bash
-# Storage và thành phần đăng ký CSI.
+# Storage and CSI registration components.
 kubectl get csidrivers
 kubectl get csinodes
 kubectl get storageclasses
-kubectl get volumesnapshotclasses.snapshot.storage.k8s.io  # Chỉ khi có Snapshot CRD
+kubectl get volumesnapshotclasses.snapshot.storage.k8s.io  # Only when Snapshot CRDs exist
 
-# API mở rộng, aggregation API và admission webhook.
+# API extensions, aggregation APIs, and admission webhooks.
 kubectl get crds
 kubectl get apiservices
 kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations
 
-# Thành phần liên quan khả năng giữ workload khi thao tác node.
+# Components related to keeping workloads available during node operations.
 kubectl get pdb -A
 kubectl get hpa -A
 ```
 
-Khi `kubectl get` báo `the server doesn't have a resource type` cho loại tài nguyên **tùy chọn** (chẳng hạn VolumeSnapshotClass), điều này có thể chỉ có nghĩa cluster không cài CRD đó; ghi nhận thực tế và xác định xem workload có cần tính năng tương ứng. Khi báo `Forbidden`, nguyên nhân có thể là RBAC: chuyển yêu cầu đọc tới người có thẩm quyền, không tự suy rằng resource vắng mặt.
+When `kubectl get` reports `the server doesn't have a resource type` for an **optional** resource type (such as VolumeSnapshotClass), this may simply mean the cluster does not have that CRD installed; record the fact and determine whether workloads need that feature. When it reports `Forbidden`, the cause may be RBAC: escalate the read request to an authorized party rather than assuming the resource is absent.
 
-Đối với add-on managed, tài liệu provider thường là **nguồn sự thật** về các phiên bản được hỗ trợ. Một số add-on có thể phải nâng cấp trước hoặc sau control plane theo chỉ dẫn riêng; không tự áp đặt một thứ tự duy nhất cho mọi nền tảng.
+For managed add-ons, provider documentation is usually the **source of truth** for supported versions. Some add-ons may need to be upgraded before or after the control plane according to specific instructions; do not impose a single order across every platform.
 
-## 6. Kiểm tra API và phụ thuộc tương thích
+## 6. Checking APIs and Compatibility Dependencies
 
-Khó khăn thường nằm ở các API bị bỏ trong phiên bản đích. Ví dụ, một custom controller có thể vẫn dùng API đã deprecated để tạo resource dù những Pod hiện hữu hoạt động bình thường. Nâng cấp control plane có thể làm controller thất bại khi reconcile.
+Trouble often lies in APIs removed in the target version. For instance, a custom controller might still use a deprecated API to create resources even while existing Pods operate normally. Upgrading the control plane can cause that controller to fail during reconciliation.
 
-### Ba lớp cần kiểm tra
+### Three Layers to Check
 
-1. **API surface:** Liệt kê các resource/API version mà cluster hiện hỗ trợ; CRD có version `served` và `storage`, không chỉ tên resource.
-2. **API usage:** Xác định manifest, Helm/GitOps, controller và client thực sự gửi request tới API sắp bị loại bỏ. `kubectl api-resources` không cung cấp danh sách đầy đủ các API đang được sử dụng.
-3. **Hỗ trợ phần mềm:** Kiểm tra release note và compatibility matrix của CNI, CSI, operator, webhook, admission plugin, runtime, OS, kernel và provider so với phiên bản Kubernetes **đích**.
+1. **API surface:** List the resources/API versions currently supported by the cluster; CRDs have `served` and `storage` versions, not just resource names.
+2. **API usage:** Identify manifests, Helm/GitOps, controllers, and clients that actually send requests to soon-to-be-removed APIs. `kubectl api-resources` does not provide a complete list of APIs actively in use.
+3. **Software support:** Check release notes and compatibility matrices for CNI, CSI, operators, webhooks, admission plugins, runtime, OS, kernel, and provider against the **target** Kubernetes version.
 
 ```bash
-# Liệt kê API và resource phục vụ bởi API server hiện tại.
+# List APIs and resources served by the current API server.
 kubectl api-versions
 kubectl api-resources
 
-# Xem version phục vụ/lưu trữ của một CRD cụ thể.
-kubectl get crd CRD_NAME -o yaml  # Thay CRD_NAME bằng tên CRD thực tế.
+# Inspect served/stored versions of a specific CRD.
+kubectl get crd CRD_NAME -o yaml  # Replace CRD_NAME with the actual CRD name.
 
-# Tham khảo các API aggregation và điều kiện Available.
+# Check API aggregation services and Available conditions.
 kubectl get apiservices -o wide
 
-# Với cluster có quyền đọc /metrics, tìm dấu vết request API cũ.
+# On clusters with /metrics read permission, look for traces of old API requests.
 kubectl get --raw /metrics | grep '^apiserver_requested_deprecated_apis'
 ```
 
-Metric `apiserver_requested_deprecated_apis` (nếu được phơi bày) là **tín hiệu phát hiện**, không phải một danh sách tuyệt đối: dữ liệu phụ thuộc khoảng thời gian quan sát, API server được hỏi, quyền truy cập metrics và việc client có phát request trong khoảng đó hay không. Đối chiếu với audit log, manifest trong GitOps, inventory CRD/operator và các công cụ quét API deprecated (nếu tổ chức sử dụng). Trên managed Kubernetes, có thể có dashboard/insight về deprecated API do provider cung cấp.
+The `apiserver_requested_deprecated_apis` metric (if exposed) is a **detection signal**, not an exhaustive list: the data depends on the observation window, which API server was queried, metrics access permissions, and whether clients made requests during that window. Cross-check with audit logs, GitOps manifests, CRD/operator inventories, and deprecated-API scanning tools (if used by the organization). On managed Kubernetes, provider-supplied deprecated API dashboards/insights may be available.
 
-Đặc biệt chú ý **conversion webhook** của CRD và **admission webhook**: nếu webhook không sẵn sàng, sai chứng chỉ hoặc chưa hỗ trợ bản đích, việc tạo/cập nhật resource có thể bị chặn. Kiểm tra cả `storedVersions` trong `.status` và chiến lược migration dữ liệu cho CRD; xóa version khỏi schema trước khi chuyển dữ liệu có thể gây lỗi truy cập tài nguyên cũ.
+Pay special attention to CRD **conversion webhooks** and **admission webhooks**: if a webhook is unavailable, has an invalid certificate, or does not yet support the target version, creating/updating resources can be blocked. Also check `storedVersions` in `.status` and the data migration strategy for CRDs; removing a version from the schema before migrating data can cause errors accessing older resources.
 
-### Version skew: so sánh theo cặp, không theo cảm tính
+### Version Skew: Compare Pairwise, Not by Intuition
 
-Chính sách **version skew** quy định mức chênh phiên bản được hỗ trợ giữa các thành phần. Khi đánh giá bản đích, cần xem **bảng chính thức áp dụng cho chính phiên bản đó** và hình thái cluster (một hay nhiều API server), đặc biệt với các cặp:
+The **version skew** policy defines the supported version difference between components. When evaluating a target version, consult the **official table applicable to that exact version** and the cluster topology (single vs. multiple API servers), especially for these pairs:
 
-- `kube-apiserver` với `kubelet` trên từng node.
-- Các API server với nhau và với `kube-controller-manager` / `kube-scheduler` ở control plane HA.
-- `kube-apiserver` với `kube-proxy` (nếu dùng).
-- `kubectl` với `kube-apiserver`, và riêng công cụ nâng cấp như `kubeadm`.
+- `kube-apiserver` with `kubelet` on each node.
+- API servers with each other and with `kube-controller-manager` / `kube-scheduler` in an HA control plane.
+- `kube-apiserver` with `kube-proxy` (if used).
+- `kubectl` with `kube-apiserver`, and separately upgrade tools such as `kubeadm`.
 
-Không dựa vào câu khái quát như “lệch vài minor là ổn” để cho phép nâng cấp. Trong lúc rolling upgrade, một số API server có thể đang ở phiên bản cũ hơn; điều này làm cửa sổ tương thích với kubelet/kube-proxy hẹp hơn. Bản patch và minor đều cần ghi rõ. Ngoài skew Kubernetes, CNI/CSI/operator có **ma trận hỗ trợ riêng**, không được suy ra tương thích từ version skew của core Kubernetes.
+Do not rely on generalizations like "being off by a couple of minors is fine" to approve an upgrade. During a rolling upgrade, some API servers may still be on an older version; this narrows the compatibility window for kubelet/kube-proxy. Both patch and minor versions must be recorded explicitly. Beyond Kubernetes skew, CNI/CSI/operators have their **own support matrices** and compatibility must not be inferred from core Kubernetes version skew.
 
-Nguồn tham khảo gốc để đối chiếu lúc lập kế hoạch:
+Primary reference sources to cross-check during planning:
 
 - [Kubernetes Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/)
 - [Upgrading a Kubernetes Cluster](https://kubernetes.io/docs/tasks/administer-cluster/cluster-upgrade/)
 - [Kubeadm Upgrade](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/)
 - [Kubernetes API Deprecation Guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/)
 
-Chỉ chốt phương án khi phiên bản nguồn–đích và release note/provider matrix tại thời điểm thực hiện đã được kiểm chứng; bài học này không mặc định một bản Kubernetes cụ thể còn được hỗ trợ.
+Finalize a plan only once the source–target versions and the current release notes/provider matrices have been verified; this lesson does not assume any particular Kubernetes release remains supported.
 
-## 7. Ghi nhận sức khỏe nền và khả năng chịu nâng cấp
+## 7. Recording Baseline Health and Upgrade Readiness
 
-Kiểm kê phiên bản mà bỏ qua tình trạng hiện tại sẽ gây khó phân biệt lỗi cũ với lỗi do nâng cấp. Trước thay đổi, chụp baseline về node, Pod, API, mạng, DNS, storage, monitoring và khả năng evict workload.
+Inventorying versions while ignoring current health makes it hard to distinguish pre-existing issues from upgrade-induced failures. Before making changes, capture a baseline for nodes, Pods, the API, networking, DNS, storage, monitoring, and workload eviction capacity.
 
 ```bash
-# Tình trạng node và Pod của các namespace.
+# Node and Pod status across namespaces.
 kubectl get nodes
 kubectl get pods -A -o wide
 
-# Sự kiện gần đây và các workload chưa chạy bình thường.
+# Recent events and workloads not running normally.
 kubectl get events -A --sort-by=.lastTimestamp
 kubectl get pods -A --field-selector=status.phase=Pending
 
-# Kiểm tra PodDisruptionBudget và autoscaling.
+# Check PodDisruptionBudgets and autoscaling.
 kubectl get pdb -A
 kubectl get hpa -A
 
-# Nếu Metrics Server đã hoạt động và bạn có quyền.
+# If Metrics Server is running and you have permission.
 kubectl top nodes
 ```
 
-Khi rà soát, đối chiếu số replica sẵn sàng, PDB `DISRUPTIONS ALLOWED`, tài nguyên dự phòng, node affinity/anti-affinity, topology spread, local storage, PVC attach và các workload một bản sao. `kubectl drain` ở giai đoạn sau có thể bị chặn bởi PDB hoặc Pod gắn local storage; ngay từ kiểm kê phải xác định những hạn chế này, dù chưa thực hiện drain.
+During review, check ready replica counts, PDB `DISRUPTIONS ALLOWED`, spare capacity, node affinity/anti-affinity, topology spread, local storage, PVC attachments, and single-replica workloads. Later on, `kubectl drain` can be blocked by PDBs or Pods using local storage; these constraints must be identified during inventory even though draining is not performed yet.
 
-Với cluster tự quản lý cần xác nhận khả năng backup và **thử khôi phục** etcd theo quy trình của tổ chức; với cluster managed cần xác nhận tùy chọn backup/restore và cam kết trách nhiệm của provider. Kiểm tra thêm monitoring, alerting, log, runbook rollback/recovery và cửa sổ bảo trì; chỉ có backup file chưa chứng minh khôi phục được.
+For self-managed clusters, confirm etcd backup capability and **restore testing** according to organizational procedures; for managed clusters, confirm provider backup/restore options and responsibility boundaries. Also verify monitoring, alerting, logs, rollback/recovery runbooks, and maintenance windows; merely having a backup file does not prove recoverability.
 
-## 8. Biến số liệu thô thành ma trận tương thích
+## 8. Turning Raw Data into a Compatibility Matrix
 
-Một bản inventory hữu ích phải nối từng phát hiện với **bản đích**, bằng chứng và quyết định. Mẫu sau có thể sao chép vào ticket thay đổi hoặc tài liệu quản trị.
+A useful inventory must tie each finding to the **target version**, evidence, and a decision. The template below can be copied into change tickets or operational documentation.
 
-| Thành phần | Hiện trạng / bằng chứng | Phiên bản đích hoặc yêu cầu | Kết luận | Owner / việc tiếp theo |
+| Component | Current State / Evidence | Target Version or Requirement | Conclusion | Owner / Next Step |
 | --- | --- | --- | --- | --- |
-| Control plane | `kubectl get --raw /version`, provider | Bản Kubernetes mục tiêu và đường nâng cấp hợp lệ | Đạt / Chưa rõ / Chặn | Platform team đối chiếu release channel |
-| Kubelet mỗi node pool | Node API + node image | Skew hợp lệ trong **từng giai đoạn** rolling upgrade | Đạt / Chưa rõ / Chặn | Node team xử lý node lệch phiên bản |
-| Runtime + OS/kernel | Node API, host image | Runtime/OS/kernel được bản đích, CNI hỗ trợ | Đạt / Chưa rõ / Chặn | Infra team xác minh image |
-| CNI / DNS / proxy | Image/chart, cấu hình thực tế | Matrix vendor cho API, dataplane, kernel | Đạt / Chưa rõ / Chặn | Network team lên lịch cập nhật |
-| CSI / snapshot | CSI driver, sidecar, CRD | Matrix storage cho Kubernetes đích | Đạt / Chưa rõ / Chặn | Storage team kiểm thử mount/attach |
-| Ingress / webhook / operator | Workload, Helm, CRD | Bản hỗ trợ API và chứng chỉ hợp lệ | Đạt / Chưa rõ / Chặn | Chủ add-on cập nhật manifest |
-| Deprecated APIs | Audit/metrics, source manifest | Không còn client phụ thuộc API bị loại ở đích | Đạt / Chưa rõ / Chặn | Chủ workload sửa client/chart |
-| Khả năng vận hành | Ready, PDB, backup, giám sát | Đủ năng lực bảo trì và recovery | Đạt / Chưa rõ / Chặn | SRE kiểm chứng runbook |
+| Control plane | `kubectl get --raw /version`, provider | Target Kubernetes version and valid upgrade path | Pass / Unknown / Block | Platform team verifies release channel |
+| Kubelet per node pool | Node API + node image | Valid skew in **every phase** of rolling upgrade | Pass / Unknown / Block | Node team remediates skewed nodes |
+| Runtime + OS/kernel | Node API, host image | Runtime/OS/kernel supported by target and CNI | Pass / Unknown / Block | Infra team verifies images |
+| CNI / DNS / proxy | Image/chart, actual config | Vendor matrix for API, dataplane, kernel | Pass / Unknown / Block | Network team schedules update |
+| CSI / snapshot | CSI driver, sidecars, CRDs | Storage matrix for target Kubernetes | Pass / Unknown / Block | Storage team tests mount/attach |
+| Ingress / webhook / operator | Workloads, Helm, CRDs | API-compatible version and valid certificates | Pass / Unknown / Block | Add-on owner updates manifests |
+| Deprecated APIs | Audit/metrics, source manifests | No clients relying on APIs removed in target | Pass / Unknown / Block | Workload owner updates client/chart |
+| Operability | Ready, PDB, backups, monitoring | Sufficient maintenance and recovery capability | Pass / Unknown / Block | SRE verifies runbook |
 
-**Quy ước đánh giá**:
+**Rating conventions**:
 
-- **Đạt:** đã kiểm tra bằng nguồn đáng tin cậy, có bằng chứng và phù hợp bản đích.
-- **Chưa rõ:** chưa đủ dữ liệu, không truy cập được thành phần, hoặc chưa có xác nhận hỗ trợ từ provider/vendor.
-- **Chặn:** đã phát hiện không tương thích, API bị loại vẫn được dùng, thành phần hỏng, hoặc không đáp ứng điều kiện vận hành bắt buộc.
+- **Pass:** verified against reliable sources, backed by evidence, and compatible with the target version.
+- **Unknown:** insufficient data, component inaccessible, or missing support confirmation from the provider/vendor.
+- **Block:** confirmed incompatibility, removed API still in use, broken component, or unmet mandatory operational prerequisite.
 
-Các mục **Chưa rõ** và **Chặn** phải có owner, hạn giải quyết và tiêu chí xác nhận lại; không mặc định “chưa thấy lỗi” là “đã tương thích”.
+Every **Unknown** and **Block** item must have an owner, due date, and re-verification criteria; never assume "no errors seen yet" means "compatible."
 
-### Ví dụ phân tích tình huống
+### Case Analysis Example
 
-Giả sử một cluster đang chạy Kubernetes `v1.32.x` và dự định lên `v1.33.x` (chỉ là **ví dụ học thuật**, không hàm ý bản này còn được hỗ trợ hiện nay). Có ba node pool, trong đó một pool chạy kubelet `v1.31.x`; CNI đã biết hỗ trợ bản đích nhưng CSI driver chưa có xác nhận, và một webhook sử dụng API sẽ bị bỏ ở phiên bản đích.
+Suppose a cluster is running Kubernetes `v1.32.x` and plans to upgrade to `v1.33.x` (an **academic example only**, not implying this version is currently supported). There are three node pools, one of which runs kubelet `v1.31.x`; the CNI is known to support the target version, but the CSI driver has no confirmation yet, and a webhook uses an API that will be removed in the target version.
 
-Kết luận kiểm kê hợp lý:
+Reasonable inventory conclusions:
 
-1. Ghi tất cả phiên bản patch thực tế và đối chiếu **version skew cho từng bước nâng cấp**, bao gồm trạng thái control plane trong quá trình rolling upgrade. Không suy từ việc node vẫn Ready rằng node sẽ được hỗ trợ sau nâng cấp.
-2. Đánh dấu CSI **Chưa rõ**, yêu cầu nhà cung cấp hoặc tài liệu release chính thức xác nhận khả năng tương thích; chuẩn bị kiểm thử volume attach/mount ở môi trường staging.
-3. Đánh dấu webhook **Chặn**, xác định manifest/controller phát API cũ, nâng cấp hoặc sửa API usage và kiểm chứng bằng thử nghiệm.
-4. Chỉ đề xuất cửa sổ nâng cấp khi mọi mục bắt buộc có kết quả **Đạt** và có kế hoạch xử lý sai lệch/khôi phục được phê duyệt.
+1. Record all actual patch versions and check **version skew for every upgrade step**, including control plane state during the rolling upgrade. Do not infer from a node being Ready that it will remain supported after the upgrade.
+2. Mark CSI as **Unknown**, request compatibility confirmation from the vendor or official release docs; prepare volume attach/mount tests in staging.
+3. Mark the webhook as **Block**, locate the manifests/controllers calling the old API, upgrade or fix API usage, and verify through testing.
+4. Propose an upgrade window only when all mandatory items are **Pass** and an approved remediation/recovery plan is in place.
 
-## 9. Quy trình thực hành gợi ý
+## 9. Recommended Practice Workflow
 
-Một nhóm vận hành có thể thực hiện buổi kiểm kê theo trình tự sau:
+An operations team can conduct an inventory session in the following sequence:
 
-1. **Xác định đích:** ghi cluster/context, môi trường, owner, ngày giờ lấy dữ liệu, cách phân phối Kubernetes và bản đích dự định. Kiểm tra quyền đọc cần thiết; không thay đổi workload.
-2. **Chụp control plane:** ghi version API server, release channel, số replica, thành phần quản lý và tình trạng sẵn sàng. Nếu tự quản lý, đối chiếu `kubeadm`, etcd và tài liệu nâng cấp.
-3. **Quét từng node:** xuất danh sách node, label/pool, kubelet, kube-proxy nếu có, runtime, kernel, OS, kiến trúc, tình trạng Ready và các pool bị thiếu dữ liệu.
-4. **Lập inventory add-on:** đi qua workload ở tất cả namespace, Helm/GitOps, resource CSI/CRD/webhook, bổ sung các add-on managed từ provider và xác nhận ai sở hữu chúng.
-5. **Tìm rủi ro API:** kết hợp deprecation guide, metric/audit log, CRD và manifest; kiểm tra các controller, webhook và chính sách phụ thuộc API cũ.
-6. **Chụp health baseline:** Node/Pod/Service/DNS/storage, PDB, capacity, cảnh báo, backup và khả năng recovery. Ghi những lỗi có sẵn.
-7. **Điền ma trận:** đối chiếu bằng chứng với version skew và compatibility matrix cập nhật; đánh dấu Đạt / Chưa rõ / Chặn, phân công người xử lý và điều kiện kiểm thử lại.
-8. **Review trước thay đổi:** cùng nhóm platform, network, storage và chủ workload xác nhận các điểm chặn đã được xử lý; lưu inventory làm mốc so sánh sau nâng cấp.
+1. **Define the target:** record cluster/context, environment, owner, timestamp of data collection, Kubernetes distribution, and planned target version. Verify necessary read permissions; do not modify workloads.
+2. **Capture control plane:** record API server version, release channel, replica count, managed components, and readiness. If self-managed, check `kubeadm`, etcd, and upgrade documentation.
+3. **Scan every node:** export node list, labels/pools, kubelet, kube-proxy if present, runtime, kernel, OS, architecture, Ready status, and pools missing data.
+4. **Build add-on inventory:** walk through workloads across all namespaces, Helm/GitOps, and CSI/CRD/webhook resources; add provider-managed add-ons and confirm ownership.
+5. **Identify API risks:** combine the deprecation guide, metrics/audit logs, CRDs, and manifests; inspect controllers, webhooks, and policies relying on old APIs.
+6. **Capture health baseline:** Node/Pod/Service/DNS/storage, PDBs, capacity, alerts, backups, and recovery capability. Record pre-existing issues.
+7. **Fill the matrix:** cross-check evidence against version skew and up-to-date compatibility matrices; mark Pass / Unknown / Block, assign owners and re-test conditions.
+8. **Pre-change review:** align with platform, network, storage teams, and workload owners to confirm blockers are resolved; archive the inventory as a post-upgrade comparison baseline.
 
-**Tiêu chí hoàn thành bài thực hành:** có danh sách đủ các node và node pool, danh mục add-on gồm cả thành phần managed, bảng phiên bản hiện tại/đích kèm liên kết bằng chứng, danh sách API có nguy cơ, báo cáo baseline sức khỏe và quyết định **go / no-go** có lý do. Nếu quyền truy cập hoặc tài liệu vendor không đủ, kết quả đúng là **no-go hoặc chờ xác minh**, không phải điền phiên bản ước đoán.
+**Completion criteria for the exercise:** a complete list of nodes and node pools, an add-on catalog including managed components, a current/target version table linked to evidence, a list of at-risk APIs, a health baseline report, and a justified **go / no-go** decision. If access permissions or vendor documentation are insufficient, the right outcome is **no-go or pending verification**, not guessing versions.
 
-## 10. Sai lầm thường gặp và cách phòng tránh
+## 10. Common Pitfalls and How to Avoid Them
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 | --- | --- | --- |
-| Dùng `kubectl version --client` làm phiên bản cluster | Chọn sai đường nâng cấp | Lấy server version qua Kubernetes API và kiểm tra control plane thực tế |
-| Chỉ xem node Ready hoặc một node mẫu | Bỏ sót node pool cũ, taint/cordon, kiến trúc khác | Kiểm kê **tất cả** Node objects và đối chiếu danh mục node provider |
-| Tin rằng `containerd`/Docker đang cài là runtime mà kubelet dùng | Đánh giá sai compatibility CRI | Kiểm tra `containerRuntimeVersion` và endpoint CRI trên host khi cần |
-| Tin version trong chart bằng version app đang chạy | Bỏ qua drift giữa GitOps/Helm và workload | So sánh chart, app version, image tag/digest và trạng thái rollout |
-| Chỉ kiểm tra add-on trong `kube-system` | Bỏ sót ingress, cert-manager, service mesh, operator | Quét mọi namespace và inventory provider-managed add-on |
-| Xem `kubectl api-resources` rồi kết luận không có deprecated API usage | Controller vẫn gọi API bị loại khi nâng cấp | Dùng audit/metrics, quét manifest và release note của client/operator |
-| Bỏ qua webhook, CRD `storedVersions`, CSI sidecars | Lỗi admission, CRD conversion hoặc volume mount | Xác minh ma trận phiên bản, schema và kiểm thử staging |
-| Không lưu baseline và bằng chứng | Khó phân biệt lỗi cũ/mới, khó làm rollback | Ghi timestamp, context, nguồn dữ liệu, kết quả sức khỏe và owner |
+| Using `kubectl version --client` as the cluster version | Choosing the wrong upgrade path | Obtain server version via the Kubernetes API and inspect the actual control plane |
+| Checking only Ready nodes or one sample node | Missing older node pools, taints/cordons, different architectures | Inventory **all** Node objects and cross-check the provider node list |
+| Assuming installed `containerd`/Docker is the runtime kubelet uses | Misjudging CRI compatibility | Check `containerRuntimeVersion` and the CRI endpoint on the host when needed |
+| Assuming chart version equals running app version | Missing drift between GitOps/Helm and workloads | Compare chart, app version, image tag/digest, and rollout status |
+| Inspecting only add-ons in `kube-system` | Missing ingress, cert-manager, service mesh, operators | Scan all namespaces and the provider-managed add-on inventory |
+| Checking `kubectl api-resources` and concluding there is no deprecated API usage | Controllers still call removed APIs after upgrade | Use audit/metrics, scan manifests, and read client/operator release notes |
+| Ignoring webhooks, CRD `storedVersions`, CSI sidecars | Admission failures, CRD conversion errors, or volume mount issues | Verify version matrices, schemas, and staging tests |
+| Not saving baseline and evidence | Hard to distinguish old vs. new issues, hard to execute rollback | Record timestamp, context, data sources, health results, and owners |
 
-## 11. Tự kiểm tra hiểu biết
+## 11. Self-Check Questions
 
-1. Vì sao API server `vX.Y.Z` và toàn bộ node Ready **chưa đủ** để kết luận nâng cấp an toàn?
-2. Nếu `kubectl version --client` cao hơn server một minor, bạn cần kiểm tra thông tin nào trước khi dùng công cụ để quản trị cluster?
-3. Bạn sẽ dùng nguồn nào để xác minh version của một CSI driver do provider quản lý nếu không nhìn thấy Helm release?
-4. Khi metric deprecated API không trả dòng nào, vì sao vẫn phải kiểm tra manifest, CRD và audit log?
-5. Một node pool dùng kernel khác và CNI dựa vào eBPF: ai cần xác nhận compatibility trước khi nâng cấp, và ghi trạng thái thế nào nếu chưa có bằng chứng?
+1. Why are an API server at `vX.Y.Z` and all nodes `Ready` **not enough** to conclude an upgrade is safe?
+2. If `kubectl version --client` is one minor higher than the server, what information must you check before using it to administer the cluster?
+3. What source would you use to verify the version of a provider-managed CSI driver if no Helm release is visible?
+4. When the deprecated API metric returns no rows, why must you still inspect manifests, CRDs, and audit logs?
+5. A node pool uses a different kernel and an eBPF-based CNI: who needs to confirm compatibility before upgrading, and how should the status be recorded if evidence is missing?
 
-Nhớ rằng **kiểm kê là bước ra quyết định dựa trên trạng thái thực tế và chứng cứ**. Danh sách version chỉ có giá trị khi mỗi thành phần quan trọng đều được đối chiếu với bản Kubernetes đích, cách vận hành cluster và ma trận hỗ trợ chính thức của thành phần đó.
+Remember that **inventorying is a decision-making step grounded in actual state and evidence**. A list of versions only has value when every critical component is cross-checked against the target Kubernetes release, the cluster's operational model, and that component's official support matrix.

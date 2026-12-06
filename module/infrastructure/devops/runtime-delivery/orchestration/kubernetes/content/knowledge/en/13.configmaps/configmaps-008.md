@@ -1,30 +1,30 @@
-# Liên kết thay đổi cấu hình với rollout và kiểm tra schema cấu hình ứng dụng
+# Linking Configuration Changes to Rollouts and Validating Application Configuration Schemas
 
-Một Deployment chạy API đang tham chiếu ConfigMap chứa chế độ hoạt động, cổng HTTP và feature flags. Người vận hành đổi cấu hình từ **mode=stable** sang **mode=canary** và chạy **kubectl apply** thành công, nhưng ứng dụng vẫn dùng chế độ stable. Trong lần khác, dữ liệu trong ConfigMap hợp lệ về YAML nhưng ứng dụng không khởi động vì field **port** mang chuỗi **"8080"** thay vì số nguyên **8080**.
+A Deployment running an API references a ConfigMap containing operating mode, HTTP port, and feature flags. An operator changes the config from **mode=stable** to **mode=canary** and runs **kubectl apply** successfully, yet the application still runs in stable mode. Another time, data in the ConfigMap is valid YAML yet the application fails to start because the **port** field contains the string **"8080"** instead of the integer **8080**.
 
-Hai hiện tượng này có nguyên nhân khác nhau:
+These two phenomena have different causes:
 
-1. **Cập nhật ConfigMap không tự làm Deployment rollout.** Đặc biệt, biến môi trường của một container đang chạy không tự thay đổi khi dữ liệu ConfigMap đổi.
-2. **API server xác thực ConfigMap theo schema của Kubernetes, không tự biết schema cấu hình của ứng dụng.** Một JSON string sai về kiểu dữ liệu vẫn có thể được chấp nhận trong **ConfigMap.data**.
+1. **Updating a ConfigMap does not automatically trigger a Deployment rollout.** In particular, environment variables of a running container do not change automatically when ConfigMap data changes.
+2. **The API server validates ConfigMaps against Kubernetes' schema, without knowing the application's own configuration schema.** A JSON string with the wrong field types will still be accepted inside **ConfigMap.data**.
 
-Bài học thuộc chương **ConfigMap** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, kết nối thực hành triển khai Pod, Deployment và Service với networking, lưu trữ, scheduling, RBAC, autoscaling và vận hành an toàn theo **trạng thái mong muốn**. Mục tiêu là liên kết **cấu hình được kiểm tra → bản phát hành có định danh → rollout hoặc reload → xác minh hành vi**.
+This lesson belongs to the **ConfigMap** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module, connecting hands-on Pod, Deployment, and Service deployment with networking, storage, scheduling, RBAC, autoscaling, and safe operations under **desired state**. The goal is linking **validated configuration → identified release → rollout or reload → behavioral verification**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ConfigMap lưu cấu hình ra sao, khác Secret thế nào và vì sao dữ liệu trong ConfigMap cần schema ứng dụng riêng.
-- Phân biệt cách ConfigMap đi vào container bằng **env**, **envFrom**, volume, projected volume và **subPath**.
-- Giải thích vì sao thay **ConfigMap.data** không tự tạo ReplicaSet mới hoặc khởi động lại Pod.
-- Liên kết thay đổi cấu hình với rollout qua **kubectl rollout restart**, Pod template annotation checksum, ConfigMap có tên phiên bản/hash, Helm hoặc Kustomize.
-- Kiểm tra syntax, schema, compatibility và hành vi riêng biệt; không coi server dry-run là kiểm thử cấu hình ứng dụng.
-- Thiết kế Job kiểm tra **candidate config** trước khi cập nhật ConfigMap mà ứng dụng đang dùng.
-- Quan sát Pod UID, rollout revision, readiness, EndpointSlice, logs và metrics để xác nhận thay đổi đã thực sự có hiệu lực.
-- Đưa ra phương án rollback đồng bộ giữa image và config, tránh GitOps drift và phát hành cấu hình nhạy cảm không an toàn.
+- Explain how ConfigMap stores configuration, how it differs from Secrets, and why data inside ConfigMaps requires a separate application schema.
+- Distinguish how ConfigMaps enter containers via **env**, **envFrom**, volumes, projected volumes, and **subPath**.
+- Explain why changing **ConfigMap.data** does not automatically create a new ReplicaSet or restart Pods.
+- Link configuration changes to rollouts via **kubectl rollout restart**, Pod template checksum annotations, version/hash-named ConfigMaps, Helm, or Kustomize.
+- Validate syntax, schema, compatibility, and behavior separately; avoid treating server dry-run as application config testing.
+- Design a Job that validates a **candidate config** before updating the ConfigMap actively used by the application.
+- Observe Pod UID, rollout revisions, readiness, EndpointSlice, logs, and metrics to verify the change actually took effect.
+- Design synchronized rollback across image and config, avoiding GitOps drift and unsafe release of sensitive configuration.
 
-## 2. ConfigMap là gì và những giới hạn cơ bản
+## 2. What Is a ConfigMap and What Are Its Fundamental Limits?
 
-**ConfigMap** là object Kubernetes dùng để lưu **dữ liệu cấu hình không nhạy cảm**, tách khỏi container image. Các giá trị trong **data** là chuỗi; trường **binaryData** nhận dữ liệu nhị phân được mã hóa base64 trong manifest.
+**ConfigMap** is a Kubernetes object used to store **non-sensitive configuration data**, decoupled from container images. Values in **data** are strings; the **binaryData** field accepts binary data base64-encoded in manifests.
 
 ~~~yaml
 apiVersion: v1
@@ -43,36 +43,36 @@ data:
     }
 ~~~
 
-Những điểm cần nhớ:
+Points to remember:
 
-- **ConfigMap.data** là map **string → string**. **RETRY_LIMIT: "3"** vẫn là một chuỗi cho đến khi ứng dụng parse nó.
-- Giá trị **app.json** là **một chuỗi chứa JSON**. Kubernetes không tự xác minh các khóa JSON hoặc business rules.
-- ConfigMap có **namespace**; tham chiếu ConfigMap của Pod thông thường phải ở **cùng namespace**.
-- ConfigMap có giới hạn dữ liệu khoảng **1 MiB**. Không dùng làm file store hay nơi chứa dữ liệu lớn.
-- Không lưu mật khẩu, token, khóa API hay private key trong ConfigMap; dùng Secret và cơ chế quản lý bí mật phù hợp.
-- Thay đổi ConfigMap là thay một API object, không đồng nghĩa tiến trình ứng dụng nhận hoặc áp dụng giá trị mới.
+- **ConfigMap.data** is a **string → string** map. **RETRY_LIMIT: "3"** remains a string until parsed by the application.
+- The **app.json** value is **a string containing JSON**. Kubernetes does not validate JSON keys or business rules.
+- ConfigMaps are **namespaced**; Pod ConfigMap references must normally reside in the **same namespace**.
+- ConfigMaps have a data limit of roughly **1 MiB**. Never use them as a file store or for large data.
+- Never store passwords, tokens, API keys, or private keys in a ConfigMap; use Secrets and appropriate secrets management.
+- Updating a ConfigMap modifies an API object, which does not mean the application process receives or applies the new values.
 
-Nếu một ứng dụng dùng nhiều ConfigMap, phải xác định **chúng có cần đồng bộ phiên bản** hay không. Đổi hai object khác nhau không phải giao dịch atomic duy nhất ở tầng Kubernetes.
+If an application uses multiple ConfigMaps, determine **whether their versions must stay synchronized**. Updating two separate objects is not a single atomic transaction at the Kubernetes layer.
 
-## 3. Hai đường tiêu thụ cấu hình: env và file volume
+## 3. Two Configuration Consumption Paths: Env and File Volumes
 
 ~~~mermaid
 flowchart TD
-    A["ConfigMap trên Kubernetes API server"] --> B{"Pod tiêu thụ thế nào?"}
-    B -->|env / envFrom| C["Snapshot env khi container khởi tạo"]
-    B -->|ConfigMap / projected volume| D["Kubelet cập nhật nội dung file theo thời gian"]
-    C --> E["Container/Pod mới mới nhận giá trị mới"]
-    D --> F["Ứng dụng phải đọc lại và reload"]
-    E --> G["Readiness + metrics + kiểm chứng hành vi"]
+    A["ConfigMap on Kubernetes API server"] --> B{"How does Pod consume it?"}
+    B -->|env / envFrom| C["Env snapshot at container initialization"]
+    B -->|ConfigMap / projected volume| D["Kubelet updates file content over time"]
+    C --> E["Only new containers/Pods receive new values"]
+    D --> F["App must re-read and reload"]
+    E --> G["Readiness + metrics + behavioral verification"]
     F --> G
 ~~~
 
-Cần kiểm tra hai điều khác nhau:
+Two separate checks are needed:
 
-1. **ConfigMap live đã được cập nhật?** Dùng **kubectl get configmap ... -o yaml**.
-2. **Ứng dụng đang chạy đã dùng cấu hình mới?** Xem container env, file nội bộ, log phiên bản cấu hình hoặc endpoint ứng dụng.
+1. **Has the live ConfigMap updated?** Run **kubectl get configmap ... -o yaml**.
+2. **Is the running application using the new configuration?** Inspect container env, internal files, logged config version, or application endpoint.
 
-### 3.1. Biến môi trường: snapshot lúc khởi tạo
+### 3.1. Environment Variables: Snapshot at Initialization
 
 ~~~yaml
 env:
@@ -83,7 +83,7 @@ env:
         key: APP_MODE
 ~~~
 
-Hoặc:
+Or:
 
 ~~~yaml
 envFrom:
@@ -91,11 +91,11 @@ envFrom:
       name: api-settings
 ~~~
 
-Giá trị env được tạo khi container khởi động. Khi ConfigMap đổi từ **APP_MODE=stable** sang **APP_MODE=canary**, tiến trình đang chạy **không tự thấy env mới**. Container mới được tạo sau khi ConfigMap đổi sẽ nhận giá trị tại thời điểm khởi tạo; nhưng đừng dựa vào restart do crash ngẫu nhiên như một phương thức phát hành.
+Env values are populated when the container starts. When the ConfigMap changes from **APP_MODE=stable** to **APP_MODE=canary**, running processes **do not automatically see the new env**. New containers created after the ConfigMap changes receive the value current at initialization; however, never rely on random crash restarts as a release mechanism.
 
-Với **envFrom**, chỉ những key hợp lệ theo quy tắc tên biến môi trường được đưa vào container. Một số key không hợp lệ có thể bị bỏ qua và tạo Event. Nếu key hoặc ConfigMap bắt buộc thiếu, việc khởi tạo container có thể thất bại. Không đặt **optional: true** cho những khóa mà ứng dụng thực sự cần để hoạt động.
+With **envFrom**, only keys valid under environment variable naming rules are injected into the container. Invalid keys can be skipped with an Event emitted. If a required key or ConfigMap is missing, container initialization can fail. Never set **optional: true** on keys the application truly requires to operate.
 
-### 3.2. ConfigMap volume: cập nhật nội dung không đồng nghĩa ứng dụng reload
+### 3.2. ConfigMap Volume: Content Updates Do Not Equal Application Reload
 
 ~~~yaml
 volumes:
@@ -111,13 +111,13 @@ containers:
         readOnly: true
 ~~~
 
-Kubelet có thể cập nhật file projection sau khi ConfigMap thay đổi, nhưng **không tức thì**. Độ trễ phụ thuộc chu kỳ đồng bộ của kubelet và cơ chế cache/watch.
+Kubelet can update projected files after a ConfigMap changes, yet **not instantaneously**. Latency depends on kubelet's sync period and cache/watch mechanisms.
 
-Dù file **/etc/app-config/app.json** đã đổi, ứng dụng đọc file một lần khi startup vẫn dùng bản cũ trong bộ nhớ. Ứng dụng cần tự hỗ trợ reload, đọc lại khi xử lý request hoặc được restart có kiểm soát.
+Even after **/etc/app-config/app.json** updates, an app that reads the file once at startup keeps using the old version in memory. The application must support reload itself, re-read on request, or undergo a controlled restart.
 
-Nếu sử dụng file watcher, phải hiểu cơ chế projected volume thường thay thế dữ liệu qua cấu trúc symlink/atomic writer. Watch trực tiếp inode của file cũ có thể không phát hiện update; thiết kế reload cần được kiểm chứng trên runtime thật.
+If using a file watcher, understand that projected volumes typically swap data via symlink/atomic writer structures. Watching an old file's inode directly can miss updates; reload designs must be tested on the actual runtime.
 
-### 3.3. subPath: không tự nhận cập nhật
+### 3.3. subPath: Does Not Receive Automatic Updates
 
 ~~~yaml
 volumeMounts:
@@ -126,22 +126,22 @@ volumeMounts:
     subPath: app.json
 ~~~
 
-Khi mount ConfigMap bằng **subPath**, container **không nhận cập nhật tự động** tương tự cách mount toàn thư mục. Không thiết kế hot reload dựa trên subPath. Projected volume cũng cần được đánh giá theo semantics của nguồn dữ liệu và cách mount, thay vì giả định mỗi file đều cập nhật ngay.
+When mounting a ConfigMap via **subPath**, the container **does not receive automatic updates** like a full-directory mount does. Never design hot reload around `subPath`. Projected volumes must likewise be evaluated by data source semantics and mount mode rather than assuming every file updates immediately.
 
-### 3.4. Chọn restart hay hot reload
+### 3.4. Choosing Restart vs. Hot Reload
 
-| Cơ chế | Ưu điểm | Rủi ro cần kiểm soát |
+| Mechanism | Advantages | Risks to Control |
 | --- | --- | --- |
-| Env + rollout | Mỗi Pod mới có snapshot rõ ràng, dễ gắn revision | Phải kích hoạt rollout; Pod cũ/mới có thể dùng config khác nhau tạm thời |
-| File volume + hot reload | Có thể đổi config mà không tạo Pod mới | Độ trễ kubelet, watcher, schema, atomic reload, đồng bộ replica |
-| File volume + restart | Ứng dụng đơn giản, đọc file ở startup | Vẫn phải kích hoạt restart đúng lúc |
-| ConfigMap có tên version/hash | Dễ rollback và gắn config với Pod revision | Cần quản lý thứ tự tạo, giữ phiên bản cũ và cleanup |
+| Env + rollout | Every new Pod gets a clear snapshot, easy to tie to revision | Must trigger rollout; old/new Pods may temporarily use different configs |
+| File volume + hot reload | Can change config without creating new Pods | Kubelet latency, watchers, schema, atomic reload, replica sync |
+| File volume + restart | Simple application, reads file at startup | Still must trigger restart at the right time |
+| Version/hash-named ConfigMap | Easy rollback and ties config to Pod revision | Must manage creation order, retain old versions, and clean up |
 
-**Hot reload không mặc nhiên an toàn hơn rollout.** Với cấu hình có cross-field constraints hoặc thay đổi hành vi mạnh, một rollout kiểm soát được readiness có thể dễ audit và rollback hơn.
+**Hot reload is not inherently safer than rollout.** For configurations with cross-field constraints or major behavioral shifts, a readiness-gated rollout can be easier to audit and roll back.
 
-## 4. Vì sao chỉ sửa ConfigMap không tạo Deployment rollout?
+## 4. Why Does Editing Only a ConfigMap Not Trigger a Deployment Rollout?
 
-Deployment controller tạo ReplicaSet revision mới khi **Deployment.spec.template** thay đổi. ConfigMap là object độc lập: nếu Deployment tiếp tục tham chiếu cùng tên **api-settings**, việc đổi dữ liệu ConfigMap không làm Pod template khác đi.
+The Deployment controller creates a new ReplicaSet revision when **Deployment.spec.template** changes. ConfigMap is an independent object: if the Deployment continues referencing the same name **api-settings**, modifying ConfigMap data does not make the Pod template different.
 
 ~~~yaml
 spec:
@@ -154,56 +154,56 @@ spec:
                 name: api-settings
 ~~~
 
-Nếu ConfigMap data đổi nhưng **name vẫn api-settings**:
+If ConfigMap data changes while **name stays api-settings**:
 
-- ConfigMap **resourceVersion** có thể đổi.
-- Deployment **spec.template** vẫn giữ nguyên.
-- Không mặc định có ReplicaSet revision mới.
-- Các Pod đang chạy không tự bị thay thế.
-- Env của tiến trình đang chạy thường giữ giá trị cũ.
+- ConfigMap **resourceVersion** changes.
+- Deployment **spec.template** stays identical.
+- No new ReplicaSet revision is created by default.
+- Running Pods are not automatically replaced.
+- Env vars of running processes generally keep old values.
 
 ~~~mermaid
 flowchart LR
-    C["ConfigMap api-settings: data A -> B"] -. "Không đổi reference" .-> T["Deployment Pod template"]
-    T --> R["Không tự sinh revision mới"]
-    X["Đổi checksum annotation hoặc tên ConfigMap"] --> N["Pod template thay đổi"]
-    N --> Y["Deployment rollout -> Pod mới"]
+    C["ConfigMap api-settings: data A -> B"] -. "Reference unchanged" .-> T["Deployment Pod template"]
+    T --> R["No new revision generated automatically"]
+    X["Change checksum annotation or ConfigMap name"] --> N["Pod template changes"]
+    N --> Y["Deployment rollout -> new Pods"]
 ~~~
 
-**kubectl rollout status** có thể báo Deployment đã hoàn tất rollout cũ dù ứng dụng vẫn dùng dữ liệu config trước đó. Đó không phải bằng chứng cấu hình mới đã được nạp.
+**kubectl rollout status** can report the Deployment completed its old rollout even while the app still uses previous config data. That is not proof the new config was loaded.
 
-## 5. Cách liên kết cấu hình và rollout
+## 5. Ways to Link Configuration and Rollout
 
-### 5.1. Rollout restart thủ công
+### 5.1. Manual Rollout Restart
 
-Sau khi cấu hình được kiểm tra và cập nhật:
+After configuration is validated and updated:
 
 ~~~bash
 kubectl -n production rollout restart deployment/api
 kubectl -n production rollout status deployment/api --timeout=180s
 ~~~
 
-**kubectl rollout restart** sửa annotation ở **Pod template**, kích hoạt rollout tạo Pod mới theo chiến lược Deployment. Pod mới dùng ConfigMap hiện hành khi khởi tạo.
+**kubectl rollout restart** updates an annotation on the **Pod template**, triggering a rollout that creates new Pods per the Deployment strategy. New Pods read the active ConfigMap when initializing.
 
-Ưu điểm: đơn giản, dễ làm trong đợt thay đổi nhỏ.
+Pros: simple, easy for small changes.
 
-Nhược điểm: phụ thuộc thao tác vận hành; không tự gắn một bản config bất biến vào revision; GitOps/Helm có thể ghi đè annotation thao tác tay; config có thể đổi trong lúc rollout, khiến Pod mới nhận các snapshot khác nhau.
+Cons: relies on manual operational action; does not bind an immutable config snapshot to a revision; GitOps/Helm can overwrite manual annotations; config might change mid-rollout, causing new Pods to pick up differing snapshots.
 
-### 5.2. Checksum ở Pod template annotation
+### 5.2. Checksum in Pod Template Annotation
 
-Một pipeline có thể tính checksum từ nội dung cấu hình đã render và đặt tại:
+A pipeline can compute a checksum from rendered configuration contents and place it at:
 
 ~~~yaml
 spec:
   template:
     metadata:
       annotations:
-        checksum/config: "gia-tri-sha256-duoc-tinh-tu-cau-hinh"
+        checksum/config: "sha256-value-computed-from-config"
 ~~~
 
-Đây là **giá trị minh họa**, không phải hash thực. Khi checksum đổi, Pod template thay đổi, Deployment rollout. Chỉ đặt annotation ở **Deployment.metadata** mà không thay **spec.template** thì không tự rollout các Pod.
+This is an **illustrative value**, not a real hash. When the checksum changes, the Pod template changes and the Deployment rolls out. Placing the annotation only on **Deployment.metadata** without changing **spec.template** will not roll out Pods.
 
-Ví dụ một đoạn **Helm template**:
+Example **Helm template** snippet:
 
 ~~~yaml
 spec:
@@ -213,18 +213,18 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
 ~~~
 
-Khi chart render ConfigMap khác, checksum thường đổi. Cần đảm bảo hash được tính từ nguồn cấu hình **ứng dụng thực sự dùng**, render ổn định, không bị noise do thứ tự hoặc field không liên quan, và không làm lộ nội dung Secret trong annotation.
+When the chart renders a different ConfigMap, the checksum usually changes. Ensure the hash is computed from the config source **actually used by the app**, renders deterministically without noise from ordering or unrelated fields, and never exposes Secret contents in annotations.
 
-**metadata.resourceVersion không phải checksum nội dung** để lưu trong Git: nó phục vụ API concurrency/watch, không phải định danh config bền vững.
+**metadata.resourceVersion is not a content checksum** to store in Git: it serves API concurrency/watching, not durable config identity.
 
-### 5.3. ConfigMap có phiên bản hoặc hash trong tên
+### 5.3. Version- or Hash-Named ConfigMaps
 
 ~~~text
 api-settings-v1 -> Deployment revision A
 api-settings-v2 -> Deployment revision B
 ~~~
 
-Pod template tham chiếu phiên bản mới:
+Pod template references the new version:
 
 ~~~yaml
 env:
@@ -235,9 +235,9 @@ env:
         key: APP_CONFIG_JSON
 ~~~
 
-Tên tham chiếu đổi làm Pod template đổi và rollout. Giữ ConfigMap v1 đủ lâu cho Pod cũ/rollback; không xóa trước khi xác nhận không còn workload tham chiếu.
+Changing the referenced name changes the Pod template and triggers a rollout. Keep ConfigMap v1 long enough for old Pods/rollbacks; never delete before confirming no workloads still reference it.
 
-Có thể dùng **immutable: true**:
+You can use **immutable: true**:
 
 ~~~yaml
 apiVersion: v1
@@ -250,11 +250,11 @@ data:
   APP_MODE: "canary"
 ~~~
 
-ConfigMap immutable không cho cập nhật **data/binaryData** về sau hoặc đổi ngược về mutable. Nếu cần giá trị mới, tạo tên mới; không xóa và tạo lại cùng tên trong lúc Pod đang dùng nếu chưa đánh giá hệ quả.
+Immutable ConfigMaps disallow later updates to **data/binaryData** or toggling back to mutable. If new values are needed, create a new name; never delete and recreate with the same name while Pods use it without evaluating the consequences.
 
 ### 5.4. Kustomize configMapGenerator
 
-Ví dụ:
+Example:
 
 ~~~yaml
 resources:
@@ -265,26 +265,26 @@ configMapGenerator:
       - APP_CONFIG_JSON=app.json
 ~~~
 
-Đây là **kustomization.yaml**; **deployment.yaml** ban đầu tham chiếu **api-settings**. Kustomize sinh ConfigMap với hậu tố hash và có thể rewrite những reference Kubernetes được hỗ trợ. Khi nội dung **app.json** đổi, tên được sinh đổi, Pod template đổi và rollout khi áp dụng manifest mới:
+This is **kustomization.yaml**; **deployment.yaml** originally references **api-settings**. Kustomize generates the ConfigMap with a hash suffix and rewrites supported Kubernetes references. When **app.json** changes, the generated name changes, the Pod template changes, and applying the new manifest triggers a rollout:
 
 ~~~bash
 kubectl kustomize ./app
 kubectl apply -k ./app
 ~~~
 
-Nếu bật **disableNameSuffixHash: true**, việc đổi data không còn tự đổi tên ConfigMap; phải dùng cơ chế khác để kích hoạt rollout. Cần kiểm tra output render, thứ tự apply và cleanup các ConfigMap cũ.
+If **disableNameSuffixHash: true** is set, changing data no longer changes the ConfigMap name; another rollout trigger must be used. Inspect rendered output, apply ordering, and old ConfigMap cleanup.
 
-## 6. Kubernetes schema không phải schema cấu hình ứng dụng
+## 6. Kubernetes Schema Is Not the Application Configuration Schema
 
-API server kiểm tra object ConfigMap: metadata, trường data/binaryData, kích thước và các ràng buộc Kubernetes. Nó **không biết** rằng ứng dụng yêu cầu:
+The API server validates the ConfigMap object: metadata, data/binaryData fields, size, and Kubernetes constraints. It **does not know** that your application requires:
 
-- **mode** chỉ thuộc **stable** hoặc **canary**.
-- **port** phải là số nguyên **8080** để khớp cấu hình HTTP/Service.
-- **feature_enabled** phải là JSON boolean.
-- Không được thiếu hoặc thêm key ngoài hợp đồng.
-- Hai field phải tương thích nhau hoặc với version của ứng dụng.
+- **mode** to be only **stable** or **canary**.
+- **port** to be integer **8080** matching HTTP/Service configuration.
+- **feature_enabled** to be a JSON boolean.
+- No missing keys or extra unexpected keys outside the contract.
+- Two fields to be mutually compatible or compatible with the application version.
 
-Ví dụ sau có thể **hợp lệ với API server** nhưng sai với ứng dụng:
+The following example is **valid for the API server** yet invalid for the application:
 
 ~~~yaml
 apiVersion: v1
@@ -297,9 +297,9 @@ data:
     {"mode":"canary","port":"8080","feature_enabled":"true"}
 ~~~
 
-Các giá trị **"8080"** và **"true"** trong JSON là chuỗi, không phải integer/boolean.
+The values **"8080"** and **"true"** inside JSON are strings, not integer/boolean.
 
-### 6.1. Một JSON Schema cho ứng dụng
+### 6.1. A JSON Schema for the Application
 
 ~~~json
 {
@@ -323,58 +323,58 @@ Các giá trị **"8080"** và **"true"** trong JSON là chuỗi, không phải 
 }
 ~~~
 
-Ý nghĩa: object có đủ ba key, không có key thừa; mode thuộc tập cho phép; port là integer có giá trị 8080; feature_enabled là boolean. Đây là schema **ứng dụng**, không phải Kubernetes CRD OpenAPI schema.
+Meaning: object has all three required keys and no extra keys; `mode` is in the allowed set; `port` is integer 8080; `feature_enabled` is boolean. This is an **application** schema, not a Kubernetes CRD OpenAPI schema.
 
-### 6.2. Các lớp validation khác nhau
+### 6.2. Different Validation Layers
 
-| Bước | Bắt được lỗi gì? | Không bảo đảm điều gì? |
+| Step | What Errors Does It Catch? | What Does It NOT Guarantee? |
 | --- | --- | --- |
-| YAML/JSON syntax | Cấu trúc parse được | Field nghiệp vụ có kiểu đúng |
-| Kubernetes API schema / admission | Object được API chấp nhận | JSON string trong ConfigMap hợp lệ với app |
-| JSON Schema / validator | Key, type, enum, bounds, cross-field constraints cơ bản | External dependency và hiệu năng thực tế |
-| Validation Job | Cấu hình ứng viên chạy được cùng validator/image | Mọi môi trường production hoạt động như test |
-| Integration/smoke test | App thực sự khởi động, phục vụ request cơ bản | Mọi tình huống traffic production |
-| Canary/rollout monitoring | Readiness, error rate, latency, metrics | Không có rủi ro còn lại |
+| YAML/JSON syntax | Parseable structure | Business fields having proper types |
+| Kubernetes API schema / admission | Object accepted by API | JSON string inside ConfigMap is valid for app |
+| JSON Schema / validator | Keys, types, enums, bounds, basic cross-field constraints | External dependencies and runtime performance |
+| Validation Job | Candidate config runs with app's validator/image | Every production environment behaves like test |
+| Integration/smoke test | App actually starts and serves basic requests | All production traffic scenarios |
+| Canary/rollout monitoring | Readiness, error rate, latency, metrics | Zero remaining risk |
 
-**kubectl apply --dry-run=server** kiểm tra request ở API server. Nó **không tự chạy parser/schema validator của ứng dụng**. Cần có bước validate riêng.
+**kubectl apply --dry-run=server** validates the request on the API server. It **does not automatically run the application's parser/schema validator**. A dedicated validation step is required.
 
-### 6.3. Xử lý trường hợp schema đổi giữa hai image
+### 6.3. Handling Schema Changes Between Two Images
 
-Một ConfigMap hợp lệ cho image v2 có thể không hợp lệ cho image v1. Ví dụ thêm field mới khi schema cũ đặt **additionalProperties: false** khiến app cũ từ chối.
+A ConfigMap valid for image v2 may be invalid for image v1. For example, adding a new field when the old schema specifies **additionalProperties: false** causes the old app to reject it.
 
-Quy trình release phải xét:
+The release workflow must consider:
 
-1. Trong rolling update, Pod v1 và v2 có thể cùng tồn tại?
-2. Schema v1 có chấp nhận các key mới không?
-3. Nếu rollback image, config hiện tại có chạy được với image cũ?
-4. Nếu feature flag thay đổi dữ liệu bên ngoài, rollback có còn an toàn?
-5. Validator preflight có dùng **cùng schema/version** với image sắp phát hành không?
+1. During a rolling update, can Pod v1 and v2 coexist?
+2. Does schema v1 accept the new keys?
+3. If rolling back the image, will the current config work with the old image?
+4. If a feature flag mutates external data, is rollback still safe?
+5. Does the preflight validator use the **exact same schema/version** as the image being released?
 
-Một phương án tốt là đóng gói validator hoặc schema version vào image, đồng thời test các tổ hợp config + image phù hợp.
+A good practice is packaging the validator or schema version inside the image and testing appropriate config + image combinations.
 
-## 7. Khi nào validate và ứng dụng xử lý lỗi ra sao?
+## 7. When to Validate and How Applications Handle Errors
 
-**Trước merge:** parse cấu hình, chạy schema validator, kiểm tra key bắt buộc, type, giới hạn, compatibility và test quan trọng.
+**Before merge:** parse configuration, run schema validator, verify required keys, types, bounds, compatibility, and key tests.
 
-**Trước promote:** tạo cấu hình **ứng viên** có định danh riêng, chạy validation Job hoặc test bằng image ứng dụng sắp triển khai. Chỉ promote khi pass.
+**Before promote:** create a uniquely identified **candidate** configuration, run a validation Job or tests using the target application image. Promote only on pass.
 
-**Khi container startup:** validate một lần nữa trước khi trả Ready. Với lỗi bắt buộc, ứng dụng nên **fail fast** thay vì hoạt động trong trạng thái không xác định.
+**At container startup:** validate once more before reporting Ready. For mandatory config errors, the application should **fail fast** rather than running in an undefined state.
 
-**Khi hot reload:** parse và validate toàn bộ bản mới **trước khi** thay thế cấu hình đang dùng. Nếu lỗi, giữ bản hợp lệ cuối cùng, báo metric/log/alert và không áp dụng một nửa cấu hình.
+**During hot reload:** parse and validate the entire new version **before** replacing active configuration. On error, retain the last known good version, emit metric/log/alert, and never apply half a config.
 
-### 7.1. Fail fast khác restart loop do dependency
+### 7.1. Fail Fast Differs from Dependency Restart Loops
 
-Một cấu hình sai cố định sẽ không tự sửa bằng container restart. Nếu image fail fast vì sai schema, Pod có thể vào CrashLoopBackOff; đây là tín hiệu cần sửa **config hoặc image**, không phải tăng liveness failureThreshold vô hạn.
+A permanently invalid configuration will not fix itself via container restarts. If an image fails fast due to invalid schema, the Pod enters CrashLoopBackOff; this is a signal to fix the **config or image**, not to increase liveness `failureThreshold` indefinitely.
 
-Đồng thời, không nên cho **livenessProbe** phụ thuộc trực tiếp database hoặc service bên ngoài chỉ để xác minh cấu hình. Liveness dành cho lỗi nội tại mà restart có thể giải quyết; readiness dành cho khả năng nhận request. Cấu hình được parse hợp lệ nhưng dependency tạm thời lỗi là tình huống khác cần retry/backoff, circuit breaker và quyết định readiness có chủ đích.
+At the same time, avoid making **livenessProbe** depend directly on external databases or services just to verify configuration. Liveness targets internal failures solvable by restarting; readiness targets ability to serve traffic. Validly parsed config hitting a temporary dependency outage is a different case needing retry/backoff, circuit breakers, and intentional readiness decisions.
 
-## 8. Lab: cấu hình ứng viên và validation Job
+## 8. Lab: Candidate Configuration and Validation Job
 
-Lab tạo **ConfigMap app-settings**, **ConfigMap mã kiểm tra**, **Deployment API** và **Service**. Một Job dùng **cùng validator** với ứng dụng để kiểm tra candidate trước khi thay dữ liệu đang phục vụ. Lab chỉ dùng Python standard library, không cần build image.
+This lab creates **ConfigMap app-settings**, **ConfigMap validation code**, **Deployment API**, and **Service**. A Job uses the **same validator** as the app to validate a candidate before modifying live serving data. The lab uses only the Python standard library, needing no image builds.
 
-**Điều kiện:** cluster thử nghiệm, kubectl đã cấu hình, quyền tạo Namespace/ConfigMap/Deployment/Service/Job, node kéo được image **python:3.12-alpine**. Bài lab có một Job cố ý thất bại; không chạy trên production.
+**Prerequisites:** test cluster, configured kubectl, permissions to create Namespace/ConfigMap/Deployment/Service/Job, nodes able to pull **python:3.12-alpine**. The lab includes one Job designed to fail intentionally; do not run on production.
 
-### 8.1. Xác nhận context và namespace
+### 8.1. Verify Context and Namespace
 
 ~~~bash
 kubectl config current-context
@@ -386,9 +386,9 @@ kubectl auth can-i create jobs -n config-lab
 kubectl auth can-i create services -n config-lab
 ~~~
 
-Nếu namespace đã có, xác minh được dành riêng cho bài này; nếu không có quyền tạo Namespace, dùng namespace lab được cấp và sửa tất cả **metadata.namespace** và lệnh **-n**.
+If the namespace already exists, verify it is dedicated to this exercise; if lacking Namespace creation permissions, use an assigned lab namespace and update all **metadata.namespace** fields and **-n** flags.
 
-### 8.2. Tạo file demo.yaml
+### 8.2. Create demo.yaml
 
 ~~~yaml
 apiVersion: v1
@@ -553,16 +553,16 @@ spec:
       protocol: TCP
 ~~~
 
-**Ý nghĩa thiết kế lab:**
+**Lab design notes:**
 
-- **app-settings** chứa cấu hình JSON ban đầu ở mode stable.
-- **app-config-code** chứa **validator.py** dùng chung cho API và Job kiểm thử. Trong hệ thống production nên đóng gói validator vào image có version, không dùng ConfigMap làm nơi phát hành code thực thi.
-- Deployment nhận **APP_CONFIG_JSON qua configMapKeyRef** nên app sử dụng snapshot env.
-- Nếu JSON sai schema, chương trình ghi **CONFIG_INVALID**, thoát **42**, không mở HTTP server.
-- Nếu hợp lệ, chương trình trả nội dung đã nạp ở đường dẫn **/**, có **/livez** và **/readyz** cho probes.
-- Không cần hostPath, privileged hoặc quyền Kubernetes API bên trong Pod. Resources nhỏ và security context có hạn chế phù hợp lab.
+- **app-settings** holds initial JSON configuration in stable mode.
+- **app-config-code** holds **validator.py** shared by the API and validation Job. In production systems, package validators in versioned images rather than using ConfigMaps to distribute executable code.
+- Deployment receives **APP_CONFIG_JSON via configMapKeyRef**, so the app uses an env snapshot.
+- If JSON fails schema validation, the program prints **CONFIG_INVALID**, exits **42**, and does not start the HTTP server.
+- If valid, the program serves loaded settings at **/**, with **/livez** and **/readyz** for probes.
+- Requires no hostPath, privileged mode, or Kubernetes API permissions inside the Pod. Minimal resources and restricted security context suit the lab.
 
-### 8.3. Kiểm tra và triển khai baseline
+### 8.3. Validate and Deploy Baseline
 
 ~~~bash
 kubectl apply --dry-run=server -f demo.yaml
@@ -571,7 +571,7 @@ kubectl -n config-lab rollout status deployment/app-demo --timeout=180s
 kubectl -n config-lab get pods -l 'app.kubernetes.io/name=app-config-demo' -o wide
 ~~~
 
-Ghi lại Pod UID:
+Record the Pod UID:
 
 ~~~bash
 kubectl -n config-lab get pods \
@@ -579,18 +579,18 @@ kubectl -n config-lab get pods \
   -o jsonpath='{range .items[*]}{.metadata.name}{" UID="}{.metadata.uid}{"\n"}{end}'
 ~~~
 
-Đọc cấu hình **từ ứng dụng**, không chỉ ConfigMap:
+Read configuration **from the application**, not just the ConfigMap:
 
 ~~~bash
 kubectl -n config-lab exec deployment/app-demo -c api -- \
   python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8080/").read().decode())'
 ~~~
 
-Kỳ vọng nhận JSON **mode=stable**, **port=8080**, **feature_enabled=false**. Nếu Pod chưa Ready, kiểm tra **describe pod**, Events và logs trước khi tiếp tục.
+Expected JSON: **mode=stable**, **port=8080**, **feature_enabled=false**. If the Pod is not Ready, check **describe pod**, Events, and logs before continuing.
 
-### 8.4. Tạo candidate có schema sai mà chưa ảnh hưởng app live
+### 8.4. Create a Schema-Invalid Candidate Without Affecting the Live App
 
-Lưu **candidate.yaml**:
+Save **candidate.yaml**:
 
 ~~~yaml
 apiVersion: v1
@@ -642,7 +642,7 @@ spec:
             name: app-config-code
 ~~~
 
-**port** đang là chuỗi **"8080"**, cố ý sai với yêu cầu integer.
+**port** is string **"8080"**, intentionally violating the integer requirement.
 
 ~~~bash
 kubectl apply --dry-run=server -f candidate.yaml
@@ -653,13 +653,13 @@ kubectl -n config-lab logs job/app-config-check-v2
 kubectl -n config-lab describe job app-config-check-v2
 ~~~
 
-Kỳ vọng server dry-run chấp nhận object, nhưng **validation Job báo CONFIG_INVALID**, exit code 42 rồi Failed. Nếu Job không tạo Pod vì quota hoặc image pull, cần xem Events để không gán nhầm lỗi hạ tầng thành lỗi schema.
+Expected: server dry-run accepts the object, yet the **validation Job reports CONFIG_INVALID**, exits with code 42, and enters Failed. If the Job fails to create a Pod due to quota or image pull, inspect Events so infrastructure errors are not misattributed to schema errors.
 
-Quan trọng: **ConfigMap app-settings và Pod API live vẫn giữ stable**. Candidate sai được kiểm tra tách biệt, không được đưa tới workload đang phục vụ.
+Crucially: **ConfigMap app-settings and live API Pod remain stable**. The invalid candidate was caught in isolation and never reached the serving workload.
 
-### 8.5. Sửa candidate và chạy validation mới
+### 8.5. Fix the Candidate and Run a New Validation
 
-Trong **candidate.yaml**, sửa dữ liệu thành:
+In **candidate.yaml**, fix the data to:
 
 ~~~yaml
 data:
@@ -667,7 +667,7 @@ data:
     {"mode":"canary","port":8080,"feature_enabled":true}
 ~~~
 
-Job Failed cũ không tự chạy lại khi ConfigMap candidate đổi. Với môi trường lab, có thể xóa **đúng Job do mình tạo** rồi apply lại:
+The previously Failed Job does not re-run automatically when the candidate ConfigMap changes. In the lab environment, delete **only the Job you created** and re-apply:
 
 ~~~bash
 kubectl -n config-lab delete job app-config-check-v2 --wait=true
@@ -678,17 +678,17 @@ kubectl -n config-lab wait --for=condition=complete \
 kubectl -n config-lab logs job/app-config-check-v2
 ~~~
 
-Kỳ vọng **CONFIG_VALID**, Job **Complete**. Trong pipeline production, thường tạo Job tên riêng cho từng candidate/revision để giữ lịch sử audit, thay vì xóa Job kiểm tra cũ.
+Expected: **CONFIG_VALID**, Job **Complete**. In production pipelines, create a uniquely named Job per candidate/revision to preserve audit history instead of deleting old check Jobs.
 
-### 8.6. Promote ConfigMap, chứng minh ứng dụng vẫn dùng env cũ
+### 8.6. Promote ConfigMap, Proving the Application Still Uses Old Env
 
-Sau khi candidate đã pass, sửa **APP_CONFIG_JSON** của **ConfigMap app-settings trong demo.yaml** từ stable sang đúng JSON canary đã validate. Không sửa Deployment Pod template:
+Once the candidate passes, update **APP_CONFIG_JSON** of **ConfigMap app-settings in demo.yaml** from stable to the exact validated canary JSON. Do not edit the Deployment Pod template:
 
 ~~~json
 {"mode":"canary","port":8080,"feature_enabled":true}
 ~~~
 
-Kiểm tra rồi cập nhật:
+Review and update:
 
 ~~~bash
 kubectl diff -f demo.yaml
@@ -698,20 +698,20 @@ kubectl -n config-lab get configmap app-settings \
   -o jsonpath='{.data.APP_CONFIG_JSON}{"\n"}'
 ~~~
 
-**kubectl diff** có thể trả exit code 1 khi có khác biệt dự kiến; phân biệt với lỗi thật.
+**kubectl diff** may return exit code 1 when expected diffs exist; distinguish that from real errors.
 
-Đọc API đang chạy:
+Query the running API:
 
 ~~~bash
 kubectl -n config-lab exec deployment/app-demo -c api -- \
   python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8080/").read().decode())'
 ~~~
 
-Kỳ vọng kết quả **vẫn stable**, vì env của container cũ là snapshot. **Pod UID và Deployment Pod template** không tự đổi khi chỉ cập nhật ConfigMap.
+Expected result: **still stable**, because the old container's env is a snapshot. **Pod UID and Deployment Pod template** do not change when only the ConfigMap updates.
 
-Trong production quan trọng, cân nhắc **ConfigMap versioned** để không phải sửa dữ liệu đang có khả năng được nhiều Pod/consumer dùng trực tiếp.
+In critical production environments, consider **versioned ConfigMaps** so you do not directly mutate data potentially consumed by multiple Pods/consumers.
 
-### 8.7. Rollout Deployment để ứng dụng nhận canary
+### 8.7. Roll Out the Deployment So the App Picks Up Canary
 
 ~~~bash
 kubectl -n config-lab rollout restart deployment/app-demo
@@ -719,7 +719,7 @@ kubectl -n config-lab rollout status deployment/app-demo --timeout=180s
 kubectl -n config-lab get pods -l 'app.kubernetes.io/name=app-config-demo' -o wide
 ~~~
 
-Kiểm tra ứng dụng sau rollout:
+Verify the application after rollout:
 
 ~~~bash
 kubectl -n config-lab exec deployment/app-demo -c api -- \
@@ -729,11 +729,11 @@ kubectl -n config-lab get endpointslices \
   -l 'kubernetes.io/service-name=app-demo' -o yaml
 ~~~
 
-Kỳ vọng API trả **mode=canary** và **feature_enabled=true**, Pod mới có **UID mới** và EndpointSlice phản ánh Pod Ready phù hợp. Nếu rollout thất bại, đọc logs, container exit code, Events và Deployment conditions, không chỉ lặp lại rollout restart.
+Expected: API returns **mode=canary** and **feature_enabled=true**, the new Pod has a **new UID**, and EndpointSlice reflects the Ready Pod properly. If rollout fails, read logs, container exit codes, Events, and Deployment conditions instead of just repeating rollout restarts.
 
-### 8.8. Rollback và dọn lab
+### 8.8. Rollback and Lab Cleanup
 
-Để trở về stable, sửa **demo.yaml** về JSON stable, validate lại nếu cần, apply ConfigMap rồi rollout restart:
+To return to stable, revert **demo.yaml** back to stable JSON, re-validate if needed, apply the ConfigMap, and run rollout restart:
 
 ~~~bash
 kubectl apply --dry-run=server -f demo.yaml
@@ -742,9 +742,9 @@ kubectl -n config-lab rollout restart deployment/app-demo
 kubectl -n config-lab rollout status deployment/app-demo --timeout=180s
 ~~~
 
-**kubectl rollout undo** của Deployment **không tự khôi phục dữ liệu ConfigMap mutable** đã bị thay đổi: ReplicaSet revision chỉ chứa Pod template, không chứa snapshot ConfigMap.data cũ. Đây là lý do cơ chế config có phiên bản/hash có giá trị đối với rollback.
+Deployment's **kubectl rollout undo** **does not restore mutable ConfigMap data** that was modified: ReplicaSet revisions store only the Pod template, not snapshots of old `ConfigMap.data`. That is why versioned/hash-named configs are valuable for rollbacks.
 
-Dọn đúng các tài nguyên bài lab:
+Clean up only the lab resources:
 
 ~~~bash
 kubectl -n config-lab delete job app-config-check-v2 --ignore-not-found
@@ -755,68 +755,68 @@ kubectl -n config-lab delete configmap app-settings-candidate --ignore-not-found
 kubectl -n config-lab delete configmap app-config-code --ignore-not-found
 ~~~
 
-Chỉ xóa namespace nếu do bạn tạo riêng và chắc chắn không chứa tài nguyên người khác.
+Only delete the namespace if you created it yourself and are sure it contains no resources from others.
 
-## 9. Validation Job còn thiếu những gì?
+## 9. What Does a Validation Job Still Miss?
 
-Validation Job kiểm tra ứng viên bằng **cùng validator** với Deployment, nhưng chưa thể bảo đảm:
+A validation Job tests the candidate using the **same validator** as the Deployment, yet cannot guarantee:
 
-- Dependency ngoài như database/broker/identity service đang sẵn sàng.
-- Runtime/architecture/node security policy ở production giống lab.
-- Feature flag mới không gây lỗi business logic dưới traffic thật.
-- Các replica cũ/mới cùng chạy an toàn trên DB schema hiện hành.
-- Config đã được promote **chính xác giống byte đã validate**.
-- Các settings được ứng dụng reload đồng bộ giữa nhiều Pod.
+- External dependencies like databases/brokers/identity services are available.
+- Production runtime/architecture/node security policies match the lab.
+- A new feature flag won't trigger business-logic errors under real traffic.
+- Old and new replicas can safely coexist against the current DB schema.
+- The promoted config is **byte-for-byte identical to the validated config**.
+- Settings reload synchronously across multiple Pods in the app.
 
-Quy trình đáng tin cậy cần gắn một hash/artefact ID với candidate, test và bản được promote. Nếu sau khi test pass lại sửa thêm dữ liệu, phải validate lại. Với production, ưu tiên dùng **image ứng dụng có chức năng kiểm tra cấu hình** hoặc schema package cùng version, không để validator của release cũ xác nhận release mới.
+A reliable workflow ties a hash/artifact ID across the candidate, test, and promoted artifact. If data is edited after a passing test, re-validate. For production, prefer **the application image itself providing a config-check command** or a matching-version schema package, avoiding letting an old release's validator approve a new release.
 
-## 10. Quy trình hot reload an toàn
+## 10. Safe Hot Reload Workflow
 
-Nếu chọn file volume và ứng dụng hỗ trợ reload, quy trình nên là:
+When choosing file volumes and the app supports reload, the workflow should be:
 
-1. Đọc toàn bộ cấu hình phiên bản mới.
-2. Parse syntax và kiểm tra **required fields, types, enum, bounds, cross-field constraints**.
-3. Kiểm tra compatibility và những tài nguyên cần thiết theo chính sách.
-4. Tạo một cấu trúc cấu hình **mới trong bộ nhớ**; không mutate từng field live khi chưa pass hết.
-5. Hoán đổi cấu hình mới theo cơ chế **atomic/thread-safe**.
-6. Ghi metric/log kết quả reload, config version/hash và lỗi nếu có, không log secrets.
-7. Nếu thất bại, giữ bản hợp lệ cuối cùng và cảnh báo thay vì chạy trạng thái nửa cũ/nửa mới.
+1. Read the entire new configuration version.
+2. Parse syntax and check **required fields, types, enums, bounds, cross-field constraints**.
+3. Verify compatibility and required resources per policy.
+4. Build a **new configuration object in memory**; never mutate live fields one by one before full validation passes.
+5. Swap in the new configuration via an **atomic/thread-safe** mechanism.
+6. Record metrics/logs for reload outcome, config version/hash, and any errors without logging secrets.
+7. On failure, keep the last valid version and alert rather than running in a half-old/half-new state.
 
-Các Pod khác nhau có thể nhìn thấy update file ở thời điểm khác nhau. Nếu hệ thống cần mọi replica chuyển trạng thái đồng bộ, hot reload thuần túy thường chưa đủ; cần thiết kế rollout, compatibility hoặc một giao thức chuyển phiên bản.
+Different Pods may observe file updates at different times. If all replicas must switch state together synchronously, pure hot reload is usually insufficient; design rollouts, compatibility, or a version-transition protocol.
 
-## 11. GitOps, Helm, rollback và phát hành config-only
+## 11. GitOps, Helm, Rollbacks, and Config-Only Releases
 
-Một thay đổi cấu hình là **release hành vi** ngay cả khi image không đổi. Nó có thể tăng connection pool, bật tính năng ghi DB, thay timeout hoặc routing.
+A configuration change is a **behavioral release** even when the image does not change. It can expand connection pools, enable DB writes, or alter timeouts and routing.
 
 ~~~mermaid
 flowchart TD
     A["PR config / schema / app version"] --> B["Validate syntax + schema + compatibility"]
     B --> C{"PASS?"}
-    C -->|Không| X["Chặn phát hành"]
-    C -->|Có| D["Candidate Job / integration test"]
+    C -->|No| X["Block release"]
+    C -->|Yes| D["Candidate Job / integration test"]
     D --> E{"Test PASS?"}
-    E -->|Không| X
-    E -->|Có| F["Tạo ConfigMap version/hash hoặc checksum"]
-    F --> G["Cập nhật Deployment Pod template"]
+    E -->|No| X
+    E -->|Yes| F["Create version/hash ConfigMap or checksum"]
+    F --> G["Update Deployment Pod template"]
     G --> H["RollingUpdate, readiness, SLO"]
-    H --> I{"Đạt yêu cầu?"}
-    I -->|Có| J["Hoàn tất; giữ/cleanup config cũ theo policy"]
-    I -->|Không| K["Rollback cả config và image khi cần"]
+    H --> I{"Meets requirements?"}
+    I -->|Yes| J["Complete; retain/clean up old config per policy"]
+    I -->|No| K["Roll back both config and image when needed"]
 ~~~
 
-Thực hành:
+Practices:
 
-- Sửa **Git/chart values/kustomization** là nguồn desired state, không dựa hoàn toàn vào patch trực tiếp.
-- Render manifest và so **kubectl diff** trước khi apply.
-- Đảm bảo ConfigMap tên mới **tồn tại trước** Pod mới cần nó.
-- Với config-only release rủi ro cao, dùng canary và quan sát metrics như với binary release.
-- Lưu lại image digest, config hash, Git commit và test result để tái hiện.
-- Nếu cần rollback, đảm bảo config v1 còn tồn tại và vẫn tương thích image v1.
-- Giữ các ConfigMap version cũ trong khoảng rollback window; dọn có kiểm soát sau khi xác nhận không còn tham chiếu.
+- Edit **Git/chart values/kustomization** as the desired-state source, rather than relying entirely on direct patches.
+- Render manifests and inspect **kubectl diff** before applying.
+- Ensure any newly named ConfigMap **exists before** new Pods requiring it.
+- For high-risk config-only releases, use canary rollouts and observe metrics just like binary releases.
+- Record image digest, config hash, Git commit, and test results for reproducibility.
+- If rollback is needed, ensure config v1 still exists and remains compatible with image v1.
+- Retain old versioned ConfigMaps during the rollback window; clean up deliberately once zero references remain.
 
-**Đừng dùng metadata.resourceVersion làm định danh cấu hình** giữa môi trường: đó là token phục vụ API concurrency/watch.
+**Never use metadata.resourceVersion as a configuration identifier** across environments: it is an API concurrency/watch token.
 
-## 12. Kiểm chứng rollout và hiệu lực thật của cấu hình
+## 12. Verifying Rollouts and Effective Configuration State
 
 ~~~bash
 kubectl config current-context
@@ -830,49 +830,49 @@ kubectl -n production get endpointslices \
 kubectl -n production get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Cần đối chiếu:
+Cross-check:
 
-- **Pod UID** mới/old, ReplicaSet revision và ownerReferences.
-- Pod template đang tham chiếu **ConfigMap version/name hoặc checksum** nào.
-- Pod **Ready/Available** và EndpointSlice **conditions.ready** có phù hợp không.
-- Ứng dụng báo config version/hash thực sự nạp, không log giá trị bí mật.
-- Smoke test nghiệp vụ phản ánh config mới, không chỉ liveness HTTP 200.
-- Error rate, latency, saturation, business metrics và rollback triggers.
+- New/old **Pod UID**, ReplicaSet revision, and ownerReferences.
+- Which **ConfigMap version/name or checksum** the Pod template references.
+- Whether Pod **Ready/Available** and EndpointSlice **conditions.ready** look healthy.
+- The config version/hash reported as actually loaded by the app, without logging secrets.
+- Business smoke tests reflecting the new config, not merely HTTP 200 liveness.
+- Error rates, latency, saturation, business metrics, and rollback triggers.
 
-Với nhiều replica, Pod cũ và Pod mới có thể cùng tồn tại trong rolling update. Không đọc env của một Pod rồi kết luận toàn bộ Deployment đã đồng bộ khi rollout chưa xong.
+With multiple replicas, old and new Pods coexist during a rolling update. Never read env from one Pod and conclude the whole Deployment is synchronized before rollout finishes.
 
-## 13. Bảo mật và quyền thay đổi ConfigMap
+## 13. Security and ConfigMap Modification Permissions
 
-ConfigMap **không phải Secret**. Lưu token/mật khẩu trong ConfigMap hoặc in toàn bộ config ra logs là rủi ro. Đối với dữ liệu nhạy cảm, dùng Secret và cơ chế secret management, kết hợp RBAC, encryption at rest và rotation theo chính sách.
+ConfigMap is **not a Secret**. Storing tokens/passwords in ConfigMaps or printing full configs to logs is a risk. For sensitive data, use Secrets and secrets management mechanisms, paired with RBAC, encryption at rest, and policy-driven rotation.
 
-Cũng cần kiểm soát quyền **update/patch ConfigMap**, vì người có quyền sửa cấu hình có thể thay đổi hành vi ứng dụng khi Pod restart hoặc hot reload. Nếu ConfigMap chứa **script thực thi** như lab, quyền sửa ConfigMap còn có thể tương đương quyền thay code trong container.
+Also control **ConfigMap update/patch** permissions, because anyone permitted to edit configuration can alter application behavior upon Pod restart or hot reload. If a ConfigMap contains **executable scripts** like in the lab, ConfigMap edit access can equate to replacing code inside the container.
 
-Không cấp RBAC **get/list/watch/update** configmaps trên toàn cluster khi tác vụ chỉ cần quyền đọc vài resource trong một namespace. Automation tự rollout/reload phải có scope và audit rõ ràng.
+Never grant cluster-wide RBAC **get/list/watch/update** on configmaps when a task only needs read access to a few resources in one namespace. Automated rollout/reload tooling must have tight scope and auditing.
 
-## 14. Chẩn đoán các lỗi thường gặp
+## 14. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| ConfigMap đổi nhưng env app vẫn cũ | Snapshot env khi container khởi tạo | Rollout/restart sau validation |
-| File ConfigMap mount cập nhật chậm | Kubelet sync/cache projection | Kiểm tra file, chờ propagation, logs |
-| subPath mount không cập nhật | subPath không nhận auto-update | Đổi cách mount hoặc rollout |
-| File đã đổi nhưng app vẫn dùng bản cũ | App không reload hoặc watcher bỏ lỡ update | Kiểm tra cơ chế reload, event, rollback |
-| YAML API hợp lệ nhưng app crash | Schema JSON/kiểu dữ liệu sai | Validation Job, logs, exit code |
-| CreateContainerConfigError | ConfigMap/key thiếu hoặc namespace sai | Describe Pod, configMapRef, key |
-| CrashLoopBackOff sau config rollout | Fail-fast, runtime error, dependency hoặc memory | logs --previous, lastState, Events |
-| Rollout không Complete | Pod mới không Ready vì config/port/resource | rollout status, Deployment conditions, EndpointSlice |
-| rollout undo vẫn dùng config sai | Mutable ConfigMap không được snapshot bởi ReplicaSet | Revert config hoặc dùng tên version cũ |
-| GitOps đưa annotation restart về trạng thái khác | Thao tác tay ngoài nguồn desired state | Đưa checksum/version vào nguồn Git |
-| Kustomize không rollout sau config change | disableNameSuffixHash hoặc reference không được rewrite | Xem kubectl kustomize render |
-| Helm rollout liên tục khi data không đổi | Hash input/render không ổn định | Chuẩn hóa canonical content và template |
-| Pod mới không tạo được | ConfigMap version mới chưa tồn tại hoặc xóa sớm | Kiểm tra thứ tự apply và retention |
-| Một số Pod stable, số khác canary | Rolling update hoặc reload không đồng bộ | So UID, replica, version/hash |
-| Validation Job PASS nhưng app production lỗi | Validator lệch schema/image hoặc dependency lỗi | So config hash, image, smoke test |
-| ConfigMap immutable không sửa được | immutable=true | Tạo object tên mới, update Pod template |
-| 403 Forbidden | RBAC/Admission policy | kubectl auth can-i, policy và namespace |
-| 409 Conflict | Concurrent update/SSA ownership | Đọc managedFields/resourceVersion, phối hợp manager |
+| ConfigMap changed yet app env stays old | Env snapshot at container initialization | Rollout/restart after validation |
+| Mounted ConfigMap file updates slowly | Kubelet sync/cache projection | Inspect file, wait for propagation, logs |
+| `subPath` mount does not update | `subPath` does not receive auto-updates | Change mount style or roll out |
+| File changed yet app uses old version | App did not reload or watcher missed update | Check reload mechanism, events, rollback |
+| Valid API YAML yet app crashes | Invalid JSON schema/data types | Validation Job, logs, exit code |
+| CreateContainerConfigError | Missing ConfigMap/key or wrong namespace | Describe Pod, configMapRef, key |
+| CrashLoopBackOff after config rollout | Fail-fast, runtime error, dependency, or memory | `logs --previous`, lastState, Events |
+| Rollout does not Complete | New Pod not Ready due to config/port/resources | `rollout status`, Deployment conditions, EndpointSlice |
+| `rollout undo` still uses wrong config | Mutable ConfigMap not snapshotted by ReplicaSet | Revert config or use old version name |
+| GitOps reverts restart annotation | Manual edit outside desired-state source | Move checksum/version into Git source |
+| Kustomize fails to roll out after config change | `disableNameSuffixHash` or un-rewritten reference | Inspect `kubectl kustomize` render |
+| Helm rolls out continuously when data unchanged | Non-deterministic hash input/rendering | Canonicalize content and templates |
+| New Pods fail to be created | New versioned ConfigMap missing or pruned early | Check apply order and retention |
+| Some Pods stable, others canary | Rolling update or asynchronous reload | Compare UIDs, replicas, versions/hashes |
+| Validation Job PASS yet prod app fails | Validator out of sync with image/schema or dependency failure | Compare config hash, image, smoke tests |
+| Immutable ConfigMap cannot be edited | `immutable=true` | Create newly named object, update Pod template |
+| 403 Forbidden | RBAC/Admission policy | `kubectl auth can-i`, policy, and namespace |
+| 409 Conflict | Concurrent update/SSA ownership | Read `managedFields`/`resourceVersion`, coordinate managers |
 
-### 14.1. Một quy trình xác minh ngắn
+### 14.1. A Short Verification Sequence
 
 ~~~bash
 kubectl config current-context
@@ -883,73 +883,73 @@ kubectl -n production describe deployment api
 kubectl -n production get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Nếu Pod bị crash:
+If a Pod crashes:
 
 ~~~bash
 kubectl -n production describe pod <pod-name>
 kubectl -n production logs <pod-name> -c api --previous
 ~~~
 
-**--previous** chỉ có logs khi có container instance trước đó. Đừng tăng liveness threshold hoặc cấp RBAC rộng để che lỗi schema ứng dụng. Phân biệt API validation failure với runtime config failure.
+**--previous** only returns logs if a previous container instance existed. Never raise liveness thresholds or grant broad RBAC to mask application schema errors. Distinguish API validation failures from runtime config failures.
 
-## 15. Checklist phát hành cấu hình production
+## 15. Production Configuration Release Checklist
 
-1. Có chứa dữ liệu nhạy cảm cần chuyển từ ConfigMap sang Secret không?
-2. Schema cấu hình có version cùng image ứng dụng và kiểm tra đầy đủ keys/type/enum/bounds không?
-3. Đã parse JSON/YAML trong ConfigMap **như dữ liệu ứng dụng**, không chỉ xác thực manifest chưa?
-4. Candidate đã được kiểm tra trước khi thay cấu hình live chưa?
-5. Có bằng chứng bytes/hash được promote đúng với candidate đã test không?
-6. Pod nhận config qua env, envFrom, volume hay subPath?
-7. Nếu dùng env, cơ chế trigger rollout/restart là gì?
-8. Nếu dùng volume, ứng dụng có reload atomic, xử lý invalid config và độ trễ không?
-9. Dùng checksum annotation, ConfigMap name hash/version hay trigger thủ công?
-10. Config mới có tương thích cả image cũ và image mới trong rolling update không?
-11. Rollback có phục hồi **cả config và image** không?
-12. ConfigMap phiên bản cũ sẽ được giữ trong bao lâu, ai dọn và khi nào?
-13. Có đủ node capacity, requests/limits, maxSurge/maxUnavailable và readiness cho rollout không?
-14. Đã xác nhận Pod UID, ReplicaSet, EndpointSlice và hành vi nghiệp vụ mới chưa?
-15. GitOps/Helm/Kustomize có phải nguồn desired state nhất quán không?
-16. Quyền cập nhật ConfigMap và automation reloader có RBAC tối thiểu và audit không?
-17. Có metrics/alerts cho lỗi validation, reload, CrashLoopBackOff và giảm availability không?
-18. Đã chạy diff, server dry-run, schema validation, integration test và canary theo mức rủi ro chưa?
+1. Does it contain sensitive data needing migration from ConfigMap to Secret?
+2. Is the config schema versioned with the app image and thoroughly checked for keys/types/enums/bounds?
+3. Was JSON/YAML inside the ConfigMap parsed **as application data**, not just manifest-validated?
+4. Was the candidate validated before modifying live configuration?
+5. Is there proof the promoted bytes/hash match the tested candidate?
+6. Does the Pod consume config via env, envFrom, volume, or `subPath`?
+7. If using env, what triggers the rollout/restart?
+8. If using volumes, does the app support atomic reload, invalid-config handling, and latency?
+9. Using checksum annotation, hashed/versioned ConfigMap names, or manual trigger?
+10. Is the new config compatible with both old and new images during rolling update?
+11. Does rollback restore **both config and image**?
+12. How long are old ConfigMap versions retained, who cleans them up, and when?
+13. Is there sufficient node capacity, requests/limits, maxSurge/maxUnavailable, and readiness for rollout?
+14. Have Pod UID, ReplicaSet, EndpointSlice, and new business behavior been verified?
+15. Are GitOps/Helm/Kustomize a consistent source of desired state?
+16. Do ConfigMap modification permissions and reloader automation have least-privilege RBAC and auditing?
+17. Are there metrics/alerts for validation errors, reload failures, CrashLoopBackOff, and availability drops?
+18. Were diff, server dry-run, schema validation, integration testing, and canary checks run commensurate with risk?
 
-## 16. Các nhầm lẫn phổ biến
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Apply ConfigMap sẽ tự restart Pod” | ConfigMap đổi không tự tạo Deployment revision |
-| “Env trong process sẽ cập nhật theo ConfigMap” | Env thường là snapshot lúc container khởi tạo |
-| “File ConfigMap được cập nhật thì app tự áp dụng” | Ứng dụng cần đọc lại/reload, và propagation có độ trễ |
-| “subPath nhận cập nhật file bình thường” | subPath không tự cập nhật nội dung ConfigMap |
-| “ConfigMap hợp lệ với Kubernetes nghĩa là JSON hợp lệ cho app” | API server không biết schema nghiệp vụ bên trong data |
-| “String 8080 và integer 8080 cùng kiểu” | JSON string và integer là hai kiểu khác nhau |
-| “Đặt checksum ở Deployment.metadata cũng rollout” | Cần đổi **spec.template.metadata.annotations** |
-| “rollout undo khôi phục ConfigMap.data cũ” | ReplicaSet history không chứa snapshot dữ liệu ConfigMap mutable |
-| “Server dry-run là integration test” | Nó không chạy container hoặc validation nghiệp vụ |
-| “Validation Job pass nghĩa production chắc chắn ổn” | Còn runtime, dependency, compatibility, SLO và config promote |
-| “ConfigMap phù hợp để chứa mọi mật khẩu” | Dữ liệu nhạy cảm cần Secret/secrets management |
-| “Immutable ConfigMap thì sửa dữ liệu bằng force được” | Phải tạo ConfigMap tên mới hoặc xử lý lifecycle đúng |
-| “Hot reload luôn tốt hơn rollout” | Hot reload có consistency, watcher và atomicity risks |
+| "Applying a ConfigMap auto-restarts Pods" | ConfigMap changes do not create Deployment revisions |
+| "Process env updates automatically with ConfigMap" | Env is normally a snapshot at container initialization |
+| "Updated ConfigMap file means app applies it automatically" | App must re-read/reload, and propagation has latency |
+| "`subPath` receives file updates normally" | `subPath` does not auto-update ConfigMap contents |
+| "ConfigMap valid for Kubernetes means JSON valid for app" | API server does not know business schemas inside `data` |
+| "String 8080 and integer 8080 are the same type" | JSON string and integer are two distinct types |
+| "Putting checksum on Deployment.metadata triggers rollout" | Must change **spec.template.metadata.annotations** |
+| "`rollout undo` restores old ConfigMap.data" | ReplicaSet history does not snapshot mutable ConfigMap data |
+| "Server dry-run is an integration test" | It does not run containers or business validation |
+| "Passing Validation Job guarantees prod works" | Runtime, dependencies, compatibility, SLOs, and config promotion still matter |
+| "ConfigMap is fine for all passwords" | Sensitive data needs Secrets/secrets management |
+| "Immutable ConfigMap data can be force-edited" | Must create a newly named ConfigMap or handle lifecycle properly |
+| "Hot reload is always better than rollout" | Hot reload brings consistency, watcher, and atomicity risks |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao cập nhật **ConfigMap.data** không tự kích hoạt Deployment rollout?
-2. Env từ **configMapKeyRef** khác volume mount về thời điểm nhận giá trị mới ra sao?
-3. Vì sao mount qua **subPath** không phù hợp nếu cần cập nhật động?
-4. Khi nào nên chọn rollout restart thay vì hot reload file?
-5. Checksum annotation phải nằm ở đâu để làm Pod template thay đổi?
-6. ConfigMap tên có hash giúp audit/rollback chính xác hơn mutable ConfigMap ở điểm nào?
-7. Nếu **disableNameSuffixHash: true** trong Kustomize, điều gì có thể xảy ra khi chỉ thay data?
-8. Kubernetes API validation khác JSON Schema của ứng dụng thế nào?
-9. Vì sao JSON **"port":"8080"** vẫn có thể pass server dry-run nhưng bị validator từ chối?
-10. Trong lab, vì sao cần tạo **candidate ConfigMap** và Job riêng thay vì sửa app-settings ngay?
-11. Nếu validation Job đã Complete nhưng candidate sau đó bị sửa, có thể dùng lại kết quả test không?
-12. Khi promote ConfigMap canary nhưng chưa rollout, vì sao ứng dụng vẫn trả stable?
-13. Vì sao **kubectl rollout undo** không chắc khôi phục JSON stable?
-14. Khi app reload từ volume, làm sao tránh áp dụng một phần cấu hình mới trước khi schema được kiểm tra?
-15. Nếu Pod Ready nhưng behavior chưa đổi, bạn cần xem trường nào và test ở tầng nào?
-16. Vì sao không nên để validator trong ConfigMap được sửa bởi người không có quyền phát hành code production?
-17. Vì sao cần gắn cấu hình với image/schema version trong quá trình rolling update?
-18. Một rollout thành công nhưng tỷ lệ lỗi nghiệp vụ tăng. Cần thực hiện bước xác minh và rollback nào?
+1. Why does updating **ConfigMap.data** not automatically trigger a Deployment rollout?
+2. How does env from **configMapKeyRef** differ from a volume mount regarding when new values take effect?
+3. Why is mounting via **subPath** unsuitable if dynamic updates are required?
+4. When should you choose rollout restart instead of file hot reload?
+5. Where must a checksum annotation reside to cause the Pod template to change?
+6. How do hash-named ConfigMaps make auditing/rollback more accurate than mutable ConfigMaps?
+7. With **disableNameSuffixHash: true** in Kustomize, what can happen when only `data` changes?
+8. How does Kubernetes API validation differ from an application's JSON Schema?
+9. Why does JSON **"port":"8080"** pass server dry-run yet get rejected by the validator?
+10. In the lab, why create a **candidate ConfigMap** and separate Job instead of editing `app-settings` directly?
+11. If a validation Job already Completed yet the candidate is edited afterward, can you reuse the test result?
+12. When promoting the canary ConfigMap before rolling out, why does the app still return stable?
+13. Why might **kubectl rollout undo** fail to restore the stable JSON?
+14. When an app reloads from a volume, how do you avoid applying partial new config before schema checks complete?
+15. If Pods are Ready yet behavior hasn't changed, which fields and layers should you inspect and test?
+16. Why shouldn't a validator inside a ConfigMap be editable by someone lacking permission to release production code?
+17. Why must configuration be tied to image/schema versions during rolling updates?
+18. A rollout succeeded yet business error rates climbed. Which verification and rollback steps must be taken?
 
-**Ghi nhớ:** **Cập nhật ConfigMap và áp dụng cấu hình mới vào ứng dụng là hai việc khác nhau.** Kubernetes không tự validate schema nghiệp vụ trong ConfigMap.data và không tự tạo Deployment revision khi chỉ ConfigMap đổi. Hãy **validate candidate trước**, gắn thay đổi với **Pod template** qua checksum hoặc ConfigMap có phiên bản/hash (hoặc restart có kiểm soát), sau đó kiểm tra **Pod UID, readiness, EndpointSlice, logs, metrics và hành vi ứng dụng** để xác nhận một release cấu hình thực sự an toàn.
+**Key takeaway:** **Updating a ConfigMap and applying new configuration inside an application are two distinct things.** Kubernetes does not validate business schemas inside `ConfigMap.data` and does not create Deployment revisions when only a ConfigMap changes. **Validate candidates beforehand**, bind changes to the **Pod template** via checksums or versioned/hash-named ConfigMaps (or controlled restarts), and verify **Pod UID, readiness, EndpointSlice, logs, metrics, and application behavior** to confirm a configuration release is truly safe.

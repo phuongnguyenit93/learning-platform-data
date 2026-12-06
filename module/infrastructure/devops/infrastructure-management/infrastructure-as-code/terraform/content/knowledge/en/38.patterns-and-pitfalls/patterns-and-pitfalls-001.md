@@ -1,60 +1,60 @@
-# Áp dụng module composition thay cho cây module lồng quá sâu
+# Applying Module Composition Instead of Deeply Nested Module Trees
 
-Terraform module giúp đóng gói resource, input và output thành một giao diện có thể tái sử dụng. Khi một hệ thống lớn dần, các module thường được lồng vào nhau: root gọi platform module, platform gọi foundation module, foundation gọi network module, rồi network lại gọi subnet và route modules. Một mức lồng có thể hữu ích để đóng gói một capability, nhưng cây quá sâu làm luồng dữ liệu, dependency, provider và ownership khó theo dõi.
+Terraform modules encapsulate resources, inputs, and outputs into a reusable interface. As a system grows, modules are often nested inside one another: the root calls a platform module, platform calls a foundation module, foundation calls a network module, and network calls subnet and route modules. One level of nesting can be useful to encapsulate a capability, but an overly deep tree makes data flow, dependencies, providers, and ownership hard to trace.
 
-**Module composition** tổ chức root module thành lớp kết hợp các module theo năng lực. Root gọi các module ngang hàng như network, identity, compute và database; sau đó truyền output của module này thành input của module khác. Mỗi module tập trung vào một trách nhiệm rõ, còn root thể hiện kiến trúc tổng thể và thứ tự phụ thuộc.
+**Module composition** organizes the root module as a layer that combines modules by capability. The root calls peer modules such as network, identity, compute, and database; then it passes outputs from one module as inputs to another. Each module focuses on a clear responsibility, while the root expresses the overall architecture and dependency order.
 
-Mục tiêu không phải xóa mọi module lồng nhau. Một module có thể dùng child module bên trong để triển khai một thành phần phức tạp. Điều cần tránh là tạo nhiều tầng wrapper khiến người đọc phải lần qua nhiều file mới biết resource nào được tạo, dữ liệu đi đâu và module nào sở hữu vòng đời của hạ tầng.
+The goal is not to eliminate all nested modules. A module can still use child modules internally to implement a complex component. What should be avoided is creating multiple wrapper layers that force readers to trace through many files just to see which resources are created, where data flows, and which module owns the infrastructure lifecycle.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, bài thuộc chương **Mẫu thiết kế và lỗi thường gặp**. Nội dung trình bày cách nhận diện cây module quá sâu, thiết kế root module như composition layer, định nghĩa input/output contract, truyền provider, giữ dependency graph rõ ràng, chọn state boundary và chuyển đổi cấu trúc cũ an toàn.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, this lesson belongs to the **Patterns and Pitfalls** chapter. The content covers how to identify overly deep module trees, design the root module as a composition layer, define input/output contracts, pass providers, keep the dependency graph clear, choose state boundaries, and migrate legacy structures safely.
 
-## 1. Module composition giải quyết vấn đề nào?
+## 1. What problem does module composition solve?
 
-Một Terraform module là một tập file HCL trong cùng thư mục. Root module là module tại working directory nơi Terraform chạy; các module khác được gọi bằng block `module`.
+A Terraform module is a set of HCL files in the same directory. The root module is the module in the working directory where Terraform runs; other modules are called using `module` blocks.
 
-Module composition là cách kết hợp các module chuyên trách thông qua input và output. Ví dụ, một ứng dụng có thể cần:
+Module composition is the practice of combining specialized modules through inputs and outputs. For example, an application might require:
 
-- Network module tạo VPC/VNet, subnet và security boundary.
-- Identity module tạo role, policy hoặc service account.
-- Compute module tạo instance, cluster hoặc workload.
-- Database module tạo database và quyền kết nối.
-- Observability module tạo log group, metric, alert hoặc dashboard.
+- A network module that creates the VPC/VNet, subnets, and security boundaries.
+- An identity module that creates roles, policies, or service accounts.
+- A compute module that creates instances, clusters, or workloads.
+- A database module that creates the database and connection permissions.
+- An observability module that creates log groups, metrics, alerts, or dashboards.
 
-Root module gọi các thành phần này và truyền giá trị cần thiết giữa chúng. Network công bố subnet IDs; compute nhận các IDs đó. Identity công bố role ARN; compute gắn role vào workload. Database công bố endpoint; application nhận endpoint hoặc secret reference theo contract.
+The root module calls these components and passes the necessary values between them. Network publishes subnet IDs; compute receives those IDs. Identity publishes a role ARN; compute attaches the role to the workload. Database publishes an endpoint; the application receives the endpoint or secret reference according to the contract.
 
-### 1.1. Composition làm rõ trách nhiệm
+### 1.1. Composition clarifies responsibilities
 
-Mỗi module có một ranh giới trách nhiệm và một giao diện công khai:
+Each module has a clear boundary of responsibility and a public interface:
 
-| Module | Trách nhiệm | Ví dụ input | Ví dụ output |
+| Module | Responsibility | Example inputs | Example outputs |
 |---|---|---|---|
-| network | Tạo network và subnet | CIDR, AZ, subnet map | VPC ID, subnet IDs |
-| identity | Tạo workload identity | Tên service, policy scope | Role ARN, service account |
-| compute | Tạo máy hoặc workload | Subnet IDs, role ARN, image | Instance IDs, service name |
-| database | Tạo database | Network ID, subnet IDs, sizing | Endpoint, database ID |
-| observability | Tạo monitoring resources | Resource IDs, labels | Dashboard URL, log group name |
+| network | Creates network and subnets | CIDR, AZ, subnet map | VPC ID, subnet IDs |
+| identity | Creates workload identity | Service name, policy scope | Role ARN, service account |
+| compute | Creates machines or workloads | Subnet IDs, role ARN, image | Instance IDs, service name |
+| database | Creates database | Network ID, subnet IDs, sizing | Endpoint, database ID |
+| observability | Creates monitoring resources | Resource IDs, labels | Dashboard URL, log group name |
 
-Các module không cần biết implementation bên trong nhau. Chúng chỉ cần hiểu contract đầu vào và đầu ra.
+Modules do not need to know each other's internal implementation. They only need to understand the input and output contracts.
 
-### 1.2. Root module là composition layer
+### 1.2. The root module as the composition layer
 
-Root module thể hiện quan hệ giữa các thành phần. Nó là nơi thích hợp để:
+The root module expresses the relationships between components. It is the appropriate place to:
 
-- Chọn module source và version.
-- Cung cấp biến theo môi trường.
-- Kết nối output với input.
-- Chọn provider configuration và alias.
-- Khai báo dependency không thể hiện qua dữ liệu.
-- Công bố output ở cấp stack.
-- Tạo ranh giới state và workflow triển khai.
+- Select module sources and versions.
+- Supply environment-specific variables.
+- Connect outputs to inputs.
+- Choose provider configurations and aliases.
+- Declare dependencies that cannot be expressed through data flow.
+- Publish stack-level outputs.
+- Establish state boundaries and deployment workflows.
 
-Root module vẫn có thể khai báo resource trực tiếp khi resource đó thuộc trách nhiệm của stack. Composition không yêu cầu mọi resource phải được đóng gói thành module riêng.
+The root module can still declare resources directly when those resources belong to the stack's own responsibility. Composition does not require every resource to be wrapped in a separate module.
 
-## 2. Nhận diện cây module lồng quá sâu
+## 2. Identifying overly deep module trees
 
-Cây module sâu thường xuất hiện khi mỗi nhóm resource đều được bọc trong một module nhỏ, rồi module đó lại được bọc trong module khác dù không có giao diện hoặc quy tắc nghiệp vụ mới.
+Deep module trees often emerge when every group of resources is wrapped in a small module, and that module is then wrapped in another module even though no new interface or business rule is introduced.
 
-Ví dụ cấu trúc khó theo dõi:
+Example of a structure that is hard to follow:
 
 ```text
 root
@@ -69,38 +69,38 @@ root
                 └── compute
 ```
 
-Để tìm nơi tạo subnet, người đọc phải lần qua nhiều tầng. Để truyền subnet ID tới compute, giá trị có thể phải đi qua nhiều output/input chỉ để chuyển tiếp.
+To find where a subnet is created, a reader has to trace through multiple layers. To pass a subnet ID to compute, the value may have to travel through several outputs and inputs purely for forwarding.
 
-Các dấu hiệu cần xem xét:
+Signs that warrant review:
 
-- Một giá trị phải đi qua nhiều module chỉ để tới consumer cuối.
-- Module wrapper gần như chỉ khai báo một block `module` và chuyển tiếp toàn bộ biến/output.
-- Root không thể hiện được network, identity, compute và database phụ thuộc nhau thế nào.
-- Provider alias bị khai báo hoặc ánh xạ ở nhiều tầng.
-- Thay đổi một input phải sửa nhiều file chỉ để chuyển tiếp giá trị.
-- Không rõ module nào sở hữu resource và vòng đời của nó.
-- Debug lỗi phải mở nhiều tầng module mới tìm được resource address.
-- Một module chứa nhiều năng lực không liên quan và có nhiều consumer khác nhau.
+- A value must pass through multiple modules just to reach its final consumer.
+- A wrapper module does little more than declare a single `module` block and forward all variables and outputs.
+- The root does not show how network, identity, compute, and database depend on one another.
+- Provider aliases are declared or mapped across multiple layers.
+- Changing one input requires editing many files simply to pass the value through.
+- It is unclear which module owns a resource and its lifecycle.
+- Debugging an error requires opening many module layers just to locate a resource address.
+- A single module contains unrelated capabilities and serves many different consumers.
 
-Không có một con số độ sâu tối đa áp dụng cho mọi hệ thống. Một module lồng một hoặc hai tầng có thể hợp lý khi nó đóng gói một capability nội bộ. Vấn đề nằm ở chi phí hiểu, thay đổi, kiểm thử và vận hành mà các tầng đó tạo ra.
+There is no single maximum depth number that applies to every system. Nesting one or two levels can be reasonable when a module encapsulates an internal capability. The problem lies in the cost of understanding, changing, testing, and operating that those layers introduce.
 
-### 2.1. Phân biệt abstraction hữu ích và wrapper dư thừa
+### 2.1. Distinguishing useful abstractions from redundant wrappers
 
-Một module con hữu ích thường có ít nhất một lý do rõ:
+A useful child module usually has at least one clear reason to exist:
 
-- Đóng gói nhiều resource cùng thực hiện một capability.
-- Bảo vệ invariant hoặc quy tắc cấu hình.
-- Chuẩn hóa input/output cho nhiều stack.
-- Tái sử dụng một cấu trúc có vòng đời độc lập.
-- Che implementation phức tạp bằng contract ổn định.
+- Encapsulating multiple resources that together implement a capability.
+- Enforcing invariants or configuration rules.
+- Standardizing inputs and outputs across multiple stacks.
+- Reusing a structure with an independent lifecycle.
+- Hiding a complex implementation behind a stable contract.
 
-Một wrapper dư thừa thường chỉ chuyển tiếp input/output mà không thêm quy tắc, validation, ownership hoặc giá trị tái sử dụng đáng kể.
+A redundant wrapper typically only forwards inputs and outputs without adding rules, validation, ownership, or meaningful reuse value.
 
-Trước khi thêm module mới, hãy hỏi: nếu bỏ lớp này, consumer có phải biết thêm chi tiết nội bộ hoặc lặp lại logic không? Nếu câu trả lời là không, module đó có thể không cần thiết.
+Before adding a new module, ask: if this layer were removed, would consumers have to know additional internal details or duplicate logic? If the answer is no, that module may be unnecessary.
 
-## 3. Chuyển từ nested tree sang root composition
+## 3. Moving from a nested tree to root composition
 
-Giả sử một module platform đang tạo network và application bên trong:
+Suppose a platform module currently creates both network and application internally:
 
 ```hcl
 module "platform" {
@@ -112,7 +112,7 @@ module "platform" {
 }
 ```
 
-Bên trong platform module, network và application được gọi lồng nhau:
+Inside the platform module, network and application are called in a nested structure:
 
 ```hcl
 module "network" {
@@ -131,7 +131,7 @@ module "application" {
 }
 ```
 
-Cấu trúc này không sai nếu platform là một sản phẩm hoàn chỉnh, có owner và lifecycle riêng. Nhưng nếu root cần kết hợp network với nhiều stack khác, hoặc cần điều khiển riêng module network/application, có thể đưa các module lên cùng một tầng:
+This structure is not wrong if platform is a complete product with its own owner and lifecycle. However, if the root needs to combine the network with other stacks, or control the network and application modules independently, you can lift those modules to the same level:
 
 ```hcl
 module "network" {
@@ -150,13 +150,13 @@ module "application" {
 }
 ```
 
-Root giờ thể hiện trực tiếp quan hệ producer/consumer. Network và application vẫn được đóng gói; chỉ thay đổi nơi kết hợp chúng.
+The root now directly expresses the producer/consumer relationship. Network and application remain encapsulated; only the place where they are composed has changed.
 
-### 3.1. Sơ đồ trước và sau
+### 3.1. Before and after diagram
 
 ```mermaid
 flowchart TD
-    subgraph Before["Cây lồng nhiều tầng"]
+    subgraph Before["Multi-level nested tree"]
         R1["Root"]
         P["Platform"]
         F["Foundation"]
@@ -184,11 +184,11 @@ flowchart TD
     end
 ```
 
-Sơ đồ sau cho thấy các module chuyên trách được gọi từ cùng một root; các mũi tên biểu diễn dependency qua output/input. Đây là dependency giữa các module, không phải thứ tự gọi thủ công.
+The second diagram shows specialized modules called from the same root; the arrows represent dependencies via outputs and inputs. These are dependencies between modules, not a manual invocation order.
 
-## 4. Thiết kế root module và thư mục theo stack
+## 4. Designing the root module and stack directories
 
-Một cấu trúc dễ hiểu có thể tách reusable modules khỏi root configurations:
+A clear directory layout separates reusable modules from root configurations:
 
 ```text
 terraform/
@@ -222,13 +222,13 @@ terraform/
         └── terraform.tfvars
 ```
 
-Mỗi thư mục stack là một root module độc lập. Nếu development và production dùng chung topology, chúng có thể gọi cùng reusable modules nhưng truyền input khác nhau. Nếu lifecycle hoặc quyền sở hữu khác nhau, có thể tách thành nhiều root/state riêng.
+Each stack directory is an independent root module. If development and production share the same topology, they can call the same reusable modules while passing different inputs. If their lifecycles or ownership differ, they can be split into separate roots and states.
 
-Không cần tạo một root module cho mỗi resource. Ranh giới stack nên dựa trên lifecycle, quyền, blast radius, nhịp triển khai và trách nhiệm owner.
+You do not need a root module for every resource. Stack boundaries should be based on lifecycle, permissions, blast radius, deployment cadence, and owner responsibility.
 
-### 4.1. Root module điều phối, child module triển khai
+### 4.1. Root module orchestrates, child modules implement
 
-Root module nên dễ đọc như bản đồ kiến trúc:
+The root module should read like an architecture map:
 
 ```hcl
 module "network" {
@@ -262,33 +262,33 @@ module "database" {
 }
 ```
 
-Các module được khai báo ngang hàng. Terraform tự xây dựng dependency graph từ các expression tham chiếu output. Application phụ thuộc network và identity; database phụ thuộc network. Network không cần gọi ngược application hoặc database.
+The modules are declared as peers. Terraform automatically builds the dependency graph from expressions referencing outputs. Application depends on network and identity; database depends on network. Network does not need to call back into application or database.
 
-### 4.2. Không biến root thành một module khổng lồ
+### 4.2. Do not turn the root into a monolithic module
 
-Composition không có nghĩa root phải chứa mọi resource. Root nên tập trung vào wiring và những resource thật sự thuộc stack. Resource group có logic, lifecycle hoặc contract riêng nên nằm trong child module.
+Composition does not mean the root must contain every resource directly. The root should focus on wiring and the resources that truly belong to the stack. Resource groups with distinct logic, lifecycles, or contracts belong in child modules.
 
-Nếu root có hàng trăm block resource, nhiều logic lặp và nhiều nhóm owner, hãy tách module theo capability. Mục tiêu là giảm coupling mà vẫn giữ được luồng kiến trúc rõ.
+If the root contains hundreds of resource blocks, repeated logic, and multiple owner groups, split modules by capability. The goal is to reduce coupling while preserving a clear architectural flow.
 
-## 5. Định nghĩa input/output contract giữa các module
+## 5. Defining input/output contracts between modules
 
-Input/output là giao diện của module. Contract tốt mô tả ý nghĩa dữ liệu, kiểu, điều kiện hợp lệ và mức độ ổn định.
+Inputs and outputs form a module's interface. A good contract describes data semantics, types, validation conditions, and stability guarantees.
 
-Ví dụ network module:
+Example network module:
 
 ```hcl
 variable "name" {
-  description = "Tên định danh của network stack"
+  description = "Identifier name of the network stack"
   type        = string
 }
 
 variable "cidr_block" {
-  description = "CIDR block của VPC"
+  description = "CIDR block of the VPC"
   type        = string
 }
 
 variable "private_subnets" {
-  description = "Map subnet private theo availability zone"
+  description = "Map of private subnets by availability zone"
   type = map(object({
     cidr_block = string
   }))
@@ -296,33 +296,33 @@ variable "private_subnets" {
 }
 
 output "vpc_id" {
-  description = "VPC ID để module consumer sử dụng"
+  description = "VPC ID for consumer modules"
   value       = aws_vpc.main.id
 }
 
 output "private_subnet_ids" {
-  description = "Map subnet ID theo availability zone"
+  description = "Map of subnet IDs by availability zone"
   value = {
     for az, subnet in aws_subnet.private : az => subnet.id
   }
 }
 ```
 
-Consumer module khai báo input tương ứng:
+The consumer module declares a corresponding input:
 
 ```hcl
 variable "subnet_ids" {
-  description = "Các subnet mà workload được phép sử dụng"
+  description = "Subnets that the workload is allowed to use"
   type        = map(string)
 
   validation {
     condition     = length(var.subnet_ids) > 0
-    error_message = "Cần cung cấp ít nhất một subnet."
+    error_message = "At least one subnet must be provided."
   }
 }
 ```
 
-Root truyền output trực tiếp:
+The root passes the output directly:
 
 ```hcl
 module "application" {
@@ -332,37 +332,37 @@ module "application" {
 }
 ```
 
-Không nên dùng tên biến mơ hồ như `value` hoặc `data`. Dùng tên thể hiện semantics như `private_subnet_ids_by_az` hoặc `workload_role_arn` để người đọc biết dữ liệu đại diện cho điều gì.
+Avoid vague variable names such as `value` or `data`. Use names that convey semantics, like `private_subnet_ids_by_az` or `workload_role_arn`, so readers immediately know what the data represents.
 
-### 5.1. Chọn kiểu dữ liệu theo nhu cầu consumer
+### 5.1. Choose data types based on consumer needs
 
-| Kiểu | Khi phù hợp | Ví dụ |
+| Type | When appropriate | Example |
 |---|---|---|
-| `string` | Một ID, ARN, endpoint hoặc tên | `vpc_id` |
-| `list(string)` | Tập giá trị không cần quan hệ key | `subnet_ids` |
-| `map(string)` | Tập giá trị có key ổn định | Subnet ID theo AZ |
-| `object` | Nhiều thuộc tính thuộc cùng contract | Network interface |
-| `set(string)` | Tập giá trị duy nhất, thứ tự không có ý nghĩa | Danh sách feature flags |
+| `string` | A single ID, ARN, endpoint, or name | `vpc_id` |
+| `list(string)` | A collection of values without key relationships | `subnet_ids` |
+| `map(string)` | A collection of values with stable keys | Subnet ID by AZ |
+| `object` | Multiple attributes belonging to one contract | Network interface |
+| `set(string)` | A set of unique values where order has no meaning | List of feature flags |
 
-Nếu consumer cần biết subnet thuộc AZ nào, map tốt hơn list. Nếu consumer chỉ cần gắn tất cả subnet vào một resource, list có thể đủ.
+If the consumer needs to know which AZ a subnet belongs to, a map is better than a list. If the consumer only needs to attach all subnets to a single resource, a list may suffice.
 
-### 5.2. Không xuất implementation details
+### 5.2. Do not expose implementation details
 
-Output nên công bố những gì consumer cần, không phải toàn bộ resource object. Ví dụ, application cần subnet ID chứ không cần biết network module dùng resource name `aws_subnet.private` hay một module con khác.
+Outputs should publish what consumers need, not entire resource objects. For example, the application needs subnet IDs, not knowledge of whether the network module uses a resource named `aws_subnet.private` or an internal child module.
 
-Giữ contract ổn định cho phép thay đổi implementation mà không phải sửa mọi consumer.
+Keeping contracts stable allows implementation changes without modifying every consumer.
 
-### 5.3. Tránh output chỉ để chuyển tiếp
+### 5.3. Avoid pass-through outputs
 
-Một chuỗi module wrapper có thể có output chỉ nhận từ child module rồi trả nguyên trạng lên parent, sau đó parent lại chuyển tiếp tiếp. Nếu lớp trung gian không cần dùng hoặc kiểm soát giá trị đó, hãy cân nhắc đưa module consumer lên root composition để rút ngắn đường truyền.
+A chain of wrapper modules may have outputs that simply take values from a child module and return them unchanged to the parent, which then forwards them further. If the intermediate layer does not need to use or control that value, consider lifting the consumer module to root composition to shorten the data path.
 
-Tuy nhiên, nếu wrapper thật sự là API công khai của một platform module, việc chuyển tiếp output có thể có chủ đích. Hãy xác định module nào là caller bên ngoài và contract nào cần được giữ.
+However, if the wrapper is genuinely the public API of a platform module, forwarding outputs may be intentional. Identify which module serves external callers and which contracts must be preserved.
 
-## 6. Để Terraform tự suy ra dependency từ output/input
+## 6. Let Terraform infer dependencies from outputs and inputs
 
-Khi module A xuất giá trị và module B nhận giá trị đó làm input, Terraform tạo implicit dependency.
+When module A exports a value and module B accepts that value as an input, Terraform creates an implicit dependency.
 
-Ví dụ:
+Example:
 
 ```hcl
 module "network" {
@@ -376,11 +376,11 @@ module "application" {
 }
 ```
 
-Terraform biết application cần output của network trước khi hoàn thành các thao tác phụ thuộc. Không cần thêm `depends_on` chỉ để lặp lại dependency đã được expression thể hiện.
+Terraform knows that application needs network's output before completing dependent operations. There is no need to add `depends_on` just to repeat a dependency already expressed by references.
 
-### 6.1. Khi nào dùng depends_on ở module?
+### 6.1. When to use depends_on on a module
 
-Có thể có dependency không thể hiện qua input/output, ví dụ một module phải đợi policy attachment hoặc association hoàn tất dù không dùng trực tiếp output của resource đó.
+There can be dependencies not expressed through inputs and outputs, such as a module needing to wait for a policy attachment or association to complete even without directly using an output from that resource.
 
 ```hcl
 module "application" {
@@ -394,21 +394,21 @@ module "application" {
 }
 ```
 
-Chỉ thêm dependency khi có lý do kỹ thuật rõ. Module-level `depends_on` có thể tạo dependency rộng hơn cần thiết, làm giảm parallelism và khiến plan khó hiểu.
+Only add explicit dependencies when there is a clear technical reason. Module-level `depends_on` can create broader dependencies than necessary, reducing parallelism and making plans harder to understand.
 
-Nếu có thể, hãy biểu diễn quan hệ bằng output có ý nghĩa thay vì dùng depends_on như cách che một contract thiếu dữ liệu.
+Whenever possible, express relationships through meaningful outputs rather than using `depends_on` to mask an incomplete data contract.
 
-### 6.2. Không tạo dependency vòng
+### 6.2. Do not create circular dependencies
 
-Một module không nên cần output từ module khác trong khi module kia cũng cần output của nó. Ví dụ network cần compute ID để tạo rule, nhưng compute lại cần subnet ID từ network, có thể tạo vòng dependency.
+A module must not require an output from another module while that other module also requires an output from it. For example, network needing a compute ID to create a rule while compute needs a subnet ID from network can create a dependency cycle.
 
-Tách phần dùng chung thành input hoặc module chuyên trách thứ ba. Ví dụ, security rules có thể được quản lý trong module network/identity riêng với input là các selector ổn định, hoặc root module có thể tạo resource kết nối hai phía sau khi cả hai output đã sẵn sàng.
+Extract shared parts into inputs or a third specialized module. For instance, security rules can be managed in a separate network/identity module taking stable selectors as inputs, or the root module can create the connecting resource after both outputs are ready.
 
-## 7. Quản lý provider ở root và truyền xuống child module
+## 7. Managing providers at the root and passing them to child modules
 
-Provider configuration thường thuộc root module vì root biết region, account, subscription, project và credentials của stack. Child module nên khai báo provider requirement và nhận provider configuration từ caller.
+Provider configuration usually belongs in the root module because the root knows the stack's region, account, subscription, project, and credentials. Child modules should declare provider requirements and receive provider configurations from the caller.
 
-Trong child module, khai báo source và version requirement:
+In a child module, declare source and version requirements:
 
 ```hcl
 terraform {
@@ -421,7 +421,7 @@ terraform {
 }
 ```
 
-Root module cấu hình provider:
+The root module configures the provider:
 
 ```hcl
 provider "aws" {
@@ -429,9 +429,9 @@ provider "aws" {
 }
 ```
 
-Khi child module dùng default provider cùng source, Terraform có thể truyền provider configuration mặc định theo cơ chế inheritance. Với alias hoặc nhiều account/region, truyền rõ provider qua meta-argument `providers`.
+When a child module uses the default provider of the same source, Terraform passes the default provider configuration via inheritance. For aliases or multiple accounts/regions, pass providers explicitly using the `providers` meta-argument.
 
-Ví dụ root có hai cấu hình:
+Example of a root with two configurations:
 
 ```hcl
 provider "aws" {
@@ -453,7 +453,7 @@ module "replication" {
 }
 ```
 
-Child module khai báo các alias mà nó yêu cầu:
+The child module declares the aliases it requires:
 
 ```hcl
 terraform {
@@ -469,66 +469,66 @@ terraform {
 }
 ```
 
-Resource trong child module có thể chỉ rõ provider alias phù hợp. Không đặt provider configuration riêng bên trong reusable child module theo kiểu khiến caller mất khả năng điều phối account/region. Root composition nên là nơi quyết định provider context.
+Resources inside the child module can then specify the appropriate provider alias. Do not place standalone provider configurations inside reusable child modules in a way that prevents callers from coordinating accounts and regions. Root composition should decide the provider context.
 
-### 7.1. Provider alias là một phần của contract vận hành
+### 7.1. Provider aliases are part of the operational contract
 
-Nếu module cần hai account hoặc hai region, hãy ghi rõ alias nào dùng cho source/destination, principal/role tương ứng, region/project, ai cấp credential và resource nào được phép tạo ở mỗi phía.
+If a module needs two accounts or two regions, document which alias is used for source/destination, the corresponding principal/role, region/project, who supplies credentials, and which resources are permitted on each side.
 
-Provider alias không phải secret. Credential thực tế nên được cấp qua environment, workload identity hoặc cơ chế an toàn của runner.
+Provider aliases are not secrets. Actual credentials should be supplied via the environment, workload identity, or secure runner mechanisms.
 
-## 8. Chọn module boundary theo capability và lifecycle
+## 8. Choosing module boundaries by capability and lifecycle
 
-Không nên chia module chỉ theo số lượng resource hoặc file. Hãy nhóm resource có trách nhiệm, thay đổi và vòng đời liên quan.
+Do not split modules purely by resource count or file count. Group resources with related responsibilities, change patterns, and lifecycles.
 
-Một module network có thể sở hữu VPC, subnet, route table và gateway vì chúng cùng tạo network foundation. Một module application có thể sở hữu compute, load balancer attachment và service configuration nếu chúng cùng phục vụ một workload.
+A network module can own the VPC, subnets, route tables, and gateways because together they form the network foundation. An application module can own compute, load balancer attachments, and service configuration if they jointly serve a single workload.
 
-Cần xem xét tách module khi:
+Consider splitting a module when:
 
-- Hai nhóm resource có owner khác nhau.
-- Chúng có nhịp triển khai hoặc cửa sổ bảo trì khác nhau.
-- Một phần cần quyền apply cao hơn phần còn lại.
-- Một phần được tái sử dụng bởi nhiều stack.
-- State chung làm blast radius quá lớn.
-- Module có quá nhiều input không liên quan vì phục vụ nhiều trường hợp khác nhau.
+- Two groups of resources have different owners.
+- They have different deployment cadences or maintenance windows.
+- One part requires higher apply privileges than the rest.
+- One part is reused across multiple stacks.
+- A shared state makes the blast radius too large.
+- A module accumulates too many unrelated inputs because it serves too many distinct use cases.
 
-Ngược lại, tránh tách một resource đơn lẻ thành module chỉ để tạo thêm một tầng. Nếu module không có abstraction hoặc contract có ích, giữ resource ở module hiện tại có thể đơn giản hơn.
+Conversely, avoid wrapping a single resource in a module just to add another layer. If the module provides no useful abstraction or contract, keeping the resource in the current module may be simpler.
 
-### 8.1. Tách composition khỏi state boundary
+### 8.1. Separating composition from state boundaries
 
-Module boundary và state boundary không nhất thiết giống nhau. Nhiều module có thể được compose trong một root module và cùng một state. Ngược lại, hai root module có thể dùng chung reusable module nhưng giữ state riêng.
+Module boundaries and state boundaries do not have to be identical. Multiple modules can be composed in one root module and share a single state. Conversely, two root modules can share a reusable module while keeping separate states.
 
-Quyết định state boundary nên dựa trên lifecycle, owner, quyền đọc state và quyền apply, blast radius, mức độ phụ thuộc giữa stack, nhu cầu triển khai độc lập và cách chia sẻ output.
+State boundary decisions should be based on lifecycle, owner, state read and apply permissions, blast radius, inter-stack coupling, independent deployment needs, and output sharing patterns.
 
-Không tách workspace chỉ vì hai thành phần nằm trong hai module khác nhau. Cũng không gộp hai stack chỉ vì chúng có dependency dữ liệu.
+Do not split workspaces just because two components live in two different modules. Nor should you merge two stacks merely because they have a data dependency.
 
-## 9. Khi các stack có state riêng
+## 9. When stacks have separate states
 
-Khi network và application nằm trong hai root module/workspace khác nhau, root composition không còn trực tiếp truyền `module.network.output`. Cần một contract liên stack.
+When network and application live in separate root modules/workspaces, root composition can no longer directly pass `module.network.output`. A cross-stack contract is needed.
 
-Có thể dùng `terraform_remote_state` nếu consumer được phép đọc state producer. Tuy nhiên, data source này có thể yêu cầu quyền đọc toàn bộ state snapshot, không chỉ các output công bố.
+You can use `terraform_remote_state` if the consumer is permitted to read the producer's state. However, this data source may require permission to read the entire state snapshot, not just the published outputs.
 
-Với nhiều team hoặc ranh giới bảo mật khác nhau, cân nhắc công bố dữ liệu cần thiết qua Parameter Store/secret manager, DNS/service discovery, API nội bộ có authentication, service catalog hoặc kho metadata có schema và quyền truy cập riêng.
+Across different teams or security boundaries, consider publishing required data via Parameter Store/secret manager, DNS/service discovery, an authenticated internal API, a service catalog, or a metadata store with its own schema and access controls.
 
-Chỉ dùng remote state khi quyền truy cập state phù hợp với consumer và tổ chức chấp nhận ranh giới bảo mật đó.
+Only use remote state when state read permissions are appropriate for the consumer and the organization accepts that security boundary.
 
-### 9.1. Không tạo module composition xuyên workspace bằng cách giả lập
+### 9.1. Do not simulate cross-workspace module composition
 
-Một module call chỉ kết hợp module trong cùng root configuration và state context. Không thể gọi một module block trong workspace khác như một child module đang chạy độc lập.
+A module call only composes modules within the same root configuration and state context. You cannot invoke a module block in another workspace as an independently running child module.
 
-Nếu hai stack có state riêng, hãy thiết kế contract chia sẻ rõ ràng và pipeline orchestration riêng. Không dùng file local tạm hoặc biến môi trường không được khai báo để truyền output ngầm.
+If two stacks have separate states, design an explicit sharing contract and separate pipeline orchestration. Do not use temporary local files or undeclared environment variables to pass outputs implicitly.
 
-### 9.2. Quản lý thứ tự phát hành
+### 9.2. Managing release ordering
 
-Nếu application cần network trước khi triển khai, pipeline nên thể hiện thứ tự đó. Khi network output đổi, cần biết consumer nào phải plan lại.
+If application requires network before deployment, the pipeline should express that ordering. When network outputs change, you must know which consumers need to be re-planned.
 
-Ghi nhận owner, contract version và quy trình thông báo breaking change. Remote state read không tự tạo release dependency hoặc bảo đảm consumer được triển khai lại sau producer.
+Document owners, contract versions, and breaking change notification procedures. Reading remote state does not automatically create a release dependency or ensure consumers are redeployed after the producer.
 
-## 10. Version hóa module và kiểm soát thay đổi contract
+## 10. Versioning modules and controlling contract changes
 
-Reusable module nên có version hoặc source reference ổn định. Root module cần chủ động nâng version và review thay đổi.
+Reusable modules should have stable versions or source references. Root modules should intentionally bump versions and review changes.
 
-Ví dụ module registry:
+Example registry module:
 
 ```hcl
 module "network" {
@@ -540,37 +540,37 @@ module "network" {
 }
 ```
 
-Với Git source, có thể pin tag hoặc commit reference đã review. Tránh trỏ production vào branch thay đổi liên tục nếu không có quy trình kiểm soát tương ứng.
+For Git sources, pin reviewed tags or commit references. Avoid pointing production at a continuously changing branch without appropriate change controls.
 
-### 10.1. Thay đổi tương thích và breaking change
+### 10.1. Compatible changes vs. breaking changes
 
-Thường ít phá vỡ consumer hơn khi thêm output mới, thêm input optional có default an toàn, bổ sung validation không loại bỏ input hợp lệ hiện có, hoặc bổ sung resource nội bộ mà không đổi contract.
+Changes are generally less likely to break consumers when adding new outputs, adding optional inputs with safe defaults, adding validations that do not reject existing valid inputs, or modifying internal resources without changing the contract.
 
-Có thể là breaking change khi đổi tên input/output, đổi type (ví dụ list thành map), đổi semantics, xóa output đang được dùng, thay provider alias/quyền mới hoặc thay đổi resource address/lifecycle gây replacement.
+Breaking changes can occur when renaming inputs/outputs, changing types (e.g., list to map), changing semantics, removing outputs still in use, requiring new provider aliases/permissions, or changing resource addresses/lifecycles in ways that trigger replacement.
 
-Ghi release notes, cập nhật version constraint và thử consumer trước khi rollout production.
+Write release notes, update version constraints, and test consumers before rolling out to production.
 
-## 11. Refactor từ cây lồng sâu mà giữ nguyên resource
+## 11. Refactoring from deep trees while preserving resources
 
-Chuyển module từ nested tree lên root composition có thể làm thay đổi resource address trong state dù remote object không đổi.
+Moving a module from a nested tree up to root composition can change resource addresses in state even though the remote objects have not changed.
 
-Ví dụ address cũ:
+Example old address:
 
 ```text
 module.platform.module.network.aws_vpc.main
 ```
 
-Sau khi đưa network thành module ngang hàng:
+After lifting network to a peer module:
 
 ```text
 module.network.aws_vpc.main
 ```
 
-Nếu không có mapping, Terraform có thể xem address cũ bị bỏ và address mới là resource cần tạo. Trước khi apply, kiểm tra plan để bảo đảm không có destroy/create ngoài dự kiến.
+Without a mapping, Terraform may treat the old address as removed and the new address as a resource to be created. Before applying, inspect the plan to ensure there are no unexpected destroy/create actions.
 
-### 11.1. Dùng moved block cho refactor address
+### 11.1. Using moved blocks for address refactoring
 
-Có thể mô tả mapping tại root module:
+You can declare mappings in the root module:
 
 ```hcl
 moved {
@@ -584,106 +584,106 @@ moved {
 }
 ```
 
-Mapping cần phản ánh chính xác address cũ và mới trong từng workspace. Với resource dùng count/for_each, giữ index/key tương ứng. Moved block không di chuyển remote object; nó hướng dẫn Terraform cập nhật địa chỉ quản lý trong state.
+Mappings must accurately reflect old and new addresses in each workspace. For resources using `count` or `for_each`, preserve the corresponding indices or keys. A `moved` block does not move remote objects; it instructs Terraform to update the managed address in state.
 
-### 11.2. Quy trình refactor an toàn
+### 11.2. Safe refactoring workflow
 
-1. Ghi lại workspace, backend và state version hiện tại.
-2. Xác định module/resource address trước refactor.
-3. Thiết kế root composition và contract mới.
-4. Chuyển module call và provider mapping.
-5. Thêm moved block cho các address thực sự đổi.
-6. Chạy plan trong môi trường được phép và review từng action.
-7. Dừng nếu plan đề xuất destroy/recreate ngoài dự kiến.
-8. Kiểm tra output và dependency graph sau refactor.
-9. Rollout lần lượt các workspace theo thứ tự đã thống nhất.
-10. Chỉ xóa moved mapping khi mọi state cần migration đã đi qua giai đoạn chuyển đổi.
+1. Record the current workspace, backend, and state version.
+2. Identify module and resource addresses before refactoring.
+3. Design the new root composition and contracts.
+4. Update module calls and provider mappings.
+5. Add `moved` blocks for addresses that actually change.
+6. Run `plan` in an authorized environment and review every action.
+7. Stop if the plan proposes unexpected destroys or recreations.
+8. Verify outputs and the dependency graph after refactoring.
+9. Roll out across workspaces in an agreed order.
+10. Remove `moved` mappings only after all states requiring migration have completed the transition.
 
-Không dùng state mv hàng loạt để che một refactor chưa có mapping hoặc chưa được review. Nếu cần state command, phải có backup và xác minh address source/destination trước.
+Do not run bulk `state mv` commands to mask an unmapped or unreviewed refactor. If state commands are necessary, take a backup and verify source and destination addresses beforehand.
 
-## 12. Anti-pattern trong module composition
+## 12. Anti-patterns in module composition
 
-| Anti-pattern | Vì sao gây khó khăn | Cách cải thiện |
+| Anti-pattern | Why it causes difficulty | How to improve |
 |---|---|---|
-| Cây module lồng quá sâu | Khó theo dõi input/output và ownership | Đưa module capability lên root composition khi phù hợp |
-| Wrapper chỉ chuyển tiếp mọi biến | Tăng tầng mà không thêm abstraction | Bỏ wrapper hoặc xác định contract thực sự |
-| Module khổng lồ | Nhiều owner, input và lifecycle trộn lẫn | Chia theo capability và lifecycle |
-| Một module cho mỗi resource | Tăng boilerplate và graph phức tạp | Gom resource có trách nhiệm liên quan |
-| Child module tự cấu hình provider | Khó điều phối account/region và credential | Cấu hình provider ở root, truyền xuống |
-| Dùng depends_on cho mọi module | Dependency rộng, giảm parallelism | Truyền output thành input để tạo implicit dependency |
-| Dependency vòng giữa modules | Terraform không thể sắp xếp graph | Tách contract chung hoặc resource kết nối ra root |
-| Output chuyển tiếp qua nhiều tầng | Khó biết producer/consumer thực sự | Rút ngắn đường dữ liệu hoặc giữ façade có chủ đích |
-| Dùng remote state như API công khai | Consumer có thể cần quyền đọc toàn bộ state | Công bố output qua kênh có scope hẹp |
-| Tách module đồng nghĩa tách state | Tạo ranh giới state không cần thiết | Quyết định module và state boundary riêng |
-| Source module không pin version | Kết quả có thể thay đổi ngoài review | Pin version/tag/commit phù hợp |
-| Refactor mà không moved mapping | Plan có thể đề xuất recreate resource | Lập address mapping và review plan |
+| Overly deep module trees | Hard to trace inputs/outputs and ownership | Lift capability modules to root composition where appropriate |
+| Wrappers that merely forward all variables | Adds layers without adding abstraction | Remove the wrapper or define a real contract |
+| Monolithic modules | Multiple owners, inputs, and lifecycles mixed together | Split by capability and lifecycle |
+| One module per resource | Increases boilerplate and graph complexity | Group resources with related responsibilities |
+| Child modules configuring providers themselves | Hard to coordinate accounts/regions and credentials | Configure providers at root and pass them down |
+| Using `depends_on` for every module | Broad dependencies, reduced parallelism | Pass outputs as inputs to create implicit dependencies |
+| Circular dependencies between modules | Terraform cannot order the graph | Extract shared contracts or connecting resources to root |
+| Outputs forwarded across many layers | Hard to know the true producer/consumer | Shorten data paths or maintain an intentional facade |
+| Using remote state as a public API | Consumers may need read access to the entire state | Publish outputs through a narrowly scoped channel |
+| Treating module splits as automatic state splits | Creates unnecessary state boundaries | Decide module and state boundaries independently |
+| Unpinned module sources | Results can change outside review | Pin appropriate versions, tags, or commits |
+| Refactoring without `moved` mappings | Plans may propose recreating resources | Build address mappings and review the plan |
 
-## 13. Kiểm thử module và composition
+## 13. Testing modules and composition
 
-Kiểm thử cần xác nhận cả module riêng lẻ lẫn cách root kết hợp chúng.
+Testing should validate both individual modules and how the root combines them.
 
-### 13.1. Kiểm thử contract của module
+### 13.1. Testing module contracts
 
-Với từng module, kiểm tra required inputs và default, type constraint và validation, output type/semantics, sensitive output, provider alias và module source/version.
+For each module, verify required inputs and defaults, type constraints and validations, output types/semantics, sensitive outputs, provider aliases, and module sources/versions.
 
-### 13.2. Kiểm thử root composition
+### 13.2. Testing root composition
 
-Root configuration cần được kiểm tra để xác nhận:
+The root configuration should be tested to verify that:
 
-- Network output được truyền tới đúng consumer.
-- Identity output được dùng cho đúng workload.
-- Dependency graph không có vòng.
-- Provider mapping đúng account/region.
-- Environment variables và tfvars không bị trộn giữa các stack.
-- Plan không tạo resource duplicate hoặc replacement ngoài ý muốn.
-- Output ở root chỉ công bố giá trị cần thiết.
+- Network outputs are passed to the right consumers.
+- Identity outputs are used by the right workloads.
+- The dependency graph contains no cycles.
+- Provider mappings point to the correct accounts and regions.
+- Environment variables and tfvars are not mixed across stacks.
+- The plan does not create duplicate resources or unintended replacements.
+- Root outputs publish only the values needed.
 
-Có thể dùng `terraform validate`, `terraform test`, plan review và integration test theo môi trường. Không nên coi việc từng child module chạy riêng thành công là bằng chứng root composition đúng.
+You can use `terraform validate`, `terraform test`, plan reviews, and environment-specific integration tests. Do not treat each child module passing in isolation as proof that root composition is correct.
 
-### 13.3. Kiểm thử migration
+### 13.3. Testing migrations
 
-Khi refactor module address, test cần xác nhận plan nhận diện moved resource thay vì tạo mới. Dùng workspace thử nghiệm hoặc state fixture phù hợp, kiểm tra mapping cho resource đơn, count và for_each.
+When refactoring module addresses, tests should confirm that the plan recognizes moved resources rather than creating new ones. Use a test workspace or suitable state fixture to verify mappings for single resources, `count`, and `for_each`.
 
-Sau migration, đối chiếu state address, provider ID và remote object. Không apply nếu plan vẫn đề xuất destroy/create ngoài dự kiến.
+After migration, cross-check state addresses, provider IDs, and remote objects. Do not apply if the plan still proposes unexpected destroy/create actions.
 
-## 14. Quy trình thiết kế module composition
+## 14. Module composition design workflow
 
-1. **Liệt kê capability:** network, identity, compute, database, observability và các phần liên quan.
-2. **Xác định owner/lifecycle:** nhóm nào sở hữu, ai review và phần nào triển khai độc lập.
-3. **Chọn module boundary:** gom resource theo trách nhiệm và contract.
-4. **Thiết kế input/output:** chọn type, semantics, validation và output tối thiểu.
-5. **Xây root composition:** gọi module chuyên trách ở cùng tầng khi có thể.
-6. **Truyền dependency:** nối output producer với input consumer.
-7. **Quản lý provider:** cấu hình ở root và truyền alias cần thiết.
-8. **Chọn state boundary:** dựa trên lifecycle, quyền và blast radius, không dựa riêng vào module boundary.
-9. **Pin module source:** dùng registry version hoặc Git ref ổn định.
-10. **Kiểm tra graph:** tìm dependency vòng và depends_on dư thừa.
-11. **Refactor có mapping:** dùng moved block cho address thay đổi.
-12. **Review plan:** kiểm tra create/update/destroy/replace trước apply.
-13. **Rollout theo stack:** triển khai theo dependency và owner.
-14. **Theo dõi contract:** cập nhật release notes, consumer và version constraint.
+1. **List capabilities:** network, identity, compute, database, observability, and related components.
+2. **Identify owners/lifecycles:** which team owns each part, who reviews it, and which parts deploy independently.
+3. **Choose module boundaries:** group resources by responsibility and contract.
+4. **Design inputs/outputs:** choose types, semantics, validations, and minimal outputs.
+5. **Build root composition:** call specialized modules at the same level when possible.
+6. **Wire dependencies:** connect producer outputs to consumer inputs.
+7. **Manage providers:** configure at the root and pass required aliases.
+8. **Choose state boundaries:** base decisions on lifecycle, permissions, and blast radius—not solely on module boundaries.
+9. **Pin module sources:** use registry versions or stable Git refs.
+10. **Inspect the graph:** check for circular dependencies and redundant `depends_on`.
+11. **Refactor with mappings:** use `moved` blocks for changed addresses.
+12. **Review plans:** inspect create/update/destroy/replace actions before applying.
+13. **Roll out by stack:** deploy according to dependencies and ownership.
+14. **Track contracts:** update release notes, consumers, and version constraints.
 
 ## Checklist
 
-- [ ] Root module thể hiện rõ các capability chính của stack.
-- [ ] Module boundary dựa trên trách nhiệm, lifecycle và contract.
-- [ ] Không có wrapper chỉ chuyển tiếp dữ liệu mà không thêm giá trị.
-- [ ] Không chia module quá nhỏ chỉ để bọc một resource.
-- [ ] Input/output có tên, type, description và validation rõ.
-- [ ] Consumer nhận dữ liệu qua output/input thay vì biến ngầm hoặc file tạm.
-- [ ] Dependency graph được thể hiện bằng expression khi có thể.
-- [ ] `depends_on` chỉ dùng cho dependency không thể biểu diễn bằng dữ liệu.
-- [ ] Không có dependency vòng giữa module.
-- [ ] Provider configuration thuộc root và alias được truyền rõ.
-- [ ] Module source/version được pin và review.
-- [ ] Module boundary được đánh giá riêng với state boundary.
-- [ ] Remote state chỉ được dùng khi quyền truy cập phù hợp.
-- [ ] Refactor address có moved block hoặc migration plan tương ứng.
-- [ ] Plan không có destroy/recreate ngoài dự kiến.
-- [ ] Đã kiểm thử từng module và root composition.
-- [ ] Có owner và quy trình phát hành khi contract thay đổi.
+- [ ] Root module clearly shows the main capabilities of the stack.
+- [ ] Module boundaries are based on responsibility, lifecycle, and contracts.
+- [ ] No wrappers exist solely to pass data through without adding value.
+- [ ] Modules are not over-split just to wrap a single resource.
+- [ ] Inputs/outputs have clear names, types, descriptions, and validations.
+- [ ] Consumers receive data via outputs/inputs rather than implicit variables or temporary files.
+- [ ] The dependency graph is expressed via expressions whenever possible.
+- [ ] `depends_on` is used only for dependencies that cannot be expressed through data flow.
+- [ ] No circular dependencies exist between modules.
+- [ ] Provider configurations live at the root and aliases are passed explicitly.
+- [ ] Module sources/versions are pinned and reviewed.
+- [ ] Module boundaries are evaluated separately from state boundaries.
+- [ ] Remote state is used only when access permissions are appropriate.
+- [ ] Address refactors have corresponding `moved` blocks or migration plans.
+- [ ] Plans contain no unexpected destroys or recreations.
+- [ ] Both individual modules and root composition have been tested.
+- [ ] Clear ownership and release processes exist when contracts change.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform: Module Composition](https://developer.hashicorp.com/terraform/language/modules/develop/composition)
 - [Terraform: Module Structure](https://developer.hashicorp.com/terraform/language/modules/develop/structure)

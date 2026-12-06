@@ -1,6 +1,6 @@
-# Chọn theo chuyển hướng tự động hay để ứng dụng quyết định
+# Choosing Between Automatic Redirect Following and Application-Controlled Decisions
 
-Một HTTP client gọi:
+An HTTP client sends:
 
 ~~~http
 GET /catalog HTTP/1.1
@@ -8,7 +8,7 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Server phản hồi:
+The server responds:
 
 ~~~http
 HTTP/1.1 302 Found
@@ -16,9 +16,9 @@ Location: /v2/catalog
 Content-Length: 0
 ~~~
 
-Nếu client được cấu hình **tự động theo redirect** (*automatic redirect following*), nó có thể gửi tiếp **GET /v2/catalog** và trả kết quả cuối cùng cho ứng dụng. Code nghiệp vụ chỉ thấy JSON, không cần tự đọc status 302 hay Location.
+If the client is configured for **automatic redirect following**, it can immediately send **GET /v2/catalog** and hand the final response to the application. Business code sees only the JSON, without manually reading status 302 or Location.
 
-Nhưng khi cùng client gửi:
+Yet when the same client sends:
 
 ~~~http
 POST /payments HTTP/1.1
@@ -29,30 +29,30 @@ Content-Type: application/json
 {"orderId":"42","amount":100000}
 ~~~
 
-và nhận:
+and receives:
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
 Location: https://payments.partner.example.net/charge
 ~~~
 
-thì theo redirect **không còn là quyết định thuần túy về sự tiện lợi**. Client có được gửi lại body chứa giao dịch đến host mới không? Có được tái sử dụng token? Body có thể phát lại không? Endpoint đầu đã tạo side effect chưa? Nếu ứng dụng muốn kiểm toán, xin phép hoặc từ chối host lạ, nó phải có quyền **quyết định trước khi request tiếp theo được gửi**.
+following the redirect is **no longer purely a matter of convenience**. May the client resend the transaction body to the new host? May the token be reused? Is the body replayable? Did the first endpoint already execute side effects? If the application needs to audit, prompt for approval, or reject unfamiliar hosts, it must have authority to **decide before the next request is sent**.
 
-Đó là vấn đề của bài **“Chọn theo chuyển hướng tự động hay để ứng dụng quyết định”**, thuộc chương **Chuyển hướng** trong module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong hành trình HTTP request-response, lựa chọn này liên kết **URL, method, status code, headers, body, HTTP versions, kết nối, cache, content negotiation và lỗi truyền tải** để bảo đảm client-server trao đổi đúng ngữ nghĩa.
+That is the subject of **"Choosing Between Automatic Redirect Following and Application-Controlled Decisions"**, part of the **Redirects** chapter in the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Across the HTTP request-response journey, this decision connects **URLs, methods, status codes, headers, bodies, HTTP versions, connections, caching, content negotiation, and transport errors** so client-server exchanges remain semantically accurate.
 
-**Mục tiêu học tập**
+**Learning objectives**
 
-- Phân biệt **automatic follow**, **manual redirect handling** và **reject/stop on redirect**.
-- Hiểu cách các HTTP 3xx (**301/302/303/307/308**) tác động lên method, body và URI của request tiếp theo.
-- Lựa chọn chính sách dựa trên **loại API, dữ liệu nhạy cảm, origin, authentication, idempotency, khả năng replay và độ tin cậy của Location**.
-- Biết điều gì còn và mất khi thư viện tự follow: status trung gian, Location, auth headers, response cuối, cookie, caching và quan sát lỗi.
-- Xây **decision matrix**, redirect budget và bộ kiểm tra an toàn cho mỗi hop.
-- Thực hành **Java HttpClient, browser Fetch, curl, Spring MVC** với cả hai chiến lược.
-- Chẩn đoán những lỗi phổ biến như **POST biến thành GET, body không phát lại, token lộ, CORS, HTTPS downgrade và redirect loop**.
+- Distinguish **automatic follow**, **manual redirect handling**, and **reject/stop on redirect**.
+- Understand how HTTP 3xx codes (**301/302/303/307/308**) affect the method, body, and URI of the follow-up request.
+- Select policies based on **API type, sensitive data, origin, authentication, idempotency, replayability, and Location trust**.
+- Know what is preserved or lost when a library auto-follows: intermediate statuses, Location, auth headers, final responses, cookies, caching, and error visibility.
+- Build a **decision matrix**, redirect budget, and per-hop safety checks.
+- Practice **Java HttpClient, browser Fetch, curl, and Spring MVC** under both strategies.
+- Diagnose common failures such as **POST turning into GET, unreplayable bodies, leaked tokens, CORS blocks, HTTPS downgrades, and redirect loops**.
 
-## 1. Ba cách phản ứng khi nhận HTTP redirect
+## 1. Three Ways to React to an HTTP Redirect
 
-Một response 3xx kèm Location là **thông tin về URI đích**. Nó không buộc mọi user agent tự động phát sinh request mới.
+A 3xx response with Location provides **information about a target URI**. It does not force every user agent to emit a follow-up request automatically.
 
 ~~~text
                     HTTP response 3xx + Location
@@ -62,19 +62,19 @@ Một response 3xx kèm Location là **thông tin về URI đích**. Nó không 
               v                 v                 v
          AUTO FOLLOW       MANUAL DECIDE      REJECT / STOP
               |                 |                 |
-       Thư viện kiểm tra    Ứng dụng xem       Không tạo request
-       policy rồi gửi      response + target    tới URI đích
-       request tiếp        trước khi follow     theo policy
+      Library checks     Application inspects Do not issue any
+      policy and sends   response + target    request to target
+      next request       before following     URI per policy
               |                 |                 |
               +-----------------+-----------------+
                                 |
                                 v
-                  Final response hoặc lỗi
+                     Final response or error
 ~~~
 
-### 1.1. Tự động theo (*automatic follow*)
+### 1.1. Automatic Follow
 
-Một HTTP client được thiết lập auto-follow:
+An HTTP client configured with auto-follow:
 
 ~~~text
 Application                     HTTP client                 Server
@@ -92,16 +92,16 @@ Application                     HTTP client                 Server
     |<------------------------------|                         |
 ~~~
 
-Application thường nhận **response cuối**, nhưng một số thư viện có API xem redirect history hoặc previous responses. Cách xử lý **301/302, 307/308, authentication và body** tùy thư viện và cấu hình; auto-follow không có nghĩa client bỏ hết mọi kiểm tra bảo mật.
+The application typically receives the **final response**, though some libraries provide APIs to inspect redirect history or previous responses. Exact handling of **301/302, 307/308, authentication, and bodies** depends on the library and settings; auto-follow does not mean the client skips all security checks.
 
-### 1.2. Ứng dụng tự quyết định (*manual handling*)
+### 1.2. Application-Controlled Decision (Manual Handling)
 
-Client tắt auto-follow và ứng dụng:
+The client disables auto-follow and the application:
 
-1. Đọc **status 3xx**, **Location** và URI của request đang nhận response.
-2. Resolve URI reference thành **URI đích**.
-3. Kiểm tra **scheme, host, effective port, trust policy, credentials, method và body**.
-4. Nếu hợp lệ, tạo request tiếp theo; nếu không, **dừng**, báo lỗi hoặc chuyển response cho caller.
+1. Reads the **3xx status**, **Location**, and the URI of the request that received the response.
+2. Resolves the URI reference into a **target URI**.
+3. Validates **scheme, host, effective port, trust policy, credentials, method, and body**.
+4. If valid, issues the next request; otherwise, **stops**, raises an error, or passes the response to the caller.
 
 ~~~text
 GET /old -> HTTP 302 Location: /new
@@ -110,16 +110,16 @@ GET /old -> HTTP 302 Location: /new
             Application decision
              /                \
             /                  \
-       Follow /new         Không follow
+       Follow /new         Do not follow
             |                  |
-         GET /new         Trả 302 / lỗi
+         GET /new        Return 302 / error
 ~~~
 
-**Manual không đồng nghĩa luôn follow.** Giá trị chính của manual là **quyền từ chối trước khi gửi request mới**.
+**Manual does not mean always following.** Its main value is the **right to refuse before sending a new request**.
 
-### 1.3. Từ chối mọi redirect (*redirect = error / never*)
+### 1.3. Reject Every Redirect (redirect = error / never)
 
-Một số nghiệp vụ yêu cầu endpoint phải trả response trực tiếp. Ví dụ một client gửi credentials tới **một API origin đã được pin**; nếu server bất ngờ trả 302 sang hostname khác, ứng dụng có thể coi đây là **contract mismatch** hoặc sự kiện cần điều tra.
+Some workflows require an endpoint to answer directly. For example, a client sends credentials to a **pinned API origin**; if the server unexpectedly returns 302 to a different hostname, the application can treat this as a **contract mismatch** or an incident to investigate.
 
 ~~~text
 POST https://trusted.example.com/operation
@@ -127,71 +127,71 @@ POST https://trusted.example.com/operation
     -> STOP: unexpected redirect target
 ~~~
 
-Kết quả “không follow” có thể là:
+The "do not follow" outcome can take the form of:
 
-- Nhận nguyên HTTP response 3xx với Location để ứng dụng xử lý.
-- Ném một exception hoặc trả lỗi phía client.
-- Thông báo “redirect not permitted” trong chính sách nghiệp vụ.
+- Returning the raw 3xx HTTP response with Location for application handling.
+- Throwing an exception or returning a client-side error.
+- Reporting "redirect not permitted" under business policy.
 
-**Không có một status HTTP bắt buộc client phải tự tổng hợp** khi nó quyết định dừng. Đó là hành vi của thư viện và ứng dụng.
+**There is no mandatory HTTP status the client must synthesize** when it decides to stop. That behavior belongs to the library and application.
 
-### 1.4. So sánh nhanh
+### 1.4. Quick Comparison
 
-| Tiêu chí | Tự động theo | Ứng dụng tự quyết định | Chặn redirect |
+| Criterion | Automatic follow | Application-controlled | Reject redirects |
 |---|---|---|---|
-| Code ứng dụng | Gọn | Nhiều logic hơn | Rõ contract, ít logic |
-| Nhìn thấy response 3xx | Có thể bị ẩn; phụ thuộc client | Có | Có hoặc nhận lỗi |
-| Kiểm tra từng Location trước khi gửi | Chỉ theo policy do client cung cấp | Ứng dụng kiểm soát được | Không cần vì không follow |
-| Method/body | Thư viện áp quy tắc/status | Ứng dụng phải xử lý đúng | Không có request mới |
-| Auth/cookies | Thư viện/cookie jar xử lý | Ứng dụng cần policy rõ | Không chuyển sang đích |
-| Redirect loop/budget | Theo giới hạn thư viện | Cần tự giới hạn | Không hình thành chain do follow |
-| Chi phí bảo trì | Thường thấp | Cao hơn; phải kiểm thử | Thấp |
-| Use case | GET tài liệu/API tin cậy | API nhạy cảm, custom policy, SSRF risk | Endpoint cố định, signed operations |
+| Application code | Concise | More logic | Clear contract, minimal logic |
+| Visibility into 3xx responses | Can be hidden; client-dependent | Full | Received directly or raises error |
+| Inspect each Location before sending | Only via client-provided policies | Application controls directly | Unnecessary since not followed |
+| Method/body | Library applies rules/status | Application must handle properly | No new request |
+| Auth/cookies | Handled by library/cookie jar | Application needs clear policy | Not sent to target |
+| Redirect loop/budget | Per library limits | Must bound manually | No follow chain forms |
+| Maintenance cost | Usually low | Higher; requires thorough tests | Low |
+| Use cases | Public doc GET / trusted APIs | Sensitive APIs, custom policy, SSRF risk | Pinned endpoints, signed operations |
 
-### 1.5. Không đánh đồng auto-follow với “bảo đảm luôn tới 200”
+### 1.5. Do Not Equate Auto-Follow With "Guaranteed to Reach 200"
 
 ~~~text
 GET /old -> 301 /new
 GET /new -> 401
 ~~~
 
-Auto-follow có thể trả **401**, không phải 200. Tương tự, nó có thể dừng vì DNS/TLS failure, CORS, redirect loop, timeout, body không replay được hoặc policy không cho phép URI đích.
+Auto-follow can return **401**, not 200. Likewise, it can stop due to DNS/TLS failure, CORS, redirect loops, timeouts, non-replayable bodies, or policy rejection of the target URI.
 
-## 2. Quy tắc HTTP: chỉ follow các status phù hợp
+## 2. HTTP Rules: Follow Only Appropriate Status Codes
 
-Các status cần phân biệt khi làm redirect handler:
+Status codes to distinguish when implementing a redirect handler:
 
-| HTTP status | Ý nghĩa trong bài | Đặc điểm request sau nếu follow |
+| HTTP status | Meaning in this lesson | Next-request behavior if followed |
 |---|---|---|
-| **301 Moved Permanently** | URI chuyển lâu dài | Với POST, user agent **có thể** chuyển thành GET |
-| **302 Found** | URI chuyển tạm thời | Với POST, user agent **có thể** chuyển thành GET |
-| **303 See Other** | Xem một resource khác để có phản hồi gián tiếp | Thường tạo retrieval **GET/HEAD** |
-| **307 Temporary Redirect** | Tạm thời; giữ request method | **Không được đổi method** khi auto-follow |
-| **308 Permanent Redirect** | Lâu dài; giữ request method | **Không được đổi method** khi auto-follow |
-| **304 Not Modified** | Cache validation | **Không phải** redirect sang target mới |
-| **300 Multiple Choices** | Nhiều lựa chọn representations | Không nên tự suy chắc có một Location duy nhất cần follow |
-| **201 Created** | Tài nguyên đã được tạo, có thể có Location | **Không phải** redirect chỉ vì có Location |
-| **305/306** | Mã lịch sử/deprecated/reserved | Không dùng làm đường redirect thông thường |
+| **301 Moved Permanently** | URI moved permanently | For POST, user agent **may** switch to GET |
+| **302 Found** | URI moved temporarily | For POST, user agent **may** switch to GET |
+| **303 See Other** | View another resource for indirect result | Usually issues retrieval **GET/HEAD** |
+| **307 Temporary Redirect** | Temporary; preserve request method | **Must not change method** on auto-follow |
+| **308 Permanent Redirect** | Permanent; preserve request method | **Must not change method** on auto-follow |
+| **304 Not Modified** | Cache validation | **Not** a redirect to a new target |
+| **300 Multiple Choices** | Multiple representation choices | Should not assume a single Location to follow |
+| **201 Created** | Resource created, may include Location | **Not** a redirect merely because Location exists |
+| **305/306** | Historical/deprecated/reserved codes | Do not use for normal redirect routing |
 
-### 2.1. Status code, không chỉ Location, quyết định ngữ nghĩa
+### 2.1. Status Code—Not Location Alone—Defines Semantics
 
-Sai:
+Wrong:
 
 ~~~text
 if response.headers.has("Location"):
     follow(Location)
 ~~~
 
-Vì:
+Because:
 
 ~~~http
 HTTP/1.1 201 Created
 Location: /orders/42
 ~~~
 
-là response tạo tài nguyên, **không phải yêu cầu client tự gọi GET /orders/42**.
+is a resource-creation response, **not an instruction for the client to call GET /orders/42 automatically**.
 
-Đúng hơn:
+Better:
 
 ~~~text
 if status in {301,302,303,307,308}:
@@ -200,9 +200,9 @@ else:
     handleResponseNormally()
 ~~~
 
-Đây là tập status **thường gặp và được demo hỗ trợ**, không phải tuyên bố rằng mọi mã HTTP 3xx khác đều hoàn toàn vô nghĩa.
+This is the set **commonly encountered and supported in demos**, not a claim that every other HTTP 3xx code is meaningless.
 
-### 2.2. POST qua 301/302 có thể trở thành GET
+### 2.2. POST Over 301/302 Can Become GET
 
 ~~~http
 POST /orders HTTP/1.1
@@ -212,106 +212,106 @@ Content-Type: application/json
 {"sku":"JAVA-42"}
 ~~~
 
-Nếu nhận:
+If it receives:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: /orders/new
 ~~~
 
-một user agent có thể gửi:
+a user agent may send:
 
 ~~~http
 GET /orders/new HTTP/1.1
 Host: api.example.com
 ~~~
 
-**Không được mặc định mọi thư viện sẽ giữ POST qua 302.** Nếu endpoint đích bắt buộc POST, server nên phát **307/308** tùy tính tạm/lâu dài, rồi client vẫn phải xét body replay và policy.
+**Never assume every library keeps POST across a 302.** If the target endpoint requires POST, the server should emit **307/308** depending on temporary vs. permanent intent, and the client must still consider body replay and policy.
 
-### 2.3. 303 là lựa chọn khi ứng dụng muốn GET kết quả
+### 2.3. 303 Is the Right Choice When the Application Wants a GET Result
 
 ~~~text
 POST /orders
-  -> server xử lý tạo đơn #42
+  -> server creates order #42
   -> 303 Location: /orders/42/receipt
 GET /orders/42/receipt
   -> 200 OK
 ~~~
 
-Đây là **Post/Redirect/Get (PRG)**. Với browser navigation, tự follow 303 thường là hành vi mong muốn. Với backend client, ứng dụng vẫn có thể chọn manual nếu cần ghi nhận **303 và Location** làm một phần workflow riêng.
+This is **Post/Redirect/Get (PRG)**. For browser navigation, automatically following 303 is typically desired. For backend clients, the application may still choose manual handling if it needs to record **303 and Location** as part of its workflow.
 
-### 2.4. 307/308 không có nghĩa luôn tự phát lại body
+### 2.4. 307/308 Do Not Mean the Body Is Always Automatically Replayed
 
 ~~~text
-POST /upload (stream 2 GB)
+POST /upload (2 GB stream)
   -> 307 Location: /upload-node-b
 ~~~
 
-Nếu client follow, nó không được đổi POST thành GET. Nhưng **stream đã tiêu thụ có thể không đọc lại được**, khiến auto-follow dừng hoặc lỗi. Lựa chọn manual giúp ứng dụng có thể cấp upload destination mới, mở lại file phù hợp hoặc từ chối.
+If the client follows, it must not change POST to GET. Yet **an already consumed stream may not be readable again**, causing auto-follow to stop or fail. Manual handling lets the application negotiate a fresh upload destination, reopen the appropriate file, or reject.
 
-## 3. Ra quyết định: tự động, thủ công hay từ chối?
+## 3. Making the Call: Automatic, Manual, or Reject?
 
-Không có một cấu hình redirect đúng cho mọi ứng dụng. Hãy phân tích **mức độ tin cậy của nguồn Location**, **tác động nghiệp vụ của request**, **khả năng gửi lại nội dung** và **nghĩa vụ kiểm soát từng hop**.
+There is no single redirect setting right for all applications. Analyze **how trustworthy the Location source is**, **the business impact of the request**, **payload replayability**, and **per-hop verification duties**.
 
-### 3.1. Ma trận lựa chọn theo use case
+### 3.1. Use-Case Decision Matrix
 
-| Tình huống | Hướng khởi đầu thường phù hợp | Lý do / điều kiện |
+| Scenario | Suitable starting direction | Rationale / conditions |
 |---|---|---|
-| Tải một trang GET công khai trên browser | **Auto-follow** | Browser đã có URL, cookie, HTTPS và redirect policies |
-| Backend GET tài liệu từ API cùng trust boundary | **Auto-follow có giới hạn** | Giảm code, nhưng cần kiểm tra origin, TLS, timeout và redirect budget |
-| Crawler tải URL do người dùng nhập | **Manual / kiểm tra từng hop** | SSRF, DNS rebinding, scheme, port và IP ranges |
-| GET đến API có Bearer token/audience cụ thể | **Manual hoặc auto có policy đủ chặt** | Không gửi token đến host ngoài |
-| POST/PUT/PATCH gửi dữ liệu nhạy cảm | **Manual hoặc từ chối unexpected redirect** | Chặn replay ngoài ý muốn, kiểm tra method/body/auth |
-| POST kết thúc bằng 303 tới trang biên nhận | **Browser auto; backend tùy contract** | PRG thường cần GET, nhưng backend có thể chỉ cần biết Location |
-| Upload streaming lớn | **Manual / đàm phán đích trước upload** | One-shot stream có thể không replay; 307 có thể gây truyền lại dữ liệu |
-| Presigned URL / signed HTTP request | **Thường kiểm tra manual** | Chữ ký có thể phụ thuộc method, host, path, headers |
-| Giao dịch thanh toán hoặc tạo đơn | **Manual hoặc policy cụ thể rất chặt** | Idempotency, audit, retries, phí nghiệp vụ |
-| Login/SSO/OIDC browser navigation | **Browser xử lý theo protocol** | Redirect là phần của flow nhưng phải xác minh state/redirect_uri |
-| Webhook outbound của backend | **Thường chặn hoặc allowlist/manual** | Không phát request payload/secret tới host ngoài contract |
-| API endpoint “không được redirect” | **NEVER / error** | Một 3xx là dấu hiệu deploy/configuration sai hợp đồng |
-| Redirect chuyển host HTTP→HTTPS GET công khai | **Có thể auto** | Cần đánh giá first-hop HTTP, TLS, HSTS và URL đích |
+| Loading a public GET page in a browser | **Auto-follow** | Browser manages URL, cookies, HTTPS, and redirect policies |
+| Backend GET of docs from a same-trust-boundary API | **Bounded auto-follow** | Reduces boilerplate, still check origin, TLS, timeout, redirect budget |
+| Crawler fetching user-supplied URLs | **Manual / per-hop inspection** | SSRF, DNS rebinding, schemes, ports, and IP ranges |
+| GET to an API with a specific Bearer token/audience | **Manual or strict policy auto** | Never send tokens to external hosts |
+| POST/PUT/PATCH carrying sensitive data | **Manual or reject unexpected redirect** | Block unintended replays, verify method/body/auth |
+| POST ending in 303 to a receipt page | **Browser auto; backend per contract** | PRG usually wants GET, though backend might just capture Location |
+| Large streaming upload | **Manual / negotiate target before upload** | One-shot streams may not replay; 307 can re-transmit large payloads |
+| Presigned URL / signed HTTP request | **Usually manual check** | Signatures may depend on method, host, path, headers |
+| Payment or order creation transaction | **Manual or tightly scoped policy** | Idempotency, audit, retries, business fees |
+| Login/SSO/OIDC browser navigation | **Browser handles per protocol** | Redirects are part of the flow, still verify state/redirect_uri |
+| Outbound backend webhook | **Usually reject or allowlist/manual** | Never send payload/secrets to out-of-contract hosts |
+| API endpoint that "must never redirect" | **NEVER / error** | Any 3xx signals misdeployment or contract violation |
+| Public GET HTTP→HTTPS cross-host redirect | **Can be auto** | Assess first-hop HTTP exposure, TLS, HSTS, and target URL |
 
-**Các lựa chọn trên là định hướng thiết kế, không phải quy tắc bắt buộc của HTTP.** Một thư viện có thể đủ hooks/policies để auto-follow an toàn hơn việc tự viết một redirect engine chưa được kiểm thử.
+**These choices are design guidelines, not mandatory HTTP rules.** A library with sufficient pre-redirect hooks/policies may auto-follow more safely than an untested homegrown redirect engine.
 
-### 3.2. Năm câu hỏi trước khi bật auto-follow
+### 3.2. Five Questions Before Enabling Auto-Follow
 
-1. **Đích có thể rời trust boundary không?** Location có thể đổi hostname, scheme hoặc port.
-2. **Request có tác động ghi dữ liệu không?** POST/PATCH/DELETE có thể kích hoạt side effects hoặc lỗi retry.
-3. **Có credentials hoặc payload nhạy cảm không?** Bao gồm Authorization, Cookie, X-API-Key, token trong query.
-4. **Body có thể phát lại an toàn không?** String/byte array khác live stream/file thay đổi.
-5. **Có cần nhìn thấy 3xx và Location như một kết quả nghiệp vụ không?** Ví dụ nhận upload URL hoặc chuyển giao approval flow.
+1. **Can the target leave the trust boundary?** Location can alter hostname, scheme, or port.
+2. **Does the request mutate state?** POST/PATCH/DELETE can trigger side effects or retry bugs.
+3. **Are credentials or sensitive payloads involved?** Includes Authorization, Cookies, X-API-Key, tokens in queries.
+4. **Can the body be safely replayed?** Strings/byte arrays differ from live streams or mutating files.
+5. **Do you need to observe the 3xx and Location as a business result?** Such as obtaining an upload URL or handing off an approval flow.
 
-Nếu câu trả lời cho bất kỳ câu nào làm thay đổi **quyền được gửi request mới**, nên xem xét manual handling hoặc một thư viện có policy tương đương được thực thi **trước** khi follow.
+If any answer changes **whether permission exists to send the next request**, consider manual handling or a library with an equivalent policy enforced **before** following.
 
-### 3.3. Chọn auto-follow không có nghĩa để mặc định vô hạn
+### 3.3. Choosing Auto-Follow Does Not Mean Leaving Infinite Defaults
 
-Auto-follow vẫn cần:
+Auto-follow still requires:
 
-- **Số hop tối đa** hoặc giới hạn tương đương.
-- **Connect/request timeout**, deadline toàn tác vụ và retry budget.
-- **Scheme/hostname/port policy** nếu client cho phép cấu hình.
-- **Kiểm soát HTTPS downgrade**.
-- **Cookie jar và authentication configuration** đúng scope.
-- **Kiểm thử thực tế trên client/version** đang triển khai.
+- **Maximum hop count** or equivalent cap.
+- **Connect/request timeouts**, total operation deadline, and retry budget.
+- **Scheme/hostname/port policies** if the client supports them.
+- **HTTPS downgrade prevention**.
+- **Properly scoped cookie jar and authentication configuration**.
+- **Real testing on the deployed client/version**.
 
-Nếu thư viện không cho ứng dụng can thiệp **trước** khi chuyển sang đích ngoài policy, đừng cố kiểm tra ở **response cuối**: có thể dữ liệu đã được gửi.
+If the library prevents application intervention **before** hitting an out-of-policy target, do not try to inspect at the **final response**: the data may already have been transmitted.
 
-### 3.4. Chọn manual cũng có chi phí và rủi ro
+### 3.4. Manual Handling Also Carries Cost and Risk
 
-Tự viết redirect logic đòi:
+Writing redirect logic yourself demands:
 
-- Áp đúng quy tắc **method conversion** và body khi theo 301/302/303/307/308.
-- Resolve URI reference theo **target URI của hop hiện tại**.
-- Xử lý **cookies, authentication challenges, request headers, proxy connections** và HTTP versions.
-- Giới hạn vòng lặp, deadline và kích thước dữ liệu.
-- Chống **SSRF, open redirect, credential leakage và HTTPS downgrade**.
-- Phân biệt lỗi DNS/TLS/timeout với response HTTP cuối.
+- Proper **method conversion** and body rules across 301/302/303/307/308.
+- Resolving URI references against the **current hop's target URI**.
+- Handling **cookies, authentication challenges, request headers, proxy connections**, and HTTP versions.
+- Bounding loops, deadlines, and payload sizes.
+- Defending against **SSRF, open redirects, credential leakage, and HTTPS downgrades**.
+- Distinguishing DNS/TLS/timeout failures from final HTTP responses.
 
-**Manual không tự an toàn hơn** nếu code copy toàn bộ headers, không kiểm tra IP hoặc cứ tăng redirect counter vô hạn. Giá trị của manual là **có cơ hội thực thi policy đúng**.
+**Manual is not automatically safer** if code blindly copies all headers, skips IP checks, or increments counters endlessly. Its value lies in **providing a checkpoint to enforce the right policy**.
 
-### 3.5. Mô hình hybrid: auto cho GET, manual cho request nhạy cảm
+### 3.5. Hybrid Model: Auto for GET, Manual for Sensitive Requests
 
-Một ứng dụng có thể quản lý hai clients:
+An application can maintain two clients:
 
 ~~~text
 publicDocsClient:
@@ -327,52 +327,52 @@ sensitiveApiClient:
   no transparent POST replay
 ~~~
 
-Phân tách clients giúp tránh phải bật một cấu hình quá rộng cho mọi endpoint. Nhưng đừng chỉ kiểm tra method; một **GET có Authorization** hoặc GET đến URL do attacker kiểm soát cũng có thể nhạy cảm.
+Separating clients avoids loosening a single configuration across every endpoint. Do not inspect method alone, however; a **GET carrying Authorization** or a GET to an attacker-controlled URL can also be sensitive.
 
-## 4. Location: phải resolve trước khi quyết định
+## 4. Location Must Be Resolved Before Deciding
 
-**Location có thể là URI tuyệt đối hoặc tương đối.** Kiểm tra raw text như một string chưa đủ để biết đích có cùng origin, có an toàn hay có phải redirect loop không.
+**Location can be an absolute or relative URI.** Checking raw text as a plain string is not enough to know whether the target is same-origin, safe, or looping.
 
-Giả sử request ban đầu:
+Suppose the initial request is:
 
 ~~~text
 https://api.example.com/v1/orders/42?view=full
 ~~~
 
-| Location nhận được | URI đã resolve | Ý nghĩa policy |
+| Location received | Resolved URI | Policy significance |
 |---|---|---|
-| **/v2/orders/42** | https://api.example.com/v2/orders/42 | Cùng origin |
-| **43** | https://api.example.com/v1/orders/43 | Cùng origin, relative path |
-| **../43** | https://api.example.com/v1/43 | Dot segment được loại |
-| **?view=summary** | https://api.example.com/v1/orders/42?view=summary | Query được thay |
-| **//files.example.net/upload** | https://files.example.net/upload | Đổi host |
+| **/v2/orders/42** | https://api.example.com/v2/orders/42 | Same origin |
+| **43** | https://api.example.com/v1/orders/43 | Same origin, relative path |
+| **../43** | https://api.example.com/v1/43 | Dot segments removed |
+| **?view=summary** | https://api.example.com/v1/orders/42?view=summary | Query replaced |
+| **//files.example.net/upload** | https://files.example.net/upload | Changes host |
 | **http://api.example.com/v2/orders/42** | http://api.example.com/v2/orders/42 | HTTPS→HTTP downgrade |
-| **https://api.example.com:8443/v2/orders/42** | HTTPS cổng 8443 | Port khác, origin khác |
-| **https://login.example.net/authorize** | https://login.example.net/authorize | Cross-origin, có thể là flow SSO |
+| **https://api.example.com:8443/v2/orders/42** | HTTPS port 8443 | Different port, different origin |
+| **https://login.example.net/authorize** | https://login.example.net/authorize | Cross-origin, possibly an SSO flow |
 
-### 4.1. Network-path reference bắt đầu bằng //
+### 4.1. Network-Path References Starting With //
 
 ~~~http
 Location: //evil.example.net/receive
 ~~~
 
-Nếu request base là HTTPS, đích là **https://evil.example.net/receive**. **Không coi string bắt đầu bằng "/" là bảo đảm đường dẫn nội bộ**; hai slash đầu có thể thay authority.
+If the base request is HTTPS, the target becomes **https://evil.example.net/receive**. **Never treat a leading "/" as guaranteeing an internal path**; two leading slashes change the authority.
 
-### 4.2. Userinfo và phép kiểm tra host sai
+### 4.2. Userinfo and Flawed Host Checks
 
 ~~~text
 https://trusted.example@untrusted.example/receive
 ~~~
 
-Host thực là **untrusted.example**, còn **trusted.example** là phần userinfo. Phép kiểm tra:
+The actual host is **untrusted.example**, while **trusted.example** is userinfo. A check like:
 
 ~~~text
 target.startsWith("https://trusted.example")
 ~~~
 
-không đủ bảo mật. Dùng URI parser và so **scheme/host/port** đã chuẩn hóa theo quy tắc thư viện, không so prefix chuỗi.
+is insecure. Use a URI parser and compare normalized **scheme/host/port** per library rules, never string prefix matching.
 
-### 4.3. Mỗi hop có base URI mới
+### 4.3. Each Hop Gets a New Base URI
 
 ~~~text
 GET https://api.example.com/old
@@ -382,9 +382,9 @@ GET https://docs.example.net/guides/
 GET https://docs.example.net/guides/next
 ~~~
 
-Location **next** được resolve theo URL **https://docs.example.net/guides/** ở hop thứ hai, không phải URL đầu ở api.example.com.
+The **next** Location resolves against **https://docs.example.net/guides/** on the second hop, not the initial api.example.com URL.
 
-### 4.4. Path và query không được normalize quá mức
+### 4.4. Do Not Over-Normalize Paths and Queries
 
 ~~~text
 /files/a%2Fb
@@ -397,9 +397,9 @@ Location **next** được resolve theo URL **https://docs.example.net/guides/**
 /docs/
 ~~~
 
-Những cặp này **có thể khác ngữ nghĩa** theo router/server. Không tự decode encoded slash, sắp xếp query hay bỏ slash cuối để coi hai target “như nhau”. Policy phải dựa trên URI parser/contract và không làm thay đổi URI định gửi.
+These pairs **can differ semantically** depending on the router/server. Never automatically decode encoded slashes, sort query parameters, or strip trailing slashes to treat two targets as "identical." Policy checks should use URI parsers/contracts without mutating the URI about to be sent.
 
-### 4.5. Fragment không đi vào HTTP request target
+### 4.5. Fragments Do Not Enter the HTTP Request Target
 
 ~~~text
 https://docs.example.com/old#install
@@ -407,29 +407,29 @@ https://docs.example.com/old#install
 https://docs.example.com/new#install
 ~~~
 
-Theo HTTP 3xx semantics, fragment ban đầu có thể được kế thừa nếu Location không chứa fragment component; fragment không được gửi trong HTTP request target.
+Under HTTP 3xx semantics, the initial fragment can be inherited when Location lacks a fragment component; fragments are not sent in the HTTP request target.
 
-Khi redirect cross-origin, fragment có thể xuất hiện trong URL mà script trang đích đọc được. **Không coi fragment là vùng cất bí mật khi đích redirect có thể ngoài vùng tin cậy.**
+When redirecting cross-origin, the fragment can appear in the URL readable by scripts on the target page. **Never treat fragments as secret storage when a redirect target may lie outside the trust zone.**
 
-### 4.6. Location thiếu hoặc không hợp lệ
+### 4.6. Missing or Invalid Location
 
-Nếu response 307 không có Location usable, client không thể suy ra đích mới. Manual policy có thể **trả nguyên 307 cho caller** hoặc báo lỗi; auto-follow cũng có thể dừng.
+If a 307 response has no usable Location, the client cannot infer a new target. A manual policy can **return the 307 directly to the caller** or raise an error; auto-follow can also stop.
 
-**Không tự đoán URI**, và không chuyển POST thành GET nhằm “khắc phục” Location sai.
+**Never guess a URI**, and never change POST to GET to "work around" a bad Location.
 
-## 5. Cross-origin, TLS và scope của credentials
+## 5. Cross-Origin, TLS, and Credential Scope
 
-Với HTTP(S), origin thường được xác định bởi **(scheme, hostname, effective port)**. Khi theo redirect đổi origin, HTTP client phải xây request mới theo URI đích và ranh giới quyền truy cập.
+For HTTP(S), an origin is generally defined by **(scheme, hostname, effective port)**. When following a redirect changes origin, the HTTP client must build the new request according to the target URI and access boundaries.
 
-| Từ | Đến | Cùng origin? |
+| From | To | Same origin? |
 |---|---|---|
-| https://api.example.com/a | https://api.example.com/b | Có |
-| https://api.example.com/a | https://api.example.com:443/b | Có |
-| https://api.example.com/a | https://api.example.com:8443/b | Không |
-| https://api.example.com/a | https://auth.example.com/b | Không |
-| https://api.example.com/a | http://api.example.com/b | Không |
+| https://api.example.com/a | https://api.example.com/b | Yes |
+| https://api.example.com/a | https://api.example.com:443/b | Yes |
+| https://api.example.com/a | https://api.example.com:8443/b | No |
+| https://api.example.com/a | https://auth.example.com/b | No |
+| https://api.example.com/a | http://api.example.com/b | No |
 
-### 5.1. Authorization/Bearer token
+### 5.1. Authorization / Bearer Tokens
 
 ~~~http
 GET /private HTTP/1.1
@@ -437,110 +437,110 @@ Host: api.example.com
 Authorization: Bearer <api-token>
 ~~~
 
-Sau 302 tới **https://files.example.net/private**, không thể mặc định Authorization dành cho api.example.com được phép gửi tiếp. Token có thể ràng buộc **audience/scope/tenant** và việc gửi sang host mới gây rò rỉ credentials.
+After a 302 to **https://files.example.net/private**, you cannot assume the Authorization meant for api.example.com may be sent onward. Tokens may bind to an **audience/scope/tenant**, and forwarding them to a new host leaks credentials.
 
-Một số HTTP clients tự bỏ Authorization ở cross-origin redirect; **behavior cụ thể phụ thuộc implementation và cách gán header**. Một redirect engine tự viết không nên copy headers không phân biệt.
+Some HTTP clients strip Authorization on cross-origin redirects; **exact behavior depends on implementation and how headers are attached**. A custom redirect engine must never copy headers indiscriminately.
 
-### 5.2. Header bí mật tùy chỉnh
+### 5.2. Custom Secret Headers
 
 ~~~http
 X-API-Key: <secret>
 ~~~
 
-Thư viện HTTP có thể không nhận biết X-API-Key là credential cần loại bỏ. Nếu application tự sao chép mọi headers khi follow, key có thể đến host không được phép. Chính sách phải áp dụng **tất cả header nhạy cảm**, không chỉ Authorization.
+An HTTP library may not recognize X-API-Key as a credential needing removal. If an application copies all headers when following redirects, the key can reach an unauthorized host. Policies must cover **all sensitive headers**, not just Authorization.
 
-### 5.3. Cookie jar và SameSite
+### 5.3. Cookie Jars and SameSite
 
-Cookie mới thường được chọn dựa trên target URL:
+New cookies are normally selected based on the target URL:
 
-- **Domain / host-only**: host nào được nhận cookie.
-- **Path**: request path nào phù hợp.
-- **Secure**: yêu cầu secure transport context theo cookie policy.
-- **SameSite**: liên quan schemeful site và navigation/request context, không đồng nghĩa same-origin.
-- **HttpOnly**: ngăn JavaScript đọc cookie qua những API thuộc phạm vi bảo vệ; không tự ngăn browser gửi cookie phù hợp.
+- **Domain / host-only**: which hosts may receive the cookie.
+- **Path**: which request paths match.
+- **Secure**: requires a secure transport context per cookie policy.
+- **SameSite**: tied to schemeful site and navigation/request context, not identical to same-origin.
+- **HttpOnly**: blocks JavaScript from reading the cookie via protected APIs; does not stop browsers from sending matching cookies.
 
-Không dùng manual handler để copy header **Cookie** từ request A sang host B. Dùng cookie jar được cấu hình đúng hoặc ngừng gửi cookie khi chưa có contract.
+Never build a manual handler that copies a **Cookie** header from request A onto host B. Use a properly configured cookie jar or omit cookies when no contract exists.
 
-### 5.4. HTTPS→HTTP downgrade
+### 5.4. HTTPS→HTTP Downgrade
 
 ~~~http
 HTTP/1.1 302 Found
 Location: http://api.example.com/private
 ~~~
 
-Nếu request ban đầu dùng HTTPS, Location trên là **downgrade** sang HTTP, có nguy cơ lộ dữ liệu/headers hoặc bị sửa trên đường truyền. Browser/HTTP clients có thể chặn theo HSTS, mixed-content policy hoặc cấu hình.
+If the initial request used HTTPS, this Location is a **downgrade** to HTTP, risking exposure or tampering of data/headers in transit. Browsers/HTTP clients may block it under HSTS, mixed-content policies, or client settings.
 
-Một policy ứng dụng cho dữ liệu nhạy cảm nên **từ chối HTTPS→HTTP**; không xem “cùng hostname” là lý do bỏ qua khác biệt scheme.
+An application policy for sensitive data should **reject HTTPS→HTTP**; never treat "same hostname" as an excuse to ignore a scheme difference.
 
-### 5.5. HTTP→HTTPS không bảo vệ ngược request đầu
+### 5.5. HTTP→HTTPS Does Not Retroactively Protect the Initial Request
 
-Nếu client **POST mật khẩu qua HTTP** rồi nhận 308 HTTPS, request đầu đã đi không có TLS. Redirect sau đó **không thể mã hóa dữ liệu đã gửi**.
+If a client **POSTs a password over HTTP** and receives a 308 to HTTPS, the first request has already traveled without TLS. The subsequent redirect **cannot encrypt data already transmitted**.
 
-Thiết kế đúng là **dùng HTTPS URL ngay từ đầu**, dùng HSTS cho browser khi phù hợp và kiểm thử TLS certificate của target.
+The proper design is to **use an HTTPS URL from the start**, apply HSTS for browsers when appropriate, and verify the target's TLS certificate.
 
-### 5.6. DNS, TLS và request authority ở đích
+### 5.6. DNS, TLS, and Request Authority at the Target
 
-Redirect đổi host có thể đòi DNS lookup, connection mới, TLS handshake và certificate validation. HTTP/1.1 dùng **Host**; HTTP/2/3 có pseudo-headers như **:scheme/:authority**. Không copy Host/authority cũ sang target khác.
+A host-changing redirect can require a DNS lookup, new connection, TLS handshake, and certificate validation. HTTP/1.1 uses **Host**; HTTP/2/3 use pseudo-headers like **:scheme/:authority**. Do not copy the old Host/authority to another target.
 
-Một URI mới đúng ngữ nghĩa vẫn có thể thất bại vì DNS, firewall, certificate hoặc timeout. **Đó là lỗi truyền tải/kết nối**, không phải 3xx tự bảo đảm tới đích.
+A semantically valid new URI can still fail due to DNS, firewalls, certificates, or timeouts. **Those are transport/connection errors**, not guarantees broken by 3xx itself.
 
-## 6. Replay request body và side effects: điểm quyết định của POST/PUT/PATCH
+## 6. Replaying Request Bodies and Side Effects: The Deciding Factor for POST/PUT/PATCH
 
-Tự động theo redirect không chỉ là “gửi lại request line”; với **request có content**, client cần biết **body có thể được tái tạo và gửi hợp lệ hay không**.
+Automatically following a redirect is more than "resending the request line"; for **requests with content**, the client must know **whether the body can be recreated and validly sent again**.
 
-### 6.1. Phân biệt ba khái niệm
+### 6.1. Distinguishing Three Concepts
 
-| Khái niệm | Câu hỏi nó trả lời |
+| Concept | Question it answers |
 |---|---|
-| **Replayable body** | Client có khả năng cung cấp lại cùng content cho request mới không? |
-| **Idempotent method/operation** | Nhiều lần thực hiện có *tác động dự định* tương đương một lần không? |
-| **Exactly-once business effect** | Backend có bảo đảm tạo một kết quả nghiệp vụ duy nhất dù nhận nhiều request không? |
+| **Replayable body** | Can the client supply the exact same content again for the new request? |
+| **Idempotent method/operation** | Do multiple executions have the same *intended effect* as a single one? |
+| **Exactly-once business effect** | Does the backend guarantee a single business outcome even when receiving multiple requests? |
 
-**307/308 giữ method nếu client theo**, nhưng không tự đảm bảo **body replayable, idempotency hoặc exactly-once**.
+**307/308 preserve the method if followed**, yet do not guarantee **body replayability, idempotency, or exactly-once semantics**.
 
-### 6.2. Body nguồn string/bytes
+### 6.2. String/Byte-Array Bodies
 
 ~~~text
 POST /upload
-Body: "hello" (5 bytes trong memory)
+Body: "hello" (5 bytes in memory)
   -> 307 Location: /upload-new
 
 POST /upload-new
-Body: "hello" (có thể xây lại)
+Body: "hello" (can be rebuilt)
 ~~~
 
-Với body đơn giản được giữ trong bộ nhớ, nhiều clients có thể phát lại. Nhưng vẫn phải kiểm tra origin đích, Content-Type, Authorization, các header phụ thuộc content và số hops.
+For simple in-memory bodies, many clients can replay them. You must still check target origin, Content-Type, Authorization, content-dependent headers, and hop count.
 
-### 6.3. Body nguồn file
+### 6.3. File-Backed Bodies
 
 ~~~text
 PUT /files/report.csv
-BodyPublisher: đọc file report.csv
+BodyPublisher: reads file report.csv
   -> 308 Location: /archive/report.csv
 ~~~
 
-Một implementation có thể mở lại file để gửi tiếp, nhưng việc đó chỉ hợp lệ nếu:
+An implementation can reopen the file to resend, yet doing so is valid only if:
 
-- File còn tồn tại, không đổi nội dung và có quyền đọc.
-- Client/BodyPublisher hỗ trợ phát lại.
-- Endpoint đích nhận cùng method và content contract.
-- Việc gửi lại không gây side effects trái mong đợi.
+- The file still exists, has not changed, and remains readable.
+- The client/BodyPublisher supports replay.
+- The target endpoint accepts the same method and content contract.
+- Resending does not cause unintended side effects.
 
-**Không mặc định mọi file-backed publisher luôn replay được trong mọi thư viện.**
+**Do not assume every file-backed publisher is always replayable across all libraries.**
 
-### 6.4. Body dạng live/one-shot stream
+### 6.4. Live / One-Shot Stream Bodies
 
 ~~~text
 POST /video-stream
-  -> chunks đọc trực tiếp từ camera
+  -> chunks read live from camera
   -> 307 Location: /video-stream-b
 ~~~
 
-Những chunks đã được đọc có thể **không thể tạo lại**. Nếu client tự follow bằng một stream đã hết dữ liệu, request thứ hai có thể rỗng hoặc lỗi. Client đúng cần **dừng thay vì âm thầm đổi POST thành GET hay gửi payload thiếu**.
+Chunks already read may be **impossible to regenerate**. If a client auto-follows using an exhausted stream, the second request may be empty or fail. A correct client should **stop rather than silently switching POST to GET or sending a truncated payload**.
 
-Vì vậy, với upload streaming, nên chủ động xác định **đích upload trước khi gửi** hoặc dùng giao thức resumable phù hợp, thay vì buộc client follow một 307 muộn.
+Thus, for streaming uploads, proactively negotiate the **upload target before sending** or use a suitable resumable protocol rather than forcing clients through a late 307.
 
-### 6.5. Expect: 100-continue có thể giúp, không phải bảo đảm
+### 6.5. Expect: 100-continue Helps, Without Guaranteeing Safety
 
 ~~~http
 POST /upload HTTP/1.1
@@ -550,19 +550,19 @@ Content-Type: application/octet-stream
 Content-Length: 1000000
 ~~~
 
-Client có thể chờ phản hồi trước khi gửi toàn bộ content. Nếu server trả 307 sớm, nó **có thể giảm** số bytes gửi sai đích. Nhưng proxies/clients khác nhau, hoặc body đã bắt đầu truyền, nên cơ chế này **không bảo đảm không cần replay**.
+The client can wait for feedback before sending the full content. If the server returns 307 early, it **can reduce** bytes sent to the wrong place. Still, proxies/clients vary, or transmission may have begun, so this mechanism **does not guarantee replay is unnecessary**.
 
-### 6.6. 307/308 không hứa endpoint cũ chưa xử lý gì
+### 6.6. 307/308 Do Not Promise the Old Endpoint Performed No Work
 
 ~~~text
 POST /payments
-  -> server A đã ghi một record nhưng response cuối không tới client
-  -> client gặp retry/redirect hoặc trạng thái mơ hồ
+  -> server A wrote a record, yet the final response never reached the client
+  -> client encounters retry/redirect or ambiguous state
 ~~~
 
-Không dùng việc nhận 307/308 như bằng chứng chắc chắn rằng không có side effect ở endpoint trước. Backend nên phát redirect **trước khi thực hiện hành động nghiệp vụ** khi thiết kế flow như vậy; client và backend vẫn cần cơ chế chống trùng phù hợp.
+Never treat receiving 307/308 as proof that zero side effects happened at the prior endpoint. Backends should emit redirects **before executing business actions** when designed for such flows; clients and backends still need proper deduplication mechanisms.
 
-### 6.7. Idempotency-Key là hợp đồng riêng
+### 6.7. Idempotency-Key Is a Separate Contract
 
 ~~~http
 POST /payments HTTP/1.1
@@ -573,25 +573,25 @@ Idempotency-Key: payment-42
 {"amount":100000}
 ~~~
 
-Một số APIs định nghĩa **Idempotency-Key** để server nhận diện retry/replay của cùng thao tác. Tuy nhiên, **redirect status không tự kích hoạt xử lý idempotency key**; cả các hosts/vùng xử lý phải có contract và storage/co-ordination phù hợp.
+Some APIs define **Idempotency-Key** so the server recognizes retries/replays of the same operation. However, **a redirect status does not automatically activate idempotency-key handling**; all participating hosts/regions must share the right contract and storage/coordination.
 
-**Không khuyên auto-follow POST thanh toán chỉ vì thấy có Idempotency-Key.** Phải xem nơi token/key được chấp nhận, server A có thể đã commit hay không, và tình huống timeout.
+**Do not recommend auto-following a payment POST merely because an Idempotency-Key exists.** You must examine where the token/key is accepted, whether server A could have committed, and timeout scenarios.
 
-### 6.8. Retry khác redirect
+### 6.8. Retry vs. Redirect
 
-| Cơ chế | Trigger | URI request mới |
+| Mechanism | Trigger | New request URI |
 |---|---|---|
-| **Redirect** | Response 3xx + Location | Theo Location đã resolve |
-| **Retry** | Lỗi mạng, timeout hoặc policy cho response nhất định | Có thể cùng URI; không cần Location |
-| **Replay body** | Cần gửi lại content do redirect/retry | Nguồn content phải tái tạo được |
+| **Redirect** | 3xx response + Location | Resolved Location |
+| **Retry** | Network error, timeout, or policy for certain responses | Usually the same URI; no Location needed |
+| **Body replay** | Need to resend content due to redirect/retry | Content source must be reproducible |
 
-Một client có thể retry sau khi đã follow redirect. Nếu cả retry và redirects đều có budgets riêng nhưng không có **deadline tổng**, số request thực có thể tăng nhanh.
+A client may retry after following a redirect. If both retries and redirects have separate budgets without a **total deadline**, actual request volume can multiply quickly.
 
-## 7. Signed requests, presigned URLs và webhooks: khi không nên follow mù quáng
+## 7. Signed Requests, Presigned URLs, and Webhooks: When Not to Follow Blindly
 
-### 7.1. Chữ ký có thể phụ thuộc target URI
+### 7.1. Signatures Can Depend on the Target URI
 
-Giả sử ứng dụng ký một HTTP request dựa trên:
+Suppose an application signs an HTTP request based on:
 
 ~~~text
 signatureInput =
@@ -602,20 +602,20 @@ signatureInput =
   content digest
 ~~~
 
-Nếu Location đổi:
+If Location changes:
 
 ~~~text
 POST /v1/upload?part=1
   -> 307 Location: /v2/upload?part=1
 ~~~
 
-thì chữ ký cũ có thể không còn đúng ở URI mới, dù method và body được giữ. Một redirect handler không nên tự **copy Authorization hoặc signature** rồi hy vọng server đích chấp nhận.
+the old signature may no longer validate at the new URI, even though method and body stay the same. A redirect handler should not **copy Authorization or signatures** and hope the destination server accepts them.
 
-**Cách tiếp cận đúng:** Chỉ redirect sang target được phép theo hợp đồng ký; nếu cần, tạo **request mới và ký lại** bằng khóa/thuật toán phù hợp, nhưng không tự dùng secret cho một origin không được ủy quyền.
+**Right approach:** Redirect only to targets permitted under the signing contract; if needed, construct a **new request and re-sign** with the appropriate key/algorithm, never applying secrets to an unauthorized origin.
 
-### 7.2. Presigned upload URLs
+### 7.2. Presigned Upload URLs
 
-Một dịch vụ upload có thể cung cấp cho client một **URL đã ký trước**:
+An upload service can return a **presigned URL** to the client:
 
 ~~~json
 {
@@ -625,31 +625,31 @@ Một dịch vụ upload có thể cung cấp cho client một **URL đã ký tr
 }
 ~~~
 
-Đây là một **response dữ liệu theo API contract**, không phải HTTP redirect chỉ vì nó chứa một URL. Client phải gửi PUT trực tiếp tới **uploadUrl** theo các headers và thời hạn hợp đồng, sau khi kiểm tra nguồn và scope của đích.
+This is an **API-contract data response**, not an HTTP redirect just because it contains a URL. The client must send PUT directly to **uploadUrl** using the contracted headers and expiration window, after verifying source and target scope.
 
-Với upload lớn, nhận trước upload URL có thể an toàn/hiệu quả hơn:
+For large uploads, fetching an upload URL upfront can be safer and more efficient:
 
 ~~~text
 POST /create-upload-session -> 200 JSON {uploadUrl}
-PUT <uploadUrl> với body
+PUT <uploadUrl> with body
 ~~~
 
-thay vì:
+instead of:
 
 ~~~text
 PUT /upload-large-body -> 307 <new-host>
-PUT <new-host> tải lại toàn bộ body
+PUT <new-host> re-uploads the entire body
 ~~~
 
-### 7.3. Không lộ signed URLs qua logs
+### 7.3. Do Not Leak Signed URLs Through Logs
 
-Một presigned URL có thể chứa signature/token trong query. Nếu Location hoặc response JSON được log nguyên URL, người khác có thể sử dụng URL trong thời hạn còn hiệu lực.
+A presigned URL can embed a signature/token in its query string. If Location or the JSON response is logged verbatim, anyone reading the logs could use that URL while valid.
 
-Vì vậy, **manual redirect logging** cần redaction, không mặc định ghi raw Location với query nhạy cảm vào hệ thống telemetry chung.
+Therefore, **manual redirect logging** requires redaction rather than dumping raw Locations with sensitive queries into general telemetry.
 
-### 7.4. Webhook outbound
+### 7.4. Outbound Webhooks
 
-Ứng dụng gửi webhook:
+An application delivers a webhook:
 
 ~~~http
 POST /events HTTP/1.1
@@ -660,55 +660,55 @@ Content-Type: application/json
 {"event":"payment.completed"}
 ~~~
 
-Partner trả 307 sang hostname khác. Nếu client auto-follow và gửi lại body/signature đến host mới mà không kiểm tra, nó có thể:
+The partner responds 307 to another hostname. If the client auto-follows and resends the body/signature to the new host unchecked, it can:
 
-- Tiết lộ payload chứa thông tin cá nhân.
-- Gửi chữ ký và headers sang origin không tin cậy.
-- Gây retry/side effect trùng khi hai endpoints xử lý cùng event.
-- Làm sai chữ ký nếu chuỗi canonical request đổi host/path.
+- Expose payloads containing personal data.
+- Send signatures and headers to an untrusted origin.
+- Trigger duplicate retries/side effects if two endpoints process the event.
+- Invalidate the signature if the canonical string changes host/path.
 
-**Hướng thiết kế phổ biến:** Chỉ gửi webhook tới destinations đã được phê duyệt; chặn unexpected redirects hoặc manual follow dựa trên allowlist contract.
+**Common design direction:** Send webhooks only to approved destinations; block unexpected redirects or handle manually against an allowlist contract.
 
-### 7.5. Authentication callback và approval flow
+### 7.5. Authentication Callbacks and Approval Flows
 
-Trong SSO/OIDC hoặc approval flow, redirect URL có thể là một **kết quả nghiệp vụ** cần được trình bày cho người dùng hoặc điều hướng qua browser. Backend tự follow tới trang login HTML **không tương đương hoàn tất authentication**.
+In SSO/OIDC or approval flows, a redirect URL may represent a **business result** that must be presented to the user or navigated in a browser. A backend auto-following to an HTML login page **does not equal completing authentication**.
 
-Ví dụ:
+For example:
 
 ~~~text
-Backend gọi protected API
+Backend calls protected API
   -> 302 Location: https://identity.example.net/login
-Backend auto-follow
+Backend auto-follows
   -> 200 HTML login page
-Backend mong đợi JSON và parse lỗi
+Backend expects JSON and fails to parse
 ~~~
 
-Ứng dụng nên đọc status/Location, nhận diện **authentication required**, rồi thực hiện flow chuẩn hoặc trả 401/authorization URL phù hợp cho caller. Không copy API token vào identity URL ngoài chính sách.
+The application should read status/Location, recognize **authentication required**, and execute the standard flow or return an appropriate 401/authorization URL to the caller. Do not copy API tokens onto identity URLs outside policy.
 
-## 8. Bảo vệ client: ngân sách redirect, deadline và response history
+## 8. Protecting the Client: Redirect Budgets, Deadlines, and Response History
 
-### 8.1. Giới hạn số hops
+### 8.1. Bounding Hop Count
 
 ~~~text
 GET /a -> 301 /b      [follow #1]
 GET /b -> 302 /c      [follow #2]
-GET /c -> 307 /d      [sắp follow #3]
+GET /c -> 307 /d      [about to follow #3]
 ~~~
 
-Nếu ngân sách **2 redirects**, client không gửi GET **/d**. Nó đã gửi **3 requests** và theo **2 redirects**; có thể nhận thêm response 307 chưa được theo.
+With a budget of **2 redirects**, the client does not send GET **/d**. It has sent **3 requests** and followed **2 redirects**; it may retain the unfollowed 307 response.
 
-Một số thư viện trả lỗi khi chạm giới hạn; số lượt mặc định và cách báo response cuối khác nhau. Không khẳng định HTTP có **một con số max redirects bắt buộc** cho mọi client.
+Some libraries throw an error upon hitting the limit; default counts and final response reporting vary. Never claim HTTP mandates **one fixed max-redirects number** for all clients.
 
-### 8.2. Vòng lặp đơn giản và chuỗi không lặp URI
+### 8.2. Simple Loops vs. Chains Without Repeated URIs
 
 ~~~text
 Loop: /a -> /b -> /a -> ...
 No repeated URI: /next?n=1 -> /next?n=2 -> /next?n=3 -> ...
 ~~~
 
-Visited-state detection có thể phát hiện chu trình A↔B sớm. Nhưng trường hợp query tăng liên tục cần **hop cap** hoặc deadline. Dùng cả hai tốt hơn chỉ một.
+Visited-state detection catches A↔B cycles early. Yet ever-increasing queries require a **hop cap** or deadline. Using both beats relying on only one.
 
-### 8.3. Cùng URL xuất hiện lại chưa chắc là vòng lặp
+### 8.3. Seeing the Same URL Again Is Not Always a Loop
 
 ~~~text
 POST /orders
@@ -717,51 +717,51 @@ GET /orders
   -> 200 OK
 ~~~
 
-URL giống nhau nhưng method khác. Tương tự, Set-Cookie/authorization state thay đổi có thể làm lần GET thứ hai tới cùng URL trả kết quả khác.
+The URL is identical, yet the method differs. Similarly, updated Set-Cookie or authorization state can make a second GET to the same URL return a different result.
 
-Vì vậy, visited set chỉ dựa vào URL có thể **dừng nhầm**. Cần xét method/trạng thái phù hợp, vẫn giữ hard cap để chặn chain quá dài.
+Hence, a visited set keyed solely on URL can **stop falsely**. Account for method/relevant state, while maintaining a hard cap against overly long chains.
 
-### 8.4. Timeout, kích thước dữ liệu và retries
+### 8.4. Timeouts, Payload Limits, and Retries
 
-Ngay cả chỉ hai redirects cũng có thể chậm vì DNS/TLS/response delay. Nên kiểm soát:
+Even two redirects can be slow due to DNS/TLS/response latency. Control:
 
 - **Connect timeout**.
-- **Request/operation deadline tổng**.
+- **Total request/operation deadline**.
 - **Redirect hop cap**.
-- **Response body size và headers limits** theo use case.
-- **Retry count/backoff và overall budget**.
+- **Response body size and header limits** per use case.
+- **Retry count/backoff and overall budget**.
 - **Streaming/replay policy**.
 
-Không reset mọi ngân sách ở mỗi hop rồi kết luận thao tác chỉ có vài HTTP requests.
+Never reset all budgets on each hop and claim the operation performed only a couple of HTTP requests.
 
-### 8.5. Quan sát lịch sử redirects
+### 8.5. Observing Redirect History
 
-Khi auto-follow, ứng dụng nên xem liệu thư viện có cung cấp:
+When auto-following, applications should check whether the library exposes:
 
-- URI cuối.
-- Status cuối.
+- Final URI.
+- Final status.
 - Previous response chain / redirect history.
-- Số hops đã theo.
-- Method và URI của request ở các hops (nếu hỗ trợ).
-- Lỗi authentication, DNS, TLS hoặc body replay.
+- Number of hops followed.
+- Request method and URI at intermediate hops (if supported).
+- Authentication, DNS, TLS, or body replay failures.
 
-**Response cuối 200 không đủ chứng minh request an toàn**: một client có thể đã gửi credentials/payload tới một origin ngoài policy trước khi có 200. Các kiểm tra an toàn phải diễn ra **trước mỗi hop**, không chỉ kiểm toán sau.
+**A final 200 response does not prove a request was safe**: a client may have transmitted credentials/payloads to an out-of-policy origin before receiving 200. Safety checks must run **before each hop**, not merely in post-hoc audits.
 
-## 9. Java HttpClient: ba chế độ redirect rõ ràng
+## 9. Java HttpClient: Three Explicit Redirect Modes
 
-Java **java.net.http.HttpClient** cung cấp **HttpClient.Redirect.NEVER, NORMAL, ALWAYS**. Ứng dụng có thể bật auto-follow khi phù hợp hoặc đặt NEVER để tự đọc status/Location.
+Java's **java.net.http.HttpClient** provides **HttpClient.Redirect.NEVER, NORMAL, ALWAYS**. Applications can enable auto-follow where appropriate or set NEVER to inspect status/Location themselves.
 
-| Java Redirect policy | Ý nghĩa |
+| Java Redirect policy | Meaning |
 |---|---|
-| **NEVER** | Không tự theo redirect |
-| **NORMAL** | Tự theo redirect theo chính sách Java nhưng **không theo HTTPS→HTTP** |
-| **ALWAYS** | Chính sách tự theo rộng hơn NORMAL, vẫn có giới hạn và kiểm tra thư viện |
+| **NEVER** | Never auto-follow redirects |
+| **NORMAL** | Auto-follow under Java policy, yet **never follow HTTPS→HTTP** |
+| **ALWAYS** | Broader auto-follow policy than NORMAL, still bounded by library limits and checks |
 
-Không suy từ chữ **ALWAYS** rằng thư viện bỏ qua certificate validation, tự copy credentials tới mọi host hay luôn phát lại one-shot streams. Hành vi chính xác có thể phụ thuộc Java version, body publisher, auth configuration và request.
+Do not infer from the word **ALWAYS** that the library skips certificate validation, copies credentials to all hosts, or always replays one-shot streams. Exact behavior can depend on Java version, body publisher, auth settings, and request details.
 
-### 9.1. Auto-follow cho GET đơn giản
+### 9.1. Auto-Follow for a Simple GET
 
-Ví dụ server Spring ở phần sau chạy tại **localhost:8080**, trả 302 từ **/demo/get-start** sang **/demo/get-result**.
+Assuming the Spring server shown later runs at **localhost:8080**, returning 302 from **/demo/get-start** to **/demo/get-result**:
 
 ~~~java
 import java.net.URI;
@@ -802,7 +802,7 @@ public class AutoFollowGetDemo {
 }
 ~~~
 
-Kỳ vọng khi server demo chạy:
+Expected output when the demo server is running:
 
 ~~~text
 Final status: 200
@@ -812,9 +812,9 @@ Previous status: 302
 Previous URI: http://localhost:8080/demo/get-start
 ~~~
 
-Đây là **output dự kiến**, không phải kết quả lệnh thực sự đã chạy. Với **previousResponse()**, Java có cơ chế đọc lại response trước trong một chain auto-follow thành công; đây là hỗ trợ quan sát sau khi requests đã được gửi.
+This is **expected output**, not an actually executed command result. With **previousResponse()**, Java lets you inspect earlier responses in a successful auto-follow chain; this is post-send observability.
 
-### 9.2. NEVER: ứng dụng nhìn thấy 302 trước khi quyết định
+### 9.2. NEVER: Application Sees 302 Before Deciding
 
 ~~~java
 import java.net.URI;
@@ -855,11 +855,11 @@ public class InspectRedirectDemo {
 }
 ~~~
 
-Khi dùng **Redirect.NEVER**, client **chỉ nhận 302**, không gửi request GET tới **/demo/get-result**. **URI.resolve() không tự follow**; nó chỉ tính URI đích để application đánh giá.
+When using **Redirect.NEVER**, the client **receives only 302** and sends no GET to **/demo/get-result**. **URI.resolve() does not follow**; it only computes the target URI for application evaluation.
 
-### 9.3. Khi ứng dụng cần status 303 và Location như kết quả
+### 9.3. When the Application Needs Status 303 and Location as a Result
 
-Giả sử backend gọi một API tạo báo cáo:
+Suppose a backend calls a report-generation API:
 
 ~~~http
 POST /reports HTTP/1.1
@@ -869,18 +869,18 @@ Content-Type: application/json
 {"month":"2026-11"}
 ~~~
 
-Nhận:
+Receives:
 
 ~~~http
 HTTP/1.1 303 See Other
 Location: /reports/job-42
 ~~~
 
-Ứng dụng có thể muốn **lưu lại URL báo cáo**, cập nhật trạng thái công việc hoặc trả location cho frontend, thay vì tự GET ngay. Trong trường hợp đó, **manual** giữ response 303 như một đối tượng nghiệp vụ.
+The application may want to **save the report URL**, update job state, or return the location to the frontend instead of issuing an immediate GET. In that case, **manual** preserves the 303 response as a business artifact.
 
-Tuy nhiên, không được giả định **303 luôn mang nghĩa “job đã tạo xong”**. Hợp đồng server có thể dùng Location cho mục tiêu retrieval khác; cần kiểm tra tài liệu API.
+However, never assume **303 always means "the job is finished."** Server contracts may use Location for a different retrieval resource; verify the API documentation.
 
-### 9.4. BodyPublisher quyết định khả năng replay
+### 9.4. BodyPublisher Determines Replayability
 
 ~~~java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -888,7 +888,7 @@ HttpRequest request = HttpRequest.newBuilder(uri)
     .build();
 ~~~
 
-Body dạng String thường dễ tạo lại trong ví dụ. Với file:
+String-backed bodies are straightforward to recreate in examples. For a file:
 
 ~~~java
 HttpRequest.BodyPublisher body =
@@ -897,26 +897,26 @@ HttpRequest.BodyPublisher body =
     );
 ~~~
 
-Cần kiểm tra file còn đọc được/không bị thay đổi khi redirect. Với live InputStream hoặc publisher chỉ cung cấp dữ liệu một lần, automatic replay có thể thất bại. **Manual handler không được gọi lại publisher cũ tùy tiện**.
+Check that the file remains readable and unchanged upon redirection. With a live InputStream or single-use publisher, automatic replay can fail. **Manual handlers must never reuse an exhausted publisher blindly.**
 
-### 9.5. Cẩn thận với Authenticator, Authorization và custom headers
+### 9.5. Mind Authenticator, Authorization, and Custom Headers
 
-Java client có thể quản lý credentials qua **Authenticator**, CookieHandler hoặc caller tự đặt header. Khi đổi origin, mỗi nguồn credentials có behavior riêng; không suy rằng những trường nhạy cảm như **X-API-Key** tự động được bảo vệ giống Authorization.
+A Java client may handle credentials via **Authenticator**, CookieHandler, or caller-supplied headers. Across origin changes, each credential source behaves differently; never assume sensitive headers like **X-API-Key** receive the same protection as Authorization.
 
-Với ứng dụng có secrets hoặc URL không tin cậy, dùng **NEVER + policy rõ ràng** hoặc một client library hỗ trợ destination validation **trước khi request mới được gửi**.
+For applications carrying secrets or untrusted URLs, use **NEVER + explicit policy** or a client library supporting destination validation **before the new request is dispatched**.
 
-## 10. Viết bộ theo redirect thủ công cho GET-only có giới hạn
+## 10. Writing a Bounded Manual Redirect Follower for GET-Only
 
-Một cách thực hành an toàn là bắt đầu bằng **GET-only client** và chỉ cho phép origin local được xác định sẵn. Không cần xử lý POST replay, credentials, CORS hay các origin ngoài Internet.
+A safe way to practice is starting with a **GET-only client** restricted to a predefined local origin. There is no need yet to handle POST replay, credentials, CORS, or arbitrary Internet origins.
 
-Đoạn code sau minh họa:
+The snippet below illustrates:
 
-- **Redirect.NEVER** để mỗi request chỉ tạo **một hop**.
-- Follow các mã thường gặp **301/302/303/307/308**.
-- Parse + resolve Location theo URI hiện tại.
-- Chặn Location ngoài **http://localhost:8080**.
-- Ngừng khi gặp **cycle** hoặc vượt **maxRedirects**.
-- Trả response cuối khi không còn redirect cần theo.
+- **Redirect.NEVER** so each request takes **one hop**.
+- Following common codes **301/302/303/307/308**.
+- Parsing + resolving Location against the current URI.
+- Blocking Locations outside **http://localhost:8080**.
+- Stopping on **cycles** or exceeding **maxRedirects**.
+- Returning the final response once no redirect remains.
 
 ~~~java
 import java.net.URI;
@@ -1029,43 +1029,43 @@ public class ManualBoundedGetDemo {
 }
 ~~~
 
-### 10.1. Vì sao kiểm tra Location trước khi đếm follow?
+### 10.1. Why Validate Location Before Counting a Follow?
 
-Nếu response chỉ sang **URI ngoài policy**, client phải dừng **trước khi gửi request mới**. Một hop chưa được gửi không nên được gọi là “đã theo redirect”.
+If a response points to an **out-of-policy URI**, the client must stop **before sending a new request**. A hop never dispatched should not be counted as "followed a redirect."
 
-Trong demo, code kiểm tra target trước, rồi mới tăng **followed** khi thực sự chuẩn bị chuyển sang request tiếp theo.
+In the demo, the code validates the target first and increments **followed** only when preparing to move to the next request.
 
-### 10.2. Vì sao đây chỉ là demo GET-only?
+### 10.2. Why Is This Only a GET-Only Demo?
 
-Nó chưa phải một redirect engine hoàn chỉnh cho production:
+It is not a complete production redirect engine:
 
-- Không hỗ trợ POST→GET ở 301/302/303 hoặc bảo toàn body 307/308.
-- Chỉ cho phép local demo; không có kiểm tra DNS/IP chống SSRF cho Internet.
-- Không có credential management hoặc cookie jar tùy chỉnh.
-- Không xử lý đầy đủ các tình huống URI/URL/browser fragment policy.
-- Dùng timeout từng request nhưng chưa áp **deadline tổng cho toàn chain**.
-- Visited key chỉ là **GET + raw URI string**, có thể có false positive/negative khi state thay đổi.
-- Đọc response body thành String, không phù hợp tải binary lớn.
+- Does not support POST→GET on 301/302/303 or body preservation on 307/308.
+- Permits only the local demo; lacks Internet anti-SSRF DNS/IP validation.
+- Has no credential management or custom cookie jar.
+- Does not fully handle all URI/URL/browser fragment cases.
+- Uses per-request timeouts without enforcing a **total chain deadline**.
+- Visited key is only **GET + raw URI string**, risking false positives/negatives when state changes.
+- Reads the response body as a String, unsuitable for large binary downloads.
 
-**Không copy ví dụ này rồi chỉ thay localhost bằng một URL do user nhập để triển khai proxy/fetcher Internet.**
+**Never copy this example and merely swap localhost for a user-supplied URL to build an Internet proxy/fetcher.**
 
-### 10.3. Nếu cần manual POST thì phải bổ sung gì?
+### 10.3. What Must Be Added for Manual POST Handling?
 
-Ít nhất:
+At minimum:
 
-1. Status policy cho 301/302/303/307/308.
-2. Nguồn body có thể tái tạo hoặc cơ chế báo lỗi.
-3. Kiểm tra **idempotency, outcome của request trước** và có cần hỏi lại không.
-4. Headers content phù hợp với request mới.
-5. Authentication/cookie policy cho mỗi origin.
-6. Scheme, DNS/IP, port, hostname, TLS và hop/deadline limits.
-7. Kiểm thử end-to-end request **thực tới server đích**.
+1. Status policy for 301/302/303/307/308.
+2. Reproducible body source or error-reporting mechanism.
+3. Checks for **idempotency, prior request outcome**, and whether user confirmation is required.
+4. Content headers tailored to the new request.
+5. Per-origin authentication/cookie policy.
+6. Scheme, DNS/IP, port, hostname, TLS, and hop/deadline limits.
+7. End-to-end tests hitting a **real target server**.
 
-Đó là lý do nên sử dụng thư viện HTTP có hành vi đã được kiểm định khi nó đáp ứng security policy; **manual không nên đồng nghĩa tự triển khai lại toàn bộ HTTP stack**.
+That is why you should use a well-tested HTTP library whenever it satisfies your security policy; **manual should not mean rewriting the entire HTTP stack**.
 
-## 11. Browser Fetch: follow, error và manual không giống Java
+## 11. Browser Fetch: follow, error, and manual Differ from Java
 
-Trong browser, **fetch()** thường tự theo redirects theo quy tắc **WHATWG Fetch** và còn chịu **CORS, credentials mode, mixed-content policy, streaming body rules**.
+In browsers, **fetch()** normally follows redirects per **WHATWG Fetch** rules and is additionally governed by **CORS, credentials mode, mixed-content policy, and streaming body rules**.
 
 ### 11.1. redirect: "follow"
 
@@ -1081,9 +1081,9 @@ console.log(response.redirected);
 console.log(await response.text());
 ~~~
 
-Nếu web page ở cùng origin với demo server, endpoint trả 302 tới **/demo/get-result**, browser có thể tự theo và JavaScript nhận response cuối 200.
+If the web page shares an origin with the demo server and the endpoint returns 302 to **/demo/get-result**, the browser can auto-follow and JavaScript receives the final 200 response.
 
-**Đây là fetch dữ liệu, không phải navigation.** URL trên thanh địa chỉ của trang không tự đổi chỉ vì fetch() đã theo redirect.
+**This is a data fetch, not navigation.** The URL in the browser's address bar does not automatically change just because fetch() followed a redirect.
 
 ### 11.2. redirect: "error"
 
@@ -1097,34 +1097,34 @@ try {
 }
 ~~~
 
-Ở chế độ này, gặp redirect làm fetch thất bại thay vì theo. Có thể dùng khi app không muốn gửi request tới Location mới.
+In this mode, encountering a redirect fails the fetch instead of following it. Useful when the app refuses to request a new Location.
 
-Tuy nhiên, **Fetch error không bảo đảm tiết lộ chi tiết status/Location**; một lỗi CORS, network hoặc redirect policy có thể đều xuất hiện qua rejected promise hoặc network error từ góc nhìn JavaScript.
+However, **Fetch errors do not necessarily reveal status/Location details**; CORS, network, or redirect-policy failures can all surface as a rejected promise or network error from JavaScript's perspective.
 
-### 11.3. redirect: "manual" và opaque-redirect
+### 11.3. redirect: "manual" and opaqueredirect
 
 ~~~javascript
 const response = await fetch("/demo/get-start", {
   redirect: "manual"
 });
 
-console.log(response.type);     // Có thể là "opaqueredirect"
-console.log(response.status);   // Không mặc định là 302
-console.log(response.headers.get("Location")); // Có thể null
+console.log(response.type);     // May be "opaqueredirect"
+console.log(response.status);   // Does not default to 302
+console.log(response.headers.get("Location")); // May be null
 ~~~
 
-Trong browser, manual redirect thường được phơi ra dưới dạng **opaque-redirect filtered response**: JavaScript có thể không đọc được status 302 hoặc header Location, kể cả khi mạng đã nhận chúng. **Đây là điểm khác rất quan trọng so với Java HttpClient Redirect.NEVER hoặc curl không -L**.
+In browsers, manual redirects are usually exposed as an **opaque-redirect filtered response**: JavaScript may be unable to read status 302 or the Location header, even though the wire response carried them. **This is a crucial difference from Java HttpClient Redirect.NEVER or curl without -L.**
 
-Vì thế, đừng xây flow browser theo giả định:
+Therefore, never build a browser flow assuming:
 
 ~~~javascript
-// Cách suy nghĩ dễ sai với browser Fetch:
+// Error-prone assumption with browser Fetch:
 const response = await fetch(url, { redirect: "manual" });
 const nextUrl = response.headers.get("Location");
-// nextUrl không nhất thiết đọc được!
+// nextUrl is not guaranteed to be readable!
 ~~~
 
-Nếu ứng dụng frontend **cần biết đích để hiển thị hoặc xác nhận**, API backend có thể trả **một response JSON theo contract**:
+If the frontend **needs to know the destination to display or confirm**, the backend API can return a **contracted JSON response**:
 
 ~~~json
 {
@@ -1133,19 +1133,19 @@ Nếu ứng dụng frontend **cần biết đích để hiển thị hoặc xác
 }
 ~~~
 
-Đó là **trả dữ liệu chứa URL**, không phải HTTP redirect tự động. Frontend vẫn phải kiểm tra nguồn/đích và sử dụng flow ủy quyền an toàn.
+That is **returning data containing a URL**, not an automatic HTTP redirect. The frontend must still validate source/target and follow secure authorization flows.
 
-### 11.4. response.redirected là thông tin sau khi đã xảy ra
+### 11.4. response.redirected Is Post-Facto Information
 
 ~~~javascript
 if (response.redirected) {
-  console.log("Fetch đã qua một redirect");
+  console.log("Fetch went through a redirect");
 }
 ~~~
 
-Thuộc tính này xuất hiện **sau khi** một redirect đã được xử lý thành công. Nếu mục tiêu là **ngăn POST body đi tới host ngoài**, kiểm tra response.redirected lúc đó **quá muộn**: request tiếp theo có thể đã được gửi. Dùng redirect mode và thiết kế security policy ngay từ đầu.
+This property appears **after** a redirect has already completed. If the goal is to **prevent a POST body from reaching an external host**, checking response.redirected then is **too late**: the subsequent request may already have been sent. Enforce redirect mode and security policies upfront.
 
-### 11.5. Credentials mode không clone cookies sang mọi đích
+### 11.5. Credentials Mode Does Not Clone Cookies Everywhere
 
 ~~~javascript
 await fetch("https://api.example.com/data", {
@@ -1154,63 +1154,63 @@ await fetch("https://api.example.com/data", {
 });
 ~~~
 
-**credentials: "include"** không có nghĩa browser copy nguyên Cookie và Authorization của origin đầu sang bất kỳ host nào trong Location. Browser chọn cookies theo URL đích, cookie attributes, credential rules và CORS/FETCH restrictions.
+**credentials: "include"** does not mean the browser copies the initial origin's Cookies and Authorization onto any host in Location. The browser picks cookies based on target URL, cookie attributes, credential rules, and CORS/Fetch restrictions.
 
-Nếu script tự gắn Authorization, một cross-origin redirect còn chịu các bước xử lý headers nhạy cảm của Fetch. Không coi behavior của browser là hợp đồng chung cho Java, curl hoặc Node clients.
+If the script attaches Authorization manually, a cross-origin redirect is further subject to Fetch's sensitive-header rules. Do not treat browser behavior as a universal contract for Java, curl, or Node clients.
 
-### 11.6. CORS có thể chặn response cuối
+### 11.6. CORS Can Block the Final Response
 
 ~~~text
 Frontend: https://app.example.com
 fetch:    https://api.example.net/data
           -> 302 https://cdn.example.org/data
-          -> response cuối
+          -> final response
 ~~~
 
-Một redirect hợp lệ về HTTP không đảm bảo JavaScript đọc được response cuối; **CORS preflight, Access-Control-Allow-Origin, credentials và Fetch redirect policy** có thể chặn flow.
+A redirect valid at the HTTP level does not guarantee JavaScript can read the final response; **CORS preflight, Access-Control-Allow-Origin, credentials, and Fetch redirect policies** can block the flow.
 
-Một trang web mở được URL đích bằng navigation không chứng minh fetch() cross-origin cũng được quyền đọc.
+The fact that a page can open the destination URL via top-level navigation does not prove cross-origin fetch() has read access.
 
-### 11.7. Streaming request body
+### 11.7. Streaming Request Bodies
 
-Một POST body từ ReadableStream có thể không được browser tự phát lại khi gặp 307/308. Fetch có các hạn chế để tránh follow khi body không tái tạo được.
+A POST body backed by a ReadableStream may not be automatically replayed by browsers upon 307/308. Fetch imposes constraints to avoid following when a body is unreplayable.
 
-**Manual Fetch cũng không cho phép JavaScript bỏ qua các giới hạn bảo mật của browser**. Nếu ứng dụng cần điều khiển upload phức tạp, hãy thiết kế API cấp upload destination trước khi truyền stream.
+**Manual Fetch also does not allow JavaScript to bypass browser security boundaries.** If an app needs fine-grained upload control, design an API that issues upload targets before streaming starts.
 
-### 11.8. Browser navigation và form submit
+### 11.8. Browser Navigation and Form Submissions
 
-Một HTML form:
+An HTML form:
 
 ~~~html
 <form method="post" action="/orders">
-  <button type="submit">Tạo đơn</button>
+  <button type="submit">Create Order</button>
 </form>
 ~~~
 
-có thể được browser điều hướng qua **303 Location: /orders/42** và hiển thị trang kết quả. Đây là browser navigation, khác với fetch() được JavaScript dùng để nhận dữ liệu.
+can be navigated by the browser through **303 Location: /orders/42** to display the result page. This is browser navigation, distinct from JavaScript's data-oriented fetch().
 
-Nếu ứng dụng muốn người dùng xác nhận rời sang một website ngoài, việc kiểm soát luồng navigation phải được thiết kế **trước khi submit**, không chỉ đọc response.redirected sau khi browser đã điều hướng.
+If the application needs user confirmation before leaving for an external website, flow controls must be designed **before submission**, not by checking response.redirected after the browser has already navigated.
 
-## 12. curl: so sánh không follow và tự follow
+## 12. curl: Comparing No-Follow vs. Auto-Follow
 
-curl phù hợp cho thực hành vì có tùy chọn **--location/-L**, giới hạn redirects và verbose trace từng hop. Những ví dụ localhost bên dưới dùng Spring demo ở phần tiếp theo.
+curl is convenient for practice because it provides **--location/-L**, redirect caps, and verbose per-hop traces. The localhost examples below target the Spring demo in the next section.
 
-### 12.1. Mặc định đọc response đầu
+### 12.1. Default Reads Only the First Response
 
 ~~~bash
 curl -i -v 'http://localhost:8080/demo/get-start'
 ~~~
 
-Nếu demo server đang chạy, response dự kiến:
+When the demo server is running, expected response:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: /demo/get-result
 ~~~
 
-Không dùng **-L**, curl thường không tự gửi GET mới sang **/demo/get-result**. Đây là cách tiện để **đọc Location trước**.
+Without **-L**, curl does not automatically issue a new GET to **/demo/get-result**. This is handy for **reading Location first**.
 
-### 12.2. Auto-follow có giới hạn
+### 12.2. Bounded Auto-Follow
 
 ~~~bash
 curl -L -v \
@@ -1219,11 +1219,11 @@ curl -L -v \
   'http://localhost:8080/demo/get-start'
 ~~~
 
-Kỳ vọng curl đi qua **302** và nhận nội dung **Catalog v2** từ endpoint GET cuối. Đây là **trace kỳ vọng**, không phải kết quả lệnh đã chạy.
+Expect curl to traverse **302** and receive **Catalog v2** from the final GET endpoint. This is an **expected trace**, not an executed command result.
 
-**--max-redirs 3** giới hạn số lần follow; **--max-time 10** giới hạn thời gian theo quy tắc curl. Không tăng giới hạn để “sửa” loop ở server.
+**--max-redirs 3** caps follows; **--max-time 10** caps duration per curl rules. Never raise limits to "fix" a server loop.
 
-### 12.3. Xem redirect count và URL đích
+### 12.3. Inspect Redirect Count and Final URL
 
 ~~~bash
 curl -L -sS \
@@ -1233,15 +1233,15 @@ curl -L -sS \
   'http://localhost:8080/demo/get-start'
 ~~~
 
-Các biến write-out hữu ích để đo:
+Useful write-out variables to measure:
 
-- **num_redirects**: số redirect curl đã theo.
-- **http_code**: status response có sẵn ở điểm dừng.
-- **url_effective**: URL hiệu lực cuối.
+- **num_redirects**: number of redirects curl followed.
+- **http_code**: status code available at the stopping point.
+- **url_effective**: final effective URL.
 
-Nếu curl báo lỗi DNS/TLS/redirect limit, phải xem **exit code**; không chỉ nhìn status cuối và kết luận tác vụ đã thành công.
+If curl reports a DNS/TLS/redirect-limit error, check the **exit code**; do not inspect the final status alone and assume success.
 
-### 12.4. So POST qua 303 và 307
+### 12.4. Comparing POST Across 303 and 307
 
 ~~~bash
 curl -L -v \
@@ -1250,7 +1250,7 @@ curl -L -v \
   'http://localhost:8080/demo/post-303'
 ~~~
 
-Demo trả 303 Location tới một GET result. Theo quy tắc 303, request tiếp theo là retrieval **GET** (đối với curl test POST thông thường); nội dung POST **hello** không được tự đưa vào GET.
+The demo returns 303 Location to a GET result. Per 303 rules, the next request is a **GET** retrieval (for a standard curl POST test); the POST body **hello** is not carried into GET.
 
 ~~~bash
 curl -L -v \
@@ -1259,13 +1259,13 @@ curl -L -v \
   'http://localhost:8080/demo/post-307'
 ~~~
 
-Demo trả 307 tới **/demo/echo-post**. Với body nhỏ có thể phát lại, endpoint cuối dự kiến nhận **POST** cùng content.
+The demo returns 307 to **/demo/echo-post**. With a small replayable body, the final endpoint is expected to receive **POST** with the content intact.
 
-**Không thêm -X POST vào mọi phép thử một cách máy móc**. Tùy chọn ép method có thể gây khác biệt trong cách curl kết hợp redirect và method selection; hãy quan sát request thực ở từng hop.
+**Do not mechanically add -X POST to every test.** Forcing the method flag can alter how curl interacts with redirects and method selection; observe the actual request sent on each hop.
 
-### 12.5. Giới hạn scheme được follow
+### 12.5. Restrict Which Schemes Are Followed
 
-Với một API dùng HTTPS thật:
+For a real HTTPS API:
 
 ~~~bash
 curl -L -v \
@@ -1274,11 +1274,11 @@ curl -L -v \
   'https://api.example.com/docs'
 ~~~
 
-**--proto-redir '=https'** giúp ngăn follow sang scheme không được phép. Nó không có tác dụng **biến request HTTP ban đầu thành HTTPS**, vì vậy URL đầu nên dùng HTTPS khi có credentials.
+**--proto-redir '=https'** prevents following to disallowed schemes. It does **not convert an insecure initial HTTP request into HTTPS**, so start with HTTPS whenever credentials are present.
 
-### 12.6. Cẩn thận khi chuyển credentials
+### 12.6. Be Careful Forwarding Credentials
 
-Không dùng:
+Avoid:
 
 ~~~bash
 curl -L --location-trusted \
@@ -1286,13 +1286,13 @@ curl -L --location-trusted \
   'https://api.example.com/private'
 ~~~
 
-như một mẹo xử lý 401 sau cross-host redirect. **--location-trusted** mở rộng cách curl chuyển credentials theo redirects, chỉ phù hợp khi **đã có trust contract tường minh**.
+as a quick fix for a 401 after a cross-host redirect. **--location-trusted** expands how curl forwards credentials across redirects and is appropriate only under an **explicit trust contract**.
 
-Curl có những hạn chế chuyển một số credentials khi đổi host theo chính sách; tuy nhiên **custom secret headers, cách cung cấp header và version** vẫn phải được kiểm thử. Đừng mặc định mọi header tự gắn sẽ được bảo vệ.
+Curl imposes certain restrictions on forwarding credentials across host changes per policy; however, **custom secret headers, how headers are provided, and curl versions** must still be tested. Never assume every manually added header is shielded.
 
-### 12.7. TLS certificate và -k
+### 12.7. TLS Certificates and -k
 
-Nếu target sau redirect báo lỗi chứng chỉ, hãy sửa certificate chain/hostname hoặc trust store. **Không dùng -k/--insecure như giải pháp production** chỉ để vượt redirect.
+If the post-redirect target throws a certificate error, fix the certificate chain/hostname or trust store. **Never use -k/--insecure as a production fix** just to get past redirects.
 
 ### 12.8. PowerShell
 
@@ -1300,11 +1300,11 @@ Nếu target sau redirect báo lỗi chứng chỉ, hãy sửa certificate chain
 curl.exe -i -v 'http://localhost:8080/demo/get-start'
 ~~~
 
-Trên Windows PowerShell, **curl.exe** là cách gọi rõ CLI curl. Các ví dụ nhiều dòng dùng dấu **\** là cú pháp shell kiểu Bash; trong PowerShell cần điều chỉnh.
+On Windows PowerShell, **curl.exe** explicitly invokes the curl CLI. Multi-line examples using **\** follow Bash-style syntax and must be adjusted in PowerShell.
 
-## 13. Spring MVC: test server cho cả GET, 303 và 307
+## 13. Spring MVC: Test Server for GET, 303, and 307
 
-Ví dụ dùng **Java 17+, Spring Boot 3/Spring MVC** trong một ứng dụng web đã cấu hình dependencies phù hợp. Nó chỉ thực hiện phản hồi demo, **không ghi dữ liệu thật**.
+The example uses **Java 17+, Spring Boot 3/Spring MVC** inside a web application with matching dependencies. It returns only demo responses and **writes no real data**.
 
 ~~~java
 import java.net.URI;
@@ -1335,7 +1335,7 @@ public class RedirectDecisionDemoController {
 
     @PostMapping("/demo/post-303")
     public ResponseEntity<Void> postThenGet() {
-        // Giả sử đã xử lý POST theo contract.
+        // Assumes POST has been processed per contract.
         return ResponseEntity
             .status(HttpStatus.SEE_OTHER)
             .location(URI.create("/demo/post-result"))
@@ -1349,7 +1349,7 @@ public class RedirectDecisionDemoController {
 
     @PostMapping("/demo/post-307")
     public ResponseEntity<Void> preservePost() {
-        // Không xử lý side effect; chỉ hướng POST đến target.
+        // No side effect processed; redirects POST to target.
         return ResponseEntity
             .status(HttpStatus.TEMPORARY_REDIRECT)
             .location(URI.create("/demo/echo-post"))
@@ -1374,31 +1374,31 @@ public class RedirectDecisionDemoController {
 }
 ~~~
 
-### 13.1. Điều học viên cần quan sát
+### 13.1. What Learners Should Observe
 
-| Request | Response đầu | Auto-follow nếu đủ điều kiện | Manual/NEVER |
+| Request | Initial response | Auto-follow if permitted | Manual/NEVER |
 |---|---|---|---|
-| GET /demo/get-start | 302 /demo/get-result | GET tiếp và nhận 200 | Nhận 302, kiểm tra Location |
-| POST /demo/post-303 | 303 /demo/post-result | Thường GET result | Nhận 303, có thể lưu Location |
-| POST /demo/post-307 | 307 /demo/echo-post | POST giữ method; body nếu replayable | Nhận 307, đánh giá replay trước |
+| GET /demo/get-start | 302 /demo/get-result | Follows GET and gets 200 | Receives 302, inspects Location |
+| POST /demo/post-303 | 303 /demo/post-result | Usually GETs result | Receives 303, can store Location |
+| POST /demo/post-307 | 307 /demo/echo-post | POST keeps method; body if replayable | Receives 307, evaluates replay first |
 
-### 13.2. Lưu ý về môi trường
+### 13.2. Environment Notes
 
-- Demo giả định Spring chạy ở **http://localhost:8080**.
-- Không có CSRF, authentication, database, idempotency hoặc kiểm soát data size như production.
-- Endpoint echo ghi body dạng UTF-8 vào JSON response để minh họa; **không dùng mẫu này với secret/binary lớn**.
-- Java/curl snippets ở trên là **hướng dẫn thử nghiệm**, không khẳng định đã chạy.
-- Với production, thêm giới hạn request body, authorization và endpoint contract.
+- The demo assumes Spring runs at **http://localhost:8080**.
+- It lacks CSRF, authentication, database, idempotency, or production payload limits.
+- The echo endpoint converts the body as UTF-8 into a JSON response for illustration; **do not use this pattern for secrets or large binaries**.
+- The Java/curl snippets above are **testing guides**, not claims of prior execution.
+- For production, add request body limits, authorization, and explicit endpoint contracts.
 
-### 13.3. Vì sao nên có cả 303 và 307 trong bài lab?
+### 13.3. Why Include Both 303 and 307 in the Lab?
 
-Vì khi thấy **POST /demo/post-303** kết thúc bằng **GET /demo/post-result**, người học biết đó là **ngữ nghĩa mong đợi của 303**, không phải lỗi thư viện.
+Because when seeing **POST /demo/post-303** conclude with **GET /demo/post-result**, learners recognize the **expected semantics of 303**, not a library bug.
 
-Khi thấy **POST /demo/post-307** kết thúc bằng **POST /demo/echo-post**, người học phân biệt được bảo toàn method với việc chỉ nhận một response cuối. Cả hai đều là redirects nhưng không thể thay thế nhau trong mọi flow.
+When seeing **POST /demo/post-307** conclude with **POST /demo/echo-post**, learners distinguish method preservation from merely receiving a final response. Both are redirects, yet they cannot replace one another in every workflow.
 
-## 14. Thiết kế một redirect decision policy cho ứng dụng thực tế
+## 14. Designing a Redirect Decision Policy for Real Applications
 
-Không nhất thiết phải tự viết HTTP client từ đầu. Một ứng dụng có thể xây một lớp **policy** đứng giữa business code và client library:
+You do not necessarily have to write an HTTP client from scratch. An application can introduce a **policy** layer between business code and the client library:
 
 ~~~text
 Business workflow
@@ -1412,7 +1412,7 @@ Send one request
        v
 Response 3xx?
    /         \
- Không       Có
+  No         Yes
    |          |
    |          v
    |    Parse Location + URI resolution
@@ -1438,28 +1438,28 @@ Response 3xx?
     Final result
 ~~~
 
-### 14.1. Phân loại mức độ nhạy cảm của request
+### 14.1. Classifying Request Sensitivity
 
-Một cách tổ chức có thể dùng **ba nhóm**:
+An organization might group requests into **three tiers**:
 
-| Nhóm | Ví dụ | Gợi ý policy |
+| Tier | Example | Policy suggestion |
 |---|---|---|
-| **Public read** | GET tài liệu công khai | Auto-follow có max hops, HTTPS policy |
-| **Authenticated read** | GET profile có Bearer token | Manual/hook kiểm tra host, auth audience, cookie policy |
-| **Sensitive write** | POST payment, upload secret, DELETE | Tắt auto-follow mặc định; chỉ follow khi contract cho phép |
+| **Public read** | GET public documentation | Auto-follow with hop cap, HTTPS policy |
+| **Authenticated read** | GET profile with Bearer token | Manual/hook verifying host, auth audience, cookie policy |
+| **Sensitive write** | POST payment, secret upload, DELETE | Disable auto-follow by default; follow only per contract |
 
-Nhóm chỉ là một **quyết định thiết kế ứng dụng**, không phải phân loại HTTP chính thức. Một GET vẫn có thể làm lộ dữ liệu qua Authorization hoặc query, và một POST tới endpoint tin cậy có thể được auto-follow an toàn nếu contract đủ chặt.
+These tiers are an **application design choice**, not an official HTTP classification. A GET can still leak secrets via Authorization or query parameters, and a POST to a trusted endpoint can be safely auto-followed under a tight contract.
 
-### 14.2. URI allowlist phải xét đúng các components
+### 14.2. URI Allowlists Must Check Parsed Components
 
-Không đủ:
+Insufficient:
 
 ~~~text
 if location.contains("example.com"):
     allow()
 ~~~
 
-Vì:
+Because:
 
 ~~~text
 https://example.com.evil.example/receive
@@ -1467,47 +1467,47 @@ https://example.com@evil.example/receive
 //evil.example/receive
 ~~~
 
-đều có thể đánh lừa string matching. Nên parse URL, normalize theo chuẩn và kiểm tra ít nhất:
+can all defeat string matching. Parse the URL, normalize per standard, and validate at least:
 
-- Allowed scheme, thường **https** cho Internet APIs.
-- Hostname chính xác hoặc danh sách domains được phê duyệt.
+- Allowed scheme, usually **https** for Internet APIs.
+- Exact hostname or approved domain list.
 - Effective port.
-- Userinfo không được phép nếu contract không hỗ trợ.
-- Đường dẫn hợp lệ nếu URL chỉ được phép dùng trong một namespace.
-- Địa chỉ IP thực tế được kết nối nếu làm server-side fetch URL không tin cậy.
+- Userinfo disallowed if unsupported by the contract.
+- Valid path when URLs are constrained to a namespace.
+- Actual connected IP address when fetching untrusted URLs server-side.
 
-### 14.3. SSRF: phải kiểm tra mọi hop và địa chỉ kết nối
+### 14.3. SSRF: Inspect Every Hop and Connected Address
 
 ~~~text
 GET https://public.example.net/start
   -> 302 Location: http://127.0.0.1:8080/admin
 ~~~
 
-Nếu backend tự follow URL do user cung cấp, đây có thể là **Server-Side Request Forgery (SSRF)**. Chỉ kiểm tra URL ban đầu rồi bật auto-follow không đủ.
+If a backend fetches user-supplied URLs and follows automatically, this can enable **Server-Side Request Forgery (SSRF)**. Validating only the initial URL and enabling auto-follow is insufficient.
 
-Cần:
+You must:
 
-1. Resolve Location tại từng hop.
-2. Kiểm tra scheme/hostname/port.
-3. Kiểm tra DNS/IP theo policy ở **kết nối thực sự**, bao gồm tình huống DNS thay đổi giữa kiểm tra và kết nối.
-4. Chặn loopback, private, link-local, metadata services khi ngoài allowlist.
-5. Giới hạn redirects, thời gian, response size.
-6. Không chuyển secrets hoặc request body sang origin chưa được chấp thuận.
+1. Resolve Location at each hop.
+2. Validate scheme/hostname/port.
+3. Enforce DNS/IP policy at the **actual connection**, covering DNS changes between check and connect.
+4. Block loopback, private, link-local, and metadata services unless allowlisted.
+5. Limit redirects, time, and response size.
+6. Never pass secrets or request bodies to unapproved origins.
 
-**Manual ở tầng Java không tự giải quyết DNS rebinding/race**. Một fetcher công khai có thể cần network-level egress controls hoặc client transport hỗ trợ kiểm tra địa chỉ kết nối thực.
+**Manual handling at the Java layer does not automatically prevent DNS rebinding/races.** A public fetcher may require network-level egress controls or a transport layer capable of checking the resolved peer address.
 
-### 14.4. Chính sách cho HTTPS downgrade
+### 14.4. Policy for HTTPS Downgrades
 
 ~~~text
 Current: https://api.example.com/private
 Location: http://api.example.com/private-v2
 ~~~
 
-Ngay cả khi hostname giống nhau, đây là **origin khác** và downgrade. Với dữ liệu nhạy cảm, lựa chọn phù hợp thường là **DENY**, báo lỗi cấu hình hoặc security event. Không auto-follow vì thấy 301/302 có vẻ “bình thường”.
+Even with the same hostname, this is a **different origin** and a downgrade. For sensitive data, the right response is usually **DENY**, surfacing a configuration error or security event. Never auto-follow simply because 301/302 looks "normal."
 
-### 14.5. Khi cần human approval
+### 14.5. When Human Approval Is Required
 
-Một thao tác có thể nhận redirect sang website của đối tác mà người dùng cần chấp thuận, ví dụ tạo một phiên đăng nhập hoặc xác nhận thanh toán. Application có thể:
+An operation may redirect to a partner site where the user must consent, such as starting a login session or confirming a payment. The application can:
 
 ~~~text
 API response -> approval required -> present approved URL
@@ -1515,9 +1515,9 @@ User explicitly navigates -> external service
 Callback -> validate state -> continue
 ~~~
 
-Đừng để **backend tự follow HTML login page** rồi coi HTTP 200 là xác nhận thanh toán đã xong.
+Never let the **backend auto-follow an HTML login page** and treat HTTP 200 as confirming a completed payment.
 
-### 14.6. Pseudocode quyết định thủ công
+### 14.6. Manual Decision Pseudocode
 
 ~~~text
 execute(request, maxRedirects, deadline):
@@ -1564,26 +1564,26 @@ execute(request, maxRedirects, deadline):
         followed += 1
 ~~~
 
-**Đây là pseudocode học thuật**. Những hàm như **chooseBody**, **checkTargetPolicy** và **strongRepeatedState** không tự tồn tại trong Java/JDK. Muốn production-grade handler phải xét chi tiết HTTP Semantics, redirect history, authentication scheme, connection/framing, proxy policy, cancellation và body publishers.
+**This is educational pseudocode.** Functions like **chooseBody**, **checkTargetPolicy**, and **strongRepeatedState** do not automatically exist in Java/JDK. A production-grade handler must cover HTTP Semantics details, redirect history, authentication schemes, connection/framing, proxy policy, cancellation, and body publishers.
 
-### 14.7. Tự động theo trong phạm vi được xác định sẵn
+### 14.7. Auto-Follow Within a Predefined Boundary
 
-Nếu một library cung cấp hooks thực thi **before redirect** để kiểm tra URI/scheme/auth và request body, ứng dụng có thể dùng **auto-follow có chính sách** mà không cần tái triển khai state machine. Chỉ nên chọn manual nếu hooks không đáp ứng yêu cầu hoặc business cần xử lý 3xx tường minh.
+If a library exposes hooks running **before redirect** to inspect URI/scheme/auth and request bodies, the application can use **policy-enforced auto-follow** without reimplementing a state machine. Choose manual handling only if hooks fall short or business logic explicitly needs to process 3xx.
 
-### 14.8. Cần kiểm soát status cuối sau khi follow
+### 14.8. Always Validate the Final Status After Following
 
-Cho dù đã cho phép follow, không được xem response cuối là luôn thành công:
+Even when following is permitted, never assume the final response is successful:
 
 ~~~text
 POST /orders -> 307 /v2/orders
 POST /v2/orders -> 409 Conflict
 ~~~
 
-HTTP redirect chain đã kết thúc, nhưng business operation vẫn có thể thất bại. Code phải kiểm tra **final status, response media type, body và nghiệp vụ**, không chỉ **response.redirected**.
+The HTTP redirect chain ended, yet the business operation failed. Code must check **final status, response media type, body, and business outcomes**, not merely **response.redirected**.
 
-## 15. Cache, canonical URL và định tuyến qua gateway
+## 15. Caching, Canonical URLs, and Gateway Routing
 
-### 15.1. 301/308 có thể được cache/ghi nhớ
+### 15.1. 301/308 Can Be Cached/Remembered
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -1591,11 +1591,11 @@ Location: https://api-v2.example.com/orders
 Cache-Control: public, max-age=3600
 ~~~
 
-Một response đủ điều kiện có thể được cache trong khoảng freshness, và các status như **301/308** có thể có heuristic freshness theo quy tắc caching. Điều này khiến một Location cũ vẫn được client hoặc proxy sử dụng sau khi origin thay đổi cấu hình.
+An eligible response can be cached for its freshness lifetime, and statuses like **301/308** can receive heuristic freshness under caching rules. This allows a stale Location to keep being used by clients or proxies after the origin updates its configuration.
 
-Với POST/authenticated requests, cacheability còn phụ thuộc method, directives và điều kiện khác; **không suy rằng mọi 308 từ POST sẽ được public cache như GET**.
+For POST/authenticated requests, cacheability also depends on method, directives, and other conditions; **never infer that every 308 from a POST is publicly cached like a GET**.
 
-### 15.2. 302/307 vẫn có thể cache với freshness phù hợp
+### 15.2. 302/307 Can Still Be Cached With Appropriate Freshness
 
 ~~~http
 HTTP/1.1 307 Temporary Redirect
@@ -1603,53 +1603,53 @@ Location: /region-b/orders
 Cache-Control: private, max-age=60
 ~~~
 
-Temporary mô tả quan hệ URI, **không có nghĩa tuyệt đối không thể cache**. Khi redirect target phụ thuộc region health hoặc session, cache TTL/Vary cần chính sách đúng.
+Temporary describes the URI relationship, **not an absolute prohibition on caching**. When redirect targets depend on region health or sessions, cache TTL/Vary require accurate policies.
 
-### 15.3. Manual không tự bỏ qua cache
+### 15.3. Manual Mode Does Not Automatically Bypass Caches
 
-Một HTTP client tắt auto-follow vẫn có thể nhận 3xx từ cache nếu có cache layer phù hợp. Quyết định **NEVER** chỉ nói không tự tạo request tiếp theo; nó không tự làm response redirect đến từ origin hay không.
+An HTTP client with auto-follow disabled can still receive a cached 3xx if an intermediary or local cache applies. **NEVER** means only not generating the follow-up request; it does not determine whether the redirect came from origin or cache.
 
-Muốn debug, phải phân biệt **browser cache, CDN, gateway cache và origin**.
+To debug, distinguish **browser cache, CDN, gateway cache, and origin**.
 
-### 15.4. Reverse proxy forwarding có thể thích hợp hơn redirect
-
-~~~text
-Client POST /uploads (1 GB)
-      |
-      v
-Gateway chọn upstream phù hợp, forward nội bộ
-      |
-      v
-Upload service xử lý
-~~~
-
-Khác với:
+### 15.4. Reverse Proxy Forwarding May Suit Better Than Redirects
 
 ~~~text
 Client POST /uploads (1 GB)
       |
       v
-Gateway trả 307 Location /uploads-b
+Gateway selects appropriate upstream, forwards internally
       |
       v
-Client gửi lại POST body 1 GB
+Upload service handles request
 ~~~
 
-Nếu client không thể replay stream hoặc lưu lượng rất lớn, proxy forwarding nội bộ hoặc cấp upload URL trước là lựa chọn cần đánh giá. Không phải mọi thay đổi upstream đều nên được phơi ra thành HTTP 3xx.
+Compare with:
 
-### 15.5. TLS termination có thể tạo HTTPS redirect loop
+~~~text
+Client POST /uploads (1 GB)
+      |
+      v
+Gateway returns 307 Location /uploads-b
+      |
+      v
+Client resends 1 GB POST body
+~~~
+
+If the client cannot replay streams or payloads are huge, internal proxy forwarding or issuing upload URLs upfront warrants evaluation. Not every upstream switch should surface as an HTTP 3xx.
+
+### 15.5. TLS Termination Can Cause HTTPS Redirect Loops
 
 ~~~text
 Browser HTTPS -> Gateway TLS termination -> Backend HTTP
-Backend thấy upstream HTTP -> 308 HTTPS public URL
-Browser lại HTTPS -> Gateway -> Backend HTTP -> ...
+Backend sees upstream HTTP -> 308 HTTPS public URL
+Browser repeats HTTPS -> Gateway -> Backend HTTP -> ...
 ~~~
 
-Đây là lỗi backend nhầm **scheme upstream** với **public scheme**. Sửa bằng trusted Forwarded/X-Forwarded-Proto hoặc chỉ giao một tầng chịu trách nhiệm HTTPS enforcement. Đổi auto-follow thành manual có thể giúp phát hiện, nhưng **không sửa lỗi ở server**.
+This is the bug where the backend confuses **upstream scheme** with **public scheme**. Fix with trusted Forwarded/X-Forwarded-Proto headers or assign HTTPS enforcement to a single layer. Switching auto-follow to manual can help spot it, yet **does not fix the server bug**.
 
-### 15.6. SSO và content negotiation
+### 15.6. SSO and Content Negotiation
 
-Một API GET JSON có thể trả 302 tới **trang login HTML**. Nếu auto-follow:
+A JSON GET API may return 302 to an **HTML login page**. With auto-follow:
 
 ~~~text
 GET /api/report
@@ -1659,11 +1659,11 @@ GET /login
   -> 200 text/html
 ~~~
 
-Code ứng dụng mong JSON sẽ parse lỗi, dù final status là **200**. Manual handling có thể nhận diện 302 và chuyển thành **authentication required** theo contract.
+Application code expecting JSON fails to parse, even though the final status is **200**. Manual handling can spot the 302 and translate it into **authentication required** per contract.
 
-Tương tự, Location chọn theo **Accept-Language**, cookies hoặc user có thể yêu cầu **Vary** và caching policy phù hợp; không suy rằng cùng URL luôn có cùng redirect cho mọi clients.
+Similarly, Locations selected via **Accept-Language**, cookies, or user identity may require **Vary** and proper caching rules; do not assume the same URL always redirects identically for every client.
 
-### 15.7. 201/202 + Location không phải redirect
+### 15.7. 201/202 + Location Are Not Redirects
 
 ~~~http
 HTTP/1.1 201 Created
@@ -1676,50 +1676,50 @@ Location: /jobs/42
 Retry-After: 5
 ~~~
 
-Các responses có thể chứa URL để client **chủ động truy vấn trạng thái/tài nguyên** theo API contract. Nhưng **201/202 không tự biến thành lệnh follow** chỉ vì có Location.
+These responses may provide a URL for the client to **explicitly query status/resources** per API contract. Yet **201/202 do not turn into follow directives** just because Location is present.
 
-Đối với 202, thông tin về cách theo dõi tiến trình là **quy ước API riêng**; không tự coi Retry-After + Location là một workflow polling chuẩn giống nhau cho mọi APIs.
+For 202, progress-tracking rules are **API-specific conventions**; do not treat Retry-After + Location as one uniform polling workflow across all APIs.
 
-### 15.8. Meta refresh hoặc JavaScript navigation không phải HTTP 3xx
+### 15.8. Meta Refresh or JavaScript Navigation Is Not HTTP 3xx
 
-Một trang HTML có thể chứa:
+An HTML page might contain:
 
 ~~~html
 <meta http-equiv="refresh" content="0;url=/new">
 ~~~
 
-hoặc JavaScript chuyển trang. Đây là **client-side navigation**, không phải một HTTP redirect response 301/302/303/307/308. Java HttpClient thường không thực thi HTML/JavaScript, dù auto-follow HTTP redirects đã bật.
+or JavaScript-driven navigation. This is **client-side navigation**, not an HTTP 301/302/303/307/308 redirect response. Java HttpClient does not execute HTML/JavaScript even with HTTP auto-follow enabled.
 
-Khi debug, kiểm tra xem response thực là **200 HTML** hay **3xx + Location**; hai cơ chế cần xử lý khác nhau.
+When debugging, check whether the actual response is **200 HTML** or **3xx + Location**; the two mechanisms need different handling.
 
-## 16. Chẩn đoán: các lỗi khi chọn sai auto hoặc manual
+## 16. Diagnostics: Bugs From Picking Auto vs. Manual Wrongly
 
-### 16.1. Triệu chứng và nguyên nhân thường gặp
+### 16.1. Common Symptoms and Causes
 
-| Triệu chứng | Khả năng xảy ra | Hướng điều tra |
+| Symptom | Likely cause | Investigation path |
 |---|---|---|
-| Code chỉ thấy 200, không thấy 302 | Auto-follow đã theo redirect | Xem final URI, history, previousResponse |
-| POST thành GET ở target | 301/302 hoặc 303 theo client policy | Xem status từng hop, method thực ở server đích |
-| 307/308 dừng khi upload | Body không replayable | Kiểm tra publisher/stream/file nguồn |
-| Body sau redirect rỗng | Client manual copy request sai hoặc stream đã hết | So body bytes/content-type ở đích |
-| Bearer token bị gửi tới host ngoài | App copy Authorization sai | Kiểm tra origin/credential policy từng hop |
-| Custom X-API-Key xuất hiện ở host mới | Header tùy biến bị copy máy móc | Audit headers nhạy cảm và client behavior |
-| Response cuối 200 nhưng parse JSON lỗi | Auto-follow tới login HTML | Kiểm tra Content-Type và Location trung gian |
-| Java NEVER không gọi URI đích | Hành vi đúng của redirect disabled | Đọc status/Location và quyết định follow |
-| Browser Fetch manual không thấy Location | Opaqueredirect filtered response | Dùng contract JSON/backend để đọc target |
-| Fetch bị lỗi CORS sau redirect | Cross-origin/preflight/credentials | Network trace, policy, CORS response |
-| GET 301 vẫn đi URI cũ/sai | Cached permanent redirect | Kiểm tra browser/CDN/proxy cache |
-| HTTPS→HTTP bị chặn | Downgrade/HSTS/client policy | Sửa URL target, không bỏ TLS |
-| TLS hostname mismatch sau Location | Certificate sai cho host mới | Xem TLS handshake/cert SAN |
-| Max redirects exceeded | Loop hoặc chuỗi target không kết thúc | Ghi raw/resolved Location từng hop |
-| Chỉ login loop trên browser | Cookies/SameSite/session/callback state | So Cookie/Set-Cookie và auth flow |
-| URL đầu hợp lệ, target đến mạng nội bộ | Redirect-chain SSRF | Kiểm tra DNS/IP/host ở từng hop |
-| 405 ở target sau 302 | POST đã đổi GET, route chỉ nhận POST | Dùng đúng status/contract |
-| 409 sau 307 | Business conflict, không phải lỗi follow thuần | Đọc final response, idempotency |
-| HTTP health check trả 308 | HTTPS enforcement đặt sai tầng | Kiểm tra gateway/backend/public scheme |
-| Curl thành công nhưng Java thất bại | Client redirect/auth/TLS/body policy khác | So URL, headers, build/versions |
+| Code sees only 200, never 302 | Auto-follow consumed redirect | Inspect final URI, history, previousResponse |
+| POST becomes GET at target | 301/302 or 303 under client policy | Check per-hop status, actual method at destination |
+| 307/308 stalls during upload | Non-replayable body | Inspect publisher/stream/file source |
+| Body empty after redirect | Manual client copied poorly or stream exhausted | Compare body bytes/content-type at target |
+| Bearer token sent to external host | App copied Authorization improperly | Audit origin/credential policy per hop |
+| Custom X-API-Key appears at new host | Custom header copied mechanically | Audit sensitive headers and client behavior |
+| Final 200 yet JSON parse fails | Auto-followed to HTML login page | Check Content-Type and intermediate Location |
+| Java NEVER never calls target URI | Expected redirect-disabled behavior | Read status/Location and decide whether to follow |
+| Browser Fetch manual hides Location | Opaqueredirect filtered response | Use JSON/backend contract to expose targets |
+| Fetch fails CORS after redirect | Cross-origin/preflight/credentials | Network trace, policies, CORS headers |
+| GET 301 still hits old/bad URI | Cached permanent redirect | Check browser/CDN/proxy cache |
+| HTTPS→HTTP gets blocked | Downgrade/HSTS/client policy | Fix target URL, never strip TLS |
+| TLS hostname mismatch after Location | Certificate invalid for new host | Inspect TLS handshake/cert SAN |
+| Max redirects exceeded | Loop or non-terminating chain | Log raw/resolved Location per hop |
+| Login loops only in browser | Cookies/SameSite/session/callback state | Compare Cookie/Set-Cookie and auth flow |
+| Initial URL valid, target hits internal IP | Redirect-chain SSRF | Check DNS/IP/host on every hop |
+| 405 at target after 302 | POST converted to GET on POST-only route | Use proper status/contract |
+| 409 after 307 | Business conflict, not a follow failure | Inspect final response, idempotency |
+| HTTP health check returns 308 | HTTPS enforcement on wrong layer | Check gateway/backend/public scheme |
+| Curl works while Java fails | Different client redirect/auth/TLS/body policy | Compare URL, headers, builds/versions |
 
-### 16.2. Ví dụ trace: 200 HTML thay vì JSON
+### 16.2. Trace Example: 200 HTML Instead of JSON
 
 ~~~text
 Hop 1
@@ -1733,9 +1733,9 @@ Hop 2
      Content-Type: text/html
 ~~~
 
-Một auto-follow client có thể trả 200/HTML, dẫn đến lỗi JSON parser. Nếu application cần xử lý login, **manual/redirect disabled** có thể thích hợp; không nên xem final 200 là bằng chứng API GET orders thành công.
+An auto-follow client can return 200/HTML, breaking the JSON parser. If the application needs to handle login, **manual/redirect disabled** can fit better; never treat final 200 as proof the GET orders API succeeded.
 
-### 16.3. Ví dụ trace: POST đổi GET
+### 16.3. Trace Example: POST Converted to GET
 
 ~~~text
 Hop 1
@@ -1748,9 +1748,9 @@ Hop 2
      Allow: POST
 ~~~
 
-**Root cause:** 302 cho phép user agent thay POST bằng GET theo tương thích lịch sử. Nếu server muốn chuyển nguyên POST, dùng 307/308 và đảm bảo endpoint mới hiểu cùng contract.
+**Root cause:** 302 allows user agents to replace POST with GET for historical compatibility. If the server intends to preserve POST, emit 307/308 and ensure the new endpoint respects the same contract.
 
-### 16.4. Ví dụ trace: origin mới và credentials
+### 16.4. Trace Example: New Origin and Credentials
 
 ~~~text
 Hop 1
@@ -1764,9 +1764,9 @@ Hop 2
   -> 401 Unauthorized
 ~~~
 
-Một client có thể đã bỏ Authorization vì origin đổi. Đó có thể là **hành vi bảo mật đúng**. Cấp token riêng cho file service nếu API contract yêu cầu, không ép gửi api-token cũ chỉ để đạt 200.
+A client may drop Authorization because the origin changed. That can be **correct security behavior**. Issue a dedicated token for the file service if required by the API contract, rather than forcing the old api-token onward just to obtain 200.
 
-### 16.5. Ví dụ trace: 308 tự trỏ tới cùng URL
+### 16.5. Trace Example: 308 Pointing to the Same URL
 
 ~~~text
 GET https://api.example.com/orders
@@ -1775,9 +1775,9 @@ GET https://api.example.com/orders
   -> 308 same Location
 ~~~
 
-Đây là self-redirect loop. Tắt auto-follow giúp nhìn response 308 gốc; sửa rule phía server/gateway, không chỉ tăng maxRedirects.
+This is a self-redirect loop. Disabling auto-follow reveals the raw 308; fix the server/gateway rule rather than merely bumping maxRedirects.
 
-### 16.6. Ví dụ trace: request lớn bị gửi lại
+### 16.6. Trace Example: Large Request Resent Repeatedly
 
 ~~~text
 POST /upload-a (body 500 MB)
@@ -1786,11 +1786,11 @@ POST /upload-b (body 500 MB)
   -> 307 Location: /upload-a
 ~~~
 
-Nếu client tự phát lại body, nó có thể nhân đôi/truyền nhiều lần dữ liệu lớn. Với flow upload, kiểm tra **nơi cấp URI**, điều kiện trả 307, replay policies và vòng lặp.
+If the client auto-replays bodies, it can duplicate/re-transmit huge payloads. For upload flows, check **URI issuance**, conditions emitting 307, replay policies, and loops.
 
-### 16.7. Ghi trace đủ thông tin, nhưng tránh lộ bí mật
+### 16.7. Log Informative Traces Without Leaking Secrets
 
-Một log chẩn đoán tốt:
+A good diagnostic log:
 
 ~~~text
 operationId  = op-42
@@ -1812,11 +1812,11 @@ status       = 201
 followed     = false
 ~~~
 
-Nên ghi **số bytes, method, status, Location đã lọc**, source của response (cache/gateway/app) và thời gian. **Không ghi raw Authorization, Cookie, mật khẩu, URL query tokens, body nhạy cảm**. Nếu cần digest để so payload, áp chính sách bảo mật đối với log và dữ liệu thử.
+Log **byte count, method, status, sanitized Location**, response source (cache/gateway/app), and timing. **Never log raw Authorization, Cookies, passwords, query tokens, or sensitive bodies.** If digests are needed to compare payloads, apply security controls to logs and test data.
 
-### 16.8. So response cuối với response chain
+### 16.8. Comparing Final Response vs. Response Chain
 
-Nếu auto-follow:
+With auto-follow:
 
 ~~~text
 finalUri=https://api.example.com/new
@@ -1824,7 +1824,7 @@ finalStatus=200
 redirectHistory=[301 old->new]
 ~~~
 
-Nếu manual:
+With manual:
 
 ~~~text
 status=301
@@ -1833,60 +1833,60 @@ decision=APPROVE
 nextRequest=GET /new
 ~~~
 
-**Không so những thông tin ở hai chế độ như thể tương đương**, vì một response history chỉ có được **sau** khi requests đã theo; một decision log của manual có thể cho biết **đích bị từ chối trước khi gửi**.
+**Do not treat logs from these two modes as equivalent**, because response history is captured **after** requests have been followed, whereas a manual decision log can show **targets rejected before sending**.
 
-## 17. Kiểm thử nhiều client, nhiều status và nhiều loại body
+## 17. Testing Across Clients, Statuses, and Body Types
 
-### 17.1. Ma trận test tối thiểu
+### 17.1. Minimal Test Matrix
 
-| Bài test | Trạng thái đầu | Auto-follow cần quan sát | Manual cần kiểm tra |
+| Test case | Initial state | What to observe in auto-follow | What to verify in manual |
 |---|---|---|---|
-| GET→302 same-origin | GET không auth | Theo tới URI GET cuối | Đọc 302 và resolve Location |
-| GET→301 cross-host | GET public | DNS/TLS, final URI | Allowlist hostname/port |
-| GET→302 HTTPS→HTTP | GET HTTPS | Policy có từ chối không | Từ chối downgrade |
-| POST→303 | POST form | GET result, không replay POST | Quyết định GET hoặc lưu Location |
-| POST→302 | POST JSON | Có chuyển thành GET không | Status choice/contract |
-| POST→307 | POST string | POST/body được giữ nếu follow | Body replay, auth policy |
-| PUT→308 | PUT file | Method giữ, file còn đọc được | Contract và nguồn file |
-| POST→307 | One-shot stream | Có dừng/lỗi không | Không gửi body rỗng |
-| GET→302 login HTML | GET Accept JSON | 200 HTML? Parse fail? | Xử lý auth required |
-| GET→302 external | GET có Bearer | Token bị giữ/bỏ thế nào? | Không copy token tùy tiện |
-| GET→301→302→200 | Multi-hop | Số hops, final URI | Base URI cho từng hop |
-| GET→302→same GET | Self-loop | Redirect limit/error | Cycle detect |
-| GET→302 next?n+1 | URI luôn khác | Max hops | Hop cap/deadline |
-| GET→302 private IP | Backend fetch | Có SSRF risk không? | Block IP/policy mỗi hop |
-| GET→201 Location | Created response | Không tự GET | 201 theo contract |
-| GET→304 | Cache validation | Không theo như Location redirect | Không coi 304 là target switch |
+| GET→302 same-origin | Unauthenticated GET | Follows to final GET URI | Reads 302 and resolves Location |
+| GET→301 cross-host | Public GET | DNS/TLS, final URI | Hostname/port allowlist |
+| GET→302 HTTPS→HTTP | HTTPS GET | Whether policy blocks it | Rejects downgrade |
+| POST→303 | Form POST | GETs result without replaying POST | Decides GET or stores Location |
+| POST→302 | JSON POST | Whether converted to GET | Status choice/contract |
+| POST→307 | String POST | Keeps POST/body if followed | Body replay, auth policy |
+| PUT→308 | File PUT | Keeps method, file readable | Contract and file source |
+| POST→307 | One-shot stream | Stops/errors cleanly | Does not send empty body |
+| GET→302 login HTML | GET Accept JSON | 200 HTML? Parse error? | Handles auth required |
+| GET→302 external | GET with Bearer | Token kept or stripped? | Never copies token blindly |
+| GET→301→302→200 | Multi-hop | Hop count, final URI | Base URI per hop |
+| GET→302→same GET | Self-loop | Redirect limit/error | Cycle detection |
+| GET→302 next?n+1 | Distinct URIs | Max hops | Hop cap/deadline |
+| GET→302 private IP | Backend fetch | Any SSRF exposure? | IP/policy check per hop |
+| GET→201 Location | Created response | Does not auto-GET | 201 handled per contract |
+| GET→304 | Cache validation | Not followed like Location redirect | Not treated as target switch |
 
-### 17.2. Kiểm tra method ở target, không chỉ HTTP status cuối
+### 17.2. Verify Method at Target, Not Just Final HTTP Status
 
-Nếu request POST qua 307 và final status 200, vẫn cần xác minh endpoint đích nhận **POST với content phù hợp**. Server echo method/byte count hoặc test harness ghi nhận request là cách hữu ích.
+If a POST travels through a 307 and returns 200, still confirm the target endpoint received **POST with matching content**. Server echoes of method/byte counts or harness request logs are helpful here.
 
-Response cuối 200 không chứng minh:
+A final 200 does not prove:
 
-- POST được giữ.
-- Body bytes đầy đủ.
-- Không có credentials lộ.
-- Không xảy ra side effects ở hop trước.
-- Không có request bị retry thêm.
+- POST was preserved.
+- All body bytes arrived intact.
+- No credentials leaked.
+- No side effect happened on an earlier hop.
+- No extra retries occurred.
 
-### 17.3. Kiểm tra các lớp network và app
+### 17.3. Verify Across Network and Application Layers
 
-| Tầng | Cần xác minh |
+| Layer | What to verify |
 |---|---|
 | URI | Raw/resolved Location, path/query, fragment semantics |
 | Connection | DNS, port, connection reuse, timeouts |
 | TLS | Scheme, certificates, hostname validation |
 | HTTP semantics | Status, method, body, headers |
-| Authentication | 401 challenge, auth audience, cookies |
-| Authorization | 403 hoặc policy resource đích |
+| Authentication | 401 challenges, auth audience, cookies |
+| Authorization | 403 or target resource policy |
 | Browser | CORS, Fetch modes, cookies, navigation |
 | Proxy | Forwarded headers, public host/prefix, cache |
 | Business | Idempotency, transaction outcome, approval flow |
 
-### 17.4. Cần thử cả chế độ không follow
+### 17.4. Also Test With Redirects Disabled
 
-Một bộ integration tests chỉ test auto-follow cuối 200 có thể bỏ lỡ Location sai hoặc 302→GET ngoài ý muốn. Khi có thể, kiểm tra **response 3xx trực tiếp** để xác nhận:
+An integration test suite checking only final 200 under auto-follow can miss bad Locations or unintended 302→GET conversions. Where possible, inspect the **3xx response directly** to confirm:
 
 ~~~text
 Status expected: 307
@@ -1896,190 +1896,190 @@ Allowed origin: https://uploads.example.com
 Body replay contract: yes
 ~~~
 
-### 17.5. Test cache và permanent redirects
+### 17.5. Test Caching and Permanent Redirects
 
-Với 301/308, kiểm tra browser/CDN caches có thể giữ Location sau khi origin sửa. Manual client không tự thay đổi cache policy; cần so response trong điều kiện cache và khi bypass cache được ủy quyền.
+For 301/308, verify whether browser/CDN caches retain Location after origin fixes. Manual clients do not override cache policies; compare responses with cache active and under authorized cache bypass.
 
-### 17.6. Test idempotency dưới lỗi mạng
+### 17.6. Test Idempotency Under Network Failures
 
-Một thanh toán có thể thành công nhưng response mất. Client retry, hoặc theo redirect rồi retry ở target khác. Cần test **idempotency store và business state**, không chỉ hành vi status 3xx.
+A payment may succeed while the response drops. The client retries or follows a redirect and retries at another target. Test **idempotency stores and business state**, not merely 3xx status behavior.
 
-Các phép thử nên chạy trên **môi trường sandbox/test**, không gửi yêu cầu thanh toán thực hoặc dữ liệu cá nhân.
+Run these tests in **sandbox/test environments**, never against live payment endpoints or with real personal data.
 
-## 18. Checklist chọn chính sách cho một HTTP integration
+## 18. Checklist for Selecting a Policy in an HTTP Integration
 
-### 18.1. Trước khi xây HTTP client
+### 18.1. Before Building the HTTP Client
 
-- Xác định **target URI chính thức** và phạm vi trust của API.
-- Xác định loại request: GET/HEAD retrieval, POST create/action, PUT/PATCH update, DELETE.
-- Xác định có **credentials, signed headers, cookies, request body nhạy cảm** hay không.
-- Biết API có công bố redirects trong contract không.
-- Biết backend/client có cần nhận **3xx/Location** như kết quả nghiệp vụ không.
-- Kiểm tra HTTPS, TLS và các hosts có thể xuất hiện.
+- Identify the **official target URI** and API trust boundary.
+- Classify request type: GET/HEAD retrieval, POST create/action, PUT/PATCH update, DELETE.
+- Identify whether **credentials, signed headers, cookies, or sensitive request bodies** exist.
+- Check if the API contract documents redirects.
+- Determine if the backend/client needs **3xx/Location** as a business result.
+- Verify HTTPS, TLS, and candidate hosts that could appear.
 
-### 18.2. Khi bật auto-follow
+### 18.2. When Enabling Auto-Follow
 
-- Chọn redirect policy rõ ràng, không dựa vào default mơ hồ.
-- Giới hạn số hops/timeout và retries.
-- Không để client auto-follow ra ngoài trust boundary nếu không có pre-follow validation.
-- Kiểm tra credentials và custom headers với từng loại redirect.
-- Kiểm tra POST→GET và 307/308 body replay bằng integration test.
-- Quan sát **final URI/status** và history nếu client hỗ trợ.
-- Xử lý 4xx/5xx, HTML login, DNS/TLS errors độc lập.
+- Pick an explicit redirect policy rather than relying on ambiguous defaults.
+- Cap hops/timeouts and retries.
+- Do not let the client auto-follow outside the trust boundary without pre-follow validation.
+- Verify credentials and custom headers across redirect types.
+- Test POST→GET and 307/308 body replay with integration tests.
+- Inspect **final URI/status** and history if supported by the client.
+- Handle 4xx/5xx, HTML logins, and DNS/TLS errors independently.
 
-### 18.3. Khi xử lý manual
+### 18.3. When Handling Manually
 
-- Chỉ nhận những redirect status **được hỗ trợ theo contract**.
-- Parse/resolve Location với base là URI request ở hop hiện tại.
-- Kiểm tra scheme, host, port, IP thực tế nếu cần và TLS.
-- Quyết định **method/body** đúng theo 301/302/303/307/308.
-- Rebuild headers, cookie và authentication cho target.
-- Không tự phát lại one-shot stream hoặc transaction thiếu idempotency.
-- Đặt **hop cap, cycle detection và total deadline**.
-- Ghi decision log **không chứa secrets**.
+- Accept only redirect statuses **permitted by contract**.
+- Parse/resolve Location using the current hop's request URI as base.
+- Validate scheme, host, port, actual IP if needed, and TLS.
+- Choose **method/body** accurately across 301/302/303/307/308.
+- Rebuild headers, cookies, and authentication for the target.
+- Never auto-replay one-shot streams or transactions lacking idempotency.
+- Enforce **hop caps, cycle detection, and total deadlines**.
+- Emit **secret-free** decision logs.
 
-### 18.4. Khi không follow
+### 18.4. When Not Following
 
-- Ghi lại **3xx status và Location đã lọc** để debug.
-- Nếu contract không cho phép redirect, xem đây là lỗi tích hợp hoặc deployment.
-- Trả lỗi đủ thông tin cho caller, không tự gán một HTTP status không tồn tại trên mạng.
-- Nếu caller cần tiếp tục flow, cung cấp URI/next action qua **API contract an toàn**, không chuyển token hoặc cookie tùy tiện.
+- Record **3xx status and sanitized Location** for debugging.
+- If the contract forbids redirects, treat this as an integration or deployment error.
+- Return informative errors to the caller without fabricating nonexistent network HTTP statuses.
+- If the caller needs to proceed, pass the URI/next action via a **safe API contract**, without forwarding tokens or cookies indiscriminately.
 
-### 18.5. Một quy tắc chọn nhanh
+### 18.5. A Quick Rule of Thumb
 
 ~~~text
-Chỉ đọc dữ liệu công khai, URI/hosts đáng tin,
-method/body đơn giản và không cần xem 3xx?
-    -> AUTO FOLLOW có giới hạn thường hợp lý.
+Reading public data only, trusted URIs/hosts,
+simple method/body, and no need to inspect 3xx?
+    -> Bounded AUTO FOLLOW usually makes sense.
 
-Location ảnh hưởng quyền được gửi request mới?
-Có token/body nhạy cảm, host không tin cậy,
-signature/idempotency/human approval?
-    -> MANUAL hoặc một thư viện có pre-follow policy.
+Does Location affect authorization to issue the next request?
+Sensitive tokens/bodies, untrusted hosts,
+signatures/idempotency/human approval?
+    -> MANUAL or a library with pre-follow policies.
 
-Hợp đồng yêu cầu đúng một endpoint
-hoặc mọi redirect là bất thường?
-    -> NEVER/ERROR và xử lý 3xx như tín hiệu lỗi.
+Does the contract demand one pinned endpoint
+or treat any redirect as abnormal?
+    -> NEVER/ERROR and treat 3xx as an error signal.
 ~~~
 
-## 19. Bài tập thực hành có đáp án
+## 19. Practice Exercises With Answers
 
-Các bài tập dưới đây yêu cầu **ra quyết định**, không chỉ nhớ status code. Trong câu hỏi, **“client theo redirect”** nghĩa là client đã được policy cho phép theo, Location hợp lệ và body có thể tái tạo nếu cần; những ngoại lệ được ghi rõ ở từng đề.
+These exercises require **making decisions**, not just reciting status codes. In questions stating **"the client follows the redirect,"** assume policy allows following, Location is valid, and bodies are replayable where needed; exceptions are noted per prompt.
 
-### Bài 1 — Auto-follow cho GET
+### Exercise 1 — Auto-Follow for GET
 
-Một client tải JSON công khai từ API đáng tin. API dùng 302 chuyển path **/v1/items** sang **/v2/items** trong cùng origin; không có credentials và không cần biết response trung gian. Chọn mặc định nào hợp lý?
+A client fetches public JSON from a trusted API. The API uses 302 to move **/v1/items** to **/v2/items** within the same origin; there are no credentials and no need to inspect intermediate responses. What default makes sense?
 
-**Đáp án:** **Auto-follow có giới hạn** thường hợp lý. Vẫn cần max redirects, timeouts, TLS/host policy, kiểm tra final status và Content-Type.
+**Answer:** **Bounded auto-follow** is usually suitable. Still enforce max redirects, timeouts, TLS/host policies, final status checks, and Content-Type validation.
 
-### Bài 2 — API cần thấy Location
+### Exercise 2 — API Needing Location
 
-Một API tạo report trả **303 Location: /reports/42**. Backend caller chỉ muốn lưu URI để người dùng tự mở sau. Có cần auto-follow không?
+A report-creation API returns **303 Location: /reports/42**. The backend caller only wants to save the URI so the user can open it later. Should it auto-follow?
 
-**Đáp án:** **Không nhất thiết.** Manual/NEVER cho phép caller đọc 303 và Location rồi lưu target theo contract mà không tự GET ngay.
+**Answer:** **Not necessarily.** Manual/NEVER lets the caller read 303 and Location and persist the target per contract without performing an immediate GET.
 
-### Bài 3 — Redirect là lỗi contract
+### Exercise 3 — Redirect as a Contract Error
 
-Một nội bộ API quy định **POST /settle** luôn trả 200/4xx và không bao giờ redirect. Nó bất ngờ trả 302. Nên làm gì?
+An internal API specifies that **POST /settle** always returns 200/4xx and never redirects. Suddenly it returns 302. What should happen?
 
-**Đáp án:** Chọn **NEVER/error**, ghi nhận unexpected redirect và kiểm tra cấu hình. Không tự follow sang host khác chỉ vì server gửi Location.
+**Answer:** Choose **NEVER/error**, record the unexpected redirect, and inspect configuration. Do not auto-follow to another host just because the server emitted Location.
 
-### Bài 4 — 201 Created + Location
+### Exercise 4 — 201 Created + Location
 
 ~~~http
 HTTP/1.1 201 Created
 Location: /orders/123
 ~~~
 
-Một generic redirect handler có nên tự GET **/orders/123** không?
+Should a generic redirect handler automatically GET **/orders/123**?
 
-**Đáp án:** **Không.** 201 không phải redirect; Location mô tả resource theo ngữ nghĩa tạo tài nguyên. GET nếu có là quyết định theo API contract.
+**Answer:** **No.** 201 is not a redirect; Location identifies the created resource per creation semantics. Issuing a GET, if any, is driven by the API contract.
 
-### Bài 5 — 202 Accepted + Location
+### Exercise 5 — 202 Accepted + Location
 
-API trả 202 với Location **/jobs/42**. Có thể suy rằng client phải tự follow giống 302 không?
+An API returns 202 with Location **/jobs/42**. Can we conclude the client must auto-follow just like a 302?
 
-**Đáp án:** **Không.** Đây là phản hồi accepted; polling/job status nếu cần do API contract quy định. Không coi mọi Location là redirect.
+**Answer:** **No.** This is an accepted response; polling/job-status checks, if needed, follow the API contract. Never treat every Location as a redirect.
 
-### Bài 6 — POST 302 sang GET
+### Exercise 6 — POST 302 Turning into GET
 
-POST JSON tới **/v1/pay** nhận 302 Location **/v2/pay**, client tự theo bằng GET và nhận 405. Client nhất thiết sai chuẩn không?
+A JSON POST to **/v1/pay** receives 302 Location **/v2/pay**, the client auto-follows with GET, and receives 405. Did the client necessarily violate the standard?
 
-**Đáp án:** **Không.** 302 cho phép user agent chuyển POST thành GET theo tương thích lịch sử. Nếu server cần giữ POST, dùng 307/308 tùy tính lâu dài/tạm thời.
+**Answer:** **No.** 302 allows user agents to convert POST to GET for historical compatibility. If the server needs POST preserved, use 307/308 depending on temporary vs. permanent semantics.
 
-### Bài 7 — 303 và PRG
+### Exercise 7 — 303 and PRG
 
-Server tạo đơn thành công và muốn browser GET trang biên nhận. Nên dùng 303 hay 307?
+A server creates an order successfully and wants the browser to GET a receipt page. Use 303 or 307?
 
-**Đáp án:** **303 See Other** cho Post/Redirect/Get. 307 giữ POST, có thể gửi POST tới trang chỉ nhận GET.
+**Answer:** **303 See Other** for Post/Redirect/Get. 307 preserves POST, which could send POST to a GET-only receipt endpoint.
 
-### Bài 8 — 307 và method
+### Exercise 8 — 307 and Method
 
-POST **/upload** nhận **307 Location: /upload-new**. Client chọn follow nhưng đổi thành GET để tránh phát lại body. Có phù hợp không?
+A POST to **/upload** gets **307 Location: /upload-new**. The client decides to follow yet switches to GET to avoid replaying the body. Is that appropriate?
 
-**Đáp án:** **Không.** 307 không cho phép tự đổi request method khi theo. Nếu không thể replay body, nên dừng/báo lỗi hoặc dùng thiết kế upload khác.
+**Answer:** **No.** 307 forbids silently changing the request method when following. If the body cannot be replayed, stop/report an error or redesign the upload flow.
 
-### Bài 9 — 308 và tính lâu dài
+### Exercise 9 — 308 and Permanence
 
-Endpoint PUT di chuyển lâu dài và phải giữ PUT. Status nào rõ ràng hơn: 301 hay 308?
+A PUT endpoint moves permanently and must remain PUT. Which status is clearer: 301 or 308?
 
-**Đáp án:** **308 Permanent Redirect** vì không cho đổi method khi auto-follow. Cần cân nhắc cache, migration và body replay.
+**Answer:** **308 Permanent Redirect**, because it forbids changing the method on auto-follow. Caching, migration, and body replay still need consideration.
 
-### Bài 10 — One-shot stream
+### Exercise 10 — One-Shot Stream
 
-POST streaming không thể đọc lại nhận 307. Auto-follow có chắc thành công không?
+A non-replayable streaming POST receives 307. Is auto-follow guaranteed to succeed?
 
-**Đáp án:** **Không.** Stream không replayable có thể khiến client dừng hoặc lỗi. Status 307 chỉ ràng buộc method nếu follow, không sinh lại nội dung đã mất.
+**Answer:** **No.** An unreplayable stream can cause the client to stop or error. Status 307 only constrains the method if followed; it cannot regenerate lost content.
 
-### Bài 11 — Idempotency
+### Exercise 11 — Idempotency
 
-POST thanh toán có header **Idempotency-Key** nhận 307 tới server khác. Có thể khẳng định không bao giờ thanh toán hai lần không?
+A payment POST carrying an **Idempotency-Key** header receives 307 to another server. Can you guarantee payment never executes twice?
 
-**Đáp án:** **Không.** Key chỉ có ý nghĩa khi hệ thống có contract/idempotency storage và đồng bộ phù hợp. Redirect không tự tạo exactly-once.
+**Answer:** **No.** The key works only when the architecture has an idempotency contract, storage, and proper coordination. A redirect does not automatically ensure exactly-once execution.
 
-### Bài 12 — Signed request
+### Exercise 12 — Signed Request
 
-Request đã ký dựa trên method, path, query nhận Location đổi path. Có nên copy nguyên signature khi auto-follow không?
+A request signed over method, path, and query receives a Location changing the path. Should the signature be copied verbatim during auto-follow?
 
-**Đáp án:** **Không mặc định.** Signature có thể không còn đúng. Cần kiểm tra target được phép và ký lại theo contract nếu cần; không chuyển secret sang origin ngoài.
+**Answer:** **Not by default.** The signature may become invalid. Verify the target is permitted and re-sign per contract if appropriate; never apply secrets to external origins.
 
-### Bài 13 — Host khác
+### Exercise 13 — Different Host
 
-GET có Bearer token của **api.example.com** nhận 302 tới **files.example.net**. Auto-follow mù quáng có thể gây lỗi gì?
+A GET carrying a Bearer token for **api.example.com** gets 302 to **files.example.net**. What failure can blind auto-follow cause?
 
-**Đáp án:** Có thể rò rỉ token nếu client copy credentials sai policy, hoặc nhận 401 nếu credentials bị bỏ tại target. Nên kiểm tra origin và auth audience/contract trước khi gửi.
+**Answer:** It could leak the token if the client forwards credentials recklessly, or get 401 if credentials are stripped at the target. Check origin and auth audience/contract before sending.
 
-### Bài 14 — Custom X-API-Key
+### Exercise 14 — Custom X-API-Key
 
-Vì sao chỉ kiểm tra header **Authorization** khi manual follow chưa đủ?
+Why is checking only the **Authorization** header insufficient in a manual follower?
 
-**Đáp án:** **X-API-Key**, **X-Signature** hoặc header tự định nghĩa cũng có thể chứa secret. Nếu copy toàn bộ headers, vẫn có nguy cơ lộ dữ liệu sang origin mới.
+**Answer:** **X-API-Key**, **X-Signature**, or custom headers can also carry secrets. Copying all headers still risks leaking them to a new origin.
 
-### Bài 15 — Cookie scope
+### Exercise 15 — Cookie Scope
 
-Một browser có cookie host-only của **shop.example.com**. Sau 302 tới **auth.example.net**, cookie đó có tự gửi sang host mới không?
+A browser holds a host-only cookie for **shop.example.com**. After a 302 to **auth.example.net**, is that cookie sent automatically to the new host?
 
-**Đáp án:** **Không**, theo phạm vi host-only thông thường. Browser chọn cookies theo target Domain/Path/Secure/SameSite và chính sách hiện hành, không clone Cookie header cũ.
+**Answer:** **No**, under standard host-only scope. Browsers pick cookies matching the target's Domain/Path/Secure/SameSite and active policies rather than cloning the old Cookie header.
 
-### Bài 16 — HTTPS downgrade
+### Exercise 16 — HTTPS Downgrade
 
-Client đang gửi request tới **https://api.example.com/private**, Location chuyển thành **http://api.example.com/private-v2**. Có an toàn vì hostname giống không?
+A client sends a request to **https://api.example.com/private**, and Location shifts to **http://api.example.com/private-v2**. Is it safe because the hostname matches?
 
-**Đáp án:** **Không.** Scheme khác nên origin khác, đây là downgrade. Với credentials/dữ liệu nhạy cảm, nên từ chối và sửa target HTTPS.
+**Answer:** **No.** Different schemes mean different origins, and this is a downgrade. For credentials/sensitive data, reject it and fix the HTTPS target.
 
-### Bài 17 — Location bắt đầu bằng //
+### Exercise 17 — Location Starting With //
 
-Base là **https://api.example.com/v1/orders**, Location **//untrusted.example.net/ingest**. URI đích là gì?
+Base is **https://api.example.com/v1/orders**, Location is **//untrusted.example.net/ingest**. What is the target URI?
 
-**Đáp án:** **https://untrusted.example.net/ingest**. Dấu **//** mở network-path reference thay authority; không phải path nội bộ.
+**Answer:** **https://untrusted.example.net/ingest**. Leading **//** opens a network-path reference replacing authority; it is not an internal path.
 
-### Bài 18 — Userinfo đánh lừa prefix check
+### Exercise 18 — Userinfo Deceiving Prefix Checks
 
-URI **https://trusted.example@other.example/path** có hostname thực là gì?
+What is the real hostname in URI **https://trusted.example@other.example/path**?
 
-**Đáp án:** **other.example**. **trusted.example** là userinfo; không dùng startsWith để kiểm tra origin.
+**Answer:** **other.example**. **trusted.example** is userinfo; never use startsWith to verify origin.
 
-### Bài 19 — URI resolution qua nhiều hops
+### Exercise 19 — URI Resolution Across Multiple Hops
 
 ~~~text
 GET https://example.com/old
@@ -2088,57 +2088,57 @@ GET https://example.com/a/
   -> 302 Location: next
 ~~~
 
-Request tiếp theo tới đâu?
+Where does the next request go?
 
-**Đáp án:** **https://example.com/a/next**. Location ở hop thứ hai resolve theo URI request thứ hai, không theo URI ban đầu.
+**Answer:** **https://example.com/a/next**. Location on the second hop resolves against the second request's URI, not the initial URI.
 
-### Bài 20 — Fragment và URL đích
+### Exercise 20 — Fragments and Target URLs
 
-Một user agent điều hướng **https://docs.example.com/old#guide**, server trả 301 Location **/new**. Fragment nào có thể nằm trong URL cuối?
+A user agent navigates to **https://docs.example.com/old#guide**, and the server returns 301 Location **/new**. Which fragment can end up in the final URL?
 
-**Đáp án:** **#guide** được kế thừa khi Location không có fragment component, theo HTTP redirect semantics. Fragment không gửi trong HTTP request target.
+**Answer:** **#guide** is inherited when Location lacks a fragment component per HTTP redirect semantics. Fragments are not transmitted in the HTTP request target.
 
-### Bài 21 — Java NEVER
+### Exercise 21 — Java NEVER
 
-Java HttpClient cấu hình **Redirect.NEVER** nhận 302 Location. Có tự gửi request mới tới target không?
+Java HttpClient configured with **Redirect.NEVER** receives a 302 Location. Does it automatically send a new request to the target?
 
-**Đáp án:** **Không.** Ứng dụng có thể đọc status và Location rồi tự quyết định. URI.resolve() chỉ tính URI, không gửi request.
+**Answer:** **No.** The application can inspect status and Location and decide itself. URI.resolve() computes the URI without sending any request.
 
-### Bài 22 — Java NORMAL
+### Exercise 22 — Java NORMAL
 
-Java HttpClient dùng **Redirect.NORMAL** nhận HTTPS→HTTP redirect. Nó có tự follow downgrade theo chính sách NORMAL không?
+Java HttpClient using **Redirect.NORMAL** receives an HTTPS→HTTP redirect. Does it auto-follow the downgrade under NORMAL policy?
 
-**Đáp án:** **Không.** NORMAL không theo redirect từ HTTPS sang HTTP. Các điều kiện khác như TLS, body replay và credentials vẫn cần kiểm tra.
+**Answer:** **No.** NORMAL does not follow redirects from HTTPS to HTTP. Other aspects like TLS, body replay, and credentials still need verification.
 
-### Bài 23 — Browser Fetch manual
+### Exercise 23 — Browser Fetch Manual
 
-JavaScript trong browser gọi **fetch(url, {redirect:"manual"})**. Có chắc đọc được response.headers.get("Location") không?
+JavaScript in a browser calls **fetch(url, {redirect:"manual"})**. Can it reliably read response.headers.get("Location")?
 
-**Đáp án:** **Không.** Browser Fetch có thể trả **opaqueredirect filtered response**, không phơi Location/status như Java HttpClient Redirect.NEVER.
+**Answer:** **No.** Browser Fetch can return an **opaqueredirect filtered response**, hiding Location/status unlike Java HttpClient Redirect.NEVER.
 
-### Bài 24 — response.redirected
+### Exercise 24 — response.redirected
 
-Một script fetch POST rồi kiểm tra **response.redirected** để xem có gửi body tới host lạ không. Đây có phải một biện pháp chặn rò rỉ trước khi xảy ra?
+A script runs a fetch POST and checks **response.redirected** afterward to see if the body went to an unfamiliar host. Is that a pre-leak prevention measure?
 
-**Đáp án:** **Không.** Giá trị này được quan sát sau khi Fetch đã xử lý redirect; body có thể đã gửi. Phải áp chính sách từ trước bằng redirect mode và thiết kế API.
+**Answer:** **No.** This property is observed after Fetch has already processed redirects; the body may already have been sent. Enforce policies upfront via redirect mode and API design.
 
-### Bài 25 — Curl không -L
+### Exercise 25 — curl Without -L
 
-Muốn xem raw 302 và Location của server demo mà chưa follow, dùng lệnh nào?
+To view the raw 302 and Location from the demo server without following, which command should you use?
 
-**Đáp án:**
+**Answer:**
 
 ~~~bash
 curl -i -v 'http://localhost:8080/demo/get-start'
 ~~~
 
-Nếu demo server đang chạy, curl in response 302 đầu. Không có **-L** nên không tự GET /demo/get-result.
+If the demo server is running, curl prints the initial 302 response. Omitting **-L** prevents automatic GET to /demo/get-result.
 
-### Bài 26 — Curl giới hạn 3 hops
+### Exercise 26 — curl Bounded to 3 Hops
 
-Muốn auto-follow GET trong demo, nhưng không quá ba redirects và có timeout, dùng lệnh gì?
+To auto-follow GET in the demo while capping at three redirects with a timeout, what command works?
 
-**Đáp án:**
+**Answer:**
 
 ~~~bash
 curl -L -v \
@@ -2147,117 +2147,109 @@ curl -L -v \
   'http://localhost:8080/demo/get-start'
 ~~~
 
-Đây là giới hạn của curl cho transfer; không giải quyết tận gốc server redirect loop.
+This caps curl for the transfer; it does not solve underlying server redirect loops.
 
-### Bài 27 — Redirect loop A → B → A
+### Exercise 27 — Redirect Loop A → B → A
 
-Một GET nhận 301 từ A sang B, rồi 302 B về A, lặp lại. Chỉ cần tăng maxRedirects là sửa được không?
+A GET receives 301 from A to B, then 302 from B to A, repeating. Is raising maxRedirects enough to fix it?
 
-**Đáp án:** **Không.** Tăng giới hạn chỉ phát thêm requests. Client nên phát hiện cycle/giới hạn hops; server/gateway cần sửa các quy tắc Location mâu thuẫn.
+**Answer:** **No.** Raising limits only sends more requests. Clients should detect cycles/cap hops, while servers/gateways must fix conflicting Location rules.
 
-### Bài 28 — SSRF qua một hop
+### Exercise 28 — Single-Hop SSRF
 
-Backend tải URL do user nhập và nhận 302 tới **http://127.0.0.1:8080/admin**. Chỉ cấu hình maxRedirects=5 có đủ an toàn không?
+A backend fetches a user-provided URL and receives 302 to **http://127.0.0.1:8080/admin**. Is setting maxRedirects=5 sufficient protection?
 
-**Đáp án:** **Không.** Chỉ một hop tới loopback đã có thể vi phạm policy. Cần kiểm tra URL và IP kết nối thực tế ở mọi hop, scheme/host/port, không chỉ số redirects.
+**Answer:** **No.** Even a single hop to loopback can breach policy. Validate URLs and actual connected IPs at every hop—scheme/host/port—not merely redirect counts.
 
-### Bài 29 — 200 HTML sau redirect
+### Exercise 29 — 200 HTML After Redirect
 
-Backend gọi API với **Accept: application/json**, auto-follow 302 tới trang login rồi nhận **200 text/html**. Tại sao code parse JSON lỗi dù status là 200?
+A backend calls an API with **Accept: application/json**, auto-follows 302 to a login page, and gets **200 text/html**. Why does JSON parsing fail despite status 200?
 
-**Đáp án:** Response cuối là HTML login, không phải JSON API resource. Cần xem redirect chain và Content-Type; manual handling có thể nhận diện 302 authentication flow sớm hơn.
+**Answer:** The final response is login HTML, not a JSON API resource. Check redirect chains and Content-Type; manual handling can catch the 302 authentication flow earlier.
 
-### Bài 30 — Thiết kế policy cho ba ứng dụng
+### Exercise 30 — Designing Policies for Three Applications
 
-Chọn hướng mặc định cho:
-
-~~~text
-A. Crawler chỉ đọc GET nhưng URL đầu do người dùng nhập.
-B. Browser form POST thành công, server 303 tới biên nhận.
-C. Backend POST signed webhook với secret header tới đối tác.
-~~~
-
-**Đáp án:**
-
-- **A:** Manual hoặc một client có kiểm tra destination **trước mỗi hop**, chống SSRF/DNS rebinding, max redirects/timeout. Không bật auto-follow tự do cho URL không tin cậy.
-- **B:** Browser auto-follow **303** để GET trang biên nhận thường hợp lý, theo cookie/auth/navigation policy.
-- **C:** Thường chặn unexpected redirect hoặc manual với allowlist/signature/idempotency contract. Không sao chép payload và secret header sang hostname mới vô điều kiện.
-
-## 20. Tổng kết
+Pick the default strategy for:
 
 ~~~text
-              Gửi request ban đầu
-                       |
-                       v
-                 Nhận response
-                       |
-             +---------+----------+
-             |                    |
-          Không 3xx        301/302/303/307/308
-             |                    |
-             v                    v
-        Xử lý status      Chính sách redirect?
-                           /      |       \
-                          /       |        \
-                        AUTO    MANUAL     ERROR/NEVER
-                         |        |           |
-                         |        v           |
-                         |  Resolve Location  |
-                         |        |           |
-                         |  Check origin/TLS  |
-                         |  credentials/body  |
-                         |  business policy   |
-                         |        |           |
-                         +--------+           |
-                                  |           |
-                         Cho phép theo?       |
-                            /      \          |
-                          Có       Không      |
-                           |         |        |
-                  Gửi request mới   Dừng      |
-                           |         |        |
-                           v         v        v
-                     Response cuối / 3xx / lỗi
+A. GET-only crawler whose initial URL comes from user input.
+B. Browser form POST succeeds; server returns 303 to receipt.
+C. Backend POSTs signed webhook with a secret header to a partner.
 ~~~
 
-**Tám nguyên tắc cần nhớ:**
+**Answer:**
 
-1. **Auto-follow** phù hợp khi request/đích được tin cậy và bạn không cần 3xx làm kết quả nghiệp vụ, nhưng vẫn cần giới hạn, TLS và kiểm tra final response.
-2. **Manual handling** cho phép ứng dụng quyết định **trước khi gửi request mới**, rất quan trọng với URL không tin cậy, credentials, signed requests, side effects và body streaming.
-3. **NEVER/error** là lựa chọn hợp lệ khi hợp đồng API không cho phép redirect hoặc mọi URI ngoài endpoint đã pin là bất thường.
-4. **Method phải theo status:** 301/302 có thể đổi POST→GET; 303 hướng tới retrieval; 307/308 giữ method khi client theo. Body replay là yêu cầu riêng.
-5. **Location phải được parse/resolve theo URI của hop hiện tại** và kiểm tra origin, scheme, host, effective port, đường dẫn và chính sách IP ở từng hop.
-6. **Authorization, Cookie, API keys và signatures không được copy vô điều kiện** sang đích mới; auto-follow không có nghĩa mọi secrets luôn an toàn.
-7. **Browser Fetch manual khác Java/curl manual:** opaque-redirect có thể không cho script đọc Location; response.redirected là thông tin sau khi follow.
-8. **Redirect, retry và cache là các cơ chế khác nhau**; có max hops, total deadline, idempotency policy và test request thực tại đích.
+- **A:** Manual or a client enforcing destination validation **before each hop**, protecting against SSRF/DNS rebinding with max redirects/timeouts. Never enable unrestricted auto-follow on untrusted URLs.
+- **B:** Browser auto-follow of **303** to GET the receipt page is normally appropriate, subject to cookie/auth/navigation policies.
+- **C:** Usually reject unexpected redirects or handle manually under an allowlist/signature/idempotency contract. Never copy payloads and secret headers unconditionally to new hostnames.
 
-Chọn chính sách redirect không chỉ là đặt một cờ **followRedirects=true/false**. Đó là quyết định xem **ai có quyền tạo request mới từ thông tin Location do server cung cấp**, với **method, body, identity, credentials và tác động nghiệp vụ** nào. Client tốt phải giữ đúng HTTP semantics và không đánh đổi ranh giới bảo mật lấy sự tiện lợi của một response cuối 200.
+## 20. Summary
 
-### Tài liệu tham khảo
+~~~text
+                Send initial request
+                         |
+                         v
+                  Receive response
+                         |
+               +---------+----------+
+               |                    |
+            Non-3xx        301/302/303/307/308
+               |                    |
+               v                    v
+         Handle status       Redirect policy?
+                             /      |       \
+                            /       |        \
+                          AUTO    MANUAL    ERROR/NEVER
+                           |        |           |
+                           |        v           |
+                           | Resolve Location   |
+                           |        |           |
+                           | Check origin/TLS   |
+                           | credentials/body   |
+                           | business policy    |
+                           |        |           |
+                           +--------+           |
+                                    |           |
+                             Allow follow?      |
+                               /      \         |
+                             Yes       No       |
+                              |        |        |
+                      Send next req  Stop       |
+                              |        |        |
+                              v        v        v
+                        Final response / 3xx / error
+~~~
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): 3xx, Location, method semantics, redirection và authentication.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cacheability, freshness, Vary và cache key cho redirect responses.
+**Eight principles to remember:**
+
+1. **Auto-follow** works when requests/targets are trusted and 3xx is not needed as a business result, yet still requires limits, TLS checks, and final-response validation.
+2. **Manual handling** lets the application decide **before dispatching a new request**, crucial for untrusted URLs, credentials, signed requests, side effects, and streaming bodies.
+3. **NEVER/error** is valid whenever an API contract forbids redirects or any URI outside a pinned endpoint is abnormal.
+4. **Methods must match status:** 301/302 can switch POST→GET; 303 directs retrieval; 307/308 keep the method when followed. Body replay is a separate requirement.
+5. **Location must be parsed/resolved against the current hop's URI** and checked for origin, scheme, host, effective port, path, and IP policy at every hop.
+6. **Authorization, Cookies, API keys, and signatures must not be copied unconditionally** to new targets; auto-follow never implies all secrets stay safe.
+7. **Browser Fetch manual differs from Java/curl manual:** opaqueredirect may hide Location from scripts; response.redirected is post-follow information.
+8. **Redirects, retries, and caches are distinct mechanisms**; enforce hop caps, total deadlines, idempotency policies, and test real requests at the target.
+
+Choosing a redirect policy is not just toggling a **followRedirects=true/false** flag. It decides **who holds authority to construct a new request from server-supplied Location data**, and with which **method, body, identity, credentials, and business impact**. A sound client preserves HTTP semantics without trading away security boundaries for the convenience of a final 200 response.
+
+### References
+
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): 3xx, Location, method semantics, redirection, and authentication.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cacheability, freshness, Vary, and cache keys for redirect responses.
 - [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI references, resolution, scheme/authority/path/query/fragment.
 - [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request-target, Host, header/message framing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): :method/:scheme/:authority/:path và framing.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics qua QUIC.
-- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797): HSTS và HTTPS upgrade trong browser.
-- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265): cookie scope và Secure/Path/Domain.
-- [WHATWG Fetch Standard](https://fetch.spec.whatwg.org/): redirect modes, opaque-redirect, credentials, CORS và request body.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): :method/:scheme/:authority/:path and framing.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics over QUIC.
+- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797): HSTS and HTTPS upgrades in browsers.
+- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265): cookie scope and Secure/Path/Domain.
+- [WHATWG Fetch Standard](https://fetch.spec.whatwg.org/): redirect modes, opaque-redirect, credentials, CORS, and request bodies.
 - [WHATWG URL Standard](https://url.spec.whatwg.org/): URL parser, origin, URL resolution.
-- [MDN — HTTP redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections): status differences và browser behavior.
+- [MDN — HTTP redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections): status differences and browser behavior.
 - [MDN — Request.redirect](https://developer.mozilla.org/en-US/docs/Web/API/Request/redirect): follow, error, manual.
-- [MDN — Response.redirected](https://developer.mozilla.org/en-US/docs/Web/API/Response/redirected): nhận biết response đã qua redirect.
+- [MDN — Response.redirected](https://developer.mozilla.org/en-US/docs/Web/API/Response/redirected): detecting redirected responses.
 - [Java SE 21 — java.net.http.HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): NEVER/NORMAL/ALWAYS redirect policies.
 - [Java SE 21 — HttpResponse](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.html): previousResponse(), uri(), statusCode().
-- [Java SE 21 — java.net.URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): parse và resolve URI.
-- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html): trả status/Location tường minh.
+- [Java SE 21 — java.net.URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): parsing and resolving URIs.
+- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html): returning explicit status/Location.
 - [curl manual](https://curl.se/docs/manpage.html): --location, --max-redirs, --max-time, --proto-redir, --location-trusted.
-
-
-
-
-
-
-
-

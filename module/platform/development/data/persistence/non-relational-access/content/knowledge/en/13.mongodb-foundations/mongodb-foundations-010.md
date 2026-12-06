@@ -1,31 +1,31 @@
-# Quản lý cursor, tài nguyên và lỗi khi kết quả đang được đọc
+# Cursor Management, Resources, and Mid-Read Failures
 
-Một API Java cần đọc 50 đơn hàng mới nhất từ MongoDB. Khi thử nghiệm, danh sách xuất hiện đầy đủ chỉ sau một lần gọi. Nhưng lúc dữ liệu tăng lên hàng triệu document, câu truy vấn có thể phải nhận nhiều **batch** qua mạng. Nếu client ngừng xử lý giữa trang, lỗi kết nối xảy ra trong lệnh **getMore**, hoặc một consumer đọc quá chậm, **cursor** có thể còn giữ tài nguyên trên server và ứng dụng có thể đã xử lý một phần dữ liệu trước khi lỗi.
+A Java API needs to read the 50 newest orders from MongoDB. During testing, the list arrives in one call. Once data grows to millions of documents, a query may span multiple network **batches**. If the client stops early midway through a page, a network failure strikes during **`getMore`**, or a consumer processes slowly, the **cursor** can hold server resources open and the application may have already processed partial data before failing.
 
-Vấn đề không dừng ở câu hỏi “truy vấn có đúng filter hay không”. Một hệ thống vận hành ổn định còn phải biết **ai sở hữu cursor**, **khi nào đóng**, **batch được lấy ra như thế nào**, **cách kiểm soát bộ nhớ và thời gian**, **phân biệt kết quả rỗng với lỗi**, và **khôi phục an toàn khi đã đọc được một phần kết quả**.
+The problem goes beyond "did the query use the right filter?" A reliable system must also answer **who owns the cursor**, **when it closes**, **how batches are fetched**, **how memory and time are bounded**, **how empty results differ from failures**, and **how to recover safely after reading partial results**.
 
-Bài thuộc chương **MongoDB căn bản** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, trong chương trình học Java truy cập các mô hình NoSQL document, key-value, wide-column và graph. Bài tập trung vào MongoDB Java Driver; các nguyên tắc về vòng đời tài nguyên, giới hạn truy vấn, nhất quán, retry và idempotency cũng có ích khi làm việc với Redis, Cassandra hoặc Neo4j, nhưng API cursor của mỗi hệ không giống nhau.
+This lesson belongs to the **MongoDB Foundations** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, within the curriculum on accessing document, key-value, wide-column, and graph NoSQL stores from Java. While focusing on the MongoDB Java Driver, principles around resource lifecycles, query bounds, consistency, retries, and idempotency apply broadly across Redis, Cassandra, and Neo4j, even though each engine's cursor API differs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **MongoIterable**, **FindIterable**, **MongoCursor**, batch kết quả và cursor phía server.
-- Duyệt document bằng **try-with-resources**, đóng cursor kể cả khi lỗi hoặc dừng sớm, và không đóng MongoClient theo mỗi request.
-- Giải thích vai trò khác nhau của **limit**, **batchSize**, **projection**, **maxTime** và deadline của ứng dụng.
-- Xử lý lỗi khi **khởi tạo cursor**, khi gọi **hasNext/next**, hoặc khi lấy batch tiếp theo bằng **getMore**.
-- Thiết kế phân trang và checkpoint để tiếp tục công việc sau lỗi mà không xử lý trùng một cách nguy hiểm.
-- Nhận diện những điểm khác biệt của **tailable cursor**, **change stream**, API reactive, session và transaction.
+- Distinguish **MongoIterable**, **FindIterable**, **MongoCursor**, result batches, and server-side cursors.
+- Iterate documents inside **try-with-resources**, closing cursors even on errors or early exits without closing `MongoClient` per request.
+- Explain the distinct roles of **limit**, **batchSize**, **projection**, **maxTime**, and application deadlines.
+- Handle failures during **cursor initialization**, **hasNext/next** calls, and **`getMore`** batch fetches.
+- Design pagination and checkpoints to resume work after failures without dangerous duplicate processing.
+- Identify differences among **tailable cursors**, **change streams**, reactive APIs, sessions, and transactions.
 
-## 1. MongoDB trả kết quả theo từng batch, không nhất thiết trả tất cả một lần
+## 1. MongoDB Streams Results in Batches, Not Necessarily All at Once
 
-Khi sử dụng MongoDB Java Driver đồng bộ, ứng dụng thường bắt đầu với **MongoCollection.find(...)**, nhận một đối tượng **FindIterable** mô tả cách lấy dữ liệu rồi mới tiêu thụ kết quả qua **iterator()**, **first()** hoặc các thao tác khác.
+With the synchronous MongoDB Java Driver, queries typically begin with **`MongoCollection.find(...)`**, returning a **`FindIterable`** describing how to fetch data before consuming results via **`iterator()`**, **`first()`**, or other terminal operations.
 
-Với một tập kết quả lớn, giao thức MongoDB thường làm việc theo ý tưởng:
+For large result sets, MongoDB's protocol typically works conceptually as follows:
 
-1. Driver gửi lệnh **find** đến server với filter và các tùy chọn.
-2. Server trả **firstBatch** và có thể trả một **cursor ID** cho phần dữ liệu còn lại.
-3. Java đọc các document trong batch đã có.
-4. Khi batch hiện tại hết mà cursor phía server vẫn còn, driver gửi **getMore** để lấy batch tiếp theo.
-5. Khi duyệt hết, cursor được đóng hoặc bị hủy, tài nguyên được giải phóng theo cơ chế của server/driver.
+1. The driver sends a **`find`** command to the server with filter and options.
+2. The server returns **`firstBatch`** and, if more results remain, a **`cursor ID`**.
+3. Java reads documents from the local batch.
+4. When the current batch runs out and a server cursor remains open, the driver sends **`getMore`** for the next batch.
+5. When iteration finishes, the cursor closes or is killed, releasing resources per server/driver rules.
 
 ~~~mermaid
 sequenceDiagram
@@ -33,35 +33,35 @@ sequenceDiagram
     participant D as MongoDB Driver
     participant S as MongoDB Server
     J->>D: collection.find(filter).batchSize(20)
-    Note over J,D: Mới tạo cấu hình FindIterable
+    Note over J,D: Only builds FindIterable configuration
     J->>D: iterator()
     D->>S: find + options
-    S-->>D: firstBatch + cursorId nếu còn dữ liệu
+    S-->>D: firstBatch + cursorId if more data remains
     D-->>J: MongoCursor
     J->>D: hasNext() / next()
-    D-->>J: Document trong batch
-    J->>D: hasNext() khi batch đã hết
+    D-->>J: Document from current batch
+    J->>D: hasNext() when batch exhausted
     D->>S: getMore(cursorId)
-    S-->>D: nextBatch / lỗi
+    S-->>D: nextBatch / error
     D-->>J: Document / exception
     J->>D: close()
-    D->>S: killCursors nếu cần và có thể
+    D->>S: killCursors if needed and possible
 ~~~
 
-Sơ đồ thể hiện luồng điển hình, không khẳng định mỗi lần gọi **hasNext()** đều tạo request mạng. Nếu driver còn document trong batch cục bộ thì nó có thể trả ngay. Ngược lại, **hasNext()** có thể phải đợi lệnh **getMore**, gặp network timeout hoặc nhận lỗi server.
+This diagram illustrates the typical flow—not that every **`hasNext()`** triggers a network call. When buffered documents remain locally, the driver returns them immediately; otherwise **`hasNext()`** may block on **`getMore`**, hit a network timeout, or receive a server error.
 
-### Những đối tượng cần phân biệt
+### Objects to Distinguish
 
-| Đối tượng | Vai trò | Vòng đời phù hợp |
-| --- | --- | --- |
-| **MongoClient** | Quản lý kết nối, pool, topology, codec và cấu hình driver | Dùng chung theo vòng đời ứng dụng; đóng khi ứng dụng dừng |
-| **MongoDatabase** | Handle truy cập database | Có thể giữ/tái sử dụng; không phải connection mượn riêng từng request |
-| **MongoCollection** | Handle truy cập collection | Có thể inject/tái sử dụng; cấu hình theo yêu cầu |
-| **FindIterable / MongoIterable** | Mô tả thao tác truy vấn và cách lấy kết quả | Thường sống trong scope xây dựng/tiêu thụ truy vấn |
-| **MongoCursor** | Bộ duyệt kết quả, có thể gắn với cursor phía server và các batch | **Đóng sau khi dùng**, nhất là khi dừng trước lúc duyệt hết |
-| **ClientSession** | Ngữ cảnh session, có thể chứa transaction | Đóng theo đơn vị công việc; không chia sẻ tùy tiện giữa nhiều thread |
+| Object | Role | Appropriate Lifecycle |
+|---|---|---|
+| **MongoClient** | Manages connections, pools, topology, codecs, and driver config | Shared for application lifetime; close on shutdown |
+| **MongoDatabase** | Handle to a database | Reusable; not a per-request borrowed connection |
+| **MongoCollection** | Handle to a collection | Injectable/reusable; configured per requirement |
+| **FindIterable / MongoIterable** | Describes the query and fetch options | Lives within the query-construction/consumption scope |
+| **MongoCursor** | Result iterator possibly bound to a server cursor and batches | **Close after use**, especially when stopping before exhaustion |
+| **ClientSession** | Session context, optionally holding a transaction | Closed per unit of work; never shared carelessly across threads |
 
-**FindIterable không phải toàn bộ List dữ liệu.** Trong đoạn sau, biến **iterable** chưa chứa sẵn một triệu document:
+**`FindIterable` is not an in-memory `List` of results.** In the snippet below, `iterable` does not hold a million documents yet:
 
 ~~~java
 import com.mongodb.client.FindIterable;
@@ -70,15 +70,15 @@ import org.bson.Document;
 FindIterable<Document> iterable =
     orders.find(new Document("tenantId", "tenant-01"));
 
-// Việc tạo iterable không tương đương đọc hết dữ liệu.
-// Cần một thao tác terminal, chẳng hạn iterator() hoặc first().
+// Creating the iterable does not fetch all data.
+// A terminal operation like iterator() or first() is required.
 ~~~
 
-Việc lấy cursor thường là lúc truy vấn được thực sự thực thi và nhận batch đầu tiên; những batch sau có thể được fetch khi duyệt. Đừng diễn giải việc tạo FindIterable thành một snapshot đã tải hết trong JVM.
+Opening the cursor is typically when the query executes and fetches the first batch; subsequent batches load during iteration. Never assume constructing a `FindIterable` materializes a full snapshot in the JVM.
 
-## 2. Mẫu Java chuẩn: mở, sử dụng và đóng cursor trong cùng scope
+## 2. Standard Java Pattern: Open, Consume, and Close Cursor in One Scope
 
-Giả sử collection **orders** chứa document có **_id** dạng BSON String và các field **tenantId**, **createdAt** (BSON Date), **status**. Muốn lấy tối đa 50 đơn gần nhất của một tenant:
+Suppose the `orders` collection stores String `_id`, `tenantId`, `createdAt` (BSON Date), and `status`. To retrieve at most the 50 newest orders for a tenant:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -133,23 +133,23 @@ public final class OrderReader {
 }
 ~~~
 
-**Các bảo đảm và giả định của mẫu:**
+**Guarantees and assumptions of this pattern:**
 
-- **try-with-resources** gọi **close()** kể cả khi **hasNext()**, **next()**, chuyển đổi document hoặc logic bên trong ném exception.
-- **limit(50)** giới hạn tổng số document của query; **batchSize(20)** đề nghị kích thước mỗi batch, không thay thế limit.
-- **projection** chỉ lấy những field cần cho response, giảm dữ liệu qua mạng và lượng bộ nhớ dùng ở Java.
-- **sort(descending("createdAt", "_id"))** tạo thứ tự xác định khi nhiều đơn trùng thời gian; giả sử **_id** có thể so sánh theo cùng kiểu BSON và được cấp phát ổn định.
-- **maxTime(...)** gửi giới hạn thời gian thực thi theo hỗ trợ của server/driver; nó không thay thế deadline tổng của HTTP request và các timeout mạng.
-- Mã ví dụ giả định document có **createdAt** là BSON Date hợp lệ, **status** không null và **_id** là String. Nếu dữ liệu có schema không đồng nhất, adapter phải kiểm tra kiểu/null và xử lý lỗi mapping rõ ràng.
-- Trả về tối đa 50 object trong bộ nhớ phù hợp với API trang nhỏ; không dùng mẫu **đọc hết vào List** cho báo cáo hàng triệu bản ghi.
+- **try-with-resources** invokes **`close()`** even if **`hasNext()`**, **`next()`**, document mapping, or loop logic throws an exception.
+- **`limit(50)`** caps total returned documents; **`batchSize(20)`** hints per-batch size and does not replace `limit`.
+- **projection** fetches only needed fields, reducing network bytes and Java memory usage.
+- **`sort(descending("createdAt", "_id"))`** guarantees deterministic ordering when orders share timestamps, assuming `_id` values are comparable under a consistent BSON type and stably assigned.
+- **`maxTime(...)`** sends a server execution time limit per driver/server support; it does not replace overall HTTP request deadlines or network timeouts.
+- This snippet assumes `createdAt` is a valid BSON Date, `status` is non-null, and `_id` is a String. For heterogeneous schemas, adapters must validate types/nulls and raise explicit mapping errors.
+- Buffering at most 50 objects fits small paginated APIs; never **load unbounded results into a `List`** for million-row reports.
 
-Mã này không tạo MongoClient hoặc mở connection thủ công mỗi lần gọi **recent**. Adapter nhận handle **MongoCollection** được quản lý ở cấp ứng dụng; chỉ cursor có vòng đời ngắn theo truy vấn.
+Notice this code never opens a `MongoClient` or raw socket inside `recent`. The adapter receives an application-managed `MongoCollection` handle; only the cursor is scoped to the query.
 
-## 3. Tại sao phải đóng cursor ngay cả khi server có cơ chế timeout?
+## 3. Why Close Cursors Even Though the Server Has Timeouts?
 
-Cursor phía server có thể duy trì trạng thái duyệt hoặc tài nguyên phục vụ việc lấy batch tiếp theo. Driver cũng có đối tượng cục bộ nắm giữ trạng thái, session ngầm hoặc tham chiếu liên quan. Nếu code dừng ở phần tử thứ 3 trong khi query còn hàng triệu phần tử, **cursor vẫn có thể còn mở**.
+Server cursors hold iteration state and resources for future `getMore` calls. The driver also retains local state, implicit sessions, or references. If your code stops at the 3rd element of a query matching millions of documents, **the cursor can remain open**.
 
-Ví dụ đọc tới khi tìm thấy phần tử cần thiết:
+Example stopping as soon as a matching element is found:
 
 ~~~java
 import com.mongodb.client.MongoCursor;
@@ -165,48 +165,48 @@ try (MongoCursor<Document> cursor = orders
         Document doc = cursor.next();
         if ("PRIORITY".equals(doc.getString("type"))) {
             selected = doc;
-            break; // Đọc chưa hết, nhưng cursor vẫn được đóng.
+            break; // Exits early, yet try-with-resources still closes the cursor.
         }
     }
 }
 ~~~
 
-Nếu ứng dụng chỉ cần document đầu tiên theo điều kiện, thường **đưa điều kiện vào filter và gọi first()** sẽ hợp lý hơn đọc toàn bộ rồi tìm trong Java. Tuy vậy, ví dụ trên giúp thấy việc **break** không bỏ qua close nhờ try-with-resources.
+When you only need the first matching document, **putting the condition in the filter and calling `first()`** is far better than scanning in Java. Still, this example shows that **`break`** does not skip closing when wrapped in try-with-resources.
 
-### Những sai lầm về vòng đời
+### Lifecycle Pitfalls
 
-| Cách dùng | Vấn đề | Cách làm phù hợp |
-| --- | --- | --- |
-| Tạo cursor rồi trả raw cursor ra khỏi method mà không quy định ownership | Caller có thể quên đóng; session hoặc tài nguyên kết thúc trước lúc đọc | Tiêu thụ trong scope rõ ràng hoặc trả một abstraction có contract đóng/cancel |
-| Gọi cursor trong vòng lặp rồi thoát sớm không có finally/try-with-resources | Có thể để cursor server tồn tại tới lúc bị dọn | Bọc **MongoCursor** trong try-with-resources |
-| Tạo **MongoClient** cho từng trang rồi đóng ngay sau tạo iterable | Tốn kết nối và có thể đóng client trước khi tiêu thụ | Dùng client dài hạn, cursor ngắn hạn |
-| Dùng **noCursorTimeout(true)** để sửa leak | Che triệu chứng, có thể giữ cursor lâu hơn | Đóng cursor, phân trang và giữ đơn vị công việc ngắn |
-| Dùng một cursor từ nhiều thread | Truy cập trạng thái duyệt không có contract thread-safe | Một consumer điều khiển cursor; song song hóa theo phân vùng/query độc lập |
-| Duyệt document tới hết bằng **into(new ArrayList<>())** mà không limit | Có thể nạp dữ liệu rất lớn vào heap | Limit, projection, streaming/batch có giới hạn |
+| Usage Pattern | Problem | Better Practice |
+|---|---|---|
+| Creating a cursor and returning the raw cursor from a method without clear ownership | Caller may forget to close; session or resources end mid-read | Consume inside clear scope or return an abstraction with explicit close/cancel contract |
+| Iterating a cursor and returning/breaking early without finally/try-with-resources | Leaves server cursor open until idle expiration | Wrap **`MongoCursor`** in try-with-resources |
+| Creating **`MongoClient`** per page and closing right after creating iterable | Wastes connections and can close client before consumption | Long-lived client, short-lived cursor |
+| Setting **`noCursorTimeout(true)`** to hide leaks | Masks leaks and holds cursors open even longer | Close cursors, paginate, and keep work units short |
+| Sharing one cursor across multiple threads | Cursor iteration is not thread-safe | One consumer owns the cursor; parallelize via disjoint partitions/queries |
+| Draining all documents via **`into(new ArrayList<>())`** with no limit | Can exhaust JVM heap | Bounded limits, projections, streaming/batching |
 
-Một server cursor bình thường có cơ chế hết hạn khi nhàn rỗi (thường được mô tả theo mốc phút, phụ thuộc server và cấu hình). **Không được dựa vào timeout đó như chiến lược quản lý tài nguyên.** Hơn nữa, **noCursorTimeout** không loại bỏ mọi giới hạn: session phía server, idle session, failover hoặc ngắt kết nối vẫn có thể khiến cursor không còn hợp lệ.
+Standard server cursors eventually expire after idle timeouts (typically measured in minutes depending on server config). **Never rely on server idle timeouts as resource management.** Moreover, **`noCursorTimeout`** does not eliminate all termination conditions: server sessions, idle sessions, failovers, or network drops can still invalidate the cursor.
 
-**close() là dọn tài nguyên theo nỗ lực tốt nhất.** Khi còn cursor phía server, driver có thể gửi **killCursors** hoặc thực hiện dọn trạng thái theo cơ chế của nó; nếu mạng đã đứt, server không nhất thiết nhận lệnh dọn ngay. Điều này càng khiến việc đọc theo batch ngắn, đóng sớm và kiểm soát thời gian trở nên quan trọng.
+**`close()` is best-effort cleanup.** If a server cursor remains, the driver sends **`killCursors`** or cleans up per driver mechanics; if the network is already down, the server may not receive cleanup immediately. This reinforces keeping reads short, closing promptly, and bounding execution time.
 
-## 4. LIMIT, batchSize, projection và timeout kiểm soát những điều khác nhau
+## 4. `limit`, `batchSize`, `projection`, and Timeouts Control Different Things
 
-Một sai lầm hay gặp là chỉ gọi **batchSize(20)** rồi tin rằng MongoDB sẽ trả tối đa 20 document. Không đúng: sau batch đầu, Java có thể gọi **getMore** liên tiếp và cuối cùng đọc toàn bộ kết quả.
+A classic mistake is calling **`batchSize(20)`** assuming MongoDB will return at most 20 documents total. Incorrect: after the first batch, Java sends repeated **`getMore`** commands and reads every matching document.
 
-| Tùy chọn hoặc kỹ thuật | Điều được kiểm soát | Điều không được bảo đảm |
-| --- | --- | --- |
-| **limit(n)** | Số document tối đa được trả trong một query thông thường | Công việc lọc/sort phía server luôn nhỏ |
-| **batchSize(n)** | Số document mục tiêu mỗi batch lấy từ server | Tổng kết quả chỉ có n phần tử; batch thực tế luôn đúng n |
-| **projection** | Những field được gửi về Java | Query không cần đọc index/document hoặc không tốn CPU |
-| **sort** | Thứ tự kết quả theo field | Thứ tự rẻ nếu thiếu index; tính ổn định nếu sort field không duy nhất |
-| **maxTime(...)** | Thời gian thực thi theo cơ chế server áp dụng cho thao tác | Deadline của toàn HTTP request, connection acquisition và toàn bộ xử lý Java |
-| **Client timeout/socket timeout** | Thời gian chờ ở phạm vi driver/client tương ứng | Server chắc chắn đã hủy truy vấn khi Java timeout |
-| **API deadline** | Thời gian tối đa của toàn đơn vị nghiệp vụ | Tự động ngắt mọi blocking call nếu adapter không hợp tác |
+| Option or Technique | Controls | Does NOT Guarantee |
+|---|---|---|
+| **`limit(n)`** | Maximum documents returned by a standard query | Server filter/sort work is always cheap |
+| **`batchSize(n)`** | Target document count per batch from server | Total results capped at `n`; exact `n` items per batch |
+| **`projection`** | Fields sent back to Java | Query avoids scanning indexes/documents or CPU work |
+| **`sort`** | Field ordering of results | Cheap sorting without indexes; deterministic order if sort fields tie |
+| **`maxTime(...)`** | Server-side operation time limit where supported | Total HTTP request deadline, pool wait, or Java processing time |
+| **Client/socket timeout** | Driver/client wait bounds for network I/O | Server definitely aborted the query when Java timed out |
+| **API deadline** | Overall business unit budget | Automatic interruption of blocking calls without cooperative cancellation |
 
-Một batch thực tế có thể ít hơn số bản ghi yêu cầu vì giới hạn kích thước thông điệp/batch hoặc lý do thực thi. Vì vậy **batchSize(100)** không có nghĩa server chắc chắn trả 100 document trong mỗi lần **getMore**.
+An actual batch can hold fewer documents than requested due to BSON message size limits or execution constraints. Therefore **`batchSize(100)`** does not guarantee every **`getMore`** returns exactly 100 documents.
 
-### 4.1. LIMIT nhỏ vẫn có thể chậm
+### 4.1. Small `LIMIT` Can Still Be Slow
 
-Ví dụ:
+Example:
 
 ~~~javascript
 db.orders.find({tenantId: "tenant-01"})
@@ -214,7 +214,7 @@ db.orders.find({tenantId: "tenant-01"})
   .limit(50)
 ~~~
 
-Nếu không có chỉ mục hỗ trợ filter và sort, server có thể phải xem xét rất nhiều dữ liệu trước khi trả 50 document. Một chỉ mục ghép có thể cần cân nhắc:
+Without an index covering both the filter and sort, the server may scan and sort massive amounts of data before emitting 50 documents. A compound index to consider:
 
 ~~~javascript
 db.orders.createIndex({
@@ -224,70 +224,70 @@ db.orders.createIndex({
 });
 ~~~
 
-Đây là **ví dụ định hướng**, không phải chỉ mục tối ưu cho mọi schema. Cần dùng **explain()**, kiểm tra số key/document được xem xét, sort stage, mức độ phân tán dữ liệu và latency dưới tải thực. Tạo index cũng tiêu tốn dung lượng và chi phí cập nhật khi ghi.
+This is a **directional example**, not universally optimal for every schema. Use **`explain()`** to inspect keys/documents examined, sort stages, data distribution, and latency under real load. Indexes also consume disk/RAM and add write overhead.
 
-### 4.2. Tại sao không chọn batch quá lớn?
+### 4.2. Why Not Pick Huge Batch Sizes?
 
-Batch lớn có thể giảm số round-trip nhưng tăng chi phí bộ nhớ, lượng dữ liệu truyền trong một lần và thời gian chờ cho batch đầu. Batch nhỏ giảm áp lực bộ nhớ và hỗ trợ consumer chậm, nhưng tăng số lần **getMore** và overhead mạng. Không có một kích thước tối ưu cho mọi dữ liệu.
+Larger batches cut round trips yet raise memory usage, single-response transfer size, and time-to-first-batch. Smaller batches lower memory pressure and suit slow consumers, at the cost of extra **`getMore`** round trips. No single batch size fits all workloads.
 
-Ví dụ, một document chỉ vài trăm byte và một document chứa mảng lớn vài MB tạo áp lực rất khác nhau. Bên cạnh **số document**, cần quan sát **bytes per batch**, heap, p95/p99 latency, network, throughput và số cursor đang mở. Với tài liệu lớn, projection có thể cải thiện hơn nhiều so với chỉ chỉnh batchSize.
+Compare documents of a few hundred bytes versus documents carrying multi-megabyte arrays. Alongside **document count**, watch **bytes per batch**, heap pressure, p95/p99 latency, network throughput, and open cursor count. With wide documents, projections often yield far bigger gains than tweaking `batchSize`.
 
-## 5. Lỗi có thể đến giữa chừng: đã đọc một phần không có nghĩa query đã thành công
+## 5. Failures Can Happen Mid-Stream: Partial Reads Do Not Equal Success
 
-Thử hình dung một query dự kiến trả 1.000 document:
+Imagine a query expected to return 1,000 documents:
 
 ~~~text
-find -> firstBatch 100 document              : thành công
-Java xử lý document #1 đến #100              : thành công
-getMore -> nextBatch 100 document             : thành công
-Java xử lý document #101 đến #173             : thành công
-getMore tiếp hoặc xử lý batch tiếp theo       : lỗi mạng / server / mapping
-Kết quả nghiệp vụ                             : mới xử lý được một phần
+find -> firstBatch 100 documents             : succeeds
+Java processes documents #1 to #100          : succeeds
+getMore -> nextBatch 100 documents           : succeeds
+Java processes documents #101 to #173        : succeeds
+next getMore or batch processing             : network / server / mapping error
+Business outcome                             : only partially processed
 ~~~
 
-Lỗi có thể xuất hiện ở các thời điểm:
+Failures can occur at multiple stages:
 
-- Lúc lấy **iterator()**, khi driver thực thi find và nhận batch đầu.
-- Khi **hasNext()** cần gửi **getMore** và chờ server.
-- Khi **next()** cần tiêu thụ dữ liệu hoặc giải mã BSON.
-- Khi adapter chuyển từ **Document** sang record/domain object.
-- Khi xử lý document bằng API khác hoặc ghi kết quả ra một nơi khác.
-- Khi đóng cursor hoặc khi transaction/session kết thúc.
+- Calling **`iterator()`**, when the driver runs `find` and fetches the first batch.
+- Calling **`hasNext()`** when it triggers **`getMore`** and waits on the server.
+- Calling **`next()`** when consuming data or decoding BSON.
+- Mapping **`Document`** to records/domain objects inside the adapter.
+- Processing each document against downstream APIs or external stores.
+- Closing the cursor or ending a session/transaction.
 
-**Không được coi lỗi khi getMore là “query trả về ít document hơn dự kiến” rồi trả HTTP 200 mà không ghi rõ tính không đầy đủ.** Nếu API cam kết một trang hoàn chỉnh, lỗi trước khi xây dựng xong trang thường phải được phân loại là thất bại của trang.
+**Never treat a mid-stream `getMore` failure as "the query returned fewer documents" and return HTTP 200 without signaling incompleteness.** If an API promises a complete page, any failure before completing the page must report page failure.
 
 ~~~mermaid
 flowchart TD
-    A["Mở cursor"] --> B{"Đọc batch đầu thành công?"}
-    B -- "Không" --> F["Phân loại lỗi, đóng tài nguyên, xử lý retry an toàn"]
-    B -- "Có" --> C["Duyệt tài liệu trong batch"]
-    C --> D{"Còn dữ liệu?"}
-    D -- "Có, cần getMore" --> E{"getMore thành công?"}
-    E -- "Có" --> C
-    E -- "Không" --> G["Đã có kết quả một phần"]
-    G --> H["Đóng cursor; quyết định retry/tiếp tục bằng checkpoint"]
-    D -- "Hết" --> I["Đóng cursor; hoàn tất kết quả"]
+    A["Open cursor"] --> B{"First batch succeeded?"}
+    B -- "No" --> F["Classify error, close resources, handle safe retry"]
+    B -- "Yes" --> C["Iterate documents in batch"]
+    C --> D{"More data?"}
+    D -- "Yes, needs getMore" --> E{"getMore succeeded?"}
+    E -- "Yes" --> C
+    E -- "No" --> G["Partial results already processed"]
+    G --> H["Close cursor; decide retry/resume via checkpoint"]
+    D -- "Exhausted" --> I["Close cursor; complete result"]
 ~~~
 
-### 5.1. Tách lỗi database và lỗi xử lý document
+### 5.1. Separating Database Errors from Document Processing Errors
 
-Không phải exception xuất hiện trong vòng lặp cursor đều do MongoDB. Nếu **doc.getDate("createdAt")** trả null và code gọi **toInstant()**, Java có thể ném **NullPointerException**; retry cùng query không sửa dữ liệu bẩn.
+Not every exception inside a cursor loop comes from MongoDB. If **`doc.getDate("createdAt")`** returns `null` and code calls **`toInstant()`**, Java throws **`NullPointerException`**; retrying the same query will not fix corrupt stored data.
 
-Nên phân biệt:
+Classify errors distinctly:
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
-| --- | --- | --- |
-| **MongoDB network/socket** | Socket đứt giữa getMore | Xác định thao tác đọc có thể retry, trạng thái đã xử lý và deadline |
-| **Server selection/availability** | Không chọn được node đáp ứng yêu cầu | Kiểm tra topology và retry có backoff giới hạn khi phù hợp |
-| **Query timeout từ server** | Lệnh vượt giới hạn maxTime | Giảm chi phí query, chỉ mục và phạm vi; không retry liên tục query vốn chậm |
-| **Cursor không còn hợp lệ** | Cursor bị kill/timeout, node thay vai trò | Không sử dụng lại cursor cũ; đánh giá tái truy vấn theo checkpoint |
-| **Query/syntax/authorization** | Filter/aggregate không hợp lệ, thiếu quyền | Sửa cấu hình/query; retry thường vô ích |
-| **Mapping/validation của Java** | Field sai kiểu, dữ liệu thiếu | Xử lý schema/migration hoặc đưa vào danh sách lỗi dữ liệu |
-| **Lỗi ở downstream** | Gọi API ghi dữ liệu xuất thất bại | Phân biệt side effect đã xảy ra hay chưa; dùng idempotency/đối soát |
+| Error Type | Example | Handling |
+|---|---|---|
+| **MongoDB network/socket** | Socket drops mid-`getMore` | Check read idempotency, processed progress, and remaining deadline |
+| **Server selection/availability** | No eligible node available | Inspect topology; bounded backoff retry if appropriate |
+| **Server query timeout** | Exceeded `maxTime` | Fix query cost, indexes, and scope; do not endlessly retry slow queries |
+| **Invalidated cursor** | Cursor killed/timed out, node stepped down | Never reuse old cursor ID; re-query from checkpoint |
+| **Query/syntax/authorization** | Invalid filter/aggregation or missing permissions | Fix config/query; retries are futile |
+| **Java mapping/validation** | Mistyped field or missing data | Route to schema/migration handling or dead-letter error list |
+| **Downstream failure** | Writing output to external API fails | Track whether side effect occurred; use idempotency/reconciliation |
 
-Điều này quan trọng khi thêm **Spring Retry**, **Resilience4j** hoặc retry tự viết: **không dùng predicate “mọi RuntimeException đều retry”**. Sai dữ liệu hoặc lập trình sẽ chỉ bị thực thi lại nhiều lần và làm tăng tải.
+This matters when adding **Spring Retry**, **Resilience4j**, or custom retry loops: **never use a blanket "retry all `RuntimeException`" predicate**. Data bugs or programming errors will simply hammer the server repeatedly.
 
-### 5.2. Bắt lỗi trong phạm vi sở hữu cursor
+### 5.2. Catching Errors Within Cursor Ownership Scope
 
 ~~~java
 import com.mongodb.MongoException;
@@ -313,14 +313,13 @@ public final class SafeOrderScanner {
 
             while (cursor.hasNext()) {
                 Document doc = cursor.next();
-                validateOrder(doc); // Có thể ném lỗi dữ liệu.
+                validateOrder(doc); // May throw data validation error.
                 processed++;
             }
         } catch (MongoException dbFailure) {
-            // Trả exception có ngữ cảnh truy vấn an toàn để caller
-            // biết lần đọc này chưa hoàn tất.
+            // Throw contextual exception so caller knows read did not finish.
             throw new OrderReadException(
-                "Không đọc xong các đơn hàng", dbFailure);
+                "Failed to finish reading orders", dbFailure);
         }
         return processed;
     }
@@ -328,7 +327,7 @@ public final class SafeOrderScanner {
     private void validateOrder(Document doc) {
         if (doc.getString("_id") == null) {
             throw new IllegalArgumentException(
-                "Document thiếu _id kiểu String");
+                "Document missing String _id");
         }
     }
 
@@ -341,27 +340,27 @@ public final class SafeOrderScanner {
 }
 ~~~
 
-Ví dụ dùng exception riêng **OrderReadException** để báo lỗi database; lỗi dữ liệu từ **validateOrder** không bị gộp tùy tiện vào nhánh retry network. Khi lỗi xảy ra, try-with-resources vẫn đóng cursor.
+This snippet wraps database errors in **`OrderReadException`**, keeping data validation errors from **`validateOrder`** out of network retry branches. Whenever an exception fires, try-with-resources still closes the cursor.
 
-Đối với job có side effect, biến **processed** trong bộ nhớ không đủ để phục hồi sau crash. Nếu cần tiếp tục, phải thiết kế checkpoint lưu bền vững và semantics xử lý trùng.
+For jobs with side effects, an in-memory `processed` counter cannot survive crashes. Resuming reliably requires durable checkpoints and duplicate-safe processing.
 
-## 6. Không retry toàn cursor một cách mù quáng khi đã xử lý một phần
+## 6. Never Blindly Restart the Full Cursor After Partial Processing
 
-Giả sử batch đầu đã cập nhật 100 bản ghi trên một hệ khác. Sau đó **getMore** lỗi. Nếu code mở lại cùng query từ đầu và làm lại toàn bộ, 100 bản ghi đầu có thể bị xử lý lần thứ hai.
+Suppose batch 1 already updated 100 records in an external system, and then **`getMore`** fails. Re-running the same query from the beginning will process those first 100 records a second time.
 
-Điều này đặc biệt nguy hiểm nếu callback:
+This is especially dangerous when the loop:
 
-- Gửi email/SMS.
-- Tăng bộ đếm Redis.
-- Gọi cổng thanh toán.
-- Ghi event với ID mới ở mỗi lần chạy.
-- Cập nhật Cassandra counter hoặc tạo relationship không có định danh ổn định.
+- Sends emails or SMS messages.
+- Increments Redis counters.
+- Calls payment gateways.
+- Emits events with fresh IDs on each run.
+- Updates Cassandra counters or creates graph relationships lacking deterministic IDs.
 
-Đối với tác vụ chỉ **xây dựng một List chưa trả cho ai**, có thể bỏ List lỗi và thử lại cả query với số lần giới hạn, miễn là yêu cầu cho phép đọc dữ liệu có thể đã thay đổi và còn deadline. Đối với job **đã phát sinh side effect**, cần một chiến lược tiếp tục khác.
+For a pure **in-memory `List` builder** that has not emitted anything externally, discarding the partial list and retrying the query within a bounded deadline is fine (if data freshness changes are acceptable). For jobs **producing external side effects**, you need a safe resumption strategy.
 
-### 6.1. Tiếp tục bằng khóa đã xử lý và thứ tự ổn định
+### 6.1. Resuming via Last Processed Key and Stable Ordering
 
-Một phương án là sắp theo cặp **(createdAt, _id)** tăng dần, lưu **checkpoint của document cuối cùng đã xử lý thành công**, rồi tái truy vấn sau khóa đó.
+One pattern sorts ascending by **`(createdAt, _id)`**, persists a **checkpoint of the last successfully processed document**, and re-queries strictly past that key.
 
 ~~~javascript
 db.orders.find({
@@ -378,7 +377,7 @@ db.orders.find({
 .limit(100);
 ~~~
 
-Giả sử **_id** là BSON String và **createdAt** là BSON Date. Java xây dựng filter tương đương:
+Assuming `_id` is BSON String and `createdAt` is BSON Date, the equivalent Java filter:
 
 ~~~java
 import java.util.Date;
@@ -390,7 +389,7 @@ import static com.mongodb.client.model.Filters.gt;
 import static com.mongodb.client.model.Filters.or;
 import static com.mongodb.client.model.Sorts.ascending;
 
-// Cặp khóa lấy từ checkpoint được kiểm tra kiểu và phạm vi.
+// Key pair loaded from validated checkpoint.
 Date lastCreatedAt =
     Date.from(java.time.Instant.parse("2026-11-28T10:00:00Z"));
 String lastId = "order-42";
@@ -415,63 +414,63 @@ try (MongoCursor<Document> cursor = orders
     while (cursor.hasNext()) {
         Document doc = cursor.next();
         processIdempotently(doc);
-        // Chỉ checkpoint sau khi xử lý document thành công.
+        // Persist checkpoint only after processing succeeds.
         persistCheckpoint(
             doc.getDate("createdAt"), doc.getString("_id"));
     }
 }
 ~~~
 
-**processIdempotently** và **persistCheckpoint** là hai thành phần nghiệp vụ phải được cài đặt riêng. Nếu xử lý thành công nhưng service crash trước khi ghi checkpoint, document có thể được xử lý lại; do đó phải dùng **idempotency theo _id/operationId**, upsert phù hợp hoặc một cơ chế transaction/outbox khi cần. Nếu ghi checkpoint trước khi xử lý mà sau đó xử lý lỗi, dữ liệu có thể bị **bỏ sót**. Không có cách sắp xếp đơn giản nào tự đem lại exactly-once xuyên nhiều hệ.
+**`processIdempotently`** and **`persistCheckpoint`** are business components you must implement. If processing succeeds and the service crashes right before saving the checkpoint, that document will be seen again—hence **`_id`/`operationId` idempotency**, safe upserts, or atomic outbox/checkpoint commits are essential. Conversely, persisting the checkpoint *before* processing risks **skipping** records on failure. No simple ordering loop alone yields cross-system exactly-once execution.
 
-### 6.2. Điều kiện để keyset continuation đúng
+### 6.2. Conditions for Valid Keyset Continuation
 
-- Sort phải **ổn định và có tie-breaker duy nhất**, ví dụ **(createdAt, _id)**.
-- Mọi lần tiếp tục dùng cùng tenant/filter/collation và đúng kiểu BSON của khóa.
-- Query cần index phù hợp với filter và sort, ví dụ xét **{tenantId:1, createdAt:1, _id:1}**.
-- Nếu sort field có thể bị sửa, document có thể di chuyển qua vị trí checkpoint, gây thiếu/trùng; nên dùng field bất biến hoặc chiến lược snapshot.
-- Nếu dữ liệu được thêm/xóa trong lúc quét, keyset không tự bảo đảm một snapshot bất biến. Cần xác định phạm vi thời gian, watermark hoặc consistency theo yêu cầu.
-- Checkpoint phải gắn với phiên bản query/schema; không tái dùng bừa cho filter khác.
+- Sort order must be **deterministic with a unique tie-breaker**, such as `(createdAt, _id)`.
+- Every resumption must reuse the exact same tenant, filter, collation, and BSON key types.
+- Queries need an index matching filter and sort, such as `{tenantId: 1, createdAt: 1, _id: 1}`.
+- If sort fields are mutable, updated documents can jump across the checkpoint, causing skips or duplicates; prefer immutable sort keys or snapshot strategies.
+- When documents are inserted/deleted during scanning, keyset reads do not guarantee a frozen snapshot. Define time windows, watermarks, or consistency policies per requirements.
+- Bind checkpoints to query/schema versions; never reuse a checkpoint across changed filters.
 
-**Không thể khôi phục một cursor find thông thường bằng cách tự lưu cursor ID của server rồi gọi getMore sau khi cursor chết.** Cursor ID không phải token resume bền vững cho application. Khi cursor không còn, phải **tái truy vấn** theo khóa nghiệp vụ hoặc thiết kế một workflow khác.
+**You cannot resume a normal `find` cursor by saving the server's `cursor ID` and calling `getMore` after the cursor dies.** Server cursor IDs are not durable application resume tokens. Once a cursor expires or breaks, **re-query** from a business key or adopt a different workflow.
 
-## 7. Phân trang API để không giữ cursor qua nhiều request
+## 7. API Pagination Without Holding Cursors Across Requests
 
-Một HTTP API hiển thị 50 document mỗi trang không nên mở cursor phía server và chờ người dùng bấm “Trang tiếp” sau nhiều phút. Cách phù hợp hơn thường là:
+An HTTP API returning 50 items per page should never keep a server cursor open while waiting minutes for a user to click "Next Page." Instead:
 
-1. API nhận **pageSize** có trần và một **nextCursor** từ request trước.
-2. Xác minh token, tenant, filter và sort.
-3. Mở một query mới với điều kiện **sau vị trí cuối** (keyset).
-4. Lấy tối đa **pageSize + 1** document để biết còn trang sau.
-5. Đóng MongoCursor **trước khi trả HTTP response**.
-6. Tạo nextCursor mới từ phần tử cuối thực sự trả và ký/xác thực token nếu truyền qua client.
+1. Accept a capped **`pageSize`** and an optional **`nextCursor`** token from the caller.
+2. Validate the token, tenant, filter, and sort.
+3. Open a fresh query filtering **after the last returned key** (keyset).
+4. Fetch up to **`pageSize + 1`** documents to detect whether a next page exists.
+5. Close the `MongoCursor` **before sending the HTTP response**.
+6. Mint the next `nextCursor` from the last returned item, signing/authenticating the token if exposed to clients.
 
 ~~~mermaid
 flowchart LR
     P1["HTTP page 1"] --> Q1["find + limit 51"]
-    Q1 --> C1["Đóng MongoCursor"]
-    C1 --> T["Trả 50 item + nextCursor"]
+    Q1 --> C1["Close MongoCursor"]
+    C1 --> T["Return 50 items + nextCursor"]
     T --> P2["HTTP page 2"]
-    P2 --> Q2["find sau khóa cuối + limit 51"]
-    Q2 --> C2["Đóng MongoCursor"]
-    C2 --> R["Trả trang tiếp theo"]
+    P2 --> Q2["find after last key + limit 51"]
+    Q2 --> C2["Close MongoCursor"]
+    C2 --> R["Return next page"]
 ~~~
 
-Không nhầm **nextCursor** của API với **cursor ID** do MongoDB server cấp. Token API cần do ứng dụng sở hữu, gắn với tenant/filter/sort, có khả năng chống sửa đổi và hạn dùng; cursor ID của server không phải hợp đồng phân trang lâu dài cho client.
+Never confuse an API **`nextCursor`** token with MongoDB's internal **`cursor ID`**. API tokens belong to the application—bound to tenant, filter, sort, tamper protection, and TTL—whereas server cursor IDs are not long-lived client pagination contracts.
 
-**Phân trang bằng skip/limit** dễ hiểu nhưng skip rất sâu có thể tốn chi phí và kết quả dễ bị trôi khi dữ liệu thay đổi. Keyset thường phù hợp với danh sách truy cập tuần tự sâu, nhưng đòi thứ tự ổn định và index đúng access pattern.
+**Offset pagination (`skip`/`limit`)** is simple to write, yet deep skips grow slow and shift pages under concurrent writes. Keyset pagination scales smoothly for deep sequential lists, requiring deterministic ordering and matching indexes.
 
-## 8. Timeout, deadline và noCursorTimeout
+## 8. Timeouts, Deadlines, and `noCursorTimeout`
 
-Cần phân biệt ít nhất ba lớp thời gian:
+Separate at least three timing layers:
 
-| Phạm vi | Mục tiêu | Lưu ý |
-| --- | --- | --- |
-| **Server-side operation time limit** | Hạn chế thời gian thực thi một thao tác theo API như maxTime | Không thay thế toàn bộ thời gian request qua nhiều batch |
-| **Driver timeout/network/server selection** | Không chờ mãi lúc chọn server, dùng socket hoặc nhận phản hồi | Cấu hình/đơn vị chính xác phụ thuộc phiên bản Java Driver |
-| **Application deadline** | Giới hạn từ lúc HTTP/job bắt đầu đến khi hoàn tất | Bao gồm backoff, getMore, mapping, gọi downstream và serialize |
+| Layer | Purpose | Notes |
+|---|---|---|
+| **Server-side operation limit** | Caps server execution time via APIs like `maxTime` | Does not cover total multi-batch request duration |
+| **Driver/network/selection timeout** | Prevents infinite waits on server selection, sockets, or responses | Exact option names/units depend on Java Driver version |
+| **Application deadline** | End-to-end budget from HTTP/job entry to completion | Encompasses backoff, `getMore`, mapping, downstream calls, and serialization |
 
-Ví dụ trong query:
+In a query:
 
 ~~~java
 try (MongoCursor<Document> cursor = orders
@@ -487,33 +486,33 @@ try (MongoCursor<Document> cursor = orders
 }
 ~~~
 
-**maxTime(2 giây)** không có nghĩa **toàn bộ Java method luôn hoàn thành trong hai giây**. Còn chờ lấy connection, nhận nhiều batch, xử lý 500 document và các network operation. Các phiên bản MongoDB/driver có semantics cụ thể cho time limit của find/getMore; hãy kiểm tra tài liệu của phiên bản dùng và đặt **deadline tổng ở cấp use case**.
+**`maxTime(2 seconds)`** does **not** guarantee the Java method finishes in two seconds. Connection acquisition, multiple batches, processing 500 documents, and network round trips all add up. Check exact `maxTime` semantics for `find`/`getMore` in your MongoDB/driver version and enforce **overall use-case deadlines**.
 
-Nếu deadline HTTP là bốn giây nhưng cứ mỗi batch lại chờ hai giây, request có thể vượt ngân sách. Cần giới hạn số batch, thời gian xử lý và cách hủy/cancel thao tác theo driver được dùng.
+If the HTTP deadline is 4 seconds while every batch waits up to 2 seconds, total runtime easily blows the budget. Bound batch counts, processing time, and cancellation hooks per driver support.
 
-### noCursorTimeout có giải quyết việc đọc lâu không?
+### Does `noCursorTimeout` Solve Long-Running Reads?
 
-MongoDB có tùy chọn **noCursorTimeout(true)** cho một số query:
+MongoDB offers **`noCursorTimeout(true)`** on certain queries:
 
 ~~~java
 var iterable = orders.find(eq("tenantId", "tenant-01"))
     .noCursorTimeout(true);
 ~~~
 
-**Không nên bật mặc định.** Tùy chọn này điều chỉnh hành vi timeout do cursor không hoạt động theo phạm vi server hỗ trợ, nhưng:
+**Do not enable this by default.** It suppresses standard cursor idle expiration within supported server bounds, yet:
 
-- Không làm query nhanh hơn, không tạo index và không ngăn hết bộ nhớ Java.
-- Không biến server cursor thành một đối tượng tồn tại vĩnh viễn; session idle, failover, shutdown hay lỗi mạng vẫn có thể kết thúc nó.
-- Có thể để tài nguyên server tồn tại lâu nếu ứng dụng quên close.
-- Không thay thế checkpoint hoặc thiết kế job theo batch ngắn khi cần xử lý dữ liệu trong nhiều giờ.
+- It does not speed up queries, create indexes, or prevent Java heap exhaustion.
+- It does not make server cursors immortal; idle sessions, failovers, shutdowns, or network drops still kill them.
+- It leaks server resources longer if code forgets to call `close()`.
+- It does not replace durable checkpoints or short-batch processing for multi-hour jobs.
 
-Ưu tiên **đọc thành từng đơn vị có giới hạn, lưu tiến độ và đóng cursor**. Chỉ dùng noCursorTimeout khi đã hiểu rõ nhu cầu, cấu hình session và cách giám sát/dọn cursor bị bỏ quên.
+Prefer **bounded read units, persisted progress, and prompt cursor closing**. Use `noCursorTimeout` only when clearly justified alongside explicit session management and monitoring for orphaned cursors.
 
-## 9. Cursor trong session và transaction: không chuyển tài nguyên qua ranh giới sai
+## 9. Cursors Inside Sessions and Transactions: Never Cross Boundaries
 
-MongoDB Java Driver có **ClientSession** cho các ngữ cảnh session/transaction. Một cursor lấy bằng **collection.find(session, filter)** phụ thuộc ngữ cảnh session đó; không được đóng session rồi tiếp tục dùng cursor.
+`ClientSession` tracks sessions and transactions in the MongoDB Java Driver. A cursor opened via **`collection.find(session, filter)`** belongs to that session; never close the session and continue reading the cursor.
 
-Ví dụ đọc trong transaction:
+Reading inside a transaction:
 
 ~~~java
 import com.mongodb.client.ClientSession;
@@ -540,39 +539,39 @@ try (ClientSession session = mongoClient.startSession()) {
 }
 ~~~
 
-Ví dụ cho thấy **cursor được đóng trước khi transaction commit và session kết thúc**. Nó giả định một topology hỗ trợ transaction, có cấu hình read/write concern phù hợp, và các hàm **inspect** không tạo tác dụng phụ bên ngoài database. Trong ứng dụng thật, xử lý lỗi commit có outcome chưa rõ, write conflict và retry theo helper/quy tắc của MongoDB Driver thay vì một catch-all đơn giản.
+Notice **the cursor closes before the transaction commits and the session closes**. This assumes a transaction-capable topology, proper read/write concerns, and an `inspect` method free of external side effects. Production code must also handle unknown commit outcomes, write conflicts, and driver retry rules instead of a bare catch-all.
 
-**Không mở transaction chỉ để duyệt một danh sách lớn rồi xử lý từng phần chậm.** Transaction dài có thể giữ snapshot/tài nguyên lâu, tăng write conflict và vượt giới hạn thời gian. Đối với job quét nhiều document, thường nên dùng batch ngắn và checkpoint; chỉ cần transaction khi có bất biến thực sự phải được bảo vệ cùng commit.
+**Never open a transaction solely to scan a huge list and process items slowly.** Long transactions hold snapshots/locks open, escalate write conflicts, and hit lifetime limits. For large scans, use short batches and checkpoints; reserve transactions for operations whose invariants truly require atomic multi-document commit.
 
-Session thông thường cũng không nên được dùng đồng thời từ nhiều thread theo cách không được driver hỗ trợ. **MongoClient** mới là thành phần nên tái sử dụng xuyên các request.
+Sessions must not be used concurrently across multiple threads outside driver-supported rules. **`MongoClient`** is the object meant to be shared across requests.
 
-## 10. Tailable cursor: không có dữ liệu mới chưa chắc đã đến cuối luồng
+## 10. Tailable Cursors: No New Data Does Not Mean End of Stream
 
-**Tailable cursor** dùng trên capped collection theo các ràng buộc hỗ trợ. Nó có thể chờ dữ liệu mới được thêm vào và giữ trạng thái theo dõi khi đã đọc hết dữ liệu hiện tại. Vì vậy không được dùng mọi giả định của một truy vấn find thông thường cho một nguồn dữ liệu kiểu stream.
+**Tailable cursors** operate on capped collections under supported constraints. They can await newly appended documents and remain open after reaching the end of existing data. Consequently, standard `find` cursor assumptions do not hold for streaming cursors.
 
-| Cursor thông thường | Tailable/await cursor |
-| --- | --- |
-| Đọc tập kết quả của query cho tới khi hết | Có thể đợi document mới sau khi đã đọc tới cuối hiện tại |
-| Không còn document thì thường kết thúc | Tạm thời không có document mới chưa chắc đã kết thúc vĩnh viễn |
-| Dùng cho danh sách, báo cáo, phân trang | Dùng cho trường hợp theo dõi luồng trên capped collection |
-| Có thể áp limit/page API | Cần vòng đời dài hơn, logic dừng, heartbeat/cancel và xử lý cursor chết |
+| Regular Cursor | Tailable / Await Cursor |
+|---|---|
+| Reads matching query results until exhausted | Waits for newly inserted documents after reaching current end |
+| No more documents normally means finished | Temporarily seeing no new documents does not mean stream ended forever |
+| Used for lists, reports, pagination | Used for tailing streams on capped collections |
+| Pairs naturally with `limit`/page APIs | Requires long-lived loops, shutdown flags, heartbeats/cancellation, and dead-cursor recovery |
 
-Các API như **tryNext()** có thể trả **null** khi chưa có document ở thời điểm đó, đặc biệt hữu ích trong trường hợp tailable. **Null không nhất thiết là tín hiệu kết thúc luồng**. Ngược lại, một cursor có thể chết do collection thay đổi, node failover hoặc mất kết nối; khi đó cần quy tắc tái truy vấn phù hợp, không spin CPU bằng vòng lặp vô hạn.
+Methods like **`tryNext()`** return **`null`** when no document is currently available, which is particularly useful for tailable cursors. **`null` does not necessarily mean the stream ended permanently.** Conversely, a cursor can die due to collection changes, node failovers, or disconnects; build clean re-query recovery without busy-spinning CPU in a tight loop.
 
-Với tailable cursor, cần:
+With tailable cursors, ensure you:
 
-- Chọn đúng **capped collection**, cursor type và các tùy chọn await theo driver.
-- Có cờ dừng/cancellation và cơ chế dọn cursor khi worker shutdown.
-- Tránh polling bận khi chưa có dữ liệu; đặt thời gian chờ hợp lý.
-- Xác định **có thể mất hay lặp dữ liệu** khi reconnect không; nếu cần đồng bộ thay đổi tổng quát, cân nhắc **change streams**.
+- Use an appropriate **capped collection**, cursor type, and await options per driver API.
+- Wire stop flags/cancellation and clean cursor shutdown when workers exit.
+- Avoid busy polling when idle; configure sensible await timeouts.
+- Handle **possible gaps or duplicates** on reconnect; for general change-tracking needs, consider **change streams**.
 
-Không sử dụng tailable cursor như cách phân trang HTTP thông thường hoặc như lời hứa xử lý sự kiện đúng một lần.
+Never use tailable cursors for standard HTTP pagination or as an exactly-once event guarantee.
 
-## 11. Change streams: có resume token, nhưng không thay thế idempotency
+## 11. Change Streams: Resume Tokens Do Not Replace Idempotency
 
-MongoDB **change streams** cho phép ứng dụng theo dõi thay đổi ở collection/database/deployment phù hợp. Khác với find cursor thông thường, sự kiện change stream có **resume token** để tiếp tục luồng theo khả năng và giới hạn của engine.
+MongoDB **change streams** let applications subscribe to changes across supported collections, databases, or deployments. Unlike standard `find` cursors, change stream events include a **resume token** for resuming the stream within engine history limits.
 
-Ví dụ MongoDB Java Driver đồng bộ:
+Synchronous MongoDB Java Driver example:
 
 ~~~java
 import com.mongodb.client.MongoChangeStreamCursor;
@@ -594,23 +593,23 @@ try (MongoChangeStreamCursor<ChangeStreamDocument<Document>> cursor =
 }
 ~~~
 
-**handleEventIdempotently** và **persistResumeToken** là mã ứng dụng phải triển khai. Khi event được xử lý thành công nhưng service crash trước khi lưu token, cùng event có thể được nhận lại sau khi resume. Khi lưu token trước khi xử lý, có nguy cơ mất event. Vì vậy cần thiết kế consumer **idempotent**, hoặc commit kết quả xử lý và checkpoint theo một cơ chế nhất quán nếu chúng nằm chung nguồn dữ liệu.
+**`handleEventIdempotently`** and **`persistResumeToken`** must be implemented by your application. If the service crashes after handling an event but before saving its resume token, that event will be redelivered upon resume. Saving the token *before* processing risks dropping events. Consumers therefore must be **idempotent**, or commit processing outcomes and checkpoints atomically when residing in the same store.
 
-Đối với change stream:
+Key change stream considerations:
 
-- Driver có thể tự resume trong một số lỗi được coi là resumable theo phiên bản/config; không bọc thêm retry vô hạn mà không kiểm tra semantics.
-- Resume token không có hiệu lực vô hạn: khả năng resume phụ thuộc history/oplog, thay đổi topology và điều kiện của deployment.
-- Khi token không còn dùng được, ứng dụng có thể cần **resync/backfill** thay vì cứ retry cùng token.
-- Cần theo dõi thời gian xử lý event, backlog, reconnect, duplicate và tình trạng cursor.
-- Không nhầm **resume token của change stream** với **cursor ID** từ find hoặc token keyset của HTTP API.
+- Drivers automatically resume certain classified resumable errors depending on version/config; avoid layering unverified infinite retries on top.
+- Resume tokens do not last forever: resumability depends on oplog history, topology changes, and deployment configuration.
+- When a token expires or becomes invalid, applications need a **resync/backfill** plan rather than retrying the dead token forever.
+- Monitor event processing lag, backlog, reconnects, duplicates, and cursor health.
+- Never confuse a **change stream resume token** with a `find` **`cursor ID`** or an HTTP API keyset token.
 
-Change streams phù hợp cho projection, đồng bộ cache hoặc sự kiện thay đổi. Nếu mục tiêu chỉ là lấy danh sách 50 đơn hàng, sử dụng **find + limit + close** đơn giản và phù hợp hơn.
+Change streams excel for projections, cache invalidation, and CDC pipelines. If you just need the latest 50 orders, **`find + limit + close`** is far simpler and more appropriate.
 
-## 12. Reactive/async: cancel subscription cũng là quản lý vòng đời cursor
+## 12. Reactive / Async: Cancelling Subscriptions Manages Cursor Lifecycles
 
-Ứng dụng sử dụng MongoDB Reactive Streams Driver nhận một **Publisher** thay vì MongoCursor đồng bộ. Dữ liệu được cung cấp theo cơ chế request/backpressure và subscription; resource cleanup gắn với **completion**, **error** và **cancellation**.
+Applications using the MongoDB Reactive Streams Driver receive a **`Publisher`** rather than a synchronous `MongoCursor`. Data flows via request/backpressure and `Subscription`; resource cleanup ties directly to **`onComplete`**, **`onError`**, and **`cancel`**.
 
-Ví dụ minh họa với **MongoDB Reactive Streams Driver** và **Project Reactor**:
+Illustrative example using **MongoDB Reactive Streams Driver** and **Project Reactor**:
 
 ~~~java
 import java.time.Duration;
@@ -620,7 +619,7 @@ import org.bson.Document;
 import static com.mongodb.client.model.Filters.eq;
 import static com.mongodb.client.model.Sorts.descending;
 
-// reactiveOrders thuộc com.mongodb.reactivestreams.client.MongoCollection.
+// reactiveOrders is a com.mongodb.reactivestreams.client.MongoCollection.
 Flux<Document> flow = Flux.from(
         reactiveOrders.find(eq("tenantId", "tenant-01"))
             .sort(descending("createdAt", "_id"))
@@ -634,119 +633,119 @@ Flux<Document> flow = Flux.from(
     );
 ~~~
 
-**Lưu ý:** Reactor **Flux.timeout(Duration)** chủ yếu giới hạn thời gian **chờ tín hiệu tiếp theo**, không phải một deadline tổng cho toàn bộ stream. Nếu mỗi document/batch đến đều đặn nhưng stream chạy lâu, pipeline vẫn có thể vượt ngân sách HTTP. Cần áp giới hạn end-to-end ở tầng request/workflow, kết hợp timeout của driver và cơ chế cancel phù hợp.
+**Note:** Reactor's **`Flux.timeout(Duration)`** bounds the **idle wait between consecutive signals**, not the total wall-clock duration of the entire stream. If items trickle in every second, the stream can still blow past an HTTP budget. Enforce end-to-end request deadlines alongside driver timeouts and cancellation hooks.
 
-- **limit(50)** là giới hạn của truy vấn MongoDB; **take(50)** thêm rào chắn ở pipeline nhưng không thay thế server-side limit.
-- Reactor **cancel** một subscription khi dùng take hoặc timeout; driver cần được để quản lý cursor theo semantics reactive-streams của nó. Đừng tự tạo subscription rời rồi bỏ tham chiếu.
-- **doFinally** cho biết completion/error/cancel để ghi metrics; nó không phải nơi gửi **killCursors** bằng tay khi driver đã sở hữu lifecycle.
-- Nếu code chuyển publisher thành **collectList()** không có limit, dữ liệu lớn có thể tràn bộ nhớ dù cơ chế truyền tải có backpressure.
-- Không block event-loop bằng **Thread.sleep()** hoặc dùng driver đồng bộ trong reactive callback; cần quản lý scheduler và mức song song.
+- **`limit(50)`** bounds the MongoDB query on the server; **`take(50)`** adds a pipeline guard without replacing server-side limits.
+- Reactor **cancels** the subscription on `take` or `timeout`, letting the driver clean up the underlying cursor per Reactive Streams semantics. Never subscribe manually and drop the `Subscription` reference.
+- **`doFinally`** observes completion/error/cancel for metrics; do not try to issue manual **`killCursors`** there when the driver owns the lifecycle.
+- Turning an unbounded publisher into **`collectList()`** without a limit can still trigger OOM even with backpressure.
+- Never block event-loop threads with **`Thread.sleep()`** or synchronous driver calls inside reactive callbacks; manage schedulers and concurrency bounds cleanly.
 
-**Bất đồng bộ không đồng nghĩa không cần giới hạn.** Cần giữ số lượng kết quả, số tác vụ đang xử lý, bytes in-flight và lifetime của subscription trong giới hạn. Khi HTTP client ngắt kết nối, cancellation phải được chuyển tới pipeline và downstream theo framework đang dùng.
+**Asynchronous does not mean unbounded.** Bound item counts, concurrency, in-flight bytes, and subscription lifetimes. When an HTTP client disconnects, propagate cancellation down to the pipeline and driver per your framework.
 
-## 13. Lỗi giữa chừng và hợp đồng HTTP/streaming response
+## 13. Mid-Read Failures and HTTP / Streaming Response Contracts
 
-Với API **đọc đủ một trang rồi trả JSON**, luồng thường là:
+For APIs that **buffer one full page before returning JSON**, the flow is:
 
-1. Mở cursor.
-2. Đọc tối đa pageSize + 1 trong bộ nhớ hữu hạn.
-3. Nếu có lỗi ở bất kỳ batch nào, đánh dấu request là thất bại thay vì trả trang không đủ mà tuyên bố thành công.
-4. Đóng cursor.
-5. Chỉ sau khi dữ liệu trang hợp lệ mới serialize và trả HTTP response.
+1. Open cursor.
+2. Read up to `pageSize + 1` items in bounded memory.
+3. If any batch fails, fail the request instead of returning a truncated page as success.
+4. Close cursor.
+5. Only after the full page succeeds, serialize and send the HTTP response.
 
-Với **streaming HTTP**, server có thể đã gửi một phần byte hoặc một số event cho client trước khi getMore lỗi. Khi headers đã gửi, không phải lúc nào cũng đổi được status thành HTTP 500. Hợp đồng cần dự kiến:
+For **streaming HTTP responses**, the server may already have flushed bytes or events before `getMore` fails. Once headers are sent, changing the status code to HTTP 500 is impossible. Contracts must plan for this:
 
-- Đóng connection hoặc phát một thông điệp lỗi cuối theo protocol nếu protocol cho phép.
-- Đưa **operationId**, **sequence** hoặc **checkpoint** vào các phần tử để client biết xử lý đến đâu.
-- Cho phép client yêu cầu tiếp tục theo token ổn định hoặc khởi động lại an toàn.
-- Đừng để client diễn giải stream đóng đột ngột là “đã hoàn tất bình thường”.
-- Không retry toàn stream và gửi lại từ đầu mà không có cơ chế phân biệt event trùng.
+- Close the stream abnormally or emit a protocol-defined terminal error event when supported.
+- Attach **`operationId`**, **`sequence`**, or **`checkpoint`** to emitted records so clients know how far processing progressed.
+- Let clients resume from a stable token or safely restart.
+- Ensure clients do not mistake an abrupt stream truncation for "normal completion."
+- Never restart and re-emit the entire stream blindly without client-side deduplication.
 
-Khi dữ liệu dùng để **xuất CSV/ZIP/báo cáo lớn**, nên cân nhắc tạo một background export job có checkpoint và lưu artifact hoàn chỉnh rồi cung cấp link tải, thay vì giữ HTTP request và server cursor trong nhiều phút.
+For **large CSV/ZIP exports or big reports**, prefer asynchronous background export jobs with checkpoints that save a finished artifact and return a download link rather than holding HTTP connections and server cursors open for minutes.
 
-## 14. Tính nhất quán khi đọc qua nhiều batch
+## 14. Consistency Across Multi-Batch Reads
 
-Việc duyệt một cursor không tự tạo snapshot bất biến xuyên mọi loại thay đổi cạnh tranh. Trong lúc Java đang đọc nhiều batch, một writer khác có thể thêm, xóa hoặc cập nhật document. Những gì được quan sát phụ thuộc read concern, query plan, transaction/snapshot và topology.
+Iterating a cursor does not create a frozen snapshot immune to concurrent writes. While Java reads batches, other writers can insert, delete, or update documents. What gets observed depends on read concern, query plan, transactions/snapshots, and topology.
 
-**Ví dụ rủi ro:**
+**Risk examples:**
 
-- Trang 1 sắp theo **createdAt**, một document được cập nhật createdAt trước trang 2 và di chuyển vị trí.
-- Query đọc từ secondary với độ trễ replication, lần đọc sau có thể thấy trạng thái khác.
-- Một job dùng sort không có tie-breaker và bị mất/trùng document tại ranh giới batch hoặc khi chạy lại.
-- Người dùng mong “báo cáo tại đúng 10:00” nhưng code quét nhiều phút bằng các truy vấn độc lập không có snapshot/watermark.
+- Page 1 sorts by **`createdAt`**, a document's `createdAt` is updated before page 2, and it jumps positions.
+- Queries hit a lagging secondary, so consecutive reads observe shifting replication states.
+- A job sorts without a unique tie-breaker, dropping or duplicating items across batch boundaries or restarts.
+- Users expect "an exact report as of 10:00," while code scans for several minutes via independent un-snapshotted queries.
 
-Phương án tùy yêu cầu:
+Approaches by requirement:
 
-| Nhu cầu | Hướng tiếp cận |
-| --- | --- |
-| Danh sách UI có thể thay đổi theo thời gian | Sort ổn định, keyset cursor, mô tả rõ eventual change |
-| Quét dữ liệu định kỳ với side effect | Trường khóa bất biến + checkpoint + idempotency |
-| Báo cáo chính xác tại một mốc | Thiết kế snapshot/read concern/transaction phù hợp với MongoDB và chi phí tài nguyên |
-| Đồng bộ thay đổi liên tục | Change stream với resume token và backfill |
-| Phục vụ ngay dữ liệu mới ghi | Chọn read preference/read concern và consistency theo yêu cầu; không giả định secondary luôn kịp |
+| Requirement | Approach |
+|---|---|
+| UI list allowed to change over time | Deterministic sort, keyset cursor, clear eventual-change UX |
+| Periodic scan with side effects | Immutable sort keys + checkpoints + idempotency |
+| Exact point-in-time report | Snapshot/read concern/transaction aligned to MongoDB resource limits |
+| Continuous change synchronization | Change stream with resume tokens and backfill |
+| Immediate visibility of fresh writes | Suitable read preference/read concern and consistency; never assume secondaries are instant |
 
-Không giữ transaction dài tùy tiện chỉ để đạt “không đổi trong suốt vài giờ quét”. Với dữ liệu lớn, cần chiến lược watermark, backfill và kiểm tra tính nhất quán phù hợp với SLA.
+Never hold massive multi-hour transactions open solely to get "zero change during a huge scan." At scale, combine watermarks, backfills, and SLA-aligned consistency checks.
 
-## 15. Quan sát cursor và tối ưu ở production
+## 15. Cursor Observability and Production Tuning
 
-Không chỉ đếm request thành công. Một API có thể trả HTTP 200 trong khi số cursor mở, số getMore và bộ nhớ đang tăng nhanh.
+Counting HTTP 200 responses is not enough. An API can return HTTP 200 while open cursors, `getMore` counts, and heap pressure climb dangerously.
 
-| Tín hiệu | Ý nghĩa cần theo dõi |
-| --- | --- |
-| **open cursors / timed-out cursors** | Có cursor không được đóng hoặc consumer quá chậm không? |
-| **find/getMore latency** | Batch đầu chậm hay các batch sau mới chậm? |
-| **documents returned / batch** | Batch size có hợp lý với kích thước document không? |
-| **bytes read/network transfer** | Projection, payload hoặc batch quá lớn? |
-| **connection pool wait/in-use** | Có tranh chấp connection khi nhiều cursor được tiêu thụ? |
-| **getMore errors/timeouts** | Query bị ngắt giữa chừng theo đường đi nào? |
-| **query examined keys/docs** | LIMIT nhỏ nhưng filter/sort/index không phù hợp? |
-| **consumer processing rate** | Java/downstream có đang xử lý chậm hơn tốc độ nhận không? |
-| **partial results / resumed jobs** | Có bao nhiêu job cần tiếp tục và có duplicate không? |
-| **heap, GC, in-flight requests** | Có code vật hóa nhiều document hoặc giữ subscription/cursor quá lâu không? |
+| Signal | What to Watch |
+|---|---|
+| **open cursors / timed-out cursors** | Are cursors leaking unclosed or consumers reading too slowly? |
+| **find/getMore latency** | Is the initial batch slow or are subsequent batches degrading? |
+| **documents returned / batch** | Does batch size fit real document byte sizes? |
+| **bytes read / network transfer** | Are projections missing or payloads/batches oversized? |
+| **connection pool wait / in-use** | Are concurrent cursors starving the connection pool? |
+| **getMore errors / timeouts** | Which failure paths interrupt active scans? |
+| **query examined keys / docs** | Is a small `LIMIT` doing huge scans due to missing filter/sort indexes? |
+| **consumer processing rate** | Is Java or a downstream call slower than the cursor fetch rate? |
+| **partial results / resumed jobs** | How many jobs resume mid-way and produce duplicates? |
+| **heap, GC, in-flight requests** | Are handlers materializing huge lists or leaking subscriptions/cursors? |
 
-MongoDB cung cấp công cụ quan sát phía server như **serverStatus**, current operations, profiler và explain theo quyền/cấu hình. Driver có cơ chế command monitoring và connection-pool monitoring để ghi nhận thời gian find/getMore, nhưng phải **che dữ liệu nhạy cảm** trong filter và tránh log toàn bộ document/credential.
+MongoDB provides server diagnostics such as **`serverStatus`**, current operations, the database profiler, and `explain` (per privileges/config). Drivers offer command monitoring and connection-pool listeners to track `find`/`getMore` timings—**redact sensitive filter values** and never log full documents or credentials.
 
-**Không mặc định một cursor luôn giữ độc quyền một connection suốt đời.** Cơ chế lấy/trả connection tùy driver, session, transaction và loại cursor. Nhưng số lượng cursor cùng tải và pattern gọi getMore vẫn ảnh hưởng pool, memory, network và độ trễ. Đo tải thực tế thay vì suy đoán một-một giữa cursor và socket.
+**Never assume every cursor permanently pins one connection for its entire lifetime.** Connection checkout/return depends on driver internals, sessions, transactions, and cursor types. Still, active cursors and `getMore` bursts affect pool pressure, memory, network, and latency. Measure real traffic rather than assuming a 1-to-1 cursor-to-socket mapping.
 
-### Checklist cho code review
+### Code Review Checklist
 
-- Cursor được mở và đóng trong cùng scope hoặc có ownership/cancellation rõ ràng?
-- Có **server-side limit** và **projection** cho endpoint trả trang?
-- Batch size được chọn qua benchmark với kích thước document thực tế?
-- Query có index phù hợp filter và sort, đã kiểm tra explain?
-- **hasNext/next/getMore** được xem là những điểm có thể lỗi?
-- Lỗi giữa chừng có được báo là **partial failure** thay vì kết quả thành công?
-- Nếu có side effect, retry có checkpoint và idempotency không?
-- HTTP request hoặc job có deadline tổng và giới hạn concurrency?
-- Có bỏ lạm dụng **noCursorTimeout**, **into(List)** không giới hạn và transaction dài?
-- Reactive subscription có cancel và không block event-loop?
-- Có đo getMore, pool wait, open cursors, dữ liệu trùng/bỏ sót sau resume?
+- Is the cursor opened and closed within one scope, or governed by explicit ownership/cancellation?
+- Are **server-side `limit`** and **projection** set on paginated endpoints?
+- Was `batchSize` benchmarked against real document byte sizes?
+- Does the query have an index matching both filter and sort, verified with `explain`?
+- Are **`hasNext`/`next`/`getMore`** treated as network failure points?
+- Are mid-stream failures reported as **partial failures** rather than complete success?
+- If side effects occur, do retries use checkpoints and idempotency?
+- Do HTTP requests and jobs enforce overall deadlines and concurrency caps?
+- Have you avoided misusing **`noCursorTimeout`**, unbounded **`into(List)`**, and long transactions?
+- Do reactive streams propagate cancellation and avoid blocking event loops?
+- Are `getMore`, pool waits, open cursors, and post-resume duplicates/skips measured?
 
-## 16. Kiểm thử vòng đời và lỗi giữa lúc đọc
+## 16. Testing Cursor Lifecycles and Mid-Read Failures
 
-Unit test bằng mock có thể xác minh rằng code **close()** được gọi trên cursor khi lỗi. Nhưng nó không kiểm chứng getMore thật, session lifetime, mạng hoặc giới hạn từ server. Cần integration test trên MongoDB phù hợp và thử các trường hợp:
+Mock-based unit tests can verify **`close()`** gets called on error, yet cannot test real `getMore` batches, session lifetimes, network drops, or server limits. Run integration tests against real MongoDB covering:
 
-| Trường hợp | Mục tiêu |
-| --- | --- |
-| Query không trả document | **hasNext() = false**, trả danh sách rỗng hợp lệ và đóng cursor |
-| Query trả ít hơn một batch | Không gọi getMore vô ích và không leak |
-| Query trả nhiều batch | Tiêu thụ đầy đủ trong limit, đóng cursor sau duyệt |
-| Dừng sau vài document | Cursor vẫn được đóng trong finally |
-| Lỗi mapping ở document thứ N | Exception không bị nuốt, cursor vẫn đóng |
-| Network bị ngắt trước batch đầu | Phân loại lỗi mở cursor, không coi là query rỗng |
-| Network bị ngắt giữa getMore | Nhận ra kết quả một phần, không tự trả HTTP 200 |
-| Cursor hết hạn/bị kill | Không dùng lại cursor ID cũ như resume token |
-| Hủy request/interrupt consumer | Tài nguyên được dọn; không còn vòng lặp nền vô hạn |
-| Client shutdown khi đang đọc | Có chính sách drain/cancel, không dùng client đã đóng |
-| Load cao và document lớn | Giới hạn heap/pool/getMore latency phù hợp |
-| Job resume sau crash | Không bỏ sót, xử lý trùng theo chính sách idempotency |
-| Change stream reconnect | Token được lưu đúng thời điểm, có kế hoạch backfill khi không thể resume |
+| Scenario | Objective |
+|---|---|
+| Query matches 0 documents | **`hasNext() = false`**, returns valid empty list, closes cursor |
+| Results fit in one batch | No wasted `getMore` calls and no leaks |
+| Results span multiple batches | Consumes cleanly within `limit` and closes afterward |
+| Early exit after a few documents | Cursor still closes in `finally`/try-with-resources |
+| Mapping exception at Nth document | Exception propagates cleanly; cursor still closes |
+| Network drops before first batch | Classified as cursor-open failure, not empty query |
+| Network drops mid-`getMore` | Detected as partial failure; never returns HTTP 200 |
+| Cursor expired / killed | Never reuses old server cursor ID as resume token |
+| Request cancellation / consumer interrupt | Resources cleaned up; no runaway background loops |
+| Client shutdown mid-read | Clean drain/cancel policy; avoids using closed client |
+| High load and large documents | Heap, pool wait, and `getMore` latency stay bounded |
+| Job resumes after crash | No skipped records; duplicates absorbed by idempotency |
+| Change stream reconnect | Resume token persisted at right time; backfill plan if unresumable |
 
-**Mô phỏng lỗi đúng thời điểm:** chỉ làm cho MongoDB “không kết nối được” trước lệnh find chưa chứng minh code xử lý **mất kết nối khi đã đọc 173/1.000 document**. Trong môi trường kiểm thử riêng, có thể dùng fault injection/network proxy hoặc tạo thay đổi topology giữa các batch; không thực hiện thao tác phá hoại trên production.
+**Inject faults at the right moment:** merely blocking MongoDB *before* `find` does not test **losing connectivity after reading 173 of 1,000 documents**. In isolated test environments, use fault-injection/network proxies or controlled topology shifts between batches; never run destructive tests on production.
 
-### 16.1. Kiểm thử bằng nhiều batch nhỏ
+### 16.1. Testing Across Multiple Small Batches
 
-Để xác minh code có xử lý **getMore**, tạo một tập dữ liệu đủ lớn và đặt **batchSize** nhỏ, ví dụ 2, sau đó đọc 20 document. Mỗi lần chuyển batch là một cơ hội kiểm tra thời gian chờ và đóng tài nguyên.
+To exercise **`getMore`**, seed enough documents and set a small **`batchSize`** (e.g., 2) while reading 20 documents. Every batch transition exercises timeouts and resource handling.
 
 ~~~java
 import com.mongodb.client.MongoCursor;
@@ -754,7 +753,7 @@ import org.bson.Document;
 import static com.mongodb.client.model.Filters.eq;
 import static com.mongodb.client.model.Sorts.ascending;
 
-// orders là MongoCollection<Document> đã khởi tạo.
+// orders is an initialized MongoCollection<Document>.
 int count = 0;
 try (MongoCursor<Document> cursor = orders
         .find(eq("tenantId", "tenant-test"))
@@ -771,65 +770,65 @@ try (MongoCursor<Document> cursor = orders
 
 if (count != 20) {
     throw new AssertionError(
-        "Dữ liệu test phải có ít nhất 20 document phù hợp");
+        "Test dataset must contain at least 20 matching documents");
 }
 ~~~
 
-Mã trên giả định tập test có ít nhất 20 document và **_id** phù hợp với sort. Nó chứng minh đường đọc nhiều batch trong môi trường có dữ liệu, nhưng **chưa tự chứng minh** việc getMore thật đã xảy ra hay cursor server được giải phóng tức thời. Để chứng minh chi tiết đó, dùng **command monitoring** và số liệu server/driver, cùng kiểm thử network/fault injection.
+This snippet assumes the test set has at least 20 matching documents and comparable `_id` values. It exercises a multi-batch read path, though it **does not by itself prove** `getMore` fired on the wire or that the server cursor freed instantly. Verify wire behavior using **command monitoring**, server/driver metrics, and network fault injection.
 
-### 16.2. Test ở ranh giới batch và checkpoint
+### 16.2. Testing Batch Boundaries and Checkpoints
 
-Tạo 100 document sắp theo cặp (createdAt, _id); batchSize = 10. Worker xử lý thành công 27 document rồi phát sinh lỗi. Sau khi restart:
+Seed 100 documents ordered by `(createdAt, _id)` with `batchSize = 10`. Have the worker process 27 documents and then fail. Upon restart:
 
-1. Đọc checkpoint cuối đã lưu bền vững.
-2. Tái truy vấn theo keyset sau checkpoint.
-3. Bảo đảm các document đã xử lý không tạo **side effect lần hai** nhờ idempotency.
-4. Bảo đảm các document chưa xử lý cuối cùng đều được xử lý nếu vẫn nằm trong phạm vi query.
-5. Lặp lại khi timestamp trùng nhau, document bị xóa và dữ liệu được thêm vào giữa hai lần chạy.
+1. Load the last persisted checkpoint.
+2. Re-query via keyset after the checkpoint.
+3. Verify previously processed documents trigger **no second side effect** via idempotency.
+4. Verify all remaining qualifying documents get processed.
+5. Repeat with tied timestamps, deleted documents, and concurrent inserts between runs.
 
-Nếu logic cố đảm bảo “mỗi document đúng một lần” xuyên MongoDB và hệ khác, cần quy trình transaction/dedup phù hợp; **cursor không tạo bảo đảm exactly-once**.
+Whenever logic seeks "once per document" across MongoDB and external stores, pair with proper transactions/deduplication; **cursors alone never provide exactly-once guarantees**.
 
-## 17. Bài tập tình huống
+## 17. Case Study Questions
 
-**Câu 1 — Ownership.** Service tạo MongoCursor rồi trả nó ra ngoài khi method vừa kết thúc, trong khi caller không có cơ chế close. Điều gì có thể xảy ra và cách thiết kế an toàn hơn?
+**Q1 — Ownership.** A service opens a `MongoCursor` and returns it straight out of a method, leaving the caller with no close contract. What can go wrong and how should you design it safely?
 
-**Câu 2 — Batch.** Query dùng **batchSize(10)** mà không dùng **limit**. Java duyệt tới hết và nhận 150.000 document. Có mâu thuẫn với batchSize(10) không?
+**Q2 — Batches.** A query sets **`batchSize(10)`** without **`limit`**. Java iterates to completion and receives 150,000 documents. Does this contradict `batchSize(10)`?
 
-**Câu 3 — getMore.** Java đã xử lý thành công 70 document rồi **hasNext()** ném lỗi socket. Có được trả HTTP 200 với 70 document và ghi rằng truy vấn đã hoàn tất không?
+**Q3 — `getMore`.** Java processes 70 documents successfully, then **`hasNext()`** throws a socket error. Should the API return HTTP 200 with those 70 documents claiming success?
 
-**Câu 4 — Retry.** Sau getMore lỗi, job mở lại cùng query từ đầu. Mỗi document trước đó đã làm Redis **INCR**. Rủi ro là gì?
+**Q4 — Retries.** After `getMore` fails, a job restarts the same query from scratch. Each document earlier executed Redis **`INCR`**. What is the risk?
 
-**Câu 5 — Cursor ID.** Lập trình viên lưu cursor ID trả bởi MongoDB ra Redis để “tiếp tục lần sau” khi server cursor bị kill. Có phải cách resume bền vững không?
+**Q5 — Cursor ID.** A developer saves MongoDB's cursor ID in Redis to "resume later" after a server cursor gets killed. Is that a durable resume strategy?
 
-**Câu 6 — noCursorTimeout.** Job đọc nhiều giờ thường quên close. Nhóm đề xuất bật noCursorTimeout(true) cho mọi query để ổn định. Vì sao giải pháp này có thể làm tài nguyên bị giữ lâu hơn?
+**Q6 — `noCursorTimeout`.** A multi-hour job often leaks unclosed cursors. The team proposes enabling `noCursorTimeout(true)` globally for stability. Why can this keep resources pinned even longer?
 
-**Câu 7 — Mapping.** getMore trả batch thành công nhưng một document thiếu trường **createdAt** khiến code NPE. Có nên retry query ba lần để chữa lỗi không?
+**Q7 — Mapping.** `getMore` returns a batch cleanly, then a document missing **`createdAt`** triggers an NPE. Should you retry the query three times to fix it?
 
-**Câu 8 — Read consistency.** Trong khi một cursor đọc đơn hàng nhiều batch, một worker cập nhật trường dùng để sort. Phân trang keyset dựa trên trường đó còn chắc chắn không trùng/thiếu không?
+**Q8 — Read consistency.** While a cursor scans orders across batches, a worker updates the field used in `sort`. Is keyset pagination on that field guaranteed not to skip or duplicate items?
 
-**Câu 9 — Change stream.** Consumer xử lý một event thành công nhưng crash trước khi ghi resume token. Lần khởi động sau có thể nhận lại event không? Cần bảo đảm gì?
+**Q9 — Change streams.** A consumer processes an event successfully and crashes before persisting the resume token. Can the next startup receive that event again? What is required?
 
-**Câu 10 — Reactive.** Một Flux đọc MongoDB dùng **collectList()** không có limit và không giới hạn thời gian/bytes. Vì sao backpressure không đủ để bảo đảm an toàn bộ nhớ?
+**Q10 — Reactive.** A `Flux` reading MongoDB calls **`collectList()`** with no limit and no time/byte caps. Why is backpressure alone insufficient to protect memory?
 
-**Câu 11 — Timeout.** API đặt **maxTime(2 giây)** nhưng xử lý 100 batch, mỗi batch lại gọi downstream 1 giây. Có thể kết luận HTTP response hoàn thành dưới hai giây không?
+**Q11 — Timeouts.** An API sets **`maxTime(2 seconds)`**, yet processes 100 batches where each batch makes a 1-second downstream call. Can you conclude the HTTP response finishes under 2 seconds?
 
-**Câu 12 — Production.** Số cursor phía server tăng trong khi CPU database và pool wait tăng, nhưng HTTP response chỉ trả 20 document. Những điểm nào cần kiểm tra?
+**Q12 — Production.** Server cursor counts climb alongside database CPU and pool wait time, yet HTTP responses only return 20 documents. What should you inspect?
 
-### Gợi ý trả lời
+### Guided Answers
 
-1. Cursor có thể không được đóng, tài nguyên server/client sống lâu và lỗi muộn ở ngoài scope. Tiêu thụ trong try-with-resources hoặc trả abstraction có ownership/cancel rõ.
-2. Không mâu thuẫn. BatchSize chỉ giới hạn mục tiêu mỗi lần lấy; tổng kết quả phải được kiểm soát bằng **limit** hoặc chính sách ở application.
-3. Không. Đây là kết quả một phần của query bị lỗi; nếu hợp đồng API là một trang hoàn chỉnh thì phải báo failure. Với streaming API cần protocol báo kết thúc bất thường/checkpoint.
-4. Document cũ có thể khiến **INCR** tăng lần nữa. Cần checkpoint theo khóa ổn định và dedup/idempotency thay vì retry từ đầu không kiểm soát.
-5. Không. Cursor ID của server không phải resume token bền vững. Dùng keyset/checkpoint; change stream có resume token theo semantics khác.
-6. Nó có thể khiến cursor không được dọn theo cơ chế idle timeout thông thường; session hoặc node vẫn có thể kết thúc. Phải sửa leak, đóng cursor và chia job thành batch ngắn.
-7. Không. Đây là lỗi dữ liệu/mapping, không phải lỗi mạng transient. Cần kiểm tra schema, migration hoặc xử lý document lỗi.
-8. Không chắc. Document có thể di chuyển qua checkpoint; cần sort key bất biến, watermark/snapshot hoặc quy tắc xử lý trùng/thiếu.
-9. Có thể nhận lại. Consumer cần idempotent/dedup và chỉ tiến checkpoint sau khi xử lý thành công.
-10. collectList vật hóa toàn bộ dữ liệu trong heap, không có tổng giới hạn; backpressure điều tiết tốc độ, không tạo giới hạn bộ nhớ tổng.
-11. Không. maxTime không phải deadline tổng của HTTP và công việc Java/downstream qua nhiều batch; cần timeout/giới hạn ở mọi tầng.
-12. Xem ownership/close, ngừng sớm, batchSize/limit/projection, cursor timeout, query plan, getMore latency, transaction/session kéo dài, reactive subscription bị bỏ và các chỉ số pool.
+1. Cursors can leak unclosed, server/client resources stay pinned, and errors surface lazily out of scope. Consume inside `try-with-resources` or expose an abstraction with strict ownership/cancellation.
+2. No contradiction. `batchSize` only sets per-batch fetch size; total returned documents must be bounded by **`limit`** or application logic.
+3. No. That is a partial failed query; page APIs must report failure. Streaming APIs need protocol-level error termination/checkpoint markers.
+4. Previously processed documents can trigger **`INCR`** again. Use key-based checkpoints and deduplication/idempotency instead of unguarded restarts.
+5. No. Server cursor IDs are not durable resume tokens. Use keyset/checkpoints; change streams use resume tokens with their own history semantics.
+6. It prevents normal idle-timeout cleanup while sessions or node failures can still kill cursors. Fix the leak, close cursors, and break jobs into short batches.
+7. No. That is a data/mapping error, not a transient network fault. Fix schemas, migrations, or malformed-record handling.
+8. Not guaranteed. Documents can shift across checkpoints; use immutable sort keys, snapshots/watermarks, or duplicate/skip handling.
+9. Yes, it can be redelivered. Consumers must be idempotent/deduplicating and advance checkpoints only after processing succeeds.
+10. `collectList` buffers everything in heap without an aggregate cap; backpressure regulates flow rate, not total accumulated memory.
+11. No. `maxTime` is not an end-to-end HTTP, Java, and downstream deadline across multiple batches; enforce timeouts/caps at every layer.
+12. Inspect cursor ownership/`close()`, early exits, `batchSize`/`limit`/projections, cursor timeouts, query plans, `getMore` latency, long transactions/sessions, orphaned reactive subscriptions, and pool metrics.
 
-## Ghi nhớ
+## Takeaways
 
-**Cursor là tài nguyên có vòng đời, không phải một List đã có sẵn.** Với MongoDB Java Driver, hãy đọc kết quả trong **try-with-resources**, dùng **limit**, **batchSize** và **projection** đúng mục đích, đóng cursor khi duyệt xong, dừng sớm hoặc lỗi. Lỗi có thể xảy ra khi lấy **getMore** sau khi nhiều document đã được xử lý; khi ấy phải coi kết quả là **một phần**, không tự retry toàn job có side effect. Muốn tiếp tục an toàn, dùng thứ tự ổn định, keyset/checkpoint và idempotency; với change streams, hiểu resume token và giới hạn lịch sử. Cuối cùng, quản lý MongoClient, session, timeout, cancellation và metrics đúng scope để ứng dụng Java có thể đọc dữ liệu lớn mà không làm rò tài nguyên hoặc tạo kết quả nghiệp vụ sai.
+**A cursor is a lifecycle-managed resource, not a preloaded `List`.** With the MongoDB Java Driver, consume results inside **`try-with-resources`**, apply **`limit`**, **`batchSize`**, and **`projection`** purposefully, and close cursors on completion, early exit, or failure. Mid-stream failures during **`getMore`** can occur after partial processing; treat them as **partial failures** and never blindly replay side-effecting jobs. To resume safely, pair deterministic ordering, keyset checkpoints, and idempotency; with change streams, understand resume tokens and history bounds. Finally, scope `MongoClient`, sessions, timeouts, cancellation, and metrics properly so Java applications read large datasets without leaking resources or corrupting business outcomes.

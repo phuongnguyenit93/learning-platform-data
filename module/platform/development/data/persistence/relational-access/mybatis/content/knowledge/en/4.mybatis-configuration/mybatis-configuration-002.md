@@ -1,23 +1,23 @@
-# Khai báo properties và thứ tự ưu tiên giá trị cấu hình
+# Declaring Properties and Configuration Value Precedence
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Cùng một khóa cấu hình MyBatis có thể xuất hiện trong phần tử `<properties>`, một file bên ngoài và đối tượng `Properties` do mã Java truyền vào. Nếu không nắm thứ tự ưu tiên, ứng dụng có thể kết nối đúng cú pháp nhưng sai máy chủ, sai tài khoản hoặc dùng một giá trị khác với dự kiến.
+The same MyBatis configuration key can appear inside the `<properties>` element, in an external file, and in a `Properties` object passed from Java code. Without understanding the precedence order, an application can connect with valid syntax to the wrong host, use the wrong account, or apply an unexpected value.
 
-Bài thuộc chương **Cấu hình** của module **MYBATIS**, tập trung vào cơ chế properties trong MyBatis core. Đây là nền tảng để cấu hình Mapper, `SqlSession`, ánh xạ kết quả, `TypeHandler`, giao dịch, cache, batch và nguồn dữ liệu; đồng thời giúp phân biệt cấu hình MyBatis với cấu hình do Spring Boot quản lý khi tích hợp sau này.
+This lesson belongs to the **Configuration** chapter of the **MYBATIS** module and focuses on the properties mechanism in MyBatis core. It forms the basis for configuring Mappers, `SqlSession`, result mapping, `TypeHandler`, transactions, cache, batching, and data sources, while also helping distinguish MyBatis configuration from Spring Boot-managed configuration during later integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Khai báo properties trực tiếp, từ resource trên classpath hoặc từ URL.
-- Xác định giá trị cuối cùng khi một khóa có nhiều nguồn.
-- Truyền properties từ Java và nối rõ ràng với cấu hình môi trường triển khai.
-- Sử dụng placeholder, giá trị mặc định và dấu phân cách mặc định đúng phạm vi.
-- Phân biệt `${...}` trong cấu hình với `#{...}` và `${...}` trong SQL Mapper.
-- Chẩn đoán lỗi thiếu khóa, sai đường dẫn và ghi đè ngoài ý muốn.
+- Declare properties directly, from a classpath resource, or from a URL.
+- Determine the effective value when a single key has multiple sources.
+- Pass properties from Java and connect them explicitly with deployment environment configuration.
+- Use placeholders, default values, and custom default-value separators within the right scope.
+- Distinguish `${...}` in configuration from `#{...}` and `${...}` in SQL Mappers.
+- Diagnose missing keys, wrong paths, and unintended overrides.
 
-## 1. Properties là các biến dùng khi đọc cấu hình
+## 1. Properties Are Variables Used When Reading Configuration
 
-Ví dụ:
+Example:
 
 ```xml
 <dataSource type="POOLED">
@@ -28,62 +28,62 @@ Ví dụ:
 </dataSource>
 ```
 
-Các chuỗi `${db.driver}`, `${db.url}`, `${db.username}`, `${db.password}` được thay bằng giá trị từ tập biến cấu hình mà MyBatis đang sử dụng khi đọc tài liệu.
+The strings `${db.driver}`, `${db.url}`, `${db.username}`, and `${db.password}` are replaced with values from the configuration variable set that MyBatis is using while reading the document.
 
-Ví dụ, nếu `db.url` bằng:
+For instance, if `db.url` equals:
 
 ```text
 jdbc:postgresql://localhost:5432/mybatis_lab
 ```
 
-thì thuộc tính `url` của nguồn dữ liệu nhận chuỗi đó. Dấu chấm trong tên khóa chỉ là một phần tên; nó không có nghĩa MyBatis tự truy cập một đối tượng Java tên `db`.
+then the `url` property of the data source receives that string. The dot in the key name is simply part of the name; it does not mean MyBatis automatically accesses a Java object named `db`.
 
-Properties không phải tham số JDBC. Việc thay `${db.url}` không tạo một vị trí `?` trong câu SQL và không tham gia vào thao tác bind `PreparedStatement`.
+Properties are not JDBC parameters. Substituting `${db.url}` does not create a `?` placeholder in an SQL query and does not participate in `PreparedStatement` binding.
 
-### Tập properties và các nơi sử dụng nó
+### The Properties Set and Where It Is Used
 
 ```mermaid
 flowchart TD
-    A[Property con trong XML] --> M[Hợp nhất properties]
-    B[File resource hoặc URL] --> M
-    C[Properties truyền từ Java] --> M
-    M --> V[Tập biến cấu hình có hiệu lực]
-    V --> E[Environment và DataSource]
-    V --> S[Settings và các thuộc tính hỗ trợ placeholder]
-    V --> R[Cấu hình Mapper khi được đọc]
+    A[Child property in XML] --> M[Merge properties]
+    B[Resource file or URL] --> M
+    C[Properties passed from Java] --> M
+    M --> V[Effective configuration variable set]
+    V --> E[Environment and DataSource]
+    V --> S[Settings and placeholder-supporting attributes]
+    V --> R[Mapper configuration when parsed]
 ```
 
-Việc hợp nhất diễn ra trong quá trình xây dựng cấu hình. Tập biến có hiệu lực và các giá trị đã được chuyển vào đối tượng cấu hình không phải một cơ chế tự cập nhật cho mỗi request.
+Merging takes place while building the configuration. The effective variable set and values transferred into configuration objects are not a per-request auto-refreshing mechanism.
 
-## 2. Ba nguồn properties và thứ tự ưu tiên
+## 2. Three Properties Sources and Precedence Order
 
-Trong cơ chế `<properties>` của MyBatis core, thứ tự hợp nhất từ thấp đến cao là:
+In MyBatis core's `<properties>` mechanism, the merge order from lowest to highest precedence is:
 
-1. Các phần tử `<property>` viết trực tiếp bên trong `<properties>`.
-2. Giá trị đọc từ file được chỉ định bởi `resource` hoặc `url`.
-3. Giá trị trong `Properties` truyền vào phương thức build của `SqlSessionFactoryBuilder`.
+1. `<property>` elements written directly inside `<properties>`.
+2. Values read from the file specified by `resource` or `url`.
+3. Values in the `Properties` object passed into `SqlSessionFactoryBuilder`'s `build` method.
 
-| Nguồn | Mức ưu tiên | Khi trùng tên khóa |
+| Source | Precedence Level | When Key Names Collide |
 |---|---|---|
-| Property con trong XML | Thấp nhất | Có thể bị file ngoài hoặc mã Java ghi đè |
-| File ngoài qua `resource` hoặc `url` | Trung gian | Ghi đè property con; có thể bị mã Java ghi đè |
-| `Properties` truyền lúc build | Cao nhất trong ba nguồn này | Ghi đè hai nguồn còn lại |
+| Child property in XML | Lowest | Can be overridden by an external file or Java code |
+| External file via `resource` or `url` | Intermediate | Overrides child properties; can be overridden by Java code |
+| `Properties` passed at build time | Highest among these three sources | Overrides the other two sources |
 
-Đây là thứ tự riêng của MyBatis core, không phải bảng ưu tiên của tất cả biến môi trường, system properties hoặc Spring Boot.
+This is the specific order of MyBatis core, not the precedence table for all OS environment variables, system properties, or Spring Boot.
 
-### Không phải ghi đè toàn bộ tập biến
+### Not a Full-Set Replacement
 
-Giả sử nguồn có ưu tiên cao chỉ chứa một khóa `db.username`. Khóa đó được ghi đè; những khóa khác như `db.driver` hay `db.url` vẫn có thể giữ giá trị từ nguồn thấp hơn.
+Suppose the higher-precedence source contains only the key `db.username`. That key is overridden; other keys such as `db.driver` or `db.url` can still retain values from lower-precedence sources.
 
 ```text
-Nguồn thấp:  db.driver, db.url, db.username
-Nguồn cao:   db.username
-Kết quả:     vẫn có cả ba khóa, chỉ db.username đổi giá trị
+Lower source:  db.driver, db.url, db.username
+Higher source: db.username
+Result:        all three keys remain present, only db.username changes value
 ```
 
-Vì vậy, không nên nghĩ rằng truyền một `Properties` vào builder sẽ tự loại bỏ mọi cấu hình mặc định hoặc file ngoài.
+Therefore, do not assume that passing a `Properties` object to the builder automatically discards all defaults or external file values.
 
-## 3. Khai báo trực tiếp trong XML
+## 3. Direct Declaration in XML
 
 ```xml
 <properties>
@@ -94,19 +94,19 @@ Vì vậy, không nên nghĩ rằng truyền một `Properties` vào builder s�
 </properties>
 ```
 
-Cách này phù hợp với các giá trị mặc định không nhạy cảm hoặc một ví dụ thực hành. Không nên đóng gói mật khẩu thật trong file XML của ứng dụng.
+This approach suits non-sensitive default values or a practice example. Do not package real passwords inside the application's XML file.
 
-Trong tài liệu cấu hình MyBatis, `<properties>` nằm trước các phần cấu hình tiếp theo như `<settings>`, `<typeAliases>`, `<environments>` và `<mappers>` theo thứ tự cấu trúc mà cấu hình yêu cầu.
+In the MyBatis configuration document, `<properties>` comes before subsequent configuration sections such as `<settings>`, `<typeAliases>`, `<environments>`, and `<mappers>` in the required structural order.
 
-Không thêm tùy ý nhiều khối `<properties>` rải rác như một cơ chế “ghi đè dần” trong cùng file. Sử dụng đúng cấu trúc của MyBatis và các nguồn hợp nhất được hỗ trợ.
+Do not scatter multiple `<properties>` blocks arbitrarily as a "gradual override" mechanism in the same file. Use the proper MyBatis structure and supported merge sources.
 
-### Một khóa chỉ nên có một vai trò rõ ràng
+### One Key Should Have One Clear Role
 
-Các tên như `db.url`, `db.username`, `app.environment` giúp nhận biết phạm vi hơn các tên chung như `url`, `name`, `id`.
+Names like `db.url`, `db.username`, and `app.environment` indicate scope better than generic names like `url`, `name`, or `id`.
 
-Tên có phạm vi cũng giảm nguy cơ trùng với biến trong SQL Mapper, vì các property cấu hình có thể được dùng khi đọc tài liệu Mapper. Tuy nhiên, việc đặt tên không thay thế kiểm tra quyền truy cập hoặc xác thực giá trị.
+Scoped names also reduce the risk of colliding with variables in SQL Mappers, because configuration properties can be applied when parsing Mapper documents. However, naming conventions do not replace access control or value validation.
 
-## 4. Đọc properties từ một resource trên classpath
+## 4. Reading Properties from a Classpath Resource
 
 ```xml
 <properties resource="config/database.properties">
@@ -115,40 +115,40 @@ Tên có phạm vi cũng giảm nguy cơ trùng với biến trong SQL Mapper, v
 </properties>
 ```
 
-Giả sử resource `config/database.properties` có nội dung:
+Suppose resource `config/database.properties` contains:
 
 ```properties
 db.url=jdbc:postgresql://localhost:5432/mybatis_lab
 db.username=file_user
 ```
 
-Sau khi đọc XML và file ngoài:
+After reading the XML and external file:
 
-| Khóa | Giá trị có hiệu lực | Giải thích |
+| Key | Effective Value | Explanation |
 |---|---|---|
-| `db.driver` | `org.postgresql.Driver` | Chỉ có ở property con |
-| `db.url` | URL trong file | Được bổ sung từ file ngoài |
-| `db.username` | `file_user` | File ngoài ghi đè `xml_user` |
+| `db.driver` | `org.postgresql.Driver` | Only present in child property |
+| `db.url` | URL in file | Added from external file |
+| `db.username` | `file_user` | External file overrides `xml_user` |
 
-Tên `resource` được tìm trên classpath qua cơ chế nạp resource của MyBatis. Trong dự án Maven thông thường, vị trí mã nguồn có thể là:
+The `resource` name is resolved on the classpath via MyBatis's resource loader. In a typical Maven project, the source location might be:
 
 ```text
 src/main/resources/config/database.properties
 ```
 
-Còn tên dùng trong XML vẫn là:
+While the name used in XML remains:
 
 ```text
 config/database.properties
 ```
 
-Không gắn cứng đường dẫn `src/main/resources` vào tên resource khi chạy artifact đã đóng gói. Thư mục mã nguồn và classpath runtime là hai khái niệm khác nhau.
+Do not hardcode `src/main/resources` into the resource name when running a packaged artifact. Source directories and the runtime classpath are two different concepts.
 
-Nếu resource được khai báo không tồn tại hoặc không đọc được, không nên kỳ vọng MyBatis tự bỏ qua nó rồi dùng property con. Lỗi nạp nguồn cấu hình cần được phát hiện và xử lý.
+If a declared resource does not exist or cannot be read, do not expect MyBatis to silently ignore it and fall back to child properties. Failures loading configuration sources must be detected and handled.
 
-## 5. Đọc từ URL
+## 5. Reading from a URL
 
-Có thể dùng thuộc tính `url` thay cho `resource`:
+You can use the `url` attribute instead of `resource`:
 
 ```xml
 <properties url="file:/opt/myapp/config/database.properties">
@@ -156,32 +156,32 @@ Có thể dùng thuộc tính `url` thay cho `resource`:
 </properties>
 ```
 
-`url` phải là một URL hợp lệ, không phải mọi chuỗi đường dẫn hệ điều hành đều tự trở thành URL. Với đường dẫn có khoảng trắng hoặc ký tự đặc biệt, có thể tạo URL/URI từ API Java rồi truyền vào cấu hình thay vì tự nối chuỗi.
+`url` must be a valid URL; not every OS file path string automatically forms a valid URL. For paths containing spaces or special characters, construct the URL/URI via Java APIs and pass it into configuration rather than manually concatenating strings.
 
-### Resource và URL là hai lựa chọn thay thế
+### Resource and URL Are Mutually Exclusive Alternatives
 
-Không khai báo cả hai như sau:
+Do not declare both like this:
 
 ```xml
-<!-- Cấu hình không hợp lệ -->
+<!-- Invalid configuration -->
 <properties resource="config/database.properties"
             url="file:/opt/myapp/config/database.properties"/>
 ```
 
-MyBatis không diễn giải đây là danh sách hai file để nạp nối tiếp. Với một khối `<properties>`, chọn `resource` hoặc `url`.
+MyBatis does not interpret this as a list of two files to load sequentially. For a single `<properties>` block, choose either `resource` or `url`.
 
-Nếu ứng dụng cần hợp nhất nhiều file theo một chính sách riêng, có thể làm rõ thứ tự đó ở mã Java, tạo một `Properties` kết quả rồi truyền vào builder. Khi đó có hai cấp cần phân biệt: thứ tự hợp nhất do mã ứng dụng thực hiện và thứ tự MyBatis áp dụng tập kết quả đó với các nguồn XML.
+If the application needs to merge multiple files according to a custom policy, make that order explicit in Java code, build a resulting `Properties` object, and pass it to the builder. There are then two levels to distinguish: the merge order implemented by application code, and the order in which MyBatis applies that resulting set against XML sources.
 
-## 6. Truyền Properties từ Java
+## 6. Passing Properties from Java
 
-Các overload thường dùng của builder cho phép truyền tập properties khi xây dựng factory:
+Common builder overloads allow passing a properties set when constructing the factory:
 
 ```java
 build(reader, properties);
 build(reader, environmentId, properties);
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Properties runtimeProperties = new Properties();
@@ -194,37 +194,37 @@ try (Reader reader = Resources.getResourceAsReader("mybatis-config.xml")) {
 }
 ```
 
-`requiredEnv` là hàm do ứng dụng cung cấp, sẽ được định nghĩa trong ví dụ đầy đủ ở mục 7. MyBatis không tự gọi hàm này hoặc tự chuyển mọi biến hệ điều hành thành property.
+`requiredEnv` is an application-provided helper method, defined in the complete example in Section 7. MyBatis does not automatically invoke this helper or convert all OS environment variables into properties.
 
-### Kết quả khi cả ba nguồn trùng khóa
+### Result When All Three Sources Share a Key
 
-Tiếp tục ví dụ:
+Continuing the example:
 
 ```text
 XML:             db.username = xml_user
-File ngoài:      db.username = file_user
+External file:   db.username = file_user
 Java Properties: db.username = runtime_user
 ```
 
-Giá trị cuối cùng là `runtime_user`.
+The final value is `runtime_user`.
 
-Nếu Java chỉ truyền `db.password`, `db.username` vẫn là `file_user`. Mức ưu tiên cao chỉ có tác dụng với khóa thực sự có mặt trong tập truyền vào.
+If Java passes only `db.password`, `db.username` remains `file_user`. Higher precedence only applies to keys actually present in the passed set.
 
-### Chuỗi rỗng vẫn là một giá trị
+### An Empty String Is Still a Value
 
 ```java
 runtimeProperties.setProperty("db.username", "");
 ```
 
-Khóa này vẫn có mặt và có thể ghi đè giá trị `file_user` bằng chuỗi rỗng. Nó không có nghĩa “bỏ qua khóa này và lấy mặc định”.
+This key is still present and can override `file_user` with an empty string. It does not mean "ignore this key and take the default."
 
-Nếu muốn giữ giá trị từ nguồn thấp hơn, không đưa khóa đó vào tập override. Nếu khóa bắt buộc không được rỗng, kiểm tra trước khi build thay vì chờ lỗi xác thực ở bước kết nối.
+If you want to preserve the value from a lower-precedence source, omit that key from the overrides set. If a required key must not be empty, validate it before building rather than waiting for an authentication failure at connection time.
 
-`Properties.setProperty` nhận chuỗi; không truyền `null` để biểu thị thiếu giá trị. Hãy quyết định bỏ khóa hoặc báo lỗi theo hợp đồng cấu hình của ứng dụng.
+`Properties.setProperty` takes strings; do not pass `null` to represent a missing value. Decide whether to omit the key or fail early according to your application's configuration contract.
 
-## 7. Ví dụ xuyên suốt với đủ ba nguồn
+## 7. End-to-End Example with All Three Sources
 
-Ví dụ chọn PostgreSQL và MyBatis thuần. Giả sử MyBatis core cùng driver tương thích đã có trên classpath. Mục tiêu là quan sát hợp nhất cấu hình và chạy một truy vấn kiểm tra, không phải tạo schema nghiệp vụ.
+The example uses PostgreSQL and plain MyBatis. Assume MyBatis core and a compatible driver are on the classpath. The goal is to observe configuration merging and run a check query, not to build a domain schema.
 
 ### 7.1. File config/database.properties
 
@@ -264,7 +264,7 @@ db.username=file_user
 </configuration>
 ```
 
-### 7.3. Mapper kiểm tra
+### 7.3. Probe Mapper
 
 ```java
 package example;
@@ -277,7 +277,7 @@ public interface ProbeMapper {
 }
 ```
 
-### 7.4. Chương trình khởi tạo
+### 7.4. Bootstrap Program
 
 ```java
 package example;
@@ -296,7 +296,7 @@ public class PropertiesDemo {
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.trim().isEmpty()) {
-            throw new IllegalStateException("Thiếu biến môi trường: " + name);
+            throw new IllegalStateException("Missing environment variable: " + name);
         }
         return value;
     }
@@ -334,7 +334,7 @@ public class PropertiesDemo {
             try (SqlSession session = factory.openSession()) {
                 Integer result = session.getMapper(ProbeMapper.class).ping();
                 if (!Objects.equals(result, 1)) {
-                    throw new IllegalStateException("Truy vấn kiểm tra thất bại");
+                    throw new IllegalStateException("Probe query failed");
                 }
                 System.out.println("Connection check: PASS");
             }
@@ -345,28 +345,28 @@ public class PropertiesDemo {
 }
 ```
 
-Phép ép kiểu sang `PooledDataSource` hợp lệ vì XML đã chọn `POOLED` của MyBatis. Với HikariCP hoặc nguồn dữ liệu do hạ tầng cung cấp, cách đóng khác và phải tuân theo quyền sở hữu tài nguyên.
+Casting to `PooledDataSource` is valid because the XML selected MyBatis's `POOLED`. With HikariCP or an infrastructure-provided data source, shutdown differs and must respect resource ownership.
 
-Chương trình không in mật khẩu và không in nguyên tập biến cấu hình. `getVariables()` hữu ích để kiểm tra hợp nhất, nhưng tập biến có thể chứa bí mật.
+The program does not print passwords or the entire configuration variable set. `getVariables()` is useful for inspecting the merge, but the variable set may contain secrets.
 
-### 7.5. Bảng dự đoán kết quả
+### 7.5. Predicted Outcome Table
 
-Giả sử `DB_USERNAME=runtime_user`, `DB_PASSWORD` đã được cấp và không có `DB_URL`:
+Suppose `DB_USERNAME=runtime_user`, `DB_PASSWORD` is provided, and `DB_URL` is absent:
 
-| Khóa | Nguồn thắng | Giá trị cuối cùng |
+| Key | Winning Source | Final Value |
 |---|---|---|
-| `db.driver` | Property con | `org.postgresql.Driver` |
-| `db.url` | File ngoài | URL PostgreSQL trong file |
+| `db.driver` | Child property | `org.postgresql.Driver` |
+| `db.url` | External file | PostgreSQL URL from file |
 | `db.username` | Java Properties | `runtime_user` |
-| `db.password` | Java Properties | Giá trị từ biến môi trường, không ghi ra log |
+| `db.password` | Java Properties | Value from environment variable, not logged |
 
-Nếu cấp thêm `DB_URL`, chương trình đưa nó vào `overrides`, nên URL đó thắng URL của file ngoài. Chính mã Java tạo ra hành vi này; bản thân tên biến `DB_URL` không phải một quy tắc ánh xạ tự động của MyBatis core.
+If `DB_URL` is also supplied, the program puts it into `overrides`, so that URL beats the external file's URL. Java code produces this behavior; the variable name `DB_URL` itself is not an automatic mapping rule in MyBatis core.
 
-Truy vấn `SELECT 1` xác nhận đường kết nối cơ bản cho PostgreSQL. Nó chưa chứng minh SQL nghiệp vụ, ánh xạ phức tạp hoặc giao dịch ghi hoạt động đúng.
+The `SELECT 1` query confirms the basic connectivity path to PostgreSQL. It does not prove business SQL, complex mappings, or write transactions work properly.
 
-## 8. Giá trị mặc định trong placeholder
+## 8. Default Values in Placeholders
 
-MyBatis hỗ trợ cú pháp giá trị mặc định của property khi bật tính năng tương ứng:
+MyBatis supports default property value syntax when the corresponding feature is enabled:
 
 ```xml
 <properties>
@@ -375,31 +375,31 @@ MyBatis hỗ trợ cú pháp giá trị mặc định của property khi bật t
 </properties>
 ```
 
-Sau đó có thể dùng:
+You can then write:
 
 ```xml
 <property name="username" value="${db.username:local_user}"/>
 ```
 
-Nếu không tìm thấy khóa `db.username`, giá trị mặc định là `local_user`. Tính năng mặc định này không nên được giả định là luôn bật.
+If the key `db.username` is not found, the default value is `local_user`. Do not assume this default-value feature is always enabled.
 
-### 8.1. Mặc định không thay thế một giá trị rỗng
+### 8.1. Defaults Do Not Replace an Empty Value
 
-Nếu khóa `db.username` có mặt với giá trị `""`, giá trị đó vẫn được sử dụng. Cú pháp mặc định không phải hàm “chọn chuỗi đầu tiên không rỗng”.
+If the key `db.username` is present with value `""`, that value is still used. The default syntax is not a "pick the first non-empty string" function.
 
-| Trạng thái khóa | Kết quả khi bật mặc định |
+| Key State | Result When Defaults Enabled |
 |---|---|
-| Không có `db.username` | Dùng `local_user` |
-| Có giá trị `runtime_user` | Dùng `runtime_user` |
-| Có giá trị chuỗi rỗng | Dùng chuỗi rỗng |
+| `db.username` absent | Uses `local_user` |
+| Present with value `runtime_user` | Uses `runtime_user` |
+| Present with empty string | Uses empty string |
 
-Với khóa bắt buộc như endpoint production hoặc mật khẩu, việc báo thiếu cấu hình thường rõ ràng hơn một mặc định có thể khiến ứng dụng kết nối ngoài ý muốn.
+For mandatory keys such as production endpoints or passwords, reporting a missing configuration is usually clearer than using a default that could cause the application to connect elsewhere unexpectedly.
 
-### 8.2. Thay dấu phân cách mặc định
+### 8.2. Changing the Default Separator
 
-Dấu `:` có thể xung đột với tên property chứa dấu hai chấm hoặc biểu thức được đặt trong `${...}`, chẳng hạn biểu thức ba ngôi trong SQL động.
+The `:` character can conflict with property names containing colons or expressions placed inside `${...}`, such as ternary expressions in dynamic SQL.
 
-Có thể chọn dấu phân cách khác:
+You can choose a different separator:
 
 ```xml
 <properties>
@@ -410,66 +410,66 @@ Có thể chọn dấu phân cách khác:
 </properties>
 ```
 
-Khi đó cách viết giá trị mặc định tương ứng là:
+The corresponding default-value syntax then becomes:
 
 ```xml
 <property name="username" value="${db.username?:local_user}"/>
 ```
 
-Đừng đổi dấu phân cách ở cấu hình nhưng vẫn để các placeholder dùng cú pháp cũ. Cần kiểm tra tất cả nơi sử dụng có liên quan.
+Do not change the separator in configuration while leaving placeholders using the old syntax. Check all relevant usages.
 
-Các khóa điều khiển `PropertyParser` cũng là properties. Nguồn có ưu tiên cao hơn có thể thay đổi chúng, nên khi hành vi placeholder khác dự kiến cần kiểm tra cả tập biến hiệu lực.
+The keys controlling `PropertyParser` are themselves properties. Higher-precedence sources can alter them, so when placeholder behavior differs from expectations, inspect the effective variable set as well.
 
-## 9. Những việc PropertyParser không làm thay cho ứng dụng
+## 9. What PropertyParser Does Not Do for the Application
 
-### 9.1. Không tự nhập mọi biến hệ điều hành
+### 9.1. Does Not Automatically Import All OS Environment Variables
 
-Trong MyBatis thuần:
-
-```text
-DB_USERNAME có trong hệ điều hành
-```
-
-không tự đồng nghĩa:
+In plain MyBatis:
 
 ```text
-db.username có trong tập biến MyBatis
+DB_USERNAME exists in the OS environment
 ```
 
-Ứng dụng cần đọc `System.getenv(...)`, tạo khóa thích hợp và truyền `Properties`, như ví dụ mục 7.
+does not automatically mean:
 
-Tương tự, system property Java được đọc qua `System.getProperty(...)` không mặc nhiên có thứ tự ưu tiên cao hơn file XML nếu ứng dụng không đưa nó vào tập mà MyBatis sử dụng.
+```text
+db.username exists in the MyBatis variable set
+```
 
-Nếu chủ động truyền `System.getProperties()` vào builder, các khóa có mặt trong tập đó được áp dụng như nguồn Java Properties. Cần cân nhắc phạm vi khóa thay vì đưa vào quá nhiều cấu hình không liên quan.
+The application needs to read `System.getenv(...)`, construct appropriate keys, and pass `Properties`, as shown in Section 7.
 
-### 9.2. Không phải một bộ suy diễn cấu hình đệ quy tổng quát
+Similarly, Java system properties read via `System.getProperty(...)` do not automatically take higher precedence than the XML file unless the application puts them into the set passed to MyBatis.
 
-Không thiết kế cấu hình dựa trên giả định MyBatis sẽ giải nhiều tầng placeholder theo mọi thứ tự mong muốn:
+If you intentionally pass `System.getProperties()` to the builder, the keys present in that set are applied as the Java Properties source. Consider key scoping rather than injecting too much unrelated configuration.
+
+### 9.2. Not a General-Purpose Recursive Configuration Resolver
+
+Do not design configuration assuming MyBatis will resolve multi-level placeholders in any desired order:
 
 ```properties
 base.host=localhost
 db.url=jdbc:postgresql://${base.host}:5432/mybatis_lab
 ```
 
-Thay thế placeholder không đồng nghĩa có một cơ chế nội suy đệ quy không giới hạn cho mọi giá trị nằm trong file properties. Nếu cần kết hợp nhiều trường để tạo URL, hãy tạo giá trị hoàn chỉnh bằng một bước cấu hình rõ ràng rồi truyền vào.
+Placeholder substitution does not imply an unbounded recursive interpolation engine for all values inside a properties file. If you need to combine multiple fields to build a URL, construct the complete value in an explicit configuration step and pass it in.
 
-Cũng không nên đặt nhiều property con phụ thuộc vào thứ tự xuất hiện của nhau và kỳ vọng chúng hoạt động như các phép gán biến trong một chương trình.
+Also avoid declaring multiple child properties that depend on each other's order of appearance and expecting them to behave like variable assignments in a program.
 
-### 9.3. Không tự chuyển thành mọi kiểu cấu hình
+### 9.3. Does Not Automatically Convert to Every Configuration Type
 
-Properties biểu diễn giá trị chuỗi. Khi một giá trị được dùng cho setting số, boolean hoặc thuộc tính của nguồn dữ liệu, thành phần đọc cấu hình sẽ diễn giải nó theo quy tắc tương ứng.
+Properties represent string values. When a value is used for a numeric setting, boolean setting, or data source property, the configuration reader interprets it according to the corresponding rules.
 
-Một chuỗi có mặt nhưng sai định dạng vẫn có thể gây lỗi khi tạo cấu hình. Kiểm tra “khóa đã tồn tại” chưa đủ để xác nhận giá trị hợp lệ.
+A string that is present but malformed can still fail when building configuration. Checking "the key exists" is not enough to confirm the value is valid.
 
-## 10. Phân biệt placeholder cấu hình và tham số SQL
+## 10. Distinguishing Configuration Placeholders from SQL Parameters
 
-| Cú pháp và vị trí | Thời điểm/ý nghĩa chính | Có tạo bind JDBC không? |
+| Syntax and Location | Primary Timing / Meaning | Creates JDBC Bind? |
 |---|---|---|
-| `${db.url}` trong cấu hình nguồn dữ liệu | Thay property khi đọc cấu hình | Không |
-| `#{customerId}` trong SQL Mapper | Tạo ánh xạ giá trị cho câu lệnh JDBC | Có, trong cách dùng PreparedStatement thông thường |
-| `${sortColumn}` còn lại trong SQL động | Chèn văn bản từ ngữ cảnh SQL động | Không |
+| `${db.url}` in data source configuration | Property substitution when reading configuration | No |
+| `#{customerId}` in SQL Mapper | Creates value mapping for JDBC statement | Yes, in standard PreparedStatement usage |
+| Remaining `${sortColumn}` in dynamic SQL | Text insertion from dynamic SQL context | No |
 
-Ví dụ bind đúng giá trị:
+Example of proper value binding:
 
 ```xml
 <select id="findById" resultType="example.Customer">
@@ -479,56 +479,56 @@ Ví dụ bind đúng giá trị:
 </select>
 ```
 
-`customerId` là tham số của lần gọi Mapper, không nên đưa vào properties toàn cục chỉ để thay đổi theo từng người dùng.
+`customerId` is a parameter of the Mapper call and should not be put into global properties just to vary per user.
 
-### 10.1. Tránh trùng tên với biến SQL động
+### 10.1. Avoid Name Collisions with Dynamic SQL Variables
 
-Một `${...}` trong Mapper có thể được xử lý ở giai đoạn đọc tài liệu nếu nó khớp một property cấu hình. Những biểu thức còn lại có thể được cơ chế SQL động xử lý về sau.
+A `${...}` in a Mapper can be processed during document parsing if it matches a configuration property. Remaining expressions may be handled later by the dynamic SQL engine.
 
-Nếu đặt một property toàn cục tên `sortColumn` và đồng thời dùng `${sortColumn}` với ý định lấy từ tham số mỗi lần gọi, bạn có thể nhận hành vi khác dự kiến do tên đó đã được giải quyết ở giai đoạn cấu hình.
+If you define a global property named `sortColumn` while also using `${sortColumn}` intending to take it from each call's parameter, you may observe unexpected behavior because the name was already resolved during configuration parsing.
 
-Nên đặt tên property cấu hình có phạm vi rõ và tránh dùng cùng tên cho dữ liệu request. Với lựa chọn cột sắp xếp, ưu tiên `choose` hoặc ánh xạ sang danh sách định sẵn thay vì chèn trực tiếp đầu vào không tin cậy.
+Give configuration properties clearly scoped names and avoid reusing those names for request data. For sort column selection, prefer `choose` or mapping to a predefined allowlist rather than interpolating untrusted input directly.
 
-### 10.2. Properties không làm cho SQL chèn văn bản trở nên an toàn
+### 10.2. Properties Do Not Make SQL Text Interpolation Safe
 
-Nếu property cấu hình được dùng làm tên schema hoặc một đoạn SQL, giá trị đó vẫn trở thành văn bản SQL. Chỉ nhận các giá trị được kiểm soát và phù hợp ngữ pháp; không chuyển đầu vào request thành property toàn cục rồi dùng `${...}`.
+If a configuration property is used as a schema name or SQL fragment, that value still becomes raw SQL text. Only accept controlled, syntactically valid values; do not convert request input into global properties and use `${...}`.
 
-Trong các vị trí là dữ liệu, sử dụng `#{...}`. Đối với định danh như tên cột, tên bảng hoặc schema, cần thiết kế tập lựa chọn và kiểm soát giá trị, vì bind JDBC không thay thế được định danh SQL.
+In data positions, use `#{...}`. For identifiers such as column names, table names, or schemas, design an allowlist and validate values, because JDBC binding cannot replace SQL identifiers.
 
-## 11. Thời điểm thay đổi cấu hình có hiệu lực
+## 11. When Configuration Changes Take Effect
 
-Một thay đổi ở file properties trên đĩa không tự cập nhật nguồn dữ liệu đã được tạo. Tương tự, sửa đối tượng `Properties` ban đầu sau khi factory đã build không phải cơ chế reload có bảo đảm.
+A change to a properties file on disk does not automatically update an already created data source. Likewise, mutating the original `Properties` object after the factory has been built is not a guaranteed reload mechanism.
 
-Các bước cần phân biệt:
+Steps to distinguish:
 
 ```text
-Hợp nhất property
-    → thay placeholder khi đọc cấu hình
-    → tạo DataSource, settings, Mapper và các đối tượng liên quan
-    → sử dụng cấu hình đã xây dựng
+Merge properties
+    → substitute placeholders while reading configuration
+    → create DataSource, settings, Mappers, and related objects
+    → use the constructed configuration
 ```
 
-Ngay cả khi thay tập variables trong `Configuration`, các giá trị đã chuyển vào DataSource hoặc các chuỗi đã được xử lý không tự quay lại trạng thái placeholder để được dựng lại.
+Even if you replace the variables map inside `Configuration`, values already transferred to the DataSource or strings already processed do not revert to placeholder state to be re-evaluated.
 
-Không thay properties dùng chung theo từng request để định tuyến tenant hoặc đổi tài khoản. Trong ứng dụng nhiều luồng, điều này còn tạo rủi ro các công việc quan sát cấu hình khác nhau. Cần một thiết kế định tuyến nguồn dữ liệu hoặc một vòng đời cấu hình riêng phù hợp với yêu cầu.
+Do not mutate shared properties per request to route tenants or switch accounts. In multithreaded applications, this also risks concurrent tasks observing different configurations. Design a proper data source routing strategy or separate configuration lifecycle matching the requirements.
 
-Nếu cần nạp lại cấu hình, phải thiết kế việc tạo mới tài nguyên, chuyển công việc và đóng tài nguyên cũ một cách có kiểm soát. Việc đó vượt ra ngoài thao tác sửa một khóa properties.
+If configuration reload is required, design controlled creation of new resources, traffic cutover, and closure of old resources. That goes beyond editing a single properties key.
 
-## 12. Encoding và cách nạp file properties
+## 12. Encoding and Loading Properties Files
 
-Cần phân biệt encoding của XML với encoding của file `.properties`.
+Distinguish XML encoding from `.properties` file encoding.
 
-- XML có khai báo encoding riêng, ví dụ `encoding="UTF-8"`.
-- Cách đọc `.properties` phụ thuộc API nạp. Đường nạp resource properties của MyBatis dùng cơ chế Java Properties; không nên suy rằng nó luôn đọc UTF-8 chỉ vì file XML là UTF-8.
-- Với cách nạp `Properties.load(InputStream)`, quy tắc truyền thống là ISO-8859-1 và Unicode escape cho các ký tự ngoài phạm vi phù hợp.
+- XML has its own encoding declaration, e.g., `encoding="UTF-8"`.
+- How `.properties` is read depends on the loading API. MyBatis's resource properties loader uses Java's Properties mechanism; do not assume it always reads UTF-8 simply because the XML file is UTF-8.
+- With `Properties.load(InputStream)`, the traditional rule is ISO-8859-1 with Unicode escapes for characters outside that range.
 
-Ví dụ escape trong file properties:
+Example of escaping in a properties file:
 
 ```properties
 app.label=C\u1ea5u h\u00ecnh MyBatis
 ```
 
-Nếu muốn quy định UTF-8 rõ ràng cho file do ứng dụng tự đọc, có thể nạp bằng `Reader` có charset rồi truyền tập kết quả vào builder:
+If you want to specify UTF-8 explicitly for a file loaded by application code, load it with a charset-aware `Reader` and pass the result to the builder:
 
 ```java
 import java.io.Reader;
@@ -545,87 +545,87 @@ try (Reader reader = Files.newBufferedReader(
 }
 ```
 
-Đoạn này dùng `Path.of`, cần mức Java hỗ trợ API đó. Nó đọc đường dẫn hệ thống file theo mã ứng dụng, khác với `resource` trên classpath.
+This snippet uses `Path.of`, requiring a Java version that supports that API. It reads a filesystem path under application control, unlike `resource` on the classpath.
 
-Nếu vẫn đồng thời khai báo một file ngoài trong `<properties>`, tập do Java nạp và truyền vào builder có ưu tiên cao hơn cho các khóa trùng nhau. Hãy chọn cách nạp có chủ đích, tránh đọc cùng một file theo hai đường chỉ để tạo thêm một lớp ghi đè khó hiểu.
+If an external file is also declared inside `<properties>`, the set loaded by Java and passed to the builder takes higher precedence for colliding keys. Choose the loading path deliberately and avoid reading the same file through two paths just to create a confusing override layer.
 
-Ngoài encoding, chú ý escape của định dạng properties đối với dấu gạch chéo ngược và ký tự đặc biệt. Một đường dẫn Windows không nên được sao chép tùy ý vào file properties mà không xét quy tắc escape của định dạng đó.
+Besides encoding, note the `.properties` format's escaping rules for backslashes and special characters. A Windows path should not be pasted literally into a properties file without considering format escaping rules.
 
-## 13. Khi tích hợp Spring Boot
+## 13. When Integrating with Spring Boot
 
-Spring Boot có hệ thống cấu hình riêng, có thể tổng hợp từ các file cấu hình, biến môi trường, tham số khởi chạy và nhiều nguồn khác theo cơ chế của Spring.
+Spring Boot has its own configuration system that aggregates configuration files, environment variables, startup arguments, and other sources according to Spring's rules.
 
-Thứ tự ở mục 2 chỉ mô tả MyBatis core. Nó không có nghĩa property con trong MyBatis XML luôn đứng thấp hơn mọi biến môi trường hệ điều hành trong bất kỳ ứng dụng Boot nào.
+The precedence order in Section 2 describes MyBatis core only. It does not mean child properties in MyBatis XML always rank below every OS environment variable in any Boot application.
 
-Cần xác định đường dữ liệu thực tế:
+Trace the actual data flow:
 
 ```text
-Nguồn cấu hình của Spring
-    → cơ chế binding / cấu hình tích hợp
-    → DataSource hoặc configuration properties được truyền cho MyBatis
-    → cơ chế MyBatis áp dụng phần đầu vào mà nó nhận
+Spring configuration sources
+    → binding / integration configuration mechanism
+    → DataSource or configuration properties passed to MyBatis
+    → MyBatis applies the inputs it receives
 ```
 
-Trong tích hợp Boot thông thường, `spring.datasource.*` được dùng để cấu hình nguồn dữ liệu theo cơ chế Boot. Properties của MyBatis phục vụ cấu hình MyBatis và các placeholder được tích hợp cung cấp. Hai không gian cấu hình này không tự đồng nhất chỉ vì cùng chứa tên `username` hoặc `url`.
+In typical Boot integration, `spring.datasource.*` configures the data source via Boot's mechanism. MyBatis properties serve MyBatis configuration and placeholders supplied by the integration. These two configuration spaces do not automatically unify just because both contain `username` or `url`.
 
-Không tạo thêm một environment/DataSource độc lập trong MyBatis XML chỉ để cố override một DataSource đang được Spring quản lý mà chưa hiểu vòng đời và giao dịch. Hãy chọn cơ chế sở hữu nguồn dữ liệu rõ ràng.
+Do not add an independent environment/DataSource in MyBatis XML to try overriding a Spring-managed DataSource without understanding lifecycle and transaction coordination. Choose clear data source ownership.
 
-Khi giá trị sai trong ứng dụng Boot, cần kiểm tra cả binding phía Spring và giá trị mà đối tượng MyBatis hoặc DataSource thực sự nhận, thay vì áp một bảng ưu tiên duy nhất cho toàn bộ hệ thống.
+When a value is wrong in a Boot application, check both Spring-side binding and the value actually received by the MyBatis or DataSource object rather than applying a single global precedence table to the entire system.
 
-## 14. Chẩn đoán các tình huống thường gặp
+## 14. Diagnosing Common Scenarios
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xác minh |
+| Symptom | Cause to Check | Verification Method |
 |---|---|---|
-| Tài khoản khác với giá trị XML | File ngoài hoặc Java Properties ghi đè | Lập bảng nguồn cho đúng khóa |
-| URL còn `${db.url}` hoặc ứng dụng báo URL không hợp lệ | Thiếu khóa hoặc không nạp đúng nguồn | Kiểm tra tên khóa và tập biến hiệu lực |
-| Biến môi trường có nhưng MyBatis vẫn thiếu khóa | Chưa có bước ánh xạ sang Properties | Kiểm tra mã đọc `System.getenv` và khóa truyền vào |
-| Giá trị mặc định không được dùng | Chưa bật tính năng hoặc khóa có giá trị rỗng | Kiểm tra khóa điều khiển parser và trạng thái hiện diện |
-| Lỗi khi khai báo cả resource và URL | Hai nguồn thay thế bị dùng đồng thời | Chọn một thuộc tính hoặc tự hợp nhất ở Java |
-| File chạy trong IDE nhưng lỗi khi đóng gói | Nhầm classpath resource với đường dẫn mã nguồn | Kiểm tra artifact chứa tài nguyên đúng vị trí |
-| Giá trị chữ bị lỗi encoding | Cách nạp properties không khớp encoding file | Quy định API và charset hoặc dùng escape |
-| Sửa file nhưng ứng dụng không đổi kết nối | Tài nguyên đã được tạo từ cấu hình cũ | Kiểm tra cơ chế khởi tạo/reload thực tế |
-| SQL dùng giá trị cố định ngoài dự kiến | Property toàn cục trùng tên placeholder trong Mapper | Kiểm tra tên property và thời điểm thay placeholder |
+| Account differs from XML value | External file or Java Properties overrode it | Tabulate sources for that specific key |
+| URL still contains `${db.url}` or app reports invalid URL | Missing key or source not loaded | Check key name and effective variable set |
+| OS environment variable exists but MyBatis lacks key | Missing mapping step into Properties | Check `System.getenv` code and passed keys |
+| Default value not used | Feature not enabled or key holds empty string | Check parser control keys and key presence |
+| Error when declaring both resource and URL | Two mutually exclusive sources used together | Pick one attribute or merge in Java |
+| Runs in IDE but fails when packaged | Confusing classpath resource with source path | Check packaged artifact contains resource at right location |
+| Text values have garbled encoding | Properties loading API mismatches file encoding | Specify API and charset or use escapes |
+| Edited file but app does not switch connection | Resources already built from old config | Check actual initialization/reload mechanism |
+| SQL uses unexpected fixed value | Global property collides with Mapper placeholder name | Check property names and placeholder resolution timing |
 
-Nếu một placeholder chưa được giải quyết, không nên mặc định mọi trường hợp đều báo lỗi ngay ở cùng một chỗ. Giá trị chưa phù hợp có thể chỉ gây lỗi khi chuyển kiểu, tạo nguồn dữ liệu hoặc mở connection. Kiểm tra đầu vào bắt buộc trước khi build giúp lỗi xuất hiện rõ hơn.
+If a placeholder remains unresolved, do not assume every case fails immediately at the same spot. An unsuitable value may only fail during type conversion, data source creation, or connection acquisition. Validating mandatory inputs before building makes errors clearer.
 
-Khi chẩn đoán, có thể ghi nhận khóa nào có mặt và nguồn cung cấp nó. Với bí mật, chỉ ghi trạng thái “đã cấp/chưa cấp” hoặc nhãn nguồn, không in giá trị.
+During diagnostics, you may log which keys are present and which source supplied them. For secrets, log only "provided/missing" status or source labels—never print values.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-### Tình huống 1: trùng khóa ở ba nguồn
+### Scenario 1: Key Collision Across Three Sources
 
 ```text
-Property con:   app.mode = local
-File ngoài:     app.mode = test
+Child property:  app.mode = local
+External file:   app.mode = test
 Java Properties: app.mode = staging
 ```
 
-Giá trị cuối cùng là gì?
+What is the final value?
 
-**Gợi ý:** `staging`, vì tập truyền từ Java có ưu tiên cao nhất trong ba nguồn MyBatis đang xét.
+**Hint:** `staging`, because the set passed from Java has the highest precedence among the three MyBatis sources considered.
 
-### Tình huống 2: chỉ override một khóa
+### Scenario 2: Overriding Only One Key
 
-Java chỉ truyền `db.password`. File ngoài có `db.url` và `db.username`. Hai khóa trong file có bị mất không?
+Java passes only `db.password`. The external file has `db.url` and `db.username`. Are the two keys in the file lost?
 
-**Gợi ý:** Không. Hợp nhất theo khóa; các khóa không bị nguồn cao hơn ghi đè vẫn được giữ.
+**Hint:** No. Merging happens per key; keys not overridden by a higher source are preserved.
 
-### Tình huống 3: chuỗi rỗng và giá trị mặc định
+### Scenario 3: Empty String and Default Value
 
-Đã bật default value, placeholder là `${db.username:local_user}`, Java truyền `db.username=""`. Kết quả có phải `local_user` không?
+Default values are enabled, the placeholder is `${db.username:local_user}`, and Java passes `db.username=""`. Is the result `local_user`?
 
-**Gợi ý:** Không. Khóa có mặt với chuỗi rỗng; mặc định giải quyết trường hợp thiếu khóa, không tự thay chuỗi rỗng.
+**Hint:** No. The key is present with an empty string; default values resolve missing keys, not empty strings.
 
-### Tình huống 4: biến hệ điều hành
+### Scenario 4: OS Environment Variable
 
-Có `DB_URL` nhưng XML dùng `${db.url}`. MyBatis thuần có tự tìm đúng giá trị không?
+`DB_URL` exists, while XML uses `${db.url}`. Does plain MyBatis automatically find the right value?
 
-**Gợi ý:** Không nên giả định vậy. Ứng dụng cần ánh xạ biến môi trường sang property hoặc sử dụng một lớp tích hợp thực hiện rõ việc đó.
+**Hint:** Do not assume so. The application must map environment variables into properties or use an integration layer that explicitly performs that mapping.
 
-### Tình huống 5: dữ liệu từng request
+### Scenario 5: Per-Request Data
 
-Có nên đặt `customerId` vào properties toàn cục rồi sửa nó trước mỗi lời gọi Mapper không?
+Should you put `customerId` into global properties and update it before each Mapper call?
 
-**Gợi ý:** Không. Dữ liệu từng lần gọi thuộc tham số Mapper và thường được bind bằng `#{customerId}`. Properties toàn cục thuộc quá trình cấu hình, không phải kênh truyền dữ liệu request.
+**Hint:** No. Per-call data belongs to Mapper parameters and is typically bound with `#{customerId}`. Global properties belong to configuration, not the request data channel.
 
-Khi đọc cấu hình MyBatis, hãy truy một khóa theo ba câu hỏi: nó đến từ nguồn nào, nguồn nào có quyền ghi đè nó và giá trị được sử dụng ở thời điểm nào. Cách truy đó giúp giải thích được cấu hình hiệu lực mà không phải thay đổi ngẫu nhiên XML, biến môi trường hoặc dependency.
+When reading MyBatis configuration, trace each key with three questions: which source did it come from, which source has authority to override it, and at what point is the value used. Tracing this way explains the effective configuration without randomly editing XML, environment variables, or dependencies.

@@ -1,115 +1,115 @@
-# Phân biệt xác thực người dùng và phân quyền thao tác
+# Distinguishing User Authentication from Action Authorization
 
-Trong Argo CD, đăng nhập thành công trả lời câu hỏi **“đây là ai?”**, còn phân quyền trả lời câu hỏi **“chủ thể này được làm gì, trên tài nguyên nào?”**. Hai bước liên quan nhưng không thay thế nhau. Một người có phiên đăng nhập hợp lệ vẫn có thể không được xem Application hoặc không được sync; một rule RBAC đúng cũng không làm một token hết hạn trở thành hợp lệ.
+In Argo CD, a successful login answers the question **"who is this?"**, while authorization answers the question **"what is this principal allowed to do, and on which resources?"**. The two steps are related, but they do not replace each other. A user with a valid login session may still be unable to view or sync an Application; a valid RBAC rule also does not make an expired token valid.
 
-Bài này xây dựng mô hình xác thực và phân quyền của Argo CD, phân biệt quyền người dùng với quyền của controller ở cluster đích, rồi kiểm chứng bằng một policy cục bộ. Phần thực hành không yêu cầu tạo tài khoản, phát hành token hoặc thay cấu hình RBAC của một bản cài đang dùng chung.
+This lesson builds the authentication and authorization model of Argo CD, distinguishes user permissions from controller permissions on the target cluster, and verifies them with a local policy. The hands-on section does not require creating accounts, issuing tokens, or modifying the RBAC configuration of a shared installation.
 
-## 1. Hai câu hỏi khác nhau
+## 1. Two Different Questions
 
-| Khía cạnh | Xác thực — authentication | Phân quyền — authorization |
+| Aspect | Authentication | Authorization |
 |---|---|---|
-| Câu hỏi | Chủ thể gửi yêu cầu là ai? | Chủ thể đó được thực hiện hành động nào? |
-| Đầu vào thường gặp | Thông tin đăng nhập, phiên, token, thông tin từ IdP | Subject, groups, role, action, resource và object |
-| Kết quả | Danh tính đã được chấp nhận hoặc yêu cầu không được xác thực | Cho phép hoặc từ chối một thao tác cụ thể |
-| Ví dụ thành công | Argo CD nhận diện người dùng là `alice` | `alice` được `get` Application `team-lab/demo` |
-| Ví dụ thất bại | Token hết hạn hoặc luồng SSO không hoàn tất | `alice` không được `sync` Application đó |
-| Cách sửa tương ứng | Sửa luồng đăng nhập, token, cấu hình xác thực | Sửa mapping/policy đúng phạm vi nếu có nhu cầu hợp lệ |
+| Question | Who is the principal sending the request? | What actions is that principal allowed to perform? |
+| Common inputs | Credentials, session, token, information from IdP | Subject, groups, role, action, resource, and object |
+| Result | Identity accepted or request unauthenticated | A specific operation is allowed or denied |
+| Success example | Argo CD identifies the user as `alice` | `alice` is allowed to `get` Application `team-lab/demo` |
+| Failure example | Token expired or SSO flow did not complete | `alice` is not allowed to `sync` that Application |
+| Corresponding fix | Fix login flow, token, or authentication config | Adjust mapping/policy within scope if there is a legitimate need |
 
-Một ví dụ đời thường: thẻ nhân viên giúp hệ thống nhận diện bạn; quyền vào từng phòng quyết định bạn được mở cửa nào. Biết danh tính không đồng nghĩa được mở mọi cửa. Trong Argo CD, “xem được giao diện” cũng không đồng nghĩa “được triển khai mọi ứng dụng”.
+An everyday analogy: an employee badge helps the system identify you; room access permissions determine which doors you can open. Knowing your identity does not mean you can open every door. In Argo CD, "being able to view the UI" also does not mean "being able to deploy every application."
 
-Một yêu cầu sync có thể đi qua nhiều bước:
+A sync request can go through several steps:
 
 ```mermaid
 flowchart LR
-    C[UI hoặc CLI gửi yêu cầu] --> N[Xác thực phiên hoặc token]
-    N --> I[Danh tính và claims được chấp nhận]
-    I --> R[Đánh giá quyền action/resource/object]
-    R --> P[Kiểm tra AppProject và điều kiện triển khai]
-    P --> K[Controller thao tác Kubernetes bằng credentials phù hợp]
+    C[UI or CLI sends request] --> N[Verify session or token]
+    N --> I[Identity and claims accepted]
+    I --> R[Evaluate action/resource/object permissions]
+    R --> P[Check AppProject and deployment conditions]
+    P --> K[Controller operates on Kubernetes using appropriate credentials]
 ```
 
-Không phải mọi lỗi ở cuối chuỗi đều là lỗi đăng nhập. Cần tìm đúng bước đã từ chối yêu cầu.
+Not every error at the end of the chain is a login failure. You need to find the exact step that denied the request.
 
-## 2. Argo CD nhận diện người dùng như thế nào?
+## 2. How Does Argo CD Identify Users?
 
-### Tài khoản local
+### Local accounts
 
-Argo CD hỗ trợ local accounts. Tài khoản có thể có capability `login` để đăng nhập hoặc `apiKey` để tạo authentication token cho truy cập API. Đây là khả năng xác thực/truy cập của tài khoản, không phải quyền quản trị Application.
+Argo CD supports local accounts. An account can have the `login` capability to log in or `apiKey` to generate authentication tokens for API access. These are authentication/access capabilities of the account, not Application administration permissions.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```yaml
-# Các field liên quan trong argocd-cm, không phải manifest thay thế toàn bộ
+# Relevant fields in argocd-cm, not a full replacement manifest
 accounts.alice: login
 accounts.training-bot: apiKey
 ```
 
-Tạo một local account vẫn cần policy RBAC phù hợp; nếu không có mapping riêng, quyền có thể rơi về `policy.default` của bản cài. Không hiểu `apiKey` là “tài khoản được phép gọi mọi API” hoặc `login` là “được sync”. [Argo CD: Local users/accounts](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/#local-usersaccounts).
+Creating a local account still requires an appropriate RBAC policy; without a dedicated mapping, permissions may fall back to the installation's `policy.default`. Do not interpret `apiKey` as "an account allowed to call every API" or `login` as "allowed to sync." [Argo CD: Local users/accounts](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/#local-usersaccounts).
 
-### SSO và nhà cung cấp danh tính
+### SSO and identity providers
 
-Argo CD có thể tích hợp nhà cung cấp danh tính qua SSO, sử dụng cấu hình OIDC trực tiếp hoặc Dex trong các mô hình phù hợp. Người dùng đăng nhập qua hệ thống danh tính; Argo CD nhận thông tin định danh để thiết lập/nghiệm thu phiên theo cấu hình.
+Argo CD can integrate an identity provider via SSO, using direct OIDC configuration or Dex in appropriate setups. Users log in through the identity system; Argo CD receives identity information to establish/accept the session according to configuration.
 
-Các claims có thể gồm subject định danh người dùng, groups hoặc những thuộc tính được cấu hình. Argo CD cần mapping từ các giá trị đó sang policy phù hợp. Đăng nhập qua IdP thành công nhưng thiếu group claim cần thiết là một lý do người dùng nhận diện đúng mà vẫn chưa có quyền mong muốn. [Argo CD: User Management và SSO](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/).
+Claims may include a subject identifying the user, groups, or configured attributes. Argo CD needs mappings from those values to the appropriate policies. Successfully logging in via an IdP while missing the required group claim is one reason a user is properly identified yet still lacks the expected permissions. [Argo CD: User Management and SSO](https://argo-cd.readthedocs.io/en/stable/operator-manual/user-management/).
 
-OpenID Connect là lớp định danh trên OAuth 2.0. Việc kiểm tra token trong luồng OIDC liên quan đến issuer, audience, chữ ký và thời hạn theo chuẩn/cấu hình; không phải mọi chuỗi JWT đều được chấp nhận chỉ vì đọc được payload. [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html).
+OpenID Connect is an identity layer on top of OAuth 2.0. Token validation in an OIDC flow involves issuer, audience, signature, and expiration according to standards/configuration; not every JWT string is accepted just because its payload can be read. [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html).
 
-### Chủ thể tự động hóa
+### Automation principals
 
-Pipeline hoặc công cụ tự động cũng là một chủ thể cần xác thực và phân quyền. Nó có thể dùng một tài khoản/token được chuẩn bị cho mục đích đó, hoặc cơ chế role/token phù hợp với thiết kế của tổ chức.
+A pipeline or automation tool is also a principal that requires authentication and authorization. It can use an account/token prepared for that purpose, or a role/token mechanism aligned with the organization's design.
 
-Không dùng tài khoản cá nhân có quyền rộng làm mô hình mặc định cho mọi pipeline. Quyền nên gắn với công việc cụ thể: ví dụ đọc và sync một Application, thay vì sửa project, đăng ký cluster hoặc xóa mọi Application. Cách tạo/phát hành token là một công việc riêng; bài này chỉ cần hiểu token đại diện cho ai và policy nào được dùng để đánh giá yêu cầu.
+Do not use a personal account with broad permissions as the default model for every pipeline. Permissions should be tied to a specific job: for example, reading and syncing one Application rather than editing projects, registering clusters, or deleting all Applications. How tokens are created/issued is a separate task; in this lesson, you only need to understand who a token represents and which policy evaluates the request.
 
-## 3. Token hoặc phiên hợp lệ chưa nói hết về quyền
+## 3. A Valid Token or Session Does Not Tell the Whole Permission Story
 
-Một token giúp server xác định chủ thể và thông tin liên quan trong luồng được hỗ trợ. Nó không phải một cam kết rằng chủ thể được làm mọi hành động trong suốt thời gian token còn hạn.
+A token helps the server identify the principal and associated information within a supported flow. It is not a guarantee that the principal can perform every action for as long as the token remains valid.
 
-Cần phân biệt:
+You need to distinguish:
 
-- **Tính hợp lệ của token/phiên:** token có được chấp nhận theo cơ chế xác thực hiện tại không?
-- **Claims được thấy:** subject hoặc group nào thực sự có trong ngữ cảnh yêu cầu?
-- **Policy đang có hiệu lực:** những claims đó đang được cấp quyền gì trên tài nguyên cụ thể?
+- **Token/session validity:** Is the token accepted by the current authentication mechanism?
+- **Observed claims:** Which subject or groups are actually present in the request context?
+- **Effective policy:** What permissions do those claims currently grant on specific resources?
 
-Ví dụ:
+Example:
 
 ```text
-Phiên nhận diện: alice
-Groups nhận được: engineering-readers
-Policy: group này chỉ được get Application trong team-lab
-Yêu cầu: sync team-lab/demo
-Kết quả: nhận diện alice thành công, thao tác sync bị từ chối
+Session identifies: alice
+Received groups: engineering-readers
+Policy: this group can only get Applications in team-lab
+Request: sync team-lab/demo
+Result: alice identified successfully, sync operation denied
 ```
 
-Nếu đội vận hành cập nhật RBAC để nhóm đó được sync một Application, quyền có thể thay đổi mà không cần tạo ra một danh tính mới. Ngược lại, nếu IdP vừa thêm người dùng vào nhóm nhưng claims trong phiên hiện tại chưa phản ánh thay đổi, có thể cần làm mới luồng đăng nhập theo thiết kế của hệ thống. Không gộp thay đổi policy và thay đổi claims thành cùng một thao tác.
+If the operations team updates RBAC so that the group can sync an Application, permissions can change without creating a new identity. Conversely, if the IdP just added the user to a group but the claims in the current session do not yet reflect the change, refreshing the login flow according to the system design may be necessary. Do not conflate policy changes with claim changes as the same operation.
 
-### UI và CLI có thể dùng phiên khác nhau
+### UI and CLI may use different sessions
 
-Một người đăng nhập UI bằng SSO nhưng CLI lại dùng một context hoặc token tài khoản khác sẽ nhận kết quả khác nhau. Cần kiểm tra:
+A user who logs into the UI with SSO while the CLI uses a different context or account token will observe different results. Check:
 
 ```text
-Server Argo CD đang gọi:
+Argo CD server being called:
 Argo CD CLI context:
-Subject mà server thấy:
-Groups/scopes liên quan:
-Nguồn credentials của yêu cầu hiện tại:
+Subject seen by the server:
+Relevant groups/scopes:
+Credential source of the current request:
 ```
 
-Không dùng Kubernetes context làm bằng chứng cho danh tính đăng nhập Argo CD. Khi CLI gọi Argo CD API server, context Argo CD và session/token của nó mới là phần cần xem. Chế độ CLI `--core` sử dụng đường truy cập Kubernetes khác; không dùng nó để chứng minh luồng đăng nhập API server đang hoạt động.
+Do not use a Kubernetes context as evidence of an Argo CD login identity. When the CLI calls the Argo CD API server, the Argo CD context and its session/token are what matter. The CLI `--core` mode uses a different Kubernetes access path; do not use it to prove the API server login flow is working.
 
-Token là credentials. Khi điều tra, không đưa token nguyên vẹn, cookie hoặc mật khẩu vào báo cáo, ảnh chụp hay website giải mã công khai. Đọc claims bằng công cụ phù hợp trong môi trường được kiểm soát; việc decode payload không tự kiểm chứng chữ ký hoặc tính hợp lệ của token.
+Tokens are credentials. When investigating, do not include raw tokens, cookies, or passwords in reports, screenshots, or public decoder websites. Inspect claims using appropriate tools in a controlled environment; decoding a payload does not by itself verify the token's signature or validity.
 
-## 4. RBAC đánh giá chủ thể, hành động và phạm vi
+## 4. RBAC Evaluates Principal, Action, and Scope
 
-Trong Argo CD, policy có thể được cấu hình qua RBAC ConfigMap toàn hệ thống và roles trong AppProject. RBAC sử dụng mapping chủ thể vào role và các rule cho phép/từ chối thao tác. [Argo CD: RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
+In Argo CD, policies can be configured via a system-wide RBAC ConfigMap and roles in AppProjects. RBAC uses subject-to-role mappings and allow/deny rules for operations. [Argo CD: RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ```text
-p, <subject hoặc role>, <resource>, <action>, <object>, <allow hoặc deny>
-g, <user hoặc group>, <role>
+p, <subject or role>, <resource>, <action>, <object>, <allow or deny>
+g, <user or group>, <role>
 ```
 
-Ví dụ:
+Example:
 
 ```csv
 p, role:team-reader, applications, get, team-lab/*, allow
@@ -119,123 +119,123 @@ g, alice, role:team-reader
 g, bob, role:demo-deployer
 ```
 
-Diễn giải:
+Interpretation:
 
-- `alice` có quyền đọc Applications trong project `team-lab` theo pattern của ví dụ.
-- `bob` có quyền đọc và sync riêng `team-lab/demo`.
-- Chưa có rule nào cho họ xóa Application hoặc sửa AppProject.
+- `alice` has read access to Applications in the `team-lab` project according to the example pattern.
+- `bob` has read and sync access specifically for `team-lab/demo`.
+- There are no rules allowing them to delete an Application or modify an AppProject.
 
-Với Application ở namespace quản lý mặc định, object quyền thường có dạng `<project>/<application>`. Khi bật Applications in any namespace, định danh object policy có thêm thành phần namespace của Application; phải dùng đúng mô hình của bản cài. Không suy rằng Kubernetes namespace `team-lab` tự là tên project của Argo CD.
+For Applications in the default control plane namespace, the permission object typically takes the form `<project>/<application>`. When Applications in any namespace is enabled, the policy object identifier includes the Application's namespace component; you must use the model matching your installation. Do not assume that Kubernetes namespace `team-lab` is automatically the Argo CD project name.
 
-### Các hành động không tự tương đương
+### Actions are not automatically equivalent
 
-| Quyền muốn cấp | Ý nghĩa cần xem xét |
+| Permission to grant | Meaning to review |
 |---|---|
-| `applications, get` | Xem Application trong phạm vi |
-| `applications, sync` | Yêu cầu đồng bộ Application |
-| `applications, update` | Sửa đối tượng/cấu hình Application theo chính sách của phiên bản |
-| `applications, delete` | Xóa Application theo phạm vi được cấp |
-| `logs, get` | Đọc logs qua Argo CD khi được hỗ trợ/cấp quyền |
-| `exec, create` | Mở thao tác exec qua Argo CD trong cấu hình phù hợp |
+| `applications, get` | View Applications within scope |
+| `applications, sync` | Request Application synchronization |
+| `applications, update` | Modify Application objects/configuration per version policy |
+| `applications, delete` | Delete Applications within granted scope |
+| `logs, get` | Read logs via Argo CD when supported/permitted |
+| `exec, create` | Open exec operations via Argo CD in appropriate configurations |
 
-Được sync không tự có quyền sửa mọi project; được xem Application không tự có quyền exec vào Pod. Quyền thao tác tài nguyên con, resource actions hoặc rollback có các chi tiết phụ thuộc phiên bản và cấu hình; không suy từ một action ngắn rằng mọi thao tác liên quan đều được cấp.
+Being allowed to sync does not automatically grant permission to edit any project; being able to view an Application does not automatically grant exec into a Pod. Permissions for child resources, resource actions, or rollbacks have details that depend on version and configuration; do not infer from one short action that all related operations are granted.
 
-Giới hạn theo action cần đi cùng giới hạn object. Một role chỉ có action `sync` nhưng object `*` vẫn có phạm vi rộng hơn role chỉ sync một Application.
+Scoping by action must be paired with object scoping. A role with only the `sync` action but object `*` still has a broader scope than a role syncing only a single Application.
 
-## 5. Mapping group và quyền mặc định
+## 5. Group Mapping and Default Permissions
 
-### Có group ở IdP chưa chắc Argo CD đang sử dụng nó
+### Having a group in the IdP does not mean Argo CD uses it
 
-Với SSO, cần kiểm tra giá trị claim được nhận và cấu hình scope dùng cho RBAC. Tài liệu Argo CD mô tả `scopes` điều khiển những claims/scopes được xét ngoài `sub`; nếu không khai báo thì mặc định liên quan đến `groups`. [Argo CD: Using SSO Users/Groups](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#using-sso-usersgroups).
+With SSO, check the received claim values and the scope configuration used for RBAC. Argo CD documentation describes `scopes` as controlling which claims/scopes are evaluated in addition to `sub`; if unspecified, it defaults to `groups`. [Argo CD: Using SSO Users/Groups](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#using-sso-usersgroups).
 
-Ví dụ logic:
+Logic example:
 
 ```text
-IdP có nhóm: platform-deployers
-Phiên nhận được claim: groups = [platform-deployers]
+IdP has group: platform-deployers
+Session receives claim: groups = [platform-deployers]
 RBAC mapping: platform-deployers -> role:demo-deployer
-Policy role: sync team-lab/demo
+Role policy: sync team-lab/demo
 ```
 
-Cần đủ các liên kết này. Tên nhóm hiển thị trên màn hình IdP, một group ID và giá trị claim có thể không giống nhau. Mapping phải khớp thông tin thật mà Argo CD dùng, không khớp một tên đã đoán.
+All of these links must be present. A group's display name on the IdP screen, a group ID, and the claim value may differ. The mapping must match the actual value Argo CD uses, not a guessed name.
 
-Khi dùng cả local accounts và SSO, tránh mapping tên chủ thể mơ hồ có thể trùng với một group claim. Hãy đọc đúng khuyến nghị của bản cài và phân biệt chủ thể/nhóm rõ ràng; không xem một dòng `g` là cách tạo user hoặc tạo nhóm trong IdP.
+When using both local accounts and SSO, avoid ambiguous principal names that might collide with a group claim. Follow your installation's recommendations and clearly distinguish principals/groups; do not treat a `g` line as a way to create a user or group in the IdP.
 
-### `policy.default` tạo quyền nền
+### `policy.default` establishes baseline permissions
 
-Một người đã được xác thực có thể nhận quyền từ `policy.default` trước các mapping riêng. Do đó, “không có role riêng” không có nghĩa chắc chắn “không có quyền”. Nếu default role là một role đọc rộng, người mới đăng nhập có thể xem nhiều hơn dự kiến.
+An authenticated user can receive permissions from `policy.default` before individual mappings are evaluated. Therefore, "having no explicit role" does not guarantee "having no permissions." If the default role is a broad read role, newly logged-in users may see more than expected.
 
-Tài liệu Argo CD lưu ý quyền được cấp từ default policy không thể đơn giản bị thu hẹp bằng một deny rule riêng cho người dùng. Cần thiết kế default role có quyền nền phù hợp, rồi cấp thêm quyền theo nhóm/role. [Argo CD: Default Policy for Authenticated Users](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#default-policy-for-authenticated-users).
+Argo CD documentation notes that permissions granted by the default policy cannot simply be narrowed by a user-specific deny rule. You must design the default role with an appropriate baseline and then grant additional permissions via groups/roles. [Argo CD: Default Policy for Authenticated Users](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#default-policy-for-authenticated-users).
 
-Không áp dụng quy tắc “deny luôn thắng mọi thứ” mà bỏ qua bước default policy. Trong đánh giá các policy chủ thể thông thường, deny khớp có ưu tiên so với allow khớp, nhưng default policy được xét ở một tầng cần được hiểu riêng.
+Do not apply a "deny always wins everything" rule of thumb while ignoring the default policy step. In normal principal policy evaluation, a matching deny takes precedence over a matching allow, but the default policy is evaluated at a layer that must be understood separately.
 
-### Anonymous access là một cấu hình riêng
+### Anonymous access is a separate configuration
 
-Nếu anonymous access được bật, người chưa đăng nhập có thể nhận quyền mặc định theo cấu hình. Vì thế, việc một trang hoặc một danh sách Application đọc được chưa tự chứng minh đã đăng nhập thành công. Kiểm tra trạng thái phiên và cấu hình anonymous thay vì suy từ việc UI mở được.
+If anonymous access is enabled, unauthenticated users may receive default permissions per configuration. Thus, being able to read a page or an Application list does not prove a login succeeded. Check session state and anonymous configuration instead of inferring from the fact that the UI opens.
 
-Tài khoản tích hợp `admin` có quyền rất rộng. Dùng nó làm bằng chứng “mọi người đã được cấp quyền đúng” sẽ che mất lỗi mapping của người dùng thông thường. Thử quyền tối thiểu cần một principal đại diện thực tế hoặc kiểm tra policy có phạm vi phù hợp.
+The built-in `admin` account has very broad permissions. Using it as proof that "everyone has been granted the right permissions" masks mapping errors for regular users. Testing least privilege requires a realistic representative principal or appropriately scoped policy checks.
 
-## 6. Quyền người dùng Argo CD khác quyền controller tại cluster đích
+## 6. Argo CD User Permissions Differ from Controller Permissions on the Target Cluster
 
-Có ít nhất ba đường credentials khác nhau:
+There are at least three distinct credential paths:
 
 ```mermaid
 flowchart TD
-    U[Người dùng hoặc pipeline] -->|Phiên/token Argo CD| S[Argo CD API server]
-    S -->|RBAC cho thao tác| C[Application controller và quy trình sync]
-    C -->|Credentials repository| G[Git hoặc nguồn manifest]
-    C -->|Credentials/impersonation đã cấu hình| K[Kubernetes API của cluster đích]
+    U[User or pipeline] -->|Argo CD session/token| S[Argo CD API server]
+    S -->|RBAC for operation| C[Application controller and sync process]
+    C -->|Repository credentials| G[Git or manifest source]
+    C -->|Configured credentials/impersonation| K[Target cluster Kubernetes API]
 ```
 
-Bảng phân biệt:
+Comparison table:
 
-| Đường truy cập | Cần xác minh |
+| Access path | What to verify |
 |---|---|
-| Người dùng → Argo CD | Danh tính, phiên/token, Argo CD RBAC |
-| Argo CD → Git/Helm/nguồn manifest | Credentials nguồn, quyền đọc và revision |
-| Argo CD → Kubernetes API | Credentials/impersonation của sync, Kubernetes RBAC và admission |
+| User → Argo CD | Identity, session/token, Argo CD RBAC |
+| Argo CD → Git/Helm/manifest source | Source credentials, read permissions, and revision |
+| Argo CD → Kubernetes API | Sync credentials/impersonation, Kubernetes RBAC, and admission |
 
-Đăng nhập SSO thành công không cấp kubeconfig cluster-admin cho người dùng. Một người có thể được sync qua Argo CD dù không có quyền `kubectl` trực tiếp vào cluster. Ngược lại, người có kubeconfig riêng không tự có quyền Argo CD tương đương.
+A successful SSO login does not grant the user cluster-admin kubeconfig access. Someone may be allowed to sync via Argo CD even without direct `kubectl` access to the cluster. Conversely, someone with their own kubeconfig does not automatically have equivalent Argo CD permissions.
 
-Sau khi yêu cầu sync được Argo CD cho phép, controller vẫn có thể gặp `Forbidden` từ Kubernetes vì thiếu quyền tạo ConfigMap hoặc patch Deployment. Cấp thêm role sync cho người dùng không sửa được lỗi credentials của controller đó. Kubernetes RBAC quyết định quyền API theo principal thực tế gửi yêu cầu. [Kubernetes: Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+After Argo CD authorizes a sync request, the controller may still encounter `Forbidden` from Kubernetes due to missing permissions to create a ConfigMap or patch a Deployment. Granting another sync role to the user will not fix that controller credential error. Kubernetes RBAC determines API permissions based on the actual principal sending the request. [Kubernetes: Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Nếu bản cài dùng impersonation cho việc triển khai, phải kiểm tra principal hiệu lực của luồng đó. Không mặc định mọi bản cài đều dùng đúng một service account với cùng quyền trên tất cả cluster.
+If the installation uses impersonation for deployments, you must inspect the effective principal for that flow. Do not assume every installation uses the exact same service account with identical permissions across all clusters.
 
-## 7. Còn các điều kiện ngoài quyền người dùng
+## 7. Conditions Beyond User Permissions
 
-Ngay cả khi đã được xác thực và có RBAC `sync`, Application còn chịu các điều kiện triển khai:
+Even when authenticated and granted RBAC `sync`, an Application is still subject to deployment conditions:
 
-- Repository có nằm trong `sourceRepos` của AppProject không?
-- Destination có được project cho phép không?
-- Loại tài nguyên có được quản lý theo resource policy không?
-- Sync window có đang chặn yêu cầu không?
-- Manifest có render/validate được và cluster đích có truy cập được không?
+- Is the repository listed in the AppProject's `sourceRepos`?
+- Is the destination allowed by the project?
+- Is the resource type permitted by the resource policy?
+- Is a sync window blocking the request?
+- Can manifests be rendered/validated and is the target cluster reachable?
 
-Một lỗi `PermissionDenied` không luôn đồng nghĩa thiếu dòng RBAC cho người dùng. Chẳng hạn API sync hiện hành có thể từ chối do sync window. Cần đọc nội dung lỗi và trạng thái thay vì cấp `role:admin` để thử cho qua. [Argo CD: Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/).
+A `PermissionDenied` error does not always mean a missing RBAC line for the user. For example, the sync API may deny a request due to a sync window. Read the error message and status rather than granting `role:admin` to try to bypass it. [Argo CD: Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/).
 
-Mô hình thực tế:
+Practical model:
 
 ```text
-Danh tính được chấp nhận
-    + người dùng có quyền yêu cầu thao tác
-    + AppProject/điều kiện sync cho phép
-    + nguồn manifest truy cập và render được
-    + principal ở cluster đích có quyền API
-    + Kubernetes chấp nhận nội dung
-    -> mới có thể hoàn tất triển khai
+Identity accepted
+    + user has permission to request the operation
+    + AppProject/sync conditions allow it
+    + manifest source is accessible and renders
+    + principal on target cluster has API permissions
+    + Kubernetes accepts the payload
+    -> only then can deployment complete
 ```
 
-Không dùng dấu “đăng nhập thành công” để bỏ qua các bước sau, cũng không dùng “triển khai thất bại” làm kết luận rằng xác thực hỏng.
+Do not use "login succeeded" to skip subsequent steps, nor use "deployment failed" to conclude that authentication is broken.
 
-## 8. Thực hành cục bộ: có policy không có nghĩa đã tạo identity
+## 8. Local Practice: Having a Policy Does Not Mean Identities Exist
 
-Phần này sử dụng `argocd admin settings rbac validate` và `can` với file cục bộ. Các subject `alice`, `bob`, `carol` chỉ là chuỗi mô phỏng cho evaluator. Không cần tạo ba tài khoản thật, không cần token của họ và không áp dụng file lên cluster.
+This section uses `argocd admin settings rbac validate` and `can` against a local file. The subjects `alice`, `bob`, and `carol` are merely simulated strings for the evaluator. You do not need to create three real accounts, need their tokens, or apply the file to a cluster.
 
-Cần CLI Argo CD phù hợp phiên bản. Một số phiên bản vẫn khởi tạo Kubernetes client/config khi chạy nhóm lệnh admin settings dù policy được đọc từ file; nếu CLI yêu cầu kubeconfig hợp lệ, dùng cấu hình lab hiện có theo hướng dẫn phiên bản. Điều đó không biến kiểm tra file thành kiểm tra đăng nhập SSO hay một lệnh cấp quyền vào cluster.
+You need an Argo CD CLI matching your version. Some versions still initialize a Kubernetes client/config when running `admin settings` commands even when the policy is read from a file; if the CLI requires a valid kubeconfig, use your existing lab configuration per version guidance. That does not turn a file check into an SSO login check or a command granting cluster permissions.
 
-### 8.1. File policy dùng cho lab
+### 8.1. Policy file for the lab
 
-Lưu trong thư mục lab cục bộ, chẳng hạn `authz-lab-policy.yaml`:
+Save in a local lab directory, for example `authz-lab-policy.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -253,33 +253,33 @@ data:
     g, bob, role:lab-deployer
 ```
 
-Đây là file đầu vào evaluator, không phải một cấu hình yêu cầu triển khai. `role:lab-empty` không được cấp rule nào trong file, để không có quyền nền che mất kết quả ví dụ. Cố ý không dùng default role đọc rộng.
+This is an evaluator input file, not a deployment configuration request. `role:lab-empty` has no rules granted in the file, so no baseline permissions obscure the example results. A broad read default role is intentionally avoided.
 
-Từ policy, dự đoán trước:
+From the policy, predict in advance:
 
-| Subject | Yêu cầu | Kỳ vọng |
+| Subject | Request | Expected |
 |---|---|---|
-| `alice` | get `team-lab/demo` | Cho phép |
-| `alice` | sync `team-lab/demo` | Từ chối |
-| `bob` | get `team-lab/demo` | Cho phép |
-| `bob` | sync `team-lab/demo` | Cho phép |
-| `bob` | delete `team-lab/demo` | Từ chối |
-| `bob` | sync `other-team/demo` | Từ chối |
-| `carol` | get `team-lab/demo` | Từ chối |
+| `alice` | get `team-lab/demo` | Allow |
+| `alice` | sync `team-lab/demo` | Deny |
+| `bob` | get `team-lab/demo` | Allow |
+| `bob` | sync `team-lab/demo` | Allow |
+| `bob` | delete `team-lab/demo` | Deny |
+| `bob` | sync `other-team/demo` | Deny |
+| `carol` | get `team-lab/demo` | Deny |
 
-Đây là các quyết định phân quyền giả định khi subject đã được cung cấp cho evaluator. Chúng chưa chứng minh `alice`, `bob` hoặc `carol` có thể đăng nhập.
+These are hypothetical authorization decisions when the subject is supplied to the evaluator. They do not prove `alice`, `bob`, or `carol` can log in.
 
-### 8.2. Validate cú pháp
+### 8.2. Validate syntax
 
 ```bash
 argocd admin settings rbac validate --policy-file authz-lab-policy.yaml
 ```
 
-Kỳ vọng policy hợp lệ về cú pháp. Validate thành công không chứng minh quyền đúng yêu cầu nghiệp vụ; một rule wildcard quá rộng vẫn có thể là cú pháp hợp lệ. [Argo CD CLI: rbac validate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_validate/).
+Expect the policy to be syntactically valid. Validation success does not prove the permissions match business requirements; an overly broad wildcard rule can still be syntactically valid. [Argo CD CLI: rbac validate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_validate/).
 
-Luôn truyền `--policy-file` trong lab này. Không bỏ flag rồi vô tình đọc cấu hình của một cluster khác, và không apply file để “làm cho công cụ thấy policy”.
+Always pass `--policy-file` in this lab. Do not omit the flag and accidentally read another cluster's configuration, and do not apply the file "to make the tool see the policy."
 
-### 8.3. Kiểm tra các quyết định
+### 8.3. Check decisions
 
 ```bash
 argocd admin settings rbac can alice get applications team-lab/demo \
@@ -301,46 +301,46 @@ argocd admin settings rbac can carol get applications team-lab/demo \
   --policy-file authz-lab-policy.yaml --use-builtin-policy=false
 ```
 
-Thứ tự tham số là subject, action, resource và object. Việc tắt bổ sung built-in policy trong ví dụ giúp tập policy kiểm tra rõ ràng; nó chỉ là tùy chọn của evaluator, không tắt built-in roles của một Argo CD đang chạy. [Argo CD CLI: rbac can](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_can/).
+The argument order is subject, action, resource, and object. Disabling the inclusion of built-in policies in the example keeps the test policy set clear; it is only an evaluator option and does not disable built-in roles on a running Argo CD instance. [Argo CD CLI: rbac can](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_settings_rbac_can/).
 
-Đối chiếu kết quả `Yes`/`No` với bảng. Theo CLI hiện hành, trường hợp không được phép có thể trả exit code 1; đó là kết quả mong đợi của ca từ chối, không phải lý do để mở rộng quyền. Nếu chạy trong script có dừng khi exit code khác 0, phải xử lý riêng các ca dự kiến bị từ chối.
+Compare the `Yes`/`No` output against the table. In current CLI versions, denied cases may return exit code 1; that is the expected result for a deny case, not a reason to broaden permissions. If running in a script that stops on non-zero exit codes, handle expected-deny cases explicitly.
 
-### 8.4. Thay quyền mà không thay danh tính
+### 8.4. Changing permissions without changing identity
 
-Trong file lab, thêm rule cho reader sync riêng demo:
+In the lab file, add a rule allowing the reader to sync only demo:
 
 ```csv
 p, role:lab-reader, applications, sync, team-lab/demo, allow
 ```
 
-Validate và kiểm tra lại alice sync demo. Kết quả đổi sang cho phép theo policy, dù không có bước tạo tài khoản hay thay tên `alice`.
+Validate and re-check `alice` syncing `demo`. The result changes to allow per policy, even without creating an account or renaming `alice`.
 
-Sau đó kiểm tra alice sync một Application khác trong cùng project:
+Next, check `alice` syncing another Application in the same project:
 
 ```bash
 argocd admin settings rbac can alice sync applications team-lab/another-app \
   --policy-file authz-lab-policy.yaml --use-builtin-policy=false
 ```
 
-Kỳ vọng vẫn từ chối vì rule mới chỉ cho `team-lab/demo`. Bài tập cho thấy quyền gắn với action và object, không chỉ gắn với tên người dùng.
+Expect it to remain denied because the new rule only grants `team-lab/demo`. This exercise shows that permissions are bound to actions and objects, not just usernames.
 
-Khôi phục file về baseline sau khi ghi kết quả để tránh nhầm lẫn giữa các lần thử.
+Restore the file to the baseline after recording results to avoid confusion between runs.
 
-### 8.5. Giới hạn của lab
+### 8.5. Limitations of the lab
 
-Lab chứng minh cách một tập policy đánh giá các chuỗi subject/action/object. Nó không kiểm chứng:
+The lab demonstrates how a policy set evaluates subject/action/object strings. It does not verify that:
 
-- Người thật có thể đăng nhập hoặc nhận token hợp lệ.
-- SSO đang cung cấp đúng groups/scopes.
-- Policy cục bộ đang là policy được server áp dụng.
-- AppProject hoặc sync window cho phép triển khai.
-- Controller có quyền Kubernetes và workload triển khai thành công.
+- Real users can log in or obtain valid tokens.
+- SSO provides the right groups/scopes.
+- The local policy matches the policy enforced by the server.
+- AppProjects or sync windows allow deployment.
+- The controller has Kubernetes permissions and workloads deploy successfully.
 
-Những việc đó cần các bằng chứng khác. Không gọi một policy test `Yes` là bằng chứng triển khai thành công hoặc bằng chứng identity đã được xác thực.
+Those require other forms of evidence. Do not call a `Yes` policy test proof of successful deployment or proof of an authenticated identity.
 
-## 9. Đối chiếu read-only với một phiên thật nếu đã có môi trường lab
+## 9. Read-Only Cross-Check Against a Real Session If a Lab Environment Exists
 
-Phần này chỉ đọc thông tin và quyết định quyền của tài khoản đang đăng nhập. Không cần tạo user, cấp role mới hoặc thử xóa/sync một ứng dụng thật để xem có được phép không.
+This section only reads information and permission decisions for the currently logged-in account. There is no need to create users, grant new roles, or attempt to delete/sync a real application just to see whether it is allowed.
 
 ```bash
 ARGO_CONTEXT=training-argocd
@@ -354,71 +354,71 @@ argocd account can-i sync applications team-lab/demo \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-`get-user-info` giúp xem principal/claims mà luồng hiện tại nhận diện. `account can-i` hỏi quyết định quyền của tài khoản hiện tại. [Argo CD CLI: get-user-info](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_get-user-info/), [account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
+`get-user-info` shows the principal/claims identified by the current flow. `account can-i` queries permission decisions for the current account. [Argo CD CLI: get-user-info](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_get-user-info/), [account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
 
-Ghi lại server/context, subject, nhóm liên quan đã được phép chia sẻ, action và object kiểm tra. Nếu sử dụng biến môi trường token, lưu ý credentials thực tế của CLI có thể khác phiên UI; không in giá trị token ra terminal chỉ để nhận diện tài khoản.
+Record the server/context, subject, relevant groups permitted to be shared, and the action and object tested. If using a token environment variable, note that the CLI's actual credentials may differ from the UI session; do not print the token value to the terminal just to identify the account.
 
-Nếu chưa có phiên lab, dừng ở phần policy cục bộ. Không cần dùng token quản trị của người khác hoặc xin mở rộng quyền chỉ để hoàn thành bài phân biệt hai khái niệm.
+If no lab session is available, stop at the local policy section. Do not use someone else's admin token or request elevated permissions merely to complete the lesson comparing the two concepts.
 
-## 10. Chẩn đoán theo bằng chứng, không theo cảm giác “đã đăng nhập”
+## 10. Diagnose by Evidence, Not by a Feeling of "Already Logged In"
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Bằng chứng hữu ích |
+| Symptom | Hypothesis to check | Useful evidence |
 |---|---|---|
-| Login/SSO không hoàn tất | Luồng xác thực, redirect, issuer/client hoặc session | Thông điệp lỗi, cấu hình liên quan, log đã che credentials |
-| Token bị từ chối/hết hạn | Credentials không còn được chấp nhận | Phiên hiện tại, thời hạn/loại token và luồng xác thực đúng |
-| Đăng nhập được nhưng không thấy Application | get permission, object scope, default role hoặc group mapping | get-user-info, can-i, policy hiệu lực |
-| Xem được Application nhưng không sync được | Thiếu sync action hoặc điều kiện triển khai khác | can-i sync, lỗi cụ thể, project/window |
-| CLI và UI khác quyền | Khác server, context, subject hoặc claims của phiên | So sánh thông tin phiên ở từng luồng |
-| Người mới tự nhiên xem nhiều project | Default policy rộng, nhóm kế thừa hoặc anonymous access | policy.default, mappings, trạng thái xác thực |
-| RBAC cho sync nhưng sync báo Kubernetes Forbidden | Principal cluster đích thiếu quyền API | Lỗi verb/resource/namespace, credentials/impersonation của controller |
-| Đổi group ở IdP nhưng quyền chưa như mong đợi | Claims trong phiên hoặc cấu hình scope/mapping | Claims server thấy và luồng làm mới phiên phù hợp |
+| Login/SSO does not complete | Authentication flow, redirect, issuer/client, or session | Error message, relevant config, credential-redacted logs |
+| Token rejected/expired | Credentials no longer accepted | Current session, token expiry/type, and proper auth flow |
+| Logged in but cannot see Application | `get` permission, object scope, default role, or group mapping | `get-user-info`, `can-i`, effective policy |
+| Can view Application but cannot sync | Missing `sync` action or other deployment conditions | `can-i sync`, specific error, project/window |
+| CLI and UI have different permissions | Different server, context, subject, or session claims | Compare session info in each flow |
+| New users automatically see many projects | Broad default policy, inherited groups, or anonymous access | `policy.default`, mappings, authentication status |
+| RBAC allows sync but sync reports Kubernetes Forbidden | Target cluster principal lacks API permissions | Verb/resource/namespace error, controller credentials/impersonation |
+| Changed group in IdP but permissions not as expected | Session claims or scope/mapping config | Claims seen by server and proper session refresh flow |
 
-Mã HTTP 401 thường gợi ý credentials chưa được chấp nhận; HTTP 403 hoặc gRPC `PermissionDenied` thường gợi ý một quyết định từ chối. Nhưng proxy, luồng API và các lớp policy có thể làm biểu hiện khác nhau. Đọc thông điệp và xác định lớp từ chối, không chẩn đoán chỉ bằng một con số.
+HTTP 401 typically indicates credentials were not accepted; HTTP 403 or gRPC `PermissionDenied` typically indicates a denial decision. However, proxies, API flows, and policy layers can vary symptoms. Read the message and identify the rejecting layer rather than diagnosing from a single status code.
 
-Không chữa lỗi xác thực bằng một rule `allow` rộng. Không chữa lỗi quyền một Application bằng cách đổi mọi người thành admin. Cách sửa phải tương ứng với principal, action, object và lớp kiểm soát thật sự đang có vấn đề.
+Do not fix authentication errors with a broad `allow` rule. Do not fix single-Application permission errors by turning everyone into an admin. The fix must match the actual principal, action, object, and control layer at fault.
 
-## 11. Ba tình huống mẫu
+## 11. Three Sample Scenarios
 
-### Tình huống A: SSO thành công, chỉ thiếu group mapping
+### Scenario A: SSO succeeds, only group mapping is missing
 
-Người dùng được nhận diện đúng, nhưng claims không có nhóm mà policy triển khai đang dùng. Việc cần làm là kiểm tra IdP claim, scopes và mapping đúng giá trị. Không cần sửa quyền Kubernetes của controller vì yêu cầu còn chưa đến bước triển khai.
+The user is properly identified, but claims lack the group used by the deployment policy. What is needed is to check the IdP claim, scopes, and exact mapping value. There is no need to modify the controller's Kubernetes permissions because the request has not even reached the deployment step.
 
-Nếu quyết định nghiệp vụ là người đó chỉ được đọc, việc sync bị chặn là kết quả đúng. Một lỗi không nhất thiết tồn tại chỉ vì người dùng mong muốn hành động được phép.
+If the business decision is that the person should only have read access, blocking sync is the correct result. A bug does not necessarily exist simply because a user wants an action to be allowed.
 
-### Tình huống B: CI token hợp lệ nhưng không được xóa Application
+### Scenario B: Valid CI token cannot delete an Application
 
-Pipeline có role đọc/sync riêng một Application. Yêu cầu delete bị từ chối dù token còn hợp lệ. Đây là phân quyền hoạt động đúng theo thiết kế; phát hành lại token với cùng identity/role không tự tạo quyền delete.
+The pipeline has a read/sync role for a single Application. A delete request is denied even though the token is valid. This is authorization working as designed; re-issuing a token with the same identity/role will not magically create delete permissions.
 
-Nếu công việc thực sự cần xóa, xem xét bổ sung quyền đúng phạm vi và cách quản lý vòng đời, thay vì đổi sang token admin dùng chung.
+If the job truly needs to delete, evaluate adding scoped permissions and lifecycle management rather than switching to a shared admin token.
 
-### Tình huống C: Người dùng được sync nhưng controller không tạo được đối tượng
+### Scenario C: User can sync, but controller cannot create objects
 
-`account can-i sync` cho phép, Application nằm trong project đúng, nhưng operation báo service account/credentials triển khai không được create một loại tài nguyên. Cần kiểm tra quyền ở cluster đích và principal hiệu lực. Đây là một quyết định Kubernetes, không phải bằng chứng tài khoản người dùng chưa đăng nhập.
+`account can-i sync` returns allow, the Application is in the right project, yet the operation reports the deployment service account/credentials cannot create a resource type. Check permissions on the target cluster and the effective principal. This is a Kubernetes decision, not proof that the user account failed to log in.
 
-## 12. Tự kiểm tra hiểu biết
+## 12. Self-Check
 
-**1. Một token hợp lệ có bảo đảm người dùng được sync mọi Application không?**
+**1. Does a valid token guarantee a user can sync every Application?**
 
-Không. Cần policy cho action/object cụ thể và các điều kiện triển khai khác.
+No. A policy for the specific action/object and other deployment conditions are required.
 
-**2. Dòng `g, alice, role:reader` có tạo tài khoản alice không?**
+**2. Does the line `g, alice, role:reader` create the `alice` account?**
 
-Không. Nó là mapping trong policy. Identity phải được cung cấp qua luồng xác thực riêng khi dùng hệ thống thật.
+No. It is a policy mapping. The identity must be provided through a separate authentication flow when using a real system.
 
-**3. Một policy test cho bob sync trả Yes có chứng minh SSO nhóm của bob đúng không?**
+**3. Does a policy test returning `Yes` for `bob` sync prove that `bob`'s SSO groups are configured correctly?**
 
-Không. Evaluator đã được cung cấp subject; việc xác thực và claims thật là bài kiểm tra khác.
+No. The evaluator was supplied the subject directly; verifying real authentication and claims is a separate test.
 
-**4. Có kubeconfig cluster-admin có đồng nghĩa được quản trị Argo CD không?**
+**4. Does having a `cluster-admin` kubeconfig mean you can administer Argo CD?**
 
-Không tự động. Đó là credentials/luồng quyền khác, dù một số quyền Kubernetes có thể cho phép thay đổi chính cấu hình Argo CD nếu được cấp rộng; phải đánh giá phạm vi thực tế.
+Not automatically. Those are different credentials/permission flows, though certain Kubernetes permissions may allow modifying Argo CD's own configuration if granted broadly; the actual scope must be evaluated.
 
-**5. Vì sao không dùng admin để xác minh role đọc của một nhóm?**
+**5. Why not use `admin` to verify a group's read role?**
 
-Vì principal admin có quyền rộng có thể làm mọi ca thử đều đi qua, che mất lỗi mapping hoặc thiếu policy của nhóm cần kiểm tra.
+Because an admin principal has broad permissions that can make every test case pass, hiding mapping errors or missing policies for the group under test.
 
-**6. Người đã đăng nhập nhưng thiếu mapping riêng có chắc không có quyền không?**
+**6. Is a logged-in user without a dedicated mapping guaranteed to have no permissions?**
 
-Không. Còn default policy, nhóm, role kế thừa hoặc cấu hình khác phải được xét.
+No. Default policies, groups, inherited roles, or other configurations must still be evaluated.
 
-Khi đánh giá một yêu cầu, hãy tách rõ danh tính được chấp nhận, quyền trên thao tác và điều kiện triển khai thực tế. Cách phân tích này giúp cấp đúng quyền cần thiết và tìm đúng nguyên nhân khi đăng nhập hoặc đồng bộ không đạt kết quả mong muốn.
+When evaluating a request, clearly separate accepted identity, operation permissions, and actual deployment conditions. This analytical approach helps grant the exact permissions needed and pinpoint root causes when login or synchronization does not achieve the expected outcome.

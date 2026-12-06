@@ -1,94 +1,94 @@
-# Lựa chọn khóa nghiệp vụ và khóa thay thế trong JPA
+# Choosing Business Keys and Surrogate Keys in JPA
 
-Khi ánh xạ một thực thể Java vào cơ sở dữ liệu quan hệ bằng Jakarta Persistence (JPA), một trong những quyết định nền tảng là **định danh bản ghi bằng giá trị có ý nghĩa nghiệp vụ hay bằng một giá trị do hệ thống tạo ra**. Quyết định này ảnh hưởng đến khóa chính, quan hệ giữa các bảng, cách sinh khóa, khả năng thay đổi dữ liệu, xử lý đồng thời và thiết kế API.
+When mapping a Java entity to a relational database using Jakarta Persistence (JPA), one of the foundational decisions is **identifying a record by a value with business meaning or by a system-generated value**. This decision affects the primary key, table relationships, key generation, data mutability, concurrency handling, and API design.
 
-Ví dụ, một sản phẩm có mã `SKU = "BOOK-JPA-001"` và một tài khoản có địa chỉ email `buyer@example.com`. Cả hai giá trị có vẻ dùng để tìm kiếm và phân biệt đối tượng. Nhưng nếu cửa hàng đổi chính sách đặt SKU hoặc khách hàng đổi email, bản ghi cũ có còn là cùng sản phẩm và cùng khách hàng không? Trong phần lớn trường hợp, câu trả lời là **có**. Vì vậy, một giá trị dùng để tìm kiếm theo nghiệp vụ chưa chắc phù hợp làm khóa chính lâu dài.
+For example, a product has `SKU = "BOOK-JPA-001"` and an account has the email address `buyer@example.com`. Both values appear to be used for searching and distinguishing objects. However, if the store changes its SKU naming policy or the customer changes their email, is the old record still the same product and the same customer? In most cases, the answer is **yes**. Therefore, a value used for business lookup is not necessarily suitable as a long-term primary key.
 
-JPA hỗ trợ cả **khóa nghiệp vụ (business key/natural key)** và **khóa thay thế (surrogate key)**. Điều quan trọng là chọn đúng theo tính chất của miền nghiệp vụ, đồng thời hiểu rõ sự khác nhau giữa **danh tính của entity** và **quy tắc duy nhất của dữ liệu**.
+JPA supports both **business keys (natural keys)** and **surrogate keys**. The important thing is choosing the right one based on the nature of the business domain, while understanding the difference between **entity identity** and **data uniqueness rules**.
 
-## 1. Các khái niệm định danh cần phân biệt
+## 1. Identifier Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Khóa ứng viên (*candidate key*) | Tập thuộc tính tối thiểu có thể xác định duy nhất một hàng theo quy tắc dữ liệu | Số đăng ký công ty trong một hệ thống có phạm vi rõ ràng |
-| Khóa chính (*primary key, PK*) | Khóa được chọn làm định danh chính của hàng, có ràng buộc PK trong database | `customer_id` |
-| Khóa nghiệp vụ (*business/natural key*) | Giá trị hoặc tập giá trị xuất phát từ khái niệm nghiệp vụ và dùng để nhận diện đối tượng | `(tenant_id, customer_code)` |
-| Khóa thay thế (*surrogate key*) | Giá trị định danh do hệ thống cấp, không mang ý nghĩa nghiệp vụ trực tiếp | `id = 851203` hoặc một UUID |
-| Khóa thay thế theo nghĩa *alternate key* | Khóa ứng viên duy nhất nhưng không được chọn làm PK | `UNIQUE(tenant_id, customer_code)` khi PK là `id` |
-| Khóa ngoại (*foreign key, FK*) | Cột hoặc nhóm cột tham chiếu khóa được DB cho phép ở bảng khác | `order.customer_id → customers.id` |
-| Khóa ghép (*composite key*) | Khóa gồm nhiều thuộc tính | `(order_id, line_number)` |
+| Candidate key | Minimal set of attributes that can uniquely identify a row according to data rules | Company registration number within a clearly scoped system |
+| Primary key (PK) | Key chosen as the main identifier of a row, with a PK constraint in the database | `customer_id` |
+| Business/natural key | Value or set of values derived from a business concept and used to identify an object | `(tenant_id, customer_code)` |
+| Surrogate key | Identifier value issued by the system, carrying no direct business meaning | `id = 851203` or a UUID |
+| Alternate key | Candidate key that is unique but not chosen as the PK | `UNIQUE(tenant_id, customer_code)` when PK is `id` |
+| Foreign key (FK) | Column or group of columns referencing a key allowed by the DB in another table | `order.customer_id → customers.id` |
+| Composite key | Key consisting of multiple attributes | `(order_id, line_number)` |
 
-Trong bài, **surrogate key** được dịch là *khóa thay thế* để phân biệt với *khóa nghiệp vụ*. Khi dùng thuật ngữ “khóa thay thế” trong nhóm dự án, nên nói rõ nghĩa này vì một số tài liệu dịch *alternate key* cũng bằng cụm từ gần giống. Một khóa nghiệp vụ vẫn có thể là **alternate key có ràng buộc UNIQUE** dù không được chọn làm primary key.
+In this lesson, **surrogate key** is distinguished from *business key*. When using these terms in a project team, it is good practice to clarify this distinction because some sources use similar phrasing for *alternate key*. A business key can still be an **alternate key with a UNIQUE constraint** even if it is not chosen as the primary key.
 
-### Danh tính khác với thuộc tính mô tả
+### Identity Differs from Descriptive Attributes
 
-Giả sử khách hàng đã đăng ký với email `an@example.com`, sau đó đổi thành `an.new@example.com`. Hệ thống cần bảo toàn đơn hàng, địa chỉ giao hàng và lịch sử thanh toán của **cùng một người dùng**. Nếu email là PK, một thay đổi hồ sơ trở thành thay đổi định danh. Nếu PK là `customer_id` bất biến, email chỉ là thuộc tính nghiệp vụ có thể cập nhật.
+Suppose a customer registered with the email `an@example.com`, and later changed it to `an.new@example.com`. The system needs to preserve the orders, shipping addresses, and payment history of **the same user**. If email is the PK, a profile change becomes an identity change. If the PK is an immutable `customer_id`, email is just a business attribute that can be updated.
 
-**Khóa chính nhằm trả lời “đây là bản ghi nào?”; khóa nghiệp vụ thường trả lời “nghiệp vụ nhận diện hoặc tra cứu đối tượng này bằng tiêu chí gì?”.** Hai câu hỏi có thể có cùng đáp án trong một miền dữ liệu ổn định, nhưng không nên mặc định điều đó.
+**A primary key answers "which record is this?"; a business key usually answers "by what criteria does the business identify or look up this object?".** Both questions may have the same answer in a stable data domain, but that should not be assumed by default.
 
-## 2. JPA sử dụng khóa chính để làm gì?
+## 2. What Does JPA Use the Primary Key For?
 
-Theo mô hình Jakarta Persistence, mỗi entity phải có định danh được mô tả qua `@Id`, `@EmbeddedId` hoặc các cách khai báo khóa phù hợp. Giá trị định danh là cơ sở để provider nhận biết một entity trong **persistence context**.
+According to the Jakarta Persistence model, every entity must have an identifier described via `@Id`, `@EmbeddedId`, or other appropriate key declarations. The identifier value is the basis for the provider to recognize an entity in the **persistence context**.
 
 ~~~java
 Customer a = em.find(Customer.class, 42L);
 Customer b = em.find(Customer.class, 42L);
 
 System.out.println(a == b);
-// Trong cùng persistence context, cùng kiểu entity và cùng khóa
-// thường được đại diện bởi cùng instance managed.
+// Within the same persistence context, the same entity type and the same key
+// are typically represented by the same managed instance.
 ~~~
 
-Khi ánh xạ khóa chính bằng `@Id`, JPA cung cấp một danh tính nhất quán cho thao tác `find`, `merge`, `remove`, liên kết entity và theo dõi thay đổi. Nhưng cần tách biệt:
+When mapping a primary key with `@Id`, JPA provides a consistent identity for `find`, `merge`, `remove`, entity associations, and change tracking. However, we must separate:
 
-- **JPA identity:** loại entity + giá trị khóa chính trong persistence context.
-- **Database primary key:** một ràng buộc vật lý trên bảng để xác định duy nhất hàng.
-- **Java object identity:** toán tử `==` so sánh hai tham chiếu object.
-- **Java object equality:** `equals()` là hợp đồng do lập trình viên thiết kế; JPA không tự đồng nhất nó với PK trong mọi ngữ cảnh.
+- **JPA identity:** entity type + primary key value in the persistence context.
+- **Database primary key:** a physical constraint on the table to uniquely identify rows.
+- **Java object identity:** the `==` operator comparing two object references.
+- **Java object equality:** `equals()` is a contract designed by the developer; JPA does not automatically equate it with the PK in every context.
 
-Trong ví dụ quản lý danh tính, `Customer.class` và `42L` cùng góp phần tạo nên danh tính JPA. Không nên suy ra rằng hai object detached cùng ID luôn có cùng tham chiếu Java hoặc mặc nhiên có `equals() == true`.
+In the identity management example, `Customer.class` and `42L` together form the JPA identity. One should not infer that two detached objects with the same ID always have the same Java reference or inherently have `equals() == true`.
 
-## 3. Khóa nghiệp vụ: giá trị có ý nghĩa trong domain
+## 3. Business Keys: Domain-Meaningful Values
 
-Khóa nghiệp vụ xuất phát từ quy tắc xác định đối tượng của tổ chức. Ví dụ:
+A business key originates from the organization's rules for identifying objects. For example:
 
-- Mã ISO của một quốc gia trong tập danh mục áp dụng một tiêu chuẩn cụ thể.
-- Mã sản phẩm nội bộ nếu tổ chức cam kết mỗi mã tồn tại duy nhất và không đổi trong suốt vòng đời.
-- Số tài khoản trong phạm vi một ngân hàng, kèm mã ngân hàng nếu tính duy nhất chỉ có hiệu lực trong từng ngân hàng.
-- Mã sinh viên trong phạm vi một trường, kèm định danh trường khi quản lý nhiều đơn vị.
-- `(tenant_id, invoice_number)` khi số hóa đơn chỉ duy nhất theo từng khách thuê hệ thống.
+- The ISO code of a country in a catalog applying a specific standard.
+- An internal product code if the organization commits that each code exists uniquely and never changes throughout its lifecycle.
+- An account number within a bank, accompanied by the bank code if uniqueness is only valid per bank.
+- A student ID within a school, accompanied by the school identifier when managing multiple institutions.
+- `(tenant_id, invoice_number)` when invoice numbers are only unique per system tenant.
 
-Một khóa nghiệp vụ hợp lệ phải được xét trong **phạm vi của nó**. Ví dụ `invoice_number = "INV-001"` không nhất thiết là duy nhất toàn hệ thống. Hai công ty khác nhau có thể cùng sử dụng số này. Nếu hệ thống phục vụ nhiều công ty, khóa ứng viên có thể là `(company_id, invoice_number)`.
+A valid business key must be considered within **its scope**. For example, `invoice_number = "INV-001"` is not necessarily globally unique. Two different companies can use the same number. If the system serves multiple companies, the candidate key may be `(company_id, invoice_number)`.
 
-### Đặc điểm của khóa nghiệp vụ tốt
+### Characteristics of a Good Business Key
 
-1. **Duy nhất:** không có hai đối tượng hợp lệ dùng cùng giá trị trong phạm vi đã định.
-2. **Ổn định:** giá trị không bị đổi vì chỉnh sửa tên, định dạng hoặc quy trình vận hành thông thường.
-3. **Có sẵn ở thời điểm tạo:** không cần chờ nhiều bước xử lý mới xác định được khóa.
-4. **Không được tái sử dụng sai nghĩa:** một mã cũ không bị cấp lại cho đối tượng hoàn toàn khác nếu lịch sử còn tham chiếu tới mã đó.
-5. **Có quy tắc so sánh rõ:** chữ hoa/thường, khoảng trắng, Unicode, dấu tiếng Việt, mã quốc gia và định dạng được chuẩn hóa nhất quán.
-6. **Có giới hạn phạm vi xác định:** biết rõ tính duy nhất áp dụng toàn hệ thống, theo tenant, theo năm hay theo một hệ thống bên ngoài.
+1. **Unique:** no two valid objects share the same value within the defined scope.
+2. **Stable:** the value does not change due to edits in name, format, or normal operational workflows.
+3. **Available at creation time:** no need to wait for multiple processing steps to determine the key.
+4. **Never reused with a different meaning:** an old code is not reassigned to a completely different object if history still references that code.
+5. **Clear comparison rules:** uppercase/lowercase, whitespace, Unicode, Vietnamese diacritics, country codes, and formatting are normalized consistently.
+6. **Well-defined scope boundaries:** clear knowledge of whether uniqueness applies system-wide, per tenant, per year, or per external system.
 
-Nếu thiếu một trong những tính chất này, việc chọn khóa nghiệp vụ làm PK có thể tạo ra chi phí cao khi yêu cầu thay đổi.
+If any of these properties is missing, choosing a business key as the PK can incur high costs when requirements change.
 
-### Những giá trị tưởng ổn định nhưng thường thay đổi
+### Values That Seem Stable but Often Change
 
-| Giá trị | Vì sao có rủi ro khi làm PK? |
+| Value | Why is it risky as a PK? |
 | --- | --- |
-| Email | Người dùng đổi email; email có thể dùng chung hoặc thay đổi chính sách xác thực |
-| Số điện thoại | Đổi số, chuyển chủ, tái cấp số và vấn đề mã quốc gia |
-| Tên đăng nhập | Có thể cho phép đổi tên; quy tắc không phân biệt hoa/thường có thể thay đổi |
-| Mã SKU | Nhà cung cấp thay chuẩn mã, gộp SKU hoặc đổi danh mục |
-| Biển số xe | Có thể đổi, phụ thuộc khu vực và lịch sử đăng ký |
-| Mã nhân viên | Có thể thay khi sát nhập công ty, chuyển đơn vị hoặc nhập dữ liệu cũ |
-| Số hóa đơn | Có thể chỉ duy nhất theo đơn vị phát hành, năm hoặc chuỗi |
-| Mã do hệ thống bên ngoài cấp | Đối tác có thể đổi định dạng hoặc hủy/tái cấp mã |
+| Email | Users change emails; emails may be shared or authentication policies may change |
+| Phone number | Number changes, ownership transfers, number recycling, and country code issues |
+| Username | Name changes may be allowed; case-insensitivity rules may change |
+| SKU code | Suppliers change code standards, merge SKUs, or reorganize categories |
+| License plate | Can change, depends on region and registration history |
+| Employee code | May change during company mergers, unit transfers, or legacy data imports |
+| Invoice number | May only be unique per issuing unit, year, or sequence |
+| External system code | Partners may change formats or cancel/reassign codes |
 
-Không phải mọi giá trị trên đều **không thể** làm PK. Vấn đề là phải xác minh tính chất của chúng theo quy tắc nghiệp vụ có thể duy trì lâu dài, chứ không chỉ dựa trên dữ liệu mẫu hiện tại.
+Not all of the values above are **impossible** to use as a PK. The point is that their properties must be verified against business rules sustainable over the long term, not just based on current sample data.
 
-## 4. Khóa thay thế: danh tính do hệ thống cấp
+## 4. Surrogate Keys: System-Issued Identity
 
-**Surrogate key** là giá trị được cấp cho mục đích định danh bản ghi, thường không mang thông tin nghiệp vụ:
+A **surrogate key** is a value issued for the purpose of identifying a record, typically carrying no business information:
 
 ~~~text
 customers
@@ -98,55 +98,56 @@ id       tenant_id    customer_code   email
 1001     7            CUS-001         an@example.com
 1002     7            CUS-002         binh@example.com
 1003     9            CUS-001         chi@example.com
+-----------------------------------------------------------
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- `id` là surrogate PK, duy nhất cho mọi hàng của bảng.
-- `(tenant_id, customer_code)` là khóa nghiệp vụ duy nhất **trong từng tenant**.
-- Mã `CUS-001` có thể lặp lại ở tenant 7 và tenant 9.
-- Các bảng liên quan có thể tham chiếu `customers.id` bằng FK một cột.
+- `id` is the surrogate PK, unique for every row in the table.
+- `(tenant_id, customer_code)` is the unique business key **within each tenant**.
+- The code `CUS-001` can repeat in tenant 7 and tenant 9.
+- Related tables can reference `customers.id` using a single-column FK.
 
-Surrogate key thường được cấp bằng sequence, identity column, UUID hoặc cơ chế cấp định danh khác. Điểm mấu chốt không phải dùng số hay chuỗi, mà là **giá trị không đổi theo nội dung nghiệp vụ của đối tượng**.
+Surrogate keys are typically issued via a sequence, identity column, UUID, or other identifier-generation mechanism. The key point is not whether numbers or strings are used, but that **the value does not change with the object's business content**.
 
-### Ưu điểm của surrogate PK
+### Advantages of a Surrogate PK
 
-- Định danh ổn định khi tên, email, mã khách hàng hoặc quy tắc kinh doanh thay đổi.
-- Dễ tạo khóa ngoại nhỏ, đặc biệt khi surrogate là số nguyên.
-- Hạn chế lan truyền dữ liệu có ý nghĩa nghiệp vụ hoặc nhạy cảm sang các bảng con.
-- Dễ biểu diễn một entity có nhiều mã từ các hệ thống tích hợp khác nhau.
-- Hạn chế phải cập nhật hàng loạt khóa ngoại khi tổ chức đổi mã nghiệp vụ.
-- Có thể cấp định danh ngay cả khi chưa nhận được mã từ đối tác.
+- Stable identity when names, emails, customer codes, or business rules change.
+- Easy to create compact foreign keys, especially when the surrogate is an integer.
+- Limits propagating business-meaningful or sensitive data into child tables.
+- Easy to represent an entity that has multiple codes from different integrated systems.
+- Avoids bulk foreign key updates when the organization changes business codes.
+- Can assign an identity even before receiving a code from a partner.
 
-### Giới hạn của surrogate PK
+### Limitations of a Surrogate PK
 
-- **Không tự bảo đảm dữ liệu nghiệp vụ duy nhất.** Nếu quên unique constraint, hai hàng vẫn có thể cùng mã khách hàng hoặc mã ngoài.
-- Thêm một cột và thường thêm index so với khóa nghiệp vụ được chọn làm PK trực tiếp.
-- Cần truy vấn thêm qua khóa nghiệp vụ khi người dùng chỉ biết mã ngoài.
-- Chiến lược sinh ID có thể ảnh hưởng hiệu năng insert và cách ứng dụng phân tán cấp mã.
-- Surrogate ID là định danh kỹ thuật, không tự đồng nghĩa với quyền được xem/sửa bản ghi.
+- **Does not automatically guarantee unique business data.** If you forget a unique constraint, two rows can still share the same customer code or external code.
+- Adds an extra column and usually an index compared to using the business key directly as the PK.
+- Requires an additional query by business key when users only know the external code.
+- The ID generation strategy can affect insert performance and how distributed applications allocate codes.
+- A surrogate ID is a technical identifier and does not automatically imply permission to view/edit a record.
 
-Nhiều hệ thống phù hợp với mô hình kết hợp: **surrogate key làm PK, business key được ràng buộc UNIQUE**.
+Many systems fit a hybrid model: **surrogate key as PK, business key constrained with UNIQUE**.
 
-## 5. Bảng so sánh hai chiến lược
+## 5. Comparison Table of the Two Strategies
 
-| Tiêu chí | Khóa nghiệp vụ làm PK | Khóa thay thế làm PK |
+| Criterion | Business Key as PK | Surrogate Key as PK |
 | --- | --- | --- |
-| Ý nghĩa | Định danh phản ánh nghiệp vụ | Định danh chỉ có ý nghĩa kỹ thuật |
-| Nguồn giá trị | Quy tắc nghiệp vụ/đối tác/người dùng | Hệ thống tạo hoặc phân phối |
-| Nguy cơ thay đổi | Phụ thuộc chính sách nghiệp vụ | Thấp nếu thiết kế ID bất biến |
-| Khóa ngoại | Có thể dài hoặc nhiều cột | Thường một cột đơn giản |
-| Người dùng nhận biết | Có thể đọc và trao đổi trực tiếp | Thường không có ý nghĩa với người dùng |
-| Tích hợp bên ngoài | Có thể phải xử lý đổi mã của nguồn | Có thể lưu nhiều mã ngoài như thuộc tính |
-| Chống trùng nghiệp vụ | PK chỉ chặn trùng theo giá trị PK đã chọn | Cần thêm UNIQUE cho business key |
-| Độ đơn giản mô hình | Có lợi nếu business key thật sự đơn giản, bất biến | Có lợi khi domain biến đổi hoặc nhiều nguồn dữ liệu |
-| Kế thừa quy tắc định danh qua hệ thống | Dễ phụ thuộc mạnh vào một mã nghiệp vụ | Có thể tách ID nội bộ khỏi mã tích hợp |
+| Meaning | Identity reflects business domain | Identity has only technical meaning |
+| Value source | Business rules / partners / users | System-generated or distributed |
+| Risk of change | Depends on business policy | Low if ID is designed as immutable |
+| Foreign keys | Can be wide or multi-column | Usually a simple single column |
+| User recognition | Readable and directly communicable | Usually meaningless to end users |
+| External integration | May require handling source code changes | Can store multiple external codes as attributes |
+| Business duplicate prevention | PK only blocks duplicates on the chosen PK value | Needs additional UNIQUE constraint for the business key |
+| Model simplicity | Advantageous if the business key is truly simple and immutable | Advantageous when the domain evolves or has multiple data sources |
+| Cross-system identity coupling | Easily coupled tightly to one business code | Can decouple internal ID from integration codes |
 
-Lựa chọn không có đáp án đúng cho mọi bảng. Ví dụ bảng danh mục quốc gia theo chuẩn ISO có mã hai ký tự ổn định trong phạm vi nghiệp vụ có thể dùng mã làm PK. Nhưng bảng tài khoản khách hàng thường cần định danh bền vững độc lập với email và số điện thoại.
+The choice has no single right answer for every table. For example, a country catalog table using ISO standard two-letter codes that are stable within the business scope can use the code as its PK. However, a customer account table usually needs a durable identity independent of email and phone number.
 
-## 6. Ví dụ JPA: dùng khóa nghiệp vụ trực tiếp làm `@Id`
+## 6. JPA Example: Using a Business Key Directly as `@Id`
 
-Giả sử ứng dụng có bảng mã đơn vị tiền tệ trong tập dữ liệu nhỏ, quản lý theo mã ba ký tự và yêu cầu nghiệp vụ không cho sửa mã sau khi tạo. Mã là một lựa chọn có cơ sở làm natural PK.
+Suppose an application has a currency code table in a small dataset, managed by a three-character code, and business rules forbid modifying the code after creation. The code is a justified choice as a natural PK.
 
 ~~~java
 package com.example.persistence;
@@ -168,7 +169,7 @@ public class CurrencyInfo {
     private String displayName;
 
     protected CurrencyInfo() {
-        // JPA yêu cầu constructor không tham số phù hợp.
+        // JPA requires an appropriate no-arg constructor.
     }
 
     public CurrencyInfo(String code, String displayName) {
@@ -186,13 +187,13 @@ public class CurrencyInfo {
 }
 ~~~
 
-Vì `@Id` nằm trên field nên mapping dùng **field access**. Các hàng được định danh bằng mã như `VND` hoặc `USD`:
+Because `@Id` is placed on the field, the mapping uses **field access**. Rows are identified by codes such as `VND` or `USD`:
 
 ~~~java
 CurrencyInfo vnd = em.find(CurrencyInfo.class, "VND");
 ~~~
 
-DDL minh họa:
+Illustrative DDL:
 
 ~~~sql
 CREATE TABLE currencies (
@@ -201,22 +202,22 @@ CREATE TABLE currencies (
 );
 ~~~
 
-**Điểm quan trọng:** trường `code` được ứng dụng gán trước khi `persist`. Không có lý do dùng `@GeneratedValue` cho một mã do nghiệp vụ quyết định. `updatable = false` là metadata ánh xạ yêu cầu provider không đưa cột này vào UPDATE thường xuyên; nó **không** thay thế cơ chế bảo vệ bất biến bằng ứng dụng và database.
+**Important point:** the `code` field is assigned by the application before `persist`. There is no reason to use `@GeneratedValue` for a code determined by business rules. `updatable = false` is mapping metadata instructing the provider not to include this column in regular UPDATE statements; it does **not** replace immutability enforcement by the application and database.
 
-Nếu mai sau mã chuẩn được đổi hoặc tổ chức cho phép nhập một mã thay thế, cần xem xét chính sách chuyển đổi và FK. Ngay cả mã danh mục cũng không mặc nhiên bất biến mãi mãi.
+If standard codes are later changed or the organization allows entering a replacement code, migration policies and FKs must be considered. Even catalog codes are not inherently immutable forever.
 
-## 7. Ví dụ JPA: surrogate PK và business key duy nhất
+## 7. JPA Example: Surrogate PK and Unique Business Key
 
-Trong ứng dụng quản lý khách hàng nhiều tenant, một khách hàng có:
+In a multi-tenant customer management application, a customer has:
 
-- `id`: định danh nội bộ, không đổi.
-- `tenantId`: tenant sở hữu.
-- `customerCode`: mã khách hàng duy nhất trong tenant.
-- `email`: thông tin liên hệ có thể thay đổi.
+- `id`: internal identifier, immutable.
+- `tenantId`: owning tenant.
+- `customerCode`: customer code unique within the tenant.
+- `email`: contact information that can change.
 
-Đây là thiết kế thường dễ bảo trì khi mã khách hàng có thể được thay đổi theo quy trình nghiệp vụ.
+This is a design that is usually easier to maintain when customer codes can be changed according to business workflows.
 
-### 7.1. Định nghĩa entity
+### 7.1. Entity Definition
 
 ~~~java
 package com.example.persistence;
@@ -287,9 +288,9 @@ public class Customer {
 }
 ~~~
 
-Trong entity này, `@GeneratedValue(strategy = GenerationType.IDENTITY)` yêu cầu sinh surrogate ID theo cơ chế identity do database/provider hỗ trợ. Annotation `@UniqueConstraint` biểu diễn metadata rằng tổ hợp `(tenant_id, customer_code)` phải duy nhất khi sinh schema. **Database đang sử dụng phải thực sự có unique constraint tương ứng**; annotation không tự đảm bảo schema đã triển khai được cập nhật.
+In this entity, `@GeneratedValue(strategy = GenerationType.IDENTITY)` requests generating a surrogate ID via the identity mechanism supported by the database/provider. The `@UniqueConstraint` annotation expresses metadata that the combination `(tenant_id, customer_code)` must be unique during schema generation. **The running database must actually have the corresponding unique constraint**; the annotation alone does not ensure an already deployed schema is updated.
 
-### 7.2. DDL tương ứng trong PostgreSQL
+### 7.2. Corresponding DDL in PostgreSQL
 
 ~~~sql
 CREATE TABLE customers (
@@ -302,7 +303,7 @@ CREATE TABLE customers (
 );
 ~~~
 
-Để tìm khách hàng theo mã nghiệp vụ:
+To find a customer by business code:
 
 ~~~java
 Customer customer = em.createQuery(
@@ -315,22 +316,22 @@ Customer customer = em.createQuery(
     .getSingleResult();
 ~~~
 
-`getSingleResult()` ném exception nếu không tìm thấy hoặc nếu kết quả không đúng kỳ vọng. Ứng dụng thực tế cần xử lý trường hợp không tồn tại theo giao thức nghiệp vụ; uniqueness ở database giúp loại bỏ nhiều kết quả cho tổ hợp khóa đã xác định.
+`getSingleResult()` throws an exception if no result is found or if the result does not match expectations. Real-world applications must handle the not-found case according to business protocols; database uniqueness helps eliminate multiple results for the specified key combination.
 
-### 7.3. Tại sao vẫn phải giữ unique constraint?
+### 7.3. Why Must the Unique Constraint Still Be Kept?
 
-Nếu chỉ dùng `id` làm PK, database vẫn có thể nhận hai hàng:
+If only `id` is used as the PK, the database can still accept two rows:
 
 ~~~text
 id=1001, tenant_id=7, customer_code=CUS-001
 id=1004, tenant_id=7, customer_code=CUS-001
 ~~~
 
-Hai hàng có hai surrogate ID khác nhau, nên primary key **không phát hiện trùng mã khách hàng**. Unique constraint trên `(tenant_id, customer_code)` mới thể hiện quy tắc nghiệp vụ. Đây là khác biệt quan trọng nhất khi dùng surrogate PK: **khóa kỹ thuật không thay thế kiểm soát trùng nghiệp vụ**.
+The two rows have two different surrogate IDs, so the primary key **does not detect duplicate customer codes**. The unique constraint on `(tenant_id, customer_code)` is what enforces the business rule. This is the most important difference when using a surrogate PK: **a technical key does not replace business duplicate control**.
 
-## 8. Khóa ngoại và chi phí của việc đổi mã nghiệp vụ
+## 8. Foreign Keys and the Cost of Changing Business Codes
 
-Giả sử khách hàng có nhiều đơn hàng. Khi dùng surrogate PK, quan hệ JPA có thể viết:
+Suppose a customer has many orders. When using a surrogate PK, the JPA association can be written as:
 
 ~~~java
 package com.example.persistence;
@@ -365,7 +366,7 @@ public class SalesOrder {
 }
 ~~~
 
-DDL minh họa:
+Illustrative DDL:
 
 ~~~sql
 CREATE TABLE sales_orders (
@@ -376,28 +377,28 @@ CREATE TABLE sales_orders (
 );
 ~~~
 
-Nếu khách hàng đổi mã từ `CUS-001` thành `CUS-NEW-001`, chỉ cột `customers.customer_code` cần đổi; `sales_orders.customer_id` vẫn tham chiếu cùng khách hàng.
+If the customer changes their code from `CUS-001` to `CUS-NEW-001`, only the `customers.customer_code` column needs to change; `sales_orders.customer_id` still references the same customer.
 
-Nếu PK là chuỗi mã nghiệp vụ và các bảng con tham chiếu trực tiếp mã đó, việc đổi mã có thể đòi hỏi:
+If the PK were a business code string and child tables directly referenced that code, changing the code could require:
 
-- Cập nhật khóa ngoại trên nhiều bảng hoặc cấu hình `ON UPDATE CASCADE` phù hợp.
-- Xem xét tác động đến index, lịch sử, hệ thống đồng bộ và API.
-- Xử lý transaction khi cập nhật nhiều quan hệ.
-- Tránh ảnh hưởng bởi dữ liệu ngoài hệ thống còn lưu mã cũ.
+- Updating foreign keys across multiple tables or configuring an appropriate `ON UPDATE CASCADE`.
+- Reviewing impacts on indexes, history, synchronization systems, and APIs.
+- Handling transactions when updating multiple relationships.
+- Avoiding disruption from external data still holding the old code.
 
-Khóa thay thế giảm sự phụ thuộc này, nhưng **không tự giải quyết yêu cầu cách ly tenant**. Ở hệ thống đa tenant, truy vấn phải lọc tenant đúng cách; nếu muốn database chặn tham chiếu chéo tenant bằng cấu trúc FK, có thể cần đưa `tenant_id` vào khóa duy nhất và khóa ngoại ghép hoặc áp dụng mô hình schema/row-level security phù hợp.
+Surrogate keys reduce this coupling, but **do not automatically solve tenant isolation requirements**. In multi-tenant systems, queries must filter by tenant properly; if you want the database to prevent cross-tenant references via FK structure, you may need to include `tenant_id` in unique keys and composite foreign keys or apply an appropriate schema/row-level security model.
 
-## 9. Các chiến lược sinh surrogate key trong JPA
+## 9. Surrogate Key Generation Strategies in JPA
 
-JPA định nghĩa `@GeneratedValue` để yêu cầu provider sinh giá trị định danh theo chiến lược phù hợp. Điều này **chỉ áp dụng cho việc cấp ID**, không tự làm cho khóa đó trở thành business key.
+JPA defines `@GeneratedValue` to instruct the provider to generate an identifier value using an appropriate strategy. This **only applies to ID allocation**, and does not turn that key into a business key.
 
-| Chiến lược | Cách hiểu | Điểm cân nhắc |
+| Strategy | Concept | Considerations |
 | --- | --- | --- |
-| `GenerationType.IDENTITY` | Database sinh ID khi INSERT vào cột identity | Đơn giản; thời điểm có ID và batching chịu ảnh hưởng provider/DBMS |
-| `GenerationType.SEQUENCE` | Lấy ID từ sequence | Có thể cấp trước INSERT và tối ưu phân bổ theo block; cần sequence phù hợp |
-| `GenerationType.TABLE` | Dùng bảng đặc biệt để cấp ID | Di động ở một số môi trường nhưng có nguy cơ contention |
-| `GenerationType.AUTO` | Để provider chọn chiến lược | Hành vi phụ thuộc provider và dialect |
-| `GenerationType.UUID` | Yêu cầu sinh UUID theo hỗ trợ của chuẩn hiện đại | Cần phiên bản Jakarta Persistence/provider hỗ trợ; cân nhắc kiểu cột và index |
+| `GenerationType.IDENTITY` | Database generates ID on INSERT into an identity column | Simple; timing of ID availability and batching depend on provider/DBMS |
+| `GenerationType.SEQUENCE` | Retrieves ID from a sequence | Can allocate before INSERT and optimize block allocation; requires an appropriate sequence |
+| `GenerationType.TABLE` | Uses a special table to issue IDs | Portable in some environments but carries contention risks |
+| `GenerationType.AUTO` | Lets the provider choose the strategy | Behavior depends on provider and dialect |
+| `GenerationType.UUID` | Requests UUID generation as supported by modern specs | Requires a supporting Jakarta Persistence/provider version; consider column type and indexing |
 
 ### 9.1. SEQUENCE
 
@@ -413,11 +414,11 @@ JPA định nghĩa `@GeneratedValue` để yêu cầu provider sinh giá trị �
 private Long id;
 ~~~
 
-Trên DBMS hỗ trợ sequence, có thể cấp ID trước khi INSERT. `allocationSize` cho phép provider lấy một nhóm ID để giảm số lần gọi sequence theo cơ chế triển khai; cần đồng bộ cấu hình với sequence vật lý và chiến lược tối ưu của provider. **ID bị nhảy số là điều bình thường** do rollback, cache, phân bổ theo nhóm hoặc transaction bị hủy. Không dùng surrogate ID làm số thứ tự nghiệp vụ yêu cầu liên tục.
+On a DBMS supporting sequences, IDs can be allocated before INSERT. `allocationSize` allows the provider to fetch a batch of IDs to reduce sequence calls depending on the implementation mechanism; configuration must align with the physical sequence and provider optimization strategy. **Gaps in IDs are normal** due to rollbacks, caches, block allocation, or aborted transactions. Do not use a surrogate ID as a business sequence number requiring continuity.
 
 ### 9.2. UUID
 
-Trong các phiên bản Jakarta Persistence mới hỗ trợ `GenerationType.UUID`, có thể khai báo:
+In newer Jakarta Persistence versions supporting `GenerationType.UUID`, you can declare:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -438,23 +439,23 @@ public class Document {
 }
 ~~~
 
-`GenerationType.UUID` được bổ sung trong Jakarta Persistence 3.1; dự án dùng phiên bản cũ có thể cần cơ chế riêng của provider. Không tự giả định UUID được sinh theo một phiên bản thuật toán cụ thể nếu điều đó không được cam kết bởi stack.
+`GenerationType.UUID` was added in Jakarta Persistence 3.1; projects on older versions may need provider-specific mechanisms. Do not assume UUIDs are generated using a specific algorithm version unless guaranteed by your stack.
 
-UUID thuận tiện khi cần sinh ID phân tán trước khi chạm database hoặc phối hợp nhiều nguồn dữ liệu. Đổi lại, kích thước khóa/index và tính cục bộ của khóa có thể khác số tăng dần. Nếu cần ID được sắp xếp theo thời gian, phải chọn và kiểm tra một cơ chế tạo ID có tính chất đó; **không dùng giá trị ID thay cho timestamp nghiệp vụ**.
+UUIDs are convenient when generating IDs in a distributed manner before hitting the database or coordinating multiple data sources. In return, key/index size and key locality differ from sequential numbers. If time-ordered IDs are required, you must choose and verify an ID generation mechanism with that property; **do not use an ID value in place of a business timestamp**.
 
-### 9.3. IDENTITY, SEQUENCE và batch insert
+### 9.3. IDENTITY, SEQUENCE, and Batch Inserts
 
-Với `IDENTITY`, provider thường cần tương tác với database để nhận ID sau INSERT, có thể hạn chế tối ưu batching trong một số provider. `SEQUENCE` có thể thuận lợi hơn khi cấp trước nhiều ID, nhưng còn tùy hệ quản trị và cấu hình.
+With `IDENTITY`, the provider typically needs to interact with the database to receive the ID after INSERT, which can limit batching optimizations in some providers. `SEQUENCE` can be more favorable when pre-allocating multiple IDs, depending on the DBMS and configuration.
 
-Quyết định lựa chọn surrogate key và quyết định **cấp surrogate key bằng thuật toán nào** là hai bước khác nhau. Đầu tiên xác định mô hình định danh; sau đó chọn cơ chế cấp ID phù hợp khả năng DBMS và yêu cầu ghi dữ liệu.
+Deciding to use a surrogate key and deciding **which algorithm allocates the surrogate key** are two separate steps. First determine the identity model; then select an ID allocation mechanism matching DBMS capabilities and write workload requirements.
 
-## 10. Khi khóa nghiệp vụ gồm nhiều thuộc tính
+## 10. When a Business Key Consists of Multiple Attributes
 
-Một khóa nghiệp vụ không nhất thiết là một chuỗi duy nhất. Ví dụ một mặt hàng được nhận diện bởi `(tenant_id, catalog_code)`, vì mã catalog chỉ duy nhất trong tenant.
+A business key does not have to be a single string. For example, an item is identified by `(tenant_id, catalog_code)`, because the catalog code is only unique within a tenant.
 
-Nếu thực sự muốn dùng tổ hợp này làm PK, JPA hỗ trợ khóa ghép qua `@EmbeddedId` hoặc `@IdClass`.
+If you truly want to use this combination as the PK, JPA supports composite keys via `@EmbeddedId` or `@IdClass`.
 
-### 10.1. Khai báo `@EmbeddedId`
+### 10.1. Declaring `@EmbeddedId`
 
 ~~~java
 package com.example.persistence;
@@ -509,7 +510,7 @@ public class CatalogEntryId implements Serializable {
 }
 ~~~
 
-Entity dùng khóa ghép:
+Entity using the composite key:
 
 ~~~java
 package com.example.persistence;
@@ -544,14 +545,14 @@ public class CatalogEntry {
 }
 ~~~
 
-Tìm theo khóa ghép:
+Finding by composite key:
 
 ~~~java
 CatalogEntryId key = new CatalogEntryId(7L, "CAT-001");
 CatalogEntry entry = em.find(CatalogEntry.class, key);
 ~~~
 
-DDL tương ứng:
+Corresponding DDL:
 
 ~~~sql
 CREATE TABLE catalog_entries (
@@ -562,25 +563,25 @@ CREATE TABLE catalog_entries (
 );
 ~~~
 
-**Lưu ý:** lớp khóa ghép cần thiết kế ngữ nghĩa so sánh và `hashCode` dựa trên các thành phần định danh, có constructor không tham số phù hợp và tuân thủ các yêu cầu khác của JPA. Giá trị khóa ghép nên được coi là bất biến sau khi entity đã được lưu. Với key mutable, thay đổi thành phần có thể phá vỡ cơ chế nhận diện entity trong persistence context và các FK tham chiếu.
+**Note:** the composite key class must design `equals` and `hashCode` semantics based on the identifier components, have an appropriate no-arg constructor, and follow other JPA requirements. Composite key values should be treated as immutable after the entity has been persisted. With a mutable key, changing a component can break entity identification in the persistence context and referencing FKs.
 
-### 10.2. Đánh đổi của khóa ghép
+### 10.2. Trade-offs of Composite Keys
 
-Khóa ghép có thể rất tự nhiên về nghiệp vụ và chặn trùng thông qua PK. Tuy nhiên:
+Composite keys can be very natural for the business domain and prevent duplicates via the PK. However:
 
-- Mọi bảng con tham chiếu khóa đó có thể cần nhiều cột FK.
-- API phải truyền đủ mọi thành phần khóa.
-- Nếu một thành phần thay đổi, việc cập nhật PK và FK có thể phức tạp.
-- Khóa rộng có thể làm index và join nặng hơn.
-- Entity mapping, query và serialization thường nhiều mã hơn.
+- Every child table referencing that key may need multiple FK columns.
+- APIs must pass all key components.
+- If one component changes, updating PKs and FKs can be complex.
+- Wide keys can make indexes and joins heavier.
+- Entity mapping, queries, and serialization usually involve more boilerplate code.
 
-Vì vậy, nếu `catalog_code` có khả năng đổi, một phương án khác là tạo `catalog_entry_id` làm surrogate PK, giữ `UNIQUE(tenant_id, catalog_code)` và đặt FK của bảng con theo ID.
+Therefore, if `catalog_code` might change, an alternative is creating `catalog_entry_id` as a surrogate PK, keeping `UNIQUE(tenant_id, catalog_code)`, and having child table FKs reference the ID.
 
-## 11. Trường hợp khóa ghép vẫn là lựa chọn tốt
+## 11. Cases Where Composite Keys Remain a Good Choice
 
-Không nên mặc định mọi khóa ghép đều phải chuyển sang surrogate. Khóa ghép phù hợp khi **danh tính của hàng thực sự phụ thuộc vào tổ hợp định danh ổn định**.
+You should not assume every composite key must be converted into a surrogate. Composite keys are appropriate when **the row's identity truly depends on a stable combination of identifiers**.
 
-Ví dụ bảng quan hệ có thuộc tính:
+For example, an associative table with attributes:
 
 ~~~sql
 CREATE TABLE user_roles (
@@ -593,13 +594,13 @@ CREATE TABLE user_roles (
 );
 ~~~
 
-Nếu quy tắc là “mỗi người dùng chỉ có một quan hệ gán với mỗi vai trò”, tổ hợp `(user_id, role_id)` là PK tự nhiên của hàng liên kết. Thêm `user_role_id` là một phương án khác, nhưng khi đó **vẫn cần UNIQUE(user_id, role_id)** để chống gán trùng.
+If the rule is "each user has at most one assignment relationship per role", the `(user_id, role_id)` combination is the natural PK of the join row. Adding `user_role_id` is another option, but even then you **still need UNIQUE(user_id, role_id)** to prevent duplicate assignments.
 
-Một ví dụ khác là dòng đơn hàng với `(order_id, line_number)`. Số dòng ổn định trong phạm vi đơn hàng có thể là PK, nhưng nếu người dùng được phép đánh lại thứ tự dòng, cần phân biệt **số thứ tự hiển thị** với **định danh dòng**. Trong trường hợp đó, surrogate ID cho từng dòng có thể ít gây thay đổi dây chuyền hơn.
+Another example is order lines with `(order_id, line_number)`. A stable line number within an order can be a PK, but if users are allowed to reorder lines, you must distinguish **display sequence number** from **line identifier**. In that case, a surrogate ID per line may cause fewer cascading changes.
 
-## 12. Cách dùng `@MapsId` khi khóa phụ thuộc entity cha
+## 12. Using `@MapsId` When a Key Depends on a Parent Entity
 
-JPA có `@MapsId` để ánh xạ một phần hoặc toàn bộ khóa của entity từ quan hệ với entity khác. Ví dụ dòng đơn hàng dùng `order_id` và `line_number` làm khóa ghép:
+JPA has `@MapsId` to map part or all of an entity's key from an association with another entity. For example, an order line using `order_id` and `line_number` as a composite key:
 
 ~~~java
 @Embeddable
@@ -649,89 +650,89 @@ public class OrderLine {
 }
 ~~~
 
-Các đoạn minh họa giả sử đã import annotation và các lớp `Serializable`, `Objects`, `FetchType`, `SalesOrder` tương ứng. `SalesOrder` là entity có định danh Long trong ví dụ trước. `@MapsId("orderId")` khai báo rằng thành phần `orderId` của khóa ghép gắn với định danh của quan hệ `order`; provider phối hợp giá trị FK và ID.
+The snippets assume the corresponding annotations and classes `Serializable`, `Objects`, `FetchType`, and `SalesOrder` are imported. `SalesOrder` is the entity with a `Long` identifier from the previous example. `@MapsId("orderId")` declares that the `orderId` component of the composite key is tied to the identifier of the `order` association; the provider coordinates the FK and ID values.
 
-Đây là một khả năng JPA hữu ích cho mô hình khóa phụ thuộc cha, nhưng nó **không bắt buộc** chỉ vì bảng có FK. Với surrogate PK một cột, thông thường chỉ cần `@ManyToOne` và `@JoinColumn` như ở mục 8.
+This is a useful JPA capability for parent-dependent key models, but it is **not mandatory** simply because a table has an FK. With a single-column surrogate PK, usually only `@ManyToOne` and `@JoinColumn` are needed, as shown in Section 8.
 
-## 13. Tính duy nhất của business key phải do database thực thi
+## 13. Business Key Uniqueness Must Be Enforced by the Database
 
-Giả sử hai request cùng tạo khách hàng có mã `CUS-001`:
+Suppose two requests concurrently create a customer with the code `CUS-001`:
 
 ~~~text
 Request A                         Request B
     |                                 |
-SELECT mã CUS-001 chưa tồn tại    SELECT mã CUS-001 chưa tồn tại
+SELECT CUS-001 does not exist     SELECT CUS-001 does not exist
     |                                 |
 INSERT customer(id=1001, ...)     INSERT customer(id=1002, ...)
     |                                 |
-    +--------- CẠNH TRANH ------------+
+    +--------- RACE CONDITION --------+
                     |
         UNIQUE(tenant_id, customer_code)
-           tại database quyết định
+            at the database decides
 ~~~
 
-Nếu ứng dụng chỉ kiểm tra trước bằng SELECT mà database không có unique constraint, cả hai request có thể tạo bản ghi trùng business key. **Kiểm tra trước không thay thế constraint** vì khoảng thời gian giữa kiểm tra và ghi vẫn có thể có request khác.
+If the application only performs a pre-check with SELECT while the database lacks a unique constraint, both requests can create duplicate business key records. **Pre-checking does not replace a constraint** because another request can arrive in the window between the check and the write.
 
-Khi database có unique constraint, một thao tác xung đột có thể bị chặn, chờ rồi thất bại hoặc phát lỗi tại flush/commit tùy DBMS, isolation và trạng thái transaction. Ứng dụng cần rollback phù hợp và chuyển lỗi thành thông báo nghiệp vụ như “Mã khách hàng đã tồn tại”.
+When the database has a unique constraint, a conflicting operation may be blocked, wait and then fail, or throw an error at flush/commit depending on the DBMS, isolation level, and transaction state. The application needs to roll back properly and translate the error into a business message such as "Customer code already exists".
 
-### JPA metadata và constraint vật lý là hai chuyện khác nhau
+### JPA Metadata and Physical Constraints Are Different Things
 
 ~~~java
 @Column(name = "customer_code", unique = true)
 private String customerCode;
 ~~~
 
-`unique = true` là metadata có thể được dùng khi JPA sinh schema; nó không chứng minh database đang chạy thật sự có constraint. Với uniqueness theo nhiều cột, `@Table(uniqueConstraints = ...)` diễn đạt rõ metadata, nhưng cũng cần migration tương ứng.
+`unique = true` is metadata that may be used when JPA generates the schema; it does not prove the running database actually has the constraint. For multi-column uniqueness, `@Table(uniqueConstraints = ...)` expresses the metadata clearly, but corresponding migrations are still required.
 
-Ví dụ, hệ thống có nhiều tenant cần:
+For example, a multi-tenant system needs:
 
 ~~~sql
 CONSTRAINT uq_customer_tenant_code
     UNIQUE (tenant_id, customer_code)
 ~~~
 
-Đặt riêng `UNIQUE(customer_code)` sẽ sai nếu các tenant được phép trùng mã. Ngược lại, đặt UNIQUE theo tenant khi nghiệp vụ yêu cầu mã duy nhất toàn cầu cũng là sai phạm vi.
+Placing `UNIQUE(customer_code)` alone would be wrong if tenants are allowed to share the same code. Conversely, placing UNIQUE per tenant when the business requires globally unique codes is also the wrong scope.
 
-## 14. Những chi tiết ngầm ảnh hưởng đến “duy nhất”
+## 14. Subtle Details Affecting "Uniqueness"
 
-### 14.1. Chữ hoa/thường và chuẩn hóa mã
+### 14.1. Case Sensitivity and Code Normalization
 
-Database có thể dùng collation phân biệt hoặc không phân biệt chữ hoa/thường. Nếu nghiệp vụ xem `CUS-001` và `cus-001` là cùng mã, phải lựa chọn một cơ chế thống nhất:
+A database may use a case-sensitive or case-insensitive collation. If the business considers `CUS-001` and `cus-001` to be the same code, a unified mechanism must be chosen:
 
-- Chuẩn hóa thành mã canonical trước khi lưu, ví dụ theo chính sách uppercase rõ ràng.
-- Hoặc sử dụng collation, expression index hay generated column phù hợp DBMS.
-- Đảm bảo **unique constraint** thực thi cùng ngữ nghĩa so sánh mà ứng dụng sử dụng.
+- Normalize to a canonical code before saving, for example using an explicit uppercase policy.
+- Or use an appropriate collation, expression index, or generated column supported by the DBMS.
+- Ensure the **unique constraint** enforces the same comparison semantics that the application uses.
 
-Ví dụ một quy tắc cho mã sản phẩm ASCII:
+Example rule for ASCII product codes:
 
 ~~~java
 import java.util.Locale;
 
 public static String normalizeCode(String input) {
     if (input == null) {
-        throw new IllegalArgumentException("Mã không được null");
+        throw new IllegalArgumentException("Code must not be null");
     }
     String result = input.trim().toUpperCase(Locale.ROOT);
     if (result.isEmpty()) {
-        throw new IllegalArgumentException("Mã không được rỗng");
+        throw new IllegalArgumentException("Code must not be empty");
     }
     return result;
 }
 ~~~
 
-Đây chỉ là **quy tắc ví dụ dành cho một loại mã do doanh nghiệp định nghĩa**, không áp dụng mặc định cho email, tên người hay mọi chuỗi Unicode. Khi domain có ký tự quốc tế, cần xác định thêm normalization Unicode, độ dài và collation.
+This is only an **example rule for an enterprise-defined code type**, not a default rule for emails, personal names, or arbitrary Unicode strings. When the domain includes international characters, Unicode normalization, length, and collation must also be determined.
 
-### 14.2. NULL và uniqueness
+### 14.2. NULL and Uniqueness
 
-Quy tắc UNIQUE cho giá trị NULL có thể khác nhau giữa DBMS và chế độ cấu hình. Với business key thực sự bắt buộc, đặt `NOT NULL` trên các thành phần khóa và thêm kiểm tra đầu vào tương ứng.
+UNIQUE rules for NULL values can vary across DBMSs and configuration modes. For truly mandatory business keys, set `NOT NULL` on key components and add corresponding input validation.
 
-Nếu business key chưa có tại thời điểm tạo, nên cân nhắc surrogate PK và unique constraint có điều kiện phù hợp thay vì dùng một giá trị giả như `"PENDING"` cho mọi bản ghi.
+If a business key is not yet available at creation time, consider a surrogate PK and an appropriately conditioned unique constraint instead of using a placeholder value like `"PENDING"` for every record.
 
-### 14.3. Soft delete và tái sử dụng mã
+### 14.3. Soft Delete and Code Reuse
 
-Giả sử bản ghi có `deleted_at` và ứng dụng không xóa vật lý. Khi “xóa” khách hàng mã `CUS-001`, doanh nghiệp có thể cho phép tạo khách hàng khác cùng mã. Unique constraint toàn bảng vẫn chặn điều này.
+Suppose a record has `deleted_at` and the application does not physically delete rows. When "deleting" customer code `CUS-001`, the business may allow creating another customer with the same code. A table-wide unique constraint will still block this.
 
-Một số DBMS hỗ trợ **partial/filtered unique index** trên các hàng đang hoạt động, ví dụ minh họa PostgreSQL:
+Some DBMSs support **partial/filtered unique indexes** on active rows, as illustrated in PostgreSQL:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_active_customer_tenant_code
@@ -739,28 +740,28 @@ ON customers (tenant_id, customer_code)
 WHERE deleted_at IS NULL;
 ~~~
 
-Đoạn trên chỉ áp dụng nếu schema có cột `deleted_at` và đã lựa chọn **thay thế** constraint UNIQUE toàn bảng bằng cơ chế phù hợp; nếu giữ constraint toàn bảng, index mới không làm cho việc tái sử dụng mã được phép. Đây là thiết kế phụ thuộc DBMS và quy tắc nghiệp vụ, không thể diễn đạt hoàn toàn bằng `@Column(unique=true)`.
+The snippet above only applies if the schema has a `deleted_at` column and you have chosen to **replace** the table-wide UNIQUE constraint with an appropriate mechanism; if you keep the table-wide constraint, the new index will not allow code reuse. This design depends on the DBMS and business rules and cannot be fully expressed by `@Column(unique=true)`.
 
-### 14.4. Tái sử dụng khóa trong lịch sử
+### 14.4. Key Reuse in Historical Data
 
-Ngay cả khi mã đã “ngừng sử dụng”, một bản ghi có thể còn được tham chiếu từ hóa đơn, log, báo cáo hoặc hệ thống tích hợp. Nếu gán lại cùng mã cho đối tượng khác, thao tác tra cứu theo mã và thời điểm có thể trở nên mơ hồ. Cần một chính sách rõ về **không tái sử dụng**, hoặc mô hình hóa tính hiệu lực theo khoảng thời gian, tenant và lịch sử.
+Even when a code has been "retired", a record may still be referenced by invoices, logs, reports, or integrated systems. If the same code is reassigned to another object, lookups by code and timestamp can become ambiguous. A clear policy on **non-reuse** is needed, or validity must be modeled by time range, tenant, and history.
 
-## 15. Đừng dùng surrogate ID làm số thứ tự nghiệp vụ
+## 15. Do Not Use Surrogate IDs as Business Sequence Numbers
 
-Một khóa tự tăng như `1001, 1002, 1005` không bảo đảm liên tục vì transaction rollback, cache sequence, xung đột hoặc phân bổ ID song song. Do đó không nên sử dụng `customer_id` làm:
+An auto-incrementing key like `1001, 1002, 1005` is not guaranteed to be contiguous because of transaction rollbacks, sequence caches, conflicts, or parallel ID allocation. Therefore, `customer_id` should not be used as:
 
-- Số hóa đơn phải tuân thủ quy định đánh số.
-- Số phiếu thứ tự liên tục không được thiếu.
-- Số lượt giao dịch trong ngày.
-- Thông tin mang ý nghĩa thời gian tạo chính xác.
+- Invoice numbers that must comply with numbering regulations.
+- Consecutive ticket numbers where gaps are disallowed.
+- Daily transaction counts.
+- Information representing exact creation time.
 
-Nếu domain yêu cầu số chứng từ liên tục hoặc có quy tắc theo chi nhánh/năm, cần một **cơ chế cấp số nghiệp vụ riêng** có transaction và kiểm soát xung đột phù hợp. Có thể lưu số chứng từ ở cột riêng, ràng buộc uniqueness theo đúng phạm vi, và vẫn giữ surrogate PK cho định danh bản ghi.
+If the domain requires continuous document numbers or rules per branch/year, a **separate business numbering mechanism** with appropriate transactions and conflict control is needed. The document number can be stored in a separate column, constrained for uniqueness within the proper scope, while keeping the surrogate PK for record identification.
 
-Số surrogate ID tăng dần thường có tương quan với thứ tự cấp ID, nhưng không phải đảm bảo thứ tự commit hoặc thời điểm nghiệp vụ; không dùng `ORDER BY id` thay cho `ORDER BY created_at` nếu cần sắp theo thời gian.
+Increasing surrogate IDs often correlate with ID allocation order, but do not guarantee commit order or business timestamps; do not use `ORDER BY id` instead of `ORDER BY created_at` if chronological sorting is needed.
 
-## 16. Khóa nghiệp vụ trong tích hợp giữa nhiều hệ thống
+## 16. Business Keys in Multi-System Integration
 
-Một khách hàng có thể được biết đến qua:
+A customer may be known via:
 
 ~~~text
 internal_id     = 1001
@@ -769,7 +770,7 @@ erp_account_no  = A-00510
 legacy_code     = OLD-101
 ~~~
 
-Nếu dùng `crm_customer_id` làm PK của ứng dụng, việc đổi CRM hoặc hợp nhất dữ liệu có thể đòi hỏi thay đổi toàn bộ FK. Một mô hình linh hoạt hơn:
+If `crm_customer_id` is used as the application's PK, changing CRMs or merging data might require updating all FKs. A more flexible model is:
 
 ~~~sql
 CREATE TABLE customer_external_ids (
@@ -784,44 +785,44 @@ CREATE TABLE customer_external_ids (
 );
 ~~~
 
-Trong thiết kế này, `customers.id` là định danh nội bộ; bảng liên kết giữ nhiều khóa nghiệp vụ từ các hệ thống bên ngoài. Uniqueness của `(source_system, external_id)` diễn đạt rằng trong một nguồn dữ liệu, mỗi mã ngoài ánh xạ tới một khách hàng nội bộ tại một thời điểm theo quy tắc đã chọn.
+In this design, `customers.id` is the internal identifier; the mapping table holds multiple business keys from external systems. The uniqueness of `(source_system, external_id)` expresses that within a given data source, each external code maps to one internal customer at a time according to the chosen rules.
 
-Nếu cùng mã bên ngoài có thể thuộc nhiều tenant, cần thêm `tenant_id` vào phạm vi uniqueness và mô hình quan hệ tương ứng. Nếu một mã ngoài có thể được cấp lại theo thời gian, cần phiên bản hoặc khoảng hiệu lực.
+If the same external code can belong to multiple tenants, `tenant_id` must be added to the uniqueness scope and relational model accordingly. If an external code can be reissued over time, versioning or validity intervals are required.
 
-Một surrogate key không giải quyết tự động bài toán **hợp nhất hai hồ sơ trùng người**. Đó là bài toán nhận diện thực thể theo nghiệp vụ, đối soát, audit và chuyển quan hệ có kiểm soát.
+A surrogate key does not automatically solve the problem of **merging two duplicate person profiles**. That is a business entity resolution, reconciliation, audit, and controlled relationship transfer problem.
 
-## 17. Khóa trong API: định danh công khai và phân quyền
+## 17. Keys in APIs: Public Identifiers and Authorization
 
-Có thể dùng cùng surrogate ID trong database và URL:
+The same surrogate ID can be used in the database and URL:
 
 ~~~text
 GET /customers/1001
 ~~~
 
-Hoặc có một ID công khai riêng, ví dụ UUID, tách khỏi ID nội bộ. Cách thứ hai hữu ích khi:
+Or there can be a separate public ID, such as a UUID, decoupled from the internal ID. The second approach is useful when:
 
-- Không muốn công khai số thứ tự nội bộ.
-- Cần tạo ID phân tán hoặc đối chiếu qua nhiều dịch vụ.
-- Muốn thay đổi cách lưu dữ liệu nội bộ mà không phá hợp đồng API công khai.
+- You do not want to expose internal sequential numbers.
+- You need distributed ID generation or reconciliation across multiple services.
+- You want to change internal data storage without breaking public API contracts.
 
-Tuy nhiên, **UUID hoặc ID khó đoán không thay thế kiểm tra quyền truy cập**. Mọi API vẫn phải xác minh người gọi có quyền xem hoặc cập nhật thực thể thuộc tenant, tổ chức hoặc chủ sở hữu tương ứng.
+However, **UUIDs or hard-to-guess IDs do not replace access control checks**. Every API must still verify that the caller has permission to view or update the entity belonging to the corresponding tenant, organization, or owner.
 
-Không nên dùng email, số giấy tờ hay thông tin nhạy cảm làm đường dẫn định danh chính chỉ vì chúng “duy nhất”. Việc xuất hiện trong URL, log, cache và thông tin giám sát có thể gây rủi ro riêng tư.
+Emails, identity document numbers, or sensitive information should not be used as primary path identifiers simply because they are "unique". Appearing in URLs, logs, caches, and monitoring data can introduce privacy risks.
 
-## 18. Java `equals()` và `hashCode()` khi ID được sinh sau
+## 18. Java `equals()` and `hashCode()` When IDs Are Generated Later
 
-Với khóa nghiệp vụ thực sự bất biến và duy nhất, có thể cân nhắc equality dựa trên business key. Với surrogate ID được sinh khi persist, cần cẩn trọng:
+For truly immutable and unique business keys, equality based on the business key can be considered. For surrogate IDs generated at persist time, care is required:
 
 ~~~java
 Customer a = new Customer(7L, "CUS-001", "a@example.com");
 Customer b = new Customer(7L, "CUS-001", "b@example.com");
 
-// Trước persist, cả a và b có thể có id == null.
+// Before persist, both a and b may have id == null.
 ~~~
 
-Nếu viết `equals()` chỉ bằng `Objects.equals(id, other.id)`, hai entity mới có `id == null` có thể bị coi là bằng nhau mặc dù là hai object khác nhau. Nếu viết `hashCode()` dựa trên ID và ID thay đổi từ null sang số sau persist, đối tượng đã nằm trong `HashSet` có thể khó tìm lại.
+If `equals()` is written simply as `Objects.equals(id, other.id)`, two new entities with `id == null` could be treated as equal even though they are different objects. If `hashCode()` is based on the ID and the ID changes from null to a number after persist, an object already placed in a `HashSet` may become hard to find.
 
-Một quy ước cho **entity đơn giản không có kế thừa** là:
+A convention for **simple entities without inheritance** is:
 
 ~~~java
 @Override
@@ -842,15 +843,15 @@ public int hashCode() {
 }
 ~~~
 
-Đoạn minh họa ưu tiên tránh coi hai entity mới có ID null là bằng nhau và tránh hash code thay đổi khi ID được cấp. Nó **không phải công thức áp dụng nguyên xi cho mọi entity**: proxy, kế thừa, provider enhancement và hiệu năng tập hợp lớn có thể đòi hỏi điều chỉnh. Nếu không có nhu cầu thực sự về equality giữa entity, việc giữ object identity mặc định cũng là một lựa chọn hợp lý.
+This snippet prioritizes avoiding treating two new entities with null IDs as equal and avoiding hash code changes when the ID is assigned. It is **not a formula to copy verbatim for every entity**: proxies, inheritance, provider bytecode enhancement, and large collection performance may require adjustments. If there is no real need for entity equality, keeping the default object identity is also a reasonable choice.
 
-Không nên dùng Lombok `@Data` hoặc tự động sinh `equals/hashCode` theo tất cả field của entity có quan hệ lazy và field mutable; điều đó có thể tải thêm dữ liệu, gây đệ quy hoặc thay đổi equality khi dữ liệu nghiệp vụ đổi.
+Avoid using Lombok `@Data` or auto-generating `equals/hashCode` across all fields of an entity with lazy associations and mutable fields; doing so can trigger extra data loads, recursion, or changing equality when business data changes.
 
-Một nguyên tắc liên quan: **không tùy tiện thay đổi trường `@Id` trên entity đã managed/persisted**. Nếu business key được phép đổi thường xuyên, đó chính là lý do nên để nó ngoài khóa chính.
+A related principle: **never arbitrarily mutate the `@Id` field on a managed/persisted entity**. If a business key is allowed to change frequently, that is precisely why it should stay outside the primary key.
 
-## 19. Chuyển từ business PK sang surrogate PK trong hệ thống đã có dữ liệu
+## 19. Migrating from a Business PK to a Surrogate PK in Existing Data
 
-Giả sử hệ thống cũ có bảng:
+Suppose a legacy system has a table:
 
 ~~~sql
 CREATE TABLE products (
@@ -859,55 +860,55 @@ CREATE TABLE products (
 );
 ~~~
 
-Và các bảng `order_items`, `inventory_movements` đang tham chiếu `products.sku`. Sau này, tổ chức cho phép đổi SKU và muốn chuyển sang surrogate PK.
+And the tables `order_items` and `inventory_movements` reference `products.sku`. Later, the organization allows changing SKUs and wants to move to a surrogate PK.
 
-Một kế hoạch migration ở mức kiến trúc:
+An architectural migration plan:
 
-1. **Khảo sát dữ liệu và FK:** liệt kê mọi bảng, job, API và hệ thống ngoài dùng SKU để định danh.
-2. **Thêm cột ID mới:** lựa chọn `BIGINT`/UUID và cơ chế cấp giá trị; điền đầy đủ ID cho dữ liệu hiện hữu.
-3. **Bảo đảm tính duy nhất của ID:** thiết lập UNIQUE, NOT NULL và cơ chế sinh giá trị cho bản ghi mới.
-4. **Thêm FK mới ở bảng con:** điền `product_id` bằng cách join theo SKU cũ; xác minh mọi hàng đã ánh xạ chính xác.
-5. **Chuyển code ứng dụng:** JPA `@Id` chuyển sang `id`, các quan hệ chuyển sang `product_id`; nghiệp vụ tiếp tục tra cứu qua SKU.
-6. **Giữ uniqueness của SKU:** nếu SKU còn phải duy nhất theo quy tắc hiện hành, bổ sung UNIQUE phù hợp.
-7. **Chuyển PK và FK có kiểm soát:** thay constraint khi dữ liệu và phiên bản ứng dụng đã sẵn sàng, xử lý tương thích trong giai đoạn triển khai.
-8. **Dọn đường cũ sau khi xác nhận:** ngừng dùng SKU như FK kỹ thuật ở những thành phần đã được chuyển đổi.
+1. **Survey data and FKs:** list every table, job, API, and external system using SKU as an identifier.
+2. **Add the new ID column:** choose `BIGINT`/UUID and a generation mechanism; backfill IDs for all existing data.
+3. **Ensure ID uniqueness:** establish UNIQUE, NOT NULL, and the generation mechanism for new records.
+4. **Add new FK columns in child tables:** populate `product_id` by joining on the old SKU; verify every row maps accurately.
+5. **Update application code:** move JPA `@Id` to `id` and switch relationships to `product_id`; business logic continues looking up by SKU.
+6. **Preserve SKU uniqueness:** if SKU must still be unique under current rules, add an appropriate UNIQUE constraint.
+7. **Switch PK and FKs in a controlled manner:** swap constraints once data and application versions are ready, handling compatibility during rollout.
+8. **Clean up the old path after verification:** stop using SKU as a technical FK in migrated components.
 
-Không nên đơn giản đổi annotation từ `@Id String sku` sang `@Id Long id` khi schema thật và các FK vẫn còn tham chiếu SKU. Migration này là **thay đổi mô hình định danh xuyên nhiều bảng**; cần xem xét transaction, khóa bảng, kế hoạch chạy nhiều phiên bản ứng dụng và rollback theo hạ tầng thực tế.
+Do not simply change the annotation from `@Id String sku` to `@Id Long id` while the real schema and FKs still reference SKU. This migration is a **multi-table identity model change**; transactions, table locking, multi-version application rollout plans, and rollbacks must be planned according to actual infrastructure.
 
-### Vì sao không dùng `ON UPDATE CASCADE` mãi mãi?
+### Why Not Use `ON UPDATE CASCADE` Forever?
 
-`ON UPDATE CASCADE` có thể giúp cập nhật khóa nghiệp vụ trên các bảng con trong những DBMS hỗ trợ. Tuy nhiên, nếu mã thường xuyên thay đổi hoặc có nhiều consumer ngoài database, mỗi lần đổi vẫn là một lần đổi **danh tính được chia sẻ**. Surrogate key giúp giảm phụ thuộc, nhưng quyết định migration phải dựa trên chi phí thực tế và nhu cầu tương thích.
+`ON UPDATE CASCADE` can help update business keys in child tables on supporting DBMSs. However, if codes change frequently or there are many consumers outside the database, each change is still a change to a **shared identity**. Surrogate keys reduce coupling, though migration decisions must weigh actual cost and compatibility needs.
 
-## 20. Tiêu chí chọn khóa khi thiết kế entity mới
+## 20. Criteria for Choosing Keys When Designing a New Entity
 
-Đặt các câu hỏi theo thứ tự:
+Ask these questions in order:
 
-1. **Đối tượng có danh tính độc lập với các thuộc tính hiển thị không?** Nếu có, surrogate PK thường hợp lý.
-2. **Business key có thật sự bất biến suốt vòng đời không?** Nếu có khả năng đổi, tránh dùng làm PK.
-3. **Business key được tạo ở đâu?** Nếu phụ thuộc hệ thống ngoài hoặc chỉ biết sau khi tạo, surrogate PK có lợi.
-4. **Phạm vi duy nhất là gì?** Toàn cầu, theo tenant, theo tổ chức, theo năm hoặc theo thời kỳ?
-5. **Khóa có bao nhiêu thành phần và dài bao nhiêu?** FK nhiều cột/chuỗi dài làm tăng độ phức tạp quan hệ và index.
-6. **Có tính nhạy cảm hoặc rủi ro lộ thông tin không?** Tránh dùng thông tin cá nhân làm ID kỹ thuật ở nhiều bảng/API.
-7. **Có nhu cầu tạo ID phân tán, offline hoặc nhập dữ liệu nhiều nguồn không?** Cân nhắc UUID hoặc cơ chế cấp ID phù hợp.
-8. **Nếu chọn surrogate PK, business key sẽ được bảo vệ bằng constraint nào?** Không được bỏ qua câu hỏi này.
-9. **Nếu chọn business PK, điều gì xảy ra khi giá trị đổi hoặc bị cấp lại?** Phải có chính sách cụ thể, không chỉ giả định “chắc không đổi”.
+1. **Does the object have an identity independent of its display attributes?** If yes, a surrogate PK usually makes sense.
+2. **Is the business key truly immutable throughout its entire lifecycle?** If it might change, avoid using it as the PK.
+3. **Where is the business key created?** If it depends on external systems or is only known after creation, a surrogate PK is advantageous.
+4. **What is the uniqueness scope?** Global, per tenant, per organization, per year, or per time period?
+5. **How many components does the key have and how long is it?** Multi-column/long-string FKs increase relationship and index complexity.
+6. **Is there sensitivity or information exposure risk?** Avoid using personal data as technical IDs across many tables/APIs.
+7. **Is there a need for distributed, offline, or multi-source ID creation?** Consider UUIDs or an appropriate ID allocation mechanism.
+8. **If choosing a surrogate PK, which constraint will protect the business key?** Never skip this question.
+9. **If choosing a business PK, what happens when a value changes or is reissued?** Have a concrete policy rather than just assuming "it probably won't change".
 
-### Ma trận quyết định minh họa
+### Illustrative Decision Matrix
 
-| Tình huống | Hướng lựa chọn thường hợp lý | Ghi chú |
+| Scenario | Typically Reasonable Choice | Notes |
 | --- | --- | --- |
-| Tài khoản người dùng, email có thể đổi | Surrogate PK | Email có thể ràng buộc duy nhất theo chính sách |
-| Khách hàng có mã riêng trong từng tenant | Surrogate PK + UNIQUE(tenant, code) | Giữ ID ổn định, vẫn chặn trùng mã |
-| Danh mục mã chuẩn có tập mã ổn định và giới hạn nhỏ | Có thể dùng natural PK | Xem chính sách đổi và ngừng sử dụng mã |
-| Bảng gán vai trò cho người dùng, mỗi cặp chỉ có một dòng | PK ghép (user_id, role_id) hoặc surrogate + UNIQUE | Chọn theo nhu cầu tham chiếu trực tiếp tới dòng gán |
-| Đơn hàng có số chứng từ pháp lý riêng | Surrogate PK + số chứng từ UNIQUE theo phạm vi | Số chứng từ không cần trùng ID nội bộ |
-| Entity nhập từ nhiều hệ thống có ID ngoài khác nhau | Surrogate PK + bảng external IDs | Tránh phụ thuộc vào một nhà cung cấp |
-| Dòng đơn hàng có số dòng có thể sắp xếp lại | Surrogate PK cho dòng | Số thứ tự hiển thị là thuộc tính mutable |
-| Tài nguyên tạo offline trước khi đồng bộ | ID phân tán như UUID nếu stack hỗ trợ | Tính duy nhất và cấu trúc cột phải được thiết kế đồng bộ |
+| User accounts where email can change | Surrogate PK | Email can be uniquely constrained per policy |
+| Customers with per-tenant codes | Surrogate PK + UNIQUE(tenant, code) | Keeps ID stable while still blocking duplicate codes |
+| Standard code catalogs with a small, stable set of codes | Natural PK can be used | Review policies for changing and retiring codes |
+| User-role assignment table, one row per pair | Composite PK (user_id, role_id) or surrogate + UNIQUE | Choose based on whether other tables directly reference the assignment row |
+| Orders with separate legal document numbers | Surrogate PK + scoped UNIQUE document number | Document number does not need to match internal ID |
+| Entities imported from multiple systems with different external IDs | Surrogate PK + external IDs table | Avoids coupling to a single vendor |
+| Order lines whose line numbers can be reordered | Surrogate PK for the line | Display order number is a mutable attribute |
+| Resources created offline before synchronization | Distributed IDs like UUID if supported by stack | Uniqueness and column structure must be designed consistently |
 
-## 21. Ví dụ tổng hợp: đặt hàng theo business key, lưu quan hệ theo surrogate key
+## 21. Integrated Example: Ordering by Business Key, Storing Relationships by Surrogate Key
 
-Giả sử API nhận một lệnh đặt hàng:
+Suppose an API receives an order placement request:
 
 ~~~json
 {
@@ -917,100 +918,100 @@ Giả sử API nhận một lệnh đặt hàng:
 }
 ~~~
 
-`customerCode` là mã do người dùng biết, có tính duy nhất trong tenant; `clientOrderRef` là mã tham chiếu để tránh xử lý trùng một yêu cầu tạo đơn theo quy tắc ứng dụng.
+`customerCode` is the user-facing code, unique within the tenant; `clientOrderRef` is a reference code to prevent duplicate processing of an order creation request according to application rules.
 
-Ứng dụng có thể xử lý theo luồng:
+The application can process it through this flow:
 
 ~~~text
-API nhận (tenantId, customerCode, clientOrderRef)
+API receives (tenantId, customerCode, clientOrderRef)
                 |
                 v
-Tra Customer theo UNIQUE(tenant_id, customer_code)
+Look up Customer via UNIQUE(tenant_id, customer_code)
                 |
                 v
-Kiểm tra quyền truy cập và nghiệp vụ của tenant
+Verify tenant access permissions and business rules
                 |
                 v
-Tạo SalesOrder với FK customer_id = Customer.id
+Create SalesOrder with FK customer_id = Customer.id
                 |
                 v
-Lưu clientOrderRef vào cột nghiệp vụ
-và ràng buộc uniqueness/idempotency theo phạm vi
+Save clientOrderRef in a business column
+and enforce scoped uniqueness/idempotency
                 |
                 v
-Database commit transaction
+Database commits transaction
                 |
                 v
-Trả orderId hoặc public ID + trạng thái
+Return orderId or public ID + status
 ~~~
 
-Trong trường hợp này:
+In this case:
 
-- Business key giúp API tìm đúng khách hàng theo ngữ cảnh.
-- Surrogate key giữ quan hệ giữa đơn hàng và khách hàng ổn định.
-- Unique constraint bảo vệ quy tắc mã khách hàng và mã yêu cầu ở mức database.
-- Transaction bảo đảm các thao tác ghi được thực hiện nhất quán.
-- Quyền truy cập tenant và idempotency là trách nhiệm của ứng dụng cùng ràng buộc dữ liệu phù hợp.
+- The business key helps the API find the right customer in context.
+- The surrogate key keeps the relationship between the order and customer stable.
+- Unique constraints protect customer code and request code rules at the database level.
+- The transaction ensures write operations execute consistently.
+- Tenant access permissions and idempotency are the responsibility of the application along with appropriate data constraints.
 
-Không nên coi `clientOrderRef` như surrogate PK chỉ vì nó chứa một chuỗi có vẻ duy nhất. Mã tham chiếu client có phạm vi, chính sách tái thử và vòng đời khác với định danh nội bộ của đơn hàng.
+Do not treat `clientOrderRef` as a surrogate PK just because it holds a seemingly unique string. A client reference code has a different scope, retry policy, and lifecycle than the order's internal identifier.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng email làm `@Id` trong tài khoản | Đổi email thành đổi khóa chính và FK | Dùng surrogate ID, thiết lập uniqueness email theo nghiệp vụ |
-| Dùng surrogate ID nhưng quên UNIQUE mã nghiệp vụ | Sinh nhiều bản ghi trùng đối tượng | Bổ sung unique constraint đúng phạm vi |
-| Chỉ SELECT kiểm tra trùng trước khi INSERT | Race condition ở request đồng thời | Dùng unique constraint của DB và xử lý xung đột |
-| Dùng business key gồm nhiều cột làm PK khi các thành phần mutable | Khó cập nhật FK và equality | Cân nhắc surrogate PK, để business key ở alternate unique |
-| Lấy số auto-increment làm số hóa đơn liên tục | ID có gap và không bảo đảm thứ tự commit | Cơ chế cấp số chứng từ riêng |
-| Đặt UNIQUE toàn cầu cho mã chỉ duy nhất theo tenant | Chặn dữ liệu hợp lệ của tenant khác | UNIQUE theo `(tenant_id, code)` |
-| Coi `@Column(unique=true)` là database constraint hiện hữu | Dữ liệu có thể trùng nếu schema thiếu constraint | Migration và xác nhận schema thực tế |
-| Tự tạo surrogate ID bằng `MAX(id)+1` | Tranh chấp đồng thời và cấp ID trùng | Dùng sequence/identity/UUID hoặc dịch vụ cấp ID đúng thiết kế |
-| Dùng UUID như cơ chế phân quyền | ID lộ vẫn có thể bị truy cập | Kiểm tra authorization theo bản ghi và tenant |
-| Đổi `@Id` trên entity managed | Phá giả định danh tính của persistence context | Giữ ID bất biến; cập nhật business key ở cột khác |
-| Dùng `equals/hashCode` dựa trên ID null | Hai entity mới bị xem là bằng nhau | Thiết kế equality phù hợp trạng thái entity và provider |
-| Chuẩn hóa mã trong Java khác collation của database | Trùng dữ liệu hoặc chặn dữ liệu sai ý định | Thống nhất canonicalization và uniqueness thực tế |
+| Using email as `@Id` in accounts | Changing email becomes changing PK and FKs | Use a surrogate ID and enforce email uniqueness per business rules |
+| Using a surrogate ID but forgetting UNIQUE on business code | Allows creating multiple duplicate object records | Add a properly scoped unique constraint |
+| Only running a SELECT duplicate check before INSERT | Race condition under concurrent requests | Use a DB unique constraint and handle conflicts |
+| Using a multi-column business key as PK when components are mutable | Difficult FK updates and equality handling | Consider a surrogate PK, keeping the business key as an alternate unique key |
+| Using auto-increment numbers as continuous invoice numbers | IDs have gaps and do not guarantee commit order | Implement a dedicated document numbering mechanism |
+| Setting a global UNIQUE on a code only unique per tenant | Blocks valid data from other tenants | Use UNIQUE on `(tenant_id, code)` |
+| Treating `@Column(unique=true)` as an existing DB constraint | Duplicate data possible if schema lacks constraint | Manage migrations and verify actual schema |
+| Generating surrogate IDs with `MAX(id)+1` | Concurrency contention and duplicate IDs | Use sequence/identity/UUID or a properly designed ID service |
+| Using UUID as an authorization mechanism | Exposed IDs can still be accessed | Enforce record- and tenant-level authorization checks |
+| Mutating `@Id` on a managed entity | Breaks persistence context identity assumptions | Keep ID immutable; update business keys in separate columns |
+| Using `equals/hashCode` based on a nullable ID | Two new entities are treated as equal | Design equality suited to entity state and provider |
+| Normalizing codes in Java differently from DB collation | Duplicate data or unintended blocking | Align canonicalization and actual uniqueness enforcement |
 
-## 23. Bài tập vận dụng
+## 23. Practical Exercises
 
-### Bài 1 — Khách hàng có thể đổi email
+### Exercise 1 — Customers Can Change Email
 
-Thiết kế bảng khách hàng, trong đó tài khoản được định danh ổn định, email có thể thay đổi nhưng không được trùng theo chính sách sản phẩm.
+Design a customer table where accounts have a stable identity, and emails can change without duplicates according to product policy.
 
-**Gợi ý:** surrogate `customer_id` làm PK, email là thuộc tính. Chọn rõ cách chuẩn hóa và UNIQUE email theo phạm vi áp dụng. Xử lý lỗi unique constraint thay vì chỉ dựa vào thao tác SELECT kiểm tra trước.
+**Hint:** surrogate `customer_id` as PK, email as an attribute. Clearly define normalization and email uniqueness within the applicable scope. Handle unique constraint errors instead of relying solely on pre-check SELECT queries.
 
-### Bài 2 — Số hóa đơn trùng giữa hai chi nhánh
+### Exercise 2 — Duplicate Invoice Numbers Across Branches
 
-Chi nhánh A và B đều có số hóa đơn `2027-001`. Tính duy nhất phải xét như thế nào?
+Branches A and B both have invoice number `2027-001`. How should uniqueness be evaluated?
 
-**Gợi ý:** nếu quy tắc cho phép trùng số giữa chi nhánh, khóa nghiệp vụ là tổ hợp `(branch_id, invoice_number)`, hoặc thêm năm/loại chứng từ nếu yêu cầu. Có thể dùng surrogate `invoice_id` làm PK và unique constraint trên tổ hợp nghiệp vụ.
+**Hint:** if rules allow numbers to repeat across branches, the business key is `(branch_id, invoice_number)`, or include year/document type if required. A surrogate `invoice_id` can be the PK with a unique constraint on the business combination.
 
-### Bài 3 — Mã sản phẩm được đổi
+### Exercise 3 — Product Codes Can Change
 
-Tồn kho, đơn hàng và ảnh sản phẩm hiện tham chiếu `product.sku`. Bộ phận kinh doanh yêu cầu cho phép đổi SKU.
+Inventory, orders, and product images currently reference `product.sku`. The business team requests allowing SKU changes.
 
-**Gợi ý:** đánh giá chuyển sang surrogate `product_id` ổn định; xác định migration FK, lưu lịch sử SKU nếu cần và ràng buộc uniqueness cho SKU hiện hành.
+**Hint:** evaluate migrating to a stable surrogate `product_id`; plan FK migrations, store SKU history if needed, and constrain uniqueness for active SKUs.
 
-### Bài 4 — Bảng liên kết người dùng và vai trò
+### Exercise 4 — User and Role Join Table
 
-Mỗi người dùng chỉ có thể gắn một lần vào một vai trò. Có nhất thiết phải thêm cột `user_role_id` không?
+Each user can only be assigned once to a role. Is it mandatory to add a `user_role_id` column?
 
-**Gợi ý:** không nhất thiết. `PRIMARY KEY(user_id, role_id)` là phương án hợp lệ. Nếu dùng surrogate PK để có tham chiếu riêng tới bản ghi gán, vẫn cần UNIQUE hai FK.
+**Hint:** not necessarily. `PRIMARY KEY(user_id, role_id)` is a valid option. If using a surrogate PK to have a separate reference to the assignment record, you still need UNIQUE across the two FKs.
 
-### Bài 5 — Tạo ID từ nhiều node
+### Exercise 5 — Generating IDs Across Multiple Nodes
 
-Một dịch vụ nhận bản ghi offline từ nhiều thiết bị, chưa kết nối DB trung tâm khi tạo. Có thể dựa hoàn toàn vào auto-increment tại database không?
+A service receives offline records from multiple devices not yet connected to the central DB at creation time. Can it rely entirely on database auto-increment?
 
-**Gợi ý:** nếu cần định danh trước khi đồng bộ, cân nhắc UUID hoặc cơ chế ID phân tán. Đồng thời thiết kế chống trùng business key và idempotency khi nhập bản ghi từ nhiều nguồn.
+**Hint:** if an identifier is needed before synchronization, consider UUIDs or a distributed ID mechanism. Also design business key deduplication and idempotency when ingesting records from multiple sources.
 
-### Bài 6 — Mã người dùng có thể tái sử dụng sau xóa mềm
+### Exercise 6 — Username Reuse After Soft Delete
 
-Yêu cầu mới cho phép cấp lại username sau khi tài khoản cũ ngừng hoạt động. Một `UNIQUE(username)` toàn bảng có còn phù hợp?
+A new requirement allows reissuing a username after an old account becomes inactive. Is a table-wide `UNIQUE(username)` still suitable?
 
-**Gợi ý:** phải xác định chính sách lịch sử và phạm vi duy nhất cho tài khoản đang hoạt động. Có thể cần partial unique index, bảng lịch sử hoặc mô hình version; lựa chọn phụ thuộc DBMS và rủi ro tái sử dụng định danh.
+**Hint:** determine the history policy and uniqueness scope for active accounts. A partial unique index, history table, or versioning model may be needed; the choice depends on the DBMS and identifier reuse risks.
 
-## Kết luận
+## Conclusion
 
-**Khóa nghiệp vụ biểu đạt cách domain nhận diện một đối tượng; khóa thay thế cung cấp định danh kỹ thuật ổn định cho bản ghi.** Nếu business key thực sự ngắn, bất biến, có sẵn và duy nhất trong phạm vi xác định, dùng nó làm primary key có thể hợp lý. Nếu mã nghiệp vụ có thể đổi, phụ thuộc đối tác, chứa thông tin nhạy cảm hoặc gồm nhiều thành phần, surrogate key thường giúp đơn giản hóa quan hệ và bảo trì hệ thống.
+**A business key expresses how the domain identifies an object; a surrogate key provides a stable technical identifier for a record.** If a business key is truly short, immutable, available upfront, and unique within a defined scope, using it as the primary key can make sense. If the business code may change, depends on external partners, contains sensitive information, or comprises multiple components, a surrogate key usually simplifies relationships and system maintenance.
 
-Trong JPA, quyết định này được biểu diễn qua `@Id`, `@EmbeddedId`, `@IdClass` và `@GeneratedValue`. Dù chọn chiến lược nào, hãy duy trì ranh giới rõ giữa **danh tính entity**, **uniqueness của dữ liệu nghiệp vụ** và **cơ chế cấp ID**. Đặc biệt, surrogate PK không miễn trừ trách nhiệm thiết kế UNIQUE constraint đúng phạm vi tại database; còn natural PK đòi hỏi cam kết ổn định của giá trị qua suốt vòng đời dữ liệu.
+In JPA, this decision is expressed via `@Id`, `@EmbeddedId`, `@IdClass`, and `@GeneratedValue`. Whichever strategy is chosen, maintain clear boundaries between **entity identity**, **business data uniqueness**, and **ID generation mechanisms**. In particular, a surrogate PK does not exempt you from designing properly scoped UNIQUE constraints in the database; and a natural PK requires a commitment to value stability throughout the data's entire lifecycle.

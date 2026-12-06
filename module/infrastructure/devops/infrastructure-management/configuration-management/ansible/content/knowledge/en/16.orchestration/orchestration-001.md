@@ -1,21 +1,21 @@
-# Hiểu chiến lược linear, free và thứ tự tiến triển giữa các host
+# Understanding linear, free Strategies and Progress Order Across Hosts
 
-Khi một playbook chạy trên nhiều máy, Ansible phải quyết định **host nào được thực hiện task tiếp theo và lúc nào host đó được chuyển sang task kế tiếp**. Quyết định này ảnh hưởng trực tiếp tới thời điểm cập nhật cấu hình, restart dịch vụ, kiểm tra health và xử lý lỗi giữa các máy.
+When a playbook runs on multiple machines, Ansible must decide **which host executes the next task and when that host moves on to the subsequent task**. This decision directly affects when configurations are updated, services are restarted, health checks run, and errors are handled across machines.
 
-Ansible cung cấp các strategy plugin để điều phối luồng task. Hai chiến lược được dùng nhiều nhất là **`linear`** và **`free`**:
+Ansible provides strategy plugins to orchestrate task flow. The two most commonly used strategies are **`linear`** and **`free`**:
 
-- **`linear`** là chiến lược mặc định. Các host trong cùng batch tiến qua danh sách task theo từng bước; Ansible chuyển sang task kế tiếp sau khi các host còn tham gia hoàn thành task hiện tại.
-- **`free`** cho phép mỗi host tiến nhanh theo khả năng của nó mà không phải chờ các host khác hoàn thành cùng task trước khi đi tiếp.
+- **`linear`** is the default strategy. Hosts in the same batch progress through the task list step by step; Ansible moves on to the next task after participating hosts have completed the current task.
+- **`free`** allows each host to advance as fast as it can without waiting for other hosts to finish the same task before proceeding.
 
-Chiến lược thực thi không đồng nghĩa với thứ tự ưu tiên host trong inventory. Nó điều khiển **nhịp tiến triển giữa các task**, trong khi `order`, `serial`, `forks` và `throttle` ảnh hưởng cách chọn host, chia batch và mức độ song song.
+An execution strategy is not the same as host priority order in inventory. It controls **the pace of progression between tasks**, while `order`, `serial`, `forks`, and `throttle` affect how hosts are selected, how batches are split, and the level of parallelism.
 
-Bài học thuộc chương **Điều phối** của module tự động hóa cấu hình hạ tầng bằng Ansible. Sau bài này, bạn có thể chọn strategy theo yêu cầu triển khai, phân biệt thứ tự task với thứ tự host, thiết kế rollout theo batch, dự đoán ảnh hưởng tới handler và failure, rồi kiểm chứng hành vi trên inventory lab trước khi vận hành nhiều máy.
+This lesson belongs to the **Orchestration** chapter of the Ansible infrastructure configuration automation module. After this lesson, you can choose a strategy based on deployment requirements, distinguish task order from host order, design batch rollouts, anticipate impacts on handlers and failures, and verify behavior on a lab inventory before operating across many machines.
 
-## 1. Ansible điều phối nhiều host như thế nào?
+## 1. How does Ansible orchestrate multiple hosts?
 
-Một play thường xác định nhóm host bằng `hosts`, sau đó chạy các task theo thứ tự khai báo. Khi play chọn nhiều host, Ansible có thể thực thi task trên nhiều host đồng thời trong giới hạn `forks`.
+A play typically identifies a host group using `hosts`, then runs tasks in their declared order. When a play targets multiple hosts, Ansible can execute tasks across multiple hosts concurrently within the `forks` limit.
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
@@ -31,80 +31,81 @@ Ví dụ:
         state: directory
 ```
 
-Nếu inventory có ba host `web01`, `web02`, `web03`, play sẽ áp dụng danh sách task cho tập host đó. Câu hỏi điều phối là: **Ansible yêu cầu host chuyển từ task ping sang task tạo thư mục vào thời điểm nào?**
+If the inventory has three hosts `web01`, `web02`, and `web03`, the play applies that task list to that host set. The orchestration question is: **At what point does Ansible tell a host to move from the ping task to the directory creation task?**
 
-### 1.1. Task order và host order là hai khái niệm khác nhau
+### 1.1. Task order and host order are two different concepts
 
-- **Task order**: thứ tự các task trong playbook. Ví dụ kiểm tra kết nối trước, cập nhật file sau, restart dịch vụ cuối cùng.
-- **Host order**: thứ tự host được chọn hoặc xử lý trong một batch. Có thể chịu ảnh hưởng của inventory, `order` và các giới hạn thực thi.
-- **Execution strategy**: quy tắc xác định các host tiến qua task đồng bộ hay độc lập.
-- **Batching**: cách chia tập host thành từng nhóm bằng `serial`.
+- **Task order**: the order of tasks in the playbook. For example, checking connectivity first, updating files next, and restarting the service last.
+- **Host order**: the order in which hosts are selected or processed within a batch. This can be influenced by inventory, `order`, and execution limits.
+- **Execution strategy**: the rule determining whether hosts progress through tasks synchronously or independently.
+- **Batching**: how the host set is divided into groups using `serial`.
 
-Ví dụ, playbook khai báo task A trước task B không có nghĩa Ansible bắt buộc xử lý xong mọi task của `web01` rồi mới bắt đầu bất kỳ task nào trên `web02`. Với `linear`, task được đồng bộ giữa các host trong batch; với `free`, mỗi host có thể tiến sang task tiếp theo sớm hơn.
+For example, declaring task A before task B in a playbook does not mean Ansible must finish every task on `web01` before starting any task on `web02`. With `linear`, tasks are synchronized across hosts in the batch; with `free`, each host can advance to the next task earlier.
 
-### 1.2. Mô hình điều phối khái quát
+### 1.2. High-level orchestration model
 
 ```text
 Inventory + host pattern
           |
           v
-      Chọn host
+      Select hosts
           |
           v
-  Chia batch (serial)
+  Split batches (serial)
           |
           v
-  Strategy plugin của play
+   Play strategy plugin
        /          \
       /            \
   linear           free
     |                |
- Task N trên       Mỗi host tự
- các host trong    tiến qua task
- batch             theo tốc độ riêng
+ Task N on        Each host
+ hosts in         advances through
+ the batch        tasks at its own pace
     |                |
- Chờ host còn      Không chờ host
- tham gia hoàn     khác hoàn thành
- tất task hiện tại cùng task
+ Wait for         Do not wait for
+ participating    other hosts to finish
+ hosts to finish  the same task
+ current task
     \                /
      \              /
-       Handler / kết thúc
+      Handlers / end
 ```
 
-Sơ đồ là mô hình khái quát. Số host thực thi đồng thời còn bị giới hạn bởi `forks`, `throttle`, trạng thái kết nối và cách chia batch. Host đã failed hoặc unreachable cũng không tiếp tục như host bình thường.
+This diagram is a high-level model. The number of hosts executing concurrently is also constrained by `forks`, `throttle`, connection state, and batch splitting. Hosts that have failed or are unreachable also do not continue like normal hosts.
 
-## 2. Strategy linear: đồng bộ theo từng task
+## 2. The linear strategy: task-by-task synchronization
 
-### 2.1. Cách hoạt động
+### 2.1. How it works
 
-`linear` là strategy mặc định của Ansible nếu play không chỉ định strategy khác.
+`linear` is Ansible's default strategy if a play does not specify another strategy.
 
-Với một batch gồm `web01`, `web02`, `web03`, trình tự khái niệm:
+With a batch consisting of `web01`, `web02`, and `web03`, the conceptual sequence is:
 
 ```text
 Task 1: ping
   web01 ----+
-  web02 ----+---- hoàn tất task 1
+  web02 ----+---- task 1 complete
   web03 ----+
                  |
                  v
-Task 2: triển khai file
+Task 2: deploy file
   web01 ----+
-  web02 ----+---- hoàn tất task 2
+  web02 ----+---- task 2 complete
   web03 ----+
                  |
                  v
-Task 3: kiểm tra cấu hình
+Task 3: verify configuration
   web01 ----+
-  web02 ----+---- hoàn tất task 3
+  web02 ----+---- task 3 complete
   web03 ----+
 ```
 
-Host có thể chạy task đồng thời; linear không có nghĩa chạy tuần tự từng host. Điểm quan trọng là các host còn tham gia trong batch **được đồng bộ ở ranh giới giữa các task**.
+Hosts can run tasks concurrently; `linear` does not mean running sequentially one host at a time. The key point is that participating hosts in the batch **are synchronized at the boundary between tasks**.
 
-Nếu `web01` hoàn thành task 1 nhanh nhưng `web02` còn xử lý, `web01` sẽ chờ tại ranh giới task trước khi chuyển sang task 2 trong cùng batch. Đây là đặc điểm hữu ích khi các bước cần giữ nhịp nhất quán trên tập host.
+If `web01` finishes task 1 quickly while `web02` is still processing, `web01` waits at the task boundary before moving to task 2 in the same batch. This is useful when steps must maintain a consistent cadence across a group of hosts.
 
-### 2.2. Khai báo tường minh
+### 2.2. Explicit declaration
 
 ```yaml
 ---
@@ -123,40 +124,40 @@ Nếu `web01` hoàn thành task 1 nhanh nhưng `web02` còn xử lý, `web01` s�
         mode: "0755"
 ```
 
-Không khai báo `strategy` cũng có hiệu lực `linear` theo mặc định trong cấu hình thông thường. Viết tường minh có ích khi playbook là tài liệu vận hành và nhóm muốn làm rõ quyết định điều phối.
+Omitting `strategy` also defaults to `linear` under standard configuration. Writing it explicitly is helpful when the playbook serves as operational documentation and the team wants to make the orchestration decision clear.
 
-### 2.3. Ưu điểm và giới hạn
+### 2.3. Advantages and limitations
 
-| Khía cạnh | Linear |
+| Aspect | Linear |
 | --- | --- |
-| Nhịp task | Các host trong batch được đồng bộ theo task |
-| Tác vụ có phụ thuộc giữa các bước | Dễ suy luận thứ tự trạng thái giữa nhóm host |
-| Host nhanh và host chậm | Host nhanh có thể chờ host chậm ở ranh giới task |
-| Tác động của một host lỗi | Host lỗi ngừng theo quy tắc lỗi; các host khác có thể tiếp tục nếu play chưa bị dừng theo chính sách |
-| Phù hợp | Triển khai theo từng giai đoạn, cấu hình cần đồng bộ task, thao tác cần dễ theo dõi |
-| Hạn chế | Một host chậm có thể làm chậm việc chuyển task của các host còn lại |
+| Task cadence | Hosts in the batch are synchronized per task |
+| Tasks with inter-step dependencies | Easy to reason about state ordering across the host group |
+| Fast and slow hosts | Fast hosts may wait for slow hosts at task boundaries |
+| Impact of one failing host | The failed host stops per error rules; other hosts can continue if the play is not halted by policy |
+| Best suited for | Phased deployments, configurations requiring task synchronization, operations that need clear visibility |
+| Limitations | A single slow host can delay task transitions for the remaining hosts |
 
-Dùng linear khi bạn cần **mốc đồng bộ theo task** trên những host trong cùng batch, ví dụ tất cả host cần hoàn tất bước chuẩn bị trước khi bước xác minh tiếp theo bắt đầu.
+Use `linear` when you need a **task-level synchronization point** across hosts in the same batch—for example, all hosts must complete a preparation step before the next verification step begins.
 
-## 3. Strategy free: mỗi host tự tiến triển
+## 3. The free strategy: each host advances independently
 
-### 3.1. Cách hoạt động
+### 3.1. How it works
 
-Với `free`, mỗi host có thể thực hiện task kế tiếp ngay khi chính host đó hoàn thành task hiện tại. Host không cần chờ các host còn lại hoàn thành cùng task.
+With `free`, each host can execute the next task as soon as that host itself finishes the current task. A host does not need to wait for the remaining hosts to complete the same task.
 
 ```text
                     Task 1          Task 2          Task 3
-web01 (nhanh)  ------ ping ---------- copy ---------- check --->
-web02 (vừa)    ------ ping ----------- chờ/copy ------ check --->
-web03 (chậm)   ------ ping ---------------------------- copy -- check --->
-                  mỗi host tiến theo tốc độ riêng
+web01 (fast)   ------ ping ---------- copy ---------- check --->
+web02 (medium) ------ ping ----------- wait/copy ----- check --->
+web03 (slow)   ------ ping ---------------------------- copy -- check --->
+                   each host progresses at its own speed
 ```
 
-Ví dụ, `web01` hoàn tất kiểm tra nhanh và chuyển sang cài file trong khi `web03` vẫn đang hoàn thành task đầu. Tại cùng một thời điểm, các host có thể đang ở **những task khác nhau** của cùng play.
+For example, `web01` finishes the check quickly and moves on to copying files while `web03` is still completing the first task. At the same point in time, hosts may be on **different tasks** of the same play.
 
-Khi một host chạy trước, nó vẫn tuân theo thứ tự task của playbook đối với chính host đó. `free` không đảo thứ tự task và không tự chạy task sau trước task trước trên cùng một host.
+When a host runs ahead, it still follows the playbook's task order for that host itself. `free` does not reorder tasks and does not run a later task before an earlier task on the same host.
 
-### 3.2. Khai báo free
+### 3.2. Declaring free
 
 ```yaml
 ---
@@ -176,38 +177,38 @@ Khi một host chạy trước, nó vẫn tuân theo thứ tự task của playb
         msg: "Da kiem tra {{ host_name.stdout }}"
 ```
 
-Task thứ hai trên một host chỉ chạy sau task thứ nhất của chính host đó hoàn tất. Nhưng `worker01` có thể đã chạy task thứ hai trong khi `worker02` vẫn đang chạy task thứ nhất.
+The second task on a host only runs after the first task on that same host finishes. However, `worker01` may already be running the second task while `worker02` is still running the first task.
 
-### 3.3. Ưu điểm và giới hạn
+### 3.3. Advantages and limitations
 
-| Khía cạnh | Free |
+| Aspect | Free |
 | --- | --- |
-| Nhịp task | Mỗi host tiến độc lập |
-| Host nhanh | Không cần chờ các host khác ở ranh giới task |
-| Host chậm | Không giữ các host nhanh ở cùng một task barrier |
-| Tính đồng bộ giữa host | Không đảm bảo các host cùng ở một task tại cùng thời điểm |
-| Phù hợp | Tác vụ độc lập theo host, kiểm tra/thu thập dữ liệu, công việc không cần phối hợp chặt giữa các máy |
-| Hạn chế | Khó suy luận trạng thái toàn nhóm tại một thời điểm; logic cần host cùng hoàn thành bước trước có thể không phù hợp |
+| Task cadence | Each host advances independently |
+| Fast hosts | Do not wait for other hosts at task boundaries |
+| Slow hosts | Do not hold back fast hosts at a shared task barrier |
+| Synchronization across hosts | Does not guarantee hosts are on the same task at the same time |
+| Best suited for | Host-independent tasks, checks/data collection, workloads not requiring tight cross-machine coordination |
+| Limitations | Harder to reason about group-wide state at a given moment; logic requiring hosts to finish an earlier step together may not fit |
 
-Free không tự làm task nhanh hơn trên từng host. Nó chủ yếu **giảm thời gian chờ đồng bộ** giữa những host có tốc độ khác nhau. Thời gian hoàn thành toàn play vẫn phụ thuộc tải hệ thống, mạng, giới hạn song song và tác vụ chậm nhất.
+`free` does not automatically make tasks faster on individual hosts. It primarily **reduces synchronization wait time** between hosts with different speeds. Total play completion time still depends on system load, network, parallelism limits, and the slowest task.
 
-## 4. So sánh linear và free qua một ví dụ
+## 4. Comparing linear and free through an example
 
-Giả sử play có hai task:
+Suppose a play has two tasks:
 
-1. `prepare`: thời gian hoàn thành lần lượt của ba host là 2, 7 và 3 giây.
-2. `configure`: mỗi host cần 2 giây.
+1. `prepare`: completion times for three hosts are 2, 7, and 3 seconds respectively.
+2. `configure`: each host takes 2 seconds.
 
-Với linear, task configure chỉ bắt đầu trên batch sau khi host còn tham gia đã hoàn thành prepare. Với free, host hoàn tất prepare có thể bắt đầu configure ngay.
+With `linear`, the configure task starts on the batch only after participating hosts have completed `prepare`. With `free`, a host that finishes `prepare` can start `configure` immediately.
 
-> Minh họa thời gian giả định, không phải số đo hiệu năng thực tế.
+> Illustrative hypothetical timings, not actual performance measurements.
 
 ```text
                  0s      2s      4s      7s      9s
 LINEAR
-web01 prepare    [--]    chờ................ [-- configure --]
+web01 prepare    [--]    wait............... [-- configure --]
 web02 prepare    [-------].................. [-- configure --]
-web03 prepare    [---]   chờ................ [-- configure --]
+web03 prepare    [---]   wait............... [-- configure --]
 
 FREE
 web01 prepare    [--][-- configure --]
@@ -215,60 +216,60 @@ web02 prepare    [-------][-- configure --]
 web03 prepare    [---]  [-- configure --]
 ```
 
-Các mốc trên chỉ minh họa quan hệ chờ. Ansible có thể chạy module đồng thời trong giới hạn forks; độ trễ kết nối, thời gian phân tích và lịch trình scheduler sẽ làm thời điểm thực tế khác đi.
+These timestamps only illustrate wait relationships. Ansible can run modules concurrently within `forks` limits; connection latency, parsing overhead, and scheduler timing will cause actual timings to differ.
 
-### 4.1. Khi nào linear phù hợp hơn?
+### 4.1. When is linear a better fit?
 
-- Các bước cấu hình cần tạo thành những giai đoạn rõ ràng trên một nhóm host.
-- Bạn muốn task kiểm tra chỉ bắt đầu sau khi task chuẩn bị trên batch đã hoàn tất.
-- Việc quan sát output theo từng giai đoạn và xử lý lỗi dễ hơn khi các host đi cùng nhịp.
-- Một host chậm cần được coi là tín hiệu trì hoãn giai đoạn tiếp theo của batch.
+- Configuration steps need to form clear phases across a group of hosts.
+- You want verification tasks to start only after the preparation task has completed across the batch.
+- Observing output stage by stage and handling errors are easier when hosts move in lockstep.
+- A slow host should be treated as a signal to delay the next phase of the batch.
 
-### 4.2. Khi nào free phù hợp hơn?
+### 4.2. When is free a better fit?
 
-- Các host xử lý độc lập, không có ràng buộc phải chờ nhau giữa các task.
-- Có khác biệt lớn về thời gian xử lý giữa các host.
-- Task sau chỉ phụ thuộc kết quả task trước **trên cùng host**.
-- Bạn chấp nhận các host ở các giai đoạn khác nhau trong cùng thời điểm.
+- Hosts operate independently with no requirement to wait for each other between tasks.
+- There are significant processing-time differences across hosts.
+- Subsequent tasks depend only on results from prior tasks **on the same host**.
+- You accept that hosts may be at different stages at the same moment.
 
-### 4.3. Không chọn free chỉ vì muốn nhanh
+### 4.3. Do not choose free solely for speed
 
-Nếu task trên `web01` sửa schema database dùng chung, còn task trên `web02` triển khai ứng dụng phụ thuộc schema, để các host tự tiến độc lập có thể tạo ra trạng thái không nhất quán. Đây là bài toán **thứ tự triển khai và dependency**, không đơn thuần là tốc độ.
+If a task on `web01` modifies a shared database schema while a task on `web02` deploys an application depending on that schema, letting hosts advance independently can produce an inconsistent state. That is a **deployment ordering and dependency** problem, not merely a speed issue.
 
-Với phụ thuộc liên host, hãy cân nhắc tách thành các play theo giai đoạn, dùng `serial`, kiểm tra health, điều phối bằng hệ thống chuyên biệt hoặc thiết kế một điểm đồng bộ rõ ràng. Đổi strategy sang linear cũng chỉ tạo đồng bộ task trong batch, không tự giải quyết mọi phụ thuộc nghiệp vụ giữa các host.
+For cross-host dependencies, consider splitting into phased plays, using `serial`, adding health checks, orchestrating via a dedicated system, or designing an explicit synchronization point. Switching the strategy to `linear` only creates task-level synchronization within a batch; it does not automatically resolve every business dependency between hosts.
 
-## 5. Giới hạn số host chạy đồng thời bằng forks
+## 5. Limiting concurrent hosts with forks
 
-Strategy quyết định **cách host tiến qua task**; `forks` giới hạn số tiến trình worker Ansible xử lý song song.
+Strategy decides **how hosts progress through tasks**; `forks` limits the number of Ansible worker processes running in parallel.
 
-Ví dụ trên dòng lệnh:
+Example on the command line:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --forks 10
 ```
 
-Hoặc cấu hình trong `ansible.cfg`:
+Or configured in `ansible.cfg`:
 
 ```ini
 [defaults]
 forks = 10
 ```
 
-Mặc định phổ biến của Ansible là 5 forks nếu không có cấu hình khác. Giá trị hiệu lực cần kiểm tra theo môi trường chạy, bởi `ansible.cfg`, biến môi trường và option CLI có thể ảnh hưởng cấu hình.
+Ansible's common default is 5 forks if not otherwise configured. Check the effective value for your execution environment, because `ansible.cfg`, environment variables, and CLI options can affect configuration.
 
-| Forks | Tác động |
+| Forks | Impact |
 | --- | --- |
-| Thấp | Ít kết nối đồng thời, tải nhẹ hơn nhưng rollout nhiều host có thể lâu |
-| Cao | Có thể xử lý nhiều host cùng lúc, nhưng tăng tải CPU, memory, mạng, SSH và dịch vụ đích |
-| Vượt quá khả năng host | Có thể gây quá tải, timeout, lock hoặc lỗi tài nguyên |
+| Low | Fewer concurrent connections, lighter load, but rolling out many hosts may take longer |
+| High | Can process more hosts simultaneously, but increases load on CPU, memory, network, SSH, and target services |
+| Exceeding host capacity | Can cause overload, timeouts, locks, or resource errors |
 
-Tăng `forks` không thay đổi tính chất đồng bộ của `linear` hoặc `free`. Ví dụ, linear với 20 host và 5 forks vẫn tiến qua task theo batch điều phối; free với cùng forks vẫn cho phép host đã hoàn tất tiến trước, nhưng tổng số tiến trình thực thi đồng thời vẫn bị giới hạn.
+Increasing `forks` does not change the synchronization semantics of `linear` or `free`. For example, `linear` with 20 hosts and 5 forks still progresses through tasks under batch coordination; `free` with the same forks still lets finished hosts move ahead, but total concurrent execution processes remain capped.
 
-## 6. serial: chia rollout thành từng batch
+## 6. serial: splitting rollouts into batches
 
-`serial` giới hạn số host được xử lý trong mỗi lượt của play. Nó hữu ích khi cập nhật dịch vụ cần duy trì đủ năng lực phục vụ hoặc khi bạn muốn thử trên một phần nhỏ trước.
+`serial` limits the number of hosts processed in each pass of a play. It is useful when updating services that must maintain sufficient serving capacity or when you want to test on a small subset first.
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
@@ -287,11 +288,11 @@ Ví dụ:
         msg: "Health check {{ inventory_hostname }}"
 ```
 
-Nếu có 5 host, play được chia thành các batch 2, 2 và 1 host. Với `linear`, các host trong mỗi batch đồng bộ theo task; khi batch hiện tại hoàn thành play theo quy tắc, Ansible chuyển sang batch kế tiếp.
+If there are 5 hosts, the play is split into batches of 2, 2, and 1 host. With `linear`, hosts in each batch synchronize per task; once the current batch completes the play according to the rules, Ansible moves to the next batch.
 
-### 6.1. serial có thể khai báo tỷ lệ
+### 6.1. serial can be declared as percentages
 
-Ví dụ:
+Example:
 
 ```yaml
 serial:
@@ -300,32 +301,32 @@ serial:
   - "100%"
 ```
 
-Danh sách serial mô tả kích thước các batch theo thứ tự; khi batch cuối cùng được khai báo bằng tỷ lệ, số host thực tế được tính theo tập host còn lại và quy tắc phân chia của Ansible. Không nên chỉ nhìn chuỗi tỷ lệ rồi tự tính một con số mà không xét cách Ansible làm tròn và số host còn lại.
+A `serial` list specifies batch sizes in order; when the final batch is declared as a percentage, the actual host count is computed from the remaining hosts and Ansible's division rules. Do not just look at a percentage string and calculate a number mentally without accounting for Ansible's rounding and remaining host count.
 
-Có thể dùng giá trị cố định hoặc tỷ lệ theo quy mô nhóm. Chọn batch nhỏ lúc đầu giúp giới hạn blast radius; tăng kích thước sau khi có bằng chứng các bước kiểm tra đạt.
+You can use fixed numbers or percentages based on group size. Choosing small batches at first helps limit the blast radius; increase the size after obtaining evidence that verification steps pass.
 
-### 6.2. serial kết hợp strategy free
+### 6.2. Combining serial with the free strategy
 
-`serial` và `strategy` giải quyết hai cấp độ khác nhau:
+`serial` and `strategy` operate at two different levels:
 
-- `serial` xác định **host nào thuộc batch đang được xử lý**.
-- `strategy` xác định **host trong batch tiến qua task như thế nào**.
+- `serial` determines **which hosts belong to the batch currently being processed**.
+- `strategy` determines **how hosts within the batch progress through tasks**.
 
-Với `strategy: free` và `serial: 2`, hai host trong batch vẫn có thể tiến độc lập. Khi batch kết thúc theo quy tắc của play, Ansible mới chuyển sang batch tiếp theo. Hãy kiểm thử tổ hợp này nếu rollout yêu cầu thời điểm dừng/kiểm tra nghiêm ngặt.
+With `strategy: free` and `serial: 2`, the two hosts in a batch can still advance independently. Only when the batch finishes according to play rules does Ansible move to the next batch. Test this combination if your rollout requires strict stop/check points.
 
-## 7. order: chọn thứ tự host trong inventory
+## 7. order: choosing host order from inventory
 
-Tham số play `order` điều khiển cách chọn thứ tự host trong tập host đã được xác định. Một số giá trị thường dùng:
+The play keyword `order` controls how host order is chosen within the selected host set. Common values include:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `inventory` | Theo thứ tự inventory cung cấp |
-| `reverse_inventory` | Đảo thứ tự inventory |
-| `sorted` | Sắp xếp theo tên host |
-| `reverse_sorted` | Sắp xếp theo tên host theo chiều ngược |
-| `shuffle` | Xáo trộn thứ tự |
+| `inventory` | In the order provided by inventory |
+| `reverse_inventory` | Reverse of the inventory order |
+| `sorted` | Sorted alphabetically by hostname |
+| `reverse_sorted` | Reverse-sorted by hostname |
+| `shuffle` | Shuffled order |
 
-Ví dụ:
+Example:
 
 ```yaml
 - name: Thu tu host co the du doan
@@ -338,15 +339,15 @@ Ví dụ:
         var: inventory_hostname
 ```
 
-`order: sorted` giúp chọn host theo thứ tự tên. Nhưng điều đó **không có nghĩa** task trên host đầu tiên phải hoàn tất toàn play trước khi task trên host thứ hai chạy. Với linear, các host trong batch vẫn chạy từng task theo cơ chế đồng bộ.
+`order: sorted` selects hosts in alphabetical name order. However, that **does not mean** tasks on the first host must finish the entire play before tasks on the second host run. With `linear`, hosts in the batch still run each task under the synchronization mechanism.
 
-Với `order: shuffle`, thứ tự có thể khác giữa các lần chạy. Không dùng shuffle khi hệ thống có quy tắc ưu tiên host cụ thể hoặc cần tái lập thứ tự triển khai.
+With `order: shuffle`, the order can differ between runs. Do not use `shuffle` when the system has specific host-priority rules or requires reproducible deployment order.
 
-## 8. throttle: giới hạn song song cho một task
+## 8. throttle: limiting parallelism for a single task
 
-`throttle` giới hạn số host có thể thực thi đồng thời **đối với task được áp dụng**, trong phạm vi các giới hạn song song khác như forks và batch.
+`throttle` limits how many hosts can execute concurrently **for the task it is applied to**, within other concurrency limits such as `forks` and batches.
 
-Ví dụ:
+Example:
 
 ```yaml
 tasks:
@@ -358,66 +359,66 @@ tasks:
     throttle: 1
 ```
 
-`throttle: 1` yêu cầu task này chạy tối đa trên một host tại một thời điểm. Đây là ví dụ cú pháp; endpoint `example.invalid` là tên miền dành cho tài liệu, không phải dịch vụ thật.
+`throttle: 1` requires this task to run on at most one host at a time. This is a syntax example; the `example.invalid` endpoint is a documentation-reserved domain, not a real service.
 
-| Cơ chế | Phạm vi giới hạn |
+| Mechanism | Limit scope |
 | --- | --- |
-| `forks` | Số worker tối đa của Ansible trên playbook run |
-| `serial` | Số host trong batch của play |
-| `throttle` | Mức song song cho task cụ thể |
+| `forks` | Maximum Ansible workers for the playbook run |
+| `serial` | Number of hosts in a play batch |
+| `throttle` | Concurrency level for a specific task |
 
-Các giới hạn phối hợp với nhau. Tăng forks không vượt qua giới hạn `serial` hoặc `throttle`; giảm throttle có thể khiến một task chạy chậm hơn nhưng bảo vệ API, database hoặc dịch vụ có giới hạn tải.
+These limits work together. Increasing `forks` does not override `serial` or `throttle` limits; lowering `throttle` can make a task slower while protecting an API, database, or load-constrained service.
 
-## 9. Ảnh hưởng tới lỗi và handler
+## 9. Impact on failures and handlers
 
-### 9.1. Host lỗi không đồng nghĩa toàn play dừng ngay
+### 9.1. A failed host does not mean the entire play stops immediately
 
-Khi một host gặp task failure, Ansible thường đánh dấu host đó failed và không tiếp tục các task bình thường như host thành công. Các host khác có thể tiếp tục theo strategy và chính sách lỗi hiện tại.
+When a host encounters a task failure, Ansible normally marks that host as failed and does not continue normal tasks on it like successful hosts. Other hosts may continue depending on the active strategy and failure policy.
 
-Nếu yêu cầu dừng rộng hơn, xem xét các cơ chế như:
+If broader stopping behavior is needed, consider mechanisms such as:
 
-- `any_errors_fatal: true`: dừng play theo chính sách khi có lỗi fatal.
-- `max_fail_percentage`: đặt ngưỡng lỗi được phép trong một play/batch theo quy tắc của Ansible.
-- `block/rescue/always`: phục hồi hoặc thực hiện cleanup trong phạm vi task.
-- `ignore_errors`: bỏ qua một số lỗi task để tiếp tục, nhưng không phải cách thay thế thiết kế failure policy.
+- `any_errors_fatal: true`: stops the play per policy when a fatal error occurs.
+- `max_fail_percentage`: sets the allowed failure threshold in a play/batch per Ansible rules.
+- `block/rescue/always`: recovers or performs cleanup at the task level.
+- `ignore_errors`: ignores certain task errors to continue, though it is not a substitute for failure policy design.
 
-Các cơ chế trên không thay thế strategy; chúng phối hợp để quyết định hệ thống phản ứng ra sao khi task lỗi.
+These mechanisms do not replace the strategy; they work together to decide how the system reacts when a task fails.
 
-### 9.2. Handler được xử lý theo host
+### 9.2. Handlers are processed per host
 
-Task trên `web01` changed và notify handler không có nghĩa handler cũng chạy trên `web02`. Thông báo handler được ghi nhận theo host. Với linear, handler thường được xử lý ở ranh giới handler của batch/play; với free, host có thể tiến tới điểm xử lý handler của chính nó mà không chờ các host khác cùng hoàn thành task trước.
+A task on `web01` changing and notifying a handler does not mean the handler also runs on `web02`. Handler notifications are tracked per host. With `linear`, handlers are typically flushed at the batch/play handler boundary; with `free`, a host can reach its own handler processing point without waiting for other hosts to finish prior tasks together.
 
-Nếu host đã failed sau khi notify, handler thường không chạy trên host đó theo mặc định; `force_handlers` có thể thay đổi hành vi đối với handler đã được notify, nhưng không thể khắc phục host unreachable. Trước khi bật force handlers, cần hiểu liệu reload/restart sau lỗi có còn an toàn không.
+If a host fails after notifying a handler, the handler does not normally run on that host by default; `force_handlers` can change behavior for already-notified handlers, though it cannot overcome an unreachable host. Before enabling `force_handlers`, understand whether reloading/restarting after a failure is safe.
 
-### 9.3. run_once và free
+### 9.3. run_once and free
 
-`run_once: true` yêu cầu task chỉ chạy một lần trên một host được chọn theo ngữ cảnh play/batch. Với `serial`, hành vi này cần được hiểu trong phạm vi batch đang xử lý; không nên mặc định nó chỉ chạy đúng một lần cho toàn bộ mọi batch.
+`run_once: true` asks for a task to run only once on a selected host within the play/batch context. With `serial`, this behavior must be understood within the scope of the batch currently being processed; do not assume it runs strictly once across all batches.
 
-Ngoài ra, task `run_once` dưới strategy `free` không có ý nghĩa đồng bộ giữa host giống như khi sử dụng linear; Ansible có thể cảnh báo rằng `run_once` không được hỗ trợ theo cách mong đợi với free và task có thể được áp dụng theo host. Nếu cần thao tác đúng một lần trước rollout, hãy tách thành play riêng nhắm tới nhóm điều khiển phù hợp hoặc thiết kế cơ chế khóa/leader rõ ràng, thay vì dựa vào run_once trong free.
+In addition, a `run_once` task under the `free` strategy does not provide cross-host synchronization semantics like `linear`; Ansible may warn that `run_once` is not supported as expected with `free`, and the task may be applied per host. If an operation must run strictly once before a rollout, split it into a separate play targeting the appropriate control group or design an explicit lock/leader mechanism rather than relying on `run_once` under `free`.
 
-## 10. Những hiểu nhầm thường gặp về thứ tự
+## 10. Common misconceptions about ordering
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| Linear nghĩa là chạy hết host 1 rồi mới tới host 2 | Linear đồng bộ theo task trong batch; các host vẫn có thể chạy song song |
-| Free đảo thứ tự task | Free giữ thứ tự task trên từng host nhưng host tiến độc lập |
-| Host đầu inventory luôn chạy xong trước | Không thể suy ra điều đó chỉ từ thứ tự inventory |
-| Tăng forks làm free nhanh vô hạn | Forks chỉ giới hạn số worker đồng thời; tài nguyên và kết nối vẫn có giới hạn |
-| Serial thay thế strategy | Serial chia batch; strategy vẫn quyết định nhịp task trong batch |
-| Order sorted đảm bảo triển khai tuần tự | Nó sắp xếp việc chọn host; không tự buộc hoàn thành toàn play từng host một |
-| Task changed trên một host làm handler chạy mọi host | Handler chỉ chạy trên host đã notify và còn đủ điều kiện thực thi |
-| Free đồng nghĩa rollout an toàn hơn | Free có thể làm các host ở những giai đoạn khác nhau; phải xét dependency |
-| run_once luôn chỉ chạy một lần trong mọi strategy | Cần xét serial và strategy; với free không nên dựa vào run_once để điều phối chung |
+| Linear means finishing host 1 completely before starting host 2 | Linear synchronizes per task within a batch; hosts can still run concurrently |
+| Free reverses task order | Free preserves task order per host, while hosts advance independently |
+| The first host in inventory always finishes first | You cannot infer that solely from inventory order |
+| Increasing forks makes free infinitely fast | Forks only caps concurrent workers; resources and connections still have limits |
+| Serial replaces strategy | Serial splits batches; strategy still governs task cadence within each batch |
+| Order sorted guarantees sequential per-host deployment | It orders host selection; it does not force completing the entire play one host at a time |
+| A changed task on one host triggers handlers on every host | Handlers run only on hosts that were notified and remain eligible |
+| Free means a safer rollout | Free can put hosts at different stages; dependencies must be evaluated |
+| run_once always runs strictly once under every strategy | You must account for serial and strategy; under free, do not rely on run_once for shared orchestration |
 
-Điểm quan trọng là tách **thứ tự chọn host**, **số host chạy đồng thời**, **ranh giới batch** và **đồng bộ giữa task**. Bốn yếu tố này thường bị trộn lẫn khi đánh giá playbook nhiều host.
+The key is to separate **host selection order**, **concurrent host count**, **batch boundaries**, and **inter-task synchronization**. These four factors are often conflated when evaluating multi-host playbooks.
 
-## 11. Bài thực hành: quan sát linear và free trên inventory lab
+## 11. Hands-on lab: observing linear and free on a lab inventory
 
-Lab sau dùng các host giả lập bằng kết nối local để bạn kiểm tra cấu trúc playbook mà không cần VM từ xa. Vì mỗi host logic có thể trỏ về cùng localhost, đây là **mô phỏng luồng task**, không dùng để đo tải hoặc thời gian thực tế của nhiều máy vật lý.
+The following lab simulates hosts using local connections so you can inspect playbook structure without remote VMs. Because each logical host can point to the same localhost, this is a **task-flow simulation**, not a benchmark for real load or timing across multiple physical machines.
 
 ### 11.1. Inventory
 
-Tạo `inventory.ini`:
+Create `inventory.ini`:
 
 ```ini
 [lab]
@@ -450,7 +451,7 @@ node_c ansible_connection=local
         msg: "step=verify host={{ inventory_hostname }}"
 ```
 
-Với linear, bạn sẽ quan sát thứ tự logic theo bước: task prepare trên batch được xử lý trước task configure của batch, rồi đến verify. Thứ tự dòng output giữa các host có thể xen kẽ tùy cách hiển thị; điều cần quan sát là ranh giới chuyển task.
+With `linear`, you will observe step-by-step logical ordering: the `prepare` task across the batch is processed before `configure` for the batch, followed by `verify`. Output line order among hosts may interleave depending on display handling; what to observe is the task transition boundary.
 
 ### 11.3. Playbook free.yml
 
@@ -476,11 +477,11 @@ Với linear, bạn sẽ quan sát thứ tự logic theo bước: task prepare t
         msg: "step=verify host={{ inventory_hostname }}"
 ```
 
-Với các task debug chạy rất nhanh, output có thể vẫn trông gần giống linear. Điều đó **không chứng minh free không hoạt động**; bạn cần task có thời lượng khác nhau trên host thật hoặc lab có độ trễ có kiểm soát để quan sát việc host nhanh tiến trước.
+With very fast `debug` tasks, the output may still look almost identical to `linear`. That **does not prove free isn't working**; you need tasks with differing durations on real hosts or a lab with controlled delays to observe faster hosts pulling ahead.
 
-### 11.4. Cách quan sát khác biệt bằng độ trễ
+### 11.4. Observing differences using delays
 
-Trên các VM Linux lab riêng biệt, có thể thêm task lệnh chỉ chờ với thời gian khác nhau:
+On separate Linux lab VMs, you can add a command task that simply sleeps for different durations:
 
 ```yaml
 - name: Tao do tre rieng cho tung host
@@ -491,13 +492,13 @@ Trên các VM Linux lab riêng biệt, có thể thêm task lệnh chỉ chờ v
   changed_when: false
 ```
 
-Khai báo biến `lab_delay` theo từng host trong inventory, ví dụ 1, 5 và 2 giây. Lệnh `sleep` chỉ chờ, không sửa cấu hình. Task tiếp theo in thời gian và hostname để đối chiếu.
+Declare the `lab_delay` variable per host in inventory—for example, 1, 5, and 2 seconds. The `sleep` command only waits without modifying configuration. The next task prints the timestamp and hostname for comparison.
 
-Không chạy ba host local cùng trỏ một máy để kết luận về hiệu năng thật; dùng ba VM lab riêng nếu muốn quan sát sự khác nhau giữa host. Việc output của Ansible được gom và hiển thị cũng có thể làm thứ tự dòng log không phản ánh chính xác thời điểm bắt đầu task. Để kiểm chứng chặt hơn, lưu timestamp từ từng managed node hoặc quan sát log có thời gian trên host.
+Do not run three local hosts pointing to one machine to draw conclusions about real performance; use three separate lab VMs if you want to observe differences between hosts. Ansible's output buffering and callback rendering can also cause log line ordering not to reflect exact task start times. For stricter verification, record timestamps from each managed node or inspect timestamped logs on the hosts.
 
-### 11.5. Thử serial và throttle
+### 11.5. Experimenting with serial and throttle
 
-Thay play bằng:
+Replace the play with:
 
 ```yaml
 - name: Quan sat rollout tung batch
@@ -510,9 +511,9 @@ Thay play bằng:
         msg: "batch host={{ inventory_hostname }}"
 ```
 
-Bạn có thể thêm `throttle: 1` vào một task để hạn chế số host chạy task đó cùng lúc. Quan sát rằng `serial` thay tập host của batch còn `throttle` giới hạn song song tại task.
+You can add `throttle: 1` to a task to restrict how many hosts run that task at once. Observe that `serial` changes the host set of the batch while `throttle` limits parallelism at the task level.
 
-### 11.6. Chạy kiểm tra
+### 11.6. Running checks
 
 ```bash
 ansible --version
@@ -523,120 +524,119 @@ ansible-playbook -i inventory.ini free.yml --syntax-check
 ansible-playbook -i inventory.ini free.yml
 ```
 
-Lab chỉ dùng `debug` và các tác vụ chờ trong ví dụ mở rộng. Không có thao tác restart dịch vụ hay chỉnh sửa file hệ thống.
+The lab uses only `debug` and sleep commands in the extended example. There are no service restarts or system file edits.
 
-## 12. Lỗi điều phối thường gặp và cách xử lý
+## 12. Common orchestration errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Playbook có vẻ chạy tuần tự dù forks lớn | Play dùng serial nhỏ, throttle thấp hoặc task có dependency | Kiểm tra play strategy, serial, task throttle và kết nối |
-| Host nhanh phải chờ lâu | Strategy linear đang đồng bộ tại task hiện tại | Xác định có thật sự cần barrier; cân nhắc free cho các task độc lập |
-| Free tạo trạng thái host không đồng bộ | Hành vi vốn có của strategy free | Kiểm tra dependency liên host; tách play hoặc dùng linear/serial |
-| Output log không theo thứ tự inventory | Host chạy song song hoặc strategy free | Dùng timestamp và inventory_hostname để đối chiếu; không suy thời điểm chỉ từ thứ tự dòng |
-| Một số host không chạy task sau | Host failed/unreachable hoặc bị loại khỏi play | Đọc task failure và trạng thái host riêng |
-| Batch rollout không như mong muốn | serial, order hoặc host pattern không đúng | Chạy `--list-hosts`, kiểm tra inventory và cấu hình serial |
-| Task API vẫn bị gọi đồng thời nhiều lần | Chưa giới hạn throttle hoặc forks/batch quá lớn | Dùng `throttle`, giảm forks hoặc serial |
-| Handler chạy ở thời điểm khác dự kiến | Điểm flush, strategy và ranh giới batch ảnh hưởng handler | Rà notify, handler, flush_handlers và output theo host |
-| run_once thực thi nhiều lần theo batch | serial chia play thành nhiều batch; task được xử lý theo batch | Tách play một lần hoặc dùng thiết kế orchestration riêng |
-| Free kết hợp run_once gây cảnh báo/hành vi không như mong muốn | Strategy free không đồng bộ host để đảm bảo run_once như linear | Không dựa vào run_once trong free; tách task sang play thích hợp |
-| Check mode không phản ánh thời gian hoàn thành | Check mode chỉ mô phỏng task theo hỗ trợ module | Đánh giá strategy bằng lab thực; không dùng check mode đo hiệu năng |
-| Host mất kết nối giữa rollout | Lỗi mạng, SSH hoặc timeout | Kiểm tra host cụ thể; điều chỉnh timeout/retry theo nguyên nhân, không tăng forks mù quáng |
+| Playbook appears to run sequentially despite high forks | Play uses small `serial`, low `throttle`, or task dependencies | Check play `strategy`, `serial`, task `throttle`, and connectivity |
+| Fast hosts wait for a long time | `linear` strategy is synchronizing at the current task | Determine whether a barrier is truly needed; consider `free` for independent tasks |
+| `free` produces out-of-sync host states | Inherent behavior of the `free` strategy | Check cross-host dependencies; split plays or use `linear`/`serial` |
+| Log output does not match inventory order | Hosts run in parallel or under `free` strategy | Correlate with timestamps and `inventory_hostname`; do not infer timing from line order alone |
+| Some hosts skip subsequent tasks | Hosts failed/unreachable or were dropped from the play | Inspect task failures and individual host states |
+| Batch rollout differs from expectations | Incorrect `serial`, `order`, or host pattern | Run `--list-hosts`, inspect inventory and `serial` config |
+| API task still gets called concurrently multiple times | Missing `throttle`, or `forks`/batch size is too large | Use `throttle`, reduce `forks` or `serial` |
+| Handlers run at unexpected times | Flush points, strategy, and batch boundaries affect handlers | Review `notify`, handlers, `flush_handlers`, and per-host output |
+| `run_once` executes multiple times across batches | `serial` splits the play into multiple batches; task runs per batch | Split into a one-time play or use dedicated orchestration design |
+| `free` combined with `run_once` causes warnings/unexpected behavior | `free` does not synchronize hosts to enforce `run_once` like `linear` | Do not rely on `run_once` in `free`; move the task to an appropriate play |
+| Check mode does not reflect completion time | Check mode only simulates tasks as supported by modules | Evaluate strategy on a real lab; do not use check mode for performance testing |
+| Hosts lose connectivity mid-rollout | Network, SSH, or timeout issues | Inspect the specific host; tune timeouts/retries based on root cause rather than blindly raising `forks` |
 
-Quy trình điều tra nên theo thứ tự:
+Follow this troubleshooting sequence:
 
 ```text
-Host pattern có chọn đúng host?
+Does the host pattern select the right hosts?
             |
             v
-serial có chia batch như dự định?
+Does serial split batches as intended?
             |
             v
-strategy là linear hay free?
+Is strategy linear or free?
             |
             v
-forks và throttle giới hạn ra sao?
+How are forks and throttle constraining execution?
             |
             v
-Host nào đang task nào / host nào failed?
+Which host is on which task / which host failed?
             |
             v
-Handler và chính sách lỗi có ảnh hưởng?
+Are handlers and error policies affecting flow?
             |
             v
-Đối chiếu log có timestamp trên host
+Correlate timestamped logs on the hosts
 ```
 
-Không kết luận strategy sai chỉ dựa vào thứ tự output trên màn hình. Khi nhiều host thực thi đồng thời, callback có thể hiển thị kết quả theo cách khiến log xen kẽ.
+Do not conclude a strategy is wrong based solely on on-screen output order. When multiple hosts execute concurrently, callbacks may render results in ways that interleave log lines.
 
-## 13. Hướng dẫn chọn strategy cho triển khai thực tế
+## 13. Guidelines for choosing a strategy in real deployments
 
-| Kịch bản | Chiến lược/gợi ý |
+| Scenario | Strategy / recommendation |
 | --- | --- |
-| Cấu hình web server trên các host có bước phụ thuộc theo giai đoạn | Linear; nếu cần giới hạn rủi ro, thêm serial |
-| Thu thập fact độc lập trên số lượng host lớn | Có thể dùng free khi các bước độc lập và output không cần đồng bộ |
-| Cập nhật một cluster cần luôn giữ một số node sẵn sàng | Linear + serial phù hợp để tạo batch và điểm kiểm tra; vẫn cần health check và rollback plan |
-| Gọi API giới hạn tốc độ | Bổ sung throttle cho task liên quan; điều chỉnh forks/batch |
-| Một công việc phải chạy đúng một lần trước rollout | Tách play riêng hoặc cơ chế leader/lock; tránh dựa vào run_once dưới free |
-| Các host phải cùng hoàn thành kiểm tra trước khi phát hành giai đoạn kế | Linear trong batch hoặc tách play theo giai đoạn |
-| Các host độc lập, thời gian xử lý chênh lệch lớn | Free có thể giảm thời gian chờ, sau khi xác minh không có dependency liên host |
+| Configuring web servers with phased dependent steps | `linear`; add `serial` if blast-radius limits are needed |
+| Collecting independent facts across a large fleet | `free` can be used when steps are independent and output need not be synchronized |
+| Updating a cluster that must keep nodes available | `linear` + `serial` works well for batching and checkpoints; still requires health checks and a rollback plan |
+| Calling a rate-limited API | Add `throttle` to the relevant task; tune `forks`/batch size |
+| An operation that must run strictly once before rollout | Split into a separate play or use a leader/lock mechanism; avoid relying on `run_once` under `free` |
+| Hosts must all finish checks before releasing the next phase | `linear` within a batch or split into phased plays |
+| Independent hosts with wide variance in processing time | `free` can reduce wait time after verifying there are no cross-host dependencies |
 
-Trước khi chọn strategy, hãy trả lời:
+Before choosing a strategy, answer:
 
-1. Task tiếp theo chỉ phụ thuộc kết quả trên **cùng host** hay phụ thuộc host khác?
-2. Có yêu cầu tất cả host của batch hoàn tất bước trước trước khi bước tiếp theo bắt đầu không?
-3. Bao nhiêu host được phép chạy đồng thời mà không làm quá tải dịch vụ?
-4. Nếu một host lỗi giữa rollout, có thể tiếp tục các host còn lại hay phải dừng?
-5. Handler, database migration, load balancer và health check cần được điều phối theo giai đoạn nào?
-6. Có thể tái lập và quan sát thứ tự thực tế bằng log timestamp hay không?
+1. Does the next task depend only on results on the **same host** or on other hosts?
+2. Must all hosts in the batch finish the prior step before the next step begins?
+3. How many hosts can run concurrently without overloading services?
+4. If one host fails mid-rollout, can the remaining hosts continue or must execution stop?
+5. At which phases must handlers, database migrations, load balancers, and health checks be coordinated?
+6. Can actual execution order be reproduced and observed via timestamped logs?
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-**Câu 1.** Strategy nào là mặc định và đồng bộ các host trong batch theo từng task?
+**Question 1.** Which strategy is the default and synchronizes hosts in a batch task by task?
 
-**Đáp án:** `linear`.
+**Answer:** `linear`.
 
-**Câu 2.** Với `strategy: free`, một host hoàn thành task 1 có cần đợi mọi host khác xong task 1 mới được chạy task 2 không?
+**Question 2.** With `strategy: free`, does a host that finishes task 1 have to wait for every other host to finish task 1 before running task 2?
 
-**Đáp án:** Không. Host có thể tiến độc lập theo tốc độ của mình, miễn vẫn tuân thủ thứ tự task trên chính host đó.
+**Answer:** No. A host can advance independently at its own pace as long as it follows task order on that host itself.
 
-**Câu 3.** `forks: 20` có nghĩa play luôn chạy đúng 20 host đồng thời không?
+**Question 3.** Does `forks: 20` mean a play always runs on exactly 20 hosts concurrently?
 
-**Đáp án:** Không. Đây là giới hạn worker; số thực tế còn phụ thuộc số host, serial, throttle, kết nối và tài nguyên.
+**Answer:** No. It is a worker cap; the actual count also depends on host count, `serial`, `throttle`, connections, and resources.
 
-**Câu 4.** `serial: 2` có thay thế strategy không?
+**Question 4.** Does `serial: 2` replace strategy?
 
-**Đáp án:** Không. Serial chia host thành batch; strategy quyết định cách host trong batch tiến qua task.
+**Answer:** No. `serial` splits hosts into batches; `strategy` decides how hosts within a batch progress through tasks.
 
-**Câu 5.** `order: sorted` có nghĩa Ansible xử lý xong toàn bộ play trên host đầu tiên rồi mới tới host thứ hai không?
+**Question 5.** Does `order: sorted` mean Ansible finishes the entire play on the first host before moving to the second host?
 
-**Đáp án:** Không. Nó ảnh hưởng thứ tự chọn host; với linear, task vẫn đồng bộ giữa các host trong batch.
+**Answer:** No. It affects host selection order; with `linear`, tasks still synchronize across hosts in the batch.
 
-**Câu 6.** Nếu API chỉ cho phép một yêu cầu thay đổi tại một thời điểm, dùng tham số nào để giới hạn song song cho task gọi API?
+**Question 6.** If an API allows only one mutating request at a time, which parameter limits concurrency for that API-calling task?
 
-**Đáp án:** `throttle: 1`, đồng thời cân nhắc forks và serial.
+**Answer:** `throttle: 1`, while also considering `forks` and `serial`.
 
-**Câu 7.** Vì sao không nên dựa vào `run_once` để chạy một migration duy nhất trong play dùng free?
+**Question 7.** Why should you not rely on `run_once` to run a single migration in a play using `free`?
 
-**Đáp án:** Free không tạo barrier đồng bộ giữa host để bảo đảm ngữ nghĩa run_once như mong muốn; nên tách play hoặc dùng cơ chế leader/lock phù hợp.
+**Answer:** `free` does not create a synchronization barrier across hosts to guarantee the intended `run_once` semantics; split the play or use an appropriate leader/lock mechanism instead.
 
-**Câu 8.** Output của free cho thấy host B in task verify trước host A. Có thể kết luận task order của playbook bị đảo không?
+**Question 8.** Output from `free` shows host B printing the `verify` task before host A. Can you conclude the playbook's task order was inverted?
 
-**Đáp án:** Không. Mỗi host vẫn giữ thứ tự task riêng; chỉ có tiến độ giữa các host khác nhau.
+**Answer:** No. Each host preserves its own task order; only progress across hosts differs.
 
-## 15. Checklist trước khi chọn strategy
+## 15. Checklist before choosing a strategy
 
-- [ ] Đã phân tích dependency giữa các task trên cùng host và giữa các host.
-- [ ] Đã quyết định có cần ranh giới đồng bộ theo task hay không.
-- [ ] Đã chọn `linear` cho luồng cần đồng bộ trong batch hoặc `free` cho host độc lập.
-- [ ] Đã xác định `serial` và kích thước batch phù hợp với năng lực phục vụ.
-- [ ] Đã đặt `forks` phù hợp với tài nguyên control node, mạng và managed nodes.
-- [ ] Đã dùng `throttle` cho task gọi hệ thống có giới hạn đồng thời khi cần.
-- [ ] Đã hiểu `order` chỉ điều khiển cách chọn host, không tạo thứ tự hoàn thành toàn play từng host.
-- [ ] Đã rà tác động của failure, `any_errors_fatal`, `max_fail_percentage`, handlers và `force_handlers`.
-- [ ] Đã kiểm tra trường hợp `run_once` kết hợp với serial/free và tách công việc chạy một lần khi cần.
-- [ ] Đã kiểm thử strategy trên inventory lab và đối chiếu log có hostname/timestamp.
-- [ ] Đã thử batch nhỏ, kiểm tra health và có phương án xử lý lỗi trước khi rollout rộng.
-- [ ] Không suy luận thứ tự thực thi chỉ từ thứ tự dòng output hoặc từ tên host trong inventory.
+- [ ] Analyzed dependencies between tasks on the same host and across hosts.
+- [ ] Decided whether task-level synchronization boundaries are required.
+- [ ] Chose `linear` for flows needing batch synchronization or `free` for independent hosts.
+- [ ] Determined `serial` and batch sizes appropriate for serving capacity.
+- [ ] Set `forks` aligned with control node, network, and managed node resources.
+- [ ] Applied `throttle` to tasks calling concurrency-limited systems where needed.
+- [ ] Understood that `order` only controls host selection, not per-host full-play completion order.
+- [ ] Reviewed the impact of failures, `any_errors_fatal`, `max_fail_percentage`, handlers, and `force_handlers`.
+- [ ] Checked `run_once` combined with `serial`/`free` and separated one-time operations when needed.
+- [ ] Tested the strategy on a lab inventory and verified hostname/timestamped logs.
+- [ ] Tested small batches, verified health, and prepared error-handling procedures before broad rollout.
+- [ ] Avoided inferring execution order solely from output line order or inventory hostnames.
 
-**Ghi nhớ:** `linear` đồng bộ tiến độ các host theo task trong batch; `free` cho từng host tự tiến theo tốc độ riêng. `serial` chọn quy mô rollout theo batch, `order` quyết định thứ tự chọn host, `forks` và `throttle` giới hạn mức song song. Khi tách rõ các cơ chế này và kiểm thử dependency giữa host, bạn có thể thiết kế playbook triển khai nhanh hơn mà vẫn kiểm soát được thời điểm thay đổi và rủi ro vận hành.
-
+**Remember:** `linear` synchronizes host progress per task within a batch; `free` lets each host advance at its own pace. `serial` selects rollout batch sizing, `order` determines host selection order, and `forks` and `throttle` cap parallelism. By keeping these mechanisms distinct and testing cross-host dependencies, you can design faster deployment playbooks while maintaining control over change timing and operational risk.

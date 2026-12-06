@@ -1,93 +1,93 @@
-# Đối soát và sửa sai lệch mà không biến cache thành nguồn chuẩn
+# Reconciling and Repairing Divergence Without Turning Cache into Source of Truth
 
-> **Chương:** Nhất quán và cache  
-> **Phạm vi:** `DATA_PERSISTENCE_FUNDAMENTALS` — hiểu mô hình dữ liệu, lược đồ, truy vấn, chỉ mục, giao dịch, tính cô lập và kiểm soát đồng thời; thiết kế ranh giới persistence Java, xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng.
+> **Chapter:** Consistency and Caching  
+> **Scope:** `DATA_PERSISTENCE_FUNDAMENTALS` — understanding data models, schemas, queries, indexes, transactions, isolation, and concurrency control; designing Java persistence boundaries, connection-error handling, schema evolution, security, backups, and performance.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **nguồn dữ liệu chuẩn** (*system of record / source of truth*) với **cache**, bản sao đọc và dữ liệu suy ra, từ đó xác định chiều đối soát đúng.
-2. Nhận diện các nguyên nhân cache lệch dữ liệu: bỏ sót invalidation, cập nhật trễ, event đến sai thứ tự, đọc replica chậm, xóa/khôi phục dữ liệu và các race condition.
-3. Thiết kế quy trình đối soát theo khóa, phiên bản và giá trị nghiệp vụ; phân biệt sai lệch thật với cache miss, snapshot khác thời điểm và kết quả chưa thể kết luận.
-4. Sửa sai lệch bằng **invalidation có điều kiện** hoặc nạp lại từ database, không lấy nội dung cache cũ để ghi đè nguồn chuẩn.
-5. Dùng giao dịch, transactional outbox, TTL, version/fencing và cơ chế kiểm thử cạnh tranh để giảm thời gian dữ liệu sai lệch trong ứng dụng Java.
+1. Distinguish **authoritative data sources** (*system of record / source of truth*) from **caches**, read copies, and derived data, establishing the proper reconciliation direction.
+2. Identify causes of cache divergence: missed invalidations, delayed updates, out-of-order events, lagging replicas, deletions/recreations, and race conditions.
+3. Design reconciliation workflows by key, version, and business values; distinguish genuine drift from cache misses, different snapshot timestamps, and inconclusive results.
+4. Repair divergence via **conditional invalidation** or reloading from the database, never overwriting the authoritative source with stale cache content.
+5. Use transactions, transactional outboxes, TTLs, version/fencing, and concurrency tests to shrink divergence windows in Java applications.
 
-## 1. Nguyên tắc đầu tiên: cache là bản sao, không phải trọng tài
+## 1. First Principle: Cache Is a Copy, Not an Arbiter
 
-Giả sử một dịch vụ Java quản lý giá bán của sản phẩm. PostgreSQL lưu giá đã được phê duyệt và phiên bản của từng sản phẩm; Redis giữ bản sao giá để trả lời nhanh các request đọc.
+Suppose a Java service manages product selling prices. PostgreSQL stores approved prices and versions for each product; Redis holds price copies for fast read responses.
 
-- **PostgreSQL** là nguồn chuẩn cho **giá đang có hiệu lực** trong hệ thống này.
-- **Redis** là dữ liệu dẫn xuất, có thể thiếu, hết hạn, bị xóa, bị cập nhật chậm hoặc gặp lỗi kết nối.
-- **Dịch vụ nghiệp vụ** phải áp dụng quy tắc ghi, phân quyền và transaction lên database; Redis không được tự quyết định một giá mới hợp lệ hay không.
+- **PostgreSQL** is the authoritative source for **currently effective prices** in this system.
+- **Redis** is derived data that may be missing, expired, deleted, updated late, or experience connection errors.
+- **Business services** must enforce write rules, authorization, and transactions on the database; Redis must never independently decide whether a new price is valid.
 
-Nếu DB ghi `price = 120000` nhưng cache còn `price = 100000`, cách sửa đúng là **lấy giá từ DB để vô hiệu hóa hoặc xây dựng lại cache**. Không lấy `100000` từ cache để “khôi phục” DB về giá cũ vì thấy hai nơi không khớp.
+If DB holds `price = 120000` while cache holds `price = 100000`, the right fix is **fetching from DB to invalidate or rebuild the cache**. Never take `100000` from cache to “restore” DB to the old price simply because the two disagree.
 
 ```mermaid
 flowchart LR
-    W["Lệnh cập nhật giá"] -->|"Transaction có kiểm tra quyền và version"| DB[("PostgreSQL<br/>Nguồn chuẩn")]
-    DB -->|"Đọc phiên bản đã commit"| Loader["Cache loader"]
-    Loader -->|"Nạp bản sao"| Cache[("Redis<br/>Cache")]
-    Reader["API đọc giá"] --> Cache
-    Cache -->|"Cache miss: đọc DB"| DB
-    Recon["Job đối soát"] -->|"Đọc authoritative state"| DB
-    Recon -->|"So sánh, xóa có điều kiện / yêu cầu nạp lại"| Cache
+    W["Price update command"] -->|"Transaction checking auth & version"| DB[("PostgreSQL<br/>Authoritative source")]
+    DB -->|"Read committed version"| Loader["Cache loader"]
+    Loader -->|"Populate copy"| Cache[("Redis<br/>Cache")]
+    Reader["Price read API"] --> Cache
+    Cache -->|"Cache miss: read DB"| DB
+    Recon["Reconciliation job"] -->|"Read authoritative state"| DB
+    Recon -->|"Compare, conditional delete / request reload"| Cache
 ```
 
-**Ngoại lệ cần nói rõ:** không phải mọi dữ liệu trong mọi hệ thống đều có PostgreSQL làm nguồn chuẩn. Trạng thái thu tiền thật có thể thuộc hệ thống thanh toán bên ngoài; danh tính có thể thuộc hệ thống IAM. Khi đối soát những lĩnh vực đó, phải xác định **ai sở hữu sự thật nghiệp vụ**. Bài này chọn PostgreSQL làm nguồn chuẩn cho *giá sản phẩm*; cache không có quyền thay đổi thực tế ở DB.
+**Explicit exception:** PostgreSQL is not the source of truth for every piece of data in every system. Actual payment capture status may belong to an external payment gateway; identity may belong to an IAM system. When reconciling those domains, identify **who owns the business truth**. This lesson designates PostgreSQL as the authoritative source for *product prices*; cache has no authority to alter DB reality.
 
-### 1.1. Phân biệt những loại dữ liệu thường bị gọi chung là cache
+### 1.1. Distinguishing Artifacts Often Loosely Called “Cache”
 
-| Thành phần | Bản chất | Cơ chế nhất quán đặc trưng |
+| Component | Nature | Typical Consistency Mechanism |
 | --- | --- | --- |
-| Redis/Caffeine cache-aside | Bản sao có thể bỏ đi và nạp lại | TTL, invalidate, rehydrate, version, đối soát. |
-| JPA first-level cache (persistence context) | Trạng thái entity đang được quản lý trong một context | Flush/clear/refresh, transaction và snapshot. |
-| Read replica của PostgreSQL | Bản sao cơ sở dữ liệu được nhân bản | Replication lag, LSN/timeline và chính sách failover. |
-| Search index hoặc read model | Dữ liệu dẫn xuất phục vụ truy vấn khác cách đọc từ nguồn chuẩn | Event/CDC replay, rebuild và watermark. |
-| Browser/CDN cache | Bản sao ở phía người dùng hoặc lớp phân phối nội dung | Cache-Control, ETag, purge và độ trễ phân phối. |
+| Redis/Caffeine cache-aside | Discardable and reloadable copy | TTL, invalidate, rehydrate, versioning, reconciliation. |
+| JPA first-level cache (persistence context) | Managed entity state within one context | Flush/clear/refresh, transactions, and snapshots. |
+| PostgreSQL read replica | Replicated database copy | Replication lag, LSN/timeline, and failover policy. |
+| Search index or read model | Derived data serving queries differently than source reads | Event/CDC replay, rebuild, and watermarks. |
+| Browser/CDN cache | Copy at user side or content delivery tier | `Cache-Control`, `ETag`, purge, and distribution lag. |
 
-Không mặc định các lớp này có cùng cơ chế invalidation. Một lệnh xóa khóa Redis không làm snapshot JPA trong một transaction khác tự đổi, và không bảo đảm CDN đã purge.
+Never assume these tiers share the same invalidation mechanism. Deleting a Redis key does not mutate a JPA snapshot in another transaction, nor guarantee CDN purge completion.
 
-## 2. Định nghĩa “lệch” dựa trên hợp đồng dữ liệu
+## 2. Defining “Divergence” Based on Data Contracts
 
-Trước khi so sánh, hãy đặc tả **cache key**, **schema payload**, **nguồn đọc** và **mức chấp nhận cũ**.
+Before comparing, specify **cache key**, **payload schema**, **read source**, and **staleness tolerance**.
 
-Ví dụ một cache entry:
+Example cache entry:
 
 ```text
 Key:   catalog:price:v1:tenant:7:product:88
 Value: {"version":12,"price":120000.00,"status":"ACTIVE"}
-TTL:   5 phút (ví dụ, không phải quy tắc bắt buộc)
+TTL:   5 minutes (example, not a mandatory rule)
 ```
 
-Trong đó:
+Where:
 
-- `tenant_id` và `product_id` xác định đối tượng và ranh giới phân quyền; không được bỏ `tenant_id` khỏi key nếu ID chỉ duy nhất trong tenant.
-- `v1` là phiên bản **định dạng cache**, không phải phiên bản hàng trong DB.
-- `version = 12` là phiên bản dữ liệu tăng khi giá hoặc trạng thái sản phẩm thay đổi.
-- `price` là giá decimal; không dùng `float`/`double` để đối chiếu số tiền.
-- `status` cho biết sản phẩm còn bán hay đã vô hiệu hóa/xóa mềm.
-- TTL giới hạn **thời gian sống tối đa của entry nếu có chính sách hết hạn**, nhưng không đồng nghĩa dữ liệu luôn đúng trong suốt TTL hoặc ngay sau khi TTL hết.
+- `tenant_id` and `product_id` identify the object and authorization boundary; never drop `tenant_id` from the key if IDs are only unique per tenant.
+- `v1` is the **cache format version**, not the DB row version.
+- `version = 12` is the data version incrementing when price or product status changes.
+- `price` is a decimal price; never use `float`/`double` to compare monetary amounts.
+- `status` indicates whether the product is active or deactivated/soft-deleted.
+- TTL bounds **maximum entry lifetime if expiration is configured**, yet does not mean data stays accurate throughout TTL or right after expiration.
 
-Quy tắc nhất quán cần nói rõ. Ví dụ: trang danh mục cho phép giá hiển thị cũ tối đa một khoảng ngắn, nhưng **giá dùng để chốt đơn hoặc kiểm tra hạn mức phải được xác nhận trong transaction ở DB**. Nếu một nghiệp vụ bắt buộc đọc-ngay-sau-ghi (*read-your-writes*), có thể đọc trực tiếp primary, trả giá từ kết quả ghi hoặc dùng token/version để chờ cache bắt kịp.
+Consistency rules must be explicit. For example, catalog pages may tolerate display prices lagging briefly, while **prices used to finalize orders or check quotas must be verified inside a DB transaction**. If a flow requires *read-your-writes*, read primary directly, return the write result's price, or use tokens/versions to await cache catch-up.
 
-### 2.1. Không phải mọi cache miss đều là sai lệch
+### 2.1. Not Every Cache Miss Is Divergence
 
-| Quan sát | Đánh giá ban đầu | Hành động phù hợp |
+| Observation | Initial Assessment | Appropriate Action |
 | --- | --- | --- |
-| DB có hàng version 12, cache cũng version 12 và payload đúng | Khớp tại thời điểm kiểm tra | Không thay đổi. |
-| DB có version 12, cache có version 10 | Cache cũ | Invalidate có điều kiện hoặc nạp lại từ DB. |
-| DB có version 12, cache có version 12 nhưng giá khác | Sai payload/serialization hoặc dữ liệu bị ghi sai | Vô hiệu hóa bản đang quan sát; điều tra writer và bộ chuẩn hóa. |
-| DB có hàng, cache không có entry | **Cache miss bình thường** | Chỉ nạp khi có nhu cầu hoặc warming phù hợp. |
-| DB đã xóa hoặc đánh dấu xóa, cache vẫn trả bản đang bán | Bản sao lỗi thời | Invalidate theo giao thức xóa/tombstone; chặn tái sinh bản cũ. |
-| Cache version 13, DB được đọc chỉ thấy version 12 | Chưa thể suy ra cache là nguồn đúng | Kiểm tra đang đọc primary hay replica cũ, phiên bản/tenant/key và thứ tự sự kiện. |
-| Không đọc được DB hoặc Redis | **INCONCLUSIVE** | Không coi giá cache là bằng chứng DB sai; không tự sửa nguồn chuẩn. |
+| DB has row version 12, cache also version 12 with matching payload | Matches at check time | No change. |
+| DB has version 12, cache has version 10 | Cache is stale | Conditionally invalidate or reload from DB. |
+| DB has version 12, cache has version 12 yet price differs | Bad payload/serialization or corrupted write | Invalidate observed copy; investigate writers and canonicalizers. |
+| DB has row, cache has no entry | **Normal cache miss** | Populate only on demand or proper warming. |
+| DB deleted or soft-deleted, cache returns active copy | Stale copy | Invalidate per delete/tombstone protocol; block stale resurrection. |
+| Cache version 13, DB read shows only version 12 | Cannot infer cache is authoritative | Check whether reading primary vs. lagging replica, tenant/key versions, and event order. |
+| Cannot read DB or Redis | **INCONCLUSIVE** | Never treat cached price as proof DB is wrong; never alter authoritative source. |
 
-So sánh giá trị cần cùng đơn vị tiền, quy tắc làm tròn, chuẩn hóa và schema version. `120000.0` với `120000.00` có thể bằng nhau về số học dù chuỗi JSON khác. Nếu không thống nhất canonicalization, chương trình đối soát tạo cảnh báo giả.
+Value comparisons require matching currencies, rounding rules, normalization, and schema versions. `120000.0` and `120000.00` are numerically equal even though JSON strings differ. Without consistent canonicalization, reconcilers emit false alerts.
 
-## 3. Lược đồ mẫu: dữ liệu chuẩn và dấu vết thay đổi trong cùng transaction
+## 3. Sample Schema: Authoritative Data and Change Trail in the Same Transaction
 
-Với PostgreSQL:
+In PostgreSQL:
 
 ```sql
 CREATE TABLE product_price (
@@ -124,11 +124,11 @@ VALUES
     (7, 88, 100000.00, 'ACTIVE', 1);
 ```
 
-`price_cache_outbox` được thiết kế để **đường ghi DB và ý định invalidation được commit nguyên tử**. Ở đây không đặt foreign key từ outbox sang `product_price` vì một sự kiện xóa vẫn phải tồn tại khi bản ghi gốc bị xóa vật lý. Có thể dùng soft delete để giữ lịch sử version, hoặc bảng tombstone/generation riêng nếu bắt buộc xóa hẳn.
+`price_cache_outbox` ensures **DB writes and invalidation intent commit atomically**. Notice no foreign key links outbox to `product_price`, because deletion events must remain even if the origin row is physically deleted. Soft deletes preserve version history, or a separate tombstone/generation table can be used when hard deletion is mandatory.
 
-### 3.1. Một thay đổi giá phải ghi cả version và outbox
+### 3.1. Every Price Change Must Record Both Version and Outbox
 
-Ví dụ yêu cầu đổi giá thành `120000.00` khi client đã đọc version 1:
+Example request changing price to `120000.00` when the client read version 1:
 
 ```sql
 BEGIN;
@@ -149,31 +149,31 @@ SELECT tenant_id, product_id, version, 'PRICE_CHANGED'
 FROM changed
 RETURNING event_id, db_version;
 
--- Ứng dụng phải xác nhận đúng một hàng được INSERT vào outbox.
--- Nếu không có hàng, UPDATE không khớp version/tên khóa: xử lý xung đột.
+-- Application must confirm exactly one row inserted into outbox.
+-- If no row, UPDATE mismatched version/key: handle conflict.
 
 COMMIT;
 ```
 
-CTE `changed` chỉ trả dữ liệu khi cập nhật DB thật sự thành công; `INSERT ... SELECT` vào outbox thuộc **cùng transaction**. Nếu ghi outbox lỗi, transaction phải rollback cả cập nhật giá. Nếu trả 0 hàng, ứng dụng không được báo thay đổi thành công; đây có thể là version cũ hoặc không tìm thấy sản phẩm.
+The `changed` CTE outputs rows only when the DB update actually succeeds; `INSERT ... SELECT` into outbox runs in **the same transaction**. If outbox insertion fails, the transaction must roll back the price update too. If zero rows return, the app must not report success—likely stale version or missing product.
 
-Sau commit thành công, bản chuẩn có `version = 2`, `price = 120000.00` và một sự kiện chưa phân phối. Worker có thể xử lý sự kiện để vô hiệu hóa cache. Nếu Java mất kết nối lúc commit và không biết kết quả cuối, phải đọc lại dữ liệu/request theo khóa ổn định; không khẳng định cập nhật đã rollback chỉ từ lỗi mạng.
+After commit succeeds, authoritative state is `version = 2`, `price = 120000.00`, plus one undelivered event. Workers process events to invalidate cache. If Java loses connection during commit and outcome is unknown, re-query data/request by stable key rather than assuming rollback from a network error.
 
-**Tại sao không chỉ gọi `redis.delete(key)` ngay sau `UPDATE`?** Nếu DB commit xong nhưng process chết trước lệnh xóa Redis, cache sẽ còn cũ. Nếu xóa trước commit nhưng DB rollback, cache mất không cần thiết; tệ hơn, một reader có thể nạp lại trạng thái cũ trước khi transaction ghi commit. Outbox giúp lưu ý định phát sự kiện bền vững cùng dữ liệu, nhưng consumer vẫn phải được thiết kế cho giao hàng **ít nhất một lần**, thứ tự đến không bảo đảm trong mọi kiến trúc.
+**Why not simply call `redis.delete(key)` right after `UPDATE`?** If DB commits and the process dies before Redis deletion, the cache stays stale. If deleting before commit and DB rolls back, cache misses needlessly; worse, a reader can reload stale state before the write commits. Outbox durably records emission intent alongside data, though consumers still must handle **at-least-once** delivery and potentially unguaranteed arrival order across architectures.
 
-## 4. Các đường gây sai lệch và race condition
+## 4. Divergence Paths and Race Conditions
 
-### 4.1. Mất invalidation sau commit
+### 4.1. Lost Invalidation After Commit
 
-1. Service commit giá version 2 vào PostgreSQL.
-2. Service chuẩn bị xóa khóa Redis nhưng process chết.
-3. Redis tiếp tục trả version 1 cho đến TTL hoặc lần sửa lại.
+1. Service commits version 2 price to PostgreSQL.
+2. Service prepares to delete Redis key, yet process crashes.
+3. Redis keeps serving version 1 until TTL expires or repair runs.
 
-**Khắc phục:** outbox/CDC hoặc cơ chế phát sự kiện có lưu bền vững, retry delivery và job đối soát phát hiện entry tồn tại lâu hơn yêu cầu cho phép. Không cần viết lại DB từ Redis để “hai nơi giống nhau”.
+**Fix:** outbox/CDC or durable event emission, delivery retries, and reconciliation jobs catching entries living stale longer than permitted. Never overwrite DB from Redis just to make “both match.”
 
-### 4.2. Reader nạp dữ liệu cũ sau khi invalidation đã chạy
+### 4.2. Reader Reloads Stale Data After Invalidation Already Ran
 
-Đây là một race dễ bỏ sót:
+An easily overlooked race:
 
 ```mermaid
 sequenceDiagram
@@ -182,79 +182,79 @@ sequenceDiagram
     participant W as Writer
     participant C as Redis
     A->>C: GET key → miss
-    A->>DB: SELECT giá version 1
-    W->>DB: UPDATE và COMMIT version 2
+    A->>DB: SELECT price version 1
+    W->>DB: UPDATE and COMMIT version 2
     W->>C: DEL key
     A->>C: SET key = version 1
-    Note over C: Cache lại chứa bản cũ dù vừa được invalidated
+    Note over C: Cache holds stale copy despite just being invalidated
 ```
 
-Chỉ kết hợp **cache-aside + xóa sau commit** không bảo đảm tuyệt đối không có entry cũ trở lại. Có thể giảm rủi ro bằng TTL, outbox có retry và job đối soát; với yêu cầu mạnh hơn, thiết kế **fencing/version watermark** hoặc so sánh phiên bản nguyên tử trước khi cho một reader điền cache.
+Combining **cache-aside + post-commit delete** alone gives no absolute guarantee against old entries returning. Mitigate with TTL, retrying outbox, and reconciliation jobs; for stricter needs, implement **fencing/version watermarks** or atomic version comparisons before letting a reader populate cache.
 
-Một **version watermark** lưu riêng tại Redis có thể ngăn nạp `version < latestCommittedVersion`, nhưng chính watermark cũng phải cập nhật đáng tin và không được vô tình mất do TTL/eviction. Trong thời gian event từ DB chưa đến, cache vẫn có thể cũ; vì thế giải pháp này cần đánh giá độ trễ đồng bộ và không thay thế đọc primary cho thao tác phải nhất quán mạnh.
+A **version watermark** stored separately in Redis can reject fills with `version < latestCommittedVersion`, yet the watermark itself must update reliably and never disappear prematurely via TTL/eviction. While DB events are in flight, the cache can still be stale; evaluate sync lag and never replace primary reads for strongly consistent actions.
 
-### 4.3. Sự kiện đến sai thứ tự
+### 4.3. Out-of-Order Events
 
-Giao dịch phát sự kiện cho version 4 và 5. Vì retry/parallel consumer, thông báo version 5 có thể được xử lý trước version 4. Nếu consumer “cập nhật cache bằng payload event” một cách mù quáng, version 4 có thể ghi đè version 5.
+Transactions emit events for versions 4 and 5. Due to retries/parallel consumers, version 5 may be processed before version 4. If a consumer blindly “updates cache with event payload,” version 4 overwrites version 5.
 
-Hướng an toàn:
+Safe approaches:
 
-- Ưu tiên **event chỉ yêu cầu invalidate** khi có thể, sau đó cache loader đọc trạng thái hiện tại từ DB.
-- Nếu cập nhật cache trực tiếp từ event, dùng so sánh **version tăng đơn điệu** dưới thao tác nguyên tử để chỉ chấp nhận version mới hơn; với xóa cần tombstone/generation.
-- Event phải đủ định danh `tenant_id`, `product_id` và version. Không dùng chỉ timestamp ứng dụng làm thứ tự duy nhất nếu nhiều node có đồng hồ khác nhau.
-- Một event có thể được gửi lặp; handler cần idempotent. Đánh dấu outbox đã phát chỉ sau khi đã có kết quả giao phù hợp với hợp đồng; phát thành công rồi chết trước khi đánh dấu vẫn có thể tạo lần phát lại.
+- Prefer **invalidate-only events** when feasible so cache loaders fetch current DB state.
+- If updating cache directly from events, enforce **monotonic version** comparisons atomically so only newer versions apply; deletes need tombstones/generations.
+- Events must identify `tenant_id`, `product_id`, and version. Never use app timestamps as sole ordering when multiple nodes have independent clocks.
+- Events can duplicate; handlers must be idempotent. Mark outbox delivered only after an agreed delivery outcome; crashing between publish and mark still triggers redelivery.
 
-### 4.4. Replica lag và mốc so sánh khác nhau
+### 4.4. Replica Lag and Mismatched Observation Points
 
-Job đọc giá trên read replica với version 10, trong khi cache đã nhận version 11 từ primary. Nếu đối soát coi replica là nguồn chuẩn tức thời rồi xóa hoặc ghi đè cache, nó có thể làm tình hình tệ hơn.
+A job reads price from a read replica at version 10 while cache already holds version 11 from primary. If reconciliation treats the replica as instantaneous truth and deletes or overwrites cache, it makes things worse.
 
-Đối với dữ liệu cần nhất quán cao, đọc **primary** hoặc dùng cơ chế bảo đảm replica đã bắt kịp watermark/LSN thích hợp trước khi kết luận. Cũng phải hiểu rằng hai `SELECT` tại `READ COMMITTED` có thể nhìn các thời điểm đã commit khác nhau; khi quét hàng triệu bản ghi, ghi rõ snapshot/độ trễ và phạm vi của báo cáo.
+For high-consistency checks, read **primary** or verify replicas reached an appropriate watermark/LSN before concluding. Also remember two `SELECT`s under `READ COMMITTED` can observe different commit instants; when scanning millions of rows, document snapshot/lag and report scope explicitly.
 
-### 4.5. Xóa dữ liệu rồi tái sử dụng khóa
+### 4.5. Deleting Data Then Reusing Keys
 
-Nếu `product_id = 88` bị xóa và được tạo lại, phiên bản mới có thể bắt đầu lại từ 1, trong khi một cache/event cũ còn version 25. So sánh version đơn giản không đủ: **ID đã được tái sử dụng** có thể làm bản ghi cũ “mới hơn” giả tạo.
+If `product_id = 88` is deleted and recreated, the new version might restart at 1 while an old cache/event still carries version 25. Simple version comparison breaks: **reused IDs** make old records look falsely “newer.”
 
-Cần dùng định danh không tái sử dụng, **record generation/incarnation**, hoặc tombstone bền vững ghi phiên bản cuối để ngăn đọc cũ tái xuất hiện. Soft delete với version tăng đơn điệu là một lựa chọn khi phù hợp chính sách dữ liệu. Khi xóa do yêu cầu bảo mật, TTL và backup/retention còn phải được xét theo nghĩa vụ lưu trữ và xóa dữ liệu.
+Use non-reused identifiers, **record generation/incarnation**, or durable tombstones recording final versions to block stale resurrection. Soft deletes with monotonically increasing versions work when aligned with data policies. For security-mandated deletions, TTLs and backups/retention must obey erasure obligations too.
 
-## 5. Quy trình đối soát không đảo chiều nguồn sự thật
+## 5. Reconciliation Flow Without Reversing the Source of Truth
 
-**Mục tiêu của đối soát:** tìm những cache entry đang tồn tại nhưng không còn phản ánh dữ liệu authoritative trong phạm vi chính sách; sau đó sửa cache an toàn, ghi nhận bằng chứng và báo hiệu những sai lệch không thể tự xử lý.
+**Goal of reconciliation:** find existing cache entries that no longer match authoritative data within policy scope; then repair cache safely, record evidence, and flag unresolvable discrepancies.
 
-Một quy trình tuần tự:
+A sequential workflow:
 
-1. **Chọn phạm vi:** tenant, loại đối tượng, tập khóa đang được cache, khoảng thời gian hoặc sample. Khóa cache thiếu là điều bình thường; không bắt buộc nạp toàn bộ DB vào cache.
-2. **Chụp entry cache đang quan sát:** đọc key và **toàn bộ giá trị thô**/version tại thời điểm đối soát.
-3. **Đọc DB authoritative:** truy vấn theo đúng tenant/id trên primary hoặc nguồn có cam kết freshness phù hợp. Nếu DB không sẵn sàng, phân loại `INCONCLUSIVE`.
-4. **Chuẩn hóa và so sánh:** cùng schema cache, đơn vị tiền, trạng thái, ID thế hệ và version. Tách sai lệch phiên bản khỏi sai lệch payload.
-5. **Chọn cách sửa:** với cache cũ/hỏng hoặc không còn hàng DB, thực hiện **xóa có điều kiện** để không xóa nhầm entry mới vừa được tiến trình khác viết. Không cập nhật DB bằng dữ liệu cache.
-6. **Nạp lại có kiểm soát:** cho cache-aside loader nạp từ DB sau cache miss, hoặc warm từ nguồn chuẩn nếu cần, sử dụng version/fencing theo yêu cầu nhất quán.
-7. **Ghi lại kết quả và xác minh:** ghi `MATCH`, `EVICTED`, `RACED`, `INCONCLUSIVE`, số entry đã kiểm tra, tỷ lệ lỗi, thời gian tồn tại sai lệch và phiên bản liên quan. Sau repair, có thể đọc lại để xác nhận trên cùng chính sách.
+1. **Select scope:** tenant, object type, cached key set, time range, or sample. Missing cache keys are normal; never force-load the entire DB into cache.
+2. **Capture observed cache entry:** read key and **full raw value**/version at check time.
+3. **Read authoritative DB:** query matching tenant/id on primary or a source with verified freshness. If DB is unavailable, classify `INCONCLUSIVE`.
+4. **Canonicalize and compare:** match cache schema, currency, status, generation ID, and version. Separate version mismatches from payload corruption.
+5. **Choose repair:** for stale/corrupted entries or missing DB rows, perform **conditional deletion** so newer entries written concurrently by another process are not wiped. Never update DB using cache data.
+6. **Controlled reload:** let cache-aside loaders repopulate on next miss, or warm from authoritative source if needed with version/fencing per consistency needs.
+7. **Record outcomes and verify:** log `MATCH`, `EVICTED`, `RACED`, `INCONCLUSIVE`, checked counts, error rates, drift duration, and involved versions. Post-repair reads can verify under the same policy.
 
 ```mermaid
 flowchart TD
-    A["Đọc cache key K"] --> B{"Cache có entry?"}
-    B -- "Không" --> M["MISS: bình thường, không sửa DB"]
-    B -- "Có" --> C["Đọc authoritative DB theo tenant + ID"]
-    C --> D{"Đọc DB thành công?"}
-    D -- "Không" --> U["INCONCLUSIVE: không tự suy luận"]
-    D -- "Có" --> E{"Version + payload khớp?"}
-    E -- "Khớp" --> F["MATCH"]
-    E -- "Lệch / DB không có hàng" --> G["CAS: xóa nếu cache còn đúng bản vừa quan sát"]
-    G --> H{"Xóa được?"}
-    H -- "Có" --> I["EVICTED: loader có thể nạp lại từ DB"]
-    H -- "Không" --> J["RACED: đọc lại / đánh giá sau, không xóa mù"]
+    A["Read cache key K"] --> B{"Cache has entry?"}
+    B -- "No" --> M["MISS: normal, do not edit DB"]
+    B -- "Yes" --> C["Read authoritative DB by tenant + ID"]
+    C --> D{"DB read succeeded?"}
+    D -- "No" --> U["INCONCLUSIVE: do not infer"]
+    D -- "Yes" --> E{"Version + payload match?"}
+    E -- "Match" --> F["MATCH"]
+    E -- "Mismatch / DB row missing" --> G["CAS: delete if cache still matches observed copy"]
+    G --> H{"Deleted?"}
+    H -- "Yes" --> I["EVICTED: loader can reload from DB"]
+    H -- "No" --> J["RACED: re-read / evaluate later, no blind delete"]
 ```
 
-**Không dùng tổng số hàng hoặc checksum tổng hợp đơn lẻ để chứng minh mọi key đúng.** Hai tập dữ liệu khác nhau có thể có cùng số lượng, và hash chỉ có ý nghĩa nếu dữ liệu được chuẩn hóa, chọn phạm vi đúng và có nguồn hash độc lập. Đối soát cần đủ bằng chứng ở cấp khóa/phiên bản cho các bất biến quan trọng.
+**Never rely on total row counts or single aggregate checksums to prove every key is accurate.** Two distinct datasets can share identical counts, and hashes only work when data is canonicalized, properly scoped, and hashed independently. Reconciliation needs key/version-level evidence for critical invariants.
 
-### 5.1. Khi quét nhiều khóa
+### 5.1. Scanning Many Keys
 
-Trên Redis, không dùng `KEYS *` trên một instance production lớn để lấy toàn bộ key; sử dụng `SCAN` với giới hạn tốc độ, cursor và bộ lọc prefix phù hợp, chấp nhận đặc tính quét trên tập đang biến đổi. `SCAN` **không tạo snapshot nhất quán tuyệt đối**; có thể gặp entry lặp, bỏ sót entry đang thay đổi hoặc khóa hết hạn giữa chừng. Đối soát phải chịu được các tình huống đó và chạy lặp theo lịch.
+In Redis, never run `KEYS *` on a large production instance to dump all keys; use `SCAN` with rate limits, cursors, and prefix filters, accepting its semantics over a mutating keyspace. `SCAN` **does not provide an atomic snapshot**; it can return duplicates, miss changing keys, or skip keys expiring mid-scan. Reconcilers must tolerate those traits and run periodically.
 
-Nếu cần quét từ DB authoritative theo phạm vi ổn định, PostgreSQL có thể phân trang bằng khóa tăng dần:
+To scan the authoritative DB across a stable range, PostgreSQL can paginate via keyset:
 
 ```sql
--- Minh họa keyset pagination: thay các giá trị tham số phù hợp.
+-- Illustrative keyset pagination: substitute appropriate parameters.
 SELECT tenant_id, product_id, price, status, version
 FROM product_price
 WHERE (tenant_id, product_id) > (7, 0)
@@ -262,19 +262,19 @@ ORDER BY tenant_id, product_id
 LIMIT 500;
 ```
 
-Sử dụng khóa của hàng cuối batch làm cursor. Với bảng thay đổi liên tục, kết quả qua nhiều batch có thể không cùng một snapshot; nếu cần chứng nhận tại một điểm thời gian, phải thiết kế snapshot/watermark có chủ đích và cân đối chi phí transaction dài. Khi chạy ở `READ COMMITTED`, nên ghi rõ báo cáo là kiểm tra **best-effort theo batch**, không tuyên bố đã chứng minh ảnh chụp toàn database tại một thời điểm.
+Use the last row's key as the batch cursor. On continuously changing tables, batches do not share one snapshot; if point-in-time certification is required, intentionally design snapshots/watermarks while weighing long-transaction costs. When running under `READ COMMITTED`, label reports **best-effort per batch**, never claiming a single point-in-time DB snapshot.
 
-## 6. Sửa cache bằng compare-and-delete thay vì xóa mù
+## 6. Repairing Cache with Compare-and-Delete Instead of Blind Delete
 
-Giả sử job vừa đọc giá cache version 10 và DB version 12. Trong lúc job chuẩn bị xóa, một reader khác đã nạp cache version 12. Nếu job gửi `DEL key` không điều kiện, nó xóa luôn entry mới đã đúng. Điều này không làm hỏng DB nhưng tạo cache miss và tải DB không cần thiết.
+Suppose a job read cache version 10 and DB version 12. Before the job deletes it, another reader populates cache with version 12. If the job runs unconditional `DEL key`, it wipes the newly accurate entry. This does not corrupt DB, yet causes unnecessary cache misses and DB load.
 
-Phương án đơn giản là **compare-and-delete nguyên tử**: chỉ xóa nếu giá trị hiện tại của khóa Redis **vẫn bằng đúng giá trị thô job vừa đọc**.
+A cleaner method is **atomic compare-and-delete**: delete only if the Redis key's current value **still equals the exact raw string the job observed**.
 
-Redis hỗ trợ thực hiện kiểm tra và xóa trong cùng Lua script:
+Redis supports checking and deleting inside one Lua script:
 
 ```lua
 -- KEYS[1]: cache key
--- ARGV[1]: exact raw value đã quan sát trước đó
+-- ARGV[1]: exact raw value observed earlier
 local current = redis.call('GET', KEYS[1])
 if current == ARGV[1] then
     return redis.call('DEL', KEYS[1])
@@ -282,13 +282,13 @@ end
 return 0
 ```
 
-Kết quả `1`: đã xóa entry quan sát được; `0`: khóa đã mất hoặc giá trị đã đổi, không xóa nhầm dữ liệu mới.
+Returns `1`: observed entry deleted; `0`: key vanished or changed, leaving newer data intact.
 
-**Giới hạn:** compare-and-delete chỉ bảo vệ cuộc đua giữa lúc **đọc cache** và lúc **xóa cache**. Nó không chứng minh DB không đổi ngay sau khi job đọc; cũng không ngăn reader cũ nạp lại giá trị lỗi sau khi job xóa. Để đạt mục tiêu freshness nghiêm ngặt hơn, vẫn cần chiến lược nạp version-aware, outbox/CDC và fallback về DB.
+**Limitation:** compare-and-delete only guards the race between **reading cache** and **deleting cache**. It does not prove DB stayed unchanged right after the job's read, nor block an old reader from writing stale data after deletion. Stricter freshness still needs version-aware loading, outbox/CDC, and DB fallbacks.
 
-### 6.1. Ví dụ Java: chỉ sửa Redis, không ghi ngược vào PostgreSQL
+### 6.1. Java Example: Repair Only Redis, Never Write Back to PostgreSQL
 
-Ví dụ Java 17+ với Spring JDBC, Spring Data Redis và Jackson. `CachePrice` biểu diễn payload JSON như phần 2. Code so sánh `BigDecimal` theo giá trị số học và chỉ xóa nếu khóa còn đúng raw value đã quan sát:
+Java 17+ example with Spring JDBC, Spring Data Redis, and Jackson. `CachePrice` models the JSON payload from Section 2. Code compares `BigDecimal` numerically and deletes only if the key retains the exact observed raw string:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -337,11 +337,11 @@ public class PriceCacheReconciler {
                    + ":product:" + productId;
         String observed = redis.opsForValue().get(key);
         if (observed == null) {
-            return ReconcileOutcome.MISS;  // Cache không bắt buộc có entry.
+            return ReconcileOutcome.MISS;  // Cache is not required to hold an entry.
         }
 
-        // Datasource này phải đọc authoritative primary,
-        // không đọc một replica đang trễ mà không có watermark.
+        // This datasource must query authoritative primary,
+        // never a lagging replica without a watermark.
         List<DbPrice> rows = jdbc.query("""
             SELECT price, status, version
             FROM product_price
@@ -359,8 +359,8 @@ public class PriceCacheReconciler {
                 CachePrice cached =
                     mapper.readValue(observed, CachePrice.class);
 
-                // Nếu cache có version lớn hơn DB đọc được,
-                // cần điều tra nguồn/replica/generation, không ghi ngược DB.
+                // If cache version exceeds DB read, investigate
+                // source/replica/generation rather than writing back to DB.
                 if (cached.version() > db.version()) {
                     return ReconcileOutcome.INCONCLUSIVE;
                 }
@@ -370,8 +370,8 @@ public class PriceCacheReconciler {
                     return ReconcileOutcome.MATCH;
                 }
             } catch (JsonProcessingException | NullPointerException error) {
-                // Payload sai định dạng được xem là entry cần vô hiệu hóa;
-                // ghi metric lỗi serialization, không sửa dữ liệu DB.
+                // Malformed payloads are treated as entries to invalidate;
+                // emit serialization error metric, never alter DB data.
             }
         }
 
@@ -384,38 +384,38 @@ public class PriceCacheReconciler {
 }
 ```
 
-**Các giả định và lưu ý:**
+**Assumptions and notes:**
 
-- Lược đồ có khóa chính `(tenant_id, product_id)` nên `rows` có tối đa một hàng. Nếu không có hàng DB, cache entry quan sát được sẽ bị đề nghị vô hiệu hóa; việc xóa vật lý/tombstone cần cơ chế chống tái sinh bản cũ như phần 4.5.
-- `StringRedisTemplate` dùng Redis **string value** dạng JSON. Nếu dự án dùng Redis hash hoặc serializer nhị phân, script và codec phải được thay theo format thực tế.
-- Script so sánh **byte/string raw** thay vì dựa vào version của cache nên không xóa entry khác vừa thay đổi. Nếu cùng payload bị ghi lại y hệt sau lúc quan sát, xóa entry đó vẫn không làm sửa sai DB; nhiều nhất là cache miss.
-- Không giữ một database transaction dài trong lúc thực hiện network I/O Redis; code này dùng truy vấn đọc ngắn rồi CAS trên cache. Do đó kết quả là **best-effort tại thời điểm đọc**, chưa phải cam kết snapshot xuyên hai hệ thống.
-- Nếu đọc DB hoặc Redis lỗi/timeout, caller phải phân loại `INCONCLUSIVE` và retry có giới hạn; không nuốt exception rồi xem là `MATCH`. Ví dụ không có vòng xử lý retry hoặc metrics đầy đủ để giữ phần thuật toán rõ ràng.
-- `NullPointerException` trong nhánh parse chỉ minh họa payload thiếu field; trong production nên dùng schema validation rõ ràng và ghi lại mã lỗi, không dựa vào catch rộng làm cơ chế kiểm tra dữ liệu.
-- Đường sửa cache **không có câu `UPDATE product_price`**. Nếu phát hiện dữ liệu nguồn không thỏa bất biến nội bộ DB, cần tạo một workflow sửa dữ liệu nguồn riêng, có quyền và bằng chứng nghiệp vụ, không lấy cache làm giá trị mặc định.
+- The schema has primary key `(tenant_id, product_id)` so `rows` holds at most one row. If no DB row exists, the observed cache entry is marked for invalidation; physical deletes/tombstones need anti-resurrection guards as in Section 4.5.
+- `StringRedisTemplate` uses JSON-formatted Redis **string values**. If a project uses Redis hashes or binary serializers, adapt the script and codec to the actual format.
+- The script compares **raw bytes/strings** rather than cache version so it will not delete another concurrently updated entry. If the exact same payload was rewritten identically after observation, deleting it still does not corrupt DB; at worst it causes a cache miss.
+- Never hold a long database transaction while doing Redis network I/O; this code runs a short read query followed by cache CAS. Hence the result is **best-effort as of read time**, not a cross-system snapshot commitment.
+- If DB or Redis reads fail/timeout, callers must classify `INCONCLUSIVE` and retry boundedly; never swallow exceptions and report `MATCH`. Retry loops and full metrics are omitted to keep the algorithm clear.
+- `NullPointerException` in the parse branch only illustrates payloads missing fields; in production use explicit schema validation and error codes rather than broad catches as data validation.
+- The cache-repair path **contains no `UPDATE product_price` statement**. If source data is found violating internal DB invariants, build a separate authorized source-repair workflow with business evidence—never defaulting to cache values.
 
-### 6.2. Khi nào nạp lại ngay?
+### 6.2. When to Reload Immediately?
 
-Sau `EVICTED`, có hai lựa chọn:
+After `EVICTED`, two choices exist:
 
-1. **Lazy rehydrate:** để request đọc tiếp theo nhận cache miss rồi đọc từ DB, thích hợp dữ liệu ít truy cập.
-2. **Controlled warm-up:** nạp lại từ DB cho những sản phẩm nóng, có giới hạn đồng thời và kiểm soát version để tránh ghi đè một entry mới.
+1. **Lazy rehydrate:** let the next read request miss and reload from DB; suits less-accessed data.
+2. **Controlled warm-up:** reload from DB for hot products with concurrency limits and version checks to prevent overwriting newer entries.
 
-Đừng nạp lại bằng chính payload cache vừa bị đánh dấu sai. Nếu cache loader có thể dùng read replica bị trễ, phải kiểm tra freshness theo yêu cầu hoặc đọc primary; nếu không, job vừa xóa version 10 có thể lại nạp version 10.
+Never reload using the same cache payload just flagged bad. If the cache loader can hit a lagging read replica, verify freshness per contract or query primary; otherwise, a job that just evicted version 10 could reload version 10.
 
-## 7. Transactional outbox và xử lý thông điệp bị lặp
+## 7. Transactional Outbox and Handling Duplicate Messages
 
-Outbox giúp nối **thay đổi DB** với **ý định thông báo cache** mà không yêu cầu transaction phân tán giữa PostgreSQL và Redis.
+Outbox links **DB mutations** to **cache notification intent** without requiring distributed transactions across PostgreSQL and Redis.
 
-Luồng:
+Flow:
 
-1. Service ghi `product_price` và `price_cache_outbox` trong **cùng transaction**.
-2. Worker tìm những outbox row chưa phân phối và phát sự kiện/invalidate cache.
-3. Worker chỉ ghi nhận đã giao sau kết quả theo hợp đồng vận chuyển; nếu chết sau khi gửi nhưng trước khi ghi nhận, event có thể **được gửi lặp**.
-4. Consumer/idempotent invalidation dùng `tenant_id`, `product_id`, `db_version`; out-of-order event không được chép payload version cũ đè lên version mới.
-5. Job đối soát định kỳ vẫn kiểm tra lỗi ở các mắt xích hoặc race cache-aside mà thông điệp đơn lẻ không chữa hết.
+1. Service writes `product_price` and `price_cache_outbox` inside **the same transaction**.
+2. Worker picks undelivered outbox rows and emits events / invalidates cache.
+3. Worker marks delivered only after agreed transport outcome; dying after send yet before marking means events can **be sent twice**.
+4. Idempotent consumer/invalidator uses `tenant_id`, `product_id`, `db_version`; out-of-order events must never overwrite newer versions with older payloads.
+5. Periodic reconciliation still catches link failures or cache-aside races that single messages cannot fix.
 
-Ví dụ truy vấn hàng đợi theo batch:
+Example batch queue query:
 
 ```sql
 BEGIN;
@@ -427,22 +427,22 @@ ORDER BY event_id
 FOR UPDATE SKIP LOCKED
 LIMIT 100;
 
--- Worker xử lý mỗi event theo giao thức phân phối được chọn.
--- Sau kết quả giao phù hợp, UPDATE delivered_at cho từng event.
--- Nếu xảy ra lỗi, ROLLBACK hoặc lưu trạng thái retry có kiểm soát.
+-- Worker processes each event per chosen delivery protocol.
+-- After valid delivery outcome, UPDATE delivered_at per event.
+-- On failure, ROLLBACK or persist controlled retry state.
 
 COMMIT;
 ```
 
-Đây là **khung thuật toán**, chưa phải worker chạy production. Không nên giữ transaction/row lock quá lâu trong lúc gọi Redis hoặc message broker có độ trễ không kiểm soát. Thiết kế production thường sử dụng **claim/lease và trạng thái xử lý**, thời hạn lease, retry/backoff và chuyển lỗi không thể xử lý sang hàng chờ điều tra. `SKIP LOCKED` giúp nhiều worker không tranh nhau cùng hàng đang bị khóa trong phạm vi transaction, nhưng tự nó không bảo đảm event được xử lý đúng một lần.
+This is an **algorithmic skeleton**, not a production worker. Never hold DB transactions/row locks while calling Redis or message brokers with unbounded latency. Production designs typically use **claims/leases and processing states**, lease timeouts, retry/backoff, and moving unprocessable errors to investigation queues. `SKIP LOCKED` keeps workers from colliding on locked rows within a transaction, yet does not by itself guarantee exactly-once processing.
 
-Một `event_id` tăng không nhất thiết bằng thứ tự commit quan sát được khi nhiều transaction chồng lấn; tránh dùng duy nhất ID của outbox làm version nghiệp vụ. `db_version` hoặc token thế hệ của từng sản phẩm mới là cơ sở phân xử sự kiện cũ/mới.
+An increasing `event_id` does not necessarily equal observable commit order across overlapping transactions; avoid using outbox IDs alone as business versions. Per-product `db_version` or generation tokens govern old-vs-new arbitration.
 
-## 8. Bảo vệ bất biến nghiệp vụ: không quyết định giao dịch từ cache
+## 8. Protecting Business Invariants: Never Decide Transactions from Cache
 
-Cache giá có thể giúp hiển thị nhanh, nhưng nếu đơn hàng cần áp **giá đang có hiệu lực** và tránh việc một giá đã hết hiệu lực bị chốt, service phải kiểm tra thông tin theo transaction/điều kiện nghiệp vụ phù hợp ở DB.
+A price cache can accelerate display, yet if an order must apply the **currently effective price** and prevent expired prices from finalizing, the service must verify information via transactions/business rules in the DB.
 
-Ví dụ một thao tác chốt giá có optimistic version:
+Example price-lock operation with optimistic versioning:
 
 ```sql
 BEGIN;
@@ -452,121 +452,121 @@ FROM product_price
 WHERE tenant_id = 7 AND product_id = 88
 FOR UPDATE;
 
--- Kiểm tra sản phẩm ACTIVE, quyền truy cập tenant,
--- giá/phiên bản đã được khách chấp nhận theo chính sách.
--- Sau đó ghi order/order_line với giá được chốt
--- trong chính transaction.
+-- Verify product ACTIVE, tenant access,
+-- and buyer-accepted price/version per policy.
+-- Then write order/order_line with the confirmed price
+-- inside the same transaction.
 
 COMMIT;
 ```
 
-**Không chỉ** nhận giá từ Redis và ghi giá đó vào đơn hàng mà bỏ qua kiểm tra nguồn chuẩn. Nếu chính sách chấp nhận giá đã hiển thị trước đó cho khách (ví dụ báo giá có hiệu lực 15 phút), cần lưu **quote có điều kiện, version và thời hạn** ở nguồn bền vững, rồi xử lý nghiệp vụ dựa vào quote đó. Cache vẫn là phương tiện tăng tốc, không phải quyền quyết định giá.
+**Never** accept a price from Redis and save it straight into an order bypassing authoritative checks. If policy honors a previously shown price (e.g., a 15-minute valid quote), persist **a conditional quote with version and expiration** in a durable store and process orders against that quote. Cache remains a speed aid, never price authority.
 
-Tương tự, tồn kho, số dư, hạn mức tín dụng, quyền truy cập và ràng buộc “một chỗ chỉ được đặt một lần” phải được bảo vệ bằng constraint/conditional update/locking thích hợp trong transaction. Cache có thể hiển thị thông tin gần đúng, nhưng không được dùng làm bộ kiểm tra duy nhất cho bất biến không được vi phạm.
+Likewise, inventory, balances, credit limits, permissions, and “book a seat at most once” rules must be guarded by constraints/conditional updates/locking inside transactions. Cache may display approximate info, never act as the sole gatekeeper for unbreakable invariants.
 
-## 9. Xử lý các tình huống khó khi sửa sai lệch
+## 9. Handling Tricky Edge Cases During Repair
 
-| Tình huống | Hành động an toàn | Hành động cần tránh |
+| Situation | Safe Action | Action to Avoid |
 | --- | --- | --- |
-| Cache stale, DB đã có giá mới | Xóa entry quan sát được bằng CAS, nạp lại từ DB theo nhu cầu. | `UPDATE` DB trở về giá cache vì hai nơi không giống nhau. |
-| Cache chứa dữ liệu hợp lệ nhưng TTL hết | Chấp nhận cache miss, rehydrate có giới hạn. | Coi miss là bằng chứng dữ liệu DB hỏng. |
-| DB/primary không đọc được | Đánh dấu `INCONCLUSIVE`, retry giới hạn, kích hoạt chính sách fallback rõ ràng. | Dùng cache làm nguồn xác nhận một thao tác ghi quan trọng. |
-| Replica DB sau cache một version | Chờ watermark/đọc primary, điều tra thứ tự event. | Ghi đè cache version mới bằng kết quả replica cũ. |
-| Event từ outbox đến trễ hoặc lặp | Invalidate idempotent hoặc kiểm tra version trước khi apply. | Ghi payload sự kiện cũ không điều kiện. |
-| Sản phẩm bị xóa | Dùng soft delete/tombstone/generation để chặn tái sinh cache cũ. | Chỉ xóa key một lần rồi tin rằng không có reader chậm. |
-| Sản phẩm đổi tenant/đổi định danh cache | Invalidate cả khóa cũ và mới bằng sự kiện có đủ metadata, kiểm tra phân quyền. | Đọc nhầm cache xuyên tenant vì chỉ dùng `product_id`. |
-| Lệch do serializer hoặc cache schema migration | Version hóa schema cache, có chiến lược đọc tương thích hoặc xóa & nạp lại. | Ép kiểu payload cũ rồi coi là dữ liệu authoritative. |
+| Cache stale, DB has newer price | Delete observed entry via CAS, reload from DB on demand. | `UPDATE` DB back to cached price because the two disagree. |
+| Cache holds valid data yet TTL expired | Accept cache miss, bounded rehydrate. | Treating miss as proof DB data is corrupt. |
+| DB/primary unreadable | Mark `INCONCLUSIVE`, bounded retry, trigger explicit fallback policy. | Using cache to confirm critical write operations. |
+| Replica lags cache by one version | Wait on watermark/read primary, check event order. | Overwriting newer cache version with older replica query. |
+| Outbox event arrives late or duplicated | Idempotent invalidation or version check before applying. | Unconditionally writing stale event payloads. |
+| Product deleted | Use soft delete/tombstone/generation to block stale resurrection. | Deleting key once assuming no slow readers exist. |
+| Product changes tenant/cache identifier | Invalidate both old and new keys with metadata-rich events, check auth. | Cross-tenant cache reads because only `product_id` was used. |
+| Serializer or cache schema migration drift | Version cache schemas, provide compatible readers or wipe & reload. | Force-casting old payloads and treating them as authoritative. |
 
-### 9.1. Cache stampede và giới hạn tải lúc sửa
+### 9.1. Cache Stampede and Load Limiting During Repair
 
-Xóa nhiều key cùng lúc có thể khiến hàng nghìn request đi thẳng xuống DB (*cache stampede*). Cần áp giới hạn tốc độ, cache warming có chọn lọc, request coalescing/single-flight, jitter TTL, hoặc stale-while-revalidate **chỉ ở những API cho phép stale**.
+Deleting many keys simultaneously can send thousands of requests straight to the DB (*cache stampede*). Apply rate limits, selective warming, request coalescing/single-flight, TTL jitter, or stale-while-revalidate **strictly on APIs permitting staleness**.
 
-Khi cần bảo đảm đọc mới nhất cho một quyết định nghiệp vụ, không dùng stale-while-revalidate như một ngoại lệ tùy tiện. Nên tách endpoint hiển thị gần đúng với endpoint xác nhận/ghi có transaction; đó là một phần thiết kế hợp đồng nhất quán cho ứng dụng.
+When latest reads are mandatory for business decisions, never use stale-while-revalidate as an ad-hoc exception. Separate approximate display endpoints from transactional confirmation/write endpoints; that is part of consistency-contract design.
 
-### 9.2. Dữ liệu cá nhân và quyền truy cập
+### 9.2. Personal Data and Access Rights
 
-Key phải đủ tenant/user scope; dữ liệu nhạy cảm nên hạn chế lưu hoặc mã hóa theo chính sách, cấu hình TTL/retention phù hợp và kiểm tra quyền trước khi trả. Không dùng `KEYS *` hoặc ghi payload chứa PII ra log đối soát. Một cache chứa thông tin đã bị thu hồi quyền truy cập không được làm API vượt qua kiểm tra phân quyền chỉ vì entry vẫn tồn tại.
+Keys must include sufficient tenant/user scope; sensitive data should be minimized or encrypted per policy, use proper TTL/retention, and check authorization before serving. Never run `KEYS *` or log PII-bearing payloads into reconciliation logs. A cache holding data whose access was revoked must never let an API skip authorization checks just because the entry exists.
 
-## 10. Đo lường và vận hành đối soát
+## 10. Measuring and Operating Reconciliation
 
-Một hệ thống đối soát cần đo **thời gian và phạm vi sai lệch**, không chỉ đếm số lần xóa key:
+A reconciliation system must measure **duration and scope of divergence**, not merely count key deletions:
 
-| Chỉ số | Ý nghĩa và lưu ý |
+| Metric | Meaning and Notes |
 | --- | --- |
-| `cache_hit_ratio` / `cache_miss_ratio` | Hiệu quả cache; hit cao không có nghĩa dữ liệu đúng. |
-| `reconcile_checked_total` | Số key đã thực sự kiểm tra; phân biệt quét toàn bộ, theo mẫu và theo sự kiện. |
-| `reconcile_mismatch_total` | Số key có version/payload lệch theo tiêu chí đã định. |
-| `reconcile_inconclusive_total` | Số trường hợp không đọc được DB/Redis hoặc nguồn không đủ freshness. |
-| `reconcile_evicted_total` / `reconcile_raced_total` | Xóa được entry quan sát được hoặc entry đã đổi trong lúc sửa. |
-| `outbox_oldest_pending_age` | Thời gian sự kiện chưa được phân phối lâu nhất; chỉ dấu nguy cơ cache stale. |
-| `cache_staleness_seconds` | Ước lượng thời gian từ commit nguồn chuẩn đến lúc cache phản ánh bản mới, cần đo bằng dữ liệu nguồn đáng tin. |
-| `db_load_during_repair` | CPU/IO, số connection, lock wait và truy vấn tại DB khi đối soát/warm. |
+| `cache_hit_ratio` / `cache_miss_ratio` | Cache efficiency; high hits never prove data accuracy. |
+| `reconcile_checked_total` | Keys actually verified; distinguish full scans, sampling, and event-driven checks. |
+| `reconcile_mismatch_total` | Keys with version/payload drift per defined criteria. |
+| `reconcile_inconclusive_total` | Cases where DB/Redis were unreadable or lacked freshness. |
+| `reconcile_evicted_total` / `reconcile_raced_total` | Observed entries deleted vs. changed mid-repair. |
+| `outbox_oldest_pending_age` | Age of oldest undelivered event; early sign of stale-cache risk. |
+| `cache_staleness_seconds` | Estimated lag from source commit until cache reflects new copy, measured against reliable source data. |
+| `db_load_during_repair` | DB CPU/IO, connections, lock waits, and queries during reconciliation/warming. |
 
-Đặt **SLO freshness** theo use case, ví dụ: giá hiển thị được phép trễ trong một cửa sổ đã định, trong khi chốt đơn luôn đối chiếu DB. Chỉ số phải đi kèm phân bố độ trễ (không chỉ trung bình), backlog outbox và số trường hợp không thể kết luận.
+Set **freshness SLOs** per use case—for example, display prices may lag within a defined window while checkout always verifies DB. Metrics must track latency distributions (not just averages), outbox backlogs, and inconclusive counts.
 
-Đối soát không nên tự động “chữa cho hết màu đỏ” bằng cách xóa mọi key khi DB timeout: làm vậy vừa không chứng minh giá đúng vừa có thể gây quá tải DB sau khi phục hồi. Cần dừng/throttle khi phát hiện lỗi hàng loạt hoặc khả năng hệ thống nguồn chuẩn đang suy giảm.
+Reconcilers must not automatically “turn alerts green” by wiping every key when DB times out: that neither proves prices correct nor protects the DB from stampeding upon recovery. Pause/throttle when widespread errors or authoritative-source degradation appear.
 
-## 11. Kiểm thử cạnh tranh và lỗi cần có
+## 11. Essential Concurrency and Failure Tests
 
-Một số kịch bản quan trọng:
+Key test scenarios:
 
-| Kịch bản | Cách mô phỏng | Điều phải đúng |
+| Scenario | How to Simulate | What Must Hold |
 | --- | --- | --- |
-| Mất invalidation sau commit | Commit DB, dừng worker ngay trước Redis delete | Outbox còn sự kiện để retry; đối soát nhận diện cache cũ. |
-| Reader nạp version cũ sau delete | Tạm dừng reader sau SELECT DB version 1; writer commit version 2 và invalidate; reader SET version 1 | Thử nghiệm phơi bày race; version/fencing hoặc job đối soát/TTL phải xử lý theo SLO. |
-| Job xóa trong khi reader đã nạp bản mới | Đọc cache version 1; thay cache version 2; chạy compare-and-delete bằng raw value version 1 | Không được xóa version 2. |
-| Event version 5 đến trước event version 4 | Đổi thứ tự phát event | Không được ghi đè version 5 bằng payload version 4. |
-| Cache trả lỗi, DB vẫn tốt | Ngắt Redis trong lúc đọc | Chính sách fallback rõ; transaction nghiệp vụ vẫn xác nhận từ DB. |
-| DB primary không đọc được | Cắt kết nối lúc đối soát | `INCONCLUSIVE`, không ghi lại DB từ cache, không báo PASS. |
-| Soft delete sản phẩm | Đánh dấu `DELETED` và tăng version | Không tiếp tục trả ACTIVE từ cache cũ sau mốc freshness đã định. |
-| Cùng product ID ở hai tenant | Ghi giá khác nhau cho hai tenant | Cache key và truy vấn không lẫn tenant, không lộ dữ liệu chéo. |
-| Cache schema đổi v1 → v2 | Triển khai phiên bản cache mới cùng phiên bản cũ | Phân biệt namespace/codec; payload không đọc được phải được xử lý an toàn. |
-| Job scan lặp hoặc key hết hạn | Quét Redis nhiều đợt, key biến mất giữa chừng | Không tạo báo cáo lỗi giả, không xóa/ghi đè giá trị mới. |
+| Lost invalidation after commit | Commit DB, stop worker right before Redis delete | Outbox keeps event for retry; reconciliation catches stale cache. |
+| Reader reloads old version after delete | Pause reader after DB `SELECT` version 1; writer commits version 2 and invalidates; reader `SET`s version 1 | Test exposes race; version/fencing or reconciler/TTL handles per SLO. |
+| Repair job deletes while reader loaded newer copy | Read cache version 1; swap cache to version 2; run compare-and-delete with version 1 raw value | Must not delete version 2. |
+| Event version 5 arrives before event version 4 | Reorder event delivery | Must not overwrite version 5 with version 4 payload. |
+| Cache errors while DB healthy | Disconnect Redis during reads | Explicit fallback policy; business transactions still verify against DB. |
+| Primary DB unreadable | Cut connection during reconciliation | `INCONCLUSIVE`, never write DB from cache, never report PASS. |
+| Soft delete product | Mark `DELETED` and bump version | Must stop serving `ACTIVE` from stale cache past freshness bound. |
+| Same product ID across two tenants | Write different prices for two tenants | Cache keys and queries never mix tenants or leak cross-tenant data. |
+| Cache schema changes v1 → v2 | Deploy new cache version alongside old | Separate namespaces/codecs; unreadable payloads handled safely. |
+| Repeated scan or expiring keys | Scan Redis repeatedly while keys vanish mid-scan | No false error alerts, no deleting/overwriting newer values. |
 
-**Các bước kiểm thử cần đồng bộ được thời điểm thực thi** (barrier/hook/test proxy) nếu muốn tái hiện race. Chạy hai thread “gần như đồng thời” không đủ để chứng minh thuật toán CAS hoặc cache-aside an toàn.
+**Test steps must synchronize execution timing** (barriers/hooks/test proxies) to reproduce races. Launching two threads “roughly together” does not prove CAS or cache-aside safety.
 
-## 12. Bài thực hành: giá sản phẩm đã đổi nhưng cache chưa đổi
+## 12. Hands-On Exercise: Product Price Changed Yet Cache Did Not
 
-**Bối cảnh:** PostgreSQL có giá sản phẩm 88 của tenant 7 là `120000.00`, version 12. Redis vẫn giữ `100000.00`, version 10. Có hai service Java đang đồng thời phục vụ đọc; một worker outbox có thể phát lại sự kiện.
+**Context:** PostgreSQL has product 88 for tenant 7 at `120000.00`, version 12. Redis still holds `100000.00`, version 10. Two Java services serve reads concurrently; an outbox worker can redeliver events.
 
-**Yêu cầu triển khai:**
+**Implementation requirements:**
 
-1. Tạo schema `product_price` và `price_cache_outbox`. Giữ khóa duy nhất `(tenant_id, product_id)` và version tăng khi giá hoặc trạng thái thay đổi.
-2. Viết service đổi giá trong một transaction, đồng thời ghi một sự kiện outbox. Nếu ghi outbox thất bại, không được commit thay đổi giá.
-3. Viết cache-aside read: thử Redis; khi cache miss, đọc DB authoritative và ghi cache với TTL. Ghi nhận giới hạn của cách làm này khi reader đã đọc phiên bản cũ trước writer commit.
-4. Viết reconciliation job đọc payload cache, đối chiếu DB và dùng compare-and-delete bằng Lua; **không có lệnh UPDATE lên `product_price` trong job**.
-5. Tạo lịch cạnh tranh: job đọc cache version 10, reader nạp version 12, job chạy CAS delete. Kiểm tra bản mới không bị xóa.
-6. Mô phỏng event version 12 đến trước version 11; xác minh consumer không ghi payload version 11 đè lên version 12.
-7. Thử DB không sẵn sàng và Redis có entry cũ; buộc reconciliation báo `INCONCLUSIVE` thay vì sửa DB theo cache.
-8. Thử soft delete và cache schema mới, thêm các phép đo stale age, backlog outbox và số lần reconciliation failed.
+1. Create `product_price` and `price_cache_outbox` schemas. Keep unique key `(tenant_id, product_id)` and increment version on price or status mutations.
+2. Write the price-change service in a single transaction, writing an outbox event together. If outbox insert fails, never commit the price change.
+3. Write cache-aside reads: try Redis; on miss, read authoritative DB and cache with TTL. Document the limitation when a reader already read an older version before writer commit.
+4. Write a reconciliation job reading cached payloads, checking DB, and running Lua compare-and-delete; **zero `UPDATE` statements on `product_price` inside the job**.
+5. Construct a concurrent schedule: job reads cache version 10, reader fills version 12, job executes CAS delete. Verify the new entry is not deleted.
+6. Simulate event version 12 arriving before version 11; verify the consumer does not overwrite version 12 with version 11 payload.
+7. Simulate unavailable DB while Redis holds a stale entry; force reconciliation to report `INCONCLUSIVE` rather than altering DB from cache.
+8. Test soft deletes and new cache schemas, adding metrics for stale age, outbox backlog, and failed reconciliations.
 
-**Bảng kết quả mong đợi**
+**Expected Results Table**
 
-| Tình huống | Kết quả |
+| Situation | Outcome |
 | --- | --- |
-| DB version 12, cache version 10 | Xóa bản cache đang quan sát hoặc nạp lại từ DB; giá DB giữ nguyên. |
-| Cache miss | Không báo sai lệch mặc định; có thể lazy load từ DB. |
-| Cache được nâng lên version 12 trước lúc job xóa version 10 | CAS không xóa giá trị mới. |
-| DB đọc bị timeout | `INCONCLUSIVE`; không dùng cache làm nguồn sửa DB. |
-| Outbox event bị gửi hai lần | Consumer idempotent, không ghi dữ liệu cũ đè bản mới. |
-| Cùng `product_id` ở hai tenant | Key và dữ liệu không giao nhau. |
-| Xóa mềm và nạp lại | Không phục hồi trạng thái ACTIVE lỗi thời từ reader chậm sau khi chính sách freshness đã được thực thi. |
+| DB version 12, cache version 10 | Observed cache entry deleted or reloaded from DB; DB price untouched. |
+| Cache miss | Not reported as divergence by default; lazy load from DB permitted. |
+| Cache upgraded to version 12 before job deletes version 10 | CAS leaves newer value intact. |
+| DB read times out | `INCONCLUSIVE`; never use cache to repair DB. |
+| Outbox event sent twice | Idempotent consumer, never overwrites newer data with older data. |
+| Same `product_id` across two tenants | Keys and data never intersect. |
+| Soft delete and reload | Never revives stale `ACTIVE` state from slow readers once freshness policy is enforced. |
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Vì sao thấy Redis có giá 100.000 còn PostgreSQL có giá 120.000 thì không được mặc định dùng cache cập nhật DB?
-2. Cache miss khác cache stale như thế nào? Vì sao không nên khởi tạo tất cả key khi đối soát?
-3. Một reader đọc DB version 1 rồi bị tạm dừng, writer commit version 2 và xóa cache; điều gì xảy ra nếu reader sau đó `SET` version 1?
-4. Lua compare-and-delete bảo vệ race nào? Nó **không** bảo vệ race nào?
-5. Vì sao event có thể được gửi lặp dù worker đã thực hiện Redis delete thành công?
-6. Khi cache có version 13 còn DB đọc được version 12, cần kiểm tra những yếu tố nào trước khi kết luận?
-7. Tại sao việc xóa một sản phẩm rồi tái dùng cùng ID có thể khiến version check sai?
-8. Một thao tác chốt đơn có nên hoàn toàn tin giá trong cache không? Nếu được phép chốt theo báo giá cũ, phải bảo vệ quy tắc ấy ở đâu?
-9. Khi chạy `SCAN` trên Redis có nhiều thao tác ghi, vì sao không thể xem danh sách key trả về là một snapshot?
-10. Đâu là những metric cần giám sát để phát hiện cache stale kéo dài hoặc job đối soát làm quá tải PostgreSQL?
+1. Why, upon seeing Redis at `100,000` and PostgreSQL at `120,000`, must you never default to updating DB from cache?
+2. How does a cache miss differ from a stale cache? Why should reconciliation avoid initializing every missing key?
+3. A reader reads DB version 1 and pauses, writer commits version 2 and deletes cache; what happens if the reader then executes `SET` version 1?
+4. Which race does Lua compare-and-delete protect against? Which race does it **not** protect against?
+5. Why can an event be redelivered even after a worker successfully ran Redis delete?
+6. When cache shows version 13 while DB reads version 12, what factors must be checked before drawing conclusions?
+7. Why can deleting a product and reusing the same ID break version checks?
+8. Should order finalization completely trust cached prices? If honoring an earlier quote is allowed, where must that rule be protected?
+9. When running `SCAN` on Redis under heavy writes, why cannot the returned key list be treated as a snapshot?
+10. Which metrics should be monitored to catch prolonged cache staleness or reconciliation jobs overloading PostgreSQL?
 
-## Ghi nhớ
+## Takeaways
 
-**Cache là dữ liệu dẫn xuất, không phải nguồn chuẩn.** Đối soát bắt đầu từ việc xác định chủ sở hữu sự thật, chọn đúng phạm vi và mốc quan sát, so sánh version cùng payload, rồi **chỉ sửa cache** khi có bằng chứng cache cũ hoặc hỏng. Với dữ liệu DB làm nguồn chuẩn, không lấy cache để ghi ngược DB và không dùng cache làm cơ chế duy nhất bảo vệ bất biến nghiệp vụ.
+**Cache is derived data, not an authoritative source.** Reconciliation starts by identifying the truth owner, picking the right scope and observation point, comparing both versions and payloads, and **repairing only the cache** when proven stale or corrupted. When the DB is authoritative, never write cache back to DB and never use cache as the sole safeguard for business invariants.
 
-Trong Java, kết hợp transaction cho thay đổi dữ liệu và outbox, cache-aside có giới hạn độ cũ rõ ràng, compare-and-delete nguyên tử để tránh xóa bản mới, cùng đối soát/giám sát định kỳ. Khi không đọc được nguồn chuẩn hoặc không xác định được thứ tự version, phải báo **chưa thể kết luận** thay vì giả định cache đúng. Thiết kế như vậy giúp cache tăng hiệu năng mà không nắm quyền quyết định tính đúng đắn của dữ liệu.
+In Java, combine transactions for data changes and outboxes, cache-aside with explicit staleness bounds, atomic compare-and-delete to avoid wiping fresh entries, and periodic reconciliation/monitoring. Whenever the authoritative source cannot be read or version order cannot be determined, report **inconclusive** instead of assuming the cache is right. Designed this way, caching boosts performance without seizing authority over data correctness.

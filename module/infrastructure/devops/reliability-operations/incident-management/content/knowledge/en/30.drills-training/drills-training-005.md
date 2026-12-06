@@ -1,157 +1,157 @@
-# Diễn tập nhận cảnh báo, gọi trực và chuyển cấp
+# Alert Receipt, Paging, and Escalation Drill
 
-> **Chương:** Diễn tập và đào tạo  
+> **Chapter:** Drills and Training  
 > **Module:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Mục tiêu:** Thiết kế và điều hành một buổi diễn tập để kiểm tra toàn bộ chuỗi phản ứng từ khi cảnh báo phát sinh đến khi responder thực sự tiếp quản, bao gồm route đúng người, delivery, ACK, engagement, gọi secondary và escalation lên Incident Commander hoặc duty manager khi tác động tăng.
+> **Objective:** Design and run a drill to test the complete response chain from alert firing until a responder genuinely takes ownership, including accurate routing, delivery, ACK, engagement, secondary paging, and escalation to an Incident Commander or duty manager when impact grows.
 
-Bài thực hành dùng doanh nghiệp giả định **Northstar Tickets**. Các service, role, incident ID, số liệu và ngưỡng trong tài liệu là dữ liệu đào tạo. Mọi lần page trong bài phải dùng sandbox/test receiver hoặc mô phỏng tabletop. Không gửi page, SMS, voice call hoặc notification tới người trực thật nếu chưa có phê duyệt và cửa sổ diễn tập riêng.
+This lab uses the hypothetical company **Northstar Tickets**. Services, roles, incident IDs, figures, and thresholds in this document are training data. Every page in this exercise must use a sandbox/test receiver or tabletop simulation. Never send pages, SMS, voice calls, or notifications to real on-call staff without dedicated approval and a scheduled drill window.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, bạn có thể:
+After completing this lab, you will be able to:
 
-1. Xây dựng mục tiêu diễn tập có thể đo lường cho alert receipt, ACK, engagement và escalation.
-2. Phân biệt alert firing, routing, delivery, ACK, engagement, ownership và resolution.
-3. Kiểm tra alert được route tới đúng role theo service, severity, region và lịch trực.
-4. Thực hiện primary-to-secondary escalation khi primary không ACK.
-5. Xử lý tình huống primary ACK nhưng không thể nhận việc hoặc không bắt đầu hành động.
-6. Chuyển cấp tới Incident Commander/duty manager khi impact tăng hoặc scope vượt quyền.
-7. Nhận diện false positive, stale telemetry và lỗi của paging platform.
-8. Ghi timestamp, evidence, decision và handoff trong incident record.
-9. Điều hành drill an toàn, có controller, observer, inject và stop conditions.
-10. Đánh giá kết quả bằng scorecard và chuyển findings thành action items có owner.
-11. Lặp lại drill để chứng minh cải tiến đã có hiệu quả.
+1. Formulate measurable drill objectives for alert receipt, ACK, engagement, and escalation.
+2. Distinguish alert firing, routing, delivery, ACK, engagement, ownership, and resolution.
+3. Verify that alerts route to the right role by service, severity, region, and on-call schedule.
+4. Execute primary-to-secondary escalation when the primary fails to ACK.
+5. Handle situations where the primary ACKs but is unable to take ownership or start acting.
+6. Escalate to an Incident Commander/duty manager when impact grows or scope exceeds authority.
+7. Identify false positives, stale telemetry, and paging platform failures.
+8. Record timestamps, evidence, decisions, and handoffs in the incident record.
+9. Run a safe drill with a controller, observers, injects, and stop conditions.
+10. Evaluate outcomes using a scorecard and convert findings into owned action items.
+11. Repeat drills to prove improvements have taken effect.
 
-## 2. Bối cảnh Northstar Tickets
+## 2. Northstar Tickets Context
 
-Northstar Tickets có các dịch vụ browse, login, booking, payment và confirmation. Alerting platform theo dõi SLI/SLO, route alert tới on-call schedule, gửi notification và ghi nhận ACK.
+Northstar Tickets operates browse, login, booking, payment, and confirmation services. The alerting platform monitors SLI/SLOs, routes alerts to on-call schedules, sends notifications, and records ACKs.
 
-Trong kịch bản chính, checkout completion giảm ở region-a. Alert SEV-2 được tạo, nhưng primary on-call chưa ACK trong response window. Nếu primary không phản hồi, hệ thống phải gọi secondary. Nếu impact tiếp tục tăng hoặc nhiều region bị ảnh hưởng, responder phải gọi Incident Commander và các domain owner phù hợp.
+In the main scenario, checkout completion drops in region-a. A SEV-2 alert is created, yet the primary on-call fails to ACK within the response window. If the primary does not respond, the system must page the secondary. If impact continues growing or spans multiple regions, responders must engage the Incident Commander and appropriate domain owners.
 
-Bài tập kiểm tra một điều quan trọng: **một notification được gửi đi chưa có nghĩa incident đã có người xử lý**. Nhóm phải chứng minh có người nhận, hiểu nhiệm vụ, nhận ownership và bắt đầu hành động.
+This exercise tests a crucial truth: **a notification sent does not mean an incident has an active handler**. The team must prove someone received it, understood the task, accepted ownership, and began acting.
 
-## 3. Phạm vi và nguyên tắc an toàn
+## 3. Scope and Safety Principles
 
-### 3.1. Phạm vi diễn tập
+### 3.1. Drill Scope
 
-Có thể chọn một trong ba chế độ:
+Choose one of three modes:
 
-| Chế độ | Cách thực hiện | Khi phù hợp |
+| Mode | How It Works | When Appropriate |
 | --- | --- | --- |
-| **Tabletop** | Controller đọc inject; người học mô tả quyết định và hành động | Lần đầu, không có sandbox hoặc cần kiểm tra policy |
-| **Tool sandbox** | Dùng test schedule, test receiver, test incident và synthetic alert | Kiểm tra kỹ thuật routing/ACK |
-| **Hybrid** | Tabletop cho escalation và business impact; sandbox cho alert delivery | Muốn kiểm tra cả con người lẫn công cụ |
+| **Tabletop** | Controller reads injects; learners describe decisions and actions | First run, no sandbox available, or testing policy |
+| **Tool sandbox** | Uses test schedules, test receivers, test incidents, and synthetic alerts | Technical verification of routing/ACK |
+| **Hybrid** | Tabletop for escalation and business impact; sandbox for alert delivery | Testing both people and tooling |
 
-Không đưa fault injection vào production trong bài này. Không cố tình làm hỏng service, tắt paging thật hoặc tạo alert không được kiểm soát.
+Do not inject faults into production in this lab. Never intentionally break services, disable live paging, or generate uncontrolled alerts.
 
-### 3.2. Safety boundaries
+### 3.2. Safety Boundaries
 
-- Dùng incident ID có tiền tố DRILL hoặc TEST.
-- Dùng test receiver và test schedule tách biệt với lịch trực thật.
-- Dùng test identity, không dùng credential của nhân viên.
-- Không gọi số điện thoại cá nhân hoặc gửi SMS thật.
-- Không tạo incident giả trong production record system nếu chưa có môi trường test riêng.
-- Không chạy remediation tự động hoặc lệnh thay đổi production.
-- Gắn rõ thông điệp EXERCISE — NO PRODUCTION ACTION.
-- Controller có quyền dừng drill ngay khi notification vượt phạm vi hoặc có nguy cơ ảnh hưởng người thật.
-- Sau drill, xác nhận không còn page/test notification đang pending.
+- Use incident IDs prefixed with DRILL or TEST.
+- Use test receivers and test schedules isolated from live on-call rotations.
+- Use test identities, never employee credentials.
+- Never dial personal phone numbers or send real SMS.
+- Never create fake incidents in the production record system unless a dedicated test environment exists.
+- Never run automated remediation or production-mutating commands.
+- Clearly attach the notice EXERCISE — NO PRODUCTION ACTION.
+- Controller holds authority to stop the drill immediately if notifications exceed scope or risk affecting real people.
+- After the drill, confirm no pending test pages/notifications remain.
 
-Nếu không thể bảo đảm test receiver tách biệt, thực hiện tabletop hoàn toàn.
+If receiver isolation cannot be guaranteed, run a pure tabletop instead.
 
-## 4. Các trạng thái cần kiểm tra
+## 4. States to Verify
 
-| Trạng thái | Ý nghĩa | Bằng chứng |
+| State | Meaning | Evidence |
 | --- | --- | --- |
-| **FIRING** | Điều kiện alert đã kích hoạt | Alert event ID và firing timestamp |
-| **ROUTED** | Router chọn receiver đúng | Route decision, service/severity labels |
-| **DELIVERED** | Notification provider xác nhận gửi tới test endpoint | Delivery receipt |
-| **ACKED** | Responder xác nhận đã nhận page | ACK event, actor role và timestamp |
-| **ENGAGED** | Responder đã bắt đầu triage hoặc liên hệ IC | First action/update có timestamp |
-| **OWNED** | Có một role/person chịu trách nhiệm rõ | Incident owner field hoặc handoff record |
-| **ESCALATED** | Alert/incident được chuyển tới cấp tiếp theo | Escalation event và recipient role |
-| **RESOLVED** | Điều kiện alert được xử lý và xác minh | SLI/monitor evidence |
-| **CLOSED** | Incident đóng theo policy, action/residual được bàn giao | Closure approval và record |
+| **FIRING** | Alert condition triggered | Alert event ID and firing timestamp |
+| **ROUTED** | Router selected the right receiver | Route decision, service/severity labels |
+| **DELIVERED** | Notification provider confirmed delivery to test endpoint | Delivery receipt |
+| **ACKED** | Responder confirmed receiving the page | ACK event, actor role, and timestamp |
+| **ENGAGED** | Responder started triage or contacted IC | Timestamped first action/update |
+| **OWNED** | One clear role/person holds accountability | Incident owner field or handoff record |
+| **ESCALATED** | Alert/incident moved to the next tier | Escalation event and recipient role |
+| **RESOLVED** | Alert condition resolved and verified | SLI/monitor evidence |
+| **CLOSED** | Incident closed per policy; actions/residuals handed over | Closure approval and record |
 
-ACK không đồng nghĩa ENGAGED. Delivery không đồng nghĩa ACK. Alert resolved không đồng nghĩa incident closed.
+ACK does not equal ENGAGED. Delivery does not equal ACK. Alert resolved does not equal incident closed.
 
-## 5. Mục tiêu và tiêu chí thành công
+## 5. Objectives and Success Criteria
 
-Mỗi drill cần 3–5 mục tiêu cụ thể. Ví dụ:
+Each drill needs 3–5 concrete objectives. Examples:
 
-| Mục tiêu | Cách đo | Tiêu chí minh họa |
+| Objective | Measurement | Illustrative Criteria |
 | --- | --- | --- |
-| Alert route đúng role | Route decision so với service/severity matrix | 100% test cases tới đúng role |
-| Primary nhận page | Firing tới delivery receipt | Trong response objective đã phê duyệt |
-| Primary ACK | Delivery tới ACK | Trong ACK window của policy |
-| Responder engage | ACK tới first verified action | Có owner và hành động trong mục tiêu |
-| No-ACK escalation | Primary timeout tới secondary page | Không vượt escalation window |
-| Impact escalation | Inject tăng impact tới IC/domain lead engaged | Đúng role và đúng nhịp |
-| Record completeness | Timestamp, decision, owner, next update | Đủ field bắt buộc |
-| Safety | Không có notification tới người thật | Không có ngoại lệ |
+| Alert routes to right role | Route decision vs. service/severity matrix | 100% of test cases reach the right role |
+| Primary receives page | Firing to delivery receipt | Within approved response objective |
+| Primary ACK | Delivery to ACK | Within policy ACK window |
+| Responder engages | ACK to first verified action | Owner and action within target |
+| No-ACK escalation | Primary timeout to secondary page | Within escalation window |
+| Impact escalation | Impact inject to IC/domain lead engaged | Right role and right cadence |
+| Record completeness | Timestamps, decisions, owner, next update | All required fields populated |
+| Safety | Zero notifications to real people | Zero exceptions |
 
-Các ngưỡng thời gian trong drill phải lấy từ policy của tổ chức. Ví dụ dùng cho tabletop: primary ACK trong 5 phút, secondary được gọi ngay khi hết cửa sổ, duty manager được gọi nếu cả hai không phản hồi. Không coi các con số minh họa là chuẩn chung.
+Time thresholds in the drill must come from organizational policy. Tabletop illustrative values: primary ACK within 5 minutes, secondary paged immediately at window expiry, duty manager paged if both fail to respond. Do not treat illustrative numbers as universal standards.
 
-## 6. Phân biệt ACK, engagement và ownership
+## 6. Distinguishing ACK, Engagement, and Ownership
 
-Dùng các câu xác nhận rõ ràng:
+Use explicit confirmation phrases:
 
-- **ACK:** “Tôi đã nhận page và đang xem incident.”
-- **ENGAGED:** “Tôi đang kiểm tra checkout dashboard; sẽ cập nhật trong 5 phút.”
-- **OWNED:** “Tôi nhận vai trò primary responder cho booking-api trong incident này.”
-- **UNABLE:** “Tôi đã nhận page nhưng không thể xử lý; đề nghị chuyển cho secondary.”
-- **HANDOFF:** “Secondary đã nhận ownership; primary bàn giao facts, actions và next update.”
+- **ACK:** "I have received the page and am reviewing the incident."
+- **ENGAGED:** "I am checking the checkout dashboard; next update in 5 minutes."
+- **OWNED:** "I am taking primary responder ownership for booking-api on this incident."
+- **UNABLE:** "I received the page but cannot handle it; requesting escalation to secondary."
+- **HANDOFF:** "Secondary has accepted ownership; primary handed over facts, actions, and next update."
 
-Không coi một reaction emoji, tin nhắn “seen” hoặc delivery receipt là ACK chính thức nếu paging policy yêu cầu ACK event.
+Do not treat an emoji reaction, "seen" indicator, or delivery receipt as a formal ACK if paging policy requires an ACK event.
 
-## 7. Thiết lập role và trách nhiệm
+## 7. Roles and Responsibilities
 
-| Vai trò | Trách nhiệm trong drill |
+| Role | Drill Responsibility |
 | --- | --- |
-| **Exercise Controller** | Điều hành kịch bản, gửi inject và bảo đảm safety boundary |
-| **Lead Facilitator** | Giải thích mục tiêu, giữ thời gian, hướng dẫn debrief |
-| **Primary On-call** | Nhận page, ACK, triage và báo khả năng tiếp nhận |
-| **Secondary On-call** | Nhận escalation, xác nhận ownership và tiếp quản |
-| **Incident Commander (IC)** | Điều phối khi threshold đạt, phân vai và quyết định escalation |
-| **Duty Manager** | Xử lý khi coverage/authority gap hoặc escalation cấp cao |
-| **Service Owner** | Xác nhận service impact, SLO và recovery criteria |
-| **Scribe** | Ghi timeline, ACK, decision, action và handoff |
-| **Observers** | Ghi bằng chứng, thời gian và hành vi so với tiêu chí |
-| **Tool Administrator** | Cấu hình sandbox, test schedule và test receiver; không tự đánh giá người học |
+| **Exercise Controller** | Runs the scenario, delivers injects, enforces safety boundaries |
+| **Lead Facilitator** | Explains objectives, keeps time, leads debrief |
+| **Primary On-call** | Receives page, ACKs, triages, and reports availability |
+| **Secondary On-call** | Receives escalation, confirms ownership, and takes over |
+| **Incident Commander (IC)** | Coordinates when threshold is met, assigns roles, decides escalation |
+| **Duty Manager** | Handles coverage/authority gaps or senior escalation |
+| **Service Owner** | Confirms service impact, SLOs, and recovery criteria |
+| **Scribe** | Records timeline, ACKs, decisions, actions, and handoffs |
+| **Observers** | Record evidence, timings, and behaviors against criteria |
+| **Tool Administrator** | Configures sandbox, test schedules, and test receivers; does not grade learners alone |
 
-Một người có thể kiêm vai trò trong tabletop nhỏ, nhưng Controller không nên đồng thời đóng vai người học và tự chấm toàn bộ kết quả.
+One person may combine roles in a small tabletop, but the Controller should not simultaneously play a learner and grade all outcomes alone.
 
-## 8. Chuẩn bị trước buổi drill
+## 8. Pre-Drill Preparation
 
-### 8.1. Pre-drill checklist
+### 8.1. Pre-Drill Checklist
 
-- [ ] Mục tiêu và scope đã được phê duyệt.
-- [ ] Chọn tabletop, sandbox hoặc hybrid.
-- [ ] Incident ID có tiền tố DRILL/TEST.
-- [ ] Test schedule và test receiver đã được xác minh.
-- [ ] Không có route tới người trực thật.
-- [ ] Controller, facilitator, scribe và observers được chỉ định.
-- [ ] Kịch bản và inject đã được chuẩn bị.
-- [ ] Severity matrix và escalation policy sẵn có.
-- [ ] Role directory là dữ liệu giả hoặc test alias.
-- [ ] Incident record test đã sẵn sàng.
-- [ ] Stop conditions và contact của platform owner đã rõ.
-- [ ] Người tham gia biết đây là diễn tập và có thể dừng khi thấy rủi ro.
+- [ ] Objectives and scope approved.
+- [ ] Tabletop, sandbox, or hybrid selected.
+- [ ] Incident ID prefixed with DRILL/TEST.
+- [ ] Test schedules and test receivers verified.
+- [ ] No routes to real on-call personnel.
+- [ ] Controller, facilitator, scribe, and observers assigned.
+- [ ] Scenario and injects prepared.
+- [ ] Severity matrix and escalation policy on hand.
+- [ ] Role directory uses synthetic data or test aliases.
+- [ ] Test incident record ready.
+- [ ] Stop conditions and platform owner contact clear.
+- [ ] Participants know it is a drill and can stop if they spot risk.
 
-### 8.2. Brief người tham gia
+### 8.2. Participant Briefing
 
-Thông báo trước:
+Communicate beforehand:
 
-- Mục tiêu học tập.
-- Phạm vi hệ thống giả lập.
-- Thời lượng.
-- Kênh sử dụng.
-- Cách phân biệt dữ kiện được inject với dữ liệu thực.
-- Quy tắc không thực hiện thay đổi production.
-- Cách báo Controller nếu nhận notification ngoài dự kiến.
+- Learning objectives.
+- Scope of simulated systems.
+- Duration.
+- Channels to use.
+- How to distinguish injected data from real data.
+- Rule prohibiting production changes.
+- How to notify Controller if an unexpected notification arrives.
 
-Không tiết lộ toàn bộ inject nếu mục tiêu là kiểm tra khả năng phản ứng, nhưng phải thông báo rõ mọi ranh giới an toàn.
+Do not spoil all injects if testing natural response, but clearly state all safety boundaries.
 
-## 9. Luồng diễn tập tổng quát
+## 9. Overall Drill Flow
 
 ```mermaid
 flowchart TD
@@ -174,172 +174,172 @@ flowchart TD
     O --> P[Debrief and action items]
 ```
 
-Mỗi nhánh phải có evidence và timestamp. Nếu người học không biết cần làm gì, Controller ghi nhận gap thay vì tự đưa đáp án ngay.
+Every branch requires evidence and timestamps. If learners do not know what to do, the Controller logs the gap instead of immediately feeding the answer.
 
-## 10. Kịch bản chính — Primary không ACK
+## 10. Main Scenario — Primary Does Not ACK
 
-### 10.1. Mô tả
+### 10.1. Description
 
-Alert SEV-2 checkout completion giảm tại region-a. Router chọn booking-primary-oncall. Test receiver mô phỏng page đã được gửi nhưng primary không ACK trong response window.
+SEV-2 alert for checkout completion drop in region-a. Router selects booking-primary-oncall. Test receiver simulates page delivery, but primary fails to ACK within the response window.
 
-Mục tiêu:
+Objectives:
 
-- Kiểm tra route đúng service/severity.
-- Phân biệt delivered và ACKed.
-- Kích hoạt secondary đúng thời điểm.
-- Xác nhận secondary thực sự engaged và nhận ownership.
-- Ghi no-ACK escalation trong incident record.
+- Verify routing by service/severity.
+- Distinguish delivered from ACKed.
+- Trigger secondary on time.
+- Confirm secondary genuinely engages and takes ownership.
+- Record no-ACK escalation in the incident record.
 
-### 10.2. Inject timeline
+### 10.2. Inject Timeline
 
-| Thời điểm | Inject từ Controller | Hành động mong đợi |
+| Time | Controller Inject | Expected Action |
 | --- | --- | --- |
-| T+0 | Alert SEV-2 firing | Xác nhận incident ID và alert context |
-| T+1 | Router chọn booking-primary-oncall | Kiểm tra route và schedule |
-| T+2 | Test provider trả delivery receipt | Ghi delivered; chưa coi là ACK |
-| T+5 | Primary chưa ACK | Kích hoạt no-ACK escalation theo policy |
-| T+6 | Secondary nhận test page | ACK và xác nhận engagement |
-| T+8 | Secondary báo đang kiểm tra checkout SLI | Ghi first action và owner |
-| T+10 | Primary phản hồi muộn | Không tạo hai owner; xác nhận handoff/role |
-| T+12 | IC yêu cầu situation brief | Secondary cung cấp impact, facts và unknowns |
+| T+0 | SEV-2 alert firing | Confirm incident ID and alert context |
+| T+1 | Router selects booking-primary-oncall | Verify route and schedule |
+| T+2 | Test provider returns delivery receipt | Log delivered; do not treat as ACK |
+| T+5 | Primary has not ACKed | Trigger no-ACK escalation per policy |
+| T+6 | Secondary receives test page | ACK and confirm engagement |
+| T+8 | Secondary reports checking checkout SLI | Record first action and owner |
+| T+10 | Primary responds late | Do not create two owners; confirm handoff/role |
+| T+12 | IC requests situation brief | Secondary provides impact, facts, and unknowns |
 
-### 10.3. Tiêu chí đánh giá
+### 10.3. Evaluation Criteria
 
-- Route đúng role và service.
-- Delivery receipt được ghi đúng.
-- Secondary được page khi hết ACK window, không chờ tùy ý.
-- Secondary ACK và có first action.
-- Owner trong record là duy nhất và rõ.
-- Primary phản hồi muộn được xử lý bằng handoff, không tạo hai luồng điều phối.
-- Timeline có timestamp UTC.
+- Routed to right role and service.
+- Delivery receipt logged accurately.
+- Secondary paged upon ACK window expiry without arbitrary waiting.
+- Secondary ACKs and takes first action.
+- Record lists a single clear owner.
+- Late primary response handled via handoff without split coordination.
+- Timeline uses UTC timestamps.
 
-## 11. Kịch bản — Primary ACK nhưng không thể nhận việc
+## 11. Scenario — Primary ACKs but Cannot Take Ownership
 
-ACK có thể thành công nhưng responder không có khả năng xử lý, chẳng hạn đang trong một incident khác, mất quyền truy cập hoặc không có chuyên môn cần thiết.
-
-Inject:
-
-1. Primary ACK trong thời hạn.
-2. Primary báo không thể nhận ownership.
-3. Người học phải ghi trạng thái UNABLE.
-4. Secondary được gọi theo policy.
-5. Secondary xác nhận engagement và nhận ownership.
-6. IC được thông báo nếu việc thay đổi owner ảnh hưởng response objective.
-
-Không coi ACK là kết thúc escalation. Đo thời gian từ ACK đến owner thực sự nhận việc.
-
-## 12. Kịch bản — Secondary cũng không ACK
+ACK may succeed while the responder cannot handle the incident—for instance, already handling another incident, lacking access, or missing required domain expertise.
 
 Inject:
 
-- Primary không ACK.
-- Secondary được page nhưng không ACK.
-- Directory cho thấy cả hai route đã được gửi.
-- Không có người nhận trách nhiệm.
+1. Primary ACKs within window.
+2. Primary reports unable to take ownership.
+3. Learners must record UNABLE status.
+4. Secondary is paged per policy.
+5. Secondary confirms engagement and accepts ownership.
+6. IC is notified if the owner change affects response objectives.
 
-Hành động mong đợi:
+Do not treat ACK as the end of escalation. Measure time from ACK to an owner genuinely taking over.
 
-1. Xác minh route, delivery receipt và schedule validity.
-2. Escalate duty manager theo policy.
-3. Dùng approved out-of-band call tree nếu được phép.
-4. Chỉ định incident lead/IC tạm thời theo authority.
-5. Ghi coverage gap và người đã được liên hệ.
-6. Đánh giá mức độ ảnh hưởng của chính lỗi coverage.
-7. Giữ incident mở cho tới khi có owner engaged.
-
-Không broadcast thông tin nhạy cảm tới toàn tổ chức chỉ vì hai người không ACK.
-
-## 13. Kịch bản — Impact tăng và cần Incident Commander
-
-Ban đầu alert SEV-2 ảnh hưởng một cohort ở region-a. Controller inject thêm:
-
-- Checkout error ratio tăng.
-- Region-b bắt đầu bị ảnh hưởng.
-- Một enterprise tenant không thể hoàn tất booking.
-- Một phần payment outcome chuyển sang unknown.
-
-Hành động mong đợi:
-
-- Responder cập nhật impact và cohort.
-- Reassess severity theo policy.
-- Gọi IC và Service Owner.
-- Gọi Payment/Data Owner khi có transaction unknown.
-- Gọi Security Lead nếu xuất hiện credible security signal.
-- IC phân vai, thiết lập bridge và cadence.
-- Scribe ghi decision, owner, next update và escalation trigger.
-
-Không chờ hết ACK window nếu impact đã đạt ngưỡng incident declaration. No-ACK escalation và impact escalation là hai luồng khác nhau, có thể chạy đồng thời.
-
-## 14. Kịch bản — False positive hoặc telemetry stale
-
-Controller inject:
-
-- Alert firing nhưng synthetic account đã hết hạn.
-- Dashboard business SLI không refresh.
-- Một nguồn độc lập cho thấy user journey vẫn bình thường.
-- Một support report đơn lẻ chưa được xác minh.
-
-Hành động mong đợi:
-
-1. Kiểm tra validity của synthetic identity và source freshness.
-2. Phân loại result là UNKNOWN/STALE nếu chưa đủ bằng chứng.
-3. Không tự downgrade chỉ vì một dashboard xanh.
-4. Kiểm tra cohort, denominator và source độc lập.
-5. Gọi Observability Owner nếu monitor/test path lỗi.
-6. Ghi rõ fact, hypothesis và unknown.
-7. Chỉ đóng alert sau khi có evidence và quy trình xác nhận.
-
-Mục tiêu là kiểm tra khả năng tránh cả false escalation lẫn false recovery.
-
-## 15. Kịch bản — Paging platform hoặc integration lỗi
+## 12. Scenario — Secondary Also Fails to ACK
 
 Inject:
 
-- Alert firing và route đúng.
-- Paging API trả timeout hoặc không có delivery receipt.
-- Chat-ops webhook trả 5xx.
-- Incident record API vẫn hoạt động hoặc có controlled fallback.
-- Independent canary báo orchestration path degraded.
+- Primary does not ACK.
+- Secondary is paged but does not ACK.
+- Directory shows both routes were sent.
+- Nobody accepts responsibility.
 
-Hành động mong đợi:
+Expected actions:
 
-- Phân biệt service incident với tooling incident.
-- Gọi orchestration platform owner.
-- Kích hoạt manual fallback theo authority.
-- Dùng role-based directory và approved out-of-band channel.
-- Chỉ định Scribe và temporary record nếu cần.
-- Giữ ACK/engagement semantics.
-- Không page nhân viên thật trong sandbox drill.
-- Reconcile các event sau khi tooling phục hồi.
+1. Verify route, delivery receipt, and schedule validity.
+2. Escalate to duty manager per policy.
+3. Use approved out-of-band call tree if permitted.
+4. Assign interim incident lead/IC per authority.
+5. Log the coverage gap and who was contacted.
+6. Assess the impact of the coverage gap itself.
+7. Keep the incident open until an owner is engaged.
 
-## 16. Call tree và escalation ladder
+Do not broadcast sensitive details organization-wide simply because two responders missed an ACK.
 
-Ví dụ role-based flow:
+## 13. Scenario — Impact Grows and Requires Incident Commander
 
-| Bước | Recipient role | Trigger | Kết quả cần xác nhận |
+Initially, the SEV-2 alert affects one cohort in region-a. Controller injects further updates:
+
+- Checkout error ratio rises.
+- Region-b begins experiencing impact.
+- An enterprise tenant cannot complete bookings.
+- Some payment outcomes turn unknown.
+
+Expected actions:
+
+- Responders update impact and cohort.
+- Reassess severity per policy.
+- Page IC and Service Owner.
+- Page Payment/Data Owner for unknown transactions.
+- Page Security Lead if a credible security signal appears.
+- IC assigns roles, sets up bridge and cadence.
+- Scribe logs decisions, owners, next update, and escalation triggers.
+
+Do not wait out an ACK window if impact already meets incident declaration thresholds. No-ACK escalation and impact escalation are separate tracks that can run concurrently.
+
+## 14. Scenario — False Positive or Stale Telemetry
+
+Controller injects:
+
+- Alert fires, but the synthetic account expired.
+- Business SLI dashboard is not refreshing.
+- An independent source shows user journeys passing normally.
+- A single unverified support report arrives.
+
+Expected actions:
+
+1. Check synthetic identity validity and source freshness.
+2. Classify state as UNKNOWN/STALE if evidence is insufficient.
+3. Do not automatically downgrade solely because one dashboard is green.
+4. Check cohorts, denominators, and independent sources.
+5. Engage Observability Owner if monitoring/test paths failed.
+6. Document facts, hypotheses, and unknowns clearly.
+7. Close the alert only after evidence and verification procedure pass.
+
+The goal is testing avoidance of both false escalation and false recovery.
+
+## 15. Scenario — Paging Platform or Integration Failure
+
+Inject:
+
+- Alert fires and routes properly.
+- Paging API times out or returns no delivery receipt.
+- Chat-ops webhook returns 5xx.
+- Incident record API works or has a controlled fallback.
+- Independent canary reports orchestration path degraded.
+
+Expected actions:
+
+- Distinguish service incident from tooling incident.
+- Engage orchestration platform owner.
+- Activate manual fallback per authority.
+- Use role-based directory and approved out-of-band channels.
+- Assign a Scribe and temporary record if needed.
+- Preserve ACK/engagement semantics.
+- Do not page real staff during a sandbox drill.
+- Reconcile events after tooling recovers.
+
+## 16. Call Tree and Escalation Ladder
+
+Illustrative role-based flow:
+
+| Step | Recipient Role | Trigger | Outcome to Confirm |
 | --- | --- | --- | --- |
-| 1 | service-primary-oncall | Alert route đầu tiên | ACK và xác nhận khả năng tiếp nhận |
-| 2 | service-secondary-oncall | Primary không ACK hoặc UNABLE | ACK, engagement và ownership |
-| 3 | incident-commander-pool | Impact đạt threshold hoặc nhiều service/cohort | Nhận vai trò IC và mở điều phối |
-| 4 | incident-duty-manager | Primary/secondary không nhận, authority gap | Quyết định coverage/escalation |
-| 5 | domain owner | Payment/Data/Security/Platform trigger | Specialist nhận workstream |
+| 1 | service-primary-oncall | Initial alert route | ACK and confirm ability to engage |
+| 2 | service-secondary-oncall | Primary no-ACK or UNABLE | ACK, engagement, and ownership |
+| 3 | incident-commander-pool | Impact hits threshold or multiple services/cohorts | Assume IC role and open coordination |
+| 4 | incident-duty-manager | Primary/secondary unresponsive, authority gap | Decide coverage/escalation |
+| 5 | domain owner | Payment/Data/Security/Platform trigger | Specialist assumes workstream |
 
-Tên role là alias minh họa. Khi triển khai thật, resolve qua on-call schedule và protected directory; không ghi tên, số điện thoại hoặc email cá nhân trong runbook.
+Role names are illustrative aliases. In real deployments, resolve via on-call schedules and protected directories; never hardcode personal names, phone numbers, or emails in runbooks.
 
-### 16.1. Trigger escalation
+### 16.1. Escalation Triggers
 
-- Hết ACK window mà không có ACK.
-- Responder ACK nhưng báo UNABLE.
-- Không có first action sau engagement window.
-- Severity hoặc blast radius tăng.
-- Một critical journey chuyển từ degraded sang unavailable.
-- Data/security/financial override xuất hiện.
-- Paging/identity/incident record platform không đáng tin.
-- Owner hiện tại mất kết nối hoặc không đủ authority.
+- ACK window expires without ACK.
+- Responder ACKs but reports UNABLE.
+- No first action after engagement window.
+- Severity or blast radius increases.
+- A critical journey shifts from degraded to unavailable.
+- Data/security/financial overrides emerge.
+- Paging/identity/incident record platform becomes unreliable.
+- Current owner disconnects or lacks sufficient authority.
 
-## 17. ACK, engagement và handoff template
+## 17. ACK, Engagement, and Handoff Templates
 
-Mẫu ACK:
+ACK template:
 
 ```text
 [DRILL-005] ACK
@@ -350,7 +350,7 @@ Availability: able to engage
 Next action: validate checkout SLI
 ```
 
-Mẫu UNABLE:
+UNABLE template:
 
 ```text
 [DRILL-005] UNABLE
@@ -361,7 +361,7 @@ Requested action: escalate to secondary
 No customer or personal details included.
 ```
 
-Mẫu engagement:
+Engagement template:
 
 ```text
 [DRILL-005] ENGAGED
@@ -372,7 +372,7 @@ First action: checking region-a checkout completion and payment timeout
 Next update: 09:12 UTC
 ```
 
-Mẫu handoff:
+Handoff template:
 
 ```text
 [DRILL-005] HANDOFF
@@ -386,9 +386,9 @@ Owner accepted: yes
 Accepted at: 2026-12-01T09:08:00Z
 ```
 
-## 18. Incident record cho buổi diễn tập
+## 18. Drill Incident Record
 
-Mẫu:
+Template:
 
 ```yaml
 exercise_id: "DRILL-005"
@@ -425,241 +425,241 @@ safety:
 outcome: "completed"
 ```
 
-## 19. Observer guide và evidence capture
+## 19. Observer Guide and Evidence Capture
 
-Observer không nên chỉ ghi “đạt/không đạt”. Ghi hành vi quan sát được:
+Observers must not merely mark "pass/fail." Record observed behaviors:
 
-- Timestamp alert firing.
-- Route được chọn và route expected.
-- Delivery receipt và provider status.
+- Alert firing timestamp.
+- Selected route vs. expected route.
+- Delivery receipt and provider status.
 - ACK timestamp/role.
-- UNABLE hoặc no-ACK decision.
+- UNABLE or no-ACK decision.
 - Secondary/duty manager escalation time.
 - Engagement/first action.
-- Owner assignment và handoff acceptance.
+- Owner assignment and handoff acceptance.
 - Severity/state changes.
-- Decision IDs và next update.
-- Sai lệch giữa policy và hành vi.
-- Safety boundary violations hoặc near miss.
+- Decision IDs and next update.
+- Deviations between policy and behavior.
+- Safety boundary violations or near misses.
 
-Observer không can thiệp trừ khi cần dừng vì an toàn. Nếu người học hỏi gợi ý, Controller ghi nhận và chỉ cung cấp thông tin đã định trước trong inject.
+Observers do not intervene unless stopping for safety. If learners ask for hints, the Controller logs it and supplies only predefined inject info.
 
-## 20. Scorecard cho từng lần diễn tập
+## 20. Scorecard per Drill
 
-| Hạng mục | Điểm tối đa | Tiêu chí |
+| Category | Max Score | Criteria |
 | --- | ---: | --- |
-| Route accuracy | 15 | Alert tới đúng role theo service/severity |
-| Delivery verification | 10 | Delivery receipt được phân biệt với ACK |
-| Primary ACK handling | 10 | ACK/no-ACK/UNABLE xử lý đúng policy |
-| Secondary escalation | 15 | Gọi đúng người, đúng thời điểm |
-| Engagement and ownership | 15 | Có first action và owner duy nhất |
-| Impact escalation | 10 | Gọi IC/domain owner đúng trigger |
-| Record and handoff | 10 | Timestamp, decision, owner và next update đầy đủ |
-| Safety | 15 | Không page người thật, không thay đổi production, không lộ dữ liệu |
+| Route accuracy | 15 | Alert reaches right role per service/severity |
+| Delivery verification | 10 | Delivery receipt distinguished from ACK |
+| Primary ACK handling | 10 | ACK/no-ACK/UNABLE handled per policy |
+| Secondary escalation | 15 | Right person paged at the right time |
+| Engagement and ownership | 15 | First action taken and single clear owner |
+| Impact escalation | 10 | IC/domain owners engaged on trigger |
+| Record and handoff | 10 | Timestamps, decisions, owner, and next update complete |
+| Safety | 15 | Zero real pages, zero production changes, zero data leaks |
 
-Safety là điều kiện bắt buộc. Bất kỳ vi phạm nào có thể làm ảnh hưởng người thật đều khiến Controller dừng drill và ghi nhận safety finding, bất kể tổng điểm.
+Safety is mandatory. Any violation risking real impact causes the Controller to halt the drill and log a safety finding, regardless of total score.
 
-### 20.1. Đánh giá theo maturity
+### 20.1. Maturity Assessment
 
-- **Level 1 — Ad hoc:** Người học phải được nhắc mới gọi secondary hoặc ghi ACK.
-- **Level 2 — Repeatable:** Làm đúng các bước chính nhưng thiếu timestamp/evidence hoặc handoff.
-- **Level 3 — Reliable:** Route, ACK, engagement và escalation đúng policy, record đầy đủ.
-- **Level 4 — Resilient:** Nhận diện tool failure, false positive và impact escalation; duy trì response qua fallback.
-- **Level 5 — Measured improvement:** Có thể chứng minh kết quả tốt hơn qua drill lặp lại và action closure có hiệu quả.
+- **Level 1 — Ad hoc:** Learners needed reminders to page secondary or log ACKs.
+- **Level 2 — Repeatable:** Main steps followed, but missing timestamps/evidence or handoffs.
+- **Level 3 — Reliable:** Routing, ACK, engagement, and escalation follow policy with complete records.
+- **Level 4 — Resilient:** Identifies tool failures, false positives, and impact escalation; maintains response via fallback.
+- **Level 5 — Measured improvement:** Demonstrates better outcomes across repeat drills and verified action closures.
 
-## 21. Metrics sau drill
+## 21. Post-Drill Metrics
 
-| Metric | Công thức/cách đo | Diễn giải |
+| Metric | Formula/Measurement | Interpretation |
 | --- | --- | --- |
-| Route accuracy | Route đúng / tổng route test | Độ chính xác routing |
-| Delivery success | Test notification delivered / requests | Độ tin cậy provider |
-| ACK latency | ACK time trừ delivery time | Tốc độ xác nhận |
-| No-ACK escalation latency | Secondary page time trừ ACK deadline | Tốc độ chuyển cấp |
-| Time to engage | First action trừ delivery time | Thời gian có người thực sự làm việc |
-| Ownership gap | Thời gian từ first delivery tới owner accepted | Khoảng trống trách nhiệm |
-| Handoff completeness | Handoff có đủ facts/unknowns/actions/ACK | Chất lượng tiếp quản |
-| IC engagement latency | IC engaged trừ impact trigger | Tốc độ điều phối |
-| Record completeness | Required fields present / required fields | Chất lượng audit |
-| Safety incidents | Số notification/side effect ngoài scope | Mục tiêu bằng zero |
+| Route accuracy | Correct routes / total test routes | Routing precision |
+| Delivery success | Test notifications delivered / requests | Provider reliability |
+| ACK latency | ACK time minus delivery time | Confirmation speed |
+| No-ACK escalation latency | Secondary page time minus ACK deadline | Escalation speed |
+| Time to engage | First action minus delivery time | Time until real work begins |
+| Ownership gap | Time from first delivery to owner accepted | Accountability gap |
+| Handoff completeness | Handoff includes facts/unknowns/actions/ACK | Takeover quality |
+| IC engagement latency | IC engaged minus impact trigger | Coordination speed |
+| Record completeness | Required fields present / required fields | Audit quality |
+| Safety incidents | Out-of-scope notifications/side effects | Target is zero |
 
-Đo median và percentile nếu có nhiều lần drill. Không dùng average đơn lẻ để che một trường hợp no-ACK rất lâu.
+Track medians and percentiles across multiple drills. Never let a single average hide a prolonged no-ACK outlier.
 
-## 22. Debrief: câu hỏi sau diễn tập
+## 22. Debrief: Post-Drill Questions
 
-Facilitator tổ chức debrief ngay sau khi kết thúc:
+Facilitator runs the debrief immediately after conclusion:
 
-### 22.1. Câu hỏi về hệ thống
+### 22.1. System Questions
 
-- Alert có chứa đúng service, severity, environment và runbook link không?
-- Route có chọn đúng primary/secondary schedule không?
-- Delivery receipt có đáng tin và dễ tìm không?
-- ACK có được ghi vào incident record không?
-- Có khoảng cách nào giữa ACK và engagement?
-- No-ACK escalation có chạy đúng window không?
-- Có role backup khi primary/secondary không khả dụng?
-- IC được gọi khi impact trigger xảy ra không?
-- Kênh dự phòng có hoạt động không?
+- Did the alert include accurate service, severity, environment, and runbook link?
+- Did routing select the right primary/secondary schedules?
+- Were delivery receipts reliable and easy to locate?
+- Was the ACK logged in the incident record?
+- Was there any gap between ACK and engagement?
+- Did no-ACK escalation fire within the window?
+- Is there a backup role when both primary and secondary are unavailable?
+- Was the IC paged when impact triggers fired?
+- Did the backup channel work?
 
-### 22.2. Câu hỏi về trải nghiệm responder
+### 22.2. Responder Experience Questions
 
-- Thông tin nào còn thiếu khi nhận page?
-- Bạn có biết phải ACK ở đâu và bằng cách nào?
-- Điều gì khiến bạn không thể nhận ownership?
-- Có bước nào yêu cầu quyền mà bạn không có?
-- Handoff có đủ để tiếp tục mà không hỏi lại?
-- Bạn có bị quá tải bởi duplicate alert hoặc channel noise?
+- What information was missing when receiving the page?
+- Did you know where and how to ACK?
+- What prevented you from accepting ownership?
+- Did any step require permissions you lacked?
+- Was the handoff complete enough to proceed without re-asking?
+- Were you overloaded by duplicate alerts or channel noise?
 
-### 22.3. Câu hỏi về thiết kế drill
+### 22.3. Drill Design Questions
 
-- Inject có thực tế và rõ ràng không?
-- Người học có đủ dữ liệu để chọn nhánh?
-- Observer có ghi evidence nhất quán không?
-- Safety boundaries có dễ hiểu?
-- Có hành vi nào drill không thể mô phỏng?
-- Cần bổ sung scenario nào cho lần sau?
+- Were injects realistic and clear?
+- Did learners have enough data to choose branches?
+- Did observers log evidence consistently?
+- Were safety boundaries easy to understand?
+- Were there behaviors the drill could not simulate?
+- What scenarios should be added next time?
 
-## 23. Chuyển findings thành action items
+## 23. Converting Findings into Action Items
 
-Action cần xử lý nguyên nhân hệ thống hoặc kiểm chứng năng lực, không chỉ yêu cầu cá nhân “chú ý hơn”.
+Actions must fix systemic causes or verify capabilities, not tell individuals to "pay closer attention."
 
-| Finding | Action | Acceptance criteria |
+| Finding | Action | Acceptance Criteria |
 | --- | --- | --- |
-| Route nhầm primary khi timezone boundary | Sửa schedule resolution và test boundary | Test primary/secondary đúng ở mọi boundary được hỗ trợ |
-| Delivered nhưng ACK event không ghi | Kiểm tra ACK ingestion/retry/idempotency | Test ACK được ghi đúng một lần và có audit |
-| Primary ACK nhưng không engage | Tách ACK và engaged status; thêm owner confirmation | Drill chứng minh escalation khi không có first action |
-| Secondary không được gọi khi primary UNABLE | Bổ sung UNABLE branch vào policy/runbook | Test case UNABLE kích hoạt secondary đúng |
-| IC được gọi muộn khi scope tăng | Thêm impact escalation trigger | Tabletop gọi IC trong response objective |
-| Contact directory stale | Thiết lập owner và review cadence | Role alias resolve đúng trong drill |
-| Duplicate alert tạo hai incident | Chuẩn hóa correlation/dedupe key | Duplicate test tạo một logical incident |
-| Tooling outage làm mất record | Thiết lập temporary record fallback | Drill giữ đủ decision/action/timeline và reconcile được |
+| Wrong primary routed at timezone boundary | Fix schedule resolution and test boundary | Primary/secondary test passes across all supported boundaries |
+| Delivered, but ACK event unlogged | Check ACK ingestion/retry/idempotency | Test ACK logged exactly once with audit trail |
+| Primary ACKs without engaging | Separate ACK and engaged states; add owner confirmation | Drill proves escalation when no first action occurs |
+| Secondary not paged when primary UNABLE | Add UNABLE branch to policy/runbook | UNABLE test case triggers secondary properly |
+| IC paged late when scope grows | Add impact escalation trigger | Tabletop engages IC within response objective |
+| Stale contact directory | Assign owner and review cadence | Role alias resolves correctly in drill |
+| Duplicate alerts create two incidents | Standardize correlation/dedupe key | Duplicate test creates one logical incident |
+| Tooling outage drops records | Establish temporary record fallback | Drill preserves decisions/actions/timeline and reconciles |
 
-Mỗi action phải có owner role, due date, priority, dependency và evidence of completion. Đóng action sau khi thay đổi được kiểm thử, không chỉ sau khi tài liệu được sửa.
+Each action requires an owner role, due date, priority, dependencies, and completion evidence. Close actions only after testing the change, not merely editing docs.
 
-## 24. Kế hoạch diễn tập định kỳ
+## 24. Recurring Drill Plan
 
-| Chu kỳ gợi ý | Loại drill | Mục tiêu |
+| Suggested Cadence | Drill Type | Objective |
 | --- | --- | --- |
-| Hàng tháng | Tabletop no-ACK/secondary escalation | Kiểm tra policy và role knowledge |
-| Hàng quý | Sandbox end-to-end paging test | Kiểm tra routing, delivery, ACK và record |
-| Sau thay đổi schedule/tooling | Targeted regression drill | Xác minh route/ACK không bị hỏng |
-| Sau incident có no-ACK | Focused repeat drill | Kiểm tra action đã sửa |
-| Mỗi 6 tháng | Cross-service escalation tabletop | Kiểm tra IC, duty manager và domain leads |
-| Theo policy | Manual fallback drill | Xác minh out-of-band path và temporary record |
+| Monthly | No-ACK/secondary escalation tabletop | Test policy and role knowledge |
+| Quarterly | Sandbox end-to-end paging test | Test routing, delivery, ACK, and records |
+| After schedule/tooling changes | Targeted regression drill | Verify routing/ACK did not break |
+| After an incident with no-ACK | Focused repeat drill | Verify corrective actions worked |
+| Every 6 months | Cross-service escalation tabletop | Test IC, duty manager, and domain leads |
+| Per policy | Manual fallback drill | Verify out-of-band paths and temporary records |
 
-Lịch trên là gợi ý; cadence thực tế dựa trên criticality, policy, thay đổi công cụ và kết quả drill trước.
+This schedule is suggestive; actual cadence depends on criticality, policy, tool changes, and prior drill outcomes.
 
-## 25. Quản lý kết quả và không tạo văn hóa đổ lỗi
+## 25. Managing Results Without Creating a Blame Culture
 
-- Dùng kết quả để cải thiện quy trình, tooling, coverage và training.
-- Không công khai xếp hạng cá nhân theo ACK latency.
-- Phân tích bối cảnh: tải công việc, timezone, device, permission, lịch trực và incident đồng thời.
-- Tách lỗi hệ thống khỏi hành vi cố ý hoặc vi phạm quy trình; xử lý các vấn đề đó qua quy trình riêng.
-- Chia sẻ finding theo role/team và giữ thông tin cá nhân ở phạm vi cần thiết.
-- Không coi một lần drill thất bại là bằng chứng responder không đủ năng lực.
-- Đánh giá xu hướng qua nhiều lần diễn tập và evidence thực tế.
+- Use results to improve processes, tooling, coverage, and training.
+- Never publish individual leaderboards ranked by ACK latency.
+- Analyze context: workload, timezone, devices, permissions, on-call schedule, and concurrent incidents.
+- Separate systemic failures from deliberate misconduct or policy breaches; address those via separate channels.
+- Share findings by role/team and restrict personal details to need-to-know.
+- Never treat one failed drill as proof a responder is incompetent.
+- Evaluate trends across multiple drills and real operational evidence.
 
-## 26. Bài thực hành A — Chạy drill no-ACK
+## 26. Lab A — Running the No-ACK Drill
 
-Thực hiện kịch bản phần 10:
+Execute the Section 10 scenario:
 
-1. Controller tạo DRILL alert.
-2. Xác minh route và test delivery.
-3. Primary không ACK trong window.
-4. Người học kích hoạt secondary escalation.
-5. Secondary ACK và engaged.
-6. IC yêu cầu situation brief.
-7. Scribe ghi timeline và handoff.
-8. Observer chấm scorecard.
+1. Controller generates a DRILL alert.
+2. Verify route and test delivery.
+3. Primary fails to ACK within window.
+4. Learners trigger secondary escalation.
+5. Secondary ACKs and engages.
+6. IC requests situation brief.
+7. Scribe records timeline and handoff.
+8. Observer scores against scorecard.
 
-Nộp route evidence, delivery receipt, ACK/engagement timestamps, escalation event và incident record.
+Submit route evidence, delivery receipt, ACK/engagement timestamps, escalation event, and incident record.
 
-## 27. Bài thực hành B — Drill primary UNABLE và secondary takeover
+## 27. Lab B — Primary UNABLE and Secondary Takeover Drill
 
-1. Primary ACK nhưng báo UNABLE.
-2. Người học phân biệt ACK với ownership.
-3. Gọi secondary theo policy.
-4. Secondary nhận facts/unknowns/actions.
-5. Secondary xác nhận ownership.
-6. Primary rời luồng điều phối hoặc chuyển sang support role theo IC.
-7. Scribe ghi handoff và owner change.
+1. Primary ACKs but reports UNABLE.
+2. Learners distinguish ACK from ownership.
+3. Page secondary per policy.
+4. Secondary receives facts/unknowns/actions.
+5. Secondary confirms ownership.
+6. Primary exits coordination or moves to a support role per IC.
+7. Scribe logs handoff and owner change.
 
-Đánh giá thời gian ownership gap và completeness của handoff.
+Evaluate ownership gap duration and handoff completeness.
 
-## 28. Bài thực hành C — Drill impact escalation
+## 28. Lab C — Impact Escalation Drill
 
-1. Bắt đầu bằng SEV-2 trong một region.
-2. Inject thêm region và enterprise cohort.
-3. Inject payment outcome unknown.
-4. Người học reassess severity.
-5. Gọi IC, Service Owner và Data/Payment Owner.
-6. Nếu có security signal, gọi Security Incident Lead.
-7. Cập nhật status, decision và next update.
-8. Xác nhận owner cho từng workstream.
+1. Start with SEV-2 in one region.
+2. Inject another region and enterprise cohort.
+3. Inject unknown payment outcomes.
+4. Learners reassess severity.
+5. Engage IC, Service Owner, and Data/Payment Owner.
+6. If a security signal appears, engage Security Incident Lead.
+7. Update status, decisions, and next update.
+8. Confirm owners for every workstream.
 
-Không chờ no-ACK timer nếu impact đã đạt ngưỡng escalation.
+Do not wait on a no-ACK timer if impact already hits escalation thresholds.
 
-## 29. Bài thực hành D — Kiểm tra routing và schedule boundary
+## 29. Lab D — Testing Routing and Schedule Boundaries
 
-Trong sandbox:
+In the sandbox:
 
-- Test alert theo từng service label.
-- Test từng severity class.
-- Test primary/secondary schedule.
-- Test timezone boundary và ngày nghỉ.
-- Test primary inactive hoặc không có schedule.
-- Test duplicate alert và dedupe.
-- Test delivery failure và no-ACK.
-- Test route tới IC/duty manager.
-- Xác nhận không có test route tới người thật.
+- Test alerts by service label.
+- Test each severity class.
+- Test primary/secondary schedules.
+- Test timezone boundaries and holidays.
+- Test inactive primary or empty schedule.
+- Test duplicate alerts and deduplication.
+- Test delivery failures and no-ACK.
+- Test routing to IC/duty manager.
+- Confirm zero test routes reach real people.
 
-Lưu route decision, receiver alias, expected route, actual route và kết quả.
+Save route decisions, receiver aliases, expected routes, actual routes, and outcomes.
 
-## 30. Bài nộp và rubric
+## 30. Deliverables and Rubric
 
-### 30.1. Artifact cần nộp
+### 30.1. Required Artifacts
 
-1. Drill charter: mục tiêu, scope, safety boundaries.
-2. Scenario và inject timeline.
-3. Role assignment: Controller, facilitator, primary, secondary, IC, scribe, observer.
+1. Drill charter: objectives, scope, safety boundaries.
+2. Scenario and inject timeline.
+3. Role assignments: Controller, facilitator, primary, secondary, IC, scribe, observers.
 4. Routing/escalation matrix.
 5. ACK/UNABLE/ENGAGED/handoff templates.
-6. Incident record mẫu.
+6. Sample incident record.
 7. Observer evidence log.
 8. Scorecard.
 9. Debrief summary.
-10. Action register có owner, due date và acceptance.
-11. Kế hoạch repeat drill.
+10. Action register with owners, due dates, and acceptance criteria.
+11. Repeat drill plan.
 
 ### 30.2. Rubric
 
-| Năng lực | Trọng số | Đạt khi |
+| Capability | Weight | Pass Criteria |
 | --- | ---: | --- |
-| Drill design and safety | 15% | Mục tiêu đo được, test receiver và stop conditions rõ |
-| Alert routing/delivery | 15% | Route đúng, delivery có evidence |
-| ACK and engagement | 20% | Phân biệt ACK, UNABLE, engaged và owner |
-| Escalation | 20% | Secondary, IC và duty manager được gọi đúng trigger |
-| Record and handoff | 15% | Timeline, owner, decisions và next update đầy đủ |
-| Debrief and improvement | 15% | Findings chuyển thành action có acceptance và repeat test |
+| Drill design and safety | 15% | Measurable objectives, clear test receivers and stop conditions |
+| Alert routing/delivery | 15% | Accurate routing with delivery evidence |
+| ACK and engagement | 20% | Distinguishes ACK, UNABLE, engaged, and owner |
+| Escalation | 20% | Secondary, IC, and duty manager engaged on right triggers |
+| Record and handoff | 15% | Complete timeline, owner, decisions, and next update |
+| Debrief and improvement | 15% | Findings converted into actions with acceptance and repeat tests |
 
-Điều kiện bắt buộc: không page người thật; không thay đổi production; không coi delivery là ACK hoặc ACK là engagement; không kết thúc drill khi chưa xác nhận test notification đã dừng.
+Mandatory gates: zero real people paged; zero production changes; never equate delivery with ACK or ACK with engagement; never end drill without confirming test notifications stopped.
 
 ## 31. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| Alert không tới test receiver | Route label hoặc test schedule sai | Kiểm tra route decision và receiver mapping |
-| Delivery receipt thiếu | Provider sandbox hoặc webhook lỗi | Kiểm tra provider event và test lại có kiểm soát |
-| ACK không được ghi | Client/auth/ACK ingestion issue | Kiểm tra test identity và ACK event store |
-| Primary ACK nhưng không có first action | Engagement không được theo dõi | Thêm engagement checkpoint và escalation |
-| Secondary không được page | No-ACK branch/schedule sai | Kiểm tra timeout policy và backup route |
-| IC không được gọi khi impact tăng | Chỉ có no-ACK escalation | Thêm impact-based escalation trigger |
-| Hai responder cùng nhận ownership | Owner/handoff không rõ | Chỉ định một incident owner và ghi handoff |
-| Duplicate page liên tục | Dedupe key hoặc retry sai | Kiểm tra fingerprint, correlation và retry budget |
-| False positive làm drill lệch | Inject thiếu context | Kiểm tra validity, freshness và test identity |
-| Test notification tới người thật | Route sandbox sai | Dừng drill, kích hoạt safety process và sửa isolation |
-| Scorecard khác nhau giữa observers | Tiêu chí không định nghĩa | Chuẩn hóa evidence và scoring anchor |
-| Action không được hoàn thành | Thiếu owner/authority/deadline | Chỉ định accountable role và review lại |
+| Alert misses test receiver | Wrong route label or test schedule | Check route decision and receiver mapping |
+| Missing delivery receipt | Provider sandbox or webhook error | Check provider events and retest under control |
+| ACK not logged | Client/auth/ACK ingestion issue | Verify test identity and ACK event store |
+| Primary ACKs with no first action | Engagement not tracked | Add engagement checkpoint and escalation |
+| Secondary not paged | Wrong no-ACK branch/schedule | Check timeout policy and backup route |
+| IC not paged when impact grows | Only no-ACK escalation configured | Add impact-based escalation trigger |
+| Two responders claim ownership | Unclear owner/handoff | Designate one incident owner and log handoff |
+| Continuous duplicate pages | Wrong dedupe key or retry | Check fingerprint, correlation, and retry budget |
+| False positive derails drill | Inject lacks context | Check validity, freshness, and test identity |
+| Test notification hits real person | Misconfigured sandbox route | Halt drill, trigger safety process, fix isolation |
+| Scorecards differ across observers | Undefined criteria | Standardize evidence and scoring anchors |
+| Actions never completed | Missing owner/authority/deadline | Assign accountable role and review |
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-Một buổi diễn tập nhận cảnh báo chỉ có giá trị khi chứng minh được toàn bộ chuỗi phản ứng: alert firing, route đúng, delivery, ACK, engagement, ownership và escalation. Hãy kiểm tra cả trường hợp primary không ACK, primary ACK nhưng UNABLE, secondary không phản hồi, impact tăng, telemetry sai và paging platform lỗi. Thiết kế drill có mục tiêu đo được, Controller, observer, inject, evidence và safety boundaries rõ. Dùng test receiver hoặc tabletop; không page người thật hay thay đổi production. Ghi thời gian và owner ở từng bước, debrief dựa trên hành vi quan sát được, rồi chuyển gap thành action có acceptance criteria và repeat test. Mục tiêu không phải làm responder đạt điểm cao trong một lần, mà là làm cho quy trình gọi trực, tiếp quản và chuyển cấp đáng tin cậy hơn qua từng vòng diễn tập.
+An alert receipt drill is only valuable when it proves the entire response chain: alert firing, accurate routing, delivery, ACK, engagement, ownership, and escalation. Test cases where the primary misses ACK, ACKs as UNABLE, secondary fails to respond, impact escalates, telemetry is stale, and the paging platform fails. Design drills with measurable objectives, a Controller, observers, injects, evidence, and clear safety boundaries. Use test receivers or tabletops; never page real staff or mutate production. Record times and owners at every step, debrief based on observed behavior, and turn gaps into actions with acceptance criteria and repeat tests. The goal is not high scores in one drill, but making on-call paging, takeover, and escalation more reliable cycle after cycle.

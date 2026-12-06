@@ -1,29 +1,29 @@
-# Tìm nút thắt CPU, mạng, bộ nhớ, IOPS và ứng dụng nhận
+# Identifying CPU, Network, Memory, IOPS, and Consumer Application Bottlenecks
 
-> **Chương:** Hiệu năng và dung lượng  
-> **Phạm vi:** RabbitMQ AMQP 0-9-1 với Java/Spring AMQP, classic queue, quorum queue, cluster, Linux/container/Kubernetes và hệ thống giám sát. Các ngưỡng, IP, cấu hình và kết quả trong bài là **ví dụ minh họa**, không phải số liệu thực nghiệm hay giới hạn mặc định được RabbitMQ bảo đảm.
+> **Chapter:** Performance and Capacity  
+> **Scope:** RabbitMQ AMQP 0-9-1 with Java/Spring AMQP, classic queues, quorum queues, clusters, Linux/containers/Kubernetes, and monitoring. Thresholds, IPs, configurations, and figures in this article are **illustrative examples**, not empirical guarantees or RabbitMQ default limits.
 
-## 1. Bài toán: queue đang tăng, nhưng lỗi nằm ở đâu?
+## 1. The Problem: The Queue Is Growing, Yet Where Is the Fault?
 
-Một hệ thống xử lý đơn hàng dùng RabbitMQ có 3 node. Trong 15 phút cao điểm, producer gửi khoảng 8.000 message/giây nhưng consumer chỉ hoàn thành 5.000 message/giây. `messages_ready` tăng liên tục. Nhóm phát triển đề xuất thêm CPU cho broker, nhóm vận hành muốn tăng RAM, đội backend muốn tăng số consumer và bộ phận hạ tầng nghi ngờ disk IOPS.
+An order-processing system uses a three-node RabbitMQ cluster. During a 15-minute peak, producers send ~8,000 messages/second while consumers complete only 5,000 messages/second. `messages_ready` rises continuously. Developers propose adding broker CPU, ops wants more RAM, backend wants more consumers, and infrastructure suspects disk IOPS.
 
-**Không thể chọn cách sửa chỉ từ biểu đồ queue depth.** Cùng triệu chứng backlog tăng có thể xuất phát từ:
+**You cannot pick the right fix from a queue-depth chart alone.** The exact same rising-backlog symptom can stem from:
 
-- Queue leader đang bão hòa **một scheduler/CPU core**, dù tổng CPU cluster còn thấp.
-- Disk fsync chậm do persistent messages, quorum write-ahead log hoặc storage chia sẻ.
-- Broker gặp **memory/disk alarm**, chặn publisher và làm publisher confirm chậm.
-- Network/Load Balancer bị nghẽn, RTT cao, TCP retransmit hoặc connection liên tục bị cắt.
-- Consumer có quá ít worker, database pool chật, downstream HTTP API chậm hoặc retry vô hạn.
-- Prefetch/ACK policy khiến message nằm lâu ở `unacked` thay vì ở `ready`.
-- Load generator hoặc publisher bị giới hạn trước cả broker.
+- A queue leader saturating **one scheduler/CPU core**, even while cluster-wide CPU stays low.
+- Slow disk fsync from persistent messages, quorum write-ahead logs, or shared storage.
+- Broker **memory/disk alarms** blocking publishers and slowing publisher confirms.
+- Network/Load Balancer congestion, high RTT, TCP retransmits, or frequent connection drops.
+- Consumers having too few workers, tight DB pools, slow downstream HTTP APIs, or infinite retry loops.
+- Prefetch/ACK policies holding messages in `unacked` rather than `ready`.
+- The load generator or publisher throttling before traffic even reaches the broker.
 
-**Mục tiêu bài học:** xây một quy trình có thể lặp lại để **tìm bằng chứng → lập giả thuyết → làm phép thử phân biệt → sửa đúng nút thắt → đo lại toàn bộ SLO**.
+**Lesson goal:** establish a repeatable process to **gather evidence → form a hypothesis → run a discriminating test → fix the right bottleneck → re-measure all SLOs**.
 
-Bạn sẽ biết đo đồng thời throughput, p95/p99 latency, message flow, CPU, memory, IOPS, network và thành công nghiệp vụ; hiểu đặc điểm của từng loại queue; sử dụng RabbitMQ CLI, Management API, Prometheus, lệnh hệ điều hành, PerfTest và instrumentation Spring AMQP.
+You will learn to measure throughput, p95/p99 latency, message flows, CPU, memory, IOPS, network, and business success simultaneously; understand queue-type specifics; and use RabbitMQ CLI, Management API, Prometheus, OS tools, PerfTest, and Spring AMQP instrumentation.
 
-## 2. Nút thắt là tài nguyên giới hạn thông lượng ở một điểm cụ thể
+## 2. A Bottleneck Is the Resource Capping Throughput at One Stage
 
-Một **bottleneck** là công đoạn giới hạn năng lực hoàn thành của hệ thống trong một workload đã định nghĩa. Khi một tầng xử lý chậm hơn tầng trước, công việc tích tụ hoặc upstream bị backpressure.
+A **bottleneck** is the stage limiting total completion capacity for a defined workload. Whenever one stage runs slower than its predecessor, work piles up or upstream receives backpressure.
 
 ```mermaid
 flowchart LR
@@ -33,90 +33,90 @@ flowchart LR
     Q --> C["Consumer + Prefetch"]
     C --> DB["DB / API / Business commit"]
     DB --> ACK["Consumer ACK"]
-    ACK -. "ACK về broker" .-> Q
+    ACK -. "ACK to broker" .-> Q
 ```
 
-Nút thắt có thể **di chuyển** sau mỗi lần tối ưu: tăng consumer concurrency làm nghẽn database; nâng disk IOPS làm queue leader CPU bão hòa; tăng queue partition làm mạng intra-cluster chịu thêm tải. Không có “bottleneck RabbitMQ” cố định cho mọi khối lượng công việc.
+Bottlenecks **shift** after every optimization: raising consumer concurrency saturates the DB; upgrading disk IOPS exposes queue leader CPU; adding queue partitions puts heavier load on intra-cluster networking. There is no single universal "RabbitMQ bottleneck".
 
-| Vấn đề người dùng nhìn thấy | Đặc trưng cần phân biệt |
+| User-Visible Symptom | Signatures to Distinguish |
 | --- | --- |
-| Publish được nhưng tiêu thụ chậm | Ready/Unacked tăng, ACK/business success thấp |
-| Producer bị chậm | Confirm latency tăng, pending confirms tăng, connection blocked, network/CPU producer |
-| Giao message bị giật cục | Queue delivery/ACK bị ngắt, burst, connection churn, consumer prefetch |
-| Thông lượng vẫn cao nhưng p99 xấu | Tail latency do disk/GC/downstream/queue waiting |
-| Tăng node nhưng throughput không tăng | Hot queue leader, client load imbalance, shared disk/DB bottleneck |
-| “Không thấy lỗi” nhưng SLO không đạt | Sai đơn vị/đối tượng đo, thiếu business metric, timeout bị bỏ khỏi histogram |
+| Publishing works, consumption lags | Ready/Unacked rising, low ACK/business success |
+| Producer slows down | Rising confirm latency, rising pending confirms, connection blocked, producer network/CPU |
+| Choppy message delivery | Delivery/ACK pauses, bursts, connection churn, consumer prefetch |
+| High throughput yet bad p99 | Tail latency from disk/GC/downstream/queue waiting |
+| Adding nodes yields zero throughput gain | Hot queue leader, client load skew, shared disk/DB bottleneck |
+| "No errors logged" yet SLO fails | Wrong measurement units/scope, missing business metrics, timeouts omitted from histograms |
 
-**Định nghĩa điểm cuối:** Nếu SLO là số đơn hàng đã commit/s, metric `basic.publish` hoặc `basic.deliver` không thay thế được số **business success**. Việc tìm nút thắt cần gắn với thành công thực, không chỉ với số message được broker giao.
+**Define the finish line:** if the SLO counts committed orders/s, `basic.publish` or `basic.deliver` cannot substitute for **business success**. Bottleneck hunting must tie to real completion, not merely broker delivery rates.
 
-## 3. Chốt workload, baseline và ngưỡng trước khi điều tra
+## 3. Lock Down Workload, Baseline, and Thresholds Before Investigating
 
-Đầu tiên cố định khoảng thời gian và phạm vi:
+First fix the time window and scope:
 
-1. **Workload:** loại event, payload p50/p95/p99, rate và burst, fanout, số queues/exchanges, queue type, replica count, TLS, persistent messages.
-2. **Producer:** số instance/connection/channel, confirm mode, outstanding window, message batching, outbox/retry.
-3. **Consumer:** số instance, `@RabbitListener` concurrency, prefetch, ACK mode, batch, CPU và DB connection pool.
-4. **Hạ tầng:** RabbitMQ/Erlang version, node resources, disk type/IOPS, network bandwidth, region/AZ, vhost, leader placement.
-5. **SLO:** confirmed publish/s, queue wait p99, processing p99, end-to-end p99, backlog drain time, mất dữ liệu/duplicate được phép, N-1 behavior.
+1. **Workload:** event types, payload p50/p95/p99, rates and bursts, fanout, queue/exchange counts, queue types, replica counts, TLS, persistent messages.
+2. **Producer:** instance/connection/channel counts, confirm mode, outstanding window, batching, outbox/retries.
+3. **Consumer:** instance count, `@RabbitListener` concurrency, prefetch, ACK mode, batching, CPU, DB connection pool.
+4. **Infrastructure:** RabbitMQ/Erlang versions, node specs, disk class/IOPS, network bandwidth, regions/AZs, vhost, leader placement.
+5. **SLOs:** confirmed publishes/s, queue wait p99, processing p99, end-to-end p99, drain time, allowed loss/duplicates, N-1 behavior.
 
-| Tín hiệu | Thời điểm bình thường | Lúc lỗi (giả định) | Nhận xét |
+| Signal | Normal State | During Fault (Hypothetical) | Notes |
 | --- | ---: | ---: | --- |
-| Producer confirmed publish | 5.000/s | 8.000/s | Producer có thể đẩy nhanh hơn consumer |
-| Queue enqueue | 5.000/s | 8.000/s | Chỉ đúng nếu exchange route 1:1 |
-| Consumer ACK | 5.000/s | 5.000/s | Consumer có vẻ chạm trần công suất |
-| Ready | ~100 | Tăng 180.000 sau 60 giây | Nút thắt tồn tại, chưa biết tầng nào |
-| Unacked | ~200 | 2.000 | Có thể gần trần prefetch × consumers |
-| DB p99 | 40 ms | 600 ms | Có bằng chứng hướng tới downstream |
-| Broker CPU trung bình | 30% | 35% | **Không đủ loại trừ** một queue replica nóng |
+| Producer confirmed publishes | 5,000/s | 8,000/s | Producers outpace consumers |
+| Queue enqueues | 5,000/s | 8,000/s | Holds only for 1:1 exchange routing |
+| Consumer ACKs | 5,000/s | 5,000/s | Consumers appear capacity-capped |
+| Ready | ~100 | Grows by 180,000 in 60 s | Bottleneck exists; layer still unknown |
+| Unacked | ~200 | 2,000 | Likely near `prefetch × consumers` cap |
+| DB p99 | 40 ms | 600 ms | Evidence points downstream |
+| Broker avg CPU | 30% | 35% | **Insufficient to rule out** one hot queue replica |
 
-Các số chỉ là ví dụ để phân tích. Ghi **timestamp, timezone, run ID và deployment changes**; so những đồ thị cùng khoảng đo và cùng queue/vhost. Không so publish rate toàn cluster với ACK rate của một queue fanout.
+Numbers are illustrative for analysis. Record **timestamps, timezone, run IDs, and recent deployments**; compare charts across identical windows and queues/vhosts. Never compare cluster-wide publish rate against one fanout queue's ACK rate.
 
-### 3.1. Đo cả rate và state
+### 3.1. Measure Both Rates and States
 
-- **Counter rate:** publish, delivery, consumer ACK, redelivery, publisher confirms, I/O reads/writes, network bytes.
-- **Gauge:** `messages_ready`, `messages_unacknowledged`, number of consumers, RAM used, disk free, pending confirms, connection count.
-- **Latency distributions:** p50/p95/p99 confirm, queue waiting, consumer processing, database query và end-to-end.
-- **Error signals:** timeout, NACK, unroutable returns, memory/disk alarm, reconnect, retries và DLQ.
+- **Counter rates:** publishes, deliveries, consumer ACKs, redeliveries, publisher confirms, I/O reads/writes, network bytes.
+- **Gauges:** `messages_ready`, `messages_unacknowledged`, consumer count, RAM used, disk free, pending confirms, connection count.
+- **Latency distributions:** p50/p95/p99 for confirms, queue waiting, consumer processing, DB queries, and end-to-end.
+- **Error signals:** timeouts, NACKs, unroutable returns, memory/disk alarms, reconnects, retries, and DLQs.
 
-Không dùng `rate()` với `messages_ready` vì đây là gauge; cũng không suy “delivery/s > publish/s = broker gửi trùng” khi có fanout, backlog drain hoặc redelivery.
+Never call `rate()` on `messages_ready` because it is a gauge; never infer "`delivery/s > publish/s` means broker duplication" when fanout, backlog draining, or redelivery exists.
 
-## 4. Bảng nhận diện nhanh bottleneck theo dấu vết
+## 4. Quick Bottleneck Identification Table by Evidence
 
-| Nghi vấn | Bằng chứng nên cùng xuất hiện | Dấu hiệu phản chứng / phép thử |
+| Suspect | Supporting Evidence Expected Together | Counter-Evidence / Discriminating Test |
 | --- | --- | --- |
-| CPU queue leader | Một scheduler/core rất bận, queue process có nhiều reductions/mailbox, các node khác rảnh | Chia tải sang nhiều queues/leader, xem throughput có tăng |
-| CPU tổng node | `beam.smp` dùng nhiều core, run queue tăng, per-node latency tăng | Giảm TLS/connection churn hoặc giảm routing fanout rồi đo |
-| Network | NIC throughput sát khả năng thực, retransmits/drops, RTT tăng, outgoing pending tăng | Dùng payload nhỏ hoặc chuyển generator gần broker, xem latency đổi |
-| RAM | Memory alarm, `mem_used` sát watermark, connection blocked; tăng do nhiều queue/connection/backlog | `memory_breakdown`, giảm tải/buffer trong lab; xác minh alarm clear |
-| Disk IOPS/fsync | `await`/I/O latency cao, disk queue dài, confirm p99 tăng, write/sync time tăng | Đổi storage IOPS/latency trên lab, giữ workload khác cố định |
-| Consumer/DB | Ready/Unacked tăng, ACK thấp, consumer timer/DB pool p99 tăng, broker còn headroom | Chạy consumer giả cực nhẹ hoặc tăng DB capacity có kiểm soát |
-| Publisher/load generator | CPU producer 100%, confirm window đầy, broker nhàn | Thêm publisher host, profile Java/GC, kiểm tra limit tạo tải |
-| Retry loop | Redelivery rất cao, business success không tăng, poison message lặp | Bounded retry/DLQ; xem good-message throughput hồi phục |
-| Routing/topology | Publish in cao nhưng queue không nhận; returns/unroutable tăng | Kiểm tra exchange/binding/vhost/mandatory |
+| Queue leader CPU | One scheduler/core pegged, high queue process reductions/mailbox, peer nodes idle | Shard across multiple queues/leaders and check if throughput climbs |
+| Whole-node CPU | `beam.smp` busy across cores, rising run queue, per-node latency climbs | Reduce TLS/connection churn or routing fanout and re-measure |
+| Network | NIC near line capacity, retransmits/drops, rising RTT, growing send buffers | Shrink payload or place generator closer to broker; check latency shift |
+| RAM | Memory alarm, `mem_used` near watermark, blocked connections; driven by queues/connections/backlog | Inspect `memory_breakdown`, trim load/buffers in lab; confirm alarm clears |
+| Disk IOPS/fsync | High `await`/I/O latency, deep disk queues, confirm p99 spikes, rising write/sync time | Change storage IOPS/latency in lab holding workload fixed |
+| Consumer/DB | Ready/Unacked climb, low ACKs, consumer timer/DB pool p99 high, broker has headroom | Swap in lightweight sink consumer or scale DB capacity cleanly |
+| Publisher/load generator | Producer CPU 100%, confirm window full, broker idle | Add producer host, profile Java/GC, check generator rate caps |
+| Retry loop | Huge redeliveries, flat business success, poison messages looping | Add bounded retries/DLQ; verify good-message throughput recovers |
+| Routing/topology | High publish-in yet queues stay empty; rising returns/unroutable | Inspect exchanges, bindings, vhosts, mandatory flags |
 
-**Một tín hiệu đơn lẻ hiếm khi đủ kết luận.** Ví dụ CPU thấp và `iowait` cao có thể cho thấy tiến trình đang chờ disk; network throughput cao có thể là **hậu quả** của fanout hoặc retry, không hẳn là nguyên nhân gốc.
+**A single signal rarely suffices.** Low CPU paired with high `iowait` suggests threads waiting on disk; high network traffic can be a **symptom** of fanout or retries rather than the root bottleneck.
 
-## 5. Thu thập dữ liệu đúng tầng và tránh phép đo gây tải
+## 5. Collecting Data at the Right Layer Without Overloading Systems
 
-Có ba tầng cần giám sát đồng thời:
+Monitor three layers simultaneously:
 
-| Tầng | Công cụ thích hợp | Những thứ cần ghi |
+| Layer | Appropriate Tools | What to Capture |
 | --- | --- | --- |
-| OS/VM/container | Node exporter, `top`, `pidstat`, `iostat`, `sar`, `ss`, cgroup metrics, cloud monitoring | CPU user/system/iowait, RSS/cache, disk latency/IOPS, NIC và TCP retransmits |
-| RabbitMQ node, queue và connection | Management UI/API, `rabbitmq-diagnostics`, Prometheus Plugin, `rabbitmq_top` | Message flows, memory/disk alarms, scheduler run queue, memory breakdown, I/O time, queue metrics |
-| Java/Spring AMQP + DB | Micrometer/OpenTelemetry, JVM GC, Spring listener metrics, JDBC pool, DB slow query log | Confirm p99, in-flight publish, listener success/exception, processing p99, connection pool wait |
+| OS/VM/container | Node exporter, `top`, `pidstat`, `iostat`, `sar`, `ss`, cgroup metrics, cloud monitoring | CPU user/system/iowait, RSS/cache, disk latency/IOPS, NIC and TCP retransmits |
+| RabbitMQ node, queue, and connection | Management UI/API, `rabbitmq-diagnostics`, Prometheus Plugin, `rabbitmq_top` | Message flows, memory/disk alarms, scheduler run queues, memory breakdown, I/O times, queue metrics |
+| Java/Spring AMQP + DB | Micrometer/OpenTelemetry, JVM GC, Spring listener metrics, JDBC pool, DB slow-query logs | Confirm p99, in-flight publishes, listener successes/exceptions, processing p99, connection pool waits |
 
-Các lệnh dưới đây **chỉ đọc trạng thái** và cần quyền tương ứng tại broker hoặc host:
+These commands are **read-only** and require suitable broker/host permissions:
 
 ```bash
-# Trên một RabbitMQ node, kiểm tra nhanh node/cluster/queue.
+# On a RabbitMQ node, inspect node/cluster/queues quickly.
 rabbitmq-diagnostics status
 rabbitmq-diagnostics memory_breakdown
 rabbitmqctl cluster_status
 rabbitmqctl list_queues -p "perf.lab" \
   name type messages_ready messages_unacknowledged consumers
 
-# Trên Linux host (các tiện ích cần cài theo distro).
+# On a Linux host (tools depend on distro packages).
 top
 vmstat 1
 iostat -xz 1
@@ -125,231 +125,231 @@ ss -s
 df -h
 ```
 
-Không giả định có `pidstat`, `iostat` hoặc `sar` trong container tối giản. Với Kubernetes, dùng host monitoring/Node exporter và số liệu cgroup; `kubectl top` không cho biết IOPS/fsync latency. Xem metric từ **nơi có tài nguyên thực** (disk của node hoặc volume provisioner), không chỉ Pod CPU.
+Never assume minimal containers include `pidstat`, `iostat`, or `sar`. In Kubernetes, rely on host monitoring/Node Exporter and cgroup stats; `kubectl top` hides IOPS and fsync latency. Read metrics where **actual resources live** (node disks or storage provisioner), not just Pod CPU.
 
-### 5.1. Ghi nhận metadata để tái lập
+### 5.1. Record Metadata for Reproducibility
 
-Mỗi kết quả đo cần kèm: tên cluster/node, vhost/queue, queue type, replicas, leader placement, payload, producer/consumer counts, prefetch, confirms, ACK mode, TLS, disk class, rate target, rate đạt, window và phần trăm timeout.
+Every run should capture: cluster/node names, vhost/queues, queue types, replicas, leader placement, payloads, producer/consumer counts, prefetch, confirms, ACK mode, TLS, disk class, target rate, achieved rate, window, and timeout percentage.
 
-Đo theo cửa sổ ít nhất vài khoảng scrape; RabbitMQ khuyến nghị production scrape Prometheus theo chu kỳ vừa phải (thường 15–30 giây, tùy hệ thống) và không thường xuyên poll từng queue/channel qua Management API. Monitoring quá dày cũng có thể **tự tạo CPU bottleneck**.
+Sample across multiple scrape intervals; RabbitMQ recommends moderate Prometheus scrape intervals in production (often 15–30 seconds depending on scale) and warns against aggressively polling every queue/channel via Management API. Overly aggressive monitoring can **create a CPU bottleneck itself**.
 
-## 6. Tìm nút thắt CPU: nhìn một core, scheduler và hot queue
+## 6. Finding CPU Bottlenecks: Look at Individual Cores, Schedulers, and Hot Queues
 
-Một queue replica có **đường xử lý nóng giới hạn ở một CPU core**. Vì vậy, trên node 16 vCPU, một queue rất bận có thể chạm trần của một scheduler/core trong khi **CPU trung bình chỉ vài phần trăm đến vài chục phần trăm**. Đây là lý do sai lầm khi chỉ xem tổng CPU cluster.
+A queue replica's **hot processing path is bounded by one CPU core**. On a 16-vCPU node, a single busy queue can max out one scheduler/core while **average node CPU reads only a few percent to tens of percent**. Looking solely at cluster average CPU is a classic mistake.
 
-Dấu vết thường gặp:
+Common signatures:
 
-- Một queue/leader có publish hoặc delivery rate chạm trần ổn định khi tăng load.
-- Một hoặc vài Erlang schedulers rất bận; Erlang run queue tăng, queue process có nhiều reductions/mailbox.
-- Các node khác nhàn; thêm consumer vào **cùng một queue** không tăng throughput tương ứng.
-- Confirm/queue latency tăng nhưng disk/network chưa thấy saturation.
-- Thêm CPU vào node không tỷ lệ thuận throughput khi giới hạn nằm trên một queue replica.
+- One queue/leader hits a flat publish or delivery ceiling as load climbs.
+- One or a few Erlang schedulers run hot; Erlang run queue climbs and the queue process accrues heavy reductions/mailbox depth.
+- Peer nodes sit idle; adding consumers to **that same queue** fails to scale throughput.
+- Confirm/queue latency rises while disk and network remain unsaturated.
+- Adding node CPU does not scale throughput proportionally when one queue replica bounds execution.
 
-### 6.1. Đọc CPU đúng ở OS và BEAM
+### 6.1. Reading OS and BEAM CPU Properly
 
 ```bash
-# Trên Linux, thay PID bằng PID thật của beam.smp đã được xác minh.
+# On Linux, replace <BEAM_PID> with the verified beam.smp PID.
 ps -eo pid,comm,%cpu,%mem --sort=-%cpu | head
 top -H -p <BEAM_PID>
 
-# RabbitMQ: breakdown thời gian và top Erlang processes ở môi trường có quyền.
+# RabbitMQ: runtime breakdown and top Erlang processes with admin rights.
 rabbitmq-diagnostics status
 rabbitmq-diagnostics observer
 ```
 
-`top -H` cần PID thật, không chạy nguyên chuỗi `<BEAM_PID>`. `observer` là công cụ chẩn đoán interactive, có thể tạo overhead; chỉ dùng trong thời gian ngắn và theo chính sách vận hành.
+`top -H` requires a real numeric PID, not literal `<BEAM_PID>`. `observer` is an interactive diagnostic tool that adds overhead—use briefly and per operational policy.
 
-Cần phân biệt:
+Distinguish:
 
-- **CPU usage:** `beam.smp` thực sự chiếm core để xử lý Erlang scheduling, TLS, routing, garbage collection.
-- **Run queue:** các Erlang processes runnable đang chờ scheduler, nhưng cần tương quan với CPU, I/O và pattern thời gian để suy luận nguyên nhân.
-- **System iowait:** CPU có vẻ rảnh do tiến trình chờ disk, **không phải** cứ tăng CPU là giải quyết.
-- **CPU throttling trong Kubernetes:** container có CPU limit bị throttled dù node host chưa bão hòa; kiểm tra `container_cpu_cfs_throttled_seconds_total`/cgroup metrics theo phiên bản.
-- **Connection churn/TLS handshakes:** tạo/đóng nhiều TCP/TLS connection có thể làm CPU cao mà message rate không tăng.
+- **CPU usage:** `beam.smp` actively burning core cycles on Erlang scheduling, TLS, routing, or GC.
+- **Run queue:** runnable Erlang processes waiting for schedulers; correlate with CPU, I/O, and time patterns before drawing conclusions.
+- **System `iowait`:** CPU looks idle because processes wait on disk—adding CPUs **will not** fix this.
+- **Kubernetes CPU throttling:** containers hitting CPU limits get throttled even when the host node has idle cores; check `container_cpu_cfs_throttled_seconds_total` or version-appropriate cgroup metrics.
+- **Connection churn / TLS handshakes:** opening/closing many TCP/TLS connections burns CPU without moving messages.
 
-### 6.2. Phép thử xác nhận CPU hot queue
+### 6.2. Experiment to Confirm a Hot-Queue CPU Bottleneck
 
-Trên cluster lab, giữ nguyên payload, persistence, confirms, consumer ACK và disk:
+On a lab cluster, holding payload, persistence, confirms, consumer ACK, and disk constant:
 
-1. Tăng publish rate một queue từ thấp lên cao; ghi publish confirmed/s, ACK/s, p99, CPU/scheduler, disk và NIC.
-2. Khi throughput không tăng mà queue process nóng, tạo **N queue độc lập** với producer routing ổn định theo hash của `orderId`.
-3. Phân phối queue leaders trên các node và tạo cùng tổng traffic.
-4. Kiểm tra throughput tổng có tăng, p99 giảm và CPU được sử dụng đều hơn không.
-5. Quan sát tác động ordering/partitioning; **không** tự chuyển một queue production sang nhiều queue nếu yêu cầu giữ thứ tự toàn cục chưa được đánh giá.
+1. Ramp publish rate on one queue from low to high; record confirmed publishes/s, ACKs/s, p99, CPU/schedulers, disk, and NIC.
+2. Once throughput plateaus and the queue process runs hot, create **N independent queues** with stable producer routing hashed by `orderId`.
+3. Spread queue leaders across nodes and replay the same aggregate traffic.
+4. Check whether total throughput rises, p99 drops, and CPU spreads across cores.
+5. Verify ordering/partitioning impact; **never** split a production queue into shards without checking global-ordering requirements.
 
-**Giải pháp có thể phù hợp:** sharding workload qua nhiều queues, phân bố leader, giảm routing/priority overhead, tối ưu TLS/connection count, hoặc dùng streams/partitioned streams khi use case phù hợp. Chỉ tăng số consumer trên một queue **không chắc** khắc phục giới hạn core của queue leader.
+**Candidate remedies:** sharding across multiple queues, balancing leaders, trimming routing/priority overhead, tuning TLS/connection counts, or adopting streams/partitioned streams when use cases match. Adding consumers to a single queue **rarely overcomes a queue-leader core cap**.
 
-## 7. Nút thắt ở application CPU khác CPU broker
+## 7. Application CPU Bottlenecks Differ from Broker CPU
 
-Một producer Java có thể bão hòa CPU vì JSON serialization, compression, encryption, GC hoặc tạo quá nhiều object, trong khi broker CPU thấp. Một consumer có thể bị giới hạn bởi decode/validation/cryptography hoặc business logic.
+A Java producer can saturate CPU on JSON serialization, compression, encryption, GC, or object allocation while broker CPU idles. A consumer can bottleneck on decoding, validation, cryptography, or business logic.
 
-| Quan sát | Nghi vấn | Phép thử |
+| Observation | Suspect | Test |
 | --- | --- | --- |
-| Publisher CPU 100%, broker nhàn, publish rate không lên | Serialization/GC, synchronous confirm hoặc client load generator | Java Flight Recorder/async-profiler và kiểm tra outstanding confirms |
-| Listener JVM CPU cao, DB nhanh | Business logic/JSON/crypto, GC | Profile CPU, GC pause, phân tích stack |
-| GC pause p99 cao, ACK rate nhấp nhô | Heap pressure/allocations, batch size quá lớn | GC logs, allocation profile, listener timer |
-| CPU thấp nhưng threads chờ | DB pool, socket/read timeout, lock contention | Thread dump, Hikari metrics, downstream spans |
-| Node CPU cao nhưng ứng dụng nhàn | RabbitMQ queue leader/replication/routing | Node/queue/scheduler metrics, đổi topology test |
+| Publisher CPU 100%, broker idle, send rate flat | Serialization/GC, sync confirms, or load generator | Java Flight Recorder / async-profiler; check outstanding confirms |
+| Listener JVM CPU high, DB fast | Business logic/JSON/crypto, GC | CPU profile, GC pauses, stack traces |
+| High GC pause p99, choppy ACK rate | Heap pressure/allocations, oversized batches | GC logs, allocation profiles, listener timers |
+| Low CPU yet blocked threads | DB pool, socket/read timeouts, lock contention | Thread dumps, Hikari metrics, downstream spans |
+| High broker node CPU, idle apps | RabbitMQ queue leader/replication/routing | Node/queue/scheduler metrics, topology test |
 
-**Đừng tăng số broker node trước khi đo JVM consumer và DB pool.** Hệ thống có thể chậm ở downstream dù broker hoàn toàn đủ capacity.
+**Never add broker nodes before inspecting consumer JVMs and DB pools.** Systems often crawl downstream while the broker has plenty of headroom.
 
-## 8. Nút thắt mạng: byte/s, RTT, retransmit và đường liên node
+## 8. Network Bottlenecks: Bytes/s, RTT, Retransmits, and Inter-Node Links
 
-RabbitMQ chuyển dữ liệu trên nhiều đường mạng:
+RabbitMQ moves bytes across several network hops:
 
 ```mermaid
 flowchart LR
     P["Publisher"] -->|"AMQP/TLS ingress"| A["Node A: connection"]
-    A -->|"route / replicate nội cluster"| B["Node B: queue leader"]
+    A -->|"intra-cluster route / replicate"| B["Node B: queue leader"]
     B -->|"replica replication"| C["Node C: follower"]
     B -->|"AMQP delivery/TLS egress"| CON["Consumer"]
 ```
 
-Đường mạng có thể bị giới hạn ngay khi broker CPU và disk còn dư:
+Networking can bottleneck even with idle broker CPU and disk:
 
-- **Băng thông:** NIC, cloud egress quota, pod CNI, overlay/VXLAN hoặc LB throughput.
-- **RTT/packet loss:** đặc biệt ảnh hưởng publisher chờ confirms đồng bộ, flow control và các consumer có prefetch quá thấp.
-- **TCP retransmits:** packet loss, NIC errors, buffer bloat hoặc network path không ổn định.
-- **Nhiều hop giữa node:** producer kết nối A nhưng queue leader ở B và replica C; fanout/retry tạo thêm network traffic.
-- **Connection churn:** LB idle timeout, firewall reset, hostname/DNS đổi hoặc heartbeat timeout.
-- **TLS:** certificate handshake và encrypt/decrypt chiếm CPU; TLS không thay thế network capacity.
+- **Bandwidth:** NICs, cloud egress quotas, pod CNI, overlay/VXLAN, or LB throughput.
+- **RTT/packet loss:** severely hits publishers waiting synchronously for confirms, flow control, and low-prefetch consumers.
+- **TCP retransmits:** packet loss, NIC errors, bufferbloat, or unstable paths.
+- **Multi-hop routing:** producer hits A, leader sits on B, replica on C; fanout/retries amplify traffic.
+- **Connection churn:** LB idle timeouts, firewall resets, DNS changes, or heartbeat timeouts.
+- **TLS:** handshakes and cipher work consume CPU; TLS does not expand network capacity.
 
-### 8.1. Tính bandwidth sơ bộ nhưng không nhầm với nhu cầu thật
+### 8.1. Preliminary Bandwidth Math Without Underestimating True Demand
 
-Một đường mạng `1 Gbit/s` có trần lý thuyết:
+A `1 Gbit/s` link has a theoretical ceiling of:
 
 ```text
-1.000.000.000 bit/s / 8 = 125.000.000 byte/s
-                              ≈ 119,21 MiB/s
+1,000,000,000 bits/s / 8 = 125,000,000 bytes/s
+                         ≈ 119.21 MiB/s
 
-Nếu payload 4 KiB và publish 10.000 message/s:
-  Ingress body-only ≈ 39,06 MiB/s
+At 4 KiB payload and 10,000 messages/s:
+  Ingress body-only ≈ 39.06 MiB/s
 ```
 
-Đây là **body-only**, chưa gồm AMQP framing, TLS/TCP/IP overhead, routing fanout, consumer egress, quorum replication hay retransmits. Nếu cùng một NIC xử lý cả ingress và nhiều egress, tải hai chiều có thể khác xa 39 MiB/s. Hãy đo thật theo giao diện mạng và giới hạn nhà cung cấp cloud.
+That is **body-only**, excluding AMQP framing, TLS/TCP/IP headers, routing fanout, consumer egress, quorum replication, and retransmits. When one NIC handles both ingress and multi-consumer egress, bidirectional load far exceeds 39 MiB/s. Measure actual NIC counters and cloud provider caps.
 
-**Bandwidth-delay product:** Khi RTT cao, để sử dụng tốt băng thông phải cho phép đủ dữ liệu in-flight. Publisher đồng bộ chờ từng confirm, consumer prefetch quá nhỏ hoặc TCP buffers quá nhỏ có thể làm throughput thấp dù đường truyền còn băng thông.
+**Bandwidth-delay product:** at high RTT, filling the pipe requires enough in-flight data. Synchronous per-message confirm waits, tiny consumer prefetch, or small TCP buffers leave throughput low even on wide links.
 
-### 8.2. Thu thập số liệu mạng
+### 8.2. Collecting Network Metrics
 
 ```bash
-# Linux host; chỉ đọc thống kê, không sửa mạng.
+# Linux host; read-only stats, modifies no network config.
 sar -n DEV 1
 sar -n TCP,ETCP 1
 ip -s link
 ss -ti
 ss -s
 
-# Từ phía broker/admin đã được cấp phép:
+# On broker with admin rights:
 rabbitmqctl list_connections name user vhost state peer_host
 rabbitmq-diagnostics -s listeners
 ```
 
-Cần ghi TCP `retransmits`, packet drops, NIC errors, RTT, connection resets, network in/out bytes/s và kết nối bị broker chặn. Nếu ứng dụng dùng TCP load balancer, đo **cả hai phía LB**; backend health pass không chứng minh đã có AMQP end-to-end throughput.
+Track TCP `retransmits`, packet drops, NIC errors, RTT, connection resets, interface in/out bytes/s, and broker-blocked connections. Behind a TCP load balancer, measure **both sides of the LB**; passing TCP health checks does not prove end-to-end AMQP throughput.
 
-### 8.3. Phép thử phân biệt network với broker CPU/disk
+### 8.3. Test Isolating Network from Broker CPU/Disk
 
-Trên môi trường được phép:
+In an authorized environment:
 
-1. Chạy cùng một payload/rate giữa publisher–broker ở cùng zone rồi khác zone, giữ cấu hình RabbitMQ và queue type.
-2. Đo publish-to-confirm p95/p99, broker CPU, disk wait và network retransmits.
-3. Thử payload kích thước khác nhau (1 KiB, 8 KiB, 64 KiB) nhưng giữ **tổng byte/s hoặc tổng msg/s** theo mục tiêu thí nghiệm.
-4. Nếu p99 tăng chủ yếu theo RTT khi chờ confirm đồng bộ, thử **confirm window hữu hạn có nhiều publish in-flight**, không tắt confirms.
-5. Nếu throughput sát giới hạn NIC/egress và retransmits tăng, xử lý phân đoạn mạng, giới hạn hạ tầng, fanout/retry hoặc bố trí workload; không mặc định thêm RAM giải quyết.
+1. Run identical payload/rate between publisher and broker within the same zone, then cross-zone, holding RabbitMQ config and queue type fixed.
+2. Measure publish-to-confirm p95/p99, broker CPU, disk wait, and network retransmits.
+3. Vary payload size (1 KiB, 8 KiB, 64 KiB) while holding **total bytes/s or msg/s** fixed per test goal.
+4. If p99 scales directly with RTT under sync confirms, test a **bounded in-flight confirm window**—never disable confirms.
+5. If throughput hugs NIC/egress caps and retransmits climb, fix network segmentation, infra limits, fanout/retries, or placement rather than blindly adding RAM.
 
-Dùng `iperf3` hoặc `tc netem` **chỉ trong network lab có quyền và phạm vi rõ**, vì tạo traffic/packet loss chủ động có thể ảnh hưởng dịch vụ khác. Không mở cổng Erlang distribution ra Internet để “giảm hop”.
+Use `iperf3` or `tc netem` **strictly inside authorized, scoped network labs**, as synthetic traffic/packet loss harms co-located services. Never expose Erlang distribution ports to the public internet to "save hops".
 
-## 9. Nút thắt bộ nhớ: memory alarm, BEAM RSS, page cache và leak
+## 9. Memory Bottlenecks: Memory Alarms, BEAM RSS, Page Cache, and Leaks
 
-RabbitMQ có cơ chế `vm_memory_high_watermark` để bảo vệ node khi footprint tăng. Theo tài liệu hiện hành, ngưỡng tương đối mặc định thường là **60%** RAM được RabbitMQ nhận biết. Khi node kích hoạt **memory alarm**, publisher connections trong cluster có thể bị chặn để giảm áp lực; hiệu ứng đi kèm có thể là confirm latency tăng, producer pending tăng và throughput publish giảm.
+RabbitMQ uses `vm_memory_high_watermark` to protect nodes as memory grows. Per current docs, the default relative threshold is typically **60%** of RAM detected by RabbitMQ. When a **memory alarm** fires, publisher connections across the cluster may be blocked to relieve pressure, spiking confirm latency and pending counts while cutting publish throughput.
 
-**Memory watermark không phải hard cap**: bộ nhớ thực tế có thể vượt ngưỡng trước khi hệ thống phản ứng. Trên Kubernetes/container, RabbitMQ khuyến nghị **absolute memory threshold** vì việc phát hiện giới hạn cgroup/host có thể không luôn phản ánh đúng khả năng sử dụng.
+**The watermark is not a hard cap:** live usage can overshoot before controls take effect. In Kubernetes/containers, RabbitMQ recommends an **absolute memory threshold** because cgroup/host limit detection does not always reflect usable pod RAM accurately.
 
-### 9.1. Không đồng nhất mọi dạng memory
+### 9.1. Do Not Equate All Memory Metrics
 
-| Khái niệm | Đo ở đâu | Diễn giải |
+| Concept | Where Measured | Interpretation |
 | --- | --- | --- |
-| RabbitMQ `mem_used` | Node status / HTTP API / Prometheus | Footprint theo chiến lược tính bộ nhớ đã cấu hình |
-| `mem_limit` | RabbitMQ | Watermark kích hoạt alarm, **không phải dung lượng tối đa** |
-| RSS của `beam.smp` | OS/process metrics | Bộ nhớ vật lý resident của tiến trình |
-| Erlang allocator reserved/allocated | Runtime/memory breakdown | Có thể khác phần “currently used” |
-| Kernel page cache | OS/cgroup | Cache filesystem, đặc biệt quan trọng với streams |
-| Kubernetes memory working set | cgroup/container exporter | Cần đọc cùng RSS, page cache và OOM events |
-| Java consumer heap | JVM metrics | Tách hoàn toàn với RabbitMQ node RAM |
-| Outstanding confirms/outbox | Application | Bộ đệm của publisher, không đo bằng queue Ready |
+| RabbitMQ `mem_used` | Node status / HTTP API / Prometheus | Footprint per RabbitMQ's configured memory calculation strategy |
+| `mem_limit` | RabbitMQ | Alarm trigger watermark, **not max physical RAM** |
+| `beam.smp` RSS | OS/process metrics | Physical resident memory of the BEAM process |
+| Erlang allocator reserved/allocated | Runtime / `memory_breakdown` | Can exceed "currently used" due to allocator fragmentation/caching |
+| Kernel page cache | OS/cgroup | Filesystem cache, heavily leveraged by streams |
+| Kubernetes memory working set | cgroup/container exporter | Read alongside RSS, page cache, and OOM events |
+| Java consumer heap | JVM metrics | Completely separate from RabbitMQ node RAM |
+| Outstanding confirms/outbox | Application | Publisher buffers, not visible in broker queue Ready |
 
-Một cache lớn không tự chứng minh memory leak. RabbitMQ streams/quorum/classic v2 có thể dùng disk/page cache nhiều hơn cách hiểu cũ “mọi message nằm hết trên heap”. Hãy **kiểm tra memory breakdown và xu hướng** trước khi xóa queue hoặc tăng watermark.
+A large cache does not prove a memory leak. RabbitMQ streams/quorum/classic v2 rely more heavily on disk/page cache than the outdated mental model "every message lives on the heap". Inspect **`memory_breakdown` and trends** before purging queues or raising watermarks.
 
-### 9.2. Lệnh điều tra memory, alarm và connection
+### 9.2. Commands to Investigate Memory, Alarms, and Connections
 
 ```bash
 rabbitmq-diagnostics status
 rabbitmq-diagnostics memory_breakdown
 rabbitmqctl list_connections name state user vhost
 
-# Linux host: phân biệt RAM và page cache.
+# Linux host: separate RAM from page cache.
 free -h
 cat /proc/meminfo
 vmstat 1
 ```
 
-Xác định memory tăng cùng biến nào:
+Correlate memory growth with changing variables:
 
-- **Connections/channels/queues tăng:** có thể rò rỉ topology/client connection, nhiều channel hoặc polling/monitoring quá dày.
-- **Ready/backlog tăng:** producer vào nhanh hơn consumer, phần metadata/buffer tăng; không mặc định toàn bộ body ở heap.
-- **Unacked tăng:** prefetch cao, consumer không ACK, channel giữ delivery; một phần trạng thái nằm ở broker.
-- **Memory tăng theo thời gian dù traffic/queue count không đổi:** cần đọc breakdown và process/ETS stats để xác nhận leak hoặc allocator behavior.
-- **Page cache lớn nhưng còn reclaimable:** chưa chắc xấu; xem memory pressure, PSI, major page faults và disk I/O khi cache bị thu hồi.
-- **OOMKill trong cgroup dù broker chưa alarm:** kiểm tra ngưỡng absolute, cgroup limit, hiệu lực cấu hình và container runtime.
+- **Connections/channels/queues climbing:** possible topology/client connection leaks, channel leaks, or overly aggressive monitoring polls.
+- **Ready/backlog climbing:** producers outpace consumers, raising metadata/buffer use; do not assume full bodies sit on the heap.
+- **Unacked climbing:** high prefetch, consumers failing to ACK, channels holding deliveries; broker retains delivery state.
+- **Memory climbing steadily with flat traffic/queue counts:** inspect breakdown and process/ETS stats for leaks or allocator behavior.
+- **Large reclaimable page cache:** not automatically bad; check memory pressure, PSI, major page faults, and disk I/O during reclamation.
+- **Cgroup OOMKill without broker alarm:** verify absolute thresholds, cgroup limits, effective config, and container runtime reporting.
 
-### 9.3. Sửa theo nguyên nhân, không nâng watermark mù quáng
+### 9.3. Fix Root Causes Instead of Blindly Raising Watermarks
 
-| Nguyên nhân | Cách giảm áp lực có kiểm chứng |
+| Cause | Verified Mitigation |
 | --- | --- |
-| Consumer chậm kéo dài | Sửa bottleneck DB/API; kiểm soát incoming rate, prefetch, concurrency |
-| Kết nối/channel tăng liên tục | Dùng connection pooling/caching đúng; sửa leak, heartbeat và reconnect |
-| Backlog giữ quá dài | Phân định retention/TTL/DLQ, capacity disk và backpressure theo hợp đồng an toàn |
-| Quá nhiều queue/metadata | Xem lại topology, giới hạn provisioning, gom workloads phù hợp |
-| Trần cgroup thấp | Tăng resource request/limit có đo đạc; dùng absolute watermark phù hợp |
-| Publisher buffer/outbox lớn | Bounded outstanding confirms, retry có backoff và quota ứng dụng |
+| Persistently slow consumers | Fix DB/API bottlenecks; govern ingress rate, prefetch, concurrency |
+| Continuously rising connections/channels | Fix connection pooling/caching, leaks, heartbeats, and reconnects |
+| Excessive retained backlog | Align retention/TTL/DLQ, disk capacity, and backpressure with safety contracts |
+| Too many queues/metadata | Audit topology, limit dynamic provisioning, consolidate workloads |
+| Low cgroup limit | Increase resource requests/limits based on measurements; configure absolute watermark |
+| Large publisher buffers/outbox | Bound outstanding confirms, backoff retries, enforce app quotas |
 
-**Không** nâng `vm_memory_high_watermark` gần 100% để “làm alarm biến mất”. Điều đó tăng nguy cơ OOM kill và có thể khiến sự cố nặng hơn. Không xóa message/backlog nếu nghiệp vụ không cho phép mất dữ liệu.
+**Never** push `vm_memory_high_watermark` near 100% just to "silence alarms"—that invites OOM kills and turns graceful throttling into crashes. Never discard backlogged messages if business forbids data loss.
 
-## 10. Nút thắt disk: IOPS, bandwidth, fsync latency và disk alarms
+## 10. Disk Bottlenecks: IOPS, Bandwidth, `fsync` Latency, and Disk Alarms
 
-Persistent messages, quorum queue replication, streams và nhiều queue có backlog tạo tải disk. Disk bottleneck có thể khiến CPU trông **không bận**, do tiến trình đang đợi thao tác lưu trữ.
+Persistent messages, quorum replication, streams, and deep backlogs drive disk load. A disk bottleneck often leaves CPU looking **idle** while processes wait on storage.
 
-Ba khái niệm khác nhau:
+Three distinct quantities:
 
-- **IOPS:** số thao tác đọc/ghi mỗi giây.
-- **Disk throughput:** byte/s đọc/ghi; payload lớn thường bị giới hạn theo throughput.
-- **I/O latency/fsync:** thời gian hoàn tất read/write/sync; một hàng đợi có thể bị chậm vì p99 fsync cao dù IOPS chưa đạt “trần” được quảng cáo.
+- **IOPS:** read/write operations per second.
+- **Disk throughput:** bytes/s read/written; large payloads saturate throughput first.
+- **I/O latency/`fsync`:** completion time per read/write/sync; a queue can stall on high p99 `fsync` long before hitting advertised IOPS ceilings.
 
 ```text
-Hai workload cùng 100 MiB/s ghi body:
-  - message nhỏ, rất nhiều write/sync ops → dễ chịu giới hạn IOPS
-  - message lớn, ít ops hơn              → dễ chịu giới hạn throughput
+Two workloads both writing 100 MiB/s of bodies:
+  - tiny messages, huge op counts   → easily IOPS-bound
+  - large messages, fewer ops       → easily throughput-bound
 
-Cả hai vẫn có thể bị giới hạn bởi p99 fsync hoặc quorum replication.
+Either can still bottleneck on p99 fsync or quorum replication.
 ```
 
-Quorum queue dùng cơ chế replication/consensus và write-ahead log; khi disk chậm, publisher confirm latency có thể tăng. Streams có retention, segment và page cache; đo I/O phù hợp kiểu dữ liệu. Disk free thấp kích hoạt `disk_free_limit` alarm và có thể **block publishing**; disk free cao **không** chứng minh disk IOPS còn dư.
+Quorum queues use consensus replication and write-ahead logs; slow disks raise publisher confirm latency. Streams rely on retention, segments, and page cache; measure I/O matching the workload. Low free space fires `disk_free_limit` alarms and **blocks publishing**; plenty of free disk **does not** guarantee spare IOPS.
 
-### 10.1. Dữ liệu cần quan sát
+### 10.1. Observations to Collect
 
-| Nguồn | Metric/tín hiệu | Ý nghĩa |
+| Source | Metric / Signal | Meaning |
 | --- | --- | --- |
-| Linux `iostat -xz 1` | `r/s`, `w/s`, `rkB/s`, `wkB/s` | IOPS và throughput thiết bị |
-| Linux `iostat` | `r_await`, `w_await`, `aqu-sz` | Latency và queue depth disk |
-| Linux `iostat` | `%util` | Tham khảo mức bận, **không** dùng riêng trên NVMe/multiqueue |
-| Cloud volume | Provisioned IOPS, burst credits, throttling, latency | Giới hạn bởi storage service thay vì CPU |
-| RabbitMQ node | `disk_free`, `disk_free_limit`, disk alarm | Hết khả năng lưu thêm, resource protection |
-| RabbitMQ persister metrics | Read/write/sync ops, bytes, time counters | Dấu vết disk I/O do broker báo |
-| Queue metrics | Ready, Unacked, publish/ACK, quorum state | Đơn vị công việc nào đang gây I/O |
+| Linux `iostat -xz 1` | `r/s`, `w/s`, `rkB/s`, `wkB/s` | Device IOPS and throughput |
+| Linux `iostat` | `r_await`, `w_await`, `aqu-sz` | Disk latency and queue depth |
+| Linux `iostat` | `%util` | Rough busyness indicator; **not** conclusive on NVMe/multiqueue |
+| Cloud volume | Provisioned IOPS, burst credits, throttling, latency | Storage service caps rather than CPU |
+| RabbitMQ node | `disk_free`, `disk_free_limit`, disk alarm | Free capacity exhaustion / resource protection |
+| RabbitMQ persister metrics | Read/write/sync ops, bytes, time counters | Broker-reported disk I/O footprint |
+| Queue metrics | Ready, Unacked, publish/ACK, quorum state | Which workload generates the I/O |
 
-Trong Linux, `await` là thống kê thời gian I/O hoàn tất của **thiết bị được đo**, không đồng nghĩa p99 fsync tại RabbitMQ; nó có thể che tail và chứa thời gian queueing. `%util=100` trên storage NVMe/multiqueue không đủ chứng minh “disk đã hết khả năng”; cần đối chiếu latency, throughput, IOPS, cloud throttling và p99 ứng dụng.
+In Linux, `await` reflects **measured block-device** completion time rather than RabbitMQ's exact p99 `fsync`—averages can mask tails and include queueing. `%util=100` on NVMe/multiqueue devices alone does not prove disk saturation; correlate latency, throughput, IOPS, cloud throttling, and app p99.
 
-### 10.2. Lệnh read-only trên node
+### 10.2. Read-Only Node Commands
 
 ```bash
 iostat -xz 1
@@ -361,150 +361,150 @@ rabbitmqctl list_queues -p "perf.lab" \
   name type messages_ready messages_unacknowledged
 ```
 
-Trong Kubernetes, đĩa có thể do network block storage provisioner cấp cho PVC; `iostat` bên trong container không cho thấy đúng volume backend. Cần xem cloud disk latency/IOPS, Node exporter trên host và cấu hình storage class.
+In Kubernetes, disks often back PVCs via network block storage; `iostat` inside a container hides underlying backend behavior. Inspect cloud disk latency/IOPS, host Node Exporter, and StorageClass specs.
 
-### 10.3. Phép thử xác nhận disk bottleneck
+### 10.3. Experiment to Confirm a Disk Bottleneck
 
-Trên cluster test:
+On a test cluster:
 
-1. Chạy PerfTest với payload/persistence/confirms/queue type giống production và đo confirm p99, ACK, throughput, node disk metrics.
-2. Giữ tổng msg/s cố định, thay payload size để xem throughput/latency bám theo bytes/s hay IOPS.
-3. Giữ workload cố định, tăng disk throughput/IOPS **ở môi trường lab** hoặc thay volume class để xem p99/throughput cải thiện không.
-4. Với quorum queue, đo **mọi replica node** và đường liên node, không chỉ node client kết nối.
-5. Chạy đủ lâu để thấy WAL/segment/compaction, page cache behavior và queue backlog; test 15 giây thường chưa đủ.
+1. Run PerfTest with production-like payloads, persistence, confirms, and queue type; record confirm p99, ACKs, throughput, and node disk metrics.
+2. Hold total msg/s fixed and sweep payload size to distinguish byte/s limits from IOPS limits.
+3. Hold workload fixed and upgrade lab disk IOPS/throughput or volume class to check if p99/throughput improves.
+4. For quorum queues, measure **every replica node** and inter-node links, not only the client-facing node.
+5. Run long enough to trigger WAL/segment/compaction, page cache behavior, and backlog effects; 15-second tests are too short.
 
-Giảm số `fsync` bằng cách tắt publisher confirms hoặc sử dụng messages transient có thể làm số benchmark đẹp nhưng **không hợp lệ** nếu an toàn dữ liệu là yêu cầu. Nếu cần throughput cao hơn, cân nhắc disk phù hợp, nhiều queue/leader, batching hợp lệ, topology và loại queue tương thích với RPO.
+Cutting `fsync` calls by turning off publisher confirms or switching to transient messages boosts benchmarks invalidly when data durability is required. For higher durable throughput, upgrade storage, add queues/leaders, batch safely, and align topology/queue types with RPO.
 
-## 11. Phân biệt memory alarm, disk alarm và bottleneck “chưa chạm alarm”
+## 11. Distinguishing Memory Alarms, Disk Alarms, and "Pre-Alarm" Bottlenecks
 
-| Trạng thái | Publish | Metric chung | Kết luận |
+| State | Publishing | Common Metrics | Conclusion |
 | --- | --- | --- | --- |
-| Memory alarm bật | Publisher có thể bị chặn | `mem_used ≥ mem_limit`, connection blocked | Alarm bảo vệ node; tìm nguồn RAM áp lực |
-| Disk alarm bật | Publisher có thể bị chặn | `disk_free ≤ disk_free_limit` | Thiếu dự trữ disk; không nhất thiết IOPS saturation |
-| Disk I/O chậm, còn disk free | Confirms/ACK/throughput có thể chậm | `w_await`, sync latency, storage throttling | Nút thắt latency/IOPS dù alarm = false |
-| CPU queue leader nóng | Một queue đạt ceiling | Core/scheduler nóng, queue process activity cao | Nút thắt xử lý queue; thêm consumer chưa chắc giúp |
-| Network congested | Connection reset/confirm chậm | Retransmit, RTT, NIC/LB throughput | Phải điều tra đường mạng và endpoint |
-| Consumer DB chậm | Publish có thể vẫn ổn, backlog tăng | Processing p99 và DB pool waits tăng | Sửa ứng dụng, không tự tăng broker RAM |
+| Memory alarm active | Publishers may be blocked | `mem_used ≥ mem_limit`, blocked connections | Node self-protection; find RAM pressure source |
+| Disk alarm active | Publishers may be blocked | `disk_free ≤ disk_free_limit` | Low disk reserve; not necessarily IOPS saturation |
+| Slow disk I/O with ample free disk | Confirms/ACKs/throughput lag | High `w_await`, sync latency, storage throttling | Latency/IOPS bottleneck even with `alarm = false` |
+| Hot queue leader CPU | One queue hits ceiling | Hot core/scheduler, high queue process activity | Queue processing limit; extra consumers rarely help |
+| Network congestion | Resets / slow confirms | Retransmits, RTT, NIC/LB saturation | Investigate network path and endpoints |
+| Slow consumer DB | Publishes stay healthy, backlog builds | High processing p99 and DB pool waits | Fix app/DB rather than adding broker RAM |
 
-RabbitMQ **resource alarms là tín hiệu bảo vệ**, không phải công cụ phát hiện **mọi loại bottleneck**. Một hệ thống có CPU/disk p99 quá cao vẫn có thể không có alarm. Ngược lại, memory alarm có thể kích hoạt khi publisher/consumer bất cân xứng chứ không phải thiếu CPU.
+RabbitMQ **resource alarms are safety circuit-breakers**, not detectors for **every bottleneck**. A cluster with terrible CPU or disk p99 can show zero alarms. Conversely, a memory alarm can fire from publisher/consumer imbalance without any CPU shortage.
 
-## 12. Ứng dụng nhận: consumer ACK, prefetch, concurrency và DB pool
+## 12. Consumer Applications: ACK, Prefetch, Concurrency, and DB Pools
 
-Một ứng dụng nhận có thể là giới hạn chính ngay khi RabbitMQ không bận. Xem các tín hiệu cùng queue/vhost:
+The consumer application often limits the pipeline even when RabbitMQ is idle. Correlate per queue/vhost:
 
-- `messages_ready`: message chờ giao.
-- `messages_unacknowledged`: delivery đã giao, chưa ACK.
-- `consumers`: consumer đang đăng ký.
-- `deliver_get` và `ack`: lượt giao và xác nhận.
-- `redeliver`: giao lại (đã nằm trong delivery count).
-- **Business success/s** và p95/p99 processing time: nằm ở ứng dụng.
-- Pool wait/active connections, DB query p99, HTTP client retries: nằm ở downstream.
+- `messages_ready`: messages awaiting dispatch.
+- `messages_unacknowledged`: delivered, unacked deliveries.
+- `consumers`: active consumer registrations.
+- `deliver_get` and `ack`: dispatch and acknowledgement rates.
+- `redeliver`: redeliveries (subset of deliveries).
+- **Business success/s** and p95/p99 processing duration: application-side.
+- Pool waits/active connections, DB query p99, HTTP client retries: downstream.
 
-| Dấu hiệu | Giả thuyết | Phép thử |
+| Signal | Hypothesis | Test |
 | --- | --- | --- |
-| Ready tăng, consumers=0 | Listener không chạy hoặc connection sai | Kiểm tra Spring container, credentials, vhost |
-| Ready tăng, Unacked xấp xỉ prefetch × consumers | Consumer nhận đủ quota nhưng xử lý/ACK chậm | DB/API timer, thread dump, giảm thời gian xử lý |
-| Ready gần 0, Unacked cao, ACK thấp | Consumers giữ message quá lâu | Thread pool, deadlocks, batch/blocking code |
-| Ready cao, Unacked thấp, consumer CPU thấp | Prefetch quá nhỏ, channel idle, consumer capacity config | Thử tăng prefetch có kiểm soát và đo ACK |
-| ACK/s cao, business success/s thấp | ACK quá sớm hoặc “bỏ qua” message lỗi | Kiểm tra transaction boundary, logging |
-| Redelivery/s tăng, ACK thấp | NACK requeue loop, timeout và reconnect | Retry policy, poison message, DLQ |
-| Tăng consumer instances nhưng throughput đứng | DB pool/API quota/lock contention | DB active/idle/wait, queueing ở downstream |
-| Publisher confirms chậm đồng thời ACK thấp | Có thể broker resource alarm hoặc shared infrastructure | CPU/disk/network, alarms, app downstream |
+| Ready rising, `consumers=0` | Listener stopped or wrong connection | Check Spring container, credentials, vhost |
+| Ready rising, Unacked ≈ `prefetch × consumers` | Consumers receive full quota yet process/ACK slowly | Inspect DB/API timers, thread dumps, optimize processing |
+| Ready ≈ 0, Unacked high, low ACKs | Consumers hold messages too long | Check thread pools, deadlocks, batching/blocking code |
+| Ready high, Unacked low, low consumer CPU | Prefetch too small, idle channels, capacity settings | Step prefetch up cleanly and measure ACKs |
+| High ACK/s, low business success/s | Early ACK or swallowing errors | Audit transaction boundaries and logging |
+| High redeliveries/s, low ACKs | NACK requeue loop, timeouts, reconnects | Inspect retry policies, poison messages, DLQ |
+| Adding consumer instances leaves throughput flat | DB pool/API quota/lock contention | Check DB active/idle/wait, downstream queueing |
+| Slow confirms alongside low ACKs | Broker resource alarm or shared infra contention | Check CPU/disk/network, alarms, downstream app |
 
-### 12.1. Nhiều thread không đồng nghĩa nhiều công suất
+### 12.1. More Threads Do Not Equal More Capacity
 
-Ví dụ một consumer xử lý trung bình 100 ms/message (bao gồm DB):
+Suppose one consumer averages 100 ms/message (including DB work):
 
 ```text
-Một worker thực hiện tuần tự ~ 1 / 0,1 = 10 message/s.
-Mục tiêu 1.000 message/s đòi 100 concurrent work slots (lý thuyết).
+One sequential worker ~ 1 / 0.1 = 10 messages/s.
+1,000 messages/s target requires 100 concurrent work slots (ideal).
 
-Nếu DB pool chỉ có 20 connections mà mỗi transaction chiếm 100 ms:
-  DB service capacity tối đa xấp xỉ 20 / 0,1 = 200 txn/s
-  (chưa xét lock contention, network, overhead).
+If the DB pool has only 20 connections and each transaction holds one for 100 ms:
+  Max DB service capacity ≈ 20 / 0.1 = 200 txn/s
+  (before lock contention, network, and overhead).
 
-Tăng listener lên 100 workers không biến DB thành 1.000 txn/s;
-  thời gian chờ DB pool có thể tăng, tail latency tệ hơn.
+Scaling listeners to 100 workers will not give 1,000 txn/s;
+  DB pool wait time rises and tail latency worsens.
 ```
 
-Đây là mô hình sơ bộ, không phải công thức bảo đảm latency/throughput của framework. Cần đo p99, số connection thực sự hoạt động, wait time và transaction cost trong workload thật.
+This is a preliminary model, not a framework performance guarantee. Measure p99, actual active connections, wait times, and transaction costs on real traffic.
 
-### 12.2. Prefetch và ACK không nên cấu hình theo trực giác
+### 12.2. Never Configure Prefetch and ACK by Intuition
 
-Với Spring AMQP:
+In Spring AMQP:
 
-- `AcknowledgeMode.AUTO` nghĩa container gửi consumer ACK sau listener thành công, **không** phải AMQP no-ack.
-- `AcknowledgeMode.MANUAL` yêu cầu code gửi `basicAck`/`basicNack` trên channel hiện tại.
-- `AcknowledgeMode.NONE` nghĩa broker không chờ ACK.
-- `prefetch=100` cho mỗi consumer có thể giữ nhiều delivery chưa ACK, nhưng không làm tăng số worker threads.
-- `defaultRequeueRejected=true` với exception lặp có thể tạo hot requeue loop; cần retry có giới hạn, backoff, DLX/DLQ và idempotency.
+- `AcknowledgeMode.AUTO` means the container sends consumer ACK after the listener succeeds—**not** AMQP no-ack.
+- `AcknowledgeMode.MANUAL` requires code to call `basicAck`/`basicNack` on the live channel.
+- `AcknowledgeMode.NONE` means the broker expects no ACK.
+- `prefetch=100` lets each consumer hold up to 100 unacked deliveries without adding worker threads.
+- `defaultRequeueRejected=true` on recurring exceptions creates hot requeue loops; use bounded retries, backoff, DLX/DLQ, and idempotency.
 
-Nếu listener ACK **trước DB commit**, broker không thể tự khôi phục event sau app crash. Nếu DB commit rồi connection mất trước ACK, RabbitMQ có thể **redeliver**, nên consumer phải xử lý idempotent. Thay đổi ACK mode chỉ để tăng throughput có thể làm sai hợp đồng dữ liệu.
+ACKing **before DB commit** prevents broker recovery if the app crashes mid-transaction. Committing DB before losing connection pre-ACK causes RabbitMQ to **redeliver**, requiring idempotent consumers. Altering ACK mode merely to boost throughput risks breaking the data contract.
 
-## 13. Thử nghiệm phân biệt “broker chậm” và “consumer chậm”
+## 13. Discriminating Test: "Slow Broker" vs. "Slow Consumer"
 
-Một thí nghiệm mạnh phải **giữ workload và topology cố định**, thay đúng một biến:
+A decisive experiment **holds workload and topology fixed** and alters one variable:
 
-1. Đo baseline với consumer thật, ghi publish confirmed/s, ACK/s, business success/s, Ready/Unacked, disk/NIC/CPU.
-2. Trong **test**, thay consumer thật bằng “sink consumer” chỉ kiểm tra envelope rồi ACK, không gọi DB/API. **Không** làm việc này trên queue production vì bỏ business effect.
-3. Nếu queue drain nhanh và broker resource vẫn ổn với sink, nhiều khả năng nghẽn nằm ở ứng dụng/DB.
-4. Nếu sink vẫn không đạt tốc độ mục tiêu và broker CPU/disk/network cho dấu bão hòa, điều tra broker/hạ tầng.
-5. Chạy lại consumer thật với DB được tăng capacity hoặc mock có latency cố định, xem ACK/s và p99 thay đổi.
-6. Kiểm tra **nguy cơ sai kết luận**: sink consumer có processing size/rate khác nhiều, tăng ACK rate có thể chuyển bottleneck từ app sang broker; cần giữ payload/rate/failure semantics hợp lý.
+1. Measure baseline with the real consumer: confirmed publishes/s, ACKs/s, business successes/s, Ready/Unacked, disk/NIC/CPU.
+2. In **test**, swap the real consumer for a minimal "sink consumer" that inspects the envelope and ACKs immediately without DB/API calls. **Never** do this on production queues because it skips business side effects.
+3. If the queue drains fast and broker metrics stay healthy with the sink, the bottleneck is likely in the consumer/DB.
+4. If even the sink misses target rates while broker CPU/disk/network saturate, investigate broker/infrastructure.
+5. Re-run the real consumer against scaled DB capacity or a fixed-latency stub to observe ACK/s and p99 shifts.
+6. Watch for **misleading shifts**: a fast sink raises ACK rates and may shift the bottleneck from the app onto the broker—keep payload, rate, and failure semantics realistic.
 
-**Lưu ý:** Một queue có backlog lớn mà consumer ACK chậm không chứng minh “RabbitMQ không đủ sức”. Broker chỉ biết giao và ACK; không biết business transaction đang chờ lock hay API bên ngoài.
+**Note:** a deep backlog with slow ACKs never by itself proves "RabbitMQ is underpowered." The broker delivers and awaits ACKs—it has no visibility into downstream locks or external APIs.
 
-## 14. Prometheus: chọn metric đúng tầng và đúng scope
+## 14. Prometheus: Picking Metrics at the Right Layer and Scope
 
-RabbitMQ Prometheus Plugin có endpoint tổng hợp `/metrics` và endpoint chọn lọc `/metrics/detailed`. Với cluster lớn, **không** bật per-object metrics cho mọi channel/connection chỉ để tìm một bottleneck. Phải chọn nhóm metric cần thiết và đo cùng thời gian.
+RabbitMQ's Prometheus Plugin offers aggregated `/metrics` and selective `/metrics/detailed`. On large clusters, **never** enable per-object metrics for every channel/connection just to debug one bottleneck. Pick targeted families over a synchronized window.
 
-### 14.1. Kích hoạt trên broker test
+### 14.1. Enabling on a Test Broker
 
 ```bash
-# Chỉ thao tác trên RabbitMQ test / node được phép.
+# Run only on authorized test RabbitMQ / nodes.
 rabbitmq-plugins enable rabbitmq_prometheus
 rabbitmq-diagnostics -s listeners
 
-# Ví dụ metrics private endpoint, dùng port mặc định.
+# Private metrics endpoint example on default port.
 curl --fail --silent --show-error \
   "http://127.0.0.1:15692/metrics/detailed?family=node_coarse_metrics&family=node_metrics&family=node_persister_metrics"
 ```
 
-Tùy phiên bản, cần chọn family `queue_coarse_metrics`, `queue_delivery_metrics` và filter `vhost`/`queue` để thấy dữ liệu theo queue:
+Depending on version, add `queue_coarse_metrics` and `queue_delivery_metrics` plus `vhost`/`queue` filters for queue-level data:
 
 ```bash
 curl --fail --silent --show-error \
   "http://127.0.0.1:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_delivery_metrics&vhost=perf.lab&queue=^orders\\."
 ```
 
-**Kiểm tra URL encoding** cho dấu chấm, backslash và vhost trong môi trường thực, đồng thời xác minh metric thực sự xuất hiện. `/metrics/detailed` chỉ xuất các families được chỉ định. Endpoint Prometheus thường `15692`; giới hạn nguồn ở private monitoring network hoặc bật TLS/auth theo thiết kế, không mở public.
+**Verify URL encoding** for dots, backslashes, and vhosts in your environment, and confirm metrics appear. `/metrics/detailed` exports only requested families. Port `15692` should stay restricted to private monitoring networks or behind TLS/auth—never public.
 
-### 14.2. Tên metric đã được RabbitMQ tài liệu hóa
+### 14.2. Documented RabbitMQ Metric Names
 
-| Family | Metric detailed | Loại | Mục đích |
+| Family | Detailed Metric | Type | Purpose |
 | --- | --- | --- | --- |
-| `node_coarse_metrics` | `rabbitmq_detailed_process_resident_memory_bytes` | Gauge | Footprint của RabbitMQ process |
-| `node_coarse_metrics` | `rabbitmq_detailed_disk_space_available_bytes` | Gauge | Disk free node |
-| `node_coarse_metrics` | `rabbitmq_detailed_process_open_fds` | Gauge | File descriptors đang dùng |
+| `node_coarse_metrics` | `rabbitmq_detailed_process_resident_memory_bytes` | Gauge | RabbitMQ process memory footprint |
+| `node_coarse_metrics` | `rabbitmq_detailed_disk_space_available_bytes` | Gauge | Node free disk |
+| `node_coarse_metrics` | `rabbitmq_detailed_process_open_fds` | Gauge | Open file descriptors |
 | `node_metrics` | `rabbitmq_detailed_resident_memory_limit_bytes` | Gauge | Memory high watermark |
 | `node_metrics` | `rabbitmq_detailed_disk_space_available_limit_bytes` | Gauge | Disk free low watermark |
-| `node_metrics` | `rabbitmq_detailed_erlang_scheduler_run_queue` | Gauge | Erlang runnable work waiting |
-| `node_persister_metrics` | `rabbitmq_detailed_io_read_ops_total` | Counter | Broker read operations |
-| `node_persister_metrics` | `rabbitmq_detailed_io_write_ops_total` | Counter | Broker write operations |
+| `node_metrics` | `rabbitmq_detailed_erlang_scheduler_run_queue` | Gauge | Waiting runnable Erlang work |
+| `node_persister_metrics` | `rabbitmq_detailed_io_read_ops_total` | Counter | Broker read ops |
+| `node_persister_metrics` | `rabbitmq_detailed_io_write_ops_total` | Counter | Broker write ops |
 | `node_persister_metrics` | `rabbitmq_detailed_io_write_bytes_total` | Counter | Broker bytes written |
-| `node_persister_metrics` | `rabbitmq_detailed_io_sync_ops_total` | Counter | Broker sync operations |
-| `node_persister_metrics` | `rabbitmq_detailed_io_write_time_seconds_total` | Counter | Cộng dồn thời gian write |
-| `node_persister_metrics` | `rabbitmq_detailed_io_sync_time_seconds_total` | Counter | Cộng dồn thời gian sync |
-| `queue_coarse_metrics` | `rabbitmq_detailed_queue_messages_ready` | Gauge | Message còn chờ |
-| `queue_coarse_metrics` | `rabbitmq_detailed_queue_messages_unacked` | Gauge | Message chưa ACK |
-| `queue_delivery_metrics` | `rabbitmq_detailed_queue_messages_acked_total` | Counter | Consumer ACK |
-| `queue_delivery_metrics` | `rabbitmq_detailed_queue_messages_redelivered_total` | Counter | Redelivery |
+| `node_persister_metrics` | `rabbitmq_detailed_io_sync_ops_total` | Counter | Broker sync ops |
+| `node_persister_metrics` | `rabbitmq_detailed_io_write_time_seconds_total` | Counter | Cumulative write duration |
+| `node_persister_metrics` | `rabbitmq_detailed_io_sync_time_seconds_total` | Counter | Cumulative sync duration |
+| `queue_coarse_metrics` | `rabbitmq_detailed_queue_messages_ready` | Gauge | Waiting messages |
+| `queue_coarse_metrics` | `rabbitmq_detailed_queue_messages_unacked` | Gauge | Unacked messages |
+| `queue_delivery_metrics` | `rabbitmq_detailed_queue_messages_acked_total` | Counter | Consumer ACKs |
+| `queue_delivery_metrics` | `rabbitmq_detailed_queue_messages_redelivered_total` | Counter | Redeliveries |
 
-Ngoài ra `connection_coarse_metrics` có `rabbitmq_detailed_connection_incoming_bytes_total` và `rabbitmq_detailed_connection_outgoing_bytes_total` để điều tra theo connection, nhưng **rất tốn cardinality** nếu thu mọi connection. Ưu tiên NIC OS/node-level metrics để tìm giới hạn bandwidth trước.
+`connection_coarse_metrics` also provides `rabbitmq_detailed_connection_incoming_bytes_total` and `rabbitmq_detailed_connection_outgoing_bytes_total` for per-connection debugging, though **cardinality is expensive** across all connections. Check OS/node NIC metrics first for bandwidth limits.
 
-### 14.3. PromQL chẩn đoán theo node và queue
+### 14.3. Diagnostic PromQL by Node and Queue
 
-**Tỷ lệ footprint so với memory watermark** theo từng `instance`:
+**Footprint ratio vs. memory watermark** per `instance`:
 
 ```promql
 rabbitmq_detailed_process_resident_memory_bytes
@@ -512,9 +512,9 @@ rabbitmq_detailed_process_resident_memory_bytes
 clamp_min(rabbitmq_detailed_resident_memory_limit_bytes, 1)
 ```
 
-Chỉ số này là **ratio**, không phải xác suất OOM hay % RAM vật lý; tính chính xác còn phụ thuộc cách RabbitMQ report RSS/limit. Dùng nó cùng `memory alarm` và OS/cgroup metrics.
+This is a **ratio**, not OOM probability or % physical RAM; accuracy depends on how RabbitMQ reports RSS/limits. Read alongside `memory alarm` and OS/cgroup metrics.
 
-**Disk free so với ngưỡng alarm:**
+**Disk free relative to alarm threshold:**
 
 ```promql
 rabbitmq_detailed_disk_space_available_bytes
@@ -522,7 +522,7 @@ rabbitmq_detailed_disk_space_available_bytes
 clamp_min(rabbitmq_detailed_disk_space_available_limit_bytes, 1)
 ```
 
-Giá trị gần hoặc dưới 1 là tín hiệu cần kiểm tra. Không dùng tỷ lệ này thay IOPS/latency: disk có nhiều chỗ trống vẫn có thể ghi rất chậm.
+Values near or below 1 warrant action. Never treat this ratio as IOPS/latency headroom: a mostly empty disk can still write slowly.
 
 **I/O write operations/s:**
 
@@ -536,7 +536,7 @@ rate(rabbitmq_detailed_io_write_ops_total[5m])
 rate(rabbitmq_detailed_io_write_bytes_total[5m])
 ```
 
-**Giá trị trung bình thời gian write theo một operation** (giây/op):
+**Mean write duration per operation** (seconds/op):
 
 ```promql
 rate(rabbitmq_detailed_io_write_time_seconds_total[5m])
@@ -544,9 +544,9 @@ rate(rabbitmq_detailed_io_write_time_seconds_total[5m])
 clamp_min(rate(rabbitmq_detailed_io_write_ops_total[5m]), 0.001)
 ```
 
-**Lưu ý:** Đây là thời gian I/O write **trung bình theo counters của RabbitMQ**, không phải p95/p99 fsync latency của storage backend; không dùng nó để thay histograms từ OS/cloud storage. Với `io_sync_time_seconds_total` và `io_sync_ops_total` có thể tạo phép đo tương tự cho sync; phải xác minh series có tồn tại và scope/labels khớp.
+**Note:** this is **mean write time from RabbitMQ counters**, not p95/p99 storage-backend `fsync` latency; never use it in place of OS/cloud storage histograms. You can compute a similar ratio from `io_sync_time_seconds_total` and `io_sync_ops_total` after confirming series and matching scopes/labels exist.
 
-**Backlog theo queue:**
+**Per-queue backlog:**
 
 ```promql
 sum by (vhost, queue) (
@@ -554,7 +554,7 @@ sum by (vhost, queue) (
 )
 ```
 
-**Consumer ACK/s:**
+**Consumer ACKs/s:**
 
 ```promql
 sum by (vhost, queue) (
@@ -562,7 +562,7 @@ sum by (vhost, queue) (
 )
 ```
 
-**Redelivery/s:**
+**Redeliveries/s:**
 
 ```promql
 sum by (vhost, queue) (
@@ -570,27 +570,27 @@ sum by (vhost, queue) (
 )
 ```
 
-**Không trộn metric từ các scope**: Node-level metrics có thể phân theo `instance`, trong khi queue metrics cần `vhost` và `queue`. Nếu scrape cluster nhiều node, phải kiểm tra queue metrics trên leader/replica có bị xuất lặp hay không trước khi `sum`; metric cluster-wide được xuất trên nhiều node cũng không được cộng bừa.
+**Never mix metric scopes:** node metrics scope by `instance`, whereas queue metrics scope by `vhost` and `queue`. Across multi-node scrapes, verify whether queue metrics export once per leader or duplicate across replicas before running `sum`; never blindly sum cluster-wide metrics exported on every node.
 
-### 14.4. Ghép OS/network exporter và DB metrics
+### 14.4. Combining OS/Network Exporters and DB Metrics
 
-RabbitMQ chỉ có một phần bức tranh. Khi điều tra thực, cần thêm:
+RabbitMQ sees only part of the picture. Pair with:
 
-- Node exporter CPU `node_cpu_seconds_total{mode="iowait"}`, IRQ/system/user/idle, disk IO times và network bytes/drops.
-- Cgroup/Kubernetes CPU throttling và memory OOM events.
+- Node Exporter CPU `node_cpu_seconds_total{mode="iowait"}`, IRQ/system/user/idle, disk I/O times, and network bytes/drops.
+- Cgroup/Kubernetes CPU throttling and memory OOM events.
 - Cloud volume latency/throughput/IOPS/throttling.
-- JVM `jvm_gc_pause_seconds`, JVM CPU, Hikari `hikaricp_connections_pending` và pool active/idle.
-- Application counter/histogram: `app_order_processed_total`, `app_order_processing_seconds`, DB transaction time, HTTP client latency.
+- JVM `jvm_gc_pause_seconds`, JVM CPU, Hikari `hikaricp_connections_pending`, and pool active/idle.
+- App counters/histograms: `app_order_processed_total`, `app_order_processing_seconds`, DB transaction time, HTTP client latency.
 
-Tên JVM/Hikari/Micrometer có thể thay đổi theo registry/bindings/phiên bản Spring Boot; kiểm tra tên **thực sự** trong /actuator/prometheus trước khi dùng dashboard cố định. Thống nhất labels app/cluster/vhost/queue và **không** đưa `eventId`, `orderId` hay payload vào metrics labels.
+Exact JVM/Hikari/Micrometer names vary by registry/bindings/Spring Boot version; verify actual names in `/actuator/prometheus` before finalizing dashboards. Standardize `app`/`cluster`/`vhost`/`queue` labels and **never** attach `eventId`, `orderId`, or payloads as metric labels.
 
-## 15. Instrument Spring AMQP để thấy nút thắt consumer
+## 15. Instrumenting Spring AMQP to Surface Consumer Bottlenecks
 
-RabbitMQ broker biết `basic.deliver` và `basic.ack`, nhưng không biết thời điểm database commit hoặc API downstream trả về. Dùng Micrometer đo **business outcome**, processing latency và phân biệt lỗi xử lý với thời gian chờ.
+RabbitMQ sees `basic.deliver` and `basic.ack`, yet cannot see when DB commits or downstream APIs finish. Use Micrometer to track **business outcomes**, processing latency, and separate failures from wait time.
 
-### 15.1. Cấu hình baseline có ACK và prefetch rõ ràng
+### 15.1. Baseline Configuration with Explicit ACK and Prefetch
 
-Ví dụ `application-perf.yml` dùng RabbitMQ **lab**:
+Example `application-perf.yml` against a **lab** RabbitMQ:
 
 ```yaml
 spring:
@@ -615,9 +615,9 @@ spring:
         default-requeue-rejected: false
 ```
 
-Cấu hình dùng port không TLS **chỉ khi broker test cô lập**. Trong production dùng TLS/hostnames/credentials thích hợp. `default-requeue-rejected=false` có thể làm message bị reject không requeue; nếu không có DLX/DLQ, message sẽ bị drop. Không dùng chính sách này nếu nghiệp vụ không cho phép mất message.
+Non-TLS port 5672 is **only for isolated test brokers**. Production needs TLS, proper hostnames, and secure credentials. `default-requeue-rejected=false` rejects without requeueing; without a DLX/DLQ, failed messages drop. Never enable this when business forbids data loss.
 
-### 15.2. Lớp đo ứng dụng, tránh label cardinality cao
+### 15.2. Application Instrumentation Avoiding High-Cardinality Labels
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -649,9 +649,9 @@ public class ConsumerWorkMetrics {
 }
 ```
 
-`result` chỉ có các giá trị cố định như `success`/`failure`. Không gắn `orderId`, `eventId`, `correlationId` hay exception message làm tag.
+`result` uses only fixed values like `success`/`failure`. Never tag `orderId`, `eventId`, `correlationId`, or exception messages.
 
-### 15.3. Listener ACK sau transaction nghiệp vụ
+### 15.3. Listener ACKing After Business Transaction
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -673,45 +673,45 @@ public class OrdersConsumer {
     public void onMessage(String payload) {
         long started = metrics.begin();
         try {
-            // Service nghiệp vụ phải tự bảo đảm idempotency
-            // và transaction thực sự commit trước khi method trả về.
+            // Business service must guarantee idempotency
+            // and full transaction commit before returning.
             service.processAndCommitIdempotently(payload);
             metrics.finish("success", started);
         } catch (RuntimeException e) {
             metrics.finish("failure", started);
-            throw e; // Container áp dụng ACK/NACK/retry policy.
+            throw e; // Container applies ACK/NACK/retry policy.
         }
     }
 }
 ```
 
-`OrdersBusinessService` là **service do ứng dụng tự định nghĩa**, không phải class của Spring AMQP. Một triển khai thực tế phải parse event envelope, kiểm tra schema/tenant, lưu event ID vào inbox cùng transaction và áp dụng retry/DLQ phù hợp.
+`OrdersBusinessService` is an **app-defined service**, not a Spring AMQP class. Real implementations parse the envelope, validate schemas/tenants, insert the event ID into an inbox transactionally, and wire retry/DLQ handling.
 
-Khi Spring `acknowledge-mode=auto`, container ACK **sau khi listener trả thành công**. Nếu business commit chưa thật sự xảy ra tại thời điểm method trả về, metric/ACK có thể đánh lừa. Khi xử lý có lỗi phải throw hoặc đưa về trạng thái DLQ đúng hợp đồng.
+With Spring `acknowledge-mode=auto`, the container ACKs **once the listener returns cleanly**. If the transaction has not committed by return time, metrics and ACKs lie. Propagate failures or route to DLQ per contract.
 
-**Cách đọc số liệu cùng nhau:**
+**Reading metrics together:**
 
-| Broker ACK/s | App success/s | App latency p99 | Diễn giải |
+| Broker ACK/s | App Success/s | App Latency p99 | Interpretation |
 | ---: | ---: | ---: | --- |
-| Cao | Cao | Thấp | Tiến triển tốt, cần xem queue wait và tail |
-| Cao | Thấp | Thấp | Có thể ACK lỗi/sai semantics hoặc metric scope khác |
-| Thấp | Thấp | Cao | Nút thắt ứng dụng/DB/API khả dĩ |
-| Thấp | Thấp | Thấp | Có thể thiếu delivery/consumer, prefetch/connection hoặc queue không nhận |
-| Cao | Cao | Cao | Throughput ổn nhưng tail SLO có thể không đạt |
+| High | High | Low | Healthy progress; still watch queue wait and tails |
+| High | Low | Low | Broken ACK semantics (ACKing errors) or mismatched metric scope |
+| Low | Low | High | Likely app/DB/API bottleneck |
+| Low | Low | Low | Missing deliveries/consumers, low prefetch/connections, or empty queue |
+| High | High | High | Good throughput, yet tail SLO may be failing |
 
-**Điểm giới hạn:** Bằng chứng thật về xử lý thành công cần kiểm tra business DB/side effect, không chỉ một counter tự tăng trong code. Dùng trace spans và metric DB pool để xác nhận.
+**Limitation:** definitive proof of business completion requires checking business DB/side effects, not just incrementing an in-code counter. Cross-check trace spans and DB pool metrics.
 
-## 16. Xác minh publisher không phải nút thắt
+## 16. Verifying the Publisher Is Not the Bottleneck
 
-Publisher có thể bị giới hạn bởi synchronous confirms, pending window, serialization, network hoặc resource alarms. Đo:
+Publishers can bottleneck on synchronous confirms, pending windows, serialization, networking, or resource alarms. Measure:
 
-- Số `publish attempts/s` so với **broker-confirmed publishes/s**.
+- `publish attempts/s` vs. **broker-confirmed publishes/s**.
 - `confirm latency` p50/p95/p99; ACK/NACK/returned.
-- `pending confirms` và thời gian chờ semaphore/window.
-- CPU/GC producer, outbound bytes và TCP RTT.
-- `connection.blocked` do memory/disk alarms và socket timeouts.
+- `pending confirms` and semaphore/window wait time.
+- Producer CPU/GC, outbound bytes, and TCP RTT.
+- `connection.blocked` from memory/disk alarms and socket timeouts.
 
-### 16.1. Ví dụ đo confirm latency
+### 16.1. Measuring Confirm Latency Example
 
 ```java
 import java.util.UUID;
@@ -762,18 +762,18 @@ public class ObservablePublisher {
 }
 ```
 
-**Đây là đoạn đo latency, chưa phải producer production hoàn chỉnh:** không xử lý exception đồng bộ từ `convertAndSend`, không có timeout cho futures, giới hạn outstanding confirms, outbox và retry. Trong sản phẩm thật cần bổ sung tất cả các cơ chế đó.
+**This measures latency only; it is not a complete production publisher:** it lacks synchronous `convertAndSend` exception handling, future timeouts, bounded outstanding confirms, outbox, and retries. Production requires all of these.
 
-Publisher confirm ACK **không chứng minh consumer đã xử lý thành công**. `CorrelationData#getReturned()` phụ thuộc mandatory/returns để nhận biết message unroutable. Không “sửa” throughput kém bằng cách tắt confirms nếu SLA yêu cầu an toàn dữ liệu.
+Publisher confirm ACK **does not prove consumer success**. `CorrelationData#getReturned()` depends on mandatory/returns to detect unroutable messages. Never "fix" poor throughput by disabling confirms if SLAs require data safety.
 
-## 17. PerfTest: phép thử phân biệt với application-level load
+## 17. PerfTest: Isolating Broker Performance from Application Load
 
-RabbitMQ **PerfTest** cho phép tạo workload AMQP có giới hạn rate, persistent messages, confirms, consumer QoS và số producer/consumer. Nó giúp kiểm tra **broker/data path độc lập khỏi business code**, nhưng benchmark đơn giản có thể không mô phỏng workload production.
+RabbitMQ **PerfTest** generates rate-bounded AMQP workloads with persistent messages, confirms, consumer QoS, and configurable producers/consumers. It isolates **broker/data paths from business code**, though simple runs may diverge from real production workloads.
 
-Ví dụ trên **RabbitMQ lab có vhost và queue riêng**, `PERFTEST_URI` là biến môi trường trỏ tới endpoint được cấp phép:
+Example on an **isolated RabbitMQ lab** where `PERFTEST_URI` points to an authorized endpoint:
 
 ```bash
-# Một producer, một consumer, payload 2 KiB, persistent,
+# One producer, one consumer, 2 KiB payload, persistent,
 # manual consumer ACK, max 200 unconfirmed publishes.
 java -jar perf-test.jar \
   --uri "$PERFTEST_URI" \
@@ -783,317 +783,317 @@ java -jar perf-test.jar \
   --rate 1000 -z 180
 ```
 
-`--rate 1000` áp dụng **cho mỗi producer**, `-c 200` đặt publisher confirm window, `-q 100` consumer prefetch, `-f persistent` chỉ message delivery mode. Nếu muốn benchmark quorum queue, predeclare đúng queue type theo tài liệu PerfTest và xác minh broker không bị mismatch `PRECONDITION_FAILED`.
+`--rate 1000` applies **per producer**, `-c 200` sets the publisher confirm window, `-q 100` sets consumer prefetch, and `-f persistent` sets delivery mode. To benchmark quorum queues, predeclare the queue type per PerfTest docs and ensure no `PRECONDITION_FAILED` mismatch occurs.
 
-### 17.1. Năm phép thử cô lập biến
+### 17.1. Five Variable-Isolation Experiments
 
-| Thử nghiệm | Giữ nguyên | Thay một biến | Nếu throughput thay đổi |
+| Experiment | Held Fixed | One Variable Changed | If Throughput Shifts |
 | --- | --- | --- | --- |
-| CPU queue bottleneck | Payload, queue type, disk/network | Một queue vs nhiều queues/leader phân tán | Scale với số queue gợi ý hot queue |
-| Network saturation | Queue, confirms, consumer ACK | RTT/khoảng cách hoặc payload bytes/s | Scale theo bytes/RTT gợi ý network |
-| Disk pressure | Payload, rate, queue type | Volume IOPS/disk class lab | Confirm p99 giảm khi disk nhanh hơn |
-| Consumer bottleneck | Broker, queue, arrival rate | Consumer thật vs sink nhẹ | Sink nhanh hơn gợi ý app/DB |
-| Prefetch bottleneck | Queue, consumers, DB latency | Prefetch 10/50/200 | Throughput/Unacked/fairness thay đổi |
+| Queue CPU bottleneck | Payload, queue type, disk/network | One queue vs. multiple queues/spread leaders | Scaling with queue count points to hot queue |
+| Network saturation | Queue, confirms, consumer ACK | RTT/distance or payload bytes/s | Scaling with bytes/RTT points to network |
+| Disk pressure | Payload, rate, queue type | Lab volume IOPS/disk class | Confirm p99 drops on faster disk → storage |
+| Consumer bottleneck | Broker, queue, arrival rate | Real consumer vs. lightweight sink | Faster sink points to app/DB |
+| Prefetch bottleneck | Queue, consumers, DB latency | Prefetch 10/50/200 | Throughput/Unacked/fairness shifts |
 
-Giữ **safety semantics** khi so: persistent messages, publisher confirms, ACK, replica count, queue type phải nhất quán. Nếu bật no-ack và tắt confirms, số throughput cao hơn có thể chỉ vì test **bỏ những bảo đảm production yêu cầu**.
+Preserve **safety semantics** across comparisons: persistent messages, publisher confirms, ACKs, replica counts, and queue types must stay consistent. Switching to no-ack and disabling confirms boosts numbers merely by **dropping production guarantees**.
 
-### 17.2. Khi PerfTest và ứng dụng thật cho kết quả khác
+### 17.2. When PerfTest and the Real Application Disagree
 
-PerfTest có thể đạt 15.000 msg/s trong khi Spring app chỉ đạt 4.000 business success/s. Kiểm tra:
+PerfTest might hit 15,000 msg/s while the Spring app hits only 4,000 business successes/s. Check:
 
-1. PerfTest có dùng cùng payload distribution, fanout, TLS, queue type và persistent/confirms không?
-2. PerfTest có consumer ACK thủ công hay đang no-ack?
-3. Spring app có gọi DB/API và làm idempotency mà PerfTest không mô phỏng?
-4. Producer app có serialize JSON/Avro, nén dữ liệu hoặc chờ confirm từng message?
-5. DB connection pool, CPU/JVM GC, tracing overhead và retries có giới hạn?
-6. Có cùng thời gian steady-state và cùng tải không, hay PerfTest chỉ đo burst?
-7. Số rate là target `--rate` hay actual throughput đo được?
+1. Did PerfTest match payload distributions, fanout, TLS, queue type, and persistence/confirms?
+2. Did PerfTest use manual consumer ACKs or no-ack?
+3. Does the Spring app make DB/API calls and idempotency checks omitted by PerfTest?
+4. Does the producer app serialize JSON/Avro, compress, or wait synchronously per confirm?
+5. Are DB connection pools, CPU/JVM GC, tracing overhead, or retries capping the app?
+6. Did both measure steady-state over equal durations rather than comparing a short burst?
+7. Was the quoted number target `--rate` or actual measured throughput?
 
-**Kết luận đúng:** PerfTest là một bằng chứng cho năng lực **broker/AMQP path**, không phải kết quả end-to-end business SLO.
+**Valid conclusion:** PerfTest demonstrates **broker/AMQP path** capability, never end-to-end business SLOs.
 
-## 18. Runbook chẩn đoán từ triệu chứng đến root cause
+## 18. Root-Cause Diagnostic Runbook
 
-Khi `Ready` tăng hoặc p99 end-to-end vượt SLO, xử lý theo **thứ tự ít gây rủi ro nhất**:
+When `Ready` climbs or end-to-end p99 breaches SLO, investigate in **lowest-risk order**:
 
-1. **Xác định đúng scope:** Cluster/node/vhost/queue, exchange, queue type, leader, traffic window, thay đổi gần đây.
-2. **Phân biệt publish và processing:** Đo confirmed publishes/s, enqueues/s, deliveries/s, ACK/s và business success/s. Nếu chỉ publisher chậm, đi nhánh producer/broker; nếu Ready tăng vì ACK thấp, đi nhánh consumer.
-3. **Kiểm tra dấu hiệu protection:** Memory/disk alarms, connection blocked và disk free; không tăng rate khi broker đang bảo vệ tài nguyên.
-4. **Kiểm tra CPU:** Node/process/scheduler/queue process, CPU throttling và load generator CPU. Có hot queue hay mọi core đều bận?
-5. **Kiểm tra I/O:** Disk `await`, cloud storage throttling, RabbitMQ sync/write times; confirm p99 có tăng tương quan?
-6. **Kiểm tra mạng:** NIC in/out, RTT, retransmits, LB idle timeout, intra-cluster traffic và TLS overhead.
-7. **Kiểm tra consumer:** Consumer count, Unacked, prefetch × consumers, JVM/GC, DB pool wait, downstream API và retry loop.
-8. **Đặt một giả thuyết có thể bác bỏ:** “Nếu DB pool là giới hạn thì thay bằng sink consumer trong lab sẽ tăng ACK/s đáng kể trong khi broker resources không tăng đột biến”.
-9. **Kiểm thử an toàn:** Chỉ đổi một biến trên cluster test, giữ message safety, payload/rate và đo cả p95/p99, timeout, loss/duplicate.
-10. **Sửa có kiểm soát:** Chọn giải pháp đúng tầng; không mở rộng toàn cluster theo cảm tính.
-11. **Đo lại tải peak và failure mode:** Khi sửa bottleneck, bottleneck kế tiếp có thể xuất hiện. Không kết luận chỉ từ một lần smoke test.
-12. **Ghi kết quả:** Evidence, giả thuyết, thay đổi, rollback, before/after metrics, run ID và owner.
+1. **Confirm exact scope:** cluster/node/vhost/queue, exchange, queue type, leader, time window, recent changes.
+2. **Separate publishing from processing:** measure confirmed publishes/s, enqueues/s, deliveries/s, ACKs/s, and business successes/s. If publishing lags, inspect producer/broker; if Ready rises with low ACKs, inspect consumers.
+3. **Check protection alarms:** memory/disk alarms, blocked connections, and free disk; never push higher load while the broker protects itself.
+4. **Inspect CPU:** node/process/scheduler/queue process, container CPU throttling, and load-generator CPU. Is one hot queue pegged or all cores busy?
+5. **Inspect I/O:** disk `await`, cloud storage throttling, RabbitMQ sync/write times; does confirm p99 correlate?
+6. **Inspect network:** NIC in/out, RTT, retransmits, LB idle timeouts, intra-cluster traffic, and TLS cost.
+7. **Inspect consumers:** consumer count, Unacked, `prefetch × consumers`, JVM/GC, DB pool waits, downstream APIs, and retry loops.
+8. **Form a falsifiable hypothesis:** e.g., "If the DB pool is the limit, swapping in a lab sink consumer will lift ACK/s sharply without spiking broker resources."
+9. **Test safely:** change one variable on a test cluster while preserving message safety and payload/rate; measure p95/p99, timeouts, and loss/duplicates.
+10. **Remediate cleanly:** fix the right layer rather than scaling the whole cluster by guesswork.
+11. **Re-test peaks and failure modes:** fixing one bottleneck reveals the next; never stop after one smoke check.
+12. **Document:** evidence, hypothesis, change, rollback, before/after metrics, run ID, and owner.
 
 ```mermaid
 flowchart TD
-    A["SLO fail hoặc backlog tăng"] --> B{"Broker có memory/disk alarm?"}
-    B -->|"Có"| C["Kiểm tra mem/disk, giữ backpressure, bảo vệ dữ liệu"]
-    B -->|"Không"| D{"Publish confirmed rate đạt yêu cầu?"}
-    D -->|"Không"| E["Producer CPU/confirm window; queue hot CPU; disk sync; network"]
-    D -->|"Có"| F{"Consumer ACK và business success thấp?"}
-    F -->|"Có"| G["Ready/Unacked; prefetch; JVM; DB pool; HTTP API; retries"]
-    F -->|"Không"| H["Đo queue wait p99, routing, fanout, SLO/end-to-end"]
-    C --> I["Lập phép thử phân biệt có kiểm soát"]
+    A["SLO failure or growing backlog"] --> B{"Broker memory/disk alarm active?"}
+    B -->|"Yes"| C["Check mem/disk, keep backpressure, protect data"]
+    B -->|"No"| D{"Publish confirmed rate meets demand?"}
+    D -->|"No"| E["Producer CPU/confirm window; hot queue CPU; disk sync; network"]
+    D -->|"Yes"| F{"Consumer ACK and business success low?"}
+    F -->|"Yes"| G["Ready/Unacked; prefetch; JVM; DB pool; HTTP API; retries"]
+    F -->|"No"| H["Measure queue wait p99, routing, fanout, E2E SLO"]
+    C --> I["Run controlled discriminating test"]
     E --> I
     G --> I
     H --> I
-    I --> J["Đo lại throughput + p99 + safety"]
+    I --> J["Re-measure throughput + p99 + safety"]
 ```
 
-### 18.1. Dấu hiệu “đã đạt ngưỡng” cần sự liên hệ nguyên nhân
+### 18.1. Interpreting "Hit a Ceiling" Signals
 
-Nếu `publish confirmed/s` không tăng khi tăng `--rate`:
+If `publish confirmed/s` stops climbing as `--rate` increases:
 
-- **Có thể CPU:** queue process/scheduler đạt trần, tăng số queue phân tán giúp.
-- **Có thể disk:** I/O sync p99 cao, tăng disk IOPS/tối ưu storage giúp.
-- **Có thể network:** bytes/s sát trần hoặc RTT/retransmission lớn, thay đường mạng giúp.
-- **Có thể producer:** client CPU/GC hoặc confirm window đã đầy; tăng client capacity có thể giúp.
-- **Có thể blocked:** memory/disk alarm đang bảo vệ broker; tăng load chỉ làm tệ hơn.
+- **Maybe CPU:** queue process/scheduler saturated → sharding across queues helps.
+- **Maybe disk:** high I/O sync p99 → faster storage / higher IOPS helps.
+- **Maybe network:** bytes/s near line rate or high RTT/retransmits → network upgrades or locality help.
+- **Maybe producer:** client CPU/GC or confirm window full → scaling client capacity helps.
+- **Maybe blocked:** memory/disk alarms protecting the broker → adding load worsens everything.
 
-Mỗi phương án phải chỉ ra **metric ủng hộ** và **kịch bản phản chứng**. Không coi việc “thêm CPU rồi đỡ hơn” đủ kết luận CPU là nguyên nhân gốc nếu bạn đồng thời thay storage/queue placement.
+Back every candidate cause with **supporting metrics** and a **falsifying test**. Never claim "adding CPU fixed it" if you changed storage or queue placement at the same time.
 
-## 19. Ca nghiên cứu thực hành: cùng backlog, nguyên nhân khác nhau
+## 19. Practical Case Studies: Same Backlog, Different Causes
 
-### 19.1. Ca A — CPU tổng thấp nhưng một queue đạt trần
+### 19.1. Case A — Low Total CPU Yet One Queue Hits a Ceiling
 
-**Triệu chứng giả định:**
+**Hypothetical symptoms:**
 
-- RabbitMQ cluster ba node, mỗi node 16 vCPU; trung bình CPU node A khoảng 18%.
-- Một queue `orders.single` có ACK/s dừng tăng ở mức nhất định khi publish tăng.
-- Một Erlang scheduler bận cao; disk latency và network chưa bão hòa.
-- Tăng consumer từ 8 lên 32 không tăng ACK/s tương ứng.
+- Three-node RabbitMQ cluster, 16 vCPUs each; Node A average CPU ~18%.
+- One queue `orders.single` caps out in ACKs/s as publishes rise.
+- One Erlang scheduler runs hot; disk latency and network remain unsaturated.
+- Raising consumers from 8 to 32 fails to lift ACKs/s.
 
-**Giả thuyết:** queue replica/hot path là giới hạn CPU cục bộ, không phải toàn cluster.
+**Hypothesis:** the queue replica/hot path is hitting a local single-core CPU cap, not cluster capacity.
 
-**Phép thử:** Chia workload theo hash `orderId` thành 8 queues riêng trong lab, phân tán leaders, giữ tổng rate/payload/safety. Nếu throughput tăng và p99 tốt hơn, giả thuyết được hỗ trợ.
+**Test:** hash `orderId` across 8 lab queues, spread leaders across nodes, and hold rate/payload/safety fixed. Rising throughput and better p99 support the hypothesis.
 
-**Cẩn trọng:** Sharding thay đổi thứ tự tương đối giữa các queues; chỉ bảo đảm ordering theo key nếu hệ thống định nghĩa rõ. Không thay ngay queue production khi chưa có kế hoạch migration.
+**Caution:** sharding changes relative order across queues; preserve ordering only per key when explicitly designed. Never split a live production queue without a migration plan.
 
-### 19.2. Ca B — CPU còn dư nhưng publisher confirm p99 rất xấu
+### 19.2. Case B — Ample CPU Yet Terrible Publisher Confirm p99
 
-**Triệu chứng giả định:**
+**Hypothetical symptoms:**
 
-- Disk free còn nhiều, memory alarm=false.
-- Confirm p99 tăng cao khi persistent publish vào quorum queues.
-- `iostat` cho thấy `w_await` tăng; cloud volume có throttling IOPS.
-- Disk write/sync counters tăng cùng thời điểm.
+- Plenty of free disk, `memory alarm = false`.
+- Confirm p99 spikes on persistent publishes to quorum queues.
+- `iostat` shows elevated `w_await`; cloud volume shows IOPS throttling.
+- Disk write/sync counters climb simultaneously.
 
-**Giả thuyết:** disk latency/IOPS hoặc storage service đang giới hạn, không phải thiếu RAM.
+**Hypothesis:** disk latency/IOPS or storage throttling is limiting, not RAM.
 
-**Phép thử:** Trên môi trường test, giữ message/payload/queue/replica giống hệt, đổi storage class hoặc cấp thêm IOPS. Nếu p99 confirm giảm, có thêm bằng chứng. Cần đo cả network liên node, vì replica quorum cũng có thể chờ đường mạng.
+**Test:** in test, keep messages/payloads/queues/replicas identical while changing storage class or provisioned IOPS. Dropping confirm p99 adds evidence. Also measure inter-node networking since quorum replication waits on network too.
 
-**Không sửa bằng:** tắt publisher confirms hoặc đổi message sang non-persistent nếu business yêu cầu bảo toàn event.
+**Never fix by:** disabling publisher confirms or switching to non-persistent messages if business requires event preservation.
 
-### 19.3. Ca C — Ready tăng khi DB pool hết connection
+### 19.3. Case C — Ready Climbs While DB Pool Exhausts Connections
 
-**Triệu chứng giả định:**
+**Hypothetical symptoms:**
 
-- Publish confirmed/s vẫn cao, broker CPU/disk/network bình thường.
-- Consumer `Unacked` gần `prefetch × consumers`, ACK thấp.
-- `hikaricp_connections_pending` tăng, DB query p99 và wait time cao.
-- Tăng consumer concurrency làm lỗi timeout nhiều hơn.
+- Confirmed publishes/s stay high; broker CPU/disk/network look normal.
+- Consumer `Unacked` sits near `prefetch × consumers`, low ACKs.
+- `hikaricp_connections_pending` climbs alongside DB query p99 and wait time.
+- Raising consumer concurrency increases timeout errors.
 
-**Giả thuyết:** database downstream là giới hạn, không phải broker.
+**Hypothesis:** the downstream database is the bottleneck, not the broker.
 
-**Phép thử:** Sink consumer **trên queue test** không gọi DB giúp ACK/s tăng mạnh; khi giảm DB query time hoặc tăng capacity hợp lý, consumer thật cũng cải thiện.
+**Test:** a sink consumer **on a test queue** skipping DB calls shoots ACK/s upward; speeding up DB queries or scaling DB capacity safely also improves the real consumer.
 
-**Hướng xử lý:** tối ưu query/index/transaction, giới hạn concurrency để không gây queueing vô ích; cân nhắc cache/batching hợp đồng. Không dùng no-ack chỉ để queue trống.
+**Fix:** optimize queries/indexes/transactions, cap concurrency to prevent pointless queueing, and evaluate contract-safe caching/batching. Never turn on no-ack just to empty the queue.
 
-### 19.4. Ca D — RAM alarm nhưng node không “thiếu CPU”
+### 19.4. Case D — RAM Alarm Despite No "CPU Shortage"
 
-**Triệu chứng giả định:**
+**Hypothetical symptoms:**
 
-- Producer có `connection.blocked`, pending confirms tăng.
-- RabbitMQ `mem_used` gần watermark, queue/connection count tăng.
-- Memory breakdown cho thấy connection/channels hoặc metadata tăng theo thời gian.
-- Worker/business success vẫn dưới target.
+- Producer hits `connection.blocked`, pending confirms climb.
+- RabbitMQ `mem_used` hugs watermark; queue/connection counts grow.
+- Memory breakdown shows connections/channels or metadata growing over time.
+- Worker/business successes stay below target.
 
-**Giả thuyết:** memory pressure phát sinh từ số connection/channel hoặc backlog, broker chặn publish để tự bảo vệ.
+**Hypothesis:** memory pressure stems from connection/channel growth or backlog, causing the broker to block publishes for protection.
 
-**Phép thử:** Sửa connection leak hoặc giảm backlog source trong lab; kiểm tra alarm clear và publisher hồi phục. Nếu tăng watermark mà chưa giải quyết nguyên nhân, khả năng OOM vẫn còn.
+**Test:** fix the connection leak or throttle backlog sources in lab; confirm alarms clear and publishers resume. Raising the watermark without fixing the root cause leaves OOM risk intact.
 
-### 19.5. Ca E — mạng liên node mới là giới hạn
+### 19.5. Case E — Inter-Node Networking Is the Bottleneck
 
-**Triệu chứng giả định:**
+**Hypothetical symptoms:**
 
-- Producer kết nối node A nhưng quorum leader và replica trên B/C.
-- Network interface A–B hoặc AZ cross-link sát quota; retransmits/RTT tăng.
-- Broker CPU/disk không quá cao, publisher confirm p99 tăng khi payload lớn.
-- Đưa producer gần leader/điều chỉnh placement trong lab giúp giảm p99.
+- Producers connect to Node A while quorum leader and replicas reside on B/C.
+- Interface A–B or cross-AZ link nears quota; retransmits/RTT climb.
+- Broker CPU/disk stay moderate while confirm p99 rises on large payloads.
+- Placing producers closer to leaders/adjusting placement in lab cuts p99.
 
-**Giả thuyết:** network path/cross-zone bandwidth và intra-cluster replication là giới hạn.
+**Hypothesis:** cross-zone network paths/bandwidth and intra-cluster replication are the limit.
 
-**Phép thử:** Giữ workload, đo NIC per-node và link/cloud quota; so latency/success khi dùng placement khác. Không tự hardcode consumer/producer vào một leader luôn cố định vì leader có thể chuyển sau failover.
+**Test:** hold workload constant, measure per-node NICs and cloud link quotas, and compare latency/success across placements. Never hardcode clients to one static leader IP because leaders move on failover.
 
-## 20. Tám bài thực hành kiểm chứng nút thắt
+## 20. Eight Lab Exercises to Verify Bottlenecks
 
-> **An toàn thực hành:** Chỉ chạy trên broker/cluster/vhost **của riêng bài lab**. Không thử NACK loop, node failure, network loss, ép RAM/disk cạn hoặc load cực đại trên broker production/shared. Không dùng `purge_queue`/`delete_queue` để “làm sạch kết quả” khi còn message nghiệp vụ.
+> **Lab safety:** run only on a **dedicated lab broker/cluster/vhost**. Never test NACK loops, node kills, packet loss, RAM/disk exhaustion, or extreme load against production/shared brokers. Never run `purge_queue`/`delete_queue` to "clean up" when business messages exist.
 
-### Bài A — baseline với đủ metric
+### Exercise A — Full-Stack Metric Baseline
 
-1. Tạo queue và exchange trong `perf.lab`.
-2. Chạy PerfTest persistent + confirms + consumer ACK với payload 2 KiB, rate thấp.
-3. Thu publish confirmed/s, ACK/s, Ready/Unacked, CPU, disk, NIC, p99.
-4. Ghi version, flags, node/queue placement và thời gian.
-5. Kiểm tra số event/ACK phản ánh đúng topology (không fanout ngoài ý muốn).
+1. Create queue and exchange in `perf.lab`.
+2. Run PerfTest with persistent + confirms + consumer ACK, 2 KiB payload, low rate.
+3. Collect confirmed publishes/s, ACKs/s, Ready/Unacked, CPU, disk, NIC, and p99.
+4. Record versions, flags, node/queue placement, and timestamps.
+5. Verify event/ACK counts match topology (no unintended fanout).
 
-**Đạt:** Có report đủ app/broker/OS baseline và mô tả chính xác đơn vị của mỗi metric.
+**Pass:** complete app/broker/OS baseline report with accurate units for every metric.
 
-### Bài B — hot queue CPU và nhiều queues
+### Exercise B — Hot-Queue CPU vs. Multiple Queues
 
-1. Giữ một queue và tăng traffic tới khi throughput plateau.
-2. Đo per-core/scheduler, queue leader process và disk/RTT.
-3. Chuyển sang nhiều queue trong cluster lab, phân phối leaders.
-4. Giữ tổng payload/confirm/ACK và traffic như cũ.
-5. So throughput/latency, nhận xét ordering theo key.
+1. Hold one queue and ramp traffic until throughput plateaus.
+2. Measure per-core/scheduler usage, queue leader process, and disk/RTT.
+3. Switch to multiple lab queues with leaders spread across nodes.
+4. Keep aggregate payload, confirms, ACKs, and traffic identical.
+5. Compare throughput/latency and note per-key ordering trade-offs.
 
-**Đạt:** Phân biệt CPU tổng cluster với giới hạn single queue replica.
+**Pass:** distinguish cluster average CPU from single-queue replica core limits.
 
-### Bài C — network bandwidth và RTT
+### Exercise C — Network Bandwidth and RTT
 
-1. Tạo baseline publisher gần RabbitMQ trong cùng zone.
-2. Đo NIC bytes/s và RTT; tăng payload size theo bước.
-3. Chạy lại từ vị trí mạng khác **được phép**.
-4. Quan sát confirm p99, retransmits, connection resets và load generator CPU.
-5. Thử confirm window hữu hạn nếu publisher đang chờ từng confirm đồng bộ.
+1. Baseline a publisher in the same zone as RabbitMQ.
+2. Measure NIC bytes/s and RTT; step payload size upward.
+3. Re-run from an **authorized** remote network zone.
+4. Watch confirm p99, retransmits, connection resets, and generator CPU.
+5. Test a bounded confirm window if the publisher waited synchronously per confirm.
 
-**Đạt:** Chỉ ra bằng chứng network bottleneck hoặc bác bỏ nó.
+**Pass:** prove or rule out a network bottleneck with evidence.
 
-### Bài D — memory pressure từ connection/queue growth
+### Exercise D — Memory Pressure from Connection/Queue Growth
 
-1. Trên broker test, tăng số connection hoặc số queue có giới hạn.
-2. Quan sát `mem_used`, `memory_breakdown` và OS RSS.
-3. Kiểm tra memory alarm, nhưng không cố đẩy broker đến OOM.
-4. Thu hồi kết nối test, xem bộ nhớ và metric thay đổi.
-5. Phân biệt allocator/page cache với leak.
+1. On a test broker, safely scale connections or queues within bounds.
+2. Monitor `mem_used`, `memory_breakdown`, and OS RSS.
+3. Observe memory alarms without driving the broker into OOM.
+4. Tear down test connections and watch memory/metrics recover.
+5. Distinguish allocator/page cache from leaks.
 
-**Đạt:** Không kết luận “tăng watermark” là chữa nguyên nhân.
+**Pass:** explain why "raising the watermark" does not fix root causes.
 
-### Bài E — disk IOPS và durable/quorum
+### Exercise E — Disk IOPS and Durable/Quorum Queues
 
-1. Dùng persistent messages và queue type đúng yêu cầu.
-2. Đo `iostat`, storage cloud metrics, publisher confirm p99, RabbitMQ I/O sync time.
-3. Thử payload nhỏ/nhiều IOPS và payload lớn/ít ops với traffic kiểm soát.
-4. Trên lab, đổi class disk hoặc IOPS provisioned, giữ workload.
-5. Chạy đủ lâu để thấy flush/segment/compaction.
+1. Use persistent messages and the required queue type.
+2. Measure `iostat`, cloud storage metrics, confirm p99, and RabbitMQ I/O sync times.
+3. Compare small payloads/high IOPS vs. large payloads/fewer ops under controlled load.
+4. In lab, switch disk class or provisioned IOPS holding workload steady.
+5. Run long enough to observe flushes/segments/compaction.
 
-**Đạt:** Phân biệt disk free với disk performance và p99 fsync.
+**Pass:** separate free disk space from disk performance and p99 `fsync`.
 
-### Bài F — consumer/DB bottleneck
+### Exercise F — Consumer/DB Bottleneck
 
-1. Dùng Spring consumer thật có metric business success và Hikari DB pool.
-2. Gửi traffic sao cho Ready tăng, ghi Unacked và processing p99.
-3. Trong lab, thay bằng sink consumer hoặc mock DB.
-4. Nếu ACK/s cải thiện, phân tích DB wait/CPU/app logic.
-5. Đặt concurrency/prefetch để không vượt capacity downstream.
+1. Run a real Spring consumer instrumented for business success and Hikari DB pool metrics.
+2. Drive traffic until Ready climbs; capture Unacked and processing p99.
+3. In lab, swap in a sink consumer or mock DB.
+4. If ACK/s jumps, profile DB waits/CPU/app logic.
+5. Set concurrency/prefetch within downstream capacity.
 
-**Đạt:** Không nhầm RabbitMQ backlog với RabbitMQ CPU bottleneck.
+**Pass:** avoid mistaking RabbitMQ backlog for a RabbitMQ CPU bottleneck.
 
-### Bài G — retry loop và message safety
+### Exercise G — Retry Loop and Message Safety
 
-1. Trên queue test, dùng một poison message có consumer NACK requeue nhiều lần **trong thời gian rất ngắn, có giới hạn**.
-2. Quan sát delivery/redelivery/s và business success/s.
-3. Dừng loop, thay bằng bounded retry/backoff/DLQ.
-4. So throughput message tốt và resource usage.
-5. Kiểm tra event IDs để tránh duplicate business effect.
+1. On a test queue, inject a poison message where the consumer NACK-requeues **for a brief, strictly bounded test window**.
+2. Observe deliveries/s, redeliveries/s, and business successes/s.
+3. Stop the loop and replace with bounded retries/backoff/DLQ.
+4. Compare good-message throughput and resource usage.
+5. Verify event IDs prevent duplicate business side effects.
 
-**Đạt:** Nêu được vì sao delivery cao có thể là dấu hiệu xấu.
+**Pass:** explain why high delivery rate can be a symptom of failure.
 
-### Bài H — báo cáo nguyên nhân gốc có bằng chứng
+### Exercise H — Evidence-Backed Root Cause Report
 
-1. Nhận một trong năm ca giả định mục 19.
-2. Viết rõ: triệu chứng, metric, giả thuyết, phép thử bác bỏ.
-3. Chọn **một** thay đổi rồi chạy benchmark lại.
-4. Báo trước/sau: business success/s, p99, backlog, CPU, disk, NIC, memory alarm, retries.
-5. Ghi giới hạn, tác động đến data safety, rollback và owner.
+1. Take one of the five hypothetical cases from Section 19.
+2. Document symptoms, metrics, hypothesis, and discriminating test.
+3. Apply **one** change and re-benchmark.
+4. Report before/after: business success/s, p99, backlog, CPU, disk, NIC, memory alarms, retries.
+5. Document limitations, data-safety impact, rollback plan, and owner.
 
-**Đạt:** Người khác có thể tái hiện phép thử, và kết luận không chỉ dựa vào “cảm giác hệ thống nhanh hơn”.
+**Pass:** another engineer can reproduce the test without relying on "it feels faster".
 
-## 21. Checklist áp dụng trước khi tối ưu production
+## 21. Pre-Optimization Checklist for Production
 
-Một thay đổi hiệu năng chỉ nên được xem là hoàn thành khi trả lời được tất cả câu hỏi:
+A performance fix is complete only when every item below is answered:
 
-- [ ] Đã định nghĩa **SLO**: confirmed publish/s, business success/s, p95/p99, loss/duplicate và backlog drain.
-- [ ] Đã xác nhận exchange, binding, vhost, queue type, quorum replicas, leader placement và routing fanout.
-- [ ] Các metric producer, broker, consumer, OS và DB được thu **cùng cửa sổ thời gian**.
-- [ ] Phân biệt **counter, rate, gauge**; không nhầm delivery với business success.
-- [ ] Đã so CPU **theo core/scheduler**, không chỉ CPU trung bình cluster.
-- [ ] Đã kiểm tra container CPU throttling, JVM/BEAM GC, scheduler run queue và connection churn.
-- [ ] Đã đo NIC throughput, RTT, retransmit, load balancer và lưu lượng nội cluster.
-- [ ] Đã đối chiếu `mem_used`, `mem_limit`, cgroup/OS RSS, page cache và memory alarms.
-- [ ] Đã đo disk latency/IOPS/throughput, sync/write counters, disk free và disk alarm.
-- [ ] Đã kiểm tra Ready, Unacked, prefetch, consumers, ACK/s và redelivery/s theo queue.
-- [ ] Đã đo DB pool wait, query latency, downstream API, application processing p99 và business success/s.
-- [ ] Không có phương án “tối ưu” dựa trên **tắt confirms, bật no-ack hoặc xóa backlog** khi business cấm mất message.
-- [ ] Mỗi giả thuyết có **phép thử phản chứng** được thực hiện trên môi trường riêng, giữ biến khác cố định.
-- [ ] Đã xem bottleneck tiếp theo sau tối ưu, không chỉ một con số throughput tăng.
-- [ ] Đã đo ở baseline, peak, burst, soak và trường hợp mất node/consumer nếu SLO yêu cầu.
-- [ ] Có report trước/sau, dữ liệu thô, timestamp, workload profile, version và run ID.
-- [ ] Có kế hoạch rollback, owner và phương án giữ dữ liệu khi thay đổi queue/topology/policy.
+- [ ] Defined **SLOs**: confirmed publishes/s, business successes/s, p95/p99, loss/duplicate bounds, and backlog drain.
+- [ ] Verified exchanges, bindings, vhost, queue types, quorum replicas, leader placement, and routing fanout.
+- [ ] Collected producer, broker, consumer, OS, and DB metrics over the **exact same time window**.
+- [ ] Distinguished **counters, rates, and gauges**; never confused deliveries with business success.
+- [ ] Inspected CPU **per core/scheduler**, not just cluster average CPU.
+- [ ] Checked container CPU throttling, JVM/BEAM GC, scheduler run queues, and connection churn.
+- [ ] Measured NIC throughput, RTT, retransmits, load balancers, and intra-cluster traffic.
+- [ ] Cross-checked `mem_used`, `mem_limit`, cgroup/OS RSS, page cache, and memory alarms.
+- [ ] Measured disk latency/IOPS/throughput, sync/write counters, free disk, and disk alarms.
+- [ ] Inspected per-queue Ready, Unacked, prefetch, consumers, ACKs/s, and redeliveries/s.
+- [ ] Measured DB pool waits, query latency, downstream APIs, app processing p99, and business successes/s.
+- [ ] Rejected "optimizations" built on **disabling confirms, enabling no-ack, or purging backlogs** when data loss is forbidden.
+- [ ] Ran a **falsifying test** for each hypothesis in isolation while holding other variables fixed.
+- [ ] Evaluated the next downstream bottleneck post-change, not just a single throughput bump.
+- [ ] Tested baseline, peak, burst, soak, and node/consumer failures per SLO requirements.
+- [ ] Archived before/after reports, raw data, timestamps, workload profile, versions, and run IDs.
+- [ ] Prepared rollback plan, owner, and data-preservation plan for queue/topology/policy changes.
 
-### 21.1. Hành động đúng theo từng nguyên nhân
+### 21.1. Right Action per Confirmed Cause
 
-| Nguyên nhân được xác nhận | Hướng cải thiện | Cần đo lại sau thay đổi |
+| Confirmed Root Cause | Remediation Direction | Must Re-Measure After Change |
 | --- | --- | --- |
-| Single queue CPU hot path | Chia workload thành nhiều queue/partition; tối ưu leader placement; cân nhắc streams | Ordering, throughput, p99, disk/network |
-| Node CPU toàn bộ bão hòa | Giảm connection churn/TLS overhead, routing không cần thiết, cân đối workload hoặc tăng CPU | p99, scheduler, node resource |
-| Network bandwidth/RTT | Giảm fanout không cần, tối ưu traffic placement, tăng bandwidth, chỉnh confirm window hữu hạn | Confirm p99, loss/retransmit, network bytes |
-| Memory pressure | Sửa connection leak/slow consumers, đặt bounded buffers, sizing/cgroup hợp lý | Alarm, RSS, Ready/Unacked, publisher blocked |
-| Disk IOPS/fsync | Dùng storage phù hợp, cân đối queue leaders/replicas, kiểm soát backlog | Confirm p99, I/O latency, disk growth |
-| Consumer DB/API | Tối ưu query/pool, giới hạn concurrency, batching phù hợp, cache đúng semantics | Business success/s, p99, DB wait, ACK |
-| Requeue/poison loop | Bounded retries + backoff + DLQ + idempotent consumers | Redelivery, DLQ, good-message latency |
-| Publisher giới hạn | Tối ưu serialization, quản lý confirms bất đồng bộ, giới hạn pending, scale producer đúng nhu cầu | Actual confirmed rate, CPU client, timeout |
+| Single-queue CPU hot path | Shard across queues/partitions; balance leaders; consider streams | Ordering, throughput, p99, disk/network |
+| Whole-node CPU saturated | Cut connection churn/TLS cost, unnecessary routing, balance load or add CPU | p99, schedulers, node resources |
+| Network bandwidth/RTT | Trim unnecessary fanout, optimize locality, expand bandwidth, tune bounded confirm window | Confirm p99, loss/retransmits, network bytes |
+| Memory pressure | Fix connection leaks/slow consumers, bound buffers, right-size cgroups/RAM | Alarms, RSS, Ready/Unacked, blocked publishers |
+| Disk IOPS/fsync | Provision faster storage, balance queue leaders/replicas, bound backlogs | Confirm p99, I/O latency, disk growth |
+| Consumer DB/API | Optimize queries/pools, cap concurrency, batch safely, cache cleanly | Business success/s, p99, DB wait, ACKs |
+| Requeue/poison loop | Bounded retries + backoff + DLQ + idempotent consumers | Redeliveries, DLQ, good-message latency |
+| Publisher-limited | Optimize serialization, async bounded confirms, cap pending, scale producers cleanly | Actual confirmed rate, client CPU, timeouts |
 
-**Quy tắc chốt:** Giải pháp đúng là giải pháp giúp **business success và latency SLO** tốt hơn mà **không suy giảm yêu cầu an toàn dữ liệu**, không phải giải pháp làm mỗi một biểu đồ CPU hoặc queue depth trông thấp hơn.
+**Golden rule:** the right fix improves **business success and latency SLOs without weakening data safety**, never merely shrinking one CPU or queue-depth graph.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Vì sao một cluster có CPU trung bình 20% vẫn có thể bị nghẽn một queue?
-2. Một queue replica trên RabbitMQ có giới hạn đặc trưng nào về đường xử lý nóng?
-3. Tại sao tăng số consumer trên một queue chưa chắc tăng throughput?
-4. Bằng chứng nào phân biệt queue leader CPU bottleneck và disk fsync bottleneck?
-5. `iowait` cao có nghĩa nên tăng CPU hay trước tiên phải đo I/O?
-6. Khi nào `beam.smp` CPU cao đến từ connection churn/TLS thay vì routing?
-7. Vì sao cần đo CPU throttling của container dù host CPU còn rảnh?
-8. CPU publisher JVM 100% nhưng broker nhàn gợi ý điều gì?
-9. Network ingress body-only khác tổng traffic fanout/replication như thế nào?
-10. Vì sao tăng payload size trong khi giữ msg/s có thể làm NIC chạm trần?
-11. RTT và publisher chờ từng confirm đồng bộ ảnh hưởng throughput ra sao?
-12. Tín hiệu nào xác nhận network congestion ngoài số byte/s?
-13. Vì sao load balancer health check TCP không chứng minh message processing healthy?
-14. Memory alarm khác một giới hạn RAM hard cap ở điểm nào?
-15. Memory watermark mặc định thường là bao nhiêu phần RAM RabbitMQ nhận biết?
-16. Vì sao container/Kubernetes thường nên dùng absolute memory watermark?
-17. `memory_breakdown` giúp phân biệt những nhóm nguyên nhân nào?
-18. Page cache lớn khi chạy streams có luôn nghĩa broker memory leak không?
-19. `messages_unacked` cao có thể liên quan memory pressure và consumer như thế nào?
-20. Disk free còn 40% có chứng minh disk IOPS không nghẽn không?
-21. IOPS, byte throughput, `await` và fsync p99 có cùng ý nghĩa không?
-22. Vì sao `%util=100` trên NVMe không đủ kết luận storage đã đạt trần?
-23. Disk alarm khác disk IOPS bottleneck ở điểm nào?
-24. Vì sao cần đo disk của **các quorum replica nodes**, không chỉ node nhận AMQP?
-25. Metric nào từ `node_persister_metrics` phản ánh thời gian write/sync tích lũy?
-26. Tại sao `rate(messages_ready[5m])` không phải truy vấn đúng cho queue depth?
-27. Khi nào nên dùng `/metrics/detailed` thay vì thu mọi per-object metric?
-28. Vì sao consumer ACK/s thấp chưa chắc do broker chậm?
-29. `AcknowledgeMode.AUTO` của Spring khác no-ack protocol thế nào?
-30. Nếu DB pool có 20 connection và transaction chiếm 100 ms, thêm 200 listener threads có chắc đạt 2.000 msg/s không?
-31. Vì sao ACK trước business commit gây rủi ro mất event?
-32. Vì sao business commit trước ACK vẫn cần idempotent consumer?
-33. Redelivery/s rất cao nhưng success/s không tăng báo hiệu khả năng nào?
-34. Sink consumer trong test giúp chứng minh/bác bỏ giả thuyết gì?
-35. Vì sao PerfTest có thể đạt rate cao hơn application-level load test?
-36. Những yếu tố nào phải giữ cố định khi so sánh persistent vs transient hoặc classic vs quorum?
-37. Publisher confirm ACK có đồng nghĩa consumer đã commit DB chưa?
-38. Khi nào nên chọn sharding queues thay vì chỉ thêm RabbitMQ node?
-39. Vì sao tối ưu disk có thể khiến CPU hoặc network trở thành bottleneck tiếp theo?
-40. Một báo cáo root cause chất lượng cần nêu giả thuyết, phép thử, bằng chứng và rollback như thế nào?
+1. Why can a cluster at 20% average CPU still bottleneck on a single queue?
+2. What characteristic CPU limit constrains a single RabbitMQ queue replica's hot path?
+3. Why does adding consumers to one queue often fail to increase throughput?
+4. Which evidence separates a queue-leader CPU bottleneck from a disk `fsync` bottleneck?
+5. Does high `iowait` mean you should add CPU, or inspect I/O first?
+6. When can high `beam.smp` CPU come from connection churn/TLS rather than routing?
+7. Why must container CPU throttling be checked even when host CPU has spare headroom?
+8. What does 100% publisher JVM CPU alongside an idle broker suggest?
+9. How does body-only ingress network traffic differ from total fanout/replication traffic?
+10. Why can enlarging payloads at fixed msg/s saturate a NIC?
+11. How do RTT and synchronous per-message confirm waits affect throughput?
+12. Which signals confirm network congestion beyond raw bytes/s?
+13. Why does a passing TCP load-balancer health check not prove healthy message processing?
+14. How does a memory alarm differ from a hard RAM cap?
+15. What is RabbitMQ's typical default relative memory watermark?
+16. Why should containers/Kubernetes generally use an absolute memory watermark?
+17. Which memory consumers does `memory_breakdown` help distinguish?
+18. Does a large page cache during stream workloads prove a broker memory leak?
+19. How can high `messages_unacked` connect consumer behavior to memory pressure?
+20. Does 40% free disk prove disk IOPS is unbottlenecked?
+21. Do IOPS, byte throughput, `await`, and `fsync` p99 measure the same thing?
+22. Why isn't `%util=100` on NVMe sufficient to declare storage saturated?
+23. How does a disk alarm differ from a disk IOPS bottleneck?
+24. Why measure disks across **all quorum replica nodes**, not just the AMQP-facing node?
+25. Which `node_persister_metrics` counters track cumulative write/sync durations?
+26. Why is `rate(messages_ready[5m])` an invalid query for queue depth?
+27. When should you use `/metrics/detailed` instead of scraping every per-object metric?
+28. Why doesn't low consumer ACK/s automatically prove a slow broker?
+29. How does Spring `AcknowledgeMode.AUTO` differ from protocol no-ack?
+30. With a 20-connection DB pool and 100 ms transactions, can 200 listener threads achieve 2,000 msg/s?
+31. Why does ACKing before business commit risk losing events?
+32. Why does committing business work before ACK still require idempotent consumers?
+33. What does high redelivery/s with flat success/s indicate?
+34. What hypothesis does a lab sink consumer confirm or refute?
+35. Why can PerfTest achieve higher rates than an application-level load test?
+36. Which variables must stay constant when comparing persistent vs. transient or classic vs. quorum?
+37. Does a publisher confirm ACK guarantee a consumer committed to the DB?
+38. When should you shard queues instead of merely adding RabbitMQ nodes?
+39. Why can optimizing disk make CPU or network become the next bottleneck?
+40. How should a solid root-cause report present hypothesis, test, evidence, and rollback?
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring)
 - [RabbitMQ — Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus)

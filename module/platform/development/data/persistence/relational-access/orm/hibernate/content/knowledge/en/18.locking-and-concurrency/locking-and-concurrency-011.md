@@ -1,34 +1,34 @@
-# Bất biến giữa nhiều hàng và vai trò của ràng buộc cơ sở dữ liệu
+# Multi-Row Invariants and the Role of Database Constraints
 
-Một hệ thống Hibernate có thể dùng entity, transaction và locking để cập nhật dữ liệu nhất quán. Nhưng khi một quy tắc nghiệp vụ phụ thuộc vào **nhiều hàng database**, chỉ kiểm tra điều kiện trong Java rồi ghi các entity thường chưa đủ. Hai transaction đồng thời có thể cùng đọc một trạng thái hợp lệ, mỗi transaction tự thấy mình được phép ghi, rồi kết hợp lại tạo ra trạng thái vi phạm quy tắc.
+A Hibernate system can use entities, transactions, and locking to update data consistently. Yet when a business rule depends on **multiple database rows**, merely checking conditions in Java before persisting entities is usually insufficient. Two concurrent transactions can both read valid state, each conclude its write is permitted, and together produce state that violates the rule.
 
-Quy tắc phải luôn đúng của dữ liệu được gọi là **invariant (bất biến)**. Ví dụ: một email chỉ thuộc về một tài khoản; một đơn hàng phải tham chiếu khách hàng tồn tại; một ghế chỉ được đặt một lần; tổng số chỗ đã giữ không vượt sức chứa; hai lịch đặt cùng tài nguyên không được chồng lấn. **Ràng buộc cơ sở dữ liệu** như primary key, unique, foreign key, check và exclusion constraint giúp bảo vệ các quy tắc này ngay tại nơi dữ liệu được ghi, kể cả khi có nhiều request, worker, ứng dụng hoặc script SQL cùng thao tác.
+A rule that data must always satisfy is called an **invariant**. Examples: an email belongs to at most one account; an order must reference an existing customer; a seat can only be booked once; total active bookings must not exceed capacity; two bookings for the same resource must not overlap in time. **Database constraints** such as primary keys, unique constraints, foreign keys, check constraints, and exclusion constraints protect these rules right where data is written, even when multiple requests, workers, applications, or SQL scripts operate concurrently.
 
-Bài học đặt chủ đề trong Hibernate ORM và chương **Khóa và đồng thời**. Trọng tâm là hiểu ranh giới giữa kiểm tra nghiệp vụ ở application, transaction isolation/locking và constraint thực thi tại database. Cú pháp SQL nâng cao có thể khác theo DBMS; ví dụ PostgreSQL được ghi rõ khi sử dụng tính năng riêng của hệ quản trị đó.
+This lesson situates the topic within Hibernate ORM and the **Locking and Concurrency** chapter. The focus is understanding the boundary between application-level validation, transaction isolation/locking, and database-enforced constraints. Advanced SQL syntax varies by DBMS; PostgreSQL examples are explicitly noted where PostgreSQL-specific features are used.
 
-## 1. Invariant là gì và tại sao nhiều hàng làm bài toán khó hơn?
+## 1. What is an invariant, and why do multiple rows make it harder?
 
-Một invariant là điều kiện mà dữ liệu phải thỏa mãn sau mọi transaction đã commit. Nó có thể liên quan tới:
+An invariant is a condition that data must satisfy after every committed transaction. It can involve:
 
-- Một giá trị trên một hàng: số dư không âm, trạng thái thuộc tập giá trị hợp lệ.
-- Nhiều hàng trong cùng bảng: email không trùng, một ghế không có hai lượt đặt đang hoạt động.
-- Nhiều bảng: đơn hàng tham chiếu khách hàng tồn tại, mỗi chi tiết thuộc một đơn hàng.
-- Một tập dữ liệu hoặc một aggregate: tổng số chỗ đặt không vượt sức chứa, tổng phân bổ ngân sách không vượt hạn mức.
-- Một khoảng thời gian: hai lịch sử dụng cùng phòng không được chồng lấn.
+- A value on a single row: non-negative balance, status within an allowed set.
+- Multiple rows in the same table: unique emails, at most one active booking per seat.
+- Multiple tables: orders referencing existing customers, every order line belonging to an order.
+- A dataset or aggregate: total reservations not exceeding capacity, total budget allocations not exceeding a cap.
+- Time intervals: two room schedules must not overlap.
 
-Ví dụ hệ thống đặt phòng có sức chứa 10 người. Quy tắc:
+Example: a room booking system with capacity 10. Rule:
 
 ~~~text
-Số reservation đang hoạt động của một phòng <= capacity của phòng
+Active reservations for a room <= room capacity
 ~~~
 
-Nếu chỉ có một request, logic đơn giản:
+For a single request, the logic looks simple:
 
-1. Đếm reservation đang hoạt động.
-2. Nếu còn chỗ thì thêm reservation.
+1. Count active reservations.
+2. If space remains, insert a reservation.
 3. Commit.
 
-Nhưng hai request chạy cùng lúc có thể cùng nhìn thấy 9 reservation, cùng kết luận còn một chỗ và cùng thêm một hàng. Sau hai commit, số reservation là 11.
+Yet two concurrent requests can both see 9 reservations, both conclude one spot remains, and both insert a row. After both commits, the reservation count is 11.
 
 ~~~mermaid
 sequenceDiagram
@@ -37,52 +37,52 @@ sequenceDiagram
     participant B as Transaction B
     A->>DB: COUNT active reservations = 9
     B->>DB: COUNT active reservations = 9
-    A->>A: 9 < capacity 10, cho phép
-    B->>B: 9 < capacity 10, cho phép
+    A->>A: 9 < capacity 10, allowed
+    B->>B: 9 < capacity 10, allowed
     A->>DB: INSERT reservation A
     B->>DB: INSERT reservation B
     A->>DB: COMMIT
     B->>DB: COMMIT
-    Note over DB: Tổng reservation = 11, invariant bị phá vỡ
+    Note over DB: Total reservations = 11, invariant broken
 ~~~
 
-Đây là một dạng **race condition**. Mỗi transaction riêng lẻ đã chạy đúng đoạn kiểm tra của nó, nhưng việc xen kẽ các thao tác khiến kết quả tổng thể sai. Đây cũng là ví dụ gần với **write skew**: hai transaction dựa trên cùng một tập dữ liệu đọc được, rồi ghi các hàng khác nhau làm một invariant chung bị vi phạm.
+This is a **race condition**. Each transaction individually executed its check properly, yet interleaving operations broke the overall outcome. It is also close to **write skew**: two transactions rely on the same read dataset and then write different rows, violating a shared invariant.
 
-### 1.1. Kiểm tra ở Java và bảo đảm ở database có vai trò khác nhau
+### 1.1. Application checks and database guarantees play different roles
 
-| Cơ chế | Mục đích | Có bảo vệ mọi đường ghi không? |
+| Mechanism | Purpose | Protects all write paths? |
 | --- | --- | --- |
-| Validation trong service | Trả thông báo nghiệp vụ dễ hiểu, từ chối sớm | Không; chỉ bảo vệ đường đi qua service đó |
-| Hibernate mapping | Mô tả entity, association, nullability và metadata | Chỉ có hiệu lực vật lý khi schema thực thi ràng buộc tương ứng |
-| Transaction | Nhóm thao tác thành một đơn vị commit/rollback | Không tự ngăn mọi race condition |
-| Isolation/locking | Điều phối cách transaction đọc/ghi dữ liệu đồng thời | Có thể bảo vệ invariant nếu chọn đúng phạm vi và mọi writer tuân thủ |
-| Database constraint | Từ chối trạng thái dữ liệu vi phạm ngay tại DB | Có; áp dụng cho các đường ghi chịu sự quản lý của constraint |
-| Trigger/stored procedure | Thực thi logic dữ liệu ở DB khi constraint chuẩn chưa đủ | Có thể áp dụng tập trung, nhưng cần thiết kế và kiểm thử cẩn thận |
+| Service validation | Returns clear business errors, rejects early | No; protects only paths going through that service |
+| Hibernate mapping | Describes entities, associations, nullability, and metadata | Physically enforced only if the schema enforces matching constraints |
+| Transaction | Groups operations into an atomic commit/rollback unit | Does not by itself prevent all race conditions |
+| Isolation/locking | Coordinates how concurrent transactions read/write data | Can protect invariants if scope is right and all writers obey |
+| Database constraint | Rejects invalid data states right at the DB | Yes; applies to all writes governed by the constraint |
+| Trigger/stored procedure | Executes DB-side data logic when standard constraints fall short | Can centralize enforcement, yet needs careful design and testing |
 
-Thiết kế tốt thường kết hợp nhiều lớp: application kiểm tra để đưa ra phản hồi thân thiện; transaction/locking kiểm soát đồng thời; database constraint làm hàng rào cuối cho các invariant mà DB có thể biểu đạt.
+Good designs combine multiple layers: application checks provide friendly feedback; transactions/locking coordinate concurrency; database constraints act as the final barrier for invariants expressible in the DB.
 
-## 2. Phân loại invariant để chọn đúng ràng buộc
+## 2. Classifying invariants to pick the right constraint
 
-Không phải mọi quy tắc nghiệp vụ đều có thể đặt trong một `CHECK`. Trước khi viết Hibernate annotation hay SQL, hãy xác định quy tắc thuộc nhóm nào.
+Not every business rule fits inside a `CHECK`. Before writing Hibernate annotations or SQL, classify which category the rule belongs to.
 
-| Loại invariant | Ví dụ | Cơ chế database thường dùng |
+| Invariant type | Example | Typical database mechanism |
 | --- | --- | --- |
-| Định danh duy nhất | Hai tài khoản không có cùng ID | `PRIMARY KEY` |
-| Giá trị business key duy nhất | Email không trùng | `UNIQUE` hoặc unique index |
-| Tham chiếu hợp lệ | `purchase_orders.customer_id` phải tồn tại | `FOREIGN KEY` |
-| Giá trị trên một hàng hợp lệ | `quantity > 0` | `CHECK` và `NOT NULL` nếu cần |
-| Kết hợp nhiều cột duy nhất | Mỗi sản phẩm chỉ có một dòng trong mỗi kho | `UNIQUE(warehouse_id, product_id)` |
-| Không chồng lấn | Hai booking cùng phòng không giao nhau về thời gian | Exclusion constraint hoặc cơ chế locking/kiểm tra phù hợp |
-| Giới hạn tổng hợp qua nhiều hàng | Tổng reservation không vượt capacity | Khóa hàng cha, cập nhật counter nguyên tử, serializable hoặc mô hình dữ liệu khác |
-| Quy tắc liên bảng phức tạp | Parent phải có ít nhất một child | Transaction/application logic, trigger hoặc mô hình schema thích hợp |
+| Unique identity | No two accounts share an ID | `PRIMARY KEY` |
+| Unique business key | Emails cannot duplicate | `UNIQUE` or unique index |
+| Valid reference | `purchase_orders.customer_id` must exist | `FOREIGN KEY` |
+| Valid single-row value | `quantity > 0` | `CHECK` and `NOT NULL` as needed |
+| Unique multi-column combination | One row per product per warehouse | `UNIQUE(warehouse_id, product_id)` |
+| Non-overlapping ranges | Two bookings for the same room cannot overlap in time | Exclusion constraint or suitable locking/checking mechanism |
+| Aggregate limit across rows | Total reservations within capacity | Parent row lock, atomic counter update, serializable, or different data model |
+| Complex cross-table rule | Parent must have at least one child | Transaction/application logic, trigger, or appropriate schema design |
 
-**Chọn cơ chế gần với invariant nhất.** Nếu quy tắc chỉ là một cột phải dương, dùng CHECK. Nếu là unique theo hai cột, dùng unique constraint ghép. Nếu là tổng số hàng phải nhỏ hơn capacity, một CHECK trên từng reservation không thể đếm các hàng còn lại; phải thiết kế cơ chế đồng thời khác.
+**Pick the mechanism closest to the invariant.** If a rule is merely "one column must be positive," use CHECK. If two columns must be unique together, use a composite unique constraint. If total rows must stay below capacity, a row-level CHECK on each reservation cannot count other rows; another concurrency design is required.
 
-## 3. Những constraint cơ bản và ý nghĩa trong Hibernate
+## 3. Core constraints and their meaning in Hibernate
 
-### 3.1. Primary key: một định danh duy nhất
+### 3.1. Primary key: one unique identifier
 
-`PRIMARY KEY` đảm bảo mỗi hàng có một định danh duy nhất và không null. Hibernate khai báo bằng `@Id` hoặc `@EmbeddedId`:
+`PRIMARY KEY` guarantees each row has a unique, non-null identifier. Hibernate declares it with `@Id` or `@EmbeddedId`:
 
 ~~~java
 import jakarta.persistence.*;
@@ -98,11 +98,11 @@ public class Customer {
 }
 ~~~
 
-Hibernate cần primary key để quản lý entity identity trong persistence context, tạo association và cập nhật/xóa hàng. Tuy nhiên, identity map của một `Session` không thay thế primary key vật lý. Nếu database không có constraint phù hợp hoặc có đường ghi ngoài ORM, tính duy nhất vẫn phải được bảo vệ tại DB.
+Hibernate needs a primary key to manage entity identity in the persistence context, create associations, and update/delete rows. However, a `Session`'s identity map does not replace a physical primary key. If the database lacks proper constraints or accepts writes outside the ORM, uniqueness must still be enforced at the DB.
 
-### 3.2. Unique constraint: duy nhất theo một hoặc nhiều cột
+### 3.2. Unique constraint: uniqueness across one or more columns
 
-Một email không được dùng cho hai tài khoản:
+One email cannot be used by two accounts:
 
 ~~~java
 @Entity
@@ -127,14 +127,14 @@ public class Account {
 }
 ~~~
 
-Hoặc SQL migration:
+Or SQL migration:
 
 ~~~sql
 alter table accounts
 add constraint uk_accounts_email unique (email);
 ~~~
 
-Nếu unique key gồm nhiều cột:
+For multi-column unique keys:
 
 ~~~java
 @Entity
@@ -157,11 +157,11 @@ public class WarehouseStock {
 }
 ~~~
 
-Điều này bảo đảm mỗi cặp warehouse/product chỉ có tối đa một hàng. Không thể thay nó bằng code kiểu `if (repository.existsByEmail(email)) ... save()` rồi cho rằng an toàn trước hai request đồng thời.
+This guarantees at most one row per warehouse/product pair. You cannot replace this with `if (repository.existsByEmail(email)) ... save()` and assume safety against concurrent requests.
 
-**Null và UNIQUE:** cách DBMS xử lý nhiều giá trị null trong unique constraint có khác biệt giữa các hệ quản trị và có thể có tùy chọn riêng. Nếu email bắt buộc, kết hợp `NOT NULL` với `UNIQUE` thay vì dựa vào hành vi null mặc định.
+**Nulls and UNIQUE:** how DBMSs treat multiple null values inside a unique constraint varies across database engines and may have options. If email is mandatory, combine `NOT NULL` with `UNIQUE` rather than relying on default null handling.
 
-### 3.3. Foreign key: bảo đảm tham chiếu có thật
+### 3.3. Foreign key: ensuring referenced rows actually exist
 
 ~~~java
 @Entity
@@ -180,13 +180,13 @@ public class PurchaseOrder {
 }
 ~~~
 
-FK trong DB bảo đảm mỗi `customer_id` khác null phải tham chiếu hàng customer hợp lệ. `optional = false` và `nullable = false` mô tả mapping/DDL, nhưng schema đang chạy phải thực sự có constraint và cột NOT NULL. Annotation không tự sửa database legacy.
+A DB foreign key guarantees every non-null `customer_id` references a valid customer row. `optional = false` and `nullable = false` describe mapping/DDL metadata, while the live schema must actually enforce the constraint and NOT NULL column. Annotations do not automatically repair legacy databases.
 
-Foreign key không chỉ ngăn orphan reference; nó còn quy định hành vi khi xóa hoặc đổi khóa cha, tùy `ON DELETE`/`ON UPDATE` và DBMS. Hibernate cascade là cơ chế vòng đời entity ở ORM, không đồng nghĩa với FK constraint hoặc `ON DELETE CASCADE`.
+Foreign keys not only prevent orphan references; they also define behavior on parent deletion or key updates via `ON DELETE`/`ON UPDATE` per DBMS. Hibernate cascades are an ORM entity-lifecycle mechanism, not synonymous with FK constraints or `ON DELETE CASCADE`.
 
-### 3.4. Check constraint: kiểm tra điều kiện trên một hàng
+### 3.4. Check constraint: validating conditions on a single row
 
-Ví dụ quantity phải dương và discount nằm trong khoảng hợp lệ:
+For example, quantity must be positive and discount within a valid range:
 
 ~~~sql
 create table order_items (
@@ -201,7 +201,7 @@ create table order_items (
 );
 ~~~
 
-Hibernate có annotation riêng `org.hibernate.annotations.Check` trong các phiên bản hỗ trợ:
+Hibernate has a dedicated `org.hibernate.annotations.Check` annotation in supporting versions:
 
 ~~~java
 import org.hibernate.annotations.Check;
@@ -223,18 +223,18 @@ public class OrderItem {
 }
 ~~~
 
-`@Check` là Hibernate-specific, còn `CHECK` là constraint SQL. Với schema được quản lý bằng Flyway/Liquibase, nên tạo constraint bằng migration và giữ mapping nhất quán. `CHECK` thường đánh giá biểu thức trên **một hàng đang được insert/update**; nó không phải công cụ portable để chạy `COUNT(*)` qua bảng khác hoặc so tổng nhiều hàng.
+`@Check` is Hibernate-specific, whereas `CHECK` is a SQL constraint. When schemas are managed via Flyway/Liquibase, create constraints in migrations and keep mappings aligned. `CHECK` normally evaluates expressions on **the single row being inserted/updated**; it is not a portable tool to run `COUNT(*)` across other tables or sum multiple rows.
 
-Cũng cần chú ý logic ba giá trị của SQL: biểu thức CHECK thường không bị vi phạm khi kết quả là UNKNOWN do NULL, tùy quy tắc DBMS. Nếu cột bắt buộc, khai báo `NOT NULL` riêng.
+Also watch SQL's three-valued logic: CHECK expressions usually pass when evaluating to UNKNOWN due to NULL, depending on DBMS rules. If a column is required, declare `NOT NULL` explicitly.
 
-### 3.5. Exclusion constraint và index đặc thù
+### 3.5. Exclusion constraints and specialized indexes
 
-Một quy tắc “hai booking của cùng phòng không được chồng thời gian” không chỉ là kiểm tra `start_at < end_at` trên một hàng. Nó so khoảng thời gian của một hàng với nhiều hàng khác.
+A rule "two bookings for the same room must not overlap in time" is not merely checking `start_at < end_at` on one row. It compares one row's time range against many other rows.
 
-PostgreSQL có **exclusion constraint** với range operators; ví dụ khái niệm:
+PostgreSQL supports **exclusion constraints** with range operators; conceptual example:
 
 ~~~sql
--- PostgreSQL-specific; ví dụ cần extension/operator class phù hợp.
+-- PostgreSQL-specific; requires appropriate extension/operator class.
 create extension if not exists btree_gist;
 
 alter table room_bookings
@@ -246,13 +246,13 @@ exclude using gist (
 where (status = 'CONFIRMED');
 ~~~
 
-Constraint này từ chối hai hàng đã xác nhận nếu cùng `room_id` và khoảng thời gian giao nhau. Đây là tính năng PostgreSQL-specific, cần xem version, extension và kiểu cột; không thể chép nguyên SQL sang mọi DBMS.
+This constraint rejects two confirmed rows with the same `room_id` and overlapping time ranges. This is a PostgreSQL-specific feature; verify versions, extensions, and column types — you cannot copy this SQL verbatim across all DBMSs.
 
-Nếu DBMS không có exclusion constraint, cần cơ chế locking/transaction thích hợp hoặc một mô hình khác như slot table với unique key. Kiểm tra overlap trong Java đơn thuần có race condition giống bài toán capacity.
+If your DBMS lacks exclusion constraints, use suitable locking/transaction mechanisms or an alternative model like a slot table with unique keys. Checking overlaps purely in Java suffers the same race condition as the capacity problem.
 
-## 4. Tại sao check-then-act không an toàn?
+## 4. Why is check-then-act unsafe?
 
-Một đoạn service thường thấy:
+A common service pattern:
 
 ~~~java
 @Transactional
@@ -265,7 +265,7 @@ public void registerEmail(String email) {
 }
 ~~~
 
-Đoạn code dễ hiểu và hữu ích để trả lỗi sớm, nhưng không bảo đảm uniqueness khi concurrency:
+The code is readable and helpful for returning errors early, yet does not guarantee uniqueness under concurrency:
 
 ~~~mermaid
 sequenceDiagram
@@ -278,14 +278,14 @@ sequenceDiagram
     B->>DB: INSERT account(email)
     A->>DB: COMMIT
     B->>DB: COMMIT
-    Note over DB: Không có UNIQUE thì email bị trùng
+    Note over DB: Without UNIQUE, email duplicates
 ~~~
 
-Nếu DB có unique constraint, một insert thành công; insert còn lại bị từ chối. Ứng dụng có thể bắt lỗi tại transaction boundary và chuyển thành thông báo “email đã được sử dụng”.
+If the DB has a unique constraint, one insert succeeds; the other is rejected. The application can catch the failure at the transaction boundary and translate it into "email already in use."
 
-**Kiểm tra trước constraint vẫn hữu ích** vì phản hồi thân thiện và tránh thao tác vô ích. Nhưng unique constraint là thứ bảo vệ invariant khi hai request cùng đi qua bước kiểm tra.
+**Pre-constraint checks remain useful** for user-friendly feedback and avoiding wasted work. Yet the unique constraint is what enforces the invariant when two requests both pass the check.
 
-### 4.1. Phân biệt business validation và database guarantee
+### 4.1. Distinguishing business validation from database guarantees
 
 ~~~java
 @Transactional
@@ -294,7 +294,7 @@ public void registerEmail(String email) {
         throw new IllegalArgumentException("Email is required");
     }
 
-    // Kiểm tra sớm giúp thông báo rõ ràng.
+    // Early check provides clear feedback.
     if (accountRepository.existsByEmail(email)) {
         throw new EmailAlreadyUsedException(email);
     }
@@ -303,27 +303,27 @@ public void registerEmail(String email) {
 }
 ~~~
 
-Service vẫn nên validate format, normalize email theo quy tắc domain và kiểm tra quyền. DB unique constraint đảm bảo không có hai hàng vi phạm key đã định nghĩa. Cần thống nhất **chuẩn hóa**: nếu domain xem `User@Example.com` và `user@example.com` là cùng địa chỉ, constraint phải dùng biểu diễn normalized hoặc collation/index phù hợp. Unique trên raw text có thể không tương ứng với business equality.
+The service should still validate format, normalize email per domain rules, and verify authorization. The DB unique constraint ensures no two rows violate the defined key. Ensure consistent **normalization**: if the domain treats `User@Example.com` and `user@example.com` as identical, the constraint must cover the normalized representation or use an appropriate collation/expression index. A unique constraint on raw text may not match business equality.
 
-### 4.2. Khi constraint vi phạm, lỗi có thể chỉ xuất hiện ở flush/commit
+### 4.2. On constraint violations, errors may surface only at flush/commit
 
-Hibernate có thể chưa gửi `INSERT` tại lời gọi repository save/persist. SQL thường được gửi ở flush hoặc commit, dù IDENTITY hoặc thao tác cụ thể có thể buộc phát sớm. Vì vậy:
+Hibernate might not send `INSERT` at `save`/`persist`. SQL is usually sent at flush or commit, though IDENTITY generators or specific operations can force earlier execution. Therefore:
 
 ~~~java
 try {
     service.registerEmail(email);
 } catch (DataIntegrityViolationException ex) {
-    // Xử lý ở phía ngoài transaction boundary phù hợp.
+    // Handle outside the appropriate transaction boundary.
 }
 ~~~
 
-Cách catch thực tế phụ thuộc Spring transaction proxy và repository. Không nuốt constraint exception bên trong transaction rồi tiếp tục dùng cùng persistence context; sau lỗi ghi, transaction có thể rollback-only và Session không nên tái sử dụng.
+Actual catching depends on Spring transaction proxies and repositories. Never swallow a constraint exception inside a transaction and keep using the same persistence context; after a write failure, the transaction may be rollback-only and the Session should not be reused.
 
-## 5. Invariant nhiều hàng: tổng reservation không vượt capacity
+## 5. Multi-row invariant: total reservations within capacity
 
-Đây là ví dụ điển hình mà CHECK đơn giản không đủ.
+This is a classic case where a simple CHECK is insufficient.
 
-### 5.1. Mô hình bảng
+### 5.1. Table model
 
 ~~~sql
 create table rooms (
@@ -345,9 +345,9 @@ create table reservations (
 );
 ~~~
 
-CHECK trên `rooms` bảo đảm `reserved_count` không vượt `capacity` **trên hàng rooms đó**. Nó không chứng minh `reserved_count` bằng số reservation thực tế. Đó là một invariant liên bảng cần quy trình cập nhật đồng bộ, trigger hoặc một mô hình khác.
+CHECK on `rooms` ensures `reserved_count` never exceeds `capacity` **on that rooms row**. It does not prove `reserved_count` equals the actual reservation count. That cross-table invariant requires synchronized update procedures, triggers, or another model.
 
-Nếu mỗi request chỉ chạy:
+If every request only runs:
 
 ~~~sql
 select count(*)
@@ -356,11 +356,11 @@ where room_id = :roomId
   and status = 'ACTIVE';
 ~~~
 
-rồi insert nếu count nhỏ hơn capacity, hai transaction vẫn có thể cùng thấy một chỗ cuối. Phải **tuần tự hóa hoặc nguyên tử hóa** thao tác kiểm tra và chiếm chỗ.
+and then inserts if count is below capacity, two transactions can still both observe the last open spot. Checking and claiming a spot must be **serialized or made atomic**.
 
-### 5.2. Cách A: khóa hàng cha rồi kiểm tra và ghi
+### 5.2. Approach A: lock the parent row before checking and writing
 
-Trong Hibernate/JPA, có thể khóa row `Room` bằng pessimistic write lock:
+In Hibernate/JPA, you can lock the `Room` row with a pessimistic write lock:
 
 ~~~java
 import jakarta.persistence.LockModeType;
@@ -398,23 +398,23 @@ public void reserve(long roomId, String guestName) {
 }
 ~~~
 
-`Room`, `Reservation`, enum và exception là các kiểu domain minh họa. Import transaction annotation trong dự án Spring thường là `org.springframework.transaction.annotation.Transactional`; ví dụ dùng annotation JTA ở trên chỉ nhằm nhấn mạnh transaction boundary và cần chọn đúng API theo runtime.
+`Room`, `Reservation`, enum, and exception are illustrative domain types. Spring projects usually import `org.springframework.transaction.annotation.Transactional`; the JTA annotation import above is just to highlight transaction boundaries — pick the exact API matching your runtime.
 
-Ý tưởng:
+Idea:
 
-1. Mỗi request khóa cùng hàng `rooms(id)`.
-2. Transaction thứ hai phải chờ transaction thứ nhất nhả lock.
-3. Transaction đầu đếm và insert reservation rồi commit.
-4. Transaction sau mới lấy được lock, sau đó đọc trạng thái đã commit và đếm lại.
-5. Nếu capacity đã đầy, request sau từ chối.
+1. Every request locks the same `rooms(id)` row.
+2. The second transaction must wait until the first releases the lock.
+3. The first transaction counts, inserts the reservation, and commits.
+4. Only then does the second acquire the lock, read committed state, and recount.
+5. If capacity is full, the second request rejects.
 
-**Điều kiện quan trọng:** tất cả đường ghi reservation phải tuân thủ quy ước khóa cùng hàng cha **trước khi** đếm/ghi. Nếu một batch job hoặc ứng dụng khác insert trực tiếp mà không khóa room, invariant vẫn có thể bị phá. Khóa parent row là một **protocol đồng thời ở application**, không tự tạo ra constraint tổng hợp tại DB.
+**Critical condition:** all reservation write paths must follow the convention of locking the same parent row **before** counting/writing. If a batch job or another app inserts directly without locking the room, the invariant can still be broken. Locking a parent row is an **application-level concurrency protocol**, not an automatic DB-level aggregate constraint.
 
-Với thao tác khóa nhiều phòng, nên lấy khóa theo thứ tự ID nhất quán để giảm deadlock. Lock timeout/deadlock phải được xử lý bằng transaction mới và retry có giới hạn nếu nghiệp vụ cho phép.
+When locking multiple rooms, acquire locks in consistent ID order to reduce deadlocks. Handle lock timeouts/deadlocks via fresh transactions and bounded retries if business rules allow.
 
-### 5.3. Cách B: optimistic locking trên hàng aggregate
+### 5.3. Approach B: optimistic locking on the aggregate row
 
-Một lựa chọn là giữ counter trên `Room` và dùng `@Version`:
+Another option is holding a counter on `Room` and using `@Version`:
 
 ~~~java
 @Entity
@@ -448,7 +448,7 @@ public class Room {
 }
 ~~~
 
-Trong transaction:
+Inside the transaction:
 
 ~~~java
 @Transactional
@@ -464,15 +464,15 @@ public void reserve(long roomId, String guestName) {
 }
 ~~~
 
-Hai transaction cùng tải `Room` version 4 và cùng tăng counter từ 9 lên 10. Khi commit, cả hai cố cập nhật cùng row với điều kiện version cũ. Một transaction cập nhật thành công và tăng version; transaction còn lại không còn hàng khớp version cũ và gặp optimistic-lock conflict. Toàn bộ transaction thất bại phải rollback, bao gồm reservation insert của nó.
+Two transactions both load `Room` version 4 and increment the counter from 9 to 10. On commit, both attempt to update the same row with the old version predicate. One succeeds and increments version; the other matches zero rows and hits an optimistic-lock conflict. The entire failed transaction must roll back, including its reservation insert.
 
-Cách này yêu cầu **mọi thao tác làm thay đổi số reservation đều cập nhật cùng hàng Room** và version. Nếu chỉ đếm child rows mà không dirty parent, `@Version` trên Room không bảo vệ được invariant.
+This approach requires **every operation changing reservation counts to update the same Room row** and version. Simply counting child rows without dirtying the parent means `@Version` on Room cannot protect the invariant.
 
-Sau optimistic-lock conflict, nếu retry được, phải mở transaction mới, tải Room/version mới và tính lại điều kiện. Không retry bằng entity/context đã thất bại.
+After an optimistic-lock conflict, if retrying is permitted, open a new transaction, reload Room/version, and re-check conditions. Never retry using the failed entity/context.
 
-### 5.4. Cách C: cập nhật có điều kiện nguyên tử
+### 5.4. Approach C: atomic conditional update
 
-Một câu SQL có thể kết hợp kiểm tra capacity với cập nhật counter:
+A single SQL statement can combine the capacity check with the counter update:
 
 ~~~sql
 update rooms
@@ -482,25 +482,25 @@ where id = :roomId
   and reserved_count < capacity;
 ~~~
 
-Nếu số hàng cập nhật là 1, đã chiếm được một chỗ; nếu là 0, phòng không tồn tại hoặc đã đầy. Câu UPDATE là một thao tác nguyên tử ở DBMS: hai request không thể cùng thành công trên một giá trị counter cuối cùng nếu điều kiện đã hết chỗ.
+If the updated row count is 1, a spot was claimed; if 0, the room does not exist or is full. The UPDATE is atomic in the DBMS: two requests cannot both succeed on the last spot once capacity is reached.
 
-Sau đó insert reservation trong **cùng transaction**:
+Then insert the reservation in the **same transaction**:
 
 ~~~text
 BEGIN
   UPDATE rooms ... WHERE reserved_count < capacity
-  nếu updateCount != 1: báo hết chỗ
+  if updateCount != 1: report room full
   INSERT reservations(...)
 COMMIT
 ~~~
 
-Nếu insert child thất bại, rollback sẽ hoàn tác cả việc tăng counter. Nếu dùng bulk/native update trong một Hibernate persistence context đã load Room, entity Room có thể giữ counter/version cũ vì bulk DML không tự đồng bộ state managed. Cần flush trước thao tác và clear/refresh hoặc tránh giữ entity stale trong context, theo cách tích hợp cụ thể.
+If the child insert fails, rollback also undoes the counter increment. If running bulk/native updates inside a Hibernate persistence context that already loaded Room, the Room entity may hold stale counter/version values because bulk DML does not auto-sync managed state. Flush before the statement and clear/refresh or avoid holding stale entities in the context, per your integration design.
 
-Counter này vẫn cần invariant phụ: `reserved_count` phải bằng số reservation active. Đảm bảo nó bằng cách cho mọi create/cancel/reactivate đi qua cùng transaction protocol, hoặc thực thi bằng trigger/stored procedure phù hợp. Nếu các đường ghi ngoài ứng dụng không thể tuân thủ, hãy cân nhắc mô hình slot/constraint thay thế.
+This counter still has a secondary invariant: `reserved_count` must match active reservation rows. Enforce this by routing all create/cancel/reactivate operations through the same transaction protocol, or using appropriate triggers/stored procedures. If non-application write paths cannot comply, consider a slot/constraint model instead.
 
-### 5.5. Cách D: biểu diễn chỗ ngồi thành từng slot có unique key
+### 5.5. Approach D: modeling seats as individual slots with unique keys
 
-Nếu phòng có 10 ghế đánh số từ 1 đến 10, có thể tạo 10 slot rows:
+If a room has 10 numbered seats from 1 to 10, you can pre-create 10 slot rows:
 
 ~~~sql
 create table room_slots (
@@ -511,7 +511,7 @@ create table room_slots (
 );
 ~~~
 
-Một slot chỉ có một hàng cho mỗi cặp room/seat. Hai request cùng chiếm ghế số 5 không thể tạo hai slot row có cùng PK. Nếu cập nhật `reservation_id` từ null, có thể dùng câu lệnh có điều kiện:
+Only one slot row exists per room/seat pair. Two requests claiming seat 5 cannot create two slot rows with the same PK. When updating `reservation_id` from null, a conditional statement can be used:
 
 ~~~sql
 update room_slots
@@ -521,76 +521,76 @@ where room_id = :roomId
   and reservation_id is null;
 ~~~
 
-Chỉ một transaction có thể cập nhật slot còn trống thành công. Đây là cách **mô hình hóa invariant bằng cấu trúc dữ liệu**, thay vì đếm một tập hàng. Nó phù hợp khi domain thật sự có slot/tài nguyên rời rạc; không phải mọi capacity dạng số đều nên chuyển thành hàng slot.
+Only one transaction can successfully update the open slot. This **models the invariant via data structure**, rather than counting a row set. It fits when the domain genuinely has discrete slots/resources; not every numeric capacity should be converted into slot rows.
 
-## 6. Vì sao @Version trên một entity không tự bảo vệ mọi invariant?
+## 6. Why doesn't `@Version` on one entity protect every invariant?
 
-`@Version` hỗ trợ optimistic locking cho **hàng/entity được version hóa**. Nó không tự hiểu mọi quy tắc aggregate.
+`@Version` supports optimistic locking for **the versioned row/entity**. It does not automatically enforce all aggregate rules.
 
-Ví dụ, một phòng có 10 reservation và hai transaction thêm hai reservation khác nhau. Nếu mỗi transaction chỉ insert một `Reservation` và không cập nhật `Room`, cả hai có thể commit vì không đụng cùng row/version.
+For instance, a room has capacity 10 and two transactions add two separate reservations. If each transaction only inserts a `Reservation` without updating `Room`, both can commit because neither touches the same row/version.
 
 ~~~text
 Room#7 (capacity=10, version=4)
-Reservations active = 9
+Active reservations = 9
 
-Tx A: đọc count=9, insert Reservation#A
-Tx B: đọc count=9, insert Reservation#B
+Tx A: reads count=9, inserts Reservation#A
+Tx B: reads count=9, inserts Reservation#B
 
-Hai transaction ghi hai row Reservation khác nhau.
-Không có update Room => Room.version không đổi.
+Two transactions write two different Reservation rows.
+No Room update => Room.version stays unchanged.
 ~~~
 
-**Version chỉ có tác dụng khi các thao tác cạnh tranh thực sự cập nhật/kiểm tra cùng entity version.** Nếu invariant liên quan tới một aggregate root, có thể buộc mọi thay đổi child đi qua cập nhật root/counter hoặc khóa root. Đây là một quy ước kiến trúc cần áp dụng thống nhất.
+**Version works only when contending operations actually update/check the same entity version.** For an invariant tied to an aggregate root, you can force all child edits through a root/counter update or root lock. This is an architectural convention that must be applied uniformly.
 
-### 6.1. Khi nào optimistic locking đủ?
+### 6.1. When is optimistic locking enough?
 
-- Tất cả thay đổi liên quan đều cập nhật cùng row version.
-- Transaction xử lý conflict bằng cách rollback và tải lại trạng thái.
-- Không có đường ghi ngoài ORM bỏ qua version.
-- Invariant có thể được biểu diễn qua trạng thái aggregate đã tải và cập nhật.
+- All relevant changes update the same versioned row.
+- Transactions handle conflicts by rolling back and reloading state.
+- No non-ORM write path bypasses version.
+- The invariant can be expressed via the loaded and updated aggregate state.
 
-### 6.2. Khi nào cần constraint DB hoặc isolation mạnh hơn?
+### 6.2. When are DB constraints or stronger isolation needed?
 
-- Có nhiều ứng dụng/script cùng ghi.
-- Quy tắc unique/foreign key có thể diễn đạt bằng constraint.
-- Invariant phụ thuộc nhiều row nhưng không có aggregate root chung để version hóa.
-- Có nguy cơ write skew dù mỗi transaction cập nhật các row riêng.
-- Cần bảo vệ ngay cả khi application code bị lỗi.
+- Multiple applications/scripts write concurrently.
+- Unique/foreign-key rules can be expressed via constraints.
+- Invariants span multiple rows with no shared aggregate root to version.
+- Write skew is possible even though each transaction updates separate rows.
+- Protection is needed even when application code has bugs.
 
-## 7. Isolation level, write skew và phantom rows
+## 7. Isolation levels, write skew, and phantom rows
 
-Transaction isolation quyết định những thay đổi nào một transaction có thể quan sát từ transaction khác. Mức isolation mạnh hơn có thể ngăn một số anomalies nhưng không phải mọi DBMS triển khai giống nhau.
+Transaction isolation defines which changes a transaction can observe from others. Stronger levels prevent certain anomalies, though not every DBMS implements them identically.
 
-| Isolation level (tên phổ biến) | Khái niệm khái quát | Lưu ý |
+| Isolation level (common name) | High-level concept | Notes |
 | --- | --- | --- |
-| READ UNCOMMITTED | Có thể cho phép dirty read trong hệ quản trị hỗ trợ | Nhiều DBMS không triển khai đúng theo nghĩa này hoặc dùng cách khác |
-| READ COMMITTED | Mỗi statement đọc dữ liệu đã commit theo quy tắc DBMS | Hai statement trong một transaction có thể thấy snapshot khác nhau |
-| REPEATABLE READ | Bảo vệ tính lặp lại của các lần đọc theo semantics DBMS | Không phải mọi implementation đều ngăn phantom/write skew |
-| SERIALIZABLE | DBMS cố đảm bảo kết quả tương đương một thứ tự tuần tự | Có thể abort transaction; application phải xử lý serialization failure/retry |
+| READ UNCOMMITTED | May permit dirty reads in supporting engines | Many DBMSs do not implement it literally or behave differently |
+| READ COMMITTED | Each statement reads committed data per DBMS rules | Two statements in one transaction can see different snapshots |
+| REPEATABLE READ | Preserves repeatability of reads per DBMS semantics | Not every implementation prevents phantoms/write skew |
+| SERIALIZABLE | DBMS aims for equivalence to a serial schedule | May abort transactions; application must handle serialization failures/retries |
 
 ### 7.1. Write skew
 
-Một phòng có quy tắc ít nhất một bác sĩ phải trực. Hai bác sĩ A và B đang trực; mỗi transaction đọc thấy có hai người. Transaction A tắt lịch trực của A, transaction B tắt lịch trực của B. Hai transaction cập nhật **hai hàng khác nhau**, nên một optimistic version trên từng bác sĩ không phát hiện xung đột. Kết quả không còn ai trực.
+A ward has a rule that at least one doctor must be on call. Doctors A and B are both on call; each transaction reads two doctors active. Transaction A turns off A's shift; transaction B turns off B's shift. The two transactions update **two different rows**, so optimistic versions on individual doctors detect no conflict. The result leaves zero doctors on call.
 
-Đây là ví dụ write skew. Có thể giải quyết bằng cách:
+This is write skew. It can be solved by:
 
-- Đặt invariant ở một hàng aggregate/root chung và version/lock hàng đó.
-- Dùng khóa phạm vi phù hợp trước khi đọc/ghi.
-- Dùng SERIALIZABLE nếu DBMS/driver hỗ trợ semantics cần thiết, rồi xử lý transaction bị abort.
-- Mô hình hóa trạng thái để dùng constraint unique/check phù hợp.
-- Dùng stored procedure/trigger nếu invariant cần được thực thi tập trung tại DB.
+- Placing the invariant on a shared aggregate/root row and versioning/locking that row.
+- Using appropriate range locks before reading/writing.
+- Using SERIALIZABLE if the DBMS/driver supports required semantics, and handling aborted transactions.
+- Modeling state so unique/check constraints enforce it.
+- Using stored procedures/triggers if the invariant must be enforced centrally in the DB.
 
-Không chọn SERIALIZABLE chỉ vì tên nghe “an toàn nhất”; cần xem lock contention, retry rate, query plan và khả năng triển khai của DBMS. Một transaction SERIALIZABLE vẫn có thể thất bại và cần được chạy lại từ đầu với transaction mới.
+Never pick SERIALIZABLE merely because its name sounds "safest"; evaluate lock contention, retry rates, query plans, and DBMS implementation details. A SERIALIZABLE transaction can still fail and require restarting from scratch in a fresh transaction.
 
 ### 7.2. Phantom rows
 
-Một transaction đếm các reservation active. Transaction khác chèn một hàng mới phù hợp điều kiện. Hàng mới là **phantom** đối với tập kết quả của truy vấn ban đầu.
+One transaction counts active reservations. Another inserts a new matching row. The new row is a **phantom** relative to the first query's result set.
 
-Locking một row reservation hiện có không nhất thiết ngăn insert thêm một row mới. Cần khóa một parent row chung, dùng range/predicate locking nếu DBMS hỗ trợ, SERIALIZABLE, constraint hoặc mô hình khác. Không giả định `PESSIMISTIC_WRITE` trên một entity bất kỳ tự khóa mọi hàng tương lai thỏa điều kiện truy vấn.
+Locking an existing reservation row does not necessarily prevent inserting a new row. You need to lock a shared parent row, use DBMS-supported range/predicate locking, SERIALIZABLE, constraints, or another model. Never assume `PESSIMISTIC_WRITE` on an arbitrary entity locks all future rows matching a query predicate.
 
-## 8. Pessimistic locking trong Hibernate/JPA
+## 8. Pessimistic locking in Hibernate/JPA
 
-JPA cung cấp `LockModeType.PESSIMISTIC_READ` và `PESSIMISTIC_WRITE`. Hibernate chuyển chúng thành locking phù hợp dialect/DBMS, thường dùng SQL như `SELECT ... FOR UPDATE` khi được hỗ trợ.
+JPA offers `LockModeType.PESSIMISTIC_READ` and `PESSIMISTIC_WRITE`. Hibernate translates them into dialect/DBMS-appropriate locking, typically using SQL like `SELECT ... FOR UPDATE` when supported.
 
 ~~~java
 Room room = entityManager.find(
@@ -600,25 +600,25 @@ Room room = entityManager.find(
 );
 ~~~
 
-Lock được giữ theo transaction và DBMS quyết định chính sách blocking/timeout. Nó hữu ích khi nhiều transaction cần đồng bộ qua cùng hàng guard.
+The lock is held per transaction and the DBMS determines blocking/timeout policies. It is useful when multiple transactions must synchronize through a shared guard row.
 
-### 8.1. Lock một hàng không đồng nghĩa lock toàn bộ invariant
+### 8.1. Locking one row does not lock the entire invariant
 
-Nếu invariant là “không có hai booking trùng khoảng thời gian”, lock một booking hiện có có thể không chặn một booking mới cùng khoảng. Nếu không có hàng guard chung, hai transaction vẫn có thể cùng thấy không có booking xung đột.
+If the invariant is "no two bookings with overlapping time intervals," locking an existing booking might not block a new booking for the same interval. Without a shared guard row, two transactions can both see zero conflicting bookings.
 
-Có thể khóa hàng resource/room trước khi kiểm tra overlap, và bắt buộc tất cả thao tác booking dùng cùng protocol. Hoặc dùng exclusion constraint/serializable phù hợp DBMS. Chọn cách dựa trên khả năng kiểm soát mọi writer.
+You can lock the resource/room row before checking overlaps and require all booking operations to obey the same protocol. Or use exclusion constraints/serializable depending on the DBMS. Choose based on how thoroughly you control all writers.
 
-### 8.2. Lock timeout và deadlock
+### 8.2. Lock timeouts and deadlocks
 
-Khi lock không lấy được trong thời hạn, Hibernate/JPA có thể báo lock timeout hoặc exception liên quan; deadlock do DBMS phát hiện cũng có thể làm transaction thất bại. Sau lỗi transaction, rollback và bỏ persistence context bị ảnh hưởng. Nếu retry, dùng transaction mới, backoff và giới hạn số lần thử.
+When a lock cannot be acquired within the deadline, Hibernate/JPA can raise a lock timeout or related exception; DBMS-detected deadlocks can also abort transactions. After a transaction failure, roll back and discard the affected persistence context. If retrying, use a new transaction, backoff, and bounded attempts.
 
-Nếu một thao tác khóa nhiều hàng, giữ thứ tự lock nhất quán (ví dụ tăng dần theo ID) giúp giảm deadlock. Transaction nên ngắn; không chờ người dùng hoặc gọi HTTP bên ngoài trong lúc giữ DB lock nếu không cần.
+If an operation locks multiple rows, keeping a consistent lock order (e.g., ascending ID) reduces deadlocks. Keep transactions short; avoid waiting on users or calling external HTTP services while holding DB locks whenever unnecessary.
 
-## 9. Các constraint ghép và invariant nghiệp vụ
+## 9. Composite constraints and business invariants
 
-### 9.1. Unique ghép
+### 9.1. Composite unique constraints
 
-Mỗi sản phẩm chỉ có một hàng tồn kho trong mỗi kho:
+Each product has at most one inventory row per warehouse:
 
 ~~~sql
 alter table warehouse_stock
@@ -626,11 +626,11 @@ add constraint uk_stock_warehouse_product
 unique (warehouse_id, product_id);
 ~~~
 
-Đây là cách bảo vệ tự nhiên cho invariant “một cặp khóa chỉ có một hàng”. Trong Hibernate, dùng `@Table(uniqueConstraints = ...)` để mô tả DDL nếu schema do Hibernate tạo; production migration nên là nguồn sự thật của schema.
+This naturally enforces the invariant "at most one row per key pair." In Hibernate, use `@Table(uniqueConstraints = ...)` for DDL generation if Hibernate creates schemas; production migrations should remain the schema source of truth.
 
-### 9.2. Unique có điều kiện (partial/filtered unique index)
+### 9.2. Conditional unique indexes (partial/filtered unique indexes)
 
-Một người dùng chỉ có một phiên đăng nhập đang hoạt động cho mỗi thiết bị:
+A user has at most one active login session per device:
 
 ~~~sql
 -- PostgreSQL-specific partial unique index.
@@ -639,90 +639,90 @@ on device_sessions(user_id, device_id)
 where status = 'ACTIVE';
 ~~~
 
-Index này chỉ áp dụng cho hàng có status ACTIVE. SQL Server có filtered index và các DBMS khác có cách riêng; đây không phải cú pháp JPA portable. Annotation `@UniqueConstraint` thông thường không biểu diễn predicate partial index. Tạo bằng migration và kiểm tra đúng DBMS.
+This index applies only to rows with status ACTIVE. SQL Server has filtered indexes and other DBMSs have their own mechanisms; this is not portable JPA syntax. Ordinary `@UniqueConstraint` annotations cannot express partial index predicates. Create via migrations and test on the target DBMS.
 
-### 9.3. No-overlap constraint
+### 9.3. No-overlap constraints
 
-Với lịch đặt phòng, một CHECK `start_at < end_at` chỉ kiểm tra mỗi khoảng tự hợp lệ. Nó không bảo đảm khoảng này không chồng khoảng của một hàng khác. Cần exclusion constraint, khóa resource row trước khi tìm khoảng xung đột, hoặc cơ chế SERIALIZABLE/predicate locking theo DBMS.
+For room schedules, `CHECK(start_at < end_at)` only validates each interval individually. It does not ensure intervals do not overlap other rows. You need an exclusion constraint, locking a resource row before overlap queries, or DBMS-supported SERIALIZABLE/predicate locking.
 
-### 9.4. Tổng tiền đơn hàng và các dòng chi tiết
+### 9.4. Order totals and line items
 
-Invariant “order.total = sum(order_items.line_total)” trải qua nhiều hàng/bảng. Một CHECK trên `orders.total` không thể đơn giản truy vấn bảng child trong SQL chuẩn. Một số phương án:
+The invariant `order.total = sum(order_items.line_total)` spans multiple rows/tables. A `CHECK` on `orders.total` cannot simply query the child table in standard SQL. Options:
 
-- Tính tổng ở application khi thay đổi line items và cập nhật `orders.total` trong cùng transaction.
-- Dùng trigger/stored procedure để đồng bộ tổng tại DB nếu cần mọi writer đều tuân thủ.
-- Không lưu tổng, mà tính bằng query khi đọc nếu chi phí phù hợp.
-- Dùng materialized/derived data có quy trình refresh và reconciliation.
-- Dùng aggregate root lock/version để tuần tự hóa thay đổi line items.
+- Compute total in the application when line items change and update `orders.total` inside the same transaction.
+- Use triggers/stored procedures to keep totals synced at the DB if all writers must obey.
+- Do not store total; compute via query at read time if performance allows.
+- Use materialized/derived data with refresh and reconciliation processes.
+- Use aggregate root lock/version to serialize line-item edits.
 
-Nếu giữ tổng được tính sẵn, phải bảo đảm mọi thao tác thêm, sửa, xóa item đều cập nhật tổng trong cùng transaction. Một batch import bypass service có thể khiến tổng sai nếu không có constraint/trigger khác bảo vệ.
+If storing a precomputed total, ensure every add, edit, and delete of items updates the total in the same transaction. A batch import bypassing the service can cause totals to drift without DB-side protection.
 
-## 10. Constraint được khai báo trong Hibernate có bảo đảm database đã có chưa?
+## 10. Does declaring constraints in Hibernate guarantee the database has them?
 
-Không nhất thiết. Cần phân biệt **mapping metadata**, **DDL generation** và **schema thật đang chạy**.
+Not necessarily. Distinguish **mapping metadata**, **DDL generation**, and **the live schema**.
 
-| Khai báo | Ý nghĩa mapping/DDL | Điều phải kiểm tra |
+| Declaration | Mapping/DDL meaning | What must be verified |
 | --- | --- | --- |
-| `@Column(nullable = false)` | Mô tả cột không null | Cột thật có NOT NULL không? |
-| `@Column(unique = true)` | Gợi ý unique constraint đơn cột cho schema generation | Constraint/index thật có tồn tại và hợp với normalization không? |
-| `@Table(uniqueConstraints = ...)` | Mô tả unique constraint nhiều cột cho DDL | Migration đã tạo đúng thứ tự/cột/tên chưa? |
-| `@JoinColumn(foreignKey = ...)` | Mô tả FK khi tạo schema | DB thật có FK đang enabled/validated không? |
-| Hibernate `@Check` | Mô tả check constraint trong schema generation | Migration và DBMS có thực thi biểu thức tương ứng không? |
-| `@Version` | ORM optimistic locking metadata | Mọi đường ghi có tôn trọng version không? Bulk/native SQL có bypass không? |
+| `@Column(nullable = false)` | Describes non-null column | Does the real column have NOT NULL? |
+| `@Column(unique = true)` | Suggests single-column unique constraint for schema generation | Does the real constraint/index exist and match normalization? |
+| `@Table(uniqueConstraints = ...)` | Describes multi-column unique constraint for DDL | Did migrations create exact column order/names? |
+| `@JoinColumn(foreignKey = ...)` | Describes FK for schema creation | Does the real DB have the FK enabled/validated? |
+| Hibernate `@Check` | Describes check constraint in schema generation | Do migrations and DBMS enforce the matching expression? |
+| `@Version` | ORM optimistic locking metadata | Do all write paths respect version? Do bulk/native SQL bypass it? |
 
-Nếu dùng Flyway/Liquibase, migration là nơi quản lý schema. Thêm annotation trong entity không tự thay đổi một database production đã tồn tại, trừ khi có quy trình schema update tương ứng và được phép chạy. Không nên dựa vào `hbm2ddl.auto=update` để thay thế migration phức tạp.
+When using Flyway/Liquibase, migrations own the schema. Adding annotations to entities does not automatically modify an existing production database unless a matching schema update runs and is permitted. Do not rely on `hbm2ddl.auto=update` in place of complex migrations.
 
-### 10.1. Constraint có thể chưa được validate
+### 10.1. Constraints can exist in an unvalidated state
 
-Một số DBMS hỗ trợ tạo constraint ở trạng thái chưa validate dữ liệu cũ rồi xác thực sau; cách làm và semantics khác nhau. Ví dụ PostgreSQL có `NOT VALID` cho một số constraint như FK/CHECK, sau đó `VALIDATE CONSTRAINT`. Việc constraint chưa validate không có nghĩa dữ liệu cũ đã hợp lệ; cần theo dõi migration và trạng thái constraint rõ ràng.
+Some DBMSs allow creating constraints without validating legacy data upfront and validating later; syntax and semantics vary. For example, PostgreSQL supports `NOT VALID` on constraints like FK/CHECK, followed by `VALIDATE CONSTRAINT`. An unvalidated constraint does not prove old data is clean; track migrations and constraint validation status explicitly.
 
-## 11. Xử lý constraint violation trong Hibernate
+## 11. Handling constraint violations in Hibernate
 
-Một câu lệnh persist có thể chưa gửi SQL ngay. Constraint violation có thể xuất hiện khi:
+A `persist` call may not emit SQL immediately. Constraint violations can surface when:
 
-- Hibernate phát insert/update sớm để lấy generated ID.
-- `flush()` được gọi tường minh.
-- Query cần auto-flush theo flush mode.
-- Transaction commit kích hoạt flush.
+- Hibernate emits early insert/update to fetch generated IDs.
+- `flush()` is called explicitly.
+- A query triggers auto-flush per flush mode.
+- Transaction commit triggers flush.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
 public void createAccount(String email) {
     Account account = new Account(email);
     entityManager.persist(account);
-    // Lỗi UNIQUE có thể phát sinh khi flush/commit sau đó.
+    // UNIQUE error may occur later at flush/commit.
 }
 ~~~
 
-Nếu muốn biết lỗi ở phạm vi service khi phát triển hoặc cần trả kết quả ngay, có thể gọi `entityManager.flush()` một cách có chủ đích; nhưng nó **không commit transaction**. Constraint vẫn được database kiểm tra.
+If you need to catch errors at the service boundary or return errors immediately, you can intentionally call `entityManager.flush()`, though **it does not commit the transaction**. Constraints are still checked by the database.
 
-Sau khi DB từ chối SQL/flush, transaction có thể rollback-only/aborted và Session không còn thích hợp để tái sử dụng. Để xử lý:
+Once the DB rejects SQL/flush, the transaction may be rollback-only/aborted and the Session unfit for reuse. To handle:
 
-1. Để transaction kết thúc bằng rollback.
-2. Đóng/bỏ persistence context bị ảnh hưởng theo transaction management.
-3. Phân loại constraint theo tên, SQLState/vendor code hoặc cause chain.
-4. Chuyển lỗi sang thông báo nghiệp vụ phù hợp (ví dụ email đã tồn tại) nếu đó là kết quả dự kiến.
-5. Nếu retry có ý nghĩa, bắt đầu transaction và persistence context mới, tải lại dữ liệu và tính lại điều kiện.
+1. Let the transaction end with rollback.
+2. Close/discard the affected persistence context per transaction management.
+3. Classify the constraint by name, SQLState/vendor code, or cause chain.
+4. Translate into an appropriate business message (e.g., email already exists) if it is an expected outcome.
+5. If a retry makes sense, start a new transaction and persistence context, reload data, and recompute conditions.
 
-**Không nuốt constraint exception rồi tiếp tục ghi các entity khác trong cùng transaction/session** như thể row lỗi đã bị bỏ khỏi action queue.
+**Never swallow a constraint exception and keep writing other entities inside the same transaction/session** as if the failing row vanished from the action queue.
 
-### 11.1. Đừng dùng exception message làm hợp đồng
+### 11.1. Do not use exception message strings as contracts
 
-Một `ConstraintViolationException` có thể đại diện cho FK, UNIQUE, CHECK hoặc NOT NULL. Spring có thể chuyển thành `DataIntegrityViolationException`; JPA/Hibernate có thể bọc trong `PersistenceException` và `SQLException`. Tên exception và message phụ thuộc integration/driver/DBMS.
+A `ConstraintViolationException` can represent FK, UNIQUE, CHECK, or NOT NULL. Spring may wrap it in `DataIntegrityViolationException`; JPA/Hibernate may wrap it in `PersistenceException` and `SQLException`. Exception classes and messages vary by integration/driver/DBMS.
 
-Nếu cần phân loại, đặt tên constraint ổn định trong migration và xem cause chain/SQLState. Không trả tên bảng nội bộ hoặc SQL đầy đủ cho client.
+To classify reliably, give constraints stable names in migrations and inspect cause chains/SQLStates. Never expose internal table names or full SQL to clients.
 
-### 11.2. Phân biệt DB constraint với Bean Validation
+### 11.2. Distinguish DB constraints from Bean Validation
 
-`jakarta.validation.ConstraintViolationException` từ Bean Validation (ví dụ `@NotNull`, `@Size`) là lỗi kiểm tra object ở tầng Java. `org.hibernate.exception.ConstraintViolationException` là lỗi constraint database/JDBC được Hibernate chuyển đổi. Hai loại khác nguồn và thời điểm.
+`jakarta.validation.ConstraintViolationException` from Bean Validation (e.g., `@NotNull`, `@Size`) is a Java-layer object validation error. `org.hibernate.exception.ConstraintViolationException` is a database/JDBC constraint error translated by Hibernate. They differ in origin and timing.
 
-Bean Validation giúp phản hồi sớm; database constraint bảo vệ dữ liệu trước race condition và writer khác. Không dùng một loại để thay thế loại còn lại.
+Bean Validation gives early feedback; database constraints protect data from race conditions and external writers. Never use one to replace the other.
 
-## 12. Transaction và constraint: ai chịu trách nhiệm điều gì?
+## 12. Transactions and constraints: who is responsible for what?
 
-Một invariant nên được bảo vệ trong một transaction có ranh giới rõ. Ví dụ chuyển tiền giữa hai tài khoản:
+An invariant should be protected within a clearly bounded transaction. For example, transferring money between two accounts:
 
 ~~~text
 BEGIN
@@ -732,11 +732,11 @@ BEGIN
 COMMIT
 ~~~
 
-Nếu bước credit hoặc ghi transfer thất bại, rollback phải hoàn tác debit trong cùng transaction. Một `CHECK(balance >= 0)` trên từng account giúp ngăn số dư âm nếu mọi cập nhật phải đi qua DB constraint. Nhưng việc bảo đảm tổng tiền hai tài khoản không đổi vẫn phụ thuộc transaction và logic chuyển tiền: database không tự hiểu rằng hai hàng là hai vế của một nghiệp vụ.
+If crediting or writing the transfer record fails, rollback must undo the debit in the same transaction. `CHECK(balance >= 0)` on each account prevents negative balances if every update passes the DB constraint. Yet preserving the sum across both accounts still depends on the transaction and transfer logic: the database does not automatically know two rows represent two halves of one transfer.
 
-### 12.1. Cập nhật có điều kiện thay vì đọc rồi ghi
+### 12.1. Conditional updates instead of read-then-write
 
-Trừ tiền không cho phép âm:
+Deducting money without allowing negative balances:
 
 ~~~sql
 update accounts
@@ -746,130 +746,130 @@ where id = :accountId
   and balance >= :amount;
 ~~~
 
-Nếu update count là 0, có thể tài khoản không tồn tại hoặc số dư không đủ. Câu update có điều kiện tránh race kiểu đọc số dư rồi trừ sau. Kết hợp `CHECK(balance >= 0)` để bảo vệ invariant ở DB nếu mọi đường ghi áp dụng cùng schema.
+If update count is 0, the account may not exist or balance is insufficient. The conditional update prevents read-then-deduct races. Pair with `CHECK(balance >= 0)` to guard the invariant in the DB across all write paths sharing the schema.
 
-Với chuyển tiền, cần cập nhật cả hai tài khoản trong **một transaction**, xử lý trường hợp hai ID trùng, lock/update theo thứ tự ổn định và ghi transfer record. Nếu dùng native SQL/bulk update bên dưới Hibernate, phải quản lý persistence context stale state và version một cách tường minh.
+For transfers, update both accounts inside **one transaction**, handle equal IDs, lock/update in stable order, and write the transfer record. If using native SQL/bulk updates beneath Hibernate, manage stale persistence context state and versions explicitly.
 
-### 12.2. Transaction atomicity không tự ngăn mọi race
+### 12.2. Transaction atomicity does not automatically prevent all races
 
-Một transaction bảo đảm nhóm thao tác commit hoặc rollback theo atomicity. Nhưng hai transaction đều atomic vẫn có thể cùng làm sai invariant nếu isolation/locking/constraint không đủ. Đừng kết luận “đã có @Transactional nên không cần unique/FK/locking”.
+A transaction ensures a group of operations commits or rolls back atomically. Yet two atomic transactions can still break an invariant together without adequate isolation/locking/constraints. Never conclude "because `@Transactional` is present, unique/FK/locking are unnecessary."
 
-## 13. Trigger và stored procedure: khi constraint chuẩn không đủ
+## 13. Triggers and stored procedures: when standard constraints fall short
 
-Một số invariant thực sự phụ thuộc nhiều bảng hoặc phép tổng hợp. Nếu tất cả writer phải được bảo vệ và DBMS không thể biểu diễn bằng unique/check/FK/exclusion constraint, có thể dùng:
+Some invariants genuinely span multiple tables or aggregations. When all writers must be protected and the DBMS cannot express the rule via unique/check/FK/exclusion constraints, options include:
 
-- **Trigger:** chạy khi insert/update/delete, kiểm tra hoặc cập nhật dữ liệu liên quan.
-- **Stored procedure:** gom thao tác dữ liệu và invariant vào một API database có quyền thực thi được kiểm soát.
-- **Aggregate guard row/counter:** mọi thay đổi khóa cùng một hàng để tuần tự hóa.
-- **Reconciliation job:** phát hiện lệch dữ liệu còn sót lại và cảnh báo/sửa theo quy trình.
+- **Triggers:** run on insert/update/delete to validate or sync related data.
+- **Stored procedures:** encapsulate mutations and invariants in a controlled DB API with restricted privileges.
+- **Aggregate guard row/counter:** every edit locks the same row to serialize.
+- **Reconciliation jobs:** detect residual drift and alert/repair per workflow.
 
-Các giải pháp này có trade-off:
+These carry trade-offs:
 
-- Logic nằm trong DB có thể khó chia sẻ/kiểm thử nếu ứng dụng hỗ trợ nhiều DBMS.
-- Trigger có thể tạo side effect ẩn và làm SQL của Hibernate khó dự đoán.
-- Thứ tự trigger, deadlock và recursion cần được kiểm soát.
-- Counter/denormalized aggregate cần mọi đường ghi cập nhật đúng.
-- Reconciliation phát hiện sau khi dữ liệu sai; nó không thay thế bảo vệ đồng bộ nếu invariant phải luôn đúng.
+- DB-resident logic can be harder to share/test if supporting multiple DBMSs.
+- Triggers can cause hidden side effects and make Hibernate SQL harder to predict.
+- Trigger ordering, deadlocks, and recursion must be controlled.
+- Counters/denormalized aggregates require every write path to update accurately.
+- Reconciliation detects problems after data went wrong; it does not replace synchronous protection when invariants must always hold.
 
-Ưu tiên constraint declarative đơn giản trước. Chỉ dùng trigger/procedure khi invariant thực sự cần và có người chịu trách nhiệm quản lý logic DB.
+Prefer simple declarative constraints first. Use triggers/procedures only when invariants truly require them and someone owns maintaining DB logic.
 
-## 14. Mô hình hóa để constraint trở nên đơn giản hơn
+## 14. Modeling data so constraints become simpler
 
-Đôi khi cách tốt nhất là thay cấu trúc dữ liệu.
+Sometimes the best fix is reshaping the data model.
 
-Ví dụ “mỗi người chỉ có một booking đang hoạt động cho một tài nguyên” có thể dùng partial unique index. “Một ghế chỉ có một booking” có thể dùng bảng slot với PK ghép. “Một phòng chỉ còn N chỗ” có thể dùng counter/guard row được cập nhật nguyên tử.
+For instance, "one active booking per person per resource" can use a partial unique index. "One booking per seat" can use a slot table with a composite PK. "Room capacity of N" can use an atomically updated counter/guard row.
 
-| Invariant khó diễn đạt | Thay đổi mô hình có thể giúp |
+| Hard-to-express invariant | Modeling change that helps |
 | --- | --- |
-| Tổng reservation không vượt capacity | Lưu counter trên room và constraint `reserved_count <= capacity`; hoặc mô hình từng slot |
-| Không trùng tài nguyên đang active | Partial/filtered unique index theo status |
-| Không chồng thời gian | Exclusion constraint hoặc lock resource trước khi kiểm tra |
-| Một parent phải có ít nhất một child | Quy trình tạo aggregate trong transaction, trigger hoặc thiết kế parent state rõ ràng |
-| Tổng order bằng tổng item | Cập nhật aggregate total trong cùng transaction hoặc tính khi đọc |
-| Không cho hai phiên cùng chiếm một tài nguyên | Dùng row/slot có unique key để chiếm giữ nguyên tử |
+| Total reservations within capacity | Store counter on room with `CHECK (reserved_count <= capacity)`; or slot model |
+| No duplicate active resource allocation | Partial/filtered unique index on status |
+| No overlapping times | Exclusion constraint or lock resource before checking |
+| Parent must have at least one child | Transactional aggregate creation, trigger, or explicit parent state |
+| Order total equals sum of items | Update aggregate total in same transaction or compute on read |
+| Prevent two sessions claiming the same resource | Use row/slot with unique key for atomic claiming |
 
-Không phải mọi invariant phải được kiểm tra bằng cách đếm lại bảng. Nếu dữ liệu có thể được biểu diễn bằng một khóa duy nhất hoặc một row guard, việc bảo vệ concurrency thường rõ ràng hơn.
+Not every invariant must be checked by recounting a table. Whenever state can be represented by a unique key or guard row, concurrency protection becomes far clearer.
 
-## 15. Kiểm thử invariant dưới tải đồng thời
+## 15. Testing invariants under concurrent load
 
-Một test tuần tự có thể luôn pass trong khi production gặp race. Cần kiểm tra hành vi của nhiều transaction độc lập:
+A sequential test can pass forever while production hits races. Test behavior with multiple independent transactions:
 
-- Dùng database thật hoặc cùng loại DBMS với production nếu constraint/isolation đặc thù.
-- Mở nhiều transaction/session riêng, đồng thời thực hiện thao tác tranh chấp.
-- Dùng barrier/latch để điều khiển thời điểm các transaction đọc và ghi, tránh test chỉ chạy tình cờ tuần tự.
-- Kiểm tra số hàng commit cuối cùng và invariant thực tế, không chỉ assert exception.
-- Kiểm tra retry/rollback, transaction outcome và persistence context sau lỗi.
-- Lặp lại test đủ số lần trong môi trường phù hợp để quan sát deadlock/timeout/serialization failures.
-- Bao phủ cả writer ngoài Hibernate nếu hệ thống có batch, integration hoặc script quản trị.
+- Use a real database or the same DBMS as production when constraints/isolation are engine-specific.
+- Open multiple separate transactions/sessions and run contending operations concurrently.
+- Use barriers/latches to control when transactions read and write, avoiding tests that accidentally run sequentially.
+- Verify committed row counts and actual invariants, not just exceptions.
+- Verify retry/rollback, transaction outcomes, and persistence context state after errors.
+- Repeat tests enough times in a suitable environment to observe deadlocks/timeouts/serialization failures.
+- Cover non-Hibernate writers if the system has batches, integrations, or admin scripts.
 
-Ví dụ test concept cho unique email: khởi chạy hai transaction với cùng email; kỳ vọng **chỉ một** hàng commit, transaction còn lại nhận lỗi unique hoặc kết quả duplicate đã được xử lý. Với capacity 10, chạy nhiều request đồng thời; sau khi tất cả kết thúc, đếm reservation active và assert không quá 10. Test cần thực sự chạy transaction trên các connection độc lập để tạo concurrency.
+Conceptual unique-email test: launch two transactions with the same email; expect **only one** row to commit, while the other hits a unique error or handles the duplicate cleanly. With capacity 10, fire many concurrent requests; after all finish, count active reservations and assert at most 10. Tests must genuinely run transactions on independent connections to induce real concurrency.
 
-**Không chỉ mock repository** rồi kết luận DB constraint hoạt động. Mock không thực thi unique/FK/check/index, không mô phỏng isolation và lock behavior.
+**Never just mock repositories** and conclude DB constraints work. Mocks do not enforce unique/FK/check/indexes or simulate isolation and locking behavior.
 
-## 16. Các lỗi thường gặp khi thiết kế invariant
+## 16. Common mistakes when designing invariants
 
-| Nhầm lẫn | Điều đúng cần nhớ |
+| Misconception | Truth to remember |
 | --- | --- |
-| “Đã gọi existsBy... trước insert thì không trùng.” | Hai transaction có thể cùng thấy chưa tồn tại; cần unique constraint |
-| “@Transactional ngăn hai request cùng đặt chỗ.” | Atomicity không tự tuần tự hóa kiểm tra/ghi; cần lock, constraint hoặc atomic update |
-| “@Version trên child bảo vệ tổng số child.” | Version chỉ bảo vệ row/entity được kiểm tra; nếu thêm hai child khác nhau không update parent thì không có conflict |
-| “CHECK có thể COUNT hàng trong bảng khác.” | CHECK thông thường dành cho row-level expression; cross-row aggregate cần cơ chế khác |
-| “FK cascade và JPA CascadeType.REMOVE là một.” | DB referential action và ORM entity lifecycle là hai cơ chế |
-| “Annotation @UniqueConstraint tự sửa schema production.” | Chỉ mô tả mapping/DDL generation; migration/schema thật phải được quản lý |
-| “Bắt DataIntegrityViolationException rồi tiếp tục cùng transaction.” | Transaction có thể rollback-only; kết thúc unit of work rồi xử lý scope mới |
-| “SERIALIZABLE không bao giờ thất bại.” | DBMS có thể abort để bảo toàn serializability; application phải xử lý retry |
-| “Khóa một hàng bất kỳ sẽ ngăn phantom insert.” | Lock scope và DBMS semantics phải khớp invariant |
-| “Counter trên parent tự luôn bằng số child.” | Cần tất cả writer cập nhật đồng bộ hoặc trigger/procedure |
-| “Flush thành công là transaction đã commit.” | Flush gửi DML; commit mới hoàn tất transaction |
-| “Reconciliation job thay thế constraint.” | Reconciliation phát hiện/sửa lệch; có thể có khoảng thời gian dữ liệu sai |
+| "I called existsBy... before insert, so duplicates cannot happen." | Two transactions can both see absent; unique constraint is needed |
+| "`@Transactional` stops two requests from double-booking." | Atomicity does not serialize check/write; locks, constraints, or atomic updates are needed |
+| "`@Version` on children protects total child count." | Version only protects checked rows/entities; adding two distinct children without updating parent causes no conflict |
+| "`CHECK` can COUNT rows in another table." | Standard CHECK evaluates row-level expressions; cross-row aggregates need another mechanism |
+| "FK cascade and JPA `CascadeType.REMOVE` are identical." | DB referential actions and ORM entity lifecycle are two distinct mechanisms |
+| "`@UniqueConstraint` annotation fixes the production schema automatically." | Only describes mapping/DDL generation; live schema/migrations must be managed |
+| "Catch `DataIntegrityViolationException` and continue the same transaction." | Transaction may be rollback-only; end the unit of work and use a fresh scope |
+| "`SERIALIZABLE` never fails." | DBMS may abort to preserve serializability; applications must handle retries |
+| "Locking an arbitrary row prevents phantom inserts." | Lock scope and DBMS semantics must match the invariant |
+| "A counter on parent automatically equals child count." | All writers must update synchronously or use triggers/procedures |
+| "Successful flush means transaction committed." | Flush sends DML; commit completes the transaction |
+| "Reconciliation jobs replace constraints." | Reconciliation detects/repairs drift; windows of invalid data can still occur |
 
-## 17. Quy trình chọn cơ chế bảo vệ invariant
+## 17. Workflow for choosing an invariant-protection mechanism
 
-1. **Viết invariant bằng một câu chính xác.** Nêu rõ phạm vi: hàng, cặp khóa, tenant, aggregate, thời gian hay toàn bảng.
-2. **Xác định điều kiện hợp lệ và null semantics.** Ví dụ “một email duy nhất sau khi normalize” khác “email raw text duy nhất”.
-3. **Chọn constraint declarative trước.** PK, FK, NOT NULL, UNIQUE, CHECK hoặc exclusion constraint nếu DBMS hỗ trợ.
-4. **Nếu invariant liên hàng không biểu đạt được bằng constraint đơn giản, chọn concurrency protocol.** Guard row, pessimistic lock, optimistic version trên aggregate, atomic conditional update hoặc SERIALIZABLE.
-5. **Bảo đảm mọi writer tuân thủ.** ORM, native SQL, batch import, trigger, service khác và công cụ quản trị.
-6. **Đặt transaction boundary đúng.** Các thay đổi cấu thành một invariant phải commit/rollback theo cùng đơn vị nghiệp vụ nếu có thể.
-7. **Xử lý lỗi ở ranh giới transaction.** Phân loại constraint/lock/serialization exception; rollback và bỏ persistence context lỗi; retry bằng transaction mới khi hợp lệ.
-8. **Migration dữ liệu cũ trước khi thêm constraint.** Kiểm tra duplicates, orphan references, nulls, overlapping ranges và counter drift.
-9. **Kiểm thử concurrency trên DBMS thực.** Dùng nhiều connection/session và xác nhận trạng thái cuối cùng.
-10. **Giám sát và đối soát.** Log constraint name/SQLState, retry rate, deadlock và các metric invariant quan trọng.
+1. **Write the invariant in one precise sentence.** Specify scope: row, key pair, tenant, aggregate, time range, or whole table.
+2. **Clarify valid conditions and null semantics.** E.g., "unique email after normalization" differs from "unique raw email text."
+3. **Pick declarative constraints first.** PK, FK, NOT NULL, UNIQUE, CHECK, or exclusion constraints if supported by the DBMS.
+4. **If a cross-row invariant cannot be expressed as a simple constraint, pick a concurrency protocol.** Guard row, pessimistic lock, aggregate optimistic version, atomic conditional update, or SERIALIZABLE.
+5. **Ensure every writer complies.** ORM, native SQL, batch imports, triggers, other services, and admin tools.
+6. **Set proper transaction boundaries.** Changes forming one invariant must commit/roll back in the same business unit whenever possible.
+7. **Handle errors at transaction boundaries.** Classify constraint/lock/serialization exceptions; roll back and discard failed persistence contexts; retry in a new transaction when valid.
+8. **Clean legacy data before adding constraints.** Check duplicates, orphan references, nulls, overlapping ranges, and counter drift.
+9. **Test concurrency on the real DBMS.** Use multiple connections/sessions and verify final state.
+10. **Monitor and reconcile.** Log constraint names/SQLStates, retry rates, deadlocks, and key invariant metrics.
 
-## 18. Ba tình huống để áp dụng
+## 18. Three scenarios to apply
 
-### Tình huống A — Email tài khoản không được trùng
+### Scenario A — Account emails must not duplicate
 
-Dùng validation/normalization ở service để trả thông báo dễ hiểu; unique constraint trên giá trị normalized để bảo vệ concurrency. Nếu hai request cùng đăng ký, một request thành công và request kia xử lý unique violation thành “email đã được sử dụng”. Không retry nguyên insert vô hạn.
+Use service validation/normalization for friendly error messages; use a unique constraint on the normalized value to protect concurrency. If two requests register simultaneously, one succeeds and the other turns the unique violation into "email already in use." Do not retry the identical insert endlessly.
 
-### Tình huống B — Phòng có sức chứa hữu hạn
+### Scenario B — A room with finite capacity
 
-Không chỉ count reservation rồi insert. Chọn một trong các protocol: khóa Room row trước khi đếm; tăng counter có `@Version`; atomic conditional update; hoặc mô hình slot. Giữ thao tác chiếm chỗ và tạo reservation trong cùng transaction. Tất cả đường hủy/đổi reservation phải cập nhật counter/slot đúng quy tắc.
+Do not simply count reservations and insert. Choose a protocol: lock the Room row before counting; increment a counter with `@Version`; atomic conditional update; or a slot model. Keep claiming capacity and inserting the reservation in the same transaction. All cancellation/modification paths must update counters/slots per rules.
 
-### Tình huống C — Lịch đặt không được chồng lấn
+### Scenario C — Schedules must not overlap
 
-Một CHECK trên từng hàng chỉ xác nhận `start < end`. Nếu DBMS hỗ trợ exclusion constraint, dùng nó để bảo vệ không chồng khoảng. Nếu không, khóa resource/room guard row trước khi truy vấn overlap và insert, với mọi writer dùng cùng protocol; cân nhắc isolation mạnh hơn và retry khi DB abort transaction.
+A per-row CHECK only verifies `start < end`. If the DBMS supports exclusion constraints, use one to prevent overlapping ranges. Otherwise, lock a resource/room guard row before querying overlaps and inserting, with all writers obeying the protocol; consider stronger isolation and retries when the DB aborts transactions.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-check exercises
 
-1. Hai request cùng chạy `existsByEmail` và đều nhận false. Cơ chế nào bảo đảm cuối cùng chỉ có một account với email đó?
-2. Vì sao `CHECK(reserved_count <= capacity)` không bảo đảm `reserved_count` bằng số reservation active trong bảng con?
-3. Một entity `Room` có `@Version`, nhưng thao tác đặt chỗ chỉ insert hai entity `Reservation` khác nhau. Vì sao version của Room có thể không phát hiện race?
-4. Nếu mọi thao tác reservation đều khóa cùng hàng Room trước khi count/insert, điều kiện nào phải đúng để protocol an toàn?
-5. Khi dùng native atomic update tăng counter, vì sao persistence context có thể cần refresh/clear?
-6. Một CHECK `start_at < end_at` có ngăn hai booking khác hàng chồng thời gian không? Cần constraint/cơ chế nào?
-7. Tại sao `@Transactional` không tự làm unique constraint trở nên thừa?
-8. Khi SERIALIZABLE abort một transaction, vì sao retry phải chạy lại toàn bộ unit of work với context mới?
-9. Phân biệt FK constraint với `CascadeType.REMOVE`.
-10. Nếu database có nhiều writer ngoài Hibernate, vì sao constraint DB càng quan trọng?
+1. Two requests both call `existsByEmail` and receive false. Which mechanism ensures at most one account exists with that email?
+2. Why does `CHECK(reserved_count <= capacity)` not guarantee `reserved_count` equals the active reservation count in the child table?
+3. A `Room` entity has `@Version`, yet booking only inserts two different `Reservation` entities. Why might Room's version fail to detect the race?
+4. If every reservation operation locks the same Room row before counting/inserting, what condition must hold for the protocol to stay safe?
+5. When using a native atomic update to increment a counter, why might the persistence context need refresh/clear?
+6. Does `CHECK (start_at < end_at)` prevent two separate booking rows from overlapping in time? Which constraint/mechanism is needed?
+7. Why does `@Transactional` not make unique constraints redundant?
+8. When SERIALIZABLE aborts a transaction, why must the retry re-run the entire unit of work in a new context?
+9. Distinguish an FK constraint from `CascadeType.REMOVE`.
+10. When multiple non-Hibernate writers share a database, why are DB constraints even more critical?
 
-**Gợi ý:** (1) UNIQUE; (2) CHECK chỉ xem hàng Room, không đếm child rows; (3) không update cùng versioned row; (4) mọi writer khóa cùng guard row, giữ lock đến commit và dùng transaction phù hợp; (5) bulk/native DML bypass managed state; (6) exclusion constraint hoặc lock/serializable protocol; (7) hai transaction vẫn có thể cùng kiểm tra rồi insert; (8) transaction/context cũ đã bị abort; (9) FK bảo vệ tham chiếu ở DB, cascade REMOVE lan truyền entity lifecycle trong ORM; (10) DB constraint áp dụng tập trung cho mọi đường ghi chịu schema.
+**Hints:** (1) UNIQUE; (2) CHECK inspects only the Room row, not counting child rows; (3) neither updates the shared versioned row; (4) every writer locks the same guard row, holds locks until commit, and uses proper transactions; (5) bulk/native DML bypasses managed state; (6) exclusion constraint or locking/serializable protocol; (7) two transactions can still both check and insert; (8) the old transaction/context is aborted; (9) FK protects referential integrity in the DB, cascade REMOVE propagates entity lifecycle in the ORM; (10) DB constraints apply centrally to all writes governed by the schema.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): entity mapping, schema generation, locking, transactions và optimistic locking.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): `@Version`, lock modes, transaction và entity lifecycle.
-- [PostgreSQL Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): primary key, unique, foreign key, check và exclusion constraints; cú pháp/khả năng ở các DBMS khác cần tra tài liệu tương ứng.
-- [PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): serialization anomalies, isolation và serialization failure.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): entity mappings, schema generation, locking, transactions, and optimistic locking.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): `@Version`, lock modes, transactions, and entity lifecycle.
+- [PostgreSQL Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): primary keys, unique, foreign keys, check, and exclusion constraints; consult corresponding documentation for syntax/features in other DBMSs.
+- [PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): serialization anomalies, isolation, and serialization failures.
 
-**Nguyên tắc cốt lõi:** invariant phải được xác định ở đúng phạm vi dữ liệu. Validation trong Java giúp giải thích quy tắc; transaction nhóm các thay đổi; locking/isolation điều phối các transaction cạnh tranh; còn constraint database bảo vệ những trạng thái mà DB có thể biểu đạt trước mọi writer. Với invariant tổng hợp qua nhiều hàng, hãy thiết kế guard row, counter nguyên tử, exclusion/unique constraint hoặc transaction protocol cụ thể, và bảo đảm mọi đường ghi cùng tuân thủ.
+**Core principle:** invariants must be enforced at the exact scope of the data involved. Java validation explains rules; transactions group changes; locking/isolation coordinate contending transactions; and database constraints protect expressible states against every writer. For aggregate invariants spanning multiple rows, design explicit guard rows, atomic counters, exclusion/unique constraints, or transaction protocols, and ensure every write path obeys them.

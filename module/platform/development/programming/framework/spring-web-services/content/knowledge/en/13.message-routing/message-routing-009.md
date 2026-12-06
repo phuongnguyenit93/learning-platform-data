@@ -1,23 +1,23 @@
-# Phân biệt khóa định tuyến với bằng chứng xác thực hoặc phân quyền
+# Distinguishing Routing Keys from Authentication or Authorization Evidence
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong chương **Định tuyến thông điệp** thuộc module **SPRING_WEB_SERVICES**, bài học tập trung vào một nguyên tắc an toàn quan trọng của tích hợp SOAP doanh nghiệp: **dữ liệu giúp chọn đích xử lý không tự chứng minh ai gửi thông điệp hoặc người gửi được phép làm gì**.
+In the **Message Routing** chapter of the **SPRING_WEB_SERVICES** module, this lesson focuses on a vital security principle of enterprise SOAP integration: **data used to select a processing target does not itself prove who sent the message or what the sender is allowed to do**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt ba hành động **routing (định tuyến)**, **authentication (xác thực danh tính)** và **authorization (phân quyền)** trong Spring Web Services (Spring-WS).
-2. Nhận diện các khóa định tuyến SOAP: QName của payload root, HTTP SOAPAction, WS-Addressing Action/To, đường dẫn endpoint và một số metadata hợp đồng.
-3. Giải thích tại sao `tenantId`, `customerId`, `userId`, `correlationId`, SOAP Header tùy biến hay `mustUnderstand` **không phải** bằng chứng xác thực dù chúng hữu ích cho định tuyến, tìm kiếm hoặc ghi log.
-4. Hiểu thứ tự khái niệm của `MessageDispatcherServlet`, `EndpointMapping`, `EndpointInvocationChain`, `EndpointInterceptor`, `EndpointAdapter` và các thành phần bảo mật.
-5. Thiết kế endpoint contract-first dùng `@PayloadRoot` nhưng lấy **authenticated caller** từ một cơ chế tin cậy, rồi phân quyền trong application service theo tenant và đối tượng nghiệp vụ.
-6. Biết khi nào **TLS/mTLS**, **WS-Security**, chữ ký XML, token, timestamp, chống replay và chứng chỉ tạo được bằng chứng có ý nghĩa, và những điều kiện cần kiểm tra thêm.
-7. Phân tích các tấn công như giả mạo SOAPAction, WS-Addressing, tenant ID, forwarded header, truy cập chéo tenant và XML Signature Wrapping.
-8. Thiết kế bảng kiểm thử chứng minh request được định tuyến đúng **và** được từ chối khi thiếu xác thực hoặc không đủ quyền.
+1. Distinguish **routing**, **authentication**, and **authorization** in Spring Web Services (Spring-WS).
+2. Identify SOAP routing keys: payload root QName, HTTP `SOAPAction`, WS-Addressing Action/To, endpoint paths, and contract metadata.
+3. Explain why `tenantId`, `customerId`, `userId`, `correlationId`, custom SOAP Headers, or `mustUnderstand` are **not** authentication evidence even when useful for routing, lookup, or logging.
+4. Understand the conceptual order of `MessageDispatcherServlet`, `EndpointMapping`, `EndpointInvocationChain`, `EndpointInterceptor`, `EndpointAdapter`, and security components.
+5. Design contract-first endpoints using `@PayloadRoot` while obtaining the **authenticated caller** from a trusted mechanism and enforcing tenant/resource authorization in the application service.
+6. Recognize when **TLS/mTLS**, **WS-Security**, XML signatures, tokens, timestamps, anti-replay, and certificates provide meaningful evidence, and what else must be verified.
+7. Analyze attacks such as spoofing `SOAPAction`, WS-Addressing, tenant IDs, forwarded headers, cross-tenant access, and XML Signature Wrapping.
+8. Design a test matrix proving requests route properly **and** are rejected when unauthenticated or unauthorized.
 
-## 1. Ba câu hỏi khác nhau của một SOAP request
+## 1. Three distinct questions for a SOAP request
 
-Một client gửi yêu cầu xem hóa đơn:
+A client sends a request to view an invoice:
 
 ```xml
 <inv:GetInvoiceRequest xmlns:inv="urn:example:invoices:v1">
@@ -26,63 +26,63 @@ Một client gửi yêu cầu xem hóa đơn:
 </inv:GetInvoiceRequest>
 ```
 
-Từ bản XML này, ứng dụng có thể biết **loại tác vụ** và **đối tượng được yêu cầu**. Nhưng nó chưa thể biết ai thực sự gửi và người đó có quyền xem hóa đơn hay không.
+From this XML, the application learns the **operation type** and **requested object**. Yet it still does not know who actually sent it or whether that caller is permitted to view the invoice.
 
-| Câu hỏi | Khái niệm | Kết quả điển hình |
+| Question | Concept | Typical Outcome |
 | --- | --- | --- |
-| “Thông điệp cần được gửi tới thao tác nào?” | **Routing** | Chọn endpoint `GetInvoice` từ QName payload hoặc SOAPAction. |
-| “Bên gửi thực sự là ai?” | **Authentication** | Thiết lập danh tính đã xác minh, ví dụ `partner-service-a` hoặc người dùng được xác thực. |
-| “Danh tính đó có được xem hóa đơn này không?” | **Authorization** | Kiểm tra quyền `invoice:read`, tenant và quyền trên tài nguyên `INV-000042`. |
+| "Which operation should handle this message?" | **Routing** | Selects the `GetInvoice` endpoint from payload QName or `SOAPAction`. |
+| "Who is the actual sender?" | **Authentication** | Establishes a verified identity, such as `partner-service-a` or an authenticated user. |
+| "Is that identity allowed to view this invoice?" | **Authorization** | Checks `invoice:read` permission, tenant scope, and access to `INV-000042`. |
 
-### 1.1. Routing không chứng minh danh tính
+### 1.1. Routing does not prove identity
 
-Một khóa định tuyến như `GetInvoiceRequest` là **tín hiệu chọn handler**, không phải mật khẩu hay chữ ký. Bất kỳ người gọi nào có thể tạo XML theo QName đó nếu họ có thể gửi dữ liệu đến endpoint.
+A routing key like `GetInvoiceRequest` is a **handler selection signal**, not a password or signature. Any caller who can send data to the endpoint can construct XML with that QName.
 
-Tương tự, một HTTP request mang header:
+Similarly, an HTTP request carrying:
 
 ```http
 SOAPAction: "urn:example:invoices:v1/GetInvoice"
 ```
 
-chỉ đang **tự khai báo ý định thao tác**. Header này không chứng minh quyền `invoice:read`, cũng không chứng minh tenant thuộc về người gửi.
+is merely **self-declaring operational intent**. That header does not prove `invoice:read` permission, nor does it prove the tenant belongs to the sender.
 
-### 1.2. Xác thực không tự đồng nghĩa có quyền
+### 1.2. Authentication does not automatically imply authorization
 
-Ngay cả khi TLS/mTLS hoặc WS-Security xác minh được rằng bên gửi là `partner-service-b`, chưa có cơ sở kết luận bên đó được xem dữ liệu của `tenant-a`. Xác thực trả lời **ai**; phân quyền trả lời **được phép làm gì, trên đối tượng nào, trong phạm vi nào**.
+Even if TLS/mTLS or WS-Security proves the sender is `partner-service-b`, that gives no basis to assume they may read `tenant-a`'s data. Authentication answers **who**; authorization answers **what they may do, on which object, within what scope**.
 
-### 1.3. Một trường vừa có thể dùng routing vừa phải được kiểm tra quyền
+### 1.3. One field can serve routing while still needing permission checks
 
-Trong dịch vụ đa tenant, `tenantId` có thể là thông tin **chọn phân vùng dữ liệu**. Tuy nhiên, trước khi truy cập hoặc trả dữ liệu, application service phải đối chiếu `tenantId` với **danh tính và quyền đã xác minh**.
+In a multi-tenant service, `tenantId` may indicate **which data partition to target**. Still, before reading or returning data, the application service must check `tenantId` against **verified identity and permissions**.
 
-Quy tắc tối thiểu:
+Minimum rule:
 
-> Không bao giờ biến giá trị do client tự gửi thành “trusted identity” chỉ bằng cách đặt tên trường là `authenticatedUser`, `role`, `tenantId` hoặc `securityContext`.
+> Never turn a client-supplied value into a "trusted identity" just by naming a field `authenticatedUser`, `role`, `tenantId`, or `securityContext`.
 
-## 2. Những khóa định tuyến phổ biến trong Spring-WS
+## 2. Common routing keys in Spring-WS
 
-Các nguồn dữ liệu dưới đây có thể giúp hệ thống chọn nơi xử lý, nhưng mức độ tin cậy và ý nghĩa bảo mật khác nhau.
+The data sources below can help a system pick a handler, yet their trustworthiness and security significance differ.
 
-| Trường/khóa | Đọc ở đâu | Dùng để làm gì | Có chứng minh danh tính/quyền không? |
+| Field / Key | Where Read | Purpose | Proves Identity / Permission? |
 | --- | --- | --- | --- |
-| **QName payload root** | Phần tử nghiệp vụ trực tiếp trong SOAP Body | Ánh xạ operation `GetInvoiceRequest` với `@PayloadRoot`. | **Không**. |
-| **SOAPAction** | HTTP header SOAP 1.1 theo binding | Chọn thao tác hoặc hỗ trợ dispatch với `@SoapAction`. | **Không**. |
-| **WS-Addressing Action** | SOAP Header `wsa:Action` | Diễn đạt hành động của thông điệp, có thể phục vụ routing. | **Không**, nếu chỉ đọc giá trị. |
-| **WS-Addressing To** | SOAP Header `wsa:To` | Xác định đích logic theo WS-Addressing. | **Không**; cần kiểm tra phù hợp endpoint/policy. |
-| **HTTP URL/path** | HTTP request target | Chọn service/servlet hoặc gateway route. | **Không**. |
-| **Host/X-Forwarded-Host** | HTTP/gateway metadata | Virtual host hoặc URL công bố. | **Không**; forwarded metadata chỉ tin từ proxy được cấu hình. |
-| **tenantId/customerId** | SOAP Body hoặc custom SOAP Header | Chọn miền dữ liệu, đối tác hoặc nhánh nghiệp vụ. | **Không**; cần đối chiếu authorization. |
-| **MessageID/correlationId** | WS-Addressing/custom Header | Theo dõi yêu cầu, tương quan log, đôi khi deduplication. | **Không**; không thay thế chống replay. |
-| **actor/role** | Thuộc tính SOAP Header | Chỉ định SOAP node dự kiến xử lý header. | **Không**. |
-| **mustUnderstand** | Thuộc tính SOAP Header | Yêu cầu node đích hiểu/xử lý header bắt buộc. | **Không**. |
-| **Certificate/token đã xác minh** | TLS hoặc WS-Security/security stack | Thiết lập danh tính và thuộc tính đáng tin theo chính sách. | Có thể là **đầu vào của authentication**; chưa tự chứng minh quyền với từng tài nguyên. |
+| **Payload root QName** | Direct business element in SOAP Body | Maps `GetInvoiceRequest` operation with `@PayloadRoot`. | **No**. |
+| **SOAPAction** | SOAP 1.1 HTTP header per binding | Selects operation or aids dispatch with `@SoapAction`. | **No**. |
+| **WS-Addressing Action** | `wsa:Action` SOAP Header | Expresses message action; may drive routing. | **No**, if only reading the value. |
+| **WS-Addressing To** | `wsa:To` SOAP Header | Identifies logical target per WS-Addressing. | **No**; must check against endpoint/policy. |
+| **HTTP URL/path** | HTTP request target | Selects service/servlet or gateway route. | **No**. |
+| **Host/X-Forwarded-Host** | HTTP/gateway metadata | Virtual host or public URL. | **No**; trust forwarded metadata only from configured proxies. |
+| **tenantId/customerId** | SOAP Body or custom SOAP Header | Selects data domain, partner, or business branch. | **No**; requires authorization check. |
+| **MessageID/correlationId** | WS-Addressing/custom Header | Request tracking, log correlation, sometimes deduplication. | **No**; does not replace anti-replay. |
+| **actor/role** | SOAP Header attribute | Designates SOAP node expected to process header. | **No**. |
+| **mustUnderstand** | SOAP Header attribute | Requires target node to understand/process a mandatory header. | **No**. |
+| **Verified certificate/token** | TLS or WS-Security/security stack | Establishes trusted identity and attributes per policy. | Can serve as **authentication input**; does not itself grant per-resource permissions. |
 
-Một dữ liệu **chỉ trở thành căn cứ bảo mật** khi đã trải qua bước kiểm chứng thích hợp, gắn được với một principal đáng tin, nằm đúng phạm vi tin cậy, và được policy ứng dụng diễn giải. Ví dụ: một `tenantId` trong **Body đã được ký** có thể có tính toàn vẹn sau khi chữ ký được xác minh, nhưng việc nó được ký **vẫn không đủ** để cho phép caller đọc hóa đơn của tenant đó.
+A piece of data **becomes security evidence only** after proper verification, binding to a trusted principal within the right trust scope, and evaluation by application policy. For example, a `tenantId` inside a **signed Body** has integrity once the signature verifies, yet being signed **still does not authorize** the caller to read that tenant's invoices.
 
-## 3. Hệ thống định tuyến SOAP đọc gì từ XSD/WSDL?
+## 3. What does SOAP routing read from XSD/WSDL?
 
-Với thiết kế **contract-first**, XSD định nghĩa phần tử nghiệp vụ còn WSDL 1.1 mô tả operation, message, binding và service port.
+In **contract-first** design, XSD defines business elements while WSDL 1.1 describes operations, messages, bindings, and service ports.
 
-Ví dụ XSD rút gọn:
+Abbreviated XSD example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -112,7 +112,7 @@ Ví dụ XSD rút gọn:
 </xs:schema>
 ```
 
-Trong WSDL 1.1, phần `wsdl:message` có thể tham chiếu phần tử:
+In WSDL 1.1, `wsdl:message` can reference the element:
 
 ```xml
 <wsdl:message name="GetInvoiceInput">
@@ -120,7 +120,7 @@ Trong WSDL 1.1, phần `wsdl:message` có thể tham chiếu phần tử:
 </wsdl:message>
 ```
 
-và SOAP 1.1 binding cho operation có thể khai báo:
+and the SOAP 1.1 operation binding can declare:
 
 ```xml
 <wsdl:operation name="GetInvoice">
@@ -135,25 +135,25 @@ và SOAP 1.1 binding cho operation có thể khai báo:
 </wsdl:operation>
 ```
 
-Các đoạn WSDL trên **chỉ là trích đoạn**; một tài liệu WSDL hoàn chỉnh còn có `definitions`, `types`, `portType`, `binding`, `service` và các namespace khai báo hợp lệ.
+These WSDL snippets are **excerpts only**; a complete WSDL document also contains `definitions`, `types`, `portType`, `binding`, `service`, and valid namespace declarations.
 
-### 3.1. Điều gì được XSD/WSDL bảo đảm?
+### 3.1. What do XSD/WSDL guarantee?
 
-XSD validation có thể kiểm tra `tenantId` và `invoiceId` tồn tại và mang kiểu chuỗi; nếu có pattern, enumeration hoặc length facets thì có thể kiểm tra thêm cú pháp.
+XSD validation checks that `tenantId` and `invoiceId` exist and are strings; with pattern, enumeration, or length facets, it checks syntax further.
 
-WSDL có thể cho client biết `GetInvoice` cần request/response và SOAPAction nào. Tuy nhiên:
+WSDL tells clients which request/response and `SOAPAction` `GetInvoice` expects. However:
 
-- XSD **không xác minh** caller là ai.
-- WSDL khai báo operation **không cấp quyền** được gọi operation đó.
-- JAXB unmarshalling thành công **không chứng minh** bất kỳ trường request nào là đáng tin.
-- Việc client sinh proxy từ WSDL **không bảo đảm** client đã cài đặt WS-Security hoặc mTLS đúng.
-- Sự tồn tại của `tenantId` không chứng minh principal được truy cập tenant đó.
+- XSD **does not verify** who the caller is.
+- Declaring an operation in WSDL **does not authorize** calling that operation.
+- Successful JAXB unmarshalling **does not prove** any request field is trustworthy.
+- Generating a client proxy from WSDL **does not guarantee** the client configured WS-Security or mTLS properly.
+- Presence of `tenantId` does not prove the principal may access that tenant.
 
-Tài liệu hợp đồng cần bổ sung **security profile**: phương thức xác thực, khóa/chứng chỉ tin cậy, phạm vi ký, timestamp, chống replay và chính sách phân quyền.
+Contract documentation must include a **security profile**: authentication method, trusted keys/certificates, signing scope, timestamps, anti-replay, and authorization policies.
 
-## 4. QName payload: khóa routing đáng tin về mặt cú pháp, không đáng tin về nguồn
+## 4. Payload QName: a syntactically reliable routing key, untrusted for provenance
 
-Một request SOAP 1.1:
+A SOAP 1.1 request:
 
 ```xml
 <soap:Envelope
@@ -168,9 +168,9 @@ Một request SOAP 1.1:
 </soap:Envelope>
 ```
 
-`@PayloadRoot` ánh xạ theo **QName** `{urn:example:invoices:v1}GetInvoiceRequest`, tức namespace URI và local name. Đổi tiền tố `inv` thành `i` mà vẫn trỏ đến cùng namespace **không thay đổi** QName.
+`@PayloadRoot` maps by **QName** `{urn:example:invoices:v1}GetInvoiceRequest`, i.e., namespace URI and local name. Changing prefix `inv` to `i` while pointing to the same namespace **does not alter** the QName.
 
-Spring-WS có thể định tuyến:
+Spring-WS can route:
 
 ```java
 @Endpoint
@@ -190,13 +190,13 @@ public class InvoiceEndpoint {
 }
 ```
 
-Đoạn mã là **khung endpoint**, giả định đã có JAXB classes và cấu hình Spring-WS. Nó chỉ mô tả tiêu chí **chọn handler**, không mô tả xác thực hoặc phân quyền.
+This is an **endpoint skeleton**, assuming JAXB classes and Spring-WS configuration exist. It describes only **handler selection**, not authentication or authorization.
 
-### 4.1. Tên QName chính xác không phải bằng chứng nguyên vẹn
+### 4.1. An exact QName is not integrity proof
 
-Người tấn công có thể sao chép QName hợp lệ và đổi `invoiceId`. Nếu server chỉ dựa vào `@PayloadRoot`, nó vẫn chọn cùng phương thức.
+An attacker can copy a valid QName and change `invoiceId`. If the server relies solely on `@PayloadRoot`, it still selects the exact same method.
 
-Có thể hình dung:
+Consider:
 
 ```text
 SOAP request A:
@@ -209,17 +209,17 @@ SOAP request B:
   tenantId = tenant-b
   invoiceId = INV-999999
 
-Cả A và B đều khớp cùng @PayloadRoot.
-Quyền truy cập của caller đối với mỗi hóa đơn là câu hỏi RIÊNG.
+Both A and B match the same @PayloadRoot.
+Whether the caller may access each invoice is a SEPARATE question.
 ```
 
-**Nếu ứng dụng coi QName “đã được route” là đã được xác thực**, nó rất dễ mắc lỗi kiểm soát truy cập. Đó là sai lầm về **ranh giới tin cậy**, không phải lỗi của `@PayloadRoot`.
+**If an application treats a "routed" QName as authenticated**, it becomes vulnerable to access-control flaws. That is a **trust-boundary** mistake, not a bug in `@PayloadRoot`.
 
-## 5. SOAPAction và WS-Addressing: mô tả hành động, không chứng minh ai gọi
+## 5. SOAPAction and WS-Addressing: describing the action, not proving the caller
 
-### 5.1. HTTP SOAPAction trong SOAP 1.1
+### 5.1. HTTP SOAPAction in SOAP 1.1
 
-SOAP 1.1 qua HTTP thường có:
+SOAP 1.1 over HTTP typically carries:
 
 ```http
 POST /ws/invoices HTTP/1.1
@@ -228,15 +228,15 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:invoices:v1/GetInvoice"
 ```
 
-`SOAPAction` có thể được ánh xạ qua `SoapActionAnnotationMethodEndpointMapping`/`@SoapAction`. Vì là HTTP header do người gửi hoặc hop trung gian cung cấp, nó **có thể bị giả mạo hoặc đổi giá trị** nếu không có lớp bảo vệ/kiểm tra phù hợp.
+`SOAPAction` can be mapped via `SoapActionAnnotationMethodEndpointMapping`/`@SoapAction`. Because it is an HTTP header supplied by the sender or an intermediary hop, it **can be spoofed or altered** without proper protection/checks.
 
-**Tình huống sai lầm:** `SOAPAction="AdminExportInvoices"` được hiểu là caller có role admin. Bất kỳ client nào có thể tự đặt chuỗi đó. Bản thân SOAPAction không chứa bằng chứng xác thực hay phân quyền.
+**Common pitfall:** treating `SOAPAction="AdminExportInvoices"` as meaning the caller holds an admin role. Any client can set that string. `SOAPAction` itself carries zero authentication or authorization evidence.
 
-### 5.2. WS-Addressing Action là SOAP Header, không phải SOAPAction
+### 5.2. WS-Addressing Action is a SOAP Header, not SOAPAction
 
-WS-Addressing dùng các header như `wsa:Action`, `wsa:To`, `wsa:MessageID` và `wsa:ReplyTo` theo version WS-Addressing đã thỏa thuận.
+WS-Addressing uses headers such as `wsa:Action`, `wsa:To`, `wsa:MessageID`, and `wsa:ReplyTo` per the agreed WS-Addressing version.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```xml
 <wsa:Action
@@ -245,13 +245,13 @@ Ví dụ minh họa:
 </wsa:Action>
 ```
 
-`wsa:Action` cũng biểu thị **hành động**, nhưng nằm trong **SOAP Header**, không phải HTTP SOAPAction. Nếu không được ký và xác minh theo chính sách thích hợp, header này có thể bị sửa.
+`wsa:Action` also expresses the **action**, yet lives inside the **SOAP Header**, not HTTP `SOAPAction`. Unless signed and verified under policy, this header can be modified.
 
-Ngay cả khi chữ ký bảo vệ `wsa:Action`, hệ thống vẫn phải xác nhận người ký **được phép thực hiện** hành động đó.
+Even when a signature protects `wsa:Action`, the system must still verify the signer **is authorized to perform** that action.
 
-### 5.3. Kiểm tra tính nhất quán giữa các chỉ dấu
+### 5.3. Checking consistency across indicators
 
-Giả sử request có:
+Suppose a request carries:
 
 ```text
 SOAPAction: urn:example:invoices:v1/DeleteInvoice
@@ -259,97 +259,97 @@ WS-Addressing Action: urn:example:invoices:v1/DeleteInvoice
 SOAP Body payload QName: {urn:example:invoices:v1}GetInvoiceRequest
 ```
 
-Chỉ dấu **không khớp**. Một hệ thống có nhiều mapping có thể chọn endpoint khác nhau tùy thứ tự `EndpointMapping`, hoặc từ chối theo chính sách.
+The indicators **disagree**. A system with multiple mappings might choose different endpoints depending on `EndpointMapping` order, or reject per policy.
 
-Cách thiết kế an toàn:
+Safe design approach:
 
-1. Chọn quy tắc routing chính theo WSDL, thường là **QName payload** cho document/literal contract-first.
-2. Nếu dùng SOAPAction hoặc WS-Addressing Action, định nghĩa quan hệ mong đợi giữa Action và QName cho từng operation.
-3. **Từ chối hoặc tạo Fault** khi các chỉ dấu bất nhất theo chính sách; không âm thầm dùng action có vẻ “ưu tiên cao” để vượt qua quyền hạn.
-4. Kiểm tra quyền theo **authenticated caller + operation + resource/tenant** dù mapping nào chọn endpoint.
+1. Pick the primary routing rule per WSDL, usually **payload QName** for contract-first document/literal.
+2. If using `SOAPAction` or WS-Addressing Action, define the expected Action–QName relationship for every operation.
+3. **Reject or raise a Fault** when indicators conflict per policy; never silently let a seemingly "higher-privilege" action bypass permissions.
+4. Enforce authorization by **authenticated caller + operation + resource/tenant** regardless of which mapping chose the endpoint.
 
-Việc từ chối mâu thuẫn có thể cần interceptor hoặc logic protocol riêng, không tự được bảo đảm chỉ bởi việc gắn đồng thời nhiều annotation.
+Rejecting contradictions may require a dedicated interceptor or protocol check; merely placing multiple annotations on a method does not enforce consistency automatically.
 
-## 6. Cơ chế Spring-WS và vị trí của ranh giới tin cậy
+## 6. Spring-WS mechanics and where trust boundaries sit
 
-Một đường xử lý điển hình:
+A typical processing path:
 
 ```mermaid
 flowchart TD
     C["SOAP client / caller"] --> T["TLS / reverse proxy / HTTP transport"]
     T --> D["MessageDispatcherServlet / MessageDispatcher"]
-    D --> M["EndpointMapping chọn endpoint từ QName/Action"]
+    D --> M["EndpointMapping selects endpoint from QName/Action"]
     M --> CH["EndpointInvocationChain + interceptors"]
-    CH --> V["Schema / WS-Security checks được cấu hình"]
-    V -->|Không đạt| F["Từ chối / SOAP Fault hoặc transport error"]
-    V -->|Đạt| A["EndpointAdapter và JAXB"]
+    CH --> V["Configured schema / WS-Security checks"]
+    V -->|Fail| F["Reject / SOAP Fault or transport error"]
+    V -->|Pass| A["EndpointAdapter and JAXB"]
     A --> E["@Endpoint"]
-    E --> P["Authenticated caller từ trusted security context"]
+    E --> P["Authenticated caller from trusted security context"]
     E --> U["Application use case"]
     P --> U
-    U --> Z{"Caller có quyền với tenant + resource?"}
-    Z -->|Không| R["Từ chối an toàn"]
-    Z -->|Có| DB["Repository scoped theo tenant"]
+    U --> Z{"Caller authorized for tenant + resource?"}
+    Z -->|No| R["Deny safely"]
+    Z -->|Yes| DB["Tenant-scoped repository"]
     DB --> O["SOAP response"]
 ```
 
-Sơ đồ thể hiện kiến trúc khái niệm. TLS/mTLS tại gateway có thể xác thực caller trước khi Spring-WS xử lý, nhưng **WS-Security header processing trong interceptor Spring-WS thường diễn ra sau khi EndpointMapping đã chọn chain**.
+The diagram shows the conceptual architecture. TLS/mTLS at a gateway can authenticate the caller before Spring-WS runs, whereas **WS-Security header processing in a Spring-WS interceptor typically runs after `EndpointMapping` has selected the chain**.
 
-### 6.1. Tác động đến custom routing
+### 6.1. Impact on custom routing
 
-Spring-WS `EndpointMapping` được `MessageDispatcher` gọi để xác định endpoint và `EndpointInvocationChain`. Sau đó chain mới có cơ hội chạy `EndpointInterceptor`. Vì vậy:
+Spring-WS invokes `EndpointMapping` from `MessageDispatcher` to locate the endpoint and `EndpointInvocationChain`. Only then does the chain run `EndpointInterceptor`s. Consequently:
 
-- Một custom `EndpointMapping` **đọc raw `tenantId` hoặc `wsa:Action` trước security interceptor** đang đọc dữ liệu *chưa được security interceptor xác minh*.
-- Nếu mapping chỉ chọn **một handler chức năng** để các kiểm tra tiếp theo áp dụng, rủi ro có thể kiểm soát được.
-- Nếu mapping chọn **đường xử lý có chính sách bảo mật yếu hơn**, hoặc chọn database/tenant secret trước khi xác minh, một giá trị giả mạo có thể tạo lỗ hổng.
-- Không thể sửa rủi ro bằng câu “có `Wss4jSecurityInterceptor` ở đâu đó” nếu interceptor đó **không được gắn vào mọi đường xử lý cần bảo vệ**.
+- A custom `EndpointMapping` **reading raw `tenantId` or `wsa:Action` before security interceptors** is reading data *not yet verified by security interceptors*.
+- If the mapping only selects **one functional handler** where subsequent checks still apply, risk is manageable.
+- If the mapping picks **a path with a weaker security policy**, or selects a tenant database/secret prior to verification, a spoofed value creates a vulnerability.
+- You cannot fix this by saying "there's a `Wss4jSecurityInterceptor` somewhere" if that interceptor **is not attached to every path needing protection**.
 
-**Quy tắc thiết kế:** mapping nên dựa trên **hợp đồng ổn định** (QName/Action) và mọi endpoint cần bảo vệ phải đi qua kiểm tra bảo mật bắt buộc. Nếu cần sử dụng principal đáng tin để chọn backend, hãy làm việc đó **sau authentication**, ở gateway đã xác thực hoặc application service/security-aware routing layer phù hợp, thay vì coi raw header là principal.
+**Design rule:** mappings should depend on **stable contracts** (QName/Action) and every protected endpoint must pass through mandatory security checks. If you must select backends using a trusted principal, do so **after authentication**, at an authenticated gateway or a security-aware application/routing layer—never from raw headers.
 
-### 6.2. EndpointInterceptor không phải lúc nào cũng là “bộ lọc trước tất cả”
+### 6.2. EndpointInterceptor is not always a "filter before everything"
 
-`EndpointInterceptor.handleRequest` được gọi **sau khi mapping xác định endpoint/chain**, trước khi `EndpointAdapter` gọi method. Nó là điểm phù hợp cho schema validation, WS-Security và một số chính sách dùng chung, nhưng không mặc định chạy cho request **không có endpoint mapping**.
+`EndpointInterceptor.handleRequest` runs **after mapping resolves an endpoint/chain**, before `EndpointAdapter` calls the method. It is the right spot for schema validation, WS-Security, and shared policies, yet does not run by default for requests with **no endpoint mapping**.
 
-Do đó cần thiết kế thêm biện pháp ở transport/gateway đối với request chưa map, malformed XML, vượt kích thước hoặc cố tình chọn một nhánh không gắn interceptor. Không được dựa vào việc một interceptor gắn riêng cho vài QName sẽ bảo vệ mọi operation được công bố hoặc thêm về sau.
+Therefore, add transport/gateway protections for unmapped requests, malformed XML, oversized payloads, or requests attempting to hit an interceptor-free branch. Never rely on an interceptor attached to a few QNames to guard all published or future operations.
 
-### 6.3. Chọn chính sách “fail closed”
+### 6.3. Choose a "fail closed" policy
 
-Một hệ thống nên áp dụng chính sách từ chối khi:
+A system should deny requests when:
 
-- Request thiếu bằng chứng xác thực bắt buộc.
-- Chữ ký không hợp lệ, thiếu phần ký quan trọng hoặc không gắn được message với principal tin cậy.
-- Tenant yêu cầu không nằm trong phạm vi quyền của caller.
-- Operation có yêu cầu quyền đặc biệt mà principal không có.
-- Security interceptor bị thiếu hoặc chưa cấu hình cho một endpoint nhạy cảm.
-- Các chỉ dấu routing mâu thuẫn theo chính sách đã công bố.
+- Required authentication evidence is missing.
+- Signatures are invalid, miss critical signed parts, or fail to bind to a trusted principal.
+- The requested tenant lies outside the caller's permitted scope.
+- The operation requires special permissions the principal lacks.
+- A security interceptor is missing or misconfigured for a sensitive endpoint.
+- Routing indicators contradict each other per published policy.
 
-“Fail closed” không có nghĩa trả cùng một HTTP status cho mọi lỗi; nó nghĩa là **không thực hiện tác động nghiệp vụ hoặc trả dữ liệu bảo vệ khi điều kiện cần chưa được chứng minh**.
+"Fail closed" does not mean returning one identical HTTP status for all errors; it means **no business side effects execute and no protected data is returned unless prerequisites are verified**.
 
-## 7. Bảng phân biệt thông tin và bằng chứng
+## 7. Table distinguishing claims from evidence
 
-Một số giá trị trông giống chứng cứ nhưng thực chất chỉ là **claim**:
+Values that look like proof are often just **claims**:
 
-| Đầu vào quan sát | Khả năng dùng | Cần gì trước khi tin? |
+| Observed Input | Possible Use | Required Before Trusting? |
 | --- | --- | --- |
-| `userId=admin` trong Body | Dữ liệu nghiệp vụ hoặc yêu cầu thay mặt | Xác thực caller và ủy quyền acting-on-behalf-of; không tin chuỗi tự khai. |
-| `tenantId=tenant-a` trong Body | Chọn tenant được yêu cầu | Xác nhận caller có quyền với tenant-a và hóa đơn cụ thể. |
-| `role=MANAGER` trong custom Header | Metadata từ client | Chỉ có ý nghĩa nếu được cung cấp/khẳng định bởi hệ thống tin cậy theo chính sách. |
-| `SOAPAction=GetInvoice` | Chọn operation | Cần authn và authz của operation và resource. |
-| `wsa:Action=GetInvoice` | Routing WS-Addressing | Kiểm tra nhất quán; nếu security-sensitive thì yêu cầu bảo vệ integrity theo policy. |
-| `wsa:MessageID` | Correlation, deduplication | Replay prevention cần xác thực/nhận dạng, thời hạn và state cache phù hợp. |
-| `X-Forwarded-Client-Cert` | Có thể chuyển danh tính qua gateway | Chỉ tin khi gateway đáng tin **xóa/ghi đè** header bên ngoài, dùng kênh bảo vệ và backend không truy cập trực tiếp. |
-| `wsse:Security` tồn tại | Cho biết client gửi security header | Phải kiểm tra cấu trúc, token/chữ ký, certificate trust, timestamp và signed parts. |
-| Chữ ký XML hợp lệ | Integrity/authenticity của phần **thực sự được ký** theo khóa tin cậy | Vẫn phải kiểm tra key-to-identity, policy, anti-replay và authorization. |
-| Chứng chỉ mTLS đã được tin cậy | Xác thực peer tại hop TLS | Phải ánh xạ danh tính chứng chỉ với quyền operation/tenant; kiểm tra đường đi qua proxy. |
+| `userId=admin` in Body | Business data or acting-on-behalf-of request | Authenticate caller and verify delegation authorization; never trust self-asserted strings. |
+| `tenantId=tenant-a` in Body | Select requested tenant | Verify caller has access to `tenant-a` and the specific invoice. |
+| `role=MANAGER` in custom Header | Client-supplied metadata | Meaningful only if asserted/signed by a trusted system per policy. |
+| `SOAPAction=GetInvoice` | Select operation | Requires operation/resource authn and authz. |
+| `wsa:Action=GetInvoice` | WS-Addressing routing | Check consistency; if security-sensitive, require integrity protection per policy. |
+| `wsa:MessageID` | Correlation, deduplication | Replay prevention needs authenticated identity, timestamps/nonces, and state cache. |
+| `X-Forwarded-Client-Cert` | May forward identity through gateway | Trust only when trusted gateway **strips/overwrites** external headers over a protected channel with direct backend access blocked. |
+| `wsse:Security` present | Indicates client sent a security header | Must validate structure, tokens/signatures, certificate trust, timestamps, and signed parts. |
+| Valid XML signature | Integrity/authenticity of **actually signed** parts under trusted key | Still requires key-to-identity mapping, policy, anti-replay, and authorization. |
+| Trusted mTLS certificate | Peer authentication on TLS hop | Must map certificate identity to operation/tenant permissions; check proxy hops. |
 
-Một chữ ký hợp lệ là **bằng chứng về phần dữ liệu đã được ký theo một khóa** trong một bối cảnh tin cậy, không phải “tấm vé toàn quyền”. Nếu SOAP Body được ký nhưng routing/identity-critical header không được ký, phần header đó có thể vẫn bị sửa theo tình huống và security profile. Nếu validator kiểm tra chữ ký trên một phần tử nhưng endpoint xử lý một bản sao không được ký, hệ thống còn có nguy cơ **XML Signature Wrapping**.
+A valid signature is **evidence about the signed data under a specific key** within a trust context—not an "all-access pass." If the SOAP Body is signed while routing/identity-critical headers are unsigned, those headers may still be tampered with depending on setup and security profile. If the validator verifies a signature on one element while the endpoint reads an unsigned duplicate, the system faces **XML Signature Wrapping**.
 
-## 8. Tấn công xuyên tenant: case study
+## 8. Cross-tenant attack: case study
 
-Giả sử `partner-b` được xác thực hợp lệ và chỉ có quyền xem dữ liệu `tenant-b`. Một endpoint thực hiện:
+Suppose `partner-b` is validly authenticated and authorized only for `tenant-b` data. An endpoint does:
 
 ```java
-// Anti-pattern: không được dùng trong production!
+// Anti-pattern: never use in production!
 @PayloadRoot(
     namespace = "urn:example:invoices:v1",
     localPart = "GetInvoiceRequest")
@@ -357,7 +357,7 @@ Giả sử `partner-b` được xác thực hợp lệ và chỉ có quyền xem
 public GetInvoiceResponse getInvoice(
         @RequestPayload GetInvoiceRequest request) {
 
-    // tenantId do client tự nhập, hoàn toàn không kiểm tra quyền.
+    // tenantId comes straight from client input with zero permission checks.
     Invoice invoice = repository.findByTenantIdAndInvoiceId(
             request.getTenantId(), request.getInvoiceId());
 
@@ -365,23 +365,23 @@ public GetInvoiceResponse getInvoice(
 }
 ```
 
-Người gọi chỉ cần thay:
+The caller simply changes:
 
 ```xml
 <inv:tenantId>tenant-b</inv:tenantId>
 ```
 
-thành:
+to:
 
 ```xml
 <inv:tenantId>tenant-a</inv:tenantId>
 ```
 
-Định tuyến vẫn đúng `GetInvoiceRequest` và repository có thể tìm được dữ liệu của tenant-a. Đây là lỗi **Broken Object Level Authorization (BOLA)/IDOR**, không phải thiếu WSDL hay sai QName.
+Routing still matches `GetInvoiceRequest` and the repository can retrieve `tenant-a` data. This is **Broken Object Level Authorization (BOLA)/IDOR**, not a missing WSDL or wrong QName.
 
-### 8.1. Sửa bằng kiểm tra quyền sau xác thực
+### 8.1. Fix with post-authentication authorization checks
 
-Luồng phù hợp:
+Proper flow:
 
 ```text
 Authenticated caller: partner-b
@@ -390,42 +390,42 @@ Authenticated caller: partner-b
   v
 Application service
   |
-  +-- caller có quyền invoice:read cho tenant-a?  ---> KHÔNG
+  +-- does caller have invoice:read for tenant-a?  ---> NO
   |
-  +-- Không đọc/trả dữ liệu tenant-a.
-  +-- Trả lỗi quyền phù hợp chính sách, không tiết lộ hóa đơn có tồn tại.
+  +-- Do not read or return tenant-a data.
+  +-- Return policy-compliant access error without revealing invoice existence.
 ```
 
-Cần xác minh cả quyền với **tenant** và quyền với **resource**. Chỉ so sánh `caller.tenantId == request.tenantId` có thể chưa đủ khi:
+Verify permissions on both **tenant** and **resource**. Comparing `caller.tenantId == request.tenantId` alone can fall short when:
 
-- Một caller có nhiều tenant được ủy quyền.
-- Người dùng thuộc tenant nhưng chỉ được xem hóa đơn do mình phụ trách.
-- Có quyền `invoice:read` nhưng không có quyền xem hóa đơn nhạy cảm.
-- Service account được gọi một số operation nhưng không được download file đính kèm.
+- One caller is authorized for multiple tenants.
+- A user belongs to a tenant yet may view only their assigned invoices.
+- Caller has `invoice:read` yet lacks permission for sensitive invoices.
+- A service account may call read operations yet not download attachments.
 
-### 8.2. Quy tắc truy vấn cũng phải được scope
+### 8.2. Queries must also be scoped
 
-Ngoài bước authorization, repository nên truy vấn theo tenant xác định:
+Beyond authorization, the repository should query by verified tenant:
 
 ```java
 Optional<InvoiceSummary> findByTenantIdAndInvoiceId(
         String tenantId, String invoiceId);
 ```
 
-Tránh truy vấn chỉ theo một `invoiceId` không bảo đảm duy nhất toàn hệ thống rồi trả nhầm dữ liệu. Tenant-scoped query là lớp giảm rủi ro, **không thay thế** kiểm tra quyền người gọi.
+Avoid querying solely by an `invoiceId` that may not be globally unique and accidentally leaking cross-tenant rows. Tenant-scoped queries are defense-in-depth; they **do not replace** caller permission checks.
 
-## 9. Thiết kế Spring-WS endpoint tách routing và quyền truy cập
+## 9. Designing a Spring-WS endpoint separating routing and access control
 
-Ta sử dụng các thành phần:
+Components used:
 
-- `GetInvoiceRequest` và `GetInvoiceResponse`: lớp JAXB sinh từ XSD.
-- `InvoiceEndpoint`: SOAP adapter có `@PayloadRoot` cố định.
-- `VerifiedCallerProvider`: abstraction cung cấp danh tính **đã được xác thực**, không lấy từ request payload.
-- `InvoiceQueryUseCase`: application service quyết định có thể đọc hóa đơn hay không.
-- `InvoiceRepository`: truy xuất dữ liệu theo tenant và invoice ID.
-- `InvoiceSoapMapper`: ánh xạ kết quả nghiệp vụ thành JAXB response.
+- `GetInvoiceRequest` and `GetInvoiceResponse`: XSD-generated JAXB classes.
+- `InvoiceEndpoint`: SOAP adapter with fixed `@PayloadRoot`.
+- `VerifiedCallerProvider`: abstraction supplying the **verified identity**, never read from request payloads.
+- `InvoiceQueryUseCase`: application service deciding whether the invoice may be read.
+- `InvoiceRepository`: fetches data by tenant and invoice ID.
+- `InvoiceSoapMapper`: maps permitted business results to JAXB responses.
 
-### 9.1. Định nghĩa verified caller
+### 9.1. Defining the verified caller
 
 ```java
 package com.example.invoice.application;
@@ -447,11 +447,11 @@ public record VerifiedCaller(
 }
 ```
 
-**Quan trọng:** record này chỉ là kiểu dữ liệu. `new VerifiedCaller("admin", ..., ...)` **không tạo ra xác thực**. Chỉ code nằm trong ranh giới tin cậy mới được xây nó, sau khi xác minh bằng mTLS/token/WS-Security hoặc cơ chế tổ chức đã phê duyệt.
+**Important:** this record is merely a data type. Calling `new VerifiedCaller("admin", ..., ...)` **does not perform authentication**. Only code inside the trust boundary may construct it after verifying mTLS/tokens/WS-Security or an approved organizational mechanism.
 
-Trong hệ thống thật nên bảo đảm dữ liệu bất biến, không null và có provenance của principal; có thể dùng constructor kiểm tra và `Set.copyOf(...)`. Đây là ví dụ ngắn để giải thích luồng phụ thuộc, không phải toàn bộ security framework.
+In production systems, enforce immutability, null checks, and principal provenance—e.g., via compact constructors and `Set.copyOf(...)`. This short example illustrates dependency flow, not a complete security framework.
 
-### 9.2. Abstraction lấy danh tính đã xác minh
+### 9.2. Abstraction to retrieve verified identity
 
 ```java
 package com.example.invoice.application;
@@ -461,21 +461,21 @@ public interface VerifiedCallerProvider {
 }
 ```
 
-Một implementation phù hợp có thể lấy authenticated principal từ **Spring Security context**, kết quả WS-Security đã kiểm tra hoặc danh tính mTLS do tầng hạ tầng chuyển vào **qua kênh đáng tin cậy**. Nó phải **từ chối** khi không có principal đã được xác minh.
+A proper implementation retrieves the authenticated principal from **Spring Security context**, verified WS-Security results, or mTLS identity passed by infrastructure **over a trusted channel**. It must **fail** when no verified principal exists.
 
-Không viết implementation như sau:
+Never write an implementation like:
 
 ```java
-// SAI: tên header không biến nó thành thông tin đã xác thực.
+// WRONG: a header name does not turn it into verified identity.
 return new VerifiedCaller(
         request.getHeader("X-User-Id"),
         Set.of(request.getHeader("X-Tenant-Id")),
         Set.of("invoice:read"));
 ```
 
-Đoạn sai chỉ minh họa rủi ro. Khi có gateway, backend phải chống truy cập bypass trực tiếp, gateway phải loại bỏ header cùng tên từ caller và gắn danh tính qua một kết nối được bảo vệ hoặc cơ chế chữ ký/token nội bộ đã kiểm tra. Không dựa vào “header do proxy gửi” nếu không chứng minh được header **chỉ** có thể được đặt bởi proxy tin cậy.
+This bad snippet only illustrates the risk. Behind a gateway, the backend must block direct bypass access, the gateway must strip/overwrite caller-sent headers of the same name, and identity must travel over a secured connection or verified internal token/signature. Never trust "gateway headers" unless you can prove **only** the trusted gateway can set them.
 
-### 9.3. Application use case kiểm tra quyền
+### 9.3. Application use case enforcing authorization
 
 ```java
 package com.example.invoice.application;
@@ -488,7 +488,7 @@ public interface InvoiceQueryUseCase {
 }
 ```
 
-Có thể triển khai:
+Implementation:
 
 ```java
 package com.example.invoice.application;
@@ -536,18 +536,18 @@ public class DefaultInvoiceQueryUseCase implements InvoiceQueryUseCase {
 }
 ```
 
-Các interface/types `InvoiceRepository`, `InvoiceAuthorization`, `InvoiceSummary` và exception được giả định tồn tại trong module application. **Đây là khung kiến trúc**, không phải toàn bộ project có thể biên dịch độc lập.
+`InvoiceRepository`, `InvoiceAuthorization`, `InvoiceSummary`, and the exceptions are assumed to exist in the application module. **This is an architectural skeleton**, not a standalone compilable project.
 
-Những điểm cần giữ khi triển khai thật:
+Points to preserve in production:
 
-1. **Không tin `requestedTenantId`** chỉ vì nó hợp lệ theo XSD.
-2. Kiểm tra quyền operation/tenant **trước khi tra cứu** khi có thể.
-3. Truy vấn có điều kiện tenant để tránh trả nhầm dữ liệu xuyên tenant.
-4. Kiểm tra quyền trên **hóa đơn cụ thể** trước khi trả response.
-5. Để tránh lộ thông tin về tồn tại của tài nguyên, thiết kế lỗi phân quyền/không tồn tại theo chính sách; log nội bộ khác thông tin hiển thị cho client.
-6. Nghiệp vụ có thể áp thêm kiểm soát theo nguồn dữ liệu, thời điểm, loại hóa đơn, trạng thái và giới hạn truy cập.
+1. **Never trust `requestedTenantId`** just because it passes XSD validation.
+2. Check operation/tenant permissions **before querying** whenever possible.
+3. Scope queries by tenant to avoid accidental cross-tenant leakage.
+4. Check authorization on the **specific invoice** before returning the response.
+5. To prevent leaking resource existence, design access-denied/not-found errors per policy; keep internal logs separate from client-visible messages.
+6. Domain logic can add further controls by data source, time window, invoice type, status, and rate limits.
 
-### 9.4. SOAP endpoint chỉ làm vai trò adapter
+### 9.4. SOAP endpoint acts strictly as an adapter
 
 ```java
 package com.example.invoice.soap;
@@ -590,75 +590,75 @@ public class InvoiceEndpoint {
 }
 ```
 
-Ví dụ giả định có imports cho các kiểu application/JAXB/mapper thuộc project. Ý nghĩa:
+This snippet assumes imports for project application/JAXB/mapper types. Meaning:
 
-- `@PayloadRoot` xử lý **routing**.
-- `VerifiedCallerProvider.requireVerifiedCaller()` yêu cầu **authentication** đã hoàn tất.
-- `InvoiceQueryUseCase` thực thi **authorization** gắn với tenant và tài nguyên.
-- `InvoiceSoapMapper` chỉ biến kết quả được phép trả thành JAXB XML.
+- `@PayloadRoot` handles **routing**.
+- `VerifiedCallerProvider.requireVerifiedCaller()` requires **authentication** to have completed.
+- `InvoiceQueryUseCase` enforces **authorization** bound to tenant and resource.
+- `InvoiceSoapMapper` converts only the authorized result into JAXB XML.
 
-Thiết kế này không tự tạo bảo mật: phải cấu hình **provider đáng tin**, security interceptor/gateway và exception resolver an toàn. Mục đích là **ngăn sự nhầm lẫn giữa các trách nhiệm**.
+This design does not create security by itself: you must wire a **trusted provider**, security interceptors/gateway, and safe exception resolvers. Its goal is **preventing confusion between responsibilities**.
 
-### 9.5. Vì sao không authorize trong `@PayloadRoot` annotation?
+### 9.5. Why not authorize inside `@PayloadRoot`?
 
-`@PayloadRoot` chỉ có `namespace` và `localPart`, không có tiêu chí “người ký có quyền với hóa đơn”. Nó nên dùng để map một **loại thông điệp**, không phải làm RBAC/ABAC engine.
+`@PayloadRoot` has only `namespace` and `localPart`, not "whether the signer can access this invoice." Use it to map a **message type**, not as an RBAC/ABAC engine.
 
-Nếu đặt toàn bộ kiểm tra quyền trong một custom `EndpointMapping` trước security interceptor, có thể bạn đang dùng thông tin chưa xác minh, hoặc vô tình tạo đường đi bỏ qua interceptor. Chọn endpoint **chức năng** trước, nhưng cấm hiệu ứng nghiệp vụ cho đến khi **xác thực + phân quyền** hoàn tất.
+Putting all permission checks inside a custom `EndpointMapping` before security interceptors risks inspecting unverified data or accidentally creating interceptor-bypass paths. Select the **functional** endpoint first, while forbidding business effects until **authentication + authorization** succeed.
 
-## 10. Authentication ở những lớp nào?
+## 10. At which layers does authentication happen?
 
-### 10.1. TLS và mTLS
+### 10.1. TLS and mTLS
 
-**TLS** bảo vệ kênh truyền; **mTLS** còn giúp xác thực peer bằng chứng chỉ ở hop TLS hiện tại. Nhưng việc peer đã có chứng chỉ tin cậy chưa chứng minh quyền đối với tenant hay resource.
+**TLS** secures the transport channel; **mTLS** authenticates the peer via certificates on the current TLS hop. Still, holding a trusted certificate does not prove access rights to a specific tenant or resource.
 
-Một hệ thống có đường đi:
+A system with path:
 
 ```text
 Client --mTLS--> Gateway --TLS/mTLS--> Spring-WS backend
 ```
 
-phải xác định:
+must define:
 
-- Gateway xác thực client ở đâu?
-- Gateway chuyển **identity đã xác minh** cho backend thế nào?
-- Backend có thể bị gọi trực tiếp ngoài gateway không?
-- Gateway có xóa/ghi đè header identity do client gửi không?
-- Backend có xác minh kết nối từ gateway và ràng buộc principal không?
-- Giữa hai hop có chính sách phân quyền hay message-level security bổ sung không?
+- Where does the gateway authenticate the client?
+- How does the gateway pass the **verified identity** to the backend?
+- Can the backend be reached directly bypassing the gateway?
+- Does the gateway strip/overwrite client-sent identity headers?
+- Does the backend verify connections from the gateway and bind the principal?
+- Are additional permissions or message-level security policies enforced between hops?
 
-**Không coi `X-Forwarded-Client-Cert` hoặc `X-User-Id` tự động an toàn** nếu client vẫn có thể đặt header đó. Header chỉ là phương tiện chuyển metadata; mức tin cậy phụ thuộc kiến trúc mạng và cơ chế bảo vệ nguồn gửi.
+**Never treat `X-Forwarded-Client-Cert` or `X-User-Id` as automatically safe** if clients can supply those headers. Headers are just metadata transport; trust depends on network architecture and sender verification.
 
 ### 10.2. WS-Security
 
-Trong SOAP, một `wsse:Security` header có thể chứa token, timestamp, chữ ký và thông tin mã hóa. Khi dùng Spring-WS với WSS4J, interceptor được cấu hình để thực thi validation theo policy.
+In SOAP, a `wsse:Security` header can carry tokens, timestamps, signatures, and encryption info. When using Spring-WS with WSS4J, interceptors validate according to policy.
 
-Các yêu cầu quan trọng:
+Key requirements:
 
-1. Kiểm tra token/chữ ký bằng khóa và **chuỗi tin cậy chứng chỉ** phù hợp.
-2. Kiểm tra phần nào được ký và **phần nào được ứng dụng thật sự sử dụng**.
-3. Khi routing dùng `wsa:Action`/`wsa:To` hoặc header bảo mật khác, đánh giá yêu cầu ký cả các header này theo profile.
-4. Kiểm tra timestamp/cửa sổ hiệu lực và chống replay theo chính sách, không dùng mỗi `MessageID` như bằng chứng.
-5. Bảo vệ chống XML Signature Wrapping và sai liên kết giữa principal, action, resource.
-6. Không cho phép bypass bằng cách gửi header thiếu `mustUnderstand` hoặc sửa thuộc tính `role`.
-7. Kết quả xác thực phải được ánh xạ thành **authenticated principal** đáng tin để phân quyền.
+1. Validate tokens/signatures with the right keys and **certificate trust chain**.
+2. Verify which parts were signed and **which parts the application actually uses**.
+3. When routing uses `wsa:Action`/`wsa:To` or other security-relevant headers, ensure policy requires signing them too.
+4. Validate timestamps/validity windows and anti-replay per policy—never rely on `MessageID` alone as proof.
+5. Defend against XML Signature Wrapping and mismatches between principal, action, and resource.
+6. Prevent bypasses via missing `mustUnderstand` or modified `role` attributes.
+7. Map verification results to a trusted **authenticated principal** for authorization.
 
-Ví dụ một SOAP header có `wsse:Security`:
+Example SOAP header with `wsse:Security`:
 
 ```xml
 <soap:Header
     xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
     xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">
     <wsse:Security soap:mustUnderstand="1">
-        <!-- Token / Timestamp / Signature tuân theo profile thực tế -->
+        <!-- Token / Timestamp / Signature following the active profile -->
     </wsse:Security>
 </soap:Header>
 ```
 
-Đây **chỉ là vị trí minh họa**, không phải thông điệp WS-Security hợp lệ hoàn chỉnh. Không coi `soap:mustUnderstand="1"` hay sự tồn tại của `wsse:Security` là dấu hiệu chữ ký đã được xác minh.
+This is **purely a structural placeholder**, not a complete valid WS-Security message. Never treat `soap:mustUnderstand="1"` or the mere presence of `wsse:Security` as proof a signature was verified.
 
-### 10.3. Authentication chưa thay thế authorization
+### 10.3. Authentication does not replace authorization
 
-Một certificate có thể xác thực `partner-a`, nhưng application service vẫn cần chính sách như:
+A certificate may authenticate `partner-a`, yet the application service still enforces policies like:
 
 ```text
 principal = partner-a
@@ -667,25 +667,25 @@ requestedTenant = tenant-b
 invoiceId = INV-000042
 
 policy:
-  partner-a được phép invoice:read trên tenant-a
-  partner-a KHÔNG có quyền tenant-b
+  partner-a is allowed invoice:read on tenant-a
+  partner-a is NOT authorized for tenant-b
 
-=> TỪ CHỐI, dù chữ ký/mTLS đều hợp lệ.
+=> DENY, even though signature and mTLS are both valid.
 ```
 
-Điều quan trọng hơn nữa với **delegation**: nếu partner gọi thay người dùng cuối, phải có cơ chế chứng minh **delegation/acting-on-behalf-of** và phạm vi quyền. Không lấy `endUserId` trong Body rồi coi là danh tính người được ủy quyền.
+Even more critical with **delegation**: if a partner calls on behalf of an end user, require verified **delegation/acting-on-behalf-of** evidence and permission scoping. Never read `endUserId` from the Body and treat it as an authorized identity.
 
-## 11. SOAP Header actor, role và mustUnderstand không cấp quyền
+## 11. SOAP Header actor, role, and mustUnderstand do not grant permissions
 
-SOAP Header có ba cơ chế thường bị hiểu sai:
+SOAP Headers have three commonly misunderstood attributes:
 
-| Thuộc tính | SOAP version | Ý nghĩa thật | Không có nghĩa |
+| Attribute | SOAP Version | Actual Meaning | Does NOT Mean |
 | --- | --- | --- | --- |
-| `actor` | SOAP 1.1 | Chỉ định SOAP actor dự kiến xử lý header. | “Actor này đã được xác thực.” |
-| `role` | SOAP 1.2 | Chỉ định vai trò SOAP node dự kiến xử lý header. | “Node mang role này có quyền nghiệp vụ.” |
-| `mustUnderstand` | SOAP 1.1/1.2 | Node nhận phù hợp phải hiểu và xử lý header bắt buộc hoặc tạo `MustUnderstand` Fault. | “Header được ký”, “token hợp lệ” hoặc “caller có quyền”. |
+| `actor` | SOAP 1.1 | Designates the SOAP actor expected to process the header. | "This actor has been authenticated." |
+| `role` | SOAP 1.2 | Designates the SOAP node role expected to process the header. | "A node with this role has business permissions." |
+| `mustUnderstand` | SOAP 1.1/1.2 | Target node must understand/process the mandatory header or return a `MustUnderstand` Fault. | "Header is signed," "token is valid," or "caller is authorized." |
 
-Một client có thể gửi:
+A client could send:
 
 ```xml
 <roles:Manager
@@ -696,23 +696,23 @@ Một client có thể gửi:
 </roles:Manager>
 ```
 
-Nếu đây là **header tùy biến do client tự khai**, `mustUnderstand=1` chỉ đặt nghĩa vụ xử lý theo SOAP. Nó **không làm** `Manager=true` trở thành chứng cứ đáng tin. Phải xác minh ngữ nghĩa và provenance của claim theo chính sách; nếu chưa có cơ chế tin cậy thì không dùng để cấp quyền.
+If this is a **client-supplied custom header**, `mustUnderstand=1` merely imposes a SOAP processing requirement. It **does not make** `Manager=true` trustworthy evidence. Verify claim semantics and provenance per policy; without a trusted verification mechanism, never use it for authorization.
 
-### 11.1. Gateway và ultimate receiver
+### 11.1. Gateways and the ultimate receiver
 
-Nếu một gateway xử lý header dành cho chính nó, endpoint backend không mặc nhiên có quyền tin mọi metadata gateway ghi thêm. Cần xác định:
+If a gateway processes headers aimed at itself, the backend endpoint should not blindly trust every metadata header the gateway appends. Verify:
 
-- Gateway và backend có quan hệ tin cậy gì?
-- Có kết nối bảo vệ hop tiếp theo không?
-- Header được sinh sau xác thực hay client có thể đặt cùng tên?
-- Có ký/ghi lại identity assertion nội bộ không?
-- Có truy vết, giới hạn thời gian và bảo vệ replay không?
+- What trust relationship exists between gateway and backend?
+- Is the next hop secured?
+- Is the header emitted post-authentication, or can clients send the same header name?
+- Are internal identity assertions signed or logged?
+- Are tracing, expiration bounds, and replay protection enforced?
 
-Chỉ vì một SOAP message đi qua “gateway bảo mật” không có nghĩa mọi đường đi backend đều đi qua gateway đó. Cần chặn đường bypass.
+Just because a SOAP message travels through a "secure gateway" does not mean all paths to the backend go through it. Block direct bypass paths.
 
-## 12. Cấu hình interceptor: tránh chỗ trống trong chính sách
+## 12. Configuring interceptors: avoid policy gaps
 
-Spring-WS có `WsConfigurer` để đăng ký các `EndpointInterceptor` theo cấu hình annotation-driven. Ví dụ minh họa gắn một interceptor WS-Security được ứng dụng cấu hình sẵn:
+Spring-WS provides `WsConfigurer` to register `EndpointInterceptor` beans in annotation-driven configs. Illustrative example attaching a pre-configured WS-Security interceptor:
 
 ```java
 import java.util.List;
@@ -742,116 +742,116 @@ public class InvoiceSoapConfiguration implements WsConfigurer {
 }
 ```
 
-**Điều kiện quan trọng:** đây không phải cấu hình WSS4J đầy đủ. Bean `Wss4jSecurityInterceptor` phải được cấu hình với validation actions (ví dụ Signature/Timestamp theo profile), truststore/crypto, callback handler và yêu cầu về signed parts thích hợp. Nếu chỉ tạo interceptor mặc định mà không cấu hình bảo mật, **không có bảo đảm** việc xác thực đã diễn ra.
+**Crucial caveat:** this is not a complete WSS4J configuration. The `Wss4jSecurityInterceptor` bean must be configured with validation actions (e.g., Signature/Timestamp per profile), truststores/crypto, callback handlers, and required signed parts. Creating a bare interceptor with no security settings gives **no guarantee** authentication occurred.
 
-### 12.1. Interceptor gắn theo mapping cần được kiểm tra
+### 12.1. Mapping-scoped interceptors must be audited
 
-Vì interceptor có thể gắn ở mức endpoint mapping hoặc chọn lọc theo payload QName/SOAPAction, cần kiểm tra:
+Because interceptors can attach to specific endpoint mappings or filter by payload QName/`SOAPAction`, verify:
 
-- Mọi endpoint nhạy cảm đều qua security interceptor.
-- Khi thêm operation mới, không có “đường đi mới” bỏ qua validation.
-- Việc có nhiều `EndpointMapping` không tạo ra chain thiếu interceptor.
-- Interceptor thực sự kiểm tra **đúng message/headers** và trả lỗi khi thiếu chữ ký.
-- Không có custom endpoint/bypass được triển khai mà không có chính sách.
-- Gateway chặn các request thô vượt giới hạn/không hợp lệ trước khi tới pipeline nếu cần.
+- Every sensitive endpoint passes through the security interceptor.
+- Adding a new operation never opens a "new path" bypassing validation.
+- Multiple `EndpointMapping` beans never create an unprotected chain.
+- The interceptor actually validates the **right message/headers** and fails when signatures are missing.
+- No custom endpoint or bypass exists outside policy.
+- Gateways reject raw oversized/invalid requests before hitting the pipeline when needed.
 
-Nếu một policy cần áp dụng cho **mọi** SOAP operation, gắn security interceptor theo phạm vi toàn cục thích hợp và test từng route; đừng tin rằng một interceptor cấu hình chỉ cho `GetInvoiceRequest` cũng bảo vệ `ExportInvoicesRequest`.
+When a policy applies to **all** SOAP operations, attach the security interceptor globally and test every route; never assume an interceptor configured solely for `GetInvoiceRequest` protects `ExportInvoicesRequest`.
 
-### 12.2. Thứ tự kiểm tra và authenticated context
+### 12.2. Verification order and authenticated context
 
-Không nên đưa domain code chạy trước khi các kiểm tra bảo mật cần thiết hoàn tất. Trong một chain phù hợp, security interceptor kiểm tra và từ chối request sai trước khi `EndpointAdapter` gọi method nghiệp vụ.
+Never let domain code execute before required security checks finish. In a proper chain, security interceptors validate and reject invalid requests before `EndpointAdapter` invokes the business method.
 
-Tuy nhiên, **mapping đã chạy trước chain**. Vì thế `VerifiedCallerProvider` ở endpoint phải biết lấy principal từ kết quả xác thực nào. Nếu có nhiều cơ chế authentication (mTLS, UsernameToken, X.509 signature), cần thống nhất **identity mapping**, xử lý xung đột và chính sách ưu tiên.
+However, **mapping ran before the chain**. Therefore `VerifiedCallerProvider` in the endpoint must know which authentication source to read the principal from. When multiple authentication mechanisms exist (mTLS, UsernameToken, X.509 signature), standardize **identity mapping**, conflict handling, and precedence policies.
 
-Nếu vừa có mTLS principal A vừa có signed token principal B, ứng dụng không nên âm thầm chọn principal nào cho quyền cao hơn; phải có chính sách ràng buộc hoặc từ chối xung đột.
+If mTLS yields principal A while a signed token yields principal B, the application must never silently pick whichever principal grants higher privileges; enforce a binding policy or reject conflicting identities.
 
-## 13. Routing theo tenant: khi nào chấp nhận, khi nào nguy hiểm?
+## 13. Tenant-based routing: when is it acceptable, when is it dangerous?
 
-Không phải mọi việc dùng `tenantId` trước khi authenticate đều bất hợp lệ. Cần phân biệt mục đích và tác động:
+Not every pre-authentication use of `tenantId` is invalid. Distinguish intent and impact:
 
-### 13.1. Có thể chấp nhận với điều kiện
+### 13.1. Conditionally acceptable
 
-- Chọn **cùng một** endpoint xử lý đa tenant mà không mở rộng quyền; authorization sau đó **bắt buộc** kiểm tra tenant.
-- Định tuyến qua các nhánh có chính sách bảo mật **tương đương**, không cho phép chọn một nhánh “không cần chữ ký”.
-- Chọn một shard **không trả dữ liệu** cho đến khi authenticated principal và resource authorization được xác minh.
-- Sử dụng routing hint có kiểm soát cho performance, nhưng không để nó quyết định trust hoặc cấp quyền.
+- Selecting **the same** multi-tenant endpoint without elevating privileges; authorization **must** still verify the tenant afterward.
+- Routing across branches with **equivalent** security policies, never allowing a "signature-free" branch.
+- Selecting a shard that **returns no data** until the authenticated principal and resource permissions are verified.
+- Using controlled routing hints for performance without letting them decide trust or grant permissions.
 
-Trong các trường hợp này, routing key chỉ là **hint**; mọi tác động bảo mật được kiểm tra ở tầng sau.
+In these cases, the routing key is merely a **hint**; all security decisions happen downstream.
 
-### 13.2. Không chấp nhận
+### 13.2. Unacceptable
 
-- `tenantId` lấy từ Header chưa ký để chọn kết nối DB chứa dữ liệu nhạy cảm, rồi trả dữ liệu mà không so quyền.
-- `role=admin` tự khai để chọn admin endpoint không dùng security interceptor.
-- `SOAPAction=ExportAll` khiến hệ thống bỏ qua kiểm tra quyền vì “đã route tới admin handler”.
-- `wsa:To` giả mạo dẫn tới backend nội bộ hoặc external service không nằm trong allowlist.
-- Dùng Host/X-Forwarded-Host do client gửi để đổi vùng trust hoặc tenant mà không kiểm tra proxy.
-- Chọn keystore/truststore hoặc thuật toán security yếu theo tên tenant do client tự cung cấp mà không có chính sách được kiểm soát.
+- Reading `tenantId` from an unsigned Header to pick a sensitive DB connection and returning data without checking permissions.
+- Self-asserted `role=admin` selecting an admin endpoint without a security interceptor.
+- `SOAPAction=ExportAll` bypassing permission checks because it "already routed to the admin handler."
+- Spoofed `wsa:To` directing traffic to internal backends or unallowlisted external services.
+- Trusting client-sent `Host`/`X-Forwarded-Host` to switch trust zones or tenants without proxy verification.
+- Choosing keystores/truststores or weak security algorithms by client-supplied tenant name without controlled policy.
 
-Đối với nhiều tenant có yêu cầu cách ly mạnh, cân nhắc ánh xạ **authenticated client identity → tenant policy → backend** tại một gateway đã xác thực, thay vì để request tự chỉ định bất kỳ tenant nào.
+For strong multi-tenant isolation, consider mapping **authenticated client identity → tenant policy → backend** at an authenticated gateway instead of letting requests self-select arbitrary tenants.
 
-### 13.3. Rủi ro “confused deputy”
+### 13.3. "Confused deputy" risk
 
-Một dịch vụ Spring-WS có quyền đọc dữ liệu của nhiều tenant. Client có quyền thấp có thể khiến dịch vụ dùng quyền cao của nó để đọc một tenant khác thông qua giá trị `tenantId`.
+A Spring-WS service holds privileges to read data across multiple tenants. A low-privilege client can trick the service into exercising its higher privileges to read another tenant via a `tenantId` parameter.
 
-Đây là một dạng **confused deputy**: service thực hiện thao tác “thay mặt” nhưng không kiểm tra quyền của bên yêu cầu. Giải pháp không phải cấm mọi khóa định tuyến, mà là **ràng buộc quyền đã xác minh của caller vào chính đối tượng mà service truy cập**.
+This is a **confused deputy** attack: the service acts "on behalf of" a requester without verifying the requester's permissions. The fix is not banning routing keys, but **binding the caller's verified permissions to the exact object the service accesses**.
 
-## 14. Lỗi định tuyến, xác thực và phân quyền cần phản hồi khác nhau
+## 14. Routing, authentication, and authorization errors need distinct responses
 
-Khi xử lý lỗi, nên phân loại rõ ràng thay vì trả một SOAP Fault “Internal Error” cho mọi trường hợp.
+When handling errors, classify clearly instead of returning a generic "Internal Error" SOAP Fault for everything.
 
-| Trường hợp | Nơi phát hiện thường gặp | Cách xử lý theo nguyên tắc |
+| Case | Usually Detected At | Principled Handling |
 | --- | --- | --- |
-| Payload QName không được hỗ trợ | `EndpointMapping`/dispatcher | Từ chối operation không biết hoặc lỗi định tuyến theo contract. |
-| SOAPAction/WS-A Action mâu thuẫn payload | Binding/policy/interceptor | Từ chối theo quy tắc nhất quán, không dùng action giả để mở quyền. |
-| Request thiếu token/chữ ký bắt buộc | Security interceptor/transport | Từ chối trước endpoint, báo lỗi bảo mật thích hợp. |
-| Chữ ký có nhưng không hợp lệ | WSS4J/security stack | Lỗi xác minh integrity/authenticity; không coi là request đã authenticate. |
-| mTLS client certificate không hợp lệ | TLS handshake/gateway | Có thể đóng kết nối/HTTP error trước khi tạo SOAP Fault. |
-| Principal hợp lệ nhưng không có quyền operation | Authorization layer | Từ chối an toàn, không thực hiện nghiệp vụ. |
-| Principal có operation permission nhưng không có quyền hóa đơn cụ thể | Application service | Từ chối theo resource/tenant policy; tránh lộ tồn tại tài nguyên. |
-| Header `mustUnderstand` được nhắm tới node nhưng không hiểu | SOAP protocol processing | SOAP Fault `MustUnderstand`; không đồng nghĩa authentication failure. |
-| Dữ liệu XML sai schema | Validation interceptor | Lỗi dữ liệu hợp đồng, không phải lỗi chứng thực. |
-| Hóa đơn không tồn tại cho caller được phép | Domain/application | Fault nghiệp vụ hoặc response theo WSDL, không lộ thông tin không cần thiết. |
+| Unsupported payload QName | `EndpointMapping`/dispatcher | Reject unknown operation or routing error per contract. |
+| `SOAPAction`/WS-A Action conflicts with payload | Binding/policy/interceptor | Reject per consistency rule; never let spoofed action unlock permissions. |
+| Missing required token/signature | Security interceptor/transport | Reject before endpoint with appropriate security error. |
+| Signature present but invalid | WSS4J/security stack | Integrity/authenticity verification failure; never treat as authenticated. |
+| Invalid mTLS client certificate | TLS handshake/gateway | Close connection or return HTTP error before SOAP Fault creation. |
+| Valid principal lacks operation permission | Authorization layer | Deny safely without executing business logic. |
+| Principal has operation permission, lacks invoice access | Application service | Deny per resource/tenant policy; avoid leaking resource existence. |
+| Unrecognized `mustUnderstand` Header aimed at node | SOAP protocol processing | SOAP `MustUnderstand` Fault; distinct from authentication failure. |
+| Schema-invalid XML data | Validation interceptor | Contract data error, not authentication error. |
+| Invoice does not exist for authorized caller | Domain/application | Business Fault or response per WSDL, leaking no extra info. |
 
-### 14.1. SOAP Fault không tự chứng minh kiểm soát an toàn
+### 14.1. A SOAP Fault does not itself prove safe enforcement
 
-Một hệ thống có thể trả `soap:Client` cho lỗi phân quyền nhưng vẫn **ghi dữ liệu trước khi trả lỗi**. Điều đó không an toàn. Điều cần xác minh là **không có side effect bảo vệ nào diễn ra trước quyết định authorization**.
+A system could return `soap:Client` for an authorization error while still **writing data before throwing**. That is unsafe. Always verify **no protected side effects occur before the authorization decision**.
 
-SOAP 1.1 dùng `faultcode`/`faultstring`; SOAP 1.2 dùng `Code`/`Reason`. HTTP gateway có thể trả 401, 403 hoặc 413 tùy lớp phát hiện và profile triển khai, nên không giả định mọi lỗi bảo mật đều có SOAP Fault.
+SOAP 1.1 uses `faultcode`/`faultstring`; SOAP 1.2 uses `Code`/`Reason`. HTTP gateways may return 401, 403, or 413 depending on detection layer and deployment profile, so never assume every security error produces a SOAP Fault.
 
-### 14.2. Không lộ tài nguyên qua Fault detail
+### 14.2. Do not leak resources through Fault details
 
-Nếu caller không có quyền với `INV-000042`, phản hồi chi tiết kiểu:
+If a caller lacks permission for `INV-000042`, a detailed response like:
 
 ```text
 Invoice exists, owned by tenant-a, amount 999999.00, but you are denied.
 ```
 
-là không phù hợp. Dù giao thức có Fault detail, vẫn phải hạn chế thông tin đủ cho client xử lý nhưng không tiết lộ tenant, quyền, trạng thái tài nguyên hoặc chi tiết truy vấn nội bộ.
+is inappropriate. Even when the protocol supports Fault details, limit information to what clients need to handle the error without leaking tenants, permissions, resource state, or internal query details.
 
-## 15. Kiểm thử bằng bảng ma trận route × identity × resource
+## 15. Testing with a route × identity × resource matrix
 
-Phân tách điều kiện **route có match** và **caller có quyền** giúp tìm lỗi mà unit test endpoint thông thường bỏ sót.
+Separating **route matched** from **caller authorized** catches bugs missed by ordinary endpoint unit tests.
 
-| Case | Route/payload | Authentication | Authorization | Kỳ vọng |
+| Case | Route / Payload | Authentication | Authorization | Expectation |
 | --- | --- | --- | --- | --- |
-| A | `GetInvoiceRequest` hợp lệ | Caller `partner-a` hợp lệ | Có quyền `invoice:read` trên `tenant-a` và invoice | Trả response hợp đồng. |
-| B | Cùng QName như A | Không có chứng thực | Chưa thể xác định | Từ chối, không gọi use case ghi/đọc bảo vệ. |
-| C | Cùng QName như A | Chữ ký/token giả | Không hợp lệ | Security rejection trước nghiệp vụ. |
-| D | Cùng QName như A | Caller `partner-b` hợp lệ | Request `tenant-a` ngoài quyền | Từ chối, không lộ hóa đơn. |
-| E | Cùng QName như A | Caller `partner-a` hợp lệ | Có quyền tenant nhưng không quyền invoice cụ thể | Từ chối resource access. |
-| F | SOAPAction đổi sang `ExportInvoices`, Body vẫn `GetInvoiceRequest` | Caller hợp lệ nhưng quyền hạn thấp | Không có quyền export | Từ chối nếu action/QName không khớp policy; không route vào quyền cao. |
-| G | WS-A Action sửa, signature không bảo vệ header | Chữ ký Body có thể vẫn hợp lệ | Hành động security-sensitive khác | Từ chối theo signed-parts/action-consistency policy. |
-| H | QName không tồn tại trong WSDL | Caller hợp lệ | Không áp dụng | Lỗi routing; không rơi vào default handler nhạy cảm. |
-| I | `tenantId` từ custom Header giả mạo | Caller hợp lệ | Header không phải chứng cứ tenant | Kiểm tra quyền từ principal; từ chối nếu không hợp lệ. |
-| J | Trùng `MessageID` của request cũ | Caller hợp lệ | Quyền hợp lệ | Replay/idempotency policy quyết định chặn hoặc xử lý an toàn. |
-| K | `X-Forwarded-Client-Cert` do client tự đặt | Chưa có bằng chứng gateway đáng tin | Không áp dụng | Không chấp nhận header làm authenticated principal. |
-| L | Header `mustUnderstand=true` nhắm tới node nhưng không được hiểu | Bất kỳ | Chưa đến nghiệp vụ | SOAP `MustUnderstand` Fault khi giao thức yêu cầu. |
+| A | Valid `GetInvoiceRequest` | Valid `partner-a` | Has `invoice:read` on `tenant-a` and invoice | Returns contract response. |
+| B | Same QName as A | Unauthenticated | Indeterminate | Rejected; protected read/write use cases never called. |
+| C | Same QName as A | Forged signature/token | Invalid | Security rejection before business logic. |
+| D | Same QName as A | Valid `partner-b` | Requests `tenant-a` out of scope | Denied; invoice not disclosed. |
+| E | Same QName as A | Valid `partner-a` | Has tenant access, lacks access to specific invoice | Resource access denied. |
+| F | `SOAPAction` changed to `ExportInvoices`, Body stays `GetInvoiceRequest` | Valid low-privilege caller | No export permission | Rejected if action/QName mismatch policy applies; never escalates privileges. |
+| G | WS-A Action altered, signature omits header | Body signature may still pass | Different security-sensitive action | Rejected per signed-parts/action-consistency policy. |
+| H | QName absent from WSDL | Valid caller | N/A | Routing error; never falls back to sensitive default handler. |
+| I | Spoofed `tenantId` in custom Header | Valid caller | Header is not tenant proof | Permissions checked against principal; denied if unauthorized. |
+| J | Replayed `MessageID` from old request | Valid caller | Valid permissions | Replay/idempotency policy blocks or handles safely. |
+| K | Client-supplied `X-Forwarded-Client-Cert` | No trusted gateway proof | N/A | Never accepted as authenticated principal. |
+| L | Unrecognized `mustUnderstand=true` Header targeting node | Any | Never reaches business logic | SOAP `MustUnderstand` Fault per protocol. |
 
-Quan trọng: một kiểm thử chỉ kiểm tra HTTP 200 hay SOAP response “đúng schema” có thể bỏ sót **lỗi truy cập chéo tenant**. Cần assert rằng repository/service **không thực hiện lời gọi nhạy cảm** trong các trường hợp bị từ chối.
+Important: tests checking only HTTP 200 or "schema-valid SOAP response" miss **cross-tenant access bugs**. Assert that repositories/services **receive zero sensitive calls** in denied cases.
 
-## 16. Unit test phân quyền không cần SOAP runtime
+## 16. Unit testing authorization without a SOAP runtime
 
-Nhờ `InvoiceQueryUseCase` nhận `VerifiedCaller`, ta có thể kiểm thử quy tắc độc lập với XML/SOAP. Ví dụ Mockito pseudocode gần Java:
+Because `InvoiceQueryUseCase` takes `VerifiedCaller`, you can test access rules independently of XML/SOAP. Java-like Mockito pseudocode example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -869,7 +869,7 @@ class InvoiceAuthorizationTest {
                 Set.of("tenant-b"),
                 Set.of("invoice:read"));
 
-        // Khởi tạo use case bằng repository mock và policy mock.
+        // Construct use case with mocked repository and policy.
         InvoiceQueryUseCase useCase = testFixtureUseCase();
 
         assertThrows(
@@ -882,195 +882,194 @@ class InvoiceAuthorizationTest {
 }
 ```
 
-Đây là **khung mô tả test**, không phải class biên dịch độc lập vì `testFixtureUseCase()` và `repositoryMock()` là các helper giả định. Khi triển khai thật, dùng cùng mock repository được tiêm vào use case, rồi `verifyNoInteractions(repository)` để chứng minh không đọc dữ liệu cross-tenant.
+This is a **test blueprint**, not a standalone compilable class since `testFixtureUseCase()` and `repositoryMock()` are placeholder helpers. In real tests, inject the exact mock repository into the use case and call `verifyNoInteractions(repository)` to prove no cross-tenant read occurred.
 
-Nên bổ sung test:
+Add tests for:
 
-- Principal đúng tenant và permission → service truy vấn đúng `tenantId`.
-- Principal đúng tenant nhưng thiếu permission `invoice:read` → không gọi repository.
-- Principal đủ quyền operation nhưng không được xem invoice cụ thể → không trả dữ liệu.
-- Principal null/không có identity tin cậy → từ chối.
-- Repository trả invoice sai tenant do lỗi adapter → application service không được trả nó, nếu domain model mang tenant ID và policy yêu cầu kiểm soát bổ sung.
+- Principal with matching tenant and permission → service queries that `tenantId`.
+- Principal with matching tenant but missing `invoice:read` → repository never called.
+- Principal with operation permission but denied on specific invoice → data never returned.
+- Null principal / missing trusted identity → denied.
+- Repository returns wrong-tenant invoice due to adapter bug → application service refuses to return it if domain models carry tenant IDs and policy enforces double-checking.
 
-## 17. SOAP dispatch test và bảo mật tích hợp
+## 17. SOAP dispatch tests and integration security
 
-`MockWebServiceClient` của Spring-WS giúp kiểm tra `MessageDispatcher`, `EndpointMapping`, `EndpointAdapter`, interceptor và resolver **được đăng ký trong ApplicationContext**. Có thể kiểm tra:
+Spring-WS `MockWebServiceClient` tests `MessageDispatcher`, `EndpointMapping`, `EndpointAdapter`, interceptors, and resolvers **registered in the `ApplicationContext`**. You can verify:
 
-1. QName `{urn:example:invoices:v1}GetInvoiceRequest` map đúng endpoint.
-2. SOAPAction/WS-A Action nhất quán nếu policy dùng.
-3. Request không hợp lệ theo XSD bị từ chối khi có `PayloadValidatingInterceptor`.
-4. Security interceptor đã cấu hình từ chối request thiếu/sai WS-Security.
-5. Use case nhận principal từ provider đã được thiết lập trong test context, không nhận principal giả từ SOAP Body.
-6. Lỗi quyền được map thành SOAP Fault an toàn theo profile.
+1. QName `{urn:example:invoices:v1}GetInvoiceRequest` maps to the right endpoint.
+2. `SOAPAction`/WS-A Action consistency if enforced by policy.
+3. Schema-invalid requests are rejected when `PayloadValidatingInterceptor` is active.
+4. Configured security interceptors reject missing/invalid WS-Security.
+5. The use case receives the principal from the context's provider, never a forged principal from the SOAP Body.
+6. Authorization errors map to safe SOAP Faults per profile.
 
-Tuy nhiên, `MockWebServiceClient` **không thử TLS handshake**, reverse proxy, HTTP header rewriting, mTLS trust hoặc các gateway network rules. Phải thêm integration tests qua transport thật để kiểm tra **đầu vào đã xác thực đến backend qua đúng trust boundary**.
+However, `MockWebServiceClient` **does not test TLS handshakes**, reverse proxies, HTTP header rewriting, mTLS trust, or gateway network rules. Add integration tests over real transport to verify **authenticated inputs reach the backend across the actual trust boundary**.
 
-### 17.1. Gợi ý bài kiểm thử theo tầng
+### 17.1. Layer-by-layer testing suggestions
 
-| Tầng | Bài test | Không chứng minh |
+| Layer | Test | Does NOT Prove |
 | --- | --- | --- |
-| Unit: `InvoiceQueryUseCase` | Tenant/resource authorization và logic use case. | SOAP QName, header, interceptor. |
-| Unit: `InvoiceEndpoint` | Gọi `VerifiedCallerProvider` và use case đúng tham số; marshal mapping thông qua mapper. | Principal provider thực sự đáng tin. |
-| Spring-WS dispatch: `MockWebServiceClient` | Annotation mapping, JAXB, interceptor/resolver trong context. | mTLS/gateway/network path. |
-| Integration qua HTTP/TLS | Certificate trust, SOAPAction/Content-Type, proxy stripping, endpoint public URL. | Tất cả đối tác luôn tương thích nếu chưa test họ. |
-| Security conformance | Chữ ký/token/timestamp/signed parts, replay và Fault. | Business resource authorization nếu không có case xuyên tenant. |
-| End-to-end với đối tác | Client → gateway → backend → response/Fault. | Mọi cấu hình trong tương lai nếu thay version/cert mà không re-test. |
+| Unit: `InvoiceQueryUseCase` | Tenant/resource authorization and use-case logic. | SOAP QName, headers, interceptors. |
+| Unit: `InvoiceEndpoint` | Calls `VerifiedCallerProvider` and use case with right args; maps via mapper. | That the principal provider itself is trustworthy. |
+| Spring-WS dispatch: `MockWebServiceClient` | Annotation mappings, JAXB, interceptors/resolvers in context. | mTLS/gateway/network paths. |
+| HTTP/TLS integration | Certificate trust, `SOAPAction`/`Content-Type`, proxy stripping, public endpoint URL. | Partner compatibility until tested with them. |
+| Security conformance | Signatures/tokens/timestamps/signed parts, replay, and Faults. | Business resource authorization without cross-tenant cases. |
+| Partner end-to-end | Client → gateway → backend → response/Fault. | Future configs if versions/certs change without re-testing. |
 
-### 17.2. Thử nghiệm giả mạo có chủ đích
+### 17.2. Deliberate spoofing tests
 
-Một bộ test bảo mật hữu ích cần thử:
+A strong security test suite should attempt:
 
-- Gửi đúng SOAP Body nhưng thiếu WS-Security Header.
-- Gửi WS-Security Header “đúng tên” nhưng có chữ ký không hợp lệ.
-- Ký Body nhưng sửa `wsa:Action`/`wsa:To` nếu policy yêu cầu bảo vệ các header đó.
-- Đổi `tenantId` trong một phần tử ngoài vùng được ký; xác nhận validator và use case không bị đánh lừa.
-- Thử dữ liệu XML có phần tử trùng tên để kiểm tra liên kết giữa XML Signature và payload mà endpoint thực sự xử lý.
-- Đặt `X-Forwarded-User` hoặc `X-Forwarded-Client-Cert` giả, gửi từ mạng không phải gateway tin cậy.
-- Gửi cùng `MessageID`/timestamp nhiều lần để kiểm tra chống replay.
-- Gọi URL backend trực tiếp thay vì qua gateway, nếu mạng cho phép; kiến trúc production phải chặn bypass.
-- Gửi payload QName của operation ít quyền nhưng SOAPAction của operation đặc quyền.
-- Gửi request hợp lệ cho tenant khác từ principal đã xác thực.
+- Valid SOAP Body with missing WS-Security Header.
+- "Properly named" WS-Security Header with an invalid signature.
+- Signed Body with modified `wsa:Action`/`wsa:To` if policy requires protecting those headers.
+- Altered `tenantId` inside an unsigned element; confirm validator and use case are not fooled.
+- XML with duplicate element names to test binding between XML Signature and the payload actually processed by the endpoint.
+- Spoofed `X-Forwarded-User` or `X-Forwarded-Client-Cert` sent from outside the trusted gateway network.
+- Replaying the same `MessageID`/timestamp repeatedly to test anti-replay.
+- Calling backend URLs directly instead of through the gateway, if reachable; production networks must block bypasses.
+- Sending a low-privilege operation's payload QName with a privileged operation's `SOAPAction`.
+- Sending a valid request for another tenant using an authenticated principal.
 
-Chỉ thực hiện thử nghiệm trong môi trường được phép kiểm thử; không dùng payload phá tải trên production. Bảo đảm mọi test phủ định khẳng định **không có side effect hoặc data disclosure**.
+Run tests only in authorized test environments; never send destructive loads to production. Ensure every negative test asserts **zero side effects and zero data disclosure**.
 
-## 18. Các anti-pattern cần tránh
+## 18. Anti-patterns to avoid
 
-### 18.1. “Có @PayloadRoot thì operation an toàn”
+### 18.1. "With `@PayloadRoot`, the operation is secure"
 
-Sai. `@PayloadRoot` chỉ chọn handler theo QName. Không có kiểm tra credential hay permission mặc định từ annotation này.
+False. `@PayloadRoot` only chooses a handler by QName. It performs zero credential or permission checks.
 
-### 18.2. “SOAPAction=AdminExport nghĩa là admin”
+### 18.2. "`SOAPAction=AdminExport` means admin"
 
-Sai. Đó là chuỗi mô tả action do client có thể gửi. Phải có authentication và policy authorization độc lập.
+False. That is a client-supplied action description string. Independent authentication and policy authorization are mandatory.
 
-### 18.3. “Tôi có mTLS rồi, không cần phân quyền tenant”
+### 18.3. "I have mTLS, so no tenant authorization is needed"
 
-Sai. mTLS có thể xác thực một peer, nhưng dịch vụ vẫn phải xác nhận peer đó có quyền trên tenant và tài nguyên cụ thể.
+False. mTLS authenticates a peer, yet the service must still verify that peer has permissions on the specific tenant and resource.
 
-### 18.4. “Header có mustUnderstand=1 nên chắc chắn đã ký”
+### 18.4. "Header has `mustUnderstand=1`, so it must be signed"
 
-Sai. `mustUnderstand` là quy tắc xử lý SOAP Header, không phải phép xác minh chữ ký hay chứng chỉ.
+False. `mustUnderstand` is a SOAP Header processing rule, not signature or certificate verification.
 
-### 18.5. “Vì Body đã ký, mọi Header đều an toàn”
+### 18.5. "Because the Body is signed, all Headers are safe"
 
-Sai. Chữ ký chỉ bảo vệ các phần được ký theo chính sách và cách validator kiểm tra. Các header quan trọng có thể cần được ký riêng; phải tránh xử lý nhầm phần tử chưa ký.
+False. Signatures protect only the parts signed per policy and verified by the validator. Critical headers may need separate signing; avoid reading unsigned duplicates by mistake.
 
-### 18.6. “Security interceptor đã bật ở một endpoint, mọi endpoint đều được bảo vệ”
+### 18.6. "A security interceptor is enabled on one endpoint, so all endpoints are protected"
 
-Sai. Interceptor có thể gắn theo mapping/chain; cần xác minh phạm vi toàn bộ operation, đặc biệt các endpoint mới và custom mapping.
+False. Interceptors can bind per mapping/chain; audit coverage across all operations, especially new endpoints and custom mappings.
 
-### 18.7. “Gateway đã xác thực nên backend tin mọi X-Forwarded header”
+### 18.7. "The gateway authenticates, so the backend trusts all `X-Forwarded` headers"
 
-Sai. Cần chặn bypass, bảo vệ hop gateway→backend, loại bỏ giá trị từ caller và xác minh nguồn của identity assertion.
+False. Block bypasses, secure the gateway-to-backend hop, strip caller-sent values, and verify the source of identity assertions.
 
-### 18.8. “Chỉ kiểm tra tenantId là đủ”
+### 18.8. "Checking `tenantId` alone is enough"
 
-Chưa chắc. Phải kiểm tra **operation permission**, **resource ownership/visibility** và các chính sách theo vai trò/trạng thái. Một tenant có thể chứa nhiều chủ thể với quyền khác nhau.
+Not necessarily. Also check **operation permissions**, **resource ownership/visibility**, and role/state policies. One tenant can contain multiple actors with differing rights.
 
-### 18.9. “Chữ ký hợp lệ nghĩa là người gọi muốn thao tác đó”
+### 18.9. "A valid signature means the caller intends this action right now"
 
-Chưa đủ. Cần liên kết signature với identity, message/payload thực được xử lý, action/endpoint đúng và chống replay. Một thông điệp từng hợp lệ có thể bị **phát lại** nếu không có biện pháp thích hợp.
+Not sufficient. Bind the signature to identity, the exact processed message/payload, the right action/endpoint, and anti-replay protection. A previously valid message can be **replayed** without proper safeguards.
 
-## 19. Bài tập thực hành và đáp án
+## 19. Practice exercises and answers
 
-### Bài 1 — Xác định trách nhiệm
+### Exercise 1 — Identify responsibilities
 
-Một request có payload `GetInvoiceRequest`, SOAPAction `GetInvoice`, chứng chỉ mTLS hợp lệ của `partner-c`, và yêu cầu xem hóa đơn thuộc `tenant-d`. Thành phần nào trả lời các câu hỏi routing, authentication, authorization?
+A request carries payload `GetInvoiceRequest`, `SOAPAction` `GetInvoice`, a valid mTLS certificate for `partner-c`, and asks to view an invoice in `tenant-d`. Which components answer routing, authentication, and authorization?
 
-**Đáp án:** `EndpointMapping` dùng QName/SOAPAction để chọn handler; tầng mTLS (hoặc security framework) xác thực peer `partner-c`; application authorization kiểm tra `partner-c` có quyền `invoice:read` trên `tenant-d` và hóa đơn cụ thể hay không. Routing và mTLS đều không tự cấp quyền với tenant-d.
+**Answer:** `EndpointMapping` uses QName/`SOAPAction` to pick the handler; the mTLS layer (or security framework) authenticates peer `partner-c`; application authorization verifies `partner-c` holds `invoice:read` on `tenant-d` and the specific invoice. Neither routing nor mTLS grants access to `tenant-d`.
 
-### Bài 2 — Giả mạo SOAPAction
+### Exercise 2 — Spoofing `SOAPAction`
 
-Caller không có quyền export đặt `SOAPAction="AdminExport"`. Vì sao không được coi đây là quyền admin?
+A caller without export privileges sets `SOAPAction="AdminExport"`. Why must this never be treated as admin permission?
 
-**Đáp án:** SOAPAction là metadata định tuyến do người gửi cung cấp, không phải chứng chỉ, token hay policy assertion đã xác minh. Endpoint xử lý export vẫn phải yêu cầu authenticated principal và quyền export cụ thể.
+**Answer:** `SOAPAction` is sender-supplied routing metadata, not a verified certificate, token, or policy assertion. The export endpoint must still require an authenticated principal and explicit export permissions.
 
-### Bài 3 — Định tuyến trước security interceptor
+### Exercise 3 — Routing before security interceptors
 
-Custom `EndpointMapping` đọc `tenantId` từ Body để chọn một trong hai backend, một backend có security interceptor và một backend không. Rủi ro?
+A custom `EndpointMapping` reads `tenantId` from the Body to pick between two backends: one with a security interceptor and one without. What is the risk?
 
-**Đáp án:** Mapping thường diễn ra trước `EndpointInterceptor`; client có thể thay `tenantId` chưa được xác minh để đi vào nhánh yếu hơn. Thiết kế phải bảo đảm mọi nhánh có chính sách bảo mật bắt buộc và kiểm tra quyền sau xác thực; không dùng routing hint để lựa chọn trust level.
+**Answer:** Mapping normally runs before `EndpointInterceptor`; a client can forge an unverified `tenantId` to enter the weaker branch. Ensure every branch enforces mandatory security policies and post-authentication authorization; never use routing hints to choose trust levels.
 
-### Bài 4 — Signed Body nhưng header bị sửa
+### Exercise 4 — Signed Body with modified header
 
-Một SOAP request có chữ ký hợp lệ chỉ trên Body. Đối tác sửa `wsa:Action` để ứng dụng gọi thao tác đặc quyền. Cần kiểm tra gì?
+A SOAP request has a valid signature covering only the Body. A partner alters `wsa:Action` to invoke a privileged operation. What must be checked?
 
-**Đáp án:** Xác định signed parts của WS-SecurityPolicy, yêu cầu bảo vệ header Action/To nếu chúng tác động tới xử lý, kiểm tra Action khớp Body QName/WSDL và phân quyền operation theo authenticated caller. Không cho rằng ký Body tự bảo vệ mọi header.
+**Answer:** Check WS-SecurityPolicy signed parts, require signing Action/To headers if they influence processing, verify Action matches Body QName/WSDL, and authorize the operation against the authenticated caller. Never assume signing the Body protects all headers.
 
-### Bài 5 — Chứng chỉ đã xác minh
+### Exercise 5 — Verified certificate
 
-Client dùng chứng chỉ mTLS đúng và được ánh xạ tới `partner-a`. Request chứa `tenantId=tenant-b`. Có nên đọc hóa đơn không?
+A client presents a valid mTLS certificate mapped to `partner-a`. The request contains `tenantId=tenant-b`. Should the invoice be read?
 
-**Đáp án:** Chỉ khi policy xác nhận `partner-a` được phép xem tenant-b và hóa đơn cụ thể. Nếu không có quyền, phải từ chối dù mTLS hợp lệ.
+**Answer:** Only if policy confirms `partner-a` is authorized for `tenant-b` and that specific invoice. If unauthorized, deny even though mTLS is valid.
 
-### Bài 6 — SOAP role/mustUnderstand
+### Exercise 6 — SOAP role/`mustUnderstand`
 
-Một custom header `<x:AdminRole soap:mustUnderstand="1">true</x:AdminRole>` được client gửi. Có thể dùng nó để cấp quyền không?
+A client sends custom header `<x:AdminRole soap:mustUnderstand="1">true</x:AdminRole>`. Can it grant permissions?
 
-**Đáp án:** Không. `mustUnderstand` bắt node xử lý header theo ngữ nghĩa SOAP; nó không chứng minh claim `AdminRole` đúng. Cần principal/claims từ security stack đã xác minh và kiểm tra authorization.
+**Answer:** No. `mustUnderstand` requires a node to process the header under SOAP semantics; it does not prove the `AdminRole` claim is true. Obtain verified principals/claims from the security stack and enforce authorization.
 
-### Bài 7 — Gateway-forwarded identity
+### Exercise 7 — Gateway-forwarded identity
 
-Backend chỉ tin `X-User-Id` nếu gateway đã xác thực client. Điều kiện tối thiểu nào cần có?
+A backend trusts `X-User-Id` if the gateway already authenticated the client. What minimum conditions are required?
 
-**Đáp án:** Backend phải chỉ nhận đường truyền từ gateway tin cậy hoặc xác minh identity assertion nội bộ; gateway phải xóa/ghi đè header caller tự đặt; hop giữa gateway/backend được bảo vệ; phải có quy tắc ánh xạ identity và chống bypass. Nếu không đáp ứng, không dùng header làm principal.
+**Answer:** The backend must accept traffic only from the trusted gateway or verify an internal identity assertion; the gateway must strip/overwrite caller-supplied headers; the gateway-to-backend hop must be secured; and identity mapping plus bypass prevention must exist. Otherwise, never use the header as a principal.
 
-### Bài 8 — Unit test phát hiện BOLA
+### Exercise 8 — Unit test catching BOLA
 
-Viết kỳ vọng test khi `partner-b` chỉ có quyền `tenant-b` nhưng request đọc `tenant-a`.
+State the test expectation when `partner-b` is authorized only for `tenant-b` yet requests `tenant-a`.
 
-**Đáp án:** Application service ném lỗi truy cập bị từ chối, không trả `InvoiceSummary`, và repository không được truy vấn dữ liệu tenant-a. Test nên xác nhận cả exception/response và **không có data disclosure hoặc side effect**.
+**Answer:** The application service throws access denied, returns no `InvoiceSummary`, and the repository is never queried for `tenant-a` data. The test should assert both the exception/response and **zero data disclosure or side effects**.
 
-### Bài 9 — MessageID không phải chống replay hoàn chỉnh
+### Exercise 9 — `MessageID` is not complete anti-replay
 
-Vì sao không nên dùng `wsa:MessageID` chưa xác thực làm bằng chứng request là mới?
+Why should an unauthenticated `wsa:MessageID` never serve as proof a request is fresh?
 
-**Đáp án:** Client có thể tự đặt hoặc thay đổi MessageID. Chống replay cần liên kết thông điệp với principal/credential đã xác thực, timestamp/nonce hoặc định danh phù hợp, kiểm tra cửa sổ thời gian và lưu trạng thái chống lặp theo chính sách.
+**Answer:** Clients can set or change `MessageID` arbitrarily. Anti-replay must bind messages to an authenticated principal/credential, timestamp/nonce or proper identifier, enforce validity windows, and maintain replay-state caches per policy.
 
-### Bài 10 — Phân biệt contract validation và security
+### Exercise 10 — Distinguish contract validation from security
 
-XSD xác nhận request có `tenantId`, `invoiceId` và đúng kiểu `xs:string`. Vì sao test đó chưa đủ để kết luận bảo mật?
+XSD confirms a request has `tenantId` and `invoiceId` as `xs:string`. Why is that test insufficient to claim security?
 
-**Đáp án:** XSD chỉ kiểm tra cấu trúc và giá trị theo schema, không xác thực chữ ký, danh tính hay quyền. Cần WS-Security/TLS, authorization theo resource/tenant và integration tests tương ứng.
+**Answer:** XSD only validates structure and schema types—not signatures, identity, or permissions. You still need WS-Security/TLS, resource/tenant authorization, and corresponding integration tests.
 
-## 20. Checklist trước khi công bố một đường SOAP routing
+## 20. Checklist before exposing a SOAP routing path
 
-- [ ] Mỗi operation có QName payload và SOAPAction/WS-A Action nhất quán với XSD/WSDL.
-- [ ] Quy tắc routing được mô tả rõ, không phụ thuộc sự trùng hợp về thứ tự mapping.
-- [ ] Không có route/default endpoint nhạy cảm được chọn dựa trên header tự khai mà bỏ qua security.
-- [ ] Mọi endpoint nhạy cảm được bao phủ bởi interceptor/policy phù hợp; kiểm tra cả đường không map được endpoint.
-- [ ] TLS/mTLS được cấu hình đúng cho các hop; backend không bị truy cập bypass gateway.
-- [ ] WS-Security xác minh token/chữ ký/timestamp/chứng chỉ và phạm vi signed parts theo hợp đồng.
-- [ ] Header dùng làm cơ sở bảo mật có provenance và integrity được xác minh; chống signature wrapping.
-- [ ] Principal được xây dựng từ security context đáng tin, **không từ `tenantId/userId/role` client tự gửi**.
-- [ ] Application service kiểm tra operation permission, tenant scope và quyền trên tài nguyên trước khi trả dữ liệu/thay đổi trạng thái.
-- [ ] Repository dùng truy vấn scoped theo tenant khi phù hợp; không dựa duy nhất vào ID có thể đoán.
-- [ ] Chống replay/idempotency có liên kết với principal và policy của thao tác.
-- [ ] Kiểm thử cả trường hợp hợp lệ và các trường hợp forged SOAPAction, WS-A Action, tenant, forwarded headers.
-- [ ] SOAP Fault và transport errors không làm lộ tài nguyên, danh tính nội bộ, token hoặc thông tin bảo mật.
-- [ ] Log ghi loại route, principal đã được xác minh, outcome và correlation an toàn; không log secret.
-- [ ] Khi thêm endpoint hoặc đổi WSDL/XSD, chạy lại security coverage và interoperability tests.
+- [ ] Every operation has a payload QName and `SOAPAction`/WS-A Action consistent with XSD/WSDL.
+- [ ] Routing rules are explicitly documented, never relying on accidental mapping order.
+- [ ] No sensitive route or default endpoint is selected by self-asserted headers bypassing security.
+- [ ] Every sensitive endpoint is covered by appropriate interceptors/policies, including handling of unmapped paths.
+- [ ] TLS/mTLS is configured properly across hops; direct backend bypass around the gateway is blocked.
+- [ ] WS-Security verifies tokens/signatures/timestamps/certificates and signed parts per contract.
+- [ ] Any header used for security decisions has verified provenance and integrity, hardened against signature wrapping.
+- [ ] Principals are built from a trusted security context, **never from client-sent `tenantId/userId/role`**.
+- [ ] Application services enforce operation permissions, tenant scope, and per-resource authorization before returning data or mutating state.
+- [ ] Repositories use tenant-scoped queries where appropriate rather than relying solely on guessable IDs.
+- [ ] Anti-replay and idempotency bind to the principal and operation policy.
+- [ ] Tests cover both valid traffic and forged `SOAPAction`, WS-A Action, tenant, and forwarded headers.
+- [ ] SOAP Faults and transport errors never leak resources, internal identities, tokens, or security secrets.
+- [ ] Logs safely record route type, verified principal, outcome, and correlation without logging secrets.
+- [ ] Security coverage and interoperability tests are re-run whenever adding endpoints or changing WSDL/XSD.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official references
 
-Các đường dẫn giúp đối chiếu API với phiên bản Spring-WS đang sử dụng:
+Links for checking APIs against your Spring-WS version:
 
-1. [Spring Web Services 4.1.4 — Reference](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — `MessageDispatcher`, endpoint mappings, annotation-driven endpoint, interceptors và WS-Security.
-2. [Spring-WS — EndpointMapping API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointMapping.html) — `getEndpoint(MessageContext)` và `EndpointInvocationChain`.
-3. [Spring-WS — EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html) — thứ tự trước/sau endpoint, chặn request.
-4. [Spring-WS — PayloadRoot API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/annotation/PayloadRoot.html) — mapping theo QName của payload root.
-5. [Spring-WS — Wss4jSecurityInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html) — xác minh WS-Security theo action/policy.
-6. [W3C SOAP 1.2 Part 1: Messaging Framework](https://www.w3.org/TR/soap12-part1/) — header roles, mustUnderstand và mô hình xử lý.
-7. [W3C WS-Addressing Core](https://www.w3.org/TR/ws-addr-core/) — Action, To, MessageID và định danh thông điệp.
-8. [OASIS WS-Security 1.1](https://docs.oasis-open.org/wss/v1.1/wss-v1.1-spec-os-SOAPMessageSecurity.pdf) — mô hình token, chữ ký, bảo mật thông điệp.
-9. [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) — rủi ro truy cập tài nguyên vượt quyền.
-10. [Spring Security Reference](https://docs.spring.io/spring-security/reference/) — principal, authentication, authorization và security context ở ứng dụng Java.
+1. [Spring Web Services 4.1.4 — Reference](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — `MessageDispatcher`, endpoint mappings, annotation-driven endpoints, interceptors, and WS-Security.
+2. [Spring-WS — EndpointMapping API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointMapping.html) — `getEndpoint(MessageContext)` and `EndpointInvocationChain`.
+3. [Spring-WS — EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html) — pre/post-endpoint ordering and request interception.
+4. [Spring-WS — PayloadRoot API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/annotation/PayloadRoot.html) — payload root QName mapping.
+5. [Spring-WS — Wss4jSecurityInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html) — WS-Security validation per action/policy.
+6. [W3C SOAP 1.2 Part 1: Messaging Framework](https://www.w3.org/TR/soap12-part1/) — header roles, `mustUnderstand`, and processing model.
+7. [W3C WS-Addressing Core](https://www.w3.org/TR/ws-addr-core/) — `Action`, `To`, `MessageID`, and message addressing.
+8. [OASIS WS-Security 1.1](https://docs.oasis-open.org/wss/v1.1/wss-v1.1-spec-os-SOAPMessageSecurity.pdf) — token, signature, and message security models.
+9. [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) — unauthorized resource access risks.
+10. [Spring Security Reference](https://docs.spring.io/spring-security/reference/) — principals, authentication, authorization, and security context in Java applications.
 
-**Lưu ý triển khai:** API mẫu và thứ tự khái niệm trong bài dựa trên thiết kế Spring-WS 4.1.x. Khi sử dụng Spring-WS 5.x hoặc Spring Boot major khác, hãy đối chiếu API/configuration của đúng nhánh. Các code fragment đã đánh dấu là khung kiến trúc cần được nối với security provider, repository, JAXB và exception resolver thật, không phải project hoàn chỉnh.
+**Implementation note:** sample APIs and conceptual ordering in this lesson follow Spring-WS 4.1.x design. When using Spring-WS 5.x or another Spring Boot major release, verify exact APIs/configurations for that branch. Highlighted code fragments are architectural skeletons to wire with real security providers, repositories, JAXB, and exception resolvers—not a complete project.
 
-## Tổng kết
+## Summary
 
-**Khóa định tuyến** trả lời “thông điệp này được xử lý bởi endpoint nào?”; **bằng chứng xác thực** trả lời “bên gửi đã được xác minh là ai?”; **phân quyền** trả lời “bên gửi đó được làm gì với tenant và tài nguyên cụ thể?”. **QName payload, SOAPAction, WS-Addressing Action, URL, tenantId, correlationId, actor/role và mustUnderstand không tự tạo ra quyền hoặc danh tính đáng tin**.
+A **routing key** answers "which endpoint handles this message?"; **authentication evidence** answers "who is the verified sender?"; and **authorization** answers "what may that sender do with a specific tenant and resource?" **Payload QName, `SOAPAction`, WS-Addressing Action, URL, `tenantId`, `correlationId`, `actor/role`, and `mustUnderstand` never automatically establish permissions or trusted identity.**
 
-Trong Spring Web Services theo hướng **contract-first**, hãy dùng `EndpointMapping` để chọn **handler chức năng**, bảo vệ thông điệp bằng transport/security stack đúng chính sách, cung cấp **authenticated principal** qua ranh giới tin cậy, rồi để **application service kiểm tra operation + tenant + resource authorization** trước mọi hiệu ứng nghiệp vụ. Việc kiểm thử phải chứng minh đồng thời **định tuyến đúng**, **xác thực đúng**, **phân quyền đúng** và **không có đường bypass** khi SOAP Header, SOAPAction hoặc dữ liệu tenant bị giả mạo.
-
+In **contract-first** Spring Web Services, use `EndpointMapping` to pick the **functional handler**, protect messages with transport/security stacks per policy, supply an **authenticated principal** across trust boundaries, and let the **application service enforce operation + tenant + resource authorization** before any business side effects occur. Testing must prove **accurate routing**, **proper authentication**, **enforced authorization**, and **zero bypass paths** when SOAP Headers, `SOAPAction`, or tenant data are spoofed.

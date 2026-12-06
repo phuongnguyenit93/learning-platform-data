@@ -1,95 +1,95 @@
-# Phân biệt callback của listener với action trong định nghĩa Spring Web Flow
+# Distinguishing Listener Callbacks from Actions in Spring Web Flow Definitions
 
-> **Chương:** Listener và mở rộng  
-> **Chủ đề:** Khi nào dùng **FlowExecutionListener** để theo dõi vòng đời một flow, khi nào khai báo **action** trong flow definition để xử lý và điều hướng nghiệp vụ. Bài học dùng một quy trình đặt lịch nhiều bước để kết nối state, event, transition, scope, exception, kiểm thử và quan sát hệ thống.
+> **Chapter:** Listeners and Extensions  
+> **Topic:** When to use **`FlowExecutionListener`** to observe a flow's lifecycle versus when to declare **actions** in a flow definition to handle business logic and navigation. This lesson uses a multi-step appointment booking workflow to connect states, events, transitions, scopes, exceptions, testing, and system observability.
 
-## 1. Một hành trình, hai nhu cầu hoàn toàn khác nhau
+## 1. One Journey, Two Completely Different Needs
 
-Xét chức năng đặt lịch tư vấn gồm các bước:
+Consider a consultation booking feature with these steps:
 
-1. Người dùng chọn khung giờ tại `chooseSlot`.
-2. Xem lại thông tin tại `review`.
-3. Nhấn **Xác nhận**, hệ thống gọi service để tạo lịch.
-4. Nếu còn chỗ, flow kết thúc ở `completed`; nếu đã kín, flow trở lại `chooseSlot`.
+1. The user selects a time slot at `chooseSlot`.
+2. They review the details at `review`.
+3. They click **Confirm**, and the system calls a service to create the booking.
+4. If space is available, the flow ends at `completed`; if the slot is full, the flow returns to `chooseSlot`.
 
-Đồng thời, nhóm vận hành muốn biết:
+At the same time, the operations team wants to know:
 
-- Một flow được khởi tạo bao nhiêu lần?
-- Người dùng thường dừng ở state nào?
-- Có bao nhiêu lần flow chuyển từ `review` sang `reserve`?
-- Khi xảy ra exception, cần bổ sung ngữ cảnh gì vào log?
+- How many times is a flow initialized?
+- At which state do users most often drop off?
+- How many times does the flow transition from `review` to `reserve`?
+- When an exception occurs, what extra context should be added to the logs?
 
-Hai nhóm nhu cầu này có thể cùng xuất hiện khi một execution chạy, nhưng không nên trộn lẫn:
+These two sets of needs can arise together while an execution runs, but they should not be mixed:
 
-| Nhu cầu | Cơ chế phù hợp | Lý do |
+| Need | Appropriate Mechanism | Reason |
 | --- | --- | --- |
-| Kiểm tra số chỗ và tạo booking | **Action** gọi domain service | Là một bước nghiệp vụ quyết định outcome và transition |
-| Phát event `booked` hoặc `slotUnavailable` | Action trong `action-state` | Flow cần biết kết quả để đi tới state tiếp theo |
-| Chuẩn bị dữ liệu cho view | Action `on-entry` hoặc `on-render` | Là một phần đã khai báo của hành vi state |
-| Đo thời gian flow tồn tại | **FlowExecutionListener** | Quan sát vòng đời, không tạo transition nghiệp vụ |
-| Đếm lượt chuyển state | Callback của listener | Quan sát nhiều state/flow mà không sửa từng định nghĩa |
-| Ghi nhận exception kỹ thuật | Listener kết hợp logging/observability | Cung cấp dữ liệu chẩn đoán, không thay thế xử lý lỗi |
+| Check availability and create a booking | **Action** calling a domain service | A business step that determines the outcome and transition |
+| Return event `booked` or `slotUnavailable` | Action in an `action-state` | The flow needs the result to move to the next state |
+| Prepare data for the view | `on-entry` or `on-render` action | A declared part of the state's behavior |
+| Measure how long a flow lasts | **FlowExecutionListener** | Observes lifecycle without driving business transitions |
+| Count state transitions | Listener callback | Observes across many states/flows without modifying each definition |
+| Record technical exceptions | Listener combined with logging/observability | Supplies diagnostic data; does not replace error handling |
 
-**Quy tắc cốt lõi:** **Action** mô tả *flow phải làm gì*; **listener callback** mô tả *hệ thống quan sát hoặc mở rộng gì khi một sự kiện vòng đời xảy ra*. Listener không nên trở thành nơi ẩn logic điều hướng quan trọng khỏi flow definition.
+**Core rule:** An **action** describes *what the flow must do*; a **listener callback** describes *what the system observes or extends when a lifecycle event occurs*. A listener must not become a place that hides important navigation logic from the flow definition.
 
-## 2. Bức tranh tổng thể: definition, execution, action và listener
+## 2. The Big Picture: Definition, Execution, Action, and Listener
 
-Spring Web Flow mô hình hóa luồng web nhiều bước bằng **flow definition**, trong đó có các **state**, **event** và **transition**. Mỗi lần người dùng khởi động quy trình sẽ có một **flow execution** chứa trạng thái và dữ liệu riêng.
+Spring Web Flow models multi-step web workflows using a **flow definition**, which contains **states**, **events**, and **transitions**. Each time a user starts the workflow, a **flow execution** is created with its own state and data.
 
 ~~~mermaid
 flowchart TD
-    D["Flow definition: booking"] --> S["State và transition"]
-    S --> A["Action: chuẩn bị / kiểm tra / lưu booking"]
-    E["FlowExecutor: chạy một execution"] --> S
+    D["Flow definition: booking"] --> S["States and transitions"]
+    S --> A["Action: prepare / validate / save booking"]
+    E["FlowExecutor: runs an execution"] --> S
     E --> L["FlowExecutionListener"]
-    L --> O["Log, metrics, trace"]
+    L --> O["Logs, metrics, traces"]
     A --> B["BookingService"]
     B --> DB[("Database")]
 ~~~
 
-Trong hình:
+In the diagram:
 
-- **FlowExecutor** điều phối execution theo flow definition.
-- **Action** được flow gọi tại vị trí xác định: khi bắt đầu, khi vào hoặc ra state, khi chuyển state, hoặc khi chạy action-state.
-- **Listener** được đăng ký với cơ chế chạy flow để nhận các callback theo vòng đời.
-- **Service** thực thi nghiệp vụ và bảo vệ transaction, phân quyền, tính nhất quán.
+- **FlowExecutor** coordinates the execution according to the flow definition.
+- **Actions** are called by the flow at explicit places: on start, on state entry or exit, on transition, or when running an action-state.
+- **Listeners** are registered with the flow runtime to receive lifecycle callbacks.
+- **Services** execute business logic and enforce transactions, authorization, and consistency.
 
-Điểm quan trọng: callback có thể quan sát state/event giống action nhưng **không có cùng hợp đồng điều khiển flow**. Một method listener trả về `void` không được Web Flow diễn giải như event `booked` để chọn transition.
+Key point: a callback can observe states/events just like an action, but **it does not share the same flow-control contract**. A listener method returning `void` is not interpreted by Web Flow as a `booked` event to pick a transition.
 
-## 3. Bảng so sánh trực tiếp
+## 3. Direct Comparison Table
 
-| Tiêu chí | Action trong flow definition | Callback của FlowExecutionListener |
+| Criterion | Action in Flow Definition | FlowExecutionListener Callback |
 | --- | --- | --- |
-| Nơi khai báo/gắn kết | Trong XML flow: `on-start`, `on-entry`, `transition`, `action-state`... | Đăng ký listener với FlowExecutor/loader theo cấu hình |
-| Ai quyết định lúc gọi? | Vị trí action trong định nghĩa và state đang thực thi | Các mốc vòng đời của execution mà listener đăng ký theo dõi |
-| Phạm vi | Thường gắn với một state hoặc một flow cụ thể | Có thể áp dụng cho nhiều flow được chọn |
-| Giá trị trả về | Action có thể trả `Event`/kết quả mà flow sử dụng | Callback không trả business event cho transition |
-| Tác động mong muốn | Kiểm tra/ghi nghiệp vụ, xây model, quyết định outcome | Metrics, tracing, audit phù hợp, chẩn đoán |
-| Độ dễ đọc quy trình | Người đọc XML nhìn thấy bước và đường đi | Logic nằm ngoài flow XML, khó thấy nếu dùng cho nghiệp vụ |
-| Kiểm thử | Unit test action + flow test transition + integration test service | Unit test callback + integration test lifecycle/registration |
-| Phục hồi khi lỗi | Chọn event/transition phục hồi hoặc exception handler | Quan sát exception, không tự sửa kết quả nghiệp vụ |
+| Where declared/attached | In flow XML: `on-start`, `on-entry`, `transition`, `action-state`, etc. | Registered on FlowExecutor/loader via configuration |
+| What determines invocation time? | Action placement in the definition and current state executing | Execution lifecycle milestones the listener registers to observe |
+| Scope | Usually bound to a specific state or flow | Can apply to many selected flows |
+| Return value | Action can return an `Event`/result used by the flow | Callbacks do not return business events for transitions |
+| Intended effect | Validate/persist business data, build model, decide outcome | Metrics, tracing, appropriate auditing, diagnostics |
+| Workflow readability | Someone reading XML sees the steps and paths | Logic lives outside flow XML, hard to see if used for business logic |
+| Testing | Unit test action + flow test transitions + service integration test | Unit test callback + integration test lifecycle/registration |
+| Error recovery | Pick recovery event/transition or exception handler | Observe exception; does not fix business outcome itself |
 
-Không nên hiểu bảng này thành “listener tuyệt đối không được tác động gì tới ngữ cảnh”. Một số callback có thể truy cập RequestContext và exception từ callback có thể ảnh hưởng việc chạy flow. **Đó chính là lý do nên giới hạn listener vào trách nhiệm quan sát rõ ràng**, tránh biến nó thành bộ điều phối ngầm.
+Do not read this table as "a listener can never affect the context." Some callbacks can access `RequestContext`, and an exception thrown from a callback can affect flow execution. **That is precisely why listeners should be kept to clear observation responsibilities**, rather than turned into an implicit orchestrator.
 
-## 4. Action có những hình thức nào trong flow definition?
+## 4. What Forms Do Actions Take in a Flow Definition?
 
-Ngoài `action-state`, Spring Web Flow cho phép đặt action ở các vị trí thể hiện mốc của quy trình. Những nhóm thường gặp:
+Beyond `action-state`, Spring Web Flow lets you place actions at positions representing workflow milestones. Common groups:
 
-| Vị trí | Ý nghĩa khái quát | Ví dụ |
+| Position | General Meaning | Example |
 | --- | --- | --- |
-| `on-start` của flow | Thực hiện khi bắt đầu flow session | Tạo một bản nháp có request ID |
-| `on-entry` của state | Thực hiện khi đi vào state | Chuẩn bị danh sách khung giờ |
-| `on-render` ở view-state | Thực hiện khi view được chuẩn bị/render theo cấu hình | Nạp dữ liệu hiển thị mới |
-| `transition` action | Thực hiện trên đường chuyển state | Chuẩn bị summary khi nhấn Next |
-| `on-exit` của state | Thực hiện khi rời state | Dọn dữ liệu view tạm thời nếu cần |
-| `action-state` | Thực hiện action và chọn nhánh bằng outcome/event | Đặt lịch thành công hay hết chỗ |
-| `on-end` của flow | Hành động khi flow kết thúc theo cấu hình | Dọn tài nguyên ngắn hạn do flow sở hữu |
+| Flow `on-start` | Runs when starting a flow session | Create a draft with a request ID |
+| State `on-entry` | Runs when entering a state | Prepare the list of available slots |
+| `on-render` in a view-state | Runs when the view is prepared/rendered as configured | Load fresh display data |
+| `transition` action | Runs along a state transition | Prepare summary when clicking Next |
+| State `on-exit` | Runs when leaving a state | Clean up temporary view data if needed |
+| `action-state` | Runs an action and branches by outcome/event | Booking succeeded vs. slot unavailable |
+| Flow `on-end` | Runs when the flow ends as configured | Clean up short-lived flow-owned resources |
 
-Các action lifecycle vẫn là **action thuộc định nghĩa flow**. Chúng không phải callback của `FlowExecutionListener`, dù có những tên mốc gần giống nhau như `on-start` và `sessionStarted`.
+Lifecycle actions are still **actions belonging to the flow definition**. They are not `FlowExecutionListener` callbacks, even though milestone names like `on-start` and `sessionStarted` sound similar.
 
-### 4.1. Ví dụ XML: hành vi nghiệp vụ được khai báo rõ
+### 4.1. XML Example: Business Behavior Declared Explicitly
 
-Đoạn dưới đây là một flow rút gọn; lớp model, service, action bean, validator, view và cấu hình tích hợp Spring MVC do ứng dụng cung cấp:
+Below is a streamlined flow; model classes, services, action beans, validators, views, and Spring MVC integration configuration are provided by the application:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -103,7 +103,7 @@ Các action lifecycle vẫn là **action thuộc định nghĩa flow**. Chúng k
     <var name="booking" class="com.example.booking.BookingDraft"/>
 
     <on-start>
-        <!-- Khởi tạo một lần cho flow mới. -->
+        <!-- Initialize once for a new flow. -->
         <evaluate expression="bookingDraftFactory.initialize(booking)"/>
     </on-start>
 
@@ -148,20 +148,20 @@ Các action lifecycle vẫn là **action thuộc định nghĩa flow**. Chúng k
 </flow>
 ~~~
 
-Nhìn vào XML, người học biết **confirm dẫn tới reserve**, và reserve có ba outcome được định nghĩa. Đây là thông tin mang ý nghĩa nghiệp vụ, vì vậy cần hiển thị ở bản đồ flow thay vì ẩn trong listener.
+Looking at the XML, a reader sees that **confirm leads to reserve**, and `reserve` has three defined outcomes. This is business-meaningful information, so it belongs visibly in the flow map rather than hidden inside a listener.
 
-### 4.2. Dùng `on-entry` có làm callback listener trở nên thừa không?
+### 4.2. Does Using `on-entry` Make Listener Callbacks Redundant?
 
-Không. Cả hai đều có thể xảy ra quanh thời điểm vào state nhưng mục tiêu khác:
+No. Both can occur around state entry, but their goals differ:
 
-- `on-entry` chuẩn bị dữ liệu hoặc thực hiện hành động mà **state cần** để hoạt động đúng.
-- `stateEntering` / `stateEntered` của listener dùng để quan sát chuyển động của execution, đo thời gian hoặc ghi dấu vết.
+- `on-entry` prepares data or performs work that **the state requires** to function properly.
+- Listener `stateEntering` / `stateEntered` callbacks observe execution movement, measure duration, or record traces.
 
-Nếu bỏ listener metrics, flow vẫn cần chuẩn bị danh sách slot để người dùng chọn. Nếu bỏ action chuẩn bị dữ liệu, listener logging không tự cung cấp danh sách slot.
+If you remove the metrics listener, the flow still needs to prepare the slot list for the user to choose from. If you remove the data-preparation action, a logging listener will not supply the slot list on its own.
 
-## 5. Action có thể trả event để điều hướng
+## 5. Actions Can Return Events for Navigation
 
-Trong SWF, một method action thường nhận `RequestContext` và trả `Event`, hoặc trả kết quả được framework chuyển thành outcome theo cơ chế action được dùng.
+In SWF, an action method typically takes `RequestContext` and returns an `Event`, or returns a result converted by the framework into an outcome according to the action mechanism used.
 
 ~~~java
 import org.springframework.webflow.execution.Event;
@@ -199,76 +199,76 @@ public final class BookingAction {
 }
 ~~~
 
-`BookingDraft`, `BookingService`, `BookingResult` và các status là **kiểu nghiệp vụ minh họa**, không phải API sẵn có của Web Flow. Service phải bảo đảm phân quyền, transaction và idempotency. `OUTCOME_UNKNOWN` chỉ được dùng khi chưa xác định lệnh ghi đã commit hay chưa; không được tự phát ra để che lỗi lập trình.
+`BookingDraft`, `BookingService`, `BookingResult`, and the statuses are **illustrative domain types**, not built-in Web Flow APIs. The service must guarantee authorization, transactions, and idempotency. `OUTCOME_UNKNOWN` should only be used when it is genuinely unknown whether a write committed; never emit it to mask programming bugs.
 
-Action trả event `slotUnavailable` rồi FlowExecutor chọn transition `on="slotUnavailable"` để về `chooseSlot`. Callback listener có thể nhìn thấy event/chuyển state tương ứng, nhưng **không thay thế vai trò trả event của action**.
+The action returns the `slotUnavailable` event and `FlowExecutor` picks the `on="slotUnavailable"` transition back to `chooseSlot`. A listener callback can observe the corresponding event/state change, but **does not replace the action's role of returning events**.
 
-### 5.1. Vì sao xử lý nghiệp vụ qua listener là sai hướng?
+### 5.1. Why Is Handling Business Logic via a Listener the Wrong Direction?
 
-Ví dụ thiết kế kém:
+Example of poor design:
 
 ~~~java
-// ANTI-PATTERN: không làm như thế này.
-// Trong callback stateEntered(review):
-//   tự gọi bookingService.reserveOnce(...)
-//   tự sửa biến flow để ép đến completed
+// ANTI-PATTERN: do not do this.
+// Inside stateEntered(review):
+//   call bookingService.reserveOnce(...) directly
+//   mutate flow variables to force reaching completed
 ~~~
 
-Khi người dùng chỉ tới trang review, listener có thể chạy dù họ chưa xác nhận. Như vậy việc **xem lại trang** có nguy cơ tạo booking. Hơn nữa, người đọc XML không thấy điểm ghi dữ liệu và khó biết cách kiểm thử. Nên chỉ gọi `reserveOnce` ở action-state `reserve` được kích hoạt bởi event `confirm`.
+When the user merely navigates to the review page, the listener can run even though they have not confirmed. Thus **viewing the review page** risks creating a booking. Moreover, someone reading the XML cannot see where data writes happen, and testing becomes difficult. `reserveOnce` should only be called in the `reserve` action-state triggered by the `confirm` event.
 
-## 6. FlowExecutionListener quan sát những mốc nào?
+## 6. Which Milestones Does FlowExecutionListener Observe?
 
-Web Flow có giao diện `org.springframework.webflow.execution.FlowExecutionListener` và adapter `FlowExecutionListenerAdapter` cho việc xử lý một số callback cụ thể. Những nhóm mốc thường gặp:
+Web Flow provides the `org.springframework.webflow.execution.FlowExecutionListener` interface and `FlowExecutionListenerAdapter` for handling specific callbacks. Common milestone groups:
 
-| Nhóm lifecycle | Callback điển hình | Khi nào quan sát? |
+| Lifecycle Group | Typical Callbacks | When Observed? |
 | --- | --- | --- |
-| Tạo và bắt đầu flow session | `sessionCreating`, `sessionStarting`, `sessionStarted` | Khi chuẩn bị/khởi động một session của flow |
-| Phát sự kiện | `eventSignaled` | Khi execution xử lý một event |
-| Chuyển trạng thái | `transitionExecuting`, `transitionExecuted` | Quanh việc thực thi transition |
-| Vào state | `stateEntering`, `stateEntered` | Quanh việc vào một state |
-| Render view | `viewRendering`, `viewRendered` | Quanh việc render view theo cơ chế Web Flow |
-| Dừng và tiếp tục | `paused`, `resumed` | Khi execution chờ request kế tiếp hoặc được tiếp tục |
-| Kết thúc flow session | `sessionEnding`, `sessionEnded` | Khi một session của flow kết thúc |
-| Phát hiện exception trong execution | `exceptionThrown` | Khi execution thông báo một exception đến listener |
+| Creating and starting a flow session | `sessionCreating`, `sessionStarting`, `sessionStarted` | When preparing/starting a flow session |
+| Signaling an event | `eventSignaled` | When the execution processes an event |
+| State transition | `transitionExecuting`, `transitionExecuted` | Around transition execution |
+| Entering a state | `stateEntering`, `stateEntered` | Around entering a state |
+| View rendering | `viewRendering`, `viewRendered` | Around rendering a view in Web Flow |
+| Pausing and resuming | `paused`, `resumed` | When execution waits for the next request or resumes |
+| Ending a flow session | `sessionEnding`, `sessionEnded` | When a flow session ends |
+| Exception detected in execution | `exceptionThrown` | When execution notifies listeners of an exception |
 
-Danh sách là sơ đồ khái niệm của API SWF thường dùng; **chữ ký method và điều kiện gọi phải được đối chiếu đúng phiên bản thư viện dự án**. Ví dụ, một flow có subflow sẽ có vòng đời session lồng nhau, và không phải callback nào cũng tương ứng một HTTP request riêng.
+This list is a conceptual map of common SWF APIs; **exact method signatures and invocation conditions must be checked against your project's library version**. For example, a flow with a subflow has nested session lifecycles, and not every callback corresponds to a separate HTTP request.
 
-### 6.1. Không lẫn tên callback với tên action
+### 6.1. Do Not Confuse Callback Names with Action Names
 
-`sessionStarted` là callback quan sát **flow session đã bắt đầu**. `<on-start>` là vị trí action khai báo trong flow definition. Hai sự kiện có liên quan về thời gian, nhưng không có nghĩa có thể thay thế cho nhau:
+`sessionStarted` is a callback observing that **a flow session has started**. `<on-start>` is an action slot declared in the flow definition. The two occurrences are close in time, but that does not make them interchangeable:
 
-- Tạo request ID nghiệp vụ cần thiết cho flow: dùng action khởi tạo đã khai báo.
-- Đếm lượt khởi động flow: dùng listener, metrics.
-- Áp dụng chính sách quyền trước thao tác nhạy cảm: dùng security và service; listener bảo mật chuyên dụng có thể hỗ trợ nhưng không thay được kiểm tra tại tầng nghiệp vụ.
+- Generating a business request ID required by the flow: use a declared startup action.
+- Counting flow launches: use a listener and metrics.
+- Enforcing authorization before sensitive operations: use security and services; a dedicated security listener can assist, but does not replace business-layer checks.
 
-### 6.2. Không đoán chắc thứ tự callback
+### 6.2. Do Not Guess Callback Ordering
 
-Một request chuyển từ `review` sang `reserve` thường bao gồm **tiếp tục execution → nhận event confirm → xử lý transition → thực hiện action-state → chuyển sang end/view-state → phản hồi**. Listener có thể nhận nhiều callback xen kẽ.
+A request moving from `review` to `reserve` typically involves **resuming the execution → receiving the confirm event → processing the transition → running the action-state → moving to an end/view-state → responding**. Listeners can receive multiple interleaved callbacks.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Browser
     participant Executor as FlowExecutor
     participant Listener as FlowExecutionListener
     participant Action as BookingAction
     participant Service as BookingService
-    User->>Browser: Nhấn Confirm
+    User->>Browser: Click Confirm
     Browser->>Executor: POST execution key, event confirm
-    Executor-->>Listener: Callback vòng đời / event / transition
+    Executor-->>Listener: Lifecycle / event / transition callbacks
     Executor->>Action: reserve(requestContext)
     Action->>Service: reserveOnce(draft)
     Service-->>Action: BookingResult CONFIRMED
     Action-->>Executor: Event booked
-    Executor-->>Listener: Callback thay đổi state / kết thúc
-    Executor-->>Browser: Trang kết quả
+    Executor-->>Listener: State change / end callbacks
+    Executor-->>Browser: Result page
 ~~~
 
-**Sơ đồ chỉ minh họa thứ tự logic**, không cam kết thứ tự từng callback before/after. Để kiểm tra chính xác khi listener gọi quanh action/transition và khi exception xuất hiện, phải viết integration test với phiên bản Web Flow thực tế.
+**The diagram illustrates logical flow only**, not a guarantee of exact before/after callback ordering. To verify exactly when listeners fire around actions/transitions and when exceptions occur, write integration tests against the actual Web Flow version.
 
-## 7. Viết listener quan sát mà không thay đổi nghiệp vụ
+## 7. Writing an Observing Listener Without Altering Business Logic
 
-Một implementation dùng `FlowExecutionListenerAdapter` chỉ override những callback cần thiết. Ví dụ theo dõi event, state và exception:
+An implementation using `FlowExecutionListenerAdapter` overrides only the needed callbacks. Example tracking events, states, and exceptions:
 
 ~~~java
 import org.slf4j.Logger;
@@ -310,16 +310,16 @@ public final class FlowDiagnosticsListener
 }
 ~~~
 
-Ví dụ không in thông tin liên hệ, nội dung form, thông số thanh toán hoặc toàn bộ execution key. Trong hệ thống thật cần bổ sung quy tắc bảo mật log và trace theo chính sách.
+The example does not print contact details, form contents, payment parameters, or full execution keys. In a real system, apply log and trace security rules according to policy.
 
-### 7.1. Vì sao không cất thông tin từng người dùng trong field của listener?
+### 7.1. Why Not Store Per-User Info in a Listener Field?
 
-Listener được đăng ký bằng một Spring bean có thể dùng chung cho nhiều execution, nhiều request và nhiều thread. Không được giả định nó được tạo mới cho mỗi người dùng.
+A listener registered as a Spring bean can be shared across many executions, requests, and threads. Never assume a fresh instance is created per user.
 
-Sai:
+Wrong:
 
 ~~~java
-// ANTI-PATTERN, không thread-safe và lẫn dữ liệu giữa execution:
+// ANTI-PATTERN, not thread-safe and mixes data across executions:
 private String currentBookingId;
 
 public void eventSignaled(RequestContext context, Event event) {
@@ -327,22 +327,22 @@ public void eventSignaled(RequestContext context, Event event) {
 }
 ~~~
 
-Thay vào đó:
+Instead:
 
-- Dùng `RequestContext` để truy cập ngữ cảnh hiện hành nếu cần.
-- Lưu dữ liệu nghiệp vụ thuộc execution vào scope tương ứng, không để trong field của listener singleton.
-- Dùng công cụ metrics thread-safe như counter/timer, chỉ ghi nhãn có cardinality thấp.
-- Dùng trace/correlation context có vòng đời và cơ chế dọn dẹp rõ, tránh lẫn giữa các request.
+- Use `RequestContext` to access the current context when needed.
+- Store execution-owned business data in the appropriate scope, not in a singleton listener field.
+- Use thread-safe metric instruments such as counters/timers, recording only low-cardinality labels.
+- Use a trace/correlation context with an explicit lifecycle and cleanup so requests do not bleed into each other.
 
-### 7.2. Callback có thể gây lỗi ngược trở lại flow
+### 7.2. Callbacks Can Propagate Errors Back into the Flow
 
-Một listener thực hiện I/O đồng bộ đến dịch vụ quan sát có thể làm chậm flow; nếu nó ném exception, execution có thể bị ảnh hưởng tùy vị trí callback và xử lý framework.
+A listener performing synchronous I/O to an observability backend can slow down the flow; if it throws an exception, the execution may be affected depending on the callback position and framework handling.
 
-Với metrics và log **không trọng yếu**, nên ưu tiên cơ chế quan sát có khả năng chịu lỗi và không làm người dùng mất khả năng đặt lịch chỉ vì hệ thống metrics ngừng hoạt động. Nếu mục tiêu thật sự là một audit bắt buộc, xem phần ranh giới transaction để thiết kế cơ chế bền vững đúng chỗ.
+For **non-critical** metrics and logs, prefer fault-tolerant observability mechanisms that do not prevent users from booking simply because the metrics backend is down. If the goal is genuinely mandatory auditing, see the transaction boundaries section to design durable persistence in the right place.
 
-## 8. Đăng ký listener khác với khai báo action trong XML
+## 8. Registering a Listener Differs from Declaring an Action in XML
 
-Action thuộc **flow definition**; listener được gắn vào **cơ chế thực thi flow**. Trong cấu hình Spring XML kiểu Web Flow 2.x, mô hình đăng ký listener có thể tương tự:
+Actions belong to the **flow definition**; listeners are attached to the **flow execution runtime**. In Web Flow 2.x-style Spring XML configuration, listener registration can look like:
 
 ~~~xml
 <beans xmlns="http://www.springframework.org/schema/beans"
@@ -350,9 +350,9 @@ Action thuộc **flow definition**; listener được gắn vào **cơ chế th�
        xmlns:webflow="http://www.springframework.org/schema/webflow-config"
        xsi:schemaLocation="
          http://www.springframework.org/schema/beans
-         http://www.springframework.org/schema/beans/spring-beans.xsd
+         https://www.springframework.org/schema/beans/spring-beans.xsd
          http://www.springframework.org/schema/webflow-config
-         http://www.springframework.org/schema/webflow-config/spring-webflow-config.xsd">
+         https://www.springframework.org/schema/webflow-config/spring-webflow-config.xsd">
 
     <bean id="flowDiagnosticsListener"
           class="com.example.webflow.FlowDiagnosticsListener"/>
@@ -366,42 +366,42 @@ Action thuộc **flow definition**; listener được gắn vào **cơ chế th�
 </beans>
 ~~~
 
-Đây là **mẫu cấu hình minh họa**, chưa bao gồm việc định nghĩa `flowRegistry` và tích hợp Spring MVC. Một số phiên bản cho phép giới hạn listener theo flow ID/criteria hoặc cấu hình programmatic bằng các thành phần liên quan listener loader. **Cần dùng đúng schema và API của phiên bản Web Flow mà dự án triển khai**.
+This is an **illustrative configuration sample** and omits `flowRegistry` definition and Spring MVC integration. Some versions allow scoping listeners by flow ID/criteria or programmatic configuration via listener loader components. **Always use the exact schema and API of the Web Flow version your project runs**.
 
-Nếu muốn theo dõi tất cả flow, listener có thể được đăng ký ở mức executor với phạm vi phù hợp. Nếu chỉ muốn một flow, nên dùng cơ chế chọn flow được hỗ trợ thay vì viết hàng loạt câu `if` tự suy đoán state/ID trong mọi callback.
+If you want to observe all flows, the listener can be registered at the executor level with the appropriate scope. If you want only one flow, use the supported flow-selection mechanism instead of writing chains of `if` statements checking state/ID inside every callback.
 
-### 8.1. Không có nghĩa annotation `@Component` tự biến bean thành listener
+### 8.1. `@Component` Alone Does Not Make a Bean a Listener
 
-Đăng ký một lớp làm Spring bean chỉ tạo đối tượng có thể được dependency injection. Để Web Flow gửi lifecycle callbacks đến nó, bean phải được **nối vào executor/listener loader theo cơ chế cấu hình**. Đây là vấn đề wiring khác với việc flow XML gọi `bookingAction.reserve(...)`.
+Registering a class as a Spring bean only creates an object eligible for dependency injection. For Web Flow to send lifecycle callbacks to it, the bean must be **wired into the executor/listener loader via configuration**. This is a different kind of wiring than flow XML invoking `bookingAction.reserve(...)`.
 
-## 9. Callback nào tương ứng với action nào?
+## 9. Which Callback Corresponds to Which Action?
 
-Một cách học hiệu quả là đặt các mốc cùng tên cạnh nhau:
+An effective way to learn is to place similarly named milestones side by side:
 
-| Vị trí action | Callback gần thời điểm đó | Khác biệt cần nhớ |
+| Action Position | Nearest Callback | Key Difference to Remember |
 | --- | --- | --- |
-| `<on-start>` | `sessionStarting` / `sessionStarted` | Action khởi tạo dữ liệu; callback quan sát vòng đời session |
-| `<on-entry>` | `stateEntering` / `stateEntered` | Action của state; callback quan sát việc vào state |
-| `<on-render>` | `viewRendering` / `viewRendered` | Action chuẩn bị view; callback có thể theo dõi quá trình render |
-| Action trên `<transition>` | `transitionExecuting` / `transitionExecuted` | Action thuộc đường chuyển; callback theo dõi đường chuyển |
-| `<action-state>` | Các callback event/transition/state có liên quan | Action trả outcome; listener không trả event |
-| `<on-end>` | `sessionEnding` / `sessionEnded` | Action dọn dẹp theo flow; callback thông báo kết thúc |
+| `<on-start>` | `sessionStarting` / `sessionStarted` | Action initializes data; callback observes session lifecycle |
+| `<on-entry>` | `stateEntering` / `stateEntered` | State's own action; callback observes entering the state |
+| `<on-render>` | `viewRendering` / `viewRendered` | Action prepares the view; callback can track the render process |
+| Action on `<transition>` | `transitionExecuting` / `transitionExecuted` | Action belongs to the transition path; callback observes the path |
+| `<action-state>` | Related event/transition/state callbacks | Action returns an outcome; listener does not return an event |
+| `<on-end>` | `sessionEnding` / `sessionEnded` | Flow cleanup action; callback notifies termination |
 
-Đây là **ánh xạ mục đích**, không phải một lịch gọi từng method chính xác. Với view rendering/redirect, các callback có thể được kích hoạt trong những request khác nhau theo cấu hình. Một flow có thể đi qua nhiều action-state/decision-state trong cùng một request.
+This is a **purpose mapping**, not an exact per-method invocation schedule. With view rendering/redirects, callbacks may fire across different requests depending on configuration. A single flow can traverse multiple action-states/decision-states within one request.
 
-### 9.1. Thứ tự before/after có quan trọng không?
+### 9.1. Does Before/After Order Matter?
 
-Có, đặc biệt khi đo thời gian hoặc ghi log:
+Yes, especially when timing or logging:
 
-- `stateEntering` khác `stateEntered`: một bên quanh thời điểm bắt đầu nhập state, bên kia sau khi state được nhập theo callback contract.
-- `transitionExecuting` khác `transitionExecuted`: chúng quan sát hai mốc quanh quá trình chuyển.
-- `sessionEnding` khác `sessionEnded`: đặc biệt quan trọng nếu đọc dữ liệu còn tồn tại và muốn đo trạng thái hoàn tất.
+- `stateEntering` differs from `stateEntered`: one is around the start of entering the state, the other after the state is entered per the callback contract.
+- `transitionExecuting` differs from `transitionExecuted`: they observe two points around executing the transition.
+- `sessionEnding` differs from `sessionEnded`: especially important if reading data that still exists versus recording completion status.
 
-Không nên thiết kế một invariant nghiệp vụ dựa vào thứ tự callback mà chưa xác minh hợp đồng API. Nếu cần tạo booking **trước khi** end-state, hãy khai báo action tương ứng trước transition đến `completed`; đừng dựa vào `sessionEnded`.
+Never design a business invariant relying on callback order without verifying the API contract. If you need to create a booking **before** the end-state, declare the corresponding action prior to transitioning to `completed`; do not rely on `sessionEnded`.
 
-## 10. Event từ action và callback eventSignaled không giống nhau
+## 10. Action Events and the `eventSignaled` Callback Are Not the Same
 
-Khi người dùng gửi:
+When a user submits:
 
 ~~~http
 POST /booking?execution=e1s3 HTTP/1.1
@@ -410,42 +410,42 @@ Content-Type: application/x-www-form-urlencoded
 _eventId=confirm
 ~~~
 
-Flow đang ở `review` có transition `on="confirm" to="reserve"`. Khi `BookingAction.reserve(...)` trả `Event("booked")`, action-state có thể chọn transition sang `completed`.
+The flow at `review` has transition `on="confirm" to="reserve"`. When `BookingAction.reserve(...)` returns `Event("booked")`, the action-state can take the transition to `completed`.
 
-Listener `eventSignaled` có thể quan sát các event liên quan tới execution theo hợp đồng framework. Tuy nhiên:
+A listener's `eventSignaled` can observe events associated with the execution per the framework contract. However:
 
-1. Callback không sinh ra một **event điều hướng mới** chỉ vì nó nhận event `confirm`.
-2. Callback không có trách nhiệm gọi `bookingService.reserveOnce(...)`.
-3. Callback không nên suy ra mọi event tên `booked` đều tương đương transaction đã commit nếu service có bug; xác nhận nghiệp vụ phải ở service.
-4. Nếu muốn ghi metrics `booking_completed`, cần tránh đếm lặp do replay/snapshot/retry và chọn đúng mốc phản ánh sự hoàn tất thực sự.
+1. The callback does not generate a **new navigation event** simply because it saw `confirm`.
+2. The callback is not responsible for calling `bookingService.reserveOnce(...)`.
+3. The callback should not assume every event named `booked` means a transaction committed if the service has a bug; business confirmation belongs in the service.
+4. If you want to record a `booking_completed` metric, avoid double-counting from replays/snapshots/retries and choose a milestone that reflects true completion.
 
-Tổng quát:
+In general:
 
 ~~~text
-Event + state hiện tại -> chọn transition
-Action -> có thể tạo event nghiệp vụ cho transition
-Listener callback -> quan sát những mốc đó, không tự tạo nhánh nghiệp vụ
+Event + current state -> selects transition
+Action -> can produce a business event for a transition
+Listener callback -> observes those milestones, does not invent business branches
 ~~~
 
-## 11. Đừng đặt tác dụng phụ quan trọng trong listener
+## 11. Do Not Put Critical Side Effects in a Listener
 
-Một listener nhìn thấy mốc `stateEntered(completed)` hoặc `sessionEnded` rất thuận tiện để gửi email, cập nhật database, phát hóa đơn, trừ tiền. Nhưng đó là thiết kế dễ gây sai lệch khi có retry, exception, failover hay execution được khôi phục từ snapshot.
+A listener seeing `stateEntered(completed)` or `sessionEnded` looks convenient for sending emails, updating databases, issuing invoices, or charging cards. However, that design easily breaks under retries, exceptions, failover, or executions restored from snapshots.
 
-| Tác vụ | Có nên đặt trong listener? | Giải pháp phù hợp hơn |
+| Task | Should It Live in a Listener? | Better Solution |
 | --- | --- | --- |
-| Ghi metric lượt vào state | Có, nếu thread-safe và chịu lỗi | Listener + metrics |
-| Log event kỹ thuật đã được chọn lọc | Có | Listener + structured logs |
-| Phân tích thời gian một flow | Có, với timer và ranh giới được test | Listener + tracing |
-| Tạo booking mới | Không nên | Action-state gọi service transactional |
-| Trừ tiền | Không nên | Service thanh toán với idempotency và transaction thích hợp |
-| Gửi email xác nhận bắt buộc | Không nên dựa duy nhất vào callback | Domain event/outbox hoặc worker tiêu thụ sự kiện đã commit |
-| Kiểm tra quyền trước mỗi lần ghi | Không nên chỉ dựa vào listener | Spring Security + domain service |
-| Hủy booking đã commit | Không nên coi `cancelled` callback là rollback | Nghiệp vụ hủy riêng, có quyền và transaction |
+| Record state-entry metric | Yes, if thread-safe and fault-tolerant | Listener + metrics |
+| Log selected technical events | Yes | Listener + structured logs |
+| Analyze flow duration | Yes, with tested timers and boundaries | Listener + tracing |
+| Create a new booking | Should not | Action-state calling a transactional service |
+| Charge payment | Should not | Payment service with proper idempotency and transactions |
+| Send mandatory confirmation email | Should not rely solely on a callback | Domain event/outbox or worker consuming committed events |
+| Check authorization before every write | Should not rely solely on a listener | Spring Security + domain service |
+| Cancel a committed booking | Should not treat a `cancelled` callback as a rollback | Dedicated cancellation workflow with authorization and transaction |
 
-### 11.1. Ví dụ nguy hiểm: gửi email tại sessionEnded
+### 11.1. Dangerous Example: Sending Email in `sessionEnded`
 
 ~~~java
-// ANTI-PATTERN: callback có thể không mang hợp đồng exactly-once.
+// ANTI-PATTERN: callbacks do not carry an exactly-once contract.
 // @Override
 // public void sessionEnded(RequestContext ctx, FlowSession session,
 //                          String outcome) {
@@ -455,28 +455,28 @@ Một listener nhìn thấy mốc `stateEntered(completed)` hoặc `sessionEnded
 // }
 ~~~
 
-Nếu gửi email thành công rồi response thất lạc, hoặc callback bị gọi lại ở một bối cảnh phục hồi, người dùng có thể nhận email trùng. Nếu email là một yêu cầu nghiệp vụ gắn với booking đã commit, nên lưu **ý định gửi** trong transaction phù hợp (chẳng hạn outbox) và xử lý idempotent. Listener có thể ghi metrics thông tin việc flow kết thúc, không bảo đảm phát thông báo exactly-once.
+If the email succeeds and the response is lost, or the callback runs again in a recovery context, the user can receive duplicate emails. If the email is a business requirement tied to a committed booking, persist the **intent to send** inside the appropriate transaction (e.g., an outbox) and process it idempotently. A listener can record metrics on flow completion without guaranteeing exactly-once notifications.
 
-### 11.2. Không giữ transaction qua view-state
+### 11.2. Do Not Hold Transactions Across a `view-state`
 
-Flow có thể chờ người dùng vài phút giữa các trang. Không giữ một database transaction hoặc connection mở trong suốt thời gian đó. Action gọi service thực hiện transaction ngắn tại thời điểm cần ghi; listener chỉ quan sát execution và không chiếm giữ tài nguyên hạ tầng lâu dài.
+A flow can wait several minutes for the user between pages. Do not hold a database transaction or connection open across that wait. Actions call services that execute short transactions at write time; listeners only observe the execution and do not hold infrastructure resources long-term.
 
-## 12. Exception trong action và exceptionThrown của listener
+## 12. Exceptions in Actions vs. Listener `exceptionThrown`
 
-Phân biệt các tình huống:
+Distinguish these cases:
 
-| Tình huống | Action/flow làm gì? | Listener có vai trò gì? |
+| Case | What Does the Action/Flow Do? | What Role Does the Listener Play? |
 | --- | --- | --- |
-| Email sai định dạng | View-state validation báo field error | Có thể thu thập metrics lỗi input nếu thiết kế |
-| Slot đã kín | Service trả business outcome; action phát `slotUnavailable` | Quan sát event/chuyển state |
-| Timeout ghi nhưng kết quả chưa rõ | Action/service trả trạng thái phục hồi có ý nghĩa hoặc handler xử lý | Ghi nhận thông tin kỹ thuật, không khẳng định thất bại |
-| Bug ném NullPointerException | Exception handler phù hợp tiếp quản | `exceptionThrown` có thể ghi thông tin chẩn đoán |
+| Malformed email | View-state validation reports a field error | Can collect input-error metrics if designed to do so |
+| Slot already full | Service returns a business outcome; action returns `slotUnavailable` | Observes the event/state transition |
+| Write timeout with unknown result | Action/service returns a meaningful recovery state or handler handles it | Records technical info without assuming failure |
+| Bug throws `NullPointerException` | Appropriate exception handler takes over | `exceptionThrown` can log diagnostic info |
 
-**Không có quy tắc “mọi exception tự biến thành event error”**. FlowExecutionListener nhận callback lỗi theo API tương ứng, nhưng nó không tự cung cấp transition `on="error"` và cũng không bảo đảm mọi exception đã được action bắt sẽ tới `exceptionThrown`.
+**There is no rule that "every exception automatically becomes an error event."** `FlowExecutionListener` receives error callbacks per its API, but it does not automatically supply an `on="error"` transition, nor does it guarantee that every exception caught inside an action reaches `exceptionThrown`.
 
-### 12.1. Một listener exception không phải exception handler nghiệp vụ
+### 12.1. A Listener Exception Handler Is Not a Business Exception Handler
 
-Ví dụ việc quan sát:
+Observing example:
 
 ~~~java
 @Override
@@ -487,13 +487,13 @@ public void exceptionThrown(
 }
 ~~~
 
-Đoạn này ghi log. Nó **không chọn state phục hồi**. Nếu muốn cho người dùng thử lại khi dịch vụ tra cứu lỗi, action/service cần phân loại đúng lỗi và trả event phục hồi có chủ đích. Nếu kết quả ghi chưa xác định, phải tra cứu bằng request ID và bảo vệ idempotency.
+This logs the failure. It **does not choose a recovery state**. If you want to let the user retry when a lookup service fails, the action/service must classify the error properly and return an intentional recovery event. If a write outcome is unknown, query by request ID and protect idempotency.
 
-Trường hợp exception ngoài dự kiến cần được xử lý an toàn ở tầng Web Flow/MVC phù hợp phiên bản; không nên chỉ viết listener logging rồi cho rằng UX phục hồi đã hoàn thiện.
+Unexpected exceptions must be handled safely at the Web Flow/MVC layer according to your version; never write only listener logging and assume recovery UX is complete.
 
-## 13. Listener và subflow: dễ đếm sai số lượng sự kiện
+## 13. Listeners and Subflows: Easy to Miscount Events
 
-Một flow đặt lịch có thể gọi flow con `verifyPhone`:
+A booking flow might invoke a `verifyPhone` subflow:
 
 ~~~mermaid
 flowchart TD
@@ -504,87 +504,87 @@ flowchart TD
     E --> F["booking: completed"]
 ~~~
 
-Ở mức **flow execution**, có thể tồn tại một conversation với flow session cha và flow session con. Listener đã đăng ký có thể quan sát mốc bắt đầu/kết thúc của từng session tùy phạm vi.
+At the **flow execution** level, a single conversation can contain both a parent flow session and a child flow session. Depending on scope, a registered listener can observe start/end milestones of each session.
 
-Do đó:
+Consequently:
 
-- Đếm `sessionStarted` **không nhất thiết** tương đương số người bắt đầu một booking.
-- Đếm `sessionEnded` **không nhất thiết** tương đương số booking thành công.
-- Kết thúc subflow `verified` là outcome của tác vụ xác minh, **không phải** booking đã hoàn tất.
-- Một event `cancelled` ở flow con có thể chỉ dẫn flow cha quay lại màn hình khác; chưa chắc conversation chính kết thúc.
+- Counting `sessionStarted` **does not necessarily** equal the number of users starting a booking.
+- Counting `sessionEnded` **does not necessarily** equal the number of successful bookings.
+- Ending the subflow with `verified` is the outcome of the verification task, **not** a completed booking.
+- A `cancelled` event in the child flow might merely send the parent flow back to another screen; it does not necessarily end the main conversation.
 
-Để đo **booking thành công**, nên dựa trên kết quả bền vững từ service hoặc một event miền nghiệp vụ đã commit. Listener hữu ích cho **hành vi điều hướng** và có thể gắn nhãn flow ID/state ID rõ ràng.
+To measure **successful bookings**, rely on durable results from the service or a committed domain event. Listeners are useful for **navigation behavior** and can tag metrics cleanly with flow ID/state ID.
 
-## 14. Concurrency, snapshot và trình duyệt Back/Forward
+## 14. Concurrency, Snapshots, and Browser Back/Forward
 
-Khi người dùng nhấn **Browser Back**, trình duyệt có thể hiển thị trang từ lịch sử/cache mà **không phát request tới server**. Khi không có request vào Web Flow, listener cũng không có callback mới để quan sát lần hiển thị đó.
+When the user clicks **Browser Back**, the browser may render the page from history/cache **without sending a request to the server**. When no request reaches Web Flow, the listener receives no new callback to observe that view.
 
-Khi người dùng submit form cũ có execution key/snapshot còn hợp lệ, framework có thể khôi phục một trạng thái cũ theo repository. Những callback sau đó phản ánh **execution thực sự xử lý**, không phải “người dùng chắc chắn đang trên trang mới nhất”.
+When the user submits an old form with a still-valid execution key/snapshot, the framework may restore an earlier state per the repository configuration. Subsequent callbacks reflect **the execution actually being processed**, not "the user is definitely on the latest page."
 
-Những hệ quả khi đo metrics:
+Consequences for metrics:
 
-1. Một người có thể vào cùng state nhiều lần khi Back/Edit.
-2. Hai tab có thể chạy hai execution riêng hoặc cùng một execution key.
-3. Retry HTTP có thể khiến một callback mốc xử lý xuất hiện thêm lượt.
-4. Snapshot cũ có thể không còn được repository chấp nhận.
+1. One user can enter the same state multiple times via Back/Edit.
+2. Two tabs can run two separate executions or share the same execution key.
+3. HTTP retries can cause a processing-milestone callback to fire an extra time.
+4. Old snapshots may no longer be accepted by the repository.
 
-Không dùng số callback để khẳng định **đúng một** transaction thành công. Dữ liệu nghiệp vụ cần idempotency key, unique constraint và giao dịch phù hợp ở service/database.
+Do not use callback counts to assert **exactly one** successful transaction. Business data requires idempotency keys, unique constraints, and proper transactions at the service/database layer.
 
-## 15. Bảo mật và tính riêng tư trong listener
+## 15. Security and Privacy in Listeners
 
-`RequestContext` có thể dẫn tới dữ liệu scope, form và thông tin execution. Những dữ liệu này thường nhạy cảm hơn tên state/event. Một listener logging áp dụng nhiều flow cần hạn chế những gì được ghi.
+`RequestContext` can lead to scoped data, form objects, and execution details. Those data are usually far more sensitive than state/event names. A logging listener applied across many flows must restrict what it records.
 
-**Nên:**
+**Do:**
 
-- Chỉ ghi flow ID, state ID, event ID thuộc danh sách cho phép và thời gian xử lý.
-- Che giấu hoặc không ghi session ID, execution key, request ID nghiệp vụ, token, email và nội dung form.
-- Tách lỗi nghiệp vụ dự kiến khỏi lỗi kỹ thuật; tránh log một validation error như sự cố hạ tầng nghiêm trọng.
-- Giới hạn nhãn metrics ở những giá trị có cardinality thấp.
-- Áp dụng chính sách retention, truy cập log và trace phù hợp.
+- Record only allow-listed flow IDs, state IDs, event IDs, and processing durations.
+- Mask or omit session IDs, execution keys, business request IDs, tokens, emails, and form contents.
+- Separate expected business errors from technical errors; avoid logging a validation error as a critical infrastructure failure.
+- Keep metric labels to low-cardinality values.
+- Apply appropriate retention and access controls to logs and traces.
 
-**Không nên:**
+**Do not:**
 
-- Dùng listener như điểm duy nhất để kiểm tra phân quyền thao tác ghi.
-- Tin rằng client gửi event `confirm` có nghĩa họ được phép đặt lịch.
-- Log toàn bộ `flowScope` hoặc `requestParameters` để “debug cho nhanh”.
-- Tin rằng có callback `sessionStarted` mới bảo đảm người dùng vẫn có quyền ở request tiếp theo.
+- Use a listener as the sole authorization check for write operations.
+- Trust that because the client sent the `confirm` event, they are permitted to make the booking.
+- Dump all of `flowScope` or `requestParameters` for "faster debugging."
+- Assume that because `sessionStarted` fired, the user still holds the same permissions on a subsequent request.
 
-Nếu ứng dụng dùng `SecurityFlowExecutionListener` hoặc một extension bảo mật, vẫn cần kiểm tra quyền ở domain service tại thời điểm ghi, đặc biệt khi người dùng có thể quay lại snapshot cũ hoặc bị thay đổi quyền giữa các bước.
+Even if the application uses `SecurityFlowExecutionListener` or another security extension, still enforce authorization in the domain service at write time, especially since a user might revisit an old snapshot or have permissions change between steps.
 
-## 16. Chọn đúng công cụ mở rộng
+## 16. Choosing the Right Extension Tool
 
-Không phải mọi nhu cầu tùy biến Web Flow đều cần listener. Bảng quyết định:
+Not every Web Flow customization needs a listener. Decision table:
 
-| Muốn làm gì? | Ưu tiên |
+| What Do You Want to Do? | Prefer |
 | --- | --- |
-| Chạy nghiệp vụ khi người dùng nhấn nút | Action trong transition/action-state |
-| Kiểm tra dữ liệu form và báo lỗi field | Binding/validation tại view-state |
-| Chuẩn bị dữ liệu mỗi khi vào view | `on-entry`/`on-render` action |
-| Đo lifecycle của nhiều flow | FlowExecutionListener |
-| Tạo trace/span hoặc metrics | Listener và công cụ observability |
-| Chia sẻ một bước xác minh nhiều màn hình | Subflow với input/output rõ ràng |
-| Quyết định cho phép tạo/đổi tài nguyên | Domain service + Spring Security |
-| Xử lý exception không có outcome dự kiến | Exception handling phù hợp của flow/tầng web |
-| Gửi sự kiện nghiệp vụ sau commit | Service/domain event/outbox |
+| Run business logic when the user clicks a button | Action in transition / `action-state` |
+| Validate form data and report field errors | Binding/validation in `view-state` |
+| Prepare data whenever entering a view | `on-entry` / `on-render` action |
+| Measure the lifecycle of multiple flows | `FlowExecutionListener` |
+| Create traces/spans or metrics | Listener and observability tooling |
+| Share a multi-screen verification step | Subflow with explicit input/output |
+| Decide permission to create/modify a resource | Domain service + Spring Security |
+| Handle exceptions with no expected outcome | Flow/web-layer exception handling |
+| Publish business events after commit | Service / domain event / outbox |
 
-### 16.1. Khi nào nên tạo listener tùy chỉnh?
+### 16.1. When Should You Create a Custom Listener?
 
-Chỉ tạo listener riêng nếu có **một quan tâm cắt ngang nhiều flow** và lifecycle callback thật sự là điểm móc phù hợp. Nếu code chỉ áp dụng cho state `review` của một flow, action trong flow definition thường rõ ràng hơn và dễ review hơn.
+Create a custom listener only when there is a **cross-cutting concern across multiple flows** and lifecycle callbacks are genuinely the right hook. If the code applies only to the `review` state of one flow, an action in the flow definition is usually clearer and easier to review.
 
-Trước khi tạo listener, tự hỏi:
+Before creating a listener, ask yourself:
 
-1. Nếu listener bị gỡ, nghiệp vụ có còn đúng không?
-2. Listener có cần quyết định transition hoặc gọi service ghi không?
-3. Callback có thể chạy nhiều lần hoặc không chạy sau một lỗi, liệu có vấn đề không?
-4. Có thể test bằng listener stub/spy và integration test executor không?
+1. If the listener is removed, does the business logic still behave correctly?
+2. Does the listener need to decide transitions or call a write service?
+3. Would it break anything if a callback runs multiple times or is skipped after an error?
+4. Can it be tested with a stub/spy listener and an executor integration test?
 
-Nếu câu 1 là **không**, hoặc câu 2 là **có**, logic đó có khả năng đang đặt sai lớp.
+If question 1 is **no**, or question 2 is **yes**, that logic is likely in the wrong layer.
 
-## 17. Kiểm thử tách bạch action và listener
+## 17. Testing Actions and Listeners Separately
 
-Một bộ kiểm thử tốt chia làm ba lớp: **unit test action**, **flow test**, **integration test listener**.
+A good test suite has three layers: **action unit tests**, **flow tests**, and **listener integration tests**.
 
-### 17.1. Unit test action
+### 17.1. Action Unit Test
 
 ~~~text
 Given BookingService.reserveOnce(draft)
@@ -594,9 +594,9 @@ Then Event.id == "slotUnavailable"
 And no completed booking is assumed
 ~~~
 
-Test này chứng minh action chuyển kết quả service thành event đúng. Nó không cần một listener.
+This test proves the action maps the service result into the right event. It does not need a listener.
 
-### 17.2. Flow test
+### 17.2. Flow Test
 
 ~~~text
 start booking -> chooseSlot
@@ -605,9 +605,9 @@ send confirm, mocked result SLOT_UNAVAILABLE -> chooseSlot
 send next then confirm, mocked result CONFIRMED -> completed
 ~~~
 
-Test này chứng minh **định nghĩa flow có transition** khớp với outcome của action. Nó cũng cần kiểm tra form binding/validation và event không hợp lệ.
+This test proves **the flow definition has transitions** matching the action's outcomes. It should also verify form binding/validation and invalid events.
 
-### 17.3. Unit test listener
+### 17.3. Listener Unit Test
 
 ~~~text
 Given FlowDiagnosticsListener
@@ -617,83 +617,83 @@ And no BookingService.reserveOnce call occurs
 And no flow state is manually changed
 ~~~
 
-Đây là **pseudocode**, không phải API test Java có thể chạy nguyên văn. Với listener metrics, nên kiểm tra nhãn cardinality thấp, không ghi PII, thread safety và xử lý khi backend metrics lỗi.
+This is **pseudocode**, not runnable Java test API code. For a metrics listener, also test low-cardinality labels, no PII logging, thread safety, and behavior when the metrics backend fails.
 
-### 17.4. Integration test gắn listener vào FlowExecutor
+### 17.4. Integration Test Attaching the Listener to FlowExecutor
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Khởi động flow mới | Listener được đăng ký thực sự nhận callback start/session thích hợp |
-| Chuyển `chooseSlot → review` | Callback về event/state/transition xuất hiện theo API |
-| Gọi action trả `slotUnavailable` | Transition đúng, listener không thay đổi outcome |
-| Dừng ở view-state rồi POST tiếp | Callback pause/resume phản ánh vòng đời thực tế |
-| Action ném exception ngoài dự kiến | Lỗi được xử lý ở tầng phù hợp; listener không giả vờ thành công |
-| Subflow `verifyPhone` | Không nhầm số session con với booking thành công |
-| Submit hai lần hoặc từ snapshot cũ | Metrics có thể nhiều lần; database vẫn không có booking trùng |
-| Lỗi hệ thống metrics | Flow vẫn phục vụ người dùng theo chính sách chịu lỗi |
+| Start a new flow | The registered listener actually receives the appropriate start/session callbacks |
+| Transition `chooseSlot → review` | Event/state/transition callbacks appear per the API |
+| Call action returning `slotUnavailable` | Transition works properly; listener does not alter the outcome |
+| Pause at view-state then POST again | Pause/resume callbacks reflect the actual lifecycle |
+| Action throws unexpected exception | Error is handled at the proper layer; listener does not pretend success |
+| Subflow `verifyPhone` | Child session count is not confused with completed bookings |
+| Submit twice or from an old snapshot | Metrics may increment multiple times; database still has no duplicate booking |
+| Metrics backend failure | Flow still serves the user per fault-tolerance policy |
 
-### 17.5. Ghi lại thứ tự callback thay vì đoán
+### 17.5. Record Callback Order Instead of Guessing
 
-Trong integration test, có thể dùng một listener thử nghiệm ghi nhận tên callback vào collection thread-safe; sau đó xác minh:
+In an integration test, you can use a test listener that records callback names into a thread-safe collection, then verify:
 
-- Những callback nào thực sự xảy ra khi start, resume, render và end.
-- Action `reserve` chạy giữa các mốc tương ứng.
-- Khi exception bị action bắt và chuyển thành event, callback lỗi có xuất hiện hay không.
-- Khi subflow bắt đầu/kết thúc, callback session được phát bao nhiêu lần.
+- Which callbacks actually occur on start, resume, render, and end.
+- That the `reserve` action runs between the corresponding milestones.
+- When an exception is caught by an action and turned into an event, whether the error callback fires or not.
+- When a subflow starts/ends, how many times session callbacks are emitted.
 
-Tránh assert một thứ tự không được API bảo đảm; khi cần đảm bảo chính xác, dựa vào contract của phiên bản và các test tích hợp.
+Avoid asserting an order not guaranteed by the API; when exact guarantees are needed, rely on your version's contract and integration tests.
 
-## 18. Chẩn đoán khi callback không được gọi
+## 18. Diagnosing Why a Callback Is Not Called
 
-Nếu bạn thấy action chạy nhưng listener không nhận callback, hãy kiểm tra:
+If you see the action running but the listener receives no callbacks, check:
 
-1. Bean listener có thực sự được tạo và nối vào FlowExecutor đang chạy không?
-2. Có nhiều FlowExecutor khác nhau và request đi vào executor khác không?
-3. Bộ lọc chọn flow của listener có loại flow hiện tại không?
-4. Callback được override có đúng chữ ký của phiên bản Web Flow không?
-5. Request có thực sự đến server hay Browser Back chỉ hiển thị cache?
-6. Flow đã thực sự đến state/mốc đó chưa, hay validation chặn transition?
-7. Exception có bị action bắt và biến thành event trước khi callback lỗi được kích hoạt không?
-8. Với ứng dụng nhiều node, log/metrics có đang được đọc từ đúng node và có correlation hợp lệ không?
+1. Was the listener bean actually created and wired into the running `FlowExecutor`?
+2. Are there multiple `FlowExecutor` instances and did the request hit a different executor?
+3. Does the listener's flow filter exclude the current flow?
+4. Do the overridden callbacks match the exact signatures of your Web Flow version?
+5. Did the request actually reach the server, or did Browser Back just display a cached page?
+6. Did the flow actually reach that state/milestone, or did validation block the transition?
+7. Was the exception caught by an action and converted into an event before the error callback fired?
+8. In multi-node deployments, are logs/metrics being read from the right node with valid correlation?
 
-Nếu listener nhận callback nhưng flow vẫn không chuyển state, nên kiểm tra **event action trả về, transition trong XML, validation và exception**. Thêm log listener không tự sửa một flow definition sai.
+If the listener receives callbacks yet the flow still fails to transition, inspect **the event returned by the action, transitions in XML, validation, and exceptions**. Adding listener logging will not fix a broken flow definition.
 
-## 19. Bài thực hành: tách nghiệp vụ ra khỏi listener
+## 19. Hands-On Exercise: Extracting Business Logic Out of a Listener
 
-Một dự án đang triển khai flow `checkout`. Lập trình viên viết listener làm ba việc:
+A project is implementing a `checkout` flow. A developer wrote a listener doing three things:
 
-- Khi `stateEntered(review)`, gọi service tạo đơn.
-- Khi `sessionEnded`, gửi email xác nhận.
-- Khi `exceptionThrown`, tăng counter lỗi.
+- On `stateEntered(review)`, call the service to create the order.
+- On `sessionEnded`, send a confirmation email.
+- On `exceptionThrown`, increment an error counter.
 
-Kết quả là người dùng chỉ vào trang xem lại cũng có thể tạo đơn; đôi khi email bị gửi hai lần.
+As a result, merely visiting the review page can create an order, and emails are sometimes sent twice.
 
-**Yêu cầu thiết kế lại:**
+**Redesign requirements:**
 
-1. Vẽ flow `cart → review → submitOrder → completed`, với nhánh `outOfStock` quay về giỏ hàng và nhánh `statusUnknown` để đối soát.
-2. Đưa thao tác tạo đơn sang **action-state** được kích hoạt bởi event `confirm`.
-3. Thiết kế `OrderService.submitOnce(requestId, draft)` có idempotency key và unique constraint.
-4. Dùng domain event/outbox phù hợp để gửi email sau khi transaction được xác nhận, không dựa vào callback `sessionEnded` làm nguồn duy nhất.
-5. Giữ listener chỉ theo dõi state, event, thời gian và exception với nhãn an toàn.
-6. Viết XML action/transition và đoạn Java listener tối thiểu.
-7. Viết unit test action, flow test nhánh `outOfStock` và integration test gửi confirm lặp; kiểm tra cả số đơn hàng và số email thực tế.
-8. Mô tả hành vi khi người dùng đóng tab trước khi flow kết thúc hoặc submit lại form từ snapshot cũ.
+1. Sketch the flow `cart → review → submitOrder → completed`, with an `outOfStock` branch back to the cart and a `statusUnknown` branch for reconciliation.
+2. Move order creation to an **action-state** triggered by the `confirm` event.
+3. Design `OrderService.submitOnce(requestId, draft)` with an idempotency key and unique constraint.
+4. Use a domain event/outbox to send the email after the transaction commits, instead of relying on `sessionEnded` as the sole trigger.
+5. Keep the listener observing only states, events, durations, and exceptions with safe labels.
+6. Write the XML action/transition and a minimal Java listener snippet.
+7. Write an action unit test, a flow test for the `outOfStock` branch, and an integration test submitting duplicate `confirm` requests; verify both actual order count and email count.
+8. Describe what happens when a user closes the tab before the flow ends or resubmits a form from an old snapshot.
 
-**Tiêu chí đánh giá:** Chỉ action/service nghiệp vụ được quyền ghi đơn; listener có thể được tắt mà booking/order vẫn đúng; mọi outcome có transition hợp lệ và khả năng phục hồi được kiểm thử.
+**Evaluation criteria:** Only the business action/service is allowed to persist orders; the listener can be disabled and bookings/orders still behave correctly; every outcome has a valid transition and tested recovery capability.
 
-## 20. Tổng kết và câu hỏi ôn tập
+## 20. Summary and Review Questions
 
-Trong Spring Web Flow, **action nằm trong flow definition** và được thực thi như một phần của hành trình, thường tạo kết quả hoặc event để engine chọn transition. **FlowExecutionListener** là điểm mở rộng theo dõi vòng đời execution/session, event, transition, state, render và exception. Hai cơ chế có thể cùng xuất hiện ở một thời điểm nhưng không đồng nghĩa.
+In Spring Web Flow, **actions live in the flow definition** and execute as part of the journey, typically producing results or events for the engine to choose transitions. **`FlowExecutionListener`** is an extension point observing execution/session lifecycles, events, transitions, states, rendering, and exceptions. Both mechanisms can run around the same moment in time, but they are not interchangeable.
 
-Ưu tiên action cho **dữ liệu, quyết định và side effect nghiệp vụ**. Ưu tiên listener cho **quan sát cắt ngang** như tracing và metrics. Không biến callback thành transaction ngầm hoặc cơ chế retry bí mật. Những công việc ghi dữ liệu quan trọng vẫn cần service với kiểm tra quyền, idempotency và transaction; exception phục hồi cần được phân loại và xử lý theo đường đi rõ ràng.
+Prefer actions for **data, decisions, and business side effects**. Prefer listeners for **cross-cutting observation** such as tracing and metrics. Never turn callbacks into hidden transactions or secret retry loops. Critical writes still require services with authorization checks, idempotency, and transactions; recoverable exceptions must be classified and handled along explicit paths.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao `<on-entry>` và callback `stateEntered` có thể xảy ra gần nhau nhưng không thể dùng thay thế tùy tiện?
-2. Callback `eventSignaled` có trả event `booked` để FlowExecutor tự đi tới `completed` được không?
-3. Khi nào việc dùng listener cho metrics là thích hợp hơn việc thêm action vào tất cả view-state?
-4. Vì sao không nên tạo đơn ở `stateEntered(review)`?
-5. `sessionEnded` có bảo đảm email xác nhận được gửi đúng một lần không? Thiết kế nào đáng tin hơn?
-6. Khi có subflow, vì sao đếm `sessionStarted` không nhất thiết bằng số booking?
-7. Nếu trình duyệt hiển thị trang cũ từ bfcache, listener có chắc nhận callback mới không?
-8. Cần những loại test nào để xác minh riêng action, transition, listener registration và idempotency?
+1. Why might `<on-entry>` and the `stateEntered` callback happen close together, yet not be arbitrarily interchangeable?
+2. Can the `eventSignaled` callback return a `booked` event to make `FlowExecutor` transition to `completed`?
+3. When is using a listener for metrics preferable to adding actions to every `view-state`?
+4. Why should you not create an order in `stateEntered(review)`?
+5. Does `sessionEnded` guarantee a confirmation email is sent exactly once? What design is more reliable?
+6. When subflows exist, why does counting `sessionStarted` not necessarily equal the number of bookings?
+7. If a browser displays an old page from bfcache, is the listener guaranteed to receive a new callback?
+8. What kinds of tests are needed to verify actions, transitions, listener registration, and idempotency separately?

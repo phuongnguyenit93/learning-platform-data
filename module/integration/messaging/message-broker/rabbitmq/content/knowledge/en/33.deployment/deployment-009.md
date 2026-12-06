@@ -1,64 +1,64 @@
-# Pod disruption budget và quy trình bảo trì từng node RabbitMQ
+# Pod Disruption Budgets and One-Node-at-a-Time RabbitMQ Maintenance
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một cluster RabbitMQ có ba node chạy trên Kubernetes có thể tiếp tục phục vụ phần lớn workload khi một node cần bảo trì, **nhưng chỉ khi topology, số replica còn online và năng lực của các node còn lại cho phép**. Kubernetes `PodDisruptionBudget` (PDB) giúp hạn chế việc nhiều pod cùng bị *evict* trong các hoạt động bảo trì tự nguyện. RabbitMQ còn có cơ chế kiểm tra **quorum-critical**, **maintenance mode** và **graceful shutdown** để ngăn thao tác mất an toàn với quorum queues, streams hoặc metadata store sử dụng đồng thuận.
+A three-node RabbitMQ cluster running on Kubernetes can keep serving most workloads while one node undergoes maintenance, **but only when topology, online replica counts, and surviving node capacity permit**. A Kubernetes `PodDisruptionBudget` (PDB) caps how many Pods can be *evicted* concurrently during voluntary maintenance. RabbitMQ also provides **quorum-critical** checks, **maintenance mode**, and **graceful shutdown** to block unsafe operations on quorum queues, streams, or consensus-backed metadata stores.
 
-Nếu phối hợp sai, ví dụ đặt PDB nhưng dùng lệnh force-delete, tắt hai pod cùng lúc, giảm `terminationGracePeriodSeconds` tùy tiện hoặc bắt đầu bảo trì khi một replica đã offline, ứng dụng Java/Spring AMQP vẫn có thể mất kết nối, publisher confirm timeout, consumer ngừng nhận hoặc một quorum queue trở nên không khả dụng.
+If miscoordinated—for example, setting a PDB yet running force-delete, stopping two Pods together, slashing `terminationGracePeriodSeconds`, or starting maintenance when a replica is already offline—Java/Spring AMQP apps can still suffer disconnects, publisher confirm timeouts, stalled consumers, or unavailable quorum queues.
 
-Bài thuộc chương **Triển khai** của module RabbitMQ. Sau bài này, bạn có thể:
+This lesson belongs to the **Deployment** chapter of the RabbitMQ module. After this lesson, you will be able to:
 
-1. Phân biệt **Kubernetes node drain**, **RabbitMQ node drain**, **PDB**, **preStop hook** và **readiness**.
-2. Khai báo PDB chính xác cho `RabbitmqCluster` ba node, quan sát `disruptionsAllowed` và hiểu giới hạn của PDB.
-3. Kiểm tra **quorum health** của RabbitMQ trước khi bảo trì từng node; không đánh đồng số pod Ready với đa số replica của từng queue.
-4. Thực hiện **một-at-a-time maintenance** trên Kubernetes/Cluster Operator và hiểu khác biệt của VM/systemd.
-5. Xây dựng các điểm **go/no-go**, kiểm tra sau restart, rollback khi gián đoạn kéo dài, và quan sát tác động tới publisher/consumer.
-6. Thiết kế bài test staging để chứng minh còn quorum, dữ liệu không bị xử lý trùng và mục tiêu phục hồi đạt yêu cầu.
+1. Distinguish **Kubernetes node drain**, **RabbitMQ node drain**, **PDB**, **`preStop` hooks**, and **readiness**.
+2. Configure a PDB accurately for a three-node `RabbitmqCluster`, inspect `disruptionsAllowed`, and recognize PDB limits.
+3. Verify RabbitMQ **quorum health** before maintaining each node without equating `Ready` Pods with per-queue replica majorities.
+4. Execute **one-at-a-time maintenance** on Kubernetes/Cluster Operator and understand how VM/systemd differs.
+5. Define **go/no-go** gates, post-restart verification, rollbacks for prolonged stalls, and impact monitoring on publishers/consumers.
+6. Design staging tests proving quorum holds, data avoids duplicate processing, and recovery targets are met.
 
-> **Phạm vi:** Ví dụ tập trung RabbitMQ 4.x, Kubernetes API `policy/v1` và RabbitMQ Cluster Operator. Hành vi hook, CRD fields và cấu hình mặc định có thể phụ thuộc version Operator. Trước khi vận hành production, cần kiểm tra cấu hình **đã sinh ra thực tế** trong StatefulSet/Pod và release notes của RabbitMQ/Kubernetes.
+> **Scope:** Examples focus on RabbitMQ 4.x, Kubernetes `policy/v1` API, and the RabbitMQ Cluster Operator. Hook behavior, CRD fields, and defaults can vary by Operator version. Before production operations, inspect the **actual generated** StatefulSet/Pod configs and RabbitMQ/Kubernetes release notes.
 
-## 1. Một thao tác bảo trì liên quan nhiều lớp khác nhau
+## 1. A Single Maintenance Action Spans Multiple Layers
 
 ```text
-              Người vận hành / automation
-                        |
-        +---------------+----------------+
-        |                                |
+               Operator / automation
+                         |
+         +---------------+----------------+
+         |                                |
   Kubernetes control plane        RabbitMQ Cluster Operator
-        |                                |
+         |                                |
   PodDisruptionBudget              RabbitmqCluster CR
-        |                         StatefulSet / PVC
-     Eviction API                        |
-        |                          Pod lifecycle
+         |                         StatefulSet / PVC
+      Eviction API                        |
+         |                          Pod lifecycle
    kubectl drain NODE            preStop / termination
-        |                                |
-        +----------------+---------------+
-                         |
-                  RabbitMQ node A
-             quorum checks / drain / stop
-                         |
-                  Broker cluster B, C
-                         |
+         |                                |
+         +----------------+---------------+
+                          |
+                   RabbitMQ node A
+              quorum checks / drain / stop
+                          |
+                   Broker cluster B, C
+                          |
               Java / Spring AMQP clients
              reconnect / confirms / ack
 ```
 
-Bốn thuật ngữ cần phân biệt:
+Four terms to distinguish:
 
-| Thuật ngữ | Ai điều khiển? | Bảo vệ điều gì? | Điều **không** bảo đảm |
+| Term | Controlled By | Protects What | What It Does **Not** Guarantee |
 | --- | --- | --- | --- |
-| **PodDisruptionBudget** | Kubernetes Eviction API | Giới hạn **eviction tự nguyện** của các pod khớp selector | Không kiểm tra từng quorum queue; không chống mọi node failure; không trực tiếp giới hạn StatefulSet rolling update |
-| **`kubectl drain <K8S_NODE>`** | Kubernetes | Cordon node, yêu cầu evict workload và đợi graceful termination | Không tự chuyển RabbitMQ queue leader hoặc khôi phục quorum |
-| **RabbitMQ `rabbitmq-upgrade drain`** | RabbitMQ CLI | Đưa **broker node** vào maintenance mode, ngừng nhận client và cố chuyển quorum queue leaders | Không cordon/evict Kubernetes pod; không tự thay đổi PDB hay Kubernetes scheduling |
-| **preStop hook + termination grace** | Kubelet và Pod/Operator | Cho phép ứng dụng thực hiện bước dừng an toàn trước khi process bị kết thúc | Không thể ngăn mất điện/VM crash và có giới hạn thời gian hữu hạn |
+| **PodDisruptionBudget** | Kubernetes Eviction API | Limits **voluntary evictions** of selector-matched Pods | Does not inspect individual quorum queues; does not stop node crashes; does not directly gate StatefulSet rolling updates |
+| **`kubectl drain <K8S_NODE>`** | Kubernetes | Cordons node, evicts workloads via Eviction API, awaits graceful termination | Does not automatically shift RabbitMQ queue leaders or restore quorum |
+| **RabbitMQ `rabbitmq-upgrade drain`** | RabbitMQ CLI | Puts **broker node** into maintenance mode, stops client traffic, tries moving quorum queue leaders | Does not cordon/evict the Kubernetes Pod; does not alter PDBs or Kubernetes scheduling |
+| **`preStop` hook + termination grace** | Kubelet and Pod/Operator | Lets the app run safe shutdown checks before process termination | Cannot stop power loss/VM crashes; bounded by finite grace time |
 
-**Không nhầm hai lệnh cùng tên "drain":** `kubectl drain` áp dụng cho **Kubernetes worker node** và làm việc qua Eviction API; `rabbitmq-upgrade drain` áp dụng cho **RabbitMQ broker node** và làm việc bên trong RabbitMQ.
+**Never confuse the two "drain" commands:** `kubectl drain` targets a **Kubernetes worker node** via the Eviction API; `rabbitmq-upgrade drain` targets a **RabbitMQ broker node** inside RabbitMQ.
 
-Trong Kubernetes có Operator, **thông thường ưu tiên cơ chế Kubernetes-native và hook Operator đã cung cấp**, không tự chạy chuỗi delete/restart không phối hợp. Đường VM/systemd có thể sử dụng `rabbitmq-upgrade drain` trực tiếp như một bước trong runbook riêng.
+On Operator-managed Kubernetes, **normally prefer Kubernetes-native flows and Operator-provided hooks** rather than running uncoordinated delete/restart sequences. VM/systemd setups use `rabbitmq-upgrade drain` directly inside their runbook.
 
-## 2. Điều kiện tiên quyết: quorum thực của queue, stream và metadata
+## 2. Prerequisite: Real Quorum of Queues, Streams, and Metadata
 
-Giả sử cluster ba node:
+Consider a three-node cluster:
 
 ```text
                      RabbitMQ cluster orders-rmq
@@ -74,87 +74,87 @@ Giả sử cluster ba node:
                   |       quorum follower Q         |
                   +---------------------------------+
 
-Quorum queue Q có replica set {A, B, C}
-Raft majority = floor(3/2) + 1 = 2 replica online
+Quorum queue Q has replica set {A, B, C}
+Raft majority = floor(3/2) + 1 = 2 replicas online
 ```
 
-Nếu B và C khỏe, dừng A có thể làm leader election và queue tiếp tục hoạt động với 2/3 replica sau thời gian gián đoạn ngắn. Nhưng nếu C đã offline, dừng A sẽ để lại B (1/3), **không còn quorum**. PDB và readiness có thể giúp phát hiện mức độ thiếu pod, nhưng an toàn cuối cùng phải kiểm tra **replica set của từng queue/stream và thành phần nội bộ**.
+If B and C are healthy, stopping A triggers a leader election and the queue keeps running on 2/3 replicas after a brief pause. Yet if C is already offline, stopping A leaves only B (1/3)—**no quorum remains**. PDB and readiness show Pod availability, while final safety demands inspecting **each queue/stream's replica set and internal health**.
 
-| Số replica online của queue Q | Khả năng ghi an toàn với nhóm 3 replicas | Hành động bảo trì |
+| Online Replicas of Queue Q | Safe Write Capacity (3-Replica Group) | Maintenance Action |
 | --- | --- | --- |
-| **3/3** | Có đa số, dự kiến chịu được một replica mất | Có thể **xem xét** dừng một node sau preflight |
-| **2/3** | Vẫn có đa số, nhưng đã mất dự phòng | **Không dừng thêm** node chứa một replica còn online |
-| **1/3** | Không có đa số | Dừng maintenance và phục hồi quorum |
-| **0/3** | Không có replica online | Recovery/incident theo runbook, không rolling maintenance |
+| **3/3** | Has majority; tolerates one replica loss | May **consider** stopping one node after preflight |
+| **2/3** | Retains majority, zero redundancy left | **Never stop another** node hosting an online replica |
+| **1/3** | No majority | Halt maintenance and restore quorum |
+| **0/3** | Zero replicas online | Follow incident recovery runbook, never rolling maintenance |
 
-Một RabbitMQ cluster có ba pod **không mặc nhiên** làm mọi queue có ba replica. Queue có thể là classic queue không replicated, quorum queue chỉ có một replica hoặc replica set lệch placement. Quorum queues và streams có nhóm replicas **riêng**; cấu hình metadata store (ví dụ Khepri) cũng cần quorum riêng.
+Having three RabbitMQ Pods **does not automatically** give every queue three replicas. A queue might be a non-replicated classic queue, a single-replica quorum queue, or placed unevenly. Quorum queues and streams have **separate** replica groups; metadata storage (such as Khepri) also maintains its own quorum.
 
-### 2.1. Không nhầm Availability và Consistency
+### 2.1. Never Confuse Availability with Consistency
 
-Quorum queue dùng đồng thuận để giữ an toàn dữ liệu. Khi không có majority, không thể ép phía thiểu số tiếp tục commit như bình thường. Hành động "giảm replica/force-delete để unblock" có thể làm dữ liệu không thể phục hồi.
+Quorum queues use consensus to safeguard data. Without majority, the minority cannot safely accept normal commits. Actions like "shrink replicas/force-delete to unblock" can cause unrecoverable data loss.
 
-Bảo trì một node chỉ là **điều kiện cần**, chưa đủ: hai node còn lại phải có CPU, RAM, disk IOPS, network và FD headroom để gánh connections, leader changes, quorum replication và backlog.
+Having majority is only **necessary**, not sufficient: the two remaining nodes must also hold enough CPU, RAM, disk IOPS, network, and FD headroom for shifted connections, leader changes, quorum replication, and backlogs.
 
-## 3. PodDisruptionBudget: ý nghĩa, quyền hạn và giới hạn
+## 3. PodDisruptionBudget: Purpose, Authority, and Limits
 
-`PodDisruptionBudget` là đối tượng Kubernetes `policy/v1` chọn một nhóm pod bằng label selector, rồi khai báo **một trong hai** ràng buộc:
+`PodDisruptionBudget` is a Kubernetes `policy/v1` resource selecting Pods by label selector and declaring **one of two** constraints:
 
-- `minAvailable`: ít nhất bao nhiêu pod được tính là healthy/available sau eviction.
-- `maxUnavailable`: nhiều nhất bao nhiêu pod có thể unavailable sau eviction.
+- `minAvailable`: minimum Pods that must remain healthy/available after eviction.
+- `maxUnavailable`: maximum Pods allowed unavailable after eviction.
 
-Đối với cluster ba pod và đích bảo trì một node/lần, hai ví dụ thường có ý nghĩa tương đương:
+For a three-Pod cluster targeting one-node-at-a-time maintenance, these two snippets are typically equivalent:
 
 ```yaml
-# Biến thể A — chọn một trong hai, không dùng đồng thời:
+# Variant A — choose one or the other, never set both together:
 spec:
   minAvailable: 2
 ```
 
 ```yaml
-# Biến thể B — dùng trong manifest đầy đủ ở phần sau:
+# Variant B — used in the full manifest below:
 spec:
   maxUnavailable: 1
 ```
 
-Ví dụ `maxUnavailable: 1` thường dễ hiểu hơn khi replica count thay đổi. **Không đặt cùng lúc `minAvailable` và `maxUnavailable`**. Kubernetes tính budget bằng trạng thái pod và số replicas dự kiến của workload controller. Với giá trị phần trăm, Kubernetes có **quy tắc làm tròn lên**, vì vậy khi cần chính xác "một pod" nên dùng số nguyên.
+`maxUnavailable: 1` is usually clearer if replica count changes. **Never set both `minAvailable` and `maxUnavailable` simultaneously.** Kubernetes computes budgets from Pod status and the controller's desired replicas. With percentages, Kubernetes **rounds up**, so use integers when you need strictly "one Pod."
 
-### 3.1. Điều gì PDB có thể và không thể ngăn?
+### 3.1. What a PDB Can and Cannot Prevent
 
-| Sự kiện | PDB có giới hạn trực tiếp? | Giải thích |
+| Event | Directly Gated by PDB? | Explanation |
 | --- | --- | --- |
-| `kubectl drain` worker node dùng Eviction API | **Có** | Eviction bị từ chối/tạm đợi nếu vượt budget |
-| Voluntary evict qua API | **Có** | PDB được kiểm tra tại Eviction API |
-| Một node vật lý/VM hỏng đột ngột | **Không** | Đây là gián đoạn ngoài ý muốn; có thể mất pod dù budget = 0 |
-| OOMKilled/container crash | **Không** | PDB không phòng ngừa process chết |
-| `kubectl delete pod` trực tiếp | **Không bảo đảm** | Direct deletion không đi qua cơ chế kiểm soát eviction như drain |
-| Force delete `--grace-period=0 --force` | **Không** | Có thể bỏ qua graceful shutdown và làm mất quorum |
-| StatefulSet/Deployment rolling update | **Không trực tiếp giới hạn** | Update controller có chiến lược riêng; các pod unavailable vẫn có thể làm giảm budget |
-| RabbitMQ queue có một replica | **Không làm queue thành HA** | PDB không sao chép message hoặc thêm quorum replicas |
+| `kubectl drain` worker node using Eviction API | **Yes** | Eviction is rejected/waits if budget would be exceeded |
+| Voluntary API eviction | **Yes** | Eviction API enforces the PDB |
+| Physical node/VM sudden crash | **No** | Involuntary disruption; Pods can be lost even with budget = 0 |
+| `OOMKilled`/container crash | **No** | PDB cannot stop process death |
+| Direct `kubectl delete pod` | **Not guaranteed** | Direct deletion bypasses Eviction API budget checks |
+| Force delete `--grace-period=0 --force` | **No** | Skips graceful shutdown and risks breaking quorum |
+| StatefulSet/Deployment rolling update | **Not directly gated** | Update controller uses its own strategy; unavailable Pods still consume budget |
+| RabbitMQ queue with one replica | **Cannot make it HA** | PDB does not replicate messages or add quorum replicas |
 
-**Kết luận:** PDB là **hàng rào chống nhiều voluntary evictions**, không phải cơ chế high availability đầy đủ. Kết hợp với replica placement/quorum check, StatefulSet update strategy, Operator preStop, đúng storage và client recovery.
+**Conclusion:** PDB is a **guardrail against concurrent voluntary evictions**, not a complete high-availability solution. Pair it with replica placement/quorum checks, StatefulSet update strategies, Operator `preStop`, proper storage, and client recovery.
 
-### 3.2. Healthy pods, budget còn lại và tính toán thực tế
+### 3.2. Healthy Pods, Remaining Budget, and Real Math
 
-Giả sử `spec.replicas = 3`, PDB `maxUnavailable = 1`:
+Assuming `spec.replicas = 3` and PDB `maxUnavailable = 1`:
 
-| Trạng thái pods | Budget dự kiến | Có nên bảo trì thêm một node? |
+| Pod States | Expected Budget | Safe to Maintain Another Node? |
 | --- | --- | --- |
-| 3 Ready và PDB observed state mới | `disruptionsAllowed = 1` | Có thể tiến hành **nếu RabbitMQ quorum check PASS** |
-| 2 Ready, 1 chưa Ready | `disruptionsAllowed = 0` | **Không** |
-| 1 Ready, 2 chưa Ready | `disruptionsAllowed = 0` | Incident, không bảo trì |
-| 3 Ready nhưng một quorum replica bị lỗi | PDB có thể vẫn cho phép 1 | **Không** dựa riêng PDB; kiểm tra quorum thực |
+| 3 Ready and PDB state synced | `disruptionsAllowed = 1` | Can proceed **if RabbitMQ quorum checks PASS** |
+| 2 Ready, 1 NotReady | `disruptionsAllowed = 0` | **No** |
+| 1 Ready, 2 NotReady | `disruptionsAllowed = 0` | Incident—do not perform maintenance |
+| 3 Ready yet one quorum replica failed | PDB may still report 1 | **No**—never rely on PDB alone; check live quorum |
 
-`disruptionsAllowed` là số eviction được phép **ở thời điểm PDB controller quan sát**, không phải cam kết cho tương lai. Xem thêm `currentHealthy`, `desiredHealthy`, `expectedPods` và `observedGeneration`; nếu chưa đồng bộ, chờ và kiểm tra lại.
+`disruptionsAllowed` reflects evictions allowed **at the moment the PDB controller last observed state**, not a future promise. Inspect `currentHealthy`, `desiredHealthy`, `expectedPods`, and `observedGeneration`; if out of sync, wait and recheck.
 
-### 3.3. Cẩn thận selector và chính sách eviction pod unhealthy
+### 3.3. Watch Out for Empty Selectors and `unhealthyPodEvictionPolicy`
 
-Trong `policy/v1`, **selector rỗng** có thể khớp **toàn bộ pod trong namespace**. Vì vậy không deploy PDB với `selector: {}` hoặc label không được xác minh.
+In `policy/v1`, an **empty selector** can match **every Pod in the namespace**. Never deploy a PDB with `selector: {}` or unverified labels.
 
-PDB có `unhealthyPodEvictionPolicy`, ví dụ `IfHealthyBudget` và `AlwaysAllow`. Kubernetes khuyến nghị cân nhắc `AlwaysAllow` để có thể evict pod lỗi trong hoạt động drain. Tuy nhiên, với RabbitMQ, một pod "NotReady" có thể vẫn chứa replica quan trọng; **không sử dụng chính sách này như cách bỏ qua quorum check**. Nếu dùng Operator, để hook và live quorum check tiếp tục bảo vệ, và chỉ thay policy sau khi hiểu rõ tác động.
+PDB supports `unhealthyPodEvictionPolicy`, such as `IfHealthyBudget` and `AlwaysAllow`. Kubernetes recommends considering `AlwaysAllow` so stuck unhealthy Pods do not block drains forever. For RabbitMQ, however, a `NotReady` Pod may still hold a critical replica; **never use this setting to bypass quorum checks**. With the Operator, keep hooks and live quorum checks active and change policies only after understanding full impacts.
 
-## 4. Tạo PDB cho RabbitMQ Cluster Operator
+## 4. Creating a PDB for the RabbitMQ Cluster Operator
 
-Giả sử custom resource RabbitMQ tên `orders-rmq` trong namespace `messaging`. Trước tiên kiểm tra pod labels:
+Suppose RabbitMQ CR `orders-rmq` runs in namespace `messaging`. First check Pod labels:
 
 ```bash
 kubectl -n messaging get pods --show-labels
@@ -162,7 +162,7 @@ kubectl -n messaging get rabbitmqclusters orders-rmq
 kubectl -n messaging get statefulsets
 ```
 
-Để ý label do **Operator thực sự sinh ra**. Tài liệu RabbitMQ Cluster Operator sử dụng label selector `app.kubernetes.io/name: <RabbitmqCluster resource name>`. Ví dụ sau giả định các pod của cluster có label:
+Inspect the exact labels **generated by the Operator**. RabbitMQ Cluster Operator docs use selector `app.kubernetes.io/name: <RabbitmqCluster resource name>`. The example assumes cluster Pods carry:
 
 ```text
 app.kubernetes.io/name=orders-rmq
@@ -183,45 +183,45 @@ spec:
       app.kubernetes.io/name: orders-rmq
 ```
 
-**Chỉ tạo PDB khi selector đã được xác minh khớp đúng các pod RabbitMQ dự định bảo vệ.** Không chỉ suy selector từ tên StatefulSet, và không tạo nhầm PDB áp dụng cho ứng dụng Java/Spring AMQP thay vì broker.
+**Only create the PDB after verifying the selector matches the exact RabbitMQ Pods you intend to protect.** Never guess the selector solely from the StatefulSet name, and never accidentally target Java/Spring AMQP app Pods instead of the broker.
 
-Kiểm tra/áp dụng:
+Verify and apply:
 
 ```bash
-# Xem trước: thao tác đọc/đánh giá trên cluster, không xóa pod
+# Preview: read-only check on cluster, deletes nothing
 kubectl -n messaging get pods \
   -l app.kubernetes.io/name=orders-rmq -o wide
 
-# Nếu manifest được lưu có kiểm soát:
+# Once manifest is reviewed and saved:
 kubectl apply -f rabbitmq-pdb.yaml
 
-# Kiểm tra budget thực tế và các điều kiện
+# Verify live budget and conditions
 kubectl -n messaging get pdb orders-rmq-pdb
 kubectl -n messaging describe pdb orders-rmq-pdb
 kubectl -n messaging get pdb orders-rmq-pdb -o yaml
 ```
 
-Khi chọn 3 pod, kỳ vọng trước maintenance là:
+Targeting 3 Pods, expected pre-maintenance output is:
 
 ```text
 NAME              MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS
 orders-rmq-pdb    N/A             1                 1
 ```
 
-Đây là **output minh họa**, không phải kết quả đã chạy trên cluster thật.
+This is **illustrative output**, not output captured from a live cluster.
 
-**Không mặc định PDB đã tồn tại chỉ vì RabbitmqCluster CR được tạo.** Tài liệu Operator mô tả việc tạo PDB là **tùy chọn** và có thể do người quản trị tạo. Kiểm tra `kubectl get pdb` rồi mới dựa vào bảo vệ đó.
+**Never assume a PDB exists automatically just because a `RabbitmqCluster` CR was created.** Operator docs note PDB creation is **optional** and may be operator/admin-managed. Run `kubectl get pdb` before relying on its protection.
 
-## 5. RabbitMQ Cluster Operator: preStop và termination grace
+## 5. RabbitMQ Cluster Operator: `preStop` and Termination Grace
 
-PDB chỉ biết pod availability, còn Operator phải phối hợp dừng **RabbitMQ process**. RabbitMQ Cluster Operator quản lý StatefulSet, PVC và các pod theo vòng đời stateful. Theo tài liệu Operator/Upgrade hiện hành:
+PDB tracks Pod availability only; the Operator must also coordinate stopping the **RabbitMQ process**. The Cluster Operator manages StatefulSet, PVCs, and Pods across their stateful lifecycle. Per current Operator/Upgrade docs:
 
-- StatefulSet do Operator sinh có **preStop hook** phục vụ graceful termination và quorum-aware shutdown.
-- Quy trình preStop bao gồm chờ điều kiện **online quorum plus one** để không làm queue/stream mất đa số khi node này tắt.
-- `terminationGracePeriodSeconds` cho phép hook có đủ thời gian. Tài liệu Operator nêu **giá trị mặc định 604800 giây (7 ngày)** để không hết hạn khi vẫn phải chờ quorum; đây là thời hạn bảo vệ, **không** có nghĩa shutdown bình thường mất bảy ngày.
-- Operator thường dùng **TCP readiness probe tại AMQP port** và không thêm liveness probe; một readiness check quá sâu có thể tạo vòng bế tắc khi cluster đang boot/rolling restart.
+- Operator-generated StatefulSets include a **`preStop` hook** for graceful, quorum-aware shutdown.
+- `preStop` waits on **`online quorum plus one`** so stopping this node will not strip majority from any queue/stream.
+- `terminationGracePeriodSeconds` gives the hook enough budget. Operator docs note a **default of 604800 seconds (7 days)** so the grace period does not expire while waiting on quorum; this is a protective ceiling, **not** an expectation that normal shutdowns take seven days.
+- The Operator commonly uses a **TCP readiness probe on the AMQP port** and omits a liveness probe; overly deep readiness checks can deadlock cluster boots and rolling restarts.
 
-### 5.1. Vì sao termination grace phải đủ dài?
+### 5.1. Why Must Termination Grace Be Long Enough?
 
 ```mermaid
 sequenceDiagram
@@ -230,82 +230,82 @@ sequenceDiagram
     participant P as RabbitMQ Pod A
     participant C as RabbitMQ Nodes B,C
 
-    O->>K: Eviction / termination Pod A
-    K->>P: Chạy preStop hook
-    P->>C: Kiểm tra quorum queue/stream online
-    alt Đủ quorum nếu A dừng
-        C-->>P: An toàn để rời cluster tạm thời
-        P-->>K: preStop hoàn tất
-        K->>P: Gửi tín hiệu dừng và chờ graceful termination
-    else A là quorum-critical
-        C-->>P: Không đủ quorum nếu A dừng
-        Note over P,K: preStop chờ để bảo vệ dữ liệu
-        Note over O: Operator phải phục hồi quorum trước
+    O->>K: Eviction / termination of Pod A
+    K->>P: Run preStop hook
+    P->>C: Check online queue/stream quorum
+    alt Sufficient quorum if A stops
+        C-->>P: Safe to leave cluster temporarily
+        P-->>K: preStop completes
+        K->>P: Send stop signal and wait for graceful termination
+    else A is quorum-critical
+        C-->>P: Insufficient quorum if A stops
+        Note over P,K: preStop waits to protect data
+        Note over O: Operator must restore quorum first
     end
 ```
 
-Nếu một node khác đang down và Pod A là thành viên cuối giúp queue đủ majority, hook có thể **đợi lâu**. Đây là tín hiệu an toàn, không phải lý do mặc định để dùng `kubectl delete pod --force --grace-period=0`.
+If another node is down and Pod A is the final member maintaining majority, the hook will **wait indefinitely**. That is a safety feature, not a reason to default to `kubectl delete pod --force --grace-period=0`.
 
-### 5.2. Kiểm tra cấu hình đã được Operator sinh
+### 5.2. Inspecting Operator-Generated Configuration
 
 ```bash
-# Xem RabbitmqCluster và trạng thái Operator
+# View RabbitmqCluster and Operator status
 kubectl -n messaging get rabbitmqclusters orders-rmq -o yaml
 
-# Kiểm tra StatefulSet thực tế, không tự chỉnh trực tiếp
+# Inspect live StatefulSet without hand-editing it
 kubectl -n messaging get statefulsets
 kubectl -n messaging get statefulset orders-rmq-server -o yaml
 
-# Xem lifecycle hook, readiness và termination grace tại Pod
+# View lifecycle hook, readiness, and termination grace on a Pod
 kubectl -n messaging get pod orders-rmq-server-0 -o yaml
 ```
 
-Tên StatefulSet/Pod là **ví dụ theo mẫu thông thường của Operator**; nếu khác, lấy tên thực từ `kubectl get` trước khi chạy. Những câu lệnh trên **chỉ đọc**, dùng để kiểm chứng cấu hình hiện hành.
+StatefulSet/Pod names are **examples matching common Operator naming**; substitute actual names from `kubectl get` if different. All commands above are **read-only** verification checks.
 
-**Không** tự chỉnh trực tiếp StatefulSet do Operator quản lý rồi kỳ vọng Operator không reconcile và ghi đè. Khi cần thay resource/termination grace/rolling parameters, cập nhật **RabbitmqCluster CR** bằng trường được Operator version hỗ trợ và kiểm tra lại manifest đã sinh.
+**Never** hand-edit an Operator-managed StatefulSet expecting reconciliation not to overwrite it. When changing resources, termination grace, or rolling settings, update the **`RabbitmqCluster` CR** via Operator-supported fields and verify the regenerated manifests.
 
-### 5.3. `quorumStatus` trong RabbitmqCluster CR
+### 5.3. `quorumStatus` in the `RabbitmqCluster` CR
 
-Một số phiên bản Operator cung cấp:
+Supporting Operator versions populate:
 
 ```yaml
 status:
   quorumStatus: "ok"
 ```
 
-Các giá trị thường gặp:
+Common values:
 
-| `status.quorumStatus` | Cách hiểu | Có nên bảo trì? |
+| `status.quorumStatus` | Interpretation | Safe for Maintenance? |
 | --- | --- | --- |
-| `ok` | Không có node quorum-critical được phát hiện | Có thể tiếp tục **live checks** |
-| `ok (1 unavailable)` | Có node chưa kiểm tra được | **Điều tra** trước khi dừng thêm |
-| `quorum-critical: <pod>` | Pod được nêu nếu dừng sẽ làm mất quorum | **Không dừng pod đó** |
-| `quorum-critical: ... (N unavailable)` | Vừa có thành viên critical vừa có node không truy cập được | **Dừng bảo trì**, phục hồi cluster |
-| `unavailable` | Không đủ điều kiện xác định quorum / cluster chưa sẵn sàng | **Không bảo trì** |
+| `ok` | No quorum-critical node detected | Proceed to **live checks** |
+| `ok (1 unavailable)` | At least one node could not be checked | **Investigate** before stopping anything |
+| `quorum-critical: <pod>` | Stopping the named Pod breaks quorum | **Do not stop that Pod** |
+| `quorum-critical: ... (N unavailable)` | Critical member present and unreachable node(s) | **Halt maintenance**, recover cluster |
+| `unavailable` | Unable to assess quorum / cluster not ready | **Do not maintain** |
 
-Xem nhanh (nếu Operator version hỗ trợ field này):
+Quick check (if supported by your Operator version):
 
 ```bash
 kubectl -n messaging get rabbitmqcluster orders-rmq \
   -o jsonpath='{.status.quorumStatus}{"\n"}'
 ```
 
-`quorumStatus` được cập nhật trong reconciliation loops, **không phải real-time**; có thể sai lệch vài phút hoặc unavailable do Management API/TLS/network. Field này là **thông tin hỗ trợ quyết định**, không thay thế `rabbitmq-diagnostics check_if_node_is_quorum_critical` kiểm tra ngay trước hành động. Bản thân field **không chặn pod deletion**; sự bảo vệ đến từ preStop và cách eviction được thực hiện.
+`quorumStatus` updates during reconciliation loops, **not in real time**; it can lag by minutes or show `unavailable` on Management API/TLS/network issues. It is a **decision aid**, not a replacement for running `rabbitmq-diagnostics check_if_node_is_quorum_critical` right before action. The field alone **does not block Pod deletion**; enforcement comes from `preStop` and how eviction runs.
 
-## 6. Preflight: những điều phải kiểm tra trước một lần bảo trì
+## 6. Preflight: What Must Be Checked Before Any Maintenance
 
-Đặt giả định:
+Assume:
 
 ```text
-Namespace Kubernetes: messaging
+Kubernetes namespace:  messaging
 RabbitmqCluster:       orders-rmq
 RabbitMQ pods:         orders-rmq-server-0/1/2
-Node sắp bảo trì:      orders-rmq-server-0
+Node slated to stop:   orders-rmq-server-0
 Kubernetes worker:     worker-a.example.internal
 Critical queue:        orders.created.q (quorum, 3 replicas)
 ```
 
-### 6.1. Kiểm tra Kubernetes và PDB
+### 6.1. Checking Kubernetes and PDB
 
 ```bash
 kubectl -n messaging get rabbitmqclusters orders-rmq
@@ -314,68 +314,68 @@ kubectl -n messaging get pods -o wide \
 kubectl -n messaging get pdb orders-rmq-pdb
 kubectl -n messaging describe pdb orders-rmq-pdb
 
-# StatefulSet thật và các điều kiện update/ready
+# Live StatefulSet and update/ready conditions
 kubectl -n messaging get statefulsets
 kubectl -n messaging get events --sort-by=.metadata.creationTimestamp
 ```
 
-**Go/no-go của Kubernetes:**
+**Kubernetes Go/No-Go:**
 
-- Dự kiến đúng ba pod, tất cả healthy/Ready và PVC đang Bound.
-- PDB chọn đúng pod và `disruptionsAllowed >= 1`.
-- Không có pod khác `Terminating` hoặc rollout/update đồng thời.
-- Kubernetes worker khác đủ resources để schedule replacement Pod và đủ khả năng attach PV/PVC theo topology/zone.
-- Không có planned drain/cluster upgrade khác có thể tác động RabbitMQ cùng lúc.
+- Expected three Pods present, all healthy/Ready, and PVCs `Bound`.
+- PDB selects the right Pods with `disruptionsAllowed >= 1`.
+- No other Pod `Terminating` and no concurrent rollout/update.
+- Another Kubernetes worker has capacity for the replacement Pod and compatible PV/PVC zone attachment.
+- No overlapping planned drains/cluster upgrades affecting RabbitMQ.
 
-Nếu PDB đã `disruptionsAllowed = 0`, **không tăng `maxUnavailable` để ép bảo trì**. Tìm nguyên nhân pod NotReady, readiness fail, PDB selector, controller replicas, đang có eviction hoặc rollout chưa xong.
+If PDB shows `disruptionsAllowed = 0`, **never raise `maxUnavailable` to force maintenance**. Find out why a Pod is NotReady, readiness fails, selector/replicas mismatch, or an eviction/rollout is active.
 
-### 6.2. Kiểm tra RabbitMQ cluster và quorum live
+### 6.2. Checking RabbitMQ Cluster and Live Quorum
 
-Trên pod dự kiến dừng, qua `kubectl exec`:
+On the Pod slated to stop, via `kubectl exec`:
 
 ```bash
-# Kiểm tra cụm, node names, network partitions, đang bảo trì hay chưa
+# Check cluster, node names, network partitions, maintenance state
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmqctl cluster_status
 
-# Kiểm tra cluster resource alarms
+# Check cluster resource alarms
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics alarms
 
-# Quan trọng: mã thoát phải thành công trên node DỰ KIẾN DỪNG
+# Critical: exit code MUST be 0 on the exact node SLATED TO STOP
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics check_if_node_is_quorum_critical
 
-# Kiểm tra cụ thể queue quan trọng, leader và member online
+# Inspect specific critical queue, leader, and online members
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-queues quorum_status \
   --vhost orders-prod orders.created.q
 ```
 
-Kết quả:
+Outcomes:
 
-- Nếu `check_if_node_is_quorum_critical` trả **mã non-zero**, node này **không được dừng**; xác định thành phần/quorum queue/stream bị ảnh hưởng rồi phục hồi số replica online.
-- Nếu queue chưa đủ replicas như kế hoạch, không suy rằng Pod Ready tức queue đã an toàn.
-- Kiểm tra thêm quorum queue **initial replica synchronization** nếu vừa thay membership hoặc thêm node theo runbook/version CLI hỗ trợ.
-- Nếu broker đang memory/disk alarm, client reconnection hoặc replica catch-up có thể làm tình hình nặng hơn. Ưu tiên sửa resource alarm trước.
+- If `check_if_node_is_quorum_critical` exits **non-zero**, **do not stop** this node; identify affected quorum queues/streams and restore online replicas first.
+- If a queue lacks its planned replica count, never infer queue safety from `Pod Ready`.
+- Also check quorum queue **initial replica synchronization** after recent membership changes or added nodes per your version's runbook/CLI.
+- If the broker has memory/disk alarms, client reconnects or replica catch-up can worsen pressure. Clear resource alarms first.
 
-**Không dùng `rabbitmq-upgrade await_online_quorum_plus_one` như một health-check read-only không có timeout:** lệnh có thể **đợi** tới khi online quorum đủ, phù hợp trong preStop/runbook tự động. Để chẩn đoán tức thời trước maintenance, dùng `check_if_node_is_quorum_critical` và xem exit code.
+**Never use `rabbitmq-upgrade await_online_quorum_plus_one` as an unbounded read-only health check without a timeout:** it **blocks** waiting for quorum, making it suited to `preStop`/automated runbooks. For immediate pre-maintenance checks, run `check_if_node_is_quorum_critical` and check its exit code.
 
-### 6.3. Kiểm tra ứng dụng và dữ liệu
+### 6.3. Checking Applications and Data
 
-- Publisher Java/Spring AMQP có nhiều broker endpoints hoặc load balancer health checks; đã bật confirms và theo dõi pending events.
-- Consumer dùng manual ack, hỗ trợ reconnect, recovery và xử lý idempotent cho redelivery.
-- Queue backlog/DLQ không tăng bất thường; không có nguồn poison-message retry storm.
-- Capacity của các node còn lại đủ cho connections, CPU, RAM, disk và Raft replication.
-- Đã có backup/restore plan, rollback/cancellation và người trực theo dõi dashboard.
+- Java/Spring AMQP publishers configure multiple broker endpoints or health-checked LBs, with confirms enabled and pending events tracked.
+- Consumers use manual ack, support reconnect/recovery, and handle redeliveries idempotently.
+- Queue backlog/DLQ is not spiking abnormally; zero poison-message retry storms.
+- Surviving nodes have capacity for shifted connections, CPU, RAM, disk, and Raft replication.
+- Backup/restore plan, rollback/cancellation steps, and active dashboard monitoring ready.
 
-Chỉ khi **Kubernetes + RabbitMQ quorum + application readiness** đều đạt thì bắt đầu bảo trì.
+Begin maintenance **only when Kubernetes + RabbitMQ quorum + application readiness** all pass.
 
-## 7. Runbook A — Bảo trì một Kubernetes worker node
+## 7. Runbook A — Maintaining a Kubernetes Worker Node
 
-Đây là tình huống có một RabbitMQ Pod nằm trên worker node cần OS/kernel/host maintenance. Khi Cluster Operator đã có preStop bảo vệ quorum, nên **dùng Kubernetes Eviction API thông qua `kubectl drain`** và để hook thực hiện quy trình shutdown an toàn.
+Applies when a RabbitMQ Pod sits on a worker node needing OS/kernel/host maintenance. When the Cluster Operator provides quorum-safe `preStop`, **use the Kubernetes Eviction API via `kubectl drain`** so the hook orchestrates safe shutdown.
 
-### Bước A1 — Chọn đúng node cần bảo trì
+### Step A1 — Verify the Right Node
 
 ```bash
 kubectl get nodes -o wide
@@ -383,122 +383,122 @@ kubectl -n messaging get pod orders-rmq-server-0 -o wide
 kubectl -n messaging get pdb orders-rmq-pdb
 ```
 
-Xác minh tên Kubernetes worker đúng với `NODE` trong `kubectl drain`. **Kubernetes worker name không phải** RabbitMQ node name (`rabbit@...`), cũng không nhất thiết trùng Pod name.
+Verify the exact Kubernetes worker name for `NODE` in `kubectl drain`. **Kubernetes worker names are not** RabbitMQ node names (`rabbit@...`) and do not match Pod names.
 
-### Bước A2 — Thực hiện một lần drain
+### Step A2 — Execute a Single Drain
 
 ```bash
-# TÁC ĐỘNG: chỉ thực hiện theo maintenance window và sau preflight PASS.
-# Ví dụ worker-a.example.internal là đúng worker đang chạy Pod cần bảo trì.
+# IMPACT: run only inside an approved maintenance window after preflight PASSES.
+# worker-a.example.internal must be the exact worker running the target Pod.
 kubectl drain worker-a.example.internal --ignore-daemonsets
 ```
 
-`kubectl drain` sẽ cordon worker, thử evict các pod chịu quản lý, chờ graceful termination. Nếu Eviction API từ chối do PDB, drain có thể thử lại/đợi — **không chuyển sang `--disable-eviction` để vượt PDB**.
+`kubectl drain` cordons the worker, tries evicting managed Pods via the Eviction API, and waits for graceful termination. If the Eviction API blocks due to PDB, drain retries/waits—**never pass `--disable-eviction` to bypass PDB**.
 
-Trong production, lệnh drain áp dụng cho **mọi workload phù hợp trên worker**, không riêng RabbitMQ. Phải kiểm tra các PDB/Pod khác trước khi làm để tránh ảnh hưởng dịch vụ không liên quan. `--delete-emptydir-data` có thể xóa dữ liệu tạm của các pod dùng `emptyDir`; **không** thêm cờ đó khi chưa kiểm kê dữ liệu. RabbitMQ data directory tuyệt đối không được nằm trên `emptyDir` nếu cần lưu message bền vững.
+In production, draining affects **all eligible workloads on that worker**, not just RabbitMQ. Check other Pods/PDBs on the host to avoid unintended service impacts. `--delete-emptydir-data` deletes ephemeral data on Pods using `emptyDir`; **never** add that flag without auditing Pods first. RabbitMQ data directories must never reside on `emptyDir` when durability is required.
 
-### Bước A3 — Quan sát dừng Pod và hoạt động broker
+### Step A3 — Watch Pod Shutdown and Broker Health
 
 ```bash
-# Chạy từ terminal giám sát thứ hai trong lúc drain
+# Run from a second monitoring terminal during drain
 kubectl -n messaging get pods -o wide \
   -l app.kubernetes.io/name=orders-rmq
 kubectl -n messaging describe pdb orders-rmq-pdb
 
-# Kiểm tra trạng thái cluster qua một RabbitMQ pod vẫn khỏe
+# Inspect cluster status from a surviving healthy RabbitMQ Pod
 kubectl -n messaging exec orders-rmq-server-1 -- \
   rabbitmqctl cluster_status
 kubectl -n messaging exec orders-rmq-server-1 -- \
   rabbitmq-diagnostics alarms
 ```
 
-Điểm cần nhìn:
+Watch for:
 
-- Không mất quorum của queue/stream quan trọng.
-- Publisher connections ở pod bị đóng được khôi phục sang node khác; confirm latency có thể tăng tạm thời.
-- Consumer mới hoặc consumer đã recovery tiếp tục nhận message; redelivery có thể xảy ra với message chưa ack.
-- Broker data trên PVC **vẫn tồn tại**; replacement Pod có thể chỉ được schedule khi worker/zone/storage cho phép.
+- Critical queues/streams keep quorum.
+- Publisher connections on the stopped Pod reconnect to surviving nodes; confirm latency may blip briefly.
+- Consumers continue or recover cleanly; redeliveries can occur for unacked messages.
+- Broker PVC data **stays intact**; the replacement Pod schedules only where workers/zones/storage permit.
 
-**Một Pod `Terminating` lâu bất thường không nhất thiết là bug:** preStop có thể đang đợi quorum. Xem status, events, logs và `quorumStatus`; **không force delete** nếu chưa xác minh nguyên nhân và chấp nhận hậu quả dữ liệu.
+**A Pod lingering in `Terminating` is not automatically a bug:** `preStop` may be waiting on quorum. Inspect status, events, logs, and `quorumStatus`; **never force-delete** without identifying why it waits and accepting data consequences.
 
-### Bước A4 — Hoàn tất host maintenance và đưa worker về hoạt động
+### Step A4 — Finish Host Maintenance and Return the Worker
 
-Sau khi `kubectl drain` hoàn tất và host work đã được thực hiện theo kế hoạch:
+Once `kubectl drain` finishes and planned host work completes:
 
 ```bash
-# TÁC ĐỘNG: chỉ thực hiện sau khi host đã sẵn sàng trở lại
+# IMPACT: run only once the host is healthy again
 kubectl uncordon worker-a.example.internal
 
-# Xem Pod, StatefulSet, PDB và cluster
+# Inspect Pods, StatefulSet, PDB, and cluster
 kubectl -n messaging get pods -o wide \
   -l app.kubernetes.io/name=orders-rmq
 kubectl -n messaging get statefulsets
 kubectl -n messaging get pdb orders-rmq-pdb
 ```
 
-Nếu replacement pod đã chạy trên worker khác, uncordon không tự di chuyển pod về worker cũ; không xóa pod chỉ để "cân bằng". Đợi replica sync, queue health, consumer recovery và metrics ổn định trước khi maintenance worker tiếp theo.
+If the replacement Pod already started on another worker, uncordoning does not move it back; do not delete the Pod merely "to rebalance." Wait for replica sync, queue health, consumer recovery, and metrics to stabilize before maintaining the next worker.
 
-## 8. Runbook B — Rolling restart/upgrade RabbitMQ pods
+## 8. Runbook B — Rolling Restart/Upgrade of RabbitMQ Pods
 
-RabbitMQ version/config/Operator upgrade thường thay đổi **`RabbitmqCluster` CR hoặc Operator-managed deployment**. Hướng dẫn quan trọng là:
+RabbitMQ version/config/Operator upgrades typically update the **`RabbitmqCluster` CR or Operator-managed deployment**. Key rules:
 
-- Để **RabbitMQ Cluster Operator** quản lý StatefulSet/pod rollout; không tự sửa StatefulSet bên dưới mà Operator có thể reconcile.
-- Kiểm tra RabbitMQ upgrade path hợp lệ, feature flags, Erlang compatibility và plugin compatibility. Không nhảy version tùy ý.
-- Triển khai **một node một lần**, đợi node vừa restart quay về trạng thái ổn định trước khi đi tiếp.
-- Có thể cần rebalance queue/stream leaders sau maintenance nếu lệch tải; đây là thao tác riêng có tác động.
+- Let the **RabbitMQ Cluster Operator** drive StatefulSet/Pod rollouts; never hand-edit the underlying StatefulSet where Operator reconciliation applies.
+- Verify valid RabbitMQ upgrade paths, feature flags, Erlang compatibility, and plugin compatibility. Never jump versions blindly.
+- Roll **one node at a time**, waiting for each restarted node to stabilize before advancing.
+- Optionally rebalance queue/stream leaders after maintenance if skewed; this is a separate operation with its own impact.
 
-### 8.1. PDB không phải khóa an toàn duy nhất của rolling update
+### 8.1. PDB Is Not the Sole Safety Lock for Rolling Updates
 
-Kubernetes **không trực tiếp dùng PDB để giới hạn** rolling update của workload controller như StatefulSet. Những pod đang rollout vẫn làm giảm `disruptionsAllowed`, nhưng chiến lược cập nhật StatefulSet và hook mới là phần điều khiển shutdown.
+Kubernetes **does not directly use PDBs to gate** rolling updates of workload controllers like StatefulSets. Rolling Pods still consume `disruptionsAllowed`, yet StatefulSet update strategies and hooks actually control shutdowns.
 
-Vì vậy:
+Therefore:
 
-1. Đặt PDB để ngăn **external voluntary evictions** trong thời gian rollout.
-2. Kiểm tra StatefulSet update strategy/pod management do Operator sinh.
-3. Giữ preStop quorum safety check và termination grace.
-4. Dùng Operator CR theo quy trình versioned upgrades, tránh đồng thời restart nhiều pod thủ công.
-5. Quan sát quorum/replica health sau mỗi pod thay đổi.
+1. Maintain a PDB to block **external voluntary evictions** during rollouts.
+2. Verify the Operator-generated StatefulSet update strategy and pod management policy.
+3. Keep `preStop` quorum safety checks and termination grace intact.
+4. Apply changes through the Operator CR via versioned upgrade workflows; never manually restart multiple Pods together.
+5. Check quorum/replica health after every single Pod update.
 
-Nếu tự chạy `kubectl rollout restart statefulset/orders-rmq-server` khi Operator còn đang reconcile, cần hiểu tác động và có runbook được duyệt; **không coi đó là mặc định thay thế Operator-managed upgrade**.
+If considering `kubectl rollout restart statefulset/orders-rmq-server` while the Operator reconciles, verify impacts against an approved runbook; **do not treat it as the default substitute for Operator-managed upgrades**.
 
-### 8.2. Mẫu kiểm tra trước, trong, sau rollout
+### 8.2. Pre-, Mid-, and Post-Rollout Verification Pattern
 
 ```bash
-# Trước:
+# Before:
 kubectl -n messaging get rabbitmqcluster orders-rmq -o yaml
 kubectl -n messaging get pods -o wide -l app.kubernetes.io/name=orders-rmq
 kubectl -n messaging get pdb orders-rmq-pdb
 
-# Trong quá trình CR/Operator-managed rollout:
+# During CR/Operator-managed rollout:
 kubectl -n messaging get pods -w
 kubectl -n messaging get events --sort-by=.metadata.creationTimestamp
 
-# Sau khi pod trở lại:
+# After Pod returns:
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmqctl cluster_status
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics alarms
 ```
 
-Với từng Pod, xác minh nó **Ready**, broker nhận kết nối, queue/stream replicas online, không còn sync backlog bất thường và `check_if_node_is_quorum_critical` không báo node tiếp theo là critical. Đừng đặt "Pod Ready" làm tiêu chuẩn duy nhất để đi tới node tiếp theo: readiness TCP có thể PASS trước khi mọi replica đồng bộ xong.
+For each Pod, verify it is **`Ready`**, accepting connections, queue/stream replicas are online with no abnormal sync backlog, and `check_if_node_is_quorum_critical` clears the next node. Never make "`Pod Ready`" your sole criterion to advance: TCP readiness passes before all replicas finish syncing.
 
-### 8.3. Vì sao không giảm `terminationGracePeriodSeconds` còn vài giây?
+### 8.3. Why Never Shrink `terminationGracePeriodSeconds` to a Few Seconds?
 
-Một quorum-critical Pod có thể cần đợi node khác lên lại; nếu grace period quá ngắn, kubelet có thể kết thúc process trước khi preStop hoàn tất. Tài liệu Operator nêu default dài **604800 giây** để giữ an toàn. Điều chỉnh ngắn hơn chỉ khi đã hiểu workload, thời gian sync/recovery, giới hạn maintenance và hậu quả dữ liệu.
+A quorum-critical Pod may need to wait for another node to recover; with too short a grace period, kubelet kills the process before `preStop` finishes. Operator docs note a long **604800-second** default for safety. Shorten it only after understanding workload sync/recovery times, maintenance windows, and data risks.
 
-**Nếu deployment/rollout bị treo, hãy xem đây là một tín hiệu kiểm tra quorum và storage**, không tự force-delete để tiến độ triển khai vượt dữ liệu.
+**If a rollout hangs, treat it as a signal to check quorum and storage**, never force-deleting Pods just to push deployment progress ahead of data safety.
 
-## 9. Runbook C — Bảo trì RabbitMQ node trên VM/systemd
+## 9. Runbook C — Maintaining a RabbitMQ Node on VM/systemd
 
-Với cluster RabbitMQ trên VM **không có Kubernetes PDB**, sử dụng RabbitMQ maintenance mode trực tiếp để giảm gián đoạn:
+For VM clusters **lacking Kubernetes PDBs**, use RabbitMQ's built-in maintenance mode to minimize disruption:
 
-### Bước C1 — Kiểm tra node và quorum
+### Step C1 — Check Node and Quorum
 
 ```bash
 rabbitmqctl -n rabbit@rmq-a cluster_status
 rabbitmq-diagnostics -n rabbit@rmq-a alarms
 
-# Mã trả về khác 0 => không dừng A
+# Non-zero exit => DO NOT stop A
 rabbitmq-diagnostics -n rabbit@rmq-a \
   check_if_node_is_quorum_critical
 
@@ -506,66 +506,66 @@ rabbitmq-queues -n rabbit@rmq-a \
   quorum_status --vhost orders-prod orders.created.q
 ```
 
-### Bước C2 — Chuyển sang maintenance mode
+### Step C2 — Enter Maintenance Mode
 
 ```bash
-# TÁC ĐỘNG: node A dừng nhận client, đóng connection cũ,
-# cố chuyển quorum queue leaders đi nơi khác.
+# IMPACT: node A stops accepting clients, closes existing connections,
+# and attempts to transfer quorum queue leaders elsewhere.
 rabbitmq-upgrade -n rabbit@rmq-a drain
 
-# Quan sát cluster status từ node khác
+# Observe cluster status from another node
 rabbitmqctl -n rabbit@rmq-b cluster_status
 ```
 
-Theo tài liệu RabbitMQ, `drain`:
+Per RabbitMQ docs, `drain`:
 
-- Tạm ngừng client connection listeners.
-- Đóng các client connections hiện có để ứng dụng reconnect tới node khác.
-- Cố chuyển leader/primary replicas của quorum queues nếu điều kiện an toàn cho phép.
-- Đánh dấu node đang bảo trì; node không được ưu tiên cho leader placement mới.
+- Suspends client connection listeners.
+- Closes existing client connections so apps reconnect to other nodes.
+- Attempts to move quorum queue leaders/primary replicas if safe to do so.
+- Marks the node in maintenance mode so it is deprioritized for new leader placement.
 
-**Không đồng nghĩa không mất TCP connection:** mọi client kết nối trực tiếp tới node đang drain sẽ phải reconnect. Publisher confirm và consumer ack chưa rõ kết quả phải được xử lý theo semantics at-least-once.
+**Does not prevent dropped TCP connections:** every client connected directly to the drained node must reconnect. Unresolved publisher confirms and consumer acks must follow at-least-once semantics.
 
-### Bước C3 — Dừng, bảo trì và khởi động lại
+### Step C3 — Stop, Maintain, and Restart
 
 ```bash
-# Chỉ trên đúng VM được chọn, sau khi preflight và drain hoàn thành
+# Only on the target VM after preflight and drain finish
 sudo systemctl stop rabbitmq-server
 
-# Sau khi hoàn tất bảo trì
+# After maintenance finishes
 sudo systemctl start rabbitmq-server
 
-# Xác minh
+# Verify
 rabbitmq-diagnostics -n rabbit@rmq-a status
 rabbitmqctl -n rabbit@rmq-b cluster_status
 rabbitmq-diagnostics -n rabbit@rmq-b alarms
 ```
 
-Node restart sẽ **tự thoát maintenance mode**. Nếu hủy kế hoạch sau `drain` mà **không restart**, có thể dùng:
+Restarting a node **automatically exits maintenance mode**. If canceling maintenance after `drain` **without restarting**, run:
 
 ```bash
 rabbitmq-upgrade -n rabbit@rmq-a revive
 ```
 
-`revive` chỉ đưa node trở về chế độ phục vụ bình thường; không nhất thiết chuyển queue leaders lại node A. Đợi node và replicas khỏe trước khi bảo trì B hoặc C.
+`revive` returns the node to normal service; it does not necessarily move queue leaders back to node A. Wait for the node and replicas to recover before maintaining B or C.
 
-### 9.1. Không trộn quy trình VM với Kubernetes bừa bãi
+### 9.1. Never Mix VM Procedures Arbitrarily into Kubernetes
 
-**Lưu ý quan trọng:** nếu chạy `rabbitmq-upgrade drain` **thủ công trước** `kubectl drain` trong cluster có PDB, RabbitMQ có thể đóng listeners khiến Pod **NotReady**, làm PDB còn `disruptionsAllowed = 0` và Eviction API không cho evict chính pod đó. Do đó, với Operator/Kubernetes, nên dùng **runbook do Operator cung cấp** và preStop safety, hoặc thiết kế rõ chuỗi thao tác kết hợp với PDB; không copy nguyên xi VM runbook vào pod đang được Operator quản lý.
+**Important warning:** running `rabbitmq-upgrade drain` **manually before** `kubectl drain` in a PDB-protected cluster closes listeners, turning the Pod **`NotReady`**, dropping PDB `disruptionsAllowed` to `0`, and preventing the Eviction API from evicting that exact Pod. Therefore, on Operator/Kubernetes deployments, use the **Operator-provided workflow** and `preStop` safety—or follow an explicitly coordinated PDB runbook—never copy raw VM runbooks blindly onto Operator-managed Pods.
 
-## 10. Tác động lên publisher/consumer Java và Spring AMQP
+## 10. Impact on Java and Spring AMQP Publishers/Consumers
 
-PDB không làm TCP connections "chuyển node". Khi một RabbitMQ Pod đóng:
+PDBs do not seamlessly "migrate" live TCP connections between nodes. When a RabbitMQ Pod stops:
 
-- Các publisher/consumer có socket kết nối pod đó sẽ nhận connection close hoặc socket error; cần **reconnect** tới pod/broker endpoint khác.
-- Các connections tới node khác có thể không bị đóng nhưng có thể thấy publish confirm trễ khi quorum queue leader được bầu lại.
-- Publisher chưa nhận `basic.ack` confirm có trạng thái **chưa xác định**: message có thể đã được commit nhưng confirm thất lạc. Retry có thể sinh duplicate.
-- Consumer đã xử lý business thành công nhưng `basic.ack` bị mất có thể nhận lại message sau recovery. Cần idempotency.
-- **Publisher confirms ≠ consumer acknowledgements ≠ business transaction commit**.
+- Publishers/consumers with sockets connected to that Pod see connection close/socket errors and must **reconnect** to another Pod/endpoint.
+- Connections to other nodes stay open yet may see confirm latency spikes while quorum queue leaders re-elect.
+- Publishers missing `basic.ack` confirms enter an **unknown** state: the message may have committed while the confirm was lost. Retrying can create duplicates.
+- Consumers that committed business state before `basic.ack` was lost can receive redeliveries after recovery. Idempotency is required.
+- **Publisher confirms ≠ consumer acknowledgements ≠ business transaction commits.**
 
-### 10.1. Spring Boot cấu hình khả năng phục hồi
+### 10.1. Resilient Spring Boot Configuration
 
-Ví dụ lab/private network:
+Lab/private network example:
 
 ```yaml
 spring:
@@ -587,11 +587,11 @@ spring:
         concurrency: 4
 ```
 
-Khi deploy Kubernetes, `addresses` có thể trỏ tới Service/LB hoặc nhiều broker endpoints đáp ứng failover; không hard-code tới duy nhất Pod sẽ bị dừng. Với production cần TLS (thường AMQPS 5671), CA chain và hostname verification; ví dụ 5672 không phải cấu hình bảo mật khuyến nghị.
+In Kubernetes, `addresses` can target a Service/LB or multiple failover broker endpoints; never hardcode only the single Pod slated to stop. Production requires TLS (typically AMQPS 5671), CA chains, and hostname verification; plaintext 5672 here is not a production security baseline.
 
-Spring-managed `CachingConnectionFactory` và listener containers có cơ chế recovery riêng; không tự mở consumer trùng lên queue trong callback reconnect. Lưu pending events trong outbox, theo dõi confirm correlation và retry với backoff khi cần.
+Spring-managed `CachingConnectionFactory` and listener containers provide built-in recovery; never spawn duplicate consumers inside reconnect callbacks. Keep pending events in an outbox, track confirm correlation, and retry with backoff.
 
-### 10.2. Manual ACK và idempotency khi pod failover
+### 10.2. Manual ACK and Idempotency Across Pod Failover
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -611,197 +611,197 @@ public class OrderEventConsumer {
             throws IOException {
         long tag = message.getMessageProperties().getDeliveryTag();
 
-        // processOnceFromJsonBody: hàm nghiệp vụ giả định,
-        // lấy eventId từ payload và commit business state +
-        // processed_message_id cùng trong một database transaction.
+        // processOnceFromJsonBody: hypothetical business method that
+        // extracts eventId from payload and commits business state +
+        // processed_message_id in the same database transaction.
         orderService.processOnceFromJsonBody(message.getBody());
 
-        // Ack trên chính channel nhận delivery, sau DB commit.
+        // Ack on the exact channel that received delivery, after DB commit.
         channel.basicAck(tag, false);
     }
 }
 ```
 
-Đây là **minh họa thứ tự xử lý**, không phải ứng dụng hoàn chỉnh. Nếu business handler ném lỗi thì listener/error handler phải thực hiện retry/DLQ theo chính sách; code không cố ACK khi xử lý chưa thành công. Delivery tag chỉ hợp lệ trên channel nhận message; sau reconnect không ack bù bằng tag cũ trên channel mới.
+This **illustrates execution order**, not a complete app. If the business handler throws, your listener/error handler must trigger bounded retry/DLQ per policy; never ACK failed work. Delivery tags are valid only on the channel that received the message; after reconnect, never attempt to ack using stale tags on a new channel.
 
-## 11. Giám sát để quyết định có dừng node tiếp theo không
+## 11. Monitoring to Decide Whether to Stop the Next Node
 
-Đề xuất dashboard per-node và application:
+Suggested per-node and application dashboard signals:
 
-| Tầng | Chỉ báo | Go/no-go |
+| Layer | Signal | Go / No-Go |
 | --- | --- | --- |
-| Kubernetes | Pod Ready/Terminating, PDB `disruptionsAllowed`, nodes/PVC/events | Không có pod unexpected down, budget đủ cho **một** eviction |
-| Operator | `RabbitmqCluster.status.quorumStatus`, reconciliation health | Không có node quorum-critical hoặc unavailable bất thường |
-| RabbitMQ | `cluster_status`, network partitions, quorum/stream member online, leader health | Replica sets khỏe, không mất quorum |
-| RabbitMQ resources | Memory/disk alarms, disk free headroom, CPU, FD, replication traffic | Không ở mức có nguy cơ chặn publisher/restart |
-| Application publishers | Connection close/recovery, confirms ack/nack/timeout, pending outbox | Không có lượng message chưa rõ kết quả tăng không kiểm soát |
-| Application consumers | Ack success/s, unacked, redeliveries, DLQ, oldest event age | Xử lý tiếp tục, backlog/catch-up trong giới hạn |
-| Độ trễ | Confirm latency p95/p99, end-to-end processing lag | Đạt SLO đã định hoặc trở lại baseline sau mỗi node |
+| Kubernetes | Pod `Ready`/`Terminating`, PDB `disruptionsAllowed`, nodes/PVCs/events | Zero unexpected down Pods; budget allows **one** eviction |
+| Operator | `RabbitmqCluster.status.quorumStatus`, reconciliation health | No node quorum-critical or abnormally `unavailable` |
+| RabbitMQ | `cluster_status`, network partitions, online quorum/stream members, leader health | Healthy replica sets, zero lost quorum |
+| RabbitMQ resources | Memory/disk alarms, free disk headroom, CPU, FDs, replication traffic | Not risking publisher blocks or restarts |
+| App publishers | Connection close/recovery, confirm ack/nack/timeout, pending outbox | Unknown outcomes not growing uncontrolled |
+| App consumers | Ack success/s, unacked, redeliveries, DLQ, oldest event age | Processing continues; backlog/catch-up within limits |
+| Latency | Confirm latency p95/p99, end-to-end processing lag | Within defined SLO or back to baseline after each node |
 
-**Quy tắc quyết định:** Node tiếp theo chỉ được bảo trì khi pod trước đã phục hồi hoặc số replica online cho phép ngừng thêm một node an toàn, các quorum health checks thành công **và** tài nguyên đủ. Trong cluster ba node, lựa chọn đơn giản, an toàn nhất là **đợi cả ba node khỏe trở lại** trước lần dừng tiếp theo.
+**Decision rule:** Only maintain the next node once the prior Pod recovered (or remaining online replicas safely allow stopping another), quorum health checks pass, **and** resources have headroom. In a three-node cluster, the simplest, safest rule is to **wait until all three nodes are healthy again** before stopping the next one.
 
-### 11.1. Những chỉ báo alert nên có
+### 11.1. Essential Alerts
 
-- PDB `disruptionsAllowed = 0` trong maintenance window có dự kiến eviction.
-- Pod `Terminating` lâu và status cho thấy quorum-critical.
-- RabbitMQ node down ngoài lịch hoặc cluster network partition.
-- Quorum queue/stream có replica offline hoặc không có leader.
-- Publisher confirms timeout/nack hoặc blocked state tăng.
-- Ready/unacked backlog, message age, DLQ/redelivery tăng.
-- Memory/disk resource alarms và PVC headroom quá thấp.
-- Replica resynchronization chưa hoàn tất mà automation định dừng node tiếp theo.
+- PDB `disruptionsAllowed = 0` during a maintenance window expecting evictions.
+- Pod stuck `Terminating` with status showing quorum-critical.
+- Unscheduled RabbitMQ node down or cluster network partition.
+- Quorum queue/stream has an offline replica or no leader.
+- Rising publisher confirm timeouts/nacks or blocked state.
+- Rising Ready/unacked backlogs, message age, or DLQ/redeliveries.
+- Memory/disk alarms or dangerously low PVC headroom.
+- Replica resynchronization incomplete while automation tries stopping the next node.
 
-Không dùng một con số timeout ngắn áp dụng mọi cluster. Quorum replica synchronization phụ thuộc backlog, disk/IOPS, network và phiên bản.
+Never hardcode one short timeout across every cluster. Quorum replica sync duration depends on backlog size, disk/IOPS, network, and RabbitMQ version.
 
-## 12. Khi bảo trì bị kẹt: cách xử lý an toàn
+## 12. When Maintenance Stalls: Safe Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Thao tác chẩn đoán và xử lý |
+| Symptom | Possible Cause | Diagnosis and Safe Action |
 | --- | --- | --- |
-| `kubectl drain` chờ vì PDB `disruptionsAllowed=0` | Pod khác NotReady; đang có eviction; selector/replicas không đúng | `describe pdb`, `get pods -o wide`; phục hồi pod còn lỗi, **không bypass PDB** |
-| Pod RabbitMQ `Terminating` rất lâu | preStop đang chờ quorum, PVC/IO hoặc shutdown bị chặn | Kiểm tra `quorumStatus`, live quorum checks/logs; phục hồi replica thay vì force-delete |
-| PDB `disruptionsAllowed=1` nhưng quorum check FAIL | Queue/stream replica không phân bố như dự kiến hoặc member lỗi | Dừng thao tác, xem `quorum_status` và replica health; **quorum check ưu tiên** |
-| 3 Pod Ready nhưng queue mất leader | Readiness TCP không bảo đảm queue/stream state | Chẩn đoán Raft leader, replicas, partitions; không maintenance tiếp |
-| Pod replacement `Pending` | Không đủ CPU/memory, anti-affinity/zone, PVC cannot attach | `describe pod`, `get pvc` và storage events; điều chỉnh capacity/scheduling |
-| Pod mới boot nhưng chưa Ready | DNS/node names, Erlang cookie, plugin config, file permissions, TLS hoặc recovery | Xem pod logs/events, `rabbitmq-diagnostics` và PVC data |
-| Phiên bản RabbitMQ sau rollout không tương thích | Upgrade path/feature flags/Erlang/plugin không phù hợp | Dừng rollout, kiểm tra release notes và kế hoạch phục hồi, không downgrade mù |
-| Publishers bị ngắt hàng loạt | LB/backend endpoints hoặc RabbitMQ node drain đóng listeners | Kiểm tra reconnect hosts/TLS, outbox, confirms; hạn chế retry storm |
-| Consumer nhận lại message | ACK thất lạc hoặc channel reconnect | Idempotency theo eventId, manual ack sau DB commit |
-| Memory/disk alarm sau một pod dừng | Node còn lại quá tải do failover hoặc replica catch-up | Hoãn maintenance, điều tiết publisher và mở rộng capacity an toàn |
+| `kubectl drain` waits due to PDB `disruptionsAllowed=0` | Another Pod `NotReady`; active eviction; wrong selector/replicas | `describe pdb`, `get pods -o wide`; heal broken Pod first, **never bypass PDB** |
+| RabbitMQ Pod `Terminating` for a long time | `preStop` waiting on quorum, PVC/I/O, or blocked shutdown | Check `quorumStatus`, live quorum checks/logs; recover replicas instead of force-deleting |
+| PDB `disruptionsAllowed=1` yet quorum check FAILS | Queue/stream replicas placed unevenly or member broken | Halt maintenance, check `quorum_status` and replica health; **quorum check takes priority** |
+| 3 Pods `Ready` yet queue lacks leader | TCP readiness does not guarantee queue/stream state | Diagnose Raft leaders, replicas, partitions; pause maintenance |
+| Replacement Pod `Pending` | Lack of CPU/memory, anti-affinity/zone, PVC attach failure | `describe pod`, `get pvc`, storage events; fix capacity/scheduling |
+| Restarted Pod boots yet never `Ready` | DNS/node names, Erlang cookie, plugins, file permissions, TLS, or recovery | Inspect Pod logs/events, `rabbitmq-diagnostics`, and PVC data |
+| Post-rollout RabbitMQ version incompatibility | Unsupported upgrade path/feature flags/Erlang/plugins | Halt rollout, check release notes and recovery plan; never blindly downgrade |
+| Publishers disconnected en masse | LB/backends or RabbitMQ drain closed listeners | Verify reconnect hosts/TLS, outbox, confirms; throttle retry storms |
+| Consumers receive duplicate messages | Lost ACK or channel reconnect | Dedupe by `eventId`, manual ack after DB commit |
+| Memory/disk alarm after one Pod stops | Surviving nodes overloaded by failover or replica catch-up | Postpone maintenance, throttle publishers, safely expand capacity |
 
-### 12.1. Khi nào **không được** force-delete?
+### 12.1. When Must You **Never** Force-Delete?
 
-Đặc biệt không force-delete nếu:
+Never force-delete if:
 
-- Pod được Operator ghi nhận `quorum-critical`.
-- Chỉ còn đúng đa số replica, và node định xóa thuộc nhóm replica còn online.
-- PVC còn gắn hoặc chưa biết process RabbitMQ cũ đã thực sự kết thúc; có nguy cơ double writer và hỏng dữ liệu.
-- Cluster đang có network partition hoặc membership/recovery chưa rõ.
-- Chưa có phương án recovery và chủ dữ liệu chưa chấp nhận mất message.
+- The Operator marks the Pod `quorum-critical`.
+- Only bare majority remains and the target node holds one of those surviving replicas.
+- The PVC is still attached or you cannot confirm the old RabbitMQ process exited—risking dual writers and data corruption.
+- The cluster has an active network partition or unclear membership/recovery state.
+- No recovery plan exists and data owners have not accepted message loss.
 
-Nếu preStop treo, hãy **điều tra thành phần nào đang mất quorum trước**. "Xóa cho khỏi treo" không phải cách sửa quorum. Chỉ có thể cân nhắc force-delete trong disaster-recovery runbook riêng sau khi đã xác nhận hậu quả và điều kiện khôi phục.
+If `preStop` hangs, **investigate which component lost quorum first**. "Deleting it so it stops hanging" is not a quorum fix. Force deletion belongs only in a dedicated disaster-recovery runbook after evaluating data impact and recovery preconditions.
 
-## 13. Kiểm thử trong staging: PDB có thực sự bảo vệ cluster không?
+## 13. Staging Tests: Does the PDB Actually Protect the Cluster?
 
-Dùng staging ba node có quorum queue ba replicas, payload giả lập và ứng dụng publisher/consumer có confirms/manual ACK.
+Use a three-node staging cluster with three-replica quorum queues, simulated payloads, and publisher/consumer apps using confirms and manual ACKs.
 
-### 13.1. Kịch bản 1 — Một voluntary eviction
+### 13.1. Scenario 1 — Single Voluntary Eviction
 
-1. Xác nhận ba pod Ready, PDB `maxUnavailable: 1`, `disruptionsAllowed: 1`, quorum check PASS.
-2. Drain Kubernetes worker chứa một RabbitMQ Pod bằng Eviction API.
-3. Xác nhận Pod được dừng qua preStop, peer nodes còn quorum; connection clients trên pod bị đóng và reconnect.
-4. Đo tạm dừng publisher confirms, consumer deliveries, redelivery và queue backlog.
-5. Cho node/pod trở lại, đợi đầy đủ replica health, PDB `disruptionsAllowed` trở về mức dự kiến.
+1. Verify three Pods `Ready`, PDB `maxUnavailable: 1`, `disruptionsAllowed: 1`, and quorum checks `PASS`.
+2. Drain the Kubernetes worker holding one RabbitMQ Pod via the Eviction API.
+3. Verify the Pod stops through `preStop`, peers keep quorum, and connected clients reconnect.
+4. Measure brief pauses in publisher confirms, consumer deliveries, redeliveries, and queue backlog.
+5. Bring the node/Pod back, wait for full replica health, and verify PDB `disruptionsAllowed` returns to 1.
 
-**Kết quả mong đợi:** không có đồng thời hai voluntary evictions từ cùng PDB, dữ liệu đã được broker xác nhận và nghiệp vụ đã commit không bị xử lý sai nhờ confirms/acks/idempotency.
+**Expected result:** never two concurrent voluntary evictions from the same PDB; broker-confirmed and business-committed data suffers zero corruption thanks to confirms/acks/idempotency.
 
-### 13.2. Kịch bản 2 — Đang thiếu một node
+### 13.2. Scenario 2 — One Node Already Missing
 
-1. Trong **lab hoàn toàn tách biệt**, mô phỏng một pod không Ready hoặc đã bị evict hợp lệ.
-2. Kiểm tra PDB `disruptionsAllowed = 0` cho cluster ba pod, maxUnavailable 1.
-3. Kiểm tra RabbitMQ quorum-critical check trên node dự kiến dừng tiếp.
-4. Thử **đánh giá** hành vi `kubectl drain` theo runbook lab; PDB phải từ chối/đợi eviction thêm.
-5. Phục hồi pod và replica health **trước khi kết thúc test**.
+1. In an **isolated lab**, simulate one Pod becoming `NotReady` or legitimately evicted.
+2. Verify PDB reports `disruptionsAllowed = 0` for the three-Pod, `maxUnavailable: 1` cluster.
+3. Run RabbitMQ quorum-critical checks on the next candidate node.
+4. Evaluate `kubectl drain` per the lab runbook; the PDB must reject/block a second eviction.
+5. Restore the Pod and replica health **before ending the test**.
 
-**Không cần force-delete pod** để chứng minh tính năng PDB: mục tiêu chính là nhìn trạng thái budget và hành vi Eviction API được bảo vệ.
+**No need to force-delete Pods** to demonstrate PDB behavior: the goal is observing the budget and Eviction API protection in action.
 
-### 13.3. Kịch bản 3 — PDB không chặn sự cố ngoài ý muốn
+### 13.3. Scenario 3 — PDB Does Not Block Involuntary Failures
 
-Trong lab, mô phỏng node bất ngờ unavailable (không dùng force-delete production). Quan sát PDB **không ngăn được sự cố**, `currentHealthy` giảm, queue vẫn hoạt động nếu còn đa số, và không nên thực hiện voluntary eviction thêm trong lúc phục hồi.
+In the lab, simulate an unexpected node outage (never force-delete production). Observe that PDB **cannot stop the outage**, `currentHealthy` drops, queues continue if majority survives, and no further voluntary evictions should occur during recovery.
 
-### 13.4. Kịch bản 4 — Rolling update và preStop
+### 13.4. Scenario 4 — Rolling Updates and `preStop`
 
-Kiểm chứng quy trình Operator-managed rolling update:
+Verify the Operator-managed rolling update workflow:
 
-- Trước khi bước sang node tiếp theo, Operator/pod lifecycle phải chờ điều kiện an toàn.
-- Khi một node chưa đồng bộ replica, kiểm tra `quorumStatus` và live quorum.
-- Không rút `terminationGracePeriodSeconds` chỉ để test nhanh hơn.
-- Thu thập time series để xác định **thời gian thực** hoàn tất update, không gắn SLA tùy ý.
+- Before moving to the next node, Operator/Pod lifecycle waits for safe conditions.
+- While a node has not synced replicas, inspect `quorumStatus` and live quorum.
+- Never slash `terminationGracePeriodSeconds` just to run tests faster.
+- Collect time series to measure **actual** rollout duration rather than inventing arbitrary SLAs.
 
-### 13.5. Mẫu biên bản kiểm thử
+### 13.5. Sample Test Report Template
 
-| Trường | Ghi nhận |
+| Field | Record |
 | --- | --- |
-| RabbitMQ / Operator / Kubernetes versions | Versions và upgrade path đã test |
-| Topology | Số pod, quorum queues/streams, replica placement |
-| PDB | Selector, `maxUnavailable`, allowed disruptions trước/trong/sau |
-| Quorum | Kết quả `check_if_node_is_quorum_critical` trước mỗi eviction |
-| Kubernetes | Events, pod Ready/Terminating, PVC bind/attach |
-| Application | Confirm latency, pending outbox, ack rate, redelivery/DLQ |
-| Capacity | CPU/RAM/disk/FD hai node còn lại và replica sync |
-| Outcome | Data integrity, event lag SLO, rollback và bài học |
-| Remaining risk | Trường hợp chưa mô phỏng: AZ loss, disk failure, WAN partition |
+| RabbitMQ / Operator / Kubernetes versions | Exact versions and upgrade path tested |
+| Topology | Pod count, quorum queues/streams, replica placement |
+| PDB | Selector, `maxUnavailable`, allowed disruptions before/during/after |
+| Quorum | Output of `check_if_node_is_quorum_critical` before every eviction |
+| Kubernetes | Events, Pod `Ready`/`Terminating`, PVC bind/attach |
+| Application | Confirm latency, pending outbox, ack rate, redeliveries/DLQ |
+| Capacity | CPU/RAM/disk/FD on surviving two nodes and replica sync |
+| Outcome | Data integrity, event lag SLO, rollback notes, lessons learned |
+| Remaining risk | Untested scenarios: AZ loss, disk fault, WAN partition |
 
-## 14. Checklist go/no-go và câu hỏi ôn tập
+## 14. Go/No-Go Checklist and Review Questions
 
-### 14.1. Checklist trước mỗi node
+### 14.1. Pre-Node Checklist
 
-- [ ] Chỉ có **một** kế hoạch bảo trì RabbitMQ đang diễn ra; Operator/StatefulSet không rollout song song.
-- [ ] RabbitMQ cluster status tốt, không network partition; các quorum queues/streams quan trọng có đủ replicas online.
-- [ ] `check_if_node_is_quorum_critical` trên node sẽ dừng trả kết quả an toàn.
-- [ ] Không có initial replica sync chưa hoàn tất hoặc replica đang mất.
-- [ ] PDB `policy/v1` chọn **đúng pods**, `disruptionsAllowed >= 1` nếu dùng Kubernetes Eviction API.
-- [ ] StatefulSet/Operator preStop, `terminationGracePeriodSeconds`, PVC và readiness được xác minh.
-- [ ] Node khác đủ CPU/RAM/disk/FD/network headroom khi dồn tải.
-- [ ] Publisher confirms, consumer manual ACK, retry/idempotency và client reconnection đã test.
-- [ ] Không có memory/disk alarms, backlog hoặc DLQ tăng mạnh.
-- [ ] Các bước rollback/cancellation, người trực, dashboard, maintenance window rõ ràng.
-- [ ] Sau mỗi bước: pods và quorum healthy, replica sync hoàn tất, latency/backlog trở lại baseline **trước khi dừng tiếp**.
+- [ ] Only **one** RabbitMQ maintenance activity running; no parallel Operator/StatefulSet rollouts.
+- [ ] RabbitMQ cluster status healthy, zero partitions, critical quorum queues/streams have full online replicas.
+- [ ] `check_if_node_is_quorum_critical` passes cleanly on the target node.
+- [ ] Zero incomplete initial replica syncs or missing replicas.
+- [ ] `policy/v1` PDB selects the **right Pods**, with `disruptionsAllowed >= 1` when using Kubernetes Eviction API.
+- [ ] StatefulSet/Operator `preStop`, `terminationGracePeriodSeconds`, PVCs, and readiness verified.
+- [ ] Surviving nodes have CPU/RAM/disk/FD/network headroom for shifted load.
+- [ ] Publisher confirms, manual consumer ACKs, retry/idempotency, and client reconnects tested.
+- [ ] Zero memory/disk alarms or rapidly growing backlog/DLQ.
+- [ ] Rollback/cancellation steps, on-call owner, dashboards, and maintenance window defined.
+- [ ] After each node: Pods and quorum healthy, replica sync finished, and latency/backlog back to baseline **before stopping the next node**.
 
-### 14.2. Câu hỏi tự kiểm tra
+### 14.2. Self-Check Questions
 
-**Câu 1.** Cluster RabbitMQ ba Pod, PDB `maxUnavailable=1`. Một Pod đã NotReady, còn hai Pod Ready. Có nên bảo trì thêm một Pod?
+**Q1.** Three-Pod RabbitMQ cluster, PDB `maxUnavailable=1`. One Pod is `NotReady`, two are `Ready`. Should you maintain another Pod?
 
-> **Không.** PDB thường còn `disruptionsAllowed=0`; dừng thêm có thể làm quorum queue ba replicas mất majority. Phải phục hồi Pod và kiểm tra quorum trước.
+> **No.** PDB normally drops to `disruptionsAllowed=0`; stopping another risks breaking majority on three-replica quorum queues. Recover the Pod and verify quorum first.
 
-**Câu 2.** PDB có bảo đảm RabbitMQ quorum queue luôn online khi một Kubernetes worker đột ngột hỏng?
+**Q2.** Does a PDB keep a RabbitMQ quorum queue online if a Kubernetes worker crashes unexpectedly?
 
-> **Không.** PDB chỉ kiểm soát **voluntary evictions**; phần bảo đảm chịu lỗi phụ thuộc replica count, placement, quorum và năng lực node còn lại.
+> **No.** PDB controls **voluntary evictions** only; crash survival depends on replica counts, placement, quorum, and surviving node capacity.
 
-**Câu 3.** `kubectl drain worker-a` và `rabbitmq-upgrade drain` có giống nhau không?
+**Q3.** Are `kubectl drain worker-a` and `rabbitmq-upgrade drain` the same command?
 
-> **Không.** Một lệnh làm Kubernetes cordon/evict pod; lệnh kia đưa RabbitMQ broker node vào maintenance mode, ngừng listener và cố chuyển queue leaders.
+> **No.** One cordons/evicts Pods on a Kubernetes node; the other puts a RabbitMQ broker node into maintenance mode, stops listeners, and tries shifting queue leaders.
 
-**Câu 4.** Kubernetes StatefulSet rolling update có luôn bị PDB `maxUnavailable=1` trực tiếp giới hạn không?
+**Q4.** Does a PDB `maxUnavailable=1` directly gate a Kubernetes StatefulSet rolling update?
 
-> **Không.** Workload controller dùng update strategy riêng. PDB được phản ánh trong budget availability nhưng không phải cơ chế enforce trực tiếp quá trình rolling update.
+> **No.** Workload controllers follow their own update strategy. Unavailable Pods reduce available PDB budget, yet PDB does not directly enforce StatefulSet rollout pacing.
 
-**Câu 5.** Pod `Terminating` lâu vì preStop chờ quorum. Có nên đặt `--grace-period=0 --force`?
+**Q5.** A Pod is stuck `Terminating` because `preStop` awaits quorum. Should you run `--grace-period=0 --force`?
 
-> **Không theo mặc định.** Cần xác định replica nào thiếu/quorum-critical và phục hồi. Force-delete có thể làm mất quorum/dữ liệu.
+> **Not by default.** Identify which replica is missing/quorum-critical and recover it. Force-deleting risks breaking quorum and losing data.
 
-**Câu 6.** RabbitMQ Cluster Operator `quorumStatus=ok` có đủ để dừng một pod ngay không?
+**Q6.** Is RabbitMQ Cluster Operator `quorumStatus=ok` enough to stop a Pod immediately?
 
-> **Chưa đủ.** Status cập nhật theo reconciliation, có thể cũ. Phải kiểm tra live `check_if_node_is_quorum_critical`, PDB, readiness, PVC và resource headroom.
+> **Not enough.** `quorumStatus` updates per reconciliation loop and can be stale. Run live `check_if_node_is_quorum_critical`, check PDB, readiness, PVCs, and resource headroom.
 
-**Câu 7.** Sau `rabbitmq-upgrade drain` trên VM, có cần `revive` khi node đã restart thành công không?
+**Q7.** After `rabbitmq-upgrade drain` on a VM, do you need `revive` once the node restarts cleanly?
 
-> **Không.** Restart tự thoát maintenance mode. `revive` cần khi hủy bảo trì mà không restart.
+> **No.** Restarting exits maintenance mode automatically. `revive` is for canceling maintenance without restarting.
 
-**Câu 8.** RabbitMQ Pod Ready nhưng quorum queue leader chưa có hoặc follower đang sync. Có an toàn chuyển sang pod kế tiếp?
+**Q8.** A RabbitMQ Pod is `Ready`, yet a quorum queue has no leader or a follower is still syncing. Is it safe to move to the next Pod?
 
-> **Không.** Readiness TCP không bảo đảm queue replica state. Đợi đủ quorum/replicas và đồng bộ phù hợp trước khi tiếp tục.
+> **No.** TCP readiness does not guarantee queue replica state. Wait for full quorum/replicas and sync before proceeding.
 
-**Câu 9.** Publisher chưa nhận confirm khi pod bị dừng. Có thể chắc chắn message chưa được lưu để retry không?
+**Q9.** A publisher missed its confirm when a Pod stopped. Can you assume the message was not saved before retrying?
 
-> **Không.** Message có thể đã được quorum commit nhưng confirm thất lạc. Retry an toàn cần message ID ổn định, outbox và consumer idempotency.
+> **No.** The quorum may have committed it while the confirm was lost. Safe retries require stable message IDs, an outbox, and consumer idempotency.
 
-**Câu 10.** Vì sao không nên tự chạy RabbitMQ `drain` trước `kubectl drain` khi có PDB mà chưa có runbook phối hợp?
+**Q10.** Why shouldn't you run RabbitMQ `drain` manually before `kubectl drain` in a PDB cluster without a coordinated runbook?
 
-> Vì RabbitMQ drain có thể ngừng listeners làm Pod NotReady, khiến PDB giảm allowed disruptions về 0 và Kubernetes Eviction API **không cho evict**. Với Operator nên ưu tiên quy trình Kubernetes-native và preStop đã được thiết kế.
+> Because RabbitMQ `drain` stops listeners and makes the Pod `NotReady`, dropping PDB `disruptionsAllowed` to `0` so the Kubernetes Eviction API **blocks evicting that Pod**. On Operator setups, prefer Kubernetes-native flows and built-in `preStop` hooks.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Using the Cluster Kubernetes Operator](https://www.rabbitmq.com/kubernetes/operator/using-operator): cấu hình `RabbitmqCluster`, PDB `maxUnavailable: 1`, preStop và termination grace.
-- [RabbitMQ — Quorum Status Monitoring](https://www.rabbitmq.com/kubernetes/operator/quorum-status): `status.quorumStatus`, phân loại quorum-critical và tương tác với preStop hooks.
-- [RabbitMQ — Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade): rolling upgrades, `check_if_node_is_quorum_critical`, `await_online_quorum_plus_one`, `drain`/`revive` và client reconnection.
-- [RabbitMQ — rabbitmq-upgrade CLI](https://www.rabbitmq.com/docs/man/rabbitmq-upgrade.8): lệnh bảo trì và kiểm tra quorum.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft majority, leader election, replicas và data safety.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): RabbitMQ node health/readiness và khuyến nghị Kubernetes probes.
-- [Kubernetes — Specifying a PodDisruptionBudget](https://kubernetes.io/docs/tasks/run-application/configure-pdb/): `policy/v1`, `minAvailable`, `maxUnavailable`, selectors và budget behavior.
-- [Kubernetes — Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): voluntary/involuntary disruptions, Eviction API và giới hạn đối với workload rolling updates.
-- [Kubernetes — Safely Drain a Node](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/): quy trình drain/uncordon và graceful termination.
-- [Kubernetes — kubectl drain](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_drain/): các tùy chọn drain và cảnh báo khi bypass Eviction API.
-- [RabbitMQ — Troubleshooting the Cluster Operator](https://www.rabbitmq.com/kubernetes/operator/troubleshooting-operator): pod termination bị chặn do quorum-critical và cách điều tra an toàn.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ranh giới bảo đảm dữ liệu khi client bị ngắt trong maintenance.
+- [RabbitMQ — Using the Cluster Kubernetes Operator](https://www.rabbitmq.com/kubernetes/operator/using-operator): `RabbitmqCluster`, PDB `maxUnavailable: 1`, `preStop`, and termination grace.
+- [RabbitMQ — Quorum Status Monitoring](https://www.rabbitmq.com/kubernetes/operator/quorum-status): `status.quorumStatus`, quorum-critical classification, and `preStop` hook interaction.
+- [RabbitMQ — Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade): rolling upgrades, `check_if_node_is_quorum_critical`, `await_online_quorum_plus_one`, `drain`/`revive`, and client reconnection.
+- [RabbitMQ — rabbitmq-upgrade CLI](https://www.rabbitmq.com/docs/man/rabbitmq-upgrade.8): maintenance and quorum check commands.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft majority, leader elections, replicas, and data safety.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): RabbitMQ node health/readiness and Kubernetes probe recommendations.
+- [Kubernetes — Specifying a PodDisruptionBudget](https://kubernetes.io/docs/tasks/run-application/configure-pdb/): `policy/v1`, `minAvailable`, `maxUnavailable`, selectors, and budget behavior.
+- [Kubernetes — Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): voluntary/involuntary disruptions, Eviction API, and rolling update limits.
+- [Kubernetes — Safely Drain a Node](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/): drain/uncordon procedure and graceful termination.
+- [Kubernetes — kubectl drain](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_drain/): drain flags and warnings against bypassing the Eviction API.
+- [RabbitMQ — Troubleshooting the Cluster Operator](https://www.rabbitmq.com/kubernetes/operator/troubleshooting-operator): Pod termination blocked by quorum-critical state and safe investigation.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): data guarantees when clients disconnect during maintenance.
 
-**Ghi nhớ:** PDB **hạn chế voluntary evictions**, nhưng **không tự kiểm tra RabbitMQ quorum và không bảo vệ khỏi mọi sự cố**. Với RabbitMQ Cluster Operator, hãy dùng PDB `maxUnavailable: 1` cho cluster ba node (sau khi xác minh selector), Operator preStop quorum checks, grace period phù hợp và **bảo trì đúng một node mỗi lần**. Luôn kiểm tra quorum/replica thực, đợi node trước phục hồi, đo confirms/acks ở Java/Spring và tuyệt đối không dùng force-delete như một lối tắt khi quá trình dừng đang chờ quorum.
+**Takeaway:** A PDB **caps voluntary evictions**, yet **neither inspects RabbitMQ quorum nor stops crashes**. With the RabbitMQ Cluster Operator, pair `maxUnavailable: 1` (with verified selectors), Operator `preStop` quorum checks, adequate grace periods, and **strictly one-node-at-a-time maintenance**. Always check live quorum/replicas, wait for recovery, track Java/Spring confirms/acks, and never force-delete as a shortcut while shutdown awaits quorum.

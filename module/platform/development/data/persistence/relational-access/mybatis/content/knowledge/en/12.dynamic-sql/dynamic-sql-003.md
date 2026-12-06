@@ -1,14 +1,14 @@
-# Lựa chọn một nhánh bằng choose, when và otherwise
+# Selecting One Branch with choose, when, and otherwise
 
-Một chức năng tìm sản phẩm có thể cho phép nhập ID, SKU hoặc tiền tố tên. Nếu quy tắc là ưu tiên ID, sau đó SKU, rồi mới tên, ứng dụng cần chọn một chiến lược tìm kiếm thay vì ghép mọi điều kiện có dữ liệu vào cùng một câu SQL.
+A product search feature might allow entering an ID, SKU, or name prefix. If the rule is to prioritize ID, then SKU, and then name, the application needs to pick one search strategy rather than combining every populated condition into the same SQL statement.
 
-Trong chương **SQL động** của MYBATIS, bộ thẻ `choose`, `when`, `otherwise` biểu đạt lựa chọn đó ngay trong mapper XML. MyBatis đánh giá điều kiện trên tham số Java, tạo câu SQL và bind giá trị để thực thi qua JDBC; dữ liệu kết quả vẫn được ánh xạ về đối tượng theo hợp đồng của mapper.
+In the **Dynamic SQL** chapter of MYBATIS, the `choose`, `when`, and `otherwise` tags express that selection directly in the XML mapper. MyBatis evaluates conditions against Java parameters, builds the SQL statement, and binds values for execution via JDBC; the resulting data is still mapped back to objects according to the mapper contract.
 
-Bài học sử dụng một truy vấn tìm kiếm có thứ tự ưu tiên, kết hợp các bộ lọc độc lập và chọn cách sắp xếp bằng những đoạn SQL cố định. Ví dụ SQL dùng PostgreSQL với `LIMIT`, `OFFSET` và kiểu `BOOLEAN`.
+This lesson uses a prioritized search query, combining independent filters and selecting sorting strategies via fixed SQL fragments. SQL examples use PostgreSQL with `LIMIT`, `OFFSET`, and the `BOOLEAN` type.
 
-## 1. Quy tắc cốt lõi: nhánh đúng đầu tiên được chọn
+## 1. Core Rule: The First True Branch Is Selected
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ```xml
 <choose>
@@ -24,29 +24,29 @@ Cấu trúc cơ bản:
 </choose>
 ```
 
-MyBatis xử lý các `when` theo thứ tự khai báo:
+MyBatis processes `when` branches in declaration order:
 
-1. Đánh giá điều kiện của `when` đầu.
-2. Nếu đúng, áp dụng nội dung nhánh đó và kết thúc lựa chọn trong `choose` này.
-3. Nếu sai, xét nhánh kế tiếp.
-4. Nếu không có `when` nào đúng, áp dụng `otherwise` nếu có.
+1. Evaluate the condition of the first `when`.
+2. If true, apply that branch's content and finish selection for this `choose`.
+3. If false, evaluate the next branch.
+4. If no `when` is true, apply `otherwise` if present.
 
 ```text
-id có giá trị?
-    có  → chọn điều kiện theo ID → kết thúc choose
-    không
-        sku có dữ liệu?
-            có  → chọn điều kiện theo SKU → kết thúc choose
-            không → chọn nhánh mặc định nếu có
+Does id have a value?
+    yes → select condition by ID → end choose
+    no
+        Does sku have data?
+            yes → select condition by SKU → end choose
+            no  → select default branch if present
 ```
 
-Không có cơ chế rơi tiếp xuống nhánh sau như một `switch` thiếu `break`. Khi cả ID và SKU đều được truyền, nhánh ID thắng trong ví dụ này.
+There is no fall-through mechanism like a `switch` missing `break`. When both ID and SKU are passed, the ID branch wins in this example.
 
-`otherwise` không có thuộc tính `test`. Một `choose` có thể không có `otherwise`, hoặc có một nhánh mặc định. Nên đặt nhánh mặc định sau các `when` để cấu trúc thể hiện đúng ý định.
+`otherwise` has no `test` attribute. A `choose` may omit `otherwise`, or have one default branch. Place the default branch after the `when` branches so the structure reflects the intent clearly.
 
-## 2. choose khác nhiều if độc lập như thế nào?
+## 2. How Does choose Differ from Multiple Independent if Elements?
 
-Với hai `if`:
+With two `if` elements:
 
 ```xml
 <if test="criteria.id != null">
@@ -57,73 +57,73 @@ Với hai `if`:
 </if>
 ```
 
-nếu cả hai điều kiện đúng, SQL nhận cả hai bộ lọc:
+if both conditions are true, the SQL receives both filters:
 
 ```sql
 AND product_id = ?
 AND sku = ?
 ```
 
-Với `choose`, chỉ một chiến lược tìm kiếm được chọn:
+With `choose`, only one search strategy is chosen:
 
 ```sql
 AND product_id = ?
 ```
 
-Hai cách đều có thể đúng, tùy nghiệp vụ:
+Both approaches can be right, depending on business requirements:
 
-| Ý định | Cấu trúc phù hợp |
+| Intent | Suitable Construct |
 |---|---|
-| Mọi điều kiện đã nhập đều thu hẹp kết quả | Nhiều `if` độc lập |
-| Chỉ dùng một điều kiện theo thứ tự ưu tiên | `choose` với nhiều `when` |
-| Chọn một cách tìm rồi áp dụng thêm hạn mức giá | `choose` kết hợp `if` bên ngoài |
-| Chọn một trong nhiều cách sắp xếp | `choose` trả các đoạn ORDER BY phù hợp |
+| Every entered condition narrows the results | Multiple independent `if` elements |
+| Use only one condition in priority order | `choose` with multiple `when` elements |
+| Pick one search mode and also apply a price cap | `choose` combined with an outer `if` |
+| Pick one of several sorting strategies | `choose` returning appropriate `ORDER BY` fragments |
 
-Không đổi nhiều `if` sang `choose` chỉ để XML ngắn hơn. Thay đổi này có thể làm một số điều kiện người dùng nhập không còn được áp dụng.
+Do not switch multiple `if` elements to `choose` just to make the XML shorter. That change can cause some user-supplied conditions to stop being applied.
 
-## 3. Điều kiện được đánh giá ở Java, trước khi SQL chạy
+## 3. Conditions Are Evaluated in Java, Before SQL Runs
 
-Biểu thức `test` là OGNL được MyBatis đánh giá trên ngữ cảnh tham số. Nó không phải một điều kiện SQL được cơ sở dữ liệu đánh giá cho từng hàng.
+`test` expressions are OGNL evaluated by MyBatis on the parameter context. They are not SQL conditions evaluated by the database for each row.
 
-Ví dụ:
+For example:
 
 ```xml
 <when test="criteria.id != null">
 ```
 
-hỏi liệu thuộc tính Java có giá trị hay không. Còn:
+asks whether the Java property has a value. Meanwhile:
 
 ```sql
 product_id = ?
 ```
 
-là điều kiện mà cơ sở dữ liệu áp dụng khi truy vấn được thực thi.
+is the condition applied by the database when the query executes.
 
-Hai hệ quả quan trọng:
+Two important consequences:
 
-- `choose` chọn một đoạn SQL cho lần gọi mapper, không chọn riêng một nhánh cho từng hàng kết quả.
-- Nếu cần tính một giá trị theo dữ liệu của từng hàng, có thể cần biểu thức SQL `CASE`, không phải thẻ XML `choose` thay thế trực tiếp.
+- `choose` picks one SQL fragment per mapper invocation, not a separate branch per result row.
+- If you need to compute a value based on each row's data, you may need an SQL `CASE` expression, not a direct replacement with the XML `choose` tag.
 
-Một `test` không tự tham chiếu các cột trong bảng chỉ vì tên chúng xuất hiện trong SQL. Các tên trong biểu thức phải thuộc ngữ cảnh tham số hoặc những đối tượng mà OGNL thực sự truy cập được.
+A `test` does not automatically reference table columns just because their names appear in the SQL. Names in the expression must belong to the parameter context or objects that OGNL can actually access.
 
-## 4. Quy tắc tìm kiếm của ví dụ
+## 4. Search Rules for the Example
 
-Chức năng tìm sản phẩm được định nghĩa như sau:
+The product search feature is defined as follows:
 
-1. Luôn giới hạn dữ liệu trong tenant do dịch vụ xác định.
-2. Nếu có ID, tìm theo ID.
-3. Nếu không có ID nhưng có SKU, tìm theo SKU.
-4. Nếu không có hai giá trị trên nhưng có tiền tố tên, tìm theo tiền tố tên.
-5. Nếu không có tiêu chí tìm, liệt kê sản phẩm đang bán.
-6. Giá tối thiểu, nếu có, áp dụng thêm cho mọi chiến lược đã chọn.
-7. Cách sắp xếp chỉ được chọn từ các đoạn SQL cố định.
-8. Mọi kết quả đều được phân trang với thứ tự ổn định.
+1. Always scope data to the tenant determined by the service.
+2. If an ID is present, search by ID.
+3. If there is no ID but SKU is present, search by SKU.
+4. If neither of the above is present but a name prefix is given, search by name prefix.
+5. If no search criterion is given, list active products.
+6. Minimum price, if provided, applies additionally to whichever strategy is chosen.
+7. Sort order may only be chosen from fixed SQL fragments.
+8. All results are paginated with a deterministic order.
 
-Đây là hợp đồng minh họa. Nó cố ý cho phép tìm theo ID hoặc SKU kể cả sản phẩm ngừng bán, còn mặc định chỉ liệt kê sản phẩm đang bán.
+This is an illustrative contract. It intentionally allows searching by ID or SKU even for discontinued products, while by default listing only active products.
 
-Nếu nghiệp vụ chỉ cho phép đọc sản phẩm đang bán trong mọi trường hợp, điều kiện `active = TRUE` cần được đặt bên ngoài `choose` như một điều kiện chung. Không thể suy ra yêu cầu đó chỉ từ sự có mặt của `otherwise`.
+If business logic only allows reading active products in all cases, the `active = TRUE` condition must be placed outside `choose` as a common condition. You cannot infer that requirement solely from the presence of `otherwise`.
 
-## 5. Schema và dữ liệu thực hành
+## 5. Practice Schema and Data
 
 ```sql
 CREATE TABLE product (
@@ -146,11 +146,11 @@ VALUES
     (201, 2, 'SKU-A', 'Sổ tenant khác', 60000.00, TRUE);
 ```
 
-SKU chỉ duy nhất trong phạm vi tenant. Một câu tìm theo SKU vì vậy vẫn phải giữ điều kiện tenant, dù SKU là nhánh ưu tiên cao.
+SKU is unique only within a tenant. A lookup by SKU must therefore still retain the tenant condition, even though SKU is a high-priority branch.
 
-Điều kiện chung cần có mặt ở mọi nhánh không nên được sao chép một cách rời rạc vào từng `when`; đặt ngoài `choose` làm hợp đồng đó dễ nhìn hơn.
+Common conditions that must appear in every branch should not be duplicated piecemeal into each `when`; placing them outside `choose` makes that contract easier to see.
 
-## 6. Đối tượng tiêu chí và kết quả Java
+## 6. Java Criteria and Result Objects
 
 ### 6.1. ProductSearch
 
@@ -208,9 +208,9 @@ public class ProductSearch {
 }
 ```
 
-`Long id` biểu diễn tiêu chí tùy chọn bằng NULL. Không dùng primitive `long` với giá trị mặc định 0 rồi để mapper tự đoán đó là không nhập hay nhập ID bằng 0.
+`Long id` represents an optional criterion using NULL. Do not use a primitive `long` with default value 0 and leave the mapper to guess whether it was omitted or entered as ID 0.
 
-Getter của đối tượng tiêu chí nên trả dữ liệu ổn định. Không thực hiện truy vấn, thay đổi trạng thái hoặc sinh giá trị mới trong getter được OGNL đánh giá.
+Getters on the criteria object should return stable data. Do not execute queries, mutate state, or generate new values inside getters evaluated by OGNL.
 
 ### 6.2. ProductView
 
@@ -268,7 +268,7 @@ public class ProductView {
 }
 ```
 
-## 7. Mapper hoàn chỉnh với hai choose độc lập
+## 7. Complete Mapper with Two Independent choose Elements
 
 ### 7.1. Interface
 
@@ -288,9 +288,9 @@ public interface ProductMapper {
 }
 ```
 
-Ví dụ yêu cầu `criteria` không NULL; dịch vụ tạo một đối tượng tiêu chí rỗng khi người gọi không nhập bộ lọc. `tenantId` được dịch vụ xác định theo phạm vi được phép, không chỉ lấy một giá trị tùy ý rồi coi đó là quyền truy cập hợp lệ.
+The example requires `criteria` to be non-NULL; the service creates an empty criteria object when the caller supplies no filters. `tenantId` is determined by the service according to the permitted scope, rather than taking an arbitrary value and treating it as valid authorization.
 
-### 7.2. XML mapper
+### 7.2. XML Mapper
 
 ```xml
 <mapper namespace="example.products.ProductMapper">
@@ -351,20 +351,20 @@ Ví dụ yêu cầu `criteria` không NULL; dịch vụ tạo một đối tư�
 </mapper>
 ```
 
-Hai `choose` có hai nhiệm vụ riêng:
+The two `choose` elements have two separate responsibilities:
 
-- Một cái chọn chiến lược tìm kiếm.
-- Một cái chọn đoạn sắp xếp.
+- One selects the search strategy.
+- One selects the sort fragment.
 
-Việc nhánh ID được chọn không ngăn `choose` sắp xếp hoạt động. Quy tắc “chỉ chọn một nhánh” áp dụng trong từng `choose`, không phải toàn bộ statement.
+The ID branch being selected does not prevent the sorting `choose` from running. The "pick only one branch" rule applies within each `choose`, not across the whole statement.
 
-Giá tối thiểu là `if` bên ngoài, nên vẫn được áp dụng bất kể nhánh tìm kiếm nào thắng. Các điều kiện này được kết hợp bằng AND theo SQL đã viết.
+Minimum price is an outer `if`, so it is still applied regardless of which search branch wins. These conditions are combined with AND according to the written SQL.
 
-## 8. Xem SQL tạo ra cho các tổ hợp đầu vào
+## 8. Inspecting Generated SQL for Input Combinations
 
-Giả sử `tenantId = 1`, limit bằng 20 và offset bằng 0.
+Assume `tenantId = 1`, limit equals 20, and offset equals 0.
 
-### 8.1. Cả ID và SKU đều có giá trị
+### 8.1. Both ID and SKU Have Values
 
 ```text
 id = 101
@@ -374,7 +374,7 @@ minPrice = null
 sortBy = null
 ```
 
-Dạng SQL chuẩn hóa tương đương:
+Equivalent normalized SQL:
 
 ```sql
 SELECT product_id, sku, product_name, unit_price, active
@@ -385,27 +385,27 @@ ORDER BY product_id DESC
 LIMIT ? OFFSET ?;
 ```
 
-Tham số theo thứ tự là `1`, `101`, `20`, `0`. Điều kiện `sku = ?` không có trong SQL vì nhánh ID đã thắng.
+Parameters in order are `1`, `101`, `20`, `0`. The condition `sku = ?` is absent from the SQL because the ID branch won.
 
-Theo hợp đồng, dữ liệu trả về là sản phẩm `101`, không phải tìm đồng thời ID 101 và SKU-B.
+Per the contract, the returned data is product `101`, not a simultaneous match for ID 101 and SKU-B.
 
-### 8.2. Chỉ có SKU
+### 8.2. SKU Only
 
 ```text
 id = null
 sku = SKU-B
 ```
 
-SQL dùng:
+SQL used:
 
 ```sql
 WHERE tenant_id = ?
   AND sku = ?
 ```
 
-Sản phẩm `102` có thể được trả dù `active = FALSE`, vì quy tắc ví dụ cho phép tìm định danh của sản phẩm ngừng bán. `otherwise` không phải điều kiện được ghép thêm cho mọi nhánh.
+Product `102` can be returned even though `active = FALSE`, because the example rule permits looking up identifiers of discontinued products. `otherwise` is not a condition appended to every branch.
 
-### 8.3. Có tiền tố tên và giá tối thiểu
+### 8.3. Name Prefix and Minimum Price
 
 ```text
 id = null
@@ -415,7 +415,7 @@ minPrice = 50000.00
 sortBy = PRICE_ASC
 ```
 
-SQL dùng:
+SQL used:
 
 ```sql
 WHERE tenant_id = ?
@@ -424,50 +424,50 @@ WHERE tenant_id = ?
 ORDER BY unit_price ASC, product_id ASC
 ```
 
-Giá tối thiểu vẫn áp dụng sau khi chiến lược tiền tố tên được chọn. Với dữ liệu mẫu, sản phẩm `103` thỏa điều kiện, còn `101` thấp hơn giá tối thiểu.
+Minimum price still applies after the name-prefix strategy is chosen. With the sample data, product `103` satisfies the condition, while `101` is below the minimum price.
 
-### 8.4. Không có tiêu chí tìm kiếm
+### 8.4. No Search Criteria
 
-Khi ID, SKU và tiền tố tên đều không có dữ liệu, nhánh mặc định tạo:
+When ID, SKU, and name prefix all have no data, the default branch produces:
 
 ```sql
 WHERE tenant_id = ?
   AND active = TRUE
 ```
 
-Đây là danh sách mặc định đã được định nghĩa, không phải một hành vi tự suy ra từ việc thiếu tham số.
+This is a defined default listing, not a behavior inferred automatically from missing parameters.
 
-## 9. otherwise không chạy khi truy vấn không tìm thấy hàng
+## 9. otherwise Does Not Run When a Query Finds No Rows
 
-Đây là điểm dễ nhầm nhất của chọn nhánh.
+This is the most common misunderstanding of branch selection.
 
-Giả sử:
+Suppose:
 
 ```text
 id = 9999
 sku = SKU-A
 ```
 
-`id != null` đúng nên MyBatis chọn truy vấn theo ID. Nếu cơ sở dữ liệu không có ID 9999, kết quả là danh sách rỗng. MyBatis không quay lại thử SKU-A và cũng không chạy nhánh active mặc định.
+`id != null` is true, so MyBatis chooses the query by ID. If the database has no ID 9999, the result is an empty list. MyBatis does not fall back to try SKU-A, nor does it run the default active branch.
 
 ```text
-choose dựa trên tham số
-    → tạo một câu SQL
-    → thực thi câu SQL
-    → nhận kết quả, có thể không có hàng
+choose based on parameters
+    → build one SQL statement
+    → execute the SQL statement
+    → receive results, possibly with zero rows
 ```
 
-Nếu nghiệp vụ thật sự yêu cầu “tìm ID, không thấy mới tìm SKU”, đó là một quy trình phụ thuộc kết quả đọc. Có thể cần các bước trong tầng dịch vụ và ranh giới giao dịch phù hợp; nó không phải ý nghĩa của `choose` đang xét.
+If business logic truly requires "look up ID; only if not found, look up SKU", that is a workflow dependent on read results. It may require steps in the service layer and an appropriate transaction boundary; it is not the semantics of `choose` considered here.
 
-Tương tự, một ID hợp lệ về kiểu nhưng không thuộc tenant hiện tại không làm MyBatis tự bỏ điều kiện tenant hoặc chuyển sang nhánh khác. Những điều kiện chung vẫn được giữ trong câu SQL đã chọn.
+Similarly, an ID that is valid in type but belongs to another tenant does not cause MyBatis to drop the tenant condition or switch to another branch. Common conditions remain in the chosen SQL statement.
 
-## 10. where sửa hình thức mệnh đề, không sửa ý nghĩa lựa chọn
+## 10. where Fixes Clause Form, Not Selection Semantics
 
-`choose` chỉ áp dụng nội dung nhánh. Nó không tự thêm WHERE, không tự chèn AND giữa các đoạn SQL và không tự đặt ngoặc cho biểu thức OR.
+`choose` only applies branch content. It does not automatically add `WHERE`, insert `AND` between SQL fragments, or wrap `OR` expressions in parentheses.
 
-Phần tử `where` hỗ trợ tạo từ khóa WHERE khi có nội dung và xử lý AND/OR dư ở đầu theo cơ chế của nó. Ví dụ có điều kiện tenant cố định nên mệnh đề WHERE luôn có một nội dung rõ ràng.
+The `where` element helps emit the `WHERE` keyword when there is content and strips leading `AND`/`OR` per its mechanism. The example has a fixed tenant condition, so the `WHERE` clause always has explicit content.
 
-Nếu nhánh có OR, cần tự nhóm theo ý nghĩa mong muốn:
+If a branch contains `OR`, you must group it according to the intended meaning:
 
 ```xml
 <when test="criteria.namePrefix != null and criteria.namePrefix != ''">
@@ -478,13 +478,13 @@ Nếu nhánh có OR, cần tự nhóm theo ý nghĩa mong muốn:
 </when>
 ```
 
-Không có ngoặc, ưu tiên toán tử SQL có thể làm một nhánh OR vượt ra ngoài những điều kiện AND mà người viết muốn áp dụng chung.
+Without parentheses, SQL operator precedence can let an `OR` branch escape the `AND` conditions that the author intended to apply globally.
 
-Nếu bỏ `otherwise` và không có `when` nào đúng, choose không bổ sung SQL. Khi không còn điều kiện cố định khác, một `<where>` có thể không tạo WHERE. Hành vi đó phải phù hợp hợp đồng truy vấn; nó không tự trở thành lỗi validation.
+If `otherwise` is omitted and no `when` is true, `choose` adds no SQL. When there are no other fixed conditions, a `<where>` may emit no `WHERE`. That behavior must fit the query contract; it does not turn into a validation error on its own.
 
-## 11. Nhánh đã khớp không cần tạo ra một bộ lọc hữu ích
+## 11. A Matched Branch Does Not Have to Produce a Useful Filter
 
-Xét cấu hình khó đọc:
+Consider the hard-to-read configuration:
 
 ```xml
 <choose>
@@ -499,28 +499,28 @@ Xét cấu hình khó đọc:
 </choose>
 ```
 
-Nếu `id = 0`, điều kiện của `when` vẫn đúng. `if` bên trong không tạo bộ lọc, nhưng MyBatis không vì thế chuyển sang `otherwise`.
+If `id = 0`, the `when` condition is still true. The inner `if` produces no filter, yet MyBatis does not switch to `otherwise` because of that.
 
-Nhánh được chọn theo điều kiện `test` của `when`, không dựa trên việc đoạn SQL bên trong có chọn được hàng hoặc có tạo ra điều kiện mà người viết cho là đủ hay không.
+A branch is chosen based on the `test` condition of `when`, not on whether the inner SQL fragment selects rows or produces a condition the author considers sufficient.
 
-Có hai cách làm rõ tùy hợp đồng:
+There are two ways to make this clear depending on the contract:
 
-- Đầu vào ID không hợp lệ bị dịch vụ từ chối trước khi gọi mapper.
-- Điều kiện chọn nhánh mô tả đầy đủ điều kiện áp dụng, nếu nghiệp vụ thực sự muốn bỏ qua ID không hợp lệ.
+- Invalid ID input is rejected by the service before calling the mapper.
+- The branch selection condition expresses the full applicability rule, if business logic genuinely wants to ignore an invalid ID.
 
-Không dùng cấu trúc lồng nhiều `if` để che một chính sách đầu vào chưa được quyết định.
+Do not use deeply nested `if` structures to hide an undecided input policy.
 
-## 12. Chuẩn hóa đầu vào và viết OGNL đúng ngữ cảnh
+## 12. Normalizing Input and Writing Context-Aware OGNL
 
-### 12.1. Chuỗi trắng khác chuỗi rỗng
+### 12.1. Whitespace-Only Strings Differ from Empty Strings
 
-Điều kiện:
+The condition:
 
 ```xml
 criteria.sku != null and criteria.sku != ''
 ```
 
-không loại chuỗi chỉ chứa khoảng trắng. Dịch vụ có thể chuẩn hóa trước:
+does not exclude strings containing only whitespace. The service can normalize beforehand:
 
 ```java
 private static String normalizeTerm(String value) {
@@ -532,19 +532,19 @@ private static String normalizeTerm(String value) {
 }
 ```
 
-Rồi áp dụng cho SKU và tiền tố tên theo quy tắc nghiệp vụ. Không tùy tiện thay đổi khoảng trắng có ý nghĩa trong một loại mã nếu nghiệp vụ không cho phép.
+Then apply it to SKU and name prefix per business rules. Do not arbitrarily alter meaningful whitespace in a code format if business rules disallow it.
 
-Ví dụ LIKE đang dùng ký hiệu `%` và `_` theo ngữ nghĩa của mẫu SQL. Nếu yêu cầu “tiền tố văn bản nguyên nghĩa” kể cả khi người dùng nhập các ký hiệu đó, cần một quy tắc escape tương ứng; `#{...}` bảo đảm binding giá trị nhưng không tự vô hiệu hóa ký tự đại diện của LIKE.
+The `LIKE` example uses `%` and `_` with SQL pattern semantics. If a "literal text prefix" is required even when users enter those symbols, an appropriate escape rule is needed; `#{...}` ensures value binding but does not disable `LIKE` wildcards on its own.
 
-### 12.2. Tên tham số theo @Param
+### 12.2. Parameter Names per @Param
 
-Mapper đặt tên đối tượng là `criteria`, vì vậy dùng `criteria.id`, `criteria.sku`. Nếu interface đổi thành `@Param("filter")`, các biểu thức OGNL và placeholder tương ứng cần dùng `filter`.
+The mapper names the object `criteria`, so expressions use `criteria.id`, `criteria.sku`. If the interface changes to `@Param("filter")`, corresponding OGNL expressions and placeholders must use `filter`.
 
-Không sửa riêng `#{...}` mà quên `test`, hoặc ngược lại. Hai phía cùng truy cập dữ liệu tham số của một lời gọi mapper.
+Do not update `#{...}` alone while forgetting `test`, or vice versa. Both sides access the parameter data of the same mapper call.
 
-### 12.3. Guard trước khi truy cập đối tượng nullable
+### 12.3. Guarding Before Accessing Nullable Objects
 
-Ví dụ chính quy định `criteria` không NULL. Nếu một mapper khác cho phép nó NULL, điều kiện cần bảo vệ đối tượng trước khi đọc thuộc tính, chẳng hạn:
+The main example requires `criteria` to be non-NULL. If another mapper allows it to be NULL, conditions must guard the object before reading properties, for instance:
 
 ```xml
 <when test="criteria != null and criteria.id != null">
@@ -552,11 +552,11 @@ Ví dụ chính quy định `criteria` không NULL. Nếu một mapper khác cho
 </when>
 ```
 
-Từng nhánh và các `if` bên ngoài cũng phải tuân theo hợp đồng nullable đã chọn. Chỉ guard một `when` không bảo vệ mọi biểu thức khác.
+Each branch and any outer `if` elements must also follow the chosen nullability contract. Guarding only one `when` does not protect other expressions.
 
-### 12.4. Chuỗi một ký tự và ký tự đặc biệt XML
+### 12.4. Single-Character Strings and Special XML Characters
 
-Với mã một ký tự, cần chú ý OGNL có thể phân biệt literal ký tự và chuỗi. Có thể viết biểu thức dùng chuỗi rõ ràng:
+For single-character codes, note that OGNL can distinguish character literals from strings. You can write expressions using explicit strings:
 
 ```xml
 <when test='"A".equals(criteria.sortBy)'>
@@ -564,38 +564,38 @@ Với mã một ký tự, cần chú ý OGNL có thể phân biệt literal ký 
 </when>
 ```
 
-Các ký hiệu XML cần được biểu diễn hợp lệ. Ví dụ `&lt;` cho `<`; có thể dùng `and` thay vì viết trực tiếp `&&` trong thuộc tính mà quên escape.
+XML symbols must be represented validly. For example, `&lt;` for `<`; you can use `and` rather than writing raw `&&` inside an attribute and forgetting to escape it.
 
-Giữ kiểu dữ liệu đúng trong điều kiện: ID số so với NULL hoặc giá trị số, không so ID với chuỗi rỗng để xác định đã nhập hay chưa.
+Keep types consistent in conditions: compare numeric IDs to NULL or numeric values, not to an empty string to test whether input was provided.
 
-## 13. Chọn ORDER BY bằng những đoạn SQL cố định
+## 13. Choosing ORDER BY via Fixed SQL Fragments
 
-Tên cột và từ khóa sắp xếp không phải giá trị thông thường có thể bind bằng một dấu hỏi JDBC. Viết:
+Column names and sort keywords are not ordinary values that can be bound with a JDBC question mark. Writing:
 
 ```sql
 ORDER BY ?
 ```
 
-không có nghĩa driver sẽ thay giá trị thành một tên cột để sắp xếp theo ý định.
+does not mean the driver will substitute the value as a column name to sort by as intended.
 
-Trong ví dụ, `sortBy` chỉ được dùng để chọn một đoạn SQL có sẵn:
+In the example, `sortBy` is only used to pick one pre-defined SQL fragment:
 
 ```text
 PRICE_ASC  → unit_price ASC, product_id ASC
 PRICE_DESC → unit_price DESC, product_id ASC
 NAME_ASC   → product_name ASC, product_id ASC
-khác       → product_id DESC
+other      → product_id DESC
 ```
 
-Không cần chèn trực tiếp dữ liệu người gọi vào cú pháp bằng `${...}`. Giá trị tìm kiếm và phân trang vẫn được bind bằng `#{...}`.
+There is no need to inject caller data directly into syntax with `${...}`. Search and pagination values remain bound with `#{...}`.
 
-Nhánh mặc định của sortBy là một chính sách API: mã không được nhận diện sẽ dùng thứ tự mặc định. Nếu ứng dụng muốn từ chối mã sai, dịch vụ phải kiểm tra và báo lỗi trước mapper; otherwise tự nó không phải một cơ chế báo đầu vào không hợp lệ.
+The default branch of `sortBy` is an API policy: unrecognized codes fall back to the default order. If the application wants to reject invalid codes, the service must check and fail before the mapper; `otherwise` on its own is not an invalid-input reporting mechanism.
 
-Cột `product_id` bổ sung thứ tự khi giá hoặc tên bằng nhau, giúp phân trang có quy tắc rõ hơn. Choose không tự tạo tiêu chí phân xử khi các giá trị sắp xếp chính trùng nhau.
+The `product_id` column adds tie-breaking order when prices or names are equal, making pagination deterministic. `choose` does not invent a tie-breaker when primary sort values collide.
 
-## 14. Gọi mapper với hợp đồng đầu vào rõ ràng
+## 14. Calling the Mapper with a Clear Input Contract
 
-Đoạn mã sau giả định `SqlSessionFactory sqlSessionFactory` đã cấu hình và đăng ký mapper:
+The snippet below assumes `SqlSessionFactory sqlSessionFactory` is configured and the mapper is registered:
 
 ```java
 ProductSearch criteria = new ProductSearch();
@@ -608,7 +608,7 @@ criteria.setSortBy("PRICE_ASC");
 int limit = 20;
 int offset = 0;
 if (limit < 1 || limit > 100 || offset < 0) {
-    throw new IllegalArgumentException("Phân trang không hợp lệ");
+    throw new IllegalArgumentException("Invalid pagination");
 }
 
 try (org.apache.ibatis.session.SqlSession session =
@@ -623,57 +623,57 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Hàm `normalizeTerm` ở phần trước nằm trong cùng lớp dịch vụ hoặc lớp tiện ích phù hợp khi ghép ví dụ. Phạm vi tenant `1L` là dữ liệu thực hành; trong ứng dụng nó cần đến từ ngữ cảnh truy cập được dịch vụ xác định.
+The `normalizeTerm` method from earlier sits in the same service class or an appropriate utility class when assembling the example. Tenant scope `1L` is practice data; in a real application it must come from an access context determined by the service.
 
-Mức giới hạn trang `100` là lựa chọn minh họa, không phải cấu hình mặc định của MyBatis. Validation, lựa chọn nhánh và mapping kết quả là ba trách nhiệm riêng.
+The page limit of `100` is an illustrative choice, not a MyBatis default setting. Validation, branch selection, and result mapping are three separate responsibilities.
 
-## 15. Ma trận tình huống để quan sát hành vi
+## 15. Scenario Matrix for Observing Behavior
 
-| Đầu vào đáng chú ý | Nhánh tìm kiếm | Điều cần quan sát |
+| Notable Input | Search Branch | What to Observe |
 |---|---|---|
-| Có ID và SKU | ID | SKU không được thêm như điều kiện thứ hai |
-| ID không tồn tại, có SKU hợp lệ | ID | Không tự thử lại theo SKU |
-| Không ID, có SKU | SKU | Điều kiện tenant vẫn có mặt |
-| Chỉ có tiền tố tên | Tên | SQL LIKE được tạo với giá trị bind |
-| Không có tiêu chí tìm | Mặc định | Chỉ sản phẩm active theo hợp đồng ví dụ |
-| Có ID và minPrice | ID cộng bộ lọc giá | If độc lập vẫn áp dụng |
-| Chuỗi SKU chỉ chứa khoảng trắng | Theo dữ liệu đã chuẩn hóa | Không nhầm với chuỗi rỗng trước chuẩn hóa |
-| sortBy không được nhận diện | Thứ tự mặc định | Hành vi khác với việc từ chối đầu vào |
-| Hai giá sản phẩm bằng nhau | Nhánh sort tương ứng | ID tạo thứ tự phân xử |
-| Khi bỏ otherwise và không when nào đúng | Không thêm điều kiện từ choose | Những điều kiện chung còn lại quyết định phạm vi |
+| ID and SKU present | ID | SKU is not added as a second condition |
+| Non-existent ID, valid SKU | ID | Does not automatically retry by SKU |
+| No ID, SKU present | SKU | Tenant condition remains present |
+| Name prefix only | Name | SQL `LIKE` generated with bound value |
+| No search criteria | Default | Active products only, per example contract |
+| ID and minPrice present | ID plus price filter | Independent `if` still applies |
+| Whitespace-only SKU string | Per normalized data | Not confused with empty string before normalization |
+| Unrecognized sortBy | Default order | Behavior differs from rejecting input |
+| Two products with equal price | Matching sort branch | ID provides tie-breaking order |
+| When otherwise omitted and no when true | No condition added from choose | Remaining common conditions determine scope |
 
-Khi xem SQL được tạo, cần đối chiếu cả đoạn văn bản, thứ tự tham số và kết quả nghiệp vụ. Một câu SQL hợp lệ nhưng chọn sai nhánh vẫn là sai hợp đồng tìm kiếm.
+When inspecting generated SQL, check the text fragments, parameter order, and business result together. A valid SQL statement that selects the wrong branch still violates the search contract.
 
-Không chỉ kiểm tra từng `when` khi nó là điều kiện đúng duy nhất. Những tổ hợp nhiều điều kiện cùng đúng mới chứng minh thứ tự ưu tiên hoạt động như mong muốn.
+Do not test each `when` only when it is the sole true condition. Combinations where multiple conditions are true simultaneously are what prove priority order works as intended.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Hiện tượng | Nguyên nhân cần xem xét |
+| Symptom | Cause to Examine |
 |---|---|
-| Nhiều tiêu chí được nhập nhưng chỉ một tiêu chí có hiệu lực | Choose đang thực hiện đúng lựa chọn một nhánh; cần xác nhận nghiệp vụ có muốn dùng if độc lập không |
-| Nhánh cụ thể không bao giờ chạy | Một when tổng quát phía trước luôn đúng trước đó |
-| Không có kết quả nhưng otherwise không chạy | Nhầm điều kiện tham số với kết quả truy vấn |
-| Thiếu điều kiện sau một when đúng | Nội dung bên trong có thể rỗng hoặc bị if lồng loại bỏ |
-| Không tìm thấy thuộc tính trong test | Tên @Param hoặc đường dẫn thuộc tính không khớp |
-| Có AND thừa hoặc SQL sai mệnh đề | Choose không tự quản lý WHERE, dấu nối hay dấu phẩy |
-| Nhánh OR làm phạm vi dữ liệu rộng ngoài dự kiến | Thiếu ngoặc nhóm với các điều kiện chung |
-| Chọn đúng nhánh nhưng tên thuộc tính kết quả NULL | ResultMap hoặc nhãn cột bị sai, là vấn đề ánh xạ kết quả riêng |
-| Sort không theo cột mong muốn | Đã bind tên cột như một giá trị hoặc chưa chọn đoạn SQL cố định |
-| Sản phẩm inactive xuất hiện khi tìm ID | Điều kiện active chỉ ở otherwise, cần xem lại hợp đồng chung |
+| Multiple criteria entered but only one takes effect | `choose` is correctly picking a single branch; verify if business logic wants independent `if`s |
+| Specific branch never runs | A broader `when` earlier in order always evaluates to true first |
+| No results returned yet otherwise does not run | Confusing parameter conditions with query results |
+| Missing condition after a true when | Inner content may be empty or eliminated by a nested `if` |
+| Property not found in test | `@Param` name or property path mismatch |
+| Extra AND or invalid SQL clause | `choose` does not manage `WHERE`, connectors, or commas |
+| OR branch widens data scope unexpectedly | Missing parentheses grouping with common conditions |
+| Correct branch picked but result property is NULL | ResultMap or column alias is wrong, a separate result-mapping issue |
+| Sort does not follow expected column | Column name bound as a value or fixed SQL fragment not selected |
+| Inactive product appears when searching by ID | `active` condition is only in `otherwise`; review global contract |
 
-Thứ tự các `when` là một phần của quy tắc nghiệp vụ. Việc đổi chỗ hai nhánh có thể thay đổi SQL và dữ liệu trả về dù không sửa nội dung của bất kỳ điều kiện riêng lẻ nào.
+The order of `when` branches is part of the business rule. Swapping two branches can change the SQL and returned data without editing the content of any individual condition.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-Với schema và mapper của bài:
+Using the lesson's schema and mapper:
 
-1. Gửi đồng thời ID 101 và SKU-B; xác định SQL có những placeholder nào và vì sao sản phẩm 101 được chọn.
-2. Đổi ID thành một số không tồn tại trong khi giữ SKU-A; giải thích tại sao kết quả rỗng không kích hoạt nhánh SKU.
-3. Tìm SKU-A ở tenant 1 rồi tenant 2; xác nhận bộ lọc chung không phụ thuộc nhánh tìm kiếm.
-4. Tìm theo tiền tố Sổ với minPrice 50000; đối chiếu vai trò của choose và if độc lập.
-5. Bỏ toàn bộ tiêu chí tìm để quan sát nhánh mặc định, sau đó thiết kế biến thể mà active phải có hiệu lực ở mọi nhánh.
-6. Chọn từng mã sắp xếp và một mã không được nhận diện; đối chiếu chính sách mặc định với phương án validation từ chối đầu vào.
-7. Phân tích cấu hình when có if lồng tạo nội dung rỗng; đề xuất hợp đồng validation hoặc điều kiện chọn nhánh rõ hơn.
-8. Thay choose tìm kiếm bằng các if độc lập trong một lượt thực hành riêng và so sánh hành vi khi nhiều tiêu chí cùng có dữ liệu.
+1. Send both ID 101 and SKU-B; determine which placeholders appear in the SQL and why product 101 is selected.
+2. Change ID to a non-existent number while keeping SKU-A; explain why an empty result does not trigger the SKU branch.
+3. Search for SKU-A in tenant 1 and then tenant 2; confirm common filters do not depend on the search branch.
+4. Search by prefix "Sổ" with minPrice 50000; contrast the roles of `choose` and independent `if`.
+5. Omit all search criteria to observe the default branch, then design a variant where `active` must hold across every branch.
+6. Test each sort code plus an unrecognized code; contrast the default policy against an input-rejecting validation approach.
+7. Analyze a `when` containing a nested `if` that yields empty content; propose clearer validation or branch-selection conditions.
+8. Replace the search `choose` with independent `if` elements in a separate exercise run and compare behavior when multiple criteria have values.
 
-Một choose rõ ràng cần có thứ tự ưu tiên có chủ đích, các nhánh tạo SQL đúng vị trí và hành vi mặc định được định nghĩa. Khi kết hợp với binding tham số, bộ lọc chung và resultMap nhất quán, mapper có thể biểu đạt nhiều chiến lược truy vấn mà vẫn giữ hợp đồng dữ liệu dễ kiểm soát.
+A clear `choose` needs intentional priority order, branches that produce SQL in the right positions, and a well-defined default behavior. Combined with parameter binding, common filters, and consistent `resultMap`s, mappers can express diverse query strategies while keeping data contracts manageable.

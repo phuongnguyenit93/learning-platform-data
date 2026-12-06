@@ -1,150 +1,150 @@
-# Giới hạn giao dịch khi có nhiều DataSource hoặc dịch vụ bên ngoài
+# Transaction limits across multiple DataSources or external services
 
-Một transaction local của MyBatis không tự bao phủ mọi thao tác trong cùng phương thức Java. Nó chỉ quản lý những tài nguyên thực sự tham gia transaction đó. Khi công việc đi qua hai DataSource hoặc gọi một dịch vụ HTTP, ranh giới commit và rollback phải được đánh giá lại.
+A MyBatis local transaction does not automatically cover every operation inside the same Java method. It manages only the resources actually participating in that transaction. When work spans two DataSources or calls an HTTP service, commit and rollback boundaries must be re-evaluated.
 
-Ví dụ tạo đơn ở cơ sở dữ liệu đơn hàng, giữ tồn ở cơ sở dữ liệu kho và gửi thông báo là ba tác động khác nhau. Rollback cơ sở dữ liệu đơn hàng không tự hoàn tác tồn đã commit ở kho hoặc thu hồi một thông báo đã được dịch vụ ngoài gửi đi.
+For example, creating an order in an order database, reserving stock in an inventory database, and sending a notification are three distinct effects. Rolling back the order database does not automatically undo committed inventory stock or retract a notification already sent by an external service.
 
-Bài học giải thích giới hạn đó, phân biệt local transaction với điều phối phân tán và xây dựng một hướng xử lý bằng trạng thái nghiệp vụ, outbox, inbox và tác vụ bù.
+This lesson explains those limits, distinguishes local transactions from distributed coordination, and builds a handling approach using business states, outbox, inbox, and compensating actions.
 
-## 1. Ranh giới nằm ở tài nguyên tham gia, không nằm ở số dòng code
+## 1. Boundaries lie in participating resources, not lines of code
 
-Trong MyBatis thuần, một session dùng JDBC transaction thường làm việc với connection được cấu hình cho nó. Nhiều mapper lấy từ session đó có thể ghi nhiều bảng trong cùng phạm vi transaction local.
+In plain MyBatis, a session using JDBC transactions typically works with its configured connection. Multiple mappers obtained from that session can write to multiple tables within the same local transaction scope.
 
-Nhưng các trường hợp sau không tương đương:
+However, the following cases are not equivalent:
 
-| Công việc | Có thể cùng local transaction không? |
+| Work | Can share one local transaction? |
 | --- | --- |
-| Ghi nhiều bảng qua cùng connection trên DB hỗ trợ transaction | Có thể, nếu được điều phối đúng |
-| Ghi nhiều schema mà cùng một DB/connection hỗ trợ truy cập trong cùng transaction | Có thể theo khả năng DB và cấu hình |
-| Hai session mở độc lập từ hai DataSource | Không tự động |
-| Hai DataSource khác nhau nhưng cùng trỏ tới một DB | Không tự động; vẫn có thể là hai connection và hai transaction |
-| Ghi DB rồi gọi HTTP/gRPC | Cuộc gọi mạng không tự trở thành tài nguyên rollback của JDBC |
-| Ghi DB và sửa cache ứng dụng | Cache không tự tham gia transaction local chỉ vì được gọi cùng method |
+| Writing multiple tables over one connection on a transactional DB | Yes, if coordinated properly |
+| Writing multiple schemas accessible over one DB/connection in one transaction | Possible depending on DB capability and config |
+| Two sessions opened independently from two DataSources | Not automatically |
+| Two different DataSources pointing to the same DB | Not automatically; may still be two connections and two transactions |
+| Writing DB then calling HTTP/gRPC | Network calls do not automatically become JDBC rollback resources |
+| Writing DB and mutating application cache | Cache does not automatically join a local transaction just because called in the same method |
 
-Đổi tên phương thức thành `executeAtomically` hoặc đặt các lời gọi cạnh nhau không thay đổi những ranh giới này.
+Renaming a method `executeAtomically` or placing calls adjacent to each other does not alter these boundaries.
 
 ```mermaid
 flowchart LR
-    S[Service] --> A[MyBatis factory đơn hàng]
-    S --> B[MyBatis factory kho]
-    S --> H[Dịch vụ HTTP]
-    A --> TA[Transaction local A]
-    B --> TB[Transaction local B]
-    H --> TH[Tác động do dịch vụ ngoài quản lý]
+    S[Service] --> A[Order MyBatis factory]
+    S --> B[Inventory MyBatis factory]
+    S --> H[HTTP service]
+    A --> TA[Local transaction A]
+    B --> TB[Local transaction B]
+    H --> TH[Effect managed by external service]
 ```
 
-## 2. Một transaction manager local không điều khiển mọi DataSource
+## 2. One local transaction manager does not control every DataSource
 
-Trong ứng dụng Spring có nhiều DataSource, có thể có nhiều factory, mapper scan và transaction manager tương ứng.
+In a Spring application with multiple DataSources, there may be multiple factories, mapper scans, and corresponding transaction managers.
 
-Ví dụ một phương thức dùng:
+For example, a method using:
 
 ```java
 @Transactional(transactionManager = "orderTransactionManager")
 public void placeOrder(...) {
-    // Gọi mapper đơn hàng và một thành phần khác.
+    // Calls order mapper and another component.
 }
 ```
 
-Annotation chọn transaction manager cho phạm vi đó. Nếu đây là manager local của DataSource đơn hàng, nó không tự biến connection kho thành cùng transaction nguyên tử.
+The annotation selects the transaction manager for that scope. If this is the local manager for the order DataSource, it does not automatically fold the inventory connection into the same atomic transaction.
 
-Hành vi của thao tác kho phụ thuộc cấu hình thật: nó có thể thuộc transaction riêng, thực thi theo auto-commit hoặc có một vòng đời không khớp kỳ vọng nếu cấu hình sai. Không được mặc định transaction của order bao phủ cả stock chỉ vì cả hai đều dùng MyBatis-Spring.
+The behavior of the inventory operation depends on actual configuration: it may belong to its own transaction, execute under auto-commit, or have an unexpected lifecycle if misconfigured. Do not assume the order transaction covers stock simply because both use MyBatis-Spring.
 
-Nếu một bean khác được gọi qua proxy và mở transaction local của kho, ta vẫn có thể có hai lần commit độc lập. Transaction kho đã commit không bị hủy bởi rollback của transaction đơn hàng xảy ra sau đó.
+If another bean is called via proxy and opens the inventory local transaction, you can still have two independent commits. An inventory transaction that already committed is not undone by a subsequent rollback of the order transaction.
 
-`REQUIRES_NEW` tạo hoặc yêu cầu một phạm vi transaction độc lập theo cơ chế quản lý tương ứng; nó không ghép hai DB thành một distributed transaction.
+`REQUIRES_NEW` creates or requests an independent transaction scope under the corresponding management mechanism; it does not fuse two DBs into a distributed transaction.
 
-## 3. Commit lần lượt hai session không tạo atomicity
+## 3. Committing two sessions sequentially does not create atomicity
 
-Luồng sau có khoảng hở:
+The following flow has a gap:
 
 ```text
-mở session đơn hàng
-mở session kho
-  INSERT đơn hàng
-  UPDATE tồn kho
-commit kho       -> thành công
-commit đơn hàng  -> thất bại hoặc kết quả chưa xác định
+open order session
+open inventory session
+  INSERT order
+  UPDATE inventory
+commit inventory  -> succeeds
+commit order      -> fails or outcome ambiguous
 ```
 
-Sau commit kho, rollback session đơn hàng không thể hoàn tác thay đổi kho. Đổi thứ tự commit chỉ đổi phía có thể bị lưu trước.
+Once inventory commits, rolling back the order session cannot undo the inventory change. Swapping the commit order merely changes which side can be persisted first.
 
-Tương tự, gọi rollback cả hai session trong một khối catch không tạo khả năng quay ngược transaction đã commit. Nó chỉ có thể xử lý những phần còn đang chưa hoàn thành theo hợp đồng của từng tài nguyên.
+Similarly, calling rollback on both sessions in a catch block does not grant the ability to rewind an already-committed transaction. It can only handle unfinished portions per each resource's contract.
 
-Nếu connection gặp lỗi tại commit, còn có thể không biết phía DB đã commit hay chưa. Một chiến lược đúng phải có cách đối chiếu và xử lý lặp, thay vì cho rằng exception đồng nghĩa chưa có dữ liệu nào được lưu.
+If a connection fails at commit, you may not even know whether the DB committed or not. A sound strategy needs reconciliation and replay handling rather than assuming an exception means no data was saved.
 
-## 4. Gọi dịch vụ ngoài giữa transaction có những khoảng hở khác
+## 4. Calling an external service mid-transaction has different gaps
 
-Xét hai thứ tự:
+Compare two orders:
 
-| Thứ tự | Khoảng hở |
+| Order | Gap |
 | --- | --- |
-| Ghi DB, commit, rồi gọi dịch vụ | DB đã lưu nhưng lời gọi ngoài có thể thất bại |
-| Gọi dịch vụ trước, rồi commit DB | Dịch vụ đã tạo tác động nhưng DB có thể rollback |
+| Write DB, commit, then call service | DB persisted, yet the external call may fail |
+| Call service first, then commit DB | Service created an effect, yet the DB may roll back |
 
-Nếu gọi dịch vụ trong lúc giữ transaction DB mở, lời gọi đó vẫn không tự được rollback cùng DB. Ta còn giữ connection, khóa và tài nguyên trong lúc chờ mạng.
+If you call the service while holding the DB transaction open, that call still does not automatically roll back with the DB. You also hold connections, locks, and resources while waiting on the network.
 
-Một timeout HTTP cũng không chứng minh dịch vụ ngoài chưa xử lý. Có thể server đã hoàn thành nhưng phản hồi bị mất. Retry mà không có khóa idempotency có thể tạo thêm tác động.
+An HTTP timeout also does not prove the external service did not process the request. The server may have completed it while the response was lost. Retrying without an idempotency key can create duplicate effects.
 
-Vì vậy, câu hỏi không chỉ là đặt lời gọi HTTP trước hay sau commit. Cần xác định hợp đồng về retry, trạng thái trung gian, đối chiếu kết quả và hành vi khi một phía thành công trước.
+Therefore, the question is not just whether to place the HTTP call before or after commit. You must define contracts for retries, intermediate states, outcome reconciliation, and behavior when one side succeeds first.
 
-## 5. Khi nào xem xét XA/JTA?
+## 5. When to consider XA/JTA
 
-Nếu yêu cầu thực sự cần một giao dịch phối hợp nhiều tài nguyên hỗ trợ chuẩn tương ứng, có thể đánh giá một coordinator như JTA với các tài nguyên XA đã được tích hợp phù hợp.
+If requirements genuinely demand one transaction coordinating multiple compliant resources, you can evaluate a coordinator like JTA with properly integrated XA resources.
 
-Điều kiện không chỉ là có hai DataSource:
+Requirements go beyond simply having two DataSources:
 
-- Driver và nguồn dữ liệu phải hỗ trợ cơ chế tham gia cần dùng.
-- Coordinator phải được cấu hình đúng.
-- MyBatis và framework phải lấy connection qua đường tích hợp phù hợp.
-- Cần có recovery, log điều phối và cách xử lý transaction đang chờ quyết định.
-- Phải đánh giá tác động tới thời gian giữ tài nguyên, độ sẵn sàng và vận hành.
+- Drivers and data sources must support the required participation mechanism.
+- The coordinator must be properly configured.
+- MyBatis and the framework must acquire connections through the appropriate integration path.
+- Recovery, coordinator logs, and handling of in-doubt transactions are required.
+- Impact on resource hold times, availability, and operations must be evaluated.
 
-`ManagedTransactionFactory` trong MyBatis không tự tạo coordinator JTA. `SpringManagedTransactionFactory` cũng không tự biến một local transaction manager thành distributed transaction manager.
+`ManagedTransactionFactory` in MyBatis does not create a JTA coordinator by itself. `SpringManagedTransactionFactory` likewise does not turn a local transaction manager into a distributed transaction manager.
 
-Các cuộc gọi HTTP hoặc gRPC thông thường không tự là XA participant. Chọn XA cho hai DB không có nghĩa một email, một thông báo hay mọi API ngoài cũng được commit/rollback trong cùng giao thức.
+Standard HTTP or gRPC calls are not automatically XA participants. Choosing XA for two DBs does not mean an email, a notification, or arbitrary external APIs commit/roll back in the same protocol.
 
-Hãy kiểm chứng trên toàn bộ tổ hợp tài nguyên thật, không kết luận từ một bài test mà cả hai DataSource chỉ vô tình dùng một nguồn local đơn giản.
+Verify across the real combination of resources, rather than concluding from a test where both DataSources accidentally hit one simple local resource.
 
-## 6. Hướng khác: các transaction local và trạng thái nghiệp vụ rõ ràng
+## 6. Alternative: local transactions and explicit business states
 
-Nhiều luồng liên dịch vụ có thể được mô hình hóa thành các bước local, chấp nhận trạng thái trung gian và có cơ chế tiếp tục hoặc bù.
+Many cross-service workflows can be modeled as local steps, accepting intermediate states and having mechanisms to continue or compensate.
 
-Ví dụ đơn hàng cần được kho xác nhận:
+For example, an order needing inventory confirmation:
 
 ```text
 PENDING_STOCK
-  -> CONFIRMED khi kho giữ hàng thành công
-  -> REJECTED khi kho xác định không thể giữ hàng
+  -> CONFIRMED when inventory reserves stock successfully
+  -> REJECTED when inventory determines stock cannot be reserved
 ```
 
-Việc tạo đơn không được báo là đã hoàn tất giữ hàng chỉ vì transaction local đầu tiên thành công. API có thể trả một trạng thái đang xử lý và cho phép tra cứu tiến độ theo hợp đồng sản phẩm.
+Order creation must not report stock reservation complete merely because the first local transaction committed. The API can return a processing state and allow status lookup per product contract.
 
-Đây là eventual consistency được thiết kế, không phải bỏ qua sai lệch. Cần có dữ liệu bền vững về công việc còn chờ, retry, chống xử lý lặp và cách phát hiện các trạng thái không tiến triển.
+This is designed eventual consistency, not ignoring discrepancies. You need durable records of pending work, retries, duplicate protection, and detection of stalled states.
 
-## 7. Transactional outbox: lưu công việc cần phát cùng dữ liệu nghiệp vụ
+## 7. Transactional outbox: persisting outbound work alongside business data
 
-Một lỗi phổ biến là:
+A common failure mode:
 
 ```text
-commit đơn hàng
-process dừng trước khi gửi sự kiện
+commit order
+process stops before sending event
 ```
 
-Nếu thông tin cần gửi chỉ nằm trong bộ nhớ, không có cơ sở chắc chắn để tiếp tục.
+If the message to send lived only in memory, there is no reliable basis to resume.
 
-Outbox giải quyết một ranh giới cụ thể: trong cùng local transaction của DB đơn hàng, lưu đơn và lưu sự kiện cần phát.
+Outbox solves a specific boundary: inside the same local transaction of the order DB, persist both the order and the event to publish.
 
 ```text
-transaction local của order DB
+local transaction of order DB
   INSERT purchase_order(status = PENDING_STOCK)
   INSERT outbox_event(type = StockReservationRequested)
 commit
 ```
 
-Nếu transaction rollback, cả đơn và outbox record của lần tạo đều không được giữ. Nếu commit thành công, có một bản ghi bền vững để worker xử lý tiếp.
+If the transaction rolls back, neither the order nor that attempt's outbox record is kept. If commit succeeds, a durable record exists for a worker to process onward.
 
-Một schema minh họa theo PostgreSQL:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE outbox_event (
@@ -157,44 +157,44 @@ CREATE TABLE outbox_event (
 );
 ```
 
-Đây chỉ là cấu trúc tối thiểu. Hệ thống thực tế có thể cần lease, số lần thử, thời điểm thử tiếp, phiên bản payload và thông tin lỗi phù hợp.
+This is only a minimal structure. Real systems may need leases, attempt counts, next-retry timestamps, payload versions, and error tracking.
 
-MyBatis thực thi hai INSERT qua cùng session hoặc transaction Spring phù hợp. Không đặt outbox trên DataSource khác rồi coi nó đã atomic với đơn hàng nếu không có cơ chế phối hợp tương ứng.
+MyBatis executes both INSERTs through the same session or appropriate Spring transaction. Do not place the outbox on another DataSource and assume it is atomic with the order without an appropriate coordination mechanism.
 
-## 8. Outbox không làm việc phát sự kiện trở thành exactly-once
+## 8. Outbox does not make event publishing exactly-once
 
-Worker có thể:
+A worker can:
 
-1. Nhận quyền xử lý một nhóm bản ghi outbox trong một transaction ngắn.
-2. Gửi sự kiện qua kênh liên lạc phù hợp.
-3. Đánh dấu đã phát trong một bước bền vững tiếp theo.
+1. Claim a batch of outbox records in a short transaction.
+2. Publish the events over the appropriate channel.
+3. Mark them published in a subsequent durable step.
 
-Có khoảng hở sau bước gửi thành công nhưng trước khi đánh dấu. Nếu worker dừng tại đó, cùng sự kiện có thể được gửi lại.
+There is a gap after successful publishing and before marking published. If the worker stops there, the same event may be sent again.
 
-Vì vậy:
+Therefore:
 
-- Giữ nguyên `event_id` đã lưu khi retry.
-- Thiết kế receiver xử lý lặp an toàn.
-- Có cơ chế nhận việc và hết hạn lease để worker bị dừng không làm sự kiện kẹt mãi.
-- Không coi việc đánh dấu đã gửi trước khi gửi là giải pháp, vì có thể làm mất sự kiện khi gửi thất bại.
+- Keep the persisted `event_id` unchanged on retries.
+- Design receivers to handle duplicates safely.
+- Implement claiming and lease expiration so a crashed worker does not leave events stuck forever.
+- Do not treat marking published before sending as a solution, as that can lose events when sending fails.
 
-Cơ chế claim hoặc khóa phải được thiết kế theo DB và số worker. Không kéo dài một transaction giữ khóa chỉ để chờ một cuộc gọi mạng có thời gian không kiểm soát nếu kiến trúc không cần cách làm đó.
+Claiming or locking mechanics must suit the DB and worker count. Do not hold a lock-retaining transaction open waiting on an unbounded network call unless the architecture explicitly requires it.
 
-## 9. Inbox và idempotency ở phía nhận
+## 9. Inbox and idempotency on the receiving side
 
-Phía kho cũng cần một ranh giới local. Một sự kiện giữ tồn có thể được xử lý theo transaction:
+The inventory side also needs a local boundary. A stock-reservation event can be processed transactionally:
 
 ```text
-transaction local của stock DB
-  ghi nhận event_id chưa xử lý trong inbox
-  thực hiện nghiệp vụ giữ tồn hoặc ghi nhận kết quả bị từ chối
-  lưu sự kiện kết quả trong outbox của kho
+local transaction of stock DB
+  record unprocessed event_id in inbox
+  execute stock reservation or record rejection result
+  save outcome event in inventory's outbox
 commit
 ```
 
-Khóa duy nhất cho inbox có thể gồm tên consumer và event ID, tùy cách phân chia trách nhiệm.
+The unique key for the inbox can combine consumer name and event ID, depending on responsibility boundaries.
 
-Với PostgreSQL, một thao tác nhận diện trùng có thể dùng cơ chế phù hợp như:
+With PostgreSQL, a duplicate-detection operation can use an appropriate construct such as:
 
 ```sql
 INSERT INTO inbox_event (consumer_name, event_id)
@@ -202,39 +202,39 @@ VALUES (#{consumerName}, #{eventId})
 ON CONFLICT (consumer_name, event_id) DO NOTHING
 ```
 
-Số hàng tác động cho biết record mới có được tạo theo hợp đồng câu lệnh đó không. Nếu đã xử lý, không thực hiện lại phép trừ tồn.
+The affected row count indicates whether a new record was created per that statement's contract. If already processed, do not perform the stock deduction again.
 
-Không bắt một lỗi unique bất kỳ rồi mặc định có thể tiếp tục trong cùng transaction trên mọi hệ quản trị. Một số DB làm transaction không còn dùng được sau lỗi statement cho tới rollback; cần dùng một chiến lược duplicate handling tương thích.
+Do not catch an arbitrary unique error and assume you can keep running in the same transaction on every DBMS. Some DBs render a transaction unusable after a statement error until rollback; use a compatible duplicate-handling strategy.
 
-### Inbox phải atomic với thay đổi được bảo vệ
+### Inbox must be atomic with the protected change
 
-Nếu đánh dấu inbox đã xử lý rồi commit trước khi cập nhật tồn, worker có thể dừng và lần retry bị bỏ qua dù tồn chưa thay đổi. Nếu giảm tồn rồi đánh dấu inbox bằng transaction khác, cùng sự kiện có thể giảm tồn nhiều lần.
+If you mark the inbox processed and commit before updating inventory, the worker may stop and retries will skip the event even though stock never changed. If you deduct stock and mark the inbox in a separate transaction, the same event can deduct stock multiple times.
 
-Hai phần cần nằm trong cùng local transaction của kho để tạo hợp đồng chống xử lý lặp cho hiệu ứng đó.
+Both parts must reside in the same local transaction of the inventory DB to establish duplicate protection for that effect.
 
-## 10. Phân biệt từ chối nghiệp vụ với lỗi kỹ thuật
+## 10. Distinguish business rejections from technical failures
 
-Kho không đủ tồn là một kết quả nghiệp vụ có thể hoàn tất xử lý sự kiện bằng `StockReservationRejected`. Không nhất thiết retry vô hạn cùng yêu cầu như thể mọi lần thiếu tồn đều là lỗi kết nối tạm thời.
+Insufficient stock is a business outcome that can complete event processing with `StockReservationRejected`. There is no reason to infinitely retry the same request as though every stock shortage were a transient connection error.
 
-Một hướng xử lý:
+One handling approach:
 
-| Kết quả tại kho | Kết thúc transaction local |
+| Outcome at inventory | Local transaction completion |
 | --- | --- |
-| Giữ tồn được | Inbox + thay đổi tồn + outbox StockReserved cùng commit |
-| Không đủ tồn theo hợp đồng | Inbox + kết quả từ chối + outbox StockReservationRejected cùng commit |
-| Lỗi kỹ thuật khiến chưa có kết quả tin cậy | Rollback phần xử lý chưa hoàn thành, để có thể retry phù hợp |
+| Stock reserved | Inbox + stock change + StockReserved outbox commit together |
+| Insufficient stock per contract | Inbox + rejection outcome + StockReservationRejected outbox commit together |
+| Technical error preventing reliable outcome | Roll back incomplete processing so appropriate retry can occur |
 
-Phía đơn hàng nhận sự kiện kết quả và chuyển trạng thái bằng một transaction local riêng. Nó cũng cần xử lý duplicate, kiểm tra trạng thái hiện tại và tránh một sự kiện đến muộn làm lùi trạng thái không hợp lệ.
+The order side receives the outcome event and transitions state in a separate local transaction. It must also handle duplicates, check current state, and prevent late events from illegally regressing state.
 
-Nếu sự kiện có thể đến không đúng thứ tự, cần version, sequence hoặc quy tắc chuyển trạng thái thích hợp. Một boolean “đã nhận sự kiện” không đủ mô tả mọi luồng cạnh tranh.
+If events can arrive out of order, use versions, sequences, or proper state-transition rules. A single boolean "event received" cannot describe all concurrent flows.
 
-## 11. Event ID và business request ID bảo vệ hai loại lặp khác nhau
+## 11. Event ID and business request ID protect against different duplicates
 
-Một sự kiện bị gửi lại thường giữ cùng event ID. Inbox có thể ngăn cùng sự kiện tạo lại hiệu ứng.
+A re-delivered event typically keeps the same event ID. An inbox prevents the same event from reapplying effects.
 
-Nhưng client có thể gửi lại cùng nghiệp vụ và hệ thống tạo một event ID mới. Nếu chỉ deduplicate theo event ID, kho vẫn có thể giữ hàng hai lần cho cùng một thao tác nghiệp vụ.
+However, a client can resend the same business request and the system might generate a new event ID. If deduplicating solely by event ID, inventory could still reserve stock twice for the same logical operation.
 
-Do đó, tùy hợp đồng cần có thêm khóa nghiệp vụ ổn định như:
+Hence, depending on the contract, maintain stable business keys such as:
 
 ```text
 request_key
@@ -242,86 +242,86 @@ order_id
 reservation_operation_id
 ```
 
-Dùng unique constraint hoặc kiểm tra trạng thái atomic theo khóa phù hợp. Khi cùng khóa được gửi với payload khác, phải xác định đó là yêu cầu hợp lệ, xung đột hay một thao tác mới; không chỉ trả thành công một cách mù quáng.
+Use unique constraints or atomic state checks on the right key. When the same key arrives with a different payload, determine whether it is valid, a conflict, or a new operation; do not blindly return success.
 
-Idempotency là đặc tính của hiệu ứng và hợp đồng nghiệp vụ, không chỉ là việc dùng một UUID ở đầu mỗi request.
+Idempotency is a property of effects and business contracts, not merely placing a UUID at the start of every request.
 
-## 12. Saga và tác vụ bù không phải rollback JDBC xuyên dịch vụ
+## 12. Sagas and compensating actions are not cross-service JDBC rollbacks
 
-Giả sử kho đã giữ hàng rồi một bước nghiệp vụ khác thất bại. Nếu transaction kho đã commit, local rollback ở đơn hàng không thể hủy nó.
+Suppose inventory reserved stock and then another business step fails. Because the inventory transaction already committed, a local rollback in orders cannot undo it.
 
-Một luồng bù có thể yêu cầu kho giải phóng reservation bằng một transaction mới. Điều đó cần:
+A compensating workflow can ask inventory to release the reservation in a new transaction. That requires:
 
-- Định danh reservation cần bù.
-- Tác vụ giải phóng idempotent.
-- Trạng thái cho biết đang chờ bù hoặc bù thất bại.
-- Retry và khả năng đối chiếu.
-- Quy tắc cho các sự kiện đến muộn hoặc trùng.
+- Identifying the reservation to compensate.
+- An idempotent release operation.
+- States indicating compensation pending or compensation failed.
+- Retries and reconciliation capability.
+- Rules for late-arriving or duplicate events.
 
-Không đánh dấu đơn đã hủy hoàn toàn nếu việc giải phóng bắt buộc vẫn chưa được xác nhận. Có thể cần trạng thái như `CANCELLATION_PENDING` cho tới khi bước bù hoàn tất theo hợp đồng.
+Do not mark an order fully canceled if the required release has not yet been confirmed. States like `CANCELLATION_PENDING` may be needed until compensation completes per contract.
 
-Bù là một hành động nghiệp vụ mới; nó có thể thất bại và không luôn khôi phục được mọi thứ như chưa từng xảy ra. Ví dụ thông báo đã được người nhận đọc không thể bị rollback theo nghĩa JDBC.
+Compensation is a new business action; it can fail and cannot always restore everything as if it never happened. For example, a notification already read by the recipient cannot be rolled back in the JDBC sense.
 
-## 13. Trách nhiệm cụ thể của MyBatis trong các mô hình này
+## 13. MyBatis's specific responsibilities in these models
 
-MyBatis vẫn quan trọng ở mỗi ranh giới local:
+MyBatis remains vital at each local boundary:
 
-| Ranh giới | Công việc MyBatis có thể thực hiện |
+| Boundary | Work MyBatis can perform |
 | --- | --- |
-| Order DB | Ghi đơn và outbox cùng transaction |
-| Stock DB | Ghi inbox, cập nhật tồn và outbox kết quả cùng transaction |
-| Consumer kết quả | Kiểm tra trạng thái, ghi inbox và chuyển trạng thái đơn |
-| Worker phát sự kiện | Claim công việc và ghi nhận kết quả phát theo hợp đồng thiết kế |
+| Order DB | Write order and outbox in the same transaction |
+| Stock DB | Write inbox, update stock, and write outcome outbox in the same transaction |
+| Outcome consumer | Check state, write inbox, and transition order state |
+| Event publisher worker | Claim work and record publication status per designed contract |
 
-Cần cấu hình đúng factory, DataSource và transaction manager cho từng phạm vi. Cache của MyBatis và cache ứng dụng cũng phải theo ranh giới dữ liệu tương ứng; xóa local cache của một session không làm mọi dịch vụ nhận trạng thái mới.
+Configure the right factory, DataSource, and transaction manager for each scope. MyBatis and application caches must likewise respect the corresponding data boundaries; clearing one session's local cache does not give every service fresh state.
 
-Không giữ một raw session qua các lần chờ sự kiện hoặc giữa nhiều request. Trạng thái dài hạn của quy trình nằm trong dữ liệu bền vững, không nằm trong một connection đang mở.
+Do not hold a raw session across event waits or multiple requests. Long-lived workflow state resides in durable data, not in an open connection.
 
-## 14. Kiểm thử tại các khoảng hở thực sự
+## 14. Testing at actual gaps
 
-| Điểm gây lỗi | Kỳ vọng cần kiểm chứng |
+| Failure injection point | Expectation to verify |
 | --- | --- |
-| Trước commit order + outbox | Không có phần dữ liệu mới nào được giữ riêng |
-| Sau commit nhưng trước khi phát | Outbox còn công việc để tiếp tục |
-| Phát thành công, chưa đánh dấu đã phát | Gửi lại cùng event ID không tạo thêm hiệu ứng nghiệp vụ |
-| Stock đã commit, phản hồi hoặc ack bị mất | Retry không giữ tồn thêm lần nữa |
-| Không đủ tồn | Có kết quả từ chối rõ, đơn không bị coi là đã xác nhận |
-| Sự kiện đến muộn hoặc sai thứ tự | Không phá quy tắc chuyển trạng thái |
-| Bước bù không hoạt động tạm thời | Trạng thái chờ bù được giữ, có retry và quan sát phù hợp |
-| XA nếu được chọn | Recovery và các lỗi giữa giai đoạn điều phối được kiểm tra trên tài nguyên thực |
+| Before order + outbox commit | No new partial data persisted alone |
+| After commit but before publishing | Outbox retains work to continue |
+| Published successfully, not yet marked published | Resending same event ID creates no duplicate business effect |
+| Stock committed, response or ack lost | Retry does not reserve stock a second time |
+| Insufficient stock | Clear rejection outcome; order not treated as confirmed |
+| Late or out-of-order events | State transition rules remain intact |
+| Compensating step temporarily unavailable | Compensation-pending state preserved with proper retries and observability |
+| XA if chosen | Recovery and mid-coordination failures tested on real resources |
 
-Đừng chỉ mô phỏng một exception trước mọi commit. Các lỗi sau commit hoặc sau khi dịch vụ ngoài đã tạo hiệu ứng mới là những điểm cho thấy giới hạn của rollback local.
+Do not simulate only an exception before any commit. Failures after commit or after an external service already produced effects are where local rollback limits appear.
 
-Có thể dùng fault injection trong môi trường test để dừng worker ở các mốc cụ thể, gửi lại cùng sự kiện và đối chiếu số lần thay đổi tồn thực tế.
+Use fault injection in test environments to stop workers at specific milestones, replay the same events, and reconcile actual inventory mutation counts.
 
-## 15. Quan sát trạng thái và khả năng đối chiếu
+## 15. Observing state and reconciliation capability
 
-Một quy trình liên nhiều tài nguyên cần có dữ liệu để trả lời:
+A multi-resource workflow needs data to answer:
 
-- Yêu cầu nghiệp vụ nào đang được xử lý?
-- Transaction local nào đã hoàn tất?
-- Sự kiện nào đã tạo, đã phát hoặc còn chờ?
-- Consumer nào đã xử lý event đó?
-- Bước bù có đang chờ hoặc bị lỗi không?
+- Which business request is currently in progress?
+- Which local transactions have completed?
+- Which events were created, published, or remain pending?
+- Which consumer has processed that event?
+- Is a compensating step pending or failing?
 
-Dùng correlation ID, request key, event ID và trạng thái theo aggregate để liên kết log với dữ liệu bền vững. Không dựa vào việc một lời gọi HTTP đã trả 200 để suy ra mọi bước sau đã hoàn tất.
+Use correlation IDs, request keys, event IDs, and per-aggregate states to link logs with durable data. Do not rely on an HTTP 200 response to assume all downstream steps finished.
 
-Cần có một cơ chế đối chiếu cho công việc không tiến triển theo hợp đồng, thay vì để trạng thái pending vô thời hạn mà không ai phát hiện. Ngưỡng thời gian và chính sách retry phụ thuộc yêu cầu vận hành của ứng dụng.
+Establish a reconciliation mechanism for work not progressing per contract, rather than leaving pending states unnoticed indefinitely. Timeouts and retry policies depend on the application's operational requirements.
 
-## 16. Chọn mô hình theo yêu cầu nhất quán
+## 16. Choosing a model based on consistency requirements
 
-| Nhu cầu | Hướng đánh giá |
+| Need | Evaluation direction |
 | --- | --- |
-| Nhiều bảng cùng một tài nguyên local | Transaction JDBC hoặc Spring local phù hợp |
-| Nhiều tài nguyên hỗ trợ XA, cần phối hợp nguyên tử | Đánh giá coordinator, driver, recovery và chi phí vận hành |
-| DB + message hoặc API ngoài, chấp nhận xử lý theo bước | Outbox, idempotency, trạng thái và retry |
-| Nghiệp vụ dài qua nhiều dịch vụ | Điều phối theo trạng thái, có thể cần saga và bù |
-| Tác động ngoài không thể đảo ngược | Thiết kế thời điểm thực hiện và hợp đồng khôi phục phù hợp |
+| Multiple tables on one local resource | Appropriate JDBC or local Spring transaction |
+| Multiple XA-compliant resources needing atomic coordination | Evaluate coordinator, drivers, recovery, and operational cost |
+| DB + messaging or external API, stepwise processing acceptable | Outbox, idempotency, explicit states, and retries |
+| Long-running business flow across services | State-driven coordination; possibly saga and compensation |
+| Irreversible external side effects | Design execution timing and appropriate recovery contract |
 
-Không có một annotation MyBatis nào tự loại bỏ đánh đổi giữa tính nguyên tử, tài nguyên phân tán, độ sẵn sàng và khả năng vận hành. Cần chọn hợp đồng trước, rồi cấu hình các transaction local và cơ chế điều phối để thực hiện hợp đồng đó.
+No MyBatis annotation eliminates the trade-offs among atomicity, distributed resources, availability, and operability. Choose the contract first, then configure local transactions and coordination mechanisms to implement that contract.
 
-## 17. Những điểm cần nhớ
+## 17. Key takeaways
 
-Local transaction chỉ rollback những thay đổi chưa commit thực sự tham gia phạm vi của nó. Hai DataSource, hai local transaction manager hoặc một cuộc gọi HTTP không tự trở thành một giao dịch chung.
+Local transactions roll back only uncommitted changes that truly participate in their scope. Two DataSources, two local transaction managers, or an HTTP call do not automatically become a shared transaction.
 
-Khi không dùng một cơ chế distributed transaction phù hợp, hãy mô hình hóa các bước local rõ ràng, lưu công việc cần tiếp tục bằng dữ liệu bền vững và thiết kế xử lý lặp. Outbox/inbox bảo vệ các ranh giới cụ thể; saga và tác vụ bù giải quyết các bước đã commit bằng hành động nghiệp vụ mới, thay vì giả định rollback có thể đi xuyên mọi dịch vụ.
+When not using an appropriate distributed transaction mechanism, model local steps explicitly, persist work needed to continue in durable data, and design for duplicate handling. Outbox/inbox protect specific boundaries; sagas and compensating actions resolve committed steps through new business actions rather than assuming rollback can cross every service.

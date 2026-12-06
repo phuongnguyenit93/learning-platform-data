@@ -1,16 +1,16 @@
-# Bật, tắt bộ lọc và giới hạn khi context đã có sẵn thực thể trong Hibernate ORM
+# Enabling/Disabling Filters and Limitations When the Persistence Context Already Holds Entities in Hibernate ORM
 
-## 1. Bộ lọc được bật, nhưng vì sao vẫn nhìn thấy đơn hàng đã xóa?
+## 1. The Filter Is Enabled, So Why Is the Deleted Order Still Visible?
 
-Giả sử hệ thống bán hàng sử dụng Hibernate ORM. Bảng `purchase_orders` có cột `deleted_at`; một hàng có `deleted_at IS NOT NULL` được xem là đã xóa mềm. Ứng dụng muốn:
+Suppose a sales system uses Hibernate ORM. The `purchase_orders` table has a `deleted_at` column; a row with `deleted_at IS NOT NULL` is considered soft-deleted. The application wants:
 
-- Người dùng thông thường chỉ thấy các đơn chưa xóa.
-- Nhân viên quản trị có quyền được xem cả đơn đã xóa.
-- Mọi truy vấn trong một nghiệp vụ phải được giới hạn theo `tenant_id`.
+- Regular users to see only non-deleted orders.
+- Administrators to have permission to view deleted orders as well.
+- Every query in a business operation to be scoped by `tenant_id`.
 
-Hibernate hỗ trợ **bộ lọc động** bằng `@FilterDef`, `@Filter` và `Session.enableFilter()`. Một cách triển khai sơ bộ là bật filter khi truy vấn danh sách và tắt nó khi cần chế độ quản trị.
+Hibernate supports **dynamic filters** using `@FilterDef`, `@Filter`, and `Session.enableFilter()`. A naive implementation enables the filter when querying lists and disables it when admin mode is needed.
 
-Nhưng hãy tưởng tượng chuỗi thao tác sau trong **cùng một persistence context**:
+Now imagine the following sequence of operations in the **same persistence context**:
 
 ~~~java
 PurchaseOrder order = entityManager.find(
@@ -24,76 +24,76 @@ PurchaseOrder again = entityManager.find(
     PurchaseOrder.class, 101L);
 ~~~
 
-Nếu `order` đã managed, lệnh `find()` thứ hai có thể trả lại **chính instance đang có trong first-level cache**, bất kể filter vừa được bật. Không có SQL mới để filter can thiệp.
+If `order` is already managed, the second `find()` call can return **the exact same instance already sitting in the first-level cache**, regardless of the filter just enabled. No new SQL runs for the filter to intercept.
 
-Một tình huống khác:
+Another scenario:
 
 ~~~java
 List<OrderItem> items = order.getItems();
-items.size(); // Collection đã được khởi tạo.
+items.size(); // Collection has already been initialized.
 
 session.enableFilter("activeItems");
 
-items.size(); // Vẫn là collection đã khởi tạo trước đó.
+items.size(); // Still the previously initialized collection.
 ~~~
 
-Filter mới không tự áp dụng lại lên những phần tử đã nằm trong collection.
+The newly enabled filter is not automatically reapplied to elements already inside the collection.
 
-**Đây là chủ đề chính của bài:** Hibernate Filter tác động đến **SQL/load plan khi ORM quyết định tải dữ liệu**; nó không phải cơ chế chuyển đổi ngay lập tức toàn bộ object graph đã tồn tại trong một `EntityManager` hay `Session`.
+**This is the central theme of this lesson:** a Hibernate Filter affects the **SQL/load plan when the ORM decides to fetch data**; it is not a mechanism that immediately transforms the entire object graph already living in an `EntityManager` or `Session`.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Khai báo và sử dụng Hibernate `@FilterDef`, `@Filter`, `enableFilter()`, `disableFilter()`.
-2. Phân biệt điều kiện filter động với soft-delete restriction cố định.
-3. Hiểu filter có phạm vi **Session**, trong khi entity managed có phạm vi **persistence context**.
-4. Giải thích vì sao entity và collection đã tải trước khi bật filter không tự được lọc lại.
-5. Nhận biết những giới hạn của load-by-key, `find()`, `getReference()` và association to-one.
-6. Thiết kế ranh giới bật/tắt filter trong service Spring `@Transactional`, tránh rò rỉ filter giữa các nghiệp vụ.
-7. Không dùng Hibernate Filter làm lớp bảo mật duy nhất trong hệ thống đa tenant.
-8. Nhận ra các thao tác native SQL, bulk DML, cache hoặc external writer không tự tuân theo mọi filter.
-9. Viết integration tests kiểm chứng cả dữ liệu đã managed và dữ liệu chưa tải.
-10. Chọn đúng giải pháp giữa filter, `@SQLRestriction`, `@SoftDelete`, điều kiện repository và row-level security.
+1. Declare and use Hibernate `@FilterDef`, `@Filter`, `enableFilter()`, and `disableFilter()`.
+2. Distinguish dynamic filter conditions from fixed soft-delete restrictions.
+3. Understand that filters are **Session-scoped**, whereas managed entities are **persistence-context-scoped**.
+4. Explain why entities and collections loaded before enabling a filter are not automatically refiltered.
+5. Recognize the limitations of load-by-key, `find()`, `getReference()`, and to-one associations.
+6. Design filter enable/disable boundaries inside Spring `@Transactional` services without leaking filters across business operations.
+7. Avoid relying on Hibernate Filter as the sole security layer in a multi-tenant system.
+8. Identify that native SQL, bulk DML, caches, and external writers do not automatically obey every filter.
+9. Write integration tests verifying both already-managed and unloaded data.
+10. Choose the right mechanism among filters, `@SQLRestriction`, `@SoftDelete`, repository conditions, and row-level security.
 
-Ví dụ dùng Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA và PostgreSQL. Hibernate Filter là API **đặc thù Hibernate**, không phải một tính năng portable của toàn bộ Jakarta Persistence. Một số tùy chọn, đặc biệt liên quan đến tải theo khóa và soft delete, thay đổi theo phiên bản Hibernate; cần kiểm thử trên phiên bản thực tế.
+Examples use Java 17+, Jakarta Persistence, Hibernate ORM 6.x, Spring Data JPA, and PostgreSQL. Hibernate Filter is a **Hibernate-specific** API, not a portable feature across all Jakarta Persistence providers. Several options, especially around load-by-key and soft delete, vary by Hibernate version; verify them against your actual runtime version.
 
-## 2. Phân biệt các lớp chịu trách nhiệm lọc dữ liệu
+## 2. Distinguishing the Layers Responsible for Filtering Data
 
-Trước khi viết annotation, cần xác định lớp nào đang kiểm soát tập dữ liệu.
+Before writing annotations, identify which layer controls the dataset.
 
-| Cơ chế | Phạm vi | Có thay đổi động? | Tự loại instance đã managed khỏi L1? |
+| Mechanism | Scope | Dynamically changeable? | Automatically evicts managed instances from L1? |
 |---|---|---|---|
-| `WHERE` trong HQL/JPQL | Một truy vấn cụ thể | Có, qua parameter/query builder | Không |
-| Hibernate `@Filter` | Các thao tác load/query phù hợp trong Session đang bật filter | Có | Không |
-| `@SQLRestriction` | Restriction mapping tĩnh do Hibernate áp dụng ở các load path được hỗ trợ | Không bật/tắt bằng Session | Không |
-| Hibernate `@SoftDelete` | Soft-delete semantics theo mapping, ở phiên bản hỗ trợ | Không phải công tắc filter tùy ý | Không |
-| Persistence context/L1 cache | Một EntityManager/Session | Managed instances tồn tại đến detach/clear/close | Là nơi giữ instance |
-| Second-level cache | SessionFactory/provider/cache region | Phụ thuộc cache configuration | Không thay đổi L1 đã có |
-| PostgreSQL row-level security | Database session/role/policy | Theo database policy/context | Không tự tái kiểm tra trên L1 hit |
-| Application authorization | Service/API/business boundary | Theo principal, tenant, quyền | Phải được kiểm tra độc lập |
+| `WHERE` in HQL/JPQL | One specific query | Yes, via parameters/query builder | No |
+| Hibernate `@Filter` | Applicable load/query operations in a Session with filter enabled | Yes | No |
+| `@SQLRestriction` | Static mapping restriction applied by Hibernate on supported load paths | Cannot toggle via Session | No |
+| Hibernate `@SoftDelete` | Mapping-level soft-delete semantics in supported versions | Not an arbitrary toggle switch | No |
+| Persistence context/L1 cache | One EntityManager/Session | Managed instances remain until detach/clear/close | Holds the instances |
+| Second-level cache | SessionFactory/provider/cache region | Depends on cache configuration | Does not alter existing L1 |
+| PostgreSQL row-level security | Database session/role/policy | Per database policy/context | Does not recheck on L1 hits |
+| Application authorization | Service/API/business boundary | Per principal, tenant, permissions | Must be checked independently |
 
-Một filter không biến thành điều kiện bảo mật có hiệu lực trên mọi đường đọc Java. Nếu entity đã nằm trong context, nhiều thao tác chỉ tra cứu identity map. Nếu ứng dụng dùng native SQL, filter Hibernate không mặc nhiên sửa câu SQL ấy. Nếu dữ liệu được trả từ một cache application riêng, filter ORM cũng không kiểm soát việc đọc cache đó.
+A filter does not become an effective security condition on every Java read path. If an entity is already in the context, many operations simply consult the identity map. If the application runs native SQL, a Hibernate filter does not automatically rewrite that SQL. If data comes from a separate application cache, the ORM filter does not control reads from that cache either.
 
-### 2.1. Luồng đọc theo ID
+### 2.1. ID Lookup Flow
 
 ~~~mermaid
 flowchart TD
-    A[entityManager.find ID] --> B{Entity đã managed trong L1?}
-    B -->|Có| C[Trả lại instance managed]
-    B -->|Không| D[ORM quyết định cách load]
-    D --> E{Load path có áp dụng filter đang bật?}
-    E -->|Có| F[SQL với predicate filter]
-    E -->|Không| G[SQL không chứa predicate đó]
-    F --> H[Hydrate hoặc trả null theo kết quả]
+    A[entityManager.find ID] --> B{Is entity already managed in L1?}
+    B -->|Yes| C[Return managed instance]
+    B -->|No| D[ORM decides how to load]
+    D --> E{Does load path apply enabled filter?}
+    E -->|Yes| F[SQL with filter predicate]
+    E -->|No| G[SQL without that predicate]
+    F --> H[Hydrate or return null based on result]
     G --> H
 ~~~
 
-Nhánh từ L1 tới managed object **không chạy qua SQL**. Vì vậy không thể bảo đảm `enableFilter()` làm một object đã managed “biến mất”.
+The branch from L1 to a managed object **does not go through SQL**. Thus `enableFilter()` cannot be guaranteed to make an already-managed object "disappear".
 
-### 2.2. Luồng truy vấn danh sách
+### 2.2. List Query Flow
 
-Một HQL:
+An HQL query:
 
 ~~~hql
 select o
@@ -101,13 +101,13 @@ from PurchaseOrder o
 order by o.createdAt desc
 ~~~
 
-khi filter phù hợp đang bật, Hibernate có thể thêm predicate tenant/soft-delete vào SQL sinh ra. Tuy nhiên nếu một hàng trả về trỏ tới entity có cùng khóa đã managed trong context, Hibernate thường tái sử dụng instance đang managed thay vì tạo một object mới và thay toàn bộ state.
+when the corresponding filter is enabled, allows Hibernate to add the tenant/soft-delete predicate to the generated SQL. However, if a returned row corresponds to an entity with the same key already managed in the context, Hibernate typically reuses the managed instance instead of creating a new object and overwriting all state.
 
-**Lọc tập khóa từ database** và **state của object đã managed** là hai vấn đề tách biệt.
+**Filtering keys from the database** and **the state of already-managed objects** are two separate concerns.
 
-## 3. Mô hình dữ liệu cho ví dụ
+## 3. Data Model for the Examples
 
-Giả sử schema PostgreSQL:
+Suppose the PostgreSQL schema is:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -142,18 +142,18 @@ ON order_items(order_id)
 WHERE deleted_at IS NULL;
 ~~~
 
-Một tập dữ liệu minh họa:
+An illustrative dataset:
 
-| ID đơn | Tenant | Trạng thái xóa | Ý nghĩa |
+| Order ID | Tenant | Deletion status | Meaning |
 |---:|---:|---|---|
-| 101 | 7 | `NULL` | Đang hoạt động của tenant 7 |
-| 102 | 7 | `2026-01-10...` | Đã xóa mềm của tenant 7 |
-| 103 | 8 | `NULL` | Đang hoạt động của tenant 8 |
-| 104 | 8 | `2026-02-01...` | Đã xóa mềm của tenant 8 |
+| 101 | 7 | `NULL` | Active order of tenant 7 |
+| 102 | 7 | `2026-01-10...` | Soft-deleted order of tenant 7 |
+| 103 | 8 | `NULL` | Active order of tenant 8 |
+| 104 | 8 | `2026-02-01...` | Soft-deleted order of tenant 8 |
 
-Khi filter “tenant 7 và chưa xóa” được bật, một query danh sách phù hợp chỉ nên nhận ID 101. Khi filter đó bị tắt, kết quả phụ thuộc các điều kiện khác trong HQL và quyền ứng dụng; **tắt filter không tương đương tự động được phép đọc toàn bộ tenant**.
+When the "tenant 7 and not deleted" filter is enabled, a compatible list query should only receive ID 101. When that filter is disabled, the result depends on other HQL conditions and application permissions; **disabling a filter does not equal automatic authorization to read all tenants**.
 
-### 3.1. Entity tối giản
+### 3.1. Minimal Entities
 
 ~~~java
 import jakarta.persistence.*;
@@ -222,11 +222,11 @@ public class OrderItem {
 }
 ~~~
 
-Các public classes thực tế cần nằm ở source file riêng và bổ sung constructors/domain methods phù hợp. Code chưa bật filter; phần sau sẽ thêm metadata Hibernate có chủ đích.
+Actual public classes should reside in separate source files with appropriate constructors/domain methods. The code does not enable any filter yet; the following sections add Hibernate metadata intentionally.
 
-## 4. Khai báo một filter động với @FilterDef và @Filter
+## 4. Declaring a Dynamic Filter with `@FilterDef` and `@Filter`
 
-Hibernate hỗ trợ định nghĩa tên filter và các parameter:
+Hibernate supports defining filter names and parameters:
 
 ~~~java
 import org.hibernate.annotations.Filter;
@@ -249,27 +249,27 @@ import org.hibernate.annotations.ParamDef;
 public class PurchaseOrder {
     @Id
     private Long id;
-    // Những trường persistent khác.
+    // Other persistent fields.
 }
 ~~~
 
-Đây là phiên bản rút gọn để minh họa **annotation bổ sung vào entity PurchaseOrder đã có**, không phải yêu cầu tạo hai entity cùng tên trong project.
+This is an abbreviated version illustrating **annotations added to the existing `PurchaseOrder` entity**, not a requirement to create two identically named entities in the project.
 
-### 4.1. Vai trò của @FilterDef
+### 4.1. Role of `@FilterDef`
 
-`@FilterDef` công bố:
+`@FilterDef` declares:
 
-- **name**: tên filter, ví dụ `visibleOrders`.
-- **parameters**: tham số có kiểu, ở đây `tenantId` là `Long`.
-- Có thể có các tùy chọn/default condition/auto-enable khác theo phiên bản Hibernate.
+- **name**: the filter name, e.g., `visibleOrders`.
+- **parameters**: typed parameters, here `tenantId` as `Long`.
+- Additional options/default conditions/auto-enable settings depending on the Hibernate version.
 
-Filter definition thường nằm trong metadata của persistence unit/SessionFactory. Nó không tự bảo đảm filter đang bật ở mọi Session.
+Filter definitions reside in the persistence unit/SessionFactory metadata. Defining one does not automatically keep the filter enabled in every Session.
 
-### 4.2. Vai trò của @Filter
+### 4.2. Role of `@Filter`
 
-`@Filter` gắn điều kiện SQL với entity hoặc association. Điều kiện `tenant_id = :tenantId and deleted_at is null` dùng **tên cột vật lý trong database**, không phải Java property `tenantId` hoặc `deletedAt`.
+`@Filter` attaches a SQL condition to an entity or association. The condition `tenant_id = :tenantId and deleted_at is null` uses **physical database column names**, not the Java properties `tenantId` or `deletedAt`.
 
-Khi Hibernate tạo SQL cho một load path có hỗ trợ filter và filter đó đang bật, nó có thể ghép điều kiện tương ứng vào SQL:
+When Hibernate builds SQL for a load path supporting filters and that filter is enabled, it can append the corresponding condition to the SQL:
 
 ~~~sql
 SELECT o.*
@@ -279,36 +279,36 @@ WHERE o.tenant_id = ?
 ORDER BY o.created_at DESC;
 ~~~
 
-SQL thực có thể sử dụng alias, join và cú pháp khác; đây là minh họa ngữ nghĩa.
+Actual SQL may use aliases, joins, and different syntax; this illustrates the semantics.
 
-### 4.3. Định nghĩa filter không đồng nghĩa bật filter
+### 4.3. Defining a Filter Does Not Mean Enabling It
 
-Mặc định, filter động thông thường cần được bật trên `Session`. Chỉ viết:
+By default, normal dynamic filters must be enabled on the `Session`. Writing only:
 
 ~~~java
 @Filter(name = "visibleOrders", condition = "...")
 ~~~
 
-không đủ để bảo đảm mọi truy vấn tự áp dụng nó. Một số Hibernate version có tùy chọn auto-enabled, nhưng bạn phải xác định chính xác cấu hình và cơ chế set parameter; không được đoán rằng ứng dụng tự nhận tenant ID từ Spring Security.
+is not enough to guarantee every query automatically applies it. Some Hibernate versions offer auto-enabled options, but you must explicitly configure them and their parameter resolution mechanism; never assume the application automatically infers the tenant ID from Spring Security.
 
-### 4.4. Tránh trộn hai mục đích nếu cần bật/tắt riêng
+### 4.4. Avoid Mixing Two Purposes If They Must Be Toggled Separately
 
-Nếu filter vừa kiểm tra tenant vừa loại soft-delete:
+If one filter checks both tenant and soft delete:
 
 ~~~sql
 tenant_id = :tenantId AND deleted_at IS NULL
 ~~~
 
-thì tắt nó để xem đơn đã xóa **cũng tắt điều kiện tenant**. Đây là rủi ro lớn. Thiết kế tốt hơn thường là:
+then disabling it to view deleted orders **also disables the tenant condition**. That is a major risk. A better design is usually:
 
-- Ràng buộc tenant không được bỏ qua một cách tùy tiện.
-- Điều kiện soft-delete có thể được bật/tắt theo quyền và use case.
+- Tenant constraints must never be casually bypassed.
+- Soft-delete conditions can be enabled/disabled by permission and use case.
 
-Ví dụ tách hai filter có tên rõ ở phần tiếp theo.
+The next section shows separating this into two clearly named filters.
 
-## 5. Tách filter tenant và filter xóa mềm
+## 5. Separating the Tenant Filter and Soft-Delete Filter
 
-Metadata minh họa:
+Illustrative metadata:
 
 ~~~java
 @Entity
@@ -332,42 +332,42 @@ Metadata minh họa:
 public class PurchaseOrder {
     @Id
     private Long id;
-    // Các mapping fields khác.
+    // Other mapped fields.
 }
 ~~~
 
-Các `@FilterDef` là repeatable ở các phiên bản hỗ trợ; nếu project/phiên bản yêu cầu container annotation, dùng dạng metadata tương ứng. Ý chính không đổi: **tenantScope** và **activeOrders** là hai điều kiện có thể được quản lý riêng.
+`@FilterDef` annotations are repeatable in supported versions; if a project/version requires a container annotation, use the corresponding metadata form. The main point remains: **tenantScope** and **activeOrders** are two independently manageable conditions.
 
-Khi cả hai được bật trong một Session, các điều kiện áp dụng cùng nhau (về bản chất là giao của hai tập):
+When both are enabled in a Session, the conditions apply together (effectively the intersection of both sets):
 
 ~~~sql
 WHERE tenant_id = ?
   AND deleted_at IS NULL
 ~~~
 
-Khi chỉ tắt `activeOrders` mà vẫn giữ `tenantScope`, một query phù hợp có thể trả cả đơn đang hoạt động và đã xóa của tenant hiện tại.
+When only `activeOrders` is disabled while keeping `tenantScope`, an applicable query can return both active and deleted orders for the current tenant.
 
-### 5.1. Bảng các chế độ
+### 5.1. Mode Matrix
 
-| tenantScope | activeOrders | Kết quả mong muốn trên truy vấn phù hợp | Cần quyền? |
+| tenantScope | activeOrders | Expected result on applicable queries | Permission needed? |
 |---|---|---|---|
-| Bật tenant 7 | Bật | Chỉ đơn đang hoạt động tenant 7 | Quyền đọc bình thường |
-| Bật tenant 7 | Tắt | Cả đơn đã xóa của tenant 7 | Quyền xem deleted |
-| Bật tenant 8 | Bật | Chỉ đơn đang hoạt động tenant 8 | Quyền tenant 8 |
-| Tắt | Bật | Đơn đang hoạt động của nhiều tenant | Chỉ dành cho workflow đặc biệt đã kiểm soát |
-| Tắt | Tắt | Toàn bộ các đơn mà query có thể thấy | **Không cho phép chỉ vì đã tắt filter** |
+| Enabled tenant 7 | Enabled | Only active orders of tenant 7 | Normal read permission |
+| Enabled tenant 7 | Disabled | Including deleted orders of tenant 7 | View-deleted permission |
+| Enabled tenant 8 | Enabled | Only active orders of tenant 8 | Tenant 8 permission |
+| Disabled | Enabled | Active orders across tenants | Only for controlled special workflows |
+| Disabled | Disabled | All orders the query can see | **Never allow solely because filters were disabled** |
 
-Trong ứng dụng nhiều tenant, việc một Session có thể tắt tenantScope là khả năng kỹ thuật, **không phải chính sách phân quyền**. Phải đặt authorization trong tầng tin cậy hoặc DB policy.
+In a multi-tenant application, the fact that a Session can disable `tenantScope` is a technical capability, **not an authorization policy**. Authorization must live in a trusted layer or DB policy.
 
-### 5.2. Các filter không tự áp dụng lên mọi association
+### 5.2. Filters Do Not Automatically Propagate to All Associations
 
-Entity `PurchaseOrder` có `@Filter` không nhất thiết làm mọi truy vấn độc lập trên `OrderItem` tự động tuân theo cùng tenant restriction. Với child entity, query trực tiếp hoặc association-specific load phải được thiết kế rõ.
+Having `@Filter` on `PurchaseOrder` does not necessarily make independent queries on `OrderItem` inherit the same tenant restriction. For child entities, direct queries or association-specific loads must be designed explicitly.
 
-Ví dụ một repository `OrderItemRepository.findAll()` có thể tạo SQL trên `order_items` mà không đi qua query Order. Vì vậy filter ở parent **không thay thế** filter/query policy trên các entity child cần bảo vệ.
+For example, `OrderItemRepository.findAll()` can generate SQL against `order_items` without going through an Order query. Therefore, a filter on the parent **does not replace** filters/query policies on child entities that need protection.
 
-## 6. Bật, đặt tham số và tắt filter bằng Session
+## 6. Enabling, Parameterizing, and Disabling Filters via Session
 
-API đặc trưng của Hibernate:
+Hibernate-specific API:
 
 ~~~java
 import org.hibernate.Filter;
@@ -380,66 +380,66 @@ tenantFilter.setParameter("tenantId", trustedTenantId);
 
 session.enableFilter("activeOrders");
 
-// Thực hiện các query chịu ảnh hưởng của filter.
+// Execute queries affected by the filters.
 
 session.disableFilter("activeOrders");
 session.disableFilter("tenantScope");
 ~~~
 
-### 6.1. Session, không phải SessionFactory
+### 6.1. Session, Not SessionFactory
 
-`SessionFactory` là factory chia sẻ giữa các requests. `Session` là persistence context riêng cho một đơn vị làm việc. **Enabled filter state thuộc Session**, không phải biến toàn cục được bật cho mọi request.
+`SessionFactory` is shared across requests. `Session` is a persistence context dedicated to a unit of work. **Enabled filter state belongs to the Session**, not a global flag toggled across all requests.
 
-Điều này tốt cho việc ràng buộc theo tenant/request, nhưng cũng có nghĩa bạn phải quản lý scope đúng: cùng một Session có thể phục vụ nhiều thao tác theo lifecycle Spring/OSIV và filter state có thể tồn tại lâu hơn một method nếu không tắt.
+This works well for per-tenant/request scoping, but also means you must manage scope carefully: the same Session can serve multiple operations under Spring/OSIV lifecycles, and filter state can outlive a single method if left enabled.
 
-### 6.2. Luôn đặt parameter trước khi chạy query
+### 6.2. Always Set Parameters Before Running Queries
 
 ~~~java
 Filter f = session.enableFilter("tenantScope");
 f.setParameter("tenantId", trustedTenantId);
 ~~~
 
-Không mở query trước khi đã cung cấp các parameter bắt buộc rồi trông đợi Hibernate suy luận tenant. Nếu filter thiếu parameter, provider có thể báo lỗi khi thực thi query.
+Do not run a query before supplying required parameters expecting Hibernate to infer the tenant. If a filter is missing a parameter, the provider may fail when executing the query.
 
-`trustedTenantId` phải lấy từ ngữ cảnh bảo mật được xác minh; không lấy nguyên từ query parameter `?tenantId=...` rồi coi client có quyền chọn tenant.
+`trustedTenantId` must come from a verified security context; never take a raw `?tenantId=...` query parameter and let the client pick any tenant.
 
-### 6.3. Parameter binding thay vì nối chuỗi SQL
+### 6.3. Parameter Binding Instead of SQL String Concatenation
 
-Nên:
+Prefer:
 
 ~~~java
 session.enableFilter("tenantScope")
     .setParameter("tenantId", trustedTenantId);
 ~~~
 
-Không nên tạo condition string từ dữ liệu người dùng:
+Avoid building condition strings from user input:
 
 ~~~java
 String condition = "tenant_id = " + rawClientTenantId;
-// Không dùng chuỗi do client kiểm soát làm điều kiện SQL.
+// Never use client-controlled strings as SQL conditions.
 ~~~
 
-Điều kiện của `@Filter` là metadata tĩnh do developer định nghĩa; giá trị động được bind qua Filter API. Với danh sách tham số, Hibernate có `setParameterList()` trong các use case/phiên bản hỗ trợ, nhưng vẫn cần giới hạn kích thước, kiểu và tránh danh sách rỗng có semantics khó hiểu.
+`@Filter`'s condition is static developer-defined metadata; dynamic values are bound via the Filter API. For parameter lists, Hibernate offers `setParameterList()` in supported use cases/versions, though you must still validate list size, types, and handle empty lists whose semantics can be subtle.
 
-### 6.4. disableFilter ảnh hưởng các lần tải về sau
+### 6.4. `disableFilter` Affects Subsequent Loads
 
 ~~~java
 session.disableFilter("activeOrders");
 ~~~
 
-Lệnh này không tự:
+This call does not automatically:
 
-- Xóa những entity đã managed.
-- Làm một collection initialized tải lại.
-- Refresh thuộc tính entity đang có.
-- Commit transaction.
-- Phục hồi một snapshot dữ liệu cũ.
+- Remove already-managed entities.
+- Reload an already-initialized collection.
+- Refresh properties on existing entities.
+- Commit the transaction.
+- Restore an older data snapshot.
 
-Nó thay đổi **cấu hình filter cho các thao tác load/query phù hợp tiếp theo** trong Session.
+It changes **the filter configuration for subsequent applicable load/query operations** in that Session.
 
-## 7. Phạm vi filter trong Spring @Transactional
+## 7. Filter Scope in Spring `@Transactional`
 
-Trong ứng dụng Spring Data JPA, EntityManager thường được Spring gắn với transaction hiện tại. Có thể dùng một service chuyên trách:
+In a Spring Data JPA application, the EntityManager is typically bound by Spring to the current transaction. A dedicated service can be used:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -476,25 +476,25 @@ public class VisibleOrderReader {
 }
 ~~~
 
-Code trên minh họa lifecycle bật → query → tắt. Trong project thật, **không trả entity có lazy associations trực tiếp tới web serializer**; nên map DTO trong transaction trước khi tắt filter/đóng context và kiểm soát association nào cần load.
+The code above illustrates the enable → query → disable lifecycle. In a real project, **do not return entities with lazy associations directly to a web serializer**; map to DTOs inside the transaction before disabling filters/closing the context and control which associations get loaded.
 
-### 7.1. try/finally quan trọng
+### 7.1. `try/finally` Matters
 
-Nếu query ném exception mà code không tắt filter, một Session sống tiếp có thể mang filter của nghiệp vụ trước:
+If a query throws an exception and code fails to disable the filter, a Session that remains alive could carry the previous operation's filter:
 
 ~~~text
-Lượt 1: bật tenant 7
-  -> query lỗi
-  -> quên disableFilter
-Lượt 2: thao tác khác dùng cùng Session
-  -> vẫn còn tenant 7, kết quả sai hoặc thiếu
+Call 1: enable tenant 7
+  -> query fails
+  -> forgot disableFilter
+Call 2: another operation reuses same Session
+  -> tenant 7 still active, producing wrong or missing results
 ~~~
 
-`try/finally` giúp khôi phục state ngay cả khi query lỗi. Tuy nhiên nếu một transaction đã thất bại, không nên cố tiếp tục sử dụng EntityManager như chưa có lỗi; để transaction boundary rollback đúng.
+`try/finally` restores state even when a query fails. However, once a transaction has failed, you should not try to keep using the EntityManager as if nothing happened; let the transaction boundary roll back properly.
 
-### 7.2. Không tắt filter sớm khi còn lazy access
+### 7.2. Do Not Disable Filters Too Early While Lazy Access Remains
 
-Sai về timing:
+Wrong timing:
 
 ~~~java
 List<PurchaseOrder> orders;
@@ -506,13 +506,13 @@ try {
 }
 
 for (PurchaseOrder o : orders) {
-    o.getItems().size(); // Lazy load sau khi filter bị tắt.
+    o.getItems().size(); // Lazy load after the filter was disabled.
 }
 ~~~
 
-Nếu `items` có filter riêng cần giữ và chưa được initialized, lazy load xảy ra **sau khi disableFilter** có thể nạp dữ liệu ngoài tập mong muốn.
+If `items` has its own filter to preserve and is not yet initialized, lazy loading occurring **after `disableFilter`** can fetch excluded data.
 
-Nên thực hiện toàn bộ việc load cần thiết và map DTO **trong phạm vi đã bật filter**:
+Perform all needed loading and DTO mapping **within the scope where filters are enabled**:
 
 ~~~java
 session.enableFilter("activeItems");
@@ -531,26 +531,26 @@ try {
 }
 ~~~
 
-Đoạn này vẫn có thể tạo N+1 nếu thiếu fetch plan; để sản xuất cần tối ưu query/batch. Ý chính là **thời điểm khởi tạo lazy association phải nằm trong filter scope** nếu bạn muốn filter tham gia vào query load của association đó.
+This snippet can still produce N+1 queries without a fetch plan; production code should optimize queries/batching. The key point is that **lazy association initialization must happen inside the filter scope** if you want the filter to apply to that association's load query.
 
-### 7.3. Không bật tắt trong controller rồi hy vọng service dùng cùng Session
+### 7.3. Do Not Toggle Filters in a Controller Hoping Services Share the Same Session
 
-Một controller có thể gọi nhiều service có transaction propagation khác nhau. Nếu bật filter ở controller, chưa chắc đó là cùng Hibernate Session với query trong service, nhất là khi outer transaction chưa bắt đầu hoặc có `REQUIRES_NEW`.
+A controller can call multiple services with different transaction propagations. Enabling a filter in a controller does not guarantee it touches the same Hibernate Session used by queries in the service, especially if no outer transaction has started or if `REQUIRES_NEW` is used.
 
-Đặt cấu hình filter trong transaction-boundary/service **nơi query được thực thi**, và kiểm thử đúng Session được sử dụng. Nếu cần policy áp dụng cho mọi repository query, thiết kế một cơ chế scope chung có kiểm soát thay vì dựa vào thứ tự gọi controller.
+Configure filters inside the transaction-boundary/service **where queries actually execute**, and test that the right Session is targeted. If a policy must apply across all repository queries, design a controlled shared scoping mechanism rather than relying on controller call order.
 
-## 8. First-level cache: điểm quan trọng nhất của bài
+## 8. First-Level Cache: The Most Important Point in This Lesson
 
-Persistence context của Hibernate có **identity map**. Khi entity với cùng entity type và identifier đã managed, Hibernate thường trả lại cùng Java object cho các lần truy cập tương ứng trong cùng context.
+Hibernate's persistence context has an **identity map**. When an entity with the same entity type and identifier is already managed, Hibernate usually returns the exact same Java object on subsequent accesses within the same context.
 
-Ví dụ:
+Example:
 
 ~~~java
 PurchaseOrder first = entityManager.find(
     PurchaseOrder.class, 102L);
 
-// Giả sử first được load khi chưa bật activeOrders,
-// và đơn #102 có deleted_at != NULL.
+// Suppose first was loaded while activeOrders was off,
+// and order #102 has deleted_at != NULL.
 
 Session session = entityManager.unwrap(Session.class);
 session.enableFilter("activeOrders");
@@ -558,39 +558,39 @@ session.enableFilter("activeOrders");
 PurchaseOrder second = entityManager.find(
     PurchaseOrder.class, 102L);
 
-assert first == second; // Cùng managed instance nếu first còn trong context.
+assert first == second; // Same managed instance if first is still in context.
 ~~~
 
-Nếu đối tượng đã managed, không nhất thiết có SELECT mới. Filter chưa có cơ hội loại bỏ nó khỏi identity map.
+Because the object is already managed, there may be no new SELECT. The filter never gets a chance to exclude it from the identity map.
 
-### 8.1. Filter không sửa tập entity đang managed
+### 8.1. Filters Do Not Modify the Set of Already-Managed Entities
 
-Một số người nghĩ:
+Some people think:
 
 ~~~text
-Session bật activeOrders
-  -> Hibernate duyệt tất cả managed entities
-  -> Loại bỏ những entity có deleted_at != NULL
+Session enables activeOrders
+  -> Hibernate scans all managed entities
+  -> Evicts any entity with deleted_at != NULL
 ~~~
 
-**Hibernate không thực hiện bước này như hệ quả của enableFilter.**
+**Hibernate does not perform this step as a consequence of `enableFilter`.**
 
-L1 là cơ chế quản lý identity/dirty checking; filter được dùng khi sinh truy vấn hoặc tải association theo path hỗ trợ. Tự động detach mọi object không khớp filter sẽ ảnh hưởng state changes, cascade và references đang tồn tại, vì thế không thể coi filter như “dọn lại persistence context”.
+L1 is an identity/dirty-checking mechanism; filters are applied when generating queries or loading associations via supported paths. Automatically detaching every object failing a filter would break pending state changes, cascades, and existing Java references, so filters cannot be treated as "re-scrubbing the persistence context".
 
-### 8.2. Query trả ID đã managed vẫn dùng instance managed
+### 8.2. Queries Returning Already-Managed IDs Still Reuse Managed Instances
 
-Giả sử:
+Suppose:
 
-1. Session đã load Order 101.
-2. Một transaction khác update một số cột của Order 101.
-3. Session hiện tại chạy query có filter và SQL trả ID 101.
-4. Hibernate có thể trả instance Order 101 đang managed với state cũ.
+1. The Session already loaded Order 101.
+2. Another transaction updates some columns of Order 101.
+3. The current Session runs a filtered query whose SQL returns ID 101.
+4. Hibernate can return the managed Order 101 instance with its older state.
 
-Do vậy filter quyết định **hàng SQL nào phù hợp**, không có nghĩa mọi thuộc tính của entity đang managed luôn mới nhất từ DB.
+Thus, a filter determines **which SQL rows match**, not that every field of an already-managed entity is always fresh from the DB.
 
-### 8.3. Query HQL khác truy cập theo ID
+### 8.3. HQL Queries Differ from Lookup by ID
 
-Một HQL:
+An HQL query:
 
 ~~~hql
 select o
@@ -598,17 +598,17 @@ from PurchaseOrder o
 where o.id = :id
 ~~~
 
-về hình dạng có thể phát SELECT áp dụng `@Filter` đang bật. Còn:
+by shape can emit a SELECT applying enabled `@Filter` predicates. By contrast:
 
 ~~~java
 entityManager.find(PurchaseOrder.class, id);
 ~~~
 
-có đường load-by-key và first-level cache riêng. **Không giả định hai API luôn có cùng hành vi filter.** Đây là điểm quan trọng với yêu cầu giới hạn tenant hoặc soft-delete.
+has its own load-by-key and first-level cache path. **Never assume both APIs always share identical filter behavior.** This is critical for tenant scoping and soft-delete requirements.
 
-## 9. Ví dụ thời gian: bật filter sau khi đã tải thực thể
+## 9. Timeline Example: Enabling a Filter After Loading an Entity
 
-Giả sử Order 102 đã bị xóa mềm:
+Suppose Order 102 was soft-deleted:
 
 ~~~sql
 UPDATE purchase_orders
@@ -616,62 +616,62 @@ SET deleted_at = CURRENT_TIMESTAMP
 WHERE id = 102;
 ~~~
 
-Test transaction/persistence context:
+Test transaction/persistence context timeline:
 
 ~~~text
-T0  Session S mới, activeOrders đang tắt
-T1  S.find(Order, 102) -> Order 102 được managed
+T0  New Session S, activeOrders disabled
+T1  S.find(Order, 102) -> Order 102 becomes managed
 T2  S.enableFilter("activeOrders")
-T3  S.find(Order, 102) -> có thể trả lại Order 102 ở L1
-T4  S chạy HQL list với filter -> SQL có deleted_at IS NULL
-T5  HQL list không bao gồm Order 102 nếu DB state đã deleted
-T6  S vẫn có managed Order 102 trong L1
+T3  S.find(Order, 102) -> can still return Order 102 from L1
+T4  S runs HQL list with filter -> SQL includes deleted_at IS NULL
+T5  HQL list excludes Order 102 if DB state is deleted
+T6  S still holds managed Order 102 in L1
 ~~~
 
-Hai quan sát T3 và T5 có thể xảy ra **trong cùng Session**:
+Both observations T3 and T5 can happen **within the same Session**:
 
-- `find(102)` trả entity đã managed.
-- Query danh sách theo filter không trả row đã xóa.
+- `find(102)` returns the already-managed entity.
+- The filtered list query omits the deleted row.
 
-Điều này không có nghĩa Hibernate tự mâu thuẫn về SQL; nó phản ánh hai đường truy cập có semantics khác nhau.
+This does not mean Hibernate is contradicting its own SQL; it reflects two access paths with different semantics.
 
-### 9.1. Khi filter bị tắt sau một query
+### 9.1. When a Filter Is Disabled After a Query
 
 ~~~text
-T0  Session S bật activeOrders
-T1  Query list trả Orders 101, 103
-T2  S tắt activeOrders
-T3  Query list không filter có thể thêm Order 102
-T4  Những Orders đã managed từ T1 vẫn managed
+T0  Session S enables activeOrders
+T1  List query returns Orders 101, 103
+T2  S disables activeOrders
+T3  Unfiltered list query can now include Order 102
+T4  Orders already managed from T1 remain managed
 ~~~
 
-Tắt filter làm mở rộng kết quả của các truy vấn phù hợp về sau, **không tạo lại entity mới cho những khóa đã nằm trong L1**.
+Disabling a filter widens the results of subsequent applicable queries; **it does not recreate new entities for keys already in L1**.
 
-### 9.2. Không dùng cùng Session để đo độ an toàn của hai chế độ
+### 9.2. Do Not Use the Same Session to Measure the Safety of Two Modes
 
-Nếu một test đọc admin mode, sau đó bật user filter rồi kiểm tra `em.find()`, test dễ bị L1 che sự thật. Test điều kiện filter phải có các case **context mới** và **context đã chứa entity**, thay vì chỉ so sánh một danh sách trong một transaction.
+If a test reads in admin mode, then enables a user filter and checks `em.find()`, L1 can easily mask reality. Filter tests must cover both **fresh contexts** and **contexts already holding entities**, rather than comparing one list inside a single transaction.
 
-## 10. Collection đã khởi tạo không được lọc lại
+## 10. Already-Initialized Collections Are Not Refiltered
 
-Quan hệ to-many còn dễ gây nhầm lẫn hơn entity root.
+To-many relationships are even easier to misunderstand than root entities.
 
 ~~~java
 PurchaseOrder order = entityManager.find(
     PurchaseOrder.class, 101L);
 
 List<OrderItem> items = order.getItems();
-items.size(); // Hibernate initialize collection.
+items.size(); // Hibernate initializes the collection.
 
 session.enableFilter("activeItems");
 
 int after = items.size();
 ~~~
 
-Nếu `items` đã được initialized ở thời điểm filter chưa bật, `after` vẫn là số phần tử có trong collection object đó. Hibernate không chạy lại SELECT để loại các OrderItem đã soft-delete.
+If `items` was initialized while the filter was off, `after` remains the element count inside that collection object. Hibernate does not re-execute a SELECT to strip soft-deleted OrderItems.
 
-### 10.1. @Filter ở collection
+### 10.1. `@Filter` on a Collection
 
-Một mapping minh họa:
+Illustrative mapping:
 
 ~~~java
 @OneToMany(
@@ -685,47 +685,47 @@ Một mapping minh họa:
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-`@FilterDef(name="activeItems")` cần được đăng ký trong persistence unit. Khi filter `activeItems` bật **trước lần khởi tạo collection phù hợp**, Hibernate có thể thêm điều kiện `deleted_at IS NULL` vào SQL load collection.
+`@FilterDef(name="activeItems")` must be registered in the persistence unit. When `activeItems` is enabled **before the first applicable collection initialization**, Hibernate can append `deleted_at IS NULL` to the collection load SQL.
 
-Nếu collection đã initialized trước, bật filter không thay đổi các phần tử đã có.
+If the collection was already initialized earlier, enabling the filter does not alter existing elements.
 
-### 10.2. Sơ đồ hai trường hợp
+### 10.2. Diagram of Both Cases
 
 ~~~mermaid
 flowchart TD
-    A[Order có lazy items] --> B{Items đã initialized?}
-    B -->|Chưa| C[Bật activeItems]
-    C --> D[Truy cập items]
-    D --> E[SQL load collection có filter phù hợp]
-    B -->|Rồi| F[Bật activeItems]
-    F --> G[Đọc collection có sẵn]
-    G --> H[Không có SQL reload; dữ liệu cũ còn nguyên]
+    A[Order with lazy items] --> B{Items already initialized?}
+    B -->|No| C[Enable activeItems]
+    C --> D[Access items]
+    D --> E[Collection load SQL includes applicable filter]
+    B -->|Yes| F[Enable activeItems]
+    F --> G[Read existing collection]
+    G --> H[No SQL reload; old data remains intact]
 ~~~
 
-### 10.3. Tắt filter không nạp lại các phần tử đã bị ẩn
+### 10.3. Disabling a Filter Does Not Reload Hidden Elements
 
-Tình huống ngược:
+Reverse scenario:
 
 ~~~java
 session.enableFilter("activeItems");
-order.getItems().size(); // Chỉ load những item đang active.
+order.getItems().size(); // Loads only active items.
 
 session.disableFilter("activeItems");
-order.getItems().size(); // Vẫn là collection đã initialized.
+order.getItems().size(); // Still the initialized collection.
 ~~~
 
-Collection này không tự mở rộng để gồm item đã xóa mềm. Một UI admin đọc cùng managed Order và mong sau khi tắt filter sẽ thấy toàn bộ items có thể nhận danh sách thiếu.
+The collection does not automatically expand to include soft-deleted items. An admin UI reading the same managed Order expecting all items after disabling the filter may receive an incomplete list.
 
-### 10.4. Tại sao không nên sửa collection đã initialized bằng tay để “áp dụng filter”?
+### 10.4. Why You Should Not Manually Mutate an Initialized Collection to "Apply a Filter"
 
 ~~~java
 order.getItems().removeIf(
     item -> item.getDeletedAt() != null);
 ~~~
 
-Nếu quan hệ có `orphanRemoval=true` hoặc cascade, thao tác remove khỏi managed collection có thể được Hibernate hiểu là thay đổi quan hệ cần DELETE/UPDATE. **Lọc phần tử để hiển thị không phải thao tác mutation của aggregate**.
+If the association has `orphanRemoval=true` or cascades, removing items from a managed collection can be interpreted by Hibernate as a relationship mutation requiring DELETE/UPDATE. **Filtering elements for display is not an aggregate mutation.**
 
-Nên tạo DTO/list mới với predicate Java nếu chỉ cần lọc view:
+Create a separate DTO/list with a Java predicate if you only need a filtered view:
 
 ~~~java
 List<OrderItem> visible = order.getItems().stream()
@@ -733,11 +733,11 @@ List<OrderItem> visible = order.getItems().stream()
     .toList();
 ~~~
 
-Nhưng phải nhớ: cách lọc trong Java không giảm dữ liệu đã đọc từ DB và không thay thế giới hạn dữ liệu bảo mật; nó chỉ tạo một view in-memory khi dữ liệu đã được tải hợp lệ.
+Keep in mind: filtering in Java neither reduces rows fetched from the DB nor replaces security data boundaries; it only builds an in-memory view over already-authorized data.
 
-## 11. Truy cập trực tiếp bằng khóa và giới hạn của @Filter
+## 11. Direct Key Access and `@Filter` Limitations
 
-Đây là bẫy quan trọng nhất nếu dùng Filter làm điều kiện bảo mật.
+This is the biggest trap if using Filters as a security condition.
 
 ~~~java
 entityManager.find(PurchaseOrder.class, 102L);
@@ -745,17 +745,17 @@ session.byId(PurchaseOrder.class).load(102L);
 entityManager.getReference(PurchaseOrder.class, 102L);
 ~~~
 
-Các API này dùng đường tải hoặc reference theo khóa định danh. Trong nhiều phiên bản Hibernate, filter thông thường **không tự động được áp dụng cho load-by-key** theo cùng cách với HQL query. Một số phiên bản có tùy chọn như `applyToLoadByKey` trong `@FilterDef`, nhưng tính năng và hệ quả với association phải được kiểm tra trên phiên bản cụ thể.
+These APIs load or reference by identifier key. In many Hibernate versions, normal filters **are not automatically applied to load-by-key** the same way as HQL queries. Some versions offer an option like `applyToLoadByKey` on `@FilterDef`, but its capabilities and association consequences must be verified on your specific version.
 
-### 11.1. Load-by-key còn có first-level cache
+### 11.1. Load-by-Key Also Involves the First-Level Cache
 
-Kể cả provider hỗ trợ áp dụng filter khi SQL load-by-key, một object đã managed trong L1 vẫn có thể được trả mà không chạy SQL. Do đó bật `applyToLoadByKey` **không sửa bài toán object đã có trong persistence context**.
+Even when the provider supports applying filters during SQL load-by-key, an object already managed in L1 can still be returned without issuing SQL. Thus enabling `applyToLoadByKey` **does not solve the problem of objects already present in the persistence context**.
 
-### 11.2. getReference chưa chắc truy vấn ngay
+### 11.2. `getReference` May Not Query Immediately
 
-`getReference()` có thể trả proxy/reference và trì hoãn truy vấn cho tới khi truy cập thuộc tính, tùy provider/mapping. Filter state tại thời điểm tạo reference chưa hẳn tương đương filter state tại thời điểm proxy khởi tạo.
+`getReference()` may return a proxy/reference and defer querying until a property is accessed, depending on provider/mapping. Filter state when creating the reference is not necessarily the filter state when the proxy initializes.
 
-Không viết business rule:
+Do not write business rules like:
 
 ~~~java
 session.enableFilter("tenantScope")
@@ -763,160 +763,160 @@ session.enableFilter("tenantScope")
 PurchaseOrder order = em.getReference(
     PurchaseOrder.class, orderId);
 session.disableFilter("tenantScope");
-return order; // Có thể lazy load ở thời điểm khác.
+return order; // May lazy-load at a later point.
 ~~~
 
-Nếu cần xác minh quyền, dùng query explicit có tenant predicate và map DTO trong transaction hoặc một cơ chế authorization độc lập.
+If permissions must be verified, use an explicit query with a tenant predicate and map to a DTO inside the transaction, or use an independent authorization mechanism.
 
-### 11.3. To-one association cũng thường tải theo key
+### 11.3. To-One Associations Also Commonly Load by Key
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ~~~
 
-Khi code truy cập `order.getCustomer()`, Hibernate có thể load Customer theo FK/ID, không nhất thiết qua query root có filter giống PurchaseOrder. Nếu filter của Customer cấm đọc đối tượng đó, provider có thể gặp tình huống association tham chiếu tới row không được phép nhìn thấy.
+When code accesses `order.getCustomer()`, Hibernate can load Customer by FK/ID rather than necessarily through a root query carrying the same filter as PurchaseOrder. If Customer's filter forbids reading that object, the provider faces an association referencing a row not permitted to be seen.
 
-Các tùy chọn lọc load-by-key có thể tạo `EntityFilterException` hoặc hành vi tương tự ở trường hợp to-one reference theo Hibernate version; không giả định chúng làm association biến thành `null` một cách an toàn.
+Load-by-key filtering options may raise `EntityFilterException` or similar behavior on to-one references depending on Hibernate version; do not assume they safely turn the association into `null`.
 
-### 11.4. Filter không thể biến một FK hợp lệ thành “không tồn tại” trên mọi đường
+### 11.4. Filters Cannot Make a Valid FK "Non-Existent" on Every Path
 
-Database vẫn có FK `purchase_orders.customer_id` trỏ tới Customer. Filter là quy tắc chọn hàng khi đọc; nó không thay đổi referential integrity. Nếu logic UI có customer ẩn/soft-deleted, cần xác định:
+The database still has the FK `purchase_orders.customer_id` pointing to Customer. A filter is a read row-selection rule; it does not alter referential integrity. If UI logic encounters hidden/soft-deleted customers, decide explicitly:
 
-- Cho phép đơn tham chiếu customer đã soft-deleted hay không?
-- Hiển thị thông tin snapshot thay vì load Customer?
-- Service trả `null`/placeholder nếu user không có quyền?
-- To-one association nào bắt buộc tồn tại theo mô hình domain?
+- Are orders allowed to reference soft-deleted customers?
+- Should snapshot info be displayed instead of loading Customer?
+- Should the service return `null`/placeholder if the user lacks access?
+- Which to-one associations are mandatory in the domain model?
 
-Không trông đợi một `@Filter` tự giải quyết mọi semantics của quan hệ.
+Do not expect a single `@Filter` to solve every relationship semantic.
 
-## 12. clear(), detach(), refresh() có giúp áp dụng filter mới không?
+## 12. Do `clear()`, `detach()`, and `refresh()` Help Apply a New Filter?
 
-Khi cần đọc lại dữ liệu dưới filter khác, một số API JPA/Hibernate liên quan:
+When data must be re-read under a different filter, relevant JPA/Hibernate APIs include:
 
-| API | Tác dụng chính | Lưu ý |
+| API | Primary effect | Caveat |
 |---|---|---|
-| `entityManager.clear()` | Detach toàn bộ entities trong context | Có thể làm mất các thay đổi pending chưa flush |
-| `entityManager.detach(entity)` | Detach một entity | Association/collection đã giữ reference Java còn tồn tại ở caller |
-| `entityManager.refresh(entity)` | Reload state của managed entity từ persistence store | Không phải cơ chế đổi security scope cho cả graph |
-| `entityManager.close()` | Đóng persistence context | Chỉ dùng trực tiếp nếu bạn sở hữu lifecycle EM |
-| Tạo EntityManager/Session mới | Có một persistence context mới | Phù hợp nhất khi cần đổi hẳn visibility scope |
+| `entityManager.clear()` | Detaches all entities in context | Can lose unflushed pending changes |
+| `entityManager.detach(entity)` | Detaches one entity | Callers may still hold Java references to associations/collections |
+| `entityManager.refresh(entity)` | Reloads managed entity state from persistence store | Not a mechanism to switch security scope for an entire graph |
+| `entityManager.close()` | Closes persistence context | Only call directly if you own EM lifecycle |
+| Creating a new EntityManager/Session | Provides a fresh persistence context | Best fit when switching visibility scope cleanly |
 
-### 12.1. clear không phải một nút “làm mới filter”
+### 12.1. `clear` Is Not a "Refresh Filters" Button
 
 ~~~java
 entityManager.clear();
 session.enableFilter("activeOrders");
 ~~~
 
-`clear()` khiến lần tải sau không dùng managed instance cũ, nhưng nó **không bảo đảm mọi load path áp dụng filter**, không tự cấp quyền và không sửa vấn đề direct find theo key ở những phiên bản không áp dụng filter cho cách tải đó.
+`clear()` prevents subsequent loads from reusing old managed instances, but it **does not guarantee all load paths apply filters**, does not grant authorization, and does not fix direct find-by-key behavior on versions where filters do not apply to that load path.
 
-Ngoài ra, nếu trước `clear()` có các thay đổi chưa flush, chúng có thể không được đồng bộ vì entity đã bị detach.
+Moreover, any unflushed changes prior to `clear()` will not be synchronized because those entities are now detached.
 
-### 12.2. refresh không phải giải pháp tổng quát
+### 12.2. `refresh` Is Not a General Solution
 
-Gọi:
+Calling:
 
 ~~~java
 entityManager.refresh(order);
 ~~~
 
-có thể làm ORM reload field values, nhưng không biến một collection đã initialized thành “collection khác theo filter mới” với semantics bảo đảm trên mọi version. Nó cũng có thể ghi đè in-memory modifications chưa flush.
+may cause the ORM to reload field values, but does not convert an already-initialized collection into "a different collection under the new filter" with guaranteed semantics across all versions. It can also overwrite unflushed in-memory modifications.
 
-Không dùng refresh để kiểm tra quyền truy cập; validation/authorization phải được thực hiện ở service/database policy.
+Do not use `refresh` for access control checks; validation/authorization must occur via service or database policies.
 
-### 12.3. Cách đơn giản nhất khi đổi visibility mode
+### 12.3. Simplest Way to Switch Visibility Modes
 
-Với nghiệp vụ **đổi chế độ dữ liệu**, nên dùng **persistence context mới**, bật đúng filter trước truy vấn đầu tiên và map DTO rồi đóng transaction/context.
+For operations that **change data visibility mode**, use a **new persistence context**, enable the appropriate filters before the first query, map to DTOs, and close the transaction/context.
 
-Điều này đặc biệt quan trọng với:
+This is especially important when:
 
-- Chuyển từ user mode sang admin mode.
-- Chuyển tenant ID.
-- Chuyển từ “chỉ active” sang “bao gồm deleted”.
-- Truy cập lại entity/collection đã được load dưới scope cũ.
+- Switching from user mode to admin mode.
+- Switching tenant ID.
+- Switching from "active only" to "include deleted".
+- Re-accessing entities/collections already loaded under an older scope.
 
-Một transaction mới không luôn đồng nghĩa một EntityManager hoàn toàn mới nếu cấu hình OSIV/custom context giữ EntityManager theo request; hãy xác nhận lifecycle thực tế.
+A new transaction does not always mean a brand-new EntityManager if OSIV/custom context configuration keeps the EntityManager alive across the request; verify the actual lifecycle.
 
-## 13. Persistence context có thể sống lâu hơn bạn tưởng
+## 13. The Persistence Context Can Live Longer Than You Think
 
-Trong Spring, persistence context thường gắn với transaction. Nhưng có những cấu hình làm nó sống lâu hơn một service method:
+In Spring, the persistence context is usually bound to a transaction. However, several configurations extend its lifetime beyond a single service method:
 
 - Open EntityManager/Session in View (OSIV).
-- Extended persistence context trong ứng dụng có stateful workflow.
-- Session được ứng dụng quản lý thủ công.
-- Batch jobs dùng một Session cho nhiều bước.
-- Transaction propagation/EntityManager binding khác mặc định.
+- Extended persistence contexts in stateful workflows.
+- Manually managed Sessions.
+- Batch jobs reusing one Session across multiple steps.
+- Non-default transaction propagation/EntityManager binding.
 
-### 13.1. Open Session in View và filter rò rỉ scope
+### 13.1. Open Session in View and Scope Leakage
 
-Khi OSIV giữ EntityManager mở suốt HTTP request:
+When OSIV keeps the EntityManager open for the entire HTTP request:
 
 ~~~text
 HTTP request
   -> Controller
-      -> Service A bật activeOrders, query
-      -> Service A quên tắt filter
-      -> Service B đọc Orders trong cùng request
-      -> JSON serializer truy cập lazy items
-  -> EntityManager đóng cuối request
+      -> Service A enables activeOrders, queries
+      -> Service A forgets to disable filter
+      -> Service B reads Orders in same request
+      -> JSON serializer accesses lazy items
+  -> EntityManager closes at end of request
 ~~~
 
-Service B hoặc serializer có thể chịu filter state còn sót lại. Ngược lại, nếu Service A tắt filter trước khi serializer lazy-load, một collection có thể được tải **không có filter**.
+Service B or the serializer can inherit leftover filter state. Conversely, if Service A disables the filter before the serializer lazy-loads, a collection may be loaded **without the filter**.
 
-Vì vậy tránh trả entity trực tiếp qua JSON boundary; nên map DTO đầy đủ trong transaction/service có filter scope được quản lý rõ. Cân nhắc vô hiệu OSIV khi kiến trúc cho phép.
+Therefore, avoid returning entities directly across the JSON boundary; map complete DTOs inside a transaction/service with clearly managed filter scope. Consider disabling OSIV where the architecture permits.
 
-### 13.2. Extended persistence context
+### 13.2. Extended Persistence Context
 
-Trong một ứng dụng giữ EM qua nhiều bước user workflow, có thể đã managed cả những entity từ trước khi filter được bật. Thay đổi filter giữa các bước không loại các object đang được giữ. Khi cần thay visibility mode, phải thiết kế context boundaries, không chỉ set flag.
+In an application keeping an EM across multiple user workflow steps, entities loaded before a filter was enabled may already be managed. Toggling filters between steps does not evict retained objects. When visibility modes must change, design explicit context boundaries rather than just flipping a flag.
 
-### 13.3. Session không an toàn để chia sẻ giữa các thread
+### 13.3. A Session Is Not Safe to Share Across Threads
 
-Không giữ một Hibernate Session chung cho nhiều HTTP requests hoặc parallel tasks rồi bật/tắt filter theo ThreadLocal/tenant:
+Never keep one shared Hibernate Session across HTTP requests or parallel tasks and toggle filters via ThreadLocal/tenant:
 
 ~~~text
-Thread A bật tenant 7
-Thread B bật tenant 8 trên cùng Session
-Thread A query...
+Thread A enables tenant 7
+Thread B enables tenant 8 on the same Session
+Thread A queries...
 ~~~
 
-Hibernate Session/EntityManager thông thường không thread-safe. Filter là session state nên mô hình chia sẻ này vừa sai isolation vừa sai concurrency.
+A normal Hibernate Session/EntityManager is not thread-safe. Because filter state lives on the Session, this sharing pattern breaks both isolation and concurrency.
 
-### 13.4. Async task không tự dùng đúng Session
+### 13.4. Async Tasks Do Not Automatically Inherit the Session
 
-`@Async`, background worker hoặc một executor thread khác không mặc nhiên kế thừa transaction-bound EntityManager/filter state từ request thread. Hãy truyền tenant/actor dưới dạng dữ liệu có kiểm soát và tạo transaction/Session riêng cho worker.
+`@Async`, background workers, or separate executor threads do not automatically inherit the request thread's transaction-bound EntityManager or filter state. Pass tenant/actor info as controlled data and create a dedicated transaction/Session for the worker.
 
-## 14. Bật/tắt filter có thể tạo sai lệch ngay trong cùng transaction
+## 14. Toggling Filters Mid-Transaction Can Create Inconsistencies
 
-Trong một transaction:
+Within a single transaction:
 
 ~~~text
 T0  activeOrders = enabled
-T1  Load Order 101 và items active
+T1  Load Order 101 and active items
 T2  activeOrders = disabled
-T3  Query lấy thêm các Order deleted
-T4  activeOrders = enabled lại
-T5  Dùng những references đã load ở T3
+T3  Query fetches additional deleted Orders
+T4  activeOrders = re-enabled
+T5  Use references loaded at T3
 ~~~
 
-Ở T5, những entity đã managed trong T3 vẫn là object Java hợp lệ và vẫn có thể được service sử dụng. Bật filter lại không thu hồi reference.
+At T5, entities managed during T3 remain valid Java objects and can still be read by the service. Re-enabling the filter does not revoke those references.
 
-### 14.1. Visibility không phải trạng thái của entity
+### 14.1. Visibility Is Not an Entity Attribute
 
-Entity không mang một nhãn “được load khi filter đang bật” để Hibernate tự cấm truy cập khi filter đổi. Visibility là quy tắc truy vấn, còn managed entity là object trong context.
+Entities do not carry a tag saying "loaded while filter was enabled" that Hibernate checks to block access once filters change. Visibility is a query rule, whereas a managed entity is an object in context.
 
-### 14.2. Đừng chuyển chế độ bằng filter trong một request dài
+### 14.2. Do Not Switch Modes via Filters Inside One Long Request
 
-Nếu cùng một workflow phải lần lượt đọc dữ liệu admin và user, nên cân nhắc:
+If one workflow must read both admin and user data sequentially, consider:
 
-1. Các service riêng có authorization rõ.
-2. DTO được dựng trong mỗi transaction/scope.
-3. Persistence contexts độc lập nếu tập visibility khác nhau.
-4. Không chuyển entity managed từ admin context sang user context như dữ liệu “đã an toàn”.
+1. Separate services with explicit authorization.
+2. DTOs built within each transaction/scope.
+3. Independent persistence contexts when visibility sets differ.
+4. Never passing a managed entity from an admin context into a user context as "already safe" data.
 
-### 14.3. Ranh giới service rõ hơn thao tác đổi filter giữa chừng
+### 14.3. Clear Service Boundaries Beat Mid-Flight Filter Toggling
 
-Ví dụ một phương thức `findDeletedForAdmin()` có quyền đặc biệt nên sử dụng query explicit:
+For instance, a privileged `findDeletedForAdmin()` method should use an explicit query:
 
 ~~~hql
 select o
@@ -926,35 +926,35 @@ where o.tenantId = :tenantId
 order by o.id
 ~~~
 
-và DTO riêng. Nếu việc bật/tắt filter tạo quá nhiều state transitions, một query có `WHERE` rõ ràng dễ kiểm soát và kiểm thử hơn.
+and a dedicated DTO. When toggling filters creates too many state transitions, a query with an explicit `WHERE` clause is easier to control and test.
 
-## 15. Không nên xem Hibernate Filter là lớp an ninh tenant duy nhất
+## 15. Never Treat Hibernate Filter as the Sole Tenant Security Layer
 
-Filter rất hữu ích để giảm lặp predicate, nhưng nó có những đường bypass hoặc giới hạn:
+Filters are helpful for avoiding repeated predicates, but they have bypass paths and limits:
 
-- Session có thể không bật filter nếu service quên.
-- Một số load-by-key API có thể không áp dụng filter theo version.
-- Entity đã managed vẫn có thể được trả từ L1.
-- Native SQL không tự được chèn filter.
-- Bulk writes có semantics khác với entity query.
-- DTO từ JDBC/jOOQ/reports không đi qua Hibernate entity filter.
-- Cache application hoặc event payload không chịu filter ORM.
-- Admin code có thể tắt filter rồi đưa object cho code thường.
+- A Session may fail to enable the filter if a service forgets.
+- Some load-by-key APIs may skip filters depending on version.
+- Already-managed entities can still be returned from L1.
+- Native SQL does not get filters injected automatically.
+- Bulk writes have different semantics from entity queries.
+- DTOs from JDBC/jOOQ/reports do not pass through Hibernate entity filters.
+- Application caches or event payloads are outside ORM filters.
+- Admin code could disable a filter and hand objects to regular code.
 
-**Authorization tenant phải được thực thi như một quy tắc bảo mật độc lập.** Nếu phải bảo đảm không bao giờ đọc cross-tenant từ database, cần thiết kế repository predicates, schema isolation hoặc database row-level security (RLS) phù hợp, cộng với kiểm tra quyền ở tầng service.
+**Tenant authorization must be enforced as an independent security rule.** If you must guarantee cross-tenant reads never occur at the database, design appropriate repository predicates, schema isolation, or database row-level security (RLS), paired with service-layer authorization checks.
 
-### 15.1. Hạn chế khi chỉ dùng `@Filter` cho multi-tenancy
+### 15.1. Limits of Relying Only on `@Filter` for Multi-Tenancy
 
 ~~~java
 session.enableFilter("tenantScope")
     .setParameter("tenantId", tenantId);
 ~~~
 
-đây là opt-in mutable state. Nếu một method quên bật hoặc gọi native SQL, điều kiện có thể không được bảo đảm.
+is opt-in mutable state. If a method forgets to enable it or invokes native SQL, the condition may not hold.
 
-Nếu ứng dụng dùng tenant riêng theo Hibernate multi-tenancy support (tenant identifier của Session và connection/schema resolution), hãy dùng cơ chế đó đúng mục tiêu thay vì mô phỏng tất cả bằng một filter tùy ý. Dù vậy cơ chế multi-tenancy cũng phải được cấu hình/test cho mọi access path.
+If the application separates tenants using Hibernate's dedicated multi-tenancy support (Session tenant identifier and connection/schema resolution), use that mechanism directly rather than simulating everything with an arbitrary filter. Even then, multi-tenancy must be configured and tested across every access path.
 
-### 15.2. Xác định quyền ở service
+### 15.2. Enforcing Permissions at the Service Layer
 
 ~~~java
 @Transactional(readOnly = true)
@@ -979,30 +979,30 @@ public OrderRow findForTenant(
 }
 ~~~
 
-Lệnh query đặt predicate tenant rõ ràng cho việc **chọn hàng từ DB**; tuy nhiên một entity đã managed cùng ID có thể được ORM trả lại dưới state cũ. Nếu quyền hoặc soft-delete thay đổi trong lúc transaction chạy, cần transaction isolation/snapshot/business checks thích hợp. Query này vẫn không thay thế mọi authorization policy.
+This query specifies the tenant predicate explicitly for **row selection from the DB**; however, an already-managed entity with the same ID can still be returned by the ORM with stale state. If permissions or soft-delete status change mid-transaction, appropriate transaction isolation/snapshots/business checks are still required. This query does not replace all authorization policies.
 
 ### 15.3. Database RLS
 
-PostgreSQL RLS có thể giới hạn hàng ở tầng database nếu role, policy và session context được cấu hình đúng. Tuy nhiên nếu Hibernate trả entity từ L1 hoặc một provider cache mà không chạy SQL, RLS **không có cơ hội kiểm tra lại trên lần đọc ấy**.
+PostgreSQL RLS can restrict rows at the database layer when roles, policies, and session context are configured correctly. However, if Hibernate serves an entity from L1 or a provider cache without executing SQL, RLS **gets no chance to recheck that read**.
 
-Khi phối hợp RLS + ORM cache:
+When combining RLS + ORM caching:
 
-- Tách persistence context theo tenant/principal scope.
-- Không truyền managed entity giữa các scope có quyền khác nhau.
-- Xác định RLS role/context của connection và tránh rò rỉ qua connection pool.
-- Cân nhắc hạn chế L2 cache cho dữ liệu chịu permission policy thay đổi nhanh.
-- Có integration tests gồm RLS thật và các access paths qua cache.
+- Separate persistence contexts by tenant/principal scope.
+- Never pass managed entities between scopes with different permissions.
+- Set connection RLS role/context reliably and prevent leaks across connection pools.
+- Consider limiting L2 caching for data governed by rapidly changing permission policies.
+- Write integration tests covering real RLS and cached access paths.
 
-## 16. Soft delete: filter động hay restriction tĩnh?
+## 16. Soft Delete: Dynamic Filter or Static Restriction?
 
-Một bảng có `deleted_at` có hai nhóm yêu cầu:
+A table with `deleted_at` has two groups of requirements:
 
-1. **Mặc định chỉ xem bản ghi active** ở hầu hết use cases.
-2. **Một số use cases quản trị xem cả deleted** hoặc chỉ deleted.
+1. **Default to viewing only active records** in most use cases.
+2. **Some admin use cases view deleted records too** or only deleted records.
 
-Cần chọn mapping sao cho đường đọc bình thường được bảo vệ và đường đọc quản trị vẫn có semantics rõ.
+Choose a mapping where normal read paths are protected and admin read paths retain clear semantics.
 
-### 16.1. @Filter cho điều kiện có thể bật/tắt
+### 16.1. `@Filter` for Toggleable Conditions
 
 ~~~java
 @FilterDef(name = "activeOrders")
@@ -1016,22 +1016,22 @@ class PurchaseOrder {
 }
 ~~~
 
-Ưu điểm:
+Pros:
 
-- Có thể bật ở user workflow, tắt ở admin workflow.
-- Có thể kết hợp với `tenantScope`.
-- Phù hợp khi một Session được kiểm soát rõ và query paths đã được kiểm thử.
+- Can be enabled in user workflows and disabled in admin workflows.
+- Can compose with `tenantScope`.
+- Fits when Session scope is strictly controlled and query paths are tested.
 
-Rủi ro:
+Risks:
 
-- Mặc định thường không bật.
-- Quên bật hoặc tắt sai scope có thể trả deleted rows.
-- Direct key loads và entities đã managed có các giới hạn đã nêu.
-- Không phù hợp làm bảo mật duy nhất.
+- Not enabled by default.
+- Forgetting to enable or disabling in the wrong scope leaks deleted rows.
+- Direct key loads and already-managed entities have the limitations noted above.
+- Unsuitable as sole security enforcement.
 
-### 16.2. @SQLRestriction cho điều kiện tĩnh
+### 16.2. `@SQLRestriction` for Static Conditions
 
-Ở những phiên bản Hibernate 6 có hỗ trợ `@SQLRestriction`:
+In Hibernate 6 versions supporting `@SQLRestriction`:
 
 ~~~java
 @Entity
@@ -1041,20 +1041,20 @@ public class PurchaseOrder {
 }
 ~~~
 
-Annotation này mô tả restriction SQL tĩnh, không có công tắc `Session.disableFilter()` để bỏ điều kiện theo ý muốn. Nó phù hợp hơn nếu **đơn đã xóa không bao giờ được truy vấn bằng entity mapping này** trong normal workflows.
+This annotation declares a static SQL restriction with no `Session.disableFilter()` toggle to bypass it at will. It fits better when **deleted orders should never be queried through this entity mapping** in normal workflows.
 
-Giới hạn:
+Limitations:
 
-- Không thể tắt dễ dàng để tạo admin view cùng entity mapping.
-- Điều kiện không nhận dynamic tenant parameter như `@Filter`.
-- Vẫn cần hiểu L1, native SQL và bulk DML behavior.
-- Với quyền admin xem deleted, có thể cần repository/native query hoặc model/read path riêng.
+- Cannot be easily toggled off to build an admin view on the same entity mapping.
+- Condition cannot accept dynamic tenant parameters like `@Filter`.
+- Still requires understanding L1, native SQL, and bulk DML behavior.
+- Admin access to deleted rows may require repository/native queries or a separate model/read path.
 
-Annotation `@Where` xuất hiện nhiều trong tài liệu cũ và bị deprecated trong một số Hibernate 6 versions; không sao chép hướng dẫn cũ mà bỏ qua version.
+`@Where` appears widely in older docs and is deprecated in newer Hibernate 6 versions; do not copy legacy guides blindly across versions.
 
-### 16.3. @SoftDelete của Hibernate
+### 16.3. Hibernate's `@SoftDelete`
 
-Các phiên bản Hibernate 6.4+ có `@SoftDelete` với semantics chính thức cho soft deletion, thường sử dụng cột chỉ báo thay vì viết tay mọi thao tác. Ví dụ minh họa:
+Hibernate 6.4+ provides `@SoftDelete` with official soft-deletion semantics, typically using an indicator column instead of hand-rolling every operation. Illustrative example:
 
 ~~~java
 @Entity
@@ -1065,38 +1065,38 @@ public class CatalogItem {
 }
 ~~~
 
-Cách đặt column, strategy/indicator, converter và khả năng áp dụng lên entity/collection phụ thuộc Hibernate version. Không cho rằng `@SoftDelete` tự thích ứng với schema `deleted_at TIMESTAMPTZ` mà không cấu hình/chuyển đổi tương thích.
+Column naming, strategy/indicator, converter, and entity/collection applicability depend on the Hibernate version. Do not assume `@SoftDelete` automatically adapts to a `deleted_at TIMESTAMPTZ` schema without compatible configuration/conversion.
 
-`@SoftDelete` không đơn thuần là một filter session có thể tắt. Nếu yêu cầu truy vấn deleted records, cần thiết kế query path thích hợp thay vì mặc định `disableFilter` sẽ bật chế độ xem deleted cho `@SoftDelete`.
+`@SoftDelete` is not simply a session filter you can switch off. If querying deleted records is required, design an appropriate query path instead of assuming `disableFilter` enables a deleted view for `@SoftDelete`.
 
-### 16.4. @SQLDelete và mô hình cũ
+### 16.4. `@SQLDelete` and the Legacy Pattern
 
-Trong một số hệ thống cũ, soft delete được triển khai bằng:
+In older systems, soft delete was implemented using:
 
 ~~~java
 @SQLDelete(sql =
     "UPDATE purchase_orders SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?")
 ~~~
 
-kết hợp `@Where`/restriction. SQL custom DELETE phụ thuộc mapping, optimistic version, tham số và dialect. Đừng copy đoạn minh họa một cách trực tiếp vào entity có `@Version` mà chưa xử lý SQL placeholders/version check đúng.
+paired with `@Where`/restrictions. Custom DELETE SQL depends on mapping, optimistic version, parameter ordering, and dialect. Never copy this snippet directly onto an entity with `@Version` without handling SQL placeholders/version checks properly.
 
-`@SQLDelete` quyết định thao tác xóa khi ORM gọi `remove`, **không phải** cơ chế lọc dữ liệu sau khi xóa. Phải xác định cả write path lẫn read visibility.
+`@SQLDelete` defines the deletion operation when the ORM invokes `remove`, **not** the post-deletion read filtering mechanism. You must define both the write path and read visibility.
 
-### 16.5. Chọn theo hợp đồng nghiệp vụ
+### 16.5. Choosing Based on Business Contract
 
-| Nhu cầu | Hướng cân nhắc |
+| Requirement | Direction to consider |
 |---|---|
-| Chỉ đọc active, deleted không thuộc normal entity view | `@SoftDelete` hoặc static restriction nếu phù hợp version |
-| Cần bật/tắt soft delete theo transaction/use case | Dynamic `@Filter` với scope kiểm soát |
-| Admin cần xem deleted trong read model riêng | Explicit SQL/DTO/repository được phân quyền |
-| Chính sách tenant phải có hiệu lực trên mọi SQL | App auth + query policy, DB isolation/RLS, không chỉ filter |
-| Nhiều external writers | DB constraints/triggers hoặc policy chung, không tin callback/filter đơn lẻ |
+| Read only active; deleted excluded from normal entity views | `@SoftDelete` or static restriction if version-compatible |
+| Toggle soft delete per transaction/use case | Dynamic `@Filter` with controlled scope |
+| Admin needs deleted view in a separate read model | Authorized explicit SQL/DTO/repository |
+| Tenant policy must hold across all SQL | App auth + query policy, DB isolation/RLS, not filter alone |
+| Multiple external writers | DB constraints/triggers or shared policy, never a single callback/filter |
 
-## 17. @Filter trên to-many collection và join table
+## 17. `@Filter` on To-Many Collections and Join Tables
 
-Ngoài entity filter, Hibernate có thể gắn filter lên collection mapping.
+Beyond entity filters, Hibernate can attach filters to collection mappings.
 
-### 17.1. One-to-many theo cột child
+### 17.1. One-to-Many via Child Column
 
 ~~~java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -1107,11 +1107,11 @@ Ngoài entity filter, Hibernate có thể gắn filter lên collection mapping.
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-Condition thường tham chiếu cột của bảng đích phù hợp với collection mapping. Khi collection được load trong filter scope, Hibernate có thể chèn predicate vào SQL.
+The condition typically references a column on the target table matching the collection mapping. When the collection is loaded within filter scope, Hibernate can inject the predicate into the SQL.
 
-### 17.2. Many-to-many và @FilterJoinTable
+### 17.2. Many-to-Many and `@FilterJoinTable`
 
-Một association:
+Association:
 
 ~~~text
 users
@@ -1119,7 +1119,7 @@ users
 roles
 ~~~
 
-Nếu muốn lọc theo **cột trên join table** `revoked_at`, Hibernate cung cấp hướng `@FilterJoinTable` ở mapping phù hợp:
+To filter on the **join table column** `revoked_at`, Hibernate provides `@FilterJoinTable` on the appropriate mapping:
 
 ~~~java
 @ManyToMany(fetch = FetchType.LAZY)
@@ -1135,35 +1135,35 @@ Nếu muốn lọc theo **cột trên join table** `revoked_at`, Hibernate cung 
 private Set<Role> roles = new HashSet<>();
 ~~~
 
-`@FilterDef(name = "activeMembership")` cần được khai báo. `@Filter` trên target entity và `@FilterJoinTable` trên association table không phải cùng điều kiện.
+`@FilterDef(name = "activeMembership")` must be declared. `@Filter` on the target entity and `@FilterJoinTable` on the association table are not the same condition.
 
-### 17.3. Không chỉ nhìn kết quả một lần
+### 17.3. Do Not Inspect Only a Single Outcome
 
-Test phải chứng minh:
+Tests must verify:
 
-- Collection **chưa initialized**, filter bật trước load.
-- Collection initialized trước filter.
-- Tắt filter sau initialized.
-- Tải cùng dữ liệu trong Session khác.
-- Thêm/xóa membership có đúng behavior write không.
+- Collection **uninitialized**, filter enabled before load.
+- Collection initialized before filter.
+- Filter disabled after initialization.
+- Loading the same data in a fresh Session.
+- Whether adding/removing memberships behaves properly on writes.
 
-### 17.4. Cảnh giác bag, fetch join và pagination
+### 17.4. Watch Out for Bags, Fetch Joins, and Pagination
 
-Filter chỉ giới hạn những hàng child phù hợp; nó không sửa bản chất to-many join nhân bản parent rows. `JOIN FETCH` collection kết hợp `Pageable` vẫn có thể gây pagination in memory hoặc warning của Hibernate. Nếu page root rồi fetch child, dùng kỹ thuật phân trang ID trước và fetch collection theo ID, đảm bảo filter được bật trong cả thời điểm load cần thiết.
+Filters only narrow matching child rows; they do not change the fact that to-many joins duplicate parent rows. `JOIN FETCH` on a collection combined with `Pageable` can still trigger in-memory pagination or Hibernate warnings. When paginating roots and fetching children, paginate IDs first and then fetch collections for those IDs, ensuring filters stay enabled across all needed loads.
 
-## 18. Filter trên collection không phải một collection model mới
+## 18. Filtering a Collection Does Not Create a New Collection Model
 
-Một collection `order.getItems()` dưới filter activeItems có thể chứa ít phần tử hơn toàn bộ rows trên DB. Tuy nhiên đối với Hibernate, nó vẫn là persistent collection gắn với cùng owner/entity mapping.
+`order.getItems()` under the `activeItems` filter may contain fewer elements than total rows in the DB. To Hibernate, however, it remains a persistent collection bound to that owner/entity mapping.
 
-### 18.1. Không chỉnh collection với ý định chỉ ẩn bớt UI
+### 18.1. Do Not Mutate a Collection Simply to Hide Items in the UI
 
-Nếu collection được khởi tạo với filter khiến một số rows bị ẩn, sau đó user code thêm/xóa phần tử, ORM cần quản lý snapshot/dirty actions theo semantics collection mapping. Đặc biệt với `orphanRemoval`, join table hoặc ordered collection, **không nên dùng một partially visible collection làm nền để thay thế toàn bộ membership**.
+If a collection was initialized with a filter hiding some rows, and user code then adds/removes elements, the ORM must manage snapshots/dirty actions per collection mapping semantics. Especially with `orphanRemoval`, join tables, or ordered collections, **do not use a partially visible collection as the basis for replacing entire membership**.
 
-Khi cần chỉnh sửa tập con, hãy tải/kiểm tra đúng aggregate state hoặc thao tác child repository có điều kiện và transaction/locking rõ.
+When modifying a subset, load/check the full aggregate state or operate via child repositories with explicit predicates and clear transactions/locking.
 
-### 18.2. Dùng DTO cho filtered view
+### 18.2. Use DTOs for Filtered Views
 
-Một query:
+A query:
 
 ~~~hql
 select new com.example.app.dto.OrderItemRow(
@@ -1175,23 +1175,23 @@ where i.order.id = :orderId
 order by i.id
 ~~~
 
-có thể phù hợp hơn khi API chỉ cần danh sách active items mà không cần initialized collection của managed Order.
+can be cleaner when an API only needs the active items list without initializing a managed Order's collection.
 
-DTO read model tránh nhầm lẫn giữa “collection của entity” và “view đã lọc”, nhưng điều kiện tenant/authorization vẫn phải có khi cần.
+DTO read models avoid confusing "an entity's collection" with "a filtered view", though tenant/authorization conditions are still required as needed.
 
-### 18.3. Tránh phân trang một filtered collection đã initialized
+### 18.3. Avoid Paginating an Initialized Filtered Collection
 
-Đừng load toàn bộ items rồi `.stream().skip(offset).limit(size)` nếu một Order có hàng trăm nghìn child. Filter ở SQL giúp giảm tập rows theo điều kiện, nhưng pagination child cần query riêng với `ORDER BY`, `LIMIT` và `OFFSET`/keyset.
+Do not load all items and run `.stream().skip(offset).limit(size)` if an Order can have hundreds of thousands of children. SQL filters reduce rows by condition, but child pagination needs a separate query with `ORDER BY`, `LIMIT`, and `OFFSET`/keyset.
 
-## 19. Kết hợp nhiều filter: phép AND và sự khác biệt điều kiện
+## 19. Combining Multiple Filters: AND Semantics and Condition Differences
 
-Giả sử:
+Suppose:
 
-- tenantScope: `tenant_id = :tenantId`
-- activeOrders: `deleted_at is null`
-- paidOrders: `status = 'PAID'`
+- `tenantScope`: `tenant_id = :tenantId`
+- `activeOrders`: `deleted_at is null`
+- `paidOrders`: `status = 'PAID'`
 
-Khi bật cả ba trên PurchaseOrder, về ngữ nghĩa các predicate cần cùng thỏa:
+When all three are enabled on PurchaseOrder, semantically all predicates must hold together:
 
 ~~~sql
 WHERE tenant_id = ?
@@ -1199,39 +1199,39 @@ WHERE tenant_id = ?
   AND status = 'PAID'
 ~~~
 
-### 19.1. Không dùng enableFilter để thay thế mọi filter input động
+### 19.1. Do Not Use `enableFilter` to Replace Every Dynamic Search Input
 
-Nếu người dùng chọn từ ngày đến ngày, số tiền tối thiểu, trạng thái đơn, mã sản phẩm và pagination, một Criteria query/Specification có các parameter tường minh thường dễ kiểm soát hơn việc tạo hàng loạt Session filters cho mỗi input.
+If a user picks date ranges, minimum amount, order status, product SKU, and pagination, a Criteria query/Specification with explicit parameters is usually easier to manage than creating dozens of Session filters for every input.
 
-Filter phù hợp cho **cross-cutting visibility policy** được tái sử dụng trên nhiều query. Điều kiện đặc thù từng endpoint nên sống trong query/repository có hợp đồng rõ.
+Filters fit **cross-cutting visibility policies** reused across many queries. Endpoint-specific conditions belong in queries/repositories with clear contracts.
 
-### 19.2. OR khác AND
+### 19.2. OR Differs from AND
 
-Một yêu cầu:
+A requirement:
 
 ~~~text
-Đơn đang active hoặc đơn đã deleted trong 7 ngày gần nhất
+Active orders or orders deleted within the last 7 days
 ~~~
 
-không thể biểu diễn đơn giản bằng cách bật hai filter độc lập với điều kiện `deleted_at IS NULL` và `deleted_at >= :cutoff`, vì hai filter thường cộng lại theo AND và có thể cho tập rỗng.
+cannot be expressed simply by enabling two independent filters with `deleted_at IS NULL` and `deleted_at >= :cutoff`, because two filters normally combine with AND and can yield an empty set.
 
-Viết một predicate có OR đúng:
+Write a proper OR predicate:
 
 ~~~sql
 (deleted_at IS NULL OR deleted_at >= :cutoff)
 ~~~
 
-trong filter cụ thể hoặc query riêng, tùy use case. Không xem nhiều filter như một hệ thống boolean expression tự động cấu hình OR giữa các filter.
+inside a specific filter or dedicated query depending on the use case. Do not treat multiple filters as an automatic boolean OR expression composer.
 
-### 19.3. Thứ tự bật filter không thay ngữ nghĩa cơ bản
+### 19.3. Enabling Order Does Not Alter Basic Logic
 
-Bật activeOrders trước tenantScope hay ngược lại thường không đổi điều kiện logic AND của SQL. Tuy nhiên **thời điểm load** vẫn quan trọng: nếu query hoặc lazy load chạy giữa hai lần bật, dữ liệu đã tải có thể không chịu đủ các điều kiện.
+Enabling `activeOrders` before `tenantScope` or vice versa usually does not change the logical SQL AND condition. However, **load timing** still matters: if a query or lazy load runs between two enable calls, already-loaded data will miss the remaining conditions.
 
-Vì thế nên bật và set **toàn bộ filters cần thiết trước lần query đầu tiên** trong scope.
+Therefore, enable and parameterize **all required filters before the first query** in scope.
 
-## 20. Filter parameter và những rủi ro kiểu dữ liệu
+## 20. Filter Parameters and Data Type Risks
 
-Ví dụ parameter `tenantId`:
+Example `tenantId` parameter:
 
 ~~~java
 @FilterDef(
@@ -1243,9 +1243,9 @@ Ví dụ parameter `tenantId`:
 )
 ~~~
 
-Nó cho Hibernate biết kiểu Java/SQL binding thích hợp theo mapping/provider. Không truyền `"7"` dạng String nếu filter mong `Long`, rồi tự tin driver sẽ convert.
+This tells Hibernate the appropriate Java/SQL binding type per mapping/provider. Do not pass `"7"` as a String when the filter expects `Long` hoping the driver will convert it.
 
-### 20.1. Date/time filter
+### 20.1. Date/Time Filters
 
 ~~~java
 @FilterDef(
@@ -1261,34 +1261,34 @@ Nó cho Hibernate biết kiểu Java/SQL binding thích hợp theo mapping/provi
 )
 ~~~
 
-Với `TIMESTAMPTZ`, cần đảm bảo Java Instant, JDBC timezone và Hibernate dialect được cấu hình nhất quán. Dùng giá trị `fromTime` đã parse/validate trong service; không nối raw timestamp string vào condition.
+With `TIMESTAMPTZ`, ensure Java `Instant`, JDBC timezone, and Hibernate dialect are configured consistently. Use validated/parsed `fromTime` values in the service; never concatenate raw timestamp strings into the condition.
 
-### 20.2. Danh sách ID có thể rỗng
+### 20.2. ID Lists That May Be Empty
 
-Nếu filter dùng `region_id in (:allowedRegions)`, semantics khi `allowedRegions` rỗng cần rõ: không có region được phép, hay bỏ filter? Không tự tắt filter khi danh sách rỗng nếu rỗng có nghĩa **không được xem gì**.
+If a filter uses `region_id in (:allowedRegions)`, semantics when `allowedRegions` is empty must be explicit: no regions allowed, or skip filter? Never disable the filter on an empty list if empty means **see nothing**.
 
-Nên xử lý ở service:
+Handle it in the service:
 
 ~~~java
 if (allowedRegions.isEmpty()) {
-    return List.of(); // Nếu policy là không có quyền vùng nào.
+    return List.of(); // When policy means no regional access.
 }
 
 session.enableFilter("regionScope")
     .setParameterList("allowedRegions", allowedRegions);
 ~~~
 
-Nếu dùng query không có filter cho danh sách rỗng, đó có thể là lỗi lộ dữ liệu nghiêm trọng. Cần validation kích thước danh sách và test với database/dialect mục tiêu.
+Running an unfiltered query for an empty list can be a severe data leak. Validate list sizes and test against the target database/dialect.
 
-### 20.3. Alias SQL trong điều kiện phức tạp
+### 20.3. SQL Aliases in Complex Conditions
 
-Với filter trên entity có JOIN/subquery, Hibernate có cơ chế alias injection và các tùy chọn cho SQL fragment aliases ở một số annotation/versions. Một condition không rõ cột thuộc bảng nào có thể gây ambiguous column.
+For filters on entities with JOINs/subqueries, Hibernate provides alias injection and SQL fragment alias options in certain annotations/versions. A condition that does not clarify which table owns a column can fail with ambiguous column errors.
 
-Ví dụ hai bảng đều có `deleted_at`; condition `deleted_at is null` được đưa vào một SQL join phức tạp có thể cần alias đúng. Khi cần điều kiện phức tạp, kiểm tra SQL Hibernate sinh ra, dùng cơ chế alias được hỗ trợ hoặc viết repository query rõ ràng. Đừng nối trực tiếp một alias SQL do bạn đoán như `o.deleted_at` vào annotation nếu provider không bảo đảm alias `o`.
+For example, if two tables both have `deleted_at`, injecting `deleted_at is null` into a complex SQL join may require proper aliasing. When complex conditions are needed, inspect Hibernate-generated SQL, use supported alias mechanisms, or write an explicit repository query. Never hard-code a guessed SQL alias like `o.deleted_at` in an annotation when the provider does not guarantee alias `o`.
 
-## 21. Bulk HQL/native DML không giống entity filtering
+## 21. Bulk HQL/Native DML Differs from Entity Filtering
 
-Hibernate Filter thường được bàn đến ở đường **SELECT/load**. Nhưng ghi dữ liệu có những đường khác:
+Hibernate Filter is usually discussed for **SELECT/load** paths. Writes take different paths:
 
 ~~~java
 entityManager.createQuery("""
@@ -1301,7 +1301,7 @@ entityManager.createQuery("""
     .executeUpdate();
 ~~~
 
-Hoặc:
+Or:
 
 ~~~sql
 UPDATE purchase_orders
@@ -1309,11 +1309,11 @@ SET status = 'ARCHIVED'
 WHERE created_at < :cutoff;
 ~~~
 
-Không được mặc định filter đang bật trong Session sẽ chèn tenant/deleted predicates vào **mọi** bulk HQL/SQL UPDATE hoặc DELETE. Hành vi cụ thể có thể khác nhau theo Hibernate version và loại DML; SQL native được bạn cung cấp là một câu SQL riêng.
+Never assume an enabled Session filter automatically injects tenant/deleted predicates into **every** bulk HQL/SQL UPDATE or DELETE. Exact behavior varies by Hibernate version and DML type; native SQL you provide is executed as its own SQL statement.
 
-### 21.1. Ghi điều kiện tenant trực tiếp vào bulk DML
+### 21.1. Write Tenant Conditions Directly in Bulk DML
 
-Nên:
+Prefer:
 
 ~~~hql
 update PurchaseOrder o
@@ -1323,9 +1323,9 @@ where o.tenantId = :trustedTenantId
   and o.createdAt < :cutoff
 ~~~
 
-với trustedTenantId từ auth context. Đối với bulk operations, phải kiểm tra số rows affected và business preconditions/authorization.
+with `trustedTenantId` from the auth context. For bulk operations, check affected row counts as well as business preconditions and authorization.
 
-### 21.2. Native SQL là đường bypass rõ ràng
+### 21.2. Native SQL Is an Explicit Bypass Path
 
 ~~~java
 entityManager.createNativeQuery("""
@@ -1337,15 +1337,15 @@ entityManager.createNativeQuery("""
     .getResultList();
 ~~~
 
-SQL này **không tự thêm** `tenant_id = :tenantId` chỉ vì bạn đã bật `tenantScope` trên Hibernate Session. Nếu source of truth là native SQL, mọi predicate cần được thiết kế trong SQL hoặc DB policy tương ứng.
+This SQL **does not automatically gain** `tenant_id = :tenantId` just because you enabled `tenantScope` on the Hibernate Session. If native SQL is the source of truth, every predicate must be written in SQL or enforced via DB policy.
 
-### 21.3. Bulk DML có thể làm L1 stale
+### 21.3. Bulk DML Can Leave L1 Stale
 
-Sau bulk UPDATE:
+After a bulk UPDATE:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, id);
-// Entity managed với status cũ.
+// Entity is managed with the old status.
 
 em.createQuery("""
     update PurchaseOrder o
@@ -1355,14 +1355,14 @@ em.createQuery("""
     .setParameter("id", id)
     .executeUpdate();
 
-// order object có thể vẫn giữ status cũ trong L1.
+// order object may still retain the old status in L1.
 ~~~
 
-Filter bật/tắt không sửa state cũ này. Cần chọn refresh/clear/new context với hiểu biết về pending changes và authorization. Đồng thời bulk DML có thể bypass entity callbacks và optimistic version semantics nếu câu lệnh không xử lý rõ.
+Toggling filters does not fix this stale state. Choose `refresh`/`clear`/a fresh context carefully with awareness of pending changes and authorization. Also note that bulk DML can bypass entity callbacks and optimistic version semantics unless the statement handles them explicitly.
 
-## 22. Xóa mềm là thay đổi dữ liệu, không chỉ là filter
+## 22. Soft Delete Is a Data Mutation, Not Just a Filter
 
-Một thao tác xóa mềm có thể là:
+A soft-delete operation might look like:
 
 ~~~java
 @Transactional
@@ -1378,28 +1378,28 @@ public void softDelete(
 }
 ~~~
 
-`findVisibleForTenant` phải có predicate tenant/visibility rõ; `markDeleted` là domain method cập nhật `deletedAt` và các invariants. Với entity managed, dirty checking phát UPDATE khi flush.
+`findVisibleForTenant` must have explicit tenant/visibility predicates; `markDeleted` is a domain method updating `deletedAt` and invariants. For a managed entity, dirty checking emits an UPDATE on flush.
 
-### 22.1. Filter không tự cập nhật deleted_at
+### 22.1. Filters Do Not Automatically Update `deleted_at`
 
-Bật `activeOrders` chỉ định cách **đọc**; nó không làm `entityManager.remove(order)` biến thành UPDATE trừ khi mapping soft-delete behavior (ví dụ `@SoftDelete`, custom SQL DELETE hoặc application service) được cấu hình.
+Enabling `activeOrders` only specifies how to **read**; it does not turn `entityManager.remove(order)` into an UPDATE unless soft-delete behavior (e.g., `@SoftDelete`, custom SQL DELETE, or an application service) is configured.
 
-### 22.2. Xóa mềm đã update DB nhưng entity vẫn managed
+### 22.2. Soft Delete Updated the DB, Yet the Entity Remains Managed
 
-Sau:
+After:
 
 ~~~java
 order.markDeleted(now);
 em.flush();
 ~~~
 
-object `order` vẫn có thể nằm trong L1 với `deletedAt != null`. Bật `activeOrders` sau đó không detach object; đây là trường hợp rất phổ biến ngay sau khi xóa mềm trong cùng service.
+the `order` object can remain in L1 with `deletedAt != null`. Enabling `activeOrders` afterward does not detach it; this happens frequently right after soft deletion within the same service.
 
-Nếu tiếp tục truy cập/order.getItems() trong cùng transaction, cần hiểu authorization và filter scope riêng, không mặc định đối tượng đã bị xóa mềm “không thể truy cập nữa”.
+If subsequent code keeps accessing `order.getItems()` in the same transaction, understand its separate authorization and filter scope rather than assuming the soft-deleted object is "no longer reachable".
 
-### 22.3. Soft delete và unique constraints
+### 22.3. Soft Delete and Unique Constraints
 
-Nếu business cho phép tạo lại `order_number` sau khi đơn cũ đã bị xóa mềm, UNIQUE(tenant_id, order_number) trên toàn bảng có thể chặn INSERT. PostgreSQL có thể dùng partial unique index:
+If business rules allow recreating an `order_number` after an older order is soft-deleted, a table-wide `UNIQUE(tenant_id, order_number)` can block the INSERT. PostgreSQL can use a partial unique index:
 
 ~~~sql
 CREATE UNIQUE INDEX uk_active_order_number_per_tenant
@@ -1407,73 +1407,73 @@ ON purchase_orders(tenant_id, order_number)
 WHERE deleted_at IS NULL;
 ~~~
 
-Đây là quyết định DDL/migration, không phải đặc tính của filter. Nếu constraint UNIQUE toàn bảng cũ vẫn tồn tại, phải xử lý migration/cleanup trước khi thêm partial index để đạt business semantics mới.
+This is a DDL/migration decision, not a filter feature. If an old full-table UNIQUE constraint still exists, migrate/clean up before adding the partial index to achieve the new business semantics.
 
-### 22.4. Không dùng filter để che dữ liệu vi phạm constraint
+### 22.4. Do Not Use Filters to Hide Constraint-Violating Data
 
-Một bản ghi bị xóa mềm vẫn tồn tại trên database. FK, CHECK, UNIQUE và transaction rules vẫn có hiệu lực theo DDL. Filter không làm hàng bị xóa vật lý hoặc giải quyết xung đột dữ liệu đã tồn tại.
+A soft-deleted record still exists in the database. FK, CHECK, UNIQUE, and transaction rules still apply per the DDL. Filters neither physically delete rows nor resolve existing data conflicts.
 
-## 23. Second-level cache và query cache: thêm một lớp cần hiểu
+## 23. Second-Level Cache and Query Cache: Another Layer to Understand
 
-L1 đã đủ gây bất ngờ, nhưng L2/query cache cũng đáng chú ý.
+L1 is already surprising enough, and L2/query caches deserve attention as well.
 
-### 23.1. L2 không phải filter theo user
+### 23.1. L2 Is Not Filtered Per User
 
-Second-level cache của Hibernate có thể lưu entity state qua nhiều Sessions. Filter được áp dụng trên những load paths phù hợp; không nên giả định một entry trong L2 được “gắn quyền của user đang đọc”.
+Hibernate's second-level cache can store entity state across Sessions. Filters apply on eligible load paths; never assume an L2 entry is "tagged with the reading user's permissions".
 
-Trong ứng dụng multi-tenant, phải xác minh cache keys, session tenant identifier và isolation phù hợp. Nếu bạn tự mô phỏng tenant bằng mutable `@Filter` thay vì Hibernate multi-tenancy strategy, **không dùng L2 cache làm lập luận rằng cross-tenant object access đã được bảo vệ**.
+In multi-tenant applications, verify cache keys, session tenant identifiers, and proper isolation. If you simulate tenancy via a mutable `@Filter` instead of a Hibernate multi-tenancy strategy, **do not cite L2 caching as proof that cross-tenant object access is protected**.
 
-### 23.2. L1 có thể thắng trước khi đến L2
+### 23.2. L1 Can Win Before Reaching L2
 
-Nếu Order 102 đang managed trong Session, không có lợi ích gì từ việc kiểm tra L2 hoặc SQL filter khi `find(102)` trả object từ L1. Vì vậy evict L2 không giải quyết object đã managed.
+If Order 102 is already managed in the Session, checking L2 or SQL filters does nothing when `find(102)` returns the object from L1. Thus, evicting L2 does not remove an already-managed object.
 
-### 23.3. Query cache cần test filter parameters
+### 23.3. Query Cache Requires Testing Filter Parameters
 
-Khi Hibernate query cache được bật và một query được đánh dấu cacheable, filter state/parameters có thể ảnh hưởng cache key hoặc tính hợp lệ của cached results theo version/implementation. Không giả định mọi query cache region tự tách user/tenant đúng kỳ vọng.
+When Hibernate's query cache is enabled and a query is marked cacheable, filter state/parameters may affect cache keys or validity of cached results depending on version/implementation. Never assume every query cache region separates users/tenants as expected.
 
-Test cụ thể:
+Test specifically:
 
-- Cùng HQL với tenant 7 và tenant 8 phải cho kết quả tách biệt.
-- Bật/tắt activeOrders không được dùng nhầm cached result set.
-- Data changes phải được invalidation phù hợp.
-- Kết quả loaded qua cache vẫn phải tuân thủ authorization business.
+- Same HQL with tenant 7 and tenant 8 must return isolated results.
+- Enabling/disabling `activeOrders` must not reuse the wrong cached result set.
+- Data modifications must trigger proper invalidation.
+- Cached results must still respect business authorization.
 
-Khi tính đúng đắn bảo mật quan trọng hơn hiệu năng, cân nhắc tắt query cache cho truy vấn nhạy cảm hoặc dùng cơ chế tenant isolation được provider hỗ trợ và kiểm thử kỹ.
+When security correctness outweighs performance, consider disabling the query cache for sensitive queries or using provider-supported tenant isolation tested thoroughly.
 
-### 23.4. Cache ứng dụng còn nằm ngoài Hibernate
+### 23.4. Application Caches Sit Outside Hibernate Too
 
-Nếu service `@Cacheable` (Spring Cache) trả `OrderRow` theo key chỉ gồm `orderId`, user tenant 8 có thể nhận DTO đã cache từ tenant 7 nếu method/authorization/key sai. Hibernate Filter không thể sửa lỗi này. Cache key và authorization scope phải được thiết kế ở tầng cache application riêng.
+If a `@Cacheable` service (Spring Cache) returns `OrderRow` keyed only by `orderId`, a tenant 8 user can receive a DTO cached from tenant 7 if method/authorization/keys are wrong. Hibernate Filter cannot fix this. Cache keys and authorization scopes must be designed in the application caching layer separately.
 
-## 24. Transaction isolation và tính nhất quán của filter
+## 24. Transaction Isolation and Filter Consistency
 
-Filter chỉ quyết định predicate tại thời điểm query/load. Nó không tạo snapshot bất biến hoặc chống concurrent writes.
+Filters only control predicates at query/load time. They do not create immutable snapshots or prevent concurrent writes.
 
-Ví dụ:
+Example:
 
 ~~~text
-T1 bật activeOrders và query Order 101 (deleted_at NULL).
-T2 soft-delete Order 101 rồi commit.
-T1 vẫn có managed Order 101.
-T1 bật lại activeOrders, đọc Order 101 từ L1.
+T1 enables activeOrders and queries Order 101 (deleted_at NULL).
+T2 soft-deletes Order 101 and commits.
+T1 still holds managed Order 101.
+T1 re-enables activeOrders, reads Order 101 from L1.
 ~~~
 
-Ngay cả khi database đã đổi, entity đang managed trong T1 không tự refresh.
+Even though the database changed, the already-managed entity in T1 does not auto-refresh.
 
 ### 24.1. READ COMMITTED
 
-Trong PostgreSQL READ COMMITTED, các SELECT khác nhau có thể nhìn thấy committed snapshots khác nhau; một query list sau khi T2 commit có thể không còn trả Order 101, nhưng T1 vẫn có managed Order 101.
+Under PostgreSQL `READ COMMITTED`, separate SELECT statements can observe different committed snapshots; a list query after T2 commits may omit Order 101, yet T1 still retains managed Order 101.
 
 ### 24.2. REPEATABLE READ
 
-Trong REPEATABLE READ của PostgreSQL, cùng transaction thường nhìn snapshot ổn định hơn cho database reads, nhưng L1 vẫn là identity map riêng. Filter không thay thế isolation, còn transaction dài có thể gây pressure tài nguyên/MVCC.
+Under PostgreSQL `REPEATABLE READ`, the same transaction sees a more stable snapshot for database reads, but L1 remains its own identity map. Filters do not replace isolation, and long transactions can create resource/MVCC pressure.
 
-### 24.3. Không dùng filter để “khóa” quyền đọc
+### 24.3. Do Not Use Filters to "Lock" Read Permissions
 
-Nếu quyền truy cập bị thu hồi khi transaction đang xử lý, filter đã bật với parameter cũ không tự nhận policy mới. Với các tác vụ nhạy cảm, cần authorization checks theo contract, transaction boundary phù hợp và không chia sẻ managed object giữa các user scopes.
+If access permissions are revoked while a transaction is running, a filter already enabled with old parameters does not automatically pick up the new policy. Sensitive operations need contract-based authorization checks, tight transaction boundaries, and no sharing of managed objects across user scopes.
 
-## 25. Đăng ký filter ở nhiều entity và consistency theo graph
+## 25. Registering Filters Across Multiple Entities and Graph Consistency
 
-Hệ thống lớn có:
+A larger system has:
 
 ~~~text
 Tenant
@@ -1483,34 +1483,34 @@ Tenant
           -> Shipment
 ~~~
 
-Nếu `tenantScope` chỉ gắn trên PurchaseOrder, một query độc lập `select c from Customer c` có thể không chịu điều kiện đó.
+If `tenantScope` is only attached to `PurchaseOrder`, an independent `select c from Customer c` query may not carry that condition.
 
-### 25.1. Xác định mọi entry point
+### 25.1. Identify Every Entry Point
 
-Liệt kê các đường truy cập:
+List all access paths:
 
-1. Root HQL/Criteria query.
+1. Root HQL/Criteria queries.
 2. Repository `findById`.
-3. Lazy `@ManyToOne` và `@OneToMany`.
-4. Named queries và native queries.
+3. Lazy `@ManyToOne` and `@OneToMany`.
+4. Named queries and native queries.
 5. Batch/subselect loads.
 6. DTO projections.
 7. Bulk UPDATE/DELETE.
-8. Cache và external integrations.
+8. Caches and external integrations.
 
-Mỗi đường có thể cần predicate/authorization riêng. Không suy luận “đã gắn filter trên Order là toàn bộ object graph an toàn”.
+Each path may need its own predicate/authorization. Do not infer "we put a filter on Order so the entire object graph is safe".
 
-### 25.2. FK tham chiếu chéo tenant là lỗi dữ liệu
+### 25.2. Cross-Tenant FKs Are a Data Bug
 
-Nếu Order tenant 7 có customer_id trỏ tới Customer tenant 8, một filter có thể làm query hiển thị thiếu Customer nhưng không sửa ràng buộc nghiệp vụ sai. Cần enforce consistency ở service và nếu khả thi ở database bằng composite FK/unique keys hoặc schema isolation thích hợp.
+If a tenant 7 Order has a `customer_id` pointing to a tenant 8 Customer, a filter may make queries show a missing Customer without fixing the broken business constraint. Enforce consistency in the service and, where feasible, in the database via composite FKs/unique keys or proper schema isolation.
 
-### 25.3. Đừng để filter ẩn lỗi thiết kế dữ liệu
+### 25.3. Do Not Let Filters Hide Data Design Bugs
 
-Một query trả ít rows hơn khi bật active filter có thể do dữ liệu soft-deleted hợp lệ; cũng có thể do join, FK sai, alias condition hoặc association missing. Debug bằng SQL, database query và domain invariants, không tắt filter rồi tự mặc định mọi dữ liệu ẩn đều không quan trọng.
+A query returning fewer rows with active filters enabled may be due to legitimate soft-deleted data—or due to bad joins, wrong FKs, broken alias conditions, or missing associations. Debug using SQL, direct database queries, and domain invariants rather than disabling filters and assuming hidden rows do not matter.
 
-## 26. Thiết kế repository query rõ ràng khi quyền cần chắc chắn
+## 26. Explicit Repository Queries When Permissions Must Be Certain
 
-Đối với các endpoint quan trọng, explicit predicate thường dễ audit hơn Session filter mutable state.
+For critical endpoints, explicit predicates are often easier to audit than mutable Session filter state.
 
 ~~~java
 public interface OrderRepository
@@ -1541,31 +1541,31 @@ public interface OrderRepository
 }
 ~~~
 
-### 26.1. Khi nào vẫn dùng @Filter?
+### 26.1. When Is `@Filter` Still Worth Using?
 
-- Có nhiều HQL/Criteria queries dùng cùng một visibility rule.
-- Service có transaction scope rõ và luôn set parameter trước tải dữ liệu.
-- Các load paths cần filter đã được integration-test trên Hibernate version thực tế.
-- Filter không bị xem là nguồn authorization duy nhất.
-- Có cơ chế tách context cho admin/user và tenant changes.
+- Many HQL/Criteria queries share the same visibility rule.
+- Services have clear transaction scopes and always set parameters before loading data.
+- Required load paths have integration tests on the real Hibernate version.
+- Filters are not relied on as the sole authorization source.
+- Separate contexts exist for admin/user and tenant switches.
 
-### 26.2. Khi nào explicit query phù hợp hơn?
+### 26.2. When Are Explicit Queries Better?
 
-- Một endpoint cần quyền truy cập theo tenant chính xác.
-- Chỉ có vài truy vấn và visibility rule đơn giản.
-- Có nhiều chế độ admin/restore/soft delete khác nhau.
-- Query phải chạy native SQL hoặc bulk DML.
-- Cần kiểm tra rõ query có predicate tenant hay không.
+- An endpoint needs exact per-tenant access control.
+- Only a few queries exist and visibility rules are simple.
+- Multiple admin/restore/soft-delete modes exist.
+- Queries must run as native SQL or bulk DML.
+- Reviewers must clearly see whether a query enforces the tenant predicate.
 
-### 26.3. DTO tốt hơn trả entity ở API boundary
+### 26.3. DTOs Beat Returning Entities at API Boundaries
 
-DTO có thể giữ một snapshot giá trị cụ thể trong thời điểm được tạo. Nó không kéo theo lazy association sau khi filter bị disable hoặc EntityManager đóng.
+A DTO captures a concrete snapshot of values at creation time. It does not drag along lazy associations after filters are disabled or the EntityManager closes.
 
-Điều này giảm nguy cơ serializer làm query ngoài scope. Tuy vậy DTO đã được tạo cũng không tự hủy khi quyền thay đổi: API vẫn cần authorization tại thời điểm phục vụ request và chính sách cache/retention phù hợp.
+This reduces the risk of serializers firing out-of-scope queries. Still, an already-created DTO does not self-destruct if permissions change: APIs still need request-time authorization and proper cache/retention policies.
 
-## 27. Spring service quản lý filter scope có chủ đích
+## 27. Intentional Filter Scope Management in Spring Services
 
-Một pattern thực tế là **chỉ sử dụng Session trong một transaction ngắn**, tạo DTO trước khi thoát scope:
+A practical pattern is **using a Session only within a short transaction** and constructing DTOs before exiting scope:
 
 ~~~java
 @Service
@@ -1607,58 +1607,58 @@ public class OrderQueryService {
 public record OrderRow(Long id, Long tenantId) {}
 ~~~
 
-Ví dụ chỉ map scalar không đụng lazy associations. Nếu cần items, phải quyết định fetch plan/child query và filter scope tương ứng.
+This example maps only scalars without touching lazy associations. If items are needed, decide the fetch plan/child queries and matching filter scope.
 
-### 27.1. Không lạm dụng enable/disable nhiều lần
+### 27.1. Avoid Repeated Nested Enable/Disable Calls
 
-Nếu một service tự bật tenantScope nhưng được gọi bên trong một service khác cũng đã bật tenantScope với parameter khác, `finally` của method con có thể **tắt filter của method cha**. Filter state thuộc chung Session, nên nested scopes không tự có stack push/pop.
+If a service enables `tenantScope` itself while called inside another service that already enabled `tenantScope` with another parameter, the inner method's `finally` can **disable the outer method's filter**. Because filter state is shared on the Session, nested scopes do not automatically maintain a push/pop stack.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~text
 Outer: enable tenantScope(tenant 7)
   Inner: enable tenantScope(tenant 8)
   Inner: finally disable tenantScope
-Outer: query tiếp -> không còn filter
+Outer: continues querying -> filter is now gone
 ~~~
 
-**try/finally không tự giải quyết reentrant/nested filter scope** nếu nhiều layer cùng sở hữu filter. Thường nên có **một owner duy nhất** cho filter config ở transaction boundary.
+**`try/finally` does not solve reentrant/nested filter scopes** when multiple layers claim ownership of the filter. Usually there should be **a single owner** for filter configuration at the transaction boundary.
 
-### 27.2. Nested filter scope cần policy
+### 27.2. Nested Filter Scopes Need a Policy
 
-Nếu framework nội bộ cung cấp helper `withTenantFilter`, helper phải:
+If an internal framework provides a `withTenantFilter` helper, it must:
 
-- Biết filter đã bật trước đó hay chưa.
-- Không ghi đè tenant parameter ngoài ý muốn.
-- Chỉ tắt filter nếu nó là bên bật filter.
-- Cấm chuyển tenant trong cùng persistence context nếu có entity managed.
-- Có tests cho nested calls/exceptions.
+- Know whether the filter was already enabled beforehand.
+- Avoid overwriting the tenant parameter unexpectedly.
+- Only disable the filter if it was the one that enabled it.
+- Forbid switching tenants inside the same persistence context if managed entities exist.
+- Have tests covering nested calls and exceptions.
 
-API `Session.getEnabledFilter(name)` có thể giúp kiểm tra trạng thái filter tùy phiên bản; không có cơ chế “push old filter state” hoàn chỉnh tự động ở mọi phiên bản. Một chính sách đơn giản hơn là **không cho nested override**; tenant scope immutable trong toàn use case.
+`Session.getEnabledFilter(name)` can help inspect filter state depending on version; there is no automatic full "push old filter state" across all versions. A simpler policy is **forbidding nested overrides**: keep tenant scope immutable across the entire use case.
 
-### 27.3. Tránh self-invocation và transaction scope sai
+### 27.3. Avoid Self-Invocation and Broken Transaction Scope
 
-Với Spring proxy-based `@Transactional`, gọi một annotated method từ `this.method()` có thể bypass proxy nên không tạo transaction như mong muốn. Nếu helper filter chạy trước khi transaction-bound EntityManager được thiết lập, code có thể cấu hình sai Session.
+With Spring proxy-based `@Transactional`, calling an annotated method via `this.method()` bypasses the proxy and skips creating the expected transaction. If a filter helper runs before a transaction-bound EntityManager is established, code may configure the wrong Session.
 
-Đặt `@Transactional` trên service method được gọi qua Spring bean/proxy và test integration rằng Session filter được bật trên chính Session thực thi query.
+Place `@Transactional` on service methods invoked through the Spring bean/proxy, and integration-test that the Session filter is enabled on the exact Session executing queries.
 
-## 28. Admin xem dữ liệu đã xóa: lựa chọn an toàn hơn tắt tất cả filter
+## 28. Admins Viewing Deleted Data: Safer Options Than Disabling All Filters
 
-Admin có thể cần:
+An admin may need:
 
 ~~~text
 GET /admin/tenants/7/orders/deleted
 ~~~
 
-Yêu cầu này khác hoàn toàn:
+This differs completely from:
 
 ~~~text
 GET /orders?includeDeleted=true&tenantId=7
 ~~~
 
-Nếu chỉ có query parameter `includeDeleted` và service tắt filter theo input chưa kiểm tra quyền, một user có thể tự bật chế độ admin.
+If there is only an `includeDeleted` query parameter and the service disables filters based on unverified input, any user can enable admin mode for themselves.
 
-### 28.1. Kiểm tra quyền trước khi chọn view
+### 28.1. Check Permissions Before Selecting the View
 
 ~~~java
 @PreAuthorize("hasAuthority('ORDERS_VIEW_DELETED')")
@@ -1673,19 +1673,19 @@ public List<DeletedOrderRow> listDeleted(
 }
 ~~~
 
-Đoạn code yêu cầu Spring Security/method security config và DTO implementation tương ứng. Nó thể hiện ý tưởng **quyền được xác minh trước khi query deleted**.
+This snippet assumes Spring Security/method security configuration and the corresponding DTO implementation. It illustrates the principle of **verifying permissions before querying deleted rows**.
 
-### 28.2. Không trả managed objects của admin context tới user context
+### 28.2. Do Not Pass Managed Objects from Admin Contexts to User Contexts
 
-Nếu một admin method đã load Order 102 (deleted), rồi truyền entity Java đó cho một service user được bật activeOrders, service user có thể đọc fields trực tiếp mà không đi qua SQL filter. Đừng dùng entity reference như một capability token chứng minh quyền.
+If an admin method loads Order 102 (deleted) and passes that Java entity to a user service that enabled `activeOrders`, the user service can read fields directly without hitting SQL filters. Never treat an entity reference as a capability token proving authorization.
 
-Tốt hơn là truyền ID hoặc DTO đã được authorization rõ, và nếu cần load lại ở user context thì làm trong context/transaction độc lập với predicate bắt buộc.
+Instead, pass IDs or explicitly authorized DTOs, and if reloading in user context is needed, do so in an independent context/transaction with mandatory predicates.
 
-### 28.3. Restore soft-deleted entity
+### 28.3. Restoring Soft-Deleted Entities
 
-Khôi phục một Order bị xóa mềm là **write workflow**. Một query admin riêng có thể tìm deleted row theo tenant, kiểm tra quyền, rồi update `deletedAt = null` với optimistic locking/constraints.
+Restoring a soft-deleted Order is a **write workflow**. A dedicated admin query can locate the deleted row for the tenant, check permissions, and update `deletedAt = null` with optimistic locking/constraints.
 
-Không chỉ:
+Do not simply do:
 
 ~~~java
 session.disableFilter("activeOrders");
@@ -1693,11 +1693,11 @@ PurchaseOrder order = em.find(PurchaseOrder.class, id);
 order.setDeletedAt(null);
 ~~~
 
-nếu bạn chưa xác minh direct find, tenant, trạng thái managed và uniqueness constraints. Restore cần kiểm tra business rules: ví dụ order number có thể đã được tái sử dụng sau soft-delete và việc restore sẽ vi phạm partial unique index.
+without verifying direct find behavior, tenant ownership, managed state, and uniqueness constraints. Restoration must validate business rules: for example, the order number may have been reused after soft delete, causing restoration to violate the partial unique index.
 
-## 29. SQL logging và cách xác nhận filter thực sự áp dụng
+## 29. SQL Logging and Verifying Filters Actually Apply
 
-Trong development/test:
+In development/test:
 
 ~~~yaml
 spring:
@@ -1713,21 +1713,21 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ~~~
 
-Không bật TRACE bind parameters mặc định trong production vì log có thể chứa tenant IDs, dữ liệu khách hàng và thông tin nhạy cảm.
+Do not enable `TRACE` bind-parameter logging by default in production, as logs may expose tenant IDs, customer data, and sensitive values.
 
-### 29.1. Các dấu hiệu đúng
+### 29.1. Positive Signs
 
-Khi query list chạy dưới tenantScope/activeOrders, SQL mong đợi có predicate:
+When list queries run under `tenantScope`/`activeOrders`, expected SQL contains predicates:
 
 ~~~sql
 ... WHERE ... tenant_id = ? AND ... deleted_at IS NULL
 ~~~
 
-Khi filter tắt trong một Session mới, SQL list có thể không còn predicate này.
+When filters are disabled in a new Session, list SQL may omit those predicates.
 
-### 29.2. Những điều SQL log không nói đủ
+### 29.2. What SQL Logs Cannot Tell You Alone
 
-Nếu `em.find()` trả từ L1, không có SQL để kiểm tra predicate. Nếu một collection đã initialized, việc đọc lại `size()` cũng không tạo SQL. Đây là bằng chứng của **cache/context reuse**, không phải bằng chứng filter được áp dụng.
+If `em.find()` returns from L1, no SQL runs to inspect predicates. If a collection is already initialized, checking `size()` again produces no SQL either. That is evidence of **cache/context reuse**, not proof the filter applied.
 
 ### 29.3. Hibernate Statistics
 
@@ -1737,19 +1737,19 @@ SessionFactory sf =
 Statistics stats = sf.getStatistics();
 
 long before = stats.getPrepareStatementCount();
-// Chạy một use case trong test cô lập.
+// Run one use case in an isolated test.
 long delta = stats.getPrepareStatementCount() - before;
 ~~~
 
-Statistics là bộ đếm cấp SessionFactory, có thể chịu ảnh hưởng bởi thread khác. Dùng SQL capture khi cần assert một predicate cụ thể trong generated SQL; counter delta chỉ hỗ trợ đo số statements.
+Statistics are SessionFactory-level counters and can be affected by other threads. Use SQL capture when asserting specific predicates in generated SQL; statement count deltas only measure query counts.
 
-### 29.4. Cẩn thận với plan cache và SQL aliases
+### 29.4. Watch Plan Caching and SQL Aliases
 
-Hibernate filter parameter có thể làm SQL thay đổi theo filter state. PostgreSQL query planner có thể sử dụng plan khác cho query có predicate tenant/soft-delete. Việc bật filter không bảo đảm query nhanh hơn nếu index/cardinality không phù hợp. Đo plan bằng `EXPLAIN (ANALYZE, BUFFERS)` trên database test với dữ liệu đại diện.
+Hibernate filter parameters can alter SQL depending on filter state. The PostgreSQL query planner may choose different plans for queries with tenant/soft-delete predicates. Enabling a filter does not guarantee faster queries if indexes/cardinality are unsuitable. Measure plans with `EXPLAIN (ANALYZE, BUFFERS)` on a test database with representative data.
 
-## 30. Index cho tenant và soft delete
+## 30. Indexes for Tenant and Soft Delete
 
-Một query:
+A query:
 
 ~~~sql
 SELECT id, order_number, created_at
@@ -1760,7 +1760,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ~~~
 
-có thể được hỗ trợ bằng partial index:
+can be supported by a partial index:
 
 ~~~sql
 CREATE INDEX idx_orders_active_per_tenant
@@ -1772,11 +1772,11 @@ ON purchase_orders(
 WHERE deleted_at IS NULL;
 ~~~
 
-### 30.1. Filter quyết định điều kiện, index quyết định chi phí
+### 30.1. Filters Determine Conditions; Indexes Determine Cost
 
-`@Filter` không tự tạo index hoặc chọn plan tốt. Với hàng triệu orders, thiếu index có thể làm SELECT chậm dù filter đúng.
+`@Filter` does not create indexes or pick good plans. With millions of orders, missing indexes can make SELECTs slow even when filters are right.
 
-### 30.2. Query admin đọc deleted dùng index khác
+### 30.2. Admin Queries Reading Deleted Rows Use a Different Index
 
 ~~~sql
 SELECT id, deleted_at
@@ -1787,7 +1787,7 @@ ORDER BY deleted_at DESC, id DESC
 LIMIT 50;
 ~~~
 
-Với workload admin thường xuyên, có thể cân nhắc index riêng:
+For frequent admin workloads, consider a separate index:
 
 ~~~sql
 CREATE INDEX idx_orders_deleted_per_tenant
@@ -1799,41 +1799,41 @@ ON purchase_orders(
 WHERE deleted_at IS NOT NULL;
 ~~~
 
-Không tạo mọi index minh họa một cách máy móc: index có chi phí write/storage. Dùng `EXPLAIN ANALYZE`, thống kê dữ liệu và business SLA để quyết định.
+Do not create every illustrative index blindly: indexes carry write and storage costs. Use `EXPLAIN ANALYZE`, data statistics, and business SLAs to decide.
 
-### 30.3. Không quên index cho child filtering
+### 30.3. Do Not Forget Indexes for Child Filtering
 
-Nếu `order_items` load theo `order_id` và `deleted_at IS NULL`, một partial index trên `order_id` của active child có thể hữu ích. Nhưng nếu query cần sort theo lineNumber, có thể cần index hỗ trợ cả sort; chọn theo SQL thực.
+If `order_items` loads by `order_id` and `deleted_at IS NULL`, a partial index on `order_id` for active children can help. If queries also sort by `lineNumber`, the index may need to support sorting too; choose based on real SQL.
 
-## 31. Integration test cần có hai trục: filter state và persistence context state
+## 31. Integration Tests Need Two Axes: Filter State and Persistence Context State
 
-Test đơn giản “bật filter rồi findAll thấy ít hàng” **chưa đủ**. Cần ít nhất hai biến:
+A simplistic test "enable filter then `findAll` sees fewer rows" **is not enough**. You need at least two variables:
 
-1. Filter đang bật hay tắt.
-2. Entity/collection đã được load trước đó hay chưa.
+1. Whether the filter is enabled or disabled.
+2. Whether the entity/collection was loaded beforehand or not.
 
-### 31.1. Ma trận chính
+### 31.1. Core Test Matrix
 
-| Trường hợp | Bối cảnh | Điều cần quan sát |
+| Case | Scenario | What to observe |
 |---|---|---|
-| A | Session mới, bật filter trước query list | SQL có predicate, kết quả đúng |
-| B | Session mới, filter tắt | Query list theo hợp đồng không filter |
-| C | Entity deleted đã managed, rồi bật filter | `find` có thể trả managed object từ L1 |
-| D | Collection initialized trước filter | Bật filter không thay đổi collection đã có |
-| E | Collection initialized dưới filter, rồi tắt | Tắt không tự nạp những item bị ẩn |
-| F | HQL list dưới filter, entity ID trước đó đã managed | Query lọc keys; instance managed có thể tái sử dụng |
-| G | Direct load-by-key trong Session mới | Xác định behavior theo Hibernate version |
-| H | Lazy to-one reference với filter | Kiểm tra load-by-key và exception/null semantics |
-| I | Native SQL trong Session có filter | Native SQL không tự chèn Hibernate filter |
-| J | Bulk DML và managed entity | Không mặc định DML chịu filter; L1 có thể stale |
-| K | Hai tenants cùng query shape | Không lộ dữ liệu qua filters/caches |
-| L | Nested service enable/disable | Không tắt scope của outer service |
-| M | OSIV hoặc extended context | Không làm lazy load ngoài filter scope |
-| N | Transaction rollback/soft-delete | State sau rollback và Session mới đúng |
+| A | Fresh Session, enable filter before list query | SQL has predicate, expected results |
+| B | Fresh Session, filter disabled | List query matches unfiltered contract |
+| C | Deleted entity already managed, then enable filter | `find` can return managed object from L1 |
+| D | Collection initialized before filter | Enabling filter does not alter existing collection |
+| E | Collection initialized under filter, then disabled | Disabling does not load hidden items |
+| F | HQL list under filter, entity ID already managed | Query filters keys; managed instance may be reused |
+| G | Direct load-by-key in fresh Session | Verify behavior per Hibernate version |
+| H | Lazy to-one reference with filter | Check load-by-key and exception/null semantics |
+| I | Native SQL in Session with filter | Native SQL does not inject Hibernate filter |
+| J | Bulk DML and managed entities | Never assume DML honors filter; L1 can become stale |
+| K | Two tenants with same query shape | No data leakage via filters/caches |
+| L | Nested service enable/disable | Does not disable outer service's scope |
+| M | OSIV or extended context | No lazy loads escaping filter scope |
+| N | Transaction rollback/soft-delete | State after rollback and in fresh Session is right |
 
-### 31.2. Dữ liệu fixture
+### 31.2. Fixture Data
 
-Tạo:
+Create:
 
 ~~~text
 Order 101 tenant=7 deleted_at=NULL
@@ -1846,9 +1846,9 @@ Order 101:
   Item 202 deleted
 ~~~
 
-Fixture nên được commit, sau đó test dùng EntityManager/transaction **mới**. Nếu test tạo fixture và query trong cùng persistence context, L1 có thể che hành vi filter.
+Commit the fixture, then run tests using a **fresh** EntityManager/transaction. If tests create fixtures and query within the same persistence context, L1 can mask filter behavior.
 
-### 31.3. Test SQL query list trong Session mới
+### 31.3. Testing List SQL Queries in a Fresh Session
 
 ~~~java
 @Test
@@ -1869,9 +1869,9 @@ void filtersListForTenantAndActiveState() {
 }
 ~~~
 
-Đây là test skeleton giả định fixture IDs được định trước. Khi dùng generated identity, test nên lấy ID thực từ fixture hoặc seed SQL có ID cố định để không phụ thuộc sequence value. Session đọc đơn giản có thể không cần explicit transaction với một số setup, nhưng integration test production nên quản lý transaction/isolation rõ.
+This is a test skeleton assuming pre-assigned fixture IDs. When using generated identities, capture actual IDs from fixtures or seed SQL with fixed IDs so tests do not depend on sequence values. Simple read Sessions may work without explicit transactions in some setups, though production integration tests should manage transactions/isolation explicitly.
 
-### 31.4. Test L1 không tự bị lọc lại
+### 31.4. Testing That L1 Does Not Auto-Evict
 
 ~~~java
 @Test
@@ -1890,9 +1890,9 @@ void enablingFilterDoesNotEvictManagedOrder() {
 }
 ~~~
 
-Kết quả test dựa trên việc `loaded` đã được managed, không phải lời bảo đảm về filter on load-by-key ở Session mới. Đây là case cốt lõi của bài.
+This test outcome relies on `loaded` already being managed, not as a guarantee about load-by-key filtering in a fresh Session. This is the core case of the lesson.
 
-### 31.5. Test collection đã initialized
+### 31.5. Testing an Already-Initialized Collection
 
 ~~~java
 @Test
@@ -1902,7 +1902,7 @@ void initializedCollectionIsNotRefiltered() {
             PurchaseOrder.class, orderId);
 
         int allCount = order.getItems().size();
-        // Load collection khi activeItems chưa bật.
+        // Load collection while activeItems is disabled.
 
         session.enableFilter("activeItems");
         int afterEnable = order.getItems().size();
@@ -1912,9 +1912,9 @@ void initializedCollectionIsNotRefiltered() {
 }
 ~~~
 
-Nếu collection có cache, association mapping hoặc default filter khác, cần làm test cô lập. Điều quan trọng là xác minh **không có reload tự động**.
+If the collection has caching, special association mapping, or default filters, isolate the test properly. The critical verification is **no automatic reload**.
 
-### 31.6. Test context mới khi đổi mode
+### 31.6. Testing a Fresh Context When Switching Modes
 
 ~~~java
 List<Long> activeIds;
@@ -1935,201 +1935,201 @@ try (Session admin = sessionFactory.openSession()) {
 }
 ~~~
 
-Trong project thật phải thêm tenant predicate/filter và authorization policy trước khi cho admin query; skeleton chỉ minh họa **hai Session độc lập** có state riêng.
+In a real project, add tenant predicates/filters and authorization policies before allowing admin queries; this skeleton only illustrates **two independent Sessions** with separate state.
 
-## 32. Test security không chỉ bằng Hibernate Filter
+## 32. Testing Security Beyond Hibernate Filter
 
-Một test bảo mật tốt cần thử mọi access path:
+A solid security test suite should exercise every access path:
 
-- `findById` hoặc `getReference` cho ID của tenant khác.
-- Query list, Criteria/Specification, pagination.
+- `findById` or `getReference` for another tenant's ID.
+- List queries, Criteria/Specification, pagination.
 - Lazy to-one/to-many associations.
 - Native SQL, JDBC/jOOQ adapters.
-- Bulk UPDATE/DELETE theo ID.
-- Query result cache và application cache.
-- Service nhận entity detached từ tầng khác.
-- Admin mode sau user mode và ngược lại.
-- Async worker có tenant context riêng.
+- Bulk UPDATE/DELETE by ID.
+- Query result caches and application caches.
+- Services receiving detached entities from other layers.
+- Admin mode after user mode and vice versa.
+- Async workers with their own tenant context.
 
-### 32.1. Assertion theo chính sách
+### 32.1. Policy-Based Assertions
 
-Ví dụ tenant 7 không được nhận Order 103 của tenant 8:
+For example, tenant 7 must never receive Order 103 belonging to tenant 8:
 
 ~~~java
 assertThrows(AccessDeniedException.class, () ->
     orderService.getForTenant(103L, 7L));
 ~~~
 
-Nhưng không nên chỉ assert exception từ Hibernate `@Filter`. Service có thể trả not-found/forbidden theo policy; quan trọng là không lộ dữ liệu khác tenant qua bất kỳ API path nào.
+However, do not only assert an exception coming from Hibernate `@Filter`. Services may return not-found/forbidden per policy; what matters is zero cross-tenant leakage across any API path.
 
-### 32.2. Nếu dùng RLS, test bằng DB role/context thật
+### 32.2. When Using RLS, Test with the Real DB Role/Context
 
-Các test chạy với owner/superuser có thể bypass chính sách RLS trong PostgreSQL tùy cấu hình. Phải test role giống runtime app và cơ chế thiết lập tenant context thực tế. Không suy luận từ test Hibernate filter rằng RLS đã hoạt động.
+Tests running as owner/superuser may bypass PostgreSQL RLS policies depending on configuration. Always test with the runtime application DB role and actual tenant context mechanism. Never infer from Hibernate filter tests that RLS works.
 
-## 33. Các lỗi thường gặp và cách xử lý
+## 33. Common Pitfalls and How to Handle Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Bật filter rồi find vẫn trả deleted entity | Entity đã managed ở L1 | Dùng context mới, không coi filter là access-control check |
-| Tắt activeItems nhưng collection vẫn thiếu deleted item | Collection initialized dưới filter | Tải lại qua context mới hoặc query riêng |
-| Bật activeItems mà collection vẫn chứa item deleted | Collection initialized trước filter | Không mong refilter; dùng DTO/query phù hợp |
-| Query list không có tenant predicate | Filter chưa được enable/set parameter hoặc không gắn mapping | Kiểm tra Session, annotation, SQL log |
-| Native query đọc được deleted rows | Hibernate filter không tự sửa SQL native | Ghi predicate trực tiếp hoặc DB policy |
-| Direct find bỏ qua filter | Load-by-key khác HQL/filter behavior | Test version, chọn explicit query/authorization |
-| To-one association lỗi khi filter theo key | FK trỏ tới entity bị filter che | Thiết kế association/visibility hợp lệ |
-| Sau admin query, user thấy dữ liệu admin | Same persistence context hoặc filter tắt sai scope | Separate context, không truyền managed entity |
-| Service B bị filter tenant của Service A | Quên disable hoặc nested scopes | Có owner duy nhất, try/finally và test |
-| Inner service tắt filter của outer | Filter state không có push/pop tự động | Cấm nested overrides/restore state có kiểm soát |
-| Lazy association load khi filter đã tắt | DTO mapping/serialization quá muộn | Map DTO trong filter scope |
-| Row filter làm user tưởng đã được phân quyền | Filter chỉ là ORM load policy | Authorization + query predicates/RLS |
-| @Filter trên Order nhưng Item query lộ data | Filter không tự trải qua mọi entity | Thiết kế mọi entry point |
-| @Filter bị xung đột alias | Condition không resolve column/alias | Kiểm tra generated SQL/alias options |
-| `IN` filter với danh sách rỗng lộ rows | Code tắt filter khi list rỗng | Fail closed/return empty theo policy |
-| Bật filter tenant nhưng cache vẫn có dữ liệu sai | Cache/context scope không được thiết kế | Isolate tenant/context/cache và test |
-| Soft-delete rồi find lại vẫn thấy Order | Order vẫn managed sau UPDATE | Hiểu L1; query/transaction mới |
-| Bulk UPDATE ảnh hưởng nhiều tenant | Tin filter sẽ áp dụng cho mọi DML | Predicate tenant explicit ở DML |
-| Filter đúng nhưng query chậm | Thiếu index/cardinality không tốt | EXPLAIN ANALYZE và index |
-| Admin không restore được record | Static restriction hoặc @SoftDelete cấm normal load | Admin write path riêng được phân quyền |
-| @SQLRestriction không tắt được | Restriction tĩnh, không phải @Filter | Chọn dynamic filter hoặc query admin riêng |
-| Query cache gây kết quả sai kỳ vọng | Cache key/invalidation/filter state chưa được test | Cô lập cache, kiểm tra parameters và regions |
+| Enabled filter yet `find` still returns deleted entity | Entity already managed in L1 | Use fresh context; do not treat filter as access-control check |
+| Disabled `activeItems` yet collection still lacks deleted item | Collection initialized under filter | Reload via fresh context or separate query |
+| Enabled `activeItems` yet collection still contains deleted item | Collection initialized before filter | Do not expect refiltering; use DTO/proper query |
+| List query lacks tenant predicate | Filter not enabled/parameterized or missing on mapping | Check Session, annotations, SQL logs |
+| Native query reads deleted rows | Hibernate filter does not rewrite native SQL | Add explicit predicate or DB policy |
+| Direct `find` bypasses filter | Load-by-key differs from HQL/filter behavior | Check version, use explicit query/authorization |
+| To-one association fails when filtering by key | FK points to entity excluded by filter | Design valid association/visibility model |
+| After admin query, user sees admin data | Same persistence context or filter disabled in wrong scope | Separate contexts; never pass managed entities |
+| Service B inherits Service A's tenant filter | Forgot to disable or nested scopes | Single owner, `try/finally`, and tests |
+| Inner service disables outer filter | Filter state has no auto push/pop | Forbid nested overrides/restore state carefully |
+| Lazy association loads after filter disabled | DTO mapping/serialization too late | Map DTOs inside filter scope |
+| Row filter creates false sense of authorization | Filter is only an ORM load policy | Authorization + query predicates/RLS |
+| `@Filter` on Order yet Item query leaks data | Filter does not cascade across all entities | Cover every entry point |
+| `@Filter` alias conflict | Condition cannot resolve column/alias | Inspect generated SQL/alias options |
+| `IN` filter with empty list exposes rows | Code disabled filter when list empty | Fail closed/return empty per policy |
+| Tenant filter enabled yet cache serves wrong data | Cache/context scope poorly designed | Isolate tenant/context/cache and test |
+| Soft-deleted Order still returned by `find` | Order still managed after UPDATE | Understand L1; use fresh query/transaction |
+| Bulk UPDATE affects multiple tenants | Assumed filter applies to all DML | Explicit tenant predicate in DML |
+| Filter works yet query is slow | Missing index/poor cardinality | `EXPLAIN ANALYZE` and indexes |
+| Admin cannot restore record | Static restriction or `@SoftDelete` blocks normal load | Separate authorized admin write path |
+| `@SQLRestriction` cannot be disabled | Static restriction, not `@Filter` | Use dynamic filter or separate admin query |
+| Query cache returns unexpected results | Cache key/invalidation/filter state untested | Isolate caches, verify parameters and regions |
 
-## 34. Bài thực hành từng bước
+## 34. Step-by-Step Hands-On Exercises
 
-### Bài A — Bật/tắt filter cơ bản
+### Exercise A — Basic Filter Enable/Disable
 
-1. Tạo bảng `purchase_orders` có `tenant_id` và `deleted_at`.
-2. Seed hai tenants, mỗi tenant có active/deleted orders.
-3. Khai báo `tenantScope` và `activeOrders`.
-4. Bật cả hai trong Session mới và truy vấn danh sách.
-5. Tắt riêng activeOrders, giữ tenantScope, so sánh kết quả.
-6. Tắt tenantScope và giải thích tại sao đây không phải quyền của user thường.
+1. Create table `purchase_orders` with `tenant_id` and `deleted_at`.
+2. Seed two tenants, each with active and deleted orders.
+3. Declare `tenantScope` and `activeOrders`.
+4. Enable both in a fresh Session and query the list.
+5. Disable `activeOrders` alone while keeping `tenantScope`, and compare results.
+6. Disable `tenantScope` and explain why this is not a normal user permission.
 
-### Bài B — Persistence context đã có entity
+### Exercise B — Persistence Context Already Holds the Entity
 
-1. Tạo một deleted Order và commit fixture.
-2. Mở Session không filter, gọi `find` để entity được managed.
-3. Bật activeOrders và gọi `find` cùng ID.
-4. Kiểm tra cùng Java reference và số SQL.
-5. Đóng Session, mở Session mới bật filter trước query.
-6. So sánh HQL query và direct key load theo Hibernate version.
+1. Create a deleted Order and commit the fixture.
+2. Open a Session without filters and call `find` so the entity becomes managed.
+3. Enable `activeOrders` and call `find` with the same ID.
+4. Check Java reference identity and SQL statement count.
+5. Close the Session, open a fresh Session enabling the filter before querying.
+6. Compare HQL query vs direct key load on your Hibernate version.
 
-### Bài C — Collection initialized trước/sau filter
+### Exercise C — Collection Initialized Before/After Filter
 
-1. Một Order có hai Items, một active, một deleted.
-2. Session A đọc `order.items.size()` trước khi bật activeItems.
-3. Bật filter và đọc lại: không có reload.
-4. Session B bật filter trước khi khởi tạo items.
-5. Đọc items, xác nhận chỉ những row phù hợp.
-6. Tắt filter, đọc lại same collection, giải thích vì sao không có thêm item.
+1. Give an Order two Items: one active, one deleted.
+2. In Session A, read `order.items.size()` before enabling `activeItems`.
+3. Enable the filter and read again: observe no reload occurs.
+4. In Session B, enable the filter before initializing items.
+5. Read items and verify only matching rows appear.
+6. Disable the filter, read the same collection again, and explain why no extra items appear.
 
-### Bài D — Spring transaction scope
+### Exercise D — Spring Transaction Scope
 
-1. Viết service @Transactional đọc orders sau enableFilter.
-2. Tạo try/finally để disableFilter.
-3. Cố ý cho query ném exception, xác nhận filter state được cleanup.
-4. Viết nested service cố override cùng tenant filter.
-5. Giải thích vì sao inner disable có thể phá outer scope.
-6. Refactor để chỉ một lớp sở hữu filter configuration.
+1. Write a `@Transactional` service reading orders after `enableFilter`.
+2. Add `try/finally` to call `disableFilter`.
+3. Intentionally make the query throw an exception and verify filter state cleanup.
+4. Write a nested service trying to override the same tenant filter.
+5. Explain how inner disable can break the outer scope.
+6. Refactor so only one layer owns filter configuration.
 
-### Bài E — OSIV và lazy load
+### Exercise E — OSIV and Lazy Loading
 
-1. Tạo endpoint trả entity Order với lazy items.
-2. Bật filter trong service rồi tắt trước serialization.
-3. Quan sát SQL/lazy load trong web layer khi OSIV bật.
-4. Refactor service trả DTO đã map dưới filter scope.
-5. Kiểm tra SQL không xảy ra trong serializer.
-6. Đánh giá tắt OSIV theo kiến trúc.
+1. Create an endpoint returning an Order entity with lazy items.
+2. Enable the filter in the service, then disable it before serialization.
+3. Observe lazy-load SQL in the web layer when OSIV is enabled.
+4. Refactor the service to return a DTO mapped inside filter scope.
+5. Verify no SQL fires inside the serializer.
+6. Evaluate disabling OSIV in the architecture.
 
-### Bài F — Native SQL và bulk DML
+### Exercise F — Native SQL and Bulk DML
 
-1. Bật tenantScope trong Session.
-2. Chạy HQL SELECT và xem SQL.
-3. Chạy native SELECT không có tenant predicate, xem sự khác biệt.
-4. Chạy bulk HQL UPDATE trên DB test và đo số rows affected.
-5. Thêm tenant predicate tường minh vào DML.
-6. Kiểm tra entity managed có thể stale sau bulk DML.
+1. Enable `tenantScope` in a Session.
+2. Run an HQL SELECT and inspect the SQL.
+3. Run a native SELECT without a tenant predicate and observe the difference.
+4. Run a bulk HQL UPDATE on a test DB and measure affected row counts.
+5. Add an explicit tenant predicate to the DML.
+6. Verify that managed entities can become stale after bulk DML.
 
-### Bài G — Soft-delete strategy
+### Exercise G — Soft-Delete Strategy
 
-1. Dùng dynamic activeOrders filter.
-2. Thử admin query xem deleted records trong Session khác.
-3. Thay thử bằng `@SQLRestriction` ở branch test, quan sát không disable được.
-4. Nếu Hibernate version hỗ trợ, thử `@SoftDelete` trên entity riêng.
-5. So sánh cách thực hiện DELETE và read visibility của từng strategy.
-6. Viết kế hoạch restore một soft-deleted Order có conflict unique index.
+1. Use the dynamic `activeOrders` filter.
+2. Try an admin query viewing deleted records in a separate Session.
+3. Switch to `@SQLRestriction` on a test branch and observe it cannot be disabled.
+4. If your Hibernate version supports it, try `@SoftDelete` on a separate entity.
+5. Compare how DELETE executes and read visibility across strategies.
+6. Write a restoration plan for a soft-deleted Order hitting a unique index conflict.
 
-### Bài H — Multi-tenant security
+### Exercise H — Multi-Tenant Security
 
-1. Seed tenant 7 và tenant 8 với cùng loại dữ liệu.
-2. Test mọi repository entry point chỉ trả tenant được phép.
-3. Test direct ID loading và lazy association.
-4. Test read path native SQL/JDBC.
-5. Test entity/cached DTO không được truyền từ admin scope sang user scope.
-6. Nếu dùng RLS, chạy test với database role không bypass policy.
+1. Seed tenant 7 and tenant 8 with the same types of data.
+2. Test every repository entry point returns only the authorized tenant.
+3. Test direct ID loading and lazy associations.
+4. Test native SQL/JDBC read paths.
+5. Test that managed/cached entities or DTOs are never passed from admin scope to user scope.
+6. If using RLS, run tests under a database role that does not bypass policies.
 
-### Bài I — Hiệu năng
+### Exercise I — Performance
 
-1. Tạo 100.000 Orders với tỷ lệ active/deleted đại diện.
-2. Chạy query tenant/active có và không có partial index.
-3. Dùng `EXPLAIN (ANALYZE, BUFFERS)`.
-4. Theo dõi SQL count, memory và latency khi collection lazy load.
-5. Thử pagination hai bước ID-first khi fetch collection.
-6. Xác định trade-off giữa filter, explicit predicate và DTO projection.
+1. Create 100,000 Orders with a representative active/deleted ratio.
+2. Run tenant/active queries with and without a partial index.
+3. Use `EXPLAIN (ANALYZE, BUFFERS)`.
+4. Track SQL count, memory, and latency during collection lazy loads.
+5. Try two-step ID-first pagination when fetching collections.
+6. Evaluate trade-offs among filters, explicit predicates, and DTO projections.
 
-## 35. Checklist trước khi đưa filter vào production
+## 35. Pre-Production Checklist for Filters
 
-1. **Filter có mục đích gì?** Soft delete hiển thị hay ràng buộc truy cập dữ liệu?
-2. Nếu liên quan tenant/authorization, đã có lớp bảo mật không phụ thuộc `@Filter` chưa?
-3. `@FilterDef` và `@Filter` đã gắn đúng entities/collections chưa?
-4. Filter có cần bật mặc định không? Ai chịu trách nhiệm enable và set parameter?
-5. Parameter tenant có đến từ context được xác minh không?
-6. Có bật tất cả filters **trước lần query/lazy load đầu tiên** không?
-7. Có một owner duy nhất quản lý filter trong transaction không?
-8. Nested calls có thể override/tắt filter của outer scope không?
-9. Mọi lỗi đều cleanup state bằng `finally` thích hợp không?
-10. Có entity đã managed trước khi bật filter không?
-11. Có collection đã initialized trước khi bật hoặc tắt filter không?
-12. Direct `find`/`getReference`/to-one association đã được test theo Hibernate version không?
-13. Có dùng OSIV/extended context/async làm thay đổi Session lifecycle không?
-14. Mọi DTO có được map khi filter còn áp dụng cho lazy loads không?
-15. Có native SQL/bulk DML/JDBC làm bypass filter không?
-16. Tenant/soft-delete predicates có được đưa vào write operations phù hợp không?
-17. Soft-delete strategy (`@Filter`, `@SQLRestriction`, `@SoftDelete`) có đúng nhu cầu admin/restore không?
-18. Entity/collection/query/application caches có tách scope và invalidation đúng không?
-19. Có cần PostgreSQL RLS hoặc database-level isolation không?
-20. Dữ liệu khác tenant có thể bị lộ qua detached references/API cache không?
-21. Query filter có index và plan phù hợp không?
-22. Đã có integration tests với context mới **và** context đã có entity/collection chưa?
-23. Đã kiểm thử rollback, concurrent soft delete và transaction isolation chưa?
-24. Đã kiểm tra SQL log không phát sinh query ngoài filter scope chưa?
+1. **What is the filter's purpose?** Soft-delete display or data access restriction?
+2. If tenant/authorization related, is there a security layer independent of `@Filter`?
+3. Are `@FilterDef` and `@Filter` attached to all needed entities/collections?
+4. Should the filter be enabled by default? Who owns enabling and setting parameters?
+5. Do tenant parameters come from a verified context?
+6. Are all filters enabled **before the first query/lazy load**?
+7. Is there a single owner managing filters within a transaction?
+8. Can nested calls override/disable an outer scope's filter?
+9. Do all error paths clean up state with `finally` appropriately?
+10. Are any entities already managed before enabling the filter?
+11. Are any collections already initialized before enabling or disabling the filter?
+12. Have direct `find`/`getReference`/to-one associations been tested on your Hibernate version?
+13. Does OSIV/extended context/async alter Session lifecycle?
+14. Are all DTOs mapped while filters still apply to lazy loads?
+15. Do any native SQL/bulk DML/JDBC paths bypass filters?
+16. Are tenant/soft-delete predicates included in appropriate write operations?
+17. Does the soft-delete strategy (`@Filter`, `@SQLRestriction`, `@SoftDelete`) fit admin/restore needs?
+18. Are entity/collection/query/application caches isolated and invalidated properly?
+19. Is PostgreSQL RLS or database-level isolation needed?
+20. Can cross-tenant data leak through detached references/API caches?
+21. Do filtered queries have proper indexes and execution plans?
+22. Are there integration tests with fresh contexts **and** contexts holding managed entities/collections?
+23. Have rollback, concurrent soft delete, and transaction isolation been tested?
+24. Have SQL logs been inspected to confirm no queries execute outside filter scope?
 
-## 36. Tổng kết: filter thay đổi câu truy vấn, không thay đổi quá khứ của context
+## 36. Summary: Filters Change Queries, Not the History of a Context
 
 ~~~mermaid
 flowchart TD
-    A[Cần đổi bộ lọc truy vấn] --> B{Context đã có entity/collection liên quan?}
-    B -->|Chưa| C[Bật filter trước load]
-    C --> D[Query/lazy load phù hợp có predicate filter]
-    B -->|Có| E[Filter không tự refilter managed state]
-    E --> F{Cần đổi visibility mode?}
-    F -->|Có| G[Ưu tiên Session/EntityManager mới và auth rõ]
-    F -->|Không| H[Dùng managed state đúng scope, không suy ra filter sẽ reload]
-    G --> I[Map DTO và đóng scope]
+    A[Need to change query filtering] --> B{Does context already hold related entities/collections?}
+    B -->|No| C[Enable filter before loading]
+    C --> D[Applicable queries/lazy loads include filter predicate]
+    B -->|Yes| E[Filter does not auto-refilter managed state]
+    E --> F{Need to switch visibility mode?}
+    F -->|Yes| G[Prefer fresh Session/EntityManager and clear auth]
+    F -->|No| H[Use managed state within scope; do not expect filter to reload]
+    G --> I[Map DTOs and close scope]
     D --> I
 ~~~
 
-Những nguyên tắc quan trọng nhất:
+Core principles:
 
-1. **`@FilterDef` khai báo filter; `@Filter` gắn điều kiện; `Session.enableFilter`/ `disableFilter` điều khiển state trên Session.**
-2. **Filter áp dụng khi Hibernate tạo SQL hoặc tải dữ liệu qua các path được hỗ trợ**, không phải một phép biến đổi trực tiếp trên mọi Java object trong persistence context.
-3. **Entity đã managed trong first-level cache vẫn có thể được truy cập sau khi bật filter**. Một `find()` có thể trả lại cùng instance mà không chạy SQL.
-4. **Collection đã initialized không được lọc lại khi bật filter và không được mở rộng lại khi tắt filter.**
-5. **Direct load-by-key, `getReference` và association to-one cần kiểm thử riêng**, vì không thể giả định semantics giống query list; một số Hibernate versions hỗ trợ cấu hình bổ sung nhưng không giải quyết L1.
-6. **Filter state thuộc Session, không phải transaction toàn cục hay principal.** Đặt scope rõ trong service, bật trước load và cleanup đúng; tránh nested override.
-7. **Một Session cũ không phù hợp để đổi hoàn toàn quyền visibility giữa user/admin/tenant**. Dùng persistence context mới và DTO boundary khi cần.
-8. **Dynamic filter khác static soft-delete restriction**: `@SQLRestriction` và `@SoftDelete` không đơn thuần có thể disable như `@Filter`.
-9. **Native SQL, bulk DML, caches và external writers không tự tuân theo mọi filter.** Điều kiện bảo mật quan trọng phải được thực thi ở các đường truy cập tương ứng.
-10. **Không sử dụng Hibernate Filter làm lớp phân quyền tenant duy nhất.** Kết hợp authorization ở service, query predicates, tenant isolation hoặc DB RLS khi cần.
-11. **Kiểm thử phải bao phủ cả filter state lẫn persistence context state**: context mới, managed object cũ, collection initialized, lazy loads, key loads và cache.
+1. **`@FilterDef` declares the filter; `@Filter` attaches the condition; `Session.enableFilter`/`disableFilter` controls state on the Session.**
+2. **Filters apply when Hibernate generates SQL or loads data through supported paths**, not as a direct transformation over every Java object in the persistence context.
+3. **Entities already managed in the first-level cache remain reachable after enabling a filter.** A `find()` call can return the same instance without running SQL.
+4. **Already-initialized collections are neither refiltered when enabling a filter nor expanded when disabling one.**
+5. **Direct load-by-key, `getReference`, and to-one associations must be tested separately**, as list-query semantics cannot be assumed; newer Hibernate versions offer extra options but do not alter L1.
+6. **Filter state belongs to the Session, not globally to a transaction or principal.** Scope clearly in services, enable before loads, clean up properly, and avoid nested overrides.
+7. **An existing Session is unsuitable for cleanly switching visibility permissions across user/admin/tenant modes.** Use a fresh persistence context and a DTO boundary when needed.
+8. **Dynamic filters differ from static soft-delete restrictions:** `@SQLRestriction` and `@SoftDelete` cannot simply be disabled like `@Filter`.
+9. **Native SQL, bulk DML, caches, and external writers do not automatically obey all filters.** Critical security conditions must be enforced on those access paths as well.
+10. **Never rely on Hibernate Filter as the sole tenant authorization layer.** Combine service authorization, query predicates, tenant isolation, or DB RLS when required.
+11. **Tests must cover both filter state and persistence context state:** fresh contexts, stale managed objects, initialized collections, lazy loads, key loads, and caches.
 
-Kết luận cốt lõi: **bật hoặc tắt filter làm thay đổi điều kiện cho những lần tải dữ liệu thích hợp trong tương lai; nó không xóa, chỉnh sửa hoặc tải lại những thực thể mà Hibernate đã quản lý từ trước**. Khi nhận ra giới hạn này và thiết kế ranh giới Session/transaction/authorization rõ ràng, bạn có thể dùng Hibernate Filter cho xóa mềm và truy vấn có điều kiện mà không đánh đồng nó với cơ chế bảo mật hoặc trạng thái dữ liệu nhất quán tuyệt đối.
+Core takeaway: **enabling or disabling a filter changes conditions for future eligible data loads; it never deletes, modifies, or reloads entities Hibernate already manages.** Recognizing this boundary and establishing clear Session/transaction/authorization walls lets you use Hibernate Filters for soft delete and conditional querying without mistaking them for security enforcement or absolute data-state consistency.

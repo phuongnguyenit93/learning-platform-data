@@ -1,37 +1,37 @@
-# Dọn network không còn sử dụng mà không làm gián đoạn stack khác
+# Cleaning Unused Networks Without Disrupting Other Stacks
 
-Docker host thường tích lũy nhiều network sau các lần chạy thử, deploy, đổi tên project hoặc xóa container. Network cũ có thể làm danh sách tài nguyên khó quản lý, nhưng xóa nhầm network dùng chung có thể khiến service của một stack khác mất kết nối. Việc dọn dẹp vì thế cần xác định đúng Docker daemon, chủ sở hữu network, endpoint đang gắn và ý định sử dụng trong tương lai.
+Docker hosts often accumulate many networks after test runs, deployments, project renames, or container deletions. Old networks can clutter resource lists, but accidentally deleting a shared network can break connectivity for services in another stack. Cleanup therefore requires confirming the right Docker daemon, network owner, attached endpoints, and future usage intent.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu network namespace, Docker network driver, cách container giao tiếp và vòng đời triển khai. Bài học này hướng dẫn kiểm kê network, nhận diện network thật sự có thể thu hồi, phân biệt network riêng của Compose với network dùng chung hoặc external, và thực hiện cleanup có kiểm soát để bảo vệ các stack đang hoạt động.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study network namespaces, Docker network drivers, how containers communicate, and the deployment lifecycle. This lesson explains how to inventory networks, identify truly reclaimable networks, distinguish private Compose networks from shared or external networks, and perform controlled cleanup to protect active stacks.
 
-## 1. Network Docker tồn tại độc lập với một lần chạy container
+## 1. Docker Networks Exist Independently of a Single Container Run
 
-Docker network là tài nguyên do Docker Engine quản lý. Container kết nối vào network thông qua endpoint; network có thể tiếp tục tồn tại sau khi container bị xóa. Điều này hữu ích khi nhiều container cùng tham gia một mạng, nhưng cũng tạo ra network cũ sau các lần thử nghiệm.
+Docker networks are resources managed by the Docker Engine. Containers connect to a network via endpoints; a network can continue to exist after containers are deleted. This is useful when multiple containers share a network, though it also leaves old networks behind after experiments.
 
-Một network không có container endpoint tại thời điểm kiểm tra chưa chắc đã vô dụng. Ví dụ:
+A network with no container endpoints at inspection time is not necessarily useless. For example:
 
-- Stack đang tạm dừng và sẽ được khởi động lại sau bảo trì.
-- Network external được nhiều Compose project dùng chung nhưng hiện chưa có container nào kết nối.
-- Swarm service đang scale về 0 hoặc đang trong giai đoạn rollout.
-- Pipeline tạo network trước rồi mới triển khai workload.
-- Network được giữ để rollback hoặc cho một đợt triển khai đã lên lịch.
+- A stack is temporarily paused and will restart after maintenance.
+- An external network is shared by multiple Compose projects, though no container is currently connected.
+- A Swarm service is scaled to 0 or is mid-rollout.
+- A pipeline creates the network first before deploying workloads.
+- A network is retained for rollback or a scheduled deployment.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish between:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Không có endpoint | Hiện không có container endpoint gắn vào network |
-| Không được container sử dụng | Docker xem network là unused theo trạng thái endpoint hiện tại |
-| Không còn được stack quản lý | Project hoặc stack không còn sở hữu network theo cấu hình |
-| Có thể thu hồi an toàn | Đã xác nhận không có workload, stack, automation hoặc kế hoạch nào cần network |
+| No endpoints | Currently no container endpoint is attached to the network |
+| Unused by containers | Docker considers the network unused based on current endpoint state |
+| No longer managed by a stack | The project or stack no longer owns the network per configuration |
+| Safe to reclaim | Confirmed that no workload, stack, automation, or plan requires the network |
 
-Docker có thể xác định trạng thái sử dụng hiện tại, nhưng không biết ý định vận hành trong tương lai của tổ chức.
+Docker can determine current usage status, but it does not know the organization's future operational intent.
 
-## 2. Xác nhận đúng Docker daemon trước khi cleanup
+## 2. Confirm the Right Docker Daemon Before Cleanup
 
-Các lệnh Docker tác động lên daemon/context đang được chọn. Trên máy có nhiều context, Docker Desktop, remote Engine hoặc môi trường CI, một lệnh prune có thể tác động tới host khác với host người vận hành đang nghĩ tới.
+Docker commands act upon the currently selected daemon/context. On machines with multiple contexts, Docker Desktop, remote Engines, or CI environments, a prune command can affect a host other than the one the operator has in mind.
 
-Kiểm tra context:
+Check context:
 
 ~~~bash
 docker context show
@@ -39,38 +39,38 @@ docker context ls
 docker info --format '{{.Name}} {{.DockerRootDir}}'
 ~~~
 
-Trước khi dọn, xác nhận:
+Before cleaning, confirm:
 
-- Context đang trỏ tới đúng host/environment.
-- Daemon là development, staging hay production.
-- Người thực hiện có quyền quản trị tài nguyên trên daemon đó.
-- Không có phiên deploy hoặc bảo trì khác đang thay đổi network.
+- Context points to the right host/environment.
+- Whether the daemon is development, staging, or production.
+- The operator has permission to manage resources on that daemon.
+- No other deploy or maintenance session is actively modifying networks.
 
-Nếu cần dùng context cụ thể, chỉ định rõ:
+If you need a specific context, specify it explicitly:
 
 ~~~bash
 docker --context production-engine network ls
 ~~~
 
-Tên context trong ví dụ chỉ minh họa. Không chuyển context hoặc chạy lệnh cleanup trước khi xác nhận endpoint của context.
+The context name in this example is illustrative. Do not switch contexts or run cleanup commands before confirming the context endpoint.
 
-## 3. Liệt kê network hiện có
+## 3. Listing Existing Networks
 
-Xem danh sách:
+View list:
 
 ~~~bash
 docker network ls
 ~~~
 
-Xem các network được xem là dangling:
+View networks considered dangling:
 
 ~~~bash
 docker network ls --filter dangling=true
 ~~~
 
-Network dangling thường là network không có container endpoint gắn vào. Đây là danh sách ứng viên để điều tra, chưa phải danh sách được phép xóa.
+Dangling networks are typically networks with no attached container endpoints. This is a candidate list for investigation, not an approved deletion list.
 
-Có thể lọc theo driver hoặc scope:
+You can filter by driver or scope:
 
 ~~~bash
 docker network ls --filter driver=bridge
@@ -79,37 +79,37 @@ docker network ls --filter scope=local
 docker network ls --filter scope=swarm
 ~~~
 
-Các network mặc định thường thấy:
+Common default networks:
 
-| Network | Vai trò |
+| Network | Role |
 |---|---|
-| bridge | Bridge mặc định của Docker Engine |
-| host | Container dùng network namespace của host theo chế độ hỗ trợ |
-| none | Container không được kết nối network mặc định |
-| ingress | Network ingress do Swarm sử dụng khi có routing mesh |
+| `bridge` | Default bridge of Docker Engine |
+| `host` | Container uses the host's network namespace in supported modes |
+| `none` | Container has no default network attached |
+| `ingress` | Ingress network used by Swarm when routing mesh is active |
 
-Không xóa hoặc thay đổi network hệ thống như một phần của cleanup thông thường. Không dùng tùy chọn mở rộng phạm vi prune chỉ để làm danh sách network ngắn hơn.
+Never delete or alter system networks as part of routine cleanup. Do not use options that widen prune scope merely to shorten the network list.
 
-## 4. Inspect network trước khi quyết định
+## 4. Inspecting a Network Before Deciding
 
-Xem cấu hình chi tiết:
+View detailed configuration:
 
 ~~~bash
 docker network inspect app-net
 ~~~
 
-Các trường cần đọc:
+Fields to read:
 
-- `Name`, `Id`: tên và định danh network.
-- `Driver`: bridge, overlay, macvlan, ipvlan hoặc driver khác.
-- `Scope`: local hay swarm.
-- `Internal`: network có bị giới hạn kết nối bên ngoài theo cấu hình hay không.
-- `Attachable`: khả năng cho container độc lập tham gia overlay network.
-- `IPAM`: subnet, gateway và cấu hình cấp phát IP.
-- `Labels`: metadata về project, owner và lifecycle.
-- `Containers`: endpoint container hiện đang gắn.
+- `Name`, `Id`: network name and identifier.
+- `Driver`: `bridge`, `overlay`, `macvlan`, `ipvlan`, or another driver.
+- `Scope`: `local` or `swarm`.
+- `Internal`: whether external connectivity is restricted by configuration.
+- `Attachable`: whether standalone containers can attach to an overlay network.
+- `IPAM`: subnet, gateway, and IP allocation config.
+- `Labels`: metadata regarding project, owner, and lifecycle.
+- `Containers`: currently attached container endpoints.
 
-Chỉ in phần endpoint:
+Print only endpoints:
 
 ~~~bash
 docker network inspect \
@@ -117,19 +117,19 @@ docker network inspect \
   app-net
 ~~~
 
-Nếu không có endpoint, output có thể rỗng. Vẫn phải kiểm tra service/stack reference và cấu hình deployment trước khi xóa.
+If there are no endpoints, output may be empty. You must still check service/stack references and deployment configurations before deleting.
 
-## 5. Kiểm tra container đang kết nối vào network
+## 5. Checking Containers Connected to a Network
 
-Liệt kê tất cả container có tham chiếu network:
+List all containers referencing a network:
 
 ~~~bash
 docker ps -a --filter network=app-net
 ~~~
 
-Dùng `-a` để bao gồm cả container đã dừng. Container stopped vẫn có thể giữ endpoint và khiến network chưa thể xóa.
+Use `-a` to include stopped containers. A stopped container can still hold an endpoint and prevent the network from being deleted.
 
-Kiểm tra từng container:
+Inspect individual containers:
 
 ~~~bash
 docker inspect \
@@ -137,19 +137,19 @@ docker inspect \
   api
 ~~~
 
-Không ngắt kết nối container đang phục vụ chỉ để làm network trở thành dangling. Nếu endpoint còn tồn tại, trước tiên xác định container thuộc service/project nào và vì sao nó cần network.
+Do not disconnect serving containers merely to make a network dangling. If endpoints still exist, first identify which service/project owns the container and why it requires that network.
 
-Lệnh xóa network đang được sử dụng thường bị Docker từ chối. Đây là lớp bảo vệ hữu ích, nhưng không bảo vệ network đang tạm thời không có endpoint mà một stack dự kiến sẽ dùng lại.
+Deleting a network currently in use is normally rejected by Docker. This is a helpful safeguard, though it does not protect a network that temporarily lacks endpoints yet is expected by a stack.
 
-## 6. Nhận diện network do Docker Compose tạo
+## 6. Identifying Networks Created by Docker Compose
 
-Compose thường tạo network mặc định cho mỗi project. Ví dụ project tên `payments` có thể tạo network:
+Compose usually creates a default network per project. For example, a project named `payments` might create:
 
 ~~~text
 payments_default
 ~~~
 
-Compose gắn metadata để nhận diện project và network logic. Xem labels:
+Compose attaches metadata to identify the project and logical network. View labels:
 
 ~~~bash
 docker network inspect \
@@ -157,52 +157,52 @@ docker network inspect \
   payments_default
 ~~~
 
-Các label thường gặp:
+Common labels:
 
-- `com.docker.compose.project`: tên project Compose.
-- `com.docker.compose.network`: tên network logic trong file Compose.
-- `com.docker.compose.version`: phiên bản Compose tạo tài nguyên, nếu được ghi.
+- `com.docker.compose.project`: Compose project name.
+- `com.docker.compose.network`: logical network name in the Compose file.
+- `com.docker.compose.version`: Compose version that created the resource, if recorded.
 
-Label cụ thể có thể thay đổi theo phiên bản. Hãy inspect network thực tế thay vì chỉ dựa vào cách suy ra tên từ folder.
+Specific labels may vary by version. Inspect the actual network rather than merely inferring names from directory names.
 
-Liệt kê project Compose:
+List Compose projects:
 
 ~~~bash
 docker compose ls --all
 ~~~
 
-Lệnh này hỗ trợ nhận diện project đang được Compose quản lý. Một project có thể đang dừng hoặc không còn container; kiểm tra danh sách project và hồ sơ vận hành trước khi coi network của nó là rác.
+This helps identify projects managed by Compose. A project may be stopped or have no remaining containers; check the project list and operational records before treating its network as junk.
 
-## 7. Kiểm tra network thuộc một Compose project
+## 7. Checking Networks Belonging to a Compose Project
 
-Nếu biết project name, truy vấn network theo label:
+If you know the project name, query networks by label:
 
 ~~~bash
 docker network ls \
   --filter label=com.docker.compose.project=payments
 ~~~
 
-Kiểm tra service/container của đúng project:
+Check services/containers of that exact project:
 
 ~~~bash
 docker compose -p payments ps -a
 ~~~
 
-Nếu file Compose không nằm trong thư mục hiện tại, chỉ định file cấu hình đã biết bằng `-f`. Không đoán project name từ tên thư mục; project có thể được đặt tên qua `-p`, `COMPOSE_PROJECT_NAME` hoặc cấu hình Compose.
+If the Compose file is not in the current directory, specify the known config file with `-f`. Do not guess project names from folder names; projects may be named via `-p`, `COMPOSE_PROJECT_NAME`, or Compose configuration.
 
-Trước khi xóa network:
+Before deleting a network:
 
-1. Xác nhận project name và đúng daemon.
-2. Xác định project còn được sử dụng hoặc có kế hoạch chạy lại không.
-3. Kiểm tra container endpoints.
-4. Kiểm tra network có được khai báo là external hay không.
-5. Xác nhận network không được stack/project khác dùng chung.
+1. Confirm the project name and the right daemon.
+2. Determine whether the project is still used or scheduled to run again.
+3. Check container endpoints.
+4. Check whether the network is declared `external`.
+5. Confirm the network is not shared with another stack/project.
 
-## 8. Phân biệt network riêng và external network của Compose
+## 8. Distinguishing Private and External Compose Networks
 
-Network riêng do Compose tạo thường có vòng đời gắn với project. Khi chạy `docker compose down` đúng project, Compose có thể xóa container và network do project quản lý.
+Private networks created by Compose usually have a lifecycle tied to the project. Running `docker compose down` for the right project deletes containers and project-managed networks.
 
-Ví dụ network riêng:
+Example private network:
 
 ~~~yaml
 services:
@@ -220,7 +220,7 @@ networks:
   backend:
 ~~~
 
-External network được tạo và quản lý bên ngoài project:
+An external network is created and managed outside the project:
 
 ~~~yaml
 services:
@@ -235,15 +235,15 @@ networks:
     name: platform-backend
 ~~~
 
-Với `external: true`, Compose sử dụng network đã tồn tại và không chịu trách nhiệm tạo/xóa network đó trong vòng đời project.
+With `external: true`, Compose uses an existing network and is not responsible for creating/deleting it within the project lifecycle.
 
-Điều này không có nghĩa Docker Engine sẽ bảo vệ external network khỏi `docker network prune`. Prune là thao tác ở cấp daemon; nếu external network hiện không có endpoint và khớp điều kiện prune, nó vẫn có thể bị xóa. Các stack khác sẽ lỗi khi khởi động lại nếu network dùng chung đã biến mất.
+This does not mean Docker Engine protects an external network from `docker network prune`. Pruning operates at the daemon level; if an external network currently has no endpoints and matches prune conditions, it can still be deleted. Other stacks will fail to start if the shared network disappears.
 
-Vì vậy, network external cần owner rõ ràng, label lifecycle và quy trình quản trị tập trung.
+Therefore, external networks require clear ownership, lifecycle labels, and centralized governance.
 
-## 9. Đặt label để phân biệt network dùng tạm và network dùng chung
+## 9. Applying Labels to Distinguish Temporary vs. Shared Networks
 
-Khi tạo network thủ công, gắn label về owner và lifecycle:
+When creating networks manually, attach owner and lifecycle labels:
 
 ~~~bash
 docker network create \
@@ -254,7 +254,7 @@ docker network create \
   payments-test-net
 ~~~
 
-Với network cần giữ:
+For networks that must be kept:
 
 ~~~bash
 docker network create \
@@ -265,19 +265,19 @@ docker network create \
   platform-backend
 ~~~
 
-Các giá trị label là convention do tổ chức định nghĩa. Nên thống nhất:
+Label values follow organizational conventions. Standardize:
 
-| Label | Mục đích |
+| Label | Purpose |
 |---|---|
-| `org.example.owner` | Nhóm chịu trách nhiệm |
-| `org.example.lifecycle` | ephemeral, persistent hoặc managed |
-| `org.example.environment` | development, staging, production hoặc shared |
-| `org.example.expiry` | Ngày dự kiến hết hạn theo định dạng thống nhất |
-| `org.example.stack` | Stack hoặc sản phẩm sở hữu |
+| `org.example.owner` | Responsible team |
+| `org.example.lifecycle` | `ephemeral`, `persistent`, or `managed` |
+| `org.example.environment` | `development`, `staging`, `production`, or `shared` |
+| `org.example.expiry` | Expected expiration date in a standard format |
+| `org.example.stack` | Owning stack or product |
 
-Label chỉ là metadata, không tự ngăn xóa. Muốn bảo vệ network dùng chung, quy trình cleanup cần chỉ chọn network có nhãn cho phép thu hồi, ví dụ `lifecycle=ephemeral`.
+Labels are metadata only; they do not automatically prevent deletion. To protect shared networks, cleanup workflows should select only networks labeled as reclaimable, such as `lifecycle=ephemeral`.
 
-Với network do Compose tự tạo, có thể khai báo label trong phần network không external:
+For Compose-created networks, define labels on non-external networks:
 
 ~~~yaml
 networks:
@@ -288,17 +288,17 @@ networks:
       org.example.environment: development
 ~~~
 
-Với external network, tạo và gắn label trước bằng công cụ quản trị network; Compose chỉ tham chiếu network đó.
+For external networks, create and label them beforehand using network administration tools; Compose only references them.
 
-## 10. Preview ứng viên trước khi xóa
+## 10. Previewing Candidates Before Deletion
 
-Docker network prune không có chế độ dry-run đảm bảo liệt kê chính xác toàn bộ tác động mà không xóa. Hãy tạo bước preview bằng các lệnh read-only:
+`docker network prune` lacks a dry-run mode guaranteed to list every exact impact without deleting. Build a preview step using read-only commands:
 
 ~~~bash
 docker network ls --filter dangling=true
 ~~~
 
-Nếu chỉ quản lý network ephemeral bằng label:
+If managing ephemeral networks by label:
 
 ~~~bash
 docker network ls \
@@ -306,61 +306,61 @@ docker network ls \
   --filter label=org.example.lifecycle=ephemeral
 ~~~
 
-Inspect từng ứng viên:
+Inspect each candidate:
 
 ~~~bash
 docker network inspect payments-test-net
 docker ps -a --filter network=payments-test-net
 ~~~
 
-Ghi lại tên, ID, driver, scope, labels, project owner và lý do thu hồi. Với môi trường quan trọng, yêu cầu owner xác nhận network không nằm trong kế hoạch rollback hoặc triển khai sắp tới.
+Record name, ID, driver, scope, labels, project owner, and reason for reclamation. For critical environments, ask the owner to confirm the network is not part of a rollback plan or upcoming deployment.
 
-Không coi `dangling=true` là một phê duyệt tự động. Nó chỉ mô tả tình trạng endpoint tại thời điểm truy vấn.
+Never treat `dangling=true` as automatic approval. It only describes endpoint state at query time.
 
-## 11. Xóa một network cụ thể
+## 11. Deleting a Specific Network
 
-Khi đã xác nhận network không còn được dùng và có thể thu hồi, xóa theo tên hoặc ID:
+Once confirmed that a network is no longer used and can be reclaimed, delete it by name or ID:
 
 ~~~bash
 docker network rm payments-test-net
 ~~~
 
-Xóa nhiều network đã được duyệt:
+Delete multiple approved networks:
 
 ~~~bash
 docker network rm payments-test-net old-demo-net
 ~~~
 
-Sau đó xác minh:
+Then verify:
 
 ~~~bash
 docker network inspect payments-test-net
 ~~~
 
-Lệnh inspect phải báo network không tồn tại. Đồng thời kiểm tra các stack liên quan vẫn hoạt động.
+`inspect` should report that the network does not exist. Simultaneously verify that related stacks continue operating normally.
 
-Xóa từng network cụ thể giúp phạm vi thay đổi rõ ràng hơn prune toàn daemon. Tuy nhiên, phải dùng đúng ID/tên đã review; không lấy danh sách rồi truyền tự động vào lệnh xóa mà bỏ qua bước xác nhận owner.
+Deleting specific networks keeps change scope clearer than daemon-wide pruning. However, use only the reviewed IDs/names; do not automatically pipe listing outputs into deletion commands while skipping owner confirmation.
 
-## 12. Khi nào dùng docker network prune?
+## 12. When to Use `docker network prune`?
 
-`docker network prune` xóa các network được Docker xem là không sử dụng theo điều kiện hiện tại. Mặc định lệnh tập trung vào network custom không được container sử dụng; tùy chọn mở rộng như `-a` làm phạm vi rộng hơn.
+`docker network prune` removes networks Docker considers unused under current conditions. By default, it focuses on unused custom networks; expansion options like `-a` broaden the scope.
 
-Lệnh cơ bản:
+Basic command:
 
 ~~~bash
 docker network prune
 ~~~
 
-Không chạy lệnh này trên daemon dùng chung nếu chưa kiểm kê. Network của một stack đang tạm dừng có thể bị xóa dù stack dự kiến chạy lại.
+Do not run this on a shared daemon without an inventory. A temporarily stopped stack's network may be deleted even though the stack is expected to restart.
 
-Nếu tổ chức đã gắn label cho network chỉ được phép thu hồi:
+If your organization labels networks eligible for reclamation:
 
 ~~~bash
 docker network prune \
   --filter label=org.example.lifecycle=ephemeral
 ~~~
 
-Có thể kết hợp bộ lọc tuổi:
+You can combine with an age filter:
 
 ~~~bash
 docker network prune \
@@ -368,36 +368,36 @@ docker network prune \
   --filter until=168h
 ~~~
 
-Filter `until` dựa trên thời điểm tạo network theo semantics của Docker CLI, không chứng minh network đã không được sử dụng trong toàn bộ khoảng thời gian đó. Kết hợp filter vẫn không thay thế bước preview và xác nhận owner.
+The `until` filter relies on network creation time per Docker CLI semantics; it does not prove the network was unused for that entire duration. Combining filters still does not replace previewing and owner confirmation.
 
-Kiểm tra `docker network prune --help` trên phiên bản Engine đang vận hành để xác nhận filter được hỗ trợ. Không dùng `-a` như cách cleanup định kỳ trên host chia sẻ vì nó mở rộng phạm vi network có thể bị thu hồi.
+Check `docker network prune --help` on your running Engine version to verify supported filters. Do not use `-a` as routine cleanup on shared hosts because it expands the range of reclaimable networks.
 
-## 13. Vì sao prune có thể làm gián đoạn stack khác?
+## 13. Why Pruning Can Disrupt Other Stacks
 
-Một tình huống điển hình:
+A typical scenario:
 
-1. Project A và project B cùng tham chiếu external network `platform-backend`.
-2. Cả hai project đang dừng để bảo trì nên network không có endpoint.
-3. Người vận hành chạy `docker network prune` trên daemon.
-4. Network dùng chung bị xóa vì hiện không có container gắn vào.
-5. Project A hoặc B khởi động lại và không tìm thấy external network.
+1. Project A and Project B both reference external network `platform-backend`.
+2. Both projects are stopped for maintenance, leaving the network with no endpoints.
+3. An operator runs `docker network prune` on the daemon.
+4. The shared network is deleted because no container is currently attached.
+5. Project A or B restarts and fails to find the external network.
 
-Compose external network phải được tạo trước khi project dùng nó. Vì thế stack không thể khởi động nếu network đã bị prune.
+A Compose external network must already exist before a project uses it. Thus, the stack cannot start if that network was pruned.
 
-Một network cũng có thể được dùng bởi service ở môi trường khác hoặc một job chạy theo lịch. Dữ liệu endpoint tại thời điểm cleanup không phản ánh mọi kế hoạch sử dụng trong tương lai.
+A network may also be used by services in another environment or scheduled jobs. Endpoint state at cleanup time does not reflect all future usage plans.
 
-## 14. Kiểm tra network trong Docker Swarm
+## 14. Checking Networks in Docker Swarm
 
-Swarm có network scope `swarm`, thường dùng overlay driver để kết nối service giữa các node. Không áp dụng quy trình chỉ dựa vào container local của một node.
+Swarm has `swarm`-scoped networks, typically using the `overlay` driver to connect services across nodes. Do not apply a workflow based solely on local containers on a single node.
 
-Liệt kê overlay network:
+List overlay networks:
 
 ~~~bash
 docker network ls --filter driver=overlay
 docker network ls --filter scope=swarm
 ~~~
 
-Xem stack và service:
+View stacks and services:
 
 ~~~bash
 docker stack ls
@@ -405,7 +405,7 @@ docker service ls
 docker stack services payments
 ~~~
 
-Kiểm tra network trong service spec:
+Check networks in a service spec:
 
 ~~~bash
 docker service inspect \
@@ -413,109 +413,109 @@ docker service inspect \
   payments_api
 ~~~
 
-Tên service trong ví dụ phải thay bằng tên thực tế. Kiểm tra task/container trên các node và network endpoint trước khi dọn. Một service có thể tham chiếu network ngay cả khi số task đang bằng 0.
+Replace the example service name with the actual service name. Check tasks/containers across nodes and network endpoints before cleaning up. A service can reference a network even when its current task count is 0.
 
-Không xóa các network hệ thống như ingress hoặc network đang được stack/service tham chiếu. Việc cleanup overlay network nên được thực hiện trên manager theo quy trình Swarm, có xác nhận từ owner của stack.
+Do not delete system networks like `ingress` or networks still referenced by stacks/services. Overlay network cleanup should run on a manager per Swarm procedures, with confirmation from stack owners.
 
-## 15. Network driver và tác động khi xóa
+## 15. Network Drivers and Deletion Impact
 
-| Driver | Mục đích thường gặp | Điều cần xác nhận |
+| Driver | Common Purpose | What to Confirm |
 |---|---|---|
-| bridge | Container giao tiếp trên một Docker host | Container endpoint, port publishing và project |
-| overlay | Kết nối container/service qua nhiều Swarm node | Service spec, stack, task trên các node |
-| macvlan | Container xuất hiện như thiết bị trên mạng vật lý | IP/MAC được cấp và thiết bị mạng phụ thuộc |
-| ipvlan | Kết nối container qua interface cha theo chế độ IPvlan | Network policy và IPAM của hạ tầng |
-| host | Dùng network namespace của host | Network hệ thống, không phải network custom để prune thông thường |
-| none | Không kết nối network mặc định | Network hệ thống, giữ nguyên trong cleanup thường lệ |
+| `bridge` | Container communication on a single Docker host | Container endpoints, port publishing, and projects |
+| `overlay` | Connects containers/services across Swarm nodes | Service specs, stacks, tasks across nodes |
+| `macvlan` | Containers appear as devices on physical networks | Assigned IPs/MACs and dependent network hardware |
+| `ipvlan` | Connects containers via parent interface in IPvlan mode | Infrastructure network policies and IPAM |
+| `host` | Uses host network namespace | System network, not a custom network for routine pruning |
+| `none` | No default network attached | System network, keep intact during routine cleanup |
 
-Xóa network macvlan/ipvlan có thể ảnh hưởng tới thiết kế IP bên ngoài Docker. Xác nhận với nhóm quản trị mạng trước khi thu hồi tài nguyên gắn với hạ tầng vật lý.
+Deleting `macvlan`/`ipvlan` networks can affect IP design outside Docker. Confirm with network administrators before reclaiming resources tied to physical infrastructure.
 
-## 16. Thứ tự dọn dẹp một Compose project đã ngừng
+## 16. Cleanup Sequence for a Stopped Compose Project
 
-Nếu mục tiêu là gỡ một project cụ thể, dùng Compose với project name chính xác:
+If the goal is to remove a specific project, run Compose with the exact project name:
 
 ~~~bash
 docker compose -p demo-stack ps -a
 docker compose -p demo-stack down
 ~~~
 
-`down` dừng và xóa container cùng network do project quản lý theo hành vi Compose. Nó không xóa external network. Không thêm tùy chọn xóa volume nếu chưa có quyết định riêng về dữ liệu.
+`down` stops and removes containers along with project-managed networks per Compose behavior. It does not delete external networks. Do not add volume deletion flags without a separate decision regarding data.
 
-Sau khi down:
+After `down`:
 
 ~~~bash
 docker network ls --filter label=com.docker.compose.project=demo-stack
 ~~~
 
-Network riêng của project thường đã được Compose xóa nếu không còn được sử dụng và thuộc quyền quản lý của project. Nếu còn network, inspect để biết endpoint hoặc resource nào đang giữ.
+Project-private networks are usually removed by Compose if unused and managed by the project. If a network remains, inspect it to see which endpoints or resources are holding it.
 
-Không chạy `docker compose down` trong một thư mục ngẫu nhiên với project name mặc định khi mục tiêu là một stack cụ thể. Luôn chỉ rõ project/file phù hợp để tránh dừng nhầm workload.
+Never run `docker compose down` in an arbitrary directory with a default project name when targeting a specific stack. Always specify the right project/file to avoid stopping the wrong workload.
 
-## 17. Không ngắt kết nối container đang chạy để ép network thành unused
+## 17. Never Disconnect Running Containers to Force a Network to Become Unused
 
-Docker có lệnh:
+Docker has the command:
 
 ~~~bash
 docker network disconnect app-net api
 ~~~
 
-Lệnh này tháo endpoint của container khỏi network. Nếu `api` đang phục vụ traffic qua network đó, kết nối sẽ bị gián đoạn ngay cả khi process vẫn chạy.
+This removes the container's endpoint from the network. If `api` serves traffic over that network, connectivity breaks even though the process continues running.
 
-Chỉ disconnect khi:
+Disconnect only when:
 
-- Container thuộc workload đã được decommission hoặc đang trong cửa sổ bảo trì.
-- Owner xác nhận endpoint không còn cần.
-- Có phương án kết nối thay thế và rollback.
-- Đã kiểm tra service discovery, IP và route phụ thuộc.
+- The container belongs to a decommissioned workload or is within a maintenance window.
+- The owner confirms the endpoint is no longer required.
+- Alternative connectivity and rollback plans exist.
+- Service discovery, IPs, and dependent routes have been checked.
 
-Không disconnect container đang hoạt động chỉ để `docker network prune` có thể xóa network. Xóa network không phải mục tiêu ưu tiên hơn tính liên tục của stack.
+Never disconnect active containers merely so `docker network prune` can delete the network. Deleting a network does not take priority over stack continuity.
 
-## 18. Bảo vệ network dùng chung bằng ownership
+## 18. Protecting Shared Networks with Ownership
 
-Một host nhiều project nên có inventory network với tối thiểu:
+A multi-project host should maintain a network inventory with at least:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
-| Network name | platform-backend |
-| Owner | platform-team |
-| Stack/project | payments, billing |
-| Environment | staging |
-| Driver/scope | bridge/local |
-| Lifecycle | persistent |
-| External/shared | yes |
-| Expiry/review date | 2026-12-31 |
+| Network name | `platform-backend` |
+| Owner | `platform-team` |
+| Stack/project | `payments`, `billing` |
+| Environment | `staging` |
+| Driver/scope | `bridge/local` |
+| Lifecycle | `persistent` |
+| External/shared | `yes` |
+| Expiry/review date | `2026-12-31` |
 | Cleanup approval | ticket/change reference |
 
-Quy ước đề xuất:
+Suggested conventions:
 
-- Network shared/persistent phải có owner và không nằm trong nhóm prune tự động.
-- Network ephemeral phải có owner, môi trường và thời điểm hết hạn.
-- Network do Compose quản lý cần giữ label project.
-- Network external cần được quản lý tập trung ngoài lifecycle của một project.
-- Network không rõ owner phải được điều tra trước khi xóa.
+- Shared/persistent networks must have an owner and be excluded from automated pruning.
+- Ephemeral networks must have an owner, environment, and expiration time.
+- Compose-managed networks should retain project labels.
+- External networks must be managed centrally outside any single project's lifecycle.
+- Networks with unknown owners must be investigated before deletion.
 
-Label giúp lọc và tự động hóa, nhưng inventory hoặc change record mới thể hiện ý định quản trị và xác nhận của owner.
+Labels assist with filtering and automation, while the inventory or change record captures governance intent and owner approval.
 
-## 19. Tạo quy trình cleanup có kiểm soát
+## 19. Establishing a Controlled Cleanup Workflow
 
-Một quy trình định kỳ an toàn có thể gồm:
+A safe periodic workflow might include:
 
-1. Chọn Docker context/daemon cần kiểm tra.
-2. Liệt kê network và lọc dangling.
-3. Thu thập driver, scope, labels và endpoint.
-4. Đối chiếu Compose project, Swarm stack/service và inventory.
-5. Loại trừ network hệ thống, external/shared, persistent và network không rõ owner.
-6. Gửi danh sách ứng viên cho owner xác nhận nếu môi trường yêu cầu.
-7. Xóa network cụ thể hoặc prune theo label ephemeral đã được phê duyệt.
-8. Xác minh network mục tiêu đã biến mất.
-9. Kiểm tra trạng thái các stack liên quan và smoke test kết nối.
-10. Ghi lại danh sách đã xóa, thời điểm, context và người thực hiện.
+1. Select the Docker context/daemon to inspect.
+2. List networks and filter dangling ones.
+3. Collect driver, scope, labels, and endpoints.
+4. Cross-reference Compose projects, Swarm stacks/services, and the inventory.
+5. Exclude system, external/shared, persistent, and unknown-owner networks.
+6. Send the candidate list to owners for confirmation if required by the environment.
+7. Delete specific networks or prune by approved ephemeral labels.
+8. Verify target networks are gone.
+9. Check status of related stacks and run connectivity smoke tests.
+10. Record deleted list, timestamp, context, and operator.
 
-Không chạy prune toàn daemon như một bước mặc định trong mọi pipeline build. CI job có thể chia sẻ Docker host với workload khác; cleanup cần giới hạn theo builder/project hoặc runner riêng.
+Do not run daemon-wide prune as a default step in every build pipeline. CI jobs may share Docker hosts with other workloads; cleanup must be scoped per builder/project or run on isolated runners.
 
-## 20. Ví dụ: preview rồi xóa network ephemeral
+## 20. Example: Previewing and Deleting an Ephemeral Network
 
-Tạo network lab có label:
+Create a labeled lab network:
 
 ~~~bash
 docker network create \
@@ -526,7 +526,7 @@ docker network create \
   lab-old-net
 ~~~
 
-Liệt kê ứng viên:
+List candidates:
 
 ~~~bash
 docker network ls \
@@ -534,30 +534,30 @@ docker network ls \
   --filter label=org.example.lifecycle=ephemeral
 ~~~
 
-Inspect network:
+Inspect the network:
 
 ~~~bash
 docker network inspect lab-old-net
 docker ps -a --filter network=lab-old-net
 ~~~
 
-Nếu xác nhận không có endpoint và network chỉ thuộc lab:
+If confirmed there are no endpoints and the network belongs solely to the lab:
 
 ~~~bash
 docker network rm lab-old-net
 ~~~
 
-Xác minh:
+Verify:
 
 ~~~bash
 docker network ls --filter name=lab-old-net
 ~~~
 
-Nếu network không xuất hiện, cleanup đã hoàn tất. Nếu Docker báo network đang được sử dụng, dừng lại và kiểm tra endpoint thay vì cố xóa cưỡng bức.
+If the network no longer appears, cleanup is complete. If Docker reports the network is in use, stop and check endpoints rather than trying to force deletion.
 
-## 21. Ví dụ: giữ network shared khi dọn project
+## 21. Example: Preserving a Shared Network When Cleaning Up a Project
 
-Giả sử project `payments` và `billing` cùng dùng external network `platform-backend`. Compose file của mỗi project khai báo:
+Suppose projects `payments` and `billing` share external network `platform-backend`. Each project's Compose file declares:
 
 ~~~yaml
 networks:
@@ -566,7 +566,7 @@ networks:
     name: platform-backend
 ~~~
 
-Kiểm tra owner và endpoint:
+Check owner and endpoints:
 
 ~~~bash
 docker network inspect platform-backend
@@ -576,24 +576,24 @@ docker network inspect \
   platform-backend
 ~~~
 
-Khi decommission riêng project payments:
+When decommissioning only the `payments` project:
 
 ~~~bash
 docker compose -p payments down
 ~~~
 
-Sau đó kiểm tra:
+Then verify:
 
 ~~~bash
 docker network inspect platform-backend
 docker ps -a --filter network=platform-backend
 ~~~
 
-Network external vẫn phải được giữ cho project billing. Không chạy prune không lọc trên daemon trong khi network shared đang tạm thời không có endpoint; Compose không quản lý việc xóa external network đó.
+The external network must remain intact for the `billing` project. Do not run unfiltered daemon-wide pruning while the shared network temporarily lacks endpoints; Compose does not manage deleting that external network.
 
-## 22. Xác minh stack sau khi cleanup
+## 22. Verifying Stacks After Cleanup
 
-Sau khi xóa network, kiểm tra project liên quan:
+After deleting networks, check related projects:
 
 ~~~bash
 docker compose -p payments ps
@@ -601,66 +601,66 @@ docker compose -p billing ps
 docker network ls
 ~~~
 
-Với service có healthcheck, xem trạng thái:
+For services with healthchecks, check status:
 
 ~~~bash
 docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Networks}}'
 ~~~
 
-Thực hiện smoke test:
+Run smoke tests:
 
-- API có phân giải service name và kết nối database không?
-- Worker có kết nối broker không?
-- Reverse proxy có truy cập được upstream không?
-- Service discovery có trả về endpoint mong đợi không?
-- Container mới có thể tham gia network sau deploy không?
+- Can the API resolve service names and connect to the database?
+- Can workers connect to the broker?
+- Can the reverse proxy reach upstreams?
+- Does service discovery return expected endpoints?
+- Can new containers join the network after deployment?
 
-Nếu phát hiện lỗi, đối chiếu change record và network ID đã xóa. Tạo lại network từ cấu hình/inventory đã lưu nếu cần; lưu ý network mới có thể có ID, subnet hoặc IP khác. Không giả định việc tạo lại cùng tên sẽ khôi phục mọi endpoint và địa chỉ cũ.
+If errors occur, review change records and deleted network IDs. Recreate the network from saved configuration/inventory if needed; note that a newly created network may have a different ID, subnet, or IP assignments. Do not assume recreating with the same name restores all previous endpoints and addresses.
 
 ## 23. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `docker network rm` báo network đang được sử dụng | Còn container endpoint gắn vào | Inspect network và container, xác định owner trước |
-| Network xuất hiện trong dangling list | Không có endpoint tại thời điểm truy vấn | Kiểm tra stack, external reference và kế hoạch sử dụng |
-| Compose không khởi động sau cleanup | External network đã bị prune | Tạo lại network theo cấu hình/IPAM và kiểm tra các project dùng chung |
-| Prune xóa network của project khác | Cleanup chạy ở cấp daemon, network tạm không có endpoint | Dùng label ephemeral và quy trình owner approval |
-| Network overlay vẫn được service tham chiếu | Service spec/task còn phụ thuộc | Kiểm tra Swarm stack/service trước khi xóa |
-| Container stopped giữ network endpoint | Container cũ chưa được xóa hoặc disconnect | Xác định dữ liệu/lifecycle container; không xóa tùy tiện |
-| Network name không như dự đoán | Compose project name hoặc network name tùy chỉnh | Inspect labels và Compose project metadata |
-| Không tìm thấy network sau khi chuyển host | Docker context khác | Xác nhận `docker context show` |
-| Stack lỗi DNS sau cleanup | Network/service discovery đã thay đổi | Kiểm tra network chung, alias và DNS resolution |
-| Network macvlan/ipvlan gây ảnh hưởng ngoài host | Có dependency ở hạ tầng vật lý | Phối hợp network owner và kiểm tra IP/MAC mapping |
+| `docker network rm` reports network is in use | Container endpoints still attached | Inspect network and containers, identify owner first |
+| Network appears in dangling list | No endpoints at query time | Check stacks, external references, and usage plans |
+| Compose fails to start after cleanup | External network was pruned | Recreate network per config/IPAM and verify shared projects |
+| Prune deleted another project's network | Cleanup ran daemon-wide while network temporarily lacked endpoints | Use ephemeral labels and owner approval workflows |
+| Overlay network still referenced by service | Service spec/tasks still depend on it | Check Swarm stacks/services before deleting |
+| Stopped container holds network endpoint | Old container not deleted or disconnected | Check container data/lifecycle; do not delete blindly |
+| Network name differs from expectation | Custom Compose project name or network name | Inspect labels and Compose project metadata |
+| Network missing after switching hosts | Different Docker context | Confirm `docker context show` |
+| Stack encounters DNS errors after cleanup | Network/service discovery changed | Check shared networks, aliases, and DNS resolution |
+| `macvlan`/`ipvlan` network affects external host | Physical infrastructure dependencies | Coordinate with network owner and check IP/MAC mappings |
 
-## 24. Checklist trước khi xóa network
+## 24. Checklist Before Deleting a Network
 
-- [ ] Đã xác nhận đúng Docker context và daemon.
-- [ ] Đã liệt kê network và inspect driver, scope, IPAM, labels.
-- [ ] Đã kiểm tra endpoint bằng network inspect và `docker ps -a --filter network`.
-- [ ] Đã nhận diện Compose project hoặc Swarm service sở hữu.
-- [ ] Đã xác định network là private, external hay shared.
-- [ ] Đã loại trừ bridge/host/none/ingress và network hệ thống.
-- [ ] Đã xác nhận network không được dùng cho rollback hoặc lịch deploy sắp tới.
-- [ ] Đã có owner và approval phù hợp với môi trường.
-- [ ] Đã preview ứng viên; không xem dangling là phê duyệt xóa.
-- [ ] Đã chọn xóa network cụ thể hoặc prune theo label ephemeral.
-- [ ] Không disconnect workload đang chạy chỉ để làm network unused.
-- [ ] Đã xác minh stack khác và smoke test sau cleanup.
-- [ ] Đã ghi lại network ID, context, thời điểm và kết quả.
+- [ ] Confirmed the right Docker context and daemon.
+- [ ] Listed networks and inspected driver, scope, IPAM, and labels.
+- [ ] Checked endpoints via network inspect and `docker ps -a --filter network`.
+- [ ] Identified owning Compose project or Swarm service.
+- [ ] Determined whether the network is private, external, or shared.
+- [ ] Excluded `bridge`/`host`/`none`/`ingress` and system networks.
+- [ ] Confirmed the network is not used for rollback or upcoming deploy schedules.
+- [ ] Obtained owner and approval appropriate for the environment.
+- [ ] Previewed candidates; did not treat dangling as deletion approval.
+- [ ] Chose to delete specific networks or prune by ephemeral labels.
+- [ ] Did not disconnect running workloads just to make a network unused.
+- [ ] Verified other stacks and ran smoke tests after cleanup.
+- [ ] Recorded network ID, context, timestamp, and outcome.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-- Network không có endpoint hiện tại chưa chắc không còn cần trong tương lai.
-- Docker context quyết định daemon mà lệnh cleanup tác động tới.
-- `docker network ls --filter dangling=true` chỉ tạo danh sách ứng viên.
-- `docker network inspect` và `docker ps -a --filter network=...` giúp xác định endpoint.
-- Compose network riêng và external network có lifecycle khác nhau.
-- External network không được Compose down xóa, nhưng vẫn có thể bị daemon-wide prune.
-- Swarm overlay network phải được kiểm tra qua stack, service và task.
-- `docker network rm` theo tên/ID cụ thể giúp giới hạn phạm vi.
-- `docker network prune` tác động ở cấp daemon; label ephemeral giúp giới hạn ứng viên.
-- Filter `until` phản ánh tuổi network theo thời điểm tạo, không phải thời gian không hoạt động.
-- Không dùng prune rộng trên host chia sẻ hoặc xóa network hệ thống.
-- Xác minh stack và kết nối sau cleanup để phát hiện tác động ngoài dự kiến.
+- A network with no current endpoints is not necessarily unneeded in the future.
+- Docker context determines which daemon cleanup commands affect.
+- `docker network ls --filter dangling=true` only builds a candidate list.
+- `docker network inspect` and `docker ps -a --filter network=...` identify endpoints.
+- Private Compose networks and external networks have different lifecycles.
+- External networks are not deleted by `compose down`, yet they can still be removed by daemon-wide pruning.
+- Swarm overlay networks must be inspected through stacks, services, and tasks.
+- `docker network rm` by specific name/ID limits blast radius.
+- `docker network prune` acts daemon-wide; ephemeral labels constrain candidates.
+- The `until` filter reflects network age from creation time, not idle time.
+- Do not run broad prunes on shared hosts or delete system networks.
+- Verify stacks and connectivity after cleanup to catch unintended side effects.
 
-Cleanup network an toàn bắt đầu từ ownership và dependency. Khi xác định đúng daemon, kiểm tra endpoint cùng stack reference, chỉ chọn network ephemeral đã được xác nhận và kiểm tra lại các service sau thao tác, người vận hành có thể giảm tài nguyên thừa mà vẫn giữ nguyên kết nối của những stack khác.
+Safe network cleanup starts with ownership and dependencies. By confirming the right daemon, inspecting endpoints alongside stack references, selecting only verified ephemeral networks, and re-checking services afterward, operators can reduce clutter while keeping connectivity intact for other stacks.

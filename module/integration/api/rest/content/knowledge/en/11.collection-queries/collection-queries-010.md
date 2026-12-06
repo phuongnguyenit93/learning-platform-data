@@ -1,71 +1,71 @@
-# Tập hợp rỗng và tài nguyên tập hợp không tồn tại
+# Empty Collections vs. Non-Existent Collection Resources
 
-## 1. Bài toán: không có phần tử hay không có tài nguyên?
+## 1. The problem: zero items or no target resource?
 
-Một ứng dụng bán hàng gọi **GET /orders?status=SHIPPED**. API không tìm thấy đơn hàng nào phù hợp. Một ứng dụng khác gọi **GET /workspaces/w-404/tasks**, nhưng workspace **w-404** không tồn tại. Cả hai truy vấn đều không thể trả về bản ghi công việc, song **ý nghĩa nghiệp vụ khác hẳn**:
+A retail app calls **GET /orders?status=SHIPPED**. The API finds no matching orders. Another app calls **GET /workspaces/w-404/tasks**, yet workspace **w-404** does not exist. Neither query returns any task/order records, yet **their business meanings are completely different**:
 
-- Trong trường hợp đầu, tập hợp **orders vẫn tồn tại**, người gọi có quyền xem và kết quả lọc chỉ có **0 phần tử**.
-- Trong trường hợp sau, tài nguyên cha **workspace** không tồn tại; theo hợp đồng của ví dụ, không có tập hợp con **tasks** hợp lệ dưới workspace đó.
+- In the first case, the **orders collection exists**, the caller has permission to view it, and the filter simply matched **0 items**.
+- In the second case, the parent resource **workspace** does not exist; under this example's contract, there is no valid **tasks** subcollection beneath that workspace.
 
-Đối với REST API, quyết định quan trọng là phân biệt **“truy vấn thành công với kết quả rỗng”** và **“không có tài nguyên đích để truy vấn”**. Nếu trả **404 Not Found** cho mọi tập hợp rỗng, client có thể nhầm dữ liệu rỗng bình thường thành lỗi tài nguyên. Nếu luôn trả **200 OK** cho mọi URL bất kể tài nguyên cha có tồn tại hay không, API lại che lấp lỗi định danh hoặc đường dẫn, khiến việc kiểm thử, giám sát và xử lý nghiệp vụ trở nên khó khăn.
+For REST APIs, a vital design choice is separating **"successful query returning empty results"** from **"missing target resource to query"**. Returning **404 Not Found** for every empty collection causes clients to mistake normal empty data for missing endpoints. Always returning **200 OK** for any URL regardless of parent existence hides bad IDs and broken paths, complicating testing, monitoring, and business logic.
 
-Trong module **INTEGRATION_API_REST**, quyết định này gắn với thiết kế **resource và URI, phương thức và mã trạng thái HTTP**, hợp đồng dữ liệu rõ ràng, phân trang, cache, xác thực/phân quyền, Problem Details, OpenAPI và triển khai Java/Spring.
+Within the **INTEGRATION_API_REST** module, this choice ties directly into **resource and URI design, HTTP methods and status codes**, explicit data contracts, pagination, caching, authentication/authorization, Problem Details, OpenAPI, and Java/Spring implementation.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tài nguyên tập hợp**, **kết quả truy vấn tập hợp**, **tài nguyên phần tử** và **tài nguyên cha**.
-2. Chọn **200**, **204**, **404** theo ngữ nghĩa của URI và hợp đồng API, tránh suy diễn từ số bản ghi.
-3. Thiết kế phản hồi tập hợp rỗng nhất quán với **filter, sort, pagination, cursor và quyền truy cập**.
-4. Hiểu trường hợp có thể dùng **403**, **404 để không tiết lộ sự tồn tại**, **410** và những mã khác không liên quan trực tiếp đến tập hợp rỗng.
-5. Cân nhắc **cache, ETag/304, dữ liệu thay đổi đồng thời** và hiển thị trạng thái rỗng ở client.
-6. Viết endpoint và hợp đồng OpenAPI rõ ràng, xử lý lỗi bằng Problem Details, kiểm thử các tình huống Java/Spring.
+1. Distinguish **collection resources**, **collection query results**, **member resources**, and **parent resources**.
+2. Choose **200**, **204**, or **404** from URI semantics and API contracts rather than guessing from row counts.
+3. Design empty-collection responses consistent with **filters, sorts, pagination, cursors, and authorization**.
+4. Understand when to use **403**, **404 for existence concealment**, **410**, and unrelated status codes.
+5. Account for **caching, ETag/304, concurrent mutations**, and empty-state rendering on clients.
+6. Write clear endpoints and OpenAPI contracts, handle errors with Problem Details, and test edge cases in Java/Spring.
 
-## 2. Xác định đối tượng đang được truy cập
+## 2. Identifying the target being accessed
 
-### 2.1. Bốn khái niệm thường bị đánh đồng
+### 2.1. Four frequently conflated concepts
 
-| Khái niệm | URI ví dụ | Đặc điểm |
+| Concept | Example URI | Characteristics |
 |---|---|---|
-| **Tài nguyên tập hợp (collection resource)** | **/orders** | Đại diện danh sách/khả năng truy vấn các đơn hàng trong phạm vi quyền của caller |
-| **Kết quả truy vấn (collection query result)** | **/orders?status=SHIPPED** | Biểu diễn tập hợp sau khi áp dụng bộ lọc; số phần tử có thể bằng 0 |
-| **Tài nguyên phần tử (member resource)** | **/orders/o-123** | Đại diện cho một đơn hàng cụ thể, có thể tồn tại hoặc không |
-| **Tập hợp con có tài nguyên cha (nested collection)** | **/workspaces/w-1/tasks** | Danh sách task gắn với một workspace xác định; tính hợp lệ phụ thuộc hợp đồng của tài nguyên cha |
+| **Collection resource** | **/orders** | Represents the list/query surface of orders within the caller's scope |
+| **Collection query result** | **/orders?status=SHIPPED** | Representation of the collection after filtering; item count may be 0 |
+| **Member resource** | **/orders/o-123** | Represents one specific order, which may exist or not |
+| **Nested subcollection with parent** | **/workspaces/w-1/tasks** | Task list tied to a specific workspace; validity depends on the parent resource's contract |
 
-Một **collection resource** không biến mất chỉ vì hiện tại nó không có phần tử. Hình dung một thư mục có thật nhưng chưa chứa tệp: thư mục rỗng vẫn khác với một đường dẫn trỏ đến thư mục không tồn tại.
+A **collection resource** does not vanish merely because it currently holds zero items. Think of a real folder with no files inside: an empty folder differs from a path pointing to a non-existent folder.
 
-### 2.2. Hai câu hỏi phải tách rời
+### 2.2. Two questions to keep separate
 
-Trước khi chọn HTTP status, hãy hỏi:
+Before picking an HTTP status, ask:
 
-1. **Target resource theo URI có tồn tại và caller được phép truy cập hay không?**
-2. **Nếu có, biểu diễn/truy vấn của tài nguyên đó chứa bao nhiêu phần tử?**
+1. **Does the URI's target resource exist and is the caller permitted to access it?**
+2. **If so, how many items does that resource's representation/query contain?**
 
-Ví dụ:
+Examples:
 
-| Request | Tình trạng tài nguyên đích | Kết quả | Ứng viên phản hồi |
+| Request | Target resource state | Outcome | Candidate response |
 |---|---|---|---|
-| GET /orders | Tập hợp orders hợp lệ | 0 đơn hàng | **200 OK** với tập hợp rỗng |
-| GET /orders?status=PAID | Tập hợp orders hợp lệ; bộ lọc hợp lệ | Không đơn nào khớp | **200 OK** với tập hợp rỗng |
-| GET /orders/o-999 | Không tồn tại đơn hàng o-999 hoặc API không muốn công bố sự tồn tại | Không có representation của phần tử | **404 Not Found** |
-| GET /workspaces/w-1/tasks | Workspace w-1 tồn tại và caller được xem | Workspace chưa có task | **200 OK** với tập hợp rỗng |
-| GET /workspaces/w-999/tasks | Workspace w-999 không tồn tại và theo hợp đồng không có subcollection ở URI này | Không có tài nguyên đích hợp lệ | **404 Not Found** |
-| GET /workspaces/w-2/tasks | Workspace có thể tồn tại, nhưng caller không có quyền | Không được truy cập | **403**, hoặc **404** nếu chọn không tiết lộ sự tồn tại |
+| GET /orders | Valid orders collection | 0 orders | **200 OK** with empty collection |
+| GET /orders?status=PAID | Valid orders collection; valid filter | No matching orders | **200 OK** with empty collection |
+| GET /orders/o-999 | Order o-999 does not exist or existence is concealed | No representation for member | **404 Not Found** |
+| GET /workspaces/w-1/tasks | Workspace w-1 exists and caller may read it | Workspace has no tasks yet | **200 OK** with empty collection |
+| GET /workspaces/w-999/tasks | Workspace w-999 does not exist and contract defines no subcollection here | No valid target resource | **404 Not Found** |
+| GET /workspaces/w-2/tasks | Workspace may exist, yet caller lacks permission | Access denied | **403**, or **404** if concealing existence |
 
-Những ví dụ trên là **quy ước thiết kế REST** cho các resource được mô tả, không có quy tắc HTTP bắt buộc rằng mọi URI có dạng **/{parent}/{id}/{children}** phải hoạt động y hệt. API phải xác định ngữ nghĩa của URI ngay từ hợp đồng.
+These examples represent **REST design conventions** for the modeled resources, not a universal HTTP law forcing every `/{parent}/{id}/{children}` URI to behave identically. The API contract must define URI semantics upfront.
 
-### 2.3. Tập hợp có luôn được lưu dưới dạng bảng hay đối tượng riêng?
+### 2.3. Is a collection always backed by a dedicated table or object?
 
-Không. **/orders** có thể là một tài nguyên truy vấn ảo được tạo từ cơ sở dữ liệu, search index hoặc dữ liệu tổng hợp; nó không nhất thiết có hàng “orders collection” trong database. Điều kiện tồn tại của **resource** đến từ **mô hình API** chứ không phải việc có bao nhiêu record trong bảng.
+No. **/orders** may be a virtual query view backed by a database table, search index, or aggregation; there is rarely a literal "orders collection" row in the DB. Whether a **resource** exists comes from the **API model**, not from how many rows currently sit in a table.
 
-Ngược lại, nếu tổ chức cho phép tạo **named collections**, ví dụ **/saved-lists/list-42/items**, thì chính **saved list list-42** có vòng đời tạo/xóa riêng. Khi danh sách tồn tại mà không có item, truy vấn thành công trả tập hợp rỗng. Khi **list-42 đã bị xóa** và không còn URI hợp lệ cho subcollection của nó, trả 404 có thể phù hợp.
+Conversely, when a product lets users create **named collections**—such as **/saved-lists/list-42/items**—the **saved list `list-42`** has its own creation/deletion lifecycle. When the list exists with zero items, querying succeeds with an empty collection. Once **`list-42` is deleted** and its subcollection URI is no longer valid, returning 404 is appropriate.
 
-## 3. Đọc đúng ngữ nghĩa HTTP của 200, 204 và 404
+## 3. Reading the HTTP semantics of 200, 204, and 404 accurately
 
 ### 3.1. 200 OK
 
-**200 OK** cho biết request thành công. Với **GET**, response thông thường chứa biểu diễn tài nguyên được yêu cầu. Với collection query hợp lệ trả 0 phần tử, **200** cùng biểu diễn tập hợp rỗng là lựa chọn rất hữu ích:
+**200 OK** indicates the request succeeded. For **GET**, responses normally carry a representation of the requested resource. For a valid collection query yielding 0 items, **200** with an empty collection representation is clean and practical:
 
 ~~~http
 GET /orders?status=PAID HTTP/1.1
@@ -78,9 +78,9 @@ Content-Type: application/json
 []
 ~~~
 
-Nếu API quy định **/orders** luôn trả JSON array, thì **[]** là một representation đúng kiểu dữ liệu. Client có thể giải mã thành collection rỗng, dùng cùng nhánh xử lý như khi có 1 hoặc 100 phần tử.
+If the API defines **/orders** as always returning a JSON array, **[]** is a type-consistent representation. Clients decode an empty collection using the exact same code path as 1 or 100 items.
 
-Nếu API quy định response là object có **items và metadata phân trang**, trả envelope rỗng:
+If the API defines responses as an object with **items and pagination metadata**, return an empty envelope:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -98,13 +98,13 @@ Content-Type: application/json
 }
 ~~~
 
-**Quan trọng:** Nếu contract dùng array, hãy giữ array; nếu dùng envelope, hãy giữ envelope. Không trả object khi có dữ liệu nhưng đổi sang array hoặc body trống khi rỗng. Sự nhất quán kiểu dữ liệu giúp giảm lỗi client và làm OpenAPI chính xác.
+**Important:** if the contract uses an array, keep an array; if it uses an envelope, keep the envelope. Never return an object when data exists and switch to a bare array or empty body when empty. Type consistency prevents client crashes and keeps OpenAPI accurate.
 
 ### 3.2. 204 No Content
 
-**204 No Content** có nghĩa request đã thành công và server **không có nội dung bổ sung để gửi trong response**. Theo HTTP, response 204 **không được có message content**; không thể trả JSON **[]** kèm 204.
+**204 No Content** means the request succeeded and the server **has no additional content to send in the response body**. Per HTTP rules, a 204 response **must not contain message content**; you cannot return JSON **[]** with 204.
 
-Ví dụ hình thức hợp lệ:
+Valid 204 format:
 
 ~~~http
 GET /orders?status=PAID HTTP/1.1
@@ -113,20 +113,20 @@ HTTP/1.1 204 No Content
 X-Request-ID: req-a8b3
 ~~~
 
-GET 204 không bị cấm tuyệt đối. Tuy nhiên, với endpoint trả danh sách, 204 thường **kém hữu dụng hơn 200** vì:
+GET returning 204 is not strictly forbidden. However, for list endpoints, 204 is usually **less useful than 200** because:
 
-- Không mang được **items: []**, **totalItems: 0**, cursor hoặc liên kết điều hướng trong body.
-- Client phải xử lý một nhánh riêng **không có JSON body** thay vì giải mã cùng schema.
-- Dễ khiến SDK cố parse body trống thành array hoặc object, rồi phát sinh lỗi.
-- Một trang rỗng do bộ lọc hoặc do dữ liệu thay đổi có thể cần metadata để hiển thị UI.
+- It cannot carry **items: []**, **totalItems: 0**, cursors, or navigation links in the body.
+- Clients must branch specially for **no JSON body** instead of decoding one uniform schema.
+- SDKs can easily attempt to parse an empty body as an array or object and fail.
+- An empty page caused by filters or live data changes may still need metadata for UI rendering.
 
-**204 không phải mã mặc định cho “danh sách có 0 phần tử”.** Nếu API cố ý quy định GET không trả representation trong một tình huống nhất định, nó có thể dùng 204, nhưng phải tài liệu hóa rõ và kiểm thử client. Trong thực hành thiết kế collection API, **200 với dạng tập hợp rỗng thống nhất** thường là lựa chọn mặc định tốt hơn.
+**204 is not the default status for "list with 0 items".** If an API deliberately defines GET as returning no representation in a specific scenario, 204 can work, provided it is clearly documented and tested on clients. In practice for collection APIs, **200 with a consistent empty-collection shape** is usually the better default.
 
 ### 3.3. 404 Not Found
 
-**404 Not Found** cho biết server **không tìm thấy representation hiện tại của tài nguyên đích hoặc không muốn tiết lộ rằng representation đó tồn tại**. 404 **không có nghĩa** “một câu truy vấn tìm thấy 0 hàng”.
+**404 Not Found** means the server **did not find a current representation for the target resource or is not willing to disclose that one exists**. 404 **does not mean** "a query matched 0 rows".
 
-Ví dụ tìm phần tử không tồn tại:
+Looking up a missing member:
 
 ~~~http
 GET /orders/o-999 HTTP/1.1
@@ -138,62 +138,62 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/resource-not-found",
   "title": "Resource not found",
   "status": 404,
-  "detail": "Không tìm thấy tài nguyên được yêu cầu.",
+  "detail": "The requested resource was not found.",
   "code": "RESOURCE_NOT_FOUND"
 }
 ~~~
 
-Một **collection** có thể không tồn tại theo mô hình API, chẳng hạn:
+A **collection** itself can be non-existent under the API model, for example:
 
-- **/teams/t-999/members** khi team **t-999** không tồn tại và URI tập hợp con không hợp lệ nếu không có team.
-- **/saved-lists/l-999/items** khi saved list đã bị xóa.
-- URI không được ứng dụng cung cấp như **/archived-unknown-collections**.
+- **/teams/t-999/members** when team **t-999** does not exist and the subcollection URI is invalid without a parent team.
+- **/saved-lists/l-999/items** when the saved list has been deleted.
+- Undefined routes such as **/archived-unknown-collections**.
 
-Với những trường hợp này, trả 404 là phù hợp nếu API không thể cung cấp representation của **target resource**. Ngược lại, khi team tồn tại nhưng **members = []**, 404 sẽ diễn đạt sai trạng thái tài nguyên.
+In those cases, returning 404 makes sense when the API cannot provide a representation for the **target resource**. Conversely, when the team exists with **members = []**, 404 misrepresents the resource's state.
 
-### 3.4. So sánh ngắn gọn
+### 3.4. Quick comparison
 
-| Câu hỏi | 200 với []/envelope rỗng | 204 | 404 |
+| Question | 200 with [] / empty envelope | 204 | 404 |
 |---|---|---|---|
-| Request thành công? | Có | Có | Không tìm thấy/không công bố tài nguyên đích |
-| Có representation collection trong body? | **Có** | **Không** | Có thể có body lỗi, không phải collection representation |
-| Có thể gửi metadata phân trang dạng JSON? | Có | Không | Không có kết quả phân trang thành công |
-| Dùng khi filter hợp lệ không khớp hàng nào? | **Nên dùng** | Có thể nếu hợp đồng cố ý | **Không nên dùng** |
-| Dùng khi parent theo hợp đồng không tồn tại? | Thường không | Thường không | **Thường phù hợp** |
-| SDK có thể luôn giải mã cùng schema collection? | Có | Không | Xử lý nhánh lỗi |
+| Request succeeded? | Yes | Yes | Target resource missing or undisclosed |
+| Carries collection representation in body? | **Yes** | **No** | May carry error body, not a collection representation |
+| Can return JSON pagination metadata? | Yes | No | No successful pagination output |
+| Use when valid filter matches zero rows? | **Recommended** | Possible if explicitly contracted | **Avoid** |
+| Use when contracted parent is missing? | Usually no | Usually no | **Usually appropriate** |
+| Can SDKs always decode one uniform schema? | Yes | No | Enters error handling path |
 
-## 4. Cây quyết định khi xử lý GET collection
+## 4. Decision tree when handling GET collection
 
 ~~~mermaid
 flowchart TD
-    R[GET collection URI] --> V{Request có cú pháp và tham số hợp lệ?}
-    V -->|Không| E400[400 hoặc mã lỗi client phù hợp]
-    V -->|Có| A{Caller được xác thực / có quyền?}
-    A -->|Không| EAUTH[401 / 403 / 404 che giấu tồn tại]
-    A -->|Có| T{Tài nguyên đích tồn tại theo hợp đồng?}
-    T -->|Không| E404[404 Not Found]
-    T -->|Có| Q[Thực hiện truy vấn trong phạm vi quyền]
-    Q --> C{Số phần tử được trả?}
-    C -->|0| EMPTY[200 OK + [] hoặc envelope items: []]
-    C -->|Lớn hơn 0| DATA[200 OK + collection representation]
+    R[GET collection URI] --> V{Are syntax and parameters valid?}
+    V -->|No| E400[400 or appropriate client error]
+    V -->|Yes| A{Is caller authenticated / authorized?}
+    A -->|No| EAUTH[401 / 403 / 404 to conceal existence]
+    A -->|Yes| T{Does target resource exist per contract?}
+    T -->|No| E404[404 Not Found]
+    T -->|Yes| Q[Execute query within authorized scope]
+    Q --> C{How many items returned?}
+    C -->|0| EMPTY[200 OK + [] or envelope items: []]
+    C -->|Greater than 0| DATA[200 OK + collection representation]
 ~~~
 
-Sơ đồ nêu **điều kiện logic**, không quy định thứ tự kiểm tra bảo mật của mọi API. Để tránh rò thông tin, hệ thống có thể áp dụng chính sách 404 thay cho 403 khi tài nguyên không thuộc quyền truy cập của người gọi, và không tiết lộ sự tồn tại của tài nguyên trong bước xác thực.
+This diagram shows **logical conditions**, not a rigid execution sequence for every API's security pipeline. To prevent information leakage, systems can return 404 instead of 403 when a resource lies outside the caller's scope, avoiding leaking existence during checks.
 
-Các trường hợp có **If-None-Match/If-Modified-Since** hoặc phương thức **HEAD** cần xét cơ chế HTTP riêng; không thể đưa trực tiếp vào nhánh “số phần tử” của sơ đồ trên.
+Requests carrying **If-None-Match/If-Modified-Since** or using **HEAD** involve separate HTTP mechanics and do not map directly onto the "item count" branch above.
 
-## 5. Tập hợp rỗng sau khi lọc và sắp xếp
+## 5. Empty collections after filtering and sorting
 
-### 5.1. Một bộ lọc hợp lệ có thể không khớp gì
+### 5.1. A valid filter may match nothing
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /products?category=stationery&minPrice=100000000 HTTP/1.1
 Accept: application/json
 ~~~
 
-Giả sử **category** và **minPrice** đều đúng hợp đồng, người dùng được phép truy vấn, collection **/products** tồn tại, nhưng không sản phẩm nào đạt mức giá. Phản hồi hợp lý:
+Assume **category** and **minPrice** obey the contract, the caller is authorized, the **/products** collection exists, and zero products reach that price. Sensible response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -205,44 +205,44 @@ Content-Type: application/json
 }
 ~~~
 
-**“Bộ lọc không khớp dữ liệu” khác với “bộ lọc không hợp lệ”.**
+**"Filter matched zero rows" differs from "invalid filter".**
 
-| Request | Ý nghĩa | Hướng xử lý |
+| Request | Meaning | Recommended handling |
 |---|---|---|
-| GET /products?category=stationery | Bộ lọc hợp lệ, 0 hàng | **200** với collection rỗng |
-| GET /products?minPrice=-100 | Nếu API cấm giá âm | **400** hoặc mã lỗi validation theo hợp đồng |
-| GET /products?sort=unknownField | Trường sắp xếp không nằm trong allowlist | **400** hoặc mã lỗi client tương ứng |
-| GET /products?status=SHIPPED | Nếu status có giá trị hợp lệ nhưng không khớp dữ liệu | **200** với collection rỗng |
-| GET /products?status=NOT_AN_ENUM | Nếu status bắt buộc thuộc enum mà giá trị không được định nghĩa | **400** |
-| GET /products?cursor=broken | Cursor sai định dạng hoặc không được công nhận | Mã lỗi theo contract cursor; **không tự gán 404** |
+| GET /products?category=stationery | Valid filter, 0 rows | **200** with empty collection |
+| GET /products?minPrice=-100 | If API forbids negative prices | **400** or contract validation error |
+| GET /products?sort=unknownField | Sort field outside allowlist | **400** or matching client error |
+| GET /products?status=SHIPPED | Valid status value matching no rows | **200** with empty collection |
+| GET /products?status=NOT_AN_ENUM | Status requires defined enum value | **400** |
+| GET /products?cursor=broken | Malformed or unrecognized cursor | Error per cursor contract; **never default to 404** |
 
-Mã **422 Unprocessable Content** có thể phù hợp cho một số lỗi ngữ nghĩa trong request content theo hợp đồng, nhưng với **query parameter sai kiểu/giá trị**, **400 Bad Request** là lựa chọn đơn giản và dễ hiểu. Đừng dùng 422 hoặc 404 một cách tùy tiện chỉ vì DB trả 0 hàng.
+**422 Unprocessable Content** fits certain semantic errors in request content when contracted, yet for **query parameters of wrong type or value**, **400 Bad Request** is clear and standard. Never emit 422 or 404 randomly merely because the DB returned 0 rows.
 
-### 5.2. Các query parameter tùy chọn cần được định nghĩa rõ
+### 5.2. Optional query parameters must be clearly defined
 
-Phân biệt những trường hợp sau:
+Distinguish:
 
-- **Không có filter**: lấy danh sách trong phạm vi quyền, có phân trang.
-- **Có filter hợp lệ nhưng không có kết quả**: tập hợp rỗng.
-- **Có filter giá trị rỗng**: API có thể quy định coi như không filter, tìm chuỗi rỗng, hoặc từ chối; phải chọn rõ.
-- **Có filter null/không hỗ trợ**: không suy luận tự động; tài liệu hóa semantics.
-- **Nhiều filter kết hợp**: phép **AND/OR** và cách encode danh sách phải nhất quán.
+- **No filter supplied**: return authorized list with pagination.
+- **Valid filter with no matches**: empty collection.
+- **Filter with empty value**: API must pick whether to treat as unset, match empty string, or reject.
+- **Null/unsupported filter**: never infer silently; document semantics.
+- **Combined filters**: **AND/OR** rules and list encodings must stay consistent.
 
-Ví dụ **GET /orders?customerId=** không nên có ngữ nghĩa thay đổi âm thầm giữa các phiên bản. Nếu request muốn tra cứu đơn hàng của khách hàng có ID rỗng nhưng ID đó không hợp lệ, server cần trả lỗi hợp đồng thay vì vô tình trả tất cả đơn hàng.
+For instance, **GET /orders?customerId=** must not silently change meaning across versions. If an empty `customerId` is invalid, return a contract error rather than accidentally returning all orders.
 
-## 6. Tập hợp con và tài nguyên cha không tồn tại
+## 6. Subcollections and missing parent resources
 
-### 6.1. Khác biệt giữa workspace chưa có task và workspace không tồn tại
+### 6.1. Workspace with zero tasks vs. non-existent workspace
 
-API minh họa:
+Illustrative API:
 
 ~~~text
 GET /workspaces/{workspaceId}/tasks
 ~~~
 
-Quy ước nghiệp vụ: một workspace có thể có **0 hoặc nhiều task**. Phải truy vấn/kiểm tra quyền workspace trước khi lấy task trong phạm vi đó.
+Business rule: a workspace can have **0 or more tasks**. Look up and authorize the workspace before querying its tasks.
 
-**Tình huống A: workspace có thật, 0 task**
+**Scenario A: real workspace, 0 tasks**
 
 ~~~http
 GET /workspaces/w-123/tasks HTTP/1.1
@@ -257,7 +257,7 @@ Content-Type: application/json
 }
 ~~~
 
-**Tình huống B: workspace w-999 không tồn tại**
+**Scenario B: workspace w-999 does not exist**
 
 ~~~http
 GET /workspaces/w-999/tasks HTTP/1.1
@@ -274,49 +274,49 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Không thể chỉ chạy **SELECT * FROM tasks WHERE workspace_id = ?** rồi suy ra tất cả kết quả rỗng đều 200. Query trả 0 hàng cho **cả workspace trống và workspace chưa tồn tại**; cần có bước xác định resource và quyền đúng đắn.
+Never run just **SELECT * FROM tasks WHERE workspace_id = ?** and return 200 on every empty result. That query returns 0 rows for **both an empty workspace and a missing workspace**; an explicit parent existence and authorization step is required.
 
-### 6.2. Khi collection có định danh riêng
+### 6.2. When collections have their own lifecycle identity
 
-Một sản phẩm có thể cho phép **tạo và xóa bộ sưu tập của người dùng**:
+A product may allow **creating and deleting user collections**:
 
-| URI | Tình trạng | Phản hồi |
+| URI | State | Response |
 |---|---|---|
-| GET /collections/c-1 | c-1 tồn tại, metadata hợp lệ | **200** với representation của collection |
-| GET /collections/c-1/items | c-1 tồn tại, 0 phần tử | **200** với items: [] |
-| GET /collections/c-2/items | c-2 chưa từng được tạo | **404** theo contract |
-| GET /collections/c-3/items | c-3 đã xóa và server biết trạng thái permanent | **404**, hoặc **410** khi muốn thông báo rõ đã biến mất |
+| GET /collections/c-1 | c-1 exists, valid metadata | **200** with collection representation |
+| GET /collections/c-1/items | c-1 exists, 0 items | **200** with `items: []` |
+| GET /collections/c-2/items | c-2 was never created | **404** per contract |
+| GET /collections/c-3/items | c-3 deleted and server knows it is permanent | **404**, or **410** if explicitly signaling permanent removal |
 
-**410 Gone** diễn tả tình huống server biết tài nguyên không còn tồn tại và tình trạng này có khả năng thường trực. Không bắt buộc mọi tài nguyên đã xóa phải trả 410; **404** vẫn phổ biến và có thể phù hợp. Bảo mật cũng có thể đòi hỏi không công khai việc tài nguyên từng tồn tại.
+**410 Gone** expresses that the server knows the resource no longer exists and the condition is likely permanent. Deleted resources do not have to return 410; **404** remains common and valid. Security policies may also prohibit disclosing that a resource ever existed.
 
-### 6.3. Khi đường dẫn con là một tập hợp “ảo”
+### 6.3. When nested paths act as "virtual" views
 
-Đôi khi API thiết kế **/users/{userId}/orders** như một **search view** thay vì tài nguyên tồn tại độc lập. Vẫn phải nêu rõ **userId có phải parent entity bắt buộc tồn tại không** và ai được truy vấn. Không thể suy quy tắc chỉ dựa trên hình dạng URL.
+Sometimes APIs model **/users/{userId}/orders** as a **search view** rather than a strict sub-resource. Even then, clarify **whether `userId` must exist as a parent entity** and who may query it. Never deduce rules purely from URL shape.
 
-Ví dụ một API có thể định nghĩa **/orders?customerId=c-999** là tìm mọi order tham chiếu ID đó. Nếu ID không tồn tại nhưng filter hợp lệ, nó **có thể** trả 200 với 0 kết quả. API khác có thể yêu cầu customer phải tồn tại khi dùng **/customers/c-999/orders** và trả 404. Sự khác nhau nằm ở **hợp đồng và đối tượng đích**; cần tránh tình trạng cùng một API trả 404 hay 200 ngẫu nhiên giữa các endpoint mà không giải thích.
+For instance, **/orders?customerId=c-999** may be defined as searching orders referencing that ID: if the ID does not exist yet the filter is valid, it **can** return 200 with 0 results. Another API using **/customers/c-999/orders** may require the customer to exist and return 404. The difference lies in **the contract and target resource**; avoid returning 404 vs. 200 inconsistently across endpoints in the same API without explanation.
 
-## 7. Quyền truy cập và nguy cơ tiết lộ sự tồn tại
+## 7. Access permissions and existence-disclosure risks
 
-Một collection truy vấn trong phạm vi user/tenant không được lộ dữ liệu của người khác. Giả sử:
+User/tenant-scoped collection queries must never leak others' data. Suppose:
 
 ~~~text
 GET /tenants/t-1/invoices
 GET /tenants/t-2/invoices
 ~~~
 
-Caller thuộc **t-1** nhưng không có quyền trên **t-2**. Đừng chỉ trả một **200 với []** cho t-2 để che lỗi quyền trong mọi trường hợp. Cách làm này có thể khiến client hiểu rằng “tenant tồn tại và không có hóa đơn”, gây khó chẩn đoán hoặc che giấu truy cập trái phép.
+The caller belongs to **t-1** and lacks permission for **t-2**. Never return **200 with []** for `t-2` just to mask permission failures. Doing so leads clients to believe "tenant exists with zero invoices", hindering diagnostics and hiding unauthorized access attempts.
 
-Hành vi có thể được thiết kế:
+Design responses cleanly:
 
-- **401 Unauthorized** nếu request không có thông tin xác thực hợp lệ (tên theo chuẩn HTTP; về ý nghĩa là cần xác thực).
-- **403 Forbidden** nếu caller đã được xác thực nhưng không có quyền, và API cho phép công bố điều này.
-- **404 Not Found** nếu chính sách không muốn tiết lộ tài nguyên đích có tồn tại hay không.
+- **401 Unauthorized** when valid credentials are missing (per HTTP naming; semantically requires authentication).
+- **403 Forbidden** when authenticated yet unauthorized, and the API allows disclosing this fact.
+- **404 Not Found** when policy forbids disclosing whether the target resource exists.
 
-Phải nhất quán chính sách che giấu tồn tại. **Không dùng số lượng hàng trả về** để quyết định quyền: một truy vấn SQL có điều kiện tenant cho 0 hàng chưa đủ chứng minh caller được truy cập tenant đó.
+Apply existence-concealment policies consistently. **Never rely on row counts** to infer permissions: a tenant-filtered SQL query returning 0 rows does not prove the caller has access to that tenant.
 
-### 7.1. Bộ lọc bảo mật và bộ lọc nghiệp vụ là hai lớp khác nhau
+### 7.1. Security filters and business filters are distinct layers
 
-Trong repository, có thể áp dụng:
+In the repository, apply:
 
 ~~~sql
 SELECT o.id, o.status, o.created_at
@@ -327,34 +327,34 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT :limit OFFSET :offset;
 ~~~
 
-**authorized_tenant_id** phải đến từ principal đã xác thực và được cấp quyền, **không lấy nguyên từ query/header do client tự khai**. Khi không có order khớp filter, trả 200 với **items: []**. Khi không có quyền trên tenant, cần từ chối trước hoặc trong cơ chế kiểm soát truy cập; không được biến lỗi phân quyền thành kết quả rỗng một cách không kiểm soát.
+**authorized_tenant_id** must come from the verified, authorized principal, **never directly from a client-supplied query/header**. When no orders match the filter, return 200 with **items: []**. When the caller lacks permission on the tenant, deny access in or before the access-control check; never turn an authorization failure into an accidental empty list.
 
-Ngoài kiểm tra ở ứng dụng, có thể sử dụng **row-level security**, quyền database hoặc phân vùng lưu trữ để bảo vệ nhiều lớp. Những cơ chế đó không thay thế kiểm thử authorization ở API.
+Application checks can be reinforced with **row-level security**, DB privileges, or storage partitioning for defense in depth. None of those replace API-level authorization testing.
 
-### 7.2. Tránh rò thông tin qua số lượng và metadata
+### 7.2. Avoiding leaks via counts and metadata
 
-Ngay cả khi trả **items: []**, những trường như **totalItems**, **nextCursor**, **facets**, **aggregation** hoặc thời gian phản hồi có thể để lộ sự tồn tại của dữ liệu thuộc tenant khác. Phải tính chúng **trong cùng phạm vi quyền** với các items trả ra.
+Even when **items: []** is returned, fields like **totalItems**, **nextCursor**, **facets**, **aggregations**, or response timings can leak the existence of another tenant's data. Compute all metadata **within the exact same authorization scope** as returned items.
 
-Không tự đặt **totalItems = tổng số bản ghi toàn hệ thống** nếu collection được filter theo người dùng. Trường totalItems phải có định nghĩa rõ (tổng trong phạm vi filter và quyền, hoặc chỉ số khác được ghi chú).
+Never set **totalItems = system-wide row count** on a user-filtered collection. `totalItems` must carry a clear definition (total within current filters and permissions, or another explicitly documented metric).
 
-## 8. Phân trang: trang rỗng vẫn có thể là một phản hồi thành công
+## 8. Pagination: an empty page can still be a successful response
 
 ### 8.1. Offset pagination
 
-Giả sử API có 23 task, mỗi trang 10 phần tử, quy ước **page đánh số từ 0**:
+Suppose an API has 23 tasks, 10 per page, **0-based page indexing**:
 
-| Request | Khoảng kết quả | Số items | Status đề xuất |
+| Request | Result window | Item count | Suggested status |
 |---|---|---:|---|
-| GET /tasks?page=0&size=10 | Phần tử 1–10 | 10 | **200** |
-| GET /tasks?page=1&size=10 | Phần tử 11–20 | 10 | **200** |
-| GET /tasks?page=2&size=10 | Phần tử 21–23 | 3 | **200** |
-| GET /tasks?page=3&size=10 | Không còn phần tử | 0 | **200** với metadata không có trang sau |
-| GET /tasks?page=-1&size=10 | page không hợp lệ | Không áp dụng | **400** theo hợp đồng |
-| GET /tasks?page=0&size=0 | size không hợp lệ nếu size phải từ 1 | Không áp dụng | **400** theo hợp đồng |
+| GET /tasks?page=0&size=10 | Items 1–10 | 10 | **200** |
+| GET /tasks?page=1&size=10 | Items 11–20 | 10 | **200** |
+| GET /tasks?page=2&size=10 | Items 21–23 | 3 | **200** |
+| GET /tasks?page=3&size=10 | No remaining items | 0 | **200** with metadata showing no next page |
+| GET /tasks?page=-1&size=10 | Invalid page | N/A | **400** per contract |
+| GET /tasks?page=0&size=0 | Invalid size if min size is 1 | N/A | **400** per contract |
 
-Một lựa chọn hợp lý là **page vượt số trang hiện có nhưng cú pháp và giá trị vẫn hợp lệ** sẽ trả **200 với items: []**, thay vì 404. Vì **/tasks** vẫn là collection hợp lệ; chỉ có cửa sổ phân trang trống. API khác có thể **từ chối chỉ số trang vượt biên bằng lỗi client** nếu contract quy định rõ, nhưng không nên gọi đây là “resource collection không tồn tại” theo nghĩa HTTP một cách tùy tiện.
+A sensible contract returns **200 with items: []** when **page exceeds existing pages while syntax and values remain valid**, rather than 404. **/tasks** is still a valid collection; only that page window is empty. Another API may **reject out-of-range page numbers with a client error** if explicitly contracted, yet should never loosely label it "collection resource not found" in HTTP terms.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /tasks?page=3&size=10 HTTP/1.1
@@ -374,17 +374,17 @@ Content-Type: application/json
 }
 ~~~
 
-**Cẩn thận với totalPages:** trong ví dụ, các trang có dữ liệu là 0, 1 và 2; **totalPages = 3 là số trang**, không phải chỉ số trang cuối. Nếu **totalItems = 0**, nhiều API quy ước **totalPages = 0**. Contract cần nêu rõ cách tính để client không suy ra một trang ảo.
+**Watch out for `totalPages`:** here populated pages are 0, 1, and 2; **totalPages = 3 is the page count**, not the last page's index. When **totalItems = 0**, APIs typically specify **totalPages = 0**. State calculation rules explicitly so clients do not invent phantom pages.
 
 ### 8.2. Cursor pagination
 
-Với tập hợp biến động lớn, cursor pagination thường ổn định hơn offset trong nhiều bài toán:
+For large, mutating sets, cursor pagination is often steadier than offset:
 
 ~~~http
 GET /tasks?limit=20&cursor=eyJrZXkiOi...
 ~~~
 
-Khi cursor hợp lệ nhưng sau đó không còn phần tử, có thể trả:
+When the cursor is valid yet no items follow it, return:
 
 ~~~json
 {
@@ -394,58 +394,58 @@ Khi cursor hợp lệ nhưng sau đó không còn phần tử, có thể trả:
 }
 ~~~
 
-Điều này khác với:
+Contrast this with:
 
-- **Cursor sai định dạng**: request không hợp lệ, thường **400**.
-- **Cursor đã hết hạn hoặc không còn tương thích với truy vấn**: chọn mã lỗi có cấu trúc theo contract, có thể hướng dẫn bắt đầu lại.
-- **Resource cha đã biến mất**: có thể **404/410** tùy ngữ nghĩa và chính sách.
-- **Client không có quyền truy vấn**: **401/403/404 che giấu**.
+- **Malformed cursor**: invalid request, typically **400**.
+- **Expired or query-incompatible cursor**: structured contract error, optionally guiding clients to restart.
+- **Missing parent resource**: **404/410** per semantics and policy.
+- **Unauthorized client**: **401/403/404 concealment**.
 
-Không dùng **416 Range Not Satisfiable** cho phân trang thông thường. 416 liên quan đến cơ chế **HTTP Range** đối với một representation, không phải một mã chung cho page/cursor vượt giới hạn. Tương tự, **206 Partial Content** dành cho nội dung được trả theo ngữ nghĩa range của HTTP; một trang JSON có 20 item trong tổng 1.000 item **không tự động phải dùng 206**.
+Never use **416 Range Not Satisfiable** for normal pagination. 416 applies to **HTTP Range** byte/unit requests on a representation, not an arbitrary out-of-bounds page/cursor error. Likewise, **206 Partial Content** applies to HTTP range responses; returning 20 JSON items out of 1,000 **does not call for 206**.
 
-### 8.3. Sắp xếp ổn định để tránh lặp hoặc bỏ sót
+### 8.3. Deterministic sorting to prevent duplicates or skips
 
-Nếu API dùng:
+If an API uses:
 
 ~~~text
 ORDER BY created_at DESC
 ~~~
 
-và có nhiều item cùng timestamp, thứ tự có thể không xác định. Nên có khóa phụ ổn định:
+and items share timestamps, ordering is non-deterministic. Add a stable secondary key:
 
 ~~~sql
 ORDER BY created_at DESC, id DESC
 ~~~
 
-Với cursor, cần encode cả khóa sắp xếp cần thiết và bảo vệ cursor khỏi bị sửa sai theo chính sách. Với offset, dữ liệu bị thêm/xóa giữa các request có thể làm item xuất hiện hai lần hoặc bị bỏ qua: **một trang rỗng tại thời điểm này không chứng minh collection vĩnh viễn rỗng**. Nếu yêu cầu dữ liệu nhất quán giữa các trang, cần cân nhắc snapshot, version token hoặc mô hình xuất báo cáo riêng.
+With cursors, encode all needed sort keys and tamper-protect the token per policy. With offset, mid-traversal inserts/deletes can duplicate or skip items: **an empty page right now does not prove the collection is permanently empty**. When cross-page consistency is required, consider snapshots, version tokens, or dedicated report exports.
 
-### 8.4. Total count có chi phí và thời điểm
+### 8.4. Total counts carry cost and point-in-time semantics
 
-Ở tập dữ liệu rất lớn, **COUNT(*)** có thể tốn kém. Một API có thể:
+On huge datasets, **COUNT(*)** can be expensive. An API can:
 
-- Trả **totalItems chính xác** nếu đáp ứng SLO và chi phí.
-- Trả **ước lượng** nhưng phải đặt tên/trường và semantics rõ ràng.
-- Không trả total; dùng **hasNext/nextCursor** để điều hướng.
+- Return **exact `totalItems`** if within SLOs and budgets.
+- Return an **estimate** with explicit field naming and semantics.
+- Omit totals, using **hasNext/nextCursor** for navigation.
 
-Không nên mặc định mọi phản hồi **items: []** có nghĩa toàn bộ collection có 0 bản ghi. **items: []** có thể chỉ là **một trang ở cuối**, hoặc kết quả của filter, hoặc tập dữ liệu mà caller được phép xem.
+Never assume **items: []** always means the entire collection holds 0 rows. **items: []** can simply be **a trailing page**, an unmatched filter, or an empty authorized subset.
 
-## 9. Cache: tập hợp rỗng vẫn là dữ liệu có thể thay đổi
+## 9. Caching: empty collections are still mutable data
 
-### 9.1. Cache một kết quả truy vấn rỗng
+### 9.1. Caching an empty query result
 
-Một phản hồi **200 với []** là representation hợp lệ có thể được cache theo chính sách HTTP phù hợp. Nhưng một kết quả rỗng có thể trở nên có dữ liệu ngay khi có item mới.
+A **200 with []** is a valid cacheable representation under appropriate HTTP rules. However, an empty result can become non-empty the moment a matching item arrives.
 
-Ví dụ:
+Example:
 
-1. Lúc 10:00, **GET /orders?status=PAID** trả **items: []**.
-2. Lúc 10:01, một đơn hàng được thanh toán và xuất hiện trong tập hợp này.
-3. Nếu cache giữ response rỗng quá lâu mà không tái xác nhận, client có thể vẫn nhìn thấy **0 đơn hàng**.
+1. At 10:00, **GET /orders?status=PAID** returns **items: []**.
+2. At 10:01, an order is paid and enters this set.
+3. If a cache holds the empty response too long without revalidation, the client keeps seeing **0 orders**.
 
-Hãy xác định **Cache-Control**, TTL, cơ chế invalidation hoặc conditional request dựa trên yêu cầu về độ mới dữ liệu. Không tự xem “kết quả rỗng” là bất biến.
+Set **Cache-Control**, TTLs, invalidation, or conditional requests based on freshness requirements. Never treat "empty result" as immutable.
 
-### 9.2. ETag và 304 Not Modified
+### 9.2. ETag and 304 Not Modified
 
-Nếu server phát ETag cho representation collection đã chọn:
+If the server emits an ETag for the collection representation:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -456,14 +456,14 @@ Cache-Control: private, max-age=0, must-revalidate
 {"items": [], "totalItems": 0}
 ~~~
 
-Client gửi lần sau:
+Client sends later:
 
 ~~~http
 GET /orders?status=PAID HTTP/1.1
 If-None-Match: "orders-paid-v3"
 ~~~
 
-Nếu representation tương ứng **chưa thay đổi** và điều kiện HTTP được đáp ứng, server có thể trả:
+If the representation is **unchanged** and HTTP preconditions hold, the server may return:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -471,28 +471,28 @@ ETag: "orders-paid-v3"
 Cache-Control: private, max-age=0, must-revalidate
 ~~~
 
-**304 không có response body.** Nó không nói tập hợp rỗng; nó nói client có thể tái sử dụng representation đã lưu theo quy tắc cache. Nếu item mới xuất hiện làm representation thay đổi, server cần trả **200** với dữ liệu và validator mới (hoặc xử lý theo chính sách cache đã công bố).
+**304 has no response body.** It does not say the collection is empty; it tells the client to reuse its cached representation per cache rules. Once a new item changes the representation, the server returns **200** with the new data and validator (or follows published cache policies).
 
-ETag cho collection phải đại diện cho **đúng biểu diễn được chọn**, bao gồm những yếu tố ảnh hưởng tới kết quả như **filter, sort, page, tenant/quyền và thay đổi dữ liệu có liên quan**. Chỉ lấy version của một item ngẫu nhiên rồi gắn cho mọi query có thể làm validator sai.
+A collection ETag must represent **the exact selected variant**, capturing factors that determine output such as **filter, sort, page, tenant/permissions, and relevant data changes**. Picking an arbitrary single-item version across queries breaks validator accuracy.
 
-### 9.3. Collection chứa dữ liệu riêng và bộ nhớ đệm dùng chung
+### 9.3. Private collections and shared caches
 
-Tập hợp đơn hàng, hóa đơn hoặc hồ sơ cá nhân thường phụ thuộc **danh tính và quyền**. Không để cache chia sẻ response của tenant A cho tenant B chỉ vì cùng URL:
+Collections of orders, invoices, or user profiles depend on **identity and permissions**. Never let shared caches serve Tenant A's response to Tenant B merely because URLs match:
 
-- Dùng **Cache-Control: private** hoặc **no-store** theo chính sách bảo vệ dữ liệu.
-- Nếu dùng cache có quyền ở gateway/CDN, khóa cache và phân vùng phải xét tenant/principal, quyền, các tham số query và cơ chế invalidation.
-- Sử dụng **Vary** đúng với header thương lượng representation khi cần; **Vary một mình** không thể thay thế thiết kế quyền truy cập dữ liệu.
-- Khi thay đổi membership/quyền, cần xử lý cache cũ để không trả dữ liệu trái phép.
+- Apply **Cache-Control: private** or **no-store** per data-protection policy.
+- If using authorized gateway/CDN caching, partition keys by tenant/principal, permissions, query parameters, and invalidation events.
+- Use **Vary** accurately for representation-negotiating headers; **Vary alone** never replaces access-control design.
+- Invalidate stale caches when memberships or permissions change so revoked callers never read old data.
 
-Với API public, kết quả rỗng được cache có thể tiết kiệm tài nguyên; với dữ liệu nhạy cảm, ưu tiên đúng quyền và tính mới hơn tối ưu cache.
+For public APIs, caching empty results saves compute; for sensitive data, prioritize authorization correctness and freshness over cache hit rates.
 
-### 9.4. HEAD và trạng thái collection
+### 9.4. HEAD and collection state
 
-**HEAD /orders** có ngữ nghĩa tương tự GET về thông tin phản hồi nhưng **không gửi body**. Không thể dùng việc HEAD không có body để kết luận collection rỗng hoặc phải trả 204. Một response HEAD 200 có thể có ETag, Content-Type hoặc các header liên quan; client cần GET để nhận collection representation.
+**HEAD /orders** shares GET's header semantics while **sending no body**. Never infer from HEAD's lack of a body that a collection is empty or should return 204. A 200 HEAD response can carry `ETag`, `Content-Type`, and related headers; clients use GET to retrieve the collection representation.
 
-## 10. Hợp đồng lỗi khi collection thực sự không tồn tại
+## 10. Error contracts when a collection truly does not exist
 
-Nếu resource đích không tồn tại, nên trả lỗi có cấu trúc rõ ràng, ví dụ **RFC 9457 Problem Details**:
+When the target resource is missing, return a clear structured error such as **RFC 9457 Problem Details**:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -504,55 +504,55 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/resource-not-found",
   "title": "Resource not found",
   "status": 404,
-  "detail": "Không tìm thấy workspace hoặc danh sách công việc được yêu cầu.",
+  "detail": "The requested workspace or task list was not found.",
   "code": "WORKSPACE_NOT_FOUND",
   "correlationId": "cf5e7602-3e6e-4735-ac9e-43ee1df5db1d"
 }
 ~~~
 
-**code** và **correlationId** là thành viên mở rộng do API định nghĩa, không phải trường bắt buộc của RFC 9457. Không tiết lộ ID nhạy cảm, thông tin tenant khác, SQL query hoặc stack trace trong detail. Khi API cố ý dùng 404 để không công bố tài nguyên tồn tại, thông điệp nên mang tính chung, tránh vô tình xác nhận rằng user/tenant có thật.
+**code** and **correlationId** are API-defined extension members, not required by RFC 9457. Never leak sensitive IDs, other tenants' info, SQL queries, or stack traces in `detail`. When using 404 to conceal existence, keep messages generic so they do not inadvertently confirm that a user or tenant exists.
 
-### 10.1. Mã lỗi gần kề cần tách bạch
+### 10.1. Nearby status codes to separate cleanly
 
-| Tình huống | Mã thường phù hợp | Ghi chú |
+| Situation | Typical status | Notes |
 |---|---|---|
-| Không có thông tin xác thực hợp lệ | **401 Unauthorized** | Có thách thức xác thực phù hợp nếu cần |
-| Không có quyền trên tài nguyên | **403 Forbidden** hoặc **404** để che giấu | Quyết định theo chính sách bảo mật |
-| Resource đích không tồn tại | **404 Not Found** | Khác với collection tồn tại nhưng 0 item |
-| Resource đã bị xóa vĩnh viễn và API muốn thông báo | **410 Gone** | Không bắt buộc thay mọi 404 bằng 410 |
-| Query parameter sai kiểu, page âm | **400 Bad Request** | Cung cấp mã validation có thể hành động |
-| Có xung đột khi tạo/sửa collection | **409 Conflict** | Lỗi trạng thái, không phải đọc tập hợp rỗng |
-| GET có validator khớp, điều kiện cache phù hợp | **304 Not Modified** | Không có body do tái xác nhận, không phải 0 item |
-| Trả một byte range theo HTTP | **206 Partial Content** | Không là mã mặc định cho API pagination |
-| Tạo một collection resource mới qua POST | **201 Created** khi tạo thành công | Không liên quan số member hiện có |
-| Chấp nhận job tìm kiếm/export chạy nền | **202 Accepted** khi phù hợp | Kết quả truy vấn có thể xuất hiện sau đó |
+| Missing or invalid credentials | **401 Unauthorized** | Include suitable auth challenge if applicable |
+| Lacking permission on resource | **403 Forbidden** or concealing **404** | Choose per security policy |
+| Target resource missing | **404 Not Found** | Distinct from existing collection with 0 items |
+| Permanently deleted and API discloses it | **410 Gone** | Not mandatory to replace all 404s with 410 |
+| Wrong query param type, negative page | **400 Bad Request** | Provide actionable validation codes |
+| Conflict creating/updating collection | **409 Conflict** | State conflict, not reading an empty collection |
+| GET matching validator under cache rules | **304 Not Modified** | Empty body from revalidation, not 0 items |
+| Returning HTTP byte range | **206 Partial Content** | Not the default status for API pagination |
+| Creating a new collection resource via POST | **201 Created** on success | Independent of current member count |
+| Accepting background search/export job | **202 Accepted** when appropriate | Query output may appear later |
 
-### 10.2. Không tạo 404 chỉ từ repository trả Optional.empty cho danh sách
+### 10.2. Never emit 404 just because a list repository returned empty
 
-Trong Java, **Optional.empty()** của một truy vấn “tìm một đối tượng” có thể biểu thị tài nguyên không tồn tại. Còn **List.empty()** hoặc **Page.empty()** của truy vấn tập hợp thường là **kết quả thành công rỗng**. Đừng dùng chung một quy tắc “không tìm thấy dữ liệu thì ném NotFoundException” cho cả hai loại truy vấn.
+In Java, **Optional.empty()** from a single-item lookup can signify a missing resource. By contrast, **List.empty()** or **Page.empty()** from a collection query normally means a **successful empty result**. Never apply a blanket "if empty throw NotFoundException" rule across both query types.
 
-Ngược lại, cũng không nên gọi **Collections.emptyList()** để xử lý mọi exception như lỗi database, lỗi timeout hoặc lỗi xác thực: đó là cách **che giấu sự cố thành kết quả rỗng**. Truy vấn không thực thi được là lỗi thật, cần mã 5xx hay status phù hợp khác, logging và monitoring tương ứng.
+Conversely, never return **Collections.emptyList()** when catching database errors, timeouts, or auth failures: that **disguises real outages as empty results**. Failed queries are real errors requiring 5xx or appropriate error codes, logging, and monitoring.
 
-## 11. Triển khai Java/Spring: parent tồn tại, collection rỗng trả 200
+## 11. Java/Spring implementation: existing parent + empty collection returns 200
 
-### 11.1. Hợp đồng REST của ví dụ
+### 11.1. Example REST contract
 
-Thiết kế:
+Design:
 
 ~~~text
 GET /workspaces/{workspaceId}/tasks?status=OPEN&page=0&size=20
 ~~~
 
-Giả định:
+Assumptions:
 
-- Workspace phải tồn tại và người dùng phải được phép xem.
-- **status** là một trong các giá trị enum hợp lệ, không có nghĩa là task phải tồn tại.
-- **page** bắt đầu từ 0; **size** nằm trong đoạn 1–100.
-- Sort cố định theo **createdAt DESC, id DESC** để kết quả có thứ tự ổn định tương đối.
-- Khi query hợp lệ trả 0 item, luôn **200** với schema **TaskCollectionResponse**.
-- Nếu workspace không tồn tại, trả **404**; nếu caller thiếu quyền, trả **403 hoặc 404** theo chính sách đã lựa chọn.
+- Workspace must exist and the caller must have read permission.
+- **status** is a valid enum value; matching tasks are not guaranteed to exist.
+- **page** is 0-based; **size** is in 1–100.
+- Fixed sort by **createdAt DESC, id DESC** for deterministic ordering.
+- Valid queries matching 0 items always return **200** with schema **TaskCollectionResponse**.
+- Missing workspace returns **404**; lacking permission returns **403 or 404** per chosen policy.
 
-### 11.2. Controller và DTO minh họa
+### 11.2. Illustrative Controller and DTOs
 
 ~~~java
 import java.util.List;
@@ -613,8 +613,8 @@ class TaskCollectionController {
                     Sort.Order.desc("id"))
         );
 
-        // Service phải kiểm tra tồn tại + quyền workspace.
-        // Nếu workspace hợp lệ và không có task, trả Page rỗng.
+        // Service must verify workspace existence + permissions.
+        // If workspace is valid and has zero tasks, return empty Page.
         Page<TaskView> result = taskService.findVisibleTasks(
             principal, workspaceId, status, pageable);
 
@@ -632,13 +632,13 @@ class TaskCollectionController {
 }
 ~~~
 
-Ví dụ giả định có **TaskService** thực hiện xác thực, phân quyền và truy vấn repository; imports, cấu hình Spring Security, cơ chế exception mapping và entity/repository thực tế cần được tích hợp vào project. **TaskStatus** là enum và Spring MVC thường trả **400** khi không thể chuyển query parameter hợp lệ; cần kiểm thử error response theo cấu hình thực.
+This example assumes **TaskService** handles authentication, authorization, and repository querying; imports, Spring Security config, exception mapping, and actual entities/repositories must be wired into the project. **TaskStatus** is an enum, so Spring MVC typically returns **400** on conversion failure; test the actual error body under your configuration.
 
-**Điểm quan trọng của code:** Controller **không kiểm tra result.isEmpty() để đổi thành 404 hoặc 204**. Nó luôn trả 200 với **items** và metadata khi service đã xác minh resource hợp lệ và truy vấn hoàn thành.
+**Key code takeaway:** the controller **does not inspect `result.isEmpty()` to turn 200 into 404 or 204**. It always returns 200 with **items** and metadata once the service confirms the resource is valid and the query completes.
 
-### 11.3. Service cần phân biệt tồn tại, quyền và kết quả tìm kiếm
+### 11.3. Service must separate existence, permissions, and search results
 
-Luồng logic:
+Logic flow:
 
 ~~~text
 findVisibleTasks(principal, workspaceId, status, pageable):
@@ -647,7 +647,7 @@ findVisibleTasks(principal, workspaceId, status, pageable):
         throw WorkspaceNotFoundException
 
     authorization.checkCanReadWorkspace(principal, workspace)
-    // Hoặc trả 404 thay 403 nếu contract có chính sách che giấu tồn tại.
+    // Or return 404 instead of 403 if contract conceals existence.
 
     page = taskRepository.findByWorkspaceAndStatusWithinAccessScope(
         workspace, status, pageable
@@ -656,9 +656,9 @@ findVisibleTasks(principal, workspaceId, status, pageable):
     return page.map(toTaskView)
 ~~~
 
-Đây là giả mã. Trong production, thứ tự kiểm tra tồn tại và quyền cần phối hợp để **không làm rò tài nguyên giữa các tenant**. Có thể dùng truy vấn workspace trong phạm vi được phép và trả 404 chung khi không tìm thấy resource nhìn thấy được; điều quan trọng là không coi truy vấn task rỗng đã chứng minh workspace có quyền truy cập.
+This is pseudocode. In production, coordinate existence and permission checks so they **do not leak resources across tenants**. You can query workspaces within the caller's authorized scope and return a single generic 404 when no visible workspace matches; above all, never treat an empty task query as proof the caller had access to the workspace.
 
-### 11.4. Xử lý resource không tồn tại bằng Problem Details
+### 11.4. Handling non-existent resources with Problem Details
 
 ~~~java
 import java.net.URI;
@@ -681,7 +681,7 @@ class CollectionErrorHandler {
         body.setType(URI.create(
             "https://api.example.test/problems/resource-not-found"));
         body.setTitle("Resource not found");
-        body.setDetail("Không tìm thấy tài nguyên được yêu cầu.");
+        body.setDetail("The requested resource was not found.");
         body.setProperty("code", "RESOURCE_NOT_FOUND");
 
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
@@ -690,15 +690,15 @@ class CollectionErrorHandler {
 }
 ~~~
 
-Ví dụ dùng Spring Framework 6+ với **ProblemDetail**. Trong hệ thống thật, handler này có thể bổ sung correlation ID từ request context, nhưng không được trả chi tiết nội bộ không phù hợp với quyền của caller.
+Example uses Spring Framework 6+ **ProblemDetail**. In production, this handler can attach a correlation ID from request context while avoiding internal details outside the caller's scope.
 
-**Tránh bắt mọi Exception rồi trả 404 hoặc items: []**: lỗi DB, timeout downstream, lỗi truy vấn và exception lập trình không trở thành “collection rỗng” chỉ vì controller chưa thể lấy dữ liệu.
+**Never catch generic `Exception` and return 404 or `items: []`**: DB outages, downstream timeouts, query errors, and programming bugs do not turn into "empty collections" just because the controller failed to fetch data.
 
-## 12. OpenAPI: mô tả kiểu dữ liệu nhất quán khi rỗng và có phần tử
+## 12. OpenAPI: describing consistent schemas for empty and non-empty responses
 
-Một API có thể đúng status nhưng gây lỗi SDK nếu schema trả về thay đổi tùy số phần tử. Vì vậy, tài liệu **OpenAPI** cần có một schema collection duy nhất cho response **200**, dùng cả khi **items.length = 0**.
+An API can return the right status code yet still break SDKs if the response schema mutates based on item count. Therefore, **OpenAPI** must define a single collection schema for **200**, used even when **items.length = 0**.
 
-Ví dụ OpenAPI 3.0.3 rút gọn:
+Condensed OpenAPI 3.0.3 example:
 
 ~~~yaml
 openapi: 3.0.3
@@ -708,12 +708,11 @@ info:
 paths:
   /workspaces/{workspaceId}/tasks:
     get:
-      summary: Lấy danh sách task của một workspace
+      summary: List tasks in a workspace
       description: >
-        Nếu workspace tồn tại và người gọi có quyền,
-        kết quả truy vấn không khớp task nào vẫn trả 200
-        với items là mảng rỗng. Workspace không tồn tại
-        hoặc không được phép công bố có thể trả 404.
+        If the workspace exists and the caller is authorized,
+        a query matching zero tasks still returns 200 with items as an empty array.
+        A missing or undisclosed workspace may return 404.
       parameters:
         - in: path
           name: workspaceId
@@ -745,14 +744,14 @@ paths:
       responses:
         "200":
           description: >
-            Truy vấn thành công; items có thể là [].
+            Query succeeded; items may be [].
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/TaskCollection"
               examples:
                 empty:
-                  summary: Workspace có thật nhưng chưa có task
+                  summary: Valid workspace with zero tasks
                   value:
                     items: []
                     page:
@@ -762,17 +761,17 @@ paths:
                       totalPages: 0
                       hasNext: false
         "400":
-          description: Tham số query không hợp lệ
+          description: Invalid query parameters
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
         "401":
-          description: Chưa xác thực
+          description: Unauthenticated
         "403":
-          description: Không có quyền truy cập
+          description: Access denied
         "404":
-          description: Workspace hoặc tài nguyên đích không tồn tại
+          description: Workspace or target resource not found
           content:
             application/problem+json:
               schema:
@@ -836,48 +835,48 @@ components:
       required: [type, title, status]
 ~~~
 
-Mẫu trên tập trung vào ngữ nghĩa **200/400/404** và collection schema. Khi triển khai thực tế, cần bổ sung **security schemes**, chính sách 403 so với 404, ví dụ non-empty, response headers, cache controls, correlation ID và các lỗi 5xx/429 nếu contract quy định.
+This sample focuses on **200/400/404** semantics and the collection schema. Production specs should add **security schemes**, 403 vs. 404 policy, non-empty examples, response headers, cache controls, correlation IDs, and 5xx/429 errors if defined.
 
-### 12.1. Có nên khai báo response 204 cho GET collection?
+### 12.1. Should you declare a 204 response for GET collections?
 
-Nếu API **luôn** trả 200 với collection representation khi GET thành công, không cần thêm 204 chỉ vì “sau này có thể rỗng”. Việc liệt kê 204 có thể khiến SDK sinh kiểu dữ liệu tùy chọn hoặc nhánh null không cần thiết.
+If an API **always** returns 200 with a collection representation on successful GETs, avoid listing 204 "just in case it's empty". Declaring 204 can make generated SDKs produce nullable or optional return types unnecessarily.
 
-Nếu API quyết định có cả **200 và 204**, phải mô tả rõ:
+If an API explicitly decides to emit **both 200 and 204**, document clearly:
 
-- **Điều kiện** nào trả 204 và vì sao **không có representation**.
-- Client **không được parse JSON body** của 204.
-- Cách client nhận metadata, thông tin phân trang và trạng thái empty khi body không có.
-- Các test bảo đảm không trả nhầm **Content-Length** cho một body không tồn tại.
+- **Which condition** triggers 204 and why **no representation** is returned.
+- That clients **must not parse a JSON body** on 204.
+- How clients obtain metadata, pagination info, and empty status without a body.
+- Tests verifying **Content-Length** is never set for a non-existent body.
 
-Trong một API mới, ưu tiên hợp đồng đơn giản, nhất quán và dễ sinh client SDK; phần lớn các collection query được hưởng lợi từ **200 với []**.
+For new APIs, prefer a simple, uniform, SDK-friendly contract; most collection queries benefit from **200 with []**.
 
-## 13. Kiểm thử: xác minh resource tồn tại trước khi đếm kết quả
+## 13. Testing: verifying resource existence before counting results
 
-### 13.1. Ma trận test cho collection API
+### 13.1. Test matrix for collection APIs
 
-| Trường hợp | Tiền điều kiện | Kết quả cần xác minh |
+| Case | Precondition | Outcome to verify |
 |---|---|---|
-| Collection cơ bản rỗng | /orders hợp lệ; không có đơn | **200**, items: [], metadata thống nhất |
-| Collection có phần tử | Có 3 đơn người dùng được phép xem | **200**, đúng 3 items và schema giống trường hợp rỗng |
-| Filter hợp lệ không khớp | Có đơn nhưng không đơn nào status=SHIPPED | **200**, items: [], totalItems trong phạm vi filter bằng 0 |
-| Filter sai enum | status=INVALID | **400**, body lỗi có code; không biến thành 404 |
-| Page vượt cuối | Truy vấn hợp lệ; page lớn hơn cuối theo contract | **200**, items: [], hasNext=false, không tự dùng 416 |
-| Page âm | page=-1 | **400** và không thực hiện truy vấn không hợp lệ |
-| Size quá lớn | size=9999 khi max=100 | **400** hoặc chính sách giới hạn rõ, không gây quá tải |
-| Workspace có thật, task rỗng | Workspace w-1 tồn tại và caller có quyền | **200**, items: [] |
-| Workspace không tồn tại | w-999 không có resource | **404** nếu contract yêu cầu parent |
-| Caller không được phép | Caller không có quyền trên w-2 | **403** hoặc **404** che giấu theo policy |
-| Không xác thực | Không có token/credential hợp lệ | **401** theo cấu hình auth |
-| DB hoặc search timeout | Dependency bị lỗi | **5xx phù hợp**, không trả items: [] |
-| Xóa item cuối cùng | Collection vẫn còn, số task về 0 | **200**, items: [] khi GET lại |
-| Cập nhật dữ liệu sau cache | Trước đó GET rỗng, sau đó tạo item | Cache/revalidation không trả dữ liệu cũ ngoài chính sách |
-| Dữ liệu của tenant khác | DB có record tenant B, caller tenant A | Không lộ item, totalCount/facets/cursor của B |
-| GET với If-None-Match | Representation không đổi | **304** khi điều kiện phù hợp, không body |
-| HEAD collection | URI hợp lệ, có/không có phần tử | HEAD đúng metadata/status, không response body |
+| Empty base collection | `/orders` valid; zero orders | **200**, `items: []`, consistent metadata |
+| Non-empty collection | 3 authorized orders exist | **200**, exact 3 items and identical schema as empty case |
+| Valid filter with no matches | Orders exist, none with `status=SHIPPED` | **200**, `items: []`, scoped `totalItems` is 0 |
+| Invalid enum filter | `status=INVALID` | **400**, error body with code; never turns into 404 |
+| Page past end | Valid query; page exceeds last page per contract | **200**, `items: []`, `hasNext=false`, never emits 416 |
+| Negative page | `page=-1` | **400**, executes no invalid query |
+| Oversized size | `size=9999` when max=100 | **400** or explicit clamping policy, no overload |
+| Existing workspace, zero tasks | Workspace w-1 exists and caller has access | **200**, `items: []` |
+| Missing workspace | w-999 has no resource | **404** if contract requires parent |
+| Unauthorized caller | Caller lacks permission on w-2 | **403** or concealing **404** per policy |
+| Unauthenticated | No valid token/credentials | **401** per auth config |
+| DB or search timeout | Dependency fails | **Appropriate 5xx**, never returns `items: []` |
+| Delete final item | Collection remains, task count drops to 0 | **200**, `items: []` on subsequent GET |
+| Data updated after cache | Earlier GET was empty, then item created | Cache/revalidation never serves stale data outside policy |
+| Other tenant's data | DB holds Tenant B records, caller is Tenant A | Leaks zero items, totalCount/facets/cursors of B |
+| GET with `If-None-Match` | Representation unchanged | **304** when preconditions pass, no body |
+| HEAD collection | Valid URI, empty or populated | HEAD returns accurate headers/status, no response body |
 
-### 13.2. MockMvc: workspace rỗng nhưng hợp lệ
+### 13.2. MockMvc: valid empty workspace
 
-Ví dụ dưới đây giả định có **TaskCollectionController** và fixture **w-1** tồn tại, caller được xác thực:
+This example assumes `TaskCollectionController`, an existing fixture `w-1`, and an authenticated caller:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -885,7 +884,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.hamcrest.Matchers.hasSize;
 
-// Workspace hợp lệ, không có task:
+// Valid workspace, zero tasks:
 mockMvc.perform(get("/workspaces/{id}/tasks", workspaceId)
         .param("status", "OPEN")
         .param("page", "0")
@@ -896,36 +895,36 @@ mockMvc.perform(get("/workspaces/{id}/tasks", workspaceId)
     .andExpect(jsonPath("$.page.hasNext").value(false));
 ~~~
 
-Ví dụ không tạo workspace hay cấu hình security; đó là trách nhiệm của test fixture. Phép kiểm tra này chứng minh **không dùng 404/204 cho danh sách rỗng**. Cần thêm kiểm thử trên response khi có dữ liệu để đảm bảo cùng schema, không thay trường **items** thành **null**.
+The snippet neither creates the workspace nor wires security; test fixtures handle that. This check proves **404/204 is not used for empty lists**. Pair it with non-empty response tests to verify the schema stays identical and `items` never becomes `null`.
 
-### 13.3. MockMvc: parent không tồn tại
+### 13.3. MockMvc: missing parent
 
 ~~~java
-// Workspace không có trong kho dữ liệu hoặc bị ẩn theo policy:
+// Workspace absent from data store or hidden per policy:
 mockMvc.perform(get("/workspaces/{id}/tasks", missingWorkspaceId))
     .andExpect(status().isNotFound())
     .andExpect(jsonPath("$.status").value(404))
     .andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
 ~~~
 
-Với endpoint có bảo mật, các request test phải có principal/roles đúng; nếu chưa xác thực thì **401** có thể xảy ra trước 404. Trong production, nên có kiểm thử **không rò tồn tại của workspace giữa các tenant** khi API chọn chính sách 404 che giấu.
+On secured endpoints, supply valid principals/roles in tests; otherwise **401** fires before 404. In production suites, add tests confirming **workspace existence never leaks across tenants** when 404 concealment is used.
 
-### 13.4. Kiểm thử repository riêng với kiểm thử API
+### 13.4. Testing repositories separately from APIs
 
-Ở tầng repository, xác minh:
+At the repository layer, verify:
 
-1. Query có filter đúng và chỉ lấy record trong phạm vi quyền.
-2. Count cho metadata được tính trên **cùng filter và authorization**.
-3. Sort có tie-breaker rõ ràng.
-4. Khi một query trả 0 hàng, repository trả Page/List rỗng hợp lệ, không phát sinh exception.
+1. Queries filter properly and stay strictly within authorized scope.
+2. Metadata counts use **identical filters and authorization**.
+3. Sorting includes a clear tie-breaker.
+4. Queries matching 0 rows return valid empty `Page`/`List` objects without throwing exceptions.
 
-Ở tầng service/API, xác minh **quyền và tồn tại của parent** trước/đúng ngữ cảnh truy vấn, status HTTP, JSON schema và mapping lỗi. Nếu chỉ kiểm thử repository trả empty, chưa chứng minh endpoint phân biệt được **workspace không tồn tại** với **workspace có thật nhưng chưa có task**.
+At the service/API layer, verify **parent existence and permissions** in the query context, HTTP status codes, JSON schemas, and error mappings. Testing only that a repository returns empty does not prove the endpoint distinguishes **non-existent workspace** from **existing workspace with zero tasks**.
 
-## 14. Case study: REST API quản lý công việc theo tenant
+## 14. Case study: multi-tenant task management REST API
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Giả sử nền tảng **TaskHub** phục vụ hai doanh nghiệp **North** và **South**. Mỗi tenant có workspace, mỗi workspace có nhiều task. Nền tảng hỗ trợ:
+Suppose **TaskHub** serves two enterprises, **North** and **South**. Each tenant owns workspaces, and each workspace holds tasks. Supported endpoints:
 
 ~~~text
 GET /workspaces/{workspaceId}
@@ -933,29 +932,29 @@ GET /workspaces/{workspaceId}/tasks?status=OPEN&page=0&size=20
 GET /tasks/{taskId}
 ~~~
 
-Quy ước API:
+API conventions:
 
-- Workspace ID là UUID do server phát hành.
-- Caller phải được xác thực và có quyền trên workspace.
-- Task có thể có trạng thái **OPEN, IN_PROGRESS, DONE**.
-- Collection endpoint luôn trả object với **items và page** khi thành công.
-- Workspace không tồn tại hoặc bị che giấu theo tenant policy trả 404.
-- Page vượt cuối nhưng vẫn hợp lệ trả 200 với mảng rỗng.
+- Workspace IDs are server-issued UUIDs.
+- Callers must authenticate and hold workspace permission.
+- Tasks have statuses **OPEN, IN_PROGRESS, DONE**.
+- Collection endpoints always return an object with **items and page** on success.
+- Missing or tenant-concealed workspaces return 404.
+- Valid pages past the end return 200 with an empty array.
 
-### 14.2. Bốn truy vấn, bốn ý nghĩa
+### 14.2. Four queries, four meanings
 
-| Truy vấn | Dữ liệu thực | Phản hồi theo contract |
+| Query | Actual state | Contract response |
 |---|---|---|
-| North GET tasks của w-N-1 | Workspace North tồn tại nhưng chưa có task | **200**, items: [], totalItems: 0 |
-| North GET tasks của w-N-2?status=DONE | Workspace có task nhưng không task nào DONE | **200**, items: [], totalItems: 0 |
-| North GET tasks của w-unknown | Workspace không tồn tại | **404** với Problem Details |
-| North GET tasks của w-S-1 | Workspace thuộc South, North không có quyền | **404** che giấu hoặc **403**, theo policy |
+| North GET tasks of w-N-1 | North workspace exists with zero tasks | **200**, `items: []`, `totalItems: 0` |
+| North GET tasks of w-N-2?status=DONE | Workspace has tasks, none DONE | **200**, `items: []`, `totalItems: 0` |
+| North GET tasks of w-unknown | Workspace does not exist | **404** with Problem Details |
+| North GET tasks of w-S-1 | Workspace belongs to South; North unauthorized | Concealing **404** or **403**, per policy |
 
-Nếu cả bốn trường hợp được ánh xạ thành **404**, dashboard theo dõi 404 sẽ bị tràn bởi thao tác lọc bình thường. Nếu cả bốn đều trả **200 với []**, hệ thống sẽ che giấu đường dẫn sai và lỗi phân quyền.
+If all four returned **404**, 404 error dashboards would flood with normal filter queries. If all four returned **200 with []**, broken routes and permission failures would go undetected.
 
-### 14.3. Lỗi phát sinh từ thiết kế ban đầu
+### 14.3. Bug from initial design
 
-Đội phát triển triển khai:
+The team originally wrote:
 
 ~~~java
 List<Task> tasks = taskRepository.findAllByWorkspaceId(workspaceId);
@@ -964,30 +963,30 @@ if (tasks.isEmpty()) {
 }
 ~~~
 
-Đoạn code này **không phân biệt**:
+This code **failed to distinguish**:
 
-- Workspace chưa có task.
-- Workspace không tồn tại.
-- Workspace có task nhưng caller không có quyền xem item nào.
-- Filter có giá trị hợp lệ nhưng không khớp.
+- Workspace with zero tasks.
+- Non-existent workspace.
+- Workspace containing tasks the caller cannot view.
+- Valid filter matching zero tasks.
 
-Hệ quả là frontend hiện thông báo “Workspace không tồn tại” cho người vừa tạo workspace mới, các bài test không ổn định và thống kê 404 sai lệch.
+As a result, the frontend showed "Workspace not found" to users who had just created a fresh workspace, tests flaked, and 404 metrics were distorted.
 
-### 14.4. Điều chỉnh thiết kế
+### 14.4. Fixing the design
 
-Đội TaskHub sửa theo ba trách nhiệm:
+The TaskHub team separated three responsibilities:
 
-1. **Workspace lookup/authorization:** xác định workspace được phép truy cập theo tenant, trả lỗi đúng hợp đồng nếu không có.
-2. **Collection query:** áp filter, sort, pagination trong phạm vi quyền, trả Page/List có thể rỗng.
-3. **HTTP response mapping:** khi bước 1 thành công và bước 2 hoàn thành, trả **200** với cùng schema. Chỉ ánh xạ exception có ý nghĩa tài nguyên/điều kiện/bảo mật sang 4xx; lỗi dependency không bị biến thành kết quả rỗng.
+1. **Workspace lookup/authorization:** resolve the accessible workspace within tenant scope, throwing the contracted error if absent.
+2. **Collection query:** apply filters, sort, and pagination inside authorized scope, returning a potentially empty `Page`/`List`.
+3. **HTTP response mapping:** once step 1 succeeds and step 2 completes, return **200** with the uniform schema. Map only resource/validation/security exceptions to 4xx; never disguise dependency outages as empty lists.
 
-Đội còn bổ sung test **workspace tồn tại nhưng task rỗng** và **workspace không tồn tại** để ngăn lỗi tái xuất hiện. Sau khi triển khai, nhóm kiểm tra tỷ lệ 200 rỗng, 404 thật, các trường hợp không đủ quyền và độ trễ/count query để xác nhận hành vi hợp đồng.
+They added regression tests for **existing workspace with zero tasks** and **non-existent workspace**. Post-deploy, they tracked empty-200 rates, genuine 404 rates, permission denials, and query/count latencies to verify contract behavior.
 
-## 15. Bài thực hành: thiết kế API collection đúng ngữ nghĩa
+## 15. Practice exercise: designing semantically accurate collection APIs
 
-### 15.1. Đề bài
+### 15.1. Prompt
 
-Một nền tảng học tập cung cấp:
+A learning platform exposes:
 
 ~~~text
 GET /courses
@@ -996,57 +995,57 @@ GET /courses/{courseId}/lessons?published=true&page=0&size=10
 GET /users/{userId}/enrollments
 ~~~
 
-Yêu cầu giả định:
+Assumed requirements:
 
-- **/courses** là resource collection luôn truy vấn được bởi người dùng công khai.
-- Một khóa học mới được tạo có thể **chưa có lesson nào**.
-- Lesson nháp không hiển thị với người dùng bình thường.
-- **/courses/{courseId}/lessons** yêu cầu course tồn tại.
-- Enrollment chỉ được xem bởi chính user đó hoặc admin; chính sách có thể che giấu sự tồn tại của user.
-- Page và size có giới hạn công bố; page hợp lệ vượt cuối trả mảng rỗng.
+- **/courses** is a collection resource always queryable by public users.
+- Newly created courses may **have zero lessons yet**.
+- Draft lessons are hidden from regular users.
+- **/courses/{courseId}/lessons** requires the course to exist.
+- Enrollments are viewable only by that user or an admin; policies may conceal user existence.
+- `page` and `size` have published limits; valid pages past the end return an empty array.
 
-Hãy trả lời:
+Answer:
 
-1. GET /courses khi chưa có course nên trả mã và body gì?
-2. GET /courses/c-1/lessons khi c-1 tồn tại nhưng chưa có lesson thì sao?
-3. GET /courses/c-1/lessons?published=true khi tất cả lesson đều ở trạng thái nháp thì sao?
-4. GET /courses/c-999/lessons khi course c-999 không tồn tại thì sao?
-5. GET /users/u-2/enrollments khi caller là u-1 không có quyền thì sao?
-6. GET /courses/c-1/lessons?page=1000 khi course c-1 có hai trang thì sao?
-7. GET /courses/c-1/lessons?page=-1 thì sao?
-8. Hãy viết schema JSON thống nhất cho collection có 0 và 2 phần tử.
-9. Nếu collection rỗng được cache, cần chú ý gì khi lesson đầu tiên được xuất bản?
-10. Viết hai test phân biệt **resource cha không tồn tại** với **resource cha tồn tại nhưng collection rỗng**.
+1. What status and body should `GET /courses` return when no courses exist?
+2. What about `GET /courses/c-1/lessons` when `c-1` exists with zero lessons?
+3. What about `GET /courses/c-1/lessons?published=true` when all lessons are drafts?
+4. What about `GET /courses/c-999/lessons` when course `c-999` does not exist?
+5. What about `GET /users/u-2/enrollments` when caller is `u-1` without permission?
+6. What about `GET /courses/c-1/lessons?page=1000` when `c-1` has two pages?
+7. What about `GET /courses/c-1/lessons?page=-1`?
+8. Write a unified JSON schema covering collections with 0 and 2 items.
+9. If an empty collection is cached, what must happen when the first lesson is published?
+10. Write two tests distinguishing **missing parent resource** from **existing parent resource with empty collection**.
 
-### 15.2. Gợi ý đáp án
+### 15.2. Suggested answers
 
-| Câu | Lời giải hợp lý |
+| Question | Reasonable solution |
 |---|---|
-| 1 | **200** với **[]** hoặc envelope **items: []** theo contract |
-| 2 | **200** với collection rỗng vì course hợp lệ |
-| 3 | **200** với collection rỗng vì filter hợp lệ nhưng không khớp lesson hiển thị |
-| 4 | **404** vì parent course không tồn tại theo contract |
-| 5 | **403** hoặc **404** che giấu theo policy; không dùng 200 rỗng chỉ để bỏ qua authorization |
-| 6 | **200** với items: [] và hasNext=false theo quy ước đã đưa |
-| 7 | **400** do page âm không hợp lệ |
-| 8 | Cùng kiểu items array và metadata trong cả hai trường hợp; không dùng null hay thay schema |
-| 9 | Cache cần hết hạn/tái xác nhận/invalidation; ETag cho đúng biểu diễn khi dữ liệu thay đổi |
-| 10 | Test một course hợp lệ chưa có lesson trả 200 [], một course không tồn tại trả 404 Problem Details |
+| 1 | **200** with **[]** or envelope **items: []** per contract |
+| 2 | **200** with empty collection because the course is valid |
+| 3 | **200** with empty collection because the filter is valid yet matches zero visible lessons |
+| 4 | **404** because the parent course does not exist per contract |
+| 5 | **403** or concealing **404** per policy; never return empty 200 to skip authorization |
+| 6 | **200** with `items: []` and `hasNext=false` per stated convention |
+| 7 | **400** because negative `page` is invalid |
+| 8 | Identical `items` array type and metadata in both cases; never use `null` or alter schemas |
+| 9 | Cache must expire/revalidate/invalidate; ETag must reflect updated representation |
+| 10 | Test valid empty course returns 200 `[]`; non-existent course returns 404 Problem Details |
 
-### 15.3. Thử thách nâng cao
+### 15.3. Advanced challenge
 
-Giả sử lesson được thêm đồng thời trong lúc client phân trang. Hãy đề xuất một chiến lược **sort ổn định và cursor pagination** để giảm lặp/bỏ sót, và giải thích tại sao **items: [] ở một trang cuối** không chứng minh dữ liệu toàn collection bằng 0. Nếu API phải cho phép tải ra toàn bộ lesson theo một snapshot nhất quán, đề xuất một quy trình **export job** tách khỏi GET phân trang thông thường.
+Suppose lessons are inserted concurrently while clients paginate. Propose a **deterministic sort and cursor pagination** strategy to limit duplicates/skips, and explain why **items: [] on a final page** does not prove the whole collection count is 0. If the API must support exporting all lessons in a consistent snapshot, design an **export job** flow separate from ordinary paginated GETs.
 
-## 16. Góc nhìn client: “rỗng”, “lỗi” và “đang tải” là ba trạng thái khác nhau
+## 16. Client perspective: "empty", "error", and "loading" are three distinct states
 
-Một UI danh sách thường cần tối thiểu những trạng thái:
+A list UI needs at least these states:
 
-- **Loading:** request chưa hoàn tất.
-- **Success với dữ liệu:** response thành công và có items.
-- **Success rỗng:** response thành công, items.length = 0; có thể hiển thị “Chưa có dữ liệu” hoặc “Không tìm thấy kết quả với bộ lọc hiện tại”.
-- **Error:** response 4xx/5xx, network timeout hoặc không thể giải mã response theo hợp đồng.
+- **Loading:** request in flight.
+- **Success with data:** request succeeded and `items` is non-empty.
+- **Success empty:** request succeeded, `items.length = 0`; show "No data yet" or "No results match current filters".
+- **Error:** 4xx/5xx response, network timeout, or contract schema mismatch.
 
-Ví dụ client TypeScript với response envelope:
+TypeScript client example with envelope response:
 
 ~~~typescript
 type Task = {
@@ -1077,82 +1076,82 @@ async function loadTasks(
   );
 
   if (!response.ok) {
-    // Đọc Problem Details theo Content-Type nếu có;
-    // phân biệt 404, 403, 400 và lỗi server/network.
-    throw new Error("Không tải được danh sách task");
+    // Inspect Problem Details by Content-Type if present;
+    // distinguish 404, 403, 400, and server/network errors.
+    throw new Error("Failed to load task list");
   }
 
-  // Hợp đồng quy định mọi GET thành công đều trả 200 + JSON.
+  // Contract specifies every successful GET returns 200 + JSON.
   return (await response.json()) as TaskCollection;
 }
 
 const result = await loadTasks("w-123");
 if (result.items.length === 0) {
-  // Trạng thái rỗng hợp lệ, không phải exception.
+  // Valid empty state, not an exception.
 }
 ~~~
 
-Đoạn code là minh họa, chưa có xác thực, timeout, xử lý Problem Details chi tiết và kiểm tra schema ở runtime. Với API chọn trả **204**, client phải có nhánh xử lý body trống trước khi gọi **response.json()**; điều này cho thấy tại sao 200 với schema nhất quán có lợi cho SDK.
+This snippet is illustrative, omitting authentication, timeouts, detailed Problem Details parsing, and runtime schema validation. For APIs returning **204**, clients must check for an empty body before calling **response.json()**—showing why 200 with a consistent schema simplifies SDKs.
 
-### 16.1. Thông điệp giao diện cần phân biệt bối cảnh
+### 16.1. UI messaging should reflect context
 
-- **Không có item nào:** “Workspace này chưa có công việc. Hãy tạo công việc đầu tiên.”
-- **Có filter nhưng không khớp:** “Không tìm thấy công việc phù hợp. Thử thay đổi bộ lọc.”
-- **Trang vượt cuối:** “Không còn kết quả ở trang này.” Có thể quay về trang trước hoặc điều chỉnh cursor.
-- **404 workspace:** “Workspace không còn khả dụng hoặc không tồn tại.”
-- **403 hoặc 404 che giấu:** dùng thông điệp không làm lộ thông tin bị hạn chế theo chính sách.
-- **Lỗi hệ thống:** “Không tải được dữ liệu. Thử lại theo hướng dẫn.” Không hiển thị như collection rỗng.
+- **Zero items:** "This workspace has no tasks yet. Create your first task."
+- **Filter with no matches:** "No matching tasks found. Try adjusting your filters."
+- **Page past end:** "No more results on this page." Offer navigating back or resetting cursor.
+- **404 workspace:** "Workspace is unavailable or does not exist."
+- **403 or concealing 404:** display policy-compliant messages without leaking restricted existence.
+- **System error:** "Unable to load data. Please try again." Never display as an empty collection.
 
-**Không dùng mảng rỗng làm trạng thái chung cho mọi lỗi tải dữ liệu.** Nếu client bắt lỗi mạng rồi trả **[]** như thể request thành công, người dùng có thể tưởng dữ liệu đã bị xóa, còn đội kỹ thuật mất tín hiệu về lỗi thật.
+**Never use an empty array as a catch-all fallback for load errors.** Catching network errors and returning **[]** as if the call succeeded tricks users into thinking data was deleted and blinds engineering to real outages.
 
-## 17. Các phản mẫu và cách sửa
+## 17. Anti-patterns and fixes
 
-| Phản mẫu | Hệ quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| Không tìm được hàng nào thì luôn ném NotFoundException | Bộ lọc bình thường thành 404 | Phân biệt lookup tài nguyên với query tập hợp |
-| Dùng 204 mặc định cho GET danh sách rỗng | Client không nhận được [] và metadata | Ưu tiên 200 với representation nhất quán |
-| Trả 200 với [] cho workspace không tồn tại | Che giấu lỗi URI và ngữ nghĩa parent | Kiểm tra tài nguyên cha theo contract |
-| Trả 200 với [] khi không có quyền | Nhầm quyền với không có dữ liệu, khó audit | Trả 403/404 che giấu theo security policy |
-| Không kiểm tra query parameter | Filter sai âm thầm thành kết quả rỗng | Validation và thông báo lỗi có cấu trúc |
-| Trả 404 khi page vượt cuối | Xem page như resource riêng dù contract không quy định | Thống nhất quy tắc pagination và dùng 200 [] khi phù hợp |
-| Dùng 206 cho mọi trang JSON | Nhầm HTTP Range với pagination | Dùng 200 cho trang bình thường |
-| Trả **null** cho items khi không có phần tử | Client phải xử lý nhiều kiểu | Luôn trả array, có thể là [] |
-| Trả items [] nhưng totalItems lấy từ dữ liệu toàn tenant | Rò dữ liệu và metadata không nhất quán | Tính metadata trong cùng filter và phạm vi quyền |
-| Cache mãi phản hồi rỗng | Item mới không xuất hiện | TTL/revalidation/ETag hoặc invalidation phù hợp |
-| Nuốt exception database và trả [] | Sự cố 5xx biến thành “không có dữ liệu” | Giữ phân loại lỗi, observability và retry phù hợp |
-| Không có sort ổn định giữa các trang | Item trùng hoặc bị bỏ sót | Thêm tie-breaker và cân nhắc cursor/snapshot |
+| Throwing `NotFoundException` whenever zero rows return | Normal filters turn into 404s | Separate resource lookups from collection queries |
+| Returning 204 by default for empty GET lists | Clients miss `[]` and metadata | Prefer 200 with a uniform representation |
+| Returning 200 `[]` for non-existent workspaces | Masks bad URIs and parent semantics | Validate parent existence per contract |
+| Returning 200 `[]` on permission failure | Conflates access denial with empty data, hurts auditing | Return 403/concealing 404 per security policy |
+| Leaving query parameters unvalidated | Bad filters silently become empty results | Validate and return structured errors |
+| Returning 404 when page passes end | Treats page numbers as standalone resources against contract | Standardize pagination rules and use 200 `[]` where suited |
+| Returning 206 for normal JSON pages | Conflates HTTP Range with pagination | Use 200 for ordinary pages |
+| Returning `null` for `items` when empty | Forces clients to handle multiple types | Always return an array, possibly `[]` |
+| Returning `items: []` with tenant-wide `totalItems` | Leaks data and yields inconsistent metadata | Compute metadata under identical filters and scope |
+| Caching empty responses indefinitely | Newly created items stay invisible | Use proper TTL/revalidation/ETags or invalidation |
+| Swallowing DB exceptions and returning `[]` | 5xx outages look like "no data" | Preserve error classification, observability, and retries |
+| Paginating without stable sort | Duplicate or skipped items across pages | Add tie-breakers and consider cursors/snapshots |
 
-### 17.1. Một quy tắc đơn giản nhưng không được áp dụng máy móc
+### 17.1. A simple rule you should not apply blindly
 
-“**GET collection rỗng → 200 []**” là quy tắc thực hành tốt **sau khi đã xác minh collection target tồn tại và request hợp lệ**. Nó không bỏ qua xác thực, phân quyền, vòng đời parent resource, điều kiện HTTP hay lỗi hệ thống.
+"**Empty GET collection → 200 []**" is a strong best practice **only after verifying the target collection exists and the request is valid**. It never bypasses authentication, authorization, parent lifecycles, HTTP preconditions, or backend errors.
 
-## 18. Checklist thiết kế và kiểm thử
+## 18. Design and testing checklist
 
-- [ ] Collection URI và member URI được phân biệt rõ trong tài liệu.
-- [ ] Biết collection có thể rỗng mà vẫn tồn tại; không suy từ số hàng DB rằng URI không tồn tại.
-- [ ] Xác định rõ ngữ nghĩa parent và named collection; trường hợp parent vắng mặt có status theo hợp đồng.
-- [ ] GET collection hợp lệ không có kết quả trả **200 với []/items: []** và metadata thống nhất.
-- [ ] Nếu hỗ trợ 204 cho GET, có lý do và hợp đồng riêng; không đưa JSON body vào 204.
-- [ ] 404 chỉ dùng khi target resource không tồn tại hoặc API không công bố sự tồn tại.
-- [ ] 401, 403 và 404 che giấu được quyết định theo chính sách bảo mật; không rò dữ liệu tenant.
-- [ ] Filter, sort, page, size, cursor được validate; filter hợp lệ không khớp không trở thành 404.
-- [ ] Trang rỗng và toàn bộ collection rỗng được phân biệt bằng metadata/cursor khi cần.
-- [ ] Pagination có sort ổn định, định nghĩa số trang và giới hạn kích thước rõ ràng.
-- [ ] totalItems, facets và nextCursor chỉ phản ánh dữ liệu trong phạm vi quyền.
-- [ ] Cache/ETag/304 được áp dụng theo URI, filter, page, quyền và chính sách độ mới.
-- [ ] OpenAPI khai báo một schema collection 200 nhất quán cho dữ liệu rỗng/có phần tử.
-- [ ] 404/400 trả Problem Details an toàn, mã lỗi rõ và có correlation ID nếu contract hỗ trợ.
-- [ ] Client hiển thị riêng trạng thái empty, error và loading; không nuốt lỗi network thành [].
-- [ ] Test parent tồn tại/không tồn tại, filter rỗng, page vượt cuối, query invalid, authorization, cache và dependency failure.
+- [ ] Collection URIs and member URIs are clearly distinguished in docs.
+- [ ] Recognized that collections can be empty and still exist; never infer missing URIs from DB row counts alone.
+- [ ] Defined parent and named-collection semantics; missing parents return contracted status codes.
+- [ ] Valid empty GET collections return **200 with [] / `items: []`** and uniform metadata.
+- [ ] If 204 is used on GET, a documented contract justifies it and guarantees zero JSON body.
+- [ ] 404 is used only when the target resource does not exist or its existence is concealed.
+- [ ] 401, 403, and concealing 404 follow security policy with zero cross-tenant leaks.
+- [ ] Filters, sorts, pages, sizes, and cursors are validated; valid unmatched filters never become 404.
+- [ ] Empty pages and empty collections are distinguishable via metadata/cursors where needed.
+- [ ] Pagination specifies deterministic sort, indexing convention, and size bounds.
+- [ ] `totalItems`, facets, and `nextCursor` reflect authorized data only.
+- [ ] Cache/ETag/304 rules account for URI, filter, page, permissions, and freshness.
+- [ ] OpenAPI defines one consistent 200 collection schema for both empty and populated states.
+- [ ] 404/400 return safe Problem Details with clear codes and correlation IDs if supported.
+- [ ] Clients render empty, error, and loading states separately; never swallow network errors into `[]`.
+- [ ] Tested existing vs. missing parents, unmatched filters, past-end pages, invalid queries, authorization, caching, and dependency outages.
 
-## 19. Ghi nhớ và tài liệu tham khảo
+## 19. Takeaways and references
 
-**Tập hợp rỗng** nói về **nội dung của một kết quả truy vấn hợp lệ**; **tài nguyên tập hợp không tồn tại** nói về **URI đích và vòng đời của resource**. Với GET collection có thật, caller có quyền, filter/page hợp lệ và số phần tử bằng 0, **200 OK với [] hoặc envelope items: []** là phản hồi nhất quán, dễ sử dụng. **204 No Content** chỉ nói không có nội dung response và làm mất khả năng trả biểu diễn collection; **404 Not Found** dành cho tài nguyên đích không có representation hiện tại hoặc không được công bố. Phân biệt hai câu hỏi **“target resource có hợp lệ không?”** và **“result có bao nhiêu item?”** giúp API REST rõ hợp đồng, an toàn hơn và dễ kiểm thử.
+**Empty collections** describe **the content of a valid query result**; **non-existent collection resources** describe **target URIs and resource lifecycles**. For a valid GET collection where the caller is authorized, filters/pages are valid, and zero items match, **200 OK with [] or an `items: []` envelope** is consistent and client-friendly. **204 No Content** signals no response content and forfeits collection metadata; **404 Not Found** is reserved for missing or undisclosed target resources. Separating **"Is the target resource valid?"** from **"How many items matched?"** makes REST APIs clearer, safer, and easier to test.
 
-Tài liệu tham khảo:
+References:
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa GET, HEAD và các mã **200, 204, 304, 403, 404, 410, 416**.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): lưu trữ, tái xác nhận và kiểm soát cache của HTTP representation.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): cấu trúc response lỗi **application/problem+json**.
-- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html): khai báo response, schema collection, tham số query và error response.
-- [Spring Data — Paging and Sorting](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html): nguyên tắc truy vấn repository, phân trang và sắp xếp.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): GET, HEAD semantics and codes **200, 204, 304, 403, 404, 410, 416**.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): storage, revalidation, and cache control for HTTP representations.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): **application/problem+json** error response format.
+- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html): declaring responses, collection schemas, query parameters, and error responses.
+- [Spring Data — Paging and Sorting](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html): repository querying, pagination, and sorting fundamentals.

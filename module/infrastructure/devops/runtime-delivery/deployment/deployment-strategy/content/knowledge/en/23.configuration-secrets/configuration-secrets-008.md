@@ -1,56 +1,56 @@
-# Quay lui cấu hình có kiểm soát mà không khôi phục bí mật đã bị thu hồi
+# Controlled Configuration Rollback Without Restoring Revoked Secrets
 
-> **Chương: Cấu hình và bí mật.** Trong module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này tập trung vào một ranh giới bảo mật quan trọng: **có thể quay lại revision cấu hình cũ, nhưng không được vô tình kích hoạt lại credential đã bị thu hồi hoặc nghi bị lộ**.
+> **Chapter: Configuration and Secrets.** In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; and practice traffic shifting, health checks, release observability, data compatibility assurance, and rollback on Kubernetes or cloud platforms. This lesson focuses on a critical security boundary: **you can revert to an old configuration revision, but you must never accidentally reactivate a revoked or suspected compromised credential**.
 
-## 1. Vì sao rollback cấu hình có thể tạo ra sự cố bảo mật?
+## 1. Why can a configuration rollback create a security incident?
 
-Một release thường thay đổi đồng thời artifact, runtime configuration và secret reference. Khi bản mới gặp lỗi, nhóm vận hành có thể muốn khôi phục cấu hình trước đó để đưa dịch vụ về trạng thái ổn định. Tuy nhiên, secret có vòng đời riêng: credential có thể đã được rotate, hết hạn, thu hồi hoặc vô hiệu hóa vì nghi ngờ bị lộ.
+A release often changes the artifact, runtime configuration, and secret references at the same time. When the new version fails, operations may want to restore the previous configuration to return the service to a stable state. However, secrets have their own lifecycle: credentials may have been rotated, expired, revoked, or disabled due to suspected exposure.
 
-Ví dụ:
+Example:
 
-1. Revision cấu hình 41 tham chiếu database credential version 18.
-2. Nhóm bảo mật phát hiện credential version 18 có thể đã lộ và thu hồi nó.
-3. Nhóm triển khai tạo revision cấu hình 42, dùng credential version 19 và thay đổi timeout.
-4. Release mới có lỗi về timeout, nên operator rollback cấu hình về revision 41.
-5. Nếu rollback phục hồi nguyên trạng secret reference version 18, ứng dụng có thể cố dùng lại credential đã bị thu hồi.
+1. Configuration revision 41 references database credential version 18.
+2. The security team detects credential version 18 may have leaked and revokes it.
+3. The deployment team creates configuration revision 42, using credential version 19 and changing a timeout.
+4. The new release has a timeout bug, so the operator rolls configuration back to revision 41.
+5. If the rollback restores secret reference version 18 as-is, the application may try to reuse a revoked credential.
 
-Kết quả có thể là outage do authentication thất bại. Nguy hiểm hơn, nếu credential cũ chưa bị vô hiệu hóa ở mọi hệ thống đích, rollback có thể mở lại quyền truy cập mà đội bảo mật đã chủ động đóng.
+The result can be an outage due to authentication failures. Worse, if the old credential has not yet been disabled across every target system, the rollback could reopen an access path that the security team intentionally closed.
 
-Do đó phải quản lý riêng:
+Therefore, manage separately:
 
-- **Configuration revision:** phiên bản các tham số vận hành.
-- **Secret reference/version:** tham chiếu tới credential được secret manager quản lý.
-- **Secret lifecycle state:** trạng thái active, rotation pending, revoked, expired hoặc compromised.
-- **Release compatibility:** tổ hợp artifact/config/secret nào được phép chạy.
+- **Configuration revision:** version of operational parameters.
+- **Secret reference/version:** reference to a credential managed by the secret manager.
+- **Secret lifecycle state:** active, rotation pending, revoked, expired, or compromised.
+- **Release compatibility:** which artifact/config/secret combinations are permitted to run.
 
-Rollback cấu hình chỉ được khôi phục những giá trị vẫn hợp lệ theo chính sách hiện tại. Một revision cũ là lịch sử để tham chiếu, không phải quyền tự động tái kích hoạt mọi credential từng được dùng.
+Configuration rollback may restore only values still valid under current policy. An old revision is historical reference, not automatic authorization to reactivate every credential ever used.
 
-## 2. Phân biệt config rollback và secret rollback
+## 2. Distinguishing config rollback and secret rollback
 
-| Khái niệm | Phạm vi | Có thể quay lại revision trước? |
+| Concept | Scope | Can you revert to a previous revision? |
 | --- | --- | --- |
-| Config rollback | Timeout, log level, endpoint, concurrency, policy không nhạy cảm | Thường có, sau khi validate với artifact/schema hiện tại |
-| Secret rotation | Thay credential/key/certificate bằng phiên bản mới | Theo quy trình rotation; phải xác minh credential cũ còn được phép |
-| Secret revocation | Vô hiệu hóa credential hoặc key | Không được đảo ngược bằng config rollback |
-| Secret recovery | Cấp credential mới sau sự cố hoặc thu hồi | Tạo credential mới và cập nhật consumer |
-| Release rollback | Chuyển artifact/config/traffic về tổ hợp trước | Chỉ khi tổ hợp đó vẫn an toàn và tương thích |
+| Config rollback | Timeouts, log levels, endpoints, concurrency, non-sensitive policies | Usually yes, after validating against current artifact/schema |
+| Secret rotation | Replacing credential/key/certificate with a new version | Follows rotation workflow; must verify old credential is still permitted |
+| Secret revocation | Disabling a credential or key | Must never be undone by config rollback |
+| Secret recovery | Issuing a new credential after an incident or revocation | Create a new credential and update consumers |
+| Release rollback | Shifting artifact/config/traffic back to a prior combination | Only when that combination remains safe and compatible |
 
-Một số tổ chức gọi việc dùng lại credential trước là “secret rollback”. Cách gọi đó dễ gây nhầm. Nếu credential cũ vẫn còn hợp lệ và chưa bị thu hồi, có thể tạm chuyển lại theo quy trình có kiểm soát. Nếu credential đã revoked/compromised, không được khôi phục nó; phải cấp credential mới và cập nhật cấu hình tham chiếu.
+Some organizations call reusing a prior credential a "secret rollback." That phrasing is misleading. If the old credential is still valid and unrevoked, you can temporarily switch back under a controlled procedure. If the credential is revoked/compromised, it must not be restored; a new credential must be issued and config references updated.
 
-## 3. Quy tắc bất biến: trạng thái thu hồi phải thắng lịch sử cấu hình
+## 3. Invariant rule: revocation state overrides configuration history
 
-Secret lifecycle là nguồn quyết định credential có được phép sử dụng hay không. Một config revision cũ không được ghi đè quyết định thu hồi.
+The secret lifecycle is the authority on whether a credential is allowed to be used. An old config revision must never override a revocation decision.
 
-Quy tắc:
+Rules:
 
-1. Config có thể tham chiếu một secret name hoặc version.
-2. Secret manager là nơi xác nhận version còn active và workload có quyền đọc.
-3. Revocation/compromise là trạng thái bảo mật có hiệu lực độc lập với release.
-4. Khi khôi phục config, hệ thống phải kiểm tra secret reference với trạng thái hiện tại.
-5. Nếu reference trỏ tới version revoked/expired/compromised, rollback phải fail closed hoặc thay reference bằng một credential mới đã được phê duyệt.
-6. Không được tự động chuyển sang secret cũ chỉ vì secret mới không đọc được.
+1. Config may reference a secret name or version.
+2. The secret manager is the source verifying whether the version is active and the workload has read permissions.
+3. Revocation/compromise is a security state effective independently of releases.
+4. When restoring config, the system must check secret references against current state.
+5. If a reference points to a revoked/expired/compromised version, rollback must fail closed or replace the reference with an approved new credential.
+6. Never automatically fall back to an old secret merely because the new secret fails to load.
 
-Có thể hình dung thứ tự ưu tiên:
+Think of the precedence order as:
 
 ~~~text
 Current security policy / revocation state
@@ -69,30 +69,30 @@ Current security policy / revocation state
           Deploy / rollback
 ~~~
 
-Release controller phải từ chối một tổ hợp nếu bất kỳ secret reference nào đã bị thu hồi, ngay cả khi tổ hợp đó từng hoạt động tốt.
+The release controller must reject any combination if any secret reference has been revoked, even if that combination previously worked well.
 
-## 4. Lưu lịch sử cấu hình mà không lưu bí mật
+## 4. Storing configuration history without storing secrets
 
-Config revision cần đủ thông tin để tái dựng hành vi, nhưng không nên chứa secret value.
+A config revision needs enough information to reconstruct behavior without containing secret values.
 
-Nên lưu:
+Store:
 
-- Tên key cấu hình.
-- Giá trị không nhạy cảm đã được duyệt.
+- Configuration key names.
+- Approved non-sensitive values.
 - Secret logical name/reference.
-- Secret version ID hoặc rotation generation.
-- Config revision, checksum và thời điểm thay đổi.
-- Người/tự động hóa tạo thay đổi và lý do.
-- Environment, region, service và workload identity.
+- Secret version ID or rotation generation.
+- Config revision, checksum, and change timestamp.
+- Human/automation author and reason.
+- Environment, region, service, and workload identity.
 
-Không lưu:
+Do not store:
 
-- Password hoặc API token dạng rõ.
-- Private key, refresh token hoặc signing secret.
-- Nội dung file certificate có private key.
-- Giá trị secret trong annotation, label, log hoặc metric.
+- Plaintext passwords or API tokens.
+- Private keys, refresh tokens, or signing secrets.
+- Certificate file contents containing private keys.
+- Secret values in annotations, labels, logs, or metrics.
 
-Ví dụ revision:
+Example revision:
 
 ~~~yaml
 service: orders-api
@@ -111,88 +111,88 @@ secretReferences:
     version: "7"
 ~~~
 
-Đây là metadata minh họa. File này chỉ chứa reference/version, không chứa password hoặc token. Quyền đọc secret value được cấp riêng cho workload identity.
+This is illustrative metadata. This file contains only references/versions, not passwords or tokens. Permission to read secret values is granted separately to the workload identity.
 
-### 4.1. Snapshot config không phải snapshot quyền truy cập
+### 4.1. A config snapshot is not an access permission snapshot
 
-Khi tạo snapshot revision 41, hệ thống có thể lưu rằng revision đó đã tham chiếu credential version 18. Snapshot này phục vụ audit và phân tích lịch sử. Nó không có nghĩa version 18 còn được phép sử dụng ở hiện tại.
+When snapshot revision 41 was created, the system recorded that it referenced credential version 18. That snapshot serves auditing and historical analysis. It does not mean version 18 is still permitted today.
 
-Khi rollback:
+During rollback:
 
-- Khôi phục các setting hợp lệ từ revision 41.
-- Giữ nguyên trạng thái thu hồi mới nhất của secret manager.
-- Thay secret reference cũ bằng reference mới nếu cần.
-- Ghi một revision phục hồi mới, ví dụ revision 44, thay vì sửa lịch sử revision 41.
+- Restore valid settings from revision 41.
+- Preserve the latest revocation state from the secret manager.
+- Replace old secret references with active references if needed.
+- Record a new recovery revision, such as revision 44, instead of rewriting revision 41 history.
 
-Như vậy lịch sử thể hiện đúng cả thay đổi ban đầu và hành động phục hồi.
+This keeps history accurately reflecting both the initial change and the recovery action.
 
-## 5. Version ID, alias và cách tham chiếu secret
+## 5. Version IDs, aliases, and secret referencing patterns
 
-Secret manager thường hỗ trợ tham chiếu theo version cụ thể hoặc alias như current, active, AWSCURRENT hay label tương tự tùy nền tảng.
+Secret managers typically support referencing a specific version or an alias such as `current`, `active`, `AWSCURRENT`, or similar labels depending on the platform.
 
-| Cách tham chiếu | Ưu điểm | Rủi ro/cần lưu ý |
+| Referencing method | Advantages | Risks / things to note |
 | --- | --- | --- |
-| Pin version ID | Tái lập chính xác secret version mà workload dùng | Config cũ có thể trỏ tới version đã revoked |
-| Alias hiện hành | Dễ chuyển sang version active mới mà không sửa mọi config | Cần audit alias đã trỏ tới version nào tại thời điểm deploy |
-| Logical secret name không pin | Giảm gắn chặt config với vòng đời version | Phải bảo đảm resolver có quy tắc chọn version rõ và không chọn nhầm |
-| Inject trực tiếp value | Dễ hiểu với ứng dụng đơn giản | Khó audit, rủi ro lộ secret và quản lý rotation kém |
+| Pin version ID | Exact reproducibility of the secret version used by workloads | Old configs may point to a revoked version |
+| Current alias | Easy transition to new active version without editing every config | Must audit which version the alias pointed to at deploy time |
+| Unpinned logical secret name | Loosens coupling between config and version lifecycle | Must ensure resolver has clear selection rules and picks the right version |
+| Direct value injection | Simple for basic applications | Hard to audit, secret exposure risks, and poor rotation management |
 
-Không có một cách tham chiếu phù hợp cho mọi hệ thống. Nếu pin version để tái lập, cần một policy guard chặn version revoked. Nếu dùng alias, cần lưu version thực tế được resolve trong release record để điều tra.
+No single referencing style fits every system. If pinning versions for reproducibility, enforce a policy guard blocking revoked versions. If using aliases, record the actual resolved version in the release record for investigation.
 
-### 5.1. Quy tắc resolve an toàn
+### 5.1. Safe resolution rules
 
-Một resolver nên:
+A resolver should:
 
-1. Xác thực workload identity.
-2. Kiểm tra secret name và environment scope.
-3. Resolve version theo policy hiện hành.
-4. Kiểm tra trạng thái active, expiry và revocation.
-5. Kiểm tra quyền truy cập và audit.
-6. Trả secret value qua kênh được bảo vệ.
-7. Không log giá trị hoặc đưa nó vào error message.
+1. Authenticate workload identity.
+2. Check secret name and environment scope.
+3. Resolve version per current policy.
+4. Check active, expiry, and revocation status.
+5. Enforce access permissions and audit logging.
+6. Return the secret value over a protected channel.
+7. Never log the value or put it in error messages.
 
-Nếu version bị revoked, resolver phải từ chối. Không tự fallback về version trước trừ khi security policy xác nhận version đó vẫn active và cho phép dùng.
+If a version is revoked, the resolver must reject it. Never automatically fall back to a previous version unless security policy confirms that version remains active and permitted.
 
-## 6. Quy trình rotation có overlap
+## 6. Rotation workflow with overlap
 
-Rotation thường cần một khoảng overlap để workload chuyển từ credential cũ sang mới mà không gián đoạn.
+Rotation typically needs an overlap period so workloads transition from the old credential to the new one without downtime.
 
-Một quy trình thường gặp:
+A common workflow:
 
-1. Tạo credential mới trong hệ thống đích.
-2. Tạm thời cho phép credential cũ và mới cùng xác thực nếu chính sách bảo mật cho phép.
-3. Tạo secret version mới trong secret manager.
-4. Cập nhật workload/config reference sang version mới.
-5. Reload/restart từng Pod theo chiến lược rollout.
-6. Xác minh mọi instance đã xác thực thành công bằng credential mới.
-7. Xác minh không còn request hoặc connection mới dùng credential cũ.
-8. Thu hồi credential cũ.
-9. Ghi nhận rotation complete và giữ audit metadata.
+1. Create the new credential in the target system.
+2. Temporarily allow both old and new credentials to authenticate if security policy permits.
+3. Create a new secret version in the secret manager.
+4. Update workload/config references to the new version.
+5. Reload/restart Pods per rollout strategy.
+6. Verify all instances authenticate successfully with the new credential.
+7. Verify no requests or new connections still use the old credential.
+8. Revoke the old credential.
+9. Record rotation completion and keep audit metadata.
 
-Overlap phải có thời hạn. Không để credential cũ hoạt động vô hạn chỉ vì một worker hiếm khi chạy hoặc một Pod cũ bị bỏ quên.
+Overlap must be time-bounded. Do not leave an old credential active indefinitely just for a rarely running worker or a forgotten old Pod.
 
-### 6.1. Khi nào không được overlap?
+### 6.1. When is overlap not allowed?
 
-Nếu credential cũ bị nghi đã lộ hoặc có dấu hiệu bị khai thác, ưu tiên containment:
+If the old credential is suspected exposed or shows signs of exploitation, prioritize containment:
 
-- Thu hồi/disable credential cũ theo incident policy.
-- Tạo credential mới từ nguồn tin cậy.
-- Cập nhật workload với credential mới.
-- Chấp nhận gián đoạn có kiểm soát nếu cần để ngăn truy cập trái phép.
-- Kiểm tra audit log để xác định hoạt động đáng ngờ.
+- Revoke/disable the old credential per incident policy.
+- Create a new credential from a trusted source.
+- Update workloads with the new credential.
+- Accept controlled disruption if needed to block unauthorized access.
+- Inspect audit logs for suspicious activity.
 
-Không giữ credential compromise active chỉ để rollout thuận tiện. Nếu hệ thống đích không hỗ trợ hai credential cùng lúc, cần kế hoạch chuyển đổi/maintenance có giới hạn và phối hợp owner của dependency.
+Never keep a compromised credential active merely for rollout convenience. If the target system does not support two simultaneous credentials, establish a bounded cutover/maintenance plan in coordination with the dependency owner.
 
-## 7. Rollback config sau khi secret cũ đã bị thu hồi
+## 7. Config rollback after the old secret has been revoked
 
-Giả sử:
+Suppose:
 
-- Config revision 41: timeout 2 giây, concurrency 6, database secret version 18.
-- Secret version 18 đã bị thu hồi.
-- Config revision 42: timeout 3 giây, concurrency 8, database secret version 19.
-- Release với revision 42 có lỗi timeout; các setting timeout/concurrency của revision 41 vẫn phù hợp.
+- Config revision 41: timeout 2 seconds, concurrency 6, database secret version 18.
+- Secret version 18 has been revoked.
+- Config revision 42: timeout 3 seconds, concurrency 8, database secret version 19.
+- Release with revision 42 has timeout errors; revision 41's timeout/concurrency settings remain suitable.
 
-Rollback an toàn không phải khôi phục toàn bộ revision 41 nguyên trạng. Cần tạo revision phục hồi mới:
+A safe rollback does not restore all of revision 41 verbatim. Instead, create a new recovery revision:
 
 ~~~yaml
 service: orders-api
@@ -208,30 +208,30 @@ secretReferences:
     version: "19"
 ~~~
 
-Revision 43 lấy lại setting không nhạy cảm từ revision 41 nhưng tiếp tục dùng credential version 19 đang active. Nếu version 19 cũng không hợp lệ, phải tạo một credential version mới khác và cập nhật reference sau khi xác minh.
+Revision 43 takes the non-sensitive settings from revision 41 while continuing to use active credential version 19. If version 19 is also invalid, create another new credential version and update the reference after verification.
 
-### 7.1. Vì sao phải tạo revision mới?
+### 7.1. Why create a new revision?
 
-- Lịch sử revision 41 vẫn phản ánh cấu hình và secret reference từng được dùng.
-- Revocation event vẫn được giữ nguyên.
-- Revision 43 thể hiện rõ quyết định phục hồi.
-- Có thể audit ai đã thay setting nào và vì sao.
-- Không làm sai lệch checksum hoặc lịch sử GitOps.
+- Revision 41 history still accurately reflects the config and secret reference once used.
+- The revocation event stays intact.
+- Revision 43 explicitly captures the recovery decision.
+- Auditors can trace who changed which setting and why.
+- Checksums or GitOps history are not falsified.
 
-Không sửa nội dung revision cũ để che việc credential đã bị thu hồi.
+Do not edit old revisions to hide that a credential was revoked.
 
-## 8. Kubernetes: ConfigMap, Secret và rollout
+## 8. Kubernetes: ConfigMap, Secret, and rollouts
 
-Kubernetes ConfigMap và Secret là đối tượng phân phối cấu hình tới Pod. Khi thay đổi chúng, cần hiểu cách ứng dụng nhận giá trị:
+Kubernetes ConfigMaps and Secrets are objects distributing configuration to Pods. When changing them, understand how applications consume values:
 
-- Environment variable chỉ được nạp khi container start; cập nhật Secret/ConfigMap không đổi environment của process đang chạy.
-- Volume mount có thể được cập nhật theo cơ chế projected volume eventual; ứng dụng phải đọc lại file.
-- subPath mount không nhận cập nhật projected volume theo cách thông thường.
-- Ứng dụng có thể cache secret trong memory hoặc giữ connection pool đã xác thực bằng credential cũ.
+- Environment variables are loaded only at container start; updating a Secret/ConfigMap does not change environments of running processes.
+- Volume mounts can update via eventual projected volume propagation; the application must re-read the file.
+- `subPath` mounts do not receive projected volume updates in the standard way.
+- Applications may cache secrets in memory or hold connection pools authenticated with the old credential.
 
-Vì vậy, rotation cần có reload/restart plan, không chỉ cập nhật Secret object.
+Therefore, rotation requires a reload/restart plan, not merely updating the Secret object.
 
-### 8.1. Ví dụ Secret reference theo version
+### 8.1. Versioned Secret reference example
 
 ~~~yaml
 apiVersion: v1
@@ -245,9 +245,9 @@ stringData:
   password: INJECT_FROM_SECRET_MANAGER
 ~~~
 
-Ví dụ chỉ minh họa tên/version. Không commit secret value thật trong Git. Trong production, dùng External Secrets Operator, CSI driver hoặc pipeline bảo mật để đồng bộ secret manager; áp dụng encryption at rest cho etcd, RBAC least privilege và bảo vệ backup.
+This example only illustrates naming/versioning. Never commit real secret values to Git. In production, use External Secrets Operator, a CSI driver, or a secure pipeline to sync from the secret manager; enable encryption at rest for etcd, enforce least-privilege RBAC, and protect backups.
 
-Deployment có thể tham chiếu Secret đã được đồng bộ:
+A Deployment can reference the synced Secret:
 
 ~~~yaml
 env:
@@ -263,23 +263,23 @@ env:
         key: password
 ~~~
 
-Khi Secret object thay đổi, Pod dùng environment variables vẫn cần được tạo lại để nhận value mới. Nếu dùng volume, cần xác minh ứng dụng reload file và tạo connection mới.
+When the Secret object changes, Pods using environment variables still need recreation to pick up the new values. When using volumes, verify the application reloads files and opens new connections.
 
-### 8.2. Không dùng rollout undo như secret rollback
+### 8.2. Do not use `rollout undo` as a secret rollback
 
-Lệnh rollout undo của Kubernetes khôi phục Pod template revision trước. Nếu Pod template cũ tham chiếu Secret version 18 đã revoked, Pod mới tạo có thể:
+Kubernetes `rollout undo` restores the previous Pod template revision. If the old Pod template references revoked Secret version 18, newly created Pods may:
 
-- Không khởi động vì không resolve được Secret.
-- Khởi động nhưng authentication thất bại.
-- Tiếp tục dùng credential không còn được phép nếu secret cũ vẫn tồn tại ở một nơi khác.
+- Fail to start because the Secret cannot be resolved.
+- Start but fail authentication.
+- Continue using a disallowed credential if the old secret still exists elsewhere.
 
-Trước khi rollback Pod template, phải kiểm tra Secret reference trong revision đích. Nếu cần, tạo Pod template revision mới với config cũ đã chọn lọc và secret reference active.
+Before rolling back a Pod template, inspect Secret references in the target revision. If necessary, create a new Pod template revision combining selected old config with active secret references.
 
-## 9. Policy guard để chặn credential đã thu hồi
+## 9. Policy guard to block revoked credentials
 
-Có thể thực thi guard ở pipeline, admission policy, deployment controller hoặc secret resolver.
+Guards can be enforced in the pipeline, admission policies, deployment controllers, or secret resolvers.
 
-Ví dụ logic:
+Logic example:
 
 ~~~typescript
 type SecretMetadata = {
@@ -306,186 +306,186 @@ function validateRollback(targetConfig, secretCatalog) {
 }
 ~~~
 
-Đây là pseudocode, không phải API chuẩn. Trong production:
+This is pseudocode, not a standard API. In production:
 
-- Catalog phải lấy trạng thái từ nguồn có thẩm quyền.
-- Có thể cần cache ngắn nhưng phải có cơ chế invalidation khẩn cấp.
-- Không đưa secret value vào validator.
-- Error message chỉ chứa identifier/version, không chứa credential.
-- Fail closed khi không thể xác minh trạng thái với secret nhạy cảm.
-- Mọi ngoại lệ phải có owner, thời hạn và audit; không cho phép bỏ qua revocation.
+- The catalog must fetch status from an authoritative source.
+- Short caching may be needed, paired with an emergency invalidation mechanism.
+- Never pass secret values into the validator.
+- Error messages contain only identifiers/versions, never credentials.
+- Fail closed when status cannot be verified for sensitive secrets.
+- Any exception requires an owner, expiration, and audit; never permit bypassing revocation.
 
-### 9.1. Revocation state phải đơn điệu theo chính sách
+### 9.1. Revocation state must be monotonic per policy
 
-Một credential đã bị đánh dấu compromised không được trở lại active chỉ vì config revision cũ được deploy. Nếu tổ chức có quy trình re-enable credential bị disable nhầm, đó phải là một quyết định bảo mật độc lập, có xác minh và audit của security owner; rollback pipeline không được tự thực hiện.
+A credential marked compromised must never become active again simply because an old config revision is deployed. If an organization has a process to re-enable a mistakenly disabled credential, that must be an independent security decision with verification and audit by the security owner; the rollback pipeline must never do it automatically.
 
-## 10. Các trường hợp phục hồi thường gặp
+## 10. Common recovery scenarios
 
-| Tình huống | Xử lý config | Xử lý secret |
+| Scenario | Config handling | Secret handling |
 | --- | --- | --- |
-| Config timeout sai, credential hiện tại hợp lệ | Khôi phục setting cũ trong revision mới | Giữ secret version active hiện tại |
-| Config revision cũ tham chiếu secret revoked | Khôi phục các setting không nhạy cảm, thay reference | Dùng version active đã xác minh |
-| Secret mới bị lỗi đồng bộ, secret cũ vẫn active và chưa compromised | Có thể tạm dùng credential cũ theo phê duyệt | Xác minh status, scope và thời hạn trước khi đổi lại |
-| Secret cũ bị lộ/compromised | Không khôi phục reference cũ | Thu hồi, tạo credential mới và điều tra |
-| Secret mới hết hạn | Giữ config phù hợp, cấp reference mới | Rotate/cấp mới; không dùng version hết hạn |
-| Secret manager tạm thời không truy cập được | Pause rollout hoặc giữ workload hiện tại nếu an toàn | Không fallback mù sang credential cũ; dùng cache chỉ khi policy cho phép |
-| Artifact cũ cần key/certificate format khác | Chọn config tương thích với artifact | Cấp credential/certificate mới phù hợp, không re-enable key bị thu hồi |
+| Wrong config timeout, current credential valid | Restore old settings in a new revision | Keep the current active secret version |
+| Old config revision references revoked secret | Restore non-sensitive settings, replace reference | Use a verified active version |
+| New secret sync failed, old secret active and uncompromised | Can temporarily use old credential with approval | Check status, scope, and expiry before switching back |
+| Old secret leaked/compromised | Do not restore old reference | Revoke, create a new credential, and investigate |
+| New secret expired | Keep suitable config, issue new reference | Rotate/reissue; never use an expired version |
+| Secret manager temporarily unreachable | Pause rollout or keep current workload if safe | Never blindly fall back to old credentials; use cache only when policy allows |
+| Old artifact needs a different key/certificate format | Choose config compatible with artifact | Issue a new suitable credential/certificate; never re-enable a revoked key |
 
-## 11. Config rollback khi có nhiều phiên bản đang chạy
+## 11. Config rollback when multiple versions are running
 
-Trong Rolling Update, Blue-Green và Canary, các Pod có thể dùng config revision khác nhau trong một khoảng thời gian. Cần theo dõi theo từng Pod:
+During Rolling Update, Blue-Green, and Canary, Pods may run different config revisions for a period of time. Track per Pod:
 
 - Image digest.
 - Config revision/checksum.
-- Secret reference/version hoặc rotation generation.
-- Secret manager status tại thời điểm xác thực.
-- Thời điểm process load/reload credential.
-- Connection pool generation nếu ứng dụng có theo dõi.
+- Secret reference/version or rotation generation.
+- Secret manager status at authentication time.
+- Timestamp when the process loaded/reloaded the credential.
+- Connection pool generation if tracked by the application.
 
-Không ghi secret value. Có thể log metadata như credential_version=19 và config_revision=43.
+Do not record secret values. You may log metadata like `credential_version=19` and `config_revision=43`.
 
 ### 11.1. Rolling Update
 
-Khi rollout config/secret mới, Pod cũ có thể tiếp tục chạy bằng credential trước trong lúc Pod mới dùng credential mới. Chỉ thu hồi credential cũ sau khi mọi Pod, worker, cronjob và tác vụ dài đã chuyển hoặc đã được dừng.
+During a new config/secret rollout, old Pods can keep running with the previous credential while new Pods use the new credential. Revoke the old credential only once all Pods, workers, cronjobs, and long-running tasks have switched or stopped.
 
-Nếu credential cũ bị compromised, không thể chờ overlap thông thường; cần containment và chấp nhận tác động có kiểm soát.
+If the old credential is compromised, normal overlap cannot wait; contain immediately and accept controlled impact.
 
 ### 11.2. Blue-Green
 
-Blue có thể dùng secret version cũ và Green dùng version mới. Trước khi cutover, xác minh Green hoạt động bằng credential mới. Sau cutover, nếu rollback traffic về Blue, Blue vẫn phải dùng một credential active; không giữ secret revoked trong Blue chỉ vì pool cũ còn chạy.
+Blue can use the old secret version while Green uses the new version. Before cutover, verify Green works with the new credential. After cutover, if rolling traffic back to Blue, Blue must still use an active credential; never leave a revoked secret in Blue just because an old pool is running.
 
-Nếu Blue đang giữ connection pool được tạo trước revocation, việc thu hồi ở hệ thống đích có thể không đóng mọi connection ngay lập tức tùy cơ chế. Cần kiểm tra connection termination, session invalidation và audit.
+If Blue holds a connection pool opened prior to revocation, revoking at the target system may not immediately close every connection depending on the engine. Verify connection termination, session invalidation, and auditing.
 
 ### 11.3. Canary
 
-Canary có thể thử config mới trên một cohort. Không dùng cohort Canary để thử một credential nghi đã lộ. Secret rotation là thay đổi bảo mật toàn workload/dependency; cần kiểm soát quyền và xác minh tất cả instance, không chỉ metric của nhóm Canary.
+Canary can test new config on a cohort. Never use a Canary cohort to test a suspected compromised credential. Secret rotation is a workload/dependency-wide security change; enforce permission controls and verify every instance, not just Canary cohort metrics.
 
-## 12. Quy trình xử lý khi phát hiện credential bị thu hồi
+## 12. Handling a discovered revoked credential
 
-### Giai đoạn A — Containment
+### Phase A — Containment
 
-1. Xác nhận secret name/version và trạng thái revoked/compromised.
-2. Dừng promotion hoặc config rollback có thể tham chiếu version đó.
-3. Nếu credential còn active ở hệ thống đích, revoke/disable theo incident policy.
-4. Xác định service, Pod, job, region và tenant có thể đang sử dụng.
-5. Bảo toàn audit log và bằng chứng truy cập.
+1. Confirm secret name/version and revoked/compromised status.
+2. Halt promotions or config rollbacks that might reference that version.
+3. If the credential is still active on target systems, revoke/disable per incident policy.
+4. Identify services, Pods, jobs, regions, and tenants that may be using it.
+5. Preserve audit logs and access evidence.
 
-### Giai đoạn B — Cấp credential thay thế
+### Phase B — Issue a replacement credential
 
-1. Tạo credential mới từ hệ thống đích hoặc quy trình PKI được phê duyệt.
-2. Gán quyền tối thiểu cần thiết.
-3. Lưu vào secret manager dưới version mới.
-4. Kiểm tra scope, expiry và policy.
-5. Không sao chép credential bị thu hồi sang secret name khác.
+1. Create a new credential from the target system or an approved PKI workflow.
+2. Assign least-privilege permissions needed.
+3. Store in the secret manager under a new version.
+4. Verify scope, expiry, and policy.
+5. Never copy a revoked credential under a different secret name.
 
-### Giai đoạn C — Cập nhật workload
+### Phase C — Update workloads
 
-1. Tạo config/release revision mới chỉ chứa reference mới.
+1. Create a new config/release revision containing only the new reference.
 2. Validate artifact/config/secret compatibility.
-3. Rollout theo từng Pod hoặc nhóm có kiểm soát.
-4. Reload/restart process và recycle connection pool.
-5. Xác minh authentication thành công bằng credential mới.
-6. Xác minh không còn instance dùng credential cũ.
+3. Roll out per Pod or group in a controlled manner.
+4. Reload/restart processes and recycle connection pools.
+5. Verify authentication succeeds with the new credential.
+6. Confirm no instances remain using the old credential.
 
-### Giai đoạn D — Khôi phục chức năng và đóng sự cố
+### Phase D — Restore functionality and close incident
 
-1. Khôi phục các setting không nhạy cảm cần thiết từ config revision trước.
-2. Tạo một config revision phục hồi mới, không sửa lịch sử.
-3. Theo dõi request, dependency error và business outcome.
-4. Kiểm tra audit log của credential cũ để tìm truy cập bất thường.
-5. Ghi nhận rotation/revocation, owner, thời điểm và bằng chứng.
-6. Xóa secret material cũ khỏi nơi phân phối theo retention và policy, không xóa audit evidence.
+1. Restore necessary non-sensitive settings from the prior config revision.
+2. Create a new recovery config revision without editing history.
+3. Monitor requests, dependency errors, and business outcomes.
+4. Audit logs of the old credential for anomalous access.
+5. Record rotation/revocation, owner, timestamp, and evidence.
+6. Remove old secret material from distribution channels per retention and policy without deleting audit evidence.
 
-## 13. Kiểm thử trước khi cho phép rollback
+## 13. Testing before permitting rollback
 
-Mỗi service nên có test cho các tình huống:
+Every service should have tests for scenarios including:
 
-- Rollback config revision cũ nhưng secret reference đã revoked.
-- Secret manager trả trạng thái expired/compromised.
-- Secret manager không truy cập được.
-- Alias current vừa chuyển version trong lúc Pod restart.
-- Pod cũ còn giữ connection pool dùng credential trước.
-- Một số Pod đã dùng secret mới, số khác chưa chuyển.
-- Config mới yêu cầu key mà artifact cũ không hỗ trợ.
-- Rollback được yêu cầu đồng thời với rotation.
+- Rolling back an old config revision whose secret reference is revoked.
+- Secret manager returning expired/compromised status.
+- Secret manager unreachable.
+- `current` alias shifting versions while a Pod restarts.
+- Old Pods holding connection pools with the previous credential.
+- Some Pods using the new secret while others have not switched.
+- New config requiring keys unsupported by the old artifact.
+- Rollback requested concurrently with rotation.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Credential revoked không bao giờ được resolve thành active qua rollback.
-- Config validator báo rõ reference không hợp lệ nhưng không lộ secret.
-- Deployment không tiếp tục promotion với tổ hợp không được phép.
-- Có đường cấp credential mới và tạo config revision phục hồi.
-- Audit record giữ được lịch sử và người thực hiện.
+- Revoked credentials never resolve as active through rollback.
+- Config validator clearly reports invalid references without exposing secrets.
+- Deployments do not proceed with forbidden combinations.
+- A path exists to provision new credentials and create recovery config revisions.
+- Audit records preserve history and actors.
 
-## 14. Ví dụ runbook: khôi phục timeout mà không dùng lại password cũ
+## 14. Runbook example: restoring timeout without reusing an old password
 
-### Bối cảnh
+### Context
 
-orders-api đang chạy image 3.2.0, config revision 43, database credential version 19. Release làm timeout tăng và một số request thất bại. Revision 41 có timeout tốt hơn nhưng tham chiếu credential version 18, đã bị thu hồi vì nghi ngờ lộ.
+`orders-api` runs image 3.2.0, config revision 43, database credential version 19. The release increases timeouts and some requests fail. Revision 41 had better timeouts, but referenced credential version 18, which was revoked due to suspected exposure.
 
-### Thứ tự xử lý
+### Handling sequence
 
-1. Pause promotion và xác định phạm vi request lỗi.
-2. Kiểm tra revision 41: lấy lại timeout/concurrency cần thiết, bỏ qua secret reference version 18.
-3. Xác minh version 19 đang active và workload identity được phép đọc.
-4. Tạo config revision 44 với setting đã chọn từ revision 41 và reference version 19.
-5. Validate image 3.2.0 có tương thích với config 44; nếu code cũng lỗi, chọn artifact rollback target tương thích.
-6. Rollout revision 44 theo chiến lược phù hợp.
-7. Xác minh Pod mới đã load config 44, tạo connection mới và xác thực thành công.
-8. Theo dõi latency, database error, business completion và số instance theo secret version.
-9. Xác minh không còn workload nào dùng version 18.
-10. Giữ revision 41 như audit history; không deploy lại nguyên revision đó.
+1. Pause promotion and scope the failing requests.
+2. Inspect revision 41: extract the needed timeout/concurrency values while ignoring secret reference version 18.
+3. Verify version 19 is active and the workload identity is permitted to read it.
+4. Create config revision 44 combining selected settings from revision 41 with reference version 19.
+5. Validate image 3.2.0 is compatible with config 44; if code is also faulty, select a compatible artifact rollback target.
+6. Roll out revision 44 using the appropriate strategy.
+7. Verify new Pods loaded config 44, opened new connections, and authenticated cleanly.
+8. Monitor latency, database errors, business completion, and instance counts by secret version.
+9. Confirm no workloads remain on version 18.
+10. Keep revision 41 as audit history; do not redeploy that exact revision as-is.
 
-Nếu version 19 cũng bị lỗi, tạo version credential mới và cập nhật config revision tiếp theo. Không bật lại version 18 để giải quyết nhanh.
+If version 19 also fails, create a new credential version and update the next config revision. Never re-enable version 18 for a quick fix.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Rollback nguyên config snapshot | Khôi phục reference tới secret đã revoked | Validate secret lifecycle trước deploy |
-| Lưu secret value trong Git/config history | Credential có thể tồn tại lâu trong nhiều bản sao | Chỉ lưu reference/version; secret manager quản lý value |
-| Dùng alias mà không audit resolved version | Không biết Pod thực sự dùng credential nào | Ghi version ID đã resolve trong release metadata |
-| Thu hồi secret trước khi workload chuyển | Authentication outage | Rotation overlap có thời hạn khi credential chưa compromised |
-| Giữ credential compromise để rollout dễ | Kéo dài cửa sổ truy cập trái phép | Containment và cấp credential mới |
-| Cập nhật Secret nhưng không restart/reload | Process tiếp tục dùng credential cũ | Xác minh runtime reload và connection pool |
-| rollout undo mà không kiểm tra Pod template | Pod mới tham chiếu Secret cũ | Inspect revision target và policy guard |
-| Tự fallback về version trước khi secret manager lỗi | Dùng credential hết hạn/revoked | Fail closed hoặc dùng cache theo policy đã phê duyệt |
-| Sửa revision cũ để thay reference | Mất audit trail | Tạo recovery revision mới |
-| Chỉ kiểm tra một Pod | Worker/cronjob khác vẫn dùng secret cũ | Inventory toàn bộ consumer và xác minh theo instance |
+| Rolling back an entire config snapshot verbatim | Restores references to revoked secrets | Validate secret lifecycle before deploying |
+| Storing secret values in Git/config history | Credentials persist long-term across many copies | Store only references/versions; secret manager manages values |
+| Using aliases without auditing resolved versions | Unknown which credential Pods actually used | Record resolved version IDs in release metadata |
+| Revoking secrets before workloads switch | Authentication outage | Time-bounded rotation overlap when credential is uncompromised |
+| Keeping a compromised credential for easy rollout | Extends unauthorized access window | Containment and issuing new credentials |
+| Updating a Secret without restarting/reloading | Processes keep using old credentials | Verify runtime reload and connection pools |
+| Running `rollout undo` without checking Pod template | New Pods reference old Secrets | Inspect target revision and enforce policy guards |
+| Automatically falling back to previous version on secret manager error | Uses expired/revoked credentials | Fail closed or cache per approved policy |
+| Editing old revisions to swap references | Loses audit trail | Create a new recovery revision |
+| Checking only one Pod | Other workers/cronjobs still use the old secret | Inventory all consumers and verify per instance |
 
-## 16. Checklist config rollback an toàn
+## 16. Safe config rollback checklist
 
-### Trước rollback
+### Before rollback
 
-- [ ] Xác định config revision đích và các setting cần khôi phục.
-- [ ] Liệt kê tất cả secret reference trong revision đó.
-- [ ] Kiểm tra trạng thái active/expired/revoked/compromised từ nguồn có thẩm quyền.
-- [ ] Xác minh artifact đích tương thích với config và secret hiện tại.
-- [ ] Xác định Pod, worker, cronjob và region đang dùng credential.
-- [ ] Kiểm tra rotation/revocation event mới nhất.
-- [ ] Không có secret value trong config snapshot hoặc release record.
+- [ ] Identify target config revision and settings to restore.
+- [ ] List all secret references in that revision.
+- [ ] Check active/expired/revoked/compromised status from an authoritative source.
+- [ ] Verify the target artifact is compatible with current config and secrets.
+- [ ] Identify Pods, workers, cronjobs, and regions using the credential.
+- [ ] Check latest rotation/revocation events.
+- [ ] Confirm no secret values appear in config snapshots or release records.
 
-### Khi rollback
+### During rollback
 
-- [ ] Tạo revision phục hồi mới thay vì sửa lịch sử.
-- [ ] Khôi phục setting không nhạy cảm đã được xác minh.
-- [ ] Thay reference revoked bằng credential active mới nếu cần.
-- [ ] Policy guard chặn secret version không active.
-- [ ] Rollout/reload connection pool theo từng workload.
-- [ ] Có người chịu trách nhiệm và audit record.
+- [ ] Create a new recovery revision instead of editing history.
+- [ ] Restore verified non-sensitive settings.
+- [ ] Replace revoked references with new active credentials if needed.
+- [ ] Policy guard blocks inactive secret versions.
+- [ ] Roll out/reload connection pools per workload.
+- [ ] Assign an owner and record the audit trail.
 
-### Sau rollback
+### After rollback
 
-- [ ] Mọi Pod/worker dùng config revision dự kiến.
-- [ ] Secret version đang dùng được ghi nhận mà không log value.
-- [ ] Authentication và nghiệp vụ hoạt động bình thường.
-- [ ] Không còn instance dùng credential đã thu hồi.
-- [ ] Credential cũ đã bị vô hiệu hóa ở hệ thống đích.
-- [ ] Audit log và incident evidence được giữ theo policy.
-- [ ] Có alert cho secret expiry, rotation lag và config drift.
+- [ ] All Pods/workers use the expected config revision.
+- [ ] Active secret version is recorded without logging values.
+- [ ] Authentication and business workflows operate normally.
+- [ ] No instances remain using the revoked credential.
+- [ ] Old credential is disabled on target systems.
+- [ ] Audit logs and incident evidence are retained per policy.
+- [ ] Alerts exist for secret expiry, rotation lag, and config drift.
 
-## Ghi nhớ
+## Key takeaways
 
-Config revision lưu lại cách ứng dụng từng được cấu hình; nó không quyết định credential nào còn được phép sử dụng. Secret manager và security policy mới là nguồn có thẩm quyền về trạng thái active, expiry và revocation.
+A config revision records how an application was configured; it does not decide which credentials remain permitted. The secret manager and security policy are the authoritative sources for active, expiry, and revocation states.
 
-Khi rollback, hãy khôi phục các setting hợp lệ nhưng giữ nguyên trạng thái thu hồi mới nhất. Nếu config cũ tham chiếu secret đã revoked, tạo recovery revision mới trỏ tới credential active đã xác minh. Không sửa lịch sử, không fallback mù sang version cũ và không dùng rollout undo mà bỏ qua Secret reference. Rotation cần kiểm soát overlap, reload/restart và connection pool; sau phục hồi phải xác minh mọi Pod, worker và job không còn dùng credential bị thu hồi.
+During rollback, restore valid settings while preserving the latest revocation state. If an old config references a revoked secret, create a new recovery revision pointing to a verified active credential. Never alter history, never fall back blindly to old versions, and never run `rollout undo` ignoring Secret references. Rotation requires controlling overlap, reloads/restarts, and connection pools; after recovery, verify all Pods, workers, and jobs no longer use the revoked credential.

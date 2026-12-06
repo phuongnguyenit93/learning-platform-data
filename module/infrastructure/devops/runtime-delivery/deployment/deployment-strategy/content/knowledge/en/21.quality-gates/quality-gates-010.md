@@ -1,37 +1,37 @@
-# Xác nhận thành công sau triển khai và bàn giao sang giám sát bình thường
+# Verifying Post-Deployment Success and Handing Off to Normal Monitoring
 
-Một lệnh deploy hoàn tất chỉ chứng minh hệ thống triển khai đã áp dụng phiên bản mới theo cách nó được cấu hình. Nó chưa chứng minh người dùng có thể hoàn tất nghiệp vụ, dữ liệu chính xác, dependency hoạt động, độ trễ nằm trong mục tiêu hoặc tác vụ nền đang xử lý bình thường. Vì vậy, sau mỗi release cần có một cổng xác nhận (post-deployment quality gate) trước khi tuyên bố triển khai thành công và chuyển trách nhiệm từ nhóm phát hành sang hoạt động giám sát thường ngày.
+A completed deploy command only proves the deployment system applied the new version as configured. It does not prove users can complete business workflows, data is accurate, dependencies work properly, latency meets targets, or background jobs process normally. Therefore, after every release, a post-deployment verification gate (post-deployment quality gate) is needed before declaring success and handing responsibility from the release team over to day-to-day operations monitoring.
 
-Bài học này thuộc chương **Cổng kiểm soát** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Nội dung hướng dẫn xác minh sau deploy theo nhiều lớp, đặt điều kiện promote/hold/rollback, quan sát trong thời gian ổn định (soak time), ghi nhận bằng chứng và bàn giao đầy đủ cho đội vận hành/on-call trên Kubernetes hoặc cloud.
+This lesson belongs to the **Quality Gates** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. It guides multi-layer post-deploy verification, setting promote/hold/rollback rules, observing during a soak window, recording evidence, and executing a complete handoff to operations/on-call on Kubernetes or cloud.
 
-## 1. Phân biệt deploy hoàn tất và release thành công
+## 1. Distinguishing Deploy Completion From Release Success
 
-Deploy là thao tác đưa artifact/configuration tới môi trường. Release thành công là kết quả đã được xác minh theo tiêu chí kỹ thuật và nghiệp vụ. Hai trạng thái này có thể cách nhau:
+Deploy is the act of pushing artifacts/configurations into an environment. Release success is the verified outcome meeting technical and business criteria. A wide gap can separate these two states:
 
-- Deployment controller báo rollout complete nhưng route mới trả 500.
-- Pod Ready nhưng request đầu tiên lỗi do cache chưa warm.
-- Canary có error rate thấp nhưng traffic quá ít để kết luận.
-- Service health endpoint trả 200 nhưng thanh toán hoặc tạo đơn thất bại.
-- API hoạt động nhưng consumer không xử lý queue, khiến công việc tồn đọng.
-- Ứng dụng mới chạy được nhưng database migration làm phiên bản cũ không thể rollback.
-- Metrics kỹ thuật ổn định nhưng alert chưa được route tới đúng on-call.
+- Deployment controller reports rollout complete, yet a new route returns 500.
+- Pods are Ready, yet initial requests fail due to cold caches.
+- Canary shows a low error rate, yet traffic volume is too small to conclude.
+- Health endpoint returns 200, yet payments or order creation fail.
+- APIs work, yet consumers stop draining queues, building up backlog.
+- New app runs fine, yet a database migration prevents old versions from rolling back.
+- Technical metrics look stable, yet alerts are not routed to the right on-call team.
 
-Một quality gate sau deploy cần trả lời:
+A post-deploy quality gate must answer:
 
-1. Đúng artifact, cấu hình và release đã được triển khai?
-2. Các instance đã sẵn sàng và traffic được định tuyến đúng?
-3. Luồng nghiệp vụ quan trọng hoạt động?
-4. Dữ liệu, event và side effect có chính xác?
-5. Errors, latency, traffic và saturation nằm trong ngưỡng?
-6. Dependency, queue và tác vụ nền đang khỏe?
-7. Có thể dừng, rollback hoặc roll-forward nếu phát hiện vấn đề?
-8. Đội vận hành có dashboard, alert, runbook và thông tin ownership?
+1. Were the exact artifact, config, and release deployed?
+2. Are instances ready and is traffic routed properly?
+3. Do critical business journeys work?
+4. Are data, events, and side effects accurate?
+5. Are errors, latency, traffic, and saturation within thresholds?
+6. Are dependencies, queues, and background tasks healthy?
+7. Can we stop, rollback, or roll forward if issues arise?
+8. Does operations have dashboards, alerts, runbooks, and ownership details?
 
-Chỉ khi các điều kiện phù hợp với mức rủi ro đã đạt, release mới được đánh dấu thành công và chuyển sang giám sát bình thường.
+Only when conditions suited to the risk level pass should a release be marked successful and handed over to normal monitoring.
 
-## 2. Vòng đời của post-deployment quality gate
+## 2. Lifecycle of a Post-Deployment Quality Gate
 
-Một quy trình phổ biến gồm các giai đoạn sau:
+A common workflow covers these stages:
 
 ~~~text
 Deploy artifact/configuration
@@ -64,67 +64,67 @@ Observe metrics during soak window
  Close release watch and record evidence
 ~~~
 
-Không phải mọi release đều cần cùng thời gian soak hoặc cùng bộ kiểm tra. Một thay đổi text tĩnh có thể chỉ cần kiểm tra route và asset; một release checkout, payment hoặc migration dữ liệu cần xác minh nghiệp vụ, đối soát và khả năng phục hồi sâu hơn.
+Not every release requires the same soak duration or check suite. A static text change may need only route and asset checks; a checkout, payment, or data-migration release requires deeper business verification, reconciliation, and recoverability checks.
 
-### Các mốc trạng thái nên phân biệt
+### Status Milestones to Distinguish
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Deployed | Artifact/configuration đã được áp dụng |
-| Rolled out | Controller đã hoàn tất thay thế workload theo strategy |
-| Ready | Các instance đạt điều kiện readiness |
-| Smoke passed | Các kiểm tra nhanh và hành trình trọng yếu đã đạt |
-| Observing | Đang theo dõi metric và nghiệp vụ trong soak window |
-| Accepted | Các quality gate bắt buộc đạt, release được chấp nhận |
-| Handed off | Đã bàn giao dashboard, alert, runbook và ownership |
-| Closed | Kết thúc release watch, lưu bằng chứng và đóng release record |
+| Deployed | Artifact/configuration applied |
+| Rolled out | Controller finished replacing workloads per strategy |
+| Ready | Instances meet readiness conditions |
+| Smoke passed | Quick checks and critical journeys succeeded |
+| Observing | Monitoring metrics and business outcomes during soak window |
+| Accepted | Mandatory quality gates passed, release accepted |
+| Handed off | Dashboards, alerts, runbooks, and ownership transferred |
+| Closed | Release watch ended, evidence saved, release record closed |
 
-Có thể gộp một số trạng thái trong hệ thống quản lý release, nhưng cần biết rõ điều kiện chuyển trạng thái. Không dùng chữ “success” cho mọi mốc.
+Release management systems can merge some statuses, but transition rules must stay explicit. Never apply the single label "success" to every milestone.
 
-## 3. Xác định quality gate trước khi deploy
+## 3. Defining Quality Gates Before Deployment
 
-Gate hiệu quả khi được định nghĩa trước release, có thể đo và có người chịu trách nhiệm. Nếu chỉ quyết định tiêu chí sau khi thấy lỗi, nhóm dễ thay đổi ngưỡng để hợp thức hóa một release chưa an toàn.
+Gates are effective when defined prior to release, measurable, and owned. Deciding criteria only after seeing errors tempts teams to loosen thresholds to justify an unsafe release.
 
-Mỗi gate nên có:
+Each gate should define:
 
-- **Scope:** service, route, region, cluster, tenant hoặc cohort được kiểm tra.
-- **Signal:** metric, test, log, trace, trạng thái controller hoặc kết quả nghiệp vụ.
-- **Threshold:** ngưỡng đạt/không đạt, bao gồm cửa sổ thời gian và mẫu tối thiểu.
-- **Owner:** người/nhóm chịu trách nhiệm đọc kết quả và quyết định.
-- **Action:** promote, hold, rollback, roll-forward hoặc mở incident.
-- **Evidence:** link dashboard, test result, release ID và thời điểm xác minh.
+- **Scope:** service, route, region, cluster, tenant, or cohort checked.
+- **Signal:** metric, test, log, trace, controller state, or business outcome.
+- **Threshold:** pass/fail boundaries including time window and minimum samples.
+- **Owner:** person/team responsible for reading results and deciding.
+- **Action:** promote, hold, rollback, roll forward, or open an incident.
+- **Evidence:** dashboard links, test results, release ID, and verification timestamps.
 
-Ví dụ:
+Examples:
 
-| Gate | Điều kiện đạt minh họa | Nếu không đạt |
+| Gate | Illustrative Pass Condition | If Unmet |
 | --- | --- | --- |
-| Artifact identity | Image digest, commit và config đúng release record | Dừng promote, xác minh pipeline/artifact |
-| Workload | Desired replicas đều available; không có Pod lỗi kéo dài | Hold rollout, điều tra scheduling/probe |
-| Critical smoke | Health và các journey quan trọng đều thành công | Dừng traffic candidate, xử lý hoặc rollback |
-| Error rate | 5xx/timeout không vượt ngưỡng SLO trong cửa sổ đủ mẫu | Pause hoặc rollback theo severity |
-| Latency | p95/p99 nằm trong SLO và không regression vượt ngưỡng | Giữ traffic ở mức hiện tại hoặc rollback |
-| Data correctness | Không có mismatch, duplicate hoặc invariant violation | Dừng release và kích hoạt xử lý dữ liệu |
-| Async processing | Queue age/lag/retry/DLQ trong giới hạn | Hold, xử lý consumer/dependency |
-| Operations handoff | Dashboard, alert, runbook, owner và rollback plan đã xác nhận | Chưa đóng release watch |
+| Artifact identity | Image digest, commit, and config match release record | Halt promotion, verify pipeline/artifact |
+| Workload | Desired replicas available; no prolonged Pod failures | Hold rollout, inspect scheduling/probes |
+| Critical smoke | Health and critical journeys succeed | Halt candidate traffic, fix or rollback |
+| Error rate | 5xx/timeouts within SLO in a sufficient-sample window | Pause or rollback by severity |
+| Latency | p95/p99 within SLO and regressions within limits | Hold current traffic or rollback |
+| Data correctness | No mismatches, duplicates, or invariant breaches | Halt release and trigger data remediation |
+| Async processing | Queue age/lag/retries/DLQ within limits | Hold, resolve consumer/dependency |
+| Operations handoff | Dashboards, alerts, runbooks, owner, and rollback plan confirmed | Do not close release watch yet |
 
-Các ngưỡng trong bảng chỉ là ví dụ. Đặt giá trị dựa trên SLO, baseline, traffic volume và mức độ quan trọng của nghiệp vụ.
+Thresholds in the table are illustrative. Calibrate values to SLOs, baselines, traffic volume, and business criticality.
 
-## 4. Kiểm tra đúng artifact và trạng thái rollout
+## 4. Verifying Exact Artifact and Rollout State
 
-Trước khi chạy test nghiệp vụ, xác nhận môi trường đang chạy đúng release. Nếu kiểm tra nhầm image, namespace hoặc region, kết quả test không có giá trị cho release hiện tại.
+Before running business tests, verify the environment runs the exact release. Testing the wrong image, namespace, or region invalidates test results for the current release.
 
-Các thông tin cần đối chiếu:
+Items to cross-check:
 
-- Release ID, commit SHA, build number và image digest.
-- Tag và digest thực tế trên container đang chạy.
-- Helm chart, Kustomize overlay hoặc manifest version.
-- ConfigMap, Secret reference và feature flag version.
-- Database migration version và schema compatibility.
-- Cluster, namespace, region và workload được cập nhật.
-- Số replica mong muốn, số replica Ready/Available và Pod restart.
-- Service endpoint, Ingress/Gateway route và load balancer target health.
+- Release ID, commit SHA, build number, and image digest.
+- Actual tag and digest on running containers.
+- Helm chart, Kustomize overlay, or manifest version.
+- ConfigMap, Secret references, and feature flag versions.
+- Database migration version and schema compatibility.
+- Updated cluster, namespace, region, and workload.
+- Desired, Ready/Available replica counts, and Pod restarts.
+- Service endpoints, Ingress/Gateway routes, and load balancer target health.
 
-Ví dụ kiểm tra Kubernetes:
+Kubernetes verification examples:
 
 ~~~bash
 kubectl rollout status deployment/checkout-api -n checkout
@@ -134,424 +134,424 @@ kubectl describe deployment checkout-api -n checkout
 kubectl get endpointslice -n checkout
 ~~~
 
-Các lệnh trên cung cấp trạng thái hiện tại của workload và endpoint. Cần xem thêm image digest trong Pod spec/status, rollout history và release metadata theo công cụ triển khai của môi trường.
+These commands report current workload and endpoint state. Inspect image digests in Pod specs/statuses, rollout history, and release metadata via your environment's deployment tooling.
 
-### Rollout complete chưa đủ
+### Rollout Complete Is Not Enough
 
-Rollout complete có nghĩa Deployment controller đã đạt điều kiện rollout của nó. Điều này không chứng minh:
+Rollout complete means the Deployment controller satisfied its rollout rules. It does not prove:
 
-- Gateway/global load balancer đã hội tụ route.
-- Mọi region hoặc cluster đã được cập nhật.
-- Request thật có thể hoàn tất nghiệp vụ.
-- Dependency không bị quá tải.
-- Queue consumer không bị lag.
-- Dữ liệu không bị sai.
-- SLO vẫn đạt sau khi tăng traffic.
+- Gateways/global load balancers have converged routes.
+- All regions or clusters have updated.
+- Real user requests can complete business workflows.
+- Dependencies are free of overload.
+- Queue consumers have no lag.
+- Data is uncorrupted.
+- SLOs still hold once traffic scales up.
 
-Vì vậy, controller status chỉ là một gate kỹ thuật ban đầu.
+Therefore, controller status is only an initial technical gate.
 
-## 5. Kiểm tra readiness, endpoint và traffic routing
+## 5. Verifying Readiness, Endpoints, and Traffic Routing
 
-Sau deploy, xác nhận Pod được đưa vào service discovery khi thực sự sẵn sàng và traffic đi tới đúng backend.
+Post-deploy, confirm Pods enter service discovery only when truly ready and traffic reaches the right backends.
 
-Các điểm kiểm tra:
+Checkpoints:
 
-1. Startup probe đã hoàn tất, readiness ổn định và không flapping.
-2. Pod Ready xuất hiện trong EndpointSlice hoặc backend target.
-3. Pod NotReady/terminating đã bị loại khỏi đường nhận request mới.
-4. Service selector, port, targetPort và network policy đúng.
-5. Ingress/Gateway route, TLS, host/path/header match đúng.
-6. Load balancer health check và connection draining hoạt động.
-7. Canary/Blue-Green weight hoặc selector đang ở đúng tỷ lệ mong muốn.
-8. DNS/global routing đã hội tụ nếu release có thay đổi endpoint vùng.
+1. Startup probes complete; readiness stays steady without flapping.
+2. Ready Pods appear in EndpointSlices or backend target groups.
+3. NotReady/terminating Pods are removed from new request paths.
+4. Service selectors, ports, targetPorts, and network policies match.
+5. Ingress/Gateway routes, TLS, and host/path/header rules match.
+6. Load balancer health checks and connection draining work properly.
+7. Canary/Blue-Green weights or selectors match desired ratios.
+8. DNS/global routing has converged if regional endpoints changed.
 
-Kiểm tra cả từ bên trong cluster và từ đường truy cập mà người dùng thực sự sử dụng. Một request trực tiếp tới Pod có thể thành công trong khi ingress, WAF, TLS hoặc gateway route đang lỗi.
+Test both from inside the cluster and along the actual external path users take. An internal Pod request can succeed while ingress, WAF, TLS, or gateway routing fails.
 
-### Kiểm tra route theo từng lớp
+### Layer-by-Layer Route Verification
 
-| Lớp | Bằng chứng |
+| Layer | Evidence |
 | --- | --- |
-| Pod | Readiness condition, container port và log startup |
-| Service | EndpointSlice có đúng Pod/port healthy |
-| Ingress/Gateway | Route accepted/programmed, backendRefs và rule match |
-| Regional load balancer | Backend health, weight và connection draining |
-| Global traffic manager/DNS | Region target, failover policy, TTL và phân phối traffic |
-| Client | Request từ network path thực tế nhận đúng response |
+| Pod | Readiness condition, container ports, and startup logs |
+| Service | EndpointSlice lists healthy expected Pods/ports |
+| Ingress/Gateway | Route accepted/programmed, backendRefs, and rule matching |
+| Regional load balancer | Backend health, weights, and connection draining |
+| Global traffic manager/DNS | Regional targets, failover policy, TTL, and traffic split |
+| Client | Requests over real network paths get expected responses |
 
-Không dựa vào một lệnh curl nội bộ để kết luận toàn bộ routing production đã đúng.
+Never conclude all production routing works from a single internal `curl` command.
 
-## 6. Smoke test và kiểm tra hành trình nghiệp vụ
+## 6. Smoke Tests and Business Journey Verification
 
-Smoke test là tập kiểm tra ngắn để xác nhận các chức năng quan trọng vẫn hoạt động sau deploy. Nó nên chạy nhanh, ổn định, có kết quả rõ ràng và tránh tạo side effect không kiểm soát.
+Smoke tests are short checks confirming core functions work post-deploy. They should run fast, stay reliable, report clear outcomes, and avoid uncontrolled side effects.
 
-Một bộ smoke test có thể gồm:
+A smoke suite can include:
 
-- Health/readiness endpoint.
-- Xác thực bằng một test identity phù hợp.
-- Đọc dữ liệu mẫu đã chuẩn bị.
-- Thực hiện một thao tác ghi trong tenant/sandbox test.
-- Kiểm tra response schema, status code và error format.
-- Gọi qua gateway/ingress thật.
-- Kiểm tra một dependency critical.
-- Xác minh kết quả nghiệp vụ ở nơi dữ liệu được lưu.
+- Health/readiness endpoints.
+- Authentication with an appropriate test identity.
+- Reading prepared sample data.
+- Executing a write in a test tenant/sandbox.
+- Checking response schemas, status codes, and error formats.
+- Calling through real gateways/ingresses.
+- Checking a critical dependency.
+- Verifying business results in persistent storage.
 
-### Smoke test khác với test toàn diện
+### Smoke Tests Differ From Comprehensive Tests
 
-Smoke test không thay thế unit, integration, contract, regression, performance hoặc security testing trước deploy. Mục tiêu của nó là phát hiện lỗi triển khai rõ ràng trong production hoặc staging ngay sau khi release.
+Smoke tests do not replace pre-deploy unit, integration, contract, regression, performance, or security testing. Their goal is catching obvious deployment errors in production or staging right after release.
 
-Không chạy test tạo payment thật, gửi email khách hàng, tạo shipment hoặc kích hoạt webhook đối tác trong production nếu chưa có cơ chế sandbox/cleanup được phê duyệt. Dùng test account và dữ liệu nhận diện rõ, idempotency key, hoặc thao tác read-only.
+Never run tests that trigger real payments, customer emails, shipments, or partner webhooks in production without approved sandbox/cleanup controls. Use clearly tagged test accounts/data, idempotency keys, or read-only flows.
 
-### Ví dụ journey cho Checkout
+### Checkout Journey Example
 
-| Bước | Kiểm tra | Kết quả cần xác nhận |
+| Step | Check | Expected Confirmation |
 | --- | --- | --- |
-| 1 | Gọi API lấy giỏ hàng bằng test identity | Auth và route hoạt động |
-| 2 | Tính giá và phí vận chuyển | Currency, tax và total đúng |
-| 3 | Tạo đơn test với idempotency key | Chỉ tạo một đơn |
-| 4 | Kiểm tra trạng thái đơn | Trạng thái ban đầu đúng |
-| 5 | Xác minh event/order record | Dữ liệu và event liên quan nhất quán |
-| 6 | Kiểm tra worker xử lý tác vụ nền | Job hoàn tất hoặc có trạng thái chờ đúng |
-| 7 | Kiểm tra cleanup/refund trong sandbox nếu cần | Không để lại side effect thử nghiệm |
+| 1 | Call cart API with test identity | Auth and routing work |
+| 2 | Compute price and shipping fee | Currency, tax, and total match |
+| 3 | Create test order with idempotency key | Exactly one order created |
+| 4 | Inspect order status | Initial status accurate |
+| 5 | Verify event/order records | Data and related events consistent |
+| 6 | Check background worker task | Job completes or enters valid pending state |
+| 7 | Run sandbox cleanup/refund if needed | No leftover test side effects |
 
-Journey cần có timeout, expected result và cách dọn dữ liệu test. Nếu thao tác ghi không thể cleanup an toàn, thay bằng test mode hoặc read-only flow.
+Journeys need timeouts, expected outputs, and test-data cleanup. If writes cannot be safely cleaned up, use test modes or read-only checks.
 
-## 7. Xác minh dữ liệu và tương thích phiên bản
+## 7. Verifying Data and Version Compatibility
 
-Release có thể chạy khỏe nhưng làm sai dữ liệu hoặc không tương thích với các phiên bản còn tồn tại. Trước khi chấp nhận release, kiểm tra:
+A release can run cleanly yet corrupt data or break compatibility with coexisting versions. Before accepting a release, verify:
 
-- Schema migration đã hoàn tất và đúng phiên bản.
-- Ứng dụng cũ/mới có thể cùng hoạt động trong rollout window.
-- Record count, tổng tiền, trạng thái và invariant nghiệp vụ không bị sai.
-- Không có duplicate transaction hoặc side effect do retry.
-- Event schema và consumer tương thích.
-- Cache key/format mới không làm hỏng reader cũ.
-- Rollback artifact còn khả thi với state hiện tại hoặc đã có recovery plan.
-- Backup/PITR và RPO/RTO đã được xác nhận nếu migration có rủi ro dữ liệu.
+- Schema migrations completed at the exact version.
+- Old/new apps coexist safely across the rollout window.
+- Record counts, monetary totals, states, and business invariants hold.
+- No duplicate transactions or retry side effects occur.
+- Event schemas and consumers remain compatible.
+- New cache keys/formats do not break old readers.
+- Rollback artifacts remain viable against current state, or a recovery plan exists.
+- Backups/PITR and RPO/RTO are verified if migrations carry data risk.
 
-Ví dụ, khi đổi amount từ đơn vị đồng sang đơn vị nhỏ nhất, smoke test chỉ kiểm tra API trả 200 là không đủ. Cần kiểm tra đơn test, tổng tiền, currency, phép làm tròn và cách phiên bản cũ đọc dữ liệu.
+For instance, changing amounts from major currency units to minor units cannot rely on HTTP 200 smoke checks alone. Verify test orders, totals, currencies, rounding, and how old versions read the records.
 
-### Kiểm tra dữ liệu theo mức rủi ro
+### Data Checks by Risk Level
 
-| Mức thay đổi | Kiểm tra gợi ý |
+| Change Scope | Suggested Checks |
 | --- | --- |
-| Chỉ thay đổi UI/text | Smoke test hiển thị và route |
-| Thay đổi API additive | Contract test với client cũ/mới và response schema |
-| Thay đổi business logic | So sánh input/output mẫu, invariant và workflow |
-| Expand schema/backfill | Số bản ghi, mismatch, null, duplicate và tiến độ backfill |
-| Migration phá hủy | Backup/PITR, compatibility, rollback/roll-forward plan và phê duyệt |
-| Payment/event side effect | Idempotency, event count, reconciliation và trạng thái provider |
+| UI/text only | Display and route smoke tests |
+| Additive API changes | Contract tests with old/new clients and response schemas |
+| Business logic changes | Sample input/output comparisons, invariants, and workflows |
+| Schema expand/backfill | Record counts, mismatches, nulls, duplicates, and backfill progress |
+| Destructive migration | Backup/PITR, compatibility, rollback/roll-forward plans, and approvals |
+| Payment/event side effects | Idempotency, event counts, reconciliation, and provider states |
 
-Không đánh dấu release thành công nếu có lỗi data correctness nghiêm trọng chỉ vì metric HTTP vẫn xanh.
+Never mark a release successful if serious data correctness bugs exist simply because HTTP metrics remain green.
 
-## 8. Kiểm tra dependency và tác vụ nền
+## 8. Checking Dependencies and Background Tasks
 
-Service thường phụ thuộc database, cache, message broker, identity provider, search, storage và API bên ngoài. Một dependency có thể hoạt động trong smoke test đơn lẻ nhưng suy giảm dưới tải sau rollout.
+Services depend on databases, caches, message brokers, identity providers, search, storage, and external APIs. A dependency can pass isolated smoke checks yet degrade under post-rollout production load.
 
-Kiểm tra:
+Check:
 
-- Database connection pool, query latency, lock wait và replication lag.
-- Cache availability, hit ratio, eviction và key version.
-- Broker connection, publish/consume rate, consumer count và lag.
-- Queue backlog, oldest message age, retry/redelivery và DLQ.
-- Worker restart, job completion rate và processing duration.
-- Downstream API error, timeout, rate limit và circuit breaker.
-- Object storage, DNS, TLS, secret và certificate.
+- Database connection pools, query latency, lock waits, and replication lag.
+- Cache availability, hit ratio, evictions, and key versions.
+- Broker connections, publish/consume rates, consumer counts, and lag.
+- Queue backlogs, oldest message age, retries/redeliveries, and DLQs.
+- Worker restarts, job completion rates, and processing durations.
+- Downstream API errors, timeouts, rate limits, and circuit breakers.
+- Object storage, DNS, TLS, secrets, and certificates.
 
-Với worker, xác minh cả message đang in-flight và message đã ack/commit. Khi rollback consumer, message đã xử lý hoặc side effect đã phát sinh không tự quay lại trạng thái trước.
+For workers, verify both in-flight and acknowledged/committed messages. Rolling back consumers does not undo messages already processed or side effects already emitted.
 
-### Kiểm tra queue sau deploy
+### Post-Deploy Queue Checks
 
-| Tín hiệu | Điều kiện chấp nhận |
+| Signal | Acceptance Condition |
 | --- | --- |
-| Arrival/completion rate | Consumer theo kịp tốc độ đến hoặc backlog giảm theo kế hoạch |
-| Oldest message age | Nằm trong deadline/SLO nghiệp vụ |
-| Retry/redelivery | Không tăng bất thường theo release |
-| DLQ | Không có burst lỗi mới hoặc message quan trọng bị dead-letter |
-| Consumer health | Replica hoạt động, không restart liên tục, progress/offset tiến lên |
-| Data reconciliation | Không mất hoặc xử lý trùng công việc |
+| Arrival/completion rate | Consumers keep pace with arrivals or backlog drains on schedule |
+| Oldest message age | Within business deadlines/SLOs |
+| Retries/redeliveries | No abnormal post-release spike |
+| DLQ | No new error bursts or critical dead-lettered messages |
+| Consumer health | Replicas active, no continuous restarts, progress/offsets advancing |
+| Data reconciliation | Zero dropped or duplicate work |
 
-Một queue có backlog cao không nhất thiết là release lỗi nếu đang xử lý batch đã được lên lịch. Cần so sánh baseline, deadline và drain time.
+High queue depth is not automatically a bad release if processing a scheduled batch. Compare against baselines, deadlines, and drain times.
 
-## 9. Đánh giá bốn tín hiệu vàng sau deploy
+## 9. Evaluating the Four Golden Signals Post-Deploy
 
-Sau khi smoke test đạt, quan sát Errors, Latency, Traffic và Saturation trong soak window. Cần tách metric theo service, route, region, workload class và release version.
+Once smoke tests pass, observe Errors, Latency, Traffic, and Saturation over the soak window. Segment metrics by service, route, region, workload class, and release version.
 
-| Tín hiệu | Metric | Câu hỏi chấp nhận |
+| Signal | Metrics | Acceptance Question |
 | --- | --- | --- |
-| Errors | 5xx, timeout, business failure, retry, DLQ | Có lỗi mới hoặc error ratio vượt SLO không? |
-| Latency | p50/p95/p99, dependency duration, queue wait | Tail latency có xấu đi so với baseline không? |
-| Traffic | RPS, bytes, route mix, message arrival | Candidate có nhận đúng tải và đủ mẫu không? |
-| Saturation | CPU/throttling, memory, disk, network, pool, queue | Có resource/dependency nào tiến gần giới hạn không? |
+| Errors | 5xx, timeouts, business failures, retries, DLQ | Any new errors or error ratio exceeding SLO? |
+| Latency | p50/p95/p99, dependency durations, queue waits | Did tail latency degrade vs. baseline? |
+| Traffic | RPS, bytes, route mix, message arrivals | Does candidate get expected load and enough samples? |
+| Saturation | CPU/throttling, memory, disk, network, pools, queues | Is any resource/dependency nearing limits? |
 
-### So sánh với baseline
+### Baseline Comparison
 
-Baseline nên lấy từ khoảng thời gian đại diện trước release, có cùng điều kiện traffic nếu có thể. Đối chiếu:
+Baselines should come from a representative pre-release period with matching traffic conditions whenever possible. Align:
 
-- Cùng route hoặc workload class.
-- Cùng region/tenant cohort nếu request mix khác nhau.
-- Cùng cửa sổ giờ/ngày khi traffic có chu kỳ.
-- Cùng metric semantics, histogram bucket và sampling policy.
-- Cùng điều kiện loại trừ health check/synthetic traffic.
+- Same route or workload class.
+- Same region/tenant cohort when request mixes differ.
+- Same hour/day window for cyclical traffic.
+- Same metric semantics, histogram buckets, and sampling policies.
+- Same exclusions for health checks/synthetic traffic.
 
-Nếu traffic candidate quá ít, không đủ mẫu để đánh giá percentile hoặc error ratio. Khi đó giữ tỷ lệ traffic hiện tại hoặc tiếp tục quan sát; không kết luận PASS chỉ vì chưa thấy lỗi.
+If candidate traffic is too sparse, samples are insufficient to evaluate percentiles or error ratios. Hold current traffic share or keep observing; never conclude `PASS` just because no errors appeared yet.
 
-## 10. Soak time và điều kiện kết thúc quan sát
+## 10. Soak Time and Observation Closure Conditions
 
-Soak time là khoảng thời gian release được giữ ở một mức traffic/replica nhất định để quan sát hành vi thực tế trước khi promote hoặc đóng release watch.
+Soak time is how long a release stays at a given traffic/replica level to observe real behavior before promoting or closing the release watch.
 
-Thời gian phù hợp phụ thuộc:
+Suitable duration depends on:
 
-- Mức độ rủi ro và phạm vi thay đổi.
-- Traffic volume và chu kỳ tải.
-- Tần suất job/cron/queue workflow.
-- Thời gian cache warm, token/session lifetime và TTL.
-- Thời gian replication hoặc eventual consistency.
-- Số lượng mẫu cần để đánh giá SLI.
-- Thời gian phát hiện các lỗi chỉ xảy ra ở giờ cao điểm hoặc batch window.
+- Risk level and change scope.
+- Traffic volume and load cycles.
+- Job/cron/queue workflow schedules.
+- Cache warm-up, token/session lifetimes, and TTLs.
+- Replication or eventual consistency delays.
+- Sample counts needed to evaluate SLIs.
+- Time needed to detect issues occurring only at peak hours or batch windows.
 
-Một API traffic cao có thể có đủ mẫu trong vài phút; một job chạy mỗi đêm cần quan sát ít nhất chu kỳ job liên quan hoặc có test thay thế đã được chứng minh. Không dùng một soak time cố định cho mọi release.
+A high-traffic API may gather enough samples in minutes; a nightly job requires observing at least one relevant job cycle or running proven equivalent tests. Never fix one soak duration for every release.
 
-### Điều kiện kết thúc soak
+### Conditions to End Soak
 
-Có thể kết thúc quan sát khi:
+Observation can conclude when:
 
-1. Đã qua thời gian tối thiểu theo risk tier.
-2. Có đủ request/job volume để đánh giá.
-3. Error rate và latency đạt ngưỡng.
-4. Saturation và dependency load ổn định.
-5. Queue/worker không có backlog hoặc DLQ bất thường.
-6. Không có data correctness issue hoặc incident mới liên quan release.
-7. Các cảnh báo và dashboard hoạt động đúng.
-8. Người có thẩm quyền chấp nhận release và ownership đã được bàn giao.
+1. Minimum duration for the risk tier has elapsed.
+2. Request/job volume is sufficient for evaluation.
+3. Error rate and latency meet thresholds.
+4. Saturation and dependency loads have stabilized.
+5. Queues/workers show no abnormal backlogs or DLQs.
+6. No data correctness issues or new release-related incidents exist.
+7. Alerts and dashboards function properly.
+8. Authorized parties accept the release and ownership is handed off.
 
-Nếu một điều kiện chưa có dữ liệu, trạng thái nên là Observing/Unknown thay vì PASS.
+If any condition lacks data, keep status as `Observing`/`Unknown` instead of `PASS`.
 
-## 11. Quyết định PASS, HOLD, ROLLBACK hoặc ROLL-FORWARD
+## 11. Deciding PASS, HOLD, ROLLBACK, or ROLL-FORWARD
 
-Một quality gate nên có các kết quả rõ ràng:
+Quality gates must have explicit outcomes:
 
-| Quyết định | Khi sử dụng | Hành động |
+| Decision | When Used | Action |
 | --- | --- | --- |
-| PASS | Tất cả gate bắt buộc đạt và có đủ bằng chứng | Promote hoặc bàn giao theo kế hoạch |
-| HOLD | Chưa đủ mẫu, metric chưa ổn định hoặc cần điều tra | Giữ traffic/replica ở mức hiện tại, không promote |
-| ROLLBACK | Candidate gây lỗi nghiêm trọng và state còn tương thích với phiên bản cũ | Dừng traffic mới, rollback theo runbook và xác minh |
-| ROLL-FORWARD | State đã thay đổi hoặc artifact cũ không còn tương thích | Sửa và phát hành bản mới tương thích với state hiện tại |
-| INCIDENT | Có ảnh hưởng người dùng/dữ liệu cần điều phối sự cố | Kích hoạt incident process, containment và ownership rõ |
+| PASS | All mandatory gates pass with sufficient evidence | Promote or hand off as planned |
+| HOLD | Insufficient samples, unstable metrics, or investigation needed | Hold current traffic/replicas, do not promote |
+| ROLLBACK | Candidate causes severe bugs and state remains compatible with old version | Stop new traffic, rollback per runbook, and verify |
+| ROLL-FORWARD | State has moved forward or old artifact is incompatible | Fix and ship a new version compatible with current state |
+| INCIDENT | User/data impact requires incident coordination | Trigger incident process with clear containment and ownership |
 
-Rollback không luôn là lựa chọn an toàn. Nếu migration đã phá hủy dữ liệu hoặc phiên bản mới đã tạo side effect, đổi image về bản cũ có thể khiến lỗi nặng hơn. Cần kiểm tra state, schema, message và hệ thống ngoài trước khi chọn recovery.
+Rollback is not always safe. If a migration made destructive changes or the new version emitted irreversible side effects, reverting the image can worsen errors. Check state, schemas, messages, and external systems before picking recovery paths.
 
-### Gate không đạt nhưng chưa rõ nguyên nhân
+### Unmet Gates With Unclear Causes
 
-Khi metric thiếu, telemetry mất hoặc kết quả test không xác định, không tự coi là thành công. Giữ rollout ở trạng thái an toàn, khôi phục khả năng quan sát và thu thập bằng chứng. Nếu không thể duy trì candidate an toàn, dùng phương án dừng/rollback đã được đánh giá trước.
+When metrics are missing, telemetry drops, or tests are inconclusive, never assume success. Keep the rollout safe, restore observability, and collect evidence. If maintaining the candidate safely is impossible, apply pre-assessed stop/rollback measures.
 
-## 12. Quality gate theo từng deployment strategy
+## 12. Quality Gates by Deployment Strategy
 
-Các chiến lược có điểm xác nhận khác nhau:
+Each strategy has different verification checkpoints:
 
-| Strategy | Gate trước khi mở traffic | Gate trong rollout | Gate trước khi đóng |
+| Strategy | Gate Before Opening Traffic | Gate During Rollout | Gate Before Closure |
 | --- | --- | --- | --- |
-| Recreate | Artifact, config, migration và dependency sẵn sàng | Instance mới Ready, smoke test và route hoạt động | SLO, data correctness và queue ổn định sau khi nhận tải |
-| Rolling Update | Schema/API tương thích với phiên bản cũ và mới | Mỗi batch Pod Ready, lỗi/latency không regression | Toàn bộ replica mới healthy, không còn Pod cũ ngoài dự kiến |
-| Blue-Green | Green warm-up, smoke test, dữ liệu/config tương thích | Cutover weight, backend health và synthetic journey | Traffic chuyển đúng, Blue được giữ trong rollback window theo kế hoạch |
-| Canary | Candidate identity, telemetry và routing weight chính xác | Tăng traffic theo gate, đủ mẫu và soak time | Promote toàn bộ hoặc rollback candidate; xác minh stable health |
+| Recreate | Artifact, config, migration, and dependencies ready | New instances Ready, smoke tests and routes working | SLO, data correctness, and queues stable under load |
+| Rolling Update | Schema/API compatible across old and new versions | Each Pod batch Ready, no error/latency regression | All new replicas healthy, zero unexpected old Pods |
+| Blue-Green | Green warm-up, smoke tests, data/config compatible | Cutover weights, backend health, and synthetic journeys | Traffic shifted cleanly; Blue kept for planned rollback window |
+| Canary | Accurate candidate identity, telemetry, and routing weights | Ramp traffic via gates, sufficient samples and soak time | Full promotion or candidate rollback; verify stable health |
 
 ### Recreate
 
-Vì phiên bản cũ có thể đã dừng trước khi bản mới sẵn sàng, gate trước deploy và kiểm tra khởi động cần được chuẩn bị kỹ. Sau khi instance mới lên, smoke test và kiểm tra nghiệp vụ phải hoàn tất trước khi coi dịch vụ đã phục hồi. Nếu có downtime, đo thời gian gián đoạn thực tế từ phía client.
+Since the old version may stop before the new version is ready, pre-deploy gates and startup checks require careful preparation. Once new instances come up, smoke tests and business checks must pass before considering service restored. If downtime occurred, measure actual client-visible outage duration.
 
 ### Rolling Update
 
-Theo dõi từng batch, không chỉ trạng thái cuối. Một batch có thể làm latency hoặc error rate tăng trước khi Deployment controller báo lỗi. Cần bảo đảm phiên bản cũ và mới cùng dùng được schema/API trong thời gian overlap.
+Monitor batch by batch, not just final state. One batch can spike latency or error rates before the Deployment controller flags errors. Ensure old and new versions share schema/API compatibility throughout the overlap window.
 
 ### Blue-Green
 
-Green cần được warm và kiểm tra trước cutover. Sau khi chuyển traffic, xác nhận load balancer đã hội tụ và request thật đi tới Green. Giữ khả năng quay về Blue trong thời gian được định nghĩa, nhưng xác minh Blue vẫn tương thích với dữ liệu được Green ghi.
+Green must be warmed and tested before cutover. Post-switch, confirm load balancers converged and real requests hit Green. Retain Blue fallback for the defined window, while ensuring Blue remains compatible with any data Green wrote.
 
 ### Canary
 
-Đặt bước tăng traffic có điều kiện, ví dụ 1% → 5% → 20% → 50% → 100%, nhưng tỷ lệ chỉ là ví dụ. Mỗi bước cần đủ volume và soak window; dừng tăng nếu error, latency, saturation hoặc business metric xấu đi. Không promote chỉ dựa vào phần trăm traffic đã chuyển.
+Define conditional ramp steps—for instance `1% → 5% → 20% → 50% → 100%` (percentages illustrative). Each step needs sufficient volume and a soak window; halt expansion if errors, latency, saturation, or business metrics degrade. Never promote based solely on traffic percentage shifted.
 
-## 13. Handoff từ release team sang normal operations
+## 13. Handoff From Release Team to Normal Operations
 
-Bàn giao không chỉ là gửi một tin nhắn “deploy xong”. Đội vận hành cần đủ thông tin để nhận biết vấn đề, hiểu thay đổi và biết hành động khi có cảnh báo.
+Handoff is more than sending a "deploy done" message. Operations needs sufficient context to spot issues, understand changes, and act on alerts.
 
-Gói bàn giao nên có:
+A handoff package should contain:
 
-- Release ID, service, environment, cluster/region và thời điểm deploy.
-- Image digest, commit, chart/manifest và config version.
-- Tóm tắt thay đổi nghiệp vụ/kỹ thuật và phạm vi ảnh hưởng.
-- Kết quả rollout, smoke test, data validation và soak gate.
-- Dashboard chính và dashboard theo release.
-- Alert mới/thay đổi, threshold, owner và escalation route.
-- Runbook xử lý lỗi phổ biến, rollback/roll-forward và dependency.
-- Migration/schema/event/API compatibility và giới hạn rollback.
-- Known issues, rủi ro còn lại, workaround và thời hạn xử lý.
-- Người chịu trách nhiệm service, database, platform và incident commander.
-- Thời điểm kết thúc release watch và người nhận ownership.
+- Release ID, service, environment, cluster/region, and deploy timestamp.
+- Image digest, commit, chart/manifest, and config versions.
+- Summary of business/technical changes and impact scope.
+- Rollout, smoke test, data validation, and soak gate results.
+- Main dashboards and release-scoped dashboards.
+- New/modified alerts, thresholds, owners, and escalation routes.
+- Runbooks for common failures, rollback/roll-forward, and dependencies.
+- Migration/schema/event/API compatibility and rollback boundaries.
+- Known issues, residual risks, workarounds, and remediation deadlines.
+- Accountable owners for service, database, platform, and incident command.
+- Release watch end time and ownership acceptance.
 
-### Ai nhận việc gì?
+### Who Owns What?
 
-| Vai trò | Trách nhiệm khi handoff |
+| Role | Handoff Responsibility |
 | --- | --- |
-| Release owner | Xác nhận release identity, kết quả gate và rủi ro còn lại |
-| Service owner | Chịu trách nhiệm hành vi nghiệp vụ và quyết định kỹ thuật của service |
-| On-call/SRE | Nhận dashboard, alert, runbook và điều phối phản ứng vận hành |
-| Platform/Infrastructure | Theo dõi cluster, network, ingress, storage và capacity |
-| Database owner | Xác nhận migration, data integrity, backup/recovery |
-| Product/Business owner | Xác nhận luồng nghiệp vụ, tác động người dùng và tiêu chí chấp nhận |
+| Release owner | Confirm release identity, gate outcomes, and residual risks |
+| Service owner | Own business behavior and technical decisions for the service |
+| On-call/SRE | Receive dashboards, alerts, runbooks, and coordinate operational response |
+| Platform/Infrastructure | Monitor clusters, networking, ingress, storage, and capacity |
+| Database owner | Confirm migrations, data integrity, and backup/recovery |
+| Product/Business owner | Confirm business flows, user impact, and acceptance criteria |
 
-Một người có thể đảm nhiệm nhiều vai trò trong nhóm nhỏ. Dù vậy, mỗi trách nhiệm phải có owner được nêu rõ; không để quyết định rollback hoặc data recovery bị bỏ trống.
+One person may fill multiple roles in small teams. Even then, every responsibility must name an explicit owner; never leave rollback or data recovery ownership unassigned.
 
-## 14. Dashboard, alert và runbook trước khi handoff
+## 14. Dashboards, Alerts, and Runbooks Before Handoff
 
-Trước khi chuyển sang normal monitoring, xác nhận:
+Before transitioning to normal monitoring, verify:
 
-1. Dashboard mở được với quyền của on-call.
-2. Metric có dữ liệu mới, không bị scrape gap hoặc label sai.
-3. Alert rule đã được nạp và notification route tới đúng channel/on-call.
-4. Alert test hoặc kiểm tra route notification đã được thực hiện theo quy trình.
-5. Runbook có bước điều tra đầu tiên và hành động giảm tác động.
-6. Dashboard thể hiện release/version để phân biệt stable và candidate.
-7. Dependency dashboard và service map có thể truy cập.
-8. Log/trace có correlation ID và không lộ secret/PII.
+1. Dashboards load under on-call permissions.
+2. Metrics carry fresh data with no scrape gaps or wrong labels.
+3. Alert rules are loaded and notification routes reach the right channel/on-call.
+4. Alert tests or notification-route checks ran per procedure.
+5. Runbooks list initial triage steps and mitigation actions.
+6. Dashboards distinguish release/version between stable and candidate.
+7. Dependency dashboards and service maps are accessible.
+8. Logs/traces include correlation IDs without exposing secrets/PII.
 
-Alert tồn tại trong cấu hình nhưng không được route tới người trực vẫn là một lỗ hổng vận hành. Hãy kiểm tra end-to-end đường đi của alert, không chỉ trạng thái rule.
+An alert configured in code that never routes to the on-call responder remains an operational gap. Test the alert path end-to-end, not just rule syntax.
 
-### Runbook tối thiểu
+### Minimum Runbook Contents
 
-Runbook nên ghi:
+Runbooks should document:
 
-- Triệu chứng và mức độ ảnh hưởng.
-- Dashboard/metric cần xem đầu tiên.
-- Cách xác định release, route, region và dependency liên quan.
-- Lệnh kiểm tra an toàn, có namespace/context rõ.
-- Điều kiện pause rollout hoặc chuyển traffic.
-- Điều kiện rollback artifact, roll-forward hoặc mở incident.
-- Tác động tới database, queue, message và side effect.
-- Cách xác minh hệ thống phục hồi.
-- Người cần liên hệ và escalation path.
+- Symptoms and impact severity.
+- First dashboards/metrics to inspect.
+- How to identify affected release, route, region, and dependencies.
+- Safe inspection commands with explicit namespaces/contexts.
+- Conditions to pause rollout or shift traffic.
+- Conditions to rollback artifacts, roll forward, or declare an incident.
+- Impacts on databases, queues, messages, and side effects.
+- How to verify system recovery.
+- Contacts and escalation paths.
 
-Không đưa secret, token hoặc câu lệnh phá hủy vào runbook mà không có cảnh báo và quyền hạn phù hợp. Các thao tác data recovery cần chỉ rõ người có thẩm quyền và điều kiện phê duyệt.
+Do not place secrets, tokens, or destructive commands in runbooks without clear warnings and permission gates. Data recovery procedures must name authorized personnel and approval requirements.
 
-## 15. Release watch và tiêu chí chuyển sang giám sát bình thường
+## 15. Release Watch and Criteria to Enter Normal Monitoring
 
-Sau khi gate kỹ thuật và nghiệp vụ đạt, có thể vẫn cần một giai đoạn release watch với người triển khai trực tiếp theo dõi. Handoff sang normal operations xảy ra khi đội nhận đã xác nhận có thể tự theo dõi và phản ứng.
+Even after technical and business gates pass, a release watch period with active deployer monitoring may still be needed. Handoff to normal operations happens once the receiving team confirms it can monitor and respond independently.
 
-Một quy trình:
+A standard sequence:
 
-1. Release owner trình bày thay đổi và kết quả kiểm tra.
-2. On-call mở dashboard và xác nhận alert/notification route.
-3. Hai bên rà soát known issues, rollback boundary và escalation.
-4. On-call xác nhận nhận ownership.
-5. Release owner duy trì hỗ trợ trong khoảng watch đã thống nhất.
-6. Khi hết watch và không có điều kiện mở incident, ghi nhận đóng release.
+1. Release owner walks through changes and verification results.
+2. On-call opens dashboards and confirms alert/notification routing.
+3. Both sides review known issues, rollback boundaries, and escalations.
+4. On-call formally accepts ownership.
+5. Release owner stays available through the agreed watch window.
+6. When watch ends without open incident triggers, formally close the release.
 
-Nếu có cảnh báo đang mở, metric chưa ổn định hoặc data reconciliation còn dang dở, không đóng release watch chỉ vì đã hết thời gian dự kiến. Chuyển sang incident/problem follow-up với owner và deadline rõ.
+If alerts remain open, metrics stay unstable, or data reconciliation is incomplete, never close the release watch simply because the scheduled window expired. Hand over into incident/problem follow-up with clear owners and deadlines.
 
-## 16. Các tình huống cần giữ release ở trạng thái chưa chấp nhận
+## 16. Situations Requiring Keeping the Release Unaccepted
 
-| Tình huống | Vì sao chưa thể PASS | Hành động |
+| Situation | Why Not PASS Yet | Action |
 | --- | --- | --- |
-| Pod Ready nhưng smoke test thất bại | Workload sẵn sàng ở mức probe nhưng nghiệp vụ lỗi | Hold traffic/promote, điều tra route và dependency |
-| Error rate thấp nhưng traffic quá ít | Chưa đủ mẫu để kết luận | Tiếp tục soak hoặc chạy test/synthetic phù hợp |
-| p95 đạt nhưng p99 vượt SLO | Tail latency vẫn ảnh hưởng một nhóm người dùng | Điều tra outlier, dependency và request class |
-| Canary ổn nhưng stable bị tăng saturation | Candidate có thể gây tải chung lên dependency | Giảm/pause candidate và đánh giá shared dependency |
-| Queue depth giảm nhưng DLQ tăng | Công việc có thể bị loại khỏi luồng bình thường | Kiểm tra DLQ, retry và business reconciliation |
-| Migration thành công nhưng phiên bản cũ không đọc schema mới | Rollback artifact không an toàn | Giữ release state và xác nhận roll-forward/recovery |
-| Alert không tới on-call | Không bảo đảm phát hiện và phản ứng sự cố | Sửa notification route và xác minh lại |
-| Dashboard thiếu metric sau deploy | Không có bằng chứng quan sát đầy đủ | Khôi phục telemetry, giữ trạng thái Observing |
-| Global routing chưa hội tụ | Người dùng ở một số vùng vẫn đi tới backend cũ/lỗi | Xác minh DNS/load balancer và từng region |
-| Known issue chưa có owner | Rủi ro vận hành không được tiếp nhận | Gán owner, deadline và escalation trước handoff |
+| Pods Ready yet smoke tests fail | Workloads pass probes while business logic fails | Hold traffic/promotion, inspect routes and dependencies |
+| Low error rate with tiny traffic | Insufficient samples to conclude | Extend soak or run appropriate synthetic tests |
+| p95 passes yet p99 exceeds SLO | Tail latency still hurts a user cohort | Inspect outliers, dependencies, and request classes |
+| Canary healthy yet stable saturation climbs | Candidate may strain shared dependencies | Reduce/pause candidate and assess shared dependencies |
+| Queue depth drops yet DLQ spikes | Work may be falling out of normal processing | Inspect DLQ, retries, and business reconciliation |
+| Migration succeeded yet old version cannot read new schema | Artifact rollback is unsafe | Hold release state and confirm roll-forward/recovery |
+| Alerts fail to reach on-call | Incident detection and response unassured | Fix notification routing and re-verify |
+| Dashboards miss post-deploy metrics | Observational evidence incomplete | Restore telemetry, stay in `Observing` |
+| Global routing has not converged | Users in some regions still hit old/failing backends | Check DNS/load balancers and each region |
+| Known issue lacks an owner | Operational risk goes unowned | Assign owner, deadline, and escalation before handoff |
 
-## 17. Lưu release evidence và audit trail
+## 17. Saving Release Evidence and Audit Trails
 
-Mỗi release nên có một record để người khác có thể hiểu điều gì đã được triển khai, kiểm tra ra sao và vì sao được chấp nhận.
+Every release needs a record enabling others to trace what shipped, how it was tested, and why it was accepted.
 
-Release record có thể lưu:
+A release record can store:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Release ID | Định danh duy nhất của lần phát hành |
-| Service/environment | Tên service, namespace, cluster và region |
+| Release ID | Unique release identifier |
+| Service/environment | Service name, namespace, cluster, and region |
 | Artifact | Image digest, commit SHA, build ID |
-| Configuration | Chart/manifest, config version và feature flag |
-| Strategy | Recreate, Rolling Update, Blue-Green hoặc Canary |
+| Configuration | Chart/manifest, config version, and feature flags |
+| Strategy | Recreate, Rolling Update, Blue-Green, or Canary |
 | Timeline | Start, rollout complete, smoke pass, soak start/end, handoff |
-| Gate results | PASS/HOLD/FAIL và link bằng chứng từng gate |
-| Metrics | Error, latency, traffic, saturation và business SLI |
-| Data | Migration ID, schema version, reconciliation và compatibility |
-| Recovery | Rollback/roll-forward/compensation plan và giới hạn |
-| Ownership | Release owner, service owner, on-call và người chấp nhận |
-| Follow-up | Known issue, action, owner và due date |
+| Gate results | PASS/HOLD/FAIL and evidence links per gate |
+| Metrics | Errors, latency, traffic, saturation, and business SLIs |
+| Data | Migration ID, schema version, reconciliation, and compatibility |
+| Recovery | Rollback/roll-forward/compensation plan and boundaries |
+| Ownership | Release owner, service owner, on-call, and acceptor |
+| Follow-up | Known issues, actions, owners, and due dates |
 
-Lưu link tới dashboard, test report, trace, change record và incident nếu có. Không chụp một ảnh dashboard duy nhất rồi coi đó là bằng chứng đầy đủ nếu không có khoảng thời gian, filter hoặc release identity.
+Link to dashboards, test reports, traces, change records, and incidents if any. Never take one dashboard screenshot and treat it as complete evidence without time ranges, filters, or release identity.
 
-## 18. Thực hành: xác nhận release Checkout API và bàn giao on-call
+## 18. Practice: Validating Checkout API Release and On-Call Handoff
 
-**Bối cảnh:** Checkout API được nâng từ v1 lên v2 bằng Canary. Candidate đã nhận traffic tăng dần tới 100%, Deployment controller báo hoàn tất và smoke test cơ bản trả kết quả thành công. Nhóm cần xác nhận nghiệp vụ, metric, queue và data trước khi bàn giao cho đội vận hành.
+**Context:** Checkout API upgrades from v1 to v2 via Canary. Candidate ramped gradually to 100%, Deployment controller reports complete, and basic smoke tests succeeded. The team must verify business logic, metrics, queues, and data before handing off to operations.
 
-### Phần A — Xác minh release và routing
+### Part A — Verify Release and Routing
 
-1. Đối chiếu release ID, image digest, config và namespace.
-2. Kiểm tra replica Ready/Available, restart, EndpointSlice và Gateway route.
-3. Xác minh traffic production đang đi tới v2 ở mọi region dự kiến.
-4. Kiểm tra không còn candidate/stable backend ngoài kế hoạch.
+1. Cross-check release ID, image digest, config, and namespace.
+2. Check Ready/Available replicas, restarts, EndpointSlices, and Gateway routes.
+3. Confirm production traffic reaches v2 across all expected regions.
+4. Confirm no unintended candidate/stable backends remain.
 
-### Phần B — Chạy critical journeys
+### Part B — Run Critical Journeys
 
-1. Dùng test identity để đọc giỏ hàng.
-2. Tính giá, thuế và phí vận chuyển; so sánh kết quả với expected value.
-3. Tạo đơn test bằng idempotency key trong môi trường/luồng được cho phép.
-4. Xác minh order record, event và trạng thái payment sandbox.
-5. Kiểm tra worker hoàn tất tác vụ và không tạo duplicate.
-6. Cleanup hoặc đánh dấu dữ liệu thử nghiệm theo policy.
+1. Use test identity to read cart.
+2. Compute price, tax, and shipping fee; compare against expected values.
+3. Create a test order using an idempotency key in an allowed environment/flow.
+4. Verify order record, events, and sandbox payment state.
+5. Confirm workers complete tasks without duplicates.
+6. Clean up or mark test data per policy.
 
-### Phần C — Đọc quality gate trong soak window
+### Part C — Read Quality Gates During Soak Window
 
-1. So sánh 5xx/timeout, p95/p99 và traffic mix với baseline.
-2. Kiểm tra CPU, memory, throttling, DB pool, query latency và cache.
-3. Xem queue depth, oldest age, consumer lag, retry và DLQ.
-4. Kiểm tra SLI/SLO và error budget.
-5. Xác nhận đủ thời gian/mẫu theo risk tier; nếu thiếu dữ liệu, giữ trạng thái Observing.
+1. Compare 5xx/timeouts, p95/p99, and traffic mix against baseline.
+2. Inspect CPU, memory, throttling, DB pools, query latency, and caches.
+3. Inspect queue depth, oldest age, consumer lag, retries, and DLQ.
+4. Check SLIs/SLOs and error budget.
+5. Confirm duration/samples meet the risk tier; if data is missing, stay in `Observing`.
 
-### Phần D — Bàn giao
+### Part D — Handoff
 
-1. Mở dashboard chính và dashboard release cho on-call.
-2. Xác minh alert được route đúng và runbook có thể truy cập.
-3. Trình bày migration, compatibility và giới hạn rollback.
-4. Ghi known issues, owner, deadline và escalation path.
-5. Nhận xác nhận ownership từ on-call.
-6. Đóng release watch khi không còn điều kiện chưa giải quyết.
+1. Open primary and release dashboards for on-call.
+2. Confirm alerts route properly and runbooks are accessible.
+3. Present migrations, compatibility, and rollback boundaries.
+4. Log known issues, owners, deadlines, and escalation paths.
+5. Obtain ownership acknowledgement from on-call.
+6. Close release watch once zero unresolved conditions remain.
 
-### Phiếu ghi kết quả
+### Result Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to Store |
 | --- | --- |
-| Release identity | Release ID, digest, commit, config và môi trường |
-| Rollout/routing | Replica, readiness, endpoint, Gateway/LB và region |
-| Smoke/business | Test run, expected/actual result và dữ liệu test |
+| Release identity | Release ID, digest, commit, config, and environment |
+| Rollout/routing | Replicas, readiness, endpoints, Gateway/LB, and regions |
+| Smoke/business | Test runs, expected/actual results, and test data |
 | Data integrity | Migration, schema, order/payment/event reconciliation |
-| Errors/latency | Error ratio, p95/p99, cửa sổ và baseline |
-| Traffic/saturation | RPS/mix, CPU, memory, pool, queue và dependency |
-| Async processing | Oldest age, lag, retry, DLQ và completion |
-| Soak | Thời gian, volume, gate results và người quyết định |
-| Operations | Dashboard, alert route, runbook và on-call acknowledgement |
-| Release closure | Known issues, owner, follow-up và thời điểm đóng watch |
+| Errors/latency | Error ratio, p95/p99, windows, and baseline |
+| Traffic/saturation | RPS/mix, CPU, memory, pools, queues, and dependencies |
+| Async processing | Oldest age, lag, retries, DLQ, and completion |
+| Soak | Duration, volume, gate results, and decision maker |
+| Operations | Dashboards, alert routes, runbooks, and on-call acknowledgement |
+| Release closure | Known issues, owners, follow-ups, and watch closure time |
 
-## 19. Tiêu chí hoàn thành bài thực hành
+## 19. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the exercise when they can:
 
-1. Phân biệt deploy complete, rollout complete, smoke passed, accepted và handed off.
-2. Xác định quality gate có scope, signal, threshold, owner, action và evidence.
-3. Kiểm tra artifact, configuration, workload, endpoint và traffic routing.
-4. Thiết kế smoke test cho các journey nghiệp vụ quan trọng mà không tạo side effect ngoài ý muốn.
-5. Xác minh schema, dữ liệu, event và khả năng rollback/roll-forward.
-6. Đọc errors, latency, traffic và saturation cùng dependency/queue health.
-7. Chọn soak time theo risk, traffic volume và chu kỳ nghiệp vụ.
-8. Ra quyết định PASS, HOLD, ROLLBACK, ROLL-FORWARD hoặc INCIDENT.
-9. Áp dụng gate phù hợp với Recreate, Rolling Update, Blue-Green và Canary.
-10. Bàn giao dashboard, alert, runbook, known issues và ownership cho on-call.
-11. Lưu release evidence và đóng release watch theo điều kiện rõ ràng.
+1. Distinguish deploy complete, rollout complete, smoke passed, accepted, and handed off.
+2. Define quality gates with scope, signal, threshold, owner, action, and evidence.
+3. Verify artifacts, configurations, workloads, endpoints, and traffic routing.
+4. Design smoke tests for key business journeys without unintended side effects.
+5. Verify schemas, data, events, and rollback/roll-forward viability.
+6. Interpret errors, latency, traffic, saturation, and dependency/queue health.
+7. Select soak times based on risk, traffic volume, and business cycles.
+8. Decide `PASS`, `HOLD`, `ROLLBACK`, `ROLL-FORWARD`, or `INCIDENT`.
+9. Apply appropriate gates to Recreate, Rolling Update, Blue-Green, and Canary.
+10. Hand off dashboards, alerts, runbooks, known issues, and ownership to on-call.
+11. Save release evidence and close release watch under clear criteria.
 
-Một release chỉ nên được chấp nhận khi có bằng chứng rằng phiên bản mới hoạt động đúng ở mức người dùng, dữ liệu và vận hành. Khi quality gate được xác định trước, soak window phù hợp và on-call nhận đủ dashboard, alert, runbook cùng ownership, nhóm có thể chuyển từ hoạt động phát hành sang giám sát bình thường mà vẫn giữ được khả năng phản ứng nếu vấn đề xuất hiện sau deploy.
+A release should only be accepted when evidence proves the new version works correctly across users, data, and operations. When quality gates are predefined, soak windows fit the risk, and on-call holds complete dashboards, alerts, runbooks, and ownership, teams can transition from release activities to normal monitoring while retaining fast response if post-deploy issues emerge.

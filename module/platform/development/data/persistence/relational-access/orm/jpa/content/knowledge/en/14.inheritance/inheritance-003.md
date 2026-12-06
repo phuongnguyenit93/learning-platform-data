@@ -1,14 +1,14 @@
-# Ánh xạ hệ phân cấp bằng SINGLE_TABLE
+# Mapping a Hierarchy with SINGLE_TABLE
 
-Trong lập trình hướng đối tượng, kế thừa cho phép nhiều lớp con dùng chung thuộc tính và hành vi của lớp cha. Ví dụ, hệ thống quản lý phương tiện có `Vehicle`, `Car` và `Truck`: mọi phương tiện đều có biển đăng ký, nhưng ô tô con có số ghế, còn xe tải có tải trọng. Khi lưu các đối tượng này vào cơ sở dữ liệu quan hệ bằng JPA, ta cần chọn **chiến lược ánh xạ kế thừa**.
+In object-oriented programming, inheritance allows multiple subclasses to share attributes and behavior from a superclass. For example, a vehicle management system has `Vehicle`, `Car`, and `Truck`: every vehicle has a registration number, while a car has a seat count and a truck has a payload capacity. When storing these objects in a relational database with JPA, we need to choose an **inheritance mapping strategy**.
 
-`InheritanceType.SINGLE_TABLE` là chiến lược lưu **toàn bộ các entity thuộc cùng một hệ phân cấp vào một bảng vật lý**. Mỗi hàng chứa những cột chung, những cột dành riêng cho từng kiểu con và một cột **discriminator** để JPA biết hàng đó tương ứng với lớp Java nào.
+`InheritanceType.SINGLE_TABLE` is the strategy that stores **all entities belonging to the same hierarchy in a single physical table**. Each row contains the shared columns, the columns dedicated to each subtype, and a **discriminator** column so JPA knows which Java class the row corresponds to.
 
-Bài học thuộc chương **Kế thừa** của chủ đề *Data Persistence Relational Access ORM JPA* hướng dẫn cách khai báo `@Inheritance(strategy = InheritanceType.SINGLE_TABLE)`, dùng `@DiscriminatorColumn` và `@DiscriminatorValue`, ghi/đọc đa hình, xây schema nhất quán, kiểm soát ràng buộc dữ liệu và đánh giá khi nào một bảng chung là lựa chọn hợp lý.
+This lesson in the **Inheritance** chapter of the *Data Persistence Relational Access ORM JPA* topic guides you on how to declare `@Inheritance(strategy = InheritanceType.SINGLE_TABLE)`, use `@DiscriminatorColumn` and `@DiscriminatorValue`, perform polymorphic writes/reads, build a consistent schema, enforce data constraints, and evaluate when a single shared table is a sensible choice.
 
-## 1. Vì sao cần ánh xạ kế thừa?
+## 1. Why is inheritance mapping needed?
 
-Xét hệ phân cấp Java:
+Consider the Java hierarchy:
 
 ```mermaid
 classDiagram
@@ -29,7 +29,7 @@ classDiagram
     Vehicle <|-- Truck
 ```
 
-Trong Java, `Car` và `Truck` đều **là** `Vehicle`, nên có thể khai báo:
+In Java, `Car` and `Truck` both **are** `Vehicle`, so you can declare:
 
 ```java
 List<Vehicle> vehicles = List.of(
@@ -38,9 +38,9 @@ List<Vehicle> vehicles = List.of(
 );
 ```
 
-Khi làm việc với JPA, ta muốn lưu được cả hai kiểu đối tượng, sau đó truy vấn `Vehicle` mà vẫn thu được object đúng kiểu con. Tuy nhiên, database quan hệ không có trực tiếp khái niệm kế thừa class. Vì vậy JPA cung cấp các chiến lược ánh xạ; `SINGLE_TABLE` chọn cách gộp dữ liệu thành một bảng.
+When working with JPA, we want to persist both object types, then query `Vehicle` and still obtain objects of the right subtype. However, relational databases do not directly have the concept of class inheritance. Therefore, JPA provides mapping strategies; `SINGLE_TABLE` chooses to merge the data into one table.
 
-Một bảng chung có thể hình dung:
+A shared table can be visualized as:
 
 | id | vehicle_type | registration_no | version | seat_count | max_payload_kg |
 |---:|---|---|---:|---:|---:|
@@ -48,17 +48,17 @@ Một bảng chung có thể hình dung:
 | 2 | TRUCK | TRUCK-001 | 0 | NULL | 3500.00 |
 | 3 | CAR | CAR-002 | 0 | 7 | NULL |
 
-Điểm đáng chú ý:
+Notable points:
 
-- Hai kiểu entity có **cùng bảng** và **chung không gian ID**.
-- Cột `vehicle_type` cho biết hàng là `CAR` hay `TRUCK`.
-- Cột `seat_count` có nghĩa với `Car` nhưng không có nghĩa với `Truck`.
-- Cột `max_payload_kg` có nghĩa với `Truck` nhưng không có nghĩa với `Car`.
-- Những cột chỉ thuộc một lớp con thường phải cho phép `NULL` ở cấp bảng, vì các hàng của lớp con khác không dùng cột đó.
+- Both entity types share the **same table** and a **shared ID space**.
+- The `vehicle_type` column indicates whether a row is `CAR` or `TRUCK`.
+- The `seat_count` column makes sense for `Car` but not for `Truck`.
+- The `max_payload_kg` column makes sense for `Truck` but not for `Car`.
+- Columns belonging only to one subclass typically must allow `NULL` at the table level, because rows of other subclasses do not use those columns.
 
-## 2. Ba annotation chính của SINGLE_TABLE
+## 2. Three main annotations of SINGLE_TABLE
 
-Cú pháp cốt lõi dùng Jakarta Persistence:
+Core syntax using Jakarta Persistence:
 
 ```java
 @Entity
@@ -76,7 +76,7 @@ public abstract class Vehicle {
 }
 ```
 
-Lớp con:
+Subclass:
 
 ```java
 @Entity
@@ -87,25 +87,25 @@ public class Car extends Vehicle {
 }
 ```
 
-Vai trò từng annotation:
+Role of each annotation:
 
-| Annotation / thuộc tính | Chức năng |
+| Annotation / attribute | Function |
 |---|---|
-| `@Entity` trên lớp gốc | Đưa lớp gốc vào hierarchy entity JPA, kể cả khi lớp là `abstract`. |
-| `@Table(name = "fleet_vehicle")` | Chỉ định bảng vật lý chung của hierarchy. |
-| `@Inheritance(strategy = InheritanceType.SINGLE_TABLE)` | Ánh xạ các entity trong hierarchy vào cùng một bảng. |
-| `@DiscriminatorColumn(name = "vehicle_type")` | Cấu hình cột phân biệt kiểu thực của hàng dữ liệu. |
-| `discriminatorType = DiscriminatorType.STRING` | Giá trị discriminator là chuỗi, thay vì kiểu `CHAR` hoặc `INTEGER`. |
-| `@DiscriminatorValue("CAR")` | Chỉ định giá trị của cột discriminator cho một lớp con. |
-| `@Column(name = "seat_count")` | Ánh xạ thuộc tính riêng của lớp con vào **cột trong cùng bảng**. |
+| `@Entity` on the root class | Brings the root class into the JPA entity hierarchy, even when the class is `abstract`. |
+| `@Table(name = "fleet_vehicle")` | Specifies the shared physical table of the hierarchy. |
+| `@Inheritance(strategy = InheritanceType.SINGLE_TABLE)` | Maps entities in the hierarchy into the same table. |
+| `@DiscriminatorColumn(name = "vehicle_type")` | Configures the column that distinguishes the actual type of a data row. |
+| `discriminatorType = DiscriminatorType.STRING` | Discriminator values are strings, rather than `CHAR` or `INTEGER`. |
+| `@DiscriminatorValue("CAR")` | Specifies the discriminator column value for a subclass. |
+| `@Column(name = "seat_count")` | Maps a subclass-specific attribute into a **column in the same table**. |
 
-Khi không khai báo `@Inheritance` trên root entity, chiến lược kế thừa entity mặc định theo JPA là `SINGLE_TABLE`. Tuy nhiên, **khai báo tường minh** giúp người đọc biết lựa chọn kiến trúc là có chủ đích.
+When `@Inheritance` is omitted on the root entity, the default entity inheritance strategy according to JPA is `SINGLE_TABLE`. However, **declaring it explicitly** tells readers that the architectural choice is intentional.
 
-Khi không cấu hình discriminator, provider có quy tắc mặc định riêng theo đặc tả, thường là cột tên `DTYPE` với discriminator kiểu chuỗi. Đặt tên và giá trị rõ ràng như `vehicle_type`, `CAR`, `TRUCK` giúp schema dễ hiểu và giảm rủi ro khi đổi tên class.
+When no discriminator is configured, the provider has its own default rules per the specification, typically a column named `DTYPE` with a string-typed discriminator. Choosing clear names and values like `vehicle_type`, `CAR`, `TRUCK` makes the schema easier to understand and reduces risks when renaming classes.
 
-## 3. Ví dụ đầy đủ: một bảng cho Vehicle, Car và Truck
+## 3. Complete example: one table for Vehicle, Car, and Truck
 
-Ví dụ sử dụng Java 17+, Jakarta Persistence 3.1 và một provider JPA tương thích như Hibernate ORM 6.x. Thư mục Java:
+The example uses Java 17+, Jakarta Persistence 3.1, and a compatible JPA provider such as Hibernate ORM 6.x. Java directory:
 
 ```text
 single-table-demo/
@@ -123,9 +123,9 @@ single-table-demo/
                 └── persistence.xml
 ```
 
-### 3.1. Lớp gốc Vehicle
+### 3.1. Root class Vehicle
 
-Tạo `src/main/java/demo/Vehicle.java`:
+Create `src/main/java/demo/Vehicle.java`:
 
 ```java
 package demo;
@@ -167,7 +167,7 @@ public abstract class Vehicle {
     private Long version;
 
     protected Vehicle() {
-        // Constructor không tham số theo yêu cầu JPA.
+        // No-arg constructor required by JPA.
     }
 
     protected Vehicle(String registrationNo) {
@@ -191,19 +191,19 @@ public abstract class Vehicle {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `Vehicle` là `abstract`: không tạo đối tượng `new Vehicle()`, nhưng JPA vẫn nhận đây là root entity của hệ phân cấp.
-- `@Id` và `@GeneratedValue` nằm trên root entity; **các lớp con kế thừa ID**, không khai báo lại `@Id`.
-- `@Version` cũng được kế thừa và phục vụ optimistic locking cho entity thuộc hierarchy.
-- `registrationNo` là cột chung, có giá trị với mọi loại phương tiện.
-- `getDescription()` là hành vi đa hình trong Java; JPA không biến phương thức này thành một cột trừ khi có ánh xạ phù hợp.
+- `Vehicle` is `abstract`: you cannot instantiate `new Vehicle()`, yet JPA still recognizes it as the root entity of the hierarchy.
+- `@Id` and `@GeneratedValue` reside on the root entity; **subclasses inherit the ID** and do not redeclare `@Id`.
+- `@Version` is also inherited and provides optimistic locking for entities in the hierarchy.
+- `registrationNo` is a shared column, populated for every type of vehicle.
+- `getDescription()` is polymorphic behavior in Java; JPA does not turn this method into a column unless explicitly mapped.
 
-Không khai báo `@Table` riêng trên `Car` hoặc `Truck` trong ánh xạ `SINGLE_TABLE`. Toàn bộ dữ liệu của các lớp này nằm trong bảng `fleet_vehicle`.
+Do not declare a separate `@Table` on `Car` or `Truck` in a `SINGLE_TABLE` mapping. All data for these classes resides in the `fleet_vehicle` table.
 
-### 3.2. Lớp con Car
+### 3.2. Subclass Car
 
-Tạo `src/main/java/demo/Car.java`:
+Create `src/main/java/demo/Car.java`:
 
 ```java
 package demo;
@@ -220,7 +220,7 @@ public class Car extends Vehicle {
     private Integer seatCount;
 
     protected Car() {
-        // Constructor JPA.
+        // JPA constructor.
     }
 
     public Car(String registrationNo, int seatCount) {
@@ -252,13 +252,13 @@ public class Car extends Vehicle {
 }
 ```
 
-`@DiscriminatorValue("CAR")` quy định: những hàng có discriminator `CAR` tương ứng với lớp Java `Car`. Provider đọc các cột chung và `seat_count` để dựng object `Car`.
+`@DiscriminatorValue("CAR")` specifies: rows with discriminator `CAR` correspond to the Java class `Car`. The provider reads the shared columns and `seat_count` to build a `Car` object.
 
-Trường `seatCount` dùng `Integer`, vì một hàng `TRUCK` không có giá trị ở cột `seat_count`. Việc class `Car` yêu cầu số ghế lớn hơn 0 được thực thi qua constructor/method, còn schema phải dùng ràng buộc phù hợp nếu muốn DB tự kiểm soát giá trị.
+The `seatCount` field uses `Integer` because a `TRUCK` row has no value in the `seat_count` column. Requiring `Car` to have a seat count greater than 0 is enforced via constructor/methods, while the schema must use appropriate constraints if the DB itself is to enforce the value.
 
-### 3.3. Lớp con Truck
+### 3.3. Subclass Truck
 
-Tạo `src/main/java/demo/Truck.java`:
+Create `src/main/java/demo/Truck.java`:
 
 ```java
 package demo;
@@ -279,7 +279,7 @@ public class Truck extends Vehicle {
     private BigDecimal maxPayloadKg;
 
     protected Truck() {
-        // Constructor JPA.
+        // JPA constructor.
     }
 
     public Truck(
@@ -315,11 +315,11 @@ public class Truck extends Vehicle {
 }
 ```
 
-`Truck` có thuộc tính riêng `maxPayloadKg`. Cột vật lý `max_payload_kg` vẫn thuộc bảng `fleet_vehicle`, chứ không phải một bảng `truck`.
+`Truck` has its own attribute `maxPayloadKg`. The physical column `max_payload_kg` still belongs to the `fleet_vehicle` table, not a `truck` table.
 
-## 4. Khởi tạo persistence unit trong Java SE
+## 4. Initializing the persistence unit in Java SE
 
-Ứng dụng dùng Java SE có thể khai báo persistence unit trong `src/main/resources/META-INF/persistence.xml`:
+A Java SE application can declare the persistence unit in `src/main/resources/META-INF/persistence.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -353,9 +353,9 @@ public class Truck extends Vehicle {
 </persistence>
 ```
 
-`<class>` khai báo các entity của hệ phân cấp một cách tường minh. `drop-and-create` chỉ dùng trong ví dụ học/test vì **có thể xóa dữ liệu** mỗi khi khởi tạo persistence unit. Với hệ thống thật, dùng migration và kiểm tra schema trước khi cho ứng dụng ghi dữ liệu.
+`<class>` explicitly declares the entities in the hierarchy. `drop-and-create` is only used in learning/test examples because **it can wipe data** every time the persistence unit initializes. In real systems, use migrations and verify the schema before letting the application write data.
 
-Một `pom.xml` minh họa:
+An illustrative `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -411,11 +411,11 @@ Một `pom.xml` minh họa:
 </project>
 ```
 
-Các phiên bản là một bộ ví dụ minh họa cho Java 17 và Jakarta Persistence 3.1; không mang ý nghĩa khẳng định là bản phát hành mới nhất. Hibernate đóng vai trò JPA provider, H2 cung cấp cơ sở dữ liệu và JDBC driver.
+The versions are an illustrative set for Java 17 and Jakarta Persistence 3.1; they are not claimed to be the latest releases. Hibernate acts as the JPA provider, and H2 provides the database and JDBC driver.
 
-## 5. Lưu và tải đối tượng đa hình
+## 5. Saving and loading polymorphic objects
 
-Tạo `src/main/java/demo/Main.java`:
+Create `src/main/java/demo/Main.java`:
 
 ```java
 package demo;
@@ -513,13 +513,13 @@ public class Main {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn compile exec:java
 ```
 
-Trong một lần chạy ví dụ thành công, kết quả chính có thể là:
+In a successful sample run, the main output might be:
 
 ```text
 Car CAR-001 with 5 seats
@@ -528,11 +528,11 @@ Car CAR-002 with 7 seats
 Cars with at least 5 seats: 2
 ```
 
-Log từ Hibernate/H2 có thể xuất hiện thêm. Các giá trị ID do database cấp có thể thay đổi theo trạng thái DB, còn SQL tạo bảng và chèn dữ liệu phụ thuộc cấu hình provider.
+Additional logs from Hibernate/H2 may appear. Database-assigned ID values may vary with DB state, while table creation and row insertion SQL depend on provider configuration.
 
-### Tại sao query Vehicle trả về cả Car và Truck?
+### Why does querying Vehicle return both Car and Truck?
 
-Trong JPQL:
+In JPQL:
 
 ```java
 List<Vehicle> list = em.createQuery(
@@ -541,9 +541,9 @@ List<Vehicle> list = em.createQuery(
 ).getResultList();
 ```
 
-Truy vấn trên root entity mặc định là **đa hình** (*polymorphic*): nó tìm các entity thuộc kiểu `Vehicle` **và những entity lớp con** của nó. JPA đọc giá trị discriminator ở mỗi hàng để dựng đúng Java class.
+Querying a root entity is **polymorphic** by default: it finds entities of type `Vehicle` **and its subclass entities**. JPA reads the discriminator value on each row to instantiate the right Java class.
 
-Vì vậy:
+Therefore:
 
 ```java
 for (Vehicle v : list) {
@@ -555,11 +555,11 @@ for (Vehicle v : list) {
 }
 ```
 
-`getDescription()` cũng thực hiện đa hình thông thường của Java: object `Car` gọi triển khai trong `Car`, object `Truck` gọi triển khai trong `Truck`.
+`getDescription()` also performs standard Java polymorphism: a `Car` object calls the implementation in `Car`, and a `Truck` object calls the implementation in `Truck`.
 
-## 6. SQL và cột discriminator hoạt động ra sao?
+## 6. How do SQL and the discriminator column work?
 
-Với `SINGLE_TABLE`, provider ánh xạ toàn bộ hierarchy vào **một bảng**. Một schema SQL khái niệm tương đương:
+With `SINGLE_TABLE`, the provider maps the entire hierarchy into **one table**. An equivalent conceptual SQL schema:
 
 ```sql
 CREATE TABLE fleet_vehicle (
@@ -572,7 +572,7 @@ CREATE TABLE fleet_vehicle (
 );
 ```
 
-Các hàng được chèn có thể tương đương:
+Inserted rows might correspond to:
 
 ```sql
 INSERT INTO fleet_vehicle (
@@ -584,9 +584,9 @@ INSERT INTO fleet_vehicle (
 ) VALUES ('TRUCK', 'TRUCK-001', 0, NULL, 3500.00);
 ```
 
-Đây là SQL **minh họa ý nghĩa mapping**, không phải bản chụp SQL chính xác của Hibernate. Với chiến lược IDENTITY, DB/provider có thể có cách lấy khóa khác nhau; tên constraint, thứ tự cột và giá trị version cũng phụ thuộc quá trình sinh schema và provider.
+This SQL **illustrates the mapping meaning**, not an exact capture of Hibernate's SQL. With the IDENTITY strategy, the DB/provider may fetch keys differently; constraint names, column order, and version values also depend on schema generation and the provider.
 
-Một query tìm tất cả `Vehicle` về mặt SQL có thể giống:
+A query finding all `Vehicle`s in SQL might look like:
 
 ```sql
 SELECT id,
@@ -599,7 +599,7 @@ FROM fleet_vehicle
 ORDER BY id;
 ```
 
-Provider đọc `vehicle_type` rồi chọn class phù hợp. Query riêng lớp `Car` thường có điều kiện giới hạn discriminator:
+The provider reads `vehicle_type` and picks the right class. Querying specifically for `Car` usually includes a predicate restricting the discriminator:
 
 ```sql
 SELECT *
@@ -608,24 +608,24 @@ WHERE vehicle_type = 'CAR'
   AND seat_count >= ?;
 ```
 
-Cách tổ chức SQL là lợi thế nổi bật của `SINGLE_TABLE`: **không cần JOIN giữa các bảng của những mức kế thừa** để dựng một entity. Tuy nhiên, query có thể vẫn cần JOIN vì **quan hệ giữa entity** hoặc điều kiện nghiệp vụ; “SINGLE_TABLE không cần join” chỉ đúng với việc lưu cấu trúc **kế thừa**.
+This SQL organization is the standout advantage of `SINGLE_TABLE`: **no JOINs between tables of inheritance levels are needed** to construct an entity. However, queries may still need JOINs for **relationships between entities** or business conditions; "SINGLE_TABLE needs no joins" only holds for storing the **inheritance** structure.
 
-## 7. Discriminator không phải field nghiệp vụ thông thường
+## 7. The discriminator is not an ordinary business field
 
-Một nhầm lẫn thường gặp là muốn truy cập `vehicle_type` như thuộc tính Java:
+A common misconception is wanting to access `vehicle_type` as a Java attribute:
 
 ```java
-// Không bắt buộc có field sau trong Vehicle:
+// The following field is not required in Vehicle:
 private String vehicleType;
 ```
 
-Trong ví dụ, `@DiscriminatorColumn` bảo provider dùng cột đó để xác định subtype. JPA quản lý discriminator qua mapping kế thừa; ứng dụng không nhất thiết khai báo một thuộc tính persistent có thể sửa.
+In the example, `@DiscriminatorColumn` tells the provider to use that column to identify the subtype. JPA manages the discriminator through the inheritance mapping; the application does not necessarily declare a modifiable persistent attribute.
 
-**Không dùng setter nghiệp vụ để chuyển trực tiếp `vehicle_type` từ `CAR` sang `TRUCK`** trên cùng một entity đang managed. Identity và Java class của object đang tồn tại không tự biến từ `Car` thành `Truck`. Việc “đổi loại” thường cần mô hình nghiệp vụ/migration thích hợp, hoặc tạo entity đúng loại và chuyển dữ liệu theo transaction được thiết kế rõ.
+**Do not use a business setter to directly switch `vehicle_type` from `CAR` to `TRUCK`** on the same managed entity. The identity and Java class of an existing object do not automatically morph from `Car` into `Truck`. "Changing type" usually requires an appropriate domain/migration model, or creating an entity of the new type and transferring data within a well-designed transaction.
 
-### Lựa chọn giá trị discriminator
+### Choosing discriminator values
 
-Nên định nghĩa giá trị rõ và bền vững:
+Define clear, durable values:
 
 ```java
 @DiscriminatorValue("CAR")
@@ -635,17 +635,17 @@ public class Car extends Vehicle { ... }
 public class Truck extends Vehicle { ... }
 ```
 
-Nếu không đặt `@DiscriminatorValue`, provider có thể dùng tên entity hoặc giá trị mặc định tùy cấu hình/kiểu. Khi đổi tên class, entity name hoặc refactor package, mặc định có thể khiến dữ liệu cũ không còn khớp nếu chưa migration. Giá trị rõ ràng như `CAR`/`TRUCK` tách biệt thông điệp schema khỏi tên class Java.
+If `@DiscriminatorValue` is omitted, the provider may use the entity name or a default value depending on configuration/type. When renaming a class, entity name, or refactoring packages, the default can cause old data to stop matching if not migrated. Explicit values like `CAR`/`TRUCK` decouple schema semantics from Java class names.
 
-### STRING, CHAR và INTEGER
+### STRING, CHAR, and INTEGER
 
-`@DiscriminatorColumn` hỗ trợ các kiểu discriminator được định nghĩa trong `DiscriminatorType`. Dùng `STRING` thường rõ khi đọc dữ liệu và ổn định khi thêm loại mới; `INTEGER` có thể gọn nhưng phải quản lý ý nghĩa của mã số; `CHAR` giới hạn giá trị đơn ký tự. Chọn theo yêu cầu schema và migration, không chỉ theo số byte lưu.
+`@DiscriminatorColumn` supports the discriminator types defined in `DiscriminatorType`. Using `STRING` is usually clear when inspecting data and stable when adding new types; `INTEGER` can be compact but requires managing the meaning of numeric codes; `CHAR` restricts values to a single character. Choose based on schema and migration requirements, not just storage bytes.
 
-## 8. Truy vấn phân biệt subtype bằng TYPE và TREAT
+## 8. Querying subtypes distinctly with TYPE and TREAT
 
-JPA cung cấp cơ chế làm việc với hierarchy trong JPQL mà không cần trực tiếp nhắc cột discriminator.
+JPA provides mechanisms to work with hierarchies in JPQL without directly mentioning the discriminator column.
 
-### 8.1. Truy vấn mọi subtype
+### 8.1. Querying all subtypes
 
 ```jpql
 SELECT v
@@ -653,9 +653,9 @@ FROM Vehicle v
 ORDER BY v.registrationNo
 ```
 
-Kết quả có thể chứa cả `Car` và `Truck` dưới kiểu trả về `Vehicle`.
+Results can contain both `Car` and `Truck` under the `Vehicle` return type.
 
-### 8.2. Truy vấn trực tiếp subclass
+### 8.2. Querying a subclass directly
 
 ```jpql
 SELECT c
@@ -663,9 +663,9 @@ FROM Car c
 WHERE c.seatCount >= :minSeats
 ```
 
-`Car` là entity class, nên JPQL có thể tham chiếu trực tiếp nó. Provider giới hạn kết quả theo loại entity phù hợp.
+`Car` is an entity class, so JPQL can reference it directly. The provider restricts results to the matching entity type.
 
-### 8.3. Lọc theo kiểu với TYPE
+### 8.3. Filtering by type with TYPE
 
 ```jpql
 SELECT v
@@ -673,9 +673,9 @@ FROM Vehicle v
 WHERE TYPE(v) = Car
 ```
 
-`TYPE(v)` là biểu thức chỉ kiểu entity trong JPQL. So sánh với `Car` cho phép lọc loại cụ thể mà không gắn query với chuỗi discriminator `'CAR'` của database.
+`TYPE(v)` is an expression denoting the entity type in JPQL. Comparing against `Car` filters to a specific type without tying the query to the database discriminator string `'CAR'`.
 
-Trong ứng dụng, query này có thể dùng:
+In application code, this query can be used as:
 
 ```java
 List<Vehicle> carsAsVehicles = em.createQuery(
@@ -684,11 +684,11 @@ List<Vehicle> carsAsVehicles = em.createQuery(
 ).getResultList();
 ```
 
-Nếu logic chỉ cần `Car` và các field của nó, truy vấn trực tiếp `FROM Car` thường dễ đọc hơn.
+If logic only needs `Car` and its fields, querying `FROM Car` directly is usually more readable.
 
-### 8.4. TREAT để truy cập thuộc tính lớp con
+### 8.4. TREAT to access subclass attributes
 
-`TREAT` cho phép dùng đường dẫn của một entity root như một subtype khi cần:
+`TREAT` allows using a root entity path as a subtype when needed:
 
 ```jpql
 SELECT v
@@ -696,33 +696,33 @@ FROM Vehicle v
 WHERE TREAT(v AS Car).seatCount >= :minSeats
 ```
 
-Ví dụ này có nghĩa: trong các `Vehicle`, xét như `Car` rồi lọc theo `seatCount`. Trong truy vấn có nhiều association và điều kiện polymorphic phức tạp, `TREAT` có ích; với query chỉ lấy ô tô, `SELECT c FROM Car c` đơn giản hơn.
+This example means: among `Vehicle`s, treat as `Car` and filter by `seatCount`. In queries with many associations and complex polymorphic conditions, `TREAT` is useful; for queries fetching only cars, `SELECT c FROM Car c` is simpler.
 
-Ngữ nghĩa của `TREAT` được JPA định nghĩa, nhưng SQL cụ thể và mức hỗ trợ các dạng biểu thức phức tạp còn tùy provider/version. Khi tối ưu, hãy xem SQL sinh ra và kế hoạch thực thi.
+The semantics of `TREAT` are defined by JPA, though exact SQL and support for complex expression forms depend on the provider/version. When optimizing, inspect the generated SQL and execution plan.
 
-## 9. Vì sao cột riêng của subtype thường phải nullable?
+## 9. Why must subtype-specific columns usually be nullable?
 
-Đây là đánh đổi dữ liệu quan trọng nhất của `SINGLE_TABLE`.
+This is the most important data trade-off of `SINGLE_TABLE`.
 
-Nếu đặt `seat_count NOT NULL` ở bảng `fleet_vehicle`, hàng `TRUCK` (không có số ghế trong mô hình) sẽ không chèn được. Nếu đặt `max_payload_kg NOT NULL`, hàng `CAR` lại không thể chèn.
+If `seat_count NOT NULL` is placed on the `fleet_vehicle` table, `TRUCK` rows (which have no seat count in the model) cannot be inserted. If `max_payload_kg NOT NULL` is set, `CAR` rows cannot be inserted.
 
-Do đó:
+Hence:
 
 ```sql
 seat_count INTEGER NULL,
 max_payload_kg DECIMAL(12,2) NULL
 ```
 
-Tuy nhiên, ta vẫn muốn quy tắc nghiệp vụ:
+However, we still want business rules:
 
-- Mọi hàng `CAR` phải có `seat_count > 0`.
-- Mọi hàng `TRUCK` phải có `max_payload_kg > 0`.
-- Hàng `CAR` không được dùng `max_payload_kg`.
-- Hàng `TRUCK` không được dùng `seat_count`.
+- Every `CAR` row must have `seat_count > 0`.
+- Every `TRUCK` row must have `max_payload_kg > 0`.
+- `CAR` rows must not use `max_payload_kg`.
+- `TRUCK` rows must not use `seat_count`.
 
-### Dùng CHECK constraint phụ thuộc discriminator
+### Using a discriminator-dependent CHECK constraint
 
-Ví dụ một ràng buộc minh họa trên DB hỗ trợ `CHECK` tương ứng:
+An illustrative constraint on a DB supporting `CHECK` correspondingly:
 
 ```sql
 ALTER TABLE fleet_vehicle
@@ -744,55 +744,55 @@ CHECK (
 );
 ```
 
-Ràng buộc này bảo vệ **bất biến ở database**, kể cả khi có JDBC, batch job hoặc công cụ ngoài JPA ghi bảng. Các kiểu con thêm sau này phải được bổ sung vào quy tắc `CHECK` bằng migration trước khi ghi dữ liệu mới.
+This constraint protects **database invariants**, even when JDBC, batch jobs, or tools outside JPA write to the table. Subtypes added later must be added to the `CHECK` rule via migration before writing new data.
 
-Cách khai báo:
+How to declare it:
 
 ```java
 @Column(name = "seat_count")
 private Integer seatCount;
 ```
 
-không đặt `nullable = false` ở field riêng của subclass vì khi schema được gộp, `NOT NULL` trên cột toàn bảng sẽ xung đột với các subtype khác. Validation trong constructor/method đảm bảo trong mã ứng dụng, còn constraint theo discriminator hỗ trợ kiểm soát dữ liệu ở DB.
+do not set `nullable = false` on subclass-specific fields, because when schemas are merged, `NOT NULL` across the whole table conflicts with other subtypes. Validation in constructors/methods enforces rules in application code, while discriminator-based constraints help enforce data integrity in the DB.
 
-**Lưu ý:** `@NotNull` của Bean Validation trên field subtype có thể hữu ích nếu tích hợp validation provider, nhưng không tự thay thế constraint SQL phù hợp và cần kiểm tra lúc nào validation được gọi. Không dựa vào nó để giả định cột toàn bảng có thể `NOT NULL`.
+**Note:** Bean Validation's `@NotNull` on a subtype field can be useful if a validation provider is integrated, but it does not automatically replace a proper SQL constraint and you must check when validation is invoked. Do not rely on it to assume the table-wide column can be `NOT NULL`.
 
-### NULL cho subtype khác có phải lỗi không?
+### Is NULL for other subtypes a bug?
 
-Không. Những giá trị `NULL` ở cột không liên quan là **hệ quả thiết kế dự kiến** của single-table inheritance. Vấn đề chỉ xuất hiện khi NULL vi phạm quy tắc của **chính subtype** hoặc khi có quá nhiều cột thưa làm table trở nên khó quản lý.
+No. `NULL` values in unrelated columns are an **expected design consequence** of single-table inheritance. Issues only arise when NULL violates a rule of the **subtype itself** or when too many sparse columns make the table unwieldy.
 
-## 10. Hiệu năng của SINGLE_TABLE
+## 10. Performance of SINGLE_TABLE
 
-### 10.1. Điểm mạnh: query polymorphic ít JOIN vì kế thừa
+### 10.1. Strength: polymorphic queries with fewer inheritance JOINs
 
-Với hierarchy `Vehicle → Car / Truck`, thông tin để dựng mọi entity đều nằm trên `fleet_vehicle`. Query root có thể lấy cả hierarchy qua một bảng, giảm JOIN giữa các tầng kế thừa so với `JOINED`.
+With the `Vehicle → Car / Truck` hierarchy, information to instantiate every entity resides on `fleet_vehicle`. Root queries can read the entire hierarchy from one table, reducing JOINs across inheritance levels compared to `JOINED`.
 
-Điều này đặc biệt có ích khi thường xuyên:
+This is especially helpful when frequently:
 
-- Lấy danh sách hỗn hợp nhiều loại entity.
-- Phân trang các đối tượng theo thuộc tính chung.
-- Tìm theo primary key bất kể subtype.
-- Truy vấn báo cáo đơn giản dùng các cột chung.
+- Fetching mixed lists of multiple entity types.
+- Paginating objects by shared attributes.
+- Looking up by primary key regardless of subtype.
+- Running simple reporting queries using shared columns.
 
-Nhưng ít JOIN hơn **không tự động đồng nghĩa nhanh hơn trong mọi workload**. Bảng chung lớn, nhiều cột thưa và index không phù hợp vẫn có thể tạo truy vấn chậm.
+However, fewer JOINs **does not automatically mean faster across every workload**. A huge shared table, many sparse columns, and unsuitable indexes can still produce slow queries.
 
-### 10.2. Điểm yếu: một bảng tăng chiều rộng và khối lượng
+### 10.2. Weakness: one table grows in width and volume
 
-Giả sử hierarchy có 30 subtype, mỗi subtype thêm 15 field riêng. Bảng chung có thể có hàng trăm cột, trong đó phần lớn `NULL` ở hầu hết các hàng.
+Suppose a hierarchy has 30 subtypes, each adding 15 distinct fields. The shared table could have hundreds of columns, most of which are `NULL` in most rows.
 
-Hệ quả tùy DB engine:
+Consequences depending on the DB engine:
 
-- Metadata/schema và migration phức tạp.
-- Bảng và index có thể khó tối ưu cho từng subtype.
-- Query toàn bảng có thể phải xử lý nhiều cột hoặc bản ghi rộng.
-- Các nhóm nghiệp vụ khác nhau dùng chung một bảng vật lý, tăng mức tranh chấp tài nguyên trên bảng/index chung.
-- DDL thay đổi cho subtype có thể ảnh hưởng vận hành của toàn hierarchy.
+- Complex metadata/schema and migrations.
+- Table and indexes can be hard to optimize per subtype.
+- Whole-table queries may have to process many columns or wide records.
+- Different business domains share one physical table, increasing resource contention on the shared table/indexes.
+- DDL changes for a subtype can affect operations across the entire hierarchy.
 
-Giá trị `NULL` không nhất thiết chiếm đúng kích thước của một giá trị đầy đủ trên mọi database; chi phí thực tế phải được đánh giá theo engine, kiểu cột và workload.
+`NULL` values do not necessarily occupy the full size of a non-null value on every database; actual cost must be evaluated per engine, column types, and workload.
 
-### 10.3. Index theo discriminator và thuộc tính subtype
+### 10.3. Indexing by discriminator and subtype attributes
 
-Với query thường xuyên:
+For frequent queries:
 
 ```sql
 SELECT id, registration_no, seat_count
@@ -802,14 +802,14 @@ WHERE vehicle_type = 'CAR'
 ORDER BY id;
 ```
 
-Có thể cân nhắc index:
+You can consider an index:
 
 ```sql
 CREATE INDEX idx_vehicle_type_seats
     ON fleet_vehicle(vehicle_type, seat_count);
 ```
 
-Trên PostgreSQL, còn có ví dụ **partial index** đặc thù:
+On PostgreSQL, there is also a specialized **partial index** example:
 
 ```sql
 CREATE INDEX idx_car_seats
@@ -817,11 +817,11 @@ CREATE INDEX idx_car_seats
     WHERE vehicle_type = 'CAR';
 ```
 
-Partial index chỉ chứa các hàng loại `CAR`, có thể hữu ích khi dữ liệu nhiều và query theo subtype lặp thường xuyên. Nhưng không phải DB nào cũng hỗ trợ cú pháp này; và thêm index làm tăng chi phí ghi dữ liệu. Sử dụng `EXPLAIN`/`EXPLAIN ANALYZE` để kiểm chứng lựa chọn trên dữ liệu gần thực tế.
+A partial index contains only `CAR` rows, which can be useful when data volume is large and subtype queries repeat frequently. However, not every DB supports this syntax; and adding indexes increases write overhead. Use `EXPLAIN`/`EXPLAIN ANALYZE` to verify choices on realistic data.
 
-### 10.4. Query DTO thay vì tải mọi thuộc tính
+### 10.4. Querying DTOs instead of loading all attributes
 
-Nếu endpoint chỉ hiển thị biển số, loại và ID, không nhất thiết tải đầy đủ managed entity cùng mọi field subtype. Ví dụ JPQL lấy thuộc tính chung:
+If an endpoint only displays registration number, type, and ID, there is no need to load full managed entities with every subtype field. Example JPQL fetching shared attributes:
 
 ```java
 public record VehicleSummary(Long id, String registrationNo) {}
@@ -840,24 +840,24 @@ List<VehicleSummary> result = em.createQuery(
 .getResultList();
 ```
 
-Projection giúp lấy đúng cột cần dùng, giảm số object entity được tạo trong persistence context. Nếu UI cần loại cụ thể, có thể cân nhắc dùng `TYPE(v)` trong truy vấn hoặc xây DTO chuyên biệt; cần kiểm tra provider mapping khi chuyển kiểu entity sang một giá trị biểu diễn trong API.
+Projections fetch only needed columns, reducing the number of entity objects created in the persistence context. If the UI needs the concrete type, consider using `TYPE(v)` in the query or building a specialized DTO; check provider mappings when converting an entity type into a representational API value.
 
-## 11. Ràng buộc khóa chính và quan hệ tham chiếu
+## 11. Primary key constraints and referencing relationships
 
-### Khóa chính thống nhất toàn hierarchy
+### Unified primary key across the hierarchy
 
-`Car` và `Truck` dùng chung cột `fleet_vehicle.id`. Hai entity của hai subtype khác nhau **không thể** có cùng ID trong bảng này nếu constraint PK hoạt động đúng.
+`Car` and `Truck` share the `fleet_vehicle.id` column. Two entities of two different subtypes **cannot** have the same ID in this table if the PK constraint works properly.
 
-Điều này có nghĩa:
+This means:
 
-- Không cần tạo một sequence/identity riêng cho mỗi subtype khi dùng một PK chung.
-- `em.find(Vehicle.class, id)` có thể trả về subtype đúng.
-- `em.find(Car.class, id)` chỉ phù hợp nếu ID thực sự thuộc loại `Car`; nếu hàng có discriminator `TRUCK`, không thể diễn giải nó thành một `Car` hợp lệ.
-- Các foreign key tới `Vehicle` có thể tham chiếu cùng bảng `fleet_vehicle`, không cần phân biệt trước loại con ở mức cấu trúc FK.
+- No need to create a separate sequence/identity for each subtype when using a shared PK.
+- `em.find(Vehicle.class, id)` can return the right subtype.
+- `em.find(Car.class, id)` only makes sense if the ID actually belongs to type `Car`; if the row has discriminator `TRUCK`, it cannot be interpreted as a valid `Car`.
+- Foreign keys to `Vehicle` can reference the same `fleet_vehicle` table without distinguishing subtype upfront in the FK structure.
 
-### Quan hệ đến root entity
+### Relationship to the root entity
 
-Ví dụ entity `MaintenanceRecord` tham chiếu bất kỳ phương tiện nào:
+Example `MaintenanceRecord` entity referencing any vehicle:
 
 ```java
 @Entity
@@ -878,13 +878,13 @@ public class MaintenanceRecord {
 }
 ```
 
-Đây là snippet tập trung vào relationship, chưa có constructor/method đầy đủ. Cột `maintenance_record.vehicle_id` trỏ đến `fleet_vehicle.id`; record có thể tham chiếu xe ô tô hoặc xe tải. Provider dựng đúng subclass khi truy cập `vehicle` theo discriminator.
+This snippet focuses on the relationship, without full constructors/methods. The `maintenance_record.vehicle_id` column points to `fleet_vehicle.id`; a record can reference either a car or a truck. The provider instantiates the right subclass when accessing `vehicle` based on the discriminator.
 
-Nếu nghiệp vụ **chỉ cho tham chiếu `Car`**, việc dùng mapping Java tới `Car` không tự khiến FK của DB kiểm tra discriminator. FK thông thường chỉ biết bảng/khóa, không biết subtype; cần thêm constraint/triggers, quy trình service hoặc cấu trúc dữ liệu khác nếu DB phải thực thi giới hạn subtype.
+If the domain **only allows referencing `Car`**, using a Java mapping to `Car` does not automatically make the DB FK check the discriminator. Standard FKs only know tables/keys, not subtypes; additional constraints/triggers, service workflows, or a different data structure are needed if the DB must enforce subtype restrictions.
 
-## 12. Cập nhật và xóa entity trong SINGLE_TABLE
+## 12. Updating and deleting entities in SINGLE_TABLE
 
-Ví dụ tải `Car` rồi cập nhật số ghế:
+Example loading a `Car` and updating its seat count:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -907,13 +907,13 @@ try {
 }
 ```
 
-Provider theo dõi trạng thái managed entity rồi phát `UPDATE` vào `fleet_vehicle`, không có bảng riêng `car` cần update. `@Version` trên root cho phép kiểm soát optimistic locking của entity được quản lý khi thực hiện cập nhật theo JPA.
+The provider tracks managed entity state and issues an `UPDATE` to `fleet_vehicle`, with no separate `car` table to update. `@Version` on the root enables optimistic locking for managed entities when performing JPA updates.
 
-Với `em.remove(car)`, provider xóa hàng tương ứng khỏi cùng bảng `fleet_vehicle`. Trong một hierarchy đa hình, cascade remove của những **quan hệ entity khác** vẫn phụ thuộc mapping riêng, không được suy ra chỉ vì các subtype nằm trong cùng bảng.
+With `em.remove(car)`, the provider deletes the corresponding row from the same `fleet_vehicle` table. In a polymorphic hierarchy, cascade removal of **other entity relationships** still depends on their own mappings, not implied merely because subtypes reside in the same table.
 
-### Không thay đổi loại bằng cách sửa discriminator SQL tùy tiện
+### Do not change types by arbitrarily updating discriminator SQL
 
-Giả sử có hàng `CAR` với `seat_count=5`. SQL:
+Suppose there is a `CAR` row with `seat_count=5`. SQL:
 
 ```sql
 UPDATE fleet_vehicle
@@ -921,61 +921,61 @@ SET vehicle_type = 'TRUCK'
 WHERE id = ?;
 ```
 
-có thể khiến dữ liệu trở nên không hợp lệ vì `max_payload_kg` chưa có, rồi cũng làm cho một object `Car` đang managed không đồng bộ với hình dạng hàng mới. Ngay cả khi cập nhật thêm field đúng, việc chuyển kiểu thực là **thao tác migration hoặc nghiệp vụ riêng**, không phải đổi thuộc tính Java thông thường.
+can make data invalid because `max_payload_kg` is missing, and also causes a managed `Car` object to go out of sync with the new row shape. Even when updating the proper fields too, switching the actual type is a **migration or separate domain operation**, not a normal Java attribute change.
 
-Nếu hệ thống thường xuyên cần đổi loại phương tiện, cân nhắc liệu phân cấp class cố định có đúng mô hình hay không; có thể một trường trạng thái/loại trong **cùng entity không kế thừa** phù hợp hơn.
+If the system frequently needs to change vehicle types, consider whether a fixed class hierarchy is the right model; a type/status field within **the same non-inherited entity** might fit better.
 
-## 13. SINGLE_TABLE so với các chiến lược khác
+## 13. SINGLE_TABLE compared with other strategies
 
-JPA có ba chiến lược kế thừa entity cơ bản: `SINGLE_TABLE`, `JOINED` và `TABLE_PER_CLASS`. Ngoài ra, `@MappedSuperclass` là cách tái sử dụng mapping, nhưng lớp được đánh dấu không phải một root entity có thể truy vấn đa hình độc lập.
+JPA has three basic entity inheritance strategies: `SINGLE_TABLE`, `JOINED`, and `TABLE_PER_CLASS`. Additionally, `@MappedSuperclass` is a way to reuse mappings, though the annotated class is not a root entity that can be queried polymorphically on its own.
 
-| Tiêu chí | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
+| Criterion | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
 |---|---|---|---|
-| Schema | Một bảng cho cả hierarchy | Bảng root và các bảng con nối bằng PK | Mỗi lớp entity concrete có bảng riêng |
-| Cột đặc thù subtype | Cùng bảng, thường nullable cho subtype khác | Ở bảng riêng của subtype | Nằm trong từng bảng concrete |
-| Query đa hình | Thường đọc từ một bảng | Thường cần JOIN giữa các tầng | Có thể cần UNION giữa các bảng concrete |
-| Query một subtype | Lọc discriminator | Đọc/join bảng lớp tương ứng | Đọc bảng của subtype |
-| Ràng buộc NOT NULL riêng subtype | Cần CHECK theo discriminator hoặc giải pháp khác | Dễ đặt trên bảng subtype | Dễ đặt ở bảng concrete |
-| Khả năng thêm subtype | Thêm discriminator + cột vào bảng chung | Thường thêm bảng subtype | Thêm bảng concrete |
-| Khóa chính | Chung trong một bảng | Các bảng con dùng PK liên kết root | Quản lý identity xuyên các bảng phức tạp hơn |
-| Khi phù hợp | Hierarchy vừa phải, đọc đa hình thường xuyên, muốn query ít JOIN | Muốn schema chuẩn hóa và ràng buộc riêng subtype | Các subtype độc lập mạnh, ít query polymorphic |
+| Schema | One table for the whole hierarchy | Root table and child tables joined by PK | Each concrete entity class has its own table |
+| Subtype-specific columns | Same table, usually nullable for other subtypes | In the subtype's own table | Inside each concrete table |
+| Polymorphic queries | Usually reads from one table | Usually needs JOINs across levels | May need UNION across concrete tables |
+| Single-subtype queries | Filters by discriminator | Reads/joins corresponding class table | Reads the subtype's table |
+| Subtype NOT NULL constraints | Needs discriminator-based CHECK or another solution | Easy to place on subtype table | Easy to place on concrete table |
+| Adding a subtype | Add discriminator + columns to shared table | Usually add a subtype table | Add a concrete table |
+| Primary key | Shared in one table | Child tables use PK linked to root | Cross-table identity management is more complex |
+| When suitable | Moderate hierarchy, frequent polymorphic reads, want fewer JOINs | Want normalized schema and subtype-specific constraints | Strongly independent subtypes, few polymorphic queries |
 
-### Ví dụ JOINED khác gì?
+### How is JOINED different?
 
-Với `JOINED`, `vehicle` giữ ID và biển số, `car` giữ `id` + số ghế, `truck` giữ `id` + tải trọng. Đọc toàn bộ `Vehicle` có thể cần nhiều JOIN để dựng subtype. Với `SINGLE_TABLE`, mọi thông tin cùng ở `fleet_vehicle`.
+With `JOINED`, `vehicle` holds ID and registration number, `car` holds `id` + seat count, `truck` holds `id` + payload. Reading all `Vehicle`s may require multiple JOINs to build subtypes. With `SINGLE_TABLE`, all information is together in `fleet_vehicle`.
 
-### TABLE_PER_CLASS khác gì?
+### How is TABLE_PER_CLASS different?
 
-Với `TABLE_PER_CLASS`, mỗi concrete class có bảng chứa cả thuộc tính chung và riêng. Query root đa hình có thể cần `UNION` trên nhiều bảng. Việc quản lý sinh ID và hiệu quả query đa hình phụ thuộc provider và database.
+With `TABLE_PER_CLASS`, each concrete class has a table containing both shared and specific attributes. Polymorphic root queries may require `UNION` across multiple tables. ID generation management and polymorphic query efficiency depend on the provider and database.
 
-### MAPPED_SUPERCLASS khác gì?
+### How is MAPPED_SUPERCLASS different?
 
-`@MappedSuperclass` cho phép các entity con thừa hưởng metadata như `@Id` và cột chung, nhưng bản thân lớp mapped superclass **không là entity**: không thể mong đợi `SELECT v FROM Vehicle v` trả mọi subtype nếu `Vehicle` chỉ là `@MappedSuperclass`. Khi cần truy vấn root đa hình, hãy sử dụng entity inheritance phù hợp.
+`@MappedSuperclass` lets child entities inherit metadata such as `@Id` and shared columns, but the mapped superclass itself **is not an entity**: you cannot expect `SELECT v FROM Vehicle v` to return all subtypes if `Vehicle` is only `@MappedSuperclass`. When polymorphic root queries are needed, use proper entity inheritance.
 
-## 14. Khi nào SINGLE_TABLE là lựa chọn tốt?
+## 14. When is SINGLE_TABLE a good choice?
 
-Nên cân nhắc khi:
+Consider it when:
 
-1. **Các subtype chia sẻ phần lớn thuộc tính** và chỉ có một số cột riêng.
-2. **Truy vấn đa hình thường xuyên**: ứng dụng hay lấy danh sách hỗn hợp subtype theo thuộc tính chung.
-3. **Quan hệ tới root entity nhiều**: muốn một bảng/khóa để foreign key tham chiếu.
-4. **Hierarchy không quá rộng**, số subtype và cột riêng có thể quản lý ổn định.
-5. **Đọc nhanh các thuộc tính chung quan trọng**, và thiết kế index không quá phức tạp.
-6. **Không cần nhiều ràng buộc NOT NULL riêng subtype** đến mức CHECK và migration trở nên khó duy trì.
+1. **Subtypes share most attributes** and have only a few distinct columns.
+2. **Polymorphic queries are frequent**: the app often fetches mixed subtype lists by shared attributes.
+3. **Many relationships point to the root entity**: you want one table/key for foreign keys to reference.
+4. **The hierarchy is not too wide**, with manageable numbers of subtypes and distinct columns.
+5. **Fast reads on shared attributes matter**, and index design is not overly complex.
+6. **You do not need so many subtype-specific NOT NULL constraints** that CHECKs and migrations become hard to maintain.
 
-Cân nhắc `JOINED`, các entity độc lập hoặc thiết kế khác nếu:
+Consider `JOINED`, independent entities, or another design if:
 
-- Mỗi subtype có rất nhiều field riêng, khiến bảng chung quá rộng và nhiều cột thưa.
-- Các subtype có lịch phát triển/schema rất khác nhau.
-- Ràng buộc dữ liệu riêng loại cần được bảo đảm bằng cấu trúc bảng tách biệt.
-- Các thao tác cập nhật/truy vấn chủ yếu chỉ nhắm vào subtype riêng và ít khi cần query đa hình.
-- Số subtype tăng nhanh cùng nghiệp vụ, làm mọi thay đổi đều phải sửa bảng chung.
+- Each subtype has very many distinct fields, making the shared table overly wide and sparse.
+- Subtypes have very different evolution schedules/schemas.
+- Type-specific data constraints must be guaranteed by separate table structures.
+- Updates/queries primarily target individual subtypes and rarely need polymorphic queries.
+- The number of subtypes grows rapidly with the business, causing every change to modify the shared table.
 
-Không có chiến lược nào luôn nhanh hơn. Nên so sánh schema, mẫu query, index, thống kê dữ liệu và chi phí migration theo nhu cầu thực.
+No strategy is always faster. Compare schemas, query patterns, indexes, data statistics, and migration costs based on real needs.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-### Lỗi 1: Khai báo @Table riêng trên lớp con
+### Mistake 1: Declaring a separate @Table on a subclass
 
 ```java
 @Entity
@@ -984,64 +984,64 @@ Không có chiến lược nào luôn nhanh hơn. Nên so sánh schema, mẫu qu
 public class Car extends Vehicle { ... }
 ```
 
-Trong `SINGLE_TABLE`, lớp con phải dùng **bảng của root**. Khai báo bảng riêng có thể bị provider bỏ qua hoặc gây lỗi metadata tùy implementation, và khiến người đọc hiểu sai schema. Nếu muốn mỗi subtype có bảng riêng, cần chọn chiến lược tương ứng thay vì thay `@Table` trên subclass.
+In `SINGLE_TABLE`, subclasses must use the **root's table**. Declaring a separate table may be ignored by the provider or cause metadata errors depending on the implementation, and misleads readers about the schema. If each subtype needs its own table, choose the appropriate strategy instead of adding `@Table` on a subclass.
 
-### Lỗi 2: Quên đăng ký subtype với persistence unit
+### Mistake 2: Forgetting to register subtypes with the persistence unit
 
-Nếu cấu hình Java SE tắt class scanning và chỉ liệt kê `demo.Vehicle` nhưng bỏ `demo.Car`, provider có thể không quản lý `Car`. Hãy đăng ký đầy đủ các concrete entity của hierarchy hoặc cấu hình entity scanning có kiểm soát.
+If Java SE config disables class scanning and lists `demo.Vehicle` while omitting `demo.Car`, the provider may not manage `Car`. Register all concrete entities of the hierarchy completely or configure controlled entity scanning.
 
-### Lỗi 3: Cột riêng subtype bị NOT NULL trên toàn bảng
+### Mistake 3: Subtype-specific column made NOT NULL across the whole table
 
 ```sql
 seat_count INTEGER NOT NULL
 ```
 
-Hàng `TRUCK` thường không có `seat_count` nên sẽ vi phạm. Dùng nullable ở cột chung và `CHECK` dựa trên discriminator nếu cần bắt buộc cho riêng `CAR`.
+`TRUCK` rows normally lack `seat_count` and will violate this. Keep the shared column nullable and use a discriminator-based `CHECK` if required specifically for `CAR`.
 
-### Lỗi 4: Discriminator trùng hoặc không khớp dữ liệu
+### Mistake 4: Duplicate discriminators or data mismatch
 
-Hai subclass cùng `@DiscriminatorValue("CAR")` sẽ gây mâu thuẫn metadata. Dữ liệu có discriminator `CAR_OLD` nhưng code chỉ nhận `CAR` cũng có thể làm quá trình tải entity thất bại hoặc không dựng đúng kiểu. Duy trì mapping giá trị discriminator và migration đồng bộ.
+Two subclasses both having `@DiscriminatorValue("CAR")` creates metadata conflict. Data having discriminator `CAR_OLD` while code only recognizes `CAR` can also make entity loading fail or fail to instantiate the right type. Maintain synchronized discriminator value mappings and migrations.
 
-### Lỗi 5: Chỉ đọc từ subtype mà tưởng đã đọc toàn hierarchy
+### Mistake 5: Reading only from a subtype while thinking you read the whole hierarchy
 
 ```jpql
 SELECT c FROM Car c
 ```
 
-Truy vấn trên chỉ lấy đối tượng `Car` (và các subtype của `Car` nếu tồn tại), không lấy `Truck`. Muốn đọc cả hierarchy, dùng `FROM Vehicle`.
+This query only fetches `Car` objects (and subtypes of `Car` if any exist), not `Truck`. To read the entire hierarchy, use `FROM Vehicle`.
 
-### Lỗi 6: Tưởng SINGLE_TABLE tự động chống dữ liệu sai subtype
+### Mistake 6: Assuming SINGLE_TABLE automatically prevents invalid subtype data
 
-`@DiscriminatorColumn` không tự thay thế mọi quy tắc `CHECK` ở DB. Nếu một hàng có `vehicle_type='TRUCK'` và `max_payload_kg=NULL`, ứng dụng có thể gặp object không hợp lệ trừ khi ràng buộc/validation ngăn được.
+`@DiscriminatorColumn` does not automatically replace all DB `CHECK` rules. If a row has `vehicle_type='TRUCK'` and `max_payload_kg=NULL`, the application can encounter invalid objects unless constraints/validation prevent it.
 
-### Lỗi 7: Thêm @GeneratedValue riêng trên lớp con
+### Mistake 7: Adding a separate @GeneratedValue on a subclass
 
-Trong hệ phân cấp entity, định danh được định nghĩa từ root. Khai báo một `@Id`/`@GeneratedValue` riêng cho `Car` dễ tạo mapping mâu thuẫn và không phù hợp với cách dùng chung một bảng/PK. Cấu hình identity ở root entity.
+In an entity hierarchy, identity is defined at the root. Declaring a separate `@Id`/`@GeneratedValue` for `Car` easily creates conflicting mappings and is incompatible with sharing one table/PK. Configure identity on the root entity.
 
-### Lỗi 8: Mặc định đổi subtype là phép cập nhật
+### Mistake 8: Assuming changing subtype is an update operation
 
-Không tự chuyển `Car` thành `Truck` chỉ bằng sửa discriminator hay ép kiểu Java. Nếu “loại” thay đổi thường xuyên, xem lại domain model.
+Do not switch `Car` to `Truck` just by editing the discriminator or casting in Java. If the "type" changes frequently, revisit the domain model.
 
-### Lỗi 9: Chạy drop-and-create trên database production
+### Mistake 9: Running drop-and-create on a production database
 
-Chế độ này có thể xóa dữ liệu thật. Chuyển sang migration (Flyway/Liquibase hoặc cơ chế tương đương), kiểm tra DDL/index/constraint và tách cấu hình môi trường.
+This mode can wipe real data. Switch to migrations (Flyway/Liquibase or equivalent), inspect DDL/indexes/constraints, and separate environment configurations.
 
-### Lỗi 10: Tin rằng bảng chung luôn nhỏ và query luôn nhanh
+### Mistake 10: Believing a shared table always stays small and queries stay fast
 
-Khi tăng số subtype và field, bảng có thể rộng, chứa nhiều NULL, chịu nhiều thay đổi DDL. Tối ưu bằng projection, phân trang, index, query plan; đánh giá lại chiến lược nếu schema đã vượt khỏi mục tiêu ban đầu.
+As subtypes and fields grow, the table can become wide, full of NULLs, and subject to frequent DDL changes. Optimize with projections, pagination, indexes, query plans; re-evaluate the strategy if the schema outgrows its original goal.
 
-## 16. Migration khi thêm một subtype mới
+## 16. Migration when adding a new subtype
 
-Giả sử sau này hệ thống bổ sung `Motorbike`, có thuộc tính `engineCc`. Quy trình ở mức ý tưởng:
+Suppose the system later adds `Motorbike`, with an `engineCc` attribute. Conceptual process:
 
-1. Thêm cột `engine_cc` vào `fleet_vehicle` (cho phép `NULL` đối với hàng khác loại).
-2. Bổ sung discriminator `MOTORBIKE` vào constraint và các cơ chế phân loại của DB.
-3. Triển khai `@Entity @DiscriminatorValue("MOTORBIKE") class Motorbike extends Vehicle`.
-4. Bảo đảm persistence unit/entity scanning nhận ra subclass mới.
-5. Cập nhật query, index và validation liên quan nếu có.
-6. Chạy migration trước khi code mới ghi discriminator mới, theo chiến lược deploy phù hợp.
+1. Add column `engine_cc` to `fleet_vehicle` (allowing `NULL` for rows of other types).
+2. Add discriminator `MOTORBIKE` to DB constraints and classification mechanisms.
+3. Implement `@Entity @DiscriminatorValue("MOTORBIKE") class Motorbike extends Vehicle`.
+4. Ensure persistence unit/entity scanning detects the new subclass.
+5. Update related queries, indexes, and validation if any.
+6. Run the migration before new code writes the new discriminator, following an appropriate deployment strategy.
 
-Một lớp con minh họa:
+An illustrative subclass:
 
 ```java
 @Entity
@@ -1073,63 +1073,63 @@ public class Motorbike extends Vehicle {
 }
 ```
 
-Cần các import Jakarta Persistence tương ứng. Phần này chỉ minh họa subclass mới, không thay thế mã mẫu đầy đủ ở phần 3.
+Appropriate Jakarta Persistence imports are required. This snippet only illustrates the new subclass and does not replace the complete sample code in Section 3.
 
-Trong giai đoạn deploy cuốn chiếu, các bản ứng dụng **cũ** có thể chưa hiểu discriminator `MOTORBIKE` nếu đọc chung bảng sau khi bản mới bắt đầu ghi. Vì vậy migration schema và deployment code phải tính đến tương thích giữa các phiên bản ứng dụng. Giá trị discriminator trở thành một phần của **hợp đồng dữ liệu** giữa code và DB.
+During rolling deployments, **older** application instances might not understand the `MOTORBIKE` discriminator if reading the shared table after newer instances start writing it. Therefore, schema migrations and code deployments must account for compatibility across application versions. Discriminator values become part of the **data contract** between code and DB.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-### Bài 1 — Quan sát một bảng duy nhất
+### Exercise 1 — Observing a single table
 
-Chạy ví dụ `Vehicle`–`Car`–`Truck` với H2 và `SINGLE_TABLE`. Dùng công cụ truy vấn DB để kiểm tra những cột, những hàng và giá trị `vehicle_type` được tạo. Giải thích vì sao không có bảng riêng cho `Car` hoặc `Truck`.
+Run the `Vehicle`–`Car`–`Truck` example with H2 and `SINGLE_TABLE`. Use a DB query tool to inspect the columns, rows, and `vehicle_type` values created. Explain why there is no separate table for `Car` or `Truck`.
 
-### Bài 2 — Query đa hình
+### Exercise 2 — Polymorphic queries
 
-Persist hai `Car` và một `Truck`. So sánh kết quả:
+Persist two `Car`s and one `Truck`. Compare the results of:
 
 ```jpql
 SELECT v FROM Vehicle v
 ```
 
-với:
+with:
 
 ```jpql
 SELECT c FROM Car c
 ```
 
-Dùng `instanceof` hoặc phương thức đa hình `getDescription()` để giải thích kiểu object thực được trả về.
+Use `instanceof` or the polymorphic method `getDescription()` to explain the actual object types returned.
 
-### Bài 3 — Lọc theo discriminator mà không viết SQL cột type
+### Exercise 3 — Filtering by discriminator without writing SQL type columns
 
-Viết JPQL `SELECT v FROM Vehicle v WHERE TYPE(v) = Truck`, quan sát danh sách kết quả và SQL provider sinh ra. Giải thích vì sao viết `TYPE(v)` giúp query không phụ thuộc tên cột `vehicle_type`.
+Write JPQL `SELECT v FROM Vehicle v WHERE TYPE(v) = Truck`, observe the result list and the SQL generated by the provider. Explain why writing `TYPE(v)` avoids coupling the query to the `vehicle_type` column name.
 
-### Bài 4 — Áp đặt bất biến dữ liệu riêng subtype
+### Exercise 4 — Enforcing subtype-specific data invariants
 
-Thêm `CHECK` trong H2 hoặc database test để ngăn hàng `CAR` có `seat_count <= 0` hoặc hàng `TRUCK` không có tải trọng. Thử chèn SQL sai; xác định constraint nào từ chối.
+Add a `CHECK` in H2 or a test database to prevent `CAR` rows with `seat_count <= 0` or `TRUCK` rows without payload. Try inserting invalid SQL; identify which constraint rejects it.
 
-### Bài 5 — Thêm một subtype
+### Exercise 5 — Adding a subtype
 
-Tạo `Motorbike` có `engineCc`, discriminator `MOTORBIKE`. Cập nhật schema và query. Kiểm tra `FROM Vehicle` trả thêm motorbike trong khi `FROM Car` không trả loại này.
+Create `Motorbike` with `engineCc`, discriminator `MOTORBIKE`. Update the schema and queries. Verify `FROM Vehicle` returns motorbikes as well while `FROM Car` does not.
 
-### Bài 6 — Đo truy vấn phân trang
+### Exercise 6 — Measuring paginated queries
 
-Tạo nhiều hàng thuộc nhiều subtype, chạy page query lấy các thuộc tính chung. Dùng `EXPLAIN` và log SQL để xem cách index `registration_no` hoặc `vehicle_type` được dùng. So sánh entity query với DTO projection cùng điều kiện và page size.
+Create many rows across multiple subtypes, run a paged query fetching shared attributes. Use `EXPLAIN` and SQL logs to see how `registration_no` or `vehicle_type` indexes are used. Compare the entity query with a DTO projection using the same conditions and page size.
 
-### Bài 7 — Đánh giá đổi chiến lược
+### Exercise 7 — Evaluating a strategy switch
 
-Giả sử hệ phân cấp mở rộng lên 25 subtype, mỗi subtype có 30 field riêng. Lập bảng đánh đổi giữa `SINGLE_TABLE` và `JOINED` về số cột thưa, join của query đa hình, ràng buộc NOT NULL và độ phức tạp migration; giải thích lựa chọn phù hợp theo hai workload khác nhau.
+Suppose the hierarchy expands to 25 subtypes, each with 30 distinct fields. Build a trade-off table between `SINGLE_TABLE` and `JOINED` regarding sparse columns, polymorphic query joins, NOT NULL constraints, and migration complexity; explain the right choice for two different workloads.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. **`SINGLE_TABLE` lưu dữ liệu của toàn hierarchy vào mấy bảng?** Một bảng chung cho các entity trong hierarchy.
-2. **Cột discriminator dùng để làm gì?** Xác định subtype Java phù hợp với mỗi hàng.
-3. **Có cần khai báo `@Table` riêng cho mỗi subclass không?** Không. Subclass dùng bảng được định nghĩa ở root entity.
-4. **`FROM Vehicle` có trả về `Car` và `Truck` không?** Có, vì truy vấn root entity trong JPA là đa hình.
-5. **Vì sao field riêng của `Car` thường phải nullable ở DB?** Vì hàng `Truck` nằm cùng bảng nhưng không có giá trị cho field đó.
-6. **Làm sao bắt buộc `seat_count > 0` chỉ đối với `CAR`?** Kết hợp validation nghiệp vụ với constraint phụ thuộc discriminator ở DB.
-7. **Discriminator có nên phụ thuộc tên class Java khi dữ liệu cần tồn tại lâu dài?** Thường nên dùng giá trị `@DiscriminatorValue` rõ và ổn định để giảm rủi ro refactor.
-8. **SINGLE_TABLE có luôn tránh mọi JOIN không?** Không. Nó tránh join giữa các tầng kế thừa nhưng query vẫn có thể join tới những entity liên quan.
-9. **Nếu muốn mỗi subtype có bảng riêng, nên làm gì?** Xem xét `JOINED` hoặc `TABLE_PER_CLASS` theo yêu cầu, thay vì thêm `@Table` vào subclass của SINGLE_TABLE.
-10. **Có thể chuyển `Car` thành `Truck` bằng cách sửa một field subtype không?** Không; kiểu entity do class và discriminator xác định, chuyển loại cần thiết kế nghiệp vụ/migration tương ứng.
+1. **How many tables does `SINGLE_TABLE` store the entire hierarchy's data in?** One shared table for the entities in the hierarchy.
+2. **What is the discriminator column used for?** Identifying which Java subtype corresponds to each row.
+3. **Do you need to declare a separate `@Table` for each subclass?** No. Subclasses use the table defined on the root entity.
+4. **Does `FROM Vehicle` return `Car` and `Truck`?** Yes, because querying a root entity in JPA is polymorphic.
+5. **Why must `Car`-specific fields usually be nullable in the DB?** Because `Truck` rows live in the same table and have no value for that field.
+6. **How do you enforce `seat_count > 0` only for `CAR`?** Combine business validation with a discriminator-dependent constraint in the DB.
+7. **Should discriminators depend on Java class names when data must persist long-term?** Usually explicit, stable `@DiscriminatorValue` values should be used to reduce refactoring risks.
+8. **Does SINGLE_TABLE always avoid all JOINs?** No. It avoids joins across inheritance levels, yet queries can still join to related entities.
+9. **If you want each subtype to have its own table, what should you do?** Consider `JOINED` or `TABLE_PER_CLASS` as required, rather than adding `@Table` to a subclass of SINGLE_TABLE.
+10. **Can you turn a `Car` into a `Truck` by editing a subtype field?** No; entity type is determined by class and discriminator; changing types requires appropriate domain/migration design.
 
-**Ghi nhớ:** `@Inheritance(strategy = InheritanceType.SINGLE_TABLE)` lưu cả một hệ phân cấp entity vào **một bảng**, dùng **discriminator** để xác định loại thật của từng hàng. Chiến lược này đơn giản hóa query đa hình và foreign key tới root entity, nhưng đánh đổi bằng cột riêng subtype thường nullable, schema chung có thể rộng và ràng buộc dữ liệu riêng loại phải được thiết kế cẩn thận. Hãy dùng `@DiscriminatorColumn` và `@DiscriminatorValue` rõ ràng, giữ discriminator ổn định qua migration, rồi chọn `SINGLE_TABLE` dựa trên mô hình domain và workload thực.
+**Remember:** `@Inheritance(strategy = InheritanceType.SINGLE_TABLE)` stores an entire entity hierarchy in **one table**, using a **discriminator** to identify the true type of each row. This strategy simplifies polymorphic queries and foreign keys to the root entity, at the trade-off of subtype-specific columns typically being nullable, a potentially wide shared table, and type-specific data constraints needing careful design. Use clear `@DiscriminatorColumn` and `@DiscriminatorValue`, keep discriminators stable across migrations, and choose `SINGLE_TABLE` based on your domain model and actual workload.

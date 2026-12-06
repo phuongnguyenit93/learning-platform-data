@@ -1,23 +1,23 @@
-# Nhóm dữ liệu theo một khóa hoặc khóa ghép
+# Grouping Data by a Single Key or Composite Key
 
-> **Chương:** Nhóm và tổng hợp  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Grouping and Aggregation  
+> **Module:** DATA_PROCESSING — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while addressing state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **group-by** như phép chia các bản ghi thành các nhóm dựa trên **giá trị khóa**, phân biệt **khóa đơn** và **khóa ghép**.
-2. Chọn khóa từ **hợp đồng dữ liệu** và **đơn vị quan sát (grain)** để tránh gộp nhầm những bản ghi không cùng phạm vi nghiệp vụ.
-3. Phân biệt **tạo nhóm dữ liệu** với **tổng hợp theo nhóm**; biết khi nào nên giữ danh sách phần tử và khi nào chỉ cần một accumulator.
-4. Dùng Java 17, `Map`, `record`, `Collectors.groupingBy` và `Collectors.toMap` để nhóm, đếm và tính tổng theo một hoặc nhiều trường.
-5. Thiết kế khóa ghép đúng về **kiểu dữ liệu, tính bất biến, `equals`/`hashCode`, null, timezone, đơn vị tiền và phiên bản sự kiện**.
-6. Hiểu tác động của số khóa phân biệt, join, dữ liệu đến muộn, cập nhật, phân vùng, checkpoint và backpressure tới **trạng thái nhóm** khi xử lý batch, micro-batch và streaming.
-7. Kiểm chứng **không mất/nhân bản bản ghi**, tổng trước và sau nhóm, cardinality, thứ tự kết quả và replay idempotent.
+1. Explain **group-by** as partitioning records into groups based on **key values**, distinguishing **single keys** from **composite keys**.
+2. Choose keys from the **data contract** and **unit of observation (grain)** to avoid accidentally merging records from different business scopes.
+3. Distinguish **creating data groups** from **aggregating by group**; know when to retain the list of elements and when a single accumulator suffices.
+4. Use Java 17, `Map`, `record`, `Collectors.groupingBy`, and `Collectors.toMap` to group, count, and sum by one or more fields.
+5. Design composite keys correctly with respect to **data types, immutability, `equals`/`hashCode`, null, timezone, currency unit, and event revision**.
+6. Understand the impact of distinct key counts, joins, late data, updates, partitioning, checkpointing, and backpressure on **group state** in batch, micro-batch, and streaming processing.
+7. Verify **no lost/duplicated records**, pre- and post-grouping totals, cardinality, output ordering, and idempotent replay.
 
-## 2. Tình huống xuyên suốt: tổng tiền thanh toán theo tài khoản và phút
+## 2. Running Scenario: Total Payment Amount by Account and Minute
 
-Giả sử hệ thống phát các khoản thu đã xác nhận. Mỗi sự kiện hợp lệ có `eventId` duy nhất, `accountId`, `occurredAt` theo UTC và `amountVnd` là số tiền thu bằng VND. Một tập nhỏ gồm năm bản ghi:
+Suppose a system emits confirmed collections. Each valid event has a unique `eventId`, `accountId`, `occurredAt` in UTC, and `amountVnd` representing the collected amount in VND. A small dataset of five records:
 
 | eventId | accountId | occurredAt (UTC) | amountVnd |
 | --- | --- | --- | ---: |
@@ -27,137 +27,137 @@ Giả sử hệ thống phát các khoản thu đã xác nhận. Mỗi sự ki�
 | EVT-04 | A | 2026-11-29T10:01:02Z | 30000 |
 | EVT-05 | B | 2026-11-29T10:01:11Z | 40000 |
 
-Tổng của cả tập là:
+The total for the entire dataset is:
 
 \[
 100000+50000+70000+30000+40000 = 290000\ \text{VND}.
 \]
 
-Có ít nhất ba câu hỏi báo cáo khác nhau:
+There are at least three different reporting questions:
 
-- **Theo tài khoản:** tài khoản A thu bao nhiêu và B thu bao nhiêu trong phạm vi tập?
-- **Theo phút:** tổng số tiền thu từ mọi tài khoản trong mỗi phút là bao nhiêu?
-- **Theo tài khoản và phút:** mỗi tài khoản thu bao nhiêu trong **từng phút**?
+- **By account:** How much did account A collect and how much did B collect within the dataset scope?
+- **By minute:** What is the total amount collected across all accounts in each minute?
+- **By account and minute:** How much did each account collect in **each minute**?
 
-Mỗi câu hỏi yêu cầu một **khóa nhóm khác nhau**, dù đầu vào và phép cộng không thay đổi.
+Each question requires a **different grouping key**, even though the input and addition operation remain unchanged.
 
-### 2.1. Nhóm theo một khóa
+### 2.1. Grouping by a Single Key
 
-Nếu khóa nhóm chỉ là `accountId`, ta có:
+If the grouping key is only `accountId`, we get:
 
-| accountId | Sự kiện thuộc nhóm | Tổng tiền (VND) | Số sự kiện |
+| accountId | Events in group | Total amount (VND) | Event count |
 | --- | --- | ---: | ---: |
 | A | EVT-01, EVT-02, EVT-04 | 180000 | 3 |
 | B | EVT-03, EVT-05 | 110000 | 2 |
-| **Tổng** | 5 sự kiện | **290000** | **5** |
+| **Total** | 5 events | **290000** | **5** |
 
-Ý nghĩa: các bản ghi cùng **mã tài khoản** thuộc cùng một nhóm, bất kể phát sinh ở phút nào trong phạm vi tập đã chọn.
+Meaning: records with the same **account ID** belong to the same group, regardless of which minute within the selected dataset scope they occurred in.
 
-### 2.2. Nhóm theo thời điểm quy về phút
+### 2.2. Grouping by Timestamp Truncated to Minute
 
-Nếu khóa chỉ là `minuteStartUtc`, ta có:
+If the key is only `minuteStartUtc`, we get:
 
-| minuteStartUtc | Tổng tiền (VND) | Số sự kiện |
+| minuteStartUtc | Total amount (VND) | Event count |
 | --- | ---: | ---: |
 | 2026-11-29T10:00:00Z | 220000 | 3 |
 | 2026-11-29T10:01:00Z | 70000 | 2 |
 
-Ý nghĩa: tất cả tài khoản được gộp chung nếu sự kiện thuộc cùng phút. Nếu báo cáo cần tách tài khoản, **khóa một trường phút là chưa đủ**.
+Meaning: all accounts are combined together if events fall in the same minute. If the report needs to separate accounts, **a single minute field key is insufficient**.
 
-### 2.3. Nhóm theo khóa ghép
+### 2.3. Grouping by a Composite Key
 
-Với khóa `(accountId, minuteStartUtc)`, ta thu được:
+With the key `(accountId, minuteStartUtc)`, we obtain:
 
-| accountId | minuteStartUtc | Tổng tiền (VND) | Số sự kiện |
+| accountId | minuteStartUtc | Total amount (VND) | Event count |
 | --- | --- | ---: | ---: |
 | A | 2026-11-29T10:00:00Z | 150000 | 2 |
 | A | 2026-11-29T10:01:00Z | 30000 | 1 |
 | B | 2026-11-29T10:00:00Z | 70000 | 1 |
 | B | 2026-11-29T10:01:00Z | 40000 | 1 |
 
-Đây là bảng đúng cho yêu cầu **“tổng tiền thu theo tài khoản và phút xảy ra giao dịch”**. Việc nhóm theo `accountId` một mình sẽ trộn hai phút; việc nhóm theo phút một mình sẽ trộn hai tài khoản.
+This is the right table for the requirement **“total collected amount by account and transaction minute”**. Grouping by `accountId` alone mixes the two minutes; grouping by minute alone mixes the two accounts.
 
-**Điểm cốt lõi:** một khóa ghép không chỉ là “nhiều trường cho tiện”; nó định nghĩa **grain của kết quả**. Mỗi dòng đầu ra ứng với **một cặp giá trị khóa cụ thể**.
+**Key takeaway:** a composite key is not merely “multiple fields for convenience”; it defines the **grain of the result**. Each output row corresponds to **one specific pair of key values**.
 
-## 3. Group-by thực hiện điều gì?
+## 3. What Does Group-By Actually Do?
 
-### 3.1. Từ tập bản ghi sang các lớp tương đương
+### 3.1. From a Record Set to Equivalence Classes
 
-Cho tập bản ghi \(R\) và hàm lấy khóa \(k(r)\). Hai bản ghi \(r_1\) và \(r_2\) được xếp cùng nhóm khi:
+Given a record set \(R\) and a key extraction function \(k(r)\). Two records \(r_1\) and \(r_2\) are placed in the same group when:
 
 \[
 r_1 \sim r_2 \iff k(r_1)=k(r_2).
 \]
 
-Nếu khóa là tài khoản, `EVT-01` và `EVT-04` cùng nhóm vì đều thuộc A. Nếu khóa là `(tài khoản, phút)`, chúng **không cùng nhóm** vì phút khác nhau.
+If the key is account, `EVT-01` and `EVT-04` are in the same group because both belong to A. If the key is `(account, minute)`, they are **not in the same group** because their minutes differ.
 
-Về tư duy, group-by tạo ánh xạ:
-
-~~~text
-khóa K1 -> các phần tử thuộc K1
-khóa K2 -> các phần tử thuộc K2
-...
-khóa Kn -> các phần tử thuộc Kn
-~~~
-
-Nhưng một pipeline **không nhất thiết phải lưu toàn bộ phần tử** trong mỗi nhóm. Nếu mục tiêu chỉ là tính tổng, có thể lưu:
+Conceptually, group-by produces a mapping:
 
 ~~~text
-khóa K1 -> (count, sum)
-khóa K2 -> (count, sum)
+key K1 -> elements belonging to K1
+key K2 -> elements belonging to K2
 ...
-khóa Kn -> (count, sum)
+key Kn -> elements belonging to Kn
 ~~~
 
-Sự khác biệt này quyết định mức dùng bộ nhớ.
+However, a pipeline **does not necessarily have to store all elements** in each group. If the goal is only to compute a sum, it can store:
 
-### 3.2. Group-by khác sort, filter và partition
+~~~text
+key K1 -> (count, sum)
+key K2 -> (count, sum)
+...
+key Kn -> (count, sum)
+~~~
 
-| Phép xử lý | Mục đích | Kết quả |
+This distinction determines memory consumption.
+
+### 3.2. How Group-By Differs from Sort, Filter, and Partition
+
+| Operation | Purpose | Result |
 | --- | --- | --- |
-| **Filter** | Giữ các bản ghi thỏa điều kiện | Một tập con bản ghi |
-| **Group-by** | Phân loại các bản ghi theo giá trị khóa | Các nhóm logic |
-| **Aggregation** | Rút gọn mỗi nhóm thành count/sum/min/max/... | Một hoặc vài giá trị mỗi nhóm |
-| **Sort** | Đặt bản ghi/nhóm theo thứ tự xác định | Danh sách có thứ tự |
-| **Partitioning** | Gán dữ liệu cho worker/phân vùng để thực thi | Phân bố vật lý |
-| **Windowing** | Giới hạn tập sự kiện theo thời gian | Nhóm có phạm vi thời gian rõ ràng |
-| **Join** | Kết hợp hai tập theo quan hệ khóa | Bản ghi có thể được nhân bản |
+| **Filter** | Keep records satisfying a condition | A subset of records |
+| **Group-by** | Classify records by key value | Logical groups |
+| **Aggregation** | Reduce each group to count/sum/min/max/... | One or a few values per group |
+| **Sort** | Place records/groups in a deterministic order | Ordered list |
+| **Partitioning** | Assign data to workers/partitions for execution | Physical distribution |
+| **Windowing** | Bound an event stream by time | Groups with explicit time scope |
+| **Join** | Combine two datasets by key relationship | Records may be multiplied |
 
-`GROUP BY accountId` **không bảo đảm thứ tự A rồi B**. Khi cần kết quả có thứ tự, phải `sort` hoặc `ORDER BY` riêng. `HashMap` và `Collectors.groupingBy` mặc định cũng **không cam kết thứ tự duyệt nhóm**.
+`GROUP BY accountId` **does not guarantee order A then B**. When an ordered result is needed, you must `sort` or `ORDER BY` explicitly. `HashMap` and `Collectors.groupingBy` by default also **do not guarantee group iteration order**.
 
-Trong hệ phân tán, **partition by accountId** chỉ giúp các bản ghi cùng tài khoản đến cùng vùng xử lý theo chính sách; nó **không tự cộng tiền**. Cần một phép aggregation phía sau.
+In a distributed system, **partition by accountId** only ensures records with the same account arrive at the same processing partition according to policy; it **does not automatically sum money**. A downstream aggregation step is required.
 
-### 3.3. Grain và khóa định danh đầu vào
+### 3.3. Input Grain and Identity Keys
 
-Giả sử một bảng đơn hàng có một dòng cho mỗi đơn, nhưng sau join với bảng item có thể xuất hai dòng cho một đơn. Nếu nhóm theo khách hàng và cộng **tổng tiền đơn** từ mỗi dòng đã join, tổng có thể bị **nhân đôi**.
+Suppose an orders table has one row per order, but after joining with an items table two rows may appear for a single order. If you group by customer and sum the **order total** from each joined row, the total can be **doubled**.
 
-Trước khi group-by, phải xác định **grain dữ liệu đầu vào**:
+Before grouping, you must identify the **input data grain**:
 
-- Một dòng là **một sự kiện thanh toán**, một **khoản thu**, một **dòng sản phẩm**, hay một **trạng thái cập nhật**?
-- Có thể có nhiều dòng cùng `eventId` do phát lại không?
-- Một `paymentId` có nhiều `revision` hợp lệ không?
-- Có phép join một-nhiều hoặc explode mảng nào làm tăng số hàng không?
+- Is one row **one payment event**, one **collection**, one **product line item**, or one **status update**?
+- Can there be multiple rows with the same `eventId` due to replays?
+- Can one `paymentId` have multiple valid `revision`s?
+- Is there any one-to-many join or array explode that increases the row count?
 
-Không nên dùng group-by như một cách “sửa nhanh” dữ liệu trùng. Nếu bản ghi bị nhân hai trước khi vào nhóm, tổng sẽ bị cộng hai trừ khi có bước xử lý danh tính/phiên bản hợp lệ.
+Do not use group-by as a “quick fix” for duplicate data. If records are multiplied by two before entering groups, sums will be added twice unless there is a valid identity/revision resolution step.
 
-## 4. Thiết kế khóa nhóm đúng hợp đồng
+## 4. Designing Contract-Compliant Grouping Keys
 
-### 4.1. Khóa một trường
+### 4.1. Single-Field Key
 
-Khóa đơn có thể là `accountId`, `productId`, `countryCode` hoặc một mốc thời gian đã chuẩn hóa. Nó phù hợp khi mọi bản ghi cùng giá trị khóa **thực sự thuộc chung một nhóm nghiệp vụ**.
+A single key can be `accountId`, `productId`, `countryCode`, or a normalized timestamp. It is appropriate when every record with the same key value **genuinely belongs to the same business group**.
 
-Ví dụ:
+For example:
 
 ~~~text
 groupKey = accountId
 result[A] = sum(amountVnd of all valid events with accountId=A)
 ~~~
 
-Nếu báo cáo cần “tổng trong tháng 11”, phạm vi dữ liệu nguồn phải **được giới hạn theo tháng đúng hợp đồng**. Chỉ nhóm theo accountId mà đọc nhiều tháng thì kết quả là tổng **xuyên các tháng**, không phải riêng tháng 11.
+If a report requires “total in November”, the source data scope must be **bounded to the month per the contract**. Grouping by `accountId` alone while reading multiple months yields a total **across months**, not specifically for November.
 
-### 4.2. Khóa ghép nhiều trường
+### 4.2. Multi-Field Composite Key
 
-Một khóa ghép thường dùng:
+Common composite keys:
 
 ~~~text
 (accountId, minuteStartUtc)
@@ -167,68 +167,68 @@ Một khóa ghép thường dùng:
 (customerId, windowStart, windowEnd)
 ~~~
 
-Các thành phần của khóa phải có **thứ tự và ngữ nghĩa rõ ràng**. Chẳng hạn `(accountId=A, minute=10:00)` và `(accountId=B, minute=10:00)` là hai khóa khác nhau.
+Key components must have **clear order and semantics**. For instance, `(accountId=A, minute=10:00)` and `(accountId=B, minute=10:00)` are two distinct keys.
 
-Trong Java, biểu diễn bằng một `record` có kiểu:
+In Java, represent this with a typed `record`:
 
 ~~~java
 record GroupKey(String accountId, Instant minuteStartUtc) {}
 ~~~
 
-`record` sinh `equals` và `hashCode` theo các thành phần được khai báo, phù hợp làm khóa `HashMap` nếu **mọi thành phần đều có ngữ nghĩa so sánh nhất quán và không bị thay đổi**.
+A `record` generates `equals` and `hashCode` from its declared components, making it suitable as a `HashMap` key provided **all components have consistent equality semantics and are immutable**.
 
-### 4.3. Tránh ghép chuỗi khóa thủ công
+### 4.3. Avoid Manual String Concatenation for Keys
 
-Cách dễ gây lỗi:
+An error-prone approach:
 
 ~~~java
 String key = accountId + "|" + minuteStartUtc;
 ~~~
 
-Nó không đảm bảo an toàn nếu giá trị đầu vào có chứa dấu phân tách, thành phần bị thiếu, cách định dạng thời gian không nhất quán hoặc phải parse ngược. Ví dụ, ghép `("A|B", "C")` và `("A", "B|C")` theo dấu `|` có thể dẫn tới chuỗi giống nhau.
+This is unsafe if input values contain the delimiter, components are missing, time formatting is inconsistent, or reverse parsing is required. For example, concatenating `("A|B", "C")` and `("A", "B|C")` with `|` can produce the exact same string.
 
-Nên dùng **kiểu khóa ghép** như `record`, tuple có schema hoặc cấu trúc khóa được định nghĩa. Trong SQL, nhóm trực tiếp theo các cột riêng:
+Use a **composite key type** such as a `record`, a schema-bound tuple, or a defined key structure. In SQL, group directly by the separate columns:
 
 ~~~sql
 GROUP BY account_id, minute_start_utc
 ~~~
 
-Nếu bắt buộc xây khóa chuỗi để tương tác ngoài hệ thống, cần **encoding không mơ hồ, escape, version** và kiểm chứng tính duy nhất. Đừng giả định nối chuỗi là một hợp đồng khóa bền vững.
+If constructing a string key is unavoidable for external interoperability, use **unambiguous encoding, escaping, versioning**, and verify uniqueness. Never assume string concatenation is a durable key contract.
 
-### 4.4. Chuẩn hóa trước khi nhóm
+### 4.4. Normalize Before Grouping
 
-Những giá trị biểu diễn khác nhau có thể thuộc **cùng một nhóm nghiệp vụ**:
+Different representations may belong to the **same business group**:
 
-| Dữ liệu nhận | Vấn đề | Quy tắc cần xác nhận |
+| Received data | Issue | Rule to confirm |
 | --- | --- | --- |
-| `"A"` và `" A "` | Dấu cách dư | Có cho phép `trim` không? |
-| `"vn"` và `"VN"` | Khác chữ hoa/thường | `countryCode` có không phân biệt hoa/thường không? |
-| `"2026-11-29T17:00:05+07:00"` và `"2026-11-29T10:00:05Z"` | Cùng thời điểm, khác offset | Parse thành `Instant` trước khi nhóm theo UTC |
-| `"001"` và `"1"` | Mã có số 0 đầu | Là ID dạng chuỗi hay số lượng? |
-| `"100000"` và `100000` | Khác kiểu dữ liệu | Convert có kiểm tra miền/đơn vị |
-| `"USD"` và `"VND"` | Khác tiền tệ | Không cộng chung nếu chưa có chính sách quy đổi |
+| `"A"` and `" A "` | Extra whitespace | Is `trim` allowed? |
+| `"vn"` and `"VN"` | Case difference | Is `countryCode` case-insensitive? |
+| `"2026-11-29T17:00:05+07:00"` and `"2026-11-29T10:00:05Z"` | Same instant, different offsets | Parse to `Instant` before grouping in UTC |
+| `"001"` and `"1"` | Leading zeros | Is it a string ID or a numeric quantity? |
+| `"100000"` and `100000` | Different data types | Convert with domain/unit validation |
+| `"USD"` and `"VND"` | Different currencies | Do not sum together without a conversion policy |
 
-Không tự chuẩn hóa mọi ID bằng cách trim, lowercase hay ép sang số: `"001"` và `"1"` **có thể là hai ID khác nhau**. Hợp đồng dữ liệu phải quyết định chính xác phép chuẩn hóa nào hợp lệ.
+Do not blindly normalize every ID by trimming, lowercasing, or casting to a number: `"001"` and `"1"` **can be two distinct IDs**. The data contract must specify exactly which normalizations are valid.
 
-### 4.5. Null, missing và giá trị không hợp lệ
+### 4.5. Null, Missing, and Invalid Values
 
-Nếu `accountId` thiếu hoặc null:
+If `accountId` is missing or null:
 
-- **Quarantine/reject** là lựa chọn thường hợp lý khi ID bắt buộc.
-- Một nhóm `UNKNOWN` chỉ hợp lệ nếu nghiệp vụ cho phép và **không làm mất khả năng phân biệt** các loại thiếu dữ liệu.
-- Nếu `accountId` null có nghĩa “không xác định”, không nên tự biến nó thành một tài khoản thật như `"0"`.
+- **Quarantine/reject** is usually the right choice when the ID is required.
+- An `UNKNOWN` group is valid only if the business permits it and **does not lose the ability to distinguish** different kinds of missing data.
+- If a null `accountId` means “unidentified”, do not turn it into a real account such as `"0"`.
 
-Trong `Collectors.groupingBy` của Java, **classifier trả null có thể dẫn đến `NullPointerException`**. Vì vậy kiểm tra các trường bắt buộc và chính sách null **trước khi nhóm**. Còn `Map` và SQL có thể có hành vi với null khác nhau; không đánh đồng chúng về ngữ nghĩa.
+In Java's `Collectors.groupingBy`, **a classifier returning null can cause a `NullPointerException`**. Therefore, validate required fields and null policies **before grouping**. Also, `Map` and SQL can behave differently with nulls; do not equate their semantics.
 
-## 5. Java 17: nhóm theo một khóa và khóa ghép
+## 5. Java 17: Grouping by a Single Key and a Composite Key
 
-Ví dụ sau **chạy độc lập trong Java 17**, dùng đúng năm khoản thu của mục 2. Nó minh họa:
+The following example **runs standalone in Java 17**, using the exact five collections from Section 2. It demonstrates:
 
-- `record` định nghĩa bản ghi và khóa ghép có kiểu.
-- `Collectors.toMap` để **tổng hợp trực tiếp trên khóa** mà không giữ toàn bộ `List<Payment>` cho từng nhóm.
-- `Collectors.groupingBy` để **đếm số bản ghi theo khóa**.
-- Sắp thứ tự khi hiển thị để kết quả không phụ thuộc thứ tự duyệt `HashMap`.
-- `Math.addExact` để phát hiện tràn `long` khi cộng.
+- `record` defining the record and typed composite key.
+- `Collectors.toMap` to **aggregate directly by key** without retaining the entire `List<Payment>` per group.
+- `Collectors.groupingBy` to **count records per key**.
+- Sorting on display so results do not depend on `HashMap` iteration order.
+- `Math.addExact` to detect `long` overflow during summation.
 
 ~~~java
 import java.time.Instant;
@@ -298,7 +298,7 @@ public class GroupingKeysExample {
             )
         );
 
-        // Một khóa: accountId.
+        // Single key: accountId.
         Map<String, Long> totalByAccount = payments.stream()
             .collect(Collectors.toMap(
                 Payment::accountId,
@@ -307,7 +307,7 @@ public class GroupingKeysExample {
                 TreeMap::new
             ));
 
-        // Khóa ghép: (accountId, minuteStartUtc).
+        // Composite key: (accountId, minuteStartUtc).
         Map<GroupKey, Long> totalByAccountMinute = payments.stream()
             .collect(Collectors.toMap(
                 GroupingKeysExample::keyOf,
@@ -316,7 +316,7 @@ public class GroupingKeysExample {
                 HashMap::new
             ));
 
-        // Đếm số event trong từng nhóm bằng groupingBy.
+        // Count events in each group using groupingBy.
         Map<GroupKey, Long> countByAccountMinute = payments.stream()
             .collect(Collectors.groupingBy(
                 GroupingKeysExample::keyOf,
@@ -359,7 +359,7 @@ public class GroupingKeysExample {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 By account: {A=180000, B=110000}
@@ -371,28 +371,28 @@ B | 2026-11-29T10:01:00Z | sum=40000 | count=1
 Input total=290000; grouped total=290000
 ~~~
 
-### 5.1. Giải thích các quyết định thiết kế
+### 5.1. Explanation of Design Decisions
 
-1. **Khóa đơn:** `Payment::accountId` nhóm tất cả khoản thu của cùng tài khoản trong tập.
-2. **Khóa ghép:** `keyOf` kết hợp `accountId` và phút UTC lấy từ `occurredAt`. `Instant.truncatedTo(MINUTES)` lấy điểm đầu phút theo mốc thời gian tuyệt đối, không phụ thuộc timezone mặc định của máy chạy.
-3. **`record GroupKey`:** cung cấp `equals/hashCode` theo cả hai trường; hai khóa được xem là giống nhau khi **cả account và phút** giống nhau.
-4. **`toMap` với merge:** khi nhiều khoản thu có cùng khóa, `Math.addExact` cộng giá trị cũ và mới; nếu tràn số `long` sẽ có lỗi thay vì cho một tổng âm hoặc sai.
-5. **`groupingBy(..., counting())`:** lưu bộ đếm theo từng khóa, không phải danh sách sự kiện.
-6. **Hiển thị có sort:** map đầu ra không có thứ tự ổn định mặc định; `Comparator` quyết định rõ account tăng và phút tăng.
-7. **Đối soát:** tổng 290000 VND trước khi group phải bằng tổng mọi nhóm sau khi group, với điều kiện input đã hợp lệ, cùng đơn vị và không có bước lọc hay chỉnh sửa nghiệp vụ.
+1. **Single key:** `Payment::accountId` groups all collections for the same account in the dataset.
+2. **Composite key:** `keyOf` combines `accountId` and the UTC minute derived from `occurredAt`. `Instant.truncatedTo(MINUTES)` gets the start of the minute on the absolute timeline, independent of the host machine's default timezone.
+3. **`record GroupKey`:** provides `equals/hashCode` over both fields; two keys are considered equal when **both account and minute** match.
+4. **`toMap` with merge:** when multiple collections share a key, `Math.addExact` adds the old and new values; on `long` overflow, it throws an error instead of silently producing a negative or incorrect sum.
+5. **`groupingBy(..., counting())`:** stores a counter per key rather than a list of events.
+6. **Sorted output:** the output map has no guaranteed default order; the `Comparator` explicitly orders by account ascending then minute ascending.
+7. **Reconciliation:** the pre-grouping total of 290000 VND must equal the sum across all groups after grouping, assuming valid input, uniform unit, and no filtering or business adjustments.
 
-**Giới hạn minh họa:** danh sách `payments` nhỏ, đã chọn bản ghi hợp lệ, và không có event gửi trùng hoặc revision thay đổi. Chương trình chưa xử lý sự kiện hoàn tiền, đa tiền tệ, lỗi đọc nguồn, checkpoint và ghi đích. Nó mô phỏng một **batch hữu hạn** trong JVM; `java.util.stream.Stream` không tự cung cấp khả năng xử lý **event streaming phân tán**.
+**Illustration limitations:** the `payments` list is small, already contains only valid records, and has no duplicate deliveries or changing revisions. The program does not handle refunds, multi-currency, source read errors, checkpointing, or sink writes. It models a **bounded batch** in the JVM; `java.util.stream.Stream` does not by itself provide **distributed event streaming**.
 
-### 5.2. Khi nào dùng `groupingBy` và khi nào dùng `toMap`?
+### 5.2. When to Use `groupingBy` vs. `toMap`?
 
-Đều có thể dùng để nhóm nhưng **giá trị lưu theo khóa** khác nhau:
+Both can be used to group, but **the values stored per key** differ:
 
 ~~~java
-// Mỗi nhóm giữ tất cả bản ghi: bộ nhớ có thể tăng theo số record.
+// Each group retains all records: memory can grow with record count.
 Map<String, List<Payment>> allByAccount = payments.stream()
     .collect(Collectors.groupingBy(Payment::accountId));
 
-// Mỗi nhóm chỉ giữ tổng: bộ nhớ chủ yếu tăng theo số khóa.
+// Each group retains only the sum: memory grows mainly with key count.
 Map<String, Long> sumByAccount = payments.stream()
     .collect(Collectors.toMap(
         Payment::accountId,
@@ -400,7 +400,7 @@ Map<String, Long> sumByAccount = payments.stream()
         Math::addExact
     ));
 
-// Mỗi nhóm chỉ giữ count, sử dụng downstream collector.
+// Each group retains only the count, using a downstream collector.
 Map<String, Long> countByAccount = payments.stream()
     .collect(Collectors.groupingBy(
         Payment::accountId,
@@ -408,38 +408,38 @@ Map<String, Long> countByAccount = payments.stream()
     ));
 ~~~
 
-Đây là **đoạn mã bổ sung trong cùng phạm vi có `Payment`**, không phải chương trình Java độc lập. `groupingBy(classifier)` mặc định nhóm thành `List`, phù hợp khi phải thao tác với từng phần tử; nhưng nếu chỉ cần `count/sum/min/max`, giữ mọi record trong nhóm là không cần thiết và có thể gây đầy heap.
+These are **supplementary snippets within the same scope as `Payment`**, not a standalone Java program. `groupingBy(classifier)` defaults to grouping into a `List`, which fits when you must inspect individual elements; however, if you only need `count/sum/min/max`, retaining every record in the group is unnecessary and can exhaust the heap.
 
-### 5.3. Tổng hợp nhiều chỉ tiêu trong một lượt quét
+### 5.3. Aggregating Multiple Metrics in a Single Pass
 
-Khi muốn đồng thời tính `count`, `sum` và `min/max`, có thể dùng một accumulator có các trường tương ứng và một hàm combine đúng. Ví dụ mô tả:
+When you want to compute `count`, `sum`, and `min/max` simultaneously, use an accumulator with the corresponding fields and a proper combine function. Descriptive example:
 
 ~~~text
-State cho GroupKey:
-    count: số event hợp lệ
-    sumVnd: tổng tiền đã thu
-    minVnd: số tiền nhỏ nhất
-    maxVnd: số tiền lớn nhất
+State for GroupKey:
+    count: number of valid events
+    sumVnd: total amount collected
+    minVnd: minimum amount
+    maxVnd: maximum amount
 
-Khi đọc một event p:
+When reading an event p:
     count <- count + 1
     sumVnd <- sumVnd + p.amountVnd
     minVnd <- min(minVnd, p.amountVnd)
     maxVnd <- max(maxVnd, p.amountVnd)
 ~~~
 
-Trạng thái của nhóm không cần giữ danh sách event nếu chỉ dùng bốn phép này. Tuy nhiên:
+Group state does not need to keep the event list if only these four operations are needed. However:
 
-- **Trung bình (average)** không nên lấy “trung bình của các trung bình” nếu các phần dữ liệu có số lượng khác nhau. Hãy hợp nhất **sum và count** rồi tính `sum/count`.
-- **Distinct count** chính xác có thể cần nhớ tập ID hoặc kho trạng thái bền vững; không thể lấy tổng distinct count cục bộ nếu khóa xuất hiện ở nhiều phân vùng.
-- **Min/max** không đảo ngược dễ dàng khi có cập nhật/xóa: nếu bản ghi đang giữ min bị xóa, cần biết các ứng viên còn lại.
-- Các phép cộng nên kiểm tra overflow, đơn vị tiền và sai số theo hợp đồng.
+- **Average** must not be computed by taking the “average of averages” if data partitions have different counts. Merge **sum and count** and then compute `sum/count`.
+- Exact **distinct count** may require remembering the set of IDs or a durable state store; local distinct counts cannot simply be summed if keys appear across multiple partitions.
+- **Min/max** cannot be easily inverted on updates/deletes: if the record holding the current min is removed, you must know the remaining candidates.
+- Additions should check for overflow, currency units, and rounding/precision per contract.
 
-## 6. SQL: khóa đơn, khóa ghép và điều kiện lọc nhóm
+## 6. SQL: Single Keys, Composite Keys, and Group Filters
 
-### 6.1. Nhóm theo một trường
+### 6.1. Grouping by a Single Field
 
-Ví dụ bảng `payment_events` đã chứa **một dòng cho mỗi khoản thu hợp lệ**, số tiền bằng VND:
+Suppose table `payment_events` already holds **one row per valid collection**, with amounts in VND:
 
 ~~~sql
 SELECT
@@ -453,11 +453,11 @@ GROUP BY account_id
 ORDER BY account_id;
 ~~~
 
-Kết quả dự kiến: A có 3 sự kiện, 180000 VND; B có 2 sự kiện, 110000 VND. `WHERE` chạy trước nhóm để chọn đầu vào; `GROUP BY` gom theo account; `SUM/COUNT` tổng hợp từng nhóm; `ORDER BY` sắp kết quả để hiển thị.
+Expected result: A has 3 events, 180000 VND; B has 2 events, 110000 VND. `WHERE` runs before grouping to select input rows; `GROUP BY` groups by account; `SUM/COUNT` aggregates each group; `ORDER BY` sorts the output for display.
 
-### 6.2. Nhóm theo tài khoản và phút
+### 6.2. Grouping by Account and Minute
 
-Với hệ SQL hỗ trợ hàm `date_trunc` trên timestamp có ngữ nghĩa UTC rõ ràng, ví dụ theo cách viết PostgreSQL:
+In a SQL engine supporting `date_trunc` on timestamps with clear UTC semantics, for example in PostgreSQL syntax:
 
 ~~~sql
 SELECT
@@ -472,13 +472,13 @@ GROUP BY account_id, date_trunc('minute', occurred_at)
 ORDER BY account_id, minute_start_utc;
 ~~~
 
-**Lưu ý quan trọng về timezone:** với kiểu timestamp có timezone, cách hiển thị hoặc xử lý vùng giờ có thể phụ thuộc session/database. Hợp đồng ví dụ yêu cầu phút **UTC**; trước khi dùng truy vấn production, chuẩn hóa timezone session/biểu thức và xác minh hai timestamp có offset khác nhau nhưng cùng instant thuộc đúng nhóm. Cú pháp cụ thể sẽ khác trên các hệ SQL khác.
+**Important note on timezones:** with timezone-aware timestamp types, display or truncation behavior can depend on session/database settings. The example contract requires **UTC** minutes; before running a production query, standardize session/expression timezones and verify that two timestamps with different offsets representing the same instant fall into the same group. Exact syntax will vary on other SQL engines.
 
-Không thay `occurred_at` bằng `ingested_at` hoặc `processed_at` chỉ vì cột đó dễ dùng hơn; khi dữ liệu đến muộn, kết quả nhóm theo phút sẽ thay đổi.
+Do not substitute `occurred_at` with `ingested_at` or `processed_at` simply because those columns are handier; when data arrives late, per-minute group results will shift.
 
-### 6.3. `WHERE` khác `HAVING`
+### 6.3. `WHERE` vs. `HAVING`
 
-`WHERE` lọc **bản ghi trước khi nhóm**. `HAVING` lọc **nhóm sau khi tính aggregate**:
+`WHERE` filters **records before grouping**. `HAVING` filters **groups after computing aggregates**:
 
 ~~~sql
 SELECT account_id, SUM(amount_vnd) AS total_vnd
@@ -490,11 +490,11 @@ HAVING SUM(amount_vnd) >= 150000
 ORDER BY account_id;
 ~~~
 
-Với tập ví dụ, chỉ A được giữ lại vì tổng bằng 180000 VND. Nếu đẩy điều kiện “tổng nhóm ≥ 150000” thành `WHERE amount_vnd >= 150000`, sẽ **loại cả ba giao dịch A**, vì không có giao dịch riêng lẻ nào đạt ngưỡng. Đây là hai yêu cầu nghiệp vụ khác nhau.
+On the sample dataset, only A is retained because its total is 180000 VND. Pushing the condition “group total ≥ 150000” into `WHERE amount_vnd >= 150000` would **eliminate all three transactions for A**, since no individual transaction reaches that threshold. These are two different business requirements.
 
-### 6.4. Khóa nhóm có thể gồm hơn hai trường
+### 6.4. Grouping Keys Can Have More Than Two Fields
 
-Ví dụ tổng tiền theo **tenant, currency và ngày nghiệp vụ**:
+For example, total amount by **tenant, currency, and business date**:
 
 ~~~sql
 SELECT
@@ -506,187 +506,187 @@ FROM valid_transactions
 GROUP BY tenant_id, currency, business_date;
 ~~~
 
-Nếu không group theo `currency` mà vẫn cộng các số tiền thuộc USD và VND, tổng không có ý nghĩa trừ khi đã chuyển đổi theo **tỷ giá, thời điểm áp dụng và quy tắc làm tròn** được phê duyệt. Tương tự, không được quên `tenantId` nếu cùng accountId có thể xuất hiện ở nhiều tenant.
+If you do not group by `currency` yet still sum amounts in USD and VND, the total is meaningless unless converted using an approved **exchange rate, effective timestamp, and rounding rule**. Likewise, do not omit `tenantId` if the same `accountId` can exist across multiple tenants.
 
-## 7. Vấn đề đếm trùng, cập nhật và join trước khi nhóm
+## 7. Double Counting, Updates, and Joins Before Grouping
 
-### 7.1. Bản gửi lại khác bản sửa trạng thái
+### 7.1. Redeliveries vs. Status Revisions
 
-Một event log có thể phát lại `EVT-02` do retry. Nếu ta cộng cả hai bản, nhóm `(A, 10:00)` trở thành 200000 VND thay vì 150000 VND.
+An event log may replay `EVT-02` due to a retry. If we add both deliveries, group `(A, 10:00)` becomes 200000 VND instead of 150000 VND.
 
-Có thể có hai loại định danh:
+There can be two kinds of identifiers:
 
-- **`eventId`:** nhận diện một sự kiện đã gửi; cùng ID/payload thường là bản gửi lặp.
-- **`paymentId + revision`:** nhận diện trạng thái hoặc phiên bản nghiệp vụ; cùng payment nhưng revision mới **không phải bản trùng cần bỏ**.
+- **`eventId`:** identifies a single emitted event; identical ID/payload is typically a duplicate delivery.
+- **`paymentId + revision`:** identifies a business state or version; the same payment with a newer revision **is not a duplicate to drop**.
 
-Nếu nguồn là snapshot/upsert, cần chọn phiên bản hợp lệ mới nhất cho từng khoản thanh toán trước khi tổng hợp. Nếu nguồn là **delta event**, phép cập nhật có thể cần cộng trừ theo đúng nghĩa delta. Không suy ra snapshot hay delta chỉ từ tên trường.
+If the source is snapshot/upsert, you must select the latest valid version for each payment before aggregating. If the source is **delta events**, updates may need to be added or subtracted according to delta semantics. Do not infer snapshot vs. delta solely from field names.
 
-Ví dụ:
+Example:
 
 ~~~text
 PAY-01 rev1 capturedAmount = 100000
 PAY-01 rev2 capturedAmount = 80000
 
-Nếu rev2 thay thế rev1:
-    đóng góp cuối cùng = 80000
-    không phải 100000 + 80000.
+If rev2 replaces rev1:
+    final contribution = 80000
+    not 100000 + 80000.
 ~~~
 
-Với streaming có upsert, khi revision mới chuyển `accountId` hoặc `eventTime` sang nhóm khác, cần **rút đóng góp khỏi nhóm cũ** và **cập nhật nhóm mới** (hoặc tái tính các nhóm liên quan). Chỉ cộng revision mới vào nhóm mới sẽ để lại tổng sai ở nhóm cũ.
+In streaming with upserts, when a new revision moves `accountId` or `eventTime` to a different group, you must **retract the contribution from the old group** and **update the new group** (or recompute affected groups). Simply adding the new revision to the new group leaves an incorrect total in the old group.
 
-### 7.2. Join có thể nhân số hàng trước khi cộng
+### 7.2. Joins Can Multiply Rows Before Summation
 
-Giả sử một khoản thu gắn với một đơn hàng có hai dòng sản phẩm. Join payment với order_items theo `orderId` có thể cho:
+Suppose a collection is tied to an order with two product line items. Joining `payment` with `order_items` on `orderId` can produce:
 
 ~~~text
 PAY-01 100000 + item P1
 PAY-01 100000 + item P2
 ~~~
 
-Nếu sau đó group theo account và `SUM(payment.amount)`, tổng của PAY-01 bị thành **200000**.
+If you then group by account and run `SUM(payment.amount)`, PAY-01's total becomes **200000**.
 
-Cách làm đúng phụ thuộc mục đích:
+The right approach depends on intent:
 
-- Cần **tổng khoản thu**: tính tổng trên tập thanh toán ở grain khoản thu, không trên bản sao sau join một-nhiều.
-- Cần **doanh thu theo sản phẩm**: phải có **quy tắc phân bổ tiền** xuống dòng sản phẩm, bao gồm chiết khấu, thuế, hoàn tiền nếu liên quan.
-- Cần thuộc tính tham chiếu **nhiều-một**: bảo đảm bảng tham chiếu chỉ có một phiên bản hợp lệ cho mỗi khóa/thời điểm join.
+- Need **total collections**: sum over the payments set at the payment grain, not over copies after a one-to-many join.
+- Need **revenue by product**: define an explicit **allocation rule** down to product lines, including discounts, taxes, and refunds where applicable.
+- Need **many-to-one** reference attributes: ensure the reference table has only one valid version per join key/timestamp.
 
-Kiểm tra số dòng và tổng tiền **trước/sau join**. Việc `GROUP BY` tạo ra ít hàng cuối cùng không chứng minh các bản ghi đầu vào không bị nhân.
+Check row counts and total amounts **before and after the join**. Having `GROUP BY` produce fewer final rows does not prove that input records were not multiplied.
 
-### 7.3. Lọc và phân nhóm là hai quyết định khác nhau
+### 7.3. Filtering and Grouping Are Distinct Decisions
 
-Có thể bỏ bản ghi `FAILED` khỏi báo cáo tiền đã thu, nhưng vẫn chuyển nó tới nhánh giám sát khác. Điều này thuộc **filter/routing** trước phép group-by. Không dùng một nhóm `FAILED` trong báo cáo thu tiền rồi cộng giá trị giao dịch thất bại vào KPI `CAPTURED`.
+You can exclude `FAILED` records from the collected-amount report while still routing them to another monitoring branch. That belongs to **filter/routing** before group-by. Do not put a `FAILED` group in a collections report and then sum failed transaction amounts into the `CAPTURED` KPI.
 
-Thứ tự khái niệm nên là:
+The conceptual order should be:
 
 ~~~mermaid
 flowchart LR
-    S["Dữ liệu nguồn"] --> V["Validate và normalize"]
-    V --> D["Dedup / áp dụng revision"]
-    D --> F["Filter loại sự kiện đúng KPI"]
-    F --> J["Join tham chiếu nếu cần"]
-    J --> K["Tạo khóa nhóm"]
-    K --> A["Cộng dồn / tổng hợp"]
-    A --> O["Ghi kết quả theo khóa + version"]
-    V --> Q["Quarantine dữ liệu lỗi"]
+    S["Source data"] --> V["Validate and normalize"]
+    V --> D["Dedup / apply revision"]
+    D --> F["Filter event types matching KPI"]
+    F --> J["Join reference data if needed"]
+    J --> K["Build group key"]
+    K --> A["Accumulate / aggregate"]
+    A --> O["Write output by key + version"]
+    V --> Q["Quarantine invalid data"]
 ~~~
 
-Trong triển khai, có thể tối ưu thứ tự bước nếu giữ nguyên ngữ nghĩa. Chẳng hạn nếu một phép join có thể làm nhân hàng, phải bảo vệ grain trước khi tính tổng. Không nên để một phép filter loại mất trường cần cho đối soát mà chưa có chủ dữ liệu phê duyệt.
+In implementation, step ordering can be optimized as long as semantics are preserved. For instance, if a join can multiply rows, protect the grain before summing. Do not let a filter drop fields needed for reconciliation without data-owner approval.
 
-## 8. Bộ nhớ và lựa chọn thuật toán nhóm
+## 8. Memory and Grouping Algorithm Choices
 
-### 8.1. Bộ nhớ tăng theo số khóa, không chỉ số bản ghi
+### 8.1. Memory Grows with Key Count, Not Just Record Count
 
-Có hai kiểu cài đặt:
+There are two implementation styles:
 
 ~~~text
 A) Map<Key, List<Row>>
-   Giữ toàn bộ hàng trong từng nhóm.
-   Bộ nhớ có thể tăng theo tổng số hàng N.
+   Retains every row in each group.
+   Memory can grow with total row count N.
 
 B) Map<Key, AggregateState>
-   Chỉ giữ count/sum/min/max/... của mỗi nhóm.
-   Bộ nhớ chủ yếu tăng theo số khóa phân biệt K
-   và kích thước trạng thái của từng khóa.
+   Retains only count/sum/min/max/... per group.
+   Memory grows primarily with distinct key count K
+   and the state size per key.
 ~~~
 
-Với 100 triệu sự kiện nhưng chỉ 10 tài khoản, state tổng theo account có thể rất nhỏ. Tuy nhiên, nếu 100 triệu sự kiện thuộc gần 100 triệu khóa phân biệt, **HashMap vẫn có thể vượt RAM** dù mỗi state chỉ chứa một số `long`.
+With 100 million events across only 10 accounts, per-account sum state can be tiny. However, if 100 million events belong to nearly 100 million distinct keys, a **`HashMap` can still exceed RAM** even if each state holds just a single `long`.
 
-Khóa ghép có thể làm tăng `K` rất nhanh. Với 1 triệu tài khoản và nhiều cửa sổ phút đang mở, tập `(accountId, minuteStartUtc)` có thể chứa hàng chục triệu khóa, ngay cả khi bảng account đơn chỉ có 1 triệu nhóm.
+Composite keys can increase `K` very quickly. With 1 million accounts and many open minute windows, `(accountId, minuteStartUtc)` can hold tens of millions of keys, even when the accounts table itself has only 1 million groups.
 
-### 8.2. Nhóm có input đã sắp xếp
+### 8.2. Grouping with Pre-Sorted Input
 
-Nếu dữ liệu được đảm bảo sắp theo `(accountId, minuteStartUtc)`, có thể:
+If data is guaranteed to be sorted by `(accountId, minuteStartUtc)`, you can:
 
-1. Đọc lần lượt từng bản ghi.
-2. Tính khóa của bản ghi.
-3. Khi khóa bằng khóa hiện tại, cập nhật accumulator.
-4. Khi khóa đổi, ghi kết quả nhóm trước và đặt lại accumulator.
-5. Khi hết dữ liệu, ghi nhóm cuối cùng.
+1. Read one record at a time.
+2. Compute the record's key.
+3. While the key equals the current key, update the accumulator.
+4. When the key changes, emit the previous group's result and reset the accumulator.
+5. At end of input, emit the final group.
 
-Trạng thái nghiệp vụ có thể gần \(O(1)\) với một nhóm đang mở và đầu vào có **record size có giới hạn**. Nhưng thứ tự phải được chứng minh bằng contract hoặc kiểm tra khi chạy. Một nhóm xuất hiện lại sau khi đã xuất kết quả sẽ làm đầu ra có nhiều bản ghi cho cùng khóa, cần pha hợp nhất bổ sung nếu không sắp đúng.
+Business state can stay near \(O(1)\) with one open group and **bounded record size**. However, the ordering must be proven by contract or verified at runtime. A group reappearing after its result was already emitted produces multiple output records for the same key, requiring an extra merge pass if sorting was incomplete.
 
-### 8.3. Input chưa sắp xếp và vượt bộ nhớ
+### 8.3. Unsorted Input Exceeding Memory
 
-Các lựa chọn:
+Options:
 
-| Cách làm | Phù hợp khi | Đánh đổi |
+| Approach | Suitable when | Trade-offs |
 | --- | --- | --- |
-| **Hash aggregation trong RAM** | Số khóa K đủ nhỏ | Bộ nhớ tăng theo K |
-| **External sort + group scan** | Đầu vào lớn, cần kết quả chính xác | Tốn đĩa và I/O cho sort/merge |
-| **Hash partition + group từng phân vùng** | Có thể phân phối khóa ổn định | Một phân vùng vẫn có thể quá lớn; cần spill/partition tiếp |
-| **Kho trạng thái key-value ngoài heap** | K lớn, cập nhật liên tục | Quản lý I/O, durability, checkpoint |
-| **Local partial aggregation rồi merge** | Phép tổng hợp có trạng thái gộp được | Phải gộp **state đúng**, không gộp bừa các kết quả đã tính |
+| **In-memory hash aggregation** | Key count K is small enough | Memory grows with K |
+| **External sort + group scan** | Large input, exact result needed | Disk and I/O cost for sort/merge |
+| **Hash partition + group each partition** | Keys can be stably distributed | A single partition can still be too large; may need spill/re-partitioning |
+| **Off-heap key-value state store** | Large K, continuous updates | I/O management, durability, checkpointing |
+| **Local partial aggregation then merge** | Aggregation has mergeable state | Must merge **state properly**, not arbitrarily merge finalized values |
 
-Ví dụ, chia input thành 10 batch và tính tổng A trong từng batch sẽ tạo **10 tổng bộ phận** cho cùng A. Không được xuất chúng như 10 kết quả cuối; phải hợp nhất theo khóa.
+For example, splitting input into 10 batches and summing A in each batch yields **10 partial sums** for A. They must not be emitted as 10 final results; they must be merged by key.
 
-**Quan trọng:** chunking giới hạn số bản ghi **đang đọc**, không tự giới hạn bản đồ nhóm xuyên toàn bộ quá trình. Nếu mỗi chunk cộng dồn vào một `HashMap` toàn cục không có cơ chế spill, bộ nhớ vẫn tăng theo số khóa mới.
+**Important:** chunking bounds the number of records **currently being read**, not the group map across the whole run. If each chunk accumulates into one global `HashMap` without spilling, memory still grows with new keys.
 
-### 8.4. Partial aggregation và tính kết hợp
+### 8.4. Partial Aggregation and Associativity
 
-Để tính sum, có thể gộp các tổng cục bộ:
+To compute a sum, partial sums can be merged:
 
 \[
 \operatorname{sum}(A\cup B) =
 \operatorname{sum}(A) + \operatorname{sum}(B),
 \]
 
-khi A và B là các tập đóng góp không trùng, giá trị cùng đơn vị và không có vấn đề overflow. `count` cũng gộp bằng phép cộng; `min` bằng `min`; `max` bằng `max`.
+when A and B are disjoint sets of contributions, values share the same unit, and there is no overflow. `count` also merges by addition; `min` by `min`; `max` by `max`.
 
-**Average** phải hợp nhất `(sum, count)` rồi mới chia:
+**Average** must merge `(sum, count)` before dividing:
 
 ~~~text
 Partition 1: sum=300, count=2, average=150
 Partition 2: sum=100, count=1, average=100
 
-Sai:  (150 + 100) / 2 = 125
-Đúng: (300 + 100) / (2 + 1) = 133.333...
+Wrong:   (150 + 100) / 2 = 125
+Correct: (300 + 100) / (2 + 1) = 133.333...
 ~~~
 
-**Distinct count** chính xác không thể chỉ cộng hai số đếm distinct nếu cùng ID xuất hiện ở hai phân vùng. Cần thiết kế tập khóa, shuffle đúng khóa hoặc thuật toán xấp xỉ **được nghiệp vụ chấp thuận**.
+Exact **distinct count** cannot simply add two distinct counts if the same ID appears in multiple partitions. You need key-set design, proper key shuffling, or an approximate algorithm **approved by the business**.
 
-### 8.5. Tràn số, độ chính xác và tiền tệ
+### 8.5. Overflow, Precision, and Currency
 
-- `Collectors.summingLong` thuận tiện nhưng phép cộng số nguyên có thể **tràn im lặng**; code mẫu dùng `Math.addExact` ở collector merge để kiểm tra.
-- Nếu số tiền có phần thập phân, cân nhắc `BigDecimal` với scale/rounding theo hợp đồng thay vì `double`.
-- Không cộng giá trị của nhiều loại tiền tệ mà chưa chuyển đổi theo quy tắc đã duyệt.
-- Với phép group theo thời gian, parse timezone và chuẩn hóa thời điểm trước; các chuỗi biểu diễn cùng instant không nên rơi vào hai phút khác nhau chỉ vì khác offset.
-- Thêm buffer, số worker và số khóa/cửa sổ vào **ngân sách heap/RSS**. Một collector tốt không bảo đảm toàn pipeline dùng ít RAM nếu join, queue hoặc sink lưu vô hạn.
+- `Collectors.summingLong` is convenient, but integer addition can **overflow silently**; the sample code uses `Math.addExact` in the collector merge to check for it.
+- If amounts have fractional parts, consider `BigDecimal` with contract-defined scale/rounding rather than `double`.
+- Do not sum values from multiple currencies without converting under approved rules.
+- For time-based grouping, parse timezones and normalize instants first; strings representing the same instant must not land in two different minutes simply because of differing offsets.
+- Factor buffers, worker counts, and key/window counts into the **heap/RSS budget**. A good collector does not guarantee low pipeline RAM usage if joins, queues, or sinks buffer unboundedly.
 
-## 9. Nhóm trong batch, micro-batch và streaming
+## 9. Grouping in Batch, Micro-Batch, and Streaming
 
-### 9.1. Batch: nhóm trong tập dữ liệu có phạm vi chốt
+### 9.1. Batch: Grouping Over a Bounded Dataset
 
-Batch có thể đọc snapshot theo ngày, xác thực đầu vào, dedup, nhóm và ghi kết quả. Những điều cần bảo đảm:
+A batch job can read a daily snapshot, validate input, deduplicate, group, and write results. Guarantees to enforce:
 
-- Phạm vi dữ liệu/snapshot được chốt rõ; **cùng input và cùng contract** phải tái lập cùng kết quả.
-- Dữ liệu chia nhiều file/partition phải được **hợp nhất các tổng bộ phận** theo cùng khóa.
-- Khi chạy lại, đầu ra nên overwrite/upsert theo **khóa nhóm + phạm vi** thay vì append các tổng lặp.
-- Có thể tái tính nhóm khi nguồn lịch sử được điều chỉnh, nhưng phải có manifest/source version để đối soát.
+- Data scope/snapshot is clearly closed; **same input and same contract** must reproduce the same result.
+- Data split across multiple files/partitions must have its **partial sums merged** under the same key.
+- On reruns, output should overwrite/upsert by **group key + scope** rather than appending duplicate totals.
+- Groups can be recomputed when historical sources are adjusted, provided there is a manifest/source version for reconciliation.
 
-### 9.2. Micro-batch: một nhóm có thể trải qua nhiều lô
+### 9.2. Micro-Batch: One Group Can Span Multiple Batches
 
-Giả sử EVT-01 nằm ở batch 1, EVT-02 ở batch 2. Nhóm `(A, 10:00)` phải đạt **150000** VND, không phải hai kết quả độc lập được coi là cuối cùng.
+Suppose EVT-01 is in batch 1 and EVT-02 is in batch 2. Group `(A, 10:00)` must reach **150000** VND, not two independent results treated as final.
 
-Nếu các lô cập nhật state trên disk hoặc database, cần:
+If batches update state on disk or in a database, you need:
 
-1. Khóa nhóm ổn định giữa các batch.
-2. Quy tắc xác định sự kiện nào đã được áp dụng để tránh cộng lại sau retry.
-3. Checkpoint/offset hoặc batch ID để biết phạm vi đọc.
-4. Ghi upsert hoặc version output để consumer hiểu kết quả tạm thời và bản cập nhật.
-5. Chính sách xử lý lô đến trễ và thay đổi revision nghiệp vụ.
+1. Stable group keys across batches.
+2. Rules identifying which events have already been applied to avoid double counting on retry.
+3. Checkpoints/offsets or batch IDs to track read scope.
+4. Upsert writes or versioned outputs so consumers understand provisional results and updates.
+5. Policies for late batches and business revision changes.
 
-Không thể kết luận “mỗi micro-batch đã đúng” thì toàn bộ báo cáo đúng; phải kiểm chứng **sự hợp nhất qua các lô**.
+You cannot conclude the whole report is right just because “each micro-batch is right”; you must verify **cross-batch merging**.
 
-### 9.3. Streaming: group-by tạo state sống lâu
+### 9.3. Streaming: Group-By Creates Long-Lived State
 
-Trong luồng sự kiện liên tục, `groupBy(accountId)` toàn thời gian có thể giữ state **mãi mãi** nếu không có chính sách chốt/xóa. Khi thêm cửa sổ, key thường trở thành:
+In a continuous event stream, an all-time `groupBy(accountId)` can retain state **forever** without a closing/eviction policy. When windowing is added, the key typically becomes:
 
 ~~~text
 (accountId, minuteStartUtc)
 ~~~
 
-Với mỗi sự kiện:
+For each event:
 
 ~~~text
 p = validateAndNormalize(input)
@@ -696,56 +696,56 @@ if validCaptured(p):
     emitUpsertOrCorrection(key, state[key], version)
 ~~~
 
-Đây là mã giả về **stateful streaming**, không phải code `java.util.stream.Stream` chạy trực tiếp trên một `List`.
+This is pseudocode for **stateful streaming**, not `java.util.stream.Stream` code running directly over a `List`.
 
-Cần chỉ rõ:
+Decisions that must be specified:
 
-| Thành phần | Quyết định phải chốt |
+| Component | Decision to lock down |
 | --- | --- |
-| **Event time** | Dùng thời điểm xảy ra của nguồn hay giờ nhận? |
-| **Window** | Cửa sổ tumbling 1 phút, sliding hay session? |
-| **Key** | `accountId`, `accountId+window`, hoặc thêm tenant/currency? |
-| **State retention** | Giữ bao lâu? Khi nào có thể evict? |
-| **Watermark** | Quy tắc ước lượng tiến triển event time, không bảo đảm tuyệt đối hết dữ liệu muộn |
-| **Late events** | Cập nhật cửa sổ cũ, correction, backfill, quarantine hay bỏ theo hợp đồng? |
-| **Updates/retractions** | Bản sửa khoản thu có phải rút đóng góp cũ không? |
-| **Output** | Bản tạm, bản chốt, revision/upsert, thời điểm phát |
-| **Checkpoint** | Khôi phục state và offset khi crash thế nào? |
+| **Event time** | Use source occurrence time or ingestion time? |
+| **Window** | 1-minute tumbling, sliding, or session window? |
+| **Key** | `accountId`, `accountId+window`, or also tenant/currency? |
+| **State retention** | How long to retain? When can it be evicted? |
+| **Watermark** | Rule estimating event-time progress; does not strictly guarantee no more late data |
+| **Late events** | Update old window, emit correction, backfill, quarantine, or drop per contract? |
+| **Updates/retractions** | Must a collection revision retract the prior contribution? |
+| **Output** | Provisional, final, revision/upsert, emission timing |
+| **Checkpoint** | How are state and offsets recovered on crash? |
 
-Nếu EVT-02 xảy ra lúc 10:00:40 nhưng đến consumer lúc 10:02, nhóm theo **event time** vẫn là `(A, 10:00)` nếu chính sách dữ liệu muộn cho phép. Nếu đã đóng và loại state phút 10:00, cần cơ chế correction/backfill hoặc cách xử lý ngoài hạn được phê duyệt.
+If EVT-02 occurred at 10:00:40 but reaches the consumer at 10:02, its **event-time** group is still `(A, 10:00)` if the late-data policy permits. If the 10:00 minute state has already been closed and evicted, a correction/backfill mechanism or approved out-of-band handling is required.
 
-### 9.4. Phân tán: partition theo khóa, state theo nhóm
+### 9.4. Distributed Processing: Partition by Key, State by Group
 
-Trong xử lý phân tán, cùng một `GroupKey` phải được tổng hợp **nhất quán**. Có thể:
+In distributed processing, the same `GroupKey` must be aggregated **consistently**. You can:
 
-1. Normalize và tính khóa ở mỗi worker.
-2. **Local combine** các bản ghi cùng khóa trong partition nguồn để giảm lưu lượng shuffle.
-3. **Shuffle/partition** theo hash khóa để các state của cùng khóa hội tụ.
-4. Merge state theo quy tắc được phép.
-5. Ghi đầu ra idempotent theo khóa và phiên bản.
+1. Normalize and compute keys at each worker.
+2. **Locally combine** records sharing a key within a source partition to reduce shuffle traffic.
+3. **Shuffle/partition** by key hash so states for the same key converge.
+4. Merge states using valid rules.
+5. Write idempotent output by key and version.
 
-Không nhầm **hash(accountId)** với **hash(accountId, minuteStartUtc)**: khóa phân vùng có thể khác khóa logic của aggregate, miễn kế hoạch thực thi đảm bảo hợp nhất đúng các bản ghi của **cùng khóa nhóm cuối cùng**.
+Do not confuse **hash(accountId)** with **hash(accountId, minuteStartUtc)**: the partitioning key may differ from the logical aggregation key, provided the execution plan guarantees proper merging of all records sharing the **same final group key**.
 
-**Data skew:** một tài khoản rất nóng có thể tạo lượng dữ liệu/nhà cập nhật tập trung ở một worker. Local combine, chia giai đoạn hoặc kỹ thuật phân tán state theo khóa nóng có thể hữu ích, nhưng mỗi cách đều cần cơ chế merge nhất quán. Đừng thay partition key tùy tiện rồi để hai state độc lập công bố hai tổng khác nhau cho cùng `GroupKey`.
+**Data skew:** a very hot account can concentrate data/updates on one worker. Local combines, staged aggregation, or hot-key state splitting can help, but each requires a consistent merge mechanism. Never change the partition key arbitrarily and allow two independent states to publish two different totals for the same `GroupKey`.
 
-### 9.5. Backpressure và giới hạn trạng thái
+### 9.5. Backpressure and State Bounds
 
-Giả sử nguồn tạo **15.000 sự kiện/giây** nhưng pipeline tổng hợp và ghi kết quả chỉ xử lý **11.000 sự kiện/giây**. Hàng đợi tăng khoảng **4.000 sự kiện/giây** nếu không điều tiết.
+Suppose a source produces **15,000 events/second** while the aggregation and sink pipeline handles only **11,000 events/second**. Queues grow by roughly **4,000 events/second** without throttling.
 
-Một thiết kế cần:
+A sound design needs:
 
-- Buffer/queue **có giới hạn** và cơ chế tạm dừng nguồn, điều tiết tải hoặc ghi bền vững.
-- Theo dõi cardinality nhóm, state size, số cửa sổ mở, heap/RSS, GC, checkpoint duration, lag, backlog và sink latency.
-- Chính sách evict/TTL phù hợp dữ liệu muộn; giữ state vô hạn có thể hết tài nguyên, evict quá sớm có thể làm mất tính đúng.
-- Xử lý lỗi tạm thời của sink khác với bản ghi sai schema; không bỏ sự kiện tài chính hợp lệ để “giải tỏa RAM”.
+- **Bounded** buffers/queues and mechanisms to pause sources, apply backpressure, or buffer durably.
+- Monitoring of group cardinality, state size, open windows, heap/RSS, GC, checkpoint duration, lag, backlog, and sink latency.
+- Eviction/TTL policies aligned with late data; infinite state retention risks resource exhaustion, while premature eviction compromises correctness.
+- Handling transient sink errors separately from schema-invalid records; never drop valid financial events just to “free RAM”.
 
-## 10. Đối soát và kiểm thử kết quả nhóm
+## 10. Reconciling and Testing Grouping Results
 
-### 10.1. Những bất biến quan trọng
+### 10.1. Key Invariants
 
-**Bất biến 1 — Mỗi bản ghi hợp lệ thuộc đúng một nhóm cho một phép group-by.** Với khóa xác định và không có explode/fan-out, một bản ghi có một giá trị `keyOf`. Nếu thiếu khóa, chính sách reject/quarantine phải rõ ràng.
+**Invariant 1 — Every valid record belongs to exactly one group for a given group-by.** With a deterministic key and no explode/fan-out, each record yields one `keyOf` value. If a key is missing, the reject/quarantine policy must be explicit.
 
-**Bất biến 2 — Tổng được bảo toàn khi không lọc/nhân hàng/điều chỉnh.** Với tập khoản thu hợp lệ cùng đơn vị và sau dedup:
+**Invariant 2 — Totals are conserved when there is no filtering, row multiplication, or adjustment.** For a set of valid collections in the same unit after deduplication:
 
 \[
 \sum_{r\in R}\operatorname{amount}(r)
@@ -753,100 +753,100 @@ Một thiết kế cần:
 \sum_{k\in\operatorname{keys}(R)}\operatorname{sumAmount}(k).
 \]
 
-Trong ví dụ: cả hai vế bằng **290000 VND**. Nếu có lọc, hoàn tiền hoặc điều chỉnh, phải nêu phạm vi/tập đóng góp ở hai phía tương ứng.
+In the example: both sides equal **290000 VND**. If filtering, refunds, or adjustments exist, the scope/contribution set on both sides must be stated correspondingly.
 
-**Bất biến 3 — Số lượng nhóm bằng số khóa phân biệt hợp lệ.** Trong năm sự kiện, nhóm theo account có **2 nhóm**, nhóm theo `(account, minute)` có **4 nhóm**.
+**Invariant 3 — The number of groups equals the number of distinct valid keys.** Across the five events, grouping by account yields **2 groups**, and grouping by `(account, minute)` yields **4 groups**.
 
-**Bất biến 4 — Tổng số bản ghi của các nhóm bằng số bản ghi hợp lệ.** Count theo các khóa ghép là `2+1+1+1=5`.
+**Invariant 4 — The sum of record counts across groups equals the number of valid records.** Counts across the composite keys are `2+1+1+1=5`.
 
-**Bất biến 5 — Phép cộng dồn không phụ thuộc thứ tự đọc.** Với số nguyên chính xác, không overflow, cùng tập khoản thu sau dedup và cùng khóa, thay đổi thứ tự input không làm đổi sum/count. Kết quả hiển thị có thể đổi thứ tự hàng nếu không sort riêng.
+**Invariant 5 — Accumulation does not depend on read order.** With exact integers, no overflow, and the same deduplicated collections and keys, permuting input order does not change sums or counts. Display output row order may change unless sorted explicitly.
 
-**Bất biến 6 — Replay không làm tăng tổng.** Xử lý lại event đã xác nhận không được cộng tiền thêm lần nữa. Cần dedup, revision/state và sink idempotent; chỉ gọi `groupingBy` không đảm bảo bất biến này.
+**Invariant 6 — Replay does not inflate totals.** Reprocessing an already confirmed event must not add money again. Deduplication, revision/state management, and an idempotent sink are required; calling `groupingBy` alone does not guarantee this invariant.
 
-**Bất biến 7 — Thời gian được thống nhất.** Hai timestamp diễn tả cùng instant phải rơi vào cùng cửa sổ phút UTC, bất kể offset biểu diễn ban đầu.
+**Invariant 7 — Time is unified.** Two timestamps representing the same instant must fall into the same UTC minute window, regardless of their original offset representation.
 
-### 10.2. Ma trận kiểm thử
+### 10.2. Test Matrix
 
-| Tình huống | Kỳ vọng | Lỗi cần phát hiện |
+| Scenario | Expected outcome | Bug to catch |
 | --- | --- | --- |
-| Năm sự kiện mẫu | Tổng 290000 VND; 2 account; 4 khóa ghép | Group nhầm hoặc bỏ record |
-| Hai event A cùng phút 10:00 | Cùng nhóm, sum=150000 | Dùng nguyên `occurredAt` giây làm khóa |
-| Event A phút 10:01 | Nhóm riêng, sum=30000 | Chỉ nhóm theo account |
-| A và B cùng phút 10:00 | Hai nhóm khóa ghép | Chỉ nhóm theo phút |
-| Input đảo thứ tự | Sum/count không đổi | Phụ thuộc iteration order |
-| Thiếu `accountId` | Quarantine/reject theo hợp đồng | Dồn mọi thiếu ID vào một tài khoản giả |
-| Hai offset cùng instant | Cùng phút UTC | Group theo chuỗi timestamp |
-| `currency=USD` trong tập VND | Reject hoặc nhóm riêng theo currency | Cộng nhầm đơn vị |
-| Cùng `eventId` được phát lại | Đóng góp chỉ một lần sau dedup | Tổng bị nhân |
-| `paymentId` rev2 thay rev1 | Nhóm phản ánh snapshot mới | Cộng cả bản cũ và mới |
-| Join một khoản thu với 2 items | Không làm gấp đôi khoản thu | Group sau join sai grain |
-| Tổng vượt `Long.MAX_VALUE` | Báo overflow hoặc dùng kiểu chính xác hơn | Tổng âm/sai im lặng |
-| Rất nhiều khóa khác nhau | Spill/partition/state store theo budget | `HashMap` tăng không giới hạn |
-| Cửa sổ phút bị nhận dữ liệu muộn | Correction/late policy | Dồn sang processing-time minute |
-| Crash sau ghi sink trước checkpoint | Replay không cộng hai lần | Thiếu idempotent sink |
+| Five sample events | Total 290000 VND; 2 accounts; 4 composite keys | Misgrouping or dropping records |
+| Two events for A in minute 10:00 | Same group, sum=150000 | Using raw second-precision `occurredAt` as key |
+| Event for A in minute 10:01 | Separate group, sum=30000 | Grouping only by account |
+| A and B in minute 10:00 | Two composite-key groups | Grouping only by minute |
+| Reversed input order | Sum/count unchanged | Dependency on iteration order |
+| Missing `accountId` | Quarantine/reject per contract | Dumping all missing IDs into a fake account |
+| Two offsets for the same instant | Same UTC minute | Grouping by timestamp string |
+| `currency=USD` in VND set | Reject or separate group by currency | Mixing units in addition |
+| Same `eventId` replayed | Contributed only once after dedup | Multiplied total |
+| `paymentId` rev2 replaces rev1 | Group reflects new snapshot | Adding both old and new versions |
+| Joining one collection with 2 items | Does not double the collection amount | Grouping after join at wrong grain |
+| Total exceeds `Long.MAX_VALUE` | Report overflow or use higher-precision type | Silent negative/wrong sum |
+| Very high distinct key count | Spill/partition/state store within budget | Unbounded `HashMap` growth |
+| Minute window receives late data | Correction/late policy applied | Assigning to processing-time minute |
+| Crash after sink write before checkpoint | Replay does not double-add | Missing idempotent sink |
 
-### 10.3. Đối soát theo nhiều cấp
+### 10.3. Multi-Level Reconciliation
 
-Với tập ví dụ, ba phép tổng hợp phải có quan hệ:
+For the sample dataset, the three aggregations must satisfy:
 
 ~~~text
-Tổng toàn tập:
+Grand total:
   290000
 
-Tổng theo account:
+By account:
   A = 100000 + 50000 + 30000 = 180000
   B = 70000 + 40000         = 110000
 
-Tổng theo minute:
+By minute:
   10:00 = 100000 + 50000 + 70000 = 220000
   10:01 = 30000 + 40000          = 70000
 
-Tổng theo (account, minute):
+By (account, minute):
   (A, 10:00) = 150000
   (A, 10:01) = 30000
   (B, 10:00) = 70000
   (B, 10:01) = 40000
 
-Tất cả tổng:
+All totals:
   290000 VND
 ~~~
 
-Nếu một nhóm tổng không khớp, hãy truy lần lượt theo `eventId`, business key/revision, khóa nhóm, timezone, điều kiện filter, số dòng trước/sau join, dữ liệu bị cách ly và output revision. Một pipeline chạy xong không có exception vẫn có thể **sai nghiệp vụ** nếu khởi tạo khóa nhóm không đúng.
+If a group total disagrees, trace step by step through `eventId`, business key/revision, group key, timezone, filter predicates, pre/post-join row counts, quarantined records, and output revisions. A pipeline that completes without throwing an exception can still be **business-incorrect** if the grouping key was defined improperly.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài 1 — Chọn khóa.** Cần tính doanh số bán theo `storeId` và `businessDate`. Nên nhóm theo một khóa hay khóa ghép?
+**Exercise 1 — Choosing keys.** You need to calculate sales by `storeId` and `businessDate`. Should you group by a single key or a composite key?
 
-**Đáp án:** Khóa ghép `(storeId, businessDate)`. Chỉ theo storeId sẽ trộn ngày; chỉ theo ngày sẽ trộn cửa hàng.
+**Answer:** Composite key `(storeId, businessDate)`. Grouping only by `storeId` mixes dates; grouping only by date mixes stores.
 
-**Bài 2 — Xác định grain.** Một đơn có ba dòng sản phẩm. Sau khi join `orders` với `order_items`, `COUNT(*)` theo account có phải là số đơn hàng không?
+**Exercise 2 — Determining grain.** An order has three product line items. After joining `orders` with `order_items`, is `COUNT(*)` by account equal to the number of orders?
 
-**Đáp án:** Không. `COUNT(*)` đếm hàng sau join, ở grain dòng sản phẩm. Muốn đếm đơn phải dùng khóa `orderId` duy nhất, tính trước join hoặc chọn phép đếm phù hợp. Nếu còn yêu cầu tính tổng tiền, phải tránh nhân khoản thu do join một-nhiều.
+**Answer:** No. `COUNT(*)` counts post-join rows at the line-item grain. To count orders, use distinct `orderId`, compute before joining, or choose an appropriate count. If you also need total amount, avoid multiplying collections via a one-to-many join.
 
-**Bài 3 — Khóa thời gian.** Hai sự kiện `2026-11-29T17:00:30+07:00` và `2026-11-29T10:00:30Z` thuộc cùng tài khoản. Nếu nhóm theo phút UTC, chúng có cùng khóa không?
+**Exercise 3 — Time keys.** Two events `2026-11-29T17:00:30+07:00` and `2026-11-29T10:00:30Z` belong to the same account. When grouping by UTC minute, do they share the same key?
 
-**Đáp án:** Có. Cả hai đại diện cùng instant 10:00:30 UTC và thuộc nhóm phút 10:00 UTC. Cần parse thời gian rồi chuẩn hóa, không nhóm theo chuỗi.
+**Answer:** Yes. Both represent the same instant 10:00:30 UTC and belong to the 10:00 UTC minute group. Parse and normalize timestamps rather than grouping by raw string.
 
-**Bài 4 — Bộ nhớ.** Input 200 triệu dòng nhưng chỉ có 20 khóa nhóm. Vì sao `groupingBy(key, toList())` có thể dùng rất nhiều bộ nhớ trong khi `groupingBy(key, counting())` có thể nhỏ hơn nhiều?
+**Exercise 4 — Memory.** An input has 200 million rows but only 20 group keys. Why can `groupingBy(key, toList())` consume massive memory while `groupingBy(key, counting())` uses much less?
 
-**Đáp án:** `toList` giữ mọi phần tử trong nhóm, nên dùng bộ nhớ theo số dòng. `counting` chủ yếu giữ một bộ đếm cho mỗi khóa. Nếu có rất nhiều khóa hoặc downstream buffer vô hạn, bộ nhớ vẫn có thể lớn.
+**Answer:** `toList` retains every element in each group, so memory scales with row count. `counting` mainly keeps one counter per key. Memory can still grow large if key count is high or downstream buffers are unbounded.
 
-**Bài 5 — Trung bình theo phân vùng.** Worker 1 có `sum=300, count=2`; worker 2 có `sum=100, count=1`. Có thể lấy trung bình hai giá trị average cục bộ không?
+**Exercise 5 — Partitioned averages.** Worker 1 has `sum=300, count=2`; worker 2 has `sum=100, count=1`. Can you simply average the two local average values?
 
-**Đáp án:** Không nếu mỗi worker có số phần tử khác nhau. Average toàn cục là `(300+100)/(2+1)=133,333...`, không phải `(150+100)/2=125`. Cần merge `sum` và `count`.
+**Answer:** Not when workers have different element counts. The global average is `(300+100)/(2+1)=133.333...`, not `(150+100)/2=125`. Merge `sum` and `count`.
 
-**Bài 6 — Sự kiện sửa đổi.** `PAY-01` rev1 là 100000 VND; rev2 thay bằng 80000 VND. Nếu nhóm theo account và cộng cả hai revision sẽ có vấn đề gì?
+**Exercise 6 — Revision events.** `PAY-01` rev1 is 100000 VND; rev2 replaces it with 80000 VND. What goes wrong if you group by account and add both revisions?
 
-**Đáp án:** Tổng 180000 sai nếu revision là snapshot thay thế. Phải chọn phiên bản hợp lệ mới nhất hoặc rút đóng góp 100000 rồi áp dụng 80000, theo hợp đồng và chính sách correction.
+**Answer:** A total of 180000 is wrong if revisions are replacement snapshots. You must pick the latest valid revision or retract the 100000 contribution and apply 80000, per contract and correction policy.
 
-**Bài 7 — Streaming.** Một sự kiện có `occurredAt=10:00:40Z` nhưng đến consumer lúc 10:02:10Z. Nên dùng mốc nào khi cần “tổng theo phút xảy ra giao dịch”?
+**Exercise 7 — Streaming.** An event has `occurredAt=10:00:40Z` but arrives at the consumer at 10:02:10Z. Which timestamp should be used for “total by transaction occurrence minute”?
 
-**Đáp án:** Dùng **event time 10:00**; cần late-event policy, watermark và khả năng cập nhật/đối soát nhóm đã công bố. Nếu dùng processing time sẽ gán sai phút.
+**Answer:** Use **event time 10:00**; you need a late-event policy, watermarks, and a way to update/reconcile published groups. Using processing time assigns the wrong minute.
 
-**Bài 8 — Phân tán.** Tại sao không thể công bố trực tiếp tổng account A ở từng partition như hai dòng cuối cùng mà không hợp nhất?
+**Exercise 8 — Distributed processing.** Why can't you publish account A's sum from each partition as two final rows without merging?
 
-**Đáp án:** Một khóa A có thể có đóng góp ở nhiều phân vùng nguồn; các tổng từng partition chỉ là **partial aggregates**. Phải hợp nhất theo cùng khóa và phép combine hợp lệ để có một kết quả theo hợp đồng.
+**Answer:** Key A may have contributions across multiple source partitions; per-partition sums are only **partial aggregates**. They must be merged under the same key with a valid combine operation to yield one contract-compliant result.
 
 ---
 
-**Ghi nhớ:** Nhóm dữ liệu đúng bắt đầu từ việc xác định **grain, khóa và ngữ nghĩa của từng trường**. Khóa đơn phù hợp khi một thuộc tính đủ định danh nhóm; khóa ghép cần thiết khi báo cáo phân tách theo nhiều chiều, đặc biệt là **tài khoản + thời gian**. Trong Java Collections/Stream API có thể nhóm bằng `record`, `Map` và `Collectors`, nhưng khi dữ liệu tăng lớn hoặc chuyển sang batch/streaming phân tán phải kiểm soát **cardinality, bộ nhớ trạng thái, phát lại, cập nhật, cửa sổ, checkpoint và đối soát**.
+**Remember:** Proper data grouping begins with defining the **grain, keys, and field semantics**. A single key fits when one attribute uniquely identifies a group; a composite key is required when reports split across multiple dimensions, especially **account + time**. In Java Collections/Stream API you can group using `record`, `Map`, and `Collectors`, but as data scales or moves to distributed batch/streaming, you must control **cardinality, state memory, replays, updates, windows, checkpoints, and reconciliation**.

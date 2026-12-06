@@ -1,19 +1,19 @@
-# Ánh xạ enum theo tên hoặc theo thứ tự
+# Mapping Enums by Name or by Ordinal
 
-Trong Java, `enum` giúp biểu diễn một tập giá trị hữu hạn, chẳng hạn trạng thái đơn hàng, mức ưu tiên, loại tài khoản hoặc phương thức giao hàng. Trong cơ sở dữ liệu quan hệ, một cột không tự hiểu các hằng Java như `CREATED`, `PAID` hay `CANCELLED`. JPA cần một quy tắc để **chuyển enum Java thành dữ liệu trong cột SQL** khi ghi và khôi phục enum từ dữ liệu đó khi đọc.
+In Java, an `enum` represents a finite set of values, such as order statuses, priority levels, account types, or shipping methods. In a relational database, a column does not inherently understand Java constants like `CREATED`, `PAID`, or `CANCELLED`. JPA needs a rule to **convert Java enums into SQL column data** when writing and restore the enum from that data when reading.
 
-Hai cách ánh xạ cơ bản được chuẩn hóa bằng `@Enumerated` là:
+The two basic mapping approaches standardized by `@Enumerated` are:
 
-- **Theo tên — `EnumType.STRING`:** lưu tên hằng enum, ví dụ `"PAID"`.
-- **Theo thứ tự — `EnumType.ORDINAL`:** lưu vị trí của hằng enum trong khai báo Java, ví dụ `1`.
+- **By name — `EnumType.STRING`:** stores the enum constant's name, e.g., `"PAID"`.
+- **By ordinal — `EnumType.ORDINAL`:** stores the enum constant's position in the Java declaration, e.g., `1`.
 
-Lựa chọn này nhìn qua chỉ khác một annotation, nhưng nó ảnh hưởng trực tiếp đến **tính toàn vẹn của dữ liệu đã lưu, khả năng thay đổi mã nguồn và quy trình migration schema**. Đặc biệt, việc thêm hoặc sắp xếp lại một hằng enum có thể khiến dữ liệu cũ mang ý nghĩa khác nếu dùng `ORDINAL`.
+At first glance this choice only differs by one annotation, yet it directly affects **the integrity of stored data, source code evolvability, and schema migration workflows**. In particular, inserting or reordering an enum constant can cause legacy data to take on a different meaning when using `ORDINAL`.
 
-Bài học đặt trong chủ đề **Data Persistence, Relational Access, ORM và JPA**, tập trung vào ánh xạ thuộc tính entity và các quyết định lưu trữ liên quan.
+This lesson sits within **Data Persistence, Relational Access, ORM, and JPA**, focusing on entity attribute mapping and related storage decisions.
 
-## 1. Một enum Java trông như thế nào?
+## 1. What Does a Java Enum Look Like?
 
-Giả sử hệ thống có ba trạng thái đơn hàng:
+Suppose a system has three order statuses:
 
 ```java
 public enum OrderStatus {
@@ -23,7 +23,7 @@ public enum OrderStatus {
 }
 ```
 
-Trong Java, enum là một kiểu dữ liệu thực sự, không phải chuỗi tùy ý:
+In Java, an enum is a true data type, not an arbitrary string:
 
 ```java
 OrderStatus status = OrderStatus.PAID;
@@ -32,23 +32,23 @@ System.out.println(status.name());    // PAID
 System.out.println(status.ordinal()); // 1
 ```
 
-`name()` trả về **tên hằng được khai báo**; `ordinal()` trả về **chỉ số của hằng**, bắt đầu từ `0`, tính theo thứ tự khai báo.
+`name()` returns the **declared constant name**; `ordinal()` returns the **constant's index**, starting from `0`, counted in declaration order.
 
-| Hằng enum | `name()` | `ordinal()` |
+| Enum Constant | `name()` | `ordinal()` |
 | --- | --- | ---: |
 | `CREATED` | `"CREATED"` | 0 |
 | `PAID` | `"PAID"` | 1 |
 | `CANCELLED` | `"CANCELLED"` | 2 |
 
-Những giá trị `0`, `1`, `2` không phải mã nghiệp vụ ổn định do ứng dụng chủ động thiết kế. Chúng là kết quả của **vị trí hiện tại trong mã nguồn**. Thay đổi thứ tự khai báo sẽ thay đổi `ordinal()`.
+Values `0`, `1`, and `2` are not stable business codes deliberately designed by the application. They are a byproduct of **current position in source code**. Changing the declaration order changes `ordinal()`.
 
-Đó chính là khác biệt cốt lõi giữa hai cách lưu enum trong JPA.
+That is the core difference between the two ways of storing enums in JPA.
 
-## 2. `@Enumerated` nằm ở đâu trong JPA?
+## 2. Where Does `@Enumerated` Live in JPA?
 
-JPA/Jakarta Persistence cung cấp annotation chuẩn `@Enumerated` và enum `EnumType` trong package `jakarta.persistence`. Với dự án JPA đời cũ, cùng khái niệm có thể xuất hiện dưới package `javax.persistence`.
+JPA/Jakarta Persistence provides the standard `@Enumerated` annotation and `EnumType` enum in the `jakarta.persistence` package. In legacy JPA projects, the same concepts appear under the `javax.persistence` package.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 import jakarta.persistence.Column;
@@ -72,38 +72,38 @@ public class PurchaseOrder {
     private OrderStatus status;
 
     protected PurchaseOrder() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 }
 ```
 
-Constructor `protected PurchaseOrder()` đáp ứng yêu cầu khởi tạo entity của JPA. Mã nghiệp vụ có thể khai báo thêm constructor có tham số để tạo đơn hàng hợp lệ. Phần sau sẽ minh họa class đầy đủ với cả hai mục đích sử dụng.
+The `protected PurchaseOrder()` constructor satisfies JPA's entity instantiation requirement. Business code can declare additional parameterized constructors to create valid orders. A later section illustrates a complete class serving both uses.
 
-Annotation:
+The annotation:
 
 ```java
 @Enumerated(EnumType.STRING)
 private OrderStatus status;
 ```
 
-nói rằng khi persist và load thuộc tính `status`, JPA provider phải ánh xạ enum **theo tên** thay vì theo vị trí.
+states that when persisting and loading the `status` attribute, the JPA provider must map the enum **by name** rather than by position.
 
-Nếu đổi thành:
+If changed to:
 
 ```java
 @Enumerated(EnumType.ORDINAL)
 private OrderStatus status;
 ```
 
-provider sẽ ánh xạ theo **thứ tự khai báo** của hằng enum.
+the provider maps according to the **declaration order** of the enum constants.
 
-Sự khác biệt nằm ở **giá trị được lưu trong database**, không phải ở kiểu Java của thuộc tính. Trong cả hai trường hợp, mã nghiệp vụ vẫn dùng `OrderStatus.PAID`.
+The difference lies in the **value stored in the database**, not in the Java type of the attribute. In both cases, business code still uses `OrderStatus.PAID`.
 
-## 3. Ánh xạ theo tên: `EnumType.STRING`
+## 3. Mapping by Name: `EnumType.STRING`
 
-### 3.1. Dữ liệu được lưu như thế nào?
+### 3.1. How Is the Data Stored?
 
-Với enum:
+With the enum:
 
 ```java
 public enum OrderStatus {
@@ -113,7 +113,7 @@ public enum OrderStatus {
 }
 ```
 
-và entity:
+and entity:
 
 ```java
 @Enumerated(EnumType.STRING)
@@ -121,7 +121,7 @@ và entity:
 private OrderStatus status;
 ```
 
-khi lưu `OrderStatus.PAID`, dữ liệu tương ứng thường có dạng:
+when saving `OrderStatus.PAID`, the stored data typically looks like:
 
 | id | status |
 | ---: | --- |
@@ -129,7 +129,7 @@ khi lưu `OrderStatus.PAID`, dữ liệu tương ứng thường có dạng:
 | 102 | PAID |
 | 103 | CANCELLED |
 
-Một schema SQL đơn giản có thể dùng:
+A simple SQL schema might use:
 
 ```sql
 CREATE TABLE orders (
@@ -138,13 +138,13 @@ CREATE TABLE orders (
 );
 ```
 
-JPA provider chọn cách ràng buộc tham số JDBC và DDL cụ thể tùy database, dialect và phiên bản; vì thế **không nên xem `VARCHAR` là kiểu SQL bắt buộc trong mọi provider/database**. Một số môi trường hỗ trợ kiểu `ENUM` native hoặc constraint tương đương. Điều cần nắm là **ý nghĩa của mapping theo chuỗi tên hằng**.
+The JPA provider chooses how to bind JDBC parameters and generate DDL based on the database, dialect, and version; therefore **do not treat `VARCHAR` as a mandatory SQL type across every provider/database**. Some environments support native `ENUM` types or equivalent constraints. What matters is the **semantics of mapping by constant name strings**.
 
-### 3.2. Ưu điểm
+### 3.2. Advantages
 
-**Dữ liệu dễ đọc.** Khi kiểm tra SQL, DBA và lập trình viên thấy ngay `PAID` thay vì phải tra cứu xem số `1` là trạng thái nào.
+**Readable data.** When inspecting SQL, DBAs and developers immediately see `PAID` instead of looking up which status number `1` represents.
 
-**Ít nhạy cảm với việc đổi thứ tự khai báo.** Nếu sắp xếp enum thành:
+**Insensitive to declaration order changes.** If the enum is reordered to:
 
 ```java
 public enum OrderStatus {
@@ -154,39 +154,39 @@ public enum OrderStatus {
 }
 ```
 
-giá trị `"PAID"` trong database vẫn được ánh xạ về `OrderStatus.PAID`, vì tên hằng không đổi.
+the `"PAID"` value in the database still maps back to `OrderStatus.PAID`, because the constant name has not changed.
 
-**An toàn hơn khi chèn thêm hằng ở giữa.** Thêm `SHIPPED` vào danh sách không làm các chuỗi `CREATED`, `PAID`, `CANCELLED` cũ biến thành trạng thái khác.
+**Safer when inserting constants in the middle.** Adding `SHIPPED` to the list does not turn existing `CREATED`, `PAID`, and `CANCELLED` strings into different statuses.
 
-**Thuận tiện cho truy vấn, log, báo cáo.** Khi nhìn vào một bản ghi riêng lẻ, dữ liệu có tính tự mô tả tương đối cao.
+**Convenient for queries, logs, and reports.** Looking at an individual record, the data is relatively self-describing.
 
-### 3.3. Nhược điểm và giới hạn
+### 3.3. Disadvantages and Limitations
 
-**Đổi tên hằng enum có tác động tới dữ liệu cũ.** Ví dụ phiên bản đầu dùng:
+**Renaming an enum constant impacts existing data.** For instance, if the first version used:
 
 ```java
 PAID
 ```
 
-nhưng phiên bản sau đổi thành:
+and a later version renamed it to:
 
 ```java
 PAYMENT_COMPLETED
 ```
 
-Nếu database còn giá trị `"PAID"`, JPA provider có thể không chuyển được chuỗi này thành enum mới, gây lỗi khi đọc. Không nên xem thao tác rename trong IDE là đủ để cập nhật dữ liệu đã lưu.
+If the database still holds `"PAID"`, the JPA provider may fail to convert that string into the new enum, causing read errors. Do not treat an IDE rename refactor as sufficient to update stored data.
 
-**Kích thước lưu trữ lớn hơn số nhỏ** trong nhiều schema, đặc biệt với tên rất dài. Tuy nhiên, hiệu năng và kích thước index thực tế còn phụ thuộc loại database, kiểu cột, số giá trị, độ chọn lọc và workload; không nên suy diễn rằng `ORDINAL` luôn nhanh hơn đáng kể.
+**Larger storage size than small integers** in many schemas, especially with very long names. However, actual performance and index size depend on database type, column type, cardinality, selectivity, and workload; do not assume `ORDINAL` is always significantly faster.
 
-**Độ dài và quy tắc dữ liệu phải khớp nhau.** Nếu cột `status VARCHAR(8)` nhưng có enum `PAYMENT_PENDING` dài hơn, thao tác ghi có thể thất bại. Nếu database dùng constraint chỉ cho phép ba trạng thái, thêm một hằng thứ tư cũng cần migration constraint.
+**Length and data rules must match.** If the column is `status VARCHAR(8)` yet an enum constant `PAYMENT_PENDING` is longer, write operations may fail. If the database uses a constraint allowing only three statuses, adding a fourth constant also requires migrating the constraint.
 
-**Tên hằng trở thành hợp đồng lưu trữ.** Khi dùng `STRING`, đổi tên hằng là **thay đổi format dữ liệu** và phải được quản lý tương tự thay đổi schema.
+**Constant names become a storage contract.** When using `STRING`, renaming a constant is a **data format change** and must be managed similarly to schema changes.
 
-## 4. Ánh xạ theo thứ tự: `EnumType.ORDINAL`
+## 4. Mapping by Order: `EnumType.ORDINAL`
 
-### 4.1. Dữ liệu được lưu như thế nào?
+### 4.1. How Is the Data Stored?
 
-Vẫn enum:
+With the same enum:
 
 ```java
 public enum OrderStatus {
@@ -196,7 +196,7 @@ public enum OrderStatus {
 }
 ```
 
-nhưng thuộc tính trong entity dùng:
+but the entity attribute uses:
 
 ```java
 @Enumerated(EnumType.ORDINAL)
@@ -204,7 +204,7 @@ nhưng thuộc tính trong entity dùng:
 private OrderStatus status;
 ```
 
-Bảng có thể lưu:
+The table may store:
 
 | id | status |
 | ---: | ---: |
@@ -212,7 +212,7 @@ Bảng có thể lưu:
 | 102 | 1 |
 | 103 | 2 |
 
-Một schema minh họa:
+An illustrative schema:
 
 ```sql
 CREATE TABLE orders (
@@ -221,34 +221,34 @@ CREATE TABLE orders (
 );
 ```
 
-Kiểu số nguyên cụ thể mà provider sinh ra hoặc dùng để bind có thể thay đổi theo provider, dialect và cấu hình schema. Điểm quyết định là `0` được hiểu là hằng đứng đầu, `1` là hằng thứ hai, v.v.
+The exact integer type generated or bound by the provider varies by provider, dialect, and schema configuration. The defining point is that `0` means the first constant, `1` means the second, and so on.
 
-### 4.2. Rủi ro khi thay đổi thứ tự khai báo
+### 4.2. Risk When Changing Declaration Order
 
-Giả sử bảng đã có:
+Suppose the table already contains:
 
 ```text
 orders.id = 102
-orders.status = 1       ← đang có nghĩa là PAID
+orders.status = 1       ← currently means PAID
 ```
 
-Sau đó một lập trình viên chỉnh enum thành:
+Later, a developer edits the enum to:
 
 ```java
 public enum OrderStatus {
     CREATED,    // 0
-    CANCELLED,  // 1  ← đổi vị trí
+    CANCELLED,  // 1  ← swapped position
     PAID        // 2
 }
 ```
 
-Dữ liệu database **không tự thay đổi**, vẫn là `1`. Nhưng code mới đọc `1` và hiểu thành `CANCELLED`. Một đơn đã thanh toán có thể bị diễn giải là đã hủy.
+Database data **does not change automatically**—it remains `1`. Yet the new code reads `1` and interprets it as `CANCELLED`. A paid order can suddenly be interpreted as cancelled.
 
-Đây là lỗi nguy hiểm vì không nhất thiết có exception: chương trình có thể **đọc thành công nhưng hiểu sai ý nghĩa nghiệp vụ**.
+This is a dangerous bug because there may be no exception: the program can **read successfully while misinterpreting business meaning**.
 
-### 4.3. Rủi ro khi chèn thêm hằng vào giữa
+### 4.3. Risk When Inserting Constants in the Middle
 
-Phiên bản trước:
+Previous version:
 
 ```java
 public enum OrderStatus {
@@ -258,50 +258,50 @@ public enum OrderStatus {
 }
 ```
 
-Phiên bản sau:
+Next version:
 
 ```java
 public enum OrderStatus {
     CREATED,          // 0
-    PAYMENT_PENDING,  // 1  ← mới
+    PAYMENT_PENDING,  // 1  ← new
     PAID,             // 2
     CANCELLED         // 3
 }
 ```
 
-Hai giá trị cũ `1` và `2` giờ tương ứng trạng thái khác. Đặc biệt, dữ liệu `CANCELLED` trước đây lưu `2` giờ thành `PAID`, cũng là lỗi có thể không gây exception.
+The two old values `1` and `2` now correspond to different statuses. In particular, old `CANCELLED` data stored as `2` now becomes `PAID`—again, a bug that can occur without throwing an exception.
 
-Ngay cả nếu chỉ thêm hằng **ở cuối**, cách làm đó vẫn biến thứ tự khai báo thành hợp đồng ngầm phải giữ mãi. Một lần sắp xếp cho “đẹp code” sau này có thể làm hỏng dữ liệu.
+Even if constants are only appended **at the end**, that practice turns declaration order into an implicit contract that must be preserved forever. A future "code cleanup" reorder can corrupt data.
 
-### 4.4. Ưu điểm
+### 4.4. Advantages
 
-- Giá trị được lưu là số nguyên nhỏ, có thể thuận lợi trong một số schema hoặc định dạng trao đổi đã được thiết kế quanh ordinal.
-- Không trực tiếp bị ảnh hưởng bởi việc **đổi tên** hằng nếu vị trí vẫn giữ nguyên.
-- Code Java vẫn giữ kiểu enum và `@Enumerated` có ngữ nghĩa chuẩn.
+- Stored values are small integers, which can be advantageous in certain schemas or interchange formats already designed around ordinals.
+- Not directly affected by **renaming** constants as long as positions stay unchanged.
+- Java code keeps enum typing and `@Enumerated` has standard semantics.
 
-Tuy nhiên, những ưu điểm này hiếm khi đáng đánh đổi rủi ro tiến hóa enum ở dữ liệu tồn tại lâu dài. Đối với trạng thái nghiệp vụ có thể thay đổi, `ORDINAL` thường đòi hỏi kỷ luật migration chặt chẽ hơn.
+However, these advantages rarely outweigh the risks of enum evolution on long-lived data. For business statuses that can evolve, `ORDINAL` usually demands much stricter migration discipline.
 
-## 5. So sánh trực tiếp `STRING` và `ORDINAL`
+## 5. Direct Comparison: `STRING` vs. `ORDINAL`
 
-| Tiêu chí | `EnumType.STRING` | `EnumType.ORDINAL` |
+| Criterion | `EnumType.STRING` | `EnumType.ORDINAL` |
 | --- | --- | --- |
-| Giá trị lưu cho `OrderStatus.PAID` | `"PAID"` | `1` nếu `PAID` ở vị trí thứ hai |
-| Cách chuyển đổi | Theo tên hằng | Theo chỉ số khai báo, bắt đầu từ `0` |
-| Độ dễ đọc trong database | Cao | Cần tra cứu enum đúng phiên bản |
-| Đổi thứ tự hằng | Thông thường không đổi ý nghĩa dữ liệu | Có thể âm thầm làm dữ liệu bị hiểu sai |
-| Thêm hằng giữa danh sách | Không đổi ý nghĩa chuỗi cũ | Có thể đổi ý nghĩa số cũ |
-| Đổi tên hằng | Cần migration dữ liệu/chiến lược tương thích | Không tác động nếu ordinal giữ nguyên |
-| Xóa hằng đang có dữ liệu | Dữ liệu cũ có thể không đọc được | Có thể bị lệch chỉ số hoặc vượt phạm vi |
-| DDL thường thấy | `VARCHAR`/kiểu tương đương | `SMALLINT`/`INTEGER`/kiểu tương đương |
-| Dữ liệu tự mô tả | Tương đối tốt | Kém |
-| Sự phụ thuộc vào mã nguồn | Phụ thuộc tên hằng | Phụ thuộc thứ tự hằng |
-| Khi nên cân nhắc | Phần lớn trạng thái nghiệp vụ | Trường hợp có lý do và quy trình bảo đảm thứ tự bất biến |
+| Stored value for `OrderStatus.PAID` | `"PAID"` | `1` if `PAID` is in second position |
+| Conversion rule | By constant name | By declaration index, starting at `0` |
+| Readability in database | High | Requires consulting exact enum version |
+| Reordering constants | Typically preserves data meaning | Can silently cause data misinterpretation |
+| Inserting constant mid-list | Preserves meaning of old strings | Can shift meaning of old numbers |
+| Renaming constant | Requires data migration/compatibility strategy | Unaffected if ordinal stays fixed |
+| Deleting constant present in data | Old data may fail to load | May shift indices or go out of range |
+| Common DDL | `VARCHAR` / equivalent | `SMALLINT` / `INTEGER` / equivalent |
+| Self-describing data | Relatively good | Poor |
+| Source code coupling | Coupled to constant names | Coupled to constant order |
+| When to consider | Most business statuses | Cases with clear rationale and strict order-immutability controls |
 
-**Lựa chọn thường được ưu tiên cho entity nghiệp vụ là `EnumType.STRING`**, vì khả năng thay đổi thứ tự enum mà không làm sai nghĩa dữ liệu cũ hữu ích hơn lợi thế nhỏ về biểu diễn số. Tuy nhiên, `STRING` vẫn yêu cầu quy trình migration nếu đổi tên hoặc loại bỏ trạng thái.
+**The generally preferred choice for business entities is `EnumType.STRING`**, because being able to reorder an enum without corrupting old data meanings outweighs minor advantages of numeric representation. Nonetheless, `STRING` still requires migration workflows when renaming or removing statuses.
 
-## 6. Viết entity hoàn chỉnh với `EnumType.STRING`
+## 6. Writing a Complete Entity with `EnumType.STRING`
 
-Giả sử ứng dụng quản lý đơn hàng. Ta khai báo enum và entity ở hai file:
+Suppose an order management application declares the enum and entity in two files:
 
 **`OrderStatus.java`**
 
@@ -340,7 +340,7 @@ public class PurchaseOrder {
     private String customerName;
 
     protected PurchaseOrder() {
-        // JPA khởi tạo entity khi cần.
+        // JPA instantiates entity when needed.
     }
 
     public PurchaseOrder(String customerName) {
@@ -383,16 +383,16 @@ public class PurchaseOrder {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Entity` khai báo entity JPA.
-- `@Id` và `@GeneratedValue` xác định cách tạo khóa chính.
-- `@Enumerated(EnumType.STRING)` xác định cách lưu `OrderStatus` theo tên.
-- `@Column(nullable = false, length = 20)` mô tả metadata cột.
-- Constructor nghiệp vụ khởi tạo trạng thái `CREATED` khi tạo đơn mới.
-- Các method `markPaid()` và `cancel()` giữ quy tắc chuyển trạng thái ở tầng domain, thay vì để mọi nơi gọi một setter bất kỳ.
+- `@Entity` declares a JPA entity.
+- `@Id` and `@GeneratedValue` define primary key generation.
+- `@Enumerated(EnumType.STRING)` specifies persisting `OrderStatus` by name.
+- `@Column(nullable = false, length = 20)` describes column metadata.
+- The business constructor initializes status to `CREATED` on new orders.
+- Methods `markPaid()` and `cancel()` keep state transition rules in the domain layer rather than letting callers invoke an arbitrary setter.
 
-Ví dụ ghi trong transaction resource-local:
+Example persisting in a resource-local transaction:
 
 ```java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -416,13 +416,13 @@ try {
 }
 ```
 
-Ở trạng thái managed, JPA provider theo dõi thay đổi `status` và đồng bộ khi cần. Giá trị của cột `status` cho entity mới sau khi transaction thành công sẽ tương ứng `PAID`, với điều kiện schema và các constraint tương thích.
+While managed, the JPA provider tracks the `status` change and synchronizes when needed. The `status` column value for the new entity after the transaction succeeds will correspond to `PAID`, provided the schema and constraints are compatible.
 
-Trong ứng dụng dùng Spring/Jakarta EE, transaction có thể được quản lý bởi framework/container; đoạn trên chỉ mô tả trường hợp resource-local.
+In applications using Spring/Jakarta EE, transactions may be managed by the framework/container; the snippet above only illustrates the resource-local case.
 
-### Muốn đổi sang `ORDINAL` cần thay đổi gì?
+### What Must Change to Switch to `ORDINAL`?
 
-Đối với entity, đoạn mapping tương ứng là:
+In the entity, the corresponding mapping is:
 
 ```java
 @Enumerated(EnumType.ORDINAL)
@@ -430,11 +430,11 @@ Trong ứng dụng dùng Spring/Jakarta EE, transaction có thể được quả
 private OrderStatus status;
 ```
 
-Nhưng nếu bảng đã có dữ liệu `"CREATED"`, `"PAID"`, `"CANCELLED"` ở dạng chuỗi, **không thể an toàn chỉ sửa annotation**. Cần migration dữ liệu, kiểu cột và constraint.
+However, if the table already contains string data `"CREATED"`, `"PAID"`, `"CANCELLED"`, **you cannot safely just edit the annotation**. Data, column type, and constraint migrations are required.
 
-## 7. Không khai báo `@Enumerated` sẽ ra sao?
+## 7. What Happens If `@Enumerated` Is Omitted?
 
-Một đoạn entity rất dễ bắt gặp là:
+A frequently encountered entity snippet is:
 
 ```java
 @Entity
@@ -446,39 +446,39 @@ public class Payment {
 }
 ```
 
-Nếu dùng cách ánh xạ enum truyền thống, không có annotation tường minh thường dẫn đến ánh xạ **theo ordinal**. Tuy nhiên, các phiên bản mới của Jakarta Persistence có quy tắc suy luận bổ sung khi enum sử dụng cơ chế `@EnumeratedValue`. Vì vậy, không nên lấy một ví dụ mặc định của phiên bản cũ rồi coi là quy tắc không bao giờ đổi.
+Under traditional enum mapping, omitting an explicit annotation typically results in mapping **by ordinal**. However, newer versions of Jakarta Persistence introduce additional inference rules when an enum uses `@EnumeratedValue`. Thus, do not take a default behavior from an older version and treat it as an unchangeable rule forever.
 
-Để code tự mô tả và dễ review, hãy **ghi rõ loại mapping**:
+To keep code self-documenting and easy to review, **write the mapping type explicitly**:
 
 ```java
 @Enumerated(EnumType.STRING)
 private PaymentStatus status;
 ```
 
-Một chi tiết khác: nếu viết `@Enumerated` mà không truyền tham số, giá trị mặc định của phần tử `value` trong annotation là `EnumType.ORDINAL`. Đây là lý do hai dòng sau không nên được xem là lựa chọn giống `STRING`:
+Another detail: writing `@Enumerated` without arguments defaults the `value` element of the annotation to `EnumType.ORDINAL`. That is why the following two declarations should not be mistaken for `STRING`:
 
 ```java
 @Enumerated
 private PaymentStatus status;
 
-// Tương đương ý định mapping ordinal:
+// Equivalent to ordinal mapping intent:
 @Enumerated(EnumType.ORDINAL)
 private PaymentStatus status;
 ```
 
-Đoạn trên chỉ minh họa **hai cách diễn đạt thay thế** cho cùng một thuộc tính, không phải hai field cùng tồn tại trong một class.
+The snippet above only illustrates **two alternative declarations** for the same attribute, not two fields coexisting in one class.
 
-### Ghi chú về `@EnumeratedValue` trong các phiên bản Jakarta Persistence mới
+### Note on `@EnumeratedValue` in Newer Jakarta Persistence Versions
 
-Jakarta Persistence 3.2 bổ sung `@EnumeratedValue` để cho phép một enum khai báo **giá trị ánh xạ tường minh** thay vì chỉ dựa vào `name()`/`ordinal()`. Khả năng này có các yêu cầu riêng về kiểu field và sự tương thích của JPA provider. Khi dùng phiên bản JPA đời trước hoặc muốn viết code phổ biến giữa nhiều môi trường, đừng giả định annotation mới đã có sẵn.
+Jakarta Persistence 3.2 introduced `@EnumeratedValue` to allow an enum to declare an **explicit mapped value** rather than relying solely on `name()`/`ordinal()`. This capability has specific rules regarding field types and JPA provider compatibility. When using earlier JPA versions or writing code portable across environments, do not assume the new annotation is available.
 
-Điểm quan trọng cho bài học: **`@Enumerated(EnumType.STRING)` truyền thống ánh xạ tên hằng**, còn **`@Enumerated(EnumType.ORDINAL)` truyền thống ánh xạ vị trí**. Nếu cần giá trị mã nghiệp vụ tùy chỉnh, hãy xem xét giải pháp tường minh như `AttributeConverter` hoặc `@EnumeratedValue` khi phiên bản đặc tả/provider cho phép.
+The key point for this lesson: **traditional `@Enumerated(EnumType.STRING)` maps constant names**, while **traditional `@Enumerated(EnumType.ORDINAL)` maps positions**. When custom business code values are needed, consider explicit solutions such as `AttributeConverter` or `@EnumeratedValue` when the spec/provider version supports it.
 
-## 8. Query với enum: JPQL khác SQL trực tiếp
+## 8. Querying with Enums: JPQL Differs from Direct SQL
 
-Khi dùng JPQL, ta làm việc với **thuộc tính enum Java**, không cần tự đổi enum thành chuỗi hoặc số.
+When using JPQL, you work with **Java enum attributes**, without manually converting the enum to a string or integer.
 
-Ví dụ query các đơn đã thanh toán:
+Example querying paid orders:
 
 ```java
 List<PurchaseOrder> paidOrders = entityManager.createQuery(
@@ -488,20 +488,20 @@ List<PurchaseOrder> paidOrders = entityManager.createQuery(
  .getResultList();
 ```
 
-`:status` nhận `OrderStatus.PAID`. Provider sẽ chuyển tham số sang giá trị database dựa trên mapping của thuộc tính: theo `STRING` hoặc `ORDINAL`.
+`:status` accepts `OrderStatus.PAID`. The provider translates the parameter to the database representation based on the attribute's mapping: `STRING` or `ORDINAL`.
 
-Nên giữ kiểu mạnh như trên thay vì truyền `"PAID"` vào tham số JPQL có kiểu enum:
+Keep strong typing as shown above rather than passing `"PAID"` into a JPQL parameter of enum type:
 
 ```java
-// Dễ tạo mismatch kiểu tham số; không nên làm cách mặc định.
+// Prone to parameter type mismatch; should not be the default approach.
 .setParameter("status", "PAID")
 ```
 
-Nếu dùng Criteria API, nguyên tắc vẫn giống nhau: predicate so sánh với `OrderStatus.PAID` theo kiểu thuộc tính enum.
+With Criteria API, the principle is identical: predicates compare against `OrderStatus.PAID` matching the enum attribute type.
 
-### Khi dùng native SQL
+### When Using Native SQL
 
-Native SQL thao tác trực tiếp với biểu diễn vật lý trong DB. Ví dụ với cột `VARCHAR` lưu theo `STRING`:
+Native SQL operates directly on the physical representation in the DB. For example, on a `VARCHAR` column stored by `STRING`:
 
 ```sql
 SELECT id, status
@@ -509,7 +509,7 @@ FROM orders
 WHERE status = 'PAID';
 ```
 
-Nếu hệ thống vẫn lưu theo `ORDINAL`:
+If the system still stores by `ORDINAL`:
 
 ```sql
 SELECT id, status
@@ -517,15 +517,15 @@ FROM orders
 WHERE status = 1;
 ```
 
-SQL thứ hai chỉ có nghĩa `PAID` nếu enum ở phiên bản đang dùng đặt `PAID` tại vị trí `1`. Việc hard-code `1` vào script, báo cáo hoặc dịch vụ khác khiến rủi ro lệch thứ tự lan ra ngoài ứng dụng Java.
+The second SQL query only means `PAID` if the active version of the enum places `PAID` at position `1`. Hard-coding `1` in scripts, reports, or other services spreads ordering fragility outside the Java application.
 
-Nếu sử dụng `EntityManager.createNativeQuery()`, phương thức gọi là API JPA chuẩn, nhưng chuỗi SQL bên trong vẫn phụ thuộc schema và loại giá trị đang lưu.
+When using `EntityManager.createNativeQuery()`, the method call is standard JPA API, yet the SQL string inside still depends on the schema and stored representation.
 
-## 9. Enum không phải một hệ thống trạng thái nghiệp vụ hoàn chỉnh
+## 9. An Enum Is Not a Complete Business State Machine
 
-`enum` giúp giới hạn tập trạng thái hợp lệ trong Java; nó **không tự thực thi** quy tắc chuyển trạng thái hay bảo vệ dữ liệu khi một tác nhân khác ghi trực tiếp SQL.
+An `enum` restricts the set of valid states in Java; it **does not automatically enforce** state transition rules or protect data when another actor executes SQL directly.
 
-Ví dụ:
+Example:
 
 ```java
 public void markPaid() {
@@ -538,7 +538,7 @@ public void markPaid() {
 }
 ```
 
-Hàm trên áp dụng quy tắc từ `CREATED` sang `PAID`. Nhưng câu SQL:
+This method enforces the transition from `CREATED` to `PAID`. Yet the SQL statement:
 
 ```sql
 UPDATE orders
@@ -546,25 +546,25 @@ SET status = 'PAID'
 WHERE id = 101;
 ```
 
-có thể ghi lại trạng thái mà không chạy phương thức Java, trừ khi schema/triggers hoặc cơ chế khác ngăn điều đó.
+can rewrite the status without running the Java method, unless schemas/triggers or other mechanisms prevent it.
 
-Các trách nhiệm nên được phân biệt:
+Responsibilities should be separated:
 
-| Trách nhiệm | Cơ chế điển hình |
+| Responsibility | Typical Mechanism |
 | --- | --- |
-| Danh sách tên trạng thái trong Java | `enum OrderStatus` |
-| Biểu diễn trạng thái trong DB | `@Enumerated`, converter hoặc cơ chế ánh xạ khác |
-| Quy tắc chuyển trạng thái | Method nghiệp vụ, service/domain logic |
-| Cấm `NULL` | `NOT NULL` trong DB; `@Column(nullable = false)` là metadata |
-| Giới hạn tập giá trị DB cho phép | `CHECK`, native enum, bảng tham chiếu, constraint |
-| Ngăn hai transaction ghi đè nhau | `@Version`, locking, transaction strategy |
-| Xử lý thay đổi cấu trúc dữ liệu | Migration script và quy trình triển khai |
+| List of status names in Java | `enum OrderStatus` |
+| Status representation in DB | `@Enumerated`, converter, or other mapping mechanism |
+| State transition rules | Business methods, service/domain logic |
+| Forbidding `NULL` | `NOT NULL` in DB; `@Column(nullable = false)` is metadata |
+| Restricting allowed DB values | `CHECK`, native enum, lookup table, constraints |
+| Preventing concurrent transaction overwrites | `@Version`, locking, transaction strategy |
+| Handling data structure changes | Migration scripts and deployment workflows |
 
-Cách ánh xạ enum **không thay thế** các biện pháp toàn vẹn dữ liệu.
+Enum mapping **does not replace** data integrity measures.
 
-## 10. `NULL` và giá trị không hợp lệ
+## 10. `NULL` and Invalid Values
 
-Giả sử thuộc tính:
+Suppose the attribute is:
 
 ```java
 @Enumerated(EnumType.STRING)
@@ -572,23 +572,23 @@ Giả sử thuộc tính:
 private OrderStatus status;
 ```
 
-`null` trong Java và `NULL` trong SQL cần được xử lý rõ ràng. `@Column(nullable = false)` thể hiện ý định cột không chấp nhận null; ứng dụng cần bảo đảm schema thực tế có `NOT NULL` và tránh đưa entity vào trạng thái thiếu dữ liệu.
+Java `null` and SQL `NULL` must be handled explicitly. `@Column(nullable = false)` expresses intent that the column rejects null; the application must ensure the actual schema has `NOT NULL` and avoid putting entities into missing-data states.
 
-Một enum không có giá trị `UNKNOWN` vẫn có thể nhận `null` vì enum là kiểu tham chiếu Java. Nếu domain yêu cầu mọi đơn hàng luôn có trạng thái, đặt giá trị khởi tạo hợp lệ trong constructor nghiệp vụ và bảo vệ bằng DB constraint.
+An enum without an `UNKNOWN` value can still hold `null` because enums are Java reference types. If the domain requires every order to always have a status, assign a valid initial value in the business constructor and protect with a DB constraint.
 
-### Dữ liệu ngoài tập giá trị Java
+### Data Outside the Java Value Set
 
-Nếu cột đang chứa `"ARCHIVED"` trong khi enum không có hằng `ARCHIVED`, việc đọc bằng `STRING` có thể thất bại khi provider chuyển dữ liệu thành enum.
+If the column contains `"ARCHIVED"` while the enum has no `ARCHIVED` constant, reading via `STRING` may fail when the provider converts the value into the enum.
 
-Với `ORDINAL`, nếu cột chứa `99` nhưng enum chỉ có 3 hằng, chuyển đổi cũng có thể thất bại. Nguy hiểm hơn là trường hợp số **vẫn nằm trong phạm vi** nhưng đã mang nghĩa khác do thay đổi thứ tự; khi đó có thể không có lỗi kỹ thuật.
+With `ORDINAL`, if the column contains `99` while the enum only has 3 constants, conversion can also fail. Even more dangerous is when the number **still falls within range** yet carries a different meaning due to reordering; in that case no technical error may occur.
 
-Đừng tự động biến mọi mã lạ thành một trạng thái hợp lệ tùy tiện. Nếu cần mô hình “giá trị chưa biết”, hãy thiết kế chính sách rõ ràng về tương thích dữ liệu, phát hiện lỗi và logging.
+Do not blindly turn every unknown code into an arbitrary valid state. If an "unknown value" model is required, design an explicit policy for data compatibility, error detection, and logging.
 
-## 11. Dùng ràng buộc database cho enum
+## 11. Using Database Constraints for Enums
 
-### 11.1. Với `EnumType.STRING`
+### 11.1. With `EnumType.STRING`
 
-Một ràng buộc có thể diễn đạt tập giá trị:
+A constraint can express the allowed value set:
 
 ```sql
 CREATE TABLE orders (
@@ -599,13 +599,13 @@ CREATE TABLE orders (
 );
 ```
 
-Ưu điểm: database từ chối giá trị `"DONE"` do một script khác ghi vào nếu không thuộc tập cho phép.
+Advantage: the database rejects `"DONE"` written by another script if it is outside the allowed set.
 
-Đánh đổi: khi thêm `SHIPPED`, migration phải mở rộng constraint trước khi ứng dụng bắt đầu ghi giá trị mới. Cú pháp chỉnh constraint khác nhau giữa PostgreSQL, MySQL, Oracle và các RDBMS khác.
+Trade-off: when adding `SHIPPED`, a migration must expand the constraint before the application starts writing the new value. Syntax for altering constraints differs across PostgreSQL, MySQL, Oracle, and other RDBMSs.
 
-### 11.2. Với `EnumType.ORDINAL`
+### 11.2. With `EnumType.ORDINAL`
 
-Có thể giới hạn các giá trị số trong tập hiện tại:
+Numeric values can be restricted to the current set:
 
 ```sql
 CREATE TABLE orders (
@@ -616,13 +616,13 @@ CREATE TABLE orders (
 );
 ```
 
-Tuy nhiên, constraint số **không giải quyết lỗi đổi ý nghĩa ordinal**. Khi code đổi `1` từ `PAID` sang `CANCELLED`, DB vẫn thấy số `1` hoàn toàn hợp lệ.
+However, a numeric constraint **does not solve ordinal meaning changes**. When code changes `1` from `PAID` to `CANCELLED`, the DB still considers `1` completely valid.
 
-Điều này cho thấy tính hợp lệ về mặt SQL và tính đúng nghiệp vụ không phải lúc nào cũng đồng nhất.
+This demonstrates that SQL validity and business correctness do not always align.
 
-### 11.3. Native enum hoặc lookup table
+### 11.3. Native Enum or Lookup Table
 
-Một số database có kiểu enum native; một số hệ thống chọn bảng tham chiếu:
+Some databases offer native enum types; some systems choose a lookup table:
 
 ```sql
 CREATE TABLE order_statuses (
@@ -637,93 +637,93 @@ VALUES
     ('CANCELLED', 'Cancelled');
 ```
 
-Sau đó cột `orders.status` có thể chứa foreign key đến `order_statuses.code`. Đây là quyết định schema ngoài việc chọn `@Enumerated`. Với tập giá trị cần dữ liệu cấu hình, mô tả đa ngôn ngữ hoặc có thể thay đổi lúc vận hành, **bảng tham chiếu và entity riêng** có thể thích hợp hơn enum hard-code.
+Then `orders.status` can hold a foreign key referencing `order_statuses.code`. That is a schema decision beyond choosing `@Enumerated`. For value sets needing configuration data, multilingual descriptions, or runtime mutability, a **lookup table and separate entity** may be better suited than a hard-coded enum.
 
-Không nên tạo enum Java nếu tập trạng thái thực tế phải được thêm/sửa/xóa tự do bởi người quản trị tại runtime.
+Do not create a Java enum if the actual set of statuses must be freely added, edited, or deleted by administrators at runtime.
 
-## 12. Đổi thứ tự, thêm, xóa hoặc đổi tên enum trong hệ thống đang chạy
+## 12. Reordering, Adding, Removing, or Renaming Enums in a Running System
 
-Hãy coi enum persistent là một **định dạng dữ liệu có phiên bản**. Mỗi thay đổi trong mã nguồn cần được đánh giá đối với các bản ghi đã tồn tại.
+Treat a persistent enum as a **versioned data format**. Every change in source code must be evaluated against existing records.
 
-### Trường hợp A: đổi thứ tự khai báo
+### Case A: Reordering Declarations
 
-Ban đầu:
+Initially:
 
 ```java
 CREATED, PAID, CANCELLED
 ```
 
-Sau đó:
+Later:
 
 ```java
 CANCELLED, CREATED, PAID
 ```
 
-- Với `STRING`: các chuỗi cũ tiếp tục tương ứng đúng tên hằng.
-- Với `ORDINAL`: số cũ mang nghĩa mới; muốn giữ dữ liệu phải migration tất cả số liên quan theo mapping thực tế.
+- With `STRING`: old strings continue matching the right constant names.
+- With `ORDINAL`: old numbers carry new meanings; to preserve data you must migrate all affected numbers per the actual mapping.
 
-### Trường hợp B: thêm hằng giữa danh sách
+### Case B: Inserting a Constant Mid-List
 
 ```java
 CREATED, PAYMENT_PENDING, PAID, CANCELLED
 ```
 
-- `STRING`: chuỗi cũ ổn, nhưng database constraint có thể cần thêm `PAYMENT_PENDING`; các bản ứng dụng cũ có thể không đọc được giá trị mới.
-- `ORDINAL`: `PAID` và `CANCELLED` bị đổi vị trí, dữ liệu cũ sẽ sai nếu không migration.
+- `STRING`: old strings stay valid, though DB constraints may need `PAYMENT_PENDING` added; older application instances may fail to read the new value.
+- `ORDINAL`: `PAID` and `CANCELLED` shift positions; old data becomes wrong without migration.
 
-### Trường hợp C: đổi tên hằng
+### Case C: Renaming a Constant
 
 ```java
-PAID  // phiên bản trước
-PAYMENT_COMPLETED  // phiên bản sau
+PAID  // previous version
+PAYMENT_COMPLETED  // next version
 ```
 
-- `STRING`: cần migration chuỗi cũ hoặc cơ chế đọc song song phù hợp trong giai đoạn chuyển đổi.
-- `ORDINAL`: nếu thứ tự giữ nguyên, số không đổi; nhưng vẫn có thể cần cập nhật logic nghiệp vụ và API bên ngoài.
+- `STRING`: requires migrating old strings or using an appropriate dual-reading compatibility mechanism during rollout.
+- `ORDINAL`: if order remains intact, numbers do not change; yet business logic and external APIs may still need updates.
 
-### Trường hợp D: xóa hằng
+### Case D: Deleting a Constant
 
-Xóa `CANCELLED` khỏi Java trong khi database vẫn chứa giá trị tương ứng có thể gây lỗi load.
+Removing `CANCELLED` from Java while the database still holds matching rows can cause load errors.
 
-Với `ORDINAL`, xóa một hằng ở giữa còn có thể dịch chuyển mọi ordinal phía sau. Cần xác minh dữ liệu cũ, xử lý các bản ghi tồn tại và kiểm soát thứ tự trước khi triển khai phiên bản mới.
+With `ORDINAL`, deleting a middle constant also shifts every subsequent ordinal. Verify legacy data, handle existing rows, and control ordering before deploying the new version.
 
-### Trường hợp E: hai phiên bản ứng dụng chạy song song
+### Case E: Two Application Versions Running Concurrently
 
-Khi rolling deployment, phiên bản mới có thể ghi trạng thái `SHIPPED` mà phiên bản cũ chưa biết. Với `STRING`, bản cũ có thể không giải mã được chuỗi mới. Với `ORDINAL`, rủi ro còn có thể là hiểu sai số.
+During rolling deployments, the new version may write status `SHIPPED` before the old version knows it. With `STRING`, the old version may fail to deserialize the new string. With `ORDINAL`, the risk can even be misinterpreting the number.
 
-Vì vậy, hỗ trợ triển khai không downtime có thể yêu cầu **giai đoạn tương thích**, chẳng hạn mở rộng schema trước, giữ khả năng đọc cả trạng thái cũ/mới, trì hoãn ghi giá trị mới tới khi toàn bộ ứng dụng đã nâng cấp.
+Thus, supporting zero-downtime deployment may require a **compatibility phase**, such as expanding the schema first, keeping old/new versions able to read both statuses, and deferring writes of the new value until all instances are upgraded.
 
-## 13. Migration từ `ORDINAL` sang `STRING`
+## 13. Migrating from `ORDINAL` to `STRING`
 
-Chuyển từ số sang chuỗi là một thay đổi phổ biến khi muốn ngăn rủi ro do sắp xếp lại enum. Không nên chỉ sửa:
+Switching from numbers to strings is a common change to eliminate enum reordering risks. Do not merely edit:
 
 ```java
 @Enumerated(EnumType.ORDINAL)
 ```
 
-thành:
+to:
 
 ```java
 @Enumerated(EnumType.STRING)
 ```
 
-trên bảng đang có dữ liệu. Provider sẽ cố đọc số như chuỗi tên enum hoặc ghi chuỗi vào cột số, gây lỗi hoặc dữ liệu không phù hợp.
+on a table that already contains data. The provider will try to read numbers as enum name strings or write strings into a numeric column, causing errors or mismatched data.
 
-### 13.1. Lập bảng mapping theo phiên bản cũ
+### 13.1. Build a Mapping Table from the Old Version
 
-Giả sử phiên bản đã ghi dữ liệu có enum:
+Suppose the version that wrote the data had the enum:
 
-| Giá trị cũ trong DB | Ý nghĩa |
+| Old Value in DB | Meaning |
 | ---: | --- |
 | 0 | CREATED |
 | 1 | PAID |
 | 2 | CANCELLED |
 
-Bảng mapping phải được lấy từ **phiên bản code thực sự đã ghi dữ liệu**. Nếu enum từng bị sắp xếp lại trong quá khứ mà không migration, một số giá trị có thể đã mang nghĩa sai. Không được tự động coi enum hiện tại là bằng chứng đủ để chuyển toàn bộ lịch sử.
+The mapping table must be taken from the **exact code version that actually wrote the data**. If the enum was ever reordered in the past without migration, some values may already hold shifted meanings. Never blindly treat the current enum as sufficient proof for converting all history.
 
-### 13.2. Thêm cột mới và chuyển có kiểm soát
+### 13.2. Add a New Column and Convert Under Control
 
-Ví dụ SQL minh họa ở hệ quản trị hỗ trợ `CASE`:
+Illustrative SQL on a DBMS supporting `CASE`:
 
 ```sql
 ALTER TABLE orders
@@ -738,7 +738,7 @@ SET status_name = CASE status
 END;
 ```
 
-Kiểm tra bản ghi không chuyển được:
+Check records that failed conversion:
 
 ```sql
 SELECT id, status
@@ -746,9 +746,9 @@ FROM orders
 WHERE status_name IS NULL;
 ```
 
-Nếu truy vấn trả về bản ghi, cần xử lý nguyên nhân trước khi áp dụng constraint chặt hơn. Không tự gán trạng thái mặc định cho dữ liệu lạ nếu chưa xác định nghiệp vụ.
+If the query returns rows, investigate the cause before applying stricter constraints. Do not assign an arbitrary default status to unknown data without business verification.
 
-Sau khi dữ liệu đã chuyển đúng, có thể bổ sung constraint phù hợp:
+Once data is converted properly, you can add an appropriate constraint:
 
 ```sql
 ALTER TABLE orders
@@ -756,17 +756,17 @@ ADD CONSTRAINT chk_orders_status_name
 CHECK (status_name IN ('CREATED', 'PAID', 'CANCELLED'));
 ```
 
-Và thiết lập `NOT NULL` khi đã xác nhận tất cả bản ghi hợp lệ; cú pháp thao tác này phụ thuộc RDBMS.
+And set `NOT NULL` once all rows are verified valid; exact syntax depends on the RDBMS.
 
-### 13.3. Triển khai tương thích nhiều phiên bản
+### 13.3. Multi-Version Compatible Deployment
 
-Với hệ thống có thể dừng ghi để migration, cách thực hiện có thể đơn giản: bảo đảm backup, migration có kiểm soát, đổi mapping, chạy kiểm chứng rồi mở lưu lượng trở lại.
+For systems that can pause writes during migration, the steps are straightforward: ensure backups, run controlled migration, switch the mapping, verify, and resume traffic.
 
-Với hệ thống phải rolling deployment, cần thiết kế cụ thể hơn: giai đoạn thêm cột mới, ghi đồng thời hai dạng trong phạm vi cần thiết, backfill, chuyển dần luồng đọc, xác nhận mọi instance đã nâng cấp, rồi mới bỏ cột cũ. Đây là mô hình *expand–migrate–contract*. Không phải mọi hệ thống đều cần quy trình phức tạp này, nhưng **không được bỏ qua khả năng phiên bản cũ và mới cùng ghi dữ liệu trong lúc deploy**.
+For systems requiring rolling deployments, a more specific plan is needed: add the new column, dual-write both representations where necessary, backfill, gradually shift reads, confirm all instances are upgraded, and only then drop the old column. This is the *expand–migrate–contract* pattern. Not every system needs this complexity, yet **never ignore the possibility of old and new versions writing concurrently during deployment**.
 
-### 13.4. Đổi tên chuỗi enum cũng là migration
+### 13.4. Renaming Enum Strings Is Also a Migration
 
-Nếu đang dùng `STRING` và đổi tên `PAID` thành `PAYMENT_COMPLETED`:
+If using `STRING` and renaming `PAID` to `PAYMENT_COMPLETED`:
 
 ```sql
 UPDATE orders
@@ -774,19 +774,19 @@ SET status = 'PAYMENT_COMPLETED'
 WHERE status = 'PAID';
 ```
 
-Về logic đây là ví dụ đơn giản, nhưng trong triển khai rolling deployment, bước đổi code, constraint và dữ liệu phải được phối hợp để tránh khiến phiên bản cũ không hiểu giá trị mới. Nên kiểm tra tất cả nơi sử dụng chuỗi này, gồm API, job, consumer, báo cáo và hệ thống tích hợp.
+Logically this is simple, yet in rolling deployments the code change, constraint update, and data migration must be coordinated so older instances do not choke on the new value. Audit all consumers of the string, including APIs, jobs, consumers, reports, and integrated systems.
 
-## 14. Khi tên enum không phải mã lưu trữ mong muốn: `AttributeConverter`
+## 14. When the Enum Name Is Not the Desired Storage Code: `AttributeConverter`
 
-Một số hệ thống muốn dùng mã ổn định, ngắn gọn trong DB, chẳng hạn:
+Some systems prefer stable, compact codes in the DB, for example:
 
-| Enum Java | Mã DB | Ý nghĩa |
+| Java Enum | DB Code | Meaning |
 | --- | --- | --- |
-| `CREATED` | `"C"` | Vừa tạo |
-| `PAID` | `"P"` | Đã thanh toán |
-| `CANCELLED` | `"X"` | Đã hủy |
+| `CREATED` | `"C"` | Newly created |
+| `PAID` | `"P"` | Paid |
+| `CANCELLED` | `"X"` | Cancelled |
 
-Mã `"C"`, `"P"`, `"X"` **không trùng `name()` và cũng không phải `ordinal()`**. Với các phiên bản Jakarta Persistence hỗ trợ `AttributeConverter`, ta có thể xác định mapping tường minh.
+Codes `"C"`, `"P"`, and `"X"` **neither match `name()` nor are `ordinal()`**. On Jakarta Persistence versions supporting `AttributeConverter`, you can define an explicit mapping.
 
 **`OrderStatus.java`**
 
@@ -841,7 +841,7 @@ public class OrderStatusConverter
 }
 ```
 
-**Trong entity:**
+**In the entity:**
 
 ```java
 import jakarta.persistence.Column;
@@ -852,21 +852,21 @@ import jakarta.persistence.Convert;
 private OrderStatus status;
 ```
 
-Trong ví dụ này, `OrderStatus.PAID` được lưu là `"P"`. Nếu sau này rename hằng Java thành `PAYMENT_COMPLETED` nhưng **giữ nguyên `code = "P"`**, dữ liệu cũ vẫn có thể ánh xạ về hằng mới mà không đổi mã lưu trữ. Tất nhiên mọi nơi gọi tên hằng trong code phải được cập nhật.
+In this example, `OrderStatus.PAID` is stored as `"P"`. If later the Java constant is renamed to `PAYMENT_COMPLETED` while **keeping `code = "P"`**, existing data still maps cleanly to the renamed constant without altering stored codes. Of course, all references to the constant name in code must still be updated.
 
-### Lưu ý quan trọng với converter
+### Important Notes on Converters
 
-- **Không đặt `@Enumerated` và `@Convert` trên cùng một thuộc tính enum** để hy vọng cả hai cùng xử lý; chúng là hai chiến lược mapping cạnh tranh.
-- `@Converter(autoApply = false)` buộc thuộc tính phải chỉ định converter bằng `@Convert`. Nếu dùng `autoApply = true`, converter có thể được áp dụng cho các thuộc tính cùng kiểu enum trong phạm vi persistence unit theo quy tắc chuẩn, cần cân nhắc tác động lan rộng.
-- Converter phải xử lý `null` và giá trị lạ theo chính sách rõ ràng. Ném exception khi gặp mã không hợp lệ giúp phát hiện dữ liệu không đúng, nhưng có thể cần một chiến lược tương thích riêng nếu nhiều phiên bản ứng dụng chạy song song.
-- Dữ liệu DB và constraint phải tương ứng `"C"`, `"P"`, `"X"`, không còn là `"CREATED"`/`"PAID"`/`"CANCELLED"`.
-- Converter mã ổn định không tự làm toàn bộ hệ thống tương thích khi bổ sung trạng thái chưa biết đối với phiên bản cũ.
+- **Do not place both `@Enumerated` and `@Convert` on the same enum attribute** hoping both will work together; they are competing mapping strategies.
+- `@Converter(autoApply = false)` requires attributes to specify the converter via `@Convert`. Using `autoApply = true` automatically applies the converter to attributes of that enum type within the persistence unit per standard rules; weigh the blast radius carefully.
+- The converter must handle `null` and unrecognized values under a clear policy. Throwing an exception on invalid codes catches bad data, though a separate compatibility strategy may be needed when multiple application versions run concurrently.
+- DB data and constraints must match `"C"`, `"P"`, `"X"`, no longer `"CREATED"`/`"PAID"`/`"CANCELLED"`.
+- A stable-code converter does not automatically make the whole system compatible when introducing a status unknown to older instances.
 
-Đây là giải pháp phù hợp khi **mã lưu trữ là một hợp đồng nghiệp vụ độc lập với tên class/enum**, thay vì đơn thuần là một lựa chọn tiết kiệm vài byte.
+This solution fits when **storage codes are an independent business contract decoupled from class/enum names**, rather than merely an attempt to save a few bytes.
 
-## 15. `@EnumeratedValue` là một hướng khác ở Jakarta Persistence mới
+## 15. `@EnumeratedValue` as Another Direction in Newer Jakarta Persistence
 
-Trong Jakarta Persistence 3.2, `@EnumeratedValue` cung cấp cách khai báo giá trị database trên một trường `final` của enum, với yêu cầu kiểu phù hợp theo `EnumType`. Ví dụ về mặt ý tưởng, nếu API/provider hỗ trợ phiên bản đó:
+In Jakarta Persistence 3.2, `@EnumeratedValue` provides a way to declare the database value on a `final` field of an enum, with type requirements matching `EnumType`. Conceptually, if the API/provider supports that version:
 
 ```java
 public enum OrderStatus {
@@ -883,23 +883,23 @@ public enum OrderStatus {
 }
 ```
 
-Với kiểu dữ liệu `String`, cơ chế này hướng tới biểu diễn enum bằng chuỗi giá trị khai báo, thay vì bắt buộc dựa vào `name()`. Các kiểu hỗ trợ và quy tắc suy luận phải tuân theo phiên bản đặc tả cụ thể.
+With `String` data type, this mechanism represents the enum using the declared string field rather than forcing `name()`. Supported types and inference rules must follow the specific specification version.
 
-Không nên chép đoạn ví dụ vào dự án đang sử dụng Jakarta Persistence 3.0/3.1 hoặc JPA `javax.persistence` mà chưa kiểm tra API và provider: annotation này có thể chưa tồn tại. Nếu dự án cần hỗ trợ nhiều phiên bản JPA, `AttributeConverter` thường là giải pháp quen thuộc hơn.
+Do not copy this snippet into projects running Jakarta Persistence 3.0/3.1 or `javax.persistence` without checking API and provider support: the annotation may not exist yet. If the project must support multiple JPA versions, `AttributeConverter` is usually the more familiar solution.
 
-Khía cạnh cần ghi nhớ của bài học là sự phân biệt giữa:
+The key distinction for this lesson is between:
 
-- **Theo tên enum**: `@Enumerated(EnumType.STRING)` theo cách truyền thống.
-- **Theo vị trí enum**: `@Enumerated(EnumType.ORDINAL)`.
-- **Theo giá trị ánh xạ tường minh**: converter hoặc tính năng `@EnumeratedValue` nếu môi trường hỗ trợ.
+- **By enum name**: traditional `@Enumerated(EnumType.STRING)`.
+- **By enum position**: `@Enumerated(EnumType.ORDINAL)`.
+- **By explicitly mapped value**: converter or `@EnumeratedValue` feature when supported by the environment.
 
-Chúng không được chọn đồng thời trên cùng một thuộc tính với kỳ vọng provider tự kết hợp kết quả.
+They must not be combined simultaneously on the same attribute expecting the provider to merge results.
 
-## 16. Collection và Map có enum trong JPA
+## 16. Collections and Maps Containing Enums in JPA
 
-Không chỉ một field enum riêng lẻ mới cần mapping. Một entity còn có thể lưu **tập enum**.
+It is not only standalone enum fields that need mapping. An entity can also store a **collection of enums**.
 
-Giả sử khách hàng được bật nhiều quyền nhận thông báo:
+Suppose a customer has multiple notification channels enabled:
 
 ```java
 public enum NotificationChannel {
@@ -909,7 +909,7 @@ public enum NotificationChannel {
 }
 ```
 
-Ánh xạ collection:
+Collection mapping:
 
 ```java
 import jakarta.persistence.CollectionTable;
@@ -931,24 +931,24 @@ private java.util.Set<NotificationChannel> channels =
     new java.util.HashSet<>();
 ```
 
-Ví dụ này nằm bên trong một entity `Customer` có `@Id`. Bảng `customer_channels` có thể có các hàng:
+This example sits inside a `Customer` entity with an `@Id`. The `customer_channels` table may hold rows:
 
 | customer_id | channel |
 | ---: | --- |
 | 42 | EMAIL |
 | 42 | PUSH |
 
-Ở đây, `@Enumerated(EnumType.STRING)` áp dụng cho **các phần tử enum trong collection**, và mỗi phần tử được lưu thành một giá trị liên quan tới owner qua `customer_id`.
+Here, `@Enumerated(EnumType.STRING)` applies to the **enum elements inside the collection**, and each element is stored as a value associated with the owner via `customer_id`.
 
-Một map có enum làm **key** có thể cần `@MapKeyEnumerated` theo quy tắc ánh xạ `Map` của JPA, chẳng hạn `@MapKeyEnumerated(EnumType.STRING)`. Phân biệt annotation dùng cho key và annotation dùng cho giá trị để không vô tình ánh xạ một phía sai.
+A map using an enum as its **key** may need `@MapKeyEnumerated` per JPA `Map` mapping rules, such as `@MapKeyEnumerated(EnumType.STRING)`. Distinguish the annotation for keys from the annotation for values so neither side is accidentally mis-mapped.
 
-Các loại collection còn cần xét riêng khóa owner, tính duy nhất, thứ tự, schema và cơ chế tải dữ liệu. `@Enumerated` chỉ giải quyết **cách biểu diễn từng giá trị enum**, không giải quyết toàn bộ cấu trúc quan hệ của collection.
+Collection types also require separate attention to owner keys, uniqueness, ordering, schema, and fetching. `@Enumerated` only solves **how each individual enum value is represented**, not the entire relational structure of the collection.
 
-## 17. Sắp xếp, lọc và so sánh enum trong database
+## 17. Sorting, Filtering, and Comparing Enums in the Database
 
-Một hiểu lầm thường gặp là giả định thứ tự enum Java luôn được phản ánh khi SQL sắp xếp.
+A common misconception is assuming Java enum declaration order is always reflected when SQL sorts.
 
-Với `STRING`:
+With `STRING`:
 
 ```sql
 SELECT status
@@ -956,25 +956,25 @@ FROM orders
 ORDER BY status;
 ```
 
-database thường sắp xếp theo quy tắc chuỗi/collation, ví dụ `CANCELLED`, `CREATED`, `PAID`. Đây là **thứ tự từ vựng**, không phải thứ tự tiến triển của quy trình đơn hàng.
+the database usually sorts by string/collation rules, e.g., `CANCELLED`, `CREATED`, `PAID`. This is **lexicographical order**, not the workflow progression order of an order.
 
-Với `ORDINAL`, SQL sắp xếp số `0, 1, 2` theo thứ tự enum **ở phiên bản đã ghi dữ liệu**. Nhưng thứ tự đó vẫn có thể không phản ánh mức ưu tiên hay trật tự nghiệp vụ đúng, và sẽ nguy hiểm khi danh sách được sắp xếp lại trong code.
+With `ORDINAL`, SQL sorts numbers `0, 1, 2` according to the enum order **in the version that wrote the data**. Yet that order still might not reflect priority or true business ordering, and becomes hazardous if the list is reordered in code.
 
-Nếu nghiệp vụ muốn:
+If business logic wants:
 
 ```text
 CREATED → PAID → CANCELLED
 ```
 
-hoặc mức ưu tiên:
+or priority order:
 
 ```text
 HIGH → MEDIUM → LOW
 ```
 
-hãy mô hình hóa **sort order** như một thông tin tường minh nếu cần sử dụng trong báo cáo/query, thay vì dựa vào `name()` hay `ordinal()` một cách ngẫu nhiên.
+model **sort order** as explicit information when needed in reports/queries, rather than relying accidentally on `name()` or `ordinal()`.
 
-Ví dụ với SQL:
+SQL example:
 
 ```sql
 SELECT id, status
@@ -987,11 +987,11 @@ ORDER BY CASE status
 END;
 ```
 
-Câu lệnh này minh họa ý nghĩa của sort order; trong dự án thực tế có thể đưa thứ tự nghiệp vụ vào bảng tham chiếu hoặc ánh xạ/projection riêng nếu nó là dữ liệu quan trọng, cần thay đổi linh hoạt.
+This statement illustrates the concept of sort order; in a real project you can place business ordering in a lookup table or a separate mapping/projection if it is important data needing flexible changes.
 
-## 18. Truyền enum qua API và message khác với lưu enum trong DB
+## 18. Transmitting Enums via APIs/Messages Differs from Storing Enums in the DB
 
-Ví dụ DTO REST:
+REST DTO example:
 
 ```java
 public record OrderResponse(
@@ -1000,55 +1000,55 @@ public record OrderResponse(
 ) {}
 ```
 
-JSON serialization thường có quy tắc biểu diễn enum riêng, có thể phụ thuộc thư viện Jackson hoặc cấu hình. `@Enumerated(EnumType.STRING)` quy định **cách JPA ánh xạ enum với database**, không tự chuẩn hóa JSON của REST API.
+JSON serialization often has its own enum representation rules, depending on the Jackson library or configuration. `@Enumerated(EnumType.STRING)` dictates **how JPA maps the enum to the database**, and does not automatically standardize REST API JSON.
 
-Một hệ thống có thể:
+A system can:
 
-- Lưu `"P"` trong database bằng `AttributeConverter`.
-- Sử dụng `OrderStatus.PAID` trong Java.
-- Trả `"paid"` hoặc `"PAID"` trong JSON tùy hợp đồng API.
+- Store `"P"` in the database using an `AttributeConverter`.
+- Use `OrderStatus.PAID` in Java.
+- Return `"paid"` or `"PAID"` in JSON depending on the API contract.
 
-Ba tầng này có thể chọn các biểu diễn khác nhau, và mỗi tầng cần chính sách tương thích khi nâng cấp. Đừng đổi tên enum để sửa JSON nếu việc đó vô tình làm thay đổi dữ liệu JPA lưu theo `STRING`. Khi cần, dùng DTO và mapping rõ ràng tại ranh giới API.
+These three layers can choose different representations, and each layer needs a compatibility policy across upgrades. Never rename an enum constant just to fix JSON if doing so inadvertently alters `STRING` data persisted by JPA. When needed, use DTOs and explicit mapping at the API boundary.
 
-## 19. Những sai lầm phổ biến
+## 19. Common Misconceptions
 
-**Sai lầm 1: “Ordinal là ID cố định của enum.”**
+**Misconception 1: "Ordinal is a fixed ID for the enum."**
 
-`ordinal()` là chỉ số vị trí, không phải ID nghiệp vụ. Muốn mã cố định phải thiết kế code tường minh hoặc dùng converter/khả năng chuẩn phù hợp.
+`ordinal()` is a positional index, not a business ID. If you want fixed codes, design explicit codes or use a converter/standard capability.
 
-**Sai lầm 2: “Chỉ đổi annotation là chuyển được dữ liệu.”**
+**Misconception 2: "Just changing the annotation converts the data."**
 
-Đổi `ORDINAL` ↔ `STRING` là đổi định dạng lưu. Cần migration dữ liệu, kiểu cột và constraint; không phải chỉ đổi code Java.
+Switching `ORDINAL` ↔ `STRING` changes the storage format. You must migrate data, column types, and constraints; it is not just a Java code change.
 
-**Sai lầm 3: “STRING không bao giờ cần migration.”**
+**Misconception 3: "STRING never needs migrations."**
 
-Đổi tên hoặc xóa enum đang có dữ liệu vẫn cần xử lý các giá trị cũ. Thêm hằng có thể cần cập nhật CHECK/native enum/ứng dụng phiên bản cũ.
+Renaming or removing enum constants present in stored data still requires handling legacy values. Adding constants may require updating CHECK/native enums/older application versions.
 
-**Sai lầm 4: “Không viết `@Enumerated` thì mặc định là STRING.”**
+**Misconception 4: "Omitting `@Enumerated` defaults to STRING."**
 
-Không nên giả định điều này. Với cách ánh xạ truyền thống, annotation bỏ trống hoặc dùng `EnumType.ORDINAL` sẽ ánh xạ theo số thứ tự; phiên bản mới có thêm quy tắc suy luận cụ thể. Ghi tường minh chiến lược phù hợp giúp tránh mập mờ.
+Do not assume this. In traditional mapping, omitting the annotation or using `EnumType.ORDINAL` maps by ordinal number; newer versions add specific inference rules. Writing the chosen strategy explicitly avoids ambiguity.
 
-**Sai lầm 5: “Số ordinal bắt đầu từ 1.”**
+**Misconception 5: "Ordinal numbers start at 1."**
 
-Java `ordinal()` bắt đầu từ `0`. `PAID` ở vị trí thứ hai có ordinal bằng `1`, không phải `2`.
+Java `ordinal()` starts at `0`. `PAID` in the second position has ordinal `1`, not `2`.
 
-**Sai lầm 6: “@Enumerated bảo đảm chỉ lưu trạng thái hợp lệ ở DB.”**
+**Misconception 6: "`@Enumerated` guarantees only valid statuses are stored in the DB."**
 
-Annotation chỉ mô tả quy tắc ánh xạ. Database constraint và transaction mới quyết định các ràng buộc dữ liệu được áp dụng thực tế.
+The annotation only describes mapping rules. Database constraints and transactions determine what data constraints are actually enforced.
 
-**Sai lầm 7: “Mã enum trên API giống hệt mã trong SQL.”**
+**Misconception 7: "Enum codes in the API are identical to codes in SQL."**
 
-Serializer JSON, JPA và database là các tầng khác nhau; mỗi tầng có thể chọn một format riêng.
+JSON serializers, JPA, and the database are separate layers; each layer can choose its own format.
 
-**Sai lầm 8: “Thêm `UNKNOWN` là đủ để đọc mọi dữ liệu lạ.”**
+**Misconception 8: "Adding `UNKNOWN` is enough to read any unexpected data."**
 
-Khi DB chứa giá trị không ánh xạ được, provider/converter không tự chọn `UNKNOWN` trừ khi có logic hỗ trợ rõ ràng. Nếu quyết định hỗ trợ trạng thái chưa biết, hãy thiết kế chính sách đó có chủ đích và tránh che giấu dữ liệu bị lỗi.
+When the DB holds an unmappable value, providers/converters do not automatically pick `UNKNOWN` unless explicit logic supports it. If you decide to support an unknown status, design that policy intentionally and avoid silently masking corrupt data.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-### Bài tập 1: Dự đoán dữ liệu
+### Exercise 1: Predict Stored Data
 
-Cho enum:
+Given the enum:
 
 ```java
 public enum ShippingMethod {
@@ -1058,18 +1058,18 @@ public enum ShippingMethod {
 }
 ```
 
-Entity có:
+The entity has:
 
 ```java
 @Enumerated(EnumType.STRING)
 private ShippingMethod method;
 ```
 
-Nếu giá trị Java là `ShippingMethod.EXPRESS`, DB lưu gì?
+If the Java value is `ShippingMethod.EXPRESS`, what does the DB store?
 
-**Đáp án:** `"EXPRESS"` theo mapping tên. Nếu đổi annotation thành `EnumType.ORDINAL`, giá trị sẽ là `1` theo thứ tự hiện tại.
+**Answer:** `"EXPRESS"` under name mapping. If the annotation is changed to `EnumType.ORDINAL`, the value will be `1` according to the current order.
 
-### Bài tập 2: Phát hiện lỗi khi thêm enum
+### Exercise 2: Spot the Bug When Adding an Enum Constant
 
 Version 1:
 
@@ -1079,7 +1079,7 @@ public enum Priority {
 }
 ```
 
-DB dùng ordinal và đang lưu `2` cho `HIGH`.
+The DB uses ordinal and currently stores `2` for `HIGH`.
 
 Version 2:
 
@@ -1089,58 +1089,58 @@ public enum Priority {
 }
 ```
 
-**Câu hỏi:** DB `2` giờ tương ứng enum nào? Điều gì xảy ra với bản ghi ưu tiên cao cũ?
+**Question:** Which enum does DB `2` now correspond to? What happens to old high-priority records?
 
-**Đáp án:** `2` giờ là `MEDIUM`. Bản ghi trước đây thuộc `HIGH` bị hiểu thành `MEDIUM` nếu không chuyển đổi dữ liệu.
+**Answer:** `2` is now `MEDIUM`. Records that previously belonged to `HIGH` get interpreted as `MEDIUM` unless data is migrated.
 
-### Bài tập 3: Đổi tên trong `STRING`
+### Exercise 3: Renaming Under `STRING`
 
-Ban đầu DB có:
+Initially the DB has:
 
 ```text
 status = "PAID"
 ```
 
-Mã Java mới chỉ còn:
+New Java code only has:
 
 ```java
 PAYMENT_COMPLETED
 ```
 
-**Câu hỏi:** Vì sao có thể lỗi khi tải bản ghi?
+**Question:** Why can loading the record fail?
 
-**Đáp án:** Mapping theo tên tìm hằng phù hợp với `"PAID"` nhưng hằng đó đã bị xóa/đổi tên. Cần migration hoặc cơ chế tương thích có kiểm soát.
+**Answer:** Name mapping looks for a constant matching `"PAID"`, yet that constant was removed/renamed. A controlled migration or compatibility mechanism is needed.
 
-### Bài tập 4: Chọn giải pháp lưu mã chuẩn doanh nghiệp
+### Exercise 4: Choosing a Solution for Enterprise Standard Codes
 
-Hệ thống phải lưu trạng thái bằng các mã `"C"`, `"P"`, `"X"` do một ứng dụng khác đã sử dụng lâu năm; tên enum Java có thể thay đổi.
+A system must store statuses using codes `"C"`, `"P"`, `"X"` already used for years by another application; Java enum names may change.
 
-**Câu hỏi:** Có nên dựa vào `ordinal()` không?
+**Question:** Should it rely on `ordinal()`?
 
-**Đáp án:** Không. Dùng mã ổn định được định nghĩa tường minh và ánh xạ bằng `AttributeConverter`, hoặc sử dụng khả năng ánh xạ giá trị tương đương nếu phiên bản Jakarta Persistence/provider hỗ trợ. Điều này tách format lưu trữ khỏi vị trí hằng Java.
+**Answer:** No. Use explicitly defined stable codes mapped with `AttributeConverter`, or use equivalent mapped-value features if supported by the Jakarta Persistence/provider version. This decouples storage format from Java constant positions.
 
-### Bài tập 5: Thiết kế triển khai
+### Exercise 5: Deployment Design
 
-Một ứng dụng có nhiều instance chạy rolling deployment. Version mới bổ sung `SHIPPED` vào enum, DB lưu `STRING` và có CHECK chỉ chấp nhận ba trạng thái cũ.
+An application runs multiple instances with rolling deployment. A new version adds `SHIPPED` to the enum, the DB stores `STRING`, and a CHECK constraint currently allows only the three old statuses.
 
-**Câu hỏi:** Ngoài thêm hằng Java, còn phải chuẩn bị gì?
+**Question:** Besides adding the Java constant, what else must be prepared?
 
-**Gợi ý:** Mở rộng CHECK/DDL, đánh giá ứng dụng phiên bản cũ có đọc được dữ liệu `SHIPPED` không, lập thứ tự bật tính năng ghi trạng thái mới, chuẩn bị migration và test tích hợp trên DB mục tiêu.
+**Hint:** Expand CHECK/DDL, evaluate whether older application instances can read `SHIPPED` data, sequence enabling writes of the new status, prepare migrations, and run integration tests against the target DB.
 
-## 21. Quy tắc lựa chọn trong dự án thực tế
+## 21. Decision Rules for Real-World Projects
 
-Khi thêm thuộc tính enum vào entity, có thể dùng chuỗi câu hỏi sau:
+When adding an enum attribute to an entity, walk through these questions:
 
-1. **Đây có phải tập giá trị hữu hạn ổn định trong Java?** Nếu dữ liệu thay đổi tùy cấu hình runtime, cân nhắc bảng tham chiếu/entity riêng.
-2. **Dữ liệu có cần tồn tại qua nhiều bản phát hành?** Nếu có, ưu tiên `STRING` hoặc mã tường minh thay vì ordinal dễ thay đổi theo code.
-3. **Tên hằng enum có được phép đổi không?** Nếu cần đổi tên mà không đổi mã lưu trữ, cân nhắc `AttributeConverter` hoặc `@EnumeratedValue` trên môi trường hỗ trợ.
-4. **Database đã lưu giá trị theo định dạng nào?** Phải biết trước khi sửa annotation; cần migration nếu đổi format.
-5. **Cột có ràng buộc gì?** Xem kiểu cột, `NOT NULL`, `CHECK`, native enum/lookup table và độ dài.
-6. **Có hệ thống hoặc phiên bản khác đang đọc/ghi cùng dữ liệu không?** Thiết kế backward/forward compatibility, đặc biệt khi rolling deployment.
-7. **Có cần sắp xếp nghiệp vụ hay tính toán trên trạng thái không?** Tách sort order/transition rule khỏi `name()` và `ordinal()`.
-8. **Đã có dữ liệu lịch sử sai nghĩa do enum reorder chưa?** Nếu có, cần phân tích dữ liệu thực tế trước migration để tránh tiếp tục ghi đè thông tin.
+1. **Is this a finite, stable value set in Java?** If data changes dynamically via runtime configuration, consider a lookup table/separate entity.
+2. **Must data survive across multiple releases?** If yes, prefer `STRING` or explicit codes over code-order-fragile ordinals.
+3. **Can enum constant names change?** If renaming is needed without changing storage codes, consider `AttributeConverter` or `@EnumeratedValue` on supported environments.
+4. **What format does the database already store?** Know before editing annotations; migrate if switching formats.
+5. **What constraints exist on the column?** Check column type, `NOT NULL`, `CHECK`, native enum/lookup table, and length.
+6. **Do other systems or versions read/write the same data?** Design backward/forward compatibility, especially during rolling deployments.
+7. **Are business sorting or calculations needed on statuses?** Decouple sort order/transition rules from `name()` and `ordinal()`.
+8. **Is there historical data with corrupted meanings due to past enum reordering?** If so, analyze real data before migrating to avoid overwriting information further.
 
-Với phần lớn entity nghiệp vụ bình thường, mapping rõ ràng:
+For most standard business entities, an explicit mapping:
 
 ```java
 @Enumerated(EnumType.STRING)
@@ -1148,12 +1148,12 @@ Với phần lớn entity nghiệp vụ bình thường, mapping rõ ràng:
 private OrderStatus status;
 ```
 
-là điểm khởi đầu hợp lý. Khi doanh nghiệp đã có bộ mã riêng bất biến, giải pháp converter hoặc ánh xạ giá trị tường minh phù hợp hơn. `ORDINAL` chỉ nên dùng nếu team chấp nhận và kiểm soát đầy đủ việc coi **thứ tự enum là hợp đồng dữ liệu**.
+is a sensible starting point. When the enterprise already has an immutable code set, a converter or explicit value mapping fits better. `ORDINAL` should only be used if the team accepts and fully governs treating **enum order as a data contract**.
 
-## Kết luận
+## Conclusion
 
-`@Enumerated` là cầu nối giữa **enum Java** và **giá trị được lưu trong bảng quan hệ**. `EnumType.STRING` lưu theo tên hằng, dễ đọc và ít rủi ro khi thêm hoặc sắp xếp lại các trạng thái; `EnumType.ORDINAL` lưu theo vị trí hằng, có thể gọn hơn nhưng dễ gây sai nghĩa dữ liệu cũ nếu thứ tự Java thay đổi.
+`@Enumerated` bridges **Java enums** and **values stored in relational tables**. `EnumType.STRING` stores constant names, is readable, and carries low risk when inserting or reordering statuses; `EnumType.ORDINAL` stores constant positions, may be more compact, yet easily corrupts legacy data meaning if Java declaration order changes.
 
-Không có lựa chọn nào tự giải quyết toàn bộ vấn đề tiến hóa dữ liệu. `STRING` cần migration khi đổi tên, còn `ORDINAL` cần bảo vệ thứ tự hoặc migration số một cách chặt chẽ. Khi cần mã nghiệp vụ ổn định độc lập với tên và vị trí enum, hãy dùng mapping giá trị tường minh phù hợp với phiên bản JPA.
+Neither choice solves all data evolution problems automatically. `STRING` needs migrations on renames, while `ORDINAL` requires strictly guarding order or performing numeric migrations. When stable business codes independent of enum names and positions are required, use explicit value mappings suited to your JPA version.
 
-Mỗi khi viết một field enum trong entity, hãy tự hỏi: **“Giá trị nào thực sự được lưu xuống database hôm nay, và code phiên bản sau sẽ giải thích giá trị ấy ra sao?”**. Trả lời được câu hỏi đó giúp tránh một trong những lỗi persistence khó phát hiện nhất: bản ghi vẫn đọc được về mặt kỹ thuật nhưng đã bị diễn giải sai về mặt nghiệp vụ.
+Whenever writing an enum field in an entity, ask yourself: **"What value is actually written to the database today, and how will future versions of code interpret that value?"** Answering that question prevents one of the hardest persistence bugs to spot: records that load cleanly technically yet are misinterpreted semantically.

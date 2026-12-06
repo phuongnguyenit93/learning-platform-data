@@ -1,50 +1,50 @@
-# Sử dụng plugin cache và nguồn phụ thuộc ổn định trong CI
+# Using plugin caches and stable dependency sources in CI
 
-Terraform cần tải provider plugins và có thể cần tải module sources trước khi chạy plan hoặc apply. Trong CI, việc tải lại các provider giống nhau ở mọi job làm pipeline chậm, phụ thuộc vào kết nối mạng và dễ gặp lỗi khi registry hoặc mirror tạm thời không sẵn sàng. Plugin cache giúp tái sử dụng provider packages đã tải, còn dependency lock file và nguồn module được pin giúp các lần chạy sử dụng cùng phiên bản đã được review.
+Terraform must download provider plugins and often module sources before running plan or apply. In CI, re-downloading the same providers in every job slows down pipelines, creates network dependencies, and risks failures when registries or mirrors are temporarily unavailable. A plugin cache reuses downloaded provider packages, while a dependency lock file and pinned module sources ensure runs use the exact reviewed versions.
 
-Cache chỉ là tối ưu hiệu năng. Nó không phải nguồn sự thật về phiên bản, không thay thế checksum verification và không bảo đảm một build có thể tái lập. Tính ổn định đến từ việc khai báo provider source/version, commit `.terraform.lock.hcl`, pin module versions hoặc Git commit references, kiểm soát registry/mirror và chạy `terraform init` theo chế độ phù hợp trong CI.
+Caching is strictly a performance optimization. It is not a source of truth for versions, does not replace checksum verification, and does not guarantee reproducible builds. Stability comes from declaring provider sources/versions, committing `.terraform.lock.hcl`, pinning module versions or Git commit references, controlling registries/mirrors, and running `terraform init` in the right mode in CI.
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của provider plugin cache và dependency lock file.
-- Cấu hình plugin cache trong Terraform CLI và CI runner.
-- Thiết kế cache key theo nền tảng, kiến trúc, Terraform/provider versions và lock file.
-- Tránh dùng chung một cache ghi đồng thời giữa nhiều Terraform processes.
-- Khai báo provider source và version constraints rõ ràng.
-- Tạo, review và sử dụng `.terraform.lock.hcl` trong CI.
-- Phân biệt lock file của provider với version pin của module.
-- Pin module registry version hoặc Git commit SHA.
-- Dùng provider registry mirror nội bộ và kiểm soát nguồn cài đặt.
-- Tách pipeline thông thường khỏi workflow nâng cấp dependencies.
-- Xử lý cache miss, checksum mismatch và nguồn phụ thuộc không ổn định.
+- Explain the roles of the provider plugin cache and the dependency lock file.
+- Configure the plugin cache in Terraform CLI and CI runners.
+- Design cache keys around platform, architecture, Terraform/provider versions, and the lock file.
+- Avoid concurrent writes to a shared cache across multiple Terraform processes.
+- Declare explicit provider sources and version constraints.
+- Generate, review, and use `.terraform.lock.hcl` in CI.
+- Distinguish the provider lock file from module version pins.
+- Pin module registry versions or Git commit SHAs.
+- Use internal provider registry mirrors and control installation sources.
+- Separate routine pipelines from dependency upgrade workflows.
+- Handle cache misses, checksum mismatches, and unstable dependency sources.
 
-## 1. Vì sao CI cần cache và dependency ổn định?
+## 1. Why does CI need caching and stable dependencies?
 
-Một Terraform root module có thể dùng nhiều provider và module. Mỗi lần runner mới được tạo, Terraform có thể cần tải lại provider packages, xác minh checksum, tải module và khởi tạo backend. Khi nhiều workspace dùng cùng provider versions, thời gian tải lặp lại có thể chiếm phần đáng kể của pipeline.
+A Terraform root module can depend on multiple providers and modules. Every time a new runner spins up, Terraform may have to re-download provider packages, verify checksums, fetch modules, and initialize the backend. When multiple workspaces share the same provider versions, repeated downloads can consume a substantial portion of pipeline runtime.
 
-Hai mục tiêu cần giải quyết:
+Two goals must be addressed:
 
-- **Hiệu năng:** tránh tải lại provider packages không đổi giữa các lần chạy.
-- **Tính tái lập:** bảo đảm cùng source configuration sử dụng cùng dependency versions và cùng nguồn đáng tin cậy.
+- **Performance:** avoid re-downloading unchanged provider packages across runs.
+- **Reproducibility:** ensure the same source configuration resolves the same dependency versions from trusted sources.
 
-Hai mục tiêu liên quan nhưng không thay thế nhau. Cache có thể giảm thời gian init, trong khi lock file và version pin mới kiểm soát phiên bản. Nếu cache bị xóa, Terraform vẫn phải cài đúng provider theo lock file. Nếu cache còn dữ liệu cũ, Terraform không được dùng dữ liệu đó để bỏ qua kiểm tra nguồn và checksum.
+These goals are related but not interchangeable. Caching reduces init duration, whereas lock files and version pins control version selection. If the cache is cleared, Terraform must still install the exact providers specified by the lock file. If the cache holds stale data, Terraform must never use it to bypass source and checksum verification.
 
-### Bốn lớp cần phân biệt
+### Four layers to distinguish
 
-| Thành phần | Vai trò | Có phải nguồn sự thật về version? |
+| Component | Role | Source of truth for versions? |
 | --- | --- | --- |
-| `required_providers` | Khai báo provider source address và version constraints. | Đặt phạm vi phiên bản được phép. |
-| `.terraform.lock.hcl` | Ghi provider version đã chọn và package checksums. | Có, cho provider selections của root module. |
-| Module version/source pin | Cố định module registry version, Git revision hoặc source reference. | Có, cho module dependency. |
-| Plugin cache | Lưu provider packages đã tải để tái sử dụng. | Không. |
+| `required_providers` | Declares provider source addresses and version constraints. | Sets allowed version range. |
+| `.terraform.lock.hcl` | Records selected provider versions and package checksums. | Yes, for the root module's provider selections. |
+| Module version/source pin | Locks module registry version, Git revision, or source reference. | Yes, for module dependencies. |
+| Plugin cache | Stores downloaded provider packages for reuse. | No. |
 
-Terraform dependency lock file khóa provider dependencies, không khóa module versions. Module sources phải được pin riêng trong `module` blocks hoặc bằng quy trình quản lý source.
+The Terraform dependency lock file locks provider dependencies, not module versions. Module sources must be pinned separately in `module` blocks or through source management workflows.
 
-## 2. Terraform provider plugin là gì?
+## 2. What is a Terraform provider plugin?
 
-Terraform Core dùng provider plugin để giao tiếp với API của nền tảng hoặc dịch vụ. Ví dụ AWS, Azure, Google Cloud, Kubernetes và các dịch vụ SaaS đều có provider riêng.
+Terraform Core uses provider plugins to communicate with target platform or service APIs. For instance, AWS, Azure, Google Cloud, Kubernetes, and SaaS services each have dedicated providers.
 
-Provider plugin được xác định bằng source address, thường có dạng:
+Provider plugins are identified by a source address, typically formatted as:
 
 ```text
 registry.terraform.io/hashicorp/aws
@@ -52,9 +52,9 @@ registry.terraform.io/hashicorp/kubernetes
 registry.terraform.io/hashicorp/random
 ```
 
-Source address gồm hostname registry, namespace và provider type. Không nên dựa vào tên ngắn của provider khi cần xác định nguồn một cách rõ ràng.
+A source address includes the registry hostname, namespace, and provider type. Do not rely on short provider names when sources must be unambiguously specified.
 
-Khai báo provider:
+Provider declaration:
 
 ```hcl
 terraform {
@@ -73,85 +73,85 @@ provider "aws" {
 }
 ```
 
-Version constraint cho biết những phiên bản nào được chấp nhận. `~> 5.80` cho phép các phiên bản tương thích trong nhánh 5.x theo quy tắc pessimistic constraint; phiên bản được chọn cụ thể được ghi trong `.terraform.lock.hcl`.
+Version constraints define which versions are acceptable. `~> 5.80` allows compatible versions within the 5.x branch per pessimistic constraint rules; the exact selected version is recorded in `.terraform.lock.hcl`.
 
-### Constraint không giống lock
+### Constraints are not locks
 
-Nếu chỉ có constraint, hai lần init ở hai thời điểm khác nhau có thể chọn phiên bản khác nhau khi registry xuất hiện bản mới phù hợp. Khi lock file đã được tạo và commit, Terraform có thể giữ provider selection đó cho các lần init thông thường.
+With only a constraint, two init runs at different times can select different versions if a new matching release is published to the registry. Once a lock file is generated and committed, Terraform preserves that provider selection on routine init runs.
 
-Trong CI, cần cả constraint hợp lý lẫn lock file được review. Constraint tránh nhận phiên bản ngoài phạm vi; lock file giúp giữ lựa chọn cụ thể.
+In CI, you need both sensible constraints and a reviewed lock file. Constraints prevent out-of-range versions; the lock file preserves exact selections.
 
-## 3. Plugin cache hoạt động như thế nào?
+## 3. How does the plugin cache work?
 
-Terraform CLI có thể lưu provider packages đã tải vào một thư mục cache. Khi một lần `terraform init` tiếp theo cần đúng provider version và package tương ứng, Terraform có thể dùng bản trong cache thay vì tải lại từ registry hoặc mirror.
+Terraform CLI can store downloaded provider packages in a cache directory. When a subsequent `terraform init` needs the exact matching provider version and package, Terraform can reuse the cached copy instead of downloading again from a registry or mirror.
 
-Cache thường được đặt ở vị trí dùng chung cho nhiều working directories trên cùng runner, ví dụ:
+The cache is typically placed in a location shared across working directories on the same runner, such as:
 
 ```text
 ~/.terraform.d/plugin-cache/
 ```
 
-Cache có thể chứa package theo provider source, version và platform. Một runner Linux `amd64` không thể dùng binary package dành cho macOS hoặc Windows; kiến trúc CPU cũng cần khớp.
+The cache stores packages by provider source, version, and platform. A Linux `amd64` runner cannot use a binary package built for macOS or Windows; CPU architecture must also match.
 
-### Cache miss là hành vi bình thường
+### Cache misses are normal behavior
 
-Nếu provider package chưa có trong cache, Terraform tải từ nguồn cài đặt được cấu hình. Nếu cache bị xóa, init vẫn có thể thành công khi registry/mirror sẵn sàng. Vì vậy, cache không nên là nơi duy nhất lưu provider package hoặc là điều kiện bắt buộc để deploy.
+If a provider package is absent from the cache, Terraform fetches it from the configured installation source. If the cache is purged, init still succeeds as long as the registry/mirror is reachable. Therefore, the cache should never be the sole repository for provider packages or a hard prerequisite for deployment.
 
-### Cache không thay thế checksum verification
+### Caching does not replace checksum verification
 
-Terraform dùng checksum trong dependency lock file để xác minh provider package. Một cache package bị hỏng hoặc không khớp checksum không nên được tin chỉ vì nó nằm trong thư mục cache. Giữ `.terraform.lock.hcl`, kiểm tra thay đổi lock file và dùng nguồn package đáng tin cậy.
+Terraform uses checksums in the dependency lock file to verify provider packages. A corrupted cached package or one failing checksum verification must never be trusted merely because it sits in the cache directory. Keep `.terraform.lock.hcl`, audit lock file diffs, and rely on trusted package sources.
 
-## 4. Cấu hình plugin cache trong Terraform CLI
+## 4. Configuring the plugin cache in Terraform CLI
 
-Plugin cache được cấu hình qua CLI configuration file, thường là `~/.terraformrc` trên Unix-like systems hoặc `%APPDATA%\\terraform.rc` trên Windows. Có thể đặt đường dẫn khác bằng biến `TF_CLI_CONFIG_FILE`.
+The plugin cache is configured in the CLI configuration file, usually `~/.terraformrc` on Unix-like systems or `%APPDATA%\\terraform.rc` on Windows. You can specify an alternate path via `TF_CLI_CONFIG_FILE`.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```hcl
 plugin_cache_dir = "$HOME/.terraform.d/plugin-cache"
 ```
 
-Trên Windows, có thể dùng đường dẫn tương ứng với profile của runner:
+On Windows, use an appropriate path on the runner profile:
 
 ```hcl
 plugin_cache_dir = "C:/terraform/plugin-cache"
 ```
 
-Thư mục cache cần được tạo trước khi Terraform sử dụng. Không đặt plugin cache trùng với thư mục cài đặt provider riêng của working directory như `.terraform/providers`.
+The cache directory must exist before Terraform uses it. Never set the plugin cache to the working directory's own provider installation directory, such as `.terraform/providers`.
 
-Một số môi trường có thể cấu hình đường dẫn cache qua biến `TF_PLUGIN_CACHE_DIR`. Nếu dùng biến môi trường, cần kiểm tra phiên bản Terraform và cách runner truyền biến để tránh cấu hình CLI không nhất quán giữa local và CI.
+Some environments configure the cache path via the `TF_PLUGIN_CACHE_DIR` environment variable. If using environment variables, verify your Terraform version and how runners pass variables so CLI configuration stays consistent between local setups and CI.
 
-### Tạo thư mục cache trong CI
+### Creating the cache directory in CI
 
-Ví dụ shell trên Linux:
+Shell example on Linux:
 
 ```bash
 mkdir -p "$HOME/.terraform.d/plugin-cache"
 ```
 
-Sau đó tạo hoặc cung cấp CLI config file cho job:
+Then create or supply the CLI config file for the job:
 
 ```hcl
 plugin_cache_dir = "$HOME/.terraform.d/plugin-cache"
 ```
 
-Đảm bảo biến `$HOME` được mở rộng bởi shell khi tạo file hoặc dùng đường dẫn cố định trong runner. Không ghi literal `$HOME` vào file nếu Terraform không mở rộng biến trong ngữ cảnh cấu hình đang dùng.
+Ensure `$HOME` is expanded by the shell when generating the file or use an absolute fixed path on the runner. Do not write a literal `$HOME` into the config file if Terraform does not expand variables in that configuration context.
 
-### Không commit cache vào Git
+### Never commit the cache to Git
 
-Provider binaries là artifact tải xuống, không phải source code của module. Không commit plugin cache hoặc `.terraform/` vào repository. Commit `.terraform.lock.hcl` để ghi nhận provider selections và checksums; cache được quản lý riêng trong runner hoặc CI cache service.
+Provider binaries are downloaded artifacts, not module source code. Do not commit the plugin cache or `.terraform/` to the repository. Commit `.terraform.lock.hcl` to record provider selections and checksums; manage the cache separately on runners or via CI cache services.
 
-## 5. Cache key cho CI runner
+## 5. Cache keys for CI runners
 
-Cache key cần phân biệt các yếu tố ảnh hưởng tới provider package:
+Cache keys must distinguish every factor affecting provider packages:
 
 - Operating system.
 - CPU architecture.
-- Terraform CLI version hoặc compatibility policy.
-- Nội dung `.terraform.lock.hcl`.
-- Provider installation configuration nếu mirror/source strategy thay đổi.
+- Terraform CLI version or compatibility policy.
+- Contents of `.terraform.lock.hcl`.
+- Provider installation configuration if mirror/source strategies change.
 
-Ví dụ cache key khái niệm:
+Conceptual cache key example:
 
 ```text
 terraform-plugin-cache-
@@ -161,43 +161,43 @@ terraform-plugin-cache-
   lock-<hash-of-.terraform.lock.hcl>
 ```
 
-Không dùng một cache key chung cho mọi OS/architecture. Nếu cache chứa package cho nhiều provider versions, lock file hash giúp runner chỉ khôi phục cache tương ứng với dependency set đã được commit.
+Never share a single cache key across different OSes/architectures. Even if a cache holds packages for multiple provider versions, hashing the lock file ensures runners restore caches tailored to the committed dependency set.
 
-### Cache key và fallback key
+### Cache keys and fallback keys
 
-CI cache service thường hỗ trợ exact key và restore prefix. Có thể dùng exact key theo lock file hash, sau đó fallback về cache cùng platform/Terraform compatibility. Khi fallback được sử dụng, Terraform vẫn phải kiểm tra version và checksum theo lock file; cache chỉ là nguồn package candidate.
+CI cache services commonly support exact keys and restore prefixes. You can match an exact key based on the lock file hash and fall back to a cache sharing the same platform and Terraform compatibility. Even on fallback hits, Terraform still enforces versions and checksums from the lock file; the cache only provides candidate packages.
 
-Tránh fallback sang cache không phân biệt platform hoặc provider source. Một cache cũ không nên làm thay đổi dependency selection.
+Avoid falling back to caches that mix platforms or provider sources. An outdated cache must never alter dependency selection.
 
-### Cache `.terraform` hay plugin cache?
+### Cache `.terraform` or the plugin cache?
 
-Ưu tiên cache plugin directory được cấu hình rõ. Thư mục `.terraform` trong working directory có thể chứa backend metadata, module checkout, provider links và dữ liệu phụ thuộc workspace/path. Khôi phục toàn bộ `.terraform` giữa nhiều project hoặc branch có thể gây lỗi do cấu trúc và backend khác nhau.
+Prefer caching the explicitly configured plugin directory. The `.terraform` directory inside a working directory can hold backend metadata, module checkouts, provider symlinks, and workspace/path-specific state. Restoring an entire `.terraform` folder across projects or branches can cause errors due to differing structures and backends.
 
-Nếu tổ chức cache `.terraform` vì lý do cụ thể, phải dùng key riêng theo working directory, backend, platform, Terraform version và lock file; đồng thời xác minh không phục hồi dữ liệu nhạy cảm hoặc metadata sai workspace. Với phần lớn pipeline, cache plugin packages có ranh giới rõ hơn.
+If you intentionally cache `.terraform` for a specific reason, key it strictly by working directory, backend, platform, Terraform version, and lock file, and verify you are not restoring sensitive data or mismatched workspace metadata. For most pipelines, caching the plugin directory offers cleaner boundaries.
 
-## 6. An toàn khi nhiều job dùng cache đồng thời
+## 6. Concurrency safety when multiple jobs use the cache
 
-Không nên giả định mọi phiên bản/cấu hình plugin cache đều an toàn khi nhiều Terraform processes cùng ghi vào một thư mục cache. Hai job có thể cùng tải hoặc ghi provider package tại một thời điểm.
+Do not assume every version or setup of the plugin cache is safe for concurrent writes from multiple Terraform processes. Two jobs could download or write the same provider package simultaneously.
 
-Các lựa chọn an toàn hơn:
+Safer options:
 
-- Dùng cache restore riêng cho mỗi job, rồi ghi lại cache sau khi job kết thúc.
-- Dùng thư mục cache tách theo job hoặc runner.
-- Serialize các job nếu phải ghi vào một cache dùng chung.
-- Dùng filesystem/network mirror được quản trị để phân phối provider packages.
-- Tránh cho các runner không tin cậy ghi vào cache được production job sử dụng.
+- Restore a separate cache copy per job, then save updates after the job finishes.
+- Use isolated cache directories per job or runner.
+- Serialize jobs if they must write to a shared cache directory.
+- Use a managed filesystem/network mirror to distribute provider packages.
+- Prevent untrusted runners from writing into caches used by production jobs.
 
-### Tách quyền đọc và ghi cache
+### Separating cache read and write permissions
 
-Cache được chia sẻ giữa pipeline pull request và pipeline production có thể trở thành đường đưa artifact không đáng tin cậy vào môi trường deploy nếu cơ chế ghi/đọc không được kiểm soát. Nên coi cache như artifact có nguồn gốc: xác định ai có thể ghi, ai có thể đọc, cache được tạo từ lock file nào và cách xác minh checksum.
+A cache shared between pull-request pipelines and production pipelines can become an injection vector for untrusted artifacts into deploy environments if read/write controls are lax. Treat caches as artifacts with provenance: define who can write, who can read, which lock file produced the cache, and how checksums are verified.
 
-Không đưa credential cloud, API token, backend secret hoặc state vào cache. Plugin cache chỉ nên chứa provider packages.
+Never store cloud credentials, API tokens, backend secrets, or state in a cache. The plugin cache should contain only provider packages.
 
 ## 7. Dependency lock file `.terraform.lock.hcl`
 
-Terraform tạo `.terraform.lock.hcl` để ghi lại provider version được chọn và checksum của provider packages. File này nên được commit cùng root module để mọi developer và CI runner sử dụng cùng lựa chọn.
+Terraform generates `.terraform.lock.hcl` to record selected provider versions and package checksums. Commit this file alongside the root module so every developer and CI runner uses identical selections.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```hcl
 provider "registry.terraform.io/hashicorp/aws" {
@@ -210,53 +210,53 @@ provider "registry.terraform.io/hashicorp/aws" {
 }
 ```
 
-Các hash trên chỉ là placeholder minh họa, không dùng trong dự án thật. Lock file thực tế được Terraform tạo với checksums tương ứng.
+These hashes are placeholders for illustration only; do not use them in real projects. Actual lock files are populated by Terraform with real checksums.
 
-### Lock file bảo vệ điều gì?
+### What does the lock file protect?
 
-- Provider source address được nhận diện rõ.
-- Provider version đã chọn được ghi lại.
-- Version constraints tại thời điểm chọn được lưu cùng entry.
-- Package checksums được dùng để xác minh nội dung provider.
-- Các lần init sau có thể tái sử dụng cùng provider selection.
+- Provider source addresses are unambiguously identified.
+- Selected provider versions are recorded.
+- Version constraints at selection time are stored per entry.
+- Package checksums verify provider contents.
+- Subsequent init runs reuse the exact same provider selections.
 
-Lock file không lưu provider binary, không lưu module source version và không thay thế `required_providers`. Nó là metadata để Terraform chọn và xác minh provider packages.
+The lock file does not store provider binaries, module source versions, or replace `required_providers`. It is metadata Terraform uses to select and verify provider packages.
 
-### Commit lock file
+### Committing the lock file
 
-Thông thường cần commit `.terraform.lock.hcl` vào cùng repository với root module. Khi file thay đổi, reviewer có thể nhìn thấy provider version hoặc checksum selection thay đổi và yêu cầu lý do nâng cấp.
+Normally, `.terraform.lock.hcl` should be committed in the same repository as the root module. When the file changes, reviewers can inspect provider version or checksum diffs and require justification for upgrades.
 
-Không xóa lock file mỗi lần CI chạy. Xóa file sẽ làm Terraform giải quyết lại provider versions và có thể tạo thay đổi dependency ngoài ý muốn.
+Never delete the lock file on every CI run. Deleting it forces Terraform to re-resolve provider versions and can introduce unintended dependency changes.
 
-## 8. Chạy init ở chế độ chỉ đọc lock file
+## 8. Running init in readonly lockfile mode
 
-Trong CI thông thường, nên dùng `-lockfile=readonly` để Terraform không tự ghi thay đổi lock file khi dependency selection không còn phù hợp.
+In routine CI runs, use `-lockfile=readonly` so Terraform refuses to silently modify the lock file if dependency selections no longer match.
 
 ```bash
 terraform init -input=false -lockfile=readonly
 ```
 
-Nếu lock file thiếu provider hoặc thiếu checksum cần thiết cho platform hiện tại, init có thể báo lỗi. Đây là tín hiệu cần cập nhật lock file trong workflow riêng, review và commit thay đổi trước khi CI deploy.
+If the lock file is missing a provider or checksum needed for the current platform, init fails. That signals the need to update the lock file in a dedicated workflow, review it, and commit the change before CI deploys.
 
-Không giải quyết lỗi bằng cách cho CI tự động chạy `terraform init -upgrade` trong mọi build. Làm vậy có thể khiến cùng một commit sử dụng provider version khác nhau theo thời điểm chạy.
+Never work around this failure by making CI automatically run `terraform init -upgrade` on every build. Doing so allows the same commit to resolve different provider versions over time.
 
-### Khi nào dùng `-upgrade`?
+### When to use `-upgrade`?
 
-Dùng `terraform init -upgrade` trong workflow nâng cấp dependencies có chủ đích, khi nhóm muốn Terraform tìm phiên bản mới nhất thỏa constraints. Sau đó:
+Use `terraform init -upgrade` in an intentional dependency upgrade workflow when the team wants Terraform to resolve the latest versions allowed by constraints. Afterward:
 
 1. Review provider version changes.
-2. Chạy format/validate/tests.
-3. Review plan và behavior changes.
-4. Cập nhật lock file.
-5. Commit thay đổi sau khi được chấp thuận.
+2. Run format/validate/tests.
+3. Review plan and behavioral changes.
+4. Update the lock file.
+5. Commit changes once approved.
 
-Không kết hợp `-upgrade` với pipeline production thường lệ nếu yêu cầu là triển khai đúng dependency đã review.
+Never combine `-upgrade` with routine production pipelines when the requirement is deploying already-reviewed dependencies.
 
-## 9. Thêm checksums cho nhiều nền tảng
+## 9. Adding checksums for multiple platforms
 
-Lock file có thể cần checksums cho nhiều operating systems và architectures nếu cùng một root module được chạy từ nhiều môi trường.
+The lock file may need checksums for multiple operating systems and architectures if the same root module is run across different environments.
 
-Ví dụ tạo lock file cho các platform:
+Example generating lock file hashes for multiple platforms:
 
 ```bash
 terraform providers lock \
@@ -265,19 +265,19 @@ terraform providers lock \
   -platform=windows_amd64
 ```
 
-Lệnh này giúp bổ sung package checksums cho các platform được chỉ định. Chạy trong workflow dependency maintenance có nguồn registry đáng tin cậy, sau đó review và commit lock file.
+This command fetches and records package checksums for each specified platform. Run it in a dependency maintenance workflow against a trusted registry, then review and commit the lock file.
 
-### Vì sao cần platform coverage?
+### Why is platform coverage needed?
 
-Một developer dùng macOS ARM có thể cần package khác với CI Linux AMD64. Nếu lock file chỉ có checksum cho một platform, lần init trên platform khác có thể không xác minh được package theo cách mong muốn hoặc yêu cầu bổ sung checksums.
+A developer on macOS ARM requires a different binary package than a Linux AMD64 CI runner. If the lock file only contains checksums for one platform, running init on another platform may fail verification or require fetching additional checksums.
 
-Không tự sao chép checksum giữa platform. Mỗi package/platform cần checksum được Terraform lấy và xác minh từ nguồn cài đặt phù hợp.
+Never manually copy checksums across platforms. Each platform/package needs checksums fetched and verified by Terraform from an approved source.
 
-## 10. Provider version constraints và upgrade policy
+## 10. Provider version constraints and upgrade policies
 
-Provider constraint nên cân bằng giữa ổn định và khả năng nhận bản vá. Một constraint quá rộng có thể cho phép thay đổi lớn; constraint quá hẹp có thể khiến nhóm bỏ lỡ bản vá cần thiết.
+Provider constraints should balance stability with receiving patches. Overly broad constraints risk major breaking changes; overly narrow constraints can block needed fixes.
 
-Ví dụ:
+Example:
 
 ```hcl
 terraform {
@@ -295,22 +295,22 @@ terraform {
 }
 ```
 
-Constraint `~> 5.80` cho phép các bản patch/minor tương thích trong phạm vi 5.x từ 5.80 trở lên theo quy tắc của Terraform. Lock file cố định phiên bản đã chọn cho root module. Khi nâng cấp, thay đổi constraint và lock file cần được review như một thay đổi kỹ thuật.
+The `~> 5.80` constraint permits compatible minor/patch updates in the 5.x series from 5.80 upward per Terraform rules. The lock file pins the exact selected version for the root module. During upgrades, treat constraint and lock file edits as reviewed engineering changes.
 
-### Pin exact version hay dùng range?
+### Pin exact versions or use ranges?
 
-- Range trong `required_providers` mô tả phạm vi tương thích mà module chấp nhận.
-- Lock file ghi phiên bản cụ thể đã được chọn.
-- Chính sách tổ chức có thể yêu cầu exact constraints trong một số module quan trọng, nhưng lock file vẫn cần thiết cho root module.
-- Không dùng constraint để thay thế kiểm thử tương thích.
+- Ranges in `required_providers` express the compatibility span a module accepts.
+- The lock file records the specific selected version.
+- Organizational policies may mandate exact constraints in critical modules, yet root modules still require lock files.
+- Never use constraints as a substitute for compatibility testing.
 
-## 11. Module dependencies không được khóa bởi `.terraform.lock.hcl`
+## 11. Module dependencies are not locked by `.terraform.lock.hcl`
 
-Terraform dependency lock file chỉ khóa provider dependencies. Module sources cần được pin riêng.
+The Terraform dependency lock file only locks provider dependencies. Module sources must be pinned separately.
 
-### Module từ Terraform Registry
+### Modules from Terraform Registry
 
-Khai báo version cụ thể:
+Declare an explicit version:
 
 ```hcl
 module "network" {
@@ -322,11 +322,11 @@ module "network" {
 }
 ```
 
-Version cố định giúp tránh việc cùng source configuration nhận một module release mới ngoài dự kiến. Cần chọn version đã được review và kiểm tra tương thích provider.
+Pinning versions ensures the same configuration does not pull in unexpected new module releases. Pick versions that have been reviewed and tested for provider compatibility.
 
-### Module từ Git
+### Modules from Git
 
-Một Git branch như `main` hoặc tag có thể bị thay đổi hoặc di chuyển. Để pin chính xác, dùng commit SHA:
+A Git branch like `main` or a mutable tag can be moved or overwritten. For exact pinning, use a commit SHA:
 
 ```hcl
 module "application" {
@@ -336,21 +336,21 @@ module "application" {
 }
 ```
 
-Commit SHA trong ví dụ là placeholder. Trong repository thật, dùng commit đã được review và tồn tại trong source repository.
+The commit SHA shown is a placeholder. In real repositories, use a reviewed commit present in the source repository.
 
-### Module từ Git tag
+### Modules from Git tags
 
-Tag dễ đọc và có ý nghĩa release, nhưng Git cho phép tag có thể bị di chuyển nếu repository policy không bảo vệ. Nếu yêu cầu tính bất biến cao, pin commit SHA hoặc dùng registry version đã được phát hành theo policy.
+Tags are readable and convey release intent, but Git allows tags to be moved unless protected by repository policies. Where strict immutability is required, pin commit SHAs or use published registry versions governed by policy.
 
-### Local module
+### Local modules
 
-Source path tương đối như `./modules/network` lấy module từ cùng checkout. CI cần checkout đầy đủ thư mục liên quan và không được xóa local module trước khi init/plan hoàn tất.
+Relative paths like `./modules/network` load modules from the local checkout. CI must check out all referenced directories and must not delete local modules before init/plan finishes.
 
-## 12. Pin Terraform CLI và provider platform
+## 12. Pinning Terraform CLI and provider platforms
 
-Provider lock file không khóa Terraform CLI binary. Nên khai báo `required_version` và cố định Terraform CLI version trong CI tool setup.
+The provider lock file does not lock the Terraform CLI binary. Declare `required_version` and pin the Terraform CLI version in CI tool setup.
 
-Ví dụ:
+Example:
 
 ```hcl
 terraform {
@@ -358,24 +358,24 @@ terraform {
 }
 ```
 
-CI runner nên cài một phiên bản Terraform cụ thể phù hợp với constraint và dùng nhất quán giữa plan/apply. Không để một job tự lấy `latest` còn job khác dùng version cũ.
+CI runners should install a specific Terraform version satisfying the constraint and use it consistently across plan and apply. Do not let one job grab `latest` while another uses an older version.
 
-Ngoài Terraform CLI, cần quản lý:
+Beyond the Terraform CLI, also manage:
 
-- Runner image và OS packages.
-- Architecture.
+- Runner images and OS packages.
+- CPU architecture.
 - Provider installation configuration.
-- Git client và credential helper cho module sources.
-- CA certificates và proxy configuration.
-- External tools được gọi trong pipeline.
+- Git clients and credential helpers for module sources.
+- CA certificates and proxy configurations.
+- External tools invoked by the pipeline.
 
-Một pipeline chỉ pin provider nhưng không pin Terraform CLI hoặc runner image vẫn có thể thay đổi behavior theo thời gian.
+A pipeline that pins providers without pinning the Terraform CLI or runner image can still drift in behavior over time.
 
-## 13. Dùng provider registry mirror
+## 13. Using provider registry mirrors
 
-Trong môi trường enterprise hoặc CI có network restrictions, có thể dùng provider mirror nội bộ để phân phối provider packages. Mirror giúp kiểm soát nguồn tải, giảm phụ thuộc vào public registry và hỗ trợ runner không truy cập Internet trực tiếp.
+In enterprise or network-restricted CI environments, an internal provider mirror can distribute provider packages. Mirrors control download sources, reduce reliance on public registries, and support runners without direct Internet access.
 
-Ví dụ CLI configuration dùng filesystem mirror:
+Example CLI configuration using a filesystem mirror:
 
 ```hcl
 provider_installation {
@@ -390,21 +390,21 @@ provider_installation {
 }
 ```
 
-Đây là cấu hình minh họa. Filesystem mirror phải có layout package phù hợp và được đồng bộ theo quy trình đáng tin cậy. `direct` cho phép Terraform cài provider từ các nguồn registry khác không bị exclude; cấu hình thực tế phải xác định rõ provider nào được phép tải từ đâu.
+This configuration is illustrative. A filesystem mirror must follow the expected package layout and be synced via a trusted process. `direct` permits Terraform to install non-excluded providers from upstream registries; production configs must explicitly specify which providers may come from which sources.
 
-### Network mirror
+### Network mirrors
 
-Có thể cấu hình `network_mirror` trỏ tới mirror service theo giao thức Terraform provider network mirror. Endpoint cần được bảo vệ bằng TLS, authentication/network controls và quy trình cập nhật package.
+A `network_mirror` can point to a mirror service implementing the Terraform provider network mirror protocol. Endpoints must be protected by TLS, authentication/network controls, and governed package update workflows.
 
-### Không dùng mirror để bỏ qua nguồn gốc
+### Do not use mirrors to ignore provenance
 
-Mirror là điểm phân phối, không tự chứng minh package an toàn. Cần kiểm soát ai được publish package, cách xác minh checksums, cách đồng bộ version và audit khi mirror thay đổi.
+Mirrors are distribution mechanisms, not proof of package safety. Control who can publish packages, how checksums are verified, how versions sync, and how mirror changes are audited.
 
-## 14. Cấu hình nguồn cài đặt provider có kiểm soát
+## 14. Controlled provider installation source configuration
 
-`provider_installation` trong CLI config xác định Terraform tìm provider packages ở đâu và theo thứ tự nào. Điều này quan trọng khi dùng private registry, filesystem mirror hoặc network mirror.
+`provider_installation` in the CLI config controls where and in what order Terraform searches for provider packages. This is essential when combining private registries, filesystem mirrors, or network mirrors.
 
-Ví dụ private provider:
+Private provider example:
 
 ```hcl
 provider_installation {
@@ -419,22 +419,22 @@ provider_installation {
 }
 ```
 
-Với private registry, xác định hostname, namespace và provider type chính xác. Tránh cấu hình include/exclude quá rộng khiến một provider cùng tên có thể được lấy từ nguồn không mong muốn.
+For private registries, specify exact hostnames, namespaces, and provider types. Avoid overly broad include/exclude patterns that could resolve a similarly named provider from an unintended source.
 
 ### Development overrides
 
-`dev_overrides` có thể hữu ích khi phát triển provider local, nhưng không nên được bật trong CI production. Nó có thể thay đổi nguồn provider so với lock file và quy trình cài đặt thông thường. Chỉ dùng trong CLI config riêng cho môi trường phát triển, không đưa vào runner deploy.
+`dev_overrides` can assist local provider development, but must never be enabled in production CI. It alters provider resolution outside the lock file and standard installation path. Keep it strictly in personal dev CLI configs, never on deploy runners.
 
-## 15. Cấu trúc cache và mirror trong CI
+## 15. Combining cache and mirror in CI
 
-Một pipeline có thể kết hợp cache và mirror:
+A pipeline can combine caching and mirrors:
 
-1. Runner khởi tạo CLI config với plugin cache directory.
-2. CI khôi phục cache theo OS, architecture và lock file hash.
-3. Terraform init đọc `required_providers` và `.terraform.lock.hcl`.
-4. Terraform kiểm tra cache/mirror/registry theo provider installation configuration.
-5. Package cần thiết được xác minh checksum.
-6. Cache được cập nhật sau khi job thành công nếu chính sách cho phép.
+1. The runner initializes the CLI config with the plugin cache directory.
+2. CI restores the cache keyed by OS, architecture, and lock file hash.
+3. Terraform init reads `required_providers` and `.terraform.lock.hcl`.
+4. Terraform checks cache/mirror/registry per `provider_installation` rules.
+5. Required packages undergo checksum verification.
+6. The cache is saved after a successful job if policy permits.
 
 ```mermaid
 flowchart TD
@@ -450,11 +450,11 @@ flowchart TD
     I --> J[Save cache after successful job]
 ```
 
-Cache không được phép làm thay đổi provider selection. Nếu lock file thay đổi, cache key mới giúp tách dependency set; nếu package thiếu, Terraform tải từ nguồn đã cấu hình.
+Caches must never alter provider selection. When the lock file changes, a new cache key isolates the updated dependency set; if packages are missing, Terraform fetches them from configured sources.
 
-## 16. Ví dụ pipeline CI có plugin cache
+## 16. Sample CI pipeline with plugin cache
 
-Ví dụ YAML tổng quát cho CI:
+Generic CI YAML example:
 
 ```yaml
 steps:
@@ -491,24 +491,24 @@ steps:
     run: terraform plan -input=false
 ```
 
-Đây là skeleton minh họa; action versions cần được ghim theo commit SHA theo chính sách supply chain của tổ chức. Cache key phải được điều chỉnh theo runner OS/architecture, Terraform compatibility và lock files thực sự của root modules. Nếu job có nhiều root module, không nên giả định một lock file duy nhất đại diện cho toàn bộ dependency set.
+This is an illustrative skeleton; pin action versions to commit SHAs per your organization's supply chain policy. Adjust cache keys for runner OS/architecture, Terraform compatibility, and the actual root module lock files. If a job manages multiple root modules, do not assume a single lock file represents the entire dependency set.
 
-### Một số điểm cần chỉnh cho pipeline thực tế
+### Practical pipeline adjustments
 
-- Dùng đúng working directory trước khi chạy init/validate/plan.
-- Cấu hình cache save chỉ sau khi init thành công.
-- Nếu CI cache action tự lưu cache sau job, hiểu rõ behavior khi job fail.
-- Tránh nhiều job cùng ghi một plugin cache directory.
-- Pin action bằng commit SHA.
-- Đảm bảo CLI config file được tạo trước `terraform init`.
-- Không in token hoặc provider credentials trong log.
-- Chạy `terraform init -lockfile=readonly` trong pipeline deploy thường lệ.
+- Switch to the right working directory before running init/validate/plan.
+- Save caches only after init succeeds.
+- If a CI cache action auto-saves at job end, understand its behavior on failed jobs.
+- Avoid multiple jobs writing concurrently to a single plugin cache directory.
+- Pin CI actions by commit SHA.
+- Ensure the CLI config file exists prior to `terraform init`.
+- Never print tokens or provider credentials in logs.
+- Run `terraform init -lockfile=readonly` in routine deploy pipelines.
 
-## 17. Monorepo và nhiều root modules
+## 17. Monorepos and multiple root modules
 
-Monorepo có thể chứa nhiều root modules, mỗi root module có `.terraform.lock.hcl` riêng vì provider requirements và selections có thể khác nhau.
+A monorepo may host multiple root modules, each maintaining its own `.terraform.lock.hcl` because provider requirements and selections can differ.
 
-Ví dụ:
+Example:
 
 ```text
 infrastructure/
@@ -527,15 +527,15 @@ infrastructure/
     └── compute/
 ```
 
-Cache plugin packages có thể dùng chung giữa các root modules nếu platform và security policy cho phép; tuy nhiên, lock file và module source pins vẫn được quản lý riêng theo root module.
+Cached plugin packages can be shared across root modules if platform and security policies allow; however, lock files and module source pins remain managed per root module.
 
-Cache key có thể dựa trên lock file của root module đang chạy. Nếu một cache key dùng hash tổng hợp mọi lock file trong repository, thay đổi một environment có thể làm cache của tất cả environment miss; cách đó đơn giản nhưng giảm hiệu quả. Hãy chọn key cân bằng giữa độ chính xác và chi phí cache.
+Cache keys can target the lock file of the active root module. Hashing all lock files across the entire repository in one key is simpler, but changing one environment invalidates caches for every other environment. Balance key granularity against cache efficiency.
 
-## 18. Private module registry và Git source ổn định
+## 18. Private module registries and stable Git sources
 
-Module source cần có nguồn đáng tin và version pin. Với private module registry, dùng version release được quản lý và quyền truy cập chỉ cấp cho runner cần thiết.
+Module sources must be trusted and version-pinned. With private module registries, use managed version releases and grant access only to runners that require them.
 
-Ví dụ:
+Example:
 
 ```hcl
 module "compute" {
@@ -546,164 +546,164 @@ module "compute" {
 }
 ```
 
-Với Git source, dùng commit SHA hoặc ref bất biến theo policy. Không dùng branch mutable cho production nếu cần tái lập chính xác.
+For Git sources, use commit SHAs or immutable refs per policy. Avoid mutable branches for production if strict reproducibility is required.
 
 ### Git credentials
 
-Private Git module có thể cần credential để checkout. Dùng credential helper, CI token có scope đọc repository hoặc cơ chế workload identity phù hợp. Không nhúng token vào URL source trong HCL vì URL có thể xuất hiện trong logs, process arguments hoặc repository history.
+Private Git modules may require credentials to clone. Use credential helpers, read-scoped CI tokens, or appropriate workload identity mechanisms. Never embed tokens directly in HCL source URLs, as URLs can leak into logs, process arguments, or repository history.
 
-### Module transitive dependencies
+### Transitive module dependencies
 
-Một module có thể gọi module khác. Để build ổn định, cần review source pins của toàn bộ dependency graph, không chỉ module root. Khi nâng cấp module, xem xét các module con và provider constraints của chúng.
+A module can invoke child modules. For stable builds, review source pins across the entire dependency graph, not just the root module. When upgrading a module, check child modules and their provider constraints as well.
 
-## 19. Không nhầm cache với vendoring
+## 19. Do not confuse caching with vendoring
 
-Cache lưu provider packages đã tải trên runner/cache service để tăng tốc. Vendoring hoặc mirror nội bộ có mục tiêu kiểm soát phân phối nguồn phụ thuộc và có thể hỗ trợ môi trường hạn chế mạng.
+Caching stores downloaded provider packages on runners or cache services for speed. Vendoring or internal mirrors aim to control dependency distribution and support restricted-network environments.
 
-| Cách | Mục tiêu | Vòng đời |
+| Approach | Purpose | Lifecycle |
 | --- | --- | --- |
-| Plugin cache | Tăng tốc init bằng cách tái sử dụng package. | Có thể xóa bất cứ lúc nào; Terraform tải lại khi cần. |
-| Filesystem/network mirror | Cung cấp provider packages từ nguồn được quản trị. | Cần quy trình publish, retention và audit. |
-| Provider lock file | Khóa version/checksum đã chọn. | Commit cùng root module và cập nhật có review. |
-| Module version pin | Chọn release/revision cụ thể của module. | Thay đổi qua source configuration và review. |
+| Plugin cache | Speed up init by reusing packages. | Disposable at any time; Terraform re-downloads as needed. |
+| Filesystem/network mirror | Serve provider packages from a governed source. | Requires publishing, retention, and audit workflows. |
+| Provider lock file | Lock selected versions/checksums. | Committed with root module and updated via review. |
+| Module version pin | Select a specific module release/revision. | Updated via source configuration and review. |
 
-Không đưa provider binaries vào repository chỉ để giải quyết cache miss nếu tổ chức đã có mirror hoặc cache service. Nếu cần lưu dependencies nội bộ vì yêu cầu supply chain, dùng quy trình artifact repository có kiểm soát.
+Do not check provider binaries into repositories just to fix cache misses if the organization already runs mirrors or caches. If internal dependency storage is mandated for supply chain reasons, use a governed artifact repository workflow.
 
-## 20. Workflow nâng cấp dependencies riêng biệt
+## 20. Separate dependency upgrade workflows
 
-CI deploy thường lệ nên dùng lock file hiện có. Nâng cấp provider/module nên là một workflow có chủ đích.
+Routine deploy CI should honor the existing lock file. Provider/module upgrades should happen in an intentional workflow.
 
-Một quy trình upgrade:
+An upgrade workflow:
 
-1. Chọn provider/module cần nâng cấp và lý do.
-2. Kiểm tra release notes, compatibility và security advisories.
-3. Cập nhật version constraint hoặc module version pin.
-4. Chạy `terraform init -upgrade` trong branch riêng.
-5. Chạy `terraform providers lock` cho các platform được hỗ trợ nếu cần.
-6. Review diff của `.terraform.lock.hcl` và module source changes.
-7. Chạy fmt, validate, tests và plan.
-8. Kiểm tra breaking changes, deprecations và replacement behavior.
-9. Apply trong môi trường test/staging.
-10. Promote dependency set đã xác minh sang production.
+1. Identify the provider/module to upgrade and the reason.
+2. Check release notes, compatibility, and security advisories.
+3. Update version constraints or module version pins.
+4. Run `terraform init -upgrade` in a dedicated branch.
+5. Run `terraform providers lock` for supported platforms if needed.
+6. Review `.terraform.lock.hcl` diffs and module source changes.
+7. Run fmt, validate, tests, and plan.
+8. Check for breaking changes, deprecations, and replacement behavior.
+9. Apply in test/staging environments.
+10. Promote the verified dependency set to production.
 
-### Tại sao không nâng cấp trong mỗi build?
+### Why not upgrade on every build?
 
-Nếu CI tự nâng cấp provider theo registry mỗi lần chạy, cùng một commit có thể tạo plan khác nhau ở hai thời điểm. Điều này làm giảm khả năng tái lập và khiến reviewer khó xác định thay đổi đến từ HCL hay dependency version.
+If CI upgrades providers against the registry on every run, the same commit can generate different plans at different times. This undermines reproducibility and makes it hard for reviewers to tell whether changes come from HCL edits or dependency drift.
 
-## 21. Bảo vệ supply chain của provider packages
+## 21. Protecting the supply chain of provider packages
 
-Provider plugin là executable code chạy trong quá trình Terraform. Vì vậy, nguồn tải và tính toàn vẹn của package là một phần của supply chain security.
+Provider plugins are executable code running during Terraform execution. Thus, package sources and integrity are part of supply chain security.
 
-Các biện pháp:
+Safeguards:
 
-- Dùng source address rõ ràng trong `required_providers`.
-- Giữ lock file và review checksum changes.
-- Dùng registry/mirror được tổ chức phê duyệt.
-- Giới hạn ai có thể publish provider nội bộ.
-- Bảo vệ credential truy cập private registry.
-- Không dùng development overrides trong production CI.
-- Pin Terraform CLI và runner image.
-- Scan/verify artifact theo quy trình tổ chức.
-- Ghi lại provider source, version và runner identity trong build evidence.
+- Use explicit source addresses in `required_providers`.
+- Keep lock files and review checksum diffs.
+- Use organization-approved registries/mirrors.
+- Restrict who can publish internal providers.
+- Protect credentials accessing private registries.
+- Never use development overrides in production CI.
+- Pin Terraform CLI and runner images.
+- Scan/verify artifacts per organizational policy.
+- Record provider sources, versions, and runner identities in build evidence.
 
-Checksum giúp phát hiện package không khớp lock file; nó không thay thế việc xác định nguồn provider ban đầu có đáng tin hay không. Khi tạo lock file lần đầu, review nguồn và checksum trong môi trường tin cậy.
+Checksums detect packages that do not match the lock file; they do not substitute for verifying that the original provider source is trustworthy. When creating a lock file initially, review sources and checksums in a trusted environment.
 
-## 22. Xử lý cache miss và checksum mismatch
+## 22. Handling cache misses and checksum mismatches
 
-### Cache miss
+### Cache misses
 
-Cache miss thường không phải lỗi correctness. Terraform tải provider từ mirror/registry theo cấu hình. Kiểm tra:
+Cache misses are generally not correctness errors. Terraform fetches providers from the configured mirror/registry. Check:
 
-- Cache key có khớp platform và lock file không?
-- Cache path có đúng CLI config không?
-- Thư mục có tồn tại và runner có quyền ghi không?
-- Registry/mirror có truy cập được không?
-- Cache có được save sau lần init thành công trước đó không?
+- Does the cache key match the platform and lock file?
+- Does the cache path match the CLI config?
+- Does the directory exist and is it writable by the runner?
+- Is the registry/mirror reachable?
+- Was the cache saved after a prior successful init?
 
-Nếu cache miss liên tục nhưng init thành công, pipeline vẫn đúng về mặt dependency; cần tối ưu key/path để cải thiện hiệu năng.
+If cache misses persist while init succeeds, dependency correctness is intact; tune keys/paths to improve performance.
 
-### Checksum mismatch
+### Checksum mismatches
 
-Checksum mismatch là vấn đề integrity, không phải chỉ là cache miss. Không bỏ qua xác minh hoặc xóa lock file để làm pipeline xanh một cách tự động.
+A checksum mismatch is an integrity failure, not merely a cache miss. Never bypass verification or delete the lock file just to turn a pipeline green.
 
-Điều tra:
+Investigate:
 
-1. Provider source và version có đúng không?
-2. Package có đến từ registry/mirror được phê duyệt không?
-3. Mirror có bị cập nhật hoặc đồng bộ sai không?
-4. Cache package có bị hỏng hoặc bị thay thế không?
-5. Lock file có thay đổi ngoài quy trình review không?
-6. Runner có platform khác chưa được ghi checksum không?
+1. Are the provider source and version correct?
+2. Did the package come from an approved registry/mirror?
+3. Was the mirror updated or synced improperly?
+4. Was the cached package corrupted or tampered with?
+5. Was the lock file modified outside the review process?
+6. Is the runner using a different platform lacking recorded checksums?
 
-Sau khi xác định nguyên nhân, cập nhật checksum qua workflow tin cậy và review thay đổi. Nếu nghi ngờ package bị xâm nhập, dừng deploy và xử lý theo incident process.
+Once the root cause is confirmed, update checksums through a trusted workflow and review the diff. If package tampering is suspected, halt deployments and follow incident response procedures.
 
-## 23. Những lỗi cấu hình thường gặp
+## 23. Common configuration mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Cache không được sử dụng | CLI config không được load hoặc path sai. | Kiểm tra `TF_CLI_CONFIG_FILE`, `plugin_cache_dir` và directory. |
-| Terraform init vẫn tải provider | Cache miss, platform khác hoặc provider version khác. | Kiểm tra cache key, lock file và OS/architecture. |
-| Hai job lỗi khi cùng ghi cache | Shared cache không xử lý concurrent writes. | Tách cache theo job hoặc serialize writers. |
-| CI tự đổi provider version | Chạy `init -upgrade` hoặc lock file không được commit. | Dùng lock file và `-lockfile=readonly` trong deploy CI. |
-| Local chạy được, CI không chạy | Lock file thiếu checksum cho platform CI. | Bổ sung platform checksums bằng `terraform providers lock`. |
-| Module thay đổi dù root HCL không đổi | Module source dùng branch/tag mutable hoặc version không pin. | Pin registry version hoặc Git commit SHA. |
-| Private module checkout thất bại | Credential scope/host/credential helper sai. | Dùng read-only token và cấu hình Git credential an toàn. |
-| Mirror không tìm thấy provider | Layout, include/exclude hoặc package sync sai. | Kiểm tra provider address và mirror protocol/layout. |
-| Provider package bị từ chối | Checksum không khớp lock file. | Điều tra source/cache/mirror; không tắt checksum validation. |
-| Cache dùng sai binary | Cache key không phân biệt OS/architecture. | Đưa platform vào key và tách cache. |
-| Pipeline phục hồi `.terraform` sai workspace | Cache quá rộng và chứa workspace/backend metadata. | Cache plugin directory riêng; không restore `.terraform` tùy tiện. |
-| Production plan khác staging | Terraform/provider/module versions hoặc variables khác nhau. | Chuẩn hóa dependency lock/pins và ghi rõ environment inputs. |
+| Cache is not used | CLI config not loaded or wrong path. | Check `TF_CLI_CONFIG_FILE`, `plugin_cache_dir`, and directory existence. |
+| Terraform init still downloads providers | Cache miss, platform mismatch, or different provider version. | Inspect cache key, lock file, and OS/architecture. |
+| Two jobs fail writing cache concurrently | Shared cache lacks concurrent write safety. | Isolate caches per job or serialize writers. |
+| CI silently changes provider versions | Running `init -upgrade` or lock file not committed. | Commit lock file and use `-lockfile=readonly` in deploy CI. |
+| Works locally, fails in CI | Lock file lacks checksums for CI platform. | Add platform checksums via `terraform providers lock`. |
+| Module changes despite unchanged root HCL | Module source uses mutable branch/tag or unpinned version. | Pin registry version or Git commit SHA. |
+| Private module checkout fails | Wrong credential scope, host, or credential helper. | Use read-only token and secure Git credential config. |
+| Mirror cannot find provider | Wrong layout, include/exclude rules, or package sync. | Verify provider address and mirror protocol/layout. |
+| Provider package rejected | Checksum mismatches lock file. | Investigate source/cache/mirror; never disable checksum checks. |
+| Cache loads wrong binary | Cache key omits OS/architecture. | Include platform in key and segregate caches. |
+| Pipeline restores wrong workspace `.terraform` | Overbroad cache capturing workspace/backend metadata. | Cache only the plugin directory; do not blindly restore `.terraform`. |
+| Production plan differs from staging | Divergent Terraform/provider/module versions or variables. | Standardize dependency locks/pins and document environment inputs. |
 
-## 24. Quy trình chuẩn hóa dependency cho một root module
+## 24. Workflow for standardizing root module dependencies
 
-1. **Khai báo Terraform version:** đặt `required_version` và pin CLI version trong CI.
-2. **Khai báo provider source:** dùng source address đầy đủ và version constraints phù hợp.
-3. **Tạo lock file:** chạy init trong môi trường tin cậy và commit `.terraform.lock.hcl`.
-4. **Bổ sung platform hashes:** thêm checksums cho OS/architecture mà team/CI hỗ trợ.
-5. **Pin module sources:** registry version, Git commit SHA hoặc local path được quản lý.
-6. **Cấu hình registry/mirror:** xác định nguồn được phép và credentials.
-7. **Cấu hình plugin cache:** chọn path riêng, tạo directory và thiết kế cache key.
-8. **Kiểm soát concurrency:** không để nhiều writer dùng chung cache không an toàn.
-9. **Chạy CI readonly:** `terraform init -input=false -lockfile=readonly`.
-10. **Review dependency diff:** thay đổi provider/module phải qua workflow upgrade riêng.
-11. **Lưu build evidence:** Terraform version, platform, provider selections và source references.
-12. **Rà soát định kỳ:** cache retention, mirror contents, token permissions và security advisories.
+1. **Declare Terraform version:** set `required_version` and pin CLI version in CI.
+2. **Declare provider sources:** use full source addresses and sensible version constraints.
+3. **Generate lock file:** run init in a trusted environment and commit `.terraform.lock.hcl`.
+4. **Add platform hashes:** include checksums for all OS/architectures used by the team and CI.
+5. **Pin module sources:** registry versions, Git commit SHAs, or governed local paths.
+6. **Configure registry/mirror:** specify permitted sources and credentials.
+7. **Configure plugin cache:** pick a dedicated path, create the directory, and design cache keys.
+8. **Control concurrency:** avoid unsafe concurrent writers to shared caches.
+9. **Run CI readonly:** `terraform init -input=false -lockfile=readonly`.
+10. **Review dependency diffs:** route provider/module changes through a dedicated upgrade workflow.
+11. **Store build evidence:** Terraform version, platform, provider selections, and source references.
+12. **Audit periodically:** cache retention, mirror contents, token permissions, and security advisories.
 
-## 25. Checklist review
+## 25. Review checklist
 
 **Provider dependencies**
 
-- Provider source address có được khai báo rõ không?
-- Version constraints có giới hạn hợp lý không?
-- `.terraform.lock.hcl` có được commit không?
-- Lock file có checksums cho các platform cần hỗ trợ không?
-- CI có chạy `-lockfile=readonly` không?
-- `-upgrade` có chỉ chạy trong workflow riêng không?
+- Are provider source addresses explicitly declared?
+- Are version constraints sensibly bounded?
+- Is `.terraform.lock.hcl` committed?
+- Does the lock file include checksums for all target platforms?
+- Does CI run `-lockfile=readonly`?
+- Is `-upgrade` restricted to a dedicated workflow?
 
 **Module dependencies**
 
-- Registry modules có version cụ thể không?
-- Git modules có pin commit SHA hoặc ref bất biến không?
-- Có kiểm tra dependency graph của module con không?
-- Private source credentials có scope đọc và không lộ trong log không?
+- Do registry modules specify exact versions?
+- Do Git modules pin commit SHAs or immutable refs?
+- Has the transitive module dependency graph been reviewed?
+- Are private source credentials read-scoped and kept out of logs?
 
 **Plugin cache**
 
-- CLI config có load đúng không?
-- Cache directory có tồn tại và khác `.terraform/providers` không?
-- Cache key có OS, architecture và lock file hash không?
-- Có tránh concurrent writes không an toàn không?
-- Cache có chứa secret/state hoặc artifact không tin cậy không?
-- Cache miss có thể fallback về mirror/registry không?
+- Is the CLI config loaded properly?
+- Does the cache directory exist and stay separate from `.terraform/providers`?
+- Does the cache key include OS, architecture, and lock file hash?
+- Are unsafe concurrent writes avoided?
+- Is the cache free of secrets, state, and untrusted artifacts?
+- Can cache misses fall back cleanly to the mirror/registry?
 
-**Supply chain và reproducibility**
+**Supply chain and reproducibility**
 
-- Terraform CLI và runner image có được pin không?
-- Provider mirror/registry có owner và audit không?
-- Checksum mismatch có làm pipeline dừng để điều tra không?
-- Có review provider/module upgrades và breaking changes không?
-- Có lưu dependency versions và build evidence cho từng run không?
+- Are Terraform CLI and runner images pinned?
+- Do provider mirrors/registries have clear owners and auditing?
+- Do checksum mismatches halt pipelines for investigation?
+- Are provider/module upgrades and breaking changes reviewed?
+- Are dependency versions and build evidence saved per run?
 
-## Kết luận
+## Conclusion
 
-Plugin cache giúp Terraform CI giảm thời gian tải provider packages, nhưng cache chỉ là tối ưu có thể tái tạo và xóa bỏ. Tính ổn định của build đến từ provider source/version constraints, `.terraform.lock.hcl` được commit và xác minh, module sources được pin riêng, Terraform CLI/runner được kiểm soát và registry/mirror có nguồn gốc rõ ràng. Trong pipeline deploy thường lệ, dùng `terraform init -lockfile=readonly`; thực hiện nâng cấp dependency qua workflow riêng có test và review. Thiết kế cache key theo platform và lock file, tránh ghi đồng thời vào cache dùng chung và không lưu secrets. Khi các lớp này được quản lý nhất quán, CI có thể khởi tạo nhanh hơn mà vẫn giữ dependency set có thể kiểm tra và tái lập.
+A plugin cache cuts provider download time in Terraform CI, yet caching remains a disposable, regenerable optimization. Build stability comes from explicit provider sources/version constraints, a committed and verified `.terraform.lock.hcl`, individually pinned module sources, controlled Terraform CLI/runners, and trusted registries/mirrors. Run `terraform init -lockfile=readonly` in routine deploy pipelines, and handle dependency upgrades in separate tested and reviewed workflows. Key caches by platform and lock file, prevent concurrent writes to shared caches, and keep secrets out of caches. Managing these layers consistently makes CI initialization faster while keeping dependency sets auditable and reproducible.

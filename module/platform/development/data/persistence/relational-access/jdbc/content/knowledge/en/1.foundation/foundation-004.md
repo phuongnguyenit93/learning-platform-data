@@ -1,66 +1,66 @@
-# Phân biệt JDBC thuần, Spring JDBC, MyBatis và ORM
+# Comparing Plain JDBC, Spring JDBC, MyBatis, and ORM
 
-**JDBC** (*Java Database Connectivity*) là API chuẩn trong Java để làm việc với cơ sở dữ liệu quan hệ: mở kết nối, gửi SQL, truyền tham số, xử lý kết quả và quản lý giao dịch. Khi xây dựng một ứng dụng Java, ta có thể dùng trực tiếp JDBC hoặc đặt thêm một thư viện lên trên để giảm mã lặp và tổ chức truy cập dữ liệu.
+**JDBC** (*Java Database Connectivity*) is Java's standard API for working with relational databases: opening connections, sending SQL, passing parameters, processing results, and managing transactions. When building a Java application, you can use JDBC directly or layer a library on top of it to reduce boilerplate and structure data access.
 
-Trong chương **Nền tảng**, bài này so sánh bốn lựa chọn thường gặp: **JDBC thuần**, **Spring JDBC**, **MyBatis** và **ORM** (minh họa bằng **JPA/Hibernate**). Mục đích là hiểu mỗi công cụ làm thay phần nào, phần nào lập trình viên vẫn phải chịu trách nhiệm, và chọn công cụ dựa trên mô hình dữ liệu cùng kiểu truy vấn của ứng dụng.
+In the **Foundation** chapter, this lesson compares four common options: **Plain JDBC**, **Spring JDBC**, **MyBatis**, and **ORM** (illustrated using **JPA/Hibernate**). The goal is to understand what each tool handles for you, what the developer remains responsible for, and how to choose an approach based on the application's data model and query patterns.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mối quan hệ giữa JDBC, framework truy cập dữ liệu và driver JDBC.
-- So sánh quyền kiểm soát SQL, cách ánh xạ hàng dữ liệu thành đối tượng Java và cách quản lý transaction.
-- Đọc một truy vấn giống nhau khi viết bằng bốn phương án.
-- Phân biệt JPA với Hibernate, Spring JDBC với Spring Data JDBC, và MyBatis với ORM.
-- Chọn cách triển khai cho CRUD, truy vấn báo cáo, quan hệ phức tạp và hệ thống yêu cầu hiệu năng.
+- Explain the relationship between JDBC, data access frameworks, and the JDBC driver.
+- Compare SQL control, how data rows map to Java objects, and how transactions are managed.
+- Read the same query written with all four approaches.
+- Distinguish JPA from Hibernate, Spring JDBC from Spring Data JDBC, and MyBatis from ORM.
+- Choose an implementation approach for CRUD, reporting queries, complex relationships, and performance-sensitive systems.
 
-## 1. JDBC là tầng nền, không chỉ là một cách viết DAO
+## 1. JDBC Is the Underlying Layer, Not Just One Way to Write a DAO
 
-Ở ứng dụng Java dùng cơ sở dữ liệu quan hệ thông thường, các thư viện khác nhau có thể cùng sử dụng JDBC driver để giao tiếp với database:
+In typical Java applications using a relational database, different libraries can all go through the JDBC driver to communicate with the database:
 
 ```text
-                         ỨNG DỤNG JAVA
+                        JAVA APPLICATION
                                |
           +--------------------+--------------------+
           |                    |                    |
-       JDBC thuần         Spring JDBC        MyBatis hoặc ORM
+      Plain JDBC          Spring JDBC       MyBatis or ORM
           |                    |                    |
           +--------------------+--------------------+
                                |
-                          JDBC API
+                           JDBC API
                                |
-                         JDBC driver
+                          JDBC driver
                                |
-                    Database quan hệ
+                     Relational database
 ```
 
-Sơ đồ mô tả cách triển khai phổ biến; nó không khẳng định mọi hệ thống ORM đều chỉ có một kiểu giao tiếp nội bộ. Các thành phần đảm nhận trách nhiệm khác nhau:
+This diagram illustrates a common deployment model; it does not imply every ORM system has only a single internal communication path. The components hold distinct responsibilities:
 
-- **JDBC API** định nghĩa các kiểu như `Connection`, `PreparedStatement`, `ResultSet` và `SQLException`.
-- **Driver JDBC** triển khai giao thức và quy tắc của database cụ thể, ví dụ PostgreSQL hoặc MySQL.
-- **Spring JDBC** cung cấp template để thực thi JDBC và đóng tài nguyên theo mẫu nhất quán.
-- **MyBatis** gắn SQL do lập trình viên viết với phương thức mapper và đối tượng Java.
-- **ORM** ánh xạ mô hình đối tượng và quan hệ giữa các đối tượng sang dữ liệu quan hệ; trong Java, JPA/Hibernate là tổ hợp rất phổ biến.
+- **JDBC API** defines types such as `Connection`, `PreparedStatement`, `ResultSet`, and `SQLException`.
+- **JDBC driver** implements the protocol and rules of a specific database, such as PostgreSQL or MySQL.
+- **Spring JDBC** provides templates to execute JDBC calls and close resources consistently.
+- **MyBatis** binds developer-written SQL to mapper methods and Java objects.
+- **ORM** maps an object model and relationships between objects to relational data; in Java, JPA/Hibernate is a very common combination.
 
-Vì đều có thể chạy qua JDBC driver, việc đổi từ JDBC thuần sang ORM **không loại bỏ** nhu cầu hiểu SQL, index, transaction, khóa và kế hoạch thực thi truy vấn. Nó thay đổi nơi viết SQL và ai quản lý trạng thái đối tượng.
+Because all of them can run over a JDBC driver, switching from plain JDBC to an ORM **does not remove** the need to understand SQL, indexes, transactions, locks, and query execution plans. It changes where SQL is written and who manages object state.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick Comparison Table
 
-| Tiêu chí | JDBC thuần | Spring JDBC | MyBatis | ORM (JPA/Hibernate) |
+| Criterion | Plain JDBC | Spring JDBC | MyBatis | ORM (JPA/Hibernate) |
 |---|---|---|---|---|
-| Ai viết SQL thường ngày? | Lập trình viên | Lập trình viên | Lập trình viên, qua mapper | Framework tạo SQL cho phần lớn CRUD; có JPQL/native SQL khi cần |
-| Ai ánh xạ `ResultSet`? | Lập trình viên | `RowMapper` hoặc callback do lập trình viên cung cấp | MyBatis dùng result mapping | ORM dùng metadata entity |
-| Quản lý `Connection` và statement | Tự quản lý hoặc dùng helper | Template quản lý trong phạm vi thao tác | `SqlSession` hoặc tích hợp Spring quản lý | `EntityManager` và transaction manager quản lý |
-| Có theo dõi thay đổi của entity? | Không | Không | Không theo mô hình persistence context của JPA | Có, với managed entity và dirty checking |
-| Quan hệ giữa các bảng | Tự viết JOIN, tự ghép dữ liệu | Tự viết JOIN, tự ghép dữ liệu | Result map, nested mapping, nested select | Annotation quan hệ, fetch plan và truy vấn |
-| Điều khiển SQL phức tạp | Rất trực tiếp | Rất trực tiếp | Rất trực tiếp, có dynamic SQL | Làm được nhưng cần hiểu JPQL/native query, fetch và SQL được sinh |
-| Độ phức tạp khởi đầu | Ít phụ thuộc, nhiều mã thủ công | Thường ngắn gọn trong ứng dụng Spring | Cần cấu hình mapper và mapping | Cần mô hình entity, lifecycle và persistence context |
-| Rủi ro hay gặp | Rò rỉ tài nguyên, lặp mã, SQL injection | Mapping hoặc truy vấn sai, quản lý transaction chưa đúng | Mapper sai, SQL động không an toàn, N+1 do nested select | N+1, fetch dư, flush ngoài dự kiến, cập nhật sai vòng đời entity |
-| Nhu cầu phù hợp | Ứng dụng nhỏ, thư viện nền tảng, thao tác đặc thù | SQL minh bạch, CRUD và báo cáo, ứng dụng Spring | Nhiều truy vấn SQL chủ động tối ưu | Mô hình nghiệp vụ giàu quan hệ và vòng đời entity |
+| Who writes everyday SQL? | Developer | Developer | Developer, via mappers | Framework generates SQL for most CRUD; JPQL/native SQL when needed |
+| Who maps `ResultSet`? | Developer | `RowMapper` or callback supplied by developer | MyBatis via result mapping | ORM via entity metadata |
+| Managing `Connection` and statements | Managed manually or via helpers | Template manages within operation scope | `SqlSession` or Spring integration manages | `EntityManager` and transaction manager manage |
+| Tracks entity changes? | No | No | Not under JPA's persistence context model | Yes, for managed entities with dirty checking |
+| Relationships across tables | Manual JOINs and manual assembly | Manual JOINs and manual assembly | Result maps, nested mapping, nested select | Relationship annotations, fetch plans, and queries |
+| Complex SQL control | Very direct | Very direct | Very direct, with dynamic SQL | Possible, but requires understanding JPQL/native queries, fetching, and generated SQL |
+| Initial complexity | Few dependencies, lots of manual code | Usually concise in Spring apps | Requires configuring mappers and mappings | Requires entity models, lifecycle, and persistence context understanding |
+| Common pitfalls | Resource leaks, boilerplate, SQL injection | Wrong mapping or query, misconfigured transactions | Wrong mapper, unsafe dynamic SQL, N+1 from nested selects | N+1, over-fetching, unexpected flushes, entity lifecycle update bugs |
+| Best fit | Small apps, foundational libraries, specialized operations | Transparent SQL, CRUD and reporting, Spring apps | Many SQL queries actively tuned | Domain models rich in relationships and entity lifecycles |
 
-Bảng là định hướng, không phải xếp hạng hiệu năng. **Không có công cụ nào mặc nhiên nhanh nhất cho mọi truy vấn**: SQL thực sự gửi đi, index, kích thước kết quả, số lượt round-trip, cấu hình kết nối và cách sử dụng framework thường ảnh hưởng nhiều hơn tên thư viện.
+This table is a guide, not a performance ranking. **No tool is inherently fastest for every query**: the actual SQL sent, indexes, result size, round-trip count, connection settings, and how the framework is used usually matter far more than the library name.
 
-## 3. Cùng một yêu cầu, bốn cách đọc dữ liệu
+## 3. Same Requirement, Four Ways to Read Data
 
-Giả sử ứng dụng quản lý sản phẩm có bảng sau. Cú pháp tạo bảng là ví dụ SQL thường gặp; kiểu cột và cách tạo khóa cần điều chỉnh theo hệ quản trị:
+Suppose a product management application has the following table. The table creation syntax is illustrative SQL; column types and key generation should be adapted to your DBMS:
 
 ```sql
 CREATE TABLE products (
@@ -71,9 +71,9 @@ CREATE TABLE products (
 );
 ```
 
-Yêu cầu: **tìm sản phẩm theo ID**, trả về tên, giá tiền và phiên bản bản ghi. `price` dùng `BigDecimal` để giữ giá trị thập phân đúng với kiểu `DECIMAL`. Chọn `DataSource` thay vì hard-code URL/password trong DAO; ứng dụng thực tế thường cấp `DataSource` qua cấu hình và connection pool.
+Requirement: **find a product by ID**, returning its name, price, and record version. `price` uses `BigDecimal` to preserve decimal precision matching `DECIMAL`. Use `DataSource` instead of hardcoding URLs/passwords in the DAO; production applications normally supply `DataSource` via configuration and a connection pool.
 
-### 3.1. JDBC thuần: kiểm soát trực tiếp toàn bộ vòng đời
+### 3.1. Plain JDBC: Direct Control Over the Entire Lifecycle
 
 ```java
 import java.math.BigDecimal;
@@ -117,15 +117,15 @@ public final class PlainJdbcProductDao {
 }
 ```
 
-**Điểm nhận diện của JDBC thuần:** mã tự lấy và đóng `Connection`, tự tạo `PreparedStatement`, bind tham số, gọi `executeQuery()`, duyệt `ResultSet` và chuyển cột SQL thành trường Java.
+**Distinguishing traits of plain JDBC:** the code explicitly acquires and closes `Connection`, creates `PreparedStatement`, binds parameters, calls `executeQuery()`, iterates `ResultSet`, and converts SQL columns to Java fields.
 
-Ưu điểm là ít tầng trừu tượng và dễ xác định câu SQL được chạy. Chi phí là mỗi DAO phải lặp lại quy trình đóng tài nguyên, ánh xạ lỗi, xử lý `NULL` và transaction. Nếu một thao tác nghiệp vụ gồm nhiều lệnh SQL, cần **truyền cùng `Connection`** cho các lệnh trong cùng transaction; việc mỗi hàm DAO tự lấy kết nối mới có thể làm vỡ ranh giới giao dịch.
+Its advantage is minimal abstraction and clear visibility into the SQL being executed. The cost is that every DAO repeats resource closing, error handling, `NULL` handling, and transaction wiring. When a business operation spans multiple SQL statements, you must **pass the same `Connection`** to all statements within the transaction; having each DAO method grab a new connection can break transaction boundaries.
 
-`PreparedStatement` dùng dấu `?` cho **giá trị** đầu vào, giúp tránh ghép trực tiếp input vào SQL. Dấu `?` không thay được tên bảng hoặc tên cột; các identifier động phải đi qua allowlist.
+`PreparedStatement` uses `?` for input **values**, preventing direct concatenation of user input into SQL. The `?` placeholder cannot replace table or column names; dynamic identifiers must go through an allowlist.
 
-### 3.2. Spring JDBC: vẫn viết SQL, bớt mã quản lý JDBC
+### 3.2. Spring JDBC: Still Writing SQL, Less JDBC Boilerplate
 
-Spring JDBC có `JdbcTemplate` và `NamedParameterJdbcTemplate`. Template thực thi SQL, phối hợp với cơ chế lấy kết nối của Spring, quản lý statement/result set và chuyển các lỗi JDBC thường gặp sang họ `DataAccessException`.
+Spring JDBC provides `JdbcTemplate` and `NamedParameterJdbcTemplate`. The template executes SQL, integrates with Spring's connection acquisition mechanism, manages statements/result sets, and translates common JDBC errors into the `DataAccessException` hierarchy.
 
 ```java
 import java.util.List;
@@ -159,17 +159,17 @@ public final class SpringJdbcProductDao {
 }
 ```
 
-`Product` ở đây là `record` được khai báo trong ví dụ JDBC thuần. Phương thức này trả `Optional.empty()` khi không tìm thấy hàng. Nếu dùng `queryForObject()` để tìm một bản ghi, cần biết rằng API có thể ném ngoại lệ nếu kết quả rỗng hoặc không đúng số hàng dự kiến.
+Here `Product` is the `record` declared in the plain JDBC example. This method returns `Optional.empty()` when no row is found. If you use `queryForObject()` to fetch a single record, note that the API throws an exception if the result is empty or does not match the expected single row.
 
-**Điểm nhận diện của Spring JDBC:** SQL vẫn do người viết; kết quả vẫn được ánh xạ chủ động qua `RowMapper`; template loại bỏ phần lặp quanh tài nguyên JDBC. Trong ứng dụng Spring, `@Transactional` kết hợp với transaction manager cấu hình đúng cho `DataSource` giúp nhiều lời gọi template tham gia một giao dịch.
+**Distinguishing traits of Spring JDBC:** SQL is still authored by the developer; results are still explicitly mapped via a `RowMapper`; the template eliminates repetitive JDBC resource boilerplate. In a Spring application, `@Transactional` combined with a properly configured transaction manager for the `DataSource` allows multiple template calls to participate in one transaction.
 
-**Spring JDBC khác Spring Data JDBC.** Spring JDBC là tập API thao tác JDBC với template/callback. Spring Data JDBC là một dự án khác, cung cấp repository và ánh xạ aggregate theo cách riêng; không nên xem hai tên này là cùng một thư viện.
+**Spring JDBC is not Spring Data JDBC.** Spring JDBC is the API set for JDBC operations using templates/callbacks. Spring Data JDBC is a separate project providing repositories and aggregate mapping in its own way; do not treat the two names as the same library.
 
-### 3.3. MyBatis: SQL là trung tâm, mapper nối SQL với Java
+### 3.3. MyBatis: SQL-Centric, Mapper Links SQL to Java
 
-MyBatis cho phép gắn truy vấn vào một interface bằng annotation hoặc XML mapper. Framework bind tham số, chạy SQL và ánh xạ kết quả. Với nhiều hệ thống có câu SQL phức tạp hoặc cần kiểm soát truy vấn từ đầu, cách tổ chức này giúp SQL nằm gần phương thức nghiệp vụ mà không cần tự duyệt `ResultSet`.
+MyBatis lets you attach queries to an interface using annotations or XML mappers. The framework binds parameters, runs the SQL, and maps the results. For many systems with complex SQL or a need to control queries upfront, this keeps SQL close to business methods without manually iterating `ResultSet`.
 
-Giả sử `ProductRow` là JavaBean có constructor không tham số, các thuộc tính `id`, `name`, `price`, `version` và đầy đủ getter/setter:
+Suppose `ProductRow` is a JavaBean with a no-arg constructor, properties `id`, `name`, `price`, `version`, and complete getters/setters:
 
 ```java
 import java.math.BigDecimal;
@@ -178,7 +178,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
-@Mapper  // Khi dùng tích hợp MyBatis-Spring
+@Mapper  // When using MyBatis-Spring integration
 public interface ProductMapper {
     @Select("""
             SELECT id, name, price, version
@@ -199,23 +199,23 @@ public interface ProductMapper {
 }
 ```
 
-**Điểm nhận diện của MyBatis:** SQL nằm rõ trong `@Select`/`@Update` hoặc file XML; tên `#{id}` được MyBatis bind thành tham số của `PreparedStatement`. Với cấu trúc phức tạp, có thể khai báo `resultMap` để ánh xạ tên cột, đối tượng lồng nhau và các quan hệ một-nhiều; mapper XML còn hỗ trợ các thẻ điều kiện, vòng lặp và SQL động.
+**Distinguishing traits of MyBatis:** SQL is clearly visible in `@Select`/`@Update` or XML files; `#{id}` is bound by MyBatis as a `PreparedStatement` parameter. For complex structures, you can declare a `resultMap` to map column names, nested objects, and one-to-many relationships; XML mappers also support conditional tags, loops, and dynamic SQL.
 
-MyBatis **không phải ORM theo mô hình persistence context của JPA**: lấy một POJO về, sửa trường của nó rồi kết thúc phương thức **không tự động** có nghĩa là database được cập nhật. Phải thực thi `UPDATE` rõ ràng (hoặc gọi mapper cập nhật). Các quan hệ có thể được ánh xạ bằng result map hoặc nhiều câu truy vấn, nhưng không có cùng cơ chế dirty checking/unit of work như JPA.
+MyBatis **is not an ORM under JPA's persistence context model**: fetching a POJO, mutating its fields, and ending the method **does not automatically** update the database. You must execute an explicit `UPDATE` (or call an update mapper). Relationships can be mapped via result maps or multiple queries, without JPA's dirty checking/unit-of-work mechanism.
 
-MyBatis độc lập quản lý `SqlSession` và transaction theo cách riêng. Khi tích hợp Spring, thường dùng `SqlSessionTemplate`/MyBatis-Spring để tham gia transaction Spring; tránh tự mở và commit các session ngoài cơ chế đó nếu muốn một giao dịch thống nhất.
+MyBatis manages `SqlSession` and transactions independently by default. When integrating with Spring, `SqlSessionTemplate`/MyBatis-Spring is normally used to join Spring transactions; avoid opening and committing separate sessions outside that mechanism if you want a unified transaction.
 
-**Cẩn thận với SQL động:** `#{value}` là parameter binding; cú pháp `${value}` chèn văn bản trực tiếp vào SQL và có thể gây SQL injection nếu giá trị đến từ người dùng. Với tên cột hay hướng sắp xếp, phải chọn từ danh sách được phép.
+**Be careful with dynamic SQL:** `#{value}` performs parameter binding; `${value}` interpolates text directly into SQL and can cause SQL injection if the value comes from a user. For column names or sort directions, choose from an allowlist.
 
-### 3.4. ORM: làm việc qua entity và persistence context
+### 3.4. ORM: Working Through Entities and a Persistence Context
 
-ORM (*Object-Relational Mapping*) ánh xạ lớp/đối tượng Java với bảng/hàng, đồng thời có thể quản lý trạng thái entity và quan hệ của chúng. Trong hệ Java:
+ORM (*Object-Relational Mapping*) maps Java classes/objects to tables/rows and can manage entity state and relationships. In Java:
 
-- **JPA** (*Jakarta Persistence*) là đặc tả API và mô hình ánh xạ.
-- **Hibernate ORM** là một triển khai JPA phổ biến, đồng thời có API mở rộng riêng.
-- **Spring Data JPA** hỗ trợ lớp repository dựa trên JPA; nó không đồng nghĩa với bản thân JPA hay Hibernate.
+- **JPA** (*Jakarta Persistence*) is the API and mapping specification.
+- **Hibernate ORM** is a popular JPA implementation that also provides its own extension APIs.
+- **Spring Data JPA** provides a repository layer built on JPA; it is not synonymous with JPA itself or Hibernate.
 
-Ví dụ entity tương ứng với bảng `products`:
+Example entity corresponding to the `products` table:
 
 ```java
 import java.math.BigDecimal;
@@ -240,7 +240,7 @@ public class ProductEntity {
     @Version
     private long version;
 
-    protected ProductEntity() {} // JPA cần constructor không tham số
+    protected ProductEntity() {} // JPA requires a no-arg constructor
 
     public BigDecimal getPrice() {
         return price;
@@ -252,9 +252,9 @@ public class ProductEntity {
 }
 ```
 
-Đoạn trên dùng **ID được ứng dụng gán trước** để khớp DDL minh họa. Nếu database tự sinh khóa, có thể dùng `@GeneratedValue` theo chiến lược phù hợp và thay đổi DDL tương ứng.
+The snippet above uses **application-assigned IDs** to match the illustrative DDL. If the database generates keys automatically, you can use `@GeneratedValue` with an appropriate strategy and update the DDL accordingly.
 
-Trong một service Spring đã cấu hình JPA và transaction manager:
+In a Spring service configured with JPA and a transaction manager:
 
 ```java
 import java.math.BigDecimal;
@@ -275,35 +275,35 @@ public class ProductPriceService {
             throw new IllegalArgumentException("Không tìm thấy sản phẩm");
         }
         entity.setPrice(newPrice);
-        // Entity đang được quản lý; ORM sẽ đồng bộ thay đổi khi flush.
+        // The entity is managed; the ORM will synchronize changes on flush.
     }
 }
 ```
 
-**Điểm nhận diện của ORM:** `EntityManager.find()` tải entity vào *persistence context*. Khi entity ở trạng thái **managed**, thay đổi trường có thể được ORM phát hiện bằng *dirty checking* và chuyển thành SQL `UPDATE` lúc *flush*, thường trước khi transaction hoàn tất. Không phải mọi lời gọi setter đều sinh SQL ngay lập tức. Với đối tượng **detached** hoặc ngoài transaction phù hợp, cơ chế và thời điểm ghi sẽ khác.
+**Distinguishing traits of ORM:** `EntityManager.find()` loads the entity into the *persistence context*. While an entity is **managed**, field changes can be detected by the ORM via *dirty checking* and translated into SQL `UPDATE` during *flush*, typically before the transaction completes. Not every setter call emits SQL immediately. For **detached** objects or outside a valid transaction, the write mechanism and timing differ.
 
-Annotation `@Version` giúp JPA thực hiện *optimistic locking*: khi hai transaction cùng sửa một phiên bản entity, việc ghi sau có thể bị từ chối bằng ngoại lệ xung đột. Thao tác này cần transaction và xử lý ngoại lệ phù hợp ở lớp service. JPA cũng hỗ trợ JPQL, Criteria API và native SQL cho những truy vấn không thuận tiện khi chỉ điều hướng entity.
+The `@Version` annotation enables JPA *optimistic locking*: when two transactions modify the same entity version, the later write can be rejected with a conflict exception. This requires a transaction and proper exception handling at the service layer. JPA also supports JPQL, the Criteria API, and native SQL for queries that are awkward to express solely by navigating entities.
 
-## 4. Cơ chế transaction và quản lý tài nguyên
+## 4. Transaction Mechanisms and Resource Management
 
-Sự khác nhau lớn nằm ở ai chịu trách nhiệm tạo ranh giới giao dịch. **Một transaction thuộc database connection/session thích hợp, không thuộc riêng một phương thức DAO.**
+A major difference lies in who creates the transaction boundary. **A transaction belongs to the relevant database connection/session, not to an individual DAO method.**
 
-| Công cụ | Cách quản lý thường gặp | Điều phải kiểm tra |
+| Tool | Common Management Approach | What Must Be Checked |
 |---|---|---|
-| JDBC thuần | `setAutoCommit(false)`, `commit()`, `rollback()` trên cùng `Connection` | Tất cả các lệnh thuộc nghiệp vụ dùng đúng một connection |
-| Spring JDBC | `@Transactional` với transaction manager phù hợp | Các template dùng cùng nguồn kết nối được manager quản lý |
-| MyBatis | `SqlSession`/commit; hoặc MyBatis-Spring với `@Transactional` | Không mở session/commit riêng làm lệch ranh giới transaction |
-| JPA/Hibernate | `EntityTransaction`, JTA hoặc transaction manager của framework | Entity đang managed, thời điểm flush, lỗi optimistic locking |
+| Plain JDBC | `setAutoCommit(false)`, `commit()`, `rollback()` on the same `Connection` | All statements in the business operation use the exact same connection |
+| Spring JDBC | `@Transactional` with an appropriate transaction manager | Templates use the same data source managed by the transaction manager |
+| MyBatis | `SqlSession`/commit; or MyBatis-Spring with `@Transactional` | Do not open separate sessions/commits that break transaction boundaries |
+| JPA/Hibernate | `EntityTransaction`, JTA, or framework transaction manager | Entity is managed, flush timing, optimistic locking errors |
 
-Ví dụ thủ công với JDBC:
+Manual JDBC example:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     boolean originalAutoCommit = connection.getAutoCommit();
     connection.setAutoCommit(false);
     try {
-        // Gửi nhiều PreparedStatement trên cùng connection.
-        // Ví dụ: tạo order và các order_item của nó.
+        // Send multiple PreparedStatements on the same connection.
+        // Example: insert order and its order_item rows.
         connection.commit();
     } catch (SQLException failure) {
         try {
@@ -318,20 +318,20 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đây là khung minh họa ranh giới giao dịch: câu lệnh SQL và kiểm tra nghiệp vụ phải được bổ sung vào khối `try`. Trong ứng dụng thực tế, việc khôi phục trạng thái kết nối cũng cần theo chính sách của connection pool/transaction manager, và phải xử lý cả trường hợp connection không còn sử dụng được sau lỗi nghiêm trọng.
+This skeleton illustrates transaction boundaries: SQL statements and business checks must be added inside the `try` block. In real applications, restoring connection state must also follow the connection pool/transaction manager policy, and cases where the connection becomes unusable after a severe error must be handled.
 
-Với Spring, `@Transactional` thường chỉ có hiệu lực khi lời gọi đi qua cơ chế proxy/transaction interceptor được cấu hình. Một phương thức gọi nội bộ trực tiếp trong cùng đối tượng có thể không được proxy chặn; không nên mặc định annotation tự bảo đảm transaction trong mọi ngữ cảnh.
+With Spring, `@Transactional` usually takes effect only when calls pass through the configured proxy/transaction interceptor. A direct internal method call within the same object may bypass the proxy; do not assume the annotation guarantees a transaction in every context.
 
-Với ORM, cần phân biệt:
+With ORM, distinguish:
 
-- **Persistence context** giữ các managed entity và theo dõi trạng thái trong phạm vi nhất định.
-- **Flush** đồng bộ thay đổi thành SQL, nhưng không đồng nghĩa với transaction đã được commit.
-- **Commit** hoàn tất transaction nếu thành công; lỗi constraint hoặc xung đột version có thể xuất hiện khi flush/commit.
-- **Lazy loading** có thể đòi một persistence context/session còn hiệu lực để tải quan hệ chưa được fetch.
+- **Persistence context** holds managed entities and tracks state within a defined scope.
+- **Flush** synchronizes changes into SQL, which does not mean the transaction has been committed yet.
+- **Commit** finalizes the transaction if successful; constraint errors or version conflicts can surface at flush/commit time.
+- **Lazy loading** may require an active persistence context/session to load unfetched relationships.
 
-## 5. Cách CRUD thay đổi giữa bốn phương án
+## 5. How CRUD Changes Across the Four Approaches
 
-Xét nghiệp vụ “đổi giá sản phẩm nếu bản ghi vẫn ở phiên bản người dùng đã đọc”:
+Consider the operation "update product price if the record is still at the version the user read":
 
 ```sql
 UPDATE products
@@ -339,93 +339,92 @@ SET price = ?, version = version + 1
 WHERE id = ? AND version = ?
 ```
 
-- **JDBC thuần:** tự chuẩn bị SQL, bind ba tham số rồi đọc `executeUpdate()`; `0` dòng thường nghĩa là bản ghi không tồn tại hoặc phiên bản đã đổi.
-- **Spring JDBC:** chạy cùng SQL bằng `jdbcTemplate.update(...)` hoặc `namedParameterJdbcTemplate.update(...)`; vẫn cần xử lý số dòng ảnh hưởng.
-- **MyBatis:** đặt SQL trong mapper, bind bằng `#{...}`, cho phương thức trả `int` số dòng ảnh hưởng; ứng dụng chủ động xử lý xung đột.
-- **JPA/Hibernate:** tải managed entity có `@Version` và sửa giá; ORM có thể sinh `UPDATE` kèm điều kiện version, rồi báo xung đột qua ngoại lệ khi phát hiện số dòng không khớp.
+- **Plain JDBC:** prepare the SQL manually, bind three parameters, then inspect `executeUpdate()`; `0` rows usually means the record does not exist or the version changed.
+- **Spring JDBC:** run the same SQL with `jdbcTemplate.update(...)` or `namedParameterJdbcTemplate.update(...)`; still check the affected row count.
+- **MyBatis:** place SQL in a mapper, bind with `#{...}`, and have the method return an `int` row count; the application handles conflicts explicitly.
+- **JPA/Hibernate:** load a managed entity with `@Version` and update the price; the ORM can generate an `UPDATE` with a version condition and throw a conflict exception if the row count does not match.
 
-Cần lưu ý cách JPA tạo SQL cụ thể phụ thuộc provider, chiến lược ánh xạ và thời điểm flush; nếu ứng dụng viết một lệnh **bulk JPQL update** trực tiếp, cơ chế dirty checking/optimistic locking cho từng managed entity không tự động có cùng ý nghĩa như sửa entity thông thường. Phải thiết kế kiểm soát version riêng cho kiểu lệnh bulk khi cần.
+Note that the exact SQL generated by JPA depends on the provider, mapping strategy, and flush timing; if the application runs a direct **bulk JPQL update**, dirty checking and optimistic locking for individual managed entities do not behave the same way as modifying regular entities. Separate version control must be designed for bulk statements when needed.
 
-Với thao tác **tạo bản ghi**, JDBC/Spring JDBC/MyBatis thường cần chỉ định cách nhận ID tự sinh của driver hoặc mapper. JPA có `@GeneratedValue` và provider quản lý ID theo chiến lược tương ứng, nhưng phải đồng bộ với cơ chế sinh khóa của database. Với **xóa bản ghi**, `DELETE` thủ công dễ kiểm soát điều kiện `WHERE`; ORM có thể xử lý thêm quy tắc cascade, orphan removal hoặc ràng buộc quan hệ đã khai báo, nên cần xem SQL thực sự được sinh.
+For **creating records**, JDBC/Spring JDBC/MyBatis typically require specifying how to obtain driver- or mapper-generated IDs. JPA has `@GeneratedValue` and lets the provider manage IDs according to the configured strategy, which must align with the database's key generation mechanism. For **deleting records**, a manual `DELETE` makes the `WHERE` condition easy to control; an ORM may also trigger cascade rules, orphan removal, or declared relationship constraints, so always inspect the actual generated SQL.
 
-## 6. Mối quan hệ giữa bảng và bài toán N+1
+## 6. Table Relationships and the N+1 Problem
 
-Giả sử có 100 đơn hàng và mỗi đơn hàng liên kết một khách hàng. Nếu ứng dụng tải danh sách đơn hàng rồi truy vấn thêm một lần cho từng khách hàng, nó có thể thực hiện **1 + 100 câu SQL**. Hiện tượng này thường được gọi là *N+1 queries*.
+Suppose there are 100 orders and each order references a customer. If the application loads the order list and then queries once per customer, it can execute **1 + 100 SQL queries**. This is commonly called the *N+1 queries* problem.
 
-- JDBC/Spring JDBC: nếu lập trình viên viết vòng lặp gọi DAO tìm khách hàng, N+1 vẫn xảy ra. Có thể dùng JOIN hoặc truy vấn `WHERE id IN (...)` rồi nhóm kết quả.
-- MyBatis: nested select trong result map hoặc vòng lặp mapper có thể gây N+1; một JOIN với result map hoặc truy vấn theo lô thường giúp giảm số round-trip.
-- ORM: quan hệ lazy được truy cập lần lượt dễ gây N+1; có thể chọn `JOIN FETCH`, entity graph, batch fetching hoặc projection tùy ngữ cảnh.
+- JDBC/Spring JDBC: if a developer writes a loop calling a DAO to look up customers, N+1 still occurs. You can use a JOIN or a `WHERE id IN (...)` query and group results.
+- MyBatis: nested selects in result maps or mapper loops can cause N+1; a JOIN with a result map or batched query usually cuts round-trips.
+- ORM: lazily loaded relationships accessed one by one easily trigger N+1; you can choose `JOIN FETCH`, entity graphs, batch fetching, or projections depending on context.
 
-**Lazy loading không tự động xấu; eager loading cũng không tự động tốt.** Fetch thừa dữ liệu, JOIN tạo nhiều hàng lặp cho tập quan hệ một-nhiều và phân trang trên JOIN fetch đều có thể gây vấn đề khác. Điều quan trọng là xác định **kế hoạch lấy dữ liệu** cho từng use case, đo số câu SQL và kích thước kết quả.
+**Lazy loading is not automatically bad; eager loading is not automatically good.** Over-fetching data, JOINs multiplying rows for one-to-many collections, and pagination over JOIN fetches can all cause other problems. What matters is defining the **data-fetching plan** per use case, measuring SQL query counts, and checking result sizes.
 
-ORM đặc biệt hữu ích khi cần quản lý một *aggregate* nhiều entity và nhiều thay đổi trong một transaction. Với dashboard chỉ đọc hàng nghìn dòng theo nhiều phép JOIN/tổng hợp, DTO/projection hoặc SQL riêng đôi khi dễ hiểu hơn việc tải cả đồ thị entity.
+ORM shines when managing an *aggregate* of multiple entities with many state changes in one transaction. For read-only dashboards aggregating thousands of rows across multiple JOINs, DTOs/projections or custom SQL are often easier to reason about than loading full entity graphs.
 
-## 7. Hiệu năng: chọn theo SQL và hành vi thực tế
+## 7. Performance: Guided by Actual SQL and Behavior
 
-Một hiểu lầm phổ biến là “JDBC thuần luôn nhanh hơn ORM” hoặc “ORM tự tối ưu mọi thứ”. Cả hai nhận định đều quá đơn giản. Hiệu năng chịu ảnh hưởng của:
+A common myth is "plain JDBC is always faster than ORM" or "ORM automatically optimizes everything." Both claims are overly simplistic. Performance is shaped by:
 
-1. **Câu SQL và execution plan:** index, số dòng quét, JOIN, điều kiện lọc và sắp xếp.
-2. **Số round-trip:** 1 truy vấn lớn phù hợp hay 101 truy vấn nhỏ ngoài ý muốn.
-3. **Số dòng/cột truyền về:** truy vấn chỉ đọc cột cần thiết thường nhẹ hơn tải toàn bộ entity.
-4. **Transaction và khóa:** thời gian giữ connection/lock, deadlock và mức cô lập.
-5. **Batching:** gom nhiều thao tác ghi có thể giảm round-trip, nhưng cách kích hoạt khác nhau giữa framework/driver.
-6. **Cache và persistence context:** có thể giảm truy vấn lặp trong phạm vi phù hợp, nhưng không thay thế chính sách cache dữ liệu của ứng dụng.
+1. **The SQL query and execution plan:** indexes, scanned rows, JOINs, filter predicates, and sorting.
+2. **Round-trip count:** 1 well-shaped query versus 101 unintended small queries.
+3. **Rows/columns transferred:** querying only needed columns is usually lighter than loading entire entities.
+4. **Transactions and locking:** connection/lock hold duration, deadlocks, and isolation levels.
+5. **Batching:** grouping multiple writes can reduce round-trips, though activation differs across frameworks/drivers.
+6. **Caches and persistence context:** can avoid duplicate queries within an appropriate scope, but do not replace an application-level caching strategy.
 
-Với JDBC, kiểm soát SQL và vòng đời `ResultSet` rất rõ, nhưng cần tự quản lý mapping và batching. Spring JDBC giảm mã lặp với SQL tương tự. MyBatis hỗ trợ tối ưu từng truy vấn viết tay, nhưng SQL động/result mapping cần được kiểm tra cẩn thận. ORM có thể giảm số dòng code nghiệp vụ, nhưng phải hiểu fetch plan, flush, cache, cascade và quan sát SQL được sinh.
+With JDBC, SQL and `ResultSet` lifecycle control are explicit, at the cost of manual mapping and batching. Spring JDBC trims boilerplate around the same SQL. MyBatis supports tuning hand-written queries, though dynamic SQL and result mappings need careful review. ORM can cut business-layer code volume, provided you understand fetch plans, flushing, caching, cascades, and inspect generated SQL.
 
-Một quy trình đánh giá có cơ sở: dùng **cùng tập dữ liệu và yêu cầu đầu ra**, bật ghi log SQL an toàn, đo thời gian truy vấn/transaction, xem `EXPLAIN` hoặc công cụ phân tích của database và kiểm tra throughput khi có nhiều request đồng thời. Đừng kết luận chỉ từ độ dài mã Java hoặc một phép benchmark không có tải thực tế.
+A sound evaluation process: use the **same dataset and output requirements**, enable safe SQL logging, measure query/transaction times, inspect `EXPLAIN` or database profiling tools, and test throughput under concurrent requests. Never draw conclusions solely from Java line counts or unrealistic single-threaded benchmarks.
 
-## 8. Chọn công cụ theo kiểu hệ thống
+## 8. Choosing Tools by System Profile
 
-| Bối cảnh | Phương án thường phù hợp | Vì sao |
+| Context | Often Suitable Option | Why |
 |---|---|---|
-| Học JDBC hoặc viết một module hạ tầng nhỏ, ít truy vấn | JDBC thuần | Thấy rõ connection, statement, result set và transaction |
-| Ứng dụng Spring có SQL đơn giản hoặc báo cáo tùy biến | Spring JDBC | Giữ SQL rõ ràng và giảm mã lặp |
-| Hệ thống lấy SQL làm trung tâm, nhiều truy vấn động/phức tạp | MyBatis | Mapper chứa SQL chủ động kiểm soát, dễ gắn DTO |
-| Ứng dụng domain phức tạp, nhiều entity/quan hệ và thay đổi trạng thái | JPA/Hibernate | Persistence context, mapping quan hệ và dirty checking giảm thao tác thủ công |
-| Dịch vụ có cả CRUD entity và báo cáo SQL đặc thù | Kết hợp ORM với Spring JDBC/MyBatis khi có lý do rõ | Mỗi truy vấn dùng đúng công cụ; cần thống nhất transaction và trách nhiệm dữ liệu |
+| Learning JDBC or writing a small infrastructure module with few queries | Plain JDBC | Makes connections, statements, result sets, and transactions transparent |
+| Spring application with straightforward SQL or custom reports | Spring JDBC | Keeps SQL clear and reduces boilerplate |
+| SQL-centric system with many dynamic or complex queries | MyBatis | Mappers hold directly tuned SQL and bind cleanly to DTOs |
+| Complex domain app with rich entities/relationships and state transitions | JPA/Hibernate | Persistence context, relationship mapping, and dirty checking cut manual work |
+| Service with both entity CRUD and specialized reporting SQL | Combine ORM with Spring JDBC/MyBatis when clearly justified | Uses the right tool per query; requires aligned transactions and data ownership |
 
-Không nhất thiết chọn một công cụ duy nhất cho toàn bộ sản phẩm. Chẳng hạn một service dùng JPA cho vòng đời đơn hàng nhưng dùng `JdbcTemplate` để chạy truy vấn thống kê. Việc kết hợp cần xác định rõ transaction manager, cùng nguồn dữ liệu, trạng thái entity đã nạp và tình huống dữ liệu bị thay đổi qua SQL trực tiếp trong lúc persistence context còn giữ bản cũ.
+You do not have to pick a single tool for an entire product. For instance, a service might use JPA for order lifecycles and `JdbcTemplate` for analytical queries. Mixing them requires aligning the transaction manager, sharing the same data source, and accounting for loaded entity state when direct SQL modifies data while a persistence context still holds stale copies.
 
-**Lựa chọn theo tiêu chí cụ thể:**
+**Choosing by concrete criteria:**
 
-- Nếu nhóm cần **kiểm soát chính xác SQL**, bảng báo cáo phức tạp và ánh xạ sang DTO: Spring JDBC hoặc MyBatis có thể dễ duy trì.
-- Nếu nghiệp vụ tập trung vào **đối tượng sống lâu trong một transaction và quan hệ giữa nhiều entity**: JPA/Hibernate cung cấp cơ chế hữu ích.
-- Nếu mục tiêu là **hiểu hoặc gỡ lỗi cách ứng dụng truy cập RDBMS**, cần nắm JDBC kể cả khi code sản phẩm sử dụng framework khác.
-- Nếu ứng dụng có ít truy vấn và không dùng Spring, JDBC thuần có thể đủ; thêm framework chỉ khi lợi ích bù được chi phí cấu hình và học tập.
+- If the team needs **exact SQL control**, complex reporting tables, and DTO mapping: Spring JDBC or MyBatis can be easier to maintain.
+- If the business centers on **long-lived objects within a transaction and relationships among many entities**: JPA/Hibernate provides useful mechanisms.
+- If the goal is to **understand or debug how applications access an RDBMS**, you need to understand JDBC even when production code uses higher-level frameworks.
+- If the application has few queries and does not use Spring, plain JDBC may suffice; add a framework only when its benefits outweigh configuration and learning costs.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Ghép input trực tiếp thành SQL | SQL injection, sai escaping | Parameter binding: `?`, `:name`, `#{name}` hoặc parameter JPQL |
-| Mỗi thao tác DAO tự lấy connection khi cần transaction nhiều bước | Thay đổi có thể commit riêng, không rollback cùng nhau | Cố định ranh giới transaction ở tầng service |
-| Nghĩ `@Transactional` luôn hoạt động ở mọi lời gọi | Thao tác có thể chạy ngoài transaction mong muốn | Xác minh proxy/interceptor và transaction manager |
-| Nghĩ MyBatis tự lưu khi sửa một POJO | Dữ liệu trong DB không thay đổi | Gọi mapper `INSERT/UPDATE/DELETE` rõ ràng |
-| Nghĩ mọi entity JPA đều đang managed | Thay đổi detached object không được flush như mong đợi | Hiểu lifecycle và dùng transaction phù hợp |
-| Chỉ dựa vào `SELECT` trước `INSERT` để bảo đảm duy nhất | Race condition giữa các request | Ràng buộc `UNIQUE` ở database, xử lý lỗi |
-| Xem `FetchType.EAGER` là cách chữa mọi N+1 | Có thể tải thừa dữ liệu hoặc thêm nhiều JOIN | Thiết kế fetch plan theo use case |
-| Ghi đè bản ghi mà không kiểm tra version | Lost update khi sửa đồng thời | Điều kiện version trong SQL hoặc `@Version` của JPA |
-| Chọn ORM để khỏi cần biết SQL | Khó phát hiện N+1, thiếu index, truy vấn quá nặng | Quan sát SQL được sinh và execution plan |
-| Kết luận MyBatis/JPA luôn nhanh hơn hoặc chậm hơn JDBC | Tối ưu sai chỗ | Benchmark với dữ liệu, số request và driver thực tế |
+| Concatenating user input into SQL | SQL injection, escaping bugs | Parameter binding: `?`, `:name`, `#{name}`, or JPQL parameters |
+| Each DAO method acquires its own connection for a multi-step transaction | Changes may commit independently and fail to roll back together | Establish transaction boundaries at the service layer |
+| Assuming `@Transactional` works on every call | Operations may run outside the expected transaction | Verify proxy/interceptor behavior and transaction manager |
+| Assuming MyBatis auto-saves after mutating a POJO | Database data remains unchanged | Call mapper `INSERT/UPDATE/DELETE` explicitly |
+| Assuming all JPA entities are managed | Changes to detached objects do not flush as expected | Understand entity lifecycle and use appropriate transactions |
+| Relying solely on `SELECT` before `INSERT` for uniqueness | Race condition across concurrent requests | Enforce `UNIQUE` constraint in the database and handle errors |
+| Treating `FetchType.EAGER` as a cure-all for N+1 | Can load excessive data or add heavy JOINs | Design fetch plans per use case |
+| Overwriting records without checking version | Lost update under concurrent writes | Version condition in SQL or JPA `@Version` |
+| Choosing ORM to avoid learning SQL | Hard to spot N+1, missing indexes, heavy queries | Observe generated SQL and execution plans |
+| Concluding MyBatis/JPA is always faster or slower than JDBC | Misplaced optimization | Benchmark with real data, concurrency, and drivers |
 
-Các framework đều cần quy tắc xử lý dữ liệu `NULL`, kiểu ngày giờ, số thập phân, transaction, giới hạn phân trang, bảo mật truy cập và ràng buộc database. Chúng không thay thế thiết kế schema hoặc kiểm soát quyền truy cập.
+Every framework still requires rules for handling `NULL`, date/time types, decimals, transactions, pagination limits, access security, and database constraints. They do not replace schema design or access control.
 
-## 10. Bài tập phân biệt công cụ
+## 10. Tool Selection Exercises
 
-**Tình huống A — Báo cáo:** Cần xuất doanh thu theo tháng với nhiều phép `JOIN`, `GROUP BY` và kết quả là DTO phẳng. Bạn muốn người đọc code nhìn thấy SQL hoàn chỉnh. Hãy giải thích vì sao Spring JDBC hoặc MyBatis là lựa chọn hợp lý, và JPA vẫn có thể làm được bằng projection/native query.
+**Scenario A — Reporting:** You need monthly revenue reports using multiple `JOIN`s, `GROUP BY`, and returning a flat DTO. You want code readers to see the complete SQL. Explain why Spring JDBC or MyBatis is a logical fit, and how JPA can still handle it via projections/native queries.
 
-**Tình huống B — Đơn hàng:** Khi người dùng xác nhận đơn, hệ thống đổi trạng thái đơn, tạo nhiều dòng chi tiết và cập nhật giá trị liên quan. Hãy xác định ranh giới transaction, cơ chế rollback và tình huống xung đột sửa đồng thời. So sánh cách viết SQL tường minh với managed entity.
+**Scenario B — Orders:** When a user confirms an order, the system updates order status, inserts multiple line items, and updates related values. Define transaction boundaries, rollback behavior, and concurrent edit conflict scenarios. Compare explicit SQL against managed entities.
 
-**Tình huống C — N+1:** Trang hiển thị 50 đơn hàng cùng tên khách hàng đang chạy 51 câu SQL. Hãy đề xuất ít nhất hai cách giảm số round-trip. Vì sao vấn đề này không chỉ xảy ra với ORM?
+**Scenario C — N+1:** A page displaying 50 orders with customer names executes 51 SQL queries. Propose at least two ways to reduce round-trips. Why is this problem not unique to ORM?
 
-**Tình huống D — Chuyển công cụ:** Một dự án đã dùng `JdbcTemplate` và muốn chuyển một phần sang Hibernate. Những thay đổi nào cần tính đến ở mapping, lifecycle entity, transaction, testing và quan sát SQL? Có thể giữ DAO truy vấn báo cáo bằng Spring JDBC không?
+**Scenario D — Migrating tools:** A project uses `JdbcTemplate` and wants to move part of it to Hibernate. What changes must be planned for mapping, entity lifecycle, transactions, testing, and SQL observability? Can reporting DAOs stay on Spring JDBC?
 
-**Tình huống E — Đọc code:** Với MyBatis, phân biệt `#{sortColumn}` và `${sortColumn}` khi tạo `ORDER BY` động. Vì sao nên ánh xạ tên cột từ một allowlist ở tầng ứng dụng?
+**Scenario E — Code reading:** In MyBatis, distinguish `#{sortColumn}` from `${sortColumn}` when building dynamic `ORDER BY`. Why should column names be mapped from an application-layer allowlist?
 
-## 11. Kết luận kiến thức
+## 11. Summary
 
-JDBC thuần cho phép viết và quản lý gần như mọi chi tiết của quá trình truy cập database. Spring JDBC giữ quyền viết SQL nhưng loại bỏ nhiều mã lặp. MyBatis đặt SQL và mapping vào mapper. JPA/Hibernate chuyển trọng tâm sang entity, quan hệ và persistence context, đồng thời tự xây dựng SQL cho nhiều thao tác CRUD. Dù chọn cách nào, **SQL thực thi, transaction, index, số lần truy vấn và ràng buộc dữ liệu** vẫn quyết định độ đúng đắn và hiệu quả của hệ thống.
+Plain JDBC lets you write and manage almost every detail of database access. Spring JDBC keeps SQL authoring while removing much of the boilerplate. MyBatis puts SQL and mappings into mappers. JPA/Hibernate shifts the focus to entities, relationships, and the persistence context while generating SQL for many CRUD operations. Whichever option you choose, **the actual SQL executed, transactions, indexes, query count, and data constraints** still govern system correctness and efficiency.
 
-Thực hành quan trọng nhất là lấy **cùng một use case** triển khai theo nhiều cách, đọc SQL thực sự được chạy và kiểm tra hành vi khi bản ghi không tồn tại, có lỗi ràng buộc hoặc hai phiên cập nhật đồng thời. Nhờ đó, quyết định chọn công cụ dựa trên nhu cầu dữ liệu thay vì chỉ dựa vào mức độ phổ biến của framework.
-
+The best practice is to implement **the same use case** with multiple approaches, inspect the actual SQL executed, and test behavior when a record is missing, a constraint fails, or two sessions update concurrently. That grounds tool selection in data needs rather than framework popularity alone.

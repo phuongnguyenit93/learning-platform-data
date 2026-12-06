@@ -1,234 +1,234 @@
-# Đánh giá giới hạn của telemetry, sampling và dữ liệu bị thiếu
+# Assess Limits of Telemetry, Sampling, and Missing Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích telemetry phản ánh **những sự kiện được đo, truyền và lưu thành công**, chứ không phải toàn bộ hoạt động hệ thống; phân biệt **không có lỗi**, **không quan sát được lỗi**, **không có dữ liệu** và **dữ liệu chưa kịp đến**.
-- Kiểm tra các chiều chất lượng của metrics, logs, traces và business events: **độ phủ (coverage), độ đầy đủ, độ mới (freshness), tính đúng, khả năng đối chiếu, tính đại diện và độ tin cậy của định danh/timestamp**.
-- Nhận diện sai lệch do **head/tail sampling, log sampling, mất spans, dropped records, counter resets, scrape gaps, metric staleness, missing labels, cardinality limits và instrumentation thay đổi**.
-- Dùng bằng chứng độc lập, khoảng giới hạn và giả thuyết có phản chứng để quyết định mức ảnh hưởng người dùng khi telemetry bị thiếu, không gán độ chính xác giả tạo cho một tỷ lệ lỗi.
-- Phối hợp Incident Command trong điều kiện quan sát suy giảm: bảo vệ người dùng, ưu tiên phép kiểm tra an toàn, truyền thông mức chắc chắn và xác nhận khôi phục cả **dịch vụ** lẫn **hệ thống observability**.
-- Đề xuất cải tiến alert về mất dữ liệu, kiểm thử sampling, runbook khôi phục telemetry, postmortem không đổ lỗi và diễn tập khả năng ứng cứu khi “mù quan sát”.
+- Explain that telemetry reflects **events successfully measured, transmitted, and stored**, not the totality of system activity; distinguish **zero errors**, **unobserved errors**, **no data**, and **delayed data**.
+- Evaluate quality dimensions of metrics, logs, traces, and business events: **coverage, completeness, freshness, correctness, comparability, representativeness, and identifier/timestamp reliability**.
+- Recognize distortions from **head/tail sampling, log sampling, missing spans, dropped records, counter resets, scrape gaps, metric staleness, missing labels, cardinality limits, and instrumentation changes**.
+- Use independent evidence, logical bounds, and falsifiable hypotheses to judge user impact when telemetry is incomplete, avoiding false precision in error rates.
+- Coordinate Incident Command under degraded observability: protect users, prioritize safe checks, communicate certainty accurately, and verify recovery of both **the service** and **observability**.
+- Propose improvements in missing-data alerting, sampling tests, telemetry recovery runbooks, blameless postmortems, and "observability-blind" response drills.
 
-## 1. Khi dashboard xanh nhưng người dùng vẫn lỗi
+## 1. When Dashboards Are Green Yet Users Still Fail
 
-Hãy hình dung dịch vụ nhận đơn vẫn trả HTTP `202 Accepted`, biểu đồ gateway 5xx gần bằng 0, tracing không có span báo lỗi. Tuy vậy, nhiều người dùng không nhận xác nhận đơn sau thời hạn cam kết. Một phần logs từ worker đã bị collector từ chối vì hàng đợi xuất telemetry đầy; trace sampling còn bỏ qua phần lớn request.
+Imagine an order-intake service still returning HTTP `202 Accepted`, gateway 5xx charts near zero, and tracing showing zero error spans. Yet many users receive no order confirmations past SLA. Part of worker logs were dropped by the collector because telemetry export queues filled up, and trace sampling skipped most requests.
 
-Trong tình huống đó, những câu sau **không tương đương**:
+In that situation, these four statements are **not equivalent**:
 
-- “Trong nguồn logs đã kiểm tra không tìm thấy lỗi.”
-- “Không có logs của nhóm worker này trong 10 phút.”
-- “Hệ thống không có lỗi trong 10 phút.”
-- “Người dùng vẫn hoàn thành hành trình thành công.”
+- "No errors were found in the queried log source."
+- "No logs arrived from this worker cohort for 10 minutes."
+- "The system had zero errors for 10 minutes."
+- "Users completed their journeys successfully."
 
-Chỉ câu đầu là mô tả trực tiếp kết quả tìm kiếm; câu thứ hai cần kiểm tra pipeline; hai câu cuối **không thể suy ra** nếu thiếu số liệu về kết quả nghiệp vụ.
+Only the first describes the query result directly; the second calls for checking the pipeline; the last two **cannot be inferred** without business-outcome data.
 
-Trong **DEVOPS_INCIDENT_MANAGEMENT**, chẩn đoán hệ thống phải phục vụ phát hiện, phân cấp mức ảnh hưởng, Incident Command, điều tra, giảm thiểu và xác nhận khôi phục. Telemetry chất lượng kém có thể đồng thời là:
+Within **DEVOPS_INCIDENT_MANAGEMENT**, system diagnostics serves detection, impact classification, Incident Command, investigation, mitigation, and recovery verification. Poor-quality telemetry can simultaneously be:
 
-1. **Rào cản nhận diện tác động:** alert không bắn dù user SLI giảm.
-2. **Rủi ro chẩn đoán:** lỗi mất log bị hiểu thành worker chưa chạy.
-3. **Yếu tố kéo dài incident:** đội mất nhiều thời gian tìm đường đi của request.
-4. **Một sự cố phụ của hạ tầng quan sát:** collector hoặc storage chịu quá tải trong lúc dịch vụ chính cũng suy giảm.
+1. **A detection barrier:** alerts stay silent even as user SLIs drop.
+2. **A diagnostic trap:** dropped logs get mistaken for idle workers.
+3. **An incident prolonger:** responders spend extra time reconstructing request paths.
+4. **A secondary observability outage:** collectors or storage saturate right when the main service degrades.
 
-> **Nguyên tắc:** “Không nhìn thấy” không phải “không xảy ra”. Trước khi lấy một tín hiệu âm tính làm phản chứng, hãy chứng minh **nguồn đo có hoạt động, có bao phủ đúng nhóm và có khả năng ghi nhận chính hiện tượng cần tìm**.
+> **Principle:** "Not seen" does not mean "did not happen." Before using a negative signal as counter-evidence, prove **the source was running, covered the right cohort, and could actually record the target phenomenon**.
 
-## 2. Telemetry đo cái gì và có thể mất ở đâu?
+## 2. What Does Telemetry Measure and Where Can It Be Lost?
 
-### 2.1. Ba tín hiệu kỹ thuật và dữ liệu kết quả nghiệp vụ
+### 2.1. Three Technical Signals and Business Outcome Data
 
-| Nguồn | Điểm mạnh | Giới hạn cần hiểu |
+| Source | Strengths | Limits to Understand |
 | --- | --- | --- |
-| **Metrics** | Đo xu hướng tổng thể, rate/count/saturation, alert có độ trễ nhỏ nếu pipeline khỏe | Tổng hợp theo thời gian/nhãn; mất chi tiết từng request; series thiếu không mặc nhiên bằng 0 |
-| **Structured logs** | Chi tiết event, error class, config/version, kết quả từng bước | Có thể không được phát trên đường lỗi, bị sampling, drop, ingest trễ hoặc thiếu correlation ID |
-| **Distributed traces** | Nối các span giữa dịch vụ, thấy critical path, retry, thời gian chờ | Có sampling, thiếu propagation, partial spans, spans không lưu được, callback/queue tạo trace khác |
-| **Business events / state** | Đo checkout/order/payment thật sự hoàn tất hay chưa | Có thể eventual consistency, ingestion/reconciliation lag; đọc dữ liệu production cần giới hạn, quyền hạn |
-| **Synthetic / external checks** | Cho góc nhìn độc lập từ ngoài dịch vụ, phát hiện lỗi ở ranh giới người dùng | Chỉ bao phủ những hành trình/region/credentials đã được kiểm thử; không đại diện mọi người dùng |
-| **Phản ánh hỗ trợ / khách hàng** | Phát hiện triệu chứng mà instrumentation bỏ sót | Có độ trễ, thiên lệch nhóm người báo; không phải mẫu thống kê đại diện |
+| **Metrics** | Overall trends, rates/counts/saturation, low-latency alerts when healthy | Aggregated over time/labels; loses per-request detail; missing series does not automatically equal 0 |
+| **Structured logs** | Detailed events, error classes, config/versions, step outcomes | May not emit on failure paths, or be sampled, dropped, delayed, or lack correlation IDs |
+| **Distributed traces** | Connects spans across services, reveals critical path, retries, wait times | Subject to sampling, lost propagation, partial spans, unsaved spans, new traces across queues/callbacks |
+| **Business events / state** | Measures whether checkout/order/payment truly finished | Subject to eventual consistency, ingestion/reconciliation lag; reading production data needs bounds and permissions |
+| **Synthetic / external checks** | Independent outside-in view detecting user-boundary failures | Covers only tested journeys/regions/credentials; does not represent all real users |
+| **Support / customer reports** | Surfaces symptoms missed by instrumentation | Lagged and skewed toward vocal cohorts; not a representative statistical sample |
 
-Không có nguồn nào là **nguồn sự thật tuyệt đối cho mọi câu hỏi**. HTTP 202 có thể đúng trong giai đoạn tiếp nhận nhưng thất bại nghiệp vụ xuất hiện sau đó. Business ledger có thể phản ánh trạng thái cuối tốt hơn, song cần xem thời gian cập nhật và độ tin cậy của dữ liệu nguồn.
+No single source is **absolute truth for every question**. HTTP 202 may accurately reflect intake while business failures occur downstream. A business ledger may reflect final states better, yet still requires checking freshness and source reliability.
 
-### 2.2. Đường đi của một quan sát
+### 2.2. Path of an Observation
 
 ```mermaid
 flowchart LR
     A[Request / job / business event] --> B[Instrumentation SDK]
     B --> C[Agent / sidecar / exporter]
     C --> D[Collector / queue / processor]
-    D --> E[Backend metrics logs traces]
+    D --> E[Metrics logs traces backend]
     E --> F[Query / dashboard / alert]
     A --> G[Business state / audit]
-    G --> H[Đối soát có kiểm soát]
-    F --> I[Điều tra và ra quyết định]
+    G --> H[Controlled reconciliation]
+    F --> I[Investigation and decisions]
     H --> I
 ```
 
-Một lỗi có thể **xảy ra nhưng không trở thành điểm dữ liệu truy vấn được** vì:
+An error can **occur yet never become a queryable data point** because:
 
-- Code path chưa instrument, callback thất bại trước khi logger được khởi tạo.
-- Agent bị kill, buffer chưa flush, tài nguyên CPU/memory không đủ.
-- Exporter timeout, exporter queue đầy, collector drop hoặc sampling.
-- Processor filter loại event theo route/level/attribute; dữ liệu thiếu trường khi chuyển schema.
-- Backend ingest chậm, quota vượt, index lỗi hoặc retention hết.
-- Query dùng sai service/region/version/tenant/timezone, thiếu nhãn hoặc cửa sổ chưa trưởng thành.
-- Alert rule cần tối thiểu một chuỗi; **không có chuỗi** làm biểu thức trả “no data” thay vì điều kiện lỗi.
+- The code path lacks instrumentation, or callbacks fail before logger initialization.
+- Agents get killed, buffers never flush, or CPU/memory starves.
+- Exporters time out, export queues fill up, collectors drop or sample records.
+- Processors filter events by route/level/attribute, or schema mismatches drop fields.
+- Backends lag on ingest, hit quotas, break indexes, or expire retention.
+- Queries filter the wrong service/region/version/tenant/timezone, miss labels, or read immature windows.
+- Alert rules require at least one series; **absent series** evaluate to "no data" rather than firing on error conditions.
 
-Một dashboard có thể cho thấy tất cả điểm **đã đến** đều bình thường trong khi những điểm lỗi nhất chưa đến. Vì vậy phải kiểm tra cả **chất lượng của kênh quan sát**, không chỉ nội dung dữ liệu.
+Dashboards can show every data point **that arrived** is healthy while the worst failures never arrived. Always inspect **the health of the observation channel**, not just its contents.
 
-### 2.3. Thuật ngữ thường dùng
+### 2.3. Common Terminology
 
-| Thuật ngữ | Ý nghĩa thực tế | Ví dụ |
+| Term | Practical Meaning | Example |
 | --- | --- | --- |
-| **Instrumentation coverage** | Bao nhiêu đường thực thi có phát tín hiệu phù hợp? | Worker có trace trong đường thành công nhưng không log ở nhánh decode lỗi |
-| **Sampling fraction** | Tỷ lệ/phương thức chọn một phần sự kiện để lưu | Head-based trace sampling ở 5% |
-| **Export / ingest lag** | Chênh giữa event time và thời điểm dữ liệu dùng được để truy vấn | Logs xuất hiện sau 3 phút |
-| **Dropped / refused records** | Bản ghi bị pipeline từ chối hoặc bỏ trước backend | Collector exporter queue quá giới hạn |
-| **Partial trace** | Một trace có thiếu span hoặc cạnh do instrumentation/drop | Có gateway span nhưng mất consumer span |
-| **Missing series** | Không tồn tại chuỗi metric tương ứng với nhãn/cửa sổ | Không có series `status=500` khi chưa ghi nhận lỗi |
-| **Staleness** | Dữ liệu cuối đã cũ, chuỗi không còn phản ánh trạng thái hiện tại | Collector ngừng scrape nhưng dashboard vẫn hiện điểm gần nhất |
-| **Selection bias** | Sự kiện được ghi có xác suất khác nhau tùy loại hoặc kết quả | Log lỗi bị drop nhiều hơn trong lúc quá tải |
-| **Correlation / joinability** | Có đủ khóa/timestamp để nối nguồn dữ liệu không? | Thiếu event ID ở consumer, không chứng minh đã nhận message nào |
+| **Instrumentation coverage** | How many execution paths emit expected signals? | Workers trace happy paths yet omit logs on decode failures |
+| **Sampling fraction** | Rate/policy selecting a subset of events to store | Head-based trace sampling at 5% |
+| **Export / ingest lag** | Gap between event time and query availability | Logs appear 3 minutes late |
+| **Dropped / refused records** | Records rejected or discarded before backend storage | Collector exporter queue hits limit |
+| **Partial trace** | Trace missing spans or edges due to instrumentation/drops | Gateway span present, consumer span missing |
+| **Missing series** | No metric time series exists for that label/window | No `status=500` series until an error occurs |
+| **Staleness** | Latest sample is old; series no longer reflects live state | Collector stops scraping while dashboard shows last point |
+| **Selection bias** | Recorded events have outcome-dependent retention probability | Error logs dropped more heavily during bursts |
+| **Correlation / joinability** | Whether join keys/timestamps suffice to link sources | Consumer lacks event ID, unable to prove message receipt |
 
-## 3. Ma trận kiểm tra chất lượng một tín hiệu
+## 3. Signal Quality Assessment Matrix
 
-### 3.1. Sáu chiều chất lượng cần đánh giá
+### 3.1. Six Quality Dimensions to Check
 
-| Chiều | Câu hỏi kiểm tra | Dấu hiệu suy giảm | Hành động thích hợp |
+| Dimension | Verification Question | Degradation Signs | Appropriate Action |
 | --- | --- | --- | --- |
-| **Coverage** | Tín hiệu bao phủ route, region, version và nhánh lỗi nào? | Một cohort biến mất khi canary mới phát hành | Kiểm tra nhãn, instrumentation và con đường lỗi |
-| **Completeness** | Số event đã ghi có khớp nguồn kỳ vọng, có dropped records không? | Gateway 10.000 request nhưng log chỉ 2.000 không giải thích được | Kiểm tra policy sampling, drop, pipeline và source counters |
-| **Freshness** | Điểm mới nhất cách hiện tại bao lâu, có ingest lag không? | Logs đến muộn 6 phút trong incident | So event time/ingest time, heartbeat và exporter queue |
-| **Correctness / semantics** | Metric có đúng đơn vị, loại, cách tính tử/mẫu, business outcome không? | Metric `completed` đếm cả retry attempts | Kiểm tra định nghĩa và đối soát dữ liệu nghiệp vụ |
-| **Representativeness** | Mẫu có đại diện lỗi, cohort và phân bố workload không? | Traces thành công được chọn nhiều hơn timeout | Kiểm tra sampling strategy và tỷ lệ lấy mẫu từng nhóm |
-| **Comparability / joinability** | So với baseline được không; khóa và timestamp có tin cậy không? | Đổi tên nhãn version, clock skew, correlation ID mất qua queue | Chuẩn hóa cửa sổ, cohort và context propagation |
+| **Coverage** | Which routes, regions, versions, and error paths are covered? | Cohort vanishes after canary rollout | Check labels, instrumentation, error paths |
+| **Completeness** | Do recorded events match expected sources; are records dropped? | Gateway sees 10,000 requests while logs show 2,000 unexplained | Check sampling, drops, pipeline, source counters |
+| **Freshness** | How old is the latest point; is there ingest lag? | Logs arrive 6 minutes late mid-incident | Compare event vs. ingest time, heartbeats, exporter queues |
+| **Correctness / semantics** | Are units, types, numerator/denominator, and business meaning right? | `completed` metric counts retry attempts too | Verify definitions and reconcile against business state |
+| **Representativeness** | Do samples represent errors, cohorts, and workload mix? | Successful traces kept more often than timeouts | Inspect sampling strategy and per-group rates |
+| **Comparability / joinability** | Comparable to baseline; are keys and timestamps reliable? | Version label renamed, clock skew, correlation ID lost in queue | Normalize windows, cohorts, and context propagation |
 
-Có thể bổ sung **availability, tính toàn vẹn và quyền truy cập**: một nguồn có dữ liệu nhưng incident team không có quyền truy vấn cũng không hữu ích cho điều tra. Tuy nhiên, thiếu quyền không phải lý do để mở rộng quyền truy cập vô hạn; hãy sử dụng quy trình truy vấn an toàn do tổ chức cho phép.
+Also consider **availability, integrity, and access control**: data that exists yet cannot be queried by responders cannot aid triage. However, access limits are no excuse for granting blanket privileges; use organization-approved safe query workflows.
 
-### 3.2. Khai báo “mức tin cậy” của từng kết luận
+### 3.2. Declaring "Confidence Level" per Statement
 
-Một bảng tình trạng nhanh trong incident:
+Quick status table during an incident:
 
-| Khẳng định | Nguồn | Chất lượng nguồn | Điều có thể kết luận |
+| Claim | Source | Source Quality | What Can Be Concluded |
 | --- | --- | --- | --- |
-| Gateway vẫn nhận request đều | Counter ingress + access logs có coverage ổn định | Tương đối cao | Pha tiếp nhận chưa dừng hoàn toàn |
-| “Worker không lỗi” | Log query trong lúc collector đang drop | **Thấp** | Không đủ bằng chứng để tuyên bố worker khỏe |
-| Trace không có bước payment | Head sampling + thiếu propagation qua webhook | Thấp cho riêng luồng webhook | Không thể khẳng định payment không chạy |
-| Order confirmation giảm | Business ledger có timestamp và cohort, dữ liệu đủ trưởng thành | Cao nếu đã đối soát ngữ nghĩa | Có tác động nghiệp vụ cần giảm thiểu |
-| DLQ tăng | Broker native counter/queue depth | Cao khi metric exporter khỏe và định nghĩa rõ | Có event không xử lý bình thường; chưa biết mọi nguyên nhân |
+| Gateway still receives steady requests | Ingress counters + access logs with stable coverage | Relatively high | Intake phase has not halted completely |
+| "Workers have no errors" | Log query while collector is dropping records | **Low** | Insufficient evidence to declare workers healthy |
+| Trace omits payment step | Head sampling + missing propagation across webhook | Low specifically for webhook flow | Cannot claim payment did not execute |
+| Order confirmations dropped | Business ledger with timestamps/cohorts, matured data | High once semantics verified | Real business impact requiring mitigation |
+| DLQ growing | Native broker counters/queue depth | High when exporter healthy and semantics clear | Events failing normal processing; not all causes known |
 
-Ghi **độ chắc chắn của phát biểu**, không chỉ chấm điểm dashboard “xanh/đỏ”. Một tín hiệu có thể rất tin cậy cho câu hỏi “có request đến gateway không?” nhưng vô dụng cho câu hỏi “người dùng đã thanh toán thành công chưa?”.
+Record **statement certainty**, not just "green/red" dashboard checks. One signal can be highly trustworthy for "did requests reach the gateway?" yet useless for "did users pay successfully?".
 
-## 4. Sampling: khi mẫu không đại diện tổng thể
+## 4. Sampling: When Samples Do Not Represent the Population
 
-### 4.1. Head sampling, tail sampling và log sampling
+### 4.1. Head Sampling, Tail Sampling, and Log Sampling
 
-**Head-based sampling** quyết định chọn trace từ đầu đường đi, thường trước khi biết request thành công hay lỗi. Khi dùng xác suất chọn nhỏ, các lỗi hiếm có thể vắng mặt hoàn toàn trong tập trace, ngay cả khi hệ thống thực sự có lỗi. Cơ chế liên tục/consistent sampling cũng phụ thuộc khả năng truyền context giữa service.
+**Head-based sampling** decides at path entry whether to trace, before knowing if the request succeeds or fails. With low sampling probabilities, rare errors can disappear entirely from stored traces even when failures occur. Consistent propagation also depends on cross-service context passing.
 
-**Tail-based sampling** đưa ra quyết định khi có thêm spans và kết quả, có thể ưu tiên trace lỗi hoặc chậm. Nó hữu ích để điều tra lỗi, nhưng collector cần buffer, tài nguyên và thời gian ra quyết định. Nếu collector quá tải hoặc trace không hoàn chỉnh, những dữ liệu đáng quan tâm nhất vẫn có thể bị bỏ. Tỷ lệ trace lỗi cao trong tập tail-sampled **không đại diện** error rate của toàn hệ thống.
+**Tail-based sampling** decides after collecting more spans and outcomes, allowing bias toward slow or errored traces. It helps error debugging, yet collectors need buffers, memory, and decision windows. Under overload or partial traces, critical records can still drop. A high ratio of error traces in a tail-sampled set **does not represent** the system-wide error rate.
 
-**Log sampling** có thể theo xác suất, mức độ nghiêm trọng, logger, tenant, version, route hoặc quota. Nếu log `INFO` được giữ 1/100 còn log `ERROR` giữ toàn bộ khi khỏe, tỷ trọng ERROR trong logs **không phải** tỷ lệ request thất bại. Trong incident, chính log ERROR có thể bị drop khi pipeline bão hòa, làm mẫu thiên lệch theo cách ngược lại.
+**Log sampling** can filter by probability, severity, logger, tenant, version, route, or quota. If `INFO` logs keep 1/100 while `ERROR` logs keep 100% when healthy, the share of `ERROR` in logs **is not** the request failure rate. Conversely, during incidents `ERROR` logs may drop first when pipelines saturate, skewing samples the opposite way.
 
-### 4.2. Ví dụ: không thấy lỗi trong 100 traces
+### 4.2. Example: Seeing Zero Errors in 100 Traces
 
-Giả sử tỷ lệ lỗi thực là **1%** và 100 traces được chọn **ngẫu nhiên độc lập**, với xác suất một trace là lỗi không bị thiên lệch. Xác suất **không thấy trace lỗi nào** là:
+Assume true failure rate is **1%** and 100 traces are sampled **independently at random**, with no outcome-biased dropping. The probability of **observing zero error traces** is:
 
 ```text
-P(0 trace lỗi | p = 1%, n = 100)
-  = (1 - 0,01)^100
-  ≈ 0,366 = 36,6%
+P(0 error traces | p = 1%, n = 100)
+  = (1 - 0.01)^100
+  ≈ 0.366 = 36.6%
 ```
 
-Ngay cả khi thật sự có 1% lỗi, kết quả “0/100 sampled traces lỗi” hoàn toàn có thể xảy ra. Do đó:
+Even with a real 1% error rate, "0/100 sampled traces failed" happens routinely. Therefore:
 
-- “Không có lỗi trong sample” **không chứng minh** error rate bằng 0.
-- Ví dụ xác suất trên **chỉ đúng theo giả định độc lập và chọn mẫu đại diện**; với trace sampling có điều kiện, tail policy, retries liên quan hay mất dữ liệu phụ thuộc trạng thái quá tải, phép tính không còn trực tiếp áp dụng.
-- Đơn vị đếm cũng quan trọng: **100 traces** không nhất thiết tương đương 100 người dùng hay 100 logical operations.
+- "No errors in the sample" **does not prove** error rate is zero.
+- The calculation above **holds only under independent, representative sampling**; with conditional sampling, tail policies, correlated retries, or overload-induced drops, simple formulas no longer apply directly.
+- Units also matter: **100 traces** need not equal 100 users or 100 logical operations.
 
-Trong ứng cứu, tính trọng tâm là **độ phủ và đường lỗi được quan sát**, không đưa ra “kết luận thống kê” chỉ từ một số lượng spans.
+During response, focus on **coverage and observed failure paths**, avoiding statistical pronouncements from small span counts.
 
-### 4.3. Sampling của metrics khác sampling của traces
+### 4.3. Metric Scraping Differs from Trace Sampling
 
-Metrics như counters và histograms thường được cập nhật tại nguồn cho nhiều sự kiện rồi được **scrape theo chu kỳ**. Không nên hiểu `scrape_interval=30s` là “chỉ đo 1 trên 30 request”. Nếu instrumentation ghi tất cả request vào counter, một mẫu scrape có thể chứa tổng tích lũy của hàng nghìn request giữa hai lần scrape.
+Metrics like counters and histograms update locally across every event and are **scraped periodically**. Never misread `scrape_interval=30s` as "measuring only 1 in 30 requests." If instrumentation increments a counter on every request, one scrape reflects the cumulative total of thousands of requests since the prior scrape.
 
-Tuy nhiên, scrape vẫn có giới hạn:
+Still, scraping has limits:
 
-- Spike ngắn có thể bị **làm mượt** khi dùng `rate()[5m]`; điều này khác với việc bỏ qua mọi request trong khoảng.
-- Khi target không được scrape hoặc exporter chết, counter update không đến backend.
-- Counter reset khi process khởi động lại; **không trừ hai giá trị counter thô** rồi xem hiệu là số giao dịch.
-- Histogram có bucket hữu hạn và tạo percentile **xấp xỉ**, không phải danh sách tất cả durations.
-- Một số hệ thống phát **client-side sampled metrics**; phải biết chính sách thực tế trước khi giả định counter đại diện toàn bộ.
+- Short spikes can be **smoothed out** by `rate()[5m]`, which is distinct from skipping requests.
+- When targets fail scrapes or exporters crash, updates never reach the backend.
+- Counters reset on process restarts; **never subtract two raw counter values** as transaction volume.
+- Histograms use finite buckets and yield **approximate** percentiles, not exact duration lists.
+- Some systems emit **client-side sampled metrics**; check actual policies before assuming full coverage.
 
-### 4.4. Dữ liệu thiếu ngẫu nhiên hay thiếu đúng lúc hệ thống lỗi?
+### 4.4. Missing at Random or Missing Precisely When Systems Fail?
 
-Phân biệt ba kiểu tư duy về missingness:
+Three conceptual patterns of missingness:
 
-| Kiểu | Giải thích đơn giản | Ví dụ observability | Hệ quả |
+| Type | Simple Explanation | Observability Example | Consequence |
 | --- | --- | --- | --- |
-| **MCAR** – thiếu không phụ thuộc dữ liệu xét đến | Khả năng thiếu không liên hệ với outcome hay biến liên quan | Một bộ ghi chọn ngẫu nhiên độc lập rồi mất bản ghi | Có thể suy luận bằng phương pháp thống kê phù hợp nếu giả định thực sự đúng |
-| **MAR** – thiếu phụ thuộc biến đã quan sát | Xác suất thiếu thay đổi theo thông tin đã biết | Region B có quota sampling thấp hơn A; region được ghi nhận | Có thể điều chỉnh theo region nếu biết xác suất và nguồn đủ |
-| **MNAR** – thiếu phụ thuộc chính outcome/giá trị khó quan sát | Record lỗi bị drop nhiều hơn vì error burst làm collector bão hòa | Trace của request timeout ít được xuất nhất | Tỷ lệ từ bản ghi còn lại thường bị **thiên lệch không thể sửa chỉ bằng phép chia đơn giản** |
+| **MCAR** – missing unrelated to data | Missing probability independent of outcomes or covariates | Independent random drop loses records uniformly | Valid statistical adjustment possible if assumption truly holds |
+| **MAR** – missing depends on observed variables | Missingness varies by known attributes | Region B has lower sampling quota than A; region is recorded | Can adjust per region if probabilities and sources are known |
+| **MNAR** – missing depends on the outcome itself | Error records drop more because error bursts flood collectors | Timed-out traces exported least often | Rates from surviving records are **biased and cannot be fixed by simple division** |
 
-Đây là mô hình khái niệm, không phải nhãn tự suy ra từ một dashboard. Khi thiếu bản ghi đúng lúc lỗi nghiêm trọng, nên coi **representativeness là chưa được chứng minh**, không ngoại suy từ phần dữ liệu còn lại.
+These are conceptual categories, not labels auto-detected by dashboards. When records disappear right during severe errors, treat **representativeness as unproven** rather than extrapolating from survivors.
 
-### 4.5. Khi nào được ước lượng từ mẫu?
+### 4.5. When Can You Estimate Totals from Samples?
 
-Nếu mỗi logical operation được chọn với xác suất **đã biết**, phù hợp và không bị drop phụ thuộc outcome sau sampling, có thể dùng các phương pháp trọng số hoặc khoảng tin cậy. Ví dụ khi các request được chọn ngẫu nhiên đồng đều với xác suất 10%, **về kỳ vọng** có thể nhân tổng đếm mẫu với 10 để ước lượng tổng đếm, nhưng:
+If each logical operation is selected with a **known**, well-behaved probability and not dropped outcome-dependently afterward, weighted estimates or confidence intervals can work. For example, if requests are uniformly sampled at 10%, **in expectation** multiplying sample counts by 10 estimates the total—but:
 
-- Phải biết hệ thống chọn mẫu ở **đơn vị nào** (request/trace/operation/event).
-- Sample fraction **không nhất thiết là tỷ lệ records thực sự ingest**.
-- Nếu sampling khác theo cohort/loại lỗi, cần xem xác suất chọn **từng nhóm**, không nhân tất cả cùng một số.
-- Nếu collector bỏ thêm records không đều, tính đại diện đã mất, việc “chia cho 10%” có thể sai nặng.
-- Ước lượng vẫn có bất định; không dùng nó để đối soát payment hoặc trạng thái cuối của từng đơn.
+- Know **at which unit** sampling operates (request/trace/operation/event).
+- Configured sample fraction **need not equal actual ingested fraction**.
+- If sampling differs by cohort/error type, apply **per-group weights**, not one global multiplier.
+- If collectors drop extra records unevenly, representativeness breaks and "divide by 10%" fails badly.
+- Estimates still carry uncertainty; never use them to reconcile payments or individual order states.
 
-Trong incident, số liệu kinh doanh đã được kiểm chứng ngữ nghĩa thường thích hợp hơn để xác định impact; traces được dùng chủ yếu để tìm **cơ chế**.
+During incidents, semantically verified business counts better quantify impact; traces primarily illuminate **mechanisms**.
 
-## 5. Dữ liệu thiếu: zero, absent, stale, delayed và dropped
+## 5. Missing Data: Zero, Absent, Stale, Delayed, and Dropped
 
-### 5.1. Bốn câu hỏi để giải thích một khoảng trống
+### 5.1. Four Questions to Explain a Gap
 
-Nếu một biểu đồ lỗi chuyển về 0 sau T0, phải hỏi:
+If an error chart drops to 0 after T0, ask:
 
-1. **Zero được đo thật không?** Có counter đầy đủ, request count, timestamps và nguồn không bị thiếu không?
-2. **Series biến mất?** Không có metric có nhãn tương ứng, đặc biệt label error code/version có thể chỉ xuất hiện khi sự kiện tồn tại.
-3. **Dữ liệu đến trễ?** Backend mới ingest sau vài phút; graph hiện tại chưa phản ánh event time gần đây.
-4. **Dữ liệu bị drop?** Collector/exporter/processor/backend vượt giới hạn hoặc thay đổi sampling/filter đúng lúc có lỗi.
+1. **Is zero genuinely measured?** Are counters, request volumes, timestamps, and sources intact?
+2. **Did the series vanish?** Error-code or version labels often appear only when events emit.
+3. **Is data delayed?** Backends ingest minutes later, so recent event times are absent.
+4. **Was data dropped?** Collector/exporter/processor/backend hit caps or altered filters during errors.
 
-**Không được tự động chuyển mọi no-data thành 0** trong phép tính error rate. Nếu một nhóm có 5xx series vắng mặt trong khi denominator vẫn tồn tại, nguyên nhân có thể là chưa có 5xx **hoặc** pipeline bị lỗi theo nhãn; cần kiểm tra coverage. Nếu cả numerator và denominator mất, phép chia không có nghĩa.
+**Never auto-convert all no-data to 0** in error-rate formulas. If a 5xx series is absent while the denominator exists, either zero 5xx occurred **or** the pipeline broke for that label; check coverage. If both numerator and denominator vanish, division is meaningless.
 
-### 5.2. Độ trễ hiển thị làm timeline lệch
+### 5.2. Display Latency Skews Timelines
 
-Dùng chung múi giờ và phân biệt:
+Standardize timezones and distinguish:
 
-- **Event time:** lúc sự kiện thực tế xảy ra tại ứng dụng/broker.
-- **Observed/export time:** lúc exporter hoặc collector nhận bản ghi.
-- **Ingest/index time:** lúc backend truy vấn được bản ghi.
-- **Alert evaluation time:** lúc rule được đánh giá và kích hoạt.
+- **Event time:** when the event actually occurred in app/broker.
+- **Observed/export time:** when exporter/collector received it.
+- **Ingest/index time:** when backend made it queryable.
+- **Alert evaluation time:** when alert rules evaluated and fired.
 
-Một log lỗi có event time **14:02** nhưng ingest lúc **14:08** không chứng minh lỗi chỉ bắt đầu lúc 14:08. Khi lập timeline T0, nêu rõ timestamp nào được dùng, độ chính xác của đồng hồ và ingest lag; tránh gán quan hệ “A xảy ra trước B” khi clock skew lớn hơn khoảng cách giữa chúng.
+An error log with event time **14:02** ingested at **14:08** does not prove errors started at 14:08. When building T0 timelines, document which timestamp is used, clock accuracy, and ingest lag; avoid claiming "A preceded B" when clock skew exceeds their separation.
 
-Sử dụng **heartbeat hoặc một luồng kiểm tra định kỳ** có định nghĩa rõ để đo freshness. Một dịch vụ vốn ít traffic không có logs trong 10 phút có thể bình thường; nhưng mất heartbeat kỳ vọng mỗi phút lại là dấu hiệu đáng điều tra.
+Use **heartbeats or periodic health probes** to measure freshness. A low-traffic service producing zero logs for 10 minutes might be fine; missing expected per-minute heartbeats warrants investigation.
 
-### 5.3. Các đường lỗi có thể không phát log
+### 5.3. Failure Paths That May Emit Zero Logs
 
-Một request có thể chết:
+A request can die:
 
-- Trước khi đi vào gateway (DNS/TLS/connect failure).
-- Ở gateway trước khi truyền context cho ứng dụng.
-- Trong process crash/OOM, trước khi flush log/traces.
-- Khi async worker đã nhận message nhưng chết trước ack.
-- Tại provider bên ngoài không truyền trace context.
-- Trong transaction đã commit nhưng response bị mất.
+- Before entering the gateway (DNS/TLS/connect failures).
+- At the gateway before forwarding context downstream.
+- Inside a crashed/OOM'd process before flushing logs/traces.
+- After an async worker consumes a message but crashes pre-ack.
+- At external providers that strip trace context.
+- After committing a transaction while losing the response.
 
-Vì vậy, **không có log ở một service** chưa đủ để khẳng định service đó không nhận request; **có log “accepted”** chưa đủ để khẳng định business operation đã hoàn thành. Cần ít nhất một nguồn kiểm chứng độc lập nếu quyết định có hậu quả lớn.
+Therefore, **no logs in a service** never proves it received no requests; **logging "accepted"** never proves business completion. Require at least one independent verification source for high-consequence decisions.
 
-## 6. Truy vấn và kiểm tra thực tế khi pipeline quan sát không đáng tin
+## 6. Practical Queries and Checks When Observability Is Unreliable
 
-Các truy vấn PromQL bên dưới **chỉ minh họa** và giả định có metric/label phù hợp. Trong hệ thống thật cần xác nhận exporter, kiểu counter/gauge, tên metric, reset behavior và quy tắc alert. Không thực thi trên hệ thống thực nếu chưa có quyền/phạm vi phù hợp.
+PromQL queries below are **illustrative only** and assume matching metrics/labels. In production, confirm exporters, counter/gauge types, metric names, reset semantics, and alert rules. Never execute against live systems without proper authority/scope.
 
-### 6.1. Đếm tổng request, không chỉ error rate
+### 6.1. Count Total Requests, Not Only Error Rates
 
 ```promql
-# Tổng ingress requests/giây theo region
+# Total ingress requests/sec by region
 sum by (region) (
   rate(http_server_requests_total{
     service="orders-api", route="/orders"
@@ -236,12 +236,12 @@ sum by (region) (
 )
 ```
 
-Đọc thêm counter errors cùng region, version và **denominator**. Tỷ lệ lỗi 0% với 0 request khác tỷ lệ lỗi 0% với 100.000 requests. Nếu hệ thống bị gián đoạn ở trước gateway, ingress counter có thể giảm: bổ sung client/synthetic or edge telemetry.
+Read alongside error counters for the same region, version, and **denominator**. A 0% error rate across 0 requests differs from 0% across 100,000 requests. If failures happen upstream of the gateway, ingress counters drop: add client, synthetic, or edge telemetry.
 
-### 6.2. Phát hiện series biến mất
+### 6.2. Detect Missing Series
 
 ```promql
-# 1 nếu KHÔNG có mẫu của metric này trong cửa sổ giả định
+# Returns 1 if NO samples exist for this metric in the hypothetical window
 absent_over_time(
   http_server_requests_total{
     service="orders-api", region="region-A"
@@ -249,39 +249,39 @@ absent_over_time(
 )
 ```
 
-Hàm `absent_over_time` trả tín hiệu khi **không có series phù hợp với bộ lọc và cửa sổ**; nó không tự xác định nguyên nhân. Nếu bộ lọc nhãn sai từ đầu, hàm cũng cảnh báo; nếu service hoàn toàn không có traffic và counter chưa được khởi tạo, cần kiểm tra chính sách instrumentation. Nên bổ sung heartbeat/target-health và danh sách target mong đợi.
+`absent_over_time` signals when **no series matches the filter and window**; it does not diagnose why. Wrong label filters also fire it; if a service genuinely has zero traffic and lazy-initialized counters, check instrumentation conventions. Pair with heartbeats, target-health checks, and expected-target inventories.
 
 ```promql
-# 0 nghĩa là target được scrape nhưng không phản hồi thành công
+# 0 means target was scraped but failed to respond successfully
 up{job="orders-api"} == 0
 ```
 
-`up == 0` **khác** với việc series `up` vắng mặt hoàn toàn. Khi target không được khám phá hoặc không có label đúng, biểu thức có thể không trả chuỗi, do đó cần kết hợp monitoring sự hiện diện của target.
+`up == 0` **differs** from `up` being completely absent. When service discovery misses targets or labels change, the expression may return nothing—monitor target presence too.
 
-### 6.3. Kiểm tra exporter drops và ingest lag
+### 6.3. Inspect Exporter Drops and Ingest Lag
 
-Giả định collector có metrics tùy biến:
+Assuming custom collector metrics exist:
 
 ```promql
-# Tốc độ bản ghi bị drop/refused theo tín hiệu và vùng
+# Rate of dropped/refused records by signal and region
 sum by (signal, region) (
   rate(telemetry_records_dropped_total[5m])
 )
 ```
 
 ```promql
-# Số giây từ lần export thành công gần nhất (gauge có timestamp Unix)
+# Seconds since last successful export (gauge holding Unix timestamp)
 time() - max by (region, signal) (
   telemetry_last_successful_export_timestamp_seconds
 )
 ```
 
-Đây là **tên metric minh họa**, không khẳng định các collector mặc định có sẵn. Metric drops do cùng collector phát ra cũng có thể biến mất khi collector bị lỗi, nên **không có series drop không chứng minh drop bằng 0**. Kiểm tra từ collector, backend ingress, queue/buffer và synthetic heartbeat độc lập nếu có.
+These are **illustrative metric names**, not guaranteed defaults in every collector. Drop counters emitted by the failing collector can themselves vanish if the collector crashes, so **absent drop series do not prove zero drops**. Verify at collectors, backend ingress, queues/buffers, and independent synthetic heartbeats.
 
-### 6.4. Business SLI và tính đúng ngữ nghĩa
+### 6.4. Business SLIs and Semantic Correctness
 
 ```promql
-# Ví dụ counter xác nhận đơn hoàn tất đúng hạn theo cohort
+# Example counter of orders completed on time by cohort
 sum by (region) (
   increase(order_operations_completed_total{
     result="on_time"
@@ -289,12 +289,12 @@ sum by (region) (
 )
 ```
 
-Không lấy ngay con số này làm tỷ lệ success nếu số operations bắt đầu và kết thúc lệch cửa sổ hoặc có nhiều attempts/operation. Đối với quy trình bất đồng bộ, tốt hơn là tính theo **cohort bắt đầu** đã đủ thời gian quan sát, rồi xác định outcome đúng hạn theo state/audit đã đối soát. Query này chỉ hữu ích khi metric `completed_total` phát một lần cho mỗi operation và đã xác minh semantics.
+Do not immediately divide this as a success rate if initiated vs. completed operations span different windows or retries emit duplicate events. For async workflows, measure **start-time cohorts** matured enough to evaluate final audited state. This query works only if `completed_total` fires once per logical operation with verified semantics.
 
-### 6.5. Histogram, quantile và số mẫu
+### 6.5. Histograms, Quantiles, and Sample Counts
 
 ```promql
-# p95 thời gian xử lý worker (classic histogram, giây)
+# Worker processing time p95 (classic histogram, seconds)
 histogram_quantile(
   0.95,
   sum by (le, region) (
@@ -303,112 +303,112 @@ histogram_quantile(
 )
 ```
 
-Cần xem request/job count, bucket boundaries và coverage; p95 từ 10 samples biến động mạnh. Histogram quantile chỉ xấp xỉ giá trị dựa trên buckets; không lấy trung bình các p95 riêng lẻ để tạo “p95 toàn hệ thống”. Nếu metric chỉ đo handler, nó **bỏ qua thời gian đợi queue**, nên phải bổ sung end-to-end business latency.
+Check request/job counts, bucket boundaries, and coverage; p95 across 10 samples swings wildly. Histogram quantiles approximate durations from buckets; never average separate p95s to compute a "system-wide p95." If instrumentation covers only the handler, it **omits queue wait**, requiring an end-to-end business latency metric.
 
-## 7. Tính khoảng giới hạn khi kết quả một phần chưa xác định
+## 7. Computing Logical Bounds When Outcomes Are Partially Unknown
 
-Một kỹ thuật hữu ích khi telemetry thiếu là **đưa ra khoảng giới hạn thay vì một tỷ lệ chính xác giả**.
+A practical technique under incomplete telemetry is **reporting logical bounds instead of false point precision**.
 
-Giả sử trong một cohort **4.000 đơn hàng đã đủ hạn đánh giá**:
+Suppose within a cohort of **4,000 matured orders**:
 
-- **3.400** đơn đã xác minh hoàn thành đúng hạn;
-- **400** đơn đã xác minh không hoàn thành đúng hạn;
-- **200** đơn chưa xác định được kết quả vì dữ liệu/audit đang không đủ.
+- **3,400** verified completed on time;
+- **400** verified failed/late;
+- **200** indeterminate due to missing data/audit records.
 
-Nếu giả định ba nhóm **không trùng nhau** và tổng đủ 4.000, tỷ lệ hoàn tất đúng hạn thực nằm trong khoảng:
+Assuming the three buckets are **mutually exclusive** and sum to 4,000, true on-time completion lies within:
 
 ```text
-Tỷ lệ tối thiểu = 3.400 / 4.000 = 85,0%
-Tỷ lệ tối đa   = (3.400 + 200) / 4.000 = 90,0%
+Minimum rate = 3,400 / 4,000 = 85.0%
+Maximum rate = (3,400 + 200) / 4,000 = 90.0%
 
-Vậy: success trong [85%, 90%]
+Thus: success in [85%, 90%]
 ```
 
-Khoảng này **không phải khoảng tin cậy thống kê**. Nó là **giới hạn logic** với những outcome chưa biết: trong trường hợp bi quan mọi unknown không thành công; trong trường hợp lạc quan tất cả unknown đều thành công. Nếu mục tiêu phục vụ là 99%, cả mức tối đa 90% vẫn thấp hơn mục tiêu, nên **có đủ cơ sở xác định tác động nghiêm trọng dù 200 outcome còn thiếu**.
+This interval is **not a statistical confidence interval**. It is a **logical bound** over unknown outcomes: pessimistic assumes all unknowns failed; optimistic assumes all unknowns succeeded. If the SLO target is 99%, even the 90% upper bound misses target—providing **solid grounds to treat impact as severe despite 200 missing records**.
 
-Cần thận trọng:
+Caveats:
 
-- Tổng số operations đủ điều kiện phải được xác minh độc lập và **không đếm retry thành operation mới**.
-- Một “unknown” có thể chỉ là backend audit chậm, không phải user operation thất bại; đừng tự chuyển unknown thành fail hoặc success nếu định nghĩa SLI không quy định.
-- Nếu số operations đầu vào cũng có thể thiếu, phải đánh giá **bất định của mẫu số** trước; khoảng trên không còn hợp lệ.
-- Với những giao dịch tiền tệ, mỗi operation unknown có thể đòi hỏi đối soát riêng dù tỷ lệ tổng đã đủ để ra quyết định severity.
+- Total eligible operations must be independently verified without **counting retries as new operations**.
+- An "unknown" might simply be lagged audit data rather than a user failure; do not coerce unknowns to pass or fail unless SLI policy specifies.
+- If the denominator itself is incomplete, assess **denominator uncertainty** first; simple bounds no longer hold.
+- For financial transactions, individual unknown operations may demand separate reconciliation even when aggregate bounds suffice for severity decisions.
 
-Đây là cách diễn đạt trung thực hơn câu “hệ thống thành công đúng 87,5%” khi không có căn cứ phân bổ 200 trường hợp thiếu.
+This is far more honest than claiming "87.5% success" without knowing how the 200 missing cases behaved.
 
-## 8. Quy trình chẩn đoán khi telemetry bị thiếu hoặc sai lệch
+## 8. Diagnostic Workflow When Telemetry Is Missing or Skewed
 
-### Bước 1. Xác định câu hỏi và mức ảnh hưởng người dùng
+### Step 1. Define the Question and User Impact
 
-Bắt đầu từ hành trình nghiệp vụ, cohort bị ảnh hưởng, SLI liên quan, T0 ước lượng và severity theo quy định. Đừng chờ đủ traces rồi mới bảo vệ người dùng. Ví dụ câu hỏi: “Checkout đã được nhận nhưng xác nhận đơn bị chậm; liệu worker không xử lý hay chỉ trace của worker mất?”.
+Start from the business journey, affected cohort, relevant SLI, estimated T0, and policy severity. Do not wait for complete traces before protecting users. Example question: "Checkouts were accepted yet order confirmations are delayed; are workers failing to process or are only worker traces missing?"
 
-### Bước 2. Lập bản đồ nguồn tín hiệu và đường dữ liệu
+### Step 2. Map Signal Sources and Data Pipelines
 
-Ghi rõ mỗi nguồn phát ở đâu, đi qua agent/collector/backend nào, retention và policy sampling nào. Đặc biệt đánh dấu những nguồn **cùng phụ thuộc một collector**: metrics, logs và traces tuy là ba loại dữ liệu, nhưng nếu tất cả đi qua cùng pipeline hỏng thì **không phải ba bằng chứng độc lập**.
+Document where each signal originates, which agent/collector/backend it crosses, retention, and sampling policies. Highlight signals **sharing a single collector**: metrics, logs, and traces look like three signals, yet if all traverse one broken pipeline, they are **not three independent sources**.
 
-### Bước 3. Kiểm tra health của công cụ đo
+### Step 3. Check Measurement Pipeline Health
 
-Đọc ingest lag, heartbeat, exporter drops, agent/collector restarts, quota, index lag, scrape health, target discovery, sampling config và cardinality limiting. So dữ liệu ở **nguồn** với dữ liệu ở **backend** khi có counters đáng tin.
+Inspect ingest lag, heartbeats, exporter drops, agent/collector restarts, quotas, index lag, scrape health, target discovery, sampling configs, and cardinality limits. Compare **source** counts against **backend** counts when trustworthy counters exist.
 
-Nêu ra ba khả năng khác nhau: dịch vụ ngừng làm việc, instrumentation ngừng phát, hoặc pipeline không nhận/lưu được. Không chốt kết luận dựa chỉ vào dashboard bị trống.
+Keep three hypotheses distinct: the service stopped working, instrumentation stopped emitting, or the pipeline dropped/failed to store telemetry. Never conclude from an empty dashboard alone.
 
-### Bước 4. Tìm nguồn đối chứng có ý nghĩa
+### Step 4. Find Meaningful Independent Controls
 
-Ưu tiên business state/audit, broker native metrics, API ingress, synthetic probes hoặc nguồn bên ngoài **có quyền truy cập và giới hạn tải**. Chọn cùng region, route, version, thời điểm và logical operation; kiểm tra sự khác biệt về ngữ nghĩa.
+Prefer business state/audits, native broker metrics, API ingress, synthetic probes, or external signals **with authorized access and bounded load**. Match region, route, version, timeframe, and logical operation; verify semantic differences.
 
-Một nguồn khác loại không mặc nhiên độc lập: broker exporter và application metrics có thể dùng cùng collector; business dashboard cũng có thể tính từ chính stream events đang mất.
+Different signal formats are not automatically independent: broker exporters and app metrics may share a collector; business dashboards may compute from the same failing event stream.
 
-### Bước 5. Ghi khoảng bất định và giả thuyết có phản chứng
+### Step 5. Document Uncertainty Ranges and Falsifiable Hypotheses
 
-Tách dữ kiện thành **đã xác minh**, **ước tính**, **chưa xác định**. Nếu biết numerator/denominator một phần, dùng giới hạn logic như phần 7. Ghi dự đoán cho hai giả thuyết cạnh tranh:
+Separate facts into **verified**, **estimated**, and **unknown**. Where partial numerators/denominators exist, compute logical bounds per Section 7. State competing predictions:
 
-> **H1 – Worker thực sự không hoàn tất job:** nếu đúng, business completion giảm, pending/queue age tăng, broker delivery có lỗi hoặc consumer throughput giảm.
+> **H1 – Workers are genuinely failing jobs:** if true, business completion drops, pending/queue age grows, broker shows delivery errors or falling consumer throughput.
 >
-> **H2 – Chỉ observability bị mất:** nếu đúng, log/trace coverage giảm nhưng business completion, queue age, state transitions từ nguồn độc lập vẫn bình thường.
+> **H2 – Only observability is broken:** if true, log/trace coverage drops while business completion, queue age, and state transitions from independent sources stay normal.
 
-Hai giả thuyết **có thể cùng đúng**: worker gặp lỗi và pipeline cũng drop logs vì cùng đợt quá tải. Khi đó việc sửa telemetry không được coi là đã khôi phục nghiệp vụ.
+Both hypotheses **can hold together**: overloaded workers generate error floods that simultaneously cause pipeline drops. Restoring telemetry in that case must never be mistaken for restoring the business service.
 
-### Bước 6. Chọn phép kiểm tra an toàn và giảm thiểu có owner
+### Step 6. Pick Safe Checks and Owned Mitigations
 
-Ưu tiên dashboard hiện hữu, truy vấn index theo cửa sổ/định danh hẹp và config diff. Query DB production phải giới hạn phạm vi và không làm full scan; không bật debug logging cho toàn fleet hay nâng trace sampling lên 100% giữa overload nếu chưa đánh giá chi phí.
+Favor existing dashboards, narrow indexed queries, and config diffs. Production DB queries must be bounded without full scans; never enable global debug logging or 100% tracing mid-overload without evaluating cost.
 
-IC có thể cho rollback/cô lập phiên bản lỗi theo runbook **song song** với việc sửa collector, nhưng đội cần ghi rõ mốc thay đổi và guardrails. Việc khôi phục telemetry không thể thay thế các biện pháp đảm bảo giao dịch đúng.
+The IC may authorize rolling back/isolating a faulty release per runbook **in parallel** with fixing collectors, recording timestamps and guardrails. Restoring telemetry never replaces ensuring transaction correctness.
 
-### Bước 7. Xác nhận phục hồi theo hai trục
+### Step 7. Verify Recovery Along Two Axes
 
-**Trục 1 – Dịch vụ:** completion SLI, lỗi nghiệp vụ, pending quá hạn, consumer lag, DLQ, trạng thái cuối và nhóm người dùng bị ảnh hưởng.
+**Axis 1 – Service:** completion SLI, business errors, overdue pending items, consumer lag, DLQ, final states, and affected user cohorts.
 
-**Trục 2 – Khả năng quan sát:** target scrape/heartbeat, collector ingest/export, drop/refused, độ trễ index, coverage theo region/version, trace propagation và tính đại diện của sample.
+**Axis 2 – Observability:** target scrapes/heartbeats, collector ingest/export, drops/refusals, index lag, coverage by region/version, trace propagation, and sample representativeness.
 
-Một trong hai trục còn bất thường thì báo trạng thái đúng mức: “dịch vụ đang phục hồi, dữ liệu quan sát chưa đầy đủ” hoặc “đã khôi phục telemetry nhưng tác động nghiệp vụ vẫn tồn tại”. Việc đóng incident phải theo tiêu chí phục hồi của tổ chức và còn kế hoạch xử lý các trạng thái chưa xác định.
+If either axis remains degraded, report accurately: "service recovering, observation data incomplete" or "telemetry restored while business impact persists." Close incidents only per organizational criteria with plans for remaining unknown states.
 
 ```mermaid
 flowchart TD
-    A[User SLI hoặc phản ánh cho thấy bất thường] --> B[Định nghĩa impact, T0 và cohort]
-    B --> C[Kiểm tra tính mới, độ phủ và nguồn telemetry]
-    C --> D{Nguồn có đủ chất lượng cho câu hỏi?}
-    D -- Có --> E[So metrics, logs, traces, business state]
-    D -- Không --> F[Đánh dấu blind spot, tìm nguồn độc lập]
-    F --> G[Ước lượng khoảng impact và giả thuyết]
+    A[User SLI or reports show anomaly] --> B[Define impact, T0, and cohort]
+    B --> C[Check freshness, coverage, and telemetry sources]
+    C --> D{Sources reliable enough for question?}
+    D -- Yes --> E[Compare metrics, logs, traces, business state]
+    D -- No --> F[Flag blind spot, find independent source]
+    F --> G[Estimate impact bounds and hypotheses]
     E --> G
-    G --> H[IC chọn phép kiểm tra/giảm thiểu an toàn]
-    H --> I[Đo phục hồi nghiệp vụ VÀ độ tin cậy observability]
-    I --> J{Hai trục và trạng thái tồn đã đạt tiêu chí?}
-    J -- Chưa --> C
-    J -- Rồi --> K[Postmortem không đổ lỗi và cải tiến runbook]
+    G --> H[IC chooses safe checks and mitigations]
+    H --> I[Verify business recovery AND observability health]
+    I --> J{Both axes and stuck states meet criteria?}
+    J -- No --> C
+    J -- Yes --> K[Blameless postmortem and runbook improvements]
 ```
 
-## 9. Case study giả định: dịch vụ xử lý đơn lỗi khi collector cũng mất dữ liệu
+## 9. Hypothetical Case Study: Order Processing Fails While Collectors Drop Data
 
-> **Toàn bộ thời điểm, metric và số liệu sau đây là giả định để luyện chẩn đoán.** Chúng không đại diện cho một hệ thống thật hay ngưỡng SEV/SLO mặc định.
+> **All timestamps, metrics, and figures below are hypothetical for diagnostic practice.** They do not represent a real system or default SEV/SLO thresholds.
 
-### 9.1. Kiến trúc và tình huống
+### 9.1. Architecture and Situation
 
-Một hệ thống nhận đơn bất đồng bộ:
+An asynchronous order system:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> G[API gateway]
-    G --> A[orders-api trả 202]
+    U[User] --> G[API gateway]
+    G --> A[orders-api returns 202]
     A --> Q[[orders-events]]
     Q --> W[fulfillment-worker]
     W --> D[(order state database)]
@@ -416,203 +416,202 @@ flowchart LR
     A -. traces/logs .-> C
     W -. traces/logs .-> C
     C --> O[(Observability backend)]
-    D --> R[Business reconciliation có kiểm soát]
+    D --> R[Controlled business reconciliation]
 ```
 
-Chỉ số **HTTP 202** phản ánh tiếp nhận; chỉ số **đơn xác nhận đúng hạn** phản ánh kết quả người dùng. Phiên bản worker `v4.0` được rollout trong region A lúc **14:00**. Khoảng **14:01**, một số giao dịch bị chậm do worker chờ database lock lâu hơn trước. Lượng logs lỗi tăng khiến collector buffer đầy từ khoảng **14:05**; một phần traces/logs bị drop, còn dashboard gateway vẫn xanh.
+**HTTP 202** reflects intake; **on-time confirmed orders** reflects user outcomes. Worker `v4.0` rolled out in region A at **14:00**. Around **14:01**, some transactions slowed as workers waited longer on database locks. Spiking error logs filled collector buffers starting around **14:05**; traces/logs dropped partially while the gateway dashboard stayed green.
 
-### 9.2. Timeline và chất lượng bằng chứng
+### 9.2. Timeline and Evidence Quality
 
-| Thời điểm giả định | Sự kiện/quan sát | Chú ý độ tin cậy |
+| Hypothetical Time | Event / Observation | Reliability Note |
 | --- | --- | --- |
-| 13:40–13:50 | Business completion gần baseline 99%; telemetry khỏe | Dữ liệu đã trưởng thành, đối chiếu được |
-| 14:00 | Worker v4.0 rollout tại region A | Sự kiện thay đổi, chưa mặc định là nguyên nhân |
-| 14:01–14:03 | Completion SLI giảm và queue age tăng | T0 ước lượng theo nguồn business/broker |
-| 14:05 | Collector exporter queue đầy, dropped traces/logs tăng | Blind spot trùng giai đoạn incident |
-| 14:08 | Support báo đơn chờ; gateway 202 vẫn bình thường | Cảnh báo tổng API bỏ sót tác động |
-| 14:10 | IC mở điều phối, giao hai nhánh kiểm tra dịch vụ và observability | Không chờ sửa telemetry mới bảo vệ người dùng |
-| 14:14 | Đối soát ledger và broker xác nhận còn đơn pending | Bằng chứng độc lập với log collector |
-| 14:18 | DB lock wait và worker v4.0 processing time tăng ở nhóm có dữ liệu đáng tin | Ủng hộ giả thuyết về worker/transaction |
-| 14:21 | Rollback worker theo runbook và đánh giá tương thích dữ liệu | Giảm thiểu, chưa phải root cause cuối |
-| 14:24 | Thông lượng xử lý thành công tăng, queue age bắt đầu giảm | Đang phục hồi; backlog còn |
-| 14:35–14:45 | Cohort sau rollback có completion gần baseline | Cần đủ thời gian quan sát outcome |
-| 14:50 | Collector trở lại bình thường và dữ liệu tồn được kiểm tra/đối soát | Phục hồi cả hai trục theo giả định |
+| 13:40–13:50 | Business completion near 99% baseline; healthy telemetry | Matured, comparable data |
+| 14:00 | Worker v4.0 rolls out in region A | Change event; not assumed cause |
+| 14:01–14:03 | Completion SLI drops and queue age climbs | T0 estimated via business/broker sources |
+| 14:05 | Collector exporter queue fills; dropped traces/logs climb | Blind spot overlaps incident |
+| 14:08 | Support reports pending orders; gateway 202 remains normal | Aggregate API alerts missed impact |
+| 14:10 | IC opens coordination, assigns service and observability tracks | Protect users without waiting for telemetry fixes |
+| 14:14 | Ledger reconciliation and broker confirm pending orders | Evidence independent of log collector |
+| 14:18 | DB lock waits and v4.0 processing times elevated in reliable samples | Supports worker/transaction hypothesis |
+| 14:21 | Worker rolled back per runbook after data-compatibility check | Mitigation, not final root cause |
+| 14:24 | Successful throughput rises, queue age begins dropping | Recovering; backlog remains |
+| 14:35–14:45 | Post-rollback cohort completion nears baseline | Allow enough observation time for outcomes |
+| 14:50 | Collector normalizes and stuck records checked/reconciled | Both axes hypothetically recovered |
 
-Một số traces lỗi không tồn tại trong backend **không chứng minh worker không nhận job**. Broker delivery, DB state và status từ nguồn đối soát cho thấy công việc có xảy ra và còn pending. Ngược lại, việc collector drop traces cũng **không tự giải thích** vì sao người dùng không nhận xác nhận đúng hạn.
+Absent error traces in the backend **do not prove workers never received jobs**. Broker deliveries, DB states, and reconciliation records show work arrived and stalled. Conversely, collector drops **do not explain** why users missed confirmations on time.
 
-### 9.3. Bảng đối soát tác động theo khoảng giới hạn
+### 9.3. Impact Reconciliation Table Using Logical Bounds
 
-Mỗi hàng dưới đây là **4.000 logical orders bắt đầu trong cửa sổ 10 phút**, đã đủ thời gian để đánh giá tiêu chí hoàn tất. Các nhóm kết quả không trùng nhau, mẫu số được xác minh từ nguồn đầu vào có kiểm soát.
+Each row tracks **4,000 logical orders started in a 10-minute window**, matured long enough to evaluate completion criteria. Outcome buckets are mutually exclusive, with denominators verified from controlled intake records.
 
-| Cohort bắt đầu | Hoàn tất đúng hạn đã xác minh | Không đúng hạn đã xác minh | Chưa xác định | Khoảng tỷ lệ hoàn tất đúng hạn |
+| Start Cohort | Verified On-Time | Verified Late/Failed | Unknown | On-Time Completion Range |
 | --- | ---: | ---: | ---: | ---: |
-| Baseline 13:40–13:50 | 3.970 | 20 | 10 | **99,25%–99,50%** |
-| Incident 14:04–14:14 | 3.400 | 400 | 200 | **85,00%–90,00%** |
-| Sau giảm thiểu 14:35–14:45 | 3.960 | 30 | 10 | **99,00%–99,25%** |
+| Baseline 13:40–13:50 | 3,970 | 20 | 10 | **99.25%–99.50%** |
+| Incident 14:04–14:14 | 3,400 | 400 | 200 | **85.00%–90.00%** |
+| Post-mitigation 14:35–14:45 | 3,960 | 30 | 10 | **99.00%–99.25%** |
 
-Mỗi khoảng được tính từ `confirmed/4000` đến `(confirmed+unknown)/4000`. Vì **mức tối đa trong incident chỉ 90%**, tác động rõ ràng dù không thể truy vấn 200 trạng thái. Khoảng sau giảm thiểu có mức tối thiểu 99%, nhưng vẫn cần kiểm tra 10 operation chưa rõ trạng thái, queue age, hành trình download/notification nếu thuộc SLI và độ ổn định trước khi tuyên bố khôi phục hoàn toàn.
+Each range spans `confirmed/4000` to `(confirmed+unknown)/4000`. Because **the incident upper bound is only 90%**, impact is unambiguous even without resolving the 200 unknowns. Post-mitigation reaches at least 99%, yet the 10 indeterminate operations, queue age, download/notification journeys if part of SLI, and stability still require checking before declaring full recovery.
 
-**Không nhầm các khoảng trên với confidence interval.** Chúng giả định 4.000 operation đã được ghi nhận đầy đủ. Nếu đầu vào cũng mất, trước hết cần xác minh nguồn và mẫu số.
+**Do not confuse these bounds with confidence intervals.** They assume all 4,000 initiated operations were accurately captured. If intake records dropped too, verify denominators first.
 
-### 9.4. Vì sao dashboard có thể đánh lạc hướng?
+### 9.4. Why Can Dashboards Mislead?
 
-Giả sử trong giai đoạn incident:
+Suppose during the incident:
 
-- Gateway báo hơn **99% HTTP 202**, vì chấp nhận order vẫn hoạt động.
-- Traces dùng **head sampling 5%** ở ingress, không bao phủ trực tiếp kết quả xử lý bất đồng bộ về sau.
-- Collector drop **nhiều records hơn ở lúc lỗi burst**; tỷ lệ thực tế phụ thuộc nguồn và thời điểm.
-- Logs worker v4.0 gần như biến mất trong các phút có lỗi nặng.
+- Gateway reports over **99% HTTP 202**, because order intake still succeeds.
+- Traces use **5% head sampling** at ingress, missing downstream async outcomes.
+- Collectors drop **more records during error bursts**; actual drop rates vary by source and time.
+- Worker v4.0 logs nearly vanish during peak failure minutes.
 
-Khi đó, việc thấy “không có trace lỗi ở backend” vừa có thể do **không được sample**, vừa do **không có propagation qua queue**, vừa do **collector drop**. Không lấy 5% nhân với một “tỷ lệ collector giữ được” chưa kiểm chứng rồi tuyên bố chính xác 2% operations đã được quan sát, vì việc mất dữ liệu có thể phụ thuộc outcome.
+Seeing "zero error traces in backend" could stem from **unsampled requests**, **lost queue propagation**, or **collector drops**. Never multiply 5% by an unverified "collector retention rate" to assert an exact 2% error figure when drops depend on outcomes.
 
-Nguồn đối chứng mạnh hơn trong ca này là: business ledger được truy vấn giới hạn, broker delivery/age từ nguồn đáng tin và các mốc thay đổi có hiệu lực. Chúng cho thấy tác động không phải ảo giác dashboard.
+Stronger evidence here comes from bounded queries on the business ledger, reliable broker delivery/age counters, and effective change timestamps. They confirm the impact is real, not a dashboard illusion.
 
-### 9.5. Kiểm định giả thuyết thay vì khẳng định quá sớm
+### 9.5. Test Hypotheses Instead of Overclaiming Early
 
-| Giả thuyết | Dự đoán nếu đúng | Bằng chứng làm yếu |
+| Hypothesis | Predicted If True | Weakening Evidence |
 | --- | --- | --- |
-| **H1 – Chỉ có lỗi observability** | Business completion/queue age thật không suy giảm; chỉ logs/traces vắng | Ledger cho thấy nhiều order không hoàn tất, queue age tăng |
-| **H2 – Worker v4.0 kéo dài transaction/lock wait** | Processing time/lock wait tăng trong v4.0, worker cũ ít bị; rollback giúp throughput tăng | Cùng cơ chế/lỗi đã xảy ra trước rollout hoặc không đổi sau rollback |
-| **H3 – Broker hoàn toàn mất message** | Không có delivery/ack hay consumer activity cho các event liên quan | Broker ghi có delivery; nhiều worker xử lý chậm chứ không mất mọi event |
-| **H4 – Collector bão hòa làm thiếu bằng chứng** | Exporter queue/drops tăng, backend nhận không đủ; collector ổn lại khi tải giảm | Tất cả source/ingest counts và heartbeat đầy đủ, không có gap |
+| **H1 – Observability-only failure** | Business completion/queue age stay healthy; only logs/traces missing | Ledger shows incomplete orders; queue age climbs |
+| **H2 – Worker v4.0 extends transactions/lock waits** | Processing time/lock waits rise in v4.0, less in old workers; rollback lifts throughput | Same behavior predated rollout or unchanged post-rollback |
+| **H3 – Broker lost all messages** | Zero deliveries/acks or consumer activity for related events | Broker records deliveries; workers process slowly rather than dropping all events |
+| **H4 – Collector saturation caused missing evidence** | Exporter queues/drops rise, backend under-receives; collector recovers as load eases | All source/ingest counts and heartbeats intact with zero gaps |
 
-Các giả thuyết **H2 và H4 có thể cùng đúng**. Trong ví dụ, các bằng chứng từ trace còn lại, lock metrics, config diff và phục hồi sau rollback ủng hộ H2. Nhưng cần postmortem để xác nhận cơ chế transaction trong v4.0, tránh coi rollback như phép chứng minh nhân quả tuyệt đối.
+**H2 and H4 can hold simultaneously.** Here, surviving traces, lock metrics, config diffs, and post-rollback recovery support H2. Postmortem follow-up is still required to confirm v4.0's transaction mechanism without treating rollback as absolute causal proof.
 
-### 9.6. Hành động và truyền thông của Incident Command
+### 9.6. Incident Command Actions and Communications
 
-IC phân công người điều tra **ảnh hưởng nghiệp vụ** và người điều tra **telemetry pipeline**. Remediation lead rollback worker theo runbook có guardrails, đồng thời tránh tăng debug sampling vô hạn. Đội giữ một timeline chung, ghi nguồn đã xác minh và gắn “có thể bị thiếu dữ liệu” với các kết luận dựa vào log/trace.
+The IC assigns investigators to **business impact** and **telemetry pipelines**. The remediation lead rolls back the worker per runbook with guardrails, avoiding unbounded debug sampling. The team keeps one shared timeline, cites verified sources, and flags "possible missing data" on log/trace conclusions.
 
-**Cập nhật giả định 14:16:**
+**Hypothetical update 14:16:**
 
-> Từ khoảng 14:01, một phần đơn hàng được tiếp nhận nhưng chưa xác nhận đúng hạn tại region A. Hệ thống log/trace đang mất một phần dữ liệu nên biểu đồ HTTP 202 không phản ánh đầy đủ tác động. Bằng chứng từ trạng thái đơn và hàng đợi xác nhận ảnh hưởng nghiệp vụ; đội đang điều tra khả năng worker xử lý chậm và chuẩn bị giảm thiểu an toàn. Chưa kết luận nguyên nhân gốc duy nhất.
+> Since around 14:01, some accepted orders in region A have not been confirmed on time. Our log/trace system is partially dropping data, so HTTP 202 charts do not reflect full impact. Evidence from order states and queues confirms business impact; the team is investigating slow worker processing and preparing safe mitigation. No single root cause is concluded yet.
 
-**Cập nhật giả định 14:38:**
+**Hypothetical update 14:38:**
 
-> Sau rollback worker, tốc độ hoàn tất và tuổi hàng đợi đang trở về phạm vi bình thường; dữ liệu đối soát cho thấy tỷ lệ hoàn tất đúng hạn của nhóm mới gần baseline. Một số giao dịch còn chưa xác định được trạng thái và hệ thống telemetry vẫn được theo dõi, nên đội tiếp tục xác nhận phục hồi trước khi kết thúc incident.
+> After rolling back the worker, completion speed and queue age are returning toward normal; reconciliation data shows the new cohort's on-time rate nearing baseline. Some indeterminate transactions remain and telemetry is still being monitored, so we continue verifying recovery before closing the incident.
 
-Vào 14:50, nếu business SLI đã ổn định, giao dịch tồn có chủ sở hữu và telemetry coverage/lag trở về ngưỡng theo quy định, IC mới có đủ bằng chứng xác nhận trạng thái phục hồi theo chính sách. Nếu dữ liệu quan sát vẫn thiếu, phải ghi rõ giới hạn trong thông báo và kế hoạch theo dõi, không công bố một tỷ lệ lỗi giả chính xác.
+At 14:50, only when business SLIs stabilize, stuck items have owners, and telemetry coverage/lag meet policy does the IC confirm recovery. If observation gaps remain, state those limits explicitly in updates and follow-up plans rather than publishing fake precision.
 
-## 10. An toàn và khả năng vận hành của hệ thống observability
+## 10. Safety and Operability of Observability Systems
 
-Trong một sự cố, telemetry không nên trở thành nguồn tạo thêm sự cố. Các nguyên tắc:
+During an incident, telemetry must never become a secondary outage amplifier. Principles:
 
-- **Giới hạn chi phí:** bounded buffers/queues, memory limiter, rate limits và tài nguyên riêng cho collector để không làm ứng dụng cạn CPU/memory.
-- **Hành vi lúc quá tải:** chính sách drop/sampling rõ ràng, ưu tiên giữ tín hiệu cần thiết và **đếm được số dropped records** khi có thể; đo bằng nguồn độc lập nếu collector hỏng hoàn toàn.
-- **Tránh high cardinality:** không đưa request ID, trace ID, order ID hoặc email làm nhãn metrics. Dùng logs/traces hoặc exemplars có kiểm soát để tra chi tiết.
-- **Dữ liệu nhạy cảm:** không xuất payload thanh toán, token, thông tin định danh và trace baggage nhạy cảm vào nơi truy cập rộng.
-- **Tính nhất quán:** contract instrumentation/version/labels, NTP hoặc đồng bộ đồng hồ, correlation ID qua queue/webhook và định nghĩa SLI theo kết quả nghiệp vụ.
-- **Khả năng chịu lỗi của alert:** ngoài lỗi ứng dụng, cần alert riêng cho scrape target mất, heartbeat không đến, ingest lag, drop rate, collector restart và coverage theo region/version.
-- **Ranh giới truy cập:** dùng tài khoản/quyền hạn incident, giới hạn truy vấn, không thu thập hoặc chia sẻ quá mức cần thiết.
-- **Graceful degradation:** khi backend logs/traces ngừng, vẫn cần kênh business reconciliation hoặc synthetic checks đủ độc lập để biết người dùng có đang bị ảnh hưởng.
+- **Bound resource cost:** bounded buffers/queues, memory limiters, rate limits, and isolated collector resources so apps do not run out of CPU/memory.
+- **Overload behavior:** explicit drop/sampling policies preserving vital signals and **counting dropped records** where possible; use independent sources if collectors fail outright.
+- **Avoid high cardinality:** never put request IDs, trace IDs, order IDs, or emails into metric labels. Use logs/traces or controlled exemplars for per-item lookup.
+- **Protect sensitive data:** keep payment payloads, tokens, PII, and sensitive trace baggage out of broadly accessible stores.
+- **Consistency:** instrumentation/version/label contracts, NTP/clock sync, correlation IDs across queues/webhooks, and business-outcome SLIs.
+- **Alert resilience:** alongside app alerts, monitor missing scrape targets, missed heartbeats, ingest lag, drop rates, collector restarts, and per-region/version coverage.
+- **Access boundaries:** use incident-scoped roles, bounded queries, and avoid over-collecting or oversharing.
+- **Graceful degradation:** if log/trace backends fail, retain independent business reconciliation or synthetic checks to detect user impact.
 
-Không nên chuyển sang ghi log toàn bộ body hay tăng sampling lên 100% “cho chắc” khi pipeline đang quá tải. Nếu thực sự cần thay đổi sampling, phải có owner, phạm vi cohort/route giới hạn, thời hạn và rollback, theo dõi collector capacity và dữ liệu riêng tư.
+Never switch to logging full request bodies or 100% sampling "just to be sure" while pipelines are overloaded. When sampling boosts are genuinely needed, require an owner, narrow cohort/route scope, TTL, rollback plan, and monitoring of collector capacity and privacy.
 
-## 11. Hành động sau sự cố: runbook, postmortem và diễn tập
+## 11. Post-Incident Actions: Runbooks, Postmortems, and Drills
 
-### 11.1. Postmortem không đổ lỗi
+### 11.1. Blameless Postmortem
 
-Một postmortem tốt ghi **hai đường sự kiện song song**: tác động nghiệp vụ và khả năng quan sát nó.
+A thorough postmortem tracks **two parallel timelines**: business impact and our ability to observe it.
 
 ```text
-Hành trình người dùng và định nghĩa thành công:
+User journey and success definition:
 T0 / T_detect / T_mitigate / T_recover:
-Phạm vi cohort và các operation có outcome chưa rõ:
-Nguồn đo tác động được coi là đáng tin và vì sao:
-Các nguồn telemetry thiếu, độ phủ và khoảng thời gian:
-Sampling policy tại T0; collector/backend version, quota:
-Ingest/export lag, drops, sampling và nhãn bị đổi:
-Giả thuyết dịch vụ vs giả thuyết pipeline; phản chứng:
-Quyết định giảm thiểu, guardrails, ảnh hưởng phụ:
-Kết quả nghiệp vụ trước/trong/sau và phương án đối soát:
-Giới hạn vẫn tồn tại khi công bố phục hồi:
-Cải tiến có owner, tiêu chí kiểm chứng và game day:
+Affected cohorts and operations with unknown outcomes:
+Impact sources deemed reliable and why:
+Missing telemetry sources, coverage, and timeframes:
+Sampling policy at T0; collector/backend versions and quotas:
+Ingest/export lag, drops, sampling, and label changes:
+Service hypothesis vs. pipeline hypothesis; counter-evidence:
+Mitigation decisions, guardrails, side effects:
+Before/during/after business outcomes and reconciliation plan:
+Remaining observability limits at recovery declaration:
+Owned improvements, verification criteria, and game days:
 ```
 
-Không dừng ở “người trực không xem dashboard đúng” hoặc “kỹ sư quên cấu hình collector”. Hỏi **vì sao dashboard không biểu thị no-data, vì sao chỉ số thành công nghiệp vụ không alert, vì sao collector dễ rơi vào quá tải đúng khi logs lỗi tăng và vì sao runbook thiếu nguồn kiểm chứng dự phòng**.
+Never stop at "on-call read the wrong dashboard" or "engineer misconfigured collector." Ask **why dashboards didn't flag no-data, why business success didn't alert, why collectors overloaded right when error logs spiked, and why runbooks lacked fallback verification sources**.
 
-### 11.2. Bảng cải tiến có thể đo được
+### 11.2. Measurable Improvement Matrix
 
-| Lỗ hổng đã xác minh | Hành động | Cách kiểm định |
+| Verified Gap | Action | Verification Method |
 | --- | --- | --- |
-| Collector drops khi lỗi burst | Giới hạn buffer/processor, capacity plan, error/drop metrics được quan sát độc lập | Diễn tập burst logs trên môi trường an toàn, đo dropped, ingest lag và overhead |
-| Alert im lặng khi series mất | No-data/heartbeat alert, phân biệt 0 với absent | Ngắt thử telemetry source trong game day và đo phát hiện |
-| Head sampling bỏ qua lỗi hiếm | Chiến lược sampling theo outcome khi phù hợp, có kiểm soát chi phí | So mẫu với tập outcome nghiệp vụ đã biết |
-| Mất context qua worker/queue | Correlation/event IDs, tracing links, integration tests | Diễn tập retry, DLQ, callback và kiểm tra đường truy vết |
-| Chỉ đo HTTP 202 | Business completion SLI và trạng thái cuối theo cohort | Tạo failure scenario ở worker và xác nhận alert đúng |
-| Dashboard sai do nhãn phiên bản đổi | Contract test cho labels, service/version mapping, checklist rollout | Kiểm tra dashboards/alerts trên release canary |
-| Chưa biết mức thiếu dữ liệu | Ingest/export counters, heartbeat, đối chiếu nguồn–đích | Game day collector unavailable với chỉ số coverage theo vùng |
-| Reconciliation gây query tốn tài nguyên | Index/summary an toàn, quyền truy cập và rate limit | Diễn tập tra một cohort nhỏ, đo latency/tải truy vấn |
+| Collector drops during error bursts | Bound buffers/processors, capacity plan, independently monitored drop/error metrics | Safe burst-log drill measuring drops, ingest lag, and overhead |
+| Silent alerts when series vanish | No-data/heartbeat alerts distinguishing 0 from absent | Kill a test telemetry source in game day and time detection |
+| Head sampling misses rare failures | Outcome-biased sampling where appropriate with cost caps | Compare captured sample against known business failure sets |
+| Context lost across workers/queues | Correlation/event IDs, trace links, integration tests | Drill retries, DLQ, callbacks and verify trace stitching |
+| Measuring only HTTP 202 | Cohort business completion SLI and final-state tracking | Inject worker failure and confirm alerts fire properly |
+| Dashboards break on label renames | Label contract tests, service/version mappings, rollout checks | Validate dashboards/alerts on canary releases |
+| Unknown data-loss levels | Ingest/export counters, heartbeats, source-to-sink reconciliation | Collector-unavailable game day checking regional coverage metrics |
+| Reconciliation queries strain DB | Safe indexes/summaries, access controls, rate limits | Drill querying a small cohort measuring latency and DB load |
 
-### 11.3. Diễn tập “mù observability” an toàn
+### 11.3. Safe "Observability-Blind" Drills
 
-Một game day hữu ích không chỉ gây lỗi dịch vụ mà còn giả lập **mất một phần telemetry** trong môi trường có guardrails:
+A valuable game day injects not only service faults but also **controlled telemetry loss** inside guardrails:
 
-1. Giả lập worker chậm/đơn pending trên dữ liệu test.
-2. Cho một region mất logs hoặc traces có kiểm soát, nhưng vẫn giữ business state/metrics độc lập.
-3. Yêu cầu đội xác định tác động **mà không dựa vào dashboard bị mất**.
-4. Đo thời gian xác định T0, phân biệt zero/no-data và tìm được nguồn đối chứng.
-5. Diễn tập quy trình giảm thiểu an toàn và đối soát những operation unknown.
-6. Khôi phục pipeline; kiểm tra backfill, duplicates, timestamp ordering và độ phủ.
-7. Cập nhật runbook, alert, dashboard và owner từ kết quả thực nghiệm.
+1. Simulate slow workers / pending orders using test data.
+2. Intentionally drop logs or traces in one region while keeping independent business state/metrics intact.
+3. Require responders to determine impact **without relying on the missing dashboard**.
+4. Measure time to identify T0, separate zero from no-data, and locate independent controls.
+5. Practice safe mitigation and reconciling unknown operations.
+6. Restore the pipeline; verify backfill, duplicates, timestamp ordering, and coverage.
+7. Update runbooks, alerts, dashboards, and owners from empirical findings.
 
-Không chủ động cắt observability hoặc tạo giao dịch thật trên production nếu chưa được cho phép rõ, chưa có giới hạn phạm vi và kế hoạch rollback.
+Never intentionally sever production observability or generate real customer transactions without explicit authorization, strict scope limits, and a rollback plan.
 
-## 12. Checklist trực on-call khi dữ liệu chưa đầy đủ
+## 12. On-Call Checklist Under Incomplete Data
 
-- [ ] Đã xác định kết quả nghiệp vụ, cohort người dùng, phạm vi và T0 ước tính.
-- [ ] Đã phân biệt “không thấy lỗi” với “đã đo và không có lỗi”.
-- [ ] Đã kiểm tra nguồn metric/log/trace có bao phủ **đường lỗi** đang quan tâm.
-- [ ] Đã xem **target health, heartbeat, freshness, scrape gaps, ingest lag, drops** và sampling config.
-- [ ] Đã ghi rõ event time, ingest time, timezone, counter resets và thay đổi nhãn/phiên bản.
-- [ ] Đã kiểm tra sampling theo request/trace/operation và nguy cơ bias theo cohort/outcome.
-- [ ] Đã xem numerator/denominator/count, không tự đưa no-data về 0.
-- [ ] Đã đối chiếu nguồn nghiệp vụ, broker hoặc synthetic độc lập và giới hạn truy vấn production.
-- [ ] Đã đánh dấu bằng chứng nào được xác minh, ước lượng, chưa xác định và những giả định của khoảng giới hạn.
-- [ ] Đã viết ít nhất hai giả thuyết cạnh tranh: lỗi nghiệp vụ thật và lỗi quan sát, có phản chứng.
-- [ ] Đã ưu tiên giảm thiểu ảnh hưởng người dùng; không chờ toàn bộ telemetry trở lại nếu có biện pháp an toàn.
-- [ ] Đã có owner/guardrails cho rollback, thay đổi collector/sampling và thao tác đối soát.
-- [ ] Sau giảm thiểu, đã kiểm tra cả **business completion** lẫn **telemetry quality** và các operation pending/unknown.
-- [ ] Đã ghi postmortem không đổ lỗi và cải tiến runbook/alert/game day.
+- [ ] Defined business outcome, user cohort, scope, and estimated T0.
+- [ ] Distinguished "saw no errors" from "measured and confirmed zero errors."
+- [ ] Checked whether metric/log/trace sources cover the **failure path** in question.
+- [ ] Inspected **target health, heartbeats, freshness, scrape gaps, ingest lag, drops**, and sampling config.
+- [ ] Recorded event time, ingest time, timezone, counter resets, and label/version changes.
+- [ ] Checked sampling by request/trace/operation and risks of cohort/outcome bias.
+- [ ] Checked numerators/denominators/counts; never coerced no-data to zero.
+- [ ] Cross-checked independent business, broker, or synthetic sources with bounded production queries.
+- [ ] Labeled which evidence is verified, estimated, or unknown, plus assumptions behind logical bounds.
+- [ ] Formulated at least two competing hypotheses—real business fault vs. observation fault—with counter-evidence.
+- [ ] Prioritized user mitigation; did not wait for full telemetry restoration when safe action existed.
+- [ ] Established owners/guardrails for rollbacks, collector/sampling edits, and reconciliation.
+- [ ] Post-mitigation, verified both **business completion** and **telemetry quality**, plus pending/unknown items.
+- [ ] Captured blameless postmortem findings and improvements for runbooks/alerts/game days.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1 – Dashboard không có 5xx.** Từ 10:00, biểu đồ 5xx của region A trống; metric ingress cùng region cũng trống. Có thể kết luận region A không lỗi không?
+**Exercise 1 – Dashboard shows zero 5xx.** Starting at 10:00, region A's 5xx chart is blank; ingress metrics for the same region are also blank. Can we conclude region A has zero errors?
 
-**Gợi ý:** Không. Có thể target mất scrape, nhãn thay đổi hoặc toàn bộ dịch vụ/ngõ vào mất telemetry. Kiểm tra target discovery/up, heartbeat, API edge, synthetic và business outcome. Phân biệt chuỗi absent với zero thật.
+**Hint:** No. Scrapes may have failed, labels changed, or telemetry dropped for the entire region/service. Check target discovery/`up`, heartbeats, edge API metrics, synthetics, and business outcomes. Separate absent series from genuine zero.
 
-**Bài 2 – Lấy mẫu 5%.** Có 2.000 request, head sampling 5%; tập traces lưu không có lỗi. Điều gì không được kết luận?
+**Exercise 2 – 5% sampling.** Out of 2,000 requests with 5% head sampling, stored traces show zero errors. What may you not conclude?
 
-**Gợi ý:** Không được kết luận tỷ lệ lỗi tổng bằng 0. Sampling có thể bỏ sót lỗi hiếm; sample count và tính đại diện cần được kiểm chứng, chưa kể collector drop và các request không được trace.
+**Hint:** You may not conclude overall error rate is zero. Sampling can miss rare failures; sample size and representativeness need verification, alongside potential collector drops and untraced paths.
 
-**Bài 3 – 100 traces, tỷ lệ lỗi thật 1%.** Nếu mỗi trace là một phép lấy mẫu độc lập đại diện, xác suất không thấy lỗi trong 100 traces khoảng bao nhiêu?
+**Exercise 3 – 100 traces, 1% true error rate.** Assuming independent representative sampling, roughly what is the chance of seeing zero error traces in 100 samples?
 
-**Gợi ý:** `0,99^100 ≈ 36,6%`. Kết quả 0 trace lỗi không phủ định khả năng tồn tại 1% lỗi. Công thức không dùng trực tiếp khi sample biased.
+**Hint:** `0.99^100 ≈ 36.6%`. Zero failing traces does not rule out a 1% failure rate. Note the formula does not apply directly if sampling is biased.
 
-**Bài 4 – Khoảng giới hạn.** Trong 1.000 order đủ hạn, 820 hoàn tất đúng hạn, 100 đã xác minh không đúng hạn, 80 chưa biết. Hãy tính khoảng tỷ lệ hoàn tất.
+**Exercise 4 – Logical bounds.** Out of 1,000 matured orders, 820 completed on time, 100 are verified late/failed, and 80 are unknown. Compute the completion-rate bounds.
 
-**Gợi ý:** Thấp nhất `820/1000 = 82%`, cao nhất `(820+80)/1000 = 90%`. Đây là khoảng logic theo unknown, không phải confidence interval, và giả định mẫu số đúng.
+**Hint:** Lower bound `820/1000 = 82%`, upper bound `(820+80)/1000 = 90%`. This is a logical interval over unknowns, not a confidence interval, assuming an accurate denominator.
 
-**Bài 5 – Log xuất hiện trễ.** Event time của lỗi là 09:02, ingest time 09:09 và alert lúc 09:10. Có thể ghi T0 = 09:09 không?
+**Exercise 5 – Delayed logs.** Error event time is 09:02, ingest time is 09:09, and alert fired at 09:10. Should we record T0 = 09:09?
 
-**Gợi ý:** Không nên. T0 theo tác động người dùng và event time có chất lượng phù hợp, không mặc định ingest time. Kiểm tra clock skew, audit và SLI; ghi khoảng bất định nếu nguồn chưa đủ.
+**Hint:** No. Base T0 on user impact and reliable event time, not ingest time by default. Check clock skew, audits, and SLIs; record an uncertainty interval if sources are sparse.
 
-**Bài 6 – Collector báo không có drops.** Collector mất scrape từ 11:05 đến 11:10; trong dashboard dropped records ghi 0. Có thể tin không có mất logs?
+**Exercise 6 – Collector reports zero drops.** The collector failed scrapes from 11:05 to 11:10; the dropped-records dashboard shows 0. Can we trust zero log loss?
 
-**Gợi ý:** Không. Counter drop của chính collector có thể vắng hoặc stale. Cần kiểm tra target/heartbeat, queue/exporter, backend ingress và nguồn độc lập; không coi no-data là zero.
+**Hint:** No. The collector's own drop counter may be absent or stale. Check targets/heartbeats, queues/exporters, backend ingress, and independent sources; never equate no-data with zero.
 
-**Bài 7 – Telemetry đã phục hồi.** Sau sửa collector, traces xuất hiện lại nhưng tỷ lệ đơn hoàn tất đúng hạn vẫn 80%. Có thể đóng incident?
+**Exercise 7 – Telemetry restored.** After fixing the collector, traces return yet on-time order completion remains 80%. Can the incident close?
 
-**Gợi ý:** Chưa. Khả năng quan sát được khôi phục không đồng nghĩa nghiệp vụ khôi phục. Tiếp tục điều tra nguyên nhân và giảm thiểu; xác nhận user SLI, queue, pending, DLQ, reconciliation.
+**Hint:** Not yet. Restored visibility does not equal restored business service. Continue investigating root causes and mitigating; verify user SLIs, queues, pending items, DLQ, and reconciliation.
 
-**Bài 8 – Tăng sampling khi production quá tải.** Đội đề xuất bật trace 100% trên mọi region. Bạn cần đánh giá gì?
+**Exercise 8 – Raising sampling during production overload.** A team proposes 100% tracing across every region. What must you evaluate?
 
-**Gợi ý:** Collector/backend headroom, buffer/drop, storage cost, dữ liệu nhạy cảm, tác động CPU/network và phạm vi quyền hạn. Ưu tiên sampling có giới hạn theo route/cohort và thời hạn rõ, hoặc dùng nguồn quan sát đã có để tránh làm tình hình tệ hơn.
+**Hint:** Collector/backend headroom, buffers/drops, storage cost, sensitive data, CPU/network overhead, and authority limits. Prefer scoped sampling by route/cohort with clear TTLs, or rely on existing signals to avoid worsening overload.
 
-**Bài 9 – Postmortem không đổ lỗi.** Một canary thay đổi tên metric, khiến dashboard trống mà không alert. Viết hai hành động cải tiến có thể đo được.
+**Exercise 9 – Blameless postmortem.** A canary renamed a metric, turning dashboards blank without alerting. Write two measurable improvement actions.
 
-**Gợi ý:** Bổ sung contract test và kiểm tra dashboard theo canary/version; cấu hình no-data/heartbeat alert riêng với diễn tập ngắt series. Đặt owner, tiêu chí phát hiện và quy trình rollback instrumentation, không dừng ở quy kết người viết metric.
+**Hint:** Add metric contract tests and canary/version dashboard checks; configure separate no-data/heartbeat alerts tested via series-drop drills. Assign owners, detection targets, and instrumentation rollback steps rather than blaming the metric author.
 
 ---
 
-**Ghi nhớ:** **Telemetry cho biết phần đã được ghi nhận, không phải toàn bộ sự thật của hệ thống.** Sampling, thiếu propagation, collector drops, ingest lag, metric staleness và thay đổi labels có thể khiến dashboard “xanh” trong lúc người dùng bị lỗi. Chẩn đoán đáng tin cần kiểm tra **chất lượng nguồn đo**, dùng bằng chứng nghiệp vụ độc lập, trình bày bất định minh bạch và không suy “không lỗi” từ “không dữ liệu”. Khi Incident Command giảm thiểu sự cố, hãy phục hồi và xác minh đồng thời **trạng thái nghiệp vụ** lẫn **khả năng quan sát**, rồi cải tiến runbook, cảnh báo no-data và postmortem không đổ lỗi.
-
+**Remember:** **Telemetry shows what was successfully recorded, not the entirety of system truth.** Sampling, missing propagation, collector drops, ingest lag, metric staleness, and label changes can keep dashboards "green" while users fail. Reliable diagnostics verifies **measurement quality**, leverages independent business evidence, states uncertainty transparently, and never infers "zero errors" from "no data." During Incident Command mitigation, restore and verify both **business state** and **observability**, then feed lessons into runbooks, no-data alerts, and blameless postmortems.

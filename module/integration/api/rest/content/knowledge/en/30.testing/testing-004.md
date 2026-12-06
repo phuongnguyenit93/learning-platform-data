@@ -1,13 +1,13 @@
-# Contract test giữa provider, consumer và OpenAPI
+# Contract Testing Between Provider, Consumer, and OpenAPI
 
-> **Chương:** Kiểm thử  
-> **Module:** **INTEGRATION_API_REST** — thiết kế REST API theo resource, URI, phương thức và mã trạng thái HTTP, hợp đồng dữ liệu rõ ràng; học phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương.
+> **Chapter:** Testing  
+> **Module:** **INTEGRATION_API_REST** — designing REST APIs around resources, URIs, HTTP methods and status codes, and clear data contracts; learning pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring or equivalent technologies.
 >
-> **Ý chính:** Một endpoint trả HTTP `200` trong unit test chưa chứng minh client thật gọi được. **Contract test** kiểm các cam kết quan sát được qua HTTP giữa API cung cấp dịch vụ (**provider**) và ứng dụng sử dụng (**consumer**). **OpenAPI** là đặc tả chung, còn consumer contract ghi lại những hành vi consumer thực sự dựa vào. Provider phải kiểm chứng rằng phiên bản đang triển khai đáp ứng được những cam kết đó.
+> **Key takeaway:** An endpoint returning HTTP `200` in a unit test does not prove a real client can integrate with it. **Contract testing** verifies the externally observable commitments over HTTP between the service-providing API (**provider**) and the calling application (**consumer**). **OpenAPI** serves as the shared specification, while consumer contracts capture the behaviors consumers actually depend on. The provider must verify that the deployed version fulfills those commitments.
 
-## 1. Vì sao cần contract test?
+## 1. Why Do We Need Contract Testing?
 
-Giả sử `orders-api` cung cấp đơn hàng cho `storefront-web` và `billing-service`:
+Suppose `orders-api` supplies orders to `storefront-web` and `billing-service`:
 
 ```http
 GET /v1/orders/ord-1001 HTTP/1.1
@@ -16,7 +16,7 @@ Authorization: Bearer <test-access-token>
 Accept: application/json
 ```
 
-Phản hồi mà consumer đã tích hợp:
+The response the consumer was built against:
 
 ```http
 HTTP/1.1 200 OK
@@ -32,52 +32,52 @@ ETag: "order-1001-v3"
 }
 ```
 
-Provider thay `amountMinor` thành `amount`, hoặc trả `status="SETTLED"` trong khi consumer chỉ hiểu `NEW`/`PAID`/`CANCELLED`. Provider có thể vẫn vượt qua các bài test của mình, nhưng `billing-service` có thể tính sai tiền hoặc vỡ khi deserialize.
+Suppose the provider renames `amountMinor` to `amount`, or returns `status="SETTLED"` while the consumer only understands `NEW`/`PAID`/`CANCELLED`. The provider might still pass all of its own tests, yet `billing-service` could miscalculate money or fail deserialization.
 
-Contract test giải quyết **sự lệch kỳ vọng** này. Người học cần đạt được các kết quả sau:
+Contract testing resolves this **expectation mismatch**. Learners should achieve the following outcomes:
 
-1. Phân biệt provider, consumer, OpenAPI specification, consumer-driven contract, contract artifact và provider verification.
-2. Xác định phần nào của HTTP contract phải kiểm: method, path, query, headers, auth, status, content type, body schema, giá trị domain và lỗi.
-3. Viết test consumer với mock provider có ràng buộc, test provider với Spring MVC và kết nối chúng bằng contract artifact có version.
-4. Áp dụng compatibility gate khi thay schema/API, kể cả khi client và server được triển khai độc lập.
-5. Giải thích giới hạn contract test và kết hợp đúng với unit, integration, security và end-to-end tests.
+1. Distinguish provider, consumer, OpenAPI specification, consumer-driven contract, contract artifact, and provider verification.
+2. Identify which parts of the HTTP contract must be tested: method, path, query, headers, auth, status, content type, body schema, domain values, and errors.
+3. Write consumer tests against a constrained mock provider, provider tests with Spring MVC, and connect them using versioned contract artifacts.
+4. Apply compatibility gates when changing schemas/APIs, even when clients and servers deploy independently.
+5. Explain the limits of contract testing and combine it appropriately with unit, integration, security, and end-to-end tests.
 
-## 2. Thuật ngữ và ranh giới trách nhiệm
+## 2. Terminology and Responsibility Boundaries
 
-| Thuật ngữ | Trong ví dụ | Trách nhiệm |
+| Term | In This Example | Responsibility |
 |---|---|---|
-| **Provider** | `orders-api` | Sở hữu implementation và công bố hành vi HTTP có thể sử dụng. |
-| **Consumer** | `storefront-web`, `billing-service` | Gửi request và dựa vào một tập nhỏ hành vi từ provider. |
-| **OpenAPI document** | `openapi.yaml` | Mô tả tài nguyên, operation, parameters, security schemes, status, schemas và examples. |
-| **Consumer contract** | Pact interaction hoặc artifact tương đương | Ghi rõ một consumer cần gì và kỳ vọng gì trong một tình huống. |
-| **Provider verification** | Test provider chạy trên contract | Chứng minh provider ở một revision cụ thể đáp ứng interaction đã công bố. |
-| **Compatibility check** | Diff đặc tả hoặc verification của consumer đang dùng | Phát hiện thay đổi có thể phá ứng dụng khác trước khi triển khai. |
-| **Contract broker/registry** | Pact Broker hoặc kho artifact có metadata | Lưu contract, consumer/provider versions, nhánh, môi trường và kết quả verify. |
+| **Provider** | `orders-api` | Owns the implementation and publishes usable HTTP behavior. |
+| **Consumer** | `storefront-web`, `billing-service` | Sends requests and relies on a subset of provider behaviors. |
+| **OpenAPI document** | `openapi.yaml` | Describes resources, operations, parameters, security schemes, statuses, schemas, and examples. |
+| **Consumer contract** | Pact interaction or equivalent artifact | Specifies what a consumer needs and expects in a given scenario. |
+| **Provider verification** | Provider tests run against contracts | Proves a specific provider revision satisfies published interactions. |
+| **Compatibility check** | Spec diff or verification against active consumers | Detects breaking changes before deployment. |
+| **Contract broker/registry** | Pact Broker or metadata-backed artifact store | Stores contracts, consumer/provider versions, branches, environments, and verification results. |
 
-**Provider không nhất thiết là một công ty bên ngoài.** Bất kỳ service nào expose API có consumer độc lập đều có ranh giới contract. Người dùng API qua browser cũng là consumer; tuy nhiên CORS/cookie/CSP thường cần test browser riêng vì OpenAPI schema không mô tả đầy đủ chính sách trình duyệt.
+**A provider does not have to be an external company.** Any service exposing an API to independent consumers has a contract boundary. Browser-based API callers are also consumers; however, CORS/cookies/CSP generally require dedicated browser tests because OpenAPI schemas do not fully capture browser policies.
 
-Một consumer có thể chỉ phụ thuộc vào `id`, `status` và `amountMinor`. Consumer khác có thể phụ thuộc `ETag`, phân trang hoặc mã lỗi `404`. Vì vậy:
+One consumer might depend only on `id`, `status`, and `amountMinor`. Another might depend on `ETag`, pagination, or `404` error codes. Therefore:
 
-- **OpenAPI** mô tả API *được công bố* và các khả năng mà provider hứa.
-- **Consumer-driven contract (CDC)** mô tả *hành vi consumer thật sự cần* để hoạt động.
-- **Provider verification** chạy các kỳ vọng đó trên provider ở một trạng thái dữ liệu có thể tái lập.
-- **End-to-end test** xác minh luồng có nhiều thành phần thật; thường ít trường hợp hơn vì tốn kém và khó ổn định.
+- **OpenAPI** describes the *published* API and capabilities the provider promises.
+- **Consumer-driven contracts (CDC)** describe the *behaviors consumers actually need* to function.
+- **Provider verification** executes those expectations against the provider in a reproducible data state.
+- **End-to-end tests** verify flows across multiple real components; there are usually fewer of them because they are costly and harder to keep stable.
 
-Một file OpenAPI chỉ nằm trong repository **chưa phải contract testing** nếu không có kiểm tra implementation hoặc hành vi consumer đối với nó.
+An OpenAPI file merely sitting in a repository **is not contract testing** unless implementations or consumer behaviors are verified against it.
 
-### 2.1. Các loại hợp đồng cần phân biệt
+### 2.1. Types of Contracts to Distinguish
 
 **Wire contract:** method, URI, headers, status, encoding, media type, JSON shape.
 
-**Schema contract:** trường nào bắt buộc, kiểu dữ liệu, format, enum, phạm vi giá trị, điều kiện nullable, unknown fields, cấu trúc phân trang.
+**Schema contract:** required fields, data types, formats, enums, value ranges, nullability, unknown fields, pagination structure.
 
-**Semantic contract:** ý nghĩa của `status=PAID`, đơn vị `amountMinor`, ownership của đơn hàng, ý nghĩa `404`/`409`, idempotency và thời điểm request có tác dụng.
+**Semantic contract:** what `status=PAID` means, the unit of `amountMinor`, order ownership, the meaning of `404`/`409`, idempotency, and when a request takes effect.
 
-**Operational contract:** timeout, `429`, `Retry-After`, cache semantics, giới hạn kích thước, retry behavior, SLA; một số điều được mô tả trong OpenAPI, một số cần test resiliency/observability ngoài schema.
+**Operational contract:** timeouts, `429`, `Retry-After`, cache semantics, size limits, retry behavior, SLAs; some are documented in OpenAPI, while others require resilience/observability tests beyond schemas.
 
-Contract test tập trung vào những gì consumer **quan sát và phụ thuộc**. Không khóa cứng các chi tiết triển khai như tên table, class controller, cấu trúc DB hoặc thứ tự trường JSON nếu consumer không cần.
+Contract tests focus on what consumers **observe and rely upon**. Do not lock down implementation details such as table names, controller classes, DB structure, or JSON field order if consumers do not require them.
 
-## 3. Ba vai trò phối hợp như thế nào?
+## 3. How Do the Three Roles Coordinate?
 
 ```mermaid
 sequenceDiagram
@@ -86,55 +86,55 @@ sequenceDiagram
     participant P as Provider CI
     participant D as Deployment gate
 
-    C->>C: Test client với mock provider
+    C->>C: Test client against mock provider
     C->>B: Publish contract + consumer version
-    P->>B: Lấy contract liên quan các consumer
+    P->>B: Fetch relevant consumer contracts
     P->>P: Seed provider states + verify HTTP
     P->>B: Publish verification + provider version
-    D->>B: Kiểm tương thích các version sẽ deploy
-    B-->>D: Cho phép hoặc chặn theo kết quả
+    D->>B: Check compatibility of versions to deploy
+    B-->>D: Allow or block based on results
 ```
 
-Một vòng thay đổi điển hình:
+A typical change cycle:
 
-1. Consumer mô tả interaction quan trọng và chạy test trên mock provider. Test chứng minh **client gửi request đúng kỳ vọng và xử lý response hợp đồng**. Mock đã được lập trình để trả kết quả, nên bước này **không chứng minh provider thật đúng**.
-2. Contract artifact được lưu kèm consumer name, version (thường là commit SHA), branch và metadata để tránh nhầm bản cũ.
-3. Provider CI lấy những contract cần đáp ứng, chuẩn bị dữ liệu bằng **provider states**, chạy verification trên provider thực/test instance.
-4. Registry lưu kết quả “provider revision P đã xác minh contract revision C”; deploy gate kiểm đúng cặp version và môi trường mục tiêu, tránh coi việc một phiên bản bất kỳ từng pass là đủ.
-5. Provider và consumer triển khai theo thứ tự tương thích. Nếu consumer phụ thuộc field mới, provider thường được triển khai trước với field mới dạng backward-compatible; sau đó consumer mới dùng field đó.
+1. The consumer describes key interactions and runs tests against a mock provider. The tests prove **the client sends the expected requests and handles the contracted responses**. Because the mock is programmed to return those responses, this step **does not prove the real provider works**.
+2. The contract artifact is stored with consumer name, version (usually commit SHA), branch, and metadata to avoid mixing up stale versions.
+3. Provider CI fetches the contracts it must satisfy, prepares data via **provider states**, and runs verification against the real/test provider instance.
+4. The registry records “provider revision P verified contract revision C”; deployment gates check the exact version pair and target environment, rather than assuming any single historical pass suffices.
+5. Provider and consumer deploy in compatible order. If a consumer needs a new field, the provider typically deploys first with the new field added in a backward-compatible way; only then does the consumer start using it.
 
-**Quan trọng:** “Test của consumer pass” và “Provider verification pass” là hai bằng chứng khác nhau. Test xanh ở một phía không được dùng để thay kết quả của phía còn lại.
+**Important:** “Consumer tests pass” and “Provider verification passes” are two distinct pieces of evidence. Passing tests on one side must never substitute for verification on the other.
 
-### 3.1. API-first và consumer-driven khác nhau thế nào?
+### 3.1. How Do API-First and Consumer-Driven Differ?
 
-Có hai chiều triển khai đều hợp lệ.
+Both workflows are valid.
 
 **API-first / schema-driven:**
 
 ```text
-Thiết kế OpenAPI
-    -> review và lint
-    -> sinh client/server stub nếu cần
+Design OpenAPI
+    -> review and lint
+    -> generate client/server stubs if needed
     -> implement
-    -> validate provider request/response với OpenAPI
+    -> validate provider requests/responses against OpenAPI
     -> consumer integration tests
 ```
 
 **Consumer-driven:**
 
 ```text
-Consumer viết interaction đang cần
-    -> chạy mock provider & publish contract
-    -> provider verify
-    -> registry xác nhận các version tương thích
+Consumer writes needed interactions
+    -> run mock provider & publish contract
+    -> provider verifies
+    -> registry confirms compatible versions
     -> deploy
 ```
 
-Có thể dùng **cả hai**: OpenAPI là hợp đồng công khai rộng, consumer contract đo chính xác hành vi quan trọng theo từng consumer. Contract test không thay thế công việc thiết kế OpenAPI, còn OpenAPI lint/diff không chứng minh logic thực tế của provider.
+You can use **both**: OpenAPI serves as the broad public contract, while consumer contracts measure exact critical behaviors per consumer. Contract testing does not replace OpenAPI design, and OpenAPI linting/diffing does not prove the provider's actual logic.
 
-## 4. Đặc tả OpenAPI mẫu: đơn hàng
+## 4. Sample OpenAPI Specification: Orders
 
-Đây là ví dụ OpenAPI **3.1** cho `GET /v1/orders/{orderId}`. Mục tiêu là minh họa một hợp đồng có định nghĩa đủ rõ để test, không phải đặc tả production đầy đủ mọi operation.
+Here is an OpenAPI **3.1** example for `GET /v1/orders/{orderId}`. The goal is to illustrate a contract clear enough to test, not a complete production spec of all operations.
 
 ```yaml
 openapi: 3.1.0
@@ -148,10 +148,10 @@ paths:
   /v1/orders/{orderId}:
     get:
       operationId: getOrder
-      summary: Đọc đơn hàng thuộc quyền truy cập của caller
+      summary: Read an order accessible to the caller
       description: >
-        Yêu cầu quyền orders.read và quyền đọc object theo tenant/owner.
-        amountMinor là đơn vị nhỏ nhất của currency; không phải số float.
+        Requires orders.read permission and object-level read access per tenant/owner.
+        amountMinor is the smallest unit of currency; not a floating-point number.
       security:
         - bearerAuth: []
       parameters:
@@ -163,10 +163,10 @@ paths:
             pattern: "^ord-[0-9]+$"
       responses:
         "200":
-          description: Đọc đơn hàng thành công
+          description: Order read successfully
           headers:
             ETag:
-              description: Entity tag cho conditional request
+              description: Entity tag for conditional requests
               schema:
                 type: string
           content:
@@ -215,7 +215,7 @@ components:
         createdAt:
           type: string
           format: date-time
-      # Response có thể thêm property tương thích trong tương lai.
+      # Responses may add compatible properties in the future.
       additionalProperties: true
 
     Problem:
@@ -233,7 +233,7 @@ components:
 
   responses:
     Unauthorized:
-      description: Thiếu hoặc token không hợp lệ
+      description: Missing or invalid token
       headers:
         WWW-Authenticate:
           schema:
@@ -243,19 +243,19 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Forbidden:
-      description: Đã xác thực nhưng không được phép
+      description: Authenticated but not permitted
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     NotFound:
-      description: Không tìm thấy đơn hàng hoặc ẩn tài nguyên theo policy
+      description: Order not found or resource hidden per policy
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     RateLimited:
-      description: Quá giới hạn gọi API
+      description: API rate limit exceeded
       headers:
         Retry-After:
           schema:
@@ -266,18 +266,18 @@ components:
             $ref: "#/components/schemas/Problem"
 ```
 
-Những ràng buộc cần hiểu đúng:
+Constraints to understand accurately:
 
-- `operationId` giúp công cụ sinh client và định danh operation; đổi tên có thể làm **breaking change cho generated client** ngay cả khi HTTP path không đổi.
-- `required` trong **response** yêu cầu provider trả đủ trường đó. `additionalProperties: true` cho phép thêm trường trong tương lai, nhưng consumer cũng phải có parser chịu được trường lạ.
-- `amountMinor` là integer; consumer không được tự đoán đây là USD hay cent nếu hợp đồng không nói. Với từng currency, đơn vị nhỏ nhất được định nghĩa theo chính sách tiền tệ; không dùng `double` cho tiền bạc.
-- `status` dùng enum đóng. Thêm `REFUNDED` vào response có thể làm client có switch exhaustive hoặc parser enum strict bị lỗi; **không tự coi thêm giá trị enum là backward-compatible**.
-- `format: date-time` mô tả định dạng RFC 3339. Với OpenAPI 3.1/JSON Schema, kiểm `format` có thể là annotation nếu công cụ không bật assertion; phải xác minh behavior của validator.
-- `bearerAuth` chỉ diễn tả cơ chế Bearer ở OpenAPI; kiểm issuer/audience/JWT signature/introspection, scope `orders.read` và owner/tenant phải do security implementation/test thực thi. Một số tổ chức dùng OAuth2 security scheme để khai báo scopes; chọn cách mô tả khớp kiến trúc thực.
-- `ETag` có thể xuất hiện trên 200; nếu consumer dựa vào conditional request, cần thêm contract cho `If-None-Match` và `304 Not Modified`, cùng cache/security semantics.
-- Header `Retry-After` là HTTP-date hoặc số giây. Contract phải nêu consumer xử lý cả hai định dạng nếu sử dụng, và giới hạn backoff.
+- `operationId` helps client generators and identifies operations; renaming it can be a **breaking change for generated clients** even if the HTTP path stays the same.
+- `required` in a **response** obligates the provider to return those fields. `additionalProperties: true` allows future field additions, provided consumers also use parsers that tolerate unknown fields.
+- `amountMinor` is an integer; consumers must not guess whether it means USD or cents if unspecified. For each currency, the minor unit is defined by monetary policy; never use `double` for money.
+- `status` uses a closed enum. Adding `REFUNDED` to a response can break clients with exhaustive switches or strict enum parsers; **never assume adding an enum value is automatically backward-compatible**.
+- `format: date-time` describes RFC 3339 formatting. In OpenAPI 3.1/JSON Schema, `format` validation may act purely as an annotation unless tools enable assertion; verify your validator's behavior.
+- `bearerAuth` only describes the Bearer scheme in OpenAPI; checking issuer/audience/JWT signature/introspection, `orders.read` scope, and owner/tenant must be enforced by security implementation and tests. Some teams use OAuth2 security schemes to declare scopes; match the description to the real architecture.
+- `ETag` can appear on 200; if consumers rely on conditional requests, add contracts for `If-None-Match` and `304 Not Modified`, along with cache/security semantics.
+- The `Retry-After` header is either an HTTP-date or a number of seconds. The contract should state whether consumers handle both formats and cap backoff.
 
-### 4.1. Ví dụ lỗi vẫn thuộc contract
+### 4.1. Error Responses Are Also Part of the Contract
 
 ```http
 GET /v1/orders/ord-9999 HTTP/1.1
@@ -292,28 +292,28 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/order-not-found",
-  "title": "Không tìm thấy đơn hàng",
+  "title": "Order not found",
   "status": 404
 }
 ```
 
-Nếu consumer dựa vào `404` để hiển thị “đơn hàng không tồn tại”, provider thay bằng `200` cùng `{"error":"not_found"}` là phá hợp đồng dù JSON vẫn hợp lệ. Nếu provider trả `401` cho mọi trường hợp không được phép, client có thể lặp lại đăng nhập dù token hợp lệ; phân biệt `401` (authentication) và `403` (authorization) trong hợp đồng và test.
+If a consumer relies on `404` to display “order does not exist”, changing the provider to return `200` with `{"error":"not_found"}` breaks the contract even though the JSON is valid. If the provider returns `401` for every unauthorized scenario, clients may keep prompting for login even with a valid token; distinguish `401` (authentication) and `403` (authorization) in both contracts and tests.
 
-Trong mô hình multitenant, server có thể trả `404` để tránh tiết lộ tồn tại object của tenant khác. Điều này phải là chính sách có chủ ý, được test nhất quán, không phải kết quả tùy hứng của controller.
+In multi-tenant systems, servers may return `404` to avoid leaking the existence of another tenant's object. This must be an intentional, consistently tested policy—not an accidental controller outcome.
 
-## 5. Bắt đầu từ consumer: nó thật sự dựa vào những gì?
+## 5. Starting from the Consumer: What Does It Actually Depend On?
 
-Giả sử `storefront-web` chỉ hiển thị ID, trạng thái, số tiền và thời điểm tạo. Consumer test phải chứng minh:
+Suppose `storefront-web` only displays ID, status, amount, and creation timestamp. Consumer tests must prove:
 
-- Client gọi **đúng HTTP method/path/headers** và cách đưa access token.
-- Client parse những trường bắt buộc theo hợp đồng, không tự đọc trường chưa được bảo đảm.
-- Client xử lý `200`, `404`, `401` và `429` phù hợp.
-- Client **không phụ thuộc** thứ tự key JSON hoặc những field không dùng.
-- Client không giả định mọi 2xx đều mang cùng body, không nuốt lỗi thành một đơn hàng rỗng.
+- The client sends the **right HTTP method/path/headers** and passes the access token properly.
+- The client parses the contracted required fields without reading unguaranteed fields.
+- The client handles `200`, `404`, `401`, and `429` appropriately.
+- The client **does not depend on** JSON key ordering or unused fields.
+- The client does not assume every 2xx carries the same body or swallow errors as an empty order.
 
-### 5.1. Java/Spring RestClient của consumer
+### 5.1. Consumer Java/Spring RestClient
 
-Ví dụ Spring Framework 6.1+ với `RestClient`. Để ngắn gọn, Jackson/`Instant` được giả định đã cấu hình bởi ứng dụng Spring Boot có hỗ trợ Java Time. Trong một hệ khác, cấu hình serializer/deserializer tương ứng.
+Spring Framework 6.1+ example using `RestClient`. For brevity, Jackson/`Instant` are assumed to be configured by a Spring Boot application with Java Time support. In another stack, configure serializers/deserializers accordingly.
 
 ```java
 package example.storefront.client;
@@ -358,11 +358,11 @@ public final class OrdersClient {
 }
 ```
 
-`OrderView` là cấu trúc consumer dùng. Trong production nên kiểm đầy đủ: `status` thuộc tập/chiến lược xử lý giá trị mới, `amountMinor >= 0`, `currency` hợp lệ, `createdAt` parse được và giới hạn response bytes. Ví dụ cho thấy **không thể mặc định provider response đáng tin** chỉ vì test hợp đồng xanh ở CI.
+`OrderView` is the structure used by the consumer. Production code should validate thoroughly: `status` belongs to a known set or handles unknown values, `amountMinor >= 0`, `currency` is valid, `createdAt` parses cleanly, and response byte size is bounded. The example shows **you cannot blindly trust provider responses** just because contract tests are green in CI.
 
-### 5.2. Test consumer không cần chạy provider thật
+### 5.2. Testing the Consumer Without Running the Real Provider
 
-`MockRestServiceServer` của Spring Test có thể chặn request từ `RestClient` và trả response giả theo kỳ vọng:
+Spring Test's `MockRestServiceServer` can intercept requests from `RestClient` and return expected mock responses:
 
 ```java
 package example.storefront.client;
@@ -461,18 +461,18 @@ class OrdersClientTest {
 }
 ```
 
-**Ý nghĩa và giới hạn của test:**
+**Significance and limitations of this test:**
 
-- Đã kiểm đường request và cách consumer xử lý **một số** response đại diện.
-- Test dùng response mà **chính consumer dựng**, nên provider vẫn có thể trả trường sai, status khác hoặc mất header mà test consumer vẫn xanh.
-- `@JsonIgnoreProperties(ignoreUnknown = true)` trên `OrderView` cho phép bỏ qua `futureOptionalField` khi response được mở rộng. Nếu dùng mapper/SDK khác, phải kiểm riêng chính sách unknown properties. Không dựa vào “schema mở” nếu client không chịu trường lạ.
-- `Long` cho `amountMinor` cho phép nhận biết field bị thiếu (`null`); nếu dùng primitive `long`, một số cấu hình deserializer có thể mặc định thành `0`, khiến response thiếu giá tiền trông giống giá bằng 0. Validation consumer phải chặn các field quan trọng bị thiếu hoặc sai kiểu.
-- Lớp test này cần được nối với **contract artifact và provider verification**, hoặc được kết hợp với kiểm OpenAPI trên provider, để tạo bằng chứng hai phía.
-- Trong thực tế, token test không được là credential production; test này không chứng minh OAuth/JWT verification đúng.
+- Verifies the request path and how the consumer handles **several** representative responses.
+- Because the test uses responses **constructed by the consumer itself**, the provider could still return wrong fields, different statuses, or drop headers while consumer tests stay green.
+- `@JsonIgnoreProperties(ignoreUnknown = true)` on `OrderView` ignores `futureOptionalField` when responses expand. If using another mapper/SDK, explicitly check unknown-property policies. Do not rely on “open schemas” if the client rejects unknown fields.
+- Using `Long` for `amountMinor` detects missing fields (`null`); using primitive `long` can cause some deserializer configurations to default to `0`, making a missing price look like zero. Consumer validation must reject missing or mistyped critical fields.
+- This test layer must connect to **contract artifacts and provider verification**, or be paired with OpenAPI validation on the provider, to establish two-sided evidence.
+- In practice, test tokens must never be production credentials; this test does not prove OAuth/JWT verification works.
 
-### 5.3. Consumer-driven contract bằng Pact: mô hình interaction
+### 5.3. Consumer-Driven Contracts with Pact: Interaction Model
 
-Với Pact, consumer test dùng Pact mock provider, khai báo interaction với **request matcher**, **response matcher** và **provider state**; sau đó framework sinh file contract phiên bản cụ thể. Một diễn tả *minh họa, không phải cú pháp Pact JSON chính thức*:
+With Pact, consumer tests use a Pact mock provider, declare interactions with **request matchers**, **response matchers**, and **provider states**, and then let the framework generate a versioned contract file. An *illustrative representation, not official Pact JSON syntax*:
 
 ```yaml
 consumer: storefront-web
@@ -500,23 +500,23 @@ matchers:
   amountMinor: "integer >= 0"
 ```
 
-Bản contract thật phải do Pact library sinh theo phiên bản Pact specification đang sử dụng; syntax ở trên chỉ giải thích các thành phần. Tránh dùng matcher **quá rộng** (“mọi string đều ổn”) khiến provider đổi `status` từ `PAID` sang `UNKNOWN` mà test vẫn pass. Ngược lại, tránh match cứng những dữ liệu không có ý nghĩa hợp đồng như timestamp chính xác nếu consumer chỉ yêu cầu “date-time hợp lệ”. Dùng matcher đúng mức độ: exact cho method/path/giá trị định danh cần tương quan, type/regex/format cho field có phép biến thiên.
+Actual contracts must be generated by the Pact library matching the Pact specification version in use; the syntax above simply explains the parts. Avoid **overly broad** matchers (“any string is fine”) that allow the provider to change `status` from `PAID` to `UNKNOWN` with tests still passing. Conversely, avoid rigidly matching values without contract significance such as exact timestamps when the consumer only requires “a valid date-time”. Use matchers at the right precision: exact for methods/paths/correlating identifiers, and type/regex/format for fields allowed to vary.
 
-**Provider state** là tiền điều kiện, ví dụ “ord-1001 tồn tại, thuộc tenant A và user-42”. Đây là **lệnh thiết lập fixture của provider trong môi trường test**, không phải endpoint công khai cho client production. Provider state có thể tạo record, fake downstream hoặc reset dữ liệu để verification deterministic.
+**Provider state** is the precondition, e.g., “ord-1001 exists, belonging to tenant A and user-42”. It is a **provider-side test-fixture setup instruction**, not a public endpoint for production clients. Provider states may insert records, fake downstreams, or reset data to make verification deterministic.
 
-Nếu nhiều consumer dùng provider, mỗi consumer xuất bản những interaction của mình. Provider cần verify các hợp đồng **còn liên quan tới các phiên bản consumer đang triển khai**, không chỉ contract mới nhất trên main branch.
+When multiple consumers use a provider, each consumer publishes its own interactions. The provider must verify contracts **relevant to currently deployed consumer versions**, not only the latest contracts on the main branch.
 
-## 6. Provider verification với Java/Spring
+## 6. Provider Verification with Java/Spring
 
-Ở phía `orders-api`, provider verification phải chứng minh endpoint thật đáp ứng các interaction. Có ba tầng kiểm tra cần kết hợp:
+On the `orders-api` side, provider verification must prove the real endpoint satisfies the interactions. Three verification layers should be combined:
 
-1. **Provider HTTP behavior:** test ứng dụng qua MockMvc/WebTestClient hoặc HTTP server với fixture, gồm filter/security/serialization tùy test scope.
-2. **OpenAPI conformance:** dùng validator nhận OpenAPI và request/response thực để kiểm status, headers, media type, schema; không chỉ lặp lại assertion thủ công.
-3. **Consumer contracts:** chạy verifier Pact/Spring Cloud Contract hoặc framework tương đương trên provider states; ghi kết quả theo provider version.
+1. **Provider HTTP behavior:** test the application via MockMvc/WebTestClient or an HTTP server with fixtures, including filters/security/serialization depending on test scope.
+2. **OpenAPI conformance:** use a validator taking OpenAPI and actual requests/responses to verify statuses, headers, media types, and schemas, rather than repeating manual assertions alone.
+3. **Consumer contracts:** run the Pact/Spring Cloud Contract verifier (or equivalent) against provider states and record results per provider version.
 
-### 6.1. Ví dụ MockMvc kiểm response và quyền truy cập
+### 6.1. MockMvc Example Verifying Response and Access Control
 
-Giả định có `orders-api` dùng Spring Boot 3, Spring Security, Spring MVC. Mẫu sau giả định database test được seed với `ord-1001` thuộc subject `user-42`. Tên file fixture là ví dụ cần tạo khi đưa vào project; không có file fixture trong bài này.
+Assume `orders-api` uses Spring Boot 3, Spring Security, and Spring MVC. The sample below assumes the test database is seeded with `ord-1001` owned by subject `user-42`. Fixture filenames are illustrative placeholders to create in a real project; no fixture files exist in this lesson.
 
 ```java
 package example.orders.contract;
@@ -580,13 +580,13 @@ class GetOrderProviderTest {
                     .jwt(j -> j.subject("user-from-other-tenant"))
                     .authorities(new SimpleGrantedAuthority(
                         "SCOPE_orders.read"))))
-            // Chính sách ví dụ: không tiết lộ sự tồn tại đơn hàng.
+            // Example policy: do not reveal order existence.
             .andExpect(status().isNotFound());
     }
 }
 ```
 
-Ở test thứ hai, `jwt()` mặc định có thể bổ sung authority từ test claims, nên chỉ định danh sách authority rỗng để kiểm “thiếu scope” chắc chắn:
+In the second test, `jwt()` may add default authorities from test claims, so specify an empty authority list explicitly to test “missing scope” reliably:
 
 ```java
 .with(jwt()
@@ -594,88 +594,88 @@ class GetOrderProviderTest {
     .authorities())
 ```
 
-Một integration test phải có fixture thật, resource authorization thực, và cấu hình HTTP response của provider. Nếu controller đang trả sai `Content-Type` hoặc thiếu `ETag` mà contract có yêu cầu ETag, test phải thất bại.
+An integration test must have real fixtures, real resource authorization, and the provider's HTTP response configuration. If the controller returns the wrong `Content-Type` or omits `ETag` when the contract requires ETag, the test must fail.
 
-**Điều quan trọng:** `with(jwt())` của `spring-security-test` giả lập Authentication; nó **không kiểm chữ ký JWT, JWKS hay audience thật**. Các yêu cầu bảo mật token phải được kiểm bằng integration test đưa Bearer token thực qua `JwtDecoder`/introspection hoặc test security riêng. Provider verification cũng phải kiểm owner/tenant theo dữ liệu thật, không mặc định `scope` đủ quyền trên mọi object.
+**Important:** `with(jwt())` from `spring-security-test` simulates an Authentication; it **does not verify JWT signatures, JWKS, or real audiences**. Token-security requirements must be verified by integration tests passing real Bearer tokens through `JwtDecoder`/introspection or dedicated security tests. Provider verification must also check owner/tenant against real data, never assuming a `scope` grants access to every object.
 
-### 6.2. Kiểm schema không trùng với một vài jsonPath assertion
+### 6.2. Schema Validation Goes Beyond a Few jsonPath Assertions
 
-MockMvc `jsonPath("$.id")` xác nhận một field của một response. Nó không tự kiểm:
+MockMvc `jsonPath("$.id")` checks one field on one response. It does not automatically check:
 
-- Tất cả trường trong `required` có mặt ở nhiều trường hợp.
-- `amountMinor` luôn là integer không âm và không có lỗi overflow.
-- `createdAt` tuân thủ date-time được validator cấu hình.
-- Response `401`/`404`/`429` có `application/problem+json`.
-- Các media type, status, header, request parameter được mô tả trong OpenAPI.
-- Những path/operation khác cũng phù hợp đặc tả.
+- All `required` fields are present across scenarios.
+- `amountMinor` is always a non-negative integer with no overflow bugs.
+- `createdAt` obeys the configured date-time format.
+- `401`/`404`/`429` responses carry `application/problem+json`.
+- Media types, statuses, headers, and request parameters match OpenAPI.
+- Other paths/operations also conform to the spec.
 
-Hãy thêm bước **OpenAPI request/response validation** sử dụng validator tương thích phiên bản OpenAPI đã chọn (3.0 và 3.1 khác khả năng JSON Schema), chạy trên response thật ở test hoặc môi trường staging. Khi validator không thực thi `format` hoặc business constraint, viết assertion bổ sung. Không coi test generated stub thành provider behavior test: stub mô phỏng hợp đồng, còn test phải gọi implementation thực.
+Add an **OpenAPI request/response validation** step using a validator compatible with your chosen OpenAPI version (3.0 and 3.1 differ in JSON Schema support), running against real responses in tests or staging. When a validator does not enforce `format` or business constraints, add explicit assertions. Never treat tests against generated stubs as provider behavior tests: stubs simulate the contract, while tests must call the real implementation.
 
-### 6.3. Provider states và kiểm đa consumer
+### 6.3. Provider States and Multi-Consumer Verification
 
-Một provider state handler nên:
+A provider state handler should:
 
-- Có tên rõ ràng và trạng thái tái lập (`"order ord-1001 exists for user-42"`, `"order does not exist"`).
-- Chuẩn bị DB/test repository hoặc stub những dịch vụ ngoài cần thiết, **không thay thế chính endpoint đang được verify**.
-- Cách ly giữa các test để tránh test pass/fail theo thứ tự chạy.
-- Đặt clock cố định khi cần xét `createdAt`, `ETag`, token expiry hoặc idempotency TTL.
-- Không gán token/quyền “admin cho tất cả” nếu interaction đang kiểm chính sách user.
-- Làm sạch dữ liệu nhạy cảm, không đưa access token production vào contract artifact.
+- Have a clear name and reproducible state (`"order ord-1001 exists for user-42"`, `"order does not exist"`).
+- Prepare the DB/test repository or stub necessary external services, **without replacing the endpoint being verified**.
+- Isolate tests from each other to avoid order-dependent pass/fail outcomes.
+- Fix the clock when testing `createdAt`, `ETag`, token expiry, or idempotency TTL.
+- Never grant “global admin” tokens/roles when an interaction tests standard user policies.
+- Sanitize sensitive data and keep production access tokens out of contract artifacts.
 
-Nếu Pact verifier thực thi `GET /v1/orders/ord-1001`, nó phải nhận response từ ứng dụng provider ở trạng thái tương ứng. Verification pass được gắn với **provider version/commit** và contract version cụ thể. Nếu provider thay đổi code sau khi verify, kết quả cũ không còn chứng minh revision mới tương thích.
+When a Pact verifier calls `GET /v1/orders/ord-1001`, it must receive responses from the provider application in the corresponding state. Passing verification is tied to a specific **provider version/commit** and contract version. If provider code changes after verification, old results no longer prove the new revision is compatible.
 
-## 7. Kiểm HTTP contract sâu hơn JSON schema
+## 7. Testing HTTP Contracts Deeper Than JSON Schemas
 
-### 7.1. URI, query và pagination
+### 7.1. URIs, Queries, and Pagination
 
-Ví dụ `GET /v1/orders?limit=20&cursor=...`. Contract phải nêu:
+Example `GET /v1/orders?limit=20&cursor=...`. The contract should specify:
 
-| Cam kết | Ví dụ cần test |
+| Commitment | Example to Test |
 |---|---|
-| URI/resource | `GET /v1/orders` là collection, `/v1/orders/{id}` là một resource. |
-| Query params | `limit` default/max, `cursor` optional, filter/sort được allowlist. |
-| Page envelope | `items[]`, `nextCursor`, có hoặc không có `total` theo contract. |
-| Thứ tự | Sort ổn định và tie-breaker, không giả định thứ tự nếu API không hứa. |
-| Cursor | Cursor của tenant/filter khác bị từ chối; không chứa dữ liệu nhạy cảm. |
-| Không có dữ liệu | `200` với `items: []` hay `204`? Phải định nghĩa một cách và kiểm đúng. |
+| URI/resource | `GET /v1/orders` is a collection; `/v1/orders/{id}` is a single resource. |
+| Query params | `limit` default/max, optional `cursor`, allowlisted filters/sorts. |
+| Page envelope | `items[]`, `nextCursor`, optional `total` per contract. |
+| Ordering | Deterministic sort with tie-breaker; never assume order if unpromised. |
+| Cursor | Cursors from other tenants/filters are rejected; contain no sensitive data. |
+| Empty results | `200` with `items: []` or `204`? Pick one in the spec and test accordingly. |
 
-Contract test có thể dùng matcher để xem `nextCursor` là string/nullable hợp lệ; **tính ổn định của phân trang khi dữ liệu thay đổi** cần integration test DB hoặc scenario test nhiều request, vì một snapshot body đơn lẻ không chứng minh được.
+Contract tests can use matchers to check that `nextCursor` is a valid string/nullable value; **pagination stability while data changes** requires DB integration tests or multi-request scenario tests, because a single snapshot body cannot prove it.
 
-### 7.2. Status và Problem Details
+### 7.2. Status Codes and Problem Details
 
-| Tình huống | HTTP status thường hợp lý | Điều cần kiểm |
+| Scenario | Typical Reasonable HTTP Status | What to Verify |
 |---|---|---|
-| Đọc dữ liệu thành công | `200 OK` | Media type, body, cache headers nếu có. |
-| Tạo resource | `201 Created` | `Location`, body ID, authorization và trạng thái lưu. |
-| Chấp nhận job dài | `202 Accepted` | Job ID/status URL; chưa báo đã hoàn thành. |
-| Xóa/cập nhật không trả body | `204 No Content` | Body rỗng thật, không có JSON `null` ngầm. |
-| Thiếu/sai credential | `401 Unauthorized` | `WWW-Authenticate` đúng; không lộ token. |
-| Có credential nhưng thiếu quyền | `403 Forbidden` | Không rò dữ liệu; phân biệt với 401. |
-| Resource không tồn tại/ẩn | `404 Not Found` | Chính sách owner/tenant nhất quán. |
-| ETag/phiên bản conflict | `409 Conflict` / `412 Precondition Failed` tùy trường hợp | Điều kiện cạnh tranh và version rõ. |
-| Vượt quota | `429 Too Many Requests` | `Retry-After` nếu hứa; client backoff. |
-| Phụ thuộc upstream lỗi | `502`/`503`/`504` tùy vai trò | Phân loại lỗi, không giả là 200. |
+| Successful read | `200 OK` | Media type, body, cache headers if applicable. |
+| Resource created | `201 Created` | `Location`, body ID, authorization, and persisted state. |
+| Long job accepted | `202 Accepted` | Job ID/status URL; do not report completion yet. |
+| Delete/update with no body | `204 No Content` | Truly empty body, no hidden JSON `null`. |
+| Missing/invalid credentials | `401 Unauthorized` | Proper `WWW-Authenticate`; no leaked tokens. |
+| Valid credentials, insufficient rights | `403 Forbidden` | No data leak; distinct from 401. |
+| Missing/hidden resource | `404 Not Found` | Consistent owner/tenant policy. |
+| ETag/version conflict | `409 Conflict` / `412 Precondition Failed` as applicable | Clear race condition and version semantics. |
+| Quota exceeded | `429 Too Many Requests` | `Retry-After` if promised; client backoff. |
+| Upstream dependency error | `502`/`503`/`504` depending on role | Error classification; never fake 200. |
 
-`application/problem+json` theo RFC 9457 là một cách biểu diễn lỗi. Không đưa stack trace, SQL, bearer token hoặc internal user IDs nhạy cảm vào `detail`. Nếu consumer phụ thuộc `type` cụ thể, đó là phần contract cần kiểm; thông điệp `title` có thể localization, tránh khóa cứng nếu consumer chỉ hiển thị.
+`application/problem+json` per RFC 9457 is a standard way to represent errors. Never put stack traces, SQL, bearer tokens, or sensitive internal user IDs inside `detail`. If consumers branch on a specific `type`, that is part of the contract to test; `title` messages may be localized, so avoid hardcoding them if consumers only display them.
 
-### 7.3. Security contract và đối tượng tài nguyên
+### 7.3. Security Contracts and Resource Ownership
 
-OpenAPI `security: bearerAuth` chỉ cho biết header/token scheme. Các cam kết như scope `orders.read`, tenant isolation, owner check, token audience/issuer và cấu hình public endpoint là **semantics phải test**.
+OpenAPI `security: bearerAuth` only indicates the header/token scheme. Commitments such as the `orders.read` scope, tenant isolation, owner checks, token audience/issuer, and public endpoint configuration are **semantics that must be tested**.
 
-Một consumer contract cho “GET đơn hàng thành công” không được phép sử dụng token có quyền admin giả chỉ để qua test rồi suy ra user thường cũng dùng được. Tối thiểu kiểm:
+A consumer contract for “successful GET order” must not use a fake admin token just to pass tests and then assume regular users have access. At a minimum, verify:
 
-- **Unauthenticated:** thiếu/sai Bearer -> 401.
+- **Unauthenticated:** missing/invalid Bearer -> 401.
 - **Authenticated, missing scope:** -> 403.
-- **Correct scope, wrong object owner/tenant:** -> 403 hoặc 404 theo policy.
-- **Correct scope + owner:** -> 200 đúng schema.
-- **Wrong JWT audience/issuer, expired token:** -> 401 qua decoder thật ở lớp integration security.
-- **Token chưa được phép đọc dữ liệu nhạy cảm:** không lộ trường/attachment của tenant khác.
+- **Correct scope, wrong object owner/tenant:** -> 403 or 404 per policy.
+- **Correct scope + owner:** -> 200 matching schema.
+- **Wrong JWT audience/issuer, expired token:** -> 401 via real decoder in security integration tests.
+- **Token unauthorized for sensitive data:** no leaked fields/attachments from other tenants.
 
-**Không đưa raw access token thực vào Pact artifact**; có thể match header dạng `Bearer .+` ở test và dùng credential fixture. Đừng dùng regex bearer token như một hệ thống authentication thay cho verify thật.
+**Never place real raw access tokens inside Pact artifacts**; match headers like `Bearer .+` in tests and use credential fixtures. Do not treat a bearer regex matcher as an authentication system substituting for real verification.
 
-### 7.4. Caching, conditional requests và idempotency
+### 7.4. Caching, Conditional Requests, and Idempotency
 
-Một consumer dựa vào `ETag` cần các scenario:
+A consumer relying on `ETag` needs scenarios such as:
 
 ```http
 GET /v1/orders/ord-1001 HTTP/1.1
@@ -683,91 +683,91 @@ If-None-Match: "order-1001-v3"
 Authorization: Bearer <test-access-token>
 ```
 
-Khi chưa thay đổi, provider có thể trả:
+When unchanged, the provider may return:
 
 ```http
 HTTP/1.1 304 Not Modified
 ETag: "order-1001-v3"
 ```
 
-Test phải kiểm cache policy, ETag có thay khi representation thay và authorization vẫn áp dụng; chỉ test response 200 không đủ chứng minh conditional semantics. Không cache response riêng tư theo khóa thiếu tenant/user.
+Tests must verify cache policies, that ETag changes when the representation changes, and that authorization still applies; testing only 200 responses does not prove conditional semantics. Never cache private responses under keys lacking tenant/user discrimination.
 
-Với `POST /v1/orders` có `Idempotency-Key`, contract cần nêu:
+For `POST /v1/orders` with `Idempotency-Key`, the contract should define:
 
-1. Request đầu tiên tạo đơn, ví dụ `201 Created` và `Location`.
-2. Retry cùng key/cùng fingerprint không tạo đơn thứ hai, trả cùng kết quả theo policy.
-3. Cùng key/payload khác dẫn tới `409 Conflict` hoặc lỗi đã công bố.
-4. Hai request đồng thời và retry sau timeout cần kiểm với DB/transaction thật; **contract snapshot không thể chứng minh side effect chỉ xảy ra đúng một lần**.
+1. The first request creates the order, e.g., `201 Created` and `Location`.
+2. Retrying with the same key/fingerprint does not create a second order and returns the policy-defined outcome.
+3. Same key with a different payload yields `409 Conflict` or a documented error.
+4. Concurrent requests and retries after timeouts must be tested against a real DB/transaction; **a contract snapshot cannot prove a side effect occurred exactly once**.
 
-Contract giúp consumer biết **cách gọi và đọc kết quả**; integration/concurrency tests chứng minh tính đúng của transaction và state.
+Contracts tell consumers **how to call and interpret responses**; integration/concurrency tests prove transaction and state correctness.
 
-### 7.5. Header và content negotiation
+### 7.5. Headers and Content Negotiation
 
-`Accept: application/json`, `Content-Type: application/json` và `application/problem+json` có vai trò khác nhau. Provider có thể trả `406 Not Acceptable` hoặc `415 Unsupported Media Type` theo hợp đồng. Test truyền header thật để tránh MVC mặc định chọn một format khác.
+`Accept: application/json`, `Content-Type: application/json`, and `application/problem+json` serve different roles. Providers may return `406 Not Acceptable` or `415 Unsupported Media Type` per contract. Pass real headers in tests to prevent MVC from silently defaulting to another format.
 
-Response header `ETag`, `Location`, `Retry-After`, `Cache-Control`, `Link` có thể quan trọng ngang body. Với browser consumer, `Access-Control-Expose-Headers` có thể cần nếu JavaScript phải đọc header không được expose mặc định; CORS/preflight/cookie/CSP cần test trong browser vì contract HTTP ở server chưa chứng minh browser được phép đọc response.
+Response headers like `ETag`, `Location`, `Retry-After`, `Cache-Control`, and `Link` can be just as critical as the body. For browser consumers, `Access-Control-Expose-Headers` may be required if JavaScript needs to read non-safelisted headers; CORS/preflight/cookies/CSP must be tested in a browser because server-side HTTP contracts alone do not prove the browser permits reading the response.
 
-## 8. Tương thích ngược: thay đổi nào gây vỡ hợp đồng?
+## 8. Backward Compatibility: Which Changes Break the Contract?
 
-Không dựa hoàn toàn vào số version `1.2.3` hoặc việc build thành công. Đánh giá thay đổi theo **hướng dữ liệu** và **consumer đang sử dụng**.
+Do not rely solely on version numbers like `1.2.3` or a green build. Evaluate changes by **data flow direction** and **active consumers**.
 
-| Thay đổi ở provider/OpenAPI | Tác động thường gặp | Gợi ý |
+| Change on Provider/OpenAPI | Typical Impact | Recommendation |
 |---|---|---|
-| Thêm field response optional | Thường tương thích nếu consumer bỏ qua unknown fields. | Kiểm parser strict, generated client, `additionalProperties`. |
-| Xóa/đổi tên field response đang dùng | **Breaking** cho consumer phụ thuộc field. | Giữ field cũ trong giai đoạn chuyển tiếp; contract verification. |
-| Đổi `amountMinor` integer sang string hoặc float | **Breaking** về kiểu và semantics tiền. | Thêm field mới, migration rõ, deprecate field cũ. |
-| Thêm giá trị enum response `REFUNDED` | Có thể breaking với parser/switch exhaustive. | Có unknown fallback hoặc version strategy, kiểm consumer cụ thể. |
-| Thêm required request body field | **Breaking** cho client cũ chưa gửi field. | Cho optional/default trước, migrate consumer rồi mới siết khi an toàn. |
-| Thêm optional request field | Thường tương thích nếu provider vẫn chấp nhận request cũ. | Đặt default và bảo đảm validation trước đó không đổi. |
-| Thu hẹp giá trị request được chấp nhận | Breaking cho client gửi giá trị từng hợp lệ. | Contract test các request biên. |
-| Thêm request value hợp lệ | Thường tương thích với client cũ; provider mở rộng behavior. | Không thay semantics cũ. |
-| Đổi endpoint/path/method/status/media type | Thường breaking. | Hỗ trợ song song, deprecation/alias có thời hạn. |
-| Đổi error `type` hoặc status | Breaking nếu consumer rẽ nhánh theo mã lỗi. | Version/chuyển tiếp, contract tests negative. |
-| Đổi security requirements, scope, tenant policy | Có thể breaking và tác động an toàn. | Review security, kiểm quyền ở cả hai chiều. |
-| Xóa header `Location`/`ETag` đang được dùng | Breaking cho client tạo resource/caching. | Test headers như first-class contract. |
-| Đổi `operationId` | Không đổi HTTP nhưng có thể breaking với generated SDK. | Kiểm sinh SDK và consumer CI. |
+| Add optional response field | Usually compatible if consumers ignore unknown fields. | Check strict parsers, generated clients, `additionalProperties`. |
+| Remove/rename used response field | **Breaking** for consumers depending on that field. | Keep old field during transition; run contract verification. |
+| Change `amountMinor` from integer to string or float | **Breaking** in both type and monetary semantics. | Add new field, migrate clearly, deprecate old field. |
+| Add `REFUNDED` enum value to response | Can break exhaustive switches/strict enum parsers. | Provide unknown fallback or versioning strategy; check specific consumers. |
+| Add required request body field | **Breaking** for older clients not sending it. | Start optional/with default, migrate consumers, then tighten safely. |
+| Add optional request field | Usually compatible if provider still accepts old requests. | Supply default and ensure prior validation stays unchanged. |
+| Narrow accepted request values | Breaking for clients sending previously valid values. | Contract test boundary requests. |
+| Add valid request value | Usually compatible with old clients; provider extends behavior. | Preserve existing semantics. |
+| Change endpoint/path/method/status/media type | Usually breaking. | Support side-by-side, time-boxed deprecation/aliases. |
+| Change error `type` or status | Breaking if consumers branch on error codes. | Version/transition, negative contract tests. |
+| Change security requirements, scopes, tenant policy | Potentially breaking and security-sensitive. | Security review, test authorization in both directions. |
+| Remove actively used `Location`/`ETag` header | Breaking for resource-creating/caching clients. | Treat headers as first-class contract elements. |
+| Rename `operationId` | No HTTP change, but can break generated SDKs. | Check SDK generation and consumer CI. |
 
-**OpenAPI diff là bộ lọc ban đầu, không phải phán quyết cuối.** Một số công cụ phân loại “thêm enum response” là compatible hoặc incompatible tùy cấu hình; cần áp chính sách theo các consumer thực. Tương tự, “thêm required field vào response” có thể không phá consumer cũ nếu parser chịu trường mới, nhưng buộc provider bản mới phải **luôn** trả trường đó và có thể phá các client strict.
+**OpenAPI diffs are a first filter, not a final verdict.** Some tools classify “adding a response enum” as compatible or incompatible depending on settings; enforce policies matched to real consumers. Likewise, “adding a required response field” may not break older consumers whose parsers tolerate new fields, yet obligates the new provider to **always** emit it and can break strict clients.
 
-### 8.1. Tolerant reader và strong contract
+### 8.1. Tolerant Reader and Strong Contracts
 
-Consumer nên đọc chính xác các trường cần thiết và bỏ qua trường response mới không liên quan; nhưng không được âm thầm nuốt thiếu field quan trọng hoặc đổi kiểu:
+Consumers should read exactly the fields they need and ignore unrelated new response fields, while never silently swallowing missing critical fields or type changes:
 
-- **Tolerant:** bỏ qua `discountDescription` mới khi UI không dùng.
-- **Strict:** từ chối `amountMinor="12950"` vì kiểu bị đổi, trừ khi contract cho phép rõ.
-- **Explicit fallback:** khi `status` có giá trị mới, hiển thị “Trạng thái chưa hỗ trợ” và báo telemetry hoặc cập nhật client theo policy; không mặc định coi là `PAID`.
-- **Conservative security:** không suy luận quyền/tenant từ field chưa được xác minh.
+- **Tolerant:** ignore a newly added `discountDescription` when the UI does not use it.
+- **Strict:** reject `amountMinor="12950"` because the type changed, unless explicitly allowed by contract.
+- **Explicit fallback:** when `status` carries a new value, show “Unsupported status” and emit telemetry or update the client per policy; never assume it means `PAID`.
+- **Conservative security:** never infer permissions/tenant from unverified fields.
 
-Không nên đặt `additionalProperties: false` trên mọi response chỉ để “siết chặt”, nếu mục tiêu là mở rộng response không phá consumer. Tuy vậy, request body có thể chọn policy strict để từ chối đầu vào lạ gây sai nghiệp vụ.
+Do not put `additionalProperties: false` on every response just to “be strict” if your goal is non-breaking response evolution. For request bodies, however, a strict policy can help reject unexpected inputs that distort business logic.
 
-### 8.2. Trình tự triển khai an toàn
+### 8.2. Safe Rollout Sequence
 
-Thường dùng **expand → migrate → contract**:
+Typically follow **expand → migrate → contract**:
 
-1. **Expand provider:** giữ behavior cũ, bổ sung field/endpoint mới tương thích; verify contracts của consumer đang dùng.
-2. **Migrate consumer:** các consumer chuyển sang dùng tính năng mới và phát hành contract version mới; xác nhận version tương thích ở môi trường đích.
-3. **Contract/cleanup:** chỉ xóa đường cũ khi không còn consumer đang triển khai phụ thuộc nó, đã qua thời hạn deprecation và có bằng chứng registry/telemetry phù hợp.
+1. **Expand provider:** preserve old behavior while adding compatible new fields/endpoints; verify contracts of active consumers.
+2. **Migrate consumers:** consumers adopt the new capabilities and publish updated contract versions; confirm compatibility in target environments.
+3. **Contract/cleanup:** remove the legacy path only once no deployed consumer depends on it, the deprecation window has passed, and registry/telemetry data confirms it.
 
-Đừng xóa field ngay khi consumer trên main branch đã sửa. Có thể vẫn còn bản mobile app, worker hoặc service cũ trong production đang chạy.
+Do not delete a field simply because the consumer's main branch was updated. Older mobile apps, workers, or services may still be running in production.
 
-## 9. Đưa contract test vào CI/CD
+## 9. Integrating Contract Tests into CI/CD
 
-Một pipeline tốt phản hồi nhanh ở PR, còn bằng chứng deploy phải khớp **version của cả provider và consumer**.
+A good pipeline gives fast feedback on PRs, while deployment evidence matches **both provider and consumer versions**.
 
-### 9.1. Consumer pull request
+### 9.1. Consumer Pull Request
 
 ```text
 Change client code
  -> Unit tests & consumer tests against contract mock
  -> Build contract artifact (Pact or equivalent)
  -> Publish with consumer + commit SHA + branch
- -> Verify against candidate/provider version (khi có)
+ -> Verify against candidate/provider version (when available)
  -> Check deployment compatibility before release
 ```
 
-Nếu consumer thêm expectation mới, ví dụ `GET` cần field `settledAt`, consumer mock test có thể xanh; provider verification sẽ đỏ cho đến khi provider thực hiện field đó. Đây là tín hiệu hợp tác thiết kế, không phải lý do tắt provider verification.
+If a consumer adds a new expectation—such as needing `settledAt` on `GET`—consumer mock tests can pass while provider verification fails until the provider implements that field. That is a collaborative design signal, not a reason to disable provider verification.
 
-### 9.2. Provider pull request
+### 9.2. Provider Pull Request
 
 ```text
 Change implementation and/or OpenAPI
@@ -780,163 +780,163 @@ Change implementation and/or OpenAPI
  -> Deployment compatibility gate for target environment
 ```
 
-Cấu hình contract registry có thể cung cấp thao tác kiểu `can-i-deploy` hoặc tương đương. Một kiểm tra có ý nghĩa phải xét cặp version ở **môi trường đích**, kể cả các consumer đang chạy ngoài main branch. Nếu không có broker, có thể lưu artifact theo immutable version và dựng ma trận tương thích trong CI, nhưng phải quản lý version/verification result cẩn thận.
+Contract registries often provide checks like `can-i-deploy` or equivalents. A meaningful check evaluates the version pair in the **target environment**, including consumers deployed off branches other than main. Without a broker, artifacts can be stored under immutable versions with a compatibility matrix built in CI, provided versions and verification results are tracked carefully.
 
-**Không** publish “provider verified” khi verifier chỉ chạy trên stub hoặc chỉ kiểm file OpenAPI. Verification cần gắn tới provider code/test deployment đang xét.
+**Never** publish “provider verified” when the verifier only ran against stubs or merely linted the OpenAPI file. Verification must bind to the provider code/test deployment under evaluation.
 
-### 9.3. Ma trận compatibility để ra quyết định
+### 9.3. Compatibility Matrix for Release Decisions
 
-| Consumer version đang chạy | Provider version dự kiến | Kết quả verification | Triển khai provider mới? |
+| Running Consumer Version | Candidate Provider Version | Verification Result | Deploy New Provider? |
 |---|---|---|---|
-| `storefront@a1` | `orders@p8` | Pass | Có, xét thêm các gate khác. |
-| `billing@b3` | `orders@p8` | Pass | Có, xét thêm các gate khác. |
-| `mobile@c2` | `orders@p8` | Fail vì thiếu `amountMinor` | Chặn hoặc giữ behavior cũ. |
-| `billing@b4` (chưa deploy) | `orders@p8` | Unknown, chưa verify | Chưa đủ bằng chứng để kết luận tương thích. |
+| `storefront@a1` | `orders@p8` | Pass | Yes, subject to other gates. |
+| `billing@b3` | `orders@p8` | Pass | Yes, subject to other gates. |
+| `mobile@c2` | `orders@p8` | Fail (missing `amountMinor`) | Block or preserve old behavior. |
+| `billing@b4` (undeployed) | `orders@p8` | Unknown, unverified | Insufficient evidence of compatibility. |
 
-Bảng minh họa cho thấy không được chỉ xem “provider CI xanh” mà bỏ qua một consumer version vẫn đang dùng. Một tiêu chí an toàn là: **mọi consumer version còn hoạt động và thuộc phạm vi tương tác phải có bằng chứng tương thích với provider version chuẩn bị deploy**, hoặc có quyết định rủi ro được quản lý rõ.
+This matrix shows why you cannot just look at “provider CI green” and ignore an active consumer version. A safe rule is: **every active consumer version within the interaction scope must have verified compatibility with the candidate provider version**, or an explicitly managed risk decision.
 
-### 9.4. Chiến lược giảm flaky tests
+### 9.4. Strategies to Reduce Flaky Tests
 
-- Provider states dùng dữ liệu tách biệt, thời gian cố định và cleanup; không phụ thuộc ngày hiện tại.
-- Consumer contract không match timestamp/ID ngẫu nhiên quá chính xác nếu không cần.
-- Stub các downstream **không thuộc contract đang kiểm**, tránh gọi sandbox lúc được lúc không.
-- Test ở application boundary thật (controller, filter, serializer) để bắt status/header/JSON, nhưng tránh dùng production DB không kiểm soát.
-- Chạy cùng version serializer/schema validator ở CI và staging; kiểm khác biệt OpenAPI 3.0/3.1, JSON Schema `format`, `nullable`.
-- Mỗi contract artifact và verification result phải immutable và truy được version, tránh ghi đè khiến kết quả test xanh nhưng dựa vào artifact khác.
+- Provider states use isolated data, fixed clocks, and cleanup; never depend on the current date.
+- Consumer contracts avoid exact matching on timestamps or random IDs unless required.
+- Stub downstreams **outside the contract under test**, avoiding flaky sandbox calls.
+- Test at real application boundaries (controllers, filters, serializers) to catch status/headers/JSON, while avoiding uncontrolled production DBs.
+- Run identical serializer/schema validator versions in CI and staging; watch for OpenAPI 3.0/3.1, JSON Schema `format`, and `nullable` differences.
+- Make every contract artifact and verification result immutable and version-traceable, avoiding overwrites that turn tests green against mismatched artifacts.
 
-## 10. Test matrix từ một interaction đơn giản
+## 10. Test Matrix From a Single Simple Interaction
 
-Một test duy nhất `GET 200` chưa đủ. Ma trận sau tách “contract” khỏi kiểm integration/security sâu hơn:
+A single `GET 200` test is not enough. This matrix separates “contracts” from deeper integration/security checks:
 
-| Tình huống | Tầng kiểm ưu tiên | Kỳ vọng |
+| Scenario | Priority Test Layer | Expectation |
 |---|---|---|
-| GET đơn hàng có quyền | CDC + provider verification + OpenAPI | `200`, JSON đúng fields/type, header cần thiết. |
-| GET ID không tồn tại | CDC + provider verification | `404` với Problem Details. |
-| Thiếu access token | Provider HTTP/security test | `401` + Bearer challenge. |
-| Có token, thiếu `orders.read` | Provider authz test | `403` và không lộ order. |
-| Đơn hàng tenant khác | Provider business/security test | `403`/`404` theo policy. |
-| JWT sai chữ ký/issuer/audience, hết hạn | Security integration test | `401` qua decoder thật. |
-| Trả sai `Content-Type` hoặc thiếu `amountMinor` | OpenAPI response validation | Phát hiện mismatch. |
-| Provider thêm field optional mới | Consumer parser test + CDC | Consumer vẫn hoạt động nếu contract cho phép. |
-| Provider thêm enum response mới | Consumer behavior test | Fallback rõ hoặc cảnh báo compatibility. |
-| `If-None-Match` hợp lệ | Provider cache/HTTP integration test | `304` đúng ETag/policy. |
-| POST trùng Idempotency-Key cùng payload | Integration/concurrency test | Không tạo side effect lặp, status theo contract. |
-| `429` có `Retry-After` | CDC + client retry test | Backoff bounded, không tạo retry storm. |
-| `202` tạo job | Contract + job lifecycle test | URL trạng thái hợp lệ; state chuyển đúng. |
-| Browser cross-origin | Browser E2E | CORS/cookie/CSRF hoạt động; JS đọc response. |
-| Provider timeout/`503` | Consumer resilience test | Không coi lỗi mạng là đơn hàng rỗng, retry có giới hạn. |
+| Authorized GET order | CDC + provider verification + OpenAPI | `200`, JSON with right fields/types, required headers. |
+| GET nonexistent ID | CDC + provider verification | `404` with Problem Details. |
+| Missing access token | Provider HTTP/security test | `401` + Bearer challenge. |
+| Valid token lacking `orders.read` | Provider authz test | `403` and no order leaked. |
+| Order belonging to another tenant | Provider business/security test | `403`/`404` per policy. |
+| Bad JWT signature/issuer/audience, expired | Security integration test | `401` via real decoder. |
+| Wrong `Content-Type` or missing `amountMinor` | OpenAPI response validation | Mismatch detected. |
+| Provider adds optional field | Consumer parser test + CDC | Consumer keeps working if contract allows. |
+| Provider adds response enum value | Consumer behavior test | Clear fallback or compatibility warning. |
+| Valid `If-None-Match` | Provider cache/HTTP integration test | `304` with right ETag/policy. |
+| Duplicate POST Idempotency-Key + same payload | Integration/concurrency test | No duplicate side effects, status per contract. |
+| `429` with `Retry-After` | CDC + client retry test | Bounded backoff, no retry storm. |
+| `202` creating async job | Contract + job lifecycle test | Valid status URL; proper state transitions. |
+| Cross-origin browser call | Browser E2E | CORS/cookies/CSRF work; JS reads response. |
+| Provider timeout/`503` | Consumer resilience test | Network errors not treated as empty orders; bounded retries. |
 
-Nhiều test có thể được tạo từ OpenAPI hoặc contract DSL, nhưng cần **test thủ công có chủ đích** cho security, concurrency, authorization object, nghiệp vụ và sự cố hạ tầng. Hợp đồng chỉ ghi những gì tool có thể quan sát; mức bảo đảm không nên vượt quá bằng chứng.
+Many tests can be generated from OpenAPI or contract DSLs, yet **deliberate manual tests** remain essential for security, concurrency, object authorization, business logic, and infrastructure failures. Contracts only capture what tools can observe; confidence must never exceed the evidence.
 
-### 10.1. Negative cases là phần của hợp đồng
+### 10.1. Negative Cases Are Part of the Contract
 
-Consumer thường chỉ viết interaction “đơn hàng tồn tại -> 200”, rồi provider thay cách xử lý `404`/`409` mà không bị phát hiện. Với API quan trọng, thêm interaction:
+Consumers often write only “order exists -> 200”, leaving providers free to change `404`/`409` handling undetected. For critical APIs, include interactions such as:
 
 - `given("order does not exist")` -> `404 application/problem+json`.
-- `given("order belongs to another tenant")` -> `404` hoặc `403` theo policy.
+- `given("order belongs to another tenant")` -> `404` or `403` per policy.
 - `given("rate limit exceeded")` -> `429`, `Retry-After`.
-- `given("order just updated")` -> `200` với ETag mới.
-- `given("idempotent POST already processed")` -> response được replay theo contract.
+- `given("order just updated")` -> `200` with new ETag.
+- `given("idempotent POST already processed")` -> replayed response per contract.
 
-Không thêm mọi exception nội bộ vào consumer contract; chọn các tình huống mà client **cần phân biệt để quyết định hành động**.
+Do not add every internal exception to consumer contracts; choose scenarios that clients **must distinguish to decide their next action**.
 
-### 10.2. Phát hiện test xanh giả
+### 10.2. Spotting False-Green Tests
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-1. **Mock trả đúng kỳ vọng do test tự tạo, provider chưa verify:** bổ sung provider verification và deploy gate.
-2. **Match quá lỏng:** regex `.*` cho toàn bộ body hoặc chỉ kiểm HTTP 200; thêm type, required fields, domain boundary và status.
-3. **Match quá chặt:** khóa thứ tự JSON fields, timestamp ngẫu nhiên hoặc id không ảnh hưởng consumer; dùng matcher có chủ đích.
-4. **Provider tests chỉ mock controller/service:** không kiểm serializer, error handler, security filter, header; chạy lớp HTTP thật.
-5. **Chỉ kiểm OpenAPI schema:** logic hoàn tiền, owner/tenant, idempotency vẫn sai; bổ sung domain/security/integration tests.
-6. **Chạy trên một contract cũ:** publish/verify theo immutable version, đọc consumer versions ở môi trường đích.
-7. **Dùng provider state có quyền admin toàn cục:** test bỏ qua authorization cho user bình thường; fixture đại diện quyền thật.
-8. **Generated SDK build pass nhưng wire behavior thay:** chạy consumer tests với HTTP stub theo contract và provider verification.
-9. **HTTP response đổi status nhưng body vẫn tương tự:** status là phần của contract; so đầy đủ status/content type.
-10. **Provider chỉ trả header CORS ở 200:** browser đọc lỗi không được; cần browser test và CORS policy trên response lỗi.
+1. **Mock returns expected data written by the test, provider unverified:** add provider verification and deployment gates.
+2. **Matching too loosely:** `.*` regex on whole bodies or checking only HTTP 200; add types, required fields, domain bounds, and statuses.
+3. **Matching too strictly:** locking JSON field order, random timestamps, or irrelevant IDs; choose matchers deliberately.
+4. **Provider tests only mock controllers/services:** skips serializers, error handlers, security filters, and headers; test at the real HTTP layer.
+5. **Checking OpenAPI schema only:** refund logic, owner/tenant rules, and idempotency can still be broken; add domain/security/integration tests.
+6. **Running against stale contracts:** publish/verify with immutable versions and read deployed consumer versions from target environments.
+7. **Using global-admin provider states:** bypasses authorization checks for regular users; fixtures should represent real permissions.
+8. **Generated SDK compiles while wire behavior shifts:** run consumer tests with contract-backed HTTP stubs and provider verification.
+9. **HTTP status changes while body stays similar:** status is part of the contract; verify statuses and content types explicitly.
+10. **Provider sends CORS headers only on 200:** browser cannot read errors; add browser tests and error-response CORS policies.
 
-## 11. Kịch bản thực hành với Spring và OpenAPI
+## 11. Hands-On Scenarios with Spring and OpenAPI
 
-### Bài 1 — Viết contract trước khi triển khai
+### Exercise 1 — Write the Contract Before Implementing
 
-`storefront-web` cần xem đơn hàng với `id`, `status`, `amountMinor` và `createdAt`. Hãy viết OpenAPI cho `GET /v1/orders/{id}`, bao gồm security, `200`, `401`, `403`, `404`, Problem Details và ví dụ JSON. Sau đó viết consumer interaction mô tả request với Bearer token và response 200. Quyết định field nào **exact** và field nào **type/regex/format matcher**.
+`storefront-web` needs to view orders with `id`, `status`, `amountMinor`, and `createdAt`. Write an OpenAPI specification for `GET /v1/orders/{id}` including security, `200`, `401`, `403`, `404`, Problem Details, and JSON examples. Next, write a consumer interaction describing the request with a Bearer token and 200 response. Decide which fields need **exact** matchers and which need **type/regex/format** matchers.
 
-**Tiêu chí:** Contract thể hiện đúng URL, method, auth scheme, required fields, money unit, error behavior; không đưa secret thực vào artifact.
+**Criteria:** Contract accurately expresses URL, method, auth scheme, required fields, money units, and error behavior; no real secrets appear in artifacts.
 
-### Bài 2 — Đưa hai bên vào cùng vòng kiểm
+### Exercise 2 — Bring Both Sides into the Verification Loop
 
-Viết `OrdersClient` sử dụng `RestClient` và test `MockRestServiceServer` cho 200/404/429. Tạo provider state “ord-1001 thuộc user-42”; provider MockMvc test trả 200 với JSON đúng. Nối consumer contract (Pact hoặc công cụ tương đương) để provider verify và xuất bản kết quả theo commit SHA.
+Implement `OrdersClient` using `RestClient` and `MockRestServiceServer` tests for 200/404/429. Create a provider state “ord-1001 belongs to user-42”; a provider MockMvc test returns 200 with matching JSON. Wire up consumer contracts (Pact or equivalent) so the provider verifies and publishes results by commit SHA.
 
-**Tiêu chí:** Nếu provider đổi `amountMinor` sang `amount` hoặc đổi 404 thành 200, ít nhất một contract verification/consumer test fail trước triển khai; kết quả hiển thị đúng cặp version.
+**Criteria:** Changing `amountMinor` to `amount` or changing 404 to 200 on the provider breaks at least one contract verification/consumer test before deployment; results display exact version pairs.
 
-### Bài 3 — Đánh giá breaking changes
+### Exercise 3 — Evaluate Breaking Changes
 
-Provider dự kiến:
+The provider plans to:
 
-- Thêm `discountLabel` optional.
-- Thêm `REFUNDED` vào `status`.
-- Đổi `amountMinor` từ integer sang string.
-- Bổ sung required field `locale` cho request tạo đơn hàng.
-- Đổi `operationId` từ `getOrder` thành `fetchOrder`.
+- Add optional `discountLabel`.
+- Add `REFUNDED` to `status`.
+- Change `amountMinor` from integer to string.
+- Add a required `locale` field to the create-order request.
+- Rename `operationId` from `getOrder` to `fetchOrder`.
 
-Hãy đánh giá từng thay đổi với `storefront-web`, `billing-service` và generated SDK. Nêu khi nào có thể tương thích, khi nào cần expand/migrate/contract, và test nào sẽ phát hiện.
+Assess each change for `storefront-web`, `billing-service`, and a generated SDK. Explain when each can be compatible, when expand/migrate/contract is required, and which tests catch regressions.
 
-**Tiêu chí:** Phân biệt chiều request/response, enum response và ảnh hưởng generated code; không kết luận từ mỗi nhãn “optional/required”.
+**Criteria:** Distinguishes request vs response direction, response enums, and generated-code impact; never decides solely from “optional/required” labels.
 
-### Bài 4 — Hợp đồng lỗi và phân quyền
+### Exercise 4 — Error Contracts and Authorization
 
-Bổ sung provider verification cho: missing token -> 401; correct token thiếu scope -> 403; token đủ scope nhưng order thuộc tenant khác -> 404 theo chính sách. Chạy một test JWT thật qua decoder để đảm bảo issuer/audience và một test dùng `with(jwt())` chỉ tập trung policy. Mô tả khác biệt bằng chứng giữa hai test.
+Add provider verification for: missing token -> 401; valid token missing scope -> 403; token with scope targeting another tenant's order -> 404 per policy. Run one test passing a real JWT through the decoder to verify issuer/audience and another using `with(jwt())` focused purely on policy. Contrast the evidence provided by each test.
 
-**Tiêu chí:** Không trả dữ liệu cho tenant khác, test có fixture cố định và không dùng quyền admin để “cho qua”.
+**Criteria:** No cross-tenant data returned, fixed fixtures used, and no admin privileges abused to force passes.
 
-### Bài 5 — Thiết kế CI/CD tương thích
+### Exercise 5 — Design Compatible CI/CD
 
-Giả sử production đang chạy `storefront@a1`, `billing@b3` và `orders@p7`. Nhánh provider `p8` xóa `amountMinor`; consumer `billing@b3` vẫn dùng trường này. Vẽ pipeline publish contract, provider verification, deploy gate; xác định bước chặn. Đề xuất kế hoạch thay đổi có giai đoạn và chỉ xóa field khi nào.
+Suppose production runs `storefront@a1`, `billing@b3`, and `orders@p7`. Provider branch `p8` removes `amountMinor`; consumer `billing@b3` still uses that field. Sketch the pipeline for contract publishing, provider verification, and deploy gates; highlight where it blocks. Propose a phased rollout plan and specify when the field may finally be deleted.
 
-**Tiêu chí:** Bảo vệ consumer đang **được triển khai**, không chỉ main; contract artifact/version/verification phải truy vết được.
+**Criteria:** Protects **deployed** consumers, not just main; contract artifacts, versions, and verification results are fully traceable.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. OpenAPI lint pass có chứng minh provider trả body hợp đồng không?
-2. Vì sao consumer test với mock provider có thể pass trong khi provider thật sai?
-3. Provider state làm gì? Nó có phải endpoint cho public client không?
-4. Tại sao `with(jwt())` trong MockMvc chưa chứng minh chữ ký JWT được kiểm đúng?
-5. Thêm enum value vào response có luôn backward-compatible không?
-6. Thêm required field vào request gây vấn đề gì cho client phiên bản cũ?
-7. Vì sao không nên match chính xác mọi timestamp/ID trong consumer contract?
-8. API đổi `404` thành `200` với body `{"error":"not_found"}` ảnh hưởng consumer ra sao?
-9. Tại sao kết quả verification phải gắn với consumer/provider version cụ thể?
-10. Contract test có thay security integration, DB transaction test và browser E2E không?
+1. Does passing OpenAPI linting prove the provider returns contracted bodies?
+2. Why can consumer tests pass against a mock provider while the real provider is broken?
+3. What do provider states do? Are they public endpoints for external clients?
+4. Why does `with(jwt())` in MockMvc fail to prove JWT signature verification works?
+5. Is adding an enum value to a response always backward-compatible?
+6. What problem does adding a required request field cause for older clients?
+7. Why should you avoid exact-matching every timestamp or ID in consumer contracts?
+8. How does changing `404` to `200` with `{"error":"not_found"}` affect consumers?
+9. Why must verification results be tied to specific consumer/provider versions?
+10. Do contract tests replace security integration tests, DB transaction tests, and browser E2E tests?
 
-## 12. Checklist áp dụng trước khi merge và deploy
+## 12. Pre-Merge and Pre-Deploy Checklist
 
-- [ ] Có OpenAPI được review, lint và kiểm breaking changes so với baseline đã phát hành.
-- [ ] Mỗi interaction có provider, consumer, method, path/query, headers, status, media type và body expectation được xác định.
-- [ ] Consumer test chứng minh **client gửi request và xử lý response**; contract artifact được sinh/publish từ test.
-- [ ] Provider verification chạy trên **implementation** với provider states tái lập, không chỉ trên stub.
-- [ ] Mọi contract và verification result có version/commit/branch/environment rõ ràng.
-- [ ] Có test cho response 200 và các lỗi consumer phụ thuộc, đặc biệt `401`/`403`/`404`/`409`/`429`.
-- [ ] Có validator OpenAPI phù hợp phiên bản schema, bao gồm headers/content type/required fields.
-- [ ] Kiểm money unit, date-time, enum evolution, nullability và fields người dùng thực sự phụ thuộc.
-- [ ] Có security integration tests cho token thật, scope và object-level authorization.
-- [ ] Có integration/concurrency tests cho pagination, ETag, idempotency và job lifecycle nếu API có các tính năng đó.
-- [ ] Generated client và consumer parsers xử lý unknown response fields/enum theo chiến lược đã thống nhất.
-- [ ] Deploy gate xét **consumer versions đang chạy** và provider version dự kiến, tránh dùng kết quả verify cũ.
-- [ ] Dữ liệu test/contract/log không chứa bearer token, refresh token, PII hoặc secret production.
-- [ ] Đã có kế hoạch expand/migrate/contract cho thay đổi không tương thích.
+- [ ] OpenAPI spec is reviewed, linted, and diffed for breaking changes against the released baseline.
+- [ ] Every interaction defines provider, consumer, method, path/query, headers, status, media type, and body expectations.
+- [ ] Consumer tests prove **the client sends requests and handles responses**; contract artifacts are generated/published from tests.
+- [ ] Provider verification runs against the **real implementation** with reproducible provider states, not stubs alone.
+- [ ] All contracts and verification results carry explicit versions, commits, branches, and environments.
+- [ ] Tests cover 200 responses and consumer-relevant errors, especially `401`/`403`/`404`/`409`/`429`.
+- [ ] An OpenAPI validator matching the schema version validates headers, content types, and required fields.
+- [ ] Money units, date-time formats, enum evolution, nullability, and actively used fields are verified.
+- [ ] Security integration tests cover real tokens, scopes, and object-level authorization.
+- [ ] Integration/concurrency tests cover pagination, ETag, idempotency, and job lifecycles when offered by the API.
+- [ ] Generated clients and consumer parsers handle unknown response fields/enums per agreed strategy.
+- [ ] Deploy gates evaluate **running consumer versions** against the candidate provider version, avoiding stale verification results.
+- [ ] Test data, contracts, and logs contain no bearer tokens, refresh tokens, PII, or production secrets.
+- [ ] An expand/migrate/contract plan exists for incompatible changes.
 
-## 13. Ghi nhớ và tài liệu tham khảo
+## 13. Key Takeaways and References
 
-**Contract test** bảo vệ thỏa thuận giữa các thành phần triển khai độc lập. OpenAPI giúp mô tả bề mặt API có cấu trúc; consumer contract thể hiện các kỳ vọng thực sự của consumer; provider verification nối hai bên bằng hành vi HTTP của implementation. Mỗi công cụ chỉ bảo đảm đúng phần nó kiểm được, vì vậy phải kết hợp với security, domain, resilience và end-to-end testing theo rủi ro.
+**Contract testing** protects agreements between independently deployed components. OpenAPI gives the API surface a structured description; consumer contracts capture real consumer expectations; provider verification bridges both sides using the implementation's HTTP behavior. Each tool guarantees only what it directly checks, so pair contract tests with security, domain, resilience, and end-to-end testing according to risk.
 
-Tài liệu để thực hành:
+References for hands-on practice:
 
-- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) — operations, parameters, media types, security schemes, schemas, versions.
-- [JSON Schema](https://json-schema.org/specification) — kiểu, required, constraints và hành vi của `format`.
-- [Pact Documentation](https://docs.pact.io/) — consumer-driven contracts, broker, provider verification và deployment checks.
-- [Spring Cloud Contract](https://docs.spring.io/spring-cloud-contract/reference/) — contract DSL, stub và verification cho Java/Spring.
-- [Spring Framework: MockMvc](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html) — test HTTP Spring MVC.
-- [Spring Framework: REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html) — `RestClient` và test client.
-- [Spring Security Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html) — test filter chain và mock authentication.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — status, methods, conditional requests và headers.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) — định dạng thông tin lỗi.
+- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) — operations, parameters, media types, security schemes, schemas, and versions.
+- [JSON Schema](https://json-schema.org/specification) — types, required properties, constraints, and `format` behavior.
+- [Pact Documentation](https://docs.pact.io/) — consumer-driven contracts, broker, provider verification, and deployment checks.
+- [Spring Cloud Contract](https://docs.spring.io/spring-cloud-contract/reference/) — contract DSL, stubs, and verification for Java/Spring.
+- [Spring Framework: MockMvc](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html) — Spring MVC HTTP testing.
+- [Spring Framework: REST Clients](https://docs.spring.io/spring-framework/reference/integration/rest-clients.html) — `RestClient` and test clients.
+- [Spring Security Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html) — filter-chain testing and mock authentication.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — status codes, methods, conditional requests, and headers.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) — standardized error format.

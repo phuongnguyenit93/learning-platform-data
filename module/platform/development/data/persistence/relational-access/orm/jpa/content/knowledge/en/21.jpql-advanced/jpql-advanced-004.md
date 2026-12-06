@@ -1,26 +1,26 @@
-# Viết truy vấn con trong phạm vi chuẩn JPQL
+# Writing Subqueries Within Standard JPQL
 
-Một **truy vấn con** (*subquery*) là câu truy vấn được đặt bên trong câu truy vấn khác, để câu truy vấn bên ngoài sử dụng kết quả của nó trong một điều kiện. Trong ứng dụng Java dùng JPA, truy vấn con rất hữu ích để diễn đạt những câu hỏi như:
+A **subquery** is a query nested inside another query, allowing the outer query to use its result within a condition. In Java applications using JPA, subqueries are very useful for expressing questions such as:
 
-- Khách hàng nào **đã có ít nhất một** đơn hàng thanh toán?
-- Khách hàng nào **chưa từng** đặt hàng?
-- Đơn hàng nào có tổng tiền **lớn nhất trong cùng nhóm khách hàng**?
-- Sản phẩm nào có giá **cao hơn mọi** sản phẩm thuộc một nhóm khác?
-- Đơn nào thuộc những khách hàng đáp ứng một điều kiện xác định bằng truy vấn riêng?
+- Which customers **already have at least one** paid order?
+- Which customers **have never** placed an order?
+- Which order has the **largest total amount within the same customer group**?
+- Which products have a price **higher than every** product in another group?
+- Which orders belong to customers meeting a condition determined by a separate query?
 
-JPQL cho phép viết các kiểu điều kiện này trên **entity và thuộc tính Java**, không cần sử dụng tên bảng SQL trực tiếp.
+JPQL allows writing these kinds of conditions over **Java entities and attributes**, without using SQL table names directly.
 
-Tuy vậy, khi nói **trong phạm vi chuẩn JPQL**, cần nhớ một giới hạn quyết định:
+However, when speaking of **within standard JPQL**, keep one decisive limitation in mind:
 
-> **Trong JPQL chuẩn, subquery được dùng trong các mệnh đề điều kiện `WHERE` và `HAVING`; không coi subquery trong `FROM` hoặc danh sách `SELECT` là cú pháp JPQL portable.** Một số phiên bản Hibernate HQL hoặc SQL của database hỗ trợ thêm `FROM (SELECT ...)`, CTE, lateral join hay scalar subquery trong SELECT, nhưng đó là những khả năng cần tách khỏi hợp đồng JPQL chuẩn.
+> **In standard JPQL, subqueries are used in conditional clauses `WHERE` and `HAVING`; do not treat subqueries in `FROM` or in the `SELECT` list as portable JPQL syntax.** Some Hibernate HQL versions or database SQL dialects additionally support `FROM (SELECT ...)`, CTEs, lateral joins, or scalar subqueries in SELECT, but those are capabilities that must be separated from the standard JPQL contract.
 
-Ngoài vị trí đặt subquery, người viết còn cần hiểu **subquery độc lập và tương quan**, `EXISTS`/`NOT EXISTS`, `IN`/`NOT IN`, `ALL`/`ANY`/`SOME`, phép so sánh với kết quả aggregate, phạm vi alias, xử lý NULL, gán tham số và hệ quả hiệu năng.
+Beyond subquery placement, you also need to understand **uncorrelated vs correlated subqueries**, `EXISTS`/`NOT EXISTS`, `IN`/`NOT IN`, `ALL`/`ANY`/`SOME`, comparisons with aggregate results, alias scope, NULL handling, parameter binding, and performance implications.
 
-Bài học thuộc chương **JPQL nâng cao** của module **Data Persistence Relational Access ORM JPA**. Các ví dụ sử dụng Jakarta Persistence và mô hình đơn hàng nhằm tập trung vào các quy tắc có thể dùng giữa nhiều JPA provider.
+This lesson belongs to the **Advanced JPQL** chapter of the **Data Persistence Relational Access ORM JPA** module. The examples use Jakarta Persistence and an order model to focus on rules portable across multiple JPA providers.
 
-## 1. Nhắc lại: JPQL làm việc với entity, không phải bảng
+## 1. Reminder: JPQL Works with Entities, Not Tables
 
-Giả sử database có ba bảng:
+Suppose the database has three tables:
 
 ```sql
 CREATE TABLE customers (
@@ -48,7 +48,7 @@ CREATE TABLE payments (
 );
 ```
 
-Trong JPA, ánh xạ tới các entity `Customer`, `PurchaseOrder` và `Payment`. Ví dụ quan hệ:
+In JPA, these map to entities `Customer`, `PurchaseOrder`, and `Payment`. Example relationships:
 
 ```text
 Customer (1) ----- (N) PurchaseOrder (1) ----- (N) Payment
@@ -63,18 +63,18 @@ FROM PurchaseOrder o
 WHERE o.customer.id = :customerId
 ```
 
-sử dụng:
+uses:
 
-- `PurchaseOrder`: tên entity JPA;
-- `o`: alias của entity;
-- `o.customer.id`: đường dẫn qua thuộc tính Java;
-- `:customerId`: named parameter được bind từ Java.
+- `PurchaseOrder`: the JPA entity name;
+- `o`: entity alias;
+- `o.customer.id`: path through Java attributes;
+- `:customerId`: named parameter bound from Java.
 
-Không viết trực tiếp `purchase_orders.customer_id` theo SQL khi câu query đang được biên dịch như JPQL. Khi thêm subquery, quy tắc này **vẫn giữ nguyên**.
+Do not write SQL directly like `purchase_orders.customer_id` when the query is compiled as JPQL. When adding subqueries, this rule **still applies**.
 
-## 2. Mô hình entity xuyên suốt
+## 2. Running Entity Model
 
-Ví dụ `Customer`:
+Example `Customer`:
 
 ```java
 import jakarta.persistence.*;
@@ -105,7 +105,7 @@ public class Customer {
 }
 ```
 
-Ví dụ `PurchaseOrder`:
+Example `PurchaseOrder`:
 
 ```java
 import jakarta.persistence.*;
@@ -151,7 +151,7 @@ public class PurchaseOrder {
 }
 ```
 
-Ví dụ `Payment`:
+Example `Payment`:
 
 ```java
 import jakarta.persistence.*;
@@ -179,7 +179,7 @@ public class Payment {
 }
 ```
 
-Hai enum:
+Two enums:
 
 ```java
 public enum OrderStatus {
@@ -191,11 +191,11 @@ public enum PaymentStatus {
 }
 ```
 
-Các class trên lược constructor nghiệp vụ và nhiều accessor để tập trung vào query. Các ví dụ JPQL sử dụng **đúng tên field Java** `customer`, `orders`, `payments`, `status`, `paymentStatus`, `totalAmount`.
+The classes above omit business constructors and many accessors to focus on queries. The JPQL examples use the **exact Java field names** `customer`, `orders`, `payments`, `status`, `paymentStatus`, and `totalAmount`.
 
-## 3. Cấu trúc một truy vấn con
+## 3. Structure of a Subquery
 
-Ví dụ tìm khách hàng đã có đơn `PAID`:
+Example finding customers who already have a `PAID` order:
 
 ```jpql
 SELECT c
@@ -208,7 +208,7 @@ WHERE EXISTS (
 )
 ```
 
-Có hai phần:
+There are two parts:
 
 **Outer query:**
 
@@ -216,7 +216,7 @@ Có hai phần:
 SELECT c FROM Customer c
 ```
 
-Xác định kết quả muốn trả: các `Customer`.
+Defines the result to return: `Customer` entities.
 
 **Subquery:**
 
@@ -227,27 +227,27 @@ WHERE o.customer = c
   AND o.status = :paidStatus
 ```
 
-Tìm những `PurchaseOrder` thỏa điều kiện.
+Finds `PurchaseOrder` entities satisfying the condition.
 
-Trong `EXISTS`, outer query chỉ cần biết subquery **có ít nhất một hàng hay không**, không cần lấy danh sách ID của những order đó làm kết quả cuối.
+In `EXISTS`, the outer query only needs to know **whether the subquery has at least one row**, without needing the list of those order IDs as a final result.
 
-`o.customer = c` tạo một **subquery tương quan** vì alias `c` thuộc truy vấn ngoài nhưng được tham chiếu từ truy vấn con.
+`o.customer = c` forms a **correlated subquery** because alias `c` belongs to the outer query yet is referenced from the subquery.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A[Outer query duyệt Customer c] --> B[Subquery kiểm tra PurchaseOrder o]
-    B --> C{o.customer = c và status = PAID?}
-    C -->|Tồn tại ít nhất một hàng| D[EXISTS đúng: giữ c]
-    C -->|Không có hàng| E[EXISTS sai: bỏ c]
+    A[Outer query iterates Customer c] --> B[Subquery checks PurchaseOrder o]
+    B --> C{o.customer = c and status = PAID?}
+    C -->|At least one row exists| D[EXISTS is true: keep c]
+    C -->|No rows| E[EXISTS is false: drop c]
 ```
 
-SQL cụ thể do JPA provider quyết định, có thể được database optimizer triển khai bằng semi-join hoặc chiến lược khác. Không nên suy rằng mỗi khách hàng nhất định phải phát sinh một SQL statement riêng.
+The exact SQL is determined by the JPA provider, and may be executed by the database optimizer via a semi-join or another strategy. Do not assume every customer necessarily generates a separate SQL statement.
 
-## 4. Giới hạn portable: subquery chỉ ở `WHERE` và `HAVING`
+## 4. Portable Limit: Subqueries Only in `WHERE` and `HAVING`
 
-Với JPQL chuẩn, cách dùng điển hình:
+With standard JPQL, typical usage:
 
 ```jpql
 SELECT c
@@ -259,7 +259,7 @@ WHERE EXISTS (
 )
 ```
 
-Hoặc:
+Or:
 
 ```jpql
 SELECT c.id, COUNT(o)
@@ -273,10 +273,10 @@ HAVING COUNT(o) > (
 )
 ```
 
-Không nên coi các cách dưới đây là JPQL chuẩn portable:
+Do not treat the following approaches as portable standard JPQL:
 
 ```sql
--- Derived table trong FROM: SQL/HQL mở rộng, không portable JPQL.
+-- Derived table in FROM: SQL/HQL extension, not portable JPQL.
 SELECT x.customer_id, x.total
 FROM (
     SELECT customer_id, COUNT(*) AS total
@@ -286,8 +286,8 @@ FROM (
 ```
 
 ```sql
--- Scalar subselect trong SELECT: có thể được SQL/HQL hỗ trợ,
--- nhưng không nên xem là JPQL chuẩn.
+-- Scalar subselect in SELECT: may be supported by SQL/HQL,
+-- but should not be treated as standard JPQL.
 SELECT c.id,
        (SELECT COUNT(*)
         FROM purchase_orders o
@@ -296,15 +296,15 @@ FROM customers c;
 ```
 
 ```sql
--- CTE và window function là tính năng SQL phổ biến.
+-- CTEs and window functions are common SQL features.
 WITH ranked AS (...) SELECT ...
 ```
 
-Các đoạn trên dùng biểu diễn SQL để minh họa **những kiểu cú pháp không thể bê nguyên vào JPQL chuẩn**.
+The snippets above use SQL syntax to illustrate **syntax forms that cannot be copied verbatim into standard JPQL**.
 
-### Thay thế khi cần tính toán ở SELECT
+### Alternatives When Calculations Are Needed in SELECT
 
-Nếu muốn lấy ID khách hàng và số đơn hàng, có thể dùng join và aggregate:
+If you want customer ID and order count, you can use join and aggregate:
 
 ```jpql
 SELECT c.id, COUNT(o)
@@ -313,18 +313,18 @@ LEFT JOIN c.orders o
 GROUP BY c.id
 ```
 
-Nếu cần một phép truy vấn phức tạp với derived table, CTE hoặc window function, cân nhắc:
+If a complex query with derived tables, CTEs, or window functions is required, consider:
 
-- viết lại thành JPQL `JOIN`/`GROUP BY`/`HAVING` hoặc subquery ở `WHERE`;
-- dùng Criteria API nếu khó dựng điều kiện động;
-- dùng **native SQL** cho khả năng database-specific thật sự cần thiết;
-- tách thành các bước truy vấn có chủ đích nếu phù hợp chi phí/transaction.
+- rewriting into JPQL `JOIN`/`GROUP BY`/`HAVING` or a subquery in `WHERE`;
+- using the Criteria API if dynamic conditions are hard to assemble;
+- using **native SQL** for genuinely necessary database-specific capabilities;
+- splitting into intentional query steps if cost/transaction boundaries allow.
 
-Đừng nhầm **Hibernate HQL** với **JPQL chuẩn**. Hibernate có thể cho phép những tính năng mở rộng trong phiên bản hiện hành; query chạy trên Hibernate không tự chứng minh nó portable sang EclipseLink hoặc provider khác.
+Do not confuse **Hibernate HQL** with **standard JPQL**. Hibernate may permit extended features in current versions; a query running on Hibernate does not prove portability to EclipseLink or another provider.
 
-## 5. `EXISTS`: kiểm tra có ít nhất một kết quả
+## 5. `EXISTS`: Checking for at Least One Result
 
-Trường hợp kinh điển: khách hàng có tối thiểu một đơn hàng.
+Classic case: customers with at least one order.
 
 ```jpql
 SELECT c
@@ -336,11 +336,11 @@ WHERE EXISTS (
 )
 ```
 
-Đọc theo ngôn ngữ nghiệp vụ:
+Read in business terms:
 
-> “Lấy Customer `c` nếu tồn tại PurchaseOrder `o` thuộc chính Customer đó.”
+> "Fetch Customer `c` if there exists a PurchaseOrder `o` belonging to that exact Customer."
 
-Với Hibernate/JPA, Java code:
+With Hibernate/JPA, Java code:
 
 ```java
 String jpql = """
@@ -358,11 +358,11 @@ List<Customer> customers = entityManager
     .getResultList();
 ```
 
-Trong `EXISTS`, giá trị cụ thể của biểu thức `SELECT o.id` không quyết định true/false; **sự tồn tại của ít nhất một hàng** mới quyết định.
+In `EXISTS`, the specific value of `SELECT o.id` does not determine true/false; **the existence of at least one row** determines it.
 
-### Tại sao `EXISTS` thường tốt hơn join khi chỉ kiểm tra tồn tại?
+### Why Is `EXISTS` Often Better Than Join When Only Checking Existence?
 
-Một phương án join:
+A join alternative:
 
 ```jpql
 SELECT c
@@ -370,9 +370,9 @@ FROM Customer c
 JOIN c.orders o
 ```
 
-Một customer có ba order có thể xuất hiện nhiều lần trong kết quả truy vấn ở mức hàng join. Tùy cách provider materialize kết quả, ứng dụng có thể cần `DISTINCT` để lấy tập customer không trùng.
+A customer with three orders can appear multiple times in the query result at the join-row level. Depending on how the provider materializes results, the application may need `DISTINCT` to obtain a deduplicated customer set.
 
-Với `EXISTS`:
+With `EXISTS`:
 
 ```jpql
 SELECT c
@@ -382,13 +382,13 @@ WHERE EXISTS (
 )
 ```
 
-outer query vẫn có một candidate `c` cho mỗi customer, subquery chỉ là phép kiểm tra tồn tại. Không cần nhân hàng theo số order để diễn đạt điều kiện này.
+the outer query still has one candidate `c` per customer, and the subquery is merely an existence check. There is no need to multiply rows by order count just to express this condition.
 
-**Đừng khẳng định EXISTS luôn nhanh hơn JOIN.** Database optimizer có thể biến đổi cả hai thành kế hoạch tương đương hoặc khác nhau tùy index, thống kê và cardinality. Lợi ích chính trước hết là **ngữ nghĩa rõ ràng và tránh nhân bản kết quả không cần thiết**.
+**Do not claim EXISTS is always faster than JOIN.** The database optimizer may transform both into equivalent or different plans depending on indexes, statistics, and cardinality. The primary benefit first and foremost is **clear semantics and avoiding unnecessary result duplication**.
 
-## 6. `EXISTS` với nhiều điều kiện và tham số
+## 6. `EXISTS` with Multiple Conditions and Parameters
 
-Lấy khách hàng có đơn `PAID` từ ngày chỉ định:
+Fetch customers with `PAID` orders since a specified date:
 
 ```jpql
 SELECT c
@@ -429,13 +429,13 @@ query.setParameter("fromTime", from);
 List<Customer> result = query.getResultList();
 ```
 
-Các tham số của subquery **được bind trên cùng Query/TypedQuery bên ngoài**. Không có một `Query` độc lập cho chuỗi bên trong ngoặc.
+Subquery parameters **are bound on the same outer Query/TypedQuery**. There is no separate `Query` object for the parenthesized inner string.
 
-Nếu `:paidStatus` được dùng cả ở outer query và subquery, đó vẫn là cùng named parameter trong câu JPQL.
+If `:paidStatus` is used in both the outer query and the subquery, it is still the same named parameter within the JPQL statement.
 
-## 7. `NOT EXISTS`: tìm bản ghi chưa có liên kết phù hợp
+## 7. `NOT EXISTS`: Finding Records Without Matching Links
 
-Lấy khách hàng chưa từng có đơn hàng:
+Fetch customers who have never placed an order:
 
 ```jpql
 SELECT c
@@ -447,9 +447,9 @@ WHERE NOT EXISTS (
 )
 ```
 
-Đọc đúng: “Không tồn tại bất kỳ order nào có `o.customer = c`.”
+Accurate reading: "There does not exist any order with `o.customer = c`."
 
-Khác với:
+Contrast with:
 
 ```jpql
 SELECT c
@@ -462,32 +462,9 @@ WHERE EXISTS (
 )
 ```
 
-Truy vấn thứ hai lấy khách hàng có **ít nhất một order không phải PAID**, hoàn toàn không giống “chưa từng có order PAID”.
+The second query retrieves customers who have **at least one non-PAID order**, which is completely different from "never had a PAID order".
 
-### Tìm khách hàng chưa có đơn PAID
-
-```jpql
-SELECT c
-FROM Customer c
-WHERE NOT EXISTS (
-    SELECT o.id
-    FROM PurchaseOrder o
-    WHERE o.customer = c
-      AND o.status = :paidStatus
-)
-```
-
-Kết quả có thể gồm:
-
-- khách hàng chưa có đơn nào;
-- khách hàng chỉ có đơn `NEW` hoặc `CANCELLED`;
-- khách hàng có nhiều đơn nhưng không có đơn `PAID`.
-
-Đây là pattern **anti-existence** rất hữu ích cho việc tìm đối tượng “chưa phát sinh nghiệp vụ”.
-
-## 8. Một lỗi logic lớn: đặt điều kiện của `NOT EXISTS` sai phạm vi
-
-Muốn tìm khách hàng không có đơn PAID, câu đúng:
+### Finding Customers Without Any PAID Orders
 
 ```jpql
 SELECT c
@@ -500,7 +477,30 @@ WHERE NOT EXISTS (
 )
 ```
 
-Câu dễ sai:
+Results can include:
+
+- customers with no orders at all;
+- customers with only `NEW` or `CANCELLED` orders;
+- customers with many orders, none of which are `PAID`.
+
+This is the **anti-existence** pattern, very useful for finding entities where "business activity has not yet occurred".
+
+## 8. A Major Logic Bug: Scoping `NOT EXISTS` Conditions Incorrectly
+
+Wanting to find customers without a PAID order, the correct query:
+
+```jpql
+SELECT c
+FROM Customer c
+WHERE NOT EXISTS (
+    SELECT o.id
+    FROM PurchaseOrder o
+    WHERE o.customer = c
+      AND o.status = :paidStatus
+)
+```
+
+An easy mistake:
 
 ```jpql
 SELECT c
@@ -513,9 +513,9 @@ WHERE NOT EXISTS (
 AND c.active = true
 ```
 
-Câu sai đối với yêu cầu ban đầu vì nó loại **mọi khách hàng có bất kỳ order nào**, không chỉ khách hàng có order PAID.
+Wrong for the original requirement because it excludes **every customer with any order**, not just customers with PAID orders.
 
-Một câu sai khác:
+Another wrong query:
 
 ```jpql
 SELECT c
@@ -527,11 +527,11 @@ WHERE NOT EXISTS (
 )
 ```
 
-Thiếu `o.customer = c`, subquery trở thành độc lập. Khi database có **bất kỳ** order PAID nào, `NOT EXISTS` sẽ sai cho **tất cả** customer. Đây là một lỗi thiếu correlation đặc biệt nguy hiểm: query có thể chạy hoàn toàn hợp lệ nhưng trả sai về mặt nghiệp vụ.
+Missing `o.customer = c`, the subquery becomes uncorrelated. Whenever the database has **any** PAID order, `NOT EXISTS` becomes false for **all** customers. This missing-correlation bug is especially dangerous: the query executes completely validly yet returns wrong business results.
 
-## 9. Subquery không tương quan và tương quan
+## 9. Uncorrelated vs Correlated Subqueries
 
-### Subquery không tương quan (*uncorrelated*)
+### Uncorrelated Subquery
 
 ```jpql
 SELECT o
@@ -542,9 +542,9 @@ WHERE o.totalAmount > (
 )
 ```
 
-Subquery tính tổng tiền trung bình trên **toàn bộ orders**, không tham chiếu alias `o` của query ngoài. Kết quả trung bình có cùng ý nghĩa đối với mọi hàng outer query.
+The subquery computes the average total amount across **all orders**, without referencing outer alias `o`. The average value has the same meaning for every outer query row.
 
-### Subquery tương quan (*correlated*)
+### Correlated Subquery
 
 ```jpql
 SELECT o
@@ -556,23 +556,23 @@ WHERE o.totalAmount > (
 )
 ```
 
-Ở đây `o.customer` tham chiếu **order hiện tại trong outer query**. Subquery tính mức trung bình của những order **thuộc cùng Customer** với order đang xét.
+Here `o.customer` references **the current order in the outer query**. The subquery computes the average of orders **belonging to the same Customer** as the order being evaluated.
 
-Điểm khác:
+Key differences:
 
-| Tiêu chí | Không tương quan | Tương quan |
+| Criterion | Uncorrelated | Correlated |
 |---|---|---|
-| Tham chiếu alias outer query? | Không | Có |
-| Ý nghĩa so sánh | Một tập dữ liệu độc lập | Tập dữ liệu thay đổi theo outer row/group |
-| Ví dụ | So đơn với trung bình toàn hệ thống | So đơn với trung bình trong cùng Customer |
-| SQL plan | Database có thể tính subquery độc lập theo kế hoạch | Database có thể decorrelate, semi-join hoặc evaluate theo chiến lược khác |
-| Rủi ro thường gặp | Quên thêm correlation nên điều kiện áp chung cho mọi hàng | Correlation sai alias/quan hệ, tạo kết quả logic khác mong muốn |
+| References outer query alias? | No | Yes |
+| Comparison meaning | One independent dataset | Dataset varies by outer row/group |
+| Example | Compare order to system-wide average | Compare order to same-Customer average |
+| SQL plan | Database can compute subquery independently per plan | Database may decorrelate, semi-join, or evaluate via another strategy |
+| Common risk | Forgetting correlation so condition applies uniformly to every row | Wrong alias/relationship correlation, producing unintended logic |
 
-**Tương quan là quan hệ logic giữa hai phạm vi truy vấn**, không có nghĩa ứng dụng Java sẽ gọi N câu SQL cho N entity. Database thường nhận một statement SQL do provider dịch từ JPQL và tự tối ưu kế hoạch thực thi.
+**Correlation is a logical relationship between two query scopes**, not a statement that the Java application will fire N SQL statements for N entities. The database typically receives a single SQL statement translated from JPQL by the provider and optimizes the execution plan itself.
 
-## 10. Phạm vi alias: outer alias và inner alias
+## 10. Alias Scope: Outer Alias and Inner Alias
 
-Ví dụ đúng:
+Valid example:
 
 ```jpql
 SELECT c
@@ -584,14 +584,14 @@ WHERE EXISTS (
 )
 ```
 
-Ở đây:
+Here:
 
-- `c` được khai báo tại truy vấn ngoài.
-- `o` được khai báo tại truy vấn trong.
-- Truy vấn trong **có thể tham chiếu** `c` trong một correlated predicate.
-- Truy vấn ngoài **không thể dùng** alias `o` bên ngoài dấu ngoặc subquery, vì `o` chỉ thuộc phạm vi subquery.
+- `c` is declared in the outer query.
+- `o` is declared in the inner query.
+- The inner query **can reference** `c` in a correlated predicate.
+- The outer query **cannot use** alias `o` outside the subquery parentheses, because `o` is scoped only to the subquery.
 
-Ví dụ sai:
+Invalid example:
 
 ```jpql
 SELECT c
@@ -604,11 +604,11 @@ WHERE EXISTS (
 ORDER BY o.id
 ```
 
-`ORDER BY o.id` dùng alias chỉ tồn tại trong subquery, nên không hợp lệ theo phạm vi tên.
+`ORDER BY o.id` uses an alias that only exists inside the subquery, so it is out of scope and invalid.
 
-### Tránh dùng lại cùng một alias ở hai mức
+### Avoid Reusing the Same Alias at Two Levels
 
-Không nên viết kiểu:
+Avoid writing things like:
 
 ```jpql
 SELECT o
@@ -620,9 +620,9 @@ WHERE EXISTS (
 )
 ```
 
-Dù quy tắc shadowing/scoping có thể được một số provider diễn giải, cách này làm người đọc dễ nhầm `o` nào thuộc ngoài hay trong và vô tình mất correlation.
+Even if shadowing/scoping rules are interpreted by some providers, this confuses readers about which `o` is outer or inner and can accidentally drop correlation.
 
-Nên đặt alias riêng:
+Give distinct aliases:
 
 ```jpql
 SELECT outerOrder
@@ -635,11 +635,11 @@ WHERE EXISTS (
 )
 ```
 
-Tên alias rõ ràng là cách phòng lỗi rất hiệu quả khi có nhiều lớp query.
+Clear alias names are an effective error-prevention habit when queries have multiple levels.
 
-## 11. `IN (subquery)`: lọc theo tập giá trị được tính từ query khác
+## 11. `IN (subquery)`: Filtering by a Value Set Computed from Another Query
 
-Giả sử muốn lấy đơn thuộc những khách hàng đang hoạt động:
+Suppose you want orders belonging to active customers:
 
 ```jpql
 SELECT o
@@ -651,9 +651,9 @@ WHERE o.customer.id IN (
 )
 ```
 
-Subquery trả **một cột ID** của Customer active. Outer query giữ những order có `customer.id` thuộc tập đó.
+The subquery returns **one column of IDs** for active Customers. The outer query retains orders whose `customer.id` is in that set.
 
-Có thể viết tương đương bằng join/path navigation:
+This can be written equivalently using join/path navigation:
 
 ```jpql
 SELECT o
@@ -661,9 +661,9 @@ FROM PurchaseOrder o
 WHERE o.customer.active = true
 ```
 
-Vì thế, **không cần sử dụng subquery chỉ để thể hiện một đường dẫn quan hệ đơn giản**. Subquery đáng cân nhắc khi predicate thật sự yêu cầu một tập kết quả trung gian có ý nghĩa.
+Therefore, **do not use a subquery merely to express a simple relationship path traversal**. Subqueries are worth considering when the predicate genuinely requires a meaningful intermediate result set.
 
-### `IN` với nhiều trạng thái
+### `IN` with Multiple Statuses
 
 ```jpql
 SELECT c
@@ -697,24 +697,24 @@ List<Customer> customers = entityManager.createQuery(
 .getResultList();
 ```
 
-Ở đây có **hai loại IN**:
+There are **two kinds of IN** here:
 
-1. `c.id IN (SELECT ...)`: kết quả từ **subquery**.
-2. `o.status IN :statuses`: một **collection parameter** được bind từ Java.
+1. `c.id IN (SELECT ...)`: results from a **subquery**.
+2. `o.status IN :statuses`: a **collection parameter** bound from Java.
 
-Cả hai hợp lệ về ý nghĩa, nhưng nguồn tập giá trị và khả năng tối ưu khác nhau.
+Both are semantically valid, though the source of the value set and optimization options differ.
 
-### Kiểu của giá trị bên trái và subquery phải tương thích
+### Left-Hand Value Type and Subquery Type Must Be Compatible
 
-Nếu outer expression là `Long`:
+If the outer expression is `Long`:
 
 ```jpql
 c.id IN (SELECT o.customer.id FROM PurchaseOrder o)
 ```
 
-thì subquery chọn ID kiểu tương thích.
+then the subquery selects an ID of compatible type.
 
-Không nên viết:
+Do not write:
 
 ```jpql
 c.id IN (
@@ -723,11 +723,11 @@ c.id IN (
 )
 ```
 
-vì bên ngoài là ID Long nhưng bên trong là entity PurchaseOrder. Chọn một biểu thức phù hợp kiểu, thông thường là entity ID hoặc scalar giá trị.
+because the outside is a Long ID while the inside is a PurchaseOrder entity. Choose a type-compatible expression, typically an entity ID or scalar value.
 
-## 12. `EXISTS` hay `IN` khi kiểm tra quan hệ?
+## 12. `EXISTS` or `IN` When Checking Relationships?
 
-Hai câu có thể cùng ý nghĩa nghiệp vụ “khách hàng có đơn PAID”:
+Two queries can express the same business meaning "customers with a PAID order":
 
 ```jpql
 SELECT c
@@ -750,24 +750,24 @@ WHERE c.id IN (
 )
 ```
 
-So sánh:
+Comparison:
 
-| Đặc điểm | `EXISTS` | `IN (subquery)` |
+| Characteristic | `EXISTS` | `IN (subquery)` |
 |---|---|---|
-| Điều kiện | Subquery trả ít nhất một hàng | Giá trị outer nằm trong tập giá trị subquery |
-| Correlation bắt buộc? | Không, nhưng thường dùng trong case này | Không bắt buộc |
-| Projection của subquery | Không quyết định true/false; chỉ cần hàng tồn tại | **Rất quan trọng**, phải tương thích kiểu với biểu thức bên trái |
-| Có thể thay bằng semijoin? | Database optimizer có thể làm | Database optimizer có thể làm |
-| Rủi ro NULL | `EXISTS` nhìn số hàng, không dùng so khớp NULL của `IN` | `IN` chịu logic NULL trong tập kết quả |
-| Dễ diễn tả “có ít nhất một” | Rất trực tiếp | Cũng được, nhưng đôi khi vòng hơn |
+| Condition | Subquery returns at least one row | Outer value is in subquery value set |
+| Correlation required? | No, though commonly used in this case | Not required |
+| Subquery projection | Does not decide true/false; only row existence matters | **Crucial**, must match type of left-hand expression |
+| Can become semijoin? | Database optimizer can do it | Database optimizer can do it |
+| NULL risk | `EXISTS` checks row presence, not `IN` NULL matching | `IN` is subject to NULL logic in result set |
+| Expressing "has at least one" | Very direct | Works, though sometimes more indirect |
 
-Với yêu cầu “có ít nhất một order của chính customer”, `EXISTS` thường dễ đọc. Với yêu cầu lọc theo một tập giá trị được truy vấn từ nơi khác, `IN` có thể tự nhiên hơn.
+For "customer has at least one order of their own", `EXISTS` is usually easier to read. For filtering against a set of values queried elsewhere, `IN` can feel more natural.
 
-**Đừng mặc định một lựa chọn luôn có hiệu năng tốt hơn**: kiểm tra SQL được dịch và execution plan trên database thực tế.
+**Do not assume one choice always performs better**: inspect the translated SQL and execution plan on the actual database.
 
-## 13. `NOT IN (subquery)` và bẫy `NULL`
+## 13. `NOT IN (subquery)` and the `NULL` Trap
 
-Giả sử muốn tìm những order chưa có payment thành công:
+Suppose you want orders without a successful payment:
 
 ```jpql
 SELECT o
@@ -779,21 +779,21 @@ WHERE o.id NOT IN (
 )
 ```
 
-Nếu `p.order.id` luôn không NULL theo mapping/database và subquery hoạt động đúng, cách này có thể biểu diễn yêu cầu.
+If `p.order.id` is always non-NULL per mapping/database and the subquery behaves properly, this can express the requirement.
 
-Nhưng **NOT IN có bẫy lớn khi tập subquery chứa NULL**. Trong SQL logic ba giá trị, nếu tập kết quả có NULL, biểu thức `x NOT IN (...)` có thể trở thành UNKNOWN ngay cả khi `x` không bằng giá trị khác nào; query lọc WHERE chỉ giữ TRUE.
+However, **NOT IN carries a major trap when the subquery set contains NULL**. In SQL three-valued logic, if the result set contains NULL, `x NOT IN (...)` evaluates to UNKNOWN even when `x` equals none of the other values; WHERE filters only retain TRUE.
 
-Ví dụ SQL minh họa:
+Illustrative SQL example:
 
 ```sql
--- Về mặt logic, NOT IN với NULL có thể không trả
--- những hàng mà ta nghĩ là "không nằm trong tập".
+-- Logically, NOT IN with NULL may fail to return
+-- rows that we think are "not in the set".
 WHERE order_id NOT IN (10, 20, NULL)
 ```
 
-Trong model Payment trên, `p.order` bắt buộc và FK không-null, nên trường hợp NULL trong `p.order.id` đã được hạn chế. Tuy nhiên, với schema/mapping khác hoặc một subquery chọn nullable scalar, bẫy vẫn tồn tại.
+In the Payment model above, `p.order` is required and the FK is non-null, so NULL in `p.order.id` is constrained away. Still, in other schemas/mappings or when a subquery selects a nullable scalar, the trap remains.
 
-### `NOT EXISTS` thường rõ nghĩa hơn
+### `NOT EXISTS` Is Usually Clearer
 
 ```jpql
 SELECT o
@@ -806,17 +806,17 @@ WHERE NOT EXISTS (
 )
 ```
 
-Đọc đúng: “Chọn order nếu không có payment SUCCESS thuộc order đó.”
+Accurate reading: "Select order if no SUCCESS payment exists for that order."
 
-Vì so sánh là `p.order = o` trong correlated predicate, ta không cần dựa vào semantics của `NOT IN` với một tập scalar có thể chứa NULL.
+Because the comparison is `p.order = o` in a correlated predicate, we avoid relying on `NOT IN` semantics over a scalar set that could contain NULL.
 
-**Quy tắc:** khi muốn diễn đạt “không có phần tử liên quan nào thỏa điều kiện”, cân nhắc `NOT EXISTS` trước; nếu dùng `NOT IN`, kiểm tra nullability của giá trị subquery.
+**Rule:** when expressing "no related element satisfies a condition", consider `NOT EXISTS` first; if using `NOT IN`, check nullability of the subquery values.
 
-## 14. Subquery trả một giá trị: `MAX`, `MIN` và `AVG`
+## 14. Subqueries Returning a Single Value: `MAX`, `MIN`, and `AVG`
 
-Một pattern phổ biến là dùng aggregate để subquery tạo một giá trị so sánh.
+A common pattern uses an aggregate so the subquery produces a comparison value.
 
-### Đơn hàng có tổng tiền bằng giá trị lớn nhất trong cùng khách hàng
+### Orders Whose Total Amount Equals the Maximum for the Same Customer
 
 ```jpql
 SELECT o
@@ -828,16 +828,16 @@ WHERE o.totalAmount = (
 )
 ```
 
-Ở đây:
+Here:
 
-- Mỗi order `o` có một customer.
-- Subquery xét những order `x` của cùng customer.
-- `MAX(x.totalAmount)` trả một giá trị lớn nhất.
-- Outer query giữ các order có `totalAmount` bằng giá trị lớn nhất đó.
+- Each order `o` has a customer.
+- The subquery examines orders `x` of the same customer.
+- `MAX(x.totalAmount)` returns a single maximum value.
+- The outer query keeps orders whose `totalAmount` equals that maximum.
 
-**Nếu hai order cùng có tổng tiền cao nhất, cả hai đều được trả về.** Query không tự chọn “một đơn duy nhất” khi có tie.
+**If two orders tie for the highest total amount, both are returned.** The query does not automatically pick "a single order" on ties.
 
-### Đơn hàng có tổng tiền cao hơn trung bình của cùng khách hàng
+### Orders Whose Total Amount Is Higher Than the Same Customer's Average
 
 ```jpql
 SELECT o
@@ -849,23 +849,23 @@ WHERE o.totalAmount > (
 )
 ```
 
-`AVG` có kiểu giá trị trả về theo quy tắc JPA aggregate (thường là `Double` cho numeric types). Database/provider cần xử lý phép so sánh với trường `BigDecimal`; với yêu cầu chính xác số học/kiểu nghiêm ngặt, nên kiểm tra query ở provider và database mục tiêu.
+`AVG` has a return type governed by JPA aggregate rules (usually `Double` for numeric types). The database/provider handles comparing it with the `BigDecimal` field; where strict arithmetic/type precision is required, test the query on the target provider and database.
 
-### Kiểu trả về của aggregate
+### Aggregate Return Types
 
-| Biểu thức JPQL | Ý nghĩa | Kiểu/đặc điểm |
+| JPQL Expression | Meaning | Type/Characteristics |
 |---|---|---|
-| `COUNT(x)` | Số bản ghi | `Long` theo JPA |
-| `MAX(x.totalAmount)` | Giá trị lớn nhất | Kiểu dựa trên thuộc tính, ở đây thường `BigDecimal` |
-| `MIN(x.totalAmount)` | Giá trị nhỏ nhất | Tương tự `MAX` |
-| `AVG(x.totalAmount)` | Trung bình | Thông thường `Double` |
-| `SUM(x.totalAmount)` | Tổng | Kiểu theo quy tắc aggregate của JPA, với `BigDecimal` thường là `BigDecimal` |
+| `COUNT(x)` | Record count | `Long` per JPA |
+| `MAX(x.totalAmount)` | Maximum value | Type based on attribute, here usually `BigDecimal` |
+| `MIN(x.totalAmount)` | Minimum value | Same as `MAX` |
+| `AVG(x.totalAmount)` | Average | Typically `Double` |
+| `SUM(x.totalAmount)` | Sum | Type per JPA aggregate rules; with `BigDecimal` usually `BigDecimal` |
 
-Lưu ý kết quả khi không có hàng: `COUNT` thường là 0, còn `MAX`/`MIN`/`SUM`/`AVG` trên tập rỗng thường cho NULL theo semantics aggregate SQL.
+Note results when no rows match: `COUNT` is normally 0, while `MAX`/`MIN`/`SUM`/`AVG` over an empty set normally produce NULL under SQL aggregate semantics.
 
-## 15. Subquery scalar phải có ý nghĩa một giá trị
+## 15. Scalar Subqueries Must Meaningfully Produce One Value
 
-Câu này có vấn đề:
+This query is problematic:
 
 ```jpql
 SELECT o
@@ -877,21 +877,21 @@ WHERE o.totalAmount = (
 )
 ```
 
-Nếu customer có nhiều order, subquery có thể trả **nhiều giá trị** nhưng phép `= (subquery)` đòi một giá trị scalar thích hợp. Database có thể báo lỗi “subquery returned more than one row” hoặc lỗi tương đương khi chạy.
+If a customer has multiple orders, the subquery can return **multiple values**, whereas `= (subquery)` requires a single scalar value. The database may throw an error like "subquery returned more than one row" or an equivalent runtime error.
 
-Cách sửa tùy mục tiêu:
+Fixes depending on goal:
 
-- Muốn so với **giá trị lớn nhất** → dùng `MAX(...)`.
-- Muốn so với **ít nhất một giá trị** → dùng `= ANY (subquery)` hoặc `IN (subquery)` khi phù hợp.
-- Muốn so với **mọi giá trị** → dùng `= ALL` hoặc toán tử khác với ALL.
-- Muốn chỉ biết **có tồn tại hàng** → `EXISTS`.
-- Muốn kết quả là một order cụ thể theo tie-breaker → cân nhắc `NOT EXISTS` với điều kiện so sánh chi tiết, hoặc giải pháp database-specific có `ROW_NUMBER`.
+- Want to compare with **the maximum value** → use `MAX(...)`.
+- Want to compare with **at least one value** → use `= ANY (subquery)` or `IN (subquery)` where appropriate.
+- Want to compare with **every value** → use `= ALL` or another operator with ALL.
+- Just want to know **whether rows exist** → `EXISTS`.
+- Want a single specific order by tie-breaker → consider `NOT EXISTS` with detailed comparison conditions, or a database-specific `ROW_NUMBER` solution.
 
-Không dùng `setMaxResults(1)` cho outer query rồi mong nó giới hạn số hàng **bên trong subquery**. Pagination của outer `TypedQuery` không giải quyết cardinality của subquery.
+Do not call `setMaxResults(1)` on the outer query expecting it to limit rows **inside the subquery**. Outer `TypedQuery` pagination does not govern subquery cardinality.
 
-## 16. `ALL`: so với tất cả giá trị của truy vấn con
+## 16. `ALL`: Comparing Against All Subquery Values
 
-Ví dụ lấy order có tổng tiền lớn hơn **mọi order PAID** của customer khác:
+Example: fetch orders with a total amount larger than **every PAID order** of other customers:
 
 ```jpql
 SELECT o
@@ -904,16 +904,16 @@ WHERE o.totalAmount > ALL (
 )
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Subquery trả các tổng tiền của đơn PAID thuộc customer khác.
-- Outer `o` được giữ nếu `o.totalAmount` lớn hơn **tất cả** giá trị trả về.
+- The subquery returns total amounts of PAID orders belonging to other customers.
+- Outer `o` is kept if `o.totalAmount` is greater than **all** returned values.
 
-Nếu subquery trả tập rỗng, `> ALL (empty set)` được xem là TRUE theo semantics lượng từ trên tập rỗng. Điều này có thể bất ngờ: một order có thể đạt điều kiện đơn giản vì không có order đối chiếu nào.
+If the subquery returns an empty set, `> ALL (empty set)` evaluates to TRUE under quantifier semantics over empty sets. This can be surprising: an order may satisfy the condition simply because there are no reference orders.
 
-### So với `MAX`
+### Compared with `MAX`
 
-Trong nhiều trường hợp, điều kiện:
+In many cases, the condition:
 
 ```jpql
 o.totalAmount > ALL (
@@ -923,7 +923,7 @@ o.totalAmount > ALL (
 )
 ```
 
-gần giống:
+is similar to:
 
 ```jpql
 o.totalAmount > (
@@ -933,21 +933,21 @@ o.totalAmount > (
 )
 ```
 
-nhưng **không hoàn toàn giống nhau với tập rỗng hoặc NULL**. Khi tập rỗng, `MAX` trả NULL, phép `> NULL` là UNKNOWN, còn `> ALL (empty set)` là TRUE. Nếu có NULL, semantics cũng cần xem kỹ.
+but **not completely identical with empty sets or NULLs**. When the set is empty, `MAX` returns NULL and `> NULL` is UNKNOWN, whereas `> ALL (empty set)` is TRUE. If NULLs exist, semantics must also be checked carefully.
 
-Không thay thế `ALL` bằng `MAX` một cách cơ học nếu kết quả ở các trường hợp rìa quan trọng.
+Do not mechanically replace `ALL` with `MAX` if edge-case behavior matters.
 
-### Khi `ALL` hữu ích
+### When `ALL` Is Useful
 
-- “Lớn hơn tất cả kết quả trong một nhóm.”
-- “Nhỏ hơn mọi mức giới hạn đang áp dụng.”
-- “Giá trị của bản ghi vượt toàn bộ benchmark thuộc một tập động.”
+- "Greater than all results in a group."
+- "Smaller than every active threshold."
+- "Record's value exceeds every benchmark in a dynamic set."
 
-Tuy nhiên, `EXISTS`/`NOT EXISTS` với predicate phủ định thường dễ biểu diễn trường hợp cần so sánh và xử lý các quy tắc null cụ thể.
+However, `EXISTS`/`NOT EXISTS` with negated predicates are often easier to express when comparisons and specific null rules must be controlled.
 
-## 17. `ANY` và `SOME`: có ít nhất một giá trị thỏa so sánh
+## 17. `ANY` and `SOME`: At Least One Value Satisfies Comparison
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT o
@@ -960,9 +960,9 @@ WHERE o.totalAmount > ANY (
 )
 ```
 
-Ý nghĩa: Order `o` có tổng tiền lớn hơn **ít nhất một** đơn PAID cùng customer.
+Meaning: Order `o` has a total amount greater than **at least one** PAID order of the same customer.
 
-`SOME` có cùng ý nghĩa định lượng với `ANY` trong ngữ cảnh này:
+`SOME` has the same quantification meaning as `ANY` in this context:
 
 ```jpql
 WHERE o.totalAmount > SOME (
@@ -971,30 +971,30 @@ WHERE o.totalAmount > SOME (
 )
 ```
 
-Phân biệt:
+Distinctions:
 
-| Toán tử | Điều kiện đúng khi |
+| Operator | Condition is true when |
 |---|---|
-| `> ALL (subquery)` | Lớn hơn mọi giá trị được trả về |
-| `> ANY (subquery)` | Lớn hơn ít nhất một giá trị được trả về |
-| `> SOME (subquery)` | Tương đương `> ANY` |
-| `IN (subquery)` | Bằng một giá trị trong tập, với semantics IN |
-| `EXISTS (subquery)` | Subquery trả ít nhất một hàng |
+| `> ALL (subquery)` | Greater than every returned value |
+| `> ANY (subquery)` | Greater than at least one returned value |
+| `> SOME (subquery)` | Equivalent to `> ANY` |
+| `IN (subquery)` | Equal to a value in the set, with IN semantics |
+| `EXISTS (subquery)` | Subquery returns at least one row |
 
-### Trường hợp tập rỗng
+### Empty Set Cases
 
-- `ANY(empty)` / `SOME(empty)` là FALSE.
-- `ALL(empty)` là TRUE.
-- `EXISTS(empty)` là FALSE.
-- `NOT EXISTS(empty)` là TRUE.
+- `ANY(empty)` / `SOME(empty)` is FALSE.
+- `ALL(empty)` is TRUE.
+- `EXISTS(empty)` is FALSE.
+- `NOT EXISTS(empty)` is TRUE.
 
-Nếu các giá trị có thể NULL, phép so sánh `ALL/ANY/SOME` chịu logic ba giá trị; kết quả UNKNOWN có thể làm WHERE không chọn hàng. Đừng bỏ qua NULL chỉ vì các ví dụ mẫu đều dùng cột `NOT NULL`.
+If values can be NULL, `ALL/ANY/SOME` comparisons follow three-valued logic; UNKNOWN outcomes can prevent WHERE from selecting rows. Do not ignore NULLs just because sample examples use `NOT NULL` columns.
 
-## 18. Xử lý `NULL` trong điều kiện subquery
+## 18. Handling `NULL` in Subquery Conditions
 
-Với SQL/JPQL, có ba giá trị logic: TRUE, FALSE và UNKNOWN. Trong `WHERE`, chỉ predicate TRUE giữ hàng.
+In SQL/JPQL, there are three logical values: TRUE, FALSE, and UNKNOWN. In `WHERE`, only TRUE predicates retain rows.
 
-Ví dụ outer:
+Outer example:
 
 ```jpql
 WHERE o.totalAmount > (
@@ -1004,11 +1004,11 @@ WHERE o.totalAmount > (
 )
 ```
 
-Nếu subquery không tìm được order, `MAX` thường là NULL. So sánh `o.totalAmount > NULL` thành UNKNOWN, nên query không chọn hàng.
+If the subquery finds no orders, `MAX` is typically NULL. Comparing `o.totalAmount > NULL` yields UNKNOWN, so the query selects no rows.
 
-### Nếu muốn mặc định giá trị khi aggregate NULL
+### If You Want a Default Value When an Aggregate Is NULL
 
-JPQL hỗ trợ `COALESCE`:
+JPQL supports `COALESCE`:
 
 ```jpql
 SELECT o
@@ -1023,19 +1023,19 @@ WHERE o.totalAmount > COALESCE(
 )
 ```
 
-Tuy nhiên, cú pháp biểu thức lồng subquery trong một lời gọi function có thể phụ thuộc chính xác grammar/khả năng của provider. Khi cần portable tuyệt đối với một phiên bản chuẩn cụ thể, có thể dùng một biểu thức so sánh ở WHERE/HAVING được kiểm chứng, hoặc viết lại bằng `EXISTS/NOT EXISTS` thay vì đặt subquery vào ngữ cảnh expression/function mà provider có thể phân tích khác nhau.
+However, syntax nesting a subquery inside a function call can depend on exact provider grammar/capabilities. When strict portability to a specific standard version is required, use a verified WHERE/HAVING comparison expression, or rewrite with `EXISTS/NOT EXISTS` instead of placing subqueries in expression/function positions that providers might parse differently.
 
-Một hướng không cần scalar aggregate là quyết định nghiệp vụ: nếu không có hàng đối chiếu, outer row được giữ hay loại? Chọn rõ `NOT EXISTS` hoặc kiểm tra tồn tại trước khi so sánh thay vì ngầm giả định NULL bằng 0.
+An approach that avoids scalar aggregates is a business decision: if there are no reference rows, should the outer row be kept or dropped? Explicitly choose `NOT EXISTS` or existence checks before comparing rather than implicitly assuming NULL equals 0.
 
-### So sánh và `NULL` trong `NOT EXISTS`
+### Comparisons and `NULL` in `NOT EXISTS`
 
-`NOT EXISTS` chỉ quan tâm **có hàng thỏa predicate**. Nếu predicate trong subquery so sánh một field nullable bằng `= :value`, các hàng có NULL không thỏa TRUE. Vì thế kết quả vẫn phụ thuộc cách viết predicate, dù `NOT EXISTS` không gặp bẫy tập NULL như `NOT IN`.
+`NOT EXISTS` only cares **whether any row satisfies the predicate**. If the predicate inside the subquery compares a nullable field using `= :value`, rows with NULL do not evaluate to TRUE. Thus results still depend on how predicates are written, even though `NOT EXISTS` avoids the NULL-set trap of `NOT IN`.
 
-## 19. Điều kiện `HAVING` có subquery
+## 19. `HAVING` Conditions with Subqueries
 
-`HAVING` lọc **nhóm sau khi aggregate**, khác với `WHERE` lọc hàng trước khi nhóm.
+`HAVING` filters **groups after aggregation**, whereas `WHERE` filters rows before grouping.
 
-Ví dụ: tìm những khách hàng có tổng số đơn hàng lớn hơn số đơn PAID của chính họ.
+Example: find customers whose total order count exceeds their own PAID order count.
 
 ```jpql
 SELECT c.id, COUNT(o)
@@ -1050,16 +1050,16 @@ HAVING COUNT(o) > (
 )
 ```
 
-Đây là một correlated subquery trong `HAVING`:
+This is a correlated subquery in `HAVING`:
 
-- Outer nhóm các order theo customer.
-- `COUNT(o)` là tổng số order của customer trong nhóm.
-- Subquery đếm order PAID của customer đó.
-- HAVING giữ các customer có nhiều order hơn số PAID.
+- Outer query groups orders by customer.
+- `COUNT(o)` is the customer's total order count in the group.
+- The subquery counts that customer's PAID orders.
+- HAVING keeps customers having more orders than PAID orders.
 
-Nếu muốn loại cả khách hàng chưa có order, `JOIN c.orders o` làm điều đó. Nếu muốn chứa cả khách hàng có zero orders thì phải dùng `LEFT JOIN` và xem semantics `COUNT(o)`.
+If you want to exclude customers with no orders, `JOIN c.orders o` does that. If you want to include customers with zero orders, use `LEFT JOIN` and check `COUNT(o)` semantics.
 
-### Ví dụ `HAVING` với subquery độc lập
+### Example `HAVING` with Uncorrelated Subquery
 
 ```jpql
 SELECT c.id, COUNT(o)
@@ -1073,20 +1073,20 @@ HAVING COUNT(o) >= (
 )
 ```
 
-Query này so số order từng customer với tổng số order có một status trong toàn hệ thống. Nó minh họa kỹ thuật một subquery **không tương quan** ở HAVING; về nghiệp vụ, phải cân nhắc xem điều kiện đó có thật sự có ích.
+This query compares each customer's order count against the total number of orders with a given status across the whole system. It illustrates an **uncorrelated** subquery in HAVING; business-wise, consider whether such a condition is genuinely useful.
 
-### Những điều phải nhớ khi dùng `HAVING`
+### Things to Remember When Using `HAVING`
 
-- Những field được SELECT ngoài aggregate phải tuân theo yêu cầu `GROUP BY` của JPQL/provider.
-- Subquery tương quan nên tham chiếu key nhóm hoặc dữ liệu hợp lệ trong phạm vi nhóm.
-- Không lấy một thuộc tính không grouped từ outer row rồi giả định nó có giá trị duy nhất cho cả group.
-- Dùng `COUNT(o)` để đếm non-null entity; `COUNT(*)` là cú pháp SQL quen thuộc, không nên chép máy móc vào JPQL.
+- Fields selected outside aggregates must comply with `GROUP BY` rules of JPQL/provider.
+- Correlated subqueries should reference grouping keys or data valid at the group scope.
+- Do not select an ungrouped attribute from an outer row assuming it has a unique value for the entire group.
+- Use `COUNT(o)` to count non-null entities; `COUNT(*)` is familiar SQL syntax and should not be copied blindly into JPQL.
 
-## 20. Subquery lồng nhiều tầng
+## 20. Multi-Level Nested Subqueries
 
-Một truy vấn con có thể chứa một truy vấn con khác nếu vẫn nằm trong các điều kiện chuẩn.
+A subquery can contain another subquery as long as both stay within standard conditional positions.
 
-Ví dụ tìm khách hàng có order chứa ít nhất một payment SUCCESS:
+Example: find customers who have an order containing at least one SUCCESS payment:
 
 ```jpql
 SELECT c
@@ -1104,23 +1104,23 @@ WHERE EXISTS (
 )
 ```
 
-Các phạm vi alias:
+Alias scopes:
 
-- `c`: customer của outer query.
-- `o`: order của middle query.
-- `p`: payment của innermost query.
+- `c`: customer of the outer query.
+- `o`: order of the middle query.
+- `p`: payment of the innermost query.
 
-Subquery trong cùng tham chiếu alias `o` ở mức kế cận; subquery giữa tham chiếu `c` ở ngoài cùng.
+The innermost subquery references `o` at the enclosing level; the middle subquery references `c` at the outermost level.
 
-Một sơ đồ:
+Diagram:
 
 ```text
 Customer c
-└── EXISTS (PurchaseOrder o có o.customer = c)
-    └── EXISTS (Payment p có p.order = o, status SUCCESS)
+└── EXISTS (PurchaseOrder o where o.customer = c)
+    └── EXISTS (Payment p where p.order = o, status SUCCESS)
 ```
 
-Ngữ nghĩa này có thể viết lại thành một `EXISTS` với join:
+This semantics can be rewritten into a single `EXISTS` with a join:
 
 ```jpql
 SELECT c
@@ -1134,13 +1134,13 @@ WHERE EXISTS (
 )
 ```
 
-Phiên bản thứ hai thường ngắn và dễ đọc hơn. **Không thêm nhiều tầng subquery chỉ vì cú pháp cho phép**; chọn biểu thức rõ nghĩa, phù hợp dữ liệu và query plan.
+The second version is usually shorter and easier to read. **Do not add multiple subquery levels merely because syntax allows it**; pick an expression that is clear and fits data and query plans.
 
-## 21. Truy vấn top-per-group mà không dùng window function
+## 21. Top-Per-Group Queries Without Window Functions
 
-Nhiều người muốn lấy **đơn hàng mới nhất của từng khách hàng**. Trong SQL hiện đại, có thể dùng `ROW_NUMBER() OVER(PARTITION BY ...)`, nhưng window function không thuộc cú pháp JPQL chuẩn truyền thống mà ta đang giới hạn ở đây.
+Many developers want **the latest order for each customer**. In modern SQL, `ROW_NUMBER() OVER(PARTITION BY ...)` can be used, but window functions are not part of the traditional standard JPQL syntax we are restricting ourselves to here.
 
-Một cách JPQL portable là `NOT EXISTS` với điều kiện không có bản ghi mới hơn:
+A portable JPQL approach is `NOT EXISTS` asserting no newer record exists:
 
 ```jpql
 SELECT o
@@ -1159,29 +1159,29 @@ WHERE NOT EXISTS (
 )
 ```
 
-Ý nghĩa:
+Meaning:
 
-> “Giữ order `o` nếu không tồn tại order của cùng customer có thời điểm muộn hơn; khi cùng thời điểm, chọn ID lớn hơn làm tie-breaker.”
+> "Keep order `o` if no order for the same customer has a later timestamp; if timestamps match, pick the larger ID as a tie-breaker."
 
-Nhờ điều kiện ID, mỗi customer có dữ liệu thường còn một order mới nhất theo quy tắc sắp xếp `(createdAt, id)`.
+Thanks to the ID condition, each customer with data typically retains one latest order under the `(createdAt, id)` ordering rule.
 
-### Vì sao cần tie-breaker?
+### Why Is a Tie-Breaker Needed?
 
-Nếu chỉ so:
+If you only compare:
 
 ```jpql
 newer.createdAt > o.createdAt
 ```
 
-và hai order có cùng `createdAt` lớn nhất, query sẽ giữ **cả hai**. Điều đó có thể đúng nếu nghiệp vụ muốn tất cả bản ghi cùng mốc, nhưng không đúng nếu mục tiêu là một hàng duy nhất mỗi customer.
+and two orders share the maximum `createdAt`, the query keeps **both**. That may be right if the business wants all records at that timestamp, but wrong if the goal is one row per customer.
 
-### Về hiệu năng
+### About Performance
 
-Pattern này có thể cần index phù hợp, chẳng hạn trên `(customer_id, created_at, id)` và cần xem execution plan. Trong một hệ thống cần top-per-group trên tập dữ liệu rất lớn, native SQL với window functions có thể tối ưu hơn, nhưng khi đó phải ghi rõ tính database-specific và không gọi nó là JPQL chuẩn.
+This pattern may need suitable indexes, such as on `(customer_id, created_at, id)`, and execution plan verification. In systems requiring top-per-group over massive datasets, native SQL with window functions may be more optimal, in which case clearly document the database-specific dependency and do not label it standard JPQL.
 
-## 22. Tìm giá trị lớn nhất bằng `NOT EXISTS`
+## 22. Finding Extreme Values Using `NOT EXISTS`
 
-Ngoài `MAX`, có một cách khác để lấy order có tổng tiền cao nhất mỗi customer:
+Besides `MAX`, another way to retrieve the highest-total order per customer is:
 
 ```jpql
 SELECT o
@@ -1194,9 +1194,9 @@ WHERE NOT EXISTS (
 )
 ```
 
-Cách này chọn những order không có competitor thuộc cùng customer có giá trị lớn hơn. Nếu có **nhiều order cùng giá trị lớn nhất**, tất cả đều được chọn.
+This selects orders having no competitor for the same customer with a larger amount. If **multiple orders share the maximum value**, all are selected.
 
-Muốn chỉ một order cho mỗi customer, thêm tie-breaker theo ID:
+To get only one order per customer, add an ID tie-breaker:
 
 ```jpql
 SELECT o
@@ -1215,24 +1215,24 @@ WHERE NOT EXISTS (
 )
 ```
 
-So với `MAX`:
+Compared to `MAX`:
 
-- `MAX` gọn hơn nếu chỉ cần điều kiện “bằng giá trị lớn nhất”.
-- `NOT EXISTS` phù hợp khi cần thứ tự phức hợp/tie-breaker.
-- SQL plan khác nhau tùy database; không kết luận phương án nào luôn tốt hơn.
+- `MAX` is more concise when only needing "equals the maximum value".
+- `NOT EXISTS` fits when composite ordering/tie-breakers are needed.
+- SQL plans differ by database; do not conclude one is always better.
 
-Cả hai đều trong phạm vi WHERE subquery của JPQL.
+Both stay within JPQL WHERE subqueries.
 
-## 23. JPQL `IS EMPTY` và `SIZE`: khi nào không cần subquery tường minh?
+## 23. JPQL `IS EMPTY` and `SIZE`: When Is an Explicit Subquery Unnecessary?
 
-Nếu entity Customer có:
+If entity Customer has:
 
 ```java
 @OneToMany(mappedBy = "customer")
 private List<PurchaseOrder> orders;
 ```
 
-JPQL hỗ trợ một số biểu thức collection:
+JPQL supports several collection expressions:
 
 ```jpql
 SELECT c
@@ -1240,9 +1240,9 @@ FROM Customer c
 WHERE c.orders IS EMPTY
 ```
 
-Có ý nghĩa “customer không có order nào”. Provider có thể hiện thực bằng SQL `NOT EXISTS` hoặc kỹ thuật khác.
+Meaning "customers with no orders". The provider can implement this via SQL `NOT EXISTS` or another technique.
 
-Tương đương về ngữ nghĩa thường gặp:
+Common semantic equivalent:
 
 ```jpql
 SELECT c
@@ -1254,7 +1254,7 @@ WHERE NOT EXISTS (
 )
 ```
 
-Một trường hợp khác:
+Another case:
 
 ```jpql
 SELECT c
@@ -1262,23 +1262,23 @@ FROM Customer c
 WHERE SIZE(c.orders) >= :minimumOrders
 ```
 
-Ví dụ này chỉ có ích nếu mối quan hệ collection thể hiện đúng các order cần đếm. Nếu chỉ muốn đếm order PAID, subquery `COUNT` có lọc status hoặc `EXISTS` với condition có thể rõ ràng hơn.
+This is useful only if the collection relationship reflects the exact orders to count. If you only want to count PAID orders, a status-filtered `COUNT` subquery or conditional `EXISTS` is clearer.
 
-### Chọn dạng nào?
+### Which Form to Choose?
 
-| Yêu cầu | Cú pháp thường cân nhắc |
+| Requirement | Syntax to Consider |
 |---|---|
-| Không có bất kỳ phần tử nào trong mapped collection | `IS EMPTY` |
-| Có ít nhất một phần tử bất kể điều kiện | `IS NOT EMPTY` hoặc `EXISTS` |
-| Số phần tử trong collection vượt ngưỡng | `SIZE(collection)` hoặc subquery `COUNT` |
-| Có child thỏa điều kiện bổ sung | `EXISTS (SELECT ... WHERE ...)` |
-| Không có child thỏa điều kiện bổ sung | `NOT EXISTS (SELECT ... WHERE ...)` |
+| No elements in mapped collection | `IS EMPTY` |
+| At least one element regardless of conditions | `IS NOT EMPTY` or `EXISTS` |
+| Element count in collection exceeds threshold | `SIZE(collection)` or `COUNT` subquery |
+| Has child matching additional conditions | `EXISTS (SELECT ... WHERE ...)` |
+| No child matching additional conditions | `NOT EXISTS (SELECT ... WHERE ...)` |
 
-`IS EMPTY` và `SIZE` là cú pháp JPQL trên collection, **không phải lời gọi Java tải collection rồi xử lý trong bộ nhớ**. Provider dịch chúng thành truy vấn database theo mapping.
+`IS EMPTY` and `SIZE` are JPQL collection expressions, **not Java calls loading the collection into memory**. Providers translate them into database queries per mapping.
 
-## 24. Subquery so với JOIN: chọn theo ngữ nghĩa
+## 24. Subquery vs JOIN: Choose by Semantics
 
-Để tìm order đã có payment SUCCESS, có thể dùng:
+To find orders that already have a SUCCESS payment, you can use:
 
 **JOIN:**
 
@@ -1302,21 +1302,21 @@ WHERE EXISTS (
 )
 ```
 
-Hai câu thường diễn đạt cùng tập order.
+Both generally express the same set of orders.
 
-Nhưng:
+However:
 
-- JOIN có thể tạo nhiều hàng khi một order có nhiều payment SUCCESS; `DISTINCT` giúp diễn đạt yêu cầu một order một lần.
-- EXISTS chỉ cần điều kiện có ít nhất một payment, nên ý nghĩa “có” trực tiếp hơn.
-- JOIN phù hợp khi cần dùng thuộc tính payment trong projection, filter phối hợp hoặc order/group.
-- EXISTS phù hợp khi chỉ dùng payment như điều kiện lọc.
-- Khi làm `JOIN FETCH`, đó là nhu cầu **tải association**, không phải cùng vấn đề với điều kiện tồn tại.
+- JOIN can produce multiple rows when an order has multiple SUCCESS payments; `DISTINCT` expresses the requirement of one row per order.
+- EXISTS only needs the condition of having at least one payment, making the "has" meaning more direct.
+- JOIN fits when payment attributes are needed in projections, combined filters, or ordering/grouping.
+- EXISTS fits when payment is used solely as a filter condition.
+- `JOIN FETCH` serves the need of **loading associations**, which is a different concern from existence filtering.
 
-**Không thay tất cả JOIN bằng subquery.** Một truy vấn nên phản ánh hình dạng dữ liệu cần trả và các điều kiện thực, tránh phức tạp không cần thiết.
+**Do not replace every JOIN with a subquery.** A query should reflect the shape of data to return and real conditions, avoiding unnecessary complexity.
 
-## 25. Không dùng subquery ở `FROM` để giả lập bảng tạm
+## 25. Do Not Use a Subquery in `FROM` to Simulate a Temporary Table
 
-Nhiều tutorial SQL cho ví dụ:
+Many SQL tutorials show examples like:
 
 ```sql
 SELECT customer_id, average_total
@@ -1327,9 +1327,9 @@ FROM (
 ) t;
 ```
 
-Cú pháp `FROM (SELECT ...)` là **derived table** của SQL và có thể được hỗ trợ trong một số ngôn ngữ truy vấn mở rộng, nhưng không nằm trong **JPQL portable**.
+`FROM (SELECT ...)` is an SQL **derived table** and may be supported in certain extended query languages, but does not belong to **portable JPQL**.
 
-Nếu mục tiêu chỉ là tổng tiền trung bình theo khách hàng, JPQL có thể viết:
+If the goal is simply average total amount per customer, JPQL can be written as:
 
 ```jpql
 SELECT o.customer.id, AVG(o.totalAmount)
@@ -1337,7 +1337,7 @@ FROM PurchaseOrder o
 GROUP BY o.customer.id
 ```
 
-Nếu cần lọc order dựa trên mức trung bình cùng customer:
+If you need to filter orders based on the same customer's average:
 
 ```jpql
 SELECT o
@@ -1349,9 +1349,9 @@ WHERE o.totalAmount > (
 )
 ```
 
-Chính yêu cầu nghiệp vụ quyết định viết lại bằng grouping hay correlated subquery, thay vì cố giữ nguyên cấu trúc SQL `FROM subquery`.
+The business requirement dictates whether to rewrite with grouping or a correlated subquery, rather than forcing an SQL `FROM subquery` structure.
 
-## 26. Không đưa subquery vào `SELECT` như một projection portable
+## 26. Do Not Put Subqueries in `SELECT` as a Portable Projection
 
 SQL:
 
@@ -1363,9 +1363,9 @@ SELECT c.id,
 FROM customers c;
 ```
 
-rất phổ biến trong SQL, nhưng **không nên coi scalar subquery trong SELECT list là tính năng JPQL chuẩn portable**.
+is very common in SQL, yet **scalar subqueries in the SELECT list should not be treated as a portable standard JPQL feature**.
 
-Trong JPQL, có thể viết:
+In JPQL, you can write:
 
 ```jpql
 SELECT c.id, COUNT(o)
@@ -1374,7 +1374,7 @@ LEFT JOIN c.orders o
 GROUP BY c.id
 ```
 
-Nếu muốn DTO:
+If you want a DTO:
 
 ```java
 public record CustomerOrderCount(Long customerId, Long orderCount) {}
@@ -1389,13 +1389,13 @@ LEFT JOIN c.orders o
 GROUP BY c.id
 ```
 
-Ví dụ trên giả định class `com.example.dto.CustomerOrderCount` tồn tại đúng package và constructor phù hợp với `Long, Long`. Với record Java, canonical constructor phù hợp có thể được dùng theo quy tắc JPQL constructor expression/provider.
+This example assumes class `com.example.dto.CustomerOrderCount` exists in that exact package with a matching constructor taking `Long, Long`. For a Java record, the canonical constructor can be used per JPQL constructor expression/provider rules.
 
-Nếu projection đòi nhiều phép tính khó biểu diễn bằng `JOIN/GROUP BY`, cân nhắc native SQL và map result sang DTO thay vì dựa vào cú pháp mở rộng không portable.
+If a projection demands multiple calculations difficult to express with `JOIN/GROUP BY`, consider native SQL and mapping results to a DTO rather than relying on non-portable extensions.
 
-## 27. `ORDER BY`, `LIMIT` và `OFFSET` bên trong subquery
+## 27. `ORDER BY`, `LIMIT`, and `OFFSET` Inside Subqueries
 
-Trong JPQL chuẩn, subquery không phải một câu `SELECT` độc lập có đầy đủ mọi mệnh đề như một query top-level; không nên chép cú pháp SQL kiểu:
+In standard JPQL, a subquery is not a standalone `SELECT` with every clause of a top-level query; do not copy SQL syntax such as:
 
 ```sql
 SELECT ...
@@ -1407,21 +1407,21 @@ WHERE id = (
 );
 ```
 
-vào JPQL rồi mặc định provider sẽ hiểu.
+into JPQL assuming providers will accept it.
 
-Đặc biệt:
+Specifically:
 
-- Subquery chuẩn không hỗ trợ `ORDER BY` và pagination theo cách top-level query.
-- `LIMIT` / `OFFSET` là cú pháp SQL/dialect, không phải cấu trúc JPQL portable cần đưa vào subquery.
-- `setMaxResults()` / `setFirstResult()` tác động tới query được thực thi ngoài cùng, không phải lệnh giới hạn một subquery bên trong một chuỗi JPQL.
-- Nếu cần “latest row per group”, có thể dùng `NOT EXISTS` với so sánh thời gian và tie-breaker như phần trước.
-- Nếu cần chính xác SQL `ROW_NUMBER`, native query thường là lựa chọn minh bạch hơn.
+- Standard subqueries do not support `ORDER BY` and pagination like top-level queries.
+- `LIMIT` / `OFFSET` are SQL/dialect syntax, not portable JPQL constructs to place inside subqueries.
+- `setMaxResults()` / `setFirstResult()` apply to the outermost executed query, not a command limiting a subquery inside a JPQL string.
+- If you need "latest row per group", use `NOT EXISTS` with timestamp comparisons and tie-breakers as shown earlier.
+- If SQL `ROW_NUMBER` is needed explicitly, a native query is usually the more transparent choice.
 
-Không cố mô phỏng “lấy top 1” bằng `= (SELECT id ...)` mà không bảo đảm subquery trả đúng một giá trị.
+Do not try to emulate "take top 1" with `= (SELECT id ...)` without guaranteeing the subquery returns exactly one value.
 
-## 28. Các tham số áp dụng xuyên suốt query
+## 28. Parameters Apply Across the Entire Query
 
-Ví dụ tìm customer active không có order CANCELLED từ một thời điểm:
+Example: find active customers without CANCELLED orders since a given timestamp:
 
 ```jpql
 SELECT c
@@ -1464,9 +1464,9 @@ query.setParameter(
 List<Customer> result = query.getResultList();
 ```
 
-**Gán tham số cho cả query** qua `TypedQuery`. Không tạo riêng query object cho đoạn `SELECT o.id ...` bên trong.
+**Bind parameters for the entire query** through `TypedQuery`. Do not create a separate query object for the inner `SELECT o.id ...` segment.
 
-### Tham số có thể lặp trong outer và inner
+### A Parameter Can Repeat in Outer and Inner Scopes
 
 ```jpql
 SELECT o
@@ -1479,15 +1479,15 @@ WHERE o.status = :status
   )
 ```
 
-Một lời gọi:
+A single call:
 
 ```java
 query.setParameter("status", OrderStatus.PAID);
 ```
 
-bind cùng giá trị cho cả hai vị trí `:status`.
+binds the same value to both `:status` positions.
 
-### Positional parameters cũng dùng được
+### Positional Parameters Also Work
 
 ```jpql
 SELECT c
@@ -1508,13 +1508,13 @@ query.setParameter(1, OrderStatus.PAID);
 query.setParameter(2, fromTime);
 ```
 
-Nhớ rằng vị trí JPQL bắt đầu từ **1**, không trộn `:name` và `?1` trong một query. Với subquery dài, named parameters thường dễ đọc và tránh nhầm thứ tự hơn.
+Remember JPQL positions start at **1**, and do not mix `:name` and `?1` in one query. For long subqueries, named parameters are usually easier to read and avoid positional mistakes.
 
-## 29. Criteria API: tạo subquery bằng `Subquery<T>`
+## 29. Criteria API: Creating Subqueries with `Subquery<T>`
 
-JPQL dạng chuỗi phù hợp với query cố định. Nếu có nhiều điều kiện động, JPA Criteria API cung cấp `Subquery<T>` để diễn tả truy vấn con bằng Java.
+String-based JPQL fits static queries. When filters are highly dynamic, the JPA Criteria API provides `Subquery<T>` to express subqueries in Java.
 
-Ví dụ tương đương với:
+Example equivalent to:
 
 ```jpql
 SELECT c FROM Customer c
@@ -1561,20 +1561,20 @@ query.setParameter("status", OrderStatus.PAID);
 List<Customer> result = query.getResultList();
 ```
 
-Trong đoạn này:
+In this snippet:
 
-- `cq` là outer criteria query.
-- `customer` là root của outer query.
-- `sq` là subquery tạo từ `cq`.
-- `order` là root của subquery.
-- `cb.equal(order.get("customer"), customer)` thể hiện correlation.
-- `cb.exists(sq)` chuyển subquery thành predicate của outer WHERE.
+- `cq` is the outer criteria query.
+- `customer` is the root of the outer query.
+- `sq` is the subquery created from `cq`.
+- `order` is the root of the subquery.
+- `cb.equal(order.get("customer"), customer)` expresses correlation.
+- `cb.exists(sq)` turns the subquery into an outer WHERE predicate.
 
-Không tạo hai `CriteriaQuery` độc lập rồi ghép object của chúng tùy tiện. Subquery là một phần của cấu trúc query cha.
+Do not create two independent `CriteriaQuery` objects and combine their components arbitrarily. A subquery is part of the parent query structure.
 
-## 30. Criteria API: dùng `correlate()` tường minh
+## 30. Criteria API: Using `correlate()` Explicitly
 
-Criteria API còn hỗ trợ **correlation** bằng method `Subquery.correlate(...)`. Ví dụ với association `Customer.orders`:
+The Criteria API also supports **correlation** via `Subquery.correlate(...)`. Example with the `Customer.orders` association:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -1603,20 +1603,20 @@ List<Customer> result = entityManager.createQuery(cq)
     .getResultList();
 ```
 
-Lưu ý:
+Notes:
 
-- `correlate(customer)` tạo một correlated root gắn với root của outer query.
-- Truy vấn con có thể join collection `orders` từ root tương quan.
-- `exists(sq)` vẫn kiểm tra có order thỏa status hay không.
-- Cách viết dùng `correlate()` đặc biệt hữu ích khi biểu thức cần rõ ràng về scope hoặc có các join của outer query.
+- `correlate(customer)` creates a correlated root tied to the outer query's root.
+- The subquery can join collection `orders` from that correlated root.
+- `exists(sq)` still checks whether an order matching status exists.
+- Using `correlate()` is especially useful when scope clarity is needed or when outer query joins are involved.
 
-**Đừng nhầm `sq.from(Customer.class)` với `sq.correlate(customer)`.** `from` tạo một root độc lập trong subquery; `correlate` diễn đạt sự gắn kết với một root/join đã tồn tại ở query ngoài.
+**Do not confuse `sq.from(Customer.class)` with `sq.correlate(customer)`.** `from` creates an independent root inside the subquery; `correlate` expresses binding to an already-existing root/join from the outer query.
 
-Criteria hỗ trợ `correlate()` cho nhiều dạng `From` và `Join` phù hợp; cần sử dụng đúng kiểu và mapping collection.
+Criteria supports `correlate()` for various `From` and `Join` forms; use proper types and collection mappings.
 
 ## 31. Criteria API: `IN (subquery)`
 
-Ví dụ query `PurchaseOrder` thuộc Customer active:
+Example querying `PurchaseOrder` belonging to active Customers:
 
 ```jpql
 SELECT o
@@ -1649,17 +1649,17 @@ List<PurchaseOrder> result =
     entityManager.createQuery(cq).getResultList();
 ```
 
-Cần lưu ý static types của path:
+Note the static types of paths:
 
-- `customer.get("id")` là ID kiểu `Long`.
-- `order.get("customer").get("id")` cũng có kiểu ID tương thích.
-- `Subquery<Long>` thể hiện một biểu thức query trả Long.
+- `customer.get("id")` is a `Long` ID.
+- `order.get("customer").get("id")` also has a compatible ID type.
+- `Subquery<Long>` represents a query expression returning Long.
 
-Sử dụng JPA static metamodel, nếu dự án có, giúp tránh việc phải dùng chuỗi như `"customer"`, `"id"` và `"active"` ở nhiều nơi.
+Using the JPA static metamodel, if configured in the project, avoids repeating string field names like `"customer"`, `"id"`, and `"active"`.
 
 ## 32. Criteria API: `NOT EXISTS`
 
-Truy vấn khách hàng chưa có order:
+Querying customers without orders:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -1680,7 +1680,7 @@ List<Customer> customers =
     entityManager.createQuery(cq).getResultList();
 ```
 
-Đây là biểu diễn Criteria của:
+This is the Criteria representation of:
 
 ```jpql
 SELECT c
@@ -1690,19 +1690,19 @@ WHERE NOT EXISTS (
 )
 ```
 
-Một số biểu thức Criteria còn cho phép `cb.exists(sq).not()`; việc dùng `cb.not(cb.exists(sq))` thường trực tiếp và dễ đọc.
+Some Criteria expressions also allow `cb.exists(sq).not()`; using `cb.not(cb.exists(sq))` is usually direct and easy to read.
 
-Criteria không thay đổi semantics của SQL NULL, hay giới hạn cần thiết của relation. Nó chỉ là cách xây expression tree thay vì viết chuỗi JPQL.
+Criteria does not change SQL NULL semantics or relational requirements. It is simply a way to build an expression tree instead of writing JPQL strings.
 
-## 33. Tạo subquery theo điều kiện động
+## 33. Building Subqueries Under Dynamic Conditions
 
-Giả sử màn hình tìm kiếm Customer có filter tùy chọn:
+Suppose a Customer search screen has optional filters:
 
-- chỉ customer active;
-- chỉ customer có ít nhất một order PAID từ ngày chỉ định;
-- tùy chọn không lọc theo order nếu thời gian không được nhập.
+- only active customers;
+- only customers with at least one PAID order since a specified date;
+- optionally skip order filtering if status is not entered.
 
-Một phương thức dùng Criteria:
+A method using Criteria:
 
 ```java
 public List<Customer> findCustomers(
@@ -1752,18 +1752,18 @@ public List<Customer> findCustomers(
 }
 ```
 
-Đoạn này giả định imports `java.util.ArrayList`, `java.util.List`, `java.time.LocalDateTime`, các kiểu Criteria và EntityManager có sẵn.
+This snippet assumes imports of `java.util.ArrayList`, `java.util.List`, `java.time.LocalDateTime`, Criteria types, and an available EntityManager.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- `fromTime` chỉ có tác dụng nếu có `requiredOrderStatus` trong chính thiết kế ví dụ này. Nếu nghiệp vụ muốn lọc theo thời gian ngay cả khi status null, phải thay điều kiện tạo subquery.
-- Mỗi Predicate được thêm vào là một phần **cấu trúc query được code kiểm soát**; các giá trị Java được Criteria xử lý phù hợp.
-- Không dùng điều kiện động để bỏ qua authorization/tenant isolation.
-- Giới hạn kết quả giúp kiểm soát API, nhưng phải chọn pagination và ORDER BY ổn định theo nhu cầu thực tế.
+- `fromTime` only takes effect when `requiredOrderStatus` is provided in this specific example design. If the business wants time filtering even when status is null, adjust the condition creating the subquery.
+- Each Predicate added is part of a **code-controlled query structure**; Java values are handled appropriately by Criteria.
+- Do not use dynamic conditions to bypass authorization/tenant isolation.
+- Limiting results helps bound the API, though pagination and stable ORDER BY should be chosen for real requirements.
 
-## 34. Khi subquery trở nên đắt: nghĩ về tính chọn lọc và index
+## 34. When Subqueries Become Expensive: Think About Selectivity and Indexes
 
-Xét:
+Consider:
 
 ```jpql
 SELECT c
@@ -1776,14 +1776,14 @@ WHERE EXISTS (
 )
 ```
 
-Database có thể cần tra những order tương ứng mỗi customer. Với dữ liệu lớn, index phù hợp có thể giúp:
+The database may need to look up orders per customer. On large data, an appropriate index can help:
 
 ```sql
 CREATE INDEX idx_purchase_orders_customer_status
 ON purchase_orders(customer_id, status);
 ```
 
-Một query khác:
+Another query:
 
 ```jpql
 SELECT o
@@ -1796,38 +1796,38 @@ WHERE NOT EXISTS (
 )
 ```
 
-có thể được hỗ trợ bằng:
+can be supported by:
 
 ```sql
 CREATE INDEX idx_purchase_orders_customer_created
 ON purchase_orders(customer_id, created_at);
 ```
 
-Nhưng index không miễn phí: chi phí insert/update và dung lượng lưu trữ cũng tăng. Thứ tự cột trong composite index tùy query pattern, tính chọn lọc, database và statistics.
+However, indexes are not free: insert/update overhead and storage grow too. Column order in a composite index depends on query patterns, selectivity, database, and statistics.
 
-### Không suy ra hiệu năng chỉ từ cú pháp JPQL
+### Do Not Deduce Performance Solely from JPQL Syntax
 
-- DB optimizer có thể decorrelate subquery.
-- `EXISTS` có thể triển khai như semi-join.
-- `NOT EXISTS` có thể triển khai như anti-join.
-- `IN` có thể thành semi-join/hash/filter.
-- Điều kiện aggregate có thể cần quét nhiều dòng và nhóm.
-- Phép so sánh có function hoặc giá trị NULL có thể ảnh hưởng kế hoạch.
+- The DB optimizer may decorrelate subqueries.
+- `EXISTS` may execute as a semi-join.
+- `NOT EXISTS` may execute as an anti-join.
+- `IN` may become a semi-join/hash/filter.
+- Aggregate conditions may require scanning and grouping many rows.
+- Comparisons involving functions or NULL values can affect plans.
 
-Muốn đánh giá, cần xem **SQL provider sinh ra**, tham số bind, execution plan và số lượng dữ liệu thật.
+To evaluate, inspect **provider-generated SQL**, bound parameters, execution plans, and real data volumes.
 
-## 35. Sử dụng `EXPLAIN` khi điều tra query chậm
+## 35. Using `EXPLAIN` When Investigating Slow Queries
 
-JPQL không thực thi trực tiếp trong database; provider dịch sang SQL. Khi cần kiểm tra hiệu năng:
+JPQL does not execute directly inside the database; the provider translates it to SQL. When checking performance:
 
-1. Bật log SQL ở môi trường phù hợp.
-2. Xác định SQL statement cùng tham số thực.
-3. Lấy query plan trên database bằng công cụ như `EXPLAIN` hoặc `EXPLAIN ANALYZE`, lưu ý `ANALYZE` có thể thực thi truy vấn thật.
-4. Kiểm tra join strategy, index scan, full scan, số dòng dự kiến/thực tế.
-5. Điều chỉnh query/index sau khi hiểu nguyên nhân.
-6. So sánh `EXISTS`, `JOIN DISTINCT` và những cách viết tương đương nếu cần.
+1. Enable SQL logging in an appropriate environment.
+2. Identify the SQL statement along with actual parameters.
+3. Retrieve the query plan in the database using tools such as `EXPLAIN` or `EXPLAIN ANALYZE`, noting that `ANALYZE` may execute the actual query.
+4. Inspect join strategies, index scans, full scans, and estimated vs actual rows.
+5. Adjust queries/indexes after understanding the root cause.
+6. Compare `EXISTS`, `JOIN DISTINCT`, and equivalent forms if needed.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 EXPLAIN
@@ -1841,13 +1841,13 @@ WHERE EXISTS (
 );
 ```
 
-Đây là SQL do con người viết để minh họa kế hoạch; SQL thực tế mà Hibernate/EclipseLink sinh có thể khác. Không copy lại câu này vào `EntityManager.createQuery(...)` dưới dạng JPQL vì tên bảng/cột và `SELECT 1` ở đây đang thuộc SQL.
+This is handwritten SQL to illustrate the plan; actual SQL generated by Hibernate/EclipseLink may differ. Do not copy this into `EntityManager.createQuery(...)` as JPQL because table/column names and `SELECT 1` here belong to SQL.
 
-Khi dùng `createNativeQuery(...)` thì đây là một con đường riêng, mang đặc điểm database-specific.
+Using `createNativeQuery(...)` is a separate path carrying database-specific characteristics.
 
-## 36. Truy vấn con và `fetch join`
+## 36. Subqueries and `fetch join`
 
-Một yêu cầu thường là: “lấy khách hàng có order PAID, đồng thời tải dữ liệu customer phục vụ màn hình”. Nếu query trả Customer, filter có thể dùng EXISTS:
+A frequent requirement is: "fetch customers with PAID orders, while loading customer data for the screen". If the query returns Customer, filtering can use EXISTS:
 
 ```jpql
 SELECT c
@@ -1860,20 +1860,20 @@ WHERE EXISTS (
 )
 ```
 
-Nhưng kết quả Customer không tự đồng nghĩa collection `c.orders` đã được tải. Nếu sau đó code duyệt `customer.getOrders()` cho nhiều Customer, có thể gây N+1.
+However, returning Customers does not mean the `c.orders` collection is loaded. If subsequent code iterates `customer.getOrders()` across many Customers, N+1 queries may arise.
 
-Có thể xem xét fetch plan riêng tùy nhu cầu: entity graph, một query join fetch đúng mapping, hoặc DTO/projection. **Không đặt `JOIN FETCH` bừa bãi trong subquery** chỉ để tải association, vì trong subquery owner không phải một kết quả entity top-level được fetch đúng ngữ nghĩa và nhiều provider từ chối fetch join trong subquery.
+You can consider a separate fetch plan based on needs: an entity graph, a properly mapped join fetch query, or a DTO/projection. **Do not place `JOIN FETCH` carelessly inside a subquery** just to load associations, because inside a subquery the owner is not a top-level fetched result entity and many providers reject fetch joins in subqueries.
 
-Tách hai câu hỏi:
+Separate the two concerns:
 
-- **Subquery:** entity nào thỏa điều kiện tồn tại/so sánh?
-- **Fetch plan:** những dữ liệu liên quan nào cần được tải cùng kết quả?
+- **Subquery:** which entities satisfy the existence/comparison condition?
+- **Fetch plan:** which related data must be loaded alongside the results?
 
-Một query có thể lọc đúng nhưng vẫn chậm do N+1 hoặc fetch quá rộng. Giải quyết bằng cấu hình lấy dữ liệu theo use case, không chỉ đổi `EXISTS` sang JOIN.
+A query can filter accurately yet still be slow due to N+1 or over-fetching. Solve that by configuring data fetching per use case, not merely switching `EXISTS` to JOIN.
 
-## 37. Pagination và kết quả từ subquery
+## 37. Pagination and Results from Subqueries
 
-Lấy trang Customer có ít nhất một order PAID:
+Fetch a page of Customers having at least one PAID order:
 
 ```java
 TypedQuery<Customer> query = em.createQuery(
@@ -1898,21 +1898,21 @@ query.setMaxResults(20);
 List<Customer> page = query.getResultList();
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Pagination áp dụng cho **outer result** Customer.
-- `ORDER BY c.id` tạo thứ tự ổn định cho trang theo ID.
-- Query vẫn lọc bằng EXISTS trong database, không fetch tất cả Customer rồi lọc trong Java.
-- `setFirstResult` / `setMaxResults` không giới hạn số hàng trong subquery.
-- Với số lượng bản ghi lớn và offset cao, có thể cân nhắc keyset pagination theo ID/time, nhưng cần thiết kế predicate và sort tương ứng.
+- Pagination applies to the **outer result** Customers.
+- `ORDER BY c.id` provides stable page ordering by ID.
+- The query still filters via EXISTS in the database rather than fetching all Customers and filtering in Java.
+- `setFirstResult` / `setMaxResults` do not limit rows inside the subquery.
+- For large row counts and high offsets, consider keyset pagination by ID/time, designing matching predicates and sorting.
 
-Nếu outer query dùng JOIN với collection và trả bản ghi nhân hàng, phân trang có thể trở nên khó lường hơn. Dùng EXISTS cho điều kiện tồn tại thường giúp giữ cardinality của outer result rõ ràng.
+If the outer query uses a collection JOIN and returns multiplied rows, pagination becomes harder to predict. Using EXISTS for existence checks generally keeps outer result cardinality clear.
 
-## 38. Cẩn thận với tính toàn vẹn và transaction
+## 38. Be Careful with Integrity and Transactions
 
-JPQL subquery là câu truy vấn, không tự khóa những hàng được đọc hoặc bảo đảm trạng thái không thay đổi sau khi truy vấn.
+A JPQL subquery is a query; it does not lock read rows or guarantee state will not change afterward.
 
-Ví dụ:
+Example:
 
 ```java
 List<Customer> customers = em.createQuery(
@@ -1927,32 +1927,32 @@ List<Customer> customers = em.createQuery(
 ).getResultList();
 ```
 
-Kết quả tại thời điểm truy vấn là danh sách customer chưa có order theo snapshot/isolation hiện hành. Nhưng trước khi code xóa Customer, transaction khác có thể tạo order.
+The result at query time is the list of customers with no orders per current snapshot/isolation. Yet before code deletes a Customer, another transaction could create an order.
 
-Vì vậy không thể xem:
+Therefore, do not treat:
 
-> “NOT EXISTS trả true, vậy xóa parent chắc chắn thành công.”
+> "NOT EXISTS returned true, so deleting the parent will definitely succeed."
 
-là một bảo đảm.
+as a guarantee.
 
-- **Foreign key** vẫn phải bảo vệ quan hệ Customer–PurchaseOrder.
-- Nếu cần kết quả nhất quán mạnh, xem transaction isolation/locking.
-- Nếu muốn xóa có điều kiện, có thể dùng chiến lược DML/constraint phù hợp, nhưng phải hiểu bulk operations và concurrency.
-- Không dùng subquery như thay thế authorization, validation hoặc constraint.
+- **Foreign keys** must still protect the Customer–PurchaseOrder relationship.
+- If strong consistency is required, review transaction isolation/locking.
+- For conditional deletes, appropriate DML/constraint strategies can be used, understanding bulk operations and concurrency.
+- Do not use subqueries as replacements for authorization, validation, or constraints.
 
-Một query cho biết điều kiện **khi được đánh giá**, không biến điều kiện đó thành một invariant bền vững trong tương lai.
+A query reports a condition **when evaluated**; it does not turn that condition into a permanent future invariant.
 
-## 39. Subquery với bulk `UPDATE` hoặc `DELETE`
+## 39. Subqueries with Bulk `UPDATE` or `DELETE`
 
-JPQL bulk update/delete có thể có `WHERE` với các điều kiện, và các biểu thức truy vấn con có thể xuất hiện ở vị trí điều kiện thích hợp theo grammar liên quan. Tuy nhiên bulk DML có các hạn chế riêng:
+JPQL bulk update/delete statements can have a `WHERE` clause with conditions, and subquery expressions can appear in conditional positions per relevant grammar. However, bulk DML has its own constraints:
 
-- Target của một bulk `UPDATE` hoặc `DELETE` là một entity abstract schema type.
-- Không dùng toàn bộ join syntax của SELECT tại top-level bulk DML.
-- Bulk DML **không chạy qua dirty checking của từng managed entity** và thường không gọi lifecycle callbacks theo cách xóa/cập nhật từng entity.
-- Bulk DML có thể làm persistence context hiện tại giữ state cũ.
-- Lỗi constraint và optimistic locking cần được quản lý khác với cập nhật entity thông thường.
+- The target of a bulk `UPDATE` or `DELETE` is a single entity abstract schema type.
+- Do not use full SELECT join syntax at the top level of bulk DML.
+- Bulk DML **does not go through per-entity dirty checking** and generally does not invoke entity lifecycle callbacks as per-entity delete/update does.
+- Bulk DML can leave the current persistence context holding stale state.
+- Constraint errors and optimistic locking must be managed differently from regular entity updates.
 
-Ví dụ minh họa filter ID bằng subquery:
+Example illustrating ID filtering via subquery:
 
 ```jpql
 DELETE FROM PurchaseOrder o
@@ -1963,13 +1963,13 @@ WHERE o.customer.id IN (
 )
 ```
 
-Câu này chỉ mô tả ý tưởng xóa order của inactive customers; **không nên thực thi trực tiếp trong hệ thống có payment, audit hoặc dữ liệu lịch sử** nếu nghiệp vụ không cho phép. Foreign key từ Payment có thể chặn thao tác, và bulk DELETE không tự làm cascade JPA như `em.remove` trên từng entity.
+This merely illustrates deleting orders of inactive customers; **do not execute it directly in systems with payments, audits, or historical data** if business rules forbid it. Foreign keys from Payment can block the operation, and bulk DELETE does not trigger JPA cascades like `em.remove` per entity.
 
-Khi dùng một câu bulk DML có subquery, cần kiểm chứng cú pháp JPQL theo phiên bản/provider, SQL được sinh, ràng buộc FK, transaction và tác động persistence context. Đây không phải lý do để sử dụng native SQL một cách vô điều kiện.
+When using bulk DML with a subquery, verify JPQL syntax against version/provider, generated SQL, FK constraints, transactions, and persistence context effects. That is not a reason to switch unconditionally to native SQL.
 
-## 40. Tránh injection khi xây query có subquery động
+## 40. Avoiding Injection When Building Dynamic Subquery Queries
 
-Nếu filter do client cung cấp, không nối giá trị trực tiếp vào JPQL:
+If filters come from clients, never concatenate values directly into JPQL:
 
 ```java
 String jpql =
@@ -1979,9 +1979,9 @@ String jpql =
     inputStatus + "')";
 ```
 
-Đây là cách sai vì giá trị `inputStatus` trở thành nội dung cú pháp.
+This is wrong because `inputStatus` becomes syntactic query content.
 
-Dùng bind parameter:
+Use parameter binding:
 
 ```java
 String jpql = """
@@ -2001,20 +2001,20 @@ TypedQuery<Customer> query =
 query.setParameter("status", statusEnum);
 ```
 
-Các nguyên tắc:
+Principles:
 
-- Bind dữ liệu bằng `setParameter` hoặc Criteria parameters.
-- Parse input enum/number/date sang kiểu Java phù hợp.
-- Nếu điều kiện động, chỉ ghép những đoạn JPQL hardcoded/được whitelist.
-- Parameter không thể thay tên entity, thuộc tính hay toán tử JOIN.
-- Tenant ID/authorization phải lấy từ ngữ cảnh đáng tin, không coi bind parameter tự giải quyết phân quyền.
-- Với `LIKE`, parameter binding không tự escape ký tự wildcard `%`/`_` theo ngữ nghĩa tìm literal.
+- Bind data via `setParameter` or Criteria parameters.
+- Parse enum/number/date inputs into appropriate Java types.
+- If building dynamic conditions, combine only hardcoded/whitelisted JPQL fragments.
+- Parameters cannot replace entity names, attribute names, or JOIN operators.
+- Tenant ID/authorization must come from a trusted security context; do not treat parameter binding as solving access control.
+- With `LIKE`, parameter binding does not escape wildcard characters `%`/`_` for literal matching.
 
-## 41. Multi-tenant: subquery phải giữ cùng phạm vi dữ liệu
+## 41. Multi-Tenant: Subqueries Must Maintain the Same Data Scope
 
-Giả sử một phiên bản khác của hệ thống có `tenantId` trên Customer và PurchaseOrder. Nếu outer query giới hạn tenant nhưng subquery vô tình đọc dữ liệu của tenant khác, kết quả có thể sai hoặc rò rỉ thông tin theo kiểu side channel.
+Suppose another version of the system has `tenantId` on Customer and PurchaseOrder. If the outer query restricts by tenant yet the subquery accidentally reads another tenant's data, results may be wrong or leak information via side channels.
 
-Ví dụ **minh họa** (yêu cầu entity thật có field `tenantId`):
+**Illustrative** example (requires real entities to have `tenantId`):
 
 ```jpql
 SELECT c
@@ -2029,38 +2029,38 @@ WHERE c.tenantId = :tenantId
   )
 ```
 
-Với mô hình FK và mapping được thiết kế nhất quán, `o.customer = c` có thể đã liên kết đúng Customer; thêm predicate tenant thích hợp có thể là defense-in-depth cho mô hình đa tenant. Nhưng bảo mật còn phụ thuộc schema, row-level security, session filters, soft delete và quyền truy cập ở mọi đường query.
+With consistently designed FKs and mappings, `o.customer = c` may already match the right Customer; adding appropriate tenant predicates can serve as defense-in-depth for multi-tenant models. Security also relies on schemas, row-level security, session filters, soft deletes, and access control across every query path.
 
-**Không coi `EXISTS` là cơ chế bảo mật.** Nó chỉ đánh giá điều kiện; nếu viết thiếu điều kiện phân quyền, JPQL không tự sửa lỗi.
+**Do not treat `EXISTS` as a security mechanism.** It merely evaluates conditions; if authorization filters are omitted, JPQL will not fix the omission automatically.
 
-## 42. Các lỗi thường gặp với JPQL subquery
+## 42. Common Errors with JPQL Subqueries
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Provider báo lỗi syntax khi có `FROM (SELECT ...)` | Derived table thuộc SQL/HQL mở rộng, không portable JPQL | Viết lại bằng JOIN/GROUP BY/WHERE subquery hoặc native SQL |
-| Scalar subquery trong `SELECT` không chạy trên provider khác | Không nằm trong phạm vi chuẩn JPQL portable | Dùng projection aggregate + JOIN/GROUP BY hoặc native SQL |
-| `LIMIT 1` trong subquery bị từ chối | Cú pháp SQL, không thuộc subquery JPQL chuẩn | Dùng MAX/MIN, NOT EXISTS với tie-breaker hoặc native SQL |
-| `ORDER BY` trong subquery lỗi | Grammar subquery không có ORDER BY như query ngoài | Sửa logic bằng aggregate hoặc anti-existence |
-| `EXISTS` trả quá nhiều customer | Quên predicate correlation `o.customer = c` | Liên kết subquery với alias outer đúng field |
-| `NOT EXISTS` trả rỗng bất ngờ | Quên correlation khiến subquery không phụ thuộc outer row | Kiểm tra scope alias và predicate |
-| Query trùng entity khi JOIN | JOIN to-many nhân số hàng SQL | Dùng DISTINCT hoặc EXISTS khi chỉ kiểm tra tồn tại |
-| `NOT IN` không trả hàng dự kiến | Subquery chứa NULL, logic UNKNOWN | Cân nhắc NOT EXISTS với predicate rõ |
-| Scalar subquery báo nhiều hàng | SELECT trả nhiều dòng nhưng dùng với `=` | Dùng MAX/MIN/COUNT, IN, ANY hoặc EXISTS |
-| So sánh với aggregate cho kết quả rỗng | MAX/MIN/AVG trên tập rỗng cho NULL | Quyết định ngữ nghĩa empty set và xử lý phù hợp |
-| `> ALL` trả true dù không có hàng so sánh | ALL trên tập rỗng là TRUE | Thêm EXISTS nếu cần bảo đảm có dữ liệu |
-| `> ANY` trả false khi tập rỗng | ANY/SOME trên tập rỗng là FALSE | Xem lại yêu cầu nghiệp vụ |
-| Subquery trỏ nhầm alias | Alias trùng tên hoặc vượt scope | Đặt alias riêng, rõ trách nhiệm từng tầng |
-| Query dùng tên cột SQL | JPQL dùng entity/property Java | Kiểm tra mapping và tên field |
-| Gán thiếu tham số | `:status` ở subquery chưa được bind | Bind trên outer TypedQuery |
-| Bind enum bằng String | Property là `OrderStatus` | Dùng enum constant |
-| Subquery chậm với bảng lớn | Thiếu index hoặc plan chưa tốt | Quan sát SQL, EXPLAIN, statistics |
-| `JOIN FETCH` trong subquery bị lỗi | Fetch join không phù hợp vị trí và kết quả subquery | Tách filter và fetch plan |
-| Criteria subquery thiếu correlation | Tạo root độc lập nhưng quên liên hệ outer root | Dùng predicate outer hoặc `correlate()` |
-| Tưởng Hibernate HQL là JPQL portable | Dùng extension của một provider | Kiểm tra chuẩn, giới hạn query hoặc dùng native SQL có chủ đích |
+| Provider throws syntax error on `FROM (SELECT ...)` | Derived table is an SQL/HQL extension, not portable JPQL | Rewrite with JOIN/GROUP BY/WHERE subquery or native SQL |
+| Scalar subquery in `SELECT` fails on another provider | Outside portable standard JPQL scope | Use aggregate projection + JOIN/GROUP BY or native SQL |
+| `LIMIT 1` inside subquery rejected | SQL syntax, not standard JPQL subquery | Use MAX/MIN, NOT EXISTS with tie-breaker, or native SQL |
+| `ORDER BY` inside subquery fails | Subquery grammar lacks top-level ORDER BY | Fix logic using aggregates or anti-existence |
+| `EXISTS` returns too many customers | Forgot correlation predicate `o.customer = c` | Link subquery to outer alias on proper field |
+| `NOT EXISTS` unexpectedly returns empty | Forgot correlation, making subquery independent of outer row | Check alias scope and predicate |
+| Query returns duplicate entities on JOIN | To-many JOIN multiplies SQL rows | Use DISTINCT or EXISTS when only checking existence |
+| `NOT IN` drops expected rows | Subquery contains NULL, UNKNOWN logic | Consider NOT EXISTS with clear predicate |
+| Scalar subquery reports multiple rows | SELECT returns multiple rows with `=` | Use MAX/MIN/COUNT, IN, ANY, or EXISTS |
+| Comparison with aggregate gives empty result | MAX/MIN/AVG on empty set produces NULL | Decide empty-set semantics and handle accordingly |
+| `> ALL` returns true despite no rows to compare | ALL on empty set is TRUE | Add EXISTS if data presence must be ensured |
+| `> ANY` returns false on empty set | ANY/SOME on empty set is FALSE | Review business requirement |
+| Subquery references wrong alias | Reused alias name or out of scope | Use distinct aliases clearly scoped per level |
+| Query uses SQL column names | JPQL uses Java entities/properties | Check mappings and field names |
+| Missing parameter binding | `:status` in subquery left unbound | Bind on outer TypedQuery |
+| Binding enum as String | Property is `OrderStatus` | Pass enum constant |
+| Subquery slow on large tables | Missing index or suboptimal plan | Inspect SQL, EXPLAIN, statistics |
+| `JOIN FETCH` inside subquery fails | Fetch join inappropriate for subquery position/result | Separate filtering and fetch plans |
+| Criteria subquery lacks correlation | Created independent root without linking outer root | Use outer predicate or `correlate()` |
+| Mistaking Hibernate HQL for portable JPQL | Using single-provider extension | Verify standard, constrain query, or use native SQL intentionally |
 
-## 43. Một bài tập nhỏ theo từng mẫu
+## 43. Mini Exercises by Pattern
 
-### Bài 1: customer có ít nhất một order PAID
+### Exercise 1: Customers with at Least One PAID Order
 
 ```jpql
 SELECT c
@@ -2073,7 +2073,7 @@ WHERE EXISTS (
 )
 ```
 
-### Bài 2: customer chưa bao giờ có order PAID
+### Exercise 2: Customers Who Have Never Had a PAID Order
 
 ```jpql
 SELECT c
@@ -2086,7 +2086,7 @@ WHERE NOT EXISTS (
 )
 ```
 
-### Bài 3: order của active customer
+### Exercise 3: Orders of Active Customers
 
 ```jpql
 SELECT o
@@ -2098,7 +2098,7 @@ WHERE o.customer.id IN (
 )
 ```
 
-### Bài 4: order có tổng lớn nhất của customer
+### Exercise 4: Orders with Customer's Largest Total
 
 ```jpql
 SELECT o
@@ -2110,9 +2110,9 @@ WHERE o.totalAmount = (
 )
 ```
 
-Có thể có nhiều kết quả khi đồng hạng.
+Multiple results are possible on ties.
 
-### Bài 5: order chưa có payment SUCCESS
+### Exercise 5: Orders Without a SUCCESS Payment
 
 ```jpql
 SELECT o
@@ -2125,7 +2125,7 @@ WHERE NOT EXISTS (
 )
 ```
 
-### Bài 6: order mới nhất của mỗi customer
+### Exercise 6: Latest Order per Customer
 
 ```jpql
 SELECT o
@@ -2144,7 +2144,7 @@ WHERE NOT EXISTS (
 )
 ```
 
-### Bài 7: customer có nhiều đơn hơn số đơn PAID của chính mình
+### Exercise 7: Customers with More Orders Than Their Own PAID Orders
 
 ```jpql
 SELECT c.id, COUNT(o)
@@ -2159,80 +2159,80 @@ HAVING COUNT(o) > (
 )
 ```
 
-Tất cả ví dụ ở đây dùng subquery **trong WHERE/HAVING**, tránh những cú pháp derived-table/CTE/window function không portable.
+All examples here use subqueries **in WHERE/HAVING**, avoiding non-portable derived-table/CTE/window-function syntax.
 
-## 44. Cây quyết định chọn cú pháp
+## 44. Syntax Selection Decision Tree
 
 ```mermaid
 flowchart TD
-    A[Cần diễn đạt điều kiện với dữ liệu query khác] --> B{Mục tiêu là gì?}
-    B -->|Có ít nhất một hàng| C[EXISTS]
-    B -->|Không có hàng thỏa| D[NOT EXISTS]
-    B -->|Thuộc tập giá trị| E[IN với subquery]
-    B -->|So với một giá trị tổng hợp| F[MAX / MIN / AVG / COUNT]
-    B -->|So với tất cả giá trị| G[ALL]
-    B -->|So với ít nhất một giá trị| H[ANY hoặc SOME]
-    C --> I[Correlation và params đúng]
+    A[Need to express condition using data from another query] --> B{What is the goal?}
+    B -->|At least one row exists| C[EXISTS]
+    B -->|No matching row exists| D[NOT EXISTS]
+    B -->|In a value set| E[IN with subquery]
+    B -->|Compare to an aggregate value| F[MAX / MIN / AVG / COUNT]
+    B -->|Compare to all values| G[ALL]
+    B -->|Compare to at least one value| H[ANY or SOME]
+    C --> I[Proper correlation and params]
     D --> I
     E --> I
     F --> I
     G --> I
     H --> I
-    I --> J[Kiểm tra NULL, empty set và hiệu năng]
-    J --> K[JPQL subquery ở WHERE hoặc HAVING]
+    I --> J[Check NULL, empty set, and performance]
+    J --> K[JPQL subquery in WHERE or HAVING]
 ```
 
-Nếu cần trả dữ liệu kết hợp từ nhiều entity, `JOIN` và projection có thể phù hợp hơn. Nếu cần cú pháp SQL đặc thù như window function hoặc derived table, hãy chọn native SQL có chủ đích thay vì gắn nhãn đó là JPQL chuẩn.
+If combined data from multiple entities needs to be returned, `JOIN` and projections may be better suited. If database-specific SQL syntax such as window functions or derived tables is needed, deliberately choose native SQL rather than labeling it standard JPQL.
 
-## 45. Những nguyên tắc thực hành cần nhớ
+## 45. Practical Rules to Remember
 
-1. **Chỉ đặt subquery trong `WHERE` hoặc `HAVING` nếu mục tiêu là JPQL chuẩn portable.**
-2. **`EXISTS` và `NOT EXISTS` kiểm tra sự tồn tại**, không dựa vào giá trị cột được chọn bên trong.
-3. **`IN` dùng tập giá trị**, nên projection subquery phải tương thích với biểu thức bên trái.
-4. **`NOT IN` có bẫy NULL**; nếu muốn biểu diễn “không có child thỏa điều kiện”, `NOT EXISTS` thường rõ hơn.
-5. **`ALL` yêu cầu mọi giá trị, `ANY/SOME` yêu cầu ít nhất một giá trị**; khác nhau ở tập rỗng và khi có NULL.
-6. **Correlated subquery dùng alias outer query**, phải có predicate liên hệ đúng mục tiêu.
-7. **Scalar subquery cần trả một giá trị** trong ngữ cảnh dùng toán tử so sánh scalar; nếu trả nhiều hàng, query có thể lỗi.
-8. **Aggregate MAX/MIN/AVG trên tập rỗng thường cho NULL**, cần thiết kế semantics rõ.
-9. **Không dùng `LIMIT`/`ORDER BY` trong subquery JPQL chuẩn**; nếu cần latest/top-per-group, cân nhắc `NOT EXISTS` + tie-breaker.
-10. **Criteria API hỗ trợ `Subquery<T>` và `correlate()`** cho các truy vấn động hoặc cần kiểm soát scope.
-11. **Bind tham số qua outer Query/TypedQuery**, không nối giá trị người dùng trực tiếp vào cú pháp.
-12. **Quan sát SQL và execution plan thật** nếu vấn đề là hiệu năng, không suy từ độ dài query.
-13. **Tách điều kiện lọc khỏi fetch plan**, nhất là khi có association LAZY và nguy cơ N+1.
-14. **Database constraints và transaction vẫn cần thiết**; kết quả subquery không khóa hoặc bảo đảm tính đúng đắn vĩnh viễn của trạng thái liên quan.
+1. **Only place subqueries in `WHERE` or `HAVING` if the target is portable standard JPQL.**
+2. **`EXISTS` and `NOT EXISTS` test existence**, independent of the specific column values selected inside.
+3. **`IN` uses a value set**, so the subquery projection must be compatible with the left-hand expression.
+4. **`NOT IN` has a NULL trap**; to express "no matching child satisfies condition", `NOT EXISTS` is usually clearer.
+5. **`ALL` requires every value, `ANY/SOME` requires at least one value**; they differ on empty sets and when NULLs exist.
+6. **Correlated subqueries use outer query aliases**, and must have predicates matching the business relationship.
+7. **Scalar subqueries must return a single value** in scalar comparison contexts; returning multiple rows causes errors.
+8. **Aggregates MAX/MIN/AVG on empty sets typically yield NULL**, requiring clear semantics.
+9. **Do not use `LIMIT`/`ORDER BY` inside standard JPQL subqueries**; for latest/top-per-group, consider `NOT EXISTS` + tie-breaker.
+10. **The Criteria API supports `Subquery<T>` and `correlate()`** for dynamic queries or explicit scope control.
+11. **Bind parameters through the outer Query/TypedQuery**, never concatenating user values directly into syntax.
+12. **Inspect real SQL and execution plans** when performance matters, rather than guessing from query length.
+13. **Separate filtering conditions from fetch plans**, especially with LAZY associations and N+1 risks.
+14. **Database constraints and transactions remain essential**; subquery results do not lock or permanently guarantee related state.
 
-## 46. Tổng kết
+## 46. Summary
 
-Truy vấn con giúp JPQL diễn đạt những điều kiện phức tạp mà không cần tải dữ liệu về Java rồi lọc bằng vòng lặp. Mấu chốt của bài **“Viết truy vấn con trong phạm vi chuẩn JPQL”** là hiểu đúng ranh giới cú pháp và ngữ nghĩa:
+Subqueries let JPQL express complex conditions without loading data into Java and filtering in loops. The key to **"Writing Subqueries Within Standard JPQL"** is understanding exact syntactic and semantic boundaries:
 
 ```jpql
--- Có ít nhất một bản ghi liên quan
+-- At least one related record exists
 WHERE EXISTS (
     SELECT x.id FROM SomeEntity x WHERE x.parent = outerAlias
 )
 
--- Không có bản ghi liên quan
+-- No related record exists
 WHERE NOT EXISTS (
     SELECT x.id FROM SomeEntity x WHERE x.parent = outerAlias
 )
 
--- Thuộc tập giá trị được chọn
+-- Belongs to selected value set
 WHERE outerAlias.someId IN (
     SELECT x.someId FROM SomeEntity x WHERE ...
 )
 
--- So với một giá trị tổng hợp
+-- Compared to an aggregate value
 WHERE outerAlias.amount > (
     SELECT AVG(x.amount) FROM SomeEntity x WHERE ...
 )
 
--- So với mọi hoặc ít nhất một giá trị
+-- Compared to all or at least one value
 WHERE outerAlias.amount > ALL (SELECT x.amount FROM SomeEntity x)
 WHERE outerAlias.amount > ANY (SELECT x.amount FROM SomeEntity x)
 ```
 
-Trong các ví dụ trên, `SomeEntity`, `parent`, `someId` và `amount` là tên minh họa, cần thay bằng entity/property thật; `outerAlias` phải được khai ở outer query và các dấu `...` chỉ biểu thị điều kiện cần điền.
+In the snippets above, `SomeEntity`, `parent`, `someId`, and `amount` are illustrative names to be replaced with actual entities/properties; `outerAlias` must be declared in the outer query, and `...` denotes required conditions.
 
-Sử dụng **`EXISTS`, `NOT EXISTS`, `IN`, aggregate scalar và `ALL/ANY/SOME` trong `WHERE/HAVING`**, gắn correlation chính xác, kiểm tra NULL/tập rỗng và bind tham số đúng kiểu sẽ giúp câu JPQL vừa dễ hiểu vừa portable. Khi yêu cầu vượt ngoài giới hạn chuẩn — subquery trong `FROM`/`SELECT`, CTE, window function hoặc pagination trong subquery — nên đổi cách diễn đạt, dùng Criteria hoặc khai báo rõ việc sử dụng HQL/native SQL đặc thù.
+Using **`EXISTS`, `NOT EXISTS`, `IN`, scalar aggregates, and `ALL/ANY/SOME` in `WHERE/HAVING`**, attaching accurate correlation, verifying NULL/empty-set behavior, and binding strongly typed parameters keeps JPQL queries both readable and portable. When requirements exceed standard bounds—subqueries in `FROM`/`SELECT`, CTEs, window functions, or pagination inside subqueries—change the formulation, use Criteria, or explicitly adopt provider-specific HQL/native SQL.
 
-Nắm được giới hạn và các mẫu này, người học có thể viết truy vấn con JPQL chính xác về mặt nghiệp vụ, tránh sai logic khó phát hiện và chủ động lựa chọn cách truy vấn phù hợp khi ứng dụng phát triển về dữ liệu và độ phức tạp.
+Mastering these limits and patterns enables you to write business-accurate JPQL subqueries, avoid subtle logic bugs, and proactively select suitable querying strategies as data and application complexity grow.

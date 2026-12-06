@@ -1,13 +1,13 @@
-# Nhận diện bind mount phụ thuộc filesystem của máy chạy Docker daemon
+# Recognizing Bind Mounts Dependent on the Docker Daemon Host Filesystem
 
-> **Chương:** Quản lý nhiều môi trường  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; thực hành dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy.
+> **Chapter:** Multi-environment Management  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Use Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; practice building reproducible development or integration-testing stacks, and handling dependencies, secrets, persistent data, and runtime issues.
 
-Trên laptop, một ứng dụng Docker Compose đọc được file cấu hình nhờ dòng `./config:/app/config:ro`. Khi chuyển chính `compose.yaml` sang máy CI, một server từ xa hoặc Docker Desktop chạy qua backend khác, container lại báo `No such file or directory`, đọc nhầm dữ liệu, hoặc nhận một thư mục rỗng tại nơi lẽ ra phải có file. Vì sao cùng source code, cùng image và cùng YAML lại cho kết quả khác nhau?
+On a laptop, a Docker Compose application reads its config file thanks to `./config:/app/config:ro`. When moving that exact `compose.yaml` to a CI machine, a remote server, or Docker Desktop running through a different backend, the container suddenly reports `No such file or directory`, reads the wrong data, or receives an empty directory where a file was expected. Why do the exact same source code, image, and YAML produce different results?
 
-Lý do thường nằm ở **bind mount**: nó kết nối một đường dẫn trên **filesystem mà Docker daemon có quyền truy cập** với một đường dẫn trong container. Khác với source code được đóng gói vào image hoặc named volume do Docker quản lý, bind mount **phụ thuộc vào máy, đường dẫn, file tồn tại, quyền truy cập và cơ chế chia sẻ filesystem tại thời điểm chạy**. Docker CLI/Compose client có thể thực thi trên một máy, trong khi Docker daemon chạy trên máy khác; hai nơi không mặc nhiên có cùng filesystem.
+The reason usually lies in the **bind mount**: it connects a path on **a filesystem accessible to the Docker daemon** to a path inside the container. Unlike source code packaged inside an image or a Docker-managed named volume, a bind mount **depends on the machine, path, file existence, permissions, and filesystem-sharing mechanism at runtime**. The Docker CLI/Compose client may execute on one machine while the Docker daemon runs on another; the two places do not inherently share the same filesystem.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -17,26 +17,26 @@ services:
       - ./config:/app/config:ro
 ```
 
-Đây chỉ là ví dụ về cú pháp, không phải image runnable. `./config` không có nghĩa Docker sẽ tự tải thư mục trên laptop của bạn lên mọi Docker host từ xa. Compose có quy tắc giải quyết **relative path** và kiểm tra ngữ cảnh triển khai; sau cùng, container chỉ thấy nội dung được mount từ nguồn mà **daemon/runtime thực sự truy cập được**.
+This is only a syntax example, not a runnable image. `./config` does not mean Docker automatically uploads the folder on your laptop to every remote Docker host. Compose applies **relative path** resolution rules and checks deployment context; ultimately, the container sees only contents mounted from a source that **the daemon/runtime can actually access**.
 
-Bài học hướng dẫn truy vết đường dẫn từ Compose file đến host mount, phân biệt Docker Engine local, Docker Desktop/WSL, remote context và CI/Docker-in-Docker; giải thích rủi ro short syntax tự tạo thư mục; xây dựng lab chỉ đọc dễ tái tạo; đưa ra tiêu chí chọn bind mount, named volume, image, configs/secrets hoặc cơ chế đồng bộ tệp. Mục tiêu là **không nhầm một stack chạy được trên máy cá nhân với một stack di động giữa các môi trường**.
+This lesson guides you through tracing paths from a Compose file to host mounts, distinguishing local Docker Engine, Docker Desktop/WSL, remote contexts, and CI/Docker-in-Docker; explaining risks of short syntax auto-creating directories; building a reproducible read-only lab; and providing criteria for choosing bind mounts, named volumes, images, configs/secrets, or file syncing mechanisms. The goal is **never mistaking a stack that runs on a personal machine for a stack portable across environments**.
 
-## 1. Mục tiêu và điều kiện chuẩn bị
+## 1. Objectives and Prerequisites
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **filesystem phía Docker daemon** khác filesystem của terminal chạy Docker CLI như thế nào.
-2. Phân biệt **bind mount** với **named volume**, **image content**, **tmpfs**, **configs/secrets** và đồng bộ tệp.
-3. Hiểu đường dẫn tương đối trong Compose được chuẩn hóa dựa trên **base Compose file/project directory**, thay vì luôn dựa vào thư mục terminal hoặc thư mục override.
-4. Nhận diện vì sao relative bind paths không phải lựa chọn mặc định đáng tin cho **non-local deployment**.
-5. Sử dụng **long syntax** với `type: bind`, `source`, `target`, `read_only` và `bind.create_host_path: false` để kiểm soát nguồn mount.
-6. Kiểm tra `docker context`, `docker compose config`, `docker inspect .Mounts`, file tồn tại và quyền đọc mà **không xóa dữ liệu để thử**.
-7. Giải thích khác biệt của Docker Desktop, Linux VM, WSL2, đường dẫn Windows, remote SSH/TCP daemon và Docker-in-Docker.
-8. Thực hành lab với một thư mục `fixtures` chỉ đọc, quan sát cùng image nhưng dữ liệu khác theo vị trí source host.
-9. Phân tích rủi ro mount Docker socket, home directory, secrets, quyền UID/GID, SELinux và file bị che bởi mount.
-10. Chọn thiết kế phù hợp cho local development, CI integration tests, staging và production, có checklist phát hiện rủi ro trước deploy.
+1. Explain how **the Docker daemon's filesystem** differs from the filesystem of the terminal running Docker CLI.
+2. Distinguish **bind mounts** from **named volumes**, **image contents**, **tmpfs**, **configs/secrets**, and file sync.
+3. Understand that relative paths in Compose normalize relative to **the base Compose file/project directory**, rather than always the terminal directory or override directory.
+4. Recognize why relative bind paths are not a reliable default for **non-local deployments**.
+5. Use **long syntax** with `type: bind`, `source`, `target`, `read_only`, and `bind.create_host_path: false` to control mount sources.
+6. Inspect `docker context`, `docker compose config`, `docker inspect .Mounts`, file existence, and read permissions **without deleting data to experiment**.
+7. Explain differences across Docker Desktop, Linux VMs, WSL2, Windows paths, remote SSH/TCP daemons, and Docker-in-Docker.
+8. Practice with a lab using a read-only `fixtures` directory, observing the same image reading different data based on host source location.
+9. Analyze risks of mounting the Docker socket, home directories, secrets, UID/GID permissions, SELinux, and files masked by mounts.
+10. Choose appropriate designs for local development, CI integration tests, staging, and production, with a pre-deploy risk checklist.
 
-**Điều kiện:** Docker Engine hoặc Docker Desktop đang chạy Linux containers, Docker Compose V2 và một terminal:
+**Prerequisites:** Running Docker Engine or Docker Desktop with Linux containers, Docker Compose V2, and a terminal:
 
 ```bash
 docker compose version
@@ -44,70 +44,70 @@ docker version
 docker context show
 ```
 
-Lab sử dụng image `python:3.12-alpine`; lần đầu cần kết nối registry để pull image. Phần lệnh dành cho Bash/WSL/macOS trừ khi có ví dụ PowerShell riêng. Chỉ chạy lab trên **Docker daemon local hoặc Docker Desktop được phép dùng**, trong thư mục dữ liệu giả; remote daemon chỉ dùng để phân tích tình huống, **không được chạy thử với host path không thuộc quyền sở hữu**.
+The lab uses `python:3.12-alpine`; registry connectivity is needed the first time to pull the image. Commands target Bash/WSL/macOS unless separate PowerShell examples are shown. Run the lab only on **an authorized local Docker daemon or Docker Desktop**, inside a mock data directory; remote daemons are used only for scenario analysis, **never test with unowned host paths**.
 
-## 2. Mô hình đúng: CLI/Compose client khác Docker daemon
+## 2. Correct Mental Model: CLI/Compose Client Differs From Docker Daemon
 
-### 2.1. Hai phía có thể ở hai máy khác nhau
+### 2.1. The two sides can reside on different machines
 
 ```text
-MÁY A: nơi bạn chạy terminal/Compose
+MACHINE A: where you run terminal/Compose
   /home/alice/repo/compose.yaml
   /home/alice/repo/fixtures/marker.txt
              |
-             | Docker API: tạo container + cấu hình mount
-             | (Unix socket / SSH / TLS TCP tùy context)
+             | Docker API: create container + mount configuration
+             | (Unix socket / SSH / TLS TCP depending on context)
              v
-MÁY B: Docker daemon / Linux runtime
-  Filesystem mà daemon có thể truy cập
-  /srv/ci/fixtures/marker.txt   (có thể KHÔNG tồn tại)
+MACHINE B: Docker daemon / Linux runtime
+  Filesystem accessible to the daemon
+  /srv/ci/fixtures/marker.txt   (may NOT exist)
              |
              | bind mount host source -> container target
              v
-CONTAINER trên máy B
+CONTAINER on machine B
   /fixtures/marker.txt
 ```
 
-Lệnh `docker compose` được thực thi ở phía client để đọc Compose file và chuẩn hóa cấu hình. Docker Engine tạo container và mount thông qua **daemon/runtime**. Một source path có ý nghĩa trên máy A không tự được tạo, copy hoặc đồng bộ tới máy B.
+`docker compose` runs client-side to read Compose files and normalize configuration. Docker Engine creates containers and mounts via the **daemon/runtime**. A source path meaningful on machine A is not automatically created, copied, or synced to machine B.
 
-Nếu máy A và B chính là một Linux host, sự khác biệt khó nhận ra: file ở workspace của bạn cũng nằm trên filesystem của daemon. Khi chuyển sang remote context, Docker-in-Docker hoặc máy ảo Docker Desktop, giả định “hai nơi giống nhau” bắt đầu sai.
+When machines A and B are the same Linux host, the difference is hard to spot: files in your workspace also sit on the daemon's filesystem. When switching to a remote context, Docker-in-Docker, or a Docker Desktop VM, the assumption "both places are identical" breaks down.
 
-### 2.2. Ba lớp cần kiểm tra riêng
+### 2.2. Three layers to inspect separately
 
-| Lớp | Câu hỏi | Bằng chứng |
+| Layer | Question | Evidence |
 |---|---|---|
-| **Compose file** | `source` viết gì, relative path dựa trên đâu? | File YAML, `-f`, `--project-directory` |
-| **Resolved Compose model** | Compose đã hiểu source/target/type/flags thành gì? | `docker compose ... config`, `config --format json` trong môi trường có quyền |
-| **Runtime mount** | Container thực sự mount từ nguồn nào, có read-only không? | `docker inspect .Mounts`, kiểm tra dữ liệu và quyền |
+| **Compose file** | What is written for `source`, and what are relative paths based on? | YAML file, `-f`, `--project-directory` |
+| **Resolved Compose model** | How did Compose resolve source/target/type/flags? | `docker compose ... config`, `config --format json` in authorized environments |
+| **Runtime mount** | Which source did the container actually mount, and is it read-only? | `docker inspect .Mounts`, data and permission checks |
 
-Một `docker compose config --quiet` trả 0 chỉ có nghĩa model được Compose chấp nhận theo phạm vi validation của nó; **không bảo đảm host source hiện hữu, nội dung đúng, có quyền đọc hoặc cùng dữ liệu giữa các máy**.
+A `docker compose config --quiet` exit code 0 means only that Compose accepted the model within its validation scope; **it does not guarantee the host source exists, has the right contents, is readable, or matches across machines**.
 
-### 2.3. Docker Desktop là một trường hợp có cầu nối filesystem
+### 2.3. Docker Desktop is a special case with a filesystem bridge
 
-Trên Docker Desktop, daemon Linux thường chạy **bên trong Linux VM/backend**. Docker Desktop triển khai cơ chế **chia sẻ file từ host/WSL vào môi trường daemon**, nhờ vậy mount từ workspace laptop có thể hoạt động như thể daemon ở cùng máy. Đây là một cơ chế do sản phẩm hỗ trợ, **không phải quy tắc mọi Docker daemon từ xa đều có thể đọc file của client**.
+On Docker Desktop, the Linux daemon usually runs **inside a Linux VM/backend**. Docker Desktop implements **file sharing from host/WSL into the daemon environment**, letting laptop workspace mounts work as if the daemon were on the same machine. This is a product-supported mechanism, **not a rule that every remote Docker daemon can read client files**.
 
-Nếu một đường dẫn không được chia sẻ, backend thay đổi, WSL distro/đường dẫn không tương thích, permission bị chặn hoặc đồng bộ file bị chậm, bind mount có thể khác với Docker Engine Linux local.
+If a path is unshared, the backend changes, the WSL distro/path is incompatible, permissions block access, or file sync lags, bind mounts can behave differently from a local Linux Docker Engine.
 
-## 3. Bind mount khác những kiểu lưu trữ nào?
+## 3. How Bind Mounts Differ From Other Storage Types
 
-### 3.1. Bảng so sánh theo nơi sở hữu dữ liệu
+### 3.1. Comparison table by data ownership
 
-| Cơ chế | Nguồn dữ liệu chủ yếu | Di động giữa host? | Trường hợp phù hợp |
+| Mechanism | Primary data source | Portable across hosts? | Best-fit use cases |
 |---|---|---|---|
-| **Bind mount** | Đường dẫn xác định trên host/daemon filesystem | **Không tự động**; host khác phải có source tương ứng | Source code dev, fixture có sẵn, config host được quản lý |
-| **Named volume** | Dữ liệu do Docker/volume driver quản lý | Compose model di động hơn, **nội dung volume không tự di chuyển** | PostgreSQL/broker data, dữ liệu cần tồn tại qua recreate |
-| **Anonymous volume** | Volume do Docker tạo không có tên ổn định trong Compose | Khó kiểm soát vòng đời hơn | Dữ liệu tạm do image/runtime yêu cầu |
-| **Image content** | File được đóng gói trong image tại build time | **Có thể phân phối cùng image digest** | Code, static assets, fixtures cố định đã kiểm thử |
-| **tmpfs** | Bộ nhớ tạm của runtime, không là host disk bind | Nội dung không bền vững | Scratch/sensitive temporary data theo policy |
-| **Compose configs** | File/config được cấp cho service | Tùy cơ chế backend, vẫn phải quản lý nguồn | Cấu hình không nhạy cảm |
-| **Compose secrets** | Secret được cấp cho service, thường dưới dạng file | Tùy nguồn cấp/runtime; **không tự là vault** | Password/token/certificate runtime |
-| **Compose Watch sync** | Workspace client đồng bộ vào container trong vòng đời watcher | Phụ thuộc watcher/daemon và runtime | Dev hot-reload, không phải artifact production |
+| **Bind mount** | Specific path on host/daemon filesystem | **Not automatically**; other hosts must hold matching source | Dev source code, existing fixtures, managed host configs |
+| **Named volume** | Data managed by Docker/volume driver | Compose model is more portable, **volume contents do not auto-move** | PostgreSQL/broker data, state surviving recreates |
+| **Anonymous volume** | Docker-created volume without a stable Compose name | Harder to manage lifecycle | Temporary data required by images/runtimes |
+| **Image content** | Files packaged into image at build time | **Distributable with image digest** | Code, static assets, fixed tested fixtures |
+| **tmpfs** | Runtime temporary memory, not bound to host disk | Contents are non-persistent | Scratch / sensitive temporary data per policy |
+| **Compose configs** | Files/configs provisioned to services | Backend-dependent; sources still need management | Non-sensitive configuration |
+| **Compose secrets** | Secrets provisioned to services, usually as files | Source/runtime-dependent; **not a vault on its own** | Runtime passwords/tokens/certificates |
+| **Compose Watch sync** | Client workspace synced into container while watcher runs | Watcher/daemon and runtime dependent | Dev hot-reload, not production artifacts |
 
-**Điểm cốt lõi:** Named volume giúp tránh hard-code đường dẫn nguồn của laptop trong YAML, nhưng vẫn có dữ liệu cụ thể nằm ở **Docker host/volume backend**. `docker compose down` mặc định thường giữ named volumes; project khác hoặc host khác không tự có cùng dữ liệu. Muốn chuyển dữ liệu phải có backup/restore, replication hoặc volume driver được thiết kế cho điều đó.
+**Core point:** Named volumes avoid hardcoding laptop source paths in YAML, yet actual data still lives on **a Docker host/volume backend**. Regular `docker compose down` usually keeps named volumes; other projects or hosts do not automatically share that data. Moving data requires backups/restores, replication, or dedicated volume drivers.
 
-### 3.2. Mount có thể che file đã nằm trong image
+### 3.2. Mounts can shadow files already inside the image
 
-Giả sử Dockerfile tạo `/app/config/default.yaml`, nhưng Compose lại mount thư mục host vào `/app/config`:
+Suppose a Dockerfile creates `/app/config/default.yaml`, while Compose mounts a host folder at `/app/config`:
 
 ```yaml
 services:
@@ -120,17 +120,17 @@ services:
         read_only: true
 ```
 
-Tại runtime, nội dung host source sẽ xuất hiện ở `/app/config`, **che** nội dung được đóng gói sẵn tại mount target của image. Nếu host `./config` rỗng hoặc thiếu file, app có thể báo “không thấy default.yaml” dù build image có file đó.
+At runtime, host source contents appear at `/app/config`, **masking** the contents packaged inside the image at that mount target. If host `./config` is empty or missing files, the app can report "`default.yaml` not found" even though the built image contains it.
 
-Không chữa bằng cách build lại image liên tục nếu mount vẫn che nó. Phải xác minh mounts/đường dẫn nguồn hoặc bỏ mount khi app nên lấy config từ image.
+Do not keep rebuilding the image endlessly if a mount still shadows it. Inspect mounts/source paths, or remove the mount when the app should use image config.
 
-### 3.3. Bind mount không phải “copy một lần”
+### 3.3. A bind mount is not a "one-time copy"
 
-Bind mount nhìn vào filesystem nguồn đang được chia sẻ; việc thay file host có thể được container quan sát mà **không build lại image**. Nhưng thời gian và tính nhất quán của file events/hot-reload có thể khác theo Linux local, Docker Desktop, network filesystem và toolchain.
+A bind mount looks directly into the shared source filesystem; host edits can be seen by the container **without rebuilding the image**. However, timing and consistency of file events/hot-reload vary across local Linux, Docker Desktop, network filesystems, and toolchains.
 
-**Nội dung file đổi** không đồng nghĩa ứng dụng tự reload cấu hình: server có thể cache dữ liệu trong RAM, cần watcher/restart riêng hoặc cần tạo lại container khi đường dẫn mount thay đổi. Với Docker Desktop và WSL, file sharing/sự kiện filesystem có thể cần kiểm chứng thực tế.
+**Host file changes** do not mean the app automatically reloads config: servers can cache data in RAM, need watchers/restarts, or require recreating the container if the mount path changed. With Docker Desktop and WSL, file sharing/filesystem events require practical verification.
 
-## 4. Cấu trúc `volumes`: nhìn vào source thay vì đoán theo tên
+## 4. `volumes` Structure: Look at `source` Rather Than Guessing by Name
 
 ### 4.1. Short syntax
 
@@ -142,16 +142,16 @@ services:
       - ./fixtures:/fixtures:ro
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `./fixtures` là **bind source** mang dạng relative host path.
-- `/fixtures` là **target path** bên trong container.
-- `ro` yêu cầu mount read-only.
-- Dấu `./` giúp Compose nhận biết đây là host path. Trong short syntax, chuỗi `fixtures:/fixtures` thường được hiểu là **named volume** tên `fixtures`, không phải thư mục `./fixtures`.
+- `./fixtures` is the **bind source** formatted as a relative host path.
+- `/fixtures` is the **target path** inside the container.
+- `ro` requests a read-only mount.
+- The `./` prefix tells Compose this is a host path. In short syntax, `fixtures:/fixtures` is usually interpreted as a **named volume** named `fixtures`, not the `./fixtures` folder.
 
-Short syntax ngắn gọn nhưng có một điểm nguy hiểm: vì lý do tương thích, Compose có thể **tạo thư mục source còn thiếu** cho bind mount short syntax. Một typo như `./fixture` thay vì `./fixtures` có thể tạo thư mục rỗng trên host và khiến app gặp lỗi khó hiểu.
+Short syntax is concise yet carries a hazard: for compatibility, Compose may **auto-create a missing source directory** for short-syntax bind mounts. A typo like `./fixture` instead of `./fixtures` can create an empty directory on the host and trigger confusing app errors.
 
-### 4.2. Long syntax giúp kiểm soát việc tạo host path
+### 4.2. Long syntax controls host path creation
 
 ```yaml
 services:
@@ -166,19 +166,19 @@ services:
           create_host_path: false
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `type: bind` | Tuyên bố rõ nguồn host filesystem, không phải named volume |
-| `source: ./fixtures` | Đường dẫn nguồn được Compose chuẩn hóa theo base path |
-| `target: /fixtures` | Đường dẫn hiển thị trong container |
-| `read_only: true` | Container không được ghi qua mount theo cấu hình runtime |
-| `bind.create_host_path: false` | **Không tự tạo source host path** còn thiếu |
+| `type: bind` | Explicitly declares a host filesystem source, not a named volume |
+| `source: ./fixtures` | Source path normalized by Compose relative to base path |
+| `target: /fixtures` | Path exposed inside the container |
+| `read_only: true` | Container cannot write through the mount per runtime config |
+| `bind.create_host_path: false` | **Refuses to auto-create** a missing host source path |
 
-Đây là lựa chọn tốt cho fixture/config cần tồn tại sẵn: nếu source không có, fail sớm thay vì “sửa sai” bằng cách tự tạo thư mục rỗng. Hành vi cụ thể cần được kiểm chứng với phiên bản Compose/Engine đang chạy; **đừng chỉ nhìn `config --quiet` rồi cho rằng source đã được kiểm tra**.
+This is a strong choice for pre-existing fixtures/configs: if the source is missing, fail fast rather than "fixing" it by creating an empty directory. Verify exact behavior on your running Compose/Engine version; **do not glance at `config --quiet` and assume the source was checked**.
 
-### 4.3. Khác biệt mount một file và một thư mục
+### 4.3. Difference between mounting a file and mounting a directory
 
 ```yaml
 services:
@@ -193,11 +193,11 @@ services:
           create_host_path: false
 ```
 
-Nếu source dự kiến là **file** nhưng không tồn tại, short syntax có thể tạo **directory** tại host source; container sau đó có thể báo lỗi kiểu “not a directory” hoặc ứng dụng đọc nhầm. Long syntax `create_host_path: false` làm lỗi thiếu file rõ hơn.
+If the expected source is a **file** yet is missing, short syntax can create a **directory** at the host source; the container then fails with errors like "not a directory" or misreads it. Long syntax `create_host_path: false` makes missing-file errors explicit.
 
-Phải kiểm tra cả **loại object** (file/directory/symlink) và quyền truy cập, không chỉ kiểm tra `Path.exists()`. Một directory có tên `settings.json` không phải file JSON hợp lệ.
+Check both **object type** (file/directory/symlink) and permissions, not merely `Path.exists()`. A directory named `settings.json` is not a valid JSON file.
 
-### 4.4. `read_only` bảo vệ mount, không biến cả container thành read-only
+### 4.4. `read_only` protects the mount, not the entire container
 
 ```yaml
 services:
@@ -213,18 +213,18 @@ services:
           create_host_path: false
 ```
 
-Hai cờ có phạm vi khác nhau:
+These two flags have different scopes:
 
-- `read_only: true` ở cấp **service** hạn chế ghi vào root filesystem container.
-- `read_only: true` trong **volume mount** hạn chế ghi vào target bind mount đó.
+- **Service-level** `read_only: true` restricts writes to the container root filesystem.
+- **Volume-mount-level** `read_only: true` restricts writes to that specific bind mount target.
 
-Một container có root filesystem read-only vẫn có thể ghi vào **mount khác** được cấp writable; ngược lại, một mount readonly không tự làm toàn bộ root filesystem thành readonly. Phải rà soát từng mount.
+A container with a read-only root filesystem can still write to **another writable mount**; conversely, a read-only mount does not make the entire root filesystem read-only. Audit every mount.
 
-## 5. Đường dẫn tương đối trong Compose được giải quyết theo đâu?
+## 5. What Are Relative Paths in Compose Resolved Against?
 
-### 5.1. Không mặc định theo nơi người dùng đang đứng
+### 5.1. Not automatically where the user is standing
 
-Ví dụ:
+Example:
 
 ```text
 repo/
@@ -236,7 +236,7 @@ repo/
     run.sh
 ```
 
-Nếu `deploy/compose.yaml` có:
+If `deploy/compose.yaml` contains:
 
 ```yaml
 services:
@@ -249,19 +249,19 @@ services:
         read_only: true
 ```
 
-thì trong cơ chế local Compose thông thường, đường `./fixtures` được giải quyết từ **thư mục base Compose file/project directory**, không mặc định từ `repo/scripts` chỉ vì bạn gọi lệnh trong `scripts`.
+then in standard local Compose mechanics, `./fixtures` resolves from **the base Compose file/project directory**, not automatically from `repo/scripts` just because you invoked the command inside `scripts`.
 
-Vì vậy:
+Thus:
 
 ```bash
 docker compose -f ../deploy/compose.yaml config
 ```
 
-chạy trong `repo/scripts` có thể cho source dựa trên `repo/deploy/fixtures`. Để biết thực tế, xem **model đã resolve** và kiểm tra nguồn trên daemon, không tự đoán.
+executed in `repo/scripts` resolves source under `repo/deploy/fixtures`. To know for sure, inspect the **resolved model** and verify the source on the daemon instead of guessing.
 
-### 5.2. Với nhiều file `-f`, base thường là file đầu tiên
+### 5.2. With multiple `-f` files, the base is usually the first file
 
-Giả sử:
+Suppose:
 
 ```text
 repo/
@@ -271,7 +271,7 @@ repo/
     compose.ci.yaml
 ```
 
-Trong `deploy/compose.ci.yaml` có:
+In `deploy/compose.ci.yaml`:
 
 ```yaml
 services:
@@ -283,36 +283,36 @@ services:
         read_only: true
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 docker compose -f compose.yaml -f deploy/compose.ci.yaml config
 ```
 
-Compose file được gộp theo thứ tự; relative paths của nhiều file được giải quyết theo **base file/project directory** theo quy tắc Compose, thường là file đầu tiên, **không mặc nhiên theo thư mục của file override**. Do đó `./fixtures` ở override có thể trỏ tới `repo/fixtures`, không phải `repo/deploy/fixtures`.
+Compose files merge in order; relative paths across multiple files resolve relative to **the base file/project directory** per Compose rules, usually the first file, **not automatically relative to the override file's directory**. Hence `./fixtures` in the override resolves to `repo/fixtures`, not `repo/deploy/fixtures`.
 
-`--project-directory` có thể điều chỉnh base directory, nên đó cũng là một đầu vào cần ghi nhận trong pipeline. Với `-f -` đọc stdin và các trường hợp đặc biệt, phải đối chiếu tài liệu phiên bản Compose đang dùng.
+`--project-directory` can override the base directory, making it another input to record in pipelines. For `-f -` reading stdin and edge cases, check documentation for your Compose version.
 
-### 5.3. Quy tắc merge của `volumes` cũng có thể gây bất ngờ
+### 5.3. `volumes` merge rules can also surprise you
 
-Với nhiều file, một override có thể thay hoặc gộp mount theo **target path** trong các quy tắc unique-resource của Compose. Đừng tin rằng cứ thêm:
+With multiple files, an override can replace or merge mounts by **target path** under Compose's unique-resource rules. Do not assume adding:
 
 ```yaml
 volumes:
   - ./other:/fixtures:ro
 ```
 
-thì nó sẽ tạo thêm một mount độc lập: cùng target `/fixtures` cần được xem trong **kết quả merge**. Rà soát toàn bộ `services.*.volumes` sau `config`, đặc biệt khi đổi giữa dev/staging/prod.
+creates an independent mount: overlapping target `/fixtures` must be inspected in **the merged output**. Audit all `services.*.volumes` after `config`, especially when switching between dev/staging/prod.
 
-### 5.4. Relative host path và non-local deployments
+### 5.4. Relative host paths and non-local deployments
 
-Compose Specification lưu ý **relative host paths chỉ được hỗ trợ cho triển khai tới local container runtime**; implementation phải từ chối relative host paths với non-local deployments theo đặc tả. Vì vậy không nên thiết kế remote Compose deployment dựa trên giả định `./fixtures` ở laptop sẽ tự chuyển thành source ở remote host.
+The Compose Specification notes that **relative host paths are supported only for deploying to a local container runtime**; implementations should reject relative host paths on non-local deployments per the spec. Therefore never design remote Compose deployments assuming `./fixtures` on a laptop turns into a source on a remote host.
 
-Kể cả khi một phiên bản CLI/daemon cho phép một kiểu đường dẫn nào đó, hãy kiểm chứng **filesystem thực của daemon** và tính tái tạo của dữ liệu thay vì dựa vào hành vi tình cờ.
+Even if a CLI/daemon version permits some path form, verify **the daemon's actual filesystem** and data reproducibility rather than relying on incidental behavior.
 
-## 6. Docker context quyết định daemon nào đang nhận lệnh
+## 6. Docker Context Decides Which Daemon Receives Commands
 
-### 6.1. Xem context trước khi chẩn đoán
+### 6.1. Inspect context before diagnosing
 
 ```bash
 docker context show
@@ -320,31 +320,31 @@ docker context ls
 docker info --format 'Name={{.Name}} OSType={{.OSType}}'
 ```
 
-Các lệnh này giúp biết CLI đang kết nối với daemon nào. Một người có thể:
+These commands tell you which daemon the CLI talks to. Someone might:
 
-- Chạy Compose trên laptop nhưng context trỏ tới Docker Engine qua SSH.
-- Chạy Docker CLI trong CI container nhưng daemon nằm trong một service Docker-in-Docker.
-- Chạy Docker Desktop với backend Linux VM và file-sharing.
-- Chạy Docker CLI trong WSL distro, dùng Docker Desktop integration.
+- Run Compose on a laptop whose context points to a Docker Engine over SSH.
+- Run Docker CLI inside a CI container while the daemon runs in a Docker-in-Docker service.
+- Run Docker Desktop with a Linux VM backend and file sharing.
+- Run Docker CLI inside a WSL distro using Docker Desktop integration.
 
-**Không chuyển Docker context hoặc chạy `up`/`down` trên context production chỉ để kiểm tra bind mount.** Với môi trường quan trọng, dùng đúng context đã được phê duyệt và ưu tiên bước read-only trước.
+**Never switch Docker contexts or run `up`/`down` on a production context just to test a bind mount.** For critical environments, use the right approved context and prefer read-only checks first.
 
-### 6.2. Vì sao `docker context ls` chưa đủ?
+### 6.2. Why is `docker context ls` insufficient?
 
-Context cho biết **endpoint daemon**, không chứng minh:
+Context indicates the **daemon endpoint**; it does not prove:
 
-- Source host path tồn tại.
-- Path hiện có nội dung giống workspace của client.
-- UID/GID và Linux security policy cho phép đọc.
-- Docker Desktop đã chia sẻ directory đó vào VM.
-- File events/hot reload đi qua cơ chế file-sharing.
-- Source có đang là symlink trỏ tới dữ liệu ngoài project hay không.
+- That the host source path exists.
+- That the path currently holds the same contents as the client workspace.
+- That UID/GID and Linux security policies permit reading.
+- That Docker Desktop shared that directory into the VM.
+- That file events/hot reload traverse the file-sharing layer.
+- Whether the source is a symlink pointing outside the project.
 
-Phải ghép context với `docker compose config`, `docker inspect .Mounts` và phép thử đọc file đã được kiểm soát.
+Combine context checks with `docker compose config`, `docker inspect .Mounts`, and controlled file-read tests.
 
-### 6.3. Ví dụ remote daemon qua SSH
+### 6.3. Remote daemon over SSH example
 
-Giả sử Docker context có tên `build-remote` trỏ tới server Linux B. Compose dùng absolute bind:
+Suppose a Docker context named `build-remote` points to Linux server B. Compose uses an absolute bind:
 
 ```yaml
 services:
@@ -359,43 +359,43 @@ services:
           create_host_path: false
 ```
 
-`/srv/ci-fixtures` phải tồn tại và có dữ liệu đúng **trên filesystem mà daemon B truy cập được**. Nó không phải đường dẫn `/srv/ci-fixtures` chỉ có trên laptop A. Nếu cần đồng bộ dữ liệu, hãy dùng một bước chuẩn bị/upload/checkout **được quản lý trên host B**, image đóng gói fixture hoặc storage có ownership rõ.
+`/srv/ci-fixtures` must exist with the right data **on a filesystem accessible by daemon B**. It is not a `/srv/ci-fixtures` path that exists only on laptop A. If data must be synced, use a **managed preparation/upload/checkout step on host B**, package fixtures into an image, or use storage with clear ownership.
 
-Không thay bằng `/home/alice/repo` của laptop rồi kỳ vọng Docker SSH tự copy tất cả file. Docker API tạo mount không phải API truyền workspace.
+Do not swap in your laptop's `/home/alice/repo` expecting Docker SSH to copy all files automatically. The Docker mount API is not a workspace-transfer API.
 
-## 7. Docker Desktop, Windows và WSL2: đường dẫn giống nhau về chữ chưa chắc giống nhau về nguồn
+## 7. Docker Desktop, Windows, and WSL2: Identical-Looking Paths May Differ in Source
 
-### 7.1. Docker Desktop chia sẻ filesystem qua VM
+### 7.1. Docker Desktop shares filesystems via a VM
 
-Docker Desktop thường có daemon Linux chạy trong VM/backend. Khi bind một thư mục trên Windows/macOS/WSL, Docker Desktop có thể ánh xạ đường dẫn host thông qua cơ chế file sharing vào môi trường Linux.
+Docker Desktop typically runs its Linux daemon inside a VM/backend. When binding a folder on Windows/macOS/WSL, Docker Desktop maps host paths through its file-sharing layer into the Linux environment.
 
-Điều này giải thích vì sao `./src:/app/src` thường hoạt động trên laptop dù daemon không chạy trực tiếp trên filesystem Windows/macOS. Nhưng cần nhớ:
+This explains why `./src:/app/src` usually works on a laptop even though the daemon does not run directly on the Windows/macOS host filesystem. Keep in mind:
 
-- Một directory chưa được cấp quyền chia sẻ có thể bị từ chối.
-- Truy cập file qua shared mount có thể chậm hơn Linux filesystem local, nhất là project có rất nhiều file nhỏ.
-- File watcher/inotify hoặc case sensitivity có thể khác.
-- Permission, symlink, executable bit và ownership có thể được biểu diễn khác nhau qua backend.
-- Nếu chuyển cùng Compose file sang **daemon Linux từ xa không có Desktop file sharing**, hành vi có thể khác hoàn toàn.
+- An unshared directory may be denied.
+- File access over shared mounts can be slower than native Linux filesystems, especially with thousands of small files.
+- File watchers/`inotify` or case sensitivity may differ.
+- Permissions, symlinks, executable bits, and ownership may map differently across the backend.
+- Moving that same Compose file to a **remote Linux daemon without Desktop file sharing** can behave completely differently.
 
-Đừng xem Docker Desktop file sharing là cơ chế di động tự động cho remote production.
+Never treat Docker Desktop file sharing as automatic portability for remote production.
 
-### 7.2. Windows paths và Linux container paths
+### 7.2. Windows paths and Linux container paths
 
-Ví dụ Windows host có source:
+Example Windows host source:
 
 ```text
 C:\Users\alice\repo\fixtures
 ```
 
-Trong Linux container, target vẫn là một Linux path:
+Inside a Linux container, the target remains a Linux path:
 
 ```text
 /fixtures
 ```
 
-Khi truyền path Windows qua Compose, cần chú ý cú pháp dấu hai chấm, backslash, quote và cách Docker Desktop/Compose nhận path. Long syntax thường rõ ràng hơn short syntax cho những đường dẫn host phức tạp.
+When passing Windows paths in Compose, pay attention to colons, backslashes, quoting, and how Docker Desktop/Compose parses paths. Long syntax is usually clearer than short syntax for complex host paths.
 
-Ví dụ **chỉ để minh họa cấu trúc**:
+**Structure-only** illustrative example:
 
 ```yaml
 services:
@@ -408,90 +408,90 @@ services:
         read_only: true
 ```
 
-Không copy nguyên example path vào máy khác: tên user, drive, backend và quyền chia sẻ đều khác. Khi làm việc trực tiếp trong WSL, ưu tiên dùng đường dẫn POSIX thuộc filesystem distro nếu đó là workspace thực và integration được cấu hình đúng.
+Never copy example paths verbatim to another machine: usernames, drives, backends, and sharing permissions differ. When working directly inside WSL, prefer POSIX paths inside the distro filesystem if that is your real workspace and integration is properly configured.
 
-### 7.3. WSL distro path và đường dẫn `/mnt/c`
+### 7.3. WSL distro paths vs. `/mnt/c` paths
 
-Trên WSL2, project có thể ở:
+On WSL2, a project might live at:
 
 ```text
 /home/alice/project
 ```
 
-hoặc trên ổ Windows:
+or on the Windows drive:
 
 ```text
 /mnt/c/Users/alice/project
 ```
 
-Cùng một repository nhưng vị trí lưu thật khác; performance, permission và file events có thể khác. Với workflow build/test Linux container cần rất nhiều I/O file nhỏ, đặt source trong filesystem distro WSL thường hiệu quả hơn việc truy cập NTFS qua `/mnt/c`, tùy workload và phiên bản Docker Desktop.
+Same repository, different actual storage locations; performance, permissions, and file events can differ. For Linux container build/test workflows with heavy small-file I/O, keeping source inside the WSL distro filesystem is often faster than crossing into NTFS via `/mnt/c`, depending on workload and Docker Desktop version.
 
-Không chỉ nhìn file `compose.yaml`; kiểm tra workspace thực, context và mount source sau chuẩn hóa.
+Do not inspect only `compose.yaml`; check the actual workspace, context, and post-normalization mount source.
 
-### 7.4. Case sensitivity và line endings
+### 7.4. Case sensitivity and line endings
 
-Một file `Settings.json` trên filesystem không phân biệt hoa/thường có thể “có vẻ chạy” khi code tìm `settings.json`, nhưng fail trên Linux filesystem phân biệt hoa/thường. Tương tự script có CRLF/permission executable bit có thể hoạt động khác.
+A file `Settings.json` on a case-insensitive filesystem may "appear to work" when code looks up `settings.json`, yet fail on a case-sensitive Linux filesystem. Similarly, scripts with CRLF or missing executable bits behave differently.
 
-Đây là **khác biệt filesystem**, không phải bằng chứng Docker Compose tự sửa tên file. Nên chuẩn hóa naming/case, newline và test trên runtime gần giống production.
+These are **filesystem differences**, not Docker Compose automatically fixing filenames. Standardize naming/casing and line endings, and test on a runtime closely matching production.
 
-## 8. CI/CD: checkout trên runner chưa có nghĩa daemon nhìn thấy checkout
+## 8. CI/CD: A Runner Checkout Does Not Mean the Daemon Sees the Checkout
 
-### 8.1. CI dùng Docker Engine local
+### 8.1. CI using a local Docker Engine
 
-Một CI runner Linux có Docker Engine chạy ngay trên máy runner thường có checkout tại đường dẫn như:
+A Linux CI runner with Docker Engine running directly on the runner host typically checks out code at a path like:
 
 ```text
 /home/runner/work/repo/repo
 ```
 
-Khi Compose xử lý `./tests/fixtures` từ repository checkout, source có thể hiện diện trên **cùng filesystem của daemon** và bind mount hoạt động.
+When Compose resolves `./tests/fixtures` from the checkout, the source sits on **the same filesystem as the daemon** and bind mounts work.
 
-Tuy nhiên, không nên hard-code `/home/runner/work/repo/repo` vào YAML cho mọi CI provider. Dùng relative path với **base Compose file rõ ràng**, kiểm tra nguồn và tránh lưu dữ liệu khách hàng/secret trong fixture.
+Still, avoid hardcoding `/home/runner/work/repo/repo` in YAML across CI providers. Use relative paths with **an explicit base Compose file**, verify sources, and keep customer data/secrets out of fixtures.
 
-### 8.2. CI dùng Docker-in-Docker
+### 8.2. CI using Docker-in-Docker
 
 ```text
 CI job container
   /builds/repo/fixtures
        |
-       | Docker API tới docker:dind service
+       | Docker API to docker:dind service
        v
 DinD daemon container
-  filesystem riêng, có thể KHÔNG có /builds/repo/fixtures
+  separate filesystem, may NOT contain /builds/repo/fixtures
        |
        v
-App/test container được DinD tạo
-  /fixtures -> source của DinD daemon
+App/test container created by DinD
+  /fixtures -> DinD daemon's source
 ```
 
-Khi Docker daemon chạy trong một container/VM khác, workspace CI job **không tự chia sẻ** vào daemon. Nếu bạn mount một path chỉ tồn tại trong job container, daemon không thể đọc nó hoặc có thể tạo path rỗng trong filesystem của chính nó (tùy syntax/config).
+When the Docker daemon runs inside another container/VM, the CI job workspace **is not automatically shared** with the daemon. Mounting a path that exists only inside the job container causes the daemon to fail to read it or create an empty path in its own filesystem (depending on syntax/config).
 
-Giải pháp cần thiết kế rõ:
+Solutions require explicit design:
 
-- Cấu hình **shared workspace mount** tới daemon/runner nếu kiến trúc và chính sách bảo mật cho phép.
-- Đưa fixture tĩnh đã review vào **test image** ở build time.
-- Copy/seed dữ liệu vào **named volume** qua một init job trên đúng daemon, có kiểm soát quyền và dữ liệu.
-- Sử dụng storage/backend được cấp cho cả hai phía, với đường dẫn và ownership rõ ràng.
-- Cân nhắc runner dùng Docker Engine local/ephemeral VM nếu đơn giản và an toàn hơn.
+- Configure a **shared workspace mount** between runner and daemon if architecture and security policy allow.
+- Bake reviewed static fixtures into a **test image** at build time.
+- Copy/seed data into a **named volume** via an init job on that daemon, controlling permissions and data.
+- Use a shared storage/backend provisioned to both sides with clear paths and ownership.
+- Consider runners using local Docker Engine / ephemeral VMs if simpler and safer.
 
-**Không** đặt `privileged: true` hoặc mount Docker socket production chỉ để né lỗi file path mà chưa đánh giá blast radius.
+**Never** set `privileged: true` or mount the production Docker socket just to bypass file-path errors without evaluating the blast radius.
 
-### 8.3. CI dùng remote Docker context
+### 8.3. CI using a remote Docker context
 
-Lệnh Compose có thể chạy ở client runner, nhưng daemon ở host khác. Khi đó:
+Compose may run on a client runner while the daemon runs on another host. In that case:
 
-- Relative bind path có thể bị Compose từ chối vì non-local deployment.
-- Absolute path là đường dẫn được daemon/runtime đọc, không phải “absolute trên laptop” theo ý định của người viết.
-- Checkout của runner không tự được tải lên remote host.
-- Tên project riêng không giải quyết thiếu file hoặc permission.
+- Relative bind paths may be rejected by Compose as non-local deployments.
+- Absolute paths are evaluated on the daemon/runtime host, not "absolute on the laptop" as the author intended.
+- Runner checkouts are not automatically uploaded to the remote host.
+- Separate project names do not solve missing files or permissions.
 
-**Khuyến nghị:** Với remote deployment, cố gắng thiết kế Compose services chỉ dùng **image digest đã kiểm chứng**, named volumes/configs/secrets cấp theo chính sách, và bỏ bind source code/fixtures cục bộ khỏi production model.
+**Recommendation:** For remote deployments, design Compose services around **verified image digests**, policy-provisioned named volumes/configs/secrets, and keep local source/fixture bind mounts out of production models.
 
-## 9. Rủi ro khi source path không tồn tại hoặc sai loại
+## 9. Risks When Source Paths Are Missing or Wrong Type
 
-### 9.1. Tự tạo một thư mục rỗng làm che lỗi
+### 9.1. Auto-creating an empty directory masks bugs
 
-Giả sử app mong `/app/settings.yaml` là file nhưng người viết cấu hình:
+Suppose an app expects `/app/settings.yaml` to be a file, yet the config reads:
 
 ```yaml
 services:
@@ -501,9 +501,9 @@ services:
       - ./conf/settings.yaml:/app/settings.yaml:ro
 ```
 
-Nếu `./conf/settings.yaml` không có, short syntax có thể tự tạo **directory** ở source. App có thể báo `Is a directory` hoặc Docker không mount đúng loại path. Kết quả là một lỗi cấu hình host trông giống lỗi app/image.
+If `./conf/settings.yaml` does not exist, short syntax can auto-create a **directory** at the source. The app then fails with `Is a directory` or Docker fails to mount incompatible types. A host configuration bug looks like an app/image bug.
 
-Đổi sang:
+Switch to:
 
 ```yaml
 services:
@@ -518,32 +518,32 @@ services:
           create_host_path: false
 ```
 
-Như vậy đường source thiếu sẽ là **lỗi được phát hiện**, thay vì âm thầm tạo folder.
+Now a missing source path becomes **a caught error**, instead of silently creating a folder.
 
-### 9.2. Có path nhưng sai dữ liệu
+### 9.2. Path exists, yet contains the wrong data
 
-`./config` có thể tồn tại trên dev, staging và CI, nhưng:
+`./config` may exist on dev, staging, and CI, yet:
 
-| Máy/daemon | Nội dung `./config` | Hiệu ứng |
+| Machine/daemon | Contents of `./config` | Effect |
 |---|---|---|
-| Laptop dev | File với endpoint dev | App vào DB dev |
-| CI runner | Fixture rỗng hoặc test config | App fail/mode khác |
-| Staging | File stale từ deploy trước | App có thể dùng credential/config cũ |
-| Remote prod | Directory khác tên giống | Nguy cơ đọc sai service/secret |
+| Dev laptop | Files with dev endpoints | App hits dev DB |
+| CI runner | Empty or test fixtures | App fails / runs different mode |
+| Staging | Stale files from prior deploy | App may use outdated credentials/config |
+| Remote prod | Different folder with same name | Risk of reading wrong service/secret |
 
-**Việc tồn tại cùng path không chứng minh cùng nội dung.** Với config quan trọng, xác minh checksum/phiên bản/provenance, schema và phân quyền; ưu tiên đóng gói vào image hoặc cấp config/secret được quản lý thay vì file host tùy ý.
+**Path existence does not prove matching content.** For critical configs, verify checksums/versions/provenance, schemas, and permissions; prefer packaging into images or managed configs/secrets rather than arbitrary host files.
 
-### 9.3. Symlink có thể đổi phạm vi dữ liệu được mount
+### 9.3. Symlinks can alter the mounted data scope
 
-Một path trông nằm trong repository có thể là symlink ra ngoài workspace. Cách daemon/runtime xử lý symlink ở source phụ thuộc cơ chế mount, namespace và nền tảng. Người review phải kiểm tra **đường dẫn thực/canonical path và ownership**, tránh cho phép trỏ tới `/etc`, home directory hoặc secret ngoài dự kiến.
+A path appearing inside a repository may be a symlink pointing outside the workspace. How the daemon/runtime handles source symlinks depends on mount mechanisms, namespaces, and platforms. Reviewers must inspect **canonical/real paths and ownership** to prevent pointing at `/etc`, home directories, or unintended secrets.
 
-Không dùng symlink như cách vượt security policy khi host path không được chia sẻ; cần đường dẫn hợp lệ đã được quản trị.
+Never use symlinks to bypass security policies when a host path is unshared; use properly governed valid paths.
 
-## 10. Quyền UID/GID, rootless, SELinux và mount flags
+## 10. UID/GID Permissions, Rootless, SELinux, and Mount Flags
 
-### 10.1. Host file permissions vẫn áp dụng
+### 10.1. Host file permissions still apply
 
-Trên Linux Docker Engine local, process trong container sử dụng UID/GID theo model kernel/user namespace. Ví dụ:
+On local Linux Docker Engine, container processes run with UID/GID per kernel/user-namespace models. Example:
 
 ```yaml
 services:
@@ -559,26 +559,26 @@ services:
           create_host_path: false
 ```
 
-Nếu thư mục host chỉ cho UID 1000 đọc/execute mà user 65534 không có quyền, app có thể gặp `Permission denied` dù source path tồn tại. Không “sửa” bằng `chmod -R 777` trên toàn repository hoặc chạy app root khi chưa đánh giá.
+If the host directory grants read/execute only to UID 1000 while user 65534 lacks access, the app hits `Permission denied` even though the source path exists. Never "fix" this with `chmod -R 777` across the repository or switching the app to root without evaluation.
 
-Các hướng xử lý có kiểm soát: đặt ACL/permission đúng cho fixture, mount read-only, image/app chạy UID tương thích, dùng init copy với quyền được quản lý hoặc chuyển data sang image/config mechanism. Với Docker Desktop/rootless/userns-remap, mapping UID/GID có thể khác — phải kiểm chứng từ runtime.
+Controlled fixes: set proper ACL/permissions on fixtures, mount read-only, align image/app UID, use an init copy with managed permissions, or move data into images/config mechanisms. With Docker Desktop/rootless/`userns-remap`, UID/GID mappings can differ — verify at runtime.
 
-### 10.2. `ro` không bảo vệ host khỏi mọi rủi ro
+### 10.2. `ro` does not protect the host from every risk
 
-`read_only: true` chặn ghi qua mount, nhưng:
+`read_only: true` blocks writes through the mount, yet:
 
-- App vẫn có thể **đọc/trích xuất** dữ liệu trong source mà nó có quyền đọc.
-- Một container có network egress có thể làm lộ nội dung đọc được.
-- Mount target có thể che file của image và làm app dùng config sai.
-- Mount khác vẫn có thể writable; rootfs có thể không read-only.
-- Người có quyền Docker daemon thường có mức quyền rất cao trên host; mount read-only trong một service không thay thế bảo mật daemon.
+- The app can still **read/exfiltrate** data inside the source that it has permission to read.
+- A container with network egress can leak readable contents.
+- The mount target can shadow image files and make the app read the wrong config.
+- Other mounts may remain writable; rootfs may not be read-only.
+- Anyone with Docker daemon access typically holds very high host privileges; a read-only mount on one service does not replace daemon security.
 
-Vì vậy không bind mount `$HOME`, thư mục SSH, cloud credentials hoặc Docker socket vào app thông thường, kể cả để `:ro`, nếu không có lý do và biện pháp được phê duyệt.
+Therefore never bind mount `$HOME`, SSH directories, cloud credentials, or the Docker socket into ordinary apps, even `:ro`, without explicit justification and approved controls.
 
-### 10.3. Docker socket là trường hợp nguy hiểm đặc biệt
+### 10.3. Docker socket is an especially dangerous case
 
 ```yaml
-# CHỈ MINH HỌA MẪU RỦI RO; KHÔNG KHỞI CHẠY.
+# ILLUSTRATIVE RISK EXAMPLE ONLY; DO NOT START.
 services:
   debug:
     image: alpine:3.20
@@ -586,32 +586,32 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
 ```
 
-Gắn Docker socket làm container có thể giao tiếp với Docker API nếu quyền socket cho phép. `:ro` chỉ giới hạn ghi ở mount filesystem; nó **không bảo đảm các API gọi qua Unix socket đều read-only**. Quyền điều khiển daemon có thể mở rộng quyền tới host. Hãy dùng giải pháp quản trị builder/agent được kiểm soát thay vì mount socket tùy tiện.
+Mounting the Docker socket lets the container talk to the Docker API if socket permissions allow. `:ro` restricts only filesystem writes on the mount; it **does not make API calls over the Unix socket read-only**. Control over the daemon can escalate to host control. Use controlled managed builder/agent solutions instead of casually mounting the socket.
 
-### 10.4. SELinux `z`/`Z` không phải lựa chọn mặc định chung
+### 10.4. SELinux `z`/`Z` is not a universal default
 
-Trên Linux host bật SELinux, container có thể bị chặn đọc/ghi bind path dù Unix permissions có vẻ đúng. Docker hỗ trợ tùy chọn relabel cho bind mount trong những môi trường phù hợp, ví dụ `z`/`Z`, hoặc cấu hình SELinux có quản trị.
+On SELinux-enabled Linux hosts, containers can be blocked from reading/writing bind paths even when Unix permissions look right. Docker supports relabeling options for bind mounts in suitable environments, such as `z`/`Z`, or managed SELinux policies.
 
-**Cảnh báo:** Relabel có thể thay security label của file host và gây tác động tới service khác; không áp dụng lên `/home`, `/usr`, `/etc` hoặc thư mục hệ thống theo cách thử mò. Cú pháp/hiệu lực phụ thuộc nền tảng, Compose/Engine và chế độ mount; cần hướng dẫn của đội vận hành host trước khi sử dụng.
+**Warning:** Relabeling changes security labels on host files and can break other services; never blindly test it on `/home`, `/usr`, `/etc`, or system directories. Syntax/behavior depends on platform, Compose/Engine, and mount mode; follow your host operations team's guidance first.
 
-### 10.5. Mount propagation và nested mounts
+### 10.5. Mount propagation and nested mounts
 
-Trên Linux, một directory source có thể chứa các filesystem mount con. Docker có tùy chọn bind propagation như `rprivate`/`rshared`, nhưng hỗ trợ khác nhau tùy host, mount, Docker Desktop và kernel. **Không tự giả định** container sẽ thấy mọi nested mount được thêm sau khi container start.
+On Linux, a source directory can contain sub-mounts. Docker offers bind propagation options such as `rprivate`/`rshared`, yet support varies by host, mount, Docker Desktop, and kernel. **Never assume** containers automatically see nested mounts added after container startup.
 
-Với use case bình thường (source/config/fixtures), không cần thay propagation. Nếu cần nested mounts, phải thiết kế/thẩm định riêng và không mở đặc quyền chỉ để làm một test đơn giản chạy được.
+For ordinary use cases (source/configs/fixtures), changing propagation is unnecessary. If nested mounts are needed, design and audit them specifically rather than granting broad privileges just to make a simple test pass.
 
-## 11. Bài lab: đọc một fixture bind từ máy local Docker daemon
+## 11. Lab: Reading a Bind-Mounted Fixture From the Local Docker Daemon Host
 
-Lab này có **hai service dùng cùng image**:
+This lab uses **two services sharing the same image**:
 
-- `viewer`: static HTTP server đọc file từ bind mount `./fixtures`, chỉ publish HTTP qua `127.0.0.1:18088` của **host đang chạy daemon**.
-- `verify`: one-shot test qua profile `test`, đọc file `/fixtures/marker.txt` và trả exit code 0 khi đúng định dạng.
+- `viewer`: static HTTP server reading a file from `./fixtures` bind mount, publishing HTTP only on `127.0.0.1:18088` of **the host running the daemon**.
+- `verify`: one-shot test under the `test` profile reading `/fixtures/marker.txt` and exiting 0 when properly formatted.
 
-Cả hai dùng **long syntax** với `create_host_path: false` và mount read-only. Không dùng database, named volume, Docker socket, secrets, privileged mode hay global cleanup.
+Both use **long syntax** with `create_host_path: false` and read-only mounts. No databases, named volumes, Docker socket, secrets, privileged mode, or global cleanup are used.
 
-**Điều kiện an toàn:** Thực hành với Docker Engine local hoặc Docker Desktop được phép và trong thư mục `compose-bind-host-lab` mới, không trỏ tới remote production daemon. Nếu port `18088` đang được sử dụng, dùng `HOST_PORT` khác và kiểm tra model trước khi start. Dữ liệu lab chỉ là chuỗi `origin=...`.
+**Safety conditions:** Practice on an authorized local Docker Engine or Docker Desktop in a new `compose-bind-host-lab` folder, never targeting a remote production daemon. If port `18088` is busy, choose another `HOST_PORT` and check the model before starting. Lab data is solely the string `origin=...`.
 
-### 11.1. Cấu trúc thư mục
+### 11.1. Directory structure
 
 ```text
 compose-bind-host-lab/
@@ -620,7 +620,7 @@ compose-bind-host-lab/
     marker.txt
 ```
 
-Trên Bash:
+In Bash:
 
 ```bash
 mkdir -p compose-bind-host-lab/fixtures
@@ -628,7 +628,7 @@ cd compose-bind-host-lab
 printf 'origin=host-a\n' > fixtures/marker.txt
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force compose-bind-host-lab/fixtures
@@ -636,9 +636,9 @@ Set-Location compose-bind-host-lab
 Set-Content -Path fixtures/marker.txt -Value "origin=host-a" -Encoding ascii
 ```
 
-`Set-Content` ở đây ghi dữ liệu ASCII thử nghiệm để tránh khác biệt BOM. Trên Linux, directory/file được tạo bằng quyền mặc định của user/umask; đảm bảo user non-root trong container có thể **đọc** file. Không thay đổi permission của dữ liệu thật.
+`Set-Content` writes ASCII test data to avoid BOM differences. On Linux, directories/files inherit default user/umask permissions; ensure the non-root container user can **read** the file. Never alter permissions of real data.
 
-### 11.2. File `compose.yaml` đầy đủ
+### 11.2. Complete `compose.yaml` file
 
 ```yaml
 services:
@@ -708,25 +708,25 @@ services:
     restart: "no"
 ```
 
-**Giải thích:**
+**Explanation:**
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 |---|---|
-| `source: ./fixtures` | Phụ thuộc một directory hiện hữu ở base Compose path, được daemon/runtime truy cập |
-| `target: /fixtures` | Path dùng trong Linux container |
-| `create_host_path: false` | Không âm thầm tạo một source directory rỗng |
-| `read_only: true` trong mount | Chỉ cho đọc directory qua mount |
-| `read_only: true` trong service | Hạn chế ghi root filesystem container |
-| `user: "65534:65534"` | Tiến trình non-root; host phải cấp quyền đọc thích hợp |
-| `profiles: [test]` | `verify` chỉ được chọn chủ đích trong lab |
-| `ports: 127.0.0.1...` | Chỉ publish viewer tới loopback của Docker host |
-| `restart: "no"` | Không che lỗi bằng restart loop |
+| `source: ./fixtures` | Depends on an existing directory at base Compose path, accessed by daemon/runtime |
+| `target: /fixtures` | Path used inside Linux container |
+| `create_host_path: false` | Refuses to silently create an empty source directory |
+| `read_only: true` on mount | Permits reading directory only via mount |
+| `read_only: true` on service | Restricts writes to container root filesystem |
+| `user: "65534:65534"` | Non-root process; host must grant appropriate read access |
+| `profiles: [test]` | `verify` runs only when intentionally selected in the lab |
+| `ports: 127.0.0.1...` | Publishes `viewer` solely to Docker host loopback |
+| `restart: "no"` | Does not mask failures in a restart loop |
 
-Image được pull từ registry nếu chưa có. Nó **không chứa `marker.txt`**: dữ liệu này thuộc `fixtures` trên filesystem host, được nhìn thấy qua bind mount.
+The image is pulled from the registry if absent. It **does not contain `marker.txt`**: that data lives in `fixtures` on the host filesystem, visible via the bind mount.
 
-### 11.3. Kiểm tra đường dẫn và dữ liệu trước khi start
+### 11.3. Verify paths and data before starting
 
-Trên Bash, trong thư mục lab:
+In Bash, inside the lab directory:
 
 ```bash
 pwd
@@ -737,7 +737,7 @@ docker context show
 docker compose -p bindproof-a -f compose.yaml config --quiet
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 Get-Location
@@ -748,21 +748,21 @@ docker context show
 docker compose -p bindproof-a -f compose.yaml config --quiet
 ```
 
-Đừng chỉ kiểm tra `config --quiet`; hãy xác nhận file đúng loại và chứa nội dung giả đã chuẩn bị. Nếu Docker context là remote daemon không thuộc lab, **dừng trước bước `up`**.
+Do not check only `config --quiet`; confirm the file is the right type and holds the prepared mock contents. If the Docker context points to an unapproved remote daemon, **stop before `up`**.
 
-### 11.4. Xem bind source Compose đã resolve
+### 11.4. Inspect the resolved bind source from Compose
 
-Chỉ trong lab **không có secrets**, có thể in model:
+Only in a lab **without secrets**, print the model:
 
 ```bash
 docker compose -p bindproof-a -f compose.yaml config
 ```
 
-Quan sát mục `services.viewer.volumes`. Compose có thể hiển thị `source` thành **absolute path trên hệ local** dựa trên base Compose directory. Đó là path Compose dự định truyền cho runtime; **không phải bằng chứng** nó tồn tại ở một remote Docker daemon.
+Check `services.viewer.volumes`. Compose displays `source` expanded to **an absolute path on the local system** based on the base Compose directory. That is the path Compose intends to pass to the runtime; **it is not proof** it exists on a remote Docker daemon.
 
-Trong dự án thật, `docker compose config` có thể hiển thị password, connection URL hoặc host path nhạy cảm. Không upload output nguyên vẹn lên CI log/ticket công khai; ưu tiên xuất/soi **chỉ mounts** trong môi trường được cấp quyền.
+In real projects, `docker compose config` can display passwords, connection URLs, or sensitive host paths. Never upload raw output to public CI logs/tickets; prefer inspecting **only mounts** in an authorized environment.
 
-### 11.5. Chạy viewer từ image đã có
+### 11.5. Run `viewer` from the existing image
 
 ```bash
 docker compose -p bindproof-a -f compose.yaml up -d viewer
@@ -770,29 +770,29 @@ docker compose -p bindproof-a -f compose.yaml ps -a
 docker compose -p bindproof-a -f compose.yaml logs --no-color --tail=30 viewer
 ```
 
-Kỳ vọng viewer chạy trên port host 18088 và trả file demo qua HTTP. Từ **chính host có cổng được publish**:
+Expect `viewer` to listen on host port 18088 and serve the demo file over HTTP. From **the exact host publishing the port**:
 
 ```bash
 curl -fsS http://127.0.0.1:18088/marker.txt
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 origin=host-a
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 Invoke-WebRequest -Uri "http://127.0.0.1:18088/marker.txt"
 ```
 
-**Lưu ý remote context:** `127.0.0.1:18088` ở máy client **không** tự chuyển tới loopback của một Docker daemon xa. Lab chỉ giả định daemon local/Desktop đã thiết lập forwarding. Nếu dùng remote daemon, phải thiết kế cách truy cập endpoint đúng, có firewall/TLS/SSH tunnel phù hợp; không tự mở port public để “test cho nhanh”.
+**Remote context note:** `127.0.0.1:18088` on the client machine **does not** automatically forward to a remote Docker daemon's loopback. The lab assumes a local/Desktop daemon with forwarding configured. With a remote daemon, design proper endpoint access using firewalls/TLS/SSH tunnels; never open public ports just to "test quickly."
 
-### 11.6. Kiểm tra mount runtime qua `docker inspect`
+### 11.6. Inspect runtime mounts via `docker inspect`
 
-Lấy ID container `viewer`:
+Fetch the `viewer` container ID:
 
 ```bash
 viewer_id="$(docker compose -p bindproof-a -f compose.yaml ps -q viewer)"
@@ -800,18 +800,18 @@ test -n "$viewer_id"
 docker inspect --format '{{json .Mounts}}' "$viewer_id"
 ```
 
-Trong output, chú ý:
+In the output, note:
 
 ```text
 Type:        bind
-Source:      <đường dẫn nguồn trên host mà daemon dùng>
+Source:      <host source path used by the daemon>
 Destination: /fixtures
 RW:          false
 ```
 
-Đây là **mẫu ý nghĩa của các field**, không phải một JSON blob nguyên văn. Kết quả thực có thể chứa thêm `Propagation` và các trường khác. `RW=false` cho biết mount của container được cấu hình read-only; `Source` là đường dẫn thực được Docker báo nhận diện cho mount.
+This is a **summary of field meanings**, not a verbatim JSON blob. Actual output includes `Propagation` and additional fields. `RW=false` indicates the container mount is configured read-only; `Source` is the actual path Docker reports for the mount.
 
-Xem user và rootfs read-only mà không dump toàn bộ environment:
+Inspect user and read-only rootfs without dumping full environments:
 
 ```bash
 docker inspect --format \
@@ -819,103 +819,103 @@ docker inspect --format \
   "$viewer_id"
 ```
 
-Kỳ vọng `user=65534:65534` và `readonly_rootfs=true`. Nhưng các giá trị này không bảo đảm app có thể đọc mọi file nếu Unix permissions/SELinux ngăn truy cập.
+Expect `user=65534:65534` and `readonly_rootfs=true`. Still, those values do not guarantee the app can read every file if Unix permissions/SELinux block access.
 
-### 11.7. Thay file host, không build lại image
+### 11.7. Modify the host file without rebuilding the image
 
-Từ **chính thư mục lab** trên host:
+From **the lab directory** on the host:
 
 ```bash
 printf 'origin=host-a-updated\n' > fixtures/marker.txt
 curl -fsS http://127.0.0.1:18088/marker.txt
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 origin=host-a-updated
 ```
 
-Server HTTP trong lab đọc file cho mỗi request, nên quan sát được bản mới mà không build/recreate container. Một ứng dụng khác có cache, giữ file descriptor cũ hoặc cơ chế reload riêng **có thể không** thấy thay đổi tương tự; khi đó chẩn đoán app và file-sharing, không mặc định bind mount hỏng.
+The lab's HTTP server reads the file on each request, so the update appears immediately without rebuilding or recreating the container. Another app that caches data, keeps an open file descriptor, or uses its own reload mechanism **might not** see similar changes; in that case, diagnose the app and file sharing rather than assuming bind mounts are broken.
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 Set-Content -Path fixtures/marker.txt -Value "origin=host-a-updated" -Encoding ascii
 Invoke-WebRequest -Uri "http://127.0.0.1:18088/marker.txt"
 ```
 
-### 11.8. Chạy one-shot verify trong container riêng
+### 11.8. Run one-off `verify` in a separate container
 
 ```bash
 docker compose -p bindproof-a -f compose.yaml --profile test run --rm verify
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 FIXTURE_OK: origin=host-a-updated
 ```
 
-Phép thử `verify` đọc **cùng source path trên daemon** với viewer; điều này giúp phân biệt “HTTP routing lỗi” với “file thực sự không đọc được trong container”.
+The `verify` check reads **the same daemon source path** as `viewer`; this separates "HTTP routing broke" from "the file is actually unreadable inside containers."
 
-`run --rm` xóa one-off container sau khi hoàn thành, nhưng `viewer` vẫn đang chạy; muốn dọn cả project phải dùng `down` ở cuối lab.
+`run --rm` deletes the one-off container on completion while `viewer` keeps running; use `down` at the end of the lab to clean up the whole project.
 
-## 12. Thử trường hợp thiếu source: fail rõ thay vì tự tạo thư mục rỗng
+## 12. Testing Missing Source: Fail Explicitly Instead of Creating an Empty Folder
 
-Đây là bước **tùy chọn**, chỉ làm với thư mục `fixtures` **của lab** và sau khi đã dừng viewer. Không xóa hoặc đổi tên source path ở một stack đang phục vụ dữ liệu thật.
+This step is **optional**, done strictly with the **lab's** `fixtures` folder after stopping `viewer`. Never delete or rename source paths on a stack serving real data.
 
-### 12.1. Dừng project lab trước
+### 12.1. Stop the lab project first
 
 ```bash
 docker compose -p bindproof-a -f compose.yaml down
 ```
 
-### 12.2. Di chuyển tạm thư mục fixture của lab
+### 12.2. Temporarily move the lab's fixture directory
 
-Trên Bash:
+In Bash:
 
 ```bash
 mv fixtures fixtures.parked
 ```
 
-Trong Windows PowerShell dùng `Rename-Item -Path fixtures -NewName fixtures.parked`. Chỉ đổi tên thư mục test vừa tạo; không thao tác lên directory ngoài project.
+In Windows PowerShell use `Rename-Item -Path fixtures -NewName fixtures.parked`. Rename only the test folder just created; never touch directories outside the project.
 
-### 12.3. Thử chạy khi source thiếu
+### 12.3. Try running with the missing source
 
 ```bash
 docker compose -p bindproof-a -f compose.yaml --profile test run --rm verify
 ```
 
-**Dự kiến lệnh thất bại** vì `./fixtures` không tồn tại và `create_host_path: false`. Thông báo cụ thể phụ thuộc phiên bản Compose/Engine, nhưng nguồn không nên bị âm thầm tạo thành thư mục rỗng. Lệnh lỗi là **kết quả mong đợi của bài thử**, không phải lỗi của người học.
+**The command is expected to fail** because `./fixtures` does not exist and `create_host_path: false`. Exact error messages vary by Compose/Engine version, yet the source must not silently turn into an empty directory. This error is **the expected test outcome**, not a learner mistake.
 
-Kiểm tra host:
+Check the host:
 
 ```bash
 test ! -e fixtures
 test -d fixtures.parked
 ```
 
-Nếu Docker runtime bất ngờ tạo `fixtures`, dừng thử nghiệm, kiểm tra **model đã resolve/độ hỗ trợ của `create_host_path`** và ownership trước khi xử lý; không xóa thư mục nếu chưa chắc dữ liệu do lab tạo.
+If the Docker runtime unexpectedly created `fixtures`, stop the experiment, inspect **the resolved model / `create_host_path` support** and ownership before acting; do not delete a directory unless sure it was created by the lab.
 
-### 12.4. Khôi phục fixture
+### 12.4. Restore the fixture
 
-Trên Bash:
+In Bash:
 
 ```bash
 mv fixtures.parked fixtures
 docker compose -p bindproof-a -f compose.yaml --profile test run --rm verify
 ```
 
-Kỳ vọng lần cuối pass. Với PowerShell, dùng `Rename-Item -Path fixtures.parked -NewName fixtures`. Nếu file vẫn thiếu/quyền sai, hãy kiểm tra lại `fixtures/marker.txt` thay vì dùng short syntax để “tạo giúp”.
+Expect the final check to pass. In PowerShell, use `Rename-Item -Path fixtures.parked -NewName fixtures`. If the file is still missing or permissions fail, check `fixtures/marker.txt` rather than switching to short syntax to "create it for you."
 
-## 13. Thử hai đường dẫn project khác nhau trên cùng Docker Engine
+## 13. Testing Two Different Project Paths on the Same Docker Engine
 
-Một Compose file tương đối có thể **đi theo project directory** khi bạn di chuyển repository, nhưng dữ liệu được đọc vẫn phụ thuộc thư mục host mà file đó trỏ tới. Ta làm thử trên cùng local daemon, **không dùng remote host**.
+A relative Compose file can **travel with a project directory** when moving a repository, yet the data read still depends on the host directory it points to. Test this on the same local daemon, **never on a remote host**.
 
-### 13.1. Tạo bản sao project thứ hai có fixture khác
+### 13.1. Create a second project copy with a different fixture
 
-Từ `compose-bind-host-lab`, trên Bash:
+From `compose-bind-host-lab`, in Bash:
 
 ```bash
 mkdir -p ../compose-bind-host-lab-b/fixtures
@@ -923,11 +923,11 @@ cp compose.yaml ../compose-bind-host-lab-b/compose.yaml
 printf 'origin=host-b\n' > ../compose-bind-host-lab-b/fixtures/marker.txt
 ```
 
-Đây là thao tác **tạo thư mục test mới ở cạnh thư mục lab**, không copy database hay dữ liệu thật. Nếu dùng PowerShell, có thể tạo folder, copy riêng `compose.yaml` và tạo `fixtures/marker.txt` với `Set-Content -Encoding ascii`.
+This **creates a fresh test folder alongside the lab folder**, without copying databases or real data. In PowerShell, create the folder, copy `compose.yaml`, and write `fixtures/marker.txt` with `Set-Content -Encoding ascii`.
 
-### 13.2. Chạy từ thư mục mới với project/host port khác
+### 13.2. Run from the new folder with a different project/host port
 
-Trên Bash:
+In Bash:
 
 ```bash
 (
@@ -938,17 +938,17 @@ Trên Bash:
 )
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 origin=host-b
 ```
 
-Hai project dùng cùng `python:3.12-alpine` và cùng Compose model cơ sở, nhưng source bind mount là **hai thư mục host khác nhau**. Đây chính là bản chất của host-dependent configuration.
+Both projects use the same `python:3.12-alpine` and the same base Compose model, yet bind-mount sources are **two different host directories**. That is the essence of host-dependent configuration.
 
-Nếu muốn quan sát đồng thời A và B, khởi động lại A bằng cổng 18088, rồi so hai `Source` trong `docker inspect .Mounts`. Đừng chỉ so image ID: image giống nhau **không** bảo đảm nội dung host mount giống.
+To observe A and B concurrently, restart A on port 18088, then compare both `Source` values in `docker inspect .Mounts`. Do not compare only image IDs: identical images **do not** guarantee identical host mount contents.
 
-### 13.3. Dọn hai project và dữ liệu lab có kiểm soát
+### 13.3. Clean up both projects and lab data in a controlled manner
 
 ```bash
 docker compose -p bindproof-a -f compose.yaml down
@@ -958,50 +958,50 @@ docker compose -p bindproof-a -f compose.yaml down
 )
 ```
 
-`down` dừng/xóa container và network của đúng project, nhưng **không xóa** các thư mục `fixtures` trên host hoặc image `python:3.12-alpine`. Nếu muốn tự xóa thư mục lab sau này, phải xác định chính xác các directory mình đã tạo và chỉ xóa **dữ liệu giả** đã chủ động kiểm tra; không cần `docker system prune`.
+`down` stops/removes containers and networks for the exact project, yet **does not delete** host `fixtures` folders or the `python:3.12-alpine` image. If removing lab folders later, verify the exact directories you created and delete only verified **mock data**; `docker system prune` is unnecessary.
 
-## 14. Vì sao source path hợp lệ trên máy A vẫn sai trên máy B?
+## 14. Why a Source Path Valid on Machine A Still Fails on Machine B
 
-### 14.1. Một ma trận thay đổi môi trường
+### 14.1. Environment variation matrix
 
-| Tình huống | Source `./fixtures` trong ý định | Nguy cơ thực tế |
+| Scenario | Intended `./fixtures` source | Real risk |
 |---|---|---|
-| Linux local Engine | Workspace cùng filesystem daemon | Thường chạy, nhưng permission/SELinux vẫn quan trọng |
-| Docker Desktop macOS | Host path được share vào Linux VM | Thiếu quyền share, I/O/file events và path mapping |
-| Docker Desktop Windows | NTFS/WSL path qua backend | Case sensitivity, drive/path syntax, permission mapping |
-| WSL2 Docker integration | Workspace distro hoặc `/mnt/c` được share | Distro path/NTFS performance và file event khác |
-| Docker SSH remote | Client source ở laptop, daemon ở server | Relative paths có thể bị từ chối; absolute source phải nằm trên server |
-| Docker-in-Docker CI | Checkout ở job container, daemon ở service khác | Daemon không tự thấy checkout |
-| CI runner local Engine | Checkout của runner cùng host với daemon | Tương đối dễ nhưng path/checkouts thay theo job |
-| Production image-only | File nằm trong image, không bind host source | Không phụ thuộc workspace, nhưng image/config phải được quản lý |
+| Linux local Engine | Workspace shares daemon filesystem | Usually works, yet permissions/SELinux still matter |
+| Docker Desktop macOS | Host path shared into Linux VM | Missing share permissions, I/O/file-event latency, path mapping |
+| Docker Desktop Windows | NTFS/WSL path via backend | Case sensitivity, drive/path syntax, permission mapping |
+| WSL2 Docker integration | Distro workspace or `/mnt/c` shared | Distro path vs. NTFS performance and file events differ |
+| Docker SSH remote | Client source on laptop, daemon on server | Relative paths may be rejected; absolute source must exist on server |
+| Docker-in-Docker CI | Checkout in job container, daemon in sibling service | Daemon does not automatically see checkout |
+| CI runner local Engine | Runner checkout shares host with daemon | Relatively easy, yet checkout paths vary by job |
+| Production image-only | Files baked in image, no host source bind | Independent of workspace, yet image/config must be managed |
 
-### 14.2. Bảng phản chứng “cùng YAML”
+### 14.2. Counterexample table for "same YAML"
 
-Giả sử hai host cùng có:
+Suppose two hosts both have:
 
 ```yaml
 volumes:
   - ./fixtures:/fixtures:ro
 ```
 
-Điều gì chắc chắn giống nhau? **Chỉ là quy tắc ánh xạ ý định** (nếu cả hai Compose implementation chấp nhận cú pháp). Những thứ **không được chứng minh**: source bytes, host permission, SELinux labels, data update timing, path canonicalization và sự tồn tại của source.
+What is guaranteed identical? **Only the intended mapping syntax** (if both Compose implementations accept it). What is **not proven**: source bytes, host permissions, SELinux labels, data update timing, path canonicalization, and source existence.
 
-Do đó “Compose model có thể tái sử dụng” **khác** với “application state và filesystem dependency được tái tạo hoàn toàn”.
+Hence "reusable Compose model" **differs from** "fully reproducible application state and filesystem dependencies."
 
-## 15. Khi nào nên thay bind mount bằng lựa chọn khác?
+## 15. When Should Bind Mounts Be Replaced With Another Option?
 
-### 15.1. Dev source code: bind mount hoặc Compose Watch
+### 15.1. Dev source code: bind mount or Compose Watch
 
-**Bind mount** tốt khi:
+**Bind mounts** work well when:
 
-- Docker Engine local/Desktop có thể truy cập source.
-- Developer cần thay code và xem thay đổi ngay.
-- Không có dữ liệu nhạy cảm hoặc host path ngoài workspace.
-- File-sharing performance và permissions được chấp nhận.
+- Local/Desktop Docker Engine can access the source.
+- Developers edit code and want immediate feedback.
+- No sensitive data or host paths outside the workspace are exposed.
+- File-sharing performance and permissions are acceptable.
 
-**Compose Watch** có thể hữu ích khi không muốn mount cả workspace hoặc cần sync/rebuild theo quy tắc `develop.watch`. Tuy nhiên, watcher là **workflow development**, phải chạy đúng phiên bản Compose/CLI và không biến local workspace thành artifact production đáng tin.
+**Compose Watch** helps when you do not want to mount the whole workspace or need sync/rebuild rules under `develop.watch`. Still, watchers are a **development workflow**, require matching Compose/CLI versions, and do not turn a local workspace into a trusted production artifact.
 
-Ví dụ ý tưởng Watch:
+Conceptual Watch example:
 
 ```yaml
 services:
@@ -1016,11 +1016,11 @@ services:
           path: ./Dockerfile
 ```
 
-Đây là fragment **khái niệm**, cần Dockerfile/source và ứng dụng hỗ trợ reload, không chạy độc lập. Với remote daemon/desktop, cần xác minh phiên bản và khả năng đồng bộ; không tự suy rằng Watch luôn giải quyết mọi yêu cầu data volume.
+This is a **conceptual** fragment requiring a Dockerfile/source and reload-capable app, not standalone runnable. With remote daemons/Desktop, verify versions and sync support; never assume Watch solves every data-volume requirement.
 
-### 15.2. Fixtures bất biến cho integration tests: đưa vào test image
+### 15.2. Immutable fixtures for integration tests: bake into test image
 
-Thay vì mount fixture từ runner:
+Instead of mounting fixtures from a runner:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -1030,9 +1030,9 @@ COPY test_runner.py /tests/test_runner.py
 CMD ["python", "/tests/test_runner.py"]
 ```
 
-Ví dụ cấu trúc, không chạy vì `test_runner.py` chưa được cung cấp. Sau khi build/push **test image theo digest**, CI ở các host có thể pull đúng bytes của fixture/test code, không cần mount workspace từ client. Phải tránh đưa secrets/test data cá nhân vào image; image digest không thay thế kiểm soát bảo mật.
+Structural example, not runnable since `test_runner.py` is omitted. After building/pushing **the test image by digest**, CI across hosts can pull the exact bytes of fixtures/test code without mounting client workspaces. Avoid baking secrets/personal test data into images; an image digest does not replace security controls.
 
-### 15.3. PostgreSQL/broker và dữ liệu bền vững: named volume
+### 15.3. PostgreSQL/broker and persistent data: named volumes
 
 ```yaml
 services:
@@ -1045,17 +1045,17 @@ volumes:
   db_data: {}
 ```
 
-Đây là fragment **minh họa**; PostgreSQL lần đầu cần cấu hình bootstrap/credential hợp lệ. Named volume giúp Compose quản lý địa chỉ dữ liệu theo project/driver thay vì cần `/home/alice/data`. Tuy nhiên:
+**Illustrative** fragment; PostgreSQL initially needs valid bootstrap/credential configuration. Named volumes let Compose manage data locations by project/driver instead of requiring `/home/alice/data`. However:
 
-- Volume chứa **state cụ thể** của một daemon/volume driver.
-- Host khác không tự có volume/data tương đương.
-- `docker compose down` mặc định thường giữ named volume.
-- `docker compose down --volumes` có thể xóa dữ liệu, không dùng tùy tiện.
-- Backup/restore, permissions và retention vẫn cần quy trình riêng.
+- Volumes hold **state specific** to one daemon/volume driver.
+- Other hosts do not automatically hold equivalent volumes/data.
+- Regular `docker compose down` usually preserves named volumes.
+- `docker compose down --volumes` can delete data; never run indiscriminately.
+- Backups/restores, permissions, and retention still need separate procedures.
 
-### 15.4. Config và secret runtime
+### 15.4. Runtime configs and secrets
 
-Với file cấu hình không nhạy cảm:
+For non-sensitive config files:
 
 ```yaml
 services:
@@ -1070,39 +1070,39 @@ configs:
     file: ./config/api.yaml
 ```
 
-Đây là **ví dụ cấu trúc**; Compose local với `file:` vẫn cần nguồn file có mặt khi triển khai và có thể dùng mount nội bộ theo implementation. Nó giúp biểu diễn **ý nghĩa config và cấp file cho service**, không biến file client thành “đã được phân phối khắp mọi daemon” nếu chưa có cơ chế quản lý.
+This is a **structural example**; local Compose with `file:` still requires source files present at deploy time and may use internal mounts depending on implementation. It expresses **config intent and per-service grants**, without magically distributing client files across all daemons absent a management mechanism.
 
-Với secret, dùng `secrets` và secret store/runtime injection phù hợp. Compose local secret dựa trên file host cũng cần bảo vệ nguồn và không tự cung cấp encryption/rotation/audit tập trung. Trong production, đừng bind nguyên thư mục credentials host vào app để tránh thiết kế cấp secret đúng quy trình.
+For secrets, use `secrets` and proper secret store/runtime injection. Local Compose secrets backed by host files also need source protection and do not automatically provide centralized encryption/rotation/auditing. In production, never bind mount an entire host credentials folder into an app to avoid proper secret provisioning.
 
-### 15.5. Dữ liệu chia sẻ giữa nhiều host: cần tầng storage thực sự
+### 15.5. Data shared across multiple hosts: requires a real storage layer
 
-Nếu hai host cần cùng data, hãy đánh giá object storage, database service, shared filesystem/volume driver, replication hoặc init/backup restore theo use case. Không coi:
+If two hosts need the same data, evaluate object storage, database services, shared filesystems/volume drivers, replication, or init/backup-restore per use case. Do not treat:
 
 ```yaml
 volumes:
   - /srv/shared:/data
 ```
 
-là “đã có shared storage”. `/srv/shared` có thể là **hai filesystem cục bộ hoàn toàn khác nhau** trên hai host. Chỉ khi storage được mount/cấu hình đúng bên dưới và quyền/locking/consistency được thiết kế, dữ liệu mới thực sự chia sẻ.
+as "we have shared storage." `/srv/shared` can be **two completely separate local filesystems** on two hosts. Only when underlying storage is mounted/configured and permissions/locking/consistency are engineered is data genuinely shared.
 
-## 16. Chính sách bind mount theo môi trường
+## 16. Per-Environment Bind Mount Policy
 
-### 16.1. Ma trận khuyến nghị
+### 16.1. Recommended matrix
 
-| Môi trường | Bind mount nên dùng cho | Điều nên tránh | Phương án thường tốt hơn |
+| Environment | When to use bind mounts | What to avoid | Usually better option |
 |---|---|---|---|
-| **Local development** | Source code, config giả, test fixture | Home/SSH/cloud keys, Docker socket, mount RW quá rộng | Read-only bind, Watch sync, named volume |
-| **CI local daemon** | Fixture checkout đã kiểm tra có mặt trên daemon host | Hard-code runner workspace, data xuyên job | Build test image, project-scoped volume |
-| **CI Docker-in-Docker** | Chỉ source đã được chia sẻ rõ với daemon | Giả định job filesystem = dind filesystem | Bake fixture vào image, seed volume, controlled shared workspace |
-| **Staging** | Host config có ownership và quy trình cấp/kiểm chứng | Bind source code tùy biến ngoài release | Image digest + configs/secrets |
-| **Production** | Một số host integration được phê duyệt, tối thiểu và rõ quyền | Workspace laptop, writable host root, data path tự phát | Image + managed storage/config/secrets |
-| **Remote Docker Engine** | Absolute daemon-host path thực sự được quản trị | Relative client paths và auto-copy ảo tưởng | Remote provisioning, artifact registry, named volumes |
+| **Local development** | Source code, mock configs, test fixtures | Home/SSH/cloud keys, Docker socket, overly broad RW mounts | Read-only binds, Watch sync, named volumes |
+| **CI local daemon** | Verified checkout fixtures present on daemon host | Hardcoded runner workspace paths, cross-job data | Built test images, project-scoped volumes |
+| **CI Docker-in-Docker** | Only sources explicitly shared with daemon | Assuming job filesystem = dind filesystem | Bake fixtures into images, seed volumes, controlled shared workspace |
+| **Staging** | Host configs with clear ownership and provisioning/verification | Arbitrary source code binds outside releases | Image digests + configs/secrets |
+| **Production** | Minimal approved host integrations with explicit permissions | Laptop workspaces, writable host roots, ad-hoc data paths | Images + managed storage/configs/secrets |
+| **Remote Docker Engine** | Strictly managed daemon-host absolute paths | Relative client paths and illusions of auto-copy | Remote provisioning, artifact registries, named volumes |
 
-Đây là **khuyến nghị vận hành**, không phải quy tắc “bind mount luôn sai ở production”. Có workload cần host path (agent thu thập log, thiết bị hoặc cấu hình đặc biệt), nhưng cần security review, ownership, permission và giới hạn rõ.
+These are **operational recommendations**, not a blanket rule that "bind mounts are always wrong in production." Some workloads require host paths (log collectors, devices, or special configs), yet need security reviews, ownership, permissions, and clear boundaries.
 
-### 16.2. Không đẩy toàn bộ source code vào container production
+### 16.2. Never push full source code into production containers
 
-Một image đã qua kiểm thử có thể được che bởi:
+A tested image can be masked by:
 
 ```yaml
 services:
@@ -1112,9 +1112,9 @@ services:
       - ./src:/app/src
 ```
 
-Nếu staging/prod có `./src` khác source tại build, app thực chạy có thể khác image đã phê duyệt. Lúc này digest của image **không còn là bằng chứng đầy đủ về code được thực thi**. Tránh source bind mount ngoài workflow dev.
+If `./src` in staging/prod differs from build-time source, running code differs from the approved image. Then the image digest **is no longer sufficient proof of the executed code**. Keep source bind mounts out of non-dev workflows.
 
-### 16.3. Rà soát paths sau gộp file và nội suy
+### 16.3. Audit paths after merging files and interpolation
 
 ```bash
 docker compose \
@@ -1124,101 +1124,101 @@ docker compose \
   config --quiet
 ```
 
-Đây là **mẫu lệnh cho project có các file tương ứng**, không thuộc lab. Phải kiểm tra thêm model đã resolve (chỉ các trường mount cần thiết, output được bảo vệ). Một override có thể thêm bind mount bất ngờ, đổi source, đổi target hoặc làm mount writable; `config --quiet` không phải security policy gate.
+This is a **command template for projects containing those files**, not part of the lab. Also inspect the resolved model (only required mount fields, protected output). An override can introduce an unexpected bind mount, change sources, alter targets, or turn a mount writable; `config --quiet` is not a security policy gate.
 
-## 17. Bảo mật: xem bind mount như cấp quyền truy cập tài nguyên host
+## 17. Security: Treat Bind Mounts as Host Filesystem Access Grants
 
-### 17.1. Câu hỏi bắt buộc trước khi chấp nhận một bind mount
+### 17.1. Mandatory questions before approving a bind mount
 
-- **Tại sao** service cần nhìn thấy directory/file host này?
-- Source có được daemon truy cập không, và **trên host nào**?
-- Đường dẫn được resolve/canonicalize thành gì; có symlink hoặc escape khỏi workspace không?
-- Chỉ cần đọc hay thật sự cần ghi?
-- Container chạy UID/GID nào, có quyền gì trên source?
-- Có file secret, SSH key, token, log dữ liệu cá nhân hoặc volume backup trong source không?
-- Source có thể bị thay đổi bởi CI job/người dùng khác không?
-- Mount target có che file quan trọng bên trong image không?
-- Có cần SELinux/AppArmor/userns/rootless adjustment được phê duyệt không?
-- Khi rollback/recreate, source và nội dung còn đúng không?
+- **Why** does the service need to see this host directory/file?
+- Is the source accessible to the daemon, and **on which host**?
+- What does the path resolve/canonicalize to; are there symlinks or escapes outside the workspace?
+- Is read-only sufficient, or is write access genuinely required?
+- Which UID/GID does the container run as, and what permissions does it have on the source?
+- Are there secret files, SSH keys, tokens, personal data logs, or backup volumes inside the source?
+- Can the source be modified by other CI jobs or users?
+- Does the mount target shadow important files inside the image?
+- Are approved SELinux/AppArmor/userns/rootless adjustments needed?
+- During rollback/recreate, do the source and contents remain right?
 
-Không thể trả lời những câu hỏi này bằng cách chỉ nhìn một dòng `./data:/data`.
+None of these can be answered just by reading a single line `./data:/data`.
 
-### 17.2. Least privilege với host filesystem
+### 17.2. Least privilege for the host filesystem
 
-Ưu tiên theo thứ tự:
+Prioritize in order:
 
-1. Không mount nếu app có thể dùng image/config/secret abstraction.
-2. Mount **đúng file hoặc directory nhỏ nhất** cần thiết.
-3. Chọn `read_only: true` khi có thể.
-4. Chọn `create_host_path: false` để fail khi nguồn không tồn tại.
-5. Dùng non-root UID/GID và host ACL/permissions rõ.
-6. Tránh mount path hệ thống, Docker socket, thiết bị và directory có secrets.
-7. Tách project/volumes/runner nếu dữ liệu thuộc mức tin cậy khác.
-8. Theo dõi quyền và kiểm chứng mounts runtime bằng `docker inspect`.
+1. Avoid mounting if the app can use image/config/secret abstractions.
+2. Mount **only the smallest file or directory** necessary.
+3. Prefer `read_only: true` whenever possible.
+4. Set `create_host_path: false` to fail when sources are absent.
+5. Use non-root UID/GID and explicit host ACLs/permissions.
+6. Avoid mounting system paths, Docker sockets, devices, or secret directories.
+7. Separate projects/volumes/runners when data has different trust levels.
+8. Audit permissions and verify runtime mounts via `docker inspect`.
 
-### 17.3. Đừng cho mount source chứa secret vào artifacts
+### 17.3. Never leak mount sources holding secrets into artifacts
 
-`docker compose config` và `docker inspect .Mounts` có thể làm lộ **host paths**, dù không in trực tiếp file contents. Host paths có thể tiết lộ account, directory cấu trúc nội bộ hoặc nơi chứa credential. Không đăng output thô lên issue/public CI logs; lọc field và redact path khi cần.
+`docker compose config` and `docker inspect .Mounts` can reveal **host paths**, even without printing file contents. Host paths can disclose account names, internal directory structures, or credential locations. Never post raw output to issues/public CI logs; filter fields and redact paths when needed.
 
-Tương tự, không mount thư mục log nhạy cảm rồi chạy `cat` để “xác minh”. Trong bài lab chỉ dùng `origin=host-a`/`origin=host-b` nên có thể in để học.
+Similarly, never mount sensitive log directories and `cat` them just to "verify." In this lab, only `origin=host-a`/`origin=host-b` are used so printing them is safe for learning.
 
-## 18. Quy trình chẩn đoán khi mount đọc sai hoặc không thấy file
+## 18. Diagnostic Workflow When Mounts Read Wrong Data or Miss Files
 
-### 18.1. Thứ tự điều tra khuyến nghị
+### 18.1. Recommended investigation order
 
 ```text
-App không thấy file /fixtures/marker.txt?
+App cannot find /fixtures/marker.txt?
     |
-    +-- (1) Docker context đang trỏ tới daemon nào?
+    +-- (1) Which daemon does the active Docker context target?
     |        docker context show / docker info
     |
-    +-- (2) Compose đã resolve source thành gì?
+    +-- (2) How did Compose resolve the source?
     |        -f order, project directory, config --format json
     |
-    +-- (3) Path có tồn tại TRÊN HOST CỦA DAEMON không?
-    |        đúng file/dir, quyền đọc, symlink?
+    +-- (3) Does the path exist ON THE DAEMON HOST?
+    |        right file/dir, read permissions, symlinks?
     |
-    +-- (4) Container đã được tạo thành công chưa?
+    +-- (4) Was the container created successfully?
     |        docker compose ps -a / logs
     |
-    +-- (5) Runtime mount thật là gì?
+    +-- (5) What is the actual runtime mount?
     |        docker inspect .Mounts: Type/Source/Destination/RW
     |
-    +-- (6) Process container đọc được không?
+    +-- (6) Can the container process read it?
     |        UID/GID, SELinux, path, case, file type
     |
-    +-- (7) Mount có che nội dung image không?
-    |        kiểm tra target và Dockerfile COPY
+    +-- (7) Does the mount shadow image contents?
+    |        check target and Dockerfile COPY
     |
-    +-- (8) App có cache/reload logic riêng không?
-             thử đọc trực tiếp qua client có quyền
+    +-- (8) Does the app have its own cache/reload logic?
+             read directly via an authorized client
 ```
 
-Nếu một bước xác nhận thiếu dữ liệu/source không đúng, **dừng ở đó để sửa nguồn**; không tăng privileges, mở Docker socket hoặc xóa volume nhằm che lỗi.
+If a step confirms missing data or the wrong source, **stop there and fix the source**; never escalate privileges, expose the Docker socket, or delete volumes to hide the error.
 
-### 18.2. Bảng triệu chứng
+### 18.2. Symptom table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 |---|---|---|
-| `invalid mount config for type "bind"` | Source không hợp lệ/không tồn tại/quy tắc runtime | Kiểm tra source resolved, file vs directory, `create_host_path` |
-| `bind source path does not exist` | Host/daemon không có source cần thiết | Xác định daemon/context, provision đúng source |
-| `not a directory` hoặc `is a directory` | Nhầm file source thành directory, short syntax đã auto-create | Kiểm tra loại source và target; dùng long syntax |
-| Container đọc directory rỗng | Mount che nội dung image; host path sai/rỗng | `inspect .Mounts`, so source bytes/loại |
-| Dev chạy, CI fail | Checkout/daemon filesystem khác hoặc DinD | Đối chiếu job workspace và daemon host |
-| Local Docker Desktop chạy, remote Linux fail | Desktop file sharing không tồn tại trên remote daemon | Provision source trên remote hoặc đổi sang image/config |
-| `Permission denied` | UID/GID, ACL, SELinux/AppArmor, host sharing | Kiểm tra user/process và permissions/labels |
-| File host sửa nhưng app không thấy | App cache, file watcher, VM sharing, source mount khác | Đọc trực tiếp qua container và kiểm tra runtime |
-| Relative mount trỏ sai thư mục khi dùng override | Base Compose file/project directory khác mong đợi | `-f` order, `--project-directory`, resolved source |
-| Source file mất sau `up`/recreate | File host đã bị đổi/xóa, không nằm trong image | Kiểm tra host source và ownership |
-| Bind RW ghi làm hỏng host source | Quyền mount quá rộng, process chạy root | Giảm mount scope, RO, quyền UID/GID và restore backup |
-| `read_only: true` nhưng app vẫn ghi được đâu đó | Một mount khác writable hoặc rootfs không read-only | Inspect tất cả mounts/HostConfig |
-| `localhost` HTTP trên laptop không truy cập remote viewer | Port publish ở remote Docker host | Xác định host/SSH tunnel, không mở public port bừa bãi |
-| Cache/DB data biến mất trên host khác | Named volume/host path là state cục bộ | Thiết kế backup/replication/storage rõ |
-| Windows có path sai drive/colon | Short syntax path parsing, backend không share | Long syntax, Compose resolved model và Desktop file sharing |
-| Linux case-sensitive làm mất file | Tên path khác hoa/thường | So đúng tên thật trên daemon filesystem |
-| App trong image có file nhưng sau mount biến mất | Bind che target image | Kiểm tra target và loại bỏ/chuyển mount |
+| `invalid mount config for type "bind"` | Invalid/missing source / runtime rule | Check resolved source, file vs. directory, `create_host_path` |
+| `bind source path does not exist` | Host/daemon lacks required source | Identify daemon/context, provision exact source |
+| `not a directory` or `is a directory` | File source confused with directory; short syntax auto-created | Check source and target types; switch to long syntax |
+| Container sees empty directory | Mount shadowed image contents; host path wrong/empty | `inspect .Mounts`, compare source bytes/type |
+| Works in dev, fails in CI | Different checkout/daemon filesystem or DinD | Compare job workspace and daemon host |
+| Works on local Docker Desktop, fails on remote Linux | Desktop file sharing does not exist on remote daemon | Provision source on remote or switch to image/configs |
+| `Permission denied` | UID/GID, ACL, SELinux/AppArmor, host sharing | Check container user/process and permissions/labels |
+| Host file edited yet app sees old content | App cache, file watcher, VM sharing, different mount source | Read directly inside container and inspect runtime |
+| Relative mount points to wrong directory with override | Base Compose file/project directory differs from expected | `-f` order, `--project-directory`, resolved source |
+| Source file disappears after `up`/recreate | Host file changed/deleted outside image | Check host source and ownership |
+| RW bind write corrupts host source | Overbroad mount permissions, process running root | Narrow mount scope, use RO, fix UID/GID, restore backup |
+| `read_only: true` yet app writes somewhere | Another mount is writable or rootfs is not read-only | Inspect all mounts/`HostConfig` |
+| `localhost` HTTP on laptop misses remote viewer | Port published on remote Docker host | Check host/SSH tunnel; never open public ports carelessly |
+| Cache/DB data vanishes on another host | Named volume/host path is local state | Design explicit backups/replication/storage |
+| Windows path has wrong drive/colon | Short-syntax path parsing, unshared backend | Long syntax, Compose resolved model, Desktop file sharing |
+| Linux case-sensitivity loses file | Path casing differs | Match exact casing on daemon filesystem |
+| App has file in image yet vanishes after mount | Bind shadows image target | Check target and remove/move mount |
 
-### 18.3. Lệnh chẩn đoán đọc-only trước khi tác động
+### 18.3. Read-only diagnostic commands before taking action
 
 ```bash
 docker context show
@@ -1228,11 +1228,11 @@ docker compose -f compose.yaml ps -a
 docker compose -f compose.yaml logs --no-color --tail=100
 ```
 
-Nếu không có file `compose.yaml` ở thư mục hiện tại, cần chỉ rõ `-f` và project directory thích hợp. Với Compose project production, **không** dùng `down -v`, `system prune` hoặc `chmod -R 777` làm bước chẩn đoán.
+If `compose.yaml` is not in the current directory, specify `-f` and the proper project directory. For production Compose projects, **never** use `down -v`, `system prune`, or `chmod -R 777` as diagnostic steps.
 
-### 18.4. Kiểm chứng model và runtime là hai phép thử khác nhau
+### 18.4. Verifying model and runtime are two distinct checks
 
-Ví dụ có `viewer`:
+Example with `viewer`:
 
 ```bash
 docker compose -p bindproof-a -f compose.yaml config --quiet
@@ -1240,56 +1240,56 @@ docker compose -p bindproof-a -f compose.yaml ps -a
 docker compose -p bindproof-a -f compose.yaml ps -q viewer
 ```
 
-Lệnh `config` giúp biết mô hình hợp lệ. Container ID và `docker inspect` giúp biết runtime mount. Nếu project đang chạy bằng `-p` khác, phải dùng **đúng tên project** để không inspect nhầm container.
+`config` shows whether the model is valid. Container ID and `docker inspect` reveal runtime mounts. If the project runs under a different `-p`, use **the exact project name** so you never inspect the wrong container.
 
-## 19. Checklist thiết kế bind mount giữa nhiều môi trường
+## 19. Checklist for Designing Bind Mounts Across Environments
 
-- [ ] Tôi biết **Docker context/daemon host** và terminal Compose có ở cùng filesystem hay không.
-- [ ] Tôi không giả định Docker daemon từ xa tự đọc/copy được file trên laptop của tôi.
-- [ ] Tôi hiểu Docker Desktop có file-sharing/VM backend đặc biệt, không phải quy tắc cho mọi remote daemon.
-- [ ] Tôi đã xác định path dựa trên base Compose file, `-f` order và `--project-directory` khi dùng nhiều file.
-- [ ] Tôi phân biệt `./fixtures:/fixtures` là bind, còn `fixtures:/fixtures` thường là named volume.
-- [ ] Tôi dùng `type: bind`/`source`/`target` rõ ràng cho config/fixtures quan trọng.
-- [ ] Tôi đặt `bind.create_host_path: false` khi source phải tồn tại, không muốn tự tạo directory rỗng.
-- [ ] Tôi xác minh đúng **file vs directory**, symlink/canonical path, case và nội dung source.
-- [ ] Tôi kiểm tra nguồn nằm trên filesystem mà **daemon** có quyền truy cập, không chỉ client.
-- [ ] Tôi biết Docker-in-Docker/remote CI có workspace khác với Docker daemon.
-- [ ] Tôi không dùng bind mount source code host để ghi đè image đã kiểm thử ở staging/prod.
-- [ ] Tôi chỉ mount phạm vi tối thiểu, ưu tiên `read_only: true` nếu không cần ghi.
-- [ ] Tôi phân biệt root filesystem read-only với read-only của từng mount.
-- [ ] Tôi kiểm tra UID/GID, file permissions, SELinux/ACL và Desktop file-sharing.
-- [ ] Tôi không đưa Docker socket, home directory hoặc thư mục secrets vào workload chỉ để debug.
-- [ ] Tôi hiểu named volume không tự chuyển dữ liệu sang host khác; có backup/restore/replication theo yêu cầu.
-- [ ] Tôi cân nhắc image, configs, secrets, named volume hoặc Compose Watch thay bind mount theo mục tiêu.
-- [ ] Tôi kiểm tra `docker compose config` với đúng env/profile/override và tránh lộ secret trong output.
-- [ ] Tôi kiểm tra `docker inspect .Mounts`: source/target/type/RW trên container thực.
-- [ ] Tôi phân biệt lỗi file-sharing với app không tự reload config khi source đổi.
-- [ ] Tôi không dùng `down --volumes` hoặc Docker global prune để sửa lỗi đường dẫn.
-- [ ] Tôi có thử nghiệm tương đương trên môi trường thực tế trước khi đưa vào production/CI.
-- [ ] Tôi đã cô lập project/host ports/data của lab và dọn đúng project sau thực hành.
+- [ ] I know **the Docker context/daemon host** and whether the Compose terminal shares its filesystem.
+- [ ] I do not assume a remote Docker daemon automatically reads/copies files on my laptop.
+- [ ] I understand Docker Desktop uses a special file-sharing/VM backend, not a rule for all remote daemons.
+- [ ] I determined paths based on the base Compose file, `-f` order, and `--project-directory` when using multiple files.
+- [ ] I distinguish `./fixtures:/fixtures` as a bind mount from `fixtures:/fixtures` usually being a named volume.
+- [ ] I use explicit `type: bind`/`source`/`target` for critical configs/fixtures.
+- [ ] I set `bind.create_host_path: false` when sources must pre-exist rather than creating empty directories.
+- [ ] I verify **file vs. directory**, symlinks/canonical paths, casing, and source contents.
+- [ ] I verify sources live on a filesystem accessible to **the daemon**, not only the client.
+- [ ] I know Docker-in-Docker/remote CI has a different workspace than the Docker daemon.
+- [ ] I never use host source code bind mounts to override tested images in staging/prod.
+- [ ] I mount only minimal scope, preferring `read_only: true` when writes are unnecessary.
+- [ ] I distinguish read-only container rootfs from read-only per-mount settings.
+- [ ] I check UID/GID, file permissions, SELinux/ACLs, and Desktop file sharing.
+- [ ] I never pass the Docker socket, home directory, or secrets folders into workloads just to debug.
+- [ ] I understand named volumes do not auto-replicate across hosts; backups/restores/replication are separate.
+- [ ] I consider images, configs, secrets, named volumes, or Compose Watch instead of bind mounts per goal.
+- [ ] I run `docker compose config` with exact env/profiles/overrides and avoid leaking secrets in output.
+- [ ] I inspect `docker inspect .Mounts` (`source`/`target`/`type`/`RW`) on real containers.
+- [ ] I distinguish file-sharing issues from applications not auto-reloading modified configs.
+- [ ] I never use `down --volumes` or global Docker prune to fix path errors.
+- [ ] I test on representative environments before moving to production/CI.
+- [ ] I isolated lab projects/host ports/data and cleaned up the exact lab project afterward.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Vì sao Docker CLI chạy trên laptop không đồng nghĩa Docker daemon từ xa có thể đọc `./fixtures` của laptop?
-2. Docker Desktop đã bổ sung cơ chế gì khiến local bind mount hoạt động dù daemon Linux nằm trong VM?
-3. `source: ./config` trong Compose được resolve dựa trên những yếu tố nào?
-4. Trong multi-file `-f compose.yaml -f deploy/compose.ci.yaml`, relative path ở override thường được tính từ đâu?
-5. Vì sao short syntax `./settings.yaml:/app/settings.yaml` có thể gây lỗi “is a directory” khi source chưa tồn tại?
-6. Long syntax `bind.create_host_path: false` giúp phát hiện sai sót gì?
-7. `fixtures:/fixtures` và `./fixtures:/fixtures` có cùng kiểu volume không?
-8. `read_only: true` ở cấp service khác gì ở cấp bind mount?
-9. Docker-in-Docker có thể không thấy thư mục checkout trong CI job container vì sao?
-10. Tại sao named volume dễ tái sử dụng Compose model hơn bind path nhưng **không tự** đảm bảo dữ liệu đa host?
-11. Khi mount `./config` vào `/app/config`, tại sao file đã `COPY` vào image có thể không còn được app nhìn thấy?
-12. Trong lab, tại sao thay `marker.txt` trên host đổi response HTTP dù image không đổi?
-13. Tại sao hai project A/B dùng cùng Python image nhưng đọc hai chuỗi `origin=...` khác nhau?
-14. Vì sao `docker compose config --quiet` pass chưa chứng minh source path tồn tại trên daemon host?
-15. Khi `docker inspect .Mounts` báo `RW=false`, có thể kết luận toàn bộ container hoàn toàn không ghi được dữ liệu không?
-16. Điều gì cần xem xét trước khi dùng `:z`/`:Z` với host SELinux?
-17. Vì sao mount Docker socket `:ro` vẫn không có nghĩa Docker API chỉ cho phép đọc?
-18. Với production multi-environment, khi nào nên dùng image/configs/secrets thay cho source bind mount?
+1. Why does running Docker CLI on a laptop not mean a remote Docker daemon can read `./fixtures` from that laptop?
+2. What mechanism did Docker Desktop add so local bind mounts work even though the Linux daemon runs inside a VM?
+3. Which factors determine how `source: ./config` resolves in Compose?
+4. In multi-file `-f compose.yaml -f deploy/compose.ci.yaml`, where are relative paths in the override usually resolved from?
+5. Why can short syntax `./settings.yaml:/app/settings.yaml` cause an "is a directory" error when the source does not yet exist?
+6. What mistakes does long syntax `bind.create_host_path: false` help catch?
+7. Are `fixtures:/fixtures` and `./fixtures:/fixtures` the same volume type?
+8. How does `read_only: true` at the service level differ from `read_only: true` on a bind mount?
+9. Why might Docker-in-Docker fail to see the checkout folder inside a CI job container?
+10. Why are named volumes more portable across Compose models than bind paths, yet **do not automatically** guarantee multi-host data?
+11. When mounting `./config` at `/app/config`, why can files `COPY`'d into the image disappear from the app's view?
+12. In the lab, why does changing `marker.txt` on the host change the HTTP response even though the image didn't change?
+13. Why did projects A and B use the exact same Python image yet read two different `origin=...` strings?
+14. Why does a passing `docker compose config --quiet` not prove the source path exists on the daemon host?
+15. When `docker inspect .Mounts` shows `RW=false`, can you conclude the entire container cannot write data anywhere?
+16. What must be considered before using `:z`/`:Z` with host SELinux?
+17. Why does mounting the Docker socket `:ro` still not make Docker API calls read-only?
+18. For multi-environment production, when should images/configs/secrets replace source bind mounts?
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
 - [Docker Engine — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/)
 - [Docker Engine — Volumes](https://docs.docker.com/engine/storage/volumes/)
@@ -1312,4 +1312,4 @@ Lệnh `config` giúp biết mô hình hợp lệ. Container ID và `docker insp
 - [Docker Engine — Rootless mode](https://docs.docker.com/engine/security/rootless/)
 - [Docker Engine — User namespace isolation](https://docs.docker.com/engine/security/userns-remap/)
 
-**Ghi nhớ:** **Bind mount là một phụ thuộc vào filesystem mà Docker daemon/runtime có thể truy cập**, không phải một bản copy tự động từ máy chạy Docker CLI. Compose xử lý relative path và merge file ở phía cấu hình, nhưng runtime chỉ mount được nguồn thực sự tồn tại, đúng loại và có quyền trên host/backend tương ứng. Với local development, bind mount thường tiện; với CI, remote daemon và production, cần xác minh context, file sharing, absolute/resolved source và ownership — hoặc chuyển sang **image đã kiểm chứng, named volume, configs/secrets hoặc cơ chế đồng bộ được quản lý**. Dùng `create_host_path: false` để tránh tạo folder rỗng âm thầm, kiểm tra `docker inspect .Mounts` và đừng chữa lỗi path bằng cách mở rộng đặc quyền hay xóa dữ liệu.
+**Key Takeaway:** **A bind mount is a dependency on a filesystem accessible to the Docker daemon/runtime**, not an automatic copy from the machine running Docker CLI. Compose resolves relative paths and merges files at configuration time, yet runtime can mount only sources that actually exist, match in type, and carry permissions on the corresponding host/backend. For local development, bind mounts are often convenient; for CI, remote daemons, and production, verify context, file sharing, absolute/resolved sources, and ownership — or switch to **verified images, named volumes, configs/secrets, or managed sync mechanisms**. Use `create_host_path: false` to avoid silent empty folders, inspect `docker inspect .Mounts`, and never fix path errors by escalating privileges or deleting data.

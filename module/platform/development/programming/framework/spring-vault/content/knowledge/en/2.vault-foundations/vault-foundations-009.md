@@ -1,108 +1,108 @@
-# Secret được lưu sẵn và thông tin xác thực được cấp theo yêu cầu trong HashiCorp Vault
+# Stored secrets and on-demand credentials in HashiCorp Vault
 
-Ứng dụng Java thường cần cả **giá trị bí mật đã được lưu trước** (ví dụ API key của một hệ thống đối tác) lẫn **thông tin xác thực được tạo khi có yêu cầu** (ví dụ tài khoản PostgreSQL có thời hạn riêng cho một lần chạy báo cáo). HashiCorp Vault hỗ trợ hai mô hình này, nhưng cách phát hành, thay đổi và thu hồi chúng **khác nhau về bản chất**.
+Java applications often need both **pre-stored secret values** (such as a partner system's API key) and **credentials generated on demand** (such as a time-bound PostgreSQL account created specifically for a reporting run). HashiCorp Vault supports both models, yet how they are issued, changed, and revoked **differs fundamentally**.
 
-Trong **Spring Vault**, cùng một `VaultTemplate` có thể gọi KV v2 để lấy secret lưu sẵn hoặc gọi Database secrets engine để yêu cầu credential động. Tuy nhiên, đọc một key từ KV **không tự sinh mật khẩu mới**; ngược lại, đọc endpoint cấp credential động **có thể tạo tài khoản mới ở hệ thống đích và tạo một lease mới**. Nắm được sự khác biệt giúp ứng dụng chọn đúng API, thiết kế quyền tối thiểu và xử lý an toàn khi token hoặc credential hết hạn.
+In **Spring Vault**, the same `VaultTemplate` can call KV v2 to read a stored secret or call the Database secrets engine to request dynamic credentials. However, reading a key from KV **does not generate a new password**; conversely, reading a dynamic credential endpoint **can create a new account in the target system and create a new lease**. Grasping this distinction helps applications pick the right API, design least-privilege access, and handle token or credential expiration safely.
 
-Bài thuộc chương **Nền tảng Vault**, là cơ sở cho phần thực hành KV secrets, workload authentication, token và secret lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp với Spring Vault.
+This lesson belongs to **Vault Foundations**, forming the basis for hands-on KV secrets, workload authentication, tokens and secret leases, Transit encryption, PKI, error handling, observability, and integration testing with Spring Vault.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **stored/static secret**, **dynamic credential cấp theo yêu cầu**, **static role được xoay vòng** và **Vault token**.
-2. Giải thích luồng tạo, đọc, thay đổi và thu hồi của mỗi loại secret.
-3. Chỉ ra endpoint và quyền ACL thường dùng cho KV v2, Database dynamic credentials, Database static roles và PKI issue.
-4. Đọc đúng các trường `data`, `lease_id`, `lease_duration` và `renewable` của phản hồi Vault.
-5. Dùng `VaultTemplate` để đọc KV và yêu cầu credential động mà không nhầm cách quản lý vòng đời.
-6. Lựa chọn chiến lược rotation, cache, lease renewal, xử lý kết nối và kiểm thử tích hợp phù hợp.
+1. Distinguish **stored/static secrets**, **on-demand dynamic credentials**, **Vault-rotated static roles**, and **Vault tokens**.
+2. Explain the creation, reading, rotation, and revocation flow of each secret type.
+3. Identify common endpoints and ACL permissions for KV v2, Database dynamic credentials, Database static roles, and PKI issuance.
+4. Accurately read `data`, `lease_id`, `lease_duration`, and `renewable` fields in Vault responses.
+5. Use `VaultTemplate` to read KV secrets and request dynamic credentials without mixing up lifecycle management.
+6. Choose appropriate rotation, caching, lease renewal, connection handling, and integration testing strategies.
 
-## 2. Hai mô hình bí mật: lấy thứ đã lưu hay cấp thứ mới?
+## 2. Two secret models: retrieve what is stored or issue something new?
 
-### Secret được lưu sẵn (stored/static secret)
+### Stored/static secrets
 
-Một **stored secret** là giá trị đã được ghi vào Vault (thường qua KV secrets engine) và được đọc lại khi cần. Ví dụ:
+A **stored secret** is a value written into Vault (typically via the KV secrets engine) and read back when needed. Examples:
 
-- Khóa API do một đối tác phát hành và nhóm vận hành nạp vào KV.
-- Một chuỗi cấu hình nhạy cảm mà ứng dụng cần sử dụng.
-- Thông tin xác thực của tài khoản tồn tại sẵn do một hệ thống ngoài quản lý.
+- An API key issued by a partner and loaded into KV by operators.
+- A sensitive configuration string an application needs.
+- Credentials for a pre-existing account managed by an external system.
 
-Khi ứng dụng đọc lại một phiên bản hiện hành của key, Vault **trả dữ liệu đã lưu**, không mặc nhiên sinh username/password mới. Với KV v2, dữ liệu có thể có **các phiên bản**; thao tác cập nhật tạo phiên bản mới, nhưng số phiên bản không phải TTL của credential.
+When an application reads the current version of a key, Vault **returns the stored data** without generating a new username/password. With KV v2, data can have **versions**; updating writes a new version, though version numbers are not credential TTLs.
 
-### Credential được cấp theo yêu cầu (dynamic/on-demand credential)
+### On-demand/dynamic credentials
 
-Một **dynamic credential** thường được tạo bởi secrets engine khi một workload có quyền gọi endpoint phát hành. Ví dụ:
+A **dynamic credential** is typically generated by a secrets engine when an authorized workload calls an issuance endpoint. Examples:
 
-- Database secrets engine tạo username/password với role và thời hạn riêng.
-- AWS secrets engine cấp credential hoặc credential tạm thời theo cơ chế được cấu hình.
-- PKI secrets engine phát hành chứng chỉ mới theo role và thông tin yêu cầu.
+- The Database secrets engine creates a username/password with a dedicated role and lifetime.
+- The AWS secrets engine issues credentials or temporary credentials per configured mechanics.
+- The PKI secrets engine issues a new certificate per role and request parameters.
 
-Trong nhiều loại dynamic secrets, Vault phát hành **lease ID** và **lease TTL** để quản lý credential đã cấp. Khi lease hết hạn hoặc bị thu hồi, Vault có thể thực hiện hành động thu hồi trên hệ thống đích. Tuy nhiên, **không phải mọi API phát hành theo yêu cầu đều có lease hoặc cùng cơ chế renew/revoke**; phải đọc hợp đồng của engine và endpoint cụ thể.
+For many dynamic secrets, Vault issues a **lease ID** and **lease TTL** to manage the issued credential. When the lease expires or is revoked, Vault can perform revocation actions on the target system. However, **not every on-demand issuance API has a lease or identical renew/revoke mechanics**; read the contract of the specific engine and endpoint.
 
-### So sánh nhanh
+### Quick comparison
 
-| Tiêu chí | Secret lưu sẵn trong KV | Dynamic credential |
+| Criterion | Secret stored in KV | Dynamic credential |
 |---|---|---|
-| Dữ liệu tồn tại từ khi nào? | Đã được người hoặc quy trình ghi trước | Thường được tạo trong lúc có yêu cầu |
-| Một lần `read` thường làm gì? | Trả phiên bản dữ liệu hiện hành/được chỉ định | Có thể tạo một credential mới tại backend |
-| Hai lần đọc liên tiếp | Thường cùng giá trị nếu key chưa thay đổi | Có thể là hai credential và hai lease khác nhau |
-| Đường dẫn ví dụ | `apps/kv/data/catalog/config` (KV v2) | `database/creds/reporting` |
-| Version dữ liệu | KV v2 hỗ trợ version | Không dùng KV version làm danh tính credential |
-| TTL/lease | KV tĩnh thường không có secret lease | Thường có lease, tùy engine |
-| Rotation | Ghi giá trị mới/đồng bộ bên ngoài | Engine tạo credential mới; lease cũ được quản lý riêng |
-| Revoke | Xóa/giới hạn truy cập KV không tự hủy credential bên ngoài | Có thể thu hồi credential theo cơ chế engine |
-| Phụ thuộc backend ngoài khi đọc | KV đọc từ dữ liệu Vault đã lưu | Có thể phải kết nối DB/cloud/CA ngay lúc cấp |
+| When does the data come into existence? | Previously written by a person or process | Typically created at request time |
+| What does a single `read` do? | Returns the current or specified data version | May create a new credential in the backend |
+| Two consecutive reads | Usually return the same value unless updated | May return two different credentials and leases |
+| Example path | `apps/kv/data/catalog/config` (KV v2) | `database/creds/reporting` |
+| Data versioning | KV v2 supports versions | Does not use KV versions as credential identity |
+| TTL/lease | Static KV normally has no secret lease | Usually has a lease, depending on engine |
+| Rotation | Write new value / sync externally | Engine generates new credential; old lease managed separately |
+| Revocation | Deleting/restricting KV access does not revoke external credentials | Can revoke credentials via engine mechanics |
+| External backend dependency on read | KV reads from Vault's stored data | May need to connect to DB/cloud/CA at issuance time |
 
-**Không phải mọi “secret được lưu trong Vault” đều là KV, và không phải mọi “credential có thời hạn” đều là dynamic secret có lease.** Cần phân loại dựa trên **semantics của endpoint phát hành** và vòng đời thực tế.
+**Not every “secret stored in Vault” is KV, and not every “time-limited credential” is a leased dynamic secret.** Classify based on the **semantics of the issuing endpoint** and the real lifecycle.
 
-## 3. Sơ đồ vòng đời: KV khác cấp credential động ở đâu?
+## 3. Lifecycle diagram: where does KV differ from dynamic credential issuance?
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java / Spring Vault"] --> B{"Cần dữ liệu nào?"}
-    B -->|"Giá trị đã lưu"| C["KV v2: apps/kv"]
+    A["Java App / Spring Vault"] --> B{"Which data is needed?"}
+    B -->|"Pre-stored value"| C["KV v2: apps/kv"]
     C --> D["GET data/catalog/config"]
-    D --> E["Trả secret phiên bản hiện tại"]
-    E --> F["Ứng dụng sử dụng giá trị"]
-    B -->|"Credential theo yêu cầu"| G["Database secrets engine"]
+    D --> E["Return current secret version"]
+    E --> F["Application uses value"]
+    B -->|"On-demand credential"| G["Database secrets engine"]
     G --> H["GET creds/reporting"]
-    H --> I["Vault tạo credential qua DB backend"]
-    I --> J["Trả username/password + lease"]
-    J --> K["Ứng dụng dùng credential"]
-    K --> L["Renew lease / cấp lại / revoke"]
+    H --> I["Vault creates credential via DB backend"]
+    I --> J["Return username/password + lease"]
+    J --> K["Application uses credential"]
+    K --> L["Renew lease / reissue / revoke"]
 ```
 
-Hai luồng đều yêu cầu **Vault token hợp lệ và policy đủ quyền**, nhưng chỉ luồng dynamic cần cơ chế quản lý credential được tạo mới bên ngoài khi cấp phát. Chỉ cấu hình `VaultTemplate` để gọi `read` **không có nghĩa Spring Vault tự quản lý tất cả những vòng đời đó**.
+Both flows require a **valid Vault token and sufficient policy permissions**, yet only the dynamic flow requires managing externally created credentials upon issuance. Simply configuring `VaultTemplate` to call `read` **does not mean Spring Vault manages all of those lifecycles automatically**.
 
-## 4. Stored secret với KV v2
+## 4. Stored secrets with KV v2
 
-Giả sử Vault có **KV v2** tại mount `apps/kv/` và ứng dụng Catalog cần một API key mẫu ở relative path `catalog/config`.
+Suppose Vault has **KV v2** at mount `apps/kv/` and the Catalog application needs a sample API key at relative path `catalog/config`.
 
-### 4.1. Ghi và đọc bằng Vault CLI
+### 4.1. Writing and reading with the Vault CLI
 
-Trong **Vault lab có quyền**, dùng giá trị giả:
+In an **authorized Vault lab**, using a dummy value:
 
 ```bash
-# Mount apps/kv đã được bật dưới dạng KV v2.
+# Mount apps/kv is already enabled as KV v2.
 vault kv put -mount=apps/kv catalog/config partnerApiKey=DEMO_NOT_A_REAL_KEY
 
-# Lấy dữ liệu hiện hành.
+# Retrieve current data.
 vault kv get -mount=apps/kv catalog/config
 
-# Xem metadata và các phiên bản của key.
+# Inspect metadata and key versions.
 vault kv metadata get -mount=apps/kv catalog/config
 ```
 
-`apps/kv` là **secrets engine mount path**; `catalog/config` là **secret relative path**. CLI hiểu backend KV v2 và ánh xạ chúng sang endpoint HTTP chứa `data/`.
+`apps/kv` is the **secrets engine mount path**; `catalog/config` is the **secret relative path**. The CLI understands KV v2 and maps them to HTTP endpoints containing `data/`.
 
-### 4.2. HTTP API đọc dữ liệu
+### 4.2. HTTP API for reading data
 
 ```http
 GET /v1/apps/kv/data/catalog/config
 X-Vault-Token: <VAULT_TOKEN>
 ```
 
-Phản hồi minh họa đã lược bớt:
+Simplified illustrative response:
 
 ```json
 {
@@ -120,43 +120,43 @@ Phản hồi minh họa đã lược bớt:
 }
 ```
 
-Ở đây:
+Here:
 
-- `data.data` chứa các cặp key/value mà ứng dụng muốn dùng.
-- `data.metadata.version` là **số phiên bản của key KV v2**, không phải token TTL hoặc secret lease TTL.
-- Phần `lease_id` trống và `lease_duration=0` ở response KV thông thường không có nghĩa API key đã hết hạn. Nó phản ánh việc **KV không phát hành leased credential theo mô hình này**.
-- Một API key do đối tác cấp có thể **tự hết hạn ở phía đối tác**; KV không tự biết hoặc tự gia hạn hạn đó chỉ vì nó đang được lưu trong Vault.
+- `data.data` contains the key/value pairs the application uses.
+- `data.metadata.version` is the **KV v2 key version number**, not a token TTL or secret lease TTL.
+- The empty `lease_id` and `lease_duration=0` in a standard KV response do not mean the API key has expired. They reflect that **KV does not issue leased credentials under this model**.
+- A partner-issued API key can **expire on the partner's side**; KV does not automatically know or extend that expiration simply because the key is stored in Vault.
 
-Để xem phiên bản khác của cùng key, API KV v2 có thể dùng query parameter `version` khi quyền và trạng thái phiên bản cho phép:
+To view a different version of the same key, the KV v2 API accepts the `version` query parameter when permissions and version state allow:
 
 ```http
 GET /v1/apps/kv/data/catalog/config?version=1
 ```
 
-Đoạn `/v1/` là **tiền tố phiên bản HTTP API của Vault**, còn `version=1` là **phiên bản của KV key**. Hai số này không liên quan.
+`/v1/` is **Vault's HTTP API version prefix**, whereas `version=1` is the **KV key version**. These two numbers are unrelated.
 
-### 4.3. Cập nhật không đồng nghĩa thu hồi bên ngoài
+### 4.3. Updating does not mean external revocation
 
 ```bash
 vault kv put -mount=apps/kv catalog/config partnerApiKey=DEMO_ROTATED_KEY
 ```
 
-Với KV v2, thao tác ghi tạo một **phiên bản secret mới**. Nhưng nếu đây là API key đang hoạt động ở hệ thống đối tác, việc cập nhật KV **không tự tắt khóa cũ** bên đối tác. Quy trình rotation phải phối hợp theo thứ tự được phê duyệt: tạo khóa mới, cập nhật nơi lưu, cho ứng dụng tiếp nhận, xác minh hoạt động, thu hồi khóa cũ, rồi kiểm tra không còn client phụ thuộc.
+With KV v2, writing creates a **new secret version**. However, if this is an active API key in a partner system, updating KV **does not disable the old key** at the partner. Rotation procedures must follow an approved sequence: create the new key, update the store, let applications adopt it, verify functionality, revoke the old key, and confirm no clients still depend on it.
 
-Tương tự, xóa một phiên bản KV không tương đương với revoke token OAuth, xóa tài khoản database hoặc thu hồi chứng chỉ X.509 đã phát hành.
+Similarly, deleting a KV version is not equivalent to revoking an OAuth token, dropping a database user, or revoking an issued X.509 certificate.
 
-## 5. Credential theo yêu cầu: Database secrets engine
+## 5. On-demand credentials: Database secrets engine
 
-Một ví dụ tiêu biểu là **Database dynamic credentials**. Quản trị viên cấu hình Vault kết nối tới DB với tài khoản đủ quyền quản lý credential và một **Database role** quy định cách tạo tài khoản, quyền trên DB, TTL mặc định/tối đa cùng điều kiện liên quan.
+A classic example is **Database dynamic credentials**. Administrators configure Vault's DB connection with an account privileged enough to manage credentials, plus a **Database role** defining how accounts are created, DB permissions, default/max TTLs, and related rules.
 
-Ứng dụng Catalog hoặc một worker báo cáo có thể gọi:
+The Catalog application or a reporting worker can call:
 
 ```http
 GET /v1/database/creds/reporting
 X-Vault-Token: <VAULT_TOKEN>
 ```
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```json
 {
@@ -170,85 +170,85 @@ Phản hồi minh họa:
 }
 ```
 
-Trong ví dụ, TTL ban đầu được báo là **1.200 giây (20 phút)**. Credential do engine cấp là một đối tượng khác với Vault token dùng để gọi Vault API.
+In this example, the initial TTL is reported as **1,200 seconds (20 minutes)**. Credentials issued by the engine are distinct from the Vault token used to call the Vault API.
 
 ```mermaid
 sequenceDiagram
     participant W as Java workload
     participant V as Vault Database engine
-    participant DB as PostgreSQL lab
+    participant DB as Lab PostgreSQL
     W->>V: GET database/creds/reporting + Vault token
-    V->>DB: Tạo credential theo database role
-    DB-->>V: Username và password mới
+    V->>DB: Create credential per database role
+    DB-->>V: New username and password
     V-->>W: Data + lease_id + TTL + renewable
-    W->>DB: Kết nối bằng credential được cấp
-    opt Có thể gia hạn và chưa chạm giới hạn
+    W->>DB: Connect with issued credential
+    opt Renewable and within limits
         W->>V: Renew lease
-        V-->>W: TTL được Vault chấp nhận
+        V-->>W: Vault-accepted TTL
     end
-    alt Lease hết hạn hoặc bị revoke
-        V->>DB: Thu hồi credential theo cơ chế engine
+    alt Lease expires or is revoked
+        V->>DB: Revoke credential per engine mechanics
     end
 ```
 
-### Vai trò của Database role
+### Role of the Database role
 
-`database/creds/reporting` là **endpoint phát hành** theo Database role `reporting`, không phải một key KV có tên `creds/reporting`. Role của **secrets engine** quy định credential sẽ được tạo thế nào; nó khác với **auth role** như `auth/k8s/role/reporting-app` dùng để xác thực workload và phát hành Vault token.
+`database/creds/reporting` is an **issuance endpoint** for Database role `reporting`, not a KV key named `creds/reporting`. A **secrets engine role** defines how credentials are generated; it differs from an **auth role** such as `auth/k8s/role/reporting-app` used to authenticate a workload and issue a Vault token.
 
-**Không phải cứ gọi `vault read` là thao tác chỉ đọc, không có tác dụng phụ.** Với `database/creds/reporting`, lệnh đọc có thể tạo một tài khoản mới trên database. Vì thế việc liên tục gọi endpoint trong vòng lặp hoặc mỗi lần HTTP request của ứng dụng có thể làm tăng số credential/lease, gây tải và khó quản lý.
+**Calling `vault read` is not always a read-only operation with zero side effects.** Against `database/creds/reporting`, a read command can create a new database account. Calling that endpoint repeatedly in a tight loop or on every incoming application HTTP request can multiply credentials and leases, adding load and management overhead.
 
-### Mỗi request có thể là một lần cấp phát mới
+### Every request can trigger a new issuance
 
-| Lần gọi | Kết quả ví dụ | Điều cần chú ý |
+| Call | Example result | What to watch |
 |---|---|---|
-| Lúc 10:00 | User A, lease A | Được dùng cho một tập kết nối |
-| Lúc 10:05 | User B, lease B | Không tự gia hạn hoặc thay thế lease A |
-| Lúc 10:20 | Lease A hết hạn nếu không renew | User A có thể bị thu hồi theo cơ chế DB |
-| Sau đó | User B vẫn theo TTL của lease B | TTL của hai lease độc lập |
+| At 10:00 | User A, lease A | Used for a set of connections |
+| At 10:05 | User B, lease B | Does not automatically renew or replace lease A |
+| At 10:20 | Lease A expires if unrenewed | User A may be revoked per DB mechanics |
+| Afterward | User B still follows lease B's TTL | The two leases have independent TTLs |
 
-Đây là sơ đồ minh họa thời gian, không phải cam kết rằng mọi Database plugin luôn tạo username khác nhau trong tất cả cấu hình. Cần dựa trên contract và role/plugin của backend đang dùng.
+This timeline is illustrative, not a guarantee that every Database plugin always generates a distinct username under all configurations. Rely on the contract, role, and plugin of your backend.
 
-## 6. Static role được Vault xoay vòng: trường hợp trung gian
+## 6. Vault-rotated static roles: the middle ground
 
-Vault Database secrets engine có khái niệm **static roles**, khác với cả KV lưu credential thủ công và Database dynamic role sinh user mới cho mỗi lần gọi.
+Vault's Database secrets engine includes **static roles**, distinct from both manually stored KV credentials and Database dynamic roles that generate a new user on every call.
 
-Ví dụ:
+Example:
 
 ```text
-database/creds/reporting                -> dynamic role, có thể tạo user mới
-database/static-creds/service-account  -> static role, quản lý credential của tài khoản cố định
+database/creds/reporting                -> dynamic role, can create new users
+database/static-creds/service-account  -> static role, manages credentials for a fixed account
 ```
 
-Với static role, Vault có thể **quản lý và xoay mật khẩu của một tài khoản DB cố định** theo lịch/cấu hình. Request đọc `database/static-creds/service-account` có thể nhận credential hiện tại của tài khoản đó, thường kèm thông tin liên quan đến lịch rotation. **Đây không phải mô hình cấp một tài khoản mới cho từng lần đọc**, và cũng không nên mặc định response có secret lease giống `database/creds/<dynamic-role>`.
+With a static role, Vault can **manage and rotate the password of a fixed DB account** on a configured schedule. Reading `database/static-creds/service-account` retrieves that account's current credentials, usually alongside rotation schedule metadata. **This does not create a new account per read**, and you should not assume the response carries a secret lease identical to `database/creds/<dynamic-role>`.
 
-| Mô hình | Danh tính DB | Ai thường quản lý rotation? | Đường dẫn ví dụ |
+| Model | DB identity | Who typically manages rotation? | Example path |
 |---|---|---|---|
-| KV lưu password | Tài khoản đã tồn tại | Quy trình/hệ thống ngoài và cập nhật KV | `apps/kv/data/service/db` |
-| Database static role | Một tài khoản DB ổn định | Vault theo cấu hình static role | `database/static-creds/service-account` |
-| Database dynamic role | Tài khoản cấp theo yêu cầu | Vault tạo và thu hồi theo lease | `database/creds/reporting` |
+| KV storing password | Pre-existing account | External process/system + KV update | `apps/kv/data/service/db` |
+| Database static role | One stable DB account | Vault per static role configuration | `database/static-creds/service-account` |
+| Database dynamic role | On-demand account | Vault creates and revokes by lease | `database/creds/reporting` |
 
-**Từ “static” không có nghĩa là mật khẩu không bao giờ thay đổi.** Nó chủ yếu mô tả mô hình danh tính/tài khoản, còn rotation có thể được tự động hóa. Khi chọn API và mô hình lifecycle, hãy phân biệt rõ các trường hợp thay vì gộp tất cả vào “KV vs dynamic”.
+**The word “static” does not mean the password never changes.** It primarily describes the account identity model, while rotation can still be automated. When choosing APIs and lifecycle models, distinguish these cases rather than lumping everything into “KV vs dynamic.”
 
-## 7. Các secrets engine khác: API phát hành không luôn giống Database
+## 7. Other secrets engines: issuance APIs do not always look like Database
 
-HashiCorp Vault không chỉ lưu KV hoặc tạo database user. Một số ví dụ liên quan:
+HashiCorp Vault does more than store KV entries or create database users. Related examples:
 
-| Engine/chức năng | Endpoint khái quát | Sản phẩm của request | Lưu ý về vòng đời |
+| Engine/capability | General endpoint | Request output | Lifecycle note |
 |---|---|---|---|
-| KV v2 | `<kv>/data/<path>` | Dữ liệu đã lưu và metadata phiên bản | Không mặc nhiên có lease credential |
-| Database dynamic | `database/creds/<role>` | Credential DB mới theo role | Thường có lease và cơ chế renew/revoke |
-| Database static | `database/static-creds/<role>` | Credential của account ổn định | Rotation theo cấu hình; khác dynamic lease |
-| PKI | `certs/issue/<role>` | Chứng chỉ X.509 mới | Theo hạn chứng chỉ; lease tùy endpoint/cấu hình |
-| AWS secrets engine | Endpoint credential phù hợp role/loại AWS | Credential AWS hoặc tạm thời | TTL/renew/revoke phụ thuộc loại credential |
-| Transit | `crypto/encrypt/<key>` | Ciphertext từ plaintext | **Không** cấp account/credential mới chỉ vì gọi encrypt |
+| KV v2 | `<kv>/data/<path>` | Stored data and version metadata | No credential lease by default |
+| Database dynamic | `database/creds/<role>` | New DB credential per role | Typically has a lease and renew/revoke |
+| Database static | `database/static-creds/<role>` | Stable account credentials | Schedule-based rotation; differs from dynamic leases |
+| PKI | `certs/issue/<role>` | New X.509 certificate | Governed by cert validity; lease depends on endpoint/config |
+| AWS secrets engine | Credential endpoint matching AWS role/type | AWS or temporary credentials | TTL/renew/revoke depends on credential type |
+| Transit | `crypto/encrypt/<key>` | Ciphertext from plaintext | **Does not** issue a new account/credential just by encrypting |
 
-**Transit encryption** cho phép một ứng dụng nhờ Vault dùng khóa do Vault quản lý để mã hóa/giải mã dữ liệu; gọi `crypto/encrypt/payment-key` không giống yêu cầu một credential database động. **PKI** phát hành chứng chỉ theo yêu cầu nhưng chứng chỉ có `NotBefore`/`NotAfter`, cơ chế thu hồi và cách kiểm tra hiệu lực riêng; không được xem mọi chứng chỉ là lease có thể renew như Database.
+**Transit encryption** lets an application ask Vault to encrypt/decrypt data using a Vault-managed key; calling `crypto/encrypt/payment-key` is nothing like requesting a dynamic database credential. **PKI** issues certificates on demand, yet certificates have `NotBefore`/`NotAfter`, revocation mechanics, and their own validation flows; do not treat every certificate as a renewable Database-style lease.
 
-Khả năng phát lease, gia hạn và thu hồi phụ thuộc secrets engine, loại role, plugin và phiên bản Vault. Luôn kiểm tra metadata thực tế của response và cơ chế backend trước khi thiết kế ứng dụng.
+Lease issuance, renewal, and revocation capabilities depend on the secrets engine, role type, plugin, and Vault version. Always inspect real response metadata and backend behavior before designing your application.
 
-## 8. ACL policy: cùng là `read` nhưng hậu quả khác nhau
+## 8. ACL policies: same `read`, different consequences
 
-Vault sử dụng policy để xác định token có capability nào trên **API path**. Với KV v2 tại `apps/kv/`, cấp quyền chỉ đọc một key:
+Vault uses policies to determine which capabilities a token has on an **API path**. For KV v2 at `apps/kv/`, granting read-only access to one key:
 
 ```hcl
 path "apps/kv/data/catalog/config" {
@@ -256,7 +256,7 @@ path "apps/kv/data/catalog/config" {
 }
 ```
 
-Với Database dynamic role `reporting`, có thể cấp quyền:
+For Database dynamic role `reporting`, you can grant:
 
 ```hcl
 path "database/creds/reporting" {
@@ -264,9 +264,9 @@ path "database/creds/reporting" {
 }
 ```
 
-Hai stanza đều dùng capability `read` nhưng tác động khác nhau: đọc KV trả lại giá trị đã lưu, còn đọc Database dynamic endpoint có thể tạo credential/lease mới. Vì vậy chính sách hạn chế theo **role và path cụ thể** rất quan trọng. Không cấp `read` trên `database/creds/*` cho mọi ứng dụng nếu chúng chỉ cần một role.
+Both stanzas use the `read` capability, yet their effects differ: reading KV returns stored data, whereas reading the Database dynamic endpoint can create new credentials and leases. Scoping policies tightly by **specific role and path** is therefore critical. Never grant `read` on `database/creds/*` to every application if each only needs one role.
 
-Với PKI `issue/`, policy thường cần `update` thay vì `read`:
+For PKI `issue/`, policies typically require `update` instead of `read`:
 
 ```hcl
 path "certs/issue/client-cert" {
@@ -274,43 +274,43 @@ path "certs/issue/client-cert" {
 }
 ```
 
-Policy PKI ở trên chỉ cho phép gọi endpoint issue theo role `client-cert` nếu các điều kiện khác thỏa mãn; **role PKI** vẫn phải giới hạn domain, SAN, TTL và các tham số được phép.
+This PKI policy only permits calling the issue endpoint for role `client-cert` when other conditions pass; the **PKI role** must still restrict domains, SANs, TTLs, and allowed parameters.
 
-### Auth role không phải secrets role
+### Auth roles are not secrets roles
 
 ```text
-auth/k8s/role/report-worker       -> Auth role kiểm chứng workload
-database/roles/reporting         -> Secrets role mô tả credential DB
-database/creds/reporting         -> Endpoint phát credential DB
-apps/kv/data/catalog/config      -> Endpoint đọc giá trị KV v2
+auth/k8s/role/report-worker       -> Auth role verifying workload
+database/roles/reporting         -> Secrets role describing DB credentials
+database/creds/reporting         -> Endpoint issuing DB credentials
+apps/kv/data/catalog/config      -> Endpoint reading KV v2 values
 ```
 
-Workload có thể đăng nhập bằng Kubernetes/AppRole/JWT để nhận Vault token với policy `read` trên `database/creds/reporting`. Token đó không tự có quyền quản trị Database role hay đọc toàn bộ mount.
+A workload can log in via Kubernetes/AppRole/JWT to receive a Vault token carrying a `read` policy on `database/creds/reporting`. That token does not gain administrative permissions over the Database role or read access across the whole mount.
 
-Khi viết policy, **không thêm tiền tố HTTP `/v1/` vào path**. Cũng đừng nhầm `data/` của KV v2 với `creds/` của Database engine: mỗi engine có hợp đồng API riêng.
+When writing policies, **do not add the `/v1/` HTTP prefix to paths**. Also do not confuse KV v2's `data/` with the Database engine's `creds/`: each engine has its own API contract.
 
-## 9. Token TTL và secret lease TTL là hai vòng đời
+## 9. Token TTL and secret lease TTL are two lifecycles
 
-Một workload dùng credential động thường phải đồng thời quản lý hai loại thời hạn:
+A workload using dynamic credentials usually has to manage two kinds of lifetimes simultaneously:
 
-1. **Vault token TTL**: còn bao lâu ứng dụng có thể dùng token để gọi Vault API.
-2. **Secret lease TTL**: còn bao lâu credential động được Vault quản lý trước khi cần renew/reissue hoặc bị thu hồi.
+1. **Vault token TTL**: how much longer the application can use the token to call Vault APIs.
+2. **Secret lease TTL**: how much longer Vault keeps the dynamic credential active before it must be renewed, reissued, or revoked.
 
 ```text
-Vault token (qua auth Kubernetes)
-    TTL: 45 phút
+Vault token (via Kubernetes auth)
+    TTL: 45 minutes
     |
     +-- GET database/creds/reporting
                |
-               +-- Credential A + lease A, TTL: 20 phút
+               +-- Credential A + lease A, TTL: 20 minutes
                |
-               +-- Lần gọi tiếp theo:
-                    Credential B + lease B, TTL: 20 phút
+               +-- Next call:
+                    Credential B + lease B, TTL: 20 minutes
 ```
 
-Ví dụ trên dùng TTL giả định để dễ tính. Nếu ứng dụng renew Vault token thành công, **không có nghĩa lease A và B tự được renew**. Nếu một lease hết hạn, **không có nghĩa Vault token đã hết hạn**. Hơn nữa, revoke token có thể kéo theo hệ quả cho các lease liên quan theo cơ chế Vault.
+The example above uses hypothetical TTLs for easy math. If the application successfully renews its Vault token, **that does not automatically renew leases A and B**. If a lease expires, **that does not mean the Vault token has expired**. Furthermore, revoking a token can trigger revocation of associated leases under Vault's mechanics.
 
-### Đọc các trường của dynamic secret
+### Reading dynamic secret fields
 
 ```json
 {
@@ -324,18 +324,18 @@ Ví dụ trên dùng TTL giả định để dễ tính. Nếu ứng dụng rene
 }
 ```
 
-- `lease_id`: định danh **lease cụ thể**, không phải Database role và không phải Vault token.
-- `lease_duration`: TTL tính bằng **giây** tại thời điểm phản hồi.
-- `renewable`: lease có thể được đề nghị gia hạn; `true` không bảo đảm renew thành công mọi lần hoặc vượt giới hạn tối đa.
-- `data`: credential, phải giữ bí mật.
+- `lease_id`: identifies the **specific lease**, not the Database role and not the Vault token.
+- `lease_duration`: TTL in **seconds** at response time.
+- `renewable`: whether renewal can be requested; `true` does not guarantee every renewal succeeds or exceeds max limits.
+- `data`: credentials, which must be kept secret.
 
-Nếu lease không renewable, gần giới hạn tối đa hoặc renew thất bại vì lý do cố định, ứng dụng thường phải **yêu cầu credential mới**. Việc thay credential có thể đòi hỏi cập nhật connection pool và ngừng dùng kết nối cũ theo chính sách.
+If a lease is non-renewable, approaches its maximum limit, or fails renewal permanently, the application must **request new credentials**. Swapping credentials can require updating connection pools and retiring old connections per policy.
 
-## 10. Spring Vault: đọc dữ liệu KV và lấy credential động
+## 10. Spring Vault: reading KV data and obtaining dynamic credentials
 
-Spring Vault cung cấp `VaultTemplate` để gọi API, và các operations chuyên biệt cho KV. Giả sử bean `VaultTemplate` đã được cấu hình với TLS, workload authentication và session manager phù hợp.
+Spring Vault provides `VaultTemplate` to call APIs, plus dedicated operations for KV. Assume the `VaultTemplate` bean is already configured with TLS, workload authentication, and an appropriate session manager.
 
-### 10.1. Đọc KV v2 bằng operations chuyên biệt
+### 10.1. Reading KV v2 with dedicated operations
 
 ```java
 import org.springframework.stereotype.Service;
@@ -354,24 +354,24 @@ public class PartnerConfigurationReader {
     }
 
     public String readPartnerApiKey() {
-        // Relative path trong mount KV, KHÔNG thêm /v1/, data/ hay mount.
+        // Relative path inside the KV mount; DO NOT add /v1/, data/, or the mount.
         VaultResponse response = kv.get("catalog/config");
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Không tìm thấy cấu hình Catalog");
+            throw new IllegalStateException("Catalog configuration not found");
         }
 
         Object value = response.getData().get("partnerApiKey");
         if (!(value instanceof String) || ((String) value).isBlank()) {
-            throw new IllegalStateException("partnerApiKey không hợp lệ");
+            throw new IllegalStateException("Invalid partnerApiKey");
         }
         return (String) value;
     }
 }
 ```
 
-Điểm quan trọng: `opsForKeyValue("apps/kv", KV_2)` xác định mount và backend KV v2; `get("catalog/config")` chỉ nhận relative path. Spring Vault xử lý đoạn `data/` của API KV v2 và trả map dữ liệu secret cho operations này.
+Key point: `opsForKeyValue("apps/kv", KV_2)` specifies the mount and KV v2 backend; `get("catalog/config")` takes only the relative path. Spring Vault handles the KV v2 API's `data/` segment and returns the unwrapped secret data map.
 
-### 10.2. Yêu cầu credential động bằng VaultTemplate
+### 10.2. Requesting dynamic credentials with VaultTemplate
 
 ```java
 import org.springframework.stereotype.Service;
@@ -388,157 +388,157 @@ public class ReportingCredentialRequester {
     }
 
     public VaultResponse issueDatabaseCredential() {
-        // API path thực của Database engine, KHÔNG có /v1/.
+        // Actual Database engine API path, WITHOUT /v1/.
         VaultResponse response = vaultTemplate.read("database/creds/reporting");
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Vault chưa cấp credential Database");
+            throw new IllegalStateException("Vault did not issue Database credentials");
         }
 
         if (response.getLeaseId() == null || response.getLeaseId().isBlank()) {
-            throw new IllegalStateException("Thiếu lease ID cho dynamic credential");
+            throw new IllegalStateException("Missing lease ID for dynamic credential");
         }
         if (!(response.getData().get("username") instanceof String)
                 || !(response.getData().get("password") instanceof String)) {
-            throw new IllegalStateException("Credential Database không hợp lệ");
+            throw new IllegalStateException("Invalid Database credential");
         }
 
-        // Chỉ chuyển cho lớp quản lý lifecycle. Không log hoặc serialize response.
+        // Pass only to the lifecycle management layer. Never log or serialize the response.
         return response;
     }
 }
 ```
 
-**Lưu ý:** Mỗi lần gọi `issueDatabaseCredential()` có thể tạo một credential mới. Đừng gọi phương thức này trước mỗi SQL query hoặc mỗi HTTP request nếu ứng dụng thực sự cần một pool kết nối dùng chung có quản lý vòng đời. Đoạn mã chỉ thể hiện yêu cầu cấp phát và kiểm tra cấu trúc; **chưa triển khai cache, renew, revoke, rotation hay thay đổi DataSource**.
+**Note:** Every call to `issueDatabaseCredential()` can create a brand-new credential. Do not call this method before every SQL query or every HTTP request when the application actually needs a shared, lifecycle-managed connection pool. This snippet demonstrates only issuance and structural validation; **it does not yet implement caching, renewal, revocation, rotation, or DataSource updates**.
 
-### 10.3. Phần nào thuộc trách nhiệm nào?
+### 10.3. Which responsibility belongs where?
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `ClientAuthentication` | Dùng Kubernetes, AppRole, JWT hoặc phương thức phù hợp để lấy Vault token |
-| Session manager | Cung cấp token cho request; có thể quản lý token renewal/re-login theo implementation |
-| `VaultTemplate` | Gọi endpoint KV/Database/PKI/Transit của Vault |
-| `VaultKeyValueOperations` | Hiểu API KV v1/v2, nhận relative path và diễn giải dữ liệu KV |
-| `SecretLeaseContainer` | Có thể hỗ trợ theo dõi và xử lý lease của secret được đăng ký quản lý |
-| Lớp nghiệp vụ/connection pool | Dùng credential, phản ứng khi secret thay đổi, thay kết nối an toàn |
-| Vault server + backend | Xác thực token, đánh giá ACL, cấp phát hoặc trả secret, quản lý lease |
+| `ClientAuthentication` | Uses Kubernetes, AppRole, JWT, or another suitable method to obtain a Vault token |
+| Session manager | Supplies tokens for requests; may manage token renewal/re-login per implementation |
+| `VaultTemplate` | Calls Vault's KV/Database/PKI/Transit endpoints |
+| `VaultKeyValueOperations` | Understands KV v1/v2 APIs, accepts relative paths, and unwraps KV data |
+| `SecretLeaseContainer` | Can track and manage leases for registered secrets |
+| Business layer / connection pool | Uses credentials, reacts to secret changes, rotates connections safely |
+| Vault server + backend | Authenticates tokens, evaluates ACLs, issues or returns secrets, manages leases |
 
-`VaultTemplate.read(...)` không tự biến một lần đọc thành một **quy trình quản lý lease lâu dài**. Khi ứng dụng cần dynamic secrets trong nhiều giờ/ngày, cần chọn cơ chế lifecycle phù hợp, chẳng hạn tích hợp `SecretLeaseContainer` và listener, hoặc tích hợp đã được framework dự án hỗ trợ.
+`VaultTemplate.read(...)` does not turn a single read into a **long-lived lease management workflow**. When an application needs dynamic secrets for hours or days, choose an appropriate lifecycle mechanism, such as integrating `SecretLeaseContainer` with listeners or framework-supported integrations.
 
-## 11. Renewal, reissue và rotation khi dùng dynamic credentials
+## 11. Renewal, reissuance, and rotation with dynamic credentials
 
-Với credential cấp theo yêu cầu, có ba lựa chọn không được nhầm:
+With on-demand credentials, three choices must not be confused:
 
-| Hành động | Mục tiêu | Hậu quả đối với ứng dụng |
+| Action | Goal | Impact on application |
 |---|---|---|
-| **Renew lease** | Gia hạn thời hạn của credential đang dùng, nếu được phép | Thường tiếp tục dùng credential hiện tại |
-| **Reissue/obtain new credential** | Xin một credential mới từ engine | Có thể đổi username/password và lease ID |
-| **Revoke lease** | Yêu cầu Vault thu hồi credential/tài nguyên gắn với lease | Không tiếp tục dựa vào credential cũ |
-| **Rotate stored KV secret** | Cập nhật dữ liệu đã lưu ở KV | Ứng dụng phải đọc giá trị mới; backend ngoài cần đồng bộ riêng |
-| **Renew Vault token** | Kéo dài phiên truy cập Vault | Không mặc nhiên thay đổi TTL của secret lease |
+| **Renew lease** | Extend the lifetime of the currently used credential, if permitted | Usually keeps using the current credential |
+| **Reissue/obtain new credential** | Request a fresh credential from the engine | May change username/password and lease ID |
+| **Revoke lease** | Instruct Vault to revoke the credential/resource tied to the lease | Cannot continue relying on the old credential |
+| **Rotate stored KV secret** | Update stored value in KV | App must fetch the new value; external backend must sync separately |
+| **Renew Vault token** | Extend the Vault access session | Does not automatically alter secret lease TTLs |
 
-Ví dụ lệnh dành cho **lease thử nghiệm** có quyền thích hợp:
+Example commands for a **test lease** with appropriate permissions:
 
 ```bash
-# Lease ID cụ thể được Vault trả sau khi cấp credential, không phải tên role.
+# Specific lease ID returned by Vault after issuing credentials, not the role name.
 vault lease lookup <LEASE_ID>
 
-# Yêu cầu gia hạn 15 phút, Vault có thể giới hạn hoặc từ chối.
+# Request a 15-minute extension; Vault may cap or reject it.
 vault lease renew -increment=15m <LEASE_ID>
 
-# Chỉ revoke lease của lab sau khi không còn client sử dụng.
+# Revoke only lab leases once no clients are still using them.
 vault lease revoke <LEASE_ID>
 ```
 
-**Không nên cấp wildcard quyền quản trị `sys/leases/*` cho mọi ứng dụng.** Chính sách đọc credential và quyền quản lý lease là những phạm vi cần được đánh giá riêng; một token có `read` trên `database/creds/reporting` không mặc nhiên được lookup/revoke tùy ý mọi lease.
+**Do not grant `sys/leases/*` wildcard admin permissions to every application.** Credential-reading policies and lease-management permissions should be evaluated separately; a token with `read` on `database/creds/reporting` does not automatically gain unrestricted lookup/revoke rights on all leases.
 
-### Chuyển credential cho connection pool
+### Shifting credentials in a connection pool
 
 ```mermaid
 flowchart TD
-    A["Lấy credential + lease"] --> B["Tạo pool/connection mới"]
-    B --> C["Kiểm thử DB connection"]
-    C --> D{"Pool mới hoạt động?"}
-    D -->|Có| E["Chuyển traffic sang pool mới"]
-    E --> F["Drain/đóng pool cũ theo chính sách"]
-    F --> G["Revoke lease cũ khi được phép và phù hợp"]
-    D -->|Không| H["Báo lỗi, retry có giới hạn, bảo vệ credential cũ còn hợp lệ"]
+    A["Fetch credential + lease"] --> B["Create new pool/connections"]
+    B --> C["Test DB connection"]
+    C --> D{"New pool healthy?"}
+    D -->|Yes| E["Shift traffic to new pool"]
+    E --> F["Drain/close old pool per policy"]
+    F --> G["Revoke old lease when permitted and safe"]
+    D -->|No| H["Report error, bounded retry, preserve valid old credential"]
 ```
 
-Việc revoke credential cũ **trước khi** pool mới hoạt động có thể làm mất kết nối của dịch vụ. Ngược lại, giữ credential cũ hoạt động quá lâu làm tăng bề mặt tấn công. Thứ tự thay đổi cần được thiết kế theo độ dài giao dịch, thời hạn lease còn lại và khả năng revoke của backend.
+Revoking old credentials **before** the new pool is healthy can drop service connectivity. Conversely, leaving old credentials active too long widens the attack surface. Coordinate the transition order based on transaction length, remaining lease lifetime, and backend revocation behavior.
 
-Vault có thể không cắt ngay mọi phiên database đang mở khi lease hết hạn; tác động của revoke phụ thuộc plugin và hệ thống đích. Ứng dụng vẫn phải kiểm soát pool và không dựa hoàn toàn vào một sự kiện thu hồi phía Vault để đóng toàn bộ kết nối.
+Vault may not immediately sever every open database session when a lease expires; revocation behavior depends on the plugin and target system. Applications must still manage their pools rather than relying solely on Vault-side revocation to close connections.
 
-## 12. Chính sách cache và refresh phải theo loại secret
+## 12. Caching and refresh policies must match secret type
 
 ### Stored KV
 
-Ứng dụng có thể cân nhắc cache một số bí mật KV trong bộ nhớ trong thời gian cần thiết để giảm số lần gọi Vault, **nếu** chính sách an toàn cho phép. Cần định nghĩa rõ khi nào refresh và phản ứng khi key bị rotate. KV v2 cho phép đọc metadata version, nhưng không tự gửi sự kiện “hãy cập nhật ứng dụng” đến mọi client.
+Applications may consider caching certain KV secrets in memory for as long as needed to reduce Vault calls, **if** security policy permits. Define explicitly when to refresh and how to react when keys rotate. KV v2 allows reading version metadata, yet does not push “please refresh” events to clients automatically.
 
-Không được xem `lease_duration=0` của KV là “cache vô hạn”. Thời gian cache nên lấy từ nhu cầu nghiệp vụ, rủi ro bảo mật và chính sách rotation của bí mật.
+Do not interpret KV's `lease_duration=0` as “cache forever.” Cache duration should come from business needs, security risk, and secret rotation policy.
 
 ### Dynamic credentials
 
-Với dynamic credentials, cache thường liên quan đến **thời gian sống được quản lý bởi lease**. Cần:
+With dynamic credentials, caching generally corresponds to the **lease-managed lifetime**. Ensure you:
 
-- Lưu lease ID và TTL trong thành phần quản lý vòng đời đã được bảo vệ.
-- Không yêu cầu cấp credential mới cho mỗi thao tác khi dùng một nguồn kết nối chia sẻ.
-- Gia hạn sớm nếu lease renewable và còn trong giới hạn.
-- Chuẩn bị cấp lại credential khi lease không thể renew, gần max TTL hoặc đã hết hạn.
-- Xử lý trường hợp Vault tạm unavailable, token hết hạn và connection pool phải chuyển credential.
+- Store lease ID and TTL inside a protected lifecycle component.
+- Avoid requesting new credentials per operation when using a shared connection source.
+- Renew early if the lease is renewable and within bounds.
+- Prepare to reissue credentials when a lease is non-renewable, nears max TTL, or expires.
+- Handle temporary Vault unavailability, token expiration, and pool credential switches.
 
-**Mức cache phù hợp phụ thuộc loại credential.** Ví dụ một batch job chạy vài phút có thể lấy một credential ngắn hạn và revoke khi kết thúc. Một service chạy liên tục cần lifecycle tự động đáng tin cậy.
+**Appropriate caching depends on credential type.** A 5-minute batch job can acquire a short-lived credential and revoke it upon completion. A long-running service requires reliable automated lifecycle management.
 
-## 13. Chọn mô hình nào cho từng trường hợp?
+## 13. Which model fits each use case?
 
-| Nhu cầu | Hướng tiếp cận phù hợp | Lý do và điều kiện |
+| Requirement | Suitable approach | Rationale and conditions |
 |---|---|---|
-| API key do bên thứ ba phát hành, không có API cấp mới | KV v2 để lưu và quản lý version | Có kế hoạch rotation/thu hồi với đối tác |
-| Cấu hình nhạy cảm ổn định của một dịch vụ | KV v2 + policy chỉ đọc đúng key | Quản lý người ghi, version và cache/refresh |
-| Dịch vụ cần tài khoản DB ngắn hạn | Database dynamic role | Vault tạo/revoke credential theo lease; cần quản lý pool |
-| Hệ thống legacy chỉ hỗ trợ username DB cố định | Database static role nếu plugin hỗ trợ | Vault có thể xoay password cho account ổn định |
-| CI job cần credential cloud tạm thời | Engine/role phát credential phù hợp (ví dụ AWS) | Ưu tiên thời hạn ngắn và thu hồi theo backend |
-| Ứng dụng cần chứng chỉ mTLS mới | PKI issue theo role | Tuân thủ SAN/domain/TTL/CRL/OCSP và quản lý chứng chỉ |
-| Cần mã hóa dữ liệu nhưng không lấy khóa về ứng dụng | Transit encrypt/decrypt | Đây là API crypto, không phải cấp credential Database |
+| Single API key issued by a third party with no issuance API | KV v2 to store and version | Maintain rotation/revocation plan with the partner |
+| Stable sensitive config for a service | KV v2 + read-only policy on exact key | Control writers, versions, and cache/refresh |
+| Service needing short-lived DB accounts | Database dynamic role | Vault creates/revokes credentials by lease; requires pool management |
+| Legacy system supporting only a fixed DB username | Database static role if supported | Vault can rotate the password of a stable account |
+| CI job needing temporary cloud credentials | Appropriate credential engine/role (e.g., AWS) | Favor short lifetimes and backend revocation |
+| App needing fresh mTLS certificates | PKI issue by role | Enforce SAN/domain/TTL/CRL/OCSP and certificate management |
+| Need data encryption without bringing keys into the app | Transit encrypt/decrypt | Crypto API, not Database credential issuance |
 
-Một hệ thống có thể kết hợp các mô hình: cấu hình đối tác lưu KV, tài khoản database động, chứng chỉ dịch vụ qua PKI và dữ liệu nhạy cảm mã hóa qua Transit. **Không cần ép mọi bí mật vào một loại engine**, nhưng phải giữ policy và vòng đời riêng cho từng loại.
+A system can combine models: partner configs in KV, dynamic database accounts, service certs via PKI, and sensitive payloads encrypted via Transit. **There is no need to force every secret into one engine**, as long as each keeps its own policies and lifecycle.
 
-## 14. Rủi ro bảo mật và cách giảm thiểu
+## 14. Security risks and mitigations
 
-- **Vault token là bearer credential:** lấy token bằng auth workload (Kubernetes, AppRole, JWT...) và dùng policy quyền tối thiểu; tránh root token trong ứng dụng.
-- **KV tĩnh có thể giữ giá trị cũ:** khi rotate giá trị ở hệ thống ngoài, phải cập nhật KV và đảm bảo client đã chuyển trước khi thu hồi credential cũ.
-- **Dynamic credential có thể bị cấp quá nhiều:** không gọi endpoint cấp phát trên mỗi query nếu không cần; theo dõi số lượng lease và lỗi backend.
-- **Lease TTL không phải biên bảo mật tuyệt đối của hệ thống ngoài:** thu hồi thực tế phụ thuộc backend, phiên kết nối đang mở và cơ chế plugin.
-- **TLS và mã hóa khi lưu đều cần thiết:** ứng dụng dùng HTTPS và xác minh CA/hostname; Vault bảo vệ dữ liệu trong storage nhưng không bảo vệ plaintext đã bị client ghi ra log.
-- **Đừng log toàn bộ `VaultResponse`:** response động có password; KV có thể chứa khóa API; audit và telemetry phải redaction phù hợp.
-- **Dùng path ACL đúng semantics:** KV v2 đọc tại `<mount>/data/<key>`, Database dynamic tại `database/creds/<role>`, PKI issue tại `certs/issue/<role>`.
-- **Giám sát vòng đời:** đo tỷ lệ đọc KV, cấp credential, renew, revoke, rotation, lỗi `403`/`404` và kết nối backend; không ghi giá trị bí mật vào metric label.
-- **Kiểm thử lỗi:** tính đến Vault sealed/unavailable, token TTL, mất kết nối DB, không renew được và cấu hình role không còn hợp lệ.
+- **Vault tokens are bearer credentials:** obtain tokens via workload auth (Kubernetes, AppRole, JWT, etc.) with least-privilege policies; avoid root tokens in applications.
+- **Static KV can retain stale values:** when rotating values externally, update KV and ensure clients switch before revoking old credentials.
+- **Dynamic credentials can be over-issued:** avoid calling issuance endpoints per query unnecessarily; monitor lease counts and backend errors.
+- **Lease TTL is not an absolute external security boundary:** actual revocation depends on backend, open sessions, and plugin behavior.
+- **Both TLS and encryption at rest are needed:** applications must use HTTPS and verify CA/hostname; Vault protects data in storage but cannot protect plaintext written by clients into logs.
+- **Never log full `VaultResponse` objects:** dynamic responses hold passwords; KV may hold API keys; audits and telemetry require proper redaction.
+- **Match ACL paths to endpoint semantics:** KV v2 reads at `<mount>/data/<key>`, Database dynamic at `database/creds/<role>`, PKI issue at `certs/issue/<role>`.
+- **Monitor lifecycles:** measure KV read rates, credential issuance, renewals, revocations, rotations, `403`/`404` errors, and backend connectivity; never place secret values in metric labels.
+- **Test failure modes:** account for Vault sealed/unavailable, token TTL, DB connection loss, renewal failures, and invalidated role configs.
 
-## 15. Chẩn đoán lỗi theo loại secret
+## 15. Troubleshooting by secret type
 
-| Hiện tượng | Có thể do | Hướng xác minh |
+| Symptom | Possible cause | How to verify |
 |---|---|---|
-| KV v2 trả `404` | Key không tồn tại, version bị xóa, mount sai hoặc dùng path KV v1 | Kiểm tra `vault secrets list -detailed`, `data/`, relative path và metadata key |
-| KV v2 trả `403` | Token thiếu `read` tại `apps/kv/data/catalog/config` | Dùng token workload chạy `vault token capabilities` đúng API path |
-| Database `creds` trả `403` | Token thiếu quyền đọc role hoặc session không hợp lệ | Kiểm tra `database/creds/reporting`, auth role và policy |
-| Database `creds` lỗi dù ACL đúng | Database role, connection/backend, plugin hoặc quyền tạo user có vấn đề | Kiểm tra trạng thái engine/backend và log đã lọc thông tin nhạy cảm |
-| Số lượng tài khoản DB tăng bất thường | Ứng dụng liên tục gọi API phát credential | Kiểm tra tần suất cấp phát, lease và chiến lược pool/cache |
-| Database credential từng dùng được rồi hết hiệu lực | Lease hết hạn hoặc bị revoke | Xác minh TTL, renewal/reissue và connection pool |
-| Token vẫn valid nhưng credential DB bị từ chối | Token TTL khác secret lease TTL | Theo dõi lifecycle của lease thay vì chỉ session manager |
-| KV key đã rotate nhưng ứng dụng vẫn dùng giá trị cũ | Cache/refresh chưa cập nhật | Kiểm tra chiến lược refresh và thứ tự thu hồi credential cũ |
-| PKI cert hết hạn dù Vault token vẫn valid | Chứng chỉ có thời hạn riêng | Kiểm tra `NotAfter`, cấp chứng chỉ mới và cấu hình TLS |
-| App đọc lại response chứa `lease_id=""` ở KV | KV không phát dynamic credential lease | Không renew KV; quản lý version/rotation riêng |
+| KV v2 returns `404` | Key missing, version deleted, wrong mount, or KV v1 path used | Check `vault secrets list -detailed`, `data/`, relative path, and key metadata |
+| KV v2 returns `403` | Token lacks `read` on `apps/kv/data/catalog/config` | Run `vault token capabilities` with workload token on exact API path |
+| Database `creds` returns `403` | Token lacks permission on role or invalid session | Check `database/creds/reporting`, auth role, and policies |
+| Database `creds` fails despite valid ACL | Database role, connection/backend, plugin, or user-creation permissions issue | Inspect engine/backend state and redacted logs |
+| DB account count spikes abnormally | App repeatedly calls credential-issuance API | Check issuance frequency, leases, and pool/cache strategy |
+| Previously working DB credential stops working | Lease expired or revoked | Verify TTL, renewal/reissuance, and connection pool |
+| Token still valid, yet DB credential rejected | Token TTL differs from secret lease TTL | Track lease lifecycle instead of only session manager |
+| KV key rotated, yet app still uses old value | Cache/refresh has not updated | Check refresh strategy and old-credential revocation order |
+| PKI cert expired while Vault token remains valid | Certificate has its own validity period | Check `NotAfter`, issue fresh cert, and check TLS config |
+| App sees `lease_id=""` in KV response | KV does not issue dynamic credential leases | Do not renew KV; manage versions/rotation separately |
 
-Lỗi TLS/network có thể xuất hiện **trước** cả auth và secrets engine; cần xác minh HTTPS, Vault initialized/unsealed và token trước khi kết luận lỗi do loại secret.
+TLS/network errors can occur **before** auth or secrets engines ever run; verify HTTPS, Vault initialized/unsealed state, and tokens before blaming the secret type.
 
-## 16. Thực hành với Vault lab
+## 16. Practice in a Vault lab
 
-**Điều kiện:** sử dụng Vault lab riêng, không dùng credential production. Có KV v2 mount `lab/kv/` (hoặc quyền bật), và **nếu muốn thử dynamic credential**, cần có một Database secrets engine đã được quản trị viên lab cấu hình kết nối và role `reporting` trên cơ sở dữ liệu lab. Chỉ bật Database engine chưa đủ để yêu cầu credential; phải có database connection và role phù hợp.
+**Prerequisites:** Use a dedicated Vault lab, never production credentials. Have a KV v2 mount `lab/kv/` (or permission to enable it), and **if testing dynamic credentials**, have a Database secrets engine configured by a lab admin with a connection and role `reporting` on a lab database. Enabling the Database engine alone is not enough to request credentials; you must have an active database connection and matching role.
 
-### Bài A — Quan sát stored KV secret
+### Exercise A — Observe a stored KV secret
 
-1. Kiểm tra `lab/kv/` là KV v2 bằng `vault secrets list -detailed`.
-2. Ghi key giả:
+1. Confirm `lab/kv/` is KV v2 via `vault secrets list -detailed`.
+2. Write a dummy key:
 
 ```bash
 vault kv put -mount=lab/kv catalog/config partnerApiKey=DEMO_FIRST
@@ -546,65 +546,65 @@ vault kv get -mount=lab/kv catalog/config
 vault kv metadata get -mount=lab/kv catalog/config
 ```
 
-3. Đọc lại lần nữa; giải thích vì sao cùng một key và version có thể trả giá trị giống nhau.
-4. Thay phiên bản bằng giá trị giả mới:
+3. Read again; explain why the same key and version return identical values.
+4. Replace the version with a new dummy value:
 
 ```bash
 vault kv put -mount=lab/kv catalog/config partnerApiKey=DEMO_SECOND
 vault kv metadata get -mount=lab/kv catalog/config
 ```
 
-5. Xác định số version mới, phân biệt nó với TTL và lease. Không kết luận `DEMO_FIRST` đã bị thu hồi ở hệ thống ngoài chỉ vì KV được cập nhật.
+5. Identify the new version number and distinguish it from TTL and leases. Do not conclude `DEMO_FIRST` has been revoked externally merely because KV was updated.
 
-### Bài B — Quan sát credential cấp theo yêu cầu
+### Exercise B — Observe an on-demand credential
 
-Với role `reporting` trên **database lab** đã được thiết lập:
+With role `reporting` configured on a **lab database**:
 
 ```bash
-# Có thể tạo credential thật của database lab, không in kết quả ra log chia sẻ.
+# May create a real lab-database credential; do not print results to shared logs.
 vault read database/creds/reporting
 ```
 
-1. Ghi nhận **chỉ** `lease_duration`, `lease_renewable` và sự tồn tại của `lease_id` vào phiếu thử nghiệm; bảo vệ username/password và lease ID.
-2. Nếu được phép và an toàn, yêu cầu credential lần hai rồi so sánh **khái niệm** lease mới với lease cũ mà không tiết lộ dữ liệu nhạy cảm.
-3. Quan sát các lease bằng công cụ được cấp quyền phù hợp. Nếu lease renewable, có thể thử renew **một lease cụ thể** với quyền hợp lệ.
-4. Thu hồi riêng các lease tạo cho lab sau khi không còn kết nối đang sử dụng, theo quy trình lab; không chạy lệnh revoke theo prefix trên môi trường chia sẻ.
+1. Record **only** `lease_duration`, `lease_renewable`, and the existence of `lease_id` in your lab notes; protect username/password and lease ID.
+2. If permitted and safe, request a second credential and compare the **concept** of the new lease vs. the old lease without exposing sensitive fields.
+3. Inspect leases with suitably privileged tools. If renewable, try renewing **one specific lease** with valid permissions.
+4. Revoke lab-created leases individually once no active connections remain, per lab rules; never run prefix-based revoke commands on a shared environment.
 
-### Bài C — Kiểm tra quyền và Spring Vault
+### Exercise C — Verify permissions and Spring Vault
 
-1. Tạo policy chỉ `read` trên `lab/kv/data/catalog/config` cho một token lab.
-2. Tạo policy khác chỉ `read` trên `database/creds/reporting` nếu có Database engine lab.
-3. Xác nhận token KV đọc được key KV nhưng không tự được cấp credential Database; token Database được cấp credential theo role nhưng không mặc nhiên đọc mọi key KV.
-4. Dùng `VaultTemplate.opsForKeyValue("lab/kv", KV_2).get("catalog/config")` để đọc stored secret.
-5. Dùng `VaultTemplate.read("database/creds/reporting")` trên một phiên có quyền và kiểm tra các trường lease; **không hiển thị password trong log hoặc báo cáo**.
-6. Mô tả cách xử lý khi Vault token vẫn còn TTL nhưng lease Database đã hết, hoặc khi KV version thay đổi mà ứng dụng vẫn cache giá trị cũ.
+1. Create a policy granting only `read` on `lab/kv/data/catalog/config` for one lab token.
+2. Create another policy granting only `read` on `database/creds/reporting` if the lab Database engine is available.
+3. Verify the KV token reads the KV key yet cannot issue Database credentials; the Database token receives role credentials yet cannot arbitrarily read KV keys.
+4. Use `VaultTemplate.opsForKeyValue("lab/kv", KV_2).get("catalog/config")` to read the stored secret.
+5. Use `VaultTemplate.read("database/creds/reporting")` in an authorized session and inspect lease fields; **never display passwords in logs or reports**.
+6. Describe how to handle the case where the Vault token still has TTL while the Database lease has expired, or when the KV version changes while the application caches the old value.
 
-### Bài D — Bảng quyết định thực tế
+### Exercise D — Practical decision matrix
 
-Xét ba trường hợp sau và chọn chiến lược:
+Evaluate these three scenarios and choose a strategy:
 
-| Tình huống | Lựa chọn phù hợp | Vì sao? |
+| Scenario | Suitable choice | Why? |
 |---|---|---|
-| Khóa API duy nhất do đối tác phát hành thủ công | KV v2 | Vault lưu/chia sẻ có kiểm soát; rotation phụ thuộc đối tác |
-| Batch job dài 5 phút cần credential PostgreSQL riêng | Database dynamic role | Credential ngắn hạn, phân quyền qua DB role và lease |
-| Legacy service chỉ chấp nhận một tài khoản DB cố định | Database static role nếu hỗ trợ | Có thể tự động xoay mật khẩu của tài khoản cố định |
+| Single API key issued manually by a partner | KV v2 | Vault stores/shares under access control; rotation depends on partner |
+| 5-minute batch job needing a dedicated PostgreSQL credential | Database dynamic role | Short-lived credential, scoped via DB role and lease |
+| Legacy service accepting only one fixed DB account | Database static role if supported | Can automatically rotate the fixed account's password |
 
-**Tiêu chí hoàn thành:** người học giải thích được tại sao đọc KV v2 khác gọi endpoint Database credentials, phân biệt version với lease, xác minh được quyền từng endpoint bằng token thử nghiệm, và mô tả được cách ứng dụng đổi credential mà không làm lộ dữ liệu.
+**Completion criteria:** learners can explain why reading KV v2 differs from calling a Database credentials endpoint, distinguish versions from leases, verify endpoint-specific permissions with test tokens, and describe how applications rotate credentials without exposing data.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. **Gọi `vault kv get` hai lần có tự tạo hai API key mới không?** Không. KV đọc lại giá trị đã lưu, trừ khi có cập nhật giữa các lần đọc.
-2. **Gọi `vault read database/creds/reporting` có thể tạo tài khoản DB mới không?** Có. Với dynamic role, endpoint đọc có thể kích hoạt cấp phát credential mới ở backend.
-3. **`lease_duration=0` trong response KV có nghĩa dữ liệu đã hết hạn không?** Không. KV thông thường không cấp secret lease theo cách dynamic credentials.
-4. **KV v2 version 4 nghĩa credential còn hiệu lực bốn phút?** Không. Version là số phiên bản của dữ liệu KV.
-5. **Gia hạn Vault token có tự gia hạn mọi lease Database không?** Không. Token TTL và secret lease TTL phải quản lý riêng.
-6. **Xóa password khỏi KV có tự vô hiệu hóa password của database không?** Không. Phải thu hồi/đổi credential trên hệ thống DB theo quy trình.
-7. **Database static role và dynamic role có luôn sinh username mới mỗi lần đọc không?** Không. Static role thường quản lý tài khoản cố định và xoay password; dynamic role có thể tạo credential theo yêu cầu.
-8. **Transit encrypt có cấp một tài khoản cloud mới không?** Không. Nó thực hiện thao tác mã hóa bằng khóa do Transit quản lý.
-9. **Có thể dùng `read` chung một policy để hiểu tác dụng của tất cả endpoint không?** Không. Cùng capability nhưng semantics của endpoint có thể có tác dụng phụ khác nhau.
+1. **Does calling `vault kv get` twice automatically create two new API keys?** No. KV reads back stored values unless updated between reads.
+2. **Can calling `vault read database/creds/reporting` create a new DB account?** Yes. With a dynamic role, a read endpoint can trigger new backend credential issuance.
+3. **Does `lease_duration=0` in a KV response mean the data has expired?** No. Standard KV does not issue secret leases the way dynamic credentials do.
+4. **Does KV v2 version 4 mean the credential has four minutes left?** No. Version is the KV data revision number.
+5. **Does renewing a Vault token automatically renew all Database leases?** No. Token TTL and secret lease TTL must be managed separately.
+6. **Does deleting a password from KV automatically disable the database password?** No. Credentials must be revoked/changed in the DB system per procedure.
+7. **Do Database static roles and dynamic roles both generate a new username on every read?** No. Static roles generally manage a fixed account and rotate its password; dynamic roles can create credentials on demand.
+8. **Does Transit encrypt issue a new cloud account?** No. It performs encryption using a Transit-managed key.
+9. **Can you apply `read` in one generic policy and assume identical side effects across all endpoints?** No. The same capability can carry very different endpoint semantics and side effects.
 
-## 18. Ghi nhớ
+## 18. Key takeaway
 
-**Stored secret** thường là dữ liệu đã được ghi trước và đọc lại, điển hình qua **KV v2**; **dynamic/on-demand credential** được secrets engine cấp phát khi có request, thường kèm **lease** và tác động đến backend như Database. **Database static role** là mô hình trung gian: danh tính tài khoản ổn định nhưng Vault có thể xoay credential theo cấu hình. Vì vậy phải phân biệt **KV version**, **token TTL**, **secret lease TTL** và **thời hạn thực của credential ở hệ thống ngoài**.
+**Stored secrets** are pre-written values read back on demand, typically via **KV v2**; **dynamic/on-demand credentials** are generated by a secrets engine at request time, usually accompanied by a **lease** and side effects on backends such as Database. **Database static roles** sit in between: the account identity stays fixed while Vault can rotate credentials on schedule. Always distinguish **KV version**, **token TTL**, **secret lease TTL**, and **actual credential lifetime in the external system**.
 
-Trong Spring Vault, `VaultKeyValueOperations` thuận tiện cho secret KV, còn `VaultTemplate.read("database/creds/<role>")` có thể kích hoạt **cấp credential mới**, không chỉ “lấy một giá trị”. Xác thực bằng workload, cấp policy theo API path cụ thể, quản lý lease và rotation, kiểm soát connection pool, bảo vệ TLS/log và kiểm thử cả tình huống thất bại là điều kiện để dùng bí mật lưu sẵn lẫn credential cấp theo yêu cầu một cách an toàn.
+In Spring Vault, `VaultKeyValueOperations` is convenient for KV secrets, whereas `VaultTemplate.read("database/creds/<role>")` can trigger **issuing new credentials**, not merely “fetching a value.” Workload authentication, exact API-path policies, lease and rotation management, connection pool control, TLS/log protection, and failure-path testing are essential to safely using both stored secrets and on-demand credentials.

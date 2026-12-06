@@ -1,105 +1,105 @@
-# ETag, Last-Modified và ý tưởng kiểm tra lại dữ liệu đã lưu
+# ETag, Last-Modified, and the Idea of Revalidating Cached Data
 
-Trong giao tiếp HTTP request-response, một client thường yêu cầu lại cùng URL nhiều lần. Nếu phản hồi trước đó được lưu trong **bộ nhớ đệm (cache)**, client có thể dùng bản đã lưu để giảm dữ liệu truyền tải và thời gian chờ. Tuy nhiên, sau một khoảng thời gian, client cần biết bản đó còn phù hợp với trạng thái hiện tại trên server hay không.
+In HTTP request-response communication, a client often requests the same URL multiple times. If the previous response is stored in a **cache**, the client can use the stored copy to reduce data transfer and wait time. However, after some time, the client needs to know whether that copy still matches the current state on the server.
 
-**ETag** và **Last-Modified** là hai thông tin giúp thực hiện việc **kiểm tra lại (cache revalidation)**: client gửi một request có điều kiện, server trả lời rằng tài nguyên **chưa thay đổi** hoặc gửi một biểu diễn mới nếu đã thay đổi.
+**ETag** and **Last-Modified** are two pieces of metadata that enable **cache revalidation**: the client sends a conditional request, and the server replies that the resource **has not changed** or sends a new representation if it has changed.
 
-> **Phạm vi học phần:** Bài thuộc `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`, học phần tìm hiểu hành trình HTTP request-response qua URL, method, status code, header, body, phiên bản giao thức và kết nối. Bài tập trung vào ý nghĩa các header điều kiện trong luồng trao đổi giữa client, cache và server.
+> **Module Scope:** This lesson belongs to `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`, a module exploring the HTTP request-response journey through URL, method, status code, headers, body, protocol versions, and connections. It focuses on the meaning of conditional headers in the exchange between client, cache, and server.
 
-## 1. Vì sao lưu cache vẫn cần kiểm tra lại?
+## 1. Why Does Caching Still Require Revalidation?
 
-Giả sử trình duyệt đã tải thông tin sản phẩm từ `GET /products/42`. Phản hồi có status `200 OK`, body JSON và header cho phép lưu cache. Sau đó người quản trị có thể sửa giá sản phẩm trên server. Khi mở lại trang, trình duyệt đứng trước ba tình huống:
+Suppose a browser has loaded product information from `GET /products/42`. The response has status `200 OK`, a JSON body, and headers allowing caching. Afterward, an administrator may update the product price on the server. When reopening the page, the browser faces three situations:
 
-1. **Bản cache còn mới (fresh):** Theo quy tắc HTTP caching, cache được phép dùng lại phản hồi đã lưu mà không cần hỏi server.
-2. **Bản cache đã cũ (stale) hoặc bị yêu cầu xác thực lại:** Client/cache cần liên hệ server trước khi dùng bản đã lưu.
-3. **Không có bản cache có thể dùng:** Client phải lấy phản hồi đầy đủ từ server.
+1. **The cached copy is still fresh:** According to HTTP caching rules, the cache is allowed to reuse the stored response without contacting the server.
+2. **The cached copy is stale or requires revalidation:** The client/cache needs to contact the server before using the stored copy.
+3. **No usable cached copy exists:** The client must fetch the full response from the server.
 
-Nếu đang ở tình huống thứ hai, việc tải lại toàn bộ body là lãng phí khi dữ liệu chưa đổi. **Conditional request** giải quyết vấn đề này: client mang theo thông tin về phiên bản đã lưu; server so sánh và có thể trả `304 Not Modified` thay vì gửi lại toàn bộ representation.
+In the second situation, downloading the entire body again is wasteful when the data has not changed. A **conditional request** solves this problem: the client carries information about the stored version; the server compares it and can return `304 Not Modified` instead of resending the entire representation.
 
-Cần phân biệt hai câu hỏi:
+Two questions must be distinguished:
 
-- **Tôi có được dùng ngay bản cache không?** — do các quy tắc freshness và cache policy quyết định, chẳng hạn `Cache-Control: max-age=60`.
-- **Nếu cần hỏi server, bản của tôi còn là phiên bản hiện tại không?** — được kiểm tra qua validator như `ETag` và `Last-Modified`.
+- **Can I use the cached copy immediately?** — decided by freshness rules and cache policy, such as `Cache-Control: max-age=60`.
+- **If I need to ask the server, is my copy still the current version?** — checked via validators such as `ETag` and `Last-Modified`.
 
-Có validator **không đồng nghĩa** phản hồi được phép lưu vô thời hạn. Ngược lại, một phản hồi còn fresh có thể được dùng lại mà **không cần** gửi validator ở mỗi request.
+Having a validator **does not mean** the response is allowed to be stored indefinitely. Conversely, a response that is still fresh can be reused **without** sending a validator on every request.
 
-## 2. Hai validator: ETag và Last-Modified
+## 2. Two Validators: ETag and Last-Modified
 
-### 2.1. ETag: nhãn phiên bản của biểu diễn
+### 2.1. ETag: Representation Version Label
 
-Server có thể gắn một **entity tag** lên biểu diễn tài nguyên:
+The server can attach an **entity tag** to a resource representation:
 
 ~~~http
 HTTP/1.1 200 OK
 ETag: "product-42-v7"
 Content-Type: application/json
 
-{"id":42,"name":"Bình giữ nhiệt","price":250000}
+{"id":42,"name":"Thermos bottle","price":250000}
 ~~~
 
-`ETag` là **giá trị opaque**: client lưu và gửi lại nguyên giá trị, không tự suy diễn rằng nó là hash, số phiên bản hoặc thời điểm cập nhật. Server có thể tạo tag từ số revision, hash nội dung hay cơ chế riêng, miễn dùng đúng ngữ nghĩa so sánh mà HTTP yêu cầu.
+`ETag` is an **opaque value**: the client stores and sends back the exact value without inferring that it is a hash, version number, or update timestamp. The server can generate the tag from a revision number, content hash, or custom mechanism, as long as it uses the exact comparison semantics required by HTTP.
 
-HTTP phân biệt hai loại:
+HTTP distinguishes two types:
 
-| Loại | Ví dụ | Ý nghĩa thực tế |
+| Type | Example | Practical Meaning |
 |---|---|---|
-| **Strong ETag** | `"product-42-v7"` | Dùng khi server khẳng định hai biểu diễn tương ứng có tính tương đương ở mức cần cho so sánh mạnh, như khi xử lý byte range. |
-| **Weak ETag** | `W/"product-42-v7"` | Cho biết hai biểu diễn tương đương về ngữ nghĩa dù byte có thể khác nhau; thích hợp cho nhiều tình huống kiểm tra cache. |
+| **Strong ETag** | `"product-42-v7"` | Used when the server asserts that two corresponding representations are equivalent at the level required for strong comparison, such as when handling byte ranges. |
+| **Weak ETag** | `W/"product-42-v7"` | Indicates that two representations are semantically equivalent even though bytes may differ; suitable for many cache validation scenarios. |
 
-Tiền tố `W/` là một phần của cú pháp weak ETag; không tự thêm hoặc bỏ nó. Dấu ngoặc kép cũng là một phần của cú pháp ETag.
+The `W/` prefix is part of the weak ETag syntax; do not add or remove it yourself. The quotation marks are also part of the ETag syntax.
 
-Ví dụ, server có thể xem hai trang HTML có nội dung người dùng nhìn thấy như nhau nhưng khác whitespace là **tương đương yếu**. ETag mạnh thường được thay đổi khi biểu diễn thay đổi ở mức byte có ý nghĩa với việc truyền tải.
+For example, a server might consider two HTML pages with the same user-visible content but different whitespace to be **weakly equivalent**. A strong ETag is typically changed when the representation changes at a byte level that matters for transmission.
 
-**Điểm cốt lõi:** Trong `If-None-Match` cho `GET`/`HEAD`, HTTP sử dụng phép **so sánh yếu**. Vì vậy weak ETag vẫn hữu ích để xác nhận bản cache chưa cần thay thế. Ngược lại, `If-Match` sử dụng phép so sánh mạnh, thường phục vụ bảo vệ thao tác cập nhật dữ liệu; đừng nhầm hai mục đích này.
+**Key takeaway:** In `If-None-Match` for `GET`/`HEAD`, HTTP uses **weak comparison**. Therefore, a weak ETag is still useful to confirm that a cached copy does not need to be replaced. In contrast, `If-Match` uses strong comparison, typically to protect data update operations; do not confuse these two purposes.
 
-### 2.2. Last-Modified: thời điểm thay đổi gần nhất
+### 2.2. Last-Modified: Timestamp of Most Recent Change
 
-Server cũng có thể gửi thời điểm tài nguyên được sửa đổi:
+The server can also send the timestamp when the resource was last modified:
 
 ~~~http
 HTTP/1.1 200 OK
 Last-Modified: Sat, 28 Nov 2026 12:00:00 GMT
 Content-Type: application/json
 
-{"id":42,"name":"Bình giữ nhiệt","price":250000}
+{"id":42,"name":"Thermos bottle","price":250000}
 ~~~
 
-`Last-Modified` dùng định dạng **HTTP-date** (múi giờ GMT), không phải Unix timestamp hoặc chuỗi thời gian tùy ý. Client không cần suy luận thời gian từ máy mình; chỉ cần gửi lại giá trị trong điều kiện `If-Modified-Since`.
+`Last-Modified` uses the **HTTP-date** format (GMT timezone), not a Unix timestamp or an arbitrary time string. The client does not need to infer the time from its own clock; it just needs to send the value back in the `If-Modified-Since` condition.
 
-Hạn chế đáng chú ý:
+Notable limitations:
 
-- HTTP-date thường có **độ chính xác đến giây**; hai lần cập nhật trong cùng một giây có thể không được phân biệt.
-- Thời gian ghi nhận có thể sai lệch do đồng hồ hệ thống hoặc nguồn dữ liệu.
-- Timestamp là tín hiệu về thay đổi, không phải phép chứng minh nội dung byte giống nhau.
+- HTTP-date typically has **one-second precision**; two updates within the same second may not be distinguished.
+- Recorded timestamps may drift due to system clocks or data sources.
+- A timestamp is a signal about change, not a proof that the byte content is identical.
 
-Vì vậy, khi server hỗ trợ cả hai, **ETag thường là validator chính xác hơn** để xác định phiên bản biểu diễn. `Last-Modified` vẫn hữu ích vì đơn giản, phổ biến và có thể dùng dự phòng.
+Therefore, when the server supports both, **ETag is usually a more accurate validator** for identifying a representation version. `Last-Modified` remains useful because it is simple, widespread, and can serve as a fallback.
 
-## 3. Từ validator đến request có điều kiện
+## 3. From Validator to Conditional Request
 
-Client nhận và lưu validator trong phản hồi `200 OK`, rồi gửi lại ở **request tiếp theo**:
+The client receives and stores the validator in the `200 OK` response, then sends it back in the **next request**:
 
-| Header trong response đã lưu | Header điều kiện client gửi | Câu hỏi gửi đến server |
+| Header in Stored Response | Conditional Header Sent by Client | Question Sent to Server |
 |---|---|---|
-| `ETag: "product-42-v7"` | `If-None-Match: "product-42-v7"` | “Biểu diễn hiện tại có còn trùng với tag tôi đang giữ không?” |
-| `Last-Modified: Sat, 28 Nov 2026 12:00:00 GMT` | `If-Modified-Since: Sat, 28 Nov 2026 12:00:00 GMT` | “Biểu diễn có được thay đổi sau thời điểm này không?” |
+| `ETag: "product-42-v7"` | `If-None-Match: "product-42-v7"` | "Does the current representation still match the tag I hold?" |
+| `Last-Modified: Sat, 28 Nov 2026 12:00:00 GMT` | `If-Modified-Since: Sat, 28 Nov 2026 12:00:00 GMT` | "Has the representation been modified after this time?" |
 
-Với yêu cầu `GET` hoặc `HEAD` thông thường:
+For a normal `GET` or `HEAD` request:
 
-- Điều kiện cho thấy **chưa thay đổi** → server có thể trả `304 Not Modified`, **không gửi body của tài nguyên**.
-- Điều kiện cho thấy **đã thay đổi** → server trả phản hồi bình thường, thường là `200 OK` với body và validator mới.
-- Nếu một điều kiện khác hoặc xử lý thông thường dẫn đến status lỗi, cần xét ngữ nghĩa status đó; không mặc định mọi request có điều kiện chỉ cho `200` hoặc `304`.
+- The condition indicates **unchanged** → the server can return `304 Not Modified`, **without sending the resource body**.
+- The condition indicates **changed** → the server returns a normal response, typically `200 OK` with the new body and validator.
+- If another condition or normal processing leads to an error status, that status's semantics must be evaluated; do not assume every conditional request yields only `200` or `304`.
 
-**Thứ tự ưu tiên:** Nếu request có cả `If-None-Match` và `If-Modified-Since`, server tuân thủ `If-None-Match` và bỏ qua `If-Modified-Since` khi đánh giá điều kiện này. Client có thể gửi cả hai để tương thích, nhưng không được xem chúng như hai “phiếu bầu” độc lập.
+**Precedence order:** If a request contains both `If-None-Match` and `If-Modified-Since`, the server honors `If-None-Match` and ignores `If-Modified-Since` when evaluating this condition. A client may send both for compatibility, but must not view them as two independent "votes".
 
-Lưu ý rằng `If-None-Match` còn có thể dùng với method khác; khi điều kiện này thất bại đối với method không phải `GET`/`HEAD`, status thông thường là `412 Precondition Failed`, **không phải `304`**. Bài này tập trung vào luồng cache của `GET`.
+Note that `If-None-Match` can also be used with other methods; when this condition fails for a method other than `GET`/`HEAD`, the standard status is `412 Precondition Failed`, **not `304`**. This lesson focuses on the caching flow of `GET`.
 
-## 4. Ví dụ trọn hành trình: 200 → 304 → 200
+## 4. Full Journey Example: 200 → 304 → 200
 
-Ví dụ sau giả định một trình duyệt đang truy cập API sản phẩm, có cache riêng và server hỗ trợ cả hai validator. Những timestamp chỉ dùng để minh họa quan hệ trước/sau.
+The following example assumes a browser accessing a product API, with a private cache, and a server supporting both validators. Timestamps are only used to illustrate before/after relationships.
 
-### Bước A — Lần tải đầu, lưu representation
+### Step A — Initial Load, Store Representation
 
-Client gửi:
+The client sends:
 
 ~~~http
 GET /products/42 HTTP/1.1
@@ -108,7 +108,7 @@ Accept: application/json
 Accept-Language: vi
 ~~~
 
-Server trả:
+The server responds:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -119,22 +119,22 @@ Last-Modified: Sat, 28 Nov 2026 12:00:00 GMT
 Vary: Accept-Language
 Content-Type: application/json
 
-{"id":42,"name":"Bình giữ nhiệt","price":250000}
+{"id":42,"name":"Thermos bottle","price":250000}
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `200 OK` chứa **body hiện tại** của sản phẩm.
-- `private` cho phép lưu ở cache riêng như trình duyệt, không cho shared cache dùng phản hồi này theo cách thông thường.
-- `max-age=60` cho biết thời gian freshness tối đa là 60 giây, được đánh giá bằng cơ chế tính tuổi phản hồi của HTTP (không chỉ dựa vào đồng hồ bắt đầu từ lúc nhận).
-- `ETag` và `Last-Modified` là thông tin để **kiểm tra lại sau này**.
-- `Vary: Accept-Language` báo rằng việc chọn representation còn phụ thuộc giá trị `Accept-Language`; không được dùng nhầm bản ngôn ngữ khác.
+- `200 OK` contains the **current body** of the product.
+- `private` allows storage in a private cache such as a browser, and prevents a shared cache from using this response in the normal way.
+- `max-age=60` indicates a maximum freshness lifetime of 60 seconds, evaluated by HTTP's response age calculation mechanism (not merely based on a clock starting at receipt time).
+- `ETag` and `Last-Modified` are metadata for **revalidation later**.
+- `Vary: Accept-Language` informs the cache that selecting a representation also depends on the `Accept-Language` value; a different language copy must not be used by mistake.
 
-Trong thời gian bản cache còn fresh, một yêu cầu cùng biến thể có thể được đáp ứng từ cache mà không phát sinh request mạng.
+While the cached copy remains fresh, a request for the same variant can be served from the cache without generating a network request.
 
-### Bước B — Cache cần kiểm tra lại, tài nguyên chưa đổi
+### Step B — Cache Needs Revalidation, Resource Unchanged
 
-Giả sử cache không còn fresh. Client giữ nguyên body cũ và gửi request điều kiện:
+Suppose the cache is no longer fresh. The client retains the old body and sends a conditional request:
 
 ~~~http
 GET /products/42 HTTP/1.1
@@ -145,7 +145,7 @@ If-None-Match: "product-42-v7"
 If-Modified-Since: Sat, 28 Nov 2026 12:00:00 GMT
 ~~~
 
-Server nhận thấy representation hiện tại vẫn khớp ETag và trả:
+The server sees that the current representation still matches the ETag and responds:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -157,13 +157,13 @@ Vary: Accept-Language
 
 ~~~
 
-`304` **không chứa response body**. Client/cache có thể cập nhật metadata của bản đã lưu theo các quy tắc caching, rồi dùng lại body JSON từ phản hồi `200` trước đó. Việc gửi validator và nhận `304` vẫn có **một lượt trao đổi mạng**, nhưng tránh truyền lại toàn bộ representation.
+`304` **contains no response body**. The client/cache can update the metadata of the stored copy according to caching rules, then reuse the JSON body from the previous `200` response. Sending a validator and receiving `304` still incurs **one network round-trip**, but avoids retransmitting the entire representation.
 
-Đừng diễn giải `304` là “server không tìm thấy tài nguyên” hoặc “body hiện tại rỗng”. Nó chỉ có ý nghĩa trong ngữ cảnh request điều kiện, khi phía yêu cầu đang có một representation để tái sử dụng.
+Do not interpret `304` as "the server could not find the resource" or "the current body is empty". It only has meaning in the context of a conditional request, when the requester already holds a representation to reuse.
 
-### Bước C — Dữ liệu thay đổi, phải nhận bản mới
+### Step C — Data Changed, Must Receive New Copy
 
-Người quản trị sửa giá thành 270000 và server phát hành ETag mới. Lần kiểm tra sau:
+An administrator changes the price to 270000 and the server issues a new ETag. On the next check:
 
 ~~~http
 GET /products/42 HTTP/1.1
@@ -184,72 +184,72 @@ Last-Modified: Sun, 29 Nov 2026 10:03:00 GMT
 Vary: Accept-Language
 Content-Type: application/json
 
-{"id":42,"name":"Bình giữ nhiệt","price":270000}
+{"id":42,"name":"Thermos bottle","price":270000}
 ~~~
 
-Do ETag cũ **không còn trùng**, server gửi lại body và metadata mới; cache thay bản lưu tương ứng. Phía UI nhận được giá mới từ bản `200` này.
+Because the old ETag **no longer matches**, the server sends back the new body and metadata; the cache replaces the corresponding stored entry. The UI receives the new price from this `200` response.
 
-### Sơ đồ luồng
+### Flow Diagram
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Client và cache
+    participant C as Client and cache
     participant S as Origin server
     C->>S: GET /products/42
     S-->>C: 200 OK + body + ETag "v7"
-    Note over C: Lưu response; dùng khi còn fresh
+    Note over C: Store response; use while fresh
     C->>S: GET + If-None-Match "v7"
-    S-->>C: 304 Not Modified (không body)
-    Note over C: Cập nhật metadata; dùng body đã lưu
-    Note over S: Nội dung sản phẩm thay đổi
+    S-->>C: 304 Not Modified (no body)
+    Note over C: Update metadata; use stored body
+    Note over S: Product content changes
     C->>S: GET + If-None-Match "v7"
-    S-->>C: 200 OK + body mới + ETag "v8"
-    Note over C: Thay representation trong cache
+    S-->>C: 200 OK + new body + ETag "v8"
+    Note over C: Replace representation in cache
 ~~~
 
-## 5. Cache quyết định khi nào kiểm tra lại như thế nào?
+## 5. How Does the Cache Decide When to Revalidate?
 
-ETag không tự động quyết định cache còn mới hay đã cũ. Client/cache phải xem quy tắc lưu trữ và thời hạn của response. Một luồng đơn giản hóa:
+An ETag does not automatically decide whether a cache is fresh or stale. The client/cache must inspect the storage rules and lifetime of the response. A simplified flow:
 
 ~~~text
-Có response đã lưu cho URL và đúng biến thể cần dùng?
-├─ Không → GET bình thường; cân nhắc lưu response nhận được.
-└─ Có
-   ├─ Vẫn fresh và quy tắc cho phép dùng lại?
-   │  └─ Có → Dùng bản đã lưu; không cần request đến server.
-   └─ Cần revalidate?
-      ├─ Có ETag → GET với If-None-Match.
-      ├─ Không ETag, có Last-Modified → GET với If-Modified-Since.
-      └─ Không có validator phù hợp → GET thông thường.
-         Sau request:
-         ├─ 304 → Cập nhật metadata; dùng body đã lưu phù hợp.
-         ├─ 200 → Dùng và có thể lưu body/metadata mới.
-         └─ Status khác hoặc lỗi mạng → Xử lý theo status
-            và quy tắc cache, không tự suy ra được phép dùng bản cũ.
+Is there a stored response for the URL and matching variant needed?
+├─ No → Normal GET; consider storing the received response.
+└─ Yes
+   ├─ Still fresh and rules allow reuse?
+   │  └─ Yes → Use stored copy; no request to server needed.
+   └─ Need to revalidate?
+      ├─ Has ETag → GET with If-None-Match.
+      ├─ No ETag, has Last-Modified → GET with If-Modified-Since.
+      └─ No suitable validator → Normal GET.
+         After request:
+         ├─ 304 → Update metadata; use matching stored body.
+         ├─ 200 → Use and possibly store new body/metadata.
+         └─ Other status or network error → Handle per status
+            and cache rules; do not assume stale copy is allowed.
 ~~~
 
-Sơ đồ phản ánh con đường phổ biến của một `GET` thành công. HTTP thực tế còn có quy tắc về `Age`, shared cache, heuristic freshness, authorization, một số chỉ thị phục vụ dữ liệu stale và điều kiện nhiều representation.
+This diagram reflects the common path of a successful `GET`. Real-world HTTP also involves rules for `Age`, shared caches, heuristic freshness, authorization, certain directives for serving stale data, and multi-representation conditions.
 
-### Những header dễ bị nhầm
+### Easily Confused Headers
 
-| Header hoặc chỉ thị | Tác dụng | Có bắt buộc gửi request để xác nhận mỗi lần không? |
+| Header or Directive | Effect | Must Send Validation Request Every Time? |
 |---|---|---|
-| `Cache-Control: max-age=60` | Thiết lập freshness lifetime 60 giây theo quy tắc tính tuổi response. | Không, khi cache còn fresh và được phép dùng lại. |
-| `Cache-Control: no-cache` | Cho phép lưu, nhưng **phải revalidate thành công** trước khi dùng lại. | Có, nếu muốn dùng bản đã lưu. |
-| `Cache-Control: no-store` | Yêu cầu cache không lưu request/response theo quy định. | Không có bản phù hợp để kiểm tra lại thông qua cache tuân thủ chỉ thị này. |
-| `Cache-Control: must-revalidate` | Khi response đã stale, cache không được dùng lại nếu chưa xác thực thành công (trừ các quy tắc liên quan được tiêu chuẩn cho phép). | Khi stale và cần sử dụng response đó. |
-| `ETag` | Validator theo tag cho biểu diễn. | Bản thân header này không quy định tần suất revalidation. |
-| `Last-Modified` | Validator dựa trên thời gian sửa đổi. | Bản thân header này không quy định tần suất revalidation. |
+| `Cache-Control: max-age=60` | Sets a 60-second freshness lifetime according to response age calculation rules. | No, while the cache is still fresh and allowed to be reused. |
+| `Cache-Control: no-cache` | Allows storage, but **must revalidate successfully** before reuse. | Yes, if reusing the stored copy. |
+| `Cache-Control: no-store` | Instructs caches not to store the request/response as specified. | No eligible copy exists to revalidate via a compliant cache. |
+| `Cache-Control: must-revalidate` | Once the response is stale, the cache must not reuse it without successful validation (except as permitted by related standard rules). | When stale and intending to use that response. |
+| `ETag` | Tag-based validator for a representation. | This header alone does not specify revalidation frequency. |
+| `Last-Modified` | Modification-time-based validator. | This header alone does not specify revalidation frequency. |
 
-Điểm thường sai nhất là **`no-cache` khác `no-store`**: `no-cache` không có nghĩa “cấm lưu”, mà là “không dùng lại nếu chưa xác nhận”; `no-store` mới là chỉ thị chống lưu trữ.
+The most common mistake is confusing **`no-cache` with `no-store`**: `no-cache` does not mean "forbid storing", it means "do not reuse without revalidating"; `no-store` is the directive against storage.
 
-## 6. Những trường hợp phải xử lý cẩn thận
+## 6. Cases Requiring Careful Handling
 
-### 6.1. Một tài nguyên có nhiều representation
+### 6.1. One Resource with Multiple Representations
 
-Cùng URL có thể trả tiếng Việt/tiếng Anh, JSON/HTML hoặc dạng nén khác nhau tùy các request header. Do đó, cache key, `Vary` và cách server tạo ETag phải nhất quán với **representation được chọn**.
+The same URL can return Vietnamese/English, JSON/HTML, or different compressed forms depending on request headers. Therefore, the cache key, `Vary`, and how the server generates ETags must be consistent with the **selected representation**.
 
-Ví dụ:
+For example:
 
 ~~~http
 GET /articles/5 HTTP/1.1
@@ -257,38 +257,38 @@ Host: api.example.test
 Accept-Language: vi
 ~~~
 
-Nếu response có `Vary: Accept-Language`, cache không được lấy tùy tiện body tiếng Việt để phục vụ request tiếng Anh chỉ vì URL giống nhau. ETag cũng phải được phát hành sao cho không xác nhận nhầm hai representation khác nội dung. Với biểu diễn có mã hóa nội dung khác nhau, strong ETag phải phản ánh đúng yêu cầu tương đương mạnh; không thể gán một strong tag duy nhất cho hai biểu diễn có byte khác nhau rồi coi chúng như một.
+If the response includes `Vary: Accept-Language`, the cache must not arbitrarily serve the Vietnamese body for an English request just because the URL is identical. ETags must also be issued so that two representations with different content are not mistakenly validated as identical. For representations with different content encodings, strong ETags must properly reflect strong equivalence requirements; a single strong tag cannot be assigned to two byte-different representations and treated as one.
 
-### 6.2. Cập nhật liên tiếp trong cùng một giây
+### 6.2. Consecutive Updates Within the Same Second
 
-Giả sử dữ liệu bị sửa hai lần lúc 10:03:00 và `Last-Modified` vẫn chỉ ghi thời điểm đó với độ phân giải giây. Client gửi `If-Modified-Since: Sun, 29 Nov 2026 10:03:00 GMT` có thể không phát hiện được khác biệt theo cách mong muốn. ETag dựa trên revision nội dung, ví dụ `"v8"` rồi `"v9"`, có thể phân biệt rõ hơn.
+Suppose data is modified twice at 10:03:00 and `Last-Modified` only records that timestamp with one-second resolution. A client sending `If-Modified-Since: Sun, 29 Nov 2026 10:03:00 GMT` may fail to detect the difference as intended. An ETag based on content revision, such as `"v8"` then `"v9"`, can distinguish them clearly.
 
-Không nên tạo Last-Modified chỉ từ giờ hệ thống hiện tại của mọi request: timestamp như vậy có thể khiến client tưởng dữ liệu luôn thay đổi dù body giữ nguyên.
+Do not generate `Last-Modified` solely from the current system time of every request: such a timestamp can make clients think the data is always changing even when the body stays the same.
 
-### 6.3. Không có body cũ thì 304 không giúp tái dựng response
+### 6.3. Without an Old Body, 304 Cannot Reconstruct the Response
 
-`304` không mang representation đầy đủ. Nếu client đã làm mất body từng lưu, chỉ giữ ETag, nó **không thể** lấy dữ liệu ứng dụng từ body của `304`. Cần thực hiện `GET` bình thường để tải một representation đầy đủ. Client/cache cũng cần cập nhật đúng metadata từ `304` cho response đã lưu tương ứng.
+`304` does not carry a full representation. If a client has lost its previously stored body and kept only the ETag, it **cannot** extract application data from the body of a `304`. A normal `GET` must be performed to fetch a full representation. The client/cache also needs to update metadata from the `304` onto the corresponding stored response accurately.
 
-### 6.4. Phân biệt kiểm tra cache và bảo vệ ghi dữ liệu
+### 6.4. Distinguishing Cache Revalidation from Write Protection
 
-`If-None-Match` với `GET` giúp hỏi “có cần tải lại biểu diễn không?”. Một vấn đề khác là **lost update**: hai người cùng sửa một tài nguyên.
+`If-None-Match` with `GET` asks "do I need to re-download the representation?". Another problem is **lost update**: two users editing a resource concurrently.
 
-Với `PUT`/`PATCH`, client có thể gửi `If-Match: "v8"` để yêu cầu chỉ cập nhật khi ETag hiện tại còn khớp theo **so sánh mạnh**. Nếu không khớp, server thường trả `412 Precondition Failed`. Đây là cơ chế optimistic concurrency control, không phải luồng nhận `304` của cache.
+With `PUT`/`PATCH`, a client can send `If-Match: "v8"` to request an update only if the current ETag still matches under **strong comparison**. If it does not match, the server typically returns `412 Precondition Failed`. This is an optimistic concurrency control mechanism, not the caching `304` flow.
 
-### 6.5. Lỗi mạng không tự biến bản stale thành hợp lệ
+### 6.5. Network Errors Do Not Automatically Make Stale Copies Valid
 
-Nếu kết nối đến server lỗi trong lúc revalidation, không được mặc định rằng cache cũ luôn an toàn để trả. Việc dùng response stale phụ thuộc cache policy và các chỉ thị cho phép (ví dụ điều kiện của `stale-if-error` nếu có). Với dữ liệu nhạy cảm hoặc thay đổi nhanh, server phải lựa chọn cache directive phù hợp.
+If connecting to the server fails during revalidation, do not assume the stale cache is always safe to return. Serving a stale response depends on cache policy and permitting directives (such as the conditions of `stale-if-error` if present). For sensitive or rapidly changing data, the server must choose appropriate cache directives.
 
-## 7. Cách đọc và kiểm tra một cuộc trao đổi HTTP
+## 7. How to Read and Inspect an HTTP Exchange
 
-Khi xem tab **Network** trong Developer Tools hoặc log request/response, có thể đi theo thứ tự:
+When inspecting the **Network** tab in Developer Tools or request/response logs, you can follow this order:
 
-1. **Request đầu:** Ghi lại URL, method, các header chọn representation (ví dụ `Accept-Language`), status, `Cache-Control`, `ETag`, `Last-Modified`, `Vary`.
-2. **Request sau:** Xác định response đã lưu còn fresh không; nếu có request mạng, tìm `If-None-Match` hoặc `If-Modified-Since`.
-3. **Response sau:** Phân biệt `304` (không body, cần bản đã lưu phù hợp) với `200` (có thể chứa body và validator mới). Kiểm tra status thực sự đến từ mạng hay chỉ là response được phục vụ từ cache trong công cụ quan sát.
-4. **Khi kết quả bất ngờ:** Kiểm tra `Vary`, phiên bản ETag, chính sách freshness, thời gian `Last-Modified` và middleware/proxy có thay đổi representation hay header không.
+1. **First request:** Record the URL, method, representation-selecting headers (such as `Accept-Language`), status, `Cache-Control`, `ETag`, `Last-Modified`, and `Vary`.
+2. **Subsequent request:** Check whether the stored response is still fresh; if a network request occurs, look for `If-None-Match` or `If-Modified-Since`.
+3. **Subsequent response:** Distinguish `304` (no body, requires matching stored copy) from `200` (may include new body and validator). Verify whether the status actually came from the network or is just a cached response served locally in the inspection tool.
+4. **When results are unexpected:** Check `Vary`, ETag version, freshness policy, `Last-Modified` timestamp, and whether middleware/proxies altered representations or headers.
 
-Có thể tự mô phỏng bằng công cụ gửi HTTP request. Sau khi nhận giá trị ETag thật từ một response, gửi request thứ hai với:
+You can simulate this yourself with an HTTP request tool. After receiving a real ETag value from a response, send a second request with:
 
 ~~~http
 GET /products/42 HTTP/1.1
@@ -296,32 +296,32 @@ Host: api.example.test
 If-None-Match: "product-42-v7"
 ~~~
 
-Nếu tài nguyên chưa đổi và điều kiện áp dụng, mong đợi `304`. Sửa tài nguyên trên server rồi gửi lại với ETag **cũ**, mong đợi phản hồi mang representation mới (thường là `200`). Giá trị `api.example.test` và dữ liệu trong ví dụ chỉ là địa chỉ minh họa.
+If the resource has not changed and the condition applies, expect `304`. Modify the resource on the server and resend with the **old** ETag; expect a response carrying the new representation (usually `200`). `api.example.test` and the data in examples are illustrative addresses only.
 
-## 8. Tự kiểm tra hiểu đúng ngữ nghĩa
+## 8. Self-Check on Semantics Understanding
 
-**Tình huống A.** Response có `Cache-Control: max-age=120` và `ETag: "a1"`. Sau 20 giây, cache vẫn xác định response fresh và không có chỉ thị khác buộc revalidate. Có cần gửi `If-None-Match` không?
+**Scenario A.** A response has `Cache-Control: max-age=120` and `ETag: "a1"`. After 20 seconds, the cache still determines the response is fresh and no other directive forces revalidation. Is it necessary to send `If-None-Match`?
 
-**Đáp án:** Không. Cache có thể dùng body đã lưu. ETag có sẵn để dùng khi cần kiểm tra lại.
+**Answer:** No. The cache can use the stored body. The ETag is ready for use when revalidation is needed later.
 
-**Tình huống B.** Cache stale, gửi `If-None-Match: "a1"`; server hiện vẫn dùng ETag `"a1"` cho cùng representation. Server nên trả gì khi xử lý `GET` thành công?
+**Scenario B.** The cache is stale and sends `If-None-Match: "a1"`; the server currently still uses ETag `"a1"` for the same representation. What should the server return when handling `GET` successfully?
 
-**Đáp án:** `304 Not Modified`, không gửi body mới. Cache cập nhật thông tin phù hợp và tái sử dụng representation đang lưu.
+**Answer:** `304 Not Modified`, without sending a new body. The cache updates the appropriate metadata and reuses the stored representation.
 
-**Tình huống C.** Client gửi đồng thời `If-None-Match: "a1"` và `If-Modified-Since: Sat, 28 Nov 2026 12:00:00 GMT`. Server hiện có ETag `"a2"`, nhưng Last-Modified vẫn là ngày cũ. Server nên dựa vào điều kiện nào?
+**Scenario C.** A client sends both `If-None-Match: "a1"` and `If-Modified-Since: Sat, 28 Nov 2026 12:00:00 GMT`. The server currently has ETag `"a2"`, while `Last-Modified` is still the old date. Which condition should the server rely on?
 
-**Đáp án:** `If-None-Match` được ưu tiên; tag không khớp nên request `GET` được xử lý bình thường và có thể trả `200`. Không dùng giá trị thời gian cũ để “ghi đè” kết quả so sánh ETag.
+**Answer:** `If-None-Match` takes precedence; the tag does not match, so the `GET` request is processed normally and can return `200`. Do not use the old timestamp to "override" the ETag comparison result.
 
-**Tình huống D.** Response có `Cache-Control: no-store` và `ETag: "a1"`. Có được xem ETag là giấy phép để lưu response trong cache rồi dùng về sau không?
+**Scenario D.** A response has `Cache-Control: no-store` and `ETag: "a1"`. Can the ETag be treated as permission to store the response in the cache for later use?
 
-**Đáp án:** Không. Validator không vô hiệu hóa chính sách `no-store`.
+**Answer:** No. A validator does not override the `no-store` policy.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- **Cache freshness** trả lời “được dùng bản đã lưu ngay chưa”; **revalidation** trả lời “bản đã lưu có còn khớp với server không”.
-- **ETag** gắn nhãn cho representation; **Last-Modified** gắn thời điểm sửa đổi. ETag thường phân biệt phiên bản tốt hơn khi có nhiều cập nhật gần nhau.
-- `If-None-Match` và `If-Modified-Since` biến `GET` thành request có điều kiện; nếu gửi cả hai, `If-None-Match` được ưu tiên.
-- `304 Not Modified` tiết kiệm body vì phía nhận **đã có bản để dùng lại**; khi dữ liệu đổi, server thường trả `200` với body và validator mới.
-- Quyết định lưu, dùng lại và tái xác nhận phải xét thêm `Cache-Control`, `Vary` và trạng thái response. Header validator **không thay thế** các quy tắc HTTP caching.
+- **Cache freshness** answers "can I use the stored copy immediately?"; **revalidation** answers "does my stored copy still match the server?".
+- **ETag** labels a representation; **Last-Modified** marks the modification time. ETag usually distinguishes versions better when updates happen closely together.
+- `If-None-Match` and `If-Modified-Since` turn `GET` into a conditional request; if both are sent, `If-None-Match` takes precedence.
+- `304 Not Modified` saves body transfer because the receiver **already has a copy to reuse**; when data changes, the server typically returns `200` with a new body and validator.
+- Decisions to store, reuse, and revalidate must also consider `Cache-Control`, `Vary`, and response status. Validator headers **do not replace** HTTP caching rules.
 
-**Tài liệu chuẩn để tra cứu thêm:** RFC 9110 — *HTTP Semantics* (conditional requests, validators, `304`); RFC 9111 — *HTTP Caching* (freshness, cache revalidation và cập nhật response đã lưu).
+**Standard references for further reading:** RFC 9110 — *HTTP Semantics* (conditional requests, validators, `304`); RFC 9111 — *HTTP Caching* (freshness, cache revalidation, and updating stored responses).

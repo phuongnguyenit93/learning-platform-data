@@ -1,112 +1,112 @@
-# Phân trang kết quả lớn và giữ ngữ cảnh đọc ổn định theo khả năng của kho
+# Paginating Large Result Sets and Keeping a Stable Read Context Within Store Capabilities
 
-## 1. Bài toán: một truy vấn tìm kiếm không chỉ có trang đầu
+## 1. Problem: A Search Query Is Not Just Page One
 
-Một ứng dụng Java cung cấp tìm kiếm sản phẩm, nhật ký vận hành hoặc tài liệu thường có hai tình huống khác nhau:
+A Java application serving product search, operational logs, or document discovery typically encounters two distinct cases:
 
-- Người dùng nhập từ khóa, xem khoảng 20–50 kết quả đầu, lọc và chuyển vài trang.
-- Một tác vụ backend cần đọc **hàng trăm nghìn hoặc hàng triệu** kết quả để xây báo cáo, đối soát, chuyển chỉ mục hoặc xử lý theo lô.
+- A user enters keywords, views the first 20–50 results, filters, and clicks through a few pages.
+- A backend job needs to read **hundreds of thousands or millions** of results to build reports, reconcile data, reindex, or batch-process.
 
-Nếu cùng dùng phép “bỏ qua N kết quả rồi lấy M kết quả”, trang thứ 20.000 có thể cực kỳ đắt. Nếu dữ liệu liên tục được thêm, xóa hoặc cập nhật giữa các yêu cầu, cùng một tài liệu còn có thể xuất hiện **hai lần** hoặc biến mất khỏi các trang.
+If both use "skip N results then return M results," page 20,000 becomes prohibitively expensive. Furthermore, if documents are inserted, deleted, or updated between requests, the exact same document can appear **twice** or vanish across pages.
 
-Ví dụ, truy vấn có thứ tự thời gian giảm dần:
+For example, a query sorted by descending timestamp:
 
 ```text
-T0: Trang 1, size=3
+T0: Page 1, size=3
     [A(10:00), B(09:59), C(09:58)]
 
-T1: Thêm X(10:01) vào đầu danh sách
+T1: Insert X(10:01) at the top of the list
 
-T2: Trang 2, from=3, size=3
+T2: Page 2, from=3, size=3
     [C(09:58), D(09:57), E(09:56)]
 
-C xuất hiện trên cả trang 1 và trang 2.
+C appears on both page 1 and page 2.
 ```
 
-Một tình huống khác là xóa hoặc cập nhật tài liệu làm dịch thứ hạng, khiến một kết quả bị **bỏ qua**. Không thể chữa các vấn đề này chỉ bằng tăng page size hoặc đặt read timeout dài hơn.
+Conversely, deleting or updating a document shifts rankings so an unread result gets **skipped**. Neither increasing `size` nor lengthening read timeouts solves these issues.
 
-Bài học **“Phân trang kết quả lớn và giữ ngữ cảnh đọc ổn định theo khả năng của kho”** thuộc chương **Kho tìm kiếm**, module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Module học Java truy cập NoSQL document, key–value, wide-column, graph như MongoDB, Redis, Cassandra, Neo4j, đồng thời xét chỉ mục, nhất quán, giao dịch, mở rộng và lỗi. Kho tìm kiếm như Elasticsearch hoặc OpenSearch đóng vai trò **search/read model** với những cơ chế phân trang khác database giao dịch.
+The lesson **"Paginating Large Result Sets and Keeping a Stable Read Context Within Store Capabilities"** belongs to the **Search Stores** chapter of module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. This module covers Java access to NoSQL document, key–value, wide-column, and graph stores—MongoDB, Redis, Cassandra, Neo4j—alongside indexing, consistency, transactions, scaling, and failures. Search stores like Elasticsearch or OpenSearch act as **search/read models** whose pagination mechanics differ from transactional databases.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **offset pagination**, **keyset/cursor pagination**, **search_after**, **scroll** và **point in time (PIT)**.
-2. Giải thích vì sao **sort có tie-breaker duy nhất** là điều kiện quan trọng.
-3. Thiết kế `search_after` với PIT cho deep pagination có kết quả ổn định trong phạm vi chỉ mục được chụp.
-4. Xác định khi nào dùng scroll/batch export, và chi phí giữ search context trên cluster.
-5. Viết adapter Java, token trang tiếp theo, xác thực quyền, kiểm soát TTL/cancel/cleanup.
-6. So sánh những gì Elasticsearch, OpenSearch, Solr và các kho NoSQL khác **thực sự bảo đảm**.
-7. Kiểm thử inserts/deletes/updates, refresh, PIT expiry, shard failure, partial results và read backpressure.
+1. Distinguish **offset pagination**, **keyset/cursor pagination**, **`search_after`**, **scroll**, and **point in time (PIT)**.
+2. Explain why **sorting with a unique tie-breaker** is crucial.
+3. Design `search_after` with PIT for deep pagination returning stable results within the captured index view.
+4. Determine when to use scroll/batch exports and understand the cluster cost of holding search contexts.
+5. Implement Java adapters, next-page tokens, authorization verification, and TTL/cancel/cleanup controls.
+6. Compare what Elasticsearch, OpenSearch, Solr, and other NoSQL stores **actually guarantee**.
+7. Test concurrent inserts/deletes/updates, refreshes, PIT expiration, shard failures, partial results, and read backpressure.
 
-## 2. Định nghĩa “phân trang ổn định” trước khi chọn API
+## 2. Define "Stable Pagination" Before Picking an API
 
-Câu “phân trang phải ổn định” có thể chỉ nhiều mức yêu cầu:
+"Pagination must be stable" can refer to several distinct requirements:
 
-| Mục tiêu | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| **Thứ tự xác định** | Với một tập kết quả không đổi, mỗi tài liệu có vị trí nhất quán | Sort `createdAt DESC, id ASC` |
-| **Không trùng/bỏ sót giữa trang** | Một lượt duyệt không lặp hoặc mất tài liệu do cách chia trang | Export tất cả sự kiện |
-| **Ngữ cảnh chỉ mục nhất quán** | Các trang cùng thấy tập dữ liệu đã hiển thị tại một thời điểm | PIT của search index |
-| **Read-your-writes** | Người dùng nhìn thấy chính thay đổi vừa ghi | Sau cập nhật hồ sơ |
-| **Snapshot nguồn giao dịch** | Dữ liệu phản ánh trạng thái nhất quán của **source of truth** | Đối soát đơn hàng |
-| **Quyền hiện tại** | Không trả tài liệu đã mất quyền truy cập | Search đa tenant/PII |
-| **Resume sau lỗi** | Job khôi phục từ checkpoint mà không trùng side effect | Tái lập chỉ mục nhiều giờ |
+| Goal | Meaning | Example |
+|---|---|---|
+| **Deterministic ordering** | For an unchanged dataset, each doc occupies a fixed slot | Sort `createdAt DESC, id ASC` |
+| **No duplicates/omissions across pages** | A traversal never repeats or drops items due to paging | Exporting all events |
+| **Consistent index context** | Pages observe the same visible index state at one instant | Search index PIT |
+| **Read-your-writes** | User immediately sees the edit they just saved | Right after profile update |
+| **Transactional source snapshot** | Data reflects a consistent state of the **source of truth** | Order reconciliation |
+| **Current permissions** | Never return docs whose access was revoked | Multi-tenant/PII search |
+| **Resumable after failure** | Job resumes from checkpoint without duplicating side effects | Multi-hour reindexing |
 
-Không nên đánh đồng:
+Never equate:
 
-> “PIT giúp các trang đọc cùng trạng thái **search index**”
+> "PIT lets pages read the same **search index** state"
 
-với:
+with:
 
-> “Ứng dụng có transaction snapshot trải qua MongoDB, Redis, Cassandra, Neo4j và search index.”
+> "The application has a transactional snapshot spanning MongoDB, Redis, Cassandra, Neo4j, and the search index."
 
-PIT **không phải** transaction xuyên nhiều kho. Kho tìm kiếm thường cập nhật bất đồng bộ từ nguồn dữ liệu qua CDC/outbox/event, nên PIT có thể là một ảnh chụp nhất quán của **projection đang trễ**.
+PIT **is not** a cross-store transaction. Because search stores usually sync asynchronously via CDC/outbox/events, a PIT can capture a consistent view of an **already lagging projection**.
 
-### 2.1. Tập kết quả ổn định khác thông tin luôn mới
+### 2.1. A Stable Result Set Differs from Always-Fresh Results
 
-Nếu mở snapshot ở T0, một tài liệu được cập nhật ở T1 có thể không xuất hiện dưới phiên bản mới trong các trang sau. Điều này **đúng theo hợp đồng snapshot**, không phải bug.
+When opening a snapshot at T0, a document updated at T1 will not show its new version in subsequent pages. That is **expected snapshot behavior**, not a bug.
 
-Ngược lại, nếu UI yêu cầu “luôn là kết quả mới nhất”, snapshot cũ không phù hợp vô thời hạn; có thể phải reset cursor khi người dùng thay filter hoặc bấm refresh.
+Conversely, if the UI demands "always latest results," holding an old snapshot indefinitely is wrong; reset the cursor when users change filters or hit refresh.
 
-### 2.2. Chọn một hợp đồng cho từng endpoint
+### 2.2. Define a Contract per Endpoint
 
-Một hợp đồng cho API:
+Example API contract:
 
 ```text
 GET /search/products?q=keyboard&size=25
-  -> ưu tiên dữ liệu gần mới nhất cho lượt tìm mới
+  -> favors near-latest data for a new search
 
 GET /search/products?cursor=...
-  -> tiếp tục cùng query, sort, tenant và PIT
-  -> không tự trộn các write xảy ra sau PIT
+  -> resumes with identical query, sort, tenant, and PIT
+  -> does not mix in writes arriving after PIT creation
 
 POST /exports/products
-  -> job có checkpoint và điều kiện đối soát riêng
-  -> không giữ một PIT vô hạn cho cả ngày
+  -> dedicated job with checkpoints and reconciliation
+  -> does not hold one PIT open all day
 ```
 
-Hợp đồng nên cho biết cursor có thể hết hạn, page size tối đa, cách tải lại khi snapshot mất và mức độ nhất quán được cung cấp.
+Contracts must declare cursor expiration, maximum page size, how to restart upon snapshot expiry, and the exact consistency guarantee offered.
 
-## 3. Bản đồ các chiến lược phân trang
+## 3. Map of Pagination Strategies
 
-| Cơ chế | Điểm mạnh | Giới hạn | Dùng phù hợp |
-| --- | --- | --- | --- |
-| `from + size` / offset | Dễ triển khai, chọn trang gần tùy ý | Deep pages tốn memory/CPU; dịch vị trí khi index thay đổi | Vài trang đầu của UI |
-| `search_after` | Keyset-style, không phải bỏ qua toàn bộ trang trước | Phải giữ sort và sort values; không snapshot nếu dùng một mình | “Xem thêm”, feed dài |
-| **PIT + search_after** | Cùng ngữ cảnh search index giữa các page | Tốn tài nguyên, có TTL, cursor tuần tự | Deep UI/scan cần ổn định |
-| **Scroll** | Search context được giữ, đọc nhiều batch | Giữ tài nguyên, không tối ưu cho UI tương tác; vòng đời/ID phức tạp | Batch/reindex legacy workflows |
-| **Solr cursorMark** | Cursor dựa trên sort values, không giữ cursor state trên server | Không tự cố định snapshot trước cập nhật | Solr export theo sort có unique key |
-| Snapshot database nguồn + keyset | Có thể đáp ứng ràng buộc giao dịch của nguồn | Phụ thuộc engine/isolation/retention | Đối soát khi source là authority |
+| Mechanism | Strengths | Limitations | Best Suited For |
+|---|---|---|---|
+| `from + size` / offset | Easy to implement; random jump to early pages | Deep pages cost heap/CPU; shifts when index mutates | First few UI pages |
+| `search_after` | Keyset-style; avoids skipping all prior hits | Must keep query/sort and sort values; no snapshot alone | "Load more", long feeds |
+| **PIT + `search_after`** | Shared search index view across pages | Consumes resources, has TTL, sequential cursors only | Deep UI or scans needing stability |
+| **Scroll** | Holds search context to stream batches | Pins resources; unsuited to interactive UI; complex lifecycle/IDs | Legacy batch/reindex jobs |
+| **Solr `cursorMark`** | Stateless cursor from sort values; zero server cursor state | Does not freeze snapshot against concurrent updates | Solr exports sorted with `uniqueKey` |
+| Source DB snapshot + keyset | Meets source transactional guarantees | Depends on engine isolation and retention | Authoritative reconciliation |
 
-Đối với Elasticsearch và OpenSearch hiện đại, hướng lựa chọn thông dụng là:
+For modern Elasticsearch and OpenSearch, typical choices are:
 
-- **Shallow UI:** `from/size` với giới hạn nghiêm.
-- **Deep UI, cần tập kết quả nhất quán:** `search_after` + PIT.
-- **Cần nhiều dữ liệu để xử lý:** PIT + `search_after` theo batch và backpressure, hoặc công cụ scroll/bulk/reindex phù hợp, có checkpoint.
-- **Chỉ muốn thứ tự ổn định nhưng chấp nhận dữ liệu thay đổi:** `search_after` + khóa sắp xếp duy nhất, hiểu rằng nó không bảo đảm snapshot.
+- **Shallow UI:** strictly capped `from/size`.
+- **Deep UI needing a consistent result set:** `search_after` + PIT.
+- **High-volume processing:** PIT + `search_after` in bounded batches with backpressure, or purpose-built scroll/bulk/reindex tooling with checkpoints.
+- **Stable order only, tolerating live shifts:** `search_after` + unique sort key, clearly noting no snapshot guarantee.
 
-## 4. `from/size`: dễ dùng nhưng chi phí tăng theo độ sâu
+## 4. `from/size`: Easy to Use, Cost Grows with Depth
 
-Elasticsearch/OpenSearch hỗ trợ:
+Elasticsearch/OpenSearch support:
 
 ```http
 GET /products/_search
@@ -123,42 +123,42 @@ GET /products/_search
 }
 ```
 
-Với trang thứ 400, size=25:
+For page 400 with `size=25`:
 
 ```text
 from = (400 - 1) × 25 = 9975
 size = 25
 ```
 
-Để trả 25 hits, hệ phải xác định đủ những kết quả trước đó theo thứ tự, thường phối hợp trên nhiều shards. Chỉ số `from` càng lớn, việc giữ/sắp xếp top hits trên mỗi shard càng tốn tài nguyên.
+To return 25 hits, the engine must sort and merge enough top hits across shards up to `from + size`. Larger `from` forces every shard to collect and sort increasingly deep priority queues.
 
-Trong Elasticsearch, giới hạn `index.max_result_window` mặc định thường **10.000** hits cho `from + size`. Giá trị là **một giới hạn bảo vệ**, không phải mục tiêu phải nâng lên hàng triệu.
+In Elasticsearch, `index.max_result_window` commonly defaults to **10,000** hits for `from + size`. That is a **protective guardrail**, not a limit to casually crank into the millions.
 
-### 4.1. Đừng chỉnh `max_result_window` làm giải pháp chính
+### 4.1. Do Not Raise `max_result_window` as Your Main Solution
 
-Nếu sản phẩm yêu cầu tìm trang 200.000, tăng giới hạn có thể gây:
+Raising the window to serve page 200,000 triggers:
 
-- Tăng heap/CPU và garbage collection.
-- Tăng lượng top hits cần thu thập trên mỗi shard.
-- Tail latency tăng khi nhiều người dùng phân trang sâu.
-- Tranh chấp tài nguyên với indexing/search queries khác.
-- Chi phí hạ tầng tăng mà vẫn chưa giải quyết duplicate/skip khi index refresh.
+- Spiking heap, CPU, and garbage collection.
+- Huge top-hit queues collected on every shard.
+- High tail latency when users page deeply.
+- Contention starving concurrent indexing and searches.
+- Higher infrastructure costs without even solving duplicates/skips on refresh.
 
-**Đổi mô hình phân trang** thường đúng hơn nâng ngưỡng hàng loạt.
+**Changing the pagination strategy** is usually right instead of raising window limits.
 
-### 4.2. Offset không giữ tập kết quả cố định
+### 4.2. Offset Does Not Freeze a Result Set
 
-Ngay cả khi sort có unique tiebreaker, `from=50` trên tập dữ liệu T1 có thể chỉ tới tài liệu khác với `from=50` tại T0, nếu document được thêm/xóa trước vị trí đó.
+Even with a unique tie-breaker, `from=50` at T1 can point to a different document than `from=50` at T0 if items were inserted or deleted earlier in the sort order.
 
-Unique sort xử lý **thứ tự giữa các document đang có**; PIT/snapshot xử lý **tập dữ liệu giữa các lần tìm**.
+Unique sorting guarantees **deterministic ordering among present documents**; PIT/snapshots freeze **membership across requests**.
 
-### 4.3. Khi nào vẫn nên dùng offset?
+### 4.3. When Is Offset Still Appropriate?
 
-Một UI có 3–5 trang, size 20–50, bộ lọc có chọn lọc, và chấp nhận việc danh sách thay đổi khi người dùng quay lại có thể dùng offset vì tính đơn giản. Đừng áp thêm PIT chỉ để phân trang 2 trang sản phẩm không quan trọng nếu chi phí giữ snapshot vượt lợi ích.
+A UI covering 3–5 pages of 20–50 items with selective filters, where minor shifts upon stepping back are acceptable, can use offset for simplicity. Avoid adding PIT overhead just for two trivial catalog pages.
 
-## 5. Sort phải xác định: tạo thứ tự toàn phần
+## 5. Sorting Must Be Deterministic: Establishing a Total Order
 
-Giả sử tìm log theo `createdAt DESC`:
+Suppose logs are sorted by `createdAt DESC`:
 
 ```text
 L1 createdAt=10:00:00.000
@@ -167,9 +167,9 @@ L3 createdAt=10:00:00.000
 L4 createdAt=09:59:59.999
 ```
 
-Nếu sort chỉ có `createdAt`, ba tài liệu đầu có cùng sort key, thứ tự giữa chúng không được quyết định duy nhất. Khi các requests đi qua replicas với internal Lucene doc IDs khác nhau, kết quả có thể biến động.
+Sorting solely on `createdAt` leaves the first three tied; their order depends on internal Lucene doc IDs across replicas and can flip across requests.
 
-Một chiến lược không dùng PIT là bổ sung một khóa **duy nhất và sort được**:
+Without PIT, append a **unique, sortable tie-breaker**:
 
 ```json
 {
@@ -180,11 +180,11 @@ Một chiến lược không dùng PIT là bổ sung một khóa **duy nhất v�
 }
 ```
 
-Trong Elasticsearch, `tie_breaker_id` thường là một trường `keyword` chứa bản sao business ID/`_id` được index với **doc_values**, không trực tiếp sort trên `_id` một cách mặc định.
+In Elasticsearch, `tie_breaker_id` is typically a `keyword` field holding a copy of the business ID/`_id` indexed with **`doc_values`**, rather than sorting directly on `_id` by default.
 
-### 5.1. Vì sao `_id` không phải lựa chọn mặc định cho sort?
+### 5.1. Why `_id` Is Not the Default Sort Field
 
-`_id` là metadata identifier, không được dùng như một field sort có doc_values thông thường. Tạo mapping field `tie_breaker_id` kiểu keyword và lưu giá trị ổn định từ ingest pipeline/application khi cần sort, thay vì giả định `sort: [{"_id":"asc"}]` luôn hợp lệ và rẻ.
+`_id` is a metadata identifier rather than a standard `doc_values`-backed sort field. Map a `keyword` field like `tie_breaker_id` populated consistently at ingest time when sorting is needed, rather than assuming `sort: [{"_id":"asc"}]` is always permitted and cheap.
 
 ```json
 {
@@ -201,30 +201,30 @@ Trong Elasticsearch, `tie_breaker_id` thường là một trường `keyword` ch
 }
 ```
 
-Tất cả tài liệu phải có `tie_breaker_id`; nếu thiếu/trùng, sort toàn phần không còn được bảo đảm.
+Every document must hold a non-null, unique `tie_breaker_id`; missing or duplicate values break total ordering.
 
-### 5.2. Unique sort key phải ổn định trong lượt duyệt
+### 5.2. Unique Sort Keys Must Stay Immutable During Traversal
 
-Nếu `tie_breaker_id` thay đổi trong khi phân trang không PIT, document có thể chuyển vị trí và xuất hiện lặp/bỏ sót. Dùng business ID ổn định, không dùng nickname, trạng thái hàng tồn hay điểm popularity thay đổi liên tục làm tiebreaker.
+If `tie_breaker_id` changes during non-PIT pagination, the document moves and can duplicate or skip. Use an immutable business ID—never mutable nicknames, stock counts, or fluctuating popularity scores.
 
-### 5.3. Sort field phải phù hợp type và mapping
+### 5.3. Sort Fields Must Match Types and Mappings
 
-Các lỗi thường gặp:
+Common pitfalls:
 
-- Sort trường `text` đã analyzed thay vì `keyword` hoặc field phù hợp.
-- Một số indices dùng `date`, indices khác dùng `date_nanos` nhưng không chuẩn hóa kiểu sort.
-- Missing fields không có chính sách `missing` nhất quán.
-- Trộn number và string trong cùng sort field qua indices.
-- Sử dụng script sort đắt và không deterministic.
-- Sort theo giá trị hiện tại `now()`/random score không cố định giữa trang.
+- Sorting on analyzed `text` instead of `keyword` or a sortable type.
+- Mixing `date` and `date_nanos` across indexes without normalizing sort output format.
+- Omitting consistent `missing` placement rules.
+- Mixing numeric and string mappings for the same sort field across indexes.
+- Expensive or non-deterministic script sorts.
+- Sorting by `now()` or random scores that change between pages.
 
-Khi tìm qua alias nhiều indices, kiểm tra mapping/`numeric_type`/`format` theo phiên bản search engine; mỗi page phải cùng cách diễn giải sort values.
+When querying an alias spanning multiple indexes, verify field types and date resolutions match across engine versions so every page interprets sort values identically.
 
-## 6. `search_after`: tiếp tục từ sort values của hit cuối
+## 6. `search_after`: Continuing from the Last Hit's Sort Values
 
-Với `search_after`, không hỏi “bỏ qua 10.000 hits”, mà hỏi “cho những hit **sau** bộ giá trị sort này”.
+With `search_after`, instead of "skip 10,000 hits," you ask for "hits **after** this tuple of sort values."
 
-Trang đầu:
+First page:
 
 ```http
 GET /products/_search
@@ -240,7 +240,7 @@ GET /products/_search
 }
 ```
 
-Kết quả minh họa:
+Illustrative result:
 
 ```json
 {
@@ -263,7 +263,7 @@ Kết quả minh họa:
 }
 ```
 
-Trang sau lấy **nguyên bộ sort của hit cuối**:
+Next page takes the **exact sort tuple of the last hit**:
 
 ```http
 GET /products/_search
@@ -280,56 +280,56 @@ GET /products/_search
 }
 ```
 
-### 6.1. Quy tắc bắt buộc
+### 6.1. Mandatory Rules
 
-1. Giữ **cùng query/filter** trên các trang.
-2. Giữ **cùng sort** theo thứ tự field và hướng ASC/DESC.
-3. Giữ cùng cách diễn giải date, number, missing và nested sort.
-4. `search_after` chứa **đầy đủ sort values** từ last hit, không tự tính thủ công.
-5. Không dùng offset sâu cùng `search_after`.
-6. Đảm bảo permission/tenant filter còn hiệu lực; cursor không cấp quyền.
-7. Nếu không có PIT, chấp nhận dataset và ranking có thể thay đổi giữa các requests.
+1. Keep the **exact same query/filters** across pages.
+2. Keep the **exact same sort** field order and ASC/DESC directions.
+3. Preserve identical date, numeric, `missing`, and nested sort interpretations.
+4. Pass **all sort values** returned on the last hit in `search_after`—never compute them manually.
+5. Never combine deep `from` offsets with `search_after`.
+6. Enforce current permission/tenant filters; cursors never grant access.
+7. Without PIT, accept that live updates and scores can shift between requests.
 
-### 6.2. Sort values có type
+### 6.2. Sort Values Are Typed
 
 ```json
 "sort": [1795953480000, "P-103"]
 ```
 
-Giá trị đầu có thể là Number, String date theo format, hoặc representation khác phụ thuộc query/mapping; phần sau có thể là String. **Đừng serialize mọi value thành string** rồi gửi lại vì engine có thể so sánh khác kiểu, gây lỗi phân trang.
+The first value may be a Number, formatted date String, or engine-specific representation depending on query/mapping; the second may be a String. **Never stringify all values indiscriminately** when passing them back, or mismatched types break pagination.
 
-### 6.3. Không lấy `_source.createdAt` thay sort value
+### 6.3. Never Substitute `_source.createdAt` for `hit.sort`
 
-Search engine có thể chuẩn hóa date, missing, nested, script score hoặc internal tie-breaker. `_source` là payload, còn `hit.sort[]` là **kết quả của biểu thức sort thật**. Token cursor nên giữ nguyên `hit.sort[]` theo type/ordering do engine trả.
+The engine may normalize dates, missing sentinels, nested scores, script scores, or hidden tie-breakers. `_source` is the payload, whereas `hit.sort[]` is the **actual evaluated sort key**. Cursor tokens should serialize `hit.sort[]` faithfully with exact JSON types.
 
-## 7. `search_after` một mình không đóng băng dữ liệu
+## 7. `search_after` Alone Does Not Freeze Data
 
-Giả sử sau trang đầu, một tài liệu cũ được cập nhật `createdAt` để nhảy từ cuối danh sách lên đầu; hoặc một document mới được chèn giữa các vị trí sort.
+Suppose after page 1, an older document's `createdAt` updates so it jumps from the tail to the top, or a new document inserts near the cursor boundary.
 
-Dù dùng `search_after`:
+Even with `search_after`:
 
-- Document mới nằm **trước** cursor có thể không bao giờ được duyệt trong lượt hiện tại.
-- Document đã đọc nhưng bị sửa để đứng **sau** cursor có thể lại xuất hiện.
-- Document chưa đọc nhưng bị sửa để đứng **trước** cursor có thể bị bỏ qua.
-- Delete có thể làm số kết quả sau cursor thay đổi.
-- Search relevance score/segment refresh có thể làm sort order biến động.
+- New documents inserted **ahead of** the cursor are never seen in this traversal.
+- Previously read documents edited to sort **past** the cursor reappear.
+- Unread documents edited to sort **ahead of** the cursor get skipped.
+- Deletions shift remaining results past the cursor.
+- Relevance score updates or segment refreshes reorder hits.
 
-`search_after` giảm chi phí **deep offset**, nhưng **không tự bảo đảm snapshot**.
+`search_after` eliminates **deep offset cost**, yet **never guarantees a frozen snapshot**.
 
-Đó là lý do Elasticsearch và OpenSearch giới thiệu `Point in Time (PIT)` để đọc một trạng thái search index cố định trong nhiều yêu cầu.
+That is why Elasticsearch and OpenSearch provide **Point in Time (PIT)** to read one pinned search-index state across multiple pages.
 
-### 7.1. Khi nào vẫn chọn search_after không PIT?
+### 7.1. When Is `search_after` Without PIT Still Fine?
 
-- UI feed có tính cập nhật liên tục, chấp nhận danh sách biến động.
-- Dữ liệu gần như immutable, sort key ổn định, nhưng không đòi chứng minh exactly-once.
-- Cursor chỉ duy trì rất ngắn và snapshot overhead không đáng.
-- Kho/phiên bản không hỗ trợ PIT; cần thiết kế bù trừ và nói rõ giới hạn.
+- Live UI feeds where dynamic updates are acceptable.
+- Mostly immutable datasets with stable sort keys not requiring strict exactly-once traversal.
+- Short-lived cursors where snapshot overhead is unjustified.
+- Stores or versions lacking PIT, paired with compensating handling and explicit limitations.
 
-Không hứa “chắc chắn không lặp/bỏ sót” nếu chỉ có `search_after` trên một index đang ghi liên tục.
+Never promise "guaranteed zero duplicates or skips" using `search_after` alone on a continuously written index.
 
-## 8. PIT: chụp ngữ cảnh chỉ mục cho nhiều request
+## 8. PIT: Pinning an Index Read Context Across Multiple Requests
 
-Một **Point in Time** là ngữ cảnh tham chiếu trạng thái search index tại một thời điểm. Các search sau dùng PIT ID để đọc tập dữ liệu đó thay vì luôn lấy index mới nhất sau refresh.
+A **Point in Time** pins a lightweight view of the search index state at a specific moment. Subsequent searches reference the PIT ID so they read that captured view rather than newer post-refresh states.
 
 ```mermaid
 sequenceDiagram
@@ -346,45 +346,45 @@ sequenceDiagram
     App->>ES: Close PIT
 ```
 
-**Trong Elasticsearch**, response search có thể trả **PIT ID mới** khác ID truyền vào. Client phải dùng **PIT ID mới nhất** cho yêu cầu tiếp theo và khi cleanup.
+**In Elasticsearch**, a search response may return an **updated PIT ID** different from the one sent. Clients must adopt the **latest PIT ID** for subsequent searches and cleanup.
 
-### 8.1. PIT giữ segment references, không tạo bản backup
+### 8.1. PIT Pins Segment References, Not Backups
 
-PIT thường giữ các segment/nguồn dữ liệu cũ cần cho search context. Nó không phải:
+PIT retains references to older segments needed by the search context. It is not:
 
-- Snapshot repository có thể restore hạ tầng sau sự cố.
-- Transaction snapshot của database nguồn.
-- Bằng chứng đã replicate từ MongoDB/Cassandra.
-- Khóa ngăn writer cập nhật hoặc xóa tài liệu.
-- Cơ chế lưu trữ lâu dài sau khi job kết thúc.
+- A cluster snapshot repository capable of disaster recovery.
+- A transactional snapshot of the primary database.
+- Proof that MongoDB/Cassandra replicated cleanly.
+- A lock stopping writers from updating or deleting documents.
+- Long-term storage outliving the job.
 
-Trong khi PIT còn hiệu lực, những segment cũ có thể chưa được dọn, tiêu tốn disk/file handles và tài nguyên node. Một PIT không bị đóng/không hết hạn có thể tăng chi phí cluster khi dữ liệu cập nhật liên tục.
+While a PIT stays active, old segments cannot be reclaimed, consuming disk, file handles, and node resources. Unclosed PITs during heavy write traffic inflate cluster overhead.
 
-### 8.2. PIT giúp ổn định thứ tự như thế nào?
+### 8.2. How Does PIT Stabilize Ordering?
 
-Trong Elasticsearch, khi tìm bằng PIT, engine cung cấp một **tiebreaker ngầm `_shard_doc`** cho mỗi hit. Giá trị này duy nhất trong PIT và ổn định trong phạm vi PIT, nên có thể dùng làm phần cuối của `search_after`.
+In Elasticsearch, searching with a PIT adds an implicit **`_shard_doc` tie-breaker** to every hit. It is unique and immutable within that PIT, serving as the final element of `search_after`.
 
-Nếu muốn thứ tự nghiệp vụ như `createdAt DESC`, giữ sort đó; `_shard_doc` xử lý các trường hợp createdAt trùng trong cùng PIT.
+When business ordering like `createdAt DESC` is needed, keep that sort; `_shard_doc` breaks ties among identical `createdAt` values inside the PIT.
 
-Nếu không cần thứ tự nghiệp vụ, scan theo `_shard_doc` và tắt `track_total_hits` thường được tối ưu cho việc duyệt toàn bộ tập hits.
+When business ordering is unnecessary, sorting solely by `_shard_doc` with `track_total_hits=false` is optimized for full-set scanning.
 
-### 8.3. PIT không thay đổi query authorization
+### 8.3. PIT Does Not Bypass Query Authorization
 
-PIT được mở trên index/alias/data stream; nó **không tự mang** toàn bộ bộ lọc truy cập theo tenant/role nếu client gửi search query khác. Mỗi lần search vẫn phải áp quyền hiện hành và ngăn client đổi query/filter ngoài contract.
+A PIT opens over an index, alias, or data stream; it **does not embed** tenant/role filters automatically if a caller submits a different query. Every paginated search must enforce current permissions and prevent cursors from altering queries or filters.
 
-### 8.4. PIT là một view chỉ mục, không phải version của chính từng document
+### 8.4. PIT Is an Index View, Not a Frozen Document History
 
-Tài liệu mới được index sau T0 thường không xuất hiện trong PIT T0; tài liệu đã có ở T0 nhưng bị xóa lúc T1 có thể tiếp tục hiện trong PIT cũ. Đây là lý do **không được trả dữ liệu đã mất quyền truy cập chỉ vì PIT còn thấy nó**: kiểm soát quyền của ứng dụng cần được đánh giá riêng.
+Documents indexed after T0 generally do not appear in PIT T0; documents present at T0 and deleted at T1 remain visible in the old PIT. Therefore **never serve documents whose access was revoked simply because an old PIT still sees them**: enforce application authorization checks independently.
 
-## 9. Elasticsearch REST: mở PIT
+## 9. Elasticsearch REST: Opening a PIT
 
-Trong Elasticsearch:
+In Elasticsearch:
 
 ```http
 POST /products/_pit?keep_alive=1m
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -397,35 +397,35 @@ Response minh họa:
 }
 ```
 
-Điều kiện:
+Requirements:
 
-- Index/alias `products` phải tồn tại hoặc policy xử lý missing rõ.
-- Credentials cần quyền đọc cần thiết.
-- Nếu không thể mở PIT đầy đủ vì shard thiếu, phải xác định **fail hay chấp nhận partial** theo API/config.
-- `keep_alive` chỉ cần dài đủ giữa các requests; mỗi search có thể gia hạn theo hợp đồng của engine.
-- Đặt một TTL ngắn nhưng đủ thực tế, không giữ nhiều giờ cho UI có thể đóng tab bất kỳ lúc nào.
+- Target index/alias `products` must exist (or handle missing cleanly).
+- Credentials need appropriate read privileges.
+- Decide whether partial shards on open **fail closed or proceed** per API/config.
+- `keep_alive` only needs to span gaps between requests; each search extends the TTL per engine rules.
+- Choose a short, practical TTL rather than holding contexts for hours when UI tabs close unpredictably.
 
-### 9.1. Đừng nhầm endpoint OpenSearch với Elasticsearch
+### 9.1. Do Not Confuse OpenSearch and Elasticsearch Endpoints
 
-Ở các phiên bản OpenSearch hỗ trợ PIT (ví dụ 2.4 trở lên), endpoint tạo PIT khác Elasticsearch:
+In OpenSearch versions supporting PIT (e.g., 2.4+), the open endpoint differs from Elasticsearch:
 
 ```http
 POST /products/_search/point_in_time?keep_alive=1m
 ```
 
-Response có thể dùng trường `pit_id`. **Không copy endpoint** `POST /products/_pit` của Elasticsearch sang OpenSearch và mặc định nó phải chạy; phải kiểm tra sản phẩm/phiên bản.
+The response may return `pit_id` instead of `id`. **Never blindly send Elasticsearch's `POST /products/_pit` to OpenSearch**; verify product and version endpoints.
 
-### 9.2. Mở PIT trên alias sau đó alias được đổi
+### 9.2. Opening a PIT on an Alias That Later Swaps
 
-Một alias `products-read` có thể trỏ tới index thế hệ v7 tại lúc mở PIT. Khi reindex/cutover alias sang v8, PIT đã mở tiếp tục biểu diễn tập dữ liệu/segments được chụp ở T0 theo phạm vi của nó, không tự chuyển sang v8.
+Suppose `products-read` points to `v7` when the PIT opens. When reindex cutover flips the alias to `v8`, the open PIT continues referencing the `v7` segments/view pinned at T0.
 
-Đây là hành vi có ích cho một lượt phân trang, nhưng index cũ/segments có thể còn cần để PIT tiếp tục hoạt động, làm chậm việc reclaim resources.
+This keeps that traversal consistent, though old `v7` indexes/segments remain pinned until the PIT closes or expires, delaying cleanup.
 
-Khi người dùng muốn tìm trên bản index mới, phải bắt đầu **phiên search mới** và mở PIT mới.
+Users wanting to search the new index must start a **new search session** and open a fresh PIT.
 
-## 10. Elasticsearch REST: tìm với PIT và `search_after`
+## 10. Elasticsearch REST: Searching with PIT and `search_after`
 
-Trang đầu:
+First page:
 
 ```http
 POST /_search
@@ -457,9 +457,9 @@ POST /_search
 }
 ```
 
-Khi dùng PIT, **không** đặt index trong search path (ví dụ `POST /products/_search`), vì danh sách indices đã gắn vào PIT.
+When using PIT, **omit** the index name from the search path (use `POST /_search`, not `POST /products/_search`), because target indexes are already bound to the PIT.
 
-Response chứa:
+Response:
 
 ```json
 {
@@ -482,9 +482,9 @@ Response chứa:
 }
 ```
 
-Giá trị sort cuối `4294967300` minh họa `_shard_doc` ngầm. **Không tự tính** giá trị này ở Java.
+The trailing value `4294967300` illustrates the implicit `_shard_doc` tie-breaker. **Never compute this value manually in Java.**
 
-Trang kế:
+Next page:
 
 ```http
 POST /_search
@@ -520,30 +520,30 @@ POST /_search
 }
 ```
 
-### 10.1. Quy tắc vàng
+### 10.1. Golden Rules
 
-- Dùng **PIT ID mới nhất** từ response sau mỗi search.
-- Dùng **nguyên sort values cuối** của response (bao gồm `_shard_doc`).
-- Giữ query, filter, sort và mapping cùng một ngữ nghĩa.
-- Không thêm `index` trong request PIT search.
-- Giữ cursor của mỗi lượt duyệt riêng, không trộn hai tab/tenants.
-- Nếu response có shard failures/partial timeout, không âm thầm gắn cursor như một trang hoàn chỉnh.
+- Always adopt the **latest PIT ID** returned by each response.
+- Reuse the **exact `sort` array** from the last hit (including `_shard_doc`).
+- Keep query, filters, sort, and mapping semantics unchanged.
+- Never pass `index` in the URL/body of a PIT search.
+- Isolate cursors per traversal; never share across tabs or tenants.
+- If a response reports shard failures or partial timeouts, never treat it as a complete page or advance the cursor silently.
 
-### 10.2. `keep_alive` không phải thời lượng job tổng
+### 10.2. `keep_alive` Is Not Total Job Duration
 
-Nếu mỗi page xong trong vài giây, `keep_alive=1m` có thể đủ để tiếp tục; mỗi search gia hạn TTL cho PIT theo semantics. Một export 30 phút không nhất thiết phải xin PIT 30 phút ngay từ đầu.
+If each page takes a few seconds, `keep_alive=1m` suffices because each search extends the TTL per engine semantics. A 30-minute export does not need a 30-minute initial `keep_alive`.
 
-Khi ứng dụng dừng giữa chừng và không gửi trang tiếp trong hơn TTL, PIT có thể hết hạn; lúc đó **không còn ngữ cảnh cũ để tiếp tục nguyên vẹn**.
+If an application pauses between pages longer than the TTL, the PIT expires and **the prior context cannot be resumed cleanly**.
 
-### 10.3. `track_total_hits=false` có phải luôn đúng?
+### 10.3. Is `track_total_hits=false` Always Right?
 
-Không. Nếu UI cần “Tìm thấy chính xác 27.341 kết quả”, cần mức tracking hits phù hợp với tính chính xác/chi phí mong muốn. Nếu chỉ cần nút “Load more” hay export không cần count chính xác, tắt total hits có thể tiết kiệm công việc.
+No. If the UI must show "Found exactly 27,341 results," enable exact tracking matching accuracy and cost needs. If only "Load more" or an uncounted export is needed, disabling total-hit tracking saves work.
 
-Không đọc `hits.total.value` nếu đã tắt tracking hoặc total là một estimate/gte theo API.
+Never read `hits.total.value` as an exact count when tracking is disabled or when `relation` is `gte`/estimated.
 
-## 11. Khóa sắp xếp và PIT phải dùng thống nhất
+## 11. Sort Keys and PIT Must Be Used Consistently
 
-Một bộ sort cho UI:
+A UI sort spec:
 
 ```json
 [
@@ -552,38 +552,38 @@ Một bộ sort cho UI:
 ]
 ```
 
-Nếu nhiều document cùng score và publishedAt, PIT cho Elasticsearch tiebreaker `_shard_doc`. Khi không dùng PIT, cần thêm một tiebreaker duy nhất (ví dụ `tie_breaker_id`), và vẫn chấp nhận index changes giữa trang.
+If documents tie on both `_score` and `publishedAt`, PIT supplies `_shard_doc` automatically in Elasticsearch. Without PIT, add an explicit unique tie-breaker (like `tie_breaker_id`) and accept live index shifts across pages.
 
-### 11.1. Relevance score có thể đổi
+### 11.1. Relevance Scores Can Shift
 
-Search score phụ thuộc analyzer, term statistics, query expansion, vector search, re-ranking và các yếu tố khác. Nếu tìm lại trên index mới sau refresh, score có thể thay đổi, làm tài liệu chuyển thứ tự.
+Search scores depend on analyzers, term statistics, query expansion, vector search, and re-ranking. Re-running a query against a refreshed index changes scores and reorders hits.
 
-PIT giữ một ngữ cảnh index để hạn chế thay đổi này trong lượt duyệt theo cơ chế engine. Nhưng không sử dụng cùng cursor cho **query khác** hoặc model ranking khác: hãy mở một search mới.
+PIT pins an index context to stabilize scores during that traversal. Never reuse the same cursor for a **different query** or ranking model—start a new search.
 
-### 11.2. Sort theo geo distance có yêu cầu riêng
+### 11.2. Geo-Distance Sorting Has Special Requirements
 
-Tìm cửa hàng gần vị trí người dùng có thể sort theo khoảng cách. Nếu tọa độ trung tâm thay đổi giữa các requests (GPS cập nhật), các sort values trước đó không còn phù hợp.
+Sorting nearby stores by distance from GPS coordinates breaks if the center coordinates drift between page loads.
 
-Cursor phải gắn với **cùng center/radius/filter** của lượt tìm. Với privacy, không ghi tọa độ chi tiết vào cursor không được bảo vệ hoặc logs công khai.
+Bind the cursor to the **exact center, radius, and filters** of that search. For privacy, never embed raw user coordinates inside unprotected cursors or public logs.
 
-### 11.3. Sort nested fields/missing values
+### 11.3. Sorting Nested Fields and Missing Values
 
-Nếu sort dựa vào nested price, array giá trị hoặc field có thể thiếu, phải cố định nested filter, sort mode/min-max, missing policy và mapping. Đừng lấy dữ liệu ở `_source` để giả lập sort key khi server đã trả giá trị đã tính toán trong `hit.sort`.
+When sorting on nested prices, arrays, or optional fields, keep nested filters, sort modes (`min`/`max`), `missing` policies, and mappings fixed. Never synthesize sort keys from `_source` when the server already computes exact values in `hit.sort`.
 
-## 12. Vì sao PIT không miễn phí?
+## 12. Why PIT Is Not Free
 
-Khi giữ PIT, search engine có thể phải tiếp tục giữ những segments cũ dù merge/update/delete đã xảy ra. Chi phí có thể biểu hiện ở:
+Holding a PIT keeps older segments alive despite ongoing merges, updates, and deletes. Costs show up as:
 
-- Disk space và file handles tăng.
-- Open search contexts vượt giới hạn.
-- Heap/metadata cho deleted document state.
-- Tải tìm kiếm cao khi mỗi người dùng mở PIT riêng.
-- Khó reclaim index cũ sau rollover/reindex.
-- Tăng rủi ro khi node/shard chết giữa lượt duyệt.
+- Increased disk usage and open file handles.
+- Exhausting open search context limits.
+- Heap/metadata overhead tracking deleted documents.
+- Elevated search load when every user holds a dedicated PIT.
+- Delayed reclamation of old indexes after rollover/reindexing.
+- Higher risk of node/shard loss mid-traversal.
 
-### 12.1. Quản lý vòng đời
+### 12.1. Lifecycle Management
 
-Một vòng đời tốt:
+A clean lifecycle:
 
 ```mermaid
 flowchart TD
@@ -597,23 +597,23 @@ flowchart TD
     G --> H["Return error / resume policy"]
 ```
 
-Phải đóng PIT bằng API tương ứng khi đã hết việc; TTL là **cơ chế phòng rò rỉ cuối cùng**, không phải lý do bỏ qua cleanup.
+Explicitly close the PIT via API when done; TTL is a **last-resort leak safeguard**, not an excuse to skip cleanup.
 
-### 12.2. Không mở PIT với TTL nhiều giờ cho mỗi request UI
+### 12.2. Never Open Multi-Hour PITs for Every UI Request
 
-Một ứng dụng có 10.000 users, mỗi người mở PIT 1 giờ, có thể giữ rất nhiều search contexts, đặc biệt nếu không đóng khi user rời trang. Chọn TTL ngắn nhất đủ cho interaction, quota per-user, cleanup/reaper và metrics.
+10,000 users each holding a 1-hour PIT retain massive search context overhead, especially if tabs close silently. Use the shortest practical TTL, enforce per-user quotas, run cleanup/reapers, and monitor open context metrics.
 
-### 12.3. Không bỏ qua shard failures
+### 12.3. Never Ignore Shard Failures
 
-Một PIT được tạo với partial shards có thể cung cấp một **snapshot thiếu dữ liệu**. Với export/đối soát yêu cầu đầy đủ, phải **fail closed**, không gửi kết quả thiếu rồi ghi nhận job thành công.
+A PIT opened across partial shards yields an **incomplete snapshot**. Exports and reconciliations needing full completeness must **fail closed** rather than emitting partial results as successful.
 
-Nếu shard bị mất sau khi mở PIT, ngữ cảnh có thể không sử dụng được nữa. Tạo PIT mới là **một lượt đọc mới**, cần quy trình restart/dedup, không đơn giản nối sort values cũ vào PIT mới rồi hứa cùng snapshot.
+If a shard fails after opening a PIT, the context may become unusable. Opening a new PIT starts a **fresh read**, requiring job restart/deduplication—never splice old `search_after` values onto a new PIT pretending it continues the same snapshot.
 
-## 13. Java Elasticsearch Client: chọn một API có hợp đồng rõ
+## 13. Java Elasticsearch Client: Defining a Clear Port Contract
 
-Elasticsearch Java API Client hiện đại dùng package `co.elastic.clients.elasticsearch`. Trong hệ thật, version của client phải tương thích với phiên bản server được triển khai; không sao chép máy móc code Java 8.x sang OpenSearch Java client hoặc server dòng khác.
+The modern Elasticsearch Java API Client lives in `co.elastic.clients.elasticsearch`. Match client versions strictly to your deployed server; never blindly copy Java 8.x Elastic code to OpenSearch or incompatible server lines.
 
-Một adapter nên tách:
+Clean adapter boundary:
 
 ```java
 public record SearchItem(
@@ -638,11 +638,11 @@ public interface ProductSearchPort {
 }
 ```
 
-Hợp đồng ở đây có **opaque nextCursor**, không có `pageNumber` tùy ý cho deep pagination. REST endpoint có thể hỗ trợ page number cho vài trang đầu bằng một đường khác.
+This contract exposes an **opaque `nextCursor`**, avoiding arbitrary `pageNumber` jumps for deep pagination. REST endpoints can route shallow page numbers via a separate bounded path.
 
-### 13.1. Thực thể chỉ mục khác entity nguồn
+### 13.1. Index Entities Differ from Source Entities
 
-Một source-of-truth ở MongoDB/Cassandra có thể được đồng bộ tới search index:
+Primary records in MongoDB/Cassandra sync into search projections:
 
 ```text
 MongoDB order / Cassandra event / Neo4j graph
@@ -654,9 +654,9 @@ Elasticsearch / OpenSearch projection
 Java ProductSearchPort
 ```
 
-Một `SearchItem` không nhất thiết có tất cả fields và invariant của source. Không đưa kết quả từ search projection vào một lệnh update source mà thiếu kiểm tra version.
+A `SearchItem` may omit primary fields and invariants. Never feed search projection results straight into source-of-truth mutations without version checks.
 
-### 13.2. Query request phải gắn tenant
+### 13.2. Queries Must Bind Tenant Scope
 
 ```json
 {
@@ -673,11 +673,11 @@ Một `SearchItem` không nhất thiết có tất cả fields và invariant c�
 }
 ```
 
-`tenantId` phải đến từ **principal đã xác thực**, không tin một tham số cursor/client tự khai. Áp lại filter này ở mọi trang kể cả PIT cũ, và không cho người dùng đổi index path hoặc query body tùy ý từ cursor không xác thực.
+`tenantId` must originate from an **authenticated server principal**, never trusting client-supplied parameters or unverified cursor claims. Re-apply tenant filters on every page, even with an existing PIT, and block cursors from changing indexes or query shapes.
 
-## 14. Java: mở, đọc và đóng một PIT
+## 14. Java: Opening, Reading, and Closing a PIT
 
-Ví dụ này dùng các API phổ biến của **Elasticsearch Java API Client 8.x**, không phải OpenSearch Java Client; kiểm tra dependency/overload nếu dùng client bản mới.
+This uses **Elasticsearch Java API Client 8.x** APIs (not OpenSearch Java Client); verify exact dependencies and overloads for your client version.
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -732,8 +732,8 @@ public final class PitProductScanner {
                         return s;
                     }, ProductDocument.class);
 
-                // Production: trước khi xử lý hits, kiểm tra
-                // timed_out, failed shards và partial results.
+                // Production: before processing hits, inspect
+                // timed_out, failed shards, and partial results.
                 if (response.pitId() != null) {
                     pitId = response.pitId();
                 }
@@ -760,14 +760,14 @@ public final class PitProductScanner {
                 final String latestPitId = pitId;
                 client.closePointInTime(c -> c.id(latestPitId));
             } catch (IOException cleanupError) {
-                // Log an toàn; PIT vẫn có TTL để tự hết hạn.
-                // Không nuốt lỗi chính trong production.
+                // Log safely; PIT TTL still expires as fallback.
+                // Never swallow primary exceptions in production.
             }
         }
     }
 
     private void process(String id, ProductDocument doc) {
-        // Ghi/đẩy sang consumer có idempotency.
+        // Write/forward to an idempotent consumer.
     }
 
     public static final class ProductDocument {
@@ -778,34 +778,34 @@ public final class PitProductScanner {
 }
 ```
 
-**Lưu ý về trình bày:** đây là khung Java chuyên về vòng đời PIT; trong production phải xử lý exception/cleanup, codec ngày giờ, partial shard failures, bounded memory và checkpoint bền vững. Dùng `pitId()` từ response nếu server trả ID mới, không giữ mã PIT ban đầu cho toàn bộ lượt duyệt.
+**Scope note:** this Java skeleton focuses on the PIT lifecycle; production code must add exception/cleanup handling, date codecs, partial shard-failure checks, bounded memory, and durable checkpoints. Always adopt `response.pitId()` when updated by the server rather than clinging to the initial ID.
 
-### 14.1. Tại sao không đặt `index("products-read")` trong SearchRequest?
+### 14.1. Why Omit `index("products-read")` in `SearchRequest`?
 
-Khi đã có PIT, index/alias được gắn tại bước mở PIT. Search request phải dùng `pit.id` thay vì gắn cả target index trong request; Elasticsearch từ chối sự kết hợp không phù hợp.
+The target index/alias was bound when opening the PIT. PIT searches must pass only `pit.id` without specifying an index target; Elasticsearch rejects requests combining both.
 
-### 14.2. Vì sao không tự thêm `_shard_doc` vào Java example?
+### 14.2. Why Omit Explicit `_shard_doc` in the Java Example?
 
-Khi dùng PIT trên Elasticsearch, tiebreaker này được bổ sung ngầm. `hit.sort()` trả đủ sort values để dùng lại trong `searchAfter(...)`. Nếu muốn hiển thị nó tường minh trong sort thì có thể cấu hình theo API/version.
+When searching with PIT in Elasticsearch, `_shard_doc` is appended implicitly. `hit.sort()` already returns the full sort tuple needed by `searchAfter(...)`. You may include it explicitly if your API/version requires custom placement.
 
-### 14.3. Chuyển một request dài thành API trang ngắn
+### 14.3. Turning a Long Scan into Short-Lived Web Pages
 
-Trong ví dụ scanAll, một thread có thể quét hết dữ liệu. API web tốt hơn sẽ **chỉ đọc một page rồi trả cursor**, để client quyết định tải tiếp. Mỗi request:
+`scanAll` loops in one thread. Web APIs should instead **fetch one page and return a cursor**, letting clients pull subsequent pages. Each HTTP request:
 
-1. Validate auth, size, query và cursor.
-2. Mở PIT nếu chưa có, hoặc đọc PIT ID từ state.
-3. Đọc đúng một page.
-4. Serialize các sort values cuối cùng và PIT ID mới thành cursor.
-5. Close PIT khi đã hết dữ liệu/cancel hoặc cho expiry dọn.
-6. Trả JSON page.
+1. Validates auth, size, query, and cursor.
+2. Opens a PIT if starting, or extracts the PIT ID from state.
+3. Fetches one page.
+4. Serializes final sort values + latest PIT ID into the cursor.
+5. Closes the PIT when finished, cancelled, or expired.
+6. Returns the JSON page.
 
-Không giữ Java Session/ResultSet sống giữa các HTTP requests; giữ **opaque cursor + PIT reference** thay vì một đối tượng heap trong controller có thể chết khi pod restart.
+Never hold live Java sessions or `ResultSet`s in controller heap between HTTP calls—pods can restart anytime; persist **opaque cursors + PIT references** instead.
 
-## 15. Java cursor token: đừng đưa PIT ID thô làm toàn bộ API contract
+## 15. Java Cursor Tokens: Never Expose Raw PIT IDs as the Entire Contract
 
-Một token dùng để tải trang tiếp theo cần mô tả **ngữ cảnh truy vấn**, không chỉ `last_sort`.
+A next-page token must capture the **query context**, not `last_sort` alone.
 
-Ví dụ cấu trúc **nội bộ** trước khi mã hóa/ký:
+**Internal** structure before encryption/signing:
 
 ```json
 {
@@ -826,109 +826,109 @@ Ví dụ cấu trúc **nội bộ** trước khi mã hóa/ký:
 }
 ```
 
-**Không gửi trực tiếp JSON mẫu trên như một cursor đáng tin cậy.** Client có thể sửa `tenantId`, `pitId` hoặc `sortAfter`. Cần:
+**Never send raw JSON like this as a trusted cursor.** Callers could alter `tenantId`, `pitId`, or `sortAfter`. Instead use:
 
-- Token opaque được mã hóa/xác thực, hoặc
-- Server-side cursor state với random handle và ACL, hoặc
-- Một payload có **HMAC/AEAD** đúng cách, TTL và version.
+- Encrypted and authenticated opaque tokens, or
+- Server-side cursor state behind a random handle and ACLs, or
+- Properly keyed **HMAC/AEAD** payloads with TTL and versioning.
 
-Nếu dùng HMAC chỉ ký không mã hóa, client vẫn có thể đọc payload; PIT ID và thông tin query có thể nhạy cảm. Khi cần bảo mật, dùng AEAD hoặc lưu state server-side.
+Note that HMAC signing without encryption leaves the payload readable; PIT IDs and query filters can be sensitive. Use AEAD or server-side state when confidentiality matters.
 
-### 15.1. Những field cần ràng buộc
+### 15.1. Fields to Bind in the Token
 
-| Field | Vì sao cần |
-| --- | --- |
-| `version` | Nâng cấp định dạng cursor an toàn |
-| `pitId`/snapshot handle | Giữ search context |
-| `lastSort` | Vị trí tiếp theo |
-| `queryFingerprint` | Không dùng cursor với query/filter khác |
-| `tenant/subject/role fingerprint` | Chống chuyển cursor qua tài khoản |
-| `sortSpec` | Giữ order và cách diễn giải sort values |
-| `pageSize` | Ngăn client đổi chiến lược tuỳ ý |
-| `expiresAt` | Chặn reuse cursor quá hạn |
-| `index/alias identity` | Ngăn dùng cursor trên dataset không tương ứng |
+| Field | Purpose |
+|---|---|
+| `version` | Safe cursor format upgrades |
+| `pitId`/snapshot handle | Preserves search context |
+| `lastSort` | Next starting position |
+| `queryFingerprint` | Prevents reusing cursor on a different query/filter |
+| `tenant/subject/role fingerprint` | Blocks transferring cursors across accounts |
+| `sortSpec` | Fixes order and sort-value types |
+| `pageSize` | Prevents arbitrary page-size tampering |
+| `expiresAt` | Rejects stale cursors |
+| `index/alias identity` | Prevents applying cursor to a mismatched dataset |
 
-Đối với PIT, index đã nằm trong PIT ID; metadata index vẫn có thể dùng để bind API context, audit và versioning.
+With PIT, the index is already encoded inside the PIT ID; binding alias/schema metadata still guards API context, auditing, and versioning.
 
-### 15.2. Canonical fingerprint phải ổn định
+### 15.2. Canonical Fingerprints Must Be Deterministic
 
-Không hash một JSON object có thứ tự keys biến động giữa requests rồi coi hai query giống nhau thành khác. Canonicalize:
+Never hash a JSON object with arbitrary key ordering so identical queries look different. Canonicalize:
 
-- Query normalized và analyzer/version nếu cần.
-- Tenant/roles hiệu lực, filters.
-- Sort fields, directions, missing, nested settings.
-- Query time anchor như `now`/as-of.
-- Dataset/index alias và schema version.
-- Page size nếu API không cho đổi.
+- Normalized query text and analyzer/version if applicable.
+- Effective tenant/roles and filters.
+- Sort fields, directions, `missing` rules, and nested settings.
+- Time anchors such as `now`/as-of timestamps.
+- Dataset/index alias and schema version.
+- Page size if locked across pages.
 
-Khi người dùng thay giá, category, vị trí GPS hoặc từ khóa, **bắt đầu search mới**, không sửa token cũ.
+Whenever the user changes price, category, GPS coordinates, or keywords, **start a new search** rather than mutating an existing token.
 
-### 15.3. Chỉ tin chính sách permission hiện tại
+### 15.3. Trust Only Current Permission Policies
 
-Một cursor được phát khi user còn quyền truy cập `tenant-A` không cho user giữ quyền đó mãi sau khi bị thu hồi. Mỗi request tiếp theo phải xác minh session/identity/tenant hiện hành.
+Issuing a cursor while a user had access to `tenant-A` does not grant access forever after revocation. Re-verify current session, identity, and tenant permissions on every subsequent page request.
 
-Nếu snapshot chứa tài liệu đã bị thu hồi quyền, cần policy chặn hiển thị tại **thời điểm trả kết quả** hoặc giới hạn TTL/re-authorize qua source, tùy tính nhạy cảm. PIT không phải kiểm soát quyền truy cập.
+If a pinned snapshot still contains a document whose access was revoked, block displaying it **at response time** or enforce short TTLs and source re-checks depending on sensitivity. PIT is not access control.
 
-### 15.4. Cursor không đảm bảo một URL “đi tới trang thứ 5”
+### 15.4. Cursors Do Not Support "Jump Straight to Page 5"
 
-`search_after` là con trỏ **tiến từ một vị trí sort**, không phải offset page number. Nếu UI cần nút “Back”, có thể giữ **stack của các cursor trước** trong client hoặc state phía server, và đảm bảo cùng PIT còn sống.
+`search_after` advances **sequentially from a sort boundary**, not by page offset. If the UI needs a "Back" button, retain a **stack of prior page cursors** in the client or server session while the PIT stays alive.
 
-Đừng tự suy sortAfter của trang 5 từ số trang 5 nếu chưa xem các trang trước.
+Never guess page 5's `sortAfter` from page numbers alone without having read prior pages.
 
-## 16. Khi PIT hết hạn hoặc bị mất, phải làm gì?
+## 16. What to Do When a PIT Expires or Is Lost
 
-Tình huống:
+Scenario:
 
 ```text
-T0: API tạo PIT và trả cursor trang 1
-T1: User mở tab khác, không tải thêm
-T2: keep_alive hết hạn
-T3: User bấm Next với PIT ID cũ
+T0: API opens PIT and returns page-1 cursor
+T1: User switches tabs and goes idle
+T2: keep_alive expires
+T3: User clicks Next with the stale PIT ID
 ```
 
-Search engine có thể trả lỗi vì PIT/search context không còn.
+The search engine errors because the PIT/search context is gone.
 
-**Không** âm thầm tạo PIT mới rồi gửi lại `search_after` cũ và tuyên bố đây là cùng lượt phân trang. Trong PIT mới:
+**Never** silently open a new PIT, attach the old `search_after`, and pretend traversal continued seamlessly. In a new PIT:
 
-- Dữ liệu đã thay đổi.
-- `_shard_doc` từ PIT trước **không có nghĩa** trong PIT mới.
-- Mapping/index alias có thể thay đổi.
-- Thứ tự relevance/sort có thể khác.
+- Underlying data has mutated.
+- `_shard_doc` from the old PIT is **meaningless** in the new PIT.
+- Mappings or aliases may have shifted.
+- Relevance scores and sort orders may have changed.
 
-Một API có thể phản hồi:
+Return an explicit response such as:
 
 ```json
 {
   "error": "SEARCH_CONTEXT_EXPIRED",
-  "message": "Ngữ cảnh tìm kiếm đã hết hạn. Hãy bắt đầu tìm kiếm mới.",
+  "message": "Search context expired. Please start a new search.",
   "restartRequired": true
 }
 ```
 
-HTTP status có thể là `410 Gone` hoặc một contract khác phù hợp client. Quan trọng là phân biệt **cursor hết hạn** với **không còn kết quả** hoặc **truy vấn không hợp lệ**.
+HTTP status can be `410 Gone` or another clear client contract. Always distinguish **expired cursor** from **end of results** or **invalid query**.
 
-### 16.1. Đọc trang tiếp theo có thể lỗi do shard unavailable
+### 16.1. Next-Page Reads Can Fail When Shards Become Unavailable
 
-PIT không bảo đảm sống qua mọi node/shard failure. Nếu thiếu shard, lỗi `NoShardAvailableActionException` hoặc các dấu hiệu shard failures cần được xử lý. Một job yêu cầu đủ dữ liệu phải dừng và tạo một job/snapshot mới theo chiến lược đối soát, không nhảy trang mất dữ liệu.
+PIT does not survive every node or shard failure. Handle missing-shard exceptions (`NoShardAvailableActionException`) and shard failure flags explicitly. Jobs needing complete datasets must stop and restart a clean snapshot/reconciliation run rather than skipping failed pages.
 
-### 16.2. Không dùng PIT mới với cursor cũ
+### 16.2. Never Mix a New PIT with an Old Cursor
 
-Bất biến:
+Invariant:
 
 ```text
 PIT_ID + QUERY + SORT + SEARCH_AFTER
-là một bộ ngữ cảnh, không tách rời.
+form an indivisible context.
 ```
 
-Mất PIT nghĩa là mất snapshot. Nếu muốn resume long-running export, cần một **checkpoint nghiệp vụ** có ID/boundary ổn định riêng, không trộn `_shard_doc` mới/cũ.
+Losing the PIT loses the snapshot. Long-running exports needing resumability must track a **business checkpoint** on immutable keys/boundaries rather than mixing `_shard_doc` tokens across PITs.
 
-### 16.3. Cursor có thể bị dùng đồng thời
+### 16.3. Cursors Can Be Reused Concurrently
 
-Nếu cùng cursor được gửi hai lần từ hai tabs hoặc retry cùng HTTP request, hai lần có thể trả cùng page. Với user-facing UI, đây có thể chấp nhận. Với export side effects, cần idempotency theo **document ID + index generation + job ID** để tránh áp dụng lại.
+If two browser tabs or retries submit the same cursor, both calls return the same page. For interactive UIs, that is usually fine. For export jobs triggering downstream writes, enforce idempotency keyed by **`documentId + indexGeneration + jobId`** to prevent duplicate side effects.
 
-Không coi cursor là một queue message đảm bảo at-most-once; nó chỉ là trạng thái đọc.
+Never treat a read cursor as an at-most-once queue message; it is purely a read position.
 
-## 17. Cách đóng PIT và xử lý resource leak
+## 17. Closing PITs and Preventing Resource Leaks
 
 Elasticsearch REST:
 
@@ -939,7 +939,7 @@ DELETE /_pit
 }
 ```
 
-OpenSearch REST có API xóa PIT khác:
+OpenSearch REST uses a different endpoint:
 
 ```http
 DELETE /_search/point_in_time
@@ -948,32 +948,32 @@ DELETE /_search/point_in_time
 }
 ```
 
-Đoạn OpenSearch chỉ minh họa mục tiêu/shape cho phiên bản hỗ trợ; kiểm tra endpoint/JSON body và quyền ở version đang chạy, không dùng endpoint Elasticsearch mặc định.
+The OpenSearch snippet illustrates shape for supporting versions; confirm exact endpoints, JSON bodies, and permissions on your running version instead of defaulting to Elasticsearch paths.
 
-### 17.1. Luồng cleanup đáng tin hơn chỉ dựa vào finally
+### 17.1. Cleanup Beyond Single-Request `finally` Blocks
 
-Trong một backend stateless, trang 1 và trang 2 có thể đến hai pods khác nhau; client có thể rời trang không gửi cancel. Ngoài `try/finally` của một request:
+In stateless backends, page 1 and page 2 hit different pods, and users often close tabs without cancelling. Beyond single-call `try/finally`:
 
-- Đặt PIT TTL tương đối ngắn.
-- Cung cấp endpoint cancel search nếu phù hợp.
-- Ghi ownership/expiry trong server-side cursor manager khi cần.
-- Theo dõi open contexts và tiến hành cleanup khi quota bị vượt.
-- Không lưu PIT ID vào public log/tracing label.
-- Nếu cleanup lỗi, log có kiểm soát và chờ expiry, không crash toàn API nếu primary business outcome đã kết thúc.
+- Keep PIT TTLs relatively short.
+- Expose a cancel-search endpoint where useful.
+- Track ownership/expiry in a server-side cursor registry when needed.
+- Monitor open context counts and trigger cleanup if quotas are approached.
+- Never log raw PIT IDs into public logs or tracing labels.
+- On cleanup failure, log cleanly and rely on TTL expiration rather than crashing an already completed request.
 
-### 17.2. Có thể PIT ID đổi giữa các page
+### 17.2. PIT IDs Can Rotate Across Pages
 
-Mỗi request/response nên cập nhật `pitId` trong cursor mới; cleanup cuối cùng sử dụng **ID mới nhất** của lượt tìm. Khi nhiều requests song song, phải thiết kế cách chọn/giữ PIT references theo API engine và tránh cạnh tranh sửa state khiến client nhận cursor cũ.
+Update the cursor with the latest `pitId` on each response, and pass the **most recent ID** when closing. If parallel requests hit the same session, synchronize or scope PIT updates cleanly so clients do not receive stale IDs.
 
-### 17.3. Chống leak khi user không bấm “hủy”
+### 17.3. Preventing Leaks When Users Abandon Tabs
 
-Có thể áp tối đa N PITs / user, giới hạn TTL, dừng tạo PIT mới khi quota vượt, và dùng asynchronous cleanup/reaper theo nhu cầu sản phẩm. Không cho endpoint search mở một PIT mới mỗi lần refresh trang đầu mà không có chính sách quản lý.
+Enforce at most N open PITs per user, cap TTLs, reject new PITs above quota, and run async cleanup/reapers as needed. Never let a search endpoint open a new PIT on every page-1 reload without lifecycle controls.
 
-## 18. `scroll`: khi nào nên dùng cho batch processing?
+## 18. `scroll`: When Does It Fit Batch Processing?
 
-Scroll tạo một search context gắn với một truy vấn ban đầu và trả các batches liên tiếp. Trong Elasticsearch, scroll được thiết kế cho các công việc đọc nhiều dữ liệu, không phải lựa chọn ưu tiên cho UI realtime.
+Scroll creates a search context bound to an initial query to stream consecutive batches. In Elasticsearch, scroll targets heavy batch extraction—not real-time interactive UIs.
 
-Khởi tạo:
+Initialization:
 
 ```http
 POST /products/_search?scroll=1m
@@ -986,7 +986,7 @@ POST /products/_search?scroll=1m
 }
 ```
 
-Response có `_scroll_id`, dùng ở các lần lấy batch tiếp:
+The response returns `_scroll_id`, passed to fetch subsequent batches:
 
 ```http
 POST /_search/scroll
@@ -996,7 +996,7 @@ POST /_search/scroll
 }
 ```
 
-Đọc tới khi response không còn hits, sau đó xóa scroll context:
+Loop until hits return empty, then delete the scroll context:
 
 ```http
 DELETE /_search/scroll
@@ -1005,48 +1005,48 @@ DELETE /_search/scroll
 }
 ```
 
-### 18.1. Scroll khác PIT + search_after thế nào?
+### 18.1. Scroll vs. PIT + `search_after`
 
-| Đặc điểm | Scroll | PIT + search_after |
-| --- | --- | --- |
-| Ngữ cảnh đọc | Search context gắn với query ban đầu | PIT tách khỏi query, các search vẫn phải đồng bộ query/sort |
-| Trang tiếp | `scroll_id` | Last sort values + PIT ID |
-| Mục tiêu điển hình | Batch/legacy export, reindex | Deep UI và scan theo cursor |
-| Snapshot | Phản ánh trạng thái chỉ mục khi bắt đầu scroll theo engine | Giữ trạng thái index lúc mở PIT |
-| Tài nguyên | Open scroll context | Open PIT context, pinned segments |
-| Retry page | Scroll cursor state có thể đã tiến | `search_after` request có thể lặp lại cùng cursor, cần xử lý trùng phía consumer |
-| Kết thúc | Clear scroll | Close PIT |
+| Feature | Scroll | PIT + `search_after` |
+|---|---|---|
+| Read context | Search context bound to initial query | PIT decoupled from query; caller supplies matching query/sort |
+| Next page | `scroll_id` | Last sort values + PIT ID |
+| Typical use | Legacy batch exports, reindexing | Deep UI and cursor-based scans |
+| Snapshot | Index view at scroll start per engine | Index view when PIT opened |
+| Resources | Open scroll context | Open PIT context, pinned segments |
+| Page retry | Scroll cursor state may advance on read | `search_after` can safely replay the same cursor (consumer dedups) |
+| Termination | Clear scroll | Close PIT |
 
-Ở OpenSearch, tài liệu nêu scroll gắn query, có thể **tiến trạng thái khi gọi scroll**; nếu response trang bị mất, gọi lại có thể tiếp tục sang trang tiếp thay vì trả trang cũ. Không coi scroll là API replay trang tùy ý.
+OpenSearch notes that scroll binds to a query and **advances state on each call**; if a page response drops on the wire, retrying may jump to the next page instead of replaying the lost one. Do not assume scroll supports arbitrary page replay.
 
-### 18.2. Khi nào scroll không phù hợp?
+### 18.2. When Is Scroll Unsuitable?
 
-- UI “trang 1/2/3” với nhiều người dùng mở lâu.
-- Một tab người dùng có thể nghỉ 20 phút rồi mới tải tiếp.
-- Hệ cần truy vấn/sort thay đổi giữa các trang.
-- Muốn random access page 999.
-- Cần checkpoint bền qua cluster restart/node failure.
-- Khi công cụ PIT + search_after phù hợp hơn trên engine/version hiện tại.
+- Interactive "page 1/2/3" UIs with many users idling.
+- Browser tabs resting 20 minutes before loading more.
+- Flows changing queries or sorts between pages.
+- Random access to page 999.
+- Jobs needing durable checkpoints surviving cluster restarts/node loss.
+- Whenever PIT + `search_after` fits better on modern engine versions.
 
-### 18.3. `_doc` là thứ tự nội bộ, không phải nghiệp vụ
+### 18.3. `_doc` Is Internal Storage Order, Not Business Order
 
-Scroll có thể tối ưu scan theo `_doc` nếu không cần sort nghiệp vụ. `_doc` không có nghĩa document order ổn định cho người dùng hoặc giữa các snapshots. Không đưa thứ tự này làm hợp đồng hiển thị “mới nhất”.
+Scroll optimizes `_doc` scanning when order does not matter. `_doc` does not promise meaningful or stable ordering across snapshots—never expose it as a "newest" contract to users.
 
-### 18.4. Đừng giữ scroll context vô hạn
+### 18.4. Never Hold Scroll Contexts Indefinitely
 
-Scroll cũng giữ segments/files/resources. Cần clear scroll và giới hạn TTL, pages, số contexts per client, memory/CPU và volume ghi. Lỗi giữa batch không phải lý do giữ context hàng giờ.
+Scroll also pins segments, files, and memory. Always clear scrolls and cap TTLs, page counts, per-client contexts, and write load. Mid-batch errors do not justify keeping contexts open for hours.
 
-## 19. Java batch export: backpressure và idempotent consumers
+## 19. Java Batch Exports: Backpressure and Idempotent Consumers
 
-Với 2 triệu hits và `size=500`, số request cỡ:
+At 2 million hits and `size=500`:
 
 \[
 2{,}000{,}000 / 500 = 4{,}000\ \text{pages}
 \]
 
-Điều này chưa tính retry, shard failures hoặc số hits thay đổi trong index nếu không dùng PIT.
+This excludes retries, shard failures, or shifting counts if PIT is omitted.
 
-Thay vì:
+Instead of:
 
 ```java
 List<ProductDocument> everything = new ArrayList<>();
@@ -1056,7 +1056,7 @@ while (hasNextPage()) {
 sendEverythingToDownstream(everything);
 ```
 
-nên:
+use:
 
 ```java
 for (;;) {
@@ -1075,34 +1075,34 @@ for (;;) {
 }
 ```
 
-Đây là **pseudocode Java**; các kiểu `Page`/`sink` do dự án định nghĩa. Ý tưởng: xử lý **batch có giới hạn**, checkpoint khi kết quả downstream đã bền và không giữ toàn bộ dataset trên heap.
+This is **Java pseudocode** (`Page` and `sink` are project-defined types). Process **bounded batches**, checkpoint only after durable downstream writes, and never materialize whole datasets on the JVM heap.
 
-### 19.1. Checkpoint phải theo trạng thái đã xử lý bền
+### 19.1. Checkpoints Must Reflect Durable Downstream Processing
 
-Nếu Java lưu cursor sau khi fetch page nhưng trước khi ghi xong page vào destination, crash có thể làm **mất** các documents của page đó khi resume.
+Saving the cursor after fetching a page but before writing to the sink risks **losing** that page on crash.
 
-Nếu ghi page xong rồi lưu cursor, crash trước checkpoint có thể khiến page được xử lý **lặp**. Bởi vậy consumer/sink phải idempotent, ví dụ upsert theo `documentId + indexGeneration + jobId`, hoặc có transaction/checkpoint phù hợp.
+Saving the cursor after durable sink writes means a crash right before checkpointing causes **replay** of that page. Therefore the sink must be idempotent—e.g., upserting by `documentId + indexGeneration + jobId` or transactional checkpointing.
 
-### 19.2. Snapshot không giải quyết exactly-once side effect
+### 19.2. Snapshots Do Not Guarantee Exactly-Once Downstream Side Effects
 
-PIT bảo đảm một tập hits ổn định trong thời gian sống, nhưng không đảm bảo downstream chỉ ghi mỗi hit đúng một lần trước/sau crash. Exactly-once ở mức business đòi thiết kế sink/checkpoint/idempotency riêng.
+PIT guarantees a stable hit set for its lifetime, not that downstream receives each hit once across crashes. Business exactly-once requires sink deduplication and checkpointing.
 
-### 19.3. Không cho job giữ PIT cả ngày bằng heartbeats vô hạn
+### 19.3. Never Keep a PIT Alive All Day with Infinite Heartbeats
 
-Nếu export dài nhiều giờ, PIT retention có thể tăng disk/file handles, gặp failures/restarts. Cân nhắc:
+Multi-hour exports holding a PIT inflate disk/file-handle pressure and risk node failures. Prefer:
 
-- Nhiều batch/partition theo time bucket với checkpoint riêng.
-- Một ingestion watermark từ nguồn authoritative.
-- Rebuild projection từ event log/CDC.
-- Reindex/transform API chuyên dụng của search engine khi phù hợp.
-- Ghi trước data snapshot source và replay events sau watermark.
-- Job restart hoàn toàn hoặc scan theo immutable keys nếu PIT mất.
+- Partitioning into time-bucketed batches with independent checkpoints.
+- An authoritative source ingestion watermark.
+- Rebuilding projections from event logs/CDC.
+- Native reindex/transform APIs where appropriate.
+- Source snapshot + post-watermark event replay.
+- Full job restart or immutable-key scans if a PIT drops.
 
-Chọn chiến lược dựa trên RPO/RTO/correctness của công việc, không mặc định một PIT dài là có thể phục hồi sau mọi lỗi.
+Match the recovery design to RPO/RTO and correctness requirements rather than assuming one long PIT survives every fault.
 
-## 20. Không thể “đến trang số 10.000” tức thì bằng search_after
+## 20. You Cannot "Jump Straight to Page 10,000" with `search_after`
 
-Keyset pagination hoạt động tuần tự:
+Keyset pagination progresses sequentially:
 
 ```text
 cursor0 -> page1 -> cursor1
@@ -1111,169 +1111,169 @@ cursor1 -> page2 -> cursor2
 cursor9999 -> page10000
 ```
 
-Muốn đi thẳng trang 10.000, cần:
+To jump straight to page 10,000, you must either:
 
-- Lưu checkpoints/cursors tại các mốc.
-- Dùng offset nếu độ sâu còn đủ nhỏ và SLA cho phép.
-- Thiết kế domain range/buckets để truy cập trực tiếp.
-- Thay UI page number bằng **Next/Previous**, “Load more” hoặc “Jump to date”.
+- Pre-save checkpoints/cursors at intervals.
+- Use shallow offsets if depth fits SLAs.
+- Partition by domain ranges/buckets for direct access.
+- Replace page numbers in the UI with **Next/Previous**, "Load more," or "Jump to date."
 
-Không tự tạo cursor trang 10.000 bằng `page*size`; đó là offset và đánh mất lợi ích của `search_after`.
+Never simulate page 10,000 via `page * size`—that reverts to offset pagination and forfeits `search_after` gains.
 
-### 20.1. Previous page cần state
+### 20.1. Previous-Page Navigation Needs State
 
-Có thể lưu stack các cursor đầu trang trong browser hoặc server session. Nếu muốn reverse paging, có thể đảo sort và dùng cursor/boundary phù hợp, nhưng cần kiểm thử thứ tự và inclusivity/exclusivity; không đơn giản đảo giá trị trong `search_after` rồi mong ra trang trước đúng.
+Maintain a stack of page-start cursors in browser state or server session. Reverse paging is possible by inverting sort directions with boundary cursors, though it requires careful testing of inclusivity and ordering—never simply reverse `search_after` values without flipping sort clauses.
 
-### 20.2. Dừng ở đâu nếu không track total hits?
+### 20.2. Knowing When to Stop Without Tracking Total Hits
 
-Với page size 25:
+With page size 25:
 
-- Nếu trả 0 hits: hết trang.
-- Nếu trả ít hơn 25 hits với response thành công/đầy đủ: thường đã hết tập kết quả.
-- Nếu trả đúng 25 hits: có thể còn, cần một query tiếp theo mới biết chắc nếu không yêu cầu lookahead.
-- Nếu request timed_out/partial shard: không tuyên bố hết tập kết quả.
+- 0 hits returned: reached the end.
+- Fewer than 25 hits on a healthy complete response: normally reached the end.
+- Exactly 25 hits: more may follow; requires another query unless using lookahead.
+- `timed_out` or partial shards: never declare end of results.
 
-API có thể lấy `size+1` để xác định hasMore trong một số chiến lược, nhưng với PIT + sort values/cursor phải cẩn thận **không làm mất cursor boundary** của hit trả lại cuối cùng.
+Fetching `size + 1` establishes `hasMore` immediately in some flows, though with PIT + `search_after` be careful **to take the cursor boundary from the last returned item (`size - 1`)**, not the extra lookahead hit.
 
-## 21. Chính sách về `total hits` trong UI
+## 21. UI Policies for `total hits`
 
-Một trang tìm kiếm thường hiển thị:
+Search pages commonly display:
 
 ```text
-Khoảng 10.000+ kết quả
-hoặc
-Tìm thấy 12.351 kết quả
+About 10,000+ results
+or
+Found 12,351 results
 ```
 
-Trong Elasticsearch, `hits.total` có thể có `relation: "eq"` hoặc `"gte"` tùy mức tracking. Khi `track_total_hits=false`, bạn có thể không có exact total.
+In Elasticsearch, `hits.total` includes `relation: "eq"` or `"gte"` per tracking configuration. Under `track_total_hits=false`, exact totals are unavailable.
 
-Không hiển thị “Có chính xác 10.000 kết quả” chỉ vì engine trả threshold 10.000 và relation gte.
+Never display "Exactly 10,000 results" when the engine only checked up to a 10,000 threshold (`relation: "gte"`).
 
-### 21.1. Exact count có chi phí
+### 21.1. Exact Counts Have a Cost
 
-Đối với tìm kiếm giao diện, tổng số kết quả chính xác trên query đắt có thể không cần thiết. Có thể dùng số xấp xỉ hoặc chỉ hiển thị nút “Xem thêm”.
+For interactive search, exact totals on expensive queries are rarely worth the overhead; approximate counts or "Load more" often suffice.
 
-Đối với reconciliation/audit, exact count có thể là một yêu cầu, nhưng **count một thời điểm** và **export qua nhiều trang** cần dùng cùng snapshot/watermark để đối chiếu có ý nghĩa.
+For reconciliation/auditing, exact counts may be mandatory—ensure **point-in-time counts** and **multi-page exports** run against the same snapshot/watermark for meaningful comparisons.
 
-### 21.2. Facets/aggregations là kết quả khác hits
+### 21.2. Facets/Aggregations Differ from Paged Hits
 
-Một trang có facets category/price có thể yêu cầu aggregations trên toàn tập kết quả, không chỉ 25 hits. PIT + search_after giữ ngữ cảnh index cho các yêu cầu liên quan, nhưng cần quyết định có tính lại aggregations trên từng trang hay chỉ lần đầu.
+Pages displaying category/price facets typically aggregate across the entire matching query, not just the 25 hits on the page. PIT + `search_after` preserves index state across requests; decide whether to recompute facets on every page or cache/compute on page 1 only.
 
-Scroll trong Elasticsearch có thể chỉ cung cấp aggregations ở response ban đầu theo tài liệu, không coi mọi scroll page là một truy vấn aggregation mới.
+In Elasticsearch, `scroll` only evaluates aggregations on the initial request, not on subsequent scroll pages.
 
-## 22. Lỗi có thể tạo trang thiếu mà HTTP vẫn thành công
+## 22. Silent Truncation: HTTP 200 Can Still Return Incomplete Pages
 
-Search responses có thể có:
+Search responses can contain:
 
 - `timed_out=true`.
 - `_shards.failed > 0`.
-- `_shards.failures` mô tả shard lỗi.
-- Partial results được bật theo request/cluster.
-- PIT đã mất shard context.
-- Một số dữ liệu bị loại bởi auth/query khác đi giữa trang.
+- `_shards.failures` detailing shard errors.
+- Partial results enabled per request or cluster settings.
+- Lost PIT shard context.
+- Authorization filtering removing hits mid-traversal.
 
-Nếu ứng dụng chỉ kiểm tra HTTP 200 rồi phát cursor tiếp theo, export có thể “thành công” nhưng thiếu dữ liệu.
+Checking only HTTP 200 before issuing the next cursor silently drops data in exports.
 
-### 22.1. Phân loại outcome
+### 22.1. Outcome Classification
 
-| Tình huống | Outcome gợi ý | Phương án |
-| --- | --- | --- |
-| Search page đầy đủ | `PAGE_OK` | Trả hits và cursor |
-| Không còn hits, response đầy đủ | `END_OF_RESULTS` | Close PIT |
-| PIT không còn | `CURSOR_EXPIRED` | Reset/restart, không nối cursor cũ |
-| Cursor signature sai | `INVALID_CURSOR` | Reject, không gọi engine |
-| Tenant/query fingerprint khác | `CURSOR_SCOPE_MISMATCH` | Reject, yêu cầu search mới |
-| Shard failure/partial result | `INCOMPLETE_PAGE` | Retry an toàn hoặc restart theo policy |
-| Search timeout | `RETRYABLE_OR_FAILED` | Bounded retry, giữ nguyên cursor khi phù hợp |
+| Situation | Suggested Outcome | Action |
+|---|---|---|
+| Complete page | `PAGE_OK` | Return hits and cursor |
+| Zero hits, complete response | `END_OF_RESULTS` | Close PIT |
+| Missing/expired PIT | `CURSOR_EXPIRED` | Reset/restart; never reuse old cursor |
+| Invalid cursor signature | `INVALID_CURSOR` | Reject without hitting search engine |
+| Tenant/query fingerprint mismatch | `CURSOR_SCOPE_MISMATCH` | Reject; require new search |
+| Shard failure / partial result | `INCOMPLETE_PAGE` | Safe retry or restart per policy |
+| Search timeout | `RETRYABLE_OR_FAILED` | Bounded retry preserving cursor if valid |
 | Cluster overload | `UNAVAILABLE` | Backoff/jitter, concurrency cap |
-| Parse/mapping lỗi | `SCHEMA_ERROR` | Không silently skip document quan trọng |
-| Auth bị thu hồi | `FORBIDDEN` | Không tiếp tục đọc PIT |
+| Parse/mapping error | `SCHEMA_ERROR` | Never silently skip critical documents |
+| Auth revoked | `FORBIDDEN` | Halt reading PIT immediately |
 
-### 22.2. Không tiến cursor nếu page chưa xử lý thành công
+### 22.2. Never Advance Checkpoints Until the Page Is Safely Processed
 
-Nếu response partial, hoặc consumer chỉ xử lý 80/100 documents rồi crash, lưu cursor của hit 100 sẽ mất 20 documents. Kết quả read cursor và **checkpoint xử lý** phải được tách rõ.
+If a page is partial, or a consumer crashes after writing 80 of 100 docs, committing the cursor for hit 100 loses 20 docs. Separate **read cursor position** from **durable processing checkpoint**.
 
-### 22.3. Retry nguyên request có thể trả trùng page
+### 22.3. Retrying the Same Request Can Return Duplicate Pages
 
-Với PIT + search_after, retry cùng PIT/query/sort/`lastSort` thường trả lại cùng vị trí trong snapshot (giả sử context còn và không lỗi). API nên cho phép lặp lại request; consumer idempotent xử lý side effect để tránh duplicate.
+With PIT + `search_after`, retrying an identical PIT, query, sort, and `lastSort` returns the same slice (while the context remains healthy). Allow safe idempotent request retries; downstream consumers deduplicate side effects.
 
-## 23. OpenSearch: cùng ý tưởng nhưng cần kiểm tra endpoint và phiên bản
+## 23. OpenSearch: Shared Concepts, Distinct Endpoints and Versions
 
-OpenSearch có các phương thức phân trang:
+OpenSearch offers equivalent pagination tools:
 
-- `from/size` cho vài trang đầu.
-- `search_after` cho kết quả sâu, nhưng không tự snapshot.
-- Scroll search cho batch dựa trên một search context.
-- **PIT + search_after** cho phân trang ổn định trên một tập dữ liệu được chụp.
+- `from/size` for shallow pages.
+- `search_after` for deep paging without snapshots.
+- Scroll search for batch context scanning.
+- **PIT + `search_after`** for stable snapshot paging.
 
-PIT được giới thiệu trong OpenSearch 2.4; phiên bản cluster/managed service thực tế quyết định API/giới hạn có sẵn.
+PIT arrived in OpenSearch 2.4; verify exact APIs and quotas on your cluster or managed service release.
 
-### 23.1. Khác biệt endpoint
+### 23.1. Endpoint Differences
 
-| Hành động | Elasticsearch | OpenSearch |
-| --- | --- | --- |
-| Tạo PIT | `POST /products/_pit?keep_alive=1m` | `POST /products/_search/point_in_time?keep_alive=1m` |
-| Search với PIT | `POST /_search` và body `pit` | `GET/POST /_search` và body `pit` theo API |
-| Nhận PIT ID | `id` ở open, `pit_id` ở search | `pit_id` theo response API |
-| Xóa PIT | `DELETE /_pit` | `DELETE /_search/point_in_time` |
+| Action | Elasticsearch | OpenSearch |
+|---|---|---|
+| Open PIT | `POST /products/_pit?keep_alive=1m` | `POST /products/_search/point_in_time?keep_alive=1m` |
+| Search with PIT | `POST /_search` with `pit` body | `GET/POST /_search` with `pit` body per API |
+| Receive PIT ID | `id` on open, `pit_id` on search | `pit_id` per API response |
+| Delete PIT | `DELETE /_pit` | `DELETE /_search/point_in_time` |
 
-Elasticsearch Java API Client `co.elastic.clients.elasticsearch` và OpenSearch Java client **không phải** hai thư viện có thể thay package import là chạy. Serialization/API shape và supported versions khác nhau. Tách adapter theo loại engine hoặc dùng REST client có contract được test thay vì gom tất cả dưới tên "Elastic".
+Elasticsearch Java API Client (`co.elastic.clients.elasticsearch`) and OpenSearch Java Client **cannot be interchanged by swapping imports**. Serialization, models, and version compatibility differ. Isolate each behind engine-specific adapters or contract-tested REST clients rather than lumping them under "Elastic."
 
-### 23.2. PIT của OpenSearch có thể mất khi cluster/node failure
+### 23.2. OpenSearch PIT Contexts Can Drop on Cluster/Node Failure
 
-Tài liệu OpenSearch mô tả PIT gắn vào các segments/ngữ cảnh của cluster; khi node hoặc cluster gặp lỗi, PIT có thể mất. Không coi PIT là bền vững như event log/backup.
+OpenSearch documentation notes that PITs bind to cluster segments/contexts; node or cluster failures can drop active PITs. Never treat a PIT as durable like an event log or backup.
 
-Một job bị mất PIT phải biết **restart** và dedup xử lý; `search_after` cũ không chứng minh vị trí tương ứng trong snapshot mới.
+Jobs losing a PIT must **restart** and deduplicate; old `search_after` values do not align cleanly with a fresh snapshot.
 
-### 23.3. OpenSearch scroll có rủi ro page loss khi lỗi
+### 23.3. OpenSearch Scroll Risks Page Loss on Errors
 
-Scroll gắn với query và tiến trạng thái; theo tài liệu, một scroll request có thể làm cursor tiến, nên nếu trang lỗi/mất response, retry không luôn có ngữ nghĩa replay page. Đây là lý do PIT + search_after thường phù hợp hơn cho deep pagination tương tác và job có khả năng retry theo một cursor mốc.
+Because scroll binds to a query and advances cursor state on read, if a page response drops on the network, retrying may advance to the subsequent page rather than replaying the lost one. This makes PIT + `search_after` preferable for interactive deep paging and retryable cursor jobs.
 
-### 23.4. Giới hạn PIT là quota vận hành
+### 23.4. PIT Limits Are Operational Quotas
 
-OpenSearch có giới hạn như `search.max_open_pit_context` theo node và `point_in_time.max_keep_alive` theo cluster; giá trị mặc định/tên setting theo phiên bản. Không hardcode một mức quota từ tài liệu mới vào deployment cũ.
+OpenSearch exposes settings such as node-level `search.max_open_pit_context` and cluster-level `point_in_time.max_keep_alive`; defaults and exact names vary by version. Never hardcode quotas from newer docs onto older clusters.
 
-Theo dõi contexts đang mở, pinned segments và lỗi tạo PIT do quota, thêm rate limit/quota theo tenant.
+Monitor open contexts, pinned segments, and quota rejections, and enforce per-tenant rate limits/quotas.
 
-## 24. Apache Solr: `cursorMark` là logical cursor, không tự snapshot
+## 24. Apache Solr: `cursorMark` Is a Logical Cursor, Not a Snapshot
 
-Apache Solr có basic pagination `start/rows` tương tự `from/size`. Với deep pagination, Solr hỗ trợ `cursorMark`:
+Apache Solr offers basic `start/rows` analogous to `from/size`. For deep pagination, Solr provides `cursorMark`:
 
-Trang đầu:
+First page:
 
 ```http
 GET /solr/products/select?q=keyboard&rows=100&sort=createdAt%20asc,id%20asc&cursorMark=*
 ```
 
-Response có `nextCursorMark`; trang sau dùng nó làm `cursorMark`. Việc dừng thường được xác định khi `cursorMark` hiện tại **bằng** `nextCursorMark`, với điều kiện request không có partial results và sort không bị biến động theo cách phá cursor semantics.
+The response returns `nextCursorMark`, passed as `cursorMark` on the next call. Traversal normally finishes when `cursorMark` **equals** `nextCursorMark`, assuming no partial results and stable sorting.
 
-### 24.1. Bắt buộc sort có uniqueKey
+### 24.1. Requires `uniqueKey` in the Sort
 
-Solr yêu cầu sort clauses của cursor chứa **uniqueKey field** như `id`. Ví dụ:
+Solr requires `cursorMark` sorts to include the schema's **`uniqueKey` field** (such as `id`):
 
 ```text
 sort=createdAt asc,id asc
 ```
 
-Nếu chỉ sort `createdAt` mà nhiều documents trùng, cursor không biết phải tiếp tục từ document nào trong nhóm cùng sort value.
+Without a unique key, tied `createdAt` values leave Solr unable to determine where to resume.
 
-### 24.2. Solr cursorMark không giữ snapshot trên server
+### 24.2. Solr `cursorMark` Holds No Server-Side Snapshot
 
-CursorMark là **logical mark từ sort values**, không phải một search context server-side giữ toàn bộ dataset. Nếu index thay đổi giữa requests, kết quả có thể biến động. Đây là khác biệt quan trọng với PIT.
+`cursorMark` is a **stateless logical bookmark derived from sort values**, not a server-pinned snapshot context. Concurrent index mutations shift results—a crucial difference from PIT.
 
-Nếu job bắt buộc một snapshot bất biến, phải tìm cơ chế snapshot/replica/searcher view hoặc chiến lược checkpoint khác phù hợp Solr deployment; không gọi cursorMark một mình là “PIT của Solr”.
+If a job demands an immutable snapshot, use replica/searcher isolation or source-backed checkpoints compatible with your Solr setup; never call `cursorMark` "Solr's PIT."
 
-### 24.3. Cẩn trọng với `NOW` và score
+### 24.3. Beware `NOW` and `score`
 
-Solr khuyến cáo khi sort có date math tương đối `NOW`, phải giữ một giá trị NOW cố định giữa các trang, nếu không sort values có thể thay đổi dù documents không đổi. Sort theo `score` trên nhiều replicas cũng có thể chênh do thống kê term, dẫn tới duplicate/skip; cần đánh giá routing/preference/replica behavior theo hướng dẫn Solr.
+Solr recommends fixing relative `NOW` date math across pages so sort keys stay consistent. Sorting by `score` across replicas can also vary due to per-replica term stats, causing duplicates or skips; configure routing/preference per Solr guidance.
 
-### 24.4. Partial results làm điều kiện dừng không đáng tin
+### 24.4. Partial Results Invalidate Termination Checks
 
-Nếu Solr response có `partialResults=true` do `timeAllowed`, việc nextCursorMark bằng cursorMark không chứng minh đã duyệt hết. Phải xử lý partial response/retry với điều kiện phù hợp; không đánh dấu export hoàn tất.
+If a Solr response flags `partialResults=true` due to `timeAllowed`, seeing `nextCursorMark == cursorMark` does not prove completion. Retry or fail cleanly rather than marking exports complete.
 
-## 25. MongoDB: skip/limit khác keyset và snapshot read
+## 25. MongoDB: `skip/limit` vs. Keyset and Snapshot Reads
 
-MongoDB `find` có `skip/limit`:
+MongoDB `find` supports `skip/limit`:
 
 ```javascript
 db.products.find({ tenantId: "tenant-A" })
@@ -1282,7 +1282,7 @@ db.products.find({ tenantId: "tenant-A" })
   .limit(100)
 ```
 
-Offset sâu có thể tốn công dù index phù hợp; concurrent inserts/deletes trước offset có thể làm dịch trang. Thay bằng keyset condition trên **cặp sort keys**:
+Deep `skip` scans and discards skipped entries even with indexes, and concurrent writes shift pages. Prefer keyset conditions on **sort keys**:
 
 ```javascript
 db.products.find({
@@ -1297,61 +1297,61 @@ db.products.find({
 }).sort({ createdAt: -1, _id: 1 }).limit(100)
 ```
 
-Điều kiện trên tương ứng sort `createdAt DESC, _id ASC`. Để chạy nhanh cần index thích hợp theo tenant/createdAt/_id và kiểm tra `explain`.
+This matches `sort({ createdAt: -1, _id: 1 })`. Support it with a compound index on `(tenantId, createdAt, _id)` and verify via `explain`.
 
-### 25.1. Keyset không tự là snapshot MongoDB
+### 25.1. Keyset Is Not Automatically a MongoDB Snapshot
 
-Một MongoDB query ở T0 và query tiếp theo ở T1 có thể thấy dữ liệu đã thay đổi. Dùng `_id` làm tiebreaker giúp thứ tự toàn phần, nhưng document cập nhật `createdAt` vẫn có thể di chuyển qua cursor.
+Sequential MongoDB queries at T0 and T1 observe intervening edits. `_id` breaks ties cleanly, yet a document updating `createdAt` still jumps across the cursor.
 
-MongoDB có các cơ chế read concern/snapshot sessions/transactions theo topology/version, nhưng **không đồng nghĩa** một chuỗi HTTP pages độc lập mặc nhiên cùng snapshot. Nếu cần snapshot nguồn, phải chọn workflow/read concern/transaction lifecycle phù hợp, có giới hạn tài nguyên và thời gian.
+MongoDB supports snapshot read concerns, sessions, and transactions depending on topology/version, yet **independent HTTP page calls do not share one automatically**. If a source snapshot is required, manage appropriate read-concern/transaction lifecycles within resource and time limits.
 
-### 25.2. MongoDB Atlas Search và token phân trang
+### 25.2. MongoDB Atlas Search Pagination Tokens
 
-Các phiên bản tính năng Atlas Search có khả năng search pagination qua token như `searchSequenceToken`, `searchAfter`/`searchBefore`. API, sort và độ ổn định của token phụ thuộc phiên bản và search feature. Không thay token của Atlas Search bằng MongoDB `ObjectId` rồi coi hai cơ chế tương đương, cũng không mặc định token giúp snapshot bất biến qua mọi index update.
+Atlas Search versions offer pagination tokens (`searchSequenceToken`, `searchAfter`/`searchBefore`). APIs, sort constraints, and token stability depend on release and feature setup. Never equate Atlas Search tokens with MongoDB `ObjectId`s or assume they freeze an immutable snapshot across updates.
 
-### 25.3. MongoDB Change Streams là cơ chế khác
+### 25.3. MongoDB Change Streams Serve a Different Purpose
 
-Change stream resume token dùng để tiếp tục **dòng sự kiện thay đổi**, không phải cursor trang tiếp theo của một kết quả full-text search. Một kiến trúc có thể dùng snapshot ban đầu + CDC replay để rebuild search index, nhưng cần xác định ranh giới watermark và guarantee của nguồn.
+Change stream resume tokens continue a **stream of mutation events**, not pages of a full-text query. Initial snapshots + CDC replay rebuild search indexes, requiring clear source watermarks and guarantees.
 
-## 26. DynamoDB, Cassandra, Neo4j, Redis: cursor không cùng semantics
+## 26. DynamoDB, Cassandra, Neo4j, Redis: Cursors Do Not Share Identical Semantics
 
-Module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` sử dụng nhiều NoSQL. Từ “cursor” hoặc “paging state” trong từng kho không hàm ý bảo đảm giống PIT.
+`DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` spans heterogeneous NoSQL stores. Terms like "cursor" or "paging state" never guarantee PIT-style snapshots across them.
 
-| Kho | Cơ chế duyệt thường gặp | Có tự giữ snapshot bất biến cho nhiều request? |
-| --- | --- | --- |
-| **DynamoDB** | `Query/Scan` với `LastEvaluatedKey`, `ExclusiveStartKey` | **Không**; ngay cả strong read từng request không tạo snapshot toàn lượt |
-| **Cassandra** | Java Driver paging state/`fetchNextPage`, clustering-key range | **Không mặc nhiên**; replica/TTL/tombstone changes ảnh hưởng |
-| **Neo4j** | Cypher query, ordered keyset, transaction/session | Bookmark là causal consistency, không tự snapshot cho các HTTP requests độc lập |
-| **Redis** | `SCAN`/`HSCAN` cursor | **Không**; có thể lặp, dữ liệu thay đổi giữa scan |
-| **MongoDB** | Keyset / driver cursor / tùy chọn snapshot read | Tùy transaction/read concern và lifecycle |
-| **Elasticsearch/OpenSearch** | PIT + `search_after` | Có snapshot của **search index** trong phạm vi PIT và thời hạn sống |
-| **Solr** | `cursorMark` với uniqueKey | Không tự snapshot |
+| Store | Typical Traversal Mechanism | Automatic Multi-Request Immutable Snapshot? |
+|---|---|---|
+| **DynamoDB** | `Query/Scan` with `LastEvaluatedKey`, `ExclusiveStartKey` | **No**; even `ConsistentRead=true` per call is not a cross-page snapshot |
+| **Cassandra** | Java Driver paging state / `fetchNextPage`, clustering-key ranges | **Not by default**; replicas, TTLs, and tombstones affect reads |
+| **Neo4j** | Cypher `ORDER BY` + keyset, transactions/sessions | Bookmarks provide causal consistency, not cross-HTTP-page snapshots |
+| **Redis** | `SCAN` / `HSCAN` cursor | **No**; keys may duplicate or drift during scan |
+| **MongoDB** | Keyset / driver cursor / optional snapshot read | Depends on transaction/read concern and lifecycle |
+| **Elasticsearch/OpenSearch** | PIT + `search_after` | **Yes, for the search index** within PIT scope and TTL |
+| **Solr** | `cursorMark` with `uniqueKey` | No server-side snapshot |
 
 ### 26.1. DynamoDB `LastEvaluatedKey`
 
-Một `Query` có thể trả `LastEvaluatedKey` khi cần tiếp tục. Request sau truyền key này làm `ExclusiveStartKey`; đây là **bookmark vị trí duyệt**, không phải snapshot.
+`Query` returns `LastEvaluatedKey` when more items remain; pass it as `ExclusiveStartKey` on the next request. It is a **traversal bookmark**, not a snapshot.
 
-Đặc biệt, `Limit` của DynamoDB có thể giới hạn số items được **đánh giá**, trong khi `FilterExpression` làm số items trả về ít hơn. Một trang trả `Items=[]` vẫn có thể có `LastEvaluatedKey` → **chưa hết dữ liệu**.
+Crucially, `Limit` caps items **evaluated**, while `FilterExpression` filters afterward. Thus a response can return `Items=[]` alongside a non-null `LastEvaluatedKey` → **you must keep paging**.
 
-GSI của DynamoDB chỉ có eventual consistency; `ConsistentRead=true` không hợp lệ với GSI. Không dùng việc Query GSI ít kết quả làm bằng chứng snapshot/export hoàn tất.
+DynamoDB GSIs offer eventual consistency only (`ConsistentRead=true` is invalid on GSIs). Never treat an empty or partial GSI scan page as proof of completion without checking `LastEvaluatedKey`.
 
-### 26.2. Cassandra paging state
+### 26.2. Cassandra Paging State
 
-Driver có paging state để tiếp tục đọc result. Nó phụ thuộc query, serialization, protocol/version và server; cần coi là opaque, có kiểm soát quyền. Cassandra paging qua các pages không mặc nhiên là một transaction snapshot. Hết TTL hoặc compaction/tombstones, concurrent writes và consistency level vẫn có thể ảnh hưởng hành vi.
+The Java Driver returns a paging state to fetch subsequent pages. It binds tightly to query, serialization, protocol/version, and server—treat it as opaque and secure it against tampering. Cassandra paging is not a transactional snapshot; TTL expirations, compactions/tombstones, concurrent writes, and consistency levels affect page contents.
 
-Nếu cần export ổn định, có thể thiết kế time buckets immutable, watermark và idempotent sink thay vì dùng paging state như một snapshot global.
+For stable exports, partition by immutable time buckets with watermarks and idempotent sinks rather than treating paging state as a global snapshot.
 
-### 26.3. Neo4j bookmarks không phải pagination cursor
+### 26.3. Neo4j Bookmarks Are Not Pagination Cursors
 
-Neo4j bookmark dùng để bảo đảm **đọc thấy thay đổi mà transaction phụ thuộc**. Nó không đại diện cho trang tiếp theo trong một danh sách sort. Để phân trang một query graph, vẫn phải chọn `ORDER BY` ổn định và keyset/transaction strategy phù hợp.
+Neo4j bookmarks ensure **causal visibility of prior transactions' writes**. They do not bookmark a position in a sorted list. Graph pagination still requires deterministic `ORDER BY` + keyset or explicit transaction scopes.
 
-### 26.4. Redis SCAN không duyệt snapshot
+### 26.4. Redis `SCAN` Does Not Traverse a Snapshot
 
-`SCAN` được dùng để iterate keyspace với batch phù hợp, nhưng kết quả có thể lặp và thay đổi khi keys được thêm/xóa; completion cursor 0 không chứng minh từng key đã tồn tại ở một mốc thời gian. Không dùng `KEYS *` để trả về millions keys production, cũng không coi `SCAN` là data export có snapshot/bảo đảm exactly-once.
+`SCAN` iterates keyspaces in small batches to avoid blocking, yet keys added or removed mid-scan can duplicate or skip; cursor `0` returning at completion never proves a point-in-time keyset existed simultaneously. Never run `KEYS *` on millions of production keys, and never claim `SCAN` is an exactly-once snapshot export.
 
-## 27. Search index là projection: snapshot ở đâu mới đủ cho nghiệp vụ?
+## 27. Search Indexes Are Projections: Where Must Snapshots Live for Business Correctness?
 
-Giả sử nguồn MongoDB lưu order, Elasticsearch index các thuộc tính có thể tìm:
+Suppose MongoDB stores authoritative Orders and Elasticsearch indexes searchable fields:
 
 ```mermaid
 flowchart LR
@@ -1362,65 +1362,65 @@ flowchart LR
     API --> USER["User / export job"]
 ```
 
-PIT mở lúc 10:00 sẽ bao gồm các documents **đã được index và refresh** trước khi snapshot được lấy. Nếu outbox từ 09:59 chưa được xử lý tới 10:00, PIT không thể tự “đoán” orders còn thiếu trong MongoDB.
+A PIT opened at 10:00 captures documents **already indexed and refreshed** before snapshot creation. If outbox events from 09:59 have not yet reached Elasticsearch at 10:00, PIT cannot magically include missing MongoDB orders.
 
-### 27.1. Định nghĩa watermark
+### 27.1. Defining a Watermark
 
-Nếu export đòi “tất cả orders tới sequence N”, nên dùng một **watermark đã xác minh** rằng search projection đã ứng dụng mọi event ≤ N trước khi mở PIT. Tùy pipeline, có thể cần:
+If an export requires "all orders up to sequence N," establish a **verified watermark** proving the search projection applied all events ≤ N before opening the PIT. Depending on architecture, this needs:
 
-- Sequence/version đơn điệu từ source/outbox.
-- Ingestion checkpoint bền.
-- Refresh visibility barrier của search index.
-- Xác nhận không còn backlog trước watermark.
-- Reconciliation sau export và xử lý duplicate events.
+- Monotonic source/outbox sequences or versions.
+- Durable ingestion checkpoints.
+- Search index refresh visibility barriers.
+- Confirmation of zero unapplied backlog prior to the watermark.
+- Post-export reconciliation and duplicate handling.
 
-Không chọn `Instant.now()` tùy ý rồi tin Elasticsearch đã nhận mọi record trước đó.
+Never grab `Instant.now()` arbitrarily and assume Elasticsearch has ingested every record up to that timestamp.
 
-### 27.2. Tách tính nhất quán của dữ liệu và tính nhất quán của hiển thị
+### 27.2. Separating Data Consistency from Display Consistency
 
-- **Source consistency:** MongoDB/Cassandra có dữ liệu nghiệp vụ nào đã commit?
-- **Projection freshness:** search index đã nhận đến version nào?
-- **Pagination snapshot:** các trang có nhìn cùng index T0 không?
-- **Authorization freshness:** người dùng còn được quyền xem tài liệu ở lúc trả response không?
+- **Source consistency:** what business data did MongoDB/Cassandra commit?
+- **Projection freshness:** which source version has the search index reached?
+- **Pagination snapshot:** do all pages view the exact T0 index state?
+- **Authorization freshness:** is the caller still permitted to view the doc at response time?
 
-Bốn câu hỏi có thể có câu trả lời khác nhau, và cần thể hiện qua SLO/monitoring riêng.
+These four questions have separate answers and require distinct SLOs and monitoring.
 
-### 27.3. Khi search engine không phải nguồn sự thật
+### 27.3. When Search Is Not the Source of Truth
 
-Nếu projection hỏng/mất PIT, có thể rebuild index từ nguồn. Không tạo một “search export” rồi dùng nó làm backup authoritative của tất cả đơn hàng mà không có bằng chứng về độ đầy đủ, retention và reconciliation.
+If a projection corrupts or a PIT drops, rebuild the index from the source. Never treat a "search export" as an authoritative backup of business orders without proving completeness, retention, and reconciliation.
 
-## 28. Semantic, vector và hybrid search: keyset cần đặc biệt thận trọng
+## 28. Semantic, Vector, and Hybrid Search: Keyset Requires Extra Care
 
-Full-text relevance có thể sort theo `_score`. Vector/ANN search và hybrid ranking có thể bổ sung:
+Full-text relevance sorts cleanly by `_score`. Vector/ANN search and hybrid ranking introduce:
 
-- Approximate nearest neighbor algorithms.
-- Re-ranking bằng model bên ngoài.
-- Personalized scores theo user context.
-- Kết quả chỉ gồm top-K ứng viên ở một giai đoạn.
-- Search pipeline thay đổi giữa các requests.
+- Approximate nearest neighbor (ANN) algorithms.
+- External ML re-ranking models.
+- User-personalized scoring.
+- Top-K candidate truncation per stage.
+- Dynamic multi-stage search pipelines.
 
-Nếu một API định nghĩa “top 100 vector neighbors” ở mỗi page, chạy lại query với approximate search không nhất thiết tạo một **danh sách toàn phần bất biến** chỉ vì truyền `search_after`.
+If an API asks for "top 100 vector neighbors" per page, re-executing approximate search across calls does not inherently form a **deterministic total order** merely because `search_after` is supplied.
 
-### 28.1. Đặt điều kiện tiên quyết
+### 28.1. Prerequisites to Verify
 
-Trước khi triển khai deep pagination vector/hybrid cần xác minh:
+Before enabling deep vector/hybrid pagination, confirm:
 
-1. Tính năng search của engine/version có hỗ trợ `search_after` với loại query đó không?
-2. PIT có được hỗ trợ trong cùng query/ranking pipeline không?
-3. Sort key/score có deterministic trong cùng context không?
-4. Mô hình embeddings, query vector, filters và rescorer có giữ nguyên không?
-5. Candidate set/top-K có đủ lớn cho số trang muốn duyệt không?
-6. Các thay đổi index/model có bị chặn/định phiên bản trong lượt duyệt không?
+1. Does your engine/version support `search_after` on that exact query/vector type?
+2. Is PIT supported across that query and re-ranking pipeline?
+3. Are sort keys and scores deterministic within that context?
+4. Do embeddings, query vectors, filters, and rescorers stay constant across pages?
+5. Is the candidate pool (`k`/top-K) large enough to span the pages offered?
+6. Are model/index upgrades blocked or version-pinned during traversal?
 
-Nếu không có bảo đảm, UI nên chỉ cho xem một số kết quả top-K hoặc dùng cơ chế retrieval được thiết kế riêng thay vì quảng cáo “duyệt hết mọi hàng triệu matches vector” với cursor tùy ý.
+Without those guarantees, cap UI discovery to a bounded top-K set or use a purpose-built retrieval flow rather than promising "page through millions of vector matches" with arbitrary cursors.
 
-### 28.2. Một score bằng nhau không đủ để xác định thứ tự
+### 28.2. Equal Scores Still Need Deterministic Order
 
-Nếu nhiều kết quả cùng score, cần tie-breaker duy nhất. Không dùng `_score DESC` rồi tự cho rằng distributed search sẽ trả thứ tự giống nhau qua các replicas/refresh.
+When candidates tie on score, attach a unique tie-breaker. Never sort by `_score DESC` alone assuming distributed search returns identical replica/refresh tie order.
 
-## 29. Thiết kế API tìm kiếm trong Java
+## 29. Designing the Java Search API
 
-Có thể tách phần điều phối:
+Clean orchestration types:
 
 ```java
 public record SearchRequest(
@@ -1442,9 +1442,9 @@ public record SearchResponsePage(
 ) {}
 ```
 
-`stableSnapshot` không phải field bắt buộc: nếu API có hai chế độ `LIVE` và `SNAPSHOT` thì có thể giúp client hiểu guarantee. Không tuyên bố stable=true khi chỉ dùng search_after không PIT.
+`stableSnapshot` is optional: if an API supports both `LIVE` and `SNAPSHOT` modes, it signals guarantees clearly—never set `stableSnapshot=true` for `search_after` without PIT.
 
-### 29.1. Luồng điều phối đề xuất
+### 29.1. Recommended Orchestration Flow
 
 ```mermaid
 flowchart TD
@@ -1465,347 +1465,347 @@ flowchart TD
     CLOSE --> RESP
 ```
 
-### 29.2. Giới hạn request size và tự động giảm tải
+### 29.2. Request Limits and Load Shedding
 
-Ví dụ policy:
+Example policy:
 
 ```text
 min size = 1
 default size = 25
 max UI size = 100
-export batch size = 500 (job riêng)
-PIT keep_alive = 1m (có thể khác theo workload)
-max open searches per tenant = theo capacity test
+export batch size = 500 (separate job)
+PIT keep_alive = 1m (workload-dependent)
+max open searches per tenant = per capacity tests
 ```
 
-Đây là **ví dụ policy**, không phải một giới hạn dịch vụ cố định. Chọn theo performance benchmark, resource budget, user behavior và SLA.
+These are **policy examples**, not fixed service caps. Tune from benchmarks, resource budgets, user behavior, and SLAs.
 
-### 29.3. Không nhận arbitrary JSON query từ browser
+### 29.3. Never Accept Arbitrary JSON Queries from Browsers
 
-Nếu client có thể tùy ý truyền body search và PIT ID, họ có thể thay tenant filter, sort hoặc query phức tạp để dò dữ liệu/DoS. Xây query ở backend theo parameters whitelist (keyword, category, bounded price range), xác minh auth và giới hạn expensive query types.
+If clients supply raw query bodies or PIT IDs, they can bypass tenant filters, force expensive sorts, or trigger DoS. Build queries strictly on the backend from allowlisted parameters (keywords, categories, bounded ranges), enforce auth, and block expensive query types.
 
-### 29.4. Cursor fingerprint không làm service stateless tuyệt đối
+### 29.4. Signed Cursors Do Not Make Clusters Stateless
 
-Một token đã ký giúp server không cần lưu mọi query state, nhưng PIT vẫn là **tài nguyên server-side của search cluster**. Nếu backend cần đóng PIT của tab bị bỏ, có thể cần registry/quota hoặc chấp nhận cleanup qua TTL. Đánh giá tradeoff stateful registry vs leak risk.
+A signed token frees the app tier from storing query state, yet the PIT remains a **server-side resource inside the search cluster**. If your backend must proactively close PITs for abandoned tabs, add a server-side registry/quota or accept TTL-based cleanup—weighing stateful registry complexity against leak risk.
 
-## 30. Bảo mật và riêng tư khi giữ snapshot lâu
+## 30. Security and Privacy with Long-Lived Snapshots
 
-Một ngữ cảnh search đã mở có thể tiếp tục tham chiếu tới tài liệu cũ dù nguồn đã sửa/xóa dữ liệu.
+An open search context continues referencing old documents even after the source updates or deletes them.
 
-Các rủi ro:
+Risks:
 
-- User mất quyền nhưng cursor cũ còn hoạt động.
-- Tenant khác tái dùng cursor bị đánh cắp.
-- Thay filter/query qua token chưa xác thực để đọc dữ liệu nhạy cảm.
-- PIT giữ nội dung cũ sau khi đã có yêu cầu xóa/retention.
-- Logs ghi raw PIT IDs, query parameters hoặc document IDs nhạy cảm.
-- Một user tạo quá nhiều PIT gây resource exhaustion.
+- User loses permissions while an old cursor still runs.
+- Stolen cursor replayed by another tenant.
+- Tampered token alters filters/queries to probe restricted data.
+- PIT retains deleted content past privacy/retention deadlines.
+- Logs leak raw PIT IDs, query params, or sensitive document IDs.
+- One user opens excessive PITs causing resource exhaustion.
 
-### 30.1. Những biện pháp tối thiểu
+### 30.1. Minimum Safeguards
 
-1. Xác thực và kiểm tra tenant/ACL **mỗi lần** tải trang tiếp.
-2. Dùng cursor có ký/xác thực hoặc state server-side, thời hạn ngắn.
-3. Không cho cursor thay đổi index/query/sort ngoài whitelist.
-4. Giới hạn per-user/per-tenant PIT contexts và requests.
-5. Không trả toàn bộ `_source` nếu API chỉ cần một số fields.
-6. Đặt field-level redaction cho PII.
-7. Có quy tắc vô hiệu hóa phiên tìm kiếm khi auth/role thay đổi.
-8. Đánh giá data deletion/privacy khi snapshot còn giữ old segments.
-9. Dùng TLS/least privilege giữa Java và search cluster.
-10. Audit việc export/scan khối lượng lớn.
+1. Authenticate and verify tenant/ACL permissions on **every** page request.
+2. Sign/encrypt cursors or store server-side cursor state with short expirations.
+3. Prevent cursors from altering indexes, queries, or sorts outside allowlists.
+4. Enforce per-user and per-tenant PIT quotas and rate limits.
+5. Project only required fields instead of returning full `_source`.
+6. Redact PII at field level.
+7. Invalidate active search sessions when auth/roles change where feasible.
+8. Evaluate data erasure/privacy implications of pinned snapshot segments.
+9. Enforce TLS and least-privilege credentials between Java and search nodes.
+10. Audit bulk exports and high-volume scans.
 
-### 30.2. PIT không phải biện pháp giữ dữ liệu theo yêu cầu pháp lý
+### 30.2. PIT Is Not Legal Data Retention
 
-Snapshot search chỉ phục vụ ngữ cảnh đọc tạm thời. Không giữ một PIT để “lưu” tài liệu audit dài hạn; nếu cần archive phải dùng storage/backup/retention có thể kiểm chứng.
+Search snapshots serve transient read pagination only. Never keep PITs open as a makeshift "audit archive"—use verifiable archival storage, backups, and retention systems.
 
-### 30.3. Cần chính sách với tài liệu bị thu hồi quyền giữa trang
+### 30.3. Policy for Documents Revoked Mid-Traversal
 
-Nếu user bị thu hồi quyền với một document sau T0 nhưng trước T1, việc PIT còn trả document không cho phép ứng dụng hiển thị nó nếu policy yêu cầu quyền hiện tại. Có thể re-authorize trước khi serialize response hoặc dùng một layer security policy thích hợp.
+If a user loses access to a document between T0 and T1, PIT still returning it does not authorize display when policies enforce current permissions. Re-authorize hits before serializing responses or apply security layers.
 
-Điều đó có thể khiến **số hits trả về < page size**, dù engine trả đủ; khi ấy API cần xác định cách lấp trang và cursor theo **hits đã được scan** chứ không chỉ hits đã hiển thị, tránh vòng lặp/skip.
+Note that filtering hits out post-query can yield **fewer hits than `pageSize`** even when more matching docs follow; define clear page-filling rules using **scanned cursor boundaries** rather than only displayed hits to avoid skips or infinite loops.
 
-## 31. Hiệu năng: chi phí truy vấn, tài nguyên và backpressure
+## 31. Performance: Query Cost, Resources, and Backpressure
 
-Những metrics cần theo dõi:
+Metrics to monitor:
 
-| Nhóm | Tín hiệu | Mục đích |
-| --- | --- | --- |
-| Query latency | P50/P95/P99 theo search mode | SLA shallow/deep |
-| Heap/CPU | Search thread pool queue/rejections | Deep paging gây quá tải |
-| Shards | Failed/timed_out shards, coordinator load | Không trả pages thiếu |
-| PIT | Open PIT count, tuổi, quota errors | Phát hiện leaks |
-| Scroll | Open scroll contexts, clear failures | Cleanup |
-| Segments | Retained segments, disk/file handles | Chi phí snapshot |
-| Fetch | Page size, bytes per page, time per page | Backpressure/throughput |
-| Cursor | Invalid/tampered/expired/restart counts | UX và security |
-| Business | Duplicate/skip theo export job, sink retry | Correctness |
-| Projection | CDC/outbox lag, watermark age | Độ tươi search index |
-| Access control | Forbidden cursor reuse, cross-tenant attempts | Data isolation |
+| Group | Signal | Purpose |
+|---|---|---|
+| Query latency | P50/P95/P99 by search mode | Shallow vs. deep SLAs |
+| Heap/CPU | Search thread-pool queues/rejections | Catch deep-paging overload |
+| Shards | Failed/`timed_out` shards, coordinator load | Prevent serving incomplete pages |
+| PIT | Open PIT count, age, quota errors | Detect context leaks |
+| Scroll | Open scroll contexts, close failures | Cleanup health |
+| Segments | Retained segments, disk/file handles | Snapshot overhead |
+| Fetch | Page size, bytes/page, time/page | Throughput/backpressure tuning |
+| Cursor | Invalid, tampered, expired, restarted counts | UX and security signals |
+| Business | Job duplicates/skips, sink retries | End-to-end correctness |
+| Projection | CDC/outbox lag, watermark age | Index freshness |
+| Access control | Forbidden cursor reuse, cross-tenant attempts | Isolation enforcement |
 
-Tên metric cụ thể phụ thuộc Elasticsearch/OpenSearch version, exporter và managed service. Đo trên deployment thực, không copy dashboard qua engines mà không đối chiếu.
+Exact metric names depend on Elasticsearch/OpenSearch versions, exporters, and managed providers. Measure on real deployments rather than copying dashboards blindly across engines.
 
-### 31.1. Ảnh hưởng của page size
+### 31.1. Page Size Trade-Offs
 
-- Quá nhỏ: nhiều round trips, tổng overhead lớn.
-- Quá lớn: response lớn, heap/GC tăng, query dài, khó retry.
-- Độ sâu không phù hợp: `from/size` tăng chi phí với offset.
-- Batch export: throughput tốt khi có **bounded concurrency** và sink đủ nhanh.
+- Too small: excessive round trips and overhead.
+- Too large: bloated payloads, heap/GC spikes, slow queries, costly retries.
+- Too deep: `from/size` cost grows sharply with offset.
+- Batch exports: optimal throughput combines **bounded concurrency** with sink backpressure.
 
-Một job nên có đồng thời tối đa N pages/partitions và giới hạn queue. Nếu downstream chậm, phải áp backpressure; không tiếp tục fetch cho tới khi JVM OOM.
+Cap concurrent in-flight pages/partitions and buffer sizes per job. When downstream sinks slow down, apply backpressure rather than prefetching until the JVM runs out of memory.
 
-### 31.2. PIT count tối đa theo cluster, không chỉ theo app
+### 31.2. Cluster-Wide PIT Limits, Not Per-Pod Alone
 
-Một ứng dụng có thể có nhiều pods; quota per-pod không bảo đảm tổng PIT contexts của cả hệ nhỏ. Cần global/shared quota hoặc resource-aware admission control khi số người dùng lớn.
+With multiple application pods, per-pod caps do not bound total open PITs across the cluster. Use global/shared quotas or admission control when user counts scale.
 
-### 31.3. Đừng tính hiệu suất chỉ theo page latency
+### 31.3. Never Measure Performance by Page Latency Alone
 
-Nếu một query trả page sau 20 ms nhưng bỏ sót 1% data do partial shards, đó không phải hệ tốt. Measure throughput **cùng correctness metrics**: total eligible, seen unique IDs, duplicates, missing, source watermark, completion status và retry cost.
+Returning a page in 20 ms while silently dropping 1% of records due to partial shards is broken. Track throughput **alongside correctness metrics**: total eligible docs, unique IDs seen, duplicates, missing docs, source watermark, completion status, and retry cost.
 
-## 32. Ma trận kiểm thử phân trang và snapshot
+## 32. Pagination and Snapshot Test Matrix
 
-| Kịch bản | Điều phải xác minh |
-| --- | --- |
-| `from/size` với 3 trang đầu | Kết quả đúng, giới hạn kích thước |
-| Offset sâu quá result window | Có validation/error, không nâng limit vô ý |
-| Sort có trùng timestamps | Thứ tự toàn phần nhờ tiebreaker/PIT |
-| Sort field thiếu mapping | Fail rõ, không silent skip |
-| `search_after` không PIT, index thay đổi | Hiểu duplicate/skip có thể xảy ra |
-| PIT + search_after, chèn document | Document mới không chen vào snapshot T0 |
-| PIT + search_after, xóa document | Đọc tiếp theo view T0 theo semantics |
-| PIT + search_after, update sort field | Không đổi vị trí trong cùng PIT |
-| PIT ID đổi trong response | Client dùng latest ID |
-| Search request có index + PIT | Bị từ chối/adapter không phát sai request |
-| Search_after thiếu `_shard_doc` | Không làm mất tiebreaker của PIT |
-| Thay query/filter với cursor cũ | Cursor scope mismatch bị từ chối |
-| Thay tenant/role với cursor cũ | Forbidden, không lộ cross-tenant |
-| Cursor tampered/sai chữ ký | Không gọi search engine |
-| Cursor hết hạn | 410/restart, không dùng PIT mới với sort cũ |
-| PIT close sau hết trang | Open context giảm/cleanup đúng |
-| User bỏ tab không close | TTL quota/reaper giải phóng |
-| Open PIT partial shards | Fail closed cho job cần đủ data |
-| Shard mất giữa lượt duyệt | Error/restart policy rõ |
-| Elasticsearch/OpenSearch REST endpoint | Đúng engine/version |
-| Solr cursorMark không uniqueKey | Query bị reject |
-| Solr partialResults | Không đánh dấu hoàn tất |
-| DynamoDB LastEvaluatedKey với Items rỗng | Tiếp tục khi vẫn có key |
-| Cassandra paging state + TTL | Không hứa snapshot |
-| Redis SCAN với keyspace thay đổi | Dedup/định nghĩa completeness |
-| Import job crash sau fetch | Không bỏ sót unprocessed page |
-| Import job crash trước checkpoint | Sink idempotent chống duplicate |
-| Query rank/model thay đổi | Reset cursor/query fingerprint |
-| ACL bị thu hồi giữa trang | Không trả document trái quyền |
-| Multi-store projection lag | Watermark/SLO được kiểm chứng |
+| Scenario | Must Verify |
+|---|---|
+| `from/size` first 3 pages | Correct results and enforced size cap |
+| Offset past result window | Clean validation error; limit not silently bumped |
+| Tied timestamps in sort | Total order via tie-breaker/PIT |
+| Unmapped sort field | Fails explicitly; never silently skipped |
+| `search_after` without PIT during writes | Documented duplicate/skip behavior understood |
+| PIT + `search_after` with inserts | New documents do not enter T0 snapshot |
+| PIT + `search_after` with deletes | Continues reading T0 view per semantics |
+| PIT + `search_after` with sort-field edits | Position stays pinned within PIT |
+| Rotated PIT ID in response | Client adopts latest ID |
+| Search request combining index + PIT | Rejected by server / blocked by adapter |
+| `search_after` omitting `_shard_doc` | Never drops PIT's tie-breaker |
+| Altered query/filter with old cursor | Rejected as cursor scope mismatch |
+| Altered tenant/role with old cursor | Forbidden; zero cross-tenant leak |
+| Tampered/bad-signature cursor | Rejected before calling search engine |
+| Expired cursor | 410/restart; never pairs new PIT with old sort values |
+| PIT closed at end of pages | Open context count drops properly |
+| User abandons tab without closing | TTL quotas/reapers reclaim resources |
+| Open PIT with partial shards | Fails closed for completeness-critical jobs |
+| Shard lost mid-traversal | Clear error/restart handling |
+| Elasticsearch vs. OpenSearch endpoints | Verified against target engine/version |
+| Solr `cursorMark` lacking `uniqueKey` | Query rejected cleanly |
+| Solr `partialResults` | Export never marked complete |
+| DynamoDB `LastEvaluatedKey` with empty `Items` | Traversal continues while key is present |
+| Cassandra paging state + TTL | Never promises immutable snapshot |
+| Redis `SCAN` during mutations | Consumer deduplicates; never claims snapshot |
+| Export crashes post-fetch | Does not drop unprocessed page |
+| Export crashes pre-checkpoint | Idempotent sink prevents duplicates |
+| Ranking/model version changes | Resets cursor via query fingerprint |
+| ACL revoked mid-traversal | Protected document withheld |
+| Multi-store projection lag | Watermark and freshness SLO verified |
 
-### 32.1. Test PIT trên search cluster thực
+### 32.1. Testing PIT Against a Real Search Cluster
 
 Pseudocode:
 
 ```text
-1. Seed A,B,C với createdAt trùng, IDs duy nhất
+1. Seed A, B, C with identical createdAt and unique IDs
 2. Refresh index
 3. Open PIT
-4. Fetch page1, save latest PIT and last sort
-5. Add document X, update B, delete C
+4. Fetch page 1, save latest PIT ID and last sort tuple
+5. Insert X, update B, delete C
 6. Refresh index
-7. Fetch remaining pages using same PIT and query/sort
-8. Assert seen IDs/versions correspond to PIT snapshot
+7. Fetch remaining pages using saved PIT and exact query/sort
+8. Assert seen IDs/versions match the T0 PIT snapshot
 9. Close PIT
-10. Start a new search; verify live view includes changes
+10. Start a fresh search; verify live view reflects X, updated B, and deleted C
 ```
 
-Không dùng mock search client để tuyên bố PIT đảm bảo snapshot. Mock chỉ kiểm tra code gọi API đúng; integration test mới chứng minh hành vi của cluster.
+Never rely on mocked search clients to claim PIT snapshot stability. Mocks test API wiring; integration tests prove cluster behavior.
 
-### 32.2. Test lỗi mất response của page
+### 32.2. Testing Dropped Page Responses
 
 ```text
-1. Fetch page 25, server trả thành công
-2. Proxy drop response, Java thấy timeout
-3. Retry same cursor, PIT còn sống
-4. Consumer xử lý page idempotently
-5. Persist checkpoint rồi mới tiến cursor
+1. Fetch page 25; server succeeds
+2. Proxy drops response; Java sees timeout
+3. Retry same cursor while PIT remains alive
+4. Consumer processes page idempotently
+5. Persist checkpoint only before advancing cursor
 ```
 
-Điều cần chứng minh là **không bỏ sót side effects** và không gửi một cursor đã tiến khi consumer chưa commit.
+Verify **zero lost side effects** and ensure cursors never advance prior to durable sink commits.
 
-### 32.3. Test resource leak
+### 32.3. Testing Resource Leaks
 
-Mở N lượt tìm, giả lập client ngừng gửi Next. Sau TTL/grace phù hợp, open PIT count và retained segment resources phải trở về ngưỡng vận hành dự kiến. Nếu phát hiện tăng vô hạn, cần sửa cleanup/quota.
+Open N traversals and simulate clients abandoning them without sending Next. After TTL plus grace period, open PIT counts and retained segment usage must return to baseline. Unbounded growth signals broken cleanup or missing quotas.
 
-## 33. Bài tập tình huống
+## 33. Scenario Exercises
 
-### Bài tập A: 50.000 trang kết quả tìm kiếm
+### Exercise A: 50,000 Pages of Search Results
 
-UI yêu cầu page 50.000 với size=20 trên Elasticsearch, code dùng `from = page*size`.
+A UI requests page 50,000 with `size=20` in Elasticsearch using `from = page * size`.
 
-**Yêu cầu:** giải thích chi phí, đề xuất API thay thế.
+**Task:** explain the cost and propose an alternative API design.
 
-**Gợi ý:** deep offset trên shards tốn CPU/heap; dùng `search_after` + PIT, thay random page bằng nextCursor/scroll theo thời gian hoặc buckets.
+**Hint:** deep shard offsets burn CPU/heap; switch to `search_after` + PIT and replace random page numbers with `nextCursor` or time/bucketed navigation.
 
-### Bài tập B: Search_after vẫn bị trùng
+### Exercise B: `search_after` Still Produces Duplicates
 
-Một ứng dụng dùng sort `createdAt DESC`, `search_after` và không có PIT; nhiều documents cùng createdAt, index tiếp tục ghi.
+An app sorts by `createdAt DESC` with `search_after` and no PIT; many documents share `createdAt` while writes continue.
 
-**Yêu cầu:** nêu hai nguyên nhân trùng/bỏ sót.
+**Task:** identify two causes of duplicates/skips.
 
-**Gợi ý:** sort không toàn phần và dataset/ranking thay đổi giữa requests. Dùng tiebreaker duy nhất và PIT khi cần snapshot.
+**Hint:** non-total ordering (ties) and mutating dataset/scores between calls. Add a unique tie-breaker and PIT when snapshots are required.
 
-### Bài tập C: PIT ID hết hạn
+### Exercise C: Expired PIT ID
 
-User giữ tab 10 phút nhưng PIT keep_alive chỉ 1 phút; request tiếp dùng cursor cũ.
+A user leaves a tab open for 10 minutes while PIT `keep_alive` is 1 minute, then clicks Next with the old cursor.
 
-**Yêu cầu:** API phải phản hồi thế nào?
+**Task:** how must the API respond?
 
-**Gợi ý:** trả lỗi cursor expired/reset; không mở PIT mới và gắn search_after chứa `_shard_doc` của PIT cũ.
+**Hint:** return cursor-expired/restart-required; never open a fresh PIT and pass `search_after` containing `_shard_doc` from the expired PIT.
 
-### Bài tập D: Reindex alias giữa các trang
+### Exercise D: Alias Reindex Mid-Pagination
 
-PIT được mở khi `products-read` trỏ index v1; sau page1, admin đổi alias sang v2.
+A PIT opens while `products-read` points to `v1`; after page 1, an admin swaps the alias to `v2`.
 
-**Yêu cầu:** page2 đọc snapshot nào? Khi nào user thấy index v2?
+**Task:** which snapshot does page 2 read, and when do users see `v2`?
 
-**Gợi ý:** PIT tiếp tục tham chiếu view của v1 theo khả năng context; user cần lượt tìm mới để thấy alias v2. Cleanup contexts và index retention ảnh hưởng cutover.
+**Hint:** the active PIT keeps reading `v1`'s pinned view per context rules; users must start a new search to see `v2`. Context cleanup and retention affect cutover.
 
-### Bài tập E: Export 2 triệu hits nhưng downstream chậm
+### Exercise E: Exporting 2 Million Hits with a Slow Sink
 
-Job có batch size=500, đọc 100 pages/s nhưng sink chỉ xử lý 10 pages/s.
+A job uses batch `size=500`, fetching 100 pages/s while the sink processes 10 pages/s.
 
-**Yêu cầu:** ngăn JVM OOM và mất checkpoint.
+**Task:** prevent JVM OOM and lost checkpoints.
 
-**Gợi ý:** bounded queue, backpressure, lưu cursor **sau** sink durable ack, idempotent write; không materialize mọi result.
+**Hint:** bounded queues, backpressure, persist cursor **after** durable sink ACKs, idempotent writes, and avoid buffering all results in memory.
 
-### Bài tập F: Solr cursorMark và sort trùng
+### Exercise F: Solr `cursorMark` and Tied Sorts
 
-Solr `sort=createdAt asc`, không có `id` unique key.
+Solr uses `sort=createdAt asc` without `uniqueKey` `id`.
 
-**Yêu cầu:** sửa query và nêu giới hạn khi index update.
+**Task:** fix the query and state limitations under live updates.
 
-**Gợi ý:** `sort=createdAt asc,id asc`; cursorMark không tự snapshot, cần chiến lược khác nếu bắt buộc nhất quán toàn lượt.
+**Hint:** `sort=createdAt asc,id asc`; `cursorMark` holds no server snapshot, so another strategy is needed if full-run consistency is mandatory.
 
-### Bài tập G: DynamoDB Query trả Items rỗng
+### Exercise G: DynamoDB Query Returns Empty `Items`
 
-`Query` dùng `FilterExpression`, response có `Items=[]` nhưng `LastEvaluatedKey` vẫn tồn tại.
+A `Query` with `FilterExpression` returns `Items=[]` alongside a present `LastEvaluatedKey`.
 
-**Yêu cầu:** có được dừng không?
+**Task:** may traversal stop?
 
-**Gợi ý:** không; key cho biết vẫn có phạm vi phải đánh giá. Chỉ kết thúc theo API token/LastEvaluatedKey và correctness policy.
+**Hint:** no; the key indicates unevaluated partitions/items remain. Stop only per API token/`LastEvaluatedKey` completeness rules.
 
-### Bài tập H: PIT chứa document vừa bị thu hồi quyền
+### Exercise H: PIT Holds a Recently Revoked Document
 
-Một document có trong PIT T0, nhưng owner thu hồi quyền tại T1; user vẫn dùng cursor cũ.
+A document existed in PIT T0, then its owner revoked access at T1 while a user pages with the old cursor.
 
-**Yêu cầu:** xử lý bảo mật.
+**Task:** handle security properly.
 
-**Gợi ý:** mỗi page phải recheck auth/tenant/role; PIT không cấp quyền. Dùng policy redaction/revalidation hoặc buộc reset search, không trả nguồn nhạy cảm chỉ vì old snapshot còn thấy nó.
+**Hint:** re-check auth/tenant/roles on every page; PIT does not grant permissions. Enforce redaction/revalidation or reset search rather than returning sensitive content from an old snapshot.
 
-### Bài tập I: Tính total hits chính xác
+### Exercise I: Displaying Exact Total Hits
 
-Ứng dụng dùng `track_total_hits=false`, rồi hiển thị chính xác 1.000.000 kết quả.
+An app sets `track_total_hits=false`, yet tells users "Exactly 1,000,000 results."
 
-**Yêu cầu:** xác định vấn đề.
+**Task:** identify the bug.
 
-**Gợi ý:** không có exact total từ response; cần query/count phù hợp, nhớ PIT/watermark để so sánh cùng tập dữ liệu.
+**Hint:** exact totals are absent from the response; run an appropriate count/tracking setting aligned with the same PIT/watermark when exactness is needed.
 
-### Bài tập J: Scroll bị mất page
+### Exercise J: OpenSearch Scroll Drops a Page
 
-OpenSearch scroll response page2 bị drop; ứng dụng gửi scroll request tiếp và nhận page3.
+An OpenSearch scroll response for page 2 drops on the network; retrying the scroll request returns page 3.
 
-**Yêu cầu:** phòng mất dữ liệu.
+**Task:** prevent data loss.
 
-**Gợi ý:** không mặc định scroll replay được trang cũ; thiết kế idempotent/restart, hoặc dùng PIT+search_after phù hợp, checkpoint và test retry behavior theo engine/version.
+**Hint:** never assume scroll replays lost pages; design idempotent restarts or switch to PIT + `search_after` with checkpoints, testing retry behavior on your engine/version.
 
-## 34. Anti-patterns và cách sửa
+## 34. Anti-Patterns and Fixes
 
-| Anti-pattern | Hậu quả | Sửa theo hướng |
-| --- | --- | --- |
-| Tăng `index.max_result_window` lên rất lớn | Deep offset tốn tài nguyên | `search_after` + PIT |
-| Sort chỉ theo timestamp có nhiều giá trị trùng | Thiếu thứ tự toàn phần | Tiebreaker unique/PIT `_shard_doc` |
-| Dùng `search_after` không PIT rồi hứa snapshot | Dữ liệu thay đổi tạo duplicate/skip | PIT hoặc nêu rõ live semantics |
-| Tự dựng searchAfter từ `_source` | Sai type/giá trị sort | Dùng `hit.sort[]` nguyên dạng |
-| Gửi PIT search kèm index path | Request sai/ngữ cảnh xung đột | Index chỉ ở lúc mở PIT |
-| Giữ PIT ID ban đầu mãi | Có thể không dùng latest PIT ID | Cập nhật từ mỗi search response |
-| PIT TTL nhiều giờ cho mọi tab | Retained segments/resource leak | TTL ngắn, close/reaper/quota |
-| Mất PIT nhưng dùng sortAfter cũ với PIT mới | Sai ngữ cảnh `_shard_doc` | Reset/restart theo policy |
-| Dùng scroll cho UI realtime | Chi phí và retry phức tạp | PIT+search_after/offset nông |
-| Chỉ cần response HTTP 200 | Partial shard failures bị bỏ qua | Kiểm tra timed_out/_shards |
-| Base64 cursor không ký | Client đổi tenant/PIT/sort | HMAC/AEAD hoặc server state |
-| Đổi query/filter giữa các trang | Cursor không cùng result set | Fingerprint, reject/reset |
-| Tin rằng PIT bảo vệ ACL | Old snapshot có dữ liệu bị thu hồi | Re-authorize trước trả response |
-| Fetch toàn bộ hits vào List | JVM OOM | Page bounded + stream/checkpoint |
-| Save cursor trước sink ack | Crash gây mất dữ liệu | Checkpoint sau write durable |
-| Retry không idempotent | Trùng side effects | Upsert/dedup theo ID + job |
-| Dùng DynamoDB LastEvaluatedKey như snapshot | Dữ liệu vẫn thay đổi | Cấu trúc nguồn/watermark |
-| Dùng Redis SCAN như danh sách nhất quán | Lặp/bỏ sót khi keyspace đổi | Dedup, policy nguồn bền |
-| PIT search index = snapshot MongoDB | Projection lag | CDC watermark/reconciliation |
-| Vector ANN top-K rồi hứa duyệt toàn bộ | Không đủ ordering/candidate guarantee | Thẩm định semantics, giới hạn UI |
+| Anti-Pattern | Consequence | Fix |
+|---|---|---|
+| Raising `index.max_result_window` enormously | High deep-offset resource drain | Use `search_after` + PIT |
+| Sorting solely on non-unique timestamps | Nondeterministic page order | Add unique tie-breaker or PIT `_shard_doc` |
+| Using `search_after` without PIT and promising snapshots | Concurrent writes cause duplicates/skips | Add PIT or advertise live semantics |
+| Building `searchAfter` manually from `_source` | Type/format mismatches | Pass raw `hit.sort[]` verbatim |
+| Sending index path alongside PIT search | Rejected request / conflicting context | Specify index only when opening PIT |
+| Reusing initial PIT ID forever | Misses rotated latest PIT ID | Always update from each search response |
+| Setting multi-hour PIT TTLs for every tab | Retained segments and resource leaks | Short TTLs, explicit closes, reapers, quotas |
+| Using old `sortAfter` on a new PIT after expiry | Invalid `_shard_doc` context | Restart cleanly per policy |
+| Using scroll for interactive UIs | High cost and fragile retries | PIT + `search_after` or shallow offsets |
+| Checking only HTTP 200 | Ignores partial shard failures | Inspect `timed_out` and `_shards` |
+| Unsigned Base64 cursors | Clients tamper with tenant/PIT/sort | Use HMAC/AEAD or server-side state |
+| Changing query/filters mid-cursor | Cursor misaligned with result set | Bind query fingerprint; reject/reset |
+| Assuming PIT enforces ACLs | Old snapshots expose revoked items | Re-authorize before returning responses |
+| Buffering all hits into a `List` | JVM OOM | Bounded pages + streaming + checkpoints |
+| Saving cursor before sink ACK | Crashes drop data | Checkpoint only after durable write |
+| Non-idempotent retries | Duplicate downstream side effects | Upsert/dedup by doc ID + job ID |
+| Treating DynamoDB `LastEvaluatedKey` as snapshot | Data mutates mid-scan | Source design / watermarks |
+| Treating Redis `SCAN` as consistent list | Duplicates/omissions on keyspace edits | Deduplicate; use durable sources for snapshots |
+| Equating search PIT with MongoDB snapshot | Ignores projection lag | CDC watermarks and reconciliation |
+| Vector ANN top-K claiming exhaustive paging | Lacks deterministic global order | Verify semantics; cap UI depth |
 
-## 35. Checklist review trước khi triển khai
+## 35. Pre-Deployment Review Checklist
 
-1. Endpoint là **UI nông**, **deep UI** hay **bulk export**?
-2. SLO cần snapshot ổn định hay chấp nhận kết quả live biến động?
-3. Có yêu cầu **no duplicate/no omission** cho toàn lượt duyệt không?
-4. Sort có **tiebreaker duy nhất và ổn định** không?
-5. Sort field đã có mapping/doc_values phù hợp chưa?
-6. Các indices trong alias có tương thích sort type/date resolution không?
-7. Có đang dùng offset sâu thay vì `search_after` không?
-8. Nếu không có PIT, đã mô tả rõ duplicate/skip risk chưa?
-9. Nếu có PIT, index được chọn tại open PIT và search không kèm index chứ?
-10. Client có dùng **latest PIT ID** sau mỗi response không?
-11. `search_after` có giữ nguyên sort values/type và bao gồm tiebreaker không?
-12. Query/filter/sort/page size có giữ ổn định giữa các pages không?
-13. PIT `keep_alive` có đủ cho next page nhưng không quá dài không?
-14. Có close PIT khi kết thúc/cancel/error và TTL fallback không?
-15. Có quota per tenant/user và metrics open contexts không?
-16. Cursor có **HMAC/AEAD/server-side state** thay vì unsigned base64 không?
-17. Cursor có expiry, version, query fingerprint, tenant/user/role binding không?
-18. Có kiểm tra authentication/authorization trên **mọi** page request không?
-19. Có chính sách xử lý dữ liệu bị thu hồi quyền trong snapshot cũ không?
-20. Có reject cursor khi query hoặc sort đổi không?
-21. Có xử lý PIT expired bằng restart, không nối PIT cũ/mới?
-22. Có kiểm tra timed_out/shard failures/partial responses trước khi phát cursor?
-23. Có hiểu `hits.total.relation` khi hiển thị số kết quả không?
-24. Có giới hạn page size, bytes, số contexts, concurrency và timeout?
-25. Có phân biệt scroll cursor với PIT cursor không?
-26. Với Solr, `cursorMark` có uniqueKey và xem partialResults chưa?
-27. Với MongoDB/DynamoDB/Cassandra, có hiểu paging không tự snapshot chưa?
-28. Với Redis SCAN, có dedup và không hứa snapshot chưa?
-29. Search index có thể trễ source-of-truth bao lâu? Có watermark không?
-30. Batch job có checkpoint **sau durable sink ack** và idempotency không?
-31. Có test document insert/update/delete giữa pages không?
-32. Có test PIT expiry, shard failure, alias rollover và restart job không?
-33. Có đánh giá vector/hybrid search và top-K semantics riêng không?
-34. Có tài liệu engine/version để xác minh endpoints/limits không?
-35. Có phân biệt **snapshot phân trang**, **snapshot nguồn**, **fresh ACL** và **read-your-writes** không?
+1. Is the endpoint **shallow UI**, **deep UI**, or **bulk export**?
+2. Does the SLO demand a pinned snapshot or allow live shifting results?
+3. Are **no duplicates / no omissions** required across the entire traversal?
+4. Does sorting include a **unique, immutable tie-breaker**?
+5. Do sort fields have proper mappings and `doc_values`?
+6. Do all indexes under an alias share compatible sort types and date resolutions?
+7. Are you avoiding deep offsets in favor of `search_after`?
+8. Without PIT, are duplicate/skip risks explicitly documented?
+9. With PIT, is the index bound only when opening PIT and omitted on searches?
+10. Does the client adopt the **latest PIT ID** from every response?
+11. Does `search_after` preserve exact sort value types, order, and tie-breakers?
+12. Do query, filters, sort, and page size stay fixed across pages?
+13. Is PIT `keep_alive` long enough for page gaps without being excessive?
+14. Are PITs explicitly closed on completion/cancel/error with TTL fallback?
+15. Are per-tenant/per-user quotas and open-context metrics enforced?
+16. Are cursors protected by **HMAC/AEAD/server-side state** rather than unsigned Base64?
+17. Do cursors bind expiration, version, query fingerprint, and tenant/user/role?
+18. Are authentication and authorization checked on **every** page request?
+19. Is there a policy handling documents whose permissions were revoked mid-traversal?
+20. Are cursors rejected whenever query or sort parameters change?
+21. Do expired PITs restart cleanly rather than mixing old/new PIT contexts?
+22. Are `timed_out`, shard failures, and partial responses checked before issuing cursors?
+23. Is `hits.total.relation` respected before displaying hit counts?
+24. Are page size, bytes, context counts, concurrency, and timeouts bounded?
+25. Are scroll cursors cleanly distinguished from PIT cursors?
+26. For Solr, does `cursorMark` include `uniqueKey` and check `partialResults`?
+27. For MongoDB/DynamoDB/Cassandra, are non-snapshot paging limits understood?
+28. For Redis `SCAN`, are deduplication and non-snapshot limits accounted for?
+29. How far can the search index trail the source of truth, and is a watermark tracked?
+30. Do batch jobs checkpoint **after durable sink ACKs** with idempotency?
+31. Are inserts, updates, and deletes tested mid-pagination?
+32. Are PIT expiration, shard failures, alias rollovers, and job restarts tested?
+33. Are vector/hybrid top-K semantics evaluated separately?
+34. Are endpoints and limits verified against exact engine/client versions?
+35. Are **pagination snapshots**, **source snapshots**, **fresh ACLs**, and **read-your-writes** clearly separated?
 
-## 36. Ghi nhớ
+## 36. Key Takeaways
 
-- **Offset pagination (`from/size` hoặc `start/rows`) dễ dùng nhưng đắt ở trang sâu**, và không tự ổn định khi dữ liệu thay đổi.
-- **`search_after` là cursor theo sort values**; giữ cùng query/sort và dùng nguyên `hit.sort[]` của kết quả cuối.
-- **Unique tiebreaker** giúp thứ tự xác định, nhưng **không đủ** để snapshot một index liên tục cập nhật.
-- **PIT + search_after** là cơ chế phù hợp để deep pagination ổn định trong Elasticsearch/OpenSearch hiện đại, với chi phí pinned segments/search contexts.
-- **PIT ID có thể thay đổi giữa requests**, cần dùng latest ID; PIT search không chỉ định lại index path.
-- **PIT có TTL và có thể mất khi shard/node lỗi**; hết hạn thì reset hoặc restart, không tiếp tục với `_shard_doc` từ PIT cũ.
-- **Scroll phục vụ đọc nhiều batch, không ưu tiên UI realtime**; cursor state/retry/cleanup của scroll khác PIT.
-- **Solr cursorMark cần sort uniqueKey nhưng không tự giữ snapshot**; DynamoDB LastEvaluatedKey, Cassandra paging state và Redis SCAN cũng không tự cung cấp snapshot cho nhiều requests.
-- **Bookmark Neo4j là causal order, không phải cursor trang tiếp theo**.
-- **Search snapshot chỉ là trạng thái projection**, không chứng minh source MongoDB/Cassandra đã đồng bộ tới cùng watermark.
-- **Snapshot không bảo đảm quyền truy cập hiện tại hoặc exactly-once downstream**; cần auth mỗi page, idempotent sink và checkpoint.
-- **Partial shard results, timeouts và cursor tampering phải được xử lý rõ**, không im lặng coi như đã hết kết quả.
+- **Offset pagination (`from/size` or `start/rows`) is simple yet costly at depth**, shifting whenever underlying data changes.
+- **`search_after` is a keyset cursor on sort values**; keep queries/sorts identical and reuse raw `hit.sort[]` verbatim.
+- **Unique tie-breakers** ensure deterministic order among live docs, yet **cannot** freeze a continuously updated index.
+- **PIT + `search_after`** provides stable deep pagination in modern Elasticsearch/OpenSearch, at the cost of pinned segments and open search contexts.
+- **PIT IDs can rotate across calls**, so always keep the latest ID; omit target index paths on PIT searches.
+- **PITs expire by TTL and can fail on node/shard outages**; on expiry, restart cleanly without reusing old `_shard_doc` values.
+- **Scroll targets batch scans rather than interactive UIs**, with different cursor, retry, and cleanup behavior than PIT.
+- **Solr `cursorMark` needs `uniqueKey` sorting without pinning a server snapshot**; DynamoDB `LastEvaluatedKey`, Cassandra paging state, and Redis `SCAN` likewise provide no cross-request snapshot.
+- **Neo4j bookmarks enforce causal ordering, not pagination cursors.**
+- **A search snapshot reflects only projection state**, not proof that MongoDB/Cassandra synced up to the same watermark.
+- **Snapshots never guarantee live permissions or downstream exactly-once**; authorize every page and use idempotent sinks with post-write checkpoints.
+- **Partial shard results, timeouts, and cursor tampering must fail explicitly**, never silently masquerading as end-of-results.
 
-## 37. Tài liệu tham khảo theo engine và phiên bản
+## 37. References by Engine and Version
 
-Các API, giới hạn và endpoint có thể thay đổi theo phiên bản Elasticsearch/OpenSearch/Solr và Java client. Cần đối chiếu trực tiếp với cluster triển khai trước khi copy mã hoặc đặt SLO:
+APIs, limits, and endpoints vary across Elasticsearch, OpenSearch, Solr, and Java client releases. Always verify directly against your deployed cluster before copying code or committing to SLOs:
 
-- [Elasticsearch — Paginate search results: from/size, search_after, PIT, scroll](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results)
+- [Elasticsearch — Paginate search results: `from/size`, `search_after`, PIT, scroll](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results)
 - [Elasticsearch — Open point in time API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-open-point-in-time)
 - [Elasticsearch — Java API Client reference](https://www.elastic.co/docs/reference/elasticsearch/clients/java)
 - [OpenSearch — Pagination options](https://docs.opensearch.org/latest/search-plugins/searching-data/paginate/)
-- [OpenSearch — Point in Time and search_after](https://docs.opensearch.org/latest/search-plugins/searching-data/point-in-time/)
+- [OpenSearch — Point in Time and `search_after`](https://docs.opensearch.org/latest/search-plugins/searching-data/point-in-time/)
 - [OpenSearch — PIT API and limits](https://docs.opensearch.org/latest/api-reference/search-apis/point-in-time-api/)
-- [Apache Solr — Pagination of Results and cursorMark](https://solr.apache.org/guide/solr/latest/query-guide/pagination-of-results.html)
+- [Apache Solr — Pagination of Results and `cursorMark`](https://solr.apache.org/guide/solr/latest/query-guide/pagination-of-results.html)
 - [DynamoDB — Working with Query and pagination](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Query.Pagination.html)
 - [MongoDB — Cursor methods, sort, skip and snapshot reads](https://www.mongodb.com/docs/manual/reference/method/cursor.skip/)
 - [DataStax/Apache Cassandra Java Driver — paging](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/paging/)
-- [Redis — SCAN family](https://redis.io/docs/latest/commands/scan/)
+- [Redis — `SCAN` family](https://redis.io/docs/latest/commands/scan/)
 - [Neo4j Java Driver — Bookmarks and causal consistency](https://neo4j.com/docs/java-manual/current/bookmarks/)
 
-Đây là bài Knowledge về lựa chọn phân trang và bảo đảm ổn định theo khả năng từng kho. Những chi tiết version-specific, đặc biệt Java client API, vector/hybrid queries, PIT lifecycle và error contracts, cần được kiểm thử trên deployment thực. Vòng kiểm định học thuật và refactor chuyên sâu được thực hiện ở giai đoạn Content QA tiếp theo.
+This Knowledge lesson covers pagination choices and stability guarantees across stores. Version-specific details—especially Java client APIs, vector/hybrid queries, PIT lifecycles, and error contracts—must be verified on real deployments. Academic verification and deep refactoring follow in the Content QA phase.

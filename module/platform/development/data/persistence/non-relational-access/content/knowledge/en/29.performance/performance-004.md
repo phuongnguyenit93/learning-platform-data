@@ -1,14 +1,14 @@
-# Tránh truy vấn lặp kiểu N+1 và gom thao tác khi có lợi
+# Avoiding N+1 Queries and Batching Operations Where Beneficial
 
-## 1. Một trang theo dõi vận đơn có thể vô tình gọi database hàng trăm lần
+## 1. A Shipment Tracking Page Can Accidentally Hit Databases Hundreds of Times
 
-Giả sử Java API trả 100 vận đơn của một khách hàng. Mỗi vận đơn cần:
-- Thông tin cơ bản trong MongoDB.
-- Trạng thái theo thời gian thực được cache ở Redis.
-- Sự kiện quét mới nhất trong Cassandra.
-- Hub tiếp theo theo graph Neo4j.
+Suppose a Java API returns 100 shipments for a customer. Each shipment needs:
+- Basic information in MongoDB.
+- Real-time status cached in Redis.
+- The latest scan event in Cassandra.
+- The next hub in the Neo4j graph.
 
-Một cách viết dễ hiểu nhưng nguy hiểm:
+A straightforward but dangerous implementation:
 
 ```java
 List<ShipmentDto> result = new ArrayList<>();
@@ -24,31 +24,31 @@ for (Shipment shipment : pageOfShipments) {
 }
 ```
 
-Nếu lấy danh sách ban đầu mất **một** query, rồi mỗi bản ghi sinh ba queries phụ, số lần truy cập có thể lên tới:
+If fetching the initial list takes **one** query, and then each record triggers three secondary queries, the total number of accesses can reach:
 
 \[
 Q(N) = 1 + 3N
 \]
 
-Với `N=100`, tổng cộng **301 operations** từ một HTTP request. Độ trễ và tải tăng theo độ rộng trang dù bản thân mỗi query có vẻ nhanh. Khi lượng người dùng đồng thời tăng, hàng nghìn truy vấn nhỏ có thể làm cạn connection pools hoặc quá tải coordinator của kho NoSQL.
+With `N=100`, that is **301 operations** from a single HTTP request. Latency and load scale with page width even when each individual query appears fast. As concurrent users increase, thousands of tiny queries can exhaust connection pools or overload NoSQL coordinators.
 
-Bài **“Tránh truy vấn lặp kiểu N+1 và gom thao tác khi có lợi”** thuộc chương **Hiệu năng**, module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module khảo sát cách Java truy cập NoSQL dạng document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra và Neo4j; thực hành chọn driver, thiết kế đọc/ghi và đánh giá chỉ mục, consistency, transactions, mở rộng và xử lý lỗi.
+The lesson **"Avoiding N+1 Queries and Batching Operations Where Beneficial"** belongs to the **Performance** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The module examines how Java accesses document, key-value, wide-column, and graph NoSQL stores via MongoDB, Redis, Cassandra, and Neo4j; practicing driver selection, read/write design, and evaluating indexes, consistency, transactions, scaling, and error handling.
 
-**Mục tiêu học tập:**
-1. Nhận diện N+1 trong service, mapper, GraphQL resolver, ORM-like repository và per-item writes.
-2. Đo chi phí thực tế bằng query count, round-trip time (RTT), bytes, CPU, p95/p99 và connection pool pressure.
-3. Giảm số truy cập qua **multi-get, keyset fetch, projection, precomputed read model, bounded parallelism và batching**.
-4. Biết vì sao batching **không luôn tốt hơn**, đặc biệt với query không selective, key phân tán hoặc transaction lớn.
-5. Viết Java ghép kết quả theo khóa, giữ thứ tự, xử lý duplicates, missing và tenant isolation.
-6. Phân biệt `bulkWrite`, Redis `MGET`/pipelining, Cassandra `BATCH`/async fan-out, Neo4j `UNWIND`/`collect`.
-7. Thiết kế timeout, retry, partial failure, idempotency, backpressure và benchmark trước khi tối ưu.
-8. Tạo bài thực hành và tests chứng minh hệ thống đúng dữ liệu, không chỉ giảm query count.
+**Learning objectives:**
+1. Identify N+1 patterns in services, mappers, GraphQL resolvers, ORM-like repositories, and per-item writes.
+2. Measure real cost via query count, round-trip time (RTT), bytes, CPU, p95/p99, and connection pool pressure.
+3. Reduce accesses through **multi-get, keyset fetch, projection, precomputed read models, bounded parallelism, and batching**.
+4. Understand why batching is **not always better**, especially with non-selective queries, scattered keys, or large transactions.
+5. Write Java code that joins results by key, preserves order, and handles duplicates, missing items, and tenant isolation.
+6. Distinguish `bulkWrite`, Redis `MGET`/pipelining, Cassandra `BATCH`/async fan-out, and Neo4j `UNWIND`/`collect`.
+7. Design timeouts, retries, partial failures, idempotency, backpressure, and benchmarks before optimizing.
+8. Create hands-on exercises and tests proving data correctness, not merely reduced query counts.
 
-**Nguyên tắc xuyên suốt:** tránh N+1 là tối ưu **access pattern và chi phí đầu-cuối**, không chỉ ghép càng nhiều câu lệnh vào một request càng tốt.
+**Guiding principle:** avoiding N+1 is about optimizing **access patterns and end-to-end cost**, not blindly packing as many statements as possible into one request.
 
-## 2. Định nghĩa chính xác N+1 và các biến thể
+## 2. Exact Definition of N+1 and Its Variants
 
-N+1 xảy ra khi thao tác lấy một tập `N` phần tử lại kích hoạt `N` lần truy cập bổ sung theo từng phần tử, thường nằm sâu trong mapper, callback hoặc repository.
+N+1 occurs when fetching a set of `N` elements triggers `N` additional per-element accesses, often hidden deep inside mappers, callbacks, or repositories.
 
 ```mermaid
 flowchart TD
@@ -63,33 +63,33 @@ flowchart TD
     G --> H[HTTP response]
 ```
 
-Một số biến thể:
+Common variants:
 
-| Mẫu | Triệu chứng | Thường gặp ở |
+| Pattern | Symptom | Commonly seen in |
 | --- | --- | --- |
-| **Read hydration N+1** | Lấy list IDs, rồi `findById` từng ID | MongoDB, Redis, Neo4j |
-| **Nested resolver N+1** | Mỗi field resolver gọi DB riêng | GraphQL, REST mappers |
-| **Write N+1** | `save()` hoặc `updateOne()` tuần tự trong vòng lặp | Migrations, backfill, import |
-| **Nested graph N+1** | Đọc nodes rồi query neighbors từng node | Neo4j graph endpoints |
-| **Partition fan-out** | Query từng Cassandra partition để trả một trang chung | Cassandra, wide-column |
-| **Cache lookup N+1** | `GET` từng key dù có `MGET` hoặc pipeline | Redis |
-| **Duplicate-key amplification** | Cùng ID xuất hiện 100 lần gây 100 queries giống hệt | Mọi loại kho |
-| **Hidden lazy loading** | Truy cập thuộc tính làm phát sinh I/O mà caller không thấy | Mapper, persistence wrappers |
-| **Recursive N+1** | Một query cha tạo N query con, rồi mỗi con sinh M query nữa | Graph/recursive service |
+| **Read hydration N+1** | Fetch list of IDs, then `findById` for each ID | MongoDB, Redis, Neo4j |
+| **Nested resolver N+1** | Each field resolver calls the DB separately | GraphQL, REST mappers |
+| **Write N+1** | Sequential `save()` or `updateOne()` in a loop | Migrations, backfills, imports |
+| **Nested graph N+1** | Read nodes then query neighbors per node | Neo4j graph endpoints |
+| **Partition fan-out** | Query each Cassandra partition to return one shared page | Cassandra, wide-column |
+| **Cache lookup N+1** | `GET` per key despite `MGET` or pipeline support | Redis |
+| **Duplicate-key amplification** | The same ID appearing 100 times causes 100 identical queries | Any store |
+| **Hidden lazy loading** | Accessing a property triggers I/O invisible to the caller | Mappers, persistence wrappers |
+| **Recursive N+1** | One parent query triggers N child queries, each spawning M more | Graph/recursive services |
 
-Một request có thể có **nhiều tầng N+1**. Nếu mỗi shipment có 20 line items và service query SKU cho từng item, tổng có thể là `1 + N + N × 20` thay vì một vài phép lookup theo lô.
+A single request can suffer **multi-level N+1**. If each shipment has 20 line items and the service queries the SKU for each item, the total can become `1 + N + N × 20` instead of a few batched lookups.
 
-### 2.1. N+1 không phải mọi trường hợp có N queries
+### 2.1. Not Every Case with N Queries Is an N+1 Bug
 
-Có workload phải đọc **N partitions độc lập** vì Cassandra partition model không hỗ trợ gộp thành một query tốt. Khi đó mục tiêu có thể là **bounded asynchronous concurrency** thay vì một `IN` khổng lồ. Không gọi mọi fan-out hợp lệ là lỗi cần xóa bằng bất cứ giá nào.
+Some workloads must read **N independent partitions** because the Cassandra partition model does not support merging them into a single good query. In that case, the target may be **bounded asynchronous concurrency** rather than one giant `IN` clause. Do not label every legitimate fan-out as an error to be eliminated at all costs.
 
-N+1 đáng chú ý khi:
-- Truy vấn lặp phát sinh **từ cấu trúc vòng lặp của ứng dụng** thay vì một nhu cầu nghiệp vụ được đo.
-- Có cách lấy/gom phù hợp mà giữ đúng semantics.
-- Số queries tăng cùng kích thước input và đang đóng góp lớn vào latency/tải.
-- Batch/prefetch/read model có thể giảm RTT/connection overhead **mà không tạo chi phí khác lớn hơn**.
+N+1 deserves attention when:
+- Repeated queries arise **from application loop structure** rather than a measured business requirement.
+- An appropriate fetch/batching mechanism exists that preserves semantics.
+- Query count grows with input size and contributes heavily to latency/load.
+- Batching/prefetching/read models can cut RTT/connection overhead **without introducing larger costs elsewhere**.
 
-### 2.2. Chuyển từ tuần tự sang song song chưa làm mất N+1
+### 2.2. Switching from Sequential to Parallel Does Not Eliminate N+1
 
 ```text
 Sequential:
@@ -99,60 +99,60 @@ Parallel:
 launch 100 GET calls at once -> await all
 ```
 
-Mô hình song song có thể giảm **latency của một request**, nhưng vẫn là 100 commands, 100 kết quả và có thể 100 in-flight operations. Nếu 500 HTTP requests cùng lúc, ta có thể tạo **50.000 operations** và làm backend nghẽn.
+Parallelism can reduce **latency for a single request**, yet it still issues 100 commands, 100 results, and potentially 100 in-flight operations. With 500 concurrent HTTP requests, you can generate **50,000 operations** and saturate the backend.
 
-Giải pháp đúng phụ thuộc việc có multi-key command hợp lệ, phân vùng/slot, index, giới hạn concurrent work và tính nhất quán mong muốn.
+The right solution depends on whether valid multi-key commands exist, partitioning/slots, indexes, concurrency bounds, and desired consistency.
 
-## 3. Mô hình chi phí: giảm round-trip không có nghĩa tối ưu tuyệt đối
+## 3. Cost Model: Reducing Round Trips Is Not an Absolute Optimum
 
-Tạm mô hình một lời gọi tới DB:
+Roughly model a single DB call:
 
 \[
 T_{\text{call}} \approx T_{\text{RTT}} + T_{\text{server}} + T_{\text{transfer}} + T_{\text{client}}
 \]
 
-Nếu `N` queries chạy tuần tự và có một query danh sách ban đầu:
+If `N` queries run sequentially after an initial list query:
 
 \[
 T_{\text{sequential}} \approx T_{\text{initial}} + \sum_{i=1}^{N} T_i
 \]
 
-Nếu có thể thực hiện một multi-get hợp lệ:
+If a valid multi-get is possible:
 
 \[
 T_{\text{batch}} \approx T_{\text{RTT}} + T_{\text{server-batch}} + T_{\text{transfer-all}} + T_{\text{decode-all}}
 \]
 
-Lợi ích khi batching cao nếu **RTT/overhead per request lớn so với xử lý server**, và số phần tử đủ vừa để server xử lý hiệu quả. Nhưng nếu batch làm tăng `T_server-batch`, transfer/JSON/GC hoặc gây lock contention, `T_batch` có thể lớn hơn cách cũ.
+Batching yields high gains when **RTT/per-request overhead is large relative to server work**, and the element count is modest enough for the server to handle efficiently. However, if a batch spikes `T_server-batch`, transfer/JSON/GC, or lock contention, `T_batch` can exceed the old approach.
 
-### 3.1. Ví dụ tính toán minh họa, không phải benchmark
+### 3.1. Illustrative Calculation, Not a Benchmark
 
-Giả định RTT cố định `4 ms` và phần CPU/DB mỗi key `0,2 ms`:
+Assume fixed RTT of `4 ms` and server CPU/DB work per key of `0.2 ms`:
 
-| Phương án | Ước lượng lý tưởng hóa |
+| Approach | Idealized estimate |
 | --- | --- |
-| 100 GET tuần tự | `100 × (4 + 0,2) = 420 ms` |
-| 1 MGET 100 keys | `4 + 100 × 0,2 = 24 ms` |
-| 100 GET song song, concurrency 10 | Ít nhất khoảng `10 × 4,2 = 42 ms` nếu đủ capacity |
-| MGET rất lớn, server 100.000 keys | Có thể tăng CPU, memory, response bytes và tail latency; chưa thể suy từ phép tính trên |
+| 100 sequential GETs | `100 × (4 + 0.2) = 420 ms` |
+| 1 MGET for 100 keys | `4 + 100 × 0.2 = 24 ms` |
+| 100 parallel GETs, concurrency 10 | At least ~`10 × 4.2 = 42 ms` given sufficient capacity |
+| Huge MGET, server 100,000 keys | Can raise CPU, memory, response bytes, and tail latency; cannot extrapolate from the formula above |
 
-Đây là mô hình đơn giản để hiểu cơ chế, **không được xem là số đo của MongoDB/Redis/Cassandra/Neo4j**. Các yếu tố thực tế gồm serialization, packet size, network jitter, disk cache, server queue, node distribution và in-flight contention.
+This is a simplified model to explain mechanics, **not a measurement of MongoDB/Redis/Cassandra/Neo4j**. Real factors include serialization, packet size, network jitter, disk cache, server queues, node distribution, and in-flight contention.
 
-### 3.2. Ba đại lượng không nên nhầm lẫn
+### 3.2. Three Quantities Not to Confuse
 
-- **Latency**: thời gian một request hoặc một DB operation hoàn tất (đặc biệt p95/p99).
-- **Throughput**: số requests hoặc items xử lý mỗi giây dưới một mức tải.
-- **Efficiency**: CPU/IO/heap/network/connection cost cho mỗi operation/business transaction.
+- **Latency**: time for one request or one DB operation to complete (especially p95/p99).
+- **Throughput**: requests or items processed per second under a given load.
+- **Efficiency**: CPU/IO/heap/network/connection cost per operation/business transaction.
 
-Một thay đổi có thể giảm latency của một HTTP request nhưng **giảm throughput toàn hệ** vì đồng thời bắn nhiều queries. Đánh giá cả ba, kèm error rate và correctness.
+A change can reduce latency for one HTTP request while **reducing system-wide throughput** by firing many queries concurrently. Evaluate all three alongside error rate and correctness.
 
-### 3.3. Query count là tín hiệu, không phải mục tiêu duy nhất
+### 3.3. Query Count Is a Signal, Not the Sole Goal
 
-Một `JOIN/$lookup` hoặc `UNWIND` quét quá nhiều dữ liệu có thể tốn hơn 100 queries có index. Giảm query count từ 101 còn 1 mà tăng p99 từ 100ms lên 1.500ms **không phải thành công**.
+A `JOIN/$lookup` or `UNWIND` scanning too much data can cost more than 100 indexed queries. Cutting query count from 101 to 1 while raising p99 from 100 ms to 1,500 ms **is not a success**.
 
-## 4. Phát hiện N+1 từ traces và metrics
+## 4. Detecting N+1 from Traces and Metrics
 
-Một trace hợp lý:
+An illustrative trace:
 
 ```text
 HTTP GET /shipments?limit=100
@@ -167,64 +167,64 @@ HTTP GET /shipments?limit=100
   300 child storage spans
 ```
 
-Cần gắn `requestId` / trace context an toàn để đếm queries per HTTP request, không log nguyên dữ liệu cá nhân hoặc secrets trong span attributes.
+Attach `requestId` / safe trace context to count queries per HTTP request without logging raw personal data or secrets in span attributes.
 
-| Metric | Giúp phát hiện gì? |
+| Metric | What it helps detect |
 | --- | --- |
-| `db_calls_per_request` | N+1 trực tiếp; phân phối p50/p95/max |
-| `db_calls_by_operation` | Loại query lặp nhiều nhất |
-| `db_unique_keys_per_request` | Có duplicate keys có thể dedup không? |
-| `db_batch_keys_requested/returned` | Hiệu quả batch và số missing |
-| `db_batch_bytes` | Request/response có quá lớn? |
+| `db_calls_per_request` | Direct N+1 indicator; p50/p95/max distribution |
+| `db_calls_by_operation` | Which query type repeats most often |
+| `db_unique_keys_per_request` | Whether duplicate keys can be deduplicated |
+| `db_batch_keys_requested/returned` | Batch efficiency and missing counts |
+| `db_batch_bytes` | Are requests/responses too large? |
 | `db_read_amplification` | Rows examined/returned, bytes scanned/returned |
-| `db_connection_pool_in_use/wait` | Có saturation vì fan-out không? |
-| `db_query_latency_p95/p99` | Tail latency tăng do batch? |
-| `request_latency_p95/p99` | Ảnh hưởng lên người dùng |
-| `db_errors/timeouts/retries` | Mức độ thất bại khi tải tăng |
-| `JVM heap/GC/event_loop_blocking` | Tổn phí memory/thực thi |
-| `cache_hit/miss/eviction` | Lookup nào nên cache? |
-| `partition_hotspot/throttling` | Gom vào một partition/hub quá tải |
+| `db_connection_pool_in_use/wait` | Pool saturation caused by fan-out? |
+| `db_query_latency_p95/p99` | Does tail latency rise due to batching? |
+| `request_latency_p95/p99` | User-facing impact |
+| `db_errors/timeouts/retries` | Failure rate under higher load |
+| `JVM heap/GC/event_loop_blocking` | Memory/execution overhead |
+| `cache_hit/miss/eviction` | Which lookups belong in cache? |
+| `partition_hotspot/throttling` | Concentrating into an overloaded partition/hub |
 
-Một truy vấn lặp **cùng fingerprint** nhiều lần trong một trace, khác tham số ID, là dấu hiệu mạnh của N+1. Nhưng fingerprint có thể chứa tên collection/table/cypher và không được ghi raw query có PII hoặc parameters nhạy cảm.
+A query repeating the **same fingerprint** many times within one trace, differing only by ID parameter, is a strong N+1 signal. However, fingerprints may contain collection/table/Cypher names and must not record raw queries with PII or sensitive parameters.
 
-### 4.1. Làm rõ ngưỡng theo use case
+### 4.1. Defining Thresholds per Use Case
 
-Ví dụ: endpoint list tối đa 100 shipments có budget `<= 5 nhóm storage operations` trong đường bình thường; không phải hard rule cho mọi endpoint. Với Cassandra cần nhiều partitions, budget có thể là `<= 100 async reads nhưng concurrency <= 16`; khi đó phải đo bottleneck và cân nhắc read model.
+For example: a list endpoint capped at 100 shipments has a budget of `<= 5 storage operation groups` on the normal path; this is not a hard rule for every endpoint. With Cassandra requiring multiple partitions, a budget might be `<= 100 async reads with concurrency <= 16`; in that case, measure bottlenecks and consider a read model.
 
-Đặt ngưỡng theo API và workload, không áp một con số chung “tối đa ba query” cho mọi kho.
+Set budgets per API and workload rather than enforcing a blanket "max three queries" rule across all stores.
 
-## 5. Chiến lược xử lý N+1 theo thứ tự ưu tiên
+## 5. Prioritized Strategies for Eliminating N+1
 
-1. **Giảm nhu cầu dữ liệu**: API chỉ fetch những fields thật sự cần, không hydrate mọi relation.
-2. **Đổi read model**: denormalize/document embed/materialized projection theo access pattern nếu có thể giữ được độ mới và quản lý updates.
-3. **Gom keys**: dedup IDs rồi đọc qua multi-get, filter `$in`, UNWIND/collect hoặc batch loader tương ứng.
-4. **Giảm round-trip**: pipeline lệnh độc lập, không làm nó thành transaction nếu không có.
-5. **Bound fan-out khi không thể batch**: Cassandra partitions khác nhau, graph queries đặc thù; giới hạn concurrency, timeout và queue.
-6. **Cache request-scope/hot data**: tránh lặp cùng key; có invalidation/TTL/tenant isolation.
-7. **Đổi endpoint**: pagination/cursor, stream events hoặc thêm read index khi đòi tập quá lớn.
-8. **Benchmark và kiểm chứng**: query plan, CPU, p99, memory và lỗi trước/sau thay đổi.
+1. **Reduce data needs**: have the API fetch only truly needed fields instead of hydrating every relation.
+2. **Change the read model**: denormalize, embed in documents, or build a materialized projection aligned with the access pattern if freshness and updates can be managed.
+3. **Batch keys**: deduplicate IDs and read via multi-get, `$in` filters, `UNWIND`/collect, or appropriate batch loaders.
+4. **Reduce round trips**: pipeline independent commands without treating pipelining as a transaction if it is not one.
+5. **Bound fan-out when batching is impossible**: distinct Cassandra partitions, specialized graph queries; cap concurrency, timeouts, and queues.
+6. **Request-scoped/hot-data caching**: avoid repeating the same key; enforce invalidation, TTL, and tenant isolation.
+7. **Adjust the endpoint**: pagination/cursors, event streaming, or adding read indexes when requesting overly large sets.
+8. **Benchmark and verify**: query plans, CPU, p99, memory, and errors before/after changes.
 
-| Kiểu nhu cầu | Công cụ ưu tiên | Không nên tự động dùng |
+| Need | Preferred tool | What not to use automatically |
 | --- | --- | --- |
-| N Mongo documents theo IDs | `$in` trên indexed key + projection hoặc bulk read trong slices | Một `$in` chứa hàng trăm nghìn IDs |
-| N Redis string keys cùng slot | `MGET`, có thể `HMGET` trong một hash | `KEYS *` trên production |
-| N Redis commands độc lập | Pipeline theo batch hữu hạn | Xem pipeline là atomic transaction |
-| N Cassandra partitions | Bounded async reads/token-aware driver | Một logged `BATCH` khổng lồ để tăng tốc |
-| N Neo4j nodes/relationships | Một `MATCH WHERE id IN` hoặc `UNWIND $rows` có index | Hàng nghìn query theo từng node |
-| N nested GraphQL resolvers | Request-scoped DataLoader/bulk endpoint | Cache toàn cục không scope tenant |
-| N writes cùng collection | MongoDB `bulkWrite` có giới hạn và error mapping | Giả định mọi ops atomic một lần |
-| Large ETL | Chunk/page/cursor + checkpoint & idempotency | `collectList()` toàn bộ vào RAM |
+| N Mongo documents by IDs | `$in` on indexed key + projection, or sliced bulk reads | A single `$in` with hundreds of thousands of IDs |
+| N Redis string keys in same slot | `MGET`, or `HMGET` within one hash | `KEYS *` in production |
+| N independent Redis commands | Bounded pipelined batches | Treating a pipeline as an atomic transaction |
+| N Cassandra partitions | Bounded async reads / token-aware driver | A giant logged `BATCH` to "speed up" reads/writes |
+| N Neo4j nodes/relationships | One `MATCH WHERE id IN` or `UNWIND $rows` with index | Thousands of per-node queries |
+| N nested GraphQL resolvers | Request-scoped DataLoader / bulk endpoint | Global cache without tenant scoping |
+| N writes to same collection | Bounded MongoDB `bulkWrite` with error mapping | Assuming all ops are atomic together |
+| Large ETL | Chunks/pages/cursors + checkpoints & idempotency | `collectList()` loading everything into RAM |
 
-## 6. Gom lookup phải giữ đúng identity, thứ tự, missing và isolation
+## 6. Batching Lookups Must Preserve Identity, Order, Missing Items, and Isolation
 
-Sau khi thay `N` calls bằng một bulk lookup, một lỗi hay gặp là **ghép nhầm kết quả**. Database thường **không bảo đảm trả theo thứ tự IDs đầu vào**, trừ khi API nói rõ hoặc ta chủ động sắp xếp.
+After replacing `N` calls with a bulk lookup, a common bug is **misaligning results**. Databases typically **do not guarantee returning rows in input ID order**, unless the API explicitly states so or you re-order intentionally.
 
-Giả sử list yêu cầu `[S-1, S-2, S-1, S-3]`:
-- Dedup để đọc `[S-1, S-2, S-3]` một lần.
-- Map kết quả theo `shipmentId` (và `tenantId`).
-- Duy trì thứ tự/duplicates trong response đầu ra nếu contract cần.
-- Xử lý `S-2` missing theo domain policy.
-- Không dùng giá trị trả của tenant khác dù trùng `shipmentId`.
+Suppose a list requests `[S-1, S-2, S-1, S-3]`:
+- Deduplicate to read `[S-1, S-2, S-3]` once.
+- Map results by `shipmentId` (and `tenantId`).
+- Preserve order/duplicates in the output response if required by the contract.
+- Handle missing `S-2` according to domain policy.
+- Never use values returned for another tenant even if `shipmentId` matches.
 
 ```java
 import java.util.ArrayList;
@@ -308,20 +308,20 @@ final class OrderedHydration {
 }
 ```
 
-**Hợp đồng trong ví dụ:** IDs không có kết quả được **bỏ qua**. Một API khác có thể phải trả `List<Optional<Shipment>>` cùng chiều dài input hoặc lỗi 404; cần chọn có chủ ý. Không âm thầm gán `status="UNKNOWN"` cho một lỗi database timeout.
+**Contract in this example:** IDs with no result are **omitted**. Another API might need to return `List<Optional<Shipment>>` matching input length or a 404 error; choose intentionally. Never silently assign `status="UNKNOWN"` on a database timeout error.
 
-### 6.1. Không gom key trùng namespace nếu tenant khác nhau
+### 6.1. Never Merge Keys Across Different Tenant Namespaces
 
-Nếu shipment ID chỉ unique trong tenant, khóa cache/batch phải là `(tenantId, shipmentId)`, không chỉ `shipmentId`. Một cache/DataLoader dùng chung toàn hệ và key chỉ theo ID có nguy cơ trả dữ liệu tenant A cho tenant B.
+If shipment IDs are unique only within a tenant, the cache/batch key must be `(tenantId, shipmentId)`, not `shipmentId` alone. A global DataLoader or cache keyed solely by ID risks leaking tenant A's data to tenant B.
 
-### 6.2. Kích thước batch phải có mức chặn
+### 6.2. Batch Sizes Must Be Capped
 
-Từ `100` IDs đi lên `10.000` hoặc `1.000.000`, nên **chia slices** theo số keys, bytes và response budget. Một bulk call quá lớn có thể vượt giới hạn BSON/RESP/request payload, timeouts hoặc GC. API nào nhận list IDs từ client phải validate số phần tử **trước** khi tạo batch.
+Scaling from `100` IDs to `10,000` or `1,000,000` requires **splitting into slices** bounded by key count, bytes, and response budget. An oversized bulk call can exceed BSON/RESP/request payload limits, trigger timeouts, or spike GC. Any API accepting an ID list from a client must validate element count **before** constructing a batch.
 
 
-## 7. MongoDB: dùng `$in` trên khóa có index thay vì `findById` trong vòng lặp
+## 7. MongoDB: Use `$in` on an Indexed Key Instead of `findById` in a Loop
 
-Giả sử cần trạng thái của 100 vận đơn. Một truy vấn có thể nhận tập IDs:
+Suppose you need statuses for 100 shipments. One query can take the set of IDs:
 
 ```javascript
 db.shipments.find(
@@ -339,7 +339,7 @@ db.shipments.find(
 );
 ```
 
-Index gợi ý cho mẫu này:
+Suggested index for this pattern:
 
 ```javascript
 db.shipments.createIndex(
@@ -348,9 +348,9 @@ db.shipments.createIndex(
 );
 ```
 
-Một lệnh `$in` có thể thay cho 100 lần `findOne`, nhưng không tự bảo đảm nhanh nếu không có index phù hợp, nếu tập IDs quá lớn, hoặc phải đọc toàn document. Dùng `explain("executionStats")` để đo `totalKeysExamined`, `totalDocsExamined`, index/collection scan, số docs trả và latency.
+A single `$in` can replace 100 `findOne` calls, but it is not automatically fast without a matching index, if the ID set is too large, or if full documents must be read. Use `explain("executionStats")` to measure `totalKeysExamined`, `totalDocsExamined`, index/collection scans, returned docs, and latency.
 
-### 7.1. Java MongoDB sync driver: đọc theo danh sách có giới hạn
+### 7.1. Java MongoDB Sync Driver: Bounded List Read
 
 ```java
 import java.util.ArrayList;
@@ -403,16 +403,16 @@ final class MongoBulkShipmentReader {
 }
 ```
 
-**Lưu ý:**
-- Phải validate tất cả IDs khác `null` trước `List.copyOf` và trước khi gọi DB; ví dụ này tập trung vào hạn mức và driver API.
-- Lấy tenant từ authentication context đã xác minh; không dùng raw user input làm quyền truy cập.
-- Thứ tự response của `$in` **không cam kết** trùng input; cần map theo ID như phần 6.
-- Một `$in` rất lớn vẫn tiêu tốn BSON bytes, parse/planning/query memory và response bandwidth; chia thành nhiều slices khi vượt request budget.
-- Sử dụng projection chỉ lấy fields cần thiết; có thể đạt covered query khi tất cả conditions/returned fields được index phù hợp.
-- Không đồng nhất `empty result` với timeout/authorization failure.
-- `MongoCollection` và `MongoClient` nên được quản lý vòng đời ở cấp ứng dụng, tránh khởi tạo client cho từng item.
+**Notes:**
+- Validate that all IDs are non-`null` before `List.copyOf` and before calling the DB; this example focuses on limits and driver APIs.
+- Obtain the tenant from a verified authentication context; never use raw user input for access control.
+- `$in` response order is **not guaranteed** to match input order; map by ID as shown in section 6.
+- A huge `$in` still consumes BSON bytes, parse/planning/query memory, and response bandwidth; slice into batches when exceeding the request budget.
+- Use projections to fetch only needed fields; a covered query may be achieved when all predicates/returned fields are satisfied by an appropriate index.
+- Do not equate an `empty result` with a timeout or authorization failure.
+- `MongoCollection` and `MongoClient` lifecycles should be managed at application level; avoid creating a client per item.
 
-### 7.2. `$lookup` giúp gom nhưng vẫn có thể tạo fan-out nặng trên server
+### 7.2. `$lookup` Consolidates Calls but Can Still Create Heavy Server Fan-Out
 
 ```javascript
 db.orders.aggregate([
@@ -442,18 +442,18 @@ db.orders.aggregate([
 ]);
 ```
 
-`$lookup` đưa công việc join về server, **không làm phép join miễn phí**. Phải đo explain plan, index ở foreign collection, số lookup candidates, chi phí memory/sharding và độ phình kết quả. Giới hạn page trước lookup khi semantics cho phép.
+`$lookup` pushes join work onto the server; it **does not make joins free**. Measure the explain plan, indexes on the foreign collection, lookup candidate counts, memory/sharding cost, and result bloat. Limit the page before `$lookup` when semantics allow.
 
-Nếu chỉ cần event mới nhất nhưng một shipment có hàng triệu events, tránh lookup tất cả rồi `get(0)` trong Java. Cân nhắc pipeline sort/limit được index hỗ trợ hoặc tạo projection `tracking_latest` cập nhật bằng CDC.
+If you only need the latest event for a shipment with millions of events, avoid looking up all events and calling `get(0)` in Java. Consider an index-backed sort/limit pipeline or a `tracking_latest` projection updated via CDC.
 
-### 7.3. Batching không tạo distributed snapshot
+### 7.3. Batching Does Not Create a Distributed Snapshot
 
-Gom 100 MongoDB reads thành một `$in` vẫn cần read concern/transaction phù hợp khi business yêu cầu. Ghép kết quả với Redis/Cassandra/Neo4j là các reads khác thời điểm; không tạo transaction cross-store bằng cách gọi song song hoặc gom IDs. Có thể dùng sourceVersion, watermark và reconciliation nếu response chấp nhận eventual consistency.
+Consolidating 100 MongoDB reads into one `$in` still requires appropriate read concerns/transactions when business logic demands it. Combining results with Redis/Cassandra/Neo4j means reading across different points in time; parallel calls or ID batching do not create cross-store transactions. Use `sourceVersion`, watermarks, and reconciliation if responses tolerate eventual consistency.
 
 
-## 8. MongoDB `bulkWrite`: giảm round-trip khi các lệnh ghi có thể gom
+## 8. MongoDB `bulkWrite`: Reducing Round Trips for Batchable Writes
 
-Một vòng lặp ghi từng event thường tạo nhiều requests:
+A loop writing each event individually generates many requests:
 
 ```java
 for (EventInput event : events) {
@@ -461,7 +461,7 @@ for (EventInput event : events) {
 }
 ```
 
-Với **immutable event records** có deterministic IDs, có thể gom thành bounded bulk:
+For **immutable event records** with deterministic IDs, you can consolidate into a bounded bulk write:
 
 ```java
 import java.util.ArrayList;
@@ -523,50 +523,50 @@ final class MongoEventBulkWriter {
 }
 ```
 
-Ví dụ chỉ phù hợp với **insert-if-absent cho event bất biến**; không dùng để “cập nhật trạng thái mới nhất” mà bỏ qua `sourceVersion`, và không dùng một eventId có thể trùng giữa tenants nếu dữ liệu nằm chung collection. `matchedCount` trên record có cùng ID nhưng payload khác có thể che corruption; hệ thống cần kiểm tra conflict theo payload/version khi contract yêu cầu.
+This example only fits **insert-if-absent for immutable events**; do not use it to "update latest status" while ignoring `sourceVersion`, and do not use an `eventId` that can collide across tenants in a shared collection. `matchedCount` on a record with the same ID but a different payload can hide corruption; the system should verify payload/version conflicts when required by the contract.
 
-### 8.1. Ordered và unordered không giống nhau
+### 8.1. Ordered and Unordered Are Not the Same
 
-| Chế độ | Khi lệnh lỗi | Khi nên dùng |
+| Mode | On command error | When to use |
 | --- | --- | --- |
-| `ordered(true)` (mặc định) | Dừng các operations phía sau theo hợp đồng khi gặp write error | Có sự phụ thuộc thứ tự |
-| `ordered(false)` | Tiếp tục các operations hợp lệ; server có thể reorder/chạy song song | Các operations độc lập, có idempotency |
-| Bulk trong transaction hỗ trợ | Có transaction semantics theo backend/phiên bản | Cần atomicity đã được đo chi phí và giới hạn |
+| `ordered(true)` (default) | Halts subsequent operations per contract upon a write error | When ordering dependencies exist |
+| `ordered(false)` | Continues valid operations; server may reorder/execute in parallel | Independent, idempotent operations |
+| Bulk inside a supported transaction | Has transaction semantics per backend/version | When atomicity is needed and its cost/limits have been measured |
 
-**`bulkWrite` không mặc nhiên là transaction atomic của toàn batch**. Nếu unordered có partial error, một phần đã commit, một phần chưa. Một retry toàn chunk có thể tạo double effects nếu dùng `$inc`, push events hoặc gửi external notification.
+**`bulkWrite` is not inherently an atomic transaction across the whole batch.** If an unordered bulk encounters a partial error, part of the batch has committed while part has not. Retrying the whole chunk can create duplicate effects if using `$inc`, pushing events, or sending external notifications.
 
-MongoDB có giới hạn `maxWriteBatchSize`, request BSON bytes và driver splitting; mức tối đa của server **không phải** cỡ chunk khuyến nghị cho mọi ứng dụng. Thường bắt đầu với batch vừa đủ theo bytes/latency rồi benchmark.
+MongoDB has `maxWriteBatchSize`, BSON request byte limits, and driver splitting; server maximums **are not** recommended chunk sizes for every application. Typically start with a moderate batch sized by bytes/latency and benchmark.
 
-### 8.2. Không để unordered thay thứ tự nghiệp vụ
+### 8.2. Do Not Let Unordered Execution Alter Business Ordering
 
 ```text
 Operation 1: SET shipment.status=IN_TRANSIT
 Operation 2: SET shipment.status=DELIVERED
 ```
 
-Nếu operations có thể reorder, status có thể bị ghi lùi. Dùng conditional version predicate/atomic update hoặc serialize theo entity khi cần. Nếu update status từ cùng event version cần idempotency key và last-applied state, `bulkWrite` chỉ là cách gửi commands.
+If operations can be reordered, status can regress. Use conditional version predicates/atomic updates or serialize per entity when needed. Updating status from event versions requires an idempotency key and last-applied state; `bulkWrite` is only a transport mechanism for commands.
 
-### 8.3. Phải xử lý cả write errors và write-concern errors
+### 8.3. Handle Both Write Errors and Write-Concern Errors
 
-Một bulk có thể trả lỗi ở operation cụ thể hoặc lỗi write concern/failover. Mạng mất ACK sau khi server commit khiến outcome **chưa xác định**. Với ETL resumable, chỉ checkpoint qua **contiguous prefix** có effect đã xác nhận; với unordered bulk có lỗ hổng ở E453 nhưng E454 đã commit, checkpoint không được nhảy qua E453.
+A bulk write can fail at individual operations or with write-concern/failover errors. Losing an ACK on the network after the server commits leaves the outcome **unknown**. For resumable ETL, checkpoint only through the **contiguous prefix** with confirmed effects; in an unordered bulk with a gap at E453 while E454 committed, the checkpoint must not jump past E453.
 
-Chọn ordered hay unordered theo correctness và latency, không dựa đơn thuần vào benchmark cao nhất.
+Choose ordered or unordered based on correctness and latency, not solely on peak benchmark numbers.
 
 
-## 9. Redis: `MGET`, `HMGET` và pipelining không cùng semantics
+## 9. Redis: `MGET`, `HMGET`, and Pipelining Do Not Share the Same Semantics
 
-Một màn hình cần 100 statuses nếu dùng 100 `GET` tuần tự sẽ mất rất nhiều RTT. Redis hỗ trợ các phương pháp khác nhau:
+A screen needing 100 statuses via 100 sequential `GET` calls pays many RTTs. Redis offers different mechanisms:
 
-| Nhu cầu | Giải pháp | Lưu ý |
+| Need | Solution | Notes |
 | --- | --- | --- |
-| N string keys | `MGET key1 ... keyN` | Trả giá trị đúng thứ tự input, `nil` cho missing |
-| N fields của **một hash** | `HMGET hash field1 ... fieldN` | Không dùng HMGET lấy 100 hashes khác nhau |
-| N commands khác loại/độc lập | Pipelining hữu hạn | Giảm RTT, **không tự atomic** |
-| Nhóm commands cần ngăn xen lệnh khách khác | `MULTI/EXEC` hoặc Lua khi phù hợp | Transaction semantics và cluster slot riêng |
-| N keys ở Redis Cluster | Same-slot `MGET` hoặc client scatter/gather có giới hạn | `CROSSSLOT` cho multi-key cross-slot |
-| Quét keyspace để audit | `SCAN` theo cursor | Không phải snapshot, có thể trùng key |
+| N string keys | `MGET key1 ... keyN` | Returns values in input order, `nil` for missing keys |
+| N fields of **one hash** | `HMGET hash field1 ... fieldN` | Do not use HMGET to read 100 different hashes |
+| N heterogeneous/independent commands | Bounded pipelining | Cuts RTT, **not automatically atomic** |
+| Commands needing isolation from interleaved clients | `MULTI/EXEC` or Lua when appropriate | Distinct transaction semantics and cluster slot rules |
+| N keys in Redis Cluster | Same-slot `MGET` or bounded client scatter/gather | `CROSSSLOT` error for cross-slot multi-key commands |
+| Auditing keyspace | Cursor-based `SCAN` | Not a snapshot; may yield duplicate keys |
 
-### 9.1. `MGET` giữ vị trí, nhưng nil là một phần kết quả
+### 9.1. `MGET` Preserves Positions, and `nil` Is Part of the Result
 
 ```redis
 SET tracking:{SHOP-A}:S-101 DELIVERED
@@ -574,20 +574,20 @@ SET tracking:{SHOP-A}:S-103 IN_TRANSIT
 MGET tracking:{SHOP-A}:S-101 tracking:{SHOP-A}:S-102 tracking:{SHOP-A}:S-103
 ```
 
-Kết quả có ba vị trí theo thứ tự yêu cầu:
+The result has three positions matching the request order:
 
 ```text
 ["DELIVERED", nil, "IN_TRANSIT"]
 ```
 
-Không lọc `nil` rồi zip các values vào danh sách IDs theo index: làm vậy gán `IN_TRANSIT` của S-103 cho S-102. Trong Java client thường có API trả values theo key order hoặc `KeyValue` pairs; cần đối chiếu driver release và xử lý missing đúng.
+Do not strip `nil` values and zip the remaining values against the ID list by index: doing so assigns S-103's `IN_TRANSIT` to S-102. Java clients typically offer APIs returning values in key order or `KeyValue` pairs; verify against your driver release and handle missing entries properly.
 
-`MGET` là lệnh multi-key thực hiện tại Redis server, khác việc gửi 100 lệnh `GET` trong pipeline. Redis Cluster thông thường yêu cầu multi-key command ở **cùng hash slot**. Hash tag `{SHOP-A}` giúp các keys vào cùng slot nhưng có thể tạo **hot slot** cho tenant lớn; không “dồn mọi key cùng tenant vào slot” nếu đo được hotspot nghiêm trọng.
+`MGET` is a multi-key command executed on the Redis server, distinct from sending 100 `GET` commands in a pipeline. Redis Cluster normally requires multi-key commands to target the **same hash slot**. A hash tag `{SHOP-A}` puts keys into the same slot, but can create a **hot slot** for a large tenant; do not "force every key of a tenant into one slot" if severe hotspots are measured.
 
-### 9.2. Pipelining giảm round-trip, không phải transaction
+### 9.2. Pipelining Cuts Round Trips, Not a Transaction
 
 ```text
-Không pipeline:
+Without pipeline:
 client GET A -> wait -> GET B -> wait -> GET C -> wait
 
 Pipeline:
@@ -597,34 +597,34 @@ client GET C
 server replies in order, client consumes replies
 ```
 
-Pipelining gửi nhiều commands mà không phải chờ reply từng lệnh. Nó giúp giảm chi phí mạng và socket, nhưng:
-- Không tự cung cấp atomicity hay rollback nếu command thứ hai lỗi.
-- Một pipeline 1.000.000 commands có thể làm Redis và client giữ rất nhiều replies/buffer memory.
-- Redis Cluster có routing theo hash slot; pipeline raw tới một connection không tự fan-out đúng mọi nodes.
-- Khi network mất giữa pipeline, **không được suy toàn bộ lệnh chưa thực hiện**.
-- Lệnh `INCR` replay không idempotent như `SET` cùng dữ liệu/version.
+Pipelining sends multiple commands without waiting for each reply. It reduces network and socket overhead, yet:
+- Provides no automatic atomicity or rollback if the second command fails.
+- A pipeline of 1,000,000 commands can force Redis and the client to buffer huge reply/command memory.
+- Redis Cluster routes by hash slot; a raw pipeline to a single connection does not automatically fan out across nodes.
+- If the network drops mid-pipeline, **never assume none of the commands executed**.
+- Replaying `INCR` is not idempotent like `SET` with identical data/version.
 
-Trong ứng dụng Java, chọn bounded pipeline batch và đo `p95 latency`, bytes, server memory, blocked clients, connection pool và errors. Nếu cần atomic state mutation, dùng transaction/script đúng contract và đọc kỹ cluster/TTL semantics thay vì bật pipeline.
+In Java applications, choose a bounded pipeline batch size and measure `p95 latency`, bytes, server memory, blocked clients, connection pool metrics, and errors. If atomic state mutation is required, use transactions/scripts matching the contract and verify cluster/TTL semantics rather than relying on pipelining.
 
-### 9.3. Cache miss không giống backend error
+### 9.3. A Cache Miss Is Not a Backend Error
 
-Nếu Redis là cache optional:
-- `MGET` trả `nil` cho 3 trong 100 keys: chỉ fallback authoritative DB cho 3 keys, không fetch lại 100.
-- Redis timeout: không tự gán tất cả 100 key là missing; phải phân loại lỗi và áp degraded-mode policy.
-- Một entry có `sourceVersion` thấp hơn yêu cầu: reject/refill theo read-your-writes policy.
-- Với TTL/eviction, cache miss có thể hoàn toàn bình thường.
-- Không dùng Redis `KEYS *` để lấy hàng nghìn keys phục vụ một request realtime.
+If Redis is an optional cache:
+- `MGET` returns `nil` for 3 out of 100 keys: fall back to the authoritative DB only for those 3 keys, not all 100.
+- Redis times out: do not treat all 100 keys as missing; classify the error and apply your degraded-mode policy.
+- An entry has a lower `sourceVersion` than required: reject/refill per read-your-writes policy.
+- With TTL/eviction, cache misses can be completely normal.
+- Never use Redis `KEYS *` to fetch thousands of keys for a real-time request.
 
-### 9.4. Redis Cluster: nhóm theo slot khi có ích
+### 9.4. Redis Cluster: Group by Slot When Helpful
 
-Với multi-key same-slot commands, có thể đặt hash tags trên các keys có **quan hệ nghiệp vụ mạnh** như `tracking:{S-101}:status` và `tracking:{S-101}:eta`; chúng nằm cùng slot, còn các shipment khác có thể nằm ở slot khác.
+For same-slot multi-key commands, place hash tags on keys with **strong business affinity** such as `tracking:{S-101}:status` and `tracking:{S-101}:eta`; they share a slot, while other shipments distribute across slots.
 
-Nếu endpoint cần 100 shipments khác nhau, dùng cluster-aware client để nhóm commands theo node/slot và pipelining có giới hạn. Không ép toàn bộ tenant về một hot slot chỉ để dùng một `MGET`.
+If an endpoint needs 100 distinct shipments, use a cluster-aware client to group commands by node/slot with bounded pipelining. Do not funnel an entire tenant onto one hot slot just to use a single `MGET`.
 
 
-## 10. Cassandra: nhiều partitions thường cần async fan-out có giới hạn, không phải `BATCH` khổng lồ
+## 10. Cassandra: Multiple Partitions Often Need Bounded Async Fan-Out, Not a Giant `BATCH`
 
-Cassandra được thiết kế quanh **partition key và mẫu truy vấn định trước**. Giả sử mỗi shipment có partition riêng:
+Cassandra is designed around **partition keys and predefined query patterns**. Suppose each shipment has its own partition:
 
 ```sql
 CREATE TABLE latest_scan_by_shipment (
@@ -636,7 +636,7 @@ CREATE TABLE latest_scan_by_shipment (
 );
 ```
 
-Truy vấn một shipment rất đơn giản:
+Querying a single shipment is simple:
 
 ```sql
 SELECT event_id, status_code
@@ -645,17 +645,17 @@ WHERE tenant_id = ?
   AND shipment_id = ?;
 ```
 
-Nếu HTTP request cần trạng thái của 100 shipments, thực tế có thể phải đọc **100 partitions**. Cố chuyển thành một `IN` lớn trên partition keys hoặc một CQL `BATCH` nhiều partition chưa chắc tốt hơn. CQL `BATCH` là nhóm **mutations**, không phải lệnh gom nhiều SELECT; các logged batches xuyên nhiều partitions có coordination/batchlog overhead và thường không nên dùng làm mẹo tăng throughput.
+If an HTTP request needs statuses for 100 shipments, it may genuinely have to read **100 partitions**. Trying to rewrite this as a huge `IN` over partition keys or a multi-partition CQL `BATCH` is rarely better. CQL `BATCH` groups **mutations**, not `SELECT` statements; logged batches spanning multiple partitions incur coordinator/batchlog overhead and are usually discouraged as a throughput trick.
 
-### 10.1. Một ứng dụng có thể cải thiện read pattern thay vì gom queries
+### 10.1. An Application Can Improve Read Patterns Instead of Batching Queries
 
-- Nếu UI thường lấy events **theo một shipment**, partition theo `(tenantId, shipmentId)` là hợp lý.
-- Nếu UI thường lấy 100 shipments trong một tenant cùng lúc, cân nhắc read model khác (ví dụ projection theo page/group) với giới hạn partition size/hotspot và khả năng cập nhật.
-- Không tạo một mega-partition tenant với hàng triệu shipments chỉ để một `SELECT` phục vụ trang list.
-- Với query nhiều partitions nhưng mỗi query có partition key đầy đủ, dùng **bounded asynchronous reads**, theo dõi pool saturation và coordinator distribution.
-- Nếu cần danh sách per-tenant, phân trang danh sách từ một nguồn/index phù hợp trước, rồi chỉ lookup các partitions tương ứng **với page đã chốt**.
+- If the UI normally fetches events **per shipment**, partitioning by `(tenantId, shipmentId)` is appropriate.
+- If the UI normally fetches 100 shipments in a tenant at once, consider a different read model (such as a page/group projection) while bounding partition size/hotspots and updateability.
+- Do not create a tenant mega-partition with millions of shipments just so one `SELECT` serves the list page.
+- For multi-partition queries where each query specifies the full partition key, use **bounded asynchronous reads**, monitoring pool saturation and coordinator distribution.
+- If a per-tenant list is needed, paginate the list from an appropriate source/index first, then look up only the partitions corresponding to the **resolved page**.
 
-### 10.2. Java Cassandra Driver 4.x: một cửa sổ tối đa 16 concurrent reads
+### 10.2. Java Cassandra Driver 4.x: A Window of Up to 16 Concurrent Reads
 
 ```java
 import java.util.ArrayList;
@@ -733,13 +733,13 @@ final class CassandraLatestScanReader {
 }
 ```
 
-**Điều code minh họa:** tối đa 16 async reads trong **một lần gọi `readWindow`**, giữ thứ tự theo `keys` nhờ danh sách futures, biểu diễn missing bằng `Optional.empty`; không block thread caller trong lúc đợi I/O.
+**What the code demonstrates:** at most 16 async reads within **one `readWindow` call**, preserving order matching `keys` via the futures list, representing missing rows with `Optional.empty`, and avoiding blocking the caller thread during I/O.
 
-**Giới hạn phải xử lý ở tầng ứng dụng:** 100 keys phải được chia thành nhiều windows, thực thi theo quota toàn hệ; nếu 1.000 HTTP requests đồng thời gọi `readWindow(16)`, tổng requests có thể là 16.000. Cần bulkhead/semaphore/inflight budget **toàn service**, driver pooling và backpressure. `allOf` giữ 16 kết quả trong memory và lỗi một inner stage làm stage tổng lỗi; phải xác định partial-result policy.
+**Limits that must be enforced at the application layer:** 100 keys must be split across multiple windows executed under a system-wide quota; if 1,000 concurrent HTTP requests call `readWindow(16)`, total requests could reach 16,000. You need a **service-wide** bulkhead/semaphore/in-flight budget, driver pooling, and backpressure. `allOf` holds 16 results in memory and a failure in one inner stage fails the combined stage; define an explicit partial-result policy.
 
-Đừng làm parse/CPU-heavy trong `thenApply` chạy trên driver I/O threads; dùng executor phù hợp nếu mapping tốn CPU. `CqlSession` được tái sử dụng theo cluster và đóng khi ứng dụng shutdown, không tạo per row.
+Avoid CPU-heavy parsing inside `thenApply` running on driver I/O threads; offload to an appropriate executor if mapping is CPU-intensive. `CqlSession` is reused across the cluster and closed on application shutdown, never created per row.
 
-### 10.3. Cassandra `BATCH` không dành để tối ưu mọi write
+### 10.3. Cassandra `BATCH` Is Not Meant to Optimize Every Write
 
 ```sql
 BEGIN BATCH
@@ -752,21 +752,21 @@ BEGIN BATCH
 APPLY BATCH;
 ```
 
-Nếu S-101 và S-102 là các partitions khác nhau, logged batch thêm overhead coordinator/batchlog. Cassandra docs nhấn mạnh **multiple-partition BATCH thường là performance anti-pattern** khi mục tiêu chỉ là throughput; thường tốt hơn gửi prepared async statements tới partitions khác nhau với giới hạn concurrency.
+If S-101 and S-102 belong to different partitions, a logged batch adds coordinator/batchlog overhead. Cassandra documentation emphasizes that **multiple-partition BATCH is often a performance anti-pattern** when throughput is the goal; sending prepared async statements to distinct partitions with bounded concurrency is usually better.
 
-BATCH cùng partition có thể hợp lý khi cần **nhóm mutations liên quan** với isolation semantics theo Cassandra. Nhưng không suy từ tên `BATCH` thành SQL transaction có arbitrary read-before-write hoặc rollback đa partition. Unlogged batch cross-partition có thể có partial effects khi lỗi.
+A single-partition BATCH can make sense when **grouping related mutations** with Cassandra's partition isolation semantics. However, do not infer from the word `BATCH` that it provides SQL transactions with arbitrary read-before-write or multi-partition rollback. Cross-partition unlogged batches can leave partial effects on error.
 
-### 10.4. Paging là một vấn đề khác batch fan-out
+### 10.4. Paging Is a Different Problem from Batch Fan-Out
 
-`AsyncResultSet.currentPage()` chỉ cung cấp rows của trang hiện tại; `fetchNextPage()` tải trang tiếp theo một cách bất đồng bộ. Tăng page size không làm N+1 biến mất nếu vẫn truy vấn 100 partitions. Với một partition có triệu events, paging tránh materialize tất cả; với 100 partitions, bounded async scatter mới trực tiếp giải quyết fan-out latency.
+`AsyncResultSet.currentPage()` provides only the current page's rows; `fetchNextPage()` loads the next page asynchronously. Increasing page size does not eliminate N+1 if you still query 100 separate partitions. For a single partition with millions of events, paging avoids materializing everything; for 100 partitions, bounded async scatter directly addresses fan-out latency.
 
-## 11. Neo4j: `UNWIND`, parameterized lookup và trả đủ thông tin trong một query
+## 11. Neo4j: `UNWIND`, Parameterized Lookups, and Returning Enough Info in One Query
 
-Một mã Java lặp qua 100 shipments rồi thực thi `MATCH (s)-[:CURRENT_AT]->(h)` cho từng ID có thể tạo N+1. Trong Neo4j, gom danh sách IDs vào một truy vấn Cypher giúp giảm round trips.
+Java code looping over 100 shipments and executing `MATCH (s)-[:CURRENT_AT]->(h)` per ID can create an N+1 problem. In Neo4j, packing the ID list into one Cypher query reduces round trips.
 
-### 11.1. Đọc nhiều nodes và relationships theo input request
+### 11.1. Reading Multiple Nodes and Relationships per Request Input
 
-Giả định `:ShipmentProjection` có unique key trên `(tenantId, shipmentId)` và `:Hub` có identity rõ:
+Assuming `:ShipmentProjection` has a unique key on `(tenantId, shipmentId)` and `:Hub` has an explicit identity:
 
 ```cypher
 UNWIND $requests AS req
@@ -783,7 +783,7 @@ RETURN
 ORDER BY position;
 ```
 
-`$requests` có dạng:
+`$requests` has the form:
 
 ```json
 [
@@ -793,16 +793,16 @@ ORDER BY position;
 ]
 ```
 
-Một số lưu ý:
-- `UNWIND` tạo rows từ danh sách, giảm số **truy vấn client-server**, không bảo đảm số DB lookups nội bộ giảm tương ứng.
-- `OPTIONAL MATCH` giữ vị trí của IDs không tồn tại, `status=null` khi không có node (nếu query có kết quả theo contract); không loại missing rồi ghép sai thứ tự.
-- `collect(DISTINCT h.hubId)` giúp gom quan hệ; nếu dữ liệu có hàng nghìn edges per shipment, response vẫn lớn.
-- `ORDER BY position` giữ thứ tự result; `UNWIND` tự nó không bảo đảm ordering.
-- Nếu input chứa ID trùng thì query vẫn xử lý lặp. Nên dedup trước khi gọi rồi map lại input order khi việc xử lý IDs trùng không cần thiết.
-- Đặt tenant isolation ở **cả** node và relationship/hub khi domain yêu cầu. Ví dụ trên không tự chặn edge tới hub của tenant khác.
-- Index/constraint phải đúng và đo `PROFILE`; UNWIND 100.000 rows trong một transaction không tự nhẹ hơn N small queries.
+Notes:
+- `UNWIND` generates rows from a list, reducing **client-server query round trips**, without guaranteeing a proportional drop in internal DB lookups.
+- `OPTIONAL MATCH` preserves positions for non-existent IDs, with `status=null` when no node exists (if the contract expects a row); do not drop missing items and misalign order.
+- `collect(DISTINCT h.hubId)` aggregates relationships; if a shipment has thousands of edges, the response can still grow large.
+- `ORDER BY position` preserves result order; `UNWIND` by itself does not guarantee ordering.
+- If the input contains duplicate IDs, the query processes them repeatedly. Deduplicate before calling and map back to input order when duplicate processing is unnecessary.
+- Enforce tenant isolation on **both** nodes and relationships/hubs when required by the domain. The example above does not automatically block edges pointing to another tenant's hub.
+- Ensure proper indexes/constraints and measure with `PROFILE`; `UNWIND` of 100,000 rows in one transaction is not automatically lighter than N small queries.
 
-### 11.2. Java Neo4j Driver: một transaction đọc, parameter hóa
+### 11.2. Java Neo4j Driver: One Parameterized Read Transaction
 
 ```java
 import java.util.List;
@@ -884,9 +884,9 @@ final class Neo4jBatchLookup {
 }
 ```
 
-Đây là một **bounded request-scope lookup**. `Session.executeRead` có thể retry callback khi transient error; callback chỉ đọc/mapping, không gửi email hoặc thao tác ghi Redis bên trong. Phải đóng session sau khi materialize result; đừng trả raw `Result` object ra ngoài transaction đã đóng.
+This is a **bounded request-scope lookup**. `Session.executeRead` can retry the callback on transient errors; the callback must only read/map, never send emails or write to Redis inside. Close the session after materializing results; never return a raw `Result` object outside a closed transaction.
 
-### 11.3. Neo4j `UNWIND` cho writes phải tách batch nhỏ
+### 11.3. Neo4j `UNWIND` for Writes Must Be Split into Small Batches
 
 ```cypher
 UNWIND $rows AS row
@@ -897,17 +897,17 @@ MERGE (s:ShipmentProjection {
 SET s.status = row.status;
 ```
 
-Cách này giảm số query từ Java, nhưng:
-- Cần unique constraints, version guard và idempotency khi retry.
-- Một list rất lớn tiêu tốn transaction heap/locks và làm tăng latency.
-- Có thể dùng `CALL { ... } IN TRANSACTIONS OF n ROWS` để chia thành các **inner commits** theo support của server; phải chạy qua **implicit/auto-commit transaction**, không trong explicit managed transaction.
-- Các inner batches đã commit không tự rollback khi batch sau lỗi. Cần checkpoint/replay/receipts, không hứa atomicity của toàn dataset.
+This reduces query round trips from Java, yet:
+- Requires unique constraints, version guards, and idempotency on retry.
+- A huge list consumes transaction heap/locks and increases latency.
+- `CALL { ... } IN TRANSACTIONS OF n ROWS` can split into **inner commits** where supported by the server; it must run in an **implicit/auto-commit transaction**, not inside an explicit managed transaction.
+- Inner batches that already committed do not automatically roll back if a later batch fails. Use checkpoints/replay/receipts rather than promising whole-dataset atomicity.
 
-`UNWIND` hữu ích khi schema và query plan cho phép server xử lý nhiều rows rẻ; nhưng một graph traversal sâu không có bound vẫn có thể nổ số paths dù chỉ gửi một query.
+`UNWIND` helps when schema and query plans let the server process many rows cheaply; however, an unbounded deep graph traversal can still explode paths even when sent as a single query.
 
-## 12. GraphQL/DataLoader: gom theo request-scope, tránh cache làm lộ tenant
+## 12. GraphQL/DataLoader: Request-Scoped Batching Without Cross-Tenant Cache Leaks
 
-GraphQL resolvers thường có hình dạng:
+GraphQL resolvers often take this shape:
 
 ```text
 shipments(pageSize=50)
@@ -917,9 +917,9 @@ shipments(pageSize=50)
   shipment 50 -> resolver currentHub -> Neo4j
 ```
 
-Nếu mỗi resolver gọi `findHub(id)`, rất dễ sinh N+1. Một DataLoader gom keys trong cùng dispatch cycle rồi gọi `loadMany(keys)` một lần, đồng thời cache những keys lặp **trong phạm vi request**.
+If every resolver calls `findHub(id)`, N+1 arises easily. A DataLoader collects keys within the same dispatch cycle, calls `loadMany(keys)` once, and caches repeated keys **within the request scope**.
 
-Hợp đồng một loader:
+A loader contract:
 
 ```java
 import java.util.Map;
@@ -937,28 +937,28 @@ interface AsyncHubBatchLookup {
 }
 ```
 
-Khi resolver gọi `load(K1)`, `load(K2)`, `load(K1)`, loader có thể gộp thành `lookup({K1,K2})`; kết quả từ map được trả cho đúng key. Đây là mô hình interface minh họa, không phải implementation cụ thể của một DataLoader library.
+When resolvers call `load(K1)`, `load(K2)`, `load(K1)`, the loader batches them into `lookup({K1,K2})` and dispatches map entries back to each key. This is an illustrative interface model, not a specific DataLoader library implementation.
 
-**Rủi ro cần tránh:**
-- Tạo singleton DataLoader có cache giữa requests mà chỉ dùng `shipmentId` làm key: nguy cơ rò dữ liệu tenant.
-- Gộp keys quá nhiều từ pagination lớn; phải có max batch size/bytes.
-- Batch loader trả list không giữ đúng vị trí khi missing.
-- `load` trong callback bị chờ đồng bộ ngay khiến loader không có cơ hội dispatch batches.
-- Không gắn trace context/authorization cho mỗi key.
-- Cache `null`/failed results vô hạn trong khi nguồn thay đổi; xác định TTL và invalidation.
+**Risks to avoid:**
+- Creating a singleton DataLoader caching across requests using only `shipmentId` as the key: cross-tenant data leak risk.
+- Merging too many keys from large pagination; enforce max batch size/bytes.
+- A batch loader returning a list that breaks alignment on missing entries.
+- Waiting synchronously on `load` inside a callback, preventing the loader from batching dispatches.
+- Omitting trace context/authorization per key.
+- Caching `null`/failed results indefinitely while the source mutates; define TTL and invalidation.
 
-Nếu API không dùng GraphQL, cùng nguyên lý áp dụng cho service-level request-scope memoization và bulk lookup: **đưa I/O ra khỏi vòng lặp** rồi hydrate DTO trong memory.
+Even if an API does not use GraphQL, the same principle applies to service-level request-scoped memoization and bulk lookup: **move I/O out of loops** and hydrate DTOs in memory.
 
 
-## 13. Fan-out nhiều tầng: gom theo đồ thị phụ thuộc, không gom bừa
+## 13. Multi-Layer Fan-Out: Batch by Dependency Graph, Not Blindly
 
-Một endpoint có thể cần:
-1. Lấy 50 orders từ MongoDB.
-2. Lấy các shipment IDs duy nhất.
-3. Lấy latest status từ Redis.
-4. Với những status bị miss, đọc authoritative MongoDB.
-5. Lấy route/hub relationships từ Neo4j cho các shipment còn hợp lệ.
-6. Nếu chi tiết mở rộng được bật, tải scan history Cassandra **chỉ cho 10 shipment được chọn**.
+An endpoint might need to:
+1. Fetch 50 orders from MongoDB.
+2. Extract unique shipment IDs.
+3. Fetch latest status from Redis.
+4. For misses, read authoritative MongoDB.
+5. Fetch route/hub relationships from Neo4j for valid shipments.
+6. If expanded details are enabled, load Cassandra scan history **only for 10 selected shipments**.
 
 ```mermaid
 flowchart LR
@@ -975,98 +975,98 @@ flowchart LR
     I --> J
 ```
 
-Một số phép đọc có thể chạy song song khi **không phụ thuộc** nhau; một số phải đợi IDs hoặc authoritative result. Việc gom tốt làm giảm requests, nhưng không thể làm mọi bước chạy trong một transaction xuyên bốn kho.
+Some reads can execute in parallel when **independent**; others must wait for IDs or authoritative results. Good batching reduces requests, yet cannot put every step into one cross-store transaction across four databases.
 
-### 13.1. Đầu tiên loại bỏ lookup không cần thiết
+### 13.1. Eliminate Unnecessary Lookups First
 
-Nếu endpoint trả 50 shipment summaries nhưng client chưa yêu cầu scan history, **không tự đọc Cassandra history cho cả 50**. Tránh N+1 hiệu quả nhất đôi khi là **không truy vấn trường ấy**.
+If an endpoint returns 50 shipment summaries and the client did not request scan history, **do not read Cassandra history for all 50**. Sometimes the most effective N+1 optimization is **not querying that field at all**.
 
-Một API hỗ trợ `include=route,history` hoặc tách detail endpoint có thể giảm load đáng kể. Nhưng contract phải rõ, không bỏ field mà UI vẫn cần và biến latency thành thêm 50 HTTP requests khác.
+An API supporting `include=route,history` or separate detail endpoints can cut load dramatically. Keep the contract clear so you do not strip a field the UI still needs and turn server latency into 50 client HTTP requests.
 
-### 13.2. Đừng chuyển N+1 từ server xuống client
+### 13.2. Do Not Shift N+1 from the Server Down to the Client
 
-Giả sử Java API đã tránh N+1 bằng cách trả chỉ shipment IDs; frontend sau đó gọi `GET /shipments/{id}` 100 lần. Tổng số round trips client-server có thể còn tệ hơn. Nên thiết kế bulk endpoint hoặc DTO summary phù hợp để **tối ưu cả đường request**, không chỉ số queries trong service.
+Suppose the Java API eliminates N+1 by returning only shipment IDs, and the frontend then calls `GET /shipments/{id}` 100 times. Total client-server round trips may be even worse. Design bulk endpoints or summary DTOs to **optimize the entire request path**, not merely the service's internal query count.
 
-### 13.3. Chọn ranh giới batching theo ownership và consistency
+### 13.3. Align Batching Boundaries with Ownership and Consistency
 
-Nếu MongoDB sở hữu shipment status nhưng Redis chỉ là cache, status ở MongoDB là fallback authoritative. Nếu Neo4j chứa graph projection eventual, không được coi “một batch UNWIND” bảo đảm graph đã theo kịp MongoDB version. Chọn read-your-writes/version watermark khi cần, và báo rõ độ mới của read model cho client.
+If MongoDB owns shipment status and Redis is only a cache, MongoDB status is the authoritative fallback. If Neo4j holds an eventual graph projection, do not assume a single "`UNWIND` batch" guarantees the graph has caught up with the MongoDB version. Use read-your-writes/version watermarks when needed, and expose read-model freshness clearly to clients.
 
-## 14. Dùng document embedding/denormalized read model khi đó là access pattern chính
+## 14. Use Document Embedding or Denormalized Read Models When It Matches the Primary Access Pattern
 
-Đôi khi N+1 lặp lại trong mọi request vì mô hình dữ liệu được chuẩn hóa cho writes mà không phục vụ cách đọc.
+Sometimes N+1 recurs on every request because the data model is normalized for writes rather than aligned with reads.
 
-| Giải pháp | Lợi ích | Chi phí |
+| Solution | Benefit | Cost |
 | --- | --- | --- |
-| Embed small related fields vào MongoDB document | Một lần đọc trả đủ summary | Update amplification, document growth, consistency |
-| Tạo `latest_scan_by_shipment` từ Cassandra events | Tránh đọc/aggregate history để tìm latest | Dữ liệu dẫn xuất cần CDC/repair/TTL |
-| Redis cache status/ETA | Giảm latency cho hot keys | TTL, invalidation, cross-slot/hot keys |
-| Neo4j graph read projection | Một query lấy các quan hệ cần thiết | Projection lag, index/graph traversal cost |
-| Materialized API read model | Một query trả DTO summary theo UI | Fan-out chuyển sang pipeline write, cần đối soát |
-| Bulk lookup per request | Giảm RTT mà không đổi ownership | Giới hạn số keys và payload |
+| Embed small related fields in MongoDB document | One read returns complete summary | Update amplification, document growth, consistency |
+| Build `latest_scan_by_shipment` from Cassandra events | Avoids reading/aggregating history for latest | Derived data needing CDC/repair/TTL |
+| Redis cache for status/ETA | Lowers latency for hot keys | TTL, invalidation, cross-slot/hot keys |
+| Neo4j graph read projection | Single query fetches needed relationships | Projection lag, index/graph traversal cost |
+| Materialized API read model | Single query returns UI summary DTO | Fan-out shifts to write pipeline, requires reconciliation |
+| Per-request bulk lookup | Cuts RTT without changing ownership | Key count and payload limits |
 
-### 14.1. Embedding không phù hợp mọi tập quan hệ
+### 14.1. Embedding Does Not Suit Every Relationship
 
-Một shipment có **3 fields nhỏ** thường đọc cùng nhau có thể hợp lý để embed. Nhưng nhúng một danh sách **5 triệu scan events** vào MongoDB document sẽ gặp vấn đề kích thước document, update costs và read amplification.
+A shipment with **3 small fields** always read together can make sense to embed. However, embedding a list of **5 million scan events** inside a MongoDB document hits document size limits, update costs, and read amplification.
 
-Một quan hệ graph nhiều-đến-nhiều thay đổi thường xuyên có thể không phù hợp để embed vào từng MongoDB order; Neo4j với indexed identity và bounded traversal có thể hợp lý hơn.
+A frequently changing many-to-many graph relationship may not fit embedding inside each MongoDB order; Neo4j with indexed identities and bounded traversals may be a better match.
 
-### 14.2. Read model phải có đường sửa sai lệch
+### 14.2. Read Models Must Have a Reconciliation Path
 
-Nếu chuyển `latestScan` từ Cassandra history thành một projection cập nhật theo event, phải định nghĩa:
-- Source event ID/version và ordering.
-- Duplicate events và late events.
+If turning `latestScan` from Cassandra history into an event-updated projection, define:
+- Source event ID/version and ordering.
+- Duplicate events and late events.
 - Delete/TTL/tombstone semantics.
-- Backfill/snapshot + CDC no-gap khi xây mới.
-- Repair/reconciliation nếu consumer bị lỡ sự kiện.
-- Freshness SLO/watermark cho UI.
+- Gapless backfill/snapshot + CDC when building anew.
+- Repair/reconciliation if consumers miss events.
+- Freshness SLO/watermarks for the UI.
 
-Đọc nhanh nhưng **trả latest scan sai** không phải thành công hiệu năng.
+Fast reads returning the **wrong latest scan** are not a performance success.
 
-## 15. Kích thước batch: có điểm tối ưu chứ không tăng vô hạn
+## 15. Batch Size Has an Optimum Rather Than Growing Forever
 
-Batch quá nhỏ vẫn trả overhead RTT; batch quá lớn làm tăng CPU, memory, response bytes và thời gian giữ connection/transaction.
+Too-small batches still pay RTT overhead; overly large batches increase CPU, memory, response bytes, and connection/transaction hold times.
 
-Một mô hình gần đúng:
+An approximate model:
 
 \[
 T(B) \approx R + Bc + \text{serverOverhead}(B) + \text{serialization}(B)
 \]
 
-với `R` là RTT cố định, `B` là số items, `c` là chi phí mỗi item. Khi `B` tăng, phần RTT **trên mỗi item** giảm nhưng `serverOverhead(B)` và serialization có thể tăng không tuyến tính.
+where `R` is fixed RTT, `B` is item count, and `c` is per-item cost. As `B` increases, RTT **per item** falls, while `serverOverhead(B)` and serialization can grow non-linearly.
 
-### 15.1. Thiết kế một phép thử batch size
+### 15.1. Designing a Batch Size Experiment
 
-Chọn các cỡ để benchmark trong môi trường đại diện: `B = 1, 8, 32, 64, 128, 256, 512` (không phải giá trị tối ưu được khuyên dùng cho mọi hệ).
+Pick sizes to benchmark in a representative environment: `B = 1, 8, 32, 64, 128, 256, 512` (not recommended optimums for every system).
 
-Với mỗi `B`, đo:
-- p50/p95/p99 latency cho **toàn HTTP request**, không chỉ driver call.
-- Throughput (requests/s và items/s).
-- CPU, heap, GC và request/response bytes.
+For each `B`, measure:
+- p50/p95/p99 latency for the **entire HTTP request**, not just the driver call.
+- Throughput (requests/s and items/s).
+- CPU, heap, GC, and request/response bytes.
 - `keysExamined/docsExamined` (MongoDB), slot/node routing (Redis), coordinator pressure (Cassandra), DB hits/traversal (Neo4j).
 - Connection pool wait, timeouts, throttling, error rate.
-- Khả năng gặp partial errors và chi phí retry nguyên chunk.
-- Tail latency của các workloads **khác** cùng dùng backend.
+- Likelihood of partial errors and cost of retrying an entire chunk.
+- Tail latency of **other** workloads sharing the backend.
 
-Đặt **cả max keys và max bytes**. Với những items kích thước không đồng đều, `batchSize=100` chưa đủ bảo vệ khỏi một request 100 × 2 MB.
+Cap **both max keys and max bytes**. With uneven item sizes, `batchSize=100` does not protect against a 100 × 2 MB request.
 
-### 15.2. Adaptive batching có thể tốt nhưng phải giữ giới hạn
+### 15.2. Adaptive Batching Can Help Within Bounds
 
-Một hệ thống có thể giảm batch khi p99 hoặc errors tăng, tăng dần khi backend rảnh. Nhưng controller/adaptive algorithm cần:
-- Không làm dao động (oscillation) khi nhiều clients cùng tự tăng.
-- Có global concurrency cap và min/max per-store.
-- Giữ đúng tính nhất quán khi chia chunk.
-- Không để một tenant lớn độc chiếm batching queue.
-- Có fallback giá trị đã benchmark nếu metric thiếu hoặc bị lỗi.
+A system can shrink batches when p99 or errors rise and grow them gradually when the backend is idle. However, an adaptive controller needs:
+- Protection against oscillation when multiple clients scale up together.
+- A global concurrency cap and per-store min/max bounds.
+- Preserved consistency across chunk splits.
+- Fairness so one large tenant cannot monopolize batching queues.
+- Fallback to benchmarked defaults if metrics are missing or stale.
 
-Đây là tùy chọn nâng cao, không phải yêu cầu bắt buộc để xóa N+1.
+This is an advanced option, not a prerequisite for removing N+1.
 
-### 15.3. Chi phí của batch response cũng quan trọng
+### 15.3. Batch Response Cost Matters Too
 
-Một MongoDB `$in` trả 1.000 documents lớn có thể tiêu tốn heap/GC và JSON serialization dù còn đúng một database call. Nếu client chỉ cần 20 items, **giới hạn ở page dữ liệu trước**, không gộp mọi ID trong tenant rồi cắt response sau.
+A MongoDB `$in` returning 1,000 large documents can strain heap/GC and JSON serialization even though it is one database call. If the client only needs 20 items, **paginate at the data source first** rather than fetching all tenant IDs and trimming afterward.
 
-## 16. Bounded concurrency: khi không có batch command tốt
+## 16. Bounded Concurrency: When No Good Batch Command Exists
 
-Không nên bắt buộc Cassandra/Neo4j/Redis đi qua một mega-batch nếu data model không hỗ trợ. Có thể giảm thời gian chờ bằng **concurrency có giới hạn**:
+Do not force Cassandra/Neo4j/Redis through a mega-batch if the data model does not support it. Reduce wait time with **bounded concurrency**:
 
 ```mermaid
 flowchart LR
@@ -1078,7 +1078,7 @@ flowchart LR
     F --> G[Response page]
 ```
 
-Ví dụ Reactor với repository asynchronous thật:
+Reactor example with a truly asynchronous repository:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -1102,13 +1102,13 @@ final class BoundedFanout {
 }
 ```
 
-`flatMap(...,8)` giới hạn số inner subscriptions tại operator, nhưng **không bảo đảm thứ tự input** khi kết quả từ các partitions hoàn tất đảo thứ tự. Nếu cần giữ identity, trả `record(key,result)` rồi ghép theo key; nếu cần thứ tự đầu ra, dùng `concatMap` hoặc `flatMapSequential` có cân nhắc buffering.
+`flatMap(...,8)` limits inner subscriptions at the operator, but **does not guarantee input order** when partition results finish out of order. To preserve identity, return `record(key,result)` and join by key; to preserve output order, use `concatMap` or `flatMapSequential` while accounting for buffering.
 
-### 16.1. Reactive không miễn chi phí backend
+### 16.1. Reactive Does Not Eliminate Backend Cost
 
-`Flux` hoặc `CompletionStage` không tự chuyển một truy vấn Cassandra không có partition key thành nhanh, không tạo index MongoDB và không hạn chế số DB calls toàn hệ. Nếu cần 100 partitions, vẫn có 100 read operations, chỉ giảm **thời gian caller chờ tuần tự**.
+`Flux` or `CompletionStage` does not make a Cassandra query without a partition key fast, does not create a MongoDB index, and does not cap global DB calls. Reading 100 partitions still triggers 100 read operations; it only reduces **sequential caller waiting time**.
 
-### 16.2. Blocking driver phải được cô lập khỏi event-loop
+### 16.2. Blocking Drivers Must Be Isolated from Event Loops
 
 ```java
 Mono<String> status = Mono.fromCallable(() ->
@@ -1119,28 +1119,28 @@ Mono<String> status = Mono.fromCallable(() ->
     );
 ```
 
-Ví dụ bridge này chỉ giúp **không block event-loop**; một worker thread vẫn chờ I/O. Không dùng `Mono.just(blockingCall())` vì lời gọi đã chạy trước khi Mono được tạo. Scheduler/queue phải có quota; virtual threads Java 21+ là một lựa chọn khác khi phù hợp, nhưng vẫn cần connection/DB concurrency caps.
+This bridge only keeps the **event loop unblocked**; a worker thread still blocks on I/O. Never use `Mono.just(blockingCall())`, as the call executes eagerly before the Mono is constructed. Schedulers/queues must have quotas; Java 21+ virtual threads are another option where appropriate, yet still require connection/DB concurrency caps.
 
-## 17. Bulkhead toàn service: giới hạn `flatMap` cục bộ chưa đủ
+## 17. Service-Wide Bulkheads: Local `flatMap` Limits Are Not Enough
 
-Giả sử mỗi HTTP request có `flatMap(concurrency=8)`, nhưng 1.000 requests chạy cùng lúc. Lý thuyết có thể gửi tới `8.000` operations đồng thời, vượt capacity DB.
+Suppose each HTTP request uses `flatMap(concurrency=8)`, and 1,000 requests run simultaneously. Theoretically that can fire `8,000` concurrent operations, exceeding DB capacity.
 
-Cần nhiều tầng bảo vệ:
+Multiple layers of protection are needed:
 
-| Tầng | Mục tiêu | Ví dụ |
+| Layer | Purpose | Example |
 | --- | --- | --- |
-| Per-request | Giới hạn IDs và fields | Max 100 IDs, max 500 KB |
-| Per-batch | Giới hạn keys/bytes | 64 keys hoặc 256 KB |
-| Per-query | Deadline, rate/size/consistency | 500ms và index/partition predicate |
-| Per-service | Tổng in-flight DB requests | Semaphore/bulkhead/circuit breaker |
-| Per-tenant | Fairness | 20 concurrent reads, quota theo plan |
-| Driver | Connection pool/request queues | Pool max và acquisition timeout |
-| Backend | Resource limits | CPU/IO/quotas, slow query log |
-| Retries | Chống storm | Bounded attempts/jitter/total deadline |
+| Per-request | Bound IDs and fields | Max 100 IDs, max 500 KB |
+| Per-batch | Bound keys/bytes | 64 keys or 256 KB |
+| Per-query | Deadlines, rate/size/consistency | 500 ms and index/partition predicates |
+| Per-service | Total in-flight DB requests | Semaphore/bulkhead/circuit breaker |
+| Per-tenant | Fairness | 20 concurrent reads, plan-based quotas |
+| Driver | Connection pools/request queues | Max pool and acquisition timeout |
+| Backend | Resource limits | CPU/IO/quotas, slow query logs |
+| Retries | Storm prevention | Bounded attempts/jitter/total deadline |
 
-### 17.1. Không mở hàng nghìn futures rồi mới chờ từng nhóm
+### 17.1. Do Not Launch Thousands of Futures and Wait in Chunks
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 List<CompletableFuture<Row>> pending =
@@ -1148,82 +1148,82 @@ List<CompletableFuture<Row>> pending =
         .map(id -> startAsyncDbRead(id).toCompletableFuture())
         .toList();
 
-// Đã khởi động tất cả reads ngay tại đây.
+// All reads have already been launched right here.
 for (int i = 0; i < pending.size(); i += 16) {
     waitForNext16(pending, i);
 }
 ```
 
-Dù chờ theo nhóm 16, hàng nghìn requests **đã được gửi** khi tạo danh sách `pending`. Muốn giới hạn thật, **chỉ khởi tạo tối đa 16 reads**, đợi hoàn tất hoặc dùng asynchronous semaphore/bounded queue rồi mới gửi thêm.
+Even though waiting in groups of 16, thousands of requests **have already been dispatched** when constructing `pending`. To genuinely limit concurrency, **start at most 16 reads at a time**, waiting for completion or using an asynchronous semaphore/bounded queue before launching more.
 
-Một circuit breaker giúp ngăn requests khi backend unhealthy; nó không thay quota/backpressure và không tự bảo đảm data correctness khi fallback.
+A circuit breaker stops requests when a backend is unhealthy; it does not replace quotas/backpressure and does not automatically guarantee data correctness during fallback.
 
-## 18. Trang kết quả và streaming: tránh N+1 bằng cách không hydrate vô hạn
+## 18. Paginated Results and Streaming: Avoid N+1 by Not Hydrating Unboundedly
 
-Với API `GET /shipments?limit=100`, nên:
-1. Lấy **một page ổn định** 100 shipment identities, có sorting/keyset.
-2. Dedup keys cần hydrate trong page.
-3. Gom các lookups có khả năng batch; fan-out async bounded cho phần không gom được.
-4. Join theo key (không tin thứ tự của mỗi backend).
-5. Chỉ trả đúng fields/relations client yêu cầu.
-6. Không tạo thêm lookup cho items ngoài page.
-7. Trả cursor/next token đúng semantics và giới hạn response bytes.
+For `GET /shipments?limit=100`:
+1. Fetch **one stable page** of 100 shipment identities using sorting/keyset pagination.
+2. Deduplicate keys needing hydration on the page.
+3. Batch lookups that can be grouped; use bounded async fan-out for what cannot.
+4. Join by key (never trust backend return order).
+5. Return only the fields/relations requested by the client.
+6. Never trigger lookups for items outside the page.
+7. Return cursors/next tokens with proper semantics and cap response bytes.
 
-Một API export hàng triệu records không nên `collectList()` tất cả DTO vào RAM trước khi trả. Dùng streaming, chunks, checkpoint/idempotency và bounded queues, với resource cleanup khi client cancel.
+An API exporting millions of records should not `collectList()` all DTOs into RAM before responding. Use streaming, chunks, checkpoints/idempotency, and bounded queues with resource cleanup on client cancellation.
 
-### 18.1. Offset sâu và graph expansion làm chi phí tăng
+### 18.1. Deep Offsets and Graph Expansion Multiply Cost
 
-Dùng `skip(100000)` ở MongoDB hay `SKIP 100000` trong Neo4j có thể bắt engine xét nhiều records trước khi trả trang. Nếu thứ tự khóa ổn định và domain cho phép, dùng keyset/cursor; với Cassandra dùng partition/clustering paging đúng contract.
+`skip(100000)` in MongoDB or `SKIP 100000` in Neo4j can force the engine to inspect many records before returning a page. If sort keys are stable and the domain permits, use keyset/cursor pagination; in Cassandra, use partition/clustering paging per contract.
 
-Graph traversal có thể tăng số paths **rất nhanh** theo depth. Một query `UNWIND` gộp 100 roots mà mỗi root nở hàng triệu paths không phải giải pháp hiệu năng. Giới hạn depth, relation types, kết quả và dùng `PROFILE` để đánh giá.
+Graph traversals can grow path counts **very rapidly** with depth. An `UNWIND` batching 100 roots where each root fans out into millions of paths is not a performance solution. Cap depth, relationship types, and results, and evaluate with `PROFILE`.
 
-### 18.2. Quyết định shape dữ liệu trước khi truy vấn
+### 18.2. Decide Data Shape Before Querying
 
-Một list endpoint thường chỉ cần summary; một detail endpoint có thể yêu cầu toàn history hoặc graph. Không hydrate cả history để sau đó chỉ lấy status. Thiết kế read model/API fields theo access pattern là bước giảm N+1 bền vững hơn chỉ tối ưu vòng lặp.
+A list endpoint usually needs only summaries; a detail endpoint may require full history or graph context. Never hydrate an entire history just to read `status`. Designing read models/API fields around access patterns reduces N+1 more durably than tuning loops alone.
 
 
-## 19. Batching phải giữ tính đúng của dữ liệu, không chỉ giảm số câu lệnh
+## 19. Batching Must Preserve Data Correctness, Not Just Reduce Statements
 
-Một thao tác gom từ nhiều kho có thể nhanh hơn nhưng **khác nghĩa** nếu:
-- MongoDB trả sourceVersion v18, Redis cache vẫn v17.
-- Lệnh Redis pipeline timeout nhưng đã áp một phần updates.
-- MongoDB `bulkWrite(ordered=false)` chạy hai cập nhật cùng entity đảo thứ tự.
-- Neo4j `UNWIND` trả nhiều relationships cho một shipment, trong khi DTO chỉ cho phép một hub.
-- Cassandra đọc các partitions ở các consistency levels khác nhau.
-- Một page đã thay đổi giữa lúc lấy IDs và lúc hydrate.
+A combined read across stores may be faster yet **change semantics** if:
+- MongoDB returns `sourceVersion` v18 while Redis cache still holds v17.
+- A Redis pipeline times out after applying partial updates.
+- MongoDB `bulkWrite(ordered=false)` executes two updates for the same entity out of order.
+- Neo4j `UNWIND` returns multiple relationships for a shipment while the DTO assumes a single hub.
+- Cassandra reads partitions at differing consistency levels.
+- A page mutates between fetching IDs and hydrating them.
 
-### 19.1. Đồng thời không tạo snapshot liên kho
+### 19.1. Concurrency Does Not Create Cross-Store Snapshots
 
-`Mono.zip(mongo, redis, neo4j)` hoặc `CompletionStage.thenCombine` có thể giúp overlap I/O nhưng không tạo **distributed transaction**. Với dữ liệu quan trọng, phải chỉ rõ store authoritative, read concern/consistency và source version hoặc watermark.
+`Mono.zip(mongo, redis, neo4j)` or `CompletionStage.thenCombine` overlaps I/O but does not create a **distributed transaction**. For critical data, specify the authoritative store, read concern/consistency, and source version or watermark.
 
-Nếu cần read-your-writes, có thể yêu cầu projection/cache đã áp version tối thiểu; nếu chưa, đọc authoritative store hoặc trả trạng thái chưa hội tụ. Không trả một status cũ như status mới chỉ vì nó đến sớm hơn.
+If read-your-writes is required, require projections/caches to have applied at least a minimum version; otherwise read the authoritative store or indicate non-converged state. Never return stale status as current merely because it arrived faster.
 
-### 19.2. Idempotency khi retry batch
+### 19.2. Idempotency on Batch Retry
 
-Nếu bulk write hoặc pipeline mất ACK, server có thể đã thực thi một phần. Retry cùng payload:
-- Thường dễ an toàn hơn với immutable insert-if-absent hoặc conditional upsert theo deterministic key/version.
-- Nguy hiểm với `$inc`, Redis `INCR`, append duplicate events, gửi email hoặc tạo thanh toán.
-- Có thể ghi lùi trạng thái khi event cũ được replay sau event mới.
-- Cần operation ID, version predicate, receipt/checkpoint và kiểm tra hậu điều kiện.
+If a bulk write or pipeline loses an ACK, the server may have partially executed it. Retrying the same payload:
+- Is typically safer with immutable insert-if-absent or conditional upserts keyed by deterministic key/version.
+- Is dangerous with `$inc`, Redis `INCR`, appending duplicate events, sending emails, or charging payments.
+- Can regress state when an older event replays after a newer one.
+- Requires operation IDs, version predicates, receipts/checkpoints, and postcondition checks.
 
-Khi batch chỉ còn 1 command thay vì 100, **chưa** có nghĩa semantics của 100 effects đã trở thành atomic.
+Reducing 100 commands to 1 does **not** make those 100 effects atomic.
 
-## 20. Partial failure: quản lý per-item outcome trước khi checkpoint
+## 20. Partial Failure: Manage Per-Item Outcomes Before Checkpointing
 
-Giả sử batch 100 writes có 97 thành công, 2 validation errors, 1 timeout. Không được báo 100/100 chỉ vì server đã nhận batch. Cũng không retry toàn bộ như thể mọi operation chắc chắn chưa chạy.
+Suppose a batch of 100 writes has 97 successes, 2 validation errors, and 1 timeout. Never report 100/100 just because the server accepted the batch, and never retry the whole batch as if none of the operations ran.
 
-| Trạng thái | Hành động |
+| Status | Action |
 | --- | --- |
-| Success ACK | Đánh dấu effect hoàn tất theo durability contract |
-| Not found | Áp domain missing policy, không nhầm backend timeout |
-| Validation error | DLQ/quarantine hoặc reject; không retry vô hạn |
-| Transient unavailable | Retry bounded, exponential backoff và jitter |
-| Unknown write outcome | Reconcile receipt hoặc retry cùng idempotency key |
-| Unordered partial success | Theo dõi indices/IDs, checkpoint chỉ phần đã xác nhận |
-| Rate limit | Giảm concurrency, điều chỉnh batch size |
-| Lease/checkpoint conflict | Worker dừng hoặc reclaim, không ghi lùi tiến độ |
+| Success ACK | Mark effect complete per durability contract |
+| Not found | Apply domain missing policy; do not confuse with backend timeout |
+| Validation error | DLQ/quarantine or reject; do not retry indefinitely |
+| Transient unavailable | Bounded retry with exponential backoff and jitter |
+| Unknown write outcome | Reconcile receipt or retry with the same idempotency key |
+| Unordered partial success | Track indices/IDs; checkpoint only confirmed items |
+| Rate limit | Lower concurrency, adjust batch size |
+| Lease/checkpoint conflict | Stop worker or reclaim; never regress progress |
 
-### 20.1. Chỉ lưu checkpoint qua một prefix hoàn tất liên tiếp
+### 20.1. Only Checkpoint Over a Contiguous Completed Prefix
 
 ```text
 E451 DONE
@@ -1235,15 +1235,15 @@ E455 DONE
 Last completed contiguous key: E452
 ```
 
-Nếu checkpoint E455, sau khi restart E453 bị bỏ sót. Có thể lưu receipts cho những items hoàn tất out-of-order, nhưng một `lastCompleted` đơn chỉ có thể tăng qua **prefix không có lỗ hổng**.
+If checkpointed at E455, E453 would be skipped on restart. You can store receipts for out-of-order completions, while advancing a single `lastCompleted` pointer only across a **gapless prefix**.
 
-### 20.2. Batch quá lớn tạo retry amplification
+### 20.2. Oversized Batches Cause Retry Amplification
 
-Một batch bị timeout rồi retry ba lần có thể gây nhiều work hơn cách chia lô nhỏ. Khi backend đang throttle, **giảm batch size/concurrency** có thể tăng throughput thành công dù tăng round trips. Giữ max attempts và tổng retry deadline.
+A timed-out batch retried three times can create more work than smaller chunks. When a backend throttles, **shrinking batch size/concurrency** can raise successful throughput despite more round trips. Enforce max attempts and a total retry deadline.
 
-## 21. Cache và batch bổ trợ nhau nhưng giải quyết bài toán khác
+## 21. Caching and Batching Complement Each Other for Different Problems
 
-Cache giảm số lần đọc cùng key qua nhiều requests; batching giảm số round trips cho nhiều keys trong cùng request.
+Caching reduces repeated reads of the same key across requests; batching reduces round trips across many keys within one request.
 
 ```text
 Page IDs [A,B,C,D,E]
@@ -1264,188 +1264,188 @@ Optional cache fill
 Join results by requested key
 ```
 
-Không fetch lại toàn bộ `[A,B,C,D,E]` nếu chỉ có C,E miss. Nhưng nếu Redis **lỗi mạng** thì đó là `UNAVAILABLE`, không phải năm cache misses bình thường.
+Do not re-fetch all of `[A,B,C,D,E]` when only C and E missed. Conversely, if Redis fails with a **network error**, that is `UNAVAILABLE`, not five normal cache misses.
 
-### 21.1. Cache stampede tạo N+1 liên request
+### 21.1. Cache Stampede Creates Cross-Request N+1
 
-500 HTTP requests đồng thời cache miss `S-101` có thể phát 500 truy vấn MongoDB. Có thể dùng request-scope memoization, bounded cross-request single-flight, TTL jitter, refresh-ahead hoặc stale-while-revalidate **khi business freshness cho phép**.
+500 concurrent HTTP requests missing `S-101` in cache can fire 500 MongoDB queries. Mitigate with request-scoped memoization, bounded cross-request single-flight, TTL jitter, refresh-ahead, or stale-while-revalidate **when business freshness permits**.
 
-Một distributed lock thiếu fencing và TTL hợp lý không bảo vệ mọi race; đừng xem lock là phép thay thế idempotent write.
+A distributed lock lacking fencing and an appropriate TTL does not protect against all races; never treat a lock as a substitute for idempotent writes.
 
-### 21.2. Tránh cache chéo tenant và cache lỗi thành missing
+### 21.2. Avoid Cross-Tenant Caching and Caching Errors as Missing
 
-Cache key cần tenant/permission scope và schema/freshness version. Request-scope DataLoader nên tạo theo từng authenticated request; singleton loader dùng `shipmentId` đơn lẻ có thể leak dữ liệu.
+Cache keys need tenant/permission scope and schema/freshness versions. Request-scoped DataLoaders should be instantiated per authenticated request; a singleton loader keyed solely by `shipmentId` can leak data.
 
-Nếu authoritative MongoDB timeout, không ghi vào negative cache như một 404 thật. Phân biệt `MISS`, `STALE` và `UNAVAILABLE`; negative caching chỉ có thể dùng khi nguồn xác nhận absence, với TTL/permissions phù hợp.
+If authoritative MongoDB times out, never populate a negative cache as a real 404. Distinguish `MISS`, `STALE`, and `UNAVAILABLE`; negative caching is valid only when the source confirms absence, with appropriate TTL/permissions.
 
 
-## 22. Dùng query plan để tránh thay N+1 nhỏ thành một truy vấn khổng lồ
+## 22. Use Query Plans to Avoid Replacing Small N+1 Calls with One Giant Scan
 
-Một phép gom có thể chỉ còn **một DB command**, nhưng DB server vẫn phải thực hiện nhiều lookups/traversals. Cần quan sát đúng công cụ cho từng kho:
+A batched call may leave **one DB command**, while the DB server still executes many lookups/traversals. Inspect using the right tool per store:
 
-| Backend | Công cụ | Điều cần đo |
+| Backend | Tool | What to measure |
 | --- | --- | --- |
 | MongoDB | `explain("executionStats")`, profiler | `IXSCAN` vs `COLLSCAN`, examined/returned, stage costs |
 | Redis | `INFO commandstats`, `SLOWLOG`, latency/pool metrics | MGET size, pipelined replies, slot hotspots |
-| Cassandra | Driver/cluster metrics, query tracing chọn lọc | Coordinator distribution, tombstones, hot partitions, pool waits |
+| Cassandra | Driver/cluster metrics, selective query tracing | Coordinator distribution, tombstones, hot partitions, pool waits |
 | Neo4j | `EXPLAIN`, `PROFILE`, query log | DB hits, cardinality, expansion, memory, time |
 | Java | OpenTelemetry, JVM/GC/executor metrics | DB calls per request, in-flight, p95/p99, bytes |
 
-### 22.1. Một truy vấn nhưng scan nhiều hơn
+### 22.1. One Query That Scans Far More
 
-Ví dụ cũ là 50 MongoDB `findById` có index; cách mới một `$lookup` trên collection không index khiến server đọc hàng trăm nghìn documents. Query count 50 → 1, nhưng CPU/IO và p99 có thể xấu đi. Cần đo examined/returned và plan, không chỉ trace spans.
+Suppose the old path ran 50 indexed MongoDB `findById` calls; the new path runs one `$lookup` on an unindexed collection, scanning hundreds of thousands of documents. Query count drops 50 → 1, yet CPU/IO and p99 can worsen. Measure examined/returned counts and execution plans, not trace span counts alone.
 
-### 22.2. Graph expansion không tự có bound
+### 22.2. Graph Expansion Is Not Automatically Bounded
 
-`UNWIND` gộp 100 roots nhưng Cypher đi theo path độ sâu 10 qua graph dày đặc có thể tạo nhiều combinations. `LIMIT 100` sau expansion không tự làm work rẻ. Giới hạn depth/relationship types, dùng uniqueness/constraints và `PROFILE` với dữ liệu đúng cardinality.
+`UNWIND` batches 100 roots, yet Cypher traversing depth 10 across a dense graph can produce huge path combinations. `LIMIT 100` after expansion does not make earlier work cheap. Bound depth/relationship types, add uniqueness/constraints, and run `PROFILE` on realistic cardinality.
 
-### 22.3. Cassandra partition model quan trọng hơn CQL ngắn
+### 22.3. Cassandra Partition Modeling Matters More Than Short CQL
 
-Một SELECT có `IN` quá nhiều partition keys hoặc có `ALLOW FILTERING` có thể kéo nhiều coordinators/replicas tham gia. Tối ưu bắt đầu bằng partition+clustering keys theo mẫu đọc và bounded fan-out, không ép mọi loại query thành một CQL command.
+A `SELECT` with `IN` over too many partition keys or `ALLOW FILTERING` can involve many coordinators/replicas. Optimization starts with partition+clustering keys aligned to reads and bounded fan-out, rather than forcing every query into one CQL command.
 
-## 23. Benchmark A/B theo tải thực tế và giữ nguyên tính đúng dữ liệu
+## 23. Realistic A/B Benchmarking While Preserving Data Correctness
 
-Muốn so N+1 tuần tự, async bounded, multi-get và materialized read model, phải dùng **cùng dữ liệu, cùng trả kết quả nghiệp vụ** và cùng điều kiện tải.
+To compare sequential N+1, bounded async, multi-get, and materialized read models, keep **the same data, business output**, and load conditions.
 
-| Biến thể | Đường đọc | Câu hỏi cần trả lời |
+| Variant | Read path | Question to answer |
 | --- | --- | --- |
-| A | 1 + 3N queries tuần tự | Baseline latency/load là gì? |
-| B | 3N queries nhưng concurrency 8 | p95 giảm nhưng pool có quá tải không? |
-| C | MongoDB indexed `$in` + map | Giảm RTT mà examined/bytes vẫn tốt chứ? |
-| D | Redis MGET/pipeline theo slots | Cache miss, node hotspots và p99 ra sao? |
-| E | Neo4j UNWIND 50 roots | DB hits/relationship expansion có giảm? |
-| F | Read projection cho shipment summary | Có đáng write amplification, lag và cost? |
+| A | 1 + 3N sequential queries | What is baseline latency/load? |
+| B | 3N queries at concurrency 8 | Does p95 drop without overloading pools? |
+| C | MongoDB indexed `$in` + map | Does RTT drop while examined/bytes stay healthy? |
+| D | Slot-aware Redis MGET/pipeline | How do cache misses, node hotspots, and p99 behave? |
+| E | Neo4j UNWIND 50 roots | Do DB hits/relationship expansions drop? |
+| F | Shipment summary read projection | Is it worth the write amplification, lag, and cost? |
 
-### 23.1. Dataset phải đại diện
+### 23.1. Datasets Must Be Representative
 
-Nên cố định:
-- Page size 10/50/100, số duplicate IDs.
-- Bản ghi nhỏ/lớn và tỷ lệ missing, TTL.
-- Cache hit rate 0/50/95%.
-- Số tenants, phân bố hot keys, number of partitions/shards.
-- Neo4j relationship fan-out 1/10/1000 edges per node.
-- Cassandra hot partitions, tombstones, TTL.
-- MongoDB indexes và data distribution.
-- Cold/warm cache, network RTT và storage limits.
+Fix these variables:
+- Page sizes 10/50/100 and duplicate ID ratios.
+- Small/large records, missing ratios, and TTLs.
+- Cache hit rates of 0/50/95%.
+- Tenant counts, hot-key distributions, and partition/shard counts.
+- Neo4j relationship fan-out of 1/10/1,000 edges per node.
+- Cassandra hot partitions, tombstones, and TTLs.
+- MongoDB indexes and data distributions.
+- Cold/warm cache, network RTT, and storage limits.
 
-Một benchmark chỉ có 10 documents trên localhost không thể đại diện cho 100 requests đồng thời qua network vài millisecond.
+A benchmark of 10 documents on localhost cannot represent 100 concurrent requests across millisecond-latency networks.
 
-### 23.2. Đo cả throughput và chi phí lên hệ khác
+### 23.2. Measure Both Throughput and Impact on Other Workloads
 
-Cùng một `RPS` thử các mức concurrency; ghi p50/p95/p99 HTTP latency, successful throughput, DB CPU/IO, connection wait, queue length, error/timeouts, heap/GC và query count. Theo dõi backend load của tenants khác: biến thể B có thể làm endpoint thử nghiệm nhanh nhưng gây p99 tăng cho mọi người dùng còn lại.
+At the same `RPS`, test concurrency levels; record p50/p95/p99 HTTP latency, successful throughput, DB CPU/IO, connection waits, queue lengths, errors/timeouts, heap/GC, and query counts. Monitor backend load for other tenants: variant B might speed up the tested endpoint while hurting p99 for everyone else.
 
-### 23.3. Tránh sai lệch benchmark
+### 23.3. Avoid Benchmark Bias
 
-- Đừng so đường cũ cold cache với đường mới warm cache.
-- Đừng chỉ đo thời gian `CompletionStage` được tạo, bỏ qua lúc stage completed.
-- Đừng đổi đồng thời index, payload size và batching rồi quy hết cho batching.
-- Đừng so kết quả khác nhau (lỡ bỏ missing IDs hoặc mất tenant filter) rồi kết luận nhanh hơn.
-- Có warm-up, nhiều lượt đo, thời gian steady-state và sample size.
-- Không tự tạo tải nguy hiểm trên production; dùng môi trường được phép.
-- Báo driver/server version, CPU/network và cấu hình pool/timeout.
-- Dừng thử khi error rate tăng đột biến hoặc backend có dấu hiệu quá tải.
+- Do not compare an old cold-cache path against a new warm-cache path.
+- Do not time only `CompletionStage` creation while ignoring stage completion.
+- Do not change indexes, payload size, and batching simultaneously and credit batching alone.
+- Do not compare mismatched outputs (accidentally dropping missing IDs or tenant filters) and claim speedup.
+- Include warm-up, multiple runs, steady-state duration, and sufficient sample sizes.
+- Never generate risky load against production; use authorized test environments.
+- Report driver/server versions, CPU/network specs, and pool/timeout settings.
+- Abort tests if error rates spike or the backend shows signs of overload.
 
-Khi lợi ích không rõ, **giữ giải pháp đơn giản, dễ xác minh** thay vì thêm pipeline/loader phức tạp.
+When gains are unclear, **keep the simpler, verifiable solution** instead of adding complex pipelines or loaders.
 
-## 24. Những anti-pattern dễ gặp
+## 24. Common Anti-Patterns to Watch For
 
-| Sai lầm | Hậu quả | Phương án |
+| Mistake | Consequence | Alternative |
 | --- | --- | --- |
-| Gọi DB ngay trong DTO mapper | N+1 | Collect keys, bulk lookup, join |
-| Giả định batch result cùng thứ tự IDs | Sai ánh xạ khi missing/reorder | Join by stable key |
-| `MGET` cross-slot trên Redis Cluster | `CROSSSLOT` | Same-slot grouping hoặc bounded cluster fan-out |
-| Dồn mọi keys tenant vào một hash tag | Hot slot | Chia theo workload |
-| Redis pipeline như transaction | Partial effects | MULTI/Lua hoặc idempotent operations |
-| `CompletableFuture` khởi chạy hàng triệu lệnh trước khi giới hạn | Cạn pool/bộ nhớ | Lazy bounded fan-out |
-| `flatMap(concurrency=100)` và nghĩ còn một query | DB load vẫn cao | Bulk read/read model hoặc quota |
-| Cassandra BATCH nhiều partitions để tăng throughput | Batchlog/coordinator bottleneck | Bounded async writes |
-| Cassandra query thiếu partition key | Read amplification | Data model/query theo partition |
-| Neo4j UNWIND không limit list | Transaction memory lớn | Slice batches |
-| Graph traversal không bound depth | Path explosion | Bounded graph query |
-| MongoDB `$lookup` không index | Scan/CPU tăng | Explain, indexes, read projection |
-| Unordered bulk cập nhật cùng entity không version | Status bị ghi lùi | CAS/version/serial per entity |
-| Retry bulk non-idempotent | Double effects | Stable operation ID, receipt |
-| `collectList` hàng triệu rows | OOM | Cursor/pages/stream |
-| Redis timeout bị coi như cache miss | Che sự cố backend | Distinguish MISS/ERROR |
-| DataLoader singleton cache theo ID | Cross-tenant leak | Request-scope và composite key |
-| Cache một 404 từ backend timeout | Stale negative cache | Retry/error mapping đúng |
-| Một `IN` với 100.000 IDs | BSON/planning/heap pressure | Chunk và bytes budget |
-| Tối ưu bằng query count duy nhất | Có thể tăng CPU/p99 | End-to-end benchmark |
-| Batch lẫn queries khác SLA/consistency | Dữ liệu sai thời điểm | Tách theo contract |
-| Chỉ chạy unit tests | Không chứng minh server plan/cluster behavior | Integration/load tests |
+| Calling DB inside DTO mapper | N+1 | Collect keys, bulk lookup, join |
+| Assuming batch results match input ID order | Misaligned mapping on missing/reorder | Join by stable key |
+| Cross-slot `MGET` on Redis Cluster | `CROSSSLOT` error | Same-slot grouping or bounded cluster fan-out |
+| Putting all tenant keys into one hash tag | Hot slot | Partition according to workload |
+| Treating Redis pipeline as a transaction | Partial effects | MULTI/Lua or idempotent operations |
+| Launching millions of `CompletableFuture`s before limiting | Pool/memory exhaustion | Lazy bounded fan-out |
+| Using `flatMap(concurrency=100)` and assuming one query | DB load remains high | Bulk read/read model or quota |
+| Multi-partition Cassandra BATCH for throughput | Batchlog/coordinator bottleneck | Bounded async writes |
+| Cassandra query missing partition key | Read amplification | Partition-aligned data model/query |
+| Unbounded Neo4j UNWIND list | High transaction memory | Slice batches |
+| Unbounded graph traversal depth | Path explosion | Bounded graph queries |
+| Unindexed MongoDB `$lookup` | High scan/CPU | Explain, indexes, read projections |
+| Unordered bulk updating same entity without version | Regressed state | CAS/version/per-entity serialization |
+| Retrying non-idempotent bulk | Duplicate effects | Stable operation IDs, receipts |
+| `collectList` on millions of rows | OOM | Cursors/pages/streaming |
+| Treating Redis timeout as cache miss | Masks backend outage | Distinguish MISS/ERROR |
+| Singleton DataLoader caching by ID | Cross-tenant leak | Request scope and composite keys |
+| Caching a 404 from a backend timeout | Stale negative cache | Proper retries and error mapping |
+| Single `IN` with 100,000 IDs | BSON/planning/heap pressure | Chunk with byte budgets |
+| Optimizing solely by query count | Can raise CPU/p99 | End-to-end benchmarks |
+| Mixing queries with differing SLAs/consistency in one batch | Stale/inconsistent data | Separate by contract |
+| Running only unit tests | Fails to prove server plan/cluster behavior | Integration/load tests |
 
 
-## 25. Ma trận kiểm thử N+1, batching và lỗi khi chạy thật
+## 25. Test Matrix for N+1, Batching, and Real-World Faults
 
-Cần ba lớp:
-1. **Unit tests** chứng minh gom keys, mapping, order, missing, tenant isolation, dedup, chunk size.
-2. **Integration tests** với MongoDB/Redis/Cassandra/Neo4j thật để xác minh query plan, cluster/slot/partition behavior và partial errors.
-3. **Load/failure tests** đo p95/p99, pool/heap, throttling, failover và hiệu ứng retry trên môi trường test.
+Three layers are needed:
+1. **Unit tests** proving key batching, mapping, order, missing handling, tenant isolation, deduplication, and chunk sizing.
+2. **Integration tests** against real MongoDB/Redis/Cassandra/Neo4j instances verifying query plans, cluster/slot/partition behavior, and partial errors.
+3. **Load/failure tests** measuring p95/p99, pool/heap, throttling, failover, and retry effects in a test environment.
 
-| ID | Tình huống | Điều cần chứng minh |
+| ID | Scenario | What must be proven |
 | --- | --- | --- |
-| P01 | Một trang 100 shipments với 3 lookups mỗi item | Đếm đúng 1+3N calls baseline |
-| P02 | Dedup IDs [A,B,A,C] | Bulk reader chỉ nhận A,B,C |
-| P03 | Source trả thứ tự [C,A] | DTO output theo input keys, không phụ thuộc server order |
-| P04 | Source trả thiếu B | Missing được xử lý theo domain, không bị gán nhầm |
-| P05 | DB timeout trong bulk lookup | Không biến timeout thành danh sách empty/404 |
-| P06 | Tenant A yêu cầu ID của tenant B | Query filter/auth context từ chối leak |
-| P07 | Hai tenants có cùng shipmentId | Cache/DataLoader key có tenant scope |
-| P08 | 101 keys khi max=100 | Validation trước DB call |
-| P09 | Input 100 keys nhưng payload rất lớn | Max request/response bytes bảo vệ heap |
-| P10 | 100 requests mỗi request concurrency=8 | Global bulkhead giới hạn in-flight |
-| P11 | `CompletableFuture` khởi chạy 10000 calls rồi chờ theo chunk | Test phát hiện fan-out không thực sự bounded |
-| P12 | `flatMap` concurrency=8 | Không hơn 8 inner subscriptions tại operator |
-| P13 | `flatMap` trả result đảo thứ tự | Join bằng key đúng, không dựa thứ tự hoàn tất |
-| P14 | `concatMap` theo thứ tự | Giữ order khi semantics yêu cầu |
-| P15 | `collectList` trên stream lớn | Limit/paging/chunk bảo vệ memory |
-| P16 | MongoDB `$in` có index | Explain cho thấy plan/keysExamined hợp lý |
-| P17 | MongoDB `$in` không có index | Performance regression được phát hiện |
-| P18 | MongoDB `$in` 10.000 IDs | Chia batches theo keys/bytes, không vượt budget |
-| P19 | MongoDB `$lookup` với fan-out lớn | Measured docsExamined/response size, không nở vô hạn |
-| P20 | MongoDB `$lookup` chỉ cần latest record | Không hydrate toàn bộ history |
-| P21 | MongoDB bulk ordered gặp lỗi giữa danh sách | Operations sau lỗi không được mặc định đã chạy |
-| P22 | MongoDB bulk unordered partial failure | Per-item outcomes/IDs và idempotent replay |
-| P23 | MongoDB unordered writes cùng entity | Version guard ngăn ghi lùi |
-| P24 | Bulk timeout sau khi server đã commit | Outcome reconciliation, không lặp side effect |
-| P25 | Redis MGET [A,B,C] với B missing | Giữ slot B `nil`, không dịch index |
-| P26 | Redis MGET gặp key non-string | `nil` có thể che wrong-type theo MGET contract |
-| P27 | Redis Cluster MGET cross-slot | Báo CROSSSLOT hoặc client xử lý theo capability |
-| P28 | Redis same-slot tag cho tenant lớn | Đo hot slot và p99, không chỉ query count |
-| P29 | Redis pipeline 100 GET | Giảm RTT, vẫn không là atomic transaction |
-| P30 | Redis pipeline chứa INCR bị retry | Không cho double increment không có receipt |
-| P31 | Redis pipeline rất lớn | Buffer memory và latency bounded |
-| P32 | Redis cache miss vs cache timeout | Phân loại MISS/UNAVAILABLE chính xác |
-| P33 | 500 requests cùng miss một key | Single-flight/bulkhead ngăn stampede nếu được chọn |
-| P34 | Cassandra 100 partitions độc lập | Async bounded concurrency, không dùng logged BATCH mù quáng |
-| P35 | Cassandra `executeAsync` callbacks tốn CPU | Không chặn driver I/O threads |
-| P36 | Cassandra multi-partition BATCH | Quan sát batchlog/coordinator overhead |
-| P37 | Cassandra same-partition BATCH | Đúng atomic/isolation contract, batch không quá lớn |
-| P38 | Cassandra query thiếu partition key | Chặn hoặc phát hiện read amplification |
-| P39 | Cassandra `AsyncResultSet` có trang sau | Không tự kéo toàn dataset vào heap |
-| P40 | Cassandra read error ở một partition | Phản ứng partial result policy rõ |
-| P41 | Neo4j UNWIND 50 IDs với missing node | OPTIONAL MATCH giữ input row/position |
-| P42 | Neo4j UNWIND trùng ID | Dedup khi phù hợp để giảm repeated work |
-| P43 | Neo4j một shipment nhiều hubs | `collect` và business cardinality policy rõ |
-| P44 | Neo4j relationship cross-tenant | Filter/constraint chặn leak |
-| P45 | Neo4j UNWIND write hàng triệu rows | Chia chunk, memory/locks bounded |
-| P46 | Neo4j CALL IN TRANSACTIONS trong explicit tx | Không dùng sai transaction mode |
-| P47 | Neo4j inner batch 1 đã commit, batch 2 lỗi | Không giả toàn write atomic, có checkpoint |
-| P48 | Graph traversal depth không bound | PROFILE phát hiện path explosion |
-| P49 | GraphQL resolver tạo DataLoader per request | Không N lookup cho N keys trùng |
-| P50 | GraphQL DataLoader singleton cache ID | Test cross-tenant leak/invalid reuse |
-| P51 | Cache hit rate thay đổi 0/50/95% | Benchmark và fallback đúng số misses |
-| P52 | Batch size tăng 8→512 | Đo p95/p99, CPU, heap, partial errors |
-| P53 | Concurrent user traffic khi benchmark | Không cải thiện một API bằng cách làm hại API khác |
-| P54 | Query count giảm 100→1 nhưng COLLSCAN | Từ chối tối ưu giả vì server work tăng |
-| P55 | Read model mới và sourceVersion cũ | Chặn stale result theo consistency policy |
-| P56 | Batch request có client cancel | Cleanup connection/cursor; write outcome vẫn có thể unknown |
-| P57 | Throttle/connection pool exhaustion | Retry budget và global concurrency cap |
-| P58 | Large pages qua HTTP response | Payload budget, compression/serialization và GC |
-| P59 | Canary rollout của batching | So sánh đúng dữ liệu/latency/error trước-sau |
-| P60 | Source data thay đổi giữa hai stores | Response có metadata watermark/authority đúng contract |
+| P01 | Page of 100 shipments with 3 lookups each | Baseline counts exactly 1+3N calls |
+| P02 | Deduplicate IDs [A,B,A,C] | Bulk reader receives only A,B,C |
+| P03 | Source returns order [C,A] | DTO output follows input keys regardless of server order |
+| P04 | Source omits B | Missing handled per domain policy without misassignment |
+| P05 | DB timeout during bulk lookup | Timeout is not converted into empty list/404 |
+| P06 | Tenant A requests Tenant B's ID | Query filter/auth context prevents leak |
+| P07 | Two tenants share the same shipmentId | Cache/DataLoader key is tenant-scoped |
+| P08 | 101 keys when max=100 | Validation rejects before DB call |
+| P09 | 100 keys with huge payloads | Max request/response bytes protect heap |
+| P10 | 100 requests each with concurrency=8 | Global bulkhead caps in-flight work |
+| P11 | `CompletableFuture` starts 10,000 calls then awaits in chunks | Test catches non-bounded fan-out |
+| P12 | `flatMap` concurrency=8 | At most 8 inner subscriptions at the operator |
+| P13 | `flatMap` returns out of order | Correct join by key, not completion order |
+| P14 | `concatMap` ordering | Preserves order when semantics require it |
+| P15 | `collectList` on large stream | Limits/paging/chunks protect memory |
+| P16 | Indexed MongoDB `$in` | Explain shows sensible plan/keysExamined |
+| P17 | Unindexed MongoDB `$in` | Performance regression detected |
+| P18 | MongoDB `$in` with 10,000 IDs | Sliced by keys/bytes within budget |
+| P19 | MongoDB `$lookup` with large fan-out | Measured docsExamined/response size bounded |
+| P20 | MongoDB `$lookup` needing only latest record | Does not hydrate entire history |
+| P21 | MongoDB ordered bulk fails mid-list | Subsequent ops are not assumed executed |
+| P22 | MongoDB unordered bulk partial failure | Per-item outcomes/IDs and idempotent replay |
+| P23 | MongoDB unordered writes to same entity | Version guard prevents state regression |
+| P24 | Bulk timeout after server commit | Outcome reconciliation prevents duplicate side effects |
+| P25 | Redis MGET [A,B,C] with B missing | Keeps slot B as `nil` without shifting indices |
+| P26 | Redis MGET encounters non-string key | `nil` does not mask wrong-type per MGET contract |
+| P27 | Redis Cluster cross-slot MGET | Reports CROSSSLOT or client handles per capability |
+| P28 | Redis same-slot tag for large tenant | Measure hot slots and p99, not just query count |
+| P29 | Redis pipeline of 100 GETs | Cuts RTT, still not an atomic transaction |
+| P30 | Redis pipeline containing INCR retried | Prevents double increment without receipt |
+| P31 | Very large Redis pipeline | Buffer memory and latency bounded |
+| P32 | Redis cache miss vs cache timeout | Accurately distinguishes MISS/UNAVAILABLE |
+| P33 | 500 concurrent requests miss same key | Single-flight/bulkhead prevents stampede if chosen |
+| P34 | Cassandra 100 independent partitions | Bounded async concurrency, no blind logged BATCH |
+| P35 | CPU-heavy Cassandra `executeAsync` callbacks | Do not block driver I/O threads |
+| P36 | Cassandra multi-partition BATCH | Observe batchlog/coordinator overhead |
+| P37 | Cassandra same-partition BATCH | Matches atomic/isolation contract, bounded size |
+| P38 | Cassandra query missing partition key | Rejected or read amplification detected |
+| P39 | Cassandra `AsyncResultSet` with next page | Does not pull entire dataset into heap |
+| P40 | Cassandra read error on one partition | Clear partial-result policy enforced |
+| P41 | Neo4j UNWIND 50 IDs with missing node | OPTIONAL MATCH preserves input row/position |
+| P42 | Neo4j UNWIND duplicate IDs | Deduplicate when appropriate to cut repeated work |
+| P43 | Neo4j one shipment with many hubs | `collect` and business cardinality policy clear |
+| P44 | Cross-tenant Neo4j relationship | Filter/constraint blocks leak |
+| P45 | Neo4j UNWIND writing millions of rows | Chunked, bounded memory/locks |
+| P46 | Neo4j CALL IN TRANSACTIONS in explicit tx | Rejects invalid transaction mode |
+| P47 | Neo4j inner batch 1 commits, batch 2 fails | No assumption of whole-write atomicity; checkpointed |
+| P48 | Unbounded graph traversal depth | PROFILE detects path explosion |
+| P49 | GraphQL resolver creates per-request DataLoader | No N lookups for N duplicate keys |
+| P50 | Singleton GraphQL DataLoader caching by ID | Test catches cross-tenant leak/stale reuse |
+| P51 | Varying cache hit rate 0/50/95% | Benchmarks and falls back only on actual misses |
+| P52 | Batch size scaling 8→512 | Measures p95/p99, CPU, heap, partial errors |
+| P53 | Concurrent user traffic during benchmark | Does not speed up one API by degrading others |
+| P54 | Query count drops 100→1 but triggers COLLSCAN | Rejects false optimization due to higher server work |
+| P55 | Stale read model vs newer sourceVersion | Blocks stale result per consistency policy |
+| P56 | Batch request canceled by client | Cleans up connections/cursors; write outcome may remain unknown |
+| P57 | Throttling/connection pool exhaustion | Retry budget and global concurrency cap |
+| P58 | Large pages over HTTP response | Payload budget, compression/serialization, and GC |
+| P59 | Canary rollout of batching | Before/after correctness/latency/error comparison |
+| P60 | Source data mutates between two stores | Response includes watermark/authority metadata per contract |
 
-### 25.1. Unit test chứng minh dedup và giữ thứ tự
+### 25.1. Unit Test Proving Deduplication and Order Preservation
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1504,128 +1504,128 @@ final class OrderedHydrationTest {
 }
 ```
 
-Bộ unit tests chỉ chứng minh logic Java đã tách I/O ra khỏi vòng lặp và map đúng ID. Nó **không** chứng minh MongoDB dùng index hay Redis Cluster MGET hoạt động với nhiều hash slots. Integration tests phải xác minh những behavior ấy trên server thật.
+Unit tests prove only that Java logic separated I/O from loops and mapped IDs accurately. They **do not** prove MongoDB uses an index or Redis Cluster `MGET` works across multiple hash slots. Integration tests must verify those behaviors against real servers.
 
-### 25.2. Benchmark kiểm chứng hiệu quả chứ không chỉ tính đúng
+### 25.2. Benchmark Proving Efficiency Beyond Correctness
 
-Một phép thử đáng tin:
-1. Tạo 100.000 shipment IDs phân bố nhiều tenants/shards; record sizes khác nhau.
-2. Dùng 10/50/100 IDs mỗi HTTP request, có 0/50/95% cache hits.
-3. Chạy baseline N+1 và các biến thể batch/async/read model dưới cùng tải.
-4. Kiểm tra **từng response** có cùng IDs/status/tenant theo contract.
-5. Đo query counts, DB CPU/IO, p95/p99 latency, bytes, queue/pool waits, GC.
-6. Tiêm vài lỗi Redis/Mongo/Cassandra/Neo4j, xác minh partial responses/retries đúng.
-7. Tăng concurrency cho đến SLO/resource budget, so successful throughput.
-8. So cả tác động tới những workloads khác dùng cùng backend.
-9. Ghi lại driver versions, indexes, network RTT, dữ liệu và kích thước batch.
-10. Chọn điểm cân bằng, không đơn thuần phương án có ít query nhất.
+A credible test:
+1. Create 100,000 shipment IDs distributed across tenants/shards with varying record sizes.
+2. Test 10/50/100 IDs per HTTP request with 0/50/95% cache hits.
+3. Run the baseline N+1 and batch/async/read-model variants under identical load.
+4. Verify **every response** has identical IDs/statuses/tenants per contract.
+5. Measure query counts, DB CPU/IO, p95/p99 latency, bytes, queue/pool waits, and GC.
+6. Inject faults into Redis/Mongo/Cassandra/Neo4j and verify partial responses/retries behave properly.
+7. Ramp concurrency up to SLO/resource budgets and compare successful throughput.
+8. Compare impact on other workloads sharing the same backend.
+9. Record driver versions, indexes, network RTT, dataset, and batch sizes.
+10. Pick the balanced trade-off, not simply the option with the fewest queries.
 
 
-## 26. Bài thực hành: tối ưu trang theo dõi vận đơn có 4 kho dữ liệu
+## 26. Hands-On Exercise: Optimizing a 4-Store Shipment Tracking Page
 
-Một dịch vụ Java phục vụ `GET /tracking/shipments?limit=100`:
+A Java service serves `GET /tracking/shipments?limit=100`:
 
-- MongoDB làm nguồn có thẩm quyền cho vận đơn.
-- Redis cache status và ETA, có TTL/eviction.
-- Cassandra lưu lịch sử scan theo partition của shipment.
-- Neo4j giữ các quan hệ hub, tuyến đường.
-- HTTP API trả danh sách status và hub tóm tắt; người dùng có thể yêu cầu mở rộng history theo từng shipment.
+- MongoDB is the authoritative source for shipments.
+- Redis caches status and ETA with TTL/eviction.
+- Cassandra stores scan history partitioned by shipment.
+- Neo4j holds hub and route relationships.
+- The HTTP API returns a summary list of statuses and hubs; users can request expanded history per shipment.
 
-Phiên bản ban đầu lấy 100 shipments, rồi tuần tự gọi Redis, Cassandra và Neo4j cho từng ID. Với một query list ban đầu, đường bình thường có thể sinh khoảng **301 storage calls** và p99 cao khi requests đồng thời.
+The initial version fetches 100 shipments, then sequentially calls Redis, Cassandra, and Neo4j for each ID. With one initial list query, the normal path issues roughly **301 storage calls** and suffers high p99 under concurrent requests.
 
-### 26.1. Nhiệm vụ triển khai
+### 26.1. Implementation Tasks
 
-1. Vẽ call graph của endpoint và tính số lần truy cập theo `N`.
-2. Đặt metric `db_calls_per_request` và traces tách từng driver.
-3. Chứng minh vì sao khởi tạo 300 futures cùng lúc không thật sự loại bỏ số operations.
-4. Chỉ ra fields cần thiết cho list UI và fields chỉ nên đọc ở detail/expand.
-5. Dedup list IDs rồi kiểm tra trường hợp cùng một ID xuất hiện nhiều lần.
-6. Tạo MongoDB index `(tenantId, shipmentId)`, dùng `$in` và field projection.
-7. So `explain("executionStats")` giữa `N findOne` và một `$in` theo page.
-8. Thử MongoDB `$lookup` với read projection có index; đo `docsExamined` và memory.
-9. Thiết kế Redis MGET same-slot hoặc cluster-aware pipelining cho statuses.
-10. Thử Redis key missing ở giữa list, chứng minh không ghép lệch.
-11. Thử Redis timeout và cache TTL/eviction, không coi cả hai là cùng trạng thái.
-12. Đo Redis Cluster hot slots khi nhóm keys theo tenant hash tag.
-13. Tạo Cassandra `latest_scan_by_shipment` có partition key và prepared statement.
-14. Đọc 16 partitions bằng `CompletionStage` trong một cửa sổ, rồi chia 100 IDs thành windows có quota.
-15. Phân tích vì sao Cassandra CQL `BATCH` nhiều partitions không phải cách gom SELECT hoặc tối ưu bulk insert thông thường.
-16. Viết Neo4j `UNWIND` để đọc hub relationships trong một query, trả đủ cases missing node.
-17. Đo Cypher `PROFILE` ở 1/10/100 relationships per shipment.
-18. Nếu có GraphQL, dùng DataLoader request-scope; giải thích rủi ro singleton cache giữa tenants.
-19. Viết Java mapper ghép kết quả theo key, giữ thứ tự input và optional fields.
-20. Thêm max IDs, max bytes, global DB bulkhead, per-tenant quota và deadline.
-21. Viết cache single-flight chống nhiều requests cùng cache miss một hot key.
-22. Thử MongoDB bulk ordered/unordered partial failures và idempotent replay.
-23. Mô tả consistency của response khi MongoDB version 18 nhưng cache/graph version 17.
-24. Benchmark A/B với trang 10/50/100, cache hits 0/50/95% và concurrent HTTP requests.
-25. Phát hiện phương án giảm query count nhưng tăng CPU/p99 hoặc hotspot; giải thích lý do.
-26. Đề xuất có nên tạo một read model shipment-summary phục vụ list và cơ chế CDC/reconciliation của nó.
-27. Viết ít nhất 15 integration/failure tests từ ma trận P01–P60.
-28. Lập báo cáo end-to-end gồm correctness, query count, successful RPS, p95/p99, DB load, memory và chi phí.
+1. Draw the endpoint's call graph and express access count in terms of `N`.
+2. Add the `db_calls_per_request` metric and traces separated per driver.
+3. Prove why launching 300 futures at once does not actually eliminate the operations.
+4. Identify fields needed for the list UI versus fields that belong only in detail/expand views.
+5. Deduplicate the ID list and test when the same ID appears multiple times.
+6. Create the MongoDB index `(tenantId, shipmentId)` and use `$in` with field projection.
+7. Compare `explain("executionStats")` between `N findOne` calls and one paged `$in`.
+8. Test MongoDB `$lookup` against an indexed read projection; measure `docsExamined` and memory.
+9. Design same-slot Redis `MGET` or cluster-aware pipelining for statuses.
+10. Test a missing Redis key mid-list and prove indices do not shift.
+11. Test Redis timeouts and cache TTL/eviction, without treating both as the same state.
+12. Measure Redis Cluster hot slots when grouping keys by a tenant hash tag.
+13. Create Cassandra `latest_scan_by_shipment` with a partition key and prepared statement.
+14. Read 16 partitions via `CompletionStage` in one window, then split 100 IDs into quota-bounded windows.
+15. Explain why multi-partition Cassandra CQL `BATCH` is not a general SELECT batching or bulk insert optimization.
+16. Write a Neo4j `UNWIND` to read hub relationships in one query, preserving missing-node cases.
+17. Measure Cypher `PROFILE` at 1/10/100 relationships per shipment.
+18. If using GraphQL, apply a request-scoped DataLoader; explain singleton cross-tenant cache risks.
+19. Write a Java mapper joining results by key while preserving input order and optional fields.
+20. Add max IDs, max bytes, a global DB bulkhead, per-tenant quotas, and deadlines.
+21. Implement cache single-flight protection against concurrent cache misses on a hot key.
+22. Test MongoDB ordered/unordered bulk partial failures and idempotent replay.
+23. Describe response consistency when MongoDB is at version 18 while cache/graph is at version 17.
+24. Run A/B benchmarks with pages of 10/50/100, cache hits of 0/50/95%, and concurrent HTTP requests.
+25. Identify an option that reduces query count yet increases CPU/p99 or hotspots; explain why.
+26. Recommend whether to introduce a `shipment-summary` read model for lists along with its CDC/reconciliation mechanism.
+27. Write at least 15 integration/failure tests from matrix P01–P60.
+28. Produce an end-to-end report covering correctness, query count, successful RPS, p95/p99, DB load, memory, and cost.
 
-**Tiêu chí đạt:** endpoint không còn phát sinh storage calls tuyến tính cho những lookup có thể gom một cách hợp lý; với Cassandra partitions phải fan-out, concurrency có giới hạn và đo được; kết quả luôn đúng tenant, thứ tự, missing/error semantics; throughput và tail latency tốt hơn **theo benchmark**, không chỉ theo số lệnh.
+**Passing criteria:** the endpoint no longer issues linear storage calls for lookups that can reasonably be batched; Cassandra partitions use bounded, measured fan-out concurrency; outputs always preserve tenant isolation, order, and missing/error semantics; throughput and tail latency improve **by benchmark**, not merely by command count.
 
-## 27. Checklist trước khi đưa tối ưu batching vào production
+## 27. Checklist Before Deploying Batching Optimizations to Production
 
-1. **Chứng minh N+1:** có trace/query-count baseline.
-2. **Xác định access pattern:** list, detail, export hay stream.
-3. **Không overfetch:** chỉ đọc fields/relations cần thiết.
-4. **Dedup keys:** tránh lookup cùng ID nhiều lần.
-5. **Khóa tenant đúng:** composite key theo authorization.
-6. **Thứ tự trả đúng:** join theo key, không tin driver result order.
-7. **Missing khác error:** không biến timeout thành null/404.
-8. **Bound page:** max IDs, request/response bytes và deadline.
-9. **MongoDB `$in`:** indexed, không quá lớn.
-10. **MongoDB `$lookup`:** kiểm tra foreign index/fan-out bằng explain.
-11. **MongoDB `bulkWrite`:** ordered/unordered, partial success và write concern.
-12. **MongoDB write retry:** idempotent/conditional, không cộng lại tùy tiện.
-13. **Redis MGET:** đúng value type, nil và cluster slot.
-14. **Redis HMGET:** fields trong một hash, không nhầm nhiều hashes.
-15. **Redis pipeline:** giảm RTT nhưng không phải atomic transaction.
-16. **Redis Cluster:** hash tag phải cân bằng load, tránh hot slot.
-17. **Redis cache:** hit, miss, stale và unavailable tách biệt.
-18. **Cassandra:** query theo partition key và prepared statements.
-19. **Cassandra BATCH:** không dùng across-partition vì “nghĩ sẽ nhanh”.
-20. **Cassandra async:** giới hạn fan-out cả per request lẫn toàn service.
-21. **Cassandra paging:** không materialize toàn bộ partition khi không cần.
-22. **Neo4j UNWIND:** batch theo input page có giới hạn.
-23. **Neo4j PROFILE:** DB hits, expanding paths và output cardinality.
-24. **Neo4j write transactions:** dùng đúng mode cho `CALL IN TRANSACTIONS`, có checkpoint.
-25. **DataLoader:** request-scoped, không leak cache giữa tenants.
-26. **Reactor:** `flatMap` concurrency không thay global bulkhead.
-27. **Không block event-loop:** bridge blocking qua scheduler đúng.
-28. **Không `collectList` vô hạn:** dùng cursor/page/stream.
-29. **Retry có ngân sách:** backoff/jitter và unknown outcome.
-30. **Consistency rõ:** batch/async không tạo transaction đa kho.
-31. **Read model có provenance:** version/watermark/reconciliation.
-32. **Batch size được đo:** không chọn theo giới hạn tối đa server.
-33. **Metrics end-to-end:** p95/p99, throughput, errors và query count.
-34. **Kiểm tra backend work:** CPU/IO, keys/docs examined, DB hits, tombstones.
-35. **Load tests an toàn:** dùng môi trường test đại diện, không phá production.
-36. **Tối ưu có rollback:** canary, regression threshold và feature flag khi phù hợp.
-37. **Không tối ưu bằng query count duy nhất:** giữ tính đúng và hiệu quả toàn hệ.
-38. **Giải pháp đơn giản nhất đủ tốt:** bulk khi có lợi, bounded fan-out khi cần.
+1. **Prove N+1:** have trace/query-count baselines.
+2. **Identify access pattern:** list, detail, export, or stream.
+3. **Avoid over-fetching:** read only required fields/relations.
+4. **Deduplicate keys:** avoid looking up the same ID multiple times.
+5. **Enforce tenant keys:** composite keys matching authorization.
+6. **Return correct order:** join by key, never trust driver result order.
+7. **Distinguish missing from errors:** never turn timeouts into null/404.
+8. **Bound pages:** cap max IDs, request/response bytes, and deadlines.
+9. **MongoDB `$in`:** indexed and bounded in size.
+10. **MongoDB `$lookup`:** inspect foreign index/fan-out via explain.
+11. **MongoDB `bulkWrite`:** ordered/unordered, partial success, and write concern.
+12. **MongoDB write retries:** idempotent/conditional, never blindly re-incrementing.
+13. **Redis MGET:** verify value types, `nil` slots, and cluster slots.
+14. **Redis HMGET:** fields within one hash, not confused across hashes.
+15. **Redis pipelining:** cuts RTT but is not an atomic transaction.
+16. **Redis Cluster:** hash tags must balance load and avoid hot slots.
+17. **Redis cache:** separate hit, miss, stale, and unavailable.
+18. **Cassandra:** query by partition key with prepared statements.
+19. **Cassandra BATCH:** never use cross-partition thinking "it'll be faster."
+20. **Cassandra async:** cap fan-out both per request and service-wide.
+21. **Cassandra paging:** avoid materializing whole partitions unnecessarily.
+22. **Neo4j UNWIND:** batch within bounded input pages.
+23. **Neo4j PROFILE:** inspect DB hits, expanding paths, and output cardinality.
+24. **Neo4j write transactions:** use proper mode for `CALL IN TRANSACTIONS`, with checkpoints.
+25. **DataLoader:** request-scoped, no cross-tenant cache leaks.
+26. **Reactor:** `flatMap` concurrency does not replace a global bulkhead.
+27. **Never block the event loop:** bridge blocking calls via an appropriate scheduler.
+28. **No unbounded `collectList`:** use cursors/pages/streams.
+29. **Budgeted retries:** backoff/jitter and unknown-outcome handling.
+30. **Explicit consistency:** batching/async does not create cross-store transactions.
+31. **Read models have provenance:** versions/watermarks/reconciliation.
+32. **Batch sizes measured:** never picked from server maximums.
+33. **End-to-end metrics:** p95/p99, throughput, errors, and query count.
+34. **Verify backend work:** CPU/IO, keys/docs examined, DB hits, tombstones.
+35. **Safe load tests:** representative test environment, never breaking production.
+36. **Rollbackable optimization:** canary, regression thresholds, and feature flags where appropriate.
+37. **Do not optimize by query count alone:** preserve correctness and system-wide efficiency.
+38. **Simplest solution that works:** batch when beneficial, bounded fan-out when needed.
 
-## 28. Tài liệu kỹ thuật theo sản phẩm và phiên bản
+## 28. Product- and Version-Specific Technical Documentation
 
-- [MongoDB `$in`](https://www.mongodb.com/docs/manual/reference/operator/query/in/): membership query và lưu ý hiệu năng.
-- [MongoDB `$lookup`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/lookup/): aggregation join và pipeline options.
-- [MongoDB `explain`](https://www.mongodb.com/docs/manual/reference/command/explain/): query plan/execution statistics.
-- [MongoDB `bulkWrite`](https://www.mongodb.com/docs/manual/reference/method/db.collection.bulkWrite/): ordered/unordered, partial errors và write batches.
-- [Redis MGET](https://redis.io/docs/latest/commands/mget/): nhiều string keys, missing và cluster behavior.
-- [Redis Pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/): giảm RTT và bounded pipeline buffer.
-- [Redis Multi-Key Operations](https://redis.io/docs/latest/develop/using-commands/multi-key-operations/): slots, hash tags và cluster restrictions.
-- [Redis CROSSSLOT](https://redis.io/docs/latest/develop/reference/errors/common/crossslot/): yêu cầu same-slot cho multi-key operations.
-- [Apache Cassandra BATCH](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): semantics của CQL batches.
-- [Cassandra Driver Async](https://apache.github.io/cassandra-java-driver/4.18.0/core/async/): `CompletionStage` và driver callback threads.
-- [Cassandra Driver Paging](https://apache.github.io/cassandra-java-driver/4.18.0/core/paging/): `AsyncResultSet` và paging state.
-- [Neo4j UNWIND ingestion](https://neo4j.com/docs/data-ingestion-guide/ingestion-methods/unwind/): gom records vào parameterized Cypher.
-- [Neo4j CALL IN TRANSACTIONS](https://neo4j.com/docs/cypher-manual/current/subqueries/subqueries-in-transactions/): inner transactions và implicit mode.
-- [Neo4j Java Driver Transactions](https://neo4j.com/docs/java-manual/current/transactions/): session, managed transaction và retry.
-- [Project Reactor Core](https://projectreactor.io/docs/core/release/reference/): `flatMap`, concurrency, schedulers và backpressure.
-- [OpenTelemetry Java](https://opentelemetry.io/docs/languages/java/): traces và metrics phục vụ phân tích fan-out.
+- [MongoDB `$in`](https://www.mongodb.com/docs/manual/reference/operator/query/in/): membership queries and performance notes.
+- [MongoDB `$lookup`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/lookup/): aggregation joins and pipeline options.
+- [MongoDB `explain`](https://www.mongodb.com/docs/manual/reference/command/explain/): query plans and execution statistics.
+- [MongoDB `bulkWrite`](https://www.mongodb.com/docs/manual/reference/method/db.collection.bulkWrite/): ordered/unordered execution, partial errors, and write batches.
+- [Redis MGET](https://redis.io/docs/latest/commands/mget/): multiple string keys, missing keys, and cluster behavior.
+- [Redis Pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/): RTT reduction and bounded pipeline buffers.
+- [Redis Multi-Key Operations](https://redis.io/docs/latest/develop/using-commands/multi-key-operations/): slots, hash tags, and cluster restrictions.
+- [Redis CROSSSLOT](https://redis.io/docs/latest/develop/reference/errors/common/crossslot/): same-slot requirement for multi-key operations.
+- [Apache Cassandra BATCH](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): semantics of CQL batches.
+- [Cassandra Driver Async](https://apache.github.io/cassandra-java-driver/4.18.0/core/async/): `CompletionStage` and driver callback threads.
+- [Cassandra Driver Paging](https://apache.github.io/cassandra-java-driver/4.18.0/core/paging/): `AsyncResultSet` and paging state.
+- [Neo4j UNWIND ingestion](https://neo4j.com/docs/data-ingestion-guide/ingestion-methods/unwind/): packing records into parameterized Cypher.
+- [Neo4j CALL IN TRANSACTIONS](https://neo4j.com/docs/cypher-manual/current/subqueries/subqueries-in-transactions/): inner transactions and implicit mode.
+- [Neo4j Java Driver Transactions](https://neo4j.com/docs/java-manual/current/transactions/): sessions, managed transactions, and retries.
+- [Project Reactor Core](https://projectreactor.io/docs/core/release/reference/): `flatMap`, concurrency, schedulers, and backpressure.
+- [OpenTelemetry Java](https://opentelemetry.io/docs/languages/java/): traces and metrics for fan-out analysis.
 
-**Lưu ý phiên bản:** các driver, Redis Cluster distributions, Cassandra query engines, Neo4j Cypher syntax và MongoDB bulk APIs có giới hạn khác nhau theo release. Mã Java trong bài minh họa access pattern và kiểm soát lỗi; phải xác minh bằng integration/load tests trên hệ thực, không xem bảng RTT giả định là benchmark.
+**Version note:** drivers, Redis Cluster distributions, Cassandra query engines, Neo4j Cypher syntax, and MongoDB bulk APIs have version-dependent limits. The Java code in this lesson illustrates access patterns and error control; verify with integration/load tests on the real system, and do not treat the hypothetical RTT table as a benchmark.
 
-**Kết luận:** tránh N+1 là tối ưu **luồng truy cập dữ liệu**, không chỉ gộp càng nhiều câu lệnh càng tốt. MongoDB `$in`/`bulkWrite`, Redis `MGET`/pipeline, Neo4j `UNWIND` và Cassandra async fan-out đều hữu ích khi dùng đúng partition/index và business contract. Bài toán được giải quyết khi **độ trễ/tài nguyên giảm nhưng identity, thứ tự, tenant isolation, consistency và xử lý lỗi vẫn đúng** — thay vì chỉ biến 100 requests thành một request quá lớn.
+**Conclusion:** avoiding N+1 means optimizing the **data access flow**, not blindly combining as many statements as possible. MongoDB `$in`/`bulkWrite`, Redis `MGET`/pipelining, Neo4j `UNWIND`, and Cassandra async fan-out are all effective when paired with proper partitions/indexes and business contracts. The problem is solved when **latency and resources drop while identity, ordering, tenant isolation, consistency, and error handling remain intact**—rather than merely turning 100 requests into one oversized request.

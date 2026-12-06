@@ -1,730 +1,730 @@
-# Tự vận hành, operator và dịch vụ quản lý sẵn
+# Self-Managed, Operators, and Managed Kafka Services
 
-Khi đưa Apache Kafka vào production, đội ngũ phải chọn cách triển khai và cách chịu trách nhiệm vận hành cluster. Có ba mô hình phổ biến:
+When bringing Apache Kafka into production, teams must choose a deployment model and decide how operational responsibilities are shared. Three models are common:
 
-- **Tự vận hành (self-managed):** đội ngũ tự provision máy/VM hoặc Kubernetes, cài Kafka, quản lý KRaft, storage, network, security, nâng cấp, mở rộng, giám sát và phục hồi.
-- **Dùng Kubernetes operator:** đội ngũ khai báo trạng thái mong muốn bằng Custom Resource (CR); operator theo dõi và reconcile tài nguyên Kubernetes cùng các thành phần Kafka mà sản phẩm hỗ trợ.
-- **Dịch vụ Kafka quản lý sẵn (managed service):** nhà cung cấp vận hành phần lớn hoặc toàn bộ hạ tầng broker và control plane; đội ngũ tập trung vào topic, client, dữ liệu, quyền truy cập và tích hợp ứng dụng.
+- **Self-managed:** the team provisions bare-metal servers/VMs or Kubernetes, installs Kafka, and manages KRaft, storage, networking, security, upgrades, scaling, monitoring, and recovery.
+- **Kubernetes operator:** the team declares desired state via Custom Resources (CRs); the operator watches and reconciles Kubernetes resources alongside Kafka components supported by the product.
+- **Managed Kafka service:** a cloud provider or streaming platform vendor operates most or all broker infrastructure and the control plane; the team focuses on topics, clients, data, access control, and application integration.
 
-Không có mô hình tốt nhất cho mọi tổ chức. Lựa chọn phụ thuộc vào năng lực SRE/Kafka, yêu cầu kiểm soát, môi trường triển khai, tuân thủ, độ sẵn sàng, chi phí và mức độ khác biệt giữa Kafka cần dùng với những gì nền tảng cung cấp.
+No single model fits every organization. The choice depends on SRE/Kafka expertise, control requirements, deployment environment, compliance, availability targets, cost, and how much the required Kafka capabilities diverge from what a platform offers.
 
-Trong module KAFKA, người học cần hiểu topic, partition, offset, producer, consumer group, replication và KRaft để có thể đánh giá từng mô hình. Dù chọn cách nào, chất lượng vận hành cuối cùng vẫn phụ thuộc vào thiết kế partition, replication factor, min.insync.replicas, producer acks, consumer behavior, data contract, security và kế hoạch phục hồi.
+In the KAFKA module, learners need to understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft to evaluate each model. Regardless of the option chosen, operational quality still depends on partition design, replication factor, `min.insync.replicas`, producer `acks`, consumer behavior, data contracts, security, and recovery planning.
 
-## 1. Ba mô hình triển khai
+## 1. Three Deployment Models
 
-### 1.1. Tự vận hành Kafka
+### 1.1. Self-managed Kafka
 
-Với self-managed, đội ngũ kiểm soát toàn bộ stack. Kafka có thể chạy trên bare metal, VM hoặc Kubernetes mà không có operator chuyên dụng.
+With self-managed deployments, the team controls the entire stack. Kafka can run on bare metal, VMs, or Kubernetes without a specialized operator.
 
-Đội ngũ chịu trách nhiệm:
-- Chọn phần cứng, CPU, RAM, disk và network.
-- Cài đặt Kafka, cấu hình KRaft roles và metadata quorum.
-- Provision broker, listener, advertised listener và storage.
-- Cấu hình TLS, SASL, ACL, quotas và audit.
-- Thiết kế replication, rack awareness và partition placement.
-- Theo dõi broker, controller, ISR, request latency, disk, GC và consumer lag.
-- Nâng cấp Kafka/JDK, rolling restart và thay đổi cấu hình.
-- Mở rộng broker, reassignment partition và cân bằng tải.
-- Backup cấu hình, replication sang cluster DR và kiểm thử failover.
-- Xử lý incident, capacity planning và trực on-call.
+The team is responsible for:
+- Selecting hardware, CPU, RAM, disks, and networking.
+- Installing Kafka, configuring KRaft roles and the metadata quorum.
+- Provisioning brokers, listeners, advertised listeners, and storage.
+- Configuring TLS, SASL, ACLs, quotas, and auditing.
+- Designing replication, rack awareness, and partition placement.
+- Monitoring brokers, controllers, ISR, request latency, disks, GC, and consumer lag.
+- Upgrading Kafka/JDK, running rolling restarts, and modifying configs.
+- Scaling brokers, reassigning partitions, and load balancing.
+- Backing up configs, replicating to DR clusters, and testing failover.
+- Incident response, capacity planning, and on-call rotation.
 
-Self-managed phù hợp khi tổ chức cần quyền kiểm soát sâu, có yêu cầu đặc biệt về phần cứng/network, muốn tùy chỉnh broker hoặc đã có đội ngũ vận hành Kafka đủ kinh nghiệm.
+Self-managed fits organizations needing deep control, specialized hardware/networking, custom broker tuning, or possessing experienced Kafka operations teams.
 
-Chi phí hạ tầng có thể thấp hơn nếu tổ chức tận dụng được phần cứng và nhân lực hiện có. Tuy nhiên, phải tính chi phí kỹ sư, trực 24/7, nâng cấp, bảo mật, giám sát, DR, thay disk và thời gian xử lý incident.
+Direct infrastructure cost can be lower when leveraging existing hardware and staff. However, you must factor in engineering effort, 24/7 on-call, upgrades, security, monitoring, DR, disk replacements, and incident time.
 
 ### 1.2. Kubernetes operator
 
-Kubernetes operator là một ứng dụng điều khiển cluster thông qua Kubernetes API. Operator thường đi kèm Custom Resource Definitions (CRDs) để người dùng mô tả Kafka cluster, node pool, topic, user hoặc connector theo dạng khai báo.
+A Kubernetes operator is an application that manages a cluster through the Kubernetes API. Operators typically ship Custom Resource Definitions (CRDs) allowing users to declaratively describe Kafka clusters, node pools, topics, users, or connectors.
 
-Một số ví dụ:
-- **Strimzi:** operator mã nguồn mở cho Apache Kafka trên Kubernetes; cung cấp các tài nguyên quản lý Kafka, Kafka Connect, topic, user, MirrorMaker 2 và các thành phần liên quan tùy phiên bản.
-- **Confluent for Kubernetes (CFK):** operator cho Confluent Platform, quản lý Kafka, KRaft controllers và các thành phần Confluent theo custom resources.
+Examples:
+- **Strimzi:** open-source operator for Apache Kafka on Kubernetes; provides resources managing Kafka, Kafka Connect, topics, users, MirrorMaker 2, and related components depending on version.
+- **Confluent for Kubernetes (CFK):** operator for Confluent Platform managing Kafka, KRaft controllers, and Confluent components via custom resources.
 
-Operator không phải dịch vụ managed bên ngoài Kubernetes. Đội ngũ vẫn phải vận hành Kubernetes cluster, node, CNI, CSI, storage class, ingress/load balancer, secrets, RBAC, network policy và chính operator.
+An operator is not an external managed service outside Kubernetes. The team still operates the Kubernetes cluster, nodes, CNI, CSI, storage classes, ingress/load balancers, secrets, RBAC, network policies, and the operator itself.
 
-Operator giúp tự động hóa nhiều tác vụ Day-1 và Day-2:
-- Khởi tạo Stateful workloads, Services, ConfigMaps, Secrets và PersistentVolumeClaims.
-- Theo dõi trạng thái thực tế so với trạng thái khai báo.
-- Thực hiện rolling update khi cấu hình hoặc image thay đổi.
-- Tạo listener, certificate hoặc user/topic resource theo khả năng của operator.
-- Quản lý node pool và hỗ trợ các thao tác scale theo quy trình của sản phẩm.
-- Cung cấp status/conditions để người vận hành quan sát tiến trình reconcile.
+Operators automate many Day-1 and Day-2 tasks:
+- Provisioning stateful workloads, Services, ConfigMaps, Secrets, and PersistentVolumeClaims.
+- Continuously comparing actual state against declared state.
+- Performing rolling updates when configs or images change.
+- Creating listeners, certificates, or user/topic resources per operator capabilities.
+- Managing node pools and supporting scaling workflows per product capabilities.
+- Surfacing status/conditions so operators can observe reconciliation progress.
 
-Operator giảm thao tác thủ công và chuẩn hóa quy trình, nhưng không thay thế kiến thức Kafka. Một CR sai có thể gây restart hoặc thay đổi cluster ngoài dự kiến; operator cũng có thể bị lỗi, thiếu quyền, mất kết nối Kubernetes API hoặc không hỗ trợ một thao tác ở phiên bản đang dùng.
+Operators reduce manual toil and standardize workflows, but they do not replace Kafka knowledge. A misconfigured CR can trigger unintended restarts or cluster changes; operators can also fail, lack RBAC permissions, lose API connectivity, or lack support for an action in the running version.
 
-### 1.3. Dịch vụ Kafka quản lý sẵn
+### 1.3. Managed Kafka service
 
-Managed service cung cấp cluster Kafka qua cloud provider hoặc nhà cung cấp streaming platform. Người dùng tạo cluster, chọn region/cluster type và cấu hình client access qua console, API hoặc IaC.
+A managed service delivers Kafka clusters via a cloud provider or streaming platform vendor. Users create clusters, choose regions/cluster types, and configure client access via console, API, or IaC.
 
-Ví dụ trên thị trường:
-- **Amazon MSK:** dịch vụ managed cho Kafka, gồm các kiểu triển khai và tính năng phụ thuộc lựa chọn MSK Provisioned hoặc Serverless.
-- **Confluent Cloud:** dịch vụ streaming managed với Kafka-compatible engine và các thành phần streaming đi kèm tùy gói/cluster type.
-- Các nhà cung cấp managed Kafka khác có thể cung cấp mức kiểm soát, tính tương thích và SLA khác nhau.
+Market examples:
+- **Amazon MSK:** managed Kafka service with deployment types and features depending on MSK Provisioned or Serverless choices.
+- **Confluent Cloud:** managed streaming service with a Kafka-compatible engine and integrated streaming components depending on tier/cluster type.
+- Other managed Kafka providers offer varying levels of control, compatibility, and SLAs.
 
-Nhà cung cấp thường quản lý phần lớn công việc hạ tầng như provision broker, thay thế máy lỗi, vá hệ điều hành, vận hành control plane và một phần nâng cấp/khả năng mở rộng. Phạm vi cụ thể khác nhau theo sản phẩm, tier, region và hợp đồng.
+The provider typically manages core infrastructure tasks such as provisioning brokers, replacing failed machines, OS patching, running the control plane, and handling certain upgrades/scaling operations. Exact scope varies by product, tier, region, and contract.
 
-Đội ngũ sử dụng vẫn chịu trách nhiệm:
-- Thiết kế topic, partition, retention và replication policy trong phạm vi dịch vụ cho phép.
-- Quản lý schema, data contract, producer/consumer và application retry.
-- Cấp quyền client, xác thực và phân quyền theo mô hình của nhà cung cấp.
-- Theo dõi consumer lag, throughput, quota, request errors và chi phí.
-- Quản lý connector, stream processing và tích hợp downstream.
-- Thiết kế DR, cross-region replication và kiểm thử ứng dụng khi failover.
-- Hiểu giới hạn API, version compatibility, feature availability và SLA.
+Consuming teams remain responsible for:
+- Designing topics, partitions, retention, and replication policies within service limits.
+- Managing schemas, data contracts, producers/consumers, and application retries.
+- Granting client access, authentication, and authorization per provider model.
+- Monitoring consumer lag, throughput, quotas, request errors, and costs.
+- Managing connectors, stream processing, and downstream integrations.
+- Designing DR, cross-region replication, and testing application failover.
+- Understanding API limits, version compatibility, feature availability, and SLAs.
 
-Managed service giảm phần việc vận hành broker, nhưng không loại bỏ trách nhiệm về dữ liệu, ứng dụng, security của client, quota và disaster recovery.
+Managed services reduce broker operations toil, yet do not eliminate responsibility for data, applications, client security, quotas, and disaster recovery.
 
-## 2. Operator hoạt động như thế nào?
+## 2. How Does an Operator Work?
 
-Operator triển khai mô hình control loop. Người dùng khai báo desired state trong custom resource. Operator đọc desired state, quan sát actual state của Kubernetes/Kafka, tính phần khác biệt rồi thực hiện hành động để đưa hệ thống về trạng thái mong muốn.
+An operator implements a control loop. Users declare desired state in a custom resource. The operator reads desired state, observes actual Kubernetes/Kafka state, computes differences, and acts to converge the system toward desired state.
 
 ~~~mermaid
 flowchart TD
-    U[Platform engineer cập nhật Kafka CR] --> API[Kubernetes API server]
+    U[Platform engineer updates Kafka CR] --> API[Kubernetes API server]
     API --> STORE[CRD object: desired state]
     STORE --> OP[Kafka Operator]
-    OP --> OBS[Đọc actual state: Pods, PVCs, Services, Kafka status]
-    OBS --> DIFF[So sánh desired và actual state]
+    OP --> OBS[Read actual state: Pods, PVCs, Services, Kafka status]
+    OBS --> DIFF[Compare desired vs actual state]
     DIFF --> ACT[Reconcile: create, update, restart, scale]
     ACT --> K8S[Kubernetes resources]
-    K8S --> BROKERS[Kafka brokers và KRaft controllers]
-    BROKERS --> STATUS[Cập nhật status / conditions]
+    K8S --> BROKERS[Kafka brokers and KRaft controllers]
+    BROKERS --> STATUS[Update status / conditions]
     STATUS --> OP
     STATUS --> U
 ~~~
 
-### 2.1. Desired state và actual state
+### 2.1. Desired state and actual state
 
-Ví dụ người vận hành muốn cluster có ba broker, listener TLS, storage persistent và replication factor phù hợp. Họ cập nhật CR thay vì tự tạo từng StatefulSet, Service và Secret.
+For instance, an operator wants a cluster with three brokers, a TLS listener, persistent storage, and appropriate replication factor. They update the CR rather than creating individual StatefulSets, Services, and Secrets manually.
 
-Operator đọc CR và tạo/cập nhật các resource tương ứng. Nếu một Pod bị xóa ngoài ý muốn, Kubernetes controller và operator có thể tạo lại workload theo cấu hình đã khai báo.
+The operator reads the CR and creates/updates the corresponding resources. If a Pod is accidentally deleted, Kubernetes controllers and the operator recreate the workload per the declared config.
 
-Cần phân biệt:
-- **Desired state:** cấu hình trong CR, Helm values hoặc manifest.
-- **Actual state:** Pod, PVC, Service, Kafka process và cluster state đang thực sự chạy.
-- **Status/conditions:** trạng thái reconcile, lỗi hoặc điều kiện chưa đạt.
+Distinguish:
+- **Desired state:** configuration in CRs, Helm values, or manifests.
+- **Actual state:** currently running Pods, PVCs, Services, Kafka processes, and cluster state.
+- **Status/conditions:** reconciliation state, errors, or unmet conditions.
 
-Lệnh kubectl apply thành công chỉ cho biết API server nhận manifest. Nó không chứng minh broker đã sẵn sàng, partition đã cân bằng hoặc producer/consumer đã hoạt động.
+`kubectl apply` succeeding only confirms the API server accepted the manifest. It does not prove brokers are ready, partitions are balanced, or producers/consumers are working.
 
-### 2.2. Reconciliation là vòng lặp liên tục
+### 2.2. Reconciliation is a continuous loop
 
-Operator thường reconcile khi:
-- CR được tạo hoặc cập nhật.
-- Resource được watch thay đổi.
-- Có sự kiện restart hoặc lỗi.
-- Đến chu kỳ reconcile định kỳ.
-- Một thao tác trước đó chưa hoàn tất và cần tiếp tục.
+Operators typically reconcile when:
+- A CR is created or updated.
+- A watched resource changes.
+- A restart or error event occurs.
+- A periodic reconciliation interval fires.
+- A previous operation was incomplete and needs continuation.
 
-Một thay đổi nhỏ trong CR có thể dẫn đến rolling restart nếu thay đổi đó tác động đến Pod template hoặc cấu hình cần restart. Hãy đọc tài liệu operator/version để biết trường nào có thể thay đổi động và trường nào yêu cầu restart.
+A small edit in a CR can trigger a rolling restart if it affects the Pod template or restart-required configs. Consult operator/version docs to see which fields update dynamically and which require restarts.
 
-Không chỉnh sửa trực tiếp tài nguyên do operator quản lý nếu không có hướng dẫn. Operator có thể ghi đè thay đổi thủ công ở vòng reconcile tiếp theo.
+Never manually edit resources owned by an operator without explicit instructions. The operator may overwrite manual changes on its next reconciliation loop.
 
-### 2.3. Operator không tự động hóa mọi thao tác Kafka
+### 2.3. Operators do not automate every Kafka operation
 
-Operator có thể tạo broker và xử lý lifecycle Pod, nhưng một số thao tác vẫn cần quyết định của người vận hành:
-- Chọn replication factor và min.insync.replicas.
-- Quyết định khi nào thêm hoặc bỏ broker.
-- Kiểm soát tốc độ partition reassignment.
-- Đánh giá ISR và capacity trước rolling update.
-- Thiết kế retention, compaction và quota.
-- Đặt chính sách ACL, schema compatibility và data ownership.
-- Lập kế hoạch DR và xác định RPO/RTO.
-- Điều tra consumer lag hoặc application bug.
+An operator can spin up brokers and handle Pod lifecycles, yet many decisions remain with operators:
+- Choosing replication factor and `min.insync.replicas`.
+- Deciding when to add or remove brokers.
+- Controlling partition reassignment speeds.
+- Assessing ISR and capacity before rolling updates.
+- Designing retention, compaction, and quotas.
+- Setting ACL policies, schema compatibility, and data ownership.
+- Planning DR and defining RPO/RTO.
+- Investigating consumer lag or application bugs.
 
-Một số operator tích hợp Cruise Control hoặc công cụ cân bằng partition, nhưng phải bật và cấu hình đúng. Không giả định mọi operator tự động di chuyển dữ liệu hoặc cân bằng partition chỉ vì số broker đã tăng.
+Some operators integrate Cruise Control or partition-balancing tools, but these must be enabled and configured properly. Never assume every operator automatically moves data or rebalances partitions simply because broker count increased.
 
-## 3. So sánh trách nhiệm vận hành
+## 3. Comparing Operational Responsibilities
 
-Bảng dưới đây mô tả xu hướng chung. Phạm vi thực tế phải đối chiếu với operator hoặc managed service cụ thể.
+The table below shows general patterns. Always verify actual scope against the specific operator or managed service.
 
-| Công việc | Self-managed | Kubernetes operator | Managed service |
+| Task | Self-managed | Kubernetes operator | Managed service |
 |---|---|---|---|
-| Phần cứng/VM | Đội ngũ | Đội ngũ/Kubernetes platform | Nhà cung cấp |
-| Kubernetes cluster | Nếu dùng K8s thì đội ngũ | Đội ngũ | Thường không lộ ra cho khách hàng |
-| Cài Kafka broker | Đội ngũ | Operator hỗ trợ | Nhà cung cấp |
-| KRaft controller lifecycle | Đội ngũ | Operator hỗ trợ theo phiên bản | Nhà cung cấp |
-| OS patching | Đội ngũ | Đội ngũ quản lý node; operator quản lý workload | Nhà cung cấp |
-| Kafka upgrade | Đội ngũ | Đội ngũ chọn phiên bản, operator thực hiện theo quy trình | Nhà cung cấp hoặc theo maintenance policy |
-| Disk/PVC | Đội ngũ | Đội ngũ + CSI/operator | Nhà cung cấp |
-| Topic/partition | Đội ngũ | Có thể khai báo qua Topic Operator/API | Người dùng qua API/console trong giới hạn dịch vụ |
-| Client/schema | Đội ngũ | Đội ngũ | Đội ngũ |
-| ACL/identity | Đội ngũ | Đội ngũ, operator có thể hỗ trợ user/cert | Người dùng theo IAM/ACL của dịch vụ |
-| Monitoring broker | Đội ngũ | Đội ngũ; operator cung cấp status/metrics integration | Nhà cung cấp metrics + người dùng theo dõi workload |
-| Consumer lag | Đội ngũ | Đội ngũ | Đội ngũ |
-| Capacity planning | Đội ngũ | Đội ngũ | Chia sẻ với nhà cung cấp |
-| Backup/DR | Đội ngũ | Đội ngũ | Chia sẻ; phụ thuộc dịch vụ |
-| Incident application | Đội ngũ | Đội ngũ | Đội ngũ |
-| Broker infrastructure incident | Đội ngũ | Đội ngũ và operator/Kubernetes | Nhà cung cấp |
+| Hardware/VMs | Team | Team/Kubernetes platform | Provider |
+| Kubernetes cluster | Team if using K8s | Team | Usually hidden from customers |
+| Installing Kafka brokers | Team | Assisted by operator | Provider |
+| KRaft controller lifecycle | Team | Assisted by operator per version | Provider |
+| OS patching | Team | Team manages nodes; operator manages workloads | Provider |
+| Kafka upgrades | Team | Team chooses version; operator executes workflow | Provider or per maintenance policy |
+| Disks/PVCs | Team | Team + CSI/operator | Provider |
+| Topics/partitions | Team | Declarable via Topic Operator/API | User via API/console within service limits |
+| Clients/schemas | Team | Team | Team |
+| ACLs/identities | Team | Team; operator may assist users/certs | User via service IAM/ACLs |
+| Broker monitoring | Team | Team; operator provides status/metrics integration | Provider metrics + user monitors workloads |
+| Consumer lag | Team | Team | Team |
+| Capacity planning | Team | Team | Shared with provider |
+| Backup/DR | Team | Team | Shared; depends on service |
+| Application incidents | Team | Team | Team |
+| Broker infrastructure incidents | Team | Team and operator/Kubernetes | Provider |
 
 ### 3.1. Shared responsibility
 
-Một lỗi thường gặp là nghĩ rằng managed service hoặc operator sẽ chịu trách nhiệm cho toàn bộ hệ thống event streaming.
+A common mistake is assuming a managed service or operator owns the entire event streaming system.
 
-Ví dụ:
-- Provider có thể thay broker lỗi, nhưng consumer vẫn có thể xử lý chậm và lag tăng.
-- Operator có thể tạo lại Pod, nhưng PVC có thể không mount được do CSI hoặc storage backend.
-- Provider có thể bảo đảm SLA của control plane, nhưng ứng dụng vẫn có thể mất event do cấu hình producer/consumer sai.
-- Operator có thể tạo KafkaUser, nhưng quyền ACL cấp ra có thể quá rộng nếu manifest được thiết kế sai.
-- Managed service có thể có replication ở nhiều AZ, nhưng điều đó không tự động tạo DR ở region khác.
+Examples:
+- A provider may replace a failed broker, yet consumers can still process slowly and build lag.
+- An operator may recreate a Pod, yet the PVC may fail to mount due to CSI or storage backend issues.
+- A provider may guarantee control plane SLA, yet applications can still lose events due to misconfigured producers/consumers.
+- An operator may create a `KafkaUser`, yet granted ACLs can be overly permissive if manifests are poorly designed.
+- A managed service may replicate across multiple AZs, yet that does not automatically provide cross-region DR.
 
-Cần có ma trận ownership và escalation path giữa application team, platform team, security, cloud provider và vendor support.
+Establish an ownership matrix and escalation path across application teams, platform teams, security, cloud providers, and vendor support.
 
-## 4. Khi nào nên chọn self-managed?
+## 4. When to Choose Self-Managed
 
-Self-managed thường phù hợp khi có một hoặc nhiều điều kiện:
+Self-managed is typically suitable when one or more conditions apply:
 
-- Cần kiểm soát sâu cấu hình broker, OS, storage, network hoặc rack placement.
-- Có phần cứng/on-premises hoặc yêu cầu triển khai trong datacenter riêng.
-- Có quy định dữ liệu hoặc network không cho phép dùng dịch vụ cloud bên ngoài.
-- Workload lớn và ổn định, tổ chức có khả năng tối ưu chi phí hạ tầng.
-- Đã có đội Kafka/SRE vận hành cluster, on-call và DR.
-- Cần thử nghiệm hoặc tích hợp thành phần mà managed service chưa hỗ trợ.
-- Muốn tự kiểm soát lịch nâng cấp, bảo trì và vòng đời broker.
+- Deep control over broker configs, OS, storage, networking, or rack placement is needed.
+- On-premises hardware or private datacenter deployment is required.
+- Data or network regulations disallow external cloud services.
+- Workloads are large and steady, allowing the organization to optimize infrastructure costs.
+- An experienced Kafka/SRE team already operates clusters, on-call, and DR.
+- Experimental or custom components unsupported by managed services are required.
+- Full control over upgrade schedules, maintenance, and broker lifecycles is desired.
 
-Self-managed không phù hợp nếu cluster quan trọng nhưng không có người trực, không có quy trình nâng cấp, không theo dõi ISR/disk hoặc không kiểm thử phục hồi. Một cluster tự host có thể chạy tốt trong demo nhưng trở thành rủi ro vận hành khi tải và số team sử dụng tăng.
+Self-managed is unsuitable for critical clusters lacking dedicated on-call staff, upgrade workflows, ISR/disk monitoring, or tested recovery procedures. A self-hosted cluster may run fine in demos yet become an operational liability as load and tenant counts grow.
 
-### 4.1. Những chi phí thường bị bỏ sót
+### 4.1. Commonly overlooked costs
 
-Không chỉ tính VM và disk. Tổng chi phí còn gồm:
-- Kỹ sư platform/SRE và thời gian on-call.
-- Monitoring, logging, tracing và alerting.
-- Backup, replication sang DR và storage dự phòng.
-- Network load balancer, cross-AZ traffic và data transfer.
-- Patch, vulnerability management và certificate rotation.
-- Test nâng cấp, capacity test và chaos/failure test.
-- Chi phí incident, downtime và cơ hội bị mất.
+Do not count VM and disk prices alone. Total cost also includes:
+- Platform/SRE engineering time and on-call rotations.
+- Monitoring, logging, tracing, and alerting infrastructure.
+- Backups, DR replication, and standby storage.
+- Network load balancers, cross-AZ traffic, and data transfer.
+- Patching, vulnerability management, and certificate rotation.
+- Upgrade testing, capacity testing, and chaos/failure testing.
+- Cost of incidents, downtime, and lost opportunity.
 
-Nếu không tính các khoản này, self-managed có thể trông rẻ hơn nhiều so với thực tế.
+Ignoring these factors makes self-managed appear artificially cheaper than reality.
 
-## 5. Khi nào nên chọn Kubernetes operator?
+## 5. When to Choose a Kubernetes Operator
 
-Operator phù hợp khi tổ chức đã chuẩn hóa Kubernetes và muốn Kafka trở thành một platform service có thể quản lý bằng GitOps hoặc quy trình declarative.
+An operator fits organizations standardized on Kubernetes that want Kafka offered as a platform service managed via GitOps or declarative workflows.
 
-Điều kiện nên có:
-- Kubernetes platform production với node pool, CNI, CSI và RBAC ổn định.
-- Persistent storage có performance và durability phù hợp cho Kafka.
-- Đội ngũ hiểu StatefulSet, PodDisruptionBudget, scheduling và network policy.
-- Có quy trình quản lý CRD/operator version.
-- Có kiểm thử rolling update và storage recovery.
-- Có người chịu trách nhiệm Kafka semantics bên cạnh Kubernetes platform.
+Recommended prerequisites:
+- Production Kubernetes platform with stable node pools, CNI, CSI, and RBAC.
+- Persistent storage offering Kafka-grade performance and durability.
+- Team fluent in StatefulSets, PodDisruptionBudgets, scheduling, and network policies.
+- Process for managing CRD/operator versions.
+- Tested rolling update and storage recovery procedures.
+- Engineers owning Kafka semantics alongside the Kubernetes platform.
 
-### 5.1. Lợi ích
+### 5.1. Benefits
 
-- Cấu hình cluster được version-control trong Git.
-- Tái tạo môi trường dev/staging/prod có tính nhất quán.
-- Tự động tạo resource Kubernetes và hỗ trợ lifecycle.
-- Có thể quản lý topic/user theo manifest nếu operator hỗ trợ.
-- Tích hợp sẵn với secret, certificate và RBAC của Kubernetes.
-- Dễ chuẩn hóa quy trình provisioning và change review.
+- Cluster configurations version-controlled in Git.
+- Consistent reproduction across dev/staging/prod environments.
+- Automated Kubernetes resource creation and lifecycle support.
+- Declarative topic/user management if supported by the operator.
+- Native integration with Kubernetes secrets, certificates, and RBAC.
+- Standardized provisioning and change review workflows.
 
-### 5.2. Rủi ro và giới hạn
+### 5.2. Risks and limitations
 
-- Kafka phụ thuộc chất lượng Kubernetes control plane, node và storage.
-- Pod restart hoặc rescheduling không đồng nghĩa broker đã phục hồi dữ liệu và ISR.
-- PVC và storage class có thể giới hạn khả năng di chuyển hoặc mở rộng.
-- Operator/CRD upgrade có compatibility matrix riêng.
-- CR sai hoặc rollout không kiểm soát có thể restart nhiều broker.
-- Debug cần hiểu đồng thời Kafka, Kubernetes, CNI, CSI và operator.
-- Một số thay đổi yêu cầu restart hoặc migration có thứ tự cụ thể.
+- Kafka depends on the health of the Kubernetes control plane, nodes, and storage.
+- Pod restarts or rescheduling do not guarantee brokers have recovered data and ISR.
+- PVCs and storage classes can constrain mobility or resizing.
+- Operator/CRD upgrades follow separate compatibility matrices.
+- Misconfigured CRs or uncontrolled rollouts can restart many brokers.
+- Debugging requires simultaneous mastery of Kafka, Kubernetes, CNI, CSI, and the operator.
+- Certain changes require ordered restarts or migrations.
 
-### 5.3. Thiết kế Kubernetes cho Kafka
+### 5.3. Designing Kubernetes for Kafka
 
-Các điểm cần kiểm tra:
+Areas to verify:
 
 **Node placement**
-- Dùng anti-affinity hoặc topology spread để tránh đặt nhiều broker trên cùng node/rack khi mục tiêu là fault isolation.
-- Tách broker và KRaft controller nếu topology và tải yêu cầu.
-- Tránh để broker cùng replica set tập trung trên một availability zone.
-- Đảm bảo node có CPU/RAM và network headroom.
+- Use anti-affinity or topology spread to avoid co-locating brokers on the same node/rack when fault isolation is required.
+- Separate brokers and KRaft controllers if topology and load demand it.
+- Avoid concentrating brokers of the same replica set in one availability zone.
+- Ensure nodes maintain CPU/RAM and network headroom.
 
 **Storage**
-- Dùng persistent volume có latency/throughput ổn định.
-- Kiểm tra reclaim policy, volume expansion và snapshot behavior.
-- Không dùng ephemeral container filesystem làm nơi lưu log production.
-- Đánh giá IOPS, throughput, burst limit và network storage latency.
-- Kiểm thử Pod reschedule và volume reattach.
+- Use persistent volumes with predictable latency/throughput.
+- Verify reclaim policies, volume expansion, and snapshot behavior.
+- Never use ephemeral container filesystems for production logs.
+- Evaluate IOPS, throughput, burst limits, and network storage latency.
+- Test Pod rescheduling and volume reattachment.
 
 **Disruption**
-- Cấu hình PodDisruptionBudget phù hợp.
-- Tránh drain đồng thời nhiều node có broker replica của cùng partition.
-- Thực hiện bảo trì node theo từng bước và quan sát ISR.
-- Đảm bảo rolling restart không làm mất quorum controller.
+- Configure appropriate PodDisruptionBudgets.
+- Avoid draining multiple nodes holding replicas of the same partition simultaneously.
+- Perform node maintenance incrementally while watching ISR.
+- Ensure rolling restarts preserve controller quorum majority.
 
 **Network**
-- Kiểm tra advertised listeners có thể truy cập từ client ngoài cluster.
-- Cấu hình load balancer/bootstrap và per-broker endpoint phù hợp.
-- NetworkPolicy phải cho phép broker, controller, metrics, operator và client traffic cần thiết.
-- Kiểm tra DNS, TLS SAN và đường đi cross-zone.
+- Confirm advertised listeners are reachable from external clients.
+- Configure load balancers/bootstrap and per-broker endpoints appropriately.
+- Ensure `NetworkPolicy` permits required broker, controller, metrics, operator, and client traffic.
+- Check DNS, TLS SANs, and cross-zone traffic paths.
 
-## 6. Khi nào nên chọn managed Kafka service?
+## 6. When to Choose a Managed Kafka Service
 
-Managed service phù hợp khi tổ chức muốn giảm trách nhiệm vận hành broker và tập trung nguồn lực vào ứng dụng, dữ liệu và sản phẩm.
+A managed service fits organizations wanting to offload broker operations and focus engineering on applications, data, and products.
 
-Các trường hợp thường phù hợp:
-- Đội ngũ nhỏ chưa có Kafka SRE/on-call.
-- Muốn triển khai nhanh trên cloud.
-- Workload cần khả năng tăng/giảm theo dịch vụ cung cấp.
-- Muốn tích hợp IAM, VPC, monitoring và billing cloud.
-- Không cần custom broker-level behavior ngoài phạm vi dịch vụ.
-- Chấp nhận service limits, version support và maintenance policy của provider.
+Commonly fitting cases:
+- Small teams without dedicated Kafka SRE/on-call.
+- Fast time-to-deployment in the cloud.
+- Workloads needing elasticity within the service's scaling model.
+- Desire for native integration with cloud IAM, VPCs, monitoring, and billing.
+- No need for custom broker-level tweaks outside service boundaries.
+- Willingness to accept the provider's service limits, version support, and maintenance policies.
 
-### 6.1. Lợi ích
+### 6.1. Benefits
 
-- Không phải tự mua, cài và thay máy broker.
-- Provider quản lý phần lớn việc patching và broker infrastructure.
-- Có thể tích hợp private networking, IAM và monitoring cloud.
-- Có mô hình pricing theo cluster, capacity hoặc throughput tùy dịch vụ.
-- Có support/escalation path theo hợp đồng.
-- Một số dịch vụ cung cấp Kafka Connect, Schema Registry, replication hoặc stream processing như thành phần tích hợp.
+- No procuring, installing, or replacing broker hosts.
+- Provider manages most patching and broker infrastructure.
+- Integrates with private networking, IAM, and cloud monitoring.
+- Pricing models tied to clusters, capacity, or throughput depending on the service.
+- Contractual support and escalation paths.
+- Some services bundle Kafka Connect, Schema Registry, replication, or stream processing.
 
-### 6.2. Giới hạn cần đánh giá
+### 6.2. Limitations to evaluate
 
-- Không phải mọi Kafka API, config hoặc feature đều được expose giống self-managed.
-- Quota, partition count, message size, connection và throughput có thể có giới hạn.
-- Một số thao tác broker-level không cho phép khách hàng thực hiện.
-- Chi phí data transfer, cross-region và storage có thể tăng nhanh.
-- Region, cloud provider và network topology có thể tạo lock-in.
-- Maintenance, upgrade và scaling có thể theo lịch/quy trình provider.
-- SLA của dịch vụ không thay thế SLA của ứng dụng hoặc data pipeline.
+- Not every Kafka API, config, or feature is exposed identically to self-managed.
+- Quotas, partition counts, message sizes, connections, and throughput may have hard limits.
+- Certain broker-level operations are disallowed for customers.
+- Data transfer, cross-region, and storage costs can grow quickly.
+- Regions, cloud providers, and network topologies can introduce lock-in.
+- Maintenance, upgrades, and scaling may follow provider schedules/workflows.
+- Service SLAs do not replace application or data pipeline SLAs.
 
-### 6.3. Đọc kỹ compatibility trước khi chọn
+### 6.3. Check compatibility thoroughly before choosing
 
-Không chỉ hỏi “dịch vụ có Kafka API không?”. Cần kiểm tra:
-- Kafka protocol/API compatibility và version support.
-- Producer/consumer client version được khuyến nghị.
-- Transactions và idempotent producer.
-- Compression codecs và message size limits.
-- Consumer group behavior và offset management.
-- ACL, IAM, OAuth/SASL và certificate requirements.
-- Topic configs, retention, compaction và quotas.
+Do not merely ask "does it speak the Kafka protocol?". Verify:
+- Kafka protocol/API compatibility and supported versions.
+- Recommended producer/consumer client versions.
+- Transactions and idempotent producers.
+- Compression codecs and message size limits.
+- Consumer group behavior and offset management.
+- ACL, IAM, OAuth/SASL, and certificate requirements.
+- Topic configs, retention, compaction, and quotas.
 - Kafka Connect connector availability.
-- MirrorMaker 2, Cluster Linking hoặc cơ chế replication tương đương.
-- Metrics, audit log, schema registry và governance.
-- Export/egress path nếu cần chuyển dữ liệu sang nhà cung cấp khác.
+- MirrorMaker 2, Cluster Linking, or equivalent replication mechanisms.
+- Metrics, audit logs, schema registry, and governance.
+- Data/config export paths if migrating away later.
 
-Một ứng dụng chạy được với Kafka client không có nghĩa mọi tính năng vận hành Kafka đều có sẵn.
+An application connecting with a Kafka client does not guarantee every operational Kafka feature is supported.
 
-## 7. So sánh tổng thể
+## 7. Overall Comparison
 
-| Tiêu chí | Self-managed | Kubernetes operator | Managed service |
+| Criterion | Self-managed | Kubernetes operator | Managed service |
 |---|---|---|---|
-| Quyền kiểm soát broker | Cao nhất | Cao, trong phạm vi operator | Thấp hơn |
-| Công sức vận hành broker | Rất cao | Trung bình đến cao | Thấp hơn |
-| Phụ thuộc Kubernetes | Không bắt buộc | Bắt buộc | Thường không |
-| Tự quản lý OS/hardware | Có | Có ở tầng Kubernetes/node | Provider |
-| Tự quản lý Kafka upgrade | Có quyết định và thực thi | Có quyết định; operator hỗ trợ thực thi | Provider hoặc theo quy trình dịch vụ |
-| Tự quản lý storage | Có | Có, gồm CSI/PVC | Provider |
-| Customization broker | Rộng | Phụ thuộc CRD/operator | Theo giới hạn dịch vụ |
-| Time-to-market | Chậm hơn nếu chưa có platform | Nhanh khi K8s đã chuẩn hóa | Thường nhanh |
-| Chi phí trực tiếp | Hạ tầng và nhân lực | K8s + Kafka + nhân lực | Phí dịch vụ và data transfer |
-| Lock-in | Thấp hơn nếu dùng Apache Kafka chuẩn | Có thêm dependency operator/CRD | Phụ thuộc API và dịch vụ |
-| Phù hợp | Đội Kafka/SRE mạnh, cần kiểm soát | Nền tảng Kubernetes trưởng thành | Muốn giảm vận hành broker |
+| Broker control | Highest | High, within operator scope | Lower |
+| Broker operational effort | Very high | Medium to high | Lower |
+| Kubernetes dependency | Optional | Mandatory | Typically none |
+| OS/hardware management | Self | Self at Kubernetes/node layer | Provider |
+| Kafka upgrades | Decide and execute | Decide; operator assists execution | Provider or per service workflow |
+| Storage management | Self | Self, including CSI/PVC | Provider |
+| Broker customization | Broad | Dependent on CRD/operator | Within service limits |
+| Time-to-market | Slower without existing platform | Fast when K8s is standardized | Typically fast |
+| Direct costs | Infrastructure and staff | K8s + Kafka + staff | Service fees and data transfer |
+| Lock-in | Lower with standard Apache Kafka | Adds operator/CRD dependency | Dependent on provider APIs, quotas, and features |
+| Best fit | Strong Kafka/SRE team needing control | Mature Kubernetes platform | Teams wanting minimal broker operations |
 
-### 7.1. Cây quyết định đơn giản
+### 7.1. Simple decision tree
 
 ~~~mermaid
 flowchart TD
-    A[Chọn mô hình Kafka] --> B{Có đội ngũ vận hành Kafka 24/7?}
-    B -->|Không| C{Managed service đáp ứng compliance và feature?}
-    C -->|Có| M[Managed Kafka]
-    C -->|Không| D{Có Kubernetes platform production?}
-    D -->|Có| O[Operator + platform SRE]
-    D -->|Không| E[Đầu tư platform/SRE hoặc thiết kế lại yêu cầu]
-    B -->|Có| F{Cần kiểm soát broker/OS/storage sâu?}
-    F -->|Có| S[Self-managed]
-    F -->|Không| G{Đã chuẩn hóa Kubernetes?}
-    G -->|Có| O
-    G -->|Không| M
+    A[Choose Kafka model] --> B{Have 24/7 Kafka operations team?}
+    B -->|No| C{Managed service meets compliance and features?}
+    C -->|Yes| M[Managed Kafka]
+    C -->|No| D{Have production Kubernetes platform?}
+    D -->|Yes| O[Operator + platform SRE]
+    D -->|No| E[Invest in platform/SRE or redesign requirements]
+    B -->|Yes| F{Need deep broker/OS/storage control?}
+    F -->|Yes| S[Self-managed]
+    F -->|No| G{Standardized on Kubernetes?}
+    G -->|Yes| O
+    G -->|No| M
 ~~~
 
-Đây là bộ lọc ban đầu. Trước khi quyết định, cần kiểm tra workload, data residency, compatibility, DR, network, cost và support contract.
+This is an initial filter. Before finalizing, evaluate workloads, data residency, compatibility, DR, networking, cost, and support contracts.
 
-## 8. Quản lý vòng đời cluster
+## 8. Cluster Lifecycle Management
 
-Dù triển khai theo mô hình nào, Kafka có các hoạt động lifecycle cần được quản lý theo quy trình.
+Regardless of deployment model, Kafka lifecycle operations must follow structured processes.
 
 ### 8.1. Provisioning
 
-Trước khi tạo cluster:
-1. Ước lượng throughput ingress/egress và peak burst.
-2. Tính partition count, replication factor và retention.
-3. Xác định số broker, controller quorum và fault domains.
-4. Chọn storage capacity, IOPS, throughput và growth headroom.
-5. Thiết kế listener, TLS, SASL/IAM và ACL.
-6. Xác định topic naming, ownership, quotas và data contract.
-7. Thiết kế metrics, logs, alert và on-call.
-8. Lập RPO/RTO và DR topology.
-9. Xác định version Kafka, JDK/client compatibility.
-10. Tạo môi trường staging có cấu hình gần production để kiểm thử.
+Before creating a cluster:
+1. Estimate ingress/egress throughput and peak bursts.
+2. Calculate partition counts, replication factors, and retention.
+3. Determine broker count, controller quorum, and fault domains.
+4. Select storage capacity, IOPS, throughput, and growth headroom.
+5. Design listeners, TLS, SASL/IAM, and ACLs.
+6. Define topic naming, ownership, quotas, and data contracts.
+7. Set up metrics, logs, alerts, and on-call.
+8. Define RPO/RTO and DR topology.
+9. Pin Kafka, JDK, and client versions for compatibility.
+10. Build a staging environment closely mirroring production for testing.
 
-### 8.2. KRaft và controller quorum
+### 8.2. KRaft and the controller quorum
 
-Trong KRaft, metadata cluster được quản lý bởi controller quorum. Khi chọn mô hình triển khai:
-- Xác định controller roles và broker roles.
-- Với cluster production, xem xét tách controller và broker nếu yêu cầu tải/availability phù hợp.
-- Bảo đảm controller quorum có số node và failure-domain placement hợp lý.
-- Theo dõi metadata quorum lag, leader và trạng thái controller.
-- Bảo vệ metadata log directory và quy trình thay controller.
-- Không coi việc khởi động lại broker là thao tác tương đương khởi động controller.
+In KRaft, cluster metadata is managed by the controller quorum. When choosing a model:
+- Define controller roles and broker roles.
+- For production clusters, consider separating controllers and brokers if load/availability warrants it.
+- Ensure the controller quorum has proper node counts and failure-domain placement.
+- Monitor metadata quorum lag, leader, and controller status.
+- Protect metadata log directories and controller replacement procedures.
+- Never treat restarting a broker as equivalent to restarting a controller.
 
-Operator có thể quản lý lifecycle controller theo version. Managed service có thể ẩn topology controller khỏi người dùng. Self-managed yêu cầu đội ngũ tự hiểu và vận hành quorum.
+Operators may manage controller lifecycles by version. Managed services may hide controller topology from users. Self-managed requires the team to understand and operate the quorum directly.
 
-### 8.3. Upgrade Kafka
+### 8.3. Upgrading Kafka
 
-Upgrade cần kế hoạch cho broker, controller, protocol/metadata version, client và các thành phần tích hợp.
+Upgrades require planning for brokers, controllers, protocol/metadata versions, clients, and ecosystem integrations.
 
-Checklist trước upgrade:
-- Đọc upgrade guide của đúng Kafka release và operator/provider.
-- Kiểm tra version hiện tại, version đích và upgrade path được hỗ trợ.
-- Kiểm tra không có offline partition và under-replicated partition chưa xử lý.
-- Xác minh ISR đủ an toàn cho rolling restart.
-- Kiểm tra disk, CPU, memory và network headroom.
-- Kiểm tra producer/consumer/Connect/Streams client compatibility.
-- Xác nhận backup/DR và phương án rollback.
-- Thực hiện staging upgrade trước production.
-- Chọn maintenance window và thông báo owner.
+Pre-upgrade checklist:
+- Read the upgrade guide for the exact Kafka release and operator/provider.
+- Check current version, target version, and supported upgrade paths.
+- Confirm zero unresolved offline or under-replicated partitions.
+- Confirm ISR can safely sustain rolling restarts.
+- Check disk, CPU, memory, and network headroom.
+- Check producer/consumer/Connect/Streams client compatibility.
+- Confirm backups/DR and rollback options.
+- Upgrade staging before production.
+- Choose a maintenance window and notify owners.
 
-Trong rolling upgrade:
-1. Thực hiện theo thứ tự được tài liệu phiên bản yêu cầu.
-2. Restart hoặc upgrade từng broker/controller theo batch được hỗ trợ.
-3. Chờ node quay lại và replica bắt kịp.
-4. Kiểm tra ISR, offline partition, request latency và consumer lag.
-5. Dừng rollout nếu cluster mất quorum, ISR giảm hoặc latency vượt ngưỡng.
-6. Chỉ tiếp tục khi health gate đạt.
+During rolling upgrades:
+1. Follow the exact order required by release documentation.
+2. Restart or upgrade brokers/controllers in supported batches.
+3. Wait for nodes to rejoin and replicas to catch up.
+4. Check ISR, offline partitions, request latency, and consumer lag.
+5. Halt rollout if the cluster loses quorum, ISR drops, or latency breaches thresholds.
+6. Advance only when health gates pass.
 
-Không gộp nhiều thay đổi lớn vào cùng một lần upgrade. Ví dụ, đổi Kafka version, thay storage class, thay TLS CA và scale broker cùng lúc sẽ làm khó xác định nguyên nhân nếu cluster không ổn định.
+Do not bundle multiple major changes into the same upgrade. Changing Kafka version, storage class, TLS CA, and scaling brokers together makes diagnosing instability far harder.
 
-### 8.4. Operator upgrade và Kafka upgrade là hai lớp khác nhau
+### 8.4. Operator upgrades and Kafka upgrades are two separate layers
 
-Với operator, cần phân biệt:
-- Phiên bản operator/CRD.
-- Phiên bản Kafka broker/controller.
-- Phiên bản các thành phần như Connect, Schema Registry, MirrorMaker.
-- Phiên bản Kubernetes, CNI và CSI.
+With operators, distinguish:
+- Operator/CRD version.
+- Kafka broker/controller version.
+- Component versions such as Connect, Schema Registry, and MirrorMaker.
+- Kubernetes, CNI, and CSI versions.
 
-Nâng operator có thể thay đổi CRD, reconciliation behavior, init container hoặc Pod template và dẫn đến rolling restart. Nâng Kafka component có upgrade path riêng. Phải đọc tài liệu compatibility matrix và thứ tự nâng cấp của từng sản phẩm.
+Upgrading the operator can alter CRDs, reconciliation logic, init containers, or Pod templates, triggering rolling restarts. Upgrading Kafka components follows its own upgrade path. Always consult compatibility matrices and upgrade ordering for each product.
 
 ### 8.5. Managed service maintenance
 
-Với managed service, provider có thể chủ động quản lý maintenance và broker upgrade. Người dùng cần:
-- Theo dõi thông báo maintenance và version lifecycle.
-- Biết cluster có auto-upgrade hay cần chọn phiên bản.
-- Kiểm tra client compatibility và deprecation.
-- Hiểu maintenance window, failover và connection reset behavior.
-- Kiểm thử retry/reconnect của client.
-- Xác minh service SLA, support plan và escalation process.
+With managed services, the provider may proactively run maintenance and broker upgrades. Users must:
+- Track maintenance notices and version lifecycles.
+- Know whether clusters auto-upgrade or require version selection.
+- Check client compatibility and deprecations.
+- Understand maintenance windows, failover, and connection reset behavior.
+- Test client retry/reconnect behavior.
+- Verify service SLAs, support plans, and escalation paths.
 
-Provider thực hiện thay đổi hạ tầng không có nghĩa ứng dụng không cần kiểm thử.
+Provider-managed infrastructure changes do not absolve applications from testing.
 
-## 9. Mở rộng cluster và cân bằng dữ liệu
+## 9. Scaling Clusters and Balancing Data
 
-### 9.1. Scale up và scale out
+### 9.1. Scale up and scale out
 
-- **Scale up:** tăng CPU, RAM hoặc storage của node/broker hiện có, nếu nền tảng cho phép.
-- **Scale out:** thêm broker/node để tăng capacity hoặc phân tán tải.
-- **Partition reassignment:** di chuyển replica/leader giữa broker để phân bố dữ liệu.
-- **Topic partition expansion:** tăng số partition của topic, ảnh hưởng key mapping và ordering assumptions.
+- **Scale up:** increase CPU, RAM, or storage on existing nodes/brokers where supported.
+- **Scale out:** add brokers/nodes to expand capacity or spread load.
+- **Partition reassignment:** move replicas/leaders between brokers to balance data.
+- **Topic partition expansion:** increase a topic's partition count, impacting key mapping and ordering assumptions.
 
-Thêm broker không tự động làm mọi partition được phân bố đều. Cần reassignment hoặc cơ chế cân bằng tương ứng. Tăng partition của topic cũng không tự động tăng throughput nếu consumer, key distribution hoặc downstream là bottleneck.
+Adding brokers does not automatically distribute all partitions evenly. Reassignment or balancing tooling is required. Increasing topic partitions also does not boost throughput automatically if consumers, key skew, or downstream systems are the bottleneck.
 
-### 9.2. Scale bằng operator
+### 9.2. Scaling with an operator
 
-Operator có thể hỗ trợ thêm/bớt node pool hoặc broker replica theo API của sản phẩm. Một số operator tích hợp Cruise Control để tạo proposal cân bằng partition.
+Operators may support adding/removing node pools or broker replicas via product APIs. Some integrate Cruise Control to generate partition-balancing proposals.
 
-Trước khi scale:
-- Kiểm tra capacity mục tiêu và broker utilization.
-- Kiểm tra replica placement và rack awareness.
-- Xác định tốc độ di chuyển dữ liệu cho phép.
-- Giới hạn reassignment để không gây network/disk saturation.
-- Theo dõi ISR và leader movement.
-- Xác minh volume/PVC đã được cấp phát đúng.
-- Đánh giá khả năng rollback nếu scale operation bị gián đoạn.
+Before scaling:
+- Check target capacity and broker utilization.
+- Check replica placement and rack awareness.
+- Define acceptable data movement rates.
+- Throttle reassignments to prevent network/disk saturation.
+- Monitor ISR and leader movement.
+- Confirm volumes/PVCs are properly provisioned.
+- Assess rollback paths if scaling is interrupted.
 
-Khi scale down, phải di chuyển replica ra khỏi broker trước khi xóa node. Xóa Pod hoặc PVC trực tiếp không thay thế quy trình decommission broker.
+When scaling down, move replicas off brokers before removing nodes. Deleting Pods or PVCs directly does not replace broker decommissioning.
 
-### 9.3. Scale trên managed service
+### 9.3. Scaling on a managed service
 
-Managed service có thể cho phép tăng broker count, capacity units, storage hoặc throughput tier. Cách scale phụ thuộc loại cluster và provider.
+Managed services may allow raising broker counts, capacity units, storage, or throughput tiers. Scaling mechanics depend on cluster type and provider.
 
-Người dùng cần xác minh:
-- Thay đổi có rolling restart hay connection reset không.
-- Có tự động partition reassignment không.
-- Khi nào capacity mới có hiệu lực.
-- Có quota giới hạn số broker/partition không.
-- Chi phí tăng theo broker, storage, throughput hay data transfer.
-- Scale down có làm giảm redundancy hoặc gây rebalance không.
+Verify:
+- Whether changes cause rolling restarts or connection resets.
+- Whether partition reassignment runs automatically.
+- When new capacity takes effect.
+- Whether quotas cap broker/partition counts.
+- Whether billing increases per broker, storage, throughput, or data transfer.
+- Whether scaling down reduces redundancy or triggers rebalances.
 
-## 10. Storage, durability và phục hồi
+## 10. Storage, Durability, and Recovery
 
-### 10.1. Persistent storage là một phần của thiết kế
+### 10.1. Persistent storage is part of the architecture
 
-Kafka ghi log lên disk và sử dụng OS page cache. Khi self-managed hoặc chạy trên Kubernetes:
-- Dùng storage ổn định với latency/throughput phù hợp.
-- Theo dõi disk usage, disk latency, queue depth và filesystem health.
-- Đảm bảo disk capacity có headroom cho retention, compaction và reassignment.
-- Lập kế hoạch thay disk và khôi phục broker.
-- Tránh để log data dùng chung volume với workload I/O không kiểm soát.
-- Kiểm thử mount/reattach và recovery khi node mất.
+Kafka writes logs to disk and leverages the OS page cache. When self-managed or running on Kubernetes:
+- Use stable storage with consistent latency/throughput.
+- Monitor disk usage, disk latency, queue depth, and filesystem health.
+- Ensure disk capacity includes headroom for retention, compaction, and reassignment.
+- Plan disk replacement and broker recovery workflows.
+- Avoid sharing log volumes with uncontrolled I/O workloads.
+- Test volume mounts/reattachments and recovery when nodes fail.
 
-Với operator, PVC có lifecycle riêng. Cần biết khi xóa Kafka CR thì PVC có bị giữ hay xóa, reclaim policy ra sao, và operator có hỗ trợ resize storage hay không. Không giả định thay đổi size trong manifest luôn làm volume mở rộng được; phụ thuộc storage class, CSI và operator.
+With operators, PVCs have their own lifecycles. Know whether deleting a Kafka CR keeps or deletes PVCs, what reclaim policy applies, and whether storage resizing is supported. Never assume updating `size` in a manifest always expands volumes; it depends on storage class, CSI, and operator.
 
-### 10.2. Replication không phải backup
+### 10.2. Replication is not backup
 
-Kafka replication bảo vệ dữ liệu khi broker lỗi trong cùng cluster theo replication factor và ISR policy. Nó không bảo vệ trước mọi tình huống:
-- Người dùng xóa topic nhầm.
-- Ứng dụng ghi dữ liệu sai.
-- Retention xóa dữ liệu theo policy.
-- ACL/config sai trên toàn cluster.
-- Mất cả region hoặc cloud account.
-- Corruption logic được replicate sang replica khác.
+Kafka replication protects data against broker failures within the same cluster per replication factor and ISR policies. It does not protect against:
+- Accidental topic deletion.
+- Applications producing bad data.
+- Retention deleting expired data per policy.
+- Cluster-wide ACL/config mistakes.
+- Loss of an entire region or cloud account.
+- Logical corruption replicated across all replicas.
 
-Cần có chiến lược backup/restore hoặc replication sang cluster khác. Với streaming platform, DR thường dùng MirrorMaker 2, Cluster Linking hoặc dịch vụ replication tương đương, tùy compatibility và vendor.
+Implement backup/restore or cross-cluster replication strategies. Streaming platforms commonly use MirrorMaker 2, Cluster Linking, or equivalent replication services depending on compatibility and vendor.
 
-### 10.3. DR phải bao gồm cả metadata và hệ sinh thái
+### 10.3. DR must cover metadata and the ecosystem
 
-Một kế hoạch DR chỉ copy record là chưa đủ. Cần tính:
-- Topic và partition configuration.
-- ACL, users, service identities và quotas.
-- Schema Registry subjects và compatibility policy.
-- Kafka Connect connector config và offsets.
-- Kafka Streams application state/changelog và reset/rebuild plan.
-- Consumer group offsets nếu quy trình failover cần tiếp tục từ vị trí phù hợp.
-- Secrets, certificates và network/DNS endpoints.
-- Runbook chuyển producer/consumer sang cluster đích.
-- Quy trình quay lại cluster chính sau khi phục hồi.
+Copying records alone does not make a DR plan complete. Include:
+- Topic and partition configurations.
+- ACLs, users, service identities, and quotas.
+- Schema Registry subjects and compatibility policies.
+- Kafka Connect connector configs and offsets.
+- Kafka Streams application state/changelogs and reset/rebuild plans.
+- Consumer group offsets if failover must resume from aligned positions.
+- Secrets, certificates, and network/DNS endpoints.
+- Runbooks to fail producers/consumers over to the target cluster.
+- Failback procedures to return to the primary cluster after recovery.
 
-Cần xác định rõ RPO, RTO, data loss window và cách tránh split-brain ở tầng ứng dụng khi chuyển vùng.
+Clearly define RPO, RTO, acceptable data-loss windows, and safeguards against application-level split-brain during region failovers.
 
-### 10.4. Kiểm thử DR
+### 10.4. Testing DR
 
-Một DR plan chỉ có giá trị khi được diễn tập:
-1. Chọn một kịch bản mất broker, mất AZ hoặc mất region.
-2. Đo thời gian phát hiện và quyết định failover.
-3. Kiểm tra replication lag trước thời điểm failover.
-4. Chuyển producer/consumer và xác minh auth/ACL.
-5. Đối chiếu số record, key ordering và consumer offsets.
-6. Kiểm tra Connect/Streams và schema dependencies.
-7. Đo RPO/RTO thực tế.
-8. Ghi lại bước thủ công và tự động hóa phần lặp lại.
-9. Diễn tập failback riêng.
+A DR plan is reliable only when rehearsed:
+1. Pick a scenario: broker loss, AZ loss, or region loss.
+2. Measure detection and failover decision time.
+3. Check replication lag prior to failover.
+4. Switch producers/consumers and verify auth/ACLs.
+5. Reconcile record counts, key ordering, and consumer offsets.
+6. Verify Connect/Streams and schema dependencies.
+7. Measure actual RPO/RTO.
+8. Document manual steps and automate repeatable tasks.
+9. Rehearse failback separately.
 
-## 11. Security và governance theo mô hình triển khai
+## 11. Security and Governance by Deployment Model
 
 ### 11.1. Self-managed
 
-Đội ngũ chịu trách nhiệm:
+The team owns:
 - TLS certificate issuance/rotation.
-- SASL mechanism và credential provisioning.
-- ACL authorizer và principal mapping.
+- SASL mechanisms and credential provisioning.
+- ACL authorizer and principal mappings.
 - Broker listener/network exposure.
-- Secret storage và file permission.
-- Audit log, vulnerability patching và access review.
+- Secret storage and file permissions.
+- Audit logs, vulnerability patching, and access reviews.
 
 ### 11.2. Kubernetes operator
 
-Ngoài Kafka security, phải bảo vệ Kubernetes control plane:
-- RBAC cho ai có quyền sửa Kafka CR.
-- Namespace isolation và network policy.
-- Secret encryption at rest và secret access.
-- Operator service account và least privilege.
-- Admission policy cho image, resource limit và security context.
-- Quy trình thay đổi CR qua Git review.
-- Certificate rotation và kiểm tra operator có restart workload hay không.
+Beyond Kafka security, protect the Kubernetes control plane:
+- RBAC governing who can modify Kafka CRs.
+- Namespace isolation and network policies.
+- Secret encryption at rest and secret access controls.
+- Operator service accounts and least privilege.
+- Admission policies for images, resource limits, and security contexts.
+- Git-reviewed CR change workflows.
+- Certificate rotation and knowing whether the operator restarts workloads.
 
-Một người có quyền sửa Kafka CR có thể gián tiếp thay đổi broker image, listener, storage hoặc ACL. Vì vậy, quyền Kubernetes API có thể là quyền quản trị Kafka trên thực tế.
+Anyone permitted to edit a Kafka CR can indirectly alter broker images, listeners, storage, or ACLs. Kubernetes API permissions can therefore equate to effective Kafka administrative privileges.
 
 ### 11.3. Managed service
 
-Kiểm tra:
-- IAM/RBAC và API key ownership.
-- Private endpoint/VPC peering/PrivateLink tương ứng.
-- TLS và SASL/IAM authentication.
-- ACL và cluster-level roles.
-- Audit logs và access history.
-- Data residency và encryption at rest.
-- Key management và certificate rotation.
-- Vendor support access và compliance scope.
+Verify:
+- IAM/RBAC and API key ownership.
+- Private endpoints/VPC peering/PrivateLink options.
+- TLS and SASL/IAM authentication.
+- ACLs and cluster-level roles.
+- Audit logs and access histories.
+- Data residency and encryption at rest.
+- Key management and certificate rotation.
+- Vendor support access and compliance scope.
 
-Managed service giảm trách nhiệm patch OS/broker, nhưng người dùng vẫn phải bảo vệ client credentials, application secrets, schema và quyền topic.
+Managed services handle OS/broker patching, yet users still guard client credentials, application secrets, schemas, and topic permissions.
 
-## 12. Monitoring và incident response
+## 12. Monitoring and Incident Response
 
-Dù mô hình nào, dashboard Kafka cần theo dõi tối thiểu:
+Regardless of model, Kafka dashboards should cover at least:
 
-| Nhóm | Tín hiệu |
+| Group | Signals |
 |---|---|
 | Broker availability | Broker up/down, request errors, network connections |
 | KRaft | Controller leader, quorum health, metadata lag |
-| Replication | Under-replicated partitions, offline partitions, ISR shrink/expand |
+| Replication | Under-replicated partitions, offline partitions, ISR shrinks/expands |
 | Storage | Disk usage, disk latency, disk errors, log directory failures |
-| JVM | Heap, GC pause, CPU, thread count |
-| Requests | Produce/Fetch latency, request queue, handler idle |
-| Consumer | Consumer lag, rebalance, commit failures |
-| Capacity | Bytes in/out, messages/sec, partition count, connection count |
-| Security | Authentication failure, authorization denied, certificate expiry |
-| Platform | Pod restarts, PVC mount, node pressure, operator reconcile errors |
+| JVM | Heap, GC pauses, CPU, thread counts |
+| Requests | Produce/Fetch latency, request queues, handler idle |
+| Consumer | Consumer lag, rebalances, commit failures |
+| Capacity | Bytes in/out, messages/sec, partition counts, connection counts |
+| Security | Authentication failures, authorization denials, certificate expiry |
+| Platform | Pod restarts, PVC mounts, node pressure, operator reconcile errors |
 
-Operator status và provider health dashboard là một phần của monitoring. Chúng không thay thế Kafka-level metrics và application metrics.
+Operator statuses and provider health dashboards form part of monitoring, but they do not replace Kafka-level and application-level metrics.
 
-### 12.1. Runbook khi operator reconcile thất bại
+### 12.1. Runbook when operator reconciliation fails
 
-1. Đọc status/conditions của CR.
-2. Kiểm tra operator Pod, log và quyền RBAC.
-3. Kiểm tra CRD version, schema validation và event của Kubernetes.
-4. Kiểm tra Pod status, init container, image pull và readiness probe.
-5. Kiểm tra PVC/PV, storage class, attach/mount và capacity.
-6. Kiểm tra DNS, Services, listener và certificate.
-7. Đối chiếu Kafka broker/controller logs.
-8. Không xóa PVC hoặc force delete Pod trước khi hiểu trạng thái broker và dữ liệu.
+1. Inspect CR `status`/`conditions`.
+2. Check operator Pod, logs, and RBAC permissions.
+3. Check CRD version, schema validation, and Kubernetes events.
+4. Check Pod status, init containers, image pulls, and readiness probes.
+5. Check PVCs/PVs, storage classes, attach/mount state, and capacity.
+6. Check DNS, Services, listeners, and certificates.
+7. Cross-check Kafka broker/controller logs.
+8. Never delete PVCs or force-delete Pods before understanding broker and data state.
 
-### 12.2. Runbook khi managed service có sự cố
+### 12.2. Runbook when a managed service experiences an incident
 
-1. Kiểm tra provider service health và region status.
-2. Kiểm tra metrics cluster và quota.
-3. Kiểm tra client connection, DNS, TLS, auth và API errors.
-4. Xác định ảnh hưởng theo topic, partition, producer và consumer group.
-5. Kiểm tra consumer lag và retry storm.
-6. Mở ticket theo support plan nếu có dấu hiệu provider-side.
-7. Thực hiện failover theo DR plan nếu RTO yêu cầu.
-8. Sau incident, đối chiếu dữ liệu và consumer offsets.
+1. Check provider service health and region status.
+2. Inspect cluster metrics and quotas.
+3. Check client connections, DNS, TLS, auth, and API errors.
+4. Scope impact by topic, partition, producer, and consumer group.
+5. Check consumer lag and retry storms.
+6. Open a support ticket per support plan if provider-side issues appear.
+7. Execute DR failover per plan if RTO requires it.
+8. Post-incident, reconcile data and consumer offsets.
 
-### 12.3. Runbook khi self-managed broker lỗi
+### 12.3. Runbook when a self-managed broker fails
 
-1. Xác định broker/controller nào bị lỗi và thời điểm bắt đầu.
-2. Kiểm tra KRaft quorum trước khi restart nhiều node.
-3. Kiểm tra disk, filesystem, memory, GC, CPU và network.
-4. Kiểm tra offline/under-replicated partitions và ISR.
-5. Kiểm tra log directory và broker logs.
-6. Phục hồi từng node theo runbook.
-7. Chờ replica catch-up trước khi tiếp tục thay đổi.
-8. Ghi nhận nguyên nhân gốc và cập nhật capacity/alert.
+1. Identify which broker/controller failed and start time.
+2. Check KRaft quorum before restarting multiple nodes.
+3. Inspect disks, filesystems, memory, GC, CPU, and network.
+4. Check offline/under-replicated partitions and ISR.
+5. Inspect log directories and broker logs.
+6. Recover nodes one by one per runbook.
+7. Wait for replica catch-up before making further changes.
+8. Document root cause and update capacity/alerts.
 
-## 13. Chi phí và tổng chi phí sở hữu (TCO)
+## 13. Cost and Total Cost of Ownership (TCO)
 
-Không so sánh chỉ bằng giá VM với giá managed cluster. Cần đưa các thành phần vào cùng kỳ tính toán.
+Never compare VM prices against managed cluster prices alone. Compare all components over the same time horizon.
 
-| Thành phần | Self-managed | Operator | Managed service |
+| Component | Self-managed | Operator | Managed service |
 |---|---|---|---|
-| Compute/broker | VM hoặc bare metal | Node/Pod capacity | Phí cluster hoặc capacity |
-| Storage | Disk, RAID, volume | PVC, CSI, storage backend | Storage theo pricing service |
-| Network | Load balancer, cross-AZ | Kubernetes networking, LB | Data transfer, private connectivity |
-| Platform | OS, monitoring, automation | Kubernetes control plane, CNI/CSI | Thường nằm trong dịch vụ |
-| Engineering | Kafka SRE và on-call | Kafka + Kubernetes SRE | Platform/app integration |
-| Support | Nội bộ hoặc vendor | Kubernetes và operator support | Service support plan |
-| DR | Cluster phụ, replication | Cluster phụ và storage/network | Region phụ, replication add-on |
-| Lock-in | Thấp hơn nếu dùng Apache Kafka chuẩn | CRD/operator dependency | Provider API, quotas và feature |
+| Compute/brokers | VMs or bare metal | Node/Pod capacity | Cluster or capacity fees |
+| Storage | Disks, RAID, volumes | PVCs, CSI, storage backend | Service storage pricing |
+| Network | Load balancers, cross-AZ | Kubernetes networking, LBs | Data transfer, private connectivity |
+| Platform | OS, monitoring, automation | Kubernetes control plane, CNI/CSI | Usually included in service |
+| Engineering | Kafka SRE and on-call | Kafka + Kubernetes SRE | Platform/app integration |
+| Support | Internal or vendor | Kubernetes and operator support | Service support plan |
+| DR | Secondary cluster, replication | Secondary cluster and storage/network | Secondary region, replication add-on |
+| Lock-in | Lower with standard Apache Kafka | CRD/operator dependency | Provider APIs, quotas, and features |
 
-Cần đưa workload profile vào mô hình chi phí:
-- Throughput trung bình và peak.
-- Retention và storage growth.
+Include workload profiles in cost modeling:
+- Average and peak throughput.
+- Retention and storage growth.
 - Egress/cross-region traffic.
-- Số partition và connection.
-- Compression và replication factor.
-- Số môi trường dev/test/staging/prod.
-- Mức SLA, RPO/RTO và support response time.
+- Partition and connection counts.
+- Compression and replication factors.
+- Number of dev/test/staging/prod environments.
+- SLA, RPO/RTO, and support response times.
 
-Managed service có thể có phí trực tiếp cao hơn nhưng giảm chi phí nhân lực/on-call. Self-managed có thể rẻ hơn ở quy mô lớn nếu có đội vận hành và hạ tầng phù hợp. Operator thường nằm giữa hai lựa chọn: tự quản lý platform nhưng tự động hóa một phần Kafka lifecycle.
+Managed services may carry higher direct fees while reducing engineering/on-call costs. Self-managed can be cheaper at scale with the right team and infrastructure. Operators sit in the middle: self-managed platform with partial Kafka lifecycle automation.
 
-## 14. Quy trình đánh giá trước khi quyết định
+## 14. Evaluation Process Before Deciding
 
-### 14.1. Thu thập yêu cầu
+### 14.1. Gather requirements
 
-Ghi rõ:
-- Workload throughput, peak và growth forecast.
-- Message size, retention, partition count và replication.
-- Producer/consumer concurrency và client libraries.
-- Transactions, compaction, tiered storage hoặc feature đặc biệt.
-- Security, data residency, audit và compliance.
-- Availability, RPO/RTO và multi-region.
-- Network location của producer/consumer.
-- Skillset, on-call coverage và support expectations.
-- Budget compute/storage/network/engineering.
+Document:
+- Workload throughput, peaks, and growth forecasts.
+- Message sizes, retention, partition counts, and replication.
+- Producer/consumer concurrency and client libraries.
+- Transactions, compaction, tiered storage, or specialized features.
+- Security, data residency, auditing, and compliance.
+- Availability, RPO/RTO, and multi-region needs.
+- Network locations of producers/consumers.
+- Skillsets, on-call coverage, and support expectations.
+- Compute/storage/network/engineering budgets.
 
-### 14.2. Kiểm chứng bằng proof of concept
+### 14.2. Validate with a proof of concept
 
-Chạy cùng một workload đại diện trên hai hoặc ba mô hình ứng viên:
-- Provisioning và thời gian triển khai.
-- Throughput và p95/p99 latency.
-- Broker/client metrics và consumer lag.
+Run the same representative workload across two or three candidate models:
+- Provisioning and deployment time.
+- Throughput and p95/p99 latency.
+- Broker/client metrics and consumer lag.
 - Rolling restart/upgrade behavior.
-- Scale out và partition reassignment.
-- Broker/node/AZ failure.
-- TLS/SASL/ACL và credential rotation.
+- Scale out and partition reassignment.
+- Broker/node/AZ failures.
+- TLS/SASL/ACL and credential rotation.
 - DR/failover/failback.
-- Billing và data transfer cost.
-- Khả năng export dữ liệu/cấu hình khi rời nền tảng.
+- Billing and data transfer costs.
+- Data/config exportability if leaving the platform.
 
-Không chỉ kiểm thử produce/consume happy path. Phải kiểm thử lỗi, maintenance và recovery.
+Do not test only happy-path produce/consume. Test failures, maintenance, and recovery.
 
-### 14.3. Scorecard quyết định
+### 14.3. Decision scorecard
 
-Có thể chấm điểm 1–5, sau đó nhân trọng số theo ưu tiên tổ chức:
+Score 1–5 and weight according to organizational priorities:
 
-| Tiêu chí | Trọng số gợi ý | Câu hỏi |
+| Criterion | Suggested weight | Key question |
 |---|---:|---|
-| Control/customization | 15% | Có cần broker-level config hoặc hardware control? |
-| Operational capability | 20% | Đội ngũ có thể trực và phục hồi cluster không? |
-| Reliability/DR | 20% | RPO/RTO có đạt qua failure test? |
-| Compatibility | 15% | Feature/client/API có được hỗ trợ đầy đủ? |
-| Security/compliance | 10% | Network, identity, residency và audit có đáp ứng? |
-| TCO | 15% | Tổng chi phí 3 năm gồm nhân lực và data transfer là bao nhiêu? |
-| Portability | 5% | Có thể chuyển cluster hoặc export dữ liệu không? |
+| Control/customization | 15% | Are broker-level configs or hardware controls needed? |
+| Operational capability | 20% | Can the team staff on-call and recover clusters? |
+| Reliability/DR | 20% | Are RPO/RTO targets met under failure tests? |
+| Compatibility | 15% | Are required features/clients/APIs fully supported? |
+| Security/compliance | 10% | Are network, identity, residency, and audit requirements met? |
+| TCO | 15% | What is the 3-year total cost including staff and data transfer? |
+| Portability | 5% | Can clusters be migrated or data exported? |
 
-Trọng số chỉ là ví dụ. Với hệ thống có dữ liệu nhạy cảm hoặc yêu cầu kiểm soát đặc biệt, security/compliance có thể là tiêu chí loại trừ thay vì điểm số.
+Weights are illustrative. For systems handling sensitive data or strict regulatory rules, security/compliance can act as a pass/fail gate rather than a weighted score.
 
-## 15. Các anti-pattern thường gặp
+## 15. Common Anti-Patterns
 
-- **Chọn self-managed vì giá VM thấp:** không tính on-call, upgrade, DR và engineering cost.
-- **Chọn operator vì nghĩ không cần Kafka SRE:** operator vẫn cần người hiểu Kafka và Kubernetes.
-- **Chọn managed service mà không test compatibility:** một số API/config/feature có thể không được hỗ trợ giống cluster tự host.
-- **Cho rằng provider quản lý consumer lag:** provider quản lý hạ tầng, application team vẫn quản lý consumer behavior.
-- **Xóa Pod/PVC để xử lý lỗi:** có thể làm gián đoạn hoặc mất dữ liệu nếu không hiểu lifecycle.
-- **Sửa trực tiếp resource do operator quản lý:** reconcile có thể ghi đè thay đổi.
-- **Upgrade operator và Kafka cùng lúc không theo hướng dẫn:** có thể tạo rolling restart ngoài dự kiến.
-- **Scale broker nhưng không reassignment:** broker mới có thể nhàn rỗi trong khi broker cũ vẫn quá tải.
-- **Coi replication là backup:** xóa nhầm hoặc dữ liệu sai có thể lan sang replica.
-- **Không kiểm thử failover:** RPO/RTO trên giấy có thể khác xa thực tế.
-- **Bỏ qua egress cost:** replication cross-region hoặc consumer ở cloud khác có thể làm hóa đơn tăng mạnh.
-- **Không quản lý vendor lock-in:** phụ thuộc API, schema, IAM hoặc connector riêng khiến migration khó khăn.
+- **Choosing self-managed for cheap VM prices:** ignores on-call, upgrades, DR, and engineering costs.
+- **Choosing an operator thinking no Kafka SRE is needed:** operators still require Kafka and Kubernetes expertise.
+- **Choosing a managed service without testing compatibility:** some APIs/configs/features differ from self-hosted clusters.
+- **Assuming providers manage consumer lag:** providers manage infrastructure; application teams still own consumer behavior.
+- **Deleting Pods/PVCs to fix errors:** can disrupt service or lose data without understanding lifecycles.
+- **Editing operator-managed resources directly:** reconciliation overwrites manual changes.
+- **Upgrading operator and Kafka simultaneously without following guides:** can trigger unexpected rolling restarts.
+- **Scaling brokers without reassigning partitions:** new brokers sit idle while old brokers remain overloaded.
+- **Treating replication as backup:** accidental deletions or bad writes propagate to replicas.
+- **Never testing failover:** RPO/RTO on paper can differ drastically from reality.
+- **Ignoring egress costs:** cross-region replication or cross-cloud consumers can spike bills.
+- **Leaving vendor lock-in unmanaged:** proprietary APIs, schemas, IAM, or connectors complicate future migrations.
 
-## 16. Checklist production theo mô hình
+## 16. Production Checklist by Model
 
 ### Self-managed
-- [ ] Có owner và on-call cho broker, controller và storage.
-- [ ] Có automation cho provisioning, config và upgrade.
-- [ ] Có capacity plan và disk replacement runbook.
-- [ ] Có monitoring ISR, KRaft quorum, request latency và consumer lag.
-- [ ] Có TLS/SASL/ACL, secret rotation và audit.
-- [ ] Có DR cluster, replication và failover test.
-- [ ] Có version matrix cho Kafka, JDK và client.
+- [ ] Clear owners and on-call for brokers, controllers, and storage.
+- [ ] Automation for provisioning, config, and upgrades.
+- [ ] Capacity plans and disk replacement runbooks.
+- [ ] Monitoring for ISR, KRaft quorum, request latency, and consumer lag.
+- [ ] TLS/SASL/ACLs, secret rotation, and auditing.
+- [ ] DR cluster, replication, and failover tests.
+- [ ] Version matrix for Kafka, JDK, and clients.
 
 ### Kubernetes operator
-- [ ] Kubernetes, CNI, CSI và storage class đã được kiểm thử cho stateful workload.
-- [ ] Operator và CRD version nằm trong compatibility matrix.
-- [ ] Có GitOps/review cho Kafka CR và RBAC chặt chẽ.
-- [ ] Broker/controller placement qua fault domains.
-- [ ] PVC retention/resize/recovery được hiểu rõ.
-- [ ] Có quy trình rolling update và health gates.
-- [ ] Có monitoring Kafka metrics cùng operator status.
-- [ ] Có test khi operator hoặc Kubernetes control plane tạm thời unavailable.
+- [ ] Kubernetes, CNI, CSI, and storage classes tested for stateful workloads.
+- [ ] Operator and CRD versions verified in compatibility matrix.
+- [ ] GitOps/reviews for Kafka CRs and strict RBAC.
+- [ ] Broker/controller placement across fault domains.
+- [ ] PVC retention/resize/recovery mechanics understood.
+- [ ] Rolling update workflows and health gates defined.
+- [ ] Monitoring combines Kafka metrics with operator status.
+- [ ] Tested behavior when the operator or Kubernetes control plane is temporarily unavailable.
 
 ### Managed service
-- [ ] Feature/API compatibility được xác minh.
-- [ ] Region, AZ, network path và data residency phù hợp.
-- [ ] IAM/ACL, TLS và secret lifecycle được thiết kế.
-- [ ] Quota, message size, partition và throughput limits đã được biết.
-- [ ] Maintenance, upgrade và service SLA được hiểu.
-- [ ] Metrics, audit log và support escalation được cấu hình.
-- [ ] Egress, cross-region và storage cost đã được ước lượng.
-- [ ] DR/failover/failback được diễn tập.
+- [ ] Feature/API compatibility verified.
+- [ ] Regions, AZs, network paths, and data residency aligned.
+- [ ] IAM/ACLs, TLS, and secret lifecycles designed.
+- [ ] Quotas, message size, partition, and throughput limits known.
+- [ ] Maintenance, upgrades, and service SLAs understood.
+- [ ] Metrics, audit logs, and support escalation configured.
+- [ ] Egress, cross-region, and storage costs estimated.
+- [ ] DR/failover/failback rehearsed.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Self-managed mang lại quyền kiểm soát cao nhất nhưng đòi hỏi đội ngũ chịu trách nhiệm từ OS, storage và KRaft đến upgrade, security, monitoring và DR. Kubernetes operator biến nhiều thao tác lifecycle thành khai báo và reconciliation, nhưng tổ chức vẫn phải vận hành Kubernetes, storage, network và hiểu Kafka. Managed service giảm phần việc broker infrastructure, song ứng dụng vẫn phải quản lý topic, data contract, client, ACL, consumer lag, quota, cost và DR.
+Self-managed offers maximum control but requires owning everything from OS, storage, and KRaft to upgrades, security, monitoring, and DR. Kubernetes operators turn many lifecycle tasks into declarative reconciliation, yet organizations still operate Kubernetes, storage, networking, and Kafka semantics. Managed services remove broker infrastructure toil, while applications still own topics, data contracts, clients, ACLs, consumer lag, quotas, costs, and DR.
 
-Hãy chọn mô hình theo năng lực vận hành, mức kiểm soát cần thiết, feature compatibility, compliance và tổng chi phí sở hữu. Dù chọn mô hình nào, hãy kiểm chứng bằng workload production-like, rolling maintenance, broker/AZ failure và DR exercise trước khi đưa dữ liệu quan trọng vào cluster.
+Choose the model matching operational maturity, required control, feature compatibility, compliance, and total cost of ownership. Whichever model you select, validate it with production-like workloads, rolling maintenance, broker/AZ failures, and DR drills before entrusting critical data to the cluster.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka 4.4 — Operations: https://kafka.apache.org/44/operations/
 - Apache Kafka 4.4 — KRaft: https://kafka.apache.org/44/operations/kraft/

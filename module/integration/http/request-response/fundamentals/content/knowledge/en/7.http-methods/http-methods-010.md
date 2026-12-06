@@ -1,113 +1,113 @@
-# Phương thức có tính lũy đẳng (idempotent): hiệu ứng khi lặp lại yêu cầu
+# Idempotent methods: effects of repeating a request
 
-Trong HTTP, **lũy đẳng (*idempotent*)** là thuộc tính của **ngữ nghĩa một phương thức**: *nhiều request giống hệt nhau dùng phương thức ấy có cùng tác động được yêu cầu lên server như một request duy nhất*. Vì thế, nếu một client gửi `PUT /profiles/u42` để đặt hồ sơ vào trạng thái xác định, việc gửi lại cùng PUT về cơ bản không yêu cầu một thay đổi trạng thái mới kiểu “cộng dồn”. Tương tự, gửi `DELETE /documents/42` lặp lại vẫn thể hiện một ý định: gỡ quan hệ giữa URI đích và chức năng hiện tại của tài nguyên.
+In HTTP, **idempotency** is a property of **a method's semantics**: *multiple identical requests using that method have the same intended effect on the server as a single request*. Thus, if a client sends `PUT /profiles/u42` to set a profile to a specific state, resending the same PUT does not request an additional "cumulative" state change. Similarly, sending `DELETE /documents/42` repeatedly still expresses one intent: remove the association between the target URI and the resource's current functionality.
 
-Điểm quan trọng nhất: **idempotent không có nghĩa response luôn giống nhau, request không làm thay đổi dữ liệu, hay server tuyệt đối không có tác dụng phụ**. PUT và DELETE vừa có thể làm thay đổi trạng thái, vừa là phương thức idempotent. Lần đầu PUT có thể trả `201 Created`, lần sau trả `204 No Content`; lần đầu DELETE trả `204`, lần sau có thể trả `404 Not Found`. Những response khác nhau này **không tự làm mất tính lũy đẳng**.
+The single most important point: **idempotent does not mean responses are always identical, requests never alter data, or the server has zero side effects**. PUT and DELETE both alter state and are idempotent methods. The first PUT may return `201 Created`, and the next `204 No Content`; the first DELETE returns `204`, and the next may return `404 Not Found`. Those differing responses **do not break idempotency**.
 
-Bài thuộc chương **Phương thức HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`, với mục tiêu hiểu hành trình HTTP request-response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành phân tích cache, redirect, content negotiation và lỗi truyền tải để client-server giao tiếp đúng ngữ nghĩa. Ta sẽ đi từ định nghĩa, bảng so sánh các method đến các tình huống retry khi timeout, request có điều kiện bằng ETag và thiết kế API chống thực hiện trùng.
+This lesson belongs to the **HTTP Methods** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module, aiming to understand the HTTP request-response journey across URL, method, status codes, headers, body, protocol versions, and connections; and to practice analyzing caching, redirects, content negotiation, and transport errors for semantically sound client–server communication. We will move from definitions and method comparison tables to timeout retries, conditional requests with ETags, and anti-duplication API design.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chính xác **hiệu ứng được yêu cầu (*intended effect*)**, điều kiện **nhiều request giống nhau** và vì sao response có thể khác nhau.
-- Phân biệt **safe**, **idempotent** và **cacheable**, nhận diện các method được HTTP mặc định coi là idempotent.
-- Phân tích PUT, DELETE, GET, HEAD, OPTIONS, TRACE cùng các trường hợp POST/PATCH có hoặc không có khả năng chống lặp.
-- Hiểu tại sao **timeout, 502 hoặc 504 không chứng minh server chưa commit**, và cách retry có kiểm soát.
-- Sử dụng `ETag`, `If-Match`, `If-None-Match: *`, idempotency key theo hợp đồng và cơ chế đối soát để hạn chế duplicate/lost update.
-- Đọc status, headers, body, redirect, cache và lỗi kết nối qua ví dụ cURL và Java HttpClient.
+- Explain accurately **intended effect**, the condition of **multiple identical requests**, and why responses may differ.
+- Distinguish **safe**, **idempotent**, and **cacheable**, and identify which methods HTTP deems idempotent by default.
+- Analyze PUT, DELETE, GET, HEAD, OPTIONS, TRACE, along with POST/PATCH scenarios with or without deduplication.
+- Understand why **timeouts, 502, or 504 do not prove the server did not commit**, and how to perform bounded retries.
+- Use `ETag`, `If-Match`, `If-None-Match: *`, contract-based idempotency keys, and reconciliation mechanisms to prevent duplicates and lost updates.
+- Read statuses, headers, bodies, redirects, caches, and connection errors through cURL and Java HttpClient examples.
 
-## 1. Định nghĩa chuẩn: hiệu ứng được yêu cầu, không phải chuỗi response
+## 1. Standard definition: intended effect, not identical response sequences
 
-Theo [RFC 9110, mục 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2), một request method là **idempotent** nếu **tác động được yêu cầu trên server của nhiều request giống hệt nhau với method đó bằng tác động của một request**.
+Under [RFC 9110, Section 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2), a request method is **idempotent** if **the intended effect on the server of multiple identical requests with that method is the same as the effect for a single such request**.
 
-Hãy đọc kỹ ba ý:
+Read three points carefully:
 
-1. **“Request giống hệt nhau”**: ta so sánh những lượt có cùng method, target URI, nội dung và các thông tin điều kiện liên quan. Nếu request body, URI hoặc precondition thay đổi, đó không còn là request giống hệt nhau.
-2. **“Tác động được yêu cầu”**: xét điều mà client yêu cầu server thực hiện theo ngữ nghĩa method, **không xét tất cả hiệu ứng vật lý ngoài ý định**, như ghi log, metrics hoặc audit.
-3. **“Một lần hay nhiều lần”**: gửi thêm bản sao của cùng yêu cầu về nguyên tắc không tích lũy thêm hành động mà client định yêu cầu, dù kết quả phản hồi có thể khác và trạng thái thực có thể bị request khác xen vào.
+1. **"Identical requests"**: we compare attempts sharing the same method, target URI, content, and relevant conditional headers. If the request body, URI, or precondition changes, they are no longer identical requests.
+2. **"Intended effect"**: evaluates what the client asks the server to do under method semantics, **not every unintended physical effect**, such as logging, metrics, or audits.
+3. **"Once or multiple times"**: sending extra copies of the same request in principle does not accumulate additional actions the client intended to request, even though response outputs may differ and real-world state can be interleaved by other requests.
 
-### 1.1. Mô hình trực quan
+### 1.1. Intuitive model
 
-Nếu một thao tác lý tưởng trên trạng thái `S` là `f`, idempotency thường được minh họa bởi:
+If an ideal operation on state `S` is `f`, idempotency is commonly illustrated as:
 
 \[
 f(f(S)) = f(S)
 \]
 
-Ví dụ một hàm “đặt trạng thái thành `ACTIVE`”:
+Example of a "set status to `ACTIVE`" operation:
 
 ```text
-Trạng thái ban đầu: PENDING
-Lần 1: đặt status = ACTIVE  → ACTIVE
-Lần 2: đặt status = ACTIVE  → ACTIVE
-Lần 3: đặt status = ACTIVE  → ACTIVE
+Initial state: PENDING
+Call 1: set status = ACTIVE  → ACTIVE
+Call 2: set status = ACTIVE  → ACTIVE
+Call 3: set status = ACTIVE  → ACTIVE
 ```
 
-Ngược lại, thao tác “tăng số lượng thêm 1”:
+Conversely, an "increment quantity by 1" operation:
 
 ```text
-Trạng thái ban đầu: quantity = 5
-Lần 1: quantity = quantity + 1  → 6
-Lần 2: quantity = quantity + 1  → 7
-Lần 3: quantity = quantity + 1  → 8
+Initial state: quantity = 5
+Call 1: quantity = quantity + 1  → 6
+Call 2: quantity = quantity + 1  → 7
+Call 3: quantity = quantity + 1  → 8
 ```
 
-**“Đặt bằng một giá trị”** thường phù hợp với tư duy idempotent; **“cộng thêm một lượng”** thường không. Nhưng công thức trên là **mô hình trực quan cho hiệu ứng được yêu cầu**, không phải quy tắc rằng một hệ thống HTTP thực phải có duy nhất một biến trạng thái hay không bao giờ bị concurrency, đồng hồ, phiên bản hoặc policy ảnh hưởng.
+**"Set to a value"** typically fits idempotent thinking; **"add an increment"** typically does not. Still, the formula above is an **intuitive model for the intended effect**, not a rule claiming a real HTTP system has only one state variable or is immune to concurrency, clocks, versioning, or policy.
 
-### 1.2. Idempotent không bắt buộc status hoặc body giống nhau
+### 1.2. Idempotent does not require identical status or body
 
 ```text
-PUT /documents/guide-v2 với cùng representation
+PUT /documents/guide-v2 with the same representation
 
-Lần đầu: 201 Created        → tài nguyên được tạo
-Lần sau: 204 No Content     → tài nguyên được đặt lại cùng trạng thái
+First call:      201 Created        → resource created
+Subsequent call: 204 No Content     → resource reset to same state
 ```
 
 ```text
 DELETE /documents/guide-v2
 
-Lần đầu: 204 No Content     → tài nguyên được gỡ khỏi chức năng hiện tại
-Lần sau: 404 Not Found     → tài nguyên hiện không được tìm thấy tại URI
+First call:      204 No Content     → resource disassociated from current functionality
+Second call:     404 Not Found      → resource currently not found at URI
 ```
 
-Các chuỗi trên là **ví dụ về hành vi có thể phù hợp**, không phải mẫu status bắt buộc. API có thể trả `200` khi PUT cập nhật hoặc `204` cho một DELETE lặp tùy hợp đồng. Tác động được yêu cầu không tích lũy qua từng lượt mới là yếu tố cốt lõi.
+These sequences are **examples of valid possible behavior**, not mandatory status patterns. An API may return `200` on updating PUT or `204` on repeated DELETE depending on its contract. Non-accumulation of the requested effect across attempts is what lies at the core.
 
-### 1.3. Tác dụng phụ ngoài hiệu ứng được yêu cầu
+### 1.3. Side effects beyond the intended effect
 
-Một server có thể ghi access log, metrics, lịch sử truy cập, audit hoặc kiểm tra quyền mỗi lần nhận PUT/DELETE. RFC 9110 không đòi các hoạt động phụ đó phải tự biến mất khi request được lặp. Tuy nhiên, nếu một endpoint định nghĩa “mỗi lần gọi PUT thì cộng thêm một khoản phí mới”, đó không còn là thao tác thay thế trạng thái như ngữ nghĩa PUT mong đợi.
+A server can write access logs, metrics, access history, audits, or permission checks on every PUT/DELETE it receives. RFC 9110 does not require those secondary activities to vanish when a request repeats. However, if an endpoint defines "every PUT call adds a new charge," that is no longer a state-replacement operation matching PUT semantics.
 
-**Thiết kế không nên dựa vào từ “idempotent” để bảo đảm không có thông báo trùng, không mất tiền hay đúng một lần ở mọi hệ thống phụ thuộc.** Những cam kết nghiệp vụ cần cơ chế riêng khi có side effect ở downstream.
+**Designs must not rely on the word "idempotent" to guarantee zero duplicate notifications, zero double charges, or exactly-once execution across all downstream systems.** Business guarantees require dedicated mechanisms when downstream side effects exist.
 
-## 2. Những HTTP method nào được mặc định coi là idempotent?
+## 2. Which HTTP methods are considered idempotent by default?
 
-RFC 9110 xác định **mọi phương thức safe là idempotent**, đồng thời **PUT và DELETE cũng idempotent**. Không có bảo đảm idempotency mặc định ở cấp method cho POST, PATCH hoặc CONNECT.
+RFC 9110 specifies that **all safe methods are idempotent**, and **PUT and DELETE are also idempotent**. There is no default method-level idempotency guarantee for POST, PATCH, or CONNECT.
 
-| Method | Safe? | Idempotent theo HTTP? | Tác động được yêu cầu |
+| Method | Safe? | Idempotent in HTTP? | Intended effect |
 |---|---|---|---|
-| **GET** | Có | **Có** | Lấy representation |
-| **HEAD** | Có | **Có** | Lấy metadata tương ứng GET, không nhận content |
-| **OPTIONS** | Có | **Có** | Hỏi lựa chọn giao tiếp |
-| **TRACE** | Có | **Có** | Yêu cầu phản chiếu thông điệp HTTP đã nhận |
-| **PUT** | Không | **Có** | Tạo hoặc thay thế trạng thái tại URI đích |
-| **DELETE** | Không | **Có** | Gỡ quan hệ của URI đích với chức năng hiện tại |
-| **POST** | Không | **Không mặc định** | Tài nguyên đích xử lý nội dung theo ngữ nghĩa riêng |
-| **PATCH** | Không | **Không mặc định** | Áp dụng tập thay đổi theo patch document |
-| **CONNECT** | Không | **Không mặc định** | Yêu cầu proxy thiết lập tunnel |
+| **GET** | Yes | **Yes** | Retrieve representation |
+| **HEAD** | Yes | **Yes** | Retrieve metadata matching GET, no content |
+| **OPTIONS** | Yes | **Yes** | Query communication options |
+| **TRACE** | Yes | **Yes** | Request echoing back the received HTTP message |
+| **PUT** | No | **Yes** | Create or replace state at target URI |
+| **DELETE** | No | **Yes** | Remove association of target URI with current functionality |
+| **POST** | No | **Not by default** | Target resource processes content per its own semantics |
+| **PATCH** | No | **Not by default** | Apply set of changes per patch document |
+| **CONNECT** | No | **Not by default** | Ask proxy to establish a tunnel |
 
-**Method không mặc định idempotent không có nghĩa mọi endpoint dùng nó chắc chắn tạo tác động lặp.** Một API POST được thiết kế có khóa chống trùng có thể đạt hành vi idempotent cho một loại thao tác, và một JSON Patch chỉ `replace` cùng giá trị có thể không tích lũy thay đổi. Nhưng client **không được suy ra** khả năng ấy cho mọi POST/PATCH chỉ từ tên method.
+**A method not being idempotent by default does not mean every endpoint using it causes duplicate effects.** A POST API designed with a deduplication key can achieve idempotent behavior for a given operation, and a JSON Patch using only `replace` with a fixed value may not accumulate changes. Yet clients **cannot infer** that guarantee for arbitrary POST/PATCH endpoints from the method name alone.
 
-### 2.1. So sánh ba thuộc tính dễ nhầm
+### 2.1. Comparing three easily confused properties
 
-| Thuộc tính | Câu hỏi | Ví dụ |
+| Property | Question | Example |
 |---|---|---|
-| **Safe** | Client có yêu cầu thay đổi trạng thái nghiệp vụ không? | GET và HEAD là safe; PUT, DELETE không safe |
-| **Idempotent** | Lặp cùng yêu cầu có cùng tác động được yêu cầu như một lần không? | PUT/DELETE idempotent dù có thay đổi trạng thái |
-| **Cacheable** | Response có được lưu và tái sử dụng theo quy tắc HTTP cache không? | GET/HEAD có thể cache; PUT/DELETE response không cacheable |
+| **Safe** | Is the client requesting a business state change? | GET and HEAD are safe; PUT and DELETE are unsafe |
+| **Idempotent** | Does repeating the same request have the same requested effect as once? | PUT/DELETE are idempotent even though they alter state |
+| **Cacheable** | May the response be stored and reused per HTTP caching rules? | GET/HEAD may be cached; PUT/DELETE responses are not cacheable |
 
-**Safe không đồng nghĩa cacheable**: OPTIONS và TRACE safe/idempotent nhưng response không cacheable. **Idempotent không đồng nghĩa safe**: PUT và DELETE có thể thay đổi trạng thái. **Không safe cũng không đồng nghĩa không cacheable**: POST có những trường hợp caching giới hạn theo RFC 9110; PATCH có quy tắc riêng trong RFC 5789.
+**Safe does not mean cacheable**: OPTIONS and TRACE are safe/idempotent yet their responses are not cacheable. **Idempotent does not mean safe**: PUT and DELETE can mutate state. **Unsafe does not mean uncacheable**: POST has constrained caching cases under RFC 9110; PATCH has its own rules in RFC 5789.
 
-## 3. GET, HEAD, OPTIONS và TRACE: idempotency bắt nguồn từ tính safe
+## 3. GET, HEAD, OPTIONS, and TRACE: idempotency derived from safety
 
-### 3.1. GET đọc representation
+### 3.1. GET reads a representation
 
 ```http
 GET /products/42 HTTP/1.1
@@ -116,19 +116,19 @@ Accept: application/json
 
 ```
 
-GET không yêu cầu thay đổi trạng thái nghiệp vụ. Gửi GET nhiều lần có thể khiến server ghi nhiều log hoặc trả dữ liệu khác do người khác vừa cập nhật sản phẩm; **nó vẫn idempotent** theo ngữ nghĩa method.
+GET requests no business state change. Sending GET repeatedly can cause the server to write multiple logs or return updated data if someone else just edited the product; **it remains idempotent** under method semantics.
 
-Ví dụ:
+Example:
 
 ```text
-GET /products/42 lần 1 → 200 OK, price=120000
-Một admin đổi giá sản phẩm thành 130000 qua phương thức ghi
-GET /products/42 lần 2 → 200 OK, price=130000
+GET /products/42 call 1 → 200 OK, price=120000
+An admin changes the product price to 130000 via a write method
+GET /products/42 call 2 → 200 OK, price=130000
 ```
 
-**Kết quả khác do thay đổi bên ngoài không biến GET thành non-idempotent.** GET vẫn chỉ yêu cầu đọc ở cả hai lần.
+**Different output caused by external changes does not make GET non-idempotent.** GET still only requested a read both times.
 
-### 3.2. HEAD không nhận content
+### 3.2. HEAD receives no content
 
 ```http
 HEAD /documents/manual.pdf HTTP/1.1
@@ -141,9 +141,9 @@ ETag: "manual-v3"
 
 ```
 
-HEAD có ngữ nghĩa tương ứng GET nhưng **không có response content**. `Content-Length` có thể mô tả độ dài content của GET tương ứng; client không nhận 5 MiB body từ HEAD. Gửi lại HEAD nhằm đọc metadata vẫn idempotent, dù validator thay đổi nếu tài liệu được chỉnh sửa ở giữa.
+HEAD shares GET's semantics yet **carries no response content**. `Content-Length` can describe the content length of the corresponding GET; the client receives no 5 MiB body from HEAD. Resending HEAD to read metadata remains idempotent, even if the validator changes when the document is edited in between.
 
-### 3.3. OPTIONS hỏi khả năng giao tiếp
+### 3.3. OPTIONS queries communication capabilities
 
 ```http
 OPTIONS /profiles/u42 HTTP/1.1
@@ -154,19 +154,19 @@ Allow: GET, HEAD, OPTIONS, PATCH
 
 ```
 
-Request hỏi server hỗ trợ những method nào đối với tài nguyên. Nếu server đổi cấu hình khiến Allow thay đổi ở lượt tiếp theo, OPTIONS vẫn idempotent: không có thao tác ghi nghiệp vụ nào được client yêu cầu.
+The request asks which methods the server supports for the resource. If the server reconfigures and `Allow` changes on the next call, OPTIONS remains idempotent: no business write was requested by the client.
 
-### 3.4. TRACE phản chiếu thông điệp, không được dùng để thực thi tác vụ
+### 3.4. TRACE echoes messages, never used to run tasks
 
-TRACE cũng safe/idempotent theo HTTP Semantics, nhưng nhiều server vô hiệu hóa do nguy cơ lộ header. Client không được gửi request content hoặc cố ý gửi header nhạy cảm qua TRACE. **Idempotent không thay thế bảo mật hay quyền truy cập.**
+TRACE is also safe/idempotent under HTTP Semantics, though many servers disable it due to header exposure risks. Clients must not send request content or intentionally include sensitive headers in TRACE. **Idempotency does not replace security or access control.**
 
-Đừng dùng GET/HEAD/OPTIONS/TRACE để kích hoạt hủy đơn, ghi nhận thanh toán, tạo job hoặc gửi email chỉ vì muốn được auto-retry. Điều đó vi phạm ngữ nghĩa safe; hãy chọn method nghiệp vụ phù hợp và thiết kế cơ chế chống trùng riêng nếu cần.
+Never use GET/HEAD/OPTIONS/TRACE to trigger order cancellation, payment recording, job creation, or email sending merely to gain auto-retries. That violates safe semantics; pick the right business method and implement dedicated deduplication if needed.
 
-## 4. PUT: ví dụ điển hình của thao tác ghi nhưng idempotent
+## 4. PUT: the classic example of a write operation that is idempotent
 
-Theo RFC 9110, `PUT` yêu cầu trạng thái tài nguyên tại **URI đích** được tạo hoặc thay thế theo representation gửi lên. Đó là **thao tác ghi**, nhưng không phải “tăng dần trạng thái” mỗi lần gọi.
+Under RFC 9110, `PUT` requests that the resource state at the **target URI** be created or replaced according to the submitted representation. It is a **write operation**, yet not "increment state" on every call.
 
-Giả sử client muốn thiết lập hồ sơ `/profiles/u42`:
+Suppose the client wants to set profile `/profiles/u42`:
 
 ```http
 PUT /profiles/u42 HTTP/1.1
@@ -178,27 +178,27 @@ Content-Length: 52
 {"displayName":"Linh","timezone":"Asia/Ho_Chi_Minh"}
 ```
 
-Nếu server chấp nhận body này là representation đầy đủ mà client được quyền thay thế, gửi lại **cùng URI + body** có cùng ý định: hồ sơ ở trạng thái được mô tả.
+If the server accepts this body as the full representation the client is permitted to replace, resending the **same URI + body** expresses the same intent: the profile is in the described state.
 
-### 4.1. Lần đầu tạo mới và lần sau thay thế
+### 4.1. First call creates, subsequent call replaces
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: PUT /profiles/u42 + representation S
-    Note over S: URI chưa tồn tại, server cho phép tạo
+    Note over S: URI does not exist yet, server allows creation
     S-->>C: 201 Created
-    C->>S: PUT /profiles/u42 + cùng representation S
-    Note over S: URI đã tồn tại, thay thế trạng thái bằng S
+    C->>S: PUT /profiles/u42 + same representation S
+    Note over S: URI already exists, replace state with S
     S-->>C: 204 No Content
 ```
 
-Lần đầu `201`, lần sau `204` không mâu thuẫn với idempotency. Server cũng có thể trả `200` với response body cho PUT cập nhật. Client cần đọc **status** và hợp đồng response, không yêu cầu mỗi lượt phải trả cùng chuỗi JSON.
+`201` on the first call and `204` on the next does not contradict idempotency. The server can also return `200` with a response body for updating PUT. Clients must inspect the **status** and response contract rather than expecting the same JSON string every time.
 
-### 4.2. PUT không phải lệnh “tăng counter”
+### 4.2. PUT is not an "increment counter" command
 
-Ví dụ **sai ngữ nghĩa**:
+Semantically **flawed** example:
 
 ```http
 PUT /inventory/sku-42/increment HTTP/1.1
@@ -208,9 +208,9 @@ Content-Type: application/json
 {"by":1}
 ```
 
-Nếu server hiểu mỗi lượt PUT là “cộng 1 vào tồn kho”, cùng request gửi hai lần gây cộng 2. Đó là ngữ nghĩa lệnh cộng dồn không phù hợp với đặc tính idempotent của PUT. Nên cân nhắc một endpoint POST xử lý lệnh tăng số lượng, kèm idempotency key nếu thao tác quan trọng; hoặc dùng cơ chế cập nhật trạng thái đầy đủ/điều kiện phiên bản để tránh xung đột.
+If the server interprets each PUT as "add 1 to stock," sending the same request twice adds 2. That is cumulative command semantics incompatible with PUT's idempotency. Consider a POST endpoint processing an increment command with an idempotency key for important operations, or design full state updates with version preconditions to handle conflicts.
 
-Một PUT đúng nghĩa hơn:
+A more semantically accurate PUT:
 
 ```http
 PUT /inventory/sku-42 HTTP/1.1
@@ -220,19 +220,19 @@ Content-Type: application/json
 {"quantity":42}
 ```
 
-Lặp lại yêu cầu “đặt quantity thành 42” không chủ đích tăng thêm số lượng. Tuy nhiên, việc **client khác** cập nhật cùng tài nguyên giữa hai lần có thể khiến một PUT lặp lại ghi đè trạng thái mới; phần conditional request ở dưới sẽ giải quyết nguy cơ này.
+Repeating "set quantity to 42" does not intentionally increase the count further. Still, **another client** updating the same resource between calls could cause a repeated PUT to overwrite the newer state; conditional requests below address that hazard.
 
-### 4.3. PUT có thể kích hoạt side effect không?
+### 4.3. Can PUT trigger side effects?
 
-Server có thể ghi audit, phát event nội bộ hoặc cập nhật search index khi xử lý PUT. Idempotency ở tầng method **không bảo đảm tất cả event downstream chỉ phát đúng một lần**. Nếu mỗi event gây tính phí hay gửi thông báo có ý nghĩa nghiệp vụ, server cần thiết kế transaction, outbox, de-duplication hoặc cơ chế riêng.
+A server may write audits, emit internal events, or update a search index while processing PUT. Method-level idempotency **does not guarantee all downstream events fire only once**. If each event triggers billing or sends meaningful business notifications, the server needs transactions, outbox patterns, deduplication, or dedicated safeguards.
 
-Trong hệ thống phân tán, không lấy tính idempotent của PUT để hứa “exactly once” xuyên qua DB, message broker và email service khi chưa có bằng chứng kỹ thuật.
+In distributed systems, never cite PUT's idempotency to promise "exactly once" across DB, message broker, and email service without real engineering guarantees.
 
-## 5. DELETE: lặp lại yêu cầu gỡ tài nguyên không đồng nghĩa “xóa thêm lần nữa”
+## 5. DELETE: repeating a removal request does not mean "delete again"
 
-DELETE yêu cầu **loại bỏ quan hệ giữa tài nguyên đích và chức năng hiện tại**. HTTP không quy định phải xóa vật lý dữ liệu, xóa bản backup hay cascade tới mọi tài nguyên con.
+DELETE asks to **remove the association between the target resource and its current functionality**. HTTP does not require physically purging data, erasing backups, or cascading to all child resources.
 
-Ví dụ:
+Example:
 
 ```http
 DELETE /documents/guide-v2 HTTP/1.1
@@ -240,22 +240,22 @@ Host: api.example.com
 
 ```
 
-Một chuỗi kết quả hợp lý:
+A reasonable sequence of outcomes:
 
 ```text
-Lần 1: 204 No Content
-    → Tài nguyên tại URI không còn được phục vụ theo chức năng trước đó
+Attempt 1: 204 No Content
+    → Resource at URI is no longer served under its prior functionality
 
-Lần 2: 404 Not Found
-    → Hiện không có tài nguyên được công bố tại URI
+Attempt 2: 404 Not Found
+    → No resource currently advertised at URI
 
-Lần 3: 404 Not Found
-    → Không yêu cầu một kiểu xóa tích lũy mới
+Attempt 3: 404 Not Found
+    → Does not request a new cumulative deletion
 ```
 
-Một API khác có thể trả `204` cho cả ba lần, hoặc `410 Gone` khi tài nguyên được biết đã không còn. **Không có quy tắc idempotency yêu cầu status thứ hai phải giống status thứ nhất**.
+Another API might return `204` all three times, or `410 Gone` when the resource is known to be absent. **No idempotency rule requires the second status to match the first.**
 
-### 5.1. URI được tái sử dụng là rủi ro thật khi retry
+### 5.1. URI reuse is a real risk during retries
 
 ```mermaid
 sequenceDiagram
@@ -264,22 +264,22 @@ sequenceDiagram
     participant S as Server
     A->>S: DELETE /documents/team-guide
     S-->>A: 204 No Content
-    B->>S: PUT /documents/team-guide (tài nguyên mới)
+    B->>S: PUT /documents/team-guide (new resource)
     S-->>B: 201 Created
-    A->>S: DELETE /documents/team-guide (retry cũ, vô điều kiện)
-    Note over S: Có thể xóa tài nguyên mới của B
+    A->>S: DELETE /documents/team-guide (stale retry, unconditional)
+    Note over S: May delete B's new resource
     S-->>A: 204 No Content
 ```
 
-Hai request DELETE giống nhau vẫn mang **cùng ý định** gỡ quan hệ ở URI đích, nhưng request của B đã chen giữa và tạo một trạng thái mới. **Idempotency không phải khóa chống xung đột hay cơ chế ngăn tác động khi URI bị tái sử dụng.** Đối với tài nguyên quan trọng, dùng định danh không tái sử dụng, `If-Match` hoặc cơ chế xác minh version/operation phù hợp.
+Both identical DELETE requests carry the **same intent** to disassociate the target URI, yet B's request intervened and created a new state. **Idempotency is not a concurrency lock or protection against URI reuse.** For critical resources, use non-reusable identifiers, `If-Match`, or appropriate version/operation checks.
 
-### 5.2. DELETE và trạng thái bất đồng bộ
+### 5.2. DELETE and asynchronous state
 
-Một DELETE có thể trả `202 Accepted` khi yêu cầu mới được đưa vào hàng đợi và chưa hoàn thành. Nếu client gửi lại, hệ thống nên xác định rõ sẽ trả lại job cũ, từ chối hay tạo job mới thế nào. **Method DELETE idempotent không tự động làm queue/job deduplicate.** API cần hợp đồng quản lý trạng thái khi có thao tác bất đồng bộ và tác dụng phụ khác.
+A DELETE may return `202 Accepted` when queued and not yet finished. If the client resends it, the system should define whether it returns the existing job, rejects it, or creates a new job. **An idempotent DELETE method does not automatically deduplicate queues/jobs.** The API needs an explicit state-management contract when asynchronous work and other side effects exist.
 
-## 6. POST: ngữ nghĩa xử lý thường không bảo đảm idempotency
+## 6. POST: processing semantics usually do not guarantee idempotency
 
-`POST` yêu cầu tài nguyên đích xử lý request content theo ngữ nghĩa riêng của nó. Ví dụ một request tạo đơn hàng:
+`POST` asks the target resource to process request content according to its own semantics. Example order-creation request:
 
 ```http
 POST /orders HTTP/1.1
@@ -290,18 +290,18 @@ Content-Length: 44
 {"customerId":17,"sku":"KB-01","quantity":1}
 ```
 
-Nếu gửi hai request giống nhau, server **có thể tạo hai đơn hàng**:
+If two identical requests are sent, the server **may create two orders**:
 
 ```text
-POST /orders lần 1 → 201 Created; Location: /orders/123
-POST /orders lần 2 → 201 Created; Location: /orders/124
+POST /orders call 1 → 201 Created; Location: /orders/123
+POST /orders call 2 → 201 Created; Location: /orders/124
 ```
 
-Đó không phải lỗi của HTTP: method POST **không được chuẩn bảo đảm idempotent**. Nhưng đối với thanh toán, gửi email, đặt vé hoặc tạo job, việc lặp lại có thể rất nghiêm trọng. Client và server cần thỏa thuận cơ chế chống trùng nếu muốn retry an toàn.
+That is not an HTTP bug: POST **is not guaranteed idempotent by the standard**. Yet for payments, emails, ticket booking, or job creation, duplication can be severe. Client and server must agree on a deduplication mechanism to retry safely.
 
-### 6.1. Idempotency key ở tầng API
+### 6.1. API-layer idempotency keys
 
-Nhiều API hỗ trợ một **khóa định danh ý định nghiệp vụ** để server phân biệt retry của **cùng một thao tác** với yêu cầu mới:
+Many APIs support a **business-intent identifier key** so the server distinguishes a retry of **the same operation** from a brand-new request:
 
 ```http
 POST /orders HTTP/1.1
@@ -313,32 +313,32 @@ Content-Length: 44
 {"customerId":17,"sku":"KB-01","quantity":1}
 ```
 
-Mô hình thường gặp:
+Common pattern:
 
 ```text
-Nhận POST + key + caller/tenant + fingerprint nội dung
-  ├─ Chưa thấy key trong phạm vi áp dụng:
-  │    giữ chỗ/ghi nhận key một cách nhất quán
-  │    xử lý nghiệp vụ, lưu trạng thái/kết quả
-  ├─ Đã thấy key, cùng ý định/nội dung:
-  │    trả lại kết quả đã lưu hoặc trạng thái xử lý theo hợp đồng
-  └─ Đã thấy key nhưng nội dung khác:
-       từ chối để tránh trộn hai thao tác khác nhau
+Receive POST + key + caller/tenant + content fingerprint
+  ├─ Key unseen within applicable scope:
+  │    reserve/record key atomically
+  │    execute business logic, store status/result
+  ├─ Key seen, same intent/content:
+  │    return stored result or processing status per contract
+  └─ Key seen with different content:
+       reject to avoid conflating two distinct operations
 ```
 
-**Không mặc định mọi server hiểu `Idempotency-Key`.** Header, định dạng key, TTL, phạm vi theo người dùng/tenant, cách phản hồi request trùng đang chạy, cách trả lại lỗi và transaction safety đều phải được **API định nghĩa và triển khai**. Nếu server không hỗ trợ, tự thêm header không ngăn việc tạo hai đơn hàng.
+**Never assume every server understands `Idempotency-Key`.** Header name, key format, TTL, user/tenant scoping, in-flight duplicate handling, error replay, and transactional safety must all be **defined and implemented by the API**. If the server ignores it, sending the header will not prevent creating two orders.
 
-Với **cùng một ý định nghiệp vụ**, client giữ nguyên key khi retry; với một đơn hàng hoàn toàn mới, dùng key mới. Server phải chống race khi hai request có cùng key đến gần như đồng thời. Khóa không thay thế authentication, authorization, chống CSRF hay transaction nhất quán.
+For the **same business intent**, the client reuses the same key across retries; for a brand-new order, generate a new key. The server must guard against races when two requests with the same key arrive near-simultaneously. Keys do not replace authentication, authorization, CSRF protection, or consistent transactions.
 
-### 6.2. Tìm kiếm bằng POST có thể không gây side effect nhưng method vẫn khác
+### 6.2. Search via POST may lack side effects, yet the method remains different
 
-Một API `POST /search` có thể chỉ xử lý bộ lọc và trả dữ liệu, không ghi database. Tuy nhiên POST vẫn **không được HTTP tuyên bố idempotent** cho mọi endpoint; nếu muốn client tự động retry, hợp đồng cần xác nhận rõ hành vi và cách kiểm soát hậu quả.
+A `POST /search` API may only evaluate filters and return data without touching the database. Still, HTTP **does not declare POST idempotent** across all endpoints; if clients should auto-retry, the contract must explicitly confirm behavior and consequence handling.
 
-## 7. PATCH: idempotent hay không phụ thuộc định dạng và thao tác
+## 7. PATCH: whether it is idempotent depends on format and operations
 
-PATCH áp dụng thay đổi từ **patch document**. Trong HTTP, PATCH **không được mặc định coi là idempotent** vì định dạng patch có thể biểu diễn thay đổi cộng dồn hoặc phụ thuộc trạng thái hiện tại.
+PATCH applies changes from a **patch document**. In HTTP, PATCH **is not considered idempotent by default** because a patch format can represent cumulative changes or depend on current state.
 
-### 7.1. JSON Patch đặt cùng giá trị
+### 7.1. JSON Patch setting a fixed value
 
 ```http
 PATCH /profiles/u42 HTTP/1.1
@@ -348,9 +348,9 @@ Content-Type: application/json-patch+json
 [{"op":"replace","path":"/displayName","value":"Linh"}]
 ```
 
-Nếu `displayName` hiện hữu, áp dụng lại `replace` thành cùng giá trị có thể không tích lũy thêm thay đổi ở trường ấy. Nhưng patch này vẫn có thể gặp precondition, validation, nghiệp vụ hoặc concurrency khi lặp lại. **Không nâng tính chất này thành bảo đảm mặc định của method PATCH.**
+If `displayName` exists, reapplying `replace` with the same value may not accumulate changes on that field. Yet the patch can still hit preconditions, validation, business logic, or concurrency conflicts on repeat. **Do not promote this behavior into a default guarantee of the PATCH method.**
 
-### 7.2. JSON Patch thêm phần tử vào cuối mảng
+### 7.2. JSON Patch appending to the end of an array
 
 ```http
 PATCH /carts/42 HTTP/1.1
@@ -360,9 +360,9 @@ Content-Type: application/json-patch+json
 [{"op":"add","path":"/items/-","value":"KB-01"}]
 ```
 
-Nếu server nhận hai lần, mảng `items` có thể chứa `"KB-01"` hai lần. Đây là ví dụ **không idempotent**.
+If the server receives this twice, `items` can contain `"KB-01"` twice. This is a **non-idempotent** example.
 
-### 7.3. JSON Merge Patch và các giới hạn
+### 7.3. JSON Merge Patch and its limits
 
 ```http
 PATCH /profiles/u42 HTTP/1.1
@@ -372,26 +372,26 @@ Content-Type: application/merge-patch+json
 {"timezone":"Asia/Ho_Chi_Minh"}
 ```
 
-Trong một trạng thái object ổn định, lặp lại Merge Patch đặt cùng giá trị thường không tích lũy thay đổi. Nhưng Merge Patch có quy tắc riêng như `null` nghĩa là xóa thuộc tính và mảng bị thay cả mảng; server vẫn có thể có concurrency/tác dụng phụ. Idempotency của một workflow phải được xác định theo **toàn bộ hợp đồng và tác động được yêu cầu**, không chỉ theo hình thức JSON.
+Against a stable object state, repeating Merge Patch with the same values typically does not accumulate changes. However, Merge Patch has specific rules such as `null` deleting properties and arrays replacing whole arrays; the server may still experience concurrency or side effects. Idempotency of a workflow must be evaluated against the **entire contract and intended effect**, not merely the JSON shape.
 
-**JSON Patch** (`application/json-patch+json`) và **JSON Merge Patch** (`application/merge-patch+json`) là hai định dạng khác nhau. Không thể đổi mỗi header `Content-Type` rồi mong cùng body được hiểu tương đương.
+**JSON Patch** (`application/json-patch+json`) and **JSON Merge Patch** (`application/merge-patch+json`) are two distinct formats. You cannot simply change `Content-Type` and expect the same body to work identically.
 
-### 7.4. Atomicity khác idempotency
+### 7.4. Atomicity differs from idempotency
 
-Theo RFC 5789, PATCH phải được áp dụng **nguyên tử**: nếu không thể áp dụng toàn bộ tập thay đổi, server không được để lại thay đổi nửa chừng. Điều đó khác idempotency:
+Under RFC 5789, PATCH must be applied **atomically**: if the entire change set cannot be applied, the server must leave no partial changes behind. That differs from idempotency:
 
-- **Atomicity:** một PATCH gồm nhiều bước → tất cả thành công hoặc không gì được áp dụng.
-- **Idempotency:** nhiều PATCH giống hệt nhau → tác động được yêu cầu so với một PATCH thế nào?
+- **Atomicity:** a multi-step PATCH → all succeed or nothing is applied.
+- **Idempotency:** multiple identical PATCHes → how does the intended effect compare to one PATCH?
 
-Một PATCH có thể atomic nhưng vẫn thêm cùng phần tử vào mảng hai lần khi gửi hai request.
+A PATCH can be atomic yet still append the same element to an array twice across two requests.
 
-## 8. Conditional requests: If-Match, ETag và lost update
+## 8. Conditional requests: If-Match, ETag, and lost updates
 
-Idempotency **không tự bảo vệ khỏi thay đổi xen kẽ của client khác**. Muốn thay thế/xóa đúng phiên bản mà người dùng đã xem, dùng **conditional request** khi API hỗ trợ.
+Idempotency **does not by itself protect against interleaved edits by other clients**. To replace or delete the exact version a user reviewed, use **conditional requests** when supported by the API.
 
-### 8.1. PUT có điều kiện với ETag mạnh
+### 8.1. Conditional PUT with a strong ETag
 
-Giả sử GET trả:
+Suppose GET returned:
 
 ```http
 HTTP/1.1 200 OK
@@ -401,7 +401,7 @@ ETag: "profile-v7"
 {"displayName":"Lan","timezone":"UTC"}
 ```
 
-Client muốn thay thế representation và chỉ chấp nhận nếu tài nguyên vẫn ở phiên bản v7:
+The client wants to replace the representation only if the resource is still at version v7:
 
 ```http
 PUT /profiles/u42 HTTP/1.1
@@ -413,16 +413,16 @@ Content-Length: 52
 {"displayName":"Linh","timezone":"Asia/Ho_Chi_Minh"}
 ```
 
-Nếu ETag mạnh hiện tại khớp và server chấp nhận, PUT cập nhật thành công, ví dụ:
+If the current strong ETag matches and the server accepts, PUT updates successfully, e.g.:
 
 ```http
 HTTP/1.1 204 No Content
 
 ```
 
-**`If-Match` yêu cầu so khớp mạnh (*strong comparison*)**. ETag yếu như `W/"profile-v7"` không phù hợp để bảo vệ cập nhật bằng `If-Match`.
+**`If-Match` requires strong comparison**. Weak ETags like `W/"profile-v7"` are unsuitable for protecting updates via `If-Match`.
 
-### 8.2. Khi retry cùng PUT có điều kiện trả 412
+### 8.2. When retrying the same conditional PUT returns 412
 
 ```mermaid
 sequenceDiagram
@@ -430,21 +430,21 @@ sequenceDiagram
     participant S as Server
     participant D as Database
     C->>S: PUT /profiles/u42 + If-Match "v7" + state S
-    S->>D: Commit state S, ETag đổi thành v8
-    D-->>S: Thành công
-    Note over S,C: Response thành công bị mất trên mạng
-    C->>S: Retry y hệt PUT + If-Match "v7" + state S
-    S-->>C: 412 Precondition Failed (v7 không còn khớp)
-    Note over C: GET để kiểm tra liệu state S đã được áp dụng
+    S->>D: Commit state S, ETag changes to v8
+    D-->>S: Succeeded
+    Note over S,C: Success response lost on network
+    C->>S: Identical retry PUT + If-Match "v7" + state S
+    S-->>C: 412 Precondition Failed (v7 no longer matches)
+    Note over C: GET to check whether state S was already applied
 ```
 
-**`412` không chứng minh lần PUT đầu tiên thất bại.** Nó chỉ cho biết precondition của lượt hiện tại không đạt trong trường hợp thông thường. Sau khi PUT lần đầu thành công, ETag có thể đổi, làm cho request *y hệt* ở lượt retry bị từ chối.
+**`412` does not prove the first PUT failed.** It normally indicates the precondition for the current attempt was not satisfied. After the first PUT succeeded, the ETag changed, causing the *identical* retry request to be rejected.
 
-Tình huống này **không mâu thuẫn với idempotency của PUT**: request vẫn thể hiện ý định thiết lập trạng thái, còn precondition ngăn nó thực hiện khi trạng thái hiện tại không còn phù hợp. Khi không chắc, client GET lại, đối chiếu representation và quyết định có cần một thao tác mới hay không.
+This scenario **does not contradict PUT's idempotency**: the request still expresses the intent to set state, while the precondition prevents executing when current state no longer matches. When uncertain, the client re-GETs, compares representations, and decides whether a new operation is needed.
 
-*Lưu ý chuẩn:* RFC 9110 còn cho phép một số cách phản hồi thành công khi server xác minh thay đổi được yêu cầu đã hoàn tất trước đó dù precondition không còn đúng. Vì vậy không cứng nhắc dựa vào một status duy nhất để kết luận mọi retry; hợp đồng API phải nêu cách đối soát phù hợp.
+*Standard note:* RFC 9110 also permits returning a success response if the server verifies the requested change was already completed earlier even though the precondition no longer holds. Thus, never rigidly rely on a single status code to classify every retry; the API contract should specify appropriate reconciliation.
 
-### 8.3. DELETE có điều kiện cũng cần đối soát
+### 8.3. Conditional DELETE also needs reconciliation
 
 ```http
 DELETE /documents/guide-v2 HTTP/1.1
@@ -453,11 +453,11 @@ If-Match: "document-v4"
 
 ```
 
-Nếu một client khác đã chỉnh sửa tài liệu lên v5, DELETE nên không xóa tài liệu mới và có thể trả `412`. Nếu request đầu đã xóa thành công nhưng response mất, retry có thể nhận `404` hoặc `412` tùy trạng thái và cách xử lý precondition. **Không bỏ If-Match chỉ để retry**, vì URI có thể đã được dùng cho nội dung mới.
+If another client already edited the document to v5, DELETE avoids deleting the newer version and can return `412`. If the first request succeeded yet the response was lost, a retry may receive `404` or `412` depending on state and precondition handling. **Never drop `If-Match` just to retry**, as the URI might already hold new content.
 
-### 8.4. If-None-Match: * để tạo mới mà không ghi đè
+### 8.4. If-None-Match: * to create without overwriting
 
-Khi client muốn dùng PUT **chỉ tạo nếu URI chưa có representation hiện tại**:
+When a client wants to use PUT **only to create if the URI has no current representation**:
 
 ```http
 PUT /documents/http-guide HTTP/1.1
@@ -469,11 +469,11 @@ Content-Length: 40
 {"title":"HTTP guide","published":false}
 ```
 
-Nếu URI chưa tồn tại và API cho phép tạo bằng PUT, server có thể trả `201 Created`. Nếu URI đã tồn tại, `412 Precondition Failed` là kết quả thông thường. Điều kiện này không phải idempotency key: nó giới hạn **thời điểm thao tác được phép áp dụng**, chứ không ghi nhớ toàn bộ kết quả nghiệp vụ của các lượt request.
+If the URI does not exist and the API permits creation via PUT, the server can return `201 Created`. If it already exists, `412 Precondition Failed` is normal. This condition is not an idempotency key: it constrains **when the operation may apply**, rather than caching business outcomes across calls.
 
-## 9. Vì sao retry trở nên khó khi mất response?
+## 9. Why do retries become tricky when responses are lost?
 
-HTTP giao tiếp qua các kết nối và intermediary. Client có thể gửi request, server commit xong, nhưng **response bị mất**. Khi client timeout, nó không biết request ban đầu đã thực thi đến đâu.
+HTTP communicates across connections and intermediaries. A client can send a request, the server commits, and **the response is lost**. When the client times out, it does not know how far the original request progressed.
 
 ```mermaid
 sequenceDiagram
@@ -481,66 +481,66 @@ sequenceDiagram
     participant P as Proxy
     participant S as Server
     C->>P: POST /orders
-    P->>S: Chuyển request tới origin
-    Note over S: Tạo đơn hàng và commit thành công
-    S--xP: Response thất lạc hoặc kết nối lỗi
-    P--xC: Client chỉ biết timeout/502/504 tùy trường hợp
-    Note over C: Không thể kết luận đơn hàng chưa được tạo
+    P->>S: Forward request to origin
+    Note over S: Order created and committed successfully
+    S--xP: Response lost or connection failed
+    P--xC: Client only sees timeout/502/504 depending on case
+    Note over C: Cannot conclude order was not created
 ```
 
-Phải phân biệt:
+Distinguish clearly:
 
-- **Lỗi trước khi request được gửi đi**: có thể biết chắc server không nhận request nếu client có bằng chứng đáng tin cậy về thời điểm thất bại.
-- **Lỗi trong khi gửi body hoặc chờ response**: request có thể đã đến server một phần hoặc toàn bộ.
-- **Lỗi sau khi server commit nhưng trước khi client nhận response**: server đã đổi trạng thái dù client không thấy status thành công.
-- **Gateway gửi `502`/`504`**: đây là HTTP response thực từ gateway, nhưng không chứng minh origin đã rollback hoặc chưa xử lý.
+- **Failure before the request is sent**: you can be confident the server did not receive the request if the client has reliable evidence of the failure point.
+- **Failure while sending the body or waiting for a response**: the request may have reached the server partially or completely.
+- **Failure after server commit but before client receives response**: the server changed state even though the client never saw a success status.
+- **Gateway returns `502`/`504`**: this is a real HTTP response from the gateway, yet does not prove the origin rolled back or never processed it.
 
-### 9.1. Nguyên tắc retry của HTTP
+### 9.1. HTTP retry principles
 
-Theo RFC 9110, client có thể có chính sách **tự động retry** với idempotent methods sau các lỗi giao tiếp nhất định vì nhiều request giống nhau không được yêu cầu tích lũy tác động. Nhưng với **non-idempotent method**, client không nên tự retry trừ khi có bằng chứng method đó thực tế idempotent theo hợp đồng hoặc biết request đầu chưa hề được áp dụng.
+Under RFC 9110, clients may adopt policies to **automatically retry** idempotent methods after certain communication failures because repeating identical requests is not intended to accumulate effects. However, for **non-idempotent methods**, clients should not auto-retry unless there is proof the operation is effectively idempotent under the contract or the first request was never applied.
 
-Điều này **không có nghĩa mọi lỗi của GET/PUT/DELETE phải được retry**. Tùy status, thời hạn tác vụ, biến động dữ liệu, quyền và tài nguyên server, retry có thể không cần hoặc còn gây hại.
+This **does not mean every GET/PUT/DELETE failure should be retried**. Depending on status, task deadlines, data churn, permissions, and server load, retries may be unnecessary or harmful.
 
-### 9.2. Bảng quyết định ban đầu
+### 9.2. Initial decision table
 
-| Tình huống | Có thể retry y hệt không? | Lưu ý |
+| Scenario | Can retry verbatim? | Notes |
 |---|---|---|
-| GET/HEAD bị lỗi kết nối thoáng qua | Thường có thể, giới hạn số lần | Safe/idempotent, nhưng vẫn tốn tài nguyên |
-| PUT vô điều kiện bị timeout | Có thể cân nhắc, nhưng xét concurrency | Có thể ghi đè cập nhật của client khác xen giữa |
-| PUT có `If-Match` cũ bị timeout | Không bỏ điều kiện; đối soát khi gặp `412` | Lần đầu có thể đã commit |
-| DELETE vô điều kiện bị timeout | Có thể cân nhắc, nhưng cẩn thận tái sử dụng URI | Có thể xóa tài nguyên mới nếu URI bị tái sử dụng |
-| DELETE có `If-Match` bị timeout | Giữ điều kiện và xác minh trạng thái | `404`/`412` sau retry chưa đủ kết luận lần đầu |
-| POST thanh toán/tạo đơn bị timeout | **Không retry mù** | Dùng idempotency key/tra cứu operation |
-| PATCH thêm phần tử mảng bị timeout | **Không retry mù** | Có thể thêm trùng |
-| `400`/`401`/`403`/`415` do request sai | Thường không retry y hệt | Sửa cú pháp, quyền hoặc media type |
-| `429`/`503` | Xem `Retry-After` và chính sách | Chờ không đồng nghĩa retry unsafe là an toàn |
-| `502`/`504` từ gateway | Kết quả origin có thể chưa rõ | Đối soát thao tác có side effect |
+| GET/HEAD transient connection error | Usually yes, bounded attempts | Safe/idempotent, still consumes resources |
+| Unconditional PUT timed out | Can consider, check concurrency | May overwrite concurrent updates from other clients |
+| PUT with stale `If-Match` timed out | Do not drop condition; reconcile on `412` | First attempt may have committed |
+| Unconditional DELETE timed out | Can consider, watch URI reuse | May delete a newly created resource if URI reused |
+| DELETE with `If-Match` timed out | Keep condition and verify state | `404`/`412` on retry cannot conclusively judge first attempt |
+| Payment/order-creation POST timed out | **Never retry blindly** | Use idempotency key / operation lookup |
+| Array-append PATCH timed out | **Never retry blindly** | May append duplicates |
+| `400`/`401`/`403`/`415` from invalid request | Usually do not retry verbatim | Fix syntax, permissions, or media type |
+| `429`/`503` | Inspect `Retry-After` and policy | Waiting does not make retrying unsafe ops safe |
+| `502`/`504` from gateway | Origin outcome may be unknown | Reconcile side-effecting operations |
 
-### 9.3. Backoff, deadline và Retry-After
+### 9.3. Backoff, deadlines, and Retry-After
 
-Một chính sách retry phù hợp thường có:
+A sound retry policy typically includes:
 
-1. **Giới hạn số lần thử** thay vì lặp vô hạn.
-2. **Exponential backoff** và độ ngẫu nhiên nhỏ (*jitter*) để giảm nguy cơ nhiều client thử lại cùng lúc.
-3. **Tổng deadline** theo trải nghiệm người dùng hoặc job.
-4. **Tôn trọng `Retry-After`** ở các response phù hợp như `429` hoặc `503`, khi server gửi.
-5. **Bộ phân loại lỗi**: phân biệt transport exception, HTTP status và lỗi validation/business.
-6. **Quan sát kết quả** bằng request ID, ETag, operation ID hoặc idempotency key khi có.
-7. **Điều kiện an toàn cho retry**: không dùng backoff như một cách thay thế bảo vệ non-idempotent operations.
+1. **Max attempt limit** instead of infinite loops.
+2. **Exponential backoff** plus small randomness (*jitter*) to reduce synchronized retry storms across clients.
+3. **Overall deadline** matching user experience or job SLAs.
+4. **Honoring `Retry-After`** in applicable responses like `429` or `503` when sent by the server.
+5. **Error classification**: separating transport exceptions, HTTP statuses, and validation/business errors.
+6. **Outcome observation** via request IDs, ETags, operation IDs, or idempotency keys when available.
+7. **Retry safety preconditions**: never use backoff as a substitute for protecting non-idempotent operations.
 
-**`Retry-After: 10` chỉ gợi ý khi nào thử lại**, không bảo đảm retry POST hoặc PATCH sẽ không gây trùng nghiệp vụ.
+**`Retry-After: 10` only suggests when to try again**; it does not guarantee retrying POST or PATCH won't duplicate business effects.
 
-## 10. Retry qua redirect: một request mới không nhất thiết có tác động giống hệt
+## 10. Retries via redirects: a new request need not have the exact same effect
 
-HTTP redirect tạo **một request mới** đến URI được chỉ bởi `Location`, nên cần xem method có thay đổi và body có được gửi lại không.
+An HTTP redirect generates **a new request** to the URI in `Location`, so check whether the method changes and whether the body is resent.
 
-| Status | Ý nghĩa | Tác động đến method khi theo redirect |
+| Status | Meaning | Effect on method when following redirect |
 |---|---|---|
-| `301 Moved Permanently` | URI chuyển lâu dài | Có quy tắc tương thích đặc biệt cho POST ở một số client; kiểm tra hành vi |
-| `302 Found` | Redirect tạm thời | Có quy tắc lịch sử đổi POST thành GET; không dựa vào suy đoán |
-| `303 See Other` | Hướng client đọc kết quả qua URI khác | Thường chuyển sang GET để truy xuất kết quả |
-| `307 Temporary Redirect` | Redirect tạm thời | **Không đổi method** |
-| `308 Permanent Redirect` | Redirect lâu dài | **Không đổi method** |
+| `301 Moved Permanently` | URI moved permanently | Has special historical compatibility rules for POST in some clients; verify behavior |
+| `302 Found` | Temporary redirect | Has historical behavior switching POST to GET; do not rely on guesswork |
+| `303 See Other` | Directs client to read outcome at another URI | Typically switches to GET to retrieve results |
+| `307 Temporary Redirect` | Temporary redirect | **Does not change method** |
+| `308 Permanent Redirect` | Permanent redirect | **Does not change method** |
 
 ### 10.1. POST/Redirect/GET (PRG)
 
@@ -552,22 +552,22 @@ sequenceDiagram
     S-->>C: 303 See Other + Location: /orders/123
     C->>S: GET /orders/123
     S-->>C: 200 OK + representation
-    Note over C: Refresh trang xác nhận gọi GET, không gọi lại POST
+    Note over C: Refreshing confirmation page calls GET, not POST again
 ```
 
-PRG tách thao tác tạo đơn hàng (POST, không idempotent mặc định) khỏi việc xem kết quả (GET, safe/idempotent). Nó **không tự bảo vệ khỏi double submit hoặc retry do mất response trước khi nhận `303`**; API vẫn cần chiến lược chống trùng nếu nghiệp vụ quan trọng.
+PRG separates order creation (POST, non-idempotent by default) from viewing the outcome (GET, safe/idempotent). It **does not automatically prevent double submits or retries from a lost response before `303`**; critical APIs still need deduplication strategies.
 
-### 10.2. 307/308 giữ method, nhưng rủi ro vẫn còn
+### 10.2. 307/308 preserve method, yet risks remain
 
-Nếu server trả `307` hoặc `308` khi client gửi PUT, request tiếp theo giữ PUT và body. Nhưng **URI đích đã thay đổi**, nên đây không còn là một request hoàn toàn giống hệt về target. Với POST/PATCH non-idempotent, việc tự gửi lại body đến một URI khác còn cần kiểm tra hợp đồng và khả năng body được phát lại.
+If a server returns `307` or `308` on a client's PUT, the next request preserves PUT and the body. Yet **the target URI changed**, so it is no longer an identical request in target. For non-idempotent POST/PATCH, re-sending a body to a different URI also requires verifying the contract and body replayability.
 
-Không tự follow redirect tới host không đáng tin cậy với `Authorization` hoặc body nhạy cảm. Chọn chính sách redirect phù hợp với HTTP client; idempotency không trao quyền bỏ qua kiểm soát đích.
+Never auto-follow redirects to untrusted hosts carrying `Authorization` or sensitive bodies. Configure an appropriate redirect policy on your HTTP client; idempotency grants no license to bypass destination checks.
 
-## 11. Caching: idempotency không quyết định khả năng tái sử dụng response
+## 11. Caching: idempotency does not decide response reusability
 
-Một response GET thường có thể cache theo `Cache-Control`, `ETag`, `Last-Modified`, `Vary` và các quy tắc HTTP caching. Nhưng **cùng một method idempotent không đồng nghĩa response được phép cache**.
+A GET response can normally be cached per `Cache-Control`, `ETag`, `Last-Modified`, `Vary`, and HTTP caching rules. However, **being an idempotent method does not mean responses are permitted to be cached**.
 
-### 11.1. GET conditional và 304 Not Modified
+### 11.1. Conditional GET and 304 Not Modified
 
 ```http
 GET /catalog/items HTTP/1.1
@@ -576,7 +576,7 @@ If-None-Match: "catalog-v12"
 
 ```
 
-Nếu bản hiện tại vẫn khớp:
+If the current copy still matches:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -585,11 +585,11 @@ Cache-Control: public, max-age=60
 
 ```
 
-`304` không có response body; nó hỗ trợ tái sử dụng representation từ cache. GET vẫn idempotent dù nhận `200` ở lượt đầu và `304` ở lượt sau. **Status có thay đổi không làm thay đổi thuộc tính method.**
+`304` carries no response body; it supports reusing a representation from cache. GET remains idempotent even when returning `200` on the first call and `304` on the next. **Changing statuses do not change method properties.**
 
-### 11.2. PUT và DELETE làm cache cũ không còn hợp lệ
+### 11.2. PUT and DELETE invalidate stale caches
 
-Theo RFC 9111, cache quan sát **non-error response** cho unsafe request như PUT/DELETE phải vô hiệu hóa các stored responses đối với target URI theo quy tắc áp dụng. Vì vậy PUT/DELETE có thể ảnh hưởng dữ liệu cache được dùng cho GET sau đó, dù **chính response PUT/DELETE không cacheable**.
+Under RFC 9111, a cache observing a **non-error response** to an unsafe request such as PUT/DELETE must invalidate stored responses for the target URI per applicable rules. Hence PUT/DELETE can affect cached data used by subsequent GETs, even though **PUT/DELETE responses themselves are not cacheable**.
 
 ```mermaid
 sequenceDiagram
@@ -598,48 +598,48 @@ sequenceDiagram
     participant S as Origin
     C->>K: GET /profiles/u42
     K->>S: GET /profiles/u42
-    S-->>K: 200 + ETag "v7" + body cũ
-    K-->>C: 200 + body cũ
-    C->>K: PUT /profiles/u42 + body mới
-    K->>S: PUT /profiles/u42 + body mới
+    S-->>K: 200 + ETag "v7" + old body
+    K-->>C: 200 + old body
+    C->>K: PUT /profiles/u42 + new body
+    K->>S: PUT /profiles/u42 + new body
     S-->>K: 204 No Content
-    Note over K: Invalidate GET/HEAD đã cache tại target URI
+    Note over K: Invalidate cached GET/HEAD at target URI
     K-->>C: 204 No Content
     C->>K: GET /profiles/u42
-    K->>S: GET vì representation cũ không còn hợp lệ
-    S-->>K: 200 + body mới
+    K->>S: GET because old representation is no longer valid
+    S-->>K: 200 + new body
 ```
 
-Trong thực tế cache nhiều tầng, nếu request PUT đi qua một đường khác không được cache quan sát, một CDN vẫn có thể giữ bản GET cũ. Điều này là vấn đề consistency/invalidation của hệ thống, **không làm PUT mất thuộc tính idempotent**.
+In multi-tier caches, if a PUT takes another path bypassing the cache, a CDN may keep serving the stale GET. That is a system consistency/invalidation issue and **does not strip PUT of idempotency**.
 
-### 11.3. Content negotiation và Vary
+### 11.3. Content negotiation and Vary
 
-| Header | Vai trò |
+| Header | Role |
 |---|---|
-| Request `Accept` | Client chọn kiểu response mong muốn |
-| Request `Accept-Language` | Client ưu tiên ngôn ngữ |
-| Request `Accept-Encoding` | Client chấp nhận content coding |
-| Request `Content-Type` | Định dạng body gửi lên đối với method có body |
-| Response `Content-Type` | Định dạng response body thực tế |
-| Response `ETag` | Validator của representation |
-| Response `Cache-Control` | Chính sách lưu/tái sử dụng response |
-| Response `Vary` | Header request nào ảnh hưởng chọn representation |
+| Request `Accept` | Client chooses desired response type |
+| Request `Accept-Language` | Client prefers language |
+| Request `Accept-Encoding` | Client accepts content coding |
+| Request `Content-Type` | Format of submitted body for methods with a body |
+| Response `Content-Type` | Actual response body format |
+| Response `ETag` | Representation validator |
+| Response `Cache-Control` | Policy for storing/reusing response |
+| Response `Vary` | Which request headers influence representation selection |
 
-Hai request GET khác `Accept-Language` có thể nhận nội dung khác nhau mà vẫn idempotent. Cũng không được đồng nhất request `Content-Type: application/json` với response `Accept: application/json`: đây là hai chiều giao tiếp khác nhau.
+Two GET requests with different `Accept-Language` values can receive different content while still remaining idempotent. Nor should request `Content-Type: application/json` be confused with response `Accept: application/json`: they belong to opposite directions of communication.
 
-**Cảnh báo dữ liệu riêng tư:** GET safe/idempotent vẫn có thể trả dữ liệu nhạy cảm. Cần kiểm tra authorization và `Cache-Control: private`/`no-store` khi phù hợp; idempotency không thay thế bảo mật cache.
+**Private data warning:** safe/idempotent GET can still return sensitive data. Enforce authorization and `Cache-Control: private`/`no-store` where appropriate; idempotency does not substitute for cache security.
 
-## 12. HTTP/1.1, HTTP/2 và HTTP/3: transport không đổi ngữ nghĩa lũy đẳng
+## 12. HTTP/1.1, HTTP/2, and HTTP/3: transport does not change idempotency semantics
 
-Các phiên bản HTTP thay đổi cách truyền thông điệp nhưng **không thay đổi định nghĩa method**.
+HTTP versions change how messages travel over the wire without **changing method definitions**.
 
-| Phiên bản | Hình thức truyền | Liên hệ với retry |
+| Version | Transport format | Connection to retries |
 |---|---|---|
-| **HTTP/1.1** | Request line, headers, body; framing bằng `Content-Length` hoặc `Transfer-Encoding: chunked` theo trường hợp | Kết nối bị cắt giữa chừng có thể khiến client không biết server đã xử lý đến đâu |
-| **HTTP/2** | Pseudo-headers và DATA/HEADERS frames trên nhiều stream qua TCP | Một stream lỗi/đóng không tự cho biết transaction nghiệp vụ đã commit hay chưa |
-| **HTTP/3** | HTTP streams qua QUIC | Sự cố stream/kết nối vẫn cần phân biệt transport result với ứng dụng đã xử lý |
+| **HTTP/1.1** | Request line, headers, body; framed by `Content-Length` or `Transfer-Encoding: chunked` as appropriate | Mid-stream connection drops leave client unsure how far the server processed |
+| **HTTP/2** | Pseudo-headers and DATA/HEADERS frames over multiplexed TCP streams | A failed/closed stream does not reveal whether the business transaction committed |
+| **HTTP/3** | HTTP streams over QUIC | Stream/connection errors still require separating transport outcome from application processing |
 
-Ví dụ pseudo-header của một PUT trong HTTP/2/HTTP/3:
+Example pseudo-headers of a PUT in HTTP/2 or HTTP/3:
 
 ```text
 :method = PUT
@@ -649,11 +649,11 @@ Ví dụ pseudo-header của một PUT trong HTTP/2/HTTP/3:
 content-type = application/json
 ```
 
-Body có thể được truyền qua nhiều frame, không tương ứng một lần đọc socket. Tính lũy đẳng thuộc **ngữ nghĩa method/request**, không được quyết định bởi TCP retransmission, HTTP/2 stream hay QUIC packet.
+The body can arrive across many frames rather than one socket read. Idempotency belongs to **method/request semantics**, not TCP retransmissions, HTTP/2 streams, or QUIC packets.
 
-**TCP tự truyền lại packet không phải là client phát lại một HTTP request mới.** Đó là cơ chế tầng vận chuyển. Khi HTTP client quyết định gửi **một request HTTP thứ hai**, đặc tính idempotent và điều kiện của ứng dụng mới trở thành vấn đề trực tiếp.
+**TCP retransmitting a packet is not the client issuing a second HTTP request.** That is a transport-layer recovery mechanism. Once an HTTP client decides to send **a second HTTP request**, method idempotency and application preconditions become directly relevant.
 
-### 12.1. Content-Length là số byte, không phải số lần retry
+### 12.1. Content-Length is byte count, not retry count
 
 ```http
 PUT /profiles/u42 HTTP/1.1
@@ -664,70 +664,70 @@ Content-Length: 52
 {"displayName":"Linh","timezone":"Asia/Ho_Chi_Minh"}
 ```
 
-`Content-Length` mô tả số octet request body trong ví dụ ASCII. Nó không nói gì về số lần server đã xử lý. Với body Unicode tiếng Việt, byte UTF-8 có thể nhiều hơn số ký tự; nên để thư viện HTTP tính framing.
+`Content-Length` states the octet length of the request body in this ASCII example. It says nothing about how many times the server processed the request. For Vietnamese Unicode bodies, UTF-8 byte count can exceed character count; let the HTTP library compute framing.
 
-Không tự dựng HTTP/1.1 với `Content-Length` sai hoặc cùng lúc có các framing header mâu thuẫn; lỗi này có thể làm server đọc thiếu/thừa body và gây rủi ro request smuggling. HTTP client/framework chuẩn nên đảm nhận việc đóng gói thông điệp.
+Never hand-craft HTTP/1.1 messages with an inaccurate `Content-Length` or conflicting framing headers simultaneously; errors cause truncated/overflow reads and request-smuggling risks. Standard HTTP clients/frameworks should handle message framing.
 
-### 12.2. Lỗi ở đâu thì có HTTP status?
+### 12.2. Where do errors have an HTTP status?
 
-- **DNS/TCP/QUIC/TLS lỗi trước khi nhận response:** client không có HTTP status hợp lệ.
-- **Gateway trả `502` hoặc `504`:** có response HTTP từ gateway, nhưng trạng thái xử lý của origin có thể chưa rõ.
-- **Origin trả `412`, `409` hoặc `200`:** có HTTP response; đọc ý nghĩa status và error body.
-- **Client mất response sau server commit:** có thể cần xác minh bằng GET, ETag, operation ID hoặc idempotency key.
+- **DNS/TCP/QUIC/TLS failure before receiving a response:** the client has no valid HTTP status.
+- **Gateway returns `502` or `504`:** an HTTP response from the gateway exists, yet origin processing state may remain unknown.
+- **Origin returns `412`, `409`, or `200`:** an HTTP response exists; inspect status meaning and error body.
+- **Client loses response after server commit:** verify via GET, ETag, operation ID, or idempotency key.
 
-Không dùng một ngoại lệ mạng duy nhất để kết luận server đã rollback.
+Never use a single network exception to conclude the server rolled back.
 
-## 13. An toàn nghiệp vụ: idempotency không phải authentication hay exactly-once
+## 13. Business safety: idempotency is neither authentication nor exactly-once
 
-Idempotency là một công cụ thiết kế quan trọng, nhưng cần đặt cạnh:
+Idempotency is an important design tool, yet must be paired with:
 
-1. **Authentication:** xác định caller; một request idempotent từ người không có quyền vẫn phải bị từ chối.
-2. **Authorization:** kiểm tra caller có quyền thay thế/xóa đúng tài nguyên và tenant hay không.
-3. **CSRF:** nếu ứng dụng dùng cookie trong browser, thao tác unsafe như PUT/DELETE/POST cần kiểm soát CSRF phù hợp. Idempotent PUT **không tự chống CSRF**.
-4. **CORS:** chính sách browser cho cross-origin request/response, không phải bằng chứng quyền nghiệp vụ.
-5. **TLS:** bảo vệ request/response trên đường truyền; method idempotent không tự mã hóa body.
-6. **Transaction và uniqueness:** kiểm soát commit, cạnh tranh, định danh nghiệp vụ duy nhất và duplicate downstream.
-7. **Logging/audit:** phân biệt request gửi nhiều lần với operation đã được thực hiện, giữ request ID và dấu vết an toàn.
-8. **Idempotency-key scope:** không cho người gọi khác dùng cùng key để xem kết quả nhạy cảm; ràng buộc key với identity/tenant và nội dung liên quan theo hợp đồng.
-9. **Timeout và retry policy:** không dùng retry vô hạn hoặc gửi lại request khi đã hết hạn nghiệp vụ.
+1. **Authentication:** identify the caller; an idempotent request from an unauthenticated user must still be rejected.
+2. **Authorization:** verify the caller has permission to replace/delete that specific resource and tenant.
+3. **CSRF:** for cookie-authenticated browser apps, unsafe operations like PUT/DELETE/POST need proper CSRF defenses. Idempotent PUT **does not stop CSRF**.
+4. **CORS:** browser policy for cross-origin requests/responses, not proof of business authorization.
+5. **TLS:** protects requests/responses in transit; idempotent methods do not encrypt bodies.
+6. **Transactions and uniqueness:** enforce commit integrity, concurrency control, unique business identifiers, and downstream deduplication.
+7. **Logging/audits:** distinguish repeated request arrivals from executed operations, preserving request IDs and safe audit trails.
+8. **Idempotency-key scoping:** never let another caller reuse the same key to view sensitive results; bind keys to identity/tenant and relevant payload per contract.
+9. **Timeouts and retry policies:** avoid infinite retries or resending requests past business expiration.
 
-### 13.1. Các mức bảo đảm thường bị đánh đồng
+### 13.1. Commonly conflated guarantee levels
 
 ```text
 Idempotent method:
-  "Lặp cùng yêu cầu không chủ đích tích lũy hiệu ứng của method."
+  "Repeating the same request does not intentionally accumulate method effects."
 
 API-level deduplication:
-  "Cùng operation key được xử lý theo quy tắc chống trùng của dịch vụ."
+  "The same operation key is processed according to the service's deduplication rules."
 
 Exactly-once end-to-end:
-  "Tác dụng nghiệp vụ qua các thành phần chỉ xảy ra một lần."
-  → Cần nhiều bảo đảm riêng, không tự có nhờ HTTP method/key.
+  "Business effects across components occur only once."
+  → Requires multiple dedicated guarantees, never automatic from an HTTP method/key alone.
 ```
 
-Một server có thể xử lý PUT đúng chuẩn nhưng phát hai event cho hai lần nhận request; consumer nếu tạo hai email mà không deduplicate thì người dùng vẫn nhận hai email. Muốn ngăn điều đó, thiết kế luồng event và consumer theo idempotent processing/outbox/deduplication phù hợp.
+A server may handle PUT properly yet emit two events upon receiving two requests; if a consumer sends two emails without deduplication, the user still gets two emails. To prevent that, design event pipelines and consumers with idempotent processing, outbox patterns, and deduplication.
 
-## 14. Thực hành với cURL: quan sát effect và response khác nhau
+## 14. Hands-on with cURL: observing differing effects and responses
 
-Các host `example.com`/`api.example.com` chỉ minh họa; **không chạy PUT/DELETE trên tài nguyên production** để kiểm tra bài học. Dùng môi trường test với quyền rõ ràng.
+`example.com`/`api.example.com` hosts are illustrative only; **never run PUT/DELETE against production resources** to test this lesson. Use a test environment with clear permissions.
 
-### 14.1. PUT cùng representation hai lần
+### 14.1. PUT with the same representation twice
 
 ```bash
-# PUT lần một (có thể tạo hoặc thay thế)
+# First PUT (may create or replace)
 curl -i -X PUT 'https://api.example.com/profiles/u42' \
   -H 'Content-Type: application/json' \
   --data-binary '{"displayName":"Linh","timezone":"Asia/Ho_Chi_Minh"}'
 
-# Gửi lại chính request (chỉ thực hành trên tài nguyên test)
+# Resend exact same request (test on test resources only)
 curl -i -X PUT 'https://api.example.com/profiles/u42' \
   -H 'Content-Type: application/json' \
   --data-binary '{"displayName":"Linh","timezone":"Asia/Ho_Chi_Minh"}'
 ```
 
-Quan sát status có thể khác nhưng representation cuối cùng ở URI vẫn được yêu cầu giống nhau. **Không kết luận API idempotent chỉ từ hai response** nếu hệ thống có side effect phức tạp; cần kiểm tra cả hợp đồng và trạng thái nghiệp vụ.
+Observe that statuses may differ while the final representation at the URI is requested to be identical. **Do not conclude an API is idempotent solely from two responses** when complex side effects exist; inspect both contract and business state.
 
-### 14.2. GET sau PUT để quan sát trạng thái
+### 14.2. GET after PUT to observe state
 
 ```bash
 curl -i \
@@ -735,30 +735,30 @@ curl -i \
   'https://api.example.com/profiles/u42'
 ```
 
-GET giúp đối soát trạng thái hiện tại sau PUT khi client cần xác minh kết quả. Nếu GET đọc từ cache/replica trễ, phải xét mô hình consistency của hệ thống, không tự coi response cũ là bằng chứng PUT thất bại.
+GET lets the client reconcile current state after PUT when verifying outcomes. If GET reads from a cache or lagging replica, account for the system's consistency model rather than treating stale output as proof PUT failed.
 
-### 14.3. PUT có If-Match và create-only
+### 14.3. PUT with If-Match and create-only
 
 ```bash
-# Lấy ETag thật từ GET trước khi dùng If-Match
+# Fetch real ETag via GET before using If-Match
 curl -i 'https://api.example.com/profiles/u42'
 
-# Ví dụ nếu GET trả ETag: "profile-v7"
+# Example if GET returned ETag: "profile-v7"
 curl -i -X PUT 'https://api.example.com/profiles/u42' \
   -H 'Content-Type: application/json' \
   -H 'If-Match: "profile-v7"' \
   --data-binary '{"displayName":"Linh","timezone":"Asia/Ho_Chi_Minh"}'
 
-# Chỉ tạo khi chưa có tài nguyên (nếu endpoint hỗ trợ create-by-PUT)
+# Create only when resource does not exist (if endpoint supports create-by-PUT)
 curl -i -X PUT 'https://api.example.com/documents/http-guide' \
   -H 'Content-Type: application/json' \
   -H 'If-None-Match: *' \
   --data-binary '{"title":"HTTP guide","published":false}'
 ```
 
-`If-Match` bảo vệ phiên bản, `If-None-Match: *` bảo vệ create-only. Đây là các precondition của HTTP, **không phải lệnh retry tự động**.
+`If-Match` guards versions, and `If-None-Match: *` guards create-only semantics. These are HTTP preconditions, **not automatic retry commands**.
 
-### 14.4. DELETE có điều kiện và chỉ trên môi trường test
+### 14.4. Conditional DELETE in a test environment only
 
 ```bash
 curl -i -X DELETE \
@@ -766,22 +766,22 @@ curl -i -X DELETE \
   -H 'If-Match: "document-v4"'
 ```
 
-Giá trị ETag giả định chỉ minh họa. Trước khi dùng thật phải lấy ETag hiện tại theo hợp đồng API và xác minh được phép xóa tài nguyên. Không thử gửi lặp DELETE vô điều kiện lên môi trường thật để “xem có idempotent không”.
+The hypothetical ETag is illustrative only. Before real use, fetch the current ETag per API contract and verify permission to delete. Never test repeated unconditional DELETE against live environments "to see if it's idempotent."
 
-### 14.5. Quan sát redirect và timeout
+### 14.5. Observing redirects and timeouts
 
 ```bash
 curl -v -i --max-time 10 \
   'https://api.example.com/catalog/latest'
 ```
 
-`-v` giúp xem kết nối, request/response headers và redirect; `--max-time` giới hạn thời gian. Với request unsafe, timeout **không chứng minh giao dịch chưa thực hiện**. Khi cần theo redirect, chọn `-L` có chủ đích sau khi kiểm tra URI đích và phương thức được giữ/đổi.
+`-v` shows connections, request/response headers, and redirects; `--max-time` caps duration. For unsafe requests, a timeout **does not prove the transaction was not executed**. When following redirects is needed, pass `-L` intentionally after verifying the target URI and whether the method is preserved or changed.
 
-Trong Windows PowerShell 5.1, gọi `curl.exe` để dùng cURL thực thay vì alias `curl`. Dấu `\` nối dòng trong ví dụ dùng shell Unix; trên PowerShell có thể viết một dòng hoặc dùng cú pháp nối dòng tương ứng.
+In Windows PowerShell 5.1, use `curl.exe` to invoke real cURL instead of the `curl` alias. `\` line continuations follow Unix shell syntax; in PowerShell, write on one line or use matching continuation syntax.
 
-## 15. Java HttpClient (Java 11+): điều kiện phiên bản và xử lý kết quả chưa rõ
+## 15. Java HttpClient (Java 11+): version preconditions and handling ambiguous outcomes
 
-Java `HttpClient` có `.PUT(...)`, `.DELETE()`, `.GET()` và hỗ trợ header `If-Match`. Ví dụ minh họa một luồng đọc rồi PUT có điều kiện; **không tự retry khi gặp IOException**.
+Java `HttpClient` supports `.PUT(...)`, `.DELETE()`, `.GET()`, and the `If-Match` header. The example illustrates reading then performing conditional PUT; **do not automatically retry on `IOException`**.
 
 ```java
 import java.io.IOException;
@@ -810,18 +810,18 @@ public class ConditionalPutExample {
                 get, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 
         if (current.statusCode() != 200) {
-            System.out.println("GET chưa thành công: " + current.statusCode());
+            System.out.println("GET did not succeed: " + current.statusCode());
             return;
         }
 
         String etag = current.headers()
                 .firstValue("ETag").orElse(null);
         if (etag == null || etag.startsWith("W/")) {
-            System.out.println("Cần ETag mạnh trước khi cập nhật có điều kiện.");
+            System.out.println("Need a strong ETag before conditional update.");
             return;
         }
 
-        // Ví dụ: representation đầy đủ theo hợp đồng tài nguyên.
+        // Example: full representation per resource contract.
         String json = "{\"displayName\":\"Linh\","
                 + "\"timezone\":\"Asia/Ho_Chi_Minh\"}";
 
@@ -842,155 +842,155 @@ public class ConditionalPutExample {
             int status = response.statusCode();
 
             if (status == 200 || status == 204) {
-                System.out.println("PUT thành công: " + status);
+                System.out.println("PUT succeeded: " + status);
             } else if (status == 412) {
                 System.out.println(
-                        "Precondition thất bại: GET lại và đối chiếu trạng thái.");
+                        "Precondition failed: re-GET and reconcile state.");
             } else if (status == 409) {
-                System.out.println("Xung đột trạng thái tài nguyên.");
+                System.out.println("Resource state conflict.");
             } else {
-                System.out.println("Cần xử lý status: " + status);
+                System.out.println("Need to handle status: " + status);
             }
         } catch (IOException e) {
-            System.out.println("Không xác định được PUT đã commit hay chưa.");
-            System.out.println("Cần GET/đối soát thay vì retry mù.");
+            System.out.println("Cannot determine whether PUT committed.");
+            System.out.println("Must GET/reconcile instead of retrying blindly.");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            System.out.println("Luồng bị ngắt; cần đối soát nếu cần.");
+            System.out.println("Thread interrupted; reconcile if necessary.");
         }
     }
 }
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- `.GET()` đọc representation và ETag; GET safe/idempotent nhưng response có thể thay đổi nếu tài nguyên được cập nhật.
-- `.PUT(...)` gửi representation mới đến URI đích. Việc thay thế trạng thái là idempotent theo method.
-- `.header("If-Match", etag)` yêu cầu update dựa trên đúng phiên bản mạnh đã đọc.
-- `statusCode()` chỉ có khi nhận được response HTTP; `412` yêu cầu giải quyết conflict, không chứng minh lần ghi trước đó chưa thành công.
-- `IOException` có thể xuất hiện sau khi request đã gửi và server đã commit; không tự tạo một retry vô điều kiện.
-- `Redirect.NEVER` giúp ứng dụng quan sát chuyển hướng thay vì tự phát lại body đến đích khác.
-- Đoạn code mang tính minh họa; URI giả định không bảo đảm tồn tại. Trong sản phẩm thật, cần parse/validate representation đầy đủ và áp dụng schema, quyền, logging cũng như timeout phù hợp.
+- `.GET()` reads the representation and ETag; GET is safe/idempotent, yet the response can change if the resource is updated.
+- `.PUT(...)` sends the new representation to the target URI. State replacement is idempotent per method semantics.
+- `.header("If-Match", etag)` requires the update to match the exact strong version just read.
+- `statusCode()` is only available when an HTTP response arrives; `412` requires resolving conflict and does not prove the earlier write failed.
+- `IOException` can occur after the request was sent and committed by the server; never issue an unconditional auto-retry.
+- `Redirect.NEVER` lets the app observe redirects instead of silently replaying the body to another destination.
+- The snippet is illustrative; the hypothetical URI does not guarantee existence. In production, parse/validate full representations and apply schemas, permissions, logging, and appropriate timeouts.
 
-### 15.1. Vì sao không dùng một vòng lặp retry catch IOException đơn giản?
+### 15.1. Why not use a simple `catch (IOException)` retry loop?
 
-Ví dụ dưới đây là **mẫu nguy hiểm đối với POST thanh toán**:
+The pattern below is **dangerous for a payment POST**:
 
 ```java
-// Phản ví dụ, KHÔNG áp dụng cho nghiệp vụ có tác dụng phụ.
+// Counterexample: DO NOT apply to side-effecting business operations.
 for (int attempt = 0; attempt < 3; attempt++) {
     try {
         client.send(paymentPost, HttpResponse.BodyHandlers.discarding());
         break;
     } catch (IOException e) {
-        // Sai nếu request trước đó đã được xử lý nhưng response mất.
+        // Wrong if the prior request was already processed and response lost.
     }
 }
 ```
 
-Thay vào đó, cần xác định hợp đồng idempotency key, trạng thái transaction và phương thức tra cứu operation trước khi retry. Một vòng lặp kỹ thuật **không tự tạo idempotency**.
+Instead, establish an idempotency-key contract, transaction state, and operation lookup mechanism before retrying. A technical retry loop **does not create idempotency by itself**.
 
-## 16. Bảng status code trong tình huống retry và lũy đẳng
+## 16. Status codes table in retry and idempotency scenarios
 
-| Status | Tình huống thường gặp | Vì sao không thể suy idempotency chỉ từ status? |
+| Status | Typical scenario | Why you cannot infer idempotency from status alone |
 |---|---|---|
-| `200 OK` | GET/PUT/POST thành công và có kết quả | POST tạo lệnh vẫn có thể không idempotent |
-| `201 Created` | PUT tạo tại URI hoặc POST tạo resource mới | PUT lần sau có thể trả 200/204; POST lặp có thể tạo ID mới |
-| `202 Accepted` | Thao tác được nhận để xử lý về sau | Chưa biết job đã hoàn tất hoặc bị lặp |
-| `204 No Content` | PUT/DELETE thành công, không gửi body | Không nói gì về side effect downstream hoặc trạng thái sau retry |
-| `304 Not Modified` | Conditional GET có cache validator phù hợp | GET idempotent, response khác lượt trước vẫn hợp lệ |
-| `400 Bad Request` | Request sai cú pháp/không hợp lệ | Retry y hệt không sửa lỗi |
-| `401` / `403` | Xác thực hoặc phân quyền không phù hợp | Idempotent không cấp quyền cho client |
-| `404 Not Found` | Resource không tìm thấy/không được tiết lộ | Có thể là DELETE lặp hoặc URI sai từ đầu |
-| `409 Conflict` | Xung đột với trạng thái hiện tại | Cần hiểu nghiệp vụ trước khi gửi lại |
-| `412 Precondition Failed` | If-Match/If-None-Match không còn đạt | Lượt đầu có thể đã commit; cần đối soát |
-| `429 Too Many Requests` | Rate limit | Retry sau chờ vẫn cần xem method có an toàn để retry không |
-| `500` / `502` / `503` / `504` | Lỗi server/gateway/upstream | Origin có thể đã xử lý request trước khi response lỗi |
+| `200 OK` | GET/PUT/POST succeeded with a result | Command-creating POST can still be non-idempotent |
+| `201 Created` | PUT created at URI or POST created new resource | Subsequent PUT may return 200/204; repeated POST may create new IDs |
+| `202 Accepted` | Operation accepted for later processing | Unclear if job completed or duplicated |
+| `204 No Content` | PUT/DELETE succeeded without body | Says nothing about downstream side effects or post-retry state |
+| `304 Not Modified` | Conditional GET matched cache validator | GET is idempotent; differing response from prior call stays valid |
+| `400 Bad Request` | Syntax/invalid request | Identical retry does not fix the error |
+| `401` / `403` | Authentication or authorization failed | Idempotency does not grant client permissions |
+| `404 Not Found` | Resource not found / not disclosed | Could be repeated DELETE or wrong URI from the start |
+| `409 Conflict` | Conflicts with current state | Must understand business logic before resending |
+| `412 Precondition Failed` | `If-Match`/`If-None-Match` no longer met | First attempt may have committed; reconcile |
+| `429 Too Many Requests` | Rate limited | Retrying after waiting still requires checking if method is safe to retry |
+| `500` / `502` / `503` / `504` | Server/gateway/upstream error | Origin may have processed request before error response |
 
-**Đọc cả headers và body lỗi**: `Location`, `ETag`, `Retry-After`, `Content-Type` và operation ID (nếu API định nghĩa) có thể giúp xác định bước tiếp theo. Không dùng bảng status như phép thử thay cho kiểm tra hiệu ứng nghiệp vụ thực tế.
+**Read error headers and bodies too**: `Location`, `ETag`, `Retry-After`, `Content-Type`, and operation IDs (if defined by the API) help determine the next step. Never treat a status table as a substitute for verifying actual business effects.
 
-## 17. Tình huống tự kiểm tra
+## 17. Self-check scenarios
 
-**Câu 1.** Một PUT cùng URI và cùng body trả `201 Created` lần đầu, `204 No Content` lần sau. Có mất tính idempotent không?
+**Question 1.** A PUT with the same URI and same body returns `201 Created` the first time and `204 No Content` the next time. Does it lose idempotency?
 
-*Đáp án:* Không. Idempotency nói về tác động được yêu cầu lên server, không đòi hỏi response status giống nhau. PUT lần đầu tạo mới, lần sau thay cùng trạng thái.
+*Answer:* No. Idempotency refers to the intended effect on the server, not requiring identical response statuses. The first PUT created the resource, and the second set the same state.
 
-**Câu 2.** DELETE lần một trả `204`, lần hai `404`. Điều này có chứng minh server xử lý sai không?
+**Question 2.** The first DELETE returns `204`, the second returns `404`. Does this prove the server is buggy?
 
-*Đáp án:* Không. Sau khi quan hệ của tài nguyên với chức năng hiện tại đã bị gỡ, request lặp có thể nhận `404`; điều đó không tự mâu thuẫn với idempotency.
+*Answer:* No. Once the resource's association with its current functionality has been removed, repeated requests can receive `404`; that does not contradict idempotency.
 
-**Câu 3.** GET trả dữ liệu khác ở hai thời điểm vì admin vừa sửa sản phẩm. GET còn idempotent không?
+**Question 3.** GET returns different data at two timestamps because an admin edited the product. Is GET still idempotent?
 
-*Đáp án:* Có. GET vẫn chỉ yêu cầu đọc. Tài nguyên có thể thay đổi do tác nhân khác giữa hai lượt.
+*Answer:* Yes. GET still only requested a read. The resource can change due to another actor between calls.
 
-**Câu 4.** PUT là idempotent; có thể coi nó safe và để browser prefetch không?
+**Question 4.** PUT is idempotent; can it be considered safe and left for browsers to prefetch?
 
-*Đáp án:* Không. PUT không safe vì yêu cầu thay đổi trạng thái; safe và idempotent là hai thuộc tính khác nhau.
+*Answer:* No. PUT is unsafe because it requests a state change; safe and idempotent are two different properties.
 
-**Câu 5.** POST đặt hàng bị timeout ngay sau khi server commit. Client có thể gửi lại POST giống hệt mà không cần kiểm tra không?
+**Question 5.** An order-creation POST times out right after the server commits. Can the client resend the exact same POST without checking?
 
-*Đáp án:* Không. POST không idempotent mặc định; server có thể tạo đơn hàng thứ hai. Cần idempotency key theo hợp đồng hoặc đối soát operation.
+*Answer:* No. POST is not idempotent by default; the server could create a second order. Use a contract-defined idempotency key or reconcile the operation.
 
-**Câu 6.** Client gửi PUT có `If-Match: "v7"`, server áp dụng thành công và đổi ETag. Response bị mất; retry y hệt nhận `412`. Lần đầu có chắc thất bại không?
+**Question 6.** A client sends PUT with `If-Match: "v7"`; the server applies it and updates the ETag. The response is lost; an identical retry receives `412`. Did the first call definitely fail?
 
-*Đáp án:* Không. Lần đầu có thể đã thành công và làm ETag cũ không còn khớp. GET lại để xác minh trạng thái; không bỏ precondition để ép ghi.
+*Answer:* No. The first attempt may have succeeded and made the old ETag no longer match. Re-GET to verify state; do not drop preconditions to force a write.
 
-**Câu 7.** Một API xử lý `PUT /counter/increment` bằng tăng 1 mỗi lần nhận. Có đúng ngữ nghĩa idempotent của PUT không?
+**Question 7.** An API handles `PUT /counter/increment` by adding 1 on every call. Is this consistent with PUT's idempotent semantics?
 
-*Đáp án:* Không phù hợp. Lặp cùng request tích lũy giá trị. Có thể dùng POST cho lệnh cộng hoặc thiết kế thao tác thiết lập trạng thái với concurrency control.
+*Answer:* Inappropriate. Repeating the same request accumulates value. Use POST for an increment command or design a state-setting operation with concurrency control.
 
-**Câu 8.** PATCH JSON Patch dùng `add /items/-` để thêm phần tử. Gửi lại cùng patch có chắc vô hại không?
+**Question 8.** A JSON Patch uses `add /items/-` to append an item. Is resending the same patch guaranteed harmless?
 
-*Đáp án:* Không. Lặp lại có thể thêm phần tử thứ hai. PATCH không mặc định idempotent.
+*Answer:* No. Repeating can append a second item. PATCH is not idempotent by default.
 
-**Câu 9.** POST dùng `Idempotency-Key` bất kỳ nhưng server không xử lý header đó. Có đạt idempotency không?
+**Question 9.** POST sends an arbitrary `Idempotency-Key` header, yet the server does not implement handling for that header. Does it achieve idempotency?
 
-*Đáp án:* Không. Key chỉ hữu ích khi hợp đồng API và triển khai server hỗ trợ kiểm tra/ghi nhận kết quả trùng.
+*Answer:* No. The key only helps when the API contract and server implementation record and match duplicate keys.
 
-**Câu 10.** Server trả `Retry-After: 10` kèm `503` cho một POST thanh toán. Có nghĩa 10 giây sau gửi lại sẽ không trùng giao dịch không?
+**Question 10.** A server returns `Retry-After: 10` with `503` for a payment POST. Does that mean retrying 10 seconds later will not duplicate the transaction?
 
-*Đáp án:* Không. Header gợi ý thời gian chờ; không thay thế cơ chế chống trùng và đối soát kết quả.
+*Answer:* No. The header suggests how long to wait; it does not replace deduplication or outcome reconciliation.
 
-**Câu 11.** PUT có `If-None-Match: *` nhận `412` lần thứ hai. Có nghĩa method PUT mất idempotency?
+**Question 11.** PUT with `If-None-Match: *` receives `412` on the second attempt. Does that mean PUT lost idempotency?
 
-*Đáp án:* Không. Create-only precondition khiến việc tạo lặp bị từ chối khi tài nguyên đã tồn tại; tác động được yêu cầu không bị tích lũy.
+*Answer:* No. The create-only precondition rejects duplicate creation once the resource exists; the requested effect did not accumulate.
 
-**Câu 12.** Response GET có thể cache, còn response PUT thì không. Điều đó có nghĩa chỉ GET idempotent?
+**Question 12.** GET responses can be cached, whereas PUT responses cannot. Does that mean only GET is idempotent?
 
-*Đáp án:* Không. Cacheability là thuộc tính khác. PUT cũng idempotent, nhưng response PUT không cacheable theo HTTP Semantics.
+*Answer:* No. Cacheability is a different property. PUT is also idempotent, yet PUT responses are not cacheable under HTTP Semantics.
 
-**Câu 13.** Server phát hai email thông báo khi nhận hai PUT giống nhau. Có thể bảo đảm “exactly once” chỉ nhờ PUT không?
+**Question 13.** A server sends two notification emails upon receiving two identical PUTs. Can "exactly once" be guaranteed solely by using PUT?
 
-*Đáp án:* Không. Tính idempotent của method không tự deduplicate mọi side effect ở email service. Cần cơ chế xử lý event/lệnh trùng riêng.
+*Answer:* No. Method idempotency does not automatically deduplicate all side effects in an email service. Separate event/command deduplication is required.
 
-**Câu 14.** Client thấy `504 Gateway Timeout` sau DELETE. Có thể chắc chắn origin chưa xóa không?
+**Question 14.** A client sees `504 Gateway Timeout` after DELETE. Can you be sure the origin did not delete?
 
-*Đáp án:* Không. Gateway có thể timeout khi origin đã commit. Cần kiểm tra trạng thái/định danh trước khi quyết định retry.
+*Answer:* No. The gateway may have timed out after the origin committed. Check state/identifier before deciding to retry.
 
-**Câu 15.** Một request GET bị TCP retransmit ở tầng mạng. Có phải client đã gửi hai GET HTTP mới?
+**Question 15.** A GET request undergoes TCP retransmission at the network layer. Did the client send two new HTTP GET requests?
 
-*Đáp án:* Không nhất thiết. TCP retransmission là cơ chế gửi lại các đoạn dữ liệu ở tầng truyền tải, khác việc HTTP client tạo một lượt request mới.
+*Answer:* Not necessarily. TCP retransmission resends transport segments, distinct from the HTTP client creating a new request turn.
 
-**Câu 16.** Một DELETE vô điều kiện lặp lại có thể xóa tài nguyên mới tại cùng URI sau khi client khác tạo lại. Vậy tại sao DELETE vẫn idempotent?
+**Question 16.** Repeating an unconditional DELETE can wipe a newly created resource at the same URI after another client recreates it. Why is DELETE still considered idempotent?
 
-*Đáp án:* Idempotency nói về ý định của những request giống nhau, không bảo đảm hệ thống không có thay đổi xen kẽ. Dùng định danh ổn định, `If-Match` hoặc policy hạn chế tái sử dụng URI để bảo vệ tài nguyên mới.
+*Answer:* Idempotency describes the intent of identical requests, without guaranteeing no interleaved system changes occurred. Use immutable identifiers, `If-Match`, or policies restricting URI reuse to protect new resources.
 
-## 18. Ghi nhớ để áp dụng
+## 18. Key takeaways
 
-**Idempotent = lặp nhiều request giống hệt nhau có cùng hiệu ứng được yêu cầu như một request.** Thuộc tính này **không** hứa response/status giống nhau, không tạo log/audit, không có thay đổi cạnh tranh, không có lỗi mạng, hay đảm bảo exactly-once xuyên qua mọi thành phần. Theo HTTP Semantics, **GET, HEAD, OPTIONS, TRACE, PUT và DELETE là idempotent**. **POST, PATCH và CONNECT không có bảo đảm mặc định**; một API có thể thiết kế hành vi chống trùng riêng.
+**Idempotent = multiple identical requests have the same intended effect as a single request.** This property **does not** promise identical responses/statuses, zero logs/audits, immunity to concurrent modifications, zero network failures, or end-to-end exactly-once execution across all components. Under HTTP Semantics, **GET, HEAD, OPTIONS, TRACE, PUT, and DELETE are idempotent**. **POST, PATCH, and CONNECT carry no default guarantee**; an API may design custom deduplication behavior.
 
-Khi request thất bại hoặc timeout, phân biệt **status HTTP thực sự** với **lỗi trước khi nhận response**. Một origin có thể đã commit dù client không nhận status. Với PUT/DELETE, cân nhắc retry trong giới hạn nhưng kiểm tra concurrency, `If-Match`, URI tái sử dụng và trạng thái hiện tại. Với POST/PATCH có tác dụng lặp, cần idempotency key, operation ID hoặc cơ chế đối soát theo hợp đồng API thay vì retry mù.
+When a request fails or times out, distinguish **actual HTTP statuses** from **pre-response transport errors**. An origin may have committed even though the client received no status. For PUT/DELETE, consider bounded retries while accounting for concurrency, `If-Match`, URI reuse, and current state. For POST/PATCH with repeatable effects, use idempotency keys, operation IDs, or API-contract reconciliation rather than blind retries.
 
-Để giao tiếp client-server đúng ngữ nghĩa, hãy đọc **method + URI + headers + body**, theo dõi **status + response headers**, hiểu cache, redirect, content negotiation và sự khác biệt HTTP/1.1–HTTP/3. Tính lũy đẳng giúp thiết kế hệ thống chịu lỗi tốt hơn nhưng **chỉ hiệu quả khi server thực thi ngữ nghĩa method đúng và quản lý side effects một cách nhất quán**.
+For semantically sound client–server communication, inspect **method + URI + headers + body**, track **status + response headers**, and understand caching, redirects, content negotiation, and HTTP/1.1–HTTP/3 differences. Idempotency helps build resilient systems, yet **is effective only when the server enforces accurate method semantics and manages side effects consistently**.
 
-### Tài liệu chuẩn để tra cứu
+### Standards for further reference
 
-- [RFC 9110 — HTTP Semantics, mục 9.2.2 Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2): định nghĩa idempotent và hướng dẫn retry.
-- [RFC 9110 — mục 9.2.1 Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1): safe và tác dụng phụ ngoài hiệu ứng được yêu cầu.
-- [RFC 9110 — mục 9.2.3 Methods and Caching](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.3): phân biệt idempotency với caching.
-- [RFC 9110 — mục 9.3 Method Definitions](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3): GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS và TRACE.
-- [RFC 9110 — mục 13 Conditional Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-13): `ETag`, `If-Match` và `If-None-Match`.
-- [RFC 9110 — mục 15 Status Codes](https://www.rfc-editor.org/rfc/rfc9110.html#section-15): `200`, `201`, `204`, `409`, `412`, `429`, `5xx` và các mã khác.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): freshness, invalidation sau unsafe method và cache validators.
-- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html), [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902.html) và [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396.html): ngữ nghĩa PATCH và các định dạng patch.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): cùng ngữ nghĩa HTTP qua các cơ chế truyền khác nhau.
+- [RFC 9110 — HTTP Semantics, Section 9.2.2 Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2): definition of idempotency and retry guidance.
+- [RFC 9110 — Section 9.2.1 Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1): safety and side effects outside the intended effect.
+- [RFC 9110 — Section 9.2.3 Methods and Caching](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.3): distinguishing idempotency from caching.
+- [RFC 9110 — Section 9.3 Method Definitions](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3): GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS, and TRACE.
+- [RFC 9110 — Section 13 Conditional Requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-13): `ETag`, `If-Match`, and `If-None-Match`.
+- [RFC 9110 — Section 15 Status Codes](https://www.rfc-editor.org/rfc/rfc9110.html#section-15): `200`, `201`, `204`, `409`, `412`, `429`, `5xx`, and other codes.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): freshness, invalidation after unsafe methods, and cache validators.
+- [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html), [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902.html), and [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396.html): PATCH semantics and patch formats.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): identical HTTP semantics across different transports.

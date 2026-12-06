@@ -1,149 +1,149 @@
-# Token dịch vụ, token batch và khả năng quản lý vòng đời trong Spring Vault
+# Service Tokens, Batch Tokens, and Lifecycle Management in Spring Vault
 
-## 1. Tại sao phải phân biệt hai loại Vault token?
+## 1. Why distinguish these two Vault token types?
 
-Khi một ứng dụng Java dùng **Spring Vault** và `VaultTemplate` để đọc bí mật KV, mã hóa bằng Transit hay yêu cầu chứng thư từ PKI, mỗi request được thực hiện theo quyền của một **Vault token**. Token có thể được cấp sau khi workload đăng nhập bằng Kubernetes Auth, AppRole, TLS Certificate Authentication hoặc một auth method khác. Trong một số tình huống kiểm thử, token cũng có thể được tạo trực tiếp từ **Token auth method**.
+When a Java application uses **Spring Vault** and `VaultTemplate` to read KV secrets, encrypt with Transit, or request certificates from PKI, every request runs under the permissions of a **Vault token**. A token may be issued after the workload logs in using Kubernetes Auth, AppRole, TLS Certificate Authentication, or another auth method. In some testing scenarios, tokens can also be created directly via the **Token auth method**.
 
-HashiCorp Vault có hai loại token chính:
+HashiCorp Vault has two primary token types:
 
-- **Service token:** có trạng thái được Vault quản lý trong token store, phù hợp khi cần theo dõi, gia hạn, thu hồi và quản lý quan hệ cha–con của token.
-- **Batch token:** mã token tự mang thông tin xác thực cần thiết dưới dạng dữ liệu được bảo vệ bằng mật mã, không tạo bản ghi token riêng trong token store. Loại này phù hợp với nhiều tác vụ ngắn hạn nhưng không hỗ trợ gia hạn hoặc thu hồi riêng từng token như service token.
+- **Service token:** stateful and managed by Vault in the token store, suitable when tracking, renewal, revocation, and parent-child token relationships are needed.
+- **Batch token:** a token that carries the necessary authentication data directly as cryptographically protected payload without creating a separate entry in the token store. It fits high-volume short-lived tasks, but does not support individual renewal or revocation like service tokens.
 
-Tên **service token** ở đây chỉ *loại token của Vault*, không đồng nghĩa “token dành riêng cho microservice”. Một microservice có thể dùng service token hoặc batch token; sự lựa chọn phải dựa trên khả năng quản lý vòng đời cần thiết.
+Here **service token** refers to the *Vault token type*, not "a token dedicated to microservices." A microservice can use either a service token or a batch token; the choice must be based on the required lifecycle management capabilities.
 
-Mục tiêu của bài thuộc chương **Phiên và vòng đời token**:
+Objectives of this lesson in the **Sessions and Token Lifecycle** chapter:
 
-1. Nhận biết khác biệt giữa service token và batch token, đặc biệt ở `renew`, `revoke`, TTL, accessor và quan hệ cha–con.
-2. Hiểu cách token được cấp, đưa vào session, sử dụng, hết hạn và bị thu hồi.
-3. Cấu hình workload Java dùng **Spring Vault** để truy cập KV v2 theo chính sách ACL tối thiểu.
-4. Kiểm thử hành vi khi token còn hạn, gần hết hạn, không thể gia hạn, bị thu hồi hoặc backend Vault gặp sự cố.
-5. Chọn loại token phù hợp với nhu cầu gọi KV, Transit, PKI và quản lý lease, tránh giả định mọi loại token có cùng API vòng đời.
+1. Identify differences between service tokens and batch tokens, especially around `renew`, `revoke`, TTL, accessors, and parent-child relationships.
+2. Understand how tokens are issued, placed into a session, used, expired, and revoked.
+3. Configure a Java workload using **Spring Vault** to access KV v2 with least-privilege ACL policies.
+4. Test behavior when a token is valid, nearing expiration, non-renewable, revoked, or when the Vault backend fails.
+5. Choose the appropriate token type for KV, Transit, PKI, and lease management needs without assuming all token types share the same lifecycle API.
 
-## 2. Token xuất hiện ở đâu trong luồng Spring Vault?
+## 2. Where do tokens appear in the Spring Vault flow?
 
 ```mermaid
 sequenceDiagram
-    participant Workload as Ứng dụng Java
+    participant Workload as Java application
     participant Auth as ClientAuthentication
     participant Vault as HashiCorp Vault
     participant Session as SessionManager
     participant KV as KV v2 / Transit / PKI
-    Workload->>Session: VaultTemplate yêu cầu Vault token
-    Session->>Auth: Cần đăng nhập nếu chưa có token khả dụng
-    Auth->>Vault: Login bằng AppRole / Kubernetes / cert / ...
+    Workload->>Session: VaultTemplate requests Vault token
+    Session->>Auth: Login required if no usable token exists
+    Auth->>Vault: Login via AppRole / Kubernetes / cert / ...
     Vault-->>Auth: client_token, token_type, TTL, renewable, policies
-    Auth-->>Session: VaultToken và thông tin xác thực
-    Session-->>Workload: Token cho request
-    Workload->>KV: Gọi API với X-Vault-Token
-    KV-->>Workload: Trả dữ liệu hoặc lỗi ACL
-    Note over Session,Vault: Service token có thể được gia hạn nếu còn hợp lệ và renewable
-    Note over Session,Vault: Batch token hết TTL cần login mới để lấy token khác
+    Auth-->>Session: VaultToken and authentication metadata
+    Session-->>Workload: Token for the request
+    Workload->>KV: Call API with X-Vault-Token
+    KV-->>Workload: Return data or ACL error
+    Note over Session,Vault: Service tokens can be renewed if still valid and renewable
+    Note over Session,Vault: Batch tokens past TTL require a new login for a different token
 ```
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-| Thành phần | Nhiệm vụ | Không nên nhầm với |
+| Component | Responsibility | Do not confuse with |
 |---|---|---|
-| **Auth method** | Xác minh danh tính workload, có thể phát hành service/batch token theo cấu hình | Token đã cấp |
-| `ClientAuthentication` | Thực thi quá trình login từ Java; ví dụ AppRole/Kubernetes/cert | Quyền đọc bí mật |
-| `SessionManager` | Cấp token cho request; tùy triển khai có thể cache, gia hạn hoặc tái xác thực | Vault token store |
-| **Vault token** | Đại diện cho phiên ủy quyền, mang policies và TTL | Credential dùng để login (SecretID, chứng thư, service account JWT…) |
-| **ACL policy** | Quy định API/secret engine nào được truy cập | Token type |
-| **Secret lease** | Thời hạn của secret động được Vault cấp | TTL của token đăng nhập |
+| **Auth method** | Verifies workload identity and issues service/batch tokens per configuration | The issued token |
+| `ClientAuthentication` | Executes the login process from Java; e.g., AppRole/Kubernetes/cert | Secret read permissions |
+| `SessionManager` | Supplies tokens for requests; depending on implementation, may cache, renew, or re-authenticate | Vault token store |
+| **Vault token** | Represents the authorization session, carrying policies and TTL | Login credentials (SecretID, certificate, service account JWT, etc.) |
+| **ACL policy** | Defines which APIs/secret engines may be accessed | Token type |
+| **Secret lease** | Lifetime of a dynamic secret issued by Vault | Login token TTL |
 
-**Đăng nhập thành công không có nghĩa request đọc được mọi secret**. Ví dụ, token có policy đọc `kv-lab/data/app/config` vẫn có thể bị từ chối tại `transit/decrypt/orders` hoặc `pki/issue/service`.
+**A successful login does not mean requests can read every secret.** For example, a token with a policy to read `kv-lab/data/app/config` can still be denied at `transit/decrypt/orders` or `pki/issue/service`.
 
-## 3. So sánh service token và batch token
+## 3. Comparing service tokens and batch tokens
 
-| Tiêu chí | Service token | Batch token |
+| Criterion | Service token | Batch token |
 |---|---|---|
-| Lưu trạng thái token ở Vault | Có bản ghi trong token store | Không tạo bản ghi token riêng; token tự mang dữ liệu xác thực đã bảo vệ |
-| Tối ưu điển hình | Phiên cần quản lý vòng đời, hoạt động tương đối lâu | Lượng lớn token ngắn hạn, muốn giảm chi phí lưu trữ và tra cứu |
-| TTL lúc cấp | Có | Có |
-| Gia hạn bằng `renew` / `renew-self` | **Có thể**, nếu token còn hiệu lực, `renewable=true` và nằm trong giới hạn TTL | **Không** |
-| Thu hồi đích danh token qua `revoke` | **Có** khi được phép | **Không** theo cơ chế thu hồi riêng từng token |
-| Token accessor | Có, phục vụ lookup/revoke và vận hành | Không có accessor token store |
-| Token con / cây cha–con | Hỗ trợ theo quyền và cách cấp token | Không hỗ trợ tạo token con theo cơ chế service token |
-| Periodic token | Có thể cấu hình cho service token | Không hỗ trợ |
-| Số lần sử dụng token (use limit) | Có thể giới hạn theo cấu hình | Không hỗ trợ cơ chế đếm lần dùng dựa trên token store |
-| Cubbyhole cá nhân / tính năng cần trạng thái token | Hỗ trợ khi phù hợp | Không hỗ trợ các tính năng phụ thuộc bản ghi token |
-| Cách xử lý khi đến hạn | Có thể renew hoặc đăng nhập lại nếu điều kiện cho phép | Đăng nhập lại/được cấp một token mới |
+| Stores token state in Vault | Has an entry in the token store | No separate token store record; token carries protected auth data directly |
+| Typical sweet spot | Sessions requiring lifecycle management and relatively long operation | High volume of short-lived tokens to minimize storage and lookup cost |
+| TTL at issuance | Yes | Yes |
+| Renewal via `renew` / `renew-self` | **Possible**, if token is valid, `renewable=true`, and within TTL limits | **No** |
+| Targeted token revocation via `revoke` | **Yes**, when permitted | **No** individual token revocation mechanism |
+| Token accessor | Yes, for lookup/revoke and operations | No token store accessor |
+| Child tokens / parent-child tree | Supported depending on permissions and issuance method | Does not support creating child tokens via service-token tree mechanics |
+| Periodic token | Configurable for service tokens | Not supported |
+| Token usage count (`use limit`) | Can be capped by configuration | No token-store-backed usage counter |
+| Private cubbyhole / stateful token features | Supported where applicable | Features relying on a token record are not supported |
+| Handling upon expiration | Can renew or re-login if conditions allow | Re-login / be issued a new token |
 
-**Lưu ý về thu hồi batch token:** không có API để thu hồi *riêng lẻ* một batch token như service token. Một số thao tác ở mức **nguồn cấp/quan hệ cha hoặc backend** có thể ảnh hưởng đến tính hợp lệ của token tùy cách phát hành; không thiết kế cơ chế cắt quyền khẩn cấp bằng cách giả định có thể `vault token revoke <batch-token>` như service token. Nếu bắt buộc thu hồi đích danh ngay, hãy chọn **service token**.
+**Note on revoking batch tokens:** there is no API to *individually* revoke a batch token like a service token. Certain actions at the **issuer/parent relationship or backend** level may affect token validity depending on how it was issued; do not design an emergency access-kill workflow assuming you can run `vault token revoke <batch-token>` as with service tokens. If immediate targeted revocation is mandatory, choose a **service token**.
 
-Batch token không phải “token không có quyền” hay “token dùng một lần”: nó vẫn có policies và có thể được dùng nhiều request **trong thời hạn còn hiệu lực**, miễn là quyền của token cho phép. Khả năng lặp lại request khác với hỗ trợ giới hạn `num_uses`.
+A batch token is neither "a token with no permissions" nor "a single-use token": it still has policies and can be used across multiple requests **within its validity period**, as long as its permissions allow. Repeatable requests are distinct from `num_uses` enforcement.
 
-### 3.1. TTL, renewal và expiration khác nhau thế nào?
+### 3.1. How do TTL, renewal, and expiration differ?
 
-- **TTL (`ttl`):** thời gian token còn hợp lệ kể từ khi được cấp hoặc lần gia hạn thích hợp.
-- **`renewable`:** token có thể xin gia hạn hay không. Một service token **không mặc nhiên luôn renewable**.
-- **`max_ttl` / `explicit_max_ttl`:** các giới hạn áp dụng khi phát hành, gia hạn và theo cấu hình auth mount, role hoặc hệ thống. Renew không thể vượt những ràng buộc có hiệu lực.
-- **Expiration:** khi token hết hạn, Vault không tiếp tục chấp nhận token đó. Ứng dụng cần token hợp lệ khác.
-- **Reauthentication:** chạy lại auth flow của workload để nhận token mới. Đây là thao tác **khác** với gia hạn token hiện tại.
+- **TTL (`ttl`):** how long the token remains valid from issuance or its last valid renewal.
+- **`renewable`:** whether the token can request renewal. A service token is **not automatically renewable by default**.
+- **`max_ttl` / `explicit_max_ttl`:** limits applied at issuance, renewal, and by auth mount, role, or system configuration. Renewal cannot bypass active constraints.
+- **Expiration:** once the token expires, Vault stops accepting it. The application needs another valid token.
+- **Reauthentication:** re-running the workload's auth flow to obtain a new token. This is a **different** operation from renewing the current token.
 
-Với service token renewable, renewal thường kéo dài thời hạn hiệu lực của **chính token hiện tại**, không tạo token mới. Với batch token, đến hạn phải **được phát hành lại** (thông thường bằng cách workload đăng nhập lại qua auth method có hỗ trợ cấp batch token).
+With a renewable service token, renewal typically extends the lifetime of the **exact current token** without creating a new one. With a batch token, expiration requires **re-issuance** (usually by having the workload log in again via an auth method configured to issue batch tokens).
 
-## 4. Vòng đời của từng loại token
+## 4. Lifecycle of each token type
 
 ### 4.1. Service token
 
 ```mermaid
 flowchart TD
-  A["Workload đăng nhập / được phát token"] --> B["Service token có bản ghi và TTL"]
-  B --> C{"Được dùng và còn hiệu lực?"}
-  C -- "Có" --> D["Request đến KV / Transit / PKI"]
-  D --> E{"Sắp hết hạn?"}
-  E -- "Chưa" --> C
-  E -- "Có" --> F{"renewable và trong giới hạn TTL?"}
-  F -- "Có" --> G["renew-self / renewal được quản lý"]
+  A["Workload logs in / receives token"] --> B["Service token with store record and TTL"]
+  B --> C{"In use and still valid?"}
+  C -- "Yes" --> D["Request to KV / Transit / PKI"]
+  D --> E{"Near expiration?"}
+  E -- "No" --> C
+  E -- "Yes" --> F{"renewable and within TTL limits?"}
+  F -- "Yes" --> G["renew-self / managed renewal"]
   G --> C
-  F -- "Không" --> H["Đăng nhập lại để nhận token mới"]
-  C -- "Hết hạn hoặc bị revoke" --> H
-  B --> I["revoke hoặc revoke-self có kiểm soát"]
-  I --> J["Token mất hiệu lực"]
+  F -- "No" --> H["Re-login for a new token"]
+  C -- "Expired or revoked" --> H
+  B --> I["Controlled revoke or revoke-self"]
+  I --> J["Token invalidated"]
 ```
 
-Service token có thể được liên kết với **parent token** trừ khi phát hành dưới dạng orphan hoặc cơ chế auth cụ thể quy định khác. Quan hệ cha–con có thể ảnh hưởng đến hành vi thu hồi dây chuyền. Các token **periodic** cũng là service token, được gia hạn theo kỳ và vẫn chịu các giới hạn cấu hình liên quan. Cần kiểm tra cơ chế cấp token thực tế trước khi thiết kế chiến lược gia hạn.
+A service token can be linked to a **parent token** unless issued as an orphan or governed otherwise by a specific auth mechanism. Parent-child relationships can affect cascading revocation. **Periodic** tokens are also service tokens, renewed periodically while still subject to applicable config limits. Inspect the actual token-issuance setup before designing a renewal strategy.
 
-Thao tác với **token accessor** giúp hệ thống vận hành xác định và thu hồi service token mà không phải giữ nguyên giá trị token bí mật. Accessor cũng phải được bảo vệ và chỉ được sử dụng trong phạm vi có quyền.
+Operating via a **token accessor** lets operations teams identify and revoke service tokens without keeping the secret token value itself. Accessors must also be protected and restricted to authorized scopes.
 
 ### 4.2. Batch token
 
 ```mermaid
 flowchart LR
-  A["Login / phát hành batch token"] --> B["Batch token có TTL cố định"]
-  B --> C["Gọi KV / API được policy cho phép"]
-  C --> D{"Token còn hiệu lực?"}
-  D -- "Có" --> C
-  D -- "Hết hạn" --> E["Login lại / lấy batch token mới"]
+  A["Login / issue batch token"] --> B["Batch token with fixed TTL"]
+  B --> C["Call KV / policy-allowed APIs"]
+  C --> D{"Token still valid?"}
+  D -- "Yes" --> C
+  D -- "Expired" --> E["Re-login / acquire new batch token"]
   E --> B
 ```
 
-Batch token **không thể gia hạn TTL của chính token đó**. Nếu workload phải thực hiện các request sau khi batch token hết hạn, nó cần khả năng **tái xác thực** hoặc nhận batch token mới từ hệ thống cấp phát. Một ứng dụng chỉ nhận một batch token tĩnh rồi chạy vô thời hạn sẽ gặp lỗi khi token hết hạn.
+A batch token **cannot extend its own TTL**. If a workload needs to make requests after a batch token expires, it needs the ability to **re-authenticate** or obtain a new batch token from an issuer. An application given a single static batch token and expected to run indefinitely will fail when the token expires.
 
-### 4.3. Vòng đời token khác vòng đời lease
+### 4.3. Token lifecycle differs from lease lifecycle
 
-Khi một ứng dụng gọi **database dynamic secrets**, PKI hoặc một secret engine có lease, Vault có thể trả `lease_id`, `lease_duration` và `renewable` cho **secret được cấp**. Những giá trị này không nhất thiết bằng TTL của token dùng để gọi API.
+When an application calls **database dynamic secrets**, PKI, or a lease-backed secret engine, Vault may return `lease_id`, `lease_duration`, and `renewable` for the **issued secret**. Those values do not necessarily match the TTL of the token used to make the API call.
 
 ```text
-Vault token (xác thực/ủy quyền)
-  ├─ TTL và renewable của token
-  ├─ policies quyết định quyền trên API
-  └─ Request tạo/đọc secret
-       └─ Secret lease riêng (nếu endpoint có lease)
+Vault token (authentication/authorization)
+  ├─ Token's TTL and renewable flag
+  ├─ Policies deciding API permissions
+  └─ Request to create/read secret
+       └─ Separate secret lease (if endpoint is leased)
             ├─ lease_id
             ├─ lease_duration
-            └─ renewable của lease (tùy engine/role)
+            └─ Lease renewable flag (depends on engine/role)
 ```
 
-Service token có cơ chế quản lý và thu hồi gắn với token/lease phong phú hơn. Với batch token, các hoạt động tạo, gia hạn hoặc thu hồi secret động có thể bị giới hạn bởi **loại token, secret engine và chế độ lease**. Do đó, nếu workload cần quản lý lease hoặc thu hồi credential động, phải kiểm thử riêng hành vi **token + engine + policy** trước khi chuyển sang batch; không lấy việc đọc KV thành công làm bằng chứng mọi tính năng lease đều hỗ trợ.
+Service tokens have richer token/lease management and revocation semantics. With batch tokens, creating, renewing, or revoking dynamic secrets can be constrained by **token type, secret engine, and lease mode**. Therefore, if a workload needs lease management or dynamic credential revocation, test the **token + engine + policy** behavior explicitly before switching to batch tokens; never take a successful KV read as proof that all lease features are supported.
 
-## 5. Thực hành tạo hai loại token trên Vault thử nghiệm
+## 5. Hands-on: creating both token types on a test Vault
 
-Dùng Vault **dev/test riêng**, chính sách tối thiểu và secret giả. Ví dụ giả định một KV v2 mount tên `kv-lab` chưa tồn tại. Các lệnh tạo mount chỉ chạy một lần; không chạy trên mount production đang phục vụ workload.
+Use an isolated **dev/test** Vault, least-privilege policies, and dummy secrets. The example assumes a KV v2 mount named `kv-lab` does not exist yet. Mount-creation commands run only once; never run them on a production mount serving workloads.
 
 ```bash
-# Chuẩn bị fixture với quyền quản trị Vault test.
+# Set up fixtures with test Vault admin privileges.
 vault secrets enable -path=kv-lab -version=2 kv
 vault kv put -mount=kv-lab app/config feature=demo
 ```
@@ -160,33 +160,33 @@ path "kv-lab/data/app/config" {
 vault policy write token-lab-read token-lab-read.hcl
 ```
 
-Tạo token trực tiếp bằng CLI trong lab với token có quyền cấp token:
+Create tokens directly via CLI in the lab using a token authorized to issue tokens:
 
 ```bash
-# Service token thử nghiệm; kết quả có giá trị token bí mật.
+# Test service token; output includes the secret token value.
 vault token create -type=service -policy=token-lab-read -ttl=15m
 
-# Batch token thử nghiệm; kết quả cũng có giá trị token bí mật.
+# Test batch token; output also includes the secret token value.
 vault token create -type=batch -policy=token-lab-read -ttl=5m
 ```
 
-**Không dán output token vào tài liệu hoặc log CI.** Dùng cơ chế nhận credential bảo mật trong test để gắn từng token vào request tương ứng. Trong một số môi trường, policy của token phát hành có thể được gộp thêm policy mặc định hoặc chịu giới hạn từ parent/auth method; kiểm tra các quyền thực tế thay vì giả định từ một flag CLI.
+**Do not paste token output into documentation or CI logs.** Use a secure credential injection mechanism in tests to attach each token to its corresponding request. In some environments, the issued token's policies may include the `default` policy or inherit parent/auth method constraints; inspect actual effective permissions instead of assuming from a single CLI flag.
 
-Với token cần xác thực, dùng `vault kv get`:
+With the token to verify, run `vault kv get`:
 
 ```bash
-# Shell/runner được inject VAULT_TOKEN là token service hợp lệ.
+# Shell/runner has VAULT_TOKEN injected as a valid service token.
 vault kv get -mount=kv-lab app/config
 
-# Thay bằng batch token ở một lần test khác, chạy lại lệnh tương tự.
+# Swap in the batch token in a separate test run and execute the same command.
 vault kv get -mount=kv-lab app/config
 ```
 
-Nếu cả hai token được cấp policy đọc KV, kết quả cùng trả `feature=demo`. Phép thử này chỉ chứng minh **quyền đọc secret**, chưa chứng minh sự khác biệt vòng đời.
+If both tokens carry the KV read policy, both return `feature=demo`. This check only proves **secret read permission**, not lifecycle differences.
 
-### 5.1. Đối chiếu trực tiếp renewal
+### 5.1. Comparing renewal directly
 
-Với **service token** do runner inject, có quyền/đặc tính renewable:
+With a runner-injected **service token** that has renewal capability/permissions:
 
 ```bash
 vault token lookup
@@ -194,37 +194,37 @@ vault token renew
 vault token lookup
 ```
 
-Lệnh `vault token lookup` khi không truyền token khác sẽ kiểm tra token của phiên CLI hiện tại. Quan sát `type`, `ttl`, `renewable`, policy và accessor (nếu công cụ hiển thị) bằng phương án không log giá trị bí mật.
+Running `vault token lookup` without passing another token inspects the current CLI session's token. Observe `type`, `ttl`, `renewable`, policies, and accessor (if displayed by the tool) using a method that does not log secret values.
 
-Nếu token được tạo với `renewable=false`, đã hết hạn hoặc vướng giới hạn max TTL, **renew có thể bị từ chối ngay cả khi đó là service token**. Với **batch token**, lệnh renewal không được hỗ trợ. Hãy tách test renewal khỏi test quyền đọc để tránh kết luận nhầm một lỗi ACL hoặc lỗi mạng là “token batch”.
+If a token was created with `renewable=false`, has already expired, or hits max TTL, **renewal can be rejected even for a service token**. With a **batch token**, renewal is unsupported. Keep renewal tests separate from read-permission tests so an ACL or network failure is not misdiagnosed as a "batch token."
 
-### 5.2. Đối chiếu trực tiếp revocation
+### 5.2. Comparing revocation directly
 
-Với service token **chỉ dùng trong lab**, người quản trị có thể thu hồi:
+With a **lab-only** service token, an operator can revoke it:
 
 ```bash
-# Chạy bằng chính token thử nghiệm để tự thu hồi:
+# Run using the test token itself to self-revoke:
 vault token revoke -self
 ```
 
-Kể từ lúc thu hồi thành công, request tiếp theo dùng token đó phải thất bại. Đừng chạy lệnh trên token quản trị hoặc token của workload production. Nếu cần giữ token quản trị để tiếp tục lab, thao tác thu hồi phải sử dụng đúng token thử nghiệm và policy tương ứng.
+Once revocation succeeds, any subsequent request using that token must fail. Never run this against an admin token or a production workload token. If you need to keep your admin token to continue the lab, run revocation using the test token and matching policies.
 
-Với batch token, không có cơ chế thu hồi riêng từng token qua `revoke-self`/accessor như service token. Test nên xác nhận **không có khả năng quản lý vòng đời tương đương**, thay vì cố dùng một lệnh revoke rồi dựa hoàn toàn vào một mã lỗi HTTP. Với batch, TTL ngắn và quyền tối thiểu là hai lớp giảm rủi ro thiết yếu.
+For batch tokens, there is no per-token revocation via `revoke-self`/accessor as with service tokens. Tests should verify the **absence of equivalent lifecycle revocation** rather than trying a revoke command and relying solely on one HTTP status code. With batch tokens, short TTLs and least-privilege permissions are two essential risk-reduction layers.
 
-## 6. Các HTTP API liên quan tới vòng đời token
+## 6. HTTP APIs related to token lifecycle
 
-Những API dưới đây thường được sử dụng để kiểm tra service token. Tất cả ví dụ giả định TLS đã được xác minh và token được đưa vào header bằng cơ chế injection an toàn của workload.
+The APIs below are commonly used to inspect service tokens. All examples assume TLS is verified and the token is injected into headers securely by the workload.
 
-| API | Phương thức | Mục đích | Lưu ý |
+| API | Method | Purpose | Notes |
 |---|---|---|---|
-| `/v1/auth/token/lookup-self` | `GET` | Tra cứu thông tin token đang dùng | Hữu ích với service token, không log token hay phản hồi nhạy cảm |
-| `/v1/auth/token/renew-self` | `POST` | Xin gia hạn token hiện hành | Chỉ có ý nghĩa với service token renewable |
-| `/v1/auth/token/revoke-self` | `POST` | Thu hồi service token hiện hành | Thao tác phá hủy phiên; chỉ dùng có kiểm soát |
-| `/v1/auth/token/lookup-accessor` | `POST` | Tra cứu qua accessor | Cần accessor + quyền phù hợp, không áp dụng để quản lý batch token riêng lẻ |
-| `/v1/auth/token/revoke-accessor` | `POST` | Thu hồi token qua accessor | Chỉ dành cho service token khi đã cấp quyền |
-| `/<secret-mount>/data/<key>` | `GET` | Đọc dữ liệu KV v2 | Thành công phụ thuộc ACL, không suy ra token renewable |
+| `/v1/auth/token/lookup-self` | `GET` | Look up metadata of the current token | Useful for service tokens; never log tokens or sensitive responses |
+| `/v1/auth/token/renew-self` | `POST` | Request renewal of the current token | Meaningful only for renewable service tokens |
+| `/v1/auth/token/revoke-self` | `POST` | Revoke the current service token | Destructive session action; use in controlled scenarios only |
+| `/v1/auth/token/lookup-accessor` | `POST` | Look up via accessor | Requires accessor + appropriate permissions; not for individual batch token management |
+| `/v1/auth/token/revoke-accessor` | `POST` | Revoke a token via accessor | Applies to service tokens when permitted |
+| `/<secret-mount>/data/<key>` | `GET` | Read KV v2 data | Success depends on ACL, does not imply the token is renewable |
 
-Ví dụ HTTP `renew-self` của service token:
+HTTP `renew-self` example for a service token:
 
 ```http
 POST /v1/auth/token/renew-self
@@ -234,31 +234,31 @@ Content-Type: application/json
 {"increment": "5m"}
 ```
 
-`increment` là **yêu cầu** gia hạn, không bảo đảm Vault cấp thêm đúng 5 phút. TTL thực tế bị giới hạn bởi cấu hình token, role, auth mount và hệ thống. Khi renew thành công, cần xem thời hạn mới từ phản hồi hoặc lookup; không suy đoán dựa trên số request thành công.
+`increment` is a renewal **request**, not a guarantee that Vault adds exactly 5 minutes. The actual TTL is bounded by token, role, auth mount, and system settings. After a successful renewal, inspect the new lifetime from the response or a lookup; do not guess based on request success counts.
 
-Ví dụ `revoke-self`:
+`revoke-self` example:
 
 ```http
 POST /v1/auth/token/revoke-self
 X-Vault-Token: <SERVICE_TOKEN>
 ```
 
-Việc tự thu hồi token đang được `VaultTemplate` sử dụng làm request tiếp theo thất bại trừ khi ứng dụng có **cơ chế lấy token mới**. Các token con/lease có thể bị tác động dây chuyền tùy cách cấp và quan hệ token; cần kiểm tra trước khi thu hồi token cha.
+Self-revoking the token currently used by `VaultTemplate` causes subsequent requests to fail unless the application has a **mechanism to acquire a new token**. Child tokens/leases may suffer cascading revocation depending on how they were issued and linked; verify relationships before revoking a parent token.
 
-## 7. Cách Spring Vault quản lý token trong phiên
+## 7. How Spring Vault manages tokens in a session
 
-Trong Spring Vault, `VaultTemplate` cần một `SessionManager` cung cấp token cho mỗi request. Các thành phần thường gặp:
+In Spring Vault, `VaultTemplate` needs a `SessionManager` to supply a token for each request. Common components:
 
-- `ClientAuthentication`: cách lấy token, ví dụ `AppRoleAuthentication`, Kubernetes authentication, `ClientCertificateAuthentication` hoặc `TokenAuthentication`.
-- `SimpleSessionManager`: cách đơn giản để truy xuất/cache token cho các request; không tự triển khai đầy đủ chu kỳ renewal và revoke.
-- `LifecycleAwareSessionManager`: quản lý vòng đời token ở mức cao hơn, bao gồm những hoạt động renewal/re-login thích hợp với `ClientAuthentication` và đặc tính token; phải kiểm tra cấu hình/phiên bản đang sử dụng.
-- `VaultTemplate`: gọi API dữ liệu bằng token từ session, không tự quyết định service/batch token được cấp.
+- `ClientAuthentication`: how a token is obtained, such as `AppRoleAuthentication`, Kubernetes authentication, `ClientCertificateAuthentication`, or `TokenAuthentication`.
+- `SimpleSessionManager`: a simple way to fetch/cache a token for requests; does not implement full renewal and revocation cycles.
+- `LifecycleAwareSessionManager`: higher-level token lifecycle management, including renewal/re-login behavior appropriate for `ClientAuthentication` and token attributes; verify the configuration/version in use.
+- `VaultTemplate`: calls data APIs using the token from the session, without itself deciding whether a service or batch token is issued.
 
-**Loại token do Vault phát hành quyết định những thao tác vòng đời Vault cho phép.** Dù ứng dụng tạo một `LifecycleAwareSessionManager`, nó không thể biến batch token thành renewable. Khi token không thể renew, đường khôi phục là **xác thực lại hoặc được cấp token khác**; điều này chỉ hoạt động khi workload còn credential hợp lệ và session/ứng dụng được cấu hình để lấy token mới.
+**The token type issued by Vault determines which lifecycle operations Vault allows.** Even if an application instantiates `LifecycleAwareSessionManager`, it cannot make a batch token renewable. When a token cannot be renewed, recovery requires **re-authenticating or receiving another token**; this only works if the workload still holds valid credentials and the session/application is configured to obtain a new token.
 
-### 7.1. Ví dụ Java đọc KV v2 qua một token được inject
+### 7.1. Java example reading KV v2 via an injected token
 
-Để minh họa sự độc lập của **quyền dữ liệu** và **token type**, ví dụ sau dùng `VaultTemplate` do Spring đã cấu hình. Token có thể là service/batch, miễn là session đang dùng token hợp lệ có quyền đọc đúng key:
+To illustrate the independence of **data permissions** and **token type**, the following example uses a Spring-configured `VaultTemplate`. The token can be either service or batch as long as the session uses a valid token permitted to read that key:
 
 ```java
 import java.util.Map;
@@ -284,7 +284,7 @@ public class TokenLabKvReader {
             throw new IllegalStateException("KV data is missing");
         }
 
-        // Với KV v2, response.data chứa một key "data" là map payload.
+        // For KV v2, response.data contains a "data" key holding the payload map.
         Object raw = response.getData().get("data");
         if (!(raw instanceof Map<?, ?> payload)) {
             throw new IllegalStateException("Invalid KV v2 payload");
@@ -300,11 +300,11 @@ public class TokenLabKvReader {
 }
 ```
 
-Cấu hình Spring Vault sẽ cấp `VaultTemplate` và session phù hợp với auth method được chọn. Ví dụ không đặt token vào mã nguồn hoặc log, không chủ động renew, và không giả định secret engine tạo lease. Đối với mã nghiệp vụ thật, có thể chọn `opsForVersionedKeyValue(...)` để dùng API KV v2 ở mức cao.
+Spring Vault configuration will supply `VaultTemplate` and a session matching the selected auth method. The example avoids putting tokens in source code or logs, does not manually trigger renewal, and does not assume the secret engine creates leases. For real business code, you can choose `opsForVersionedKeyValue(...)` to use the higher-level KV v2 API.
 
-### 7.2. `TokenAuthentication` dùng token có sẵn
+### 7.2. `TokenAuthentication` using a pre-issued token
 
-Một workload có thể nhận **Vault token tĩnh** từ bên ngoài. Cách khởi tạo Spring Vault tương ứng dùng `TokenAuthentication`:
+A workload may receive a **static Vault token** externally. The corresponding Spring Vault setup uses `TokenAuthentication`:
 
 ```java
 import org.springframework.vault.authentication.ClientAuthentication;
@@ -319,127 +319,127 @@ public ClientAuthentication clientAuthentication() {
 }
 ```
 
-`TokenAuthentication` **không phải phương thức đăng nhập lấy token mới từ Vault**; nó trả về token có sẵn được ứng dụng cấp. Nếu token đó là **batch token** hết TTL, không có credential AppRole/Kubernetes/cert bổ sung thì session không thể tự “login lại” để tạo token thay thế. Nếu đó là service token renewable, khả năng renewal cũng phụ thuộc session manager, token policy và hạn mức Vault.
+`TokenAuthentication` **is not a login method for obtaining a fresh token from Vault**; it returns the existing token supplied to the application. If that token is a **batch token** whose TTL expires, without AppRole/Kubernetes/cert credentials the session cannot "re-login" on its own to create a replacement token. If it is a renewable service token, renewal still depends on the session manager, token policies, and Vault caps.
 
-Vì vậy, với ứng dụng chạy dài hạn, thường nên chọn **workload auth** và thiết kế rõ cơ chế re-login, thay vì giả định một biến môi trường `VAULT_TOKEN` sẽ có hiệu lực mãi mãi. Việc đổi biến môi trường hay file token **không tự bảo đảm** instance `TokenAuthentication` đã dựng được cập nhật.
+Therefore, for long-running applications, prefer **workload auth** with a well-designed re-login mechanism instead of assuming a `VAULT_TOKEN` environment variable stays valid forever. Changing an environment variable or token file **does not automatically update** an already constructed `TokenAuthentication` instance.
 
-### 7.3. Chạy với AppRole, Kubernetes hoặc cert auth
+### 7.3. Running with AppRole, Kubernetes, or cert auth
 
-Khi workload đăng nhập bằng auth method thực sự, phía Vault quyết định token type dựa trên cấu hình role/mount. Một số role hỗ trợ tùy chọn `token_type` để yêu cầu service/batch. Hãy đối chiếu **auth method cụ thể và phiên bản Vault** khi chọn token type; không mặc định mọi role đều hỗ trợ cùng bộ tùy chọn.
+When a workload logs in via a real auth method, Vault determines the token type from the role/mount configuration. Some roles support a `token_type` option to request service or batch tokens. Check the **specific auth method and Vault version** when selecting token types; do not assume all roles support the same set of options.
 
-Đối với ứng dụng dùng `LifecycleAwareSessionManager`, kiểm tra cụ thể:
+For applications using `LifecycleAwareSessionManager`, explicitly verify:
 
-1. Token trả về là `service` hay `batch`.
-2. Nó có `renewable=true` hay không.
-3. Khi gần hết TTL, session renew được hay cần đăng nhập lại.
-4. Tại thời điểm re-login, credential khởi tạo có còn hợp lệ không (AppRole SecretID có thể hết số lần dùng/TTL; Kubernetes JWT hoặc chứng thư có thể đã rotate).
-5. Request đang chạy và request mới có sử dụng token đúng phiên khi chuyển đổi hay không.
+1. Whether the returned token is `service` or `batch`.
+2. Whether it has `renewable=true`.
+3. Near TTL expiration, whether the session renews or must re-login.
+4. At re-login time, whether bootstrap credentials are still valid (AppRole SecretIDs may exhaust uses/TTL; Kubernetes JWTs or certificates may have rotated).
+5. Whether in-flight and new requests use the right session token during transitions.
 
-Nếu cần **thu hồi ngay một phiên cụ thể**, batch token không phải lựa chọn phù hợp. Nếu chỉ cần gọi API ngắn hạn với TTL nhỏ, workload có khả năng tự lấy token mới và không dùng tính năng yêu cầu trạng thái token, batch token đáng cân nhắc.
+If you need **immediate targeted revocation of a specific session**, a batch token is not the right choice. If you only need short-lived API calls with a small TTL, the workload can easily acquire new tokens, and you do not use stateful token features, a batch token is worth considering.
 
-## 8. Thiết kế kiểm thử tích hợp: service vs batch
+## 8. Designing integration tests: service vs. batch
 
-Tạo fixture token/secret trong Vault test độc lập, không dùng token root của ứng dụng production. Trong CI, inject credential trong bộ nhớ hoặc secure secret provider; **không in `client_token`, secret payload, token accessor, Authorization header** vào log.
+Create token/secret fixtures in an isolated test Vault, never using a production root token. In CI, inject credentials in memory or via a secure secret provider; **never print `client_token`, secret payloads, token accessors, or Authorization headers** into logs.
 
-| Mã test | Điều kiện | Kết quả cần xác nhận |
+| Test ID | Condition | Expected verification |
 |---|---|---|
-| S1 | Service token có `read` trên `kv-lab/data/app/config` | `VaultTemplate` đọc KV v2 thành công |
-| S2 | Service token `renewable=true`, còn hợp lệ và trong giới hạn TTL | `renew-self` được chấp nhận, token vẫn dùng được |
-| S3 | Service token không renewable hoặc đã chạm giới hạn | Renew bị từ chối; workload cần xác thực lại |
-| S4 | Revoke service token test bằng `revoke-self` / accessor hợp lệ | Request dùng token cũ thất bại sau revoke |
-| B1 | Batch token có cùng policy `read` | `VaultTemplate` đọc KV v2 thành công trong TTL |
-| B2 | Batch token được đưa vào renewal path | Không thể renew; cần token mới |
-| B3 | Batch token hết TTL | Request bị từ chối; re-login/token mới có thể tiếp tục truy cập |
-| B4 | Thử quản lý qua accessor của batch token | Không có accessor service-token để lookup/revoke riêng lẻ |
-| A1 | Token có quyền đọc KV nhưng không có quyền Transit | Đọc KV thành công; gọi `transit/decrypt` bị từ chối |
-| A2 | Token đã xác thực nhưng policy không có `read` trên KV | KV đọc bị 403, khác lỗi token hết hạn |
-| L1 | Workload đổi credential đăng nhập nhưng session giữ token cũ | KV vẫn có thể thành công; chưa đủ chứng minh đã re-login |
-| L2 | Vault trả 5xx, timeout hoặc TLS lỗi lúc renewal/re-login | Phân biệt lỗi hạ tầng với token bị từ chối; retry có giới hạn |
+| S1 | Service token has `read` on `kv-lab/data/app/config` | `VaultTemplate` reads KV v2 successfully |
+| S2 | Service token `renewable=true`, valid and within TTL limits | `renew-self` is accepted and the token stays usable |
+| S3 | Service token is non-renewable or hit its limit | Renewal is rejected; workload must re-authenticate |
+| S4 | Revoke test service token via `revoke-self` / valid accessor | Requests using the old token fail after revocation |
+| B1 | Batch token has the same `read` policy | `VaultTemplate` reads KV v2 successfully within TTL |
+| B2 | Batch token enters the renewal path | Cannot renew; requires a new token |
+| B3 | Batch token exceeds TTL | Requests are rejected; re-login/new token restores access |
+| B4 | Attempt management via batch token accessor | No service-token accessor exists for individual lookup/revoke |
+| A1 | Token has KV read permission but no Transit permission | KV read succeeds; `transit/decrypt` is denied |
+| A2 | Authenticated token whose policy lacks `read` on KV | KV read returns 403, distinct from expired token error |
+| L1 | Workload rotates login credential while session caches old token | KV may still succeed; not proof that re-login happened |
+| L2 | Vault returns 5xx, timeout, or TLS error during renewal/re-login | Distinguish infra errors from token rejection; bounded retries |
 
-Các bài test TTL có thể chậm và không ổn định nếu chỉ gọi `sleep` chờ hết hạn. Nên:
+TTL tests can be slow and flaky if they just `sleep` waiting for expiry. Instead:
 
-- Dùng token TTL ngắn **nhưng đủ lớn** để request không tự hết hạn giữa các bước test; khi cần kiểm tra hết hạn thì dùng thời gian chờ có giới hạn hoặc đồng hồ/fixture do môi trường test kiểm soát.
-- Phân tách test renewal, revoke, expiry và ACL thành những case độc lập, mỗi case sở hữu token/role riêng.
-- Đọc kết quả auth/token metadata tại phía có quyền thích hợp; không đưa thông tin nhạy cảm vào thông báo assertion.
-- Kiểm tra **một request thực tế sau thay đổi**, vì trả kết quả tốt từ lần gọi trước không chứng minh phiên hiện tại còn hợp lệ.
+- Use short token TTLs **that are still large enough** so requests do not expire mid-step; when testing expiry, use bounded waits or test-controlled clocks/fixtures.
+- Separate renewal, revocation, expiration, and ACL tests into independent cases, each owning its own token/role.
+- Read auth/token metadata from an appropriately authorized side; never include sensitive data in assertion messages.
+- Verify **an actual request after the change**, because a successful prior call does not prove the current session is still valid.
 
-### 8.1. Xác nhận quyền KV bằng Spring Test
+### 8.1. Verifying KV permissions with Spring Test
 
-Với JUnit 5 và Spring Test (`@SpringBootTest` hoặc `@SpringJUnitConfig`), dựng context chứa `TokenLabKvReader` và `VaultTemplate`, rồi kiểm tra `assertEquals("demo", reader.readFeature())`. Chạy riêng hai lượt inject `VAULT_TOKEN` của **service** và **batch** token có cùng policy; không để token xuất hiện trong báo cáo test. Kiểm thử renewal/revoke là các test độc lập và chỉ sử dụng fixture riêng.
+With JUnit 5 and Spring Test (`@SpringBootTest` or `@SpringJUnitConfig`), build a context containing `TokenLabKvReader` and `VaultTemplate`, then verify `assertEquals("demo", reader.readFeature())`. Run two separate passes injecting `VAULT_TOKEN` for a **service** token and a **batch** token with identical policies; keep tokens out of test reports. Renewal and revocation tests should be independent tests using dedicated fixtures.
 
-### 8.2. Kiểm thử chống lỗi cho session lâu dài
+### 8.2. Fault-tolerance testing for long-running sessions
 
-Giả sử ứng dụng xử lý một job lâu hơn TTL batch token. Test cần bắt đầu từ credential login hợp lệ, lấy batch token lần 1, chờ/đưa nó đến hết TTL và xác minh:
+Suppose an application processes a job lasting longer than the batch token TTL. The test should start from valid login credentials, acquire batch token 1, wait/drive it past TTL expiration, and verify:
 
-- Request dùng token lần 1 bị Vault từ chối.
-- Hệ thống re-login thực sự để nhận **token khác**.
-- Request mới thành công bằng token lần 2, nếu credential và policy vẫn hợp lệ.
-- Có giới hạn backoff và cơ chế báo lỗi khi auth backend mất kết nối; không lặp login vô hạn.
-- Không đưa token cũ/mới vào metric, trace hoặc exception được log.
+- Requests using token 1 are rejected by Vault.
+- The system actually re-logs in to receive a **different token**.
+- New requests succeed with token 2, provided credentials and policies remain valid.
+- Backoff limits and error reporting work when the auth backend is unreachable; no infinite login loop.
+- Neither old nor new tokens appear in logged metrics, traces, or exceptions.
 
-Với **service token**, kiểm thử tương ứng là renewal trước hạn, token hết giới hạn renewal cần re-login, thu hồi token giữa chừng và chuyển session an toàn. Không được dựa vào một request KV thành công để khẳng định đã thử renewal.
+For **service tokens**, the corresponding tests cover proactive renewal, re-login when renewal hits its limit, mid-session revocation, and safe session transitions. Never rely on a single successful KV read to claim renewal was tested.
 
-## 9. Lựa chọn token theo yêu cầu vận hành
+## 9. Choosing token type by operational requirements
 
-| Kịch bản | Loại phù hợp để xem xét | Lý do |
+| Scenario | Suitable type to consider | Reason |
 |---|---|---|
-| API server Java chạy lâu, cần gia hạn và thu hồi token khi sự cố | **Service token** | Có renewal, revocation, accessor và tracking |
-| Worker/job ngắn hạn, volume lớn, được cấp token mới dễ dàng | **Batch token** | Nhẹ, giảm trạng thái token phải lưu tại Vault |
-| Hệ thống bắt buộc kill riêng token khi phát hiện lộ thông tin | **Service token** | Có cơ chế revoke đích danh |
-| Nghiệp vụ cần tracking token con hoặc cơ chế token lifecycle phức tạp | **Service token** | Hỗ trợ cây token và các thao tác trạng thái |
-| Tác vụ chỉ đọc một KV secret trong vài phút | **Batch token** có thể phù hợp | Nếu ACL và cơ chế cấp lại token thỏa điều kiện |
-| Ứng dụng cần dynamic secrets/lease renewal hoặc PKI có vòng đời phức tạp | **Đánh giá theo engine**, thường ưu tiên service | Cần kiểm chứng hỗ trợ lease/token và semantics thu hồi |
-| Dịch vụ cần dùng Transit `encrypt`/`decrypt` liên tục | Tùy TTL, cơ chế cấp lại, yêu cầu thu hồi | Quyền Transit đến từ policy; token type quyết định lifecycle |
+| Long-running Java API server needing renewal and incident revocation | **Service token** | Supports renewal, revocation, accessors, and tracking |
+| Short-lived, high-volume workers/jobs that easily fetch fresh tokens | **Batch token** | Lightweight, reduces token state stored in Vault |
+| System requiring immediate kill of a single leaked token | **Service token** | Supports targeted revocation |
+| Use case needing child token tracking or complex token lifecycles | **Service token** | Supports token trees and stateful operations |
+| Task reading a single KV secret for a few minutes | **Batch token** may fit | If ACLs and re-issuance mechanisms meet requirements |
+| App needing dynamic secrets/lease renewal or complex PKI lifecycles | **Evaluate per engine**, usually prefer service | Must verify lease/token support and revocation semantics |
+| Service calling Transit `encrypt`/`decrypt` continuously | Depends on TTL, re-issuance, revocation needs | Transit permissions come from policy; token type governs lifecycle |
 
-Không có quy tắc “batch luôn tốt hơn” hoặc “mọi workload Java phải dùng service token”. Chọn dựa vào thời gian chạy, yêu cầu kill/revoke, nguồn credential để login lại, chi phí tạo token, khả năng quan sát và đặc tính secret engine.
+There is no universal rule that "batch is always better" or "every Java workload must use service tokens." Choose based on runtime duration, kill/revoke requirements, credential source for re-login, token creation cost, observability, and secret engine characteristics.
 
-### 9.1. Bảo vệ token trong hệ thống thật
+### 9.1. Protecting tokens in real systems
 
-Token là **bearer credential**: ai có token hợp lệ có thể thực hiện các hành động mà policy của nó cho phép. Vì vậy cần:
+A token is a **bearer credential**: anyone holding a valid token can perform whatever its policies allow. Therefore:
 
-- Dùng TLS, xác minh CA/hostname và tránh truyền token qua URL hay log.
-- Không hard-code token trong Java/YAML version control; không lưu output CLI chứa token vào artifact.
-- Dùng policy **least privilege** và TTL phù hợp; batch thường cần TTL ngắn do khó thu hồi riêng lẻ.
-- Thiết kế cơ chế rotate/reauth cho credential khởi tạo workload, không chỉ xử lý token đã cấp.
-- Chỉ cấp quyền `auth/token/lookup*`, `renew*`, `revoke*` ở đúng phạm vi vận hành cần thiết.
-- Theo dõi thời hạn token và lỗi 403/5xx, nhưng không lưu raw token/accessor trong logs hoặc metrics.
-- Nếu phát hiện lộ token, xử lý theo khả năng của loại token: service có thể revoke; batch cần giảm thời gian phơi nhiễm bằng TTL, quyền hẹp và các biện pháp quản trị nguồn cấp liên quan.
+- Use TLS, verify CA/hostname, and avoid passing tokens in URLs or logs.
+- Never hardcode tokens in Java/YAML under version control; never save CLI output containing tokens into artifacts.
+- Apply **least-privilege** policies and appropriate TTLs; batch tokens usually need short TTLs because they are hard to revoke individually.
+- Design rotation/re-auth for the workload's bootstrap credentials, not just the issued token.
+- Grant `auth/token/lookup*`, `renew*`, and `revoke*` permissions strictly within required operational scope.
+- Monitor token lifetimes and 403/5xx errors without storing raw tokens/accessors in logs or metrics.
+- If a token leak is detected, respond according to token capabilities: service tokens can be revoked; batch tokens require minimizing exposure via short TTLs, narrow policies, and issuer-side controls.
 
-## 10. Lỗi thường gặp và cách tìm nguyên nhân
+## 10. Common errors and root-cause troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| `renew-self` thất bại | Batch token, service không renewable, hết hạn hoặc chạm TTL limit | Kiểm tra loại token, `renewable`, cấu hình TTL; login lại khi cần |
-| `revoke-self` không hỗ trợ trên token hiện tại | Batch token không có bản ghi revocation riêng | Không dựa vào revoke riêng lẻ; dùng TTL ngắn hoặc chuyển service token khi yêu cầu |
-| Token mới dùng được nhưng KV trả 403 | Policy thiếu `read` hoặc ACL path sai | Kiểm tra `kv-lab/data/app/config`, token policies và namespace |
-| Token cũ đọc KV được sau khi đổi credential AppRole/cert | Session đang cache token vẫn còn hạn | Kiểm tra request login mới và cách thay session |
-| Service token bị revoke nhưng request retry vô hạn | Không tách được lỗi token không hợp lệ với lỗi mạng | Phân loại 403 và 5xx, re-login hữu hạn nếu có credential; fail fast khi cấu hình sai |
-| Batch token hết hạn giữa job | Job dài hơn TTL, không có cơ chế cấp token mới | Thiết kế re-login tại điểm an toàn hoặc dùng service token |
-| Renew token thành công nhưng secret động đã hết hạn | Token TTL khác lease TTL | Quản lý token lifecycle và lease lifecycle độc lập |
-| Lookup batch token không có accessor | Batch token không tạo bản ghi token store | Không dựa vào accessor cho batch token |
-| Log chứa token từ CLI hoặc phản hồi login | Tool/ứng dụng in raw auth response | Lọc trường nhạy cảm, thay fixture test và xử lý sự cố lộ credential |
+| `renew-self` fails | Batch token, non-renewable service token, expired, or hit TTL cap | Check token type, `renewable`, TTL config; re-login when needed |
+| `revoke-self` unsupported on current token | Batch token has no individual revocation record | Do not rely on per-token revoke; use short TTLs or switch to service tokens if required |
+| New token works, yet KV returns 403 | Policy lacks `read` or ACL path is wrong | Inspect `kv-lab/data/app/config`, token policies, and namespace |
+| Old token still reads KV after rotating AppRole/cert credentials | Session's cached token has not expired yet | Check fresh login requests and session replacement behavior |
+| Service token revoked, yet requests retry infinitely | Invalid-token errors are not distinguished from network errors | Classify 403 vs. 5xx, bounded re-login if credentials exist; fail fast on misconfig |
+| Batch token expires mid-job | Job outlives TTL with no new-token issuance path | Design re-login at safe checkpoints or use a service token |
+| Token renewal succeeds, yet dynamic secret expired | Token TTL differs from lease TTL | Manage token lifecycle and lease lifecycle independently |
+| Batch token lookup lacks an accessor | Batch tokens do not create token store records | Do not depend on accessors for batch tokens |
+| Logs contain tokens from CLI or login responses | Tool/app prints raw auth response | Redact sensitive fields, rotate test fixtures, and treat as credential exposure |
 
-Khi điều tra lỗi ở Java, xác định endpoint đang lỗi: **login**, **token renewal/revocation**, hay **API secret engine**. Cùng mã HTTP có thể có nhiều nguyên nhân; kết hợp loại token, TTL, ACL và thông tin lỗi đã được ẩn dữ liệu nhạy cảm.
+When investigating errors in Java, identify which endpoint is failing: **login**, **token renewal/revocation**, or **secret engine API**. The same HTTP status can have multiple causes; combine token type, TTL, ACLs, and sanitized error details.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-**Câu 1.** Một batch token còn 2 phút TTL và đọc KV v2 thành công. Có thể dùng `auth/token/renew-self` để kéo dài thời gian sống lên 30 phút không?
+**Question 1.** A batch token has 2 minutes of TTL left and reads KV v2 successfully. Can `auth/token/renew-self` be used to extend its lifetime to 30 minutes?
 
-**Đáp án:** Không. Batch token không hỗ trợ renewal. Workload cần nhận token mới qua phương thức xác thực/cấp phát được thiết kế cho nó.
+**Answer:** No. Batch tokens do not support renewal. The workload must obtain a new token via an authentication/issuance flow designed for it.
 
-**Câu 2.** Service token có `renewable=false`. Loại token này có thể renew chỉ vì nó là service token không?
+**Question 2.** A service token has `renewable=false`. Can it be renewed merely because it is a service token?
 
-**Đáp án:** Không. Loại service token hỗ trợ cơ chế renewal, nhưng **token cụ thể** còn phải renewable, còn hiệu lực và trong giới hạn TTL.
+**Answer:** No. The service token type supports the renewal mechanism, but the **specific token** must also be renewable, valid, and within TTL limits.
 
-**Câu 3.** Workload đang giữ service token T1. Hệ thống thay SecretID AppRole, nhưng `VaultTemplate.read` vẫn thành công. Điều đó chứng minh T2 đã được phát hành chưa?
+**Question 3.** A workload holds service token T1. The AppRole SecretID is rotated, yet `VaultTemplate.read` still succeeds. Does that prove T2 has been issued?
 
-**Đáp án:** Chưa. Session có thể vẫn sử dụng T1. Phải quan sát một lần đăng nhập mới bằng credential hiện hành và request bằng token được cấp từ lần đăng nhập ấy.
+**Answer:** Not yet. The session may still be using T1. You must observe a fresh login using the current credential and requests executing with the token issued from that login.
 
-**Câu 4.** Nếu cần thu hồi đích danh một token bị lộ ngay lập tức, nên ưu tiên loại nào?
+**Question 4.** If you must immediately revoke a single compromised token, which type should be preferred?
 
-**Đáp án:** Service token, vì hỗ trợ revoke theo token/accessor. Không thiết kế thu hồi riêng lẻ batch token theo cùng cách.
+**Answer:** Service token, because it supports revocation by token/accessor. Do not design individual batch token revocation the same way.
 
-## 12. Tài liệu tham khảo và định hướng thực hành tiếp
+## 12. References and next practice steps
 
 - [HashiCorp Vault: Tokens – Service and batch tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens)
 - [HashiCorp Vault: Token auth method](https://developer.hashicorp.com/vault/docs/auth/token)
@@ -448,4 +448,4 @@ Khi điều tra lỗi ở Java, xác định endpoint đang lỗi: **login**, **
 - [Spring Vault Reference: Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault Reference: Session management](https://docs.spring.io/spring-vault/reference/vault/session-management.html)
 
-**Ghi nhớ:** service token phù hợp với phiên cần quản lý vòng đời bằng renewal/revocation và token store; batch token phù hợp với token có thời hạn ngắn, cấp phát số lượng lớn và ít yêu cầu state. Trong **Spring Vault**, `VaultTemplate` chỉ sử dụng token mà `SessionManager` cung cấp: cơ chế renewal, re-login và thu hồi cần được thiết kế theo **token type thực sự được Vault phát hành**, cùng ACL và vòng đời lease của secret engine.
+**Key takeaway:** service tokens fit sessions requiring lifecycle management via renewal/revocation and the token store; batch tokens fit short-lived, high-volume issuance with minimal state. In **Spring Vault**, `VaultTemplate` simply uses whatever token `SessionManager` provides: renewal, re-login, and revocation must be designed around the **token type Vault actually issues**, together with ACLs and secret engine lease lifecycles.

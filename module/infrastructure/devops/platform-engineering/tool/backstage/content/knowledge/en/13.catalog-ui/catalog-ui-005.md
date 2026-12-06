@@ -1,54 +1,54 @@
-# Tùy chỉnh bộ lọc và cách trình bày tên entity
+# Customizing Filters and Entity Name Presentation
 
-> **Chương: Giao diện catalog.** Trong **DEVOPS_BACKSTAGE**, Software Catalog cần giúp lập trình viên tìm đúng service, API, resource và nhóm chịu trách nhiệm giữa hàng trăm hoặc hàng nghìn entity. Có thể cấu hình bộ lọc có sẵn, bổ sung bộ lọc theo metadata của tổ chức, thay đổi cột bảng và hiển thị tên thân thiện cho entity. Bài này tập trung vào cách tùy chỉnh Catalog UI mà vẫn giữ entity reference ổn định và kết quả tìm kiếm nhất quán.
+> **Chapter: Catalog UI.** In **DEVOPS_BACKSTAGE**, the Software Catalog must help developers find the right service, API, resource, and responsible team among hundreds or thousands of entities. You can configure built-in filters, add filters based on organizational metadata, customize table columns, and display friendly entity names. This lesson focuses on customizing the Catalog UI while keeping entity references stable and search results consistent.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả các bộ lọc mặc định của Catalog và cách chúng kết hợp.
-2. Cấu hình bộ lọc khởi tạo, phân trang và ẩn bộ lọc không cần thiết.
-3. Phân biệt cách tùy chỉnh Catalog trên new frontend system và old frontend system.
-4. Tạo custom filter dựa trên annotation hoặc label của entity.
-5. Hiểu khác biệt giữa lọc ở Catalog backend và lọc cục bộ trên frontend.
-6. Tùy chỉnh bảng Catalog bằng cách thêm cột, giữ cột mặc định và hiển thị metadata bổ sung.
-7. Sử dụng Entity Presentation API để hiển thị tên entity thân thiện.
-8. Giữ entity reference dựa trên kind, namespace và name, không dùng display name làm định danh.
-9. Kiểm thử filter, phân trang, URL state, empty state và khả năng truy cập.
-10. Chẩn đoán các lỗi thường gặp khi filter không hoạt động hoặc UI vẫn hiển thị tên kỹ thuật.
+1. Describe the default Catalog filters and how they combine.
+2. Configure initial filters, pagination, and hide unnecessary filters.
+3. Distinguish Catalog customization in the new frontend system vs. the old frontend system.
+4. Create a custom filter based on entity annotations or labels.
+5. Understand the difference between Catalog backend filtering and local frontend filtering.
+6. Customize the Catalog table by adding columns, preserving default columns, and displaying extra metadata.
+7. Use the Entity Presentation API to render friendly entity names.
+8. Keep entity references based on kind, namespace, and name instead of using display names as identifiers.
+9. Test filters, pagination, URL state, empty states, and accessibility.
+10. Diagnose common issues when filters fail to work or the UI still shows technical names.
 
-## 2. Catalog UI giúp người dùng khám phá entity
+## 2. How the Catalog UI Helps Users Discover Entities
 
-Catalog page thường có một vùng filter và một bảng kết quả. Người dùng kết hợp nhiều tiêu chí để thu hẹp danh sách, sau đó mở entity page để xem owner, dependency, TechDocs và các plugin liên quan.
+The Catalog page typically has a filter panel and a results table. Users combine multiple criteria to narrow the list, then open an entity page to inspect its owner, dependencies, TechDocs, and related plugins.
 
-Các tiêu chí mặc định thường có:
+Common default criteria include:
 
-| Bộ lọc | Mục đích | Dữ liệu liên quan |
+| Filter | Purpose | Related Data |
 |---|---|---|
-| Name / Filter | Tìm entity theo chuỗi tên | `metadata.name` |
-| Kind | Chọn loại entity cấp cao | `kind` |
-| Type | Phân loại trong một kind | `spec.type` |
-| Owner | Lọc theo người hoặc nhóm sở hữu | `spec.owner` / ownership relation |
-| Lifecycle | Lọc theo giai đoạn vòng đời | `spec.lifecycle` |
-| Tag | Lọc theo nhãn tìm kiếm | `metadata.tags` |
-| Namespace | Phân vùng entity | `metadata.namespace` |
-| Processing Status | Tìm entity orphan hoặc đang lỗi | Catalog processing status |
-| Owned / Starred / All | Chọn phạm vi danh sách theo người dùng | User context và starred entities |
+| Name / Filter | Find entities by name substring | `metadata.name` |
+| Kind | Select top-level entity type | `kind` |
+| Type | Classification within a kind | `spec.type` |
+| Owner | Filter by owning person or group | `spec.owner` / ownership relation |
+| Lifecycle | Filter by lifecycle stage | `spec.lifecycle` |
+| Tag | Filter by search tags | `metadata.tags` |
+| Namespace | Partition entities | `metadata.namespace` |
+| Processing Status | Find orphaned or errored entities | Catalog processing status |
+| Owned / Starred / All | Choose list scope for the user | User context and starred entities |
 
-Danh sách option của Type phụ thuộc Kind đang chọn và các type thực tế đã được đăng ký. Ví dụ khi Kind là Component, các type có thể là `service`, `website`, `library`; khi Kind là API, type có thể là `openapi` hoặc `asyncapi`.
+The Type option list depends on the selected Kind and the actual types registered. For example, when Kind is Component, types might be `service`, `website`, `library`; when Kind is API, types might be `openapi` or `asyncapi`.
 
-Catalog mặc định có thể mở ở phạm vi Owned để người dùng xem entity của mình hoặc nhóm mình sở hữu. Người dùng có thể chuyển sang All để khám phá toàn bộ Catalog và Starred để xem entity đã đánh dấu. Cấu hình khởi tạo cần phù hợp với tình trạng dữ liệu: Catalog mới triển khai thường chưa có ownership đầy đủ nên bộ lọc Owned có thể hiển thị danh sách trống.
+By default, the Catalog may open in the Owned scope so users see entities owned by themselves or their groups. Users can switch to All to explore the entire Catalog or Starred to view bookmarked entities. Initial configuration should match data readiness: a newly deployed Catalog often lacks complete ownership yet, so the Owned filter may display an empty list.
 
-### 2.1 Các bộ lọc kết hợp như thế nào?
+### 2.1 How Do Filters Combine?
 
-Khi người dùng chọn nhiều tiêu chí, kết quả cần thỏa các điều kiện đang bật. Ví dụ:
+When users select multiple criteria, results must satisfy all active conditions. For example:
 
 - Kind = Component
-- Type = service hoặc website
+- Type = service or website
 - Lifecycle = production
 - Owner = `group:default/payments-team`
 
-Tương đương logic:
+Logical equivalent:
 
 ```text
 kind = Component
@@ -57,9 +57,9 @@ AND spec.lifecycle = production
 AND owner = group:default/payments-team
 ```
 
-Trong predicate query, `$all` biểu diễn AND, `$any` biểu diễn OR và `$not` biểu diễn phủ định. Các toán tử giá trị thường dùng gồm `$exists`, `$in` và `$contains`.
+In predicate queries, `$all` represents AND, `$any` represents OR, and `$not` represents negation. Common value operators include `$exists`, `$in`, and `$contains`.
 
-Ví dụ predicate:
+Example predicate:
 
 ```json
 {
@@ -72,30 +72,30 @@ Ví dụ predicate:
 }
 ```
 
-Mỗi filter UI nên biểu diễn đúng ý nghĩa dữ liệu. Chẳng hạn filter Owner dùng entity reference đầy đủ; filter Type không nên dùng tag hoặc tên hiển thị để thay thế `spec.type`.
+Each UI filter should reflect the true semantics of the data. For instance, the Owner filter uses full entity references; the Type filter should not use tags or display names in place of `spec.type`.
 
-### 2.2 Filter UI không phải cơ chế phân quyền
+### 2.2 UI Filters Are Not an Authorization Mechanism
 
-Bộ lọc chỉ thay đổi tập kết quả mà người dùng đang duyệt. Việc ẩn entity khỏi danh sách bằng filter không bảo vệ dữ liệu. Nếu một entity hoặc API cần giới hạn theo quyền, backend phải áp dụng Permission Framework và kiểm tra authorization ở endpoint tương ứng.
+Filters only alter the result set a user is browsing. Hiding an entity from a list using a filter does not protect the data. If an entity or API must be restricted by permissions, the backend must apply the Permission Framework and check authorization on the corresponding endpoints.
 
-Ví dụ, ẩn entity thuộc team khác bằng custom filter có thể hữu ích cho trải nghiệm, nhưng không thay thế permission policy nếu dữ liệu đó thực sự không được phép truy cập.
+For example, hiding another team's entities with a custom filter may improve UX, but it does not replace a permission policy if that data is truly restricted.
 
-## 3. Xác định frontend system trước khi tùy chỉnh
+## 3. Identifying the Frontend System Before Customizing
 
-Backstage hiện có hai cách tổ chức frontend:
+Backstage currently has two ways of structuring the frontend:
 
-| Frontend system | Cách tùy chỉnh Catalog | Khi gặp trong dự án |
+| Frontend System | How to Customize Catalog | When Encountered in Projects |
 |---|---|---|
-| New frontend system | Extension trong app-config.yaml, CatalogFilterBlueprint, frontend module và page override | Mặc định của các app mới |
-| Old frontend system | Props của CatalogIndexPage, DefaultFilters, EntityFilter và route trong App.tsx | Ứng dụng chưa migration |
+| New frontend system | Extensions in `app-config.yaml`, `CatalogFilterBlueprint`, frontend modules, and page overrides | Default for new apps |
+| Old frontend system | Props on `CatalogIndexPage`, `DefaultFilters`, `EntityFilter`, and routes in `App.tsx` | Apps not yet migrated |
 
-Không trộn các API của hai hệ thống trong cùng một ví dụ. Trước khi sửa, xác định app đang dùng createApp với frontend feature discovery hay đang khai báo FlatRoutes và CatalogIndexPage theo cấu trúc cũ. Các package và phiên bản Backstage phải tương thích với cách tích hợp đang dùng.
+Do not mix APIs from the two systems in the same example. Before modifying code, check whether the app uses `createApp` with frontend feature discovery or declares `FlatRoutes` and `CatalogIndexPage` using the legacy structure. Packages and Backstage versions must match the integration pattern in use.
 
-Bài này ưu tiên new frontend system, sau đó ghi chú cách xử lý cho ứng dụng cũ.
+This lesson prioritizes the new frontend system, followed by notes for legacy apps.
 
-### 3.1 Tham chiếu nhanh cho old frontend system
+### 3.1 Quick Reference for the Old Frontend System
 
-Ứng dụng cũ có thể cấu hình trực tiếp props của `CatalogIndexPage`. Ví dụ:
+Legacy apps can configure props directly on `CatalogIndexPage`. Example:
 
 ```tsx
 import { CatalogIndexPage } from '@backstage/plugin-catalog';
@@ -113,15 +113,15 @@ import { CatalogIndexPage } from '@backstage/plugin-catalog';
 />
 ```
 
-`CatalogIndexPage` cũ cũng nhận `filters`, `columns`, `actions` và `tableOptions`. Có thể dùng `DefaultFilters` rồi bỏ hoặc thay một số picker. Cấu hình props này chỉ áp dụng cho old frontend system; new frontend system dùng extension config và page override như các phần trên.
+The legacy `CatalogIndexPage` also accepts `filters`, `columns`, `actions`, and `tableOptions`. You can start from `DefaultFilters` and remove or replace individual pickers. These prop configurations apply only to the old frontend system; the new frontend system uses extension config and page overrides as covered below.
 
-## 4. Cấu hình bộ lọc mặc định trên new frontend system
+## 4. Configuring Default Filters in the New Frontend System
 
-New frontend system cho phép cấu hình các extension của Catalog qua app-config.yaml, không cần tự dựng lại toàn bộ Catalog page.
+The new frontend system lets you configure Catalog extensions via `app-config.yaml` without rebuilding the entire Catalog page.
 
-### 4.1 Chọn Kind và phạm vi danh sách ban đầu
+### 4.1 Choosing Initial Kind and List Scope
 
-Ví dụ muốn mở Catalog ở Kind Component và hiển thị All thay vì Owned:
+For example, to open the Catalog on Kind Component and display All instead of Owned:
 
 ```yaml
 app:
@@ -135,13 +135,13 @@ app:
           initialFilter: all
 ```
 
-`catalog-filter:catalog/kind` điều khiển filter Kind ban đầu. `catalog-filter:catalog/list` điều khiển phạm vi danh sách ban đầu, ví dụ `owned`, `starred` hoặc `all` tùy cấu hình/phiên bản.
+`catalog-filter:catalog/kind` controls the initial Kind filter. `catalog-filter:catalog/list` controls the initial list scope, such as `owned`, `starred`, or `all` depending on configuration/version.
 
-Khi Catalog đã có dữ liệu ownership đáng tin cậy, Owned có thể là lựa chọn hợp lý để người dùng tập trung vào trách nhiệm của mình. Với portal mới, All thường giúp tránh cảm giác Catalog trống trong giai đoạn onboarding.
+Once the Catalog has reliable ownership data, Owned can be a sensible choice so users focus on their responsibilities. For a new portal, All helps avoid the impression of an empty Catalog during onboarding.
 
-### 4.2 Cấu hình phân trang
+### 4.2 Configuring Pagination
 
-Danh mục lớn nên phân trang để giảm lượng entity tải và render trên trình duyệt:
+Large catalogs should paginate to reduce the number of entities fetched and rendered in the browser:
 
 ```yaml
 app:
@@ -153,13 +153,13 @@ app:
             limit: 20
 ```
 
-`limit` là số entity mỗi trang. Chọn giá trị theo độ rộng bảng, tốc độ API và trải nghiệm người dùng. Nếu danh mục rất lớn, kiểm tra khả năng pagination/cursor của phiên bản Catalog backend đang triển khai.
+`limit` is the number of entities per page. Choose a value based on table width, API speed, and user experience. If the catalog is very large, check the pagination/cursor capabilities of the deployed Catalog backend version.
 
-Không tải toàn bộ entity về trình duyệt chỉ để lọc hoặc sắp xếp. Dùng filter được chuyển xuống backend để Catalog xử lý trước khi trả dữ liệu.
+Do not load all entities into the browser just to filter or sort them. Use filters pushed down to the backend so the Catalog processes them before returning data.
 
-### 4.3 Ẩn bộ lọc không dùng
+### 4.3 Hiding Unused Filters
 
-Có thể tắt một số filter mặc định:
+You can disable certain default filters:
 
 ```yaml
 app:
@@ -169,25 +169,25 @@ app:
     - catalog-filter:catalog/processing-status: false
 ```
 
-Chỉ ẩn filter khi tổ chức đã xác định người dùng không cần tiêu chí đó hoặc có một cách điều hướng khác rõ ràng. Processing Status hữu ích cho quản trị Catalog vì giúp phát hiện entity orphan hoặc processing error; ẩn filter này khỏi trang người dùng không đồng nghĩa bỏ công cụ vận hành dành cho admin.
+Hide a filter only when the organization has confirmed users do not need that criterion or have a clear alternative navigation path. Processing Status is helpful for Catalog administration because it reveals orphaned entities or processing errors; hiding it from regular users does not mean dropping operational tooling for admins.
 
-### 4.4 Cấu hình các filter khác
+### 4.4 Configuring Other Filters
 
-Một số filter có thể được cấu hình qua extension tương ứng:
+Other filters can be configured via their corresponding extensions:
 
 - Kind: Component, API, Resource, System, Domain, Group, User...
-- Type: phụ thuộc kind và dữ liệu đang có.
-- Owner: chỉ owner thực tế đang sở hữu entity hoặc toàn bộ User/Group tùy mode.
-- Lifecycle: experimental, production, deprecated hoặc taxonomy của tổ chức.
-- Tag: các nhãn đã khai báo trong `metadata.tags`.
-- Namespace: namespace của entity.
-- Processing Status: normal, orphaned hoặc error theo Catalog UI/provider.
+- Type: depends on kind and existing data.
+- Owner: only owners actively owning entities or all Users/Groups depending on mode.
+- Lifecycle: experimental, production, deprecated, or the organization's taxonomy.
+- Tag: tags declared in `metadata.tags`.
+- Namespace: entity namespace.
+- Processing Status: normal, orphaned, or error per Catalog UI/provider.
 
-Tên extension và schema config cần được đối chiếu với phiên bản plugin đang cài. Không thêm một khóa config tùy ý vào app-config.yaml nếu extension không công bố khóa đó.
+Extension names and config schemas must be verified against the installed plugin version. Do not add arbitrary config keys to `app-config.yaml` if the extension does not expose them.
 
-## 5. Tạo custom filter theo metadata của tổ chức
+## 5. Creating a Custom Filter Based on Organizational Metadata
 
-Các filter mặc định đáp ứng phần lớn nhu cầu khám phá. Tuy nhiên, DEVOPS_BACKSTAGE có thể cần tiêu chí riêng, ví dụ:
+Default filters meet most discovery needs. However, DEVOPS_BACKSTAGE may need custom criteria, such as:
 
 - Security tier: `gold`, `silver`, `bronze`.
 - Criticality: `critical`, `high`, `medium`, `low`.
@@ -195,7 +195,7 @@ Các filter mặc định đáp ứng phần lớn nhu cầu khám phá. Tuy nhi
 - Runtime platform: `kubernetes`, `serverless`, `vm`.
 - Compliance scope: `pci`, `sox`, `gdpr`.
 
-Trước khi tạo filter, chọn một field metadata ổn định. Ví dụ security tier được khai báo dưới annotation:
+Before creating a filter, pick a stable metadata field. For instance, security tier declared as an annotation:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -211,13 +211,13 @@ spec:
   owner: group:default/payments-team
 ```
 
-Giá trị `company.com/security-tier` là dữ liệu do tổ chức định nghĩa. Các team cần thống nhất tập giá trị hợp lệ và cách cập nhật để filter không xuất hiện các giá trị gần nghĩa như `Gold`, `tier-1`, `critical` cùng lúc.
+`company.com/security-tier` is organization-defined data. Teams must agree on the valid value set and update process so the filter does not end up showing near-duplicate values like `Gold`, `tier-1`, and `critical` simultaneously.
 
-### 5.1 Custom filter trên new frontend system
+### 5.1 Custom Filters in the New Frontend System
 
-New frontend system dùng `CatalogFilterBlueprint` từ `@backstage/plugin-catalog-react/alpha` để đăng ký filter extension.
+The new frontend system uses `CatalogFilterBlueprint` from `@backstage/plugin-catalog-react/alpha` to register filter extensions.
 
-Ví dụ tạo extension cho filter Security Tier:
+Example creating an extension for the Security Tier filter:
 
 ```tsx
 import { CatalogFilterBlueprint } from '@backstage/plugin-catalog-react/alpha';
@@ -235,7 +235,7 @@ export const securityTierFilter = CatalogFilterBlueprint.make({
 });
 ```
 
-Đưa extension vào frontend module:
+Include the extension in a frontend module:
 
 ```tsx
 import { createFrontendModule } from '@backstage/frontend-plugin-api';
@@ -247,7 +247,7 @@ export default createFrontendModule({
 });
 ```
 
-Sau đó đăng ký module trong app features:
+Then register the module in app features:
 
 ```tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -255,7 +255,7 @@ import catalogCustomizations from './catalog/catalogCustomizations';
 
 const app = createApp({
   features: [
-    // Các feature khác của ứng dụng
+    // Other application features
     catalogCustomizations,
   ],
 });
@@ -263,17 +263,17 @@ const app = createApp({
 export default app.createRoot();
 ```
 
-Blueprint đưa picker vào Catalog filter layout. Component picker đọc giá trị hiện tại, hiển thị option và cập nhật filter context.
+The blueprint places the picker into the Catalog filter layout. The picker component reads current values, displays options, and updates the filter context.
 
-### 5.2 Thiết kế filter component và filter model
+### 5.2 Designing the Filter Component and Filter Model
 
-Một custom filter thường có ba phần:
+A custom filter usually has three parts:
 
-1. **Filter model:** lưu các giá trị đã chọn và mô tả cách so khớp entity.
-2. **Picker component:** hiển thị checkbox, select hoặc search field cho người dùng.
-3. **Backend predicate:** chuyển lựa chọn thành query mà Catalog backend hiểu.
+1. **Filter model:** stores selected values and describes how to match entities.
+2. **Picker component:** renders checkboxes, selects, or search fields for users.
+3. **Backend predicate:** translates selections into queries understood by the Catalog backend.
 
-Ví dụ filter model cho Security Tier:
+Example filter model for Security Tier:
 
 ```ts
 import type { Entity } from '@backstage/catalog-model';
@@ -303,18 +303,18 @@ export class EntitySecurityTierFilter implements EntityFilter {
 }
 ```
 
-`filterEntity` thể hiện cách so khớp ở phía frontend khi filter cần đánh giá entity đã tải. `getCatalogQuery` biểu diễn cùng điều kiện để Catalog backend lọc trước khi trả dữ liệu. `toQueryValue` cung cấp dạng giá trị có thể serialize vào query state của filter UI.
+`filterEntity` represents frontend matching when a filter needs to evaluate already-loaded entities. `getCatalogQuery` expresses the same condition so the Catalog backend filters before returning data. `toQueryValue` provides a value format that can be serialized into the filter UI's query state.
 
-Với custom filter có thể biểu diễn bằng field metadata, ưu tiên backend predicate. Lọc cục bộ sau khi tải danh sách có thể làm kết quả phân trang, số lượng entity và export không còn nhất quán nếu chỉ một trang được tải.
+For custom filters expressible via metadata fields, prefer backend predicates. Filtering locally after loading a list can break pagination, entity counts, and exports if only a single page was fetched.
 
-### 5.3 Kết nối picker với EntityList context
+### 5.3 Connecting the Picker to EntityList Context
 
-Picker dùng `useEntityList` để đọc filter đang chọn và cập nhật khi người dùng thao tác. Ví dụ phần xử lý toggle:
+The picker uses `useEntityList` to read active filters and update them on user interaction. Example toggle handler:
 
 ```tsx
 import { useEntityList } from '@backstage/plugin-catalog-react';
 
-// Đặt phần xử lý này bên trong EntitySecurityTierPicker.
+// Place this handler inside EntitySecurityTierPicker.
 const { filters, updateFilters } = useEntityList<CustomFilters>();
 const selectedTiers = filters.securityTiers?.values ?? [];
 
@@ -331,7 +331,7 @@ function toggleTier(tier: string) {
 }
 ```
 
-Trong component thực tế, khai báo kiểu filter mở rộng từ `DefaultEntityFilters`:
+In a real component, declare a filter type extending `DefaultEntityFilters`:
 
 ```ts
 import type { DefaultEntityFilters } from '@backstage/plugin-catalog-react';
@@ -341,13 +341,13 @@ type CustomFilters = DefaultEntityFilters & {
 };
 ```
 
-Sau đó dùng `useEntityList<CustomFilters>()` để lấy `filters` và `updateFilters`. Picker có thể dùng checkbox cho các giá trị `gold`, `silver`, `bronze`; cần hiển thị trạng thái đang chọn và cho phép bỏ chọn để xóa điều kiện.
+Then use `useEntityList<CustomFilters>()` to retrieve `filters` and `updateFilters`. The picker can render checkboxes for `gold`, `silver`, `bronze`; it should indicate selected state and allow unchecking to clear the condition.
 
-Các chi tiết import/type của filter API có thể thay đổi theo phiên bản `@backstage/plugin-catalog-react`. Kiểm tra type definitions trong phiên bản ứng dụng trước khi hoàn thiện component.
+Exact import/type details of the filter API may vary across `@backstage/plugin-catalog-react` versions. Check type definitions in your app's version before finalizing the component.
 
-### 5.4 Predicate query và logic kết hợp
+### 5.4 Predicate Queries and Combination Logic
 
-Ví dụ người dùng chọn `gold` hoặc `silver`. Filter có thể gửi điều kiện:
+Suppose a user selects `gold` or `silver`. The filter can emit the condition:
 
 ```json
 {
@@ -357,7 +357,7 @@ Ví dụ người dùng chọn `gold` hoặc `silver`. Filter có thể gửi đ
 }
 ```
 
-Nếu người dùng đồng thời chọn Kind Component và Lifecycle production, EntityListProvider kết hợp các filter đang hoạt động bằng logic AND:
+If the user also selects Kind Component and Lifecycle production, `EntityListProvider` combines active filters with AND logic:
 
 ```json
 {
@@ -373,7 +373,7 @@ Nếu người dùng đồng thời chọn Kind Component và Lifecycle producti
 }
 ```
 
-Các predicate có thể lồng `$all`, `$any`, `$not` và toán tử giá trị như `$exists`, `$in`, `$contains`. Ví dụ chỉ hiển thị Component có annotation security tier và không thuộc nhóm thử nghiệm:
+Predicates can nest `$all`, `$any`, `$not`, and value operators such as `$exists`, `$in`, `$contains`. For example, show only Components that have the security tier annotation and are not tagged experimental:
 
 ```yaml
 query:
@@ -386,25 +386,25 @@ query:
           $contains: experimental
 ```
 
-Đây là ngôn ngữ predicate của Catalog API, không phải cú pháp filter tùy ý trong YAML entity descriptor.
+This is the Catalog API's predicate language, not arbitrary filter syntax inside a YAML entity descriptor.
 
-### 5.5 Lưu ý phiên bản getCatalogQuery
+### 5.5 Version Note for getCatalogQuery
 
-Trong các phiên bản mới của `@backstage/plugin-catalog-react`, `EntityFilter` có phương thức `getCatalogQuery()` để biểu diễn backend predicate. `getCatalogFilters()` đã được đánh dấu deprecated trong phiên bản plugin mới hơn; các filter mặc định cũng đã chuyển sang predicate query.
+In newer versions of `@backstage/plugin-catalog-react`, `EntityFilter` provides the `getCatalogQuery()` method to express backend predicates. `getCatalogFilters()` has been marked deprecated in newer plugin versions; default filters have also migrated to predicate queries.
 
-Backend Catalog cần hỗ trợ predicate query (Backstage 1.49 trở lên theo tài liệu phát hành hiện hành). Khi frontend/backend lệch phiên bản hoặc filter custom chỉ triển khai API cũ, query có thể không được áp dụng như mong muốn, đặc biệt với pagination và export.
+The Catalog backend must support predicate queries (Backstage 1.49 and later per current release documentation). When frontend and backend versions mismatch or a custom filter implements only the legacy API, queries may not be applied as expected, especially for pagination and exports.
 
-Nếu app đang dùng phiên bản cũ, đọc tài liệu đúng version và dùng API filter mà package đó hỗ trợ. Không copy class filter từ ví dụ cũ rồi giả định nó sẽ hoạt động y nguyên trong new frontend system mới nhất.
+If your app runs an older version, read the documentation for that exact version and use the filter API supported by that package. Do not copy a filter class from an old example and assume it will work unchanged in the latest new frontend system.
 
-## 6. Tùy chỉnh Catalog page và bảng entity
+## 6. Customizing the Catalog Page and Entity Table
 
-Ngoài filter, Catalog page có thể được tùy chỉnh để thêm cột phù hợp với nhu cầu vận hành. Ví dụ đội Platform muốn hiển thị security tier, namespace hoặc service criticality ngay trong danh sách.
+Beyond filters, the Catalog page can be customized to add columns suited to operational needs. For example, the Platform team may want to display security tier, namespace, or service criticality directly in the list.
 
-### 6.1 Tạo custom page trên new frontend system
+### 6.1 Creating a Custom Page in the New Frontend System
 
-Khi cần kiểm soát layout, cột và action của bảng, new frontend system cho phép override `page:catalog` extension bằng frontend module.
+When you need control over table layout, columns, and actions, the new frontend system allows overriding the `page:catalog` extension via a frontend module.
 
-Ví dụ đăng ký page:
+Example page registration:
 
 ```tsx
 import {
@@ -432,7 +432,7 @@ export default createFrontendModule({
 });
 ```
 
-Trong custom page, có thể compose các building block có sẵn thay vì tự viết Catalog API client và toàn bộ filter state:
+In the custom page, you can compose existing building blocks instead of rewriting the Catalog API client and all filter state:
 
 ```tsx
 import { CatalogTable } from '@backstage/plugin-catalog';
@@ -471,11 +471,11 @@ export const CustomCatalogPage = () => (
 );
 ```
 
-Có thể thêm header, mô tả, nút hỗ trợ và filter riêng quanh cấu trúc này. Nếu tự dựng toàn bộ page, cần theo dõi Catalog changelog vì page mặc định có thể được bổ sung filter, action hoặc khả năng accessibility theo thời gian.
+You can add headers, descriptions, support buttons, and custom filters around this structure. If you build the entire page yourself, follow the Catalog changelog because the default page may gain new filters, actions, or accessibility improvements over time.
 
-### 6.2 Thêm cột vào CatalogTable
+### 6.2 Adding Columns to CatalogTable
 
-`CatalogTable` cho phép truyền danh sách cột hoặc một hàm tạo cột theo `EntityListContext`. Có thể giữ các cột mặc định và thêm cột Label:
+`CatalogTable` accepts a list of columns or a factory function taking `EntityListContext`. You can preserve default columns and append a Label column:
 
 ```tsx
 import { CatalogTable } from '@backstage/plugin-catalog';
@@ -490,15 +490,15 @@ const columns: CatalogTableColumnsFunc = entityListContext => [
 ];
 ```
 
-Sau đó truyền `columns` vào bảng:
+Then pass `columns` to the table:
 
 ```tsx
 <CatalogTable columns={columns} />
 ```
 
-Ví dụ trên dùng `metadata.labels.security-tier`. Nếu dữ liệu của tổ chức đang nằm trong annotation `company.com/security-tier`, hãy tạo custom column đọc annotation hoặc chuẩn hóa metadata sang label theo quy ước. Không khai báo filter dựa trên một field rồi tạo cột dựa trên field khác mà không giải thích mối liên hệ.
+The example above uses `metadata.labels.security-tier`. If your organization's data lives in the `company.com/security-tier` annotation, create a custom column reading the annotation or standardize the metadata into labels per convention. Do not declare a filter on one field and create a column from a different field without explaining the relationship.
 
-Có thể tạo cột tùy theo Kind:
+You can make columns conditional on Kind:
 
 ```tsx
 const columns: CatalogTableColumnsFunc = context => {
@@ -511,7 +511,7 @@ const columns: CatalogTableColumnsFunc = context => {
         title: 'Email',
         field: 'entity.spec.profile.email',
         render: ({ entity }) =>
-          entity.spec?.profile?.email ?? 'Chưa khai báo',
+          entity.spec?.profile?.email ?? 'Not specified',
       },
     ];
   }
@@ -520,27 +520,27 @@ const columns: CatalogTableColumnsFunc = context => {
 };
 ```
 
-Kiểu `CatalogTableColumnsFunc` nên import từ `@backstage/plugin-catalog`. Ví dụ minh họa cách phân nhánh cột; cần điều chỉnh kiểu `render` theo type definitions của phiên bản Catalog UI.
+`CatalogTableColumnsFunc` should be imported from `@backstage/plugin-catalog`. This example illustrates conditional columns; adjust the `render` signature according to your Catalog UI version's type definitions.
 
-### 6.3 Cột hiển thị tên và cột định danh
+### 6.3 Display Name Columns and Identifier Columns
 
-Một bảng có thể hiển thị tên thân thiện cho người dùng, đồng thời vẫn cần một cách truy xuất entity reference kỹ thuật. Ví dụ:
+A table can show a user-friendly name while still providing access to the technical entity reference. Example:
 
-| Nội dung hiển thị | Giá trị |
+| Displayed Item | Value |
 |---|---|
-| Tên thân thiện | Payments Service |
+| Friendly name | Payments Service |
 | Entity name | `payments-service` |
 | Entity reference | `component:default/payments-service` |
 
-Không dùng `metadata.title` làm giá trị khóa trong dependency, owner, route hoặc API. Nếu muốn thêm cột định danh kỹ thuật, có thể dùng `metadata.name` hoặc entity ref; tên hiển thị vẫn dùng Entity Presentation API.
+Never use `metadata.title` as a key value in dependencies, owners, routes, or APIs. If you want a technical identifier column, use `metadata.name` or the entity ref; displayed names should still use the Entity Presentation API.
 
-## 7. Trình bày tên entity thân thiện
+## 7. Presenting Friendly Entity Names
 
-### 7.1 metadata.name và metadata.title có vai trò khác nhau
+### 7.1 metadata.name and metadata.title Serve Different Roles
 
-`metadata.name` là tên kỹ thuật của entity, được dùng trong entity reference, URL và quan hệ giữa các entity. `metadata.title` là tên hiển thị tùy chọn, có thể dễ đọc hơn và không bị ràng buộc format nghiêm ngặt như name.
+`metadata.name` is the entity's technical name, used in entity references, URLs, and inter-entity relations. `metadata.title` is an optional display name that can be more readable and is not bound to the strict formatting rules of `name`.
 
-Ví dụ Component:
+Component example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -548,24 +548,24 @@ kind: Component
 metadata:
   name: payments-service
   title: Payments Service
-  description: Backend xử lý giao dịch thanh toán
+  description: Backend processing payment transactions
 spec:
   type: service
   lifecycle: production
   owner: group:default/payments-team
 ```
 
-Entity reference vẫn là:
+The entity reference remains:
 
 ```text
 component:default/payments-service
 ```
 
-`title` chỉ dành cho presentation. Đặt title ngắn, dễ phân biệt và không trùng với tên hiển thị của entity khác. Nếu title không có, UI thường fallback về tên kỹ thuật.
+`title` is strictly for presentation. Keep titles short, distinguishable, and avoid colliding with another entity's display name. When `title` is absent, the UI typically falls back to the technical name.
 
-### 7.2 Tên hiển thị cho User và Group
+### 7.2 Display Names for Users and Groups
 
-User và Group có thể khai báo display name trong `spec.profile.displayName`:
+Users and Groups can declare display names in `spec.profile.displayName`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -582,7 +582,7 @@ spec:
     - user:default/alex
 ```
 
-Với User:
+For User:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -597,11 +597,11 @@ spec:
     - payments-team
 ```
 
-Entity Presentation API có thể lấy tên hiển thị từ `metadata.title` và `spec.profile.displayName`, tùy kind và dữ liệu entity. Vì thế, không cần tự ghép `kind + namespace + name` ở mọi component UI.
+The Entity Presentation API can derive display names from `metadata.title` and `spec.profile.displayName`, depending on kind and entity data. Therefore, you do not need to manually concatenate `kind + namespace + name` across UI components.
 
-### 7.3 Dùng EntityDisplayName
+### 7.3 Using EntityDisplayName
 
-Đây là lựa chọn đơn giản khi cần hiển thị entity name trong React component:
+This is the simplest option when you need to render an entity name in a React component:
 
 ```tsx
 import { EntityDisplayName } from '@backstage/plugin-catalog-react';
@@ -613,13 +613,13 @@ export const OwnerLinkLabel = () => (
 );
 ```
 
-Component nhận entity ref, entity object hoặc compound entity ref; có thể hiển thị icon và tooltip theo presentation đã phân giải. Nếu chỉ cần tên thuần không icon hoặc tooltip, có thể cấu hình props phù hợp như `hideIcon` hoặc `disableTooltip`.
+The component accepts an entity ref, entity object, or compound entity ref; it can render an icon and tooltip from the resolved presentation. If you need plain text without an icon or tooltip, configure props such as `hideIcon` or `disableTooltip`.
 
-Ưu tiên name column có sẵn của `CatalogTable` hoặc dùng `EntityDisplayName` trong custom render. Nếu custom column chỉ in `entity.metadata.name`, nó sẽ bỏ qua display title đã được Entity Presentation API phân giải.
+Prefer the built-in name column of `CatalogTable` or use `EntityDisplayName` in custom renderers. If a custom column prints only `entity.metadata.name`, it bypasses display titles resolved by the Entity Presentation API.
 
-### 7.4 Dùng useEntityPresentation
+### 7.4 Using useEntityPresentation
 
-Khi cần tự thiết kế layout, hook trả về dữ liệu presentation:
+When you need a custom layout, the hook returns presentation data:
 
 ```tsx
 import { useEntityPresentation } from '@backstage/plugin-catalog-react';
@@ -638,11 +638,11 @@ export const EntityHeading = ({ entityRef }: { entityRef: string }) => {
 };
 ```
 
-`primaryTitle` là tên chính để hiển thị; `secondaryTitle` có thể dùng trong tooltip hoặc dòng phụ; `Icon` là icon tương ứng nếu có. Hook đăng ký theo dõi presentation API và snapshot có thể cập nhật khi dữ liệu bổ sung được tải ở background.
+`primaryTitle` is the main name to display; `secondaryTitle` can be used in a tooltip or subtitle; `Icon` is the corresponding icon if available. The hook subscribes to the presentation API and snapshots can update as additional data loads in the background.
 
-### 7.5 Dùng Entity Presentation API trong async code
+### 7.5 Using the Entity Presentation API in Async Code
 
-Trong loader hoặc event handler có thể `await`, dùng `entityPresentationApiRef` để lấy presentation đầy đủ:
+In loaders or event handlers where you can `await`, use `entityPresentationApiRef` to get the full presentation:
 
 ```ts
 import type { Entity } from '@backstage/catalog-model';
@@ -662,51 +662,51 @@ async function getEntityDisplayName(
 }
 ```
 
-Trong React component, lấy instance bằng `useApi(entityPresentationApiRef)` bên trong component rồi truyền vào helper. Trong loader hoặc service, lấy API từ API registry phù hợp với cấu trúc app. Không gọi hook `useApi` ở cấp module hoặc bên ngoài React component.
+In a React component, obtain the instance with `useApi(entityPresentationApiRef)` inside the component and pass it to helpers. In loaders or services, retrieve the API from the API registry according to your app structure. Do not call `useApi` at module level or outside React components.
 
-Trong hàm đồng bộ như sort comparator hoặc column factory, có thể dùng `entityPresentationSnapshot` làm fallback. Snapshot dùng dữ liệu đã cache; nếu entity chưa được tải, nó có thể chỉ có thông tin rút ra từ entity ref.
+In synchronous functions like sort comparators or column factories, you can use `entityPresentationSnapshot` as a fallback. The snapshot uses cached data; if the entity is not loaded yet, it may only have information extracted from the entity ref.
 
-Tránh gọi API async bên trong comparator chạy nhiều lần. Nếu cần sort theo display name, chuẩn bị dữ liệu presentation trước rồi mới sắp xếp.
+Avoid calling async APIs inside comparators that run repeatedly. If you need to sort by display name, prepare presentation data beforehand and then sort.
 
-### 7.6 Không dùng humanizeEntityRef cho presentation mới
+### 7.6 Do Not Use humanizeEntityRef for New Presentation Code
 
-`humanizeEntityRef` và `humanizeEntity` đã deprecated trong tài liệu Entity Presentation hiện hành. Chúng chỉ rút gọn entity ref, không giải quyết display name từ `metadata.title` hoặc `spec.profile.displayName`.
+`humanizeEntityRef` and `humanizeEntity` are deprecated in current Entity Presentation documentation. They only shorten entity refs and do not resolve display names from `metadata.title` or `spec.profile.displayName`.
 
-Thay thế theo ngữ cảnh:
+Replacements by context:
 
-| Nhu cầu | Cách dùng |
+| Need | What to Use |
 |---|---|
-| JSX cần render tên entity | `EntityDisplayName` |
-| React component cần lấy text | `useEntityPresentation(entity).primaryTitle` |
+| JSX rendering an entity name | `EntityDisplayName` |
+| React component needing text | `useEntityPresentation(entity).primaryTitle` |
 | Async loader | `entityPresentationApi.forEntity(entity).promise` |
-| Comparator/column factory đồng bộ | `entityPresentationSnapshot(...)` |
+| Synchronous comparator / column factory | `entityPresentationSnapshot(...)` |
 
-Quan trọng: entity ref luôn dựa trên `kind`, `namespace` và `metadata.name`. `title` và `displayName` không thay đổi định danh hoặc relation.
+Important: an entity ref is always based on `kind`, `namespace`, and `metadata.name`. `title` and `displayName` never change identity or relations.
 
-## 8. Giữ filter và presentation nhất quán
+## 8. Keeping Filters and Presentation Consistent
 
-Filter và display name phục vụ hai nhu cầu khác nhau:
+Filters and display names serve two distinct needs:
 
-- Filter xác định entity nào được đưa vào kết quả.
-- Presentation xác định người dùng nhìn thấy entity đó bằng tên nào.
+- Filters decide which entities are included in the results.
+- Presentation decides which name the user sees for those entities.
 
-Ví dụ người dùng tìm `payments-service` bằng Name filter, nhưng bảng hiển thị `Payments Service`. Khi sao chép link hoặc xem dependency, entity ref vẫn dùng `component:default/payments-service`.
+For example, a user searches for `payments-service` using the Name filter, while the table displays `Payments Service`. When copying a link or inspecting dependencies, the entity ref remains `component:default/payments-service`.
 
-Một số quy tắc hữu ích:
+Useful rules:
 
-1. Dùng `metadata.name` làm định danh ổn định, chữ thường và phù hợp quy tắc entity name.
-2. Dùng `metadata.title` để trình bày Component, API, Resource hoặc System khi tên kỹ thuật khó đọc.
-3. Dùng `spec.profile.displayName` cho User/Group theo schema tương ứng.
-4. Dùng entity reference đầy đủ trong filter Owner, dependency và URL.
-5. Chuẩn hóa tag, label, type và lifecycle để filter không có nhiều giá trị trùng nghĩa.
-6. Không filter bằng title nếu nghiệp vụ thực sự cần lọc theo identity hoặc field metadata ổn định.
-7. Khi custom table column hiển thị entity reference, dùng Entity Presentation API nếu muốn tên thân thiện.
+1. Use `metadata.name` as a stable, lowercase identifier conforming to entity naming rules.
+2. Use `metadata.title` to present Components, APIs, Resources, or Systems when technical names are hard to read.
+3. Use `spec.profile.displayName` for Users/Groups per the corresponding schema.
+4. Use full entity references in Owner filters, dependencies, and URLs.
+5. Standardize tags, labels, types, and lifecycles so filters do not accumulate synonymous values.
+6. Do not filter by `title` when business logic actually requires filtering by identity or a stable metadata field.
+7. When a custom table column renders an entity reference, use the Entity Presentation API if you want a friendly name.
 
-## 9. Catalog API và predicate query
+## 9. Catalog API and Predicate Queries
 
-Các filter mặc định và custom filter có thể được chuyển thành query cho Catalog backend. Với query đơn giản, Catalog API hỗ trợ filter theo field; với điều kiện phức tạp, dùng predicate query.
+Default and custom filters can be translated into queries for the Catalog backend. For simple queries, the Catalog API supports field filters; for complex conditions, use predicate queries.
 
-Ví dụ POST /entities/by-query:
+Example `POST /entities/by-query`:
 
 ```json
 {
@@ -734,100 +734,100 @@ Ví dụ POST /entities/by-query:
 }
 ```
 
-Endpoint này trả các entity phù hợp với query. Với tập dữ liệu lớn, sử dụng phân trang/cursor theo API thay vì tải hết kết quả về frontend.
+This endpoint returns entities matching the query. For large datasets, use API pagination/cursors rather than loading all results into the frontend.
 
-Các toán tử thường gặp:
+Common operators:
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 |---|---|---|
-| `$all` | Tất cả điều kiện phải đúng (AND) | Kind Component và Lifecycle production |
-| `$any` | Ít nhất một điều kiện đúng (OR) | Type service hoặc website |
-| `$not` | Phủ định một điều kiện | Không phải Template |
-| `$exists` | Field có hoặc không tồn tại | Có security tier |
-| `$in` | Giá trị nằm trong danh sách | Tier gold hoặc silver |
-| `$contains` | Mảng có phần tử khớp | Tags chứa `payments` |
+| `$all` | All conditions must be true (AND) | Kind Component and Lifecycle production |
+| `$any` | At least one condition is true (OR) | Type service or website |
+| `$not` | Negates a condition | Not a Template |
+| `$exists` | Field exists or does not exist | Has security tier |
+| `$in` | Value is in a list | Tier gold or silver |
+| `$contains` | Array has a matching element | Tags contain `payments` |
 
-Trong các phiên bản Catalog hiện hành, EntityListProvider kết hợp predicate của các filter đang hoạt động thành query gửi tới backend. Catalog export và các thành phần dùng EntityList cũng có thể tôn trọng query filter đó nếu implement đúng API.
+In current Catalog versions, `EntityListProvider` combines predicates of active filters into a query sent to the backend. Catalog exports and components using `EntityList` can also respect that query filter if they implement the proper API.
 
-Không dùng filter frontend để thay thế Catalog API filter trong trường hợp cần phân trang, tổng số kết quả chính xác hoặc export theo tập kết quả đã lọc.
+Do not use frontend filters to replace Catalog API filters when you need pagination, accurate total counts, or exports matching the filtered set.
 
-## 10. Kiểm thử Catalog UI customization
+## 10. Testing Catalog UI Customizations
 
-### 10.1 Kiểm thử bộ lọc mặc định
+### 10.1 Testing Default Filters
 
-- Kind thay đổi thì danh sách Type hiển thị đúng option của kind đó.
-- Owner filter trả đúng entity thuộc owner được chọn.
-- Lifecycle và Namespace lọc đúng entity.
-- Processing Status tìm được entity orphan/error khi quyền cho phép.
-- Owned, Starred và All có hành vi đúng theo user context.
-- Nhiều filter được kết hợp đúng theo AND/OR.
-- Clear filter đưa kết quả về trạng thái dự kiến.
-- Query state được khôi phục đúng khi refresh hoặc chia sẻ URL nếu app hỗ trợ.
+- Changing Kind updates the Type list with options for that kind.
+- Owner filter returns entities belonging to the selected owner.
+- Lifecycle and Namespace filter entities accurately.
+- Processing Status finds orphaned/errored entities when permissions allow.
+- Owned, Starred, and All behave properly for the user context.
+- Multiple filters combine accurately via AND/OR.
+- Clearing filters restores the expected state.
+- Query state is restored properly on page refresh or URL sharing if supported by the app.
 
-### 10.2 Kiểm thử custom filter
+### 10.2 Testing Custom Filters
 
-Với Security Tier:
+For Security Tier:
 
-1. Entity có tier `gold` xuất hiện khi chọn Gold.
-2. Entity tier `silver` không xuất hiện nếu chỉ chọn Gold.
-3. Chọn Gold và Silver trả về cả hai nhóm nếu filter dùng `$in`.
-4. Bỏ chọn toàn bộ tier sẽ loại bỏ điều kiện custom filter.
-5. Entity thiếu annotation không xuất hiện khi filter đang yêu cầu tier.
-6. Kết hợp Security Tier với Kind/Owner/Lifecycle trả đúng giao của các điều kiện.
-7. Pagination và tổng kết quả phản ánh filter backend.
-8. Export dùng cùng tập filter khi extension hỗ trợ.
+1. An entity with tier `gold` appears when Gold is selected.
+2. An entity with tier `silver` does not appear when only Gold is selected.
+3. Selecting Gold and Silver returns both groups when the filter uses `$in`.
+4. Deselecting all tiers removes the custom filter condition.
+5. An entity missing the annotation does not appear when the filter requires a tier.
+6. Combining Security Tier with Kind/Owner/Lifecycle returns the exact intersection of conditions.
+7. Pagination and total result count reflect backend filtering.
+8. Exports use the same filter set when the extension supports it.
 
-Unit test nên kiểm tra `filterEntity`, `getCatalogQuery` và `toQueryValue`. Integration test cần xác minh query thực sự được Catalog backend xử lý, không chỉ mock picker component.
+Unit tests should verify `filterEntity`, `getCatalogQuery`, and `toQueryValue`. Integration tests should verify that the query is actually processed by the Catalog backend, rather than only mocking the picker component.
 
-### 10.3 Kiểm thử entity presentation
+### 10.3 Testing Entity Presentation
 
-- Component có `metadata.title` hiển thị title thay cho name ở vị trí dùng Entity Presentation API.
-- Component không có title fallback về metadata.name hoặc entity ref phù hợp.
-- Group/User hiển thị `spec.profile.displayName` khi có.
-- Entity không có profile displayName vẫn hiển thị được.
-- Icon và tooltip không làm mất khả năng truy cập bằng bàn phím hoặc screen reader.
-- Entity reference trong URL, relation và API vẫn dùng name kỹ thuật.
-- Custom table column không tự in raw ref ở nơi người dùng cần tên thân thiện.
+- Components with `metadata.title` display the title instead of the name where the Entity Presentation API is used.
+- Components without a title fall back to `metadata.name` or an appropriate entity ref.
+- Groups/Users display `spec.profile.displayName` when present.
+- Entities without a profile displayName still render properly.
+- Icons and tooltips do not break keyboard navigation or screen-reader accessibility.
+- Entity references in URLs, relations, and APIs continue using technical names.
+- Custom table columns do not print raw refs where users expect friendly names.
 
-### 10.4 Kiểm thử khả năng truy cập và responsive
+### 10.4 Testing Accessibility and Responsiveness
 
-- Mọi checkbox/select có label dễ hiểu.
-- Filter có thể thao tác bằng bàn phím.
-- Trạng thái đang chọn có thể nhận biết mà không chỉ dựa vào màu sắc.
-- Bảng có empty state rõ khi không có entity phù hợp.
-- Cột dài có cách hiển thị/truncate và tooltip phù hợp.
-- Layout filter/table vẫn sử dụng được trên màn hình hẹp.
-- Tên entity dài không làm vỡ bảng hoặc che action.
+- Every checkbox/select has an understandable label.
+- Filters are operable by keyboard.
+- Selected states are distinguishable without relying solely on color.
+- The table displays a clear empty state when no entities match.
+- Long columns handle wrapping/truncation and tooltips cleanly.
+- Filter/table layouts remain usable on narrow screens.
+- Long entity names do not break the table or obscure row actions.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Issues and Resolutions
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Catalog mở ra danh sách trống | Initial filter là Owned nhưng user chưa có ownership | Chuyển initial list filter sang All hoặc kiểm tra Group membership |
-| Type filter không có option | Kind chưa chọn hoặc chưa có entity type tương ứng | Kiểm tra kind và spec.type |
-| Owner filter thiếu Group | Group chưa được nạp hoặc đang dùng owners-only | Kiểm tra Group entities và owner picker mode |
-| Custom filter không xuất hiện | Blueprint/module chưa đăng ký hoặc plugin ID sai | Kiểm tra CatalogFilterBlueprint, frontend module và app features |
-| Custom filter có UI nhưng không lọc | Component chưa gọi updateFilters hoặc filter key/type không khớp | Kiểm tra useEntityList và custom filter model |
-| Filter chỉ đúng ở trang hiện tại | Đang lọc cục bộ sau khi tải một page | Implement backend predicate bằng getCatalogQuery |
-| Predicate query bị bỏ qua | Catalog backend quá cũ hoặc filter chỉ dùng API deprecated | Kiểm tra phiên bản backend và EntityFilter API |
-| Export khác danh sách đang thấy | Custom filter không được biểu diễn thành backend query | Implement query predicate và kiểm tra exporter |
-| Cột custom luôn trống | Field path sai hoặc metadata chưa được khai báo | Kiểm tra entity YAML và render |
-| Bảng mất cột mặc định | Tạo columns mới mà không gọi default columns | Kết hợp CatalogTable.defaultColumnsFunc |
-| Tên entity vẫn là component:default/... | Component tự render raw ref hoặc dùng helper cũ | Dùng EntityDisplayName hoặc useEntityPresentation |
-| Title không xuất hiện | Entity chưa có metadata.title hoặc UI không dùng presentation API | Bổ sung title và thay component render |
-| Group/User hiển thị name kỹ thuật | Thiếu spec.profile.displayName hoặc UI bỏ qua presentation | Bổ sung profile và dùng Entity Presentation API |
-| Query kết quả không ổn định khi phân trang | Filter client-side hoặc sort field thiếu dữ liệu | Chuyển filter xuống backend và xác định giá trị sort |
-| Filter không khôi phục sau refresh | Không serialize/restore query value | Kiểm tra toQueryValue và queryParameters |
+| Catalog opens to an empty list | Initial filter is Owned while user has no ownership | Switch initial list filter to All or check Group memberships |
+| Type filter has no options | Kind not selected or no matching entity types exist | Check kind and `spec.type` |
+| Owner filter is missing a Group | Group not ingested yet or owners-only mode active | Check Group entities and owner picker mode |
+| Custom filter does not appear | Blueprint/module unregistered or wrong plugin ID | Check `CatalogFilterBlueprint`, frontend module, and app features |
+| Custom filter renders UI but does not filter | Component does not call `updateFilters` or filter key/type mismatches | Check `useEntityList` and custom filter model |
+| Filter works only on the current page | Filtering locally after loading a single page | Implement backend predicate via `getCatalogQuery` |
+| Predicate query is ignored | Catalog backend too old or filter only uses deprecated API | Check backend version and `EntityFilter` API |
+| Export differs from displayed list | Custom filter is not expressed as a backend query | Implement query predicate and verify exporter |
+| Custom column is always empty | Wrong field path or metadata not declared | Check entity YAML and renderer |
+| Table loses default columns | New columns array omits default columns | Merge with `CatalogTable.defaultColumnsFunc` |
+| Entity name still shows `component:default/...` | Component renders raw ref or uses legacy helper | Use `EntityDisplayName` or `useEntityPresentation` |
+| Title does not appear | Entity lacks `metadata.title` or UI does not use presentation API | Add title and switch rendering component |
+| Group/User shows technical name | Missing `spec.profile.displayName` or UI bypasses presentation | Add profile and use Entity Presentation API |
+| Query results unstable across pagination | Client-side filtering or sort field missing data | Move filter to backend and ensure valid sort values |
+| Filters not restored after refresh | Query values not serialized/restored | Check `toQueryValue` and `queryParameters` |
 
-## 12. Bài thực hành: tùy chỉnh Catalog cho Payments Team
+## 12. Hands-on Exercise: Customizing the Catalog for the Payments Team
 
-### Bối cảnh
+### Context
 
-DEVOPS_BACKSTAGE có nhiều Component và API. Đội Platform muốn người dùng dễ tìm service production, nhận biết Security Tier và đọc tên entity thân thiện.
+DEVOPS_BACKSTAGE has many Components and APIs. The Platform team wants users to easily find production services, recognize Security Tiers, and read friendly entity names.
 
-### Phần A — Chuẩn hóa entity metadata
+### Part A — Standardizing Entity Metadata
 
-Cập nhật Component mẫu:
+Update the sample Component:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -835,7 +835,7 @@ kind: Component
 metadata:
   name: payments-service
   title: Payments Service
-  description: Backend xử lý thanh toán
+  description: Backend processing payments
   tags:
     - payments
     - backend
@@ -849,82 +849,82 @@ spec:
   owner: group:default/payments-team
 ```
 
-Đảm bảo các Component khác dùng cùng taxonomy security tier và owner reference hợp lệ.
+Ensure other Components use the same security tier taxonomy and valid owner references.
 
-### Phần B — Cấu hình Catalog filter
+### Part B — Configuring Catalog Filters
 
-1. Chọn initial Kind là Component.
-2. Chọn initial list filter là All nếu ownership chưa hoàn chỉnh.
-3. Bật pagination với limit phù hợp.
-4. Giữ Owner, Lifecycle, Tag và Namespace filter.
-5. Tắt filter không phục vụ persona người dùng nếu đã có quy trình quản trị thay thế.
+1. Set initial Kind to Component.
+2. Set initial list filter to All if ownership is incomplete.
+3. Enable pagination with an appropriate limit.
+4. Keep Owner, Lifecycle, Tag, and Namespace filters.
+5. Disable filters that do not serve user personas if alternative admin workflows exist.
 
-### Phần C — Tạo Security Tier filter
+### Part C — Creating the Security Tier Filter
 
-1. Tạo filter model cho annotation `company.com/security-tier`.
-2. Tạo picker với các option Gold, Silver, Bronze.
-3. Dùng `useEntityList` để lưu lựa chọn và cập nhật filter context.
-4. Implement backend predicate bằng `getCatalogQuery`.
-5. Đăng ký `CatalogFilterBlueprint` qua frontend module.
-6. Kết hợp filter Security Tier với Kind và Lifecycle.
-7. Kiểm tra pagination và export.
+1. Create a filter model for the `company.com/security-tier` annotation.
+2. Create a picker with options Gold, Silver, Bronze.
+3. Use `useEntityList` to store selections and update filter context.
+4. Implement the backend predicate using `getCatalogQuery`.
+5. Register `CatalogFilterBlueprint` via a frontend module.
+6. Combine the Security Tier filter with Kind and Lifecycle.
+7. Verify pagination and exports.
 
-### Phần D — Hiển thị tên thân thiện
+### Part D — Presenting Friendly Names
 
-1. Bổ sung `metadata.title` cho Component.
-2. Bổ sung `spec.profile.displayName` cho Group/User.
-3. Dùng `EntityDisplayName` tại cột Owner hoặc component liên kết.
-4. Dùng `useEntityPresentation` nếu cần bố cục tùy chỉnh.
-5. Xác minh entity ref và URL vẫn dùng name kỹ thuật.
+1. Add `metadata.title` for Components.
+2. Add `spec.profile.displayName` for Groups/Users.
+3. Use `EntityDisplayName` in the Owner column or linking components.
+4. Use `useEntityPresentation` if custom layouts are needed.
+5. Verify entity refs and URLs continue using technical names.
 
-### Phần E — Tùy chỉnh bảng
+### Part E — Customizing the Table
 
-1. Giữ các cột mặc định.
-2. Thêm cột Security Tier từ label hoặc annotation đã thống nhất.
-3. Thêm cột Email khi Kind là User nếu nghiệp vụ cho phép hiển thị dữ liệu đó.
-4. Cấu hình empty state và truncate/tooltip cho dữ liệu dài.
-5. Kiểm tra bảng ở màn hình desktop và mobile.
+1. Keep the default columns.
+2. Add the Security Tier column from the agreed label or annotation.
+3. Add an Email column when Kind is User if business rules allow displaying that data.
+4. Configure empty states and truncation/tooltips for long values.
+5. Test the table on desktop and mobile screens.
 
-### Kết quả cần xác minh
+### Results to Verify
 
-| Hạng mục | Kết quả mong đợi |
+| Item | Expected Result |
 |---|---|
 | Initial Kind | Component |
-| Initial list filter | All hoặc Owned theo tình trạng dữ liệu |
-| Security Tier filter | Lọc chính xác Gold/Silver/Bronze |
-| Combined filters | Kind + Lifecycle + Owner + Tier hoạt động cùng nhau |
-| Pagination | Không mất entity phù hợp ở trang sau |
-| Custom columns | Hiển thị tier và thông tin bổ sung đúng |
-| Entity display | Payments Service thay cho payments-service tại vị trí presentation |
-| Entity reference | Vẫn là `component:default/payments-service` |
-| Accessibility | Picker có label và thao tác bàn phím |
+| Initial list filter | All or Owned depending on data readiness |
+| Security Tier filter | Accurately filters Gold/Silver/Bronze |
+| Combined filters | Kind + Lifecycle + Owner + Tier work together |
+| Pagination | Matching entities on later pages are not lost |
+| Custom columns | Accurately displays tier and supplementary info |
+| Entity display | Payments Service shown instead of payments-service in presentation positions |
+| Entity reference | Remains `component:default/payments-service` |
+| Accessibility | Picker has labels and keyboard support |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Phân biệt được new frontend system và old frontend system.
-- Cấu hình được default filters và pagination.
-- Tạo được custom filter theo metadata ổn định.
-- Custom filter có backend predicate khi cần pagination.
-- Bảng giữ cột mặc định và có thể thêm cột mới.
-- Entity name hiển thị qua Entity Presentation API.
-- Entity reference không bị thay bằng title.
-- Có unit/integration tests cho filter và presentation.
-- Không dùng filter UI như cơ chế authorization.
+- Distinguish the new frontend system from the old frontend system.
+- Configure default filters and pagination.
+- Create custom filters based on stable metadata.
+- Implement backend predicates for custom filters when pagination is needed.
+- Preserve default table columns and add new columns.
+- Render entity names through the Entity Presentation API.
+- Avoid replacing entity references with titles.
+- Include unit/integration tests for filters and presentation.
+- Never use UI filters as an authorization mechanism.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao Catalog mới triển khai có thể mở ra danh sách Owned trống?
-2. Filter Kind ảnh hưởng đến danh sách Type như thế nào?
-3. Khác biệt giữa lọc cục bộ và backend predicate là gì?
-4. Vì sao `getCatalogQuery` phù hợp hơn với danh mục lớn và phân trang?
-5. Khi nào dùng `CatalogFilterBlueprint`?
-6. Vì sao phải giữ `CatalogTable.defaultColumnsFunc` khi thêm cột?
-7. `metadata.title` khác `metadata.name` như thế nào?
-8. `spec.profile.displayName` thường hữu ích cho những kind nào?
-9. Vì sao `EntityDisplayName` tốt hơn việc tự in entity ref?
-10. Tại sao thay đổi display name không được làm thay đổi entity reference?
+1. Why might a newly deployed Catalog open to an empty Owned list?
+2. How does the Kind filter affect the Type list?
+3. What is the difference between local filtering and backend predicates?
+4. Why is `getCatalogQuery` better suited for large catalogs and pagination?
+5. When should you use `CatalogFilterBlueprint`?
+6. Why must you keep `CatalogTable.defaultColumnsFunc` when adding columns?
+7. How does `metadata.title` differ from `metadata.name`?
+8. Which kinds typically benefit from `spec.profile.displayName`?
+9. Why is `EntityDisplayName` better than printing raw entity refs directly?
+10. Why must changing display names never alter entity references?
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Backstage — Catalog Customization](https://backstage.io/docs/features/software-catalog/catalog-customization/)
 - [Backstage — Entity Presentation](https://backstage.io/docs/features/software-catalog/entity-presentation/)
@@ -934,5 +934,4 @@ spec:
 - [Backstage — Catalog Customization (Old Frontend System)](https://backstage.io/docs/features/software-catalog/catalog-customization--old/)
 - [Backstage — Release v1.56.0](https://backstage.io/docs/releases/v1.56.0/)
 
-> **Lưu ý phiên bản:** `CatalogFilterBlueprint` nằm trong API alpha của `@backstage/plugin-catalog-react`; filter predicate và Entity Presentation API phụ thuộc phiên bản frontend/backend. Các ví dụ new frontend system phản ánh tài liệu Backstage hiện hành; ứng dụng dùng old frontend system cần theo guide tương ứng. Bài này tập trung vào cấu hình và triển khai UI customization; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version Note:** `CatalogFilterBlueprint` is in the alpha API of `@backstage/plugin-catalog-react`; filter predicates and the Entity Presentation API depend on frontend/backend versions. The new frontend system examples reflect current Backstage documentation; apps using the old frontend system should follow the corresponding guide. This lesson focuses on configuring and implementing UI customization; a formal Content QA pass has not yet been performed.

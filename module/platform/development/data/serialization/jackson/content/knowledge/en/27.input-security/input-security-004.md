@@ -1,17 +1,17 @@
-# Cấu hình StreamReadConstraints và StreamWriteConstraints theo phiên bản
+# Configuring StreamReadConstraints and StreamWriteConstraints by Version
 
-JSON có thể chứa chuỗi rất dài, số có hàng nghìn chữ số hoặc object lồng nhau nhiều tầng. Những payload này đôi khi hợp lệ về cú pháp nhưng vẫn tiêu tốn nhiều bộ nhớ, CPU hoặc stack của ứng dụng. Khi đọc dữ liệu từ client, message broker hay file bên ngoài, chỉ kiểm tra cú pháp JSON là chưa đủ; parser cần có giới hạn cho những cấu trúc có thể làm tài nguyên tăng bất thường.
+JSON can contain very long strings, numbers with thousands of digits, or objects nested many levels deep. Although such payloads are sometimes syntactically valid, they still consume substantial application memory, CPU, or stack. When reading data from clients, message brokers, or external files, checking JSON syntax alone is not enough; the parser needs limits for structures that can cause abnormal resource growth.
 
-Jackson Core cung cấp hai nhóm cấu hình liên quan:
+Jackson Core provides two related configuration groups:
 
-- **`StreamReadConstraints`** giới hạn một số đặc điểm của JSON khi parser đọc input.
-- **`StreamWriteConstraints`** giới hạn một số đặc điểm của JSON khi generator ghi output.
+- **`StreamReadConstraints`** limits certain JSON characteristics when the parser reads input.
+- **`StreamWriteConstraints`** limits certain JSON characteristics when the generator writes output.
 
-Hai nhóm có thời điểm xuất hiện khác nhau trong dòng Jackson 2.x. Vì vậy, code cấu hình phải phù hợp với phiên bản `jackson-core` thực tế của ứng dụng. Bài học này trình bày mốc phiên bản, cách gắn constraints vào `JsonFactory`, cách chia sẻ factory với `ObjectMapper`, cách chọn ngưỡng và cách kiểm thử giới hạn đọc/ghi.
+The two groups were introduced at different points in the Jackson 2.x line. Therefore, configuration code must match the project's actual `jackson-core` version. This lesson covers version milestones, attaching constraints to `JsonFactory`, sharing the factory with `ObjectMapper`, choosing thresholds, and testing read/write limits.
 
-## 1. Vì sao cần giới hạn khi đọc và ghi JSON?
+## 1. Why Limit Reading and Writing JSON?
 
-Một JSON document nhỏ có thể chứa một cấu trúc rất sâu:
+A small JSON document can contain a very deep structure:
 
 ```json
 {
@@ -27,36 +27,36 @@ Một JSON document nhỏ có thể chứa một cấu trúc rất sâu:
 }
 ```
 
-Một payload khác có thể chứa một string rất lớn hoặc numeric literal dài bất thường:
+Another payload might contain a huge string or an unusually long numeric literal:
 
 ```json
 {
-  "description": "một chuỗi có thể dài hàng triệu ký tự...",
+  "description": "a string that could be millions of characters long...",
   "largeNumber": 123456789012345678901234567890
 }
 ```
 
-Các trường hợp cần quan tâm:
+Cases to watch for:
 
-- Object/array lồng quá sâu có thể làm tăng chi phí parser và nguy cơ stack exhaustion ở những tầng xử lý khác.
-- String token quá dài có thể tạo allocation lớn khi materialize thành `String`.
-- Tên property rất dài có thể làm tăng bộ nhớ và chi phí xử lý key.
-- Numeric literal quá dài có thể tốn CPU khi parse thành số.
-- Khi ghi output, một object graph quá sâu có thể làm generator phải duy trì trạng thái lồng nhau lớn.
-- Dữ liệu hợp lệ về cú pháp vẫn có thể vượt giới hạn tài nguyên mà ứng dụng chấp nhận.
+- Overly deep nested objects/arrays can increase parser cost and risk stack exhaustion in other processing layers.
+- Overly long string tokens can trigger large allocations when materialized as a `String`.
+- Very long property names can increase memory and key-processing overhead.
+- Overly long numeric literals can burn CPU when parsed into numbers.
+- When writing output, an overly deep object graph forces the generator to maintain deep nesting state.
+- Syntactically valid data can still exceed the resource limits acceptable to the application.
 
-`StreamReadConstraints` và `StreamWriteConstraints` giúp đặt giới hạn ở tầng Jackson Core, gần nơi token được đọc hoặc cấu trúc được ghi. Chúng bổ sung cho giới hạn request, file, message và timeout ở các tầng khác.
+`StreamReadConstraints` and `StreamWriteConstraints` establish limits at the Jackson Core layer, close to where tokens are read or structures are written. They complement request, file, message, and timeout limits at other layers.
 
-## 2. Phân biệt read constraints và write constraints
+## 2. Distinguishing Read Constraints and Write Constraints
 
-Hai nhóm cấu hình có trách nhiệm khác nhau:
+The two configuration groups have distinct responsibilities:
 
-| Nhóm | Áp dụng khi | Ví dụ giới hạn |
+| Group | Applies When | Example Limits |
 | --- | --- | --- |
-| `StreamReadConstraints` | Đọc JSON từ parser | Độ sâu lồng nhau, độ dài string, độ dài số; một số phiên bản có thêm giới hạn tên property |
-| `StreamWriteConstraints` | Ghi JSON bằng generator | Độ sâu cấu trúc được ghi |
+| `StreamReadConstraints` | Reading JSON via parser | Nesting depth, string length, number length; some versions add property name limits |
+| `StreamWriteConstraints` | Writing JSON via generator | Nesting depth of written structures |
 
-Luồng đọc:
+Read flow:
 
 ```text
 Input bytes / Reader
@@ -77,7 +77,7 @@ ObjectMapper / ObjectReader
 Java object
 ```
 
-Luồng ghi:
+Write flow:
 
 ```text
 Java object
@@ -95,28 +95,28 @@ JsonGenerator + StreamWriteConstraints
 Output bytes / Writer
 ```
 
-Cấu hình đọc không tự động giới hạn ghi và ngược lại. Nếu ứng dụng vừa nhận vừa phát JSON, hãy xác định rõ cả hai chính sách.
+Read configuration does not automatically limit writes and vice versa. If an application both receives and emits JSON, define both policies explicitly.
 
-## 3. Mốc phiên bản trong Jackson 2.x và 3.x
+## 3. Version Milestones in Jackson 2.x and 3.x
 
-Điểm cần nhớ là không phải mọi minor version của Jackson đều có cùng API.
+An important detail is that not all minor versions of Jackson expose the same APIs.
 
-| Dòng phiên bản | Read constraints | Write constraints | Lưu ý |
+| Version Line | Read Constraints | Write Constraints | Notes |
 | --- | --- | --- | --- |
-| Jackson 2.14 trở xuống | Chưa có API `StreamReadConstraints` như các bản mới | Chưa có `StreamWriteConstraints` | Không thể biên dịch ví dụ dùng hai class này; cần nâng cấp hoặc bổ sung kiểm soát ở tầng khác |
-| Jackson 2.15.x | Có `StreamReadConstraints` | Chưa có `StreamWriteConstraints` | Có thể cấu hình parser đọc bằng `JsonFactory` |
-| Jackson 2.16.x trở lên trong dòng 2.x | Có | Có | Có thể cấu hình cả parser và generator |
-| Jackson 3.x | Có các API tương ứng trong dòng mới | Có các API tương ứng trong dòng mới | Namespace package và hệ sinh thái artifact thay đổi; dùng tài liệu đúng major version |
+| Jackson 2.14 and earlier | No `StreamReadConstraints` API like newer releases | No `StreamWriteConstraints` | Examples using these two classes will not compile; upgrade or enforce controls at other layers |
+| Jackson 2.15.x | Has `StreamReadConstraints` | No `StreamWriteConstraints` | Can configure read parsers via `JsonFactory` |
+| Jackson 2.16.x and later in 2.x | Yes | Yes | Can configure both parser and generator |
+| Jackson 3.x | Corresponding APIs in the new line | Corresponding APIs in the new line | Package namespaces and artifact coordinates change; consult documentation for that major version |
 
-Các mốc này nói về Jackson Core. `jackson-databind` phụ thuộc vào `jackson-core`, nên cần xem phiên bản runtime của Core chứ không chỉ nhìn phiên bản được khai báo cho Databind.
+These milestones refer to Jackson Core. `jackson-databind` depends on `jackson-core`, so inspect the runtime version of Core rather than looking only at the version declared for Databind.
 
-Các minor release có thể bổ sung thêm loại giới hạn hoặc thay đổi API builder. Ví dụ, giới hạn tên property không có mặt trong mọi bản cũ. Nếu cần dùng một builder method ngoài các giới hạn cơ bản trong ví dụ, hãy kiểm tra Javadoc của đúng phiên bản đang dùng và để compiler xác nhận API tồn tại.
+Minor releases can add new limit types or change builder APIs. For example, property name limits are not present in every older release. If you need a builder method beyond the basic limits in the examples, check the Javadoc for your exact version and let the compiler confirm the API exists.
 
-**Không trộn `jackson-core`, `jackson-databind`, `jackson-annotations` hoặc module datatype từ các phiên bản không tương thích.** Dùng Jackson BOM hoặc dependency management của dự án để giữ các artifact cùng một release train.
+**Do not mix `jackson-core`, `jackson-databind`, `jackson-annotations`, or datatype modules from incompatible versions.** Use the Jackson BOM or your project's dependency management to keep artifacts on the same release train.
 
-## 4. Cấu hình StreamReadConstraints trên Jackson 2.15+
+## 4. Configuring StreamReadConstraints on Jackson 2.15+
 
-`StreamReadConstraints` được tạo bằng builder rồi gắn vào `JsonFactory`. Ví dụ dưới đây dùng các giới hạn đọc cơ bản có trong Jackson 2.15:
+`StreamReadConstraints` is built with a builder and attached to `JsonFactory`. The example below uses basic read limits available in Jackson 2.15:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -137,17 +137,17 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `maxNestingDepth(100)`: giới hạn độ sâu lồng nhau của object và array.
-- `maxNumberLength(128)`: giới hạn độ dài token số.
-- `maxStringLength(1_000_000)`: giới hạn độ dài string value được parser đọc.
+- `maxNestingDepth(100)`: limits the nesting depth of objects and arrays.
+- `maxNumberLength(128)`: limits the length of numeric tokens.
+- `maxStringLength(1_000_000)`: limits the length of string values read by the parser.
 
-Các số trong ví dụ chỉ minh họa. Hệ thống thực tế cần chọn giới hạn theo payload hợp lệ lớn nhất, cách dùng dữ liệu và ngân sách tài nguyên.
+The numbers in the example are illustrative only. Real systems must choose limits based on the largest valid payload, data usage patterns, and resource budgets.
 
-### 4.1. Gắn constraints trước khi tạo mapper
+### 4.1. Attach Constraints Before Creating the Mapper
 
-`ObjectMapper` sử dụng `JsonFactory` được truyền vào constructor. Vì vậy, cấu hình factory trước rồi mới tạo mapper:
+`ObjectMapper` uses the `JsonFactory` passed to its constructor. Therefore, configure the factory first, then construct the mapper:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -157,13 +157,13 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Đừng tạo mapper với factory mặc định rồi nghĩ rằng gọi một method trên `ObjectReader` sẽ thay đổi các giới hạn của parser. Constraints thuộc tầng Core factory/parser, không phải một feature thông thường chỉ bật riêng cho một property Java.
+Do not create a mapper with the default factory and assume calling a method on `ObjectReader` will alter parser limits. Constraints belong to the Core factory/parser layer, not a regular feature toggled for a single Java property.
 
-Nếu mapper đã được chia sẻ cho nhiều request, hãy hoàn tất cấu hình factory trước khi đưa mapper vào sử dụng đồng thời.
+If the mapper is shared across multiple requests, finish configuring the factory before exposing the mapper to concurrent use.
 
-### 4.2. Dùng cùng factory cho parser trực tiếp
+### 4.2. Using the Same Factory for Direct Parsers
 
-Nếu ứng dụng tạo parser trực tiếp thay vì gọi `ObjectMapper.readValue`, factory đã cấu hình vẫn áp dụng:
+If the application creates parsers directly instead of calling `ObjectMapper.readValue`, the configured factory still applies:
 
 ```java
 try (JsonParser parser = factory.createParser(inputStream)) {
@@ -173,13 +173,13 @@ try (JsonParser parser = factory.createParser(inputStream)) {
 }
 ```
 
-Tương tự, `ObjectMapper` được tạo từ factory đó sẽ dùng cùng chính sách. Đây là lý do nên đặt constraints ở factory dùng chung cho một giao thức, thay vì cấu hình rời rạc ở từng chỗ gọi.
+Likewise, an `ObjectMapper` created from that factory uses the same policy. That is why placing constraints on a shared factory for a protocol is preferable to ad-hoc configuration at call sites.
 
-## 5. Giới hạn tên property khi phiên bản hỗ trợ
+## 5. Limiting Property Names When Supported by Version
 
-Tên property cũng là một chuỗi đầu vào. Một số minor release của Jackson 2.x bổ sung cấu hình giới hạn độ dài tên property, thường được biểu diễn bằng builder method như `maxNameLength(...)`.
+Property names are also input strings. Certain minor releases of Jackson 2.x add property name length configuration, typically exposed via a builder method such as `maxNameLength(...)`.
 
-Khi API của phiên bản đang dùng có hỗ trợ, có thể cấu hình theo dạng:
+When the version's API supports it, it can be configured as:
 
 ```java
 StreamReadConstraints readConstraints =
@@ -191,13 +191,13 @@ StreamReadConstraints readConstraints =
         .build();
 ```
 
-Không copy dòng `maxNameLength(...)` vào project đang dùng một minor version chưa cung cấp method này. Hãy kiểm tra Javadoc hoặc để IDE/compiler xác nhận method có sẵn.
+Do not copy `maxNameLength(...)` into a project running a minor version that does not provide this method. Check Javadoc or verify with your IDE/compiler that the method is present.
 
-Giới hạn tên property đặc biệt hữu ích khi parser nhận object có nhiều key do client hoặc đối tác kiểm soát. Nó không giới hạn số lượng property trong object; giới hạn số lượng field cần được kiểm soát ở tầng schema, streaming/application logic hoặc giới hạn payload phù hợp.
+Property name limits are especially helpful when the parser reads objects with many client- or partner-controlled keys. It does not limit the count of properties in an object; property count limits must be enforced at the schema, streaming/application logic layer, or via suitable payload limits.
 
-## 6. Cấu hình StreamWriteConstraints trong Jackson 2.16+
+## 6. Configuring StreamWriteConstraints in Jackson 2.16+
 
-`StreamWriteConstraints` được bổ sung trong dòng Jackson 2.x từ 2.16. Ví dụ:
+`StreamWriteConstraints` was added in the Jackson 2.x line starting in 2.16. Example:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -216,9 +216,9 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Giới hạn quan trọng của nhóm write constraints là độ sâu lồng nhau khi generator ghi object/array. Nó giúp ngăn output có cấu trúc sâu vượt ngưỡng được phép.
+A key limit in write constraints is nesting depth when the generator writes objects/arrays. It prevents emitting output whose nesting exceeds the permitted threshold.
 
-Ví dụ object graph lồng nhau nhiều tầng có thể vượt giới hạn khi serialize:
+For example, a deeply nested object graph can exceed the limit during serialization:
 
 ```java
 Map<String, Object> root = new LinkedHashMap<>();
@@ -230,13 +230,13 @@ child.put("child", Map.of("child", Map.of("value", "end")));
 String json = mapper.writeValueAsString(root);
 ```
 
-Nếu cấu trúc vượt `maxNestingDepth`, generator báo lỗi constraint thay vì tiếp tục ghi sâu hơn.
+If the structure exceeds `maxNestingDepth`, the generator throws a constraint error instead of writing deeper.
 
-`StreamWriteConstraints` không phải giới hạn tổng số byte output, số property, độ dài mọi string hoặc kích thước file. Các giới hạn đó cần được thực hiện ở tầng serialization/application hoặc output destination.
+`StreamWriteConstraints` does not cap total output bytes, property counts, the length of every string, or file sizes. Those limits must be enforced at serialization/application layers or the output destination.
 
-## 7. Cấu hình đồng thời read và write
+## 7. Configuring Read and Write Together
 
-Với Jackson 2.16+ có thể gắn cả hai nhóm vào cùng một `JsonFactory`:
+With Jackson 2.16+, both constraint groups can be attached to the same `JsonFactory`:
 
 ```java
 StreamReadConstraints readConstraints =
@@ -259,21 +259,21 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Tất cả parser/generator được tạo từ factory này sẽ dùng chính sách tương ứng.
+All parsers/generators created from this factory use the corresponding policies.
 
-Có thể đăng ký thêm module Databind sau khi tạo mapper:
+You can register additional Databind modules after creating the mapper:
 
 ```java
 mapper.registerModule(new JavaTimeModule());
 ```
 
-Nếu dùng `JsonMapper.builder(...)`, `ObjectMapper` constructor hoặc một factory được framework inject, nguyên tắc vẫn như nhau: cấu hình constraints trên đúng `JsonFactory` mà mapper thực sự sử dụng.
+Whether using `JsonMapper.builder(...)`, the `ObjectMapper` constructor, or a framework-injected factory, the principle stays the same: configure constraints on the exact `JsonFactory` the mapper actually uses.
 
-## 8. Theo phiên bản: tránh gọi API không tồn tại
+## 8. Version Alignment: Avoid Calling Non-Existent APIs
 
-Một lỗi build thường gặp là copy ví dụ từ tài liệu Jackson mới hơn vào project đang dùng Core cũ.
+A common build error is copying examples from newer Jackson docs into a project using an older Core version.
 
-Ví dụ project dùng 2.15.x nhưng code gọi:
+For example, a project using 2.15.x calling:
 
 ```java
 StreamWriteConstraints.builder()
@@ -281,22 +281,22 @@ StreamWriteConstraints.builder()
     .build();
 ```
 
-sẽ không biên dịch vì dòng 2.15 chưa cung cấp `StreamWriteConstraints`.
+will fail to compile because the 2.15 line does not provide `StreamWriteConstraints`.
 
-Một tình huống khác là project khai báo `jackson-databind` mới nhưng dependency resolution lại đưa `jackson-core` cũ vào runtime. Code có thể compile theo classpath IDE nhưng chạy với class khác phiên bản, gây `NoSuchMethodError`, `NoClassDefFoundError` hoặc hành vi không nhất quán.
+Another situation is declaring a newer `jackson-databind` while dependency resolution brings an older `jackson-core` onto the runtime classpath. Code may compile against the IDE classpath yet run with mismatched class versions, causing `NoSuchMethodError`, `NoClassDefFoundError`, or inconsistent behavior.
 
-Quy trình xử lý:
+Resolution checklist:
 
-1. Xác định phiên bản `jackson-core` thực tế.
-2. Xác định phiên bản `jackson-databind` và `jackson-annotations`.
-3. Kiểm tra dependency tree để tìm dependency kéo phiên bản cũ.
-4. Dùng BOM hoặc dependency constraints để đồng bộ.
-5. Chỉ gọi builder method có trong minor version đã chọn.
-6. Chạy test trên runtime classpath thực tế, không chỉ compile trong IDE.
+1. Check the actual `jackson-core` version.
+2. Check the `jackson-databind` and `jackson-annotations` versions.
+3. Inspect the dependency tree for dependencies pulling in older versions.
+4. Use a BOM or dependency constraints to align versions.
+5. Call only builder methods available in the chosen minor version.
+6. Run tests on the real runtime classpath, not just compiled in the IDE.
 
-### 8.1. Maven: dùng Jackson BOM
+### 8.1. Maven: Using the Jackson BOM
 
-Ví dụ khai báo BOM cho dòng Jackson 2.x:
+Example BOM declaration for the Jackson 2.x line:
 
 ```xml
 <dependencyManagement>
@@ -319,17 +319,17 @@ Ví dụ khai báo BOM cho dòng Jackson 2.x:
 </dependencies>
 ```
 
-Thay `2.x.y` bằng một release Jackson 2.x đã được dự án chọn và kiểm thử. BOM quản lý phiên bản cho các artifact Jackson tương ứng; không khai báo version riêng lẻ không đồng bộ cho Core và Databind.
+Replace `2.x.y` with a Jackson 2.x release selected and tested by the project. The BOM manages versions across the corresponding Jackson artifacts; do not declare unaligned individual versions for Core and Databind.
 
-Kiểm tra dependency tree:
+Check the dependency tree:
 
 ```bash
 mvn dependency:tree -Dincludes=com.fasterxml.jackson.core
 ```
 
-### 8.2. Gradle: dùng platform
+### 8.2. Gradle: Using Platform
 
-Ví dụ:
+Example:
 
 ```kotlin
 dependencies {
@@ -338,7 +338,7 @@ dependencies {
 }
 ```
 
-Nếu project dùng Groovy DSL, cú pháp tương ứng:
+If the project uses Groovy DSL, the corresponding syntax:
 
 ```groovy
 dependencies {
@@ -347,24 +347,24 @@ dependencies {
 }
 ```
 
-Kiểm tra dependency được chọn:
+Check the selected dependency:
 
 ```bash
 ./gradlew dependencyInsight --dependency jackson-core --configuration runtimeClasspath
 ```
 
-Nếu một framework quản lý Jackson BOM, ưu tiên tuân theo version set mà framework hỗ trợ. Không nâng riêng `jackson-core` mà không xác nhận tương thích với Databind và các module liên quan.
+If a framework manages the Jackson BOM, prefer following the version set supported by the framework. Do not upgrade `jackson-core` alone without verifying compatibility with Databind and related modules.
 
-## 9. Global default constraints và per-factory constraints
+## 9. Global Default Constraints vs. Per-Factory Constraints
 
-Jackson 2.x có API cho phép thay đổi default constraints dùng khi tạo factory mới. Tên API có thể gồm:
+Jackson 2.x provides APIs to alter the default constraints used when creating new factories. API names may include:
 
 - `StreamReadConstraints.overrideDefaultStreamReadConstraints(...)`
 - `StreamWriteConstraints.overrideDefaultStreamWriteConstraints(...)`
 
-Các API này chỉ có ở dòng phiên bản tương ứng với từng nhóm constraints. Cần kiểm tra phiên bản Core trước khi sử dụng.
+These APIs exist only in the version lines corresponding to each constraint group. Verify your Core version before using them.
 
-Ví dụ minh họa cho một runtime có cả hai API:
+Illustrative example for a runtime having both APIs:
 
 ```java
 StreamReadConstraints.overrideDefaultStreamReadConstraints(
@@ -376,45 +376,45 @@ StreamWriteConstraints.overrideDefaultStreamWriteConstraints(
 );
 ```
 
-Cấu hình global có phạm vi ảnh hưởng rộng. Nó có thể tác động đến các `JsonFactory` được tạo ở nơi khác trong cùng process, kể cả mapper của thư viện hoặc framework. Nó cũng khiến kết quả phụ thuộc thứ tự khởi tạo nếu các factory đã được tạo trước khi đổi default.
+Global configuration has broad impact. It can affect `JsonFactory` instances created elsewhere in the same process, including mappers belonging to libraries or frameworks. It also makes results sensitive to initialization order if factories were created before defaults were overridden.
 
-Vì vậy, ưu tiên **per-factory configuration**:
+Therefore, prefer **per-factory configuration**:
 
-- API công khai có factory riêng với giới hạn phù hợp.
-- Import file lớn có factory riêng theo định dạng và ngân sách khác.
-- Message consumer có factory riêng nếu hợp đồng message khác HTTP.
-- Test tạo factory riêng để xác nhận giới hạn mà không ảnh hưởng mapper khác.
+- Public APIs have a dedicated factory with appropriate limits.
+- Large file imports have a dedicated factory matching their format and budget.
+- Message consumers have a dedicated factory if message contracts differ from HTTP.
+- Tests create dedicated factories to verify limits without affecting other mappers.
 
-Chỉ dùng global default khi toàn bộ process thực sự cần cùng chính sách và cấu hình được thiết lập sớm tại bootstrap.
+Only use global defaults when the entire process genuinely needs the same policy and configuration is applied early during bootstrap.
 
-## 10. Chọn ngưỡng như thế nào?
+## 10. How to Choose Thresholds
 
-Không có một con số phù hợp cho mọi ứng dụng. Ngưỡng nên dựa trên dữ liệu hợp lệ và tài nguyên thực tế.
+No single set of numbers suits every application. Thresholds should be grounded in valid data and actual resources.
 
-| Constraint | Câu hỏi khi chọn ngưỡng |
+| Constraint | Questions When Choosing Thresholds |
 | --- | --- |
-| `maxNestingDepth` | Schema hợp lệ sâu tối đa bao nhiêu tầng? Có object/array lồng nhau theo cây không? |
-| `maxStringLength` | String lớn nhất hợp lệ là bao nhiêu? Có trường mô tả, nội dung hoặc payload encoded không? |
-| `maxNumberLength` | Số thập phân hoặc số nguyên lớn nhất cần hỗ trợ dài bao nhiêu ký tự? |
-| `maxNameLength` nếu có | Tên property dài nhất trong schema là bao nhiêu? |
-| `StreamWriteConstraints.maxNestingDepth` | Object graph sâu tối đa bao nhiêu tầng khi ghi? |
+| `maxNestingDepth` | How many levels deep can a valid schema be? Are there tree-like nested objects/arrays? |
+| `maxStringLength` | What is the largest valid string? Are there descriptions, text content, or encoded payloads? |
+| `maxNumberLength` | How many characters long is the largest supported decimal or integer? |
+| `maxNameLength` if present | How long is the longest property name in the schema? |
+| `StreamWriteConstraints.maxNestingDepth` | How many levels deep can an object graph be when written? |
 
-Một số nguyên tắc:
+Guidelines:
 
-- Bắt đầu từ schema và payload thực tế, không chọn ngưỡng quá nhỏ chỉ để “an toàn”.
-- Chừa biên hợp lý cho dữ liệu hợp lệ tăng trưởng.
-- Tránh đặt giới hạn cực lớn mà không có lý do.
-- Đặt cùng một chính sách ở các service cùng giao thức để giảm lỗi tương thích.
-- Tách giới hạn input công khai khỏi giới hạn cho import nội bộ nếu hai luồng có nhu cầu khác nhau.
-- Theo dõi constraint exception để biết giới hạn có đang chặn dữ liệu hợp lệ hay không; không ghi nguyên payload nhạy cảm vào log.
+- Start from the schema and real payloads; do not pick overly tiny thresholds just to feel "safe."
+- Leave reasonable headroom for valid data growth.
+- Avoid setting extremely large limits without justification.
+- Apply the same policy across services sharing a protocol to avoid compatibility errors.
+- Separate public input limits from internal import limits if the two flows have different needs.
+- Monitor constraint exceptions to tell whether limits are blocking valid data; do not log raw sensitive payloads.
 
-Ví dụ một API nhận tên, mô tả và metadata nhỏ có thể dùng giới hạn string thấp hơn một dịch vụ nhập tài liệu. Một endpoint upload tài liệu không nên nới giới hạn JSON string lên hàng trăm megabyte chỉ vì file lớn; file nên được truyền qua cơ chế upload phù hợp.
+For example, an API receiving names, descriptions, and small metadata can use lower string limits than a document-ingestion service. A document-upload endpoint should not expand JSON string limits to hundreds of megabytes just because files are large; files should be transferred through a suitable upload mechanism.
 
-## 11. Độ sâu lồng nhau không phải số lượng phần tử
+## 11. Nesting Depth Is Not Element Count
 
-`maxNestingDepth` kiểm soát độ sâu của cấu trúc object/array, không phải tổng số node hoặc tổng số property.
+`maxNestingDepth` controls the depth of object/array structures, not total node count or total property count.
 
-Ví dụ A có độ sâu nhỏ nhưng rất nhiều phần tử:
+Example A has shallow depth yet many elements:
 
 ```json
 {
@@ -424,7 +424,7 @@ Ví dụ A có độ sâu nhỏ nhưng rất nhiều phần tử:
 }
 ```
 
-Ví dụ B có ít phần tử nhưng lồng nhiều tầng:
+Example B has few elements yet many nested levels:
 
 ```json
 {
@@ -440,67 +440,67 @@ Ví dụ B có ít phần tử nhưng lồng nhiều tầng:
 }
 ```
 
-Hai payload tạo ra loại áp lực khác nhau. Giới hạn nesting không thay thế giới hạn số phần tử. Nếu API cần giới hạn số item, hãy kiểm tra collection size trong schema/application logic hoặc xử lý streaming và dừng khi vượt ngưỡng.
+The two payloads create different kinds of pressure. Nesting limits do not replace element count limits. If an API needs to limit item counts, check collection size in schema/application logic or process via streaming and stop when the threshold is exceeded.
 
-Tương tự, `maxStringLength` không giới hạn tổng độ dài của tất cả string trong document. Một object có hàng nghìn string nhỏ vẫn có thể tạo tổng bộ nhớ lớn. Cần giới hạn tổng body size, số property, số array element hoặc kích thước message ở tầng thích hợp.
+Likewise, `maxStringLength` does not limit the combined length of all strings in a document. An object with thousands of small strings can still consume substantial memory. Total body size, property count, array element count, or message size must be limited at the appropriate layers.
 
-## 12. StreamReadConstraints không thay thế giới hạn HTTP body
+## 12. StreamReadConstraints Does Not Replace HTTP Body Limits
 
-`StreamReadConstraints` kiểm soát các đặc điểm của token/cấu trúc mà Jackson Core đọc. Nó không phải một bộ giới hạn tổng byte của HTTP request.
+`StreamReadConstraints` controls token/structure characteristics read by Jackson Core. It is not a total byte cap for an HTTP request.
 
-Một ứng dụng web nên có nhiều lớp giới hạn:
+A web application should enforce limits at multiple layers:
 
 ```text
 HTTP / reverse proxy
-  ├── giới hạn request body bytes
-  ├── giới hạn thời gian đọc
-  └── giới hạn kích thước sau giải nén nếu có
+  ├── request body byte limit
+  ├── read timeout
+  └── decompressed size limit if applicable
           │
           ▼
 Jackson JsonFactory
   ├── maxNestingDepth
   ├── maxStringLength
   ├── maxNumberLength
-  └── maxNameLength nếu phiên bản hỗ trợ
+  └── maxNameLength if supported by version
           │
           ▼
 Application validation
-  ├── số phần tử
-  ├── số field
-  ├── quy tắc domain
+  ├── element count
+  ├── field count
+  ├── domain rules
   └── authorization
 ```
 
-Ví dụ:
+Examples:
 
-- Một request có thể chứa hàng triệu property nhỏ nhưng không vượt string length.
-- Một JSON string có thể vừa giới hạn token nhưng tổng body vẫn rất lớn do có nhiều field.
-- Nếu input được giải nén trước khi parser đọc, cần xem xét kích thước sau giải nén.
-- Parser constraints không thay thế timeout mạng, giới hạn concurrent request hoặc ngân sách bộ nhớ.
+- A request can contain millions of small properties without violating string length.
+- Each JSON string can fit within token limits while total body size remains huge due to many fields.
+- If input is decompressed before reaching the parser, consider the post-decompression size.
+- Parser constraints do not replace network timeouts, concurrent request caps, or memory budgets.
 
-Hãy cấu hình giới hạn ở từng tầng theo đúng tài nguyên mà tầng đó kiểm soát.
+Configure limits at each layer matching the exact resource that layer controls.
 
-## 13. StreamWriteConstraints không thay thế giới hạn output size
+## 13. StreamWriteConstraints Does Not Replace Output Size Limits
 
-Write constraints chủ yếu bảo vệ generator khỏi cấu trúc lồng quá sâu. Chúng không tự ngăn một collection khổng lồ tạo ra JSON có hàng triệu phần tử.
+Write constraints mainly protect the generator from overly deep nesting. They do not automatically prevent a massive collection from producing JSON with millions of elements.
 
-Nếu output có thể rất lớn:
+If output can grow very large:
 
-- Phân trang dữ liệu trước khi serialize.
-- Dùng streaming thay vì materialize toàn bộ kết quả thành một object graph lớn.
-- Giới hạn số phần tử theo hợp đồng.
-- Ghi vào output có giới hạn dung lượng hoặc kiểm soát quota.
-- Dùng file tạm rồi publish/rename khi ghi hoàn tất nếu cần output nguyên tử.
+- Paginate data before serializing.
+- Use streaming instead of materializing the entire result into one large object graph.
+- Limit element counts per the contract.
+- Write to a destination with size limits or quota controls.
+- Write to a temporary file and publish/rename upon completion if atomic output is required.
 
-Khi generator ném exception giữa quá trình ghi vào `OutputStream`, file hoặc network stream có thể đã chứa một phần JSON. Không giả định output được rollback tự động.
+When the generator throws an exception partway through writing to an `OutputStream`, the file or network stream may already contain partial JSON. Do not assume output rolls back automatically.
 
-Với file export quan trọng, có thể ghi vào file tạm cùng filesystem, đóng và xác nhận thành công rồi mới đổi tên sang file chính. Nếu serialize thất bại, xóa file tạm theo chính sách của ứng dụng.
+For critical file exports, write to a temporary file on the same filesystem, close and verify success, and only then rename it to the final path. If serialization fails, remove the temporary file according to application policy.
 
-## 14. Bắt và xử lý lỗi constraint
+## 14. Catching and Handling Constraint Errors
 
-Khi giới hạn bị vượt, Jackson báo lỗi liên quan tới stream constraints. Trong Jackson 2.x, có thể gặp `StreamConstraintsException` thuộc package `com.fasterxml.jackson.core.exc`.
+When a limit is exceeded, Jackson reports a stream constraint error. In Jackson 2.x, you may encounter `StreamConstraintsException` in package `com.fasterxml.jackson.core.exc`.
 
-Ví dụ:
+Example:
 
 ```java
 import com.fasterxml.jackson.core.exc.StreamConstraintsException;
@@ -512,30 +512,30 @@ try {
 }
 ```
 
-Không nên bắt mọi `JsonProcessingException` rồi báo cùng một thông điệp “JSON sai”. Có thể phân biệt:
+Do not catch every `JsonProcessingException` and return the same "invalid JSON" message. Distinguish:
 
-- JSON sai cú pháp.
-- Kiểu dữ liệu không đúng.
-- Vượt giới hạn stream.
-- Lỗi I/O khi đọc nguồn.
-- Lỗi mapping do constructor hoặc custom deserializer.
+- Malformed JSON syntax.
+- Incorrect data types.
+- Stream constraint violations.
+- Source I/O errors.
+- Mapping errors from constructors or custom deserializers.
 
-Ở HTTP API, có thể ánh xạ input constraint violation thành lỗi request phù hợp, thường là phản hồi 4xx theo quy ước của ứng dụng. Với lỗi khi ghi response, request có thể đã được chấp nhận và output stream có thể đã bắt đầu; xử lý ở tầng server/logging phù hợp thay vì cố ghi một JSON lỗi thứ hai vào stream đã hỏng.
+In HTTP APIs, input constraint violations can be mapped to an appropriate request error, typically a 4xx response per application convention. For write errors during a response, the request may already be accepted and the output stream already started; handle it at the server/logging layer rather than attempting to write a second JSON error into an already broken stream.
 
-Không đưa stack trace hoặc toàn bộ payload vào response cho client. Log loại constraint, ngưỡng cấu hình, endpoint/message type và correlation id; tránh log nội dung nhạy cảm.
+Do not include stack traces or entire payloads in client responses. Log the constraint type, configured threshold, endpoint/message type, and correlation id; avoid logging sensitive content.
 
-## 15. Kiểm thử read constraints
+## 15. Testing Read Constraints
 
-Nên kiểm tra ít nhất:
+Test at least:
 
-- JSON có độ sâu trong giới hạn.
-- JSON vượt độ sâu.
-- String value trong giới hạn và vượt giới hạn.
-- Numeric token trong giới hạn và vượt giới hạn.
-- Tên property quá dài nếu phiên bản hỗ trợ `maxNameLength`.
-- Factory/mapper thực tế đang dùng constraints mong muốn.
+- JSON with depth within limits.
+- JSON exceeding depth limits.
+- String values within and above limits.
+- Numeric tokens within and above limits.
+- Overly long property names if the version supports `maxNameLength`.
+- That the production factory/mapper actually enforces the expected constraints.
 
-Ví dụ test string:
+String test example:
 
 ```java
 @Test
@@ -560,7 +560,7 @@ void rejectsStringLongerThanReadLimit() {
 }
 ```
 
-Ví dụ test numeric length:
+Numeric length test example:
 
 ```java
 @Test
@@ -585,15 +585,15 @@ void rejectsNumberLongerThanReadLimit() {
 }
 ```
 
-### 15.1. Test độ sâu
+### 15.1. Testing Depth
 
-Tạo JSON lồng nhau sâu hơn giới hạn rồi xác nhận parser từ chối. Khi kiểm thử ranh giới chính xác, hãy xác nhận cách Jackson phiên bản đang dùng đếm root/container depth; đừng viết test chỉ dựa trên phỏng đoán off-by-one.
+Generate JSON nested deeper than the limit and confirm the parser rejects it. When testing exact boundary counts, verify how your specific Jackson version counts root/container depth; do not write tests based purely on guesses about off-by-one behavior.
 
-Có thể tạo test helper sinh chuỗi JSON lồng nhau bằng số tầng cố định, nhưng nên giữ input test đủ nhỏ và dễ đọc.
+You can write a small test helper to generate nested JSON to a fixed level, keeping the test input small and readable.
 
-## 16. Kiểm thử write constraints
+## 16. Testing Write Constraints
 
-Test output có cấu trúc lồng sâu hơn giới hạn:
+Test output with an object graph nested deeper than the limit:
 
 ```java
 @Test
@@ -624,19 +624,19 @@ void rejectsObjectGraphDeeperThanWriteLimit() {
 }
 ```
 
-Test này chỉ dùng được trong phiên bản Core có `StreamWriteConstraints`.
+This test only applies in Core versions providing `StreamWriteConstraints`.
 
-Cũng nên có test cấu trúc trong giới hạn để tránh cấu hình quá chặt làm hỏng dữ liệu hợp lệ. Không chỉ kiểm tra trường hợp bị từ chối.
+Also include tests for structures within limits to avoid overly strict settings breaking valid data. Do not test only rejection cases.
 
-### 16.1. Output stream có thể đã ghi một phần
+### 16.1. Output Streams May Contain Partial Data
 
-Nếu dùng `StringWriter`, `ByteArrayOutputStream` hoặc file, sau exception có thể đã có một phần output. Hãy kiểm tra hành vi mà ứng dụng cần xử lý, đặc biệt với export file hoặc response streaming.
+When using `StringWriter`, `ByteArrayOutputStream`, or files, partial output may already exist after an exception. Verify the behavior the application needs to handle, especially for file exports or streaming responses.
 
-Đừng yêu cầu code production phải ghi một JSON lỗi khác vào cùng output stream sau khi generator đã thất bại. Dùng file tạm, buffer có giới hạn hoặc response error handling trước khi bắt đầu gửi body nếu cần đảm bảo output hoàn chỉnh.
+Do not expect production code to write another JSON error payload into the same output stream after the generator has failed. Use temporary files, bounded buffers, or error handling before sending the body if complete output guarantees are needed.
 
-## 17. Chọn factory theo từng luồng dữ liệu
+## 17. Choosing Factories Per Data Flow
 
-Một ứng dụng có thể cần nhiều chính sách:
+An application may require multiple policies:
 
 ```java
 JsonFactory publicApiFactory = JsonFactory.builder()
@@ -660,133 +660,133 @@ JsonFactory importFactory = JsonFactory.builder()
     .build();
 ```
 
-Mẫu này minh họa việc tách chính sách. Giá trị import không mặc nhiên phải lớn hơn; chỉ đặt khác nhau khi có yêu cầu và ngân sách tài nguyên được xác nhận.
+This pattern illustrates separating policies. Import limits do not inherently have to be higher; set different values only when requirements and resource budgets are confirmed.
 
-Tạo mapper tương ứng:
+Create corresponding mappers:
 
 ```java
 ObjectMapper publicApiMapper = new ObjectMapper(publicApiFactory);
 ObjectMapper importMapper = new ObjectMapper(importFactory);
 ```
 
-Không dùng mapper import có giới hạn rất rộng để parse HTTP request công khai chỉ vì nó tiện dùng chung. Hãy gắn mỗi mapper/factory với một trust boundary và một hợp đồng dữ liệu rõ ràng.
+Do not use an import mapper with very loose limits to parse public HTTP requests just because sharing is convenient. Bind each mapper/factory to a clear trust boundary and data contract.
 
-## 18. Dùng trực tiếp JsonFactory, ObjectMapper và ObjectReader
+## 18. Using JsonFactory, ObjectMapper, and ObjectReader Directly
 
-Các API nằm ở những tầng khác nhau:
+The APIs operate at different layers:
 
-| API | Vai trò | Có thay đổi stream constraints không? |
+| API | Role | Changes Stream Constraints? |
 | --- | --- | --- |
-| `StreamReadConstraints.builder()` | Tạo chính sách đọc | Có, tạo cấu hình |
-| `StreamWriteConstraints.builder()` | Tạo chính sách ghi | Có, tạo cấu hình |
-| `JsonFactory.builder()` | Gắn chính sách vào factory | Có |
-| `ObjectMapper(JsonFactory)` | Tạo mapper dùng factory đó | Sử dụng chính sách factory |
-| `ObjectReader` | Cấu hình cách bind/read một kiểu | Không thay thế constraints của factory |
-| `ObjectWriter` | Cấu hình cách serialize/write | Không thay thế constraints của factory |
-| `JsonParser` | Đọc token | Dùng read constraints của factory tạo parser |
-| `JsonGenerator` | Ghi token | Dùng write constraints của factory tạo generator |
+| `StreamReadConstraints.builder()` | Creates read policy | Yes, constructs configuration |
+| `StreamWriteConstraints.builder()` | Creates write policy | Yes, constructs configuration |
+| `JsonFactory.builder()` | Attaches policies to the factory | Yes |
+| `ObjectMapper(JsonFactory)` | Creates a mapper using that factory | Uses the factory's policies |
+| `ObjectReader` | Configures how a type is bound/read | Does not replace factory constraints |
+| `ObjectWriter` | Configures how a type is serialized/written | Does not replace factory constraints |
+| `JsonParser` | Reads tokens | Uses read constraints of the factory that created it |
+| `JsonGenerator` | Writes tokens | Uses write constraints of the factory that created it |
 
-Điều này giúp tránh nhầm rằng có thể nới giới hạn cho riêng một lần gọi bằng `ObjectReader.with(...)` hoặc `ObjectWriter.with(...)` như với một số `DeserializationFeature`/`SerializationFeature`. Stream constraints thuộc factory.
+This helps avoid the misconception that limits can be loosened for a single call via `ObjectReader.with(...)` or `ObjectWriter.with(...)` like some `DeserializationFeature`/`SerializationFeature` flags. Stream constraints belong to the factory.
 
-Nếu cần hai chính sách khác nhau cho hai luồng, tạo hai factory/mapper đã cấu hình riêng, thay vì thay đổi global default theo từng request.
+If two flows need different policies, create two separately configured factories/mappers rather than mutating global defaults on each request.
 
-## 19. Những giới hạn và lỗi cấu hình thường gặp
+## 19. Common Configuration Errors and Limitations
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `StreamReadConstraints` không tìm thấy | `jackson-core` quá cũ | Dùng Core 2.15+ hoặc nâng đồng bộ Jackson |
-| `StreamWriteConstraints` không tìm thấy | Đang dùng Core trước 2.16 | Dùng Core 2.16+ hoặc kiểm soát cấu trúc trước khi ghi |
-| Builder method không tồn tại | Method thuộc minor version mới hơn | Đối chiếu Javadoc của đúng Core version |
-| Cấu hình có nhưng không có tác dụng | Mapper dùng một `JsonFactory` khác | Kiểm tra đúng factory thực tế được truyền vào mapper |
-| IDE compile nhưng runtime lỗi class/method | Core và Databind lệch phiên bản | Dùng BOM và kiểm tra dependency tree |
-| Chỉ parser trực tiếp bị giới hạn, mapper khác thì không | Các parser được tạo từ factory khác nhau | Dùng factory cấu hình thống nhất theo luồng |
-| Input nhiều phần tử nhỏ vẫn quá lớn | Nesting/string/number limit không giới hạn tổng document | Giới hạn body bytes, số phần tử và tổng tài nguyên ở tầng khác |
-| JSON output lớn vẫn ghi được | Write constraints không giới hạn tổng output bytes | Phân trang, streaming và kiểm soát dung lượng output |
-| File output dở dang sau exception | Generator đã ghi trước khi gặp lỗi | Ghi file tạm rồi publish khi thành công |
-| Global config làm thay đổi mapper khác | Thay đổi default ảnh hưởng factory ở phạm vi rộng | Ưu tiên per-factory configuration |
-| Nâng Jackson gây thay đổi hành vi | Default hoặc API constraints khác giữa minor versions | Pin BOM, đọc release notes và chạy contract/security tests |
+| `StreamReadConstraints` not found | `jackson-core` is too old | Use Core 2.15+ or upgrade Jackson consistently |
+| `StreamWriteConstraints` not found | Using Core earlier than 2.16 | Use Core 2.16+ or validate structure before writing |
+| Builder method does not exist | Method belongs to a newer minor version | Check Javadoc for the exact Core version |
+| Configuration present but ineffective | Mapper uses a different `JsonFactory` | Verify the exact factory passed into the mapper |
+| Compiles in IDE but runtime fails with class/method error | Core and Databind version mismatch | Use the BOM and inspect the dependency tree |
+| Only direct parsers are limited, other mappers are not | Parsers created from different factories | Use uniformly configured factories per flow |
+| Input with many small elements is still huge | Nesting/string/number limits do not cap total document | Limit body bytes, element counts, and total resources at other layers |
+| Large JSON output can still be written | Write constraints do not limit total output bytes | Paginate, stream, and enforce output size controls |
+| Partial output file left after exception | Generator wrote data before failing | Write to a temp file then publish on success |
+| Global config alters other mappers | Default override affects factories broadly | Prefer per-factory configuration |
+| Upgrading Jackson changes behavior | Defaults or constraints API differ across minor versions | Pin the BOM, read release notes, and run contract/security tests |
 
-## 20. Quy trình triển khai theo phiên bản
+## 20. Version-Aware Rollout Process
 
-Khi thêm constraints vào dự án:
+When adding constraints to a project:
 
-1. Xác định major/minor version của `jackson-core` ở compile và runtime.
-2. Kiểm tra `jackson-databind`, `jackson-annotations` và module liên quan có cùng release train.
-3. Nếu Core thấp hơn 2.15, chưa dùng được `StreamReadConstraints`; lên kế hoạch nâng cấp hoặc áp dụng giới hạn ở tầng transport/application trong thời gian chuyển tiếp.
-4. Với Core 2.15, cấu hình read constraints trên `JsonFactory`.
-5. Với Core 2.16+, cấu hình thêm write constraints nếu cần giới hạn nesting khi serialize.
-6. Chỉ dùng builder method bổ sung khi phiên bản cụ thể hỗ trợ.
-7. Ưu tiên per-factory configuration; chỉ đổi global default khi có lý do toàn process.
-8. Chọn ngưỡng dựa trên schema và payload hợp lệ lớn nhất.
-9. Bổ sung giới hạn tổng body, số phần tử, timeout và output size ở các tầng phù hợp.
-10. Kiểm thử cả input/output trong giới hạn và vượt giới hạn.
-11. Kiểm tra exception mapping và xử lý output một phần.
-12. Xác nhận ứng dụng thực sự dùng factory đã cấu hình.
+1. Identify the compile-time and runtime major/minor version of `jackson-core`.
+2. Verify `jackson-databind`, `jackson-annotations`, and related modules are on the same release train.
+3. If Core is below 2.15, `StreamReadConstraints` is not yet available; plan an upgrade or apply limits at the transport/application layer in the meantime.
+4. For Core 2.15, configure read constraints on `JsonFactory`.
+5. For Core 2.16+, also configure write constraints if nesting depth must be bounded during serialization.
+6. Use extra builder methods only when supported by the specific version.
+7. Prefer per-factory configuration; change global defaults only for process-wide reasons.
+8. Select thresholds based on schemas and the largest valid payloads.
+9. Add limits on total body size, element counts, timeouts, and output sizes at appropriate layers.
+10. Test both within-limit and out-of-limit inputs and outputs.
+11. Verify exception mapping and partial output handling.
+12. Confirm the application actually uses the configured factory.
 
-Nếu nâng từ Jackson 2.x lên 3.x, cần đọc hướng dẫn migration cho major version đó. Ví dụ import `com.fasterxml.jackson.*` trong bài này dành cho Jackson 2.x; không giữ nguyên package import một cách máy móc khi chuyển sang major version mới.
+If upgrading from Jackson 2.x to 3.x, consult the migration guide for that major version. The `com.fasterxml.jackson.*` imports in this lesson are for Jackson 2.x; do not retain package imports mechanically when moving to a new major version.
 
-## 21. Bài thực hành tổng hợp
+## 21. Comprehensive Practice Exercise
 
-Tạo một ứng dụng nhỏ đọc và ghi JSON bằng Jackson.
+Build a small application that reads and writes JSON with Jackson.
 
-### Phần A — Cấu hình đọc
+### Part A — Read Configuration
 
-1. Xác nhận phiên bản `jackson-core`.
-2. Tạo `StreamReadConstraints` với giới hạn nesting, string và number phù hợp.
-3. Gắn vào `JsonFactory`.
-4. Tạo `ObjectMapper` từ factory.
-5. Đọc JSON bình thường và xác nhận thành công.
-6. Đọc JSON có string quá dài và xác nhận `StreamConstraintsException`.
-7. Đọc numeric literal quá dài và xác nhận bị từ chối.
-8. Tạo JSON lồng nhau vượt giới hạn và kiểm tra lỗi.
-9. Nếu phiên bản hỗ trợ `maxNameLength`, kiểm thử tên property quá dài.
+1. Verify the `jackson-core` version.
+2. Create `StreamReadConstraints` with suitable nesting, string, and number limits.
+3. Attach them to a `JsonFactory`.
+4. Create an `ObjectMapper` from that factory.
+5. Read valid JSON and confirm success.
+6. Read JSON with an overly long string and verify `StreamConstraintsException`.
+7. Read an overly long numeric literal and verify rejection.
+8. Construct JSON nested past the limit and check the error.
+9. If your version supports `maxNameLength`, test overly long property names.
 
-### Phần B — Cấu hình ghi
+### Part B — Write Configuration
 
-1. Dùng Jackson Core 2.16+.
-2. Tạo `StreamWriteConstraints` với giới hạn nesting.
-3. Gắn vào `JsonFactory`.
-4. Serialize object graph trong giới hạn.
-5. Serialize object graph vượt giới hạn và xác nhận lỗi.
-6. Kiểm tra output destination có thể chứa dữ liệu một phần sau exception.
-7. Với file export, thử ghi file tạm và chỉ đổi tên sau khi serialize hoàn tất.
+1. Use Jackson Core 2.16+.
+2. Create `StreamWriteConstraints` with a nesting limit.
+3. Attach them to `JsonFactory`.
+4. Serialize an object graph within the limit.
+5. Serialize an object graph exceeding the limit and verify the error.
+6. Inspect that the output destination may hold partial data after the exception.
+7. For file exports, write to a temporary file and rename only after serialization succeeds.
 
-### Phần C — Kiểm tra version và dependency
+### Part C — Version and Dependency Verification
 
-1. Khai báo Jackson BOM.
-2. Kiểm tra dependency tree để bảo đảm Core và Databind đồng bộ.
-3. Thử compile code read constraints với phiên bản 2.15+.
-4. Thử write constraints với phiên bản 2.16+.
-5. Ghi lại builder method nào được phiên bản dự án hỗ trợ.
-6. Nếu thử major version mới, cập nhật package import và migration theo tài liệu tương ứng.
+1. Declare the Jackson BOM.
+2. Inspect the dependency tree to confirm Core and Databind alignment.
+3. Compile the read constraints code against 2.15+.
+4. Test write constraints against 2.16+.
+5. Document which builder methods are supported by the project's version.
+6. If testing a new major version, update package imports and migrate per its documentation.
 
-### Phần D — Kiểm tra nhiều lớp bảo vệ
+### Part D — Multi-Layer Defense Verification
 
-1. Đặt giới hạn HTTP body bytes.
-2. Đặt timeout đọc request.
-3. Giữ read constraints cho nesting, string và number.
-4. Giới hạn số phần tử ở application/schema layer.
-5. Giới hạn output size hoặc phân trang kết quả.
-6. Ghi log loại constraint exception và correlation id, không ghi toàn bộ payload nhạy cảm.
+1. Set HTTP body byte limits.
+2. Set request read timeouts.
+3. Keep read constraints for nesting, strings, and numbers.
+4. Limit element counts at the application/schema layer.
+5. Limit output sizes or paginate results.
+6. Log the constraint exception type and correlation id without logging full sensitive payloads.
 
-Bài thực hành hoàn thành khi có thể giải thích giới hạn nào được thực thi ở JsonFactory, giới hạn nào thuộc HTTP/application và cách chọn đúng API theo phiên bản Jackson thực tế.
+The exercise is complete when you can explain which limits are enforced at JsonFactory, which belong to HTTP/application layers, and how to pick the right APIs for the actual Jackson version.
 
-## 22. Nguyên tắc ghi nhớ
+## 22. Key Principles to Remember
 
-- `StreamReadConstraints` bảo vệ quá trình đọc JSON; `StreamWriteConstraints` kiểm soát một số đặc điểm khi ghi JSON.
-- Jackson 2.15+ có read constraints; write constraints có từ Jackson 2.16 trong dòng 2.x.
-- Kiểm tra phiên bản `jackson-core` thực tế, không chỉ phiên bản Databind khai báo trực tiếp.
-- Cấu hình constraints trên `JsonFactory` trước khi tạo `ObjectMapper`.
-- Mọi parser/generator tạo từ factory dùng chính sách tương ứng của factory.
-- `maxNestingDepth`, `maxStringLength` và `maxNumberLength` giới hạn những đặc điểm khác nhau.
-- Một số builder method bổ sung, như giới hạn tên property, phụ thuộc minor version.
-- `ObjectReader`/`ObjectWriter` không thay thế constraints của factory.
-- Ưu tiên per-factory configuration; global default có phạm vi ảnh hưởng rộng.
-- Dùng Jackson BOM để tránh Core, Databind và module lệch phiên bản.
-- Nesting limit không giới hạn số phần tử hoặc tổng body bytes.
-- Read constraints không thay thế HTTP body limit, timeout, decompression limit hoặc validation.
-- Write constraints không giới hạn tổng output size; streaming, paging và quota vẫn cần thiết.
-- Khi ghi thất bại, output stream/file có thể đã chứa một phần dữ liệu.
-- Kiểm thử cả trường hợp hợp lệ, vượt giới hạn, runtime factory thực tế và hành vi sau exception.
+- `StreamReadConstraints` protects JSON reading; `StreamWriteConstraints` controls certain aspects when writing JSON.
+- Jackson 2.15+ includes read constraints; write constraints arrive in Jackson 2.16 in the 2.x line.
+- Check the actual `jackson-core` version, not only the directly declared Databind version.
+- Configure constraints on `JsonFactory` before creating `ObjectMapper`.
+- Every parser/generator created from a factory inherits that factory's corresponding policies.
+- `maxNestingDepth`, `maxStringLength`, and `maxNumberLength` bound different characteristics.
+- Additional builder methods, such as property name limits, depend on minor versions.
+- `ObjectReader`/`ObjectWriter` do not override factory constraints.
+- Prefer per-factory configuration; global defaults have broad side effects.
+- Use the Jackson BOM to avoid Core, Databind, and module version skew.
+- Nesting limits do not bound element counts or total body bytes.
+- Read constraints do not replace HTTP body limits, timeouts, decompression limits, or validation.
+- Write constraints do not bound total output size; streaming, paging, and quotas remain necessary.
+- When writing fails, the output stream/file may already contain partial data.
+- Test valid cases, out-of-limit cases, the real runtime factory, and post-exception behavior.
 
-Hãy xác định phiên bản Jackson trước, sau đó đặt read/write constraints trên đúng `JsonFactory` của từng luồng dữ liệu. Kết hợp giới hạn parser/generator với giới hạn HTTP, application và output destination để kiểm soát tài nguyên theo đúng nơi chúng được sử dụng.
+Determine the Jackson version first, then apply read/write constraints on the exact `JsonFactory` for each data flow. Combine parser/generator limits with HTTP, application, and output-destination limits to control resources right where they are consumed.

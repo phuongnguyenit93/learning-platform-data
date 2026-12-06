@@ -1,42 +1,42 @@
-# Rewrap ciphertext sang phiên bản khóa mới trong Spring Vault
+# Rewrapping Ciphertext to a New Key Version in Spring Vault
 
-## 1. Bài toán: đã rotate khóa, dữ liệu cũ vẫn ở phiên bản cũ
+## 1. The Problem: Key Is Rotated, Old Data Remains on the Old Version
 
-Trong **Mã hóa Transit** của HashiCorp Vault, ứng dụng Java gửi dữ liệu tới Transit secrets engine để mã hóa/giải mã, còn Vault quản lý khóa. Ứng dụng lưu **ciphertext** vào cơ sở dữ liệu của mình; Vault không tự lưu ciphertext đó. Mỗi khóa Transit có thể có nhiều phiên bản, chẳng hạn `customer-pii` phiên bản 1 (`v1`), 2 (`v2`) và 3 (`v3`).
+In HashiCorp Vault's **Transit Encryption**, a Java application sends data to the Transit secrets engine for encryption/decryption while Vault manages the keys. The application persists **ciphertext** in its own database; Vault does not store that ciphertext itself. Each Transit key can have multiple versions, such as `customer-pii` version 1 (`v1`), 2 (`v2`), and 3 (`v3`).
 
-Khi quản trị viên **rotate** khóa `customer-pii` từ `v1` lên `v2`:
+When an administrator **rotates** the `customer-pii` key from `v1` to `v2`:
 
-- Yêu cầu mã hóa mới mặc định dùng `v2`.
-- Ciphertext đã lưu với `v1` **không tự biến thành** ciphertext `v2`.
-- Nếu phiên bản cũ còn được phép giải mã, Vault vẫn đọc được ciphertext `v1` bằng keyring tương ứng.
-- Muốn chuyển ciphertext đã lưu sang `v2` mà không đưa plaintext ra khỏi Vault, ứng dụng gọi **Transit rewrap**.
+- New encryption requests default to `v2`.
+- Ciphertexts already stored with `v1` **do not automatically transform** into `v2` ciphertexts.
+- As long as the old version remains permitted for decryption, Vault can still read `v1` ciphertexts using the corresponding keyring entry.
+- To upgrade stored ciphertexts to `v2` without bringing plaintext outside Vault, the application calls **Transit rewrap**.
 
-Ví dụ minh họa (phần sau dấu `:` đã lược bỏ):
+Illustrative example (portion after `:` omitted):
 
 ```text
-Trước rotate:  database.secret = vault:v1:...
-Rotate key:    customer-pii có latest_version = 2
-Sau rotate:    database.secret vẫn là vault:v1:...
-Gọi rewrap:    vault:v1:...  ->  Vault Transit  ->  vault:v2:...
-Cập nhật DB:   database.secret = vault:v2:...
+Before rotate: database.secret = vault:v1:...
+Rotate key:    customer-pii has latest_version = 2
+After rotate:  database.secret is still vault:v1:...
+Call rewrap:   vault:v1:...  ->  Vault Transit  ->  vault:v2:...
+Update DB:     database.secret = vault:v2:...
 ```
 
-`vault:v1:...` là định dạng ciphertext do Transit trả về; `v1` biểu thị phiên bản khóa được sử dụng. **Không thể nâng phiên bản an toàn bằng cách thay chuỗi `v1` thành `v2`**: toàn bộ ciphertext phải được Vault giải mã bên trong engine rồi mã hóa lại bằng khóa đích.
+`vault:v1:...` is the ciphertext format returned by Transit; `v1` indicates the key version used. **You cannot safely upgrade versions by string-replacing `v1` with `v2`**: the entire ciphertext must be decrypted inside Vault's engine and re-encrypted with the target key version.
 
-### Mục tiêu sau bài học
+### Lesson Objectives
 
-Sau bài này, bạn có thể phân biệt rotate với rewrap; gọi rewrap qua `VaultTemplate`/`VaultTransitOperations`; xử lý `context` cho derived key; thiết kế quyền hạn tối thiểu; và di chuyển một tập ciphertext lớn theo cách có thể tiếp tục, kiểm tra và phục hồi khi gặp lỗi.
+After this lesson, you will be able to distinguish rotate from rewrap; invoke rewrap via `VaultTemplate`/`VaultTransitOperations`; handle `context` for derived keys; design least-privilege permissions; and migrate a large ciphertext dataset in a resumable, verifiable, and fault-tolerant way.
 
-## 2. Rotate, rewrap và decrypt khác nhau thế nào?
+## 2. How Do Rotate, Rewrap, and Decrypt Differ?
 
-| Thao tác | Tác động chính | Plaintext trả về cho caller? | Dữ liệu đã lưu trong DB tự thay đổi? |
+| Operation | Primary Effect | Plaintext Returned to Caller? | Does Stored DB Data Auto-Update? |
 | --- | --- | --- | --- |
-| `encrypt` | Mã hóa plaintext bằng phiên bản khóa được chỉ định hoặc phiên bản mới nhất | Không | Không; caller phải lưu kết quả |
-| `decrypt` | Trả plaintext từ ciphertext tương ứng | **Có** | Không |
-| `rotate` | Tạo phiên bản mới trong keyring của **cùng một khóa** | Không | Không |
-| `rewrap` | Giải mã nội bộ rồi mã hóa lại ciphertext bằng phiên bản khóa được chọn, mặc định mới nhất | **Không** | Không; caller phải cập nhật kết quả |
+| `encrypt` | Encrypts plaintext with the specified or latest key version | No | No; caller must persist the output |
+| `decrypt` | Returns plaintext from the corresponding ciphertext | **Yes** | No |
+| `rotate` | Creates a new version in the keyring of the **same key** | No | No |
+| `rewrap` | Internally decrypts then re-encrypts ciphertext under the chosen key version, defaulting to latest | **No** | No; caller must persist the updated result |
 
-Về mặt logic, một lần rewrap thực hiện:
+Logically, a single rewrap performs:
 
 ```text
 plaintext = decrypt_internal(key_old_version, old_ciphertext)
@@ -44,21 +44,21 @@ new_ciphertext = encrypt_internal(key_target_version, plaintext)
 return new_ciphertext
 ```
 
-Hai thao tác `*_internal` xảy ra phía Vault: API rewrap chỉ nhận ciphertext đầu vào và trả ciphertext đầu ra. Đây là lý do có thể cấp riêng quyền rewrap cho tiến trình bảo trì mà **không cấp quyền `transit/decrypt`**.
+Both `*_internal` operations happen inside Vault: the rewrap API only accepts input ciphertext and returns output ciphertext. This is why a maintenance process can be granted `rewrap` permission alone **without being granted `transit/decrypt` permission**.
 
-Lưu ý phạm vi: `transit/rewrap/customer-pii` chuyển dữ liệu giữa **các phiên bản của cùng khóa `customer-pii`**. Nó không phải API chuyển ciphertext trực tiếp sang một khóa Transit khác, ví dụ từ `customer-pii` sang `archive-key`.
+Scope note: `transit/rewrap/customer-pii` transitions data across **versions of the same `customer-pii` key**. It is not an API to move ciphertext directly to a different Transit key, such as from `customer-pii` to `archive-key`.
 
 ```mermaid
 flowchart LR
-    DB[(Cơ sở dữ liệu<br/>vault:v1:...)] -->|Đọc bản ghi| W[Rewrap worker<br/>Spring Vault]
+    DB[(Database<br/>vault:v1:...)] -->|Read record| W[Rewrap worker<br/>Spring Vault]
     W -->|POST transit/rewrap/customer-pii| V[Vault Transit<br/>keyring v1, v2]
     V -->|vault:v2:...| W
-    W -->|Ghi có kiểm tra phiên bản| DB
+    W -->|Version-checked write| DB
 ```
 
-## 3. Điều kiện và hợp đồng của Transit rewrap
+## 3. Transit Rewrap Preconditions and Contract
 
-Giả sử Transit được mount tại `transit` và khóa mã hóa tên `customer-pii` đã tồn tại. API tương ứng là:
+Assume Transit is mounted at `transit` and an encryption key named `customer-pii` already exists. The corresponding API is:
 
 ```http
 POST /v1/transit/rewrap/customer-pii
@@ -70,70 +70,70 @@ X-Vault-Token: <workload-token>
 }
 ```
 
-Phản hồi thành công chứa trường `data.ciphertext`, ví dụ `vault:v2:...` (nội dung phía sau prefix khác nhau ở từng lần mã hóa). Không ghi token thật vào mã nguồn, tài liệu log hoặc tệp cấu hình được commit.
+A successful response contains `data.ciphertext`, e.g., `vault:v2:...` (content after the prefix differs per encryption). Never put real tokens in source code, log output, or committed configuration files.
 
-Các tham số quan trọng:
+Important parameters:
 
-| Trường | Khi nào dùng? | Quy tắc cần nhớ |
+| Field | When Used? | Rule to Remember |
 | --- | --- | --- |
-| `ciphertext` | Luôn bắt buộc với yêu cầu đơn | Gửi **nguyên giá trị** do Transit tạo; không tự base64 lại chuỗi `vault:vN:...` |
-| `context` | Khóa Transit được tạo với `derived=true` | Truyền context dưới dạng Base64 của **đúng bytes** đã dùng lúc encrypt |
-| `key_version` | Muốn chọn rõ phiên bản đích | Bỏ trống để dùng phiên bản mới nhất; phiên bản được chọn phải tồn tại và thỏa `min_encryption_version` |
-| `nonce` | Trường hợp convergent encryption đời cũ cần nonce do client cung cấp | Tuân thủ cấu hình ban đầu; các khóa convergent đời mới thường không yêu cầu nonce do caller cung cấp |
+| `ciphertext` | Always required on single requests | Send the **exact value** created by Transit; do not Base64-encode `vault:vN:...` again |
+| `context` | Transit key created with `derived=true` | Pass context as Base64 of the **exact bytes** used during encrypt |
+| `key_version` | When explicitly choosing target version | Omit to use latest version; chosen version must exist and satisfy `min_encryption_version` |
+| `nonce` | Legacy convergent encryption requiring client-supplied nonce | Follow original config; newer convergent keys typically do not require caller-supplied nonces |
 
-Nếu khóa được mount tại đường dẫn khác, ví dụ `cryptography`, endpoint sẽ là `cryptography/rewrap/customer-pii`. Khóa phải thuộc loại hỗ trợ cả encrypt và decrypt; khóa chỉ dùng ký số không phù hợp với rewrap ciphertext.
+If mounted at a different path, e.g., `cryptography`, the endpoint becomes `cryptography/rewrap/customer-pii`. The key must be of a type supporting both encrypt and decrypt; signing-only keys are unsuitable for ciphertext rewrap.
 
-**Phân biệt hai giá trị Base64:** API `transit/encrypt` nhận `plaintext` được Base64-encode; API `transit/rewrap` nhận ciphertext dạng chuỗi `vault:vN:...` đã được tạo sẵn. Chuyển đổi nhầm hai định dạng là lỗi rất thường gặp.
+**Distinguishing the two Base64 expectations:** the `transit/encrypt` API takes Base64-encoded `plaintext`; the `transit/rewrap` API takes a pre-existing `vault:vN:...` ciphertext string. Mixing up the two formats is a very common error.
 
-## 4. Thực hành với Vault CLI
+## 4. Hands-on with Vault CLI
 
-Ví dụ sau dùng Vault chạy trong môi trường học tập, CLI đã đăng nhập bằng token có quyền quản trị khóa. Trong hệ thống thật, thao tác tạo/rotate khóa nằm ở quy trình quản trị, tách khỏi quyền của ứng dụng.
+The following example uses Vault running in a learning environment with the CLI logged in using a token that has key-administration permissions. In real systems, key creation/rotation lives in admin workflows separated from application permissions.
 
-### Bước 1: Tạo khóa và mã hóa dữ liệu
+### Step 1: Create Key and Encrypt Data
 
 ```bash
-# Thực hiện một lần nếu Transit chưa được mount tại path này.
+# Run once if Transit is not mounted at this path yet.
 vault secrets enable -path=transit transit
 
-# Khởi tạo khóa; kiểu mã hóa mặc định của Transit là aes256-gcm96.
+# Create key; Transit's default encryption type is aes256-gcm96.
 vault write -f transit/keys/customer-pii
 
-# Base64 chỉ áp dụng cho plaintext được gửi vào API encrypt.
+# Base64 applies only to plaintext sent to the encrypt API.
 PLAIN_B64=$(printf '%s' 'customer-42@example.test' | base64 | tr -d '\r\n')
 OLD_CIPHERTEXT=$(vault write -field=ciphertext \
   transit/encrypt/customer-pii plaintext="$PLAIN_B64")
 
-# Trong môi trường Vault mới, ciphertext sẽ có prefix vault:v1:...
+# In a fresh Vault environment, ciphertext will start with vault:v1:...
 ```
 
-Giả sử `OLD_CIPHERTEXT` bắt đầu bằng `vault:v1:`. Ciphertext này được lưu ở DB của ứng dụng. Giá trị `v1` là một phần định dạng đầu ra, không phải trường metadata để tự sửa.
+Assume `OLD_CIPHERTEXT` starts with `vault:v1:`. This ciphertext is stored in the application's DB. The `v1` value is part of the output format, not a metadata field to edit manually.
 
-### Bước 2: Rotate và rewrap
+### Step 2: Rotate and Rewrap
 
 ```bash
-# Quyền quản trị; không chạy bằng token của rewrap worker.
+# Admin permission; do not run with the rewrap worker's token.
 vault write -f transit/keys/customer-pii/rotate
 
-# Kiểm tra latest_version đã là 2 trong môi trường ví dụ.
+# Verify latest_version is now 2 in the example environment.
 vault read -field=latest_version transit/keys/customer-pii
 
-# Chỉ gửi ciphertext cũ; không cần gửi plaintext.
+# Send only old ciphertext; no plaintext needed.
 NEW_CIPHERTEXT=$(vault write -field=ciphertext \
   transit/rewrap/customer-pii ciphertext="$OLD_CIPHERTEXT")
 
-# NEW_CIPHERTEXT có prefix vault:v2:... trong ví dụ này.
-# Ứng dụng phải tự ghi NEW_CIPHERTEXT vào DB.
+# NEW_CIPHERTEXT has prefix vault:v2:... in this example.
+# The application must persist NEW_CIPHERTEXT to the DB itself.
 ```
 
-Nếu sau đó bạn gọi `vault read transit/keys/customer-pii` và thấy phiên bản mới, điều đó **không chứng minh** tất cả ciphertext trong DB đã được nâng cấp. Việc chuyển dữ liệu thành công chỉ được xác nhận khi ứng dụng lưu và kiểm tra lại những bản ghi liên quan.
+Calling `vault read transit/keys/customer-pii` afterward and seeing a new version **does not prove** all ciphertexts in the DB have been upgraded. Data migration is only confirmed when the application persists and verifies the corresponding records.
 
-Để kiểm tra tính toàn vẹn dữ liệu trong *môi trường test có quyền decrypt*, có thể giải mã cả ciphertext cũ và mới rồi so sánh plaintext. Worker sản xuất chỉ cần quyền rewrap và không nên được cấp quyền decrypt nhằm phục vụ phép kiểm tra này.
+To verify data integrity in a *test environment with decrypt permission*, you can decrypt both old and new ciphertexts and compare plaintexts. Production workers only need rewrap permission and should not be granted decrypt permission just for this verification.
 
-## 5. Gọi rewrap bằng Spring Vault
+## 5. Calling Rewrap with Spring Vault
 
-Spring Vault cung cấp `VaultOperations` (được `VaultTemplate` hiện thực) và nhóm API `opsForTransit()`. Khi tích hợp Spring Boot/Spring Cloud Vault, cấu hình `VaultOperations` để lấy thông tin xác thực theo workload, chẳng hạn Kubernetes auth hoặc AppRole, cùng TLS và namespace/mount phù hợp với hệ thống.
+Spring Vault provides `VaultOperations` (implemented by `VaultTemplate`) and the `opsForTransit()` API. When integrating Spring Boot/Spring Cloud Vault, configure `VaultOperations` to obtain workload-scoped credentials, such as Kubernetes auth or AppRole, along with TLS and the appropriate namespace/mount for your system.
 
-### 5.1. Service cho khóa Transit thông thường
+### 5.1. Service for a Standard Transit Key
 
 ```java
 import org.springframework.stereotype.Service;
@@ -155,26 +155,26 @@ public class CustomerCiphertextRewrapService {
             throw new IllegalArgumentException("Ciphertext must not be empty");
         }
 
-        // Kết quả là ciphertext mới; API không trả plaintext.
+        // Result is new ciphertext; API does not return plaintext.
         return vaultOperations.opsForTransit()
                 .rewrap(TRANSIT_KEY, storedCiphertext);
     }
 }
 ```
 
-`opsForTransit()` mặc định sử dụng mount `transit`. Nếu engine được mount ở `cryptography`, gọi `vaultOperations.opsForTransit("cryptography")`. Spring Vault cung cấp phương thức `rewrap(String keyName, String ciphertext)` và overload có `VaultTransitContext`.
+`opsForTransit()` defaults to the `transit` mount. If the engine is mounted at `cryptography`, call `vaultOperations.opsForTransit("cryptography")`. Spring Vault provides `rewrap(String keyName, String ciphertext)` as well as an overload accepting `VaultTransitContext`.
 
-Thao tác rewrap **không tự cập nhật database**. Service ở trên chỉ xử lý lời gọi Vault; tầng lưu trữ cần nhận ciphertext mới và ghi lại theo cơ chế chống ghi đè xung đột.
+The rewrap call **does not automatically update the database**. The service above only handles the Vault call; the persistence layer must take the new ciphertext and write it back with conflict/overwrite protection.
 
-### 5.2. Rewrap khi khóa dùng key derivation (`derived=true`)
+### 5.2. Rewrapping When the Key Uses Key Derivation (`derived=true`)
 
-Nếu dữ liệu được mã hóa với context theo tenant, rewrap phải dùng **cùng context bytes** đó. Dùng nhầm tenant, chuẩn hóa ký tự khác hoặc đổi encoding có thể làm yêu cầu thất bại.
+If data was encrypted with a per-tenant context, rewrap must pass those **exact context bytes**. Using the wrong tenant, differing character normalization, or changing encoding will cause the request to fail.
 
 ```java
 import java.nio.charset.StandardCharsets;
 import org.springframework.vault.support.VaultTransitContext;
 
-// Ví dụ chỉ hợp lệ nếu encrypt trước đây cũng dùng đúng "tenant:acme".
+// Example is valid only if original encrypt also used exact "tenant:acme".
 byte[] contextBytes = "tenant:acme".getBytes(StandardCharsets.UTF_8);
 VaultTransitContext context = VaultTransitContext.fromContext(contextBytes);
 
@@ -182,11 +182,11 @@ String upgradedCiphertext = vaultOperations.opsForTransit()
         .rewrap("customer-pii", oldCiphertext, context);
 ```
 
-`VaultTransitContext.fromContext(byte[])` nhận **raw bytes**; Spring Vault chịu trách nhiệm tuần tự hóa context theo yêu cầu của Vault. Nếu tự gọi HTTP API thì `context` trong JSON phải là chuỗi Base64. Không tạo một context mới chỉ vì muốn đổi phiên bản khóa; việc thay context là thay đổi đầu vào key derivation, khác với rewrap thông thường.
+`VaultTransitContext.fromContext(byte[])` takes **raw bytes**; Spring Vault handles serializing context as required by Vault. If calling the HTTP API directly, `context` in JSON must be a Base64 string. Do not invent a new context merely because you want to change key versions; changing context alters the key-derivation input, which differs from regular rewrap.
 
-### 5.3. Muốn chỉ định phiên bản đích cụ thể
+### 5.3. Specifying an Explicit Target Version
 
-Với đa số tác vụ bảo trì, nên để Vault chọn `latest_version`. Nếu cần cố định phiên bản đích trong một đợt triển khai, Transit HTTP API cho phép gửi `key_version`. Có thể gọi qua phương thức `write` của `VaultOperations`:
+For most maintenance jobs, let Vault pick `latest_version`. If you need to pin a specific target version during a rollout, the Transit HTTP API lets you pass `key_version`. You can invoke it via `VaultOperations.write`:
 
 ```java
 import java.util.HashMap;
@@ -196,7 +196,7 @@ import org.springframework.vault.support.VaultResponse;
 
 Map<String, Object> request = new HashMap<>();
 request.put("ciphertext", oldCiphertext);
-request.put("key_version", 2); // Ví dụ: phiên bản đích đã tồn tại.
+request.put("key_version", 2); // Example: existing target version.
 
 VaultResponse response = vaultOperations.write(
         "transit/rewrap/customer-pii", request);
@@ -209,13 +209,13 @@ if (response == null || response.getData() == null
 String upgradedCiphertext = (String) response.getData().get("ciphertext");
 ```
 
-`key_version` không tự tạo hoặc rotate khóa. Không chọn một phiên bản thấp hơn giới hạn `min_encryption_version`. Trong thực tế, cần thống nhất thời điểm rotate và phiên bản đích với nhóm quản lý khóa để tránh việc một số worker ghi `v2`, một số worker ghi `v3` ngoài kế hoạch.
+`key_version` does not create or rotate keys. Do not pick a version lower than `min_encryption_version`. In practice, align rotation timing and target version with the key management team to prevent some workers from writing `v2` and others `v3` unexpectedly.
 
-## 6. Phân quyền tối thiểu cho rewrap worker
+## 6. Least-Privilege Permissions for a Rewrap Worker
 
-Điểm mạnh của rewrap là có thể cấp cho workload chỉ một năng lực rất hẹp: **chuyển ciphertext của một named key sang phiên bản mới**, không nhận plaintext, không rotate hoặc sửa cấu hình khóa.
+A major strength of rewrap is granting a workload a very narrow capability: **upgrading ciphertexts of one named key to a new version**, without receiving plaintext, rotating, or modifying key configuration.
 
-Ví dụ chính sách HCL dành cho workload chạy migration:
+Example HCL policy for a migration worker:
 
 ```hcl
 path "transit/rewrap/customer-pii" {
@@ -223,27 +223,27 @@ path "transit/rewrap/customer-pii" {
 }
 ```
 
-Quản trị viên áp dụng policy này qua quy trình hạ tầng và gắn với role xác thực thích hợp. Với Kubernetes auth, Vault kiểm tra service account và role trước khi cấp token; với AppRole, bảo vệ `secret_id` theo cơ chế cấp phát của môi trường. Dù chọn cách nào, không dùng root token cho job rewrap.
+Administrators apply this policy through infrastructure workflows and bind it to the proper auth role. With Kubernetes auth, Vault validates the service account and role before issuing a token; with AppRole, protect `secret_id` according to the environment's provisioning mechanism. Either way, never use a root token for a rewrap job.
 
-Nên tách ba danh tính/quyền hạn:
+Separate three identities/permission sets:
 
-| Vai trò | Quyền cần thiết |
+| Role | Required Permissions |
 | --- | --- |
-| Quản trị khóa | Tạo, rotate, cấu hình keyring theo quy trình phê duyệt |
-| Rewrap worker | `update` trên `transit/rewrap/customer-pii`, cùng quyền đọc/ghi chính xác dữ liệu ứng dụng được giao |
-| Workload cần đọc nội dung thật | Quyền decrypt riêng nếu nghiệp vụ đòi hỏi; không suy ra từ quyền rewrap |
+| Key administrator | Create, rotate, configure keyring under approved workflow |
+| Rewrap worker | `update` on `transit/rewrap/customer-pii`, plus read/write access strictly to assigned application data |
+| Workload reading actual content | Separate decrypt permission if required by business logic; never implied by rewrap permission |
 
-Nếu policy chỉ cho `rewrap`, lời gọi đến `transit/decrypt/customer-pii` của cùng token phải bị Vault từ chối. Quyền rewrap vẫn cho phép gửi ciphertext tùy ý tới endpoint được cấp, vì vậy cần giới hạn đối tượng dữ liệu của job, chống lạm dụng API và theo dõi hoạt động trong audit log.
+If a policy only allows `rewrap`, calls to `transit/decrypt/customer-pii` with that token must be rejected by Vault. Rewrap permission still allows submitting arbitrary ciphertexts to the granted endpoint, so scope the job's target dataset, prevent API abuse, and monitor activity in audit logs.
 
-Token/lease có thể hết hạn hoặc bị thu hồi trong đợt migration dài. Cấu hình cơ chế xác thực workload và gia hạn/đăng nhập lại qua Spring Vault phù hợp với loại token; không lưu token cố định vào file chương trình, không tự in token trong exception hay log.
+Tokens/leases can expire or be revoked during long migrations. Configure Spring Vault's workload authentication and renewal/re-login behavior according to token type; never store static tokens in application files, and never print tokens in exceptions or logs.
 
-## 7. Di chuyển ciphertext trong database an toàn
+## 7. Safely Migrating Ciphertexts in a Database
 
-Đối với một bản ghi, luồng xử lý chuẩn là **đọc ciphertext cũ → gọi rewrap → lưu ciphertext mới → xác nhận lưu thành công**. Đối với hàng triệu bản ghi, cần thêm checkpoint, chia batch, kiểm soát cạnh tranh và khả năng tiếp tục từ nơi đã dừng.
+For a single record, the standard flow is **read old ciphertext → call rewrap → save new ciphertext → confirm persistence**. For millions of records, add checkpointing, batching, concurrency control, and resumability from where execution stopped.
 
-### 7.1. Dùng optimistic locking để tránh ghi đè
+### 7.1. Using Optimistic Locking to Prevent Overwrites
 
-Giả sử bảng `customer_secret` có cột `id`, `ciphertext` và `row_version` (phiên bản *bản ghi DB*, không phải phiên bản khóa Vault). Sau khi rewrap bản ghi có `row_version = 7`, thực hiện:
+Suppose table `customer_secret` has columns `id`, `ciphertext`, and `row_version` (*DB record* version, not Vault key version). After rewrapping a record with `row_version = 7`, execute:
 
 ```sql
 UPDATE customer_secret
@@ -253,85 +253,85 @@ WHERE id = :id
   AND row_version = :oldRowVersion;
 ```
 
-- Nếu số hàng cập nhật là `1`, lần lưu thành công.
-- Nếu số hàng cập nhật là `0`, bản ghi đã thay đổi hoặc không còn tồn tại; tải lại dữ liệu và quyết định có cần rewrap lại không.
-- Không giữ giao dịch database mở trong suốt một lời gọi HTTP dài tới Vault nếu có thể tách được; thực hiện compare-and-set khi ghi để tránh giữ khóa hàng không cần thiết.
+- If updated row count is `1`, persistence succeeded.
+- If updated row count is `0`, the record changed or no longer exists; reload the record and decide whether rewrap is still needed.
+- Avoid holding a database transaction open across a long HTTP call to Vault when separable; perform compare-and-set on write to avoid holding unnecessary row locks.
 
-Ví dụ tình huống cạnh tranh: worker đọc `vault:v1:...`, trong khi yêu cầu nghiệp vụ cập nhật bí mật thành `vault:v2:...`. Nếu worker dùng lệnh `UPDATE` không có điều kiện, ciphertext do nghiệp vụ vừa ghi có thể bị thay thế bằng ciphertext của giá trị cũ. Optimistic locking ngăn lỗi mất cập nhật đó.
+Concurrency scenario example: the worker reads `vault:v1:...` while a live business request updates the secret to `vault:v2:...`. If the worker executes an unconditional `UPDATE`, the newer business ciphertext could be overwritten with a rewrapped ciphertext of the stale value. Optimistic locking prevents that lost update.
 
-### 7.2. Một quy trình migration có thể tiếp tục
+### 7.2. A Resumable Migration Workflow
 
-1. Quản trị viên rotate khóa và ghi nhận phiên bản đích, ví dụ `v2`; các yêu cầu mã hóa mới sử dụng phiên bản mới.
-2. Worker chọn một batch nhỏ theo `id`/cursor ổn định; đọc ciphertext, `row_version` và context (nếu có).
-3. Nếu ciphertext đã ở phiên bản đích hoặc mới hơn theo chính sách migration, bỏ qua; nếu chưa, gọi `rewrap`.
-4. Kiểm tra kết quả có định dạng ciphertext Transit và phiên bản đích hợp lệ, rồi ghi có optimistic locking.
-5. Ghi tiến độ xử lý theo batch, số bản ghi thành công/thất bại và lý do lỗi đã phân loại; lặp lại cho đến khi quét hết dữ liệu.
-6. Chạy thêm lượt quét những bản ghi chưa đạt yêu cầu, đồng thời đối chiếu dữ liệu trong bản sao lưu và các luồng ghi cũ trước khi khóa khả năng đọc phiên bản cũ.
+1. Administrators rotate the key and record the target version, e.g., `v2`; new encryption requests use the new version.
+2. The worker selects a small batch by stable `id`/cursor, reading ciphertext, `row_version`, and context (if applicable).
+3. If the ciphertext is already at the target version or newer per migration policy, skip; otherwise call `rewrap`.
+4. Verify the result has valid Transit ciphertext format and target version, then write with optimistic locking.
+5. Record batch progress, success/failure counts, and categorized error reasons; repeat until the dataset scan completes.
+6. Run follow-up passes for unmigrated records while reconciling backups and older write paths before locking down old version decryption.
 
-Một tiến trình rewrap có thể chạy lại sau timeout. **Không giả định ciphertext mới luôn bằng ciphertext cũ về mặt chuỗi**, kể cả khi gọi lại với cùng phiên bản khóa: mã hóa thông thường sử dụng ngẫu nhiên. Tiêu chí đúng là plaintext được bảo toàn và phiên bản khóa đích hợp lệ; tính idempotent của job nằm ở kiểm tra trạng thái và cơ chế ghi dữ liệu.
+A rewrap process may re-run after timeouts. **Do not assume the new ciphertext will be string-identical to an earlier attempt**, even when rewrapping to the same key version: standard encryption is randomized. Correctness means plaintext is preserved and the target key version is valid; job idempotency rests on state checks and conditional writes.
 
-Khi có nhiều worker chạy song song, chia vùng bản ghi rõ ràng hoặc dùng cơ chế claim/lease trên hàng đợi. Giới hạn mức song song để không gây quá tải Vault, database và lớp mạng. Nếu Vault hoàn tất rewrap nhưng phản hồi bị mất, có thể thử lại trên ciphertext còn lưu ở DB, vì thao tác trước đó chưa tự ghi dữ liệu vào DB.
+When running multiple workers in parallel, partition ID ranges cleanly or use a queue claim/lease mechanism. Bound concurrency so Vault, database, and network layers are not overloaded. If Vault completes rewrap but the response is lost, you can retry safely against the ciphertext still in the DB, since the earlier attempt never mutated the DB.
 
-### 7.3. Cẩn thận với `min_decryption_version`
+### 7.3. Be Careful with `min_decryption_version`
 
-Vault cho phép cấu hình `min_decryption_version` để ngăn giải mã ciphertext thuộc phiên bản quá cũ. **Rewrap ciphertext cũ cũng cần Vault giải mã phiên bản nguồn ở bên trong**, nên nếu đặt ngưỡng vượt quá `v1` khi DB vẫn còn ciphertext `v1`, job rewrap các bản ghi đó sẽ thất bại.
+Vault lets you set `min_decryption_version` to block decrypting ciphertexts from versions that are too old. **Rewrapping old ciphertext also requires Vault to decrypt the source version internally**, so raising the threshold past `v1` while `v1` ciphertexts remain in the DB will cause rewrap on those records to fail.
 
 ```text
-Khuyến nghị thứ tự:
+Recommended sequence:
   rotate v1 -> v2
-  -> rewrap dữ liệu v1 và lưu v2
-  -> xác minh DB, backup/restore và các đường ghi còn hoạt động
-  -> mới cân nhắc tăng min_decryption_version lên 2
+  -> rewrap v1 data and persist v2
+  -> verify DB, backup/restore, and active write paths
+  -> only then consider raising min_decryption_version to 2
 ```
 
-Đặt ngưỡng giải mã là quyết định vận hành có thể ảnh hưởng tới dữ liệu trong bản sao lưu hoặc hệ thống chưa migration. Chỉ thay đổi khi đã xác nhận kế hoạch khôi phục và chính sách lưu trữ dữ liệu cũ. Việc đạt 100% trên một bảng hiện tại chưa chứng minh mọi bản ciphertext trong backup hoặc các hệ thống liên quan đều đã được xử lý.
+Setting the decryption threshold is an operational decision that can affect backups or unmigrated systems. Change it only after confirming recovery plans and legacy data retention policies. Reaching 100% on one active table does not prove every ciphertext in backups or related systems has been processed.
 
-## 8. Xử lý lỗi và giám sát
+## 8. Error Handling and Monitoring
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible Cause | Handling Approach |
 | --- | --- | --- |
-| HTTP `403` | Token thiếu `update` trên endpoint, token bị thu hồi hoặc policy/namespace sai | Kiểm tra role, policy, mount và xác thực workload; không tự tăng quyền |
-| HTTP `400` | Ciphertext không hợp lệ, sai key name, thiếu/sai `context`, phiên bản không được phép | Đánh dấu lỗi dữ liệu/cấu hình, kiểm tra một trường hợp đã ẩn thông tin nhạy cảm |
-| Lỗi do ciphertext phiên bản cũ | `min_decryption_version` đã loại phiên bản nguồn hoặc keyring không phù hợp | Dừng job và làm rõ thứ tự triển khai với nhóm quản trị khóa |
-| HTTP `429`/`5xx` hoặc timeout | Hạn mức, Vault bận, sự cố mạng hoặc backend | Retry có giới hạn, exponential backoff và jitter; ghi nhận số lần thử |
-| Rewrap thành công nhưng DB update `0` hàng | Bản ghi đổi giữa lúc đọc và ghi | Tải lại, kiểm tra phiên bản hiện tại rồi xử lý lại có điều kiện |
-| Bản ghi đã `vault:v2:` nhưng app vẫn báo lỗi | Sai context lúc decrypt, không tương ứng với key/mount hoặc phân quyền | Kiểm tra cấu hình và context từ lần encrypt gốc, không sửa prefix bằng tay |
+| HTTP `403` | Token lacks `update` on endpoint, token revoked, or wrong policy/namespace | Check role, policy, mount, and workload auth; do not escalate privileges |
+| HTTP `400` | Invalid ciphertext, wrong key name, missing/wrong `context`, disallowed version | Flag data/config error, inspect one redacted case |
+| Error due to old ciphertext version | `min_decryption_version` excluded source version or wrong keyring | Pause job and align deployment order with key admin team |
+| HTTP `429`/`5xx` or timeout | Rate limits, Vault busy, network or backend outage | Bounded retry with exponential backoff and jitter; record attempt counts |
+| Rewrap succeeds but DB updates `0` rows | Record mutated between read and write | Reload, check current version, and conditionally reprocess |
+| Record shows `vault:v2:` yet app still fails | Wrong context on decrypt, mismatched key/mount, or missing permission | Verify config and context from original encrypt; never edit prefix manually |
 
-Trên hệ thống chạy thực tế, nên quan sát ít nhất số yêu cầu rewrap thành công/thất bại, độ trễ Vault, số retry, tỷ lệ ciphertext còn ở phiên bản cũ, số lần xung đột cập nhật DB và tuổi của những bản ghi chưa hoàn thành. Chỉ sử dụng nhãn metric có cardinality thấp; tránh đưa `id` khách hàng, context bí mật hoặc ciphertext vào log/metric.
+In production, monitor at least rewrap success/failure counts, Vault latency, retry counts, percentage of ciphertexts still on old versions, DB update conflict counts, and age of incomplete records. Only use low-cardinality metric labels; avoid putting customer `id`, secret context, or ciphertext into logs/metrics.
 
-Tránh retry vô hạn với lỗi `400`/`403`: chúng thường cần sửa dữ liệu, quyền hoặc cấu hình. Với lỗi mạng hoặc `5xx`, retry phải có giới hạn và có khả năng tiếp tục job. Khi có sự cố auth, để cơ chế xác thực của Spring Vault xử lý vòng đời token theo cấu hình; không phát sinh một token có đặc quyền cao hơn làm giải pháp tạm thời.
+Avoid infinite retries on `400`/`403` errors: they usually require fixing data, permissions, or configuration. For network or `5xx` errors, bound retries and keep the job resumable. On auth failures, let Spring Vault's auth mechanism manage token lifecycle per configuration; never mint an over-privileged token as a temporary workaround.
 
-## 9. Kiểm thử tích hợp và tiêu chí chấp nhận
+## 9. Integration Testing and Acceptance Criteria
 
-Nên kiểm thử bằng Vault thật trong môi trường cô lập, ví dụ Vault dev trong CI/Testcontainers hoặc một instance kiểm thử. Không cần chạy toàn bộ quy trình với root token ở ứng dụng; tài khoản thiết lập môi trường và token của rewrap worker phải được phân tách.
+Test against a real Vault in an isolated environment, such as Vault dev in CI/Testcontainers or a dedicated test instance. Do not run the entire workflow using a root token in the application; the environment setup principal and the rewrap worker token must be separate.
 
-| Trường hợp | Kết quả cần xác nhận |
+| Scenario | Expected Verification |
 | --- | --- |
-| Ciphertext tạo ở `v1`, rotate sang `v2`, rewrap | Kết quả có prefix `vault:v2:`; một tài khoản test có quyền decrypt xác nhận plaintext trước/sau như nhau |
-| Chỉ rotate, chưa rewrap | Giá trị trong DB vẫn `vault:v1:...`; yêu cầu mã hóa mới dùng khóa `v2` |
-| Token chỉ có quyền rewrap | Rewrap thành công, gọi API decrypt và rotate bằng token đó bị từ chối |
-| Derived key, truyền đúng context cũ | Rewrap thành công, dữ liệu vẫn giải mã được với cùng context |
-| Derived key, truyền sai context | Yêu cầu bị từ chối/không giải mã được; không ghi kết quả vào DB |
-| Worker đụng bản ghi vừa được app cập nhật | Optimistic lock trả `0` hàng; worker không ghi đè dữ liệu mới |
-| Timeout sau khi Vault đã xử lý | Job thử lại có kiểm soát, chỉ tính thành công khi đã lưu DB và xác minh kết quả |
-| Tăng `min_decryption_version` quá sớm | Bản ghi dùng phiên bản bị cấm không còn rewrap được; quy trình triển khai phải phát hiện trước |
+| Ciphertext created at `v1`, rotated to `v2`, rewrapped | Output has prefix `vault:v2:`; a test principal with decrypt permission confirms plaintext before/after matches |
+| Rotated only, not yet rewrapped | Stored DB value remains `vault:v1:...`; new encryption requests use `v2` |
+| Token with rewrap permission only | Rewrap succeeds; calling decrypt or rotate with that token is denied |
+| Derived key, exact old context supplied | Rewrap succeeds; data still decrypts with the same context |
+| Derived key, wrong context supplied | Request rejected/cannot decrypt; nothing written to DB |
+| Worker collides with record just updated by app | Optimistic lock updates `0` rows; worker does not overwrite newer data |
+| Timeout after Vault processed request | Job retries safely and only marks success after DB save and verification |
+| `min_decryption_version` raised too early | Records on blocked version fail to rewrap; rollout checks catch this beforehand |
 
-Một kiểm thử tích hợp tối thiểu sẽ tạo khóa trong Vault test, mã hóa một plaintext biết trước bằng phiên bản ban đầu, rotate, gọi service Java `rewrapToLatestVersion`, giải mã **bằng test principal có quyền riêng**, rồi so sánh byte plaintext và xác minh phiên bản ciphertext. Phần kiểm thử chính sách dùng principal của worker để chứng minh `rewrap` được phép trong khi `decrypt` và `rotate` không được phép.
+A minimal integration test creates a key in test Vault, encrypts a known plaintext on the initial version, rotates, calls the Java service `rewrapToLatestVersion`, decrypts **using a separate test principal with decrypt permission**, then compares plaintext bytes and verifies the ciphertext version. Policy tests use the worker's principal to prove `rewrap` is allowed while `decrypt` and `rotate` are denied.
 
-### Những nhầm lẫn cần tránh
+### Pitfalls to Avoid
 
-- **Rotate không thay dữ liệu cũ:** luôn cần job cập nhật ciphertext tại nơi lưu trữ nếu muốn nâng phiên bản dữ liệu lịch sử.
-- **Rewrap không chuyển giữa hai tên khóa khác nhau:** phiên bản đích thuộc cùng named key.
-- **Rewrap không xuất plaintext cho caller:** nhưng Vault vẫn phải xử lý plaintext nội bộ; đường truyền đến Vault cần TLS và audit phù hợp.
-- **Prefix mới chưa đủ để xác nhận migration hoàn chỉnh:** phải có số liệu kiểm tra DB, luồng ghi và khả năng khôi phục.
-- **Context không phải thông tin tùy ý sau khi đã encrypt:** phải bảo toàn đúng context bytes được dùng với derived key.
-- **Không khóa phiên bản cũ trước khi di chuyển xong:** `min_decryption_version` có thể khiến các bản ghi chưa rewrap không thể phục hồi qua API bình thường.
+- **Rotate does not update old data:** you always need a job updating stored ciphertexts if you want to upgrade historical data versions.
+- **Rewrap does not convert between two different key names:** the target version belongs to the same named key.
+- **Rewrap does not return plaintext to the caller:** yet Vault still processes plaintext internally; transport to Vault still needs TLS and proper auditing.
+- **A new prefix alone is insufficient to confirm complete migration:** you need DB verification metrics, write-path checks, and verified recoverability.
+- **Context is not disposable after encryption:** you must preserve the exact context bytes used with a derived key.
+- **Do not lock out old versions before migration completes:** `min_decryption_version` can make un-rewrapped records unrecoverable via normal APIs.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [HashiCorp Vault — Transit secrets engine](https://developer.hashicorp.com/vault/docs/secrets/transit): keyring, rotation, định dạng ciphertext và ví dụ rewrap.
-- [HashiCorp Vault — Transit HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit): endpoint `rewrap`, `rotate`, `key_version`, `context`, `min_decryption_version`.
-- [Spring Vault — VaultTransitOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransitOperations.html): chữ ký hàm `rewrap`, `rotate` và các overload.
-- [Spring Vault — VaultTransitContext](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultTransitContext.html): truyền context/nonce/key version trong ứng dụng Java.
+- [HashiCorp Vault — Transit secrets engine](https://developer.hashicorp.com/vault/docs/secrets/transit): keyrings, rotation, ciphertext format, and rewrap examples.
+- [HashiCorp Vault — Transit HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit): `rewrap`, `rotate`, `key_version`, `context`, `min_decryption_version` endpoints.
+- [Spring Vault — VaultTransitOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransitOperations.html): `rewrap`, `rotate` signatures and overloads.
+- [Spring Vault — VaultTransitContext](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultTransitContext.html): passing context/nonce/key version in Java applications.
 
-**Điều cần nhớ:** rotate sinh phiên bản khóa mới; rewrap chuyển ciphertext đã tồn tại sang phiên bản đó mà không trả plaintext ra ứng dụng; Spring Vault giúp thực hiện lời gọi, còn ứng dụng chịu trách nhiệm cập nhật dữ liệu, phân quyền và theo dõi tiến độ migration.
+**Key takeaway:** rotate creates a new key version; rewrap transitions existing ciphertext to that version without returning plaintext to the application; Spring Vault executes the Vault call, while the application remains responsible for updating data, enforcing least privilege, and tracking migration progress.

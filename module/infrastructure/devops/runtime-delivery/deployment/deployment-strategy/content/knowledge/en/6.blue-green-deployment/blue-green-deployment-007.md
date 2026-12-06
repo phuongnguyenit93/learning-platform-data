@@ -1,275 +1,275 @@
-# Đánh giá việc dùng chung hoặc tách cơ sở dữ liệu giữa hai môi trường
+# Evaluating Sharing vs. Separating Databases Between Two Environments
 
-## 1. Blue-Green không chỉ là hai nhóm ứng dụng
+## 1. Blue-Green Is More Than Two Application Groups
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, bạn học cách so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Với Blue-Green, một quyết định kiến trúc quan trọng là **Blue và Green sẽ dùng chung cơ sở dữ liệu hay mỗi môi trường có database riêng?**
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, you learn to compare Recreate, Rolling Update, Blue-Green, and Canary across downtime, resources, and risk; practice traffic shifting, health checks, release observability, ensuring data compatibility, and rolling back on Kubernetes or cloud platforms. With Blue-Green, a crucial architectural decision is: **will Blue and Green share a database, or will each environment have its own database?**
 
-Blue là môi trường đang phục vụ người dùng. Green là môi trường mới được dựng song song, kiểm tra trước khi chuyển traffic. Có thể chuyển traffic HTTP bằng Service, Gateway, Ingress hoặc load balancer, nhưng thao tác đó không tự chuyển dữ liệu và không tự giải quyết các giao dịch đang ghi.
+Blue is the environment currently serving users. Green is the new environment provisioned in parallel and tested before shifting traffic. HTTP traffic can be switched using a Service, Gateway, Ingress, or load balancer, but that operation does not move data or resolve in-flight writes.
 
-Database thường tồn tại lâu hơn một phiên bản ứng dụng. Nó lưu trạng thái nghiệp vụ, giao dịch, lịch sử, hàng đợi, phiên hoặc dữ liệu mà nhiều dịch vụ cùng sử dụng. Vì vậy, quyết định dùng chung hay tách database ảnh hưởng trực tiếp đến tính nhất quán, độ phức tạp cutover, khả năng rollback, chi phí và phạm vi sự cố.
+Databases typically outlive any single application release. They store business state, transactions, history, queues, sessions, or data shared by multiple services. Therefore, deciding whether to share or separate databases directly affects consistency, cutover complexity, rollback capability, cost, and blast radius.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Blue-Green dùng chung database, dùng database riêng và mô hình kết hợp.
-- Phân tích ảnh hưởng của mỗi mô hình đến consistency, replication lag, write ownership và rollback.
-- Lập kế hoạch migration dữ liệu và schema trước khi chuyển traffic.
-- Thiết kế cutover có kiểm soát, ngăn hai môi trường ghi đồng thời ngoài ý muốn.
-- Chọn mô hình dựa trên downtime, yêu cầu dữ liệu, năng lực vận hành và mục tiêu phục hồi.
+- Distinguish shared-database Blue-Green, separate-database Blue-Green, and hybrid models.
+- Analyze each model's impact on consistency, replication lag, write ownership, and rollback.
+- Plan data and schema migrations before shifting traffic.
+- Design controlled cutovers that prevent unintended concurrent writes by both environments.
+- Select a model based on downtime, data requirements, operational capability, and recovery objectives.
 
-## 2. Ba mô hình dữ liệu thường gặp
+## 2. Three Common Data Models
 
-### 2.1. Hai môi trường ứng dụng dùng chung một database
+### 2.1. Both Application Environments Share One Database
 
-Blue và Green có connection string trỏ đến cùng một database hoặc cùng một cụm database. Traffic chính vẫn đi đến Blue; Green được kiểm tra trước khi chuyển. Khi Green bắt đầu phục vụ, cả hai phiên bản có thể cùng đọc/ghi database trong giai đoạn chuyển tiếp hoặc rollback.
+Blue and Green hold connection strings pointing to the same database or database cluster. Primary traffic still goes to Blue; Green is tested before switching. Once Green begins serving, both versions may read/write the database during the transition or rollback period.
 
 ```mermaid
 flowchart TD
-    U[Người dùng] --> R[Gateway / Load Balancer]
-    R --> B[Blue: ứng dụng v1]
-    R -. sau cutover .-> G[Green: ứng dụng v2]
-    B --> D[(Database dùng chung)]
+    U[Users] --> R[Gateway / Load Balancer]
+    R --> B[Blue: application v1]
+    R -. after cutover .-> G[Green: application v2]
+    B --> D[(Shared database)]
     G --> D
 ```
 
-Ưu điểm là không cần sao chép toàn bộ dữ liệu sang một database khác. Cả hai môi trường nhìn thấy cùng trạng thái mới nhất; việc chuyển traffic thường đơn giản và ít bước đồng bộ dữ liệu. Chi phí database có thể thấp hơn so với duy trì hai cụm độc lập.
+The advantage is avoiding copying all data to another database. Both environments see the same latest state; traffic switching is usually simpler with fewer data-sync steps. Database costs can be lower than maintaining two independent clusters.
 
-Đổi lại, Blue và Green bị ràng buộc bởi cùng schema, dữ liệu và giới hạn tài nguyên. Migration của Green có thể làm Blue lỗi nếu xóa/đổi cột hoặc thay đổi ý nghĩa dữ liệu quá sớm. Green có thể làm thay đổi record, cache reference hoặc event mà Blue không hiểu. Một lỗi query, connection leak hoặc migration khóa bảng cũng có thể ảnh hưởng cả hai màu.
+In return, Blue and Green are bound by the same schema, data, and resource limits. A Green migration can break Blue if it drops/renames columns or alters data semantics too early. Green may modify records, cache references, or events that Blue does not understand. A bad query, connection leak, or table-locking migration can also impact both colors.
 
-Điều kiện quan trọng: trong toàn bộ thời gian Blue còn là phương án quay lại, schema và dữ liệu phải tương thích với Blue. Nếu Green ghi giá trị mà v1 không đọc được, chuyển routing về Blue vẫn có thể khiến ứng dụng lỗi.
+Critical condition: for the entire time Blue remains a fallback option, schemas and data must remain compatible with Blue. If Green writes values `v1` cannot read, switching routing back to Blue can still break the application.
 
-### 2.2. Mỗi môi trường có database riêng
+### 2.2. Each Environment Has Its Own Database
 
-Blue sử dụng database Blue; Green sử dụng database Green. Green thường được khởi tạo từ snapshot/backup của Blue, sau đó dữ liệu có thể được đồng bộ tiếp bằng replication hoặc change data capture (CDC). Khi cutover, traffic và quyền ghi được chuyển sang database Green theo kế hoạch.
+Blue uses the Blue database; Green uses the Green database. Green is typically initialized from a snapshot/backup of Blue, after which data may be kept synced via replication or change data capture (CDC). At cutover, traffic and write ownership shift to the Green database per plan.
 
 ```mermaid
 flowchart TD
-    U[Người dùng] --> R[Gateway / Load Balancer]
-    R --> B[Blue: ứng dụng v1]
-    R -. sau cutover .-> G[Green: ứng dụng v2]
-    B --> DB[(Database Blue)]
-    G --> DG[(Database Green)]
+    U[Users] --> R[Gateway / Load Balancer]
+    R --> B[Blue: application v1]
+    R -. after cutover .-> G[Green: application v2]
+    B --> DB[(Blue Database)]
+    G --> DG[(Green Database)]
     DB -. snapshot / CDC .-> DG
 ```
 
-Ưu điểm là cách ly dữ liệu và tải database giữa hai môi trường. Green có thể thử migration hoặc thay đổi schema mà không tác động trực tiếp database Blue. Có thể kiểm tra khả năng restore, nâng cấp database engine, index hoặc cấu hình trên Green trước khi chuyển traffic. Khi Blue đang phục vụ, một lỗi ghi dữ liệu thử nghiệm trên Green không làm thay đổi database Blue nếu hai hệ thống thực sự độc lập.
+The advantage is isolating data and database load between the two environments. Green can test migrations or schema changes without directly affecting the Blue database. You can validate restores, database engine upgrades, indexes, or configuration changes on Green before switching traffic. While Blue serves, a test-write bug on Green will not corrupt the Blue database if the two systems are truly independent.
 
-Đổi lại, dữ liệu hai bên không tự đồng nhất. Snapshot chỉ phản ánh trạng thái tại một thời điểm; các giao dịch phát sinh sau snapshot phải được đồng bộ hoặc xử lý khi cutover. Replication có độ trễ, có thể cần thời gian catch-up và phải xử lý thứ tự giao dịch, conflict, sequence/identity, large object, extension, quyền và các phụ thuộc ngoài database. Nếu Green đã nhận ghi mới, chuyển về Blue sẽ cần đồng bộ ngược hoặc đối soát dữ liệu; không thể chỉ đổi connection string và giả định dữ liệu tự quay lại.
+In return, the two sides' data is not automatically consistent. A snapshot reflects only a point in time; transactions committed after the snapshot must be synced or handled at cutover. Replication has lag, may need catch-up time, and must handle transaction ordering, conflicts, sequences/identities, large objects, extensions, permissions, and external dependencies. Once Green accepts new writes, reverting to Blue requires reverse sync or reconciliation; you cannot merely swap connection strings and assume data reverts automatically.
 
-Mô hình này phù hợp khi yêu cầu cách ly cao, thay đổi database lớn, cần kiểm tra nâng cấp engine hoặc cần giảm blast radius. Nó đòi hỏi quy trình dữ liệu và năng lực vận hành mạnh hơn.
+This model fits high isolation needs, major database changes, engine upgrade verification, or reducing blast radius. It demands stronger data workflows and operational maturity.
 
-### 2.3. Mô hình kết hợp
+### 2.3. Hybrid Model
 
-Không phải mọi thành phần dữ liệu đều cần chọn chung hoặc tách theo cùng một cách. Hệ thống có thể dùng chung database giao dịch chính nhưng tách cache, search index, analytics store hoặc queue consumer. Một mô hình khác là Green dùng database clone để kiểm tra read-only, trong khi thao tác ghi nghiệp vụ vẫn bị chặn cho đến cutover.
+Not every data component needs the same shared-or-separate choice. A system may share the primary transactional database while separating caches, search indexes, analytics stores, or queue consumers. Another pattern has Green use a database clone for read-only verification while business writes remain blocked until cutover.
 
 ```mermaid
 flowchart TD
-    B[Blue v1] --> D[(Database giao dịch dùng chung)]
+    B[Blue v1] --> D[(Shared transactional database)]
     G[Green v2] --> D
-    B --> CB[(Cache Blue)]
-    G --> CG[(Cache Green)]
-    B --> QB[(Queue / consumer Blue)]
-    G --> QG[(Queue / consumer Green)]
-    D -. snapshot / read replica .-> DG[(Bản sao kiểm thử)]
+    B --> CB[(Blue Cache)]
+    G --> CG[(Green Cache)]
+    B --> QB[(Blue Queue / consumer)]
+    G --> QG[(Green Queue / consumer)]
+    D -. snapshot / read replica .-> DG[(Test copy)]
 ```
 
-Mô hình kết hợp có thể giảm rủi ro ở những thành phần dễ bị ảnh hưởng bởi format mới, nhưng làm tăng số đường kết nối và cấu hình cần kiểm soát. Cần ghi rõ thành phần nào dùng chung, thành phần nào tách riêng, ai là chủ sở hữu ghi và dữ liệu được đồng bộ theo chiều nào.
+The hybrid model reduces risk in components sensitive to new formats, but increases the number of connection paths and configurations to manage. Document explicitly which components are shared, which are separate, who owns writes, and in which direction data flows.
 
-## 3. So sánh dùng chung và tách database
+## 3. Comparing Shared vs. Separate Databases
 
-| Tiêu chí | Database dùng chung | Database riêng cho Blue và Green |
+| Criterion | Shared database | Separate databases for Blue and Green |
 | --- | --- | --- |
-| Nguồn dữ liệu | Một nguồn trạng thái chính | Hai bản dữ liệu cần đồng bộ và quản lý quyền ghi |
-| Tính mới của dữ liệu | Hai môi trường nhìn thấy cùng dữ liệu đã commit | Green có thể trễ so với Blue do replication lag |
-| Độ phức tạp chuẩn bị | Thấp hơn nếu schema tương thích | Cao hơn: snapshot, replication/CDC, kiểm tra consistency và cutover |
-| Cách ly lỗi | Thấp; query/migration/tải của một màu có thể ảnh hưởng màu kia | Cao hơn về database và tài nguyên; lỗi ở ứng dụng hoặc hệ thống ngoài vẫn có thể lan |
-| Kiểm tra migration | Phải giữ tương thích với phiên bản đang dùng chung DB | Có thể thử migration trên bản sao Green trước cutover |
-| Cutover | Chủ yếu đổi routing ứng dụng, nhưng cần quản lý write/compatibility | Cần chuyển routing và quyền ghi/nguồn dữ liệu; phải bắt kịp thay đổi cuối |
-| Rollback sau khi Green đã ghi | Có thể chuyển về Blue nếu Blue hiểu mọi dữ liệu Green đã ghi | Cần đồng bộ ngược, reconcile hoặc phục hồi có kiểm soát |
-| Tài nguyên/chi phí | Thường ít tốn database hơn, nhưng tải có thể tăng khi cả hai cùng chạy | Tốn thêm compute/storage/backup/monitoring và chi phí replication |
-| Phù hợp | Thay đổi ứng dụng tương thích schema, cutover đơn giản, database đủ capacity | Migration lớn, nâng cấp engine, cần cách ly hoặc yêu cầu kiểm thử độc lập |
+| Source of truth | Single primary state source | Two data copies requiring sync and write-ownership control |
+| Data freshness | Both environments see the same committed data | Green may lag behind Blue due to replication lag |
+| Preparation complexity | Lower if schemas remain compatible | Higher: snapshots, replication/CDC, consistency checks, and cutover |
+| Fault isolation | Low; queries/migrations/load from one color can affect the other | Higher for database and resources; app or external faults can still propagate |
+| Migration testing | Must stay compatible with the version sharing the DB | Can test migrations on the Green copy prior to cutover |
+| Cutover | Primarily switches app routing, though writes/compatibility must be managed | Must switch routing and write ownership/data source; must catch up final changes |
+| Rollback after Green writes | Can switch back to Blue if Blue understands all Green-written data | Requires reverse sync, reconciliation, or controlled recovery |
+| Resources/cost | Usually lower DB cost, though load rises while both run | Extra compute/storage/backup/monitoring and replication costs |
+| Best fit | Schema-compatible app changes, simple cutovers, DB has headroom | Major migrations, engine upgrades, isolation needs, or independent testing |
 
-Không có mô hình nào tự động an toàn hơn trong mọi trường hợp. Database riêng tạo ranh giới cách ly tốt hơn nhưng làm phát sinh bài toán đồng bộ và cutover dữ liệu. Database dùng chung đơn giản hóa nguồn dữ liệu nhưng yêu cầu tương thích chặt chẽ giữa các phiên bản.
+Neither model is automatically safer in every scenario. Separate databases provide stronger isolation boundaries but introduce synchronization and data-cutover complexity. Shared databases simplify the data source but demand strict cross-version compatibility.
 
-## 4. Rủi ro khi Blue và Green dùng chung database
+## 4. Risks When Blue and Green Share a Database
 
-### 4.1. Schema không tương thích
+### 4.1. Incompatible Schemas
 
-Ví dụ v1 đọc cột `customer_name`; v2 chuyển sang `buyer_name` và xóa cột cũ trong cùng lần phát hành. Nếu Green gặp lỗi sau cutover và cần chuyển về Blue, v1 có thể không khởi động hoặc query thất bại vì cột đã bị xóa.
+For example, `v1` reads `customer_name`; `v2` switches to `buyer_name` and drops the old column in the same release. If Green fails after cutover and must revert to Blue, `v1` may fail to start or crash on queries because the column is gone.
 
-Giải pháp thường dùng là **Expand → Migrate → Contract**:
+The standard solution is **Expand → Migrate → Contract**:
 
-1. **Expand:** thêm cột/bảng mới theo cách v1 vẫn chạy được; chưa xóa cấu trúc cũ.
-2. **Migrate:** triển khai v2 đọc được dữ liệu cũ và mới; backfill dữ liệu theo lô. Nếu dual-write, cần xác định nguồn dữ liệu chuẩn và xử lý trường hợp chỉ một trong hai lần ghi thành công.
-3. **Contract:** chỉ xóa cột hoặc ngừng hỗ trợ format cũ sau khi Blue không còn là phương án rollback và không còn client/job nào phụ thuộc.
+1. **Expand:** add new columns/tables so `v1` still runs; do not drop old structures yet.
+2. **Migrate:** deploy `v2` able to read old and new data; backfill data in batches. If using dual-write, define the source of truth and handle cases where only one write succeeds.
+3. **Contract:** drop old columns or stop supporting old formats only after Blue is no longer a rollback option and no clients/jobs depend on them.
 
-Migration expand thường được triển khai trước hoặc độc lập với cutover ứng dụng. Migration contract nên để ở release sau khi đã hết cửa sổ rollback.
+Expand migrations are usually deployed ahead of or independently from application cutover. Contract migrations belong in a later release after the rollback window closes.
 
-### 4.2. Thay đổi ý nghĩa dữ liệu
+### 4.2. Changing Data Semantics
 
-Không chỉ thay đổi tên cột mới gây lỗi. Ví dụ v2 ghi enum `PAYMENT_AUTHORIZED`, trong khi v1 chỉ biết `PENDING`, `PAID` và `FAILED`. Query hoặc business logic của v1 có thể xử lý sai trạng thái mới dù schema không đổi.
+Column renames are not the only source of failure. For instance, `v2` writes enum value `PAYMENT_AUTHORIZED`, whereas `v1` only recognizes `PENDING`, `PAID`, and `FAILED`. `v1`'s queries or business logic may mishandle the new state even though the SQL schema did not break.
 
-Trước cutover, lập ma trận giá trị và hành vi mà từng phiên bản hỗ trợ. Có thể dùng giá trị trung gian tương thích, feature flag hoặc trì hoãn ghi format mới cho đến khi không cần rollback về v1. Kiểm thử dữ liệu do v2 ghi bằng chính binary v1 là một bước cần có khi muốn giữ khả năng quay lại.
+Before cutover, map out the values and behaviors supported by each version. Use compatible intermediate values, feature flags, or defer writing the new format until rolling back to `v1` is no longer needed. Testing data written by `v2` against the actual `v1` binary is essential if keeping fallback capability.
 
-### 4.3. Cạnh tranh ghi và tác vụ chạy hai lần
+### 4.3. Write Contention and Duplicate Tasks
 
-Trong lúc hai môi trường cùng chạy, cả Blue và Green có thể chạy worker, scheduler hoặc CronJob. Nếu cùng xử lý một hàng đợi hoặc cùng quét bảng công việc, một tác vụ có thể bị xử lý hai lần, ghi đè kết quả hoặc gửi thông báo trùng.
+While both environments run concurrently, both Blue and Green may run workers, schedulers, or CronJobs. If both process the same queue or scan the same job table, a task may execute twice, overwrite results, or send duplicate notifications.
 
-Hãy xác định quyền sở hữu cho từng writer:
+Define ownership for every writer:
 
-- API Blue và Green có được phép cùng ghi bảng giao dịch không?
-- Worker nào được consume queue trong giai đoạn overlap?
-- CronJob nào được chạy; có leader election, distributed lock hoặc fencing token không?
-- Retry có idempotent không; có unique constraint/idempotency key để chặn xử lý trùng không?
-- Có giao dịch dài hoặc job đã bắt đầu trước cutover cần drain không?
+- Are Blue and Green APIs allowed to write to transaction tables simultaneously?
+- Which workers may consume queues during the overlap period?
+- Which CronJobs may run; are leader election, distributed locks, or fencing tokens in place?
+- Are retries idempotent; do unique constraints/idempotency keys block duplicate processing?
+- Are there long transactions or jobs started before cutover that need to drain?
 
-Nếu không cần Green xử lý ghi trước cutover, hãy giữ Green ở chế độ read-only hoặc tắt worker/scheduler. Nếu cần test chức năng ghi, dùng dữ liệu tổng hợp hoặc database clone cách ly, tránh tạo side effect production.
+If Green does not need to process writes before cutover, keep Green in read-only mode or disable workers/schedulers. If write functionality must be tested, use synthetic data or an isolated database clone to avoid production side effects.
 
-### 4.4. Tài nguyên database dùng chung
+### 4.4. Shared Database Resources
 
-Hai môi trường ứng dụng có thể tạo gần gấp đôi số connection, query, cache warm-up và tác vụ migration. Một bản release có thể không gây lỗi logic nhưng làm connection pool hoặc CPU database vượt ngưỡng. Cần tính tổng connection từ replica Blue, replica Green, worker, job và công cụ quản trị; theo dõi query latency, lock wait, IOPS, storage, replication hoặc cache hit rate nếu có.
+Two application environments can nearly double connection counts, queries, cache warm-ups, and migration jobs. A release might have zero logic bugs yet still exhaust connection pools or database CPU. Sum connections across Blue replicas, Green replicas, workers, jobs, and admin tools; monitor query latency, lock waits, IOPS, storage, and replication or cache hit rates if applicable.
 
-### 4.5. Cache, queue và dịch vụ ngoài cũng là trạng thái dùng chung
+### 4.5. Caches, Queues, and External Services Are Also Shared State
 
-Chỉ kiểm tra database là chưa đủ. Blue và Green có thể dùng chung Redis, message broker, object storage, search index, identity provider hoặc API đối tác. Nếu v2 thay serializer cache hoặc schema event, v1 có thể lỗi dù database vẫn tương thích.
+Checking only the database is insufficient. Blue and Green may share Redis, message brokers, object storage, search indexes, identity providers, or partner APIs. If `v2` changes cache serializers or event schemas, `v1` can still fail even when the database is compatible.
 
-Hãy lập danh sách trạng thái cần đánh giá cùng database: cache key/TTL/serialization, event schema, consumer group, offset, session/token, file object, webhook và tác vụ bất đồng bộ. Blue-Green chỉ tách ứng dụng và database không tự cách ly những hệ thống còn lại.
+List all stateful components to evaluate alongside the database: cache keys/TTLs/serialization, event schemas, consumer groups, offsets, sessions/tokens, file objects, webhooks, and async jobs. Separating apps and databases alone does not isolate the remaining systems.
 
-## 5. Rủi ro khi Blue và Green dùng database riêng
+## 5. Risks When Blue and Green Use Separate Databases
 
-### 5.1. Snapshot không phải dữ liệu đồng bộ liên tục
+### 5.1. Snapshots Are Not Continuous Sync
 
-Giả sử tạo snapshot database Blue lúc 10:00. Green được restore từ snapshot đó lúc 10:10. Mọi giao dịch commit trên Blue từ 10:00 đến 10:10 chưa có trong Green, trừ khi có cơ chế replication hoặc được áp dụng lại. Nếu chuyển traffic ngay, người dùng có thể không thấy đơn hàng vừa tạo, số dư hoặc trạng thái thanh toán mới nhất.
+Suppose you snapshot the Blue database at 10:00 and restore Green from it at 10:10. Any transaction committed on Blue between 10:00 and 10:10 is missing from Green unless replicated or replayed. Shifting traffic immediately can cause users to miss recent orders, balances, or payment updates.
 
-Vì vậy, phải xác định điểm đồng bộ cuối cùng và độ trễ cho phép. Nếu yêu cầu gần như không mất dữ liệu, cần replication/CDC phù hợp và một giai đoạn ngắn quiesce/freeze write để Green bắt kịp trước cutover.
+Therefore, define the final sync point and allowable lag. If near-zero data loss is required, use proper replication/CDC and a brief quiesce/write-freeze window so Green catches up prior to cutover.
 
-### 5.2. Replication lag và tính nhất quán
+### 5.2. Replication Lag and Consistency
 
-Replication bất đồng bộ thường có độ trễ. Một giao dịch đã commit trên Blue chưa chắc đã có ngay trên Green. Cần đo lag theo thời gian hoặc vị trí log (ví dụ LSN/GTID tùy hệ quản trị), đặt ngưỡng chấp nhận, và xác nhận Green đã nhận mọi thay đổi trước điểm cutover.
+Asynchronous replication incurs lag. A transaction committed on Blue may not yet appear on Green. Measure lag by time or log position (e.g., LSN/GTID depending on the engine), set an acceptance threshold, and confirm Green has applied all changes before cutover.
 
-Nếu replication đồng bộ, có thể giảm nguy cơ mất dữ liệu đã xác nhận nhưng đổi lại độ trễ ghi và khả năng sẵn sàng phụ thuộc hệ thống replication. Không giả định “replication enabled” đồng nghĩa hai database hoàn toàn giống nhau; cần kiểm tra trạng thái, lỗi apply, sequence, schema, object và các loại dữ liệu không được replication tự động bao phủ.
+Synchronous replication lowers the risk of losing committed data, at the expense of write latency and coupling availability to the replication system. Never assume "replication enabled" guarantees identical databases; check status, apply errors, sequences, schemas, objects, and data types not covered automatically by replication.
 
-### 5.3. Hai chiều ghi gây xung đột
+### 5.3. Bidirectional Writes Cause Conflicts
 
-Nếu Blue và Green đều nhận ghi trong cùng giai đoạn, thay đổi có thể đi theo hai hướng và tạo conflict. Một CDC pipeline một chiều từ Blue sang Green không tự giải quyết ghi phát sinh ở Green; khi muốn quay lại Blue, phải có cơ chế reverse replication được thiết kế và thử nghiệm, hoặc quy trình đối soát/merge riêng.
+If both Blue and Green accept writes simultaneously, changes can diverge and conflict. A one-way CDC pipeline from Blue to Green does not sync writes originating on Green; returning to Blue requires a designed, tested reverse-replication mechanism or a dedicated reconciliation/merge workflow.
 
-Đối với database giao dịch, cách an toàn thường là **một nguồn ghi có thẩm quyền tại một thời điểm**. Khi chuyển quyền ghi, phải có bước fencing: ngăn writer cũ tiếp tục ghi sau khi quyền đã chuyển. Có thể thực hiện bằng cách dừng ứng dụng/worker, thu hồi quyền ghi, đổi endpoint/credential hoặc dùng cơ chế lease/epoch phù hợp với kiến trúc. Chỉ đổi load balancer không bảo đảm writer cũ đã dừng.
+For transactional databases, the safest approach is typically **one authoritative writer at a time**. When transferring write ownership, include a fencing step: prevent the old writer from continuing writes after ownership transfers. Accomplish this by stopping old apps/workers, revoking write privileges, switching endpoints/credentials, or using architecture-appropriate leases/epochs. Simply switching a load balancer does not guarantee old writers have stopped.
 
-### 5.4. Rollback không đơn giản là chuyển lại connection string
+### 5.4. Rollback Is Not Merely Reverting a Connection String
 
-Sau khi Green nhận traffic, người dùng có thể tạo giao dịch mới chỉ tồn tại ở database Green. Nếu lập tức chuyển traffic về Blue, những giao dịch đó có thể biến mất khỏi góc nhìn của ứng dụng, gây mất đơn, sai số dư hoặc trạng thái không nhất quán.
+Once Green receives traffic, users create new transactions existing only in the Green database. Switching traffic straight back to Blue can make those transactions vanish from the app's view, causing lost orders, wrong balances, or inconsistent state.
 
-Trước khi cutover, phải quyết định cách xử lý dữ liệu mới nếu rollback:
+Before cutover, decide how new data will be handled upon rollback:
 
-- Replicate thay đổi Green về Blue theo chiều ngược đã được kiểm chứng.
-- Reconcile/merge theo khóa nghiệp vụ, version và quy tắc conflict.
-- Giữ Green là nguồn dữ liệu chính trong khi rollback riêng ứng dụng về binary cũ, nếu schema và contract tương thích.
-- Dừng ghi, đối soát và thực hiện forward-fix thay vì quay database về bản cũ.
-- Restore từ backup chỉ khi đã xác định rõ RPO, write nào sẽ mất và có chấp thuận phù hợp.
+- Replicate Green changes back to Blue via a pre-verified reverse direction.
+- Reconcile/merge using business keys, versions, and conflict rules.
+- Keep Green as the primary data source while rolling back only the app binary to a compatible version, if schemas and contracts match.
+- Freeze writes, reconcile, and perform a forward-fix instead of reverting the database.
+- Restore from backup only when RPO, lost writes, and explicit approvals are clear.
 
-Không chạy reverse replication tùy tiện. Nếu cả hai phía đã nhận ghi, có thể cần giải quyết xung đột, khóa định danh, thứ tự giao dịch, sequence và tác động ngoài database. Thao tác phục hồi phải dựa trên runbook đã diễn tập.
+Never trigger ad-hoc reverse replication. If both sides received writes, you may need to resolve conflicts, identity keys, transaction ordering, sequences, and external side effects. Recovery actions must follow a rehearsed runbook.
 
-## 6. Lập kế hoạch cutover khi dùng chung database
+## 6. Planning Cutover with a Shared Database
 
-Với database dùng chung, trọng tâm là schema/data compatibility, quyền writer và tải database. Một trình tự tham khảo:
+With a shared database, the focus is schema/data compatibility, writer ownership, and database load. A reference sequence:
 
-1. Ghi lại schema hiện tại, phiên bản migration, backup status và baseline hiệu năng.
-2. Triển khai các migration **Expand** tương thích với v1; kiểm tra lock, thời gian chạy và ảnh hưởng tải.
-3. Dựng Green với cấu hình kết nối đúng; trước cutover, giữ chức năng ghi/worker không cần thiết ở chế độ tắt hoặc read-only.
-4. Chạy smoke test an toàn trên Green. Dùng dữ liệu thử nghiệm hoặc các endpoint chỉ đọc; không phát sinh giao dịch production ngoài ý muốn.
-5. Kiểm tra v1 đọc được dữ liệu mà v2 có thể ghi, bao gồm enum, null/default và trạng thái mới.
-6. Xác định thời điểm chuyển traffic; drain request dài, quản lý session và worker theo kế hoạch.
-7. Chuyển route sang Green, theo dõi metric ứng dụng và database; xác nhận chỉ writer dự kiến đang hoạt động.
-8. Giữ Blue trong cửa sổ rollback. Không thực hiện migration Contract cho đến khi quyết định giữ Green và hết nhu cầu quay lại v1.
+1. Record current schema, migration version, backup status, and performance baseline.
+2. Apply **Expand** migrations compatible with `v1`; check locks, execution time, and load impact.
+3. Provision Green with right connection settings; prior to cutover, keep unnecessary write features/workers disabled or read-only.
+4. Run safe smoke tests on Green. Use test data or read-only endpoints; do not generate unintended production transactions.
+5. Verify `v1` can read data that `v2` may write, including enums, nulls/defaults, and new states.
+6. Set the traffic switch time; drain long requests and manage sessions and workers per plan.
+7. Shift routes to Green, monitor app and database metrics; verify only intended writers operate.
+8. Retain Blue during the rollback window. Do not run Contract migrations until deciding to keep Green and no longer needing to revert to `v1`.
 
-Nếu có lỗi, có thể chuyển traffic về Blue khi schema và dữ liệu vẫn tương thích. Nếu Green đã ghi dữ liệu mới, kiểm tra v1 có đọc được các thay đổi đó không trước khi chuyển. Không đảo migration phá hủy chỉ để khớp với binary cũ.
+If an error occurs, traffic can revert to Blue while schemas and data remain compatible. If Green wrote new data, verify `v1` can read those changes before switching. Never run destructive down-migrations just to fit an old binary.
 
-## 7. Lập kế hoạch cutover khi dùng database riêng
+## 7. Planning Cutover with Separate Databases
 
-Với database riêng, trọng tâm là đồng bộ dữ liệu và chuyển quyền ghi. Quy trình dưới đây là mẫu khái niệm; cách thực hiện phụ thuộc hệ quản trị, replication engine, cloud database và yêu cầu RPO/RTO.
+With separate databases, the focus is data synchronization and write-ownership transfer. The workflow below is a conceptual template; implementation depends on the DBMS, replication engine, cloud database, and RPO/RTO requirements.
 
-### Giai đoạn A: chuẩn bị và seed dữ liệu
+### Phase A: Prepare and Seed Data
 
-1. Tạo database Green với phiên bản engine, extension, collation, timezone, encoding, parameter và quyền tương ứng.
-2. Áp dụng schema tương thích hoặc migration đã được kiểm tra trên bản sao.
-3. Tạo snapshot/backup nhất quán từ Blue và restore vào Green, hoặc dùng cơ chế seed phù hợp.
-4. Thiết lập replication/CDC một chiều từ Blue sang Green nếu cần theo kịp write đang tiếp diễn.
-5. Xác nhận các bảng, index, sequence/identity, constraint, large object, stored procedure và quyền đã được chuyển đầy đủ.
+1. Create the Green database with matching engine version, extensions, collation, timezone, encoding, parameters, and permissions.
+2. Apply compatible schemas or migrations already tested on a copy.
+3. Take a consistent snapshot/backup from Blue and restore into Green, or use an appropriate seeding mechanism.
+4. Establish one-way replication/CDC from Blue to Green if continuous writes must be tracked.
+5. Verify all tables, indexes, sequences/identities, constraints, large objects, stored procedures, and privileges transferred completely.
 
-### Giai đoạn B: kiểm chứng khi Blue vẫn là nguồn ghi
+### Phase B: Verify While Blue Remains Write Source
 
-1. Theo dõi replication lag và lỗi apply; đặt ngưỡng tối đa trước khi được phép cutover.
-2. So sánh số lượng record, checksum/hash theo lô hoặc tổng hợp nghiệp vụ phù hợp. Chú ý các bảng thay đổi liên tục và dữ liệu có thể không so sánh bằng một câu count đơn giản.
-3. Chạy query kiểm tra, contract test và smoke test read-only trên Green.
-4. Kiểm tra hiệu năng, connection pool, index, query plan và capacity của Green.
-5. Xác định rõ replication có bao phủ DDL, sequence, large object và các loại dữ liệu cần thiết hay không.
+1. Monitor replication lag and apply errors; set a maximum threshold required before cutover.
+2. Compare record counts, batch checksums/hashes, or relevant business aggregates. Account for continuously changing tables where simple counts will not match statically.
+3. Run verification queries, contract tests, and read-only smoke tests on Green.
+4. Check Green performance, connection pools, indexes, query plans, and capacity.
+5. Confirm whether replication covers DDL, sequences, large objects, and all required data types.
 
-### Giai đoạn C: chuyển quyền ghi và traffic
+### Phase C: Transfer Write Ownership and Traffic
 
-1. Thông báo cửa sổ cutover và chuẩn bị điều phối.
-2. Dừng hoặc quiesce các writer trên Blue: API, worker, CronJob, consumer và tác vụ batch liên quan.
-3. Chờ các transaction đang mở kết thúc hoặc xử lý theo quy trình; xác nhận không còn writer cũ.
-4. Chờ replication catch up đến điểm đồng bộ cuối cùng; xác minh lag đạt ngưỡng chấp nhận và dữ liệu quan trọng khớp.
-5. Fencing Blue để không thể tiếp tục ghi; ghi nhận mốc chuyển quyền sở hữu dữ liệu.
-6. Bật quyền ghi cho Green, xác nhận kết nối ứng dụng trỏ đúng database và chạy kiểm tra nghiệp vụ có kiểm soát.
-7. Chuyển traffic sang Green; quan sát lỗi, latency, dữ liệu và queue.
+1. Announce the cutover window and prepare coordination.
+2. Stop or quiesce writers on Blue: APIs, workers, CronJobs, consumers, and related batch jobs.
+3. Wait for open transactions to finish or handle per procedure; confirm no old writers remain.
+4. Wait for replication to catch up to the final sync point; verify lag meets thresholds and critical data matches.
+5. Fence Blue so it cannot keep writing; record the data ownership transfer timestamp.
+6. Enable write permissions for Green, confirm app connections point to the right database, and run controlled business checks.
+7. Shift traffic to Green; monitor errors, latency, data, and queues.
 
-### Giai đoạn D: sau cutover
+### Phase D: Post-Cutover
 
-1. Theo dõi database Green là nguồn ghi có thẩm quyền.
-2. Giữ database Blue ở trạng thái read-only hoặc cách ly ghi trong thời gian rollback đã định.
-3. Ghi lại giao dịch mới phát sinh trên Green và cơ chế phục hồi nếu cần quay lại.
-4. Chỉ tắt replication/loại Blue khi đã hết cửa sổ rollback và dữ liệu được xác nhận.
+1. Monitor the Green database as the authoritative write source.
+2. Keep the Blue database read-only or write-isolated throughout the defined rollback period.
+3. Track new transactions generated on Green and recovery mechanisms if fallback is needed.
+4. Disable replication / retire Blue only after the rollback window closes and data is confirmed.
 
-Trong nhiều hệ thống, bước quiesce và catch-up tạo ra một khoảng ngắn không nhận write hoặc phải xếp hàng request. Cần đo và thông báo khoảng này. Nếu yêu cầu gần như zero downtime, cần kiến trúc replication, routing và write ownership phức tạp hơn; không thể đạt chỉ bằng việc tạo hai database và đổi DNS.
+In many systems, the quiesce and catch-up step creates a brief period with no writes accepted or queued requests. Measure and communicate this window. If near-zero downtime is required, more complex replication, routing, and write-ownership architectures are needed; this cannot be solved simply by creating two databases and flipping DNS.
 
-## 8. Kiểm tra tính nhất quán dữ liệu
+## 8. Verifying Data Consistency
 
-Không chỉ so sánh số lượng record. Chọn phép kiểm tra dựa trên invariant nghiệp vụ và đặc điểm database.
+Do not compare only record counts. Choose checks based on business invariants and database characteristics.
 
-| Phạm vi | Kiểm tra gợi ý | Lưu ý |
+| Scope | Suggested check | Notes |
 | --- | --- | --- |
-| Số lượng record | Count theo bảng hoặc phân vùng | Dữ liệu đang ghi có thể làm hai lần đếm lệch tạm thời |
-| Nội dung | Checksum/hash theo khóa hoặc theo batch | Chuẩn hóa cách serialize và bỏ qua cột biến động không liên quan |
-| Quan hệ | Foreign key, orphan record, constraint violation | Xác minh cả constraint đã được tạo và validate |
-| Giao dịch | Tổng tiền, số đơn, trạng thái thanh toán, ledger balance | So sánh invariant nghiệp vụ quan trọng hơn tổng count |
-| Thứ tự thay đổi | LSN/GTID/offset hoặc watermark CDC | Xác nhận Green đã apply đến mốc cuối cùng cần thiết |
-| Sequence/identity | Giá trị sequence tiếp theo và khóa đã dùng | Tránh trùng ID khi Green bắt đầu ghi |
-| Dữ liệu ngoài bảng | Large object, file/object storage, extension, procedure | Có thể cần cơ chế copy riêng |
-| Quyền và bảo mật | Role, grants, encryption, network access, audit | Không sao chép quyền rộng hơn mức cần thiết |
+| Record counts | Count by table or partition | Active writes can cause transient count mismatches |
+| Content | Checksums/hashes by key or batch | Normalize serialization and exclude irrelevant volatile columns |
+| Relationships | Foreign keys, orphan records, constraint violations | Confirm constraints are both created and validated |
+| Transactions | Total amounts, order counts, payment states, ledger balances | Comparing business invariants matters more than raw counts |
+| Change ordering | LSN/GTID/offsets or CDC watermarks | Confirm Green applied up to the final required mark |
+| Sequences/identities | Next sequence values and used keys | Prevent ID collisions when Green begins writing |
+| Out-of-table data | Large objects, file/object storage, extensions, procedures | May require separate copy mechanisms |
+| Permissions & security | Roles, grants, encryption, network access, audits | Do not copy overly broad privileges |
 
-Với bảng lớn, thực hiện so sánh theo batch hoặc partition để tránh tạo tải đột biến. Nếu dữ liệu thay đổi liên tục, dùng watermark hoặc chốt một thời điểm quiesce để so sánh phần cuối. Lưu câu truy vấn, phạm vi, thời điểm, kết quả, sai lệch và người xác nhận.
+For large tables, compare by batch or partition to avoid load spikes. If data changes continuously, use watermarks or set a quiesce timestamp for final comparison. Archive queries, scope, timestamps, outcomes, discrepancies, and sign-offs.
 
-## 9. Chọn mô hình theo yêu cầu
+## 9. Choosing a Model Based on Requirements
 
-| Điều kiện | Mô hình thường phù hợp | Cần chứng minh |
+| Condition | Typically suitable model | Must prove |
 | --- | --- | --- |
-| Chỉ thay đổi code, schema không đổi hoặc tương thích ngược | Dùng chung database | v1/v2 cùng đọc ghi an toàn; tải DB đủ cho overlap |
-| Thêm field/cột theo Expand → Migrate → Contract | Dùng chung database | v1 chịu được schema mở rộng; v2 hỗ trợ dữ liệu cũ; chưa Contract trong cửa sổ rollback |
-| Migration lớn, thay engine hoặc thay cấu trúc sâu | Database Green riêng | Snapshot/CDC, consistency, cutover, quyền writer và rollback đã được diễn tập |
-| Cần kiểm tra Green mà không tác động production data | Database clone riêng, read-only hoặc dữ liệu tổng hợp | Không phát sinh write/side effect vào nguồn thật; dữ liệu được bảo vệ đúng chính sách |
-| Cần cách ly tải hoặc phạm vi sự cố database | Database riêng | Có capacity, backup, monitoring và vận hành độc lập cho cả hai |
-| Yêu cầu cutover rất nhanh nhưng không thể chấp nhận mất write | Có thể dùng chung DB hoặc tách với replication đồng bộ/catch-up chặt | Phải chứng minh write ownership, thời điểm commit, fencing và RPO thực tế |
-| Không có đội ngũ vận hành replication/CDC | Thường ưu tiên dùng chung nếu schema tương thích | Tránh tạo mô hình tách database vượt quá năng lực vận hành; nếu cần tách, đơn giản hóa cutover hoặc thuê managed capability đã hiểu rõ |
+| Code-only changes, unchanged or backward-compatible schema | Shared database | `v1`/`v2` read/write safely together; DB load covers overlap |
+| Adding fields/columns via Expand → Migrate → Contract | Shared database | `v1` tolerates expanded schema; `v2` handles old data; no Contract during rollback window |
+| Major migrations, engine upgrades, or deep structural changes | Separate Green database | Snapshot/CDC, consistency, cutover, writer fencing, and rollback rehearsed |
+| Need to test Green without touching production data | Separate database clone, read-only or synthetic data | No writes/side effects hit real source; data protected per policy |
+| Need to isolate database load or blast radius | Separate database | Independent capacity, backups, monitoring, and operations for both |
+| Very fast cutover required with zero tolerance for lost writes | Shared DB or separate with synchronous/tight catch-up replication | Must prove write ownership, commit point, fencing, and actual RPO |
+| No team experienced in operating replication/CDC | Usually prefer shared DB if schema is compatible | Avoid separate DB designs beyond operational capability; simplify cutover or use well-understood managed capabilities |
 
-Nếu yêu cầu rollback nhanh sau cutover, hãy đánh giá cả dữ liệu sẽ phát sinh trong khoảng rollback. Database dùng chung có thể giúp cả hai màu thấy cùng write, nhưng chỉ khi binary cũ hiểu format đó. Database riêng cách ly tốt hơn trước cutover, nhưng sau khi Green nhận write thì quay lại Blue phức tạp hơn. Đây là trade-off phải ghi rõ trong change plan.
+If fast post-cutover rollback is required, evaluate data generated during the rollback window as well. A shared database lets both colors see the same writes, but only when the old binary understands the format. Separate databases isolate better before cutover, yet falling back to Blue after Green takes writes is harder. Record this trade-off explicitly in the change plan.
 
-## 10. Thực hành Blue-Green trên Kubernetes hoặc cloud
+## 10. Blue-Green Practice on Kubernetes or Cloud
 
-Giả sử dịch vụ `orders` có hai Deployment `orders-blue` và `orders-green`. Service `orders` định tuyến đến Blue trước cutover. Database là dịch vụ managed bên ngoài cluster; ứng dụng nhận thông tin kết nối từ cấu hình và Secret được quản lý an toàn.
+Suppose the `orders` service has two Deployments: `orders-blue` and `orders-green`. The `orders` Service routes to Blue before cutover. The database is a managed service outside the cluster; the app receives connection details from securely managed configuration and Secrets.
 
-### 10.1. Mô hình dùng chung database
+### 10.1. Shared Database Model
 
 ```mermaid
 flowchart LR
-    R[Service / Gateway] -->|trước cutover| B[orders-blue v1]
-    R -. sau cutover .-> G[orders-green v2]
+    R[Service / Gateway] -->|before cutover| B[orders-blue v1]
+    R -. after cutover .-> G[orders-green v2]
     B --> D[(orders-db)]
     G --> D
 ```
 
-Trước cutover, xác nhận Blue và Green trỏ đến đúng database endpoint. Không in giá trị connection string hoặc password ra terminal/log. Kiểm tra v2 tương thích với schema hiện tại và v1 đọc được dữ liệu mà v2 có thể ghi. Tắt worker/scheduler Green trước khi cho phép xử lý công việc thật nếu chưa đến thời điểm chuyển quyền.
+Before cutover, confirm Blue and Green point to the right database endpoint. Never print connection strings or passwords to terminals/logs. Verify `v2` is compatible with the current schema and `v1` can read data `v2` might write. Disable Green workers/schedulers before allowing real job processing until ownership transfer.
 
-Một manifest Service đơn giản có thể chọn Blue bằng label:
+A simple Service manifest can select Blue by label:
 
 ```yaml
 apiVersion: v1
@@ -287,110 +287,110 @@ spec:
       targetPort: 8080
 ```
 
-Sau khi kiểm tra Green và dữ liệu tương thích, cập nhật selector sang `color: green` theo quy trình đã duyệt. Việc đổi selector chỉ chuyển traffic tới Pod phù hợp; nó không đổi database, dừng worker Blue hoặc đảm bảo giao dịch đang mở đã kết thúc. Những phần này cần runbook riêng.
+Once Green is verified and data is compatible, update the selector to `color: green` per the approved workflow. Switching the selector only routes traffic to the matching Pods; it does not change databases, stop Blue workers, or ensure open transactions finish. Those steps require separate runbook items.
 
-### 10.2. Mô hình database riêng
+### 10.2. Separate Database Model
 
 ```mermaid
 flowchart LR
-    R[Service / Gateway] -->|trước cutover| B[orders-blue v1]
-    R -. sau cutover .-> G[orders-green v2]
+    R[Service / Gateway] -->|before cutover| B[orders-blue v1]
+    R -. after cutover .-> G[orders-green v2]
     B --> DB[(orders-db-blue)]
     G --> DG[(orders-db-green)]
     DB -->|snapshot + CDC| DG
 ```
 
-Trong mô hình này, Blue và Green có endpoint database riêng được cấu hình qua Secret/connection configuration của mỗi Deployment. Trước khi chuyển traffic, cần xác minh Green đã bắt kịp dữ liệu và đã có quyền ghi theo kế hoạch. Không chỉ thay selector Service: Service chọn Pod, còn connection string nằm trong cấu hình ứng dụng. Nếu thay database endpoint, phải triển khai cấu hình cho đúng màu và xác minh bằng thông tin định danh an toàn (ví dụ database name/cluster ID không nhạy cảm) thay vì in credential.
+In this model, Blue and Green have separate database endpoints configured in each Deployment's Secret/connection settings. Before shifting traffic, verify Green has caught up on data and holds planned write privileges. Do not change only the Service selector: the Service picks Pods, whereas the connection string lives in app config. When switching database endpoints, deploy config for the right color and verify via non-sensitive identifiers (such as database name / cluster ID) rather than printing credentials.
 
-### 10.3. Các bước quan sát
+### 10.3. Verification Steps
 
 ```bash
-# Xác nhận cluster và workload trước cutover.
+# Confirm cluster and workloads before cutover.
 kubectl config current-context
 kubectl -n demo get deployments,pods -l app=orders -L color
 
-# Xem Service đang chọn màu nào và EndpointSlice hiện tại.
+# View which color the Service selects and current EndpointSlices.
 kubectl -n demo get service orders -o yaml
 kubectl -n demo get endpointslices -l kubernetes.io/service-name=orders
 
-# Theo dõi rollout của Green.
+# Monitor Green rollout.
 kubectl -n demo rollout status deployment/orders-green --timeout=180s
 kubectl -n demo describe deployment orders-green
 ```
 
-Đối với database, dùng dashboard/CLI của hệ quản trị hoặc cloud provider để kiểm tra replication lag, connection, transaction, backup và trạng thái read-only/read-write. Lưu bằng chứng đã redact. Không ghi password, token, Secret manifest hoặc dữ liệu cá nhân vào báo cáo.
+For the database, use the DBMS or cloud provider's dashboard/CLI to inspect replication lag, connections, transactions, backups, and read-only/read-write status. Archive redacted evidence. Never record passwords, tokens, Secret manifests, or personal data in reports.
 
-## 11. Lập kế hoạch rollback cho hai mô hình
+## 11. Planning Rollback for Both Models
 
-### 11.1. Dùng chung database
+### 11.1. Shared Database
 
-Rollback thường gồm:
+Rollback typically involves:
 
-1. Dừng tăng traffic Green hoặc chuyển route về Blue.
-2. Xác nhận Blue vẫn khỏe và schema/data hiện tại còn tương thích.
-3. Tắt worker hoặc tác vụ Green nếu chúng có thể tiếp tục tạo side effect.
-4. Theo dõi lỗi nghiệp vụ, DB, cache và queue sau khi quay lại.
-5. Giữ schema mở rộng; không rollback migration phá hủy chỉ để đưa database về trạng thái cũ nếu không cần thiết.
+1. Stopping traffic increase to Green or switching routes back to Blue.
+2. Confirming Blue remains healthy and current schema/data are compatible.
+3. Disabling Green workers or tasks if they could keep causing side effects.
+4. Monitoring business, DB, cache, and queue errors after returning.
+5. Retaining the expanded schema; avoid destructive rollback migrations just to revert the database unless required.
 
-Điều kiện tiên quyết là Blue có thể đọc mọi dữ liệu Green đã ghi. Nếu không, cần forward-fix hoặc xử lý dữ liệu trước khi chuyển.
+The prerequisite is that Blue can read all data written by Green. If not, perform a forward-fix or process data before switching.
 
-### 11.2. Database riêng
+### 11.2. Separate Databases
 
-Rollback cần một quyết định dữ liệu rõ ràng:
+Rollback requires an explicit data decision:
 
-1. Dừng hoặc quiesce write trên Green để chốt tập giao dịch phát sinh sau cutover.
-2. Xác định thay đổi nào đã được đồng bộ ngược sang Blue, thay đổi nào chưa.
-3. Chạy reverse replication hoặc reconciliation đã được thiết kế và kiểm thử; giải quyết conflict theo khóa nghiệp vụ và thứ tự giao dịch.
-4. Xác minh invariant, sequence/identity, ledger và các side effect ngoài database.
-5. Fencing Green để ngăn tiếp tục ghi; chuyển quyền ghi về Blue theo mốc đã xác nhận.
-6. Chuyển traffic về Blue và theo dõi toàn bộ luồng nghiệp vụ.
+1. Stop or quiesce writes on Green to freeze the set of post-cutover transactions.
+2. Identify which changes synced back to Blue and which did not.
+3. Run designed, tested reverse replication or reconciliation; resolve conflicts by business key and transaction order.
+4. Verify invariants, sequences/identities, ledgers, and external side effects.
+5. Fence Green to prevent further writes; return write ownership to Blue at a verified mark.
+6. Shift traffic back to Blue and monitor full business flows.
 
-Nếu không có cách đồng bộ ngược an toàn, có thể phải giữ Green là nguồn dữ liệu chính và chỉ rollback binary/logic ứng dụng về phiên bản tương thích, hoặc thực hiện forward-fix. Không được tuyên bố rollback hoàn tất chỉ vì Service đã trỏ lại Blue.
+If no safe reverse-sync path exists, you may need to keep Green as the primary data source and roll back only the app binary/logic to a compatible version, or perform a forward-fix. Never declare rollback complete simply because the Service points back to Blue.
 
-### 11.3. Các câu hỏi bắt buộc trong runbook
+### 11.3. Mandatory Runbook Questions
 
-- Ai có quyền dừng write và xác nhận không còn transaction đang chạy?
-- Làm thế nào để ngăn Blue và Green cùng ghi khi chỉ một bên được phép làm primary?
-- RPO chấp nhận được là bao nhiêu; có giao dịch nào được phép mất không?
-- Replication/CDC chạy một chiều hay hai chiều; đã thử tình huống failover và conflict chưa?
-- Có thể đưa schema và dữ liệu về trạng thái tương thích không; thao tác nào không thể đảo ngược?
-- Các event đã phát, email, thanh toán, webhook và job đang chạy được đối soát thế nào?
-- Điều kiện nào cho phép mở lại traffic và kết thúc sự cố?
+- Who is authorized to freeze writes and confirm no transactions remain in flight?
+- How do you prevent Blue and Green from writing concurrently when only one may act as primary?
+- What is the acceptable RPO; are any transactions permitted to be lost?
+- Does replication/CDC run one-way or two-way; have failover and conflict scenarios been tested?
+- Can schema and data return to a compatible state; which operations are irreversible?
+- How will emitted events, emails, payments, webhooks, and running jobs be reconciled?
+- What conditions permit reopening traffic and closing the incident?
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercise
 
-Một nền tảng thương mại điện tử chuẩn bị phát hành `orders` v2. Blue đang chạy trên ba replica và dùng database PostgreSQL managed. Green được dựng ở một node pool riêng. v2 cần thêm cột `delivery_window`, thay đổi enum trạng thái giao hàng và bổ sung index lớn. Đội vận hành muốn giữ khả năng quay về v1 trong 30 phút đầu sau cutover. Dịch vụ nhận đơn liên tục; không được mất giao dịch đã xác nhận. Hệ thống hiện có thể tạo snapshot và dùng CDC một chiều từ Blue sang Green.
+An e-commerce platform is preparing to release `orders` v2. Blue runs on three replicas using a managed PostgreSQL database. Green is provisioned in a separate node pool. `v2` needs a new `delivery_window` column, changes a delivery-status enum, and adds a large index. Operations wants to retain the ability to roll back to `v1` for the first 30 minutes after cutover. The service takes continuous orders; zero confirmed transactions may be lost. The system currently supports snapshots and one-way CDC from Blue to Green.
 
-Hãy phân tích và trả lời:
+Analyze and answer:
 
-1. Nếu Blue và Green dùng chung database, cần triển khai schema theo thứ tự nào để v1 vẫn chạy được?
-2. Nếu dùng database riêng, snapshot tại thời điểm T0 chưa đủ vì sao? Những giao dịch nào cần CDC chuyển sang Green?
-3. Trước cutover, cần kiểm tra replication lag và consistency ở những bảng/invariant nào?
-4. Làm sao bảo đảm chỉ một môi trường có quyền ghi sau khi chuyển? Hãy nêu bước quiesce, catch-up và fencing.
-5. Nếu Green đã nhận 200 đơn mới và sau đó phát hiện lỗi, điều kiện gì phải đạt trước khi quay về database Blue?
-6. Nếu không có reverse CDC đã thử nghiệm, phương án rollback nào an toàn hơn việc đổi connection string ngay lập tức?
-7. Chọn mô hình và nêu trade-off về downtime, tài nguyên, mức cách ly và khả năng rollback.
+1. If Blue and Green share a database, in what order must schema changes be deployed so `v1` keeps running?
+2. If using separate databases, why is a snapshot at time T0 insufficient? Which transactions must CDC carry to Green?
+3. Before cutover, which tables/invariants must be checked for replication lag and consistency?
+4. How do you guarantee only one environment holds write privileges after switching? State the quiesce, catch-up, and fencing steps.
+5. If Green accepts 200 new orders and an error is then found, what conditions must be met before reverting to the Blue database?
+6. Without tested reverse CDC, what rollback option is safer than immediately swapping the connection string?
+7. Choose a model and state the trade-offs in downtime, resources, isolation level, and rollback capability.
 
-### Hướng phân tích tham khảo
+### Reference Analysis Guide
 
-Với database dùng chung, thêm `delivery_window` theo cách nullable hoặc có default tương thích, triển khai code v2 đọc cả dữ liệu cũ và mới, trì hoãn việc xóa/đổi enum cũ cho đến khi hết nhu cầu rollback. Index lớn cần đánh giá cách tạo ít khóa hoặc online theo khả năng PostgreSQL và phiên bản đang dùng. Blue phải tiếp tục chạy được trong toàn bộ cửa sổ 30 phút.
+With a shared database, add `delivery_window` as nullable or with a compatible default, deploy `v2` code able to read both old and new data, and defer dropping/altering old enum values until rollback is no longer needed. For the large index, evaluate low-lock or online creation depending on PostgreSQL capabilities and version. Blue must remain operational throughout the entire 30-minute window.
 
-Với database riêng, snapshot chỉ cung cấp dữ liệu đến T0. CDC phải chuyển mọi giao dịch commit sau T0 sang Green, bao gồm thay đổi đơn hàng, trạng thái thanh toán/giao hàng và bảng liên quan. Trước cutover, dừng writer Blue, chờ transaction hoàn tất, chờ CDC apply đến watermark cuối, xác minh các invariant và sequence, rồi fencing Blue trước khi bật writer Green.
+With separate databases, the snapshot only captures data up to T0. CDC must replicate all transactions committed after T0 to Green, including order changes, payment/delivery statuses, and related tables. Before cutover, stop Blue writers, wait for in-flight transactions to finish, wait for CDC to apply up to the final watermark, verify invariants and sequences, and fence Blue before enabling Green writers.
 
-Nếu Green đã nhận 200 đơn mới, không thể chuyển về Blue chỉ vì có snapshot cũ. Cần reverse CDC hoặc reconciliation đã được thử nghiệm để chuyển các đơn và side effect hợp lệ về Blue; nếu không có, giữ Green làm nguồn dữ liệu chính và rollback ứng dụng về binary tương thích hoặc forward-fix. Chọn database riêng khi yêu cầu cách ly/migration đáng kể đủ để biện minh cho độ phức tạp CDC và rollback; chọn database dùng chung nếu thay đổi có thể mở rộng tương thích và ưu tiên cutover đơn giản.
+If Green accepted 200 new orders, you cannot revert to Blue solely using an old snapshot. You need tested reverse CDC or reconciliation to transfer valid orders and side effects back to Blue; otherwise, keep Green as the primary data source and roll back the app to a compatible binary or forward-fix. Choose separate databases when isolation/major migration requirements justify CDC and rollback complexity; choose a shared database when changes can expand compatibly and simple cutover is prioritized.
 
-## 13. Checklist trước khi quyết định dùng chung hay tách database
+## 13. Pre-Decision Checklist: Sharing vs. Separating Databases
 
-- [ ] Đã lập danh sách toàn bộ thành phần có trạng thái: database, cache, queue, object storage, search, session và worker.
-- [ ] Đã xác định nguồn dữ liệu có thẩm quyền trong từng giai đoạn.
-- [ ] Đã đánh giá schema, enum, null/default, constraint và ý nghĩa dữ liệu giữa v1/v2.
-- [ ] Đã xác định Blue và Green có thể cùng ghi hay phải có một writer duy nhất.
-- [ ] Nếu dùng chung DB, đã chứng minh Blue đọc được dữ liệu do Green tạo ra trong cửa sổ rollback.
-- [ ] Nếu tách DB, đã kiểm tra snapshot, CDC/replication lag, DDL, sequence, object và consistency.
-- [ ] Đã có kế hoạch quiesce, catch-up, fencing và chuyển quyền ghi.
-- [ ] Đã xác định cách xử lý dữ liệu phát sinh sau cutover nếu rollback.
-- [ ] Đã đánh giá capacity, connection pool, backup, monitoring và chi phí của cả hai mô hình.
-- [ ] Đã kiểm thử runbook cutover/rollback trong môi trường phù hợp.
-- [ ] Đã lưu bằng chứng, người xác nhận, RPO/RTO và rủi ro còn lại.
+- [ ] Listed all stateful components: databases, caches, queues, object storage, search, sessions, and workers.
+- [ ] Identified the authoritative data source for each phase.
+- [ ] Evaluated schemas, enums, nulls/defaults, constraints, and data semantics between `v1` and `v2`.
+- [ ] Determined whether Blue and Green can write concurrently or require a single writer.
+- [ ] If sharing a DB, proved Blue can read data produced by Green during the rollback window.
+- [ ] If separating DBs, verified snapshots, CDC/replication lag, DDL, sequences, objects, and consistency.
+- [ ] Planned quiesce, catch-up, fencing, and write-ownership transfer.
+- [ ] Defined how post-cutover data will be handled upon rollback.
+- [ ] Evaluated capacity, connection pools, backups, monitoring, and cost for both models.
+- [ ] Tested cutover/rollback runbooks in an appropriate environment.
+- [ ] Archived evidence, approvers, RPO/RTO, and residual risks.
 
-Blue-Green giúp tách hai môi trường ứng dụng để kiểm tra và chuyển traffic có kiểm soát. Quyết định database dùng chung hay riêng xác định cách hai môi trường nhìn thấy, thay đổi và phục hồi trạng thái nghiệp vụ. Dùng chung database đơn giản hóa đồng bộ nhưng đòi hỏi tương thích giữa hai phiên bản. Tách database tăng cách ly nhưng yêu cầu snapshot/replication, chuyển quyền ghi và kế hoạch rollback dữ liệu có kỷ luật. Hãy chọn theo yêu cầu consistency, downtime, năng lực vận hành và hậu quả nếu phải quay lại sau khi Green đã nhận giao dịch thật.
+Blue-Green separates two application environments for controlled testing and traffic shifting. Deciding between a shared or separate database determines how the two environments observe, mutate, and recover business state. Sharing a database simplifies synchronization but requires cross-version compatibility. Separating databases increases isolation but demands disciplined snapshots/replication, write-ownership transfer, and data rollback planning. Choose based on consistency needs, downtime tolerance, operational capacity, and the impact of reverting after Green has processed real transactions.

@@ -1,35 +1,35 @@
-# Kiểm thử tương thích giữa các ngôn ngữ bằng hợp đồng payload và metadata
+# Cross-Language Compatibility Testing Using Payload and Metadata Contracts
 
-Một hệ thống RSocket có thể gồm dịch vụ Java dùng Spring Boot, ứng dụng trình duyệt viết bằng JavaScript và các dịch vụ khác được triển khai bằng ngôn ngữ riêng. Các peer không cần dùng chung class, framework hoặc runtime, nhưng phải hiểu cùng một định dạng dữ liệu trên đường truyền. Nếu Java gửi một trường số nguyên 64 bit còn JavaScript làm tròn giá trị đó, hoặc server mong đợi metadata tenant dạng JSON nhưng browser gửi chuỗi theo MIME type khác, kết nối vẫn có thể mở thành công trong khi interaction thất bại hoặc dữ liệu bị hiểu sai.
+An RSocket system may consist of Java services built with Spring Boot, browser applications written in JavaScript, and other services implemented in their own languages. Peers do not need to share classes, frameworks, or runtimes, but they must agree on the exact data format on the wire. If Java sends a 64-bit integer field that JavaScript rounds, or the server expects JSON tenant metadata while the browser sends a plain string under another MIME type, the connection can still open while interactions fail or data is misinterpreted.
 
-Cách giải quyết là thiết kế **hợp đồng wire** cho payload và metadata, sau đó kiểm thử hợp đồng từ từng ngôn ngữ. Hợp đồng phải mô tả MIME type, cấu trúc field, kiểu dữ liệu, quy tắc null, timestamp, số thập phân, enum, version và hành vi khi gặp dữ liệu chưa biết. Bài học này lấy Java/Spring và browser JavaScript giao tiếp qua RSocket WebSocket làm ví dụ, đồng thời áp dụng được cho các peer viết bằng ngôn ngữ khác.
+The solution is to design a **wire contract** for payloads and metadata, and then test that contract from each language. The contract must specify MIME types, field structures, data types, null rules, timestamps, decimals, enums, versioning, and behavior for unknown data. This lesson uses Java/Spring and browser JavaScript communicating over RSocket WebSocket as an example, and the approach applies equally to peers in any other language.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt hợp đồng wire với DTO hoặc class của một ngôn ngữ.
-- Thiết kế payload JSON và Composite Metadata có thể đọc từ nhiều runtime.
-- Thống nhất MIME type, schema, kiểu số, timestamp, null và enum.
-- Cấu hình Spring RSocket để encode/decode theo hợp đồng.
-- Serialize và parse cùng fixture bằng Java và JavaScript.
-- Kiểm thử tương thích theo cả hai chiều client-server.
-- Kiểm thử phiên bản cũ/mới, metadata thiếu, MIME type sai và payload không hợp lệ.
-- Chạy kiểm thử qua WebSocket thực trong browser và bảo vệ endpoint bằng WSS, origin validation cùng authentication.
+- Distinguish a wire contract from language-specific DTOs or classes.
+- Design JSON payloads and Composite Metadata readable across multiple runtimes.
+- Align MIME types, schemas, numeric types, timestamps, nulls, and enums.
+- Configure Spring RSocket to encode/decode according to the contract.
+- Serialize and parse the same fixtures in Java and JavaScript.
+- Test compatibility in both client-server directions.
+- Test old/new versions, missing metadata, wrong MIME types, and invalid payloads.
+- Run tests over real WebSockets in a browser and protect endpoints with WSS, origin validation, and authentication.
 
-## 1. Tương thích đa ngôn ngữ là tương thích trên wire
+## 1. Cross-Language Compatibility Is Compatibility on the Wire
 
-Java và JavaScript có thể mô tả cùng một thông điệp bằng các kiểu khác nhau:
+Java and JavaScript can represent the same message using different types:
 
-| Khái niệm nghiệp vụ | Java | JavaScript | Wire JSON |
+| Business concept | Java | JavaScript | Wire JSON |
 |---|---|---|---|
-| Mã sản phẩm | String | string | JSON string |
-| Số lượng | int | number | JSON integer trong miền đã quy định |
-| Mã định danh lớn | long/Long | string hoặc BigInt nội bộ | JSON string |
-| Số tiền | BigDecimal | decimal library hoặc string | JSON string theo quy tắc decimal |
-| Thời điểm | Instant | Date | ISO 8601 UTC string |
-| Có/không | boolean | boolean | JSON boolean |
-| Trường tùy chọn | nullable/reference | undefined hoặc null | Quy tắc field vắng mặt/null |
+| Product SKU | `String` | `string` | JSON string |
+| Quantity | `int` | `number` | JSON integer within defined bounds |
+| Large identifier | `long`/`Long` | `string` or internal `BigInt` | JSON string |
+| Monetary amount | `BigDecimal` | decimal library or `string` | JSON string per decimal rules |
+| Timestamp | `Instant` | `Date` | ISO 8601 UTC string |
+| Yes/no | `boolean` | `boolean` | JSON boolean |
+| Optional field | nullable/reference | `undefined` or `null` | Absent field / null rules |
 
-Class Java và object JavaScript không được truyền trực tiếp qua mạng. Encoder chuyển object thành byte; peer nhận byte và decoder diễn giải theo MIME type cùng schema. Vì vậy, hợp đồng cần mô tả byte và ý nghĩa dữ liệu mà hai phía trao đổi.
+Java classes and JavaScript objects are not transmitted directly over the network. Encoders convert objects into bytes; the receiving peer's decoder interprets bytes according to the MIME type and schema. Therefore, the contract must define the bytes and semantics exchanged by both sides.
 
 ~~~mermaid
 flowchart LR
@@ -45,11 +45,11 @@ flowchart LR
     end
 ~~~
 
-Một test chỉ kiểm tra Java serialize rồi Java deserialize lại không chứng minh JavaScript đọc được dữ liệu đó. Tương tự, JavaScript stringify rồi parse trong cùng runtime không chứng minh Spring có thể decode thành DTO. Cần kiểm thử chéo ngôn ngữ.
+A test where Java serializes and then Java deserializes does not prove JavaScript can read that data. Likewise, `JSON.stringify` followed by `JSON.parse` in JavaScript does not prove Spring can decode it into a DTO. Cross-language testing is required.
 
-## 2. Chọn transport phù hợp cho browser
+## 2. Choosing the Right Transport for the Browser
 
-Browser không mở raw TCP socket tùy ý. RSocket client chạy trong browser thường dùng WebSocket; ứng dụng Java backend có thể dùng TCP hoặc WebSocket tùy kiến trúc.
+Browsers cannot open arbitrary raw TCP sockets. RSocket clients running in a browser typically use WebSocket; Java backend services can use TCP or WebSocket depending on the architecture.
 
 ~~~mermaid
 flowchart TD
@@ -59,20 +59,20 @@ flowchart TD
     C --> E[Business services]
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Browser dùng WebSocket hoặc WebSocket Secure (WSS) để mang RSocket frame.
-- Java service có thể dùng TCP transport nếu mạng backend cho phép.
-- Nếu browser đi qua reverse proxy hoặc gateway, proxy phải hỗ trợ WebSocket upgrade và timeout đủ dài cho kết nối realtime.
-- CORS và WebSocket Origin validation là các cơ chế khác nhau. Cấu hình CORS cho HTTP API không tự động thay thế kiểm tra Origin khi bắt tay WebSocket.
-- Dùng WSS trong môi trường thật để mã hóa đường truyền.
-- Kiểm thử trên browser thật vì hành vi WebSocket, cookie, origin và lifecycle tab khác môi trường Node.js.
+- Browsers use WebSocket or WebSocket Secure (WSS) to carry RSocket frames.
+- Java services can use the TCP transport where the backend network permits.
+- If the browser goes through a reverse proxy or gateway, the proxy must support WebSocket upgrades and sufficiently long timeouts for realtime connections.
+- CORS and WebSocket Origin validation are separate mechanisms. Configuring CORS for HTTP APIs does not automatically replace Origin checks during the WebSocket handshake.
+- Use WSS in real environments to encrypt traffic in transit.
+- Test in a real browser because WebSocket behavior, cookies, origins, and tab lifecycles differ from Node.js.
 
-RSocket interaction vẫn giữ cùng ngữ nghĩa trên transport được hỗ trợ. Khác biệt transport không làm thay đổi schema payload hoặc MIME type mà hai peer đã thống nhất.
+RSocket interactions keep the same semantics across supported transports. Transport differences do not alter the payload schema or MIME types agreed upon by peers.
 
-## 3. Định nghĩa hợp đồng payload trước khi viết DTO
+## 3. Define the Payload Contract Before Writing DTOs
 
-Ví dụ route inventory.check nhận yêu cầu kiểm tra tồn kho. Hợp đồng JSON có thể là:
+Consider a route `inventory.check` receiving stock-check requests. The JSON contract might look like:
 
 ~~~json
 {
@@ -97,31 +97,31 @@ Response:
 }
 ~~~
 
-Hợp đồng phải xác định ý nghĩa của từng field:
+The contract must define the meaning of every field:
 
-| Field | Kiểu wire | Bắt buộc | Quy tắc |
+| Field | Wire type | Required | Rule |
 |---|---|---|---|
-| contractVersion | integer | Có | Phiên bản schema payload |
-| requestId | string | Có | ID ổn định để trace và deduplicate nếu cần |
-| sku | string | Có | Không rỗng, quy tắc casing được công bố |
-| quantity | integer | Có | Số nguyên dương trong miền giới hạn |
-| requestedAt | string | Có | ISO 8601 UTC, hậu tố Z |
-| available | boolean | Có | Trạng thái tồn kho |
-| availableQuantity | integer | Có | Không âm |
+| `contractVersion` | integer | Yes | Payload schema version |
+| `requestId` | string | Yes | Stable ID for tracing and deduplication if needed |
+| `sku` | string | Yes | Non-empty, published casing rules |
+| `quantity` | integer | Yes | Positive integer within bounded range |
+| `requestedAt` | string | Yes | ISO 8601 UTC with `Z` suffix |
+| `available` | boolean | Yes | Inventory availability status |
+| `availableQuantity` | integer | Yes | Non-negative |
 
-Tên field JSON phân biệt chữ hoa/chữ thường. sku và SKU là hai key khác nhau. Không dựa vào quy tắc tự đổi casing của một serializer nếu hợp đồng công bố tên field cụ thể.
+JSON field names are case-sensitive. `sku` and `SKU` are different keys. Do not rely on a serializer's automatic case conversion when the contract specifies exact field names.
 
-Nên quản lý schema độc lập với DTO. Có thể dùng JSON Schema, AsyncAPI hoặc tài liệu contract tương đương làm nguồn chuẩn. Dù chọn công cụ nào, cần lưu fixture payload và metadata đại diện để tất cả ngôn ngữ dùng trong kiểm thử.
+Manage schemas independently of DTOs. You can use JSON Schema, AsyncAPI, or equivalent contract documentation as the source of truth. Regardless of tooling, store representative payload and metadata fixtures so all languages use them in tests.
 
-## 4. Thống nhất quy tắc kiểu dữ liệu giữa JVM và JavaScript
+## 4. Aligning Data Type Rules Between the JVM and JavaScript
 
-Khác biệt kiểu dữ liệu là một trong những nguyên nhân phổ biến nhất khiến hai ngôn ngữ deserialize thành công nhưng hiểu sai giá trị.
+Data type mismatches are among the most common reasons two languages succeed in deserializing yet misinterpret values.
 
-### Số nguyên lớn
+### Large integers
 
-Java long có thể biểu diễn số nguyên lớn hơn miền an toàn của JavaScript Number. JavaScript Number chỉ biểu diễn chính xác mọi số nguyên đến 2^53 - 1.
+Java `long` can represent integers larger than JavaScript `Number`'s safe range. JavaScript `Number` only represents integers accurately up to 2^53 - 1.
 
-Nếu ID hoặc sequence có thể vượt miền này, hãy truyền dưới dạng JSON string:
+If an ID or sequence can exceed this range, transmit it as a JSON string:
 
 ~~~json
 {
@@ -130,15 +130,15 @@ Nếu ID hoặc sequence có thể vượt miền này, hãy truyền dưới d�
 }
 ~~~
 
-Java có thể parse string thành long hoặc BigInteger sau khi validate. JavaScript có thể dùng BigInt nội bộ, nhưng JSON.stringify không serialize BigInt trực tiếp; hãy chuyển về string trước khi gửi.
+Java can parse the string into `long` or `BigInteger` after validation. JavaScript can use `BigInt` internally, though `JSON.stringify` does not serialize `BigInt` directly; convert it to a string before sending.
 
-Với quantity nhỏ có giới hạn rõ, JSON number là lựa chọn phù hợp. Hãy công bố miền hợp lệ thay vì để mỗi ngôn ngữ tự suy đoán.
+For small, clearly bounded quantities, JSON numbers are a good fit. Publish valid bounds rather than letting each language guess.
 
-### Số thập phân và tiền tệ
+### Decimals and currency
 
-Java BigDecimal giữ độ chính xác thập phân; JavaScript Number dùng floating point nhị phân. Không nên truyền số tiền dạng JSON number nếu yêu cầu chính xác tuyệt đối.
+Java `BigDecimal` preserves decimal precision; JavaScript `Number` uses binary floating point. Avoid transmitting monetary amounts as JSON numbers when exact precision is required.
 
-Có thể dùng string decimal:
+You can use decimal strings:
 
 ~~~json
 {
@@ -147,13 +147,13 @@ Có thể dùng string decimal:
 }
 ~~~
 
-Hợp đồng phải quy định scale, dấu thập phân, cách làm tròn và currency. Không dùng dấu phân cách hàng nghìn trong wire value. Java parse bằng BigDecimal; JavaScript dùng decimal library hoặc giữ string cho tới khi tính toán.
+The contract must specify scale, decimal separator, rounding rules, and currency. Never use thousands separators in wire values. Java parses with `BigDecimal`; JavaScript uses a decimal library or keeps it as a string until calculation.
 
-Một lựa chọn khác là số nguyên minor units, ví dụ amountMinor: 12500050, nhưng cần thống nhất số chữ số thập phân theo currency. Không mặc định mọi currency đều có hai chữ số thập phân.
+Another option is integer minor units, such as `amountMinor: 12500050`, provided the number of decimal places per currency is agreed upon. Do not assume every currency has two decimal places.
 
-### Timestamp và timezone
+### Timestamps and timezones
 
-Dùng chuỗi ISO 8601/RFC 3339 có timezone rõ ràng, ưu tiên UTC:
+Use ISO 8601/RFC 3339 strings with an explicit timezone, preferably UTC:
 
 ~~~json
 {
@@ -161,15 +161,15 @@ Dùng chuỗi ISO 8601/RFC 3339 có timezone rõ ràng, ưu tiên UTC:
 }
 ~~~
 
-Java có thể dùng Instant. JavaScript có thể parse bằng Date. Hợp đồng cần quy định độ chính xác mili giây hay nano giây; JavaScript Date chỉ giữ độ chính xác tới mili giây. Nếu cần giữ nano giây, truyền timestamp dạng chuỗi với định dạng được định nghĩa hoặc tách epoch seconds và nanos thành hai field.
+Java can use `Instant`. JavaScript can parse with `Date`. The contract should specify millisecond vs. nanosecond precision; JavaScript `Date` only retains millisecond precision. If nanoseconds must be preserved, pass the timestamp as a defined string format or split epoch seconds and nanos into two fields.
 
-Không truyền local datetime không có offset nếu sự kiện cần diễn giải giống nhau ở nhiều timezone.
+Avoid sending local datetimes without an offset if events must be interpreted identically across timezones.
 
-### Null, field vắng mặt và default
+### Nulls, absent fields, and defaults
 
-JSON phân biệt field không xuất hiện với field có giá trị null. Java DTO nullable và JavaScript undefined/null có thể xử lý khác nhau.
+JSON distinguishes an omitted field from a field whose value is `null`. Nullable Java DTOs and JavaScript `undefined`/`null` can behave differently.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -177,25 +177,25 @@ Ví dụ:
 }
 ~~~
 
-Khác với:
+Differs from:
 
 ~~~json
 {}
 ~~~
 
-Hãy quy định từng field:
+Specify for each field:
 
-- Bắt buộc và không được null.
-- Tùy chọn, có thể vắng mặt.
-- Có thể null để biểu thị xóa hoặc chưa xác định.
-- Có default khi field vắng mặt.
-- Không chấp nhận giá trị null.
+- Required and non-null.
+- Optional, may be omitted.
+- Nullable to indicate clearing or unknown.
+- Has a default when absent.
+- `null` value rejected.
 
-Đặc biệt với PATCH hoặc cập nhật một phần, null có thể mang nghĩa xóa giá trị còn field vắng mặt nghĩa là giữ nguyên. Không gộp hai trường hợp này nếu nghiệp vụ phân biệt chúng.
+Especially for PATCH or partial updates, `null` may mean clearing a value while an omitted field means leaving it unchanged. Do not conflate the two cases if business logic distinguishes them.
 
-## 5. Enum và field mới
+## 5. Enums and New Fields
 
-Giả sử server có trạng thái:
+Suppose the server has states:
 
 ~~~java
 public enum ReservationStatus {
@@ -205,41 +205,41 @@ public enum ReservationStatus {
 }
 ~~~
 
-Client JavaScript có thể chỉ biết HELD và RELEASED. Nếu server thêm EXPIRED, client cũ cần có hành vi xác định.
+A JavaScript client might only know `HELD` and `RELEASED`. If the server adds `EXPIRED`, old clients need deterministic behavior.
 
-Các cách thiết kế:
+Design options:
 
-- Cho phép client giữ nguyên unknown enum value và hiển thị trạng thái chung.
-- Dùng string thay vì enum đóng trong DTO phía browser.
-- Có giá trị UNKNOWN ở lớp domain phía client.
-- Version hóa hợp đồng nếu thêm enum làm thay đổi logic bắt buộc.
+- Allow clients to retain unknown enum values and display a generic status.
+- Use strings instead of closed enums in browser DTOs.
+- Provide an `UNKNOWN` value in the client domain layer.
+- Version the contract if a new enum value changes mandatory logic.
 
-Không nên để client cũ ném lỗi parse chỉ vì server thêm một giá trị enum mới nếu thay đổi đó được xem là tương thích. Ngược lại, nếu client cần xử lý mọi trạng thái cụ thể, phải định nghĩa chính sách khi gặp giá trị chưa biết.
+An older client should not throw a parse error simply because the server added a new enum value if that change is meant to be backward-compatible. Conversely, if clients must handle every specific state, define the policy for unknown values.
 
-Với field mới, ưu tiên field tùy chọn và default rõ ràng. Khi đổi tên hoặc đổi kiểu field, cần giai đoạn chuyển tiếp hoặc version mới.
+For new fields, prefer optional fields with explicit defaults. When renaming or changing field types, provide a transition window or a new contract version.
 
-## 6. Data MIME type và metadata MIME type
+## 6. Data MIME Type and Metadata MIME Type
 
-RSocket SETUP khai báo MIME type cho data và metadata ở cấp kết nối. Khi dùng Composite Metadata, mỗi entry metadata có MIME type riêng.
+RSocket SETUP declares MIME types for data and metadata at the connection level. When using Composite Metadata, each metadata entry has its own MIME type.
 
-Ví dụ:
+Example:
 
-| Thành phần | MIME type | Mục đích |
+| Element | MIME type | Purpose |
 |---|---|---|
-| Data payload | application/json | Request/response DTO |
-| Metadata section | message/x.rsocket.composite-metadata.v0 | Bao ngoài nhiều metadata entry |
-| Routing entry | message/x.rsocket.routing.v0 | Chọn route |
-| Tenant entry | application/vnd.acme.tenant-v1+json | Ngữ cảnh tenant |
-| Correlation entry | application/vnd.acme.correlation-v1+json | Trace request |
-| Auth entry | MIME type theo extension/hợp đồng bảo mật | Thông tin xác thực |
+| Data payload | `application/json` | Request/response DTO |
+| Metadata section | `message/x.rsocket.composite-metadata.v0` | Wraps multiple metadata entries |
+| Routing entry | `message/x.rsocket.routing.v0` | Selects the route |
+| Tenant entry | `application/vnd.acme.tenant-v1+json` | Tenant context |
+| Correlation entry | `application/vnd.acme.correlation-v1+json` | Request tracing |
+| Auth entry | MIME type per security extension/contract | Authentication credentials |
 
-Không nhầm MIME type của toàn metadata section với MIME type của từng entry. Nếu client khai báo Composite Metadata trong SETUP nhưng gửi một entry custom mà server chưa đăng ký extractor/decoder, Spring có thể không đưa giá trị đó vào handler header.
+Do not confuse the MIME type of the entire metadata section with the MIME type of an individual entry. If the client declares Composite Metadata in SETUP but sends a custom entry for which the server has not registered an extractor/decoder, Spring will not populate that value into handler headers.
 
-Đối với dữ liệu JSON, cả hai phía cần thống nhất UTF-8, cấu trúc JSON và quy tắc schema. MIME type application/json không tự mô tả kiểu field hay version nghiệp vụ.
+For JSON data, both sides must agree on UTF-8, JSON structure, and schema rules. The `application/json` MIME type alone does not describe field types or business versions.
 
-## 7. Thiết kế metadata trung lập với ngôn ngữ
+## 7. Designing Language-Neutral Metadata
 
-Ví dụ metadata tenant:
+Example tenant metadata:
 
 ~~~json
 {
@@ -255,29 +255,29 @@ Correlation metadata:
 }
 ~~~
 
-Định nghĩa MIME type vendor có version:
+Define versioned vendor MIME types:
 
 ~~~text
 application/vnd.acme.tenant-v1+json
 application/vnd.acme.correlation-v1+json
 ~~~
 
-Mỗi entry cần một hợp đồng riêng:
+Each entry needs its own contract:
 
-| Entry | Field | Quy tắc |
+| Entry | Field | Rule |
 |---|---|---|
-| Tenant | tenantId | String không rỗng; không được xem là bằng chứng đã xác thực |
-| Correlation | correlationId | String dùng nối log/trace; không dùng làm quyền truy cập |
-| Locale | languageTag | BCP 47, ví dụ vi-VN |
-| Trace | trace context | Theo chuẩn tracing đã chọn; validate trước khi sử dụng |
+| Tenant | `tenantId` | Non-empty string; must not be treated as proof of authentication |
+| Correlation | `correlationId` | String used to link logs/traces; never used for access permissions |
+| Locale | `languageTag` | BCP 47, e.g., `vi-VN` |
+| Trace | `trace context` | Per chosen tracing standard; validate before use |
 
-Không đưa mọi thông tin vào một metadata JSON tổng hợp nếu các phần có vòng đời hoặc quyền sở hữu khác nhau. Entry riêng giúp version và kiểm soát quyền rõ ràng hơn.
+Do not lump all metadata into one combined JSON entry if parts have different lifecycles or ownership. Separate entries allow clearer versioning and access control.
 
-Routing metadata nên dùng chuẩn RSocket routing và API route của client. Không tự gửi một JSON field route nếu server đang chờ routing entry chuẩn.
+Routing metadata should use the standard RSocket routing extension and the client's route API. Do not manually pass a JSON `route` field when the server expects a standard routing entry.
 
-## 8. Cấu hình Spring responder
+## 8. Configuring the Spring Responder
 
-Phía Java Spring cần encoder/decoder cho data JSON và custom metadata JSON. MetadataExtractor đăng ký từng MIME type và đưa object đã decode vào message header.
+The Java Spring side needs encoders/decoders for JSON data and custom JSON metadata. `MetadataExtractor` registers each MIME type and places the decoded object into message headers.
 
 ~~~java
 @Configuration
@@ -341,13 +341,13 @@ public class InventoryController {
 }
 ~~~
 
-Tên trong @Header phải khớp tên được đăng ký trong metadataToExtract. Cả client và server không cần chia sẻ TenantContext hoặc CorrelationContext class; browser chỉ cần gửi JSON bytes với đúng MIME type và schema.
+Names in `@Header` must match the names registered in `metadataToExtract`. Client and server do not need to share `TenantContext` or `CorrelationContext` classes; the browser only needs to send JSON bytes with the right MIME type and schema.
 
-Nếu server dùng Java Time hoặc kiểu số đặc biệt, cấu hình Jackson module và serialization policy tương ứng. Hãy kiểm tra Jackson configuration của ứng dụng thay vì giả định mọi ObjectMapper có cùng behavior.
+If the server uses Java Time or special numeric types, configure the corresponding Jackson modules and serialization policies. Inspect the application's Jackson configuration instead of assuming every `ObjectMapper` behaves identically.
 
-## 9. Cấu hình Java requester
+## 9. Configuring the Java Requester
 
-Client Java có thể dùng RSocketRequester với cùng hợp đồng:
+A Java client can use `RSocketRequester` with the exact same contract:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -360,7 +360,7 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("inventory.internal", 7000);
 ~~~
 
-Gửi request và custom metadata:
+Sending a request with custom metadata:
 
 ~~~java
 Mono<InventoryResult> check(
@@ -383,11 +383,11 @@ Mono<InventoryResult> check(
 }
 ~~~
 
-Cấu hình này là ví dụ backend Java-to-Java. Browser sẽ dùng WebSocket transport nhưng vẫn gửi cùng data JSON và Composite Metadata entries. Transport khác nhau không có nghĩa schema khác nhau.
+This configuration is a Java-to-Java backend example. The browser will use the WebSocket transport while still sending the exact same JSON data and Composite Metadata entries. A different transport does not imply a different schema.
 
-## 10. JavaScript serialize payload theo hợp đồng
+## 10. Serializing Payloads in JavaScript According to the Contract
 
-Ở browser, JSON.stringify tạo chuỗi JSON. TextEncoder chuyển chuỗi thành UTF-8 bytes; ở chiều nhận, TextDecoder và JSON.parse khôi phục object.
+In the browser, `JSON.stringify` produces a JSON string. `TextEncoder` converts the string into UTF-8 bytes; on receive, `TextDecoder` and `JSON.parse` reconstruct the object.
 
 ~~~javascript
 function encodeJson(value) {
@@ -413,25 +413,25 @@ const request = {
 const payloadBytes = encodeJson(request);
 ~~~
 
-Đoạn mã trên minh họa phần serialize/deserialize của hợp đồng. API tạo RSocket client, encode Composite Metadata và gửi interaction phụ thuộc phiên bản thư viện RSocket JavaScript mà ứng dụng pin. Không nên sao chép một ví dụ API từ phiên bản khác mà chưa xác nhận package version và transport adapter.
+The snippet above illustrates the serialization/deserialization layer of the contract. The APIs for constructing the RSocket client, encoding Composite Metadata, and sending interactions depend on the pinned version of the RSocket JavaScript library. Do not copy API examples from another version without verifying package versions and transport adapters.
 
-Khi tích hợp thư viện browser:
+When integrating the browser library:
 
-- Cấu hình data MIME type là application/json.
-- Cấu hình metadata MIME type là Composite Metadata.
-- Encode route bằng routing metadata chuẩn.
-- Encode custom metadata entry với đúng MIME type và UTF-8 JSON.
-- Decode response bằng UTF-8 và JSON parser.
-- Xử lý onError, timeout, close và reconnect theo lifecycle của tab.
-- Kiểm tra browser bundle có dùng đúng serializer/encoder mà phiên bản thư viện yêu cầu.
+- Configure data MIME type as `application/json`.
+- Configure metadata MIME type as Composite Metadata.
+- Encode routes using standard routing metadata.
+- Encode custom metadata entries with the right MIME type and UTF-8 JSON.
+- Decode responses using UTF-8 and a JSON parser.
+- Handle `onError`, timeouts, close, and reconnect according to the tab lifecycle.
+- Verify that the browser bundle uses the serializers/encoders required by the library version.
 
-Không tự ghép byte Composite Metadata bằng chuỗi JSON. Composite Metadata là định dạng nhị phân có header MIME type và length; hãy dùng encoder của thư viện RSocket tương ứng.
+Never manually assemble Composite Metadata bytes by concatenating JSON strings. Composite Metadata is a binary format with MIME type and length headers; use the corresponding RSocket library encoder.
 
-## 11. Tạo fixture dùng chung cho nhiều ngôn ngữ
+## 11. Creating Shared Fixtures for Multiple Languages
 
-Một fixture là dữ liệu mẫu chuẩn mà mọi implementation phải đọc và tạo ra tương đương. Fixture có thể được lưu trong contract repository hoặc package schema dùng chung, nhưng không cần dùng chung class Java/TypeScript.
+A fixture is canonical sample data that every implementation must read and produce equivalently. Fixtures can live in a contract repository or shared schema package without requiring shared Java/TypeScript classes.
 
-Ví dụ fixture request:
+Example request fixture:
 
 ~~~json
 {
@@ -443,7 +443,7 @@ Ví dụ fixture request:
 }
 ~~~
 
-Fixture response:
+Response fixture:
 
 ~~~json
 {
@@ -456,7 +456,7 @@ Fixture response:
 }
 ~~~
 
-Fixture tenant metadata:
+Tenant metadata fixture:
 
 ~~~json
 {
@@ -464,7 +464,7 @@ Fixture tenant metadata:
 }
 ~~~
 
-Fixture correlation metadata:
+Correlation metadata fixture:
 
 ~~~json
 {
@@ -472,13 +472,13 @@ Fixture correlation metadata:
 }
 ~~~
 
-Mỗi fixture nên có mô tả MIME type, route, chiều gửi/nhận và phiên bản schema. Đối với Composite Metadata, kiểm thử cả nội dung từng entry lẫn MIME type của entry. Một fixture JSON đúng nhưng gắn MIME type sai vẫn là request không tương thích.
+Each fixture should document its MIME type, route, direction (send/receive), and schema version. For Composite Metadata, test both each entry's content and its entry MIME type. A valid JSON fixture attached with the wrong MIME type is still an incompatible request.
 
-Không chỉ so sánh chuỗi JSON byte-for-byte nếu thứ tự key không phải một phần hợp đồng. Nên parse JSON rồi so sánh cấu trúc và giá trị. Nếu cần chữ ký số hoặc hash payload, phải định nghĩa canonical JSON hoặc ký trên representation đã chuẩn hóa.
+Do not compare JSON strings byte-for-byte if key ordering is not part of the contract. Parse the JSON and compare structure and values instead. If cryptographic signatures or payload hashes are required, define canonical JSON or sign over a normalized representation.
 
-## 12. Kiểm thử Java encode và decode fixture
+## 12. Testing Java Encoding and Decoding of Fixtures
 
-Có thể dùng Jackson ObjectMapper để kiểm thử DTO Java với fixture. Cấu hình ObjectMapper phải tương ứng cấu hình runtime, bao gồm module thời gian, naming strategy và quy tắc unknown field.
+You can use Jackson `ObjectMapper` to test Java DTOs against fixtures. Ensure the `ObjectMapper` configuration matches runtime settings, including time modules, naming strategies, and unknown-field rules.
 
 ~~~java
 class InventoryContractTest {
@@ -510,7 +510,7 @@ class InventoryContractTest {
 }
 ~~~
 
-Kiểm thử chiều encode:
+Testing the encoding direction:
 
 ~~~java
 @Test
@@ -527,11 +527,11 @@ void writesFieldsRequiredByContract() throws Exception {
 }
 ~~~
 
-Kiểm thử cấu trúc thay vì thứ tự field. Nếu field bắt buộc bị thiếu, test phải thất bại. Nếu field tùy chọn vắng mặt, test cần xác nhận default behavior đúng với hợp đồng.
+Assert structure rather than field ordering. If a required field is missing, the test must fail. If an optional field is absent, the test should confirm default behavior matches the contract.
 
-## 13. Kiểm thử JavaScript với cùng fixture
+## 13. Testing JavaScript with the Same Fixtures
 
-JavaScript đọc fixture bằng JSON.parse và kiểm tra các field theo schema:
+JavaScript reads fixtures with `JSON.parse` and validates fields against the schema:
 
 ~~~javascript
 function validateInventoryRequest(value) {
@@ -560,187 +560,187 @@ function validateInventoryRequest(value) {
 }
 ~~~
 
-Đừng chỉ kiểm tra typeof number cho quantity. JavaScript có thể nhận một số lớn nhưng không biểu diễn chính xác. Number.isSafeInteger kiểm tra cả tính nguyên và miền an toàn.
+Do not check only `typeof number` for `quantity`. JavaScript can receive a large number that it cannot represent accurately. `Number.isSafeInteger` checks both integer type and safe range.
 
-Test JavaScript cần dùng fixture giống Java test. Nếu browser app có schema validator như Ajv, hãy chạy cùng JSON Schema ở test Node và trong bundle browser để tránh hai nơi định nghĩa validation khác nhau. Việc dùng chung schema không có nghĩa phải dùng chung implementation DTO.
+JavaScript tests must use the exact same fixtures as Java tests. If the browser app uses a schema validator such as Ajv, run the same JSON Schema in Node tests and in the browser bundle to avoid divergent validation definitions. Sharing a schema does not mean sharing DTO implementations.
 
-## 14. Kiểm thử chéo ngôn ngữ theo hai chiều
+## 14. Bidirectional Cross-Language Testing
 
-Tạo ma trận test:
+Build a test matrix:
 
-| Producer | Consumer | Điều cần xác nhận |
+| Producer | Consumer | What to verify |
 |---|---|---|
-| Java | Java | Baseline của backend |
-| JavaScript | Java | Browser payload được Spring decode |
-| Java | JavaScript | Browser parse được response của server |
-| JavaScript | JavaScript | Baseline của browser client |
-| Java metadata | Spring metadata extractor | MIME type và header đúng |
-| Browser metadata | Spring metadata extractor | Composite entry và DTO metadata tương thích |
-| Spring metadata | Browser decoder | Custom entry được parse đúng |
-| Browser metadata | Browser decoder | Fixture và encoder nhất quán |
+| Java | Java | Backend baseline |
+| JavaScript | Java | Browser payload decoded by Spring |
+| Java | JavaScript | Server response parsed by browser |
+| JavaScript | JavaScript | Browser client baseline |
+| Java metadata | Spring metadata extractor | MIME type and headers match |
+| Browser metadata | Spring metadata extractor | Composite entries and metadata DTOs are compatible |
+| Spring metadata | Browser decoder | Custom entries are parsed accurately |
+| Browser metadata | Browser decoder | Fixtures and encoders are consistent |
 
-Contract test nên kiểm tra:
+Contract tests should verify:
 
-1. Cùng field names và casing.
-2. Cùng kiểu dữ liệu và miền giá trị.
-3. Cùng quy tắc null/absent/default.
-4. Cùng format timestamp và decimal.
-5. Cùng MIME type ở cấp kết nối và entry.
-6. Route metadata được giải mã thành đúng route.
-7. Custom metadata được ánh xạ thành đúng header.
-8. Unknown field/enum được xử lý theo chính sách đã công bố.
-9. Payload không hợp lệ bị từ chối có kiểm soát.
+1. Identical field names and casing.
+2. Identical data types and value bounds.
+3. Identical null/absent/default rules.
+4. Identical timestamp and decimal formats.
+5. Identical MIME types at connection and entry levels.
+6. Route metadata decodes to the expected route.
+7. Custom metadata maps to the expected headers.
+8. Unknown fields/enums follow the published policy.
+9. Invalid payloads are rejected cleanly.
 
-Một test JavaScript gọi JSON.parse thành công không chứng minh WebSocket/RSocket metadata được mã hóa đúng. Cần integration test chạy qua RSocket client và Spring responder.
+A JavaScript test where `JSON.parse` succeeds does not prove WebSocket/RSocket metadata is encoded properly. Integration tests running through a real RSocket client and Spring responder are required.
 
-## 15. Kiểm thử end-to-end qua RSocket WebSocket
+## 15. End-to-End Testing over RSocket WebSocket
 
-Kiểm thử browser thực tế nên chạy với server có endpoint WebSocket. Có thể dùng Playwright hoặc công cụ browser test để mở trang kiểm thử, tạo RSocket client bằng phiên bản thư viện đã pin và thực hiện request-response.
+Realistic browser tests should run against a server exposing a WebSocket endpoint. You can use Playwright or browser testing tools to open a test page, instantiate the RSocket client with the pinned library versions, and execute a request-response.
 
-Kịch bản mẫu:
+Sample scenario:
 
 ~~~text
-1. Browser mở WSS endpoint.
-2. Client gửi SETUP với data MIME type application/json.
-3. Client gửi metadata MIME type Composite Metadata.
-4. Client gọi route inventory.check.
-5. Data chứa fixture InventoryCheckRequest.
-6. Metadata chứa tenant-v1 và correlation-v1.
-7. Spring giải mã data và custom metadata.
-8. Handler xác nhận tenant và xử lý tồn kho.
-9. Spring encode InventoryResult.
-10. Browser decode response và kiểm tra schema.
+1. Browser opens WSS endpoint.
+2. Client sends SETUP with data MIME type application/json.
+3. Client sends metadata MIME type Composite Metadata.
+4. Client calls route inventory.check.
+5. Data contains InventoryCheckRequest fixture.
+6. Metadata contains tenant-v1 and correlation-v1.
+7. Spring decodes data and custom metadata.
+8. Handler validates tenant and processes inventory check.
+9. Spring encodes InventoryResult.
+10. Browser decodes response and validates schema.
 ~~~
 
-Kiểm thử thêm các tình huống:
+Test additional scenarios:
 
-- Endpoint WebSocket trả lỗi hoặc không upgrade.
-- Origin không được cho phép.
-- Token hết hạn hoặc thiếu authentication metadata.
-- MIME type data không được hỗ trợ.
-- Custom metadata thiếu hoặc sai schema.
-- Browser đóng tab giữa request.
-- Mạng bị ngắt rồi kết nối lại.
-- Server gửi enum mới mà browser chưa biết.
-- Response chứa số nguyên lớn hoặc decimal.
-- Request timeout sau khi server đã commit.
+- WebSocket endpoint returns an error or fails to upgrade.
+- Origin is disallowed.
+- Token is expired or authentication metadata is missing.
+- Data MIME type is unsupported.
+- Custom metadata is missing or violates schema.
+- Browser closes the tab mid-request.
+- Network disconnects and reconnects.
+- Server sends a new enum unknown to the browser.
+- Response contains large integers or decimals.
+- Request times out after the server already committed.
 
-Chạy test trên browser thật hoặc browser automation. Test Node chỉ có WebSocket implementation của Node, không kiểm tra đầy đủ cookie, origin, tab lifecycle và chính sách bảo mật của browser.
+Run tests in a real browser or browser automation. Node tests only exercise Node's WebSocket implementation and do not fully test browser cookies, origins, tab lifecycles, or security policies.
 
-## 16. Kiểm thử tương thích phiên bản cũ và mới
+## 16. Testing Backward and Forward Version Compatibility
 
-Trong triển khai rolling upgrade, client và server có thể không cùng version trong một khoảng thời gian. Hợp đồng cần xác định các thay đổi tương thích.
+During rolling upgrades, clients and servers may run different versions simultaneously. The contract should define which changes are compatible.
 
-| Thay đổi | Mức độ tương thích thường gặp | Quy tắc |
+| Change | Typical compatibility | Rule |
 |---|---|---|
-| Thêm field optional | Có thể tương thích | Client cũ bỏ qua field lạ |
-| Thêm field required | Không tương thích nếu client cũ không gửi | Có default hoặc version mới |
-| Đổi tên field | Không tương thích | Duy trì alias hoặc chuyển tiếp |
-| Đổi kiểu number thành string | Không tương thích | Field mới hoặc version mới |
-| Thêm enum value | Có điều kiện | Client cũ cần unknown behavior |
-| Xóa field | Có thể phá consumer cũ | Deprecation trước khi xóa |
-| Đổi MIME type metadata | Cần hai phía hỗ trợ | Đăng ký đồng thời version cũ/mới |
+| Add optional field | Potentially compatible | Old clients ignore unknown fields |
+| Add required field | Incompatible if old clients omit it | Provide a default or new version |
+| Rename field | Incompatible | Maintain alias or transition period |
+| Change number to string | Incompatible | New field or new version |
+| Add enum value | Conditional | Old clients need unknown handling |
+| Remove field | Can break old consumers | Deprecate before removing |
+| Change metadata MIME type | Requires both sides' support | Register old and new versions concurrently |
 
-Một chiến lược an toàn:
+A safe rollout strategy:
 
-1. Server mở rộng decoder để đọc cả v1 và v2.
-2. Client mới bắt đầu gửi v2.
-3. Quan sát số client còn dùng v1.
-4. Ngừng phát v1 sau khi hết client cũ.
-5. Gỡ decoder v1 trong một release sau.
+1. Server expands its decoder to accept both v1 and v2.
+2. New clients begin sending v2.
+3. Monitor how many clients still send v1.
+4. Stop emitting v1 once old clients are gone.
+5. Remove the v1 decoder in a later release.
 
-Đối với data JSON có thể giữ application/json và dùng contractVersion hoặc version route. Đối với custom metadata, MIME type vendor có version giúp phân biệt schema rõ ràng.
+For JSON data, you can keep `application/json` and use `contractVersion` or route versioning. For custom metadata, versioned vendor MIME types clearly distinguish schemas.
 
-Không đổi ý nghĩa field mà vẫn giữ nguyên version. Điều này nguy hiểm hơn lỗi decode vì dữ liệu có thể được chấp nhận nhưng diễn giải sai.
+Never change the meaning of a field while keeping the same version. That is more dangerous than a decode failure because data is accepted yet interpreted wrongly.
 
-## 17. Kiểm thử lỗi và dữ liệu biên
+## 17. Testing Errors and Edge-Case Data
 
-Bộ fixture nên có cả dữ liệu hợp lệ và không hợp lệ:
+The fixture suite should include both valid and invalid inputs:
 
-| Case | Ví dụ | Kết quả mong đợi |
+| Case | Example | Expected outcome |
 |---|---|---|
-| Thiếu field bắt buộc | Không có sku | Validation error |
-| Sai kiểu | quantity là chuỗi "3" | Reject hoặc coercion theo policy rõ |
-| Số nguyên vượt miền an toàn JS | quantity quá 2^53 - 1 | Reject hoặc dùng string |
-| Decimal tiền tệ | "125000.50" | Giữ nguyên độ chính xác |
-| Timestamp thiếu timezone | "2026-11-22T10:15:30" | Reject nếu hợp đồng yêu cầu UTC |
-| Field null | displayName: null | Xử lý theo null semantics |
-| Enum lạ | status: "PAUSED" | Unknown/default behavior |
-| MIME type sai | tenant-v2 gửi cho decoder chỉ hỗ trợ v1 | Reject hoặc fallback đã định nghĩa |
-| Metadata thiếu | Không có tenant entry | Reject request nếu bắt buộc |
-| Unicode | Chuỗi có dấu tiếng Việt | UTF-8 round-trip chính xác |
-| Payload quá lớn | JSON vượt giới hạn | Từ chối trước khi tiêu thụ tài nguyên quá mức |
+| Missing required field | No `sku` | Validation error |
+| Wrong type | `quantity` is string `"3"` | Reject or coerce per explicit policy |
+| Integer exceeding JS safe range | `quantity` beyond 2^53 - 1 | Reject or use string |
+| Monetary decimal | `"125000.50"` | Preserve exact precision |
+| Timestamp missing timezone | `"2026-11-22T10:15:30"` | Reject if contract requires UTC |
+| Null field | `displayName: null` | Handle per null semantics |
+| Unknown enum | `status: "PAUSED"` | Unknown/default behavior |
+| Wrong MIME type | `tenant-v2` sent to decoder supporting only `v1` | Reject or defined fallback |
+| Missing metadata | No tenant entry | Reject request if required |
+| Unicode | Vietnamese diacritics | Accurate UTF-8 round-trip |
+| Oversized payload | JSON exceeds limit | Reject before excessive resource consumption |
 
-Với Unicode, kiểm tra cả chuỗi có dấu tiếng Việt, ký tự ngoài BMP và chuỗi có dạng Unicode normalization khác nhau nếu hệ thống so sánh identifier. JSON UTF-8 có thể biểu diễn Unicode, nhưng quy tắc chuẩn hóa chuỗi là quyết định của hợp đồng nghiệp vụ.
+For Unicode, test Vietnamese diacritics, characters outside the BMP, and strings with different Unicode normalization forms when identifiers are compared. UTF-8 JSON can represent Unicode, while string normalization rules are a business contract decision.
 
-## 18. Bảo mật metadata và browser endpoint
+## 18. Security for Metadata and Browser Endpoints
 
-Browser client có một số giới hạn khác native client. WebSocket API trong browser không cho ứng dụng tùy ý đặt mọi HTTP header trong handshake. Do đó, không thiết kế authentication phụ thuộc vào một custom header mà browser không thể gửi.
+Browser clients have constraints that differ from native clients. The browser WebSocket API does not let applications set arbitrary HTTP headers during the handshake. Therefore, do not design authentication that relies on a custom header the browser cannot send.
 
-Các lựa chọn cần được thống nhất với server:
+Options to align with the server:
 
-- Cookie bảo mật phù hợp với domain, SameSite và CSRF policy.
-- Token ngắn hạn được gửi qua cơ chế authentication metadata/setup đã thống nhất.
-- Cấp credential qua HTTPS trước khi mở WSS.
-- Kiểm tra Origin tại WebSocket endpoint.
-- Dùng TLS và giới hạn thời hạn token.
-- Không đặt access token hoặc secret trong query string vì URL có thể xuất hiện trong log.
-- Không xem tenantId hoặc userId trong metadata là danh tính đã xác thực.
+- Secure cookies matching domain, `SameSite`, and CSRF policies.
+- Short-lived tokens sent via the agreed authentication metadata/setup mechanism.
+- Issuing credentials over HTTPS before opening WSS.
+- Validating Origin at the WebSocket endpoint.
+- Using TLS and bounding token lifetimes.
+- Never placing access tokens or secrets in query strings because URLs can appear in logs.
+- Never treating `tenantId` or `userId` in metadata as authenticated identity.
 
-MetadataExtractor chỉ giải mã byte thành object; nó không xác thực token hoặc cấp quyền. Sau khi xác thực, server phải đối chiếu tenant metadata với principal và kiểm tra quyền trên từng route/tài nguyên.
+`MetadataExtractor` only decodes bytes into objects; it does not authenticate tokens or grant permissions. After authentication, the server must cross-check tenant metadata against the authenticated principal and enforce authorization per route/resource.
 
-Không log toàn bộ metadata hoặc payload nếu có token, dữ liệu cá nhân hay thông tin nhạy cảm. Có thể log MIME type, route, correlation ID đã lọc và kết quả authorization.
+Never log full metadata or payloads if they contain tokens, personal data, or sensitive information. You can log MIME types, routes, sanitized correlation IDs, and authorization outcomes.
 
-## 19. Quan sát lỗi tương thích
+## 19. Observing Compatibility Errors
 
-Nên phân loại metric và log để biết lỗi nằm ở tầng nào:
+Classify metrics and logs to pinpoint which layer failed:
 
-| Tầng | Metric/log hữu ích |
+| Layer | Useful metric/log |
 |---|---|
 | Transport | WebSocket handshake failure, close code, reconnect count |
 | SETUP | Data/metadata MIME type, setup rejection |
-| Routing | Route không tìm thấy, route không hợp lệ |
-| Data codec | Decode/encode failure theo DTO và MIME type |
-| Metadata codec | Entry MIME type không hỗ trợ, extraction failure |
-| Schema | Validation failure theo contractVersion |
-| Nghiệp vụ | Error code, correlation ID |
-| Versioning | Số client/peer dùng từng contract version |
+| Routing | Route not found, invalid route |
+| Data codec | Decode/encode failure by DTO and MIME type |
+| Metadata codec | Unsupported entry MIME type, extraction failure |
+| Schema | Validation failure by `contractVersion` |
+| Business | Error code, correlation ID |
+| Versioning | Count of clients/peers per contract version |
 
-Không ghi nội dung token, payload nhạy cảm hoặc dữ liệu cá nhân vào metric label. Dùng tên MIME type và version làm dimension có kiểm soát; tránh đưa requestId duy nhất vào metric label vì gây cardinality cao.
+Never write token contents, sensitive payloads, or personal data into metric labels. Use MIME type names and versions as controlled dimensions; avoid placing unique `requestId` values in metric labels to prevent high cardinality.
 
-## 20. Quy trình xây dựng bộ kiểm thử contract
+## 20. Workflow for Building a Contract Test Suite
 
-Khi thêm một client hoặc service viết bằng ngôn ngữ mới, thực hiện theo thứ tự:
+When adding a client or service in a new language, follow this sequence:
 
-1. Chọn route và interaction RSocket.
-2. Công bố data MIME type và metadata MIME type.
-3. Mô tả payload schema và custom metadata schema.
-4. Quy định kiểu số, decimal, timestamp, null, enum và Unicode.
-5. Tạo fixture request, response và metadata.
-6. Viết test encode/decode riêng trong từng ngôn ngữ.
-7. Chạy test chéo: Java tạo fixture cho JavaScript và ngược lại.
-8. Chạy integration test qua transport thực, đặc biệt WSS cho browser.
-9. Kiểm tra version cũ/mới và dữ liệu biên.
-10. Kiểm tra authentication, Origin và metadata bắt buộc.
-11. Theo dõi lỗi codec/schema sau triển khai.
-12. Chỉ loại bỏ schema cũ khi không còn peer sử dụng.
+1. Choose the RSocket route and interaction.
+2. Publish the data MIME type and metadata MIME type.
+3. Document the payload schema and custom metadata schemas.
+4. Define rules for numbers, decimals, timestamps, nulls, enums, and Unicode.
+5. Create request, response, and metadata fixtures.
+6. Write encode/decode tests within each language.
+7. Run cross-tests: Java generates fixtures for JavaScript and vice versa.
+8. Run integration tests over real transports, especially WSS for browsers.
+9. Test old/new versions and edge-case data.
+10. Test authentication, Origin, and required metadata.
+11. Monitor codec/schema errors after deployment.
+12. Remove old schemas only after no peers remain on them.
 
-Hợp đồng payload và metadata là nền tảng để các ứng dụng khác ngôn ngữ giao tiếp ổn định. Khi fixture, MIME type, schema và quy tắc tương thích được kiểm thử từ cả hai phía, hệ thống có thể thay đổi runtime hoặc ngôn ngữ mà không làm thay đổi ý nghĩa dữ liệu trên wire.
+Payload and metadata contracts are the foundation for reliable communication across languages. When fixtures, MIME types, schemas, and compatibility rules are tested from both sides, the system can evolve runtimes or languages without altering wire semantics.
 
-## Ghi nhớ
+## Takeaways
 
-- Tương thích đa ngôn ngữ là tương thích wire format, không phải dùng chung DTO.
-- Browser RSocket thường dùng WebSocket/WSS; browser không mở raw TCP socket tùy ý.
-- Data MIME type và metadata MIME type được khai báo ở SETUP; Composite Metadata có MIME type riêng cho từng entry.
-- JavaScript Number không biểu diễn chính xác mọi Java long; ID lớn nên truyền dưới dạng string.
-- Tiền tệ cần quy tắc decimal chính xác; timestamp cần timezone và độ chính xác rõ.
-- Field vắng mặt, null và default có thể mang ý nghĩa khác nhau.
-- Enum và field mới cần unknown behavior để hỗ trợ rolling upgrade.
-- Metadata phải có schema, MIME type và version; tenant metadata không phải bằng chứng xác thực.
-- Contract test phải chạy hai chiều Java ↔ JavaScript và qua RSocket transport thật.
-- Browser test cần kiểm tra WSS, Origin, cookie/token và lifecycle tab.
+- Cross-language compatibility means wire-format compatibility, not sharing DTOs.
+- Browser RSocket typically uses WebSocket/WSS; browsers cannot open arbitrary raw TCP sockets.
+- Data MIME type and metadata MIME type are declared at SETUP; Composite Metadata has a separate MIME type per entry.
+- JavaScript `Number` cannot accurately represent every Java `long`; pass large IDs as strings.
+- Currency requires exact decimal rules; timestamps require explicit timezone and precision.
+- Absent fields, `null`, and defaults can carry distinct meanings.
+- New enum values and fields need unknown-handling behavior to support rolling upgrades.
+- Metadata must have schemas, MIME types, and versions; tenant metadata is not proof of authentication.
+- Contract tests must run bidirectionally Java ↔ JavaScript and over real RSocket transports.
+- Browser tests must verify WSS, Origin, cookies/tokens, and tab lifecycles.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
 - [RSocket Composite Metadata Extension](https://github.com/rsocket/rsocket/blob/master/Extensions/CompositeMetadata.md)
@@ -750,4 +750,3 @@ Hợp đồng payload và metadata là nền tảng để các ứng dụng khá
 - [MDN — WebSocket API](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket)
 - [MDN — Number.MAX_SAFE_INTEGER](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER)
 - [JSON Schema](https://json-schema.org/learn/getting-started-step-by-step)
-

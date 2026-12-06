@@ -1,63 +1,63 @@
-# Xử lý Ajax và cập nhật thành phần trong cùng view-state
+# Handling Ajax and Component Updates Within the Same View State
 
-Trong chương **Tích hợp JSF**, bài này hướng dẫn dùng Ajax của JavaServer Faces (JSF) để xử lý một phần form và cập nhật các thành phần giao diện mà không rời view-state hiện tại của Spring Web Flow. Với module **SPRING_WEB_FLOW**, state, event, transition và subflow mô hình hóa hành trình nhiều bước; JSF cung cấp component tree, binding, validation và cơ chế render giao diện. Ajax giúp phản hồi nhanh trong một bước, còn flow chỉ chuyển state khi người dùng thực hiện hành động điều hướng đã được định nghĩa.
+In the **JSF Integration** chapter, this lesson shows how to use JavaServer Faces (JSF) Ajax to process part of a form and update UI components without leaving Spring Web Flow's active `view-state`. In the **SPRING_WEB_FLOW** module, states, events, transitions, and subflows model the multi-step journey; JSF supplies the component tree, binding, validation, and rendering mechanics. Ajax provides fast feedback within a step, while the flow changes state only when the user triggers a defined navigation action.
 
-Ví dụ, người dùng đang nhập địa chỉ giao hàng. Khi rời trường mã bưu chính, ứng dụng có thể kiểm tra định dạng và cập nhật thông báo lỗi cùng phần xem trước phí vận chuyển. Người dùng vẫn ở màn hình địa chỉ; flow chưa chuyển sang bước xem lại đơn hàng. Chỉ khi họ chọn “Tiếp tục” và event tương ứng được xử lý, transition mới đưa flow sang view-state khác.
+For example, the user is entering a shipping address. Upon leaving the postal code field, the application can validate the format and update both the error message and the estimated shipping fee preview. The user stays on the address screen; the flow has not yet moved to order review. Only when they choose "Continue" and the matching event is handled does a transition move the flow to another `view-state`.
 
-## Phân biệt Ajax request với flow transition
+## Distinguishing Ajax requests from flow transitions
 
-Một flow execution có thể xử lý nhiều request trong cùng một view-state. Không phải request nào cũng cần làm flow chuyển sang state mới.
+A flow execution can handle many requests within the same `view-state`. Not every request needs to move the flow to a new state.
 
-- **Ajax request trong cùng view-state:** JSF xử lý một phần component tree, cập nhật model nếu validation thành công và render lại các vùng được chỉ định. Flow vẫn ở state hiện tại.
-- **Flow event:** một hành động như continue, cancel hoặc confirm được gửi để flow xử lý transition. Flow có thể chuyển sang state khác hoặc kết thúc.
-- **Full postback:** trình duyệt gửi form và JSF xử lý request theo vòng đời đầy đủ; kết quả có thể render toàn bộ view hoặc được Spring Web Flow điều phối theo event.
+- **Ajax request within the same `view-state`:** JSF processes part of the component tree, updates the model if validation succeeds, and re-renders the specified regions. The flow stays in the current state.
+- **Flow event:** an action such as `continue`, `cancel`, or `confirm` is sent so the flow runs a transition. The flow may switch to another state or end.
+- **Full postback:** the browser submits the form and JSF runs the full request lifecycle; the result can re-render the entire view or be routed by Spring Web Flow per the event.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng đang ở view-state shipping"] --> B{"Loại thao tác"}
-    B -->|"Nhập / sửa trường"| C["JSF Ajax request"]
-    C --> D["Execute component được chọn"]
-    D --> E["Convert và validate"]
-    E --> F{"Dữ liệu hợp lệ?"}
-    F -->|"Có"| G["Update model và gọi listener"]
-    F -->|"Không"| H["Giữ lỗi trong JSF component state"]
-    G --> I["Render các component được chọn"]
+    A["User is in view-state shipping"] --> B{"Action type"}
+    B -->|"Enter / edit field"| C["JSF Ajax request"]
+    C --> D["Execute selected components"]
+    D --> E["Convert and validate"]
+    E --> F{"Data valid?"}
+    F -->|"Yes"| G["Update model and invoke listener"]
+    F -->|"No"| H["Keep errors in JSF component state"]
+    G --> I["Render selected components"]
     H --> I
-    I --> J["Vẫn ở view-state shipping"]
-    B -->|"Tiếp tục"| K["Gửi flow event continue"]
-    K --> L["Spring Web Flow xử lý transition"]
-    L --> M["Chuyển sang view-state review"]
+    I --> J["Stay in view-state shipping"]
+    B -->|"Continue"| K["Send flow event continue"]
+    K --> L["Spring Web Flow processes transition"]
+    L --> M["Transition to view-state review"]
 ~~~
 
-Điểm mấu chốt: Ajax partial render là một phần của vòng đời JSF. Nó không tự tạo transition trong flow. Một listener có thể kiểm tra hoặc tính lại dữ liệu, nhưng nếu không phát event điều hướng thì flow vẫn ở view-state hiện tại.
+The key point: Ajax partial rendering is part of the JSF lifecycle. It does not by itself trigger a flow transition. A listener can validate or recalculate data, yet without emitting a navigation event the flow stays in the active `view-state`.
 
-## Vòng đời Ajax trong JSF
+## The Ajax lifecycle in JSF
 
-Một Ajax request của JSF vẫn đi qua các pha của JSF lifecycle, nhưng chỉ xử lý những component được chỉ định trong thuộc tính execute. Sau đó, JSF chỉ render các component được liệt kê trong render.
+A JSF Ajax request still passes through the JSF lifecycle phases, but only processes components listed in the `execute` attribute. Afterward, JSF renders only the components listed in `render`.
 
-| Pha | Việc xảy ra trong Ajax request |
+| Phase | What happens during an Ajax request |
 |---|---|
-| Restore View | Khôi phục cây component của view hiện tại |
-| Apply Request Values | Đọc giá trị gửi lên cho các component nằm trong execute |
-| Process Validations | Chuyển kiểu và chạy validation cho các component được xử lý |
-| Update Model Values | Ghi giá trị hợp lệ vào model được bind |
-| Invoke Application | Gọi listener hoặc action tương ứng nếu lifecycle đi tới pha này |
-| Render Response | Tạo partial response cho các component trong render |
+| Restore View | Restores the active view's component tree |
+| Apply Request Values | Reads submitted values for components in `execute` |
+| Process Validations | Converts and validates the executed components |
+| Update Model Values | Writes valid values into bound models |
+| Invoke Application | Invokes matching listeners or actions if the lifecycle reaches this phase |
+| Render Response | Builds the partial response for components in `render` |
 
-Nếu validation thất bại, JSF không cập nhật model bằng giá trị không hợp lệ và thường chuyển tới render response để hiển thị lỗi. Giá trị người dùng vừa nhập có thể vẫn được giữ trong trạng thái của component để hiển thị lại, ngay cả khi model phía server chưa nhận giá trị đó.
+If validation fails, JSF does not update the model with the invalid value and normally jumps to Render Response to show errors. The user's newly entered value may remain in component state for re-display even though the server-side model did not accept it.
 
-Hai thuộc tính quan trọng:
+Two key attributes:
 
-- **execute** xác định component nào tham gia xử lý request.
-- **render** xác định component nào được gửi lại trong partial response.
+- **`execute`** determines which components participate in request processing.
+- **`render`** determines which components are returned in the partial response.
 
-Các từ khóa thường dùng gồm **@this** (component phát request), **@form** (form chứa component), **@all** và **@none**. Có thể chỉ rõ ID component. Chọn phạm vi execute nhỏ giúp tránh chạy validation không liên quan; chọn render vừa đủ giúp giảm lượng HTML cần cập nhật.
+Common keywords include **`@this`** (the component firing the request), **`@form`** (the enclosing form), **`@all`**, and **`@none`**. Specific component IDs can also be listed. Keeping `execute` narrow avoids running unrelated validation; keeping `render` focused minimizes the HTML returned.
 
-## Ví dụ: kiểm tra mã bưu chính và cập nhật phần xem trước
+## Example: validating a postal code and updating a preview
 
-Giả sử flow có view-state shipping, trong đó model được giữ trong flow scope. Người dùng nhập mã bưu chính; khi rời trường, Ajax xử lý riêng input này và render lại thông báo cùng phần xem trước.
+Suppose a flow has a `shipping` `view-state`, with its model held in flow scope. The user enters a postal code; on blur, Ajax processes only that input and re-renders messages and the preview panel.
 
-Flow definition rút gọn:
+Abbreviated flow definition:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -84,22 +84,22 @@ Flow definition rút gọn:
 </flow>
 ~~~
 
-Định nghĩa trên thể hiện ranh giới giữa hai bước. Event continue được dùng cho transition sang review; các request Ajax trong shipping chỉ xử lý component của view. Chi tiết validator và điều kiện ngăn transition khi có lỗi cần được cấu hình theo phiên bản Web Flow/JSF và cách tích hợp của ứng dụng.
+This definition establishes the boundary between the two steps. The `continue` event triggers the transition to `review`; Ajax requests within `shipping` only process view components. Exact validator details and conditions blocking transitions on error must match your Web Flow/JSF version and application integration.
 
-Một trang Facelets có thể khai báo như sau:
+A Facelets page can be declared as:
 
 ~~~xhtml
 <html xmlns="http://www.w3.org/1999/xhtml"
       xmlns:h="http://xmlns.jcp.org/jsf/html"
       xmlns:f="http://xmlns.jcp.org/jsf/core">
 <h:head>
-    <title>Địa chỉ giao hàng</title>
+    <title>Shipping Address</title>
 </h:head>
 <h:body>
     <h:form id="shippingForm">
         <h:messages id="globalMessages" />
 
-        <h:outputLabel for="postalCode" value="Mã bưu chính" />
+        <h:outputLabel for="postalCode" value="Postal code" />
         <h:inputText id="postalCode"
                      value="#{flowScope.shippingDraft.postalCode}"
                      required="true">
@@ -111,30 +111,30 @@ Một trang Facelets có thể khai báo như sau:
         <h:message id="postalCodeMessage" for="postalCode" />
 
         <h:panelGroup id="shippingPreview" layout="block">
-            <h:outputText value="Phí giao hàng dự kiến: " />
+            <h:outputText value="Estimated shipping fee: " />
             <h:outputText
                 value="#{flowScope.shippingDraft.estimatedShippingFee}" />
         </h:panelGroup>
 
         <h:commandButton id="continue"
-                         value="Tiếp tục"
+                         value="Continue"
                          action="continue" />
 
         <h:commandButton id="cancel"
-                         value="Hủy"
+                         value="Cancel"
                          action="cancel" />
     </h:form>
 </h:body>
 </html>
 ~~~
 
-Khi input mất focus, f:ajax gửi request với execute là @this. JSF xử lý input postalCode, chạy conversion/validation của component và cập nhật model nếu hợp lệ. Các vùng postalCodeMessage, globalMessages và shippingPreview được render lại. Vì request không phát event continue hay cancel, người dùng vẫn ở view-state shipping.
+When the input loses focus, `f:ajax` sends a request with `execute="@this"`. JSF processes `postalCode`, runs component conversion/validation, and updates the model if valid. `postalCodeMessage`, `globalMessages`, and `shippingPreview` re-render. Because the request does not emit `continue` or `cancel`, the user stays in `view-state` `shipping`.
 
-Khi nhấn nút Tiếp tục, action outcome continue được ánh xạ tới transition on="continue" của flow. Đây là hành động điều hướng, khác với Ajax blur. Cú pháp và cách ánh xạ outcome cần phù hợp với phiên bản JSF và bộ tích hợp Spring Web Flow đang dùng.
+When the user clicks Continue, action outcome `continue` maps to the flow's `transition on="continue"`. That is a navigation action, distinct from the blur Ajax request. Syntax and outcome mapping must match your JSF version and Spring Web Flow integration.
 
-## Dùng listener để tính lại dữ liệu phụ thuộc
+## Using a listener to recalculate dependent data
 
-Một số giao diện cần tính lại dữ liệu sau khi người dùng thay đổi trường. Ví dụ, mã bưu chính và phương thức giao hàng có thể ảnh hưởng phí vận chuyển. Có thể gắn Ajax listener vào component phát request:
+Some UIs recalculate data when a user changes a field. For example, postal code and delivery method may affect shipping cost. An Ajax listener can be attached to the component firing the request:
 
 ~~~xhtml
 <h:selectOneMenu id="deliveryMethod"
@@ -147,7 +147,7 @@ Một số giao diện cần tính lại dữ liệu sau khi người dùng thay
 </h:selectOneMenu>
 ~~~
 
-Một listener JSF có thể nhận AjaxBehaviorEvent:
+A JSF listener can accept `AjaxBehaviorEvent`:
 
 ~~~java
 import jakarta.faces.event.AjaxBehaviorEvent;
@@ -158,62 +158,62 @@ public void refreshQuote(AjaxBehaviorEvent event) {
 }
 ~~~
 
-Đoạn Java dùng namespace Jakarta Faces. Nếu dự án chạy JSF 2.x trên Java EE, import tương ứng có thể thuộc package javax.faces thay vì jakarta.faces. Hãy dùng namespace đúng với phiên bản nền tảng đang triển khai. Bean shippingView phải được JSF EL phân giải và có quyền truy cập draft hiện tại; service nghiệp vụ nên được inject từ Spring container theo cấu hình tích hợp của ứng dụng.
+The Java snippet uses the Jakarta Faces namespace. If a project runs JSF 2.x on Java EE, the corresponding import belongs to `javax.faces` instead of `jakarta.faces`. Use the namespace matching your deployed platform version. The `shippingView` bean must resolve via JSF EL and have access to the active draft; business services should be injected from the Spring container per the app's integration config.
 
-Listener chỉ nên thực hiện thao tác ngắn, có thể lặp lại an toàn và không commit nghiệp vụ cuối cùng. Nếu cần gọi dịch vụ báo giá bên ngoài, cần xử lý timeout/lỗi và không để một lần blur làm phát sinh giao dịch không thể đảo ngược. Giá trị ước tính được render lại vẫn cần được xác minh ở server khi người dùng xác nhận đơn.
+Listeners should perform short, safely repeatable operations without committing final business state. If calling an external quoting service, handle timeouts/errors and never let a single blur trigger an irreversible transaction. Estimated values rendered back to the UI must still be verified on the server when the user confirms the order.
 
-## Chọn execute đúng phạm vi
+## Choosing the right execute scope
 
-Nếu một form có nhiều trường required, dùng execute="@form" cho mọi thao tác blur có thể khiến các trường chưa nhập cũng bị validation. Điều này làm người dùng khó tương tác với từng trường.
+If a form has several required fields, setting `execute="@form"` on every blur can trigger validation on fields the user has not reached yet. That makes field-by-field interaction frustrating.
 
-| Nhu cầu | Execute gợi ý | Lưu ý |
+| Need | Recommended `execute` | Notes |
 |---|---|---|
-| Kiểm tra riêng một input | @this | Chỉ xử lý component phát Ajax |
-| Tính lại dựa trên một vài input | ID các input liên quan | Đảm bảo tất cả giá trị phụ thuộc được đưa vào request |
-| Kiểm tra toàn bộ form trước xem lại | @form | Phù hợp khi người dùng chủ động gửi form |
-| Chỉ render lại vùng giao diện | execute="@none" trong trường hợp phù hợp | Không có input nào được xử lý; listener phải không phụ thuộc giá trị form mới |
+| Validate a single input | `@this` | Processes only the component firing Ajax |
+| Recalculate from a few inputs | IDs of relevant inputs | Ensures all dependent values travel in the request |
+| Validate entire form before review | `@form` | Appropriate when the user actively submits the form |
+| Re-render a UI region only | `execute="@none"` where appropriate | No inputs processed; listener must not depend on new form values |
 
-Ví dụ nếu phí giao hàng phụ thuộc cả postalCode và deliveryMethod, nhưng chỉ execute postalCode, model deliveryMethod được dùng trong listener có thể vẫn là giá trị cũ nếu người dùng vừa thay đổi nó mà chưa có request cập nhật. Khi đó, execute cần bao gồm cả hai component hoặc dùng @form ở hành động chủ động tính lại.
+For example, if shipping cost depends on both `postalCode` and `deliveryMethod`, yet only `postalCode` is executed, the `deliveryMethod` read by the listener may still hold an old value if the user just changed it without an updating request. In that case, include both components in `execute` or use `@form` on an explicit recalculate action.
 
-## Chọn render đúng component
+## Choosing the right render targets
 
-Render xác định phần nào của cây component được JSF chuyển thành markup trong partial response. Thường nên render thông báo lỗi, kết quả tính toán và vùng phụ thuộc trực tiếp vào thao tác vừa thực hiện.
+`render` selects which parts of the component tree JSF serializes into markup in the partial response. Usually you render error messages, computed results, and regions directly dependent on the action taken.
 
-Một số lưu ý:
+Key points:
 
-- Component đích cần tồn tại trong cây component ở thời điểm render. Với vùng chỉ xuất hiện có điều kiện, hãy đặt nội dung bên trong một panelGroup luôn được tạo để có ID ổn định.
-- ID tương đối được phân giải trong naming container gần nhất. Nếu không tìm thấy component, dùng client ID tuyệt đối bắt đầu bằng dấu hai chấm và kiểm tra cấu trúc form/table thực tế.
-- Khi render cả vùng cha, các component con trong vùng đó được cập nhật cùng markup của vùng cha; tránh liệt kê quá nhiều vùng trùng lặp.
-- Nếu cần hiển thị lỗi của một input, render component h:message tương ứng và vùng tổng hợp h:messages nếu có.
-- Không thao tác DOM bằng JavaScript để thay nội dung mà không đồng bộ component tree của JSF. Request sau có thể khôi phục trạng thái server và ghi đè thay đổi DOM tự thực hiện.
+- Target components must exist in the component tree at render time. For conditionally displayed regions, wrap content inside a `panelGroup` that is always rendered so it has a stable ID.
+- Relative IDs resolve within the nearest naming container. If a component is not found, use an absolute client ID starting with a colon and check the real form/table structure.
+- Rendering a parent container updates all child components inside its markup; avoid listing redundant overlapping targets.
+- When displaying an input's errors, render its `h:message` component and any `h:messages` summary area.
+- Never mutate DOM content via JavaScript without keeping JSF's component tree in sync. Later requests can restore server state and overwrite ad-hoc DOM changes.
 
-Ví dụ với component nằm trong một form:
+Example with components inside a form:
 
 ~~~xhtml
 <h:panelGroup id="quotePanel" layout="block">
     <h:outputText value="#{flowScope.shippingDraft.estimatedShippingFee}" />
 </h:panelGroup>
 
-<h:commandButton value="Tính lại">
+<h:commandButton value="Recalculate">
     <f:ajax execute="@form"
             listener="#{shippingView.refreshQuote}"
             render="quotePanel globalMessages" />
 </h:commandButton>
 ~~~
 
-Nếu component đích nằm trong naming container khác, ID tương đối có thể không phân giải đúng. Hãy kiểm tra client ID được render trong HTML và cấu trúc naming container thay vì đoán ID.
+If a target component sits inside another naming container, a relative ID may fail to resolve. Inspect the rendered HTML client IDs and naming container hierarchy instead of guessing IDs.
 
-## Validation và thông báo trong Ajax request
+## Validation and messages in Ajax requests
 
-Ajax không bỏ qua validation. Khi input nằm trong execute, JSF vẫn chuyển đổi và kiểm tra giá trị theo converter, validator và thuộc tính required. Nếu có lỗi, model không được cập nhật cho giá trị đó; các component message cần được render để người dùng biết cách sửa.
+Ajax does not bypass validation. When an input is inside `execute`, JSF still converts and validates it via converters, validators, and `required`. On error, the model is not updated with that value; message components must be in `render` so the user sees how to fix it.
 
-Ví dụ có thể dùng validator chuẩn hoặc validator tùy chỉnh:
+You can use standard or custom validators:
 
 ~~~xhtml
 <h:inputText id="postalCode"
              value="#{flowScope.shippingDraft.postalCode}"
              required="true"
-             requiredMessage="Vui lòng nhập mã bưu chính">
+             requiredMessage="Please enter a postal code">
     <f:validateRegex pattern="[0-9]{5,6}" />
     <f:ajax event="blur"
             execute="@this"
@@ -222,93 +222,92 @@ Ví dụ có thể dùng validator chuẩn hoặc validator tùy chỉnh:
 <h:message id="postalCodeMessage" for="postalCode" />
 ~~~
 
-Trong ứng dụng đa ngôn ngữ, message của validator nên được phân giải từ resource bundle theo locale hiện tại. Việc render một phần không làm thay đổi nguyên tắc quản lý message code và bản dịch. Kiểm thử nên xác nhận mã lỗi, source và hành vi giữ state; nội dung dịch có thể được kiểm thử riêng theo locale.
+In multilingual applications, validator messages should resolve from a resource bundle for the active locale. Partial rendering does not alter message-code or translation management rules. Tests should verify error codes, sources, and state preservation; translated text can be tested separately per locale.
 
-Nếu một Ajax request bị validation lỗi, listener ở pha Invoke Application thường không được gọi vì lifecycle kết thúc sớm để render lỗi. Đừng giả định listener luôn chạy dù dữ liệu không hợp lệ. Nếu cần xử lý trong mọi trường hợp, hãy thiết kế listener và phase phù hợp với API JSF, đồng thời cân nhắc kỹ thuộc tính immediate vì nó thay đổi thời điểm xử lý sự kiện và có thể bỏ qua các pha validation/model update mong muốn.
+If an Ajax request fails validation, a listener in Invoke Application normally does not run because the lifecycle short-circuits to Render Response to show errors. Do not assume a listener always runs when data is invalid. If processing must occur in all cases, design listeners and phases per the JSF API, and think carefully before using `immediate`, since it shifts event processing and can skip desired validation/model update phases.
 
-## Không để Ajax vô tình kích hoạt transition
+## Preventing Ajax from accidentally triggering a transition
 
-Một lỗi thiết kế phổ biến là dùng cùng một nút hoặc cùng một action cho cả việc cập nhật vùng giao diện và chuyển state. Khi người dùng chỉ muốn xem lại phí vận chuyển, request không nên phát event khiến flow chuyển sang review.
+A common design mistake is using the same button or action for both updating a UI region and switching states. When the user only wants to preview shipping fees, the request must not emit an event moving the flow to `review`.
 
-Hãy tách ý định:
+Separate user intent:
 
-- Ajax blur/change: cập nhật hoặc kiểm tra một phần dữ liệu trong view-state.
-- Nút tính lại: gọi listener, render vùng kết quả, không trả outcome điều hướng.
-- Nút tiếp tục: gửi event continue để flow kiểm tra toàn bộ bước và chuyển state.
-- Nút hủy: gửi event cancel để flow xử lý nhánh hủy.
+- Ajax blur/change: update or validate a subset of data inside the `view-state`.
+- Recalculate button: run listener, render result region, return no navigation outcome.
+- Continue button: emit `continue` so the flow validates the full step and transitions state.
+- Cancel button: emit `cancel` so the flow handles the cancel branch.
 
-Nếu một thao tác Ajax thật sự cần điều hướng, hãy xem đó là một flow event có chủ đích và kiểm thử riêng. Partial response của JSF và response điều hướng của Web Flow cần được xử lý đúng bởi tích hợp đang dùng; không nên tự tạo redirect hoặc thay URL trong listener để mô phỏng transition.
+If an Ajax action genuinely needs to navigate, treat it as an intentional flow event and test it separately. JSF partial responses and Web Flow navigation responses must be handled properly by your active integration; do not craft redirects or manipulate URLs inside a listener to mimic a transition.
 
-## Liên hệ với state và dữ liệu trong flow
+## Relationship to flow states and data
 
-Dữ liệu bind qua JSF thường được lưu trong model mà view-state đang sử dụng. Nếu model được đặt trong flowScope, giá trị hợp lệ có thể tồn tại khi người dùng rời view-state và quay lại trong cùng execution. Tuy nhiên, một Ajax request chỉ cập nhật các component được execute; field ngoài phạm vi đó có thể chưa được bind trong request hiện tại.
+Data bound via JSF normally lives in the model used by the `view-state`. When the model sits in `flowScope`, valid values survive leaving the `view-state` and returning within the same execution. However, an Ajax request only updates components in `execute`; fields outside that scope may not have been bound in the current request.
 
-Đừng dùng Ajax để thay đổi trực tiếp state machine. Nếu người dùng thay đổi lựa chọn khiến flow phải chuyển nhánh, hãy phát event rõ ràng và để transition hoặc decision-state xử lý. Nếu chỉ cần cập nhật một vùng hiển thị, hãy giữ thao tác trong view-state và render lại component.
+Never use Ajax to mutate the state machine directly. If a user's selection requires branching the flow, emit an explicit event and let a transition or `decision-state` handle it. If only a display region needs updating, keep the operation inside the `view-state` and re-render components.
 
-Cần phân biệt trạng thái component JSF với dữ liệu trong flow scope. Khi validation thất bại, component có thể giữ submitted/local value để hiển thị lại; flow model có thể vẫn giữ giá trị trước request. Khi điều hướng hoặc reset form, hãy kiểm tra hành vi reset component state và model để tránh hiển thị một giá trị cũ hoặc lỗi đã hết hiệu lực.
+Distinguish JSF component state from `flowScope` data. When validation fails, a component can hold a submitted/local value for re-display while the flow model retains its pre-request value. When navigating or resetting a form, test how component state and model state reset so stale values or cleared errors do not reappear.
 
-## Kiểm thử Ajax trong cùng view-state
+## Testing Ajax within the same view-state
 
-Kiểm thử cần xác nhận cả ba điều: JSF xử lý đúng component, partial response cập nhật đúng vùng và flow không chuyển state ngoài ý muốn.
+Tests must verify three things: JSF processes the right components, the partial response updates the right regions, and the flow does not change state unexpectedly.
 
-Một kịch bản tích hợp:
+An integration scenario:
 
-1. Khởi chạy flow và mở view-state shipping.
-2. Gửi Ajax blur với mã bưu chính sai định dạng.
-3. Xác nhận response là partial response của JSF, thông báo lỗi được render và flow vẫn ở shipping.
-4. Nhập mã hợp lệ rồi gửi Ajax lần nữa.
-5. Xác nhận model được cập nhật và vùng xem trước được render lại.
-6. Thay phương thức giao hàng, xác nhận listener tính lại phí và chỉ vùng liên quan được cập nhật.
-7. Nhấn Tiếp tục; xác nhận flow phát event continue và chuyển sang review.
-8. Quay lại shipping; xác nhận dữ liệu trong flow scope được hiển thị theo chính sách dữ liệu của ứng dụng.
+1. Launch the flow and open the `shipping` `view-state`.
+2. Send an Ajax blur with a malformed postal code.
+3. Verify the response is a JSF partial response, the error message renders, and the flow remains on `shipping`.
+4. Enter a valid code and send Ajax again.
+5. Verify the model updates and the preview region re-renders.
+6. Change the delivery method, verify the listener recalculates the fee, and confirm only the affected regions update.
+7. Click Continue; confirm the flow emits `continue` and transitions to `review`.
+8. Return to `shipping`; confirm `flowScope` data renders according to the application's data policy.
 
-Có thể kiểm tra các tham số partial request như javax.faces.partial.ajax, javax.faces.source, javax.faces.partial.execute và javax.faces.partial.render trong request. Ở response, kiểm tra partial-response XML có update cho đúng client ID. Các tên tham số này là chi tiết giao thức JSF; không nên để test nghiệp vụ phụ thuộc vào thứ tự hoặc chuỗi HTML đầy đủ.
+You can inspect partial request parameters such as `javax.faces.partial.ajax`, `javax.faces.source`, `javax.faces.partial.execute`, and `javax.faces.partial.render` in the request. In the response, check the `partial-response` XML for `<update>` elements targeting the right client IDs. These parameter names are JSF protocol details; avoid coupling business tests to full HTML strings or exact ordering.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Input blur với giá trị hợp lệ | Model được cập nhật; view-state không đổi |
-| Input blur với giá trị không hợp lệ | Model không nhận giá trị lỗi; message được render; state không đổi |
-| Listener tính lại phí | Vùng xem trước được cập nhật; không commit đơn hàng |
-| Render ID sai | Test phát hiện component không được cập nhật hoặc lỗi component lookup |
-| Nhấn Continue | Flow xử lý event và chuyển sang state review nếu validation thành công |
-| Nhấn Cancel | Flow xử lý nhánh hủy đã khai báo |
-| Hai Ajax request liên tiếp | Không ghi đè dữ liệu mới bằng kết quả cũ ngoài ý muốn |
+| Input blur with valid value | Model updates; `view-state` unchanged |
+| Input blur with invalid value | Model rejects invalid value; message renders; state unchanged |
+| Listener recalculates fee | Preview region updates; order is not committed |
+| Wrong render ID | Test catches un-updated component or component lookup error |
+| Click Continue | Flow processes event and moves to `review` if validation passes |
+| Click Cancel | Flow executes declared cancel branch |
+| Two consecutive Ajax requests | Earlier response does not unintentionally overwrite newer data |
 
-## Chẩn đoán sự cố thường gặp
+## Troubleshooting common issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Ajax request trả lỗi component không tìm thấy | Render ID sai hoặc naming container khác | Kiểm tra client ID và cấu trúc form/table |
-| Input đổi nhưng model không đổi | Input không nằm trong execute hoặc validation thất bại | Kiểm tra partial.execute, conversion và message |
-| Message không xuất hiện | Message component không nằm trong render | Thêm ID message vào render và xác nhận source |
-| Phí xem trước không cập nhật | Listener không chạy, execute thiếu input phụ thuộc hoặc render sai vùng | Kiểm tra request payload, lifecycle và render target |
-| Blur làm lỗi các trường chưa nhập | Execute quá rộng như @form | Thu hẹp execute về @this hoặc nhóm input cần thiết |
-| Ajax vô tình chuyển sang state khác | Component phát flow outcome/action | Tách listener Ajax khỏi action transition |
-| Giá trị cũ xuất hiện sau render | Component local/submitted value và model không đồng bộ | Kiểm tra validation, reset state và thứ tự xử lý |
-| Listener không được gọi khi form lỗi | Lifecycle dừng ở validation/render response | Xác định pha listener và thiết kế xử lý lỗi phù hợp |
+| Ajax request returns component-not-found error | Wrong render ID or different naming container | Check client IDs and form/table hierarchy |
+| Input changed yet model did not update | Input omitted from `execute` or validation failed | Check `partial.execute`, conversion, and messages |
+| Message does not appear | Message component missing from `render` | Add message ID to `render` and check message source |
+| Fee preview does not update | Listener did not run, `execute` missed dependent input, or wrong render target | Inspect request payload, lifecycle, and render target |
+| Blur triggers errors on untouched fields | `execute` too broad, e.g., `@form` | Narrow `execute` to `@this` or required input group |
+| Ajax accidentally switches to another state | Component emits a flow outcome/action | Separate Ajax listener from transition action |
+| Old value reappears after render | Component local/submitted value out of sync with model | Check validation, state reset, and processing order |
+| Listener skipped when form has errors | Lifecycle stopped at validation/render response | Identify listener phase and design proper error handling |
 
-Khi debug, bắt đầu từ request trong Network: xác nhận đây có phải Ajax request, component source nào phát, execute và render có giá trị gì. Tiếp theo xem server log, conversion/validation messages và listener. Cuối cùng xác nhận flow execution vẫn ở view-state mong muốn hay đã nhận một event điều hướng.
+When debugging, start with the request in the Network tab: confirm it is an Ajax request, which source component fired it, and what `execute` and `render` values were sent. Next inspect server logs, conversion/validation messages, and listeners. Finally verify whether the flow execution stayed in the intended `view-state` or received a navigation event.
 
-## Checklist triển khai
+## Implementation checklist
 
-Trước khi đưa Ajax vào một view-state JSF, hãy rà soát:
+Before adding Ajax to a JSF `view-state`, verify:
 
-- [ ] Ajax chỉ xử lý ý định cập nhật cục bộ, còn flow event dùng cho điều hướng.
-- [ ] Execute bao gồm đủ input cần thiết và không chạy validation ngoài phạm vi.
-- [ ] Render bao gồm message và các vùng phụ thuộc cần cập nhật.
-- [ ] Các render target có ID ổn định và đúng naming container.
-- [ ] Listener ngắn, không commit nghiệp vụ chỉ vì người dùng blur/change.
-- [ ] Validation lỗi được hiển thị; không giả định model đã nhận giá trị không hợp lệ.
-- [ ] Message được phân giải theo locale đang hoạt động.
-- [ ] Model và component state được đồng bộ khi người dùng sửa hoặc quay lại.
-- [ ] Phiên bản JSF và namespace javax/jakarta khớp với nền tảng.
-- [ ] Kiểm thử partial request, partial response và state của flow sau mỗi thao tác.
+- [ ] Ajax handles only local update intent, while flow events drive navigation.
+- [ ] `execute` includes all required inputs without triggering out-of-scope validation.
+- [ ] `render` includes messages and all dependent regions needing updates.
+- [ ] Render targets have stable IDs and correct naming containers.
+- [ ] Listeners are brief and never commit business state merely on blur/change.
+- [ ] Validation errors render cleanly; never assume the model accepted invalid values.
+- [ ] Messages resolve according to the active locale.
+- [ ] Model and component state stay synchronized when users edit or navigate back.
+- [ ] JSF version and `javax`/`jakarta` namespaces match the platform.
+- [ ] Partial requests, partial responses, and flow state are tested after each interaction.
 
-## Ghi nhớ
+## Summary
 
-- Ajax trong JSF có thể xử lý và render một phần component tree mà vẫn giữ nguyên view-state của Spring Web Flow.
-- **execute** xác định component được xử lý; **render** xác định component được cập nhật trong partial response.
-- Validation vẫn chạy cho component nằm trong execute; lỗi có thể ngăn model update và listener ở pha sau.
-- Dùng listener cho tính toán cục bộ; dùng flow event và transition cho điều hướng giữa các state.
-- Chọn ID render đúng naming container, giữ vùng cập nhật ổn định và kiểm thử bằng request/response thực tế.
-
+- JSF Ajax can process and render part of the component tree while remaining in Spring Web Flow's active `view-state`.
+- **`execute`** selects which components are processed; **`render`** selects which components update in the partial response.
+- Validation still runs for components inside `execute`; errors can block model updates and later-phase listeners.
+- Use listeners for local calculations; use flow events and transitions for navigating between states.
+- Match render IDs to naming containers, keep update regions stable, and test with real requests and responses.

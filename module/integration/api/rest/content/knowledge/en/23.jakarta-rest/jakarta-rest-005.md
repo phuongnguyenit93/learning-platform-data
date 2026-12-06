@@ -1,24 +1,24 @@
-# @Consumes, @Produces và ánh xạ media type
+# @Consumes, @Produces, and Media Type Mapping
 
-## 1. Bài toán: cùng URI nhưng không phải nội dung nào cũng được nhận
+## 1. Problem: Same URI, Not Every Content Format Is Accepted
 
-Một REST API báo cáo cho phép **POST /reports** để tạo báo cáo bằng JSON và **GET /reports/{id}** để đọc báo cáo bằng JSON. Sau đó đội sản phẩm muốn thêm định dạng CSV ở endpoint **GET /reports/{id}/export**. Client có thể gửi một số yêu cầu:
+A reporting REST API exposes **POST /reports** to create a report with JSON and **GET /reports/{id}** to read a report as JSON. Later, the product team wants to add a CSV format at **GET /reports/{id}/export**. Clients may send several kinds of requests:
 
-- **POST** với **Content-Type: application/json** và body JSON hợp lệ.
-- **POST** với **Content-Type: text/plain** dù endpoint chỉ chấp nhận JSON.
-- **GET** với **Accept: application/json** để lấy representation JSON.
-- **GET** với **Accept: text/csv** để tải CSV.
-- **GET** với **Accept: application/xml** khi API chưa có định dạng XML.
+- **POST** with **Content-Type: application/json** and a valid JSON body.
+- **POST** with **Content-Type: text/plain** even though the endpoint only accepts JSON.
+- **GET** with **Accept: application/json** to fetch the JSON representation.
+- **GET** with **Accept: text/csv** to download CSV.
+- **GET** with **Accept: application/xml** when the API does not yet support XML.
 
-Ở Jakarta REST (tên trước đây thường gặp: **JAX-RS**), hai annotation quan trọng xử lý việc lựa chọn media type: **@Consumes** mô tả media type của **request entity** mà tài nguyên có thể nhận; **@Produces** mô tả media type **response representation** có thể được tạo ra. Chúng kết nối trực tiếp với **Content-Type, Accept** và cơ chế **MessageBodyReader/MessageBodyWriter**.
+In Jakarta REST (formerly commonly known as **JAX-RS**), two key annotations handle media type selection: **@Consumes** declares the **request entity** media types a resource can accept; **@Produces** declares the **response representation** media types it can produce. They connect directly to **Content-Type, Accept**, and the **MessageBodyReader/MessageBodyWriter** mechanism.
 
-Trong module **INTEGRATION_API_REST**, bài tập này gắn content negotiation với thiết kế resource/URI, phương thức và mã HTTP, hợp đồng OpenAPI, xác thực/phân quyền, cache và kiểm thử Java/Jakarta REST. Spring MVC có cách khai báo tương tự nhưng là **framework khác**; bài sẽ đối chiếu đủ để người học không nhầm hai bộ annotation.
+In the **INTEGRATION_API_REST** module, this exercise connects content negotiation with resource/URI design, HTTP methods and status codes, OpenAPI contracts, authentication/authorization, caching, and Java/Jakarta REST testing. Spring MVC has similar declarations but is a **different framework**; this lesson compares both clearly so learners do not confuse the two annotation sets.
 
-**Mục tiêu học tập:** Sau bài, bạn có thể giải thích và cấu hình @Consumes/@Produces ở class/method, phân biệt lỗi **415** với **406**, hiểu vì sao annotation chưa đủ để serialize dữ liệu, thiết kế nhiều representation an toàn, và kiểm thử hợp đồng bằng HTTP/JUnit.
+**Learning objectives:** After this lesson, you can explain and configure `@Consumes`/`@Produces` at class and method level, distinguish **415** from **406**, understand why annotations alone are not enough to serialize data, design multiple representations safely, and test the contract with HTTP/JUnit.
 
-## 2. Content-Type và Accept là hai chiều HTTP khác nhau
+## 2. Content-Type and Accept Are Two Opposite HTTP Directions
 
-**Content-Type** của request mô tả **body client gửi**. Trong ví dụ:
+A request's **Content-Type** describes **the body the client sends**. For example:
 
 ~~~http
 POST /reports HTTP/1.1
@@ -26,38 +26,38 @@ Authorization: Bearer <access-token>
 Content-Type: application/json
 Accept: application/json
 
-{"title":"Doanh thu quý IV"}
+{"title":"Q4 Revenue"}
 ~~~
 
-Method **@Consumes("application/json")** chấp nhận request media type JSON. Gửi **text/plain** tới endpoint chỉ hỗ trợ JSON thường nhận **415 Unsupported Media Type**. Gửi JSON **sai cú pháp** dù có Content-Type JSON là lỗi parsing/validation (thường **400**), không phải 415.
+A method with **@Consumes("application/json")** accepts JSON request media types. Sending **text/plain** to a JSON-only endpoint typically returns **415 Unsupported Media Type**. Sending **syntactically invalid JSON** even with a JSON `Content-Type` is a parsing/validation error (usually **400**), not 415.
 
-**Accept** mô tả loại representation **client muốn nhận**. GET chỉ có **@Produces("application/json")** nhưng client gửi **Accept: application/xml** thường nhận **406 Not Acceptable**. Client có thể khai nhiều lựa chọn:
+**Accept** describes the representation types **the client wants to receive**. A GET with **@Produces("application/json")** receiving **Accept: application/xml** typically returns **406 Not Acceptable**. Clients can specify multiple choices:
 
 ~~~http
 Accept: application/json;q=0.9, text/csv;q=0.5
 ~~~
 
-**q** biểu thị trọng số ưu tiên trong khoảng 0–1; **q=0** là không chấp nhận. **Thiếu Accept** hoặc **Accept: */*** thường cho phép server chọn một representation hỗ trợ. Lựa chọn còn phụ thuộc specificity/media parameters, không chỉ thứ tự từ trái sang phải.
+**q** expresses preference weight in the range 0–1; **q=0** means unacceptable. **Omitting Accept** or sending **Accept: */*** typically lets the server choose a supported representation. Selection also depends on specificity and media parameters, not just left-to-right order.
 
-| Thành phần | Ý nghĩa | Điều kiện/response |
+| Component | Meaning | Condition / Response |
 |---|---|---|
-| Request **Content-Type** | Client khai dạng byte gửi lên | **@Consumes**, reader; không phù hợp → **415** |
-| Request **Accept** | Client khai dạng byte mong nhận | **@Produces**, writer; không phù hợp → **406** |
-| Response **Content-Type** | Server xác nhận representation thực | Phải khớp body thật, không chỉ annotation |
-| **Content-Encoding** | Cách mã hóa representation như gzip | Khác với media type, phải giải mã/giới hạn đúng |
+| Request **Content-Type** | Client declares format of uploaded bytes | **@Consumes**, reader; mismatch → **415** |
+| Request **Accept** | Client declares desired response byte format | **@Produces**, writer; unfulfillable → **406** |
+| Response **Content-Type** | Server confirms actual representation | Must match actual body, not just annotation |
+| **Content-Encoding** | Encoding applied to representation, e.g., gzip | Distinct from media type; must decode/limit safely |
 
-Không trộn lỗi 406 và 415. Authentication, authorization, routing và providers có thể trả lỗi trước bước negotiation; nếu muốn test riêng 406/415, phải gửi request **có quyền hợp lệ** và cấu hình server phù hợp.
+Do not conflate 406 and 415. Authentication, authorization, routing, and providers can fail before negotiation; to test 406/415 specifically, send requests with **valid credentials** against a properly configured server.
 
-## 3. @Consumes và @Produces chọn resource method như thế nào?
+## 3. How Do @Consumes and @Produces Select a Resource Method?
 
-Jakarta REST dùng annotation từ package **jakarta.ws.rs**:
+Jakarta REST uses annotations from package **jakarta.ws.rs**:
 
-- **@Path** định vị resource và sub-resource.
-- **@GET, @POST, @PUT, @DELETE...** biểu thị HTTP method.
-- **@Consumes("application/json")** khai báo request entity media type được chấp nhận.
-- **@Produces("application/json")** khai báo response representation media type có thể xuất.
+- **@Path** locates resources and sub-resources.
+- **@GET, @POST, @PUT, @DELETE...** declare the HTTP method.
+- **@Consumes("application/json")** declares accepted request entity media types.
+- **@Produces("application/json")** declares producible response representation media types.
 
-Hai annotation có thể đặt trên **resource class** hoặc **resource method**:
+Both annotations can be placed on a **resource class** or **resource method**:
 
 ~~~java
 import jakarta.ws.rs.*;
@@ -81,48 +81,48 @@ public class ReportResource {
 }
 ~~~
 
-Trong ví dụ, POST **kế thừa @Consumes JSON** ở class; PUT description **ghi đè @Consumes ở method** thành text/plain. Chú ý: annotation cấp method **không cộng dồn** thêm media type vào danh sách cấp class. Muốn cho phép nhiều định dạng, liệt kê chúng trong **một annotation**:
+In this example, POST **inherits `@Consumes` JSON** from the class; PUT description **overrides `@Consumes` at the method level** to `text/plain`. Note: a method-level annotation **does not append** media types to the class-level list. To allow multiple formats, list them in **one annotation**:
 
 ~~~java
 @Produces({MediaType.APPLICATION_JSON, "text/csv"})
 ~~~
 
-Tương tự, một @Produces ở method có thể thay thế lựa chọn chung của class. Đặt annotation ngay nơi khác biệt có ý nghĩa giúp tránh vô tình áp JSON cho endpoint chỉ trả file CSV.
+Similarly, a method-level `@Produces` replaces the class-level setting. Placing annotations where differences matter prevents accidentally applying JSON to an endpoint that only returns CSV files.
 
-### 3.1. @Consumes/@Produces không phải kiểm tra body thủ công
+### 3.1. @Consumes/@Produces Are Not Manual Body Inspection
 
-Một Jakarta REST runtime thực hiện đại khái:
+A Jakarta REST runtime roughly performs:
 
 ~~~mermaid
 flowchart TD
-    A[HTTP request] --> B[Match URI và HTTP method]
-    B --> C[Chọn method khớp request Content-Type]
-    C -->|Không hỗ trợ| D[415 Unsupported Media Type]
-    C --> E[Chọn representation phù hợp Accept]
-    E -->|Không có representation| F[406 Not Acceptable]
-    E --> G[MessageBodyReader đọc entity]
+    A[HTTP request] --> B[Match URI and HTTP method]
+    B --> C[Select method matching request Content-Type]
+    C -->|Unsupported| D[415 Unsupported Media Type]
+    C --> E[Select representation matching Accept]
+    E -->|No matching representation| F[406 Not Acceptable]
+    E --> G[MessageBodyReader reads entity]
     G --> H[Resource method + service]
-    H --> I[MessageBodyWriter ghi response entity]
-    I --> J[HTTP response với Content-Type]
+    H --> I[MessageBodyWriter writes response entity]
+    I --> J[HTTP response with Content-Type]
 ~~~
 
-Đây là **mô hình tư duy**, không phải thứ tự tuyệt đối của mọi container. Authentication, authorization, exception mapping, filters và provider selection có thể tác động hoặc chặn request trước các bước trên. Một resource method được match về annotation chưa đủ để body được đọc/ghi thành công; phải có provider tương thích.
+This is a **mental model**, not a strict ordering guaranteed by every container. Authentication, authorization, exception mapping, filters, and provider selection can alter or short-circuit requests earlier. Matching a resource method's annotations does not guarantee the body can be read or written; compatible providers are required.
 
-### 3.2. Không nên dùng wildcard quá rộng
+### 3.2. Avoid Overly Broad Wildcards
 
-**@Consumes("*/*")** cho biết resource có thể chấp nhận mọi media type về mặt lựa chọn method, nhưng body reader vẫn cần hiểu entity; nó không tự cho service khả năng xử lý XML, ảnh hoặc binary. **@Produces("*/*")** cũng không biến đối tượng Java thành mọi định dạng người dùng muốn.
+**@Consumes("*/*")** signals that the resource accepts any media type during method selection, yet a body reader still must understand the entity; it does not magically enable handling XML, images, or binary data. **@Produces("*/*")** likewise does not convert Java objects into any format the caller asks for.
 
-Khai báo media type cụ thể theo contract:
+Declare concrete media types matching your contract:
 
-- POST tạo báo cáo: **application/json**.
-- PUT ghi một trường text: **text/plain**, nếu đó là thiết kế có chủ đích.
-- GET xuất báo cáo: **application/json** và/hoặc **text/csv** nếu có writer phù hợp.
+- POST creating a report: **application/json**.
+- PUT writing a text field: **text/plain**, if intentionally designed.
+- GET exporting a report: **application/json** and/or **text/csv** if matching writers exist.
 
-Đừng đặt **@Consumes** chỉ để “mở rộng” GET không có request body; hãy ưu tiên HTTP semantics thật và tránh khiến client tưởng GET cần gửi một entity để hoạt động.
+Never add **@Consumes** just to "broaden" a bodyless GET; follow real HTTP semantics and avoid misleading clients into thinking GET needs a request entity.
 
-## 4. Ví dụ resource Jakarta REST: tạo và đọc báo cáo
+## 4. Jakarta REST Resource Example: Creating and Reading Reports
 
-Ví dụ dùng Java 17+, Jakarta REST 3.1+ và **một JSON provider đã được cài đặt**, chẳng hạn triển khai hỗ trợ JSON-B hoặc Jackson. Các type **ReportService, ReportView, ReportCreateRequest** chỉ là thành phần ứng dụng, không phải API chuẩn sẵn có.
+The example uses Java 17+, Jakarta REST 3.1+, and **an installed JSON provider**, such as a JSON-B or Jackson integration. **ReportService, ReportView, ReportCreateRequest** are application types, not built-in APIs.
 
 ~~~java
 import java.net.URI;
@@ -181,39 +181,39 @@ public class ReportResource {
 }
 ~~~
 
-**Giả định:** Báo cáo được tạo đồng bộ và hoàn tất việc tạo resource trong POST, nên trả **201 Created** với **Location**. Nếu công việc chỉ mới được tiếp nhận để xử lý sau, dùng **202 Accepted và một monitor resource** theo hợp đồng riêng, không đổi status vì HTTP request kết thúc nhanh.
+**Assumption:** Reports are created synchronously and resource creation completes during POST, so it returns **201 Created** with **Location**. If work is only queued for later processing, return **202 Accepted and a monitor resource** per a separate contract rather than changing status solely because the HTTP call finishes fast.
 
-**Chỗ phải triển khai thêm:** đăng ký resource và JSON provider trong runtime Jersey/RESTEasy/CXF tương ứng; cấu hình validation, authentication, authorization, exception mapping. Một số provider có yêu cầu riêng để deserialize Java records; kiểm thử thực tế JSON-B/Jackson đang dùng, hoặc thay records bằng DTO có constructor/accessors thích hợp. Service cần kiểm tra quyền trên từng report, không chỉ dựa vào việc actor đã đăng nhập.
+**Remaining implementation work:** register the resource and JSON provider in your Jersey/RESTEasy/CXF runtime; configure validation, authentication, authorization, and exception mapping. Some providers have specific requirements for deserializing Java records; test your JSON-B/Jackson setup, or replace records with DTO classes having suitable constructors/accessors. The service must verify permissions per report rather than relying solely on the actor being logged in.
 
-## 5. Annotation không tự đọc hoặc ghi dữ liệu
+## 5. Annotations Do Not Read or Write Data Themselves
 
-Jakarta REST tách **resource method selection** khỏi việc biến request/response body thành Java object:
+Jakarta REST separates **resource method selection** from converting request/response bodies to and from Java objects:
 
-| Cơ chế | Trách nhiệm |
+| Mechanism | Responsibility |
 |---|---|
-| **@Consumes** | Method nhận request media type nào? |
-| **MessageBodyReader<T>** | Chuyển byte request thành Java type T |
-| **@Produces** | Method có thể trả media type nào? |
-| **MessageBodyWriter<T>** | Chuyển Java type T thành byte response |
-| **ExceptionMapper<E>** | Tạo response có cấu trúc từ lỗi |
+| **@Consumes** | Which request media types does the method accept? |
+| **MessageBodyReader<T>** | Converts request bytes into Java type `T` |
+| **@Produces** | Which response media types can the method return? |
+| **MessageBodyWriter<T>** | Converts Java type `T` into response bytes |
+| **ExceptionMapper<E>** | Builds a structured response from an error |
 
-Một method nhận **CreateReportRequest** JSON cần JSON reader; trả **ReportView** JSON cần JSON writer. Runtime có thể dùng providers JSON-B/Jackson, XML/JAXB hoặc String/byte[] theo cấu hình, không phải cứ có @Produces là tự có serializer. Khi thiếu provider hoặc provider lỗi, status phụ thuộc nguyên nhân và thời điểm; không mặc định mọi lỗi serialization đều là **406**.
+A method receiving a JSON **CreateReportRequest** needs a JSON reader; returning a JSON **ReportView** needs a JSON writer. Runtimes can configure JSON-B/Jackson, XML/JAXB, or `String`/`byte[]` providers—`@Produces` alone does not supply a serializer. When a provider is missing or fails, status depends on cause and timing; never assume all serialization errors produce **406**.
 
-**Khi POST nhận 415:** kiểm **Content-Type**, @Consumes class/method và provider đọc kiểu request. **Khi GET nhận 406:** kiểm **Accept**, @Produces và representation thực sự có thể ghi. Với JSON sai cú pháp nhưng media type được hỗ trợ, lỗi thuộc parsing/validation (thường **400**), không phải tự chuyển 415.
+**When POST returns 415:** check **Content-Type**, class/method `@Consumes`, and the reader for the request type. **When GET returns 406:** check **Accept**, `@Produces`, and whether a writable representation exists. With malformed JSON under a supported media type, the error is parsing/validation (usually **400**), not 415.
 
-### 5.1. Charset, subtype và representation thực
+### 5.1. Charset, Subtypes, and Actual Representation
 
 ~~~http
 Content-Type: text/plain; charset=UTF-8
 ~~~
 
-**charset** mô tả cách mã hóa ký tự, không thay đổi loại văn bản thành JSON. Với **application/problem+json** hoặc **application/vnd.example.report+json**, đừng mặc định **@Consumes("application/json")** bao phủ mọi subtype có hậu tố **+json**; cấu hình provider và media ranges của implementation phải được kiểm thử.
+**charset** specifies character encoding; it does not turn plain text into JSON. For **application/problem+json** or **application/vnd.example.report+json**, never assume **@Consumes("application/json")** covers every `+json` subtype; test provider configuration and implementation media range matching.
 
-Một response ghi **Content-Type: application/json** nhưng body là **XML/text không phải JSON** vẫn sai hợp đồng. @Produces hỗ trợ negotiation; **MessageBodyWriter và dữ liệu thực** mới quyết định representation đúng. Kiểm body bằng parser tương ứng, không chỉ assert header.
+A response declaring **Content-Type: application/json** whose body is **XML or non-JSON text** still breaks the contract. `@Produces` guides negotiation; **MessageBodyWriter and actual payload data** determine the true representation. Verify bodies with a real parser, not just header assertions.
 
-## 6. Cung cấp nhiều representation: JSON và CSV
+## 6. Serving Multiple Representations: JSON and CSV
 
-GET xuất báo cáo có thể hỗ trợ **Accept: application/json** hoặc **Accept: text/csv**, đều phải được phân quyền. Với CSV, response minh họa:
+An export GET endpoint can support **Accept: application/json** or **Accept: text/csv**, both requiring authorization. Illustrative CSV response:
 
 ~~~http
 GET /reports/r-101/export HTTP/1.1
@@ -227,14 +227,14 @@ Vary: Accept
 Cache-Control: private, no-store
 
 id,title,state
-r-101,Doanh thu quý IV,READY
+r-101,Q4 Revenue,READY
 ~~~
 
-**Vary: Accept** báo cache phải phân biệt representation theo Accept; nó **không** thay thế Cache-Control hoặc phân quyền đối với dữ liệu cá nhân.
+**Vary: Accept** tells caches to key representations by `Accept`; it **does not** replace `Cache-Control` or authorization for private data.
 
-### 6.1. Lựa chọn theo HTTP negotiation thay vì so chuỗi
+### 6.1. Selecting via HTTP Negotiation Instead of String Equality
 
-Trong resource class ở phần 4, một method có thể chọn biến thể với **Request.selectVariant**:
+Inside the resource class from Section 4, a method can select variants with **Request.selectVariant**:
 
 ~~~java
 import java.util.List;
@@ -263,7 +263,7 @@ public Response export(
 
     if (chosen.getMediaType().isCompatible(
             MediaType.valueOf("text/csv"))) {
-        // Encoder phải escape CSV và ngăn formula injection.
+        // Encoder must escape CSV and prevent formula injection.
         String csv = reportCsvEncoder.encode(report);
         return Response.ok(csv)
             .type("text/csv; charset=UTF-8")
@@ -281,30 +281,30 @@ public Response export(
 }
 ~~~
 
-Đoạn này là **method minh họa** cần đặt trong resource có injected **service** và **reportCsvEncoder**. Cần provider phù hợp: JSON writer cho ReportView, String/CSV writer cho CSV. Với file lớn, dùng streaming hoặc resource download thay vì dựng một String rất lớn. **Request.selectVariant** xử lý Accept có danh sách/q-values tốt hơn **Accept.equals("text/csv")**.
+This is an **illustrative method** meant for a resource with injected **service** and **reportCsvEncoder**. Matching providers are required: a JSON writer for `ReportView` and a String/CSV writer for CSV. For large files, stream or serve downloadable resources instead of building huge `String`s. **Request.selectVariant** handles `Accept` lists and q-values far better than `Accept.equals("text/csv")`.
 
-Nếu chỉ có JSON, runtime thường tự thương lượng theo **@Produces(JSON)**. Cũng có thể dùng hai method cùng path/HTTP method nhưng @Produces khác nhau nếu không gây mơ hồ. Test **Accept JSON, CSV, wildcard, q-values, không hỗ trợ và thiếu Accept**.
+If only JSON is supported, the runtime usually negotiates via `@Produces(JSON)`. Alternatively, two methods sharing the path/HTTP method with distinct `@Produces` can be used if unambiguous. Test **Accept JSON, CSV, wildcards, q-values, unsupported types, and missing Accept**.
 
-## 7. Mã HTTP, lỗi có cấu trúc và thứ tự kiểm tra
+## 7. HTTP Status Codes, Structured Errors, and Check Order
 
-| Request | HTTP status phù hợp trong contract ví dụ | Điều phải bảo đảm |
+| Request | Appropriate HTTP Status in Example Contract | What Must Be Guaranteed |
 |---|---|---|
-| POST JSON hợp lệ | **201 Created** | Location tới report, body JSON hợp schema |
-| POST gửi **text/plain** tới method chỉ nhận JSON | **415 Unsupported Media Type** | Không tạo report |
-| POST JSON hỏng cú pháp | **400 Bad Request** | Không xử lý như JSON hợp lệ |
-| POST JSON hợp lệ nhưng thiếu title | **400/422** theo validation contract | Không tạo report |
-| GET chỉ chấp nhận XML trong khi server chỉ có JSON | **406 Not Acceptable** | Không giả vờ trả XML |
-| GET JSON/CSV được chấp nhận | **200 OK** | Content-Type đúng byte và schema |
-| GET một report không tồn tại | **404 Not Found** | Không lộ report khác tenant |
-| Không có credential hợp lệ | **401 Unauthorized** | Cơ chế auth phản hồi đúng, không rò tài nguyên |
-| Có credential nhưng không có quyền | **403 Forbidden**, hoặc 404 che giấu | Phân quyền theo resource |
-| Server lỗi khi serialize đúng media type đã chọn | **5xx** thích hợp | Không gán thành 406 nếu nguyên nhân là bug dữ liệu |
+| POST valid JSON | **201 Created** | Location to report, JSON body matches schema |
+| POST **text/plain** to JSON-only method | **415 Unsupported Media Type** | No report created |
+| POST syntactically malformed JSON | **400 Bad Request** | Not processed as valid JSON |
+| POST valid JSON missing title | **400/422** per validation contract | No report created |
+| GET accepting only XML when server supports JSON only | **406 Not Acceptable** | Does not pretend to return XML |
+| GET accepted JSON/CSV | **200 OK** | Content-Type matches actual bytes and schema |
+| GET nonexistent report | **404 Not Found** | Does not disclose another tenant's report |
+| Missing/invalid credentials | **401 Unauthorized** | Auth mechanism responds properly, no resource leak |
+| Valid credentials without permission | **403 Forbidden**, or 404 concealment | Resource-level authorization |
+| Server error serializing selected media type | Appropriate **5xx** | Not misreported as 406 when cause is a data bug |
 
-**Điểm tinh tế:** Nếu request vừa thiếu quyền vừa có Accept không hỗ trợ, hệ thống có thể trả lỗi bảo mật trước khi xét media type, tùy filter chain và implementation. Không nên xây test mặc định “Accept XML luôn phải 406” khi request chưa được xác thực. Tạo fixture có quyền hợp lệ để kiểm chính xác negotiation.
+**Subtlety:** if a request both lacks credentials and specifies an unsupported `Accept`, the system may return the security error before evaluating media types depending on the filter chain and implementation. Never write tests assuming "Accept XML must always return 406" for unauthenticated requests. Use an authenticated fixture to test negotiation cleanly.
 
-### 7.1. Thông báo lỗi cũng là một representation
+### 7.1. Error Responses Are Also Representations
 
-Với REST API hiện đại, **application/problem+json** (RFC 9457) là lựa chọn hữu ích:
+For modern REST APIs, **application/problem+json** (RFC 9457) is a solid choice:
 
 ~~~http
 HTTP/1.1 415 Unsupported Media Type
@@ -316,15 +316,15 @@ Cache-Control: no-store
   "title":"Unsupported Media Type",
   "status":415,
   "code":"UNSUPPORTED_REPORT_FORMAT",
-  "detail":"POST /reports chỉ chấp nhận application/json."
+  "detail":"POST /reports only accepts application/json."
 }
 ~~~
 
-Không coi **@Produces(application/json)** trên happy-path là cách tự động bảo đảm mọi exception sẽ có body **application/problem+json**. Error responses do framework, filters hoặc exception mappers tạo ra có quá trình xử lý riêng. Nếu client đặt **Accept: application/xml** nhưng API chỉ có Problem JSON, cần thiết kế và kiểm thử **error representation negotiation/fallback**: không tự tuyên bố mọi lỗi chắc chắn có JSON body ngay cả khi client không chấp nhận nó.
+Never treat **@Produces(application/json)** on the happy path as automatically guaranteeing every exception returns **application/problem+json**. Error responses generated by the framework, filters, or exception mappers follow separate paths. If a client sends **Accept: application/xml** while the API only supports Problem JSON, design and test **error representation negotiation/fallback** rather than claiming every error always returns JSON even when the client rejects it.
 
-### 7.2. ExceptionMapper và WebApplicationException
+### 7.2. ExceptionMapper and WebApplicationException
 
-Jakarta REST cung cấp **ExceptionMapper<E>** để chuyển exception thành Response. Ví dụ domain validation:
+Jakarta REST provides **ExceptionMapper<E>** to convert exceptions to `Response`. Example for domain validation:
 
 ~~~java
 import jakarta.ws.rs.core.MediaType;
@@ -343,7 +343,7 @@ public class InvalidReportMapper
         ApiProblem p = new ApiProblem(
             "https://api.example.test/problems/invalid-report",
             "Invalid Report", 422, "INVALID_REPORT",
-            "Thông tin báo cáo không đáp ứng quy tắc nghiệp vụ."
+            "Report details do not satisfy business rules."
         );
         return Response.status(422)
             .type("application/problem+json")
@@ -354,27 +354,27 @@ public class InvalidReportMapper
 }
 ~~~
 
-**InvalidReportException** là kiểu ứng dụng giả định; **ApiProblem** cần provider có khả năng serialize thành JSON cho media type **application/problem+json** (không mặc định mọi JSON provider hỗ trợ mọi subtype +json). Với Jakarta REST, các lỗi HTTP có thể được biểu diễn bằng **BadRequestException, NotAcceptableException, NotSupportedException, NotFoundException** hoặc response do runtime sinh; mapping lại phải bảo đảm không làm mất status, WWW-Authenticate và header quan trọng.
+**InvalidReportException** is a hypothetical application type; **ApiProblem** requires a provider able to serialize JSON for **application/problem+json** (do not assume every JSON provider supports every `+json` subtype). In Jakarta REST, HTTP errors can be represented with **BadRequestException, NotAcceptableException, NotSupportedException, NotFoundException**, or runtime-generated responses; custom mapping must preserve status codes, `WWW-Authenticate`, and critical headers.
 
-**Không bắt mọi Exception để trả 400, 406 hoặc 415**. Đặc biệt, lỗi database, lỗi cấu hình provider, lỗi mã hóa hoặc sự cố storage cần được quan sát và ánh xạ đúng nguyên nhân. Không phản chiếu stack trace, SQL, credential hoặc raw request body trong error detail.
+**Never catch all Exceptions and return 400, 406, or 415**. In particular, database failures, provider misconfigurations, encoding bugs, or storage outages must be observed and mapped to their true cause. Never echo stack traces, SQL, credentials, or raw request bodies in `detail`.
 
-## 8. Bảo mật và an toàn nội dung
+## 8. Security and Content Safety
 
-**Content-Type là dữ liệu client khai**, không phải kiểm chứng nội dung hay quyền. API chấp nhận JSON/CSV vẫn phải xác thực token và kiểm tra authorization theo **report/tenant** khi đọc, tạo và xuất.
+**Content-Type is client-asserted metadata**, not proof of safe content or permissions. APIs accepting JSON/CSV must still verify tokens and enforce **report/tenant** authorization when reading, creating, and exporting.
 
-| Rủi ro | Kiểm soát |
+| Risk | Control |
 |---|---|
-| JSON sai cú pháp, quá lớn hoặc quá sâu | Parser/DTO validation, giới hạn byte/depth, timeout |
-| Field **ownerId, tenantId, role** do client tự thêm | Request DTO allowlist; lấy identity từ SecurityContext đã xác thực |
-| Report ID thuộc tenant khác | Kiểm quyền trước khi trả body, ETag hoặc representation |
-| CSV chứa công thức spreadsheet | CSV escaping và chính sách chống formula injection |
-| Browser sniff/hiển thị active content | Content-Type thật, Content-Disposition, cân nhắc **nosniff** và origin cách ly |
-| Problem Details lộ thông tin nội bộ | Code ổn định, thông điệp an toàn; log riêng có redaction |
-| Shared cache lẫn dữ liệu cá nhân | Cache-Control private/no-store; Vary không phải phân quyền |
+| Malformed, oversized, or deeply nested JSON | Parser/DTO validation, byte/depth limits, timeouts |
+| Client-injected **ownerId, tenantId, role** fields | Request DTO allowlist; derive identity from verified `SecurityContext` |
+| Report ID belonging to another tenant | Check permissions before returning body, ETag, or representation |
+| CSV containing spreadsheet formulas | CSV escaping and anti-formula-injection policy |
+| Browser content sniffing / active content execution | Accurate `Content-Type`, `Content-Disposition`, consider **nosniff** and origin isolation |
+| Problem Details leaking internals | Stable codes, safe messages; separate redacted logs |
+| Shared cache mixing private data | `Cache-Control: private, no-store`; `Vary` is not authorization |
 
-Ví dụ POST **Content-Type: application/json** với **{"title":null,"ownerId":"other-tenant"}** vẫn có thể match @Consumes, nhưng phải bị kiểm tra bởi Bean Validation và policy về field không cho phép. Lỗi lúc này thuộc **400/422** theo contract, không phải 415. **SecurityContext.getUserPrincipal()** chỉ đáng tin khi authentication filter/runtime đã thực sự xác minh principal; CORS không phải authorization.
+For example, a POST with **Content-Type: application/json** and **{"title":null,"ownerId":"other-tenant"}** still matches `@Consumes`, but must be caught by Bean Validation and disallowed-field policies. That error is **400/422** per contract, not 415. **SecurityContext.getUserPrincipal()** is trustworthy only when an authentication filter/runtime has truly verified the principal; CORS is not authorization.
 
-## 9. Liên hệ Spring MVC: cú pháp tương tự, runtime khác
+## 9. Relating to Spring MVC: Similar Syntax, Different Runtime
 
 Jakarta REST:
 
@@ -385,7 +385,7 @@ Jakarta REST:
 public Response create(ReportCreateRequest request) { /* ... */ }
 ~~~
 
-Spring MVC có cách biểu diễn tương ứng:
+Spring MVC equivalent:
 
 ~~~java
 @RestController
@@ -412,7 +412,7 @@ class SpringReportController {
 }
 ~~~
 
-Đây là **controller Spring MVC**, cần imports, DTO/service và security cấu hình phù hợp. **@RequestBody** chuyển request thành Java object bằng **HttpMessageConverter** (ví dụ MappingJackson2HttpMessageConverter), còn **@PostMapping(consumes/produces)** định nghĩa điều kiện mapping; phản hồi media type cần khớp converter và body. Mã status thường tương ứng: unsupported request format → **415**, requested response type không đáp ứng → **406**.
+This is a **Spring MVC controller** and requires the appropriate imports, DTOs/service, and security configuration. **@RequestBody** converts the request into a Java object via an **HttpMessageConverter** (such as `MappingJackson2HttpMessageConverter`), while **@PostMapping(consumes/produces)** sets mapping conditions; response media types must match the converter and body. Status codes correspond similarly: unsupported request format → **415**, unfulfillable response type → **406**.
 
 | Jakarta REST | Spring MVC |
 |---|---|
@@ -422,32 +422,32 @@ class SpringReportController {
 | **Response** | **ResponseEntity** |
 | **@Context SecurityContext** | Spring Security Authentication/Principal |
 
-Không giả định **@Consumes** có hiệu lực trong một Spring MVC controller thuần khi chưa chạy Jakarta REST runtime, hoặc ngược lại Spring **@PostMapping** được một Jakarta REST implementation tự nhận diện. Cần chọn đúng stack/dependencies, đăng ký provider/converter và chạy integration test.
+Never assume **@Consumes** works inside a plain Spring MVC controller without a Jakarta REST runtime, or conversely that Spring **@PostMapping** is automatically discovered by a Jakarta REST implementation. Pick the right stack/dependencies, register providers/converters, and run integration tests.
 
-## 10. Kiểm thử HTTP: status, headers và byte thực
+## 10. HTTP Testing: Status, Headers, and Actual Bytes
 
-### 10.1. Ma trận kiểm thử tối thiểu
+### 10.1. Minimum Test Matrix
 
-| ID | Request có quyền hợp lệ | Kết quả cần kiểm |
+| ID | Authorized Request | Expected Outcome |
 |---|---|---|
-| M01 | POST JSON đúng schema, Accept JSON | **201**, Location, Content-Type JSON, body parse được |
-| M02 | POST text/plain đến endpoint chỉ nhận JSON | **415**, không tạo report |
-| M03 | POST JSON sai cú pháp | **400** theo provider/contract, không tạo report |
-| M04 | POST JSON thiếu title | Validation status đúng **400/422**, không lưu |
-| M05 | GET với Accept JSON | **200**, JSON đúng schema |
-| M06 | GET với Accept XML khi chỉ hỗ trợ JSON | **406** |
-| M07 | GET export với Accept CSV | **200**, Content-Type text/csv, body CSV hợp lệ, Content-Disposition |
-| M08 | GET export với Accept JSON | **200**, JSON; **Vary: Accept** khi cache thương lượng |
-| M09 | GET export với Accept có q-values và wildcard | Lựa chọn theo thương lượng, không tự kiểm chuỗi bằng equals |
-| M10 | GET report khác tenant | **403/404** theo policy; không rò JSON/CSV/ETag |
-| M11 | Provider JSON/CSV không được đăng ký | Test cấu hình phải phát hiện; không gửi Content-Type giả |
-| M12 | Response lỗi do gateway/security filter | Status và schema lỗi được công bố đúng, không lộ nội bộ |
+| M01 | POST schema-valid JSON, Accept JSON | **201**, Location, Content-Type JSON, parseable body |
+| M02 | POST `text/plain` to JSON-only endpoint | **415**, no report created |
+| M03 | POST syntactically invalid JSON | **400** per provider/contract, no report created |
+| M04 | POST JSON missing title | Validation status **400/422**, not saved |
+| M05 | GET with Accept JSON | **200**, schema-valid JSON |
+| M06 | GET with Accept XML when JSON-only | **406** |
+| M07 | GET export with Accept CSV | **200**, Content-Type `text/csv`, valid CSV body, `Content-Disposition` |
+| M08 | GET export with Accept JSON | **200**, JSON; **Vary: Accept** when cache negotiates |
+| M09 | GET export with Accept q-values and wildcard | Negotiated selection, not naive string `equals` |
+| M10 | GET another tenant's report | **403/404** per policy; no JSON/CSV/ETag leak |
+| M11 | Unregistered JSON/CSV provider | Config test catches it; never emits fake Content-Type |
+| M12 | Error response from gateway/security filter | Published status and error schema, no internals leaked |
 
-**Quan trọng:** với M02, M06 cần dùng **valid authentication fixture**; nếu request chưa được xác thực, server có thể trả 401/403 trước khi đi đến bước media negotiation. Đừng kết luận 406/415 hỏng chỉ vì test vô tình thiếu token.
+**Important:** M02 and M06 require a **valid authentication fixture**; if unauthenticated, the server may return 401/403 before media negotiation runs. Do not misdiagnose 406/415 as broken simply because a test omitted a token.
 
-### 10.2. Ví dụ JUnit 5 + Java HttpClient
+### 10.2. JUnit 5 + Java HttpClient Example
 
-Một integration test đi qua **HTTP server thật** (Jakarta REST runtime đã khởi động, JSON provider được đăng ký) có thể viết:
+An integration test hitting a **real HTTP server** (Jakarta REST runtime started, JSON provider registered):
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -459,8 +459,8 @@ import org.junit.jupiter.api.Test;
 class ReportMediaTypeIT {
     private final HttpClient client = HttpClient.newHttpClient();
 
-    // Fixture test cung cấp baseUri, testToken và report r-101
-    // thuộc về principal được quyền đọc.
+    // Test fixture supplies baseUri, testToken, and report r-101
+    // readable by the authorized principal.
     URI baseUri;
     String testToken;
 
@@ -477,7 +477,7 @@ class ReportMediaTypeIT {
         HttpResponse<String> response = client.send(
             request, HttpResponse.BodyHandlers.ofString());
         assertEquals(415, response.statusCode());
-        // Thêm assertion DB: không có report mới được tạo.
+        // Add DB assertion: no new report was created.
     }
 
     @Test
@@ -495,13 +495,13 @@ class ReportMediaTypeIT {
 }
 ~~~
 
-**Fixture phải tự gán baseUri và testToken**, không sử dụng các field null như một test chạy độc lập. **baseUri.resolve("/reports")** là URI resolution từ root; nếu deployment có base path như **/api/v1**, dùng builder giữ đúng base path khi thực thi. Test cũng cần khởi động/dọn tài nguyên test và tạo báo cáo có quyền trước M06.
+**The fixture must initialize `baseUri` and `testToken`**, rather than leaving them null in a standalone test. **`baseUri.resolve("/reports")`** resolves from the root; if the deployment has a base path such as `/api/v1`, use a builder that preserves it at runtime. Tests must also initialize/clean up test state and seed an authorized report before M06.
 
-Để kiểm serialization, không chỉ assert **Content-Type: application/json**; parse **byte body thật** bằng JSON parser và so schema. Với CSV, đọc file theo charset được công bố, xác minh escape dấu phẩy/quote/newline và phòng ngừa formula injection. Với request có q-values, so đáp án theo các media type server hỗ trợ, không cố định thứ tự nếu nhiều lựa chọn đều hợp lệ.
+To test serialization, do not merely assert **Content-Type: application/json**; parse the **actual body bytes** with a JSON parser and check the schema. For CSV, read using the declared charset, verify comma/quote/newline escaping, and check formula-injection prevention. For q-values, validate against the server's supported media types without hardcoding one choice when multiple options are valid.
 
-### 10.3. Đối chiếu với OpenAPI
+### 10.3. Comparing with OpenAPI
 
-Trong OpenAPI 3.x, **requestBody.content** xác định loại nội dung được nhận và **responses.<status>.content** xác định loại response. Ví dụ:
+In OpenAPI 3.x, **requestBody.content** declares accepted input media types and **responses.<status>.content** declares response types. Example:
 
 ~~~yaml
 requestBody:
@@ -518,46 +518,46 @@ responses:
         schema:
           $ref: "#/components/schemas/Report"
   "415":
-    description: Request Content-Type không được hỗ trợ
+    description: Unsupported request Content-Type
 ~~~
 
-Với GET export, khai cả **application/json** và **text/csv** trong response 200; mô tả **406** khi không có representation chấp nhận được. Lỗi có thể dùng **application/problem+json** riêng. OpenAPI không tự cài provider hoặc annotation; kiểm contract bằng HTTP tests.
+For GET export, declare both **application/json** and **text/csv** under response 200, and document **406** when no acceptable representation exists. Errors can use **application/problem+json**. OpenAPI does not install providers or annotations; verify the contract with HTTP tests.
 
-## 11. Bài thực hành: sửa hợp đồng media type bị sai
+## 11. Practice Assignment: Fixing a Broken Media Type Contract
 
-Một API quản lý hóa đơn có các endpoint:
+An invoicing API exposes:
 
 ~~~text
-POST /invoices          -- nhận JSON
-GET  /invoices/{id}     -- trả JSON
-GET  /invoices/{id}/export -- trả JSON hoặc CSV
+POST /invoices          -- accepts JSON
+GET  /invoices/{id}     -- returns JSON
+GET  /invoices/{id}/export -- returns JSON or CSV
 ~~~
 
-Hệ thống đang có vấn đề: POST nhận cả **text/plain** rồi lỗi parser; GET khi client gửi **Accept: application/xml** vẫn trả JSON; CSV trả body đúng nhưng **Content-Type: application/json**; một tenant có thể export hóa đơn của tenant khác nếu biết ID.
+Current defects: POST accepts **text/plain** and fails in the parser; GET returns JSON even when the client sends **Accept: application/xml**; CSV returns a valid CSV body with **Content-Type: application/json**; a tenant can export another tenant's invoice if they know its ID.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đặt **@Consumes/@Produces** ở class/method để POST chỉ nhận JSON, GET thông thường chỉ trả JSON, export hỗ trợ JSON và CSV.
-2. Nêu status khi **POST text/plain**, **POST JSON hỏng**, **GET Accept XML**, **GET export Accept CSV**, **GET không có quyền**.
-3. Giải thích vì sao khai **@Produces("text/csv")** chưa đủ nếu thiếu writer hoặc application trả sai byte.
-4. Viết ba HTTP integration tests: lỗi 415, lỗi 406 và response CSV đúng **Content-Type/Vary/body**.
-5. Kiểm tra khả năng copy response CSV vào bảng tính mà không kích hoạt công thức và xác minh tenant isolation.
+1. Place **@Consumes/@Produces** at class/method level so POST accepts JSON only, standard GET returns JSON only, and export supports JSON and CSV.
+2. State the expected status for **POST text/plain**, **POST malformed JSON**, **GET Accept XML**, **GET export Accept CSV**, and **unauthorized GET**.
+3. Explain why declaring **@Produces("text/csv")** is insufficient without a writer or if the app emits the wrong bytes.
+4. Write three HTTP integration tests: 415 error, 406 error, and valid CSV response checking **Content-Type/Vary/body**.
+5. Verify CSV output can be pasted into a spreadsheet without executing formulas, and verify tenant isolation.
 
-**Gợi ý đáp án:** POST **@Consumes(application/json)**, method export **@Produces({application/json, text/csv})**, GET thường dùng @Produces JSON từ class. **415** cho media type request không hỗ trợ, **400** cho JSON malformed, **406** cho Accept XML không thể đáp ứng, **200 + text/csv** khi export hợp lệ, **403/404** theo chính sách quyền. Cần provider/writer, encoder CSV an toàn, authorization trước khi export và test qua runtime thật.
+**Solution Hints:** POST **@Consumes(application/json)**, export method **@Produces({application/json, text/csv})**, standard GET inherits JSON `@Produces` from the class. **415** for unsupported request media type, **400** for malformed JSON, **406** for unfulfillable Accept XML, **200 + text/csv** for valid export, **403/404** per authorization policy. Requires registered providers/writers, a safe CSV encoder, authorization before exporting, and tests over a real runtime.
 
-## 12. Checklist và tài liệu tham khảo
+## 12. Checklist and References
 
-- [ ] **@Consumes** khớp **Content-Type của request**; **@Produces** khớp **Accept và response Content-Type**.
-- [ ] Nắm quy tắc class/method override; không dùng wildcard để che thiếu provider hoặc validation.
-- [ ] Đã đăng ký **MessageBodyReader/Writer** cho Java type và media type thực sự hỗ trợ.
-- [ ] Phân biệt **415 request media type**, **406 response negotiation**, **400/422** khi content được chấp nhận nhưng không hợp lệ.
-- [ ] JSON/CSV/XML được serialize bằng writer phù hợp, charset và byte đúng với Content-Type.
-- [ ] Với nhiều representation, kiểm **Accept q-values, wildcard, Vary: Accept** và cache/privacy.
-- [ ] Xác thực, phân quyền theo resource/tenant và DTO validation độc lập với media type.
-- [ ] Error mapper không làm mất status/header bảo mật, không lộ stack trace hoặc dữ liệu nội bộ.
-- [ ] Test bằng runtime Jakarta REST thực, kiểm cả **HTTP status, headers, body**; so OpenAPI với triển khai.
-- [ ] Không nhầm annotation Jakarta REST với **Spring MVC consumes/produces** dù ý tưởng gần nhau.
+- [ ] **@Consumes** aligns with **request Content-Type**; **@Produces** aligns with **Accept and response Content-Type**.
+- [ ] Class/method override rules are clear; wildcards are never used to mask missing providers or validation.
+- [ ] **MessageBodyReader/Writer** registered for every supported Java type and media type.
+- [ ] Distinguish **415 request media type**, **406 response negotiation**, and **400/422** for accepted but invalid content.
+- [ ] JSON/CSV/XML serialized with proper writers, matching declared charset and bytes to `Content-Type`.
+- [ ] With multiple representations, test **Accept q-values, wildcards, Vary: Accept**, and cache/privacy rules.
+- [ ] Authentication, resource/tenant authorization, and DTO validation are independent of media type.
+- [ ] Error mappers preserve security status/headers and never leak stack traces or internal data.
+- [ ] Tested on a real Jakarta REST runtime inspecting **HTTP status, headers, and body**, aligned with OpenAPI.
+- [ ] Never confuse Jakarta REST annotations with **Spring MVC consumes/produces** despite similar concepts.
 
-Tài liệu: [Jakarta RESTful Web Services Specification](https://jakarta.ee/specifications/restful-ws/); [Jakarta REST API](https://jakarta.ee/specifications/restful-ws/); [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (Content-Type, Accept, 406, 415); [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [Spring MVC — Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html).
+References: [Jakarta RESTful Web Services Specification](https://jakarta.ee/specifications/restful-ws/); [Jakarta REST API](https://jakarta.ee/specifications/restful-ws/); [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (Content-Type, Accept, 406, 415); [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [Spring MVC — Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html).
 
-**Ghi nhớ:** **@Consumes** xác định nội dung có thể **nhận**, **@Produces** xác định biểu diễn có thể **trả**. Chúng chỉ là điều kiện lựa chọn resource; **provider, dữ liệu hợp lệ, quyền truy cập và kiểm thử HTTP thực** quyết định API có giữ đúng hợp đồng hay không.
+**Remember:** **@Consumes** declares what content can be **accepted**, and **@Produces** declares which representations can be **returned**. They are only resource-selection criteria; **providers, valid data, access control, and real HTTP tests** determine whether an API honors its contract.

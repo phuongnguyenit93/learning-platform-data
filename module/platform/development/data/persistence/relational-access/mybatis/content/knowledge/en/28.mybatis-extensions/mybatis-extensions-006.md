@@ -1,49 +1,49 @@
-# Đọc `BoundSql` mà không làm lộ dữ liệu nhạy cảm
+# Reading `BoundSql` Without Exposing Sensitive Data
 
-`BoundSql` là nơi MyBatis giữ câu SQL đã hình thành cho một lần thực thi, danh sách ánh xạ tham số và đối tượng tham số liên quan. Nó rất hữu ích khi viết plugin, chẩn đoán SQL động hoặc kiểm tra một truy vấn. Cũng chính vì đứng gần dữ liệu thật, việc đưa nguyên `BoundSql` hoặc đối tượng đi kèm vào log có thể làm lộ thông tin cá nhân, bí mật nghiệp vụ và thông tin xác thực.
+`BoundSql` is where MyBatis holds the constructed SQL for a single execution, its list of parameter mappings, and the associated parameter object. It is very useful when writing plugins, diagnosing dynamic SQL, or inspecting a query. Precisely because it sits close to real data, sending an entire `BoundSql` or its attached objects into logs can expose personal data, business secrets, and authentication credentials.
 
-Mục tiêu của bài này là đọc đúng cấu trúc `BoundSql`, chọn phần thông tin cần cho quan sát và xây dựng một đầu ra có giới hạn rõ ràng. Ví dụ giữ nguyên SQL, tham số, `TypeHandler` và kết quả mapper; plugin chỉ xuất một số metadata đã chọn.
+The goal of this lesson is to read the `BoundSql` structure properly, pick the information needed for observation, and construct an output with clear boundaries. Examples preserve SQL, parameters, `TypeHandler`s, and mapper results; the plugin only emits selected metadata.
 
-## 1. `BoundSql` chứa những gì?
+## 1. What Does `BoundSql` Contain?
 
-Một mapped statement có thể đi qua SQL động trước khi MyBatis tạo `BoundSql`:
+A mapped statement may pass through dynamic SQL before MyBatis creates `BoundSql`:
 
 ```text
-MappedStatement + tham số đầu vào
+MappedStatement + input parameter
                 |
                 v
-         SqlSource tạo SQL
+         SqlSource builds SQL
                 |
                 v
              BoundSql
                 |
-                +-- SQL đã hình thành
-                +-- ParameterMapping theo thứ tự
-                +-- Đối tượng tham số gốc
-                +-- Additional parameter của SQL động
+                +-- Constructed SQL
+                +-- Ordered ParameterMappings
+                +-- Original parameter object
+                +-- Dynamic SQL additional parameters
                 |
                 v
        ParameterHandler + TypeHandler
                 |
                 v
-       Gán tham số vào JDBC statement
+       Bind parameters to JDBC statement
 ```
 
-Những API cần phân biệt:
+APIs to distinguish:
 
-| API hoặc thành phần | Nội dung | Rủi ro khi đưa vào log |
+| API or component | Content | Risk if placed in logs |
 |---|---|---|
-| `getSql()` | Chuỗi SQL sau khi SQL động tạo xong | Có thể chứa literal, comment hoặc dữ liệu được chèn trực tiếp |
-| `getParameterMappings()` | Các mô tả tham số theo vị trí | Tên property và kiểu có thể tiết lộ cấu trúc dữ liệu; không nên xuất toàn bộ |
-| `getParameterObject()` | Đối tượng tham số gốc | Có thể chứa email, số điện thoại, token, mật khẩu hoặc nhiều trường không dùng trong SQL |
-| `hasAdditionalParameter(name)` | Kiểm tra một additional parameter có được nhận diện không | Chỉ là thông tin tồn tại; không phải phép kiểm tra độ an toàn |
-| `getAdditionalParameter(name)` | Đọc giá trị additional parameter | Có thể là chính giá trị nhạy cảm của SQL động |
+| `getSql()` | SQL string after dynamic SQL generation | May contain literals, comments, or directly interpolated data |
+| `getParameterMappings()` | Positional parameter descriptors | Property names and types may reveal data structures; do not dump everything |
+| `getParameterObject()` | Original parameter object | May hold email, phone number, token, password, or many fields unused in SQL |
+| `hasAdditionalParameter(name)` | Checks if an additional parameter is recognized | Existence check only; not a safety check |
+| `getAdditionalParameter(name)` | Reads an additional parameter's value | May be the exact sensitive value of dynamic SQL |
 
-`ParameterMapping` mô tả cách tham số được gán, chẳng hạn property, `JdbcType`, mode và `TypeHandler`. Nó không phải một bản sao an toàn của giá trị đã được xử lý. Không suy ra rằng “chỉ là metadata” thì có thể tự do serialize mọi thuộc tính.
+`ParameterMapping` describes how a parameter is bound, such as property, `JdbcType`, mode, and `TypeHandler`. It is not a sanitized copy of a processed value. Do not assume that “it is just metadata” means you can freely serialize every attribute.
 
-## 2. Có dấu `?` không đồng nghĩa SQL không chứa dữ liệu nhạy cảm
+## 2. Having `?` Does Not Mean SQL Contains No Sensitive Data
 
-Với mapper dùng `#{email}`:
+With a mapper using `#{email}`:
 
 ```xml
 <select id="findByEmail" resultType="com.example.user.User">
@@ -53,7 +53,7 @@ Với mapper dùng `#{email}`:
 </select>
 ```
 
-SQL trong `BoundSql` thường có dạng:
+SQL in `BoundSql` usually looks like:
 
 ```sql
 SELECT id, display_name
@@ -61,7 +61,7 @@ FROM app_user
 WHERE email = ?
 ```
 
-Giá trị email được gán riêng vào JDBC statement. Tuy nhiên, điều đó chỉ mô tả cách `#{...}` hoạt động. Các đoạn khác trong SQL vẫn có thể chứa dữ liệu:
+The email value is bound separately onto the JDBC statement. However, that only describes how `#{...}` works. Other parts of the SQL can still contain data:
 
 ```xml
 <select id="unsafeSearch" resultType="com.example.user.User">
@@ -71,48 +71,48 @@ Giá trị email được gán riêng vào JDBC statement. Tuy nhiên, điều �
 </select>
 ```
 
-Trong ví dụ thứ hai, `${email}` là thay thế văn bản trực tiếp. Chuỗi SQL sau xử lý có thể chứa nguyên email trước khi bạn gọi `getSql()`. Cách viết này còn tạo rủi ro SQL injection khi dữ liệu không được kiểm soát.
+In this second example, `${email}` is direct text substitution. The resulting SQL string can contain the raw email before you ever call `getSql()`. This style also introduces SQL injection risk when input is uncontrolled.
 
-Dữ liệu cũng có thể xuất hiện qua:
+Data can also appear through:
 
-- Một SQL provider tự nối literal vào câu SQL.
-- Một plugin sửa SQL bằng cách chèn giá trị trực tiếp.
-- Comment chứa request, tên người dùng hoặc mã khách hàng.
-- Literal được ghi sẵn trong một cấu hình hoặc được mã nguồn xây dựng động.
+- An SQL provider concatenating literals into the SQL statement.
+- A plugin modifying SQL by inserting values directly.
+- Comments containing request info, usernames, or customer codes.
+- Literals hardcoded in configuration or dynamically constructed in code.
 
-Vì vậy, quy tắc “không log giá trị parameter nhưng được log toàn bộ `getSql()`” chưa đủ. Mặc định an toàn hơn cho môi trường vận hành là **không xuất nguyên SQL**, chỉ xuất các trường quan sát đã được cho phép.
+Therefore, the rule “do not log parameter values, only log all of `getSql()`” is insufficient. A safer default for operational environments is **do not emit raw SQL**, emitting only approved observation fields.
 
-## 3. Phân biệt bốn lớp thông tin
+## 3. Separating Four Layers of Information
 
-Khi thiết kế log, tách rõ bốn lớp:
+When designing logs, separate four layers clearly:
 
-1. **Định danh thao tác**: một nhãn như `user_search` do ứng dụng kiểm soát.
-2. **Hình dạng truy vấn**: nhánh SQL động được chọn, số mapping, số nhóm điều kiện.
-3. **SQL văn bản**: tên bảng, cột, literal, comment và cấu trúc SQL thực tế.
-4. **Giá trị tham số**: dữ liệu nghiệp vụ được truyền vào câu lệnh.
+1. **Operation identifier:** an application-controlled label such as `user_search`.
+2. **Query shape:** dynamic SQL branch chosen, mapping count, condition group count.
+3. **SQL text:** table names, column names, literals, comments, and actual SQL structure.
+4. **Parameter values:** business data passed into the statement.
 
-Nhu cầu “biết truy vấn nào chậm” thường có thể đáp ứng bằng nhãn thao tác, thời gian và trạng thái thành công. Nó không tự tạo nhu cầu biết địa chỉ email hoặc nội dung SQL.
+The need to “know which query is slow” can usually be met with an operation label, duration, and success status. It does not create a need to know email addresses or SQL content.
 
-Ngay cả lớp hình dạng cũng cần chọn lọc. Ví dụ, số phần tử của điều kiện `IN` có thể cho biết quy mô một nhóm khách hàng. Metadata thường ít nhạy cảm hơn giá trị nhưng không mặc nhiên vô hại trong mọi hệ thống.
+Even the shape layer requires selection. For instance, the element count in an `IN` clause can reveal the size of a customer cohort. Metadata is generally less sensitive than values, yet not automatically harmless in every system.
 
-Một chính sách khởi đầu có thể là:
+A starting policy might look like:
 
-| Trường muốn xuất | Chính sách mặc định |
+| Field to emit | Default policy |
 |---|---|
-| Nhãn thao tác từ danh sách cho phép | Cho phép |
-| Thời gian và trạng thái thành công | Cho phép |
-| Tổng số `ParameterMapping` | Chỉ cho phép nếu đáp ứng nhu cầu quan sát |
-| Số mapping có khả năng nhận giá trị OUT | Chỉ cho phép nếu cần phân tích stored procedure |
-| Tên property của từng mapping | Không xuất mặc định |
-| Chuỗi SQL đầy đủ | Không xuất mặc định |
-| Đối tượng tham số hoặc additional parameter | Không xuất |
-| Exception message từ JDBC hoặc SQL provider | Không xuất mặc định trong sự kiện này |
+| Operation label from allowlist | Allow |
+| Duration and success status | Allow |
+| Total `ParameterMapping` count | Allow only if it meets an observation need |
+| Count of mappings capable of receiving OUT values | Allow only if stored procedure analysis is needed |
+| Property name of each mapping | Do not emit by default |
+| Full SQL string | Do not emit by default |
+| Parameter object or additional parameters | Do not emit |
+| Exception message from JDBC or SQL provider | Do not emit by default in this event |
 
-Chính sách cần dựa trên dữ liệu và người có quyền đọc đầu ra. Không thêm trường vào log chỉ vì nó đã có sẵn trên `BoundSql`.
+Policy must reflect the data and who is authorized to read the output. Do not add a field to logs merely because it happens to exist on `BoundSql`.
 
-## 4. Ví dụ SQL động và additional parameter
+## 4. Example of Dynamic SQL and Additional Parameters
 
-Xét một mapper tìm người dùng theo tenant, email tùy chọn và danh sách trạng thái:
+Consider a mapper finding users by tenant, optional email, and a status list:
 
 ```xml
 <select id="searchUsers" resultType="com.example.user.User">
@@ -137,7 +137,7 @@ Xét một mapper tìm người dùng theo tenant, email tùy chọn và danh s�
 </select>
 ```
 
-Khi có email và hai trạng thái, hình dạng SQL có thể tương đương:
+When an email and two statuses are present, the SQL shape may look like:
 
 ```sql
 SELECT id, display_name
@@ -147,38 +147,38 @@ WHERE tenant_id = ?
   AND status IN (?, ?)
 ```
 
-Các mapping được tạo phù hợp với nhánh SQL thực sự xuất hiện. Tham số từ `<foreach>` có thể được MyBatis quản lý qua additional parameter và tên property phát sinh nội bộ. `<bind>` cũng có thể tạo giá trị bổ sung phục vụ SQL động.
+Mappings are created matching the SQL branches that actually appear. Parameters from `<foreach>` can be managed by MyBatis through additional parameters and internally generated property names. `<bind>` can also create additional values serving dynamic SQL.
 
-Điều này dẫn đến hai hệ quả:
+This leads to two consequences:
 
-- Chỉ đọc `getParameterObject()` có thể chưa phản ánh toàn bộ nguồn giá trị mà bộ gán tham số sử dụng.
-- Không nên dựa vào tên property phát sinh nội bộ để quyết định “đây chắc chắn là dữ liệu không nhạy cảm”.
+- Reading only `getParameterObject()` may not capture every value source the parameter binder uses.
+- Do not rely on internally generated property names to decide “this is definitely non-sensitive data”.
 
-Trong cơ chế gán tham số, MyBatis còn phải xét additional parameter, trường hợp đối tượng có `TypeHandler` trực tiếp và trường hợp đọc property từ đối tượng phức tạp. Không cần mô phỏng toàn bộ quá trình đó để tạo metadata quan sát. Tránh viết một “parameter dumper” rồi hy vọng xóa dữ liệu nhạy cảm ở bước cuối.
+During parameter binding, MyBatis also accounts for additional parameters, cases where an object has a direct `TypeHandler`, and cases reading properties from complex objects. You do not need to simulate that entire process to build observation metadata. Avoid writing a “parameter dumper” hoping to scrub sensitive data at the last step.
 
-## 5. Đọc `BoundSql` ở đâu?
+## 5. Where Should `BoundSql` Be Read?
 
-Vị trí đọc quyết định bạn đang quan sát đối tượng nào và có phải tạo thêm công việc hay không.
+Where you read determines which object you observe and whether extra work is triggered.
 
-### 5.1. Đọc từ `StatementHandler`
+### 5.1. Reading from `StatementHandler`
 
-`StatementHandler` có API:
+`StatementHandler` provides the API:
 
 ```java
 BoundSql boundSql = statementHandler.getBoundSql();
 ```
 
-Nếu intercept `StatementHandler.prepare(Connection, Integer)`, bạn có thể lấy `BoundSql` của handler sắp chuẩn bị JDBC statement mà không tự dựng lại SQL từ đầu.
+If intercepting `StatementHandler.prepare(Connection, Integer)`, you can obtain the `BoundSql` of the handler about to prepare the JDBC statement without rebuilding the SQL from scratch.
 
-Đây là điểm thuận tiện để quan sát thông tin chuẩn bị statement. Nó không đại diện cho mọi lời gọi mapper:
+This is a convenient point to observe statement preparation details. It does not represent every mapper call:
 
-- Truy vấn được phục vụ hoàn toàn từ cache có thể không đi tới bước chuẩn bị JDBC statement.
-- Cơ chế reuse hoặc batch có thể tái sử dụng statement; số lần `prepare` không nhất thiết bằng số lần gán tham số hoặc số thao tác nghiệp vụ.
-- Plugin khác có thể sửa `BoundSql` trước hoặc sau điểm bạn quan sát, tùy chuỗi wrapper và vị trí xử lý.
+- Queries served completely from cache may not reach JDBC statement preparation.
+- Reuse or batching mechanisms may reuse statements; the number of `prepare` calls does not necessarily equal parameter binding counts or business operation counts.
+- Other plugins may alter `BoundSql` before or after your observation point, depending on the wrapper chain and processing stage.
 
-### 5.2. Nhận từ overload `Executor.query` sáu tham số
+### 5.2. Receiving from the Six-Parameter `Executor.query` Overload
 
-Overload sau nhận `BoundSql` trực tiếp:
+The following overload receives `BoundSql` directly:
 
 ```java
 query(
@@ -191,19 +191,19 @@ query(
 )
 ```
 
-Nếu lời gọi này đi qua proxy đã khai báo signature tương ứng, có thể đọc `BoundSql` từ đối số. Tuy nhiên, lời gọi nội bộ đến overload này không phải lúc nào cũng đi qua proxy của plugin; chỉ thêm signature không bảo đảm bạn sẽ quan sát được mọi truy vấn tại đây.
+If this call passes through a proxy with the corresponding signature declared, you can read `BoundSql` from the argument. However, internal calls to this overload do not always pass through the plugin's proxy; merely adding the signature does not guarantee you will observe every query here.
 
-### 5.3. Tự gọi `MappedStatement.getBoundSql(parameter)`
+### 5.3. Calling `MappedStatement.getBoundSql(parameter)` Directly
 
-API này hữu ích khi chủ động nghiên cứu hoặc kiểm thử một mapped statement. Trong plugin quan sát, gọi thêm nó có thể khiến SQL động được đánh giá lại. SQL provider, biểu thức hoặc quá trình tạo SQL có thể có chi phí hay hành vi không mong muốn khi chạy thêm lần nữa.
+This API is useful when actively inspecting or testing a mapped statement. In an observation plugin, calling it additionally can cause dynamic SQL to be re-evaluated. SQL providers, expressions, or SQL construction could carry costs or unwanted behavior if run again.
 
-Nếu đã có `BoundSql` của đường thực thi hiện tại, ưu tiên đọc đối tượng đó. Không tạo một bản mới chỉ để lấy chuỗi SQL phục vụ log.
+If the current execution path already has a `BoundSql`, prefer reading that object. Do not construct a new instance just to grab an SQL string for logging.
 
-## 6. Ví dụ plugin chỉ xuất metadata đã chọn
+## 6. Example Plugin Emitting Only Selected Metadata
 
-Ví dụ sau dùng `StatementHandler.prepare`. Nó chỉ đọc danh sách `ParameterMapping`, đếm tổng số mapping và số mapping có mode `OUT` hoặc `INOUT`. Nó không gọi `getSql()`, không đọc giá trị parameter và không xuất tên property.
+The example below uses `StatementHandler.prepare`. It only reads the `ParameterMapping` list, counting total mappings and mappings with `OUT` or `INOUT` mode. It does not call `getSql()`, does not read parameter values, and does not emit property names.
 
-Số mapping là số mô tả trong danh sách, không phải phép đếm ký tự `?` trong chuỗi SQL, không phải số dòng kết quả và cũng không phải số phần tử của toàn bộ đối tượng đầu vào.
+The mapping count is the number of descriptors in that list, not a count of `?` characters in the SQL string, not the result row count, and not the element count of the entire input object.
 
 ```java
 package com.example.mybatis;
@@ -295,106 +295,106 @@ public final class SafeBoundSqlObserver implements Interceptor {
 
     @Override
     public void setProperties(Properties properties) {
-        // Ví dụ không nhận thuộc tính cấu hình.
+        // Example accepts no configuration properties.
     }
 }
 ```
 
-Một sự kiện có thể có dạng:
+An event might look like:
 
 ```text
 event=mybatis_prepare, parameterMappingCount=4, outputMappingCount=0, elapsedMicros=238, success=true
 ```
 
-Đây là thời gian đi qua phương thức `prepare` ở vị trí plugin đang bọc. Nó không phải thời gian hoàn tất toàn bộ truy vấn, đọc result set hoặc commit giao dịch.
+This is the time passing through the `prepare` method where the plugin is wrapped. It is not the completion time of the entire query, result set reading, or transaction commit.
 
-Plugin không truyền `Throwable` vào log của sự kiện này. Exception vẫn được đưa về bên gọi qua `invocation.proceed()`, nhưng message của nó không được tự động gắn thêm vào phần quan sát metadata. Cách ứng dụng xử lý lỗi ở tầng khác vẫn cần được kiểm tra riêng.
+The plugin does not pass `Throwable` into this event's log. Exceptions still propagate to the caller from `invocation.proceed()`, while their messages are not automatically attached to the metadata observation record. How the application handles errors at other layers still needs separate review.
 
-## 7. Vì sao ví dụ không gọi `getSql()`?
+## 7. Why Does the Example Not Call `getSql()`?
 
-Nếu đầu ra chỉ cần số lượng mapping và thời gian chuẩn bị statement, đọc SQL văn bản không đem lại thông tin cần thiết. Bỏ hẳn việc đọc và xuất SQL giúp giảm số đường dữ liệu phải bảo vệ.
+If the output only needs the mapping count and statement preparation time, reading SQL text provides no needed information. Omitting SQL reading and emission altogether reduces the number of data paths you must protect.
 
-Không nên hiểu rằng `getSql()` là API nguy hiểm không được dùng. Có thể dùng nó trong bộ phân tích SQL, kiểm thử SQL động hoặc plugin cần xử lý cấu trúc câu lệnh. Ranh giới cần giữ là:
-
-```text
-Đọc trong bộ nhớ cho mục tiêu xác định
-                |
-                v
-Chọn các thuộc tính được phép xuất
-                |
-                v
-Tạo một sự kiện chỉ gồm các thuộc tính đó
-```
-
-Tránh ranh giới ngược lại:
+Do not interpret this as saying `getSql()` is a dangerous API that must never be used. It can be used in SQL analyzers, dynamic SQL tests, or plugins that need to process statement structure. The boundary to preserve is:
 
 ```text
-Serialize toàn bộ SQL và tham số
+Read in memory for a defined purpose
                 |
                 v
-Cố gắng tìm rồi che dữ liệu nhạy cảm bằng regex
+Select allowed output attributes
+                |
+                v
+Emit an event containing only those attributes
 ```
 
-Một chuỗi đầy đủ đã đi vào message, attribute hoặc object chờ serialize có thể bị logger, debugger, telemetry exporter hay xử lý lỗi ghi lại trước khi cơ chế che dữ liệu chạy xong.
+Avoid the opposite boundary:
 
-## 8. Không dựng lại “SQL cuối cùng” để log
+```text
+Serialize full SQL and parameters
+                |
+                v
+Try to find and redact sensitive data with regex
+```
 
-Một cách làm thường gặp là lấy SQL có dấu `?`, đọc các giá trị mapping rồi thay từng dấu `?` bằng giá trị tương ứng. Không nên dùng cách này cho quan sát thông thường.
+A full string that has already entered a message, attribute, or object awaiting serialization can be recorded by loggers, debuggers, telemetry exporters, or error handlers before redaction runs.
 
-### Rủi ro dữ liệu
+## 8. Do Not Reconstruct “Final SQL” for Logging
 
-Kết quả trở thành một chuỗi chứa trực tiếp giá trị nghiệp vụ. Mật khẩu, token, số tài khoản hoặc nội dung tự do có thể xuất hiện trong log và hệ thống tìm kiếm log.
+A common approach is taking SQL with `?` placeholders, reading mapping values, and replacing each `?` with its corresponding value. This approach should not be used for routine observation.
 
-### Rủi ro tính đúng đắn
+### Data Risk
 
-Dấu `?` có thể xuất hiện trong literal, comment hoặc cú pháp đặc thù của hệ quản trị cơ sở dữ liệu. `replaceFirst` hoặc phép tách chuỗi đơn giản không hiểu ngữ pháp SQL.
+The result becomes a string directly containing business values. Passwords, tokens, account numbers, or free-form user content can land in logs and log-search systems.
 
-### Rủi ro diễn giải kiểu
+### Correctness Risk
 
-Giá trị Java chưa chắc giống biểu diễn trên JDBC. `TypeHandler` có thể chuyển enum, thời gian, JSON, dữ liệu nhị phân hoặc kiểu tùy chỉnh theo quy tắc riêng. Nối `value.toString()` không mô phỏng quá trình đó.
+Question marks `?` can appear inside literals, comments, or DBMS-specific syntax. `replaceFirst` or simple string splitting does not understand SQL grammar.
 
-Với prepared statement, thao tác đúng là SQL với vị trí tham số cùng các lệnh gán tham số riêng. Không cần có một chuỗi duy nhất chứa đầy đủ giá trị để JDBC thực thi an toàn.
+### Type Interpretation Risk
 
-Nếu cần tái hiện một lỗi trong môi trường kiểm thử, dùng bộ dữ liệu giả hoặc dữ liệu đã được xử lý theo quy trình thích hợp và lưu fixture có kiểm soát. Không biến việc dựng lại SQL chứa dữ liệu thật thành tính năng log mặc định.
+Java values do not necessarily match their JDBC representation. A `TypeHandler` may convert enums, timestamps, JSON, binary data, or custom types under specific rules. Concatenating `value.toString()` does not simulate that process.
 
-## 9. Che dữ liệu theo tên trường chưa đủ
+With prepared statements, the proper operation is SQL with parameter positions alongside separate parameter binding calls. There is no need to produce a single value-embedded string for JDBC to execute safely.
 
-Một danh sách chặn như sau có thể có ích nhưng không bảo đảm bao phủ:
+If you need to reproduce an error in a test environment, use synthetic datasets or data sanitized through an appropriate process and store controlled fixtures. Do not turn reconstructing SQL with real data into a default logging feature.
+
+## 9. Field-Name Masking Alone Is Not Enough
+
+A blocklist like the following can help, yet provides no coverage guarantee:
 
 ```text
 password, token, email, phone, secret
 ```
 
-Nó dễ bỏ sót khi:
+It easily misses cases when:
 
-- Giá trị nhạy cảm được đặt trong `param1`, `value`, một map hoặc danh sách.
-- SQL động tạo tên mapping nội bộ.
-- Đối tượng đầu vào có trường lồng nhau như `customer.contact.primary`.
-- Một literal đã nằm trong SQL trước khi tạo `BoundSql`.
-- Getter, `toString()` hoặc `TypeHandler` tạo một biểu diễn khác.
+- Sensitive values are placed in `param1`, `value`, a map, or a list.
+- Dynamic SQL generates internal mapping names.
+- The input object has nested fields such as `customer.contact.primary`.
+- A literal was already embedded in SQL before `BoundSql` was created.
+- A getter, `toString()`, or `TypeHandler` produces another representation.
 
-Chính sách cho phép một tập trường đầu ra nhỏ rõ ràng thường dễ kiểm tra hơn chính sách đưa mọi thứ vào rồi chặn các tên được biết trước. Ví dụ plugin trên chỉ cho ra số đếm, thời gian và boolean; các giá trị khác không có đường đi vào message.
+An allowlist policy permitting a small, explicit set of output fields is usually easier to audit than dumping everything and blocking known names. The plugin example above only outputs counts, duration, and a boolean; other values have no path into the message.
 
-Không dùng serializer tổng quát để biến `BoundSql`, `MappedStatement` hoặc parameter object thành JSON cho log. Các object này chứa nhiều thông tin hơn nhu cầu quan sát của một sự kiện.
+Do not use general-purpose serializers to turn `BoundSql`, `MappedStatement`, or parameter objects into JSON for logging. Those objects hold far more information than a single event needs to observe.
 
-## 10. Hash SQL hoặc hash giá trị có giải quyết vấn đề không?
+## 10. Does Hashing SQL or Values Solve the Problem?
 
-Hash có thể che chuỗi gốc khỏi người đọc trực tiếp, nhưng không biến mọi dữ liệu thành không nhạy cảm:
+Hashing can hide the raw string from direct readers, but it does not make all data non-sensitive:
 
-- Cùng đầu vào tạo cùng hash, nên có thể liên kết các sự kiện.
-- Dữ liệu có miền giá trị nhỏ có thể bị đoán rồi so sánh hash.
-- Hash nguyên SQL có thể thay đổi theo literal hoặc hình dạng SQL động, tạo nhiều nhóm chỉ số.
-- Hash giá trị nhận dạng có thể vẫn cho phép theo dõi một cá nhân xuyên suốt nhiều sự kiện.
+- Identical inputs produce identical hashes, allowing events to be correlated.
+- Data from small value domains can be guessed and compared by hash.
+- Hashing raw SQL can change with literals or dynamic SQL shapes, creating many metric buckets.
+- Hashing identifier values can still allow tracking an individual across many events.
 
-Nếu mục tiêu chỉ là gom nhóm truy vấn, ưu tiên một nhãn thao tác từ danh sách cho phép. Khi cần fingerprint cấu trúc SQL, phải xác định rõ thuật toán chuẩn hóa, hỗ trợ dialect, nơi lưu, ai đọc và mục đích liên kết sự kiện. Không gọi một chuỗi hash là “đã ẩn danh” chỉ vì không nhìn thấy bản rõ.
+If the goal is merely grouping queries, prefer an operation label from an allowlist. When an SQL structural fingerprint is needed, explicitly define the normalization algorithm, dialect support, storage location, readers, and event-linking purpose. Do not call a hashed string “anonymized” simply because plaintext is unreadable.
 
-Tương tự, xóa literal bằng một regex đơn lẻ không phải bộ chuẩn hóa SQL đáng tin cậy cho mọi dialect. Chuỗi escape, comment và cú pháp đặc thù có thể làm phép thay thế sai hoặc để lọt dữ liệu.
+Similarly, stripping literals with a single regex is not a reliable SQL normalizer across dialects. Escaped strings, comments, and specialized syntax can break replacements or let data slip through.
 
-## 11. Gắn nhãn mapper mà không đọc tham số
+## 11. Labeling Mappers Without Reading Parameters
 
-`StatementHandler` không cung cấp một getter công khai trực tiếp cho `MappedStatement` trong interface của nó. Không nên dùng đường dẫn reflection nội bộ chỉ để thêm trường log nếu nhu cầu có thể đáp ứng theo cách ổn định hơn.
+`StatementHandler` does not provide a direct public getter for `MappedStatement` on its interface. Avoid using internal reflection paths just to add a log field when the need can be met more stably.
 
-Nếu quan sát ở tầng `Executor`, có thể lấy `MappedStatement` từ đối số của các phương thức phù hợp rồi ánh xạ `getId()` sang một nhãn cố định:
+If observing at the `Executor` layer, you can take `MappedStatement` from arguments of the relevant methods and map `getId()` to a fixed label:
 
 ```java
 private static String operationLabel(String statementId) {
@@ -408,15 +408,15 @@ private static String operationLabel(String statementId) {
 }
 ```
 
-Đoạn này chỉ minh họa phép chọn nhãn, không yêu cầu nối plugin executor với plugin handler bằng trạng thái toàn cục. Nếu thiết kế cần truyền context giữa các tầng, phải xét thực thi lồng nhau, dọn context và ranh giới thread trước khi triển khai.
+This snippet only illustrates label selection; it does not require connecting an executor plugin and a handler plugin with global state. If a design needs to pass context across layers, nested execution, context cleanup, and thread boundaries must be evaluated before implementation.
 
-Nhãn đầu ra nên do ứng dụng kiểm soát. Không ghép tên người dùng, tenant, email hoặc giá trị request vào nhãn. Các trường đó vừa có nguy cơ lộ dữ liệu vừa tạo số lượng giá trị khác nhau rất lớn trong hệ thống metrics.
+Output labels should be application-controlled. Do not concatenate usernames, tenants, emails, or request values into labels. Those fields both risk exposing data and create huge cardinality in metric systems.
 
-## 12. Kiểm thử ranh giới đầu ra bằng dữ liệu đánh dấu
+## 12. Testing Output Boundaries with Canary Data
 
-Một kiểm thử có ích là đưa các chuỗi đánh dấu riêng vào ba vị trí: SQL literal, tham số gốc và additional parameter. Sau đó xác nhận bộ tóm tắt chỉ xuất các trường đã cho phép.
+A useful test places distinct canary strings in three places: an SQL literal, the original parameter, and an additional parameter. Then verify the summary only emits allowed fields.
 
-Ví dụ dùng JUnit 5, đặt cùng package với interceptor để truy cập `safeSummary`:
+JUnit 5 example placed in the same package as the interceptor to access `safeSummary`:
 
 ```java
 package com.example.mybatis;
@@ -472,68 +472,68 @@ class SafeBoundSqlObserverTest {
 }
 ```
 
-Kiểm thử này bảo vệ hợp đồng của hàm tóm tắt. Nó chưa chứng minh toàn bộ ứng dụng không log dữ liệu, vì một logger JDBC hoặc telemetry agent khác vẫn có thể xuất SQL và tham số ở đường khác.
+This test protects the contract of the summary helper. It does not prove the entire application avoids logging data, because another JDBC logger or telemetry agent might still emit SQL and parameters along a different path.
 
-Nên có thêm kiểm thử tích hợp thu đầu ra của logger hoặc exporter thực tế, rồi kiểm tra dữ liệu đánh dấu không xuất hiện trong message lẫn các attribute. Các tình huống cần chọn gồm:
+Add integration tests capturing output from the real logger or exporter, and verify canary data appears in neither messages nor attributes. Scenarios to include:
 
-| Tình huống | Đường rò rỉ cần phát hiện |
+| Scenario | Leak path to catch |
 |---|---|
-| `#{...}` với giá trị đánh dấu | Parameter object bị serialize |
-| SQL literal chứa đánh dấu | `getSql()` bị xuất nguyên văn |
-| `<foreach>` hoặc `<bind>` | Additional parameter bị bỏ quên trong chính sách |
-| Lỗi từ driver hoặc provider | Exception message bị đưa vào sự kiện |
-| Dữ liệu chứa xuống dòng | Giá trị người dùng đi vào message và tạo dòng log giả |
-| Nhiều lần thực thi đồng thời | Trạng thái của lời gọi này bị gắn sang lời gọi khác |
+| `#{...}` with canary value | Parameter object serialized |
+| SQL literal containing canary | `getSql()` emitted verbatim |
+| `<foreach>` or `<bind>` | Additional parameters overlooked in policy |
+| Error from driver or provider | Exception message attached to the event |
+| Data containing newlines | User input enters message and forges log lines |
+| Concurrent executions | State from one call attached to another call |
 
-Không dùng dữ liệu thật để kiểm tra cơ chế chống rò rỉ. Chuỗi giả có đặc điểm dễ tìm giúp kiểm chứng cả đường thành công và đường lỗi mà không phát sinh thêm bản sao dữ liệu nhạy cảm.
+Never use real data to test anti-leak mechanisms. Synthetic strings with distinct markers help verify both success and failure paths without creating extra copies of sensitive data.
 
-## 13. Kiểm tra toàn bộ đường log
+## 13. Auditing the Entire Logging Pipeline
 
-Plugin an toàn không tự vô hiệu hóa các nguồn log khác. Trong ứng dụng MyBatis cần xem đồng thời:
+A safe plugin does not automatically disable other log sources. In a MyBatis application, examine simultaneously:
 
-- Log SQL và tham số do MyBatis phát ở mức đang bật.
-- JDBC proxy, datasource wrapper hoặc công cụ ghi nhận truy vấn.
-- APM, tracing agent và các thuộc tính gắn lên span.
-- Bộ xử lý exception, error response và log ở service hoặc controller.
-- Công cụ xuất log ra kho tìm kiếm, nơi có thể giữ dữ liệu lâu hơn ứng dụng dự kiến.
+- SQL and parameter logs emitted by MyBatis at the active log levels.
+- JDBC proxies, datasource wrappers, or query-recording tools.
+- APMs, tracing agents, and attributes attached to spans.
+- Exception handlers, error responses, and logs in services or controllers.
+- Log shippers exporting to search stores that may retain data longer than the application expects.
 
-Đặc biệt, mức log chi tiết của MyBatis có thể làm xuất hiện SQL và tham số ngay cả khi plugin của bạn chỉ tạo metadata. Khi cần chẩn đoán một sự cố, thay đổi mức log phải đi cùng việc hiểu chính xác các logger sẽ ghi gì.
+In particular, verbose MyBatis logging levels can expose SQL and parameters even if your plugin emits only metadata. When diagnosing an incident, changing log levels must be paired with knowing exactly what those loggers will write.
 
-Quyền truy cập và thời gian lưu cũng cần phù hợp với mục tiêu quan sát. Tuy nhiên, giới hạn quyền đọc không thay thế cho việc giảm dữ liệu ngay tại nguồn; một giá trị chưa được ghi ra sẽ không tiếp tục được sao chép qua các hệ thống log.
+Access permissions and retention periods should also align with observation goals. However, restricting read permissions does not replace minimizing data at the source; a value never written out will not continue being copied across log systems.
 
-## 14. Những cách làm cần thay đổi
+## 14. Practices to Change
 
-| Cách làm | Vấn đề | Cách thay thế |
+| Practice | Problem | Alternative |
 |---|---|---|
-| `log.debug("sql={}", boundSql.getSql())` cho mọi truy vấn | SQL có thể chứa literal nhạy cảm | Xuất nhãn và metadata được chọn |
-| Log `getParameterObject()` | Lộ cả trường không tham gia SQL | Không serialize đối tượng tham số |
-| Ghép từng giá trị vào dấu `?` | Lộ dữ liệu và có thể sai ngữ pháp | Giữ riêng SQL, mapping và quá trình binding |
-| Dùng `toString()` của mọi giá trị | Không phản ánh đầy đủ `TypeHandler`, dễ lộ dữ liệu | Không đọc giá trị nếu chỉ cần quan sát hình dạng |
-| Chỉ che property tên `password` | Bỏ sót alias, map, nested object và additional parameter | Dùng danh sách trường đầu ra được cho phép |
-| Coi hash là đã ẩn danh | Vẫn có thể đoán hoặc liên kết | Đánh giá mục tiêu và dùng nhãn cố định khi đủ |
-| Đếm ký tự `?` để suy ra số binding | Không hiểu literal và dialect | Dùng metadata phù hợp và gọi đúng ý nghĩa của số đếm |
-| Log toàn bộ exception kèm sự kiện SQL | Driver có thể đưa SQL hoặc dữ liệu vào message | Tách chính sách xử lý lỗi khỏi metadata SQL |
+| `log.debug("sql={}", boundSql.getSql())` for every query | SQL may contain sensitive literals | Emit labels and selected metadata |
+| Logging `getParameterObject()` | Exposes even fields unused in SQL | Do not serialize parameter objects |
+| Splicing values into `?` placeholders | Exposes data and risks syntax errors | Keep SQL, mappings, and binding separate |
+| Calling `toString()` on all values | Does not accurately reflect `TypeHandler`, easily leaks data | Do not read values when only shape observation is needed |
+| Masking only property named `password` | Misses aliases, maps, nested objects, and additional parameters | Use an allowlist of permitted output fields |
+| Treating hashes as anonymized | Can still be guessed or correlated | Evaluate goals and use fixed labels when sufficient |
+| Counting `?` characters to infer binding count | Fails to understand literals and dialects | Use appropriate metadata and name the count accurately |
+| Logging full exceptions with SQL events | Drivers may put SQL or data inside messages | Separate error-handling policies from SQL metadata |
 
-## 15. Tự kiểm tra kiến thức
+## 15. Self-Check Questions
 
-**Có thể log `BoundSql.getSql()` vì MyBatis đã đổi mọi giá trị thành `?` không?**
+**Can we log `BoundSql.getSql()` because MyBatis turns every value into `?`?**
 
-Không. `#{...}` tạo vị trí tham số, nhưng `${...}`, provider, plugin và literal có thể khiến chuỗi SQL chứa dữ liệu trực tiếp.
+No. `#{...}` creates parameter placeholders, but `${...}`, providers, plugins, and literals can cause the SQL string to contain data directly.
 
-**Additional parameter có chắc chỉ chứa thông tin kỹ thuật không?**
+**Are additional parameters guaranteed to hold only technical metadata?**
 
-Không. Chúng có thể chứa giá trị phát sinh từ SQL động và dữ liệu của vòng lặp. Không log giá trị chỉ vì nó nằm ở vùng additional parameter.
+No. They can hold values produced by dynamic SQL and loop iteration data. Do not log values merely because they live in additional parameters.
 
-**Tại sao dùng `getParameterMappings().size()` thay vì đếm dấu `?`?**
+**Why use `getParameterMappings().size()` instead of counting `?` characters?**
 
-Vì danh sách mapping là metadata MyBatis dùng cho tham số, còn dấu `?` trong chuỗi có thể thuộc literal hoặc cú pháp khác. Tuy nhiên, số mapping vẫn phải được gọi đúng tên, không mặc định xem là số truy vấn hay số tham số đầu vào nghiệp vụ.
+Because the mapping list is the metadata MyBatis uses for parameters, whereas `?` inside strings may belong to literals or other syntax. Even so, the mapping count must be named accurately and not assumed to equal query count or business input parameter count.
 
-**Plugin ở `StatementHandler.prepare` có đo được mọi lần gọi mapper không?**
+**Does a plugin at `StatementHandler.prepare` measure every mapper call?**
 
-Không. Cache, reuse, batch và đường thực thi cụ thể ảnh hưởng đến số lần chuẩn bị statement. Chỉ số của điểm này mô tả hoạt động prepare.
+No. Caching, reuse, batching, and specific execution paths affect how often statements are prepared. Metrics from this point describe prepare activity.
 
-**Một bộ tóm tắt an toàn đã đủ bảo đảm ứng dụng không lộ dữ liệu chưa?**
+**Is a safe summary function enough to guarantee the application leaks no data?**
 
-Chưa. Cần kiểm tra logger, exporter và các nguồn SQL log khác, đặc biệt ở đường lỗi. Phạm vi bảo đảm của bộ tóm tắt chỉ là đầu ra mà chính nó tạo ra.
+Not yet. You must check loggers, exporters, and other SQL log sources, especially on error paths. The summary's guarantee covers only the output it produces itself.
 
-Khi làm việc với `BoundSql`, hãy bắt đầu từ câu hỏi cần quan sát, chọn dữ liệu tối thiểu để trả lời rồi tạo đầu ra chỉ gồm những trường đó. Không lấy toàn bộ dữ liệu thực thi làm nguyên liệu mặc định cho log.
+When working with `BoundSql`, start from the observation question, select the minimal data needed to answer it, and build output containing only those fields. Never treat full execution data as default raw material for logs.

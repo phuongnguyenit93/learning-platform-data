@@ -1,70 +1,70 @@
-# Kiểm chứng mạng, lưu trữ, autoscaling và ứng dụng sau nâng cấp
+# Verifying Networking, Storage, Autoscaling, and Applications After an Upgrade
 
-Một cluster Kubernetes có thể báo nâng cấp **thành công** trong console của nhà cung cấp, tất cả Node hiện `Ready` và các Deployment hệ thống vẫn `Available`, nhưng ứng dụng vẫn lỗi: Pod mới không lấy được IP, DNS phân giải chập chờn, PVC bị kẹt `ContainerCreating`, HPA không lấy được metric hoặc API xử lý request sai do kết nối bị ngắt khi Pod thay thế. **Hoàn tất nâng cấp hạ tầng không tương đương hoàn tất kiểm chứng dịch vụ.**
+A Kubernetes cluster can report a **successful** upgrade in the provider console, show all Nodes `Ready`, and keep system Deployments `Available`, while applications still fail: new Pods cannot obtain IPs, DNS resolution flakes, PVCs hang in `ContainerCreating`, HPAs fail to fetch metrics, or API requests error out from dropped connections during Pod replacement. **Completing an infrastructure upgrade is not equivalent to completing service verification.**
 
-Bài học trong chương **Nâng cấp cụm** tập trung vào một quy trình kiểm chứng theo lớp sau khi thay đổi control plane, Node, kubelet, CNI, CSI, add-on hoặc phiên bản Kubernetes. Người học sẽ thiết kế baseline, xác minh **networking, storage, autoscaling và ứng dụng**, phân biệt lỗi mới phát sinh với lỗi đã tồn tại, chọn tiêu chí chấp nhận và phản ứng khi một tiêu chí thất bại. Mục đích cuối cùng là khẳng định trạng thái mong muốn của Pod, Deployment, Service và các controller đang được biến thành **trạng thái hoạt động thật**, trong giới hạn SLO và với cách xử lý sự cố an toàn.
+This lesson in the **Cluster Upgrades** chapter focuses on a layered verification workflow after modifying the control plane, Nodes, kubelet, CNI, CSI, add-ons, or Kubernetes version. Learners will design baselines, verify **networking, storage, autoscaling, and applications**, separate newly introduced faults from pre-existing issues, define acceptance gates, and respond safely when a criterion fails. The ultimate goal is confirming that desired state for Pods, Deployments, Services, and controllers translates into **real working state**, within SLO limits and with safe troubleshooting practices.
 
-> **Giới hạn vận hành:** các ví dụ dùng namespace `app`, Deployment `orders-api`, Service `orders-api`, PVC `data-orders-0` và tên Node giả định. Các lệnh quan sát chủ yếu là chỉ đọc; lệnh tạo Pod, áp manifest hay phát tải được giới thiệu như thao tác **lab/được phê duyệt**, không phải việc nên chạy ngay trên production. Không sửa/xóa PV, PVC, Node, DaemonSet hay webhook chỉ để làm bài kiểm thử đạt.
+> **Operational boundaries:** examples use namespace `app`, Deployment `orders-api`, Service `orders-api`, PVC `data-orders-0`, and illustrative Node names. Observation commands are primarily read-only; commands creating Pods, applying manifests, or generating load are presented as **lab/approved** actions, not steps to run carelessly on production. Never alter/delete PVs, PVCs, Nodes, DaemonSets, or webhooks solely to make a test pass.
 
-## 1. “Nâng cấp xong” phải được định nghĩa bằng tiêu chí phục hồi năng lực
+## 1. "Upgrade Complete" Must Be Defined by Restored Capability
 
-### 1.1. Bốn lớp cần kiểm chứng
+### 1.1. Four Layers to Verify
 
 ```mermaid
 flowchart TD
-    U["Thay đổi: control plane, Node, kubelet, add-on"] --> A["Lớp 1: API, controller, Node, add-on cơ bản"]
-    A --> B["Lớp 2: Mạng: CNI, DNS, Service, policy, north-south traffic"]
-    A --> C["Lớp 3: Lưu trữ: PVC/PV, CSI provision/attach/mount, dữ liệu"]
-    A --> D["Lớp 4: Autoscaling: Metrics API, HPA, node provisioning"]
-    B --> E["Ứng dụng: startup, readiness, latency, dữ liệu, giao dịch"]
+    U["Change: control plane, Nodes, kubelet, add-ons"] --> A["Layer 1: API, controllers, Nodes, core add-ons"]
+    A --> B["Layer 2: Networking: CNI, DNS, Service, policy, north-south traffic"]
+    A --> C["Layer 3: Storage: PVC/PV, CSI provision/attach/mount, data"]
+    A --> D["Layer 4: Autoscaling: Metrics API, HPA, node provisioning"]
+    B --> E["Application: startup, readiness, latency, data, transactions"]
     C --> E
     D --> E
-    E --> G{"SLO, smoke test và cửa sổ quan sát đạt?"}
-    G -->|Có| H["Chấp nhận nâng cấp và chốt bằng chứng"]
-    G -->|Không| I["Khoanh vùng, dừng rollout tiếp, khôi phục an toàn"]
+    E --> G{"SLOs, smoke tests, and soak window pass?"}
+    G -->|Yes| H["Accept upgrade and lock evidence"]
+    G -->|No| I["Isolate, halt further rollout, recover safely"]
 ```
 
-Khi một lớp trước có vấn đề, phép kiểm chứng ở lớp sau có thể thất bại **theo dây chuyền**. Ví dụ DNS lỗi làm ứng dụng không tìm được database; lỗi này không nhất thiết là bug ứng dụng. Ngược lại, chỉ thấy CoreDNS Pod `Running` không đủ kết luận DNS phân giải từ workload là tốt.
+When an earlier layer breaks, checks at later layers can fail **in a cascade**. For example, DNS failure prevents an app from reaching its database; that is not necessarily an app bug. Conversely, seeing CoreDNS Pods `Running` is insufficient to prove DNS resolves cleanly from workloads.
 
-| Lớp | Câu hỏi quan trọng | Tiêu chí nên chứng minh |
+| Layer | Key Questions | Criteria to Prove |
 | --- | --- | --- |
-| **Nền tảng** | API server, Node/kubelet và add-on tương thích và khỏe? | Node Ready ổn định, API truy vấn được, không có lỗi reconcile/scheduling hàng loạt |
-| **Mạng** | Pod mới có mạng? DNS, Service, NetworkPolicy và ingress hoạt động? | DNS resolve đúng; client đi qua Service thực sự nhận response; mạng giữa các Node/zone và đường ngoài hoạt động |
-| **Storage** | Có thể provision, attach và mount đúng PVC; dữ liệu còn nhất quán? | PVC cần thiết Bound, Pod không còn FailedAttach/FailedMount, ứng dụng kiểm tra đọc/ghi an toàn |
-| **Autoscaling** | HPA và thành phần tăng Node có nhận tín hiệu/cấp capacity? | Metrics hiện diện; HPA tính recommendation đúng; node provisioner phản ứng khi cần theo thiết kế |
-| **Ứng dụng** | Request, stream, job và stateful service có đúng SLO? | Ready/available replicas, error/latency, kiểm chứng nghiệp vụ và dữ liệu đạt ngưỡng |
-| **Khả năng phục hồi** | Có đường xử lý nếu phát hiện lỗi muộn? | Kế hoạch dừng tiếp, rollback/roll-forward và người sở hữu từng lớp rõ ràng |
+| **Platform** | Are API server, Nodes/kubelet, and add-ons compatible and healthy? | Nodes stably Ready, API responsive, no widespread reconciliation/scheduling failures |
+| **Networking** | Do new Pods get networking? Do DNS, Services, NetworkPolicies, and ingress work? | DNS resolves accurately; clients hitting Services receive responses; cross-Node/zone and external paths work |
+| **Storage** | Can PVCs provision, attach, and mount; is data consistent? | Required PVCs Bound, zero FailedAttach/FailedMount on Pods, safe app read/write verification passes |
+| **Autoscaling** | Do HPA and node scaling receive signals and provision capacity? | Metrics present; HPA computes valid recommendations; node provisioner responds per design |
+| **Application** | Do requests, streams, jobs, and stateful services meet SLOs? | Ready/available replicas, error/latency rates, business and data checks within bounds |
+| **Recoverability** | Is there a fallback path if delayed faults surface? | Plan to halt further waves, rollback/roll-forward, and clear per-layer ownership |
 
-### 1.2. Nâng cấp có thể thay nhiều thành phần nhưng không đồng thời
+### 1.2. Upgrades Change Multiple Components Sequentially, Not All at Once
 
-Trong thực tế thường có các đợt:
+In practice, upgrades typically proceed in waves:
 
-1. Control plane/API server được nâng cấp (đôi khi do nhà cung cấp managed Kubernetes thực hiện).
-2. Add-on được cập nhật theo compatibility matrix và quy trình nền tảng: CNI, DNS, CSI, kube-proxy hoặc giải pháp thay thế, Metrics Server, admission controller...
-3. Node pool được thay dần; kubelet, container runtime, CNI/CSI node plugin và OS kernel có thể khác nhau tạm thời.
-4. Workload bị drain và được tạo lại trên Node mới; traffic và volume thay đổi vị trí.
-5. Cluster autoscaler/node provisioner có thể thay đổi hành vi lựa chọn Node theo yêu cầu Pod.
+1. Control plane/API server upgrades (sometimes executed by a managed Kubernetes provider).
+2. Add-ons update per compatibility matrices and platform procedures: CNI, DNS, CSI, kube-proxy or alternatives, Metrics Server, admission controllers, etc.
+3. Node pools rotate gradually; kubelet, container runtime, CNI/CSI node plugins, and OS kernels may temporarily differ.
+4. Workloads drain and recreate on new Nodes; traffic and volumes shift locations.
+5. Cluster autoscalers/node provisioners may alter Node selection behavior for Pod requirements.
 
-Vì vậy, kiểm chứng phải diễn ra **sau từng giai đoạn đủ ý nghĩa**, không chờ đến cuối tất cả các batch mới quan sát. Trong lúc Node cũ/mới cùng tồn tại, kiểm tra cả hai nhóm; một lỗi chỉ xảy ra trên Node mới sẽ bị che nếu tất cả traffic còn đi qua Pod cũ.
+Therefore, verification must occur **after each meaningful stage**, not only at the end of all batches. While old and new Nodes coexist, test both groups; a defect isolated to new Nodes stays hidden if all traffic still hits old Pods.
 
-## 2. Thiết lập baseline và tiêu chí go/no-go
+## 2. Establishing Baselines and Go/No-Go Criteria
 
-### 2.1. Baseline trước nâng cấp là dữ liệu đối chiếu, không chỉ ảnh chụp “xanh”
+### 2.1. Pre-Upgrade Baselines Are Comparison Data, Not Just a "Green" Screenshot
 
-Trước khi thay đổi (hoặc lấy bản ghi trước thay đổi nếu nâng cấp đã diễn ra), lưu:
+Before changing anything (or pulling pre-change records if an upgrade already ran), store:
 
-- Phiên bản Kubernetes control plane, kubelet, runtime, OS image, Node pool, add-on và driver.
-- Tổng Node, phân bố theo zone, Node Ready, trạng thái pressure/taint và Node mới/cũ.
-- Tỷ lệ Pod Ready, Deployment available/desired, StatefulSet ready, số Pod Pending/CrashLoopBackOff.
-- Events nổi bật đang tồn tại; những sự cố chưa xử lý phải được ghi để tránh quy nhầm cho nâng cấp.
-- DNS success/latency, tỷ lệ lỗi gọi Service, lỗi ingress, connection reset.
-- PVC Pending, attach/mount error, backend storage latency, snapshot/restore health.
-- HPA desired/current replicas, Metrics API/adapter health, CPU/memory và custom metric.
-- Error rate, p95/p99 latency, throughput, queue lag, database replication/quorum và SLO của dịch vụ quan trọng.
+- Versions of Kubernetes control plane, kubelet, runtime, OS images, Node pools, add-ons, and drivers.
+- Total Nodes, zone distribution, Ready Nodes, pressure/taint states, and old vs. new Nodes.
+- Pod Ready ratios, Deployment available/desired, StatefulSet ready, Pending/CrashLoopBackOff counts.
+- Prominent existing Events; record unresolved pre-existing issues so they aren't misattributed to the upgrade.
+- DNS success/latency, Service call error rates, ingress errors, connection resets.
+- Pending PVCs, attach/mount errors, backend storage latency, snapshot/restore health.
+- HPA desired/current replicas, Metrics API/adapter health, CPU/memory, and custom metrics.
+- Error rates, p95/p99 latency, throughput, queue lag, database replication/quorum, and critical service SLOs.
 
-Không “so sánh bằng mắt” số Pod đỏ nếu mức tải đã thay đổi. Nên lưu **thời gian, môi trường, mẫu traffic, Node/zone, phiên bản** và định nghĩa phép đo. Một phép thử GET thành công trên một Pod không bảo đảm lưu lượng thật từ tất cả client không lỗi.
+Never "eyeball" Pod health if traffic volume changed. Record **timestamps, environments, traffic patterns, Nodes/zones, versions**, and measurement definitions. One successful GET to one Pod does not prove real traffic across all clients is error-free.
 
-### 2.2. Khởi đầu bằng lệnh chỉ đọc
+### 2.2. Start with Read-Only Commands
 
 ```bash
 kubectl config current-context
@@ -76,7 +76,7 @@ kubectl get deployments,statefulsets,daemonsets -A
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu được cấp quyền, có thể đối chiếu tình trạng các dịch vụ hệ thống:
+Where permitted, check system service status:
 
 ```bash
 kubectl -n kube-system get deployments,daemonsets,statefulsets
@@ -86,24 +86,24 @@ kubectl get csidrivers
 kubectl get storageclasses
 ```
 
-Không giả định mọi add-on đều nằm trong `kube-system`; nhiều cluster dùng namespace riêng hoặc cơ chế managed add-on. Lệnh cấp cluster như `get nodes`, `get apiservices` và `get csidrivers` có thể bị RBAC từ chối; cần ghi rõ giới hạn, không kết luận tài nguyên không tồn tại.
+Do not assume every add-on resides in `kube-system`; many clusters use dedicated namespaces or managed add-on mechanisms. Cluster-scoped commands like `get nodes`, `get apiservices`, and `get csidrivers` may be denied by RBAC; document access limits rather than concluding resources are absent.
 
-### 2.3. Xây dựng gate theo mức rủi ro
+### 2.3. Defining Risk-Tiered Gates
 
-| Cổng kiểm chứng | Khi thất bại cần làm gì? | Vì sao |
+| Verification Gate | Action on Failure | Rationale |
 | --- | --- | --- |
-| **G0: Control plane/Node** | Dừng nâng batch Node/add-on kế tiếp | Cần platform ổn định trước khi dồn thêm Pod lên Node mới |
-| **G1: Mạng** | Dừng dịch chuyển traffic, điều tra CNI/DNS/Service | Lỗi mạng có thể làm hàng loạt workload không truy cập dependency |
-| **G2: Storage** | Dừng di chuyển StatefulSet/Pod có PVC, bảo vệ writer/dữ liệu | Xóa Pod hoặc detach sai có thể gây hỏng dữ liệu |
-| **G3: Autoscaling** | Giữ capacity an toàn, kiểm tra metric và node provisioning | Autoscaling mất tác dụng có thể gây quá tải khi rollout |
-| **G4: Ứng dụng/SLO** | Dừng hoàn tất change, rollback/roll-forward theo runbook | Nền tảng có thể khỏe nhưng nghiệp vụ vẫn lỗi |
-| **G5: Theo dõi sau thay đổi** | Mở incident nếu lỗi trễ vượt ngưỡng; không tuyên bố thành công sớm | Lỗi memory leak, connection pool, HPA và CSI có thể xuất hiện sau một thời gian |
+| **G0: Control plane/Nodes** | Halt next Node/add-on batch | Platform must be stable before shifting more Pods onto new Nodes |
+| **G1: Networking** | Halt traffic shifts, investigate CNI/DNS/Services | Network faults can sever dependencies across many workloads |
+| **G2: Storage** | Halt moving StatefulSets/PVC Pods, protect writers/data | Deleting Pods or forcing detaches risks data corruption |
+| **G3: Autoscaling** | Hold safe spare capacity, fix metrics and node provisioning | Broken autoscaling risks overload during rollouts |
+| **G4: Application/SLO** | Halt change completion, rollback/roll-forward per runbook | Platform may look healthy while business behavior breaks |
+| **G5: Post-change soak** | Open incident if delayed faults breach thresholds; do not declare success early | Memory leaks, connection pools, HPA, and CSI bugs can surface over time |
 
-**Go/no-go** cần dựa trên ngưỡng có sẵn của dịch vụ (SLO/error budget/capacity), không đặt một con số tùy tiện kiểu “dưới 1% lỗi là tốt” cho mọi ứng dụng. Đặt người chịu trách nhiệm ký xác nhận các gate, mốc thời gian và bằng chứng lưu giữ.
+**Go/no-go** criteria must reflect existing service SLOs/error budgets/capacity, rather than an arbitrary blanket threshold like "under 1% errors is fine" for every app. Assign gate sign-off owners, timestamps, and archived evidence.
 
-## 3. Kiểm chứng nền tảng: API, Node, phiên bản và add-on
+## 3. Platform Verification: API, Nodes, Versions, and Add-ons
 
-### 3.1. Control plane thực sự sẵn sàng?
+### 3.1. Is the Control Plane Truly Ready?
 
 ```bash
 kubectl version
@@ -113,11 +113,11 @@ kubectl get apiservices
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 ```
 
-Endpoint `/readyz` trả kết quả sức khỏe tổng hợp của API server khi quyền truy cập cho phép; một lần trả `ok` không chứng minh scheduler/controller manager, etcd HA và mọi add-on đều bình thường. Với managed cluster, sử dụng thêm trạng thái control plane và điều kiện nâng cấp qua API nhà cung cấp nếu được hỗ trợ. Với self-managed, đội platform đối chiếu health kube-apiserver, scheduler, controller manager, etcd quorum, thành viên và log tương ứng.
+`/readyz` reports aggregate API server health when authorized; a single `ok` does not prove scheduler/controller manager, etcd HA, and all add-ons are healthy. On managed clusters, inspect control-plane status and upgrade conditions via provider APIs where supported. On self-managed clusters, platform engineers check kube-apiserver, scheduler, controller manager, etcd quorum, members, and corresponding logs.
 
-Cần tách **lỗi kết nối từ máy chạy kubectl** với **API thực sự lỗi**: kiểm tra kubeconfig context, DNS/route, credential expiration, RBAC và thông báo lỗi. Một tài khoản bị `Forbidden` không chứng minh API server chết.
+Separate **client connectivity issues from kubectl** from **actual API faults**: check kubeconfig context, DNS/routes, expired credentials, RBAC, and exact error messages. A `Forbidden` response does not mean the API server is down.
 
-### 3.2. Node mới cần chạy workload thật, không chỉ Ready
+### 3.2. New Nodes Must Run Real Workloads, Not Just Report Ready
 
 ```bash
 kubectl get nodes -o wide
@@ -126,23 +126,23 @@ kubectl get node <new-node> -o yaml
 kubectl get pods -A --field-selector spec.nodeName=<new-node> -o wide
 ```
 
-Thay `<new-node>` bằng Node cụ thể. Đối chiếu `status.nodeInfo.kubeletVersion`, `containerRuntimeVersion`, `osImage`, `kernelVersion`, `spec.providerID`, taints/labels và `status.conditions`. Trong thời gian cluster chạy kubelet hỗn hợp phiên bản, phải áp dụng **version-skew policy hiện hành** của Kubernetes và compatibility matrix của provider; không tự cho rằng phiên bản kubelet nào cũng hợp lệ vì Node có `Ready=True`.
+Substitute `<new-node>` with a real Node. Check `status.nodeInfo.kubeletVersion`, `containerRuntimeVersion`, `osImage`, `kernelVersion`, `spec.providerID`, taints/labels, and `status.conditions`. While running mixed kubelet versions, enforce Kubernetes' **current version-skew policy** and provider compatibility matrices; never assume a kubelet version is valid merely because the Node reports `Ready=True`.
 
-| Tín hiệu Node | Điều có thể xảy ra |
+| Node Signal | Possible Underlying Issue |
 | --- | --- |
-| `Ready=False` hoặc `Ready=Unknown` | Kubelet/runtime/network/heartbeat không khỏe; máy vẫn có thể còn chạy |
-| `NetworkUnavailable=True` khi được driver sử dụng | CNI hoặc route Node có thể chưa hoạt động |
-| `MemoryPressure=True`, `DiskPressure=True` | Pod có thể bị evict hoặc không được scheduling |
-| `SchedulingDisabled` | Node bị cordon; không có Pod thông thường mới |
-| Node Ready nhưng Pod `FailedCreatePodSandBox` | Thường cần điều tra CNI/IPAM/runtime và Node |
-| Node Ready nhưng Pod `FailedMount` | Điều tra CSI/kubelet/storage ở Node |
-| Node mới có ít Pod hơn kỳ vọng | Có thể vì taint, affinity, topology, capacity hoặc chưa có workload chọn Node |
+| `Ready=False` or `Ready=Unknown` | Kubelet/runtime/network/heartbeat unhealthy; underlying VM may still be up |
+| `NetworkUnavailable=True` (when used by driver) | CNI or Node routing may not be operational yet |
+| `MemoryPressure=True`, `DiskPressure=True` | Pods may be evicted or blocked from scheduling |
+| `SchedulingDisabled` | Node is cordoned; no normal new Pods scheduled |
+| Node Ready yet Pod `FailedCreatePodSandBox` | Typically points to CNI/IPAM/runtime and Node investigation |
+| Node Ready yet Pod `FailedMount` | Investigate CSI/kubelet/storage on that Node |
+| New Node holds fewer Pods than expected | Taints, affinities, topology, capacity, or workloads haven't targeted the Node yet |
 
-Kubelet và add-on node-level cần tương thích với image/kernel mới. Một bản CNI hoạt động trên Node cũ không chắc phù hợp eBPF/kernel hoặc cấu hình mạng của Node mới; một CSI Node plugin có thể chưa chạy được vì taint/toleration hoặc quyền host.
+Kubelet and node-level add-ons must match the new image/kernel. A CNI working on old Nodes might clash with eBPF/kernel or network setups on new Nodes; a CSI Node plugin might fail to start due to taints/tolerations or host permissions.
 
-### 3.3. Kiểm tra API registration và controller mở rộng
+### 3.3. Checking API Registrations and Extension Controllers
 
-Sau khi nâng add-on/operator, lệnh `kubectl get crd` vẫn chạy được không chứng minh conversion webhook/CRD migration bình thường:
+After upgrading add-ons/operators, `kubectl get crd` working does not prove conversion webhooks or CRD migrations are healthy:
 
 ```bash
 kubectl get customresourcedefinitions
@@ -151,15 +151,15 @@ kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations
 kubectl -n kube-system get pods -o wide
 ```
 
-Nếu có CRD ảnh hưởng ứng dụng, thử đọc **một custom resource không nhạy cảm có thật** và xem controller đã reconcile `observedGeneration`, conditions sau nâng cấp chưa. Một APIService `Available=False` có thể ảnh hưởng Metrics API; admission webhook lỗi TLS/`caBundle` có thể làm `kubectl apply` bị chặn dù workload cũ còn chạy.
+If CRDs affect apps, read **a real non-sensitive custom resource** and check whether the controller reconciled `observedGeneration` and conditions post-upgrade. An `Available=False` APIService can break the Metrics API; admission webhooks with TLS/`caBundle` errors can block `kubectl apply` even while existing workloads keep running.
 
-Không sửa `failurePolicy` hoặc xóa webhook chỉ để qua kiểm thử nếu chưa đánh giá chính sách bảo mật và có phê duyệt; các thao tác đó có thể mở cửa cho resource vi phạm policy.
+Never edit `failurePolicy` or delete webhooks just to pass tests without security evaluation and approval; doing so can admit policy-violating resources.
 
-## 4. Kiểm chứng mạng sau nâng cấp: từ Pod IP đến đường ngoài cluster
+## 4. Post-Upgrade Network Verification: From Pod IPs to External Paths
 
-Mạng nên được thử qua **nhiều đường đi độc lập**: Pod mới và cũ, cùng Node và khác Node, cùng zone và khác zone, Pod → Service, Pod → DNS, external client → Ingress/Gateway, và đường egress được phép. Nếu chỉ thử kết nối trực tiếp tới Pod IP, bạn chưa kiểm chứng kube-proxy/eBPF Service routing và load balancing.
+Test networking across **multiple independent paths**: new and old Pods, same-Node and cross-Node, same-zone and cross-zone, Pod → Service, Pod → DNS, external client → Ingress/Gateway, and permitted egress. Testing only direct Pod IP connectivity skips verifying kube-proxy/eBPF Service routing and load balancing.
 
-### 4.1. Ghi trạng thái CNI và Pod network
+### 4.1. Recording CNI and Pod Network State
 
 ```bash
 kubectl -n kube-system get daemonsets
@@ -169,11 +169,11 @@ kubectl -n app get pods -o wide
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 ```
 
-Thay namespace nếu CNI nằm nơi khác. Quan sát DaemonSet desired/current/ready của CNI, Node có pod CIDR/IP allocation phù hợp không, Pod mới có IP không, Event có `FailedCreatePodSandBox`, lỗi IPAM, timeout gRPC CNI, thiếu route/MTU hay NetworkPolicy deny. CNI có thể dùng overlay, native routing, eBPF hoặc cơ chế cloud; không áp dụng một nguyên nhân MTU/routing cho mọi plugin.
+Adjust namespace if CNI runs elsewhere. Check CNI DaemonSet desired/current/ready counts, Node Pod CIDR/IP allocation, new Pod IP assignment, and Events for `FailedCreatePodSandBox`, IPAM errors, CNI gRPC timeouts, missing routes/MTU mismatches, or NetworkPolicy denials. CNIs vary across overlay, native routing, eBPF, or cloud mechanisms; do not blame one MTU/routing cause across all plugins.
 
-Nếu lỗi **chỉ trên Node mới**, đối chiếu Node OS/kernel, agent image/daemonset placement, taints/tolerations, IP capacity và cấu hình network. Nếu lỗi **trên mọi Node**, xem thay đổi Service dataplane, CoreDNS, NetworkPolicy hoặc cloud networking sau nâng.
+If faults occur **only on new Nodes**, compare Node OS/kernel, agent image/daemonset placement, taints/tolerations, IP capacity, and network config. If faults affect **all Nodes**, inspect Service dataplane, CoreDNS, NetworkPolicy, or cloud networking changes post-upgrade.
 
-### 4.2. Kiểm tra DNS nội bộ và DNS ngoài
+### 4.2. Checking Internal and External DNS
 
 ```bash
 kubectl -n kube-system get services
@@ -182,28 +182,28 @@ kubectl -n app get service orders-api -o yaml
 kubectl -n app get endpointslices -l kubernetes.io/service-name=orders-api -o yaml
 ```
 
-Với một **Pod debug hiện hữu đã được phép truy cập** và có công cụ DNS, thực hiện kiểm tra ví dụ:
+From an **existing authorized debug Pod** equipped with DNS tools, run checks such as:
 
 ```bash
-# Tên "netcheck" chỉ là Pod lab có sẵn công cụ nslookup.
+# "netcheck" is just an illustrative lab Pod containing nslookup.
 kubectl -n app exec netcheck -- nslookup kubernetes.default.svc.cluster.local
 kubectl -n app exec netcheck -- nslookup orders-api.app.svc.cluster.local
 kubectl -n app exec netcheck -- nslookup example.com
 ```
 
-Các lệnh giả định cluster domain là `cluster.local`, điều này **không đúng ở tất cả cụm**. Dùng domain thực từ cấu hình DNS và Pod `/etc/resolv.conf`. `netcheck` là Pod minh họa, không mặc định tồn tại; không tạo Pod debug ở production khi không có quyền.
+These commands assume cluster domain `cluster.local`, which is **not true on every cluster**. Use the real domain from DNS config and Pod `/etc/resolv.conf`. `netcheck` is illustrative and does not exist by default; never spin up unauthorized debug Pods in production.
 
-Phân loại kết quả:
+Classify results:
 
-- **Service name nội bộ không resolve:** kiểm tra `/etc/resolv.conf` trong Pod, DNS Service/EndpointSlice, CoreDNS config/log, network Pod→DNS, NetworkPolicy.
-- **Nội bộ resolve, domain ngoài lỗi:** xem upstream resolver, egress, DNS forwarding, firewall/NetworkPolicy.
-- **Resolve thành IP đúng nhưng kết nối timeout:** không phải lỗi DNS đơn thuần; xem Service routing, endpoint Ready, policy, application port hoặc Pod firewall.
-- **Chỉ Pod mới lỗi:** xem Pod DNS policy, node-local DNS, CNI của Node mới hoặc runtime.
-- **Kết quả thay đổi theo Node/zone:** kiểm tra DaemonSet, node-local cache, topology/routing và đường liên zone.
+- **Internal Service names fail to resolve:** inspect Pod `/etc/resolv.conf`, DNS Service/EndpointSlice, CoreDNS config/logs, Pod→DNS networking, NetworkPolicy.
+- **Internal resolves, external fails:** check upstream resolvers, egress, DNS forwarding, firewalls/NetworkPolicy.
+- **Resolves to right IP yet connection times out:** not pure DNS failure; check Service routing, Ready endpoints, policies, app ports, or Pod firewalls.
+- **Only new Pods fail:** inspect Pod DNS policy, node-local DNS, new Node CNI, or runtime.
+- **Results vary by Node/zone:** inspect DaemonSets, node-local caches, topology/routing, and inter-zone paths.
 
-Đừng chỉ dùng một lệnh `nslookup` rồi kết luận ổn định; nên thử nhiều lần trong khoảng thời gian đại diện, đo success rate/latency và quan sát theo Node.
+Never declare DNS stable from one `nslookup`; run repeated queries over a representative window, measuring success rate/latency per Node.
 
-### 4.3. Service và EndpointSlice: có route đúng tới Pod Ready?
+### 4.3. Services and EndpointSlices: Routing Properly to Ready Pods?
 
 ```bash
 kubectl -n app get service orders-api -o yaml
@@ -212,22 +212,22 @@ kubectl -n app get endpointslices \
 kubectl -n app get pods -l app=orders-api -o wide
 ```
 
-Đối chiếu `spec.selector` của Service với label Pod, `ports[].port`/`targetPort`, Pod readiness, EndpointSlice `addresses` và `conditions.ready`. Khi Pod bị rollout thay, EndpointSlice có thể hiển thị endpoint `terminating=true`/`serving`; đây là bước chuyển tiếp, không phải bằng chứng tự thân về lỗi.
+Compare Service `spec.selector` with Pod labels, `ports[].port`/`targetPort`, Pod readiness, and EndpointSlice `addresses` and `conditions.ready`. During Pod rollouts, EndpointSlices may show `terminating=true`/`serving`; that is transient state, not automatically an error.
 
-Trên Pod debug hợp lệ, thử một HTTP endpoint **được thiết kế cho smoke test**, ví dụ:
+From an authorized debug Pod, query an HTTP endpoint **designed for smoke testing**, e.g.:
 
 ```bash
 kubectl -n app exec netcheck -- \
   curl -fsS --max-time 5 http://orders-api.app.svc.cluster.local/health/ready
 ```
 
-Nếu ứng dụng thật dùng HTTPS, gRPC, port khác, authentication hoặc NetworkPolicy deny, đổi phép thử cho đúng **hợp đồng và bảo mật**. Không ép endpoint public hoặc tắt auth chỉ để chạy `curl`. Nên thử từ một Pod có cùng policy/service account/node topology với client thật; Pod debug đặc quyền có thể đi được trong khi app bị chặn.
+If the real app uses HTTPS, gRPC, another port, authentication, or NetworkPolicy restrictions, adapt the probe to match its **contract and security posture**. Never expose endpoints publicly or disable auth just to run `curl`. Test from a Pod sharing policies/service account/node topology with real callers; a privileged debug Pod may succeed while the real app is blocked.
 
-Một request HTTP thành công chỉ chứng minh một nhánh routing trong khoảnh khắc đó; phải có metric tỷ lệ lỗi và latency trên workload đại diện để xác nhận ổn định.
+One passing HTTP request proves only one routing path at one instant; verify error-rate and latency metrics across representative workloads for stability.
 
-### 4.4. NetworkPolicy và phân vùng traffic
+### 4.4. NetworkPolicy and Traffic Segmentation
 
-Sau nâng CNI hoặc dataplane, cần thử **cả lưu lượng được phép lẫn lưu lượng bị cấm**. Mạng “thông hết” có thể là lỗi bảo mật nếu policy không được enforce.
+After upgrading CNI or dataplanes, test **both permitted traffic and denied traffic**. "Everything connects" can be a security failure if policies stopped being enforced.
 
 ```bash
 kubectl -n app get networkpolicies
@@ -235,13 +235,13 @@ kubectl -n app describe networkpolicy <policy-name>
 kubectl -n app get pods --show-labels
 ```
 
-Các test cần dựa vào danh sách policy dự kiến: Pod frontend được phép gọi API, API gọi DB ở port đúng, namespace bị cách ly không được đi vào workload nhạy cảm. Chỉ thực hiện test deny trong sandbox/đường thử được phép và không tự tạo kết nối vào hệ thống không có quyền. CNI phải thực sự hỗ trợ và enforce NetworkPolicy; Kubernetes API chấp nhận object policy không đủ chứng minh dataplane thi hành.
+Tests must align with expected policies: frontend Pods reach API, API reaches DB on the right port, isolated namespaces cannot reach sensitive workloads. Run deny tests only in authorized sandboxes/test paths without probing unauthorized systems. The CNI must genuinely implement and enforce NetworkPolicies; the Kubernetes API accepting a policy object does not prove dataplane enforcement.
 
-Một thay đổi NetworkPolicy hoặc eBPF dataplane có thể đồng thời tác động đến DNS, readiness probe, metric scraping và admission webhook. Khi khoanh vùng, ghi đầy đủ source/destination namespace, pod label, IP/port/protocol, Node, timestamp và rule liên quan.
+NetworkPolicy or eBPF dataplane changes can also affect DNS, readiness probes, metric scraping, and admission webhooks. When isolating failures, log source/destination namespaces, pod labels, IP/port/protocol, Node, timestamp, and matching rules.
 
-### 4.5. Ingress/Gateway, TLS và đường đi từ bên ngoài
+### 4.5. Ingress/Gateway, TLS, and External Paths
 
-Kiểm tra thêm đường north-south:
+Also check north-south paths:
 
 ```bash
 kubectl -n app get ingresses
@@ -250,34 +250,34 @@ kubectl -n app get service orders-api
 kubectl -n app get endpointslices -l kubernetes.io/service-name=orders-api
 ```
 
-Lệnh `get httproutes.gateway.networking.k8s.io` chỉ thành công nếu Gateway API CRD được cài. Cluster có thể dùng Ingress, Gateway, service mesh hoặc LoadBalancer Service; không giả định tất cả đều có.
+`get httproutes.gateway.networking.k8s.io` succeeds only if Gateway API CRDs are installed. Clusters may use Ingress, Gateway, service mesh, or LoadBalancer Services; do not assume all exist.
 
-Phép thử cần xác minh DNS ngoài, TLS certificate/SNI, HTTP status, routing theo Host/Path, session, rate limit và kết nối keep-alive. Từ client được ủy quyền (ngoài cluster hoặc môi trường kiểm thử), chạy request tới URL thật và ghi latency/error. `Ingress controller Pod Ready` không chứng minh cấu hình LoadBalancer, DNS hoặc certificate đã đúng.
+Tests must verify external DNS, TLS certificates/SNI, HTTP status, Host/Path routing, sessions, rate limits, and keep-alive connections. From an authorized client (external or test environment), send requests to real URLs and record latency/errors. `Ingress controller Pod Ready` does not prove LoadBalancer, DNS, or certificate configurations are valid.
 
-## 5. Kiểm chứng lưu trữ: PVC, CSI và tính nguyên vẹn dữ liệu
+## 5. Storage Verification: PVCs, CSI, and Data Integrity
 
-### 5.1. Ba giai đoạn khác nhau
+### 5.1. Three Distinct Stages
 
-Một PVC có thể chờ binding, đã Bound nhưng Pod không attach được, hoặc attach thành công nhưng kubelet không mount được. Sau nâng control plane/Node/CSI, cần phân tách:
+A PVC can hang waiting to bind, bind successfully while failing to attach to a Pod, or attach yet fail kubelet mount. After control plane/Node/CSI upgrades, separate these stages:
 
 ```mermaid
 flowchart TD
-    A["Pod tham chiếu PVC"] --> B{"PVC Bound?"}
-    B -->|Không| C["Kiểm tra StorageClass, bindingMode, provisioner, quota, topology"]
-    B -->|Có| D{"Pod Scheduled?"}
-    D -->|Không| E["Kiểm tra PV nodeAffinity, zone, resource/taint/selector"]
-    D -->|Có| F{"Driver cần controller attach?"}
-    F -->|Có| G["VolumeAttachment, CSI controller, cloud/backend"]
-    F -->|Không| H["Kubelet và CSI node publish/mount"]
+    A["Pod references PVC"] --> B{"PVC Bound?"}
+    B -->|No| C["Check StorageClass, bindingMode, provisioner, quota, topology"]
+    B -->|Yes| D{"Pod Scheduled?"}
+    D -->|No| E["Check PV nodeAffinity, zone, resources/taints/selectors"]
+    D -->|Yes| F{"Driver requires controller attach?"}
+    F -->|Yes| G["VolumeAttachment, CSI controller, cloud/backend"]
+    F -->|No| H["Kubelet and CSI node publish/mount"]
     G --> H
-    H --> I{"Mount và app I/O thành công?"}
-    I -->|Không| J["Filesystem, mount options, credential, ACL, fsGroup, backend"]
-    I -->|Có| K["Xác minh tính đúng đắn dữ liệu và ứng dụng"]
+    H --> I{"Mount and app I/O succeed?"}
+    I -->|No| J["Filesystem, mount options, credentials, ACL, fsGroup, backend"]
+    I -->|Yes| K["Verify data integrity and application"]
 ```
 
-PVC `Bound` **không bảo đảm** volume đã attach/mount hoặc ứng dụng có quyền truy cập. Một số CSI driver không dùng VolumeAttachment do `attachRequired=false`; thiếu object VolumeAttachment không phải lỗi với driver đó.
+A `Bound` PVC **does not guarantee** the volume is attached/mounted or writable by the app. Some CSI drivers skip VolumeAttachments (`attachRequired=false`); missing VolumeAttachment objects are not errors for those drivers.
 
-### 5.2. Lệnh quan sát storage
+### 5.2. Storage Observation Commands
 
 ```bash
 kubectl -n app get pvc -o wide
@@ -291,7 +291,7 @@ kubectl get volumeattachments.storage.k8s.io
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 ```
 
-Từ PVC đã Bound, đọc `spec.volumeName` rồi kiểm tra **đúng PV**:
+From a Bound PVC, read `spec.volumeName` and inspect that **exact PV**:
 
 ```bash
 kubectl -n app get pvc data-orders-0 -o jsonpath='{.spec.volumeName}{"\n"}'
@@ -299,67 +299,67 @@ kubectl describe pv <pv-name>
 kubectl get pv <pv-name> -o yaml
 ```
 
-Nếu một lệnh bị `Forbidden` vì tài nguyên cluster-scoped, báo giới hạn RBAC và chuyển dữ liệu PVC UID, Pod UID, StorageClass, Node và Event cho nhóm storage. Không dùng quyền admin rộng mặc định chỉ để xem thêm.
+If cluster-scoped commands fail with `Forbidden`, note the RBAC limit and hand over PVC UID, Pod UID, StorageClass, Node, and Events to the storage team. Do not default to broad admin rights merely to read more.
 
-### 5.3. Kiểm tra provisioning và binding mode
+### 5.3. Checking Provisioning and Binding Modes
 
-Hai chế độ `StorageClass.volumeBindingMode` phổ biến:
+Two common `StorageClass.volumeBindingMode` settings:
 
-| Chế độ | Ý nghĩa và cách kiểm chứng |
+| Mode | Meaning and How to Verify |
 | --- | --- |
-| `Immediate` | Provision/bind PVC ngay khi tạo; PVC Pending lâu cần xem provisioner/selector/capacity/quota/backend |
-| `WaitForFirstConsumer` | Trì hoãn binding/provision cho đến khi có Pod tiêu thụ và scheduler xét topology; PVC Pending **có thể bình thường khi chưa có consumer** |
+| `Immediate` | Provisions/binds PVC immediately on creation; prolonged Pending indicates provisioner/selector/capacity/quota/backend issues |
+| `WaitForFirstConsumer` | Delays binding/provisioning until a consuming Pod schedules so topology is considered; a Pending PVC **can be normal without a consumer** |
 
-Nếu test tạo PVC nhưng không tạo Pod với `WaitForFirstConsumer`, đừng kết luận upgrade làm hỏng CSI chỉ vì PVC chưa chuyển Bound. Nếu Pod được ép `spec.nodeName` trực tiếp, có thể bỏ qua quy trình scheduler hỗ trợ delayed binding; dùng scheduling constraint phù hợp trong bài thử.
+If a test creates a PVC without a Pod under `WaitForFirstConsumer`, do not conclude the upgrade broke CSI just because the PVC hasn't Bound. Hardcoding `spec.nodeName` on a Pod can bypass delayed-binding scheduler logic; use proper scheduling constraints in tests.
 
-Sau nâng cấp, kiểm tra StorageClass default, provisioner name, parameters và CSI sidecar/controller compatibility. Một số backend yêu cầu IAM/cloud permission; log `ProvisioningFailed` với `PermissionDenied` thường cần xử lý ở driver/backend chứ không phải restart ứng dụng.
+Post-upgrade, inspect default StorageClass, provisioner names, parameters, and CSI sidecar/controller compatibility. Backends often require IAM/cloud permissions; `ProvisioningFailed` with `PermissionDenied` must be fixed at the driver/backend level, not by restarting the app.
 
-### 5.4. Attach và mount trên Node mới
+### 5.4. Attach and Mount on New Nodes
 
-Nếu Pod trên Node mới có `FailedAttachVolume` hoặc `Multi-Attach`:
+If a Pod on a new Node hits `FailedAttachVolume` or `Multi-Attach`:
 
-- Xác định PVC/PV/volume ID, Node mới, Node cũ và Pod cũ có đang `Terminating` hoặc `Unknown`.
-- Kiểm tra VolumeAttachment nếu driver dùng cơ chế attach, đặc biệt `spec.nodeName`, `status.attached`, `status.attachError`.
-- Đối chiếu giới hạn số volume attach/Node, backend attach state, zone và CSI controller logs theo mốc Event.
-- Với StatefulSet, **không** force detach, xóa VolumeAttachment hoặc force delete Pod cũ khi chưa xác minh writer cũ đã dừng/fenced.
+- Identify PVC/PV/volume ID, new Node, old Node, and whether the old Pod is `Terminating` or `Unknown`.
+- Inspect VolumeAttachment if used by the driver—especially `spec.nodeName`, `status.attached`, `status.attachError`.
+- Check per-Node attach limits, backend attachment state, zone, and CSI controller logs matching Event timestamps.
+- For StatefulSets, **never** force-detach, delete VolumeAttachments, or force-delete the old Pod before confirming the old writer has stopped/been fenced.
 
-Nếu `FailedMount`:
+If `FailedMount`:
 
-- Kiểm tra CSI node DaemonSet chạy trên **đúng Node**, driver đã đăng ký qua CSINode và kubelet có thể gọi node plugin.
-- Đọc Event cụ thể (filesystem type, mount options, Secret, network filesystem, permission, device path).
-- Phân biệt `volumeMode: Filesystem` với `Block`; không dùng `volumeMounts` như `volumeDevices`.
-- Trường hợp Pod Running nhưng app `Permission denied`, xem `runAsUser`, `fsGroup`, ACL, `readOnly` và backend policy; đó có thể là lỗi **sau mount**.
+- Verify the CSI node DaemonSet runs on the **exact Node**, the driver registered via CSINode, and kubelet can reach the node plugin.
+- Read specific Events (filesystem type, mount options, Secrets, network filesystem, permissions, device paths).
+- Distinguish `volumeMode: Filesystem` from `Block`; never treat `volumeMounts` and `volumeDevices` interchangeably.
+- If the Pod is Running yet the app gets `Permission denied`, check `runAsUser`, `fsGroup`, ACLs, `readOnly`, and backend policies; that is a **post-mount** issue.
 
-Không chạy `mkfs`, xóa PVC, đổi `reclaimPolicy` hay `chmod 777` trong quy trình kiểm chứng. Những thao tác này có thể che lỗi hoặc xóa dữ liệu.
+Never run `mkfs`, delete PVCs, alter `reclaimPolicy`, or `chmod 777` during verification. Such actions hide bugs or destroy data.
 
-### 5.5. Phép thử đọc/ghi và bảo toàn dữ liệu
+### 5.5. Read/Write and Data Integrity Checks
 
-Đối với workload stateful hiện hữu, tốt nhất kiểm chứng qua **API ứng dụng và chỉ số dữ liệu**: một bản ghi canary định danh, query có khóa, replication lag, checksum hoặc consistency check theo runbook. Không tự ghi vào thư mục volume của database đang chạy.
+For live stateful workloads, verify through **application APIs and data metrics**: a tagged canary record, keyed query, replication lag, checksum, or runbook consistency check. Never write directly into the data directory of a running database volume.
 
-Trong sandbox có thể tạo PVC và Pod riêng, viết một file sentinel, khởi động lại **Pod thử nghiệm** theo quy trình được phép, sau đó xác minh dữ liệu còn nguyên khi volume được gắn lại. Phép thử phải dùng StorageClass có khả năng đáp ứng và không nhắm vào PVC production. Khi có nhiều zone, chọn đúng topology Node/PV và kiểm tra quy trình detach/reattach được driver hỗ trợ.
+In a sandbox, create a dedicated PVC and Pod, write a sentinel file, restart the **test Pod** per approved procedure, and verify data remains intact upon remount. Tests must use an appropriate StorageClass and never target production PVCs. Across multiple zones, choose matching Node/PV topology and validate driver-supported detach/reattach flows.
 
-**Một PVC Bound và Pod Ready vẫn chưa chứng minh integrity.** Các dịch vụ như database/queue cần xác nhận quorum, replication, WAL/recovery state, độ trễ và tính nhất quán sau khi Node cũ bị drain.
+**A Bound PVC and Ready Pod still do not prove integrity.** Databases/queues must confirm quorum, replication, WAL/recovery state, latency, and consistency after old Nodes drain.
 
-### 5.6. Backup và snapshot có còn hoạt động?
+### 5.6. Are Backups and Snapshots Still Working?
 
-Nếu cluster dùng VolumeSnapshot CRD/controller và driver hỗ trợ snapshot, cần xác minh `VolumeSnapshotClass`, snapshot controller và khả năng tạo/phục hồi snapshot thử nghiệm **không ảnh hưởng dữ liệu thật**. Một snapshot object `ReadyToUse` không thay thế kiểm chứng restore định kỳ và tính nhất quán ở tầng ứng dụng.
+If the cluster uses VolumeSnapshot CRDs/controllers and a snapshot-capable driver, confirm `VolumeSnapshotClass`, the snapshot controller, and creating/restoring a test snapshot **without impacting real data**. A `ReadyToUse` snapshot object does not replace periodic restore testing and app-level consistency verification.
 
-Sau nâng CSI, quan sát thêm trạng thái backup job, volume resize và cleanup; các thao tác này có thể thất bại dù read/write bình thường. Không thay đổi retention/reclaim policy hoặc xóa backup chỉ để làm xanh dashboard.
+After upgrading CSI, also watch backup jobs, volume resizes, and cleanup; these operations can fail even when normal read/write succeeds. Never alter retention/reclaim policies or delete failed backups just to turn dashboards green.
 
-## 6. Kiểm chứng autoscaling: từ metrics đến Pod và Node mới
+## 6. Autoscaling Verification: From Metrics to New Pods and Nodes
 
-### 6.1. Phân biệt HPA, VPA và node autoscaling
+### 6.1. Distinguishing HPA, VPA, and Node Autoscaling
 
-| Cơ chế | Đối tượng điều khiển | Tín hiệu và tác động cần kiểm tra |
+| Mechanism | Controlled Target | Signals and Effects to Verify |
 | --- | --- | --- |
-| **Horizontal Pod Autoscaler (HPA)** | Desired replicas của workload hỗ trợ scale subresource | CPU/memory hoặc custom/external metric, policy scale up/down, điều kiện HPA |
-| **Vertical Pod Autoscaler (VPA)**, nếu cài | Đề xuất/áp dụng requests cho container theo chế độ cấu hình | Recommender/Updater/Admission, tác động restart và scheduling |
-| **Cluster Autoscaler / Karpenter / node provisioner tương đương** | Node capacity, nhóm máy hoặc NodePool | Pod unschedulable, provisioning, quota, taint/zone/instance type và chi phí |
-| **Cron/queue-driven scaler như KEDA**, nếu cài | Số replica dựa trên trigger của bên ngoài | Adapter/custom metric/trigger credentials, polling, giới hạn scale-to-zero |
+| **Horizontal Pod Autoscaler (HPA)** | Desired replicas of workloads supporting scale subresources | CPU/memory or custom/external metrics, scale-up/down policies, HPA conditions |
+| **Vertical Pod Autoscaler (VPA)**, if installed | Recommends/applies container requests per configured mode | Recommender/Updater/Admission, restart and scheduling effects |
+| **Cluster Autoscaler / Karpenter / equivalent node provisioner** | Node capacity, machine groups, or NodePools | Unschedulable Pods, provisioning, quotas, taints/zones/instance types, and cost |
+| **Cron/queue-driven scalers like KEDA**, if installed | Replicas driven by external triggers | Adapter/custom metrics/trigger credentials, polling, scale-to-zero limits |
 
-HPA không tự tạo Node. Node autoscaler không sửa logic yêu cầu HPA của ứng dụng. Khi nâng cấp cụm, một Pod tăng replica có thể Pending vì thiếu capacity dù HPA tính toán hoàn toàn đúng.
+HPA does not create Nodes. Node autoscalers do not fix app HPA logic. Post-upgrade, scaled-up Pods can sit Pending due to lack of capacity even when HPA calculates perfectly.
 
-### 6.2. Kiểm tra Metrics API
+### 6.2. Checking the Metrics API
 
 ```bash
 kubectl top nodes
@@ -368,16 +368,16 @@ kubectl get apiservice v1beta1.metrics.k8s.io -o yaml
 kubectl -n kube-system get deployments
 ```
 
-`kubectl top` phụ thuộc Metrics Server hoặc thành phần triển khai Metrics API tương ứng. APIService `v1beta1.metrics.k8s.io` là định danh thường gặp nhưng cần kiểm tra cluster thực. Nếu `top` thất bại, phân loại:
+`kubectl top` relies on Metrics Server or an equivalent Metrics API implementation. `v1beta1.metrics.k8s.io` is a common APIService name, though you should verify on your actual cluster. If `top` fails, classify:
 
-- APIService không `Available`: có thể do Service/EndpointSlice, TLS, discovery hoặc API aggregation.
-- Metrics Server không scrape được kubelet Node mới: có thể do địa chỉ Node, certificate trust, firewall, authentication hoặc phiên bản tương thích.
-- Một số Pod thiếu metric do mới khởi động/chưa đủ mẫu: không đồng nghĩa metrics pipeline hỏng toàn cụm.
-- Custom/external metrics adapter lỗi dù `kubectl top` vẫn chạy: HPA dùng metric ngoài CPU/memory có thể bị ảnh hưởng riêng.
+- APIService not `Available`: possibly Service/EndpointSlice, TLS, discovery, or API aggregation failure.
+- Metrics Server fails to scrape new Node kubelets: check Node addresses, certificate trust, firewalls, auth, or version compatibility.
+- Individual Pods lack metrics due to fresh startup/insufficient samples: does not mean the cluster-wide metrics pipeline is broken.
+- Custom/external metrics adapters fail while `kubectl top` works: HPAs using non-CPU/memory metrics can break independently.
 
-Không khắc phục tạm bằng tắt kiểm chứng TLS toàn hệ thống hoặc cấp quyền rộng cho Metrics Server mà chưa đánh giá bảo mật.
+Never work around issues by disabling cluster-wide TLS verification or granting overly broad privileges to Metrics Server without security review.
 
-### 6.3. HPA có tính toán và điều khiển đúng không?
+### 6.3. Is HPA Calculating and Controlling Properly?
 
 ```bash
 kubectl -n app get hpa
@@ -387,26 +387,26 @@ kubectl -n app get deployment orders-api -o wide
 kubectl -n app get pods -l app=orders-api -o wide
 ```
 
-Đọc `spec.minReplicas`/`maxReplicas`, `spec.metrics`, `status.currentMetrics`, `status.desiredReplicas`, `status.currentReplicas` và conditions như `AbleToScale`, `ScalingActive`, `ScalingLimited`. Kết luận “HPA lỗi” phải dựa vào message cụ thể; ví dụ `ScalingLimited=True` có thể chỉ phản ánh HPA đã chạm giới hạn cấu hình, không phải metrics pipeline chết.
+Inspect `spec.minReplicas`/`maxReplicas`, `spec.metrics`, `status.currentMetrics`, `status.desiredReplicas`, `status.currentReplicas`, and conditions such as `AbleToScale`, `ScalingActive`, `ScalingLimited`. Calling "HPA broken" requires checking exact messages; e.g., `ScalingLimited=True` may simply reflect hitting min/max bounds rather than a dead metrics pipeline.
 
-Với CPU utilization, HPA dùng CPU usage tương quan với **requests.cpu**. Khi rollout làm thay resource requests hoặc thiếu requests, kết quả autoscaling có thể khác dù sử dụng CPU tuyệt đối không đổi. HPA cũng có quy tắc xử lý missing metrics, startup và stabilization; số replica có thể không thay ngay sau một mẫu tải.
+For CPU utilization, HPA compares CPU usage against **requests.cpu**. If a rollout changed resource requests or omitted requests, scaling behavior shifts even when raw CPU consumption is unchanged. HPA also applies missing-metric, startup, and stabilization rules; replicas may not shift immediately on a single sample.
 
-**Không dùng một lần `kubectl get hpa` để chứng minh HPA hoạt động**. Quan sát qua nhiều chu kỳ metric, desired/current, Deployment actual và giới hạn min/max.
+**Never use one `kubectl get hpa` snapshot to prove HPA works.** Observe across multiple metric cycles, desired/current counts, Deployment actuals, and min/max bounds.
 
-### 6.4. Thử scale có kiểm soát trong lab
+### 6.4. Controlled Scaling Test in the Lab
 
-Một phép thử HPA đúng cần tạo tải **có giới hạn** lên endpoint sandbox được phép, duy trì đủ lâu cho metric và vòng reconciliation, rồi đo:
+A valid HPA test applies **bounded** load to an authorized sandbox endpoint long enough for metric collection and reconciliation, measuring:
 
-1. Metric thực sự tăng (CPU/memory/custom metric được cấu hình).
-2. HPA nhận metric và tính desired replicas theo đúng policy.
-3. Deployment tạo replica mới.
-4. Scheduler đặt Pod; nếu thiếu Node, node autoscaler cấp capacity theo chính sách.
-5. Pod mới Ready và nhận traffic; error rate và p95/p99 vẫn trong ngưỡng.
-6. Khi hết tải, scale down theo stabilization/window mà không gây mất request hoặc dữ liệu.
+1. Metric actually rises (CPU/memory/configured custom metric).
+2. HPA reads the metric and computes desired replicas per policy.
+3. Deployment creates new replicas.
+4. Scheduler places Pods; if Nodes are full, the node autoscaler adds capacity per policy.
+5. New Pods become Ready and serve traffic; error rates and p95/p99 stay within limits.
+6. After load drops, scale-down respects stabilization windows without dropping requests or data.
 
-Không stress production để “thử HPA”; một phép test tạo traffic có thể vi phạm SLO hoặc gây retry storm. Nếu không được phép phát tải, dùng dữ liệu metric/scale history và test ở staging có topology tương đương.
+Never stress production to "test HPA"; load tests can breach SLOs or trigger retry storms. When load generation is prohibited, use historical metrics/scaling logs and test in a topology-equivalent staging cluster.
 
-### 6.5. Khi HPA tăng replica nhưng Node không tăng
+### 6.5. When HPA Increases Replicas Yet Nodes Do Not Scale
 
 ```bash
 kubectl -n app get pods -o wide
@@ -415,13 +415,13 @@ kubectl get nodes -o wide
 kubectl -n app describe pod <pending-pod>
 ```
 
-Event `FailedScheduling` cho biết vì sao Pod Pending: `Insufficient cpu`, memory, taint, affinity, PV node affinity hoặc topology. Node provisioner có thể không tạo được máy vì quota cloud, image incompatibility, NodePool restriction, subnet IP exhausted, giới hạn instance type hoặc yêu cầu Pod không thỏa bất kỳ mẫu Node nào.
+`FailedScheduling` Events reveal why Pods sit Pending: `Insufficient cpu`, memory, taints, affinities, PV node affinity, or topology. A node provisioner may fail to spin up machines due to cloud quotas, image incompatibility, NodePool restrictions, exhausted subnet IPs, instance type limits, or Pod specs matching no Node template.
 
-Tìm log/trạng thái controller theo triển khai thực tế (Cluster Autoscaler, Karpenter, managed node auto-provisioning...). Không mặc định có một Deployment tên `cluster-autoscaler` ở mọi cluster. Nếu Node mới đã tạo nhưng `NotReady`/CNI lỗi, HPA và node provisioning có thể đều hoạt động theo kế hoạch nhưng dịch vụ vẫn thiếu capacity.
+Inspect logs/status of the actual controller deployed (Cluster Autoscaler, Karpenter, managed auto-provisioning, etc.). Do not assume a Deployment named `cluster-autoscaler` exists everywhere. If new Nodes provision yet sit `NotReady`/broken CNI, HPA and node provisioning may both be working while capacity still fails to join.
 
-## 7. Kiểm chứng ứng dụng: startup, rollout, traffic và dữ liệu nghiệp vụ
+## 7. Application Verification: Startup, Rollouts, Traffic, and Business Data
 
-### 7.1. Rollout status không thay thế kiểm chứng giao dịch
+### 7.1. Rollout Status Does Not Replace Transaction Verification
 
 ```bash
 kubectl -n app get deployment orders-api -o wide
@@ -431,60 +431,60 @@ kubectl -n app describe deployment orders-api
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 ```
 
-Kiểm tra Deployment `spec.replicas`, `status.readyReplicas`, `availableReplicas`, `updatedReplicas` và conditions. Đối chiếu Pod đã chuyển sang Node mới chưa, có restart hay `CrashLoopBackOff`, có readiness probe thất bại, kéo image chậm hoặc thiếu resource.
+Verify Deployment `spec.replicas`, `status.readyReplicas`, `availableReplicas`, `updatedReplicas`, and conditions. Check whether Pods shifted onto new Nodes, experienced restarts or `CrashLoopBackOff`, failed readiness probes, pulled images slowly, or hit resource limits.
 
-**Pod Running khác Pod Ready.** Một Pod có thể start process thành công nhưng chưa connect được DB hoặc chưa phục vụ request. `ReadinessProbe` điều khiển việc Pod có nhận traffic từ Service hay không; `LivenessProbe` thất bại có thể restart container; `StartupProbe` dành cho thời gian khởi động dài. Nâng kubelet/CNI có thể thay timing startup hoặc network; phải đo thay vì tắt probe để tránh báo lỗi.
+**Pod Running differs from Pod Ready.** A process may start yet fail to connect to its DB or serve requests. `ReadinessProbe` controls whether a Pod receives Service traffic; failing `LivenessProbe` triggers container restarts; `StartupProbe` accommodates slow initialization. Kubelet/CNI upgrades can alter startup/network timing; measure rather than disabling probes to hide errors.
 
-### 7.2. Kiểm tra đồng thời từ trong và ngoài cluster
+### 7.2. Testing Simultaneously Inside and Outside the Cluster
 
-Các phép thử ứng dụng nên bao phủ:
+Application checks should cover:
 
-| Luồng | Phép thử | Tín hiệu cần quan sát |
+| Path | Test | Signals to Observe |
 | --- | --- | --- |
-| Trong Pod → dependency | App gọi DB, cache, queue, DNS và service nội bộ | Connection error, timeout, auth/TLS, latency |
-| Client Pod → Service | `GET /health/ready` hoặc API smoke được phép | Response đúng, endpoint selection, DNS, policy |
-| Ngoài cluster → Ingress/Gateway | Đường HTTPS thật, Host/path/TLS | HTTP 2xx/expected status, certificate, 5xx, timeouts |
-| Ghi nghiệp vụ | Tạo/test transaction bằng key định danh trong sandbox | Một side effect, không duplicate, dữ liệu đọc lại đúng |
-| Stateful app | Quorum, leader, replication, PVC, recovery | Không split-brain, lag/consistency đạt chuẩn |
-| Job/worker/queue | Publish message test rồi kiểm tra xử lý | Ack đúng, không mất/trùng, backlog giảm |
-| Long-lived sessions | HTTP keep-alive, gRPC stream, WebSocket reconnect | Resume/offset đúng, không mất event |
-| Batch/cron | Một tác vụ thử có thể rollback/cleanup | Số lần thực thi và kết quả phù hợp |
+| Inside Pod → dependencies | App calling DB, cache, queue, DNS, internal services | Connection errors, timeouts, auth/TLS, latency |
+| Client Pod → Service | `GET /health/ready` or authorized smoke API | Proper responses, endpoint selection, DNS, policy |
+| External → Ingress/Gateway | Real HTTPS path, Host/path/TLS | HTTP 2xx/expected status, certificate, 5xx, timeouts |
+| Business writes | Tagged test transaction in sandbox | Single side effect, no duplicates, accurate readback |
+| Stateful apps | Quorum, leader, replication, PVC, recovery | No split-brain, lag/consistency within standard |
+| Jobs/workers/queues | Publish test message and inspect processing | Proper acks, no loss/duplication, backlog drains |
+| Long-lived sessions | HTTP keep-alive, gRPC streams, WebSocket reconnects | Clean resume/offsets, no dropped events |
+| Batch/cron | Safe reversible/cleanable test job | Expected execution count and outcome |
 
-Với môi trường production, không tạo thanh toán/đơn hàng thật để kiểm chứng. Dùng synthetic transaction được ứng dụng thiết kế riêng, tài khoản sandbox hoặc kiểm tra chỉ đọc có thể phát hiện lỗi mà không gây tác dụng phụ. Cần thống nhất quyền và cách dọn dữ liệu test từ trước.
+In production, never create real payments/orders for testing. Use purpose-built synthetic transactions, sandbox accounts, or read-only checks that surface faults without side effects. Agree on permissions and test-data cleanup upfront.
 
-### 7.3. Graceful shutdown và Pod replacement
+### 7.3. Graceful Shutdown and Pod Replacement
 
-Nâng Node pool thường thực hiện cordon/drain và tạo Pod thay thế. Trong lúc terminate:
+Node pool upgrades commonly cordon/drain and recreate Pods. During termination:
 
-- API server ghi `deletionTimestamp`; EndpointSlice có thể đánh dấu Pod cũ `terminating=true` và `ready=false`.
-- Kubelet chạy `preStop` (nếu có), gửi signal dừng (thường SIGTERM), chờ `terminationGracePeriodSeconds` rồi có thể force kill.
-- Ứng dụng cần ngừng nhận request mới, drain request/connection hiện tại và flush/commit theo thời hạn.
-- Client phải xử lý connection reset/timeout và retry **có giới hạn, có idempotency**; Service DNS không tái tạo socket TCP cũ.
+- API server sets `deletionTimestamp`; EndpointSlices may mark the old Pod `terminating=true` and `ready=false`.
+- Kubelet runs `preStop` (if present), sends the stop signal (typically SIGTERM), waits `terminationGracePeriodSeconds`, and may force-kill afterward.
+- The app must stop accepting new requests, drain in-flight requests/connections, and flush/commit within the deadline.
+- Clients must handle connection resets/timeouts and perform **bounded, idempotent retries**; Service DNS does not preserve existing TCP sockets.
 
-Nếu Node chết đột ngột, có thể **không có SIGTERM**; chỉ dựa vào graceful shutdown không đủ bảo vệ nghiệp vụ. Với database/stateful Pod, phải xác nhận writer cũ đã thực sự dừng hoặc được fencing trước khi kích hoạt writer mới.
+On sudden Node death, **SIGTERM may never arrive**; relying purely on graceful shutdown cannot protect all transactions. For databases/stateful Pods, confirm the old writer truly stopped or is fenced before promoting a new writer.
 
-Trong post-upgrade verification, đối chiếu mốc thời gian rollout/drain với error rate, disconnect, request latency, retry và xử lý lặp. Đừng xem vài lỗi 503 trong lúc Pod thay thế là tự động chấp nhận được: phải so với SLO và mức tác động đã phê duyệt.
+In post-upgrade verification, correlate rollout/drain timestamps with error rates, disconnects, request latency, retries, and duplicate handling. Do not automatically excuse transient 503s during Pod replacement: judge them against approved SLOs and impact budgets.
 
-### 7.4. Kiểm thử trên Node mới và nhiều failure domain
+### 7.4. Testing on New Nodes Across Multiple Failure Domains
 
-Khi nâng từng nhóm Node, workload có thể tiếp tục trên Node cũ. Cần xác minh **đúng mẫu thử**:
+When upgrading Node groups sequentially, workloads may linger on older Nodes. Verify your **actual test sample**:
 
-- Pod đang ở Node cũ hay Node mới, version/kubelet/OS của Node?
-- Pod ở zone nào, có qua mạng cross-zone hoặc backend zonal volume không?
-- Client dùng Service, Gateway, mesh hay kết nối Pod IP trực tiếp?
-- Lưu lượng có thực sự đến Pod mới theo phân bố dự kiến?
-- Các label/taint/topologySpreadConstraints có khiến Pod không vào Node mới?
-- Container image có hỗ trợ kiến trúc CPU Node mới, ví dụ amd64/arm64 nếu có thay đổi?
+- Are Pods on old or new Nodes—what Node version/kubelet/OS?
+- Which zone are Pods in, crossing inter-zone networks or zonal volumes?
+- Do clients hit Services, Gateways, meshes, or direct Pod IPs?
+- Does live traffic actually reach new Pods in expected proportions?
+- Do labels/taints/`topologySpreadConstraints` prevent Pods from landing on new Nodes?
+- Do container images support the new Node CPU architecture, e.g., amd64/arm64 if changed?
 
-Không coi một deployment `Available` là bằng chứng đã chạy thành công trên Node mới nếu scheduler chưa đưa replica nào tới đó.
+Never count a Deployment being `Available` as proof it runs safely on new Nodes if the scheduler has not placed any replicas there.
 
-### 7.5. Tác động bảo mật và RBAC
+### 7.5. Security and RBAC Impact
 
-Sau nâng, kiểm tra ServiceAccount token mounting, admission policy, RBAC, Pod Security Admission, network policy và TLS trust của workload quan trọng. Một ứng dụng có thể báo lỗi 403 do API permissions hoặc webhook sau nâng, khác với `connection refused` do network. Không cấp `cluster-admin` hoặc tắt policy chỉ để làm smoke test xanh.
+Post-upgrade, verify ServiceAccount token mounting, admission policies, RBAC, Pod Security Admission, network policies, and workload TLS trust. An application returning 403 due to API permissions or admission differs from `connection refused` due to networking. Never grant `cluster-admin` or turn off policies just to turn smoke tests green.
 
-## 8. Observability và khoảng quan sát sau nâng
+## 8. Observability and Post-Upgrade Soak Windows
 
-### 8.1. Đối chiếu Kubernetes Events với metrics và trace
+### 8.1. Correlating Kubernetes Events with Metrics and Traces
 
 ```bash
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
@@ -493,165 +493,165 @@ kubectl -n app logs <pod-name> -c <container-name> --timestamps --tail=200
 kubectl -n app logs <pod-name> -c <container-name> --previous --timestamps --tail=200
 ```
 
-`--previous` chỉ hữu ích khi có lần container trước được lưu; không có log trước không chứng minh chưa từng có lỗi. Event có TTL/aggregation, có thể mất dấu vết sau một thời gian; nên kết hợp logging tập trung và metrics. Với Node mới, theo dõi kubelet, runtime, CNI, CSI node plugin và add-on controller theo cùng mốc thời gian.
+`--previous` helps only if a prior container instance exists; missing previous logs do not prove no error ever occurred. Events expire via TTL/aggregation and lose history over time; pair them with centralized logging and metrics. On new Nodes, monitor kubelet, runtime, CNI, CSI node plugins, and add-on controllers on the same timeline.
 
-Nếu hệ thống metric hỗ trợ PromQL, một vài chỉ báo **mang tính minh họa**:
+Where metrics support PromQL, **illustrative indicators** include:
 
 ```promql
-# Tỷ lệ lỗi 5xx của một service, phụ thuộc metric/label thực tế
+# 5xx error ratio for a service, depending on actual metric/label names
 sum(rate(http_requests_total{service="orders-api",status=~"5.."}[5m]))
 /
 clamp_min(sum(rate(http_requests_total{service="orders-api"}[5m])), 1)
 
-# Số container restart tăng trong 15 phút
+# Container restart increase over 15 minutes
 sum(increase(kube_pod_container_status_restarts_total{namespace="app"}[15m]))
 
-# Pod Ready: metric từ kube-state-metrics nếu được cài
+# Ready Pods: metric from kube-state-metrics if installed
 sum(kube_pod_status_ready{namespace="app",condition="true"})
 ```
 
-**Metric name và labels không phải chuẩn chung của mọi cluster**. Ví dụ trên giả định các exporter cung cấp những metric đó; phải đối chiếu thực tế. Công thức lỗi có `clamp_min(...,1)` chỉ giúp tránh chia 0 trong ví dụ; nếu RPS thấp hơn 1, cách này không phải tỷ lệ chính xác. Với hệ thống lưu lượng thấp, dùng phép đếm request/tỷ lệ theo cửa sổ và quy tắc tránh dữ liệu không đủ mẫu được đội SRE quy định.
+**Metric names and labels are not universal across clusters.** These examples assume matching exporters; verify against your environment. Using `clamp_min(...,1)` only prevents division by zero in the example; if RPS is below 1, it distorts the true ratio. For low-traffic services, use raw counts or SRE-defined rate rules to avoid small-sample artifacts.
 
-### 8.2. Chọn cửa sổ quan sát theo failure mode
+### 8.2. Choosing Observation Windows by Failure Mode
 
-Một số lỗi xuất hiện ngay (Pod sandbox, DNS, mount), một số sau nhiều chu kỳ (HPA scale down, certificate reload, volume detach sau drain), một số chỉ khi cron chạy hoặc throughput tăng.
+Some bugs surface immediately (Pod sandboxes, DNS, mounts), some after multiple cycles (HPA scale-down, cert reloads, post-drain volume detaches), and some only when cron jobs run or throughput climbs.
 
-| Failure mode | Quan sát ngắn | Quan sát dài hơn |
+| Failure Mode | Short Observation | Extended Observation |
 | --- | --- | --- |
-| CNI/Service/DNS | Pod mới lấy IP, DNS resolve, request thành công | Error rate theo Node/zone, connection reuse, policy enforcement |
-| CSI/PVC | Provision, attach, mount, I/O cơ bản | Detach/reattach, snapshot, backup, resize, repeated mount |
-| HPA/Node autoscaler | Metric/APIService hiện diện, HPA conditions | Tăng/giảm replica theo tải thật, node provisioning, stabilization |
-| Deployment/API | Ready replicas, route, health endpoint | p95/p99, memory, retry, request drain, error budget |
-| Stateful/queue | Quorum, reconnect, I/O cơ bản | Replication lag, backlog, checkpoint, duplicate, dữ liệu nhất quán |
+| CNI/Service/DNS | New Pods get IPs, DNS resolves, requests succeed | Per-Node/zone error rates, connection reuse, policy enforcement |
+| CSI/PVC | Provisioning, attach, mount, basic I/O | Detach/reattach, snapshots, backups, resizes, repeated mounts |
+| HPA/Node autoscaler | Metrics/APIService present, HPA conditions | Scale-out/in under real load, node provisioning, stabilization |
+| Deployment/API | Ready replicas, routes, health endpoints | p95/p99, memory, retries, request draining, error budgets |
+| Stateful/queues | Quorum, reconnects, basic I/O | Replication lag, backlogs, checkpoints, duplicates, data consistency |
 
-Không công bố “kết thúc” chỉ dựa trên màu xanh của dashboard tại một thời điểm. Cần theo dõi đủ các lần reconcile/chu kỳ autoscaling/backup hoặc đợt lưu lượng phù hợp với rủi ro đã xác định. Nếu không thể quan sát ngay một tác vụ diễn ra theo lịch, ghi rõ **kiểm chứng chưa hoàn tất** và có người theo dõi tiếp theo đúng quy trình thay đổi.
+Never declare "finished" from a single point-in-time green dashboard. Observe across enough reconciliation loops, autoscaling cycles, backup runs, or traffic windows matching identified risks. If a scheduled job cannot be observed immediately, mark **verification incomplete** with an explicit owner to follow up per change process.
 
-## 9. Quy trình kiểm chứng có thể dùng làm runbook
+## 9. Verification Workflow Usable as a Runbook
 
 ```mermaid
 flowchart TD
-    A["Hoàn tất một phase nâng cấp"] --> B["Xác nhận scope và baseline"]
-    B --> C{"API, Node, add-on khỏe?"}
-    C -->|Không| X["Dừng batch tiếp; chẩn đoán nền tảng"]
-    C -->|Có| D{"DNS/CNI/Service/Policy/Ingress đạt?"}
-    D -->|Không| Y["Khoanh vùng mạng, theo Node/zone"]
-    D -->|Có| E{"PVC/CSI, attach/mount và dữ liệu đạt?"}
-    E -->|Không| Z["Dừng di chuyển stateful; bảo vệ writer"]
-    E -->|Có| F{"Metrics/HPA/Node scaling đạt?"}
-    F -->|Không| G["Giữ capacity, sửa metric/provisioner"]
-    F -->|Có| H{"Smoke test ứng dụng và SLO đạt?"}
-    H -->|Không| I["Chẩn đoán ứng dụng, rollback/roll-forward"]
-    H -->|Có| J["Theo dõi cửa sổ sau thay đổi"]
-    J --> K{"Tồn tại lỗi mới hoặc ngưỡng SLO vi phạm?"}
-    K -->|Có| I
-    K -->|Không| L["Chốt change với bằng chứng"]
+    A["Complete an upgrade phase"] --> B["Confirm scope and baseline"]
+    B --> C{"API, Nodes, add-ons healthy?"}
+    C -->|No| X["Halt next batch; diagnose platform"]
+    C -->|Yes| D{"DNS/CNI/Service/Policy/Ingress pass?"}
+    D -->|No| Y["Isolate network by Node/zone"]
+    D -->|Yes| E{"PVC/CSI, attach/mount, and data pass?"}
+    E -->|No| Z["Halt stateful moves; protect writer"]
+    E -->|Yes| F{"Metrics/HPA/Node scaling pass?"}
+    F -->|No| G["Hold capacity, fix metrics/provisioner"]
+    F -->|Yes| H{"App smoke tests and SLOs pass?"}
+    H -->|No| I["Diagnose app, rollback/roll-forward"]
+    H -->|Yes| J["Monitor post-change soak window"]
+    J --> K{"New errors or SLO breaches?"}
+    K -->|Yes| I
+    K -->|No| L["Close change with evidence"]
 ```
 
-### 9.1. Phase 0: xác nhận phạm vi nâng cấp
+### 9.1. Phase 0: Confirm Upgrade Scope
 
-Trước khi chạy test, ghi rõ: control plane có đổi version không? Node pool nào vừa thay? CNI/CSI/CoreDNS/Metrics Server/chart version nào đổi? Có API/CRD bị bỏ hoặc thay đổi deprecation? Một cluster có nhiều NodePool hoặc availability zone không được đánh giá như một nhóm đồng nhất.
+Before testing, document: did the control plane change version? Which Node pools rotated? Which CNI/CSI/CoreDNS/Metrics Server/chart versions changed? Were any APIs/CRDs removed or deprecated? Never treat heterogeneous NodePools or availability zones as one uniform group.
 
-### 9.2. Phase 1: API, Node và addon readiness
+### 9.2. Phase 1: API, Node, and Add-on Readiness
 
-Chạy các lệnh ở mục 3, đối chiếu số Node và version với kế hoạch. Nếu Node cũ vẫn chiếm phần lớn Pod, ghi rằng chưa kiểm chứng đủ Node mới; không cho phép đợt thay Node tiếp khi CNI/CSI của node pool mới chưa sẵn sàng.
+Run Section 3 commands, checking Node counts and versions against the plan. If old Nodes still host most Pods, note that new Nodes lack sufficient verification; never approve the next Node replacement wave while CNI/CSI on the new node pool isn't ready.
 
-### 9.3. Phase 2: kiểm chứng network và storage
+### 9.3. Phase 2: Network and Storage Verification
 
-Chọn service canary đã được duyệt, thử DNS/Service/Ingress và policy; chọn volume thử nghiệm hoặc API của ứng dụng stateful để xác minh read/write. Phân loại lỗi theo Event như `FailedCreatePodSandBox`, `FailedScheduling`, `ProvisioningFailed`, `FailedAttachVolume`, `FailedMount` để chuyển đúng đội quản lý.
+Pick approved canary services, test DNS/Services/Ingress and policies; use test volumes or stateful app APIs to verify read/write. Classify Events (`FailedCreatePodSandBox`, `FailedScheduling`, `ProvisioningFailed`, `FailedAttachVolume`, `FailedMount`) to route cleanly to owning teams.
 
-### 9.4. Phase 3: metrics, HPA và node provisioning
+### 9.4. Phase 3: Metrics, HPA, and Node Provisioning
 
-Xác nhận `kubectl top`/APIService/HPA condition; nếu thực hành trên lab, tăng tải có giới hạn rồi theo dõi HPA recommendation và Pod mới scheduling. Nếu Node không đủ capacity hoặc autoscaler đang lỗi, đánh giá rủi ro trước khi tiếp tục rollout làm giảm replica.
+Check `kubectl top`/APIService/HPA conditions; in lab practice, apply bounded load and track HPA recommendations and new Pod scheduling. If Nodes lack capacity or the autoscaler fails, assess risk before continuing rollouts that reduce replicas.
 
-### 9.5. Phase 4: ứng dụng và SLO
+### 9.5. Phase 4: Application and SLOs
 
-Chạy synthetic transaction được phê duyệt, gọi Service từ các Node/namespace đại diện, kiểm tra ingress TLS, queue/DB status và retry. Đánh giá sai khác so với baseline bằng cùng loại traffic, tránh lấy `kubectl rollout status` làm bằng chứng duy nhất.
+Run approved synthetic transactions, hit Services from representative Nodes/namespaces, check ingress TLS, queue/DB health, and retries. Compare against baseline under matching traffic profiles rather than relying solely on `kubectl rollout status`.
 
-### 9.6. Phase 5: chốt sau khoảng quan sát
+### 9.6. Phase 5: Close After Observation Window
 
-Kiểm tra alerts, lặp lại phép thử chịu tải/Pod replacement hoặc chu kỳ backup theo kế hoạch. Đính kèm bằng chứng phiên bản, timestamp, kết quả, phân tích bất thường và người duyệt. Với điểm chưa thể kiểm chứng (ví dụ snapshot restore cuối tuần), để trạng thái pending có owner rõ, không báo hoàn tất tuyệt đối.
+Check alerts, repeat Pod replacement/load checks or scheduled backup cycles. Attach version evidence, timestamps, test outcomes, anomaly analyses, and approver sign-off. Any deferred checks (e.g., weekend snapshot restore) must stay tracked as pending with clear owners—never marked fully complete.
 
-## 10. Những tình huống điển hình sau nâng cấp
+## 10. Typical Post-Upgrade Scenarios
 
-### Tình huống A: Pod mới trên Node đã nâng cấp không resolve DNS
+### Scenario A: New Pods on Upgraded Nodes Fail DNS Resolution
 
-**Dữ kiện:** Deployment vẫn có Pod Ready trên Node cũ; Pod mới báo timeout tới DNS. CoreDNS Deployment vẫn đủ replicas.
+**Facts:** Deployment still has Ready Pods on old Nodes; new Pods time out reaching DNS. CoreDNS Deployment keeps full replicas.
 
-**Giả thuyết:** CNI/NodeLocal DNSCache hoặc policy/node networking trên Node mới khiến Pod không tới DNS, hoặc cấu hình DNS của Pod mới thay đổi. Không thể kết luận CoreDNS khỏe tuyệt đối chỉ vì Deployment Ready.
+**Hypotheses:** CNI/NodeLocal DNSCache or policies/node networking on new Nodes block Pods from DNS, or new Pod DNS configs changed. CoreDNS Deployment Ready alone does not prove end-to-end DNS works.
 
-**Bằng chứng cần lấy:** Pod IP/Node, `/etc/resolv.conf`, DNS Service/EndpointSlice, đường Pod→DNS, CNI logs trên Node mới, NetworkPolicy, time series DNS success theo Node. Thử `nslookup` cả từ Pod ở Node cũ lẫn Node mới trong môi trường được phép.
+**Evidence to collect:** Pod IP/Node, `/etc/resolv.conf`, DNS Service/EndpointSlice, Pod→DNS path, CNI logs on new Nodes, NetworkPolicies, per-Node DNS success timeseries. Run `nslookup` from Pods on both old and new Nodes where permitted.
 
-**Hành động:** dừng thay thêm Node; sửa vấn đề CNI/DNS ở Node mới hoặc cấu hình được quản lý; kiểm tra lại DNS nội bộ và ngoài, request tới Service, không đổi CoreDNS tùy tiện nếu lỗi chỉ ở Node mới.
+**Action:** halt replacing more Nodes; fix CNI/DNS issues on new Nodes or managed configs; re-verify internal and external DNS plus Service requests; avoid blindly editing CoreDNS if failures are isolated to new Nodes.
 
-### Tình huống B: Service hoạt động nội bộ nhưng Ingress trả 502
+### Scenario B: Service Works Internally Yet Ingress Returns 502
 
-**Dữ kiện:** Pod có thể gọi `orders-api` qua ClusterIP; client ngoài cluster nhận 502 sau upgrade Ingress controller.
+**Facts:** Pods reach `orders-api` via ClusterIP; external clients receive 502 after an Ingress controller upgrade.
 
-**Giả thuyết:** Ingress/backend endpoint chưa đồng bộ, Service targetPort sai, TLS/mTLS upstream, ingress-nginx/Gateway config hoặc health check của LB lỗi. Không phải lỗi core Pod networking đơn thuần.
+**Hypotheses:** Ingress/backend endpoints out of sync, wrong Service targetPort, upstream TLS/mTLS mismatch, ingress-nginx/Gateway config change, or failing LB health checks. Not a basic Pod-networking fault.
 
-**Bằng chứng:** request từ client ngoài, Ingress/Gateway rules, Service/EndpointSlice, ingress controller logs, LB backend health, TLS handshake và status theo Host/path.
+**Evidence:** external client requests, Ingress/Gateway rules, Service/EndpointSlice, ingress controller logs, LB backend health, TLS handshakes, and status per Host/path.
 
-**Hành động:** khoanh vùng thay đổi Ingress/cấu hình LB, khôi phục phiên bản phù hợp qua nguồn quản lý, xác minh end-to-end với hostname/certificate thực. Tránh chỉ kiểm tra `kubectl port-forward` vì nó bỏ qua nhiều lớp đường mạng.
+**Action:** isolate Ingress/LB config changes, restore a compatible release through canonical sources, verify end-to-end with real hostnames/certificates. Avoid verifying only via `kubectl port-forward`, as it bypasses multiple network layers.
 
-### Tình huống C: PVC Bound nhưng Pod StatefulSet FailedMount trên Node mới
+### Scenario C: PVC Bound Yet StatefulSet Pod Hits FailedMount on New Node
 
-**Dữ kiện:** Pod mới scheduled lên Node B, PVC Bound với PV đúng; Event `FailedMount`, CSI node plugin trên Node B thiếu đăng ký hoặc mount options không tương thích OS.
+**Facts:** New Pod schedules onto Node B, PVC is Bound to the right PV; Events show `FailedMount`, CSI node plugin on Node B lacks registration or mount options clash with the OS.
 
-**Giả thuyết:** lỗi CSI node/kubelet/driver compatibility, không phải provisioning. VolumeAttachment (nếu có) có thể đã `attached=true`.
+**Hypotheses:** CSI node/kubelet/driver compatibility issue, not provisioning. VolumeAttachment (if used) may already report `attached=true`.
 
-**Bằng chứng:** Pod Event, CSINode, DaemonSet node plugin, kubelet logs, driver/OS version, PV/StorageClass/mountOptions, backend volume state.
+**Evidence:** Pod Events, CSINode, node-plugin DaemonSet, kubelet logs, driver/OS versions, PV/StorageClass/mountOptions, backend volume state.
 
-**Hành động:** dừng di chuyển workload stateful, xử lý CSI/node incompatibility, bảo vệ writer và dữ liệu; không format volume hay xóa PVC. Xác minh read/write qua ứng dụng sau khi mount trở lại.
+**Action:** halt moving stateful workloads, resolve CSI/node incompatibility, protect writers and data; never format volumes or delete PVCs. Verify app read/write once mounted again.
 
-### Tình huống D: HPA không scale dù CPU cao
+### Scenario D: HPA Fails to Scale Despite High CPU
 
-**Dữ kiện:** Pod CPU tăng, HPA desired replicas không tăng; `kubectl top` trên Node cũ có dữ liệu nhưng metric Node mới thiếu, hoặc APIService unavailable.
+**Facts:** Pod CPU rises yet HPA desired replicas stay flat; `kubectl top` returns data on old Nodes while missing new Nodes, or APIService is unavailable.
 
-**Giả thuyết:** Metrics Server chưa scrape được kubelet Node mới, API aggregation/TLS lỗi, hoặc HPA thiếu CPU requests/custom metrics.
+**Hypotheses:** Metrics Server cannot scrape new Node kubelets, API aggregation/TLS failed, or HPA lacks CPU requests/custom metrics.
 
-**Bằng chứng:** HPA conditions/currentMetrics, Metrics APIService, Metrics Server logs, CPU requests, Node addresses, container metrics, metric adapter nếu dùng. Kiểm tra min/max và stabilization trước khi quy kết.
+**Evidence:** HPA conditions/currentMetrics, Metrics APIService, Metrics Server logs, CPU requests, Node addresses, container metrics, and metric adapters if used. Check min/max and stabilization before blaming metrics.
 
-**Hành động:** khôi phục metrics pipeline, giữ capacity phù hợp trong lúc khắc phục và thử HPA có giới hạn ở staging; không ép load production để xem số replica có tăng không.
+**Action:** repair the metrics pipeline, keep safe capacity while remediating, and run bounded HPA tests in staging; never flood production to see if replicas grow.
 
-### Tình huống E: Cluster xanh nhưng ứng dụng tăng lỗi sau Pod replacement
+### Scenario E: Cluster Is Green Yet App Errors Rise During Pod Replacement
 
-**Dữ kiện:** Node Ready, DNS và PVC ổn; Deployment đạt desired/available replicas nhưng p99 tăng và lỗi 503 xuất hiện trong cửa sổ drain.
+**Facts:** Nodes Ready, DNS and PVCs healthy; Deployment holds desired/available replicas yet p99 spikes and 503s appear during drain windows.
 
-**Giả thuyết:** Pod mới nhận traffic khi cache/connection pool chưa warm; Pod cũ dừng trước khi request hoàn tất, readiness/startup cấu hình không hợp lý, client retry tạo thêm tải.
+**Hypotheses:** new Pods take traffic with cold caches/connection pools; old Pods terminate before draining in-flight requests, readiness/startup probes are mistuned, or client retries amplify load.
 
-**Bằng chứng:** timeline EndpointSlice `terminating/serving`, logs SIGTERM/preStop, `terminationGracePeriodSeconds`, readiness, request inflight, 5xx, retries, traffic phân bố theo version/Node.
+**Evidence:** timeline of EndpointSlice `terminating/serving`, SIGTERM/preStop logs, `terminationGracePeriodSeconds`, readiness, in-flight requests, 5xx, retries, traffic split by version/Node.
 
-**Hành động:** cải thiện graceful shutdown, startup/readiness, retry có deadline/jitter/idempotency, rollout capacity; áp dụng cấu hình qua quy trình change. Không tắt probe hoặc chấp nhận 503 một cách tự động.
+**Action:** tune graceful shutdown, startup/readiness probes, bounded jittered idempotent retries, and rollout capacity; apply via change control. Never delete probes or accept 503s blindly.
 
-### Tình huống F: Node autoscaler tạo máy nhưng Pod vẫn Pending
+### Scenario F: Node Autoscaler Provisions Machines Yet Pods Stay Pending
 
-**Dữ kiện:** HPA tăng desired replicas, Node pool tăng VM, Node mới `NotReady` hoặc `Ready` nhưng CNI chưa cấp IP, Pod vẫn `Pending`.
+**Facts:** HPA increases desired replicas, Node pool adds VMs, yet new Nodes sit `NotReady` or `Ready` without CNI IPs and Pods stay `Pending`.
 
-**Giả thuyết:** compute provision thành công nhưng quá trình join/CNI/scheduling chưa đủ; cũng có thể do taint, affinity hoặc PV topology.
+**Hypotheses:** compute provisioned fine yet node join/CNI/scheduling failed; could also be taints, affinities, or PV topology.
 
-**Bằng chứng:** node pool instance inventory, Node conditions, bootstrap, DaemonSet CNI, Pod `FailedScheduling`/`FailedCreatePodSandBox`, requests và limits, taints/labels, PV nodeAffinity.
+**Evidence:** node pool instance inventory, Node conditions, bootstrap logs, CNI DaemonSet, Pod `FailedScheduling`/`FailedCreatePodSandBox`, requests/limits, taints/labels, PV nodeAffinity.
 
-**Hành động:** sửa bootstrap/node networking/scheduling, đánh giá headroom, dừng những batch khiến availability giảm thêm. Không chỉnh HPA minReplicas để che tình trạng Node không chạy Pod được.
+**Action:** fix bootstrap/node networking/scheduling, assess headroom, pause batches reducing availability further. Never bump HPA `minReplicas` to mask Nodes unable to run Pods.
 
-### Tình huống G: Storage dùng được nhưng snapshot job thất bại
+### Scenario G: Storage Works Yet Snapshot Jobs Fail
 
-**Dữ kiện:** Pod đọc/ghi bình thường, PVC Bound và CSI mount ổn; VolumeSnapshot/backup controller sau nâng báo lỗi.
+**Facts:** Pods read/write normally, PVCs Bound and CSI mounts work; VolumeSnapshot/backup controllers fail post-upgrade.
 
-**Giả thuyết:** snapshot controller/sidecar/CRD version không tương thích, quyền backend thiếu hoặc VolumeSnapshotClass sai.
+**Hypotheses:** incompatible snapshot controller/sidecar/CRD versions, missing backend permissions, or wrong VolumeSnapshotClass.
 
-**Bằng chứng:** VolumeSnapshot status/condition, CSI external-snapshotter/controller logs, backend API, StorageClass/VolumeSnapshotClass, error từ backup job.
+**Evidence:** VolumeSnapshot status/conditions, CSI external-snapshotter/controller logs, backend API errors, StorageClass/VolumeSnapshotClass, backup job errors.
 
-**Hành động:** không tuyên bố storage validation hoàn tất chỉ dựa trên mount; sửa snapshot pipeline, chạy restore thử trong sandbox, xác nhận RPO/RTO vẫn đạt.
+**Action:** do not mark storage validation complete on mounts alone; fix the snapshot pipeline, run a sandbox restore test, and confirm RPO/RTO remain intact.
 
-## 11. Bài thực hành có kiểm soát trong sandbox
+## 11. Controlled Sandbox Practice Exercise
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
-Đề xuất dựng cluster lab hoặc namespace `upgrade-lab` đã được phép, có ít nhất hai Node đại diện nếu muốn kiểm tra cross-node; thêm StorageClass thử nghiệm và HPA đã được triển khai tương ứng. Một Pod debug cần image có `nslookup`, `curl` và quyền truy cập phù hợp; không giả định cluster có Internet để pull image tùy ý.
+Use an authorized lab cluster or namespace `upgrade-lab`, ideally with at least two representative Nodes for cross-node checks; include a test StorageClass and an active HPA. A debug Pod needs an image with `nslookup`, `curl`, and appropriate access; never assume clusters have internet access to pull arbitrary images.
 
-Mục tiêu lab không nhất thiết phải nâng phiên bản control plane thật. Có thể dùng một node pool được cập nhật theo cơ chế nền tảng hoặc một Deployment canary chạy trên Node mới để diễn tập **post-upgrade validation**.
+The lab does not strictly require upgrading a real control plane. You can use a platform-updated node pool or a canary Deployment running on newer Nodes to rehearse **post-upgrade validation**.
 
-### 11.2. Baseline chỉ đọc
+### 11.2. Read-Only Baseline
 
 ```bash
 kubectl config current-context
@@ -662,11 +662,11 @@ kubectl top nodes
 kubectl -n upgrade-lab get endpointslices
 ```
 
-Nếu namespace hoặc workload không tồn tại, đừng tạo một cách tự động trên production; chuẩn bị sandbox bằng quy trình đã được phê duyệt.
+If namespaces or workloads do not exist, never auto-create them in production; prepare the sandbox through approved workflows.
 
-### 11.3. Kiểm chứng network
+### 11.3. Verifying Networking
 
-Từ Pod debug có sẵn tên `netcheck` và Service canary `web-canary`:
+From an existing debug Pod `netcheck` and canary Service `web-canary`:
 
 ```bash
 kubectl -n upgrade-lab exec netcheck -- \
@@ -677,11 +677,11 @@ kubectl -n upgrade-lab exec netcheck -- \
   http://web-canary.upgrade-lab.svc.cluster.local/health
 ```
 
-Đổi cluster domain/port/endpoint theo cấu hình thật. Nếu có thể chọn hai Pod debug trên Node khác nhau, lặp cùng phép thử từ từng Node; ghi Node, Pod IP, kết quả và latency. Sau đó dùng một policy test đã được định nghĩa rõ để kiểm tra luồng được phép và luồng bị cấm (không thử scan bừa các endpoint).
+Adjust cluster domain/port/endpoint to match actual config. If two debug Pods exist on different Nodes, repeat checks from both; log Node, Pod IP, result, and latency. Next run a well-defined policy test verifying both permitted and denied paths (do not scan arbitrary endpoints).
 
-### 11.4. Kiểm chứng storage
+### 11.4. Verifying Storage
 
-Với PVC **riêng dành cho lab**, xem binding mode và vòng đời:
+For a **lab-dedicated** PVC, inspect binding mode and lifecycle:
 
 ```bash
 kubectl -n upgrade-lab get pvc -o wide
@@ -692,11 +692,11 @@ kubectl get csidrivers
 kubectl get volumeattachments.storage.k8s.io
 ```
 
-Nếu cần test write/read, thực hiện trong mount path của **Pod lab được chuẩn bị cho mục đích đó** và dùng nội dung canary không nhạy cảm. Chỉ test detach/reattach khi driver, access mode và tình trạng writer cũ đã được xác minh; tuyệt đối không dùng PVC của database đang chạy.
+If testing writes/reads, do so inside the mount path of a **dedicated lab Pod** using non-sensitive canary content. Test detach/reattach only after confirming driver support, access mode, and clean exit of the prior writer; never touch a live database's PVC.
 
-### 11.5. Kiểm chứng autoscaling
+### 11.5. Verifying Autoscaling
 
-Quan sát HPA và metric:
+Observe HPA and metrics:
 
 ```bash
 kubectl top pods -n upgrade-lab
@@ -705,44 +705,44 @@ kubectl -n upgrade-lab describe hpa <lab-hpa>
 kubectl -n upgrade-lab get pods -o wide
 ```
 
-Nếu môi trường cho phép load test giới hạn, đo metric tăng rồi theo dõi desired/current replicas, Pod Pending/Ready và Node provisioning qua ít nhất vài chu kỳ HPA. Chốt kết quả so với tiêu chí định trước, không áp con số tuyệt đối cho mọi cluster.
+Where bounded load testing is authorized, measure metric growth and track desired/current replicas, Pod Pending/Ready, and Node provisioning across at least a few HPA cycles. Evaluate against preset criteria rather than fixed universal numbers.
 
-### 11.6. Kiểm chứng Pod replacement và end-to-end
+### 11.6. Verifying Pod Replacement and End-to-End Flow
 
-Với Deployment lab, theo đúng phê duyệt có thể dùng:
+With proper authorization on the lab Deployment:
 
 ```bash
-# Thao tác thay đổi, CHỈ trong sandbox đã được phê duyệt:
+# Mutating operation, ONLY in an authorized sandbox:
 kubectl -n upgrade-lab rollout restart deployment/web-canary
 
-# Quan sát:
+# Observe:
 kubectl -n upgrade-lab rollout status deployment/web-canary --timeout=180s
 kubectl -n upgrade-lab get pods -o wide
 kubectl -n upgrade-lab get endpointslices \
   -l kubernetes.io/service-name=web-canary -o yaml
 ```
 
-Trong suốt quá trình, client test có thể liên tục gọi endpoint canary và ghi lỗi/timing; nếu API có side effect, dùng idempotency key và dữ liệu sandbox. Kiểm tra Pod cũ `Terminating`, Pod mới startup/readiness, request disconnect và trạng thái sau rollout.
+During rollout, a test client can continuously hit the canary endpoint and record errors/timing; if the API has side effects, use idempotency keys and sandbox data. Watch old Pods `Terminating`, new Pod startup/readiness, connection resets, and post-rollout state.
 
-### 11.7. Báo cáo kết quả lab
+### 11.7. Lab Results Report
 
-| Hạng mục | Baseline | Sau nâng/thay Node | Kết luận |
+| Item | Baseline | After Upgrade/Node Change | Conclusion |
 | --- | --- | --- | --- |
-| Node Ready và image/runtime | Giá trị quan sát | Giá trị quan sát | Pass / Fail / Chưa đủ dữ liệu |
-| DNS và Service routing | Tỷ lệ thành công, latency | Tỷ lệ thành công, latency | Pass / Fail / Chưa đủ dữ liệu |
-| NetworkPolicy | Allow/deny dự kiến | Allow/deny thực tế | Pass / Fail / Chưa đủ dữ liệu |
-| PVC/CSI | Bind, attach, mount, I/O | Bind, attach, mount, I/O | Pass / Fail / Chưa đủ dữ liệu |
-| HPA/metrics | Conditions, replica, metric | Conditions, replica, metric | Pass / Fail / Chưa đủ dữ liệu |
-| Rollout/SLO | Ready/available, errors, p99 | Ready/available, errors, p99 | Pass / Fail / Chưa đủ dữ liệu |
-| Stateful/backup nếu có | Recovery/quorum/snapshot | Recovery/quorum/snapshot | Pass / Fail / Chưa đủ dữ liệu |
+| Node Ready and image/runtime | Observed values | Observed values | Pass / Fail / Insufficient data |
+| DNS and Service routing | Success rate, latency | Success rate, latency | Pass / Fail / Insufficient data |
+| NetworkPolicy | Expected allow/deny | Actual allow/deny | Pass / Fail / Insufficient data |
+| PVC/CSI | Bind, attach, mount, I/O | Bind, attach, mount, I/O | Pass / Fail / Insufficient data |
+| HPA/metrics | Conditions, replicas, metrics | Conditions, replicas, metrics | Pass / Fail / Insufficient data |
+| Rollout/SLOs | Ready/available, errors, p99 | Ready/available, errors, p99 | Pass / Fail / Insufficient data |
+| Stateful/backup if applicable | Recovery/quorum/snapshots | Recovery/quorum/snapshots | Pass / Fail / Insufficient data |
 
-Không tự điền `Pass` cho các mục không có phép đo. Một phép thử chưa thực hiện phải được ghi rõ owner và kế hoạch kiểm chứng bổ sung.
+Never mark `Pass` without measurements. Any unexecuted test must record an owner and a follow-up verification plan.
 
-## 12. Phản ứng khi kiểm chứng thất bại và quản lý rollback
+## 12. Responding to Failed Verification and Managing Rollback
 
-### 12.1. Khoanh vùng trước khi hành động
+### 12.1. Isolate Before Acting
 
-Nếu một gate thất bại, trước hết xác định lớp lỗi và **dừng thay đổi tiếp theo có thể mở rộng ảnh hưởng**. Ghi:
+If a gate fails, first identify the failing layer and **halt subsequent changes that could widen blast radius**. Record:
 
 ```text
 Cluster/context:       <cluster>
@@ -761,54 +761,54 @@ Immediate action:      stop rollout / isolate affected pool / escalate
 Recovery validation:   smoke tests + SLO + data consistency
 ```
 
-Định danh Node/Pod/PVC có UID giúp phân biệt tài nguyên cũ và tài nguyên được thay trong upgrade. Không ghi token, private key, nội dung Secret hoặc dữ liệu cá nhân vào báo cáo.
+Including UIDs on Nodes/Pods/PVCs distinguishes pre-existing resources from newly replaced ones. Never record tokens, private keys, Secret contents, or personal data in reports.
 
-### 12.2. Không phải mọi thành phần đều rollback giống nhau
+### 12.2. Not Every Component Rolls Back the Same Way
 
-| Phạm vi vừa nâng | Đường phục hồi thường dùng | Hạn chế |
+| Recently Upgraded Scope | Common Recovery Path | Limits |
 | --- | --- | --- |
-| Deployment ứng dụng stateless | Rollback image/template/Helm/GitOps revision | Cần xem schema DB/contract/API có tương thích không |
-| CNI/CSI addon | Theo ma trận nhà phát hành, node image/driver/controller compatible | Có thể làm mất networking/storage; downgrade không phải lúc nào được hỗ trợ |
-| Node pool image/kubelet | Ngừng rollout, đưa Node đã kiểm chứng trở lại, thay bằng image cũ qua node pool | Cần capacity, PDB, drain, PV topology; không tự hạ kubelet ngoài version skew |
-| Control plane Kubernetes | Theo quy trình provider hoặc runbook DR | Nhiều managed service không hỗ trợ downgrade; self-managed rollback có rủi ro etcd/API |
-| CRD/operator | Storage version migration hoặc phục hồi CR/backup phù hợp | Helm rollback không tự đảo dữ liệu đã migrate |
-| Storage backend/data | Snapshot/backup và phục hồi theo ứng dụng | Không được xóa/format/force detach khi writer chưa rõ |
-| Metrics/Autoscaling | Phục hồi Metrics API/adapter/controller và giữ capacity | HPA scale có thể bị trễ; không giải quyết tải tức thời chỉ bằng cấu hình HPA |
+| Stateless app Deployment | Roll back image/template/Helm/GitOps revision | Check DB schema/contract/API compatibility |
+| CNI/CSI add-on | Per vendor matrix, compatible node image/driver/controller | Risk dropping networking/storage; downgrades not always supported |
+| Node pool image/kubelet | Halt rollout, shift back to verified Nodes, replace pool with old image | Needs capacity, PDBs, drains, PV topology; do not downgrade kubelet outside skew |
+| Kubernetes control plane | Per provider workflow or DR runbook | Many managed services forbid downgrades; self-managed rollbacks carry etcd/API risks |
+| CRDs/operators | Storage version migration or appropriate CR/backup recovery | Helm rollback does not automatically reverse migrated data |
+| Storage backend/data | Snapshots/backups and app-level recovery | Never wipe/format/force-detach before confirming writer state |
+| Metrics/Autoscaling | Restore Metrics API/adapter/controller and hold capacity | HPA scaling lags; cannot solve instant spikes via HPA config alone |
 
-Với cluster managed, provider có thể quản lý control plane và giới hạn khả năng downgrade; không dùng các lệnh `kubeadm` hay restore etcd từ tài liệu chung nếu không có trách nhiệm và quyền thích hợp. Với self-managed, restore etcd là thao tác có ảnh hưởng toàn trạng thái API; **không** thực hiện chỉ vì một smoke test DNS thất bại.
+On managed clusters, the provider controls the control plane and restricts downgrades; never run `kubeadm` or generic etcd restore commands without ownership and authority. On self-managed clusters, etcd restore affects all API state; **never** trigger it merely because a DNS smoke test failed.
 
-Rollback một addon còn cần nguồn cấu hình chính thức: nếu Helm release do GitOps quản lý, thay đổi live có thể bị GitOps reconcile lại phiên bản lỗi. Phải sửa desired state ở đúng nguồn và kiểm tra schema/data compatibility.
+Rolling back an add-on also requires updating the canonical config source: if a Helm release is GitOps-managed, live changes will be reconciled back to the broken version. Fix desired state at the source and check schema/data compatibility.
 
-### 12.3. Phân biệt lỗi đã tồn tại và lỗi do nâng cấp
+### 12.3. Separating Pre-Existing Faults from Upgrade-Induced Faults
 
-So sánh với baseline và kiểm chứng theo Node/zone. Nếu PVC Pending từ trước thay đổi và không có Pod consumer với `WaitForFirstConsumer`, đó có thể là trạng thái bình thường. Nếu DNS thất bại đúng lúc CNI cập nhật trên Node mới và Node cũ vẫn hoạt động, có cơ sở mạnh hơn để điều tra bản CNI/kernel mới. Nhưng chỉ có **tương quan thời gian** chưa xác nhận nguyên nhân gốc: cần Event, log, bản diff và phép thử tái hiện an toàn.
+Compare against baselines and test across Nodes/zones. If a PVC was Pending prior to the change with no consumer Pod under `WaitForFirstConsumer`, that is normal behavior. If DNS fails right when CNI updates on new Nodes while old Nodes still work, you have strong evidence to inspect the new CNI/kernel. Yet **temporal correlation alone** does not confirm root cause: collect Events, logs, diffs, and safe reproduction tests.
 
-### 12.4. Chốt go/no-go có chứng cứ
+### 12.4. Evidence-Backed Go/No-Go Sign-Off
 
-Một nâng cấp chỉ nên được chấp nhận sau khi:
+Accept an upgrade only once:
 
-- Các lớp mạng, storage và autoscaling **đã được kiểm chứng bằng phép thử hợp lệ**.
-- Workload quan trọng đạt SLO, readiness và tính toàn vẹn dữ liệu theo định nghĩa của owner.
-- Node mới đã thực sự chạy workload, không chỉ đăng ký và Ready.
-- Không tồn tại lỗi chưa phân loại có mức độ ảnh hưởng vượt ngưỡng.
-- Có phương án theo dõi lỗi trễ và người nhận chuyển giao sau cửa sổ triển khai.
-- Phiên bản và thay đổi cấu hình được ghi lại, không drift với GitOps/IaC/provider.
+- Networking, storage, and autoscaling **passed valid verification tests**.
+- Critical workloads meet owner-defined SLOs, readiness, and data integrity.
+- New Nodes actually run workloads, rather than just registering Ready.
+- No unclassified faults exceed severity thresholds.
+- Delayed-fault monitoring and post-window handoff owners are in place.
+- Versions and config changes are documented with zero drift from GitOps/IaC/provider state.
 
-**Không nên ép trạng thái “xanh” bằng cách tắt probe, NetworkPolicy, PDB hoặc xóa PVC.** Các biện pháp đó có thể làm kiểm thử đạt nhưng che hỏng hóc hoặc gây mất dữ liệu.
+**Never force a "green" state by disabling probes, NetworkPolicies, PDBs, or deleting PVCs.** Those workarounds can pass tests while hiding damage or losing data.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Tại sao Node `Ready=True` và `kubectl rollout status` thành công chưa đủ kết luận nâng cấp Kubernetes thành công ở tầng ứng dụng?
-2. Một Pod mới không resolve được tên Service; bạn sẽ phân biệt lỗi CoreDNS, CNI Node mới, `resolv.conf` và NetworkPolicy bằng những phép thử nào?
-3. PVC đã `Bound`, nhưng Pod ở `ContainerCreating` sau khi thay Node. Tại sao cần phân biệt `FailedAttachVolume` và `FailedMount`?
-4. Với StorageClass `WaitForFirstConsumer`, PVC Pending khi chưa có Pod tiêu thụ có nhất thiết là lỗi do upgrade không?
-5. `kubectl top` lỗi nhưng ứng dụng vẫn phục vụ. Bạn sẽ kiểm tra Metrics API/HPA và kế hoạch giữ capacity thế nào?
-6. HPA tăng desired replicas lên 10, nhưng 4 Pod mới Pending. Những nguồn dữ liệu nào giúp xác định lỗi scheduler, node provisioner hay CNI?
-7. Vì sao không nên dùng mỗi `GET /health` thành công để kết luận một database StatefulSet đã phục hồi dữ liệu đúng?
-8. Khi drain Node, Service vẫn có DNS ổn định nhưng client nhận `connection reset`. Đây có thể là hành vi mạng nào và ứng dụng cần thiết kế cơ chế gì để an toàn?
-9. Tại sao rollback Helm operator sau khi CRD storage version đã migrate có thể không khôi phục được hành vi ban đầu?
-10. Một kiểm thử `kubectl get hpa` Pass nhưng autoscaling chưa từng chạy trong cửa sổ kiểm chứng. Báo cáo nên ghi trạng thái gì và cần follow-up ra sao?
-11. Nếu chỉ Pod trên Node đã nâng phiên bản kernel bị lỗi CSI mount, nên dừng hoạt động nào và tìm bằng chứng ở đâu?
-12. Tại sao việc kiểm chứng cả luồng NetworkPolicy **bị cấm** quan trọng không kém luồng được phép?
+1. Why are Node `Ready=True` and passing `kubectl rollout status` insufficient to conclude a Kubernetes upgrade succeeded at the application layer?
+2. A new Pod cannot resolve Service names; how would you distinguish CoreDNS, new-Node CNI, `resolv.conf`, and NetworkPolicy issues?
+3. A PVC is `Bound`, yet the Pod sticks in `ContainerCreating` after a Node change. Why must you distinguish `FailedAttachVolume` from `FailedMount`?
+4. With a `WaitForFirstConsumer` StorageClass, is a Pending PVC without a consuming Pod necessarily an upgrade failure?
+5. `kubectl top` fails yet the app still serves. How would you check Metrics API/HPA and protect capacity?
+6. HPA increases desired replicas to 10, yet 4 new Pods stay Pending. Which data sources distinguish scheduler, node provisioner, and CNI faults?
+7. Why shouldn't you rely solely on `GET /health` returning 200 to conclude a database StatefulSet recovered its data intact?
+8. During a Node drain, Service DNS stays stable yet clients receive `connection reset`. What network behavior explains this, and what mechanism must the application/client implement to stay resilient?
+9. Why might rolling back an operator via Helm after a CRD storage version migration fail to restore original behavior?
+10. A `kubectl get hpa` check passes, yet autoscaling never triggered during the verification window. What status should the report record and what follow-up is needed?
+11. If only Pods on Nodes with an upgraded kernel hit CSI mount errors, which action should halt immediately and where do you gather evidence?
+12. Why is verifying **denied** NetworkPolicy flows just as critical as verifying allowed flows?
 
-**Kết quả cần đạt:** sau một lần nâng Kubernetes, người học có thể đối chiếu baseline, xác minh từng lớp **API/Node → mạng → storage → metrics/autoscaling → ứng dụng/SLO**, thực hiện smoke test có kiểm soát, nhận diện lỗi do Pod/Node/add-on/driver và biết lúc nào phải dừng, chuyển tuyến hoặc khôi phục an toàn. Trạng thái mong muốn được Kubernetes reconcile liên tục, nhưng chỉ **kiểm chứng chức năng thật và dữ liệu đúng qua nhiều failure domain** mới chứng minh được cụm đã sẵn sàng phục vụ sau nâng cấp.
+**Target outcome:** after a Kubernetes upgrade, learners can compare against baselines, verify each layer **API/Node → networking → storage → metrics/autoscaling → application/SLO**, run controlled smoke tests, diagnose Pod/Node/add-on/driver failures, and know when to halt, escalate, or recover safely. Kubernetes continuously reconciles desired state, yet only **real functional and data verification across multiple failure domains** proves the cluster is ready to serve after an upgrade.

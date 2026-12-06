@@ -1,63 +1,63 @@
-# Hướng dẫn bắt đầu với yêu cầu và phản hồi có thể chạy lại
+# Getting Started Guide with Re-runnable Requests and Responses
 
-Một tài liệu REST API tốt phải trả lời được câu hỏi: **“Tôi có thể gửi yêu cầu đầu tiên và biết chắc kết quả đúng là gì không?”**. Một trang chỉ liệt kê endpoint mà không nêu môi trường, cách xác thực, request copy được và response mẫu sẽ khiến người tích hợp phải đoán. Ngược lại, một hướng dẫn bắt đầu (*quickstart*) có thể chạy lại cho phép người học tự xác nhận kết nối, hiểu hợp đồng dữ liệu, phân biệt lỗi client/server và phát hiện thay đổi API sớm.
+Good REST API documentation must answer the question: **"Can I send my first request and know for sure what the correct result is?"**. A page that merely lists endpoints without stating the environment, authentication method, copyable requests, and sample responses forces integrators to guess. Conversely, a re-runnable getting started guide (*quickstart*) lets learners confirm connectivity on their own, understand the data contract, distinguish client vs. server errors, and detect API changes early.
 
-Bài học thuộc chương **Tài liệu và trải nghiệm** của module `INTEGRATION_API_REST`. Ta sử dụng resource, URI, phương thức/mã trạng thái HTTP và hợp đồng request/response với ví dụ Java/Spring Boot. Các nguyên tắc áp dụng được cho framework REST khác.
+This lesson belongs to the **Documentation and Developer Experience** chapter of the `INTEGRATION_API_REST` module. We use resources, URIs, HTTP methods/status codes, and request/response contracts with Java/Spring Boot examples. The principles apply to other REST frameworks as well.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện các thành phần cần có trong quickstart tự chứa và kiểm chứng được.
-- Chạy request `GET`/`POST` bằng `curl`, đối chiếu status, header và JSON body; tái hiện các lỗi `400`, `404`, `409` và cache `304`.
-- Dùng fixture, idempotency key và script để tái chạy ví dụ mà không tạo tác dụng phụ không kiểm soát.
-- Gắn ví dụ với OpenAPI, kiểm thử API và quy trình cập nhật tài liệu.
+- Identify the components needed in a self-contained and verifiable quickstart.
+- Run `GET`/`POST` requests with `curl`, compare status, headers, and JSON bodies; reproduce `400`, `404`, `409` errors and `304` caching.
+- Use fixtures, idempotency keys, and scripts to re-run examples without creating uncontrolled side effects.
+- Connect examples with OpenAPI, API testing, and the documentation update workflow.
 
-## 1. Thế nào là yêu cầu và phản hồi “có thể chạy lại”?
+## 1. What Makes a Request and Response "Re-runnable"?
 
-Ba tính chất cần phân biệt:
+Three properties must be distinguished:
 
-- **Chạy được (runnable):** có server hoặc sandbox truy cập được và lệnh HTTP có thể thực thi.
-- **Lặp lại được (reproducible):** biết trạng thái đầu vào; cùng điều kiện dẫn đến kết quả có thể đối chiếu.
-- **Kiểm chứng được (verifiable):** xác định rõ status, header và trường JSON nào là hợp đồng cần kiểm tra.
+- **Runnable:** there is an accessible server or sandbox and an executable HTTP command.
+- **Reproducible:** the input state is known; the same conditions lead to comparable results.
+- **Verifiable:** clearly defines which status, headers, and JSON fields constitute the contract to check.
 
-| Thành phần quickstart | Thông tin cần có | Thiếu sẽ gây ra |
+| Quickstart component | Required information | What goes wrong if missing |
 | --- | --- | --- |
-| Môi trường | Base URL, version, cách khởi động server, dữ liệu mẫu | Request gửi sai host, route hoặc gọi dữ liệu không tồn tại |
-| Công cụ | Java/Maven cho demo; `curl`, bash hoặc PowerShell | Copy lệnh nhưng shell không hiểu cú pháp |
-| Auth | Demo có cần token không; ở production lấy quyền gì | `401/403` hoặc rò rỉ secret trong tài liệu |
-| Request | Method, URI, query, header, body, loại nội dung | `400/415` vì sai dữ liệu hoặc `Content-Type` |
-| Response | Status, header quan trọng, body, nghĩa từng trường | Không biết thành công có đúng hợp đồng không |
-| Lỗi | Ví dụ `4xx` với cách xử lý | Client không phân biệt lỗi hợp đồng và lỗi dịch vụ |
-| Chạy lại | Fixture, ID/key, cách reset state, script test | Chạy lần hai ra kết quả khác không giải thích được |
+| Environment | Base URL, version, how to start the server, sample data | Requests go to the wrong host, route, or nonexistent data |
+| Tooling | Java/Maven for demo; `curl`, bash, or PowerShell | Copy-pasted commands fail due to shell syntax differences |
+| Auth | Does the demo need a token; what permissions are required in prod | `401/403` or secret leaks in documentation |
+| Request | Method, URI, query, headers, body, content type | `400/415` from invalid data or `Content-Type` |
+| Response | Status, key headers, body, meaning of each field | Unclear whether success actually matches the contract |
+| Errors | `4xx` examples with remediation | Client cannot distinguish contract errors from service outages |
+| Re-running | Fixtures, IDs/keys, how to reset state, test scripts | Second run gives different results without explanation |
 
-**Không nên so từng byte của response**: `Date`, `traceId`, ID sinh ngẫu nhiên, thứ tự JSON property hay header do proxy thêm có thể thay đổi. Chỉ so giá trị động nếu chúng thuộc fixture hoặc hợp đồng được cố định có chủ ý.
+**Do not compare responses byte-for-byte**: `Date`, `traceId`, randomly generated IDs, JSON property ordering, or proxy-added headers may vary. Only compare dynamic values if they are part of a fixture or intentionally fixed by contract.
 
-## 2. Hợp đồng của API demo
+## 2. Contract of the Demo API
 
-Ta xây dựng API cục bộ ở `http://127.0.0.1:8080`. Fixture duy nhất là sản phẩm `42`: “Bình giữ nhiệt”, giá `190000` VND. Các endpoint:
+We build a local API at `http://127.0.0.1:8080`. The single fixture is product `42`: "Insulated bottle", price `190000` VND. Endpoints:
 
-| Method | URI | Thành công / lỗi | Ý nghĩa |
+| Method | URI | Success / error | Meaning |
 | --- | --- | --- | --- |
-| `GET` | `/v1/products/42` | `200`; `304` nếu có ETag phù hợp | Đọc sản phẩm và cache có điều kiện |
-| `POST` | `/v1/orders` | `201`; `400` dữ liệu sai; `409` key xung đột | Tạo đơn có chống tạo trùng |
-| `GET` | `/v1/orders/{id}` | `200` hoặc `404` | Xem đơn vừa tạo |
-| `GET` | `/v1/products/999` | `404` | Resource không tồn tại |
+| `GET` | `/v1/products/42` | `200`; `304` if matching ETag | Read product and conditional caching |
+| `POST` | `/v1/orders` | `201`; `400` invalid data; `409` key conflict | Create order with duplicate protection |
+| `GET` | `/v1/orders/{id}` | `200` or `404` | View newly created order |
+| `GET` | `/v1/products/999` | `404` | Resource does not exist |
 
-Quy tắc hợp đồng:
+Contract rules:
 
-- JSON được trao đổi qua `Content-Type: application/json` và `Accept: application/json`.
-- `productId` là **chuỗi** `"42"`, `quantity` là số nguyên từ 1 đến 10.
-- `POST /v1/orders` yêu cầu `Idempotency-Key`; gửi lại cùng key **và cùng payload** trả về cùng đơn hàng.
-- Dùng lại key với payload khác trả `409 Conflict`; endpoint demo trả `400 Bad Request` nếu thiếu key hoặc dữ liệu không hợp lệ.
-- Sau `201 Created`, header `Location` chỉ đường dẫn của resource mới.
-- Các lỗi chủ động tạo dùng `application/problem+json` với các trường `type`, `title`, `status`, `detail`.
+- JSON is exchanged using `Content-Type: application/json` and `Accept: application/json`.
+- `productId` is the **string** `"42"`, `quantity` is an integer from 1 to 10.
+- `POST /v1/orders` requires `Idempotency-Key`; resending the same key **and the same payload** returns the same order.
+- Reusing the key with a different payload returns `409 Conflict`; the demo endpoint returns `400 Bad Request` if the key is missing or data is invalid.
+- After `201 Created`, the `Location` header points to the path of the new resource.
+- Intentionally triggered errors use `application/problem+json` with fields `type`, `title`, `status`, `detail`.
 
-API demo không yêu cầu auth và chỉ lưu dữ liệu **trong bộ nhớ của một tiến trình**, giúp tái hiện đơn giản: restart server sẽ xóa dữ liệu đơn hàng, đồng thời reset bộ đếm ID. Đây là một fixture học tập, không phải kiến trúc lưu idempotency phù hợp production.
+The demo API requires no auth and stores data **in the memory of a single process**, keeping reproduction simple: restarting the server clears order data and resets the ID counter. This is a learning fixture, not a production-grade idempotency persistence architecture.
 
-## 3. Dựng server Spring Boot để có mục tiêu thực sự chạy được
+## 3. Building a Spring Boot Server for a Truly Runnable Target
 
-### 3.1. Công cụ và cấu trúc file
+### 3.1. Tools and File Structure
 
-Cần **Java 21**, **Maven 3.9+**, `curl` và kết nối mạng để Maven tải dependency lần đầu. Ví dụ dùng Spring Boot **3.5.6**. Tạo một thư mục `rest-quickstart` với cấu trúc:
+Requires **Java 21**, **Maven 3.9+**, `curl`, and network access for Maven to download dependencies on the first run. The example uses Spring Boot **3.5.6**. Create a directory `rest-quickstart` with this structure:
 
 ```text
 rest-quickstart/
@@ -65,7 +65,7 @@ rest-quickstart/
 └── src/main/java/dev/example/quickstart/QuickstartApplication.java
 ```
 
-Nội dung `pom.xml`:
+Contents of `pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -102,7 +102,7 @@ Nội dung `pom.xml`:
 </project>
 ```
 
-Lưu đoạn Java dưới đây ở đúng package path. Để thuận tiện, `@SpringBootApplication` và `@RestController` nằm trong cùng một file:
+Save the Java snippet below at the exact package path. For convenience, `@SpringBootApplication` and `@RestController` live in the same file:
 
 ```java
 package dev.example.quickstart;
@@ -156,7 +156,7 @@ class DemoController {
         }
         return ResponseEntity.ok()
                 .eTag(etag)
-                .body(new Product("42", "Bình giữ nhiệt", 190000));
+                .body(new Product("42", "Insulated bottle", 190000));
     }
 
     @PostMapping("/orders")
@@ -216,19 +216,19 @@ class DemoController {
 }
 ```
 
-Đây là implementation tối giản để người học kiểm tra **hợp đồng HTTP**. `synchronized` chỉ điều phối thao tác tạo đơn trong một JVM; `Map` mất dữ liệu khi restart. Đoạn so sánh `If-None-Match` đơn giản, chưa hỗ trợ toàn bộ cú pháp và ngữ nghĩa ETag. Production cần transaction, unique constraint, khóa idempotency bền vững qua nhiều replica, xác thực/phân quyền, validation và cache semantics đầy đủ.
+This is a minimal implementation so learners can verify the **HTTP contract**. `synchronized` only coordinates order creation within a single JVM; `Map` loses data on restart. The `If-None-Match` comparison is simplified and does not yet support full ETag syntax and semantics. Production requires transactions, unique constraints, durable idempotency keys across multiple replicas, authentication/authorization, validation, and full cache semantics.
 
-Khởi động trong thư mục `rest-quickstart`:
+Start the server inside the `rest-quickstart` directory:
 
 ```bash
 mvn spring-boot:run -Dspring-boot.run.arguments=--server.address=127.0.0.1
 ```
 
-Khi log báo server nghe trên cổng `8080`, giữ terminal đó mở. Tham số địa chỉ loopback giới hạn API demo không bảo vệ bởi auth chỉ truy cập từ máy hiện tại. Nếu cổng `8080` bận, chạy với `--server.port=8081` và thay base URL ở các ví dụ tiếp theo.
+Once the logs report that the server is listening on port `8080`, keep that terminal open. Binding to the loopback address restricts this unauthenticated demo API to local machine access only. If port `8080` is busy, run with `--server.port=8081` and replace the base URL in subsequent examples.
 
-## 4. Gửi yêu cầu GET và kiểm tra ETag
+## 4. Sending GET Requests and Checking ETag
 
-Kiểm tra công cụ:
+Check your tools:
 
 ```bash
 java -version
@@ -236,44 +236,44 @@ mvn -version
 curl --version
 ```
 
-Trên bash (Linux/macOS, Git Bash, WSL):
+In bash (Linux/macOS, Git Bash, WSL):
 
 ```bash
 BASE_URL=http://127.0.0.1:8080
 curl -i -sS -H 'Accept: application/json' "$BASE_URL/v1/products/42"
 ```
 
-Trên PowerShell, dùng `curl.exe` để tránh khác biệt với bí danh `curl` trên một số phiên bản Windows:
+In PowerShell, use `curl.exe` to avoid differences with the `curl` alias on some Windows versions:
 
 ```powershell
 $baseUrl = "http://127.0.0.1:8080"
 curl.exe -i -sS -H "Accept: application/json" "$baseUrl/v1/products/42"
 ```
 
-Response minh họa (các header không liên quan được lược bớt):
+Illustrative response (unrelated headers omitted):
 
 ```http
 HTTP/1.1 200
 Content-Type: application/json
 ETag: "product-42-v1"
 
-{"id":"42","name":"Bình giữ nhiệt","priceVnd":190000}
+{"id":"42","name":"Insulated bottle","priceVnd":190000}
 ```
 
-Hãy kiểm tra status `200`, `Content-Type`, `id` là chuỗi, `priceVnd` là số và `ETag`. Không yêu cầu thứ tự property/header giống hệt ví dụ.
+Check status `200`, `Content-Type`, `id` as a string, `priceVnd` as a number, and `ETag`. Property/header ordering does not need to match the example identically.
 
-Tiếp tục thử cache có điều kiện:
+Next, test conditional caching:
 
 ```bash
 curl -i -sS -H 'If-None-Match: "product-42-v1"' \
   "$BASE_URL/v1/products/42"
 ```
 
-Kỳ vọng status `304 Not Modified`, header `ETag: "product-42-v1"` và **không có response body**. Trên API thực, client nên dùng ETag đã đọc từ response trước, không hardcode khi dữ liệu có thể thay đổi. Quy tắc cache còn chịu ảnh hưởng bởi `Cache-Control` và middleware.
+Expect status `304 Not Modified`, header `ETag: "product-42-v1"`, and **no response body**. On a real API, the client should use the ETag read from the previous response rather than hardcoding it when data can change. Cache rules are also affected by `Cache-Control` and middleware.
 
-## 5. POST tạo đơn và GET đọc lại resource
+## 5. POST to Create an Order and GET to Read Back the Resource
 
-Để quan sát chính xác ID `ord-001`, khởi động lại server trước bước POST đầu tiên nếu đã tạo đơn ở những lần thử trước:
+To observe the exact ID `ord-001`, restart the server before the first POST step if you created orders in previous attempts:
 
 ```bash
 curl -i -sS -X POST "$BASE_URL/v1/orders" \
@@ -283,7 +283,7 @@ curl -i -sS -X POST "$BASE_URL/v1/orders" \
   --data-raw '{"productId":"42","quantity":2}'
 ```
 
-Kỳ vọng khi đây là đơn đầu tiên:
+Expected response when this is the first order:
 
 ```http
 HTTP/1.1 201
@@ -293,17 +293,17 @@ Content-Type: application/json
 {"id":"ord-001","productId":"42","quantity":2,"status":"CREATED"}
 ```
 
-`201 Created` có nghĩa server đã tạo resource; `Location` cung cấp URI của resource. `Idempotency-Key` là header do **API demo yêu cầu**, không phải header tự động áp dụng cho mọi REST API. Request chứa `productId`/`quantity`; response bổ sung `id`/`status`.
+`201 Created` means the server created the resource; `Location` provides the resource's URI. `Idempotency-Key` is a header required by **the demo API**, not a header automatically applicable to every REST API. The request contains `productId`/`quantity`; the response adds `id`/`status`.
 
-Xác minh đơn đã được tạo:
+Verify that the order was created:
 
 ```bash
 curl -i -sS "$BASE_URL/v1/orders/ord-001"
 ```
 
-Kỳ vọng `200 OK` với cùng đơn hàng. Với hệ thống thực có DB và replica, cần mô tả tính nhất quán đọc sau ghi theo hợp đồng.
+Expect `200 OK` with the same order. For real systems with DBs and replicas, read-after-write consistency must be documented according to the contract.
 
-Gửi lại đúng request và khóa:
+Resend the exact same request and key:
 
 ```bash
 curl -i -sS -X POST "$BASE_URL/v1/orders" \
@@ -312,19 +312,19 @@ curl -i -sS -X POST "$BASE_URL/v1/orders" \
   --data-raw '{"productId":"42","quantity":2}'
 ```
 
-Demo trả cùng `201`, cùng `Location` và body đơn cũ; **không tạo thêm đơn**. API khác có thể quy định `200` hoặc trả nguyên phản hồi trước đó; hãy tài liệu hóa nhất quán lựa chọn của mình. Với production, idempotency cần có phạm vi theo tenant/người gọi, so khớp payload, xử lý đồng thời, lưu trữ bền vững và chính sách TTL.
+The demo returns the same `201`, the same `Location`, and the previous order body; **no extra order is created**. Other APIs may specify `200` or replay the prior response verbatim; document your choice consistently. For production, idempotency must be scoped by tenant/caller, match payloads, handle concurrency, use durable storage, and enforce a TTL policy.
 
-## 6. Phản hồi lỗi có thể tái hiện
+## 6. Reproducible Error Responses
 
-Tài liệu nên hướng dẫn tạo lỗi có chủ đích để người tích hợp biết phân biệt sai URI, sai payload và xung đột nghiệp vụ.
+Documentation should walk through triggering errors intentionally so integrators know how to distinguish an invalid URI, an invalid payload, and a business conflict.
 
-### 6.1. Resource không tồn tại: 404
+### 6.1. Nonexistent Resource: 404
 
 ```bash
 curl -i -sS "$BASE_URL/v1/products/999"
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 404
@@ -338,7 +338,7 @@ Content-Type: application/problem+json
 }
 ```
 
-### 6.2. Payload không hợp lệ: 400
+### 6.2. Invalid Payload: 400
 
 ```bash
 curl -i -sS -X POST "$BASE_URL/v1/orders" \
@@ -347,11 +347,11 @@ curl -i -sS -X POST "$BASE_URL/v1/orders" \
   --data-raw '{"productId":"42","quantity":0}'
 ```
 
-Kỳ vọng `400 Bad Request`, `Content-Type: application/problem+json` và `title` là `"Invalid order"`. Một API khác có thể chọn `422 Unprocessable Content` cho lỗi ngữ nghĩa nếu hợp đồng quy định rõ.
+Expect `400 Bad Request`, `Content-Type: application/problem+json`, and `title` equal to `"Invalid order"`. Another API might choose `422 Unprocessable Content` for semantic errors if clearly specified by its contract.
 
-### 6.3. Cùng key nhưng payload khác: 409
+### 6.3. Same Key with Different Payload: 409
 
-Sau khi đã tạo đơn ở mục 5, chạy:
+After creating the order in section 5, run:
 
 ```bash
 curl -i -sS -X POST "$BASE_URL/v1/orders" \
@@ -360,21 +360,21 @@ curl -i -sS -X POST "$BASE_URL/v1/orders" \
   --data-raw '{"productId":"42","quantity":3}'
 ```
 
-Kỳ vọng `409 Conflict`, `title` là `"Key reused"`. **Điều kiện trước** là key đã được dùng để tạo đơn với `quantity: 2`. Nếu khởi động lại server và chạy riêng request này, nó sẽ trả `201`. Việc nêu thứ tự thực hiện hoặc setup fixture là yếu tố quan trọng để ví dụ thực sự lặp lại được.
+Expect `409 Conflict`, `title` equal to `"Key reused"`. **The precondition** is that the key was already used to create an order with `quantity: 2`. If you restart the server and run this request alone, it will return `201`. Explicitly stating execution order or fixture setup is critical to making examples truly reproducible.
 
-Problem Details theo RFC 9457 dùng các trường thông dụng `type`, `title`, `status`, `detail` và có thể thêm `instance`. Khi kiểm thử, so sánh các giá trị thuộc hợp đồng; không dựa vào thứ tự JSON hoặc giá trị động như `traceId`. Với API có xác thực, cũng cần minh họa `401 Unauthorized` (chưa xác thực hợp lệ) và `403 Forbidden` (đã xác thực nhưng không đủ quyền).
+Problem Details per RFC 9457 uses the common fields `type`, `title`, `status`, `detail`, and optionally `instance`. When testing, assert against contract fields; do not rely on JSON ordering or dynamic values like `traceId`. For authenticated APIs, also demonstrate `401 Unauthorized` (not validly authenticated) and `403 Forbidden` (authenticated but lacking permissions).
 
-| Tình huống | Cách xử lý cho client |
+| Scenario | Client handling |
 | --- | --- |
-| `400` body sai | Sửa request trước khi gửi lại |
-| `404` | Kiểm tra URI/resource và tính nhất quán dữ liệu |
-| `409` idempotency key sai | Giữ payload ban đầu hoặc dùng key mới cho ý định mới |
-| `429`/`503` | Retry có giới hạn, backoff + jitter và tôn trọng `Retry-After` khi có |
-| Timeout/reset khi `POST` | Chỉ retry an toàn nếu API thiết kế idempotency; server có thể đã commit |
+| `400` invalid body | Fix the request before resending |
+| `404` | Check URI/resource and data consistency |
+| `409` mismatched idempotency key | Keep original payload or use a new key for a new intent |
+| `429`/`503` | Bounded retry with backoff + jitter and honor `Retry-After` when present |
+| Timeout/reset during `POST` | Retry safely only if the API designs idempotency; the server may have already committed |
 
-## 7. Smoke test kiểm tra nhanh hợp đồng
+## 7. Quick Contract Smoke Test
 
-Sau khi server đang hoạt động, lưu đoạn dưới đây thành `smoke.sh`. Script dùng bash + curl, kiểm tra status và tính ổn định của response khi replay. Nó dùng key riêng `smoke-order-001` nên không phụ thuộc việc đã chạy mục 5 hay chưa.
+With the server running, save the snippet below as `smoke.sh`. The script uses bash + curl to check statuses and response stability on replay. It uses its own key `smoke-order-001` so it does not depend on whether section 5 was run.
 
 ```bash
 #!/usr/bin/env bash
@@ -412,19 +412,19 @@ test "$(get_status -X POST "$BASE_URL/v1/orders" \
 printf 'Smoke test PASS\n'
 ```
 
-Chạy trong bash:
+Run in bash:
 
 ```bash
 bash smoke.sh http://127.0.0.1:8080
 ```
 
-Khi assertion `test` sai, `set -e` làm script dừng với exit code khác 0. `curl -f` khiến hai POST thành công thất bại nếu server trả HTTP 4xx/5xx. Chạy lại script trên cùng server không tạo thêm đơn: key và payload giữ nguyên. Sau restart, ID reset nhưng script vẫn kiểm tra được hợp đồng.
+When a `test` assertion fails, `set -e` exits the script with a non-zero exit code. `curl -f` makes the two successful POSTs fail if the server returns HTTP 4xx/5xx. Re-running the script against the same server creates no additional orders: the key and payload remain unchanged. After a restart, the ID resets, yet the script still verifies the contract.
 
-**Giới hạn:** so sánh nguyên chuỗi body chỉ hợp lý cho demo đã cố định cách serialize. Trong CI production, dùng JSON parser/JSON Schema hoặc contract-testing tool để xác nhận `Content-Type`, `Location`, schema, status và field quan trọng, thay vì yêu cầu toàn bộ response trùng nhau từng byte. Không chạy script ghi dữ liệu trên production trừ khi có sandbox/fixture được cấp riêng và quyền thích hợp.
+**Limitation:** whole-body string equality only makes sense for a demo with fixed serialization. In production CI, use a JSON parser/JSON Schema or contract-testing tool to verify `Content-Type`, `Location`, schemas, status, and key fields, rather than requiring byte-identical responses. Never run write-performing scripts against production unless given a dedicated sandbox/fixture and proper permissions.
 
-## 8. Liên kết quickstart với OpenAPI
+## 8. Linking the Quickstart to OpenAPI
 
-Quickstart mô tả hành trình tối thiểu của người sử dụng; **OpenAPI** mô tả hợp đồng máy đọc được. Hai phần phải nhất quán về URI, method, schema và response. Trích đoạn OpenAPI 3.1 cho GET sản phẩm:
+The quickstart describes the user's minimal journey; **OpenAPI** describes the machine-readable contract. Both must stay consistent on URIs, methods, schemas, and responses. OpenAPI 3.1 excerpt for getting a product:
 
 ```yaml
 openapi: 3.1.0
@@ -436,7 +436,7 @@ servers:
 paths:
   /v1/products/{id}:
     get:
-      summary: Đọc sản phẩm
+      summary: Read a product
       parameters:
         - name: id
           in: path
@@ -451,7 +451,7 @@ paths:
             type: string
       responses:
         "200":
-          description: Sản phẩm tìm thấy
+          description: Product found
           content:
             application/json:
               schema:
@@ -463,12 +463,12 @@ paths:
                   priceVnd: { type: integer, format: int64 }
               example:
                 id: "42"
-                name: Bình giữ nhiệt
+                name: Insulated bottle
                 priceVnd: 190000
         "304":
-          description: Representation không đổi theo ETag
+          description: Representation unchanged per ETag
         "404":
-          description: Không tìm thấy sản phẩm
+          description: Product not found
           content:
             application/problem+json:
               schema:
@@ -480,48 +480,48 @@ paths:
                   detail: { type: string }
 ```
 
-Trong OpenAPI chính thức còn cần mô tả `POST /v1/orders`: header `Idempotency-Key` bắt buộc, body `CreateOrder`, `201` có `Location`, `400`/`409` dạng Problem Details. Khi bổ sung phân trang, cần chỉ rõ `limit`, `cursor`, `nextCursor` hoặc `Link` và cách đi sang trang kế tiếp. Khi bổ sung auth, khai báo `securitySchemes` cùng scope/quyền của operation.
+The official OpenAPI document must also describe `POST /v1/orders`: required `Idempotency-Key` header, `CreateOrder` body, `201` with `Location`, and `400`/`409` in Problem Details format. When adding pagination, specify `limit`, `cursor`, `nextCursor`, or `Link` and how to advance to the next page. When adding auth, declare `securitySchemes` along with operation scopes/permissions.
 
-Để tài liệu không lệch code, mỗi thay đổi API nên cập nhật **implementation, OpenAPI, request mẫu, response mẫu và test** trong cùng một PR. CI có thể sinh client từ spec, chạy contract test, chạy smoke test trên server staging rồi kiểm tra thay đổi không tương thích trước khi phát hành version mới.
+To prevent docs from drifting away from code, every API change should update **the implementation, OpenAPI, sample requests, sample responses, and tests** in the same PR. CI can generate a client from the spec, run contract tests, run smoke tests against a staging server, and check for breaking changes before releasing a new version.
 
-### API cần xác thực
+### APIs Requiring Authentication
 
-Ví dụ local không bật auth để tập trung vào HTTP. Tài liệu production phải hướng dẫn lấy token sandbox, yêu cầu quyền tối thiểu, thời gian hết hạn và cách xử lý `401/403`. Khi đã có token qua cách cấp phát được cho phép:
+The local example disables auth to focus on HTTP. Production documentation must explain how to obtain a sandbox token, minimum required permissions, expiration time, and how to handle `401/403`. Once a token is obtained through the authorized provisioning mechanism:
 
 ```bash
-# API_BASE_URL và API_TOKEN được khai báo trong môi trường thử nghiệm.
+# API_BASE_URL and API_TOKEN are configured in the test environment.
 curl -i -sS "$API_BASE_URL/v1/products/42" \
   -H "Authorization: Bearer $API_TOKEN" \
   -H 'Accept: application/json'
 ```
 
-Không commit token thật vào source, request mẫu, ảnh chụp hay log. Trong trình duyệt, CORS, cookie/SameSite và CSRF còn có thể ảnh hưởng việc gọi API; ví dụ `curl` thành công chưa chứng minh frontend đã được cấu hình CORS đúng.
+Never commit real tokens into source code, sample requests, screenshots, or logs. In browsers, CORS, cookies/`SameSite`, and CSRF can also affect API calls; a passing `curl` example does not prove the frontend has CORS configured correctly.
 
-## 9. Khi ví dụ không chạy: quy trình chẩn đoán
+## 9. When Examples Fail to Run: Diagnostic Workflow
 
-| Triệu chứng | Kiểm tra | Cách khắc phục |
+| Symptom | Check | Fix |
 | --- | --- | --- |
-| `curl: (7) Failed to connect` | Server, cổng, host, log startup | Chạy server và sửa base URL |
-| `404` ngoài dự kiến | `/v1`, route, ID fixture | Dùng đúng URI và dữ liệu mẫu |
-| `400` với POST | JSON, `Content-Type`, kiểu và giá trị field | So với hợp đồng request |
-| `401`/`403` trong API có auth | Token, scope, quyền resource | Kiểm tra auth và phân quyền |
-| `409` khi replay | Key đã dùng với payload khác | Chỉ replay cùng payload hoặc dùng key mới |
-| Không nhận `304` | ETag hoặc proxy thay đổi | Lấy ETag từ GET đầu tiên |
-| `429`/`503` | Rate limit, quá tải, bảo trì | Đợi và retry có giới hạn nếu an toàn |
-| Body khác hình minh họa | Version, fixture, dữ liệu động | So schema và trường ổn định |
+| `curl: (7) Failed to connect` | Server, port, host, startup logs | Start the server and fix the base URL |
+| Unexpected `404` | `/v1`, route, fixture ID | Use the exact URI and sample data |
+| `400` on POST | JSON, `Content-Type`, field types and values | Compare against request contract |
+| `401`/`403` on authenticated API | Token, scope, resource permissions | Verify auth and authorization |
+| `409` on replay | Key already used with a different payload | Replay only with the same payload or use a new key |
+| Not getting `304` | ETag or proxy modifying headers | Reuse the ETag from the first GET |
+| `429`/`503` | Rate limit, overload, maintenance | Wait and perform bounded retry if safe |
+| Body differs from illustration | Version, fixture, dynamic data | Compare schema and stable fields |
 
-Trước khi xuất bản quickstart, người biên tập nên thử từ môi trường sạch: cài đúng công cụ, khởi động server, gửi yêu cầu theo đúng thứ tự, kiểm tra response, lặp lại key, chạy smoke test và mô tả lỗi gặp phải. Ví dụ chỉ đáng tin khi **một người khác có thể copy lệnh, dự đoán kết quả và xác định sai ở đâu**.
+Before publishing a quickstart, editors should test from a clean environment: install the required tools, start the server, send requests in exact order, inspect responses, replay keys, run the smoke test, and document encountered errors. Examples are trustworthy only when **someone else can copy the commands, predict the results, and pinpoint what went wrong**.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài tập 1 — Viết quickstart đầy đủ.** Một trang chỉ có câu “POST /v1/orders, body `{"productId":42}`”. Hãy bổ sung base URL, method, header, schema, JSON đúng kiểu, response `201`, `Location` và request GET để xác minh đơn mới.
+**Exercise 1 — Write a complete quickstart.** A page only says "POST /v1/orders, body `{"productId":42}`". Add the base URL, method, headers, schema, properly typed JSON, `201` response, `Location`, and a GET request to verify the new order.
 
-**Bài tập 2 — Lặp lại có kiểm soát.** Chạy mục 5 hai lần với cùng key/payload, sau đó thay quantity thành 3 nhưng giữ key. Ghi status, body và số đơn đã tạo; giải thích vì sao production cần lưu idempotency key bền vững giữa nhiều Pod.
+**Exercise 2 — Controlled replay.** Run section 5 twice with the same key/payload, then change quantity to 3 while keeping the key. Record status, body, and number of orders created; explain why production needs durable idempotency key storage across multiple Pods.
 
-**Bài tập 3 — Negative tests.** Dùng curl tái hiện `400`, `404`, `409` và viết assertion đối chiếu status, `Content-Type` cùng các trường ổn định trong Problem Details. Không so trace ID hay thứ tự JSON.
+**Exercise 3 — Negative tests.** Use curl to reproduce `400`, `404`, `409`, and write assertions checking status, `Content-Type`, and stable fields in Problem Details. Do not assert on trace IDs or JSON property order.
 
-**Bài tập 4 — OpenAPI.** Mở rộng mục 8 cho `POST /v1/orders`, mô tả `requestBody`, `Idempotency-Key`, quantity min/max, `201`/`400`/`409` và ví dụ response. Đề xuất bước CI để phát hiện spec lệch implementation.
+**Exercise 4 — OpenAPI.** Extend section 8 for `POST /v1/orders`, describing `requestBody`, `Idempotency-Key`, quantity min/max, `201`/`400`/`409`, and response examples. Propose a CI step to detect spec drift from implementation.
 
-**Bài tập 5 — Hai shell.** Gọi GET/POST bằng bash/curl và PowerShell/`curl.exe`. Ghi khác biệt về dấu nháy JSON, biến URL và cách đọc header/status; viết chỉ dẫn để người dùng hai hệ điều hành đều copy được.
+**Exercise 5 — Two shells.** Call GET/POST using bash/curl and PowerShell/`curl.exe`. Document differences in JSON quoting, URL variables, and reading headers/statuses; write instructions so users on both operating systems can copy and run them.
 
-**Tiêu chí hoàn thành:** người học có thể tự dựng API demo, gửi và chạy lại request, kiểm chứng status/header/body, giải thích các lỗi và idempotency, chạy smoke test lặp lại an toàn, đồng thời liên kết ví dụ với hợp đồng OpenAPI và bộ kiểm thử API.
+**Completion criteria:** learners can stand up the demo API themselves, send and replay requests, verify status/headers/body, explain the errors and idempotency, run a safely repeatable smoke test, and link examples to the OpenAPI contract and API test suite.

@@ -1,53 +1,53 @@
-# Chuẩn bị cơ sở dữ liệu và lược đồ cho ví dụ tối thiểu
+# Preparing the Database and Schema for a Minimal Example
 
-## 1. Mục tiêu của bước thiết lập
+## 1. Objective of This Setup Step
 
-Trước khi viết Mapper, ứng dụng phải có một cơ sở dữ liệu truy cập được, một lược đồ đúng và một tập dữ liệu đủ nhỏ để kiểm chứng bằng mắt. Nếu thiếu một trong các điều kiện này, lỗi kết nối, lỗi tên bảng và lỗi ánh xạ dễ bị nhầm lẫn với nhau.
+Before writing a Mapper, the application must have an accessible database, a valid schema, and a dataset small enough to verify by eye. If any of these conditions is missing, connection errors, table name errors, and mapping errors easily get confused with one another.
 
-Trong chương **Thiết lập** của module **MYBATIS**, bài học này chuẩn bị nền dữ liệu cho một ví dụ Java tối thiểu. MyBatis sẽ cho phép chủ động viết SQL rồi ánh xạ tham số và kết quả về đối tượng; còn việc tạo cơ sở dữ liệu, tạo bảng và nạp dữ liệu mẫu phải được thực hiện bằng quy trình khởi tạo rõ ràng.
+In the **Setup** chapter of the **MYBATIS** module, this lesson prepares the data foundation for a minimal Java example. MyBatis will let you actively write SQL and map parameters and results to objects; meanwhile, creating the database, creating tables, and loading sample data must be performed through a clear initialization workflow.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Có một JDBC URL thống nhất cho cả khởi tạo và truy vấn.
-- Có bảng `app_user` cùng các ràng buộc cơ bản.
-- Có ba dòng dữ liệu mẫu xác định trước.
-- Có thể kiểm tra kết nối và dữ liệu bằng JDBC trước khi đưa Mapper vào.
-- Có thể thực hiện một SELECT bằng MyBatis và nhận đúng hai người dùng đang hoạt động.
+- A single consistent JDBC URL for both initialization and querying.
+- An `app_user` table with basic constraints.
+- Three predetermined sample rows.
+- Ability to verify connectivity and data using JDBC before introducing Mappers.
+- Ability to run a `SELECT` via MyBatis and receive the exact two active users.
 
-Bài sử dụng H2 chạy trong bộ nhớ để giảm số thành phần cần cài đặt. Các thư viện MyBatis và H2 cần được khai báo trong dự án với phiên bản tương thích do dự án quản lý. Những đoạn mã dưới đây không yêu cầu chạy một máy chủ cơ sở dữ liệu riêng.
+This lesson uses in-memory H2 to minimize the number of components requiring installation. The MyBatis and H2 libraries must be declared in the project with compatible versions managed by the project. The code snippets below do not require running a separate database server.
 
-## 2. Chọn môi trường cơ sở dữ liệu cho ví dụ
+## 2. Choosing the Database Environment for the Example
 
-### 2.1. Vì sao dùng H2 trong bộ nhớ?
+### 2.1. Why Use In-Memory H2?
 
-H2 hỗ trợ truy cập qua JDBC và có thể tạo cơ sở dữ liệu trong bộ nhớ của tiến trình Java. Điều này phù hợp khi cần quan sát luồng tối thiểu:
+H2 supports access via JDBC and can create a database inside the Java process's memory. This fits well when observing the minimal flow:
 
 ```text
 Java -> JDBC DataSource -> H2
 Java -> MyBatis Mapper -> JDBC DataSource -> H2
 ```
 
-Bạn không cần chuẩn bị tài khoản quản trị, cổng mạng hoặc dịch vụ chạy nền để bắt đầu ví dụ.
+You do not need to set up admin accounts, network ports, or background services to start the example.
 
-Tuy nhiên, SQL, kiểu dữ liệu, cơ chế khóa và execution plan của H2 không đại diện đầy đủ cho PostgreSQL, MySQL hoặc các hệ quản trị khác. Khi dự án thực tế dùng hệ quản trị nào, các kiểm thử tích hợp quan trọng phải được thực hiện trên môi trường phù hợp với hệ đó.
+However, H2's SQL, data types, locking mechanisms, and execution plans do not fully represent PostgreSQL, MySQL, or other DBMSs. Whatever DBMS a real project uses, important integration tests must run in an environment matching that system.
 
-### 2.2. Phân biệt database, schema và bảng
+### 2.2. Distinguishing Database, Schema, and Table
 
-Trong ví dụ:
+In this example:
 
-| Khái niệm | Giá trị hoặc vai trò |
+| Concept | Value or Role |
 | --- | --- |
-| Database | Cơ sở dữ liệu H2 trong bộ nhớ có tên `mybatis_minimal` |
-| Schema | Dùng schema mặc định `PUBLIC` của cấu hình H2 trong ví dụ |
-| Bảng | `app_user` |
-| DDL | SQL định nghĩa bảng và ràng buộc |
-| DML | SQL thêm dữ liệu mẫu và các thao tác đọc/ghi sau đó |
+| Database | In-memory H2 database named `mybatis_minimal` |
+| Schema | Uses H2's default `PUBLIC` schema in this example |
+| Table | `app_user` |
+| DDL | SQL defining the table and constraints |
+| DML | SQL inserting sample data and subsequent read/write operations |
 
-Từ “lược đồ” trong bài chủ yếu chỉ cấu trúc bảng và các ràng buộc cần thiết. Không bắt buộc tạo thêm một schema có tên riêng chỉ để chạy ví dụ tối thiểu.
+In this lesson, "schema" primarily refers to the table structure and required constraints. Creating an extra named schema just to run the minimal example is not mandatory.
 
-## 3. Hợp đồng kết nối phải thống nhất
+## 3. Connection Contract Must Be Consistent
 
-Sử dụng các giá trị sau xuyên suốt ví dụ:
+Use these values throughout the example:
 
 ```properties
 jdbc.driver=org.h2.Driver
@@ -56,61 +56,61 @@ jdbc.username=sa
 jdbc.password=
 ```
 
-Đây là cấu hình cho cơ sở dữ liệu nhúng trong bộ nhớ dùng để học cục bộ. Các giá trị trong khối trên mô tả hợp đồng kết nối; đoạn Java ở phần sau khai báo chúng trực tiếp và không tự đọc một file properties.
+This is a configuration for an embedded in-memory database for local learning. The values above describe the connection contract; the Java code below declares them directly and does not automatically read a properties file.
 
-### 3.1. Ý nghĩa JDBC URL
+### 3.1. Meaning of the JDBC URL
 
-Phân tách URL:
+Breaking down the URL:
 
 ```text
-jdbc:h2:                       -> JDBC driver H2
-mem:                           -> Dữ liệu nằm trong bộ nhớ
-mybatis_minimal                 -> Tên cơ sở dữ liệu trong bộ nhớ
-DB_CLOSE_DELAY=-1               -> Giữ database sau khi kết nối cuối đóng,
-                                  trong phạm vi vòng đời tiến trình phù hợp
+jdbc:h2:                       -> H2 JDBC driver
+mem:                           -> Data lives in memory
+mybatis_minimal                 -> Name of the in-memory database
+DB_CLOSE_DELAY=-1               -> Keep database after the last connection closes,
+                                  within the appropriate process lifecycle scope
 ```
 
-Nếu không giữ database sống sau khi đóng kết nối khởi tạo, ứng dụng có thể tạo bảng xong, đóng kết nối, rồi mở một cơ sở dữ liệu rỗng ở lần truy cập sau. Tham số `DB_CLOSE_DELAY=-1` giúp tránh tình huống đó trong ví dụ.
+Without keeping the database alive after closing the initialization connection, the application might create the table, close the connection, and then open an empty database on the next access. The `DB_CLOSE_DELAY=-1` parameter prevents that situation in this example.
 
-Nó không biến dữ liệu thành dữ liệu bền vững. Khi tiến trình Java kết thúc, không nên kỳ vọng cơ sở dữ liệu trong bộ nhớ còn giữ dữ liệu cho lần chạy tiếp theo.
+It does not make the data persistent. Once the Java process exits, do not expect the in-memory database to retain data for the next run.
 
-### 3.2. Cùng tên chưa đủ nếu khác tiến trình
+### 3.2. Same Name Is Not Enough Across Different Processes
 
-Hai kết nối cùng dùng URL trên trong cùng môi trường JVM có thể làm việc với cùng cơ sở dữ liệu có tên đó. Một công cụ SQL chạy ở tiến trình khác và cũng mở URL `jdbc:h2:mem:mybatis_minimal` không mặc nhiên kết nối vào bộ nhớ của ứng dụng đang chạy.
+Two connections using the URL above inside the same JVM environment can work with the same named database. A SQL tool running in a separate process that also opens `jdbc:h2:mem:mybatis_minimal` does not automatically connect to the running application's memory.
 
-Vì vậy, không nên thấy công cụ SQL bên ngoài báo “không có bảng” rồi kết luận ứng dụng chưa khởi tạo. Trước tiên phải xác nhận hai phía thực sự đang nhìn cùng một database.
+Therefore, do not see an external SQL tool report "table not found" and conclude the application never initialized it. First confirm both sides are actually looking at the same database.
 
-### 3.3. Một DataSource cho toàn bộ đường đi
+### 3.3. One DataSource for the Entire Path
 
-Trong ví dụ Java, cả bước chạy script và `SqlSessionFactory` đều nhận cùng một đối tượng `DataSource`. Cách này làm rõ rằng schema và truy vấn cùng hướng đến một đích.
+In the Java example, both the script execution step and `SqlSessionFactory` receive the same `DataSource` object. This makes clear that initialization and queries target the exact same destination.
 
-Ở dự án lớn, có thể có nhiều DataSource. Khi đó, mỗi script khởi tạo và mỗi Mapper cần được liên kết với đúng nguồn dữ liệu; bảng tồn tại ở database A không giúp một Mapper đang truy vấn database B.
+In larger projects, there may be multiple DataSources. Each initialization script and each Mapper must then be linked to the right data source; a table existing in database A will not help a Mapper querying database B.
 
-## 4. Thiết kế bảng tối thiểu
+## 4. Minimal Table Design
 
-Bảng `app_user` có năm cột:
+The `app_user` table has five columns:
 
-| Cột | Kiểu trong ví dụ | Ràng buộc | Mục đích |
+| Column | Example Type | Constraint | Purpose |
 | --- | --- | --- | --- |
-| `id` | `BIGINT` | Khóa chính | Định danh do dữ liệu mẫu cung cấp |
-| `display_name` | `VARCHAR(100)` | Không NULL | Hiển thị tên người dùng |
-| `email` | `VARCHAR(254)` | Không NULL, duy nhất | Minh họa ràng buộc dữ liệu |
-| `status` | `VARCHAR(16)` | Không NULL, tập giá trị giới hạn | Phân biệt người dùng hoạt động và bị khóa |
-| `created_at` | `TIMESTAMP` | Không NULL | Thời điểm mẫu xác định trước |
+| `id` | `BIGINT` | Primary key | Identifier provided by sample data |
+| `display_name` | `VARCHAR(100)` | Not NULL | User display name |
+| `email` | `VARCHAR(254)` | Not NULL, unique | Demonstrates data constraints |
+| `status` | `VARCHAR(16)` | Not NULL, restricted value set | Distinguishes active and locked users |
+| `created_at` | `TIMESTAMP` | Not NULL | Predetermined sample timestamp |
 
-Các quyết định có chủ đích:
+Intentional design decisions:
 
-- Dùng tên `app_user` để tránh một số tên ngắn dễ trùng từ khóa của hệ quản trị.
-- Dùng khóa được cung cấp sẵn để chưa phải cấu hình sinh khóa tự động.
-- Dùng chuỗi cho `status`, chưa cần enum hoặc TypeHandler tùy chỉnh.
-- Chỉ có một bảng để chưa trộn bài toán khởi tạo với JOIN và quan hệ.
-- Dùng tên không có dấu ngoặc kép và thống nhất cách viết trong toàn bộ SQL.
+- Use the name `app_user` to avoid short names that easily collide with DBMS keywords.
+- Supply keys explicitly so auto-generated key configuration is not yet required.
+- Use strings for `status` so enums or custom `TypeHandler`s are not yet needed.
+- Have only one table so initialization is not mixed with JOINs and relationships yet.
+- Use unquoted identifiers consistently across all SQL.
 
-Cột `created_at` trong ví dụ biểu diễn thời gian không kèm múi giờ. Đây là lựa chọn minh họa, không phải quy ước mặc định cho mọi ứng dụng. Nếu dữ liệu thực tế đại diện cho một thời điểm toàn cầu, cần thiết kế lại hợp đồng thời gian, kiểu cột và ánh xạ Java cho phù hợp.
+The `created_at` column in the example represents a timestamp without a time zone. This is an illustrative choice, not a default convention for every application. If real data represents a global instant, redesign the time contract, column type, and Java mapping accordingly.
 
-### 4.1. Script tạo bảng
+### 4.1. Table Creation Script
 
-Nội dung dự kiến của tài nguyên `db/schema.sql`:
+Intended content of resource `db/schema.sql`:
 
 ```sql
 CREATE TABLE app_user (
@@ -126,19 +126,19 @@ CREATE TABLE app_user (
 );
 ```
 
-Khóa chính và các ràng buộc bảo vệ cấu trúc dữ liệu ngay tại cơ sở dữ liệu. Không nên chỉ dựa vào lớp Java để bảo đảm ID duy nhất hoặc trạng thái hợp lệ, vì dữ liệu có thể được ghi qua những đường khác.
+Primary keys and constraints protect data structure directly at the database level. Do not rely solely on the Java layer to enforce unique IDs or valid statuses, since data may be written through other paths.
 
-Ví dụ chưa tạo thêm chỉ mục cho `status`. Với ba dòng dữ liệu, một chỉ mục như vậy chưa giúp đánh giá điều gì có ý nghĩa. Khi dữ liệu và truy vấn thực tế xuất hiện, việc chọn chỉ mục phải dựa trên điều kiện truy vấn, phân bố dữ liệu và execution plan.
+The example does not yet create an index on `status`. With three rows, such an index reveals nothing meaningful. Once real data and queries appear, index choices must be based on query predicates, data distribution, and execution plans.
 
-### 4.2. Không dùng IF NOT EXISTS để che cấu trúc cũ
+### 4.2. Do Not Use IF NOT EXISTS to Mask Old Structures
 
-Script này dành cho một database rỗng ở lần khởi tạo. Chạy lại trong cùng database đã có bảng sẽ báo lỗi, giúp phát hiện việc khởi tạo sai vòng đời.
+This script targets an empty database at initialization time. Re-running it against the same database where the table already exists will raise an error, helping detect lifecycle initialization mistakes.
 
-Thêm `IF NOT EXISTS` có thể tránh lỗi “bảng đã tồn tại”, nhưng không chứng minh bảng cũ có đúng các cột và ràng buộc mới. Vì vậy, tính lặp lại của khởi tạo phải được thiết kế rõ ràng, không chỉ được đo bằng việc script không báo lỗi.
+Adding `IF NOT EXISTS` can avoid a "table already exists" error, yet it does not prove an existing table has the new columns and constraints. Re-runnability of initialization must be explicitly designed, not merely measured by whether the script avoids failing.
 
-## 5. Chuẩn bị dữ liệu mẫu xác định trước
+## 5. Preparing Predetermined Sample Data
 
-Nội dung dự kiến của `db/data.sql`:
+Intended content of `db/data.sql`:
 
 ```sql
 INSERT INTO app_user (id, display_name, email, status, created_at)
@@ -154,28 +154,28 @@ VALUES (3, 'Chi Lê', 'chi@example.com', 'ACTIVE',
         TIMESTAMP '2026-01-12 14:15:00');
 ```
 
-Tập dữ liệu có hai trạng thái để kiểm tra điều kiện lọc thực sự có tác dụng. Nếu cả ba dòng đều `ACTIVE`, một truy vấn quên WHERE vẫn có thể trả kết quả trông hợp lý.
+The dataset includes two statuses to verify that filtering actually works. If all three rows were `ACTIVE`, a query missing a `WHERE` clause could still return seemingly plausible results.
 
-ID, email và thời gian được cố định để kết quả có thể tái hiện. Các tài nguyên SQL cần được lưu và đọc dưới dạng UTF-8 nhằm giữ đúng tên tiếng Việt.
+IDs, emails, and timestamps are fixed so results are reproducible. SQL resources must be saved and read as UTF-8 to preserve Vietnamese names properly.
 
-Không nên gọi thời gian hiện tại hoặc sinh ngẫu nhiên ID cho ví dụ này khi mục tiêu là đối chiếu kết quả đơn giản. Dữ liệu biến đổi theo từng lần chạy làm tăng công sức xác định lỗi không liên quan đến MyBatis.
+Do not call current time functions or generate random IDs for this example when the goal is straightforward result comparison. Data that changes across runs adds effort diagnosing failures unrelated to MyBatis.
 
-### 5.1. Kết quả mong đợi
+### 5.1. Expected Results
 
-| Phép kiểm tra | Kết quả |
+| Check | Result |
 | --- | --- |
-| Đếm tất cả dòng | 3 |
-| Đếm dòng `ACTIVE` | 2 |
-| Đếm dòng `LOCKED` | 1 |
-| Tìm ID 1 | An Nguyễn |
-| Tìm ID 99 | Không có dòng |
-| Danh sách ACTIVE sắp theo ID | ID 1, rồi ID 3 |
+| Count all rows | 3 |
+| Count `ACTIVE` rows | 2 |
+| Count `LOCKED` rows | 1 |
+| Find ID 1 | An Nguyễn |
+| Find ID 99 | No rows |
+| List ACTIVE ordered by ID | ID 1, then ID 3 |
 
-SQL không có `ORDER BY` không bảo đảm thứ tự kết quả. Vì vậy, khi ví dụ kỳ vọng danh sách có thứ tự, câu lệnh kiểm tra cũng phải khai báo thứ tự.
+SQL without `ORDER BY` does not guarantee result order. Therefore, whenever the example expects an ordered list, the test query must also specify the ordering.
 
-## 6. Tổ chức tài nguyên và thứ tự khởi tạo
+## 6. Organizing Resources and Initialization Order
 
-Cấu trúc minh họa trong một dự án Java thông thường:
+Illustrative layout in a standard Java project:
 
 ```text
 src/main/java/example/setup/MinimalDatabaseDemo.java
@@ -183,41 +183,41 @@ src/main/resources/db/schema.sql
 src/main/resources/db/data.sql
 ```
 
-Đây là các đường dẫn minh họa cho dự án áp dụng bài học. Hai script phải được đưa vào classpath khi ứng dụng chạy, không chỉ tồn tại trong cây nguồn của IDE.
+These are illustrative paths for a project applying this lesson. Both scripts must be placed on the runtime classpath, not merely exist in the IDE's source tree.
 
-Thứ tự cần giữ:
+Order to maintain:
 
 ```text
-1. JDBC driver có trên runtime classpath
-2. Tạo DataSource đúng URL và thông tin truy cập
-3. Mở kết nối tới database đích
-4. Chạy schema.sql
-5. Chạy data.sql
-6. Kiểm tra dữ liệu bằng JDBC
-7. Tạo SqlSessionFactory và gọi Mapper
+1. JDBC driver present on runtime classpath
+2. Create DataSource with right URL and credentials
+3. Open connection to target database
+4. Run schema.sql
+5. Run data.sql
+6. Verify data with JDBC
+7. Create SqlSessionFactory and invoke Mapper
 ```
 
-MyBatis không tự tạo bảng chỉ vì bạn khai báo một Mapper. Một tên tài nguyên như `schema.sql` cũng không khiến MyBatis thuần tự chạy script đó. Ví dụ dùng một bước khởi tạo tường minh.
+MyBatis does not automatically create tables simply because you declare a Mapper. Nor does naming a resource `schema.sql` make plain MyBatis execute it automatically. The example uses an explicit initialization step.
 
-Nếu ứng dụng dùng Spring Boot, framework có thể cung cấp cơ chế khởi tạo SQL theo cấu hình và điều kiện tương ứng. Không nên vừa để framework tự khởi tạo vừa tự chạy cùng script mà chưa thiết kế trách nhiệm rõ ràng.
+If using Spring Boot, the framework may offer SQL initialization mechanisms depending on configuration and conditions. Avoid having both the framework auto-initialize and your own code run the same scripts without a clear ownership design.
 
-## 7. Kiểm tra kết nối trước khi kiểm tra Mapper
+## 7. Verify Connectivity Before Verifying the Mapper
 
-Khi đã có DataSource, một phép kiểm tra JDBC có thể xác định riêng phần kết nối:
+Once you have a DataSource, a JDBC check can isolate the connection layer:
 
 ```java
 try (Connection connection = dataSource.getConnection();
      Statement statement = connection.createStatement();
      ResultSet resultSet = statement.executeQuery("SELECT 1")) {
     if (!resultSet.next() || resultSet.getInt(1) != 1) {
-        throw new IllegalStateException("Không xác nhận được kết nối");
+        throw new IllegalStateException("Could not verify connection");
     }
 }
 ```
 
-`SELECT 1` phù hợp với môi trường H2 của ví dụ. Nó xác nhận có thể thực thi một câu SQL đơn giản, nhưng chưa chứng minh bảng và dữ liệu mẫu đã tồn tại.
+`SELECT 1` fits the H2 environment in this example. It confirms a simple SQL statement can execute, though it does not prove the table and sample data exist yet.
 
-Sau khi chạy schema và dữ liệu mẫu, kiểm tra thêm:
+After running the schema and sample data, check further:
 
 ```sql
 SELECT COUNT(*) FROM app_user;
@@ -232,13 +232,13 @@ WHERE status = 'ACTIVE'
 ORDER BY id;
 ```
 
-Nếu ba câu này chưa cho kết quả mong đợi, nên sửa khởi tạo hoặc kết nối trước khi điều tra Mapper, resultMap và TypeHandler.
+If these three queries do not produce expected results, fix initialization or connectivity before investigating Mappers, `resultMap`, or `TypeHandler`.
 
-## 8. Ví dụ Java nối toàn bộ quy trình
+## 8. Java Example Connecting the Entire Flow
 
-Ví dụ sau dùng `UnpooledDataSource` để giảm cấu hình và thể hiện rõ đường đi. Đây không phải hướng dẫn chọn pool kết nối cho môi trường vận hành.
+The example below uses `UnpooledDataSource` to minimize configuration and illustrate the flow clearly. This is not a guide for choosing a connection pool in production.
 
-Mapper dùng annotation nhằm giữ ví dụ tự chứa. SQL vẫn do lập trình viên viết; `@Results` ánh xạ tường minh cột `display_name` sang thuộc tính `displayName`.
+The Mapper uses annotations to keep the example self-contained. SQL is still written by the developer; `@Results` explicitly maps the `display_name` column to the `displayName` property.
 
 ```java
 package example.setup;
@@ -303,7 +303,7 @@ public final class MinimalDatabaseDemo {
             if (activeUsers.size() != 2
                     || !Long.valueOf(1L).equals(activeUsers.get(0).getId())
                     || !Long.valueOf(3L).equals(activeUsers.get(1).getId())) {
-                throw new IllegalStateException("Kết quả Mapper không đúng");
+                throw new IllegalStateException("Unexpected Mapper result");
             }
 
             for (UserRow user : activeUsers) {
@@ -319,7 +319,7 @@ public final class MinimalDatabaseDemo {
             String resource) throws Exception {
         InputStream input = Objects.requireNonNull(
             MinimalDatabaseDemo.class.getResourceAsStream(resource),
-            "Không tìm thấy tài nguyên: " + resource
+            "Resource not found: " + resource
         );
 
         try (Reader reader = new InputStreamReader(
@@ -338,7 +338,7 @@ public final class MinimalDatabaseDemo {
              ResultSet resultSet = statement.executeQuery(
                  "SELECT COUNT(*) FROM app_user")) {
             if (!resultSet.next() || resultSet.getLong(1) != 3L) {
-                throw new IllegalStateException("Dữ liệu mẫu chưa đúng");
+                throw new IllegalStateException("Sample data is incorrect");
             }
         }
     }
@@ -376,151 +376,151 @@ public final class MinimalDatabaseDemo {
 }
 ```
 
-Kết quả kỳ vọng ở phần in ra:
+Expected printed output:
 
 ```text
 1 | An Nguyễn
 3 | Chi Lê
 ```
 
-Các phép kiểm tra trong mã có mục đích xác nhận dữ liệu mẫu và đường truy cập, không phải một bộ kiểm thử đầy đủ cho ứng dụng. Ví dụ cần được đặt trong dự án có các phụ thuộc và tài nguyên đã nêu trước khi thực thi.
+The checks in the code serve to verify sample data and the access path, not as a full application test suite. The example must be placed in a project with the dependencies and resources noted earlier before running.
 
-### 8.1. Vì sao dùng ScriptRunner?
+### 8.1. Why Use ScriptRunner?
 
-`ScriptRunner` là tiện ích của MyBatis có thể đọc một Reader chứa các câu lệnh SQL. Nhờ đó, việc khởi tạo không phải tự tách chuỗi bằng dấu chấm phẩy.
+`ScriptRunner` is a MyBatis utility that reads a `Reader` containing SQL statements. This avoids manually splitting strings by semicolons during initialization.
 
-Tự viết `sql.split(";")` có thể sai khi dấu chấm phẩy nằm trong chuỗi, comment hoặc cú pháp phức tạp. Với các script và nhu cầu migration lớn hơn, nên dùng công cụ chuyên dụng thay vì mở rộng một bộ tách SQL thủ công.
+Writing `sql.split(";")` manually can break when semicolons appear inside string literals, comments, or complex syntax. For larger scripts and migration needs, use a dedicated migration tool rather than expanding a hand-rolled SQL splitter.
 
-Hai script trong bài chỉ chứa các câu lệnh đơn giản kết thúc bằng dấu chấm phẩy và không có thủ tục lưu trữ hay delimiter đặc biệt.
+The two scripts in this lesson contain only simple semicolon-terminated statements without stored procedures or custom delimiters.
 
-### 8.2. Ý nghĩa của auto-commit trong ví dụ
+### 8.2. Meaning of Auto-Commit in the Example
 
-Bước khởi tạo đặt auto-commit để dễ quan sát hành vi từng câu lệnh. Không nên hiểu rằng toàn bộ tạo bảng và nạp dữ liệu là một giao dịch nguyên tử.
+The initialization step enables auto-commit to make each statement's behavior easy to observe. Do not assume the entire table creation and data load form a single atomic transaction.
 
-Nếu câu INSERT thứ ba thất bại, các câu trước đó có thể đã thành công. DDL cũng có quy tắc giao dịch phụ thuộc hệ quản trị. Đối với database học tập có thể tái tạo, cách xử lý đơn giản là xác định lỗi rồi chạy lại với một database mới rỗng.
+If the third `INSERT` statement fails, earlier statements may have already succeeded. DDL also has DBMS-dependent transaction rules. For a disposable learning database, the simple approach is to fix the error and re-run against a fresh empty database.
 
-Ở bước truy vấn, SqlSession chỉ thực hiện SELECT. Khi chuyển sang INSERT hoặc UPDATE bằng Mapper, cần thiết kế commit/rollback hoặc tích hợp giao dịch Spring; không sao chép giả định của bước khởi tạo sang toàn bộ nghiệp vụ.
+In the query step, `SqlSession` only performs a `SELECT`. When moving to `INSERT` or `UPDATE` via Mappers, design commit/rollback or Spring transaction integration explicitly; do not copy the initialization step's assumptions into business operations.
 
-### 8.3. Vì sao không SELECT tất cả các cột?
+### 8.3. Why Not SELECT All Columns?
 
-Mapper trong ví dụ chỉ cần ID và tên, nên câu SQL chỉ lấy hai cột đó. Một bảng có thể có nhiều cột hơn mô hình kết quả của một truy vấn.
+The Mapper in the example only needs ID and display name, so the SQL retrieves only those two columns. A table can contain more columns than a specific query's result model.
 
-Các phần ánh xạ thời gian và TypeHandler tùy chỉnh có thể được học sau mà không làm phức tạp phép xác nhận đầu tiên. Việc chọn rõ cột cũng giúp quan sát mối quan hệ giữa SELECT và đối tượng Java.
+Time mapping and custom `TypeHandler`s can be learned later without complicating the first verification. Selecting explicit columns also makes the relationship between the `SELECT` and the Java object easier to observe.
 
-## 9. Vòng đời dữ liệu và khả năng chạy lại
+## 9. Data Lifecycle and Re-Runnability
 
-### 9.1. Chạy trong tiến trình Java mới
+### 9.1. Running in a Fresh Java Process
 
-Một lần chạy trong JVM mới bắt đầu với database trong bộ nhớ mới. Schema và dữ liệu mẫu được tạo lại theo đúng thứ tự.
+Each run in a fresh JVM starts with a fresh in-memory database. The schema and sample data are recreated in the right order.
 
-Đây là cách tái hiện đơn giản của ví dụ. Nó không cần một script xóa bảng trong tài liệu nhập môn.
+This is the example's simple reproducibility model. It avoids needing a drop-table script in an introductory lesson.
 
-### 9.2. Chạy nhiều lần trong cùng JVM
+### 9.2. Running Multiple Times in the Same JVM
 
-Nếu môi trường giữ nguyên JVM và cùng tên database, `DB_CLOSE_DELAY=-1` có thể giữ schema cũ sau khi mọi kết nối đã đóng. Lần khởi tạo tiếp theo có thể báo bảng đã tồn tại hoặc trùng khóa.
+If an environment reuses the same JVM and the same database name, `DB_CLOSE_DELAY=-1` can keep the old schema alive after all connections close. The next initialization may report that the table already exists or keys collide.
 
-Các phương án có chủ đích gồm:
+Deliberate options include:
 
-- Tạo một tên database riêng cho từng lần kiểm thử và dùng URL đó xuyên suốt lần chạy.
-- Quản lý database ở cấp bộ kiểm thử và chỉ khởi tạo một lần theo vòng đời đã chọn.
-- Thiết kế cơ chế dọn và nạp lại dữ liệu trong một môi trường thử nghiệm riêng.
+- Generate a distinct database name per test run and use that URL consistently throughout the run.
+- Manage the database at the test-suite level and initialize it once per chosen lifecycle.
+- Design a cleanup and reload mechanism inside a dedicated test environment.
 
-Nếu chọn tên riêng cho từng lần chạy, chỉ thay ở nguồn cấu hình chung. Không tạo ngẫu nhiên một URL khi nạp schema và một URL khác khi truy vấn, vì như vậy sẽ có hai database khác nhau.
+If choosing a unique name per run, change it only in the shared configuration source. Do not generate one random URL when loading the schema and another when querying, as that creates two different databases.
 
-### 9.3. Chuyển sang cơ sở dữ liệu lưu trên đĩa hoặc máy chủ
+### 9.3. Moving to a Disk-Backed or Server Database
 
-Dữ liệu bền vững tồn tại qua nhiều lần chạy, nên script tạo bảng đơn giản không thể được xem là cơ chế nâng cấp schema.
+Persistent data survives across runs, so simple table-creation scripts cannot serve as a schema upgrade mechanism.
 
-Khi cần lưu dữ liệu lâu dài, phải xác định:
+When persisting data long-term, determine:
 
-- Ai tạo database và tài khoản truy cập.
-- Schema được quản lý và nâng cấp theo phiên bản ra sao.
-- Dữ liệu mẫu có được phép nạp ở môi trường đó không.
-- Quyền khởi tạo DDL có tách khỏi quyền chạy ứng dụng không.
+- Who creates the database and access accounts.
+- How the schema is versioned and upgraded.
+- Whether sample data is permitted in that environment.
+- Whether DDL initialization privileges are separated from application runtime privileges.
 
-Công cụ migration như Flyway hoặc Liquibase có thể hỗ trợ quản lý thay đổi theo phiên bản. Chúng có vai trò khác với MyBatis: migration quản lý cấu trúc và lịch sử thay đổi; Mapper thực hiện các thao tác truy cập dữ liệu của ứng dụng.
+Migration tools such as Flyway or Liquibase help manage versioned changes. Their role differs from MyBatis: migrations manage schema structure and change history; Mappers perform the application's data access operations.
 
-## 10. Đưa vào Spring Boot mà không trùng trách nhiệm
+## 10. Integrating into Spring Boot Without Overlapping Responsibilities
 
-Khi sử dụng Spring Boot, MyBatis vẫn cần một DataSource trỏ tới schema sẵn sàng. Cách tạo bean và khởi tạo dữ liệu có thể khác ví dụ Java thuần.
+When using Spring Boot, MyBatis still needs a `DataSource` pointing to a ready schema. How beans are created and data is initialized may differ from the plain Java example.
 
-Nên xác định rõ một đường khởi tạo chính:
+Establish one primary initialization path:
 
-| Cách tổ chức | Ai chịu trách nhiệm tạo/nâng cấp schema? |
+| Organization Style | Who Owns Creating/Upgrading the Schema? |
 | --- | --- |
-| Ví dụ Java thuần của bài | Mã khởi tạo gọi ScriptRunner |
-| Cơ chế khởi tạo SQL của Spring Boot | Framework theo cấu hình ứng dụng |
-| Migration theo phiên bản | Công cụ migration được cấu hình |
-| Schema do bên vận hành cung cấp | Quy trình triển khai và quản trị database |
+| Plain Java example in this lesson | Initialization code calling `ScriptRunner` |
+| Spring Boot SQL initialization | Framework per application configuration |
+| Versioned migrations | Configured migration tool |
+| Operations-provisioned schema | Deployment and database administration workflow |
 
-Không đưa nguyên bước chạy script vào mỗi lời gọi Mapper hoặc mỗi yêu cầu HTTP. Schema là điều kiện nền của truy cập dữ liệu, không phải công việc lặp lại của truy vấn nghiệp vụ.
+Do not put script execution into every Mapper call or every HTTP request. The schema is a prerequisite for data access, not a recurring task of business queries.
 
-Ngoài ra, không tự tạo một SqlSessionFactory Java thuần song song với cấu hình Spring Boot chỉ để sửa lỗi “không thấy bảng” mà chưa kiểm tra DataSource. Cách đó có thể làm ứng dụng tồn tại nhiều cấu hình truy cập dữ liệu và khiến lỗi khó theo dõi hơn.
+Furthermore, do not create a plain Java `SqlSessionFactory` alongside Spring Boot configuration just to work around a "table not found" error without inspecting the `DataSource`. Doing so can leave the application with multiple data access configurations and make errors harder to trace.
 
-## 11. Chẩn đoán theo lớp lỗi
+## 11. Diagnosing by Error Layer
 
-| Biểu hiện | Khả năng cần kiểm tra | Hướng điều tra |
+| Symptom | Possibility to Check | Direction of Investigation |
 | --- | --- | --- |
-| Không tìm thấy `org.h2.Driver` | Driver chưa có trên runtime classpath | Kiểm tra phụ thuộc và cách chạy ứng dụng |
-| Không tạo được kết nối | URL hoặc thông tin truy cập sai | Kiểm tra hợp đồng JDBC trước Mapper |
-| Không tìm thấy `db/schema.sql` | Tài nguyên chưa đóng gói hoặc sai đường dẫn | Kiểm tra classpath và cách đọc resource |
-| Bảng không tồn tại | Script chưa chạy hoặc khác database/schema | Đối chiếu URL, tiến trình và thứ tự khởi tạo |
-| Bảng đã tồn tại | Khởi tạo lặp trong database cũ | Xác định vòng đời database và chủ sở hữu bước khởi tạo |
-| Trùng khóa chính hoặc email | Nạp lại dữ liệu mẫu vào bảng đã có dòng | Kiểm tra chiến lược chạy lại, không bỏ ràng buộc để tránh lỗi |
-| Dữ liệu tiếng Việt sai | Mã hóa file hoặc môi trường hiển thị | Xác nhận UTF-8 khi lưu/đọc và phân biệt với lỗi hiển thị console |
-| JDBC đúng nhưng Mapper sai | Lỗi đăng ký Mapper, statement hoặc mapping | Điều tra cấu hình MyBatis sau khi nền dữ liệu đã PASS |
-| Kết quả trả đủ ba dòng thay vì hai | Điều kiện lọc không đúng | Kiểm tra SQL và tên tham số |
-| Đúng hai dòng nhưng thứ tự không ổn định | Thiếu ORDER BY | Khai báo thứ tự trong SQL |
+| `org.h2.Driver` not found | Driver missing from runtime classpath | Check dependencies and launch command |
+| Cannot establish connection | Wrong URL or credentials | Check JDBC contract before Mapper |
+| `db/schema.sql` not found | Resource not packaged or wrong path | Check classpath and resource loading |
+| Table does not exist | Script did not run or different database/schema | Compare URL, process, and initialization order |
+| Table already exists | Repeated initialization on existing database | Identify database lifecycle and initialization owner |
+| Duplicate primary key or email | Reloading sample data into populated table | Fix reload strategy; do not drop constraints to hide errors |
+| Garbled Vietnamese text | File encoding or display environment | Verify UTF-8 on save/read and distinguish console display issues |
+| JDBC works but Mapper fails | Mapper registration, statement, or mapping error | Investigate MyBatis config after data foundation passes |
+| Returns all three rows instead of two | Incorrect filter condition | Check SQL and parameter names |
+| Right two rows but unstable order | Missing `ORDER BY` | Specify ordering in SQL |
 
-Một cách phân chia hữu ích:
+A helpful breakdown:
 
 ```text
-Không kết nối được
-    -> JDBC driver, URL, tài khoản
+Cannot connect
+    -> JDBC driver, URL, credentials
 
-Kết nối được nhưng không thấy bảng
-    -> Database, schema, vòng đời, khởi tạo
+Connects but table missing
+    -> Database, schema, lifecycle, initialization
 
-Thấy bảng nhưng dữ liệu sai
-    -> Script dữ liệu mẫu, nạp lặp, giao dịch
+Table exists but wrong data
+    -> Sample data script, repeated loading, transactions
 
-JDBC trả đúng nhưng Java nhận sai
-    -> Statement, tham số, ánh xạ kết quả, TypeHandler
+JDBC returns right data, Java receives wrong data
+    -> Statement, parameters, result mapping, TypeHandler
 ```
 
-Cách đi từ ngoài vào trong này giúp tránh chỉnh Mapper để xử lý một lỗi thực chất nằm ở database.
+Working from the outside in avoids tweaking Mappers to fix a bug that actually resides in the database.
 
-## 12. Những điều ví dụ tối thiểu chưa chứng minh
+## 12. What the Minimal Example Does Not Prove
 
-Chạy được ví dụ xác nhận một đường kết nối và ánh xạ cơ bản. Nó chưa chứng minh:
+Running the example confirms a basic connection and mapping path. It does not prove:
 
-- Câu SQL tương thích với hệ quản trị triển khai thực tế.
-- Truy vấn có hiệu năng tốt trên hàng triệu dòng.
-- Giao dịch nhiều thao tác có rollback đúng.
-- Cache có chính sách nhất quán phù hợp.
-- Batch có kích thước lô và cách xử lý lỗi đúng.
-- Các kiểu thời gian, enum hoặc dữ liệu đặc thù được chuyển đổi như nghiệp vụ yêu cầu.
+- The SQL is compatible with your actual deployment DBMS.
+- Queries perform well over millions of rows.
+- Multi-operation transactions roll back properly.
+- Caching has an appropriate consistency policy.
+- Batching uses proper batch sizes and error handling.
+- Date/time, enum, or specialized types convert as business rules require.
 
-Những nội dung đó cần được bổ sung bằng các bài học và kiểm thử phù hợp. Nền dữ liệu nhỏ, rõ ràng giúp việc bổ sung từng cơ chế dễ quan sát hơn vì bạn biết trạng thái ban đầu và kết quả mong đợi.
+Those aspects must be added through subsequent lessons and appropriate tests. A small, clear data foundation makes each added mechanism easier to observe because you know the initial state and expected results.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. Vì sao dùng cùng URL H2 trong một công cụ SQL chạy riêng chưa bảo đảm nhìn thấy bảng của ứng dụng?
-2. Nếu tạo bảng xong, đóng kết nối, rồi SELECT báo không thấy bảng, cần kiểm tra những gì trước?
-3. Vì sao dữ liệu mẫu cần có cả `ACTIVE` và `LOCKED`?
-4. Vì sao `CREATE TABLE IF NOT EXISTS` chưa đủ chứng minh schema hiện tại đúng?
-5. Tại sao `@Results` ánh xạ `display_name` sang `displayName` giúp ví dụ dễ kiểm chứng?
-6. Nếu chạy lại báo email trùng, có nên bỏ ràng buộc UNIQUE để ví dụ chạy qua không?
-7. Khi chuyển từ H2 sang hệ quản trị triển khai, phần nào cần được kiểm chứng lại?
+1. Why does using the same H2 URL in a separate SQL tool not guarantee seeing the application's tables?
+2. If you create a table, close the connection, and a `SELECT` reports the table is missing, what should you check first?
+3. Why does the sample data need both `ACTIVE` and `LOCKED` rows?
+4. Why is `CREATE TABLE IF NOT EXISTS` insufficient to prove the current schema is correct?
+5. Why does mapping `display_name` to `displayName` with `@Results` make the example easy to verify?
+6. If re-running reports duplicate emails, should you remove the `UNIQUE` constraint so the example runs through?
+7. When migrating from H2 to a deployment DBMS, what must be re-verified?
 
-**Gợi ý trả lời:**
+**Answer Key:**
 
-1. Cơ sở dữ liệu trong bộ nhớ gắn với môi trường tiến trình; URL cùng tên trong một JVM khác có thể tạo một database khác.
-2. Kiểm tra URL có thống nhất không, vòng đời database sau khi đóng kết nối, schema đang dùng và script đã được chạy đúng đích chưa.
-3. Để phát hiện câu SQL thiếu hoặc sai điều kiện lọc; kết quả kỳ vọng phải phân biệt được các trường hợp.
-4. Nó có thể giữ nguyên bảng cũ thiếu cột hoặc ràng buộc mà không sửa cấu trúc.
-5. Nó làm rõ cách chuyển tên cột thành tên thuộc tính, tránh phụ thuộc vào một tùy chọn ánh xạ tên ngầm chưa được giới thiệu.
-6. Không. Cần sửa quy trình nạp lại hoặc vòng đời database; ràng buộc là một phần hợp đồng dữ liệu.
-7. Kiểm chứng driver, URL, tài khoản, schema, cú pháp DDL/DML, kiểu dữ liệu, thời gian, ràng buộc và hành vi giao dịch trên hệ mục tiêu.
+1. An in-memory database is tied to a process environment; the same URL in another JVM can create a separate database.
+2. Check whether the URL is consistent, the database lifecycle after connection close, the active schema, and whether scripts ran against the right target.
+3. To catch SQL missing or mis-specifying the filter condition; expected results must distinguish between cases.
+4. It can preserve an old table missing columns or constraints without updating the structure.
+5. It makes column-to-property conversion explicit, avoiding reliance on an implicit naming option not yet introduced.
+6. No. Fix the reload process or database lifecycle; constraints are part of the data contract.
+7. Re-verify driver, URL, credentials, schema, DDL/DML syntax, data types, time handling, constraints, and transaction behavior on the target system.
 
-Hoàn thành bước thiết lập nghĩa là bạn có thể chỉ ra **dữ liệu nằm ở đâu, cấu trúc nào đang tồn tại, dữ liệu mẫu nào đã được nạp và câu SELECT nào xác nhận điều đó**. Từ nền tảng này, việc học Mapper, SqlSession, resultMap và các cơ chế truy cập dữ liệu nâng cao sẽ có một điểm xuất phát ổn định.
+Completing this setup means you can point to **where the data lives, which structure exists, which sample data was loaded, and which `SELECT` query confirms it**. From this foundation, learning Mappers, `SqlSession`, `resultMap`, and advanced data access mechanisms has a stable starting point.

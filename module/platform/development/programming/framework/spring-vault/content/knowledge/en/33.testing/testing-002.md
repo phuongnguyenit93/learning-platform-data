@@ -1,37 +1,37 @@
-# Kiểm thử ánh xạ dữ liệu mà không dùng secret thật
+# Testing Data Mapping Without Real Secrets
 
-Ứng dụng Java sử dụng **Spring Vault** thường ánh xạ phản hồi HashiCorp Vault thành DTO, cấu hình Spring Boot hoặc đối tượng nghiệp vụ: KV v2 trả dữ liệu dưới `data.data`, Database trả tài khoản kèm lease, Transit trả ciphertext, còn PKI trả chứng chỉ và có thể cả private key. Một lỗi ở tầng ánh xạ có thể khiến ứng dụng lấy sai đường dẫn, đánh mất TTL, nhận `null` như dữ liệu hợp lệ hoặc vô tình đưa bí mật vào log.
+Java applications using **Spring Vault** often map HashiCorp Vault responses into DTOs, Spring Boot configuration, or business objects: KV v2 returns data under `data.data`, Database returns credentials along with a lease, Transit returns ciphertext, and PKI returns certificates and possibly private keys. A bug at the mapping layer can cause the application to read the wrong path, lose the TTL, treat `null` as valid data, or accidentally print secrets to logs.
 
-Trong chương **Kiểm thử** của module `SPRING_VAULT`, bài này tập trung vào cách **kiểm tra mapping, validation, error handling và không rò rỉ dữ liệu mà không cần Vault production hay secret thật**. Chúng ta dùng **fixture tổng hợp**, JUnit 5, Mockito và Jackson để thử adapter đọc dữ liệu qua `VaultTemplate`/`VaultOperations`. Những bài kiểm thử này bổ sung, nhưng **không thay thế**, integration test với Vault thử nghiệm khi cần xác nhận ACL, auth, token/lease, Transit encryption hoặc PKI thật.
+In the **Testing** chapter of the `SPRING_VAULT` module, this lesson focuses on **testing mapping, validation, error handling, and leak prevention without needing production Vault or real secrets**. We use **synthetic fixtures**, JUnit 5, Mockito, and Jackson to test the adapter that reads data via `VaultTemplate`/`VaultOperations`. These tests complement, but **do not replace**, integration tests with a test Vault when you need to verify real ACLs, auth, token/lease behavior, Transit encryption, or PKI.
 
-> **Nguyên tắc:** Bài test ánh xạ chỉ cần biết **cấu trúc và ý nghĩa của dữ liệu**, không cần biết một mật khẩu, token, chứng chỉ hay khóa riêng thật. Nếu có thể kiểm chứng mapping bằng giá trị `FAKE_ONLY_...` hoặc dữ liệu không mang tính bí mật, tuyệt đối không copy giá trị từ Vault production vào repository.
+> **Principle:** Mapping tests only need to know the **structure and meaning of the data**, not a real password, token, certificate, or private key. Whenever you can verify mapping with `FAKE_ONLY_...` values or non-secret data, never copy values from production Vault into the repository.
 
-## 1. Mục tiêu và ranh giới kiểm thử
+## 1. Objectives and Testing Boundaries
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định **schema phản hồi** cho từng endpoint Vault và phần nào cần map.
-2. Tạo fixture JSON giả có đủ các lớp envelope, `data`, metadata, lease và version.
-3. Kiểm thử adapter Spring Vault bằng mock `VaultOperations` mà **không mở kết nối Vault**.
-4. Bắt lỗi nested `data`, sai kiểu, trường thiếu, phiên bản đã xóa và TTL bất hợp lệ.
-5. Kiểm chứng DTO và thông báo lỗi **không vô tình in secret**.
-6. Phân biệt test ánh xạ, HTTP contract test với stub và integration test với Vault lab.
+1. Identify the **response schema** for each Vault endpoint and which parts need mapping.
+2. Create fake JSON fixtures containing all envelope layers, `data`, metadata, leases, and versions.
+3. Test Spring Vault adapters using a mock `VaultOperations` without **opening a Vault connection**.
+4. Catch nested `data` errors, type mismatches, missing fields, deleted versions, and invalid TTLs.
+5. Verify that DTOs and error messages **do not accidentally print secrets**.
+6. Distinguish mapping tests, HTTP contract tests with stubs, and integration tests with a Vault lab.
 
-### Cái gì được và không được chứng minh?
+### What is and is not proven?
 
-| Loại kiểm thử | Chứng minh được | **Không** chứng minh được |
+| Test Type | What it proves | What it **does not** prove |
 |---|---|---|
-| Pure unit test mapper | Trường JSON/Map được đọc đúng, validation, DTO an toàn | Vault server thực sự trả schema đó trên mọi phiên bản |
-| Mock `VaultOperations` | Adapter gọi đúng path và xử lý `VaultResponse` hoặc lỗi trả về | Token Vault có policy phù hợp, TLS/network hoạt động |
-| Stub HTTP Vault API | HTTP method/path, status và parsing JSON theo contract đã dựng | Auth method, ACL, lease renewal và mật mã ở Vault thật |
-| Integration test với Vault dev/test | Engine configuration, policy, auth, KV version, Transit encrypt/decrypt, lease lifecycle | Mọi điều kiện production hoặc SLA |
-| Kiểm thử với production secrets | **Không phải lựa chọn phù hợp cho test mapping** | Tăng rủi ro lộ dữ liệu và khó tái lập |
+| Pure mapper unit test | JSON/Map fields are parsed correctly, validation, safe DTO | That the Vault server actually returns that schema on every version |
+| Mock `VaultOperations` | Adapter calls the right path and handles `VaultResponse` or thrown errors | That the Vault token has the right policy or that TLS/network works |
+| Stub HTTP Vault API | HTTP method/path, status, and JSON parsing against the defined contract | Auth methods, ACLs, lease renewal, and cryptography on a real Vault |
+| Integration test with Vault dev/test | Engine configuration, policies, auth, KV version, Transit encrypt/decrypt, lease lifecycle | All production conditions or SLAs |
+| Testing with production secrets | **Not an appropriate choice for mapping tests** | Increases data exposure risk and is hard to reproduce |
 
-Với đề bài **kiểm thử ánh xạ dữ liệu mà không dùng secret thật**, ba loại đầu thường đủ cho feedback nhanh; loại thứ tư chạy tách biệt khi cần xác minh hợp đồng end-to-end.
+For **testing data mapping without real secrets**, the first three types are usually sufficient for fast feedback; the fourth runs separately when end-to-end contract verification is required.
 
-## 2. Vì sao giả lập dữ liệu giúp kiểm thử tốt hơn?
+## 2. Why Synthetic Data Makes Testing Better
 
-Giả sử ứng dụng phải đọc cấu hình thanh toán từ KV v2:
+Suppose the application must read payment settings from KV v2:
 
 ```text
 Vault mount: secret/             (KV v2)
@@ -40,7 +40,7 @@ HTTP endpoint: GET /v1/secret/data/apps/payments
 Fields: partner_api_key, partner_base_url, max_attempts
 ```
 
-Không cần một API key thật để biết parser có đọc đúng `partner_api_key`, phân biệt `data` lồng nhau hoặc từ chối `max_attempts=-1`. Có thể dùng:
+You do not need a real API key to know whether the parser reads `partner_api_key` properly, distinguishes nested `data`, or rejects `max_attempts=-1`. You can use:
 
 ```json
 {
@@ -50,73 +50,73 @@ Không cần một API key thật để biết parser có đọc đúng `partner
 }
 ```
 
-`partner.invalid` dùng TLD `.invalid` dành cho tên miền không hợp lệ; ví dụ sẽ không vô tình trở thành endpoint đối tác thật. Giá trị có tiền tố `FAKE_ONLY` giúp reviewer, người đọc log và công cụ quét nhận ra dữ liệu cố ý dựng cho kiểm thử. Nó **không được dùng làm fallback credential trong production**.
+`partner.invalid` uses the `.invalid` TLD reserved for invalid domains; the example will never accidentally become a real partner endpoint. Values prefixed with `FAKE_ONLY` help reviewers, log readers, and scanners recognize data intentionally constructed for testing. They **must not be used as fallback credentials in production**.
 
-Giả lập còn giúp tạo ra trường hợp production rất khó chủ động tái hiện: trường bị thiếu, response có kiểu `String` thay vì `Integer`, token hết hạn, metadata báo version đã bị destroy hoặc request bị `403`.
+Synthetic data also helps create edge cases that are very difficult to reproduce deliberately in production: missing fields, responses containing a `String` instead of an `Integer`, expired tokens, metadata indicating a destroyed version, or `403` responses.
 
-## 3. Phân loại dữ liệu giả và quy tắc fixture
+## 3. Fake Data Classification and Fixture Rules
 
-| Loại dữ liệu | Fixture an toàn | Điều phải tránh |
+| Data Type | Safe Fixture | What to Avoid |
 |---|---|---|
-| API key/password | `FAKE_ONLY_NOT_A_REAL_API_KEY` | Bất kỳ credential lấy từ máy cá nhân, Vault lab dùng chung hoặc production |
-| Vault token | `FAKE_ONLY_TOKEN_NEVER_VALID` | Token `hvs...`/`s...`/JWT thật, kể cả đã hết hạn |
-| Token accessor | `FAKE_ONLY_ACCESSOR` | Accessor thật có thể dùng để quản trị khi kết hợp quyền Vault |
-| Transit ciphertext | `vault:v3:FAKE_ONLY_NOT_DECRYPTABLE` | Copy ciphertext thật từ khách hàng hoặc test decrypt với ciphertext giả |
-| PKI certificate/private key | `FAKE_CERT_TEXT_NOT_PEM` | Chép PEM private key production vào `src/test/resources` |
-| Username database | `fake_readonly_user` | Username production có thể tiết lộ hệ thống |
-| Tenant/request ID | `tenant-test-001` và UUID test | ID khách hàng thật hoặc raw audit trace |
-| Thời hạn/lease ID | `database/creds/readonly/FAKE_LEASE` | Lease ID trích từ Vault thật |
+| API key/password | `FAKE_ONLY_NOT_A_REAL_API_KEY` | Any credential taken from a personal machine, shared Vault lab, or production |
+| Vault token | `FAKE_ONLY_TOKEN_NEVER_VALID` | Real `hvs...`/`s...`/JWT tokens, even if expired |
+| Token accessor | `FAKE_ONLY_ACCESSOR` | Real accessors that could be used for administration when combined with Vault permissions |
+| Transit ciphertext | `vault:v3:FAKE_ONLY_NOT_DECRYPTABLE` | Copying real customer ciphertext or testing decrypt with fake ciphertext |
+| PKI certificate/private key | `FAKE_CERT_TEXT_NOT_PEM` | Copying production PEM private keys into `src/test/resources` |
+| Database username | `fake_readonly_user` | Production usernames that could reveal system details |
+| Tenant/request ID | `tenant-test-001` and test UUIDs | Real customer IDs or raw audit traces |
+| Lease duration/ID | `database/creds/readonly/FAKE_LEASE` | Lease IDs extracted from a real Vault |
 
-Fixture được phép **trông giống cấu trúc API** nhưng phải **không có khả năng truy cập hệ thống thật**. Với ciphertext, để xác nhận chuỗi có prefix có thể dùng giá trị giả, nhưng không khẳng định `vault:v3:FAKE_ONLY...` có thể được Vault giải mã. Khi cần kiểm tra tính đúng đắn mật mã, dùng Vault test riêng với plaintext giả và một Transit key chuyên cho môi trường đó.
+Fixtures may **resemble the API structure** but must have **no capability to access real systems**. For ciphertext, you can use a dummy value to verify string prefixes, but never claim `vault:v3:FAKE_ONLY...` can be decrypted by Vault. When you need to verify cryptographic correctness, use a dedicated test Vault with dummy plaintext and a Transit key dedicated to that environment.
 
-### Các nguyên tắc version control
+### Version control rules
 
-- Chỉ commit các fixture do test tạo ra hoặc được review là dữ liệu tổng hợp.
-- Không chụp snapshot nguyên `VaultResponse`, `VaultTokenResponse`, response PKI `issue` hoặc response Database credentials khi chạy với Vault thật.
-- Không đặt `VAULT_TOKEN`, `SECRET_ID`, plaintext Transit hoặc private key trong `application-test.yml`.
-- Tắt log request/response body, hoặc thay bằng dữ liệu đã làm sạch trước khi lưu fixture.
-- Chạy secret scanning trên pull request để phát hiện dữ liệu vô tình được đưa vào test source; kết quả scan không thay việc review.
-- Đừng dùng `@Disabled` để giữ một bài test yêu cầu secret thật trong code rồi chờ người khác bật lại.
+- Only commit test-generated fixtures or data reviewed as synthetic.
+- Do not snapshot raw `VaultResponse`, `VaultTokenResponse`, PKI `issue` responses, or Database credentials responses from a real Vault run.
+- Do not put `VAULT_TOKEN`, `SECRET_ID`, Transit plaintext, or private keys in `application-test.yml`.
+- Disable request/response body logging, or sanitize data before saving fixtures.
+- Run secret scanning on pull requests to catch data accidentally added to test sources; scan results do not replace code review.
+- Do not use `@Disabled` to keep a test requiring real secrets in the codebase waiting for someone else to re-enable it.
 
-## 4. Sơ đồ chiến lược kiểm thử ánh xạ
+## 4. Mapping Test Strategy Diagram
 
 ```mermaid
 flowchart TD
-    F["JSON fixture tổng hợp<br/>không chứa credential thật"] --> J["Jackson schema tests"]
-    F --> H["Stub HTTP API nếu cần"]
-    M["Mockito: VaultOperations<br/>không có network"] --> A["Adapter Spring Vault"]
+    F["Synthetic JSON fixtures<br/>no real credentials"] --> J["Jackson schema tests"]
+    F --> H["Stub HTTP API if needed"]
+    M["Mockito: VaultOperations<br/>no network"] --> A["Spring Vault Adapter"]
     H --> A
     J --> C["Contract assertions"]
     A --> C
-    C --> V{"Trường bắt buộc và kiểu hợp lệ?"}
-    V -->|Có| D["DTO nghiệp vụ<br/>toString() redacted"]
-    V -->|Không| E["Exception an toàn<br/>không chứa data secret"]
+    C --> V{"Required fields and types valid?"}
+    V -->|Yes| D["Business DTO<br/>toString() redacted"]
+    V -->|No| E["Safe exception<br/>no secret data"]
     D --> R["Unit/contract CI"]
     E --> R
 ```
 
-Hãy để adapter thực hiện **một nhiệm vụ rõ ràng**: đọc đúng path, bỏ phần envelope/lớp lồng đúng quy tắc, validate các trường bắt buộc và tạo DTO. Phần gọi HTTP và phần ánh xạ có thể kiểm tra riêng để lỗi dễ định vị.
+Keep the adapter focused on **one clear responsibility**: reading the right path, unwrapping envelope/nested layers properly, validating required fields, and constructing the DTO. The HTTP call part and the mapping part can be tested separately so failures are easy to pinpoint.
 
-## 5. Mẫu cấu trúc response cần ghi nhớ
+## 5. Response Structure Patterns to Remember
 
-Mỗi secrets engine có payload riêng dù cùng được gọi qua Vault HTTP API:
+Each secrets engine has its own payload even though all are called via the Vault HTTP API:
 
-| Endpoint | Vị trí dữ liệu cần lấy trong JSON thô | Điểm dễ map sai |
+| Endpoint | Data location in raw JSON | Common mapping pitfalls |
 |---|---|---|
-| KV v1: `GET legacy/apps/payments` | `data.partner_api_key` | Không có `data` lồng kiểu KV v2 |
-| KV v2: `GET secret/data/apps/payments` | `data.data.partner_api_key` | `data.metadata.version` không phải key version Transit |
-| Database: `GET database/creds/readonly` | `data.username`, `data.password` | `lease_id`/`lease_duration` ở envelope ngoài `data` |
-| Transit: `POST transit/encrypt/customer-pii` | `data.ciphertext` | Giá trị là ciphertext opaque, không phải plaintext |
-| Transit decrypt | `data.plaintext` | Trường này là Base64 của dữ liệu gốc; không log |
-| PKI: `POST pki/issue/server` | `data.certificate`, `data.serial_number` | Có thể có `private_key`; không snapshot |
-| Auth: `POST auth/.../login` | `auth.client_token` | Không phải `data.client_token` |
-| Response wrapping | `wrap_info.token` | Phản hồi đã bọc **không chứa bí mật gốc** để map ngay |
+| KV v1: `GET legacy/apps/payments` | `data.partner_api_key` | No nested `data` wrapper like KV v2 |
+| KV v2: `GET secret/data/apps/payments` | `data.data.partner_api_key` | `data.metadata.version` is not a Transit key version |
+| Database: `GET database/creds/readonly` | `data.username`, `data.password` | `lease_id`/`lease_duration` are on the outer envelope outside `data` |
+| Transit: `POST transit/encrypt/customer-pii` | `data.ciphertext` | Value is opaque ciphertext, not plaintext |
+| Transit decrypt | `data.plaintext` | This field is Base64 of the original data; do not log |
+| PKI: `POST pki/issue/server` | `data.certificate`, `data.serial_number` | May include `private_key`; do not snapshot |
+| Auth: `POST auth/.../login` | `auth.client_token` | Not `data.client_token` |
+| Response wrapping | `wrap_info.token` | Wrapped response **does not contain the underlying secret** for immediate mapping |
 
-Các đường dẫn trên giả định mount `legacy/`, `secret/`, `database/`, `transit/` và `pki/`. Dự án có thể đổi mount; fixture/path trong test phải khớp cấu hình đang được triển khai.
+The paths above assume mounts `legacy/`, `secret/`, `database/`, `transit/`, and `pki/`. Projects may change mount names; fixtures/paths in tests must match the deployed configuration.
 
-### KV v2: fixture hợp đồng JSON toàn phần
+### KV v2: full JSON contract fixture
 
-Đây là một response hợp lệ ở mức **cấu trúc minh họa**, mọi giá trị secret đều giả:
+This is a valid response at the **illustrative structural** level, with all secret values faked:
 
 ```json
 {
@@ -140,13 +140,13 @@ Các đường dẫn trên giả định mount `legacy/`, `secret/`, `database/`
 }
 ```
 
-Với KV v2, `data.data` chứa **nội dung bí mật**, còn `data.metadata` chứa **trạng thái version**. Không xem `lease_duration=0` ở outer envelope như lỗi của KV tĩnh: KV v2 không cấp dynamic lease cho từng bản ghi như Database secrets engine.
+With KV v2, `data.data` contains the **secret content**, while `data.metadata` contains the **version state**. Do not treat `lease_duration=0` on the outer envelope as an error for static KV: KV v2 does not issue dynamic leases per entry like the Database secrets engine.
 
-## 6. Thiết kế adapter có thể test mà không gọi Vault
+## 6. Designing an Adapter Testable Without Calling Vault
 
-Ví dụ sau dùng `VaultOperations.read(String)` thay vì API KV chuyên biệt để minh họa rõ **hai lớp `data`**. Ứng dụng production cũng có thể dùng `opsForVersionedKeyValue("secret").get(...)` và `Versioned<T>`; khi đó mock interface versioned tương ứng, không tự tách `data.data` thêm lần nữa.
+The following example uses `VaultOperations.read(String)` rather than the specialized KV API to clearly illustrate the **two `data` layers**. Production applications can also use `opsForVersionedKeyValue("secret").get(...)` and `Versioned<T>`; in that case, mock the versioned interface directly and do not unwrap `data.data` again.
 
-### 6.1. DTO không tự in secret
+### 6.1. A DTO that does not print secrets
 
 ```java
 import java.net.URI;
@@ -181,9 +181,9 @@ record PaymentSettings(
 }
 ```
 
-Đây là DTO **minh họa** dùng Java record. `toString()` của record mặc định sẽ in toàn bộ thành phần, bao gồm `partnerApiKey`; override là một biện pháp phòng thủ. Hạn chế log/serialize DTO ngay cả khi đã override `toString()` vì JSON serializer vẫn có thể xuất field credential nếu người lập trình đưa DTO ra REST API.
+This is an **illustrative** DTO using a Java record. A record's default `toString()` prints all components, including `partnerApiKey`; overriding it is a defensive measure. Avoid logging/serializing the DTO even when `toString()` is overridden because a JSON serializer can still output credential fields if a developer returns the DTO from a REST API.
 
-### 6.2. Adapter đọc Vault response và validate schema
+### 6.2. Adapter reading Vault responses and validating schemas
 
 ```java
 import java.net.URI;
@@ -208,8 +208,8 @@ final class PaymentSettingsAdapter {
             throw new IllegalStateException("Required KV key not found");
         }
 
-        // VaultResponse#getData() đã bỏ lớp envelope ngoài cùng.
-        // Với KV v2, map này còn chứa "data" và "metadata".
+        // VaultResponse#getData() already unwraps the outermost envelope.
+        // For KV v2, this map still contains "data" and "metadata".
         Map<String, Object> outer = response.getData();
         Map<?, ?> secret = requiredMap(outer.get("data"), "data");
         Map<?, ?> metadata =
@@ -228,7 +228,7 @@ final class PaymentSettingsAdapter {
         int attempts = requiredPositiveInt(secret, "max_attempts");
         int version = requiredPositiveInt(metadata, "version");
 
-        // URI và range được validate trong PaymentSettings.
+        // URI and range are validated inside PaymentSettings.
         return new PaymentSettings(
                 apiKey, URI.create(baseUrl), attempts, version);
     }
@@ -243,7 +243,7 @@ final class PaymentSettingsAdapter {
     private static String requiredText(Map<?, ?> map, String name) {
         Object value = map.get(name);
         if (!(value instanceof String s) || s.isBlank()) {
-            // Không đưa value thật vào thông báo lỗi.
+            // Do not include the actual value in the error message.
             throw new IllegalStateException("Invalid field " + name);
         }
         return s;
@@ -260,10 +260,10 @@ final class PaymentSettingsAdapter {
 }
 ```
 
-**Điểm cần nhớ khi test:** `VaultResponse.getData()` là map tương ứng phần `data` của envelope JSON, nên unit test phải stub nó thành:
+**Key point when testing:** `VaultResponse.getData()` is the map corresponding to the `data` field of the JSON envelope, so unit tests must stub it as:
 
 ```text
-Map được VaultResponse#getData() trả về:
+Map returned by VaultResponse#getData():
   data:
     partner_api_key: FAKE_ONLY_...
     partner_base_url: https://partner.invalid
@@ -274,11 +274,11 @@ Map được VaultResponse#getData() trả về:
     deletion_time: ""
 ```
 
-Không giả lập nó thành toàn bộ HTTP response có `request_id`, `lease_id` ở ngoài. Nếu làm vậy, test của adapter có thể bị "sai một lớp" dù fixture JSON gốc đúng.
+Do not stub it as the entire HTTP response with outer `request_id` and `lease_id`. Doing so makes the adapter test "off by one layer" even when the original JSON fixture is right.
 
-## 7. JUnit 5 + Mockito: kiểm thử mapper không cần Vault server
+## 7. JUnit 5 + Mockito: Testing Mappers Without a Vault Server
 
-### 7.1. Test case thành công
+### 7.1. Happy-path test case
 
 ```java
 import java.net.URI;
@@ -374,30 +374,30 @@ class PaymentSettingsAdapterTest {
 }
 ```
 
-**Tại sao test này không kết nối tới Vault?** `vault` là Mockito mock; `read(...)` không gửi network request. Dữ liệu trong `when(...).thenReturn(...)` là Map do test dựng, không đi từ Vault thật. Vì vậy bài test chạy nhanh, không cần `VAULT_ADDR` hay `VAULT_TOKEN`, và có thể chạy trong CI không có network.
+**Why does this test not connect to Vault?** `vault` is a Mockito mock; `read(...)` sends no network request. The data in `when(...).thenReturn(...)` is a Map built by the test, not coming from a real Vault. Thus the test runs fast, needs neither `VAULT_ADDR` nor `VAULT_TOKEN`, and can run in offline CI.
 
-### 7.2. Những trường hợp lỗi nhất thiết phải thêm
+### 7.2. Error cases that must be added
 
-| Input giả lập | Kết quả đúng |
+| Simulated input | Expected outcome |
 |---|---|
-| `vault.read(PATH)` trả `null` | Không tạo DTO; báo thiếu key theo contract |
-| `response.getData()` là `null` | Báo thiếu dữ liệu, không dùng giá trị mặc định |
-| `data` chứa `String` thay vì `Map` | Từ chối schema sai |
-| `metadata` bị thiếu hoặc không phải `Map` | Từ chối; không tự đặt version = 0 |
-| `partner_api_key` thiếu hoặc rỗng | Từ chối, không ghi giá trị vào exception |
-| `max_attempts` = `"3"` (String) | Từ chối nếu contract yêu cầu Integer, không tự ép kiểu mơ hồ |
-| `max_attempts` = -1 | Từ chối do range không hợp lệ |
-| `partner_base_url` không phải HTTPS | Từ chối theo policy của ứng dụng |
-| `metadata.version` = 0 | Từ chối version không hợp lệ |
-| `metadata.destroyed` = true | Không coi version là dữ liệu đang dùng được |
-| `metadata.deletion_time` khác chuỗi rỗng | Không coi version đang sẵn sàng |
-| Spring Vault ném exception khi đọc | Bubble/map sang lỗi an toàn, không fallback secret thật |
+| `vault.read(PATH)` returns `null` | Do not create DTO; report missing key per contract |
+| `response.getData()` is `null` | Report missing data; do not use default values |
+| `data` contains a `String` instead of a `Map` | Reject invalid schema |
+| `metadata` missing or not a `Map` | Reject; do not default version = 0 |
+| `partner_api_key` missing or blank | Reject without putting the value in the exception |
+| `max_attempts` = `"3"` (String) | Reject if the contract requires Integer; do not silently coerce |
+| `max_attempts` = -1 | Reject due to invalid range |
+| `partner_base_url` is not HTTPS | Reject per application policy |
+| `metadata.version` = 0 | Reject invalid version |
+| `metadata.destroyed` = true | Do not treat the version as usable data |
+| `metadata.deletion_time` non-empty string | Do not treat the version as available |
+| Spring Vault throws exception on read | Propagate/map to a safe error; do not fall back to real secrets |
 
-Các giá trị phải được chọn từ **hợp đồng dữ liệu thực tế**. Nếu config cho phép `max_attempts=0` thì sửa validation và test theo nghiệp vụ thay vì sao chép range minh họa.
+Values must be chosen from the **actual data contract**. If configuration allows `max_attempts=0`, adjust validation and tests to match business rules instead of copying the illustrative range.
 
-## 8. Kiểm thử cấu trúc JSON bằng Jackson, không cần Spring Context
+## 8. Testing JSON Structure with Jackson Without a Spring Context
 
-Mock `VaultOperations` chứng minh cách adapter xử lý `VaultResponse`, nhưng không chứng minh rằng fixture HTTP chứa đúng số lớp `data`. Có thể thêm pure JSON contract tests với Jackson:
+Mocking `VaultOperations` proves how the adapter handles `VaultResponse`, but does not prove that the HTTP fixture contains the right number of `data` layers. You can add pure JSON contract tests with Jackson:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -410,7 +410,7 @@ class VaultResponseShapeTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    // Mọi giá trị chỉ là dữ liệu minh họa do test tạo.
+    // All values are illustrative test-generated data only.
     private static final String KV2_JSON = """
         {
           "data": {
@@ -440,9 +440,9 @@ class VaultResponseShapeTest {
 }
 ```
 
-Đoạn test dùng `JsonNode.at(...)` theo JSON Pointer. Nếu API key bị đọc nhầm tại `/data/partner_api_key`, đường dẫn thiếu một lớp và `isMissingNode()` sẽ giúp làm rõ lỗi. `JsonNode.asInt()` có thể chuyển đổi kiểu khi dữ liệu là chuỗi; nếu contract bắt buộc JSON number, cần thêm `isInt()`/`isIntegralNumber()` trước khi lấy số. Không để coercion âm thầm che lỗi schema.
+The test uses `JsonNode.at(...)` with JSON Pointers. If the API key is mistakenly read at `/data/partner_api_key`, the path is missing one layer and `isMissingNode()` makes the error clear. `JsonNode.asInt()` can convert strings to numbers; if the contract requires a JSON number, also check `isInt()`/`isIntegralNumber()` before reading the number. Do not let silent coercion hide schema bugs.
 
-### KV v1 và KV v2 không thể dùng chung đường dẫn JSON
+### KV v1 and KV v2 cannot share the same JSON path
 
 ```json
 {
@@ -452,13 +452,13 @@ class VaultResponseShapeTest {
 }
 ```
 
-Đây là cấu trúc KV v1, secret nằm tại `/data/partner_api_key`. Với KV v2, secret nằm tại `/data/data/partner_api_key`. Test nên xác minh **cả đường dẫn đúng lẫn đường dẫn sai** để tránh dùng nhầm mapper khi chuyển backend từ KV v1 sang KV v2.
+This is the KV v1 structure, where the secret is at `/data/partner_api_key`. In KV v2, the secret is at `/data/data/partner_api_key`. Tests should verify **both the right path and the wrong path** to avoid using the wrong mapper when migrating a backend from KV v1 to KV v2.
 
-## 9. Kiểm thử response riêng theo từng engine
+## 9. Testing Engine-Specific Responses
 
-### 9.1. Database: credential giả nhưng lease phải đúng
+### 9.1. Database: fake credentials, accurate lease
 
-Fixture tổng hợp:
+Synthetic fixture:
 
 ```json
 {
@@ -472,15 +472,15 @@ Fixture tổng hợp:
 }
 ```
 
-Các assertion quan trọng:
+Important assertions:
 
-- `username` và `password` được map từ `data`, còn `lease_id` và `lease_duration` được lấy từ **envelope ngoài**.
-- Nếu application yêu cầu **dynamic credentials**, không chấp nhận thiếu `lease_id` hoặc TTL không dương. Với **static database credentials**, contract/expiry có thể khác; không áp điều kiện này cho mọi endpoint `database/*`.
-- Không serialise DTO credential vào log hoặc trả nguyên từ REST controller.
-- Kiểm thử logic chuyển `lease_duration` từ **giây** sang `Duration`; tránh hiểu nhầm 3600 là milliseconds.
-- Test expiry/renew ở lớp clock/lifecycle bằng fake `Clock`, không phải bằng một mật khẩu thật hoặc đợi nguyên một giờ.
+- `username` and `password` are mapped from `data`, while `lease_id` and `lease_duration` are read from the **outer envelope**.
+- If the application requires **dynamic credentials**, reject a missing `lease_id` or non-positive TTL. For **static database credentials**, the contract/expiry may differ; do not apply this rule to every `database/*` endpoint.
+- Do not serialize credential DTOs to logs or return them directly from a REST controller.
+- Test the conversion of `lease_duration` from **seconds** to `Duration`; avoid mistaking 3600 for milliseconds.
+- Test expiry/renewal at the clock/lifecycle layer using a fake `Clock`, not with a real password or by waiting an entire hour.
 
-Code test Jackson mẫu:
+Sample Jackson test code:
 
 ```java
 String json = """
@@ -503,11 +503,11 @@ assertTrue(root.path("renewable").asBoolean());
 assertTrue(root.path("data").path("lease_id").isMissingNode());
 ```
 
-Đây là **đoạn nằm trong phương thức test** nên cần imports JUnit/Jackson như test ở mục 8. Không dùng `Thread.sleep(3600_000)` để kiểm tra lease hết hạn; test tính toán timeout bằng `Clock.fixed(...)` rồi test integration với lease TTL ngắn trong môi trường Vault lab riêng.
+This is a **snippet inside a test method** and requires JUnit/Jackson imports as in section 8. Do not use `Thread.sleep(3600_000)` to test lease expiration; test timeout calculations with `Clock.fixed(...)` and then run integration tests with a short-TTL lease in a dedicated Vault lab environment.
 
-### 9.2. Transit: không thể kiểm chứng mật mã bằng ciphertext giả
+### 9.2. Transit: cryptography cannot be verified with fake ciphertext
 
-Phản hồi encrypt giả:
+Fake encrypt response:
 
 ```json
 {
@@ -518,28 +518,28 @@ Phản hồi encrypt giả:
 }
 ```
 
-Test ánh xạ hợp lệ có thể xác minh:
+Valid mapping tests can verify:
 
-- Trường `ciphertext` là chuỗi không rỗng, giữ nguyên prefix `vault:vN:`.
-- `key_version` là version của **khóa Transit**, không phải `KV v2 metadata.version`.
-- Không cắt bỏ tiền tố khi lưu ciphertext.
-- Adapter không log plaintext đầu vào, ciphertext đầu ra hoặc Vault token.
-- Token encrypt-only không có quyền decrypt là một **security invariant**, nhưng mock chỉ giúp kiểm tra code không gọi decrypt; nó không chứng minh Vault ACL thực tế.
+- The `ciphertext` field is a non-empty string preserving the `vault:vN:` prefix.
+- `key_version` is the **Transit key** version, not `KV v2 metadata.version`.
+- The prefix is not stripped when storing ciphertext.
+- The adapter does not log input plaintext, output ciphertext, or Vault tokens.
+- An encrypt-only token lacking decrypt permission is a **security invariant**, though mocks only check that code does not call decrypt; they do not prove real Vault ACLs.
 
-**Không** viết test kỳ vọng Vault decrypt thành công với `FAKE_ONLY_NOT_DECRYPTABLE`. Muốn kiểm tra encrypt → decrypt, dùng Transit key và hai token được cấp trong **Vault thử nghiệm** với dữ liệu không nhạy cảm:
+**Do not** write tests expecting Vault to successfully decrypt `FAKE_ONLY_NOT_DECRYPTABLE`. To verify encrypt → decrypt, use a Transit key and two tokens issued in a **test Vault** with non-sensitive data:
 
 ```text
 plaintext: "hello-from-test" (UTF-8)
-Vault Transit encrypt -> ciphertext thật nhưng chỉ thuộc môi trường test
-Vault Transit decrypt -> bytes ban đầu
+Vault Transit encrypt -> real ciphertext belonging only to the test environment
+Vault Transit decrypt -> original bytes
 assert decrypted bytes == original bytes
 ```
 
-Kết quả mã hóa có thể khác nhau giữa hai lần gọi do IV/nonce; không so sánh ciphertext bằng `equals` để khẳng định hai plaintext giống nhau.
+Encryption output can differ between two calls due to IV/nonce; do not compare ciphertext with `equals` to assert two plaintexts are identical.
 
-### 9.3. PKI: phân biệt ánh xạ và tính hợp lệ mật mã
+### 9.3. PKI: distinguishing field mapping from cryptographic validity
 
-Fixture để kiểm tra **tên field**:
+Fixture to test **field names**:
 
 ```json
 {
@@ -553,15 +553,15 @@ Fixture để kiểm tra **tên field**:
 }
 ```
 
-Test mapping có thể khẳng định `certificate`/`serial_number` được đọc đúng và `private_key` không bị log hoặc xuất sang API khác. **Fixture trên không phải PEM/X.509 hợp lệ** nên không dùng để test `CertificateFactory` hoặc TLS handshake.
+Mapping tests can verify `certificate`/`serial_number` are parsed properly and `private_key` is not logged or exposed to other APIs. **The fixture above is not valid PEM/X.509** and must not be used to test `CertificateFactory` or TLS handshakes.
 
-Nếu cần kiểm tra **parse X.509**, hãy tạo chứng chỉ **tự ký chỉ dùng trong test** bằng CA/test tool cô lập hoặc dùng chứng chỉ public-test không gắn credential thật, xác định rõ `notBefore/notAfter`/SAN. Với API PKI `sign`, private key thường do client tạo từ trước qua CSR, nên không giả định mọi phản hồi PKI đều chứa `private_key`.
+If you need to test **X.509 parsing**, generate a **test-only self-signed** certificate using an isolated CA/test tool or use a public-test certificate with no real credentials attached, checking `notBefore/notAfter`/SAN explicitly. With the PKI `sign` API, the private key is typically generated client-side beforehand via CSR, so do not assume every PKI response includes `private_key`.
 
-Nếu code thực sử dụng `VaultPkiOperations`/`CertificateBundle`, hãy mock kết quả ở lớp operations hoặc dựng fixture tương thích response `issue/sign`. Đừng buộc integration test PKI phải hoạt động bằng cách commit private key có khả năng dùng thật trong repository.
+If production code uses `VaultPkiOperations`/`CertificateBundle`, mock results at the operations layer or build fixtures compatible with `issue/sign` responses. Do not make PKI integration tests work by committing usable real private keys into the repository.
 
-### 9.4. Authentication và response wrapping
+### 9.4. Authentication and response wrapping
 
-Hai cấu trúc dễ bị nhầm:
+Two structures that are easily confused:
 
 ```json
 {
@@ -584,27 +584,27 @@ Hai cấu trúc dễ bị nhầm:
 }
 ```
 
-Test phải chỉ rõ **auth token thực** nằm tại `/auth/client_token`, còn wrapping token nằm tại `/wrap_info/token` và chỉ có mục đích unwrap một lần. **Không** đưa wrapping token vào mock session như thể đó là token có quyền đọc KV. Test mapping không chứng minh TTL hoặc one-time unwrap thực sự; cần Vault lab để xác nhận.
+Tests must make clear that the **actual auth token** is at `/auth/client_token`, whereas the wrapping token is at `/wrap_info/token` and is only for single-use unwrapping. **Do not** pass a wrapping token into a mock session as if it were a token with KV read permissions. Mapping tests do not prove real TTLs or one-time unwrap behavior; a Vault lab is required to confirm that.
 
-## 10. HTTP contract test với stub server, vẫn không có Vault thật
+## 10. HTTP Contract Tests with a Stub Server, Still Without a Real Vault
 
-Unit test mock `VaultOperations` không chạm transport, nên sẽ không phát hiện sai HTTP method/path hoặc deserialization thực. Khi cần kiểm tra tầng HTTP, có thể dùng **WireMock**, `MockWebServer` hoặc `MockRestServiceServer` phù hợp với Spring HTTP client của dự án:
+Unit tests mocking `VaultOperations` do not touch the transport layer, so they will not catch wrong HTTP methods/paths or real deserialization bugs. When you need to test the HTTP layer, use **WireMock**, `MockWebServer`, or `MockRestServiceServer` matching the project's Spring HTTP client:
 
 ```mermaid
 sequenceDiagram
     participant T as JUnit test
     participant A as Spring Vault adapter/client
     participant S as Local HTTP stub
-    T->>S: Đăng ký GET /v1/secret/data/apps/payments
-    Note over S: Trả JSON fixture giả
-    T->>A: Gọi readRequired()
-    A->>S: HTTP GET + fake token (nếu cần)
+    T->>S: Register GET /v1/secret/data/apps/payments
+    Note over S: Return synthetic JSON fixture
+    T->>A: Call readRequired()
+    A->>S: HTTP GET + fake token (if needed)
     S-->>A: HTTP 200 + data.data, metadata
-    A-->>T: PaymentSettings đã validate
+    A-->>T: Validated PaymentSettings
     T->>S: Verify request method/path
 ```
 
-Ví dụ **hợp đồng stub ở dạng mô tả**:
+Example **descriptive stub contract**:
 
 ```text
 stub:
@@ -613,30 +613,30 @@ stub:
   response:
     status: 200
     content-type: application/json
-    body: <KV v2 fixture tổng hợp ở mục 5>
+    body: <synthetic KV v2 fixture from section 5>
 
 assert:
-  - client gọi đúng path và method
-  - DTO có partnerBaseUrl https://partner.invalid
+  - client calls exact path and method
+  - DTO has partnerBaseUrl https://partner.invalid
   - version == 4
-  - không gọi /v1/secret/apps/payments (đường KV v1)
-  - không có kết nối tới Vault thật
+  - does not call /v1/secret/apps/payments (KV v1 path)
+  - no connection to real Vault
 ```
 
-Điều kiện tiên quyết là **trỏ VaultEndpoint của client test vào localhost của stub**, không để URL production được kế thừa từ `VAULT_ADDR` của máy CI. Stub có thể nhận một token giả do `SimpleSessionManager` hoặc cấu hình test cung cấp; token đó chỉ tồn tại để hoàn thành hợp đồng HTTP mock, không dùng với Vault thật.
+A prerequisite is **pointing the test client's VaultEndpoint to the stub's localhost**, rather than inheriting a production URL from `VAULT_ADDR` on the CI machine. The stub can accept a fake token provided by `SimpleSessionManager` or test configuration; that token exists solely to satisfy the mock HTTP contract and is not used with a real Vault.
 
-Với test `403`/`404`/`429` hoặc `5xx`, stub trả status tương ứng và adapter phải giữ nguyên phân loại lỗi. **Không** tự đổi mọi `403` thành "key không tồn tại" hoặc retry `400` do schema lỗi. Kiểm tra exception không chứa JSON body có credential.
+When testing `403`/`404`/`429` or `5xx`, the stub returns the corresponding status code and the adapter must preserve the error classification. **Do not** convert every `403` into "key not found" or retry a `400` caused by a schema error. Verify exceptions do not contain JSON bodies with credentials.
 
-### Hạn chế của HTTP stub
+### Limitations of HTTP stubs
 
-- Stub **không thực thi Vault ACL**; một token giả có thể "thành công" dù chẳng có policy thực.
-- Stub **không quản lý leases hay TTL**; mọi mốc thời gian đều do test dựng.
-- Stub **không xác nhận Transit ciphertext/PKI certificate** hợp lệ.
-- Stub **không cung cấp bằng chứng** về Vault version, storage backend, network TLS hoặc performance production.
+- Stubs **do not enforce Vault ACLs**; a fake token can "succeed" even with no real policies.
+- Stubs **do not manage leases or TTLs**; all timestamps are fabricated by the test.
+- Stubs **do not validate Transit ciphertext/PKI certificates**.
+- Stubs **provide no evidence** about Vault version, storage backend, network TLS, or production performance.
 
-Muốn xác thực các giới hạn đó, phải chạy integration test riêng với Vault dev/test và token có quyền tối thiểu.
+To verify those aspects, you must run separate integration tests with Vault dev/test and least-privilege tokens.
 
-## 11. Cách tổ chức test suite trong dự án
+## 11. Organizing the Test Suite in a Project
 
 ```text
 src/
@@ -657,11 +657,11 @@ src/
       pki-issue-fake.json
 ```
 
-Đường dẫn trên chỉ là **cấu trúc gợi ý**, không phải yêu cầu tạo các file này trong bài hiện tại. Nếu dự án chưa có những file đó, lập test fixture bằng text block trong test cũng được; tránh phát tán giá trị credential thật chỉ để tạo snapshot.
+The paths above are a **suggested structure**, not a requirement to create these files in this lesson. If the project does not yet have those files, defining test fixtures with Java text blocks inline is fine; avoid spreading real credential values just to build snapshots.
 
-### Dependency test
+### Test dependencies
 
-Với một ứng dụng Spring Boot thường có:
+A Spring Boot application typically has:
 
 ```gradle
 dependencies {
@@ -670,11 +670,11 @@ dependencies {
 }
 ```
 
-`spring-boot-starter-test` thường đã cung cấp JUnit Jupiter, AssertJ và Mockito; kiểm tra dependency management của phiên bản Spring Boot thực tế. Nếu dùng HTTP stub, thêm dependency **chỉ cho test** của công cụ đã chọn (WireMock/MockWebServer) theo version tương thích với stack HTTP của dự án. Không đưa thư viện fake server hoặc fixture vào production artifact.
+`spring-boot-starter-test` usually provides JUnit Jupiter, AssertJ, and Mockito; check the dependency management of your actual Spring Boot version. If using an HTTP stub, add a **test-only** dependency for your chosen tool (WireMock/MockWebServer) compatible with the project's HTTP stack. Never include fake server libraries or fixtures in production artifacts.
 
-## 12. Test an toàn: exception, log và JSON serialization
+## 12. Security Testing: Exceptions, Logs, and JSON Serialization
 
-Không dùng `toString()` của DTO để hiển thị credential. Kiểm tra trong unit test:
+Do not rely on a DTO's `toString()` to display credentials. Check in a unit test:
 
 ```java
 PaymentSettings settings = adapter.readRequired();
@@ -683,9 +683,9 @@ String marker = "FAKE_ONLY_NOT_A_REAL_API_KEY";
 assertFalse(settings.toString().contains(marker));
 ```
 
-Nhưng assertion này **chưa đủ**: Jackson serialize record bằng accessor và vẫn có thể xuất `partnerApiKey`. Để tránh lộ secret qua REST response, nên giữ DTO secrets ở package nội bộ, không trả từ controller; nếu có DTO công khai thì tạo một kiểu **riêng không có trường secret**. Một test có thể kiểm tra serialized public DTO không chứa marker.
+However, this assertion is **not enough**: Jackson serializes records via accessors and can still output `partnerApiKey`. To avoid leaking secrets via REST responses, keep secret DTOs package-private/internal and never return them from controllers; if a public DTO is needed, create a **separate type without secret fields**. A test can verify the serialized public DTO does not contain the marker.
 
-Ví dụ kiểm tra kiểu dữ liệu công khai:
+Example checking the public type:
 
 ```java
 record PublicPaymentConfig(String partnerBaseUrl, int maxAttempts) {}
@@ -699,106 +699,106 @@ assertFalse(publicJson.contains(marker));
 assertFalse(publicJson.contains("partnerApiKey"));
 ```
 
-Đây cũng là **đoạn trong phương thức test** dùng imports/Jackson như trên.
+This is also a **snippet inside a test method** using imports/Jackson as above.
 
-**Log safety** cần kiểm thử tại nguồn ghi log thật, không chỉ xem `toString()`: với log appender test, kích hoạt một path success/error có marker giả và khẳng định log/traces không có marker. Không log raw `VaultResponse` khi debug `404`, vì ở cùng code path thành công nó có thể chứa secret thật. Cấu hình HTTP client tracing phải tắt capture header `X-Vault-Token` và request/response body của các endpoint có secrets.
+**Log safety** must be tested at the actual logging sink, not just by inspecting `toString()`: using a test log appender, trigger a success/error path containing the fake marker and assert logs/traces do not contain the marker. Do not log raw `VaultResponse` when debugging `404`, because on the same code path for a successful call it could contain real secrets. HTTP client tracing configuration must disable capturing the `X-Vault-Token` header and request/response bodies of endpoints carrying secrets.
 
-### Không để test tự ý kết nối Vault production
+### Preventing tests from accidentally connecting to production Vault
 
-| Lớp phòng vệ | Cách áp dụng |
+| Defense Layer | How to Apply |
 |---|---|
-| Không đọc `VAULT_ADDR` từ môi trường cho unit tests | Inject mock `VaultOperations` hoặc stub URL cố định |
-| Không đọc `VAULT_TOKEN` thật | Dùng fake token không hợp lệ hoặc không cần token |
-| Tách test profile | `@ActiveProfiles("test")`, properties chỉ chứa fixture an toàn |
-| Chặn network ngoài khi test pure mapper | Chạy test trong CI container/network sandbox nếu cần |
-| Credential scanner | Kiểm tra fixture, source, test report và artifacts |
-| Cleanup | Nếu integration test tạo secret/token/lease trong Vault lab, revoke/cleanup sau test |
+| Do not read `VAULT_ADDR` from environment in unit tests | Inject mock `VaultOperations` or fixed stub URL |
+| Do not read real `VAULT_TOKEN` | Use an invalid fake token or no token |
+| Separate test profile | `@ActiveProfiles("test")`, properties containing only safe fixtures |
+| Block external network for pure mapper tests | Run tests in a CI container/network sandbox if needed |
+| Credential scanner | Check fixtures, source, test reports, and artifacts |
+| Cleanup | If integration tests create secrets/tokens/leases in a Vault lab, revoke/clean up afterward |
 
-Không dùng `@SpringBootTest` mặc định để kiểm thử mapper thuần nếu nó tự khởi động toàn bộ Vault connection/config import; test càng lớn càng dễ vô tình phụ thuộc môi trường. Chỉ tạo Spring context khi thật sự cần xác nhận wiring/configuration.
+Do not use `@SpringBootTest` by default to test pure mappers if it automatically starts the full Vault connection/config import; larger tests more easily acquire accidental environment dependencies. Only create a Spring context when you genuinely need to verify wiring/configuration.
 
-## 13. Ma trận test tối thiểu cho một đội dự án
+## 13. Minimum Test Matrix for a Project Team
 
-| Thành phần | Positive path | Negative path | Tình huống bảo mật |
+| Component | Positive Path | Negative Path | Security Scenarios |
 |---|---|---|---|
-| KV v1 | Map `data.partner_api_key` | Key vắng/sai kiểu | Không log secret |
-| KV v2 | Map `data.data` + `metadata.version` | Nested data thiếu, soft delete/destroy | Không đọc nhầm path `metadata` |
-| Database dynamic | Map username/password + `lease_id`/TTL | Missing lease, expired, parser sai unit | Redact password và lease metadata |
-| Transit encrypt | Map `ciphertext`/`key_version` | Ciphertext rỗng/malformed | Không log plaintext/ciphertext |
-| Transit decrypt | Chỉ map response giả ở tầng contract | Base64 sai, thiếu context | Không phát tán plaintext |
-| PKI | Map field certificate/serial | Thiếu certificate, sai field type | Không commit private key |
-| Auth | Map `auth.client_token` | Không có auth hoặc TTL invalid | Không log token |
-| Wrapping | Map `wrap_info.token`/TTL | Sai creation_path, thiếu wrap info | Không unwrap với server thật trong unit test |
-| HTTP contract | GET đúng `/secret/data/...` | `403`, `404`, `429`, `5xx` | Stub localhost, không gọi endpoint production |
-| DTO/API | DTO hợp lệ theo validation | Giá trị thiếu/range sai | Public response không có credential |
+| KV v1 | Map `data.partner_api_key` | Missing key / wrong type | Do not log secrets |
+| KV v2 | Map `data.data` + `metadata.version` | Missing nested data, soft delete/destroyed | Do not read `metadata` path by mistake |
+| Database dynamic | Map username/password + `lease_id`/TTL | Missing lease, expired, wrong parser unit | Redact password and lease metadata |
+| Transit encrypt | Map `ciphertext`/`key_version` | Blank/malformed ciphertext | Do not log plaintext/ciphertext |
+| Transit decrypt | Map fake response at contract layer only | Invalid Base64, missing context | Do not expose plaintext |
+| PKI | Map certificate/serial fields | Missing certificate, wrong field type | Do not commit private keys |
+| Auth | Map `auth.client_token` | Missing auth or invalid TTL | Do not log tokens |
+| Wrapping | Map `wrap_info.token`/TTL | Wrong `creation_path`, missing wrap info | Do not unwrap against real server in unit tests |
+| HTTP contract | GET exact `/secret/data/...` | `403`, `404`, `429`, `5xx` | Stub localhost, never call production endpoints |
+| DTO/API | Valid DTO per validation rules | Missing values / invalid range | Public responses contain no credentials |
 
-### Thứ tự khuyến nghị khi triển khai
+### Recommended rollout order
 
-1. **Pure schema/mapper tests** trong vài mili giây, không cần Docker và không cần network.
-2. **Mockito adapter tests** xác minh Vault path, typed result và lỗi.
-3. **HTTP stub contract tests** xác nhận method/path/status/deserialization.
-4. **Vault dev/Testcontainers integration tests** chạy ở suite riêng để kiểm tra auth, ACL, phiên bản KV, Transit và lease; tất cả dùng secret tổng hợp do test provision.
-5. **Security scan + CI reporting** trước khi merge, đồng thời tránh xuất raw fixture có secret thật vào report.
+1. **Pure schema/mapper tests** running in milliseconds, no Docker and no network needed.
+2. **Mockito adapter tests** verifying Vault paths, typed results, and errors.
+3. **HTTP stub contract tests** confirming methods/paths/statuses/deserialization.
+4. **Vault dev/Testcontainers integration tests** running in a separate suite to test auth, ACLs, KV versioning, Transit, and leases; all using synthetic secrets provisioned by the test.
+5. **Security scan + CI reporting** before merge, while avoiding printing raw fixtures that could hold real secrets in reports.
 
-Không cần chạy integration test Vault chỉ để kiểm tra một lỗi `data.data`. Ngược lại, không kết luận "ACL hoạt động" chỉ nhờ Mockito trả `403`.
+You do not need to run a Vault integration test just to catch a `data.data` bug. Conversely, do not conclude "ACLs work" simply because Mockito returned `403`.
 
-## 14. Bài lab từng bước
+## 14. Step-by-Step Lab
 
-**Bối cảnh:** một team nhận module Spring Vault có adapter đọc `secret/data/apps/payments`, nhưng môi trường CI không được phép truy cập Vault staging và không có token nào để dùng.
+**Context:** a team receives a Spring Vault module with an adapter reading `secret/data/apps/payments`, but the CI environment is not allowed to reach staging Vault and has no token to use.
 
-1. Dựng `PaymentSettings` và `PaymentSettingsAdapter` như mục 6 với injection `VaultOperations`.
-2. Thêm test thành công `readsKvV2DataAndMetadataCorrectly()` bằng giá trị `FAKE_ONLY_NOT_A_REAL_API_KEY`.
-3. Sửa fixture thành dạng KV v1 nhưng giữ adapter KV v2; xác minh test báo schema sai thay vì map `null`.
-4. Tạo test `data` thiếu, `max_attempts` là String, `destroyed=true` và `deletion_time` không rỗng. Mỗi test phải xác minh lỗi có thông báo không chứa credential.
-5. Dùng Jackson JSON test kiểm tra đường `/data/data/partner_api_key` và `/data/metadata/version`.
-6. Thêm fixture Database động và kiểm chứng lease được đọc ở envelope ngoài, TTL từ seconds sang `Duration` đúng.
-7. Thêm fixture Transit/PKI **giả không có khả năng sử dụng thật** để xác minh tên field; không chạy decrypt hoặc parse X.509 với các chuỗi giả đó.
-8. Kiểm tra `toString()` và DTO response công khai không chứa marker secret; nếu có logger appender test, assert log không chứa marker.
-9. Chạy toàn bộ unit tests khi **không đặt `VAULT_ADDR` hoặc `VAULT_TOKEN`** và không kết nối network.
-10. Sau đó mới lập suite Vault dev độc lập cho ACL và các hành vi server không mock được.
+1. Build `PaymentSettings` and `PaymentSettingsAdapter` as in section 6 with `VaultOperations` injection.
+2. Add the happy-path test `readsKvV2DataAndMetadataCorrectly()` using `FAKE_ONLY_NOT_A_REAL_API_KEY`.
+3. Change the fixture to KV v1 format while keeping the KV v2 adapter; verify the test reports an invalid schema instead of mapping `null`.
+4. Create tests for missing `data`, `max_attempts` as a String, `destroyed=true`, and non-empty `deletion_time`. Each test must verify the error message contains no credentials.
+5. Use Jackson JSON tests to check `/data/data/partner_api_key` and `/data/metadata/version`.
+6. Add a dynamic Database fixture and verify the lease is read from the outer envelope and TTL converts properly from seconds to `Duration`.
+7. Add **non-usable fake** Transit/PKI fixtures to verify field names; do not run decrypt or X.509 parsing on those dummy strings.
+8. Verify `toString()` and public response DTOs contain no secret marker; if a test logger appender is available, assert logs contain no marker.
+9. Run the entire unit test suite with **no `VAULT_ADDR` or `VAULT_TOKEN` set** and no network connection.
+10. Only afterward, build an independent Vault dev suite for ACLs and server behaviors that cannot be mocked.
 
-Khi làm đúng, bài test **vừa tái lập được mọi lỗi mapping, vừa không phụ thuộc credential thật**, đồng thời ranh giới giữa test nhanh và integration test được ghi rõ.
+When done properly, the test suite **reproduces every mapping error while remaining independent of real credentials**, with a clear boundary between fast tests and integration tests.
 
-## 15. Các lỗi hay gặp khi kiểm thử
+## 15. Common Testing Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 |---|---|---|
-| Copy JSON response thật vào fixture | Có thể chứa password, token, cert/private key | Dựng dữ liệu tổng hợp từ schema và redaction review |
-| Chỉ mock DTO cuối cùng | Bỏ sót lỗi envelope/nested data | Mock `VaultResponse` hoặc dùng JSON contract test |
-| Để `getData()` trả toàn bộ JSON envelope | Sai ranh giới của Spring Vault response object | Stub phần `data` tương ứng đúng kiểu Spring Vault |
-| Test KV v2 bằng `/secret/apps/...` | Sai đường HTTP của KV v2 | Dùng `/secret/data/apps/...` |
-| Dùng `JsonNode.asInt()` rồi không kiểm tra kiểu | Chuỗi "3" có thể bị ép thành 3 | Assert number type trước |
-| Coi `null` như secret vắng nhưng không báo lỗi | Production service có thể khởi động với cấu hình thiếu | Validate trường bắt buộc, fail closed |
-| Chỉ assert `toString()` redacted | JSON serializer có thể vẫn xuất secret | Tạo public DTO riêng, test serialization |
-| Dùng ciphertext giả cho `Transit decrypt` | Ciphertext không do Vault tạo nên không decrypt được | Chỉ test mapping; crypto test dùng Vault lab |
-| Dùng PEM giả để test X.509 parsing | Text không phải chứng chỉ | Sinh certificate test hợp lệ trong môi trường cô lập |
-| Dùng `MockRestServiceServer` rồi tuyên bố đã test ACL | Stub không biết policy | Kiểm tra ACL bằng Vault test thực |
-| Chạy `@SpringBootTest` vô tình import `vault://` thật | Test có thể gọi staging hoặc fail do thiếu token | Test profile cô lập và mock/config stub |
-| Test thất bại làm log in raw Vault response | Fixture dễ rò khi thay bằng dữ liệu thật | Chặn body logging và kiểm tra log assertion |
+| Copying real JSON responses into fixtures | May contain passwords, tokens, certs/private keys | Construct synthetic data from the schema and perform redaction review |
+| Mocking only the final DTO | Misses envelope/nested data bugs | Mock `VaultResponse` or use JSON contract tests |
+| Making `getData()` return the entire JSON envelope | Wrong boundary for the Spring Vault response object | Stub only the `data` portion matching Spring Vault's type |
+| Testing KV v2 with `/secret/apps/...` | Wrong HTTP path for KV v2 | Use `/secret/data/apps/...` |
+| Using `JsonNode.asInt()` without type checking | String `"3"` can be coerced to `3` | Assert number type first |
+| Treating `null` as an optional missing secret without error | Production service may start with missing config | Validate required fields, fail closed |
+| Asserting only redacted `toString()` | JSON serializer may still output secrets | Create a separate public DTO and test serialization |
+| Using fake ciphertext for `Transit decrypt` | Ciphertext was not generated by Vault so it cannot be decrypted | Test mapping only; run crypto tests against a Vault lab |
+| Using fake PEM text to test X.509 parsing | Plain text is not a certificate | Generate valid test certificates in an isolated environment |
+| Using `MockRestServiceServer` and claiming ACLs are tested | Stubs have no knowledge of policies | Verify ACLs with a real test Vault |
+| Running `@SpringBootTest` that accidentally imports real `vault://` | Tests may call staging or fail due to missing token | Use an isolated test profile and mock/stub config |
+| Failed tests printing raw Vault responses to logs | Fixtures leak easily if ever replaced with real data | Disable body logging and verify with log assertions |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao test mapper KV v2 có thể chạy hoàn toàn offline, không cần `VAULT_TOKEN`?
-2. Trong JSON HTTP KV v2, `partner_api_key` nằm tại `/data/partner_api_key` hay `/data/data/partner_api_key`?
-3. `VaultResponse.getData()` trả toàn bộ HTTP JSON envelope hay phần `data` của envelope?
-4. Vì sao test với dữ liệu giả vẫn phát hiện được lỗi sai kiểu, trường thiếu hoặc bỏ sót metadata version?
-5. Một `record` có `toString()` đã redact có đảm bảo Jackson không serialize `apiKey` không?
-6. Tại sao một response Database dynamic phải được kiểm tra cả `lease_id` và `lease_duration`, khác KV v2?
-7. Vì sao không thể kiểm tra Transit decrypt bằng một chuỗi có tiền tố `vault:v1:` do bạn tự bịa?
-8. Unit test Mockito trả `403` có chứng minh Vault policy trên server đã chặn request không?
-9. Khi chạy HTTP stub contract test, làm thế nào chắc chắn client không trỏ sang Vault production?
-10. Nếu cần test chứng chỉ có `notAfter` chính xác, bạn chọn PEM giả hay certificate test thực sự được sinh trong môi trường riêng?
-11. Tại sao test cần case `metadata.destroyed=true` hoặc `deletion_time` không rỗng của KV v2?
-12. Khi fixture xuất hiện trong CI report hoặc log, làm sao đảm bảo không vô tình đưa secret thật từ staging vào đó?
+1. Why can KV v2 mapper tests run completely offline without `VAULT_TOKEN`?
+2. In KV v2 HTTP JSON, is `partner_api_key` at `/data/partner_api_key` or `/data/data/partner_api_key`?
+3. Does `VaultResponse.getData()` return the full HTTP JSON envelope or the `data` portion of the envelope?
+4. Why do tests with fake data still catch type mismatches, missing fields, or missed metadata versions?
+5. Does a `record` with a redacted `toString()` guarantee Jackson will not serialize `apiKey`?
+6. Why must a dynamic Database response be checked for both `lease_id` and `lease_duration`, unlike KV v2?
+7. Why can you not test Transit decrypt with a string starting with `vault:v1:` that you made up?
+8. Does a Mockito unit test returning `403` prove that a Vault policy on the server blocked the request?
+9. When running HTTP stub contract tests, how do you ensure the client does not point to production Vault?
+10. If you need to test a certificate with a specific `notAfter`, do you choose fake PEM text or an actual test certificate generated in an isolated environment?
+11. Why do tests need cases for KV v2 `metadata.destroyed=true` or non-empty `deletion_time`?
+12. When fixtures appear in CI reports or logs, how do you ensure real staging secrets were not accidentally included?
 
-**Ghi nhớ:** Kiểm thử ánh xạ Spring Vault tốt nhất nên bắt đầu bằng **fixture tổng hợp có cấu trúc đúng**, mapper có validation chặt, và test dùng **Mockito/Jackson** hoàn toàn offline. Các đặc tính của Vault server như ACL, lease renewal, Transit cryptography và PKI phải có **integration test cô lập riêng**, không được "chứng minh" bằng stub.
+**Takeaway:** Spring Vault mapping tests are best built on **structurally accurate synthetic fixtures**, strict validation in the mapper, and fully offline **Mockito/Jackson** tests. Vault server behaviors such as ACLs, lease renewal, Transit cryptography, and PKI require **dedicated isolated integration tests**, never "proven" by stubs.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Spring Vault — VaultTemplate / VaultOperations](https://docs.spring.io/spring-vault/reference/vault/core.html)
 - [Spring Vault — VaultResponse Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponse.html)
 - [Spring Vault — VaultResponseSupport Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponseSupport.html)
 - [Spring Vault — VaultVersionedKeyValueOperations Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultVersionedKeyValueOperations.html)
-- [Spring Vault — KV và Transit secrets engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
+- [Spring Vault — KV and Transit secrets engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
 - [HashiCorp Vault — KV v2 API response schema](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2)
 - [HashiCorp Vault — Database secrets engine API](https://developer.hashicorp.com/vault/api-docs/secret/databases)
 - [HashiCorp Vault — Transit API](https://developer.hashicorp.com/vault/api-docs/secret/transit)

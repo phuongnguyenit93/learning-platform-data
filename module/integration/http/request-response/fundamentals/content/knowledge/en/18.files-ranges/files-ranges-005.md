@@ -1,65 +1,65 @@
-# Tên tệp quốc tế, tên không an toàn và trách nhiệm kiểm tra
+# International Filenames, Unsafe Names, and Validation Responsibilities
 
-Một người dùng tải lên tệp tên `Báo cáo quý IV – 東京.pdf`. Ứng dụng cần giữ được tên có dấu tiếng Việt và chữ Nhật để người dùng nhận ra tài liệu, nhưng không được biến tên đó thành đường dẫn ghi tệp tùy ý trên server. Cùng lúc, client khác có thể cố gửi `../../config.yml`, `CON.txt`, `report.pdf.exe` hoặc một chuỗi chứa ký tự xuống dòng để gây lỗi khi lưu, log hoặc phát header tải xuống.
+A user uploads a file named `Báo cáo quý IV – 東京.pdf`. The application needs to preserve Vietnamese diacritics and Japanese characters so users recognize the document, yet it must never turn that string into an arbitrary file write path on the server. Meanwhile, another client might try sending `../../config.yml`, `CON.txt`, `report.pdf.exe`, or a string containing a newline to break storage, logs, or download response headers.
 
-Điểm cốt lõi của bài học: **tên tệp do người gọi cung cấp là dữ liệu không đáng tin**, dù nó có đuôi mở rộng hợp lý, xuất phát từ browser, hay được truyền trong `Content-Disposition`. Hệ thống cần tách **tên gốc được khai báo**, **tên hiển thị đã kiểm tra**, **khóa lưu trữ do server tạo** và **tên tải xuống do server đề xuất**. Mỗi giá trị có quy tắc mã hóa, giới hạn và trách nhiệm kiểm tra riêng.
+The core lesson: **a caller-supplied filename is untrusted data**, even if it has a plausible extension, originates from a browser, or arrives inside `Content-Disposition`. Systems must separate the **declared original name**, **validated display name**, **server-generated storage key**, and **server-suggested download filename**. Each has its own encoding rules, limits, and validation responsibilities.
 
-Bài thuộc chương **Tệp và phạm vi** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Mục tiêu học phần là hiểu toàn bộ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; đồng thời thực hành phân tích cache, redirect, content negotiation và lỗi truyền tải. Tên tệp là ví dụ rõ về một dữ liệu đi từ **request body** qua parser, storage, API metadata và trở lại **response headers**.
+This lesson belongs to the **Files and Ranges** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module aims to give a complete understanding of the HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections, while practicing cache, redirect, content negotiation, and transport-error analysis. Filenames are a clear example of data flowing from the **request body** through parsers, storage, and API metadata back into **response headers**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `name`, `filename` trong **multipart/form-data** với `filename`/`filename*` trong **download response**.
-- Giải thích Unicode, UTF-8, percent-encoding, NFC/NFD, giới hạn byte và lý do cùng một tên có nhiều biểu diễn.
-- Nhận diện path traversal, control characters, CRLF/header injection, tên đặc biệt của Windows, ký tự vô hình và tên gây nhầm lẫn.
-- Thiết kế quy trình **kiểm tra đầu vào → lưu bằng ID server → tạo download header an toàn**.
-- Nêu trách nhiệm của browser/SDK, proxy, multipart parser, service nghiệp vụ, storage và client tải xuống.
-- Thực hành với `curl`, `FormData` và Spring Boot, kết hợp giới hạn file, HTTP status và quan sát lỗi đa hop.
+- Distinguish `name` and `filename` in **`multipart/form-data`** from `filename`/`filename*` in **download responses**.
+- Explain Unicode, UTF-8, percent-encoding, NFC/NFD, byte limits, and why the same visible name can have multiple representations.
+- Recognize path traversal, control characters, CRLF/header injection, Windows reserved names, invisible characters, and confusable names.
+- Design an **input validation → server-ID storage → safe download header** workflow.
+- State the responsibilities of browsers/SDKs, proxies, multipart parsers, business services, storage, and download clients.
+- Practice with `curl`, `FormData`, and Spring Boot alongside file limits, HTTP status codes, and multi-hop failure observation.
 
-## 1. Một tệp có ít nhất bốn “tên” khác nhau
+## 1. A File Has at Least Four Different "Names"
 
-Giả sử browser gửi một file có tên `Báo cáo quý IV.pdf`. Sau khi API tiếp nhận, có thể tồn tại bốn giá trị:
+Suppose a browser uploads a file named `Báo cáo quý IV.pdf`. Once received by the API, four distinct values may exist:
 
-| Giá trị | Ví dụ | Do ai quyết định? | Dùng làm gì? |
+| Value | Example | Who decides it? | What is it used for? |
 |---|---|---|---|
-| **Original filename / caller claim** | `Báo cáo quý IV.pdf` | Browser hoặc HTTP client **khai báo** | Metadata đầu vào, chưa đáng tin. |
-| **Display name đã kiểm tra** | `Báo cáo quý IV.pdf` | Backend áp chính sách chuẩn hóa/kiểm tra | Hiển thị trong danh sách, audit UI, metadata. |
-| **Storage key** | `objects/2026/11/0db4c8...` | **Server tạo** | Định vị byte tệp trong filesystem/object storage. |
-| **Download filename** | `Bao-cao-quy-IV.pdf` hoặc Unicode đã làm sạch | Backend chọn cho response | Gợi ý tên khi client lưu xuống thiết bị. |
+| **Original filename / caller claim** | `Báo cáo quý IV.pdf` | **Declared** by the browser or HTTP client | Input metadata, not yet trusted. |
+| **Validated display name** | `Báo cáo quý IV.pdf` | Backend applying normalization/validation policy | Display in lists, UI auditing, metadata. |
+| **Storage key** | `objects/2026/11/0db4c8...` | **Server-generated** | Locating file bytes in filesystem/object storage. |
+| **Download filename** | `Bao-cao-quy-IV.pdf` or sanitized Unicode | Backend chosen for response | Suggested name when client saves to device. |
 
-Chúng **không bắt buộc giống nhau**. Nếu hai khách hàng cùng upload `report.pdf` thì vẫn phải có hai storage keys và quyền sở hữu riêng. Một tên có thể được đổi trong UI mà không cần đổi tên object vật lý. Đặc biệt, **không dùng filename làm identity hoặc khóa phân quyền**.
+They **do not have to be identical**. If two customers both upload `report.pdf`, they must still have separate storage keys and separate ownership. A name can be changed in the UI without renaming the physical object. Above all, **never use a filename as an identity or authorization key**.
 
 ```mermaid
 flowchart LR
-    C["Caller chọn file và khai filename"] --> M["HTTP multipart body"]
+    C["Caller selects file and declares filename"] --> M["HTTP multipart body"]
     M --> P["Multipart parser"]
     P --> V["Filename policy + validate file bytes"]
     V --> I["Server-generated object ID"]
-    I --> S["Object store / vùng lưu trữ"]
-    V --> D["Display name đã kiểm tra"]
-    S --> R["GET theo object ID + authorization"]
+    I --> S["Object store / storage area"]
+    V --> D["Validated display name"]
+    S --> R["GET by object ID + authorization"]
     D --> R
-    R --> H["Content-Type và Content-Disposition response"]
+    R --> H["Content-Type and Content-Disposition response"]
     H --> B["Browser / download client"]
 ```
 
-**Quy tắc phân tầng:** tên caller gửi được dùng làm **đầu vào để đánh giá**, không phải chỉ thị để server mở file, ghi file, chọn tenant, cấp quyền hoặc xây dựng HTTP header nguyên xi.
+**Layering rule:** a caller-sent name is **input to evaluate**, never an instruction telling the server which file to open, where to write, which tenant to pick, what permissions to grant, or how to build an HTTP header verbatim.
 
-### 1.1. Không nhầm tên trường biểu mẫu với tên tệp
+### 1.1. Do Not Confuse Form Field Names with Filenames
 
-Một multipart part có thể khai:
+A multipart part may declare:
 
 ```text
 Content-Disposition: form-data; name="attachment"; filename="Báo cáo.pdf"
 Content-Type: application/pdf
 ```
 
-`attachment` là **form field name** để parser/controller bind vào một tham số. `Báo cáo.pdf` là tên tệp **do caller khai báo**. `application/pdf` là media type **do caller công bố** cho part. Không giá trị nào tự chứng minh quyền sở hữu hoặc loại byte thực tế.
+`attachment` is the **form field name** so the parser/controller can bind it to a parameter. `Báo cáo.pdf` is the **caller-declared** filename. `application/pdf` is the **caller-declared** media type for the part. None of these values proves ownership or actual byte type.
 
-Đặt `name="admin"` không khiến caller thành quản trị viên. Đặt `filename="avatar.png"` cũng không khiến nội dung trở thành ảnh PNG.
+Setting `name="admin"` does not make the caller an administrator. Setting `filename="avatar.png"` does not make the content a PNG image.
 
-## 2. Tên tệp quốc tế là dữ liệu Unicode, không chỉ ASCII
+## 2. International Filenames Are Unicode Data, Not Just ASCII
 
-Tên file có thể chứa tiếng Việt, tiếng Nhật, tiếng Ả Rập, emoji hoặc dấu kết hợp:
+Filenames can contain Vietnamese, Japanese, Arabic, emojis, or combining marks:
 
 ```text
 Báo cáo tháng 11.pdf
@@ -69,60 +69,60 @@ Résumé final.txt
 Ảnh đại diện 🐦.png
 ```
 
-Unicode cho phép biểu diễn rất nhiều hệ chữ viết, nhưng từ **chuỗi ký tự** đến **byte trên wire** và **tên trong filesystem** có những khác biệt cần kiểm soát.
+Unicode can represent vast writing systems, yet moving from a **character string** to **wire bytes** and **filesystem names** introduces differences that must be controlled.
 
-### 2.1. Ký tự, code point, byte và ký tự hiển thị không giống nhau
+### 2.1. Characters, Code Points, Bytes, and Visual Glyphs Are Not the Same
 
-Ví dụ chữ `á`:
+Consider the letter `á`:
 
-- Ở dạng UTF-8 sau chuẩn hóa NFC, nó thường được biểu diễn bằng **hai byte `C3 A1`**.
-- Khi percent-encode hai byte đó, chuỗi hiển thị là **`%C3%A1`**.
-- Ở dạng Unicode tách dấu NFD, có thể biểu diễn bằng `a` và **combining acute accent** (`U+0301`), là hai code points thay vì một.
-- Cả hai cách có thể **trông giống nhau trên màn hình**, nhưng chuỗi/byte có thể khác.
+- In UTF-8 after NFC normalization, it is typically represented by **two bytes `C3 A1`**.
+- When percent-encoded, those two bytes appear as **`%C3%A1`**.
+- In decomposed Unicode NFD, it can be represented by `a` plus a **combining acute accent** (`U+0301`), which is two code points instead of one.
+- Both forms can **look identical on screen**, yet their strings and bytes differ.
 
-Vì vậy không dùng `String.length()` của Java như **số byte UTF-8**, cũng không coi số code points luôn bằng số ký tự mà mắt người cảm nhận. Emoji có thể gồm nhiều code points, variation selectors hoặc zero-width joiner.
+Therefore, never treat Java's `String.length()` as **UTF-8 byte count**, and never assume code-point count always equals the number of characters perceived by human eyes. An emoji can comprise multiple code points, variation selectors, or zero-width joiners.
 
-| Thước đo | Ý nghĩa | Khi nào cần? |
+| Measurement | Meaning | When is it needed? |
 |---|---|---|
-| Java `String.length()` | Số **UTF-16 code units** | Giới hạn kỹ thuật của Java, không phải số chữ nhìn thấy. |
-| `codePointCount(...)` | Số Unicode code points | Một phần chính sách độ dài tên. |
-| Byte của `getBytes(UTF_8)` | Dung lượng **UTF-8** | Giới hạn metadata/network/storage theo byte. |
-| Grapheme clusters | Đơn vị người dùng thường nhìn như một ký tự | Thiết kế UI/cắt tên thân thiện; cần thư viện phù hợp. |
+| Java `String.length()` | Number of **UTF-16 code units** | Java technical string length, not visible character count. |
+| `codePointCount(...)` | Number of Unicode code points | Part of a filename length policy. |
+| Bytes of `getBytes(UTF_8)` | **UTF-8** byte size | Metadata/network/storage byte limits. |
+| Grapheme clusters | Units users usually perceive as one character | UI design/friendly truncation; requires an appropriate library. |
 
-Khi nói “tên tối đa 100 ký tự”, API phải chỉ rõ đang đếm gì. Nhiều hệ thống cần **ít nhất một giới hạn theo byte** và một chính sách UI về độ dài hiển thị.
+When specifying "name up to 100 characters," an API must state what is being counted. Most systems need **at least a byte limit** plus a UI policy for display length.
 
-### 2.2. NFC, NFD, NFKC: chuẩn hóa là một quyết định
+### 2.2. NFC, NFD, NFKC: Normalization Is a Policy Choice
 
-Unicode cung cấp các dạng normalization:
+Unicode defines normalization forms:
 
-- **NFC:** kết hợp các chuỗi có thể tương đương thành dạng canonical composed thích hợp.
-- **NFD:** tách thành chuỗi canonical decomposed.
-- **NFKC/NFKD:** normalization **compatibility**, có thể thay đổi những khác biệt biểu diễn quan trọng với người dùng.
+- **NFC:** composes canonically equivalent sequences into standard composed forms.
+- **NFD:** decomposes into canonically decomposed sequences.
+- **NFKC/NFKD:** **compatibility** normalization, which can collapse distinctions that matter to users.
 
-Ví dụ `é` và `e` + combining acute có thể được chuẩn hóa về cùng dạng NFC. Nhưng normalization **không** làm mọi tên trông giống nhau thành một tên giống hệt: chữ Latin `a` và một ký tự thuộc hệ chữ khác có hình giống `a` không tự trở nên tương đương.
+For instance, `é` and `e` + combining acute normalize to the same NFC representation. Yet normalization does **not** make every visually similar name identical: Latin `a` and a lookalike character from another script do not become equivalent automatically.
 
-Một chính sách thường hợp lý cho display name là dùng **NFC**, kết hợp lưu metadata nếu nghiệp vụ cần giữ tên gốc. Đừng áp NFKC tùy tiện với tài liệu pháp lý, định danh có ngữ nghĩa đặc thù hoặc tên bằng ngôn ngữ khác mà không đánh giá tác động.
+A generally sensible policy for display names is **NFC**, optionally storing original raw metadata if business auditing needs it. Never apply NFKC indiscriminately to legal documents, identifiers with specific semantics, or multilingual names without assessing the impact.
 
-### 2.3. Case folding và tên tệp trùng nhau theo nền tảng
+### 2.3. Case Folding and Platform Filename Collisions
 
-Một hệ thống file có thể phân biệt `Report.pdf` và `report.pdf`, trong khi hệ thống khác không phân biệt chữ hoa/thường theo cấu hình. Tương tự, một số filesystem xử lý Unicode normalization khác nhau.
+One filesystem distinguishes `Report.pdf` from `report.pdf`, while another is configured case-insensitively. Filesystems also vary in Unicode normalization handling.
 
-**Không dùng filename làm primary key**, vì những tên trông khác nhau hoặc khác byte có thể trùng sau khi lưu/đồng bộ sang nền tảng khác. Nếu ứng dụng có yêu cầu duy nhất theo tên hiển thị, nó phải định nghĩa **quy tắc so sánh, normalization, case folding và phạm vi tenant** riêng, đồng thời xử lý race condition khi hai người cùng lưu.
+**Never use a filename as a primary key**, because names that look different or have different bytes can collide once saved or synced to another platform. If an application requires uniqueness by display name, it must explicitly define **comparison rules, normalization, case folding, and tenant scope**, while handling concurrent write races.
 
-### 2.4. Ký tự vô hình và chiều viết
+### 2.4. Invisible Characters and Text Direction
 
-Một số Unicode code points tác động đến cách hiển thị, ví dụ:
+Certain Unicode code points alter visual rendering, such as:
 
-- **Bidirectional formatting controls** có thể làm tên hiển thị ngược thứ tự từng phần.
-- **Zero-width characters** có thể khiến hai tên nhìn gần như giống nhau.
-- **Combining marks** có thể chồng lên nhau, gây khó nhận dạng.
-- **Confusable characters** giữa các hệ chữ có thể tạo tên trông giống file đã biết.
+- **Bidirectional formatting controls** that can visually reverse parts of a filename.
+- **Zero-width characters** that can make two distinct names look nearly identical.
+- **Combining marks** that can stack excessively and obscure readability.
+- **Confusable characters** across scripts that mimic known filenames.
 
-Ví dụ tên có ký tự điều khiển hướng viết có thể trông như kết thúc bằng `.pdf` dù phần đuôi thực tế khác. Một ứng dụng quản lý tài liệu có thể chủ động **từ chối hoặc gắn cảnh báo** cho những tên gây nhầm lẫn này; nhưng cần cân nhắc ngôn ngữ viết từ phải sang trái hợp lệ. Không nên tuyên bố rằng “bỏ tất cả ký tự non-ASCII” là biện pháp duy nhất hay hợp lý cho mọi người dùng quốc tế.
+For example, a name containing bidirectional control characters can appear to end in `.pdf` while its actual extension differs. A document-management app can proactively **reject or warn** on such misleading names, while still respecting valid right-to-left scripts. Never claim "stripping all non-ASCII characters" is the only or best solution for international users.
 
-## 3. Filename ở **upload multipart/form-data** theo RFC 7578
+## 3. `filename` in **`multipart/form-data` Uploads** per RFC 7578
 
-Khi upload file bằng HTML form hoặc `FormData`, request thường có `Content-Type: multipart/form-data; boundary=...`. Mỗi part dùng `Content-Disposition: form-data` với `name`; file part thường có thêm `filename`.
+When uploading a file via an HTML form or `FormData`, the request normally uses `Content-Type: multipart/form-data; boundary=...`. Each part uses `Content-Disposition: form-data` with `name`; a file part usually adds `filename`.
 
 **Request headers:**
 
@@ -133,107 +133,107 @@ Content-Type: multipart/form-data; boundary=ExampleBoundary42
 
 ```
 
-**Body hiển thị để học cấu trúc:**
+**Body shown to illustrate structure:**
 
 ```text
 --ExampleBoundary42
 Content-Disposition: form-data; name="title"
 Content-Type: text/plain; charset=UTF-8
 
-Báo cáo tháng
+Monthly report
 --ExampleBoundary42
 Content-Disposition: form-data; name="file"; filename="Báo cáo.pdf"
 Content-Type: application/pdf
 
-[byte PDF thực tế]
+[actual PDF bytes]
 --ExampleBoundary42--
 ```
 
-Ví dụ này **lược HTTP message framing** (ví dụ `Content-Length`). Trên wire, multipart có các CRLF và byte của PDF, không phải chuỗi chú thích trong ngoặc. Đừng tự tính `Content-Length` từ ký tự hiển thị trong ví dụ.
+This example **omits HTTP message framing** (such as `Content-Length`). On the wire, multipart uses CRLFs and real PDF bytes, not bracketed notes. Do not compute `Content-Length` from the characters displayed in the snippet.
 
-### 3.1. `name` bắt buộc; `filename` không phải đường dẫn
+### 3.1. `name` Is Required; `filename` Is Not a Path
 
-| Giá trị | Mục đích | Mức độ tin cậy |
+| Value | Purpose | Trust level |
 |---|---|---|
-| `name="file"` | Ghép part vào tham số/field mà API định nghĩa. | Dữ liệu caller khai, phải hợp đồng hóa. |
-| `filename="Báo cáo.pdf"` | Tên file được công bố cho part. | **Không đáng tin** cho lưu trữ/ACL. |
-| `Content-Type: application/pdf` | Loại media được caller khai cho part. | Chỉ là **claim**, cần kiểm tra byte thực. |
-| Part content | Byte file hoặc text/JSON của part. | Cần size limit, parsing, validation, authorization. |
+| `name="file"` | Maps the part to the API-defined parameter/field. | Caller-declared data; governed by API contract. |
+| `filename="Báo cáo.pdf"` | Filename declared for the part. | **Untrusted** for storage or ACLs. |
+| `Content-Type: application/pdf` | Media type declared by the caller for the part. | Only a **claim**; actual bytes must be verified. |
+| Part content | File bytes or text/JSON of the part. | Requires size limits, parsing, validation, and authorization. |
 
-Một số browser không gửi đường dẫn địa phương thật của người dùng, và mục tiêu của API cũng **không phải** lấy được đường dẫn đó. Dù browser thông thường chỉ khai tên cơ sở, một client HTTP tùy ý có thể gửi bất kỳ `filename` nào mà parser chấp nhận.
+Some browsers omit the user's real local directory path, and the API's goal is **not** to learn that local path anyway. Even if typical browsers only declare a basename, an arbitrary HTTP client can send any `filename` string accepted by the parser.
 
-### 3.2. Quoted-string: dấu chấm phẩy không luôn chia tham số
+### 3.2. Quoted-Strings: Semicolons Do Not Always Split Parameters
 
-Ví dụ:
+Example:
 
 ```text
 Content-Disposition: form-data; name="file"; filename="báo cáo; cuối.pdf"
 ```
 
-Dấu `;` bên trong dấu ngoặc kép thuộc giá trị `filename`. Không parse bằng `String.split(";")` hoặc biểu thức chính quy giản lược. Dấu `"` và `\` cũng có các quy tắc escape riêng. Dùng multipart parser được bảo trì và kiểm thử để diễn giải cú pháp.
+The `;` inside quotes belongs to the `filename` value. Never parse with `String.split(";")` or a simplistic regex. Quotes `"` and backslashes `\` also have specific escaping rules. Use a maintained, tested multipart parser to interpret syntax.
 
-### 3.3. Upload `filename*` **không** theo cùng quy tắc với download
+### 3.3. Upload `filename*` **Does Not** Follow the Same Rules as Download
 
-Theo RFC 7578, **không được dùng `filename*` theo cơ chế RFC 5987 trong `multipart/form-data`**. Một ví dụ thường bị hiểu nhầm:
+Per RFC 7578, **RFC 5987 `filename*` must not be used in `multipart/form-data`**. A commonly misunderstood example:
 
 ```text
 Content-Disposition: form-data; name="file"; filename*=UTF-8''b%C3%A1o-c%C3%A1o.pdf
 ```
 
-Không nên định nghĩa một API upload bắt mọi client tạo chính xác tham số `filename*` này. Nó thuộc cách viết extended parameter thường gặp trong **response download theo RFC 6266**, không phải yêu cầu của RFC 7578 đối với form-data request parts.
+Do not define an upload API that expects all clients to emit this `filename*` parameter. That extended-parameter syntax belongs to **download responses under RFC 6266**, not RFC 7578's requirements for form-data request parts.
 
-### 3.4. Unicode filename trong request multipart có tính tương thích phức tạp
+### 3.4. Unicode Filenames in Multipart Requests Have Complex Interoperability
 
-RFC 7578 mô tả khả năng **percent-encoding các byte UTF-8** trong `filename`. Ví dụ biểu diễn:
+RFC 7578 mentions the possibility of **percent-encoding UTF-8 bytes** inside `filename`. Illustrative example:
 
 ```text
 Content-Disposition: form-data; name="file"; filename="b%C3%A1o-c%C3%A1o.pdf"
 ```
 
-Tuy vậy, các browser và thư viện trên thực tế có thể phát các byte non-ASCII hoặc dùng cách xử lý khác. **Không được mặc định mọi `%HH` trong `filename` đều phải decode**: dấu `%` cũng có thể là một ký tự thật trong tên file. Nếu tùy tiện decode hai lần, chuỗi `%252e%252e%252f` có thể biến thành `../` và gây mất an toàn khi nối path.
+In practice, however, browsers and libraries may emit raw non-ASCII bytes or handle them differently. **Do not assume every `%HH` in `filename` must be decoded**: `%` may also be a literal character in the filename. Arbitrarily decoding twice can turn `%252e%252e%252f` into `../` and create a path-traversal hazard if concatenated into paths.
 
-Một hệ thống tích hợp cần:
+An integration system should:
 
-1. Chọn multipart parser phù hợp chuẩn và thực tế client hỗ trợ.
-2. Xác định chính sách diễn giải filename từ parser, không tự ý decode thêm nhiều tầng.
-3. Ghi nhận các trường hợp bất thường bằng log **đã che/lọc**, không lưu raw header độc hại.
-4. Chuẩn hóa Unicode **sau** khi biết mình đã giải mã byte theo cách nào.
-5. Dù tên được decode đúng, **không** sử dụng nó để định vị file trên server.
+1. Choose a multipart parser aligned with standards and supported client behavior.
+2. Define a clear policy for interpreting the parser's filename output without multi-layer decoding.
+3. Log anomalies using **sanitized/redacted** logging rather than storing raw malicious headers.
+4. Normalize Unicode **only after** knowing how bytes were decoded.
+5. Even when properly decoded, **never** use the name to locate files on the server.
 
-### 3.5. Tên file có thể rỗng hoặc vắng mặt
+### 3.5. Filenames Can Be Empty or Absent
 
-| Dạng part | Có gì trong request? | Ứng dụng phải làm gì? |
+| Part form | What is in the request? | What must the application do? |
 |---|---|---|
-| Không có part `file` | Field vắng mặt. | Báo thiếu part nếu bắt buộc. |
-| Part `file` có `filename=""` | Caller khai tên rỗng. | Theo contract: từ chối, sinh tên hiển thị hoặc dùng metadata khác. |
-| Part `file` có filename và **0 byte** | Có file part rỗng. | Phân biệt với thiếu part; kiểm tra có cho phép file 0 byte. |
-| Part không có `filename` nhưng có bytes | Part không khai tên file. | Không kết luận content chắc chắn là text; xét media type và hợp đồng. |
-| Hai part đều có `name="files"` | File field lặp. | Bind list/array nếu được phép, giới hạn số part. |
+| No `file` part | Field is absent. | Report missing part if required. |
+| `file` part with `filename=""` | Caller declared an empty name. | Per contract: reject, generate a display name, or use other metadata. |
+| `file` part with a filename and **0 bytes** | Empty file part present. | Distinguish from missing part; check whether 0-byte files are allowed. |
+| Part with no `filename` yet containing bytes | Part declares no filename. | Do not assume content is plain text; inspect media type and contract. |
+| Two parts both with `name="files"` | Repeated file field. | Bind list/array if allowed and enforce part-count limits. |
 
-Không suy diễn “tệp luôn có filename” hoặc “filename rỗng nghĩa là client không gửi body”. Số part và byte content phải được đánh giá độc lập.
+Never assume "a file always has a filename" or "an empty filename means the client sent no body." Part presence and content bytes must be evaluated independently.
 
-## 4. Filename trong **response download** theo RFC 6266 và RFC 8187
+## 4. Filenames in **Download Responses** per RFC 6266 and RFC 8187
 
-Khi phục vụ file, server có thể gửi:
+When serving a file, the server may send:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/pdf
 Content-Disposition: attachment; filename="bao-cao.pdf"
 
-[byte PDF thực tế]
+[actual PDF bytes]
 ```
 
-Đây là **response logic lược framing**, không phải PDF thật. `attachment` gợi ý client xử lý response như tệp đính kèm; `filename` gợi ý tên file khi lưu. Cũng có thể dùng `inline` để gợi ý hiển thị trực tiếp nếu client hỗ trợ.
+This is a **logical response omitting framing**, not a real PDF. `attachment` suggests the client handle the response as an attachment; `filename` suggests a save name. `inline` can also be used to suggest direct rendering when supported by the client.
 
-**Cùng tên `Content-Disposition` nhưng khác ngữ cảnh**:
+**Same `Content-Disposition` name, different contexts:**
 
-- Trong **request multipart**, nó là header **của một part trong body**, cần `form-data; name="..."`.
-- Trong **response HTTP**, nó là **response header** cho toàn representation, thường có `attachment`/`inline`.
+- In a **multipart request**, it is a header **on a part inside the body**, requiring `form-data; name="..."`.
+- In an **HTTP response**, it is a **response header** for the entire representation, typically with `attachment`/`inline`.
 
-### 4.1. Tên Unicode ở response: `filename*`
+### 4.1. Unicode Names in Responses: `filename*`
 
-RFC 6266 cho phép dùng `filename*` theo cú pháp extended parameter (RFC 5987, được cập nhật bởi RFC 8187):
+RFC 6266 permits `filename*` using extended parameter syntax (RFC 5987, updated by RFC 8187):
 
 ```http
 HTTP/1.1 200 OK
@@ -242,62 +242,62 @@ Content-Disposition: attachment; filename="bao-cao.pdf"; filename*=UTF-8''b%C3%A
 
 ```
 
-Ở đây:
+Here:
 
-- `filename="bao-cao.pdf"` là **fallback ASCII**.
-- `filename*=UTF-8''b%C3%A1o-c%C3%A1o.pdf` gợi ý tên **`báo-cáo.pdf`**.
-- Client hỗ trợ cả hai **nên ưu tiên `filename*`** theo quy tắc RFC 6266.
-- Phần `UTF-8''` chỉ charset và language field rỗng; `%C3%A1` mã hóa hai byte UTF-8 của `á`.
+- `filename="bao-cao.pdf"` is the **ASCII fallback**.
+- `filename*=UTF-8''b%C3%A1o-c%C3%A1o.pdf` suggests **`báo-cáo.pdf`** via percent-encoded UTF-8 bytes.
+- Clients supporting both **should prefer `filename*`** per RFC 6266.
+- `UTF-8''` specifies the charset and an empty language field; `%C3%A1` encodes the two UTF-8 bytes of `á`.
 
-**Tên thực được lưu trên máy client vẫn do user agent và người dùng quyết định.** HTTP không thể ép mọi hệ điều hành lưu đúng tên đề xuất.
+**The actual name saved on the client machine remains under the user agent's and user's control.** HTTP cannot force every OS to save under the exact suggested name.
 
-### 4.2. Khi nào dùng fallback ASCII?
+### 4.2. When to Use an ASCII Fallback
 
-Với tên `Báo cáo cuối năm 2026.pdf`, một server có thể chọn fallback thân thiện như `bao-cao-2026.pdf` và thêm `filename*` UTF-8 cho tên đầy đủ. Việc chuyển tự (transliteration) **có thể mất dấu hoặc phân biệt ngữ nghĩa**, nên cần có chính sách UX/locale, không coi fallback là bản gốc bất biến.
+For `Báo cáo cuối năm 2026.pdf`, a server can choose a friendly fallback such as `bao-cao-2026.pdf` alongside UTF-8 `filename*` for the full name. Transliteration **can strip accents or lose semantic distinctions**, so maintain an explicit UX/locale policy and never treat the fallback as the immutable original.
 
-Ví dụ một giá trị header minh họa:
+Example header value:
 
 ```http
 Content-Disposition: attachment; filename="bao-cao-2026.pdf"; filename*=UTF-8''B%C3%A1o%20c%C3%A1o%20cu%E1%BB%91i%20n%C4%83m%202026.pdf
 ```
 
-Đừng xây dựng header bằng cách chèn nguyên chuỗi Unicode và dấu nháy từ người dùng mà không dùng header builder phù hợp; đồng thời kiểm tra kết quả của thư viện với **phiên bản Spring/server và các client mục tiêu**.
+Never build the header by inserting raw user Unicode and quotes without a proper header builder; also verify the library's exact output against your **Spring/server version and target clients**.
 
-### 4.3. `filename` thường không mặc định decode %HH
+### 4.3. Standard `filename` Does Not Percent-Decode `%HH` by Default
 
 ```http
 Content-Disposition: attachment; filename="sales%20Q4.pdf"
 
 ```
 
-Một số user agents có thể giữ nguyên `%20`, một số khác diễn giải khác theo lịch sử. Do đó, **không phụ thuộc vào percent-encoding trong `filename` thông thường** để biểu diễn tên Unicode hoặc dấu cách ở response. Dùng `filename*` theo cú pháp chuẩn khi cần và có fallback phù hợp.
+Some user agents keep `%20` literally, while others decode historically. Therefore, **do not rely on percent-encoding inside standard `filename`** to convey Unicode or spaces in responses. Use standard `filename*` when needed alongside a suitable fallback.
 
-### 4.4. Tên có dấu nháy, chấm phẩy, backslash
+### 4.4. Names with Quotes, Semicolons, and Backslashes
 
 ```http
 Content-Disposition: attachment; filename="quarter;final.pdf"
 
 ```
 
-Dấu `;` nằm trong quoted-string là dữ liệu, không tách tham số mới. Một field với nhiều tham số **cùng tên** như `filename="a.pdf"; filename="b.pdf"` là giá trị không hợp lệ theo RFC 6266; client có thể xử lý không nhất quán. Server phải tạo **header duy nhất, hợp lệ, không CRLF injection**.
+A `;` inside a quoted-string is data, not a new parameter separator. A field with multiple **duplicate parameter names** such as `filename="a.pdf"; filename="b.pdf"` is invalid per RFC 6266; clients may recover inconsistently. Servers must emit a **single, valid header free of CRLF injection**.
 
-### 4.5. `Content-Type` độc lập với `Content-Disposition`
+### 4.5. `Content-Type` Is Independent of `Content-Disposition`
 
-| Response header | Diễn giải |
+| Response header | Interpretation |
 |---|---|
-| `Content-Type: image/png` | Server công bố byte là ảnh PNG. |
-| `Content-Disposition: inline` | Gợi ý hiển thị trong ngữ cảnh hiện tại. |
-| `Content-Disposition: attachment` | Gợi ý tải xuống như tệp. |
-| `filename="avatar.png"` | Tên tệp đề xuất, **không chứng minh định dạng**. |
-| `X-Content-Type-Options: nosniff` | Tín hiệu phòng vệ bổ sung trước một số hành vi sniff nội dung của browser. |
+| `Content-Type: image/png` | Server declares the bytes are a PNG image. |
+| `Content-Disposition: inline` | Suggests rendering in the current context. |
+| `Content-Disposition: attachment` | Suggests downloading as a file. |
+| `filename="avatar.png"` | Suggested filename; **does not prove format**. |
+| `X-Content-Type-Options: nosniff` | Extra defense signal against certain browser content-sniffing behaviors. |
 
-Nếu client upload một file HTML nhưng đặt `filename="photo.png"`, backend không được chỉ dựa vào tên để trả `Content-Type: image/png`. Cần kiểm tra byte, media type được cho phép, và thiết kế cách phục vụ nội dung không đáng tin.
+If a client uploads an HTML file named `filename="photo.png"`, the backend must never rely on the name to return `Content-Type: image/png`. Verify bytes, allowed media types, and safe serving policies for untrusted content.
 
-## 5. Những tên không an toàn: từ đường dẫn tới ký tự điều khiển
+## 5. Unsafe Names: From Paths to Control Characters
 
-### 5.1. Path traversal với `../` và `..\`
+### 5.1. Path Traversal with `../` and `..\`
 
-Ví dụ:
+Examples:
 
 ```text
 filename="../../config.yml"
@@ -307,21 +307,21 @@ filename="C:\Windows\system.ini"
 filename="\\server\share\private.txt"
 ```
 
-Các chuỗi trên là **đầu vào độc hại minh họa**, không phải đường dẫn cần truy cập. Nếu backend viết:
+These strings are **illustrative malicious inputs**, not paths to access. If a backend writes:
 
 ```java
-// SAI: không dùng tên do client gửi làm đường dẫn đích.
+// WRONG: never use client-sent names as a target path.
 Path target = uploadRoot.resolve(file.getOriginalFilename());
 Files.copy(file.getInputStream(), target);
 ```
 
-thì đường dẫn có thể vượt ra ngoài thư mục dự kiến hoặc gây hành vi khác trên Windows/Linux. Bảo vệ không nên chỉ dựa vào việc bỏ `../`, vì còn backslash, đường dẫn tuyệt đối, đường dẫn mạng, symlink và các cách mã hóa.
+the resolved path can escape the intended directory or behave unexpectedly across Windows/Linux. Defense must not rely merely on stripping `../`, because backslashes, absolute paths, UNC/network paths, symlinks, and encodings also exist.
 
-**Thiết kế an toàn:** tạo một `objectId` hoặc storage key **phía server**, dùng nó cho mọi truy cập storage; filename người dùng chỉ là metadata sau khi kiểm tra.
+**Safe design:** generate a **server-side** `objectId` or storage key and use it for all storage access; keep the user's filename solely as validated metadata.
 
-### 5.2. Percent-encoding, double-decoding và Unicode slash-like
+### 5.2. Percent-Encoding, Double-Decoding, and Unicode Slash-Likes
 
-Ví dụ một request có thể chứa chuỗi trông như:
+A request might contain strings looking like:
 
 ```text
 filename="%2E%2E%2Fsecret.txt"
@@ -329,39 +329,39 @@ filename="%252e%252e%252fsecret.txt"
 filename="..／secret.txt"
 ```
 
-Không tự động xem những chuỗi đó là an toàn hoặc nguy hiểm theo một thao tác `replace` duy nhất. Nguy cơ xuất hiện khi **các tầng giải mã/chuẩn hóa khác nhau**: một tầng thấy literal `%2F`, tầng sau lại decode thành `/`; dấu slash giống về hình thức có thể đổi nghĩa trong một số phép biến đổi compatibility.
+Do not assume such strings are safe or dangerous based on a single `replace` call. Danger arises when **layers decode or normalize differently**: one layer sees literal `%2F`, and a later layer decodes it to `/`; visually similar slash characters can transform under compatibility normalization.
 
-Phòng vệ:
+Defenses:
 
-1. Quy định **decode bao nhiêu lần và ở tầng nào**; không “decode đến khi hết phần trăm”.
-2. Không dùng filename để định vị file, nên kể cả giải mã sai cũng không tạo path traversal.
-3. Giới hạn và kiểm tra lại sau normalization **nếu dùng normalized value** cho so sánh hoặc hiển thị.
-4. Không để WAF và backend hiểu hai giá trị khác nhau rồi dựa vào kết quả WAF như đã được xác thực.
+1. Specify **how many times and at which layer decoding occurs**; never "decode until no percent signs remain."
+2. Never use `filename` to locate files, so even decoding bugs cannot create path traversal.
+3. Enforce limits and re-validate **after normalization** if normalized values are used for comparison or display.
+4. Never let a WAF and backend interpret two different values while trusting the WAF check as final validation.
 
-### 5.3. NUL, CR/LF và header injection
+### 5.3. NUL, CR/LF, and Header Injection
 
-Tên có thể chứa các ký tự điều khiển:
+Names can contain control characters:
 
 ```text
 report.pdf<CR><LF>X-Fake-Header: yes
 hidden<NUL>.exe
 ```
 
-`<CR>`, `<LF>` và `<NUL>` ở đây là **ký hiệu minh họa**, không phải những ký tự có thể copy như filename hợp lệ. Một ứng dụng ghép nguyên filename vào response `Content-Disposition` có nguy cơ phá cú pháp header; một số stack dễ tổn thương với response splitting hoặc log injection.
+`<CR>`, `<LF>`, and `<NUL>` here are **illustrative notations**, not characters to copy as valid filenames. Concatenating a raw filename into response `Content-Disposition` risks breaking header syntax; vulnerable stacks risk response splitting or log injection.
 
-Đừng viết:
+Do not write:
 
 ```java
-// SAI nếu filename đến từ caller chưa được xác minh và escape.
+// WRONG if filename comes from an unvalidated and unescaped caller.
 response.setHeader("Content-Disposition",
         "attachment; filename=\"" + filename + "\"");
 ```
 
-Thay bằng **kiểm tra input**, giới hạn độ dài, loại ký tự điều khiển và dùng **HTTP header builder** có xử lý quoting/encoding. Log cũng cần escape/redact để một tên độc hại không tạo dòng log giả.
+Instead, **validate inputs**, cap lengths, reject control characters, and use an **HTTP header builder** that handles quoting/encoding. Escape/redact logs as well so a malicious name cannot forge log lines.
 
-### 5.4. Tên file đặc biệt trên Windows
+### 5.4. Windows Reserved Filenames
 
-Một số tên thiết bị **được dành riêng** trong các bối cảnh Windows, ngay cả khi có phần mở rộng:
+Certain device names are **reserved** in Windows contexts, even with an extension:
 
 ```text
 CON
@@ -373,11 +373,11 @@ COM1.txt
 LPT1.log
 ```
 
-Ngoài ra, Windows có hạn chế với `< > : " / \ | ? *`, ký tự điều khiển, dấu chấm/space cuối tên và những quy tắc khác theo API/file system. Linux và macOS có các quy tắc khác; tên hợp lệ trên một nền tảng không bảo đảm an toàn/khả chuyển trên nền tảng còn lại.
+Additionally, Windows restricts `< > : " / \ | ? *`, control characters, trailing dots/spaces, and other API/filesystem rules. Linux and macOS have their own rules; a name valid on one OS is not guaranteed safe or portable across all others.
 
-Không nên giả định chỉ có danh sách trên là đủ cho mọi Windows version hoặc hệ thống lưu trữ; chuẩn hóa tên hiển thị và tạo storage key độc lập sẽ giảm phụ thuộc vào những quy tắc khác nhau đó.
+Do not assume the list above is exhaustive for every Windows version or storage backend; normalizing display names and generating independent storage keys eliminates reliance on these platform-specific rules.
 
-### 5.5. Tệp ẩn, tên `.`/`..` và extension kép
+### 5.5. Hidden Files, `.`/`..`, and Double Extensions
 
 ```text
 .
@@ -389,52 +389,52 @@ photo.jpg.html
 report.final.backup
 ```
 
-Một filename có dấu chấm đầu có thể biểu thị tệp ẩn trên Unix; `.` và `..` có ý nghĩa đường dẫn đặc biệt. Tên `invoice.pdf.exe` **không phải PDF chỉ vì có `.pdf` ở giữa**. Xác minh định dạng từ byte/parser, thiết lập danh sách media type cho phép và kiểm soát extension download phù hợp. Không có một quy tắc “chỉ nhìn phần sau dấu chấm cuối” nào đủ để thay thế kiểm tra nội dung.
+A leading dot can denote a hidden file on Unix; `.` and `..` have special directory meanings. `invoice.pdf.exe` **is not a PDF just because `.pdf` appears in the middle**. Verify formats from bytes/parsers, enforce a media-type allowlist, and control download extensions appropriately. No rule that "only looks after the last dot" can replace content inspection.
 
-### 5.6. Độ dài cực lớn và Unicode gây quá tải
+### 5.6. Extreme Lengths and Unicode Overload
 
-Kẻ gửi có thể khai filename dài hàng chục kilobyte hoặc chứa hàng nghìn combining marks. Hậu quả có thể là:
+Senders can declare filenames tens of kilobytes long or packed with thousands of combining marks. Consequences include:
 
-- Vượt giới hạn **multipart part headers** ở tầng parser/body, thường dẫn đến lỗi parse hoặc lỗi kích thước theo triển khai, chẳng hạn `400` hoặc `413`. **`431` áp dụng cho HTTP request header fields**, không mặc định áp dụng cho part headers nằm bên trong body.
-- Tốn RAM, CPU khi normalize, render hoặc ghi log.
-- Gây lỗi API/filesystem vì độ dài thành phần path.
-- Làm UI bị tràn hoặc khó đọc, tăng rủi ro spoofing.
+- Exceeding **multipart part header** limits at the parser/body layer, often yielding parse or size errors such as `400` or `413`. **`431` applies to HTTP request header fields**, not by default to part headers inside the body.
+- Excessive RAM/CPU usage during normalization, rendering, or logging.
+- Filesystem/API failures due to path-component length limits.
+- UI overflow or legibility problems, increasing spoofing risks.
 
-Đặt **giới hạn byte UTF-8**, số code points, số part, kích thước part headers và độ dài display name. Những giới hạn cụ thể phụ thuộc sản phẩm; không có quy tắc HTTP cho phép filename bao nhiêu ký tự trong mọi môi trường.
+Set **UTF-8 byte limits**, code-point limits, part counts, part-header limits, and display-name length limits. Specific thresholds depend on the product; HTTP defines no universal filename length limit for all environments.
 
-## 6. Ai có trách nhiệm kiểm tra? Phân tách theo chặng
+## 6. Who Is Responsible for Checking? Layer-by-Layer Split
 
-Không thể giao toàn bộ trách nhiệm cho browser hoặc CDN. Mỗi chặng thấy dữ liệu khác nhau và có quyền kiểm tra khác nhau:
+Security cannot be outsourced entirely to the browser or CDN. Each hop sees different data and enforces different checks:
 
-| Thành phần | Có thể/ nên làm | Không được coi là đủ |
+| Component | Can / should do | Must NOT be considered sufficient |
 |---|---|---|
-| **Browser/UI** | Hiển thị tên file, kiểm tra sớm size/extension để cải thiện UX, dùng `FormData` đúng. | Không phải rào chắn bảo mật; caller có thể dùng `curl` hoặc SDK riêng. |
-| **SDK/HTTP client** | Mã hóa form-data/`Content-Disposition` đúng, tạo boundary, xử lý Unicode theo thư viện. | Không thể chứng thực nội dung hoặc phân quyền phía server. |
-| **CDN/WAF/Ingress** | Giới hạn request/part header/body, chống lưu lượng bất thường, lọc route/host. | Không đủ để xác minh logic nghiệp vụ hoặc loại file thực. |
-| **Multipart parser** | Phân tách boundary/part, diễn giải `name`/`filename`, giới hạn parser, báo lỗi cấu trúc. | Không xác minh filename an toàn hay object owner. |
-| **API controller/validation** | Áp contract field, kiểm tra tên, quyền, size, media type, metadata và quota. | Không được dùng filename làm đường dẫn hoặc identity. |
-| **Storage service** | Tạo storage key, hạn chế quyền filesystem/bucket, ghi tạm an toàn và commit atomically. | Không dựa vào giả định controller đã làm sạch mọi input. |
-| **Download endpoint** | Chọn verified media type, safe filename, header builder, cache/auth/Range đúng. | Không phản chiếu raw filename vào response headers. |
-| **Browser/download client** | Xử lý filename đề xuất như dữ liệu không đáng tin, chọn đường dẫn lưu an toàn. | Không coi `Content-Disposition` là mệnh lệnh ghi đè đường dẫn. |
+| **Browser / UI** | Show filename, run early size/extension checks for UX, use `FormData` cleanly. | Not a security boundary; callers can use `curl` or custom SDKs. |
+| **SDK / HTTP client** | Encode form-data/`Content-Disposition`, generate boundaries, handle Unicode via library. | Cannot certify content or enforce server-side authorization. |
+| **CDN / WAF / Ingress** | Bound request/part headers/body, block traffic floods, filter routes/hosts. | Insufficient for business logic or true file-type verification. |
+| **Multipart parser** | Split boundaries/parts, decode `name`/`filename`, enforce parser limits, report syntax errors. | Does not verify filename safety or object ownership. |
+| **API controller / validation** | Enforce field contract, validate name, permissions, size, media type, metadata, and quota. | Must never use filename as a path or identity. |
+| **Storage service** | Generate storage key, restrict filesystem/bucket permissions, stage safely, commit atomically. | Never assume the controller sanitized every input. |
+| **Download endpoint** | Select verified media type, safe filename, header builder, auth/cache/Range. | Never reflect raw filenames into response headers. |
+| **Browser / download client** | Treat suggested filenames as untrusted data; choose safe save paths. | Never treat `Content-Disposition` as an instruction to overwrite paths. |
 
-### 6.1. Boundary bảo mật nằm ở backend, không nằm ở tên header
+### 6.1. The Security Boundary Lives on the Backend, Not in Header Names
 
-Một multipart request có `Content-Disposition: form-data; name="file"; filename="safe.pdf"` vẫn có thể chứa malware, tệp quá lớn hoặc nội dung của tenant khác. Parser đúng chuẩn chỉ giúp **đọc cấu trúc dữ liệu**, không xác nhận dữ liệu được phép xử lý.
+A multipart request with `Content-Disposition: form-data; name="file"; filename="safe.pdf"` can still contain malware, an oversized payload, or another tenant's data. A compliant parser merely **reads data structure**; it does not confirm the data is authorized for processing.
 
-Ngay cả khi gateway đã xác thực token, service vẫn cần kiểm tra quyền trên **object cụ thể** và quota. Một field `userId` hay `tenantId` trong multipart là dữ liệu caller khai, không tự tạo quyền.
+Even when a gateway validates a token, the service must still check permissions on the **specific object** and quota. A `userId` or `tenantId` form field in multipart is caller-claimed data and confers no privilege.
 
-### 6.2. Validation khác sanitization
+### 6.2. Validation vs. Sanitization
 
-Hai hành động khác nhau:
+Two distinct operations:
 
-- **Validation (kiểm tra/từ chối):** tên vi phạm chính sách thì báo lỗi, ví dụ chứa `/`, `\`, CRLF, quá dài hoặc trùng tên thiết bị dành riêng.
-- **Sanitization (chuyển đổi có chủ đích):** tạo một display name an toàn từ input, ví dụ chuẩn hóa NFC, thay ký tự bất thường bằng dấu `_` hoặc chọn tên mặc định.
+- **Validation (check/reject):** if a name violates policy, reject with an error—for example, containing `/`, `\`, CRLF, excessive length, or a reserved device name.
+- **Sanitization (deliberate transformation):** construct a safe display name from input, such as normalizing to NFC, replacing unusual characters with `_`, or substituting a default name.
 
-Với thao tác quan trọng, **từ chối tên nguy hiểm** thường dễ hiểu và dễ audit hơn việc tự “sửa” âm thầm làm đổi nghĩa tên. Với UX của người dùng đa ngôn ngữ, một chính sách có thể giữ Unicode hợp lệ và sinh **ASCII fallback chỉ khi phát response**. Không cần biến mọi tên Unicode thành ASCII ngay khi upload.
+For critical operations, **rejecting dangerous names** is often clearer and easier to audit than silently "fixing" them and altering meaning. For multilingual UX, a policy might retain valid Unicode and generate an **ASCII fallback only when building download responses**. You do not need to strip every Unicode name down to ASCII on upload.
 
-### 6.3. Phân biệt **raw input**, **canonical display name** và **storage key**
+### 6.3. Separating **Raw Input**, **Canonical Display Name**, and **Storage Key**
 
-Nếu phải giữ tên gốc cho mục đích tra cứu/audit, hãy tách trường và bảo vệ quyền truy cập:
+If original names must be kept for lookup or auditing, separate fields and guard access:
 
 ```json
 {
@@ -445,73 +445,73 @@ Nếu phải giữ tên gốc cho mục đích tra cứu/audit, hãy tách trư�
 }
 ```
 
-`id` phải do server quản lý; `displayName` đã được kiểm tra; `mediaType` nếu công bố là loại đã xác minh theo chính sách; `sizeBytes` là số byte object thực. **Không trả storage key nội bộ, raw path, token hoặc log bí mật** như thể đó là metadata công khai.
+`id` must be server-managed; `displayName` is validated; `mediaType`, when exposed, is the policy-verified type; `sizeBytes` is the actual stored object byte count. **Never return internal storage keys, raw paths, tokens, or sensitive logs** as public metadata.
 
-## 7. Quy trình kiểm tra tên file từ upload đến download
+## 7. Filename Validation Workflow from Upload to Download
 
-Một pipeline tham khảo:
+A reference pipeline:
 
 ```mermaid
 flowchart TD
-    A["Nhận request multipart"] --> B["Giới hạn request/part headers/body"]
-    B --> C["Multipart parser tạo filename claim + byte stream"]
-    C --> D{"Filename có mặt và đúng field contract?"}
-    D -- "Không" --> E["400/422 theo contract"]
-    D -- "Có" --> F["Decode theo parser đã chọn, không decode lặp"]
-    F --> G["Unicode normalization + kiểm tra control/path/length"]
-    G --> H{"Tên hợp lệ?"}
-    H -- "Không" --> E
-    H -- "Có" --> I["Xác thực + phân quyền + quota"]
-    I --> J["Stream file vào vùng tạm dưới size limit"]
-    J --> K["Xác minh content type / scan theo chính sách"]
-    K --> L{"Content hợp lệ?"}
-    L -- "Không" --> M["Xóa tạm, trả 400/413/415/422 ..."]
-    L -- "Có" --> N["Server tạo storage key + publish"]
-    N --> O["Lưu displayName/metadata đã kiểm tra"]
-    O --> P["GET theo ID với authorization"]
-    P --> Q["Response Content-Type + Content-Disposition an toàn"]
+    A["Receive multipart request"] --> B["Limit request/part headers/body"]
+    B --> C["Multipart parser yields filename claim + byte stream"]
+    C --> D{"Filename present and matches field contract?"}
+    D -- "No" --> E["400/422 per contract"]
+    D -- "Yes" --> F["Decode per chosen parser, no double decoding"]
+    F --> G["Unicode normalization + control/path/length checks"]
+    G --> H{"Name valid?"}
+    H -- "No" --> E
+    H -- "Yes" --> I["Authenticate + authorize + quota"]
+    I --> J["Stream file to staging under size limit"]
+    J --> K["Verify content type / scan per policy"]
+    K --> L{"Content valid?"}
+    L -- "No" --> M["Delete staging, return 400/413/415/422 ..."]
+    L -- "Yes" --> N["Server generates storage key + publishes"]
+    N --> O["Store validated displayName/metadata"]
+    O --> P["GET by ID with authorization"]
+    P --> Q["Safe Content-Type + Content-Disposition response"]
 ```
 
-Sơ đồ là **gợi ý thiết kế**, không phải thứ tự bắt buộc cho mọi phần mềm. Kiểm tra quyền có thể thực hiện trước khi đọc body để tiết kiệm tài nguyên; khi streaming vẫn cần theo dõi quota và xử lý cleanup. Những kiểm tra như malware scanning có thể là bất đồng bộ, lúc đó response `202 Accepted` không đồng nghĩa file đã publish.
+This diagram is a **design suggestion**, not a mandatory order for all software. Authorization can occur before reading the body to save resources; streaming still requires quota tracking and cleanup. Checks such as malware scanning may run asynchronously, in which case `202 Accepted` does not mean the file is published yet.
 
-### 7.1. Chính sách cụ thể cần công bố
+### 7.1. Explicit Policies to Publish
 
-Một contract API tốt nêu:
+A clear API contract specifies:
 
-1. Trường nào là file: `name="file"` hay `name="files"`?
-2. Filename bắt buộc hay tùy chọn, có chấp nhận rỗng không?
-3. Cho phép Unicode nào, normalization nào, mức dài tối đa tính theo **byte** và **code points**?
-4. Với tên bất hợp lệ: **từ chối** hay **chuyển đổi**? API trả mã lỗi gì?
-5. Có cho phép nhiều file cùng tên hiển thị trong một tenant không?
-6. Những loại file, size, số part, độ sâu archive nào được phép?
-7. Khi tải về, tên hiển thị lấy từ đâu và có fallback ASCII không?
-8. Khi file bị đổi tên trong UI, object ID, ETag và cache policy thay đổi như thế nào?
+1. Which field holds the file: `name="file"` or `name="files"`?
+2. Is `filename` required or optional, and is empty allowed?
+3. Which Unicode characters and normalization form are permitted, and what are the max lengths in **bytes** and **code points**?
+4. For invalid names: **reject** or **transform**? Which error codes are returned?
+5. May multiple files share the same display name within a tenant?
+6. Which file types, sizes, part counts, and archive depths are allowed?
+7. On download, where does the display name come from and is an ASCII fallback generated?
+8. When a file is renamed in the UI, how do object ID, ETag, and cache policy change?
 
-Không tự suy ra những quy tắc này từ hành vi của một browser hoặc file system riêng lẻ.
+Never infer these rules from the quirks of a single browser or filesystem.
 
-### 7.2. Đơn vị giới hạn nên rõ ràng
+### 7.2. Make Limit Units Explicit
 
-Ví dụ **chính sách giả định**:
+Example **hypothetical policy**:
 
-| Giới hạn | Giá trị minh họa | Lý do |
+| Limit | Illustrative value | Reason |
 |---|---|---|
-| Display filename | 120 Unicode code points | Tránh UI/metadata quá dài. |
-| UTF-8 display filename | 180 byte | Tránh vượt các giới hạn lưu trữ/HTTP metadata được cấu hình. |
-| Một file part | 10 MiB | Kiểm soát tệp lớn. |
-| Tổng multipart body | 12 MiB | Tính cả boundary và part headers. |
-| Số file parts | 5 | Chống flood nhiều file nhỏ. |
-| Archive entries | 1.000 | Giới hạn chi phí giải nén. |
-| Decoded bytes của archive | 50 MiB | Tránh decompression bomb. |
+| Display filename | 120 Unicode code points | Prevent overly long UI/metadata strings. |
+| UTF-8 display filename | 180 bytes | Stay within configured storage/HTTP metadata limits. |
+| Single file part | 10 MiB | Bound large files. |
+| Total multipart body | 12 MiB | Account for boundaries and part headers. |
+| Number of file parts | 5 | Defend against many-tiny-file floods. |
+| Archive entries | 1,000 | Bound decompression cost. |
+| Archive decoded bytes | 50 MiB | Prevent decompression bombs. |
 
-Đây **không phải** giới hạn chuẩn bắt buộc của HTTP, Spring Boot hoặc mọi file system. Đặt limit theo nhu cầu thực tế, kiểm tra ranh giới dưới/bằng/trên ngưỡng, và công bố đơn vị khi xây contract.
+These are **not** mandatory HTTP, Spring Boot, or filesystem standards. Set limits to fit real requirements, test below/at/above boundaries, and document units in your contract.
 
-## 8. Spring Boot: kiểm tra filename ở lớp service
+## 8. Spring Boot: Validating Filenames in the Service Layer
 
-Với Spring MVC, `MultipartFile.getOriginalFilename()` trả tên file **do caller cung cấp**, có thể là `null`, chuỗi rỗng hoặc một chuỗi có path/ký tự bất thường. `MultipartFile.getContentType()` cũng chỉ phản ánh **lời khai trong request**.
+In Spring MVC, `MultipartFile.getOriginalFilename()` returns the **caller-supplied** filename, which can be `null`, empty, or contain paths/unusual characters. `MultipartFile.getContentType()` likewise reflects only the **request's declaration**.
 
-### 8.1. Hàm kiểm tra display name theo chính sách thận trọng
+### 8.1. A Conservative Display-Name Validation Function
 
-Ví dụ dưới đây chủ động **từ chối ký tự nguy hiểm**, giữ lại chữ/dấu Unicode và vài dấu câu dễ hiển thị. Đây là **một chính sách tham khảo có chủ đích**, không phải bộ quy tắc duy nhất cho mọi ngôn ngữ hoặc mọi ứng dụng:
+The example below actively **rejects dangerous characters** while keeping Unicode letters/marks and a few readable punctuation characters. It is **one intentional reference policy**, not the only rule set for every language or application:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -576,17 +576,17 @@ final class FileNamePolicy {
 }
 ```
 
-**Giới hạn và lưu ý của chính sách minh họa:**
+**Limitations and caveats of this illustrative policy:**
 
-- Không cho phép ký tự `/`, `\`, dấu hai chấm, CR/LF, ký tự control/format, emoji hoặc nhiều dấu câu. Điều đó giúp đơn giản hóa security policy, nhưng **cũng có thể từ chối tên hợp pháp bằng một số ngôn ngữ hoặc emoji**; không nên sao chép mù quáng vào sản phẩm quốc tế.
-- Việc cho phép combining marks có thể cần kiểm tra thêm số lượng dấu liên tiếp để tránh rendering abuse.
-- Danh sách reserved names là nhóm phổ biến, **không phải bộ kiểm tra hoàn chỉnh cho mọi Windows API/filesystem**.
-- Hàm này dùng để tạo một **display name theo policy**, **không** khiến nó trở thành storage path an toàn hoặc chứng cứ file type.
-- Trên production, dùng error type có mã máy rõ; ánh xạ lỗi caller thành `400`/`422` phù hợp thay vì rò rỉ Java stack trace.
+- Disallows `/`, `\`, colons, CR/LF, control/format characters, emojis, and many punctuation marks. That simplifies security policy, yet **may also reject legitimate names in certain languages or with emojis**; do not copy blindly into international products.
+- Allowing combining marks may require additional limits on consecutive marks to prevent rendering abuse.
+- The reserved-name list covers common cases, **not an exhaustive check for every Windows API/filesystem**.
+- This method produces a **policy-compliant display name**; it does **not** make it a safe storage path or proof of file type.
+- In production, use domain error types with clear machine codes; map caller errors to `400`/`422` appropriately rather than leaking Java stack traces.
 
-### 8.2. Controller chỉ nhận dữ liệu, service tạo storage key
+### 8.2. Controller Receives Data, Service Generates the Storage Key
 
-Ví dụ Spring Boot 3 / Spring MVC:
+Spring Boot 3 / Spring MVC example:
 
 ```java
 import java.io.IOException;
@@ -618,8 +618,8 @@ class FileUploadController {
         String displayName = FileNamePolicy.validatedDisplayName(
                 file.getOriginalFilename());
 
-        // Service phải xác thực/kiểm tra quyền, quota, byte thực,
-        // loại content, lưu tạm/commit và sinh ID của server.
+        // Service must handle auth/permissions, quota, actual bytes,
+        // content type, temp staging/commit, and server ID generation.
         FileInfo saved = service.store(
                 displayName, file.getInputStream());
 
@@ -630,13 +630,13 @@ class FileUploadController {
 }
 ```
 
-`FileService` là **thành phần giả định cần tự triển khai**, không phải class có sẵn của Spring. Hàm `store` **không được** dùng `displayName` để chọn đường dẫn ghi file; nó phải sinh ID/storage key server-side, giới hạn byte, xử lý dừng giữa chừng và dọn file tạm khi lỗi.
+`FileService` is a **hypothetical component to implement yourself**, not a built-in Spring class. `store` **must not** use `displayName` to choose a write path; it must generate a server-side ID/storage key, cap bytes, handle mid-stream aborts, and clean up temp files on error.
 
-Trong ứng dụng thật, security filter/service cần xác thực principal và kiểm tra quyền đối với tenant; filename không đóng vai trò authorization. Nếu có phần metadata khác như `folderId`, cũng phải kiểm tra quyền với folder trước khi lưu.
+In a real application, security filters/services authenticate the principal and check tenant authorization; filenames play no role in authorization. If additional metadata such as `folderId` is supplied, check permissions on the folder before saving.
 
-### 8.3. Lưu tệp dưới ID, không dưới filename
+### 8.3. Store Files Under an ID, Not Under a Filename
 
-Một thiết kế storage có thể:
+A storage layout can separate:
 
 ```text
 caller filename  : Báo cáo tháng 11.pdf
@@ -646,11 +646,11 @@ storage key      : objects/4cf3d2d8-0c5d-4d67-9e4e-7b6a3ab8cb50
 content metadata : application/pdf, sizeBytes=...
 ```
 
-`displayName` và `objectId` là hai trường riêng; metadata về media type cần dựa trên validation, không phải tên file. Nếu dùng filesystem, còn phải kiểm soát symlink, directory permissions, atomic move, quota và concurrency. Với object storage, bucket/key và IAM policies cũng phải do server quyết định.
+`displayName` and `objectId` are two distinct fields; media-type metadata must rely on validation, not filename. On filesystems, also enforce symlink checks, directory permissions, atomic moves, quotas, and concurrency controls. On object storage, buckets/keys and IAM policies must also be server-controlled.
 
-### 8.4. Cấu hình multipart size không xử lý mọi rủi ro tên file
+### 8.4. Multipart Size Configuration Does Not Mitigate Filename Risks
 
-Một cấu hình Spring Boot minh họa:
+Illustrative Spring Boot configuration:
 
 ```yaml
 spring:
@@ -660,15 +660,15 @@ spring:
       max-request-size: 12MB
 ```
 
-Nó giúp giới hạn size của multipart theo cơ chế container/framework, **không kiểm tra tên Unicode, path traversal, số part, nội dung archive, quyền tài nguyên hoặc file type**. Các chặng CDN/ingress còn có thể áp giới hạn riêng; tệp có thể bị từ chối trước khi controller chạy. Tên property và hành vi cụ thể phải được xác minh với đúng phiên bản Spring Boot và servlet container.
+This enforces multipart size bounds per container/framework mechanisms; it **does not validate Unicode names, path traversal, part counts, archive contents, resource permissions, or file types**. CDN/ingress hops may impose their own limits and reject files before the controller runs. Verify exact property names and behavior against your Spring Boot version and servlet container.
 
-## 9. Spring Boot: sinh `Content-Disposition` an toàn khi download
+## 9. Spring Boot: Generating Safe `Content-Disposition` on Download
 
-Khi client GET bằng object ID, server nên trả tên tải xuống từ **display metadata đã kiểm tra**, không từ raw multipart header.
+When a client GETs by object ID, the server should derive the download name from **validated display metadata**, never from the raw multipart header.
 
-### 9.1. Dùng header builder
+### 9.1. Using a Header Builder
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -677,7 +677,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.core.io.Resource;
 
-// "file" là metadata của resource đã được service kiểm tra quyền.
+// "file" is resource metadata already authorized by the service.
 String displayName = file.validatedDisplayName();
 
 ContentDisposition cd = ContentDisposition.attachment()
@@ -689,11 +689,11 @@ ResponseEntity<Resource> response = ResponseEntity.ok()
         .body(file.resource());
 ```
 
-Đây là **mẫu trích đoạn** nằm trong một phương thức Java có biến `file` đã được service trả về, không phải class biên dịch độc lập. Cần bổ sung `Content-Type` đã xác minh, `Cache-Control`, độ dài/streaming và Range/ETag nếu API hỗ trợ.
+This is a **snippet** inside a Java method given a service-returned `file`, not a standalone compilable class. Add verified `Content-Type`, `Cache-Control`, length/streaming, and Range/ETag if supported by the API.
 
-**Quan trọng:** các phiên bản Spring có thể sinh `filename`/`filename*` theo chi tiết khác nhau. Nếu API phải tương thích client cũ bằng fallback ASCII và tên Unicode trong `filename*`, phải kiểm tra **header thực sự được tạo**, đối chiếu RFC 6266/8187 và test trên clients đích. Không dùng một giá trị builder từ upload `multipart/form-data` rồi mặc định có cùng quy tắc `filename*`.
+**Important:** different Spring versions may generate `filename`/`filename*` with slightly different details. If an API needs backward compatibility with older clients via an ASCII fallback alongside UTF-8 `filename*`, inspect the **actual generated header**, check RFC 6266/8187, and test on target clients. Never take a builder configured for upload `multipart/form-data` and assume identical `filename*` rules apply.
 
-### 9.2. Ví dụ response Unicode đầy đủ về metadata
+### 9.2. Complete Unicode Response Metadata Example
 
 ```http
 HTTP/1.1 200 OK
@@ -702,24 +702,24 @@ Content-Disposition: attachment; filename="bao-cao.pdf"; filename*=UTF-8''b%C3%A
 Cache-Control: private, max-age=0
 X-Content-Type-Options: nosniff
 
-[byte PDF thực tế]
+[actual PDF bytes]
 ```
 
-Phần trong ngoặc là chú thích, không phải byte file; ví dụ không công bố `Content-Length` vì đã lược body/framing. `attachment` gợi ý tải xuống, **không ép browser lưu đúng tên**; `private` cho phép private cache theo HTTP nhưng không phải `no-store`.
+The bracketed note is a comment, not real file bytes; the example omits `Content-Length` because body/framing are abbreviated. `attachment` suggests downloading and **does not force browsers to use that exact name**; `private` allows private caches under HTTP rules, unlike `no-store`.
 
-### 9.3. Không phản chiếu filename thô vào response
+### 9.3. Never Reflect Raw Filenames into Responses
 
-Nếu đầu vào chứa:
+If input contains:
 
 ```text
 foo.pdf"<CR><LF>Set-Cookie: session=attacker
 ```
 
-thì server phải từ chối hoặc chuyển đổi theo policy **trước** khi tạo header. Không ghép chuỗi literal `Content-Disposition: attachment; filename="...raw..."`; cần builder chuẩn, giới hạn, escape và kiểm tra. **Không dùng việc header builder đã escape làm cớ để bỏ qua validation đầu vào.**
+the server must reject or sanitize per policy **before** building the header. Never concatenate literal `Content-Disposition: attachment; filename="...raw..."`; use a standard builder, length limits, escaping, and validation. **Never use the fact that a header builder escapes characters as an excuse to skip input validation.**
 
-### 9.4. CORS khi JavaScript muốn đọc tên file
+### 9.4. CORS When JavaScript Needs to Read the Filename
 
-Với cross-origin `fetch`, `Content-Disposition` không phải response header được JavaScript tự đọc theo mặc định. Server có thể cần:
+With cross-origin `fetch`, `Content-Disposition` is not readable by JavaScript by default. The server may need:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -729,15 +729,15 @@ Content-Disposition: attachment; filename="bao-cao.pdf"
 
 ```
 
-Đây chỉ là response header minh họa. CORS cần cấu hình theo origin/credentials thực tế; **CORS không phải authorization**. API phải kiểm tra quyền truy cập file trước khi trả bytes.
+This is only an illustrative response header snippet. Configure CORS per actual origins/credentials; **CORS is not authorization**. The API must check file permissions before returning bytes.
 
-Frontend cũng không nên tự đọc `filename` bằng `split("filename=")` vì có quoted strings, dấu `;` và `filename*`. Dùng parser hoặc metadata API đã công bố.
+Frontends should also avoid parsing `filename` using `split("filename=")` because of quoted-strings, semicolons, and `filename*`. Use a parser or a dedicated JSON metadata API.
 
-## 10. `curl`, `FormData` và thực hành tên tệp
+## 10. `curl`, `FormData`, and Filename Practice
 
-Thực hành trên endpoint thử nghiệm do bạn kiểm soát, ví dụ `http://localhost:8080/v1/files`. Dùng file giả định có sẵn; không gửi dữ liệu nhạy cảm hay cố ý tấn công môi trường không được phép.
+Practice against a test endpoint you control, such as `http://localhost:8080/v1/files`. Use dummy files; never send sensitive data or attack unauthorized environments.
 
-### 10.1. Upload với tên Unicode
+### 10.1. Uploading with a Unicode Name
 
 ```bash
 curl --http1.1 -i -v \
@@ -745,9 +745,9 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/files'
 ```
 
-`--form/-F` tạo `multipart/form-data` và boundary phù hợp. `./sample.pdf` là tên file **trên máy client**; `filename=Báo-cáo.pdf` là tên công bố **trong part**. Cách biểu diễn non-ASCII trong header thực tế phụ thuộc terminal, locale, curl/libcurl và parser server; cần đo trên môi trường test.
+`--form/-F` constructs `multipart/form-data` and an appropriate boundary. `./sample.pdf` is the filename **on the client machine**; `filename=Báo-cáo.pdf` is the name declared **in the part**. Actual non-ASCII representation on the wire depends on terminal, locale, curl/libcurl, and server parser; verify in your test environment.
 
-### 10.2. Chứng minh filename do caller tự chọn
+### 10.2. Demonstrating `filename` Is Caller-Chosen
 
 ```bash
 curl --http1.1 -i \
@@ -755,9 +755,9 @@ curl --http1.1 -i \
   'http://localhost:8080/v1/files'
 ```
 
-Tệp thật trên máy client có thể tên `report.pdf`, còn part khai `other-name.pdf`. Vì vậy `getOriginalFilename()` trên backend không thể dùng để xác minh tên “thật trên đĩa” hay quyền sở hữu.
+The actual file on disk may be `report.pdf`, while the part declares `other-name.pdf`. Thus `getOriginalFilename()` on the backend cannot prove the "true disk name" or ownership.
 
-### 10.3. Thử filename chứa dấu chấm phẩy (chỉ ở server test)
+### 10.3. Testing a Filename Containing a Semicolon (Test Server Only)
 
 ```bash
 curl --http1.1 -i \
@@ -765,31 +765,31 @@ curl --http1.1 -i \
   'http://localhost:8080/v1/files'
 ```
 
-Kiểm tra backend có nhận đúng **một filename** với dấu `;` trong giá trị hay không, và chính sách validation có chấp nhận nó không. Không nên viết một parser mới chỉ dùng `String.split(";")` để sửa lỗi nếu hành vi framework khác mong đợi; cần xem quy tắc quoting của curl và multipart parser.
+Verify whether the backend receives **one filename** preserving the `;` and whether your validation policy allows it. Do not write a homemade `String.split(";")` parser to work around unexpected framework behavior; inspect curl's quoting rules and your multipart parser.
 
-### 10.4. Thử những tên nguy hiểm mà không ghi tệp nguy hiểm
+### 10.4. Testing Dangerous Names Without Writing Dangerous Files
 
-Thay vì gửi request tấn công thật tới Internet, viết **unit test cho `FileNamePolicy`**:
+Rather than firing live attack requests across the Internet, write **unit tests for `FileNamePolicy`**:
 
 ```java
-// Minh họa những assertions cần kiểm tra (pseudocode).
+// Illustrating assertions to verify (pseudocode).
 assertAccepted("Báo cáo 2026.pdf");
 assertRejected("../../config.yml");
 assertRejected("..\\private.txt");
 assertRejected("CON.txt");
 assertRejected("file\nX-Fake: yes");
-// Nếu extension policy cấm đuôi kép, hãy viết một test riêng cho
-// "avatar.png.html" ở lớp kiểm tra loại tệp/extension.
+// If extension policy forbids double extensions, write a dedicated test for
+// "avatar.png.html" in the file-type/extension validation layer.
 ```
 
-`assertAccepted`/`assertRejected` là **helper giả định** của bài test, không phải hàm JUnit có sẵn. Với `avatar.png.html`, hàm validation tên ở mục 8.1 **không từ chối chỉ vì có extension kép**; nếu doanh nghiệp muốn cấm thì phải bổ sung **media type/extension policy** và test tương ứng. Không nhầm đoạn pseudocode với kết quả mặc định của code hiện có.
+`assertAccepted`/`assertRejected` are **hypothetical test helpers**, not built-in JUnit functions. Notice that `validatedDisplayName` in Section 8.1 **does not reject `avatar.png.html` solely for having two dots**; if your business policy forbids double extensions, enforce and test that in your **media-type/extension policy**. Do not mistake pseudocode expectations for default behavior of the sample code.
 
 ### 10.5. Browser `FormData`
 
 ```javascript
 const fileInput = document.querySelector("#document");
 const file = fileInput.files?.[0];
-if (!file) throw new Error("Chưa chọn tệp");
+if (!file) throw new Error("No file selected");
 
 const form = new FormData();
 form.append("file", file, "Báo cáo tháng 11.pdf");
@@ -804,9 +804,9 @@ if (!response.ok) {
 }
 ```
 
-Browser tạo multipart boundary và `Content-Type` tổng request. Khi dùng `FormData`, **không tự gắn `Content-Type: multipart/form-data` mà bỏ boundary**. UI có thể kiểm tra sớm tên/loại file để giúp người dùng, nhưng backend vẫn phải kiểm tra như với mọi client khác.
+The browser generates the multipart boundary and request-level `Content-Type`. When using `FormData`, **never manually attach `Content-Type: multipart/form-data` without a boundary**. The UI can perform early filename/type checks for UX, yet the backend must validate identically as for any client.
 
-### 10.6. Download với tên do client chọn
+### 10.6. Downloading with a Client-Chosen Filename
 
 ```bash
 curl --http1.1 -D - \
@@ -814,11 +814,11 @@ curl --http1.1 -D - \
   'http://localhost:8080/v1/files/f-42/download'
 ```
 
-`-D -` hiển thị response headers; `--output` chọn **đường dẫn do client quản lý**, tránh tin filename trong response. Nếu server trả lỗi JSON `403` hoặc `404`, không coi file được lưu dưới đuôi `.pdf` là một PDF thành công; kiểm tra HTTP status.
+`-D -` displays response headers; `--output` selects a **client-managed path**, avoiding reliance on response filenames. If the server returns a `403` or `404` JSON error, do not treat a file saved with a `.pdf` suffix as a valid PDF; always check the HTTP status.
 
-## 11. File archive: tên bên trong ZIP cũng là dữ liệu không đáng tin
+## 11. Archive Files: Names Inside a ZIP Are Also Untrusted Data
 
-Khi server cho người dùng upload `report.zip` rồi giải nén, **các entry names bên trong archive** cũng có thể chứa:
+When a server lets users upload `report.zip` and extracts it, **entry names inside the archive** can also contain:
 
 ```text
 docs/report.txt
@@ -828,43 +828,43 @@ docs/report.txt
 folder/symlink-to-outside
 ```
 
-Đây là vấn đề **Zip Slip/path traversal khi giải nén**, khác với `filename` của multipart part bên ngoài. Kiểm tra tên ZIP upload **không có nghĩa tất cả entry paths đều an toàn**.
+This is **Zip Slip / path traversal during extraction**, distinct from the outer multipart `filename`. Validating the outer ZIP filename **does not mean its internal entry paths are safe**.
 
-Một quy trình giải nén an toàn cần:
+Safe archive extraction requires:
 
-1. Không giải nén tùy tiện một archive không được phép theo chính sách.
-2. Giới hạn **số entry**, kích thước sau giải nén, tỷ lệ nén, độ sâu thư mục và thời gian CPU.
-3. Chuẩn hóa entry path theo hệ thống đích và kiểm tra nó vẫn nằm trong **root giải nén được chỉ định**.
-4. Xử lý symlinks, hard links và các loại entry đặc biệt theo policy, không cho chúng thoát root.
-5. Không ghi đè file ứng dụng hoặc tệp của tenant khác.
-6. Dùng vùng tạm/quarantine và chỉ publish khi mọi entry hợp lệ.
+1. Never arbitrarily extracting archives disallowed by policy.
+2. Limiting **entry count**, decompressed size, compression ratio, directory depth, and CPU time.
+3. Normalizing each entry path for the target OS and verifying it remains inside the **designated extraction root**.
+4. Handling symlinks, hard links, and special entry types per policy so they cannot escape the root.
+5. Never overwriting application files or another tenant's files.
+6. Using a staging/quarantine directory and publishing only once every entry validates.
 
-Một cách làm thường dùng là `root.resolve(entryName).normalize()` rồi kiểm tra `startsWith(root)` **trên các Path đã được canonicalize thích hợp**, nhưng chỉ kiểm tra chuỗi/path lexical **không đủ** chống symlink race và một số filesystem behaviors. Cần chính sách xử lý symlink và quyền filesystem phù hợp.
+A common check is `root.resolve(entryName).normalize()` followed by `startsWith(root)` **on properly canonicalized paths**, though lexical path checks alone are **insufficient** against symlink races and certain filesystem behaviors. Enforce symlink handling and strict filesystem permissions.
 
-**Tên download `report.zip` an toàn không làm những tên entry bên trong archive an toàn.**
+**A safe download name `report.zip` does not make the archive's internal entry names safe.**
 
-## 12. HTTP status và lỗi nên mô tả đúng nguyên nhân
+## 12. HTTP Status Codes and Errors Should Reflect Root Causes
 
-| Tình huống | Status thường phù hợp | Cách giải thích cho client |
+| Scenario | Typically appropriate status | Explanation for client |
 |---|---|---|
-| Thiếu file part bắt buộc | `400 Bad Request` hoặc `422` theo contract | Cần field `file`. |
-| Filename vi phạm quy tắc đã công bố | `400` hoặc `422 Unprocessable Content` | Tên chứa ký tự cấm/quá dài, kèm mã lỗi ổn định. |
-| Multipart boundary sai, part header không parse được | `400 Bad Request` | Request content không đúng cấu trúc. |
-| `Content-Type` toàn request không được hỗ trợ | `415 Unsupported Media Type` | Endpoint chỉ hỗ trợ raw/multipart theo contract. |
-| File vượt size limit | `413 Content Too Large` | Giảm file hoặc dùng upload session được hỗ trợ. |
-| Request headers quá lớn ở gateway | `431 Request Header Fields Too Large` hoặc lỗi theo triển khai | Đừng mặc định đây là lỗi filename của part trong body. |
-| Chưa xác thực | `401 Unauthorized` | Cần credentials phù hợp. |
-| Không đủ quyền cho folder/tenant/file | `403 Forbidden` | Tên file không cấp quyền. |
-| Tên hiển thị trùng khi API yêu cầu duy nhất | `409 Conflict` có thể phù hợp | Lấy lại trạng thái hoặc đổi tên theo contract. |
-| Server tạo file thành công | `201 Created` | Có thể có `Location` và metadata trả về. |
-| Server chấp nhận xử lý file bất đồng bộ | `202 Accepted` | Chưa có nghĩa scan/commit hoàn tất. |
-| GET file thành công | `200 OK`, hoặc `206` nếu có byte range | Đọc `Content-Type` và `Content-Disposition` ở response. |
+| Missing required file part | `400 Bad Request` or `422` per contract | `file` field is required. |
+| Filename violates published rules | `400` or `422 Unprocessable Content` | Name contains disallowed characters or is too long, with a stable error code. |
+| Bad multipart boundary, unparseable part header | `400 Bad Request` | Request content is malformed. |
+| Request-level `Content-Type` unsupported | `415 Unsupported Media Type` | Endpoint only supports raw/multipart per contract. |
+| File exceeds size limit | `413 Content Too Large` | Reduce file size or use a supported upload session. |
+| Request headers too large at gateway | `431 Request Header Fields Too Large` or implementation error | Do not assume this is a part filename error in the body. |
+| Unauthenticated | `401 Unauthorized` | Valid credentials required. |
+| Insufficient permissions for folder/tenant/file | `403 Forbidden` | Filenames do not grant access. |
+| Duplicate display name when API requires uniqueness | `409 Conflict` may be appropriate | Refresh state or rename per contract. |
+| Server creates file successfully | `201 Created` | May return `Location` and metadata. |
+| Server accepts file for async processing | `202 Accepted` | Does not mean scanning/commit has finished. |
+| GET file succeeds | `200 OK`, or `206` for byte range | Read `Content-Type` and `Content-Disposition` in response. |
 
-`400`, `422` và `409` không có mapping duy nhất cho mọi “tên xấu”: API phải công bố quy tắc, đảm bảo nhất quán giữa endpoints và không để lỗi Java raw lộ ra ngoài.
+`400`, `422`, and `409` have no single universal mapping for all "bad names": APIs must publish rules, stay consistent across endpoints, and never expose raw Java errors.
 
-### 12.1. Problem Details cho lỗi filename
+### 12.1. Problem Details for Filename Errors
 
-Ví dụ `application/problem+json` theo RFC 9457:
+Example `application/problem+json` per RFC 9457:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -880,21 +880,21 @@ Cache-Control: no-store
 }
 ```
 
-Đây là **response logic minh họa** chưa hiển thị framing. `code` là extension do API đặt, không phải thành viên bắt buộc của RFC 9457. Không phản chiếu nguyên filename chứa CRLF hoặc dữ liệu nhạy cảm vào JSON lỗi, log hoặc HTML mà chưa escape/giới hạn.
+This is an **illustrative logical response** omitting framing. `code` is an API-defined extension, not a mandatory RFC 9457 member. Never reflect raw filenames containing CRLFs or sensitive data into error JSON, logs, or HTML without escaping and bounds.
 
-### 12.2. Không nhận được response không có nghĩa tên lỗi
+### 12.2. Receiving No Response Does Not Mean the Name Was Invalid
 
-Nếu request bị reset, TLS lỗi hoặc hết timeout, client có thể **không nhận được HTTP status**. Tìm log ở client, CDN, proxy, web server và backend. Nếu proxy từ chối multipart trước khi controller được gọi, lỗi có thể đến từ quota/body/parser của proxy, không phải `FileNamePolicy`.
+If a request is reset, fails TLS, or times out, the client may **receive no HTTP status**. Inspect client, CDN, proxy, web server, and backend logs. If a proxy rejects multipart before the controller runs, the failure may be due to proxy body/parser/quota limits rather than `FileNamePolicy`.
 
-### 12.3. Retry và idempotency
+### 12.3. Retries and Idempotency
 
-Nếu POST upload kết nối đứt sau khi body đã gửi, backend có thể đã lưu file xong dù client chưa thấy `201`. **Không tự retry vô hạn** vì có nguy cơ tạo file trùng. Dùng idempotency key (nếu API hỗ trợ), URI do client chỉ định với PUT theo contract, hoặc endpoint kiểm tra trạng thái upload. Filename giống nhau **không phải** cơ chế idempotency.
+If a POST upload drops after sending the body, the backend may have finished saving the file even if the client never saw `201`. **Do not blindly retry indefinitely**, as that risks creating duplicate files. Use an idempotency key (if supported by the API), a client-chosen URI with PUT per contract, or an upload-status endpoint. Identical filenames **are not** an idempotency mechanism.
 
-## 13. Cache, redirect và bảo mật khi tải file
+## 13. Caching, Redirects, and Security When Downloading
 
-### 13.1. `Content-Disposition` không ngăn cache
+### 13.1. `Content-Disposition` Does Not Prevent Caching
 
-Một response có `Content-Disposition: attachment` vẫn có thể được cache theo `Cache-Control`, ETag và các quy tắc HTTP. Với file cá nhân:
+A response carrying `Content-Disposition: attachment` can still be cached per `Cache-Control`, ETags, and HTTP rules. For personal files:
 
 ```http
 HTTP/1.1 200 OK
@@ -904,17 +904,17 @@ Cache-Control: no-store
 
 ```
 
-`no-store` phù hợp khi muốn cache không lưu response; `private` có ngữ nghĩa khác và có thể cho phép private cache. Không coi `attachment` hoặc filename khó đoán là cách bảo vệ tài liệu nhạy cảm.
+`no-store` suits cases where caches must not retain responses; `private` has different semantics and permits private caching. Never treat `attachment` or hard-to-guess filenames as security for sensitive documents.
 
-### 13.2. Response redirect tới object storage
+### 13.2. Redirect Responses to Object Storage
 
-API có thể trả `302 Found`/`307 Temporary Redirect` tới URL tải file có chữ ký ngắn hạn. Khi đó **response cuối** từ nơi gửi file cần có `Content-Type` và `Content-Disposition` hợp lệ; header filename trên response redirect không tự bảo đảm áp dụng cho response cuối.
+An API may return `302 Found`/`307 Temporary Redirect` to a short-lived signed download URL. The **final response** serving the file bytes must supply valid `Content-Type` and `Content-Disposition`; filename headers on the redirect response do not automatically carry over to the final response.
 
-Không tự chuyển bearer token/cookie sang origin khác nếu chưa kiểm tra chính sách và an toàn đích. Signed URL phải được bảo vệ khỏi rò rỉ qua log, lịch sử, referrer và thời gian tồn tại quá dài.
+Never automatically forward bearer tokens or cookies to a different origin without verifying policy and destination safety. Signed URLs must be protected from leaking via logs, browser history, referrers, and overly long lifetimes.
 
-### 13.3. Tải từng phần không phụ thuộc filename
+### 13.3. Partial Downloads Do Not Depend on Filenames
 
-Client có thể dùng:
+A client can request:
 
 ```http
 GET /v1/files/f-42/download HTTP/1.1
@@ -923,7 +923,7 @@ Range: bytes=0-99
 
 ```
 
-Server hỗ trợ range có thể trả:
+A range-capable server can return:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -932,193 +932,193 @@ Content-Disposition: attachment; filename="bao-cao.pdf"
 Content-Range: bytes 0-99/1000
 Content-Length: 100
 
-[đúng 100 byte thực tế]
+[exact 100 bytes]
 ```
 
-Đoạn trong ngoặc không phải 100 byte trên wire. `Content-Range` cho biết byte offsets; `Content-Disposition` chỉ gợi ý tên/cách xử lý. Không ghép byte từ hai phiên bản file khác nhau chỉ vì chúng có cùng tên: dùng validator như ETag/`If-Range` phù hợp với selected representation.
+The bracketed text is not 100 wire bytes. `Content-Range` indicates byte offsets; `Content-Disposition` only hints the name/handling. Never splice bytes from two different file versions merely because they share a filename: use validators like ETag/`If-Range` matching the selected representation.
 
-## 14. Ma trận chẩn đoán tên file trong hệ thống thật
+## 14. Diagnostic Matrix for Filenames in Real Systems
 
-| Triệu chứng | Điều cần kiểm tra trước | Điều không nên suy ra |
+| Symptom | What to check first | What NOT to conclude |
 |---|---|---|
-| Tên tiếng Việt thành ký tự lạ | Encoding multipart, terminal/client, parser, Unicode normalization | “HTTP không hỗ trợ Unicode.” |
-| Download chỉ còn tên không dấu | `filename*`, fallback ASCII, support browser/curl | “File đã bị đổi tên trong storage.” |
-| `filename` chứa `%20` nhưng UI không hiện dấu cách | Đã dùng `filename` thường hay extended `filename*`? | “Mọi client phải percent-decode `filename`.” |
-| Server lưu file ngoài thư mục upload | Backend dùng caller filename làm path hoặc giải nén entry path sai | “Browser đã kiểm tra tên nên an toàn.” |
-| Hai file nhìn giống nhau nhưng tạo hai mục | NFC/NFD, confusables, case-sensitivity, uniqueness policy | “Hash byte tên chắc chắn giống nhau.” |
-| Windows không lưu được file `CON.txt` | Tên dành riêng của hệ điều hành | “File PDF bị hỏng.” |
-| Tên có dấu chấm phẩy bị cắt | Parser tự split header sai quoted-string | “Boundary MIME bị sai.” |
-| Spring nhận `getOriginalFilename()` rỗng | File input rỗng, client không khai filename, parser behavior | “Chắc chắn không có part file.” |
-| Server trả 400 ngay khi multipart parse | Boundary/part headers, size và config parser | “Tên Unicode bị cấm.” |
-| Backend không có log nhưng client nhận `413` | CDN/ingress/web server đã chặn trước | “Controller đã chạy và từ chối filename.” |
-| Tên tải xuống khác tên đã upload | Download display name/fallback/server policy | “Object storage chứa sai byte.” |
-| Tệp được lưu nhưng tên tải gây lỗi browser | Response header encode/quote, `filename*`, CRLF, client support | “Multipart upload chắc chắn lỗi.” |
-| File `invoice.pdf.exe` được chấp nhận dù API chỉ cho PDF | Chính sách extension/verified content type chưa đúng | “Có `.pdf` trong tên là đủ.” |
-| Ứng dụng nhận hai file cùng tên | Storage key/uniqueness logic, không phải parser tự lỗi | “Hai file phải ghi đè nhau.” |
-| File ZIP làm xuất hiện tệp ngoài thư mục | Archive entry path/symlink, decompression policy | “Tên ZIP tổng thể đã sạch nên mọi entry đều sạch.” |
+| Vietnamese name turns into garbled characters | Multipart encoding, terminal/client, parser, Unicode normalization | "HTTP does not support Unicode." |
+| Download keeps only accent-free name | `filename*`, ASCII fallback, browser/curl support | "The file was renamed in storage." |
+| `filename` shows `%20` instead of spaces in UI | Was standard `filename` or extended `filename*` used? | "Every client must percent-decode `filename`." |
+| Server saves file outside upload directory | Backend used caller filename as path or extracted ZIP entry unsafe | "The browser checked the name so it's safe." |
+| Two identical-looking files create two entries | NFC/NFD, confusables, case sensitivity, uniqueness policy | "The filename byte hashes must be identical." |
+| Windows refuses to save `CON.txt` | OS-reserved device name | "The PDF file is corrupted." |
+| Name with a semicolon gets truncated | Parser split header incorrectly on quoted-string | "The MIME boundary is wrong." |
+| Spring receives empty `getOriginalFilename()` | Empty file input, client omitted filename, parser behavior | "There is definitely no file part." |
+| Server returns `400` immediately during multipart parse | Boundary/part headers, sizes, parser config | "Unicode names are banned." |
+| Backend has no logs yet client gets `413` | CDN/ingress/web server blocked it upstream | "The controller ran and rejected the filename." |
+| Downloaded name differs from uploaded name | Download display name/fallback/server policy | "Object storage holds the wrong bytes." |
+| File stored fine, yet download name breaks browser | Response header encoding/quoting, `filename*`, CRLF, client support | "Multipart upload must be broken." |
+| `invoice.pdf.exe` accepted when API allows only PDF | Extension/verified content-type policy flawed | "Having `.pdf` in the name is enough." |
+| Application accepts two files with the same name | Storage key / uniqueness logic, not a parser bug | "Two files must overwrite each other." |
+| ZIP file creates files outside target folder | Archive entry path/symlinks, decompression policy | "The outer ZIP filename was clean so all entries are clean." |
 
-### 14.1. Cách debug có thứ tự
+### 14.1. Structured Debugging Sequence
 
-1. **Xác định chiều truyền:** filename đang đến từ upload multipart hay từ response download?
-2. Nếu upload, xem **request Content-Type và boundary**, part `name`, `filename` và part media type.
-3. Xem giá trị đã qua **multipart parser** chứ không cố tái tạo bằng cách đoán từ raw logs.
-4. Xác định **normalization/encoding** tại mỗi tầng và có decode lặp không.
-5. Đối chiếu **filename policy** và object storage key; chúng phải độc lập.
-6. Kiểm tra **verified content type**, size, quota, authentication và object-level authorization.
-7. Nếu download, kiểm tra `Content-Disposition`/`filename*`, `Content-Type`, CORS expose, browser/curl version.
-8. Phân biệt status do **proxy, container, parser hay service** tạo; nếu không có status, điều tra transport.
-9. Log cần escape/redact, không chứa token, raw path nhạy cảm hoặc payload.
+1. **Determine transfer direction:** does the filename come from an upload multipart part or a download response?
+2. If upload, inspect **request `Content-Type` and boundary**, part `name`, `filename`, and part media type.
+3. Inspect the value yielded by the **multipart parser** rather than guessing from raw logs.
+4. Check **normalization/encoding** at every layer and ensure there is no double decoding.
+5. Compare the **filename policy** with the object storage key; they must be independent.
+6. Verify **verified content type**, size, quota, authentication, and object-level authorization.
+7. If download, inspect `Content-Disposition`/`filename*`, `Content-Type`, CORS exposure, and browser/curl version.
+8. Identify whether status came from **proxy, container, parser, or service**; if no status exists, investigate transport.
+9. Escape/redact logs so they never contain tokens, sensitive raw paths, or payloads.
 
-## 15. Bài tập tình huống có đáp án
+## 15. Practice Scenarios with Answers
 
-### Bài 1 — Filename là khóa lưu trữ?
+### Exercise 1 — Is Filename a Storage Key?
 
-Hai người dùng cùng upload `report.pdf`. Server đặt file vào `/uploads/report.pdf` dựa trên tên gốc. Điều gì sai?
+Two users both upload `report.pdf`. The server writes files to `/uploads/report.pdf` using the original name. What is wrong?
 
-**Đáp án:** Có thể ghi đè, truy cập chéo tenant và phát sinh path traversal. Phải tạo **storage key do server kiểm soát**, kiểm tra quyền theo object, lưu filename như metadata đã kiểm tra.
+**Answer:** Risks overwrites, cross-tenant access, and path traversal. Generate a **server-controlled storage key**, enforce object-level permissions, and keep the validated filename as metadata.
 
-### Bài 2 — UTF-8 và số ký tự
+### Exercise 2 — UTF-8 and Character Counts
 
-Chữ `á` ở dạng NFC UTF-8 có thể chiếm bao nhiêu byte? Khi percent-encode byte đó thành `%C3%A1`, chuỗi biểu diễn có bao nhiêu ký tự ASCII?
+How many bytes does `á` in NFC UTF-8 typically occupy? When percent-encoded to `%C3%A1`, how many ASCII characters is the resulting string?
 
-**Đáp án:** Chữ `á` dạng NFC thường là **2 byte UTF-8 `C3 A1`**; `%C3%A1` gồm **6 ký tự ASCII**. Không lấy số ký tự hiển thị thay cho byte length.
+**Answer:** NFC `á` is typically **2 UTF-8 bytes `C3 A1`**; `%C3%A1` is **6 ASCII characters**. Never substitute visible character counts for byte lengths.
 
-### Bài 3 — NFC và NFD
+### Exercise 3 — NFC and NFD
 
-Hai tên nhìn như `café.txt` nhưng một tên dùng `é`, tên kia dùng `e` + combining acute. Có thể có byte khác nhau không?
+Two names both look like `café.txt`, yet one uses `é` and the other uses `e` + combining acute. Can their bytes differ?
 
-**Đáp án:** Có. Unicode cho phép các chuỗi canonical equivalent khác representation. Normalization NFC có thể làm chúng về cùng dạng để so sánh/hiển thị, nhưng phải có chính sách rõ, không dùng tên làm primary key.
+**Answer:** Yes. Unicode permits canonically equivalent sequences with different byte representations. NFC normalization can unify them for comparison/display, though you still need an explicit policy and must never use names as primary keys.
 
-### Bài 4 — `name` và `filename`
+### Exercise 4 — `name` vs. `filename`
 
-Part `Content-Disposition: form-data; name="avatar"; filename="user.png"`. Spring `@RequestPart("avatar")` đọc theo trường nào?
+Part `Content-Disposition: form-data; name="avatar"; filename="user.png"`. Which field does Spring `@RequestPart("avatar")` match?
 
-**Đáp án:** Theo `name="avatar"`. `filename="user.png"` chỉ là tên file do caller khai.
+**Answer:** `name="avatar"`. `filename="user.png"` is only the caller-declared filename.
 
-### Bài 5 — Upload `filename*`
+### Exercise 5 — Upload `filename*`
 
-Một SDK gửi `filename*=UTF-8''...` và tuyên bố đó là cách bắt buộc chuẩn cho mọi multipart file part. Đúng không?
+An SDK sends `filename*=UTF-8''...` and claims it is mandatory by spec for every multipart file part. True or false?
 
-**Đáp án:** Không. RFC 7578 nói **không dùng `filename*` theo cơ chế RFC 5987** trong `multipart/form-data`. Tên upload Unicode cần xử lý theo quy tắc/thực tế tương thích của parser, không áp mù quáng header download vào upload.
+**Answer:** False. RFC 7578 states **not to use RFC 5987 `filename*`** in `multipart/form-data`. Handle Unicode upload names per parser compatibility and rules rather than blindly copying download headers onto uploads.
 
-### Bài 6 — Response `filename*`
+### Exercise 6 — Response `filename*`
 
-Response có `Content-Disposition: attachment; filename="bao-cao.pdf"; filename*=UTF-8''b%C3%A1o-c%C3%A1o.pdf`. Client hỗ trợ RFC 6266 nên ưu tiên tên nào?
+A response has `Content-Disposition: attachment; filename="bao-cao.pdf"; filename*=UTF-8''b%C3%A1o-c%C3%A1o.pdf`. Which name should an RFC 6266-compliant client prefer?
 
-**Đáp án:** **`báo-cáo.pdf`** từ `filename*`; `bao-cao.pdf` là fallback ASCII. Client vẫn phải xử lý đường dẫn lưu an toàn.
+**Answer:** **`báo-cáo.pdf`** from `filename*`; `bao-cao.pdf` is the ASCII fallback. Clients must still sanitize the local save path.
 
-### Bài 7 — Dấu chấm phẩy trong filename
+### Exercise 7 — Semicolon in Filename
 
-Part khai `filename="Q1;final.pdf"`. Có thể parse bằng cách `split(";")` không?
+A part declares `filename="Q1;final.pdf"`. Can it be parsed with `split(";")`?
 
-**Đáp án:** Không. Dấu chấm phẩy nằm trong quoted-string là một phần giá trị; phải dùng parser hiểu quoting/escape.
+**Answer:** No. The semicolon inside a quoted-string is part of the value; use a parser that understands quoting and escaping.
 
-### Bài 8 — Tên chứa `../`
+### Exercise 8 — Name Containing `../`
 
-Client upload `filename="../../config.yml"`. Cách xử lý an toàn nhất là gì?
+A client uploads `filename="../../config.yml"`. What is the safest handling?
 
-**Đáp án:** Từ chối theo policy hoặc tạo display name được kiểm soát, **không dùng chuỗi này để tạo storage path**; sinh key phía server và giới hạn phạm vi ghi.
+**Answer:** Reject per policy or generate a controlled display name, **never using this string to build a storage path**; generate a server-side key and confine writes.
 
-### Bài 9 — Double decoding
+### Exercise 9 — Double Decoding
 
-Một hệ thống tự decode `%252e%252e%252f` hai lần trước khi nối tên thành đường dẫn. Có rủi ro gì?
+A system decodes `%252e%252e%252f` twice before joining it to a path. What is the risk?
 
-**Đáp án:** Sau nhiều lần decode có thể xuất hiện `../`, dẫn đến path traversal. Phải xác định decoding tại một tầng có kiểm soát và tách filename khỏi storage key.
+**Answer:** Multiple decodes can produce `../`, causing path traversal. Define decoding at a single controlled layer and decouple filenames from storage keys.
 
-### Bài 10 — Tên `CON.txt`
+### Exercise 10 — `CON.txt`
 
-Một API chạy trên Windows gặp lỗi khi lưu tệp tên `CON.txt`. Vì sao kiểm tra extension `.txt` không đủ?
+An API running on Windows fails when saving a file named `CON.txt`. Why is checking the `.txt` extension insufficient?
 
-**Đáp án:** `CON` thuộc tên thiết bị dành riêng trong những bối cảnh Windows, kể cả khi có extension. Nên áp chính sách tên hiển thị và không dùng filename để định vị tệp vật lý.
+**Answer:** `CON` is a reserved device name in Windows contexts even with an extension. Apply a display-name policy and never use filenames to locate physical files.
 
-### Bài 11 — Unicode bidi controls
+### Exercise 11 — Unicode Bidi Controls
 
-Một filename có control characters điều khiển hướng chữ viết khiến phần mở rộng hiển thị gây hiểu lầm. Có nên tin phần đuôi nhìn thấy trên UI để quyết định định dạng?
+A filename contains bidirectional formatting control characters making its apparent extension misleading. Should the UI-visible extension be trusted to determine file format?
 
-**Đáp án:** Không. Phải kiểm tra các code points không mong muốn, xử lý tên theo policy và xác minh media type từ byte/format thực, không từ đuôi hiển thị.
+**Answer:** No. Check for unwanted code points, enforce naming policy, and verify media types from actual bytes/format rather than visible extensions.
 
-### Bài 12 — MIME header và file bytes
+### Exercise 12 — MIME Header vs. File Bytes
 
-Part khai `Content-Type: image/png` và `filename="photo.png"` nhưng byte là HTML. Có được phục vụ lại file như PNG mà không kiểm tra?
+A part declares `Content-Type: image/png` and `filename="photo.png"` yet its bytes are HTML. Can it be served back as PNG without checking?
 
-**Đáp án:** Không. Cả media type và filename đều là lời khai của caller. Backend cần validation nội dung và chính sách phục vụ file không đáng tin, kể cả `attachment`/`nosniff` khi phù hợp.
+**Answer:** No. Both media type and filename are caller claims. The backend needs content validation and safe serving policies for untrusted files, including `attachment`/`nosniff` where appropriate.
 
-### Bài 13 — CORS và tên download
+### Exercise 13 — CORS and Download Filenames
 
-Response cross-origin có `Content-Disposition` nhưng JavaScript `fetch` đọc ra `null`. Có thể do đâu?
+A cross-origin response includes `Content-Disposition`, yet JavaScript `fetch` reads `null`. What could cause this?
 
-**Đáp án:** Response không expose header qua CORS; cần xem `Access-Control-Expose-Headers: Content-Disposition` cùng cấu hình origin/credentials. Expose không thay authentication.
+**Answer:** The response does not expose the header via CORS; check `Access-Control-Expose-Headers: Content-Disposition` and origin/credentials settings. Exposing headers does not replace authentication.
 
-### Bài 14 — Filename rỗng khác part vắng mặt
+### Exercise 14 — Empty Filename vs. Missing Part
 
-Client A không gửi part `file`, client B gửi một part với `filename=""` và 0 byte. Có giống nhau không?
+Client A omits the `file` part; client B sends a part with `filename=""` and 0 bytes. Are they the same?
 
-**Đáp án:** Không. A **thiếu part**; B **có part nhưng tên/content rỗng**. Contract và parser phải phân biệt, kiểm tra điều kiện bắt buộc/cho phép tệp rỗng.
+**Answer:** No. A is **missing the part**; B **has a part with empty name/content**. Contracts and parsers must distinguish them and check required/empty-file rules.
 
-### Bài 15 — Filename có CRLF
+### Exercise 15 — Filename Containing CRLF
 
-Một tên tệp chứa CRLF được nối trực tiếp vào `Content-Disposition` response. Nguy cơ?
+A filename containing CRLF is concatenated directly into response `Content-Disposition`. What is the risk?
 
-**Đáp án:** Header có thể bị phá cú pháp, gây header injection/response splitting ở stack dễ tổn thương. Cần kiểm tra input, loại control chars và dùng builder quote/encode đúng.
+**Answer:** Header syntax can break, causing header injection or response splitting on vulnerable stacks. Validate inputs, strip control characters, and use a properly quoting/encoding builder.
 
-### Bài 16 — File ZIP có entry `../../x`
+### Exercise 16 — ZIP File with Entry `../../x`
 
-Tên upload của archive là `safe.zip`, nhưng bên trong có entry `../../outside.txt`. Việc `safe.zip` đã qua filename validation có đủ không?
+An archive's upload filename is `safe.zip`, yet inside is entry `../../outside.txt`. Does validating `safe.zip` suffice?
 
-**Đáp án:** Không. Phải kiểm tra **từng archive entry path**, giới hạn giải nén, chống symlink/path traversal và giữ vùng lưu trữ tạm an toàn.
+**Answer:** No. Validate **every archive entry path**, bound decompression, defend against symlinks/path traversal, and use safe temporary staging.
 
-### Bài 17 — Hai tên tương tự do case
+### Exercise 17 — Two Names Differing Only in Case
 
-Ứng dụng nhận `Report.pdf` và `report.pdf`, chạy trên nhiều hệ điều hành. Có thể lưu hai tệp bằng đúng filename như khóa không?
+An app receives `Report.pdf` and `report.pdf` across multiple operating systems. Can both files be saved directly under their filenames as keys?
 
-**Đáp án:** Không nên. Filesystems khác nhau về case-sensitivity và normalization. Dùng object ID riêng, còn chính sách uniqueness theo display name cần được định nghĩa tường minh.
+**Answer:** No. Filesystems differ in case sensitivity and normalization. Use separate object IDs, and define display-name uniqueness explicitly.
 
-### Bài 18 — `422` hay `413`?
+### Exercise 18 — `422` or `413`?
 
-Một filename có ký tự cấm nhưng body chỉ 1 KiB; một request khác có tên hợp lệ nhưng file vượt 10 MiB. Hai lỗi giống nhau không?
+One filename contains forbidden characters in a 1 KiB body; another request has a valid name yet exceeds 10 MiB. Are these the same error?
 
-**Đáp án:** Không. Tên vi phạm contract có thể dùng **`400`/`422`**, còn request content quá lớn thường liên quan **`413 Content Too Large`**. Phải phân biệt phần nào của request không hợp lệ.
+**Answer:** No. Contract-violating names may map to **`400`/`422`**, while oversized request content maps to **`413 Content Too Large`**. Identify which part of the request is invalid.
 
-### Bài 19 — `getOriginalFilename()` có phải sự thật trên máy khách?
+### Exercise 19 — Is `getOriginalFilename()` Ground Truth on the Client Machine?
 
-Client dùng `curl -F 'file=@./source.pdf;filename=public.pdf'`. `getOriginalFilename()` trên server có thể trả gì?
+A client runs `curl -F 'file=@./source.pdf;filename=public.pdf'`. What might `getOriginalFilename()` return on the server?
 
-**Đáp án:** Thường là `public.pdf`, vì đó là tên **được khai trong multipart part**. Server không biết chắc đường dẫn/tên thật trên máy client và không nên coi đây là chứng cứ danh tính.
+**Answer:** Usually `public.pdf`, because that is the name **declared in the multipart part**. The server never knows the true local path/name on the client machine and must never treat it as proof of identity.
 
-### Bài 20 — Retry POST khi mất kết nối
+### Exercise 20 — Retrying POST After Disconnect
 
-Client upload `report.pdf`, mất kết nối trước `201` rồi POST lại cùng tên. Có bảo đảm không tạo trùng không?
+A client uploads `report.pdf`, loses connection before `201`, and POSTs the same name again. Is that guaranteed not to create a duplicate?
 
-**Đáp án:** Không. Filename giống nhau không phải idempotency key. Cần cơ chế idempotency, kiểm tra trạng thái upload hoặc URI xác định/PUT theo hợp đồng trước khi retry.
+**Answer:** No. Identical filenames are not an idempotency key. Use an idempotency mechanism, check upload status, or use a known URI with PUT per contract before retrying.
 
-## 16. Checklist kiểm tra tên tệp xuyên suốt HTTP
+## 16. End-to-End HTTP Filename Checklist
 
-| Câu hỏi | Kết quả mong muốn |
+| Question | Desired outcome |
 |---|---|
-| Đã phân biệt original filename, display name, storage key và download filename? | Có bốn vai trò rõ ràng, không dùng caller filename làm path/identity. |
-| Upload dùng đúng `multipart/form-data`? | Có boundary khớp body, part `name` theo contract, file bytes đúng. |
-| Đã hiểu Unicode/encoding do parser áp dụng? | Không decode lặp hay mặc định `filename*` trong upload. |
-| Có chính sách Unicode normalization? | Có NFC hoặc lựa chọn được tài liệu hóa, xét case/confusables. |
-| Tên có giới hạn rõ theo byte và code point? | Có, theo nhu cầu UI và hạ tầng. |
-| Đã từ chối control/format characters nguy hiểm? | Có policy cho CRLF, NUL, bidi/zero-width và ký tự không cho phép. |
-| Có phòng vệ traversal và tên dành riêng? | Không dùng path caller, xét Windows/Unix, symlink/absolute path. |
-| Trùng tên được xử lý ra sao? | Có object ID riêng và quy tắc uniqueness theo tenant. |
-| File content đã được xác minh? | Có size limit, media type từ byte/format, scan khi cần. |
-| Storage an toàn với tệp dở? | Có vùng tạm, commit, cleanup, quota và quyền. |
-| Có kiểm tra archive entry names? | Có chống Zip Slip, bomb, symlink và path escape. |
-| Download header có được tạo bằng builder phù hợp? | Không raw string concatenation, đúng `attachment`/`inline` và quoting. |
-| Tên Unicode download có fallback thích hợp? | Có `filename*` response theo RFC 6266/8187 khi cần, test client thật. |
-| Response có đúng `Content-Type`/cache policy? | Có, không dựa vào extension hay disposition để thay auth/cache. |
-| CORS expose header khi frontend cần? | Có, nhưng quyền file vẫn kiểm tra độc lập. |
-| Có phân biệt lỗi filename với 413/415/parser/transport? | Có status và mã lỗi đúng nguyên nhân, log đa hop. |
-| Có test ranh giới byte/nhiều part/trùng tên? | Có unit/integration tests và test trên browser/curl/OS cần hỗ trợ. |
-| Có log an toàn? | Không log raw tên/headers độc hại, token, path hoặc dữ liệu nhạy cảm. |
-| Có chính sách retry/idempotency? | Không dựa vào filename để chống upload trùng. |
+| Separated original filename, display name, storage key, and download filename? | Four clear roles; never use caller filename as path/identity. |
+| Upload uses valid `multipart/form-data`? | Boundary matches body, part `name` matches contract, file bytes intact. |
+| Understood parser Unicode/encoding behavior? | No double decoding or assuming `filename*` in uploads. |
+| Defined a Unicode normalization policy? | NFC or documented choice, considering case and confusables. |
+| Explicit byte and code-point limits on names? | Yes, aligned with UI and infrastructure limits. |
+| Disallowed dangerous control/format characters? | Policies for CRLF, NUL, bidi/zero-width, and forbidden characters. |
+| Defended against traversal and reserved names? | Never use caller paths; account for Windows/Unix, symlinks, absolute paths. |
+| Handled duplicate names clearly? | Separate object IDs and per-tenant uniqueness rules. |
+| Verified file content? | Size limits, byte/format-verified media type, scanning when needed. |
+| Storage safe against incomplete files? | Staging area, atomic commit, cleanup, quotas, and permissions. |
+| Validated archive entry names? | Zip Slip, decompression bomb, symlink, and path-escape protections. |
+| Built download headers with an appropriate builder? | No raw string concatenation; proper `attachment`/`inline` and quoting. |
+| Unicode download names have fallback when needed? | Response `filename*` per RFC 6266/8187 tested on real clients. |
+| Response has accurate `Content-Type`/cache policy? | Yes; never rely on extensions or disposition to replace auth/cache rules. |
+| CORS exposes header when frontend needs it? | Yes, with independent server-side file authorization. |
+| Distinguished filename errors from 413/415/parser/transport errors? | Accurate status and error codes, multi-hop logging. |
+| Tested byte boundaries, multi-part, and duplicate names? | Unit/integration tests across supported browsers, curl, and OSes. |
+| Logging is safe? | Never log raw malicious names/headers, tokens, paths, or sensitive data. |
+| Defined retry/idempotency policy? | Never rely on filename to deduplicate uploads. |
 
-## Ghi nhớ
+## Summary
 
-**Tên tệp quốc tế có thể dùng Unicode nhưng không có nghĩa phải được tin khi nhận qua HTTP.** Tên trong `Content-Disposition: form-data; name="file"; filename="..."` của **multipart upload** là **lời khai của caller**. Tên trong `Content-Disposition: attachment; filename="..."; filename*=UTF-8''...` của **download response** là **gợi ý từ server cho client**; hai ngữ cảnh có quy tắc Unicode khác nhau (RFC 7578 so với RFC 6266/RFC 8187).
+**International filenames can use Unicode, yet receiving them over HTTP never makes them trustworthy.** The name in `Content-Disposition: form-data; name="file"; filename="..."` of a **multipart upload** is a **caller claim**. The name in `Content-Disposition: attachment; filename="..."; filename*=UTF-8''...` of a **download response** is a **server-to-client suggestion**; the two contexts follow different Unicode rules (RFC 7578 vs. RFC 6266/RFC 8187).
 
-Một hệ thống an toàn phải **phân tách caller filename, display name đã kiểm tra, storage key server tạo và download filename**, áp normalization/length/character policy có chủ đích, kiểm tra byte file và quyền truy cập, chống path traversal/CRLF/encoding bất nhất, cũng như kiểm tra tên entry trong archive khi giải nén. Browser, proxy và multipart parser là các lớp hữu ích, nhưng **backend và storage phải bảo vệ ranh giới dữ liệu không đáng tin**.
+A secure system must **separate caller filename, validated display name, server-generated storage key, and download filename**, enforce deliberate normalization, length, and character policies, validate file bytes and access permissions, guard against path traversal, CRLF injection, and decoding mismatches, and inspect archive entry names during extraction. Browsers, proxies, and multipart parsers are helpful layers, yet the **backend and storage must guard the untrusted-data boundary**.
 
-**Tài liệu chuẩn tham khảo:** RFC 7578 (*Returning Values from Forms: multipart/form-data*); RFC 6266 (*Use of the Content-Disposition Header Field in HTTP*); RFC 8187 (*Indicating Character Encoding and Language for HTTP Header Field Parameters*); RFC 9110 (*HTTP Semantics*: content, status và request/response fields); RFC 9112 (*HTTP/1.1*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 9457 (*Problem Details for HTTP APIs*); Unicode Standard Annex #15 (*Unicode Normalization Forms*). Với Spring Boot, browser `FormData`/Fetch, `curl`, filesystem và object storage, phải đối chiếu hành vi của **đúng phiên bản triển khai**.
+**Reference standards:** RFC 7578 (*Returning Values from Forms: multipart/form-data*); RFC 6266 (*Use of the Content-Disposition Header Field in HTTP*); RFC 8187 (*Indicating Character Encoding and Language for HTTP Header Field Parameters*); RFC 9110 (*HTTP Semantics*: content, status, and request/response fields); RFC 9112 (*HTTP/1.1*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 9457 (*Problem Details for HTTP APIs*); Unicode Standard Annex #15 (*Unicode Normalization Forms*). Verify behavior against the **exact deployed versions** of Spring Boot, browser `FormData`/Fetch, `curl`, filesystems, and object storage.

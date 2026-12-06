@@ -1,59 +1,59 @@
-# Theo dõi sự kiện tạo, chạy, dừng và xóa container bằng docker events
+# Tracking Container Create, Start, Stop, and Remove Events with docker events
 
-Docker Engine phát ra các sự kiện khi tài nguyên được tạo, thay đổi hoặc xóa. Lệnh docker events mở một luồng sự kiện từ daemon đang được Docker CLI kết nối, giúp người vận hành theo dõi vòng đời container, image, network, volume và một số đối tượng khác. Với container, các sự kiện như create, start, die, stop và destroy cho biết những mốc quan trọng từ lúc tạo container đến khi tiến trình kết thúc và container bị xóa.
+The Docker Engine emits events whenever resources are created, modified, or removed. The `docker events` command opens an event stream from the daemon connected to the Docker CLI, allowing operators to track the lifecycle of containers, images, networks, volumes, and other objects. For containers, events such as `create`, `start`, `die`, `stop`, and `destroy` mark key milestones from container creation until the process exits and the container is deleted.
 
-Event stream hữu ích cho giám sát, điều tra sự cố và tự động hóa vận hành. Tuy nhiên, nó không phải nhật ký audit bền vững: daemon chỉ giữ một lượng sự kiện gần đây để truy vấn lại, kết nối có thể bị gián đoạn và sự kiện không chứa đầy đủ log ứng dụng hay mọi hành động của người dùng. Hệ thống production nên chuyển tiếp sự kiện cần thiết tới nơi lưu trữ tập trung, kết hợp với container logs, metrics, deployment record và audit log của nền tảng.
+The event stream is valuable for monitoring, incident investigation, and operational automation. However, it is not a durable audit log: the daemon retains only a limited number of recent events for replay, connections can drop, and events do not contain full application logs or every user action. Production environments should forward necessary events to centralized storage, combined with container logs, metrics, deployment records, and platform audit logs.
 
-Trong chương **Quan sát trạng thái, log và dấu vết vận hành**, người học tìm hiểu cách quan sát trạng thái container và thu thập dấu vết phục vụ vận hành. Nội dung thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nơi người học thực hành đóng gói, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+In the **Observing Operational State, Logs, and Traces** chapter, learners study how to observe container state and collect operational traces. This content belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, where learners practice packaging, distributing, and running images while managing networking, storage, resources, security, and deployment lifecycles.
 
-## 1. Docker events là gì?
+## 1. What Are Docker Events?
 
-Docker events là luồng sự kiện do Docker daemon cung cấp qua Docker API. Lệnh:
+Docker events form an event stream exposed by the Docker daemon through the Docker API. The command:
 
 ~~~bash
 docker events
 ~~~
 
-giữ kết nối tới daemon và in sự kiện mới khi chúng xảy ra. Lệnh không chỉ theo dõi container; nó có thể nhận sự kiện thuộc nhiều loại tài nguyên như image, network, volume, plugin, service hoặc daemon tùy loại sự kiện và phiên bản Engine.
+holds a connection to the daemon and prints new events as they happen. It does not track containers alone; it can receive events across multiple resource types such as images, networks, volumes, plugins, services, or the daemon itself depending on event type and Engine version.
 
-Với container, sự kiện phản ánh thay đổi trong vòng đời hoặc thao tác quản trị. Một số action thường gặp:
+For containers, events reflect lifecycle transitions or administrative actions. Common actions include:
 
-| Action | Ý nghĩa khái quát |
+| Action | General Meaning |
 |---|---|
-| create | Container được tạo từ image và cấu hình |
-| attach | Client gắn vào luồng I/O của container |
-| start | Container được khởi chạy |
-| restart | Container được khởi động lại theo thao tác hoặc chính sách |
-| pause | Các tiến trình trong container bị tạm dừng |
-| unpause | Tiến trình được tiếp tục |
-| kill | Daemon gửi tín hiệu tới tiến trình container |
-| die | Tiến trình chính của container đã kết thúc |
-| stop | Thao tác dừng container hoàn tất |
-| destroy | Container bị xóa khỏi daemon |
-| rename | Tên container được thay đổi |
-| oom | Container gặp sự kiện out-of-memory được daemon ghi nhận |
-| health_status | Trạng thái health check thay đổi |
+| `create` | Container is created from an image and configuration |
+| `attach` | Client attaches to the container's I/O streams |
+| `start` | Container is started |
+| `restart` | Container is restarted via command or policy |
+| `pause` | Processes inside the container are paused |
+| `unpause` | Processes are resumed |
+| `kill` | Daemon sends a signal to the container process |
+| `die` | Container's main process has exited |
+| `stop` | Container stop operation completes |
+| `destroy` | Container is removed from the daemon |
+| `rename` | Container name is changed |
+| `oom` | Container encountered an out-of-memory event recorded by the daemon |
+| `health_status` | Health check status changed |
 
-Danh sách và chi tiết action phụ thuộc Docker Engine version. Có thể xem danh sách sự kiện trong tài liệu Docker API hoặc thử trên phiên bản đang vận hành.
+Exact action lists and details depend on the Docker Engine version. Refer to the Docker API documentation or test against your running Engine version.
 
-### 1.1. Sự kiện khác với trạng thái hiện tại
+### 1.1. Events Differ from Current State
 
-Sự kiện mô tả một điều đã xảy ra tại một thời điểm. Trạng thái hiện tại là kết quả tích lũy của nhiều hành động sau đó.
+An event describes something that happened at a specific point in time. Current state is the cumulative result of subsequent actions.
 
-Ví dụ:
+For example:
 
-- create cho biết container đã được tạo, nhưng chưa chắc đang chạy.
-- start cho biết container đã được khởi động tại thời điểm đó.
-- die cho biết tiến trình chính đã kết thúc; container vẫn có thể còn tồn tại ở trạng thái exited.
-- destroy cho biết đối tượng container đã bị xóa khỏi daemon.
+- `create` indicates the container was created, not necessarily that it is running.
+- `start` indicates the container was started at that moment.
+- `die` indicates the main process ended; the container object may still exist in an `exited` state.
+- `destroy` indicates the container object was deleted from the daemon.
 
-Nếu chỉ nhìn một event, không thể luôn suy ra trạng thái hiện tại. Sau event start, container có thể đã die rồi được restart; sau stop, nó có thể được start lại. Khi cần trạng thái hiện tại, truy vấn docker ps hoặc docker inspect.
+Looking at a single event cannot always tell you the current state. After a `start` event, the container might have died and restarted; after `stop`, it might have been started again. To check current state, query `docker ps` or `docker inspect`.
 
-### 1.2. Event stream thuộc daemon nào?
+### 1.2. Which Daemon Does the Event Stream Belong To?
 
-docker events theo dõi Docker daemon được chọn bởi Docker CLI context và endpoint hiện hành. Nếu context trỏ tới host từ xa, lệnh nhận sự kiện của daemon từ xa chứ không phải máy đang mở terminal.
+`docker events` monitors the Docker daemon selected by the active Docker CLI context and endpoint. If the context points to a remote host, the command receives events from that remote daemon, not the local machine running the terminal.
 
-Kiểm tra context:
+Check your context:
 
 ~~~bash
 docker context show
@@ -61,174 +61,174 @@ docker context ls
 docker info
 ~~~
 
-Khi điều tra, ghi nhận context, endpoint và thời điểm thu thập. Nếu đổi Docker context trong khi đang theo dõi, cần khởi tạo kết nối tới daemon đúng và tránh trộn sự kiện của nhiều host mà không gắn nhãn nguồn.
+During investigations, record the context, endpoint, and collection timestamp. If switching Docker contexts while monitoring, establish a connection to the proper daemon and avoid mixing events from multiple hosts without tagging their source.
 
-## 2. Vòng đời container qua các sự kiện
+## 2. Container Lifecycle Through Events
 
-Một luồng đơn giản khi tạo rồi chạy container có thể gồm:
+A simple flow when creating and running a container may look like:
 
 ~~~mermaid
 flowchart TD
-    A[docker create hoặc docker run] --> B[create]
-    B --> C[docker start hoặc run tiếp tục]
+    A[docker create or docker run] --> B[create]
+    B --> C[docker start or run continues]
     C --> D[start]
-    D --> E[Tiến trình chạy]
-    E --> F{Tiến trình kết thúc?}
-    F -->|Có| G[die]
-    F -->|Dừng có kiểm soát| H[stop hoàn tất]
-    G --> I[Container vẫn có thể tồn tại]
-    I --> J[docker start hoặc restart]
+    D --> E[Process running]
+    E --> F{Process exits?}
+    F -->|Yes| G[die]
+    F -->|Graceful stop| H[stop completed]
+    G --> I[Container may still exist]
+    I --> J[docker start or restart]
     J --> D
     I --> K[docker rm]
     K --> L[destroy]
 ~~~
 
-Sơ đồ minh họa các mốc thường gặp, không phải hợp đồng đảm bảo mọi lệnh luôn phát đúng một chuỗi event giống hệt nhau. Sự kiện cụ thể phụ thuộc thao tác, phiên bản Engine, trạng thái container và cách tiến trình kết thúc.
+This diagram illustrates typical milestones rather than a strict contract that every command always emits an identical sequence of events. Exact events depend on the operation, Engine version, container state, and how the process terminates.
 
-### 2.1. create: container được tạo
+### 2.1. `create`: Container Is Created
 
-Lệnh docker create tạo container nhưng không khởi chạy tiến trình chính:
+`docker create` creates a container without starting its main process:
 
 ~~~bash
 docker create --name events-demo alpine:3.21 sleep 600
 ~~~
 
-Daemon tạo đối tượng container và phát event create. Container ở trạng thái created cho tới khi được start. Có thể xem:
+The daemon creates the container object and emits a `create` event. The container stays in the `created` state until started. You can check:
 
 ~~~bash
 docker ps -a --filter name=events-demo
 docker inspect -f '{{.State.Status}}' events-demo
 ~~~
 
-Nếu dùng docker run, Docker thực hiện tạo và khởi chạy trong một thao tác CLI, nên người theo dõi có thể thấy create rồi start gần nhau.
+With `docker run`, Docker performs creation and startup in a single CLI invocation, so observers typically see `create` followed closely by `start`.
 
-### 2.2. start: container bắt đầu chạy
+### 2.2. `start`: Container Begins Running
 
-Khởi động container:
+Start the container:
 
 ~~~bash
 docker start events-demo
 ~~~
 
-Daemon phát event start khi container được khởi động. Event này cho biết runtime đã chuyển container sang quá trình chạy; nó không bảo đảm ứng dụng đã sẵn sàng phục vụ request.
+The daemon emits a `start` event when the container is started. This event indicates the runtime transitioned the container into execution; it does not guarantee the application is ready to serve requests.
 
-Để xác định readiness, kết hợp health check, ứng dụng metrics, log khởi động hoặc probe ở tầng dịch vụ. Event start là tín hiệu vòng đời, không phải tín hiệu readiness.
+To determine readiness, combine health checks, application metrics, startup logs, or service-level probes. A `start` event is a lifecycle signal, not a readiness signal.
 
-### 2.3. die: tiến trình chính kết thúc
+### 2.3. `die`: Main Process Exits
 
-Khi tiến trình chính của container thoát, daemon phát event die. Nguyên nhân có thể là:
+When the container's main process exits, the daemon emits a `die` event. Possible causes include:
 
-- Ứng dụng kết thúc bình thường.
-- Ứng dụng trả về exit code khác 0.
-- Tiến trình nhận SIGTERM hoặc SIGKILL.
-- Tiến trình lỗi hoặc crash.
-- Kernel OOM killer kết thúc tiến trình trong một số tình huống.
+- The application completed normally.
+- The application returned a non-zero exit code.
+- The process received `SIGTERM` or `SIGKILL`.
+- The process encountered an error or crashed.
+- The kernel OOM killer terminated the process in certain scenarios.
 
-Event die có thể chứa thuộc tính exitCode và các metadata liên quan. Giá trị này giúp định hướng điều tra nhưng không thay thế log ứng dụng, kernel log hoặc trạng thái OOM.
+The `die` event may include an `exitCode` attribute and related metadata. This value helps guide investigation, though it does not replace application logs, kernel logs, or OOM status checks.
 
-Container sau die thường vẫn còn đối tượng để có thể inspect, xem log hoặc start lại nếu chưa bị xóa.
+After `die`, the container object typically remains available for inspection, log reading, or restarting until removed.
 
-### 2.4. stop: thao tác dừng container hoàn tất
+### 2.4. `stop`: Container Stop Operation Completes
 
-Lệnh:
+The command:
 
 ~~~bash
 docker stop events-demo
 ~~~
 
-thường gửi SIGTERM tới tiến trình chính và chờ khoảng timeout cấu hình; nếu tiến trình không kết thúc, daemon có thể gửi SIGKILL. Quá trình dừng có thể tạo các event như kill, die và stop.
+normally sends `SIGTERM` to the main process and waits for the configured timeout; if the process does not exit, the daemon may send `SIGKILL`. Stopping can produce events such as `kill`, `die`, and `stop`.
 
-Không dựa vào một thứ tự event cố định cho mọi phiên bản và mọi cách dừng. Hãy xem chuỗi event thực tế cùng timestamp, exit code và thao tác đã gọi. Stop khác với die ở ý nghĩa: die phản ánh tiến trình đã kết thúc; stop phản ánh thao tác dừng container ở cấp daemon.
+Do not rely on a fixed event ordering across every Engine version and stop method. Examine the actual event sequence alongside timestamps, exit codes, and the issued operation. `stop` differs from `die` in meaning: `die` reflects that the process terminated; `stop` reflects completion of the daemon-level stop operation.
 
-### 2.5. destroy: container bị xóa
+### 2.5. `destroy`: Container Is Removed
 
-Sau khi container đã dừng, có thể xóa đối tượng:
+Once a container has stopped, the object can be deleted:
 
 ~~~bash
 docker rm events-demo
 ~~~
 
-Daemon phát event destroy. Sau khi xóa, docker inspect theo tên hoặc ID container không còn trả về đối tượng đó. Nếu dùng docker rm -f với container đang chạy, daemon có thể phải dừng tiến trình trước khi xóa; event cụ thể cần được quan sát thay vì giả định chỉ có destroy.
+The daemon emits a `destroy` event. After removal, `docker inspect` by container name or ID no longer returns that object. If `docker rm -f` is run on a running container, the daemon may stop the process before removing it; observe actual emitted events rather than assuming only `destroy` appears.
 
-Xóa container không đồng nghĩa mọi dữ liệu liên quan đều bị xóa. Named volume, bind mount, image và log driver có vòng đời riêng. Muốn xác định dữ liệu còn lại, kiểm tra volume, mount, image và hệ thống logging.
+Deleting a container does not mean all related data is removed. Named volumes, bind mounts, images, and log drivers have independent lifecycles. To see what data remains, inspect volumes, mounts, images, and logging systems.
 
-## 3. Theo dõi sự kiện trực tiếp
+## 3. Streaming Events Live
 
-### 3.1. Theo dõi tất cả sự kiện
+### 3.1. Watching All Events
 
 ~~~bash
 docker events
 ~~~
 
-Lệnh giữ kết nối và chờ sự kiện mới. Dừng bằng Ctrl+C. Nếu không có filter, output có thể chứa nhiều loại tài nguyên và nhiều workload trên cùng daemon.
+The command stays connected and waits for new events. Stop it with Ctrl+C. Without filters, output can include many resource types and multiple workloads sharing the same daemon.
 
-### 3.2. Chỉ theo dõi container
+### 3.2. Watching Containers Only
 
 ~~~bash
 docker events --filter type=container
 ~~~
 
-Filter type=container giới hạn kết quả vào sự kiện thuộc container. Đây là điểm bắt đầu phù hợp khi cần quan sát vòng đời container mà không muốn nhận event image, network hoặc volume.
+The `type=container` filter restricts output to container events. This is a good starting point when tracking container lifecycles without image, network, or volume noise.
 
-### 3.3. Theo dõi một container
+### 3.3. Watching a Single Container
 
-Có thể lọc theo tên hoặc ID:
+You can filter by name or ID:
 
 ~~~bash
 docker events --filter type=container --filter container=events-demo
 ~~~
 
-Tên container phù hợp khi đang quan sát một service có tên ổn định. Với điều tra dài hạn, ID đầy đủ hoặc ID đã ghi nhận trong deployment record giảm nguy cơ nhầm khi container bị xóa và tạo lại cùng tên.
+Container name works well when watching a service with a stable name. For long-term investigations, the full ID or ID recorded in deployment records reduces confusion when a container is deleted and recreated with the same name.
 
-### 3.4. Theo dõi một action cụ thể
+### 3.4. Watching a Specific Action
 
-Ví dụ chỉ theo dõi sự kiện start:
+For example, watch only `start` events:
 
 ~~~bash
 docker events --filter type=container --filter event=start
 ~~~
 
-Theo dõi tiến trình kết thúc:
+Watch process exits:
 
 ~~~bash
 docker events --filter type=container --filter event=die
 ~~~
 
-Theo dõi xóa:
+Watch deletions:
 
 ~~~bash
 docker events --filter type=container --filter event=destroy
 ~~~
 
-Các bộ lọc khác nhau có thể kết hợp để thu hẹp nguồn. Khi cần nhiều action, có thể chạy một consumer với tập filter đã kiểm thử hoặc chạy các truy vấn riêng. Hãy xác minh quy tắc kết hợp filter của phiên bản CLI; không giả định các filter cùng khóa luôn có ngữ nghĩa AND.
+Different filters can be combined to narrow the stream. When multiple actions are needed, run a consumer with tested filter combinations or run separate queries. Verify filter-combination rules for your CLI version; do not assume repeated filters with the same key always follow AND semantics.
 
-### 3.5. Lọc theo label của Compose project
+### 3.5. Filtering by Compose Project Label
 
-Compose gắn label project cho tài nguyên do nó quản lý. Có thể lọc sự kiện theo label:
+Compose attaches a project label to resources it manages. You can filter events by label:
 
 ~~~bash
 docker events --filter type=container --filter label=com.docker.compose.project=orders-staging
 ~~~
 
-Điều này hữu ích khi nhiều stack dùng chung Docker daemon. Nếu Compose file có label tùy chỉnh cho service, có thể lọc theo label đó để quan sát một nhóm workload.
+This is helpful when multiple stacks share a Docker daemon. If the Compose file defines custom service labels, you can filter by those labels to monitor a specific group of workloads.
 
-Label giúp phân loại event, nhưng không phải ranh giới bảo mật. Client có quyền truy cập Docker API vẫn có thể quan sát các sự kiện daemon theo quyền được cấp.
+Labels help categorize events, but they are not a security boundary. Any client with Docker API access can observe daemon events according to its granted permissions.
 
-## 4. Truy vấn sự kiện theo khoảng thời gian
+## 4. Querying Events by Time Window
 
-docker events hỗ trợ giới hạn thời gian bằng --since và --until.
+`docker events` supports time bounds with `--since` and `--until`.
 
-### 4.1. Lấy sự kiện trong khoảng gần đây
+### 4.1. Fetching Recent Events
 
-Ví dụ lấy sự kiện trong một giờ vừa qua:
+For example, fetch events from the past hour:
 
 ~~~bash
 docker events --since 1h --filter type=container
 ~~~
 
-Giá trị --since có thể dùng timestamp hoặc dạng thời lượng mà Docker CLI hỗ trợ. Truy vấn này hữu ích khi vừa phát hiện container dừng và muốn xem các event gần trước thời điểm đó.
+`--since` accepts timestamps or duration strings supported by the Docker CLI. This query is useful right after noticing a container stopped and wanting to see events leading up to it.
 
-### 4.2. Chọn mốc thời gian cụ thể
+### 4.2. Selecting Specific Timestamps
 
 ~~~bash
 docker events \
@@ -237,25 +237,25 @@ docker events \
   --filter type=container
 ~~~
 
-Timestamp cần được diễn giải nhất quán theo timezone và định dạng được CLI hỗ trợ. Khi điều tra sự cố đa host, nên chuẩn hóa thời gian về UTC và đồng bộ clock trên host để so sánh sự kiện.
+Timestamps must be interpreted consistently with your time zone and CLI-supported formats. During multi-host incident investigations, normalize timestamps to UTC and keep host clocks synchronized to compare events accurately.
 
-### 4.3. Theo dõi trực tiếp từ một mốc
+### 4.3. Streaming Live from a Past Timestamp
 
 ~~~bash
 docker events --since 10m --filter type=container
 ~~~
 
-Lệnh lấy các event còn có thể truy vấn trong cửa sổ gần đây rồi tiếp tục stream event mới. Đây là cách tiện để khởi động consumer sau khi triển khai hoặc sau một lần mất kết nối ngắn.
+This fetches still-queryable events from the recent window and continues streaming new events. It is convenient for starting a consumer after a deployment or recovering from a brief disconnection.
 
-### 4.4. Giới hạn lịch sử sự kiện
+### 4.4. Event History Limits
 
-Docker daemon chỉ giữ một lượng sự kiện gần đây để truy vấn lại; tài liệu Docker CLI nêu giới hạn 256 event gần nhất. Vì vậy, --since không phải truy vấn lịch sử không giới hạn. Nếu có nhiều event trong thời gian consumer ngừng hoạt động, một số event cũ có thể đã bị loại khỏi vùng lịch sử có thể truy xuất.
+The Docker daemon keeps only a limited number of recent events available for replay; Docker CLI documentation notes a limit of the last 256 events. Consequently, `--since` does not provide unlimited historical querying. If many events occur while a consumer is offline, older events may drop out of the replay window.
 
-Không dùng Docker events làm nguồn audit duy nhất cho yêu cầu lưu giữ dài hạn. Nếu cần lịch sử đáng tin cậy, phải stream sự kiện tới hệ thống bên ngoài và lưu bền vững với retention, kiểm soát truy cập và giám sát tình trạng consumer.
+Do not use `docker events` as the sole audit source for long-term retention requirements. When reliable history is required, stream events to an external system and persist them with proper retention, access control, and consumer health monitoring.
 
-## 5. Đọc cấu trúc một event
+## 5. Reading Event Structure
 
-Output mặc định thường hiển thị thời gian, loại đối tượng, ID hoặc tên, action và một số thuộc tính. Ví dụ minh họa:
+Default output typically displays timestamp, object type, ID or name, action, and selected attributes. Illustrative example:
 
 ~~~text
 2026-12-01T08:10:12.123456789Z container create 9f... (image=alpine:3.21, name=events-demo)
@@ -264,184 +264,184 @@ Output mặc định thường hiển thị thời gian, loại đối tượng,
 2026-12-01T08:20:14.123456789Z container destroy 9f... (image=alpine:3.21, name=events-demo)
 ~~~
 
-Đây là ví dụ minh họa, không phải output cố định của mọi phiên bản. Các trường thường cần chú ý:
+This is an illustrative example, not a fixed output format across every version. Key fields to know:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| time | Unix timestamp tính theo giây |
-| timeNano | Timestamp độ phân giải nanosecond |
-| Type | Loại đối tượng, ví dụ container, image, network hoặc volume |
-| Action | Hành động/sự kiện đã xảy ra |
-| Actor.ID | ID đối tượng phát sinh sự kiện |
-| Actor.Attributes | Thuộc tính như name, image, exitCode hoặc label nếu có |
-| scope | Phạm vi daemon/event, ví dụ local hoặc swarm tùy đối tượng |
+| `time` | Unix timestamp in seconds |
+| `timeNano` | Timestamp with nanosecond resolution |
+| `Type` | Object type, e.g., `container`, `image`, `network`, or `volume` |
+| `Action` | Action or event that occurred |
+| `Actor.ID` | ID of the object generating the event |
+| `Actor.Attributes` | Attributes such as `name`, `image`, `exitCode`, or labels if present |
+| `scope` | Daemon/event scope, e.g., `local` or `swarm` depending on object |
 
-Không phải mọi event có đủ mọi thuộc tính. Một event destroy có thể chứa tên và image; event die có thể có exitCode. Consumer nên xử lý trường thiếu, trường mới và thay đổi schema tương thích.
+Not every event carries every attribute. A `destroy` event may include name and image; a `die` event may include `exitCode`. Consumers must handle missing fields, new fields, and compatible schema changes.
 
-### 5.1. Actor ID và container name
+### 5.1. Actor ID and Container Name
 
-Container name có thể được đổi bằng docker rename và có thể được tái sử dụng sau khi container cũ bị xóa. ID nhận diện một container cụ thể ổn định hơn tên trong vòng đời đối tượng.
+Container names can be changed with `docker rename` and reused once an old container is removed. The ID identifying a specific container is more stable than its name across the object lifecycle.
 
-Khi lưu event, nên giữ:
+When storing events, keep:
 
-- Docker context hoặc daemon identity.
-- Actor.ID đầy đủ nếu có.
-- Actor.Attributes.name.
-- Image reference hoặc image ID nếu có.
-- Timestamp gốc.
-- Action và Type.
-- Labels phục vụ liên kết với Compose project hoặc deployment.
+- Docker context or daemon identity.
+- Full `Actor.ID` if available.
+- `Actor.Attributes.name`.
+- Image reference or image ID if available.
+- Original timestamp.
+- `Action` and `Type`.
+- Labels linking to the Compose project or deployment.
 
-Không chỉ lưu tên container vì nhiều lần triển khai có thể tái sử dụng cùng tên.
+Do not record only the container name, because repeated deployments can reuse the same name.
 
-### 5.2. exitCode và signal
+### 5.2. `exitCode` and Signals
 
-Event die có thể chứa exitCode. Mã 0 thường biểu thị tiến trình kết thúc thành công; mã khác 0 cần được đối chiếu với ứng dụng. Một số thao tác dừng hoặc kill có thể cung cấp signal trong thuộc tính của event liên quan.
+The `die` event may contain `exitCode`. Code `0` typically signals a successful process exit; non-zero codes must be cross-referenced with the application. Certain stop or kill operations may include a signal attribute in the associated event.
 
-Exit code 137 thường gợi ý SIGKILL nhưng không chứng minh container bị OOM kill. Cần kiểm tra State.OOMKilled qua docker inspect, cgroup memory events và kernel log. Exit code 143 thường liên quan SIGTERM, nhưng ứng dụng có thể tự trả mã tương tự; hãy đối chiếu event kill và log.
+Exit code `137` typically suggests `SIGKILL` but does not prove the container was OOM-killed. Check `State.OOMKilled` via `docker inspect`, cgroup memory events, and kernel logs. Exit code `143` is often associated with `SIGTERM`, though an application can return a similar code itself; cross-check `kill` events and logs.
 
-### 5.3. Timestamp và độ chính xác
+### 5.3. Timestamps and Precision
 
-time thường biểu diễn thời điểm theo Unix epoch giây; timeNano có độ phân giải cao hơn. Khi xử lý nhiều event gần nhau, timeNano hữu ích để sắp xếp trong phạm vi độ chính xác mà daemon cung cấp.
+`time` typically represents Unix epoch seconds; `timeNano` offers higher resolution. When ordering closely spaced events, `timeNano` helps sort within the precision provided by the daemon.
 
-Đồng hồ host có thể lệch giữa các node. Trong hệ thống nhiều daemon, lưu timestamp gốc, thời điểm collector nhận event và identity của nguồn để phân biệt độ trễ truyền với thời điểm phát sinh.
+Host clocks can drift across nodes. In multi-daemon setups, store both the origin timestamp and the collector ingestion timestamp along with source identity so transmission delay is not confused with event occurrence time.
 
-## 6. Dùng format để xử lý tự động
+## 6. Using `--format` for Automated Processing
 
-docker events hỗ trợ --format với Go template. Để xuất mỗi event dưới dạng JSON:
+`docker events` supports `--format` with Go templates. To emit each event as JSON:
 
 ~~~bash
 docker events --format '{{json .}}'
 ~~~
 
-JSON phù hợp cho log collector hoặc script phân tích. Ví dụ có thể pipe vào một chương trình đọc từng dòng JSON:
+JSON works well for log collectors or parsing scripts. For example, pipe it into a tool reading line-delimited JSON:
 
 ~~~bash
 docker events --format '{{json .}}' --filter type=container
 ~~~
 
-Khi xây consumer, đừng giả định thứ tự key JSON hoặc sự hiện diện của mọi trường. Parse theo cấu trúc, xử lý trường tùy chọn và giữ lại payload gốc có kiểm soát để phục vụ điều tra.
+When building a consumer, never assume JSON key ordering or that every field is always present. Parse structurally, handle optional fields gracefully, and retain controlled raw payloads for investigations.
 
-### 6.1. Chọn các trường cần thiết
+### 6.1. Selecting Specific Fields
 
-Go template có thể trích xuất trường cụ thể:
+Go templates can extract specific fields:
 
 ~~~bash
 docker events --format '{{.TimeNano}} {{.Type}} {{.Action}} {{.Actor.ID}}'
 ~~~
 
-Để xem attributes:
+To view attributes:
 
 ~~~bash
 docker events --format '{{json .Actor.Attributes}}'
 ~~~
 
-Output tùy chọn giúp giảm dung lượng, nhưng không loại bỏ dữ liệu nhạy cảm nếu attributes chứa label hoặc metadata có secret. Không đặt secret vào label container; label thường có thể được đọc qua Docker API.
+Selective output reduces volume, though it does not eliminate sensitive data if attributes contain labels or metadata with secrets. Never store secrets in container labels; labels are generally readable through the Docker API.
 
-### 6.2. Ghi sự kiện vào file
+### 6.2. Writing Events to a File
 
-Có thể ghi output JSON vào file trên host:
+You can append JSON output to a host file:
 
 ~~~bash
 docker events --format '{{json .}}' --filter type=container >> container-events.jsonl
 ~~~
 
-Đây chỉ là ví dụ đơn giản. File cục bộ có thể bị mất khi host hỏng, đầy disk hoặc log rotation cấu hình sai. Với môi trường production, dùng collector có quản lý reconnect, buffering, rotation, quyền truy cập và forward tới hệ thống lưu trữ bền vững.
+This is only a simple example. Local files can be lost if the host fails, fills its disk, or misconfigures log rotation. In production, use a collector managing reconnects, buffering, rotation, permissions, and forwarding to durable storage.
 
-## 7. Filter thường dùng
+## 7. Common Filters
 
-Docker events hỗ trợ các filter theo loại đối tượng và thuộc tính. Một số filter thường gặp:
+`docker events` supports filtering by object type and attributes. Common filters:
 
-| Filter | Mục đích |
+| Filter | Purpose |
 |---|---|
-| type=container | Chỉ sự kiện container |
-| event=start | Chỉ action start |
-| event=die | Chỉ action die |
-| container=NAME_OR_ID | Giới hạn theo container |
-| image=IMAGE | Giới hạn theo image |
-| label=KEY | Đối tượng có label key |
-| label=KEY=VALUE | Đối tượng có label bằng value |
-| type=network | Sự kiện network |
-| type=volume | Sự kiện volume |
-| type=image | Sự kiện image |
-| scope=local | Sự kiện trong phạm vi local khi filter hỗ trợ |
-| scope=swarm | Sự kiện trong phạm vi swarm khi filter hỗ trợ |
+| `type=container` | Container events only |
+| `event=start` | `start` actions only |
+| `event=die` | `die` actions only |
+| `container=NAME_OR_ID` | Limit to a specific container |
+| `image=IMAGE` | Limit to a specific image |
+| `label=KEY` | Objects having label key |
+| `label=KEY=VALUE` | Objects matching label key and value |
+| `type=network` | Network events |
+| `type=volume` | Volume events |
+| `type=image` | Image events |
+| `scope=local` | Local-scope events where supported |
+| `scope=swarm` | Swarm-scope events where supported |
 
-Ví dụ:
+Examples:
 
 ~~~bash
-# Sự kiện start của một container
+# Start events for a single container
 docker events --filter type=container --filter event=start --filter container=orders-api
 
-# Sự kiện liên quan một image
+# Events related to a specific image
 docker events --filter type=container --filter image=example/orders-api:1.0
 
-# Container thuộc Compose project
+# Containers belonging to a Compose project
 docker events --filter type=container --filter label=com.docker.compose.project=orders-staging
 
-# Sự kiện network
+# Network events
 docker events --filter type=network
 ~~~
 
-Filter giúp giảm nhiễu, nhưng cũng có thể che mất dấu vết cần điều tra nếu cấu hình quá hẹp. Khi debug sự cố bất ngờ, bắt đầu với type=container hoặc không filter trong một cửa sổ ngắn, sau đó thu hẹp theo ID, label và action.
+Filters cut down noise, yet overly narrow filters can hide clues needed for debugging. When investigating an unexpected incident, start with `type=container` or unfiltered over a short window, then narrow by ID, label, and action.
 
-## 8. Theo dõi thử vòng đời container
+## 8. Hands-On: Observing a Container Lifecycle
 
-Mở terminal thứ nhất:
+Open a first terminal:
 
 ~~~bash
 docker events --filter type=container --filter container=events-demo
 ~~~
 
-Ở terminal thứ hai, tạo container:
+In a second terminal, create a container:
 
 ~~~bash
 docker create --name events-demo alpine:3.21 sleep 600
 ~~~
 
-Khởi động:
+Start it:
 
 ~~~bash
 docker start events-demo
 ~~~
 
-Dừng:
+Stop it:
 
 ~~~bash
 docker stop events-demo
 ~~~
 
-Xóa:
+Remove it:
 
 ~~~bash
 docker rm events-demo
 ~~~
 
-Terminal theo dõi sẽ nhận các sự kiện liên quan. Tên action và các thuộc tính có thể khác tùy phiên bản Engine và thao tác. Có thể lặp lại với docker run để quan sát create và start xảy ra gần nhau.
+The monitoring terminal receives the corresponding events. Action names and attributes may vary slightly by Engine version and command. Repeat with `docker run` to see `create` and `start` occur back-to-back.
 
-### 8.1. Thử kết thúc tiến trình bằng exit code
+### 8.1. Testing Process Termination with an Exit Code
 
-Tạo container chạy lệnh trả về mã 42:
+Run a container executing a command that exits with code 42:
 
 ~~~bash
 docker run --name exit-demo alpine:3.21 sh -c 'exit 42'
 ~~~
 
-Container kết thúc và event die có thể chứa exitCode=42. Kiểm tra trạng thái:
+The container exits and the `die` event may report `exitCode=42`. Check state:
 
 ~~~bash
 docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' exit-demo
 ~~~
 
-Xóa container sau khi quan sát:
+Remove the container after observing:
 
 ~~~bash
 docker rm exit-demo
 ~~~
 
-Thử nghiệm này giúp phân biệt tiến trình kết thúc với thao tác xóa đối tượng container.
+This experiment clarifies the difference between process termination and container object deletion.
 
-### 8.2. Thử restart
+### 8.2. Testing Restart
 
 ~~~bash
 docker run -d --name restart-demo --restart unless-stopped alpine:3.21 sh -c 'while true; do sleep 30; done'
@@ -449,198 +449,198 @@ docker restart restart-demo
 docker rm -f restart-demo
 ~~~
 
-Quan sát các event quanh thời điểm restart. Một lần restart có thể tạo nhiều event liên quan tới dừng và khởi chạy; không chỉ tìm action restart rồi bỏ qua các mốc die/start.
+Observe events around the restart. A single restart can emit multiple stop and start related events; do not filter exclusively for `restart` and miss the `die`/`start` transitions.
 
-## 9. Kết hợp docker events với trạng thái và logs
+## 9. Combining `docker events` with State and Logs
 
-Event trả lời câu hỏi hành động nào đã xảy ra và khi nào. Logs trả lời tiến trình đã ghi gì. Inspect trả lời trạng thái và cấu hình hiện tại. Metrics cho biết tài nguyên biến động như thế nào.
+Events answer what action happened and when. Logs answer what the process wrote. Inspect answers current state and configuration. Metrics show how resources changed.
 
-| Nguồn | Câu hỏi phù hợp |
+| Source | Best Suited Questions |
 |---|---|
-| docker events | Container được tạo, start, die, stop, destroy lúc nào? |
-| docker ps | Container nào đang chạy hoặc đã dừng? |
-| docker inspect | Exit code, OOMKilled, health, mount và cấu hình hiện tại là gì? |
-| docker logs | Ứng dụng ghi lỗi hoặc thông tin gì trước khi dừng? |
-| docker stats | CPU, memory, network và block I/O đang biến động ra sao? |
-| Kernel/system logs | Có OOM kill, lỗi filesystem hoặc lỗi kernel không? |
-| CI/CD deployment record | Phiên bản nào được phát hành và ai đã kích hoạt rollout? |
+| `docker events` | When was the container created, started, died, stopped, or destroyed? |
+| `docker ps` | Which containers are running or stopped? |
+| `docker inspect` | What are the exit code, `OOMKilled`, health, mounts, and current config? |
+| `docker logs` | What errors or messages did the application log before stopping? |
+| `docker stats` | How are CPU, memory, network, and block I/O changing? |
+| Kernel/system logs | Were there OOM kills, filesystem errors, or kernel faults? |
+| CI/CD deployment records | Which version was released and who triggered the rollout? |
 
-Ví dụ điều tra container bị dừng:
+Example investigation of a stopped container:
 
-1. Dùng event die để xác định thời điểm và container ID.
-2. Lấy docker inspect nếu đối tượng vẫn còn để đọc exit code, OOMKilled và state.
-3. Dùng docker logs --timestamps để xem log quanh thời điểm đó.
-4. Kiểm tra cgroup memory events và kernel log nếu nghi OOM.
-5. Đối chiếu deployment record, restart policy và thay đổi cấu hình.
+1. Use the `die` event to identify the timestamp and container ID.
+2. Run `docker inspect` if the object still exists to read exit code, `OOMKilled`, and state.
+3. Run `docker logs --timestamps` to read logs around that timestamp.
+4. Check cgroup memory events and kernel logs if OOM is suspected.
+5. Cross-check deployment records, restart policies, and configuration changes.
 
-Không kết luận nguyên nhân chỉ từ event die. Event cho biết tiến trình đã kết thúc, không luôn giải thích tại sao.
+Never conclude root cause solely from a `die` event. The event tells you the process ended, not always why.
 
-## 10. Event stream không phải audit log đầy đủ
+## 10. The Event Stream Is Not a Complete Audit Log
 
-docker events được thiết kế để cung cấp sự kiện vận hành từ daemon. Nó không phải hệ thống audit bất biến và không bảo đảm lưu giữ vô hạn.
+`docker events` is designed to stream operational events from the daemon. It is not an immutable audit system and does not guarantee indefinite retention.
 
-Những giới hạn cần hiểu:
+Limitations to understand:
 
-- Chỉ một lượng event gần đây có thể truy vấn lại; Docker CLI nêu giới hạn 256 event gần nhất.
-- Consumer bị ngắt kết nối có thể bỏ lỡ event nếu event đã rời khỏi vùng lịch sử có thể truy xuất.
-- Daemon restart, host restart hoặc thay đổi Docker context ảnh hưởng khả năng quan sát và tính liên tục.
-- Event không nhất thiết chứa danh tính con người đã khởi tạo thao tác.
-- Event không chứa đầy đủ command output hoặc log ứng dụng.
-- Không phải mọi thay đổi filesystem hoặc hành vi trong container đều phát thành Docker event.
-- Một event có thể có trường khác nhau tùy loại đối tượng và phiên bản Engine.
+- Only a limited number of recent events are replayable; Docker CLI notes a 256-event history limit.
+- Disconnected consumers can miss events if they age out of the replay window.
+- Daemon restarts, host reboots, or Docker context changes interrupt observation and continuity.
+- Events do not necessarily identify the human user who initiated an action.
+- Events do not contain full command output or application logs.
+- Not every filesystem change or in-container behavior produces a Docker event.
+- Event fields can vary by object type and Engine version.
 
-Nếu cần chứng cứ ai đã gọi API nào, dùng audit log của host, Docker authorization layer, hệ thống IAM, CI/CD audit và log quản trị tương ứng. Docker events chỉ là một nguồn bổ sung để tái dựng trình tự vận hành.
+When you need proof of who invoked which API call, use host audit logs, a Docker authorization layer, IAM systems, CI/CD audit trails, and corresponding administrative logs. `docker events` is only a complementary source for reconstructing operational sequences.
 
-## 11. Xây consumer sự kiện có độ tin cậy cao hơn
+## 11. Building a More Reliable Event Consumer
 
-Một consumer production nên có các thành phần:
+A production consumer should include these components:
 
 ~~~mermaid
 flowchart LR
     D[Docker daemon events API] --> C[Event collector]
-    C --> N[Normalize và gắn daemon identity]
+    C --> N[Normalize and attach daemon identity]
     N --> Q[Buffer / queue]
     Q --> S[Log store / SIEM]
-    Q --> A[Alerting và automation]
+    Q --> A[Alerting and automation]
     C --> H[Health monitoring]
 ~~~
 
-### 11.1. Reconnect và khoảng thời gian chồng lấn
+### 11.1. Reconnect and Overlapping Time Windows
 
-Consumer cần tự reconnect khi socket/API bị ngắt. Khi kết nối lại, truy vấn một cửa sổ thời gian gần đây bằng --since hoặc API since để bù sự kiện có thể đã bỏ lỡ. Vì event có thể được phát lại trong khoảng chồng lấn, downstream cần deduplicate.
+Consumers must automatically reconnect when the socket or API connection drops. Upon reconnecting, query a recent time window with `--since` or the API `since` parameter to catch missed events. Because events may replay across overlapping windows, downstream processing must deduplicate.
 
-Không có bảo đảm rằng replay từ daemon sẽ khôi phục mọi event nếu thời gian mất kết nối dài hơn lịch sử giữ lại. Vì vậy, cần giám sát độ trễ consumer và cảnh báo khi vượt khả năng replay.
+There is no guarantee daemon replay will recover every event if downtime exceeds the history buffer. Monitor consumer lag and alert whenever replay limits are exceeded.
 
 ### 11.2. Deduplication
 
-Docker event payload không nhất thiết có một event ID toàn cục ổn định để deduplicate trong mọi phiên bản. Consumer có thể tạo khóa gần đúng từ daemon identity, Actor.ID, Type, Action, timeNano và một số attributes. Khóa này giúp giảm duplicate khi replay nhưng không nên được coi là định danh tuyệt đối nếu hai event giống nhau có thể xảy ra sát nhau.
+Docker event payloads do not necessarily carry a stable global event ID for deduplication across every version. Consumers can construct a composite key from daemon identity, `Actor.ID`, `Type`, `Action`, `timeNano`, and selected attributes. This reduces duplicates during replay, though it should not be treated as an absolute unique identifier if identical events occur back-to-back.
 
-Lưu payload gốc cùng timestamp và thời điểm nhận để hỗ trợ điều tra. Không loại bỏ event chỉ vì cùng container ID và action nếu chúng xảy ra ở hai thời điểm khác nhau.
+Store raw payloads with original timestamps and ingestion times to aid investigations. Do not discard events solely because they share the same container ID and action if they occurred at different timestamps.
 
-### 11.3. Buffer và backpressure
+### 11.3. Buffering and Backpressure
 
-Nếu hệ thống lưu trữ đích chậm, consumer cần buffer có giới hạn và chính sách backpressure. Nếu buffer đầy, ghi nhận số event bị drop và phát cảnh báo. Không âm thầm bỏ sự kiện mà vẫn báo consumer khỏe mạnh.
+If the destination store slows down, consumers need bounded buffers and backpressure policies. If the buffer fills, record dropped event counts and fire an alert. Never silently drop events while reporting the consumer healthy.
 
-### 11.4. Gắn daemon identity
+### 11.4. Attaching Daemon Identity
 
-Actor.ID chỉ định danh đối tượng trong phạm vi daemon. Hai host có thể tạo container với ID khác nhau, nhưng dữ liệu phân tích cần thêm identity của host/daemon, Docker context hoặc endpoint đã được chuẩn hóa.
+`Actor.ID` identifies an object only within a daemon's scope. Two hosts generate different container IDs, and analytical pipelines must enrich events with normalized host/daemon identity, Docker context, or endpoint metadata.
 
-Không dùng tên context đơn thuần nếu tên có thể thay đổi hoặc được tái sử dụng. Gắn host identity ổn định theo inventory của tổ chức.
+Do not rely solely on a context name if names can change or be reused. Attach stable host identifiers from your organization's inventory.
 
-## 12. Bảo mật khi thu thập Docker events
+## 12. Security When Collecting Docker Events
 
-Để gọi Docker API, client cần quyền truy cập daemon. Trên cài đặt rootful phổ biến, quyền đọc socket Docker thường có thể dẫn đến quyền điều khiển daemon rộng, không chỉ quyền đọc event stream.
+To call the Docker API, a client needs permission to access the daemon. On common rootful installations, access to the Docker socket effectively grants broad daemon control rather than read-only event access.
 
-Không mount /var/run/docker.sock vào container giám sát chỉ vì muốn đọc sự kiện mà không đánh giá quyền API thực tế. Nếu collector chạy trong container:
+Do not mount `/var/run/docker.sock` into a monitoring container solely to read events without evaluating actual API exposure. If running a collector inside a container:
 
-- Ưu tiên agent chạy trên host hoặc một dịch vụ quản trị riêng.
-- Nếu phải dùng socket, đặt collector trong vùng tin cậy và giới hạn ai có thể truy cập collector.
-- Cân nhắc proxy/API authorization chỉ cho phép endpoint events cùng endpoint metadata thật sự cần.
-- Không giả định mount socket :ro giới hạn API ở chế độ read-only.
-- Không expose Docker API qua TCP không mã hóa hoặc không xác thực.
-- Bảo vệ output vì event attributes và labels có thể chứa thông tin nội bộ.
-- Ghi audit cho thao tác quản trị collector và quyền truy cập dữ liệu sự kiện.
+- Prefer a host-level agent or a dedicated administrative service.
+- If socket access is required, isolate the collector in a trusted zone and restrict who can access it.
+- Consider an API authorization proxy permitting only the `events` endpoint and strictly needed metadata endpoints.
+- Do not assume mounting the socket `:ro` makes the Docker API read-only.
+- Never expose the Docker API over unencrypted or unauthenticated TCP.
+- Protect event output because attributes and labels can reveal internal details.
+- Audit collector administration actions and event data access.
 
-### 12.1. Label không phải nơi lưu secret
+### 12.1. Labels Are Not a Secret Store
 
-Label hữu ích để gắn project, service, team hoặc môi trường vào container. Tuy nhiên, label có thể xuất hiện trong event attributes và Docker inspect. Không đặt password, API token hoặc private key vào label.
+Labels are great for tagging projects, services, teams, or environments onto containers. However, labels appear in event attributes and `docker inspect`. Never put passwords, API tokens, or private keys in labels.
 
-### 12.2. Giới hạn quyền người đọc event
+### 12.2. Restricting Event Reader Permissions
 
-Event có thể tiết lộ tên image nội bộ, tên service, đường dẫn mount, label, network và một số thuộc tính runtime. Cấp quyền xem dữ liệu event theo vai trò vận hành; redact thông tin nhạy cảm trước khi forward tới hệ thống có nhiều người dùng.
+Events can expose internal image names, service names, mount paths, labels, networks, and runtime properties. Grant event read permissions based on operational role, and redact sensitive fields before forwarding to broadly accessible platforms.
 
-## 13. Sử dụng event trong cảnh báo và tự động hóa
+## 13. Using Events in Alerting and Automation
 
-Event có thể kích hoạt hành động phản ứng, nhưng cần tránh biến mọi event thành cảnh báo:
+Events can trigger automated responses, but avoid turning every event into an alert:
 
-- create và destroy có thể xảy ra thường xuyên trong CI hoặc autoscaling.
-- start/stop có thể là một phần bình thường của rollout.
-- die có thể bình thường với batch job chạy xong.
-- oom là tín hiệu cần điều tra, nhưng phải đối chiếu memory metrics và trạng thái container.
-- health_status chuyển sang unhealthy có thể cần alert theo thời gian duy trì, không chỉ một event đơn lẻ.
+- `create` and `destroy` happen constantly during CI runs or autoscaling.
+- `start`/`stop` are normal parts of rollouts.
+- `die` is normal for batch jobs finishing cleanly.
+- `oom` warrants investigation, but must be correlated with memory metrics and container state.
+- `health_status` flipping to `unhealthy` may warrant sustained alerting rather than paging on a single transient event.
 
-### 13.1. Cảnh báo container dừng ngoài kế hoạch
+### 13.1. Alerting on Unplanned Container Stops
 
-Một rule có thể phát cảnh báo khi service quan trọng phát event die mà không có deployment hoặc maintenance window tương ứng. Để giảm false positive, cần:
+A rule can alert when a critical service emits a `die` event outside any corresponding deployment or maintenance window. To minimize false positives:
 
-- Gắn service criticality bằng label không nhạy cảm.
-- Đối chiếu với deployment event và lịch bảo trì.
-- Kiểm tra restart policy và số lần restart.
-- Dùng health check hoặc metrics để xác định ảnh hưởng người dùng.
-- Gom các event lặp thành một incident thay vì gửi nhiều alert.
+- Tag service criticality via non-sensitive labels.
+- Correlate against deployment events and maintenance schedules.
+- Check restart policy and restart counts.
+- Use health checks or metrics to verify user impact.
+- Group repeated events into a single incident instead of firing duplicate alerts.
 
-### 13.2. Không tự động xóa container chỉ vì event die
+### 13.2. Never Auto-Delete a Container Solely on a `die` Event
 
-Một automation nhận event die rồi xóa container ngay có thể làm mất bằng chứng, log hoặc cơ hội inspect. Với container cần điều tra, giữ lại đối tượng trong khoảng thời gian phù hợp và thu thập log/state trước khi cleanup.
+Automation that reacts to `die` by immediately deleting the container destroys evidence, logs, and inspection opportunities. For containers needing investigation, retain the object for an appropriate window and capture logs/state prior to cleanup.
 
-Đối với batch workload, cleanup có thể hợp lệ nếu đã lưu exit code, log và metadata cần thiết. Quyết định phải dựa trên loại workload và chính sách retention.
+For batch workloads, cleanup may be valid once exit codes, logs, and required metadata are archived. Base the decision on workload type and retention policy.
 
-### 13.3. Correlate với deployment
+### 13.3. Correlating with Deployments
 
-Khi rollout một service, event create/start/die/destroy có thể xuất hiện thành cụm. Gắn deployment ID, commit SHA và image digest vào label hoặc hệ thống deployment record để liên kết event với phiên bản. Không nhúng secret vào label.
+During a service rollout, `create`/`start`/`die`/`destroy` events appear in clusters. Attach deployment ID, commit SHA, and image digest to labels or deployment records so events map cleanly to versions. Never embed secrets in labels.
 
-Nếu có nhiều replica, theo dõi Actor.ID từng container và nhóm theo service label. Điều này giúp phân biệt một replica restart với toàn bộ stack bị thay thế.
+With multiple replicas, track `Actor.ID` per container and group by service label. This distinguishes a single replica restart from an entire stack replacement.
 
-## 14. Các loại sự kiện liên quan khác
+## 14. Other Related Event Types
 
-Ngoài vòng đời container, một số event khác có ích:
+Beyond container lifecycles, several other event types are useful:
 
-| Loại | Ví dụ action | Ý nghĩa vận hành |
+| Type | Example Actions | Operational Meaning |
 |---|---|---|
-| image | pull, tag, untag, delete | Image được tải, gắn tag hoặc xóa |
-| network | create, connect, disconnect, destroy | Network được tạo hoặc container tham gia/rời network |
-| volume | create, mount, unmount, destroy tùy driver/phiên bản | Vòng đời volume và thao tác mount |
-| daemon | reload | Cấu hình daemon được reload |
-| service | create, update, remove trong môi trường swarm | Thay đổi service orchestration |
-| container | health_status | Kết quả health check thay đổi |
+| `image` | `pull`, `tag`, `untag`, `delete` | Image was pulled, tagged, or removed |
+| `network` | `create`, `connect`, `disconnect`, `destroy` | Network created or container joined/left network |
+| `volume` | `create`, `mount`, `unmount`, `destroy` (varies by driver/version) | Volume lifecycle and mount operations |
+| `daemon` | `reload` | Daemon configuration reloaded |
+| `service` | `create`, `update`, `remove` (in Swarm mode) | Orchestrated service changes |
+| `container` | `health_status` | Health check result changed |
 
-Event network connect/disconnect có thể giúp điều tra container mất kết nối. Event image pull có thể giúp đối chiếu thời điểm node lấy image mới. Event volume cần được xem cùng cấu hình storage driver và trạng thái thực tế của filesystem.
+Network `connect`/`disconnect` events help diagnose containers losing connectivity. Image `pull` events establish when a node fetched a new image. Volume events should be reviewed alongside storage driver settings and actual filesystem state.
 
-## 15. Lỗi thường gặp khi dùng docker events
+## 15. Common Pitfalls When Using `docker events`
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không thấy event của host mong muốn | Docker context trỏ sang daemon khác | Kiểm tra docker context show và endpoint |
-| Chỉ thấy event mới, không thấy lịch sử dài | Lịch sử event daemon có giới hạn | Forward event liên tục tới hệ thống lưu trữ |
-| Consumer mất kết nối và bỏ lỡ event | Không reconnect hoặc khoảng gián đoạn vượt cửa sổ replay | Tự reconnect, replay overlap và cảnh báo gap |
-| Thấy die nhưng không biết lý do | Event không chứa toàn bộ nguyên nhân | Đối chiếu inspect, logs, cgroup và kernel logs |
-| Không thấy ứng dụng đã sẵn sàng | start không đồng nghĩa readiness | Dùng health check và probe ứng dụng |
-| Cùng tên container xuất hiện nhiều lần | Container cũ bị xóa rồi tạo lại cùng tên | Dùng Actor.ID và daemon identity |
-| Output có thông tin nhạy cảm | Label/attributes chứa metadata không phù hợp | Không lưu secret trong label; redact trước khi forward |
-| Consumer trong container cần Docker socket | Quyền socket rộng hơn quyền đọc event | Chạy collector trên host hoặc dùng API proxy hẹp |
-| Sự kiện dừng không theo thứ tự dự kiến | Nhiều action và trạng thái có thể xen kẽ | Đối chiếu timestamp, state và thao tác thực tế |
+| Events from desired host are missing | Docker context points to another daemon | Check `docker context show` and active endpoint |
+| Only recent events appear, no long history | Daemon event history is bounded | Stream events continuously to persistent storage |
+| Consumer disconnects and misses events | Missing reconnect or outage exceeded replay window | Auto-reconnect, overlap replay, and alert on gaps |
+| `die` appears without showing why | Events lack full root-cause details | Cross-check `inspect`, `logs`, cgroups, and kernel logs |
+| Container shows `start` yet app isn't ready | `start` does not mean readiness | Use health checks and application probes |
+| Same container name appears repeatedly | Old container deleted and recreated with same name | Track by `Actor.ID` and daemon identity |
+| Output contains sensitive data | Labels/attributes hold improper metadata | Keep secrets out of labels; redact before forwarding |
+| Containerized consumer requests Docker socket | Socket access exceeds event read-only needs | Run collector on host or via narrow API proxy |
+| Stop events appear out of expected order | Multiple actions and state transitions interleave | Correlate timestamps, state, and actual commands run |
 
-## 16. Quy trình theo dõi và điều tra
+## 16. Monitoring and Investigation Workflow
 
-1. Xác nhận Docker context và daemon endpoint.
-2. Chọn phạm vi theo type, container ID, project label hoặc action.
-3. Khởi động docker events với cửa sổ thời gian phù hợp.
-4. Dùng --format JSON nếu cần forward hoặc phân tích tự động.
-5. Ghi lại timeNano, Type, Action, Actor.ID, attributes và daemon identity.
-6. Khi thấy die/oom/health_status bất thường, lấy inspect và logs ngay.
-7. Đối chiếu cgroup metrics, kernel logs và deployment record.
-8. Nếu consumer bị ngắt, reconnect và replay một cửa sổ overlap.
-9. Deduplicate có kiểm soát và cảnh báo nếu có khoảng trống dữ liệu.
-10. Lưu event vào hệ thống bền vững theo retention và quyền truy cập.
+1. Confirm the active Docker context and daemon endpoint.
+2. Scope filters by type, container ID, project label, or action.
+3. Start `docker events` with an appropriate time window.
+4. Use `--format` JSON for forwarding or automated parsing.
+5. Capture `timeNano`, `Type`, `Action`, `Actor.ID`, attributes, and daemon identity.
+6. Upon abnormal `die`/`oom`/`health_status` events, capture `inspect` and `logs` immediately.
+7. Cross-check cgroup metrics, kernel logs, and deployment records.
+8. If a consumer disconnects, reconnect and replay an overlapping window.
+9. Deduplicate carefully and alert if data gaps occur.
+10. Persist events into durable storage with proper retention and access control.
 
-## 17. Checklist trước khi đưa vào vận hành
+## 17. Pre-Production Checklist
 
-- Đã xác định đúng Docker context và daemon.
-- Đã hiểu event là dấu vết hành động, không phải trạng thái hiện tại.
-- Đã chọn filter phù hợp mà không bỏ sót phạm vi cần theo dõi.
-- Đã kiểm tra các action create, start, die, stop và destroy trên phiên bản Engine thực tế.
-- Đã lưu Actor.ID, daemon identity, timestamp và attributes cần thiết.
-- Đã xử lý trường tùy chọn và thay đổi schema.
-- Đã có reconnect, replay overlap và cơ chế phát hiện event gap.
-- Đã có buffer, backpressure và cảnh báo khi collector không gửi được dữ liệu.
-- Không coi Docker event history là audit log dài hạn.
-- Đã forward sự kiện quan trọng tới hệ thống lưu trữ tập trung.
-- Không cấp Docker socket rộng cho collector nếu không cần.
-- Không lưu secret trong label hoặc event metadata.
-- Đã đối chiếu event với logs, inspect, metrics và deployment records.
+- Verified the correct Docker context and daemon.
+- Understood that events record actions over time, not current state.
+- Selected filters that reduce noise without hiding needed scope.
+- Verified `create`, `start`, `die`, `stop`, and `destroy` actions on the target Engine version.
+- Captured `Actor.ID`, daemon identity, timestamps, and necessary attributes.
+- Handled optional fields and schema variations gracefully.
+- Implemented reconnects, overlap replay, and event-gap detection.
+- Configured buffering, backpressure, and alerts when the collector fails to ship data.
+- Avoided treating Docker daemon event history as a long-term audit log.
+- Forwarded critical events to centralized persistent storage.
+- Avoided granting broad Docker socket access to collectors unnecessarily.
+- Kept secrets out of labels and event metadata.
+- Correlated events with logs, `inspect`, metrics, and deployment records.
 
-## 18. Nguyên tắc kết luận
+## 18. Concluding Principles
 
-docker events cung cấp luồng sự kiện từ Docker daemon để theo dõi các mốc tạo, chạy, kết thúc, dừng và xóa container. Dùng type, event, container và label filter để giảm nhiễu; dùng since/until để giới hạn thời gian; dùng format JSON để chuyển tiếp và phân tích. Khi điều tra, ưu tiên Actor.ID, daemon identity và timestamp thay vì chỉ dựa vào tên container.
+`docker events` provides a stream from the Docker daemon to track container creation, execution, termination, stopping, and deletion milestones. Use `type`, `event`, `container`, and `label` filters to cut noise; use `since`/`until` to scope time windows; and use JSON formatting for shipping and analysis. During investigations, prioritize `Actor.ID`, daemon identity, and timestamps instead of relying solely on container names.
 
-Event giúp xác định điều gì đã xảy ra và khi nào, nhưng không thay thế trạng thái hiện tại, application logs, metrics hoặc audit log. Lịch sử daemon có giới hạn và consumer có thể mất sự kiện khi gián đoạn. Với production, hãy forward event liên tục tới hệ thống bền vững, giám sát consumer, reconnect có replay overlap và kết hợp event với các nguồn quan sát khác để dựng lại vòng đời container đáng tin cậy.
+Events establish what happened and when, but they do not replace current state, application logs, metrics, or audit logs. Daemon history is bounded and consumers can lose events across disconnects. In production, continuously forward events to durable storage, monitor consumers, reconnect with overlap replay, and correlate events with other observability signals to reconstruct container lifecycles reliably.

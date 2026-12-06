@@ -1,43 +1,43 @@
-# Tạo consumer với DeliverCallback và CancelCallback
+# Creating a Consumer with DeliverCallback and CancelCallback
 
-Trong RabbitMQ, **consumer** là thành phần đăng ký nhận thông điệp từ một queue và xử lý chúng bất đồng bộ. Khi dùng thư viện **RabbitMQ Java Client** (AMQP 0-9-1), cách viết ngắn gọn và phổ biến là gọi `Channel.basicConsume(...)` với hai callback:
+In RabbitMQ, a **consumer** is a component that subscribes to receive messages from a queue and processes them asynchronously. When using the **RabbitMQ Java Client** (AMQP 0-9-1), the concise and common approach is to call `Channel.basicConsume(...)` with two callbacks:
 
-- `DeliverCallback`: được gọi khi RabbitMQ chuyển một thông điệp đến consumer.
-- `CancelCallback`: được gọi khi **broker chủ động thông báo hủy consumer ngoài dự kiến**, chẳng hạn queue mà consumer đang theo dõi bị xóa.
+- `DeliverCallback`: invoked when RabbitMQ delivers a message to the consumer.
+- `CancelCallback`: invoked when the **broker unexpectedly initiates consumer cancellation**, for example when the queue the consumer is subscribed to gets deleted.
 
-Bài học thuộc chương **RabbitMQ Java Client** trong module xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ. Ta sẽ tạo consumer thật, tiếp nhận thông điệp, ACK/NACK đúng cách, quan sát tín hiệu hủy, rồi mở rộng sang quản lý vòng đời và vận hành. Các khái niệm exchange, queue, binding và routing được sử dụng trong ví dụ, tạo nền tảng cho các bài về publisher confirm, retry, dead-letter, quorum queue và kiểm soát tải.
+This lesson belongs to the **RabbitMQ Java Client** chapter in the module on building asynchronous messaging systems with RabbitMQ. We will build a real consumer, receive messages, ACK/NACK properly, observe cancellation signals, and then expand to lifecycle and operational management. Concepts of exchanges, queues, bindings, and routing are used in the examples, laying the groundwork for upcoming lessons on publisher confirms, retries, dead-lettering, quorum queues, and load control.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chữ ký của `DeliverCallback` và `CancelCallback` cùng cơ chế giao nhận bất đồng bộ của `basicConsume`.
-2. Tạo consumer Java bằng lambda, đọc payload UTF-8, consumer tag, delivery tag và metadata của thông điệp.
-3. Chọn giữa `autoAck=true` và `autoAck=false`; dùng `basicAck`, `basicNack` và prefetch phù hợp.
-4. Phân biệt **broker-initiated cancellation**, `channel.basicCancel()` do ứng dụng gọi và sự kiện mất kết nối/đóng channel.
-5. Xử lý lỗi, dừng consumer, kiểm tra message redelivery và tổ chức callback an toàn khi có nhiều thread.
+1. Explain the signatures of `DeliverCallback` and `CancelCallback` along with the asynchronous delivery mechanism of `basicConsume`.
+2. Create a Java consumer using lambdas, read UTF-8 payloads, consumer tags, delivery tags, and message metadata.
+3. Choose between `autoAck=true` and `autoAck=false`; use `basicAck`, `basicNack`, and appropriate prefetch settings.
+4. Distinguish between **broker-initiated cancellation**, application-invoked `channel.basicCancel()`, and connection loss/channel close events.
+5. Handle errors, stop consumers, inspect message redelivery, and organize callbacks safely when multiple threads are involved.
 
-## 2. Consumer hoạt động như thế nào?
+## 2. How Does a Consumer Work?
 
-Trong mô hình AMQP 0-9-1, producer publish thông điệp tới exchange; exchange định tuyến theo binding/routing key đến queue. Consumer đăng ký với queue và RabbitMQ **đẩy thông điệp** qua `basic.deliver` khi có dữ liệu.
+In the AMQP 0-9-1 model, producers publish messages to an exchange; the exchange routes them by bindings/routing keys to queues. A consumer subscribes to a queue, and RabbitMQ **pushes messages** via `basic.deliver` as data arrives.
 
 ```mermaid
 flowchart LR
     P["Java producer"] -->|basicPublish| X["Exchange"]
     X -->|binding / routing key| Q["Queue"]
     Q -->|basic.deliver| D["DeliverCallback"]
-    D -->|xử lý thành công| A["basicAck"]
-    D -->|xử lý thất bại| N["basicNack"]
-    B["Broker hủy subscription"] -.->|basic.cancel| C["CancelCallback"]
+    D -->|processing succeeds| A["basicAck"]
+    D -->|processing fails| N["basicNack"]
+    B["Broker cancels subscription"] -.->|basic.cancel| C["CancelCallback"]
 ```
 
-Khác với `basicGet()` (ứng dụng chủ động hỏi từng message), `basicConsume()` thiết lập **subscription** để broker đẩy dữ liệu. Đây là cách phù hợp cho một worker nhận tác vụ liên tục. Lời gọi `basicConsume()` hoàn tất việc đăng ký và trả lại **consumer tag**; sau đó thư viện gọi callback trên các thread dispatch của nó khi thông điệp đến.
+Unlike `basicGet()` (where the application actively polls for one message at a time), `basicConsume()` establishes a **subscription** so the broker pushes data. This is the right approach for a worker continuously receiving tasks. Calling `basicConsume()` completes registration and returns a **consumer tag**; thereafter, the library invokes callbacks on its dispatch threads as messages arrive.
 
-Vì vậy, không nên tạo consumer mới cho từng thông điệp và không cần vòng lặp `while(true) { basicGet(...); }` để polling queue.
+Therefore, avoid creating a new consumer per message and avoid polling loops like `while(true) { basicGet(...); }`.
 
-## 3. Hai callback và chữ ký API
+## 3. The Two Callbacks and API Signatures
 
-Các interface nằm trong package `com.rabbitmq.client`:
+The interfaces reside in the `com.rabbitmq.client` package:
 
 ```java
 @FunctionalInterface
@@ -51,22 +51,22 @@ public interface CancelCallback {
 }
 ```
 
-Trong Java, có thể truyền lambda thay vì tự tạo lớp triển khai:
+In Java, you can pass lambdas instead of implementing classes manually:
 
 ```java
 DeliverCallback onDeliver = (consumerTag, delivery) -> {
-    // Nhận dữ liệu và xử lý
+    // Receive data and process
 };
 
 CancelCallback onCancel = consumerTag -> {
-    // Nhận tín hiệu hủy consumer từ broker
+    // Handle consumer cancellation signal from broker
 };
 
 String consumerTag = channel.basicConsume(
         "orders.work", false, onDeliver, onCancel);
 ```
 
-Đây là overload thường dùng:
+This is a commonly used overload:
 
 ```java
 String basicConsume(
@@ -77,17 +77,17 @@ String basicConsume(
 ) throws IOException;
 ```
 
-| Tham số | Vai trò |
+| Parameter | Role |
 |---|---|
-| `queue` | Tên queue đã tồn tại mà consumer cần đăng ký |
-| `autoAck` | `true`: broker coi là ACK khi gửi; `false`: ứng dụng phải ACK/NACK thủ công |
-| `deliverCallback` | Xử lý một message được đẩy đến |
-| `cancelCallback` | Xử lý thông báo broker hủy subscription ngoài dự kiến |
-| Giá trị trả về | `consumerTag` định danh subscription, dùng cho `basicCancel()` và giám sát |
+| `queue` | Name of an existing queue to subscribe to |
+| `autoAck` | `true`: broker considers the message ACKed upon delivery; `false`: application must ACK/NACK manually |
+| `deliverCallback` | Handles each pushed message |
+| `cancelCallback` | Handles unexpected subscription cancellation notices from the broker |
+| Return value | `consumerTag` identifying the subscription, used for `basicCancel()` and monitoring |
 
-**Chú ý:** `consumerTag` **khác** `deliveryTag`. Consumer tag xác định subscription; delivery tag là số định danh cho **một lần giao thông điệp trên channel**, dùng trong ACK/NACK.
+**Note:** `consumerTag` is **different** from `deliveryTag`. A consumer tag identifies the subscription; a delivery tag is a sequence number identifying **a single message delivery on the channel**, used in ACK/NACK calls.
 
-### Đọc dữ liệu từ `Delivery`
+### Reading Data from `Delivery`
 
 ```java
 DeliverCallback onDeliver = (consumerTag, delivery) -> {
@@ -107,11 +107,11 @@ DeliverCallback onDeliver = (consumerTag, delivery) -> {
 };
 ```
 
-`Delivery.getBody()` trả về `byte[]`. Cần thống nhất encoding giữa producer và consumer; trong ví dụ dùng UTF-8. Các application headers, `messageId`, `correlationId` hay `contentType` nằm trong `delivery.getProperties()`. Khi xử lý dữ liệu nghiệp vụ, nên kiểm tra nội dung và schema trước khi cập nhật database.
+`Delivery.getBody()` returns `byte[]`. Producer and consumer must agree on encoding; the examples use UTF-8. Application headers, `messageId`, `correlationId`, and `contentType` are inside `delivery.getProperties()`. When handling business data, validate content and schema before updating the database.
 
-## 4. Chuẩn bị RabbitMQ và dependency Java
+## 4. Preparing RabbitMQ and the Java Dependency
 
-Ví dụ sử dụng Java 17+ và RabbitMQ Java Client 5.x. Có thể chạy RabbitMQ cục bộ bằng Docker:
+The examples use Java 17+ and RabbitMQ Java Client 5.x. You can run RabbitMQ locally with Docker:
 
 ```bash
 docker run -d --name rabbitmq-java-consumer-lab \
@@ -119,9 +119,9 @@ docker run -d --name rabbitmq-java-consumer-lab \
   rabbitmq:4-management
 ```
 
-AMQP dùng cổng `5672`. RabbitMQ Management ở `http://localhost:15672` (mặc định trên broker local: `guest/guest`). Nếu đã có RabbitMQ đang chạy trên các cổng này, dùng instance sẵn có.
+AMQP uses port `5672`. RabbitMQ Management is at `http://localhost:15672` (default on a local broker: `guest/guest`). If RabbitMQ is already running on these ports, use the existing instance.
 
-Ví dụ dependency Maven cho `com.rabbitmq:amqp-client`:
+Example Maven dependency for `com.rabbitmq:amqp-client`:
 
 ```xml
 <dependencies>
@@ -133,13 +133,13 @@ Ví dụ dependency Maven cho `com.rabbitmq:amqp-client`:
 </dependencies>
 ```
 
-Phiên bản `5.37.0` là phiên bản tham khảo cho các API được dùng bên dưới; trong dự án thực tế nên đồng bộ với phiên bản Java client và chính sách nâng cấp thư viện của ứng dụng. Đây là **AMQP 0-9-1 Java Client**, khác với `com.rabbitmq:stream-client` dùng RabbitMQ Stream protocol.
+Version `5.37.0` is a reference version for the APIs used below; in real projects, align with your application's Java client version and library upgrade policies. This is the **AMQP 0-9-1 Java Client**, distinct from `com.rabbitmq:stream-client`, which uses the RabbitMQ Stream protocol.
 
-## 5. Ví dụ đầy đủ: consumer với hai callback và manual ACK
+## 5. Complete Example: Consumer with Two Callbacks and Manual ACK
 
-Ta xây dựng một worker xử lý sự kiện đơn hàng từ queue `demo.orders.work.v1`. Nếu xử lý thất bại, message được NACK với `requeue=false` và chuyển sang dead-letter queue `demo.orders.failed.v1`. Ví dụ khai báo topology ngay trong chương trình để dễ chạy độc lập; trong môi trường sản xuất có thể dùng policy để cấu hình dead-letter.
+We build a worker that processes order events from the `demo.orders.work.v1` queue. If processing fails, the message is NACKed with `requeue=false` and routed to the dead-letter queue `demo.orders.failed.v1`. The example declares topology directly inside the program so it can run standalone; in production environments, a policy can be used to configure dead-lettering.
 
-Tạo file `OrderWorkConsumer.java`:
+Create the file `OrderWorkConsumer.java`:
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -176,7 +176,7 @@ public final class OrderWorkConsumer {
             throw new IllegalArgumentException("Invalid order event: " + body);
         }
 
-        // Thay bằng xử lý thực tế: validate, ghi database, gọi service...
+        // Replace with real processing: validate, write to database, call services...
         System.out.println("  processed: " + body);
     }
 
@@ -192,7 +192,7 @@ public final class OrderWorkConsumer {
 
             declareTopology(channel);
 
-            // Tối đa 5 message chưa ACK đang được cấp cho consumer.
+            // At most 5 unacknowledged messages dispatched to this consumer.
             channel.basicQos(5);
 
             AtomicBoolean brokerCancelled = new AtomicBoolean(false);
@@ -217,7 +217,7 @@ public final class OrderWorkConsumer {
                     System.err.println("  Processing failed: "
                             + processingError.getMessage());
 
-                    // false = không requeue; DLX đưa message sang FAILED_QUEUE.
+                    // false = do not requeue; DLX routes message to FAILED_QUEUE.
                     channel.basicNack(deliveryTag, false, false);
                     System.err.println("  NACK " + deliveryTag);
                 }
@@ -227,8 +227,8 @@ public final class OrderWorkConsumer {
                 brokerCancelled.set(true);
                 System.err.println(
                         "Broker cancelled consumer unexpectedly: " + consumerTag);
-                // Trong production: phát alert, cập nhật health/status,
-                // quyết định đăng ký lại hoặc dừng service.
+                // In production: trigger alert, update health/status,
+                // decide whether to re-subscribe or stop the service.
             };
 
             String consumerTag = channel.basicConsume(
@@ -243,30 +243,30 @@ public final class OrderWorkConsumer {
             System.in.read();
 
             if (channel.isOpen() && !brokerCancelled.get()) {
-                channel.basicCancel(consumerTag); // dừng nhận message mới
+                channel.basicCancel(consumerTag); // stop receiving new messages
             }
-            // Đóng channel/connection khi ra khỏi try-with-resources.
+            // Close channel/connection when exiting try-with-resources.
         }
     }
 }
 ```
 
-### Đọc lần lượt các bước
+### Walking Through the Steps
 
-1. `factory.newConnection(...)` mở **connection lâu dài** đến RabbitMQ; `connection.createChannel()` tạo channel thực hiện các lệnh AMQP.
-2. `declareTopology()` tạo exchange, work queue, failed queue và binding. Work queue có dead-letter exchange để thu gom bản tin bị reject.
-3. `channel.basicQos(5)` áp dụng prefetch: giới hạn số delivery **chưa ACK** đang được gửi cho consumer, giúp tránh nhận quá nhiều message khi xử lý chậm.
-4. `basicConsume(WORK_QUEUE, false, ...)` đăng ký consumer ở chế độ ACK thủ công và nhận lại consumer tag.
-5. Khi nhận message, `DeliverCallback` giải mã payload, xử lý nghiệp vụ rồi gọi `basicAck(deliveryTag, false)` nếu thành công.
-6. Khi `processOrder` ném `RuntimeException`, chương trình gọi `basicNack(deliveryTag, false, false)`. Vì work queue có DLX, message được chuyển sang failed queue.
-7. Khi broker gửi thông báo hủy ngoài dự kiến, `CancelCallback` đánh dấu trạng thái và log consumer tag; ứng dụng cần quyết định xử lý tiếp tùy nguyên nhân.
-8. Khi người dùng nhấn Enter, chương trình gọi `basicCancel(consumerTag)` rồi đóng tài nguyên.
+1. `factory.newConnection(...)` opens a **long-lived connection** to RabbitMQ; `connection.createChannel()` creates a channel to execute AMQP commands.
+2. `declareTopology()` creates the exchange, work queue, failed queue, and binding. The work queue has a dead-letter exchange to collect rejected messages.
+3. `channel.basicQos(5)` sets prefetch: limits the number of **unacknowledged** deliveries sent to the consumer, preventing excessive buffering when processing is slow.
+4. `basicConsume(WORK_QUEUE, false, ...)` registers the consumer in manual ACK mode and returns the consumer tag.
+5. Upon receiving a message, `DeliverCallback` decodes the payload, executes business logic, and calls `basicAck(deliveryTag, false)` on success.
+6. When `processOrder` throws `RuntimeException`, the program calls `basicNack(deliveryTag, false, false)`. Because the work queue has a DLX, the message is routed to the failed queue.
+7. When the broker sends an unexpected cancellation notice, `CancelCallback` updates the flag and logs the consumer tag; the application must decide how to proceed depending on the cause.
+8. When the user presses Enter, the program calls `basicCancel(consumerTag)` and closes resources.
 
-**Giới hạn của ví dụ:** `processOrder` chỉ in log và kiểm tra chuỗi. Production phải đảm bảo việc ghi database/side effect hoàn tất trước khi ACK; phải thiết kế xử lý idempotent do message có thể được giao lại sau lỗi hoặc mất kết nối. Việc đóng channel ngay sau `basicCancel` có thể làm message đang xử lý nhưng chưa ACK được giao lại; dừng mềm cần chờ các tác vụ đang chạy hoàn tất.
+**Limitations of the example:** `processOrder` only logs and validates strings. Production code must ensure database writes/side effects complete before ACKing and design idempotent processing because messages can be redelivered after failures or disconnects. Closing the channel immediately after `basicCancel` may cause in-flight unacknowledged messages to be redelivered; graceful shutdown needs to wait for running tasks to complete.
 
-## 6. Producer nhỏ để kiểm tra consumer
+## 6. Small Producer to Test the Consumer
 
-Khởi động consumer trước để tạo queue và DLX. Sau đó chạy file `SendSampleOrders.java` sau:
+Start the consumer first to create the queues and DLX. Then run the following `SendSampleOrders.java` file:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -302,96 +302,96 @@ public class SendSampleOrders {
 }
 ```
 
-Kết quả dự kiến:
+Expected results:
 
-- Ba message hợp lệ được `processOrder` xử lý và ACK.
-- Thông điệp `INVALID:missing-customer-id` bị NACK, `requeue=false`; nó xuất hiện trong `demo.orders.failed.v1`.
-- Trong RabbitMQ Management, queue `demo.orders.work.v1` sẽ giảm số `Ready` khi đã ACK/NACK xong; queue lỗi có một message chờ xử lý.
+- Three valid messages are processed by `processOrder` and ACKed.
+- The `INVALID:missing-customer-id` message is NACKed with `requeue=false`; it appears in `demo.orders.failed.v1`.
+- In RabbitMQ Management, the `demo.orders.work.v1` queue's `Ready` count drops to zero once ACKed/NACKed; the failed queue holds one message waiting to be inspected.
 
-Ví dụ sender tập trung vào minh họa vòng đời consumer. Để xác nhận broker đã nhận **từng lần publish** trong ứng dụng quan trọng, producer nên bật **publisher confirms**, xử lý các trường hợp publish thất bại và message không được route.
+This sender example focuses on demonstrating the consumer lifecycle. To confirm the broker received **each publish** in critical applications, the producer should enable **publisher confirms**, handle publish failures, and handle unroutable messages.
 
-## 7. DeliverCallback, ACK/NACK và quyền sở hữu thông điệp
+## 7. DeliverCallback, ACK/NACK, and Message Ownership
 
-**Manual acknowledgement** xác định lúc nào RabbitMQ được phép hoàn tất việc giao một message. Đối với hàng đợi tác vụ, nên ACK sau khi xử lý thành công.
+**Manual acknowledgement** determines when RabbitMQ is allowed to finalize delivery of a message. For task queues, ACK after processing succeeds.
 
-| Cách xử lý | Java API | Tác động |
+| Outcome | Java API | Effect |
 |---|---|---|
-| Đã xử lý xong | `channel.basicAck(tag, false)` | Broker đánh dấu message đã xử lý |
-| Lỗi, muốn đưa về queue ngay | `channel.basicNack(tag, false, true)` | Message có thể được giao lại; dễ tạo vòng lặp retry nóng |
-| Lỗi, không requeue | `channel.basicNack(tag, false, false)` | Message đi tới DLX nếu đã cấu hình, nếu không có thể bị bỏ |
-| Từ chối một delivery | `channel.basicReject(tag, false)` | Tương tự reject đơn, hỗ trợ DLX |
-| Chế độ `autoAck=true` | Không gọi `basicAck` thủ công | Broker coi đã ACK khi giao; lỗi sau khi nhận có thể làm mất việc xử lý |
+| Processing succeeded | `channel.basicAck(tag, false)` | Broker marks message as processed |
+| Failed, return to queue immediately | `channel.basicNack(tag, false, true)` | Message may be redelivered; easily creates a hot retry loop |
+| Failed, do not requeue | `channel.basicNack(tag, false, false)` | Message goes to DLX if configured; otherwise may be discarded |
+| Reject single delivery | `channel.basicReject(tag, false)` | Similar to single-item reject, supports DLX |
+| `autoAck=true` mode | Do not call `basicAck` manually | Broker treats as ACKed upon delivery; failures after receipt can lose work |
 
-Tham số `multiple` trong `basicAck(tag, multiple)` cho biết ACK một delivery (`false`) hay tất cả delivery chưa ACK tới một tag trên cùng channel (`true`). Với các worker song song hoặc khi mới học, dùng `false` để giảm nguy cơ ACK nhầm.
+The `multiple` parameter in `basicAck(tag, multiple)` specifies whether to ACK a single delivery (`false`) or all unacknowledged deliveries up to that tag on the same channel (`true`). With concurrent workers or while learning, use `false` to reduce the risk of accidental ACKs.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- `deliveryTag` **chỉ có hiệu lực trong channel nhận message**. ACK trên channel khác hoặc ACK cùng tag hai lần có thể gây lỗi `PRECONDITION_FAILED - unknown delivery tag` và đóng channel.
-- Không ACK trong `finally` bất kể kết quả: như vậy có thể đánh dấu hoàn thành cả thông điệp xử lý thất bại.
-- Nếu không ACK/NACK, message tồn tại ở trạng thái `Unacked`; khi channel/connection bị đóng, broker có thể giao lại cho consumer khác.
-- `basicNack(..., true)` chỉ nên dùng cho lỗi tạm thời nếu có chính sách retry và backoff. Requeue tức thì liên tục có thể gây quá tải CPU và broker.
-- Cần phân biệt lỗi **tạm thời** (dịch vụ phụ thuộc không sẵn sàng) và lỗi **vĩnh viễn** (payload sai schema). Thiết kế retry với delay, giới hạn lần thử và DLQ phù hợp yêu cầu nghiệp vụ.
-- Chế độ manual ACK không tự biến ứng dụng thành **exactly once**: hệ thống thường xử lý theo mô hình *at least once*, vì side effect có thể thành công nhưng ACK thất bại. Cần idempotency key, unique constraint hoặc deduplication.
+- `deliveryTag` **is valid only on the channel that received the message**. ACKing on another channel or ACKing the same tag twice can trigger `PRECONDITION_FAILED - unknown delivery tag` and close the channel.
+- Never ACK inside a `finally` block regardless of outcome: doing so could mark failed messages as completed.
+- If neither ACK nor NACK is sent, the message remains in the `Unacked` state; when the channel/connection closes, the broker can redeliver it to another consumer.
+- `basicNack(..., true)` should only be used for transient errors if there is a retry and backoff policy. Continuous immediate requeue can overload CPU and the broker.
+- Distinguish between **transient errors** (dependent service unavailable) and **permanent errors** (malformed payload). Design delayed retries, retry limits, and DLQs to match business requirements.
+- Manual ACK mode does not automatically make an application **exactly once**: systems typically operate with *at least once* semantics because side effects may succeed while the ACK fails. Idempotency keys, unique constraints, or deduplication are required.
 
-### Vì sao cần prefetch?
+### Why Is Prefetch Needed?
 
-Giả sử consumer xử lý một message mất hai giây:
+Suppose a consumer takes two seconds to process a message:
 
-- `basicQos(1)` chỉ giao tiếp một message chưa ACK, đơn giản nhưng giới hạn số công việc đang chờ trong consumer.
-- `basicQos(10)` cho phép tối đa 10 message chưa ACK với cấu hình per-consumer thông thường của RabbitMQ; hiệu quả tùy tốc độ xử lý, dung lượng message và tài nguyên.
-- Prefetch quá cao làm tăng lượng message ở trạng thái `Unacked`, chiếm bộ nhớ, kéo dài thời gian chờ và có thể làm phân bổ tải kém đều giữa các worker.
+- `basicQos(1)` dispatches only one unacknowledged message at a time, which is simple but limits pending work inside the consumer.
+- `basicQos(10)` allows up to 10 unacknowledged messages under RabbitMQ's typical per-consumer configuration; effectiveness depends on processing speed, message size, and resources.
+- Prefetch set too high increases `Unacked` messages, consumes memory, increases latency, and can distribute load unevenly across workers.
 
-Không có một giá trị prefetch chuẩn cho mọi hệ thống. Bắt đầu với giá trị nhỏ, đo throughput, latency, số `Unacked` và thời gian xử lý rồi điều chỉnh.
+There is no single standard prefetch value for every system. Start with a small value, measure throughput, latency, `Unacked` counts, and processing duration, and then tune accordingly.
 
-## 8. CancelCallback thực sự được gọi khi nào?
+## 8. When Is CancelCallback Actually Invoked?
 
-`CancelCallback` xử lý **thông báo `basic.cancel` do broker gửi bất đồng bộ**, ví dụ khi queue đang có consumer bị xóa hoặc trở nên không còn sẵn sàng. Java client có hỗ trợ mở rộng `consumer_cancel_notify` để nhận tín hiệu này.
+`CancelCallback` handles **asynchronous `basic.cancel` notifications sent by the broker**, such as when the queue a consumer is attached to gets deleted or becomes unavailable. The Java client supports the `consumer_cancel_notify` extension to receive this signal.
 
-Ba tình huống dễ nhầm:
+Three easily confused scenarios:
 
-| Tình huống | Phía chủ động | Callback / tín hiệu phù hợp |
+| Scenario | Initiator | Appropriate Callback / Signal |
 |---|---|---|
-| Consumer nhận message | Broker gửi `basic.deliver` | `DeliverCallback` |
-| Queue bị xóa và broker hủy subscription | Broker gửi `basic.cancel` bất đồng bộ | `CancelCallback` |
-| Ứng dụng gọi `channel.basicCancel(consumerTag)` | Client gửi `basic.cancel`, broker trả `basic.cancel-ok` | **Không** kỳ vọng `CancelCallback` được gọi; API `Consumer` đầy đủ có `handleCancelOk` |
-| Channel/connection đóng vì lỗi mạng hoặc shutdown | Thay đổi trạng thái transport/channel | `ShutdownListener` hoặc `ConsumerShutdownSignalCallback`, kết hợp automatic recovery |
+| Consumer receives a message | Broker sends `basic.deliver` | `DeliverCallback` |
+| Queue is deleted and broker cancels subscription | Broker sends `basic.cancel` asynchronously | `CancelCallback` |
+| Application calls `channel.basicCancel(consumerTag)` | Client sends `basic.cancel`, broker replies `basic.cancel-ok` | Do **not** expect `CancelCallback` to fire; the full `Consumer` API provides `handleCancelOk` |
+| Channel/connection closes due to network error or shutdown | Transport/channel state change | `ShutdownListener` or `ConsumerShutdownSignalCallback`, combined with automatic recovery |
 
-Ví dụ log trong callback:
+Example logging inside the callback:
 
 ```java
 CancelCallback onCancel = consumerTag -> {
     System.err.println(
         "Consumer " + consumerTag + " was cancelled by broker");
-    // Ghi metric, cảnh báo hoặc chuyển service sang trạng thái degraded.
+    // Record metrics, alert, or transition service to degraded state.
 };
 ```
 
-Consumer tag phải được giữ lại để chủ động dừng đúng subscription:
+The consumer tag must be retained to actively stop the right subscription:
 
 ```java
 String tag = channel.basicConsume(
         "demo.orders.work.v1", false, deliverCallback, onCancel);
 
-// Khi nhận lệnh dừng của ứng dụng:
+// When application receives shutdown signal:
 channel.basicCancel(tag);
 ```
 
-**Quan trọng:** `basicCancel` dừng các lần giao mới nhưng không tự ACK hoặc requeue các message **đã giao** đang chờ xử lý. Những message in-flight vẫn cần được hoàn tất và ACK/NACK. Khi channel đóng với các delivery chưa ACK, broker có thể giao lại chúng. Trong graceful shutdown, hãy ngừng nhận mới, đợi xử lý xong message đang chạy, rồi đóng channel và connection.
+**Important:** `basicCancel` stops new deliveries but does not automatically ACK or requeue **already delivered** messages waiting to be processed. In-flight messages must still complete and be ACKed/NACKed. When a channel closes with unacknowledged deliveries, the broker can redeliver them. During graceful shutdown, stop accepting new deliveries, wait for in-progress messages to finish, and then close the channel and connection.
 
-### Quan sát broker-initiated cancellation
+### Observing Broker-Initiated Cancellation
 
-Chỉ thực hiện trên môi trường thử nghiệm:
+Perform this only in a test environment:
 
-1. Chạy `OrderWorkConsumer` và quan sát consumer tag được in ra.
-2. Mở Management, chọn queue `demo.orders.work.v1` và **Delete** queue đó.
-3. Broker gửi thông báo hủy subscription; callback sẽ log consumer tag bị hủy.
-4. Tạo lại queue hoặc khởi động ứng dụng theo quy trình khôi phục thích hợp.
+1. Run `OrderWorkConsumer` and observe the printed consumer tag.
+2. Open Management, select queue `demo.orders.work.v1`, and **Delete** the queue.
+3. The broker sends a subscription cancellation notification; the callback logs the cancelled consumer tag.
+4. Recreate the queue or restart the application according to the appropriate recovery procedure.
 
-Nếu ứng dụng **chủ động** gọi `basicCancel(tag)` khi người dùng nhấn Enter, bạn sẽ không thấy dòng log từ `CancelCallback` do đó không phải cancellation do broker khởi phát.
+If the application **actively** calls `basicCancel(tag)` when the user presses Enter, you will not see the log line from `CancelCallback` because it was not a broker-initiated cancellation.
 
-## 9. Phân biệt cancellation và shutdown; giám sát khôi phục
+## 9. Distinguishing Cancellation from Shutdown; Monitoring Recovery
 
-Mất kết nối mạng, đóng channel, lỗi xác thực hoặc broker restart có thể làm consumer dừng nhận dù **không có** thông báo `basic.cancel`. Vì vậy ứng dụng quan trọng cần giám sát cả channel và connection:
+Network disconnects, channel closures, authentication errors, or broker restarts can stop a consumer from receiving messages **without** a `basic.cancel` notification. Therefore, critical applications must monitor both channels and connections:
 
 ```java
 connection.addShutdownListener(signal -> {
@@ -403,7 +403,7 @@ channel.addShutdownListener(signal -> {
 });
 ```
 
-Java client còn có overload `basicConsume` nhận `ConsumerShutdownSignalCallback`, cho phép quan sát shutdown gắn với consumer:
+The Java client also provides a `basicConsume` overload accepting `ConsumerShutdownSignalCallback` to observe shutdown events tied to a consumer:
 
 ```java
 ConsumerShutdownSignalCallback onShutdown = (consumerTag, signal) -> {
@@ -419,7 +419,7 @@ String tag = channel.basicConsume(
         onShutdown);
 ```
 
-Với ứng dụng lâu dài, cân nhắc **automatic connection recovery** và **topology recovery** của RabbitMQ Java Client. Cả hai được bật mặc định trong Java Client 5.x và có thể cấu hình rõ ràng:
+For long-running applications, consider **automatic connection recovery** and **topology recovery** in the RabbitMQ Java Client. Both are enabled by default in Java Client 5.x and can also be configured explicitly:
 
 ```java
 ConnectionFactory factory = new ConnectionFactory();
@@ -428,78 +428,78 @@ factory.setAutomaticRecoveryEnabled(true);
 factory.setTopologyRecoveryEnabled(true);
 ```
 
-Automatic recovery có thể tái lập connection, channel, topology và consumer sau gián đoạn mạng nhất định. Tuy nhiên **không nên coi mọi sự kiện broker hủy consumer như lỗi mạng tự khôi phục**. Nếu queue bị xóa có chủ đích, quyền truy cập bị thu hồi, hoặc ứng dụng khai báo topology sai, cần xử lý nguyên nhân gốc và có logic tái đăng ký phù hợp. Giám sát health/readiness, tốc độ delivery, callback exception và consumer count thay vì chỉ dựa vào trạng thái socket.
+Automatic recovery can re-establish connections, channels, topology, and consumers after certain network interruptions. However, **do not treat every broker-initiated consumer cancellation as a self-healing network glitch**. If a queue was intentionally deleted, permissions were revoked, or the application declared topology incorrectly, fix the root cause and implement appropriate re-registration logic. Monitor health/readiness, delivery rates, callback exceptions, and consumer counts rather than relying solely on socket state.
 
-Trong production, không nên đặt toàn bộ chiến lược restart/recovery trực tiếp trong `CancelCallback` nếu có nguy cơ đăng ký lặp hoặc race condition. Hãy chuyển sự kiện sang một thành phần quản lý vòng đời, có backoff, giới hạn số lần thử và kiểm tra tình trạng queue.
+In production, avoid placing the entire restart/recovery strategy directly inside `CancelCallback` if there is a risk of duplicate subscriptions or race conditions. Forward the event to a lifecycle management component with backoff, retry limits, and queue health checks.
 
-## 10. Threading: callback chạy ở đâu và điều gì cần tránh?
+## 10. Threading: Where Do Callbacks Run and What Should Be Avoided?
 
-Trong RabbitMQ Java Client, callback được dispatch qua **executor riêng** của connection, không nhất thiết trên thread đã gọi `basicConsume()`. Các delivery trên **cùng channel** được chuyển tới consumer theo thứ tự broker gửi, nhưng các channel khác nhau có thể xử lý song song.
+In the RabbitMQ Java Client, callbacks are dispatched via the connection's **dedicated executor**, not necessarily on the thread that called `basicConsume()`. Deliveries on the **same channel** are dispatched to consumers in the order sent by the broker, whereas different channels can execute concurrently.
 
-Hệ quả thực tế:
+Practical consequences:
 
-- **Không đóng connection ngay sau `basicConsume()`.** Connection/channel cần sống suốt thời gian consumer chạy.
-- **Không chia sẻ tùy tiện một `Channel` cho nhiều thread** đồng thời. Có thể phát sinh lỗi khung giao thức, double ACK và đóng channel. Với các worker song song, ưu tiên mỗi worker/channel một luồng xử lý rõ ràng.
-- **Tránh chạy tác vụ rất lâu trên callback dispatch thread**, vì nó có thể giữ các delivery khác trên cùng channel; cân nhắc chuyển việc sang executor có giới hạn, kèm quản lý ACK trên cùng channel.
-- Nếu chuyển việc xử lý sang thread khác, mỗi delivery phải được ACK/NACK **đúng một lần**, trên channel gốc. Không dùng `multiple=true` khi nhiều thread có thể hoàn tất message lệch thứ tự.
-- Ưu tiên một consumer trên một channel để đơn giản hóa thứ tự xử lý, lỗi và vòng đời.
+- **Do not close the connection immediately after `basicConsume()`.** The connection and channel must stay open for as long as the consumer runs.
+- **Do not arbitrarily share a `Channel` across multiple threads** concurrently. Protocol frame errors, double ACKs, and channel closures can occur. For concurrent workers, prefer one clear processing flow per worker/channel.
+- **Avoid running very long tasks on callback dispatch threads**, as this can delay subsequent deliveries on the same channel; consider offloading work to a bounded executor while managing ACKs on the same channel.
+- If offloading work to another thread, each delivery must be ACKed/NACKed **exactly once**, on the original channel. Do not use `multiple=true` when multiple threads can finish messages out of order.
+- Prefer one consumer per channel to simplify processing order, error handling, and lifecycle management.
 
-Với tác vụ ngắn, xử lý trực tiếp trong `DeliverCallback` như ví dụ rất dễ kiểm soát. Với tác vụ nặng, cần thiết kế cơ chế hàng đợi công việc nội bộ có giới hạn, bảo vệ tài nguyên và ACK sau khi side effect hoàn thành; tăng số consumer/channel thường dễ theo dõi hơn việc chia sẻ một channel.
+For short tasks, processing directly inside `DeliverCallback` as in the example is easy to control. For heavy tasks, design an internal bounded work queue, protect resources, and ACK after side effects complete; increasing the number of consumers/channels is often easier to trace than sharing one channel.
 
-## 11. Thực hành kiểm chứng các trạng thái
+## 11. Guided Practice: Verifying States
 
-| Bước | Hành động | Kỳ vọng |
+| Step | Action | Expected Result |
 |---|---|---|
-| 1 | Chạy RabbitMQ và `OrderWorkConsumer` | Log `Listening on ... as consumer ...` |
-| 2 | Chạy `SendSampleOrders` | `DeliverCallback` in payload, delivery tag, rồi ACK/NACK |
-| 3 | Mở queue `demo.orders.failed.v1` trên Management | Có message `INVALID:missing-customer-id` |
-| 4 | Dừng consumer bằng Enter | Ứng dụng gọi `basicCancel`; **không** mong đợi `CancelCallback` được gọi |
-| 5 | Chạy lại consumer, xóa work queue qua Management | `CancelCallback` báo broker đã hủy consumer |
-| 6 | Thử xử lý lâu rồi tắt channel trước khi ACK trong môi trường thử nghiệm | Message chưa ACK có thể được giao lại với `redelivered=true` |
+| 1 | Run RabbitMQ and `OrderWorkConsumer` | Logs `Listening on ... as consumer ...` |
+| 2 | Run `SendSampleOrders` | `DeliverCallback` prints payload, delivery tag, then ACK/NACK |
+| 3 | Open `demo.orders.failed.v1` queue in Management | Contains message `INVALID:missing-customer-id` |
+| 4 | Stop consumer with Enter | Application calls `basicCancel`; do **not** expect `CancelCallback` to run |
+| 5 | Restart consumer, delete work queue via Management | `CancelCallback` reports broker cancelled consumer |
+| 6 | Simulate slow processing and close channel before ACK in test environment | Unacknowledged message may be redelivered with `redelivered=true` |
 
-**Bài tập mở rộng:** Viết thêm counter cho số message ACK, NACK và thời gian xử lý; xuất metric theo tên queue và loại lỗi, tránh dùng consumer tag làm nhãn metric có cardinality cao. Với retry, thiết kế delayed retry queue + DLQ có giới hạn số lần thử, không sử dụng requeue ngay lập tức vô hạn.
+**Extension exercise:** Add counters for ACKed/NACKed messages and processing duration; export metrics labeled by queue name and error type, avoiding consumer tags as high-cardinality metric labels. For retries, design a delayed retry queue + DLQ with a retry limit rather than infinite immediate requeue.
 
-## 12. Lỗi thường gặp và cách kiểm tra
+## 12. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách giải quyết |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `basicConsume` thất bại, channel đóng | Queue không tồn tại hoặc thiếu quyền `read` | Kiểm tra queue/vhost, quyền user; khai báo queue trước khi subscribe |
-| Consumer không nhận message | Sai queue/vhost, không có binding, message đã được consumer khác nhận | Xác minh route, queue depth, consumer count, `Ready/Unacked` |
-| Queue liên tục có message `Unacked` | Quên ACK/NACK hoặc xử lý bị treo | Theo dõi callback và delivery tag; đặt timeout cho tác vụ, ACK/NACK đủ mọi nhánh |
-| Message xử lý lặp | ACK thất bại sau side effect hoặc reconnect/requeue | Tạo logic idempotent dựa trên khóa nghiệp vụ |
-| Channel đóng với lỗi `unknown delivery tag` | ACK sai channel hoặc ACK trùng tag | ACK đúng một lần trên channel nhận delivery, `multiple=false` |
-| `CancelCallback` không chạy sau `basicCancel()` | Hủy chủ động phía client không phát callback này | Log sự kiện chủ động trong luồng gọi `basicCancel` |
-| `CancelCallback` không chạy khi broker bị mất mạng | Đây có thể là shutdown/recovery, không phải broker gửi `basic.cancel` | Bổ sung shutdown listener và quản lý khôi phục |
-| NACK xong message biến mất | `requeue=false` nhưng queue không có DLX | Cấu hình dead-letter, kiểm tra routing của DLX |
-| Message lỗi được giao liên tục | `basicNack(tag, false, true)` tạo retry nóng | Dùng retry có backoff và giới hạn số lần |
-| Throughput thấp, CPU không cao | Prefetch quá thấp, callback chậm, ít consumer | Đo thời gian xử lý và tăng consumer/prefetch có kiểm soát |
-| Khai báo lại queue gặp `PRECONDITION_FAILED` | Thuộc tính/arguments queue đã tồn tại khác với bản khai báo mới | Kiểm tra cấu hình thực tế; dùng policy cho các tham số hỗ trợ cập nhật động |
+| `basicConsume` fails, channel closes | Queue does not exist or missing `read` permission | Check queue/vhost and user permissions; declare queue before subscribing |
+| Consumer receives no messages | Wrong queue/vhost, missing binding, or messages taken by another consumer | Verify route, queue depth, consumer count, `Ready/Unacked` |
+| Queue continuously holds `Unacked` messages | Forgot to ACK/NACK or processing hung | Monitor callbacks and delivery tags; set task timeouts and ACK/NACK on all branches |
+| Messages processed multiple times | ACK failed after side effect or reconnect/requeue | Build idempotent logic based on business keys |
+| Channel closes with `unknown delivery tag` | ACKed on wrong channel or duplicate ACK | ACK exactly once on the channel that received the delivery, `multiple=false` |
+| `CancelCallback` does not run after `basicCancel()` | Client-initiated cancellation does not fire this callback | Log active cancellation in the flow calling `basicCancel` |
+| `CancelCallback` does not run when broker loses network | This is shutdown/recovery, not broker sending `basic.cancel` | Add shutdown listeners and manage recovery |
+| Message disappears after NACK | `requeue=false` but queue has no DLX | Configure dead-lettering and check DLX routing |
+| Failing message redelivered continuously | `basicNack(tag, false, true)` creates a hot retry loop | Use delayed retries with backoff and max attempts |
+| Low throughput, low CPU | Prefetch too low, slow callback, too few consumers | Measure processing time and carefully increase consumers/prefetch |
+| Queue redeclaration hits `PRECONDITION_FAILED` | Existing queue attributes/arguments differ from new declaration | Check actual configuration; use policies for dynamically updatable parameters |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. `DeliverCallback` nhận hai tham số nào? Phân biệt ý nghĩa `consumerTag` và `deliveryTag`.
-2. Vì sao `autoAck=true` không phù hợp khi xử lý đơn hàng cần ghi database?
-3. Điều gì xảy ra nếu người dùng nhấn Enter và ứng dụng gọi `basicCancel(tag)`? `CancelCallback` có bắt buộc được gọi không?
-4. Khi queue bị xóa trong lúc đang consume, sự kiện nào thông báo cho Java client?
-5. Khi message bị `basicNack(tag, false, false)`, nó đi đâu nếu queue có DLX? Nếu queue không có DLX thì sao?
-6. Tại sao không nên gọi `basicAck(tag, true)` khi nhiều thread có thể xử lý message đồng thời?
-7. Khác biệt giữa broker cancel và channel shutdown là gì? Cần giám sát gì để phát hiện cả hai?
+1. What two parameters does `DeliverCallback` receive? Distinguish between `consumerTag` and `deliveryTag`.
+2. Why is `autoAck=true` unsuitable when processing orders that require database writes?
+3. What happens if the user presses Enter and the application calls `basicCancel(tag)`? Must `CancelCallback` be invoked?
+4. When a queue is deleted while being consumed, which event notifies the Java client?
+5. When a message receives `basicNack(tag, false, false)`, where does it go if the queue has a DLX? What if the queue has no DLX?
+6. Why should you not call `basicAck(tag, true)` when multiple threads may process messages concurrently?
+7. What is the difference between a broker cancel and a channel shutdown? What must be monitored to detect both?
 
-**Gợi ý đáp án:** (1) consumer tag và `Delivery`; delivery tag nằm trong `Delivery.getEnvelope()`; (2) lỗi xử lý sau delivery vẫn làm broker coi message đã hoàn tất; (3) dừng subscription, `CancelCallback` không phải tín hiệu dành cho client-initiated cancel; (4) thông báo `basic.cancel` và `CancelCallback`; (5) dead-letter hoặc bỏ thông điệp; (6) dễ ACK nhầm delivery chưa hoàn tất; (7) cancellation là sự kiện của consumer, shutdown là thay đổi trạng thái channel/connection, cần thêm listener/recovery.
+**Answer hints:** (1) consumer tag and `Delivery`; the delivery tag is inside `Delivery.getEnvelope()`; (2) processing failures after delivery still cause the broker to treat the message as completed; (3) stops subscription, `CancelCallback` is not a signal for client-initiated cancellations; (4) `basic.cancel` notification and `CancelCallback`; (5) dead-lettered or discarded; (6) risk of accidentally ACKing incomplete deliveries; (7) cancellation is a consumer event, shutdown is a channel/connection state change, requiring listeners/recovery.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- `basicConsume(queue, autoAck, deliverCallback, cancelCallback)` đăng ký một consumer bất đồng bộ và trả lại `consumerTag`.
-- `DeliverCallback` chứa xử lý nghiệp vụ; với `autoAck=false`, ACK chỉ sau khi xử lý thành công và NACK/Reject đúng chính sách khi thất bại.
-- `CancelCallback` dành cho **broker-initiated cancel**. Khi ứng dụng tự gọi `basicCancel(consumerTag)`, không kỳ vọng callback này chạy.
-- Mất kết nối hoặc đóng channel cần theo dõi bằng **shutdown callback/listener** và cơ chế recovery riêng.
-- ACK/NACK phải sử dụng **delivery tag của đúng channel**; cân nhắc prefetch, giới hạn tải, xử lý idempotent và graceful shutdown.
+- `basicConsume(queue, autoAck, deliverCallback, cancelCallback)` registers an asynchronous consumer and returns a `consumerTag`.
+- `DeliverCallback` contains business processing; with `autoAck=false`, ACK only after processing succeeds and NACK/Reject according to policy upon failure.
+- `CancelCallback` is for **broker-initiated cancellation**. When the application itself calls `basicCancel(consumerTag)`, do not expect this callback to run.
+- Disconnections or channel closures must be monitored using **shutdown callbacks/listeners** and dedicated recovery mechanisms.
+- ACK/NACK must use the **delivery tag of the exact channel**; consider prefetch, load limits, idempotent processing, and graceful shutdown.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): consumer, callback, ACK, connection và thread safety.
-- [RabbitMQ — Tutorial 2: Work Queues (Java)](https://www.rabbitmq.com/tutorials/tutorial-two-java): `DeliverCallback`, manual ACK và `basicQos`.
-- [RabbitMQ — Consumer Cancel Notification](https://www.rabbitmq.com/docs/consumer-cancel): ý nghĩa broker-initiated cancellation.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): `basicCancel`, in-flight deliveries và prefetch.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): semantics ACK/NACK, lỗi và redelivery.
-- [RabbitMQ Java Client — Channel API (5.37.0)](https://javadoc.io/static/com.rabbitmq/amqp-client/5.37.0/com/rabbitmq/client/Channel.html): các overload `basicConsume` và `basicCancel`.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): consumers, callbacks, ACKs, connections, and thread safety.
+- [RabbitMQ — Tutorial 2: Work Queues (Java)](https://www.rabbitmq.com/tutorials/tutorial-two-java): `DeliverCallback`, manual ACK, and `basicQos`.
+- [RabbitMQ — Consumer Cancel Notification](https://www.rabbitmq.com/docs/consumer-cancel): semantics of broker-initiated cancellation.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): `basicCancel`, in-flight deliveries, and prefetch.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK semantics, errors, and redelivery.
+- [RabbitMQ Java Client — Channel API (5.37.0)](https://javadoc.io/static/com.rabbitmq/amqp-client/5.37.0/com/rabbitmq/client/Channel.html): `basicConsume` and `basicCancel` overloads.

@@ -1,100 +1,100 @@
-# Lựa chọn `List`, `Set`, `Collection` và `Map` theo ngữ nghĩa dữ liệu
+# Choosing `List`, `Set`, `Collection`, and `Map` Based on Data Semantics
 
-Trong JPA, một entity có thể chứa nhiều giá trị hoặc liên kết với nhiều entity khác thông qua các thuộc tính kiểu `java.util.List`, `Set`, `Collection` và `Map`. Chúng đều giúp biểu diễn *tập hợp* dữ liệu, nhưng không có cùng ý nghĩa. Chọn sai kiểu collection có thể khiến ứng dụng vô tình làm mất thứ tự, chấp nhận phần tử trùng, loại bỏ dữ liệu hợp lệ, làm sai khóa tra cứu hoặc phải thực hiện quá nhiều câu lệnh SQL khi cập nhật.
+In JPA, an entity can hold multiple values or associate with multiple other entities through fields of type `java.util.List`, `Set`, `Collection`, and `Map`. They all help represent *collections* of data, yet they do not share the same semantics. Choosing the wrong collection type can cause an application to accidentally lose order, accept duplicate elements, drop valid data, use the wrong lookup key, or execute too many SQL statements when updating.
 
-Ví dụ, danh sách bài hát của một playlist cần có **thứ tự do người dùng sắp xếp**; tập thẻ của một bài viết cần **không trùng lặp**; nhóm ghi nhận sự kiện có thể chỉ cần **nhiều phần tử nhưng không quan tâm thứ tự hay tính duy nhất**; còn cấu hình của tài khoản thường cần truy cập bằng **khóa tên cấu hình**. Chúng lần lượt gợi ý `List`, `Set`, `Collection` và `Map`.
+For example, a playlist's song list needs **user-defined order**; an article's tag set needs **no duplicates**; a group of event records may simply need **multiple elements without caring about order or uniqueness**; and an account's settings usually need lookup by **setting name key**. These suggest `List`, `Set`, `Collection`, and `Map`, respectively.
 
-JPA cung cấp các annotation để ánh xạ ý nghĩa đó xuống cơ sở dữ liệu quan hệ: `@OneToMany`, `@ManyToMany`, `@ElementCollection`, `@OrderBy`, `@OrderColumn`, `@MapKey`, `@MapKeyColumn` và nhiều annotation liên quan. Điều quan trọng là **ngữ nghĩa của collection trong Java và cấu trúc lưu trữ trong database phải tương ứng với nhau**.
+JPA provides annotations to map those semantics down to a relational database: `@OneToMany`, `@ManyToMany`, `@ElementCollection`, `@OrderBy`, `@OrderColumn`, `@MapKey`, `@MapKeyColumn`, and related annotations. What matters is that **the collection semantics in Java and the storage structure in the database must correspond to each other**.
 
-Bài học này giải thích khi nào nên chọn từng kiểu, cách cấu hình mapping, cách đối phó với `equals()/hashCode()`, thứ tự, trùng lặp, vòng đời, chi phí SQL và các tình huống thường gặp trong hệ thống thực tế.
+This lesson explains when to choose each type, how to configure mappings, how to handle `equals()/hashCode()`, ordering, duplicates, lifecycles, SQL costs, and common real-world scenarios.
 
-## 1. Bắt đầu từ câu hỏi nghiệp vụ, không bắt đầu từ annotation
+## 1. Start from Business Questions, Not Annotations
 
-Khi thiết kế một thuộc tính tập hợp, hãy hỏi:
+When designing a collection attribute, ask:
 
-1. **Thứ tự có ý nghĩa nghiệp vụ không?** Ví dụ một danh sách ưu tiên hoặc thứ tự các bước thao tác.
-2. **Có được phép trùng phần tử không?** Một bài hát có thể xuất hiện hai lần trong playlist, nhưng một thẻ gắn cho bài viết thường không nên lặp.
-3. **Có khóa tra cứu tự nhiên không?** Ví dụ `languageCode → Translation` hoặc `settingName → settingValue`.
-4. **Phần tử là giá trị hay entity có định danh riêng?** Ví dụ `String`, `Money`, `Address` là giá trị; `Tag`, `OrderLine`, `Employee` có thể là entity.
-5. **Số phần tử có thể lớn đến đâu?** Một collection vài phần tử và một collection hàng triệu phần tử đòi hỏi API truy cập khác nhau.
-6. **Thay đổi collection có ý nghĩa gì?** Thêm/xóa một phần tử, thay vị trí, đổi khóa map hay xóa luôn entity con?
+1. **Is order meaningful to the business?** For example, a priority list or sequence of workflow steps.
+2. **Are duplicate elements allowed?** A song may appear twice in a playlist, whereas a tag attached to an article usually should not repeat.
+3. **Is there a natural lookup key?** For example, `languageCode -> Translation` or `settingName -> settingValue`.
+4. **Are elements values or entities with their own identity?** For example, `String`, `Money`, `Address` are values; `Tag`, `OrderLine`, `Employee` may be entities.
+5. **How large can the collection grow?** A collection of a few elements and a collection of millions of elements require different access APIs.
+6. **What does mutating the collection mean?** Adding/removing an element, changing a position, changing a map key, or deleting a child entity?
 
-Một bảng quyết định ban đầu:
+An initial decision table:
 
-| Kiểu Java | Ngữ nghĩa chính | Có thứ tự bằng vị trí? | Có cho trùng phần tử? | Tình huống phù hợp |
+| Java Type | Primary Semantics | Ordered by Position? | Allows Duplicates? | Suitable Scenarios |
 |---|---|---|---|---|
-| `List<E>` | Chuỗi phần tử có thứ tự và chỉ số | Có trong Java; muốn **lưu thứ tự**, cần mapping phù hợp | Có | Playlist, các bước xử lý, danh sách có sắp xếp |
-| `Set<E>` | Tập các phần tử phân biệt theo equality | Không bảo đảm thứ tự ở mức `Set` | Không, theo `equals/hashCode` | Tags, quyền, membership |
-| `Collection<E>` | Tập hợp tổng quát, không cam kết list/set semantics qua interface | Không | Không do chính interface cam kết; tùy implementation/mapping | Nhóm phần tử chỉ cần duyệt/thêm/xóa, không định nghĩa thứ tự/khóa |
-| `Map<K,V>` | Ánh xạ từ khóa duy nhất sang giá trị | Không bảo đảm thứ tự key ở `Map` chung | Không được trùng key; value có thể trùng | Cấu hình theo tên, bản dịch theo mã ngôn ngữ, giá trị theo mã |
+| `List<E>` | Sequence of elements with order and index | Yes in Java; to **persist order**, requires appropriate mapping | Yes | Playlists, workflow steps, ordered lists |
+| `Set<E>` | Set of elements distinguished by equality | No guaranteed order at the `Set` level | No, per `equals/hashCode` | Tags, permissions, memberships |
+| `Collection<E>` | General collection, committing to neither list nor set semantics via its interface | No | Not guaranteed by the interface itself; depends on implementation/mapping | Groups of elements that only need iteration/add/remove without defining order or key |
+| `Map<K,V>` | Mapping from unique keys to values | No guaranteed key order on general `Map`s | Duplicate keys disallowed; values may repeat | Settings by name, translations by language code, values by code |
 
-**Chú ý:** “Có thứ tự trong Java” không đồng nghĩa “JPA sẽ giữ nguyên thứ tự sau khi reload”. `List` có vị trí trong bộ nhớ, nhưng nếu mapping không lưu thứ tự theo cách được chuẩn hóa, thứ tự đọc lại từ database không nên được xem là bất biến nghiệp vụ.
+**Note:** "Ordered in Java" does not mean "JPA will preserve the order after reloading". A `List` has positions in memory, but if the mapping does not persist order in a standardized way, the order read back from the database should not be treated as a business invariant.
 
-### Sơ đồ lựa chọn
+### Selection Flowchart
 
 ```mermaid
 flowchart TD
-    A["Cần biểu diễn nhiều phần tử"]
-    B{"Có khóa tra cứu riêng cho từng giá trị?"}
+    A["Need to represent multiple elements"]
+    B{"Is there a separate lookup key for each value?"}
     C["Map<K,V>"]
-    D{"Vị trí / thứ tự phần tử có ý nghĩa?"}
+    D{"Is element position / order meaningful?"}
     E["List<E>"]
-    F{"Phần tử phải duy nhất theo equality?"}
+    F{"Must elements be unique by equality?"}
     G["Set<E>"]
-    H["Collection<E> hoặc thiết kế không cam kết thứ tự"]
+    H["Collection<E> or design without order commitment"]
 
     A --> B
-    B -- Có --> C
-    B -- Không --> D
-    D -- Có --> E
-    D -- Không --> F
-    F -- Có --> G
-    F -- Không --> H
+    B -- Yes --> C
+    B -- No --> D
+    D -- Yes --> E
+    D -- No --> F
+    F -- Yes --> G
+    F -- No --> H
 ```
 
-Sơ đồ chỉ giải quyết **ngữ nghĩa API Java**. Sau đó còn phải quyết định các phần tử là `@ElementCollection` hay association tới entity, bên nào sở hữu quan hệ và có cần phân trang, cascade hoặc ràng buộc database.
+The flowchart only resolves **Java API semantics**. Afterward, you must still decide whether elements are an `@ElementCollection` or an entity association, which side owns the relationship, and whether pagination, cascade, or database constraints are needed.
 
-## 2. Hai nhóm mapping: collection giá trị và collection entity
+## 2. Two Mapping Categories: Value Collections and Entity Collections
 
-Trước khi xét `List`/`Set`/`Map`, cần phân biệt **phần tử** mà collection chứa.
+Before examining `List`/`Set`/`Map`, distinguish the **elements** the collection holds.
 
-### 2.1. Collection of basic/embeddable values
+### 2.1. Collection of Basic/Embeddable Values
 
 ```java
 @ElementCollection
 private Set<String> tags = new HashSet<>();
 ```
 
-`@ElementCollection` thường dùng cho:
+`@ElementCollection` is commonly used for:
 
-- Kiểu basic như `String`, `Integer`, `BigDecimal`, enum hoặc các kiểu được JPA hỗ trợ.
-- Value object được khai báo `@Embeddable`, ví dụ `Address`.
-- Collection có vòng đời phụ thuộc entity chứa nó.
+- Basic types such as `String`, `Integer`, `BigDecimal`, enums, or other JPA-supported types.
+- Value objects annotated with `@Embeddable`, such as `Address`.
+- Collections whose lifecycle depends on the containing entity.
 
-Các phần tử **không có persistence identity độc lập**. Provider thường lưu chúng trong **collection table** qua `@CollectionTable`. Không gọi `em.persist(tag)` với `String` hoặc `em.find(Address.class, id)` với embeddable thuần giá trị.
+Elements **have no independent persistence identity**. Providers typically store them in a **collection table** via `@CollectionTable`. Do not call `em.persist(tag)` on a `String` or `em.find(Address.class, id)` on a pure value embeddable.
 
-### 2.2. Collection of entity associations
+### 2.2. Collection of Entity Associations
 
 ```java
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-`OrderLine` là entity có `@Id` và bảng riêng. Collection chỉ biểu diễn quan hệ giữa entity chủ và những entity con. Quy tắc về foreign key, owning side, cascade và `orphanRemoval` được xác định bởi mapping association.
+`OrderLine` is an entity with an `@Id` and its own table. The collection merely represents the association between the parent entity and its child entities. Rules for foreign keys, owning side, cascade, and `orphanRemoval` are determined by the association mapping.
 
-Sự khác biệt này quan trọng đối với việc xóa:
+This distinction matters for deletion:
 
-- Bỏ một phần tử khỏi `@ElementCollection` là thay đổi giá trị thuộc entity owner.
-- Bỏ entity con khỏi `@OneToMany` **không đương nhiên có nghĩa** xóa entity con khỏi database; cần xét owning side, `orphanRemoval` và cách cập nhật quan hệ.
-- Bỏ một entity khỏi `@ManyToMany` thông thường là xóa **hàng liên kết**, không tự xóa bản ghi entity ở bảng đối diện.
+- Removing an element from an `@ElementCollection` modifies values owned by the owning entity.
+- Removing a child entity from a `@OneToMany` **does not automatically mean** deleting the child entity from the database; you must consider the owning side, `orphanRemoval`, and how the association is updated.
+- Removing an entity from a `@ManyToMany` normally deletes **a join row**, without automatically deleting the entity record in the opposite table.
 
-## 3. `List<E>`: khi vị trí hoặc thứ tự thực sự có ý nghĩa
+## 3. `List<E>`: When Position or Order Truly Matters
 
-`List` cho phép truy cập phần tử theo chỉ số `0, 1, 2, ...`; có thể chứa phần tử lặp; có các thao tác như `add(index, element)`, `remove(index)` và `get(index)`.
+`List` supports indexed access `0, 1, 2, ...`; allows duplicate elements; and provides operations such as `add(index, element)`, `remove(index)`, and `get(index)`.
 
-### Ví dụ nghiệp vụ
+### Business Example
 
-Một playlist chứa các URI bài nhạc:
+A playlist contains track URIs:
 
 ```text
 Playlist "Morning"
@@ -104,9 +104,9 @@ Playlist "Morning"
   3. track-C
 ```
 
-Ở đây, `track-A` xuất hiện hai lần là **hợp lệ**, và việc đổi chỗ hai mục thay đổi kết quả phát. `Set` không đáp ứng vì nó loại trùng; `Collection` không diễn đạt vị trí. `List` là lựa chọn tự nhiên.
+Here, `track-A` appearing twice is **valid**, and swapping two entries changes playback results. `Set` does not work because it deduplicates; `Collection` does not express positions. `List` is the natural choice.
 
-### 3.1. Mapping `List` bằng `@ElementCollection` và `@OrderColumn`
+### 3.1. Mapping a `List` with `@ElementCollection` and `@OrderColumn`
 
 ```java
 package example.domain;
@@ -170,15 +170,15 @@ public class Playlist {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `@ElementCollection` nói rằng collection chứa giá trị `String`, không phải entity bài hát.
-2. `@CollectionTable` chọn bảng lưu các mục, có foreign key `playlist_id` tham chiếu owner.
-3. `@Column(name = "track_uri")` chọn cột lưu giá trị chuỗi.
-4. **`@OrderColumn(name = "position_index")`** tạo một cột giữ **vị trí của phần tử trong `List`**. Provider quản lý chỉ số này khi collection thay đổi.
-5. `getTrackUris()` trả một bản sao danh sách không sửa được từ bên ngoài; thay đổi cần đi qua business method của `Playlist`.
+1. `@ElementCollection` specifies that the collection holds `String` values, not track entities.
+2. `@CollectionTable` selects the storage table with foreign key `playlist_id` referencing the owner.
+3. `@Column(name = "track_uri")` selects the column storing the string value.
+4. **`@OrderColumn(name = "position_index")`** creates a column storing **the element's position in the `List`**. The provider manages this index when the collection changes.
+5. `getTrackUris()` returns an unmodifiable copy so external code cannot mutate it directly; changes must go through `Playlist`'s business methods.
 
-Lược đồ mang tính minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE playlists (
@@ -195,55 +195,55 @@ CREATE TABLE playlist_tracks (
 );
 ```
 
-`(playlist_id, position_index)` xác định **một vị trí**. Không có unique constraint trên `track_uri`, nên cùng URI có thể xuất hiện ở nhiều vị trí. Cú pháp định nghĩa khóa sinh tự động của `playlists.id` cần được bổ sung theo database và `GenerationType.IDENTITY` tương ứng nếu thực thi DDL thật.
+`(playlist_id, position_index)` identifies **one position**. There is no unique constraint on `track_uri`, so the same URI can appear at multiple positions. Auto-generated key syntax for `playlists.id` should be added according to your database and `GenerationType.IDENTITY` when executing real DDL.
 
-### 3.2. Ý nghĩa của `@OrderColumn`
+### 3.2. Meaning of `@OrderColumn`
 
-JPA lưu thứ tự một cách tường minh bằng một cột chỉ số. Với danh sách ba phần tử, các vị trí thông thường là:
+JPA stores order explicitly using an index column. With a three-element list, typical positions are:
 
 ```text
 position_index: 0   1   2
 track_uri:      A   B   C
 ```
 
-Nếu đưa C lên đầu:
+If C is moved to the front:
 
 ```text
 position_index: 0   1   2
 track_uri:      C   A   B
 ```
 
-Provider phải duy trì biểu diễn thứ tự sau khi có thao tác chèn, xóa hoặc reorder. Việc chèn ở đầu/middle có thể khiến **nhiều hàng phải cập nhật chỉ số**, ngay cả khi nghiệp vụ chỉ di chuyển một phần tử. SQL cụ thể còn phụ thuộc provider và mapping.
+The provider must maintain the positional representation after insertions, deletions, or reorders. Inserting at the front or middle can force **many rows to have their indices updated**, even when the business action only moved one element. Exact SQL depends on the provider and mapping.
 
-### 3.3. `List` không khai báo `@OrderColumn` có giữ vị trí không?
+### 3.3. Does a `List` Without `@OrderColumn` Preserve Position?
 
-Không nên xem việc Java field có kiểu `List` là cam kết rằng vị trí được lưu bền vững. Nếu không có cơ chế lưu thứ tự, database **không có thứ tự hàng mặc định**. Provider có thể trả phần tử theo một thứ tự tình cờ nào đó; thứ tự ấy có thể thay đổi khi kế hoạch truy vấn, dữ liệu hoặc phiên bản provider thay đổi.
+Do not treat a Java field typed as `List` as a commitment that positions are durably saved. Without an ordering persistence mechanism, a database **has no default row order**. The provider may return elements in an incidental order; that order can change when query plans, data, or provider versions change.
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Mapping này có thể hữu ích để duyệt danh sách nhưng **không tự diễn đạt** quy tắc “vị trí do người dùng kéo thả phải được lưu lâu dài”. Muốn lưu vị trí có thể dùng `@OrderColumn` hoặc thiết kế thuộc tính thứ tự nghiệp vụ riêng. Lựa chọn phụ thuộc việc ai chịu trách nhiệm quản lý thứ tự và mô hình quan hệ.
+This mapping can be useful for iterating over a list, but **it does not by itself express** the rule "user drag-and-drop positions must be saved permanently". To persist positions, use `@OrderColumn` or design a dedicated business order attribute. The choice depends on who manages the order and the relationship model.
 
-## 4. `@OrderBy` khác `@OrderColumn` như thế nào?
+## 4. How Does `@OrderBy` Differ from `@OrderColumn`?
 
-Hai annotation có tên giống nhau nhưng giải quyết hai yêu cầu khác:
+The two annotations have similar names but solve different requirements:
 
-| Tiêu chí | `@OrderBy` | `@OrderColumn` |
+| Criterion | `@OrderBy` | `@OrderColumn` |
 |---|---|---|
-| Mục đích | Sắp xếp collection khi lấy dữ liệu | Lưu **thứ tự theo vị trí** của `List` |
-| Căn cứ thứ tự | Một hay nhiều thuộc tính entity/embeddable | Một cột chỉ số do provider quản lý |
-| Có tạo cột vị trí mới? | Không | Có hoặc dùng cột vị trí được chỉ định |
-| Có phản ánh thao tác kéo-thả `list.add(index, ...)` bằng chỉ số? | Không phải mục tiêu | Có, theo ngữ nghĩa ordered list |
-| Có phù hợp sắp theo thời gian tạo? | Thường có | Chỉ khi muốn quản lý vị trí độc lập |
-| Hành vi đổi vị trí | Không bền nếu không đổi giá trị field được sort | Provider cập nhật dữ liệu vị trí |
+| Purpose | Sort the collection when retrieving data | Persist the **positional order** of a `List` |
+| Basis of order | One or more entity/embeddable attributes | A provider-managed index column |
+| Creates a new position column? | No | Yes, or uses the specified position column |
+| Reflects drag-and-drop `list.add(index, ...)` by index? | Not its goal | Yes, under ordered list semantics |
+| Suitable for sorting by creation time? | Usually yes | Only when managing positions independently |
+| Behavior on reordering | Not durable unless the sorted field's value changes | Provider updates position data |
 
-### 4.1. `@OrderBy` khi thứ tự được tính từ dữ liệu
+### 4.1. `@OrderBy` When Order Is Computed from Data
 
-Ví dụ một order hiển thị các dòng theo ngày tạo:
+For example, an order displaying lines by creation date:
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -251,40 +251,40 @@ Ví dụ một order hiển thị các dòng theo ngày tạo:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-JPA dựa trên thuộc tính `createdAt` và `id` để sắp xếp khi tải collection. `createdAt` phải là một thuộc tính persistent trong `OrderLine`. Dùng `id` làm tie-breaker giúp việc sắp xếp xác định hơn khi nhiều dòng có cùng thời điểm.
+JPA uses `createdAt` and `id` to sort when loading the collection. `createdAt` must be a persistent attribute on `OrderLine`. Using `id` as a tie-breaker makes the ordering deterministic when multiple lines share the same timestamp.
 
-Nếu cập nhật `createdAt` (khi nghiệp vụ cho phép), kết quả sắp xếp có thể đổi. Việc gọi `lines.add(0, line)` **không tự thay `createdAt`** và không định nghĩa lại thứ tự theo cách bền vững.
+If `createdAt` is updated (when business rules allow), the sort result can change. Calling `lines.add(0, line)` **does not automatically change `createdAt`** and does not durably redefine the order.
 
-### 4.2. `@OrderColumn` khi thứ tự là dữ liệu riêng
+### 4.2. `@OrderColumn` When Order Is Its Own Data
 
-Một quy trình gồm các bước do người dùng sắp xếp có yêu cầu như:
+A workflow with user-ordered steps requires:
 
 ```text
-1. Kiểm tra hồ sơ
-2. Phê duyệt
-3. Phát hành
+1. Check application
+2. Approve
+3. Publish
 ```
 
-Nếu người dùng chuyển “Phát hành” lên trước “Phê duyệt”, cần lưu **vị trí** của mỗi bước, không phải chỉ lấy thứ tự theo `id` hay `createdAt`. `@OrderColumn` hoặc một cột `displayPosition` được quản lý rõ ràng sẽ phù hợp hơn.
+If the user moves "Publish" ahead of "Approve", you must store **the position** of each step rather than just sorting by `id` or `createdAt`. `@OrderColumn` or an explicitly managed `displayPosition` column is more suitable.
 
-Đừng kết hợp `@OrderBy` và `@OrderColumn` một cách tùy ý trên cùng collection rồi tạo ra hai nguồn sự thật cho thứ tự. Hãy chọn semantics cần bảo toàn.
+Do not arbitrarily combine `@OrderBy` and `@OrderColumn` on the same collection, creating two sources of truth for ordering. Choose the semantics you intend to preserve.
 
-## 5. `Set<E>`: khi phần tử phải duy nhất theo giá trị hoặc identity được chọn
+## 5. `Set<E>`: When Elements Must Be Unique by Value or Chosen Identity
 
-`Set` biểu diễn một nhóm phần tử **không trùng nhau** theo quy tắc `equals()` và `hashCode()` của Java. Không có khái niệm “phần tử thứ ba” theo API `Set` thông thường.
+`Set` represents a group of **distinct** elements under Java's `equals()` and `hashCode()` rules. There is no concept of a "third element" in the standard `Set` API.
 
-### Ví dụ nghiệp vụ
+### Business Example
 
-Một bài viết có các thẻ:
+An article has tags:
 
 ```text
 Article 25
   tags = {"java", "jpa", "database"}
 ```
 
-Việc thêm `"jpa"` lần thứ hai không có ý nghĩa. `Set<String>` phù hợp vì `String` có value equality và hash code ổn định.
+Adding `"jpa"` a second time makes no sense. `Set<String>` fits because `String` has value equality and a stable hash code.
 
-### 5.1. Mapping `Set` các giá trị cơ bản
+### 5.1. Mapping a `Set` of Basic Values
 
 ```java
 package example.domain;
@@ -342,7 +342,7 @@ public class Article {
 }
 ```
 
-Lược đồ phù hợp:
+Suitable schema:
 
 ```sql
 CREATE TABLE article_tags (
@@ -353,22 +353,22 @@ CREATE TABLE article_tags (
 );
 ```
 
-Ràng buộc `PRIMARY KEY(article_id, tag)` bảo đảm cùng một bài viết không có hai hàng với cùng thẻ, kể cả khi có một tiến trình khác ghi trực tiếp vào database. JPA `Set` áp dụng semantics không trùng **trong Java**, còn unique/primary-key constraint mới là lớp bảo vệ **ở database**.
+`PRIMARY KEY(article_id, tag)` ensures the same article never has two rows with the same tag, even if another process writes directly to the database. A JPA `Set` enforces uniqueness semantics **in Java**, while a unique/primary-key constraint protects **in the database**.
 
-**Không có thứ tự hiển thị bền vững** chỉ vì khởi tạo bằng `LinkedHashSet`, hay vì hôm nay provider tình cờ trả các thẻ theo thứ tự INSERT. Nếu UI cần hiển thị tag theo alphabet, hãy sort khi truy vấn/DTO hoặc trình bày, nhưng không đánh đồng đó với vị trí do người dùng sắp xếp.
+**There is no durable display order** just because you initialize with `LinkedHashSet`, or because the provider happens to return tags in `INSERT` order today. If the UI needs alphabetical tags, sort in the query/DTO or presentation layer, without conflating that with user-defined positions.
 
-### 5.2. `Set<Entity>` phụ thuộc rất nhiều vào `equals()/hashCode()`
+### 5.2. `Set<Entity>` Depends Heavily on `equals()/hashCode()`
 
-Với `Set<String>`, equality của `String` rõ ràng. Với `Set<Tag>` hoặc `Set<User>`, bản thân entity có vòng đời:
+With `Set<String>`, `String` equality is straightforward. With `Set<Tag>` or `Set<User>`, entities themselves have a lifecycle:
 
 ```text
-transient (chưa có ID)
-    -> managed (có thể được cấp ID)
+transient (no ID yet)
+    -> managed (may be assigned an ID)
     -> detached
-    -> managed lại qua lần tải/merge thích hợp
+    -> managed again via appropriate reload/merge
 ```
 
-Giả sử `Tag` có khóa sinh tự động:
+Suppose `Tag` has an auto-generated key:
 
 ```java
 @Entity
@@ -383,9 +383,9 @@ public class Tag {
 }
 ```
 
-Nếu `hashCode()` chỉ dựa trên `id`, hash code của object có thể thay đổi từ trạng thái `id == null` sang `id != null` sau `persist`. Nếu entity đã được thêm vào `HashSet` trước khi ID xuất hiện, việc đổi hash có thể khiến `contains()` hoặc `remove()` hoạt động sai. Đây là lỗi nghiêm trọng vì collection của JPA còn dùng cơ chế theo dõi phần tử để xác định thay đổi.
+If `hashCode()` depends solely on `id`, the object's hash code can change from `id == null` to `id != null` after `persist`. If the entity was already added to a `HashSet` before the ID appeared, changing the hash can cause `contains()` or `remove()` to fail. This is a severe bug because JPA collections also track elements to detect changes.
 
-Một hướng thiết kế là dùng **natural key duy nhất và ổn định**:
+One design direction is using a **unique, stable natural key**:
 
 ```java
 @Entity
@@ -427,21 +427,21 @@ public class Tag {
 }
 ```
 
-Ví dụ này chỉ minh họa một chính sách equality: `code` được xem là định danh nghiệp vụ không đổi. Nó phù hợp khi hệ thống bảo đảm `code` duy nhất, không bị sửa và luôn có giá trị ở các object được đưa vào Set. Nếu code có thể đổi, hoặc các entity được tạo/khởi tạo theo cách khác, cần chọn chiến lược equality khác.
+This example only illustrates one equality policy: `code` is treated as an immutable business identifier. It works when the system guarantees `code` is unique, immutable, and always populated on objects added to the `Set`. If codes can change, or entities are created/initialized differently, choose another equality strategy.
 
-**Không có một công thức `equals/hashCode` duy nhất đúng cho mọi entity JPA.** Khi dùng generated ID, còn phải cân nhắc proxy của provider, các entity detached và identity giữa các persistence context. Điều bắt buộc khi dùng hash-based collection là **các giá trị tham gia equality/hash code phải ổn định khi object nằm trong Set**.
+**There is no single `equals/hashCode` recipe right for every JPA entity.** When using generated IDs, you must also consider provider proxies, detached entities, and identity across persistence contexts. The mandatory rule for hash-based collections is that **values participating in equality/hash code must remain stable while the object is inside the `Set`**.
 
-### 5.3. `Set` không thay thế unique constraint
+### 5.3. `Set` Does Not Replace Unique Constraints
 
-Giả sử hai request đồng thời cùng thêm tag `"jpa"` vào một bài viết, mỗi request tải collection ở hai transaction khác nhau. `Set` trong từng transaction không nhìn thấy thay đổi chưa commit của transaction còn lại. Chỉ riêng API Java không thể bảo vệ uniqueness toàn hệ thống.
+Suppose two concurrent requests add tag `"jpa"` to an article, each loading the collection in a different transaction. The `Set` in each transaction cannot see uncommitted changes from the other. Java APIs alone cannot protect global uniqueness.
 
-Nếu nghiệp vụ yêu cầu không trùng ở mức lưu trữ, nên đặt `UNIQUE(article_id, tag)` hoặc khóa chính tương đương, rồi xử lý lỗi đồng thời hoặc retry theo transaction policy. Mapping `Set` và database unique constraint bổ sung cho nhau.
+If the business requires uniqueness at the storage level, declare `UNIQUE(article_id, tag)` or an equivalent primary key, and handle concurrency errors or retries per your transaction policy. `Set` mapping and database unique constraints complement each other.
 
-## 6. `Collection<E>`: giao diện tổng quát khi không cần index hay lookup key
+## 6. `Collection<E>`: General Interface When Neither Index Nor Lookup Key Is Needed
 
-`java.util.Collection<E>` là interface cha của nhiều loại collection. Nó cho phép duyệt, thêm, xóa, kiểm tra phần tử mà không buộc API phải công khai chỉ số như `List` hoặc các thao tác set algebra như `Set`.
+`java.util.Collection<E>` is the parent interface of many collection types. It supports iterating, adding, removing, and checking elements without forcing the API to expose indices like `List` or set algebra semantics like `Set`.
 
-Ví dụ một entity lưu các chuỗi ghi chú độc lập, **không có ý nghĩa thứ tự** và đôi khi có cùng nội dung:
+Example of an entity storing independent note strings, **without meaningful order** and occasionally having duplicate content:
 
 ```java
 @Entity
@@ -466,31 +466,31 @@ public class Inspection {
 }
 ```
 
-Kiểu khai báo `Collection<String>` diễn đạt rằng code sử dụng **không được dựa vào vị trí**. Implementation `ArrayList` ở đây có thể chứa giá trị lặp trong Java, nhưng bản thân interface `Collection` không bảo đảm semantics của List hay Set. Provider có thể sử dụng một persistent collection implementation riêng.
+Declaring `Collection<String>` communicates that consuming code **must not rely on positions**. The `ArrayList` implementation here can hold duplicate values in Java, yet the `Collection` interface itself guarantees neither `List` nor `Set` semantics. The provider may supply its own persistent collection implementation.
 
-Trong tài liệu về Hibernate, đôi khi có thuật ngữ **bag**: tập hợp có thể chứa phần tử trùng và không có thứ tự persistent. Đây là cách mô tả hữu ích, nhưng **bag không phải một kiểu `java.util.Bag` trong API collection chuẩn của Java**, và không nên mặc định mọi provider diễn giải mọi `Collection` như nhau trong mọi mapping.
+In Hibernate documentation, the term **bag** sometimes appears: a collection that allows duplicate elements and has no persistent order. This is a useful descriptive term, though **bag is not a `java.util.Bag` type in Java's standard collection API**, and you should not assume every provider interprets every `Collection` identically across all mappings.
 
-### 6.1. Vì sao không nên dùng `Collection` cho dữ liệu cần có thứ tự?
+### 6.1. Why Shouldn't You Use `Collection` for Data That Must Be Ordered?
 
-Vì người gọi chỉ thấy API tổng quát; không thể nói “đổi phần tử thứ hai lên đầu” mà không chuyển đổi/tạo một cấu trúc có chỉ số. Hơn nữa, mapping không diễn đạt việc phải lưu thứ tự theo vị trí.
+Because callers only see the general API; you cannot express "move the second element to the front" without converting/creating an indexed structure. Moreover, the mapping does not express persisting positional order.
 
-Nếu thứ tự là invariant nghiệp vụ, hãy chọn `List` và có chiến lược lưu thứ tự phù hợp, thay vì ngầm dựa vào thứ tự tình cờ của một `Collection`.
+If order is a business invariant, choose `List` with an appropriate order-persistence strategy instead of implicitly relying on the incidental order of a `Collection`.
 
-### 6.2. Vì sao không nên dùng `Collection` cho dữ liệu bắt buộc unique?
+### 6.2. Why Shouldn't You Use `Collection` for Data That Must Be Unique?
 
-Vì `Collection.add(x)` không có ngữ nghĩa chống trùng của `Set.add(x)`. Muốn uniqueness, dùng `Set` (với equality ổn định) và ràng buộc database.
+Because `Collection.add(x)` lacks the deduplication semantics of `Set.add(x)`. When uniqueness is required, use `Set` (with stable equality) and database constraints.
 
-### 6.3. Khi nào `Collection` hữu ích?
+### 6.3. When Is `Collection` Useful?
 
-- API chỉ cần duyệt và thêm/xóa, không muốn lộ chi tiết `List`/`Set`.
-- Ngữ nghĩa của các phần tử không yêu cầu chỉ số hoặc key.
-- Hệ thống có mapping đơn giản hoặc cần giữ tương thích với API cũ.
+- The API only needs iteration and add/remove without exposing `List`/`Set` details.
+- Element semantics require neither an index nor a key.
+- The system has a simple mapping or needs compatibility with legacy APIs.
 
-Dù vậy, **khai báo một interface tổng quát không tự giải quyết mọi chi phí persistence**. Với collection rất lớn, hãy truy vấn trực tiếp phía con theo điều kiện thay vì đưa toàn bộ tập vào RAM.
+Even so, **declaring a general interface does not eliminate persistence costs**. For very large collections, query the child side directly with filters instead of loading the entire set into RAM.
 
-## 7. `Map<K,V>`: khi mỗi phần tử được truy cập bằng khóa nghiệp vụ
+## 7. `Map<K,V>`: When Each Element Is Accessed by a Business Key
 
-`Map` diễn đạt một phép ánh xạ từ **key** sang **value**:
+`Map` expresses a mapping from **key** to **value**:
 
 ```text
 "theme"       -> "dark"
@@ -498,19 +498,19 @@ Dù vậy, **khai báo một interface tổng quát không tự giải quyết m
 "itemsPerPage" -> "50"
 ```
 
-`Map` phù hợp khi người sử dụng hỏi “giá trị của `theme` là gì?” thay vì “phần tử thứ năm là gì?” hay “tập hợp có chứa giá trị X không?”.
+`Map` fits when callers ask "what is the value of `theme`?" rather than "what is the fifth element?" or "does the set contain value X?".
 
-Các quy tắc:
+Rules:
 
-- Mỗi key chỉ có một value tại một thời điểm theo semantics `Map`.
-- Nhiều key **có thể** dẫn tới cùng value.
-- `HashMap` không có thứ tự key; `LinkedHashMap` giữ thứ tự insert trong Java nhưng JPA không tự bảo đảm thứ tự đó tồn tại sau khi reload.
-- Key nên có `equals/hashCode` ổn định khi đang nằm trong map.
-- Cách lưu **key** phụ thuộc loại map: basic key riêng trong collection table, key lấy từ thuộc tính của entity value, hoặc key là một entity liên kết.
+- Each key maps to at most one value at a time under `Map` semantics.
+- Multiple keys **can** map to the same value.
+- `HashMap` has no key order; `LinkedHashMap` preserves insertion order in Java, but JPA does not automatically guarantee that order survives reloading.
+- Keys should have stable `equals/hashCode` while stored in the map.
+- How **keys** are stored depends on the map type: a separate basic key in a collection table, a key derived from a value entity attribute, or an associated entity key.
 
-### 7.1. `Map<String, String>` dưới dạng `@ElementCollection`
+### 7.1. `Map<String, String>` as an `@ElementCollection`
 
-Ví dụ cấu hình của tài khoản:
+Example account settings:
 
 ```java
 package example.domain;
@@ -567,15 +567,15 @@ public class UserAccount {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@ElementCollection` ánh xạ map chứa những giá trị basic.
-- `@CollectionTable` chỉ định bảng có FK tới owner `user_accounts`.
-- **`@MapKeyColumn(name = "setting_key")`** định nghĩa cột chứa key của map.
-- `@Column(name = "setting_value")` định nghĩa cột chứa value.
-- `settings.put("theme", "dark")` thay hoặc tạo giá trị ứng với key `theme`.
+- `@ElementCollection` maps a map holding basic values.
+- `@CollectionTable` specifies the table with an FK to the `user_accounts` owner.
+- **`@MapKeyColumn(name = "setting_key")`** defines the column storing the map key.
+- `@Column(name = "setting_value")` defines the column storing the value.
+- `settings.put("theme", "dark")` replaces or creates the value for key `theme`.
 
-Lược đồ minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE user_settings (
@@ -587,13 +587,13 @@ CREATE TABLE user_settings (
 );
 ```
 
-`PRIMARY KEY(user_id, setting_key)` thể hiện **key duy nhất trong phạm vi một user**. Hai user đều có key `theme` là bình thường, nhưng một user không có hai hàng `theme` khác nhau tại cùng thời điểm.
+`PRIMARY KEY(user_id, setting_key)` expresses **key uniqueness per user**. Two users can both have a `theme` key, which is normal, whereas one user cannot have two different `theme` rows at the same time.
 
-**Chú ý:** `Map.copyOf(settings)` không cho phép key/value `null`. Trong ví dụ này `putSetting` kiểm tra key nhưng chưa cấm value `null`; muốn giữ API get hoạt động cho mọi giá trị, cần hoặc cấm null value trong `putSetting`, hoặc dùng `Collections.unmodifiableMap(new HashMap<>(settings))` cho bản sao có thể chứa null. Với các setting cần nhất quán, cấm null value và dùng thao tác `removeSetting` để biểu diễn xóa key thường rõ hơn.
+**Note:** `Map.copyOf(settings)` forbids `null` keys/values. In this example, `putSetting` validates the key but does not forbid `null` values; to ensure the getter works for all values, either disallow `null` values in `putSetting` or use `Collections.unmodifiableMap(new HashMap<>(settings))` for a copy that permits nulls. For consistent settings, disallowing null values and using `removeSetting` to represent key removal is usually clearer.
 
-### 7.2. Truy vấn map bằng JPQL `KEY` và `VALUE`
+### 7.2. Querying a Map with JPQL `KEY` and `VALUE`
 
-JPA có các hàm/biểu thức phục vụ map trong JPQL:
+JPA provides map functions/expressions in JPQL:
 
 ```java
 List<UserAccount> users = em.createQuery(
@@ -608,15 +608,15 @@ List<UserAccount> users = em.createQuery(
     .getResultList();
 ```
 
-`KEY(setting)` là key, `VALUE(setting)` là value của map entry được join. Provider ánh xạ thành cột `setting_key` và `setting_value`. Chúng không phải tên cột hardcode trong JPQL.
+`KEY(setting)` is the key and `VALUE(setting)` is the value of the joined map entry. The provider maps them to columns `setting_key` and `setting_value`. They are not hardcoded column names in JPQL.
 
-Nếu mục tiêu là kiểm tra cấu hình của một user mà không cần tải toàn bộ map, có thể dùng truy vấn tương tự kèm điều kiện `u.id = :userId`.
+If the goal is checking a single user's setting without loading the whole map, you can use a similar query with condition `u.id = :userId`.
 
-## 8. `@MapKey(name = "...")`: key lấy từ thuộc tính của entity value
+## 8. `@MapKey(name = "...")`: Key Derived from a Value Entity Attribute
 
-`Map` không chỉ dùng với `@ElementCollection`. Ta có thể ánh xạ entity relationship thành map, trong đó **key lấy từ một thuộc tính của entity value**.
+`Map` is not limited to `@ElementCollection`. You can map an entity relationship as a map where **the key comes from an attribute of the value entity**.
 
-Ví dụ một `Department` có nhân viên được tra cứu theo `employeeCode`:
+For example, a `Department` has employees looked up by `employeeCode`:
 
 ```java
 @Entity
@@ -632,7 +632,7 @@ public class Department {
 }
 ```
 
-Entity con:
+Child entity:
 
 ```java
 @Entity
@@ -659,57 +659,57 @@ public class Employee {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@MapKey(name = "employeeCode")` chỉ tới **thuộc tính Java `Employee.employeeCode`**.
-- Không tự tạo thêm một cột key map độc lập: key map được rút ra từ **cột `employee_code` đã thuộc entity `Employee`**.
-- Khóa tra cứu mang ý nghĩa “mã nhân viên trong một phòng ban”.
-- `UNIQUE(department_id, employee_code)` cần được bảo đảm trên database nếu mã phải duy nhất trong từng phòng ban.
-- `mappedBy = "department"` cho biết phía `Employee.department` sở hữu foreign key `department_id`.
+- `@MapKey(name = "employeeCode")` points to **the Java attribute `Employee.employeeCode`**.
+- It does not create an independent map key column: the map key is extracted from **the `employee_code` column already belonging to `Employee`**.
+- The lookup key means "employee code within a department".
+- `UNIQUE(department_id, employee_code)` must be enforced in the database if codes must be unique per department.
+- `mappedBy = "department"` indicates `Employee.department` owns the foreign key `department_id`.
 
-### 8.1. Rủi ro khi thay thuộc tính dùng làm map key
+### 8.1. Risk When Changing the Attribute Used as Map Key
 
-Giả sử `employeesByCode` đã được tải trong persistence context:
+Suppose `employeesByCode` is already loaded in the persistence context:
 
 ```java
 Employee employee = department.getEmployeesByCode().get("E001");
-// Nếu employeeCode có thể đổi thành "E002" mà không thao tác map:
-// key trong Map Java hiện tại có thể vẫn là "E001".
+// If employeeCode can change to "E002" without updating the map:
+// the key in the current Java Map may remain "E001".
 ```
 
-JPA **không bảo đảm tự động cập nhật các key của map trong bộ nhớ** chỉ vì thuộc tính entity được `@MapKey` tham chiếu thay đổi. Đó là lý do key dựa trên thuộc tính **ổn định** là lựa chọn an toàn. Nếu mã nhân viên thực sự có thể đổi, có thể phải duy trì map thủ công, reload trong context mới, hoặc chọn kiểu collection/mapping khác.
+JPA **does not guarantee automatic updates to in-memory map keys** simply because the entity attribute referenced by `@MapKey` changes. That is why keys based on **stable** attributes are the safe choice. If employee codes can genuinely change, you may need to maintain the map manually, reload in a new context, or choose another collection/mapping type.
 
-Không nên mặc định `@MapKey(name = "employeeCode")` và `@MapKeyColumn(name = "employee_code")` là hai cách viết thay thế trực tiếp. Chúng mô hình hóa **hai nguồn key khác nhau**:
+Do not assume `@MapKey(name = "employeeCode")` and `@MapKeyColumn(name = "employee_code")` are interchangeable ways to write the same thing. They model **two different key sources**:
 
-| Annotation | Nguồn key |
+| Annotation | Key Source |
 |---|---|
-| `@MapKey(name = "employeeCode")` | Key lấy từ một thuộc tính có sẵn của entity value |
-| `@MapKeyColumn(name = "setting_key")` | Key được lưu trong một cột riêng thuộc bảng lưu map/collection |
-| `@MapKeyJoinColumn` | Key là một entity được tham chiếu qua join column |
+| `@MapKey(name = "employeeCode")` | Key comes from an existing attribute on the value entity |
+| `@MapKeyColumn(name = "setting_key")` | Key is stored in a dedicated column in the map/collection table |
+| `@MapKeyJoinColumn` | Key is an entity referenced via a join column |
 
-### 8.2. Khi key của map là entity
+### 8.2. When the Map Key Is an Entity
 
-Một số mô hình có key là entity có identity, chẳng hạn map một phân công theo `Role`:
+Some models use an entity with identity as the key, such as mapping assignments by `Role`:
 
 ```java
 Map<Role, Assignment> assignmentsByRole;
 ```
 
-Trong mapping phù hợp, `@MapKeyJoinColumn` cho phép xác định foreign key dùng cho **entity key**. Đây là bài toán khác với `@MapKeyColumn` cho basic key `String` hay `Integer`. Với entity key, cần cân nhắc equality, lifecycle, persistence context và tính ổn định của identifier.
+In an appropriate mapping, `@MapKeyJoinColumn` specifies the foreign key used for the **entity key**. This is a different problem from `@MapKeyColumn` for basic keys like `String` or `Integer`. With entity keys, consider equality, lifecycle, persistence context, and identifier stability.
 
-Nếu mapping trở nên quá phức tạp hoặc bản ghi liên kết có thêm trạng thái nghiệp vụ, một entity liên kết (`Assignment` có khóa riêng hoặc composite ID) thường dễ bảo trì hơn một map trực tiếp.
+If the mapping grows too complex or the association record gains additional business state, an association entity (`Assignment` with its own key or composite ID) is usually easier to maintain than a direct map.
 
-## 9. `Map` không phải lời hứa có thứ tự
+## 9. `Map` Is Not a Promise of Order
 
-`HashMap` không có thứ tự key. `LinkedHashMap` trong Java giữ thứ tự thêm phần tử, còn `TreeMap` có thứ tự do comparator/`Comparable` cung cấp. Nhưng khi JPA tải map từ database, **không nên coi implementation Java được chọn là cơ chế tự lưu thứ tự**.
+`HashMap` has no key order. `LinkedHashMap` in Java preserves insertion order, and `TreeMap` orders by comparator/`Comparable`. However, when JPA loads a map from the database, **do not treat the chosen Java implementation as an automatic order-persistence mechanism**.
 
-Ví dụ:
+Example:
 
 ```java
 private Map<String, String> settings = new LinkedHashMap<>();
 ```
 
-Khi `settings` được provider thay bằng một persistent map implementation hoặc khi dữ liệu được tải lại, thứ tự duyệt không phải một invariant của `Map`. Nếu nghiệp vụ cần hiển thị settings theo alphabet, có thể tạo một danh sách DTO đã sort:
+When `settings` is replaced by a provider persistent map implementation or reloaded, iteration order is not a `Map` invariant. If the business needs settings displayed alphabetically, create a sorted DTO list:
 
 ```java
 List<Map.Entry<String, String>> sorted = settings.entrySet()
@@ -718,38 +718,38 @@ List<Map.Entry<String, String>> sorted = settings.entrySet()
     .toList();
 ```
 
-Đây là **sắp xếp để hiển thị**, không phải lưu thứ tự bằng JPA. Nếu thứ tự do người dùng thiết lập cần được lưu, một entity `SettingEntry` có `position` hoặc một `List` được ánh xạ có vị trí sẽ rõ nghĩa hơn.
+This is **sorting for display**, not persisting order with JPA. If user-configured order must be saved, a `SettingEntry` entity with a `position` field or an ordered mapped `List` is clearer.
 
-## 10. Sự khác nhau giữa uniqueness trong Java và trong database
+## 10. Difference Between Uniqueness in Java and in the Database
 
-Tưởng tượng một bảng `article_tags` có hai hàng:
+Imagine an `article_tags` table containing two rows:
 
 ```text
 article_id = 10, tag = "jpa"
 article_id = 10, tag = "jpa"
 ```
 
-Khi JPA nạp dữ liệu vào `Set<String>`, phía Java chỉ có một giá trị `"jpa"`. Nhưng hai hàng vẫn tồn tại trong database nếu schema không chặn. Bản chất `Set` là **cấu trúc in-memory**; database chỉ biết các constraint đã khai báo và thực thi.
+When JPA loads the data into `Set<String>`, Java only sees one `"jpa"` value. Yet two rows still exist in the database if the schema did not block them. By nature, `Set` is an **in-memory structure**; the database only knows the constraints that are declared and enforced.
 
-Tương tự, `Map<String, String>` có key `theme` duy nhất ở Java, nhưng nếu table cho phép hai hàng `(user_id = 10, setting_key = 'theme')`, mapping và kết quả tải có thể không còn khớp semantics của Map.
+Similarly, `Map<String, String>` has a unique `theme` key in Java, but if the table allows two `(user_id = 10, setting_key = 'theme')` rows, the mapping and loaded result may no longer match `Map` semantics.
 
-**Quy tắc thực hành:**
+**Practical rules:**
 
-1. Chọn `Set`/`Map` theo nghĩa nghiệp vụ.
-2. Kiểm tra tính ổn định của `equals()/hashCode()` hoặc key.
-3. Đặt `UNIQUE`/`PRIMARY KEY` phù hợp trong database.
-4. Định nghĩa chính sách xử lý khi request đồng thời gây vi phạm uniqueness.
-5. Không coi việc entity Java được xây bằng `HashSet` hoặc `HashMap` là đủ để bảo vệ dữ liệu ở mọi đường ghi.
+1. Choose `Set`/`Map` based on business semantics.
+2. Verify the stability of `equals()/hashCode()` or keys.
+3. Place appropriate `UNIQUE`/`PRIMARY KEY` constraints in the database.
+4. Define a policy for handling concurrent requests that violate uniqueness.
+5. Do not treat initializing a Java entity field with `HashSet` or `HashMap` as sufficient to protect data across all write paths.
 
-### Nếu cần trùng lặp, đừng cưỡng ép Set
+### If Duplicates Are Needed, Do Not Force Set
 
-Một `PurchaseOrder` có thể có hai dòng hàng cùng `sku` nhưng khác khuyến mãi hoặc vị trí dòng. Nếu equality của `OrderLine` chỉ dựa trên `sku`, đưa các dòng này vào `Set<OrderLine>` có thể **vô tình loại mất một dòng hợp lệ**.
+A `PurchaseOrder` may have two line items with the same `sku` but different promotions or line positions. If `OrderLine` equality is based solely on `sku`, putting these lines into `Set<OrderLine>` can **accidentally drop a valid line**.
 
-Khi sự lặp lại là hợp lệ, hãy mô hình hóa mỗi dòng bằng entity có identity riêng; dùng `List` hoặc truy vấn trực tiếp entity con thay vì Set theo mã sản phẩm.
+When repetition is valid, model each line as an entity with its own identity; use `List` or query child entities directly instead of a `Set` keyed by product code.
 
-## 11. Quan hệ một-nhiều: tác động của kiểu collection đến owning side
+## 11. One-to-Many Relationships: How Collection Type Affects the Owning Side
 
-Giả sử `PurchaseOrder` và `OrderLine`:
+Suppose `PurchaseOrder` and `OrderLine`:
 
 ```java
 @Entity
@@ -781,14 +781,14 @@ public class OrderLine {
 }
 ```
 
-Đây là association hai hướng:
+This is a bidirectional association:
 
-- `OrderLine.order` là **owning side** vì quản lý foreign key `order_lines.order_id`.
-- `PurchaseOrder.lines` là phía inverse với `mappedBy = "order"`.
-- Việc thuộc tính ở cha là `List` hay `Set` **không tự thay đổi phía sở hữu foreign key**.
-- `cascade` và `orphanRemoval` điều khiển vòng đời; chúng **không phải** cơ chế xác định `List` hay `Set`.
+- `OrderLine.order` is the **owning side** because it manages the `order_lines.order_id` foreign key.
+- `PurchaseOrder.lines` is the inverse side via `mappedBy = "order"`.
+- Whether the parent field is `List` or `Set` **does not change which side owns the foreign key**.
+- `cascade` and `orphanRemoval` control lifecycle; they **are not** what determines `List` vs. `Set`.
 
-Muốn quan hệ Java nhất quán khi thêm dòng:
+To keep the Java relationship consistent when adding a line:
 
 ```java
 public void addLine(OrderLine line) {
@@ -796,41 +796,41 @@ public void addLine(OrderLine line) {
         throw new IllegalArgumentException("Line required");
     }
     lines.add(line);
-    line.attachTo(this); // Helper đặt phía owning.
+    line.attachTo(this); // Helper sets the owning side.
 }
 ```
 
-`attachTo` cần được định nghĩa trên `OrderLine` để thiết lập `order`, kiểm tra không gắn một line vào hai đơn và giữ invariant. **Đừng chỉ gọi `lines.add(line)` rồi bỏ qua `line.order`**, vì phía owning mới là nguồn dữ liệu dùng để lưu foreign key.
+`attachTo` should be defined on `OrderLine` to set `order`, verify a line is not attached to two orders, and preserve invariants. **Do not just call `lines.add(line)` and ignore `line.order`**, because the owning side is the source of truth for persisting the foreign key.
 
-### 11.1. Khi nào dùng `List<OrderLine>`?
+### 11.1. When to Use `List<OrderLine>`?
 
-- Thứ tự dòng có ý nghĩa (vị trí trên chứng từ, thứ tự được người dùng sắp xếp).
-- Cần cho phép hai dòng có thuộc tính giống nhau nhưng vẫn là hai dòng riêng.
-- Cần API thao tác bằng index.
+- Line order is meaningful (document line positions, user-sorted order).
+- Two lines with identical attributes must still be allowed as two separate lines.
+- Indexed API operations are needed.
 
-Nếu thứ tự phải lưu, cần thêm `@OrderColumn` hoặc thuộc tính vị trí rõ ràng. Nếu chỉ cần hiển thị theo `lineNo`, `@OrderBy("lineNo ASC")` có thể phù hợp, nhưng cần ràng buộc duy nhất `(order_id, line_no)` nếu line number là một phần nghĩa nghiệp vụ.
+If order must be saved, add `@OrderColumn` or an explicit position attribute. If you only need to display by `lineNo`, `@OrderBy("lineNo ASC")` may fit, along with a unique constraint `(order_id, line_no)` if line numbers are part of the business meaning.
 
-### 11.2. Khi nào dùng `Set<OrderLine>`?
+### 11.2. When to Use `Set<OrderLine>`?
 
-- Thành viên của tập cần unique theo một chính sách equality ổn định.
-- Không có nhu cầu thao tác theo vị trí.
-- Quy tắc nghiệp vụ không cho trùng entity/thành viên trong collection.
+- Set members must be unique under a stable equality policy.
+- There is no need for positional operations.
+- Business rules disallow duplicate entities/members in the collection.
 
-Phải suy nghĩ kỹ `equals/hashCode`, đặc biệt nếu `OrderLine` có `@GeneratedValue` và được thêm vào `Set` trước khi ID được cấp.
+Think carefully about `equals/hashCode`, especially if `OrderLine` uses `@GeneratedValue` and is added to the `Set` before its ID is assigned.
 
-### 11.3. Khi nào chỉ dùng `Collection<OrderLine>`?
+### 11.3. When to Use Plain `Collection<OrderLine>`?
 
-Khi API không cần index/uniqueness và không muốn ràng buộc cách duyệt. Nhưng nếu semantics thực sự là danh sách có thứ tự hoặc tập không trùng, nên khai báo rõ bằng `List`/`Set` thay vì che giấu yêu cầu.
+When the API needs neither indexing nor uniqueness and you do not want to restrict iteration style. Still, if the true semantics are an ordered list or a unique set, declare `List`/`Set` explicitly rather than hiding the requirement.
 
-### 11.4. Khi nào dùng `Map<Integer, OrderLine>`?
+### 11.4. When to Use `Map<Integer, OrderLine>`?
 
-Khi mỗi dòng có key ổn định như `lineNo` và nghiệp vụ cần tra cứu theo số dòng. Có thể dùng `@MapKey(name = "lineNo")` trên collection entity, nhưng phải bảo đảm `lineNo` unique trong phạm vi order và không đổi tùy tiện.
+When each line has a stable key such as `lineNo` and the business needs lookup by line number. You can use `@MapKey(name = "lineNo")` on the entity collection, provided `lineNo` is unique within an order and not changed arbitrarily.
 
-Nếu số dòng chỉ là **vị trí có thể kéo thả** và thay đổi liên tục, không nên coi nó là key bất biến; `List` với order column hoặc cột vị trí được quản lý rõ ràng có thể phù hợp hơn.
+If line numbers are merely **drag-and-drop positions** that change frequently, do not treat them as immutable keys; a `List` with an order column or an explicitly managed position column is more appropriate.
 
-## 12. `@ManyToMany`: `Set` thường trực quan nhưng không phải quy tắc bắt buộc
+## 12. `@ManyToMany`: `Set` Is Often Intuitive, Not Mandatory
 
-Ví dụ người dùng và nhóm:
+Example of users and groups:
 
 ```java
 @ManyToMany
@@ -842,7 +842,7 @@ Ví dụ người dùng và nhóm:
 private Set<Group> groups = new HashSet<>();
 ```
 
-Ngữ nghĩa “mỗi người là thành viên của một nhóm tối đa một lần” gợi ý `Set<Group>`. Ở database cần:
+The semantics "each user is a member of a group at most once" suggest `Set<Group>`. In the database, you need:
 
 ```sql
 CREATE TABLE user_groups (
@@ -854,13 +854,13 @@ CREATE TABLE user_groups (
 );
 ```
 
-Ở đây `Set` phản ánh yêu cầu không trùng membership, còn khóa chính ghép trên join table thực thi uniqueness.
+Here `Set` reflects non-duplicate membership, while the composite primary key on the join table enforces uniqueness.
 
-Tuy nhiên, nếu một membership có **vai trò, trạng thái, ngày bắt đầu, người phê duyệt** hoặc nhiều bản ghi theo thời gian, nhiều-nhiều thuần túy có thể không đủ. Nên dùng entity liên kết `Membership` với khóa/identity riêng thay vì cố nhét metadata vào một `Set<Group>`.
+However, if a membership carries **role, status, start date, approver**, or multiple records over time, a pure many-to-many may be insufficient. Use a `Membership` association entity with its own key/identity instead of forcing metadata into a `Set<Group>`.
 
-Không coi `Set` luôn nhanh hơn `List` trong mọi tình huống. Chi phí thực tế phụ thuộc loại association, SQL do provider sinh, index, batching, việc xóa phần tử và cơ chế xác định thay đổi.
+Do not assume `Set` is always faster than `List` in every situation. Actual cost depends on association type, provider-generated SQL, indexes, batching, element removals, and change-detection mechanisms.
 
-## 13. Tập giá trị, tập entity và khả năng xóa phần tử
+## 13. Value Collections, Entity Collections, and Element Removal
 
 ### `@ElementCollection`
 
@@ -869,7 +869,7 @@ Không coi `Set` luôn nhanh hơn `List` trong mọi tình huống. Chi phí th�
 private Set<String> tags;
 ```
 
-Một tag giá trị bị gỡ khỏi Set tương ứng với việc thay đổi trạng thái persistent của owner, thường là xóa/sửa hàng phù hợp trong collection table. Vì value không có entity identity riêng, provider có thể dùng các chiến lược xóa/chèn lại khác nhau tùy mapping.
+Removing a value tag from the `Set` modifies the owner's persistent state, typically deleting/updating the matching row in the collection table. Because values lack separate entity identity, the provider may use various delete/reinsert strategies depending on the mapping.
 
 ### `@OneToMany`
 
@@ -878,7 +878,7 @@ Một tag giá trị bị gỡ khỏi Set tương ứng với việc thay đổi
 private List<OrderLine> lines;
 ```
 
-Khi `orphanRemoval = true` và phần tử bị tách khỏi quan hệ theo semantics JPA, provider có thể xóa entity con ở flush. Nếu không có orphan removal, chỉ xóa reference khỏi phía inverse không bảo đảm entity con bị xóa khỏi database; phải duy trì owning side và quan hệ FK đúng.
+With `orphanRemoval = true`, when an element is detached from the association under JPA semantics, the provider can delete the child entity on flush. Without orphan removal, merely removing a reference from the inverse side does not guarantee the child entity is deleted from the database; you must maintain the owning side and FK relationship properly.
 
 ### `@ManyToMany`
 
@@ -887,56 +887,56 @@ Khi `orphanRemoval = true` và phần tử bị tách khỏi quan hệ theo sema
 private Set<Group> groups;
 ```
 
-Gỡ một nhóm khỏi membership thường xóa **row join table**; `Group` vẫn có thể thuộc những người dùng khác, nên không muốn cascade `REMOVE` sang entity `Group` chỉ vì gỡ liên kết.
+Removing a group from membership typically deletes **a join table row**; `Group` may still belong to other users, so you do not want to cascade `REMOVE` to `Group` merely because an association link was removed.
 
-| Mapping | Khi bỏ một phần tử | Cần quan tâm |
+| Mapping | When removing an element | What to watch out for |
 |---|---|---|
-| `@ElementCollection` | Bỏ một giá trị thuộc owner | Collection table, giá trị trùng, SQL update/delete |
-| `@OneToMany` | Thay đổi liên kết hoặc xóa entity phụ thuộc theo cấu hình | Owning side, cascade, orphanRemoval, FK |
-| `@ManyToMany` | Thay đổi hàng trong join table | Không xóa entity dùng chung ngoài ý muốn |
+| `@ElementCollection` | Removes a value owned by the entity | Collection table, duplicate values, SQL update/delete |
+| `@OneToMany` | Changes the link or deletes dependent entity per configuration | Owning side, cascade, `orphanRemoval`, FK |
+| `@ManyToMany` | Changes rows in the join table | Avoid unintended deletion of shared entities |
 
-## 14. Chi phí thay đổi `List`, `Set` và `Map`
+## 14. Modification Costs of `List`, `Set`, and `Map`
 
-Chọn kiểu collection còn ảnh hưởng **mẫu SQL** mà provider có thể thực hiện khi collection bị thay đổi.
+The chosen collection type also affects the **SQL patterns** a provider executes when the collection changes.
 
-### 14.1. `List` có `@OrderColumn`: chèn ở đầu có thể cập nhật nhiều vị trí
+### 14.1. `List` with `@OrderColumn`: Front Insertion Can Update Many Positions
 
-Giả sử một playlist có 10.000 mục và chèn một bài vào vị trí 0. Provider có thể phải thay đổi chỉ số của nhiều mục phía sau để giữ `position_index` liên tục. Nếu user thường kéo thả cả danh sách lớn, chi phí reorder cần được đo và có thể phải thiết kế cột thứ tự nghiệp vụ theo chiến lược khác.
+Suppose a playlist has 10,000 items and a song is inserted at index 0. The provider may have to update indices of many subsequent items to keep `position_index` contiguous. If users frequently drag-and-drop across large lists, measure reorder costs and consider alternative business order-column strategies.
 
-Không dùng `@OrderColumn` chỉ vì UI cần *hiển thị* theo ngày tạo. `@OrderBy` có thể đáp ứng yêu cầu đó mà không buộc provider duy trì các vị trí index.
+Do not use `@OrderColumn` just because the UI needs to *display* items by creation date. `@OrderBy` meets that need without forcing the provider to maintain positional indices.
 
-### 14.2. `Set`: điều kiện cần là equality ổn định
+### 14.2. `Set`: Stable Equality Is a Prerequisite
 
-`Set` giúp tránh trùng theo Java equality, nhưng muốn xác định phần tử vừa thêm/xóa, provider có thể dựa trên snapshot và chính sách nhận diện phần tử. Nếu `hashCode` thay đổi sau khi thêm entity vào Set, chi phí không chỉ là lỗi Java collection mà còn có thể làm phát sinh cập nhật association không như kỳ vọng.
+`Set` prevents duplicates under Java equality, yet to identify added/removed elements, the provider may rely on snapshots and element-identification policies. If `hashCode` changes after adding an entity to a `Set`, the cost is not just a Java collection bug—it can also cause unexpected association updates.
 
-### 14.3. `Map`: đổi key có thể giống xóa và thêm entry
+### 14.3. `Map`: Changing a Key Can Resemble Delete + Insert
 
-Với `Map<String, String>` lưu qua `@MapKeyColumn`:
+With `Map<String, String>` mapped via `@MapKeyColumn`:
 
 ```java
 String old = settings.remove("theme");
 settings.put("ui.theme", old);
 ```
 
-Đổi key từ `theme` thành `ui.theme` không phải đổi một attribute độc lập của entry entity, bởi entry là cấu trúc key-value trong collection. Provider có thể diễn giải như **xóa row cũ và thêm row mới** hoặc thực hiện cập nhật tương ứng. Chi tiết SQL phụ thuộc provider và cấu trúc khóa.
+Changing a key from `theme` to `ui.theme` is not changing an independent attribute on an entry entity, because the entry is a key-value structure in the collection. The provider may translate it as **deleting the old row and inserting a new row**, or perform a corresponding update. Exact SQL depends on the provider and key structure.
 
-Với `@MapKey(name = "employeeCode")`, đổi thuộc tính `employeeCode` trên entity value còn phải xét việc Java map hiện tại có đang chứa key cũ hay không. Đừng nhầm với trường hợp map key nằm ở cột riêng.
+With `@MapKey(name = "employeeCode")`, changing `employeeCode` on the value entity also raises the question of whether the in-memory Java map still holds the old key. Do not confuse this with a separate map-key column.
 
-### 14.4. Thay toàn bộ collection instance có thể gây tác dụng phụ
+### 14.4. Replacing the Entire Collection Instance Can Cause Side Effects
 
-Giả sử entity đã managed:
+Suppose the entity is managed:
 
 ```java
 order.setLines(new ArrayList<>(incomingLines));
 ```
 
-Nếu thay persistent collection wrapper bằng một collection mới, provider có thể không phân tích được thay đổi như mong muốn hoặc thực hiện nhiều thao tác xóa/chèn lại. Khi collection có `orphanRemoval`, một số provider còn báo lỗi nếu wrapper đang được quản lý bị thay reference.
+Replacing the persistent collection wrapper with a brand-new collection can prevent the provider from diffing changes as intended or cause bulk delete/reinsert operations. When a collection uses `orphanRemoval`, some providers even throw an error if the managed wrapper reference is replaced.
 
-Thay vì phơi `setLines`, nên dùng business methods `addLine`/`removeLine`/`moveLine` giữ invariant và association hai chiều nhất quán. Nhưng **không áp dụng `clear()/addAll()` lên collection rất lớn một cách mù quáng**, vì các thao tác này có thể nạp mọi phần tử và gây hàng loạt SQL. Với tập cực lớn, thao tác theo điều kiện ở phía entity con hoặc batch job thường thích hợp hơn.
+Instead of exposing `setLines`, provide business methods like `addLine`/`removeLine`/`moveLine` that preserve invariants and bidirectional consistency. However, **do not blindly run `clear()/addAll()` on very large collections**, as these operations may load every element and trigger massive SQL. For huge sets, filtered operations on the child entity or batch jobs are usually better.
 
-## 15. Collection lớn: tránh giả định việc khai báo `LAZY` đã đủ
+## 15. Large Collections: Do Not Assume `LAZY` Is Enough
 
-`@OneToMany` và `@ElementCollection` mặc định có `FetchType.LAZY` theo JPA; `LAZY` thường trì hoãn việc tải collection đến lúc truy cập. Nhưng truy cập:
+`@OneToMany` and `@ElementCollection` default to `FetchType.LAZY` in JPA; `LAZY` normally defers loading the collection until accessed. Yet accessing:
 
 ```java
 order.getLines().size();
@@ -944,18 +944,18 @@ order.getLines().stream().filter(...).toList();
 order.getLines().clear();
 ```
 
-có thể khiến provider phải khởi tạo **toàn bộ collection**, kể cả khi code chỉ muốn đếm, tìm vài dòng hoặc xóa một tập theo điều kiện.
+can force the provider to initialize **the entire collection**, even if code only wants to count items, find a few rows, or delete a filtered subset.
 
-Đối với một-một, nhiều-một hoặc entity nhỏ, việc đi qua object graph có thể rất thuận tiện. Đối với quan hệ một-nhiều lớn, nên:
+For one-to-one, many-to-one, or small entities, navigating the object graph can be very convenient. For large one-to-many relationships, prefer:
 
-1. Truy vấn entity con trực tiếp theo `parent.id` và điều kiện cần.
-2. Dùng `setMaxResults`, phân trang offset hoặc keyset khi hiển thị/tác nghiệp từng phần.
-3. Dùng JPQL `COUNT` khi chỉ cần số lượng.
-4. Dùng DTO projection khi không cần entity managed.
-5. Cân nhắc JPQL bulk update/delete với hiểu biết về lifecycle callback, cascade và persistence context.
-6. Giới hạn transaction và số managed entity khi import hoặc xử lý hàng loạt.
+1. Querying child entities directly by `parent.id` and required filters.
+2. Using `setMaxResults`, offset pagination, or keyset pagination when displaying/processing chunks.
+3. Using JPQL `COUNT` when only a count is needed.
+4. Using DTO projections when managed entities are unnecessary.
+5. Considering JPQL bulk update/delete while understanding lifecycle callbacks, cascade, and persistence context impacts.
+6. Bounding transactions and managed entity counts during imports or batch processing.
 
-Ví dụ:
+Example:
 
 ```java
 List<OrderLine> page = em.createQuery(
@@ -969,15 +969,15 @@ List<OrderLine> page = em.createQuery(
     .getResultList();
 ```
 
-Cách truy vấn này không phụ thuộc vào việc owner có khai báo `List<OrderLine>`, `Set<OrderLine>` hay không có field collection nào. **Mối quan hệ dữ liệu vẫn tồn tại nhờ foreign key**; Java collection chỉ là một API để điều hướng khi cần.
+This query does not depend on whether the owner declares `List<OrderLine>`, `Set<OrderLine>`, or any collection field at all. **The data relationship still exists via the foreign key**; the Java collection is merely a navigation API when needed.
 
-## 16. Truy vấn các kiểu collection trong JPQL
+## 16. Querying Collection Types in JPQL
 
-JPA hỗ trợ điều hướng collection và các biểu thức khác nhau tùy kiểu.
+JPA supports navigating collections and different expressions depending on type.
 
-### 16.1. `JOIN` trên collection
+### 16.1. `JOIN` on a Collection
 
-Ví dụ tìm bài viết có thẻ `jpa`:
+Example finding articles with the `jpa` tag:
 
 ```java
 List<Article> articles = em.createQuery(
@@ -990,11 +990,11 @@ List<Article> articles = em.createQuery(
     .getResultList();
 ```
 
-Ở đây `tags` là `Set<String>`, nhưng JPQL join làm việc với các giá trị persistent ở collection table. Khi kết quả có thể lặp entity cha do nhiều phần tử khớp, `DISTINCT` hữu ích theo yêu cầu truy vấn.
+Here `tags` is `Set<String>`, yet the JPQL join works against the persistent values in the collection table. When results can duplicate parent entities because multiple elements match, `DISTINCT` is useful per query requirements.
 
-### 16.2. `MEMBER OF` với collection giá trị hoặc entity
+### 16.2. `MEMBER OF` with Value or Entity Collections
 
-Ví dụ:
+Example:
 
 ```java
 List<Article> articles = em.createQuery(
@@ -1006,9 +1006,9 @@ List<Article> articles = em.createQuery(
     .getResultList();
 ```
 
-`MEMBER OF` kiểm tra một phần tử thuộc collection. Không nên bắt buộc tải collection về Java chỉ để kiểm tra membership.
+`MEMBER OF` checks whether an element belongs to a collection. Do not force loading a collection into Java just to check membership.
 
-### 16.3. `KEY` và `VALUE` với Map
+### 16.3. `KEY` and `VALUE` with Maps
 
 ```java
 List<UserAccount> users = em.createQuery(
@@ -1023,11 +1023,11 @@ List<UserAccount> users = em.createQuery(
     .getResultList();
 ```
 
-`KEY(entry)` và `VALUE(entry)` có ý nghĩa vì đường join `u.settings` là một map. Với `List`/`Set`, không có map key theo cách này.
+`KEY(entry)` and `VALUE(entry)` are meaningful because `u.settings` is a map join path. For `List`/`Set`, there is no map key in this sense.
 
-### 16.4. `INDEX` khi có list order column
+### 16.4. `INDEX` When a List Has an Order Column
 
-JPA hỗ trợ biểu thức `INDEX` cho phần tử list có order column thích hợp. Ví dụ lấy phần tử ở vị trí 0 của `Playlist.trackUris`:
+JPA supports the `INDEX` expression for list elements with an appropriate order column. For example, retrieving the element at index 0 of `Playlist.trackUris`:
 
 ```java
 List<String> firstTracks = em.createQuery(
@@ -1041,31 +1041,31 @@ List<String> firstTracks = em.createQuery(
     .getResultList();
 ```
 
-Biểu thức `INDEX(track)` có ý nghĩa khi thứ tự của list thực sự được ánh xạ bằng cột vị trí. Không dùng nó để giả định mọi `List` không có order column cũng có chỉ số SQL ổn định.
+`INDEX(track)` is meaningful when the list's order is actually mapped with a position column. Do not use it under the assumption that every `List` without an order column has a stable SQL index.
 
-## 17. Tại sao `Set` không mặc nhiên có hiệu năng tốt hơn `List`?
+## 17. Why Isn't `Set` Automatically Faster Than `List`?
 
-Một ý kiến thường gặp là `Set` luôn nhanh hơn `List` vì `HashSet.contains` có độ phức tạp trung bình tốt hơn `ArrayList.contains`. Điều đó có thể đúng với thao tác Java thuần trên dữ liệu **đã ở RAM**, nhưng không đủ để quyết định JPA mapping.
+A common notion is that `Set` is always faster than `List` because `HashSet.contains` has better average complexity than `ArrayList.contains`. That may hold for pure Java operations on data **already in RAM**, but it is insufficient to decide a JPA mapping.
 
-Chi phí của JPA collection phụ thuộc:
+The cost of a JPA collection depends on:
 
-- Số bản ghi phải tải và kích thước mỗi entity.
-- `LAZY`/`EAGER`, join fetch, batch fetching và query plan.
-- Có order column, join table, collection table hoặc foreign key trực tiếp hay không.
-- Provider dùng snapshot/dirty checking và SQL diff ra sao.
-- Các phần tử là basic/embeddable hay entity có ID.
-- Index, uniqueness constraint và mức cạnh tranh ghi ở database.
-- Số node/transaction cùng sửa collection.
+- Number of records loaded and size of each entity.
+- `LAZY`/`EAGER`, join fetching, batch fetching, and query plans.
+- Presence of an order column, join table, collection table, or direct foreign key.
+- How the provider performs snapshots/dirty checking and SQL diffs.
+- Whether elements are basic/embeddable or entities with IDs.
+- Indexes, uniqueness constraints, and write contention in the database.
+- Number of nodes/transactions editing the collection concurrently.
 
-Với một association nhỏ, khác biệt Java `List.contains` và `Set.contains` có thể không đáng kể. Với collection cực lớn, **không nên tải cả List lẫn Set** chỉ để kiểm tra một record có tồn tại; hãy truy vấn database theo ID/key và index phù hợp.
+For small associations, the difference between Java's `List.contains` and `Set.contains` is usually negligible. For huge collections, **load neither the `List` nor the `Set`** just to check whether one record exists; query the database by ID/key with an appropriate index.
 
-Vì thế, lựa chọn **ngữ nghĩa trước, hiệu năng sau**: chọn kiểu diễn đạt đúng nghiệp vụ, rồi tối ưu access pattern, SQL và schema.
+Therefore, choose **semantics first, performance second**: pick the type that accurately expresses the business domain, then optimize access patterns, SQL, and schema.
 
-## 18. Ràng buộc về `null` và tính nhất quán khi dùng Map/Set
+## 18. `null` Constraints and Consistency When Using Map/Set
 
-Java `HashMap` cho phép `null` key/value, và `HashSet` cho phép một `null` phần tử. Nhưng database và JPA mapping có thể có constraint hoặc quy tắc khác.
+Java's `HashMap` allows `null` keys/values, and `HashSet` allows a `null` element. However, databases and JPA mappings may impose different constraints or rules.
 
-Ví dụ:
+Example:
 
 ```java
 @MapKeyColumn(name = "setting_key", nullable = false)
@@ -1073,20 +1073,20 @@ Ví dụ:
 private Map<String, String> settings;
 ```
 
-Nếu app gọi `settings.put(null, "dark")` hoặc `settings.put("theme", null)`, schema `NOT NULL` có thể từ chối khi flush. Không nên xem khả năng chứa null của implementation Java là quyền được lưu null theo mapping.
+If the application calls `settings.put(null, "dark")` or `settings.put("theme", null)`, the `NOT NULL` schema constraint can reject it on flush. Do not treat a Java implementation's ability to store nulls as permission to persist nulls under the mapping.
 
-Một chính sách rõ ràng là:
+A clear policy is:
 
-- Key của Map phải có giá trị hợp lệ, không null và ổn định.
-- Nếu value “không được thiết lập”, dùng `remove(key)` thay vì lưu null, trừ khi business domain có ba trạng thái khác nhau.
-- Nếu Set đại diện cho tags hoặc permissions, không chấp nhận phần tử null.
-- Dùng Bean Validation và database constraint khi thích hợp, không chỉ kiểm tra trong UI.
+- Map keys must have valid, non-null, stable values.
+- If a value is "unset", use `remove(key)` instead of storing `null`, unless the business domain distinguishes three states.
+- If a `Set` represents tags or permissions, reject null elements.
+- Use Bean Validation and database constraints where appropriate, not just UI validation.
 
-Trong collection entity, tránh đưa cùng một entity vào Set dưới nhiều Java instance với equality không nhất quán; hãy cân nhắc hành vi qua các persistence context, proxy và entity detached.
+In entity collections, avoid putting the same entity into a `Set` under multiple Java instances with inconsistent equality; account for behavior across persistence contexts, proxies, and detached entities.
 
-## 19. Quy tắc API và encapsulation
+## 19. API Rules and Encapsulation
 
-Kiểu collection được khai báo trên entity cũng là một phần API của mô hình miền. Trả reference mutable trực tiếp:
+The collection type declared on an entity is also part of the domain model's API. Returning a mutable reference directly:
 
 ```java
 public List<OrderLine> getLines() {
@@ -1094,16 +1094,16 @@ public List<OrderLine> getLines() {
 }
 ```
 
-cho phép caller làm:
+allows callers to do:
 
 ```java
 order.getLines().clear();
 order.getLines().add(lineFromOtherOrder);
 ```
 
-Những thao tác này có thể phá vỡ invariant của aggregate và gây thay đổi database khó lường khi transaction flush.
+These operations can break aggregate invariants and cause unpredictable database changes when the transaction flushes.
 
-Một cách thiết kế tốt hơn cho collection vừa/nhỏ là:
+A better design for small/medium collections is:
 
 ```java
 public List<OrderLine> getLines() {
@@ -1111,18 +1111,18 @@ public List<OrderLine> getLines() {
 }
 
 public void addLine(OrderLine line) {
-    // Kiểm tra business rule.
-    // Thêm vào lines và cập nhật line.order.
+    // Check business rules.
+    // Add to lines and update line.order.
 }
 
 public void removeLine(OrderLine line) {
-    // Tháo quan hệ theo cả hai hướng nếu được phép.
+    // Unlink both sides if allowed.
 }
 ```
 
-**Lưu ý:** wrapper unmodifiable ngăn caller sửa qua reference trả về, nhưng việc tạo bản sao `List.copyOf` hoặc duyệt toàn bộ collection có thể khiến lazy collection bị tải. Với collection hàng triệu phần tử, đừng công khai getter trả cả tập; tạo API truy vấn phân trang ở service/repository và chỉ trả DTO cần thiết.
+**Note:** An unmodifiable wrapper prevents callers from mutating through the returned reference, yet creating a `List.copyOf` copy or iterating the whole collection can trigger loading a lazy collection. For collections with millions of elements, do not expose a getter returning the full collection; provide paginated query APIs on the service/repository and return only needed DTOs.
 
-Đối với Map, thay vì trả `settings` mutable, cung cấp:
+For `Map`, instead of returning mutable `settings`, provide:
 
 ```java
 public String getSetting(String key) { return settings.get(key); }
@@ -1130,13 +1130,13 @@ public void putSetting(String key, String value) { /* validate + put */ }
 public void removeSetting(String key) { settings.remove(key); }
 ```
 
-Nếu cần một snapshot không sửa được, có thể tạo bản sao vào DTO, đồng thời hiểu rằng sao chép một map lớn vẫn tốn bộ nhớ.
+If an unmodifiable snapshot is needed, copy into a DTO while remembering that copying a large map still consumes memory.
 
-## 20. Bốn mô hình mẫu theo ngữ nghĩa dữ liệu
+## 20. Four Reference Patterns by Data Semantics
 
-### 20.1. Playlist: `List<String>` với thứ tự bền vững
+### 20.1. Playlist: `List<String>` with Durable Order
 
-**Yêu cầu:** một track được phép xuất hiện nhiều lần và vị trí do người dùng sắp xếp.
+**Requirement:** a track may appear multiple times and positions are user-sorted.
 
 ```java
 @ElementCollection
@@ -1147,11 +1147,11 @@ Nếu cần một snapshot không sửa được, có thể tạo bản sao vào
 private List<String> trackUris = new ArrayList<>();
 ```
 
-**Vì sao:** List giữ index và cho phép trùng; order column làm vị trí được lưu trong database.
+**Why:** `List` keeps indices and allows duplicates; the order column persists positions in the database.
 
-### 20.2. Article tags: `Set<String>` với uniqueness
+### 20.2. Article Tags: `Set<String>` with Uniqueness
 
-**Yêu cầu:** một bài viết không được có hai thẻ trùng nội dung.
+**Requirement:** an article must not have two tags with identical content.
 
 ```java
 @ElementCollection
@@ -1161,11 +1161,11 @@ private List<String> trackUris = new ArrayList<>();
 private Set<String> tags = new HashSet<>();
 ```
 
-**Vì sao:** Set diễn đạt membership; constraint `UNIQUE(article_id, tag)` bảo vệ uniqueness ở database.
+**Why:** `Set` expresses membership; a `UNIQUE(article_id, tag)` constraint enforces uniqueness in the database.
 
-### 20.3. Inspection notes: `Collection<String>` khi không có thứ tự hay key
+### 20.3. Inspection Notes: `Collection<String>` When Neither Order Nor Key Exists
 
-**Yêu cầu:** ghi nhận nhiều dòng mô tả; hai dòng có thể có nội dung giống nhau, thứ tự không phải invariant nghiệp vụ.
+**Requirement:** record multiple descriptive lines; two lines may have identical text, and order is not a business invariant.
 
 ```java
 @ElementCollection
@@ -1175,11 +1175,11 @@ private Set<String> tags = new HashSet<>();
 private Collection<String> notes = new ArrayList<>();
 ```
 
-**Vì sao:** API không cam kết index/unique. Nếu sau này mỗi ghi chú cần người tạo, thời gian tạo, chỉnh sửa hoặc identity độc lập, nên chuyển thành entity `InspectionNote` thay vì tiếp tục dùng value collection.
+**Why:** The API commits to neither indices nor uniqueness. If later each note needs a creator, timestamp, edits, or independent identity, switch to an `InspectionNote` entity rather than continuing with a value collection.
 
-### 20.4. User settings: `Map<String,String>`
+### 20.4. User Settings: `Map<String,String>`
 
-**Yêu cầu:** tìm giá trị theo tên thiết lập, mỗi tên có tối đa một giá trị trên mỗi user.
+**Requirement:** look up a value by setting name, with at most one value per name per user.
 
 ```java
 @ElementCollection
@@ -1190,51 +1190,51 @@ private Collection<String> notes = new ArrayList<>();
 private Map<String, String> settings = new HashMap<>();
 ```
 
-**Vì sao:** Map thể hiện lookup theo key; uniqueness `(user_id, setting_key)` cần được ràng buộc ở database.
+**Why:** `Map` expresses lookup by key; `(user_id, setting_key)` uniqueness should be constrained in the database.
 
-## 21. Thiết kế khi có yêu cầu thay đổi trong tương lai
+## 21. Designing for Future Requirement Changes
 
-Không phải mô hình collection nào cũng ổn định mãi mãi:
+Not every collection model stays fixed forever:
 
-- Hôm nay mỗi bài viết có một Set tag; ngày mai cần giữ **thứ tự ưu tiên tag** trên bài viết. Khi đó phải thêm metadata vị trí, dùng association entity với cột position hoặc cấu trúc ordered list phù hợp.
-- Hôm nay playlist chỉ chứa URI; ngày mai mỗi mục cần **thời điểm bắt đầu, ghi chú riêng, lượt phát và identity**. Khi ấy một entity `PlaylistItem` có ID và vị trí thường rõ hơn `List<String>`.
-- Hôm nay settings có value string; ngày mai value cần **kiểu dữ liệu, version, lịch sử, quyền sửa**. Có thể phải đổi sang entity `SettingEntry` thay vì một map giá trị đơn giản.
-- Hôm nay một department có map nhân viên theo mã; ngày mai mã nhân viên được phép thay đổi. Khi ấy map keyed by code có thể tạo rủi ro stale key, nên cân nhắc lookup query hoặc key ổn định khác.
-- Hôm nay ghi chú inspection là Collection string; ngày mai phải phân biệt hai ghi chú giống nhau do **hai người khác nhau** tạo. Cần entity có identity hoặc nhiều metadata, không nên dùng `Set<String>` chỉ vì “không muốn trùng”.
+- Today each article has a `Set` of tags; tomorrow you need to preserve **tag priority order** per article. You will then need position metadata, an association entity with a position column, or an appropriate ordered list structure.
+- Today a playlist only holds URIs; tomorrow each item needs **start time, custom notes, play count, and identity**. A `PlaylistItem` entity with an ID and position will then be clearer than `List<String>`.
+- Today settings have string values; tomorrow values need **data types, versions, history, and edit permissions**. You may need to switch to a `SettingEntry` entity instead of a simple value map.
+- Today a department maps employees by code; tomorrow employee codes are allowed to change. A map keyed by code then risks stale keys, so consider lookup queries or a more stable key.
+- Today inspection notes are a `Collection` of strings; tomorrow you must distinguish two identical notes authored by **two different people**. You need an entity with identity or richer metadata, rather than `Set<String>` merely to "avoid duplicates".
 
-**Nguyên tắc:** chọn cấu trúc dữ liệu từ *identity, ordering, multiplicity, lookup* của miền nghiệp vụ. Annotation JPA chỉ hiện thực những lựa chọn ấy trên schema quan hệ.
+**Principle:** Choose data structures from the domain's *identity, ordering, multiplicity, and lookup* properties. JPA annotations merely realize those choices on a relational schema.
 
-## 22. Những lỗi thường gặp và cách xử lý
+## 22. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân điển hình | Hướng xử lý |
+| Symptom | Typical Cause | Fix |
 |---|---|---|
-| `List` tải lại không giữ vị trí do người dùng sắp xếp | Không có cơ chế lưu thứ tự | Dùng `@OrderColumn` hoặc cột vị trí nghiệp vụ |
-| Thứ tự đổi khi thêm/xóa bản ghi | Đang dựa vào thứ tự SQL không có `ORDER BY` | Xác định thứ tự và ánh xạ/truy vấn rõ ràng |
-| `Set` mất một entity hợp lệ | `equals` coi hai entity khác nhau là một | Thiết kế equality theo identity/natural key đúng |
-| `HashSet.contains` trả sai sau persist | `hashCode` đổi khi generated ID xuất hiện | Tránh hash dựa trên giá trị thay đổi khi object nằm trong Set |
-| DB có phần tử trùng dù Java dùng `Set` | Thiếu unique constraint hoặc ghi đồng thời | Thêm ràng buộc DB và chính sách xử lý xung đột |
-| Map nạp thiếu/ghi đè entry do key trùng | Key không unique trong phạm vi owner | Unique/PK trên owner FK + map key |
-| Thay entity property nhưng Map key vẫn cũ | `@MapKey(name="...")` lấy từ property thay đổi | Dùng key ổn định hoặc đồng bộ/reload map |
-| Nhầm `@MapKey` với `@MapKeyColumn` | Chọn sai nguồn key | Phân biệt key từ entity value với key lưu ở cột riêng |
-| `@OneToMany` thêm phần tử nhưng FK không đúng | Chỉ cập nhật inverse collection | Cập nhật phía owning `@ManyToOne` |
-| Gỡ một phần tử gây xóa entity dùng chung | Cascade/orphan policy không phù hợp | Xem lại vòng đời; tránh cascade remove trên many-to-many dùng chung |
-| `List` reorder tạo nhiều SQL | Cột `@OrderColumn` phải cập nhật nhiều index | Đo chi phí, cân nhắc position model khác |
-| Collection bị tải toàn bộ khi chỉ cần vài phần tử | Gọi `size/stream/clear` trên lazy collection | Truy vấn trực tiếp với giới hạn, count hoặc DTO |
-| Lỗi lazy loading ngoài transaction | Collection chưa nạp nhưng owner đã detached | Trả DTO, truy vấn trong transaction phù hợp |
-| Thay reference collection gây xóa/chèn lại hoặc lỗi | Provider cần giữ persistent wrapper/orphan semantics | Dùng helper thay đổi có kiểm soát |
-| Hai giá trị có cùng URI bị gộp | Dùng `Set` cho playlist cho phép lặp | Dùng `List` có order column |
-| Cấu trúc `Map` không đủ lưu lịch sử thay đổi | Chỉ có key/value, không có entity identity/time | Dùng entity riêng cho bản ghi có lifecycle |
+| Reloaded `List` loses user-sorted positions | No order persistence mechanism | Use `@OrderColumn` or a business position column |
+| Order shifts when records are added/deleted | Relying on SQL order without `ORDER BY` | Define ordering and map/query explicitly |
+| `Set` loses a valid entity | `equals` treats two distinct entities as equal | Design equality around proper identity/natural key |
+| `HashSet.contains` returns false after `persist` | `hashCode` changes when generated ID appears | Avoid hashing on values that mutate while in the `Set` |
+| DB has duplicate elements despite Java `Set` | Missing unique constraint or concurrent writes | Add DB constraints and conflict-handling policies |
+| `Map` loads missing/overwritten entries due to duplicate keys | Key not unique within owner scope | `UNIQUE`/PK on owner FK + map key |
+| Entity property changed but `Map` key stays old | `@MapKey(name="...")` derives from mutable property | Use a stable key or synchronize/reload the map |
+| Confused `@MapKey` with `@MapKeyColumn` | Wrong key source selected | Distinguish value-entity attribute key vs. dedicated column key |
+| `@OneToMany` adds element but FK is wrong | Only inverse collection updated | Update the owning `@ManyToOne` side |
+| Removing an element deletes a shared entity | Inappropriate cascade/orphan policy | Review lifecycle; avoid cascade remove on shared many-to-many |
+| `List` reorder generates many SQL statements | `@OrderColumn` must update multiple indices | Measure cost; consider another position model |
+| Entire collection loaded when only a few elements needed | Calling `size/stream/clear` on lazy collection | Query directly with limit, count, or DTO |
+| Lazy loading error outside transaction | Collection unloaded while owner is detached | Return DTOs; query inside appropriate transaction |
+| Replacing collection reference causes delete/reinsert or error | Provider relies on keeping persistent wrapper / orphan semantics | Use controlled mutation helpers |
+| Two identical URIs collapsed | Used `Set` for a playlist allowing repeats | Use `List` with an order column |
+| `Map` cannot store change history | Only key/value, no entity identity/timestamp | Use a separate entity for records with a lifecycle |
 
-### Sai 1: dùng `Set` để biểu diễn thứ tự phát
+### Mistake 1: Using `Set` to Represent Playback Order
 
 ```java
 @ElementCollection
 private Set<String> playlistTracks;
 ```
 
-Set loại bỏ track trùng, không có chỉ số. Nếu vị trí và tính lặp lại có ý nghĩa, dùng `List` với chiến lược lưu thứ tự.
+`Set` eliminates duplicate tracks and has no index. When positions and repetition matter, use `List` with an order-persistence strategy.
 
-### Sai 2: cho rằng `@OrderBy` lưu thao tác kéo-thả
+### Mistake 2: Assuming `@OrderBy` Saves Drag-and-Drop Actions
 
 ```java
 @OneToMany(mappedBy = "playlist")
@@ -1242,9 +1242,9 @@ Set loại bỏ track trùng, không có chỉ số. Nếu vị trí và tính l
 private List<PlaylistItem> items;
 ```
 
-Đây là thứ tự theo `createdAt`. `items.add(0, existingItem)` không thay `createdAt`. Muốn lưu vị trí riêng, dùng order column hoặc thuộc tính position có logic quản lý.
+This orders by `createdAt`. `items.add(0, existingItem)` does not change `createdAt`. To store custom positions, use an order column or a managed position attribute.
 
-### Sai 3: dùng `Map` với key biến đổi thường xuyên
+### Mistake 3: Using `Map` with a Frequently Mutated Key
 
 ```java
 @OneToMany(mappedBy = "department")
@@ -1252,125 +1252,125 @@ private List<PlaylistItem> items;
 private Map<String, Employee> byCode;
 ```
 
-Nếu `employeeCode` được phép đổi, map trong memory có thể không tự đổi key ngay. Cân nhắc key bất biến hoặc tìm nhân viên trực tiếp theo query.
+If `employeeCode` is allowed to change, the in-memory map may not immediately re-key. Consider an immutable key or looking up employees directly via queries.
 
-### Sai 4: xóa mọi phần tử bằng `collection.clear()` khi có hàng triệu con
+### Mistake 4: Deleting All Elements with `collection.clear()` When There Are Millions of Children
 
 ```java
 order.getLines().clear();
 ```
 
-Với một collection JPA rất lớn, việc này có thể buộc tải và xử lý quá nhiều entity; semantics xóa thật còn phụ thuộc owning side và orphan removal. Dùng quy trình bulk/batch theo database khi phù hợp, đồng thời giữ các yêu cầu audit/cascade.
+On a very large JPA collection, this can force loading and processing massive numbers of entities; actual delete semantics also depend on the owning side and orphan removal. Use database-level bulk/batch processes when appropriate, while respecting audit/cascade requirements.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài A — Chọn kiểu cho lịch xử lý
+### Exercise A — Choosing a Type for Processing History
 
-Một workflow có các bước `CHECK`, `APPROVE`, `PUBLISH`; admin được đổi vị trí, và một loại bước có thể xuất hiện hai lần.
+A workflow has steps `CHECK`, `APPROVE`, `PUBLISH`; admins can reorder them, and a step type can appear twice.
 
-**Câu hỏi:** chọn List hay Set? Dùng `@OrderBy` hay `@OrderColumn`?
+**Question:** Choose `List` or `Set`? Use `@OrderBy` or `@OrderColumn`?
 
-**Gợi ý:** dùng `List`, lưu vị trí bằng `@OrderColumn` hoặc field vị trí nghiệp vụ nếu mỗi bước là entity; Set không giữ được phần tử lặp, `@OrderBy` theo một thuộc tính cố định không tự lưu thứ tự kéo-thả.
+**Hint:** Use `List`, persisting positions with `@OrderColumn` or a business position field if each step is an entity; `Set` cannot hold duplicates, and `@OrderBy` on a fixed attribute cannot save drag-and-drop order.
 
-### Bài B — Quyền truy cập của user
+### Exercise B — User Access Permissions
 
-Một user chỉ được có một membership với mỗi group; thứ tự group không quan trọng. Group là entity dùng chung.
+A user can have at most one membership per group; group order does not matter. `Group` is a shared entity.
 
-**Gợi ý:** `Set<Group>` với `@ManyToMany` hoặc entity `Membership` nếu quan hệ có metadata; đặt unique/PK trên `(user_id, group_id)`, xem xét `equals/hashCode` của `Group` và tránh cascade remove vào group.
+**Hint:** `Set<Group>` with `@ManyToMany`, or a `Membership` entity if the relationship has metadata; add `UNIQUE`/PK on `(user_id, group_id)`, review `Group`'s `equals/hashCode`, and avoid cascading remove into `Group`.
 
-### Bài C — Giá theo đơn vị tiền tệ
+### Exercise C — Prices by Currency
 
-Một sản phẩm có giá bằng các currency code như `VND`, `USD`; mỗi currency có một mức giá tại một thời điểm. Không cần lưu thứ tự.
+A product has prices in currency codes like `VND`, `USD`; each currency has one price at a time. No order needs to be saved.
 
-**Gợi ý:** `Map<String, BigDecimal>` với `@ElementCollection`, `@MapKeyColumn(name="currency_code")`, `@Column(name="price_amount")`; tạo unique key `(product_id, currency_code)`. Nếu cần lịch sử giá theo thời gian, chuyển sang entity `PriceRecord` có identity/time.
+**Hint:** `Map<String, BigDecimal>` with `@ElementCollection`, `@MapKeyColumn(name="currency_code")`, and `@Column(name="price_amount")`; create unique key `(product_id, currency_code)`. If price history over time is needed, switch to a `PriceRecord` entity with identity/timestamp.
 
-### Bài D — Nhận diện lỗi `HashSet`
+### Exercise D — Spotting the `HashSet` Bug
 
-Một `OrderLine` mới có `id == null` và được thêm vào `Set<OrderLine>` trước khi persist. `hashCode()` dùng `Objects.hash(id)`, sau `persist` ID được cấp.
+A new `OrderLine` has `id == null` and is added to `Set<OrderLine>` before persisting. `hashCode()` uses `Objects.hash(id)`, and after `persist` the ID is assigned.
 
-**Câu hỏi:** điều gì có thể xảy ra khi gọi `set.remove(line)`?
+**Question:** What can happen when calling `set.remove(line)`?
 
-**Gợi ý:** hash code thay đổi trong lúc object đang nằm trong hash table, dẫn tới tìm sai bucket. Cần một chiến lược equality/hash ổn định hoặc chọn collection khác theo đúng semantics.
+**Hint:** The hash code changes while the object sits in the hash table, causing a lookup in the wrong bucket. Use a stable equality/hash strategy or choose a different collection matching the semantics.
 
-### Bài E — Map key từ entity value
+### Exercise E — Map Key from a Value Entity Attribute
 
-`Department.employeesByCode` dùng `@MapKey(name="employeeCode")`. Code của nhân viên có thể đổi sau khi thăng chức.
+`Department.employeesByCode` uses `@MapKey(name="employeeCode")`. An employee's code can change after promotion.
 
-**Câu hỏi:** thay code có làm key Map đang giữ tự đổi không?
+**Question:** Does changing the code automatically update the key held in the `Map`?
 
-**Gợi ý:** không được giả định như vậy. Cần cập nhật map, reload hoặc thiết kế key bất biến; xét tính duy nhất theo department ở database.
+**Hint:** Do not assume so. Update the map, reload, or design an immutable key; enforce uniqueness per department in the database.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**1. Nếu tập hợp có phần tử trùng hợp lệ và vị trí có ý nghĩa, chọn kiểu nào?**
+**1. If a collection has valid duplicate elements and position is meaningful, which type should you choose?**
 
-`List`. Nếu thứ tự phải tồn tại sau khi reload, dùng mapping lưu thứ tự như `@OrderColumn` hoặc mô hình vị trí rõ ràng.
+`List`. If order must survive reloading, use an order-persisting mapping such as `@OrderColumn` or an explicit position model.
 
-**2. Vì sao `Set` không tự bảo đảm uniqueness trong database?**
+**2. Why doesn't `Set` guarantee uniqueness in the database by itself?**
 
-Vì Set chỉ loại trùng ở Java theo `equals/hashCode`; database còn cần unique constraint/primary key và xử lý cạnh tranh transaction.
+Because `Set` only deduplicates in Java using `equals/hashCode`; the database also needs unique constraints/primary keys and concurrent transaction handling.
 
-**3. `Collection` có tự mang semantics của bag trong mọi JPA provider không?**
+**3. Does `Collection` automatically carry bag semantics across every JPA provider?**
 
-Không. Đây là interface tổng quát của Java; cách biểu diễn persistent collection phụ thuộc mapping/provider. Nó không cam kết thứ tự hoặc uniqueness qua chính interface.
+No. It is a general Java interface; how a persistent collection is represented depends on the mapping/provider. It guarantees neither order nor uniqueness via the interface itself.
 
-**4. Khác biệt trọng tâm giữa `@OrderBy` và `@OrderColumn` là gì?**
+**4. What is the core difference between `@OrderBy` and `@OrderColumn`?**
 
-`@OrderBy` sắp xếp khi tải dựa trên thuộc tính; `@OrderColumn` lưu và duy trì vị trí phần tử của List.
+`@OrderBy` sorts on load based on attributes; `@OrderColumn` stores and maintains `List` element positions.
 
-**5. Khi map key được lưu ở cột riêng, dùng annotation nào?**
+**5. When a map key is stored in a dedicated column, which annotation is used?**
 
-`@MapKeyColumn`, ví dụ key `setting_key` trong collection table.
+`@MapKeyColumn`, such as key `setting_key` in a collection table.
 
-**6. Khi map key lấy từ thuộc tính của entity value, dùng annotation nào?**
+**6. When a map key is derived from an attribute of the value entity, which annotation is used?**
 
-`@MapKey(name = "employeeCode")`, trong đó tên là thuộc tính Java của entity value.
+`@MapKey(name = "employeeCode")`, where the name is the Java attribute on the value entity.
 
-**7. Tại sao `Map<String, Employee>` có thể bị stale key?**
+**7. Why can `Map<String, Employee>` suffer from stale keys?**
 
-Nếu key đến từ thuộc tính có thể đổi của `Employee`, JPA không bắt buộc tự cập nhật các key trong Map Java đã tải khi field đó thay đổi.
+If the key comes from a mutable attribute on `Employee`, JPA is not required to automatically update keys in an already-loaded Java `Map` when that field changes.
 
-**8. Tại sao generated ID nguy hiểm khi dùng trong `hashCode()` cho Set?**
+**8. Why is a generated ID dangerous in `hashCode()` for a `Set`?**
 
-ID có thể đổi từ null sang giá trị thật sau khi persist, làm thay đổi hash code khi object đã nằm trong hash collection.
+The ID can change from `null` to an actual value after `persist`, changing the hash code while the object is already in a hash collection.
 
-**9. `List` có `@OrderColumn` có thể chèn cùng value hai lần không?**
+**9. Can a `List` with `@OrderColumn` insert the same value twice?**
 
-Có về mặt semantics List; mỗi lần xuất hiện có vị trí riêng. Database schema phải không cấm trùng value nếu nghiệp vụ cho phép.
+Yes under `List` semantics; each occurrence has its own position. The database schema must not forbid duplicate values if the business permits them.
 
-**10. `CascadeType.REMOVE` có nên dùng mặc định cho `@ManyToMany Set<Group>`?**
+**10. Should `CascadeType.REMOVE` be used by default on `@ManyToMany Set<Group>`?**
 
-Không. Group là entity có thể được nhiều user chia sẻ; gỡ membership thông thường chỉ nên xóa hàng join, không xóa group.
+No. `Group` is an entity that may be shared across many users; removing a membership should normally delete only the join row, not the group.
 
-**11. Nếu chỉ cần 30 dòng con đầu tiên của một parent có 500.000 dòng, gọi `parent.getChildren()` có phù hợp không?**
+**11. If you only need the first 30 child rows of a parent that has 500,000 rows, is calling `parent.getChildren()` appropriate?**
 
-Không phải phương án mặc định. Nên truy vấn child trực tiếp có `WHERE parent.id`, `ORDER BY` và `setMaxResults(30)`, hoặc dùng projection.
+Not as a default approach. Query children directly with `WHERE parent.id`, `ORDER BY`, and `setMaxResults(30)`, or use a projection.
 
-**12. Vì sao `List.copyOf(entity.getLines())` có thể gây tốn RAM?**
+**12. Why can `List.copyOf(entity.getLines())` consume lots of RAM?**
 
-Vì nó phải duyệt và sao chép các phần tử; với lazy collection lớn, hành động này có thể làm nạp toàn bộ collection trước khi tạo bản sao.
+Because it iterates and copies elements; on a large lazy collection, this forces loading the entire collection before building the copy.
 
-**13. Khi nào cần entity liên kết thay cho `Map` hoặc `@ManyToMany` đơn giản?**
+**13. When is an association entity needed instead of a simple `Map` or `@ManyToMany`?**
 
-Khi chính bản ghi liên kết có identity, vòng đời, metadata nghiệp vụ, lịch sử, trạng thái hoặc cần được quản lý/truy vấn độc lập.
+When the association record itself has identity, lifecycle, business metadata, history, status, or needs to be managed/queried independently.
 
-**14. `@MapKeyColumn` có dùng để tham chiếu key là một entity không?**
+**14. Is `@MapKeyColumn` used to reference an entity key?**
 
-Không phải trường hợp thông thường; với entity-valued map key, JPA có `@MapKeyJoinColumn` để mô tả foreign-key mapping.
+Not normally; for entity-valued map keys, JPA provides `@MapKeyJoinColumn` to describe the foreign-key mapping.
 
-**15. Thứ tự duyệt của `LinkedHashSet` có phải là thứ tự được lưu do JPA bảo đảm không?**
+**15. Is `LinkedHashSet` iteration order a persisted order guaranteed by JPA?**
 
-Không. Thứ tự của implementation Java không tự trở thành ordering metadata bền vững trong database.
+No. A Java implementation's iteration order does not become durable ordering metadata in the database.
 
-## 25. Tổng kết
+## 25. Summary
 
-Việc lựa chọn `List`, `Set`, `Collection` và `Map` trong JPA nên được quyết định bởi **ý nghĩa của dữ liệu**:
+Choosing `List`, `Set`, `Collection`, and `Map` in JPA should be driven by **the meaning of the data**:
 
-- **`List`** phù hợp với chuỗi có vị trí và cho phép phần tử trùng. Khi cần lưu thứ tự do người dùng sắp xếp, dùng `@OrderColumn` hoặc mô hình vị trí nghiệp vụ; `@OrderBy` chỉ cung cấp thứ tự dựa trên thuộc tính khi tải.
-- **`Set`** phù hợp với membership không trùng, với điều kiện `equals/hashCode` ổn định và database có constraint phù hợp.
-- **`Collection`** là giao diện tổng quát khi không muốn cam kết index, uniqueness hay key lookup; đừng dùng nó để che giấu invariant nghiệp vụ.
-- **`Map`** phù hợp với truy cập theo key: `@MapKeyColumn` lưu key riêng, `@MapKey(name=...)` lấy key từ thuộc tính entity value, còn `@MapKeyJoinColumn` dành cho key là entity trong mapping thích hợp.
+- **`List`** fits positional sequences that allow duplicates. To persist user-defined order, use `@OrderColumn` or a business position model; `@OrderBy` only provides attribute-based sorting on load.
+- **`Set`** fits non-duplicate membership, provided `equals/hashCode` is stable and the database has appropriate constraints.
+- **`Collection`** is a general interface when you do not want to commit to indexing, uniqueness, or key lookup; do not use it to hide business invariants.
+- **`Map`** fits key-based lookup: `@MapKeyColumn` stores a dedicated key column, `@MapKey(name=...)` derives the key from a value-entity attribute, and `@MapKeyJoinColumn` is for entity keys in appropriate mappings.
 
-Sau khi chọn Java type, cần tiếp tục xác định phần tử là **giá trị hay entity**, bảng/khóa ngoại nào được sử dụng, mapping có cần **order/unique constraint**, quan hệ thuộc **owning side** nào, và khi xóa/thêm phần tử có cần **cascade/orphanRemoval** hay không. Cuối cùng, phải lưu ý rằng collection JPA có thể chứa nhiều phần tử và trở nên rất đắt khi khởi tạo: dùng truy vấn có điều kiện, phân trang và DTO khi tập dữ liệu lớn.
+After choosing the Java type, continue by determining whether elements are **values or entities**, which table/foreign keys are used, whether the mapping needs **order/unique constraints**, which side is the **owning side**, and whether adding/removing elements requires **cascade/orphanRemoval**. Finally, remember that JPA collections can grow large and become expensive to initialize: use filtered queries, pagination, and DTOs for large datasets.
 
-**Một collection tốt không chỉ khiến code dễ thao tác; nó nói đúng điều nghiệp vụ cho phép và điều database phải bảo vệ.**
+**A good collection does not just make code easy to manipulate; it states accurately what the business allows and what the database must protect.**

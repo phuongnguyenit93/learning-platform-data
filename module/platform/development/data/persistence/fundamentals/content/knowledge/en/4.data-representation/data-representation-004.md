@@ -1,17 +1,17 @@
-# Phân biệt tuần tự hóa đối tượng với thiết kế lược đồ lưu trữ
+# Distinguishing Object Serialization from Storage Schema Design
 
-## 1. Hai việc khác nhau trong cùng một luồng dữ liệu
+## 1. Two Different Jobs in the Same Data Flow
 
-Giả sử ứng dụng Java nhận một yêu cầu tạo đơn hàng. Trong bộ nhớ, đơn hàng là một đối tượng chứa mã đơn, ngày tạo, trạng thái và danh sách dòng hàng. Khi gửi phản hồi HTTP, ứng dụng có thể **tuần tự hóa** đối tượng thành JSON. Khi lưu đơn hàng lâu dài, ứng dụng phải quyết định **cấu trúc dữ liệu lưu trữ**: bảng nào, cột nào, kiểu dữ liệu gì, quan hệ và ràng buộc ra sao, truy vấn theo khóa nào, cập nhật trong transaction nào.
+Suppose a Java application receives a request to create an order. In memory, the order is an object holding an order ID, creation date, status, and a list of order lines. When sending an HTTP response, the application can **serialize** the object into JSON. When storing the order long-term, the application must decide the **storage data structure**: which tables, which columns, which data types, what relationships and constraints, which keys to query by, and which transaction performs updates.
 
-Hai hoạt động có thể trông giống nhau vì đều chuyển đổi dữ liệu:
+These two activities can look similar because both transform data:
 
-- Tuần tự hóa (*serialization*) biến một giá trị hoặc đồ thị đối tượng thành một biểu diễn có thể truyền hoặc ghi lại, chẳng hạn JSON, Protocol Buffers, CBOR hoặc một định dạng nhị phân.
-- Thiết kế lược đồ lưu trữ (*storage schema design*) xác định dữ liệu được tổ chức, nhận dạng, kiểm tra, liên kết, tìm kiếm, cập nhật và duy trì bền vững trong hệ lưu trữ ra sao.
+- **Serialization** converts a value or object graph into a transmittable or writable representation, such as JSON, Protocol Buffers, CBOR, or a binary format.
+- **Storage schema design** defines how data is organized, identified, validated, linked, queried, updated, and durably maintained in a storage system.
 
-**Một JSON hợp lệ chưa phải là một lược đồ persistence đủ tốt.** Nó có thể thiếu khóa duy nhất, ràng buộc tham chiếu, cách truy vấn hiệu quả, cách cập nhật đồng thời và quy tắc tiến hóa dữ liệu. Ngược lại, một schema database được thiết kế đúng cũng không tự xác định hình dạng JSON trả cho API.
+**Valid JSON is not yet an adequate persistence schema.** It may lack unique keys, referential constraints, efficient querying paths, concurrent update rules, and data evolution policies. Conversely, a well-designed database schema does not automatically dictate the JSON shape returned by an API.
 
-Ví dụ, Java có thể giữ dữ liệu này:
+For example, Java might hold this data:
 
 ```java
 record OrderLine(
@@ -30,7 +30,7 @@ record Order(
 ) {}
 ```
 
-JSON để trao đổi có thể là:
+The JSON for exchange might look like:
 
 ```json
 {
@@ -55,53 +55,53 @@ JSON để trao đổi có thể là:
 }
 ```
 
-Với database quan hệ, thiết kế có thể dùng một bảng `orders` và một bảng `order_lines`. Mỗi bảng phục vụ cách lưu, khóa và truy vấn riêng. **Không có yêu cầu rằng số class Java, số object JSON và số bảng phải bằng nhau.**
+In a relational database, the design might use an `orders` table and an `order_lines` table. Each table serves its own storage, keys, and queries. **There is no requirement that the number of Java classes, JSON objects, and database tables be equal.**
 
-Chủ đề này thuộc phần **Biểu diễn dữ liệu** của kiến thức về persistence: chọn mô hình lưu trữ theo quy tắc nghiệp vụ, truy vấn, chỉ mục, transaction, khả năng mở rộng và thời gian tồn tại của dữ liệu. Tuần tự hóa là một công cụ trong hệ thống đó; nó không thay thế việc thiết kế dữ liệu.
+This topic belongs to the **Data Representation** part of persistence fundamentals: choosing storage models based on business rules, queries, indexes, transactions, scalability, and data lifespan. Serialization is a tool within that system; it does not replace data design.
 
-## 2. Định nghĩa và ranh giới trách nhiệm
+## 2. Definitions and Responsibility Boundaries
 
-| Khía cạnh | Tuần tự hóa đối tượng | Thiết kế lược đồ lưu trữ |
+| Aspect | Object Serialization | Storage Schema Design |
 |---|---|---|
-| Câu hỏi chính | Biểu diễn một giá trị thành bytes/text và đọc lại như thế nào? | Dữ liệu được lưu, liên kết, kiểm chứng và truy xuất thế nào qua thời gian? |
-| Đầu vào thường gặp | Object Java, DTO, message, cấu trúc dữ liệu | Yêu cầu nghiệp vụ, invariant, kiểu truy vấn, vòng đời và khối lượng dữ liệu |
-| Đầu ra | JSON, XML, CBOR, Protobuf, bytes, snapshot | Bảng/cột/kiểu, document collections, khóa, index, constraint, migration |
-| Cơ chế chính | Encoder/decoder, field mapping, schema của định dạng truyền | DDL, khóa chính/ngoại, ràng buộc, index, transaction, policy |
-| Phạm vi thời gian | Một lần encode/decode hoặc một phiên bản thông điệp | Nhiều phiên bản ứng dụng và thời gian tồn tại của dữ liệu đã lưu |
-| Xử lý trùng lặp | Có thể encode hai object có cùng giá trị | Có thể áp dụng `PRIMARY KEY`, `UNIQUE` hoặc cách nhận dạng phù hợp |
-| Xử lý đồng thời | Bản thân serializer không điều phối các writer | DB và ứng dụng chọn locking, version, isolation, atomic update |
-| Truy vấn | Thường phải decode hoặc dùng công cụ đặc thù để lọc trường | Có cấu trúc truy vấn và chỉ mục theo nhu cầu |
-| Độ bền | Tạo ra bytes không bảo đảm bytes đã được lưu bền vững | Phải xác định commit, log, backup, khôi phục và phạm vi lỗi |
-| Bảo mật | Kiểm soát field được xuất, giới hạn kiểu/đầu vào | Quyền truy cập, mã hóa, lọc dữ liệu, lưu giữ và kiểm toán |
+| Core question | How do we represent a value as bytes/text and read it back? | How is data stored, linked, validated, and retrieved over time? |
+| Typical inputs | Java objects, DTOs, messages, data structures | Business requirements, invariants, query patterns, lifecycle, data volume |
+| Outputs | JSON, XML, CBOR, Protobuf, bytes, snapshots | Tables/columns/types, document collections, keys, indexes, constraints, migrations |
+| Primary mechanisms | Encoder/decoder, field mapping, transport format schema | DDL, primary/foreign keys, constraints, indexes, transactions, policies |
+| Time horizon | A single encode/decode pass or one message version | Multiple application versions and the lifetime of persisted data |
+| Duplicate handling | Can encode two objects with identical values | Can enforce `PRIMARY KEY`, `UNIQUE`, or appropriate identity mechanisms |
+| Concurrency handling | A serializer itself does not coordinate writers | DB and application choose locking, versions, isolation, atomic updates |
+| Querying | Often requires decoding or specialized tools to filter fields | Has query structures and indexes tailored to access needs |
+| Durability | Producing bytes does not guarantee bytes are durably saved | Must define commits, logs, backups, recovery, and failure scope |
+| Security | Controls exposed fields, type/input limits | Access control, encryption, data filtering, retention, and auditing |
 
-Cũng cần phân biệt thêm **schema của dữ liệu truyền** và **schema lưu trữ**. Một hợp đồng JSON Schema hoặc Protobuf có thể quy định tên trường, kiểu, trường bắt buộc và quy tắc tương thích giữa các message. Đó là **schema của thông điệp**, không mặc nhiên là schema quan hệ hoặc quy tắc persistence.
+We must also distinguish between a **transport data schema** and a **storage schema**. A JSON Schema or Protobuf contract can specify field names, types, required fields, and compatibility rules across messages. That is a **message schema**, not automatically a relational schema or persistence rule set.
 
-Ba lớp có thể cùng tồn tại:
+Three layers can coexist:
 
-1. **Domain model / Java object:** Biểu diễn ý nghĩa nghiệp vụ, hành vi và trạng thái đối tượng.
-2. **Transport contract / serialized message:** Biểu diễn dữ liệu trao đổi qua API, file, queue hoặc event.
-3. **Storage model / persisted schema:** Biểu diễn dữ liệu trong hệ lưu trữ để bảo toàn invariant, hỗ trợ truy vấn và phát triển lâu dài.
+1. **Domain model / Java object:** represents business meaning, behavior, and object state.
+2. **Transport contract / serialized message:** represents data exchanged over APIs, files, queues, or events.
+3. **Storage model / persisted schema:** represents data in the storage system to preserve invariants, support queries, and evolve long-term.
 
-Tách ba lớp này cho phép thay đổi API mà không buộc phải thay đổi toàn bộ database, hoặc tối ưu database mà không phá hợp đồng của client.
+Separating these three layers lets you evolve an API without forcing changes across the entire database, or optimize the database without breaking client contracts.
 
-## 3. Tuần tự hóa thực sự làm những gì?
+## 3. What Does Serialization Actually Do?
 
-Quá trình thông thường gồm:
+The typical flow consists of:
 
 ```mermaid
 flowchart LR
-    A["Đối tượng Java / DTO"]
+    A["Java object / DTO"]
     B["Serializer / Encoder"]
-    C["Biểu diễn JSON / bytes"]
-    D["Transport hoặc file / kho lưu"]
+    C["JSON / byte representation"]
+    D["Transport or file / storage"]
     E["Deserializer / Decoder"]
-    F["Đối tượng Java mới"]
+    F["New Java object"]
     A --> B --> C --> D --> E --> F
 ```
 
-Serializer cần biết cách chuyển đổi field, collection, định danh, số, ngày giờ, null và có thể cả kiểu đa hình. Deserializer thực hiện hướng ngược lại: dựng lại **một giá trị trong bộ nhớ** từ biểu diễn bên ngoài.
+A serializer must know how to convert fields, collections, identifiers, numbers, dates/times, nulls, and possibly polymorphic types. A deserializer does the reverse: reconstructing **an in-memory value** from an external representation.
 
-### 3.1. Round-trip không có nghĩa cùng một object
+### 3.1. Round-Trip Does Not Mean the Same Object
 
 ```java
 Order original = buildOrder();
@@ -109,59 +109,59 @@ String json = mapper.writeValueAsString(original);
 Order restored = mapper.readValue(json, Order.class);
 ```
 
-Dù `original` và `restored` có các giá trị tương đương, chúng là **hai đối tượng khác nhau** trong JVM. Tham chiếu bộ nhớ, kết nối database, lock, thread, cache và tài nguyên đang mở thường không được hoặc không nên được tuần tự hóa.
+Even when `original` and `restored` hold equivalent values, they are **two distinct objects** in the JVM. Memory references, database connections, locks, threads, caches, and open resources generally cannot or should not be serialized.
 
-Giá trị round-trip cũng không bảo đảm hoàn toàn bằng nhau nếu serializer bỏ qua field, làm tròn số, thay kiểu, thay timezone hoặc gặp cấu trúc không hỗ trợ. Muốn khẳng định tương đương, phải định nghĩa những thuộc tính nào quan trọng và kiểm thử trên định dạng và phiên bản thư viện thực tế.
+Round-trip values are also not guaranteed to be strictly equal if the serializer drops fields, rounds numbers, alters types, changes timezones, or encounters unsupported structures. To claim equivalence, define which properties matter and test against the actual format and library version.
 
-### 3.2. Đồ thị đối tượng không nhất thiết là cây JSON
+### 3.2. An Object Graph Is Not Necessarily a JSON Tree
 
-Java có thể có các quan hệ hai chiều:
+Java can have bidirectional relationships:
 
 ```text
 Order -> List<OrderLine>
 OrderLine -> Order
 ```
 
-Nếu serializer đi theo mọi tham chiếu, nó có thể tạo vòng lặp vô hạn hoặc thông điệp rất lớn. Những lựa chọn như chỉ xuất ID của quan hệ, cắt một chiều, dùng DTO riêng hoặc cấu hình reference handling giải quyết việc biểu diễn. Quyết định này **không tự nói lên** bảng nào được dùng trong database hoặc khóa ngoại ra sao.
+If a serializer follows every reference, it can trigger infinite loops or huge payloads. Choices such as emitting only relationship IDs, breaking one direction, using dedicated DTOs, or configuring reference handling solve representation issues. Those choices **do not by themselves dictate** which tables are used in the database or how foreign keys are structured.
 
-Hai đối tượng Java riêng rẽ có thể cùng mang một ID nghiệp vụ. Ngược lại, nhiều đường tham chiếu có thể trỏ đến cùng một instance Java. Cần phân biệt:
+Two separate Java objects can share the same business ID. Conversely, multiple reference paths can point to the same Java instance. Distinguish:
 
-- **Object identity:** Có phải cùng instance trong bộ nhớ (`a == b`)?
-- **Value equality:** Có bằng nhau theo logic `equals()` hoặc định nghĩa khác không?
-- **Persistent identity:** Có tham chiếu đến cùng bản ghi hoặc aggregate trong dữ liệu đã lưu không?
+- **Object identity:** is it the same instance in memory (`a == b`)?
+- **Value equality:** are they equal by `equals()` logic or another definition?
+- **Persistent identity:** do they reference the same record or aggregate in stored data?
 
-Một serializer thông thường không tự thực thi quy tắc khóa chính của database.
+A standard serializer does not enforce database primary key rules.
 
-### 3.3. Những quyết định nằm trong định dạng
+### 3.3. Decisions Embedded in the Format
 
-JSON là định dạng trao đổi dữ liệu phổ biến nhưng có hạn chế cần quản lý:
+JSON is a popular interchange format, yet it has limitations that must be managed:
 
-- Số JSON không bắt buộc được parser giữ như `BigDecimal`; một client dùng floating point có thể làm mất độ chính xác.
-- JSON không có kiểu chuẩn riêng cho `UUID`, `Instant`, tiền tệ hoặc enum; hợp đồng phải quy ước cách biểu diễn.
-- Trường **vắng mặt** và trường có giá trị `null` có thể mang ý nghĩa khác nhau khi cập nhật từng phần.
-- Object JSON không được bảo đảm về thứ tự field theo ngữ nghĩa thông thường; không dùng thứ tự JSON để xác định quy tắc nghiệp vụ.
-- Một số serializer có thể bỏ qua giá trị mặc định hoặc field `null`, thay đổi ý nghĩa khi đọc lại nếu không có hợp đồng rõ ràng.
+- JSON numbers do not force parsers to keep `BigDecimal`; a client using floating-point can lose precision.
+- JSON has no dedicated standard types for `UUID`, `Instant`, money, or enums; the contract must establish representation conventions.
+- An **absent** field and a field with `null` may carry different meanings during partial updates.
+- JSON objects carry no general semantic guarantee on field order; never rely on JSON key order for business logic.
+- Some serializers skip default values or `null` fields, changing meaning on read unless explicitly contracted.
 
-Các định dạng khác như Protobuf, Avro hoặc CBOR có cơ chế kiểu dữ liệu, schema hay kích thước khác nhau. Chọn định dạng phù hợp mục đích trao đổi và tương thích, **không suy ra rằng đổi định dạng là đã giải quyết bài toán lưu trữ**.
+Other formats like Protobuf, Avro, or CBOR differ in type systems, schemas, and compactness. Pick a format matching exchange and compatibility needs; **never assume switching formats solves storage design**.
 
-## 4. Vì sao database cần thiết kế schema riêng?
+## 4. Why Does a Database Need Its Own Schema Design?
 
-Một lược đồ lưu trữ phải trả lời nhiều câu hỏi mà JSON không trả lời:
+A storage schema must answer many questions that JSON does not:
 
-1. **Khóa và danh tính:** Làm sao bảo đảm hai thao tác không tạo cùng một đơn hàng?
-2. **Kiểu dữ liệu:** Tiền dùng `DECIMAL/NUMERIC` hay số nguyên đơn vị nhỏ nhất? Thời điểm dùng kiểu gì?
-3. **Quan hệ:** Mỗi dòng hàng thuộc về đơn nào? Xóa đơn có được xóa dòng hàng không?
-4. **Ràng buộc:** Số lượng phải dương, trạng thái chỉ thuộc tập hợp hợp lệ, mã SKU không trống.
-5. **Truy vấn:** Tìm đơn theo khách, theo ngày, theo trạng thái với cách đánh chỉ mục nào?
-6. **Transaction:** Tạo đơn và tất cả dòng hàng có phải commit cùng nhau không?
-7. **Đồng thời:** Hai người sửa cùng đơn thì làm sao tránh lost update?
-8. **Tiến hóa:** Khi thay trạng thái, chia bảng hoặc thêm field, đọc dữ liệu cũ bằng cách nào?
-9. **Bảo mật và lưu giữ:** Ai được đọc dữ liệu nhạy cảm, thời hạn giữ và xóa thế nào?
-10. **Độ bền:** Dữ liệu được commit, backup, phục hồi theo mục tiêu nào?
+1. **Keys and identity:** how do we ensure two operations do not create the same order?
+2. **Data types:** does money use `DECIMAL/NUMERIC` or integer minor units? What type represents timestamps?
+3. **Relationships:** which order does each line belong to? Should deleting an order delete its lines?
+4. **Constraints:** quantity must be positive, status must belong to a valid set, SKU cannot be blank.
+5. **Queries:** how do we find orders by customer, date, and status using proper indexes?
+6. **Transactions:** must creating an order and all its lines commit together?
+7. **Concurrency:** if two users edit the same order, how do we prevent lost updates?
+8. **Evolution:** when changing statuses, splitting tables, or adding fields, how do we read old data?
+9. **Security and retention:** who may read sensitive data, and how long is it retained or deleted?
+10. **Durability:** under what targets is data committed, backed up, and restored?
 
-Lưu nguyên cả JSON vào một cột `TEXT` có thể đáp ứng nhu cầu **lưu một payload**, nhưng không tự giải quyết toàn bộ câu hỏi trên.
+Storing raw JSON in a single `TEXT` column satisfies **storing a payload**, but does not automatically answer all of the questions above.
 
-### 4.1. Ví dụ lược đồ quan hệ cho đơn hàng
+### 4.1. Example Relational Schema for Orders
 
 ```sql
 CREATE TABLE orders (
@@ -187,19 +187,19 @@ CREATE INDEX ix_orders_customer_created
     ON orders (customer_id, created_at DESC);
 ```
 
-Ví dụ dùng PostgreSQL và giả định tất cả giá trong một đơn thuộc cùng `currency`; giới hạn hai chữ số thập phân chỉ phù hợp những loại tiền/quy tắc làm tròn tương ứng. Với hệ thống đa tiền tệ thật, phải thiết kế scale theo đơn vị tiền, làm tròn và đối soát có kiểm chứng.
+This example uses PostgreSQL and assumes all prices in one order share the same `currency`; a two-decimal limit only suits currencies and rounding rules where that applies. Real multi-currency systems must design per-currency scales, rounding, and verified reconciliation.
 
-Những quyết định đáng chú ý:
+Notable design decisions:
 
-- `orders.id` là danh tính lưu trữ; `order_lines` dùng khóa ghép `(order_id, line_no)`.
-- `FOREIGN KEY` buộc dòng hàng tham chiếu một đơn đã tồn tại theo quy tắc transaction.
-- `CHECK` ngăn lưu số lượng âm hoặc bằng 0.
-- `NUMERIC(19, 2)` cho số thập phân chính xác ở scale được chọn; dùng `float`/`double` cho phép tính tiền thường không phù hợp.
-- `version` hỗ trợ optimistic locking khi người dùng chỉnh đơn đồng thời.
-- Chỉ mục `(customer_id, created_at DESC)` hướng tới truy vấn danh sách đơn của một khách theo thời gian; cần kiểm tra bằng kế hoạch truy vấn và số liệu tải thực.
-- Chưa đặt `ON DELETE CASCADE` vì xóa đơn phải theo quy tắc nghiệp vụ và chính sách lưu giữ, không nên suy ra từ quan hệ object.
+- `orders.id` is the persistent identity; `order_lines` uses a composite key `(order_id, line_no)`.
+- `FOREIGN KEY` requires lines to reference an existing order according to transactional rules.
+- `CHECK` prevents storing zero or negative quantities.
+- `NUMERIC(19, 2)` provides exact decimals at the chosen scale; `float`/`double` are typically unsuitable for monetary math.
+- `version` supports optimistic locking when users edit an order concurrently.
+- The index `(customer_id, created_at DESC)` targets querying a customer's orders chronologically; verify with query plans and realistic workload metrics.
+- `ON DELETE CASCADE` is omitted because order deletion must follow business rules and retention policies, not be inferred from object composition.
 
-Có thể tính tổng tiền khi truy vấn:
+Totals can be computed at query time:
 
 ```sql
 SELECT o.id,
@@ -211,15 +211,15 @@ WHERE o.id = :order_id
 GROUP BY o.id, o.currency;
 ```
 
-Tổng tiền là một giá trị **dẫn xuất**; nếu lưu cả `total_amount` trong bảng `orders` để tối ưu, phải có cơ chế giữ nó nhất quán với `order_lines` khi thêm, sửa hoặc xóa dòng hàng. Không phải cứ field có trong Java là phải có cột tương ứng.
+Total amount is a **derived** value; if `total_amount` is also stored in `orders` for optimization, there must be a mechanism keeping it consistent with `order_lines` on every insert, update, or delete. Not every field in Java requires a corresponding column.
 
-### 4.2. Schema làm được điều serializer không làm
+### 4.2. What a Schema Does That a Serializer Cannot
 
-Cùng một JSON có thể được gửi hai lần. Serializer sẽ encode hai lần bình thường. Database có khóa `PRIMARY KEY` và quy tắc transaction có thể ngăn tạo hai hàng `orders` mang cùng `id`.
+The same JSON can be submitted twice. A serializer will encode it twice without issue. A database with a `PRIMARY KEY` and transaction rules prevents inserting two `orders` rows with the same `id`.
 
-Nếu client gửi dòng hàng có `quantity = -5`, JSON vẫn có thể đúng cú pháp. Bean Validation ở Java và `CHECK(quantity > 0)` ở database thực thi các lớp quy tắc khác nhau. Validation ở API cải thiện thông báo lỗi; constraint tại nguồn ghi bảo vệ dữ liệu khỏi những đường nhập khác.
+If a client sends a line with `quantity = -5`, the JSON may still be syntactically valid. Bean Validation in Java and `CHECK(quantity > 0)` in the database enforce rules at different layers. API validation improves error feedback; write-boundary constraints protect data even from other ingestion paths.
 
-Một schema SQL cũng hỗ trợ truy vấn chọn lọc:
+A SQL schema also supports selective querying:
 
 ```sql
 SELECT o.id, o.created_at
@@ -229,11 +229,11 @@ ORDER BY o.created_at DESC
 LIMIT 20;
 ```
 
-Chỉ cần khóa và một vài cột, database không phải đọc/giải mã mọi dòng hàng thành một object `Order` đầy đủ. Một hệ lưu trữ chỉ chứa các blob JSON nén có thể cần đọc nhiều dữ liệu hơn nếu không có chỉ mục hoặc khả năng truy vấn nội dung phù hợp.
+Needing only the key and a couple of columns, the database avoids reading and decoding all order lines into full `Order` objects. A store holding only compressed JSON blobs may have to read far more data without suitable indexing or content-querying features.
 
-## 5. Ví dụ Java: DTO và JSON là hợp đồng trao đổi
+## 5. Java Example: DTOs and JSON Are the Interchange Contract
 
-Với API, nên có DTO được thiết kế cho những dữ liệu client cần, thay vì tuần tự hóa nguyên entity JPA:
+For APIs, use DTOs tailored to what clients need instead of serializing JPA entities directly:
 
 ```java
 import java.math.BigDecimal;
@@ -257,7 +257,7 @@ record OrderView(
 ) {}
 ```
 
-Ví dụ với Jackson 2 và module hỗ trợ kiểu thời gian Java:
+Example using Jackson 2 with the Java time module:
 
 ```java
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -271,21 +271,21 @@ String json = mapper.writeValueAsString(orderView);
 OrderView copy = mapper.readValue(json, OrderView.class);
 ```
 
-Ví dụ giả định đã khai báo `orderView` là một giá trị hợp lệ và dùng phiên bản Jackson hỗ trợ Java records. Thư viện và cấu hình thực tế quyết định định dạng ngày giờ, số, null và hành vi đọc field lạ. Vì thế cần **hợp đồng JSON và test tương thích**, không phụ thuộc hoàn toàn vào cấu hình serializer mặc định.
+This snippet assumes `orderView` is declared with a valid value and uses a Jackson version supporting Java records. The actual library and configuration determine date/time formatting, numbers, nulls, and unknown-field handling. Therefore, maintain a **JSON contract and compatibility tests** rather than relying blindly on default serializer settings.
 
-### 5.1. Tại sao không trả trực tiếp entity JPA?
+### 5.1. Why Not Return JPA Entities Directly?
 
-Entity thường chứa chi tiết chỉ dành cho persistence:
+Entities often contain persistence-only details:
 
-- Quan hệ hai chiều có thể dẫn tới vòng tham chiếu khi tuần tự hóa.
-- Quan hệ `LAZY` có thể bị truy cập ngoài transaction hoặc gây nhiều truy vấn không mong muốn.
-- Field nội bộ như version, khóa ngoại, trạng thái duyệt hoặc dữ liệu nhạy cảm có thể bị lộ.
-- Thay schema hoặc ORM mapping có thể vô tình làm đổi API công khai.
-- Khi nhận JSON vào entity trực tiếp, client có thể gán những field server phải kiểm soát (ví dụ `status`, `ownerId`, `role`).
+- Bidirectional relationships can trigger circular reference errors during serialization.
+- `LAZY` associations may be accessed outside a transaction or cause unwanted extra queries.
+- Internal fields like version, foreign keys, approval flags, or sensitive data can leak.
+- Changing schemas or ORM mappings can accidentally break the public API.
+- Deserializing JSON straight into an entity lets clients bind fields the server must control (such as `status`, `ownerId`, `role`).
 
-Tách DTO đầu vào, domain model và entity persistence giúp mỗi lớp có quy tắc rõ ràng. DTO chỉ nhận trường được phép thay đổi; service kiểm tra quyền, invariant và tạo lệnh ghi thích hợp.
+Separating input DTOs, domain models, and persistence entities keeps each layer's rules clear. DTOs accept only mutable input fields; services enforce permissions, invariants, and issue appropriate writes.
 
-### 5.2. Không đồng nhất “decode được” với “hợp lệ nghiệp vụ”
+### 5.2. Do Not Equate "Decodable" with "Business-Valid"
 
 ```json
 {
@@ -295,22 +295,22 @@ Tách DTO đầu vào, domain model và entity persistence giúp mỗi lớp có
 }
 ```
 
-JSON trên đúng cú pháp và có thể được deserialize thành object. Nhưng số lượng và giá âm trái quy tắc mua hàng. Sau khi decode, ứng dụng phải validate theo nghiệp vụ, kết hợp constraint tại database.
+The JSON above is syntactically valid and deserializes cleanly into an object. Yet negative quantities and prices violate purchasing rules. After decoding, the application must run business validation alongside database constraints.
 
-Tương tự, JSON có trường `customerId` hợp lệ về dạng UUID vẫn chưa chứng minh người gọi có quyền đọc hoặc tạo đơn cho khách đó.
+Similarly, JSON carrying a syntactically valid UUID `customerId` does not prove the caller is authorized to read or create orders for that customer.
 
-## 6. Từ Java object xuống các bảng: mapping và transaction
+## 6. From Java Objects Down to Tables: Mapping and Transactions
 
-Một object `Order` chứa danh sách dòng hàng. Trong schema trên, việc lưu một đơn mới cần:
+An `Order` object holds a list of lines. Under the schema above, persisting a new order requires:
 
-1. Kiểm tra dữ liệu và quyền tạo đơn.
-2. Chèn một hàng vào `orders`.
-3. Chèn các hàng vào `order_lines` với cùng `order_id`.
-4. Commit **một transaction** để không có đơn mới chỉ chứa một phần dòng hàng.
+1. Validating the input and permission to create an order.
+2. Inserting one row into `orders`.
+3. Inserting rows into `order_lines` with the same `order_id`.
+4. Committing **a single transaction** so no order exists with only a subset of its lines.
 
-Mọi thao tác cần một ranh giới transaction khi yêu cầu nghiệp vụ là **tạo toàn bộ đơn hoặc không tạo**.
+All operations require a transaction boundary when the business rule is **create the entire order or nothing**.
 
-### 6.1. Mẫu JDBC ghi đơn và các dòng hàng
+### 6.1. JDBC Pattern for Writing an Order and Its Lines
 
 ```java
 import javax.sql.DataSource;
@@ -398,34 +398,34 @@ public final class OrderWriter {
 }
 ```
 
-Mẫu này là ví dụ JDBC với PostgreSQL, Java hỗ trợ text block và record. Nó không phải một hệ thống tạo đơn đầy đủ: chưa có kiểm tra tồn kho, idempotency key từ API, quyền khách hàng, các quy tắc thanh toán, tax hoặc giới hạn kích thước danh sách. Những điều đó phải được thiết kế phù hợp hợp đồng nghiệp vụ.
+This snippet is a PostgreSQL JDBC example on a Java version supporting text blocks and records. It is not a complete order-creation system: it lacks inventory checks, API idempotency keys, customer authorization, payment rules, taxes, or list size bounds. Those must be designed per the business contract.
 
-Điểm cần quan sát là **mapping giữa hai lớp**, không có hàm “serialize object sang SQL” thần kỳ:
+Notice the **mapping between two layers**—there is no magical "serialize object to SQL" function:
 
-- Field `id` và `customerId` của lệnh tạo trở thành khóa ở bảng cha.
-- Mỗi `NewOrderLine` trở thành một hàng ở bảng con.
-- Kiểu `BigDecimal` được gán bằng `setBigDecimal()` vào `NUMERIC`; database vẫn thực thi kiểu và constraint của mình.
-- Nếu một dòng hàng sai khóa ghép, kiểu dữ liệu hoặc ràng buộc, transaction rollback cả phần header và lines.
-- Batch giúp giảm số lần round-trip SQL cho nhiều dòng nhưng vẫn cần transaction và xử lý lỗi đúng.
+- `id` and `customerId` from the command become parent table keys.
+- Each `NewOrderLine` becomes a row in the child table.
+- `BigDecimal` is bound via `setBigDecimal()` into `NUMERIC`; the database still enforces its own type and constraints.
+- If one line violates the composite key, data type, or constraints, the transaction rolls back both the header and all lines.
+- Batching reduces SQL round-trips across multiple lines, yet still requires transactions and proper error handling.
 
-Việc `commit()` trả về thành công là mốc ứng dụng thường dùng để xác nhận lưu hoàn tất theo cấu hình của database. Nếu kết nối mất ngay trong `commit()`, kết quả **có thể không xác định**; không nên retry bằng một ID đơn mới rồi vô tình tạo trùng nghiệp vụ.
+`commit()` returning successfully is the milestone applications typically use to confirm persistence per database settings. If the connection drops right inside `commit()`, the outcome **may be indeterminate**; never retry with a new order ID and accidentally create duplicate business records.
 
-### 6.2. Đọc thành object là một phép ánh xạ ngược
+### 6.2. Reading into Objects Is a Reverse Mapping
 
-Để dựng lại `OrderView`, repository có thể:
+To reconstruct `OrderView`, a repository can:
 
-- Truy vấn một hàng `orders` theo `id`.
-- Truy vấn tất cả `order_lines` với cùng `order_id`, sắp xếp theo `line_no`.
-- Chuyển kiểu SQL sang `UUID`, `Instant`, `BigDecimal` và danh sách DTO.
-- Trả về DTO cho serializer JSON.
+- Query a single `orders` row by `id`.
+- Query all `order_lines` with that `order_id`, ordered by `line_no`.
+- Convert SQL types into `UUID`, `Instant`, `BigDecimal`, and the DTO list.
+- Return the DTO to the JSON serializer.
 
-Một số query có thể gộp bằng join; nhưng cần kiểm soát hiện tượng **N+1 query** khi ORM hoặc code đọc nhiều đơn và lần lượt tải lines của từng đơn.
+Some queries can be combined with joins; however, guard against **N+1 queries** when an ORM or manual code fetches many orders and loads lines one by one.
 
-Định dạng JSON bên ngoài có thể giữ nguyên khi query được tối ưu bằng join, projection hoặc batching. Đây chính là lợi ích của việc tách transport contract khỏi storage schema.
+The external JSON format can remain stable even as queries are optimized using joins, projections, or batching. That is the core benefit of decoupling the transport contract from the storage schema.
 
-## 7. JPA/Hibernate là mapping, chưa phải toàn bộ thiết kế dữ liệu
+## 7. JPA/Hibernate Is Mapping, Not the Entire Data Design
 
-JPA cho phép mô tả tương quan giữa entity Java và database:
+JPA lets you describe correlations between Java entities and database tables:
 
 ```java
 @Entity
@@ -444,22 +444,22 @@ class OrderEntity {
 }
 ```
 
-Ví dụ rút gọn để minh họa annotation; entity thực tế còn cần đầy đủ constructor, phương thức và mapping các cột khác.
+This snippet is condensed to illustrate annotations; real entities also need proper constructors, methods, and mappings for all other columns.
 
-Annotation như `@Table`, `@Column`, `@OneToMany` hay `@Version` giúp ORM biết cách đọc/ghi, nhưng **không thay thế quá trình thiết kế schema, migration, constraint và chỉ mục**. Ví dụ:
+Annotations like `@Table`, `@Column`, `@OneToMany`, or `@Version` tell the ORM how to read/write, yet **do not replace schema design, migrations, constraints, and indexes**. For instance:
 
-- Một thuộc tính `List<OrderLine>` phải được ánh xạ thành bảng con, bảng nối, cột JSON hoặc một cách lưu khác dựa trên yêu cầu.
-- `@Column(nullable = false)` có thể góp phần sinh DDL hoặc metadata ORM, nhưng cơ sở dữ liệu đang chạy vẫn cần kiểm chứng đã có `NOT NULL` tương ứng.
-- Trường phiên bản `@Version` hỗ trợ phát hiện cập nhật xung đột khi ORM thực hiện update đúng cách; nó không ngăn mọi race của một hệ thống có các đường ghi ngoài ORM.
-- Sinh schema tự động lúc khởi động tiện cho ví dụ hoặc môi trường thử nghiệm, nhưng hệ thống production cần thay đổi có version, đánh giá tác động và kiểm chứng dữ liệu cũ.
+- A `List<OrderLine>` property must be mapped to a child table, join table, JSON column, or another representation based on requirements.
+- `@Column(nullable = false)` can assist DDL generation or ORM metadata, yet the running database must still be verified to carry the actual `NOT NULL` constraint.
+- `@Version` detects conflicting updates when the ORM issues updates properly; it does not prevent races from write paths bypassing the ORM.
+- Automatic schema generation at startup is handy for samples or test environments, while production systems need versioned changes, impact analysis, and legacy data verification.
 
-Khi dùng ORM, trạng thái entity **managed**, đã `flush()` và đã `commit()` là những mốc khác nhau. ORM có thể sinh `INSERT` hoặc `UPDATE` khi flush, song dữ liệu chưa commit vẫn có thể rollback. Serializer đọc object managed ngay sau sửa field không chứng minh trạng thái đó đã được lưu thành công.
+When using an ORM, **managed** entity state, flushed (`flush()`), and committed (`commit()`) are distinct milestones. An ORM can emit `INSERT` or `UPDATE` on flush, yet uncommitted data can still roll back. Serializing a managed object immediately after mutating a field does not prove that state has been durably saved.
 
-## 8. Khi nào lưu JSON trong database là hợp lý?
+## 8. When Is Storing JSON in the Database Reasonable?
 
-Không nên hiểu rằng “đúng schema” luôn có nghĩa mọi trường đều phải tách thành cột quan hệ. PostgreSQL `JSONB` và các document database có thể rất phù hợp với dữ liệu linh hoạt.
+Do not assume "proper schema" always means splitting every single attribute into relational columns. PostgreSQL `JSONB` and document databases can fit flexible data very well.
 
-Ví dụ metadata của nhà vận chuyển:
+Example carrier metadata:
 
 ```sql
 CREATE TABLE shipments (
@@ -472,19 +472,19 @@ CREATE TABLE shipments (
 );
 ```
 
-Các thuộc tính như `order_id`, `carrier` và mã tracking được tìm kiếm thường xuyên có thể là cột có kiểu và ràng buộc rõ. `attributes` chứa dữ liệu phụ ít ổn định theo từng nhà vận chuyển.
+Frequently searched attributes such as `order_id`, `carrier`, and tracking code can be strongly typed and constrained columns. `attributes` holds variable auxiliary details per carrier.
 
-Nếu truy vấn một field JSON nhiều lần, có thể cân nhắc index phù hợp với query thực tế:
+If a JSON field is queried often, consider an index suited to the actual queries:
 
 ```sql
--- Ví dụ minh họa index biểu thức cho phép so sánh theo một key JSONB.
+-- Illustrative expression index supporting comparisons on a JSONB key.
 CREATE INDEX ix_shipments_external_region
     ON shipments ((attributes ->> 'region'));
 ```
 
-Index này chỉ hữu ích với kiểu truy vấn có thể khai thác biểu thức đó; phải kiểm tra `EXPLAIN`, kích thước index và dữ liệu. Trước khi thêm index, cần xác định field có đủ ổn định, dữ liệu có đủ phân biệt và write amplification có chấp nhận được không.
+This index helps only for queries able to use that expression; verify with `EXPLAIN`, index size, and real data. Before adding an index, ensure the field is sufficiently stable, selective, and that write amplification is acceptable.
 
-### 8.1. Những giới hạn khi lưu cả object như một blob
+### 8.1. Limitations of Storing an Entire Object as One Blob
 
 ```sql
 CREATE TABLE order_payloads (
@@ -493,34 +493,34 @@ CREATE TABLE order_payloads (
 );
 ```
 
-Schema này vẫn có thể hợp lệ với một số use case như snapshot hoặc tài liệu hiếm khi cần truy vấn chi tiết. Nhưng nếu toàn bộ đơn hàng chỉ có `payload`, các câu hỏi xuất hiện:
+This schema may still be valid for use cases like snapshots or documents rarely queried internally. Yet if all of an order lives only in `payload`, questions arise:
 
-- Muốn lọc theo khách và ngày tạo, index nào cần có?
-- Làm sao bảo đảm `quantity > 0` cho từng dòng hàng?
-- Làm sao giữ quan hệ đến khách hàng, sản phẩm và quyền truy cập?
-- Hai tiến trình cùng sửa các field khác nhau trong một document thì giải quyết xung đột thế nào?
-- Khi đổi tên `unitPrice`, dữ liệu JSON cũ phải đọc và di trú ra sao?
-- Cập nhật một phần document có làm tăng chi phí ghi, kích thước log hoặc cạnh tranh không?
+- To filter by customer and creation date, what indexes are needed?
+- How do you enforce `quantity > 0` for every order line?
+- How do you maintain referential links to customers, products, and access permissions?
+- If two processes edit different fields in the same document concurrently, how are conflicts resolved?
+- When renaming `unitPrice`, how are legacy JSON records read and migrated?
+- Do partial document updates increase write overhead, WAL size, or contention?
 
-Một hệ quản trị document có thể hỗ trợ validation, index và atomic operation mạnh theo từng document. Vấn đề không phải JSON “kém hơn SQL”, mà là **chọn mô hình lưu trữ có cơ chế bảo vệ invariant và kiểu truy vấn phù hợp**.
+A document DBMS may support document-level validation, indexing, and atomic operations. The point is not that JSON is "inferior to SQL," but rather **choosing a storage model whose invariant protection and query capabilities match the workload**.
 
-### 8.2. Bảng định hướng lựa chọn
+### 8.2. Selection Guidelines
 
-| Đặc điểm dữ liệu | Mô hình thường cân nhắc | Lý do |
+| Data Characteristics | Commonly Considered Model | Reason |
 |---|---|---|
-| Đơn hàng, số dư, hóa đơn, nhiều quan hệ và constraint | Bảng quan hệ có khóa/transaction | Phù hợp truy vấn, quan hệ và quy tắc nhất quán |
-| Metadata linh hoạt, ít phụ thuộc chéo | `JSONB`/document | Dễ thêm trường, giữ các thuộc tính tùy biến |
-| Event đã phát, phải đọc lại theo thứ tự nghiệp vụ | Event store hoặc log với hợp đồng event | Giữ lịch sử thay đổi, cần schema/version và retention |
-| File ảnh/tài liệu lớn | Object storage + metadata trong DB | Phù hợp dung lượng và cách phân phối, cần quản lý tính nhất quán giữa hai nơi |
-| Cache hoặc session ngắn hạn | Key-value store + TTL | Tập trung truy cập nhanh, không tự thay thế nguồn dữ liệu bền |
+| Orders, balances, invoices, rich relationships and constraints | Relational tables with keys/transactions | Suits querying, relationships, and consistency rules |
+| Flexible metadata, low cross-entity coupling | `JSONB`/document | Easy field additions, preserves custom attributes |
+| Emitted events read in business order | Event store or log with event contracts | Preserves change history; requires schema/version and retention |
+| Large images/documents | Object storage + DB metadata | Suits large footprints and distribution; requires cross-store consistency |
+| Short-lived cache or session state | Key-value store + TTL | Optimized for fast access; does not replace durable source of truth |
 
-Không chọn mô hình chỉ vì object Java “trông giống document”. Phải bắt đầu từ truy vấn, tần suất cập nhật, tính đúng đắn, bảo mật, sao lưu và khả năng mở rộng.
+Never choose a model merely because a Java object "looks like a document." Start from queries, update frequency, correctness guarantees, security, backups, and scalability.
 
-## 9. Schema của object và schema lưu trữ thay đổi theo các nhịp khác nhau
+## 9. Object Schemas and Storage Schemas Change at Different Cadences
 
-Ứng dụng Java có thể ra phiên bản mới hằng tuần, API có client cũ, và database có dữ liệu nhiều năm tuổi. Vì vậy một field trong object có thể được thêm, đổi tên hoặc xóa mà không thể thay đổi đồng thời mọi nơi.
+Java applications can release weekly, APIs serve older clients, and databases hold years-old records. Thus a field in an object can be added, renamed, or removed without being able to update everywhere simultaneously.
 
-Ví dụ phiên bản đầu dùng:
+Suppose the initial version uses:
 
 ```json
 {
@@ -529,7 +529,7 @@ Ví dụ phiên bản đầu dùng:
 }
 ```
 
-Phiên bản sau thêm `requestedDeliveryDate`:
+A later version adds `requestedDeliveryDate`:
 
 ```json
 {
@@ -539,42 +539,42 @@ Phiên bản sau thêm `requestedDeliveryDate`:
 }
 ```
 
-Thay đổi này liên quan đến **ba quyết định độc lập**:
+This change involves **three independent decisions**:
 
-1. **Java model:** Thêm field, đặt kiểu `LocalDate`, định nghĩa có thể vắng mặt hay không.
-2. **Hợp đồng JSON:** Client cũ có chấp nhận trường mới không? Server mới đọc payload cũ thiếu field theo quy tắc nào?
-3. **Storage schema:** Có cần cột mới, default, index, constraint, backfill hoặc giữ trong JSONB không?
+1. **Java model:** add the field, type it as `LocalDate`, define whether it can be absent.
+2. **JSON contract:** do old clients tolerate the new field? How does the new server interpret legacy payloads missing it?
+3. **Storage schema:** is a new column, default, index, constraint, backfill, or JSONB entry needed?
 
-Không thể chỉ thêm field vào record Java rồi khẳng định mọi dữ liệu đã lưu đều tương thích.
+You cannot simply add a field to a Java record and assume all persisted data is compatible.
 
-### 9.1. Expand–migrate–contract cho database
+### 9.1. Expand–Migrate–Contract for Databases
 
-Một kế hoạch triển khai an toàn thường chia nhiều giai đoạn:
+A safe rollout plan typically spans multiple phases:
 
-**Expand — mở rộng schema tương thích:**
+**Expand — extend the schema compatibly:**
 
 ```sql
 ALTER TABLE orders
 ADD COLUMN requested_delivery_date DATE;
 ```
 
-Cột ban đầu cho phép `NULL` để bản ghi cũ và phiên bản ứng dụng cũ tiếp tục hoạt động. Nếu cần index cho truy vấn ngày giao hàng, lập kế hoạch tạo index sau khi có số liệu truy vấn; với bảng lớn, đánh giá ảnh hưởng DDL và chiến lược tạo index phù hợp PostgreSQL.
+Initially allow `NULL` so existing rows and older application versions continue working. If querying by delivery date needs an index, schedule index creation based on query telemetry; on large tables, assess DDL impact and safe PostgreSQL indexing strategies.
 
-**Migrate — ứng dụng và dữ liệu cũ:**
+**Migrate — applications and legacy data:**
 
-- Triển khai code **đọc được cả khi field thiếu**.
-- Với đơn mới, ghi ngày giao hàng khi nghiệp vụ yêu cầu.
-- Backfill dữ liệu cũ nếu có nguồn xác định và quy tắc chuyển đổi rõ; tránh tự bịa ngày giao hàng cho các đơn không có thông tin.
-- Theo dõi số bản ghi còn thiếu và các phiên bản ứng dụng đang hoạt động.
-- Nếu đổi tên field, duy trì giai đoạn đọc/ghi tương thích có chủ đích; tránh cho hai phiên bản code hiểu khác nhau về nguồn dữ liệu chính.
+- Deploy code that **tolerates the field being missing**.
+- For new orders, write the delivery date when business rules require it.
+- Backfill old records only if a reliable source and clear conversion rule exist; avoid fabricating delivery dates for orders lacking data.
+- Monitor remaining missing rows and active application versions.
+- If renaming a field, run an intentional dual-compatibility window; avoid letting two code versions disagree on the authoritative source.
 
-**Contract — siết ràng buộc hoặc bỏ đường cũ:**
+**Contract — tighten constraints or drop old paths:**
 
-Khi đã xác minh tất cả bản ghi cần thiết có giá trị và không còn writer cũ, mới cân nhắc áp `NOT NULL` hoặc bỏ cột cũ. Không áp constraint chỉ vì entity Java mới có annotation `@NotNull`.
+Only after verifying all required rows have values and no old writers remain should you consider enforcing `NOT NULL` or dropping legacy columns. Never apply constraints solely because a new Java entity carries `@NotNull`.
 
-### 9.2. Version của message khác version của database
+### 9.2. Message Versions Differ from Database Versions
 
-Một sự kiện trong broker được lưu lâu dài có thể dùng:
+An event retained long-term in a broker might use:
 
 ```json
 {
@@ -587,126 +587,126 @@ Một sự kiện trong broker được lưu lâu dài có thể dùng:
 }
 ```
 
-`schemaVersion` trên diễn tả hợp đồng **event payload**, không nhất thiết trùng với phiên bản migration SQL hay version của ứng dụng. Consumer phải biết cách đọc những phiên bản còn tồn tại trong retention của broker, event store hoặc archive.
+`schemaVersion` above describes the **event payload** contract, which need not match SQL migration numbers or application release versions. Consumers must be able to read every version still present within broker retention, event stores, or archives.
 
-Các quy tắc thường cân nhắc:
+Rules to consider:
 
-- Thêm field tùy chọn dễ tương thích hơn với reader cho phép bỏ qua field mới.
-- Xóa/đổi tên field hoặc đổi ý nghĩa có thể phá consumer; cần version và chiến lược chuyển đổi.
-- Trường bắt buộc mới có thể khiến message cũ không deserialize được nếu không có default hợp lệ.
-- Dữ liệu đã lưu không tự được chuyển đổi khi deploy phiên bản Java mới.
-- Nếu schema có hợp đồng nghiêm ngặt, dùng kiểm tra tương thích tự động trên schema/message khi phát hành.
+- Adding optional fields is more compatible with readers configured to ignore unknown fields.
+- Removing/renaming fields or altering semantics can break consumers; version and transition carefully.
+- New required fields can make old messages fail deserialization without valid defaults.
+- Persisted data does not magically convert itself when a new Java version deploys.
+- Where schemas carry strict contracts, run automated compatibility checks on schemas/messages during release.
 
-## 10. Những kiểu dữ liệu cần thiết kế có chủ đích
+## 10. Data Types Requiring Deliberate Design
 
-### 10.1. Tiền và số
+### 10.1. Money and Numbers
 
-`BigDecimal("19.90")` biểu diễn số thập phân chính xác trong Java; database có thể lưu bằng `NUMERIC(19,2)`. JSON chỉ có kiểu số chung, client có thể parse qua `double`, nên hệ thống cần hợp đồng rõ ràng về **độ chính xác, đơn vị, làm tròn và giới hạn**.
+`BigDecimal("19.90")` represents exact decimal numbers in Java; a database can store `NUMERIC(19,2)`. JSON only has a generic number type that clients may parse as `double`, so the system needs an explicit contract for **precision, units, rounding, and bounds**.
 
-Một cách khác là lưu tiền theo số nguyên đơn vị nhỏ nhất, nhưng quy tắc chuyển đổi khác nhau theo tiền tệ. Chọn một cách, ghi rõ trên schema và kiểm thử ở các ranh giới Java/JSON/database; đừng trộn các cách biểu diễn mà không có chuyển đổi tường minh.
+Another option is storing money as integer minor units, though conversion scales vary by currency. Pick one approach, document it in the schema, and test across Java/JSON/database boundaries; never mix representations without explicit conversion.
 
-### 10.2. Thời gian
+### 10.2. Time
 
-- Java `Instant`: một thời điểm tuyệt đối.
-- PostgreSQL `TIMESTAMPTZ`: lưu thời điểm có ngữ nghĩa múi giờ theo cơ chế DBMS; kết quả hiển thị phụ thuộc timezone của session.
-- JSON ISO 8601: hợp đồng định dạng và offset phải rõ.
-- `LocalDate`: ngày lịch, không phải một thời điểm UTC.
+- Java `Instant`: an absolute point in time.
+- PostgreSQL `TIMESTAMPTZ`: stores a point in time with timezone semantics per the DBMS; display output depends on session timezone.
+- JSON ISO 8601: format and offset rules must be explicit.
+- `LocalDate`: a calendar date, not a UTC instant.
 
-Không dùng chuỗi không có múi giờ để biểu diễn một sự kiện phải sắp xếp chính xác toàn cầu. Những dữ liệu như “ngày sinh” hoặc “ngày giao hàng theo lịch địa phương” lại có thể phù hợp với `DATE` hơn `TIMESTAMPTZ`.
+Never use timezone-less strings to represent events requiring accurate global ordering. Conversely, data like "date of birth" or "local calendar delivery date" fits `DATE` better than `TIMESTAMPTZ`.
 
-### 10.3. Null, missing và default
+### 10.3. Null, Missing, and Default
 
-Trong Java, field reference có thể là `null`. Với JSON, **thiếu key** khác với `"key": null`. Với SQL, `NULL` có ngữ nghĩa ba giá trị và tương tác với `DEFAULT`, `NOT NULL`, `UNIQUE` theo quy tắc DBMS.
+In Java, reference fields can be `null`. In JSON, a **missing key** differs from `"key": null`. In SQL, `NULL` uses three-valued logic and interacts with `DEFAULT`, `NOT NULL`, and `UNIQUE` according to DBMS rules.
 
-Ví dụ PATCH địa chỉ:
+Example address PATCH:
 
 ```json
 {}
 ```
 
-có thể nghĩa là “không thay đổi địa chỉ”, trong khi:
+may mean "leave address unchanged," whereas:
 
 ```json
 {"addressLine2": null}
 ```
 
-có thể nghĩa là “xóa địa chỉ phụ”. Nếu deserialize cả hai thành cùng một Java field `null` và lưu đè, API sẽ mất ý nghĩa. Dùng DTO cập nhật có khả năng phân biệt *absent* với *explicit null* khi nghiệp vụ cần.
+may mean "clear secondary address." If both deserialize into the same Java `null` field and overwrite the database, the API loses distinction. Use update DTOs capable of distinguishing *absent* from *explicit null* when business logic requires it.
 
-### 10.4. Enum và quy tắc nghiệp vụ
+### 10.4. Enums and Business Rules
 
-Enum Java `OrderStatus.NEW` có thể serialize thành `"NEW"`. Nhưng database vẫn cần giới hạn giá trị hợp lệ và kiểm soát chuyển trạng thái, chẳng hạn `NEW → CONFIRMED` hoặc `NEW → CANCELLED`.
+Java enum `OrderStatus.NEW` can serialize as `"NEW"`. Yet the database still needs to restrict valid values and enforce state transitions, such as `NEW → CONFIRMED` or `NEW → CANCELLED`.
 
-Nếu một ứng dụng cũ đọc trạng thái `REFUNDED` do ứng dụng mới ghi, việc deserialize vào enum cũ có thể thất bại. Thiết kế cần xem xét quy tắc mở rộng trạng thái, cơ chế hiển thị fallback hay phiên bản hợp đồng, thay vì coi thay đổi enum chỉ là sửa một class.
+If an older application reads `REFUNDED` written by a newer release, deserializing into the old enum can fail. Design enum extension rules, fallback display behavior, or contract versioning rather than treating enum edits as merely editing a class.
 
-## 11. Tính đúng đắn và bảo mật ở từng ranh giới
+## 11. Correctness and Security at Every Boundary
 
-Việc dữ liệu qua được serializer không chứng minh dữ liệu an toàn để lưu hoặc công bố.
+Passing through a serializer does not prove data is safe to store or publish.
 
-### 11.1. Không deserialize đối tượng Java không tin cậy bằng cơ chế native một cách tùy tiện
+### 11.1. Never Arbitrarily Deserialize Untrusted Data with Java Native Serialization
 
-Java native serialization (`Serializable`, `ObjectInputStream`) có rủi ro bảo mật khi đọc bytes từ nguồn không tin cậy: deserialization có thể kích hoạt hành vi của class/gadget ngoài ý muốn, gây từ chối dịch vụ hoặc lỗ hổng nghiêm trọng nếu phụ thuộc và cấu hình dễ bị khai thác.
+Java native serialization (`Serializable`, `ObjectInputStream`) carries security risks when reading bytes from untrusted sources: deserialization can trigger unintended class/gadget behavior, causing denial of service or severe vulnerabilities when exploitable dependencies and configurations are present.
 
-Đối với API và message từ bên ngoài, thường ưu tiên định dạng và decoder có hợp đồng dữ liệu rõ, giới hạn kích thước/độ sâu, allowlist kiểu nếu có đa hình và validation sau decode. Nếu hệ thống buộc phải đọc dữ liệu native đã tồn tại, cần đánh giá nguồn dữ liệu, giới hạn lớp được phép đọc và có kế hoạch chuyển đổi định dạng.
+For external APIs and messages, prefer formats and decoders with explicit data contracts, size/depth bounds, type allowlists if polymorphic, and post-decode validation. If a system must read legacy native-serialized data, evaluate the source, restrict allowed classes, and plan a format migration.
 
-### 11.2. Chống lộ dữ liệu và mass assignment
+### 11.2. Preventing Data Exposure and Mass Assignment
 
-Nếu entity có field `passwordHash`, `internalNote` hoặc `isAdmin`, việc serializer tự xuất tất cả getter có thể làm lộ thông tin. Ngược lại, việc nhận JSON thẳng vào entity có setter cho `ownerId` hoặc `role` có thể cho phép client chỉnh thuộc tính đáng lẽ chỉ server được quyết định.
+If an entity has `passwordHash`, `internalNote`, or `isAdmin`, letting a serializer auto-export all getters can leak secrets. Conversely, binding incoming JSON directly into an entity with setters for `ownerId` or `role` can let clients overwrite server-controlled fields.
 
-Sử dụng DTO có allowlist field được công bố, validator và kiểm tra phân quyền trước khi ghi. SQL dùng prepared statement/binding tham số; **serialize thành chuỗi rồi nối SQL** không phải cách an toàn để lưu dữ liệu.
+Use DTOs with explicit field allowlists, validators, and authorization checks before writing. Use prepared statements/parameter binding in SQL; **serializing to strings and concatenating SQL** is never a safe way to persist data.
 
-### 11.3. Mã hóa, retention và khôi phục thuộc thiết kế persistence
+### 11.3. Encryption, Retention, and Recovery Belong to Persistence Design
 
-JSON hay Protobuf chỉ quy định cách biểu diễn, không mặc định mã hóa dữ liệu. Cần xác định mã hóa khi truyền, khi lưu, phân quyền, quản lý khóa, backup, kiểm toán và thời hạn xóa theo tính nhạy cảm.
+JSON or Protobuf only defines representation, not data encryption by default. Define encryption in transit, encryption at rest, access controls, key management, backups, auditing, and deletion timelines based on sensitivity.
 
-Dữ liệu có thể được sao chép sang cache, log, event, search index, backup và export. Chính sách xóa dữ liệu phải xác định cả các bản sao ấy. Đổi sang JSONB hoặc BSON không tự làm dữ liệu “bảo mật hơn” hoặc “xóa được ở mọi nơi”.
+Data can replicate into caches, logs, events, search indexes, backups, and exports. Data deletion policies must address all those copies. Switching to JSONB or BSON does not automatically make data "more secure" or "deletable everywhere."
 
-## 12. Hiệu năng: tối ưu cả biểu diễn lẫn truy cập
+## 12. Performance: Optimize Both Representation and Access
 
-Một số giải pháp tuần tự hóa làm thông điệp nhỏ hơn và encode nhanh hơn, nhưng **không nhất thiết** giúp database truy vấn và cập nhật tốt hơn.
+Some serialization options shrink message size and speed up encoding, yet **do not necessarily** make database queries and updates faster.
 
-| Mục tiêu | Cần xem xét | Đo lường phù hợp |
+| Goal | What to Examine | Appropriate Metrics |
 |---|---|---|
-| Giảm kích thước message | JSON so với binary format, field naming, compression | Kích thước bytes, CPU serialize/deserialize, băng thông |
-| Giảm thời gian đọc một đơn | Chỉ mục, projection, join, số query, cache | p50/p95/p99 latency, số row/page đọc |
-| Cập nhật nhiều dòng an toàn | Transaction, batch, khóa, ràng buộc | Throughput thành công, lock wait, rollback, contention |
-| Lọc theo thuộc tính trong JSONB | Index biểu thức hoặc GIN phù hợp predicate | `EXPLAIN ANALYZE`, chi phí index và ghi |
-| Tải danh sách nhiều đơn | Batching, projection, kiểm soát N+1 | Số SQL/request, memory, latency |
-| Giữ dung lượng lâu dài | Retention, archive, partitioning, compression | Tăng trưởng bảng/index/WAL và thời gian backup |
+| Shrink message size | JSON vs. binary formats, field naming, compression | Byte size, serialization/deserialization CPU, bandwidth |
+| Speed up single-order reads | Indexes, projections, joins, query count, caching | p50/p95/p99 latency, rows/pages read |
+| Safe multi-row updates | Transactions, batching, locks, constraints | Successful throughput, lock wait, rollbacks, contention |
+| Filter on JSONB attributes | Expression or GIN indexes matching predicates | `EXPLAIN ANALYZE`, index size and write overhead |
+| Load order lists | Batching, projections, N+1 control | SQL/request count, memory, latency |
+| Manage long-term footprint | Retention, archiving, partitioning, compression | Table/index/WAL growth and backup duration |
 
-Một document chứa toàn bộ đơn hàng có thể giảm số join khi đọc đầy đủ một đơn nhưng tăng chi phí cập nhật một phần, cạnh tranh trên một document lớn và khó lọc theo các chiều khác. Schema quan hệ có thể hỗ trợ nhiều kiểu truy vấn và constraint nhưng đòi hỏi join/mapping. Quyết định nên dựa trên **mẫu truy cập thực**, không chỉ kích thước JSON nhìn bằng mắt.
+Storing an entire order as one document may cut joins when reading a full order, yet raise partial-update overhead, contention on a large document, and filtering difficulty across dimensions. Relational schemas support diverse queries and constraints while requiring joins/mappings. Base decisions on **real access patterns**, not visual JSON size alone.
 
-Giữ schema mở rộng quá mức với quá nhiều index cũng có giá: mỗi lần `INSERT`/`UPDATE` có thể cần cập nhật nhiều cấu trúc chỉ mục, tăng IO và thời gian commit. Thiết kế cần cân bằng đọc, ghi và vận hành.
+Over-indexing a schema also carries a cost: every `INSERT`/`UPDATE` may have to update many index structures, increasing I/O and commit times. Design for a balance across reads, writes, and operations.
 
-## 13. Kiểm thử ba lớp độc lập
+## 13. Testing Three Independent Layers
 
-Một bộ kiểm thử có chất lượng cần phân biệt serializer, schema và transaction:
+A strong test suite separates serialization, schema, and transactions:
 
-| Nhóm kiểm thử | Thiết lập | Kết quả cần chứng minh |
+| Test Group | Setup | What Must Be Proven |
 |---|---|---|
-| **Serialization round-trip** | Encode/decode một `OrderView` với ngày, decimal, null và lines | Các field được giữ theo hợp đồng; không lộ field nội bộ |
-| **Compatibility JSON** | Đọc payload cũ thiếu field mới; payload mới có field bổ sung | Hành vi reader được xác định, không biến ý nghĩa nghiệp vụ |
-| **Validation** | Đưa `quantity = -1` hoặc SKU trống vào DTO | API từ chối với lỗi phù hợp |
-| **Database constraint** | Thử insert dòng hàng âm qua SQL trực tiếp | `CHECK` ngăn trạng thái không hợp lệ, kể cả bỏ qua Java |
-| **Atomicity** | Gây lỗi ở dòng hàng thứ hai khi tạo đơn | Header và dòng đầu tiên đều rollback |
-| **Uniqueness** | Hai request cố insert cùng `id` | Chỉ một bản ghi có khóa đó được commit |
-| **Concurrency** | Hai writer đọc cùng `version` và cùng sửa | Cơ chế khóa/version phát hiện hoặc ngăn lost update |
-| **Mapping** | Đọc từ database bằng một connection/context khác sau commit | DTO phản ánh dữ liệu thực, kể cả giá trị mặc định tại DB |
-| **Migration** | Chạy code mới với bản ghi tạo từ schema cũ | Dữ liệu cũ đọc được; không bị tạo giá trị giả không có căn cứ |
-| **Security** | Gửi field chỉ server được phép gán; payload quá lớn/đa hình lạ | Không mass assignment, không lộ bí mật hoặc tải tài nguyên không kiểm soát |
-| **Performance** | Dữ liệu đủ lớn và truy vấn thực tế | Chỉ mục/mapping đạt ngưỡng latency, throughput và tài nguyên |
+| **Serialization round-trip** | Encode/decode an `OrderView` with dates, decimals, nulls, and lines | Fields preserved per contract; internal fields not leaked |
+| **JSON compatibility** | Read old payloads missing new fields; new payloads with extra fields | Reader behavior is deterministic and preserves business meaning |
+| **Validation** | Pass `quantity = -1` or blank SKU into DTO | API rejects with appropriate error |
+| **Database constraints** | Attempt inserting a negative line directly via SQL | `CHECK` blocks invalid state even bypassing Java |
+| **Atomicity** | Inject a failure on the second order line during creation | Header and first line both roll back |
+| **Uniqueness** | Two requests attempt to insert the same `id` | Only one record with that key commits |
+| **Concurrency** | Two writers read the same `version` and edit concurrently | Locking/versioning detects or prevents lost update |
+| **Mapping** | Read from DB in a fresh connection/context after commit | DTO reflects actual data, including DB-generated defaults |
+| **Migration** | Run new code against records created under old schema | Old data reads cleanly without fabricated bogus values |
+| **Security** | Send server-only fields; oversized/unexpected polymorphic payloads | No mass assignment, secret leaks, or unbounded resource usage |
+| **Performance** | Realistic data volume and real queries | Indexes/mappings meet latency, throughput, and resource targets |
 
-Đừng chỉ viết test:
+Do not merely write tests like:
 
 ```java
 String json = mapper.writeValueAsString(orderView);
 assertTrue(json.contains("BOOK-01"));
 ```
 
-Test này chỉ chứng minh chuỗi JSON chứa một đoạn text. Nó không chứng minh foreign key, invariant, commit, locking hoặc khả năng đọc dữ liệu đã lưu. Cần test riêng từng ranh giới và một số integration test end-to-end có lỗi cố ý.
+This test only proves the JSON string contains a substring. It proves nothing about foreign keys, invariants, commits, locking, or reading persisted data. Test each boundary separately plus end-to-end integration scenarios with intentional faults.
 
-### Kịch bản thực tế: một JSON hợp lệ nhưng không thể lưu
+### Real-World Scenario: Valid JSON That Cannot Be Saved
 
-Client gửi:
+A client sends:
 
 ```json
 {
@@ -720,70 +720,70 @@ Client gửi:
 }
 ```
 
-Payload đúng cú pháp JSON và có thể decode thành danh sách Java. Nhưng cả hai dòng dùng `lineNo = 1`. Trong schema mẫu, `PRIMARY KEY (order_id, line_no)` từ chối dòng thứ hai. Nếu lưu trong một transaction đúng cách, toàn đơn được rollback.
+The payload is syntactically valid JSON and decodes into a Java list. Yet both lines use `lineNo = 1`. In the sample schema, `PRIMARY KEY (order_id, line_no)` rejects the second line. When saved properly inside a transaction, the whole order rolls back.
 
-Từ ví dụ này có thể rút ra sự khác biệt giữa:
+From this example we can distinguish:
 
-- **Hợp lệ về cú pháp:** Decoder đọc được.
-- **Hợp lệ về cấu trúc:** Field có kiểu, giới hạn và dạng được chấp nhận.
-- **Hợp lệ về nghiệp vụ:** Không vi phạm invariant.
-- **Lưu bền vững thành công:** Transaction đã commit theo cam kết của database.
+- **Syntactically valid:** decoder can read it.
+- **Structurally valid:** fields have accepted types, bounds, and shapes.
+- **Business-valid:** violates no invariants.
+- **Durably persisted:** transaction committed per database guarantees.
 
-Bốn kết quả trên cần được kiểm tra bằng những cơ chế khác nhau.
+These four outcomes require distinct verification mechanisms.
 
-## 14. Bài tập tự thực hành
+## 14. Practice Exercises
 
-### Bài tập A — Cùng một object, hai mô hình lưu
+### Exercise A — One Object, Two Storage Models
 
-Một Java object `CustomerProfile` có `customerId`, `name`, `email`, `addresses` và `preferences`. Hãy thiết kế:
+A Java object `CustomerProfile` has `customerId`, `name`, `email`, `addresses`, and `preferences`. Design:
 
-1. JSON DTO chỉ chứa những field client được phép xem.
-2. Schema quan hệ với ràng buộc email/địa chỉ phù hợp nghiệp vụ.
-3. Một phương án dùng `JSONB` cho preferences ít được truy vấn.
-4. Chỉ mục cho truy vấn “tìm hồ sơ theo customerId” và “lọc khách theo khu vực”.
-5. Quy tắc xóa dữ liệu và bản sao dẫn xuất.
+1. A JSON DTO exposing only client-permitted fields.
+2. A relational schema with business-appropriate email/address constraints.
+3. A `JSONB` option for rarely queried preferences.
+4. Indexes for "find profile by customerId" and "filter customers by region."
+5. Deletion rules covering derived copies.
 
-Giải thích vì sao danh sách `addresses` trong Java không bắt buộc nằm trong một cột duy nhất.
+Explain why the `addresses` list in Java does not have to live inside a single column.
 
-### Bài tập B — Thêm field qua nhiều phiên bản
+### Exercise B — Adding a Field Across Versions
 
-Ứng dụng cần thêm `deliveryInstructions` có thể vắng mặt. Client cũ vẫn dùng API trong một thời gian, DB có nhiều đơn cũ, sự kiện `OrderCreated` được giữ 90 ngày.
+The application needs to add an optional `deliveryInstructions` field. Legacy clients remain on the API for some time, the DB holds many old orders, and `OrderCreated` events are retained for 90 days.
 
-Hãy mô tả kế hoạch mở rộng schema, quy tắc reader xử lý field thiếu/null, việc ghi dữ liệu mới, migration nếu cần và điều kiện loại bỏ code tương thích cũ.
+Describe the schema expansion plan, reader rules for missing/null values, writing new data, any needed migration, and criteria for removing backward-compatibility code.
 
-### Bài tập C — Dữ liệu đúng kiểu nhưng sai invariant
+### Exercise C — Valid Types, Invalid Invariant
 
-Một đơn có hai dòng hàng cùng `lineNo` và một dòng `quantity = 0`. Trong các lớp sau, hãy chỉ ra nơi có thể phát hiện và nơi phải bảo vệ: JSON Schema/DTO validation, domain validation, `PRIMARY KEY`, `CHECK`, transaction.
+An order has two lines with the same `lineNo` and one line with `quantity = 0`. Across JSON Schema/DTO validation, domain validation, `PRIMARY KEY`, `CHECK`, and transactions, indicate where each fault can be caught and where it must be enforced.
 
-### Bài tập D — Chọn mô hình theo truy vấn
+### Exercise D — Model Selection by Query Pattern
 
-Một hệ thống lưu hàng triệu đơn, mỗi đơn có nhiều dòng hàng. Người dùng thường:
+A system stores millions of orders, each with multiple lines. Users regularly:
 
-- Lọc đơn theo `customer_id` và `created_at`.
-- Tìm các đơn có chứa một SKU nhất định.
-- Lấy toàn bộ chi tiết một đơn.
-- Cập nhật trạng thái thanh toán độc lập với dòng hàng.
+- Filter orders by `customer_id` and `created_at`.
+- Find orders containing a given SKU.
+- Fetch full details of one order.
+- Update payment status independently of order lines.
 
-Hãy so sánh việc lưu một blob JSON với schema `orders + order_lines`, đề xuất index có lý do và nêu cách kiểm chứng bằng workload thực.
+Compare storing a single JSON blob against the `orders + order_lines` schema, propose justified indexes, and explain how to verify under realistic workloads.
 
-### Bài tập E — Lỗi bảo mật ở ranh giới JSON
+### Exercise E — Security Flaw at the JSON Boundary
 
-API nhận một JSON có `customerId` và `isAdmin` do client gửi, rồi deserialize thẳng vào entity. Hãy xác định nguy cơ, thiết kế request DTO chỉ chứa field được phép nhập, và chỉ ra quyền/constraint nào cần được áp tại service và database.
+An API accepts JSON containing `customerId` and `isAdmin` sent by the client and deserializes straight into an entity. Identify the risks, design a request DTO allowing only permitted fields, and specify what authorization/constraints must be enforced at the service and database layers.
 
-## 15. Checklist khi thiết kế biểu diễn dữ liệu cho persistence
+## 15. Checklist for Designing Data Representation for Persistence
 
-Trước khi đưa một tính năng lưu dữ liệu vào production, trả lời:
+Before shipping a persistence feature to production, answer:
 
-1. **Ý nghĩa:** Dữ liệu nào là nguồn có thẩm quyền, dữ liệu nào là DTO, cache hoặc bản sao dẫn xuất?
-2. **Định dạng:** Dùng JSON, Protobuf, Avro hay định dạng khác để trao đổi? Có hợp đồng rõ về số, thời gian, enum, null và phiên bản không?
-3. **Lưu trữ:** Bảng/document nào được dùng, khóa chính, khóa ngoại và cách tổ chức danh sách/quan hệ là gì?
-4. **Quy tắc:** Những invariant nào được bảo vệ bằng domain validation, constraint SQL hoặc transaction?
-5. **Transaction:** Những thay đổi nào phải cùng commit? Khi commit timeout, có thể đối soát bằng ID/idempotency key không?
-6. **Đồng thời:** Có nguy cơ lost update, write skew hoặc nhiều writer cùng sửa một aggregate không? Cơ chế version/lock/isolation nào được chọn?
-7. **Truy vấn:** Các kiểu truy vấn chủ yếu là gì? Index, projection, join hay JSONB có được đo trên dữ liệu thực không?
-8. **Evolution:** Có chiến lược expand–migrate–contract, đọc dữ liệu cũ và tương thích với client/event cũ không?
-9. **An toàn:** Có giới hạn đầu vào, chống mass assignment, bảo vệ field nhạy cảm, mã hóa và quyền truy cập không?
-10. **Vòng đời:** Retention, archive, backup, restore và xóa bản sao có được xác định theo dữ liệu lưu thực tế không?
-11. **Kiểm thử:** Đã tách test serialization, schema constraint, transaction, migration, bảo mật và hiệu năng chưa?
+1. **Meaning:** which data is the authoritative source of truth, and which is a DTO, cache, or derived copy?
+2. **Format:** using JSON, Protobuf, Avro, or another format for interchange? Are there explicit contracts for numbers, timestamps, enums, nulls, and versioning?
+3. **Storage:** which tables/documents, primary keys, foreign keys, and list/relationship structures are used?
+4. **Rules:** which invariants are enforced by domain validation, SQL constraints, or transactions?
+5. **Transactions:** which changes must commit together? On commit timeout, can you reconcile via ID/idempotency key?
+6. **Concurrency:** are lost updates, write skew, or concurrent edits to one aggregate possible? Which versioning/locking/isolation mechanism is chosen?
+7. **Queries:** what are the primary query patterns? Have indexes, projections, joins, or JSONB queries been measured on realistic data?
+8. **Evolution:** is there an expand–migrate–contract plan, legacy data reading, and compatibility with older clients/events?
+9. **Safety:** are input bounds, mass-assignment defenses, sensitive-field exclusions, encryption, and access controls in place?
+10. **Lifecycle:** are retention, archiving, backup, restore, and copy deletion aligned with actual stored data?
+11. **Testing:** are serialization, schema constraints, transactions, migrations, security, and performance tested separately?
 
-**Nguyên tắc ghi nhớ:** Tuần tự hóa trả lời *“dữ liệu trông như thế nào khi được chuyển đi hoặc dựng lại?”*. Thiết kế lược đồ lưu trữ trả lời *“dữ liệu tồn tại, đúng đắn, truy vấn được và phát triển ra sao trong thời gian dài?”*. Một hệ persistence tốt trong Java cần cả hai, với hợp đồng ánh xạ rõ ràng và những ràng buộc được thực thi tại đúng ranh giới.
+**Principle to remember:** Serialization answers *"what does the data look like when transmitted or reconstructed?"*. Storage schema design answers *"how does data survive, stay accurate, remain queryable, and evolve over the long term?"*. Effective Java persistence requires both, bridged by explicit mapping contracts and constraints enforced at the right boundaries.

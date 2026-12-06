@@ -1,55 +1,55 @@
-# Định danh sự kiện, phiên bản hợp đồng và metadata dùng chung
+# Event Identity, Contract Versioning, and Shared Metadata
 
-## Mục tiêu
+## Objectives
 
-Kafka truyền record giữa các service độc lập. Để producer và consumer hiểu cùng một ý nghĩa, mỗi record cần có hợp đồng dữ liệu rõ ràng: event là gì, ai phát ra, thuộc đối tượng nghiệp vụ nào, được tạo khi nào, phiên bản nào đang được dùng và có thể tương quan với request/trace nào. Nếu thiếu các thông tin này, consumer dễ diễn giải sai payload, xử lý trùng khi replay hoặc không thể truy vết lỗi xuyên qua nhiều service.
+Kafka transports records between independent services. For producers and consumers to share the same understanding, each record needs a clear data contract: what the event is, who emitted it, which business entity it belongs to, when it occurred, which version is in use, and which request/trace it correlates to. Without this information, consumers easily misinterpret payloads, process duplicates during replays, or fail to trace errors across multiple services.
 
-Hợp đồng dữ liệu không chỉ là schema của JSON, Avro hay Protobuf. Nó còn bao gồm quy ước định danh, Kafka key, header, timestamp, versioning, compatibility, quyền sở hữu và chính sách thay đổi.
+A data contract is not just a JSON, Avro, or Protobuf schema. It also covers naming conventions, Kafka keys, headers, timestamps, versioning, compatibility, ownership, and change policies.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt event ID, event type, event version, schema version và Kafka offset.
-- Thiết kế metadata envelope dùng chung cho các domain event.
-- Chọn Kafka key ổn định để giữ ordering theo aggregate.
-- Quyết định trường nào thuộc payload, trường nào đặt trong Kafka headers.
-- Quản lý schema và thay đổi hợp đồng tương thích với consumer cũ.
-- Truyền correlation ID, causation ID và trace context xuyên service.
-- Thiết kế idempotency, replay và audit dựa trên event identity.
-- Xây dựng checklist và contract test cho producer/consumer.
+- Distinguish event ID, event type, event version, schema version, and Kafka offset.
+- Design a shared metadata envelope for domain events.
+- Choose stable Kafka keys to preserve per-aggregate ordering.
+- Decide which fields belong in the payload and which belong in Kafka headers.
+- Manage schemas and roll out contract changes compatibly with old consumers.
+- Propagate correlation IDs, causation IDs, and trace context across services.
+- Design idempotency, replay, and auditing based on event identity.
+- Build checklists and contract tests for producers/consumers.
 
-## 1. Data contract là gì?
+## 1. What Is a Data Contract?
 
-Data contract là thỏa thuận giữa bên phát và bên nhận về cấu trúc, ý nghĩa và cách sử dụng dữ liệu. Với Kafka, contract nên mô tả cả phần record và ngữ cảnh vận hành của topic.
+A data contract is an agreement between emitter and receiver on the structure, meaning, and usage of data. For Kafka, the contract should document both the record itself and the topic's operational context.
 
-Một data contract thực tế thường gồm:
+A practical data contract typically includes:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 |---|---|
-| Event type | Sự kiện nghiệp vụ nào đã xảy ra? |
-| Event identity | Làm sao nhận biết hai lần nhận là cùng một event? |
-| Schema | Payload có cấu trúc và kiểu dữ liệu nào? |
-| Version | Consumer hỗ trợ phiên bản nào? Thay đổi có tương thích không? |
-| Kafka key | Record được định tuyến tới partition nào và ordering cần giữ theo đối tượng nào? |
-| Headers/metadata | Correlation, trace, tenant, source và content type được truyền ra sao? |
-| Semantics | Event biểu thị sự thật nào, thời điểm nào và có thể phát lại không? |
-| Ownership | Team/service nào sở hữu schema và chịu trách nhiệm thay đổi? |
-| Operations | Retention, ACL, retry, DLT, replay và SLO được quy định thế nào? |
+| Event type | Which business event occurred? |
+| Event identity | How do we recognize that two deliveries represent the same event? |
+| Schema | What structure and data types does the payload have? |
+| Version | Which versions do consumers support? Is the change compatible? |
+| Kafka key | Which partition does the record route to, and which entity requires ordering? |
+| Headers/metadata | How are correlation, trace, tenant, source, and content type passed? |
+| Semantics | What fact does the event represent, at what instant, and can it be replayed? |
+| Ownership | Which team/service owns the schema and is responsible for changes? |
+| Operations | How are retention, ACLs, retries, DLTs, replays, and SLOs defined? |
 
-Ví dụ, `OrderCreated` cần nói rõ đó là thời điểm đơn hàng được chấp nhận tạo thành công, không phải lúc người dùng nhấn nút đặt hàng. Nếu producer và consumer hiểu khác nhau về ý nghĩa này, schema dù hoàn toàn hợp lệ vẫn tạo ra lỗi nghiệp vụ.
+For example, `OrderCreated` must clarify that it marks when an order was accepted and created successfully, not when the user clicked the checkout button. If producers and consumers disagree on this meaning, even a completely valid schema causes business bugs.
 
-### 1.1. Phân biệt record, event và command
+### 1.1. Distinguishing Record, Event, and Command
 
-- **Event:** mô tả một sự việc đã xảy ra, thường dùng thì quá khứ như `OrderCreated`, `PaymentCaptured`.
-- **Command:** yêu cầu một service thực hiện hành động, như `CapturePayment` hoặc `CreateShipment`.
-- **Record:** đơn vị dữ liệu Kafka lưu trong partition, gồm key, value, timestamp và headers. Record có thể mang event, command hoặc dữ liệu khác.
+- **Event:** describes a fact that already happened, typically past tense such as `OrderCreated` or `PaymentCaptured`.
+- **Command:** requests a service to perform an action, such as `CapturePayment` or `CreateShipment`.
+- **Record:** the unit of data Kafka stores in a partition, consisting of key, value, timestamp, and headers. A record can carry an event, a command, or other data.
 
-Không dùng tên event như một command nếu consumer có thể hiểu nó là yêu cầu thực hiện lại hành động. Khi replay một event đã xảy ra, consumer nên dựng trạng thái hoặc projection từ sự thật đó, không tự động gọi lại hành động không thể đảo ngược.
+Never name an event like a command if consumers might treat it as a request to repeat an action. When replaying an event that already happened, consumers should rebuild state or projections from that fact rather than re-invoking irreversible actions.
 
-## 2. Metadata envelope dùng chung
+## 2. Shared Metadata Envelope
 
-Một event envelope là lớp bao bên ngoài phần dữ liệu domain. Envelope giúp các service dùng chung cách nhận diện, truy vết và versioning mà không phải định nghĩa lại những trường này trong từng payload.
+An event envelope wraps the domain payload. Envelopes let services share a consistent way of identifying, tracing, and versioning events without redefining those fields in every payload.
 
-Ví dụ envelope:
+Example envelope:
 
 ```json
 {
@@ -73,72 +73,72 @@ Ví dụ envelope:
 }
 ```
 
-Đây là một envelope do ứng dụng định nghĩa, không phải schema bắt buộc của Kafka. Có thể dùng CloudEvents làm nền tảng chuẩn hóa metadata, hoặc dùng envelope nội bộ miễn là contract được tài liệu hóa và áp dụng nhất quán.
+This is an application-defined envelope, not a mandatory Kafka schema. You can adopt CloudEvents as a metadata standard or use an internal envelope, provided the contract is documented and applied consistently.
 
-### 2.1. Các trường metadata cốt lõi
+### 2.1. Core Metadata Fields
 
-| Trường | Ý nghĩa | Quy tắc khuyến nghị |
+| Field | Meaning | Recommended Rule |
 |---|---|---|
-| `eventId` | Định danh duy nhất của một event logic | Sinh một lần, giữ nguyên khi retry/replay/republish cùng event |
-| `eventType` | Tên loại event | Ổn định, có namespace; không dùng tên class Java làm contract nếu class có thể đổi tùy ý |
-| `eventVersion` | Phiên bản contract/semantics mà event tuân theo | Dùng quy tắc versioning có tài liệu, không nhầm với schema registry version |
-| `source` | Service hoặc hệ thống phát event | Dùng tên logical ổn định, không dùng hostname/pod ID ngắn hạn |
-| `subject` | Đối tượng nghiệp vụ mà event nói tới | Ví dụ `order/ORD-1001`; giữ quy ước nhất quán |
-| `tenantId` | Phạm vi tenant nếu hệ thống multi-tenant | Bắt buộc nếu cần cô lập dữ liệu theo tenant; xác thực từ nguồn tin cậy |
-| `occurredAt` | Thời điểm sự kiện thực sự xảy ra trong domain | UTC, định dạng chuẩn; không thay đổi khi replay |
-| `publishedAt` | Thời điểm ứng dụng bắt đầu lần publish đầu tiên của event | Được lưu cùng outbox và giữ nguyên khi retry; có thể khác `occurredAt` |
-| `correlationId` | Nhóm các thao tác thuộc cùng một luồng nghiệp vụ/request | Giữ nguyên qua các bước downstream có cùng correlation |
-| `causationId` | ID của command/event trực tiếp gây ra event này | Hỗ trợ dựng chuỗi nguyên nhân |
-| `traceparent` | W3C Trace Context để liên kết distributed trace | Truyền đúng định dạng và tạo span mới tại mỗi service |
+| `eventId` | Unique identifier of one logical event | Generated once; preserved on retry/replay/republish of the same event |
+| `eventType` | Event type name | Stable, namespaced; avoid using Java class names as contracts if classes can be refactored freely |
+| `eventVersion` | Contract/semantic version the event follows | Use documented versioning rules; do not confuse with Schema Registry version |
+| `source` | Service or system emitting the event | Use a stable logical name, not ephemeral hostnames/pod IDs |
+| `subject` | Business entity the event refers to | E.g. `order/ORD-1001`; keep conventions consistent |
+| `tenantId` | Tenant scope in multi-tenant systems | Required if tenant data isolation is needed; validate from a trusted source |
+| `occurredAt` | Instant the event actually occurred in the domain | UTC, standard format; never changes on replay |
+| `publishedAt` | Instant the application began the first publish of the event | Saved with outbox and preserved on retries; may differ from `occurredAt` |
+| `correlationId` | Groups operations belonging to the same business flow/request | Preserved across downstream steps sharing the same correlation |
+| `causationId` | ID of the command/event that directly caused this event | Supports constructing causal chains |
+| `traceparent` | W3C Trace Context for linking distributed traces | Propagate in valid format and start a new span at each service |
 
-Không phải event nào cũng cần mọi trường. Contract nên chỉ định trường bắt buộc, tùy chọn, nguồn tạo và quy tắc khi thiếu. Ví dụ `tenantId` có thể không cần với hệ thống single-tenant; `correlationId` có thể vắng mặt với event phát sinh từ batch job.
+Not every event needs every field. Contracts should specify required fields, optional fields, origin, and behavior when absent. For example, `tenantId` may be omitted in single-tenant systems; `correlationId` may be absent for events emitted by batch jobs.
 
-## 3. Phân biệt các loại định danh và version
+## 3. Distinguishing Identifiers and Versions
 
-Các trường sau thường bị gộp nhầm nhưng giải quyết những bài toán khác nhau.
+The following fields are often confused yet solve distinct problems.
 
-| Giá trị | Định danh điều gì? | Có thay đổi khi replay? |
+| Value | What Does It Identify? | Does It Change on Replay? |
 |---|---|---|
-| `eventId` | Một event logic cụ thể | Không; cùng event phải giữ cùng ID |
-| `eventType` | Loại sự kiện | Không thay đổi chỉ vì replay |
-| `eventVersion` | Phiên bản contract/ý nghĩa event | Không thay đổi chỉ vì replay |
-| Schema Registry version | Một phiên bản schema được đăng ký trong registry | Không phải metadata định danh event; schema mới có thể được tạo độc lập |
-| Schema ID | Một schema cụ thể trong registry/format wire | Phụ thuộc serializer và schema được dùng khi ghi; không phải event ID |
-| Kafka offset | Vị trí record trong một partition | Không ổn định khi copy sang topic khác hoặc ghi lại |
-| Kafka key | Giá trị dùng để partition/routing và compaction semantics | Thường ổn định theo aggregate; không thay event ID |
-| `correlationId` | Một luồng nghiệp vụ gồm nhiều event/command | Giữ nguyên trong cùng flow, có thể khác giữa flow khác |
+| `eventId` | One specific logical event | No; the same event must keep the same ID |
+| `eventType` | Event category/type | Does not change merely because of replay |
+| `eventVersion` | Event contract/semantic version | Does not change merely because of replay |
+| Schema Registry version | A schema version registered in the registry | Not event-identifying metadata; new schemas may be created independently |
+| Schema ID | A specific schema in registry/wire format | Depends on serializer and schema used when writing; not an event ID |
+| Kafka offset | Record position within a partition | Unstable when copied to another topic or re-written |
+| Kafka key | Value used for partitioning/routing and compaction semantics | Usually stable per aggregate; does not replace event ID |
+| `correlationId` | A business flow spanning multiple events/commands | Preserved within the same flow; differs across flows |
 
-Ví dụ một đơn hàng có thể phát nhiều event: `OrderCreated`, `OrderPaid`, `OrderShipped`. Mỗi event có `eventId` khác nhau, nhưng cùng `subject=order/ORD-1001` và có thể cùng correlation ID. Kafka key thường là `ORD-1001` để giữ các event của đơn hàng trên cùng partition.
+For example, a single order may emit multiple events: `OrderCreated`, `OrderPaid`, `OrderShipped`. Each event has a distinct `eventId`, yet shares `subject=order/ORD-1001` and possibly the same correlation ID. The Kafka key is usually `ORD-1001` to keep the order's events in the same partition.
 
-### 3.1. Event ID không phải aggregate ID
+### 3.1. Event ID Is Not Aggregate ID
 
-`orderId` nhận diện đơn hàng; `eventId` nhận diện một lần thay đổi/sự kiện. Một aggregate có thể phát hàng trăm event trong vòng đời. Nếu dùng `orderId` làm event ID, inbox/deduplication có thể coi các event hợp lệ tiếp theo là duplicate.
+`orderId` identifies the order; `eventId` identifies one occurrence/change. An aggregate can emit hundreds of events over its lifecycle. Using `orderId` as the event ID can cause inbox/deduplication logic to treat subsequent valid events as duplicates.
 
-### 3.2. Event version không phải schema version
+### 3.2. Event Version Is Not Schema Version
 
-Schema Registry có thể tăng version khi thêm một field optional mà semantics event không đổi. Ngược lại, cùng schema có thể bị thay đổi ý nghĩa nghiệp vụ nếu team đổi định nghĩa `occurredAt` hoặc `totalAmount` mà không thay cấu trúc.
+Schema Registry may increment its version when adding an optional field without changing event semantics. Conversely, the same schema can undergo a semantic change if a team redefines `occurredAt` or `totalAmount` without altering structure.
 
-Hãy quản lý riêng:
+Manage them separately:
 
-- Schema version: do registry quản lý theo subject/schema.
-- Event contract version: do domain owner quản lý theo quy tắc thay đổi và semantics.
-- Application version: phiên bản triển khai service, không đưa vào event để consumer phụ thuộc vào build cụ thể.
+- Schema version: managed by the registry per subject/schema.
+- Event contract version: managed by the domain owner per change and semantics rules.
+- Application version: service deployment version; never embed it into events for consumers to depend on specific builds.
 
-Không dùng một số version duy nhất để thay thế cả ba khái niệm.
+Do not use a single version number to represent all three concepts.
 
-## 4. Định danh sự kiện và idempotency
+## 4. Event Identity and Idempotency
 
-`eventId` phải được tạo tại nguồn phát sinh event và được lưu bền vững cùng event/outbox nếu có. Khi producer retry do timeout, publish lại từ outbox hoặc replay, cùng một event logic phải giữ nguyên ID.
+`eventId` must be created at the point where the event originates and persisted alongside the event/outbox if used. When a producer retries due to timeouts, republishes from an outbox, or replays, the same logical event must retain the exact same ID.
 
-Quy tắc:
+Rules:
 
-1. Sinh ID một lần khi tạo event, không sinh lại trong mỗi lần gọi `send()`.
-2. Lưu ID cùng payload/outbox record để process restart vẫn publish cùng event.
-3. Consumer dùng ID để deduplicate trong cùng transaction với side effect database khi cần.
-4. Khi tạo một event mới do event cũ gây ra, tạo ID mới và đặt `causationId` bằng ID của event/command trước.
-5. Khi copy event sang replay topic, giữ `eventId` gốc và thêm `replayRunId`/source coordinates riêng.
+1. Generate the ID once when creating the event; never regenerate it inside each `send()` attempt.
+2. Persist the ID with the payload/outbox record so process restarts still publish the same event.
+3. Consumers use the ID to deduplicate within the same database transaction as business side effects when needed.
+4. When emitting a new event caused by an older event, generate a new ID and set `causationId` to the preceding event/command ID.
+5. When copying events to a replay topic, preserve the original `eventId` and attach separate `replayRunId`/source coordinates.
 
-Ví dụ:
+Example:
 
 ```text
 Command CreateOrder: commandId = CMD-100
@@ -147,25 +147,25 @@ Command CreateOrder: commandId = CMD-100
   -> PaymentCaptured: eventId = EVT-503, causationId = EVT-502
 ```
 
-Nếu `PaymentCaptured` được replay, `eventId` vẫn là `EVT-503`. Consumer đã xử lý event này có thể nhận diện duplicate. Kafka producer idempotence bảo vệ retry ở protocol trong phạm vi producer session; nó không thay thế event ID nghiệp vụ và deduplication ở consumer.
+If `PaymentCaptured` is replayed, `eventId` remains `EVT-503`. Consumers that already processed this event can detect the duplicate. Kafka producer idempotence protects protocol-level retries within a producer session; it does not replace business event IDs and consumer-side deduplication.
 
-### 4.1. Event ID nên có định dạng nào?
+### 4.1. What Format Should Event ID Use?
 
-Có thể dùng UUID, ULID hoặc ID duy nhất do hệ thống cấp. Lựa chọn cần đáp ứng:
+You can use UUID, ULID, or a system-issued unique ID. The choice must satisfy:
 
-- Xác suất collision phù hợp quy mô hệ thống.
-- Có thể lưu, index và truyền qua các service.
-- Không chứa thông tin nhạy cảm hoặc dữ liệu cá nhân.
-- Không phụ thuộc vào offset Kafka vì offset chỉ có ý nghĩa trong topic-partition.
-- Có quy tắc canonicalization nếu ID được tạo từ nhiều thành phần.
+- Collision probability suited to system scale.
+- Easily stored, indexed, and passed across services.
+- Contains no sensitive information or personal data.
+- Independent of Kafka offsets, since offsets only have meaning within a topic-partition.
+- Explicit canonicalization rules if constructed from multiple parts.
 
-Không nên dùng timestamp đơn lẻ làm ID. Nhiều event có thể được tạo cùng mili giây, clock có thể lệch và timestamp không bảo đảm uniqueness.
+Avoid using a bare timestamp as an ID. Multiple events can be created in the same millisecond, clocks can skew, and timestamps do not guarantee uniqueness.
 
-## 5. Kafka key và ordering theo aggregate
+## 5. Kafka Keys and Per-Aggregate Ordering
 
-Kafka key quyết định partition theo partitioner. Nếu cần các event của cùng một aggregate được đọc theo thứ tự trong cùng partition, hãy dùng aggregate ID làm key ổn định.
+Kafka keys determine partitions via the partitioner. If events for the same aggregate must be read in order within the same partition, use a stable aggregate ID as the key.
 
-Ví dụ:
+Example:
 
 ```text
 Topic: orders.events
@@ -175,104 +175,104 @@ Key: ORD-1001
   offset 111: OrderShipped
 ```
 
-Offset có thể có khoảng trống; thứ tự append trong partition vẫn được giữ. Consumer group chỉ có một member được giao partition đó tại một thời điểm, nên một consumer xử lý tuần tự có thể quan sát thứ tự partition.
+Offsets may have gaps; append order within the partition is still preserved. A consumer group assigns that partition to at most one member at a time, so a sequential consumer observes partition order.
 
-Không dùng `eventId` làm key nếu mục tiêu là giữ ordering theo order. Mỗi event ID khác nhau sẽ có thể rơi vào partition khác nhau. Cũng không dùng `correlationId` làm key trừ khi toàn bộ event thuộc correlation thực sự cần cùng partition và phân phối tải chấp nhận được.
+Do not use `eventId` as the key if the goal is preserving per-order ordering. Distinct event IDs can land in different partitions. Also avoid using `correlationId` as the key unless all events in a correlation truly need the same partition and load distribution remains acceptable.
 
-### 5.1. Thay đổi partition count có thể thay đổi mapping key
+### 5.1. Changing Partition Count Can Alter Key Mapping
 
-Với partitioner dựa trên key, tăng số partition có thể khiến cùng key được ánh xạ sang partition mới. Event cũ của aggregate có thể ở partition cũ, event mới ở partition khác, khiến không còn một thứ tự log duy nhất xuyên qua thay đổi. Nếu ordering theo aggregate là yêu cầu cứng, phải có kế hoạch migration/versioning và cân nhắc cách partitioning ổn định.
+With key-based partitioners, increasing partition counts can map the same key to a new partition. Older events for an aggregate may sit in an old partition while newer events land in another, breaking a single log order across the change. If per-aggregate ordering is a strict requirement, plan migrations/versioning and evaluate stable partitioning strategies.
 
-### 5.2. Kafka key không phải unique constraint
+### 5.2. Kafka Key Is Not a Unique Constraint
 
-Kafka cho phép nhiều record cùng key trong một partition. Key giúp routing và có thể được dùng làm compaction key; nó không tự ngăn duplicate. Muốn ngăn event trùng, dùng `eventId` và cơ chế idempotency của consumer.
+Kafka allows multiple records with the same key in a partition. Keys control routing and can serve as compaction keys; they do not prevent duplicates. To prevent duplicate processing, use `eventId` and consumer idempotency mechanisms.
 
-## 6. Payload hay Kafka headers?
+## 6. Payload or Kafka Headers?
 
-Kafka record có key, value và headers. Hợp đồng cần chỉ định metadata nào nằm trong value envelope và metadata nào nằm trong header.
+A Kafka record has a key, value, and headers. Contracts must specify which metadata lives in the value envelope and which lives in headers.
 
-| Vị trí | Nên chứa | Lưu ý |
+| Location | Should Contain | Notes |
 |---|---|---|
-| Kafka key | Aggregate ID hoặc routing key | Không thay event ID; quyết định partitioning |
-| Value/payload | Event type, event version và dữ liệu domain cốt lõi | Phải tồn tại cùng event khi export, archive hoặc chuyển qua hệ thống khác |
-| Headers | Correlation ID, traceparent, content type, tenant hint, source coordinates | Header có thể bị connector/sink/transform bỏ hoặc ánh xạ khác; cần contract và test |
-| Schema wire metadata | Schema ID/format marker theo serializer | Phụ thuộc định dạng wire; không nhầm schema ID với event version |
+| Kafka key | Aggregate ID or routing key | Does not replace event ID; governs partitioning |
+| Value/payload | Event type, event version, and core domain data | Must stay with the event when exported, archived, or forwarded across systems |
+| Headers | Correlation ID, `traceparent`, content type, tenant hint, source coordinates | Headers may be dropped or mapped differently by connectors/sinks/transforms; contract and test them |
+| Schema wire metadata | Schema ID/format marker per serializer | Depends on wire format; do not confuse schema ID with event version |
 
-Một quy tắc hữu ích: thông tin cần để hiểu đúng event khi lưu trữ lâu dài hoặc xuất khỏi Kafka nên nằm trong payload/envelope hoặc được đảm bảo bởi một contract vận chuyển rõ ràng. Header phù hợp với metadata xuyên suốt transport như tracing, routing và content type.
+A helpful rule: information required to interpret the event correctly in long-term storage or outside Kafka should live in the payload/envelope or be guaranteed by an explicit transport contract. Headers suit cross-cutting transport metadata such as tracing, routing, and content types.
 
-Nếu cùng một trường xuất hiện trong payload và header, cần chỉ định nguồn nào là authoritative. Ví dụ `eventId` trong payload và `event-id` header phải giống nhau; producer/consumer nên kiểm tra consistency thay vì âm thầm chọn giá trị bất kỳ.
+If the same field appears in both payload and headers, designate which is authoritative. For example, `eventId` in the payload and the `event-id` header must match; producers/consumers should check consistency rather than silently picking one arbitrarily.
 
-### 6.1. Tên header và kiểu dữ liệu
+### 6.1. Header Names and Data Types
 
-Kafka header gồm key dạng string và value dạng byte array. Nên dùng tên lowercase, có quy ước thống nhất như `event-id`, `event-type`, `event-version`, `correlation-id`, `causation-id`, `traceparent`, `content-type`.
+Kafka headers consist of string keys and byte array values. Use consistent lowercase naming conventions such as `event-id`, `event-type`, `event-version`, `correlation-id`, `causation-id`, `traceparent`, and `content-type`.
 
-Giá trị text nên encode UTF-8. Nếu header chứa binary hoặc nhiều giá trị cùng tên, contract phải mô tả cách diễn giải. Kafka cho phép nhiều header trùng key; `lastHeader()` chỉ lấy giá trị cuối cùng, vì vậy không nên dựa vào hành vi đó nếu producer có thể thêm header lặp.
+Text values should use UTF-8 encoding. If headers carry binary or repeated keys, the contract must document how to interpret them. Kafka permits multiple headers with the same key; `lastHeader()` only returns the last value, so avoid relying on that behavior if producers can append duplicate headers.
 
-Không nhét payload lớn, stack trace dài hoặc dữ liệu nhạy cảm vào headers. Header thường được sao chép qua broker/client/connector và có thể xuất hiện trong log hoặc tooling.
+Never stuff large payloads, long stack traces, or sensitive data into headers. Headers are frequently copied across brokers/clients/connectors and may appear in logs or tooling.
 
-## 7. Metadata thời gian: occurred, published và ingested
+## 7. Time Metadata: Occurred, Published, and Ingested
 
-Một event có thể có nhiều mốc thời gian:
+An event can carry multiple timestamps:
 
-- `occurredAt`: thời điểm sự kiện nghiệp vụ xảy ra tại nguồn.
-- `publishedAt`: thời điểm ứng dụng bắt đầu lần publish đầu tiên theo contract này; giữ nguyên khi retry.
-- `ingestedAt`: thời điểm hệ thống downstream nhận/ghi nhận event.
-- Kafka record timestamp: timestamp do producer hoặc broker ghi theo `message.timestamp.type` của topic/broker.
+- `occurredAt`: instant the business event occurred at the source.
+- `publishedAt`: instant the application initiated its first publish under this contract; preserved on retries.
+- `ingestedAt`: instant the downstream system received/recorded the event.
+- Kafka record timestamp: timestamp written by producer or broker per the topic/broker `message.timestamp.type`.
 
-Các giá trị này không nhất thiết bằng nhau. Producer có thể publish trễ do outbox backlog; consumer có thể xử lý trễ do lag; clock giữa service có thể lệch.
+These values need not be equal. Producers can publish late due to outbox backlogs; consumers can lag; service clocks can skew.
 
-Ví dụ:
+Example:
 
-| Mốc | Thời điểm | Ý nghĩa |
+| Milestone | Timestamp | Meaning |
 |---|---|---|
-| `occurredAt` | 08:00:00.000Z | Đơn hàng được tạo trong domain |
-| `publishedAt` | 08:00:02.300Z | Outbox publisher gửi event sau 2,3 giây |
-| `ingestedAt` | 08:00:05.100Z | Projection service xử lý sau khi nhận |
+| `occurredAt` | 08:00:00.000Z | Order created in the domain |
+| `publishedAt` | 08:00:02.300Z | Outbox publisher sent the event 2.3 seconds later |
+| `ingestedAt` | 08:00:05.100Z | Projection service processed it after receiving |
 
-Tính metric đúng mục tiêu:
+Calculate the right metric for the right purpose:
 
 - Publish delay = `publishedAt - occurredAt`.
 - Consumer processing delay = `ingestedAt - publishedAt`.
-- End-to-end event age = thời điểm hiện tại - `occurredAt`.
+- End-to-end event age = current time - `occurredAt`.
 
-Các phép tính cần cùng timezone/clock discipline và phải chấp nhận clock skew. Không dùng Kafka offset thay timestamp và không giả định timestamp tạo ra thứ tự toàn cục giữa partition.
+Calculations require consistent timezone/clock discipline and tolerance for clock skew. Never substitute Kafka offsets for timestamps, and never assume timestamps establish a global order across partitions.
 
-Chuẩn hóa timestamp về UTC, dùng ISO-8601/RFC 3339 hoặc epoch theo đơn vị được ghi rõ. Tránh field tên `timestamp` chung chung vì consumer không biết đó là thời điểm nghiệp vụ, publish hay ingest.
+Normalize timestamps to UTC using ISO-8601/RFC 3339 or epoch values with documented units. Avoid generic field names like `timestamp` because consumers will not know whether it denotes business occurrence, publish, or ingestion time.
 
-## 8. Correlation ID, causation ID và distributed tracing
+## 8. Correlation ID, Causation ID, and Distributed Tracing
 
-Ba khái niệm này hỗ trợ điều tra luồng xử lý nhưng không thay thế nhau:
+These three concepts aid flow investigation without replacing one another:
 
-| Metadata | Trả lời câu hỏi | Ví dụ |
+| Metadata | Answers the Question | Example |
 |---|---|---|
-| `correlationId` | Các thao tác nào thuộc cùng một business flow? | Request checkout và các event liên quan |
-| `causationId` | Sự kiện/command nào trực tiếp gây ra event này? | `PaymentRequested` gây ra `PaymentCaptured` |
-| `traceparent` | Span nào trong distributed trace liên kết các service? | W3C Trace Context |
+| `correlationId` | Which operations belong to the same business flow? | Checkout request and its related events |
+| `causationId` | Which event/command directly triggered this event? | `PaymentRequested` caused `PaymentCaptured` |
+| `traceparent` | Which span in a distributed trace links the services? | W3C Trace Context |
 
-Một correlation ID có thể bao phủ nhiều trace nếu nghiệp vụ kéo dài qua nhiều request hoặc job. Một trace có thể chứa nhiều span và được tạo mới khi consumer xử lý message. `causationId` thể hiện quan hệ nhân quả ở domain, không phải parent span ID.
+One correlation ID can span multiple traces if a business process stretches across multiple requests or jobs. One trace can contain multiple spans and start new consumer spans upon message processing. `causationId` captures domain-level causality, not a parent span ID.
 
-### 8.1. Truyền W3C Trace Context
+### 8.1. Propagating W3C Trace Context
 
-W3C Trace Context định nghĩa header `traceparent` (và tùy chọn `tracestate`). Producer nên inject context hiện tại vào Kafka headers; consumer extract context khi bắt đầu xử lý và tạo span consumer mới có quan hệ phù hợp. Dùng OpenTelemetry instrumentation hoặc propagator thay vì tự nối chuỗi trace ID.
+W3C Trace Context defines the `traceparent` header (and optional `tracestate`). Producers should inject the active context into Kafka headers; consumers extract context when starting processing and create a linked consumer span. Use OpenTelemetry instrumentation or propagators rather than concatenating trace IDs manually.
 
-Không dùng `correlationId` làm `traceparent`: hai trường có format và mục đích khác nhau. Không ghi token, session ID hoặc PII vào tracing baggage nếu không có kiểm soát truy cập và chính sách dữ liệu.
+Do not use `correlationId` as `traceparent`: the two fields have different formats and purposes. Never place tokens, session IDs, or PII into tracing baggage without proper access controls and data policies.
 
-## 9. CloudEvents như một quy ước envelope
+## 9. CloudEvents as an Envelope Convention
 
-CloudEvents là đặc tả mở giúp chuẩn hóa metadata của event qua nhiều hệ thống. Một số thuộc tính cốt lõi:
+CloudEvents is an open specification that standardizes event metadata across systems. Core attributes include:
 
-| CloudEvents attribute | Ý nghĩa |
+| CloudEvents Attribute | Meaning |
 |---|---|
-| `specversion` | Phiên bản đặc tả CloudEvents |
-| `id` | Định danh event trong phạm vi source |
-| `source` | Nguồn phát event |
-| `type` | Loại event |
-| `subject` | Đối tượng mà event nói tới |
-| `time` | Thời điểm event xảy ra |
-| `datacontenttype` | Content type của data |
-| `dataschema` | URI nhận diện schema của data nếu có |
+| `specversion` | CloudEvents specification version |
+| `id` | Event identifier within the source scope |
+| `source` | Event emitter source |
+| `type` | Event type |
+| `subject` | Subject the event pertains to |
+| `time` | Time when the event occurred |
+| `datacontenttype` | Content type of `data` |
+| `dataschema` | URI identifying the schema of `data`, if any |
 
-Ví dụ structured JSON:
+Structured JSON example:
 
 ```json
 {
@@ -294,51 +294,51 @@ Ví dụ structured JSON:
 }
 ```
 
-`specversion` là phiên bản CloudEvents, không phải phiên bản event domain. `id` là event identity; `type` là event type; `dataschema` định danh schema của phần data. Các extension attributes như `correlationid` và `causationid` cần tuân thủ quy tắc tên thuộc tính CloudEvents.
+`specversion` is the CloudEvents version, not the domain event version. `id` is event identity; `type` is event type; `dataschema` identifies the schema of the `data` payload. Extension attributes like `correlationid` and `causationid` must follow CloudEvents attribute naming rules.
 
-CloudEvents có thể được biểu diễn theo structured mode trong payload hoặc binary mode với context attributes trong Kafka headers và data trong value. Chọn một mode và ghi rõ trong contract; không trộn hai cách mà không có quy tắc chuyển đổi.
+CloudEvents can be represented in structured mode inside the payload or binary mode with context attributes in Kafka headers and `data` in the value. Pick one mode and document it in the contract; do not mix both without conversion rules.
 
-## 10. Schema format và Schema Registry
+## 10. Schema Formats and Schema Registry
 
-Kafka broker lưu byte key/value và không tự xác thực JSON/Avro/Protobuf schema theo ý nghĩa domain. Serializer/deserializer và Schema Registry (nếu dùng) giúp producer/consumer trao đổi schema có version và kiểm tra compatibility.
+Kafka brokers store key/value bytes and do not automatically validate JSON/Avro/Protobuf schemas against domain semantics. Serializers/deserializers and Schema Registry (if used) allow producers/consumers to exchange versioned schemas and verify compatibility.
 
-Các format phổ biến:
+Common formats:
 
-| Format | Đặc điểm | Cần chú ý |
+| Format | Characteristics | Points to Watch |
 |---|---|---|
-| JSON/JSON Schema | Dễ đọc và debug, phổ biến với API | Cần định nghĩa required/optional, type, additional properties và compatibility rõ |
-| Avro | Schema gọn, hỗ trợ schema evolution và default | Reader/writer schema resolution phụ thuộc default và quy tắc compatibility |
-| Protobuf | Typed message, field number và generated code | Không tái sử dụng field number đã xóa; reserve field/name khi xóa |
+| JSON/JSON Schema | Human-readable and debuggable; common with APIs | Must explicitly define required/optional, types, `additionalProperties`, and compatibility |
+| Avro | Compact schema; supports schema evolution and defaults | Reader/writer schema resolution depends on defaults and compatibility rules |
+| Protobuf | Typed messages, field numbers, and generated code | Never reuse deleted field numbers; `reserve` removed numbers/names |
 
-Schema Registry có thể lưu schema theo subject, gán registry version và schema ID, đồng thời áp dụng compatibility policy. Cách đặt subject và wire format phụ thuộc registry/serializer cụ thể. Schema ID trong wire payload không phải `eventId` và cũng không phải `eventVersion`.
+Schema Registry can store schemas by subject, assign registry versions and schema IDs, and enforce compatibility policies. Subject naming and wire formats depend on the specific registry/serializer. The schema ID in the wire payload is neither `eventId` nor `eventVersion`.
 
-### 10.1. Compatibility modes
+### 10.1. Compatibility Modes
 
-Các registry như Confluent Schema Registry thường cung cấp các mode tương thích sau; chi tiết chính xác phụ thuộc format và phiên bản registry:
+Registries like Confluent Schema Registry commonly offer these compatibility modes; exact details depend on format and registry version:
 
-| Mode | Mục tiêu |
+| Mode | Goal |
 |---|---|
-| `BACKWARD` | Schema mới có thể đọc dữ liệu được ghi bằng schema trước đó |
-| `BACKWARD_TRANSITIVE` | Schema mới có thể đọc dữ liệu từ tất cả version trước trong subject |
-| `FORWARD` | Consumer/schema cũ có thể đọc dữ liệu được ghi bằng schema mới theo quy tắc format |
-| `FORWARD_TRANSITIVE` | Tương thích forward với tất cả version trước |
-| `FULL` | Tương thích backward và forward với version liền trước |
-| `FULL_TRANSITIVE` | Tương thích cả hai chiều với toàn bộ version trước |
-| `NONE` | Không áp dụng kiểm tra compatibility tự động |
+| `BACKWARD` | New schema can read data written with the previous schema |
+| `BACKWARD_TRANSITIVE` | New schema can read data from all previous versions in the subject |
+| `FORWARD` | Old consumer/schema can read data written with the new schema per format rules |
+| `FORWARD_TRANSITIVE` | Forward compatible with all previous versions |
+| `FULL` | Backward and forward compatible with the immediately preceding version |
+| `FULL_TRANSITIVE` | Compatible in both directions across all previous versions |
+| `NONE` | No automatic compatibility checks applied |
 
-Đừng chọn mode chỉ dựa trên tên. Hãy xác định ai deploy trước, consumer nào có thể còn chạy schema cũ và retention của topic dài bao lâu. Nếu consumer có thể đọc record cũ nhiều tháng, backward-transitive hoặc quy trình tương thích tương đương thường đáng cân nhắc.
+Do not pick a mode by name alone. Determine who deploys first, which consumers may still run old schemas, and how long topics retain data. If consumers may read records from months ago, backward-transitive or an equivalent compatibility workflow is worth considering.
 
-Registry compatibility chỉ kiểm tra schema theo format và policy. Nó không xác nhận rằng `totalAmount` vẫn giữ cùng đơn vị tiền, `occurredAt` vẫn cùng ý nghĩa hay event không thay đổi semantics. Cần review domain contract và contract test.
+Registry compatibility checks schemas only by format and policy. It does not confirm that `totalAmount` kept the same currency unit, `occurredAt` kept the same meaning, or the event kept the same semantics. Domain contract reviews and contract tests are still needed.
 
-## 11. Quy tắc thay đổi schema an toàn
+## 11. Safe Schema Change Rules
 
-Thay đổi contract cần tính đến producer mới, consumer cũ, consumer mới và record cũ vẫn còn trong retention.
+Contract changes must account for new producers, old consumers, new consumers, and old records still within retention.
 
-### 11.1. Thêm field
+### 11.1. Adding Fields
 
-Thêm field optional hoặc có default an toàn thường dễ tương thích hơn. Consumer cũ thường bỏ qua field mới nếu format/decoder cho phép; consumer mới cần đọc record cũ mà field đó chưa tồn tại.
+Adding optional fields or fields with safe defaults is usually easier to keep compatible. Old consumers typically ignore new fields if the format/decoder allows; new consumers must handle old records where the field is absent.
 
-Ví dụ thêm `deliveryNote`:
+Example adding `deliveryNote`:
 
 ```json
 {
@@ -350,33 +350,33 @@ Ví dụ thêm `deliveryNote`:
 }
 ```
 
-Không đặt default giả tạo nếu nó làm thay đổi nghiệp vụ. Ví dụ default `currency=VND` chỉ hợp lệ nếu domain contract bảo đảm mọi record cũ thực sự dùng VND. Nếu không biết currency, biểu diễn trạng thái unknown/absent rõ ràng và xử lý ở consumer.
+Do not set a fabricated default if it alters business logic. For example, default `currency=VND` is valid only if the domain contract guarantees all old records truly used VND. If currency is unknown, represent unknown/absent state explicitly and handle it in consumers.
 
-### 11.2. Xóa hoặc rename field
+### 11.2. Removing or Renaming Fields
 
-Rename trực tiếp thường gây lỗi với consumer cũ. Chiến lược an toàn:
+Directly renaming a field usually breaks old consumers. Safe strategy:
 
-1. Thêm field mới, giữ field cũ.
-2. Producer ghi cả hai field trong giai đoạn chuyển tiếp nếu cần.
-3. Consumer chuyển sang đọc field mới, có fallback phù hợp.
-4. Theo dõi consumer version và usage.
-5. Chỉ bỏ field cũ sau khi không còn consumer phụ thuộc và compatibility policy cho phép.
+1. Add the new field while keeping the old field.
+2. Producers write both fields during the transition phase if needed.
+3. Consumers migrate to reading the new field with appropriate fallback.
+4. Monitor consumer versions and usage.
+5. Remove the old field only when no consumers depend on it and compatibility policies allow.
 
-### 11.3. Đổi kiểu dữ liệu
+### 11.3. Changing Data Types
 
-Đổi `amount` từ integer sang string, hoặc timestamp từ milliseconds sang seconds, có thể làm consumer diễn giải sai dù payload vẫn parse được. Nên tạo field mới có tên/đơn vị rõ ràng, migrate theo giai đoạn và không đổi nghĩa của field đang tồn tại.
+Changing `amount` from integer to string, or timestamps from milliseconds to seconds, can cause consumers to misinterpret data even when payloads still parse. Create a new field with an explicit name/unit, migrate in phases, and never change the meaning of an existing field.
 
-### 11.4. Enum và unknown values
+### 11.4. Enums and Unknown Values
 
-Consumer nên có chiến lược với enum value mới. Nếu consumer fail khi gặp giá trị chưa biết, một event hợp lệ có thể làm partition bị poison. Với enum có thể mở rộng, cân nhắc biểu diễn string và nhánh fallback/unknown có audit; nếu dùng Protobuf/Avro, tuân thủ quy tắc enum evolution của format.
+Consumers should have a strategy for new enum values. If a consumer fails upon encountering an unknown value, a single valid event can poison a partition. For extensible enums, consider string representation with an audited fallback/unknown branch; if using Protobuf/Avro, follow each format's enum evolution rules.
 
-### 11.5. Xóa field Protobuf
+### 11.5. Deleting Protobuf Fields
 
-Không tái sử dụng field number đã xóa. Đánh dấu số và tên đã xóa là `reserved` để tránh schema tương lai gán nhầm ý nghĩa cho dữ liệu cũ.
+Never reuse deleted field numbers. Mark removed numbers and names as `reserved` so future schemas do not accidentally assign new meanings to old bytes.
 
-## 12. Ví dụ Java: định nghĩa envelope có kiểu
+## 12. Java Example: Defining a Typed Envelope
 
-Có thể dùng Java record để mô hình hóa envelope. Ví dụ dưới đây giả định Java 17+:
+You can use Java records to model the envelope. The example below assumes Java 17+:
 
 ```java
 import java.time.Instant;
@@ -404,11 +404,11 @@ public record OrderCreated(
 }
 ```
 
-`publishedAt` trong contract này là thời điểm ứng dụng bắt đầu lần publish đầu tiên; `occurredAt` lấy từ domain event. Cả hai được lưu cùng outbox row và giữ nguyên khi retry. Nếu cần đo từng lần thử, ghi `publishAttemptAt` trong log/metric vận hành thay vì ghi đè timestamp của event gốc.
+`publishedAt` in this contract is when the application began its first publish attempt; `occurredAt` comes from the domain event. Both are saved with the outbox row and remain unchanged across retries. If you need to measure each attempt, log `publishAttemptAt` in operational logs/metrics instead of overwriting the original event timestamps.
 
-## 13. Java Producer: gửi key, value và headers
+## 13. Java Producer: Sending Key, Value, and Headers
 
-Ví dụ dùng Jackson serialize envelope thành JSON và truyền metadata vận chuyển trong Kafka headers:
+Example using Jackson to serialize an envelope to JSON and pass transport metadata in Kafka headers:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -448,7 +448,7 @@ public void publishOrderCreated(
 
     producer.send(record, (metadata, exception) -> {
         if (exception != null) {
-            // Log eventId/topic/key; không tạo eventId mới khi retry cùng event.
+            // Log eventId/topic/key; never generate a new eventId when retrying the same event.
             logPublishFailure(event.eventId(), orderId, exception);
         } else {
             logPublished(event.eventId(), metadata.topic(),
@@ -458,13 +458,13 @@ public void publishOrderCreated(
 }
 ```
 
-Ví dụ minh họa cấu trúc, cần bổ sung imports và cấu hình serializer/producer phù hợp. `EventEnvelope` phải được tạo tại ranh giới phát sinh domain event, với `eventId`, `occurredAt` và `publishedAt` được lưu bền vững cùng outbox record. Hàm publish nhận envelope đã tạo sẵn nên retry không sinh ID mới hoặc thay đổi thời điểm gốc.
+This example illustrates the structure; add proper imports and serializer/producer configuration. `EventEnvelope` must be constructed at the domain event origin boundary, with `eventId`, `occurredAt`, and `publishedAt` persisted alongside the outbox record. The publish method receives the pre-built envelope so retries never mint new IDs or alter original timestamps.
 
-Kafka key trong ví dụ là `orderId` để giữ event của cùng đơn hàng trên một partition. Header lặp lại `event-id`, `event-type` và `event-version` để hỗ trợ routing/observability; consumer cần kiểm tra chúng khớp với envelope. Nếu contract chọn payload là nguồn authoritative, không dùng header để ghi đè giá trị payload khi mismatch.
+The Kafka key in this example is `orderId` to keep events for the same order on one partition. Headers repeat `event-id`, `event-type`, and `event-version` to aid routing/observability; consumers should verify they match the envelope. If the contract designates the payload as authoritative, never let headers overwrite payload values on mismatch.
 
-## 14. Java Consumer: đọc và xác thực contract
+## 14. Java Consumer: Reading and Validating the Contract
 
-Consumer nên xác thực metadata trước khi thực hiện side effect:
+Consumers should validate metadata before performing side effects:
 
 ```java
 public void handle(ConsumerRecord<String, byte[]> record) throws Exception {
@@ -487,20 +487,20 @@ public void handle(ConsumerRecord<String, byte[]> record) throws Exception {
 
     validateRequiredFields(event);
     if (processedEventRepository.exists(event.eventId())) {
-        return; // Duplicate event: không lặp side effect.
+        return; // Duplicate event: do not repeat side effects.
     }
 
     applyProjectionAndStoreEventIdAtomically(event);
 }
 ```
 
-Đây là pseudo-code: `orderCreatedEnvelopeType`, `headerUtf8`, repository và transaction logic phụ thuộc implementation. Kiểm tra duplicate bằng `exists()` rồi mới insert có thể race khi nhiều consumer cùng xử lý; nên dùng unique constraint/inbox insert trong cùng transaction với projection update.
+This is pseudocode: `orderCreatedEnvelopeType`, `headerUtf8`, repository, and transaction logic depend on implementation. Checking duplicates via `exists()` before inserting can race when multiple consumers process concurrently; use a unique constraint/inbox insert inside the same transaction as the projection update.
 
-Nếu header không tồn tại, consumer cần áp dụng policy rõ: reject/DLT, tương thích legacy hoặc lấy metadata từ payload nếu contract cho phép. Không mặc định chuỗi rỗng hoặc tự suy đoán event type từ topic.
+If headers are absent, consumers need an explicit policy: reject/DLT, legacy compatibility, or read metadata from the payload if permitted by the contract. Never default to empty strings or guess event types from topic names.
 
-## 15. Spring Kafka: gửi event qua KafkaTemplate
+## 15. Spring Kafka: Publishing Events via KafkaTemplate
 
-`KafkaTemplate` hỗ trợ gửi `ProducerRecord` để kiểm soát key và headers:
+`KafkaTemplate` supports sending a `ProducerRecord` to control keys and headers:
 
 ```java
 ProducerRecord<String, EventEnvelope<OrderCreated>> record =
@@ -527,87 +527,87 @@ kafkaTemplate.send(record).whenComplete((result, exception) -> {
 });
 ```
 
-Serializer của `KafkaTemplate` phải phù hợp với kiểu value và contract. Nếu dùng Avro/Protobuf với Schema Registry, dùng serializer tương ứng và kiểm tra subject naming strategy. Không serialize object thành JSON rồi đồng thời khai báo content type Avro.
+`KafkaTemplate`'s serializer must match the value type and contract. If using Avro/Protobuf with Schema Registry, configure the corresponding serializer and check the subject naming strategy. Never serialize objects as JSON while declaring an Avro content type.
 
-Với tracing, ưu tiên Spring Kafka/OpenTelemetry instrumentation để inject/extract W3C context. Nếu tự truyền header, phải kiểm tra context propagation ở cả producer lẫn consumer và tránh tạo trace mới bằng cách copy nguyên `traceparent` mà không tạo span con đúng cách.
+For tracing, prefer Spring Kafka/OpenTelemetry instrumentation to inject/extract W3C context. If propagating headers manually, verify context propagation on both producer and consumer and avoid breaking traces by copying `traceparent` verbatim without creating proper child spans.
 
-## 16. Tổ chức schema và topic
+## 16. Organizing Schemas and Topics
 
-Schema subject naming phụ thuộc registry và chiến lược đặt subject. Một số chiến lược thường gặp:
+Schema subject naming depends on the registry and chosen subject strategy. Common strategies:
 
-- Subject theo topic-value: phù hợp khi một topic có một loại value contract chính.
-- Subject theo record: phù hợp khi schema gắn với record type và được tái sử dụng qua topic.
-- Subject theo topic-record: kết hợp topic và record name để cô lập compatibility.
+- Topic-value subject: suits when a topic has one primary value contract.
+- Record-name subject: suits when schemas belong to a record type reused across topics.
+- Topic-record subject: combines topic and record name to isolate compatibility.
 
-Không chọn naming strategy chỉ vì thuận tiện ở producer. Hãy cân nhắc liệu nhiều event type có dùng chung một topic hay mỗi event type một topic, ai sở hữu schema và consumer cần deserialize thế nào.
+Do not pick a naming strategy purely for producer convenience. Consider whether multiple event types share a topic or each event type gets its own topic, who owns schemas, and how consumers deserialize them.
 
-Một topic contract nên mô tả:
+A topic contract should document:
 
-| Thuộc tính | Ví dụ |
+| Property | Example |
 |---|---|
 | Topic | `orders.events` |
 | Owner | Order Platform team |
 | Event types | `OrderCreated`, `OrderPaid`, `OrderCancelled` |
 | Key | `orderId` |
-| Value format | Avro hoặc JSON Schema |
-| Schema subject | Theo naming strategy đã chọn |
-| Compatibility | Backward transitive hoặc policy đã thống nhất |
-| Partition count | Theo throughput và ordering requirement |
-| Retention | Theo thời gian replay/audit cần thiết |
+| Value format | Avro or JSON Schema |
+| Schema subject | Per selected naming strategy |
+| Compatibility | Backward transitive or agreed policy |
+| Partition count | Based on throughput and ordering requirements |
+| Retention | Based on required replay/audit duration |
 | Headers | `event-id`, `event-type`, `event-version`, `traceparent` |
-| Security | ACL producer/consumer, data classification |
-| Error flow | Retry/DLT và owner xử lý |
+| Security | Producer/consumer ACLs, data classification |
+| Error flow | Retry/DLT and responsible owner |
 
-## 17. Quy tắc governance và quyền sở hữu
+## 17. Governance Rules and Ownership
 
-Data contract cần owner rõ ràng. Team sở hữu domain event chịu trách nhiệm định nghĩa semantics, schema, versioning và thông báo thay đổi. Consumer team chịu trách nhiệm nâng cấp decoder, xử lý unknown fields/enum và kiểm thử tương thích.
+Data contracts need clear owners. The team owning domain events is responsible for defining semantics, schemas, versioning, and communicating changes. Consumer teams are responsible for upgrading decoders, handling unknown fields/enums, and testing compatibility.
 
-Một quy trình thay đổi hợp đồng có thể gồm:
+A contract change workflow can include:
 
-1. Mở change proposal mô tả lý do và semantics của thay đổi.
-2. Xác định producer, consumer, topic, schema subject và retention liên quan.
-3. Kiểm tra compatibility tự động trên Schema Registry hoặc CI.
-4. Chạy contract test với payload cũ/mới và consumer version đang được hỗ trợ.
-5. Triển khai consumer có khả năng đọc cả format cũ và mới.
-6. Triển khai producer phát schema mới.
-7. Theo dõi lỗi deserialize, DLT và consumer lag.
-8. Chỉ xóa field cũ khi mọi consumer đã migrate và thời gian retention/replay đã được xem xét.
+1. Open a change proposal describing the rationale and semantics of the change.
+2. Identify impacted producers, consumers, topics, schema subjects, and retention.
+3. Run automated compatibility checks on Schema Registry or CI.
+4. Run contract tests with old/new payloads and supported consumer versions.
+5. Deploy consumers capable of reading both old and new formats.
+6. Deploy producers emitting the new schema.
+7. Monitor deserialization errors, DLT, and consumer lag.
+8. Remove old fields only after all consumers have migrated and retention/replay windows are considered.
 
-Không dùng Schema Registry như cơ chế phê duyệt nghiệp vụ. Compatibility check pass không chứng minh event vẫn mang cùng ý nghĩa hoặc không làm thay đổi hành vi downstream.
+Do not use Schema Registry as a business approval mechanism. Passing a compatibility check does not prove the event keeps the same meaning or avoids altering downstream behavior.
 
-## 18. Bảo mật metadata và dữ liệu nhạy cảm
+## 18. Metadata Security and Sensitive Data
 
-Metadata thường được log ở nhiều nơi hơn payload vì nó hỗ trợ tracing và routing. Không đưa password, access token, session cookie, số thẻ thanh toán hoặc PII không cần thiết vào headers.
+Metadata is logged in more places than payloads because it supports tracing and routing. Never put passwords, access tokens, session cookies, payment card numbers, or unnecessary PII in headers.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ truyền `tenantId` hoặc customer reference khi consumer cần và có quyền truy cập.
-- Không dùng email/số điện thoại làm Kafka key hoặc event ID nếu không có yêu cầu và kiểm soát rõ.
-- Tránh ghi payload đầy đủ hoặc headers nhạy cảm vào log lỗi.
-- Dùng ACL cho topic và Schema Registry; chỉ producer owner được đăng ký schema theo subject được cấp quyền.
-- Xác định data classification, retention và quy trình xóa/ẩn danh nếu dữ liệu cá nhân nằm trong event.
-- Không tin `tenantId` từ header như bằng chứng authorization; xác thực nguồn phát và quyền truy cập độc lập.
+- Pass `tenantId` or customer references only when consumers need them and have authorization.
+- Avoid using email addresses or phone numbers as Kafka keys or event IDs unless explicitly required and controlled.
+- Avoid logging full payloads or sensitive headers in error logs.
+- Enforce ACLs on topics and Schema Registry; only producer owners may register schemas under authorized subjects.
+- Define data classification, retention, and deletion/anonymization workflows if personal data appears in events.
+- Never trust `tenantId` from headers alone as proof of authorization; verify emitter authenticity and access permissions independently.
 
-## 19. Contract testing
+## 19. Contract Testing
 
-Contract test giúp phát hiện producer và consumer hiểu khác nhau trước khi deploy.
+Contract tests catch producer and consumer mismatches prior to deployment.
 
-Các nhóm kiểm thử:
+Test categories:
 
-| Kiểm thử | Điều cần xác nhận |
+| Test | What to Verify |
 |---|---|
-| Schema validation | Payload tuân thủ schema và required fields |
-| Compatibility test | Schema mới tương thích với version được hỗ trợ |
-| Serialization round-trip | Serialize rồi deserialize giữ nguyên dữ liệu có ý nghĩa |
-| Header consistency | Header event ID/type/version khớp envelope |
-| Unknown field test | Consumer cũ xử lý payload có field mới theo policy |
-| Unknown enum/type test | Consumer không crash hoặc skip âm thầm khi gặp giá trị mới |
-| Idempotency test | Cùng event ID gửi hai lần chỉ tạo một side effect |
-| Replay test | Replay giữ event ID, source metadata và không lặp hành động |
-| Partition key test | Cùng aggregate ID được route theo chiến lược đã định |
-| Trace propagation test | Trace context được inject/extract và liên kết đúng |
+| Schema validation | Payload conforms to schema and required fields |
+| Compatibility test | New schema is compatible with supported versions |
+| Serialization round-trip | Serializing then deserializing preserves meaningful data |
+| Header consistency | Header event ID/type/version match the envelope |
+| Unknown field test | Old consumers handle payloads with new fields per policy |
+| Unknown enum/type test | Consumers do not crash or silently skip when encountering new values |
+| Idempotency test | Sending the same event ID twice creates only one side effect |
+| Replay test | Replaying preserves event ID, source metadata, and does not repeat actions |
+| Partition key test | Same aggregate ID routes per the defined strategy |
+| Trace propagation test | Trace context is injected/extracted and linked properly |
 
-### 19.1. Ví dụ test header và event identity
+### 19.1. Header and Event Identity Test Example
 
 ```java
 @Test
@@ -626,66 +626,66 @@ void publishesOrderCreatedWithStableIdentityAndAggregateKey() {
 }
 ```
 
-Test trên kiểm tra contract ở cấp record trước khi gửi broker. Cần bổ sung integration test với serializer, Schema Registry và consumer thực tế để xác minh wire format và compatibility.
+This test checks the contract at the record level prior to sending to the broker. Complement it with integration tests using real serializers, Schema Registry, and consumers to verify wire formats and compatibility.
 
-## 20. Các lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng aggregate ID làm event ID | Các event khác nhau của cùng aggregate bị deduplicate nhầm | Mỗi event có ID riêng, aggregate ID dùng làm key/subject |
-| Sinh event ID mới mỗi lần retry | Consumer không nhận ra cùng event được publish lại | Lưu ID trong outbox và giữ nguyên khi retry |
-| Dùng Kafka offset làm event ID | ID đổi khi copy/replay sang topic khác | Dùng event ID độc lập, giữ source coordinates riêng |
-| Gộp event version với schema registry version | Consumer chọn logic sai hoặc khó tương thích | Quản lý version domain và schema độc lập |
-| Đổi nghĩa field nhưng giữ schema | Payload parse được nhưng nghiệp vụ sai | Tạo field/version mới và review semantics |
-| Dùng event ID làm Kafka key | Event của cùng aggregate có thể nằm ở nhiều partition | Dùng aggregate ID làm key khi cần ordering |
-| Chỉ đặt metadata trong headers | Connector/archive có thể làm mất metadata | Đặt thông tin thiết yếu trong envelope hoặc bảo đảm header contract end-to-end |
-| Header và payload mâu thuẫn | Consumer không biết giá trị nào đáng tin | Chỉ định authoritative source và validate consistency |
-| Timestamp chung chung | Không phân biệt thời điểm xảy ra và publish | Dùng `occurredAt`, `publishedAt`, `ingestedAt` rõ ràng |
-| Tin Schema Registry kiểm tra semantics | Thay đổi nghiệp vụ nguy hiểm vẫn có thể pass | Kết hợp review domain và contract tests |
-| Đưa PII vào trace/header | Dữ liệu nhạy cảm lan vào log và tooling | Chỉ truyền metadata tối thiểu, phân loại và kiểm soát truy cập |
+| Using aggregate ID as event ID | Distinct events for the same aggregate get wrongly deduplicated | Give each event its own ID; use aggregate ID as key/subject |
+| Minting a new event ID on each retry | Consumers cannot recognize the same event being republished | Save ID in outbox and keep it unchanged across retries |
+| Using Kafka offset as event ID | ID changes when copied/replayed to another topic | Use an independent event ID; store source coordinates separately |
+| Conflating event version with Schema Registry version | Consumers pick wrong logic or struggle with compatibility | Manage domain version and schema version independently |
+| Changing field meaning while keeping schema | Payload parses yet business logic fails | Create a new field/version and review semantics |
+| Using event ID as Kafka key | Events of the same aggregate scatter across partitions | Use aggregate ID as key when ordering is required |
+| Putting metadata only in headers | Connectors/archives may strip metadata | Put essential info in the envelope or guarantee end-to-end header contracts |
+| Headers and payload conflict | Consumers do not know which value to trust | Designate an authoritative source and validate consistency |
+| Generic `timestamp` field | Cannot distinguish occurrence time from publish time | Use explicit `occurredAt`, `publishedAt`, `ingestedAt` |
+| Trusting Schema Registry to check semantics | Dangerous business changes can still pass | Combine domain reviews and contract tests |
+| Putting PII in traces/headers | Sensitive data leaks into logs and tooling | Pass minimal metadata, classify, and restrict access |
 
-## 21. Checklist data contract cho production
+## 21. Production Data Contract Checklist
 
-- [ ] Mỗi event có `eventId` ổn định và duy nhất trong phạm vi được định nghĩa.
-- [ ] `eventType` có namespace và semantics rõ ràng.
-- [ ] `eventVersion` tách biệt schema registry version và application version.
-- [ ] Kafka key phản ánh aggregate/routing requirement, không nhầm với event ID.
-- [ ] `source`, `subject`, `occurredAt` và tenant metadata được định nghĩa rõ.
-- [ ] Correlation ID, causation ID và trace context có mục đích riêng.
-- [ ] Header names, encoding, duplicate-header policy và authoritative source được tài liệu hóa.
-- [ ] Value format, schema subject và compatibility policy được chọn.
-- [ ] Quy tắc thêm/xóa/rename field, enum và đổi kiểu dữ liệu đã được thống nhất.
-- [ ] Consumer có cách xử lý unknown field/type/version và DLT cho payload không hợp lệ.
-- [ ] Event ID được giữ nguyên khi retry, outbox republish và replay.
-- [ ] Idempotency/deduplication bảo vệ side effect.
-- [ ] Contract có owner, quy trình review và contract tests trong CI.
-- [ ] Metadata không chứa secret/PII không cần thiết.
-- [ ] Retention, replay window, ACL và observability phù hợp với data classification.
+- [ ] Every event has a stable, unique `eventId` within its defined scope.
+- [ ] `eventType` has a clear namespace and semantics.
+- [ ] `eventVersion` is separated from Schema Registry version and application version.
+- [ ] Kafka keys reflect aggregate/routing requirements, not confused with event IDs.
+- [ ] `source`, `subject`, `occurredAt`, and tenant metadata are clearly defined.
+- [ ] Correlation ID, causation ID, and trace context have distinct purposes.
+- [ ] Header names, encoding, duplicate-header policy, and authoritative source are documented.
+- [ ] Value format, schema subject, and compatibility policy are selected.
+- [ ] Rules for adding/removing/renaming fields, enums, and changing types are agreed upon.
+- [ ] Consumers handle unknown fields/types/versions and route invalid payloads to DLT.
+- [ ] Event IDs are preserved across retries, outbox republishes, and replays.
+- [ ] Idempotency/deduplication protects side effects.
+- [ ] Contracts have owners, review workflows, and CI contract tests.
+- [ ] Metadata contains no unnecessary secrets/PII.
+- [ ] Retention, replay windows, ACLs, and observability align with data classification.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Data contract khác JSON schema ở những điểm nào?
-2. Vì sao `eventId` khác `orderId` và Kafka offset?
-3. Khi replay cùng một event, trường nào phải giữ nguyên và trường nào có thể được thêm cho replay run?
-4. Vì sao event version khác schema registry version?
-5. Khi nào nên dùng aggregate ID làm Kafka key?
-6. Vì sao Kafka headers không phải nơi duy nhất lưu metadata cốt lõi?
-7. `occurredAt` khác `publishedAt` và Kafka record timestamp như thế nào?
-8. Correlation ID, causation ID và `traceparent` khác nhau ở đâu?
-9. `BACKWARD` khác `BACKWARD_TRANSITIVE` như thế nào?
-10. Vì sao schema compatibility pass không chứng minh semantics tương thích?
-11. Quy trình rename field an toàn cần những bước nào?
-12. Vì sao producer phải lưu event ID cùng outbox record?
-13. Làm sao kiểm tra header và payload metadata nhất quán?
-14. Vì sao không nên đưa token hoặc PII vào Kafka headers?
+1. How does a data contract differ from a JSON schema?
+2. Why does `eventId` differ from `orderId` and Kafka offset?
+3. When replaying the same event, which fields must remain unchanged and which can be added for the replay run?
+4. Why does an event version differ from a Schema Registry version?
+5. When should an aggregate ID be used as the Kafka key?
+6. Why shouldn't Kafka headers be the sole place storing core metadata?
+7. How does `occurredAt` differ from `publishedAt` and Kafka record timestamps?
+8. How do correlation ID, causation ID, and `traceparent` differ?
+9. How does `BACKWARD` differ from `BACKWARD_TRANSITIVE`?
+10. Why doesn't a passing schema compatibility check prove semantic compatibility?
+11. What steps are needed for a safe field rename workflow?
+12. Why must producers persist the event ID alongside the outbox record?
+13. How do you verify consistency between header and payload metadata?
+14. Why shouldn't tokens or PII be placed in Kafka headers?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka — ProducerRecord and Record Headers](https://kafka.apache.org/documentation/#producerapi): key, value, timestamp và headers của record.
-- [Confluent Schema Registry — Schema Evolution and Compatibility](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html): compatibility modes và quản lý schema version.
-- [Confluent Schema Registry — Serdes and Subject Naming Strategies](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html): serializer/deserializer, schema ID và subject naming.
-- [CloudEvents Specification](https://github.com/cloudevents/spec/blob/main/cloudevents/spec.md): event context attributes và structured/binary mode.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): chuẩn `traceparent` và `tracestate`.
-- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): truyền trace context giữa service.
+- [Apache Kafka — ProducerRecord and Record Headers](https://kafka.apache.org/documentation/#producerapi): record key, value, timestamp, and headers.
+- [Confluent Schema Registry — Schema Evolution and Compatibility](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html): compatibility modes and schema version management.
+- [Confluent Schema Registry — Serdes and Subject Naming Strategies](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html): serializers/deserializers, schema IDs, and subject naming.
+- [CloudEvents Specification](https://github.com/cloudevents/spec/blob/main/cloudevents/spec.md): event context attributes and structured/binary modes.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent` and `tracestate` standards.
+- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): propagating trace context across services.
 
-> Một hợp đồng dữ liệu tốt cho phép service hiểu đúng event mà không cần biết code nội bộ của producer. Định danh ổn định, semantics rõ, versioning có quy tắc và metadata được truyền nhất quán là nền tảng để Kafka pipeline có thể mở rộng, replay và vận hành an toàn.
+> A good data contract lets services understand events accurately without needing to inspect the producer's internal code. Stable identity, clear semantics, disciplined versioning, and consistently propagated metadata form the foundation for scalable, replayable, and safely operated Kafka pipelines.

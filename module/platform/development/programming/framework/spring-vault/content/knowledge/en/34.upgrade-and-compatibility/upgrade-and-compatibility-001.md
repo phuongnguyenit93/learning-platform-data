@@ -1,91 +1,91 @@
-# Kiểm kê phiên bản Vault, Spring và HTTP transport
+# Inventorying Vault, Spring, and HTTP Transport Versions
 
-Một ứng dụng Java dùng **Spring Vault** có thể hoạt động tốt hôm nay nhưng gặp lỗi sau khi nâng cấp Spring Boot, thay Java runtime, cập nhật HTTP client hoặc thay Vault server. Nguyên nhân không nhất thiết là API `VaultTemplate` đổi: có khi dependency transitively thay phiên bản, TLS truststore khác, client mặc định được chọn lại, hoặc một auth method/secrets engine áp dụng hành vi mới.
+A Java application using **Spring Vault** may work fine today yet fail after upgrading Spring Boot, changing the Java runtime, updating the HTTP client, or upgrading the Vault server. The cause is not necessarily a change in the `VaultTemplate` API: sometimes a dependency changes transitively, the TLS truststore differs, a different default client is selected, or an auth method/secrets engine enforces new behavior.
 
-Trong chương **Nâng cấp và tương thích** của module `SPRING_VAULT`, bước đầu tiên là **kiểm kê chính xác các phiên bản và lựa chọn transport đang chạy**, trước khi thử nâng cấp. Nội dung kết nối với toàn bộ vòng đời ứng dụng Spring Vault: xác thực theo workload, quyền Vault policy, KV secrets, token/lease, Transit encryption, PKI, giám sát và integration tests.
+In the **Upgrade and Compatibility** chapter of the `SPRING_VAULT` module, the first step is to **accurately inventory the running versions and transport choices** before attempting an upgrade. This connects to the entire Spring Vault application lifecycle: workload authentication, Vault policy permissions, KV secrets, tokens/leases, Transit encryption, PKI, monitoring, and integration tests.
 
-**Kết quả mong muốn** là một bản ghi có thể kiểm chứng: *Vault server thực tế là phiên bản nào, client Java đang nạp Spring Vault/Spring Framework/Spring Boot phiên bản nào, và request thực sự đi qua HTTP transport/TLS configuration nào*. Đây là bằng chứng đầu vào cho kế hoạch thay đổi; không phải lời hứa rằng mọi cặp phiên bản sẽ tương thích chỉ vì compile thành công.
+**The expected outcome** is a verifiable record: *which exact version the Vault server is running, which versions of Spring Vault/Spring Framework/Spring Boot the Java client is loading, and which HTTP transport/TLS configuration requests actually travel through*. This serves as input evidence for the change plan; it is not a guarantee that every pair of versions will be compatible just because the code compiles.
 
-> **Nguyên tắc quan trọng:** **Khai báo dependency ≠ dependency được resolve ≠ JAR đang chạy ≠ transport thực sự được chọn.** Cần thu thập cả bốn; tuyệt đối không suy từ `pom.xml`/`build.gradle` rồi kết luận môi trường production dùng đúng những phiên bản đó.
+> **Key principle:** **Declared dependency ≠ resolved dependency ≠ running JAR ≠ actually selected transport.** You must collect all four; never infer from `pom.xml`/`build.gradle` and conclude that production uses those exact versions.
 
-## 1. Vì sao cần kiểm kê theo từng lớp?
+## 1. Why Inventory Layer by Layer?
 
-Một request thực tế có nhiều lớp, và các lớp có thể được nâng cấp độc lập:
+An actual request traverses multiple layers, and layers can be upgraded independently:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java<br/>Java runtime / Spring Boot"] --> B["Spring Framework + Spring Vault"]
-    B --> C["VaultTemplate / VaultOperations<br/>VaultClient hoặc client tương ứng phiên bản"]
+    A["Java Application<br/>Java runtime / Spring Boot"] --> B["Spring Framework + Spring Vault"]
+    B --> C["VaultTemplate / VaultOperations<br/>VaultClient or version-appropriate client"]
     C --> D["HTTP abstraction<br/>RestTemplate / RestClient / WebClient"]
-    D --> E["Transport thực tế<br/>JDK HttpClient / Apache / Reactor Netty / Jetty"]
+    D --> E["Actual transport<br/>JDK HttpClient / Apache / Reactor Netty / Jetty"]
     E --> F["TLS truststore, proxy, DNS, pool, timeout"]
     F --> G["Load balancer / Vault Agent / Vault cluster"]
     G --> H["Vault server version<br/>auth + KV/Transit/PKI engines"]
 ```
 
-Những câu hỏi có **đáp án khác nhau**:
+Questions with **different answers**:
 
-- `vault version` trên laptop cho biết **Vault CLI binary**, không bảo đảm server mà ứng dụng kết nối dùng cùng version.
-- `java -version` của developer cho biết JDK trên máy đó, không bảo đảm JDK bên trong container hoặc pod production giống hệt.
-- `spring-vault-core` trong build file cho biết dependency được yêu cầu, không nhất thiết là phiên bản cuối cùng sau khi BOM, dependency management, constraints hoặc conflict resolution hoạt động.
-- Việc ứng dụng dùng `VaultTemplate` không tự chứng minh nó đang sử dụng Apache HttpClient, `RestTemplate` hay JDK `HttpClient`. Đường đi phụ thuộc Spring Vault generation, cách wiring, các dependency trên classpath và cấu hình request factory/connector.
-- Một Vault server mới chưa chắc làm ứng dụng lỗi; thay policy, KV mount version, TLS certificate hoặc auth role cũng có thể gây ra triệu chứng tương tự.
+- `vault version` on a laptop reports the **Vault CLI binary**, not whether the server the application connects to runs the same version.
+- `java -version` on a developer's machine reports the JDK on that machine, not whether the JDK inside a production container or pod is identical.
+- `spring-vault-core` in a build file shows the requested dependency, not necessarily the final version after BOMs, dependency management, constraints, or conflict resolution run.
+- Using `VaultTemplate` in an application does not prove by itself that it uses Apache HttpClient, `RestTemplate`, or JDK `HttpClient`. The path depends on the Spring Vault generation, wiring, classpath dependencies, and request factory/connector configuration.
+- A new Vault server is not necessarily what breaks the application; changes to policies, KV mount versions, TLS certificates, or auth roles can produce similar symptoms.
 
-Để tránh quy kết nguyên nhân nhầm, nên lưu phiên bản **trước và sau thay đổi** cùng trạng thái hệ thống, kết quả kiểm thử và nguồn thu thập.
+To avoid misattributing root causes, record versions **before and after the change** alongside system state, test results, and collection sources.
 
-## 2. Bộ hồ sơ tối thiểu cần có trước khi nâng cấp
+## 2. Minimum Baseline Profile Before Upgrading
 
-| Nhóm | Bắt buộc ghi lại | Nguồn bằng chứng |
+| Group | Must Record | Evidence Source |
 |---|---|---|
-| **Vault server** | Version, build date nếu công bố, edition, node/cluster, Vault namespace nếu có | `vault status` và `/v1/sys/seal-status` dưới endpoint đích |
-| **Vault CLI/Agent** | CLI version; Vault Agent version nếu sidecar/agent được dùng | `vault version`/binary info từ đúng container/host |
-| **Secrets engines/auth** | Mount path, KV v1/v2, mount type, auth method và role liên quan | Config triển khai và API mount/tune theo quyền được cấp |
-| **JDK/JVM** | Java feature + patch version, vendor, runtime image/digest | `java -version` ngay trong runtime |
-| **Spring** | Spring Boot, Spring Framework, Spring Vault core, Spring Cloud Vault nếu dùng | Build dependency graph + runtime JAR metadata |
-| **Dependencies khác** | Spring Security, Jackson, Spring Web/WebFlux, HTTP client, Reactor nếu dùng | Resolved runtime classpath |
-| **HTTP stack** | API client, request factory/connector **đang được chọn**, implementation và version | Spring configuration, runtime diagnostics, HTTP instrument |
-| **TLS/network** | CA trust source, truststore type, TLS protocol, mTLS, proxy/LB và timeout/pool | Config triển khai đã redacted, handshake/probe an toàn |
-| **Artifact** | Commit SHA, ứng dụng version, container image digest, thời gian deploy | Build metadata, registry/orchestrator |
-| **Nghiệp vụ test** | Auth, KV, token/lease, Transit, PKI, timeout, HTTP status | Integration test chạy với token/secret thử nghiệm |
+| **Vault server** | Version, build date if disclosed, edition, node/cluster, Vault namespace if any | `vault status` and `/v1/sys/seal-status` on the target endpoint |
+| **Vault CLI/Agent** | CLI version; Vault Agent version if a sidecar/agent is used | `vault version`/binary info from the exact container/host |
+| **Secrets engines/auth** | Mount path, KV v1/v2, mount type, auth method, and related roles | Deployment config and mount/tune APIs per granted permissions |
+| **JDK/JVM** | Java feature + patch version, vendor, runtime image/digest | `java -version` directly inside the runtime |
+| **Spring** | Spring Boot, Spring Framework, Spring Vault core, Spring Cloud Vault if used | Build dependency graph + runtime JAR metadata |
+| **Other dependencies** | Spring Security, Jackson, Spring Web/WebFlux, HTTP client, Reactor if used | Resolved runtime classpath |
+| **HTTP stack** | Client API, **selected** request factory/connector, implementation, and version | Spring configuration, runtime diagnostics, HTTP instrumentation |
+| **TLS/network** | CA trust source, truststore type, TLS protocol, mTLS, proxy/LB, and timeout/pool | Redacted deployment config, safe handshake/probe |
+| **Artifact** | Commit SHA, application version, container image digest, deployment time | Build metadata, registry/orchestrator |
+| **Functional tests** | Auth, KV, token/lease, Transit, PKI, timeout, HTTP status | Integration tests run with test tokens/secrets |
 
-Với từng hàng, phải tách **“đã quan sát được”** và **“suy đoán từ cấu hình”**. Nếu thiếu quyền tra cứu Vault server hoặc không xác định được request factory runtime, ghi `UNKNOWN` và lý do, không tự điền phiên bản “gần giống”.
+For each row, separate **“observed”** from **“inferred from configuration”**. If permissions to query the Vault server are missing or the runtime request factory cannot be determined, record `UNKNOWN` and the reason rather than filling in an “approximate” version.
 
-## 3. Kiểm kê đúng phiên bản Vault server
+## 3. Inventorying the Exact Vault Server Version
 
-### 3.1. Phân biệt Vault CLI với Vault server
+### 3.1. Distinguishing Vault CLI from Vault Server
 
-Ví dụ lệnh của người vận hành:
+Example operator commands:
 
 ```bash
-# Phiên bản của lệnh vault đang chạy trên máy/container hiện tại.
+# Version of the vault CLI running on the current machine/container.
 vault version
 
-# Trạng thái server tại VAULT_ADDR (có thể khác CLI version).
+# Server status at VAULT_ADDR (may differ from CLI version).
 vault status -format=json
 ```
 
-`vault version` đo **binary client**. `vault status` truy vấn server và thường hiển thị `Version`, `Build Date`, trạng thái sealed, HA mode và một số chi tiết cluster. Lệnh `vault status` có **exit code 2 nếu Vault bị sealed**, vì vậy một script kiểm kê không nên coi exit code khác 0 luôn có nghĩa “không thể lấy được thông tin” mà bỏ qua output; kiểm tra trạng thái sealed riêng.
+`vault version` checks the **client binary**. `vault status` queries the server and typically displays `Version`, `Build Date`, sealed status, HA mode, and some cluster details. The `vault status` command returns **exit code 2 if Vault is sealed**, so an inventory script should not treat every non-zero exit code as “unable to retrieve info” and discard the output; check the sealed state separately.
 
-Ở môi trường HA, các node có thể đang trong một đợt rolling upgrade nên không nhất thiết cùng version tại mọi thời điểm. Ghi lại **thời điểm quan sát**, endpoint hoặc node đang được hỏi và phạm vi traffic đi qua load balancer. Không coi một lần hỏi một hostname là chứng minh mọi node đều đã nâng cấp.
+In HA environments, nodes may be undergoing a rolling upgrade and therefore not all share the same version at every moment. Record the **observation timestamp**, the endpoint or node queried, and the traffic scope passing through the load balancer. Do not treat querying a single hostname once as proof that every node has been upgraded.
 
-### 3.2. Dùng API trạng thái nếu không có Vault CLI
+### 3.2. Using the Status API When Vault CLI Is Unavailable
 
-API chuẩn để quan sát tình trạng seal:
+Standard API for observing seal status:
 
 ```http
 GET /v1/sys/seal-status
 ```
 
-Ví dụ shell với TLS được xác minh:
+Shell example with verified TLS:
 
 ```bash
-# Chạy trên máy kiểm kê đã trust CA đúng, không dùng -k.
+# Run on an inventory machine that trusts the right CA; do not use -k.
 curl --fail-with-body --silent --show-error \
   --cacert /path/to/vault-ca.pem \
   "https://vault.example.internal:8200/v1/sys/seal-status"
 ```
 
-Phản hồi có thể chứa:
+The response may contain:
 
 ```json
 {
@@ -97,76 +97,76 @@ Phản hồi có thể chứa:
 }
 ```
 
-Đây là **JSON rút gọn minh họa**, không phải dữ liệu thu từ một cụm thực tế. Endpoint `sys/seal-status` không yêu cầu client token theo API thông thường, nhưng **thông tin version/build có thể bị redacted** bởi cấu hình bảo mật của listener. Khi thấy `version=""` hoặc `n/a`, ghi `NOT_DISCLOSED`; không cố truy cập API quản trị bằng root token chỉ để lấy thông tin này.
+This is an **abbreviated illustrative JSON**, not data captured from an actual cluster. The `sys/seal-status` endpoint does not require a client token under standard API rules, but **version/build information may be redacted** by listener security configuration. If you see `version=""` or `n/a`, record `NOT_DISCLOSED`; do not attempt to access admin APIs with a root token solely to retrieve this information.
 
-Lệnh trên chỉ kiểm tra khả năng gọi endpoint. Một cụm đang trả sealed/standby không giống với một cụm ready nhận mọi traffic. Không dùng API status thay cho thử nghiệm nghiệp vụ KV/Transit và xác thực thật.
+The command above only checks endpoint reachability. A cluster returning sealed/standby is not the same as a ready cluster serving all traffic. Do not use the status API in place of real KV/Transit and authentication functional tests.
 
-### 3.3. Ghi thêm các thành phần Vault ảnh hưởng compatibility
+### 3.3. Recording Additional Vault Components That Affect Compatibility
 
-Thông tin phiên bản server không phản ánh đầy đủ contract của workload. Ít nhất ghi:
+Server version info alone does not reflect the full workload contract. At minimum, record:
 
-| Thành phần | Cần biết | Ví dụ điểm khác biệt |
+| Component | What to Know | Examples of Differences |
 |---|---|---|
-| **Auth mount** | `auth/kubernetes/`, `auth/approle/`, JWT hoặc cloud auth; role config | Login endpoint, TTL, bound claims, audience, policies |
-| **KV mount** | `secret/` là KV v1 hay KV v2 | KV v2 HTTP path có `data/`, `metadata/` và version |
-| **Transit mount** | Key name, loại khóa, key version tối thiểu, derived/context | Encrypt/decrypt policy và format ciphertext |
-| **PKI mount** | Issuer/role, chain/trust, TTL và algorithm | Certificate request/response, private key và SAN |
-| **Database engine** | Dynamic/static role, lease TTL, connection plugin | Credential lifecycle và lease renewal |
-| **Namespace** | Header `X-Vault-Namespace` nếu dùng Vault Enterprise | Path logic có thể giống nhưng scope khác nhau |
-| **Vault Agent/proxy** | Agent version và có dùng auto-auth/caching không | Có thể thay cách client nhận token, cache và TLS |
+| **Auth mount** | `auth/kubernetes/`, `auth/approle/`, JWT, or cloud auth; role config | Login endpoint, TTL, bound claims, audience, policies |
+| **KV mount** | Whether `secret/` is KV v1 or KV v2 | KV v2 HTTP paths include `data/`, `metadata/`, and versions |
+| **Transit mount** | Key name, key type, minimum key version, derived/context | Encrypt/decrypt policies and ciphertext format |
+| **PKI mount** | Issuer/role, chain/trust, TTL, and algorithm | Certificate request/response, private key, and SAN |
+| **Database engine** | Dynamic/static role, lease TTL, connection plugin | Credential lifecycle and lease renewal |
+| **Namespace** | `X-Vault-Namespace` header if using Vault Enterprise | Logical paths may look identical while scopes differ |
+| **Vault Agent/proxy** | Agent version and whether auto-auth/caching is used | Can alter how clients obtain tokens, cache responses, and handle TLS |
 
-Chỉ dùng API admin để inspect mount/auth khi đã được phép, không đưa toàn bộ role credentials, bootstrap secrets hoặc auth config nhạy cảm vào báo cáo. Thông thường bản ghi chỉ cần **mount type, tuning, policy fingerprint/ID, không phải nội dung bí mật**.
+Only use admin APIs to inspect mounts/auth when authorized, and never include full role credentials, bootstrap secrets, or sensitive auth config in reports. Typically the record only needs **mount type, tuning, and policy fingerprint/ID, not secret contents**.
 
-## 4. Kiểm kê Java, Spring Boot, Spring Framework và Spring Vault
+## 4. Inventorying Java, Spring Boot, Spring Framework, and Spring Vault
 
-### 4.1. Các phiên bản có quan hệ nhưng không đồng nghĩa
+### 4.1. Versions Are Related, Not Synonymous
 
-Một ứng dụng Spring Boot có thể có các lớp version sau:
+A Spring Boot application can have the following version layers:
 
 ```text
 Container OS / runtime image
-  └── Java vendor + feature + patch (ví dụ: Java 17/21/...)
+  └── Java vendor + feature + patch (e.g., Java 17/21/...)
       └── Spring Boot version
           └── Spring Framework version
               ├── spring-web / spring-webflux
               ├── Spring Vault (spring-vault-core)
-              ├── Spring Cloud Vault (nếu dùng)
-              ├── Jackson và codec
+              ├── Spring Cloud Vault (if used)
+              ├── Jackson and codecs
               └── HTTP transports / TLS provider
 ```
 
-Spring Boot quản lý nhiều dependency thông qua BOM. Nếu dùng Spring Cloud Vault, thường còn có **Spring Cloud release train/BOM** phải tương thích với dòng Spring Boot. `spring-vault-core` có thể được kéo vào **trực tiếp** hoặc **transitively** qua Spring Cloud Vault starter.
+Spring Boot manages many dependencies via its BOM. If Spring Cloud Vault is used, there is also typically a **Spring Cloud release train/BOM** that must be compatible with the Spring Boot line. `spring-vault-core` can be pulled in **directly** or **transitively** through the Spring Cloud Vault starter.
 
-Đối với các thế hệ Spring Vault mới, tài liệu chính thức có thể yêu cầu một dòng Spring Framework/Java cụ thể. **Không áp thông tin của tài liệu Spring Vault `current` vào một ứng dụng đang chạy Spring Vault cũ**. Phải chọn **đúng version tài liệu** khi đánh giá yêu cầu Java, Spring Framework và HTTP stack.
+For newer Spring Vault generations, official documentation may require a specific Spring Framework/Java line. **Do not apply documentation from Spring Vault `current` to an application running an older Spring Vault version**. Always select the **exact documentation version** when evaluating Java, Spring Framework, and HTTP stack requirements.
 
-Ví dụ một thay đổi lớn: **Spring Vault 4.x** giới thiệu/tiếp tục phát triển API `VaultClient` dùng `RestClient` ở tầng dưới; các constructor `VaultTemplate` dựa vào `RestTemplateBuilder` hoặc `ClientHttpRequestFactory` đã được đánh dấu deprecated trong Javadoc **4.1** để hướng tới constructor dựa trên `VaultClient`. Điều này không có nghĩa mọi bản Spring Vault trước đó đều có cùng client abstraction hay cùng default transport. Luôn kiểm tra API của version ứng dụng thực sự đang dùng.
+Example of a major change: **Spring Vault 4.x** introduces/continues developing the `VaultClient` API backed by `RestClient`; `VaultTemplate` constructors relying on `RestTemplateBuilder` or `ClientHttpRequestFactory` were marked deprecated in the **4.1** Javadoc in favor of constructors based on `VaultClient`. This does not mean every earlier Spring Vault version has the same client abstraction or the same default transport. Always check the API of the version your application actually uses.
 
-### 4.2. Lấy JDK thực sự chạy
+### 4.2. Getting the Actual Running JDK
 
-Trong container/pod hoặc host chạy ứng dụng, dùng:
+In the container/pod or host running the application, run:
 
 ```bash
 java -version
 ```
 
-Ghi lại: Java feature version, patch/build, vendor, kiến trúc CPU và JVM flags có ảnh hưởng mạng/TLS. Nếu ứng dụng deploy bằng container, **build JDK** và **runtime JDK** có thể khác. Việc build trên Java mới không tự chứng minh runtime cũ có thể chạy bytecode tạo ra.
+Record: Java feature version, patch/build, vendor, CPU architecture, and JVM flags affecting networking/TLS. If the application is deployed in a container, the **build JDK** and **runtime JDK** may differ. Building on a newer Java version does not prove an older runtime can execute the generated bytecode.
 
-Trong trường hợp có Java runtime diagnostics không chứa thông tin nhạy cảm:
+Where non-sensitive Java runtime diagnostics are available:
 
 ```java
 String runtime = System.getProperty("java.runtime.version");
 String vendor = System.getProperty("java.vendor");
 String javaHome = System.getProperty("java.home");
 
-// Chỉ ghi runtime/vendor vào inventory có quyền truy cập.
-// javaHome là đường dẫn hạ tầng: có thể không cần xuất ra ngoài.
+// Only record runtime/vendor in an inventory with proper access control.
+// javaHome is an infrastructure path: it may not need to be exported externally.
 ```
 
-Không dùng `System.getenv()` rồi in mọi biến môi trường để “kiểm kê”; rất dễ để lộ `VAULT_TOKEN`, `SECRET_ID`, JWT hoặc password.
+Do not call `System.getenv()` and print every environment variable to “inventory” the app; this easily leaks `VAULT_TOKEN`, `SECRET_ID`, JWTs, or passwords.
 
-### 4.3. Lấy Spring version ở runtime mà không cần token
+### 4.3. Reading Spring Versions at Runtime Without a Token
 
-Có thể đọc version từ API và metadata của JAR đang nạp:
+You can read versions from APIs and loaded JAR metadata:
 
 ```java
 import org.springframework.boot.SpringBootVersion;
@@ -188,22 +188,22 @@ public final class SpringRuntimeInventory {
 }
 ```
 
-Ví dụ là phương pháp **diagnostic**, không yêu cầu gọi Vault. `getImplementationVersion()` phụ thuộc `MANIFEST.MF` của JAR và **có thể là `null` khi chạy bằng IDE, exploded classes hoặc đóng gói khác**. Khi đó không phán đoán version; kiểm tra resolved dependency graph và artifact metadata. Nếu không muốn ứng dụng in ra console, thu thập bằng công cụ kiểm kê build/runtime có phân quyền.
+This example is a **diagnostic** method and does not require calling Vault. `getImplementationVersion()` depends on the JAR's `MANIFEST.MF` and **may return `null` when running from an IDE, exploded classes, or other packaging**. In that case, do not guess the version; check the resolved dependency graph and artifact metadata. If you do not want the application printing to the console, collect versions via authorized build/runtime inventory tooling.
 
-Không công khai thông tin chi tiết version/hệ thống trong endpoint API business. Version inventory là thông tin phục vụ triển khai/bảo mật, nên lưu trong báo cáo nội bộ với quyền đọc phù hợp.
+Do not expose detailed version/system information in business API endpoints. A version inventory is operational/security data and should be stored in internal reports with appropriate read permissions.
 
-## 5. Tìm phiên bản dependency thực tế bằng Gradle
+## 5. Finding Actual Dependency Versions with Gradle
 
-Với dự án Gradle, các lệnh dưới đây là **hướng dẫn cho môi trường của bạn**, không cần chạy trong khi đọc bài:
+For Gradle projects, the commands below are **instructions for your environment** and do not need to be executed while reading:
 
 ```bash
-# Phiên bản công cụ Gradle wrapper + Java mà Gradle đang dùng.
+# Gradle wrapper version + Java version used by Gradle.
 ./gradlew --version
 
-# Cây dependency runtime thực tế sau khi resolution.
+# Actual runtime dependency tree after resolution.
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Truy nguồn Spring Vault và Spring Framework.
+# Trace Spring Vault and Spring Framework resolution.
 ./gradlew dependencyInsight \
   --dependency spring-vault-core \
   --configuration runtimeClasspath
@@ -212,23 +212,23 @@ Với dự án Gradle, các lệnh dưới đây là **hướng dẫn cho môi t
   --dependency spring-web \
   --configuration runtimeClasspath
 
-# Kiểm tra driver Apache HttpClient (nếu có).
+# Check Apache HttpClient driver (if present).
 ./gradlew dependencyInsight \
   --dependency httpclient5 \
   --configuration runtimeClasspath
 ```
 
-Trên Windows, dùng `.\gradlew.bat` hoặc lệnh wrapper tương ứng. Lệnh trên trả ra thông tin dependencies, không phải giá trị secret; tuy nhiên output có thể lộ đường dẫn/nội bộ repository và cần lưu trong nơi quản lý build artifacts phù hợp.
+On Windows, use `.\gradlew.bat` or the corresponding wrapper command. These commands output dependency metadata rather than secret values; however, the output can reveal internal repository paths and should be stored in appropriate build artifact storage.
 
-**Điều phải đọc trong kết quả:**
+**What to look for in the output:**
 
-- `requested` và **`selected`** có thể khác nhau do Spring Boot BOM, Spring Cloud BOM, platform constraints và conflict resolution.
-- `spring-vault-core` có thể bị chọn ở phiên bản khác với dependency trực tiếp trong file build.
-- `spring-web`/`spring-webflux` và `spring-core` phải cùng dòng Spring Framework tương thích.
-- `httpclient5` có trên classpath **không tự chứng minh** ứng dụng Vault đang dùng nó. Có thể transport được wiring thủ công hoặc ưu tiên transport khác.
-- `jackson-databind` và các artifact Jackson 2/3 cần được đối chiếu với phiên bản Spring Framework/Vault đang dùng; đây là nguồn lỗi serialization khi nâng cấp lớn.
+- `requested` and **`selected`** may differ due to the Spring Boot BOM, Spring Cloud BOM, platform constraints, and conflict resolution.
+- `spring-vault-core` may resolve to a different version than the direct dependency in the build file.
+- `spring-web`/`spring-webflux` and `spring-core` must align with a compatible Spring Framework line.
+- Having `httpclient5` on the classpath **does not prove** the Vault client uses it. The transport may be wired manually or another transport may take precedence.
+- `jackson-databind` and Jackson 2/3 artifacts must be cross-checked against the Spring Framework/Vault version in use; this is a common source of serialization errors in major upgrades.
 
-Nếu build multi-module, chạy dependencyInsight **trên project thật sự đóng gói ứng dụng**, ví dụ:
+In multi-module builds, run `dependencyInsight` **on the project that actually packages the application**, for example:
 
 ```bash
 ./gradlew :payment-service:dependencyInsight \
@@ -236,9 +236,9 @@ Nếu build multi-module, chạy dependencyInsight **trên project thật sự �
   --configuration runtimeClasspath
 ```
 
-`payment-service` là tên module minh họa; không suy từ dependency của root project ra runtime của subproject.
+`payment-service` is an illustrative module name; do not infer a subproject's runtime dependencies from the root project's dependencies.
 
-### Vì sao không đủ chỉ xem version trong `build.gradle`?
+### Why Checking Versions in `build.gradle` Alone Is Not Enough
 
 ```kotlin
 dependencies {
@@ -247,48 +247,48 @@ dependencies {
 }
 ```
 
-Đoạn Gradle Kotlin DSL này **cố ý không ghi version**. Nó giả định dự án có dependency management/BOM phù hợp để resolve. Ngược lại, khi version được ghi tường minh, cơ chế constraints/strict version/platform vẫn có thể ảnh hưởng. Hãy kiểm kê **resolved artifacts**, không kết luận từ cú pháp khai báo.
+This Gradle Kotlin DSL snippet **intentionally omits versions**. It assumes the project has appropriate dependency management/BOM to resolve them. Conversely, even when versions are explicitly declared, constraints, strict versions, or platforms can still alter them. Always inventory **resolved artifacts**, not declared syntax.
 
-Nếu cần hồ sơ audit dài hạn, dùng dependency lockfile hoặc SBOM được tạo từ đúng build artifact, kèm commit SHA và image digest. Không tự sửa version trong BOM chỉ để ép báo cáo hiện ra giá trị mong muốn.
+For long-term audit records, use dependency lockfiles or an SBOM generated from the exact build artifact, tagged with commit SHA and image digest. Never manually edit versions in a BOM just to force a report to show expected values.
 
-## 6. Kiểm kê phiên bản bằng Maven
+## 6. Inventorying Versions with Maven
 
-Với Maven, dùng:
+For Maven, use:
 
 ```bash
-# Phiên bản Maven và Java Maven đang sử dụng.
+# Maven version and Java version used by Maven.
 mvn --version
 
-# Cây dependency của ứng dụng.
+# Application dependency tree.
 mvn dependency:tree
 
-# Có thể lọc ra những nhóm cần chú ý.
+# Optionally filter to groups of interest.
 mvn dependency:tree -Dincludes=org.springframework.vault,org.springframework
 
-# In effective POM khi cần truy nguồn dependencyManagement.
+# Print effective POM when tracing dependencyManagement.
 mvn help:effective-pom
 ```
 
-Với dự án multi-module, chạy ở đúng module đóng gói app hoặc thêm tùy chọn module `-pl` thích hợp. Trên Maven, dependency tree có thể phản ánh dependency được quản lý bởi parent POM hoặc BOM import; không phải mọi version được khai báo trong từng `<dependency>`.
+For multi-module projects, run in the exact module that packages the app or pass the appropriate `-pl` module option. In Maven, the dependency tree can reflect dependencies managed by a parent POM or BOM import; not every version is declared in each `<dependency>`.
 
-Đối chiếu các artifact:
+Cross-reference the artifacts:
 
-| Maven coordinate | Vai trò | Có mặt khi nào? |
+| Maven Coordinate | Role | When Present? |
 |---|---|---|
-| `org.springframework.vault:spring-vault-core` | Spring Vault client API, `VaultTemplate` | Khi ứng dụng dùng Spring Vault core |
-| `org.springframework.boot:spring-boot` | Spring Boot runtime | Ứng dụng Spring Boot |
-| `org.springframework:spring-core` | Spring Framework base | Phần lớn ứng dụng Spring |
-| `org.springframework:spring-web` | HTTP abstraction blocking | Khi dùng Spring MVC/RestClient/Spring Vault phù hợp |
-| `org.springframework:spring-webflux` | Reactive WebClient | Khi ứng dụng/reactive client cần |
-| `org.springframework.cloud:spring-cloud-vault-config` | Spring Cloud Vault config integration | Chỉ khi ứng dụng sử dụng nó |
-| `org.apache.httpcomponents.client5:httpclient5` | Apache HttpClient 5 | Khi có driver này trên runtime classpath |
-| `io.projectreactor.netty:reactor-netty-http` | Reactor Netty transport | Khi dự án chọn WebFlux/Netty stack tương ứng |
+| `org.springframework.vault:spring-vault-core` | Spring Vault client API, `VaultTemplate` | When the app uses Spring Vault core |
+| `org.springframework.boot:spring-boot` | Spring Boot runtime | Spring Boot applications |
+| `org.springframework:spring-core` | Spring Framework base | Most Spring applications |
+| `org.springframework:spring-web` | Blocking HTTP abstraction | When using Spring MVC/RestClient/compatible Spring Vault |
+| `org.springframework:spring-webflux` | Reactive WebClient | When the app/reactive client requires it |
+| `org.springframework.cloud:spring-cloud-vault-config` | Spring Cloud Vault config integration | Only when the app uses it |
+| `org.apache.httpcomponents.client5:httpclient5` | Apache HttpClient 5 | When this driver is on the runtime classpath |
+| `io.projectreactor.netty:reactor-netty-http` | Reactor Netty transport | When the project selects the corresponding WebFlux/Netty stack |
 
-Đây là danh sách **để tra cứu**, không yêu cầu tất cả artifact phải có mặt đồng thời. Một ứng dụng `spring-vault-core` thuần có thể không dùng Spring Cloud Vault. Không giả định có WebFlux chỉ vì dependency tree chứa Reactor ở một nhánh không liên quan.
+This is a **reference list**, not a requirement that all artifacts be present simultaneously. A plain `spring-vault-core` app may not use Spring Cloud Vault. Do not assume WebFlux is active simply because Reactor appears in an unrelated branch of the dependency tree.
 
-## 7. HTTP transport: phải kiểm kê ba tầng khác nhau
+## 7. HTTP Transport: Inventorying Three Distinct Layers
 
-Sự khác biệt lớn giữa một API hoạt động và một API chậm/lỗi có thể nằm ở transport:
+The difference between a working API and a slow/failing one often lies in the transport:
 
 ```text
 Business code
@@ -309,106 +309,106 @@ Business code
                               +-- Jetty
 ```
 
-**Không nhầm `RestClient` với JDK `HttpClient`.** `RestClient` là API của Spring Framework, còn JDK `HttpClient` là transport triển khai HTTP thấp hơn. Tương tự, `WebClient` không có nghĩa chắc chắn transport là Reactor Netty khi connector có thể được tùy biến.
+**Do not confuse `RestClient` with JDK `HttpClient`.** `RestClient` is a Spring Framework API, whereas JDK `HttpClient` is a lower-level HTTP transport implementation. Likewise, `WebClient` does not guarantee Reactor Netty is the transport when the connector can be customized.
 
-Tài liệu Spring Vault 4.1 mô tả `VaultClient` là HTTP client API dành cho Vault, dùng `RestClient` ở tầng dưới, và hỗ trợ các driver HTTP imperative/reactive tùy dependency/config. Ở các thế hệ cũ, `VaultTemplate` có thể được xây dựng qua `RestTemplate`/`RestOperations`. Vì vậy inventory phải ghi **thế hệ thư viện**, rồi mới kiểm tra client thực tế; không copy cấu hình 4.1 cho dự án 2.x/3.x mà không đối chiếu Javadoc.
+Spring Vault 4.1 documentation describes `VaultClient` as the HTTP client API for Vault backed by `RestClient`, supporting imperative/reactive HTTP drivers depending on dependencies/configuration. In older generations, `VaultTemplate` may be built using `RestTemplate`/`RestOperations`. Therefore, the inventory must record the **library generation** before inspecting the actual client; do not copy 4.1 configuration into a 2.x/3.x project without checking its Javadoc.
 
-### 7.1. Thông tin transport cần lưu
+### 7.1. Transport Details to Record
 
-| Mục | Câu hỏi cần trả lời | Ví dụ giá trị inventory |
+| Item | Question to Answer | Example Inventory Value |
 |---|---|---|
 | Client API | `VaultTemplate`, `VaultClient`, `ReactiveVaultTemplate`? | “`VaultTemplate`” |
-| Client Spring HTTP | `RestTemplate`/`RestClient`/`WebClient`? | “`RestClient`” |
+| Spring HTTP client | `RestTemplate`/`RestClient`/`WebClient`? | “`RestClient`” |
 | Transport engine | JDK/Apache/Jetty/Reactor Netty? | “Apache HttpClient 5” |
-| Library version | Phiên bản driver resolved | “theo `dependencyInsight`, chưa kiểm chứng runtime” |
-| TLS | TLS versions, truststore/CA, mTLS? | “TLS qua CA riêng” |
-| Network | Proxy, mesh sidecar, gateway, L4/L7 LB? | “service mesh bắt mTLS” |
-| Timeouts | Connect, read/response, pool acquire | “giá trị từ config deploy đã redacted” |
-| Pool | Max per route, total, keep-alive, eviction | “theo config được kích hoạt” |
-| Observability | HTTP client metric/trace, retry, error translation | “Micrometer + custom Vault spans” |
+| Library version | Resolved driver version | “per `dependencyInsight`, not yet runtime-verified” |
+| TLS | TLS versions, truststore/CA, mTLS? | “TLS via private CA” |
+| Network | Proxy, mesh sidecar, gateway, L4/L7 LB? | “service mesh terminating/enforcing mTLS” |
+| Timeouts | Connect, read/response, pool acquire | “values from redacted deploy config” |
+| Pool | Max per route, total, keep-alive, eviction | “per active config” |
+| Observability | HTTP client metrics/traces, retries, error translation | “Micrometer + custom Vault spans” |
 
-Ghi rõ giá trị có được **quan sát runtime** hay chỉ được tìm thấy **trong cấu hình**. Một dependency `httpclient5` xuất hiện trong runtimeClasspath không bảo đảm `VaultTemplate` sử dụng nó, nhất là khi ứng dụng tự tạo `ClientHttpRequestFactory` hoặc `VaultClientCustomizer`.
+Clearly mark whether a value was **observed at runtime** or only found **in configuration**. Seeing `httpclient5` on `runtimeClasspath` does not guarantee `VaultTemplate` uses it, especially when the app creates its own `ClientHttpRequestFactory` or `VaultClientCustomizer`.
 
-### 7.2. Làm thế nào xác định transport đang được dùng?
+### 7.2. How to Determine Which Transport Is Actually Used
 
-Ưu tiên theo thứ tự bằng chứng:
+Prioritize evidence in this order:
 
-1. **Bean/configuration thực tế**: nơi tạo `VaultClient`/`VaultTemplate`, `RestClient` hoặc `WebClient` và request factory/connector. Nếu có Spring Cloud Vault, kiểm tra customizer/settings mà auto-configuration áp dụng.
-2. **Resolved runtime dependencies**: xem có JDK client, Apache HttpComponents 5, Reactor Netty, Jetty; dùng chúng để khoanh vùng, **không suy kết luận từ classpath một mình**.
-3. **Runtime telemetry/tracing và thread dump đã redacted**: dấu hiệu transport thread/connection pools; không ghi raw HTTP headers hoặc Vault response.
-4. **Một probe thực vào Vault lab**: kiểm tra connection reuse, timeout và TLS verification; giới hạn request, không đổi cấu hình production chỉ để thử.
-5. **Client configuration riêng của Spring Vault version đó**: so với Javadoc/trang “HTTP Client Support” chính xác theo version.
+1. **Actual beans/configuration**: where `VaultClient`/`VaultTemplate`, `RestClient`, or `WebClient` and its request factory/connector are created. If Spring Cloud Vault is used, check customizers/settings applied by auto-configuration.
+2. **Resolved runtime dependencies**: check for JDK client, Apache HttpComponents 5, Reactor Netty, Jetty; use this to narrow candidates, **do not conclude from the classpath alone**.
+3. **Runtime telemetry/tracing and redacted thread dumps**: signs of transport threads/connection pools; do not log raw HTTP headers or Vault responses.
+4. **A real probe against a Vault lab**: verify connection reuse, timeouts, and TLS verification; limit requests and never alter production config just to test.
+5. **Client configuration specific to that Spring Vault version**: compare against the exact version's Javadoc and “HTTP Client Support” documentation.
 
-Với Spring Vault 4.1, cấu hình `VaultClient` có thể chọn request factory tương ứng. Ví dụ **mang tính minh họa**:
+With Spring Vault 4.1, `VaultClient` configuration can select the corresponding request factory. **Illustrative** example:
 
 ```java
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.vault.client.VaultClient;
 import org.springframework.vault.client.VaultEndpoint;
 
-// Phụ thuộc Apache HttpClient 5 phải có trên runtime classpath.
-// Đoạn này chỉ tạo client, không thiết lập auth/session lifecycle.
+// Requires Apache HttpClient 5 on the runtime classpath.
+// This snippet only creates the client; it does not configure auth/session lifecycle.
 VaultClient vaultClient = VaultClient.builder()
     .endpoint(VaultEndpoint.create("vault.example.internal", 8200))
     .requestFactory(new HttpComponentsClientHttpRequestFactory())
     .build();
 ```
 
-Trong production còn phải cấu hình HTTPS, TLS trust, timeout/pool và authentication/session manager phù hợp. **Không nên copy ví dụ chọn transport rồi bỏ cấu hình SSL hoặc session**. Nếu dùng client tùy biến để bypass `VaultTemplate` hoặc `SessionManager`, bạn có thể làm mất token renewal và error handling được hỗ trợ.
+Production still requires configuring HTTPS, TLS trust, timeouts/pools, and appropriate authentication/session management. **Do not copy a transport-selection snippet while omitting SSL or session configuration.** If you use a custom client that bypasses `VaultTemplate` or `SessionManager`, you can lose supported token renewal and error handling.
 
-### 7.3. Lưu ý thay đổi giữa các thế hệ Spring Vault
+### 7.3. Changes to Watch Across Spring Vault Generations
 
-Các điểm cần đối chiếu khi đi qua release lớn:
+Items to compare across major releases:
 
-- Public API client: `VaultTemplate`/`VaultOperations` có còn phương thức và constructor đang dùng không?
-- Constructor/method nào đã deprecated, hoặc cách cấu hình client có chuyển từ `RestTemplate` sang `VaultClient`/`RestClient`?
-- Transport mặc định có thay đổi theo classpath hay không, đặc biệt khi thêm Apache HttpClient/Netty/Jackson?
-- Cách serialize JSON: Jackson 2 hay Jackson 3, module Java Time/record, codec và kiểu DTO có tương thích?
-- Exception mapping: status `400`/`403`/`404`/`429`/`5xx` còn được chuyển sang exception mà ứng dụng xử lý đúng không?
-- Auth/`SessionManager` có cùng luồng token, lookup/renew/re-authentication như baseline không?
-- Endpoint operations như `opsForVersionedKeyValue`, `opsForTransit`, `opsForPki` còn giữ hợp đồng payload mong đợi không?
+- Public client API: do `VaultTemplate`/`VaultOperations` still retain the methods and constructors in use?
+- Which constructors/methods are deprecated, or has client configuration shifted from `RestTemplate` to `VaultClient`/`RestClient`?
+- Does the default transport change depending on the classpath, especially when Apache HttpClient/Netty/Jackson are added?
+- JSON serialization: Jackson 2 vs. Jackson 3, Java Time/record modules, codecs, and DTO type compatibility?
+- Exception mapping: are `400`/`403`/`404`/`429`/`5xx` statuses still translated into the exceptions your application handles properly?
+- Auth/`SessionManager`: do token login, lookup/renew, and re-authentication flows match the baseline?
+- Endpoint operations such as `opsForVersionedKeyValue`, `opsForTransit`, and `opsForPki`: do they preserve the expected payload contract?
 
-**Không xem deprecated là đã bị xóa**: nó là cảnh báo cần lên kế hoạch đổi API trước phiên bản loại bỏ. Ngược lại, code compile với constructor cũ cũng chưa đủ chứng minh client/session/TLS hành xử như trước.
+**Do not treat deprecated as removed**: it is a warning to plan an API migration before the removal release. Conversely, code compiling with an old constructor is not sufficient proof that client/session/TLS behavior remains unchanged.
 
-## 8. TLS và proxy cũng là compatibility, không chỉ phiên bản JAR
+## 8. TLS and Proxies Are Compatibility Too, Not Just JAR Versions
 
-Khi đổi HTTP transport hoặc Java runtime, ứng dụng có thể đổi hành vi:
+When changing the HTTP transport or Java runtime, application behavior can shift:
 
-- **TLS truststore:** CA riêng được load theo cách nào? Có dùng JVM `javax.net.ssl.trustStore`, container CA store hay client-specific SSL configuration?
-- **Hostname verification/SNI:** certificate có SAN phù hợp với hostname Vault qua DNS/LB không?
-- **TLS protocol/cipher suites:** JDK mới có thể chặn giao thức/cipher cũ. Phải kiểm tra Vault listener, proxy và client cùng có bộ giao thức tương thích.
-- **mTLS:** nơi lưu client certificate/private key, expiry, role mapping; không đưa private key vào báo cáo.
-- **Proxy/service mesh:** `HTTPS_PROXY`/`NO_PROXY`, sidecar intercept, header forwarding; Vault namespace và token header không được lộ qua proxy không tin cậy.
-- **Timeout/pool:** connect timeout, response timeout, pool acquire timeout, connection idle/keep-alive; thay transport có thể đổi default và tạo p99 tăng.
-- **HTTP redirect/standby:** kiểm tra HA/standby redirect, retry khi leader failover và khả năng xác thực được giữ đúng.
+- **TLS truststore:** How are private CAs loaded? Via JVM `javax.net.ssl.trustStore`, container CA store, or client-specific SSL configuration?
+- **Hostname verification/SNI:** Does the certificate have a SAN matching the Vault hostname behind DNS/LB?
+- **TLS protocols/cipher suites:** Newer JDKs may disable older protocols/ciphers. Verify that the Vault listener, proxy, and client share compatible protocols.
+- **mTLS:** Where client certificates/private keys are stored, expiration, role mapping; do not put private keys into reports.
+- **Proxy/service mesh:** `HTTPS_PROXY`/`NO_PROXY`, sidecar interception, header forwarding; Vault namespaces and token headers must not leak through untrusted proxies.
+- **Timeout/pool:** connect timeout, response timeout, pool acquire timeout, connection idle/keep-alive; switching transports can alter defaults and increase p99 latency.
+- **HTTP redirects/standby:** verify HA/standby redirects, retries during leader failover, and proper preservation of authentication.
 
-Lệnh kiểm tra certificate chain bằng OpenSSL trong **môi trường đã cho phép**:
+Command to inspect the certificate chain using OpenSSL in an **authorized environment**:
 
 ```bash
-# Không gửi client key/private key qua command line.
+# Do not pass client keys/private keys via the command line.
 openssl s_client \
   -connect vault.example.internal:8200 \
   -servername vault.example.internal \
   -verify_return_error </dev/null
 ```
 
-Lệnh này giúp quan sát handshake và certificate chain, không kiểm chứng ứng dụng Java đang dùng cùng truststore. Nếu kết quả trình bày thiếu CA trong container, phải kiểm tra truststore thực tế của JVM và cấu hình Spring Vault HTTP transport. **Không dùng `curl -k`, `trustAll` hoặc tắt hostname verification** để chữa lỗi nâng cấp.
+This command observes the handshake and certificate chain; it does not verify that the Java application uses the same truststore. If the output shows a missing CA inside the container, inspect the JVM's actual truststore and Spring Vault HTTP transport configuration. **Never use `curl -k`, `trustAll`, or disable hostname verification** to work around upgrade errors.
 
-### Những gì không nên thu thập trong inventory
+### What Must Not Be Collected in the Inventory
 
-Không sao chép nội dung `VAULT_TOKEN`, JWT, `role_id/secret_id`, password truststore, client private key, response `auth.client_token`, KV values, Transit plaintext/ciphertext hay database dynamic credentials.
+Do not copy `VAULT_TOKEN`, JWTs, `role_id/secret_id`, truststore passwords, client private keys, `auth.client_token` responses, KV values, Transit plaintext/ciphertext, or dynamic database credentials.
 
-Có thể ghi nhận:
+What may be recorded:
 
-- Tên logical config key hoặc secret reference **không nhạy cảm**.
-- Vault auth method và role name trong phạm vi chỉ những người vận hành được phép xem.
-- Fingerprint của CA/certificate công khai và hạn X.509 nếu chính sách cho phép.
-- Client library version, class name của request factory, timeout/pool config đã làm sạch.
-- Kết quả probe thành công/thất bại và HTTP status **không chứa body**.
+- Logical config key names or **non-sensitive** secret references.
+- Vault auth method and role names restricted to authorized operators.
+- Public CA/certificate fingerprints and X.509 expiration dates if policy permits.
+- Client library versions, request factory class names, and sanitized timeout/pool configs.
+- Probe pass/fail results and HTTP status codes **without response bodies**.
 
-## 9. Tạo bảng kiểm kê có thể review
+## 9. Creating a Reviewable Inventory Table
 
-Mẫu dưới đây là một **manifest minh họa**. `UNKNOWN` có nghĩa chưa có bằng chứng; `x.y.z` là **placeholder, không đại diện phiên bản đã cài đặt**.
+The template below is an **illustrative manifest**. `UNKNOWN` means evidence is not yet available; `x.y.z` is a **placeholder and does not represent an installed version**.
 
 ```yaml
 inventory:
@@ -449,205 +449,205 @@ inventory:
     integration_tests: "NOT_RUN"
 ```
 
-Không đưa bản manifest này thẳng vào `application.yml` để dùng làm cấu hình chạy ứng dụng: đây là một **định dạng báo cáo**, không phải schema Spring Boot hay Spring Vault. Cần cập nhật nó từ bằng chứng build/runtime và giới hạn quyền truy cập.
+Do not put this manifest directly into `application.yml` as runtime application configuration: this is a **reporting format**, not a Spring Boot or Spring Vault schema. Update it from build/runtime evidence and restrict access appropriately.
 
-### 9.1. Phải ghi nguồn gốc từng giá trị
+### 9.1. Recording the Provenance of Every Value
 
-Ví dụ một phiên kiểm kê:
+Example inventory session:
 
-| Thành phần | Giá trị quan sát | Phương thức lấy | Độ tin cậy |
+| Component | Observed Value | Collection Method | Confidence |
 |---|---|---|---|
-| Vault CLI | `CLI_X.Y.Z` | `vault version` trên jump host | **Chỉ** xác định CLI ở jump host |
-| Vault server | `VAULT_X.Y.Z` | `GET /sys/seal-status` đến hostname staging | Xác định endpoint tại thời điểm probe |
-| Spring Vault | `SPRING_VAULT_X.Y.Z` | `dependencyInsight` của service build + runtime manifest | Mạnh khi khớp image digest |
-| HTTP transport | `UNKNOWN` | Chỉ có dependency graph | Chưa đủ để xác định factory active |
-| TLS chain | `VALID_FOR_TARGET` | Handshake test từ container runtime | Chứng minh trust/hostname trong điều kiện đo |
+| Vault CLI | `CLI_X.Y.Z` | `vault version` on jump host | **Only** identifies CLI on the jump host |
+| Vault server | `VAULT_X.Y.Z` | `GET /sys/seal-status` against staging hostname | Identifies endpoint at probe time |
+| Spring Vault | `SPRING_VAULT_X.Y.Z` | Service build `dependencyInsight` + runtime manifest | Strong when matching image digest |
+| HTTP transport | `UNKNOWN` | Dependency graph only | Insufficient to determine active factory |
+| TLS chain | `VALID_FOR_TARGET` | Handshake test from container runtime | Proves trust/hostname under test conditions |
 
-Các ký hiệu `CLI_X.Y.Z`/`VAULT_X.Y.Z` chỉ là dữ liệu ví dụ. Mục tiêu là biết **vì sao tin một giá trị**, và **phạm vi mà bằng chứng có hiệu lực**.
+Tokens such as `CLI_X.Y.Z`/`VAULT_X.Y.Z` are example values only. The goal is to know **why a value is trusted** and **the scope within which the evidence holds**.
 
-### 9.2. Phân biệt baseline và target
+### 9.2. Separating Baseline and Target
 
 ```text
-BASELINE (đang chạy)
+BASELINE (currently running)
   Java A + Boot B + Framework C + Spring Vault D
   HTTP transport E + Vault server F
-  -> test auth/KV/Transit/PKI/lease PASS
+  -> auth/KV/Transit/PKI/lease tests PASS
 
-TARGET (dự kiến)
+TARGET (planned)
   Java A' + Boot B' + Framework C' + Spring Vault D'
   HTTP transport E' + Vault server F'
-  -> chỉ chấp nhận khi test tương ứng PASS
+  -> accept only when corresponding tests PASS
 ```
 
-Không đổi đồng thời tất cả A–F trong một lần nếu không có lý do bắt buộc: thay ít biến giúp khoanh vùng lỗi. Với major framework upgrade có thể cần thay cả Java/Spring Boot/Spring Cloud một cách đồng bộ theo ma trận tương thích chính thức; khi đó phải coi chúng là một **upgrade unit được kiểm thử chung**.
+Do not change all of A–F simultaneously without a compelling reason: changing fewer variables helps isolate failures. For major framework upgrades, Java/Spring Boot/Spring Cloud may need to move together per the official compatibility matrix; in that case, treat them as a **jointly tested upgrade unit**.
 
-## 10. Từ inventory tới ma trận tương thích
+## 10. From Inventory to a Compatibility Matrix
 
-Không có một con số “Spring Vault version mới nhất” đủ để quyết định upgrade. Cần lập ma trận theo **trục thực sự ảnh hưởng client**:
+No single “latest Spring Vault version” number is enough to decide an upgrade. Build a matrix along the **axes that actually affect the client**:
 
-| Trục | Cần đối chiếu | Bài thử tối thiểu |
+| Axis | What to Cross-Check | Minimum Test |
 |---|---|---|
-| Vault server × Spring Vault | Các auth/secret API và tính năng Vault server hỗ trợ | `VaultTemplate` đọc KV, renew token, Transit encrypt |
-| Spring Boot × Spring Framework | Dòng framework do Boot/BOM quản lý | Context startup, dependency graph không conflict |
-| Spring Cloud Vault × Spring Cloud release train | Release train hỗ trợ dòng Boot nào | Config Data import, profile, Vault auth tại bootstrap |
-| Spring Vault × Java | Yêu cầu JDK của phiên bản đích | JVM khởi chạy, bytecode/API compatibility |
-| Spring Vault × Jackson | Mapper/codec generation, date/time và response DTO | Map JSON KV v1/v2, PKI/Transit/Database |
-| Spring Vault × HTTP transport | Request factory, timeout, proxy, TLS và exception mapping | Login/read/encrypt với transport đích |
-| Vault × auth mount/role | Path, policy, bound audience/claims và TTL | Login workload và thực thi đúng ACL |
-| Vault × secrets engine config | KV v1/v2, Transit key, PKI role/issuer, dynamic lease | Đúng payload, rotation/expiry và error cases |
+| Vault server × Spring Vault | Auth/secret APIs and features supported by Vault server | `VaultTemplate` KV read, token renew, Transit encrypt |
+| Spring Boot × Spring Framework | Framework line managed by Boot/BOM | Context startup, conflict-free dependency graph |
+| Spring Cloud Vault × Spring Cloud release train | Which release train supports which Boot line | Config Data import, profiles, Vault auth at bootstrap |
+| Spring Vault × Java | JDK requirements of the target version | JVM startup, bytecode/API compatibility |
+| Spring Vault × Jackson | Mapper/codec generation, date/time, and response DTOs | JSON mapping for KV v1/v2, PKI/Transit/Database |
+| Spring Vault × HTTP transport | Request factory, timeouts, proxy, TLS, and exception mapping | Login/read/encrypt with target transport |
+| Vault × auth mount/role | Path, policy, bound audience/claims, and TTL | Workload login and ACL enforcement |
+| Vault × secrets engine config | KV v1/v2, Transit key, PKI role/issuer, dynamic lease | Expected payloads, rotation/expiry, and error cases |
 
-### Nguồn ưu tiên để xác nhận compatibility
+### Priority Sources for Confirming Compatibility
 
-1. **Spring Vault reference & Javadoc cho đúng version đích**, đặc biệt “Dependencies”, “HTTP Client Support”, “Vault Client Access”.
-2. **Spring Boot documentation** và dependency management/BOM của đúng release.
-3. **Spring Cloud release train mapping** nếu dùng Spring Cloud Vault; không tự ghép Spring Cloud bất kỳ vào Boot mới.
-4. **HashiCorp Vault release notes + API docs** cho server version đích, đặc biệt auth, KV, Transit, PKI và breaking changes liên quan.
-5. **Integration tests bằng workload identity thật trong lab**, vì không có trang compatibility nào biết toàn bộ policy, proxy, TLS và luồng nghiệp vụ nội bộ của ứng dụng.
+1. **Spring Vault reference & Javadoc for the exact target version**, especially “Dependencies”, “HTTP Client Support”, and “Vault Client Access”.
+2. **Spring Boot documentation** and the dependency management/BOM for the exact release.
+3. **Spring Cloud release train mapping** if using Spring Cloud Vault; do not arbitrarily pair any Spring Cloud version with a new Boot release.
+4. **HashiCorp Vault release notes + API docs** for the target server version, especially auth, KV, Transit, PKI, and relevant breaking changes.
+5. **Integration tests using a real workload identity in a lab**, because no compatibility matrix knows all of an application's policies, proxies, TLS setup, and internal business flows.
 
-Khi tham khảo trang `current` của Spring Vault, chú ý nó có thể đã chuyển sang dòng mới hơn ứng dụng. Một yêu cầu như Jackson 3 hay API `VaultClient` có thể **chỉ đúng với generation mới**, không nên suy ngược cho project Spring Vault cũ.
+When consulting the `current` Spring Vault docs, note that they may have moved to a newer line than your application. Requirements such as Jackson 3 or the `VaultClient` API may **apply only to newer generations** and should not be assumed backward for older Spring Vault projects.
 
-## 11. Bộ smoke test bắt buộc sau khi thay phiên bản
+## 11. Mandatory Smoke Test Suite After Version Changes
 
-Tối thiểu, một ứng dụng Spring Vault cần kiểm chứng khả năng hoạt động **chứ không chỉ compile**:
+At minimum, a Spring Vault application must verify operational behavior, **not just compilation**:
 
-| Kịch bản | Hành động thử trong Vault lab | Tiêu chí PASS |
+| Scenario | Test Action in Vault Lab | PASS Criteria |
 |---|---|---|
-| **TLS/transport** | Kết nối hostname đích qua CA hợp lệ | Handshake xác minh cert thành công, timeout/pool phù hợp |
-| **Authentication** | Đăng nhập bằng workload role hợp lệ | Nhận token có policy/TTL mong đợi, không log token |
-| **KV v2** | Đọc secret synthetic có version, thử key thiếu | Đúng `data.data`/`Versioned<T>`, lỗi `404` xử lý an toàn |
-| **ACL negative** | Token read-only thử ghi KV | Vault trả từ chối, không tự động nâng quyền |
-| **Session lifecycle** | Renew/reauth khi TTL ngắn ở lab | Không lặp login mỗi request; token hết hạn được xử lý |
-| **Transit encrypt** | Mã hóa plaintext giả, kiểm tra prefix `vault:vN:...` | Không làm lộ plaintext, nhận ciphertext hợp lệ |
-| **Transit decrypt** | Chỉ chạy bằng role có quyền riêng | Giải mã đúng bytes; encrypt-only không tự decrypt được |
-| **PKI issue/sign** | Dùng role/CSR lab và CA thử nghiệm | Certificate đúng SAN/chain, xử lý private key an toàn |
-| **Dynamic secret lease** | Nhận DB credential synthetic/test | Lease/TTL/renew/revoke đúng kỳ vọng, rotation hợp lệ |
-| **Lỗi HTTP** | Inject `400`/`403`/`404`/`429`/`5xx`, timeout | Phân loại exception đúng, retry có giới hạn |
-| **Observability** | Đọc metric/tracing của test | Có login/read/encrypt latency, không log body/token |
-| **HA/redirect** | Chạy failover trong Vault lab nếu kiến trúc có HA | Client chịu failover/redirect theo hợp đồng |
+| **TLS/transport** | Connect to target hostname via valid CA | Certificate-verified handshake succeeds; appropriate timeouts/pools |
+| **Authentication** | Log in with a valid workload role | Receives token with expected policy/TTL; token not logged |
+| **KV v2** | Read synthetic versioned secret, test missing key | Correct `data.data`/`Versioned<T>`; `404` handled safely |
+| **ACL negative** | Attempt KV write with read-only token | Vault denies request; no unintended privilege escalation |
+| **Session lifecycle** | Renew/reauth with short lab TTL | Does not re-login on every request; expired token handled |
+| **Transit encrypt** | Encrypt synthetic plaintext, check `vault:vN:...` prefix | No plaintext leakage; receives valid ciphertext |
+| **Transit decrypt** | Run only with dedicated decrypt role | Decrypts exact bytes; encrypt-only role cannot decrypt |
+| **PKI issue/sign** | Use lab role/CSR and test CA | Certificate has expected SAN/chain; private key handled safely |
+| **Dynamic secret lease** | Obtain synthetic/test DB credentials | Lease/TTL/renew/revoke match expectations; valid rotation |
+| **HTTP errors** | Inject `400`/`403`/`404`/`429`/`5xx`, timeouts | Proper exception classification; bounded retries |
+| **Observability** | Inspect test metrics/traces | Login/read/encrypt latencies recorded; no body/token logged |
+| **HA/redirect** | Run failover in Vault lab if architecture uses HA | Client handles failover/redirects per contract |
 
-Test không cần dùng secret production. Dùng token, KV key, Transit key và PKI role chỉ thuộc môi trường thử nghiệm rồi revoke/cleanup theo quy trình. Không chạy Vault dev mode vào cụm production hoặc cấp root token cho automated tests.
+Tests do not need production secrets. Use tokens, KV keys, Transit keys, and PKI roles scoped strictly to the test environment, then revoke/clean up per procedure. Never run Vault dev mode in production clusters or grant root tokens to automated tests.
 
-### Tại sao chọn smoke test theo engine?
+### Why Choose Engine-Specific Smoke Tests?
 
-Một lần `GET /sys/health` thành công chỉ chứng minh một phần server status. Nó không chứng minh:
+A single successful `GET /sys/health` proves only part of server status. It does not prove that:
 
-- Auth role của workload có thể login từ JDK/HTTP transport mới.
-- `VaultTemplate` còn đọc đúng KV v2 và metadata version.
-- Transit encrypt nhận plaintext đúng Base64/codec.
-- PKI trả certificate mà parser Java mới vẫn đọc được.
-- Token refresh và database lease không bị lỗi do timeout/clock skew.
-- HTTP status/exception mapping còn giúp ứng dụng fail closed.
+- The workload's auth role can log in from the new JDK/HTTP transport.
+- `VaultTemplate` still reads KV v2 and version metadata correctly.
+- Transit encrypt accepts plaintext with the expected Base64/codec handling.
+- PKI returns certificates that the new Java parser can still read.
+- Token refresh and database leases do not fail due to timeouts or clock skew.
+- HTTP status/exception mapping still ensures the application fails closed.
 
-Nên test **theo nhiệm vụ thật của service**, không theo một danh sách endpoint chung không được service dùng.
+Test **based on the service's actual responsibilities**, rather than a generic list of endpoints the service does not use.
 
-## 12. Phương pháp nâng cấp và rollback dựa trên inventory
+## 12. Inventory-Driven Upgrade and Rollback Method
 
-### Bước 1 — Chốt baseline
+### Step 1 — Lock Down the Baseline
 
-Thu thập inventory cho production/staging theo nguồn **đúng môi trường**, ghi image digest, commit SHA, Java runtime, resolved dependencies, Vault server version và HTTP transport runtime. Xác minh không có hai môi trường dùng cùng artifact name nhưng khác nội dung.
+Collect the inventory for production/staging from **environment-specific** sources, recording image digest, commit SHA, Java runtime, resolved dependencies, Vault server version, and runtime HTTP transport. Verify that no two environments share the same artifact name with different contents.
 
-### Bước 2 — Chọn mục tiêu theo support matrix
+### Step 2 — Select Targets from the Support Matrix
 
-Đọc release notes của Vault, Spring Boot, Spring Framework, Spring Vault và Spring Cloud Vault nếu dùng. Ghi những API deprecated/removed, runtime requirements, dependency upgrades và thay đổi transport/Jackson. Không tự chọn một con số version mà bỏ qua BOM.
+Read release notes for Vault, Spring Boot, Spring Framework, Spring Vault, and Spring Cloud Vault if used. Note deprecated/removed APIs, runtime requirements, dependency upgrades, and transport/Jackson changes. Do not pick a version number in isolation while ignoring the BOM.
 
-### Bước 3 — Nâng cấp trong nhánh riêng
+### Step 3 — Upgrade in a Dedicated Branch
 
-Chỉ thay nhóm phiên bản cần thiết và cập nhật cấu hình tương ứng; kiểm tra `runtimeClasspath`/`dependency:tree` để xác nhận version resolve đúng. Với Spring Vault 4.x, đặc biệt đối chiếu thay đổi `VaultClient`/`RestClient` so với `RestTemplate` cũ và constructor Javadoc.
+Change only the necessary version group and update corresponding configurations; inspect `runtimeClasspath`/`dependency:tree` to confirm resolved versions. For Spring Vault 4.x, specifically compare `VaultClient`/`RestClient` changes against legacy `RestTemplate` usage and constructor Javadocs.
 
-### Bước 4 — Kiểm thử nhiều lớp
+### Step 4 — Test Across Multiple Layers
 
-Chạy unit/contract tests offline trước; sau đó integration tests với Vault lab có TLS/auth/policy/engines tương đương. Chỉ áp dụng thay đổi tại staging khi các phép thử token, KV, Transit/PKI và lỗi HTTP đạt yêu cầu.
+Run offline unit/contract tests first; then run integration tests against a Vault lab with equivalent TLS/auth/policies/engines. Only promote changes to staging once token, KV, Transit/PKI, and HTTP error tests pass.
 
-### Bước 5 — Canary và quan sát
+### Step 5 — Canary and Observe
 
-Giới hạn rollout ở một số instance, theo dõi p50/p95/p99 login/read/encrypt, tỷ lệ `403`/`404`/`5xx`, token renewal failures, handshake errors và readiness transitions. So với baseline ở **cùng traffic và điều kiện đo**, không suy rằng cải thiện nếu workload khác nhau.
+Limit rollout to a subset of instances and monitor p50/p95/p99 login/read/encrypt latencies, `403`/`404`/`5xx` rates, token renewal failures, handshake errors, and readiness transitions. Compare against the baseline under **the same traffic and measurement conditions**; do not claim improvement across dissimilar workloads.
 
-### Bước 6 — Rollback đã được chuẩn bị
+### Step 6 — Prepared Rollback
 
-Rollback **artifact/client configuration** có thể nhanh, nhưng rollback **Vault server hoặc data format** có thể không đơn giản, đặc biệt khi đã đổi engine settings, keys, mount schema hoặc storage format. Phải có kế hoạch backup/snapshot, compatibility window và rollback được phê duyệt từ trước theo tài liệu HashiCorp, không tự hạ phiên bản Vault server bằng cách thay binary.
+Rolling back an **artifact/client configuration** can be fast, whereas rolling back a **Vault server or data format** may not be simple, especially after modifying engine settings, keys, mount schemas, or storage formats. Have a backup/snapshot plan, compatibility window, and pre-approved rollback procedure following official HashiCorp documentation; never attempt to downgrade a Vault server simply by swapping the binary.
 
 ```mermaid
 flowchart TD
-    A["Kiểm kê baseline"] --> B["Chọn target versions<br/>theo support matrix"]
-    B --> C["Resolve dependency graph<br/>và transport config"]
+    A["Baseline inventory"] --> B["Choose target versions<br/>per support matrix"]
+    B --> C["Resolve dependency graph<br/>and transport config"]
     C --> D["Unit + HTTP contract tests"]
     D --> E{"PASS?"}
-    E -->|Không| F["Sửa dependency/API/transport"]
+    E -->|No| F["Fix dependency/API/transport"]
     F --> C
-    E -->|Có| G["Vault lab integration tests"]
+    E -->|Yes| G["Vault lab integration tests"]
     G --> H{"PASS?"}
-    H -->|Không| F
-    H -->|Có| I["Staging/canary + quan sát"]
-    I --> J{"SLO, error và security PASS?"}
-    J -->|Có| K["Rollout có kiểm soát"]
-    J -->|Không| L["Rollback theo kế hoạch"]
+    H -->|No| F
+    H -->|Yes| I["Staging/canary + observe"]
+    I --> J{"SLO, errors, and security PASS?"}
+    J -->|Yes| K["Controlled rollout"]
+    J -->|No| L["Execute planned rollback"]
 ```
 
-## 13. Lỗi kiểm kê thường gặp
+## 13. Common Inventory Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Ghi `vault version` làm Vault server version | Báo nhầm phiên bản CLI trên máy operator | Đối chiếu `vault status` hoặc `sys/seal-status` của endpoint đích |
-| Xem `build.gradle` là resolved version | Không thấy BOM/constraint/conflict | Dùng `dependencyInsight` đúng runtimeClasspath |
-| Dùng JDK laptop thay JDK container | Runtime không tương thích với bytecode/TLS mới | Chạy `java -version` trong image đang chạy |
-| Có `httpclient5` trên classpath nên kết luận Apache active | Client có thể dùng request factory khác | Xác nhận wiring và runtime diagnostics |
-| Coi `RestClient` chính là JDK `HttpClient` | Không phát hiện thay đổi implementation | Tách API layer khỏi transport engine |
-| Dùng tài liệu Spring Vault `current` cho dự án phiên bản cũ | Dùng API/Jackson/transport không tồn tại | Chọn Javadoc theo đúng phiên bản |
-| Bỏ qua Spring Cloud Vault/BOM | Khác release train tương thích Boot | Ghi train và verify boot/Cloud mapping |
-| Upgrade client nhưng giữ truststore không phù hợp | TLS handshake thất bại | Kiểm tra trust CA, hostname, mTLS trước rollout |
-| Tắt TLS verification để qua smoke test | Rủi ro MITM và lộ Vault secret | Sửa certificate chain/truststore đúng |
-| Chỉ kiểm tra Vault server health | Không phát hiện lỗi ACL/KV v2/Transit | Chạy thử nghiệm engine đúng workload |
-| Ghi token/response vào inventory log | Rò rỉ credential | Chỉ lưu version/config đã redacted |
-| Không lưu commit/image digest | Không tái hiện được artifact đã đo | Gắn inventory với build và image digest |
-| Upgrade server và client cùng lúc không có baseline | Khó tìm nguyên nhân khi lỗi | Cố định các trục và thay theo giai đoạn |
-| Không thiết kế rollback cho data/backend | Khó hạ phiên bản Vault an toàn | Đọc quy trình backup/restore/migration chính thức |
+| Recording `vault version` as the Vault server version | Misreports the CLI version on the operator machine | Check `vault status` or `sys/seal-status` on the target endpoint |
+| Treating `build.gradle` as the resolved version | Misses BOMs, constraints, and conflicts | Run `dependencyInsight` on `runtimeClasspath` |
+| Assuming laptop JDK matches container JDK | Runtime incompatible with new bytecode/TLS | Run `java -version` inside the running image |
+| Concluding Apache is active because `httpclient5` is on the classpath | Client may use a different request factory | Verify wiring and runtime diagnostics |
+| Treating `RestClient` as JDK `HttpClient` | Misses implementation changes | Separate the API layer from the transport engine |
+| Using Spring Vault `current` docs for an older project | Uses nonexistent APIs, Jackson, or transports | Select Javadoc for the exact version |
+| Ignoring Spring Cloud Vault/BOM | Mismatched Boot-compatible release train | Record the train and verify Boot/Cloud mapping |
+| Upgrading client while keeping an unsuitable truststore | TLS handshake failure | Check CA trust, hostname, and mTLS before rollout |
+| Disabling TLS verification to pass smoke tests | MITM risk and Vault secret exposure | Fix the certificate chain/truststore properly |
+| Checking only Vault server health | Misses ACL, KV v2, and Transit failures | Run engine tests matching the workload |
+| Logging tokens/responses in inventory logs | Credential leakage | Store only redacted versions/configs |
+| Omitting commit/image digest | Cannot reproduce the measured artifact | Tie the inventory to build and image digests |
+| Upgrading server and client together without a baseline | Hard to isolate root cause on failure | Fix axes and roll out in phases |
+| No rollback design for data/backend | Difficult to downgrade Vault safely | Review official backup/restore/migration procedures |
 
-## 14. Checklist kiểm kê có thể giao cho đội vận hành
+## 14. Operations Handoff Inventory Checklist
 
-- [ ] Vault CLI và **Vault server** được ghi thành **hai dòng khác nhau**.
-- [ ] Vault server version được lấy ở đúng endpoint/namespace, ghi thời điểm và tình trạng HA.
-- [ ] Biết các mount/auth method mà workload dùng, nhất là KV v1/v2.
-- [ ] Biết Java runtime version/vendor của **container đang chạy**, không chỉ build machine.
-- [ ] Ghi Spring Boot, Spring Framework, Spring Vault và Spring Cloud Vault/release train nếu có.
-- [ ] Có dependency graph **runtime được resolve**, không chỉ version khai báo.
-- [ ] Có phiên bản Jackson và các HTTP clients liên quan.
-- [ ] Xác định client API (`VaultTemplate`/`VaultClient`/reactive), Spring HTTP layer và transport thực tế.
-- [ ] Ghi TLS trust source, hostname verification, proxy/mesh, connection pool và timeouts.
-- [ ] Bảo đảm không có `VAULT_TOKEN`, secret ID, password, private key, plaintext/ciphertext trong inventory.
-- [ ] Manifest có image digest, commit và nguồn bằng chứng từng trường.
-- [ ] Có so sánh baseline → target, release notes và support matrix cho đúng phiên bản.
-- [ ] Smoke tests với workload identity và secret giả bao phủ KV, auth, Transit/PKI, token/lease, HTTP errors.
-- [ ] Có canary, metrics đối chiếu và rollback plan đã review trước khi thay production.
+- [ ] Vault CLI and **Vault server** are recorded on **two separate rows**.
+- [ ] Vault server version is collected from the exact endpoint/namespace, with timestamp and HA status noted.
+- [ ] Mounts and auth methods used by the workload are known, especially KV v1/v2.
+- [ ] Java runtime version/vendor of the **running container** (not just build machine) is recorded.
+- [ ] Spring Boot, Spring Framework, Spring Vault, and Spring Cloud Vault/release train (if any) are recorded.
+- [ ] **Resolved runtime** dependency graph is captured, not just declared versions.
+- [ ] Jackson and relevant HTTP client versions are recorded.
+- [ ] Client API (`VaultTemplate`/`VaultClient`/reactive), Spring HTTP layer, and actual transport are identified.
+- [ ] TLS trust source, hostname verification, proxy/mesh, connection pool, and timeouts are recorded.
+- [ ] Confirmed no `VAULT_TOKEN`, secret IDs, passwords, private keys, or plaintext/ciphertext appear in the inventory.
+- [ ] Manifest includes image digest, commit, and evidence source per field.
+- [ ] Baseline → target comparison, release notes, and exact-version support matrix are prepared.
+- [ ] Smoke tests with workload identity and synthetic secrets cover KV, auth, Transit/PKI, token/lease, and HTTP errors.
+- [ ] Canary plan, baseline metrics, and rollback plan are reviewed before production changes.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao `vault version` trên một máy operator không phải bằng chứng về Vault server mà service đang gọi?
-2. Trong HA rolling upgrade, một kết quả `sys/seal-status` từ load balancer có đại diện cho toàn bộ cụm không?
-3. `build.gradle` khai báo Spring Vault phiên bản A, nhưng `dependencyInsight` chọn B. Version nào cần ghi cho runtime classpath?
-4. Làm sao xác nhận một pod đang chạy JDK nào khi CI dùng một JDK khác?
-5. Phân biệt `VaultTemplate`, `RestClient` và Apache HttpClient 5 về vai trò của từng lớp.
-6. Vì sao tìm thấy `httpclient5` trong dependency tree chưa chứng minh Vault client đang dùng nó?
-7. Vì sao phải đưa Spring Cloud release train vào bảng kiểm kê nếu ứng dụng có `spring-cloud-starter-vault-config`?
-8. Khi chuyển sang Spring Vault generation mới, những điểm nào ngoài compile API phải kiểm chứng về Jackson, TLS và session?
-9. Nếu `sys/seal-status` không tiết lộ `version`, có nên dùng root token để ép lấy version không?
-10. Tại sao có thể đọc KV v2 thành công nhưng Transit encrypt thất bại sau nâng cấp?
-11. Trong một lỗi `403`, cần so sánh những yếu tố gì trước khi kết luận “bản Spring Vault mới bị lỗi”?
-12. Vì sao rollback Vault server có thể khó hơn rollback JAR/container của ứng dụng?
+1. Why is `vault version` on an operator's machine not proof of the Vault server version a service calls?
+2. During an HA rolling upgrade, does a single `sys/seal-status` result from a load balancer represent the whole cluster?
+3. `build.gradle` declares Spring Vault version A, yet `dependencyInsight` selects B. Which version must be recorded for the runtime classpath?
+4. How do you verify which JDK a pod is running when CI uses a different JDK?
+5. Distinguish `VaultTemplate`, `RestClient`, and Apache HttpClient 5 by the role of each layer.
+6. Why does finding `httpclient5` in the dependency tree not prove the Vault client uses it?
+7. Why must the Spring Cloud release train be included in the inventory table if the app has `spring-cloud-starter-vault-config`?
+8. When moving to a new Spring Vault generation, beyond API compilation, what must be verified regarding Jackson, TLS, and sessions?
+9. If `sys/seal-status` does not disclose `version`, should you use a root token to force retrieval of the version?
+10. Why might KV v2 reads succeed while Transit encrypt fails after an upgrade?
+11. On a `403` error, what factors should be compared before concluding “the new Spring Vault version has a bug”?
+12. Why can rolling back a Vault server be harder than rolling back an application JAR/container?
 
-**Ghi nhớ:** Kiểm kê nâng cấp Spring Vault là kiểm kê **phiên bản và hành vi thực tế xuyên suốt cả đường kết nối**: Vault server và mounts, Java/Spring dependencies đã resolve, client abstraction, HTTP implementation, TLS/proxy và session/token lifecycle. Một bảng phiên bản không có nguồn bằng chứng hoặc không kèm test theo workload chỉ là danh sách giả định, chưa phải hồ sơ compatibility đáng tin.
+**Remember:** A Spring Vault upgrade inventory tracks **versions and actual runtime behavior across the entire connection path**: Vault server and mounts, resolved Java/Spring dependencies, client abstraction, HTTP implementation, TLS/proxy, and session/token lifecycle. A version list without evidence sources or workload-based tests is just a list of assumptions, not a trustworthy compatibility record.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Spring Vault — Dependencies và yêu cầu Spring Framework](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html)
-- [Spring Vault — Getting Started và yêu cầu Java/Vault](https://docs.spring.io/spring-vault/reference/introduction/getting-started.html)
+- [Spring Vault — Dependencies and Spring Framework Requirements](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html)
+- [Spring Vault — Getting Started and Java/Vault Requirements](https://docs.spring.io/spring-vault/reference/introduction/getting-started.html)
 - [Spring Vault — HTTP Client Support](https://docs.spring.io/spring-vault/reference/vault/client-support.html)
 - [Spring Vault — Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)
 - [Spring Vault — VaultTemplate Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html)
 - [Spring Boot — Dependency Management](https://docs.spring.io/spring-boot/reference/using/build-systems.html)
-- [Spring Cloud — Release Train và hỗ trợ Spring Boot](https://docs.spring.io/spring-cloud-release/reference/index.html)
+- [Spring Cloud — Release Train and Spring Boot Support](https://docs.spring.io/spring-cloud-release/reference/index.html)
 - [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html)
 - [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)
 - [HashiCorp Vault — status CLI](https://developer.hashicorp.com/vault/docs/commands/status)
 - [HashiCorp Vault — /sys/seal-status API](https://developer.hashicorp.com/vault/api-docs/system/seal-status)
 - [HashiCorp Vault — HTTP API](https://developer.hashicorp.com/vault/api-docs)
-- [HashiCorp Vault — Upgrade documentation](https://developer.hashicorp.com/vault/docs/upgrading)
+- [HashiCorp Vault — Upgrade Documentation](https://developer.hashicorp.com/vault/docs/upgrading)

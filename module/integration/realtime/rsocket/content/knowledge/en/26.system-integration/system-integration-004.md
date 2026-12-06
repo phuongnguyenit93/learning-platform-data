@@ -1,56 +1,56 @@
-# Tích hợp nguồn dữ liệu chặn mà không chặn event loop
+# Integrating Blocking Data Sources Without Blocking the Event Loop
 
-Ứng dụng RSocket thường xử lý nhiều kết nối và nhiều stream trên một nhóm event loop nhỏ. Nếu một handler gọi trực tiếp JDBC đồng bộ, `RestTemplate`, SDK cũ hoặc một API đọc file blocking, thread đang phục vụ I/O mạng có thể bị giữ lại cho đến khi thao tác hoàn tất. Trong thời gian đó, các request khác dùng chung event loop phải chờ, làm tăng độ trễ và giảm thông lượng của toàn hệ thống.
+An RSocket application typically serves many connections and streams on a small group of event-loop threads. If a handler directly calls synchronous JDBC, `RestTemplate`, a legacy SDK, or a blocking file-read API, the thread serving network I/O can be held until the operation finishes. During that time, other requests sharing the same event loop must wait, increasing latency and reducing overall system throughput.
 
-Khi tích hợp một nguồn dữ liệu chỉ có API blocking, ta vẫn có thể giữ bề mặt ứng dụng reactive bằng cách cô lập lời gọi blocking trên scheduler dành cho công việc chặn, thường là `Schedulers.boundedElastic()`. Bài này giải thích cách bọc nguồn dữ liệu đúng thời điểm, chọn scheduler, giới hạn concurrency, xử lý timeout/cancellation và kiểm thử để bảo đảm event loop không bị chặn.
+When integrating a data source that only provides a blocking API, you can still keep the application surface reactive by isolating blocking calls on a scheduler designed for blocking work, typically `Schedulers.boundedElastic()`. This article explains how to wrap data sources at the right point, choose schedulers, limit concurrency, handle timeouts/cancellation, and test to ensure the event loop is never blocked.
 
-## 1. Vì sao event loop cần được giữ thông thoáng?
+## 1. Why Must the Event Loop Stay Unblocked?
 
-Trong cấu hình RSocket dựa trên Reactor Netty, event loop xử lý các sự kiện socket: đọc byte, ghi frame, phát hiện kết nối đóng và chuyển dữ liệu tới tầng RSocket. Một event loop thường phục vụ nhiều connection hoặc channel. Nó được thiết kế để thực hiện các thao tác ngắn, không chờ I/O blocking.
+In an RSocket setup based on Reactor Netty, the event loop handles socket events: reading bytes, writing frames, detecting closed connections, and passing data to the RSocket layer. One event loop typically serves many connections or channels. It is designed to perform short operations without waiting on blocking I/O.
 
-Giả sử một handler chạy trên event loop và gọi trực tiếp `repository.findById(id)` bằng JDBC. Nếu truy vấn mất 300 ms, thread đó không thể xử lý các sự kiện socket khác trong khoảng thời gian bị chặn. Một truy vấn chậm vì database, DNS, filesystem hoặc dịch vụ ngoài có thể làm nhiều stream cùng tăng độ trễ.
+Suppose a handler runs on the event loop and calls `repository.findById(id)` directly using JDBC. If the query takes 300 ms, that thread cannot process other socket events during the blocked interval. A single slow query caused by the database, DNS, filesystem, or an external service can spike latency across many streams at once.
 
 ```mermaid
 flowchart LR
-    subgraph Bad[Blocking trên event loop]
+    subgraph Bad[Blocking on event loop]
         A[Socket event] --> B[Event loop]
-        B --> C[JDBC call: chờ 300 ms]
-        C --> D[Event loop bị giữ]
-        D --> E[Request khác phải đợi]
+        B --> C[JDBC call: waits 300 ms]
+        C --> D[Event loop held]
+        D --> E[Other requests wait]
     end
-    subgraph Good[Cô lập blocking]
+    subgraph Good[Isolating blocking work]
         F[Socket event] --> G[Event loop]
-        G --> H[Đưa Callable sang boundedElastic]
-        H --> I[Event loop tiếp tục xử lý]
-        H --> J[Worker thực hiện JDBC]
-        J --> K[Kết quả quay lại pipeline]
+        G --> H[Offload Callable to boundedElastic]
+        H --> I[Event loop keeps processing]
+        H --> J[Worker executes JDBC]
+        J --> K[Result returns to pipeline]
     end
 ```
 
-Chuyển công việc blocking sang worker không làm cho JDBC trở thành non-blocking. Nó chỉ bảo vệ event loop bằng cách để một nhóm thread khác chờ I/O. Vì vậy, worker vẫn cần giới hạn số thread, số tác vụ xếp hàng và số kết nối tới hệ thống phụ thuộc.
+Offloading blocking work to a worker does not make JDBC non-blocking. It merely protects the event loop by letting a separate thread pool wait on I/O. Therefore, workers still need limits on thread count, queued tasks, and connections to the dependent system.
 
-## 2. Phân biệt API blocking và API non-blocking
+## 2. Distinguishing Blocking APIs from Non-Blocking APIs
 
-Trước khi tích hợp, cần xác định loại API đang được gọi:
+Before integrating, identify the type of API being called:
 
-| Nguồn dữ liệu | Kiểu API thường gặp | Cách tích hợp ưu tiên |
+| Data source | Typical API style | Preferred integration approach |
 | --- | --- | --- |
-| JDBC/JPA đồng bộ | `find`, `query`, `save` chặn thread khi chờ database. | Bọc lời gọi đồng bộ trong `Mono.fromCallable` và `subscribeOn(boundedElastic)`. |
-| R2DBC | Publisher reactive cho thao tác database. | Compose trực tiếp trong pipeline reactive; không bọc vào boundedElastic. |
-| `RestTemplate` hoặc HTTP client đồng bộ | Lời gọi chờ response mạng. | Cô lập bằng bounded elastic; cân nhắc chuyển sang `WebClient`. |
-| `WebClient` | API reactive, non-blocking. | Compose trực tiếp, không gọi `block()`. |
-| SDK legacy | Thường trả kết quả đồng bộ hoặc chờ callback bằng blocking. | Đọc rõ hợp đồng; bọc phần thực sự blocking và quản lý thread/resource. |
-| File I/O đồng bộ | Đọc/ghi có thể chờ filesystem. | Dùng scheduler phù hợp hoặc API file bất đồng bộ khi thích hợp. |
+| Synchronous JDBC/JPA | `find`, `query`, `save` block the thread waiting for the database. | Wrap synchronous call in `Mono.fromCallable` and `subscribeOn(boundedElastic)`. |
+| R2DBC | Reactive publisher for database operations. | Compose directly in the reactive pipeline; do not wrap onto boundedElastic. |
+| `RestTemplate` or synchronous HTTP client | Call blocks waiting for network response. | Isolate with bounded elastic; consider migrating to `WebClient`. |
+| `WebClient` | Reactive, non-blocking API. | Compose directly, never call `block()`. |
+| Legacy SDK | Usually returns synchronously or waits on callbacks by blocking. | Read the contract carefully; wrap the actually blocking part and manage threads/resources. |
+| Synchronous File I/O | Reads/writes can block waiting for the filesystem. | Use an appropriate scheduler or asynchronous file API when suitable. |
 
-Không phải mọi API trả về `Mono` hoặc `CompletableFuture` đều tự động non-blocking. Một wrapper có thể gọi JDBC ngay bên trong rồi mới trả về `Mono`. Cần kiểm tra hành vi thực tế của thư viện, không chỉ nhìn kiểu trả về.
+Not every API returning `Mono` or `CompletableFuture` is automatically non-blocking. A wrapper might call JDBC internally and then return a `Mono`. Verify the library's actual behavior, not just its return type.
 
-Nếu có driver non-blocking trưởng thành như R2DBC hoặc HTTP client reactive, ưu tiên dùng API đó xuyên suốt. Bounded elastic là cầu nối thực dụng cho dependency blocking, không phải lý do để biến mọi thao tác thành blocking.
+If mature non-blocking drivers such as R2DBC or reactive HTTP clients exist, prefer using those APIs end-to-end. Bounded elastic is a pragmatic bridge for blocking dependencies, not an excuse to turn every operation into blocking code.
 
-## 3. Mẫu cơ bản: fromCallable kết hợp subscribeOn
+## 3. Core Pattern: fromCallable Combined with subscribeOn
 
-`Mono.fromCallable(...)` tạo nguồn lazy: hàm blocking chỉ được gọi khi có subscription. `subscribeOn(...)` chọn scheduler thực hiện quá trình subscribe vào nguồn, vì thế lời gọi trong `Callable` chạy trên scheduler được chỉ định.
+`Mono.fromCallable(...)` creates a lazy source: the blocking function is invoked only when subscribed. `subscribeOn(...)` selects the scheduler that executes the subscription to the source, so the call inside `Callable` runs on the specified scheduler.
 
-Ví dụ service dùng JDBC đồng bộ:
+Example service using synchronous JDBC:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -62,9 +62,9 @@ Mono<Order> findOrder(String orderId) {
 }
 ```
 
-Khi RSocket handler subscribe vào Mono này, Reactor thực hiện lời gọi JDBC trên bounded elastic. Event loop có thể tiếp tục xử lý frame và các stream khác trong khi worker chờ database.
+When the RSocket handler subscribes to this Mono, Reactor runs the JDBC call on bounded elastic. The event loop can continue handling frames and other streams while the worker waits on the database.
 
-Một handler RSocket có thể compose service đó trực tiếp:
+An RSocket handler can compose that service directly:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -88,21 +88,21 @@ class OrderController {
 }
 ```
 
-Handler trả publisher cho Spring quản lý. Không cần tự gọi `subscribe()` trong handler; framework subscribe và gắn vòng đời tương tác RSocket với publisher trả về.
+The handler returns the publisher for Spring to manage. Never call `subscribe()` manually in the handler; the framework subscribes and ties the RSocket interaction lifecycle to the returned publisher.
 
-## 4. Vì sao không dùng Mono.just cho lời gọi blocking?
+## 4. Why Not Use Mono.just for Blocking Calls?
 
-Đoạn code sau không an toàn:
+The following code is unsafe:
 
 ```java
-// Sai: JDBC được gọi ngay khi xây dựng pipeline.
+// Wrong: JDBC is invoked immediately when building the pipeline.
 Mono<Order> result = Mono.just(jdbcOrderRepository.findById(orderId))
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Java đánh giá đối số `Mono.just(...)` trước khi gọi `Mono.just`. Do đó `findById` đã chạy trên thread hiện tại, có thể là event loop. `subscribeOn` ở phía sau không thể chuyển ngược một lời gọi đã xảy ra.
+Java evaluates the argument to `Mono.just(...)` before calling `Mono.just`. Thus `findById` already ran on the current thread, which may be the event loop. Adding `subscribeOn` afterward cannot retroactively move a call that has already executed.
 
-Sửa thành:
+Fix it as:
 
 ```java
 Mono<Order> result = Mono.fromCallable(
@@ -110,7 +110,7 @@ Mono<Order> result = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`Mono.defer(...)` cũng có thể trì hoãn việc tạo publisher tới lúc subscribe, nhưng nếu phần tạo publisher có thao tác blocking thì vẫn cần đặt subscribe trên scheduler phù hợp:
+`Mono.defer(...)` can also defer creating the publisher until subscription time, but if creating the publisher involves blocking work, the subscription still needs to run on an appropriate scheduler:
 
 ```java
 Mono<Order> result = Mono.defer(() -> {
@@ -120,18 +120,18 @@ Mono<Order> result = Mono.defer(() -> {
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Với một lời gọi đồng bộ trả về một giá trị, `fromCallable` thường ngắn gọn và thể hiện ý định rõ hơn. Nếu repository trả `null`, `Mono.fromCallable` phát `Mono.empty()`; hãy xác định đây có phải ngữ nghĩa mong muốn hay cần ánh xạ sang lỗi `NotFound`.
+For a synchronous call returning a single value, `fromCallable` is usually more concise and expresses intent more clearly. If the repository returns `null`, `Mono.fromCallable` emits `Mono.empty()`; decide whether that is the desired semantics or whether it should map to a `NotFound` error.
 
-## 5. subscribeOn và publishOn khác nhau thế nào?
+## 5. How subscribeOn and publishOn Differ
 
-Hai operator này không thể thay thế tùy tiện:
+These two operators are not interchangeable:
 
-| Operator | Ảnh hưởng | Khi dùng với blocking source |
+| Operator | Effect | When used with a blocking source |
 | --- | --- | --- |
-| `subscribeOn(scheduler)` | Chuyển quá trình subscribe vào nguồn upstream sang scheduler đã chọn. | Đặt gần nguồn blocking để lời gọi `Callable` chạy trên worker. |
-| `publishOn(scheduler)` | Chuyển các tín hiệu downstream tiếp theo sang scheduler đã chọn. | Có thể chuyển bước xử lý sau nguồn; không tự chuyển lời gọi blocking đã chạy trước đó. |
+| `subscribeOn(scheduler)` | Moves subscribing to the upstream source onto the chosen scheduler. | Place near the blocking source so the `Callable` executes on a worker. |
+| `publishOn(scheduler)` | Switches subsequent downstream signals onto the chosen scheduler. | Can switch processing steps after the source; does not retroactively move a blocking call that already ran upstream. |
 
-Ví dụ không đủ để bảo vệ lời gọi blocking:
+Example that fails to protect the blocking call:
 
 ```java
 Mono<Order> result = Mono.fromCallable(
@@ -139,27 +139,27 @@ Mono<Order> result = Mono.fromCallable(
     .publishOn(Schedulers.boundedElastic());
 ```
 
-Nguồn `fromCallable` có thể được subscribe trên thread hiện tại; `publishOn` chỉ chuyển các tín hiệu sau ranh giới đó. Hãy dùng `subscribeOn` để điều khiển nơi thực thi source.
+The `fromCallable` source may be subscribed on the current thread; `publishOn` only switches signals after that boundary. Use `subscribeOn` to control where the source executes.
 
-`publishOn` vẫn hữu ích khi cần chuyển một bước downstream tốn CPU hoặc cần thread context riêng. Không nên thêm nhiều lần đổi scheduler nếu không có lý do vì mỗi ranh giới có thể tạo queue và chi phí chuyển thread.
+`publishOn` remains useful when you need to shift a CPU-heavy downstream step or isolate a specific thread context. Avoid adding multiple scheduler switches without reason, as each boundary can introduce queues and thread-switching overhead.
 
-## 6. Chọn scheduler cho từng loại công việc
+## 6. Choosing the Right Scheduler for Each Workload
 
-Reactor cung cấp một số scheduler có mục đích khác nhau:
+Reactor provides several schedulers for different purposes:
 
-| Scheduler | Mục đích | Có phù hợp để chờ I/O blocking? |
+| Scheduler | Purpose | Suitable for waiting on blocking I/O? |
 | --- | --- | --- |
-| `Schedulers.parallel()` | Công việc CPU-bound, dùng số worker gần với số core. | Không. Tránh gọi JDBC hoặc API blocking trên scheduler này. |
-| `Schedulers.single()` | Công việc tuần tự trên một thread. | Không. Một lời gọi blocking có thể làm dừng mọi công việc dùng scheduler đó. |
-| `Schedulers.boundedElastic()` | Cô lập tác vụ blocking với số thread và hàng đợi có giới hạn. | Có, đây là lựa chọn phổ biến cho API blocking. |
-| `Schedulers.immediate()` | Chạy ngay trên thread hiện tại. | Không. Nó không tạo ranh giới thread. |
-| Scheduler tùy chỉnh | Cô lập một dependency hoặc workload riêng. | Có, nếu được cấu hình giới hạn và lifecycle phù hợp. |
+| `Schedulers.parallel()` | CPU-bound work, using worker count close to core count. | No. Avoid calling JDBC or blocking APIs on this scheduler. |
+| `Schedulers.single()` | Sequential work on a single thread. | No. One blocking call can stall all tasks using that scheduler. |
+| `Schedulers.boundedElastic()` | Isolates blocking tasks with bounded threads and queues. | Yes, this is the standard choice for blocking APIs. |
+| `Schedulers.immediate()` | Runs immediately on the current thread. | No. It creates no thread boundary. |
+| Custom scheduler | Isolates a specific dependency or workload. | Yes, if configured with appropriate limits and lifecycle. |
 
-Không chuyển toàn bộ pipeline sang bounded elastic nếu chỉ một bước blocking. Giữ các bước reactive/non-blocking trên scheduler mặc định, chỉ cô lập đoạn cần chờ.
+Do not shift the entire pipeline onto bounded elastic if only one step is blocking. Keep reactive/non-blocking steps on the default scheduler and isolate only the segment that waits.
 
-## 7. Dùng scheduler riêng để cô lập dependency
+## 7. Using a Dedicated Scheduler to Isolate a Dependency
 
-`Schedulers.boundedElastic()` là scheduler chia sẻ toàn ứng dụng. Với một dependency có độ trễ cao hoặc có nguy cơ cạn pool, có thể tạo scheduler riêng để áp dụng giới hạn độc lập:
+`Schedulers.boundedElastic()` is shared application-wide. For a dependency with high latency or pool-exhaustion risk, you can create a dedicated scheduler to enforce independent limits:
 
 ```java
 import jakarta.annotation.PreDestroy;
@@ -184,7 +184,7 @@ class LegacyDatabaseScheduler {
 }
 ```
 
-Service dùng scheduler này:
+Service using this scheduler:
 
 ```java
 Mono<Customer> findCustomer(String id) {
@@ -193,15 +193,15 @@ Mono<Customer> findCustomer(String id) {
 }
 ```
 
-Ví dụ đặt tối đa 12 backing thread và giới hạn hàng đợi theo cấu hình scheduler. Các con số cần được chọn theo kích thước connection pool, giới hạn database, latency và tải thực tế. Scheduler riêng tạo bulkhead ở tầng thread; nó không tự giới hạn số connection database nếu DAO dùng pool khác.
+The example caps at 12 backing threads and bounds the queue per the scheduler configuration. Choose numbers based on connection pool size, database limits, latency, and real workload. A dedicated scheduler provides a thread-level bulkhead; it does not automatically cap database connections if the DAO uses another pool.
 
-Scheduler tự tạo phải được dispose khi Spring context dừng. Không tạo scheduler mới cho từng request vì điều đó làm mất khả năng giới hạn tài nguyên và gây rò rỉ thread.
+Custom schedulers must be disposed when the Spring context stops. Never create a new scheduler per request, as that defeats resource bounding and leaks threads.
 
-## 8. Giới hạn concurrency để bảo vệ nguồn dữ liệu
+## 8. Bounding Concurrency to Protect the Data Source
 
-Chuyển blocking call sang bounded elastic bảo vệ event loop, nhưng vẫn có thể làm database quá tải nếu hàng nghìn request đồng thời cùng gọi DAO. Cần giới hạn concurrency ở pipeline và đồng bộ với connection pool.
+Moving blocking calls to bounded elastic protects the event loop, yet it can still overload the database if thousands of concurrent requests hit the DAO at once. Concurrency must be bounded in the pipeline and aligned with the connection pool.
 
-Ví dụ xử lý một danh sách ID với tối đa 8 truy vấn đồng thời:
+Example processing a list of IDs with at most 8 concurrent queries:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -217,21 +217,21 @@ Flux<Customer> findCustomers(Flux<String> ids) {
 }
 ```
 
-`flatMap(..., 8)` giới hạn số publisher con đang hoạt động trong pipeline này. Nó không phải giới hạn toàn cục nếu mỗi request tạo một pipeline riêng. Nếu cần quota tổng theo ứng dụng hoặc tenant, dùng semaphore/bulkhead hoặc limiter dùng chung.
+`flatMap(..., 8)` limits the number of active inner publishers in this pipeline. It is not a global limit if each request builds a separate pipeline. If you need a global quota across the application or per tenant, use a shared semaphore/bulkhead or rate limiter.
 
-Chọn operator theo yêu cầu thứ tự:
+Choose the operator according to ordering requirements:
 
-- `flatMap` cho phép nhiều thao tác đồng thời và phát kết quả khi hoàn tất.
-- `flatMapSequential` cho phép chạy đồng thời nhưng giữ thứ tự phát kết quả theo nguồn.
-- `concatMap` chỉ chạy một publisher con tại một thời điểm, giữ thứ tự nhưng giảm concurrency.
+- `flatMap` allows concurrent execution and emits results as they finish.
+- `flatMapSequential` executes concurrently while preserving emission order from the source.
+- `concatMap` runs only one inner publisher at a time, preserving order at the cost of concurrency.
 
-Không tăng concurrency vượt xa khả năng của connection pool. Nếu database chỉ cho phép 20 connection cho workload này, việc tạo 100 worker chỉ khiến 80 tác vụ chờ và tăng bộ nhớ/độ trễ.
+Do not raise concurrency far beyond the connection pool's capacity. If the database allows only 20 connections for this workload, spawning 100 workers merely leaves 80 tasks waiting while increasing memory and latency.
 
-## 9. Đọc dữ liệu lớn theo trang thay vì tải tất cả
+## 9. Paginating Large Datasets Instead of Loading Everything
 
-Một nguồn blocking có thể trả một danh sách rất lớn. Đưa toàn bộ `findAll()` vào bounded elastic bảo vệ event loop nhưng vẫn có nguy cơ giữ nhiều heap và một worker trong thời gian dài.
+A blocking source may return a very large list. Running `findAll()` on bounded elastic protects the event loop, yet it still risks holding a lot of heap and tying up a worker for a long time.
 
-Với DAO có API phân trang, có thể lấy từng trang theo demand:
+For DAOs with pagination APIs, fetch one page at a time on demand:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -257,13 +257,13 @@ private Flux<Order> fetchPage(int page, int pageSize) {
 }
 ```
 
-Mỗi lần gọi `findPage` chạy trên bounded elastic và chỉ trang tiếp theo được truy vấn sau khi trang hiện tại đã được phát. `Flux.generate` chỉ cho phép phát tối đa một phần tử trong mỗi lần gọi generator, vì vậy không dùng `rows.forEach(sink::next)` để phát cả trang. Ví dụ này cần kiểm tra `pageSize` dương và bổ sung cursor/checkpoint theo hợp đồng DAO. Với nguồn có thể truy vấn theo cursor, hãy ưu tiên cursor hoặc keyset pagination để tránh chi phí offset cao.
+Each `findPage` call executes on bounded elastic, and the next page is queried only after the current page has been emitted. `Flux.generate` permits emitting at most one item per generator invocation, so do not use `rows.forEach(sink::next)` to emit an entire page. This example should validate that `pageSize` is positive and incorporate a cursor/checkpoint per the DAO contract. When a source supports cursor-based queries, prefer cursor or keyset pagination to avoid high offset costs.
 
-Không dùng `Flux.fromIterable(legacyDao.findAll())` trực tiếp trong handler vì `findAll()` chạy ngay khi xây dựng pipeline. Nếu DAO chỉ hỗ trợ cursor hoặc iterator blocking, phải quản lý mở/đóng cursor bằng `using`/`usingWhen` và bảo đảm thao tác đọc lẫn đóng đều không chạy trên event loop.
+Do not call `Flux.fromIterable(legacyDao.findAll())` directly in a handler because `findAll()` runs immediately when building the pipeline. If the DAO only supports blocking cursors or iterators, manage opening/closing the cursor with `using`/`usingWhen` and ensure neither reading nor closing runs on the event loop.
 
-## 10. Timeout, cancellation và tài nguyên blocking
+## 10. Timeouts, Cancellation, and Blocking Resources
 
-Có thể đặt timeout cho một thao tác blocking:
+You can set a timeout on a blocking operation:
 
 ```java
 import java.time.Duration;
@@ -277,29 +277,29 @@ Mono<Report> loadReport(String id) {
 }
 ```
 
-`timeout` giới hạn thời gian chờ của subscriber. Khi timeout, Reactor hủy subscription upstream, nhưng cancellation không bảo đảm mọi API blocking sẽ dừng ngay. Một JDBC driver hoặc SDK cũ có thể tiếp tục chạy cho tới khi lời gọi trả về hoặc timeout riêng của nó hết hạn.
+`timeout` bounds how long the subscriber waits. Upon timeout, Reactor cancels the upstream subscription, but cancellation does not guarantee that every blocking API will stop immediately. A JDBC driver or legacy SDK may keep running until the call returns or its own timeout expires.
 
-Vì vậy, cần cấu hình timeout ở chính dependency:
+Therefore, configure timeouts on the dependency itself:
 
-- JDBC query timeout và connection acquisition timeout.
-- HTTP connect/read/response timeout trong client đồng bộ.
-- Socket timeout hoặc deadline của SDK.
-- Timeout cho hàng đợi và bulkhead nếu có.
+- JDBC query timeout and connection acquisition timeout.
+- HTTP connect/read/response timeouts in synchronous clients.
+- Socket timeouts or SDK deadlines.
+- Queue and bulkhead timeouts if applicable.
 
-Khi một lời gọi blocking bị hủy, không giả định thread bị interrupt và không tự đóng tài nguyên từ thread khác nếu API không hỗ trợ. Dùng API cancellation/close chính thức của thư viện, quản lý transaction và đảm bảo tài nguyên được giải phóng trong `finally` hoặc cơ chế tương đương.
+When a blocking call is cancelled, do not assume the thread is interrupted and do not forcibly close resources from another thread unless the API supports it. Use the library's official cancellation/close API, manage transactions, and ensure resources are released in `finally` or an equivalent mechanism.
 
-## 11. Không gọi block hoặc subscribe thủ công trong handler
+## 11. Do Not Call block or Subscribe Manually in Handlers
 
-Một handler reactive nên trả `Mono` hoặc `Flux` để Spring quản lý subscription và ánh xạ vòng đời tương tác RSocket. Tránh các mẫu sau:
+A reactive handler should return `Mono` or `Flux` so Spring can manage the subscription and bind the RSocket interaction lifecycle. Avoid these patterns:
 
 ```java
-// Sai: chặn thread xử lý request.
+// Wrong: blocks the request-handling thread.
 @MessageMapping("orders.lookup")
 OrderView lookup(OrderQuery query) {
     return orderService.findOrder(query.orderId()).block();
 }
 
-// Sai: tách subscription khỏi lifecycle request và bỏ mất error signal.
+// Wrong: detaches subscription from request lifecycle and drops error signals.
 @MessageMapping("orders.refresh")
 Mono<Void> refresh(RefreshCommand command) {
     orderService.refresh(command).subscribe();
@@ -307,7 +307,7 @@ Mono<Void> refresh(RefreshCommand command) {
 }
 ```
 
-Thay bằng compose pipeline:
+Instead, compose the pipeline:
 
 ```java
 @MessageMapping("orders.refresh")
@@ -316,15 +316,15 @@ Mono<RefreshResult> refresh(RefreshCommand command) {
 }
 ```
 
-Khi tự gọi `subscribe()`, handler có thể trả response trước khi công việc hoàn tất; lỗi không còn đi về requester và cancellation của stream không dừng được tác vụ nền. Nếu thật sự cần tác vụ nền tách khỏi request, hãy dùng queue/job system có lifecycle, retry và quan sát riêng, không dùng `subscribe()` tùy tiện.
+When calling `subscribe()` manually, the handler may return a response before the work finishes; errors no longer propagate back to the requester, and stream cancellation cannot stop the background task. If a background task genuinely needs to be detached from the request, use a queue/job system with its own lifecycle, retries, and observability rather than ad-hoc `subscribe()`.
 
-## 12. Context, security principal và MDC khi đổi scheduler
+## 12. Context, Security Principal, and MDC Across Scheduler Switches
 
-Chuyển thread có thể ảnh hưởng tới dữ liệu gắn với `ThreadLocal`, chẳng hạn MDC logging hoặc security context được triển khai dựa trên thread. Reactor có `Context` để truyền ngữ cảnh theo subscription; Spring hỗ trợ tích hợp Reactor Context cho nhiều cơ chế reactive.
+Switching threads can affect data stored in `ThreadLocal`, such as logging MDC or thread-based security contexts. Reactor provides `Context` to propagate context per subscription; Spring supports Reactor Context integration for many reactive mechanisms.
 
-Không nên đọc principal hoặc trace ID từ một `ThreadLocal` tùy tiện bên trong `Callable` rồi giả định nó luôn có mặt sau khi đổi scheduler. Hãy truyền dữ liệu cần thiết qua tham số hoặc Reactor Context và dùng cơ chế context propagation phù hợp với phiên bản Spring/Reactor.
+Do not read a principal or trace ID from an arbitrary `ThreadLocal` inside a `Callable` assuming it will still be present after switching schedulers. Pass required data explicitly as arguments or via Reactor Context, and use context propagation mechanisms suitable for your Spring/Reactor version.
 
-Ví dụ truyền tenant rõ ràng vào service:
+Example passing the tenant explicitly into a service:
 
 ```java
 Mono<Account> findAccount(String tenantId, String accountId) {
@@ -334,36 +334,36 @@ Mono<Account> findAccount(String tenantId, String accountId) {
 }
 ```
 
-Truyền principal đã xác thực rõ ràng cũng giúp code dễ kiểm thử và tránh nhầm tenant khi nhiều request chạy đồng thời.
+Passing the authenticated principal explicitly also makes code easier to test and prevents tenant mix-ups under concurrent requests.
 
-## 13. Virtual threads và boundedElastic
+## 13. Virtual Threads and boundedElastic
 
-Ở các phiên bản Reactor tương thích với Java 21+, `Schedulers.boundedElastic()` có thể sử dụng virtual thread khi bật tùy chọn cấu hình `reactor.schedulers.defaultBoundedElasticOnVirtualThreads`. Virtual thread giúp chi phí mỗi tác vụ chờ thấp hơn trong một số workload blocking.
+In Reactor versions compatible with Java 21+, `Schedulers.boundedElastic()` can use virtual threads when the configuration option `reactor.schedulers.defaultBoundedElasticOnVirtualThreads` is enabled. Virtual threads reduce the per-waiting-task cost for some blocking workloads.
 
-Virtual thread không làm I/O blocking trở thành non-blocking và không loại bỏ giới hạn tài nguyên bên ngoài. Database connection pool vẫn có số connection hữu hạn; HTTP server bên kia vẫn có giới hạn; CPU vẫn hữu hạn. Vì vậy, cần giữ giới hạn concurrency, timeout và bulkhead ngay cả khi dùng virtual thread.
+Virtual threads do not turn blocking I/O into non-blocking I/O and do not eliminate external resource limits. Database connection pools still have a finite number of connections; remote HTTP servers still have limits; CPU is still finite. Keep concurrency limits, timeouts, and bulkheads even when using virtual threads.
 
-Chỉ bật chế độ này khi runtime Java và phiên bản Reactor hỗ trợ, sau đó đo hiệu năng trên workload thật. Không giả định mọi `ThreadLocal`, thư viện native hoặc SDK cũ hoạt động tối ưu trên virtual thread.
+Enable this mode only when supported by your Java runtime and Reactor version, and measure performance under realistic workloads. Do not assume every `ThreadLocal`, native library, or legacy SDK behaves optimally on virtual threads.
 
-## 14. Đo lường và vận hành
+## 14. Measurement and Operations
 
-Khi tích hợp nguồn blocking, theo dõi riêng các chỉ số sau:
+When integrating blocking sources, track these metrics separately:
 
-- Số tác vụ đang chạy và số tác vụ đang chờ trên scheduler.
-- Thời gian chờ trước khi worker bắt đầu thực thi.
-- Thời gian thực thi thực tế của JDBC/SDK/API.
-- Số timeout, lỗi, cancellation và queue rejection.
-- Active/idle connection của database pool hoặc HTTP connection pool.
-- Độ trễ RSocket theo route và số event loop bị sử dụng cao.
+- Active tasks and queued tasks on the scheduler.
+- Queue wait time before a worker begins execution.
+- Actual execution duration of the JDBC/SDK/API call.
+- Counts of timeouts, errors, cancellations, and queue rejections.
+- Active/idle connections in the database pool or HTTP connection pool.
+- Per-route RSocket latency and event-loop utilization.
 
-Nếu latency tăng, cần phân biệt worker queue bị đầy, database chậm, connection pool cạn hay event loop bị chặn. Tăng thread count không phải giải pháp mặc định; nó có thể làm tăng số truy vấn đồng thời và khiến dependency quá tải hơn.
+If latency spikes, distinguish whether the worker queue is full, the database is slow, the connection pool is exhausted, or the event loop is blocked. Increasing thread count is not the default fix; it can increase concurrent queries and overload the dependency further.
 
-Log nên có correlation ID, route và mã lỗi, nhưng không ghi credential hoặc payload nhạy cảm. Dùng metric label có cardinality hữu hạn; không gắn ID người dùng tùy ý làm label.
+Logs should include correlation ID, route, and error code, while avoiding credentials or sensitive payloads. Use bounded-cardinality metric labels; never put arbitrary user IDs into metric labels.
 
-## 15. Kiểm thử phát hiện blocking trên event loop
+## 15. Testing to Detect Blocking on the Event Loop
 
-Có thể dùng BlockHound để phát hiện các lệnh blocking chạy trên thread được đánh dấu non-blocking. BlockHound tích hợp với Reactor và thường được bật trong test hoặc môi trường kiểm thử:
+BlockHound can be used to detect blocking calls executed on threads marked as non-blocking. BlockHound integrates with Reactor and is commonly enabled in tests or staging environments:
 
-Với Maven, thêm dependency test tương ứng với phiên bản BlockHound mà dự án chọn:
+With Maven, add the test dependency matching your project's BlockHound version:
 
 ```xml
 <dependency>
@@ -386,49 +386,49 @@ class BlockingIntegrationTest {
 }
 ```
 
-Khi test chạy, cố tình gọi một API blocking trên event loop có thể tạo `BlockingOperationError`. Sau khi bọc lời gọi trong `fromCallable(...).subscribeOn(boundedElastic())`, thao tác được chạy trên worker và không còn bị BlockHound đánh dấu là blocking trên event loop.
+During tests, intentionally calling a blocking API on the event loop triggers `BlockingOperationError`. Once wrapped in `fromCallable(...).subscribeOn(boundedElastic())`, the operation executes on a worker and is no longer flagged by BlockHound as blocking on the event loop.
 
-Các kiểm thử nên có:
+Tests to include:
 
-1. Gọi service blocking qua handler RSocket và xác nhận thread thực thi có tên scheduler worker, không phải event loop.
-2. Gọi một request nhanh đồng thời với một request JDBC chậm; request nhanh không bị giữ chờ toàn bộ thời gian JDBC.
-3. Mô phỏng database chậm và xác nhận timeout được áp dụng ở cả Reactor lẫn driver.
-4. Hủy request đang chờ và xác nhận tài nguyên/transaction được giải phóng theo khả năng của driver.
-5. Tạo tải đồng thời và xác nhận concurrency không vượt giới hạn đã đặt.
-6. Làm đầy scheduler queue có kiểm soát và xác nhận hệ thống trả lỗi/áp lực phù hợp thay vì tăng bộ nhớ vô hạn.
-7. Kiểm tra tenant, principal và correlation ID vẫn đúng sau khi chuyển scheduler.
+1. Invoke the blocking service through an RSocket handler and confirm the execution thread name belongs to a scheduler worker, not the event loop.
+2. Send a fast request concurrently with a slow JDBC request; the fast request must not wait for the entire JDBC duration.
+3. Simulate a slow database and confirm timeouts are enforced at both Reactor and driver layers.
+4. Cancel an in-flight request and confirm resources/transactions are released as supported by the driver.
+5. Generate concurrent load and verify concurrency does not exceed configured limits.
+6. Saturate the scheduler queue in a controlled way and verify the system returns errors/backpressure appropriately instead of growing memory unboundedly.
+7. Verify tenant, principal, and correlation ID remain intact across scheduler switches.
 
-BlockHound không thay thế kiểm thử tải hoặc quan sát production. Nó giúp phát hiện một lớp lỗi cụ thể: gọi phương thức blocking trên thread được đánh dấu non-blocking.
+BlockHound does not replace load testing or production observability. It detects a specific class of bug: calling blocking methods on threads marked non-blocking.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-**Gọi JDBC trực tiếp trong `@MessageMapping`.** Handler có thể chạy trên event loop; bọc lời gọi đồng bộ bằng `fromCallable` và `subscribeOn(boundedElastic())`.
+**Calling JDBC directly inside `@MessageMapping`.** The handler may run on the event loop; wrap synchronous calls with `fromCallable` and `subscribeOn(boundedElastic())`.
 
-**Dùng `Mono.just(blockingCall())`.** Lời gọi xảy ra trước khi Mono được tạo. Dùng `Mono.fromCallable` hoặc `defer`.
+**Using `Mono.just(blockingCall())`.** The call executes before the Mono is created. Use `Mono.fromCallable` or `defer`.
 
-**Dùng `publishOn` để chuyển lời gọi nguồn.** `publishOn` chuyển downstream; dùng `subscribeOn` để chuyển quá trình thực thi source blocking.
+**Using `publishOn` to offload the source call.** `publishOn` switches downstream; use `subscribeOn` to control where the blocking source runs.
 
-**Dùng `Schedulers.parallel()` cho JDBC.** Scheduler này dành cho CPU-bound; blocking có thể làm nghẽn worker và gây lỗi BlockHound.
+**Using `Schedulers.parallel()` for JDBC.** This scheduler is for CPU-bound work; blocking can stall workers and trigger BlockHound errors.
 
-**Cho rằng boundedElastic giải quyết mọi quá tải.** Nó chỉ cô lập thread; cần giới hạn concurrency, queue và connection pool.
+**Assuming boundedElastic solves all overload.** It only isolates threads; you still need concurrency, queue, and connection pool limits.
 
-**Gọi `block()` trong handler.** Điều này chặn thread và phá vỡ pipeline reactive. Trả `Mono`/`Flux` để framework quản lý.
+**Calling `block()` in a handler.** This blocks the thread and breaks the reactive pipeline. Return `Mono`/`Flux` for the framework to manage.
 
-**Gọi `subscribe()` bên trong handler.** Tác vụ tách khỏi request lifecycle, lỗi và cancellation không được truyền đúng. Hãy compose publisher hoặc dùng job system riêng.
+**Calling `subscribe()` inside a handler.** The task detaches from the request lifecycle, and errors/cancellations stop propagating properly. Compose publishers or use a dedicated job system.
 
-**Cho rằng timeout sẽ dừng ngay JDBC/SDK.** Cancellation không bắt buộc API blocking dừng tức thời. Cấu hình timeout ở driver/client.
+**Assuming timeout immediately halts JDBC/SDK.** Cancellation does not force blocking APIs to stop instantaneously. Configure timeouts in the driver/client.
 
-**Tạo scheduler cho từng request.** Việc này làm mất giới hạn tài nguyên và gây rò rỉ. Dùng scheduler chia sẻ hoặc bean scheduler có lifecycle rõ ràng.
+**Creating a scheduler per request.** This defeats resource bounding and leaks threads. Use a shared scheduler or a bean scheduler with a clear lifecycle.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Event loop phục vụ I/O mạng và nhiều stream; không chạy lời gọi JDBC, SDK hoặc HTTP blocking trực tiếp trên đó.
-- `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` là mẫu cơ bản để cô lập một lời gọi đồng bộ.
-- `Mono.just(blockingCall())` thực hiện lời gọi ngay khi xây dựng pipeline; `fromCallable` trì hoãn tới subscription.
-- `subscribeOn` chuyển quá trình subscribe vào source; `publishOn` chuyển các tín hiệu downstream sau ranh giới operator.
-- Dùng `parallel` cho CPU-bound, bounded elastic cho blocking I/O; có thể tạo scheduler riêng để cô lập dependency.
-- Giới hạn concurrency và queue theo khả năng database/HTTP pool; bounded elastic không thay thế quota hoặc bulkhead nghiệp vụ.
-- Timeout Reactor không đảm bảo API blocking dừng tức thì; cấu hình timeout ở driver/SDK và quản lý tài nguyên đúng cách.
-- Handler Spring nên trả `Mono`/`Flux`, không gọi `block()` hoặc `subscribe()` thủ công.
-- Dùng Reactor Context/context propagation khi cần truyền security, tenant, trace và logging qua scheduler.
-- BlockHound giúp phát hiện blocking trên event loop; cần bổ sung kiểm thử tải, timeout, cancellation và observability.
+- Event loops serve network I/O and many streams; never run JDBC, SDK, or blocking HTTP calls directly on them.
+- `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` is the core pattern for isolating a synchronous call.
+- `Mono.just(blockingCall())` executes the call while building the pipeline; `fromCallable` defers until subscription.
+- `subscribeOn` switches source subscription; `publishOn` switches downstream signals after the operator boundary.
+- Use `parallel` for CPU-bound work and bounded elastic for blocking I/O; create dedicated schedulers to isolate dependencies when needed.
+- Bound concurrency and queues to match database/HTTP pool capacity; bounded elastic does not replace quotas or business bulkheads.
+- Reactor timeouts do not guarantee blocking APIs halt immediately; configure driver/SDK timeouts and manage resources properly.
+- Spring handlers should return `Mono`/`Flux`, never calling `block()` or manual `subscribe()`.
+- Use Reactor Context/context propagation when carrying security, tenant, trace, and logging across schedulers.
+- BlockHound detects blocking on the event loop; complement it with load, timeout, cancellation, and observability tests.

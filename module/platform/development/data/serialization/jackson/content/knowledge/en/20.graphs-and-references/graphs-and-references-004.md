@@ -1,19 +1,19 @@
-# Vai trò của JsonManagedReference và JsonBackReference
+# Role of JsonManagedReference and JsonBackReference
 
-Trong Java, các object thường tham chiếu lẫn nhau để mô tả quan hệ cha-con. Ví dụ, một `Department` giữ danh sách `Employee`, còn mỗi `Employee` lại giữ tham chiếu ngược về `Department` của mình. Cấu trúc này thuận tiện khi thao tác trong bộ nhớ, nhưng tạo ra vòng tham chiếu khi chuyển thành JSON.
+In Java, objects often reference each other to describe parent-child relationships. For instance, a `Department` holds a list of `Employee` objects, while each `Employee` holds a reference back to its `Department`. This structure is convenient for in-memory manipulation, yet creates a reference cycle when converted to JSON.
 
-Nếu Jackson serialize `Department`, nó đi vào danh sách nhân viên, rồi từ mỗi nhân viên lại đi về phòng ban, sau đó lại đi vào danh sách nhân viên. Quá trình có thể lặp vô hạn và dẫn đến lỗi do vòng lặp tham chiếu.
+If Jackson serializes `Department`, it enters the employee list, then from each employee goes back to the department, and then enters the employee list again. The process can repeat infinitely and result in a reference-loop error.
 
-Jackson cung cấp cặp annotation `@JsonManagedReference` và `@JsonBackReference` để mô tả hai phía của một quan hệ hai chiều:
+Jackson provides the annotation pair `@JsonManagedReference` and `@JsonBackReference` to describe the two sides of a bidirectional relationship:
 
-- **Managed reference** là phía chính (forward link), thường là cha giữ con. Jackson serialize phía này như property thông thường.
-- **Back reference** là phía ngược (back link), thường là con trỏ về cha. Jackson không serialize property này, và khi deserialize, Jackson thiết lập lại tham chiếu ngược về object cha tương ứng.
+- **Managed reference** is the primary side (forward link), usually the parent holding children. Jackson serializes this side like a normal property.
+- **Back reference** is the reverse side (back link), usually the child pointing to the parent. Jackson does not serialize this property, and during deserialization, Jackson re-establishes the back reference to the corresponding parent object.
 
-Cặp annotation giúp JSON biểu diễn quan hệ theo một hướng để tránh đệ quy, đồng thời vẫn khôi phục được liên kết hai chiều trong object graph sau khi đọc JSON.
+This annotation pair allows JSON to represent the relationship in one direction to avoid recursion while still restoring bidirectional links in the object graph after reading the JSON.
 
-## 1. Vấn đề vòng tham chiếu trong object graph
+## 1. The reference cycle problem in object graphs
 
-Giả sử một phòng ban có nhiều nhân viên:
+Suppose a department has many employees:
 
 ```java
 public class Department {
@@ -22,7 +22,7 @@ public class Department {
 }
 ```
 
-Mỗi nhân viên có tham chiếu đến phòng ban:
+Each employee has a reference to the department:
 
 ```java
 public class Employee {
@@ -31,7 +31,7 @@ public class Employee {
 }
 ```
 
-Trong bộ nhớ, mối quan hệ có dạng:
+In memory, the relationship looks like:
 
 ```text
 Department
@@ -43,7 +43,7 @@ Department
    └────────────────────────────────────────┘
 ```
 
-Nếu serialize toàn bộ object graph mà không có quy tắc xử lý tham chiếu, Jackson có thể đi theo chu trình:
+If serializing the entire object graph without reference-handling rules, Jackson can follow the cycle:
 
 ```text
 Department -> employees -> Employee -> department
@@ -52,11 +52,11 @@ Department -> employees -> Employee -> department
      +---------- employees <------------+
 ```
 
-JSON vốn là cấu trúc cây, trong khi object graph có thể chứa chu trình. Để tạo JSON hữu hạn, ứng dụng phải chọn cách biểu diễn quan hệ: bỏ một hướng, dùng object identity, hoặc tự thiết kế DTO không có vòng tham chiếu.
+JSON is inherently a tree structure, whereas an object graph can contain cycles. To produce finite JSON, the application must choose how to represent the relationship: omit one direction, use object identity, or design DTOs without reference cycles.
 
-## 2. Đánh dấu phía cha bằng @JsonManagedReference
+## 2. Marking the parent side with @JsonManagedReference
 
-`@JsonManagedReference` được đặt trên property đại diện cho phía chính của quan hệ. Trong quan hệ một-nhiều, property này thường là collection chứa các object con.
+`@JsonManagedReference` is placed on the property representing the primary side of the relationship. In a one-to-many relationship, this property is typically the collection holding child objects.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonManagedReference;
@@ -95,11 +95,11 @@ public class Department {
 }
 ```
 
-Jackson vẫn serialize `employees` như một property bình thường. Các nhân viên được đưa vào JSON dưới dạng array. Annotation cho Jackson biết đây là phía managed của một cặp tham chiếu; nó cần tìm back reference tương ứng ở kiểu con khi deserialize.
+Jackson still serializes `employees` as a normal property. Employees are included in JSON as an array. The annotation tells Jackson this is the managed side of a reference pair; it must look for the matching back reference on the child type during deserialization.
 
-## 3. Đánh dấu phía con bằng @JsonBackReference
+## 3. Marking the child side with @JsonBackReference
 
-`@JsonBackReference` được đặt trên property trỏ ngược từ object con về object cha. Với ví dụ trên, `Employee.department` là back reference:
+`@JsonBackReference` is placed on the property pointing back from the child object to the parent object. In the example above, `Employee.department` is the back reference:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonBackReference;
@@ -135,13 +135,13 @@ public class Employee {
 }
 ```
 
-Property `department` không được ghi ra JSON khi serialize `Employee` qua quan hệ này. Khi Jackson deserialize danh sách `employees` bên trong một `Department`, nó tạo từng `Employee` rồi thiết lập property back reference của nhân viên trỏ về `Department` đang chứa nó.
+The `department` property is not written to JSON when serializing `Employee` through this relationship. When Jackson deserializes the `employees` list inside a `Department`, it creates each `Employee` and sets the employee's back-reference property to point to the containing `Department`.
 
-Điểm quan trọng: `@JsonBackReference` không có nghĩa là field bị xóa khỏi object Java. Nó chỉ điều khiển cách Jackson xử lý property trong cặp quan hệ khi chuyển đổi JSON.
+Important point: `@JsonBackReference` does not mean the field is removed from the Java object. It only controls how Jackson handles the property in the relationship pair during JSON conversion.
 
-## 4. JSON đầu ra chỉ chứa phía managed
+## 4. Output JSON contains only the managed side
 
-Tạo object graph:
+Create an object graph:
 
 ```java
 Department department = new Department("Engineering");
@@ -163,7 +163,7 @@ String json = mapper.writeValueAsString(department);
 System.out.println(json);
 ```
 
-JSON có cấu trúc tương đương:
+The JSON has an equivalent structure:
 
 ```json
 {
@@ -175,13 +175,13 @@ JSON có cấu trúc tương đương:
 }
 ```
 
-Property `employees` được ghi vì đó là managed reference. Property `department` của mỗi nhân viên bị bỏ qua vì đó là back reference. Nhờ vậy, Jackson không quay ngược lên cha để serialize lại toàn bộ graph.
+The `employees` property is written because it is the managed reference. Each employee's `department` property is omitted because it is the back reference. Consequently, Jackson does not traverse back up to the parent to re-serialize the entire graph.
 
-Nếu serialize trực tiếp một `Employee`, property back reference `department` vẫn không được ghi. Annotation gắn với property, nên nó tiếp tục có hiệu lực dù object con là root của lần serialize.
+If you serialize an `Employee` directly, the `department` back-reference property is still not written. The annotation is tied to the property, so it remains in effect even when the child object is the root of serialization.
 
-## 5. Deserialize và khôi phục liên kết hai chiều
+## 5. Deserializing and restoring bidirectional links
 
-Điểm hữu ích của cặp annotation là Jackson có thể khôi phục back reference khi đọc JSON, dù JSON không chứa property trỏ ngược.
+A useful feature of this annotation pair is that Jackson can restore the back reference when reading JSON, even though the JSON does not contain the reverse property.
 
 ```java
 String json = """
@@ -202,17 +202,17 @@ System.out.println(first.getDepartment().getName()); // Engineering
 System.out.println(first.getDepartment() == restored); // true
 ```
 
-Trong quá trình deserialize, Jackson đọc `Department`, tạo danh sách `Employee`, rồi gán back reference của từng nhân viên về đúng instance cha. Dòng so sánh `==` minh họa rằng nhân viên trỏ đến chính object `Department` vừa được tạo, không phải một bản sao khác.
+During deserialization, Jackson reads `Department`, creates the `Employee` list, and assigns each employee's back reference to the exact parent instance. The `==` comparison demonstrates that the employee points to the exact `Department` object just created, not another copy.
 
-Điều này đặc biệt hữu ích khi code nghiệp vụ sau deserialize cần đi từ child lên parent, dù JSON chỉ biểu diễn quan hệ từ parent xuống child.
+This is especially useful when business logic after deserialization needs to navigate from child to parent even though the JSON only represents the parent-to-child direction.
 
-## 6. Ghép cặp bằng tên reference
+## 6. Pairing via reference names
 
-Mặc định, `@JsonManagedReference` và `@JsonBackReference` dùng tên reference `defaultReference`. Điều này đủ cho một cặp quan hệ trong một kiểu dữ liệu đơn giản.
+By default, `@JsonManagedReference` and `@JsonBackReference` use the reference name `defaultReference`. This suffices for a single relationship pair in a simple data type.
 
-Khi một class có nhiều quan hệ hai chiều, hãy đặt tên riêng cho từng cặp. Giá trị `value` của managed reference và back reference phải khớp nhau.
+When a class has multiple bidirectional relationships, give each pair a distinct name. The `value` of the managed reference and the back reference must match.
 
-Ví dụ một `Project` có danh sách task, còn mỗi task trỏ về project:
+For example, a `Project` has a list of tasks, while each task points back to the project:
 
 ```java
 public class Project {
@@ -228,11 +228,11 @@ public class Task {
 }
 ```
 
-Tên `project-tasks` liên kết hai phía của cùng một quan hệ. Nếu tên không khớp, Jackson không thể tìm đúng managed reference để thiết lập back reference và quá trình deserialize có thể phát sinh lỗi.
+The name `project-tasks` links both sides of the same relationship. If the names do not match, Jackson cannot find the right managed reference to set the back reference, and deserialization may fail with an error.
 
-### 6.1. Ví dụ nhiều cặp reference trên một kiểu
+### 6.1. Example of multiple reference pairs on one type
 
-Giả sử `Task` có một project chứa nó và một employee chịu trách nhiệm thực hiện. Mỗi quan hệ có tên riêng:
+Suppose `Task` has a containing project and an employee responsible for executing it. Each relationship has its own name:
 
 ```java
 public class Project {
@@ -258,49 +258,49 @@ public class Task {
 }
 ```
 
-Ở đây có hai cặp độc lập:
+Here there are two independent pairs:
 
-- `Project.tasks` ↔ `Task.project` qua tên `project-tasks`.
-- `Employee.assignedTasks` ↔ `Task.assignee` qua tên `employee-tasks`.
+- `Project.tasks` ↔ `Task.project` via the name `project-tasks`.
+- `Employee.assignedTasks` ↔ `Task.assignee` via the name `employee-tasks`.
 
-Việc đặt tên giúp Jackson và người đọc code phân biệt các liên kết. Không nên để nhiều cặp cùng dùng `defaultReference` nếu có thể gây nhập nhằng hoặc xung đột.
+Naming helps Jackson and code readers distinguish links. Avoid letting multiple pairs share `defaultReference` if that could cause ambiguity or conflicts.
 
-## 7. Hướng của managed và back reference
+## 7. Direction of managed and back references
 
-Tên annotation có thể gây nhầm lẫn nếu chỉ nhìn vào quan hệ trong database. Hãy xác định hướng JSON cần serialize:
+The annotation names can be confusing if you only look at database relationships. Determine the JSON direction you want to serialize:
 
 ```text
-Department (cha)
+Department (parent)
      |
      | @JsonManagedReference
      v
-Employee (con)
+Employee (child)
      ^
      | @JsonBackReference
      |
 Department
 ```
 
-Quy ước thường dùng:
+Common convention:
 
-| Phía quan hệ | Annotation | Khi serialize | Khi deserialize |
+| Relationship side | Annotation | During serialization | During deserialization |
 | --- | --- | --- | --- |
-| Parent → Child | `@JsonManagedReference` | Được ghi như property bình thường | Được đọc; các child nhận back reference về parent |
-| Child → Parent | `@JsonBackReference` | Không được ghi | Được thiết lập từ managed parent tương ứng |
+| Parent → Child | `@JsonManagedReference` | Written like a normal property | Read; children receive back reference to parent |
+| Child → Parent | `@JsonBackReference` | Not written | Set from the corresponding managed parent |
 
-Managed reference là phía được đưa vào JSON. Back reference là phía được khôi phục trong object graph. Hãy chọn hướng dựa trên cấu trúc JSON mong muốn, không dựa đơn thuần vào tên bảng hoặc chiều khóa ngoại trong database.
+The managed reference is the side included in JSON. The back reference is the side restored in the object graph. Choose direction based on the desired JSON structure, not purely on database table names or foreign-key direction.
 
-## 8. Giới hạn của @JsonBackReference
+## 8. Limitations of @JsonBackReference
 
-Back reference được thiết kế cho property đơn trỏ về object cha. Property được đánh dấu `@JsonBackReference` không nên là collection, map hoặc array; các kiểu container phù hợp hơn với phía managed. Ví dụ hợp lệ thường là `Employee.department` có kiểu `Department`, trong khi `Department.employees` có kiểu `List<Employee>`.
+A back reference is designed for a single property pointing to a parent object. A property annotated with `@JsonBackReference` should not be a collection, map, or array; container types belong on the managed side. A valid example is typically `Employee.department` of type `Department`, while `Department.employees` has type `List<Employee>`.
 
-Ngoài ra, một back reference phải có managed reference tương ứng trên kiểu cha. Nếu Jackson không tìm được cặp phù hợp, deserialize có thể báo lỗi về back reference không tồn tại hoặc không hợp lệ.
+Furthermore, a back reference must have a corresponding managed reference on the parent type. If Jackson cannot find a matching pair, deserialization may report an error about a missing or invalid back reference.
 
-Hai annotation cũng không phải cơ chế tổng quát để biểu diễn mọi đồ thị object tùy ý. Chúng phù hợp nhất với quan hệ hai chiều có một hướng chính rõ ràng, chẳng hạn parent-child hoặc owner-items. Nếu một object con có nhiều parent độc lập, hoặc cùng một object được chia sẻ bởi nhiều nhánh graph, mô hình managed/back có thể không diễn tả đúng identity của toàn bộ graph.
+The two annotations are also not a general mechanism for representing arbitrary object graphs. They work best for bidirectional relationships with one clear primary direction, such as parent-child or owner-items. If a child object has multiple independent parents, or the same object is shared across multiple graph branches, the managed/back model may fail to express the identity of the entire graph accurately.
 
-## 9. So sánh với @JsonIgnore
+## 9. Comparison with @JsonIgnore
 
-Một cách đơn giản để tránh vòng lặp là bỏ qua property trỏ ngược:
+A simple way to avoid loops is to ignore the back-pointing property:
 
 ```java
 public class Employee {
@@ -311,24 +311,24 @@ public class Employee {
 }
 ```
 
-`@JsonIgnore` cũng ngăn Jackson serialize/deserialze property đó theo quy tắc ignore mặc định. Tuy nhiên, khi deserialize `Department` cùng danh sách nhân viên, Jackson không tự khôi phục `Employee.department` về parent như cặp managed/back reference.
+`@JsonIgnore` also prevents Jackson from serializing/deserializing that property according to default ignore rules. However, when deserializing `Department` along with its employee list, Jackson does not automatically restore `Employee.department` to the parent like the managed/back reference pair does.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | `@JsonIgnore` | `@JsonManagedReference` / `@JsonBackReference` |
+| Criterion | `@JsonIgnore` | `@JsonManagedReference` / `@JsonBackReference` |
 | --- | --- | --- |
-| Mục đích | Bỏ qua property cụ thể | Mô tả một cặp liên kết hai chiều |
-| Tránh serialize vòng lặp | Có, nếu bỏ qua một phía | Có, bằng cách chỉ ghi phía managed |
-| Khôi phục liên kết ngược khi deserialize | Không tự khôi phục | Có, back reference được thiết lập từ managed parent |
-| Nhiều cặp quan hệ | Không có cơ chế ghép cặp | Có thể đặt tên riêng bằng `value` |
+| Purpose | Ignore a specific property | Describe a bidirectional link pair |
+| Prevents serialization loop | Yes, if one side is ignored | Yes, by writing only the managed side |
+| Restores reverse link on deserialization | Does not restore automatically | Yes, back reference is set from the managed parent |
+| Multiple relationship pairs | No pairing mechanism | Can assign distinct names via `value` |
 
-Nếu chỉ cần loại một field khỏi JSON ở cả hai chiều, `@JsonIgnore` đơn giản hơn. Nếu muốn JSON chỉ chứa một hướng nhưng object sau deserialize vẫn có quan hệ hai chiều, cặp managed/back phù hợp hơn.
+If you just want to omit a field from JSON in both directions, `@JsonIgnore` is simpler. If you want JSON to contain only one direction while the deserialized objects still retain a bidirectional relationship, the managed/back pair is more suitable.
 
-## 10. So sánh với @JsonIdentityInfo
+## 10. Comparison with @JsonIdentityInfo
 
-`@JsonIdentityInfo` giải quyết vòng tham chiếu theo cách khác: gắn object id để lần xuất hiện sau của cùng object có thể được biểu diễn bằng tham chiếu identity thay vì serialize lại toàn bộ object.
+`@JsonIdentityInfo` solves reference cycles differently: attaching an object ID so subsequent occurrences of the same object can be represented by an identity reference instead of re-serializing the entire object.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ```json
 {
@@ -344,20 +344,20 @@ Ví dụ khái quát:
 }
 ```
 
-Hình thức JSON chính xác phụ thuộc cấu hình identity generator, property id và cách Jackson xử lý lần xuất hiện đầu tiên của object. Ý tưởng là các object có identity được tham chiếu bằng id, giúp biểu diễn graph có chia sẻ object hoặc nhiều liên kết hơn mô hình một chiều đơn giản.
+The exact JSON shape depends on the identity generator configuration, ID property, and how Jackson handles the first appearance of an object. The idea is that objects with identity are referenced by ID, enabling representation of graphs with shared objects or more links than a simple one-way model.
 
-| Nhu cầu | Cơ chế thường phù hợp |
+| Need | Typically suitable mechanism |
 | --- | --- |
-| Quan hệ cha-con hai chiều, JSON chỉ cần ghi parent → child | `@JsonManagedReference` / `@JsonBackReference` |
-| Bỏ hẳn một property khỏi JSON | `@JsonIgnore` |
-| Biểu diễn object graph có identity và tham chiếu lặp | `@JsonIdentityInfo` |
-| API cần cấu trúc response riêng, không muốn lộ entity graph | DTO riêng cho request/response |
+| Bidirectional parent-child, JSON only needs parent → child | `@JsonManagedReference` / `@JsonBackReference` |
+| Omit a property completely from JSON | `@JsonIgnore` |
+| Represent object graph with identity and repeated references | `@JsonIdentityInfo` |
+| API needs custom response structure, avoiding entity graph exposure | Dedicated DTOs for request/response |
 
-Không có annotation nào tự động thay thế thiết kế API. Nếu graph phức tạp, DTO riêng thường giúp hợp đồng JSON dễ kiểm soát hơn entity ORM trực tiếp.
+No annotation automatically replaces API design. If a graph is complex, dedicated DTOs usually make the JSON contract easier to control than raw ORM entities.
 
-## 11. Ví dụ đầy đủ có tên reference
+## 11. Complete example with named references
 
-Một ví dụ hoàn chỉnh hơn dùng tên reference rõ ràng:
+A more complete example using explicit reference names:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonBackReference;
@@ -437,7 +437,7 @@ public class Employee {
 }
 ```
 
-Tạo dữ liệu:
+Creating data:
 
 ```java
 Department department = new Department();
@@ -452,7 +452,7 @@ employee.setDepartment(department);
 department.setEmployees(List.of(employee));
 ```
 
-Serialize và deserialize:
+Serializing and deserializing:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -463,61 +463,61 @@ Department copy = mapper.readValue(json, Department.class);
 Employee restoredEmployee = copy.getEmployees().get(0);
 
 if (restoredEmployee.getDepartment() != copy) {
-    throw new IllegalStateException("Back reference chưa được khôi phục");
+    throw new IllegalStateException("Back reference was not restored");
 }
 ```
 
-JSON chỉ chứa `Department` cùng danh sách nhân viên. Sau deserialize, `restoredEmployee.getDepartment()` trỏ về chính instance `copy`.
+The JSON contains only `Department` and its employee list. After deserialization, `restoredEmployee.getDepartment()` points to the exact `copy` instance.
 
-Trong ví dụ minh họa, mỗi class nên được đặt trong file Java riêng nếu dùng làm mã nguồn thực tế. Các getter/setter và constructor không tham số được trình bày tường minh để thấy cách Jackson có thể tạo object và gán quan hệ.
+In illustrative examples, each class should be placed in its own Java file in real source code. Explicit getters/setters and no-arg constructors are shown to illustrate how Jackson instantiates objects and binds relationships.
 
-## 12. Lưu ý khi dùng với JPA/Hibernate
+## 12. Notes when using with JPA/Hibernate
 
-Entity ORM thường có quan hệ hai chiều, ví dụ `@OneToMany` và `@ManyToOne`. Khi serialize entity trực tiếp, vòng tham chiếu có thể xuất hiện đúng như ví dụ Department/Employee.
+ORM entities often have bidirectional relationships, such as `@OneToMany` and `@ManyToOne`. When serializing entities directly, reference cycles can appear just like the `Department`/`Employee` example.
 
-Cặp `@JsonManagedReference`/`@JsonBackReference` có thể đặt cùng annotation ORM trên các property tương ứng, nhưng cần nhớ:
+The `@JsonManagedReference`/`@JsonBackReference` pair can be placed alongside ORM annotations on the corresponding properties, but keep in mind:
 
-- Annotation Jackson chỉ điều khiển JSON serialization/deserialization; nó không thay thế mapping JPA.
-- `@JsonManagedReference` không tự thiết lập quan hệ nghiệp vụ trong mọi luồng tạo entity; nó chỉ xử lý cặp reference khi Jackson deserialize.
-- Entity có lazy proxy hoặc collection chưa được tải có thể phát sinh truy vấn ngoài ý muốn hoặc lỗi session đã đóng khi serialize.
-- Không nên nhận trực tiếp entity từ request nếu client có thể thay đổi các quan hệ nhạy cảm; DTO và service thường phù hợp hơn để kiểm soát dữ liệu.
-- Các phương thức `toString()`, `equals()` và `hashCode()` do Lombok hoặc code tự viết có thể vẫn đi qua vòng tham chiếu; annotation Jackson không ngăn các vòng lặp đó.
+- Jackson annotations only control JSON serialization/deserialization; they do not replace JPA mappings.
+- `@JsonManagedReference` does not automatically establish business relationships across all entity-creation flows; it only handles the reference pair during Jackson deserialization.
+- Entities with lazy proxies or unloaded collections can trigger unintended queries or closed-session errors during serialization.
+- You should not accept entities directly from requests if clients might alter sensitive relationships; DTOs and services are usually better suited for controlling data.
+- `toString()`, `equals()`, and `hashCode()` methods generated by Lombok or hand-written code may still traverse reference cycles; Jackson annotations do not prevent those loops.
 
-Nếu dùng Lombok, hãy kiểm tra `@Data` hoặc `@ToString` trên hai phía của quan hệ. Có thể cần loại field back reference khỏi `toString`, `equals` hoặc `hashCode` theo thiết kế domain.
+If using Lombok, inspect `@Data` or `@ToString` on both sides of the relationship. You may need to exclude the back-reference field from `toString`, `equals`, or `hashCode` according to your domain design.
 
-## 13. Các lỗi thường gặp
+## 13. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Solution |
 | --- | --- | --- |
-| Serialize vẫn đệ quy | Annotation đặt sai phía hoặc property đang serialize không thuộc cặp đã cấu hình | Đặt managed trên phía được ghi, back trên property trỏ ngược |
-| Deserialize báo không tìm thấy back reference | Tên `value` giữa hai annotation không khớp hoặc thiếu cặp tương ứng | Dùng cùng tên cho managed/back reference |
-| Back reference không được khôi phục | Back property không được Jackson nhận diện/không có managed property tương ứng | Kiểm tra visibility, accessor, tên reference và kiểu property |
-| Muốn đặt `@JsonBackReference` trên List | Back property là container, không phải một object cha đơn | Đặt managed trên collection, back trên property đơn của child |
-| Một child có nhiều quan hệ ngược | Dùng chung tên mặc định hoặc mô hình không phải quan hệ cha-con đơn giản | Đặt tên riêng cho từng cặp hoặc cân nhắc `@JsonIdentityInfo`/DTO |
-| Lombok `toString()` vẫn đệ quy | Annotation Jackson không ảnh hưởng `toString()` | Loại field quan hệ khỏi `toString()` hoặc tự định nghĩa method |
+| Serialization still recurses | Annotation placed on wrong side, or serialized property is not part of the configured pair | Place managed on the written side, back on the reverse-pointing property |
+| Deserialization reports back reference not found | `value` names between the two annotations do not match, or matching pair is missing | Use the same name for managed/back reference |
+| Back reference is not restored | Back property not recognized by Jackson / missing matching managed property | Check visibility, accessors, reference name, and property type |
+| Trying to put `@JsonBackReference` on a `List` | Back property is a container, not a single parent object | Place managed on the collection, back on the child's single property |
+| A child has multiple reverse relationships | Sharing default name, or model is not a simple parent-child relationship | Name each pair separately or consider `@JsonIdentityInfo`/DTOs |
+| Lombok `toString()` still recurses | Jackson annotations do not affect `toString()` | Exclude relationship field from `toString()` or define method manually |
 
-Khi điều tra, hãy xác định chính xác object root, hướng property được serialize, tên reference và loại Java của property back. Đừng chỉ thêm annotation ngẫu nhiên cho đến khi lỗi biến mất; cần hiểu cặp nào đại diện cho quan hệ nào.
+When investigating, verify the root object, serialized property direction, reference name, and Java type of the back property. Do not add annotations randomly until the error disappears; understand which pair represents which relationship.
 
-## 14. Quy trình chọn và cấu hình cặp reference
+## 14. Process for choosing and configuring a reference pair
 
-1. Xác định object root của JSON và hướng quan hệ muốn xuất ra.
-2. Chọn property chính sẽ được ghi, thường là parent giữ collection child.
-3. Đánh dấu property chính bằng `@JsonManagedReference`.
-4. Đánh dấu property child trỏ ngược bằng `@JsonBackReference`.
-5. Nếu có nhiều quan hệ, đặt `value` riêng cho từng cặp và bảo đảm tên khớp.
-6. Serialize thử để xác nhận JSON không còn lặp vòng.
-7. Deserialize lại và kiểm tra child trỏ về đúng parent instance.
-8. Nếu object graph có chia sẻ identity hoặc nhiều liên kết phức tạp, đánh giá `@JsonIdentityInfo` hoặc DTO riêng.
+1. Identify the JSON root object and the relationship direction you want to emit.
+2. Choose the primary property to be written, typically the parent holding the child collection.
+3. Annotate the primary property with `@JsonManagedReference`.
+4. Annotate the child's reverse-pointing property with `@JsonBackReference`.
+5. If there are multiple relationships, give each pair a distinct `value` and ensure names match.
+6. Test serialization to verify JSON no longer loops.
+7. Deserialize back and check that the child points to the exact parent instance.
+8. If the object graph has shared identity or multiple complex links, evaluate `@JsonIdentityInfo` or dedicated DTOs.
 
-## 15. Ghi nhớ
+## 15. Summary notes
 
-- `@JsonManagedReference` đánh dấu phía chính của quan hệ hai chiều; property này được serialize bình thường.
-- `@JsonBackReference` đánh dấu phía trỏ ngược; property này không được serialize và được Jackson khôi phục khi deserialize qua managed reference tương ứng.
-- Mặc định hai annotation dùng tên `defaultReference`; khi có nhiều cặp, đặt `value` riêng và ghép đúng tên.
-- Managed reference thường đặt trên collection phía cha; back reference phải là property đơn trỏ về cha, không phải collection/map/array.
-- Cặp annotation tránh vòng lặp bằng cách chỉ biểu diễn một hướng trong JSON nhưng vẫn giữ quan hệ hai chiều trong object graph sau khi đọc.
-- `@JsonIgnore` bỏ property nhưng không tự khôi phục liên kết ngược.
-- `@JsonIdentityInfo` phù hợp hơn khi cần biểu diễn object identity và các tham chiếu lặp phức tạp.
-- Annotation Jackson không thay thế quan hệ JPA, không kiểm soát `toString()`/`equals()`/`hashCode()` và không thay thế thiết kế DTO cho API.
+- `@JsonManagedReference` marks the primary side of a bidirectional relationship; this property is serialized normally.
+- `@JsonBackReference` marks the reverse-pointing side; this property is not serialized and is restored by Jackson during deserialization via the corresponding managed reference.
+- By default both annotations use the name `defaultReference`; when multiple pairs exist, set distinct `value` names and match them accurately.
+- Managed reference is typically placed on the parent-side collection; back reference must be a single property pointing to the parent, not a collection/map/array.
+- The annotation pair avoids loops by representing only one direction in JSON while preserving the bidirectional relationship in the object graph after reading.
+- `@JsonIgnore` omits a property but does not automatically restore the reverse link.
+- `@JsonIdentityInfo` is better suited when representing object identity and complex repeated references.
+- Jackson annotations do not replace JPA relationships, do not control `toString()`/`equals()`/`hashCode()`, and do not replace DTO design for APIs.
 
-Khi một object graph có quan hệ cha-con hai chiều, hãy quyết định hướng nào cần xuất hiện trong JSON. Đặt `@JsonManagedReference` ở hướng đó và `@JsonBackReference` ở hướng ngược lại. Jackson sẽ serialize một phía để tránh đệ quy, rồi thiết lập lại tham chiếu về cha khi deserialize, giúp cấu trúc JSON gọn mà object graph trong Java vẫn giữ được liên kết cần thiết.
+When an object graph has a bidirectional parent-child relationship, decide which direction should appear in JSON. Place `@JsonManagedReference` on that direction and `@JsonBackReference` on the opposite direction. Jackson will serialize one side to avoid recursion, then re-establish the parent reference upon deserialization, keeping the JSON structure clean while preserving necessary links in the Java object graph.

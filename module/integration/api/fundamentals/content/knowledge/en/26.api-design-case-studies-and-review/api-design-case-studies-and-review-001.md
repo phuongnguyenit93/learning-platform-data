@@ -1,130 +1,130 @@
-# Phân tích nhu cầu và thiết kế hợp đồng quản lý danh mục tài nguyên
+# Requirements Analysis and Contract Design for Resource Catalog Management
 
-Một doanh nghiệp vận hành nhiều kho hàng cần chia sẻ **danh mục loại tài nguyên** với ứng dụng nội bộ, hệ thống ERP và đối tác cung ứng. Danh mục chứa các mục như “xe nâng 3 tấn”, “pallet nhựa”, “dịch vụ kiểm định”, kèm mã ổn định, nhóm phân loại, thuộc tính kỹ thuật và trạng thái có thể sử dụng. Bộ phận quản trị được tạo, chỉnh sửa, xuất bản hoặc ngừng sử dụng mục danh mục; đối tác chỉ được tra cứu những mục đã công bố. Dữ liệu phải được cô lập giữa các tổ chức và không được khiến hệ thống tích hợp nhận nhầm phiên bản, đọc sai trạng thái hoặc cập nhật đè dữ liệu.
+An enterprise operating multiple warehouses needs to share a **resource type catalog** with internal applications, an ERP system, and supply partners. The catalog contains entries such as "3-ton forklift", "plastic pallet", and "inspection service", along with stable codes, classification categories, technical attributes, and usable statuses. Administrators can create, edit, publish, or deprecate catalog items; partners may only look up published entries. Data must be isolated across organizations and must not cause integrating systems to confuse versions, read incorrect statuses, or overwrite data.
 
-Một yêu cầu rất dễ nghe lúc đầu là: “Hãy làm API CRUD cho danh mục tài nguyên”. Nếu bắt tay vào tạo năm endpoint ngay, nhóm phát triển sẽ bỏ sót các câu hỏi quan trọng: *Ai được xuất bản? Mã tài nguyên có thay được không? Một mục đã dùng trong đơn hàng có xóa được không? Trạng thái DRAFT có được lộ cho đối tác không? Nếu hai admin cập nhật cùng lúc thì ai thắng? Đồng bộ toàn bộ danh mục qua nhiều trang có bảo đảm gì?*
+A common initial request sounds simple: "Build a CRUD API for the resource catalog." Jumping straight into five endpoints misses critical questions: *Who is allowed to publish? Can a resource code be changed? Can an item already used in an order be deleted? Should DRAFT entries ever be exposed to partners? If two admins update simultaneously, who wins? What guarantees apply when syncing the entire catalog across multiple pages?*
 
-Bài học này thuộc chương **Tình huống tổng hợp và rà soát hợp đồng API** của module `INTEGRATION_API_FUNDAMENTALS`. Theo mục tiêu module, chúng ta xem API là **hợp đồng giao tiếp giữa các hệ thống**: thiết kế request-response, dữ liệu, HTTP, lỗi, khả năng tương thích, bảo mật, độ tin cậy và hiệu năng dựa trên nhu cầu tích hợp. Bài đi trọn một ca thực hành từ **phân tích nhu cầu → xác định mô hình miền → phác thảo hợp đồng → rà soát quyết định → kiểm thử giả định và tình huống sai**.
+This lesson belongs to the **Comprehensive Case Studies and API Contract Review** chapter of the `INTEGRATION_API_FUNDAMENTALS` module. Following the module's goal, we treat an API as a **communication contract between systems**: designing request–response models, data, HTTP semantics, errors, compatibility, security, reliability, and performance driven by integration needs. The lesson walks through a complete practice case from **requirements analysis → domain modeling → contract drafting → decision review → testing assumptions and failure cases**.
 
-**Lưu ý phạm vi:** Tình huống, endpoint, giá trị quota, thời hạn và dữ liệu trong bài là ví dụ mô phỏng. Đây là một danh mục **định nghĩa loại tài nguyên**, không phải kho chứa từng thiết bị vật lý; hợp đồng thực phải được xác nhận với nghiệp vụ và consumer trước khi triển khai.
+**Scope note:** The scenario, endpoints, quota values, retention durations, and sample data in this lesson are simulated examples. This is a catalog of **resource type definitions**, not an inventory store of individual physical equipment; a real contract must be confirmed with business stakeholders and consumers before implementation.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chuyển yêu cầu “quản lý danh mục” mơ hồ thành **use cases, actors, invariants, constraints và acceptance criteria** có thể kiểm thử.
-- Xác định ranh giới giữa **Catalog, Category, CatalogItem** và các hệ thống tồn kho, giá hoặc đặt lịch.
-- Chọn URI, HTTP method, request/response model, validation và error contract theo **ý nghĩa nghiệp vụ**.
-- Thiết kế **vòng đời DRAFT → ACTIVE → ARCHIVED**, phân quyền từng thao tác và từng tài nguyên.
-- Giải quyết **mã ổn định, trùng code, concurrency, idempotency và thông điệp lỗi** cho phía tích hợp.
-- Công bố quy tắc **list/search/filter/sort/pagination/cache**, không hứa sai về tính nhất quán.
-- Phân tích **multi-tenancy, performance limits, observability, audit, events, versioning và migration** trong ca thực tế.
-- Dùng **checklist review và contract test matrix** để tìm các khuyết điểm trước khi phát hành API.
+- Turn vague "catalog management" requests into testable **use cases, actors, invariants, constraints, and acceptance criteria**.
+- Define boundaries between **Catalog, Category, CatalogItem** and inventory, pricing, or booking systems.
+- Choose URIs, HTTP methods, request/response models, validation, and error contracts based on **business meaning**.
+- Design the **DRAFT → ACTIVE → ARCHIVED lifecycle** with per-operation and per-resource authorization.
+- Solve **stable codes, code collisions, concurrency, idempotency, and error messaging** for integrators.
+- Publish **list/search/filter/sort/pagination/cache** rules without making false consistency promises.
+- Analyze **multi-tenancy, performance limits, observability, audit, events, versioning, and migration** in a realistic case.
+- Use a **review checklist and contract test matrix** to catch defects before releasing the API.
 
-## 2. Nhận diện bài toán nghiệp vụ trước khi nghĩ tới endpoint
+## 2. Identifying the Business Problem Before Thinking About Endpoints
 
-Tổ chức giả định có ba nhóm người dùng chính:
+The hypothetical organization has three primary user groups:
 
-| Nhóm | Công việc | Điều quan tâm |
-|---|---|---|
-| **Quản trị danh mục** | Tạo nháp, sửa thuộc tính, chuyển nhóm, xuất bản/ngừng sử dụng | Dữ liệu chính xác, phân quyền, lịch sử thay đổi |
-| **Ứng dụng vận hành/ERP** | Đồng bộ danh mục để chọn loại tài nguyên trong luồng đặt hàng hoặc quản lý kho | Mã ổn định, lọc, phân trang, phát hiện thay đổi |
-| **Đối tác bên ngoài** | Đọc những mục đang được công bố để tích hợp | Không thấy bản nháp, tài liệu rõ, lỗi có thể xử lý |
+| Group | Tasks | Primary concerns |
+| --- | --- | --- |
+| **Catalog administrators** | Create drafts, edit attributes, reassign categories, publish/deprecate | Data accuracy, permissions, change history |
+| **Operations / ERP applications** | Sync the catalog to select resource types in ordering or warehouse workflows | Stable codes, filtering, pagination, change detection |
+| **External partners** | Read published entries for integration | No draft leakage, clear docs, actionable errors |
 
-Một nhóm khác là **đội vận hành API**: cần quan sát traffic, quota, latency, lỗi tích hợp, quyền và vòng đời phiên bản.
+Another group is the **API operations team**: they need visibility into traffic, quotas, latency, integration errors, permissions, and version lifecycles.
 
-### Mô hình dữ liệu nghiệp vụ được chọn
+### Chosen business data model
 
-- `Catalog`: không gian quản lý một bộ danh mục thuộc **một tenant**.
-- `Category`: nhóm phân loại thuộc một catalog, có thể phân cấp nhưng phải tránh chu trình.
-- `CatalogItem`: một **loại** tài nguyên được định danh và mô tả; ví dụ loại “xe nâng điện 3 tấn”.
-- `Tenant`: tổ chức sở hữu catalog và các quyền.
-- `Actor`: người dùng hoặc service principal được xác thực.
+- `Catalog`: the management namespace for a catalog set belonging to **one tenant**.
+- `Category`: a classification group within a catalog; may be hierarchical, provided cycles are prevented.
+- `CatalogItem`: an identified and described **type** of resource; for example, the "3-ton electric forklift" type.
+- `Tenant`: the organization owning the catalog and its permissions.
+- `Actor`: an authenticated user or service principal.
 
-**Không phải đối tượng:** xe nâng cụ thể mang số serial, số lượng tồn kho, vị trí vật lý, lịch thuê, giá hiện tại hay đơn hàng. Những dữ liệu ấy có lifecycle và owner riêng. Catalog item có thể được hệ thống khác **tham chiếu bằng ID/code**, nhưng không tự biến thành tồn kho.
+**Out of scope as entities:** specific forklifts with serial numbers, stock counts, physical locations, rental schedules, current prices, or orders. Those have their own lifecycles and owners. A catalog item can be **referenced by ID/code** from other systems, without turning into inventory itself.
 
-## 3. Thu thập nhu cầu bằng các câu hỏi có hậu quả thiết kế
+## 3. Gathering Requirements Through Questions with Design Consequences
 
-Không nên bắt đầu phỏng vấn bằng “cần GET/POST/PATCH nào?”. Hỏi theo hành vi thực tế:
+Do not start interviews by asking "which GET/POST/PATCH endpoints do we need?" Ask about actual behavior:
 
-1. **Ai tạo và ai duyệt?** Một quản trị viên có được xuất bản luôn hay cần vai trò `catalog:publish`?
-2. **Đơn vị định danh là gì?** `id` do server cấp hay `code` do nghiệp vụ cấp? `code` có được đổi khi đã có consumer lưu lại?
-3. **Danh mục có dùng chung giữa tenants không?** Nếu có, ai sở hữu và có quyền ghi? Ca này chọn **mỗi catalog thuộc một tenant**, không trộn dữ liệu.
-4. **Trạng thái nào cần thiết?** Có cho sửa item đang ACTIVE không? ARCHIVED còn đọc được không?
-5. **Khi item đã được dùng trong đơn** thì ngừng sử dụng có được làm mất lịch sử không?
-6. **Các thuộc tính mở rộng** có cố định theo ngành hay tùy category? Ai kiểm soát schema?
-7. **Danh sách có lớn không?** Vài trăm hay hàng triệu items? Có search và đồng bộ gia tăng không?
-8. **Tần suất thay đổi** thế nào? Consumer cần dữ liệu mới sau bao lâu?
-9. **Lỗi mạng** trong POST tạo item xảy ra thì có thể gửi lại an toàn không?
-10. **Hai admin sửa cùng một item** phải xử lý xung đột như thế nào?
-11. **Dữ liệu nhạy cảm** và role-specific fields có cần loại khỏi response bên ngoài không?
-12. **Version và deprecation** được thông báo ra sao cho ERP/đối tác nâng cấp chậm?
+1. **Who creates and who approves?** Can an administrator publish immediately, or is a `catalog:publish` role required?
+2. **What is the unit of identity?** Server-assigned `id` or business-assigned `code`? Can `code` change after consumers have stored it?
+3. **Are catalogs shared across tenants?** If so, who owns them and has write access? This case chooses **one tenant per catalog**, with no mixed data.
+4. **Which statuses are needed?** Can an ACTIVE item be edited? Can ARCHIVED items still be read?
+5. **Once an item is used in orders**, must deprecating it preserve historical references?
+6. **Are extended attributes** fixed per industry or per category? Who controls their schema?
+7. **How large is the list?** Hundreds or millions of items? Are search and incremental sync required?
+8. **How often does data change?** How quickly do consumers need updates?
+9. **When a network error** occurs during a POST item creation, can it be safely retried?
+10. **When two admins edit the same item**, how must conflicts be handled?
+11. **Do sensitive data** and role-specific fields need to be stripped from external responses?
+12. **How are versioning and deprecation** communicated to slow-upgrading ERPs/partners?
 
-Mỗi câu trả lời tạo ra **một hoặc nhiều quy tắc hợp đồng**, không chỉ ticket phát triển.
+Every answer produces **one or more contract rules**, not just implementation tickets.
 
-## 4. Chuyển nhu cầu thành user stories và acceptance criteria
+## 4. Turning Requirements into User Stories and Acceptance Criteria
 
-| Actor | Nhu cầu | Tiêu chí có thể kiểm thử |
-|---|---|---|
-| Partner | Xem item đang công bố của catalog được phép | GET list không trả DRAFT/ARCHIVED nếu không được phép |
-| ERP | Tra cứu theo code/id | Code ổn định, không trả dữ liệu tenant khác |
-| Editor | Tạo item nháp với code mới | POST trả 201/Location, code unique theo catalog |
-| Editor | Sửa tên/thuộc tính khi có revision hợp lệ | PATCH cần `If-Match`, stale ETag trả 412 |
-| Publisher | Công bố item hợp lệ | Publish chỉ khi đủ trường và category hợp lệ |
-| Publisher | Ngừng sử dụng item | ARCHIVED không được chọn cho nghiệp vụ mới nhưng lịch sử vẫn tham chiếu được |
-| Partner | Duyệt danh mục hàng nghìn mục | Cursor/sort/limit có semantics rõ, không gom toàn bộ |
-| Operator | Tìm nguyên nhân request lỗi | Có request ID, error code, metrics/trace |
-| Security reviewer | Kiểm soát tenant/resource authorization | Mọi operation kiểm tra quyền sau xác thực |
+| Actor | Need | Testable criterion |
+| --- | --- | --- |
+| Partner | View published items of an authorized catalog | GET list never returns DRAFT/ARCHIVED unless permitted |
+| ERP | Look up by code/id | Stable code; never returns another tenant's data |
+| Editor | Create a draft item with a new code | POST returns 201/Location; code unique per catalog |
+| Editor | Edit name/attributes with a valid revision | PATCH requires `If-Match`; stale ETag returns 412 |
+| Publisher | Publish a valid item | Publish succeeds only with required fields and valid category |
+| Publisher | Deprecate an item | ARCHIVED cannot be selected for new transactions, yet historical records remain referenceable |
+| Partner | Browse catalogs of thousands of items | Clear cursor/sort/limit semantics; never loads all at once |
+| Operator | Diagnose failed requests | Request ID, error code, metrics/traces available |
+| Security reviewer | Enforce tenant/resource authorization | Every operation checks authorization after authentication |
 
-### Ví dụ acceptance criterion cụ thể
+### Example of a concrete acceptance criterion
 
-> Với một caller chỉ có quyền `catalog:read` trên catalog A, khi gọi `GET /v1/catalogs/A/items`, kết quả chỉ chứa các item ACTIVE thuộc A. Nếu caller đổi path sang catalog B không được cấp quyền, server **không tiết lộ tên, số lượng hay item IDs của B**, kể cả qua cursor, search hoặc error message.
+> For a caller holding only `catalog:read` on catalog A, calling `GET /v1/catalogs/A/items` returns only ACTIVE items belonging to A. If the caller changes the path to an unauthorized catalog B, the server **must not disclose B's name, item count, or item IDs**, including via cursors, search, or error messages.
 
-Đây là **tiêu chí bảo mật có thể viết thành contract test**, khác câu chung chung “đảm bảo an toàn dữ liệu”.
+This is a **security criterion translatable into a contract test**, unlike a vague statement like "ensure data security."
 
-## 5. Ranh giới phạm vi: làm gì ở phiên bản đầu?
+## 5. Scope Boundaries: What Goes Into Version 1?
 
 ### In scope v1
 
-- Quản lý category và item trong một catalog đã được cấp quyền.
-- Tạo mới item ở trạng thái DRAFT; cập nhật trường được phép.
-- Xuất bản (ACTIVE) và ngừng sử dụng (ARCHIVED).
-- Đọc theo ID, liệt kê/lọc/tìm kiếm cơ bản có pagination.
-- Định danh ổn định, uniqueness theo catalog.
-- Authorization đa tenant, optimistic concurrency, idempotent create.
-- Error contract, audit, observability và khả năng tích hợp.
+- Manage categories and items within an authorized catalog.
+- Create new items in DRAFT status; update allowed fields.
+- Publish (ACTIVE) and deprecate (ARCHIVED).
+- Read by ID, and list/filter/basic search with pagination.
+- Stable identifiers, per-catalog uniqueness.
+- Multi-tenant authorization, optimistic concurrency, idempotent creation.
+- Error contract, audit, observability, and integration support.
 
 ### Out of scope v1
 
-- Quản lý từng thiết bị có serial number, tồn kho, phân bổ tài sản.
-- Giá/khuyến mại và giao dịch thanh toán.
-- Đặt lịch, thuê, xuất/nhập kho.
-- Tìm kiếm full-text nâng cao với relevance ranking tùy ý.
-- Cross-tenant shared catalog và quyền chia sẻ phức tạp.
-- Xóa vĩnh viễn item đã xuất bản và được tham chiếu.
-- Import bulk lớn đồng bộ trong một HTTP request.
-- Đồng bộ lịch sử vô hạn chỉ bằng một cursor list.
+- Managing serialized individual units, inventory counts, or asset allocation.
+- Pricing/promotions and payment transactions.
+- Booking, rentals, or warehouse inbound/outbound operations.
+- Advanced full-text search with custom relevance ranking.
+- Cross-tenant shared catalogs and complex sharing permissions.
+- Permanent deletion of published and referenced items.
+- Large synchronous bulk imports in a single HTTP request.
+- Infinite history sync solely via a collection cursor.
 
-Những phần không thuộc v1 **không bị cấm vĩnh viễn**; chỉ được tách để hợp đồng đầu tiên có thể kiểm chứng và mở rộng được.
+Items excluded from v1 are **not banned forever**; they are separated so the first contract remains verifiable and extensible.
 
-## 6. Quality attributes và những câu hỏi ngoài chức năng
+## 6. Quality Attributes and Non-Functional Questions
 
-| Khía cạnh | Yêu cầu mẫu | Tác động thiết kế |
-|---|---|---|
-| **Bảo mật** | Không đọc/ghi vượt tenant hay role | Resource-scoped authorization, server-derived tenant |
-| **Độ tin cậy** | POST retry không tạo trùng | Idempotency key + unique constraints |
-| **Concurrency** | Không làm mất bản sửa cùng lúc | `ETag`/`If-Match` và revision |
-| **Hiệu năng** | List không trả vô hạn | Cursor, hard page cap, query index |
-| **Độ mới dữ liệu** | GET detail phản ánh commit; search có thể trễ nếu dùng index riêng | Công bố consistency của mỗi đường đọc |
-| **Khả năng tương thích** | Code và ý nghĩa field ổn định | Versioning, migration, tolerant readers |
-| **Quan sát** | Có thể tra lỗi theo request/operation | Logs, metrics, traces, audit |
-| **Khả năng truy cứu** | Ai publish/archive lúc nào | Audit records/transactional outbox |
-| **Khả năng phục hồi** | DB/queue timeout không gây duplicate effect | Transaction, retry budgets, reconciliation |
-| **Chất lượng dữ liệu** | Item ACTIVE có category và thuộc tính hợp lệ | Validation và state transition guards |
+| Dimension | Sample requirement | Design impact |
+| --- | --- | --- |
+| **Security** | No cross-tenant or cross-role reads/writes | Resource-scoped authorization, server-derived tenant |
+| **Reliability** | POST retries create no duplicates | Idempotency key + unique constraints |
+| **Concurrency** | Concurrent edits never silently overwrite | `ETag`/`If-Match` and revision |
+| **Performance** | Lists are never unbounded | Cursor, hard page cap, query indexes |
+| **Freshness** | GET detail reflects commits; search may lag if using a separate index | Publish the consistency model of each read path |
+| **Compatibility** | Codes and field meanings stay stable | Versioning, migration, tolerant readers |
+| **Observability** | Errors traceable per request/operation | Logs, metrics, traces, audit |
+| **Accountability** | Who published/archived and when | Audit records / transactional outbox |
+| **Resilience** | DB/queue timeouts cause no duplicate effects | Transactions, retry budgets, reconciliation |
+| **Data quality** | ACTIVE items have valid category and attributes | Validation and state transition guards |
 
-Ví dụ mục tiêu “GET detail p95 250 ms” chỉ là **SLI/SLO giả định**, phải đo trên tải, môi trường và ngưỡng thực, không nên mặc định ghi SLA trước khi xác minh.
+For instance, a target like "GET detail p95 250 ms" is only an **illustrative SLI/SLO** that must be measured against real load, environment, and thresholds — never written as an SLA before verification.
 
-## 7. Domain model: định nghĩa rõ Catalog, Category, CatalogItem
+## 7. Domain Model: Clearly Defining Catalog, Category, and CatalogItem
 
 ```mermaid
 classDiagram
@@ -160,20 +160,20 @@ classDiagram
   Category "1" --> "*" CatalogItem
 ```
 
-### Các quan hệ quan trọng
+### Key relationships
 
-- Một `Catalog` thuộc **một tenant**.
-- `Category`/`CatalogItem` chỉ thuộc **catalog** của chính mình.
-- `CatalogItem.categoryId` phải tham chiếu category **trong cùng catalog**.
-- Nếu có category tree, `parentCategoryId` không thể tạo cycle.
-- `CatalogItem.code` unique **trong phạm vi catalog**, có quy tắc chuẩn hóa rõ.
-- Server cấp `id` opaque và ổn định; không dùng tên làm khóa.
-- `revision` tăng khi thay đổi dữ liệu nghiệp vụ, hỗ trợ concurrency.
-- Không tự suy `categoryId` hoặc `tenantId` từ body do caller nhập mà không kiểm tra.
+- One `Catalog` belongs to **one tenant**.
+- `Category`/`CatalogItem` belongs strictly to its own **catalog**.
+- `CatalogItem.categoryId` must reference a category **in the same catalog**.
+- If a category tree exists, `parentCategoryId` cannot form a cycle.
+- `CatalogItem.code` is unique **within a catalog**, with explicit normalization rules.
+- The server assigns an opaque, stable `id`; never use names as keys.
+- `revision` increments on business data changes to support concurrency.
+- Never trust caller-supplied `categoryId` or `tenantId` in the body without validation.
 
-**Thực thể miền khác representation JSON**. Có thể không trả `tenantId` cho mọi caller, nhưng server vẫn phải dùng nó để phân quyền và lọc truy vấn.
+**Domain entities differ from JSON representations.** `tenantId` may be omitted for some callers, yet the server must still enforce it for authorization and query filtering.
 
-## 8. Ví dụ một mục danh mục
+## 8. Example of a Catalog Item
 
 ```json
 {
@@ -198,38 +198,38 @@ classDiagram
 }
 ```
 
-### Những câu hỏi thiết kế trường
+### Field design questions
 
-- `id`: do server sinh, opaque, không tái sử dụng.
-- `code`: nghiệp vụ chọn, server chuẩn hóa và giữ ổn định; **không cho rename trong v1**.
-- `name`: map ngôn ngữ; chính sách trường bắt buộc trước khi ACTIVE.
-- `description`: string có giới hạn, được phép rỗng hoặc null? Cần công bố.
-- `unit`: enum/controlled list, không phải text tự do.
-- `attributes`: không mở vô hạn; được validate theo nhóm loại tài nguyên và giới hạn độ phức tạp.
-- `status`: do state machine quản lý, không cho caller tự sửa qua PATCH thường.
-- `revision`: domain version, không đồng nhất máy móc với strong ETag của mọi representation.
-- `createdAt/updatedAt`: RFC 3339 UTC, do server kiểm soát.
+- `id`: server-generated, opaque, never reused.
+- `code`: chosen by business, normalized and kept stable by server; **renaming disallowed in v1**.
+- `name`: localized map; policy specifies required locales before ACTIVE.
+- `description`: bounded string; are empty strings or nulls allowed? Must be published.
+- `unit`: enum/controlled list, not free text.
+- `attributes`: not infinitely open; validated by resource category and complexity caps.
+- `status`: governed by a state machine; callers cannot edit directly via ordinary PATCH.
+- `revision`: domain version; do not mechanically equate with a strong ETag across all representations.
+- `createdAt/updatedAt`: RFC 3339 UTC, server-controlled.
 
-### Đối tượng danh mục không phải instance vật lý
+### A catalog item is not a physical instance
 
-Một catalog item “FORKLIFT_3T” mô tả **loại thiết bị**, không nói hiện kho có bao nhiêu chiếc. Stock và reservations nằm ở domain khác, tránh để API danh mục vô tình cam kết tính đúng của tồn kho.
+A catalog item `"FORKLIFT_3T"` describes a **type of equipment**, not how many units are currently in the warehouse. Stock and reservations live in another domain, preventing the catalog API from accidentally promising inventory accuracy.
 
-## 9. Mã, ID, tên và tính ổn định
+## 9. Codes, IDs, Names, and Stability
 
-Một lỗi thiết kế thường gặp là dùng `name` làm khóa tham chiếu. Khi tên tiếng Việt thay đổi, ERP không còn tìm được item.
+A common design mistake is using `name` as a reference key. When the Vietnamese display name changes, ERP can no longer locate the item.
 
-| Trường | Vai trò | Policy v1 |
-|---|---|---|
-| `id` | Định danh kỹ thuật ổn định | Immutable, opaque, unique toàn hệ thống |
-| `code` | Định danh nghiệp vụ trong catalog | Unique theo catalog; immutable sau tạo |
-| `name.vi` | Nội dung hiển thị | Có thể cập nhật có kiểm soát |
-| `categoryId` | Quan hệ phân loại | Thay được nếu category cùng catalog và hợp lệ |
-| `revision` | Phát hiện cập nhật tranh chấp | Server tăng mỗi lần commit |
-| `status` | Vòng đời | Chỉ đổi qua business action có quyền |
+| Field | Role | v1 policy |
+| --- | --- | --- |
+| `id` | Stable technical identifier | Immutable, opaque, system-wide unique |
+| `code` | Business identifier within catalog | Unique per catalog; immutable after creation |
+| `name.vi` | Display content | Updatable under validation |
+| `categoryId` | Classification relation | Changeable if category is in the same catalog and valid |
+| `revision` | Detects conflicting updates | Incremented by server on every commit |
+| `status` | Lifecycle | Changed only via authorized business actions |
 
-### Chính sách chuẩn hóa code
+### Code normalization policy
 
-Ví dụ lựa chọn:
+Example choice:
 
 ```text
 Allowed: uppercase A-Z, digits 0-9, underscore, hyphen
@@ -239,11 +239,11 @@ Example: FORKLIFT_3T
 Scope: (catalogId, normalizedCode)
 ```
 
-Không nên ngầm làm `"forklift_3t"` và `"FORKLIFT_3T"` là hai mã nếu nghiệp vụ coi chúng một. Cần **định nghĩa normalization và xử lý conflict**.
+Do not implicitly treat `"forklift_3t"` and `"FORKLIFT_3T"` as distinct codes if the business considers them identical. **Define normalization and conflict handling explicitly.**
 
-**Không tái sử dụng code của item đã ARCHIVED** nếu các hệ thống lịch sử vẫn tham chiếu code ấy. Nếu muốn tái dùng, phải có hợp đồng version/reference rất chặt; ca này chọn không tái sử dụng.
+**Do not reuse codes of ARCHIVED items** if historical systems still reference those codes. Reusing them requires a strict versioned-reference contract; this case prohibits reuse.
 
-## 10. Thiết kế vòng đời thay vì CRUD tùy ý
+## 10. Lifecycle Design Instead of Arbitrary CRUD
 
 ```mermaid
 stateDiagram-v2
@@ -254,40 +254,40 @@ stateDiagram-v2
   ARCHIVED --> [*]: Retained for history
 ```
 
-### Business rules minh họa
+### Illustrative business rules
 
-- **DRAFT:** editor được sửa; partner không được thấy. Có thể tạo thiếu một số field chưa bắt buộc để xuất bản.
-- **ACTIVE:** hiển thị cho đối tác có quyền. Chỉ publish nếu tên `vi`, category ACTIVE và required attributes hợp lệ.
-- **ARCHIVED:** không còn xuất hiện trong list dành cho “mục có thể chọn mới”, nhưng caller có quyền tham chiếu lịch sử có thể đọc detail theo policy.
-- **Không có chuyển trực tiếp ARCHIVED → ACTIVE trong v1.** Muốn khôi phục là yêu cầu/v2 workflow riêng sau review.
-- `status` không được cập nhật trực tiếp bằng PATCH thông thường, để không bỏ qua validation và permission `catalog:publish`.
+- **DRAFT:** editable by editors; invisible to partners. May be created missing fields required only for publication.
+- **ACTIVE:** visible to authorized partners. Publishable only if `name.vi`, an ACTIVE category, and required attributes are valid.
+- **ARCHIVED:** excluded from lists of "newly selectable items", while callers authorized for historical references can read detail per policy.
+- **No direct ARCHIVED → ACTIVE transition in v1.** Restoring requires a dedicated workflow/v2 review flow.
+- `status` cannot be updated directly via regular PATCH, preventing bypass of validation and `catalog:publish` permissions.
 
-### Tách hành động “archive” khỏi HTTP DELETE
+### Separating the "archive" action from HTTP DELETE
 
-Một mục đã dùng trong đơn hàng không nên bị xóa vật lý rồi khiến bản ghi cũ mất nghĩa. Thay vì `DELETE`, API cung cấp **business action archive** giữ ID/code, audit và các tham chiếu. Nếu không có method DELETE ở route, trả 405 theo policy với `Allow` phù hợp, không bí mật xóa item vì “CRUD cho đủ”.
+An item already used in orders should not be physically deleted and strip meaning from historical records. Instead of `DELETE`, the API provides a **business action archive** preserving IDs/codes, audits, and references. If DELETE is unsupported on the route, return 405 with an appropriate `Allow` header rather than secretly deleting items just to "complete CRUD."
 
-## 11. Bảng quyết định thao tác
+## 11. Operation Decision Table
 
 | Use case | Method/route | Semantics |
-|---|---|---|
-| Xem catalog | `GET /v1/catalogs/{catalogId}` | Read metadata và quyền |
-| Danh sách categories | `GET /v1/catalogs/{catalogId}/categories` | Read, lọc theo quyền |
-| Tạo category | `POST /v1/catalogs/{catalogId}/categories` | Server cấp ID, validate cây |
-| Sửa category | `PATCH /v1/catalogs/{catalogId}/categories/{categoryId}` | Conditional update |
-| Danh sách items | `GET /v1/catalogs/{catalogId}/items` | Filter, pagination |
-| Xem item | `GET /v1/catalogs/{catalogId}/items/{itemId}` | Read + ETag |
-| Tạo nháp | `POST /v1/catalogs/{catalogId}/items` | 201 + Location, idempotency |
-| Sửa item | `PATCH /v1/catalogs/{catalogId}/items/{itemId}` | Merge Patch + If-Match |
-| Xuất bản | `POST /v1/catalogs/{catalogId}/items/{itemId}/publish` | Business transition DRAFT→ACTIVE |
-| Ngừng sử dụng | `POST /v1/catalogs/{catalogId}/items/{itemId}/archive` | Business transition ACTIVE→ARCHIVED |
+| --- | --- | --- |
+| View catalog | `GET /v1/catalogs/{catalogId}` | Read metadata and permissions |
+| List categories | `GET /v1/catalogs/{catalogId}/categories` | Read, filtered by permissions |
+| Create category | `POST /v1/catalogs/{catalogId}/categories` | Server assigns ID, validates tree |
+| Edit category | `PATCH /v1/catalogs/{catalogId}/categories/{categoryId}` | Conditional update |
+| List items | `GET /v1/catalogs/{catalogId}/items` | Filtering, pagination |
+| View item | `GET /v1/catalogs/{catalogId}/items/{itemId}` | Read + ETag |
+| Create draft | `POST /v1/catalogs/{catalogId}/items` | 201 + Location, idempotency |
+| Edit item | `PATCH /v1/catalogs/{catalogId}/items/{itemId}` | Merge Patch + If-Match |
+| Publish | `POST /v1/catalogs/{catalogId}/items/{itemId}/publish` | Business transition DRAFT→ACTIVE |
+| Archive | `POST /v1/catalogs/{catalogId}/items/{itemId}/archive` | Business transition ACTIVE→ARCHIVED |
 
-**Không phải mọi hành động đều cần một route verb-like**, nhưng publish/archive có ý nghĩa nghiệp vụ và guard riêng, nên action endpoints có thể rõ ràng hơn PATCH `status`. Các quyết định này cần được ghi trong contract thay vì suy từ “REST phải dùng DELETE”.
+**Not every action needs a verb-like route**, but publish/archive carry distinct business semantics and guards, making action endpoints clearer than patching `status`. Document these choices in the contract rather than inferring from "REST must use DELETE."
 
 ### Resource hierarchy
 
-Một URI có `catalogId` giúp nhìn rõ context. Tuy nhiên server vẫn phải kiểm tra item thật sự thuộc catalog đó; không thể chỉ authorize catalog A rồi lấy item của catalog B bằng ID.
+Having `catalogId` in the URI clarifies context. Still, the server must verify the item genuinely belongs to that catalog; never authorize catalog A and then fetch an item from catalog B by ID.
 
-## 12. Phác thảo luồng tích hợp end-to-end
+## 12. Sketching the End-to-End Integration Flow
 
 ```mermaid
 sequenceDiagram
@@ -313,35 +313,35 @@ sequenceDiagram
   API-->>P: Authorized paginated list
 ```
 
-Sơ đồ cho thấy **POST tạo nháp không đồng nghĩa publish**. Một đối tác chỉ có quyền đọc không được thấy dữ liệu cho tới khi workflow xuất bản hoàn tất. Đồng thời, **event delivery** có thể xảy ra sau commit; client không được suy mọi consumer đã cập nhật chỉ vì publisher nhận `200`.
+The diagram shows that **POST creating a draft does not mean publishing**. A read-only partner must not see the item until the publish workflow finishes. Meanwhile, **event delivery** may occur after commit; clients must not assume every consumer is updated merely because the publisher received `200`.
 
-## 13. Ma trận phân quyền theo vai trò và resource
+## 13. Role- and Resource-Based Authorization Matrix
 
 | Actor | List ACTIVE | Read DRAFT | Create/PATCH draft | Publish | Archive |
-|---|---|---|---|---|---|
-| Partner được cấp quyền catalog | Có | Không | Không | Không | Không |
-| Tenant viewer | Có | Theo policy nội bộ | Không | Không | Không |
-| Catalog editor | Có | Có trong catalog được giao | Có | Không | Không |
-| Catalog publisher | Có | Có trong catalog được giao | Theo quyền editor riêng | Có | Có |
-| Tenant admin | Có | Có trong catalog được giao | Có | Có | Có |
+| --- | --- | --- | --- | --- | --- |
+| Partner authorized on catalog | Yes | No | No | No | No |
+| Tenant viewer | Yes | Per internal policy | No | No | No |
+| Catalog editor | Yes | Yes within assigned catalog | Yes | No | No |
+| Catalog publisher | Yes | Yes within assigned catalog | Per separate editor permission | Yes | Yes |
+| Tenant admin | Yes | Yes within assigned catalog | Yes | Yes | Yes |
 
-**Vai trò ở bảng là giả định chính sách**, không phải enum bảo mật mặc định cho mọi tổ chức. Scope như `catalog:read`, `catalog:write`, `catalog:publish` chỉ là một lớp; authorization cuối cùng phải dựa vào **actor + action + resource + tenant + trạng thái/context**.
+**Roles in the table are policy assumptions**, not a universal security enum for every organization. Scopes like `catalog:read`, `catalog:write`, `catalog:publish` are only one layer; final authorization must combine **actor + action + resource + tenant + status/context**.
 
-### Nguyên tắc không dùng client-supplied tenant làm nguồn sự thật
+### Principle: never use client-supplied tenant as source of truth
 
-Sai:
+Wrong:
 
 ```typescript
-// Không an toàn: tenantId lấy từ query do caller kiểm soát.
+// Unsafe: tenantId taken from caller-controlled query.
 const items = await db.items.findMany({
   where: { tenantId: request.query.tenantId }
 });
 ```
 
-Đúng ở mức ý tưởng:
+Conceptually right:
 
 ```typescript
-// Pseudocode: authorizeCatalogAccess kiểm tra identity, tenant, role.
+// Pseudocode: authorizeCatalogAccess verifies identity, tenant, role.
 const permittedCatalog = await authorizeCatalogAccess(
   principal,
   request.params.catalogId,
@@ -356,30 +356,30 @@ const items = await db.items.findMany({
 });
 ```
 
-**Không coi JWT `tenant_id` và route `catalogId` là bằng chứng đủ khi chưa xác thực scope/resource binding**. Dữ liệu phân trang, count và search đều phải lọc theo quyền **trước khi** trả kết quả.
+**Do not treat JWT `tenant_id` plus route `catalogId` as sufficient proof without verifying scope/resource binding.** Pagination, counts, and search must all filter by permissions **before** returning results.
 
-## 14. Định nghĩa contract public và admin view
+## 14. Defining Public and Admin View Contracts
 
-Một lựa chọn là giữ cùng resource URI nhưng **response projection khác nhau theo quyền**:
+One option keeps the same resource URI while varying **response projections by permission**:
 
-- **Partner view:** chỉ ACTIVE và các trường công bố.
-- **Editor/admin view:** có thể đọc DRAFT và trường nội bộ cho việc chỉnh sửa.
-- **Audit view:** tách kênh và quyền, không trả toàn bộ lịch sử trong GET item thường.
+- **Partner view:** ACTIVE items and published fields only.
+- **Editor/admin view:** can read DRAFT items and internal editing fields.
+- **Audit view:** separated channel and permissions; never dumps full history in regular GET item calls.
 
-Nhưng có một đánh đổi: nếu cùng URI, response bytes thay theo role, **caching/ETag/Vary** phải được thiết kế đúng. Có thể chọn **một representation public chuẩn** cho cả GET detail, và dùng endpoint admin riêng cho edit view nếu dễ cô lập hơn.
+There is a trade-off: if response bytes vary by role on the same URI, **caching/ETag/Vary** must be designed carefully. Alternatively, keep **one canonical public representation** for GET detail and use a separate admin endpoint for edit views if isolation is simpler.
 
-Trong bài này, lựa chọn:
+In this lesson, we choose:
 
-1. `GET /items` mặc định chỉ ACTIVE ở mọi role; admin có thể chỉ định `status=DRAFT` khi được quyền.
-2. `GET /items/{id}` cho admin đọc DRAFT theo quyền; partner chỉ đọc ACTIVE.
-3. Response chứa **field được phép** theo policy, không serialise toàn bộ entity database.
-4. Dữ liệu nhạy cảm/metadata kiểm toán được truy xuất qua API khác có quyền rõ.
+1. `GET /items` defaults to ACTIVE for all roles; admins may pass `status=DRAFT` when authorized.
+2. `GET /items/{id}` lets admins read DRAFT per permissions; partners read ACTIVE only.
+3. Responses include **only policy-allowed fields**, never serializing raw database entities.
+4. Sensitive/audit metadata is retrieved through a separate API with explicit permissions.
 
-**Cache-Control: private, no-store** là cách minh họa đơn giản cho dữ liệu dựa trên phân quyền, không phải giải pháp duy nhất. CDN chung phải bảo đảm không lẫn tenant hay role trước khi bật cache.
+**`Cache-Control: private, no-store`** is a simple illustrative choice for permission-sensitive data, not the only solution. Shared CDNs must guarantee zero tenant or role cross-leakage before enabling caching.
 
-## 15. Schema đầu vào và sự khác biệt với response
+## 15. Input Schemas vs. Response Schemas
 
-Request tạo item chỉ gồm những field client được đặt:
+An item creation request contains only fields the client is allowed to set:
 
 ```json
 {
@@ -398,66 +398,66 @@ Request tạo item chỉ gồm những field client được đặt:
 }
 ```
 
-**Không cho client ghi** `id`, `catalogId` từ body, `tenantId`, `status`, `revision`, `createdBy`, `createdAt` hoặc audit fields. Server lấy catalog từ path đã authorize, tenant từ chính sách đã xác thực, ID/timestamps từ hệ thống.
+**Clients must not set** `id`, `catalogId` in the body, `tenantId`, `status`, `revision`, `createdBy`, `createdAt`, or audit fields. The server derives the catalog from the authorized path, the tenant from verified policy, and IDs/timestamps internally.
 
-### Schema request khác schema response
+### Request schemas differ from response schemas
 
-| Trường | Create request | Update PATCH | Response |
-|---|---|---|---|
+| Field | Create request | Update PATCH | Response |
+| --- | --- | --- | --- |
 | `code` | Required | Immutable | Included |
-| `name.vi` | Optional cho DRAFT; required khi publish | Mutable với validation | Included theo view |
-| `name.en` | Optional | Mutable | Included nếu có |
-| `categoryId` | Required ở phiên bản v1 | Mutable nếu hợp lệ | Included |
-| `unit` | Required | Mutable theo policy | Included |
-| `attributes` | Optional DRAFT | Mutable theo category schema | Included |
-| `status` | Không cho client set | Không cho PATCH trực tiếp | Included |
-| `revision` | Server-managed | Chỉ đọc | Included |
-| `createdAt/updatedAt` | Server-managed | Chỉ đọc | Included |
+| `name.vi` | Optional for DRAFT; required to publish | Mutable with validation | Included per view |
+| `name.en` | Optional | Mutable | Included if present |
+| `categoryId` | Required in v1 | Mutable if valid | Included |
+| `unit` | Required | Mutable per policy | Included |
+| `attributes` | Optional DRAFT | Mutable per category schema | Included |
+| `status` | Client cannot set | Cannot PATCH directly | Included |
+| `revision` | Server-managed | Read-only | Included |
+| `createdAt/updatedAt` | Server-managed | Read-only | Included |
 
-Đừng dùng một DTO cho cả POST, PATCH, GET và ORM entity. Nó dễ gây **mass assignment**: caller nhập các field nội bộ trong JSON để vượt quyền.
+Never reuse a single DTO for POST, PATCH, GET, and the ORM entity. That invites **mass assignment**, letting callers inject internal fields in JSON to escalate privileges.
 
-## 16. Invariants phải giữ đúng qua mọi endpoint
+## 16. Invariants That Must Hold Across Every Endpoint
 
-Một số bất biến cần kiểm tra trong domain, transaction hoặc database:
+Key invariants to enforce in the domain, transactions, or database:
 
-1. `code` unique theo `catalogId`, **kể cả ARCHIVED**.
-2. `CatalogItem.categoryId` phải cùng `catalogId`; không cross-tenant foreign key.
-3. Khi xuất bản, category phải ACTIVE, item có `name.vi` và thuộc tính tối thiểu.
-4. `ARCHIVED` không được dùng cho giao dịch mới theo tích hợp còn hiệu lực.
-5. `revision` tăng đúng một lần mỗi commit thay đổi (hoặc theo policy được công bố).
-6. Item chỉ được publish nếu transition source là `DRAFT` và caller có quyền.
-7. Trạng thái và timestamps do server quản lý.
-8. Retry cùng logical create/publish không tạo thêm item hoặc publish event có nghĩa trùng.
-9. Validation không thay thế authorization: item tồn tại đúng schema nhưng thuộc tenant khác vẫn không được truy cập.
-10. Không có operation “xóa toàn bộ” vô tình làm mất các ID/code mà consumer lịch sử vẫn tham chiếu.
+1. `code` is unique per `catalogId`, **including ARCHIVED items**.
+2. `CatalogItem.categoryId` must share the same `catalogId`; no cross-tenant foreign keys.
+3. On publish, the category must be ACTIVE, and the item must have `name.vi` and minimum attributes.
+4. `ARCHIVED` items cannot be selected for new transactions by active integrations.
+5. `revision` increments once per committed change (or per published policy).
+6. Items may only be published from `DRAFT` by an authorized caller.
+7. Status and timestamps are server-managed.
+8. Retries of the same logical create/publish never create duplicate items or duplicate logical publish events.
+9. Validation does not replace authorization: a schema-valid item in another tenant remains inaccessible.
+10. No "delete all" operation accidentally erases IDs/codes still referenced by historical consumers.
 
-### Phân bổ trách nhiệm
+### Allocation of responsibilities
 
-- **Request validation:** định dạng, type, size, required/unknown fields.
-- **Domain policy:** state machine, business attributes, quyền đổi trạng thái.
-- **Database constraints:** unique code và foreign-key integrity, transactional consistency.
-- **Integration contract:** response/error/code/consistency, retry semantics.
-- **Audit/outbox:** bằng chứng đúng hành động đã commit.
+- **Request validation:** format, types, sizes, required/unknown fields.
+- **Domain policy:** state machine, business attributes, state-transition permissions.
+- **Database constraints:** unique codes, foreign-key integrity, transactional consistency.
+- **Integration contract:** response/error/code/consistency guarantees, retry semantics.
+- **Audit/outbox:** proof of committed actions.
 
-Không nên đặt mọi bất biến chỉ trong frontend form hoặc chỉ trong OpenAPI. API có thể được gọi trực tiếp bởi ERP và các service khác.
+Do not place invariants solely in frontend forms or OpenAPI specs. ERPs and backend services call the API directly.
 
-## 17. Mapping use case thành HTTP API contract
+## 17. Mapping Use Cases to an HTTP API Contract
 
-Thiết kế endpoint phải nhất quán với HTTP semantics:
+Endpoint design must align with HTTP semantics:
 
-| Method | An toàn (safe)? | Idempotent theo semantics HTTP? | Áp dụng |
-|---|---|---|---|
-| `GET` | Có, không tạo side effects nghiệp vụ có chủ đích | Có | Đọc detail/list |
-| `POST` | Không | Không mặc định | Create item, publish/archive action |
-| `PATCH` | Không | Không bảo đảm mặc định | Partial updates với precondition |
-| `PUT` | Không | Có về ý nghĩa replace | Không chọn cho v1 khi chưa có full replacement semantics |
-| `DELETE` | Không | Có về intended effect | Không triển khai cho item đã công bố; dùng archive |
+| Method | Safe? | Idempotent per HTTP semantics? | Usage |
+| --- | --- | --- | --- |
+| `GET` | Yes, no intended business side effects | Yes | Read detail/list |
+| `POST` | No | Not by default | Create item, publish/archive actions |
+| `PATCH` | No | Not guaranteed by default | Partial updates with preconditions |
+| `PUT` | No | Yes in replacement semantics | Not chosen for v1 without full-replacement semantics |
+| `DELETE` | No | Yes in intended effect | Not implemented for published items; use archive |
 
-**Idempotency-Key trên POST** là hợp đồng API riêng, không khiến mọi POST tự có tính chất idempotent theo HTTP. Một `PATCH` dùng `If-Match` có thể giúp tránh lost update, nhưng response cho retry sau thành công vẫn cần chính sách rõ.
+**`Idempotency-Key` on POST** is an API-level contract, not a property that makes every POST automatically HTTP-idempotent. A `PATCH` with `If-Match` prevents lost updates, while retry responses after success still require an explicit policy.
 
-## 18. Hợp đồng GET detail: URI ổn định và representation theo quyền
+## 18. GET Detail Contract: Stable URIs and Permission-Scoped Representations
 
-Giả sử editor có quyền đọc item DRAFT:
+Suppose an editor authorized to read a DRAFT item calls:
 
 ```http
 GET /v1/catalogs/cat_warehouse/items/itm_8f7d HTTP/1.1
@@ -491,17 +491,17 @@ X-Request-Id: req_013a
 }
 ```
 
-`X-Request-Id` là **header quy ước trong ví dụ**, không phải yêu cầu của chuẩn HTTP.
+`X-Request-Id` is a **convention header in this example**, not an HTTP standard requirement.
 
-### Tại sao trả ETag?
+### Why return an ETag?
 
-Client cần một **validator cho representation hiện tại** để hỗ trợ revalidation và cập nhật có điều kiện. Một strong ETag phải đại diện cho representation tương ứng; nếu nội dung khác giữa editor và partner hoặc giữa v1 và v2, **không dùng cùng strong ETag chỉ vì domain revision bằng nhau**.
+Clients need a **validator for the current representation** to support revalidation and conditional updates. A strong ETag must reflect its corresponding representation; if bytes differ between editor and partner views or between v1 and v2, **never share the same strong ETag merely because the domain revision matches**.
 
-`Cache-Control: private, no-cache` cho phép một cache private lưu representation nhưng phải revalidate trước khi dùng lại. Với dữ liệu nhạy cảm hơn, có thể chọn `private, no-store` theo policy. **Không bật shared CDN cache cho dữ liệu phụ thuộc tenant/role nếu chưa có cache key và authorization isolation đúng**.
+`Cache-Control: private, no-cache` allows a private cache to store the representation while requiring revalidation before reuse. More sensitive data can use `private, no-store` per policy. **Do not enable shared CDN caching for tenant/role-dependent data without proper cache keys and authorization isolation.**
 
-### GET conditional
+### Conditional GET
 
-Client có ETag:
+Client sends its ETag:
 
 ```http
 GET /v1/catalogs/cat_warehouse/items/itm_8f7d HTTP/1.1
@@ -509,7 +509,7 @@ If-None-Match: "itm_8f7d-r3-editor-v1"
 Authorization: Bearer <access-token>
 ```
 
-Nếu validator còn đúng cho representation client được phép thấy:
+If the validator still matches the representation the client is permitted to view:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -517,9 +517,9 @@ ETag: "itm_8f7d-r3-editor-v1"
 Cache-Control: private, no-cache
 ```
 
-**Server phải kiểm tra quyền trước khi trả thông tin có thể tiết lộ tài nguyên.** `If-None-Match` không phải giấy phép truy cập nội dung trước đó.
+**The server must check authorization before returning any response that could disclose resource existence.** `If-None-Match` is not a license to confirm prior access.
 
-## 19. Hợp đồng tạo item: POST, Location và idempotency
+## 19. Item Creation Contract: POST, Location, and Idempotency
 
 Create request:
 
@@ -541,7 +541,7 @@ Idempotency-Key: create-forklift-3t-intent-0001
 }
 ```
 
-Nếu hợp lệ và actor là editor của catalog:
+If valid and the actor is a catalog editor:
 
 ```http
 HTTP/1.1 201 Created
@@ -567,18 +567,18 @@ X-Request-Id: req_0101
 }
 ```
 
-### Những điều contract phải nói rõ
+### What the contract must state explicitly
 
-- `POST` tạo **DRAFT**, không tự công bố cho đối tác.
-- Server sinh `id` và timestamps; `Location` là URI của resource mới.
-- `code` unique theo catalog, bao gồm item đã archive.
-- `Idempotency-Key` **required** cho POST create; giữ nguyên qua retry cùng logical intent.
-- Một request với key cũ và fingerprint khác bị từ chối, không âm thầm tạo item thứ hai.
-- Khi response mất, client retry cùng key; không suy “timeout nghĩa là chưa tạo item”.
-- Nếu một **request khác/key mới** tạo item trùng `code`, trả `409 CATALOG_ITEM_CODE_CONFLICT` và hướng dẫn kiểm tra ID có sẵn theo quyền.
-- Trả `201` chỉ khi transaction tạo item đã commit; nếu thao tác được nhận để xử lý nền, contract cần một đường `202`/job/status khác.
+- `POST` creates a **DRAFT**; it does not auto-publish to partners.
+- The server generates `id` and timestamps; `Location` is the URI of the new resource.
+- `code` is unique per catalog, including archived items.
+- `Idempotency-Key` is **required** for POST create and kept identical across retries of the same logical intent.
+- A request reusing an old key with a different fingerprint is rejected rather than silently creating a second item.
+- If the response is lost, the client retries with the same key; never assume "timeout means not created."
+- If a **different request/new key** collides on `code`, return `409 CATALOG_ITEM_CODE_CONFLICT` with authorized guidance to inspect existing IDs.
+- Return `201` only after the creation transaction commits; background acceptance requires a separate `202`/job/status path.
 
-### Request bị từ chối vì dùng field server quản lý
+### Request rejected for sending server-managed fields
 
 ```json
 {
@@ -589,11 +589,11 @@ X-Request-Id: req_0101
 }
 ```
 
-Đừng lặng lẽ cho client quyết định các field này. Trong ca này, chọn **strict input schema** và trả validation code cho field không được phép; nội bộ vẫn phải có whitelist field và kiểm tra authorization.
+Do not silently let clients control these fields. Here, choose a **strict input schema** and return validation errors for disallowed fields; internally still enforce a field allowlist and authorization checks.
 
-## 20. Hợp đồng sửa: PATCH và optimistic concurrency
+## 20. Edit Contract: PATCH and Optimistic Concurrency
 
-Một editor đọc item r3, sửa `description`:
+An editor reads item r3 and updates `description`:
 
 ```http
 PATCH /v1/catalogs/cat_warehouse/items/itm_8f7d HTTP/1.1
@@ -607,7 +607,7 @@ If-Match: "itm_8f7d-r3-editor-v1"
 }
 ```
 
-Nếu tài nguyên và ETag còn phù hợp:
+If the resource and ETag still match:
 
 ```http
 HTTP/1.1 200 OK
@@ -625,11 +625,11 @@ Cache-Control: no-store
 }
 ```
 
-Response đã rút bớt các field vì minh họa; **một API thực phải trả đầy đủ theo response schema đã công bố**, không lúc dài lúc ngắn tùy ví dụ. Trong triển khai chọn response detail chuẩn có đủ trường như phần GET, trừ khi đặc tả quy định projection riêng.
+The response above is abbreviated for illustration; **a real API must return the full published response schema**, rather than varying lengths arbitrarily. In implementation, return the full standard detail shape from GET unless the spec defines a separate projection.
 
-### Đổi concurrently
+### Concurrent modification
 
-Nếu một admin khác đã cập nhật item thành r4, request cũ với ETag r3 có thể nhận:
+If another admin already updated the item to r4, the stale request carrying ETag r3 receives:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -644,11 +644,11 @@ Cache-Control: no-store
 }
 ```
 
-Client cần **GET lại resource và xác định cách merge nghiệp vụ**, rồi mới gửi update có precondition mới. Không tự retry request cũ bằng cách xóa `If-Match`.
+The client must **re-GET the resource, determine the business merge**, and then send an update with the new precondition. Never auto-retry the old request by stripping `If-Match`.
 
-### Thiếu If-Match
+### Missing If-Match
 
-Nếu API yêu cầu precondition cho mọi PATCH:
+If the API mandates preconditions on every PATCH:
 
 ```http
 HTTP/1.1 428 Precondition Required
@@ -662,11 +662,11 @@ Content-Type: application/problem+json
 }
 ```
 
-`428` là mã phù hợp trong một contract bắt buộc preconditions; cần công bố rõ server yêu cầu ETag mạnh từ GET detail hoặc cách lấy revision tương ứng.
+`428` fits a contract requiring preconditions; clearly document that the server requires a strong ETag from GET detail or how the corresponding revision is obtained.
 
-## 21. JSON Merge Patch: null, bỏ trường và field bị khóa
+## 21. JSON Merge Patch: Nulls, Omitted Fields, and Locked Fields
 
-Trong `application/merge-patch+json`, **một field không xuất hiện** là không thay đổi; một field có giá trị `null` thường có nghĩa **loại bỏ thành viên** khỏi object theo semantics JSON Merge Patch.
+In `application/merge-patch+json`, **an omitted field** remains unchanged; a field set to `null` means **removing that member** from the object under JSON Merge Patch semantics.
 
 ```json
 {
@@ -675,25 +675,25 @@ Trong `application/merge-patch+json`, **một field không xuất hiện** là k
 }
 ```
 
-Nếu `description` là optional, contract có thể cho phép bỏ trường mô tả. Nếu `name.vi` là required khi item ACTIVE, việc loại `name.vi` phải bị từ chối. Với nested object, Merge Patch áp dụng theo cấu trúc JSON, không mặc định “replace toàn bộ object name” khi body chỉ có `name.en`.
+If `description` is optional, the contract may permit clearing it. If `name.vi` is required while the item is ACTIVE, removing `name.vi` must be rejected. For nested objects, Merge Patch applies recursively to JSON members rather than replacing the entire `name` object when only `name.en` is sent.
 
-### Quy tắc update
+### Update rules
 
-| Thay đổi | DRAFT | ACTIVE | ARCHIVED |
-|---|---|---|---|
-| Sửa mô tả | Có | Có, phải giữ quy tắc public | Không trong v1 |
-| Thêm bản dịch tên | Có | Có, có điều kiện | Không |
-| Đổi `categoryId` | Có nếu cùng catalog | Có nếu category hợp lệ | Không |
-| Đổi `code` | Không | Không | Không |
-| Đổi `status` bằng PATCH | Không | Không | Không |
-| Đổi `tenantId`/`createdAt` | Không | Không | Không |
-| Xóa `name.vi` | Có thể cho DRAFT nếu policy | Không | Không |
+| Change | DRAFT | ACTIVE | ARCHIVED |
+| --- | --- | --- | --- |
+| Edit description | Yes | Yes, must satisfy public rules | No in v1 |
+| Add name translation | Yes | Yes, conditionally | No |
+| Change `categoryId` | Yes if same catalog | Yes if category valid | No |
+| Change `code` | No | No | No |
+| Change `status` via PATCH | No | No | No |
+| Change `tenantId`/`createdAt` | No | No | No |
+| Remove `name.vi` | Allowed in DRAFT per policy | No | No |
 
-Server dùng **allowlist field và JSON Schema** chứ không merge request thẳng vào ORM entity. Nếu muốn hỗ trợ JSON Patch (RFC 6902), phải công bố media type/ops/path/from và kiểm soát thay đổi riêng; **không ngầm coi JSON Merge Patch và JSON Patch tương đương**.
+The server uses a **field allowlist and JSON Schema** rather than merging requests directly into an ORM entity. To support JSON Patch (RFC 6902), publish its media type/ops/path/from and audit rules separately; **never treat JSON Merge Patch and JSON Patch as interchangeable**.
 
-## 22. Publish: một business transition có guard
+## 22. Publish: A Guarded Business Transition
 
-Editor không tự quyết định publication bằng `PATCH {"status":"ACTIVE"}`. Actor cần quyền publish riêng.
+Editors cannot self-publish via `PATCH {"status":"ACTIVE"}`. The actor requires a separate publish permission.
 
 ```http
 POST /v1/catalogs/cat_warehouse/items/itm_8f7d/publish HTTP/1.1
@@ -703,7 +703,7 @@ Idempotency-Key: publish-item-8f7d-intent-0001
 Accept: application/json
 ```
 
-Nếu state DRAFT và mọi ràng buộc hợp lệ:
+If in DRAFT state and all constraints pass:
 
 ```http
 HTTP/1.1 200 OK
@@ -720,34 +720,34 @@ Cache-Control: no-store
 }
 ```
 
-Response cũng được rút gọn để trình bày; hợp đồng hoàn chỉnh phải định nghĩa rõ response shape. Nếu chọn returned detail representation, các trường bắt buộc của item phải có đầy đủ.
+This response is also abbreviated for presentation; a complete contract must specify the exact response shape. When returning the standard detail representation, all required item fields must be present.
 
-### Được publish khi nào?
+### When is publishing allowed?
 
-- Caller có `catalog:publish` trên **đúng catalog**.
-- Item còn `DRAFT`, ETag matches.
-- Category `ACTIVE` và thuộc cùng catalog.
-- `name.vi`, `unit`, required attributes hợp lệ.
-- `code` không xung đột, các quy tắc nghiệp vụ được đáp ứng.
-- Bản ghi trạng thái và outbox/audit **commit cùng nhau** theo chiến lược đáng tin.
+- Caller holds `catalog:publish` on **that exact catalog**.
+- Item is still `DRAFT` and ETag matches.
+- Category is `ACTIVE` and in the same catalog.
+- `name.vi`, `unit`, and required attributes are valid.
+- `code` does not conflict, and business rules are satisfied.
+- Status update and outbox/audit **commit together** under a reliable strategy.
 
-Không nên trả `200 ACTIVE` trước khi transaction publish thực sự commit nếu contract đồng bộ. Nếu dùng queue, thiết kế `202`/operation status riêng.
+Never return `200 ACTIVE` before the publish transaction actually commits in a synchronous contract. If queued, design a separate `202`/operation-status flow.
 
-### Những lỗi hợp lệ
+### Valid failure responses
 
-| Điều kiện | HTTP và code ví dụ |
-|---|---|
-| Thiếu publish scope | `403 FORBIDDEN` |
-| Không thấy item trong quyền | `404 RESOURCE_UNAVAILABLE` |
-| Category inactive hoặc thiếu thông tin | `422 ITEM_NOT_PUBLISHABLE` |
-| ETag cũ | `412 STALE_ITEM_VERSION` |
-| Item đã ARCHIVED | `409 INVALID_STATE_TRANSITION` |
-| Cùng key nhưng request intent khác | `409 IDEMPOTENCY_KEY_REUSED` |
-| Operation cùng key đang chạy | `409 OPERATION_IN_PROGRESS` hoặc `202` theo policy |
+| Condition | Sample HTTP and code |
+| --- | --- |
+| Missing publish scope | `403 FORBIDDEN` |
+| Item not visible within permissions | `404 RESOURCE_UNAVAILABLE` |
+| Category inactive or missing required data | `422 ITEM_NOT_PUBLISHABLE` |
+| Stale ETag | `412 STALE_ITEM_VERSION` |
+| Item already ARCHIVED | `409 INVALID_STATE_TRANSITION` |
+| Same key with different request intent | `409 IDEMPOTENCY_KEY_REUSED` |
+| Operation with same key currently running | `409 OPERATION_IN_PROGRESS` or `202` per policy |
 
-**Cùng key và cùng request đã hoàn tất** có thể được replay kết quả theo hợp đồng, ngay cả khi hiện item đã ACTIVE. Điều này khác một request publish **mới** với key khác và ETag cũ: phải áp precondition/state rules theo policy.
+**A completed identical key and request** may replay its result per contract, even though the item is now ACTIVE. This differs from a **new** publish request carrying a new key and stale ETag, which must trigger precondition/state checks per policy.
 
-## 23. Archive: ngừng dùng cho giao dịch mới mà giữ lịch sử
+## 23. Archive: Deprecating for New Transactions While Preserving History
 
 ```http
 POST /v1/catalogs/cat_warehouse/items/itm_8f7d/archive HTTP/1.1
@@ -757,7 +757,7 @@ Idempotency-Key: archive-item-8f7d-intent-0001
 Accept: application/json
 ```
 
-Success theo lựa chọn contract:
+Success per contract choice:
 
 ```http
 HTTP/1.1 200 OK
@@ -773,18 +773,18 @@ ETag: "itm_8f7d-r6-editor-v1"
 }
 ```
 
-Archive không xóa ID/code hoặc lịch sử giao dịch. Hệ thống tiêu thụ danh mục cần hiểu:
+Archiving does not delete IDs/codes or transaction history. Consuming systems must understand:
 
-- Item ARCHIVED không được chọn cho đơn/đăng ký mới.
-- Đơn cũ vẫn tham chiếu `itemId`/code được, qua **lịch sử đã lưu hoặc endpoint được quyền**.
-- Partner public list mặc định không trả archived; detail cho archived cần chính sách quyền/historical access rõ.
-- Không tự thay item archived bằng một item mới cùng code.
-- Archive có audit event và, nếu tích hợp dựa trên events, có `CatalogItemArchived`.
-- Không mặc định “DELETE” hay biến `404` thành xóa thật.
+- ARCHIVED items cannot be selected for new orders/registrations.
+- Past orders still resolve `itemId`/code via **stored snapshots or authorized endpoints**.
+- Partner public lists exclude archived items by default; detail reads for archived items require an explicit historical access policy.
+- Never replace an archived item with a new item reusing the same code.
+- Archiving produces an audit event and, in event-driven integrations, `CatalogItemArchived`.
+- Do not default to "DELETE" or treat `404` as physical deletion.
 
-## 24. Category tree: quan hệ và cycle detection
+## 24. Category Tree: Relationships and Cycle Detection
 
-Ví dụ:
+Example:
 
 ```text
 catalog: cat_warehouse
@@ -798,24 +798,24 @@ category: services
     item: SAFETY_INSPECTION
 ```
 
-Yêu cầu:
+Requirements:
 
-1. `parentCategoryId` nếu có phải thuộc **cùng catalog** và tenant.
-2. Category không được là ancestor của chính nó (cycle).
-3. Có thể đặt **max hierarchy depth** để bảo vệ hiệu năng.
-4. Không archive category đang chứa item ACTIVE mà không có quy trình xử lý/di chuyển.
-5. Không xóa vật lý category đang được tham chiếu bởi lịch sử.
-6. Mỗi category code có scope và normalization rõ.
-7. Sort trong cây và cách truy subtrees phải được công bố.
-8. Nếu list categories hỗ trợ parent filter, filter đó phải được authorize trước khi query.
+1. `parentCategoryId`, if set, must belong to the **same catalog** and tenant.
+2. A category cannot be an ancestor of itself (no cycles).
+3. Enforce a **max hierarchy depth** to protect performance.
+4. Do not archive a category containing ACTIVE items without a handling/migration workflow.
+5. Do not physically delete a category referenced by history.
+6. Every category code has clear scope and normalization.
+7. Publish tree sorting rules and subtree query behavior.
+8. If listing categories supports a parent filter, authorize that filter before querying.
 
-### Vì sao không nhận cây JSON bất kỳ rồi lưu?
+### Why not accept an arbitrary nested JSON tree to save?
 
-Một payload nested cực sâu có thể gây stack overflow/recursive queries và bảo mật authorization phức tạp. Trong v1, quản lý category đơn lẻ bằng resource IDs và transaction constraints giúp kiểm soát rủi ro. Bulk tree mutation có thể là một workflow riêng với dry-run/validation khi thật sự cần.
+Deeply nested payloads invite stack overflows, expensive recursive queries, and tangled authorization. In v1, managing individual categories via resource IDs and transactional constraints keeps risks controlled. Bulk tree mutations can be a dedicated workflow with dry-run/validation if genuinely needed.
 
-## 25. GET collection và contract pagination
+## 25. GET Collection and Pagination Contract
 
-Yêu cầu:
+Request:
 
 ```http
 GET /v1/catalogs/cat_warehouse/items?limit=2&status=ACTIVE&categoryId=category_lifting HTTP/1.1
@@ -857,38 +857,38 @@ Cache-Control: private, no-store
 }
 ```
 
-Đây là **list projection** được khai khác detail response. Phải công bố schema list item rõ, không bắt consumer đoán liệu list có đủ fields như GET detail.
+This is a **list projection** declared distinctly from the detail response. Publish the list item schema explicitly instead of letting consumers guess whether list items carry all GET detail fields.
 
-Trang tiếp:
+Next page:
 
 ```http
 GET /v1/catalogs/cat_warehouse/items?limit=2&status=ACTIVE&categoryId=category_lifting&cursor=opaque_cursor_abc HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
-### Policy pagination ví dụ
+### Example pagination policy
 
-| Thuộc tính | Contract |
-|---|---|
+| Property | Contract |
+| --- | --- |
 | `limit` | Integer 1–100; default 25 |
-| `status` | Mặc định ACTIVE; DRAFT/ARCHIVED chỉ với quyền phù hợp |
-| `categoryId` | Filter exact theo category cùng catalog |
-| `q` | Optional search trên code và tên; max 100 ký tự |
+| `status` | Defaults to ACTIVE; DRAFT/ARCHIVED require appropriate permissions |
+| `categoryId` | Exact filter by category in the same catalog |
+| `q` | Optional search on code and name; max 100 characters |
 | Sort | `updatedAt DESC, id DESC` |
-| `nextCursor` | Opaque string hoặc null |
+| `nextCursor` | Opaque string or null |
 | `hasNextPage` | Boolean |
-| Cursor TTL | Ví dụ 15 phút |
+| Cursor TTL | e.g., 15 minutes |
 | Scope | Tenant, catalog, filters, sort, authorization |
-| Invalid/expired | Mã lỗi máy đọc được |
-| Consistency | Không hứa snapshot khi dataset đang đổi nếu không có snapshot |
+| Invalid/expired | Machine-readable error code |
+| Consistency | Does not promise a snapshot across mutating data unless snapshot support exists |
 
-**Code `q` và semantics search** cần giới hạn rõ: trong ca này tìm theo substring/token đơn giản và sort vẫn theo updatedAt; không ngầm đổi sort theo relevance mà không công bố.
+**Search semantics for `q`** must be bounded explicitly: here it performs simple substring/token matching while preserving `updatedAt` ordering; never silently switch sort order to relevance without publishing it.
 
-## 26. Cursor keyset và thứ tự ổn định
+## 26. Keyset Cursors and Stable Ordering
 
-Nếu sort chỉ theo `updatedAt DESC`, hai records cập nhật cùng thời điểm có thể trùng/bỏ sót ở ranh giới. Sử dụng tie-breaker unique `id DESC`.
+Sorting only by `updatedAt DESC` can duplicate or skip records sharing the same timestamp at page boundaries. Use a unique tie-breaker `id DESC`.
 
-SQL ý tưởng:
+Conceptual SQL:
 
 ```sql
 SELECT id, code, status, updated_at
@@ -908,39 +908,39 @@ ORDER BY updated_at DESC, id DESC
 LIMIT :page_size_plus_one;
 ```
 
-Đây là **truy vấn minh họa**, chưa bao gồm search `q`, indexes, collation, null handling hoặc authorization by field. Điều quan trọng: **tenant/catalog/filters nằm trong query trước pagination**, cursor được xác thực/bind scope; không dùng cursor của tenant khác để lấy dữ liệu.
+This is an **illustrative query**, omitting `q` search, indexes, collation, null handling, and field-level authorization. The crucial point: **tenant/catalog/filters run inside the query before pagination**, and cursors are verified and scope-bound; a cursor from another tenant cannot fetch data.
 
-### Cursor không bảo đảm snapshot
+### Cursors do not guarantee a snapshot
 
-`updatedAt` có thể thay đổi giữa pages, khiến item chuyển vị trí. Keyset làm duyệt ổn định hơn offset trong một số tình huống nhưng **không bảo đảm không trùng/không thiếu trên tập đang cập nhật**. Nếu client cần full consistent snapshot, phải có snapshot token/read timestamp hoặc cơ chế dữ liệu chuyên biệt. Đừng hứa “đọc đúng mỗi item một lần” từ một API collection bình thường.
+`updatedAt` can change between pages, causing items to shift positions. Keyset paging improves stability over offsets in many cases, yet **does not guarantee zero duplicates or zero omissions over mutating datasets**. If clients need a full consistent snapshot, provide snapshot tokens, read timestamps, or a dedicated mechanism. Never promise "exactly-once item traversal" on an ordinary collection API.
 
-## 27. Trường hợp đồng bộ ERP: list khác change feed
+## 27. ERP Sync Case: Lists Are Not Change Feeds
 
-ERP thường cần hai nhu cầu:
+ERPs typically have two needs:
 
-1. **Đồng bộ ban đầu:** lấy toàn bộ items đang ACTIVE.
-2. **Đồng bộ gia tăng:** biết item nào thay đổi trạng thái, tên hoặc thuộc tính.
+1. **Initial sync:** fetch all currently ACTIVE items.
+2. **Incremental sync:** detect which items changed status, name, or attributes.
 
-Một list cursor có TTL 15 phút **không phải checkpoint durable cho hệ thống chạy hàng tháng**. Có thể thiết kế thêm một API dành cho changes ở giai đoạn sau, ví dụ:
+A list cursor with a 15-minute TTL is **not a durable checkpoint for a system running over months**. A later phase can introduce a dedicated changes API, such as:
 
 ```http
 GET /v1/catalogs/cat_warehouse/changes?since=opaque_change_token HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
-Nhưng **endpoint này chưa nằm trong phạm vi triển khai v1 của ca**. Nó thể hiện một yêu cầu cần đưa vào backlog và thiết kế riêng: change token retention, thứ tự và deletion/archival events, at-least-once delivery, dedupe, authorization và cách xử lý khi token hết hạn.
+However, **this endpoint is not in v1 scope for this case**. It belongs in the backlog for separate design: change-token retention, ordering and deletion/archival events, at-least-once delivery, deduplication, authorization, and expired-token handling.
 
-### Nếu tạm thời chỉ có list
+### If only the list endpoint exists initially
 
-- Client xử lý từng page, dedupe theo stable ID.
-- Có thể định kỳ quét lại cả list khi dữ liệu nhỏ; hiểu giới hạn snapshot.
-- Cần API detail/historical references cho các item đã archive.
-- Không dùng `updatedAt > lastSeenAt` một cách tùy tiện khi timestamp cùng nhau, clock skew và updates cạnh tranh.
-- Nếu cần completeness mạnh, **phải làm rõ yêu cầu trước khi cam kết**; không che thiếu hụt bằng mô tả “cursor đảm bảo đồng bộ”.
+- Clients process page by page and deduplicate by stable ID.
+- Periodically re-scan the full list when datasets are small, understanding snapshot limits.
+- Provide a detail/historical reference API for archived items.
+- Avoid naive `updatedAt > lastSeenAt` queries when timestamps collide, clocks skew, or updates run concurrently.
+- If strict completeness is required, **clarify the requirement before committing**; never mask gaps by claiming "cursors guarantee full sync."
 
-## 28. Error contract: cùng mã lỗi, cùng cách khắc phục
+## 28. Error Contract: Consistent Codes, Consistent Recovery
 
-Một API cho tích hợp cần **HTTP status + machine-readable code + semantics** nhất quán. Ví dụ Problem Details:
+An integration API needs consistent **HTTP status + machine-readable code + semantics**. Problem Details example:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -958,29 +958,29 @@ X-Request-Id: req_028c
 }
 ```
 
-**Không phải lúc nào nên trả ID của item xung đột**: caller có thể không có quyền biết item đã tồn tại hoặc đang DRAFT. Chỉ cung cấp liên kết khi đã kiểm tra quyền và chính sách tiết lộ thông tin.
+**Do not always return the conflicting item's ID**: the caller may lack permission to know that an item exists or is in DRAFT. Provide links only after checking authorization and disclosure policy.
 
-### Bảng lỗi cần công bố
+### Error table to publish
 
-| HTTP | `code` ví dụ | Lý do | Client nên làm gì |
-|---|---|---|---|
-| `400` | `INVALID_QUERY` | Cursor/filter hoặc syntax sai | Sửa query |
-| `401` | `UNAUTHENTICATED` | Thiếu token/hết hạn/sai audience | Refresh/authenticate |
-| `403` | `FORBIDDEN` | Thiếu action/resource permission | Không retry mù |
-| `404` | `RESOURCE_UNAVAILABLE` | Không thấy hoặc bị che theo policy | Kiểm tra ID/quyền, không enumeration |
-| `409` | `CATALOG_ITEM_CODE_CONFLICT` | Code unique conflict | Dùng code khác hoặc tra theo quyền |
-| `409` | `INVALID_STATE_TRANSITION` | Publish/archive sai state | GET state và đổi workflow |
-| `409` | `IDEMPOTENCY_KEY_REUSED` | Same key, request khác | Sửa client, không retry nóng |
-| `409` | `OPERATION_IN_PROGRESS` | Same key đang xử lý | Poll/chờ theo policy |
-| `412` | `STALE_ITEM_VERSION` | `If-Match` không còn đúng | GET và reconcile |
-| `415` | `UNSUPPORTED_MEDIA_TYPE` | PATCH body không đúng Content-Type | Gửi Merge Patch |
-| `422` | `ITEM_VALIDATION_FAILED` | Field values/business constraints không hợp lệ | Sửa payload |
-| `422` | `ITEM_NOT_PUBLISHABLE` | Thiếu required fields/invalid category | Bổ sung dữ liệu |
-| `428` | `IF_MATCH_REQUIRED` | Thiếu precondition bắt buộc | GET ETag rồi thử thao tác |
-| `429` | `REQUEST_RATE_LIMITED` | Quota vượt | Theo `Retry-After`/backoff |
-| `503` | `SERVICE_UNAVAILABLE` | Service/dependency tạm thiếu năng lực | Retry trong budget, write outcome có thể UNKNOWN |
+| HTTP | Sample `code` | Reason | What the client should do |
+| --- | --- | --- | --- |
+| `400` | `INVALID_QUERY` | Invalid cursor/filter or syntax | Fix query |
+| `401` | `UNAUTHENTICATED` | Missing/expired token or wrong audience | Refresh/authenticate |
+| `403` | `FORBIDDEN` | Missing action/resource permission | Do not blind-retry |
+| `404` | `RESOURCE_UNAVAILABLE` | Missing or concealed per policy | Verify ID/permissions; no enumeration |
+| `409` | `CATALOG_ITEM_CODE_CONFLICT` | Unique code conflict | Pick another code or look up if authorized |
+| `409` | `INVALID_STATE_TRANSITION` | Publish/archive from invalid state | GET state and adjust workflow |
+| `409` | `IDEMPOTENCY_KEY_REUSED` | Same key, different request | Fix client; do not hot-retry |
+| `409` | `OPERATION_IN_PROGRESS` | Same key currently executing | Poll/wait per policy |
+| `412` | `STALE_ITEM_VERSION` | `If-Match` no longer matches | GET and reconcile |
+| `415` | `UNSUPPORTED_MEDIA_TYPE` | PATCH body has wrong Content-Type | Send Merge Patch |
+| `422` | `ITEM_VALIDATION_FAILED` | Invalid field values/business constraints | Fix payload |
+| `422` | `ITEM_NOT_PUBLISHABLE` | Missing required fields or invalid category | Supply required data |
+| `428` | `IF_MATCH_REQUIRED` | Missing mandatory precondition | GET ETag then retry action |
+| `429` | `REQUEST_RATE_LIMITED` | Quota exceeded | Follow `Retry-After`/backoff |
+| `503` | `SERVICE_UNAVAILABLE` | Service/dependency temporarily constrained | Retry within budget; write outcome may be UNKNOWN |
 
-Mã HTTP cụ thể cho `INVALID_QUERY`, `ITEM_VALIDATION_FAILED` và những lỗi khác là **lựa chọn contract của ví dụ**, không phải quy tắc duy nhất của mọi API.
+Specific HTTP mappings for `INVALID_QUERY`, `ITEM_VALIDATION_FAILED`, and others are **contract choices in this example**, not rigid universal mandates.
 
 ### Field errors
 
@@ -997,48 +997,48 @@ Mã HTTP cụ thể cho `INVALID_QUERY`, `ITEM_VALIDATION_FAILED` và những l�
 }
 ```
 
-Giữ `fieldErrors[].path` theo một quy ước rõ (ví dụ JSON Pointer) và **không bắt client parse `detail` theo ngôn ngữ tự nhiên**. Không phản chiếu input chứa dữ liệu nhạy cảm vào error body.
+Keep `fieldErrors[].path` consistent (e.g., JSON Pointer) and **never force clients to parse natural-language `detail` strings**. Never echo sensitive input values back in error bodies.
 
-## 29. HTTP validation và giới hạn dữ liệu
+## 29. HTTP Validation and Data Limits
 
-Một policy minh họa:
+Illustrative policy:
 
-| Trường/vùng | Rule | Lý do |
-|---|---|---|
-| `code` | 2–40 ký tự, theo regex đã định | Uniqueness và interop |
-| `name.vi` | 1–200 Unicode characters khi publish | Hiển thị, bảo vệ data quality |
-| `description` | ≤2.000 ký tự, optional | Tránh payload khổng lồ |
-| `categoryId` | Cùng catalog, category ACTIVE khi publish | Referential integrity |
-| `attributes` | Max 20 keys, typed per category | Chi phí và schema consistency |
-| `q` | Max 100 ký tự | Search abuse protection |
+| Field/area | Rule | Reason |
+| --- | --- | --- |
+| `code` | 2–40 chars matching defined regex | Uniqueness and interoperability |
+| `name.vi` | 1–200 Unicode characters to publish | Display and data quality protection |
+| `description` | ≤2,000 characters, optional | Prevent oversized payloads |
+| `categoryId` | Same catalog; ACTIVE category to publish | Referential integrity |
+| `attributes` | Max 20 keys, typed per category | Cost control and schema consistency |
+| `q` | Max 100 characters | Search abuse protection |
 | `limit` | 1–100 | Query cost cap |
-| HTTP body | Ví dụ max 64 KiB | API ingress protection |
-| Rate | Ví dụ 120 reads/phút/client-tenant | Capacity/fairness |
+| HTTP body | e.g., max 64 KiB | API ingress protection |
+| Rate | e.g., 120 reads/min/client-tenant | Capacity/fairness |
 
-Cần phân biệt **UTF-8 bytes** với Unicode characters, và **nullable** với optional/missing. Các giới hạn phải đo/đưa vào OpenAPI và gateway sao cho phù hợp. Nếu max HTTP body gateway 64 KiB nhưng docs bảo 128 KiB, đó là documentation drift.
+Distinguish **UTF-8 bytes** from Unicode characters, and **nullable** from optional/missing. Enforce aligned limits across OpenAPI and the gateway. If the gateway caps bodies at 64 KiB while docs claim 128 KiB, that is documentation drift.
 
-### Không chỉ validate phía client
+### Never validate solely on the client
 
-Client có thể bỏ qua UI, gửi trực tiếp API hoặc tạo JSON không chuẩn qua SDK. Server phải kiểm tra fields, content type, size, types, enum, object depth và những quan hệ nghiệp vụ.
+Clients can bypass UIs, call the API directly, or send malformed JSON via SDKs. The server must validate fields, content type, size, types, enums, object depth, and business relationships.
 
-## 30. Bảo mật: test IDOR/BOLA ngay trong ca thiết kế
+## 30. Security: Test for IDOR/BOLA During Design
 
-Một đường dẫn:
+Consider the path:
 
 ```text
 GET /v1/catalogs/cat_A/items/itm_B
 ```
 
-Nếu `itm_B` thuộc catalog B, API **không được** trả nó chỉ vì actor có `catalog:read` trên catalog A. Cần scope **cả catalog và item**.
+If `itm_B` belongs to catalog B, the API **must not** return it simply because the actor has `catalog:read` on catalog A. Scope **both catalog and item**.
 
-### Bốn lớp kiểm tra
+### Four verification layers
 
-1. **Authentication:** token/session/principal hợp lệ.
-2. **Action permission:** caller có quyền đọc, ghi, publish hay archive?
-3. **Resource relationship:** item/category thuộc đúng catalog/tenant?
-4. **State/field permissions:** DRAFT, ARCHIVED và internal attributes có được xem/sửa không?
+1. **Authentication:** valid token/session/principal.
+2. **Action permission:** can the caller read, write, publish, or archive?
+3. **Resource relationship:** does the item/category belong to the exact catalog/tenant?
+4. **State/field permissions:** are DRAFT, ARCHIVED, and internal attributes allowed to be viewed/edited?
 
-SQL conceptual:
+Conceptual SQL:
 
 ```sql
 SELECT i.*
@@ -1050,15 +1050,15 @@ WHERE i.id = :item_id
   AND c.tenant_id = :authorized_tenant_id;
 ```
 
-Câu SQL mới chỉ minh họa scoping. Kiểm tra quyền actor/action/field phải được thực hiện tại policy boundary/DB phù hợp; RLS có thể bổ sung nhưng không thay domain authorization.
+This SQL illustrates scoping only. Actor/action/field checks must run at the appropriate policy boundary/DB layer; RLS can supplement but does not replace domain authorization.
 
-### Danh sách, search, count
+### Lists, search, and counts
 
-Nếu query trước hết lấy 100 items toàn hệ thống rồi mới lọc quyền trong application, caller có thể nhận page thiếu, count sai, timing leakage hoặc kết quả bỏ sót. **Áp filter quyền ở query trước limit/cursor/count**, không dùng client-supplied tenant ID.
+If a query fetches 100 system-wide items first and filters permissions in application memory, callers can get short pages, leaked counts, timing leaks, or missed records. **Apply authorization filters in the query before limit/cursor/count**, and never trust client-supplied tenant IDs.
 
-## 31. Retry, idempotency và race condition
+## 31. Retries, Idempotency, and Race Conditions
 
-Một client POST với key K, server commit item, nhưng response `201` bị mất:
+A client POSTs with key K, the server commits the item, and the `201` response is lost:
 
 ```mermaid
 sequenceDiagram
@@ -1068,57 +1068,57 @@ sequenceDiagram
   C->>A: POST /items, Idempotency-Key K
   A->>D: Atomic claim K + insert item
   D-->>A: Commit itm_8f7d
-  A--xC: Response 201 mất
+  A--xC: Response 201 lost
   C->>A: Retry same request and K
   A-->>C: Replayed existing result (no new item)
 ```
 
-### Cần công bố
+### What must be documented
 
-- Key scope ví dụ: `tenant + client + operation + key`.
-- Fingerprint gồm method/route/normalized business request.
-- Retention tối thiểu ví dụ 24 giờ sau ghi nhận.
-- Cùng key/cùng request: replay result hoặc operation status đúng hợp đồng.
-- Cùng key/khác request: `409 IDEMPOTENCY_KEY_REUSED`.
-- Cùng key khi operation chưa xong: `409 OPERATION_IN_PROGRESS` hoặc `202` có status URL.
-- Sau TTL, không còn request replay guarantee; unique `(catalogId, code)` vẫn ngăn tạo một code trùng, **nhưng caller phải đối soát item đã có**.
-- Replay phải còn kiểm tra identity/tenant/resource authorization thích hợp.
+- Key scope example: `tenant + client + operation + key`.
+- Fingerprint includes method/route/normalized business request.
+- Retention minimum, e.g., 24 hours from recording.
+- Same key/same request: replay result or operation status per contract.
+- Same key/different request: `409 IDEMPOTENCY_KEY_REUSED`.
+- Same key while operation in progress: `409 OPERATION_IN_PROGRESS` or `202` with status URL.
+- After TTL, replay is no longer guaranteed; unique `(catalogId, code)` still prevents duplicate codes, **though callers must reconcile the existing item**.
+- Replay must still verify appropriate identity/tenant/resource authorization.
 
-### Unique constraint là tầng bảo vệ bổ sung
+### Unique constraints as an additional layer of defense
 
-Chỉ có câu lệnh “kiểm tra code chưa tồn tại” rồi insert là có race. Đặt **unique index/constraint** trên `(catalog_id, normalized_code)` và xử lý collision thành error 409 có semantics rõ. Idempotency key và unique code bảo vệ **hai loại trùng khác nhau**.
+Checking "code does not exist yet" before inserting has a race condition. Put a **unique index/constraint** on `(catalog_id, normalized_code)` and map collisions cleanly to a `409` error with clear semantics. Idempotency keys and unique codes protect against **two different kinds of duplication**.
 
-### Publish cũng cần chống thao tác lặp
+### Publishing also needs duplicate protection
 
-Nếu cùng K replay sau publish thành công, có thể trả lại kết quả theo contract. Nếu publisher gửi key mới khi item đã ACTIVE, đó là transition mới không hợp lệ; xử lý status/ETag theo policy, không tạo event `Published` thứ hai.
+Replaying the same key K after a successful publish can return the stored outcome per contract. If a publisher sends a new key when the item is already ACTIVE, that is an invalid new transition; handle status/ETag per policy and never emit a second `Published` event.
 
-## 32. Caching và conditional requests
+## 32. Caching and Conditional Requests
 
-Read-heavy catalog là ứng viên caching, nhưng **dữ liệu theo tenant và role** cần thận trọng.
+Read-heavy catalogs are prime candidates for caching, yet **tenant- and role-scoped data** requires care.
 
-| Trường hợp | Chiến lược có thể chọn | Nguy cơ |
-|---|---|---|
-| GET item public trong một tenant | Private cache + ETag | Đọc stale sau publish/archive |
-| GET editor DRAFT | `no-store` hoặc private revalidation | Rò draft sang partner |
-| GET list ACTIVE có filters | Cursor-bound responses, ngắn TTL nếu dùng cache | Lẫn filter/tenant hoặc invalidation khó |
-| Shared CDN cache | Chỉ khi representation và quyền cho phép | Rò cross-tenant data |
-| POST/PATCH/publish/archive | Không cache response ngoài quy tắc cụ thể | Replay sai hoặc stale state |
+| Scenario | Possible strategy | Risk |
+| --- | --- | --- |
+| GET public item within one tenant | Private cache + ETag | Stale reads after publish/archive |
+| GET editor DRAFT | `no-store` or private revalidation | Leaking drafts to partners |
+| GET filtered ACTIVE list | Cursor-bound responses, short TTL if cached | Mixing filters/tenants or hard invalidation |
+| Shared CDN cache | Only when representations and permissions allow | Cross-tenant data leakage |
+| POST/PATCH/publish/archive | Do not cache outside explicit rules | Stale state or wrong replays |
 
-Nếu server trả `ETag`, strong validator phải phù hợp **representation bytes**. Không dùng một strong ETag chung cho editor response có private fields và partner response khác nội dung.
+If the server returns an `ETag`, the strong validator must match the **representation bytes**. Never share one strong ETag between an editor response containing private fields and a partner response with different content.
 
 ### Invalidation
 
-Một item được ARCHIVED có thể vẫn nằm trong client cache hoặc search index. Contract phải nói:
+An ARCHIVED item may linger in a client cache or search index. The contract must state:
 
-- Dữ liệu list được coi mới tới đâu, có TTL hoặc invalidation nào?
-- Ứng dụng đặt hàng nên kiểm tra item ACTIVE **tại thời điểm tạo giao dịch**, không tin vào cached catalog cũ.
-- If-None-Match GET cần kiểm tra authorization, không dùng 304 để lộ resource.
-- Khi thay thuộc tính, ETag/detail và các search/index caches cần được xử lý nhất quán.
-- Nếu dùng event notification, webhook **không tự đảm bảo mọi consumer cập nhật tức thời**.
+- How fresh list data is expected to be, and what TTL or invalidation applies.
+- Ordering apps must verify the item is ACTIVE **at transaction creation time**, never trusting a stale catalog cache.
+- Conditional `If-None-Match` GETs must check authorization and never leak resource existence via `304`.
+- When attributes change, detail ETags and search/index caches must update consistently.
+- If event notifications are used, webhooks **do not automatically guarantee instant updates across all consumers**.
 
-## 33. Nhất quán dữ liệu và index search
+## 33. Data Consistency and Search Indexes
 
-Một thiết kế có thể lưu catalog canonical trong DB, còn `q` dùng search index cập nhật bất đồng bộ:
+A design may store canonical catalog data in a DB while powering `q` via an asynchronously updated search index:
 
 ```mermaid
 flowchart LR
@@ -1130,19 +1130,19 @@ flowchart LR
   G["GET /items?q=..."] --> D
 ```
 
-### Phải công bố consistency thực tế
+### Publish realistic consistency guarantees
 
-- `GET detail` có thể đọc trạng thái đã commit nếu backend chọn read-your-writes trên nguồn chính.
-- `GET list/search` có thể bị trễ do index/outbox.
-- Nếu dùng replica, ngay cả detail có thể có replication lag; **đừng hứa read-your-writes mà implementation không đảm bảo**.
-- Một mục ACTIVE vừa publish có thể chưa xuất hiện trong kết quả tìm kiếm; client nên dùng detail/status khi cần xác nhận cụ thể.
-- Archive có thể bị trễ ở search index; **hệ thống thực thi giao dịch** phải kiểm tra canonical state, không dựa vào search result để cấp quyền hoặc cho chọn resource mới.
+- `GET detail` can observe committed state if the backend provides read-your-writes on the primary store.
+- `GET list/search` may lag due to indexing/outbox delay.
+- When reading from replicas, even detail reads can suffer replication lag; **do not promise read-your-writes if the implementation cannot guarantee it**.
+- A newly published ACTIVE item may not immediately appear in search results; clients should check detail/status when exact confirmation is needed.
+- Archival may lag in the search index; **transactional systems** must verify canonical state rather than relying on search results to authorize or select items.
 
-Có thể đặt freshness SLO cho index sau đo thực tế; không tự ghi một cam kết “chắc chắn trong 1 giây” mà không có instrumentation.
+Set index freshness SLOs only after measuring real behavior; never promise "guaranteed within 1 second" without instrumentation.
 
-## 34. Events, webhook và audit sau publish
+## 34. Events, Webhooks, and Audit After Publish
 
-Một consumer có thể muốn nhận event khi item được công bố/thay đổi:
+Consumers may want event notifications when items are published or changed:
 
 ```json
 {
@@ -1156,23 +1156,23 @@ Một consumer có thể muốn nhận event khi item được công bố/thay �
 }
 ```
 
-Đây là **đề xuất sự kiện nếu có nhu cầu**, không bắt buộc trong API v1. Để triển khai an toàn cần:
+This is an **optional event proposal** if needed, not mandatory in API v1. Safe implementation requires:
 
-- Chỉ phát sau khi transaction nghiệp vụ commit.
-- Dùng **transactional outbox** hoặc cơ chế bền tương đương tránh commit mà mất event.
-- Event ID ổn định cho **một occurrence**, delivery ID riêng cho mỗi webhook attempt.
-- Consumers xử lý **at-least-once/out-of-order** nếu delivery contract như vậy; inbox dedupe theo event ID và xử lý revision.
-- Signature/secret rotation, retry, ACK, dead-letter queue và retention được công bố.
-- Không đưa editor-only fields hoặc PII vào payload partner.
-- Nếu thông điệp phát tới tenant khác, phải kiểm soát subscription authorization.
+- Emit only after the business transaction commits.
+- Use a **transactional outbox** or equivalent durable mechanism so commits never drop events.
+- Keep `eventId` stable per **occurrence**, with a distinct `deliveryId` per webhook attempt.
+- Consumers handle **at-least-once/out-of-order** delivery if specified; inbox deduplicates by event ID and respects revisions.
+- Publish signature/secret rotation, retries, ACK semantics, dead-letter queues, and retention.
+- Keep editor-only fields and PII out of partner payloads.
+- Enforce subscription authorization across tenants.
 
-### Audit khác webhook
+### Audit vs. webhooks
 
-Audit ghi **ai publish, với quyền nào, đối tượng nào, outcome COMMITTED**, chịu retention/integrity theo chính sách. Webhook gửi **thông tin thay đổi cho consumer**, có thể bị giao lại, trễ hoặc không đến nếu receiver ngừng hoạt động. **Không dùng delivery logs của webhook thay audit**.
+Audit records capture **who published, under which permissions, which resource, and the COMMITTED outcome**, subject to compliance retention and integrity controls. Webhooks push **change notifications to consumers** and may be retried, delayed, or missed if a receiver is down. **Never substitute webhook delivery logs for audit logs.**
 
-## 35. OpenAPI tối thiểu cho những điểm cốt lõi
+## 35. Minimal OpenAPI Spec for Core Paths
 
-Một trích đoạn OpenAPI 3.1 giúp máy kiểm tra request/response của list và create:
+An OpenAPI 3.1 excerpt lets tooling validate list and create requests/responses:
 
 ```yaml
 openapi: 3.1.0
@@ -1330,84 +1330,84 @@ components:
             nextCursor: {type: [string, 'null']}
 ```
 
-Đây là **một mẫu tối thiểu**, chưa diễn đạt mọi endpoint, scopes resource-level, full error schemas, examples, ETag semantics, publish/archive, field validation theo category và contract cho role-specific projections. Trong production, phải hoàn thiện schema list item thay vì tham chiếu detail `Item` nếu thực sự trả projection ngắn, và thêm operation definitions đầy đủ.
+This is a **minimal sample**, omitting many endpoints, resource-level scopes, full error schemas, examples, ETag semantics, publish/archive, category-specific attribute validation, and role-specific projections. In production, complete the list-item schema rather than referencing detail `Item` if a shorter projection is actually returned, and finish all operation definitions.
 
-**OpenAPI không tự bảo đảm** uniqueness, state machine, tính nhất quán của search hay Idempotency-Key retention. Những điều này cần văn bản giải thích và contract/integration tests.
+**OpenAPI alone cannot enforce** uniqueness, state machines, search consistency, or `Idempotency-Key` retention. Those require prose specifications and contract/integration tests.
 
-## 36. Review thiết kế bằng quyết định và bằng chứng, không bằng sở thích
+## 36. Reviewing Designs via Decisions and Evidence, Not Personal Preference
 
-Trước khi phát hành contract, nhóm nên ghi **những quyết định không hiển nhiên**:
+Before publishing a contract, record **non-obvious decisions**:
 
-| Quyết định | Vì sao chọn | Phương án khác | Điều cần xác minh |
-|---|---|---|---|
-| Mỗi catalog thuộc một tenant | Giảm phức tạp cô lập dữ liệu v1 | Catalog toàn cục/chia sẻ | Đối tác có thật sự cần shared catalog? |
-| Item type không phải physical asset | Tránh trộn domain inventory | Một entity bao mọi thứ | Owner nghiệp vụ và lifecycle khác nhau |
-| Code immutable | Bảo toàn reference ERP | Cho rename với aliases | Có yêu cầu đổi code và migration không? |
-| DRAFT→ACTIVE→ARCHIVED | Kiểm soát public visibility | Boolean `enabled` | Có cần nhiều mức phê duyệt? |
-| POST action publish/archive | Giữ guard/state semantics | PATCH status | SDK có hiểu operation không? |
-| Soft archive, không hard delete | Giữ lịch sử tham chiếu | DELETE vật lý | Retention/quyền xóa dữ liệu áp dụng? |
-| Cursor, max 100 | Bảo vệ tải và dữ liệu lớn | Offset pagination | Consumer cần random page không? |
-| If-Match khi sửa | Tránh lost update | Last-write-wins | Consumer có đọc ETag và xử lý 412? |
-| Idempotency-Key create | Chống retry tạo trùng | Chỉ unique code | Cần xử lý intent body khác nhau |
-| Public status ACTIVE mặc định | Tránh lộ draft | API admin riêng | View caching và quyền có rõ không? |
+| Decision | Why chosen | Alternative | What to verify |
+| --- | --- | --- | --- |
+| One tenant per catalog | Simplifies v1 data isolation | Global/shared catalog | Do partners actually need shared catalogs? |
+| Item type, not physical asset | Avoids mixing inventory domain | Single all-in-one entity | Distinct business owners and lifecycles |
+| Immutable code | Preserves ERP references | Allow rename with aliases | Is there a real code-rename/migration demand? |
+| DRAFT→ACTIVE→ARCHIVED | Controls public visibility | Boolean `enabled` | Are multi-step approvals needed? |
+| POST publish/archive actions | Preserves guards/state semantics | PATCH status | Do SDKs support action operations cleanly? |
+| Soft archive, no hard delete | Preserves reference history | Physical DELETE | Applicable data retention/erasure regulations? |
+| Cursor, max 100 | Protects load and large datasets | Offset pagination | Do consumers need arbitrary page jumps? |
+| If-Match on updates | Prevents lost updates | Last-write-wins | Do consumers read ETags and handle 412? |
+| Idempotency-Key on create | Prevents duplicate retries | Unique code only | Handling distinct request bodies on same key |
+| Public status ACTIVE by default | Prevents draft leakage | Separate admin API | Are view caching and permissions clear? |
 
-**Mỗi quyết định có một lý do và một giả định**, không phải “chuẩn REST bắt buộc”. Nếu giả định thay đổi, cần xem lại hợp đồng và migration cost.
+**Every decision rests on a rationale and an assumption**, not "REST mandates it." If an assumption changes, revisit the contract and migration cost.
 
-## 37. Review theo ba journey của consumer
+## 37. Reviewing Across Three Consumer Journeys
 
-### Journey A: đối tác tra cứu danh mục để nhập vào ERP
+### Journey A: partner syncs catalog into ERP
 
-1. Lấy token có `catalog:read` trên catalog được cấp.
-2. Gọi `GET /v1/catalogs/{catalogId}/items?status=ACTIVE&limit=50`.
-3. Lặp lại với `nextCursor` đến khi `null`.
-4. Lưu `id/code` làm foreign reference và tên để hiển thị.
-5. Khi code không còn xuất hiện ở list ACTIVE, **không tự xóa lịch sử ERP**; tra lifecycle policy hoặc thay đổi từ event/change feed.
-6. Nếu cursor hết hạn, bắt đầu lại/dedupe; không tự giải mã token.
-7. Khi có `429`, tôn trọng `Retry-After`, budget và quota.
+1. Obtain a token with `catalog:read` on the granted catalog.
+2. Call `GET /v1/catalogs/{catalogId}/items?status=ACTIVE&limit=50`.
+3. Loop with `nextCursor` until `null`.
+4. Store `id/code` as foreign references and names for display.
+5. When a code disappears from the ACTIVE list, **do not delete ERP history**; consult lifecycle policy or event/change feed updates.
+6. If the cursor expires, restart and deduplicate; never decode tokens client-side.
+7. On `429`, respect `Retry-After`, budgets, and quotas.
 
-**Rủi ro:** list traversal không phải snapshot. Với dữ liệu quan trọng, cần requirements và hợp đồng sync mạnh hơn.
+**Risk:** list traversal is not a snapshot. For mission-critical data, clarify requirements and use a stronger sync contract.
 
-### Journey B: quản trị tạo và xuất bản một item
+### Journey B: administrator creates and publishes an item
 
-1. Chọn code, category và thuộc tính.
-2. `POST /items` với Idempotency-Key → `201 DRAFT`.
-3. Nếu response timeout, retry **cùng logical key và payload**, không tạo key mới.
-4. `GET /items/{id}` lấy ETag.
-5. `PATCH` trường được phép với `If-Match`; khi 412, giải quyết conflict.
-6. Actor có `catalog:publish` gửi `POST /publish` với ETag/key.
-7. Server kiểm tra category/required fields/state/authorization trong transaction.
-8. GET detail xác nhận ACTIVE; search index/event có thể trễ theo policy.
+1. Choose code, category, and attributes.
+2. `POST /items` with Idempotency-Key → `201 DRAFT`.
+3. On response timeout, retry **with the exact same logical key and payload**, never generating a new key.
+4. `GET /items/{id}` to retrieve ETag.
+5. `PATCH` allowed fields with `If-Match`; resolve conflicts on `412`.
+6. An actor with `catalog:publish` calls `POST /publish` with ETag and key.
+7. Server verifies category, required fields, state, and authorization transactionally.
+8. GET detail confirms ACTIVE; search index/events may lag per policy.
 
-**Rủi ro:** một admin có thể tạo nhưng không có quyền publish, và **POST create chưa hề công bố item**.
+**Risk:** an admin may be able to create without having permission to publish, and **POST create does not publish the item**.
 
-### Journey C: đối tác xử lý item đã ARCHIVED
+### Journey C: partner handles an ARCHIVED item
 
-1. ERP đã lưu `itemId` trong đơn cũ.
-2. API archive item và không trả nó trong list ACTIVE nữa.
-3. Khi hiển thị lịch sử, ERP cần access tới thông tin đã lưu tại thời điểm giao dịch hoặc một **historical detail contract có phân quyền**.
-4. Khi tạo đơn mới, domain giao dịch phải kiểm tra trạng thái canonical ACTIVE; cache danh mục cũ không được phép “hợp thức hóa” item ARCHIVED.
-5. Không dùng lại `code` của item đã archive để tránh tham chiếu lịch sử sang đối tượng mới.
+1. ERP previously stored `itemId` in historical orders.
+2. API archives the item and excludes it from ACTIVE lists.
+3. To display history, ERP accesses the snapshot saved at transaction time or an **authorized historical detail contract**.
+4. When creating new orders, the transactional domain checks canonical ACTIVE status; stale catalog caches cannot "re-validate" an ARCHIVED item.
+5. Never reuse an archived item's `code` so historical references never point to a new resource.
 
-**Rủi ro:** “xóa khỏi danh sách đang sử dụng” khác “xóa khỏi cơ sở dữ liệu và mọi tham chiếu”.
+**Risk:** "removing from active selection" differs from "deleting from the database and breaking every reference."
 
-## 38. So sánh các phương án thiết kế phổ biến
+## 38. Comparing Common Design Alternatives
 
-| Vấn đề | Phương án A | Phương án B | Lựa chọn trong ca |
-|---|---|---|---|
-| Tạo item | Client gửi `PUT /items/{code}` | Server tạo ID qua `POST /items` | POST vì server cấp ID, code unique |
-| Cập nhật | PUT thay toàn bộ | PATCH sửa phần được phép | PATCH Merge Patch + If-Match |
-| Chuyển trạng thái | PATCH `status` | POST publish/archive action | Action route để giữ guard |
-| Xóa | DELETE item | Archive giữ lịch sử | Archive |
-| List | Offset `page=N` | Cursor/keyset | Cursor với sort stable |
-| Search | Chính DB query | Async search index | Có thể bắt đầu DB; nếu dùng index cần công bố lag |
-| Đồng bộ | Quét lại list định kỳ | Change feed/snapshot | V1 list; change feed cần review riêng |
-| Concurrency | Last-write-wins | ETag/If-Match | ETag để tránh mất sửa |
-| Tách dữ liệu | DB riêng mỗi version | Shared canonical domain + adapters | Canonical domain, versioned contract |
-| Realtime update | Client poll | Event/webhook | Chỉ khi có nhu cầu và security review |
+| Concern | Option A | Option B | Case choice |
+| --- | --- | --- | --- |
+| Item creation | Client sends `PUT /items/{code}` | Server assigns ID via `POST /items` | POST because server assigns ID and code uniqueness |
+| Updates | Full replacement PUT | Partial PATCH of allowed fields | Merge Patch + If-Match |
+| State transitions | PATCH `status` | POST publish/archive action | Action routes to enforce guards |
+| Removal | DELETE item | Archive preserving history | Archive |
+| Listing | Offset `page=N` | Cursor/keyset | Cursor with stable ordering |
+| Search | Primary DB query | Async search index | Start with DB; if indexed, publish lag |
+| Syncing | Periodic full list scan | Change feed/snapshot | v1 list; change feed requires separate review |
+| Concurrency | Last-write-wins | ETag/If-Match | ETag to avoid lost updates |
+| Data split | Separate DB per version | Shared canonical domain + adapters | Canonical domain, versioned contract |
+| Realtime updates | Client polling | Events/webhooks | Only when justified and security-reviewed |
 
-Không có một phương án chiến thắng mọi trường hợp. Review phải cân nhắc **khả năng client thực hiện, độ tin cậy, chi phí vận hành, quyền và tương thích**.
+No single option wins in every scenario. Reviews must weigh **client capability, reliability, operational cost, security, and compatibility**.
 
-## 39. Kiểm tra nguyên tắc “API là hợp đồng” qua từng tầng
+## 39. Verifying "API as a Contract" Across Layers
 
 ```mermaid
 flowchart TD
@@ -1422,21 +1422,21 @@ flowchart TD
   P -.-> T
 ```
 
-Phân chia trách nhiệm:
+Separation of duties:
 
-- **Gateway:** TLS, coarse routing, token verification tùy cấu hình, rate limiting và request size.
-- **API adapter:** map representation, HTTP status, input schema, content negotiation.
-- **Domain/application service:** authorization trên từng object/action/field, state transitions, revision, business constraints.
-- **Database:** atomicity, uniqueness, referential integrity, transaction.
-- **Outbox/relay:** phát sự kiện và audit theo consistency/retention policy.
-- **Observability:** logs/traces/metrics cho vận hành, không thay audit.
-- **Consumer:** xử lý retry, pagination, version compatibility theo hợp đồng công bố.
+- **Gateway:** TLS, coarse routing, token validation per config, rate limiting, and request size limits.
+- **API adapter:** representation mapping, HTTP status codes, input schemas, content negotiation.
+- **Domain/application service:** object/action/field authorization, state transitions, revisions, business constraints.
+- **Database:** atomicity, uniqueness, referential integrity, transactions.
+- **Outbox/relay:** event and audit dispatch per consistency/retention policy.
+- **Observability:** operational logs/traces/metrics (never a substitute for audit logs).
+- **Consumer:** handles retries, pagination, and version compatibility per published contract.
 
-Không nên dựa duy nhất vào gateway để authorize item ID, vì gateway thường không biết **quan hệ item–catalog–tenant** và trạng thái publication. Ngược lại, không nên bắt consumer suy lỗi DB hoặc thao tác transaction nội bộ từ HTTP response.
+Do not rely solely on the gateway to authorize item IDs, because gateways rarely understand **item–catalog–tenant relationships** and publication state. Conversely, never force consumers to infer database errors or internal transactions from HTTP responses.
 
-## 40. Pseudocode concurrency: điều kiện cùng một transaction
+## 40. Concurrency Pseudocode: Precondition Within a Single Transaction
 
-Giả sử DB có `revision`. Một update có thể dùng điều kiện CAS:
+Suppose the DB stores `revision`. An update can use a CAS condition:
 
 ```sql
 BEGIN;
@@ -1451,8 +1451,8 @@ WHERE id = :item_id
   AND revision = :expected_revision
   AND status IN ('DRAFT', 'ACTIVE');
 
--- Nếu affected rows != 1: rollback và phân loại 404/412/409
--- dựa trên quyền, revision và state, không tiết lộ cross-tenant details.
+-- If affected rows != 1: rollback and classify 404/412/409
+-- based on permissions, revision, and state without cross-tenant leakage.
 
 INSERT INTO audit_outbox (
   audit_event_id, operation_id, event_type, payload
@@ -1464,69 +1464,69 @@ INSERT INTO audit_outbox (
 COMMIT;
 ```
 
-Đây là **SQL conceptual**: cần chỉ ghi audit khi update thực sự thành công, xử lý affected rows trước INSERT, đảm bảo constraints, transaction rollback và không rò resource existence. Để dùng ETag, API phải chuyển `If-Match` thành **điều kiện domain revision tương ứng**, không nhầm strong ETag giữa các representations khác nhau.
+This is **conceptual SQL**: record the audit only when the update actually succeeds, check affected rows before INSERT, enforce constraints and transaction rollback, and never leak resource existence. To support ETags, the API must translate `If-Match` into the **corresponding domain revision check**, avoiding confusion between strong ETags of distinct representations.
 
-### Tranh chấp publish và edit
+### Contention between publish and edit
 
-Nếu editor PATCH r4→r5 và publisher đồng thời cố publish với ETag r4, một trong các thao tác phải nhận **412** theo policy. Publisher cần GET lại item r5 và xác minh thuộc tính trước khi gửi publish mới. **Không được dùng phiên bản cũ để publish dữ liệu đã thay đổi mà publisher chưa thấy**.
+If an editor PATCHes r4→r5 while a publisher simultaneously tries to publish with ETag r4, one operation must receive **412** per policy. The publisher must re-GET r5 and inspect the updated attributes before retrying publish. **Never use a stale version to publish edits the publisher has not seen.**
 
-## 41. Ma trận kiểm thử hợp đồng ở mức request-response
+## 41. Request–Response Contract Test Matrix
 
-| Kịch bản | Request/tiền điều kiện | Kỳ vọng |
-|---|---|---|
-| GET ACTIVE hợp lệ | Reader đúng catalog | `200`, field projection đúng |
-| GET DRAFT bằng partner | Không có quyền draft | `404`/`403` theo non-disclosure policy |
-| GET item sai catalog | ID thuộc catalog khác | Không lộ dữ liệu; auth test đạt |
-| GET list | `limit=100` | Đạt max nếu quota cho phép |
-| GET list | `limit=101` | Validation error code, không query quá tải |
-| Filter/sort/cursor | Cursor khác filter | Invalid cursor; không trộn scope |
-| Cursor expired | Hết TTL | Error riêng + hướng restart |
-| POST create hợp lệ | Code chưa tồn tại, editor có quyền | 201, Location, ETag, DRAFT |
-| POST tạo trùng code | Key mới, cùng code | 409 code conflict |
-| POST cùng key/payload | Retry sau mất response | Một item, kết quả replay theo policy |
-| POST cùng key/payload khác | Intent khác | Conflict, không tạo item |
-| PATCH hợp lệ | Editor, ETag hiện tại | 200, revision tăng |
-| PATCH thiếu If-Match | Precondition required | 428 |
-| PATCH ETag stale | Revision đã thay đổi | 412, không mất update |
-| PATCH `status` | Field không cho update | Validation/forbidden field theo contract |
-| Publish valid | Publisher, DRAFT đủ điều kiện | ACTIVE, event/audit đúng |
-| Publish thiếu name/category | Invariant fail | 422 ITEM_NOT_PUBLISHABLE |
-| Publish thiếu quyền | Editor không publisher | 403, không đổi state |
-| Archive ACTIVE | Authorized publisher | ARCHIVED và không có trong active list |
-| Archive DRAFT | Nếu policy cho abandon | Chuyển ARCHIVED có audit |
-| Archive ARCHIVED lần mới | Invalid state (trừ replay cùng key) | Error theo contract |
-| DELETE item | Method không hỗ trợ | 405 + Allow phù hợp |
-| Unauthorized tenant | Bất kỳ route | Không lộ item/count/category |
-| Xem item qua ETag | If-None-Match khớp, có quyền | 304 |
-| GET If-None-Match sai quyền | Partner không xem DRAFT | Không trả 304 làm lộ |
-| Body/complexity limit | Payload vượt cap | 413/422 theo policy |
-| Rate limit | Vượt quota | 429, Retry-After nếu công bố |
+| Scenario | Request / preconditions | Expected result |
+| --- | --- | --- |
+| Valid GET ACTIVE | Authorized reader on catalog | `200`, matching field projection |
+| Partner GET DRAFT | Lacks draft permission | `404`/`403` per non-disclosure policy |
+| GET item in wrong catalog | ID belongs to another catalog | No data leaked; auth test passes |
+| GET list | `limit=100` | Succeeds up to max if quota allows |
+| GET list | `limit=101` | Validation error code; no overloaded query |
+| Filter/sort/cursor | Cursor with altered filter | Invalid cursor; never mixes scopes |
+| Expired cursor | Past TTL | Distinct error + restart guidance |
+| Valid POST create | Unused code, authorized editor | 201, Location, ETag, DRAFT |
+| POST duplicate code | New key, same code | 409 code conflict |
+| POST same key/payload | Retry after lost response | One item; replayed result per policy |
+| POST same key/diff payload | Different intent | Conflict; no new item created |
+| Valid PATCH | Editor, current ETag | 200, revision incremented |
+| PATCH missing If-Match | Precondition required | 428 |
+| PATCH stale ETag | Revision changed | 412, no lost update |
+| PATCH `status` | Non-updatable field | Validation/forbidden error per contract |
+| Valid publish | Publisher, eligible DRAFT | ACTIVE, accurate event/audit |
+| Publish missing name/category | Invariant fails | 422 ITEM_NOT_PUBLISHABLE |
+| Publish without permission | Editor without publish role | 403, state unchanged |
+| Archive ACTIVE | Authorized publisher | ARCHIVED and excluded from active list |
+| Archive DRAFT | If abandoning drafts allowed | Moves to ARCHIVED with audit |
+| Archive ARCHIVED (new key) | Invalid state (except same-key replay) | Error per contract |
+| DELETE item | Unsupported method | 405 + appropriate Allow header |
+| Unauthorized tenant | Any route | Zero items/counts/categories disclosed |
+| Conditional GET item | Matching If-None-Match, authorized | 304 |
+| Unauthorized GET If-None-Match | Partner lacking DRAFT access | Never returns 304 leaking existence |
+| Body/complexity cap | Over-limit payload | 413/422 per policy |
+| Rate limit | Quota exceeded | 429, Retry-After if documented |
 
-**Cần kiểm tra cả success lẫn error semantics.** Một contract test chỉ so JSON happy path không phát hiện được lỗi state machine, IDOR hoặc lost update.
+**Test both success and error semantics.** Contract tests checking only happy-path JSON fail to catch state-machine bugs, IDORs, or lost updates.
 
-## 42. Ma trận kiểm thử dữ liệu và nghiệp vụ
+## 42. Data and Business Contract Test Matrix
 
-| Bất biến | Tình huống gây lỗi | Cách kiểm chứng |
-|---|---|---|
-| Unique code trong catalog | Hai POST song song cùng code | Unique constraint + một kết quả conflict |
-| Cross-catalog foreign key | Category thuộc catalog khác | 422/404 và không ghi item |
-| No category cycles | Chuyển cha thành con của hậu duệ | Reject atomic |
-| Publish guard | Item thiếu `name.vi` | Không ACTIVE, error rõ |
-| Archived code reserved | Tạo item mới dùng code đã archive | Conflict |
-| Revision monotonic | Hai PATCH cùng ETag | Chỉ một update commit; một 412 |
-| Event once per business transition | Retry publish cùng key | Một event occurrence; multiple delivery allowed |
-| No mass assignment | POST có `tenantId/status` | Reject/ignore theo strict contract; không vượt quyền |
-| Correct history | Archive item đang được tham chiếu | Đơn cũ còn hiểu item, không tạo đơn mới |
-| Correct tenant count | GET list/count trên hai tenants | Không lộ tổng số của tenant khác |
-| Search eventual consistency | Publish rồi query index | Hành vi đúng policy freshness |
-| Caching isolation | Editor xem DRAFT, partner thử URL | Không có response leakage |
-| Replay after TTL | Same create intent rất muộn | Không double business code; có reconciliation |
-| Audit completeness | Transaction commit nhưng relay lỗi | Outbox còn record, sau đó gửi đúng |
-| Consumer compatibility | Thêm optional field/enum | SDK cũ chạy test theo policy |
+| Invariant | Fault-inducing scenario | How to verify |
+| --- | --- | --- |
+| Unique code per catalog | Two concurrent POSTs with same code | Unique constraint + one conflict outcome |
+| Cross-catalog foreign key | Category from another catalog | 422/404 and item not persisted |
+| No category cycles | Re-parent ancestor under descendant | Atomic rejection |
+| Publish guard | Item missing `name.vi` | Stays non-ACTIVE, clear error |
+| Archived code reserved | New item reusing archived code | Conflict |
+| Monotonic revision | Two PATCHes with same ETag | Only one commits; one gets 412 |
+| Event once per transition | Retry publish with same key | One logical event occurrence; multiple deliveries allowed |
+| No mass assignment | POST with `tenantId/status` | Rejected/ignored per strict contract; no privilege escalation |
+| Intact history | Archive a referenced item | Old orders retain meaning; new orders blocked |
+| Accurate tenant counts | GET list/count across two tenants | Never leaks another tenant's totals |
+| Search eventual consistency | Publish then query index | Matches published freshness policy |
+| Cache isolation | Editor views DRAFT, partner probes URL | Zero response leakage |
+| Replay after TTL | Same create intent much later | No duplicate business code; reconciliation path |
+| Audit completeness | Transaction commits while relay down | Outbox preserves record and delivers later |
+| Consumer compatibility | Add optional field/enum | Legacy SDK runs compatibility suite per policy |
 
-Trong trường hợp một test khó làm deterministic (đặc biệt eventual consistency và race), nên dùng **test controls/fault injection** ở môi trường được phép, không đợi sự cố ngẫu nhiên.
+Where determinism is hard (especially eventual consistency and races), use **test controls/fault injection** in authorized test environments rather than waiting for random failures.
 
-## 43. Kiểm thử với các lỗi vận hành thường gặp
+## 43. Testing Common Operational Failures
 
 ```mermaid
 flowchart TD
@@ -1539,206 +1539,206 @@ flowchart TD
   B -->|429/503| H["Backoff; no retry storm"]
 ```
 
-Các bài thử cần đặt câu hỏi:
+Questions tests must probe:
 
-1. Nếu response `201` biến mất ngay sau commit, client có tra được item đã tạo không?
-2. Nếu process restart khi publish, audit/outbox có giữ được trạng thái chính xác không?
-3. Nếu DB connection timeout, API có **biết chắc** transaction commit hay không?
-4. Nếu permission của user bị thu hồi giữa hai pages, cursor cũ có bị từ chối không?
-5. Nếu event được giao lại nhiều lần, consumer có xử lý duplicate đúng không?
-6. Nếu category ARCHIVED sau khi item ACTIVE, invariant có còn giữ không?
-7. Nếu API quota service lỗi, hệ thống fail-open hay fail-closed theo chính sách nào?
-8. Nếu một item metadata chứa chuỗi rất dài hoặc JSON sâu, quota/validation có bảo vệ?
-9. Nếu một schema phiên bản mới thêm enum, strict clients cũ làm gì?
-10. Nếu cached item ACTIVE giờ ARCHIVED, hệ thống tạo đơn mới có kiểm tra trạng thái authoritative không?
+1. If `201` vanishes right after commit, can the client locate the created item?
+2. If the process restarts during publish, do audit/outbox preserve accurate state?
+3. If a DB connection times out, does the API know **for sure** whether the transaction committed?
+4. If a user's permission is revoked between pages, is the old cursor rejected?
+5. If an event is delivered multiple times, does the consumer deduplicate properly?
+6. If a category is ARCHIVED after an item becomes ACTIVE, do invariants hold?
+7. If the quota service fails, does the system fail-open or fail-closed per policy?
+8. If metadata contains huge strings or deeply nested JSON, do quotas/validation protect the service?
+9. If a new schema adds an enum, how do strict legacy clients behave?
+10. If a cached ACTIVE item is now ARCHIVED, does order creation check authoritative state?
 
-**Không chỉ đo số 2xx/5xx.** Một HTTP `200` trả dữ liệu sai tenant hoặc tạo state transition không hợp lệ có thể nguy hiểm hơn một `500` tạm thời.
+**Do not measure only 2xx/5xx counts.** An HTTP `200` returning cross-tenant data or allowing an invalid transition is far worse than a transient `500`.
 
-## 44. Review performance: danh mục lớn và truy vấn khó
+## 44. Performance Review: Large Catalogs and Hard Queries
 
-Giả sử một tenant có 2 triệu items, 30.000 categories và mỗi editor có quyền trên một số catalog. Những rủi ro:
+Suppose a tenant holds 2 million items and 30,000 categories, and editors hold permissions on subsets of catalogs. Risks include:
 
-- `GET /items` không page, trả quá nhiều rows.
-- `OFFSET` lớn gây scan chậm.
-- `q` có query complexity rất cao, wildcard không giới hạn.
-- `attributes` mở tự do, index phình to.
-- `GET category tree` recursive query quá sâu hoặc cycle.
-- N+1 lookup category/permission cho từng item.
-- `totalCount` exact tốn tài nguyên ở mọi page.
-- Dữ liệu ACTIVE/DRAFT bị lọc **sau** pagination.
-- Một batch gọi nhiều categories tạo nhiều queries.
-- Search index lag gây hiểu lầm rằng publish thất bại.
+- Unpaginated `GET /items` returning excessive rows.
+- Large `OFFSET` causing slow scans.
+- High-complexity `q` searches with unbounded wildcards.
+- Unconstrained `attributes` bloating indexes.
+- Recursive `GET category tree` queries running too deep or looping.
+- N+1 category/permission lookups per item.
+- Exact `totalCount` exhausting resources on every page.
+- Filtering ACTIVE/DRAFT **after** pagination.
+- Batch calls across many categories spawning query storms.
+- Search index lag misleading users into thinking publish failed.
 
-### Đường tối ưu có căn cứ
+### Evidence-based optimization paths
 
-1. Page cap, query bounds, max attribute size/depth.
-2. Index aligned với tenant/catalog/status/filter/sort, xác minh bằng query plans.
-3. Keyset cursor với tie-breaker và điều kiện nhất quán.
-4. Authorization predicates trong query, tránh N+1 policy calls khi có thể.
-5. Caching dành cho representations có quyền đúng và validators chính xác.
-6. Rate/cost budgets, concurrency limits và per-tenant fairness.
-7. Background import/export jobs thay vì synchronous bulk vô hạn.
-8. Performance tests theo dữ liệu thực tế và biến đổi search index freshness.
-9. Metrics p95/p99, error rate, DB pool, queue lag và business operation outcomes.
-10. Công bố các giới hạn thật trong tài liệu, không để gateway khác OpenAPI.
+1. Page caps, query bounds, max attribute size/depth.
+2. Indexes aligned with tenant/catalog/status/filter/sort, verified via query plans.
+3. Keyset cursors with tie-breakers and consistent predicates.
+4. Authorization predicates pushed into queries, avoiding N+1 policy calls where feasible.
+5. Caching scoped to authorized representations with accurate validators.
+6. Rate/cost budgets, concurrency limits, and per-tenant fairness.
+7. Background import/export jobs instead of unbounded synchronous bulk APIs.
+8. Performance tests with realistic data volumes and search index lag.
+9. Metrics for p95/p99, error rates, DB pools, queue lag, and business outcomes.
+10. Documenting real limits so gateway caps never drift from OpenAPI.
 
-**Một API nhỏ hoạt động nhanh không chứng minh thiết kế scale tốt**; kiểm tra query shape và kích thước dataset trước khi cam kết.
+**Fast performance on a small dataset does not prove scalability**; inspect query shapes and real data sizes before committing.
 
-## 45. Changelog và tiến hóa hợp đồng
+## 45. Changelog and Contract Evolution
 
-Ngay cả khi v1 đã phát hành, có thể phát sinh nhu cầu mới:
+Even after v1 ships, new requests emerge:
 
-- Thêm optional `manufacturer`.
-- Thêm unit `set`.
-- Thêm state `SUSPENDED` khác ARCHIVED.
-- Cho phép đổi code và giữ aliases.
-- Cung cấp change feed cho ERP.
-- Thêm category tree multi-parent.
-- Chuyển từ synchronous publish sang approval workflow.
+- Add optional `manufacturer`.
+- Add unit `set`.
+- Add state `SUSPENDED` distinct from ARCHIVED.
+- Allow renaming `code` while preserving aliases.
+- Provide a change feed for ERP.
+- Add multi-parent category trees.
+- Move from synchronous publish to an approval workflow.
 
-### Đánh giá thay đổi
+### Assessing change impact
 
-| Thay đổi | Rủi ro |
-|---|---|
-| Thêm optional response field | Strict decoders có thể lỗi; privacy phải review |
-| Thêm required create field | Client cũ bị 422 |
-| Đổi nghĩa `code` | Tham chiếu lịch sử sai dù schema không đổi |
-| Thêm enum `SUSPENDED` | Switch exhaustiveness của SDK cũ bị phá |
-| Đổi sort default | Cursor sync có thể skip/duplicate |
-| Chuyển publish `200` sang `202` | Client cũ tưởng đã ACTIVE |
-| Giảm page max từ 100 xuống 20 | Workloads hợp lệ trước đó bị lỗi |
-| Đổi auth scope | Client nhận 403; cần migration |
-| Đổi cursor TTL | Scheduled jobs có thể không resume được |
-| Đổi JSON Merge Patch sang JSON Patch | Thay Content-Type và semantics |
+| Change | Risk |
+| --- | --- |
+| Add optional response field | Strict decoders may fail; requires privacy review |
+| Add required create field | Existing clients receive 422 |
+| Change meaning of `code` | Historical references break despite unchanged schema |
+| Add enum `SUSPENDED` | Exhaustive switches in legacy SDKs break |
+| Change default sort | Sync cursors may skip/duplicate |
+| Switch publish `200` to `202` | Legacy clients assume item is already ACTIVE |
+| Reduce max page size from 100 to 20 | Previously valid workloads fail |
+| Change auth scope | Clients hit 403; requires migration |
+| Change cursor TTL | Scheduled jobs may fail to resume |
+| Switch JSON Merge Patch to JSON Patch | Alters Content-Type and semantics |
 
-**Backward compatibility phải xét cú pháp, ngữ nghĩa và hành vi**. Một tài liệu v2 không cho phép sửa âm thầm response v1 đang hỗ trợ. Khi breaking, cần versioning/migration guide và giai đoạn chạy song song nếu consumer chưa nâng cấp đồng loạt.
+**Backward compatibility covers syntax, semantics, and behavior.** Writing a v2 doc does not authorize silently changing v1 responses still in production. Breaking changes require versioning/migration guides and parallel support windows when consumers cannot upgrade simultaneously.
 
-## 46. Documentation package cho đối tác
+## 46. Partner Documentation Package
 
-Để hợp đồng có thể được sử dụng ngoài đội xây API, cần:
+For external teams to integrate reliably, provide:
 
-- **OpenAPI 3.1/reference** đầy đủ paths, methods, schemas, parameters, errors, security.
-- **Quickstart** lấy token, GET list, GET detail, POST draft (admin), publish, phân trang.
-- **Lifecycle guide** với trạng thái, quyền và xử lý archived historical references.
-- **Pagination and consistency guide** có sort, cursor TTL, invalid/expired behavior.
-- **Retry/idempotency guide** có scope, fingerprint, retention, outcome UNKNOWN.
-- **Authorization guide** có tenant/catalog scopes, 403/404 non-disclosure.
-- **Limits policy** gồm page max, body size, query complexity, quota và `429 Retry-After`.
-- **Error catalog** với stable machine code, field errors và client action.
-- **Webhook/change feed guide** nếu triển khai, có event schema/retention/replay/signature.
-- **Version/changelog/deprecation policy** và SDK compatibility matrix.
-- **Sandbox fixture** với DRAFT, ACTIVE, ARCHIVED, cross-catalog ID, stale ETag.
-- **Support guide** lấy request ID, time, route/version, không gửi secrets.
+- **OpenAPI 3.1/reference** with full paths, methods, schemas, parameters, errors, and security.
+- **Quickstart** covering token retrieval, GET list, GET detail, POST draft (admin), publish, and pagination.
+- **Lifecycle guide** explaining states, permissions, and archived historical references.
+- **Pagination and consistency guide** covering sorting, cursor TTL, and invalid/expired behavior.
+- **Retry/idempotency guide** detailing scope, fingerprinting, retention, and UNKNOWN outcomes.
+- **Authorization guide** covering tenant/catalog scopes and 403/404 non-disclosure.
+- **Limits policy** stating page caps, body size, query complexity, quotas, and `429 Retry-After`.
+- **Error catalog** listing stable machine codes, field errors, and client actions.
+- **Webhook/change feed guide** if implemented, with schemas, retention, replay, and signatures.
+- **Versioning/changelog/deprecation policy** and SDK compatibility matrix.
+- **Sandbox fixtures** with DRAFT, ACTIVE, ARCHIVED, cross-catalog IDs, and stale ETags.
+- **Support guide** for capturing request IDs, timestamps, routes/versions without sending secrets.
 
-Một developer portal chỉ liệt kê `POST /items` với JSON schema chưa đủ để một đối tác hiểu **trạng thái publish, retry, quyền, tính nhất quán và thay đổi hợp đồng**.
+A developer portal listing `POST /items` with a JSON schema alone is not enough for a partner to understand **publish state, retries, permissions, consistency, and contract evolution**.
 
-## 47. Buổi review thiết kế: hỏi gì để phát hiện sai sớm?
+## 47. Design Review Meeting: Questions That Catch Flaws Early
 
-Một buổi design review không nên chỉ chiếu OpenAPI rồi hỏi “mọi người đồng ý không?”. Có thể tổ chức theo các vai trò:
+A design review should never simply project OpenAPI and ask "everyone good?" Structure it by stakeholder role:
 
-| Người review | Câu hỏi phản biện |
-|---|---|
-| Product/domain owner | Item là **loại tài nguyên** hay vật thể cụ thể? ARCHIVED có phá lịch sử không? |
-| ERP integrator | Khi đồng bộ 100.000 items, có bị thiếu vì dataset thay đổi không? |
-| Security reviewer | Partner có thể thấy DRAFT qua ID khác hoặc cursor cũ không? |
-| API designer | PATCH có phân biệt missing/null? Error codes có ổn định không? |
-| Data architect | Unique code và FK same-catalog được bảo vệ ở DB không? |
-| Reliability engineer | Retry sau response mất có tạo item/event thứ hai không? |
-| SRE | Có quota, ETag, index, SLO, dashboard và runbook không? |
-| Client SDK maintainer | 412/429/409 và enum mới được xử lý ra sao? |
-| Audit/compliance reviewer | Ai đã publish/archive, outcome nào đã commit, retention ra sao? |
-| Partner support | Có request ID, guides, sandbox, examples và migration path không? |
+| Reviewer | Critical challenge questions |
+| --- | --- |
+| Product/domain owner | Is an item a **resource type** or physical unit? Does ARCHIVED break history? |
+| ERP integrator | When syncing 100,000 items, can mutating data cause missed entries? |
+| Security reviewer | Could a partner see DRAFTs via another ID or old cursor? |
+| API designer | Does PATCH distinguish missing from null? Are error codes stable? |
+| Data architect | Are unique codes and same-catalog FKs enforced at the DB layer? |
+| Reliability engineer | Can a retry after a lost response create a second item or event? |
+| SRE | Are quotas, ETags, indexes, SLOs, dashboards, and runbooks in place? |
+| Client SDK maintainer | How are 412/429/409 and new enums handled? |
+| Audit/compliance reviewer | Who published/archived, which outcome committed, and what is the retention? |
+| Partner support | Are request IDs, guides, sandboxes, examples, and migration paths ready? |
 
-### Những câu hỏi phải trả lời trước khi sign-off
+### Questions that must be answered before sign-off
 
-- Item đã ARCHIVED có được GET detail từ đối tác hay chỉ qua historical API?
-- Khi cùng code tồn tại ở hai catalogs thuộc hai tenants, thế nào là unique?
-- Nếu user có `catalog:write` nhưng không có `catalog:publish`, họ có tìm cách PATCH status được không?
-- Nếu category bị archive đúng lúc publish item, transaction xác minh thế nào?
-- Nếu cùng key được gửi sau TTL, caller biết operation đã xảy ra bằng gì?
-- Nếu GET detail dùng primary nhưng list dùng search index, server công bố lag thế nào?
-- Nếu sử dụng strong ETag với nhiều representations theo vai trò, ETag được tạo ra sao?
-- Nếu item đang ACTIVE nhưng có dịch vụ ngoài đã lưu code, “rename code” sẽ phá gì?
-- Nếu consumer yêu cầu “đồng bộ đúng mọi thay đổi”, có cần change feed hoặc snapshot contract không?
-- Ai chịu trách nhiệm phát hành/migrate một breaking change?
+- Can partners GET ARCHIVED items by ID or only via a historical API?
+- When the same code exists in two catalogs across two tenants, how is uniqueness scoped?
+- If a user holds `catalog:write` without `catalog:publish`, can they attempt to PATCH status?
+- If a category is archived right as an item is published, how does the transaction verify it?
+- If the same key arrives after TTL, how does the caller know whether the operation occurred?
+- If GET detail hits primary while list hits a search index, how is lag documented?
+- If strong ETags cover multiple role-based representations, how are ETags generated?
+- If an ACTIVE item has external consumers storing its code, what breaks if "rename code" is added?
+- If consumers demand "exact sync of all changes", is a change feed or snapshot contract needed?
+- Who owns releasing and migrating a breaking change?
 
-**Câu trả lời “để code tự xử lý” không đủ** khi behavior là phần consumer phải phụ thuộc vào. Nó cần được đưa vào hợp đồng, tài liệu và tests.
+**"The code will handle it" is not an acceptable answer** when consumers depend on that behavior. Put it in the contract, docs, and tests.
 
-## 48. Những dấu hiệu contract chưa đủ chín
+## 48. Signs of an Immature Contract
 
-| Dấu hiệu | Nguy cơ |
-|---|---|
-| “CRUD” là tài liệu yêu cầu duy nhất | Không rõ state, quyền và domain invariants |
-| Cùng một JSON schema cho create/update/detail | Mass assignment, sai required/readOnly |
-| `tenantId` lấy từ body | Cross-tenant access |
-| `GET /items` không có page cap/sort | OOM, timeout, sync thiếu/trùng |
-| `name` được dùng làm khóa | Rename phá consumer |
-| Archive thực hiện bằng hard delete | Mất lịch sử và tham chiếu |
-| `PATCH status=ACTIVE` bypass workflow | Publish thiếu validation/quyền |
-| POST không có retry/idempotency | Double create khi timeout |
-| Không có unique constraint code | Race khi nhiều editor tạo đồng thời |
-| PATCH không có revision/If-Match | Lost update |
-| `ETag` chung cho nhiều JSON khác nhau | Sai representation validator |
-| 403/404 để lộ tên item ngoài quyền | Enumeration/IDOR |
-| Client tự decode cursor | Thay encoding gây lỗi |
-| Tuyên bố cursor = snapshot | Sai khi dữ liệu đổi |
-| Một log được coi là audit chắc chắn | Có thể ghi trước commit/mất record |
-| Chỉ nhìn HTTP 2xx để xác nhận publish event | Async delivery có thể trễ |
-| OpenAPI ghi max 100, gateway chặn ở 50 | Documentation drift |
-| Thêm enum mới không có compatibility review | SDK strict decoder lỗi |
-| Một thay đổi v2 âm thầm làm v1 khác nghĩa | Client cũ không tương thích |
+| Red flag | Risk |
+| --- | --- |
+| "CRUD" is the entire requirements doc | Unclear states, permissions, and domain invariants |
+| Single JSON schema for create/update/detail | Mass assignment; wrong required/readOnly rules |
+| `tenantId` taken from request body | Cross-tenant access |
+| `GET /items` has no page cap or sort | OOM, timeouts, missed/duplicated sync items |
+| `name` used as reference key | Renaming breaks consumers |
+| Archive implemented as hard delete | Broken history and references |
+| `PATCH status=ACTIVE` bypasses workflow | Publishing skips validation/authorization |
+| POST lacks retry/idempotency | Duplicate creation on timeout |
+| No unique constraint on code | Race condition when editors create concurrently |
+| PATCH lacks revision/If-Match | Lost updates |
+| Shared `ETag` across different JSON shapes | Broken representation validator |
+| 403/404 reveals item names outside permissions | Enumeration / IDOR |
+| Clients decode cursors themselves | Encoding changes break clients |
+| Claiming cursor = snapshot | Incorrect when data mutates |
+| Debug log treated as authoritative audit | May log pre-commit or drop records |
+| Treating HTTP 2xx as proof publish events arrived | Async delivery can lag |
+| OpenAPI states max 100, gateway blocks at 50 | Documentation drift |
+| Adding new enum without compatibility review | Strict SDK decoders crash |
+| v2 change silently alters v1 semantics | Breaks legacy clients |
 
-**Red flags không tự chỉ ra giải pháp duy nhất**, nhưng là tín hiệu cần thêm quyết định, bằng chứng hoặc bài kiểm thử.
+**Red flags do not prescribe a single fix**, but signal where decisions, evidence, or tests are still missing.
 
-## 49. Case study tích hợp: từ yêu cầu tới bản hợp đồng có thể đánh giá
+## 49. Integration Case Study: From Requirements to an Evaluable Contract
 
-Đặt mình vào vai nhà thiết kế API. Bộ phận nghiệp vụ đưa thêm các yêu cầu:
+Put yourself in the API designer's seat. Business stakeholders add these requirements:
 
-> Đối tác cần nhập toàn bộ danh mục thiết bị mỗi đêm; danh mục có 100.000 items và khoảng 2.000 thay đổi mỗi ngày. Quản trị viên muốn đổi tên item ACTIVE, nhưng ERP có thể vẫn đang hiển thị tên cũ. Một số item bị ngừng cung cấp và đã xuất hiện trong đơn hàng cũ. Đối tác cũng có mạng không ổn định, POST tạo item có thể bị gửi lại.
+> A partner needs to import the full equipment catalog nightly; the catalog holds 100,000 items with ~2,000 daily changes. Administrators want to rename ACTIVE items, while ERP may still display old names temporarily. Some items are discontinued and appear in historical orders. The partner also has unstable connectivity, so item-creation POSTs may be retried.
 
-### Bước 1 — Tách câu hỏi thành nhóm
+### Step 1 — Group the questions
 
-**Identity và domain**
+**Identity and domain**
 
-- `itemId`, `code` có ổn định không?
-- Một item ARCHIVED còn cần tra lịch sử không?
-- Có cho phép rename `name` mà không đổi `code` không?
+- Are `itemId` and `code` stable?
+- Does an ARCHIVED item still need historical lookup?
+- Is renaming `name` without changing `code` allowed?
 
-**Consistency và đồng bộ**
+**Consistency and sync**
 
-- “Nhập toàn bộ mỗi đêm” có yêu cầu snapshot hay chỉ kết quả gần đúng?
-- Nếu cần đồng bộ không mất thay đổi, có change feed/sequence/snapshot không?
-- Index search có thể trễ bao lâu?
+- Does "nightly full import" require an exact snapshot or best-effort results?
+- If zero missed changes are required, is there a change feed, sequence, or snapshot?
+- How long can the search index lag?
 
 **Reliability**
 
-- POST retry cùng key/payload được xử lý thế nào?
-- Khi response mất, client tra `operationId` hoặc item bằng code ở đâu?
-- Khi hai editor sửa cùng lúc, chọn last-write-wins hay CAS/ETag?
+- How are POST retries with the same key/payload handled?
+- On lost response, where can the client look up `operationId` or the item by code?
+- When two editors edit concurrently, do we choose last-write-wins or CAS/ETag?
 
 **Security**
 
-- Các bên có quyền trên những catalog nào?
-- Đối tác có thấy DRAFT hay metadata nội bộ không?
-- Một item được archive có thể được truy xuất qua historical reference ra sao?
+- Which catalogs can each party access?
+- Can partners see DRAFTs or internal metadata?
+- How are archived items accessed via historical references?
 
-### Bước 2 — Chốt một tập quyết định có điều kiện
+### Step 2 — Lock in conditional decisions
 
-| Yêu cầu | Quyết định trong bài | Phần còn cần xác nhận |
-|---|---|---|
-| Stable ERP reference | `id`/`code` không đổi | Quy định aliases nếu business muốn rename code |
-| Đổi tên ACTIVE | PATCH có ETag, không đổi code | Hiệu lực với đơn cũ và hiển thị lịch sử |
-| Ngừng sử dụng | ARCHIVE, giữ ID/code | Quyền GET historical detail |
-| POST mạng chập chờn | Idempotency-Key + unique code | Retention và operation lookup |
-| Hai editor | If-Match, 412, merge thủ công | UX conflict resolution |
-| Nhiều items | Cursor/page cap | SLO và indexes trên dữ liệu thật |
-| Nightly full sync chính xác | **Yêu cầu chưa được thỏa chỉ bằng cursor** | Cần snapshot/change feed/retention thiết kế riêng |
-| Phân quyền | Scope theo actor + tenant + resource + action | Role matrix/partner agreements |
-| Bên ngoài cần nhận thay đổi | Outbox/event notifications nếu triển khai | Webhook contracts, consumer readiness |
+| Requirement | Decision in this lesson | Open items to confirm |
+| --- | --- | --- |
+| Stable ERP reference | `id`/`code` immutable | Alias rules if business later wants code renames |
+| Rename ACTIVE item | PATCH with ETag, code unchanged | Impact on historical orders and display |
+| Deprecation | ARCHIVE, keep ID/code | Permissions for GET historical detail |
+| Unstable POST network | Idempotency-Key + unique code | Retention and operation lookup |
+| Concurrent editors | If-Match, 412, manual merge | Conflict resolution UX |
+| Large item counts | Cursor + page cap | SLOs and indexes on real data |
+| Exact nightly full sync | **Requirement NOT met by cursor alone** | Needs dedicated snapshot/change-feed/retention design |
+| Authorization | Scoped by actor + tenant + resource + action | Role matrix / partner agreements |
+| External change notifications | Outbox/events if implemented | Webhook contracts and consumer readiness |
 
-**Một review tốt có thể kết luận “chưa được phép hứa yêu cầu đồng bộ không bỏ sót”**, thay vì cố ghi trong docs một bảo đảm chưa thiết kế.
+**A good review can conclude "we cannot yet promise zero-omission sync"**, instead of writing an unimplemented guarantee into docs.
 
-### Bước 3 — Viết acceptance test cho điểm quan trọng nhất
+### Step 3 — Write acceptance tests for the highest-risk flows
 
 ```text
 Given:
@@ -1781,171 +1781,171 @@ Then:
   no resource data/count/ownership information is disclosed.
 ```
 
-Cách viết **Given–When–Then** giúp nối yêu cầu nghiệp vụ với provider contract tests và consumer integration tests.
+Using **Given–When–Then** ties business requirements directly to provider contract tests and consumer integration tests.
 
-## 50. Bài tập tự đánh giá
+## 50. Self-Assessment Exercises
 
-Các câu hỏi sau dựa trên hợp đồng Resource Catalog v1 trong bài. Hãy cân nhắc **actor, tài nguyên, state, dữ liệu và hậu quả tích hợp** trước khi xem đáp án.
+These questions refer to the Resource Catalog v1 contract in this lesson. Consider **actor, resource, state, data, and integration consequences** before checking answers.
 
-**Câu 1.** “Danh mục tài nguyên” có nhất thiết chứa từng chiếc xe nâng vật lý và số lượng tồn kho không?
+**Q1.** Does a "resource catalog" necessarily contain individual physical forklifts and stock quantities?
 
-**Câu 2.** Vì sao chỉ mô tả “làm CRUD” chưa đủ để định nghĩa publish và archive?
+**Q2.** Why is saying "build CRUD" insufficient to define publish and archive?
 
-**Câu 3.** Partner có quyền `catalog:read` muốn xem item DRAFT bằng ID đoán được. Có nên trả 200 không?
+**Q3.** A partner with `catalog:read` tries to read a DRAFT item using a guessed ID. Should it receive 200?
 
-**Câu 4.** Caller gửi `tenantId=tenant_B` trong body khi token chỉ thuộc tenant A. API xử lý ra sao?
+**Q4.** A caller sends `tenantId=tenant_B` in the body while their token belongs to tenant A. How should the API behave?
 
-**Câu 5.** Hai items có code `FORKLIFT_3T` trong hai catalogs khác nhau. Có vi phạm unique theo ca không?
+**Q5.** Two items carry code `FORKLIFT_3T` in two different catalogs. Does this violate uniqueness in this case?
 
-**Câu 6.** Một item ARCHIVED có code `FORKLIFT_3T`. Editor muốn tạo item mới cùng code trong catalog cũ. Có được không?
+**Q6.** An ARCHIVED item has code `FORKLIFT_3T`. An editor tries to create a new item with the same code in that catalog. Is it allowed?
 
-**Câu 7.** Admin đổi `name.vi` của item ACTIVE. ERP dùng `code` để liên kết. Thiết kế nào giúp tham chiếu không gãy?
+**Q7.** An admin changes `name.vi` on an ACTIVE item. ERP links via `code`. What design prevents references from breaking?
 
-**Câu 8.** Một editor có quyền sửa DRAFT nhưng không có quyền publish. Họ PATCH body `{"status":"ACTIVE"}`. Có nên chấp nhận?
+**Q8.** An editor authorized to edit DRAFTs lacks publish permission. They send PATCH `{"status":"ACTIVE"}`. Should it succeed?
 
-**Câu 9.** Vì sao category ID trong create request phải thuộc cùng catalog?
+**Q9.** Why must `categoryId` in a create request belong to the same catalog?
 
-**Câu 10.** Client POST tạo item, server commit rồi response mất. Client nên dùng key mới hay key cũ?
+**Q10.** A client POSTs to create an item, the server commits, and the response is lost. Should the client retry with a new key or the old key?
 
-**Câu 11.** Hai POST song song tạo cùng `code` bằng hai keys khác nhau. Chỉ kiểm tra `SELECT no row` trước insert có đủ không?
+**Q11.** Two concurrent POSTs try to create the same `code` with different keys. Is checking `SELECT no row` before insert enough?
 
-**Câu 12.** Hai editors đọc ETag r3 rồi cùng PATCH. Điều gì nên xảy ra?
+**Q12.** Two editors read ETag r3 and both send PATCH. What should happen?
 
-**Câu 13.** Client PATCH thiếu If-Match khi API yêu cầu precondition. Mã HTTP nào phù hợp trong ví dụ?
+**Q13.** A client sends PATCH without If-Match when preconditions are required. Which HTTP status fits this example?
 
-**Câu 14.** JSON Merge Patch body `{"description":null}` có đồng nghĩa mô tả trở thành string rỗng không?
+**Q14.** Does JSON Merge Patch `{"description":null}` set description to an empty string?
 
-**Câu 15.** Vì sao API không cho update `status` bằng một PATCH tổng quát?
+**Q15.** Why does the API forbid updating `status` through a generic PATCH?
 
-**Câu 16.** Partner lấy cursor cho tenant A rồi dùng với tenant B. Chỉ kiểm tra signature cursor có đủ không?
+**Q16.** A partner takes a cursor from tenant A and uses it with tenant B. Is verifying the cursor's signature alone sufficient?
 
-**Câu 17.** `GET /items` sắp xếp theo `updatedAt DESC` nhưng không có tie-breaker. Rủi ro gì?
+**Q17.** `GET /items` sorts by `updatedAt DESC` without a tie-breaker. What is the risk?
 
-**Câu 18.** Keyset cursor có bảo đảm không thiếu/trùng mọi item nếu một số item đổi `updatedAt` giữa pages không?
+**Q18.** Does a keyset cursor guarantee zero missing or duplicate items if some items update `updatedAt` between pages?
 
-**Câu 19.** ERP cần snapshot chính xác của 100.000 items. API list thông thường có thể tự hứa đáp ứng không?
+**Q19.** An ERP needs an exact snapshot of 100,000 items. Can a standard list API honestly promise to fulfill that?
 
-**Câu 20.** Đối tác tạo đơn mới dựa vào cached item ACTIVE nhưng item đã ARCHIVED. Tầng nào phải kiểm tra trạng thái cuối cùng?
+**Q20.** A partner creates a new order using a cached ACTIVE item that is now ARCHIVED. Which layer must check the final state?
 
-**Câu 21.** Dùng strong ETag giống nhau cho editor JSON và partner JSON khác field có đúng không?
+**Q21.** Is it valid to emit the same strong ETag for an editor JSON view and a partner JSON view with different fields?
 
-**Câu 22.** `POST /publish` trả `200` nhưng outbox event chưa giao cho đối tác. Điều này có tự mâu thuẫn không?
+**Q22.** `POST /publish` returns `200`, yet the outbox event has not reached partners yet. Is this contradictory?
 
-**Câu 23.** Một webhook event được giao lại ba lần. Có nên tạo ba logical `CatalogItemPublished` events không?
+**Q23.** A webhook event is delivered three times. Should three logical `CatalogItemPublished` events be created?
 
-**Câu 24.** Một request tạo item trùng code với item DRAFT mà caller không được đọc. Error body có nên trả ID/name của DRAFT item đó không?
+**Q24.** A create request collides on code with a DRAFT item the caller lacks permission to read. Should the error body expose that DRAFT item's ID or name?
 
-**Câu 25.** Thêm `status=SUSPENDED` vào response v1 có chắc tương thích chỉ vì status vẫn string không?
+**Q25.** Is adding `status=SUSPENDED` to v1 responses guaranteed compatible simply because status stays a string?
 
-**Câu 26.** Publisher nhận lỗi 412 khi publish, có nên bỏ If-Match rồi gửi lại không?
+**Q26.** A publisher receives 412 when publishing. Should they strip If-Match and resend?
 
-**Câu 27.** `POST /items` request có field `createdAt` và `createdBy`. Nên xử lý thế nào?
+**Q27.** A `POST /items` request contains `createdAt` and `createdBy`. How should it be handled?
 
-**Câu 28.** Vì sao số HTTP 201 có thể khác số business items vừa tạo?
+**Q28.** Why might the count of HTTP 201 responses differ from the count of newly created business items?
 
-**Câu 29.** Khi archive item, có nên xóa luôn lịch sử order từng tham chiếu item đó để database sạch không?
+**Q29.** When archiving an item, should historical order records referencing it be deleted to keep the database clean?
 
-**Câu 30.** Review phát hiện gateway max body 64 KiB nhưng OpenAPI/docs ghi 128 KiB. Đây là lỗi gì?
+**Q30.** A review finds gateway max body is 64 KiB while OpenAPI/docs state 128 KiB. What defect is this?
 
-### Đáp án và giải thích
+### Answers and Explanations
 
-1. **Không.** Ca này quản lý **định nghĩa loại tài nguyên**; inventory/asset instances là domain khác.
-2. CRUD không nói rõ **ai được publish, điều kiện chuyển trạng thái, lịch sử và quyền partner**; cần state machine.
-3. **Không.** Phải kiểm tra action/resource/state permission, che tồn tại theo policy.
-4. **Không tin dữ liệu body**; tenant lấy từ identity/catalog đã authorize, reject field trái phép.
-5. **Không**, nếu uniqueness chỉ trong từng catalog. Cần xác định normalization rõ.
-6. **Không trong ca này.** Code được giữ để bảo toàn reference lịch sử.
-7. Dùng `id`/`code` immutable, `name` là field hiển thị có thể đổi.
-8. **Không.** Status chuyển qua publish action và quyền `catalog:publish` riêng.
-9. Tránh cross-catalog/cross-tenant foreign key, rò dữ liệu và trạng thái sai.
-10. **Key cũ** cho cùng logical intent và payload; không tạo operation mới chỉ vì mất response.
-11. **Không.** Có race; dùng DB unique constraint/transaction.
-12. Một thay đổi commit, thay đổi còn lại nhận **412** theo optimistic concurrency policy.
-13. **428 Precondition Required** là một lựa chọn phù hợp khi server yêu cầu If-Match.
-14. **Không.** JSON Merge Patch `null` có semantics xóa thành viên; empty string là giá trị khác.
-15. Cần publish guard về quyền, required fields, category và audit, không bypass state machine.
-16. **Không.** Phải bind tenant/catalog/filter/authorization/expiry vào cursor context.
-17. Nhiều records cùng timestamp có thứ tự không ổn định; cursor dễ miss/duplicate.
-18. **Không.** Keyset không tự cung cấp snapshot khi dataset thay đổi.
-19. **Không.** Cần snapshot/change feed với contract về retention/consistency/sequence.
-20. **Domain xử lý đơn/giao dịch** phải kiểm tra canonical ACTIVE tại commit; cache chỉ là gợi ý UI.
-21. **Không.** Strong ETag phải phù hợp representation bytes; views khác cần validator riêng.
-22. **Không nhất thiết.** Publish đã commit, event delivery có thể bất đồng bộ; contract phải nói rõ.
-23. **Không.** Một logical event, nhiều delivery attempts; consumer dedupe theo event ID.
-24. **Không**, nếu caller thiếu quyền; tránh tiết lộ DRAFT resource qua conflict response.
-25. **Không chắc.** Strict enum readers có thể lỗi; cần compatibility review/migration policy.
-26. **Không.** GET lại, xác minh thay đổi và dùng precondition mới.
-27. Reject unknown/read-only fields theo strict input contract, không mass-assign vào ORM.
-28. Idempotency replay có thể trả lại 201 nhiều lần cho **một item**; business count dựa commit.
-29. **Không.** Archive giữ lịch sử; dữ liệu giao dịch có retention/domain rules riêng.
-30. **Documentation/contract drift**; phải đồng bộ policy gateway và specs, test end-to-end.
+1. **No.** This case manages **resource type definitions**; inventory/asset instances belong to a separate domain.
+2. CRUD fails to specify **who can publish, transition guards, history preservation, and partner visibility**; a state machine is required.
+3. **No.** Enforce action/resource/state permissions and conceal existence per policy.
+4. **Never trust body tenant inputs**; derive tenant from authenticated identity/catalog and reject disallowed fields.
+5. **No**, if uniqueness is scoped per catalog. Normalization rules must still be explicit.
+6. **No in this case.** Codes are reserved to preserve historical references.
+7. Keep `id`/`code` immutable; treat `name` as mutable display text.
+8. **No.** Status transitions require the publish action and separate `catalog:publish` permission.
+9. Prevents cross-catalog/cross-tenant foreign keys, data leakage, and invalid states.
+10. **The old key** for the same logical intent and payload; never generate a new operation just because the response dropped.
+11. **No.** There is a race condition; enforce a DB unique constraint/transaction.
+12. One edit commits; the other receives **412** per optimistic concurrency policy.
+13. **428 Precondition Required** fits when the server mandates If-Match.
+14. **No.** In JSON Merge Patch, `null` deletes the member; an empty string is a distinct value.
+15. Publish guards on permissions, required fields, category validity, and audit must not be bypassed.
+16. **No.** Bind tenant/catalog/filters/authorization/expiry into the cursor context and reauthorize.
+17. Records sharing a timestamp have nondeterministic ordering; cursors can miss or duplicate items.
+18. **No.** Keyset paging does not provide snapshot isolation over mutating data.
+19. **No.** A snapshot or change feed with explicit retention/consistency/sequence contracts is needed.
+20. **The ordering/transaction domain** must verify canonical ACTIVE status at commit time; caches are UI hints only.
+21. **No.** Strong ETags must match exact representation bytes; distinct views require separate validators.
+22. **Not necessarily.** The publish commit finished while event delivery happens asynchronously; document this clearly.
+23. **No.** One logical event, multiple delivery attempts; consumers deduplicate by event ID.
+24. **No**, if the caller lacks permission; avoid leaking DRAFT resources via conflict errors.
+25. **Not guaranteed.** Strict enum decoders may fail; run compatibility reviews and follow migration policies.
+26. **No.** Re-GET the item, inspect changes, and retry with the new precondition.
+27. Reject unknown/read-only fields per strict input contract; never mass-assign into ORM models.
+28. Idempotent replays may return 201 multiple times for **one item**; count business creations at commit.
+29. **No.** Archiving preserves history; transactional records follow their own retention/domain rules.
+30. **Documentation/contract drift**; align gateway policies and specs and test end-to-end.
 
-## 51. Checklist rà soát trước khi phê duyệt thiết kế
+## 51. Pre-Approval Design Review Checklist
 
-### A. Nhu cầu và phạm vi
+### A. Requirements and scope
 
-- [ ] Actors, workflows và use cases đã được xác nhận với nghiệp vụ/consumer.
-- [ ] Phân biệt catalog item type với physical asset, stock, price, booking.
-- [ ] In-scope/out-of-scope v1 được ghi rõ.
-- [ ] Có acceptance criteria đo được, không chỉ câu “CRUD hoạt động”.
-- [ ] SLO/scale/freshness yêu cầu được đánh giá với dữ liệu thực, không hứa bừa.
+- [ ] Actors, workflows, and use cases confirmed with business and consumers.
+- [ ] Catalog item types clearly separated from physical assets, stock, pricing, and bookings.
+- [ ] v1 in-scope and out-of-scope documented explicitly.
+- [ ] Acceptance criteria are measurable, not vague "CRUD works."
+- [ ] Scale, SLO, and freshness targets evaluated against real data without unverified promises.
 
-### B. Domain và dữ liệu
+### B. Domain and data
 
-- [ ] Catalog/Category/Item có định danh và relationship rõ.
-- [ ] `code` normalization/uniqueness/immutability được công bố.
-- [ ] Category tree không cycle, FK luôn cùng catalog.
-- [ ] Trạng thái DRAFT/ACTIVE/ARCHIVED và transitions có guard.
-- [ ] Không hard delete item đang được hệ thống khác tham chiếu.
-- [ ] Server owns ID, tenant, revision, timestamps và audit.
-- [ ] Schema create/PATCH/detail/list là những contracts riêng.
+- [ ] Catalog/Category/Item identifiers and relationships defined clearly.
+- [ ] `code` normalization, uniqueness, and immutability published.
+- [ ] Category tree prevents cycles; FKs stay within the same catalog.
+- [ ] DRAFT/ACTIVE/ARCHIVED states and guarded transitions defined.
+- [ ] No hard deletion of items referenced by other systems.
+- [ ] Server owns ID, tenant, revision, timestamps, and audit.
+- [ ] Create/PATCH/detail/list schemas are separate contracts.
 
-### C. HTTP và trải nghiệm client
+### C. HTTP and client experience
 
-- [ ] URI, methods, `201/200/304`, Location, ETag và content types rõ.
-- [ ] PATCH dùng If-Match, conflict 412/428 và client recovery.
-- [ ] POST idempotency scope/fingerprint/replay/in-progress/TTL được công bố.
-- [ ] Error contract có status + stable machine code + field errors.
-- [ ] Pagination có max/default, sort tie-breaker, cursor scope và expiry.
-- [ ] Không tuyên bố cursor là durable checkpoint hoặc snapshot nếu chưa chứng minh.
-- [ ] Cache và conditional GET không rò representation theo role/tenant.
-- [ ] Hard size/rate/query caps khớp gateway và tài liệu.
+- [ ] URIs, methods, `201/200/304`, Location, ETag, and content types defined.
+- [ ] PATCH enforces If-Match, 412/428 conflicts, and client recovery.
+- [ ] POST idempotency scope, fingerprint, replay, in-progress, and TTL published.
+- [ ] Error contract provides HTTP status + stable machine code + field errors.
+- [ ] Pagination specifies max/default limits, sort tie-breaker, cursor scope, and expiry.
+- [ ] Cursors are not falsely advertised as durable checkpoints or snapshots.
+- [ ] Caching and conditional GETs never leak role/tenant-specific representations.
+- [ ] Hard size/rate/query caps match across gateway and docs.
 
-### D. Bảo mật, độ tin cậy và vận hành
+### D. Security, reliability, and operations
 
-- [ ] Authentication và authorization theo **actor + action + resource + tenant + state**.
-- [ ] Partner không đọc được DRAFT qua list, detail, search, count hoặc cursor.
-- [ ] Không có mass assignment, cross-catalog FK hoặc IDOR.
-- [ ] Domain uniqueness và revision được DB transaction bảo vệ.
-- [ ] Outbox/audit phản ánh committed transitions, không ghi publish event trùng.
-- [ ] Webhook/queue retries và consumer dedupe có policy nếu được hỗ trợ.
-- [ ] Logs/metrics/traces/audit hỗ trợ điều tra mà không ghi secrets/PII.
-- [ ] Có runbook cho 409, 412, 429, 503, timeout và outcome UNKNOWN.
-- [ ] Contract/fault/security tests bao gồm race, retry, cache và cross-tenant.
+- [ ] Authn and authz enforced by **actor + action + resource + tenant + state**.
+- [ ] Partners cannot read DRAFTs via list, detail, search, count, or cursor.
+- [ ] No mass assignment, cross-catalog FKs, or IDORs.
+- [ ] Domain uniqueness and revisions protected by DB transactions.
+- [ ] Outbox/audit reflect committed transitions without duplicate logical publish events.
+- [ ] Webhook/queue retries and consumer deduplication policies documented if supported.
+- [ ] Logs/metrics/traces/audit support troubleshooting without exposing secrets/PII.
+- [ ] Runbooks exist for 409, 412, 429, 503, timeouts, and UNKNOWN outcomes.
+- [ ] Contract, fault, and security tests cover races, retries, caching, and cross-tenant probes.
 
-### E. Tiến hóa và bàn giao
+### E. Evolution and handoff
 
-- [ ] OpenAPI và developer guide cùng mô tả một contract.
-- [ ] SDK/client được thử với enum/field/version changes.
-- [ ] Có changelog, deprecation/migration plan cho breaking changes.
-- [ ] Có sandbox fixtures cho states, errors và permissions.
-- [ ] Các giả định chưa giải quyết được liệt kê với owner/decision deadline.
-- [ ] Review ghi decision rationale và bằng chứng, không chỉ “đã đồng ý”.
+- [ ] OpenAPI and developer guides describe the exact same contract.
+- [ ] SDKs/clients tested against enum, field, and version changes.
+- [ ] Changelog and deprecation/migration plan exist for breaking changes.
+- [ ] Sandbox fixtures cover states, errors, and permissions.
+- [ ] Open assumptions list owners and decision deadlines.
+- [ ] Review records decision rationale and evidence, not just "approved."
 
-## 52. Những quyết định cần ghi vào biên bản review
+## 52. Decisions to Record in Review Minutes
 
-Trước khi coi bài toán đã thiết kế xong, hãy xác nhận các điểm sau với chủ sở hữu nghiệp vụ và phía tích hợp:
+Before considering the design finished, confirm these points with business owners and integrators:
 
-| Chưa xác nhận | Vì sao không nên tự đoán | Quyết định đề xuất |
-|---|---|---|
-| Partner có cần đọc item ARCHIVED theo ID không? | Ảnh hưởng lịch sử và authorization | Chốt historical access policy trước triển khai |
-| ERP có cần snapshot đồng bộ mỗi đêm không? | Cursor list không đủ bảo đảm | Thiết kế snapshot/change feed riêng nếu bắt buộc |
-| Item ACTIVE đổi category được không? | Ảnh hưởng consumer cache và phân loại | Cho phép có guard hoặc tạo workflow duyệt |
-| Có chia sẻ catalog giữa tenants không? | Phá giả định tenant-local | Để ngoài v1, nghiên cứu mô hình sở hữu |
-| Có cần approval hai bước khi publish không? | Thay auth và lifecycle | Xác nhận với compliance/domain owner |
-| Audit retention và dữ liệu nào cần lưu? | Phụ thuộc chính sách và pháp lý | Quy định riêng, không lấy debug log thay audit |
-| Target data volume/throughput thực tế? | Quyết định indexes, max page, costs | Load test và định nghĩa SLO có bằng chứng |
-| Có cần bulk import từ ERP không? | Synchronous POST có thể quá tải | Nếu cần, thiết kế async job + status |
-| Đối tác cần thời gian cảnh báo deprecation bao lâu? | Hợp đồng nâng cấp khác nhau | Ban hành version support policy |
+| Unconfirmed item | Why not guess | Proposed decision |
+| --- | --- | --- |
+| Should partners read ARCHIVED items by ID? | Impacts history and authorization | Lock historical access policy before build |
+| Does ERP need an exact nightly snapshot? | Cursor lists cannot guarantee it | Design dedicated snapshot/change feed if mandatory |
+| Can an ACTIVE item change categories? | Impacts consumer caches and classification | Allow with guards or add an approval workflow |
+| Are catalogs ever shared across tenants? | Breaks tenant-local assumption | Keep out of v1; study ownership model separately |
+| Is two-step approval needed for publish? | Changes auth and lifecycle | Confirm with compliance/domain owner |
+| Audit retention and stored fields? | Driven by policy and regulations | Specify separately; never treat debug logs as audit |
+| Target real data volume and throughput? | Drives indexes, max page size, cost | Load test and set evidence-based SLOs |
+| Is bulk import from ERP needed? | Synchronous POST will overload | If needed, design async job + status |
+| How much deprecation notice do partners need? | Upgrade contracts vary | Publish a formal version support policy |
 
-**Kết luận:** Thiết kế hợp đồng API quản lý danh mục tài nguyên bắt đầu từ **hành vi nghiệp vụ và nghĩa vụ tích hợp**, không bắt đầu từ việc liệt kê CRUD. Một hợp đồng tốt phải xác định **tài nguyên, ID/code ổn định, trạng thái, quyền, validation, HTTP semantics, lỗi, concurrency, idempotency, phân trang, cache, consistency và vòng đời phiên bản**; đồng thời nói trung thực điều gì **chưa được bảo đảm**. Khi đi qua một tình huống đủ thực tế với user stories, state machine, request/response examples, ma trận kiểm thử, threat model và review decisions, đội thiết kế có thể phát hiện sớm những lỗi như **lộ bản nháp, mã bị tái sử dụng, mất cập nhật, tạo trùng sau timeout hoặc đồng bộ thiếu dữ liệu** — trước khi các consumer phụ thuộc vào chúng trong production.
+**Conclusion:** Designing a resource catalog API contract begins with **business behavior and integration obligations**, not listing CRUD endpoints. A sound contract defines **resources, stable IDs/codes, states, permissions, validation, HTTP semantics, errors, concurrency, idempotency, pagination, caching, consistency, and version lifecycles** — while stating honestly what is **not guaranteed**. Walking through a realistic case with user stories, state machines, request/response examples, test matrices, threat models, and review decisions lets the design team catch defects early — such as **leaked drafts, reused codes, lost updates, duplicate creations after timeout, or incomplete syncs** — before production consumers depend on them.

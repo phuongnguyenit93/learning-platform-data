@@ -1,36 +1,36 @@
-# Đánh giá tích hợp Sonatype Lifecycle và Repository Firewall theo giấy phép
+# Evaluating Sonatype Lifecycle and Repository Firewall Integration by License
 
-> **Chương:** Chuỗi cung ứng
-> **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
-> **Phạm vi:** Đánh giá khả năng tích hợp Sonatype Lifecycle và Repository Firewall với Nexus Repository; xác minh entitlement, version, kiến trúc, điểm kiểm soát, CI/CD, quarantine và tiêu chí nghiệm thu.
+> **Chapter:** Supply Chain
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
+> **Scope:** Evaluating integration capabilities of Sonatype Lifecycle and Repository Firewall with Nexus Repository; verifying entitlements, versions, architecture, control points, CI/CD, quarantine, and acceptance criteria.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt mục tiêu và điểm thực thi của Sonatype Lifecycle với Repository Firewall.
-2. Đọc entitlement theo subscription/license, deployment model, Nexus version và IQ Server version.
-3. Xác minh điều kiện tích hợp self-hosted và cloud trước khi thiết kế triển khai.
-4. Xây kiến trúc kiểm soát dependency từ proxy repository đến build pipeline và release.
-5. Cấu hình policy, audit, quarantine, waiver và quy trình xử lý component bị chặn.
-6. Kiểm tra các giới hạn format, connector, CI integration và tính năng theo ma trận tương thích.
-7. Lập PoC, test matrix và checklist nghiệm thu mà không giả định mọi license mở khóa mọi feature.
+After this lesson, you will be able to:
+1. Distinguish the goals and enforcement points of Sonatype Lifecycle versus Repository Firewall.
+2. Read entitlements by subscription/license, deployment model, Nexus version, and IQ Server version.
+3. Verify self-hosted and cloud integration prerequisites before designing deployments.
+4. Architect dependency controls spanning proxy repositories through build pipelines and releases.
+5. Configure policies, audits, quarantine, waivers, and workflows for blocked components.
+6. Check format, connector, CI integration, and feature limits against compatibility matrices.
+7. Build PoCs, test matrices, and acceptance checklists without assuming every license unlocks every feature.
 
-**Nguyên tắc:** Nexus Repository quản lý và phân phối artifact; Lifecycle đánh giá rủi ro ứng dụng/component ở các giai đoạn phát triển; Repository Firewall kiểm soát component mới đi vào proxy repository. Hai sản phẩm bổ sung cho nhau nhưng entitlement, kiến trúc và điểm enforcement khác nhau.
+**Principle:** Nexus Repository manages and distributes artifacts; Lifecycle assesses application/component risks across development stages; Repository Firewall controls new components entering proxy repositories. Both products complement each other, yet their entitlements, architectures, and enforcement points differ.
 
-## 2. Phân biệt Lifecycle và Repository Firewall
+## 2. Distinguishing Lifecycle and Repository Firewall
 
-| Khía cạnh | Sonatype Lifecycle | Repository Firewall |
+| Aspect | Sonatype Lifecycle | Repository Firewall |
 | --- | --- | --- |
-| Mục tiêu chính | Phân tích component, lỗ hổng, license và policy của ứng dụng trong SDLC | Chặn/quarantine component rủi ro trước khi được tải qua proxy repository |
-| Điểm kiểm soát chính | Source/development, build, stage và các integration được hỗ trợ | Proxy repository request khi component mới được lấy từ upstream |
-| Đầu vào | Dependency graph, manifest/lockfile, build result hoặc project/application scan | Component được yêu cầu qua repository proxy được bảo vệ |
-| Kết quả | Policy evaluation, violation, report và continuous monitoring tùy license/integration | Audit result, quarantine, release/waiver và enforcement tại repository |
-| Người dùng chính | Developer, AppSec, release/security team | Repository admin, AppSec, developer/consumer |
-| Giá trị với Nexus | Gắn kết quả phân tích ứng dụng với quản trị artifact | Chặn component mới vi phạm policy trước khi tới consumer |
+| Primary goal | Analyze application components, vulnerabilities, licenses, and policies across SDLC | Block/quarantine risky components before download via proxy repositories |
+| Primary control point | Source/development, build, stage, and supported integrations | Proxy repository requests when new components are fetched from upstream |
+| Inputs | Dependency graphs, manifests/lockfiles, build outputs, or project/application scans | Components requested through protected proxy repositories |
+| Outputs | Policy evaluations, violations, reports, and continuous monitoring per license/integration | Audit results, quarantine, releases/waivers, and repository-level enforcement |
+| Primary users | Developers, AppSec, release/security teams | Repository admins, AppSec, developers/consumers |
+| Value with Nexus | Connects application analysis results with artifact governance | Blocks policy-violating new components before reaching consumers |
 
-Lifecycle giúp trả lời ứng dụng đang chứa rủi ro gì ở các giai đoạn SDLC. Firewall giúp ngăn component mới có rủi ro đi vào proxy repository. Một component đã được cache hoặc ứng dụng đã resolve từ trước vẫn cần được quản lý bằng policy/monitoring tương ứng; không xem Firewall là phép quét lại toàn bộ source code.
+Lifecycle answers what risks an application carries across SDLC stages. Firewall prevents new risky components from entering proxy repositories. Previously cached components or pre-resolved applications still require appropriate policy/monitoring management; do not view Firewall as a full source-code rescan.
 
-### 2.1. Hai luồng kiểm soát
+### 2.1. Two Control Flows
 
 ```mermaid
 flowchart TD
@@ -49,186 +49,186 @@ flowchart TD
     REVIEW -->|Rejected| DENY[Keep blocked]
 ```
 
-Đây là mô hình khái niệm. Các bước và trạng thái chính xác phụ thuộc license, IQ Server version, repository format, policy và integration.
+This is a conceptual model. Exact steps and statuses depend on license, IQ Server version, repository format, policies, and integrations.
 
-## 3. Thành phần và vai trò trong kiến trúc
+## 3. Components and Roles in the Architecture
 
 ### 3.1. Nexus Repository
 
-Nexus là artifact repository manager. Nó cung cấp hosted/proxy/group repositories và là endpoint mà Maven, npm, Docker cùng các client khác sử dụng. Khi bật Firewall, repository được kết nối sẽ gửi thông tin component để IQ Server đánh giá theo policy.
+Nexus is the artifact repository manager. It provides hosted/proxy/group repositories and serves as the endpoint used by Maven, npm, Docker, and other clients. When Firewall is enabled, connected repositories submit component information to IQ Server for policy evaluation.
 
 ### 3.2. Sonatype IQ Server
 
-IQ Server là nền tảng thực thi phía sau Lifecycle và Repository Firewall. Các solution có sẵn trong giao diện và API phụ thuộc license được cài. IQ Server không tự động biến mọi Nexus repository thành điểm enforcement: cần entitlement, kết nối hợp lệ và cấu hình repository được bảo vệ.
+IQ Server is the execution platform behind Lifecycle and Repository Firewall. Solutions available in the UI and API depend on installed licenses. IQ Server does not automatically turn every Nexus repository into an enforcement point: valid entitlements, connectivity, and protected repository configuration are required.
 
-### 3.3. Lifecycle integrations
+### 3.3. Lifecycle Integrations
 
-Lifecycle có thể được tích hợp vào CI/CD, SCM, IDE, build tool hoặc các stage khác theo danh sách hỗ trợ. Integration thực hiện policy evaluation trên ứng dụng/project và trả summary/report hoặc kết quả phù hợp connector. Feature matrix thay đổi theo platform, deployment và phiên bản plugin.
+Lifecycle integrates with CI/CD, SCM, IDEs, build tools, or other stages per the supported list. Integrations evaluate applications/projects against policies and return summaries/reports or connector-specific outcomes. Feature matrices vary by platform, deployment, and plugin version.
 
-### 3.4. Repository Firewall integration
+### 3.4. Repository Firewall Integration
 
-Firewall kết nối artifact repository với IQ Server và đánh giá component được yêu cầu lần đầu qua proxy. Nếu vi phạm policy và cấu hình quarantine/enforcement áp dụng, component bị đưa vào quarantine và không được tải qua proxy đang bảo vệ cho tới khi được xử lý theo workflow.
+Firewall connects artifact repositories to IQ Server and evaluates components first requested via proxies. When a policy violation occurs and quarantine/enforcement applies, the component is quarantined and blocked from download via the protected proxy until resolved through workflow.
 
-Firewall không thay thế role/privilege của Nexus, không thay thế secret scanning trong source và không thay thế kiểm soát release pipeline.
+Firewall does not replace Nexus roles/privileges, source secret scanning, or release pipeline controls.
 
-## 4. Xác minh entitlement và license
+## 4. Verifying Entitlements and Licenses
 
-Không bắt đầu bằng việc cài plugin hoặc bật policy. Trước hết phải xác định chính xác subscription, license file, deployment model và phiên bản từng thành phần.
+Do not start by installing plugins or toggling policies. First confirm the exact subscription, license file, deployment model, and component versions.
 
-### 4.1. Các tình huống entitlement cần phân biệt
+### 4.1. Entitlement Scenarios to Distinguish
 
-Tài liệu Sonatype hiện hành mô tả các điều kiện chính sau cho tích hợp Firewall với Nexus:
+Current Sonatype documentation describes the following primary conditions for integrating Firewall with Nexus:
 
-| Deployment | Entitlement Firewall | Điều kiện hạ tầng được công bố |
+| Deployment | Firewall Entitlement | Published Infrastructure Requirements |
 | --- | --- | --- |
-| Nexus Repository Pro+ Cloud | Firewall nằm trong subscription Pro+ | Sonatype vận hành cloud tenant/IQ integration theo subscription |
-| Nexus Repository Pro Cloud | Cần Repository Firewall license/entitlement bổ sung | Xác nhận IQ tenant được cấp Firewall |
-| Nexus Repository Pro+ self-hosted | Pro+ bao gồm entitlement Firewall từ Nexus Repository 3.97.0 | Cài IQ Server 208+ riêng, áp dụng license Pro+ cho IQ Server và kết nối với Nexus |
-| Nexus Repository Pro self-hosted | Cần Repository Firewall license bổ sung | IQ Server 134+ và Nexus Repository 3.38.1+ theo minimum requirements công bố; cần kết nối và cấu hình repository |
+| Nexus Repository Pro+ Cloud | Firewall included in Pro+ subscription | Sonatype operates cloud tenant/IQ integration per subscription |
+| Nexus Repository Pro Cloud | Requires add-on Repository Firewall license/entitlement | Confirm IQ tenant is licensed for Firewall |
+| Nexus Repository Pro+ self-hosted | Pro+ includes Firewall entitlement starting with Nexus Repository 3.97.0 | Install separate IQ Server 208+, apply Pro+ license to IQ Server, and connect to Nexus |
+| Nexus Repository Pro self-hosted | Requires add-on Repository Firewall license | IQ Server 134+ and Nexus Repository 3.38.1+ per published minimum requirements; requires connection and repository config |
 
-**Lưu ý:** Đây là mức tối thiểu được tài liệu Firewall công bố, không phải khuyến nghị chạy phiên bản cũ. Cần kiểm tra release notes/compatibility của đúng bản và nâng cấp qua đường hỗ trợ. Với Pro+ self-hosted dưới Nexus 3.97.0, tài liệu nêu instance vẫn hoạt động như Nexus Repository Pro cho đến khi nâng cấp theo lộ trình hỗ trợ.
+**Note:** These are minimum versions published in Firewall documentation, not recommendations to run old releases. Check release notes/compatibility for your exact version and upgrade via supported paths. For Pro+ self-hosted below Nexus 3.97.0, documentation states the instance behaves like Nexus Repository Pro until upgraded along the supported path.
 
-### 4.2. Lifecycle entitlement và tích hợp Nexus
+### 4.2. Lifecycle Entitlement and Nexus Integration
 
-Lifecycle là entitlement riêng. Ma trận tích hợp Sonatype công bố rằng Lifecycle integrations cần license; tích hợp Lifecycle với Nexus Repository cần Sonatype Lifecycle hoặc Repository Firewall license cùng Nexus Repository Pro. Điều đó không có nghĩa mọi integration có mọi tính năng, hoặc chỉ cài license là mọi connector tự xuất hiện.
+Lifecycle is a separate entitlement. Sonatype's integration matrix states that Lifecycle integrations require a license; integrating Lifecycle with Nexus Repository requires a Sonatype Lifecycle or Repository Firewall license alongside Nexus Repository Pro. This does not imply every integration supports every feature, or that installing a license makes all connectors appear automatically.
 
-Trước khi mua/triển khai, xác nhận:
+Before purchasing/deploying, confirm:
 
-1. Subscription có Lifecycle, Firewall hay cả hai?
-2. License `.lic` áp dụng cho IQ Server/tenant nào?
-3. Nexus Repository có edition Pro phù hợp không?
-4. Self-hosted IQ Server version có đáp ứng mức tối thiểu và compatibility matrix không?
-5. Plugin/CLI/CI integration version có hỗ trợ CI platform và feature mong muốn không?
-6. Các repository format cần bảo vệ có nằm trong supported ecosystem/proxy list không?
-7. Có entitlement cho namespace confusion protection, policy-compliant component selection, webhook hoặc feature nâng cao cần thiết không?
-8. License có điều kiện số application, user, tenant, node hoặc môi trường theo hợp đồng không?
+1. Does the subscription include Lifecycle, Firewall, or both?
+2. Which IQ Server/tenant does the `.lic` license apply to?
+3. Does Nexus Repository have the appropriate Pro edition?
+4. Does self-hosted IQ Server meet minimum versions and the compatibility matrix?
+5. Do plugin/CLI/CI integration versions support your CI platform and desired features?
+6. Are the repository formats to protect included in the supported ecosystem/proxy list?
+7. Are entitlements included for namespace confusion protection, policy-compliant component selection, webhooks, or advanced features needed?
+8. Does the license enforce contractual limits on applications, users, tenants, nodes, or environments?
 
-### 4.3. Phân biệt license file và phiên bản phần mềm
+### 4.3. Distinguishing License Files from Software Versions
 
-License xác định entitlement; phiên bản xác định khả năng kỹ thuật và compatibility. Hai điều kiện đều phải đúng. License Pro+ không tự làm bản Nexus cũ có feature chỉ được hỗ trợ ở bản mới. Ngược lại, nâng cấp Nexus/IQ Server không tự cấp license cho Lifecycle hoặc Firewall.
+Licenses determine entitlements; software versions determine technical capabilities and compatibility. Both conditions must hold. A Pro+ license does not magically add features to an older Nexus release that were introduced later. Conversely, upgrading Nexus/IQ Server does not grant a license for Lifecycle or Firewall.
 
-Không suy giá license, số seat, số application hoặc feature contract từ một bài hướng dẫn công khai. Những mục thương mại cần được xác nhận trong quote/order form, customer portal hoặc với Sonatype account team.
+Do not infer license pricing, seat counts, application limits, or contract features from public guides. Commercial terms must be verified against quotes/order forms, the customer portal, or your Sonatype account team.
 
-### 4.4. Phiếu kiểm kê license
+### 4.4. License Inventory Sheet
 
-| Dữ liệu | Nơi xác minh | Giá trị cần lưu |
+| Item | Where to Verify | Value to Record |
 | --- | --- | --- |
-| Nexus edition/subscription | License view hoặc customer contract | Community/Pro/Pro+ và entitlement |
+| Nexus edition/subscription | License view or customer contract | Community/Pro/Pro+ and entitlements |
 | Nexus version | About/instance status | Version/build |
 | IQ Server version | IQ Server status | Version/build |
-| IQ Server license | Product license view | Lifecycle/Firewall solution entitlement |
-| Deployment | Cloud/self-hosted | Tenant/instance và region |
+| IQ Server license | Product license view | Lifecycle/Firewall solution entitlements |
+| Deployment | Cloud/self-hosted | Tenant/instance and region |
 | CI integration | Compatibility matrix | Product, plugin/CLI version, supported features |
 | Protected repository | Firewall configuration | Format, repository name, enabled/quarantine |
-| Support owner | Contract/operations | Team và contact |
+| Support owner | Contract/operations | Team and contact |
 
-Giữ bản license ở nơi an toàn; không commit file license hoặc credential IQ vào source control.
+Store license files securely; never commit license files or IQ credentials into source control.
 
-## 5. Khi nào tích hợp Lifecycle?
+## 5. When to Integrate Lifecycle
 
-Lifecycle phù hợp khi tổ chức muốn đánh giá rủi ro dependency ở cấp ứng dụng và trong các giai đoạn SDLC, thay vì chỉ kiểm tra một component tại thời điểm proxy tải về.
+Lifecycle fits organizations seeking dependency risk evaluation at the application level across SDLC stages rather than only inspecting individual components at proxy download time.
 
-Các tình huống điển hình:
+Typical scenarios:
 
-- Pull request/build cần policy evaluation trước khi merge hoặc publish;
-- Release pipeline cần báo cáo violation và quyết định pass/fail theo policy;
-- AppSec cần theo dõi component/version/license trên nhiều application;
-- Security team cần continuous monitoring khi intelligence hoặc policy thay đổi;
-- Developer cần biết dependency nào gây vi phạm và remediation phù hợp.
+- Pull requests/builds require policy evaluation prior to merge or publish;
+- Release pipelines require violation reports and policy pass/fail gates;
+- AppSec needs to track components/versions/licenses across many applications;
+- Security teams need continuous monitoring when intelligence or policies change;
+- Developers need visibility into which dependencies violate policy and appropriate remediation.
 
-### 5.1. Workflow điển hình
+### 5.1. Typical Workflow
 
-1. Xác định application ID và policy trong IQ Server.
-2. Kết nối SCM/build pipeline bằng integration/CLI được hỗ trợ.
-3. Thu thập dependency graph/manifest theo cách integration hỗ trợ.
-4. Gửi evaluation request tới Lifecycle.
-5. Đọc policy result, severity, license và violation details.
-6. Áp dụng quality gate theo policy đã được phê duyệt.
-7. Tạo report/evidence gắn với commit, build và release.
-8. Theo dõi application liên tục nếu license và integration hỗ trợ.
+1. Define the application ID and policies in IQ Server.
+2. Connect SCM/build pipelines using a supported integration/CLI.
+3. Collect dependency graphs/manifests as supported by the integration.
+4. Submit evaluation requests to Lifecycle.
+5. Read policy results, severities, licenses, and violation details.
+6. Enforce quality gates per approved policy.
+7. Generate reports/evidence bound to commits, builds, and releases.
+8. Continuously monitor applications where supported by license and integration.
 
-Không áp dụng một ngưỡng fail toàn cục mà không phân biệt policy, stage và loại application. Thiết kế policy có owner, severity, waiver expiry và hướng remediation.
+Do not enforce one global fail threshold without distinguishing policies, stages, and application types. Design policies with owners, severities, waiver expirations, and remediation guidance.
 
-### 5.2. Ví dụ CI bằng CLI
+### 5.2. CLI CI Example
 
-Ví dụ minh họa cách gọi một CLI integration; binary, flags và authentication phải theo hướng dẫn của đúng version:
+Illustrative example of invoking a CLI integration; exact binaries, flags, and authentication must follow documentation for your exact version:
 
 ```bash
-# Ví dụ khái niệm: dùng CLI được cấp và cấu hình an toàn trong CI.
+# Conceptual example: use the provided CLI configured securely in CI.
 nexus-iq-cli -i application-id ./build-artifact-or-project
 ```
 
-Không coi câu lệnh trên là cú pháp chuẩn cho mọi integration. Một số CI plugin có UI/step configuration riêng; kiểm tra tài liệu Sonatype CLI/CI platform để chọn command và tham số chính xác. Credential nên inject từ secret manager hoặc credential binding của CI.
+Do not treat the command above as universal syntax for every integration. Some CI plugins use dedicated UI/step configurations; consult Sonatype CLI/CI platform documentation for exact commands and flags. Credentials should be injected from secret managers or CI credential bindings.
 
-### 5.3. Policy evaluation không đồng nghĩa firewall quarantine
+### 5.3. Policy Evaluation Does Not Mean Firewall Quarantine
 
-Lifecycle evaluation có thể fail build/release theo policy gate trong pipeline. Kết quả đó không tự động có nghĩa Nexus proxy đã quarantine component. Firewall là capability riêng gắn với repository proxy, policy và quarantine option. Thiết kế phải nêu rõ gate chạy ở đâu và ai xử lý.
+Lifecycle evaluation can fail builds/releases at a pipeline policy gate. That outcome does not automatically mean the Nexus proxy quarantined the component. Firewall is a separate capability tied to proxy repositories, policies, and quarantine options. Designs must specify where each gate runs and who handles it.
 
-## 6. Khi nào tích hợp Repository Firewall?
+## 6. When to Integrate Repository Firewall
 
-Firewall phù hợp khi muốn đánh giá component public được yêu cầu thông qua Nexus proxy trước khi component được phân phối đến developer/build.
+Firewall fits when you want to evaluate public components requested through Nexus proxies before distributing them to developers/builds.
 
-Luồng khái quát:
+High-level flow:
 
-1. Client yêu cầu package/version qua Nexus proxy.
-2. Nexus lấy component từ remote khi cần.
-3. Firewall/IQ Server đánh giá component theo policy của proxy.
-4. Repository lưu kết quả evaluation cho component.
-5. Nếu component vi phạm policy và quarantine được bật, component bị cách ly và không tải được qua proxy đó.
-6. Security team xem violation và quyết định giữ block, waiver hoặc release theo quy trình.
+1. Client requests a package/version through a Nexus proxy.
+2. Nexus fetches the component from remote as needed.
+3. Firewall/IQ Server evaluates the component against the proxy's policies.
+4. Repository stores the evaluation result for the component.
+5. If the component violates policy and quarantine is enabled, it is quarantined and blocked from download through that proxy.
+6. Security reviews violations and decides to keep blocked, waive, or release per workflow.
 
-Firewall tập trung vào component mới đi vào proxy. Tài liệu best practices khuyến nghị cho phép các dependency hiện hữu được build đang dùng trước khi bật enforcement rộng, sau đó ngăn rủi ro mới đi vào repository. Component đã có trong repository khi bật protection có thể được audit; không mặc định tất cả component cũ sẽ bị quarantine.
+Firewall focuses on new components entering proxies. Best practices recommend allowing existing dependencies currently used by builds before enabling broad enforcement, then preventing new risks from entering repositories. Components already present when protection is enabled may be audited; do not assume all existing components are quarantined automatically.
 
-### 6.1. Repository cần bảo vệ
+### 6.1. Repositories to Protect
 
-Chọn đúng proxy repositories theo format/upstream được hỗ trợ. Không bật một cách rộng rồi giả định mọi repository, mọi remote hoặc mọi binary đều được scan tương đương.
+Select exact proxy repositories matching supported formats/upstreams. Do not enable broadly assuming every repository, remote, or arbitrary binary receives identical scanning.
 
-Với mỗi proxy, ghi:
+For each proxy, record:
 
-- Repository name và format;
+- Repository name and format;
 - Remote URL/upstream;
-- Team/application dùng repository;
-- Firewall capability đã kết nối hay chưa;
-- Policy được gán;
-- Quarantine option có bật không;
-- Supported ecosystem/hash hoặc request matching behavior;
-- Waiver owner và notification channel.
+- Teams/applications consuming the repository;
+- Whether the Firewall capability is connected;
+- Assigned policies;
+- Whether the quarantine option is enabled;
+- Supported ecosystem/hash or request-matching behavior;
+- Waiver owner and notification channel.
 
-### 6.2. Hash-based matching và request-based matching
+### 6.2. Hash-Based Matching vs. Request-Based Matching
 
-Firewall không dùng cùng một kiểu nhận diện cho mọi ecosystem. Tài liệu hiện hành nêu hash-based matching cho Maven, npm, PyPI, NuGet, RubyGems và Docker; một số format khác dùng request-based matching. Danh sách package ecosystem và minimum version tiếp tục thay đổi.
+Firewall does not identify every ecosystem identically. Current documentation specifies hash-based matching for Maven, npm, PyPI, NuGet, RubyGems, and Docker; some other formats use request-based matching. Supported ecosystems and minimum versions evolve over time.
 
-Vì vậy PoC phải xác minh:
+Therefore, PoCs must verify:
 
-1. Format/upstream có nằm trong supported list hiện tại không?
-2. Matching dựa trên hash hay request?
-3. Component identifier/version có được nhận diện chính xác?
-4. Metadata/manifest có đủ để đánh giá không?
-5. Component Unknown được xử lý thế nào?
+1. Are formats/upstreams on the current supported list?
+2. Is matching hash-based or request-based?
+3. Are component identifiers/versions accurately recognized?
+4. Is metadata/manifest sufficient for evaluation?
+5. How are Unknown components handled?
 
-Không diễn giải request-based matching là xác minh toàn bộ bytes theo hash. Không xem Raw proxy support là malware scanning tổng quát đối với mọi file tùy ý.
+Do not interpret request-based matching as full byte-level hash verification. Do not treat Raw proxy support as general-purpose malware scanning for arbitrary files.
 
-### 6.3. Quarantine và release
+### 6.3. Quarantine and Release
 
-Khi policy phát hiện component vi phạm và quarantine được cấu hình, client nhận lỗi tải kèm thông tin về component/violation tùy client và integration. Component tiếp tục bị chặn trên proxy được bảo vệ cho tới khi được review và release/waive theo policy.
+When policy detects a violating component and quarantine is configured, clients receive a download error with component/violation details depending on client and integration. The component remains blocked on the protected proxy until reviewed and released/waived per policy.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Ghi component coordinate, version, repository, requester/build và violation.
-2. Kiểm tra evidence: malware, vulnerability, license, integrity hoặc namespace risk.
-3. Xác định component có được sử dụng trong application nào.
-4. Chọn remediation: đổi version, thay dependency, chờ upstream fix hoặc loại package.
-5. Nếu business case chấp nhận rủi ro, yêu cầu waiver có scope, approver, rationale và expiry.
-6. Thực hiện release/waiver qua Firewall workflow được hỗ trợ.
-7. Kiểm tra client tải lại component và audit ghi nhận quyết định.
+1. Record component coordinates, version, repository, requester/build, and violation.
+2. Inspect evidence: malware, vulnerability, license, integrity, or namespace risk.
+3. Identify which applications consume the component.
+4. Choose remediation: upgrade version, swap dependency, wait for upstream fix, or remove package.
+5. If business cases accept risk, request a scoped waiver with approver, rationale, and expiry.
+6. Execute release/waiver through the supported Firewall workflow.
+7. Verify client re-download and audit-log the decision.
 
-Không yêu cầu developer tự bypass proxy bằng cách tải trực tiếp từ Internet. Việc đó làm mất điểm kiểm soát và audit.
+Never tell developers to bypass the proxy by downloading directly from the Internet. That eliminates control points and auditability.
 
-## 7. Kiến trúc tích hợp self-hosted và cloud
+## 7. Self-Hosted and Cloud Integration Architecture
 
-### 7.1. Self-hosted
+### 7.1. Self-Hosted
 
-Một mô hình self-hosted có thể gồm:
+A self-hosted architecture may include:
 
 ```mermaid
 flowchart LR
@@ -240,124 +240,124 @@ flowchart LR
     IQ --> IQDATA[IQ data and configuration]
 ```
 
-Nexus và IQ Server là các thành phần vận hành riêng trong self-hosted Firewall. Cần sizing, TLS, routing, backup, monitoring và upgrade plan cho cả hai. Cấu hình URL, credentials/token và repository connections phải khớp với deployment.
+Nexus and IQ Server are distinct operational components in self-hosted Firewall. Plan sizing, TLS, routing, backups, monitoring, and upgrades for both. URLs, credentials/tokens, and repository connections must align with the deployment.
 
 ### 7.2. Cloud
 
-Với cloud deployment, Sonatype quản lý phần dịch vụ tương ứng và entitlement gắn với tenant/subscription. Không áp dụng checklist cài IQ Server self-hosted cho cloud tenant nếu tài liệu cloud yêu cầu luồng kết nối khác.
+In cloud deployments, Sonatype manages corresponding services and ties entitlements to tenants/subscriptions. Do not apply self-hosted IQ Server setup checklists to cloud tenants if cloud documentation specifies a different connection workflow.
 
-Cloud và self-hosted có thể khác feature parity, plugin availability và responsibility. Kiểm tra deployment-specific documentation và compatibility matrix.
+Cloud and self-hosted deployments can differ in feature parity, plugin availability, and responsibilities. Check deployment-specific documentation and compatibility matrices.
 
-### 7.3. Network và trust
+### 7.3. Network and Trust
 
-Xác minh:
+Verify:
 
-- Nexus có thể kết nối tới IQ Server endpoint bằng TLS;
-- IQ Server có thể truy cập Sonatype intelligence/service cần thiết theo deployment;
-- Proxy/reverse proxy/firewall cho phép các request cần thiết;
-- Certificate chain và hostname hợp lệ;
-- Credential kết nối dùng token/service identity phù hợp, không dùng account cá nhân;
-- Đồng bộ thời gian để correlate request, evaluation và audit;
-- Không expose IQ admin endpoint ra Internet công cộng ngoài kiến trúc được duyệt.
+- Nexus can reach the IQ Server endpoint over TLS;
+- IQ Server can reach required Sonatype intelligence/services per deployment;
+- Proxies/reverse proxies/firewalls permit required traffic;
+- Certificate chains and hostnames are valid;
+- Connection credentials use proper tokens/service identities rather than personal accounts;
+- Clocks are synchronized to correlate requests, evaluations, and audits;
+- IQ admin endpoints are not exposed to the public Internet outside approved architecture.
 
-Với môi trường air-gapped, cần entitlement và quy trình cập nhật intelligence riêng; không giả định một license online mặc nhiên bao gồm giải pháp disconnected. Kiểm tra SAGE/air-gapped licensing và update workflow với Sonatype.
+For air-gapped environments, dedicated entitlements and intelligence update workflows are required; do not assume an online license automatically covers disconnected setups. Check SAGE/air-gapped licensing and update workflows with Sonatype.
 
-## 8. Ma trận chọn Lifecycle, Firewall hay cả hai
+## 8. Matrix: Choosing Lifecycle, Firewall, or Both
 
-| Nhu cầu | Lifecycle | Repository Firewall | Gợi ý |
+| Requirement | Lifecycle | Repository Firewall | Recommendation |
 | --- | --- | --- | --- |
-| Scan application dependency graph trong build | Có | Không phải mục tiêu chính | Lifecycle |
-| Policy gate cho pull request/build/release | Có, tùy integration | Không thay thế build gate | Lifecycle |
-| Ngăn component mới vi phạm đi vào proxy | Không phải điểm enforcement chính | Có | Firewall |
-| Quarantine component tải từ upstream | Không | Có | Firewall |
-| Theo dõi risk ở cấp application liên tục | Có, theo entitlement | Không thay thế application monitoring | Lifecycle |
-| Review/waive component bị quarantine | Không phải workflow chính | Có | Firewall |
-| Kết hợp kiểm soát trước khi cache và trước khi release | Có | Có | Cả hai khi license/workflow cho phép |
+| Scan application dependency graphs in builds | Yes | Not primary goal | Lifecycle |
+| Policy gates for pull requests/builds/releases | Yes, per integration | Does not replace build gates | Lifecycle |
+| Prevent new violating components from entering proxies | Not primary enforcement point | Yes | Firewall |
+| Quarantine components fetched from upstream | No | Yes | Firewall |
+| Continuous risk monitoring at application level | Yes, per entitlement | Does not replace app monitoring | Lifecycle |
+| Review/waive quarantined components | Not primary workflow | Yes | Firewall |
+| Combine pre-cache and pre-release controls | Yes | Yes | Both where licenses/workflows permit |
 
-### 8.1. Mẫu triển khai theo maturity
+### 8.1. Maturity-Based Rollout Pattern
 
-**Giai đoạn 1 — Quan sát:** kết nối, audit repository và chạy Lifecycle evaluation; chưa bật block diện rộng. Kiểm kê dependency hiện hữu và xác nhận false positive.
+**Phase 1 — Observe:** connect, audit repositories, and run Lifecycle evaluations without broad blocking. Inventory existing dependencies and identify false positives.
 
-**Giai đoạn 2 — Enforcement có chọn lọc:** bật quarantine ở một nhóm proxy có owner và consumer xác định; bắt đầu với policy rủi ro cao, có quy trình waiver và thông báo developer.
+**Phase 2 — Selective Enforcement:** enable quarantine on a subset of proxies with clear owners and consumers; start with high-risk policies, waiver workflows, and developer notifications.
 
-**Giai đoạn 3 — Policy gate CI/CD:** dùng Lifecycle integration ở các stage quan trọng, định nghĩa threshold, exception expiry và report.
+**Phase 3 — CI/CD Policy Gates:** enable Lifecycle integrations at key stages, defining thresholds, exception expirations, and reporting.
 
-**Giai đoạn 4 — Mở rộng:** tăng repository/application coverage sau khi đo false positive, latency, waiver volume, blocked component và operational load.
+**Phase 4 — Expand:** broaden repository/application coverage after measuring false positives, latency, waiver volume, blocked components, and operational load.
 
-Không bật tất cả policy block ngay trong ngày đầu cho toàn tổ chức. Các build hiện hữu có thể phụ thuộc version bị đánh giá rủi ro; thay đổi cần migration plan.
+Do not turn on blocking for every policy organization-wide on day one. Existing builds may depend on flagged versions; changes require migration plans.
 
-## 9. License và feature matrix cần đọc thế nào?
+## 9. How to Read License and Feature Matrices
 
-Ma trận feature là tài liệu sống; mỗi row có thể phụ thuộc nhiều điều kiện cùng lúc.
+Feature matrices are living documents; each row may depend on multiple simultaneous conditions.
 
-### 9.1. Phân biệt entitlement theo tên sản phẩm
+### 9.1. Distinguishing Entitlements by Product Name
 
-- **Lifecycle:** cho phép sử dụng các năng lực phân tích và tích hợp tương ứng license Lifecycle.
-- **Repository Firewall:** cấp quyền dùng Firewall capabilities; cần Nexus Repository compatibility và cấu hình IQ Server/artifact repository để có chức năng đầy đủ.
-- **Nexus Repository Pro/Pro+:** entitlement của repository manager và các feature bổ sung; không tự đồng nghĩa có toàn bộ Lifecycle.
-- **Pro+ subscription:** theo tài liệu hiện hành, từ Nexus Repository 3.97.0 Pro+ bao gồm Nexus Repository và Repository Firewall entitlement; self-hosted vẫn cài IQ Server 208+ riêng và kết nối.
+- **Lifecycle:** grants access to analysis and integration capabilities matching the Lifecycle license.
+- **Repository Firewall:** grants Firewall capabilities; requires Nexus Repository compatibility and IQ Server/artifact repository configuration for full functionality.
+- **Nexus Repository Pro/Pro+:** repository manager entitlements and add-on features; does not automatically equate to full Lifecycle.
+- **Pro+ subscription:** per current documentation, starting in Nexus Repository 3.97.0, Pro+ includes both Nexus Repository and Repository Firewall entitlements; self-hosted still installs IQ Server 208+ separately and connects it.
 
-### 9.2. Feature phụ thuộc nhiều điều kiện
+### 9.2. Features Depend on Multiple Conditions
 
-| Feature/workflow | Điều cần xác minh |
+| Feature/Workflow | What to Verify |
 | --- | --- |
 | Lifecycle CI policy evaluation | Lifecycle license, CI platform/plugin version, IQ Server compatibility |
-| Lifecycle + Nexus integration | Lifecycle hoặc Firewall license cùng Nexus Repository Pro theo capability matrix |
-| Firewall quarantine | Firewall entitlement, Nexus/IQ versions, repository connection và quarantine configuration |
-| Namespace confusion protection | Entitlement, Nexus version và format support cụ thể |
-| Policy-compliant component selection | Ecosystem/repository được hỗ trợ, feature entitlement và phiên bản |
-| Automatic quarantine release | Policy/feature availability, version và workflow configuration |
-| Firewall webhooks | Entitlement, version, event support và endpoint security |
-| Hash-based evaluation | Format trong supported list và implementation version |
+| Lifecycle + Nexus integration | Lifecycle or Firewall license with Nexus Repository Pro per capability matrix |
+| Firewall quarantine | Firewall entitlement, Nexus/IQ versions, repository connection, and quarantine configuration |
+| Namespace confusion protection | Entitlement, Nexus version, and specific format support |
+| Policy-compliant component selection | Supported ecosystem/repository, feature entitlement, and version |
+| Automatic quarantine release | Policy/feature availability, version, and workflow configuration |
+| Firewall webhooks | Entitlement, version, event support, and endpoint security |
+| Hash-based evaluation | Format on supported list and implementation version |
 
-Không khái quát feature availability từ một check mark ở sản phẩm khác. Xem capability matrix, release notes và tài liệu từng tính năng.
+Do not generalize feature availability from a check mark under another product. Consult capability matrices, release notes, and individual feature documentation.
 
-### 9.3. Kiểm tra trước khi ký hợp đồng
+### 9.3. Pre-Contract Checks
 
-Đưa use case cụ thể vào yêu cầu báo giá/technical validation:
+Include specific use cases in quote/technical validation requests:
 
-1. Số Nexus instances và deployment model.
-2. Số IQ Server/tenant và môi trường non-production.
-3. Lifecycle analysis stages cần: develop, source, build, stage, continuous monitoring.
-4. Firewall proxy repositories và package formats cần bảo vệ.
-5. Namespace confusion, policy-compliant selection, webhooks, waivers và reporting.
-6. CI platform, SCM, build tool, plugin/CLI version.
-7. Air-gapped/disconnected requirement.
-8. HA, disaster recovery, support/SLA và upgrade assistance.
-9. Term, renewal, entitlement và hạn chế thương mại trong order form.
+1. Number of Nexus instances and deployment model.
+2. Number of IQ Servers/tenants and non-production environments.
+3. Required Lifecycle analysis stages: develop, source, build, stage, continuous monitoring.
+4. Firewall proxy repositories and package formats to protect.
+5. Namespace confusion, policy-compliant selection, webhooks, waivers, and reporting.
+6. CI platforms, SCM, build tools, plugin/CLI versions.
+7. Air-gapped/disconnected requirements.
+8. HA, disaster recovery, support/SLA, and upgrade assistance.
+9. Terms, renewals, entitlements, and commercial limits in order forms.
 
-Sales/contract confirmation và technical support confirmation nên được lưu cùng kiến trúc đã chọn.
+Store sales/contract confirmations and technical support confirmations alongside the selected architecture.
 
-## 10. Thiết kế policy và waiver
+## 10. Designing Policies and Waivers
 
-### 10.1. Policy cần có owner
+### 10.1. Policies Need Owners
 
-Mỗi policy nên nêu:
+Each policy should specify:
 
-- Risk category: malicious, vulnerability, license, integrity, namespace hoặc loại khác;
-- Severity/threshold và stage áp dụng;
+- Risk category: malicious, vulnerability, license, integrity, namespace, or other;
+- Severity/threshold and applicable stage;
 - Component/version scope;
-- Action: monitor, warn, fail build, quarantine hoặc block;
-- Waiver criteria, approver, rationale và expiry;
+- Action: monitor, warn, fail build, quarantine, or block;
+- Waiver criteria, approver, rationale, and expiry;
 - Exception review/renewal;
-- Metric để theo dõi hiệu quả.
+- Metrics to track effectiveness.
 
-Không tạo waiver vô thời hạn chỉ để làm build chạy lại. Waiver cần scope hẹp, có người chịu trách nhiệm và ngày hết hạn.
+Never create indefinite waivers just to unblock builds. Waivers require narrow scope, accountable owners, and expiration dates.
 
-### 10.2. Firewall policy và proxy scope
+### 10.2. Firewall Policies and Proxy Scope
 
-Chọn policy theo repository/proxy được bảo vệ và hành vi dependency. Tài liệu best practices khuyến nghị:
+Select policies per protected repository/proxy and dependency behavior. Best practices recommend:
 
-- Cho phép build lấy dependency hiện hữu trước khi bật enforcement để tránh chặn đột ngột;
-- Bật enforcement có chọn lọc cho proxy repositories được hỗ trợ;
-- Bắt đầu chặn rủi ro rõ ràng như malicious component, integrity concern, critical vulnerability và license bị cấm theo policy tổ chức;
-- Xác định cách xử lý component chưa được intelligence nhận diện;
-- Truyền thông rõ workflow yêu cầu waiver;
-- Tránh xóa thành phần cũ chỉ vì bị phát hiện rủi ro nếu việc đó làm gãy build cũ.
+- Letting builds retrieve existing dependencies before turning on enforcement to prevent sudden breakage;
+- Enabling enforcement selectively on supported proxy repositories;
+- Starting by blocking clear risks such as malicious components, integrity concerns, critical vulnerabilities, and organization-banned licenses;
+- Defining handling for components unrecognized by intelligence;
+- Communicating clear waiver request workflows;
+- Avoiding deletion of legacy components solely due to newly discovered risks if doing so breaks older builds.
 
-Đây là hướng dẫn triển khai chung; ngưỡng và policy cụ thể phải do security/legal/product owner phê duyệt.
+These are general rollout guidelines; exact thresholds and policies must be approved by security/legal/product owners.
 
-### 10.3. Waiver lifecycle
+### 10.3. Waiver Lifecycle
 
 ```mermaid
 flowchart TD
@@ -372,212 +372,212 @@ flowchart TD
     EXPIRE -->|No| MONITOR
 ```
 
-Waiver là chấp nhận rủi ro có điều kiện, không phải sửa kết quả đánh giá hoặc xóa violation. Giữ lại record của approver, scope, lý do, expiry và quyết định review lại.
+A waiver is conditional risk acceptance—not altering evaluation results or erasing violations. Retain records of approvers, scopes, rationales, expirations, and re-review decisions.
 
-## 11. Tích hợp với pipeline CI/CD
+## 11. Integrating with CI/CD Pipelines
 
-### 11.1. Luồng kết hợp
+### 11.1. Combined Flow
 
-1. CI resolve dependency qua Nexus group/proxy đã được bảo vệ.
-2. Firewall đánh giá component mới ở proxy theo policy và quarantine nếu cần.
-3. Build tiếp tục với dependency đã được phục vụ.
-4. Lifecycle đánh giá ứng dụng/build ở stage tích hợp.
-5. Pipeline áp dụng quality gate theo severity/waiver policy.
-6. Release artifact vào hosted repository sau khi qua gate.
-7. Lưu report, application/build ID, commit, artifact digest và decision.
+1. CI resolves dependencies via protected Nexus groups/proxies.
+2. Firewall evaluates new components at the proxy against policy and quarantines if needed.
+3. Build proceeds with served dependencies.
+4. Lifecycle evaluates the application/build at integration stages.
+5. Pipeline enforces quality gates per severity/waiver policies.
+6. Artifacts release into hosted repositories after passing gates.
+7. Store reports, application/build IDs, commits, artifact digests, and decisions.
 
-### 11.2. Phân biệt failure source
+### 11.2. Identifying Failure Sources
 
-| Build failure | Nguồn cần kiểm tra |
+| Build Failure | Where to Check |
 | --- | --- |
-| Dependency download bị chặn | Firewall quarantine/policy hoặc repository access |
-| Lifecycle policy evaluation fail | Lifecycle violation/quality gate |
-| Không kết nối IQ Server | Network, TLS, token, service availability, compatibility |
-| Component Unknown | Ecosystem/proxy không được hỗ trợ hoặc metadata chưa nhận diện |
-| Waiver không có hiệu lực | Scope, expiry, component/version, policy hoặc sync |
-| Build pass nhưng risk vẫn còn | Stage không được scan, integration thiếu dữ liệu hoặc gate không enforce |
+| Dependency download blocked | Firewall quarantine/policy or repository access |
+| Lifecycle policy evaluation failed | Lifecycle violation/quality gate |
+| Cannot connect to IQ Server | Network, TLS, token, service availability, compatibility |
+| Component Unknown | Unsupported ecosystem/proxy or unrecognized metadata |
+| Waiver not taking effect | Scope, expiry, component/version, policy, or sync |
+| Build passes despite lingering risks | Stage unscanned, integration missing data, or gate non-enforcing |
 
-Thông báo lỗi cho developer nên chỉ rõ component, repository, policy, owner và cách yêu cầu review; không chỉ trả mã lỗi chung.
+Error messages to developers should name the component, repository, policy, owner, and how to request a review—never just generic error codes.
 
-### 11.3. Secret và access control
+### 11.3. Secrets and Access Control
 
-- Dùng service identity riêng cho Nexus ↔ IQ và CI ↔ Lifecycle;
-- Lưu token trong secret manager/CI credentials store;
-- Cấp quyền tối thiểu cho account tích hợp;
-- Không commit IQ user token hoặc license file;
-- Mask log và không in Authorization header;
-- Rotate credential theo policy, kiểm tra downtime khi đổi;
-- Restrict network path giữa Nexus, IQ, CI và external service;
-- Audit cấu hình repository, policy, waiver và credential changes.
+- Use dedicated service identities for Nexus ↔ IQ and CI ↔ Lifecycle;
+- Store tokens in secret managers/CI credential stores;
+- Grant least-privilege permissions to integration accounts;
+- Never commit IQ user tokens or license files;
+- Mask logs and never print `Authorization` headers;
+- Rotate credentials per policy, checking for downtime during updates;
+- Restrict network paths across Nexus, IQ, CI, and external services;
+- Audit changes to repositories, policies, waivers, and credentials.
 
-## 12. PoC: tích hợp theo license và nghiệm thu
+## 12. PoC: License-Based Integration and Acceptance
 
-### 12.1. Điều kiện đầu vào
+### 12.1. Entry Criteria
 
-- Nexus version/edition được hỗ trợ;
-- Lifecycle/Firewall entitlement hợp lệ;
-- IQ Server version đáp ứng minimum và compatibility matrix nếu self-hosted;
-- CI platform/client/plugin được hỗ trợ;
-- Maven/npm/Docker proxy lab hoặc ecosystem được Sonatype hỗ trợ;
-- Một bộ dependency test có component sạch, component vi phạm policy và component chưa nhận diện;
-- Account/credential riêng cho operator, developer và integration.
+- Supported Nexus version/edition;
+- Valid Lifecycle/Firewall entitlements;
+- IQ Server version meeting minimum and compatibility matrix if self-hosted;
+- Supported CI platform/client/plugin;
+- Maven/npm/Docker lab proxies or Sonatype-supported ecosystems;
+- A test dependency set containing clean components, policy-violating components, and unrecognized components;
+- Separate accounts/credentials for operators, developers, and integrations.
 
-### 12.2. Bước A — Xác minh license
+### 12.2. Step A — Verify License
 
-1. Ghi Nexus edition/version và deployment model.
-2. Kiểm tra license file/tenant entitlement.
-3. Ghi IQ Server version và solution capabilities.
-4. Đối chiếu minimum requirements và integration matrix.
-5. Xác nhận feature mong muốn bằng tài liệu/hợp đồng.
+1. Record Nexus edition/version and deployment model.
+2. Check license file/tenant entitlements.
+3. Record IQ Server version and solution capabilities.
+4. Cross-check minimum requirements and integration matrix.
+5. Confirm desired features against documentation/contracts.
 
-### 12.3. Bước B — Kết nối IQ Server
+### 12.3. Step B — Connect IQ Server
 
-1. Cài/nhận IQ Server theo deployment model.
-2. Thiết lập TLS, DNS, firewall và service identity.
-3. Kết nối Nexus với IQ Server theo hướng dẫn release.
-4. Xác nhận connection/health.
-5. Chọn repository lab để bảo vệ.
+1. Install/provision IQ Server per deployment model.
+2. Configure TLS, DNS, firewalls, and service identities.
+3. Connect Nexus to IQ Server per release instructions.
+4. Verify connection/health.
+5. Select lab repositories to protect.
 
-Không triển khai lệnh/API từ tài liệu version khác nếu chưa đối chiếu; UI, endpoint và token workflow có thể khác.
+Do not run commands/APIs from another version's documentation without verifying; UI, endpoints, and token workflows can differ.
 
-### 12.4. Bước C — Audit trước enforcement
+### 12.4. Step C — Audit Before Enforcement
 
-1. Bật capability/audit trên proxy lab.
-2. Cho consumer tải một tập dependency đại diện.
-3. Review component results và unknowns.
-4. Xác định dependency hiện hữu của ứng dụng.
-5. Điều chỉnh policy và thông báo developer.
+1. Enable capability/audit on lab proxies.
+2. Have consumers download a representative set of dependencies.
+3. Review component results and unknowns.
+4. Identify the application's existing dependencies.
+5. Tune policies and notify developers.
 
-### 12.5. Bước D — Quarantine test
+### 12.5. Step D — Quarantine Test
 
-1. Chọn component lab có violation rõ và được phép thử.
-2. Cấu hình policy action/quarantine trên proxy test.
-3. Request component bằng client consumer.
-4. Xác nhận client không tải được qua proxy khi component bị quarantine.
-5. Kiểm tra Firewall result/audit.
-6. Tạo waiver có scope/expiry trong lab, release qua workflow hỗ trợ.
-7. Tải lại và xác nhận kết quả/audit.
+1. Select a safe lab component with a clear test violation.
+2. Configure policy action/quarantine on the test proxy.
+3. Request the component with a consumer client.
+4. Confirm the client cannot download through the proxy while quarantined.
+5. Inspect Firewall results/audits.
+6. Create a scoped/expiring waiver in the lab, releasing via supported workflow.
+7. Re-download and verify results/audits.
 
-### 12.6. Bước E — Lifecycle CI test
+### 12.6. Step E — Lifecycle CI Test
 
-1. Kết nối CLI/plugin được hỗ trợ với application ID.
-2. Chạy evaluation trên build sample.
-3. Xác nhận report/violation.
-4. Thử build pass và build fail theo policy lab.
-5. Thử waiver và expiry nếu workflow hỗ trợ.
-6. Lưu build ID, commit, policy result và report reference.
+1. Connect a supported CLI/plugin to an application ID.
+2. Run evaluation on a sample build.
+3. Verify reports/violations.
+4. Test both passing and failing builds per lab policy.
+5. Test waivers and expiration if supported by workflow.
+6. Store build ID, commit, policy result, and report reference.
 
-### 12.7. Bước F — Bảng nghiệm thu
+### 12.7. Step F — Acceptance Table
 
-| Kiểm tra | Kết quả cần đạt | Evidence |
+| Check | Expected Result | Evidence |
 | --- | --- | --- |
-| License entitlement | Có entitlement cho đúng feature/deployment | License/contract reference |
-| Version compatibility | Nexus/IQ/plugin nằm trong matrix hỗ trợ | Version inventory |
-| IQ connectivity | Nexus kết nối ổn định, TLS hợp lệ | Health/connection evidence |
-| Proxy audit | Component được đánh giá theo repository policy | Firewall result |
-| Quarantine | Component vi phạm bị chặn qua proxy | Client error + quarantine record |
-| Waiver/release | Approved waiver xử lý đúng scope/expiry | Approval/audit record |
-| Lifecycle evaluation | CI gửi evaluation và nhận result | CI log/report reference |
-| Quality gate | Policy fail/pass đúng tình huống | Pipeline run |
-| Developer workflow | Thông báo và remediation rõ ràng | Runbook/test feedback |
-| Recovery | Restore/reconnect theo runbook | Recovery test record |
+| License entitlement | Entitlement exists for exact features/deployment | License/contract reference |
+| Version compatibility | Nexus/IQ/plugins within supported matrix | Version inventory |
+| IQ connectivity | Stable Nexus connection, valid TLS | Health/connection evidence |
+| Proxy audit | Components evaluated per repository policy | Firewall result |
+| Quarantine | Violating components blocked through proxy | Client error + quarantine record |
+| Waiver/release | Approved waivers process with exact scope/expiry | Approval/audit record |
+| Lifecycle evaluation | CI submits evaluations and receives results | CI log/report reference |
+| Quality gate | Policies fail/pass as expected | Pipeline run |
+| Developer workflow | Clear notifications and remediation paths | Runbook/test feedback |
+| Recovery | Restore/reconnect per runbook | Recovery test record |
 
-**Tiêu chí đạt:** entitlement và version đã xác minh; proxy quarantine hoạt động trên format được hỗ trợ; Lifecycle evaluation và CI gate hoạt động theo policy; waiver có audit; developer có đường xử lý khi component bị chặn.
+**Pass Criteria:** entitlements and versions verified; proxy quarantine operates on supported formats; Lifecycle evaluations and CI gates work per policy; waivers are audited; developers have a clear remediation path when components are blocked.
 
-## 13. Vận hành, giám sát và xử lý sự cố
+## 13. Operations, Monitoring, and Troubleshooting
 
-### 13.1. Chỉ số nên theo dõi
+### 13.1. Metrics to Monitor
 
-- Số proxy repositories được bảo vệ;
-- Số component được audit và quarantine;
-- Violation theo loại/severity;
-- Waiver open, expired và thời gian xử lý;
-- Build failure do Firewall so với Lifecycle;
-- IQ connectivity/latency và evaluation errors;
-- Component Unknown theo ecosystem;
-- Thời gian từ quarantine đến quyết định;
-- Tác động lên thời gian resolve dependency/build;
+- Number of protected proxy repositories;
+- Number of audited and quarantined components;
+- Violations by type/severity;
+- Open waivers, expired waivers, and resolution turnaround time;
+- Build failures caused by Firewall vs. Lifecycle;
+- IQ connectivity/latency and evaluation errors;
+- Unknown components by ecosystem;
+- Time from quarantine to decision;
+- Impact on dependency resolution/build duration;
 - Version/plugin/compatibility drift.
 
-### 13.2. Lỗi thường gặp
+### 13.2. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không thấy Firewall feature dù có Pro license | Thiếu Firewall entitlement hoặc IQ connection | Xác minh license bổ sung, version và connection |
-| Pro+ chưa bật Firewall trên self-hosted | Nexus dưới 3.97 hoặc IQ dưới 208 | Kiểm tra upgrade path/version, cài IQ riêng và áp dụng license |
-| Nexus không kết nối IQ Server | DNS/TLS/firewall/token/URL sai | Kiểm tra network, certificate, endpoint và service credential |
-| Firewall audit có nhưng không quarantine | Quarantine option chưa bật hoặc policy action chưa đúng | Kiểm tra capability/policy từng proxy |
-| Dependency cũ bị block ngoài dự kiến | Enforcement bật trước khi đánh giá dependency hiện hữu | Audit baseline và điều chỉnh rollout theo best practices |
-| Component Unknown nhiều | Proxy/format không được hỗ trợ hoặc component chưa nhận diện | Kiểm tra supported source list và metadata |
-| CI fail nhưng Firewall không có violation | Lifecycle evaluation hoặc build integration fail | Xác định stage, application ID và IQ result |
-| Build tải được dependency dù policy phải fail | CI gate không enforce, proxy khác hoặc cache ngoài Nexus | Kiểm tra endpoint thực, stage và cache |
-| Waiver không release component | Sai component/version/scope, expiry hoặc policy | Đối chiếu waiver record và repository result |
-| Plugin/CLI không có feature mong muốn | Version/deployment không có capability | Đối chiếu compatibility matrix và release notes |
-| Quarantine gây gián đoạn nhiều team | Policy quá rộng hoặc rollout không có baseline | Thu hẹp scope, truyền thông, xử lý waiver và đánh giá impact |
+| Firewall feature missing despite Pro license | Missing Firewall entitlement or IQ connection | Verify add-on license, versions, and connection |
+| Pro+ does not enable Firewall on self-hosted | Nexus below 3.97 or IQ below 208 | Check upgrade paths/versions, install separate IQ, apply license |
+| Nexus cannot connect to IQ Server | Wrong DNS/TLS/firewall/token/URL | Check network, certificates, endpoint, and service credentials |
+| Firewall audits but does not quarantine | Quarantine option disabled or wrong policy action | Check capability/policy per proxy |
+| Legacy dependencies unexpectedly blocked | Enforcement enabled before evaluating existing dependencies | Audit baseline and adjust rollout per best practices |
+| Many Unknown components | Unsupported proxy/format or unrecognized components | Check supported source list and metadata |
+| CI fails without Firewall violations | Lifecycle evaluation or build integration failed | Identify stage, application ID, and IQ result |
+| Build downloads dependencies despite failing policy | CI gate not enforcing, alternate proxy, or non-Nexus cache | Check actual endpoint, stage, and caches |
+| Waiver does not release component | Wrong component/version/scope, expired, or other policy | Cross-check waiver record and repository results |
+| Plugin/CLI lacks expected feature | Version/deployment lacks capability | Check compatibility matrix and release notes |
+| Quarantine disrupts multiple teams | Overly broad policy or rollout lacked baseline | Narrow scope, communicate, process waivers, assess impact |
 
-### 13.3. Cây quyết định khi build lỗi
+### 13.3. Build Failure Decision Tree
 
-1. Dependency download bị từ chối từ Nexus proxy? Kiểm tra repository result/quarantine trước.
-2. Firewall có violation? Xác định policy, component và waiver workflow.
-3. Không có Firewall result? Kiểm tra proxy có được bảo vệ và format/upstream có hỗ trợ.
-4. Build qua bước dependency nhưng Lifecycle gate fail? Đọc application evaluation/report.
-5. Không có evaluation? Kiểm tra plugin/CLI, application ID, network, credential và version compatibility.
-6. Endpoint thực có phải Nexus group/proxy được bảo vệ? Kiểm tra mirror, alternate registry, local cache và direct Internet fallback.
+1. Dependency download rejected from Nexus proxy? Check repository results/quarantine first.
+2. Firewall violation present? Identify policy, component, and waiver workflow.
+3. No Firewall result? Verify the proxy is protected and format/upstream is supported.
+4. Build passed dependency step but Lifecycle gate failed? Read application evaluation/report.
+5. No evaluation found? Check plugin/CLI, application ID, network, credentials, and version compatibility.
+6. Is the actual endpoint a protected Nexus group/proxy? Check mirrors, alternate registries, local caches, and direct Internet fallbacks.
 
-## 14. Trách nhiệm vận hành
+## 14. Operational Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| License/procurement owner | Xác nhận subscription, renewal, entitlement và hợp đồng |
-| Nexus administrator | Cấu hình repository, connection, proxy protection và availability |
-| IQ/Lifecycle administrator | Quản lý policy, application, integration, intelligence connection |
-| AppSec | Risk threshold, violation review, waiver approval và metrics |
-| Developer team | Remediate dependency, cập nhật lockfile và tuân thủ proxy |
-| CI/CD owner | Tích hợp stage, service identity, quality gate và evidence |
-| Platform/SRE | Network, TLS, sizing, backup, monitoring và recovery |
+| License/procurement owner | Verify subscriptions, renewals, entitlements, and contracts |
+| Nexus administrator | Configure repositories, connections, proxy protection, and availability |
+| IQ/Lifecycle administrator | Manage policies, applications, integrations, and intelligence connections |
+| AppSec | Risk thresholds, violation reviews, waiver approvals, and metrics |
+| Developer team | Remediate dependencies, update lockfiles, and comply with proxies |
+| CI/CD owner | Integrate stages, service identities, quality gates, and evidence |
+| Platform/SRE | Network, TLS, sizing, backups, monitoring, and recovery |
 
-Phân tách owner giúp tránh việc một người vừa thay policy, tự phê duyệt waiver và bỏ qua gate mà không có audit.
+Separating owners prevents one person from altering policies, self-approving waivers, and bypassing gates without audit oversight.
 
-## 15. Checklist trước khi triển khai production
+## 15. Pre-Production Checklist
 
-- [ ] Đã xác định rõ nhu cầu: SDLC evaluation, proxy enforcement hoặc cả hai.
-- [ ] License/entitlement được xác nhận trong hợp đồng/tenant.
-- [ ] Nexus edition/version đáp ứng yêu cầu.
-- [ ] IQ Server version và deployment model tương thích.
-- [ ] Cloud/self-hosted requirements không bị trộn lẫn.
-- [ ] CI plugin/CLI/platform nằm trong integrations compatibility matrix.
-- [ ] Package ecosystem/proxy upstream nằm trong supported list hiện hành.
-- [ ] TLS, DNS, firewall và service identity đã kiểm thử.
-- [ ] Repository cần bảo vệ được xác định rõ.
-- [ ] Đã audit dependency baseline trước enforcement rộng.
-- [ ] Policy có owner, severity, action và waiver expiry.
-- [ ] Developer biết component bị quarantine sẽ yêu cầu review ở đâu.
-- [ ] Lifecycle gate chạy ở đúng stage và fail/pass đúng policy.
-- [ ] Firewall quarantine test thành công trên proxy lab.
-- [ ] Không có đường vòng tải trực tiếp ngoài Nexus.
-- [ ] Log, report, digest và CI evidence được lưu an toàn.
-- [ ] Metrics, alert, backup/restore và upgrade plan sẵn sàng.
-- [ ] Có kế hoạch rollback/quarantine disable có kiểm soát nếu ảnh hưởng nghiêm trọng.
+- [ ] Clearly defined scope: SDLC evaluation, proxy enforcement, or both.
+- [ ] Licenses/entitlements confirmed in contract/tenant.
+- [ ] Nexus edition/version meets requirements.
+- [ ] IQ Server version and deployment model are compatible.
+- [ ] Cloud and self-hosted requirements are not mixed up.
+- [ ] CI plugins/CLI/platforms appear in the integrations compatibility matrix.
+- [ ] Package ecosystems/proxy upstreams are on the current supported list.
+- [ ] TLS, DNS, firewalls, and service identities tested.
+- [ ] Target repositories to protect clearly identified.
+- [ ] Dependency baseline audited before broad enforcement.
+- [ ] Policies include owners, severities, actions, and waiver expirations.
+- [ ] Developers know where to request review for quarantined components.
+- [ ] Lifecycle gates run at the right stages and pass/fail per policy.
+- [ ] Firewall quarantine tested successfully on a lab proxy.
+- [ ] No direct bypass paths outside Nexus exist.
+- [ ] Logs, reports, digests, and CI evidence stored securely.
+- [ ] Metrics, alerts, backup/restore, and upgrade plans ready.
+- [ ] Controlled rollback/quarantine-disable plan exists for severe disruptions.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-Đối chiếu tài liệu Sonatype hiện hành và phiên bản thực tế trước khi triển khai:
+Verify against current Sonatype documentation and your exact versions prior to deployment:
 
-1. [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html): edition và entitlement của Nexus Repository, bao gồm Pro+.
-2. [Sonatype Repository Firewall](https://help.sonatype.com/en/repository-firewall.html): mục tiêu Firewall, điều kiện deployment, IQ/Nexus minimum version và ecosystem được hỗ trợ.
-3. [Getting Started with Self-Hosted Repository Firewall](https://help.sonatype.com/en/repository-firewall-getting-started.html): cài IQ Server, license và kết nối Nexus.
-4. [Getting Started with Repository Firewall Cloud](https://help.sonatype.com/en/getting-started-with-repository-firewall-cloud.html): luồng cloud deployment.
-5. [License and Features](https://help.sonatype.com/en/licensing-and-features.html): license và feature matrix.
-6. [Integrations Capability Matrix](https://help.sonatype.com/en/integrations-compatibility.html): Lifecycle integrations theo platform/deployment và điều kiện license.
-7. [Repository Results View](https://help.sonatype.com/en/repository-results-view.html): component request, evaluation và kết quả proxy.
-8. [Firewall Quarantine](https://help.sonatype.com/en/firewall-quarantine.html): trạng thái quarantine và waiver/release.
-9. [Repository Firewall Best Practices](https://help.sonatype.com/en/repository-firewall-best-practices.html): rollout enforcement, proxy scope, quarantine và waiver guidance.
-10. [Sonatype CI and CLI Integrations](https://help.sonatype.com/en/ci-and-cli-integrations.html): policy evaluation qua CLI/CI.
+1. [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html): Nexus Repository editions and entitlements, including Pro+.
+2. [Sonatype Repository Firewall](https://help.sonatype.com/en/repository-firewall.html): Firewall purpose, deployment requirements, IQ/Nexus minimum versions, and supported ecosystems.
+3. [Getting Started with Self-Hosted Repository Firewall](https://help.sonatype.com/en/repository-firewall-getting-started.html): installing IQ Server, licensing, and connecting Nexus.
+4. [Getting Started with Repository Firewall Cloud](https://help.sonatype.com/en/getting-started-with-repository-firewall-cloud.html): cloud deployment workflow.
+5. [License and Features](https://help.sonatype.com/en/licensing-and-features.html): license and feature matrix.
+6. [Integrations Capability Matrix](https://help.sonatype.com/en/integrations-compatibility.html): Lifecycle integrations by platform/deployment and license conditions.
+7. [Repository Results View](https://help.sonatype.com/en/repository-results-view.html): component requests, evaluations, and proxy results.
+8. [Firewall Quarantine](https://help.sonatype.com/en/firewall-quarantine.html): quarantine states and waivers/releases.
+9. [Repository Firewall Best Practices](https://help.sonatype.com/en/repository-firewall-best-practices.html): enforcement rollout, proxy scope, quarantine, and waiver guidance.
+10. [Sonatype CI and CLI Integrations](https://help.sonatype.com/en/ci-and-cli-integrations.html): policy evaluation via CLI/CI.
 
-Entitlement, supported ecosystems và feature matrix có thể thay đổi. Dùng bản hợp đồng/tenant và tài liệu phát hành tại thời điểm mua/triển khai để chốt quyết định cuối cùng.
+Entitlements, supported ecosystems, and feature matrices may change. Use your contract/tenant and release documentation at the time of purchase/deployment to finalize decisions.
 
-## 17. Tổng kết
+## 17. Summary
 
-Lifecycle và Repository Firewall cùng giảm rủi ro dependency nhưng hoạt động ở các điểm khác nhau. Lifecycle đánh giá ứng dụng/component trong các stage SDLC và có thể làm quality gate trong CI; Repository Firewall kiểm soát component mới đi qua proxy repository, audit và quarantine khi policy yêu cầu. Tích hợp cả hai tạo lớp kiểm soát từ lúc dependency đi vào repository đến lúc ứng dụng được build và phát hành.
+Lifecycle and Repository Firewall both reduce dependency risk, yet operate at different control points. Lifecycle evaluates applications/components across SDLC stages and can serve as a CI quality gate; Repository Firewall inspects new components flowing through proxy repositories, auditing and quarantining when policy dictates. Integrating both builds layered controls from the moment a dependency enters a repository until an application is built and released.
 
-Quyết định triển khai phải bắt đầu bằng license/entitlement, deployment model, Nexus/IQ version, supported ecosystem và CI integration matrix. Với self-hosted Pro+ từ Nexus Repository 3.97.0, Firewall entitlement được bao gồm nhưng IQ Server 208+ vẫn phải cài riêng và kết nối; self-hosted Pro cần entitlement Firewall bổ sung cùng các minimum version được công bố. Sau khi xác minh license, hãy audit baseline, bật quarantine theo giai đoạn, thiết lập waiver có expiry và đo tác động đến developer/build. PoC chỉ đạt khi policy evaluation, proxy enforcement, readback, audit và quy trình xử lý violation đều hoạt động bằng workflow thực tế.
+Deployment decisions must begin with licenses/entitlements, deployment models, Nexus/IQ versions, supported ecosystems, and CI integration matrices. With self-hosted Pro+ starting in Nexus Repository 3.97.0, Firewall entitlement is included, though IQ Server 208+ must still be installed separately and connected; self-hosted Pro requires an add-on Firewall entitlement alongside published minimum versions. After verifying licenses, audit baselines, roll out quarantine in phases, establish expiring waivers, and measure developer/build impact. A PoC succeeds only when policy evaluation, proxy enforcement, readback, auditing, and violation handling all work in real workflows.

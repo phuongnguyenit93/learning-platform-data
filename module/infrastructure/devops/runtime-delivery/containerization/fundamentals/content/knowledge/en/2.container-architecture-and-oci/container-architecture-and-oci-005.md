@@ -1,50 +1,50 @@
-# OCI Image Specification và cấu trúc trao đổi image
+# OCI Image Specification and Image Exchange Structure
 
-OCI Image Specification định nghĩa cách biểu diễn một image container: image gồm những đối tượng nào, các đối tượng tham chiếu lẫn nhau ra sao, cách mô tả hệ điều hành và kiến trúc đích, cũng như cách định danh nội dung bằng digest. Nhờ có cấu trúc chung, công cụ build, registry và runtime từ nhiều nhà cung cấp có thể trao đổi image theo cùng một định dạng.
+The OCI Image Specification defines how a container image is represented: which objects make up an image, how those objects reference each other, how the target operating system and architecture are described, and how content is identified by digest. Because of this common structure, build tools, registries, and runtimes from multiple vendors can exchange images in a uniform format.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, ta học cách image, layers và runtime đóng gói, cô lập ứng dụng; đồng thời thực hành phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. OCI là nền tảng quan trọng cho chuỗi công việc này: nó giúp xác định chính xác gói phần mềm được build và chuyển giao giữa các môi trường.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, we learn how images, layers, and runtimes package and isolate applications, while practicing distributing and running images and managing networking, storage, resources, security, and deployment lifecycles. OCI is a vital foundation for this workflow: it helps identify the exact software package built and handed off across environments.
 
-## 1. OCI chuẩn hóa những phần nào?
+## 1. What Does OCI Standardize?
 
-Open Container Initiative (OCI) duy trì một nhóm đặc tả liên quan đến container. Ba đặc tả thường gặp có phạm vi khác nhau:
+The Open Container Initiative (OCI) maintains a set of container-related specifications. Three common specifications cover distinct scopes:
 
-| Đặc tả | Phạm vi | Câu hỏi được trả lời |
+| Specification | Scope | Question Answered |
 |---|---|---|
-| OCI Image Specification | Cấu trúc và nội dung image | Image được biểu diễn bằng manifest, config và layer như thế nào? |
-| OCI Distribution Specification | Trao đổi image và artifact qua registry | Client push, pull và truy xuất nội dung theo tag hoặc digest ra sao? |
-| OCI Runtime Specification | Cấu hình và vòng đời thực thi container | Runtime nhận root filesystem và cấu hình tiến trình để tạo container như thế nào? |
+| OCI Image Specification | Image structure and contents | How is an image represented using manifests, configs, and layers? |
+| OCI Distribution Specification | Exchanging images and artifacts via registries | How do clients push, pull, and fetch content by tag or digest? |
+| OCI Runtime Specification | Container execution configuration and lifecycle | How does a runtime accept a root filesystem and process config to create a container? |
 
-Ba đặc tả liên kết với nhau trong quy trình triển khai nhưng không thay thế nhau. Image Specification mô tả định dạng nội dung. Distribution Specification mô tả giao thức phân phối nội dung đó qua registry. Runtime Specification mô tả cách khởi chạy môi trường thực thi sau khi image được lấy về và chuẩn bị.
+The three specifications connect within the deployment pipeline without replacing one another. The Image Specification describes the content format. The Distribution Specification describes the protocol for distributing that content through a registry. The Runtime Specification describes how to launch the execution environment after the image is fetched and prepared.
 
-Ví dụ, công cụ build tạo image tương thích OCI; registry lưu và phân phối các blob của image; runtime giải nén các layer thành root filesystem, thiết lập môi trường chạy và khởi chạy tiến trình. Một công cụ có thể hỗ trợ nhiều định dạng hoặc giao thức, vì vậy không nên đồng nhất OCI với một sản phẩm container cụ thể.
+For example, a build tool creates an OCI-compatible image; a registry stores and distributes the image blobs; a runtime unpacks layers into a root filesystem, sets up the run environment, and launches the process. A tool may support multiple formats or protocols, so OCI should not be equated with a single container product.
 
-## 2. Image OCI là một đồ thị các đối tượng có định danh nội dung
+## 2. An OCI Image Is a Graph of Content-Addressed Objects
 
-Image OCI không nhất thiết là một file đơn chứa toàn bộ ứng dụng. Nó là một tập hợp các đối tượng liên kết với nhau bằng descriptor. Những đối tượng chính gồm:
+An OCI image is not necessarily a single file containing the entire application. It is a collection of objects linked together by descriptors. The main objects include:
 
-- **Image index:** tùy chọn, thường dùng để nhóm nhiều image manifest theo nền tảng như Linux/amd64, Linux/arm64 hoặc Windows/amd64.
-- **Image manifest:** mô tả một image cụ thể, trỏ đến cấu hình image và danh sách layer.
-- **Image configuration:** chứa thông tin hệ điều hành, kiến trúc, cấu hình mặc định khi chạy và danh sách DiffID của root filesystem.
-- **Filesystem layers:** các thay đổi filesystem được đóng gói dưới dạng archive và có thể được nén.
-- **Descriptor:** mô tả cách truy xuất một đối tượng, gồm media type, digest và kích thước; tùy ngữ cảnh còn có thể có platform, annotation hoặc thông tin liên quan.
+- **Image index:** optional, commonly used to group multiple image manifests by platform such as Linux/amd64, Linux/arm64, or Windows/amd64.
+- **Image manifest:** describes a specific image, pointing to the image configuration and list of layers.
+- **Image configuration:** contains target OS, architecture, default runtime configuration, and the list of root filesystem DiffIDs.
+- **Filesystem layers:** filesystem changes packaged as archives, optionally compressed.
+- **Descriptor:** describes how to retrieve an object, including media type, digest, and size; depending on context, it may also contain platform, annotations, or related fields.
 
-Các đối tượng được nối với nhau bằng digest. Vì digest được tính từ nội dung byte của đối tượng, một đối tượng có thể được nhận diện và kiểm tra tính toàn vẹn mà không cần phụ thuộc vào tên file hoặc vị trí lưu trữ. Đây là mô hình content-addressable storage.
+Objects are linked together via digests. Because a digest is computed from an object's raw bytes, an object can be identified and integrity-checked independently of filename or storage location. This is the content-addressable storage model.
 
-### 2.1. Descriptor: liên kết đến nội dung
+### 2.1. Descriptor: Link to Content
 
-Descriptor là cấu trúc tham chiếu cơ bản trong Image Specification. Một descriptor thông thường có các trường:
+A descriptor is the fundamental reference structure in the Image Specification. A typical descriptor has these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| **mediaType** | Loại nội dung và định dạng của đối tượng được tham chiếu |
-| **digest** | Định danh nội dung, thường dùng thuật toán SHA-256 |
-| **size** | Kích thước đối tượng tính bằng byte |
-| **urls** | Các URL thay thế để tải nội dung, nếu được cung cấp |
-| **annotations** | Metadata dạng key-value gắn với descriptor |
-| **platform** | Hệ điều hành, kiến trúc và thông tin nền tảng; thường xuất hiện trong descriptor của index |
-| **artifactType** | Gợi ý loại artifact trong các trường hợp có liên quan |
+| **mediaType** | Content type and format of the referenced object |
+| **digest** | Content identifier, typically using SHA-256 |
+| **size** | Size of the object in bytes |
+| **urls** | Alternative URLs for downloading the content, if provided |
+| **annotations** | Key-value metadata attached to the descriptor |
+| **platform** | OS, architecture, and platform details; typically appears in descriptors within an index |
+| **artifactType** | Hint indicating artifact type in relevant scenarios |
 
-Ví dụ descriptor rút gọn:
+Simplified descriptor example:
 
 ~~~json
 {
@@ -54,13 +54,13 @@ Ví dụ descriptor rút gọn:
 }
 ~~~
 
-Digest trong ví dụ chỉ là giá trị minh họa, không trỏ đến một config blob thực tế. Trong image thật, digest phải khớp chính xác với byte của đối tượng được tải về; size cũng phải khớp số byte nhận được. Client có thể dùng cả hai thông tin để phát hiện nội dung bị thiếu hoặc bị thay đổi.
+The digest in the example is an illustrative value and does not point to a real config blob. In a real image, the digest must match the exact bytes of the downloaded object; the size must also match the byte count received. Clients can use both pieces of information to detect missing or altered content.
 
-**mediaType** cũng quan trọng. Nó cho biết client phải diễn giải byte nhận được theo cấu trúc nào. Một JSON manifest, JSON config và một tar layer là những loại nội dung khác nhau dù tất cả đều được tham chiếu bằng descriptor.
+**mediaType** is also important. It tells the client what structure to use to interpret the received bytes. A JSON manifest, a JSON config, and a tar layer are different kinds of content even though all are referenced via descriptors.
 
-### 2.2. Image manifest: mô tả một image cho một nền tảng
+### 2.2. Image Manifest: Describing One Image for One Platform
 
-Image manifest là điểm nối trung tâm của một image cụ thể. Manifest thường có **schemaVersion**, **mediaType**, descriptor của config, danh sách descriptor của layers và có thể có annotations hoặc subject.
+The image manifest is the central hub of a specific image. A manifest typically contains **schemaVersion**, **mediaType**, the config descriptor, the list of layer descriptors, and optionally annotations or a subject.
 
 ~~~json
 {
@@ -86,29 +86,29 @@ Image manifest là điểm nối trung tâm của một image cụ thể. Manife
 }
 ~~~
 
-Các digest trong ví dụ là placeholder có hình thức minh họa, không phải nội dung có thể pull. Manifest cho biết:
+The digests in this example are illustrative placeholders, not pullable content. The manifest specifies:
 
-- Config blob nào cung cấp metadata và cấu hình mặc định của image.
-- Những layer nào hợp thành filesystem.
-- Media type và kích thước của từng blob.
+- Which config blob supplies the image's metadata and default configuration.
+- Which layers compose the filesystem.
+- The media type and size of each blob.
 
-Danh sách **layers** được sắp theo thứ tự áp dụng từ lớp nền đến lớp trên cùng. Runtime hoặc công cụ giải nén dùng thứ tự này để dựng filesystem cuối cùng. Manifest không chứa trực tiếp toàn bộ byte của config hay layer; nó tham chiếu đến các blob bằng descriptor.
+The **layers** list is ordered from the base layer to the top layer for application. Runtimes or unpacking tools use this order to construct the final filesystem. The manifest does not embed the full bytes of the config or layers directly; it references those blobs via descriptors.
 
-Trường **subject** có thể liên kết một manifest với một đối tượng khác, chẳng hạn image mà một artifact liên quan đang mô tả. **annotations** cung cấp metadata mở rộng. Các trường này hữu ích trong hệ sinh thái artifact, chữ ký hoặc SBOM, nhưng không nên hiểu rằng manifest tự chứa toàn bộ cơ chế xác minh danh tính hay chính sách tin cậy.
+The **subject** field can link a manifest to another object, such as the image an associated artifact describes. **annotations** provide extended metadata. These fields are useful in artifact, signature, or SBOM ecosystems, though you should not assume the manifest itself contains all identity verification or trust policy mechanisms.
 
-### 2.3. Image configuration: metadata và cấu hình chạy mặc định
+### 2.3. Image Configuration: Metadata and Default Runtime Settings
 
-Config blob là một tài liệu JSON mô tả đặc tính của image. Các trường thường gặp gồm:
+The config blob is a JSON document describing the properties of the image. Common fields include:
 
-- **created** và **author**: thời điểm tạo và thông tin tác giả nếu được cung cấp.
-- **architecture**, **os**, **os.version**, **os.features** và **variant**: nền tảng mà image hướng đến.
-- **config**: cấu hình mặc định như **User**, **Env**, **Entrypoint**, **Cmd**, **WorkingDir**, **ExposedPorts**, **Volumes**, **Labels** và **StopSignal**.
-- **rootfs**: loại filesystem và danh sách **diff_ids** tương ứng với các layer đã giải nén.
-- **history**: thông tin lịch sử build; một số mục lịch sử có thể không tạo thêm filesystem layer.
+- **created** and **author**: creation timestamp and author information if supplied.
+- **architecture**, **os**, **os.version**, **os.features**, and **variant**: target platform of the image.
+- **config**: default settings such as **User**, **Env**, **Entrypoint**, **Cmd**, **WorkingDir**, **ExposedPorts**, **Volumes**, **Labels**, and **StopSignal**.
+- **rootfs**: filesystem type and list of **diff_ids** corresponding to the unpacked layers.
+- **history**: build history entries; some history entries may not add a filesystem layer.
 
-Config blob không phải file cấu hình của một container đang chạy. Nó mô tả mặc định được đóng gói trong image. Khi tạo container, người triển khai hoặc nền tảng có thể truyền biến môi trường, thay lệnh, gắn volume, chọn user hay áp dụng các tùy chọn runtime khác theo chính sách.
+The config blob is not the configuration file of a running container. It describes defaults packaged into the image. When creating a container, the deployer or platform can pass environment variables, override commands, attach volumes, pick a user, or apply other runtime options per policy.
 
-Ví dụ cấu hình mặc định rút gọn:
+Simplified default configuration example:
 
 ~~~json
 {
@@ -134,30 +134,30 @@ Ví dụ cấu hình mặc định rút gọn:
 }
 ~~~
 
-Các giá trị digest trong ví dụ chỉ để minh họa mối liên hệ giữa config và layer. Số lượng DiffID trong **rootfs.diff_ids** tương ứng với số layer được mô tả trong manifest.
+The digest values in the example only illustrate the relationship between the config and layers. The number of DiffIDs in **rootfs.diff_ids** matches the number of layers described in the manifest.
 
-### 2.4. Filesystem layer và sự khác nhau giữa digest với DiffID
+### 2.4. Filesystem Layers and the Difference Between Digest and DiffID
 
-Layer là một tập hợp thay đổi filesystem, thường được biểu diễn bằng tar archive. Layer có thể ở dạng tar không nén hoặc được nén bằng một định dạng được media type cho phép, chẳng hạn gzip hoặc zstd.
+A layer is a set of filesystem changes, typically represented as a tar archive. A layer can be uncompressed tar or compressed using a format permitted by the media type, such as gzip or zstd.
 
-Có hai loại digest cần phân biệt:
+There are two digests to distinguish:
 
-| Giá trị | Tính trên nội dung nào? | Nằm ở đâu? |
+| Value | Computed Over What Content? | Located Where? |
 |---|---|---|
-| Digest của layer descriptor | Byte của blob layer được lưu/truyền, bao gồm cả dữ liệu nén nếu layer nén | Manifest |
-| DiffID | Byte của tar stream sau khi giải nén | Config, trong **rootfs.diff_ids** |
+| Layer descriptor digest | Bytes of the stored/transferred layer blob, including compression if compressed | Manifest |
+| DiffID | Bytes of the uncompressed tar stream | Config, inside **rootfs.diff_ids** |
 
-Vì digest của descriptor được tính trên blob truyền đi, còn DiffID được tính trên tar stream đã giải nén, hai giá trị có thể khác nhau dù chúng đại diện cho cùng một thay đổi filesystem. Nếu layer không nén, byte blob và tar stream có thể trùng nhau nên digest có thể bằng DiffID.
+Because the descriptor digest is computed over the transferred blob while the DiffID is computed over the uncompressed tar stream, the two values can differ even though they represent the same filesystem change. If a layer is uncompressed, the blob bytes and tar stream may match, so the digest can equal the DiffID.
 
-Sự phân biệt này hữu ích khi kiểm tra lỗi tải image. Một blob nén có thể tải thành công và có digest đúng nhưng vẫn cần được giải nén, kiểm tra DiffID và áp dụng theo đúng thứ tự. Client tương thích phải hiểu media type để giải mã layer phù hợp.
+This distinction is helpful when troubleshooting image pull errors. A compressed blob may download successfully with a valid digest yet still need decompression, DiffID verification, and application in the exact order. Compatible clients must understand the media type to decode the layer appropriately.
 
-Layer cũng cần biểu diễn việc xóa file hoặc che nội dung ở lớp dưới. OCI dùng quy ước whiteout trong archive, ví dụ file dạng **.wh.ten-file** biểu thị xóa một đường dẫn ở lớp dưới; **.wh..wh..opq** biểu thị thư mục hiện tại trở thành opaque, không kế thừa các mục con từ lớp dưới theo quy tắc whiteout. Nhờ đó, layer chỉ cần mô tả thay đổi thay vì đóng gói lại toàn bộ filesystem sau mỗi bước.
+Layers also need to represent file deletions or hiding lower-layer contents. OCI uses whiteout conventions in archives—for instance, a file like **.wh.filename** marks a lower-layer path as deleted; **.wh..wh..opq** marks the current directory as opaque, meaning it does not inherit child entries from lower layers under whiteout rules. As a result, a layer only needs to describe changes rather than repackaging the entire filesystem after every step.
 
-## 3. Image index và image đa nền tảng
+## 3. Image Index and Multi-Platform Images
 
-Một image index là tài liệu JSON trỏ đến một hoặc nhiều manifest. Mỗi descriptor trong danh sách **manifests** có thể mang thông tin platform như **os**, **architecture**, **variant** và các đặc tính liên quan.
+An image index is a JSON document pointing to one or more manifests. Each descriptor in the **manifests** list can carry platform information such as **os**, **architecture**, **variant**, and related properties.
 
-Khi một tag đại diện cho image đa nền tảng, registry có thể trả về index thay vì một manifest đơn. Client đọc danh sách manifest, chọn descriptor phù hợp với host đích rồi tải manifest và các blob liên quan. Ví dụ cùng một tên image có thể chứa bản Linux/amd64 và Linux/arm64.
+When a tag represents a multi-platform image, the registry can return an index instead of a single manifest. The client reads the manifest list, chooses the descriptor matching the target host, and downloads the corresponding manifest and blobs. For example, the same image name can hold both Linux/amd64 and Linux/arm64 builds.
 
 ~~~json
 {
@@ -187,13 +187,13 @@ Khi một tag đại diện cho image đa nền tảng, registry có thể trả
 }
 ~~~
 
-Digest và size trong ví dụ là giá trị minh họa. Image index không nhất thiết chứa nhiều nền tảng; nó cũng có thể được dùng để nhóm các manifest theo cách khác mà định dạng cho phép. Nếu không tìm thấy manifest phù hợp với nền tảng đang chạy, client có thể báo lỗi hoặc cần người vận hành chỉ định nền tảng khác.
+The digests and sizes in the example are illustrative values. An image index does not necessarily contain multiple platforms; it can also be used to group manifests in other ways allowed by the format. If no manifest matches the running platform, the client may report an error or require the operator to specify another platform.
 
-Không nên chỉ nhìn tag rồi kết luận mọi host sẽ chạy cùng một manifest. Với image đa nền tảng, tag có thể trỏ đến một index chung, còn manifest và layer thực tế được chọn phụ thuộc nền tảng đích. Khi cần truy vết triển khai, nên ghi nhận digest index và cả digest manifest nền tảng được chọn.
+Do not look solely at a tag and conclude every host will run the exact same manifest. With multi-platform images, the tag may point to a shared index, while the actual manifest and layers selected depend on the target platform. When tracing deployments, record both the index digest and the selected platform manifest digest.
 
-## 4. OCI Image Layout: cấu trúc lưu image trên filesystem
+## 4. OCI Image Layout: Directory Structure on the Filesystem
 
-OCI Image Layout định nghĩa cách lưu một image hoặc image index trong một thư mục. Cấu trúc cơ bản gồm:
+The OCI Image Layout defines how to store an image or image index inside a directory. The basic structure consists of:
 
 ~~~text
 orders-image/
@@ -201,17 +201,17 @@ orders-image/
 ├── index.json
 └── blobs/
     └── sha256/
-        ├── <digest-cua-index-hoac-manifest>
-        ├── <digest-cua-config>
+        ├── <digest-of-index-or-manifest>
+        ├── <digest-of-config>
         ├── <digest-layer-1>
         └── <digest-layer-2>
 ~~~
 
-- **oci-layout** là file JSON nhận diện layout và phiên bản layout.
-- **index.json** là điểm vào của layout, chứa một image index và các descriptor liên quan.
-- **blobs/<algorithm>/<encoded>** chứa byte của từng đối tượng được định danh bằng digest. Với thuật toán SHA-256, thư mục thường là **blobs/sha256/**.
+- **oci-layout** is a JSON file identifying the layout and layout version.
+- **index.json** is the layout entry point, containing an image index and relevant descriptors.
+- **blobs/<algorithm>/<encoded>** holds the raw bytes of each digest-identified object. For SHA-256, the directory is typically **blobs/sha256/**.
 
-Ví dụ nội dung file **oci-layout**:
+Example content of **oci-layout**:
 
 ~~~json
 {
@@ -219,143 +219,143 @@ Ví dụ nội dung file **oci-layout**:
 }
 ~~~
 
-**index.json** có cấu trúc tương tự một image index. Nó có thể tham chiếu đến manifest, index hoặc đối tượng gốc phù hợp. Các blob được lưu theo digest nên có thể dùng chung khi nhiều descriptor tham chiếu cùng nội dung. Một OCI layout có thể được đóng gói thành archive để chuyển giữa máy hoặc lưu làm artifact build.
+**index.json** has a structure similar to an image index. It can reference manifests, indexes, or appropriate root objects. Because blobs are stored by digest, they can be shared when multiple descriptors reference identical content. An OCI layout can be archived for transfer between machines or saved as a build artifact.
 
-Cần phân biệt OCI Image Layout với một thư mục tùy ý chứa Dockerfile, file JAR và các file cấu hình. Layout là kho nội dung theo quy ước OCI, có điểm vào, descriptor và blob được tổ chức theo digest. Nó cũng khác định dạng archive riêng của một công cụ nếu archive đó không tuân theo OCI layout.
+Distinguish an OCI Image Layout from an arbitrary directory containing a Dockerfile, JAR file, and config files. The layout is an OCI-compliant content store with an entry point, descriptors, and blobs organized by digest. It also differs from a tool's proprietary archive format if that archive does not conform to the OCI layout.
 
-## 5. Trao đổi image qua registry
+## 5. Exchanging Images via Registries
 
-Image Specification định nghĩa nội dung được trao đổi; OCI Distribution Specification định nghĩa các thao tác trao đổi với registry. Registry thường lưu manifest/index và các blob, cho phép client tìm kiếm theo repository cùng tag hoặc digest.
+The Image Specification defines the content exchanged; the OCI Distribution Specification defines the operations for exchanging it with a registry. Registries generally store manifests/indexes and blobs, allowing clients to look up images by repository along with tag or digest.
 
-Trong giao thức phân phối, client thường thực hiện các thao tác sau:
+In the distribution protocol, clients typically perform these steps:
 
-1. Truy cập endpoint registry và xử lý cơ chế xác thực nếu registry yêu cầu.
-2. Yêu cầu manifest theo tag hoặc digest, đồng thời gửi danh sách media type mà client hỗ trợ.
-3. Nếu nhận image index, chọn manifest phù hợp với hệ điều hành và kiến trúc đích.
-4. Đọc descriptor của config và layers, sau đó tải từng blob theo digest.
-5. Kiểm tra kích thước và digest của nội dung nhận được trước khi sử dụng.
-6. Giải nén layer theo media type, xác minh DiffID khi áp dụng và dựng root filesystem theo đúng thứ tự.
+1. Access the registry endpoint and handle authentication if required by the registry.
+2. Request the manifest by tag or digest while sending the list of media types the client supports.
+3. If an image index is returned, select the manifest matching the target OS and architecture.
+4. Read the config and layer descriptors, then fetch each blob by digest.
+5. Verify the size and digest of received content before using it.
+6. Unpack layers according to their media types, verify DiffIDs while applying them, and construct the root filesystem in the proper order.
 
-Khi push, client thực hiện quy trình ngược lại: chuẩn bị manifest và blob, kiểm tra blob đã có trong repository hay chưa, tải lên những blob còn thiếu rồi publish manifest dưới tag hoặc digest. Cách tổ chức này cho phép nhiều image dùng chung layer mà không cần tải lên cùng một nội dung nhiều lần trong cùng phạm vi registry hỗ trợ.
+When pushing, the client follows the reverse process: prepare the manifest and blobs, check which blobs already exist in the repository, upload missing blobs, and publish the manifest under a tag or digest. This organization allows multiple images to share layers without re-uploading identical content within the supported registry scope.
 
-### 5.1. Tag và digest trong registry
+### 5.1. Tags and Digests in Registries
 
-Tag là tên dễ đọc do registry quản lý, ví dụ **orders:2.3.0**. Tag có thể được cập nhật để trỏ đến manifest hoặc index khác. Digest là định danh theo nội dung của manifest hoặc index. Khi cần triển khai đúng nội dung đã kiểm thử, nên cố định bằng digest.
+A tag is a human-readable name managed by the registry, such as **orders:2.3.0**. Tags can be updated to point to a different manifest or index. A digest is a content-based identifier of a manifest or index. When deploying exact tested content is critical, pin by digest.
 
-Một luồng pull khái quát qua Registry HTTP API V2 có thể gồm:
+A generalized pull flow over Registry HTTP API V2 may include:
 
-- Lấy manifest tại đường dẫn dạng **/v2/<repository>/manifests/<reference>**, trong đó reference là tag hoặc digest.
-- Gửi header **Accept** phù hợp để registry chọn trả về OCI image manifest, OCI image index hoặc media type tương thích khác.
-- Tải config và layer tại đường dẫn dạng **/v2/<repository>/blobs/<digest>**.
+- Fetch the manifest at a path formatted like **/v2/<repository>/manifests/<reference>**, where reference is a tag or digest.
+- Send an appropriate **Accept** header so the registry chooses to return an OCI image manifest, OCI image index, or another compatible media type.
+- Fetch the config and layers at a path formatted like **/v2/<repository>/blobs/<digest>**.
 
-Khi push, client có thể kiểm tra blob bằng HEAD, khởi tạo upload, gửi dữ liệu theo một hoặc nhiều phần rồi hoàn tất upload với digest; cuối cùng PUT manifest theo tag hoặc digest. Chi tiết request, phản hồi, upload session và xác thực thuộc Distribution Specification. Không nên tự xây client registry bằng cách giả định mọi registry đều chấp nhận cùng một biến thể ngoài đặc tả.
+When pushing, clients can check blobs via HEAD, initiate an upload, send data in one or more chunks, complete the upload with a digest, and finally PUT the manifest under a tag or digest. Details of requests, responses, upload sessions, and authentication belong to the Distribution Specification. Do not build a custom registry client assuming every registry accepts the same non-standard variations.
 
-### 5.2. Media type và khả năng tương thích
+### 5.2. Media Types and Compatibility
 
-Media type giúp client và registry xác định loại tài liệu hoặc blob. Một số media type OCI thường gặp:
+Media types help clients and registries identify document or blob types. Common OCI media types include:
 
-| Đối tượng | Media type |
+| Object | Media Type |
 |---|---|
 | Image manifest | application/vnd.oci.image.manifest.v1+json |
 | Image index | application/vnd.oci.image.index.v1+json |
 | Image config | application/vnd.oci.image.config.v1+json |
-| Layer tar không nén | application/vnd.oci.image.layer.v1.tar |
-| Layer tar gzip | application/vnd.oci.image.layer.v1.tar+gzip |
-| Layer tar zstd | application/vnd.oci.image.layer.v1.tar+zstd |
+| Uncompressed tar layer | application/vnd.oci.image.layer.v1.tar |
+| Gzip tar layer | application/vnd.oci.image.layer.v1.tar+gzip |
+| Zstd tar layer | application/vnd.oci.image.layer.v1.tar+zstd |
 
-Một số hệ sinh thái còn hỗ trợ media type tương thích với định dạng Docker. Công cụ có thể chuyển đổi hoặc chọn media type dựa trên khả năng của registry và client. Khi di chuyển image giữa các hệ thống, hãy xác nhận cả manifest/index và loại layer mà công cụ đích hỗ trợ; việc hai bên cùng nói “hỗ trợ container image” chưa bảo đảm mọi media type, artifact hoặc tính năng mở rộng đều được hỗ trợ như nhau.
+Some ecosystems also support Docker-format-compatible media types. Tools may convert or select media types based on registry and client capabilities. When moving images across systems, verify both the manifest/index types and layer types supported by the target tooling; two tools both saying they "support container images" does not guarantee every media type, artifact, or extension is supported identically.
 
-## 6. Theo dõi một image từ build đến runtime
+## 6. Tracing an Image from Build to Runtime
 
-Giả sử nhóm phát triển build dịch vụ **orders** cho cả Linux/amd64 và Linux/arm64. Quy trình khái quát như sau:
+Suppose a development team builds the **orders** service for both Linux/amd64 and Linux/arm64. The generalized workflow is:
 
 ~~~mermaid
 flowchart TD
-    A[Build artifact ứng dụng] --> B[Tạo filesystem layers]
-    B --> C[Tạo image config và manifest cho từng platform]
-    C --> D[Tạo image index đa nền tảng]
-    D --> E[Push index, manifest và blobs lên registry]
-    E --> F[Host pull image theo tag hoặc digest]
-    F --> G{Chọn manifest theo platform}
-    G --> H[Tải config và layers]
-    H --> I[Kiểm tra digest, size và DiffID]
-    I --> J[Dựng root filesystem]
-    J --> K[Runtime áp dụng cấu hình và khởi chạy container]
+    A[Build application artifact] --> B[Create filesystem layers]
+    B --> C[Create image config and manifest per platform]
+    C --> D[Create multi-platform image index]
+    D --> E[Push index, manifests, and blobs to registry]
+    E --> F[Host pulls image by tag or digest]
+    F --> G{Select manifest by platform}
+    G --> H[Download config and layers]
+    H --> I[Verify digest, size, and DiffID]
+    I --> J[Build root filesystem]
+    J --> K[Runtime applies config and starts container]
 ~~~
 
-Trong ví dụ này, tag của dịch vụ có thể trỏ đến index. Host amd64 chọn manifest amd64; host arm64 chọn manifest arm64. Mỗi manifest tham chiếu config và layer tương ứng. Runtime sau đó dùng nội dung root filesystem cùng cấu hình triển khai để tạo container.
+In this example, the service tag can point to an index. An amd64 host selects the amd64 manifest; an arm64 host selects the arm64 manifest. Each manifest references its corresponding config and layers. The runtime then uses the root filesystem contents and deployment configuration to create the container.
 
-Đường đi này cho thấy vai trò riêng của từng lớp:
+This path highlights the distinct role of each layer:
 
-- Build tool tạo ra các đối tượng image.
-- Image Specification quy định cách các đối tượng được biểu diễn và liên kết.
-- Distribution Specification quy định cách registry và client trao đổi đối tượng.
-- Runtime dùng filesystem và cấu hình để khởi chạy tiến trình trong môi trường được cô lập.
+- Build tools create the image objects.
+- The Image Specification governs how objects are represented and linked.
+- The Distribution Specification governs how registries and clients exchange objects.
+- The runtime uses the filesystem and config to launch the process in an isolated environment.
 
-## 7. Quan sát và thao tác với image OCI
+## 7. Inspecting and Working with OCI Images
 
-Có thể dùng các công cụ phổ biến để quan sát manifest và chuyển image giữa registry với OCI layout. Các lệnh dưới đây minh họa; cần thay registry, repository, tag và đường dẫn theo môi trường thực tế.
+Common tools can be used to inspect manifests and move images between registries and OCI layouts. The commands below are illustrative; replace registry, repository, tag, and paths for your actual environment.
 
 ~~~bash
-# Xem các manifest/platform mà một image tag đại diện
+# View manifests/platforms represented by an image tag
 docker buildx imagetools inspect registry.example.com/team/orders:2.3.0
 
-# Xem manifest hoặc index JSON thô
+# View the raw JSON manifest or index
 docker buildx imagetools inspect --raw registry.example.com/team/orders:2.3.0
 
-# Dùng Skopeo đọc manifest thô từ registry
+# Use Skopeo to read the raw manifest from a registry
 skopeo inspect --raw docker://registry.example.com/team/orders:2.3.0
 
-# Sao chép image từ registry sang OCI Image Layout
+# Copy an image from a registry to an OCI Image Layout
 skopeo copy docker://registry.example.com/team/orders:2.3.0 oci:/tmp/orders-layout:2.3.0
 ~~~
 
-Kết quả inspect thô giúp nhận diện media type và cấu trúc manifest/index. Khi chuyển sang OCI layout, có thể kiểm tra thư mục đích có **oci-layout**, **index.json** và các blob theo digest. Công cụ hiển thị có thể trình bày dữ liệu theo cách riêng; khi điều tra tính tương thích, hãy xem cả media type và digest thay vì chỉ dựa vào tên image.
+Raw inspect output helps identify media types and manifest/index structure. When exporting to an OCI layout, you can check that the target directory contains **oci-layout**, **index.json**, and blobs organized by digest. Display tools may format data in their own way; when investigating compatibility, examine both media types and digests rather than relying solely on the image name.
 
-Một quy trình kiểm tra có ích trước khi phát hành:
+A useful pre-release verification checklist:
 
-1. Xác định tag và digest của index hoặc manifest sau khi push.
-2. Kiểm tra danh sách platform được công bố và xác nhận có nền tảng đích.
-3. Đọc manifest để kiểm tra config descriptor, layer descriptor, media type và size.
-4. Đảm bảo client đích có thể tải và giải mã các loại layer.
-5. Pull image bằng digest trong môi trường kiểm thử, xác nhận ứng dụng khởi chạy đúng.
-6. Lưu digest và thông tin build cùng bản phát hành để phục vụ truy vết hoặc rollback.
+1. Identify the tag and digest of the index or manifest after pushing.
+2. Inspect the published platform list and confirm the target platform is present.
+3. Read the manifest to check config descriptor, layer descriptors, media types, and sizes.
+4. Ensure target clients can download and decode the layer types.
+5. Pull the image by digest in a staging/test environment and verify the application starts properly.
+6. Record the digest and build metadata with the release for traceability or rollback.
 
-## 8. Tính toàn vẹn, tính xác thực và chuỗi cung ứng
+## 8. Integrity, Authenticity, and Supply Chain
 
-Digest giúp phát hiện byte nhận được không khớp với descriptor. Nó cung cấp tính toàn vẹn nội dung: nếu blob thay đổi, digest tính lại sẽ khác. Tuy nhiên, digest tự nó không chứng minh ai đã tạo image, image có an toàn hay được tổ chức tin cậy phê duyệt.
+Digests detect when received bytes do not match the descriptor. They provide content integrity: if a blob changes, the recomputed digest differs. However, a digest alone does not prove who built the image, whether the image is safe, or whether it was approved by a trusted organization.
 
-Tính xác thực và chính sách tin cậy cần các cơ chế bổ sung như chữ ký, danh tính người phát hành, xác minh provenance, SBOM và chính sách admission hoặc triển khai. Các thông tin này có thể được phân phối dưới dạng artifact liên quan và liên kết với image bằng cơ chế tương ứng trong hệ sinh thái OCI. Cần xác minh chữ ký và nguồn gốc theo chính sách của tổ chức; việc chỉ pull thành công hoặc digest khớp không thay thế bước đó.
+Authenticity and trust policies require additional mechanisms such as signatures, publisher identity, provenance verification, SBOMs, and admission or deployment policies. These details can be distributed as related artifacts and linked to images via corresponding mechanisms in the OCI ecosystem. Verify signatures and provenance according to organizational policy; merely succeeding on a pull or matching a digest does not substitute for that step.
 
-Khi xử lý image trong CI/CD, nên:
+When handling images in CI/CD, you should:
 
-- Pin image nền và image triển khai bằng digest ở những nơi cần tái lập chính xác.
-- Giữ thông tin build, commit, phiên bản công cụ và dependency.
-- Quét image và lưu kết quả theo digest cụ thể.
-- Phát hành SBOM hoặc provenance gắn với đúng image digest.
-- Bảo vệ thông tin xác thực registry và giới hạn quyền push/pull theo repository.
-- Tránh đưa bí mật vào layer hoặc metadata image; cung cấp secret ở thời điểm chạy qua cơ chế quản lý phù hợp.
+- Pin base images and deployment images by digest where exact reproducibility is needed.
+- Retain build details, commits, tool versions, and dependencies.
+- Scan images and store scan results keyed to the specific digest.
+- Publish SBOMs or provenance tied to the exact image digest.
+- Protect registry credentials and restrict push/pull permissions per repository.
+- Avoid baking secrets into image layers or metadata; supply secrets at runtime via appropriate management mechanisms.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-**“OCI Image Specification chính là giao thức registry.”** Image Specification mô tả cấu trúc nội dung. Distribution Specification mô tả cách trao đổi nội dung qua registry.
+**"The OCI Image Specification is the registry protocol."** The Image Specification describes content structure. The Distribution Specification describes how content is exchanged via registries.
 
-**“Một image luôn có đúng một manifest.”** Một image có thể được tham chiếu qua image index chứa nhiều manifest, thường để hỗ trợ nhiều nền tảng.
+**"An image always has exactly one manifest."** An image can be referenced via an image index containing multiple manifests, commonly to support multiple platforms.
 
-**“Tag là định danh bất biến.”** Tag là tên tham chiếu do registry quản lý và có thể được cập nhật. Digest mới là định danh theo nội dung.
+**"A tag is an immutable identifier."** A tag is a registry-managed reference name and can be updated. The digest is the content-based identifier.
 
-**“Digest layer luôn bằng DiffID.”** Digest descriptor tính trên blob được lưu/truyền; DiffID tính trên tar stream sau giải nén. Với layer nén, hai giá trị thường khác nhau.
+**"A layer's digest always equals its DiffID."** The descriptor digest is computed over the stored/transferred blob; the DiffID is computed over the uncompressed tar stream. For compressed layers, the two values typically differ.
 
-**“Config blob là cấu hình đầy đủ của container đang chạy.”** Config mô tả metadata và mặc định của image. Runtime còn nhận cấu hình triển khai như mount, network, giới hạn tài nguyên, biến môi trường ghi đè và các tùy chọn bảo mật.
+**"The config blob is the complete config of a running container."** The config describes metadata and image defaults. The runtime also receives deployment configuration such as mounts, networking, resource limits, overridden environment variables, and security options.
 
-**“Digest đúng đồng nghĩa image đáng tin cậy.”** Digest xác minh nội dung khớp định danh. Muốn xác minh nguồn phát hành và mức độ tin cậy cần chữ ký, provenance và chính sách kiểm soát riêng.
+**"A valid digest means the image is trustworthy."** A digest verifies that content matches an identifier. Verifying publisher origin and trustworthiness requires signatures, provenance, and dedicated control policies.
 
-**“OCI tương thích có nghĩa mọi công cụ hỗ trợ mọi tính năng.”** Các công cụ có thể hỗ trợ những phiên bản, media type hoặc phần mở rộng khác nhau. Cần kiểm tra khả năng tương thích thực tế trong đường đi build, registry, copy và runtime.
+**"OCI compatibility means every tool supports every feature."** Tools may support different versions, media types, or extensions. Verify real compatibility across the build, registry, copy, and runtime path.
 
-## 10. Vận dụng vào quy trình triển khai
+## 10. Applying This to Deployment Workflows
 
-Khi thiết kế quy trình container hóa, hãy coi OCI image là một gói phát hành có cấu trúc và định danh rõ ràng. Build tool tạo manifest, config, layer và có thể tạo index đa nền tảng. Registry phân phối các đối tượng đó qua giao thức tương thích. Host đích chọn manifest phù hợp, tải và xác minh blob, dựng root filesystem rồi giao cho runtime khởi chạy container.
+When designing containerization workflows, treat an OCI image as a release package with clear structure and identification. Build tools create manifests, configs, layers, and optionally multi-platform indexes. Registries distribute those objects via compatible protocols. Target hosts select the right manifest, download and verify blobs, assemble the root filesystem, and hand off to the runtime to launch containers.
 
-Một quy trình có thể truy vết cần ghi nhận tag dễ đọc, digest index hoặc manifest, digest manifest theo nền tảng đã chọn, thông tin commit/build, kết quả kiểm tra và cấu hình triển khai. Cách ghi nhận này giúp nhóm xác định chính xác nội dung nào đang chạy, phát hiện khác biệt giữa các môi trường và khôi phục một bản phát hành đã biết khi cần.
+A traceable pipeline should record the human-readable tag, the index or manifest digest, the selected platform manifest digest, commit/build metadata, inspection/scan results, and deployment configuration. Recording these allows teams to know exactly what content is running, spot differences across environments, and roll back to a known release when needed.
 
-Khi hiểu cấu trúc OCI, người vận hành có thể chẩn đoán lỗi pull, lỗi platform, lỗi media type và lỗi kiểm tra digest có hệ thống hơn. Quan trọng hơn, nhóm có thể chuyển image giữa công cụ và registry khác nhau mà vẫn giữ được cách nhận diện nội dung nhất quán, tạo nền tảng cho triển khai container an toàn và lặp lại được.
+Understanding OCI structure enables operators to diagnose pull failures, platform mismatches, media type issues, and digest verification errors systematically. More importantly, teams can move images across different tools and registries while preserving consistent content identity, laying the groundwork for secure, repeatable container deployments.

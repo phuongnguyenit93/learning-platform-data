@@ -1,84 +1,84 @@
-# Vai trò của execution environment trong tái lập Ansible
+# The Role of Execution Environments in Ansible Reproducibility
 
-> **Chương:** Môi trường thực thi  
-> **Phạm vi module:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — tự động hóa cấu hình hạ tầng bằng Ansible, bao gồm inventory, kết nối, playbook, module, biến Jinja2, roles, collections, bảo vệ bí mật bằng Vault, kiểm tra thay đổi và vận hành nhiều máy nhất quán.
+> **Chapter:** Execution Environments  
+> **Module scope:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — infrastructure configuration automation with Ansible, including inventory, connections, playbooks, modules, Jinja2 variables, roles, collections, secret protection with Vault, change validation, and consistent multi-host operations.
 
-## 1. Vấn đề: cùng playbook nhưng chạy khác kết quả
+## 1. The problem: same playbook, different results
 
-Hãy hình dung đội Platform có một role cấu hình máy chủ Linux, một playbook lấy danh sách EC2 qua AWS API và một job trong CI chạy cùng repository. Trên máy cá nhân, playbook hoạt động. Trong CI, Ansible báo không tìm thấy collection. Trên controller production, module AWS lỗi vì thiếu `boto3`. Người khác dùng phiên bản `ansible-core` mới hơn nên một tham số module đã đổi hành vi.
+Imagine a Platform team has a role to configure Linux servers, a playbook that lists EC2 instances via the AWS API, and a CI job running the same repository. On a personal workstation, the playbook works. In CI, Ansible reports a missing collection. On the production controller, the AWS module fails because `boto3` is missing. Someone else uses a newer `ansible-core` version where a module parameter changed behavior.
 
-Các hệ thống có thể dùng **cùng mã YAML**, nhưng không dùng cùng môi trường thực thi:
+Systems may use the **same YAML code**, but not the same execution environment:
 
-- Python interpreter và phiên bản `ansible-core` khác nhau.
-- Các collection như `ansible.posix`, `amazon.aws`, `ansible.windows` khác phiên bản hoặc không tồn tại.
-- Thư viện Python như `boto3`, `pywinrm` hay `jmespath` thiếu trong môi trường chạy module.
-- Công cụ hệ điều hành như `ssh`, `git`, `rsync` không giống nhau.
-- Biến môi trường, đường dẫn cấu hình, chứng chỉ CA, inventory và nguồn xác thực khác nhau.
+- Different Python interpreters and `ansible-core` versions.
+- Collections such as `ansible.posix`, `amazon.aws`, and `ansible.windows` have different versions or are missing.
+- Python libraries such as `boto3`, `pywinrm`, or `jmespath` are missing in the environment running the module.
+- Operating system tools such as `ssh`, `git`, and `rsync` are not identical.
+- Different environment variables, configuration paths, CA certificates, inventory, and authentication sources.
 
-**Execution environment (EE)** của Ansible giải quyết phần lớn vấn đề **môi trường chạy Ansible ở phía điều khiển** bằng cách đóng gói công cụ và phụ thuộc vào **một container image có thể phân phối**. Thay vì yêu cầu từng developer, CI runner và controller tự cài đúng hàng chục gói, nhóm xây dựng một image đã kiểm thử và sử dụng image đó để chạy automation.
+An Ansible **Execution Environment (EE)** solves much of the **controller-side Ansible runtime environment** problem by packaging tools and dependencies into **a distributable container image**. Instead of requiring every developer, CI runner, and controller to manually install dozens of exact packages, the team builds one tested image and uses that image to run automation.
 
-> **Luận điểm cốt lõi:** EE tăng khả năng *tái lập môi trường điều khiển*; nó **không tự bảo đảm toàn bộ hệ thống đích hội tụ giống nhau**. Trạng thái máy, API cloud, quyền truy cập, dữ liệu inventory và bí mật tại runtime vẫn phải được quản trị.
+> **Core thesis:** An EE increases the *reproducibility of the control environment*; it **does not automatically guarantee that all target systems converge identically**. Machine state, cloud APIs, access permissions, inventory data, and runtime secrets must still be governed.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao EE quan trọng với Ansible trên máy developer, CI/CD và Automation Controller/AWX.
-2. Phân biệt EE với virtualenv, collection, Docker image ứng dụng và máy đích.
-3. Liệt kê các lớp dependency mà EE nên đóng gói và những thứ phải cấp ở runtime.
-4. Khai báo một `execution-environment.yml` theo schema Ansible Builder v3.
-5. Xây dựng, kiểm tra và chạy playbook bằng `ansible-builder` và `ansible-navigator`.
-6. Thiết kế quy trình pin phiên bản, quản lý image digest, kiểm thử và phát hành EE có thể truy vết.
-7. Phân tích lỗi khác biệt môi trường mà không lạm dụng quyền root hoặc đưa bí mật vào image.
+1. Explain why an EE matters for Ansible on developer workstations, CI/CD, and Automation Controller/AWX.
+2. Distinguish an EE from a virtualenv, a collection, an application Docker image, and a managed node.
+3. List the dependency layers an EE should package and what must be provided at runtime.
+4. Declare an `execution-environment.yml` using the Ansible Builder v3 schema.
+5. Build, inspect, and run playbooks using `ansible-builder` and `ansible-navigator`.
+6. Design a traceable process for version pinning, image digest management, testing, and releasing an EE.
+7. Diagnose environment mismatch errors without abusing root privileges or baking secrets into the image.
 
-## 2. EE nằm ở đâu trong kiến trúc Ansible?
+## 2. Where does an EE sit in the Ansible architecture?
 
-Ansible gồm một **control node / controller**, nơi chọn playbook, inventory và điều phối task, và các **managed nodes** hoặc API bên ngoài nhận tác vụ. EE chứa bộ công cụ cần thiết để phần điều phối hoạt động trong một môi trường nhất quán.
+Ansible consists of a **control node / controller**, which selects the playbook, inventory, and orchestrates tasks, and **managed nodes** or external APIs that receive actions. The EE contains the toolkit needed for the orchestration layer to operate in a consistent environment.
 
 ~~~mermaid
 flowchart LR
     SOURCE["Repository\nplaybook, inventory, roles"] --> RUN["ansible-navigator / runner / controller"]
     IMAGE["EE image\nPython + ansible-core + collections\nPython SDK + OS packages"] --> RUN
     SECRET["Runtime\ncredential, Vault, CA, network"] --> RUN
-    RUN -->|"SSH / WinRM"| HOSTS["Linux và Windows managed nodes"]
+    RUN -->|"SSH / WinRM"| HOSTS["Linux and Windows managed nodes"]
     RUN -->|"Cloud API"| CLOUD["AWS / Azure / GCP / Kubernetes"]
-    RUN -->|"Log và trạng thái"| RESULTS["Kết quả automation"]
+    RUN -->|"Logs and status"| RESULTS["Automation results"]
 ~~~
 
-Ví dụ cùng image `registry.example.net/automation/platform-ee:1.0` có thể được dùng trên máy phát triển, runner CI và Automation Controller, miễn nền tảng container/runtime hỗ trợ và các nguồn cần thiết được cấp vào đúng lúc chạy.
+For example, the same image `registry.example.net/automation/platform-ee:1.0` can be used on a developer workstation, a CI runner, and Automation Controller, provided the container/runtime platform is supported and the required inputs are supplied at execution time.
 
-### 2.1. EE thường đóng gói những gì?
+### 2.1. What does an EE typically package?
 
-| Lớp | Ví dụ | Vì sao cần trong EE? |
+| Layer | Examples | Why is it needed in the EE? |
 |---|---|---|
-| **Base image / OS** | Linux RPM-based, system libraries | Cung cấp nền tảng cho Python và các gói hệ thống |
-| **Python interpreter** | Python hỗ trợ `ansible-core` | Chạy Ansible và plugin từ phía controller |
-| **Ansible runtime** | `ansible-core`, `ansible-runner` | Điều phối playbook, mở module/plugin và tích hợp hệ thống chạy job |
-| **Collections** | `ansible.posix`, `amazon.aws` | Cung cấp modules, filters, lookup, inventory/connection plugins |
-| **Python dependencies** | `jmespath`, `boto3`, `pywinrm` khi cần | Cho phép module/plugin gọi SDK hoặc xử lý dữ liệu |
-| **System dependencies** | `openssh-clients`, `git`, `rsync` khi cần | Công cụ kết nối và thực thi ở phía controller |
-| **Chứng chỉ/thiết lập tin cậy của tổ chức** | Public CA bundle hoặc cấu hình cài từ nguồn tin cậy | Cho phép xác minh TLS khi truy cập API nội bộ |
-| **Metadata image** | Version, image digest, thông tin build | Truy vết image đã dùng để chạy một job |
+| **Base image / OS** | RPM-based Linux, system libraries | Provides the foundation for Python and system packages |
+| **Python interpreter** | Python version supporting `ansible-core` | Runs Ansible and controller-side plugins |
+| **Ansible runtime** | `ansible-core`, `ansible-runner` | Orchestrates playbooks, executes modules/plugins, and integrates job runners |
+| **Collections** | `ansible.posix`, `amazon.aws` | Provides modules, filters, lookups, and inventory/connection plugins |
+| **Python dependencies** | `jmespath`, `boto3`, `pywinrm` when needed | Allows modules/plugins to call SDKs or process data |
+| **System dependencies** | `openssh-clients`, `git`, `rsync` when needed | Connection and execution tools on the controller side |
+| **Organization trust settings/certificates** | Public CA bundle or configuration installed from a trusted source | Enables TLS verification when calling internal APIs |
+| **Image metadata** | Version, image digest, build information | Traces which image ran a given job |
 
-Một EE nên **chỉ chứa các phụ thuộc cần thiết** cho nhóm tác vụ mà nó phục vụ. Không nhất thiết đưa SDK của mọi nhà cung cấp cloud, mọi collection và mọi CLI vào một image khổng lồ.
+An EE should **contain only the dependencies required** for the workload it serves. It is not necessary to put every cloud provider SDK, every collection, and every CLI into one giant image.
 
-### 2.2. EE không phải những thứ sau
+### 2.2. What an EE is not
 
-| Khái niệm | Điểm khác biệt |
+| Concept | Key difference |
 |---|---|
-| **Python virtualenv** | Cô lập gói Python; không đóng gói đầy đủ OS packages, image runtime hoặc quy trình phân phối như EE |
-| **Collection** | Đóng gói nội dung Ansible có FQCN; bản thân collection không cung cấp toàn bộ môi trường Python/OS |
-| **Container chạy ứng dụng** | Là nơi ứng dụng production hoạt động; EE là môi trường **chạy Ansible** để quản trị hệ thống |
-| **Managed node** | Linux/Windows host được cấu hình; image EE không được tự “cài đặt” vào mọi máy đích |
-| **Inventory** | Nguồn chọn host và biến; thường được cung cấp từ project/runtime, không phải đóng cứng vào image |
-| **Ansible Vault** | Mã hóa bí mật lưu trữ; không thay thế image và không nên dùng để nhúng credential dài hạn vào image |
-| **Cơ chế xác thực cloud/SSH** | Quyết định quyền thực tế của job; phải cấp đúng danh tính và bí mật ở runtime |
+| **Python virtualenv** | Isolates Python packages; does not bundle full OS packages, an image runtime, or a distribution workflow like an EE |
+| **Collection** | Packages Ansible content with FQCNs; a collection alone does not provide the full Python/OS environment |
+| **Application container** | Where production applications run; an EE is the environment that **runs Ansible** to manage systems |
+| **Managed node** | The configured Linux/Windows host; an EE image is not automatically "installed" onto every target machine |
+| **Inventory** | Source for selecting hosts and variables; usually supplied from the project/runtime rather than hardcoded into the image |
+| **Ansible Vault** | Encrypts secrets at rest; does not replace an image and should not be used to embed long-lived credentials in an image |
+| **Cloud/SSH authentication mechanisms** | Determine the job's effective permissions; the right identity and secrets must be provided at runtime |
 
-Ví dụ, `ansible.builtin.package` quản lý gói trên máy Linux đích; các gói mà task ấy cài **không tự trở thành gói trong EE**. Ngược lại, `amazon.aws.ec2_instance_info` thường chạy từ controller và cần AWS SDK trong Python interpreter của môi trường thực thi tác vụ (thường là EE).
+For example, `ansible.builtin.package` manages packages on a target Linux host; packages installed by that task **do not become packages inside the EE**. Conversely, `amazon.aws.ec2_instance_info` typically runs from the controller and needs the AWS SDK in the Python interpreter of the environment executing the task (usually the EE).
 
-## 3. “Tái lập” có nghĩa gì, và giới hạn đến đâu?
+## 3. What does "reproducibility" mean, and where are its limits?
 
-Một hình ảnh dễ hiểu:
+A helpful mental model:
 
 ~~~text
 Automation run =
@@ -90,20 +90,20 @@ Automation run =
 + network and runtime settings
 ~~~
 
-EE giúp cố định một thành phần quan trọng của công thức trên: **controller runtime**. Nhưng nếu inventory trỏ sang host khác, IAM role đổi quyền, target thay đổi dữ liệu hoặc API cloud trả về kết quả khác, thì output vẫn có thể khác nhau.
+An EE locks down one key component in that formula: the **controller runtime**. However, if the inventory points to different hosts, an IAM role changes permissions, target data changes, or a cloud API returns different responses, the output can still differ.
 
-### 3.1. Bốn mức tái lập cần phân biệt
+### 3.1. Four levels of reproducibility to distinguish
 
-1. **Tái lập công cụ:** cùng `ansible-core`, collection, Python, thư viện SDK và executable.
-2. **Tái lập artifact:** cùng một image bằng **digest**, không chỉ cùng tên tag.
-3. **Tái lập cấu hình chạy:** cùng repository revision, playbook, inventory logic, biến đầu vào và cấu hình Ansible.
-4. **Tái lập kết quả quản lý:** module đủ idempotent, target có tiền điều kiện phù hợp và hệ thống bên ngoài ổn định.
+1. **Tooling reproducibility:** identical `ansible-core`, collections, Python, SDK libraries, and executables.
+2. **Artifact reproducibility:** identical image by **digest**, not just by tag name.
+3. **Run configuration reproducibility:** identical repository revision, playbook, inventory logic, input variables, and Ansible configuration.
+4. **Managed outcome reproducibility:** sufficiently idempotent modules, appropriate target preconditions, and stable external systems.
 
-Một đội có thể đạt ba mức đầu mà vẫn cần kiểm tra mức thứ tư bằng Molecule, `--check`, canary và kiểm thử sau triển khai.
+A team can achieve the first three levels and still need to validate the fourth with Molecule, `--check`, canary runs, and post-deployment verification.
 
-### 3.2. Vì sao chỉ có `requirements.yml` là chưa đủ?
+### 3.2. Why `requirements.yml` alone is not enough
 
-Giả sử repository khai báo:
+Suppose a repository declares:
 
 ~~~yaml
 ---
@@ -112,54 +112,54 @@ collections:
     version: "2.2.2"
 ~~~
 
-Điều này chốt được **một collection**, nhưng không chốt Python, `ansible-core`, thư viện `jmespath` hoặc package của Linux chạy controller. Nếu developer dùng Python 3.12, CI Python 3.13 và một job khác dùng collection được cài sẵn ngoài project, vẫn có sự khác biệt.
+This pins **one collection**, but does not pin Python, `ansible-core`, the `jmespath` library, or Linux packages on the controller. If a developer uses Python 3.12, CI uses Python 3.13, and another job uses a collection pre-installed outside the project, differences remain.
 
-EE cho phép gom các lớp này vào một artifact được quản lý, rồi dùng **cùng image đã kiểm thử** thay vì cài lại tùy tiện trong mỗi job.
+An EE lets you bundle these layers into a single managed artifact, then use **the exact same tested image** instead of ad-hoc reinstallation in every job.
 
-### 3.3. Vì sao pin version chưa bảo đảm byte-for-byte?
+### 3.3. Why version pinning does not guarantee byte-for-byte builds
 
-Khai báo `ansible-core==2.19.15` và `ansible.posix==2.2.2` giúp ổn định lựa chọn trực tiếp, nhưng:
+Declaring `ansible-core==2.19.15` and `ansible.posix==2.2.2` stabilizes direct selections, but:
 
-- Base image kiểu `:latest` hoặc ngay cả tag `:42` có thể bị nhà phát hành cập nhật.
-- Package manager có thể lấy bản RPM mới hơn từ repository.
-- Transitive Python dependencies có thể được resolver chọn khác nếu chưa khóa.
-- Docker/Podman, CPU architecture và registry mirror có thể khác.
-- Nguồn gói bị gỡ hoặc metadata thay đổi có thể khiến build mới thất bại.
+- Base images like `:latest` or even `:42` may be updated by the publisher.
+- Package managers may pull newer RPM releases from repositories.
+- Transitive Python dependencies may be resolved differently if not locked.
+- Docker/Podman, CPU architecture, and registry mirrors may differ.
+- Removed packages or changed metadata can cause a fresh rebuild to fail.
 
-Do đó, hãy phân biệt **build lại từ cùng bản khai báo** với **chạy lại đúng image digest đã phát hành**. Cách thứ hai ổn định hơn đối với môi trường thực thi của một đợt phát hành.
+Therefore, distinguish between **rebuilding from the same declaration** and **re-running the exact released image digest**. The latter is far more stable for a release's execution environment.
 
-## 4. Quy trình chuẩn để thiết kế EE
+## 4. Standard workflow for designing an EE
 
-Một nhóm quản lý Ansible thường làm theo luồng:
+A team managing Ansible typically follows this flow:
 
 ~~~mermaid
 flowchart TD
-    A["Phân tích playbook, roles, FQCN"] --> B["Liệt kê dependency: Python / collection / OS"]
-    B --> C["Khai báo execution-environment.yml"]
-    C --> D["Build EE bằng ansible-builder"]
+    A["Analyze playbooks, roles, FQCNs"] --> B["List dependencies: Python / collection / OS"]
+    B --> C["Declare execution-environment.yml"]
+    C --> D["Build EE with ansible-builder"]
     D --> E["Smoke test module + inventory + connectivity"]
-    E --> F{"Tất cả kiểm thử đạt?"}
-    F -->|Không| C
-    F -->|Có| G["Scan / ký / phát hành image theo digest"]
-    G --> H["Dùng cùng digest ở CI, AWX, canary"]
-    H --> I["Theo dõi, nâng phiên bản và rebuild có kiểm soát"]
+    E --> F{"All tests pass?"}
+    F -->|No| C
+    F -->|Yes| G["Scan / sign / release image by digest"]
+    G --> H["Use same digest in CI, AWX, canary"]
+    H --> I["Monitor, upgrade versions, and rebuild under control"]
 ~~~
 
-Không nên bắt đầu bằng việc cài mọi package đang có trên laptop vào EE. Hãy truy ngược dependency từ **tác vụ thật**:
+Do not start by installing every package from your laptop into the EE. Trace dependencies back from **actual tasks**:
 
-- Nếu chỉ chạy `ansible.builtin.copy` qua SSH: cần Ansible core, thư viện SSH/transport phù hợp và một image cơ bản.
-- Nếu dùng `ansible.posix.synchronize`: cần collection `ansible.posix` và công cụ `rsync` ở các đầu kết nối phù hợp.
-- Nếu gọi `amazon.aws.ec2_instance_info` trên localhost: cần `amazon.aws`, `boto3`/`botocore` trên Python môi trường thực thi module và một nguồn credential AWS được cấp ở runtime.
-- Nếu quản lý Windows qua WinRM: cần collection Windows, `pywinrm` ở controller và cấu hình WinRM/PowerShell trên máy đích.
-- Nếu render Jinja2 bằng filter có dependency riêng: package Python hỗ trợ filter phải nằm ở nơi plugin/filter được chạy.
+- If only running `ansible.builtin.copy` over SSH: you need Ansible core, appropriate SSH/transport tools, and a base image.
+- If using `ansible.posix.synchronize`: you need the `ansible.posix` collection and the `rsync` tool on the relevant connection endpoints.
+- If calling `amazon.aws.ec2_instance_info` on localhost: you need `amazon.aws`, `boto3`/`botocore` in the Python environment executing the module, and an AWS credential source supplied at runtime.
+- If managing Windows over WinRM: you need the Windows collection, `pywinrm` on the controller, and WinRM/PowerShell configured on the target machine.
+- If rendering Jinja2 with a filter that has its own dependency: the supporting Python package must exist where the plugin/filter runs.
 
-**Câu hỏi quan trọng nhất là “mã này chạy ở đâu?”** Đặt SDK trên EE khi module chạy controller. Nếu task thực thi Python trên managed node, chỉ thêm SDK vào EE sẽ không giải quyết thiếu dependency ở máy đích.
+**The most important question is "where does this code run?"** Put SDKs in the EE when the module runs on the controller. If a task executes Python on a managed node, adding the SDK only to the EE will not fix missing dependencies on the target host.
 
-## 5. Ví dụ đầy đủ: định nghĩa một EE bằng Ansible Builder v3
+## 5. Complete example: defining an EE with Ansible Builder v3
 
-Ví dụ dành cho **môi trường lab** với một playbook POSIX đơn giản và các bộ lọc Jinja2. Ta chủ động giữ dependency nhỏ để thể hiện cách định nghĩa, xây dựng và kiểm tra image.
+This example is for a **lab environment** with a simple POSIX playbook and Jinja2 filters. We intentionally keep dependencies small to illustrate how to define, build, and inspect the image.
 
-### 5.1. Cấu trúc project
+### 5.1. Project structure
 
 ~~~text
 ansible-platform/
@@ -172,9 +172,9 @@ ansible-platform/
     └── configure.yml
 ~~~
 
-`execution-environment.yml` là bản khai báo tạo image. `requirements.yml` là danh sách collection Ansible. `inventory/` và `playbooks/` là **nội dung automation chạy bằng image**, không mặc nhiên được đóng gói vào image.
+`execution-environment.yml` is the manifest for building the image. `requirements.yml` is the list of Ansible collections. `inventory/` and `playbooks/` are **automation content run by the image**, not packaged into the image by default.
 
-### 5.2. Định nghĩa image
+### 5.2. Image definition
 
 ~~~yaml
 # execution-environment.yml
@@ -205,25 +205,25 @@ dependencies:
     - git
 ~~~
 
-Schema này dành cho **Ansible Builder 3.x**; khóa `version: 3` là schema của definition file, **không phải phiên bản Ansible**. Các trường có ý nghĩa:
+This schema is for **Ansible Builder 3.x**; the `version: 3` key is the definition file schema version, **not the Ansible version**. Meaning of each field:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `images.base_image.name` | Chọn image Linux nền chứa OS/package manager; ví dụ dùng Fedora 42 |
-| `dependencies.python_interpreter` | Chỉ định Python được cài bằng package manager của image |
-| `dependencies.ansible_core` | Chốt bộ thực thi Ansible |
-| `dependencies.ansible_runner` | Chốt runner phục vụ cách chạy và tích hợp EE |
-| `dependencies.galaxy` | Tham chiếu danh sách collection cần được cài vào image |
-| `dependencies.python` | Cài các gói Python cần cho plugin, filter hoặc SDK |
-| `dependencies.system` | Cài executable và package OS theo package manager của image |
+| `images.base_image.name` | Selects the base Linux image containing the OS/package manager; this example uses Fedora 42 |
+| `dependencies.python_interpreter` | Specifies Python installed via the image's package manager |
+| `dependencies.ansible_core` | Pins the Ansible execution engine |
+| `dependencies.ansible_runner` | Pins the runner for EE execution and integration |
+| `dependencies.galaxy` | References the list of collections to install into the image |
+| `dependencies.python` | Installs Python packages needed for plugins, filters, or SDKs |
+| `dependencies.system` | Installs executables and OS packages via the image's package manager |
 
-**Thông tin về version:** số `2.19.15`, `2.4.3`, `2.2.2` bên dưới là những phiên bản cụ thể dùng để minh họa *pinning*. Trước khi dùng production, phải xác nhận chúng đáp ứng yêu cầu bảo mật, tính tương thích và thời điểm phát hành được tổ chức chấp nhận. Việc chúng hiện diện trong bài không có nghĩa tổ chức phải dùng đúng bộ này.
+**Version note:** `2.19.15`, `2.4.3`, and `2.2.2` below are concrete versions used to illustrate *pinning*. Before production use, verify they meet your organization's security, compatibility, and release lifecycle requirements. Their appearance here does not imply organizations must use this exact set.
 
-**Lưu ý về base image:** `registry.fedoraproject.org/fedora:42` phù hợp ví dụ học tập theo tài liệu Ansible, nhưng tag không phải digest bất biến và bản Fedora có vòng đời hỗ trợ riêng. Khi phát hành thật, hãy chọn base image đang được hỗ trợ, có bản cập nhật bảo mật, được nhóm kiểm thử và lưu lại digest sử dụng.
+**Base image note:** `registry.fedoraproject.org/fedora:42` suits learning examples per Ansible documentation, but a tag is not an immutable digest and Fedora releases have their own support lifecycle. For real releases, choose a supported base image receiving security updates, test it with your team, and record the digest used.
 
-Ansible Builder hiện hành hỗ trợ các base image RPM-based có `dnf`/`microdnf`; đừng thay thành Alpine hay Ubuntu và kỳ vọng cùng build definition v3 tự hoạt động. Nếu muốn đổi base image, phải kiểm tra package manager, tên các gói và phiên bản Python thực tế.
+Current Ansible Builder supports RPM-based base images with `dnf`/`microdnf`; do not swap in Alpine or Ubuntu and expect the same v3 build definition to work automatically. If you want to change the base image, verify the actual package manager, package names, and Python version.
 
-### 5.3. Danh sách collection
+### 5.3. Collection list
 
 ~~~yaml
 # requirements.yml
@@ -233,52 +233,52 @@ collections:
     version: "2.2.2"
 ~~~
 
-Đây là version được chọn cụ thể, thay vì `*` hoặc phiên bản mới nhất. Ví dụ lệnh sử dụng một module từ collection:
+A specific version is selected rather than `*` or latest. Example task using a module from the collection:
 
 ~~~yaml
-- name: Ví dụ có FQCN rõ ràng
+- name: Example with explicit FQCN
   ansible.posix.sysctl:
     name: net.ipv4.ip_forward
     value: "0"
     state: present
 ~~~
 
-Task `sysctl` **thay đổi thiết lập kernel** nếu chạy trên host, do đó chỉ minh họa cách dùng FQCN và dependency. Bài thực hành chính sẽ không áp dụng nó trên máy thật. Để sử dụng trong production, cần xác định quyền, OS, mục đích cấu hình và kiểm thử đầy đủ.
+The `sysctl` task **modifies kernel settings** if executed on a host, so it only illustrates FQCN and dependency usage. The main lab exercise will not apply it to a real machine. For production use, determine permissions, OS, configuration intent, and test thoroughly.
 
-### 5.4. Ba lớp dependency và nguyên tắc đặt đúng chỗ
+### 5.4. Three dependency layers and placing them correctly
 
-| Loại dependency | Đặt trong file nào? | Ví dụ |
+| Dependency type | Which file? | Examples |
 |---|---|---|
 | Ansible collection | `requirements.yml` → `dependencies.galaxy` | `ansible.posix` |
-| Python library chạy trong EE | `dependencies.python` hoặc file requirements Python được tham chiếu | `jmespath` |
-| OS package trên image | `dependencies.system` hoặc file bindep được tham chiếu | `openssh-clients`, `git` |
+| Python library running in the EE | `dependencies.python` or referenced Python requirements file | `jmespath` |
+| OS package in the image | `dependencies.system` or referenced bindep file | `openssh-clients`, `git` |
 
-Một collection có thể đi kèm metadata yêu cầu Python/system dependency để Builder thu thập, nhưng **không nên mặc định mọi collection đã cung cấp đầy đủ requirements** cho mọi plugin và OS. Đọc tài liệu FQCN/module và thêm dependency còn thiếu rõ ràng khi cần.
+A collection may ship metadata requesting Python/system dependencies for Builder to collect, but **do not assume every collection provides complete requirements** for all plugins and OSes. Read the FQCN/module documentation and explicitly add missing dependencies when needed.
 
-## 6. Build, xem metadata và phát hành image
+## 6. Build, inspect metadata, and release the image
 
-### 6.1. Chuẩn bị máy build
+### 6.1. Prepare the build host
 
-Máy build cần có:
+The build host needs:
 
-- Một phiên bản `ansible-builder` hỗ trợ schema v3.
-- Podman hoặc Docker, và quyền truy cập container runtime.
-- Kết nối tới registry chứa base image, nguồn package và Ansible Galaxy/Automation Hub.
-- Chính sách tin cậy TLS và proxy/registry phù hợp.
-- Quyền tạo image local; **không cần đưa mật khẩu SSH hay API token production vào image**.
+- An `ansible-builder` version supporting schema v3.
+- Podman or Docker, and permission to access the container runtime.
+- Connectivity to registries hosting base images, package sources, and Ansible Galaxy/Automation Hub.
+- Appropriate TLS trust policies and proxy/registry settings.
+- Permission to build local images; **do not put SSH passwords or production API tokens into the image**.
 
-Kiểm tra lệnh phiên bản trên máy build:
+Check tool versions on the build host:
 
 ~~~bash
 ansible-builder --version
 podman --version
 ~~~
 
-Không nên đưa toàn bộ gói Python của host vào image bằng cách “sao chép virtualenv” thiếu kiểm soát. Builder tạo context và Dockerfile/Containerfile từ bản khai báo để có thể kiểm tra điều gì được cài.
+Do not dump all Python packages from the host into the image by blindly "copying a virtualenv". Builder generates a build context and Dockerfile/Containerfile from the declaration so you can inspect what gets installed.
 
-### 6.2. Build image
+### 6.2. Build the image
 
-Từ thư mục `ansible-platform/`:
+From the `ansible-platform/` directory:
 
 ~~~bash
 ansible-builder build \
@@ -287,32 +287,32 @@ ansible-builder build \
   --container-runtime podman
 ~~~
 
-Lệnh `build` tạo build context, các hướng dẫn build và image. Để **xem cấu trúc build mà chưa build image**, có thể chạy:
+The `build` command generates the build context, build instructions, and image. To **inspect the build structure without building the image yet**, run:
 
 ~~~bash
 ansible-builder create --file execution-environment.yml
 ~~~
 
-Mặc định Builder tạo thư mục `context/` chứa dữ liệu và `Containerfile`/`Dockerfile` tương ứng. Không sửa file sinh ra rồi quên cập nhật definition; khi build lại, nguồn sự thật nên là `execution-environment.yml` và các dependency files.
+By default Builder creates a `context/` directory containing the data and corresponding `Containerfile`/`Dockerfile`. Do not edit generated files and forget to update the definition; on rebuild, the source of truth should be `execution-environment.yml` and its dependency files.
 
-**Quan trọng:** lệnh ở đây là ví dụ cho người học, không phải kết quả đã được thực thi. Nếu network/registry không truy cập được hoặc phiên bản base/collection không còn khả dụng, build có thể thất bại dù cú pháp YAML đúng.
+**Important:** commands here are learner examples, not outputs that were executed. If network/registries are unreachable or a base/collection version is unavailable, the build can fail even with valid YAML syntax.
 
-### 6.3. Kiểm tra image đã build
+### 6.3. Inspect the built image
 
 ~~~bash
 podman images
 
-# Lấy thông tin image local và digest nếu đã có metadata từ registry
+# Inspect local image metadata and digest if registry metadata is present
 podman image inspect localhost/platform-ee:1.0
 ~~~
 
-Một tag như `localhost/platform-ee:1.0` chỉ là **tên tham chiếu có thể gắn lại vào image khác**. Với môi trường nhiều người, hãy phát hành vào registry đã phê duyệt, ghi nhận image digest (`sha256:...`) từ registry, và yêu cầu CI/controller dùng cùng digest đã kiểm thử.
+A tag like `localhost/platform-ee:1.0` is only a **reference name that can be reassigned to another image**. For multi-user environments, publish to an approved registry, record the image digest (`sha256:...`) from the registry, and require CI/controllers to use that exact tested digest.
 
-Không dùng chuỗi digest giả từ tài liệu làm giá trị thật. Digest phải được lấy từ artifact đã build/push, xác minh theo registry và nền tảng kiến trúc sẽ chạy.
+Do not use fake digest strings from documentation as real values. The digest must be obtained from the built/pushed artifact and verified against the target registry and CPU architecture.
 
-### 6.4. Kiểm tra dependency bên trong container
+### 6.4. Verify dependencies inside the container
 
-Ví dụ một cách kiểm tra trực tiếp:
+Example direct verification command:
 
 ~~~bash
 podman run --rm \
@@ -321,34 +321,34 @@ podman run --rm \
   -c 'ansible --version && ansible-galaxy collection list && python3 -c "import jmespath; print(jmespath.__version__)"'
 ~~~
 
-Mục tiêu là xác minh:
+The goal is to verify:
 
-- Python được Ansible gọi là Python dự kiến.
-- `ansible-core` khớp phiên bản đã khóa.
-- Collection `ansible.posix` hiện diện ở đường dẫn loader tìm được.
-- Python package `jmespath` import thành công.
+- The Python invoked by Ansible is the expected Python.
+- `ansible-core` matches the pinned version.
+- Collection `ansible.posix` is present in a path the loader can find.
+- The Python package `jmespath` imports successfully.
 
-Một số EE image có entrypoint hoặc quyền user mặc định khác nhau; `--entrypoint /bin/sh` ở đây nhằm gọi một lệnh kiểm tra trong image. Nếu image không có shell tương ứng hoặc policy runtime không cho phép, hãy dùng lệnh kiểm tra được tổ chức hỗ trợ, ví dụ `ansible-navigator exec` với image đó.
+Some EE images have different default entrypoints or user permissions; `--entrypoint /bin/sh` here invokes a verification command inside the image. If the image lacks that shell or runtime policy disallows it, use an organization-supported verification command such as `ansible-navigator exec` with that image.
 
-## 7. Chạy playbook bằng cùng EE trên máy phát triển
+## 7. Run playbooks with the same EE on a developer workstation
 
-### 7.1. Smoke test không đụng managed node
+### 7.1. Smoke test without touching managed nodes
 
-Tạo playbook nhỏ:
+Create a small playbook:
 
 ~~~yaml
 # playbooks/smoke.yml
 ---
-- name: Kiểm tra EE có thể thực thi Ansible và collection
+- name: Verify EE can execute Ansible and collections
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra module ping chạy trên localhost trong EE
+    - name: Verify ping module runs on localhost inside EE
       ansible.builtin.ping:
 
-    - name: Kiểm tra phiên bản Python dependency
+    - name: Check Python dependency version
       ansible.builtin.command:
         argv:
           - python3
@@ -357,14 +357,14 @@ Tạo playbook nhỏ:
       register: jmespath_version
       changed_when: false
 
-    - name: Hiển thị kết quả
+    - name: Display results
       ansible.builtin.debug:
         msg:
           - "jmespath: {{ jmespath_version.stdout }}"
-          - "Môi trường đang thực thi playbook từ image EE"
+          - "Environment is executing playbook from the EE image"
 ~~~
 
-Chạy trong EE bằng `ansible-navigator`:
+Run inside the EE using `ansible-navigator`:
 
 ~~~bash
 ansible-navigator run playbooks/smoke.yml \
@@ -374,11 +374,11 @@ ansible-navigator run playbooks/smoke.yml \
   --pull-policy missing
 ~~~
 
-Tùy version `ansible-navigator`, có thể dùng dạng ngắn `--ee true --eei localhost/platform-ee:1.0`. Lệnh `--mode stdout` phù hợp CI hoặc terminal không dùng giao diện tương tác. `--pull-policy missing` ưu tiên image local nếu có; khi muốn đảm bảo **đúng bản đã phát hành từ registry**, nên tham chiếu image bằng digest đã kiểm chứng.
+Depending on the `ansible-navigator` version, short flags `--ee true --eei localhost/platform-ee:1.0` may be used. `--mode stdout` fits CI or non-interactive terminals. `--pull-policy missing` prefers a local image if present; to guarantee **the exact released build from a registry**, reference the image by its verified digest.
 
-**Điều cần hiểu:** `hosts: localhost` với `connection: local` chạy các task trong **container EE**, không phải trên hệ điều hành host đang chạy Podman. Vì vậy `ansible_facts`, filesystem, Python interpreter hay `/etc/os-release` được đọc sẽ là của container, không nhất thiết của máy developer. Đây là nguyên nhân nhiều lệnh thử nghiệm “localhost” cho output khác với khi chạy Ansible bên ngoài EE.
+**Important to understand:** `hosts: localhost` with `connection: local` executes tasks inside the **EE container**, not on the host OS running Podman. Therefore `ansible_facts`, the filesystem, Python interpreter, or `/etc/os-release` read will belong to the container, not necessarily the developer machine. This is why many "localhost" tests produce different output than running Ansible outside an EE.
 
-### 7.2. Ví dụ kiểm tra inventory và kết nối managed node
+### 7.2. Example verifying inventory and managed node connectivity
 
 ~~~yaml
 # inventory/hosts.yml
@@ -394,20 +394,20 @@ all:
 ~~~yaml
 # playbooks/configure.yml
 ---
-- name: Kiểm tra kết nối tới Linux managed node
+- name: Verify connectivity to Linux managed node
   hosts: demo_linux
   gather_facts: false
 
   tasks:
-    - name: Xác minh có thể chạy module trên host
+    - name: Verify module execution on host
       ansible.builtin.ping:
 
-    - name: In tên host đã chọn
+    - name: Print selected hostname
       ansible.builtin.debug:
-        msg: "Host được Ansible quản lý: {{ inventory_hostname }}"
+        msg: "Host managed by Ansible: {{ inventory_hostname }}"
 ~~~
 
-Chạy kiểm tra phạm vi và sau đó mới kết nối:
+Run scope verification first, then connect:
 
 ~~~bash
 ansible-navigator run playbooks/configure.yml \
@@ -417,7 +417,7 @@ ansible-navigator run playbooks/configure.yml \
   --mode stdout \
   -- --list-hosts
 
-# Chạy thật trong lab khi SSH, user và network đã được cấu hình phù hợp
+# Actual lab run once SSH, user, and network are properly configured
 ansible-navigator run playbooks/configure.yml \
   --inventory inventory/hosts.yml \
   --ee true \
@@ -425,33 +425,33 @@ ansible-navigator run playbooks/configure.yml \
   --mode stdout
 ~~~
 
-Ở lệnh đầu, `--list-hosts` được chuyển xuống `ansible-playbook` qua dấu `--` theo cú pháp navigator được hỗ trợ; nếu CLI/version cụ thể khác, hãy xem `ansible-navigator run --help`. Trong môi trường lab, chỉ dùng máy có quyền truy cập hợp lệ.
+In the first command, `--list-hosts` is passed through to `ansible-playbook` via `--` per supported navigator syntax; if a specific CLI/version differs, check `ansible-navigator run --help`. In a lab environment, use only hosts with authorized access.
 
-**EE không cung cấp khóa SSH hoặc quyền sudo**. Controller container cần được cung cấp đường truy cập mạng, trust của SSH host key và cơ chế xác thực phù hợp (SSH agent hoặc mount bí mật được phép). Không copy private key thật vào `Containerfile`/image. Máy Linux đích vẫn cần Python interpreter tương thích để thực thi module thông thường.
+**An EE does not provide SSH keys or sudo privileges.** The controller container must be given network reachability, SSH host key trust, and an appropriate authentication mechanism (SSH agent or authorized secret mount). Never copy real private keys into a `Containerfile`/image. Target Linux hosts still require a compatible Python interpreter to execute standard modules.
 
-### 7.3. Phân biệt nơi chạy Python
+### 7.3. Distinguishing where Python runs
 
-| Lời gọi | Chạy ở đâu? | Python/SDK cần ở đâu? |
+| Invocation | Where does it run? | Where is Python/SDK needed? |
 |---|---|---|
-| Jinja2 filter và phần lớn logic điều phối | Bên controller / EE | Trong EE |
-| `ansible.builtin.ping` tới Linux qua SSH | Trên managed node, điều phối từ EE | Python trên managed node |
-| `amazon.aws.ec2_instance_info` với `hosts: localhost` hoặc `delegate_to: localhost` | Trong EE | `boto3`/`botocore` trong EE |
-| `ansible.windows.win_ping` qua WinRM | EE điều phối, Windows thực thi module | `pywinrm` ở EE; PowerShell trên Windows |
-| `ansible.posix.synchronize` | Điều phối kết nối rsync | `rsync` ở những đầu kết nối cần thiết |
+| Jinja2 filters and most orchestration logic | Controller / EE side | Inside the EE |
+| `ansible.builtin.ping` to Linux over SSH | On managed node, orchestrated from EE | Python on the managed node |
+| `amazon.aws.ec2_instance_info` with `hosts: localhost` or `delegate_to: localhost` | Inside the EE | `boto3`/`botocore` inside the EE |
+| `ansible.windows.win_ping` over WinRM | EE orchestrates, Windows executes module | `pywinrm` in the EE; PowerShell on Windows |
+| `ansible.posix.synchronize` | Orchestrates rsync connection | `rsync` on the required connection endpoints |
 
-Đừng cài `boto3` lên host EC2 chỉ vì một module thông tin AWS chạy trên `localhost` bị lỗi import. Ngược lại, đừng chỉ cài Python SDK trong EE nếu module được thực thi trên một host remote không có SDK.
+Do not install `boto3` onto an EC2 host just because an AWS info module running on `localhost` raised an import error. Conversely, do not install a Python SDK only in the EE if the module executes on a remote host lacking that SDK.
 
-## 8. Mang EE vào CI/CD và Automation Controller/AWX
+## 8. Bringing EEs into CI/CD and Automation Controller/AWX
 
-### 8.1. Quy trình chung cho nhiều nơi chạy
+### 8.1. Common workflow across execution environments
 
-Mục tiêu là để cùng một image đã kiểm thử được **tham chiếu bởi digest**:
+The goal is for the same tested image to be **referenced by digest**:
 
 ~~~mermaid
 flowchart TD
-    DEF["Git: EE definition + requirements"] --> CI["Pipeline build EE"]
+    DEF["Git: EE definition + requirements"] --> CI["EE build pipeline"]
     CI --> TEST["Smoke test + ansible-lint/Molecule"]
-    TEST --> SCAN["Scan, xác minh nguồn gói, ký nếu áp dụng"]
+    TEST --> SCAN["Scan, verify package sources, sign if applicable"]
     SCAN --> REG["Registry: image@sha256:digest"]
     REG --> DEV["Developer + ansible-navigator"]
     REG --> RUNNER["CI/CD runner"]
@@ -459,189 +459,188 @@ flowchart TD
     AWX --> TARGET["Linux / Windows / cloud APIs"]
 ~~~
 
-Các hệ thống cần tuân thủ những quy ước chung:
+Systems should follow shared conventions:
 
-- **Developer:** pull đúng image và chạy qua navigator, không cài collection bản khác lên laptop rồi dùng nhầm ngoài EE.
-- **CI:** chạy container image đã được chọn, mount project/inventory và cấp credential qua secret store; kiểm tra các version trong image.
-- **AWX/Automation Controller:** cấu hình Execution Environment resource trỏ đến image registry đã được phê duyệt, cấu hình pull policy và quyền registry, gắn EE với job template phù hợp.
-- **Production:** kiểm soát revision playbook, inventory, credential và EE digest của mỗi job để có thể truy vết.
+- **Developers:** pull the exact image and run via navigator; do not install different collection versions on a laptop and accidentally run outside the EE.
+- **CI:** run the selected container image, mount the project/inventory, and supply credentials via a secret store; verify versions inside the image.
+- **AWX/Automation Controller:** configure an Execution Environment resource pointing to the approved registry image, set pull policy and registry credentials, and attach the EE to the appropriate job templates.
+- **Production:** track playbook revision, inventory, credentials, and EE digest for every job for traceability.
 
-### 8.2. Tag, digest và rollback
+### 8.2. Tags, digests, and rollback
 
-| Tham chiếu | Đặc tính | Khuyến nghị |
+| Reference | Characteristics | Recommendation |
 |---|---|---|
-| `platform-ee:latest` | Có thể bị cập nhật bất kỳ lúc nào | Không phù hợp để xác nhận một đợt release ổn định |
-| `platform-ee:1.0` | Dễ hiểu với con người, nhưng vẫn có thể bị gắn lại | Dùng làm nhãn release, đồng thời ghi digest |
-| `platform-ee@sha256:<digest>` | Tham chiếu nội dung image đã phát hành | Dùng cho job cần tái lập cao, với digest thật từ registry |
-| `execution-environment.yml` trong Git | Mô tả **cách build** | Phải kết hợp version lock và kiểm chứng artifact |
+| `platform-ee:latest` | Can be updated at any time | Unsuitable for confirming a stable release |
+| `platform-ee:1.0` | Human-readable, but can still be reassigned | Use as a release label while also recording the digest |
+| `platform-ee@sha256:<digest>` | References the exact released image content | Use for jobs needing high reproducibility, with the real digest from the registry |
+| `execution-environment.yml` in Git | Describes **how to build** | Must be combined with version locking and artifact verification |
 
-Rollback **EE** nghĩa là đưa job quay về image digest đã biết hoạt động, không nhất thiết rollback trạng thái máy đích. Nếu một playbook mới đã thay cấu hình DB hay nâng version ứng dụng, dùng EE cũ không tự hoàn tác những thay đổi đó. Luôn phân biệt rollback công cụ chạy Ansible với rollback hạ tầng/ứng dụng.
+Rolling back an **EE** means reverting a job to a known-working image digest—it does not necessarily roll back target machine state. If a new playbook altered DB config or upgraded an application version, using an older EE does not automatically undo those changes. Always distinguish rolling back Ansible execution tooling from rolling back infrastructure/applications.
 
-### 8.3. Có nên làm một EE cho mọi team?
+### 8.3. Should there be one EE for every team?
 
-Một EE chung giúp giảm trùng lặp và dễ quản lý, nhưng càng nhiều dependency càng tăng kích thước, bề mặt lỗ hổng và nguy cơ xung đột phiên bản.
+A single shared EE reduces duplication and simplifies management, but more dependencies increase image size, vulnerability surface, and version conflict risk.
 
-Phương án thường hợp lý:
+A commonly sensible approach:
 
-- **Base EE chuẩn:** ansible-core/runner, collection thiết yếu, chính sách CA và công cụ cơ bản.
-- **EE chuyên AWS/cloud:** SDK, cloud collections cần thiết.
-- **EE chuyên Windows:** `pywinrm`/`pypsrp` cùng Windows collections.
-- **EE chuyên network:** vendor collections/SDK phù hợp thiết bị mạng.
-- **EE kiểm thử:** Molecule, lint/test utilities khi cần; không nhất thiết giống hệt image tối thiểu production.
+- **Standard base EE:** ansible-core/runner, essential collections, CA policy, and basic tools.
+- **AWS/cloud-specialized EE:** required SDKs and cloud collections.
+- **Windows-specialized EE:** `pywinrm`/`pypsrp` with Windows collections.
+- **Network-specialized EE:** vendor collections/SDKs tailored to network devices.
+- **Testing EE:** Molecule, lint/test utilities when needed; does not have to match the minimal production image.
 
-Các EE có thể được quản lý bởi nhóm Platform với lịch cập nhật, kiểm thử và inventory sử dụng rõ ràng.
+EEs can be maintained by the Platform team with clear update schedules, testing, and usage inventories.
 
-## 9. Những thứ nên cấp ở runtime thay vì đóng vào EE
+## 9. What should be supplied at runtime rather than baked into the EE
 
-Image có thể được tải về, sao chép và dùng lại ở nhiều nơi. Vì thế, **không đặt secret và dữ liệu riêng từng môi trường trong các layer của image**.
+Images can be downloaded, copied, and reused in many places. Therefore, **do not put secrets or environment-specific data into image layers**.
 
-| Nguồn dữ liệu | Có nên bake vào image? | Cách quản lý phù hợp |
+| Data source | Bake into image? | Proper management approach |
 |---|---|---|
-| `ansible-core`, collection, SDK | Có | Pin version, build/test và quét lỗ hổng |
-| Inventory host production | Thường không | Mount/project inventory hoặc inventory plugin được quản trị |
-| SSH private key, token AWS, mật khẩu WinRM | **Không** | Credential store, workload identity, SSH agent, secret mount |
-| Mật khẩu dùng mở Ansible Vault | **Không** | Password client/credential manager ở runtime |
-| CA public/internal đã phê duyệt | Có thể, hoặc mount | Theo vòng đời PKI và chính sách image |
-| `ansible.cfg` | Có thể, nhưng cân nhắc context | Phân biệt cấu hình chung với cấu hình riêng từng project |
-| Playbook, roles nội bộ | Thường nằm ở project | Mount workspace hoặc artifact playbook revision cụ thể |
-| Registry login token | Không | Credential của Podman/registry hoặc platform secret store |
+| `ansible-core`, collections, SDKs | Yes | Pin versions, build/test, and scan for vulnerabilities |
+| Production host inventory | Usually no | Managed project/mounted inventory or inventory plugin |
+| SSH private keys, AWS tokens, WinRM passwords | **No** | Credential store, workload identity, SSH agent, secret mount |
+| Password to decrypt Ansible Vault | **No** | Password client/credential manager at runtime |
+| Approved public/internal CA | Possibly, or mounted | Per PKI lifecycle and image policy |
+| `ansible.cfg` | Possibly, depending on context | Separate shared defaults from per-project configuration |
+| Internal playbooks and roles | Usually in project | Mount workspace or specific playbook revision artifact |
+| Registry login token | No | Podman/registry credential or platform secret store |
 
-**Cảnh báo build-time secrets:** ngay cả khi xóa secret bằng lệnh `RUN rm ...` ở bước sau, secret có thể vẫn tồn tại trong một layer trước hoặc build log/cache. Không đưa secret thật qua `COPY`, `ARG` hoặc các biến build được ghi lại. Dùng cơ chế secret mount/build credential phù hợp khi thực sự cần tải dependency từ registry nội bộ, và kiểm tra lịch sử image.
+**Build-time secrets warning:** even if a secret is deleted with `RUN rm ...` in a later step, it can still persist in an earlier layer or build log/cache. Never pass real secrets via `COPY`, `ARG`, or logged build variables. Use proper secret mount/build credential mechanisms when internal registry access is truly required, and inspect image history.
 
-### 9.1. Khác biệt giữa bảo vệ mã nguồn và bảo vệ môi trường chạy
+### 9.1. Difference between protecting source code and protecting the runtime
 
-Ansible Vault giúp mã hóa biến nhạy cảm trong repository. EE giúp đóng gói toolchain. IAM/RBAC, SSH/WinRM và account quyền tối thiểu giúp giới hạn điều job được phép làm. Đây là **ba lớp khác nhau**, không thay thế cho nhau.
+Ansible Vault encrypts sensitive variables in the repository. An EE packages the toolchain. IAM/RBAC, SSH/WinRM, and least-privilege accounts limit what a job is allowed to do. These are **three separate layers**, not substitutes for one another.
 
-Ví dụ credential cloud có thể được giữ kín trong Vault, nhưng nếu IAM policy của nó có quyền Administrator, EE vẫn có thể thực thi một tác vụ nguy hiểm bằng credential đó. Ngược lại, một image sạch không tự bảo vệ nội dung `--diff` nếu task làm lộ secret ra CI log.
+For example, a cloud credential may be encrypted in Vault, but if its IAM policy grants Administrator access, the EE can still execute dangerous actions using that credential. Conversely, a clean image does not protect `--diff` output if a task leaks a secret into CI logs.
 
-### 9.2. Về đường dẫn và mạng
+### 9.2. Paths and networking
 
-- Container EE có filesystem và network namespace theo runtime. Project path trên host phải được bind mount hoặc do navigator/runner chuyển vào container.
-- Certificate nội bộ phải nằm trong trust store mà **chương trình bên trong EE** thực sự đọc, không chỉ trust store laptop.
-- DNS/route/proxy của môi trường chạy job ảnh hưởng SSH, WinRM và cloud API.
-- Trên kiến trúc CPU khác nhau (`amd64`/`arm64`), digest của manifest list và image thực thi có thể liên quan nhiều image nền khác nhau; kiểm tra platform được phê duyệt.
-- Hành vi user/root trong container ảnh hưởng quyền đọc file mount, không có nghĩa tự động có quyền root trên managed node.
+- An EE container has a runtime-scoped filesystem and network namespace. Host project paths must be bind-mounted or passed into the container by navigator/runner.
+- Internal certificates must reside in the trust store actually read by **programs inside the EE**, not only the laptop's trust store.
+- Job environment DNS/routes/proxies affect SSH, WinRM, and cloud APIs.
+- Across CPU architectures (`amd64`/`arm64`), manifest list digests and runnable image digests may involve multiple platform images; verify approved platforms.
+- Container user/root behavior affects permissions to read mounted files, and does not automatically grant root privileges on managed nodes.
 
-## 10. Kiểm thử khả năng tái lập trước khi phát hành
+## 10. Testing reproducibility before release
 
-Một EE chỉ thực sự hữu ích khi nhóm có **quy trình xác minh rõ ràng**.
+An EE is only truly useful when the team has a **clear verification workflow**.
 
-### 10.1. Ma trận kiểm thử gợi ý
+### 10.1. Suggested testing matrix
 
-| Cấp kiểm tra | Câu hỏi | Cách xác minh |
+| Verification level | Question | How to verify |
 |---|---|---|
-| Definition | Schema đúng và path dependency hợp lệ? | `ansible-builder create` và review `context/Containerfile` |
-| Build | Image có thể dựng từ source được phê duyệt? | `ansible-builder build` trên builder được quản trị |
-| Component | Đúng Python, Ansible, collection và SDK? | `ansible --version`, `ansible-galaxy collection list`, import library |
-| Syntax | Playbook/role dùng FQCN và cấu trúc hợp lệ? | `--syntax-check` trên project thực |
-| Smoke | Module có thực thi trong EE? | `smoke.yml` trên localhost |
-| Integration | Inventory, SSH/WinRM, cloud SDK chạy với quyền thử nghiệm? | Canary/lab với credential quyền tối thiểu |
-| Idempotence | Chạy lại role không đổi trạng thái ngoài dự kiến? | Molecule hoặc hội tụ lặp trên máy thử |
-| Supply chain | Image/dependency có nguồn tin cậy và không có lỗi nghiêm trọng chưa xử lý? | Scan, provenance, kiểm tra signature/digest theo chính sách |
-| Production readiness | CI/AWX dùng đúng digest, config, credential và network? | Job thử được ghi nhận đầy đủ revision và kết quả |
+| Definition | Is schema valid and are dependency paths correct? | `ansible-builder create` and review `context/Containerfile` |
+| Build | Can the image be built from approved sources? | `ansible-builder build` on a managed builder |
+| Component | Right Python, Ansible, collections, and SDKs? | `ansible --version`, `ansible-galaxy collection list`, import libraries |
+| Syntax | Do playbooks/roles use valid FQCNs and structure? | `--syntax-check` on the actual project |
+| Smoke | Do modules execute inside the EE? | `smoke.yml` on localhost |
+| Integration | Do inventory, SSH/WinRM, and cloud SDKs work with test permissions? | Canary/lab with least-privilege credentials |
+| Idempotence | Does re-running the role avoid unintended state changes? | Molecule or repeated convergence on a test host |
+| Supply chain | Are image/dependencies from trusted sources without unaddressed critical flaws? | Scanning, provenance, signature/digest verification per policy |
+| Production readiness | Do CI/AWX use the right digest, config, credentials, and network? | Test job recorded with full revision and results |
 
-`--syntax-check` không bảo đảm SDK có thể gọi API thật. `--check` chỉ mô phỏng những module hỗ trợ. `--diff` có thể lộ nội dung nhạy cảm; với dữ liệu bí mật cần hạn chế log và `no_log` thích hợp.
+`--syntax-check` does not guarantee an SDK can call real APIs. `--check` only simulates modules that support it. `--diff` can expose sensitive contents; for secret data, restrict logs and use `no_log` appropriately.
 
-### 10.2. Kiểm thử drift của dependency
+### 10.2. Testing for dependency drift
 
-Giả sử developer chỉ cài thêm Python library trên laptop rồi job chạy thành công, trong khi CI vẫn dùng EE cũ. Đó là **dependency drift**, không phải bằng chứng image cần thiết đã hoàn chỉnh.
+Suppose a developer installs an extra Python library on a laptop and the job succeeds, while CI still uses the older EE. That is **dependency drift**, not proof that the required image is complete.
 
-Để phát hiện:
+To detect this:
 
-1. Chạy smoke và test tích hợp **trong image EE**, không dựa vào Python global trên host.
-2. Kiểm tra `ansible --version` và `ansible-galaxy collection list` **từ bên trong image**.
-3. Nếu thiếu Python SDK, thêm nó vào definition, rebuild và tạo image digest mới.
-4. Dùng cùng digest đó cho developer/CI/AWX trước khi kết luận lỗi đã sửa.
-5. Không giải quyết bằng cách `pip install` thủ công vào container đang chạy; thay đổi ấy sẽ mất khi tạo container mới.
+1. Run smoke and integration tests **inside the EE image**, not relying on global Python on the host.
+2. Check `ansible --version` and `ansible-galaxy collection list` **from inside the image**.
+3. If a Python SDK is missing, add it to the definition, rebuild, and produce a new image digest.
+4. Use that same digest across developer/CI/AWX before concluding the issue is fixed.
+5. Never fix it by running `pip install` manually inside a running container; those changes vanish when a new container is created.
 
-### 10.3. Kiểm thử quyền tối thiểu
+### 10.3. Least-privilege testing
 
-Cần tối thiểu một job được chạy với **danh tính lab**:
+At least one job should run with a **lab identity**:
 
-- Cloud API read-only phải hoạt động bằng role chỉ có quyền đọc cần thiết.
-- Nếu cần SSH, user và private key được cấp ở runtime phải chỉ có quyền trên host đã chọn.
-- Job cần truy cập secret manager được cấp đúng namespace/path.
-- Cố gắng gọi API ngoài phạm vi cho phép phải bị từ chối, nếu chính sách thử nghiệm cho phép kiểm tra âm tính.
+- Read-only cloud API calls must work using a role granted only the required read permissions.
+- When SSH is needed, the runtime user and private key must only access selected hosts.
+- Jobs needing secret manager access should receive only the right namespace/path.
+- Attempting out-of-scope API calls should be denied, if testing policy permits negative checks.
 
-EE giúp giữ dependency đồng nhất, nhưng **không tự giới hạn API permissions**. Quyền của job phải được kiểm soát qua IAM/RBAC và credential configuration.
+An EE keeps dependencies uniform, but **does not enforce API permissions on its own**. Job permissions must be controlled via IAM/RBAC and credential configuration.
 
-## 11. Các lỗi phổ biến và cách xử lý
+## 11. Common errors and troubleshooting
 
-| Triệu chứng | Lớp cần kiểm tra | Hướng xử lý |
+| Symptom | Layer to inspect | Remediation |
 |---|---|---|
-| `ansible-builder` báo schema không hợp lệ | Definition/schema | Kiểm tra `version: 3` và tên khóa hỗ trợ của bản Builder |
-| Build lỗi `No package matching ...` | OS image/package manager | Kiểm tra base image, dnf repository, tên system package |
-| `pip` báo phiên bản Python không tương thích | Python + ansible-core/SDK | Kiểm tra base interpreter và metadata hỗ trợ phiên bản |
-| `ansible-galaxy` không tải collection | Galaxy/Hub network hoặc credential | Kiểm tra URL, proxy, CA, version và quyền truy cập |
-| Playbook báo `couldn't resolve module/action` | Collection/FQCN/search path | Kiểm tra collection trong **image chạy job**, không chỉ host |
-| `ModuleNotFoundError: boto3` | Python dependency tại nơi module chạy | Xác định task chạy localhost/EE hay managed node; cài SDK đúng chỗ |
-| Job local thành công, CI lỗi | Image/config/inventory/secret khác nhau | So sánh image digest, revision repo, mounts, Ansible settings và credential |
-| EE chạy `localhost` trả facts khác laptop | Namespace container | Đây có thể là đúng thiết kế; phân biệt host OS và container |
-| `Permission denied` đọc SSH key hoặc project | User/mount và SELinux context | Kiểm tra quyền file, mount, container options và policy |
-| SSH timeout dù collection đúng | Network/runtime/host | Kiểm tra route, DNS, firewall và SSH authentication |
-| WinRM không kết nối được | Controller dependency + Windows endpoint | Kiểm tra `pywinrm`, HTTPS, cert, account và PowerShell trên máy Windows |
-| Image tag đúng nhưng hành vi đổi | Tag bị thay image | Kiểm tra digest và build metadata, không chỉ tag |
-| Build lại cùng YAML nhưng hash khác | Base/package/transitive dependency thay | Pin đầy đủ hơn, lưu lock/provenance hoặc dùng artifact cũ đã kiểm thử |
-| `--check` pass nhưng chạy thật thất bại | Giới hạn mô phỏng | Test thực trên canary và kiểm chứng state/application |
-| Image quá lớn, nhiều CVE | Cài quá nhiều dependency | Tách EE theo mục đích, cập nhật base và loại bỏ gói không cần |
+| `ansible-builder` reports invalid schema | Definition/schema | Verify `version: 3` and keys supported by your Builder version |
+| Build fails with `No package matching ...` | OS image/package manager | Check base image, dnf repositories, and system package names |
+| `pip` reports incompatible Python version | Python + ansible-core/SDK | Check base interpreter and version support metadata |
+| `ansible-galaxy` fails to download collection | Galaxy/Hub network or credentials | Check URL, proxy, CA, version, and access permissions |
+| Playbook fails with `couldn't resolve module/action` | Collection/FQCN/search path | Check collections inside the **job execution image**, not only on the host |
+| `ModuleNotFoundError: boto3` | Python dependency where module executes | Determine if task runs on localhost/EE or managed node; install SDK in the right place |
+| Local job succeeds, CI fails | Different image/config/inventory/secrets | Compare image digest, repo revision, mounts, Ansible settings, and credentials |
+| EE `localhost` returns different facts than laptop | Container namespace | This may be by design; distinguish host OS from container |
+| `Permission denied` reading SSH key or project | User/mount and SELinux context | Check file permissions, mounts, container options, and policy |
+| SSH timeout despite valid collection | Network/runtime/host | Check routes, DNS, firewall, and SSH authentication |
+| WinRM fails to connect | Controller dependency + Windows endpoint | Check `pywinrm`, HTTPS, certificates, account, and PowerShell on Windows |
+| Image tag matches but behavior changed | Tag was reassigned | Inspect digest and build metadata, not just the tag |
+| Rebuilding same YAML yields different hash | Base/packages/transitive dependencies changed | Pin more strictly, store lock/provenance, or use previously tested artifact |
+| `--check` passes but real run fails | Simulation limitations | Run real test on canary and verify state/application |
+| Image too large, many CVEs | Too many dependencies installed | Split EEs by purpose, update base image, and remove unused packages |
 
-### 11.1. Quy trình xử lý lỗi “works on my machine”
+### 11.1. Workflow for debugging "works on my machine"
 
 ~~~text
-1. Cùng commit playbook/role/collection?
-2. Cùng image digest, hay chỉ cùng tag?
-3. Cùng Python, ansible-core, collection và SDK bên trong image?
-4. Cùng inventory/variables/ansible.cfg và đường dẫn mount?
-5. Cùng quyền IAM/SSH/WinRM, CA và network?
-6. Cùng managed node, trạng thái API và dữ liệu đầu vào?
-7. Cùng check-mode, verbosity và giới hạn host?
+1. Same playbook/role/collection commit?
+2. Same image digest, or only the same tag?
+3. Same Python, ansible-core, collections, and SDKs inside the image?
+4. Same inventory/variables/ansible.cfg and mount paths?
+5. Same IAM/SSH/WinRM permissions, CAs, and network?
+6. Same managed nodes, API state, and input data?
+7. Same check-mode, verbosity, and host limits?
 ~~~
 
-Nếu lỗi chỉ xuất hiện trên CI, hãy xác minh những điểm này theo thứ tự. Đừng đẩy quyền Administrator lên CI hay thay image bằng `latest` chỉ vì build/playbook đang lỗi.
+If an error appears only in CI, verify these items in order. Do not grant Administrator permissions to CI or switch the image to `latest` just because a build or playbook is failing.
 
-## 12. Bài tập thực hành: đưa Ansible vào một EE có thể chia sẻ
+## 12. Hands-on exercise: moving Ansible into a shareable EE
 
-**Tình huống:** Nhóm có một role cấu hình Linux dùng `ansible.posix` và Jinja2. Developer A chạy đúng, developer B báo thiếu collection, CI báo lỗi Python dependency; production controller lâu nay được cấu hình thủ công.
+**Scenario:** The team has a Linux configuration role using `ansible.posix` and Jinja2. Developer A runs it successfully, Developer B reports a missing collection, CI reports a Python dependency error, and the production controller has long been configured manually.
 
-### Yêu cầu
+### Requirements
 
-1. Mô tả ba nguyên nhân khiến cùng playbook chạy khác nhau dù không sửa YAML.
-2. Tạo project theo mục 5, có `execution-environment.yml` v3 và `requirements.yml` chốt collection.
-3. Giải thích vai trò của `ansible-core`, `ansible-runner`, collection, Python package và system package trong image.
-4. Chạy `ansible-builder create` và kiểm tra build context. Xác định lớp nào cài `jmespath` và lớp nào cài `ansible.posix`.
-5. Build image lab bằng `ansible-builder build`, kiểm tra metadata và chạy `ansible --version`/`ansible-galaxy collection list` từ bên trong image.
-6. Chạy `smoke.yml` qua `ansible-navigator` trên localhost rồi giải thích vì sao fact của localhost trong EE không nhất thiết giống fact của laptop.
-7. Dùng một host Linux lab đã được cho phép truy cập; kiểm tra inventory bằng `--list-hosts` và chạy `ansible.builtin.ping` qua EE.
-8. Thử xóa `jmespath` khỏi definition, build image thử khác tên và quan sát lỗi import trong smoke. Sau đó đưa dependency trở lại và kiểm tra.
-9. Dùng cùng image đã kiểm thử ở CI và môi trường phát triển. Phân biệt tag và digest; nêu cách chứng minh chúng đang chạy cùng artifact.
-10. Thiết kế cách cấp SSH key hoặc token cloud **ở runtime** mà không ghi nó vào image layer hoặc log.
-11. Thêm scenario Molecule hoặc kiểm tra role lặp lại để đo idempotence; giải thích vì sao EE không tự bảo đảm `changed=0`.
-12. Lập kế hoạch nâng bản EE khi có cập nhật bảo mật: rebuild, scan, test, phát hành digest mới, chạy canary và rollback khi cần.
+1. Describe three reasons the same playbook produces different results without modifying YAML.
+2. Create a project following Section 5 with `execution-environment.yml` v3 and `requirements.yml` pinning collections.
+3. Explain the roles of `ansible-core`, `ansible-runner`, collections, Python packages, and system packages in the image.
+4. Run `ansible-builder create` and inspect the build context. Identify which layer installs `jmespath` and which installs `ansible.posix`.
+5. Build the lab image with `ansible-builder build`, inspect metadata, and run `ansible --version`/`ansible-galaxy collection list` from inside the image.
+6. Run `smoke.yml` through `ansible-navigator` on localhost and explain why localhost facts inside the EE do not necessarily match the laptop's facts.
+7. Use an authorized lab Linux host; check inventory with `--list-hosts` and run `ansible.builtin.ping` through the EE.
+8. Try removing `jmespath` from the definition, build a differently tagged test image, and observe the import error in smoke. Then restore the dependency and verify.
+9. Use the same tested image in CI and development. Distinguish tag from digest; explain how to prove both environments run the same artifact.
+10. Design how to supply an SSH key or cloud token **at runtime** without writing it into image layers or logs.
+11. Add a Molecule scenario or repeated role run to measure idempotence; explain why an EE does not guarantee `changed=0` on its own.
+12. Plan an EE upgrade when security updates arrive: rebuild, scan, test, release a new digest, run canary, and roll back if needed.
 
-### Câu hỏi kiểm tra
+### Check-your-understanding questions
 
-- Tại sao một `requirements.yml` chỉ liệt kê collection chưa đủ để tái lập toàn bộ controller?
-- EE có chứa inventory và mật khẩu production theo mặc định không?
-- Nếu `amazon.aws.ec2_instance_info` chạy trên `localhost`, boto3 phải được cài ở đâu?
-- Nếu `ansible.builtin.ping` gọi Linux host bị lỗi Python, nên kiểm tra EE hay Python trên managed node?
-- Vì sao image tag `platform-ee:1.0` không phải bằng chứng tuyệt đối rằng hai job dùng cùng bytes?
-- Khi cập nhật image, ai chịu trách nhiệm cập nhật credential, CA và quyền truy cập runtime?
-- Tại sao rollback image EE không tự rollback thay đổi đã áp dụng lên hệ thống đích?
+- Why is a `requirements.yml` listing only collections insufficient to reproduce the entire controller?
+- Does an EE contain production inventory and passwords by default?
+- If `amazon.aws.ec2_instance_info` runs on `localhost`, where must `boto3` be installed?
+- If `ansible.builtin.ping` targeting a Linux host fails with a Python error, should you inspect the EE or Python on the managed node?
+- Why is image tag `platform-ee:1.0` not absolute proof that two jobs ran the same bytes?
+- When updating the image, who is responsible for updating runtime credentials, CAs, and access permissions?
+- Why does rolling back an EE image not automatically roll back changes already applied to target systems?
 
-**Tiêu chí đạt:** Người học giải thích được ranh giới EE, tạo definition v3 có dependency rõ ràng, kiểm tra image và module chạy bên trong, biết sử dụng cùng artifact cho developer/CI/AWX, bảo vệ bí mật ngoài image và phân biệt tái lập runtime với kết quả hội tụ của hạ tầng.
+**Pass criteria:** The learner can explain EE boundaries, create a v3 definition with explicit dependencies, inspect the image and modules running inside, use the same artifact across developer/CI/AWX, protect secrets outside the image, and distinguish runtime reproducibility from infrastructure convergence outcomes.
 
-## 13. Tổng kết và nguồn tham khảo
+## 13. Summary and references
 
-**Execution environment là “bộ điều khiển Ansible có thể đóng gói”**: cùng Python, Ansible core, runner, collections, SDK và gói OS cần thiết. Nó giảm phụ thuộc vào cấu hình laptop/CI host và tạo đơn vị triển khai có thể kiểm thử, scan, ký, phát hành và dùng lại trên nhiều hệ thống.
+**An Execution Environment is a "packageable Ansible controller"**: consistent Python, Ansible core, runner, collections, SDKs, and required OS packages. It reduces reliance on laptop/CI host configuration and creates a deployable unit that can be tested, scanned, signed, released, and reused across systems.
 
-**Tái lập đầy đủ đòi hỏi nhiều hơn một container.** Hãy quản lý phiên bản/digest của EE, revision của playbook, inventory, variables, bí mật runtime, quyền tối thiểu và trạng thái managed node. Kết hợp EE với roles, collections, Vault, `--check --diff`, Molecule và canary để vừa duy trì môi trường chạy nhất quán, vừa kiểm chứng thay đổi trên hạ tầng thật.
+**Full reproducibility requires more than a container.** Manage EE versions/digests, playbook revisions, inventories, variables, runtime secrets, least-privilege permissions, and managed node state. Combine EEs with roles, collections, Vault, `--check --diff`, Molecule, and canary deployments to maintain both a consistent execution runtime and verified changes on real infrastructure.
 
-Tài liệu chính thức để đối chiếu với phiên bản đang sử dụng:
+Official documentation to cross-check against your version in use:
 
-- [Ansible Builder — Introduction](https://docs.ansible.com/projects/builder/en/latest/index.html): khái niệm, phạm vi và cách build EE.
-- [Ansible Builder — Execution environment definition](https://docs.ansible.com/projects/builder/en/latest/definition/): schema v3, `dependencies`, `images` và tùy chọn build.
-- [Ansible Builder — CLI usage](https://docs.ansible.com/projects/builder/en/stable/usage/): `build`, `create`, `--tag` và `--container-runtime`.
-- [Ansible Community — Building your first EE](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/build_execution_environment.html): mẫu thực hành.
-- [Ansible Community — Running your EE](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/run_execution_environment.html): chạy bằng `ansible-navigator` trên localhost/managed node.
-- [Ansible Navigator — Settings](https://docs.ansible.com/projects/navigator/settings/): `--ee`, `--eei`, `--mode` và các tùy chọn runtime.
-
+- [Ansible Builder — Introduction](https://docs.ansible.com/projects/builder/en/latest/index.html): concepts, scope, and how to build an EE.
+- [Ansible Builder — Execution environment definition](https://docs.ansible.com/projects/builder/en/latest/definition/): schema v3, `dependencies`, `images`, and build options.
+- [Ansible Builder — CLI usage](https://docs.ansible.com/projects/builder/en/stable/usage/): `build`, `create`, `--tag`, and `--container-runtime`.
+- [Ansible Community — Building your first EE](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/build_execution_environment.html): practical examples.
+- [Ansible Community — Running your EE](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/run_execution_environment.html): running via `ansible-navigator` on localhost/managed nodes.
+- [Ansible Navigator — Settings](https://docs.ansible.com/projects/navigator/settings/): `--ee`, `--eei`, `--mode`, and runtime options.

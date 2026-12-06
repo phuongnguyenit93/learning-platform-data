@@ -1,57 +1,57 @@
-# Luân chuyển chứng chỉ, giai đoạn chuyển tiếp và khôi phục cấu hình
+# Certificate Rotation, Transition Windows, and Configuration Recovery
 
-## 1. Vì sao thay chứng chỉ trong hệ thống SOAP là một thay đổi có rủi ro?
+## 1. Why Is Changing a Certificate in a SOAP System a Risky Change?
 
-Trong hệ thống **Spring Web Services (Spring-WS)** tích hợp theo hướng **contract-first**, XSD/WSDL đảm bảo cấu trúc SOAP request/response, nhưng tính liên tục của tích hợp còn phụ thuộc **chứng chỉ X.509, khóa riêng, keystore, truststore, TLS/mTLS và WS-Security**. Một chứng chỉ có hạn sử dụng; một khóa có thể bị lộ; một CA bị thay; đối tác thay máy chủ hoặc đổi chính sách thuật toán. Nếu hệ thống chỉ chạy được với **một chứng chỉ duy nhất** và đợi đến ngày hết hạn mới thay, một lần chuyển đổi không đồng bộ có thể khiến mọi SOAP call thất bại.
+In a **Spring Web Services (Spring-WS)** system built **contract-first**, XSD/WSDL guarantees SOAP request/response structure, yet integration continuity also depends on **X.509 certificates, private keys, keystores, truststores, TLS/mTLS, and WS-Security**. A certificate expires; a key may be compromised; a CA changes; a partner swaps servers or upgrades cryptographic policies. If the system only works with **one single certificate** and waits until expiration day to change it, an unsynchronized cutover can break every SOAP call.
 
-Các tình huống thực tế:
+Real-world failure scenarios:
 
-- Đối tác đổi **HTTPS server certificate** trước khi ứng dụng cập nhật truststore/pinning: HTTP handshake thất bại, request chưa tới SOAP endpoint.
-- Ứng dụng đổi **mTLS client certificate** nhưng phía đối tác chưa thêm identity mới vào allowlist: TLS handshake hoặc authorization bị từ chối.
-- SOAP provider thay **chứng chỉ/khóa để ký XML**; SOAP client vẫn chỉ tin signer cũ: `wsse:Security` signature hợp lệ về mặt toán học nhưng bị reject vì trust policy.
-- SOAP client bắt đầu **mã hóa SOAP Body bằng public key mới của provider**, trong khi provider chưa có private key tương ứng: `xenc:EncryptedKey` không giải mã được.
-- Key cũ bị xóa ngay sau rollout, nhưng các SOAP messages trong queue vẫn được mã hóa cho public key cũ: nội dung tồn đọng có thể **không thể giải mã**.
-- Rollback một application version nhưng không khôi phục đồng bộ certificate alias, secret version, WSS4J Crypto, HTTP client TLS context và proxy route: phiên bản cũ khởi động nhưng tích hợp vẫn hỏng.
+- Partner rotates its **HTTPS server certificate** before the application updates its truststore/pinning: the HTTP handshake fails and requests never reach the SOAP endpoint.
+- Application rotates its **mTLS client certificate**, yet the partner has not added the new identity to its allowlist: TLS handshake or authorization is rejected.
+- SOAP provider swaps its **XML signing key/certificate**; the SOAP client still trusts only the old signer: `wsse:Security` signatures are mathematically valid yet rejected by trust policy.
+- SOAP client begins **encrypting the SOAP Body with the provider's new public key**, while the provider does not yet hold the matching private key: `xenc:EncryptedKey` cannot be decrypted.
+- The old key is deleted immediately after rollout, while queued SOAP messages remain encrypted for the old public key: backlogged payloads become **unreadable**.
+- An application version is rolled back without synchronously restoring certificate aliases, secret versions, WSS4J `Crypto`, HTTP client TLS context, and proxy routes: the old version boots, yet the integration remains broken.
 
-Vì vậy, luân chuyển chứng chỉ (*certificate/key rotation*) phải được xem là **thay đổi giao thức bảo mật có phối hợp**, không chỉ là thay một tệp `.p12`.
+Therefore, **certificate/key rotation** must be treated as a **coordinated security protocol change**, not just swapping a `.p12` file.
 
-### Mục tiêu
+### Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chứng chỉ/khóa cho HTTPS, mTLS, XML Signature và XML Encryption.
-2. Lập inventory: key alias, thumbprint, issuer, SAN, EKU, `notBefore/notAfter`, trust anchors, đối tác, nơi triển khai.
-3. Thiết kế **giai đoạn chuyển tiếp/overlap**: thêm khả năng tin cậy và giải mã trước khi đổi bên phát hành/ký/mã hóa.
-4. Thực hiện luân chuyển theo pha **prepare → pre-trust → switch → verify → retire**.
-5. Hiểu vì sao **ký bằng một khóa nhưng xác minh bằng nhiều khóa**, và **mã hóa cho một người nhận nhưng phải tạm giữ nhiều private keys để giải mã**.
-6. Cấu hình Spring-WS/WSS4J, Java keystore/truststore và HTTP TLS client theo phiên bản đang chạy.
-7. Thiết kế rollback và khôi phục an toàn, kể cả khi chứng chỉ bị lộ hoặc hết hạn.
-8. Kiểm thử positive/negative cases, certificate rotation trong multi-instance, SOAP Fault và interoperability.
-9. Tạo runbook vận hành với monitoring, security owner, change window và bằng chứng hoàn tất.
+1. Distinguish certificates/keys for HTTPS, mTLS, XML Signature, and XML Encryption.
+2. Build an inventory: key alias, thumbprint, issuer, SAN, EKU, `notBefore/notAfter`, trust anchors, partners, and deployment points.
+3. Design **transition/overlap windows**: adding trust and decryption capability before switching the sender/signer/encryptor.
+4. Execute rotations in phases: **prepare → pre-trust → switch → verify → retire**.
+5. Explain why you **sign with one key yet verify with multiple keys**, and **encrypt for one recipient yet temporarily retain multiple private keys to decrypt**.
+6. Configure Spring-WS/WSS4J, Java keystores/truststores, and HTTP TLS clients for your running stack version.
+7. Design safe rollback and recovery procedures, including when certificates are compromised or expired.
+8. Test positive/negative cases, multi-instance certificate rotation, SOAP Faults, and interoperability.
+9. Author an operational runbook with monitoring, security owners, change windows, and completion evidence.
 
-**Phạm vi:** bài tập trung vào việc **luân chuyển và khôi phục chứng chỉ/khóa trong SOAP integration**. Các giá trị alias, tên file, certificate fingerprint và URL đều minh họa; không dùng khóa thật hay mật khẩu thật trong source. Các API và cơ chế reload có thể khác theo phiên bản Spring Boot, Spring-WS, Apache WSS4J, servlet container và HSM. Phải kiểm chứng trên BOM và hạ tầng thực.
+**Scope:** this lesson focuses on **certificate/key rotation and recovery in SOAP integrations**. Aliases, filenames, certificate fingerprints, and URLs are illustrative only; never put real keys or real passwords in source code. APIs and reload behavior vary by Spring Boot, Spring-WS, Apache WSS4J, servlet container, and HSM versions—always verify against your BOM and real infrastructure.
 
-## 2. Bốn đường sử dụng chứng chỉ thường bị nhầm lẫn
+## 2. Four Commonly Confused Certificate Flows
 
-Một SOAP service có thể cần bốn loại identity/trust trên những đường khác nhau:
+A SOAP service may require four kinds of identity/trust across distinct paths:
 
-| Tình huống | Ai giữ private key? | Ai giữ/trust public cert? | Được dùng lúc nào? |
+| Scenario | Who Holds the Private Key? | Who Holds/Trusts the Public Cert? | When Is It Used? |
 |---|---|---|---|
-| HTTPS server certificate | SOAP provider hoặc gateway/load balancer | SOAP client tin qua CA/PKIX hoặc pinning policy | TLS handshake tới endpoint |
-| mTLS client certificate | SOAP client | SOAP server/gateway tin qua CA/allowlist/identity policy | TLS handshake xác thực client |
-| WS-Security XML Signature | Bên **ký** SOAP request/response | Bên **nhận** dùng signer cert + trust policy để xác minh | WSS4J sign/verify SOAP message |
-| WS-Security XML Encryption | Bên **nhận** giữ private decrypt key | Bên **gửi** dùng public encryption cert của receiver | Mã hóa/gỡ mã hóa SOAP parts |
+| HTTPS server certificate | SOAP provider or gateway/load balancer | SOAP client trusts via CA/PKIX or pinning policy | TLS handshake to endpoint |
+| mTLS client certificate | SOAP client | SOAP server/gateway trusts via CA/allowlist/identity policy | TLS handshake authenticating client |
+| WS-Security XML Signature | Party **signing** SOAP request/response | Party **receiving** uses signer cert + trust policy to verify | WSS4J sign/verify SOAP message |
+| WS-Security XML Encryption | **Recipient** holding private decrypt key | **Sender** uses recipient's public encryption cert | Encrypting/decrypting SOAP parts |
 
-Điểm khác biệt lớn nhất:
+Key differences:
 
-- **Ký:** sender dùng **private key của sender**, receiver dùng **public key/certificate của sender** để xác minh.
-- **Mã hóa:** sender dùng **public key/certificate của receiver**, receiver dùng **private key của receiver** để giải mã.
-- **TLS server cert:** người gọi xác minh danh tính HTTPS server thông qua trust/hostname.
-- **mTLS client cert:** server xác minh client ở tầng kết nối, có thể khác với chứng chỉ ký XML trong SOAP Header.
+- **Signing:** sender uses **sender's private key**; receiver uses **sender's public key/certificate** to verify.
+- **Encryption:** sender uses **receiver's public key/certificate**; receiver uses **receiver's private key** to decrypt.
+- **TLS server cert:** caller verifies HTTPS server identity via trust and hostname validation.
+- **mTLS client cert:** server authenticates the client at the transport layer, which may differ from the XML signing certificate inside the SOAP Header.
 
-Một cặp khóa có thể được tái sử dụng trong nhiều mục đích ở hệ thống legacy, nhưng điều đó **không phải mặc định tốt**. Nên phân tách khóa TLS, signing và encryption theo key usage/EKU, scope và blast radius, nếu policy/đối tác hỗ trợ. Không dùng certificate cấp cho `serverAuth` để tự động hợp thức hóa XML signing chỉ vì key material trông giống nhau.
+A legacy system may reuse one key pair across multiple purposes, yet that is **not a good default**. Separate TLS, signing, and encryption keys by key usage/EKU, scope, and blast radius wherever policies and partners support it. Never use a `serverAuth` certificate to justify XML signing just because the key material looks similar.
 
-### 2.1. Sơ đồ các trust boundaries
+### 2.1. Trust Boundary Diagram
 
 ```mermaid
 flowchart LR
@@ -68,126 +68,126 @@ flowchart LR
     B --> BA["Authorization"]
 ```
 
-Gateway có thể **terminate TLS**, nghĩa là chứng chỉ được trình bày ở biên ngoài không nhất thiết được cấu hình tại Spring-WS servlet. Trong khi đó, **WS-Security là ở mức SOAP message** và có thể được provider/WSS4J kiểm tra sau gateway. Vì vậy, trước khi luân chuyển cần biết chính xác **chứng chỉ nằm ở đâu và được dùng cho đường nào**.
+A gateway may **terminate TLS**, meaning the certificate presented at the outer edge is not necessarily configured on the Spring-WS servlet. Meanwhile, **WS-Security operates at the SOAP message level** and may be validated by the provider/WSS4J behind the gateway. Before rotating anything, verify **where each certificate lives and which path uses it**.
 
-### 2.2. Không đồng nhất chứng chỉ với private key
+### 2.2. Do Not Equate a Certificate with a Private Key
 
-Một `.crt`/`.cer` thường chỉ chứa **public certificate**. Một `.p12`/`.pfx` có thể chứa private key, certificate chain và các entries khác, tùy cách tạo. `.jks` là keystore format truyền thống của Java. PEM có thể chứa certificate, chain hoặc key, cần phân biệt rõ.
+A `.crt`/`.cer` file usually contains only a **public certificate**. A `.p12`/`.pfx` file can hold a private key, certificate chain, and other entries depending on creation. `.jks` is Java's traditional keystore format. PEM files may contain a certificate, chain, or key and must be inspected carefully.
 
-- Thêm certificate mới vào truststore **không đồng nghĩa** có private key để ký/giải mã.
-- Cài private key mới trong keystore **không đồng nghĩa** đối tác đã trust certificate tương ứng.
-- Một certificate mới có cùng Subject CN **không phải** cùng khóa hay cùng identity đã được đối tác cho phép.
-- Một certificate còn trong hạn **không chắc** thỏa chính sách tên miền, EKU, key usage hoặc revocation.
+- Adding a new certificate to a truststore **does not give you** a private key to sign or decrypt.
+- Installing a new private key in a keystore **does not mean** the partner already trusts the corresponding certificate.
+- A new certificate with the same Subject CN is **not** the same key or the same partner-authorized identity.
+- An unexpired certificate is **not guaranteed** to satisfy domain, EKU, key usage, or revocation policies.
 
-## 3. Luân chuyển không chỉ do hết hạn
+## 3. Rotation Happens for More Reasons Than Expiration
 
-Các tác nhân thường kích hoạt rotation:
+Common rotation triggers:
 
-1. **Sắp hết hạn:** `notAfter` đang tiến gần ngày hiệu lực cuối.
-2. **Thay khóa chủ động:** giảm thời gian sử dụng private key, nâng thuật toán/kích thước khóa.
-3. **Nghi ngờ lộ khóa:** private key hoặc keystore password có thể bị truy cập trái phép.
-4. **Đổi CA:** CA cũ sắp hết hạn/bị thu hồi, chuyển trust chain.
-5. **Đổi hostname/endpoint:** SAN của TLS certificate cần đổi.
-6. **Đổi partner identity:** service account, tenant, certificate pinning hay issuer policy mới.
-7. **Nâng security profile:** thay thuật toán XML Signature, encryption key-transport hoặc WS-SecurityPolicy.
-8. **Đổi môi trường:** chuyển SOAP endpoint sang gateway, service mesh, HSM/KMS hay cloud LB.
-9. **Thu hồi bắt buộc:** cert bị revoke hoặc policy cấm key/algorithm yếu.
-10. **Diễn tập khôi phục:** xác nhận khả năng phục hồi dù key store bị hỏng/mất.
+1. **Approaching expiration:** `notAfter` is nearing its end date.
+2. **Proactive key rotation:** limiting private key lifetime or upgrading algorithms/key sizes.
+3. **Suspected key compromise:** private key or keystore password may have been exposed.
+4. **CA change:** old CA expiring or revoked, switching trust chains.
+5. **Hostname/endpoint change:** TLS certificate SAN needs updating.
+6. **Partner identity change:** new service account, tenant, pinning, or issuer policy.
+7. **Security profile upgrade:** updating XML Signature, encryption key-transport algorithms, or WS-SecurityPolicy.
+8. **Infrastructure migration:** moving SOAP endpoints behind a gateway, service mesh, HSM/KMS, or cloud LB.
+9. **Mandatory revocation:** cert revoked or weak key/algorithm banned by policy.
+10. **Recovery drills:** verifying recoverability even if keystores are corrupted or lost.
 
-Không dùng một runbook duy nhất cho mọi tác nhân. Với **rotation thông thường**, overlap giúp tránh gián đoạn. Với **compromise**, giữ khóa/cert bị lộ hoạt động trong overlap có thể không chấp nhận được; ưu tiên thu hồi, cô lập và xử lý incident theo policy ngay cả khi cần downtime có kiểm soát.
+Do not use one single runbook for every trigger. For **routine rotation**, overlap prevents downtime. For **compromise**, keeping an exposed key/cert active during overlap may be unacceptable; prioritize revocation, isolation, and incident response per policy even if controlled downtime is required.
 
-### 3.1. Hai rủi ro cần quản trị riêng
+### 3.1. Two Risks to Manage Separately
 
-- **Availability:** ứng dụng và đối tác có thể tiếp tục gọi SOAP trong giai đoạn thay certificate?
-- **Security:** việc chấp nhận cả old/new có kéo dài tuổi thọ một chứng chỉ bị lộ, yếu hoặc bị thu hồi không?
+- **Availability:** can the application and partners keep calling SOAP while certificates change?
+- **Security:** does accepting both old and new extend the window of an exposed, weak, or revoked certificate?
 
-Thiết kế chuyển tiếp phải cân bằng cả hai, có *expiry of the overlap* rõ ràng và bằng chứng mọi bên đã chuyển xong.
+Transition designs must balance both, with an explicit *end of overlap* and proof that all parties have migrated.
 
-## 4. Inventory và ownership trước khi thay đổi
+## 4. Inventory and Ownership Before Making Changes
 
-Trước khi tạo khóa/chứng chỉ mới, phải biết những đối tượng nào đang phụ thuộc vào certificate hiện tại. Một bảng inventory mẫu:
+Before generating new keys/certificates, know everything depending on the current certificate. Example inventory table:
 
-| Trường | Ví dụ minh họa | Ý nghĩa |
+| Field | Illustrative Example | Meaning |
 |---|---|---|
-| Partner/Service | `OrderPartner-A` | Đối tác tích hợp |
-| Contract/endpoint | `CancelOrder v1`, `https://partner.example.org/ws` | Operation/URL liên quan |
-| Purpose | `TLS server` / `mTLS client` / `XML sign` / `XML decrypt` | Không thay nhầm loại |
-| Owner | Platform Security + Integration Team | Người phê duyệt/triển khai |
-| Deployment point | LB, Spring Boot, WSS4J, sidecar, HSM | Nơi thực dùng khóa |
-| Key alias | `signing-2026a` | Tên để chọn private key/public cert |
-| Certificate serial | Serial từ X.509 | Định danh certificate theo issuer |
-| SHA-256 fingerprint | Fingerprint được tính lại | Đối chiếu cert nhận từ đối tác |
-| Subject/SAN/Issuer | Host/partner identity | Xác minh danh tính và chain |
-| `notBefore/notAfter` | Thời hạn thực của certificate | Lịch rotation/cảnh báo |
-| Key usage/EKU | digitalSignature, keyEncipherment, clientAuth/serverAuth... | Mục đích được phép |
-| Trust source | CA bundle, pinned certificate | Policy tin cậy |
-| Password source | Secret manager/HSM | Tuyệt đối không lưu plaintext trong bảng |
-| Consumers | Các SOAP clients/providers/reports | Ai bị ảnh hưởng |
-| Rotation deadline | Trước hết hạn và trước change freeze | Kế hoạch deployment |
-| Rollback artifact | Phiên bản keystore/truststore/secret | Khôi phục cấu hình đồng bộ |
+| Partner/Service | `OrderPartner-A` | Integration partner |
+| Contract/endpoint | `CancelOrder v1`, `https://partner.example.org/ws` | Affected operation/URL |
+| Purpose | `TLS server` / `mTLS client` / `XML sign` / `XML decrypt` | Prevents swapping the wrong type |
+| Owner | Platform Security + Integration Team | Approver and executor |
+| Deployment point | LB, Spring Boot, WSS4J, sidecar, HSM | Where the key actually runs |
+| Key alias | `signing-2026a` | Selector for private key/public cert |
+| Certificate serial | X.509 serial | Issuer-scoped certificate ID |
+| SHA-256 fingerprint | Recomputed fingerprint | Cross-checked against partner-supplied cert |
+| Subject/SAN/Issuer | Host/partner identity | Verifies identity and chain |
+| `notBefore/notAfter` | Actual certificate validity | Rotation schedule and alerts |
+| Key usage/EKU | `digitalSignature`, `keyEncipherment`, `clientAuth`/`serverAuth`... | Permitted purposes |
+| Trust source | CA bundle, pinned certificate | Trust policy |
+| Password source | Secret manager/HSM | Never store plaintext in the table |
+| Consumers | SOAP clients/providers/reports | Impacted parties |
+| Rotation deadline | Ahead of expiry and change freezes | Deployment schedule |
+| Rollback artifact | Keystore/truststore/secret version | Synchronized config recovery |
 
-**Không đặt password hoặc private key vào inventory.** Chỉ lưu secret *reference* (tên secret/version ID với kiểm soát truy cập), certificate fingerprints và metadata đủ để xác minh.
+**Never put passwords or private keys into the inventory.** Store only secret *references* (access-controlled secret names/version IDs), certificate fingerprints, and verification metadata.
 
-### 4.1. Fingerprint không thay thế trust validation
+### 4.1. Fingerprints Do Not Replace Trust Validation
 
-SHA-256 fingerprint giúp xác nhận tệp certificate nhận được đúng bản đã được trao đổi qua kênh xác thực. Nhưng fingerprint không tự chứng minh certificate chain được chấp thuận, hostname hợp lệ, issuer được tin, revocation OK hoặc private key không bị lộ.
+A SHA-256 fingerprint confirms a certificate file matches what was exchanged over an authenticated channel. However, a fingerprint alone does not prove the certificate chain is approved, the hostname is valid, the issuer is trusted, revocation is clean, or the private key is uncompromised.
 
-Nếu dùng certificate pinning, fingerprint/thay key phải được cập nhật **có overlap** hoặc policy pin set được chuyển trước, tránh tự khóa tất cả SOAP clients.
+With certificate pinning, fingerprint/key updates must include **overlap** or pre-deployed pin sets to avoid locking out all SOAP clients.
 
-### 4.2. WSDL và policy có thể ảnh hưởng rotation
+### 4.2. WSDL and Policy Can Impact Rotation
 
-XSD/WSDL thường mô tả **SOAP Body và binding**, không mang private key. Tuy nhiên, một số WSDL/policy metadata, security bootstrap hoặc partner config **có thể công bố certificate identity/policy**.
+XSD/WSDL usually defines **SOAP Body and bindings** without carrying private keys. Still, some WSDL/policy metadata, security bootstrap configs, or partner settings **publish certificate identities or policies**.
 
-Do đó phải rà xem:
+Check whether:
 
-- WS-SecurityPolicy có yêu cầu riêng về X.509 token, signed/encrypted parts, algorithms hay issuer?
-- WSDL hoặc policy có nhúng/tham chiếu cert công khai nào cần cập nhật?
-- Partner có pin một leaf cert/subject/issuer/serial/thumbprint trong cấu hình riêng không?
-- Endpoint address/SNI có đổi cùng certificate hay không?
-- Generated SOAP clients có đóng gói truststore trong artifact không?
+- WS-SecurityPolicy mandates specific X.509 tokens, signed/encrypted parts, algorithms, or issuers.
+- WSDL or policy embeds/references public certs that need updating.
+- Partners pin a leaf cert, subject, issuer, serial, or thumbprint in local config.
+- Endpoint addresses or SNI change alongside the certificate.
+- Generated SOAP clients bundle a truststore inside their artifacts.
 
-Không thay đổi XSD/WSDL chỉ để «đổi khóa» khi hợp đồng message không đổi; nhưng nếu policy/identity được publish, phải version và đồng bộ metadata có liên quan.
+Do not alter XSD/WSDL just to "rotate a key" when the message contract is unchanged; however, if published policy/identity metadata changes, version and synchronize it properly.
 
-## 5. Quy tắc nền tảng: bên nhận phải sẵn sàng trước khi bên gửi đổi
+## 5. Core Rule: The Receiver Must Be Ready Before the Sender Switches
 
-Trong rotation thông thường không bị compromise, nguyên tắc quan trọng nhất:
+In a routine, non-compromise rotation, the golden rule is:
 
-> **Pre-trust / pre-decrypt trước, switch sender sau, retire old cuối.**
+> **Pre-trust / pre-decrypt first, switch sender second, retire old last.**
 
-### 5.1. Với XML Signature
+### 5.1. For XML Signature
 
-Bên gửi **chỉ chọn một active signing key** cho từng message trong nhiều hệ thống, nhưng bên nhận có thể cấu hình **tin cả signer cũ và mới** trong overlap (khi chính sách cho phép).
+In most systems, the sender **chooses only one active signing key** per message, whereas the receiver can be configured to **trust both old and new signers** during overlap (when policy permits).
 
 ```text
-Ban đầu:
+Initial:
   Sender signs Old
   Receiver verifies Old
 
-Giai đoạn pre-trust:
+Pre-trust phase:
   Sender signs Old
   Receiver verifies Old + New
 
-Giai đoạn switch:
+Switch phase:
   Sender signs New
   Receiver verifies Old + New
 
-Giai đoạn kết thúc:
+Completion phase:
   Sender signs New
   Receiver verifies New
 ```
 
-**Nếu sender đổi sang New trước khi receiver tin New**, WSS4J sẽ từ chối ngay cả khi chữ ký hợp lệ về mặt mật mã.
+**If the sender switches to New before the receiver trusts New**, WSS4J rejects messages even though the signature is cryptographically valid.
 
-### 5.2. Với XML Encryption
+### 5.2. For XML Encryption
 
-Bên gửi **mã hóa cho public key của receiver**. Trong overlap, receiver phải có **private decrypt key tương ứng với cả Old và New** nếu còn messages được mã hóa bằng hai khóa.
+The sender **encrypts for the receiver's public key**. During overlap, the receiver must hold **private decryption keys for both Old and New** if messages encrypted under both keys are still in flight.
 
 ```text
-Ban đầu:
+Initial:
   Sender encrypts for Receiver Old public key
   Receiver decrypts with Old private key
 
-Chuẩn bị:
+Preparation:
   Receiver installs Old + New private keys
   Sender still encrypts for Old public key
 
@@ -195,148 +195,148 @@ Switch:
   Sender encrypts for New public key
   Receiver can decrypt Old + New messages
 
-Kết thúc:
+Completion:
   Sender encrypts for New
   Receiver removes Old decrypt key only after drain/retention policy
 ```
 
-Khác biệt quan trọng: **xác minh chữ ký** chỉ cần public cert/trust, nhưng **giải mã messages lịch sử/tồn đọng** cần private decrypt key cũ. Nếu xóa key cũ quá sớm mà không có key escrow/retention được bảo vệ theo policy, những messages tồn đọng có thể mất khả năng phục hồi.
+Crucial distinction: **signature verification** needs only public certs/trust, whereas **decrypting historical/backlogged messages** requires the old private decryption key. Deleting the old key prematurely without policy-compliant key escrow/retention risks permanent data loss for backlogged messages.
 
-### 5.3. Với TLS server certificate
+### 5.3. For TLS Server Certificates
 
-Bên xác minh (SOAP client) cần tin CA/chain/leaf mới theo trust/pinning policy **trước** khi HTTPS endpoint thay certificate. Trong thời gian triển khai phân tán, các LB nodes có thể trình bày cert Old hoặc New; client phải xử lý được cả hai nếu overlap được cho phép.
+The verifier (SOAP client) must trust the new CA/chain/leaf per trust/pinning policy **before** the HTTPS endpoint swaps certificates. During distributed rollouts, load-balancer nodes may serve Old or New certs concurrently; the client must accept both if overlap is permitted.
 
-Mỗi TLS connection được xác thực khi handshake. Keep-alive connections đã thiết lập **không tự động handshake lại** ngay khi server đổi certificate. Kiểm thử phải tạo **new TLS connections** để xác minh cert mới, không chỉ tái sử dụng connection pool cũ.
+Each TLS connection is authenticated at handshake time. Existing keep-alive connections **do not automatically re-handshake** when the server swaps certificates. Tests must open **fresh TLS connections** to verify the new cert, not just reuse an existing connection pool.
 
-### 5.4. Với mTLS client certificate
+### 5.4. For mTLS Client Certificates
 
-SOAP provider/gateway phải cập nhật CA/allowlist/identity mapping để chấp nhận **New client certificate** trước khi client chuyển key alias active. Nếu client rollout theo nhiều replicas, trong overlap các replicas có thể trình bày Old/New cùng lúc. Server phải chấp nhận đúng hai identity đó theo policy, **không mở trust wildcard** cho mọi client cert.
+The SOAP provider/gateway must update its CA/allowlist/identity mapping to accept the **New client certificate** before the client switches its active key alias. During a multi-replica client rollout, replicas may present Old and New simultaneously. The server must accept those exact two identities per policy—**never open wildcard trust** for arbitrary client certs.
 
-## 6. Giai đoạn chuyển tiếp (overlap) gồm những trạng thái nào?
+## 6. What States Make Up a Transition Window (Overlap)?
 
-Một kế hoạch rotation có thể diễn tả bằng ma trận:
+A rotation plan can be expressed as a state matrix:
 
-| Trạng thái | Đang ký request | Receiver trust signer | Bên gửi mã hóa tới | Receiver có decrypt key | Kết quả |
+| State | Signing Requests With | Receiver Trusts Signer | Sender Encrypts For | Receiver Holds Decrypt Key | Result |
 |---|---|---|---|---|---|
-| S0 — ban đầu | Old | Old | Old | Old | Hoạt động |
-| S1 — pre-provision | Old | Old + New | Old | Old + New | Hoạt động; sẵn sàng đổi |
-| S2 — rolling switch | Old hoặc New | Old + New | Old hoặc New | Old + New | Hoạt động nếu hai phía đủ khả năng |
-| S3 — ổn định | New | Old + New | New | Old + New | Quan sát và xác nhận |
-| S4 — retire | New | New | New | New* | Hoạt động, đã dọn Old |
+| S0 — initial | Old | Old | Old | Old | Operational |
+| S1 — pre-provision | Old | Old + New | Old | Old + New | Operational; ready to switch |
+| S2 — rolling switch | Old or New | Old + New | Old or New | Old + New | Operational if both sides support it |
+| S3 — stabilized | New | Old + New | New | Old + New | Observe and verify |
+| S4 — retired | New | New | New | New* | Operational, Old cleaned up |
 
-Dấu `*`: chỉ được bỏ old decrypt key khi **không còn bất kỳ message phải giải mã bằng Old** trong các queue, retry, storage, disaster recovery hay retention path. Một số hệ thống phải giữ old private key ở **kho lưu trữ bảo mật phục vụ giải mã dữ liệu lịch sử** lâu hơn thời gian chấp nhận old signer cho request mới.
+Footnote `*`: remove the old decrypt key only when **no messages encrypted with Old remain** in queues, retries, storage, disaster recovery, or retention paths. Some systems must retain the old private key in a **restricted archive store for historical decryption** long after the old signer stops being accepted for new requests.
 
-### 6.1. Timeline minh họa
+### 6.1. Illustrative Timeline
 
 ```mermaid
 gantt
-    title Luân chuyển X.509 theo pha (mô hình minh họa)
+    title Phased X.509 Rotation (Illustrative Model)
     dateFormat YYYY-MM-DD
     axisFormat %d/%m
-    section Chuẩn bị
-    Inventory, xác minh New :a, 2026-12-01, 4d
+    section Preparation
+    Inventory, verify New :a, 2026-12-01, 4d
     section Receiver
-    Pre-trust và cài decrypt key New :b, after a, 4d
+    Pre-trust and install New decrypt key :b, after a, 4d
     section Sender
-    Chuyển signing/encryption active :c, after b, 3d
-    section Xác nhận
-    Quan sát và thử khôi phục :d, after c, 5d
-    section Kết thúc
-    Retire old theo policy :e, after d, 2d
+    Switch active signing/encryption :c, after b, 3d
+    section Verification
+    Observe and test recovery :d, after c, 5d
+    section Completion
+    Retire old per policy :e, after d, 2d
 ```
 
-Các ngày là **giả định minh họa**; production phải tính theo `notAfter`, chứng chỉ đối tác thực, thời gian cần cho change approvals, buffer trước expiry, phân phối cho nhiều regions/replicas và độ trễ queue.
+Dates are **illustrative assumptions**; production timelines must account for `notAfter`, real partner certs, change-approval lead times, pre-expiry buffers, multi-region/replica propagation, and queue drain times.
 
-### 6.2. Không coi overlap là chấp nhận vô thời hạn
+### 6.2. Never Treat Overlap as Indefinite Acceptance
 
-- Đặt ngày bắt đầu và **điều kiện kết thúc** overlap.
-- Giới hạn trust chỉ với old/new certs/trust anchors được phê duyệt.
-- Tăng giám sát nếu old signer còn xuất hiện sau switch.
-- Khi thực sự xác nhận migration, thu hồi quyền sử dụng signing alias old, loại old trust khỏi active verification policy theo lịch.
-- Lưu bằng chứng khả năng giải mã dữ liệu lịch sử trước khi hủy decrypt key.
-- Nếu phát hiện compromise, đổi sang incident response thay vì giữ overlap «để an toàn vận hành».
+- Define an explicit start date and **exit criteria** for overlap.
+- Restrict trust strictly to the approved old and new certs/trust anchors.
+- Alert if the old signer still appears after cutover.
+- Once migration is verified, revoke access to the old signing alias and remove old trust from active verification policy on schedule.
+- Confirm historical decryption capability before destroying decrypt keys.
+- If a compromise is detected, switch immediately to incident response rather than keeping overlap "for availability".
 
-## 7. Runbook tổng thể: prepare → pre-trust → switch → verify → retire
+## 7. End-to-End Runbook: prepare → pre-trust → switch → verify → retire
 
 ```mermaid
 flowchart TD
-    A["Inventory và xác minh certificate New"] --> B["Backup versioned config / secrets"]
+    A["Inventory and verify New certificate"] --> B["Backup versioned config / secrets"]
     B --> C["Pre-trust New signer/TLS cert"]
     C --> D["Pre-install New decrypt private key"]
     D --> E["Integration test Old/New pairing"]
-    E --> F{"Đủ điều kiện switch?"}
-    F -->|Không| G["Dừng, sửa preconditions, không đổi sender"]
-    F -->|Có| H["Switch outbound signing/encryption alias"]
+    E --> F{"Ready to switch?"}
+    F -->|No| G["Halt, fix preconditions, do not switch sender"]
+    F -->|Yes| H["Switch outbound signing/encryption alias"]
     H --> I["Rolling deploy / drain TLS connections"]
-    I --> J{"SOAP + TLS + WSS4J metrics ổn?"}
-    J -->|Không| K["Rollback theo playbook"]
-    J -->|Có| L["Observe overlap + queued messages"]
-    L --> M["Retire Old theo security policy"]
+    I --> J{"SOAP + TLS + WSS4J metrics healthy?"}
+    J -->|No| K["Rollback per playbook"]
+    J -->|Yes| L["Observe overlap + queued messages"]
+    L --> M["Retire Old per security policy"]
 ```
 
-### 7.1. Pha 0 — Phê duyệt, inventory, chuẩn bị khôi phục
+### 7.1. Phase 0 — Approvals, Inventory, Recovery Prep
 
-1. Xác định **owner** của SOAP client/server, gateway, certificates, secrets, WSS4J crypto, key management và đối tác.
-2. Thu thập SHA-256 fingerprint, serial, Subject, SAN, issuer, `notAfter`, key usage/EKU và alias hiện tại.
-3. Chụp inventory đầy đủ routes/operations/partners phụ thuộc; kiểm tra signed/ encrypted message policy.
-4. Lấy xác nhận từ partner về lịch đổi, cert mới, trust profile và acceptance test.
-5. Tạo **versioned immutable artifacts**: keystore/truststore mới, config commit/secret version reference, rollback version.
-6. Backup old keys/config **theo security policy** (encrypted, least privilege), không copy private keys ra chat/log hoặc máy không được quản lý.
-7. Lập thời gian change window, go/no-go criteria, metrics trước thay đổi và người có quyền rollback.
-8. Kiểm tra thời hạn old certificate còn đủ cho rollback trong một khoảng xác định; **đừng dùng expired/revoked key làm rollback plan**.
+1. Identify **owners** for SOAP client/server, gateway, certificates, secrets, WSS4J crypto, key management, and partner contacts.
+2. Record SHA-256 fingerprint, serial, Subject, SAN, issuer, `notAfter`, key usage/EKU, and current aliases.
+3. Capture a full inventory of dependent routes, operations, and partners; review signed/encrypted message policies.
+4. Confirm cutover schedule, new cert, trust profile, and acceptance tests with the partner.
+5. Build **versioned immutable artifacts**: new keystore/truststore, config commit/secret version references, and rollback revision.
+6. Back up old keys/configs **per security policy** (encrypted, least privilege); never copy private keys into chat, logs, or unmanaged machines.
+7. Define change window, go/no-go criteria, pre-change baseline metrics, and rollback authority.
+8. Verify the old certificate has enough remaining validity for a bounded rollback; **never rely on an expired or revoked key as a rollback plan**.
 
-### 7.2. Pha 1 — Sinh và xác minh New
+### 7.2. Phase 1 — Generate and Verify New
 
-1. Sinh **keypair mới** theo chính sách (không chỉ reissue cert với khóa cũ nếu rotation yêu cầu đổi key).
-2. Tạo CSR với Subject/SAN/KeyUsage/EKU đúng mục đích.
-3. CA/PKI cấp chứng chỉ, xuất public cert+chain.
-4. Xác minh fingerprint qua kênh độc lập đáng tin.
-5. Kiểm tra chứng chỉ và private key matching; kiểm tra trust path, algorithm, EKU, hostname/partner identity.
-6. Lưu New key trong HSM/KMS hoặc keystore bảo vệ, alias rõ ràng như `signing-2026b`.
-7. Không thay alias Old đang dùng trước khi readiness hoàn tất.
+1. Generate a **new key pair** per policy (do not merely reissue a cert on the old key if policy requires re-keying).
+2. Create a CSR with purpose-matched Subject/SAN/KeyUsage/EKU.
+3. Have CA/PKI issue the certificate and export public cert + chain.
+4. Verify the fingerprint over an independent trusted channel.
+5. Verify certificate matches private key; validate trust path, algorithms, EKU, and hostname/partner identity.
+6. Store New key in HSM/KMS or protected keystore under an explicit alias like `signing-2026b`.
+7. Never overwrite the active Old alias before readiness completes.
 
-### 7.3. Pha 2 — Cập nhật bên nhận trước
+### 7.3. Phase 2 — Update the Receiver First
 
-- SOAP receiver validation: thêm New signer certificate/CA hoặc pin thích hợp; giữ Old khi overlap cho phép.
-- SOAP receiver decryption: cài New private decrypt key, **giữ Old** để xử lý messages đang chờ.
-- HTTPS SOAP client: cập nhật trust chain/pin policy để chấp nhận New TLS server cert.
-- mTLS provider: cập nhật allowlist/CA/client identity mapping để chấp nhận New client cert.
-- Kiểm tra config propagation ở **tất cả** regions/replicas/gateway nodes và không tự dùng trust-all fallback.
-- Chạy positive/negative tests cho Old/New và untrusted signer.
+- SOAP receiver validation: add New signer certificate/CA or pin; keep Old while overlap is permitted.
+- SOAP receiver decryption: install New private decrypt key while **keeping Old** for in-flight/queued messages.
+- HTTPS SOAP client: update trust chain/pin policy to accept New TLS server cert.
+- mTLS provider: update allowlist/CA/client identity mapping to accept New client cert.
+- Verify config propagation across **all** regions, replicas, and gateway nodes without ever falling back to trust-all.
+- Run positive and negative tests for Old/New and untrusted signers.
 
-### 7.4. Pha 3 — Đổi bên gửi
+### 7.4. Phase 3 — Switch the Sender
 
-- Switch alias signing key active từ Old sang New.
-- Switch receiver public encryption cert từ Old sang New sau khi receiver xác nhận có private key.
-- Switch mTLS client key alias sau khi phía server đã pre-trust.
-- Gateway đổi TLS server certificate sau khi các clients đã hỗ trợ New trust chain.
-- Dùng rolling/canary deployment và đánh dấu identity/certificate version trong telemetry **không lộ secret**.
-- Đảm bảo SOAP action, JAXB/XSD, WSDL publication, SOAP endpoint URL và WS-Security signed parts không vô tình thay đổi khi chỉ rotate certificate.
+- Switch active signing alias from Old to New.
+- Switch recipient public encryption cert from Old to New after the receiver confirms holding the private key.
+- Switch mTLS client key alias after server pre-trust is verified.
+- Gateway switches TLS server certificate after clients support the New trust chain.
+- Roll out via rolling/canary deployment and emit identity/certificate version telemetry **without leaking secrets**.
+- Confirm `SOAPAction`, JAXB/XSD, WSDL publication, endpoint URLs, and WS-Security signed parts did not inadvertently change during certificate rotation.
 
-### 7.5. Pha 4 — Verify và đo lường
+### 7.5. Phase 4 — Verify and Measure
 
-- Test handshake **mới** của TLS/mTLS từ các client locations thực.
-- Gửi signed/encrypted SOAP request từ canary, xác minh cả SOAP response/Fault.
-- Theo dõi invalid signature, untrusted cert, decrypt failure, TLS handshake, expired timestamp, replay, 4xx/5xx/SOAP Fault rates.
-- Kiểm tra queues/retries/async pipeline còn messages mã hóa cho Old không.
-- Kiểm tra partner đã chuyển New ở tất cả sources và có thể gọi qua cả region/failover endpoint.
-- Không kéo sang retire cho đến khi dữ liệu và kết quả test chứng minh tất cả điều kiện đã đạt.
+- Test **fresh** TLS/mTLS handshakes from real client locations.
+- Send signed/encrypted SOAP requests from canary and verify both SOAP responses and Faults.
+- Monitor invalid signatures, untrusted certs, decrypt failures, TLS handshakes, expired timestamps, replays, and 4xx/5xx/SOAP Fault rates.
+- Check queues, retries, and async pipelines for remaining Old-encrypted messages.
+- Confirm partners have cut over to New across all sources, including regional and failover endpoints.
+- Do not proceed to retirement until telemetry and tests confirm every criterion is met.
 
-### 7.6. Pha 5 — Retire Old
+### 7.6. Phase 5 — Retire Old
 
-1. Chặn sinh chữ ký mới bằng old signing alias.
-2. Loại Old khỏi **active signer trust** khi không còn nguồn hợp lệ sử dụng Old và policy cho phép.
-3. Loại old TLS pin/identity allowlist theo kế hoạch.
-4. Ngừng cấp Old encryption cert cho outbound messages.
-5. Giữ old decrypt key trong kho bảo mật nếu cần giải mã historical/queued payloads; không dùng nó để ký message mới.
-6. Cập nhật inventory, audit trail, certificate expiry alerts và runbook.
-7. Xóa/archive secrets/version theo retention/incident response policy, không xóa khóa không thể khôi phục một cách tùy tiện.
+1. Block new signatures from using the old signing alias.
+2. Remove Old from **active signer trust** once no legitimate callers send Old and policy allows.
+3. Remove old TLS pins/identity allowlists per schedule.
+4. Stop encrypting outbound messages with the Old encryption cert.
+5. Retain the old decrypt key in a secure store if needed for historical/queued payloads; never use it to sign new messages.
+6. Update inventory, audit trail, certificate expiry alerts, and runbooks.
+7. Delete or archive secrets/versions per retention/incident response policy—never recklessly destroy irrecoverable keys.
 
-## 8. Kiểm tra chứng chỉ/keystore không làm lộ private key
+## 8. Inspecting Certificates/Keystores Without Exposing Private Keys
 
-### 8.1. Quan sát certificate metadata với OpenSSL
+### 8.1. Inspecting Certificate Metadata with OpenSSL
 
-Ví dụ kiểm tra public certificate trên máy được phép vận hành:
+Checking a public certificate on an authorized workstation:
 
 ```bash
 openssl x509 -in partner-new.crt \
@@ -353,9 +353,9 @@ openssl x509 -in partner-new.crt \
   -noout -ext extendedKeyUsage
 ```
 
-Các lệnh trên chỉ đọc **public cert**. Với certificate chain, kiểm tra chữ ký/path với CA được cấp phát theo chính sách, không kết luận «trusted» từ thông tin `issuer` chỉ vì Subject khớp tên.
+These commands read only the **public cert**. For chains, verify signatures and paths against a policy-approved CA—never assume "trusted" from `issuer` text matching a name.
 
-### 8.2. Quan sát HTTPS certificate thực của đối tác
+### 8.2. Inspecting the Partner's Live HTTPS Certificate
 
 ```bash
 openssl s_client \
@@ -367,11 +367,11 @@ openssl s_client \
   -CAfile trusted-ca-chain.pem
 ```
 
-Lệnh trên giúp quan sát TLS handshake và certificate chain với **trust anchors đã được xác thực**. Khi server yêu cầu mTLS, cần thêm client cert/key hợp lệ theo profile; không lưu private key ở đường dẫn hoặc thư mục không được phép. Kiểm tra rằng endpoint đã kết nối là đúng SNI/hostname, không chỉ một IP mặc định.
+This observes the TLS handshake and certificate chain against **verified trust anchors**. When the server requires mTLS, supply a valid client cert/key per profile without storing private keys in unauthorized directories. Confirm the connected endpoint matches the right SNI/hostname rather than a default virtual host.
 
-**Không đánh đồng** thành công TLS handshake với thành công WS-Security XML Signature; hai lớp hoạt động độc lập.
+**Never equate** a passing TLS handshake with passing WS-Security XML Signature; the two layers operate independently.
 
-### 8.3. Kiểm tra metadata Java PKCS#12 keystore
+### 8.3. Inspecting Java PKCS#12 Keystore Metadata
 
 ```bash
 keytool -list -v \
@@ -380,27 +380,27 @@ keytool -list -v \
   -alias signing-2026b
 ```
 
-`keytool` sẽ yêu cầu password nếu cần; **không đưa password vào shell command history** dưới dạng `-storepass plaintext`. Đầu ra có thể gồm certificate chains và metadata; không đưa lên ticket/chat công khai nếu policy cấm.
+`keytool` prompts for the password when needed; **never put passwords into shell command history** via `-storepass plaintext`. Output may include certificate chains and metadata; do not paste into public tickets/chats if prohibited by policy.
 
-### 8.4. Kiểm tra serial, fingerprint và key matching
+### 8.4. Verifying Serial, Fingerprint, and Key Matching
 
-Một chứng chỉ mới cần được đối chiếu:
+Cross-check a new certificate for:
 
-- SHA-256 fingerprint do người/PKI đáng tin gửi qua kênh độc lập.
-- Subject/SAN đúng service/partner identity.
-- Issuer và chain tới CA được chấp thuận.
-- `notBefore` đã hiệu lực, `notAfter` cho đủ thời gian rollout.
-- KeyUsage/EKU đúng TLS client/server hoặc XML signing/encryption purpose.
-- Public key trong certificate khớp private key entry dự kiến ở keystore/HSM.
-- Alias/token reference được SOAP/WSS4J chọn là đúng key, không phải một entry trùng tên khác.
+- SHA-256 fingerprint supplied by a trusted person/PKI over an independent channel.
+- Subject/SAN matching the service or partner identity.
+- Issuer and chain terminating at an approved CA.
+- `notBefore` already active and `notAfter` leaving ample rollout runway.
+- KeyUsage/EKU matching TLS client/server or XML signing/encryption purpose.
+- Public key in the certificate matching the intended private key entry in the keystore/HSM.
+- Alias/token reference picked by SOAP/WSS4J resolving to the right key rather than a similarly named entry.
 
-**Không xuất private key ra file chỉ để «đối chiếu cho nhanh»**. Dùng keystore/HSM API để kiểm tra sở hữu khóa bằng operation sign/verify trên dữ liệu test, hoặc dùng quy trình PKI được phê duyệt.
+**Never export a private key to a file just for a "quick comparison".** Use keystore/HSM APIs to test key possession via a test sign/verify operation or follow approved PKI procedures.
 
-## 9. Versioned configuration và bí mật: không sửa file sống trực tiếp
+## 9. Versioned Configuration and Secrets: Never Overwrite Live Files In-Place
 
-Trong triển khai ổn định, tránh ghi đè trực tiếp keystore đang được ứng dụng sử dụng bằng một thao tác «copy file» chưa atomic.
+In reliable deployments, avoid overwriting a keystore currently open by an application with a non-atomic "file copy".
 
-Một layout khái niệm:
+Conceptual layout:
 
 ```text
 /secure/soap/
@@ -418,54 +418,54 @@ Externalized config (secret references):
   encryptRecipientAlias: partner-encrypt-2026b
 ```
 
-Các đường dẫn, secret refs là **mô tả mô hình**, không phải syntax mặc định của Spring Boot/WSS4J. Ứng dụng phải có binding và khả năng đọc secret store tương ứng.
+These paths and secret refs are **conceptual illustrations**, not built-in Spring Boot/WSS4J syntax. The application needs matching bindings and secret-store integration.
 
-### 9.1. Tính atomic của rollout
+### 9.1. Rollout Atomicity
 
-Một switch cần đổi đồng bộ:
+A switch must update together:
 
-- Phiên bản keystore/truststore.
-- Key alias đang được WSS4J dùng.
+- Keystore/truststore version.
+- Key alias used by WSS4J.
 - Encryption recipient certificate alias.
-- TLS SSLContext/trust manager/key manager hoặc SSL bundle reference.
-- Container/ingress/gateway secrets và reload policy.
-- Monitoring label và deployment revision.
+- TLS `SSLContext`/trust manager/key manager or SSL bundle reference.
+- Container/ingress/gateway secrets and reload policies.
+- Monitoring labels and deployment revision.
 
-Nếu đổi alias trước khi bản keystore chứa alias đó xuất hiện trên tất cả replicas, một số nodes sẽ fail signing. Nếu chỉ cập nhật truststore nhưng HttpClient vẫn giữ SSLContext cũ, HTTPS requests có thể tiếp tục bị từ chối khi tạo connection mới.
+If the alias flips before the keystore version containing that alias reaches every replica, some nodes fail signing. If only the truststore updates while `HttpClient` retains the old `SSLContext`, new HTTPS connections continue failing.
 
-### 9.2. Không tự giả định live reload
+### 9.2. Never Assume Live Reload Happens Automatically
 
-Các thay đổi trên đĩa hoặc Secret Manager **không chắc được JVM áp dụng ngay**:
+Changes on disk or in Secret Manager **do not necessarily take effect immediately inside the JVM**:
 
-- Java `KeyStore` đã load có thể vẫn là object cũ trong memory.
-- WSS4J `Crypto` instance có thể giữ keystore/cert lookup đã khởi tạo.
-- SSLContext/KeyManager/TrustManager có thể đã được tạo từ store cũ.
-- Existing pooled HTTPS connections không tự handshake lại.
-- Gateway/Ingress có cơ chế reload certificate riêng.
-- Spring Boot SSL bundles có khả năng hỗ trợ reload ở một số versions/stacks, nhưng **không phải mọi consumer tự reload**.
+- A loaded Java `KeyStore` may remain an old in-memory object.
+- A WSS4J `Crypto` instance may cache initialized keystore/cert lookups.
+- `SSLContext`/`KeyManager`/`TrustManager` may remain bound to old stores.
+- Existing pooled HTTPS connections do not re-handshake automatically.
+- Gateways/Ingress controllers have their own certificate reload mechanisms.
+- Spring Boot SSL bundles support reload in some versions/stacks, yet **not every consumer auto-reloads**.
 
-Phải xác định rõ transport/WS-Security component hỗ trợ **hot reload**, **atomic swap**, **rolling restart** hay **full restart**. Sau reload, test một **new TLS handshake** và một **new SOAP message signature**, không chỉ gọi lại operation trên connection keep-alive cũ.
+Determine explicitly whether your transport/WS-Security components require **hot reload**, **atomic swap**, **rolling restart**, or **full restart**. After reloading, test a **fresh TLS handshake** and a **fresh SOAP message signature**, rather than merely calling an operation over an existing keep-alive socket.
 
-### 9.3. Đừng lưu secrets trong properties thường
+### 9.3. Never Store Secrets in Plain Properties Files
 
 Anti-pattern:
 
 ```yaml
-# Không làm: ví dụ không an toàn
+# Do NOT do this: unsafe example
 soap:
   keystore-password: "plaintext-production-password"
   private-key-password: "same-password-in-git"
 ```
 
-Dùng secret manager/HSM hoặc encrypted configuration với quyền truy cập hẹp, audit và rotation secret credentials. Không in đường dẫn private key, keystore passwords hoặc toàn WSS4J Crypto properties vào debug logs.
+Use a secret manager/HSM or encrypted config with narrow access controls, auditing, and credential rotation. Never print private key paths, keystore passwords, or full WSS4J `Crypto` properties in debug logs.
 
-## 10. Cấu hình Spring-WS/WSS4J theo alias cũ/mới
+## 10. Configuring Spring-WS/WSS4J for Old/New Aliases
 
-Với Spring-WS sử dụng Apache WSS4J, certificate rotation có thể ảnh hưởng **hai cấu hình khác nhau**: chọn local private key khi securement và chọn trusted partner certificates khi validation. Chúng không thay thế lẫn nhau.
+In Spring-WS with Apache WSS4J, certificate rotation impacts **two separate configurations**: selecting the local private key during securement and validating trusted partner certificates during validation. Neither substitutes for the other.
 
-### 10.1. Phía client: signing alias active
+### 10.1. Client Side: Active Signing Alias
 
-Một cấu hình minh họa (Spring-WS/WSS4J; tên API cần kiểm tra trên phiên bản sử dụng):
+Illustrative configuration (Spring-WS/WSS4J; verify exact API names on your active version):
 
 ```java
 import org.apache.wss4j.common.crypto.Crypto;
@@ -482,20 +482,20 @@ public Wss4jSecurityInterceptor outboundWss4j(
     interceptor.setSecurementActions("Timestamp Signature");
     interceptor.setSecurementSignatureCrypto(localSigningCrypto);
 
-    // Tùy giai đoạn rollout, alias sẽ là Old hoặc New.
+    // Depending on rollout phase, alias is Old or New.
     interceptor.setSecurementSignatureUser("signing-2026b");
 
-    // Password callback/private key unlock do secret manager cấp.
-    // Không hard-code private key password ở đây.
+    // Password callback / private key unlock comes from secret manager.
+    // Never hard-code the private key password here.
     return interceptor;
 }
 ```
 
-Tại thời điểm pre-trust, receiver đã chấp nhận signer New, nhưng client còn dùng `signing-2026a`. Chỉ khi partner readiness và canary test PASS mới đổi sang `signing-2026b`.
+During pre-trust, the receiver already accepts New, while the client still signs with `signing-2026a`. Switch to `signing-2026b` only after partner readiness and canary tests PASS.
 
-**`setSecurementSignatureUser(...)` chọn alias ký outbound**; nó không tự thêm signer New vào truststore của SOAP partner. Để đổi trust, phải cập nhật **validation Crypto** ở phía nhận.
+**`setSecurementSignatureUser(...)` picks the outbound signing alias**; it does not add New to the SOAP partner's truststore. Updating trust requires updating **validation `Crypto`** on the receiver.
 
-### 10.2. Phía provider: validate nhiều signer trong overlap
+### 10.2. Provider Side: Validating Multiple Signers During Overlap
 
 ```java
 @Bean
@@ -513,21 +513,21 @@ public Wss4jSecurityInterceptor inboundWss4j(
 }
 ```
 
-`trustedOldAndNewSigners` là một `Crypto` được provision theo chính sách tin cậy **chỉ những identities/CA/leaf certs được phê duyệt**. Tên «OldAndNew» mô tả mục tiêu; nó **không phải** lệnh WSS4J tự động chấp nhận mọi certificate trong một directory.
+`trustedOldAndNewSigners` is a `Crypto` provisioned under a trust policy holding **only approved identities/CAs/leaf certs**. The name "OldAndNew" describes intent; it is **not** a magic WSS4J flag trusting every certificate in a folder.
 
-Ngoài xác minh chữ ký, phải xác nhận:
+Beyond verifying the signature, also confirm:
 
-- SOAP Body thực và headers cần thiết thuộc signed parts.
-- Cert New đại diện **cùng partner identity được ủy quyền** hoặc partner ID mới đã được duyệt.
-- Chuỗi cert và key usage/EKU/revocation phù hợp.
-- Timestamp, nonce và replay checks chạy đúng.
-- Operation cụ thể được principal xác thực cho phép.
+- The real SOAP Body and required headers are inside signed parts.
+- The New cert represents the **same authorized partner identity** or an approved new partner ID.
+- Certificate chain, key usage/EKU, and revocation checks match policy.
+- Timestamp, nonce, and replay checks run properly.
+- The authenticated principal is authorized for the specific operation.
 
-Một signature hợp lệ theo một certificate self-signed do attacker gửi lên **không được** coi là trusted.
+A valid signature created with an attacker-supplied self-signed certificate **must never** be trusted.
 
-### 10.3. Outbound encryption: recipient cert alias
+### 10.3. Outbound Encryption: Recipient Cert Alias
 
-Nếu SOAP client encrypt Body cho provider:
+If the SOAP client encrypts the Body for the provider:
 
 ```java
 interceptor.setSecurementActions(
@@ -541,9 +541,9 @@ interceptor.setSecurementEncryptionUser(
     "partner-encrypt-2026b");
 ```
 
-Fragment này giả định crypto/alias đã được xác minh, và việc sign/encrypt parts + action order phù hợp WS-SecurityPolicy. Nó **không cung cấp private key của provider**; bên gửi chỉ cần public encryption certificate của đối tác.
+This fragment assumes `Crypto` instances and aliases are verified, and sign/encrypt parts + action order match WS-SecurityPolicy. It **does not hold the provider's private key**; the sender needs only the partner's public encryption certificate.
 
-### 10.4. Inbound decryption: giữ private keys cần thiết
+### 10.4. Inbound Decryption: Retaining Needed Private Keys
 
 ```java
 interceptor.setValidationActions(
@@ -554,36 +554,36 @@ interceptor.setValidationDecryptionCrypto(
     localDecryptionCrypto);
 ```
 
-Trong overlap, `localDecryptionCrypto` cần có khả năng tìm đúng private key **Old hoặc New** theo key identifier/alias/reference nằm trong inbound message, và password/unlock callbacks tương ứng. Việc đưa **hai** private keys vào keystore không đủ nếu resolver/callback/provider luôn trả một alias cứng: phải kiểm thử giải mã thật cả hai cipher payload types.
+During overlap, `localDecryptionCrypto` must locate either the **Old or New** private key based on the key identifier/alias/reference in the inbound message, along with matching password/unlock callbacks. Putting **two** private keys into a keystore is not enough if your resolver/callback/provider always returns one hard-coded alias: test actual decryption of payloads encrypted under both keys.
 
-### 10.5. WSS4J `Crypto` và TLS `SSLContext` là hai cấu hình khác nhau
+### 10.5. WSS4J `Crypto` and TLS `SSLContext` Are Separate Configurations
 
-Ngay cả khi cùng file PKCS#12 được dùng cho cả hai, `Wss4jSecurityInterceptor` và Apache HTTP client/embedded server SSLContext thường có **object lifecycle khác nhau**. Thay WSS4J Crypto không tự reload TLS client cert; thay TLS keystore không tự đổi XML Signature alias.
+Even when both read the same PKCS#12 file, `Wss4jSecurityInterceptor` and the Apache HTTP client/embedded server `SSLContext` have **distinct object lifecycles**. Reloading WSS4J `Crypto` does not reload the TLS client cert; swapping the TLS keystore does not change the XML Signature alias.
 
-Vì vậy, runbook phải liệt kê riêng **WSS4J signing/decryption** và **TLS/mTLS** cùng các kiểm thử sau switch.
+Runbooks must therefore list **WSS4J signing/decryption** and **TLS/mTLS** separately along with post-switch tests for each.
 
-### 10.6. Truststore không tự tạo «dual signing»
+### 10.6. A Truststore Does Not Create "Dual Signing"
 
-Một SOAP message thường chỉ có một signer chính theo profile đang dùng. Giữ hai signer certificates trong truststore chỉ cho phép **xác minh** Old/New, không khiến sender đồng thời ký hai signatures. Nếu một đối tác yêu cầu dual signatures trong một message, đó là **một thay đổi security profile khác**, cần thiết kế WS-SecurityPolicy và interoperability tests, không suy ra từ dual-trust rotation.
+A SOAP message normally carries one primary signer per active profile. Holding two signer certificates in a truststore only allows **verifying** Old/New—it does not make the sender sign twice. If a partner requires dual signatures on one message, that is a **different security profile change** requiring WS-SecurityPolicy design and interop testing, not an outcome of dual-trust rotation.
 
-## 11. Luân chuyển TLS server certificate qua gateway và Spring Boot
+## 11. Rotating TLS Server Certificates Across Gateways and Spring Boot
 
-Với nhiều triển khai SOAP, TLS kết thúc ở **ingress, API gateway hoặc load balancer**, không phải tại `MessageDispatcherServlet`. Vì vậy, trước khi thay keystore cần biết chính xác certificate được trình bày tại **TLS termination point** nào.
+In many SOAP deployments, TLS terminates at an **ingress, API gateway, or load balancer**, not at `MessageDispatcherServlet`. Before swapping any keystore, verify which **TLS termination point** serves the certificate.
 
 ```mermaid
 flowchart LR
-    C["SOAP consumer"] -->|"TLS #1 - cert gateway"| G["Gateway / LB"]
-    G -->|"TLS #2 - cert backend"| B["Spring-WS provider"]
+    C["SOAP consumer"] -->|"TLS #1 - gateway cert"| G["Gateway / LB"]
+    G -->|"TLS #2 - backend cert"| B["Spring-WS provider"]
     G --> L["Gateway keystore/secret"]
     B --> K["Backend SSLContext/keystore"]
     C --> T["Client truststore/pin policy"]
 ```
 
-Nếu provider sử dụng TLS ở cả hai hops, việc thay cert ở gateway chưa chắc thay cert ở backend. Mỗi hop có SNI, chain/CA, hostname validation, private key, server trust policy và reload lifecycle riêng.
+If TLS runs on both hops, rotating the gateway cert does not rotate the backend cert. Each hop has its own SNI, chain/CA, hostname validation, private key, server trust policy, and reload lifecycle.
 
-### 11.1. Spring Boot SSL bundle (ví dụ minh họa)
+### 11.1. Spring Boot SSL Bundle (Illustrative Example)
 
-Khi ứng dụng trực tiếp lắng nghe HTTPS, một số phiên bản Spring Boot hỗ trợ SSL Bundles:
+When the app listens on HTTPS directly, newer Spring Boot versions support SSL Bundles:
 
 ```yaml
 spring:
@@ -601,37 +601,37 @@ server:
     bundle: soap-server
 ```
 
-Đây là ví dụ **phụ thuộc phiên bản Spring Boot** và cấu trúc keystore. Một keystore có nhiều private-key entries có thể cần chỉ định alias ở cấu hình SSL bundle/container phù hợp. Không đồng thời khai báo nguồn cấu hình TLS khác như `server.ssl.key-store` rồi giả định framework tự chọn đúng.
+This example **depends on Spring Boot version** and keystore structure. A keystore with multiple private-key entries may require specifying the key alias in the SSL bundle/container config. Never mix parallel TLS config properties like `server.ssl.key-store` expecting the framework to pick the right one automatically.
 
-- Nếu TLS kết thúc ở gateway, hãy sửa secret/certificate của **gateway** thay vì chỉ sửa bundle ở Spring Boot.
-- Nếu cần mTLS, bổ sung trust policy/client-auth đúng stack; ví dụ trên **không tự bật mTLS**.
-- Thay tệp PKCS#12 trên đĩa **không bảo đảm** SSLContext hay embedded server đang chạy reload.
-- Không dùng trust-all SSL hoặc tắt hostname verification khi đổi CA/certificate.
+- If TLS terminates at a gateway, rotate the **gateway's** secret/certificate rather than just updating the Spring Boot bundle.
+- If mTLS is required, add trust policy/`client-auth` per your stack; the snippet above **does not enable mTLS**.
+- Replacing the PKCS#12 file on disk **does not guarantee** the running `SSLContext` or embedded server reloads.
+- Never use trust-all SSL or disable hostname verification during CA/certificate changes.
 
-### 11.2. Kiểm chứng bằng TLS handshake mới
+### 11.2. Verifying via a Fresh TLS Handshake
 
-Sau khi server/gateway switch certificate:
+After the server/gateway switches certificates:
 
-1. Mở **TLS connection mới** từ caller dùng truststore giống production; không chỉ gọi qua HTTP keep-alive cũ.
-2. Kiểm tra certificate chain, SAN/hostname, issuer, expiry và fingerprint của **certificate trên wire**.
-3. Nếu mTLS, kiểm tra server nhận được New client certificate và map đúng account/authorization.
-4. Gửi SOAP operation thật với WSDL/QName/SOAPAction phù hợp để xác minh tầng SOAP.
-5. Thử trên tất cả ingress nodes, availability zones và failover endpoints.
-6. Kiểm tra các TLS pools được drain/refresh theo kế hoạch, không cắt ngang các calls đang xử lý.
+1. Open a **new TLS connection** from a caller using a production-like truststore; never rely only on an existing HTTP keep-alive connection.
+2. Inspect the certificate chain, SAN/hostname, issuer, expiry, and fingerprint of the **on-wire certificate**.
+3. For mTLS, verify the server receives the New client certificate and maps the right account/authorization.
+4. Send a real SOAP operation matching WSDL/QName/`SOAPAction` to validate the SOAP layer.
+5. Verify across all ingress nodes, availability zones, and failover endpoints.
+6. Drain/refresh TLS pools per plan without severing active in-flight calls.
 
-**TLS certificate được chọn ở handshake.** Existing pooled connections có thể tiếp tục hoạt động sau khi certificate mới được cài, nên một request thành công trên socket cũ không chứng minh rotation thành công.
+**TLS certificates are selected at handshake time.** Existing pooled connections can keep working after a new certificate is deployed, so a succeeding call on an old socket never proves rotation worked.
 
-### 11.3. Nếu đổi CA/trust anchor
+### 11.3. When Changing CAs / Trust Anchors
 
-- Pre-provision New CA/intermediate chain trong client truststore trước khi gateway chuyển certificate.
-- Với certificate pinning, chuẩn bị pin set Old+New hoặc chuyển pin theo policy, thay vì mở trust wildcard.
-- Kiểm tra SAN và key usage/EKU theo server authentication, không chỉ Subject CN.
-- Với cross-signed intermediates, Java/JDK và các HTTP clients khác có thể xây trust path khác nhau: test **actual JVM**.
-- Khi CA Old bị thu hồi/không còn tin cậy, không giữ lại vô thời hạn vì muốn giảm downtime.
+- Pre-provision the New CA/intermediate chain in client truststores before the gateway switches certificates.
+- With certificate pinning, deploy Old+New pin sets or transition pins per policy rather than opening wildcard trust.
+- Verify SANs and key usage/EKU for server authentication, not merely Subject CN.
+- With cross-signed intermediates, Java/JDK and other HTTP clients may construct different trust paths: test on the **actual JVM**.
+- When an Old CA is revoked or untrusted, do not retain it indefinitely just to avoid downtime.
 
-## 12. mTLS client certificate: trust và identity mapping
+## 12. mTLS Client Certificates: Trust and Identity Mapping
 
-Khi SOAP client trình bày mTLS client certificate:
+When a SOAP client presents an mTLS client certificate:
 
 ```text
 Client private key + client certificate
@@ -641,130 +641,130 @@ Partner gateway/server validates CA/allowlist + identity
 SOAP request delivered to Spring-WS endpoint
 ```
 
-Một trình tự an toàn:
+Safe sequence:
 
-1. Partner pre-register New client certificate hoặc CA/identity mapping, vẫn chấp nhận Old trong overlap nếu policy cho phép.
-2. Xác minh New cert có chain, key usage và `clientAuth` EKU đúng; subject/SAN/identity mapping được phê duyệt.
-3. Client chuẩn bị versioned keystore chứa New private key + certificate chain.
-4. Chọn New key alias trên một canary, tạo **new TLS handshake**.
-5. Kiểm tra partner không chỉ xác thực chain mà còn cấp đúng account/tenant/operation permissions.
-6. Rolling deploy các replicas; partner chấp nhận cả Old/New đúng danh sách.
-7. Quan sát authentication/authorization errors và các SOAP calls.
-8. Chỉ sau khi hết sử dụng Old mới loại Old khỏi allowlist/trust theo lịch.
+1. Partner pre-registers the New client certificate or CA/identity mapping while continuing to accept Old during overlap if policy allows.
+2. Verify New cert has valid chain, key usage, and `clientAuth` EKU, and approved subject/SAN/identity mapping.
+3. Client builds a versioned keystore holding the New private key + certificate chain.
+4. Select the New key alias on a canary and open a **fresh TLS handshake**.
+5. Confirm the partner not only validates the chain but also grants the expected account/tenant/operation permissions.
+6. Rolling-deploy remaining replicas; partner accepts both Old/New per allowlist.
+7. Monitor authentication/authorization errors and SOAP traffic.
+8. Only after Old traffic stops, remove Old from the allowlist/trust per schedule.
 
-**Một certificate chain hợp lệ chưa chứng minh client được phép gọi operation.** Nhiều gateways pin certificate theo serial/fingerprint, Subject hoặc một account mapping; cert New cần được đăng ký tường minh nếu dùng pinning.
+**A valid certificate chain does not prove the client is authorized to invoke an operation.** Many gateways pin certificates by serial/fingerprint, Subject, or account mapping; the New cert must be explicitly registered when pinning is used.
 
-### 12.1. Chọn alias mTLS không phải chọn alias WSS4J
+### 12.1. Picking an mTLS Alias Is Not Picking a WSS4J Alias
 
-Trong Java, `KeyManager`/`SSLContext` có thể chọn client certificate theo issuer/key algorithm và keystore configuration. WSS4J lại chọn private key dùng XML Signature bằng `securementSignatureUser`. Hai cơ chế có thể dùng **các certificates khác nhau** dù chung một tệp PKCS#12.
+In Java, `KeyManager`/`SSLContext` chooses a client certificate based on issuer hints, key algorithms, and keystore setup. WSS4J picks the XML Signature private key via `securementSignatureUser`. The two mechanisms can use **different certificates** even inside one PKCS#12 file.
 
-Không tự coi việc đổi XML signing alias là đã đổi mTLS certificate. Nếu cần chọn mTLS alias có chủ đích, kiểm tra cấu hình SSL bundle/container/custom KeyManager đúng phiên bản; không dùng một `X509TrustManager` «tin mọi server» để chữa lỗi alias.
+Never assume changing the XML signing alias changes the mTLS certificate. To pin an mTLS alias intentionally, configure your SSL bundle/container/custom `KeyManager` for your exact version—never install a trust-all `X509TrustManager` to mask alias errors.
 
-## 13. Rollback hay roll forward khi switch thất bại?
+## 13. Rollback or Roll Forward When a Switch Fails?
 
-**Rollback cấu hình** không đồng nghĩa luôn được quay lại **khóa/certificate cũ**. Điều kiện phụ thuộc certificate Old có còn hợp lệ, còn được trust và không bị compromise hay không.
+**Rolling back configuration** does not always permit returning to the **old key/certificate**. Eligibility depends on whether Old remains unexpired, unrevoked, trusted, and uncompromised.
 
-### 13.1. Điều kiện bắt đầu switch (go/no-go)
+### 13.1. Preconditions to Start Switching (Go/No-Go)
 
-| Preconditions | Nếu không đạt |
+| Preconditions | If Not Met |
 |---|---|
-| Fingerprint và identity New xác minh độc lập | Không dùng New |
-| Có New private key đúng alias/không lộ | Không chuyển ký/giải mã |
-| Receiver pre-trust signer New | Không đổi signing alias |
-| Receiver đã cài New decrypt private key | Không đổi recipient encryption cert |
-| SOAP client đã tin TLS server cert/chain New | Không đổi gateway TLS cert |
-| mTLS partner đã allowlist cert New | Không đổi client TLS alias |
-| Reload/rolling restart plan có test | Không chuyển |
-| Positive + negative integration tests PASS | Không chuyển |
-| Monitoring/runbook và owner sẵn sàng | Không chuyển |
+| New fingerprint and identity verified independently | Do not use New |
+| New private key present at right alias and uncompromised | Do not switch signing/decryption |
+| Receiver pre-trusts New signer | Do not switch signing alias |
+| Receiver installed New decrypt private key | Do not switch recipient encryption cert |
+| SOAP client trusts New TLS server cert/chain | Do not switch gateway TLS cert |
+| mTLS partner allowlisted New cert | Do not switch client TLS alias |
+| Reload/rolling restart plan tested | Do not switch |
+| Positive + negative integration tests PASS | Do not switch |
+| Monitoring/runbook and owners ready | Do not switch |
 
-### 13.2. Khi rollback về Old còn được phép
+### 13.2. When Rolling Back to Old Is Still Permitted
 
-Có thể rollback signer/transport sang Old **chỉ khi** Old chưa hết hạn, không bị revoke/compromised và partner còn chấp nhận Old. Các bước:
+You may roll back signer/transport to Old **only if** Old is unexpired, unrevoked, uncompromised, and still accepted by the partner. Steps:
 
-1. Dừng canary/rolling rollout.
-2. Đổi active signing alias về Old bằng **bản cấu hình/secret version đã duyệt**.
-3. Giữ receiver trust Old+New trong khi New-signed messages có thể vẫn đang đến.
-4. Nếu đã mã hóa cho New recipient, vẫn **giữ New private decrypt key** để nhận messages New bị trễ.
-5. Nếu TLS/mTLS alias rollback, kiểm tra bằng handshake mới, không dựa trên keep-alive cũ.
-6. Xác minh SOAP signature/encryption, response/Fault và domain operation thành công.
-7. Theo dõi metrics đến khi ổn định; ghi root cause và timestamps của thay đổi.
+1. Halt canary/rolling rollout.
+2. Revert active signing alias to Old using an **approved config/secret revision**.
+3. Keep receiver trusting Old+New while New-signed messages may still be in flight.
+4. If messages were already encrypted for the New recipient, **keep the New private decrypt key** to decrypt late New messages.
+5. On TLS/mTLS alias rollback, verify with a fresh handshake rather than old keep-alive sockets.
+6. Confirm SOAP signature/encryption, responses/Faults, and domain operations succeed.
+7. Monitor metrics until stable; record root cause and change timestamps.
 
-**Không** xóa New decrypt key ngay khi rollback outbound encryption alias, vì queue có thể còn ciphertext được mã hóa cho New.
+**Never** delete the New decrypt key immediately when rolling back an outbound encryption alias, because queues may still hold ciphertexts encrypted for New.
 
-### 13.3. Khi không được quay lại Old
+### 13.3. When Returning to Old Is Forbidden
 
-Nếu Old đã hết hạn, bị revoke hoặc nghi lộ private key:
+If Old is expired, revoked, or suspected of private key compromise:
 
-- Không «bật lại» Old trust/signing bằng cách bỏ qua validation.
-- Cô lập traffic và kích hoạt incident response theo mức độ.
-- Phát hành Emergency/New certificate, trao đổi fingerprint/trust an toàn với partner.
-- Kiểm tra nội dung đã ký/mã hóa bằng khóa bị ảnh hưởng, phát hiện forgery/replay nếu cần.
-- Chuyển sang **roll forward** với cấu hình được khắc phục, hoặc chấp nhận planned downtime có kiểm soát.
-- Đưa việc khôi phục ciphertext/keys cũ vào quy trình chuyên biệt với phê duyệt security.
+- Never "re-enable" Old trust/signing by disabling validation.
+- Isolate traffic and trigger severity-appropriate incident response.
+- Issue an Emergency/New certificate and exchange fingerprints/trust securely with the partner.
+- Audit payloads signed/encrypted with the affected key for forgery or replay.
+- **Roll forward** with a fixed configuration, or accept controlled planned downtime.
+- Route legacy ciphertext/key recovery through a dedicated security-approved workflow.
 
-Không dùng trust-all hoặc tắt WS-Security validation để «khôi phục» bằng mọi giá.
+Never use trust-all or disable WS-Security validation to "recover" at all costs.
 
-### 13.4. Roll forward đôi khi ít rủi ro hơn
+### 13.4. Rolling Forward Is Sometimes Safer
 
-Nếu New cert hợp lệ nhưng một vài nodes phía đối tác chưa pre-trust, team có thể:
+If the New cert is valid yet a few partner nodes missed pre-trust:
 
-1. Dừng mở rộng canary.
-2. Bổ sung New trust ở các nodes còn thiếu.
-3. Xác minh toàn bộ regions.
-4. Tiếp tục rollout nếu security profile và change owner chấp thuận.
+1. Pause canary expansion.
+2. Add New trust to the missing nodes.
+3. Verify across all regions.
+4. Resume rollout if security profile and change owners approve.
 
-Quyết định phải dựa trên root cause/capacity/security incident status, không phải một nút «revert deployment» chung cho mọi tình huống.
+Decide based on root cause, capacity, and security incident status—not a blanket "revert deployment" button for every scenario.
 
-## 14. Giữ khóa giải mã cũ cho messages tồn đọng
+## 14. Retaining Old Decryption Keys for Backlogged Messages
 
-Khác với xác minh chữ ký (dùng **public cert**), giải mã message đã mã hóa cần **private key tương ứng với public cert đã được dùng**.
+Unlike signature verification (which uses a **public cert**), decrypting encrypted messages requires the **private key matching the public cert used to encrypt them**.
 
-Các nơi còn ciphertext mã hóa cho Old:
+Where Old-encrypted ciphertexts can still reside:
 
-- Message broker queues, delayed/retry queues và dead-letter queues.
-- Database outbox hoặc SOAP request/response archives được lưu encrypted.
-- Scheduled batch jobs chưa chạy.
-- Backup/snapshot hoặc disaster-recovery region.
-- In-flight requests khi receiver đổi keys.
-- MTOM/WS-Security encrypted attachments khi security profile có bảo vệ attachment.
+- Message broker queues, delayed/retry queues, and dead-letter queues (DLQs).
+- Database outboxes or encrypted SOAP request/response archives.
+- Pending scheduled batch jobs.
+- Backups/snapshots or disaster-recovery regions.
+- In-flight requests while the receiver rotated keys.
+- MTOM/WS-Security encrypted attachments when the profile protects attachments.
 
-### 14.1. Tiêu chí retire private decrypt key
+### 14.1. Criteria for Retiring a Private Decrypt Key
 
-Không xóa Old private decrypt key chỉ vì các clients đã bắt đầu dùng New. Trước khi retire cần xác minh:
+Do not delete the Old private decrypt key merely because clients began using New. Before retiring, confirm:
 
-1. Không còn outbound producers phát hành ciphertext cho Old.
-2. Queues/retries đã drain, hoặc có cơ chế nhận Old đến khi TTL kết thúc.
-3. Dữ liệu lịch sử cần decrypt được xử lý theo retention/policy.
-4. Nếu chuyển dữ liệu, việc decrypt → re-encrypt đã đối chiếu checksum/size.
-5. HSM/KMS/keystore backup và disaster-recovery restore đã được test.
-6. Khóa Old không bị compromise; nếu bị lộ, incident response có thể yêu cầu ưu tiên containment khác.
-7. Có bằng chứng owners đã chấp thuận xóa/archival Old.
+1. No outbound producers still emit ciphertexts for Old.
+2. Queues/retries have drained, or an Old-decryption handler remains until message TTL expires.
+3. Historical data requiring decryption has been handled per retention policy.
+4. For migrated data, decrypt → re-encrypt verified checksums and record counts.
+5. HSM/KMS/keystore backups and DR restores are tested.
+6. Old key was not compromised; compromise may mandate different containment under incident response.
+7. Owners sign off on deleting/archiving Old.
 
-Có thể **ngừng sử dụng Old để ký** từ sớm nhưng vẫn giữ private decrypt key Old trong **restricted archive/recovery role** lâu hơn. Điều đó không có nghĩa tiếp tục tin mọi chữ ký mới từ cert Old.
+You can **stop accepting Old for new signatures** early while retaining the Old private decrypt key in a **restricted archive/recovery role** longer. That does not mean trusting new signatures from the Old cert.
 
-### 14.2. Mẫu re-encryption có kiểm soát
+### 14.2. Controlled Re-Encryption Pattern
 
 ```mermaid
 flowchart LR
-    A["Ciphertext mã hóa cho Old"] --> B["Decrypt bằng Old private key"]
+    A["Ciphertext encrypted for Old"] --> B["Decrypt with Old private key"]
     B --> V["Verify content/hash/metadata"]
-    V --> C["Encrypt cho New public cert/key"]
+    V --> C["Encrypt for New public cert/key"]
     C --> D["Persist new ciphertext + key version"]
     D --> E["Verify readback"]
-    E --> F["Retire old ciphertext theo retention policy"]
+    E --> F["Retire old ciphertext per retention policy"]
 ```
 
-Không xóa dữ liệu cũ trước khi xác minh bản mới được ghi durable; jobs phải idempotent và có audit. Private keys trong HSM có thể **không exportable**, nên recovery phải sử dụng HSM backup/replication APIs chứ không mặc định copy file `.p12`.
+Never delete old data before verifying the new copy is durably persisted; jobs must be idempotent and audited. Private keys inside an HSM may be **non-exportable**, so recovery must use HSM backup/replication APIs rather than assuming `.p12` file copies.
 
-## 15. Khôi phục cấu hình có thể tái lập
+## 15. Reproducible Configuration Recovery
 
-Một backup chỉ có `keystore-old.p12` là **chưa đủ**. Cần biết alias, trust policy, WSS4J Crypto config, SSLContext/bundle version, partner identity mapping và deployment revision để dựng lại đúng hệ thống.
+A backup containing only `keystore-old.p12` is **insufficient**. You also need aliases, trust policies, WSS4J `Crypto` settings, `SSLContext`/bundle versions, partner identity mappings, and deployment revisions to rebuild the exact system.
 
-### 15.1. Recovery manifest (không chứa secret)
+### 15.1. Recovery Manifest (Containing No Secrets)
 
 ```yaml
-# Mô hình minh họa, không phải secret:// syntax mặc định của Spring.
+# Illustrative model, not default Spring secret:// syntax.
 environment: production
 service: orders-soap-client
 deploymentRevision: release-2026-12-r4
@@ -784,35 +784,35 @@ rollback:
   requiresOldCertificateStillTrusted: true
 ```
 
-Mỗi `secret://...` ở đây là **reference minh họa**. Spring Boot/WSS4J không tự hiểu namespace này: cần secret integration của application/platform. Manifest không bao giờ chứa private key hoặc password.
+Each `secret://...` here is an **illustrative reference**. Spring Boot/WSS4J does not natively understand this namespace; platform/application secret integration is required. Manifests must never contain private keys or passwords.
 
-### 15.2. Recovery drill
+### 15.2. Recovery Drill
 
-1. Dựng instance sạch ở môi trường DR/staging được kiểm soát.
-2. Lấy manifest và secret versions đã phê duyệt.
-3. Khởi tạo keystore, truststore, WSS4J Crypto, SSLContext mà không log secrets.
-4. Kiểm tra X.509 fingerprints, aliases và private key access bằng thao tác ký/giải mã test.
-5. Mở TLS/mTLS handshake **mới** tới stub hoặc partner được phép.
-6. Gửi signed SOAP request và xác minh signed response nếu policy yêu cầu.
-7. Giải mã messages thử nghiệm bằng Old và New decrypt keys.
-8. Test signer untrusted, timestamp expired và XML Signature Wrapping bị từ chối.
-9. Đo thời gian khôi phục, queues/retries và đối chiếu RTO/RPO.
-10. Cập nhật runbook và owner, không giữ các secrets tạm sau drill.
+1. Provision a clean instance in a controlled DR/staging environment.
+2. Pull the approved manifest and secret versions.
+3. Initialize keystores, truststores, WSS4J `Crypto`, and `SSLContext` without logging secrets.
+4. Verify X.509 fingerprints, aliases, and private key access via test sign/decrypt operations.
+5. Open a **fresh** TLS/mTLS handshake to an authorized stub or partner.
+6. Send a signed SOAP request and verify the signed response if required by policy.
+7. Decrypt test messages using both Old and New decrypt keys.
+8. Confirm untrusted signers, expired timestamps, and XML Signature Wrapping are rejected.
+9. Measure recovery time, queue/retry catch-up, and compare against RTO/RPO.
+10. Update runbooks and owners, and purge temporary secrets after the drill.
 
-Không restore mù một certificate bị revoked/compromised hoặc truststore cũ đã bị loại vì security incident, ngay cả khi manifest cũ vẫn còn.
+Never blindly restore a revoked/compromised certificate or an old truststore removed after a security incident, even if an older manifest references it.
 
-## 16. Theo dõi thời hạn chứng chỉ và bằng chứng rotation thành công
+## 16. Monitoring Certificate Expiry and Proving Rotation Succeeded
 
-Có hai câu hỏi khác nhau:
+There are two separate questions:
 
-1. **Certificate trong keystore/secret manager** sẽ hết hạn lúc nào?
-2. **Certificate thực được phát ra trên wire** bởi gateway, mTLS client hoặc XML Signature là certificate nào?
+1. When does the **certificate in the keystore/secret manager** expire?
+2. Which **actual certificate is served on the wire** by the gateway, mTLS client, or XML Signature?
 
-Chúng có thể khác nhau nếu application chưa reload SSLContext/WSS4J Crypto, alias cấu hình sai, các replicas sử dụng secret version cũ, hoặc HTTP client đang tái sử dụng TLS connection có sẵn.
+They can diverge if the app has not reloaded `SSLContext`/WSS4J `Crypto`, an alias is misconfigured, replicas still read an old secret version, or the HTTP client reuses pooled TLS connections.
 
-### 16.1. Kiểm tra certificate metadata với Java
+### 16.1. Reading Certificate Metadata in Java
 
-Đoạn Java dưới đây minh họa đọc ngày hết hạn certificate theo alias mà **không đọc private key**:
+The Java snippet below reads a certificate's expiration date by alias **without reading the private key**:
 
 ```java
 import java.io.InputStream;
@@ -855,56 +855,56 @@ public final class CertificateExpiryProbe {
 }
 ```
 
-Ví dụ Java 17+ này chỉ kiểm tra **certificate entry được lưu tại alias**, không chứng minh đã trust PKIX/hostname, key usage, revocation hoặc certificate đang được WSS4J/TLS sử dụng. `passwordOwnedByCaller` không bị method xóa vì method tạo bản sao để clear; bản gốc cần được owner của secret quản lý theo lifecycle và không lưu vào log.
+This Java 17+ example checks only the **certificate entry stored at the alias**; it does not prove PKIX/hostname trust, key usage, revocation, or which certificate WSS4J/TLS actively serves. `passwordOwnedByCaller` is not mutated because the method clones and clears its copy; the caller must manage the original secret's lifecycle and never log it.
 
-### 16.2. Thiết lập cảnh báo theo mốc
+### 16.2. Milestone-Based Alerting
 
-Một policy **minh họa**, thay đổi theo thời gian cần CA cấp certificate và partner approval:
+An **illustrative** policy, adjusted for CA issuance lead times and partner approvals:
 
-| Còn lại trước expiry | Hành động |
+| Time Remaining Before Expiry | Action |
 |---|---|
-| 90 ngày | Xác nhận owner, CA/partner readiness và lịch rotation |
-| 60 ngày | Bắt đầu issuance và tổ chức integration tests |
-| 30 ngày | Hoàn tất pre-trust + pre-decrypt, sẵn sàng switch |
-| 14 ngày | Escalate nếu chưa có New active hoặc blocked |
-| 7 ngày | Chuẩn bị emergency change window/contingency |
-| 1 ngày | Kích hoạt xử lý khẩn cấp; không chờ chu kỳ vận hành tiếp theo |
-| Hết hạn | Không tiếp tục chấp nhận/ký bằng expired certificate ngoài policy; xử lý outage/incident |
+| 90 days | Confirm owner, CA/partner readiness, and rotation schedule |
+| 60 days | Initiate issuance and schedule integration tests |
+| 30 days | Complete pre-trust + pre-decrypt; ready to switch |
+| 14 days | Escalate if New is not yet active or is blocked |
+| 7 days | Prepare emergency change window / contingency |
+| 1 day | Trigger emergency handling; do not wait for next maintenance cycle |
+| Expired | Stop accepting/signing with expired certs outside policy; handle as outage/incident |
 
-Đây **không phải SLA phổ quát**. Với certificates có vòng đời ngắn (ví dụ ACME hoặc tự động cấp), mốc có thể khác; cần giám sát và tự động hóa theo certificate lifetime thực.
+This is **not a universal SLA**. Short-lived certificates (such as ACME or automated issuance) use different thresholds; align monitoring and automation with actual certificate lifetimes.
 
-### 16.3. Monitoring sau switch
+### 16.3. Post-Switch Monitoring
 
-| Metric/signal | Nhóm vấn đề |
+| Metric/Signal | Problem Category |
 |---|---|
-| `tls.handshake.failure` | Server trust chain, client identity hoặc proxy |
-| `mtls.client.cert.rejected` | mTLS allowlist/client certificate mismatch |
-| `soap.security.invalid_signature` | XML signing alias/trust/signed parts |
+| `tls.handshake.failure` | Server trust chain, client identity, or proxy |
+| `mtls.client.cert.rejected` | mTLS allowlist / client certificate mismatch |
+| `soap.security.invalid_signature` | XML signing alias / trust / signed parts |
 | `soap.security.untrusted_signer` | Certificate chain, issuer/pin/identity |
-| `soap.security.decrypt_failure` | Chọn sai recipient cert/decrypt key |
-| `soap.security.timestamp_expired` | Queue delay/clock skew/TTL |
-| `soap.security.replay_rejected` | Nonce/message ID cache behavior |
-| `soap.client.transport_error` | TLS/HTTP error, chưa chắc có SOAP Fault |
-| `soap.client.fault_rate` | SOAP Fault nhận được từ partner |
-| `cert.seconds_to_expiry` | Thời hạn certificate version |
-| `cert.active.version` | Phiên bản certificate thực đang phục vụ |
-| `old.signer.usage` | Vẫn còn nguồn tạo old signatures |
-| `old.decrypt.messages.pending` | Chưa thể retire old decrypt key |
+| `soap.security.decrypt_failure` | Wrong recipient cert / decrypt key |
+| `soap.security.timestamp_expired` | Queue delay / clock skew / TTL |
+| `soap.security.replay_rejected` | Nonce / message ID cache behavior |
+| `soap.client.transport_error` | TLS/HTTP error, not necessarily a SOAP Fault |
+| `soap.client.fault_rate` | SOAP Faults returned by partner |
+| `cert.seconds_to_expiry` | Certificate version remaining lifetime |
+| `cert.active.version` | Active certificate version actually served |
+| `old.signer.usage` | Callers still emitting old signatures |
+| `old.decrypt.messages.pending` | Cannot retire old decrypt key yet |
 
-Không nên gán full raw certificate, Subject DN có PII hay SOAP message ID ngẫu nhiên vào metric labels. Dùng stable partner ID/certificate version ID có quản trị. Nếu theo dõi fingerprint, cân nhắc security/privacy policy và cardinality; chỉ cung cấp cho vai trò cần thiết.
+Never put full raw certificates, PII-bearing Subject DNs, or random SOAP message IDs into metric labels. Use governed partner IDs and certificate version IDs. If tracking fingerprints, check security/privacy policy and label cardinality; restrict visibility to authorized roles.
 
-### 16.4. Nhìn vào wire, không chỉ file secret
+### 16.4. Inspect the Wire, Not Just Secret Files
 
-- **TLS:** dùng một new handshake với SNI và hostname verification để đọc cert chain thực của endpoint.
-- **mTLS:** phía provider ghi nhận certificate identity đã xác minh ở handshake, không lấy từ untrusted HTTP headers.
-- **XML Signature:** xác minh Certificate/KeyInfo reference trong SOAP message do WSS4J tạo và signer certificate phiên bản nào được receiver chấp nhận.
-- **XML Encryption:** kiểm tra `EncryptedKey`/recipient key reference và thử giải mã bằng New private key.
-- **Server pool:** sau khi reload, xác nhận New TLS connections, vì các existing keep-alive connections có thể giữ session cũ.
-- **Multi-region:** kiểm tra canary và production nodes theo từng region, không dựa vào một gateway node duy nhất.
+- **TLS:** initiate a fresh handshake with SNI and hostname verification to read the endpoint's live cert chain.
+- **mTLS:** provider logs the verified handshake certificate identity, never untrusted HTTP headers.
+- **XML Signature:** verify which Certificate/`KeyInfo` reference WSS4J emits in SOAP messages and which signer certificate version the receiver accepts.
+- **XML Encryption:** verify `EncryptedKey`/recipient key reference and test decryption with the New private key.
+- **Server pools:** after reload, verify fresh TLS connections because existing keep-alive sockets retain old sessions.
+- **Multi-region:** verify canary and production nodes per region, not just a single gateway node.
 
-## 17. Rolling deployment, failover và multi-instance consistency
+## 17. Rolling Deployments, Failover, and Multi-Instance Consistency
 
-Một rollout thường đi qua nhiều replicas và regions, ví dụ:
+A rollout often spans multiple replicas and regions, e.g.:
 
 ```text
 Region A:
@@ -921,365 +921,364 @@ Receiver during overlap:
   decrypt Old + New where encrypted messages exist
 ```
 
-Nếu receiver retire Old khi còn Region B ký Old, các SOAP calls có thể fail **ngẫu nhiên theo routing**, rất khó chẩn đoán nếu không có version metrics.
+If the receiver retires Old while Region B still signs with Old, SOAP calls fail **intermittently by routing**, which is hard to diagnose without version metrics.
 
-### 17.1. Checklist rolling/canary
+### 17.1. Rolling/Canary Checklist
 
-1. Mỗi deployment phải công bố **configuration/secret version** qua metadata an toàn.
-2. Canary với New signing alias, encryption recipient hoặc TLS cert, gửi SOAP request thật.
-3. Xác minh partner chấp nhận đúng identity và các signed parts.
-4. Chạy negative test chắc chắn untrusted certificate vẫn bị từ chối; không mở rộng trust bừa.
-5. Tăng traffic theo các mốc được duyệt; kiểm tra failover routes, SNI, proxy và TLS pools.
-6. Theo dõi queue/retries, cả những background consumers/producers không thuộc đường HTTP chính.
-7. Khi mọi replicas/scheduled jobs chuyển New, giữ overlap theo cửa sổ an toàn.
-8. Chỉ retire Old sau khi xác minh không còn Old usage và không mất khả năng giải mã historical data.
+1. Every deployment exposes its **configuration/secret version** via safe metadata.
+2. Canary with New signing alias, encryption recipient, or TLS cert sends real SOAP requests.
+3. Confirm partner accepts the identity and signed parts.
+4. Run negative tests confirming untrusted certificates are still rejected; never broaden trust blindly.
+5. Ramp traffic through approved stages; check failover routes, SNI, proxies, and TLS pools.
+6. Check queues/retries, including background consumers/producers outside the main HTTP path.
+7. Once all replicas/scheduled jobs run New, keep overlap for a safe margin.
+8. Retire Old only after confirming zero Old usage and no loss of historical decryption capability.
 
-### 17.2. Autoscales và recovery image là những nguồn Old ít được chú ý
+### 17.2. Autoscaling and Recovery Images Are Overlooked Sources of Old
 
-Một application autoscaling có thể khởi động từ secret reference cũ nếu Helm values/ConfigMap/TaskDefinition chưa được cập nhật. Tương tự, DR region có thể dùng config snapshot cũ.
+An autoscaled instance may boot with an old secret reference if Helm values, ConfigMaps, or TaskDefinitions were missed. Likewise, a DR region may hold an older config snapshot.
 
-Cần test:
+Test:
 
-- Scale từ 0 lên nhiều instances sau rotation.
-- Rollback code deployment nhưng vẫn giữ **current security material** khi Old đã bị revoke.
-- Chuyển failover sang secondary region rồi gửi signed/encrypted requests.
-- Job scheduled chạy lại sau downtime có sử dụng alias New không?
-- Long-lived HTTP connections/new handshakes nhận cert theo revision nào?
+- Scaling from 0 to multiple instances after rotation.
+- Rolling back application code while **retaining current security material** when Old is revoked.
+- Failing over to the secondary region and sending signed/encrypted requests.
+- Re-running scheduled jobs after downtime to verify they use the New alias.
+- Checking which cert revision long-lived HTTP connections vs fresh handshakes receive.
 
-### 17.3. Zero-downtime chỉ là mục tiêu, không phải bảo đảm
+### 17.3. Zero-Downtime Is a Goal, Not a Guarantee
 
-Nếu stack hỗ trợ reload/rolling restart và partner có overlap, có thể chuyển gần như không gián đoạn. Nhưng nếu:
+If the stack supports reload/rolling restarts and partners allow overlap, transitions can be near-seamless. However, if:
 
-- Old cert đã compromise và bị revoke ngay,
-- HSM key unavailable,
-- Partner không cho dual-trust,
-- SecurityPolicy thay thuật toán không tương thích,
-- Gateway không hỗ trợ atomic reload,
+- The old cert was compromised and revoked immediately,
+- An HSM key is unavailable,
+- The partner disallows dual-trust,
+- SecurityPolicy upgrades to an incompatible algorithm,
+- The gateway lacks atomic reload,
 
-thì planned downtime/fail-closed có thể **an toàn hơn** việc bỏ qua xác minh bảo mật.
+then planned downtime / fail-closed behavior is **safer** than bypassing security checks.
 
-## 18. Hai tình huống khôi phục quan trọng
+## 18. Two Critical Recovery Scenarios
 
-### 18.1. Tình huống A — Partner đổi signer cert quá sớm
+### 18.1. Scenario A — Partner Switches Signer Cert Too Early
 
-**Hiện tượng:** SOAP client/provider báo Invalid Signature hoặc Untrusted Certificate ngay sau khi partner bắt đầu ký bằng New. XSD/WSDL và SOAP Body không đổi.
+**Symptom:** SOAP client/provider reports Invalid Signature or Untrusted Certificate right after the partner begins signing with New. XSD/WSDL and SOAP Body are unchanged.
 
-Phân tích theo thứ tự:
+Step-by-step diagnosis:
 
-1. Kiểm tra partner đang ký bằng signer cert nào (serial/fingerprint/identity).
-2. Xác minh signer certificate có trust chain, validity, key usage và identity đúng.
-3. Đối chiếu receiver validation Crypto/truststore có New hay chưa.
-4. Xác định một số application replicas có còn WSS4J Crypto cached Old-only không.
-5. Kiểm tra timestamp/signed parts để phân biệt lỗi cryptographic với lỗi trust.
-6. Nếu New hợp lệ nhưng receiver chưa reload trust, **pre-trust New** trên mọi replicas rồi thử lại.
-7. Nếu không thể cập nhật kịp và Old còn hợp lệ, partner có thể quay về ký Old theo kế hoạch rollback.
-8. Nếu Old bị compromise/revoke, không bật lại Old trust; thực hiện roll forward/incident response.
+1. Identify which signer cert the partner is actually signing with (serial/fingerprint/identity).
+2. Verify the signer certificate's trust chain, validity, key usage, and identity.
+3. Check whether the receiver's validation `Crypto`/truststore already holds New.
+4. Check whether some application replicas still cache an Old-only WSS4J `Crypto`.
+5. Check timestamps and signed parts to distinguish cryptographic errors from trust errors.
+6. If New is valid yet the receiver has not reloaded trust, **pre-trust New** across all replicas and retry.
+7. If trust cannot roll out quickly and Old remains valid, the partner can revert to signing with Old per rollback plan.
+8. If Old was compromised/revoked, never re-enable Old trust; execute roll-forward / incident response.
 
-**Không chữa bằng cách:** tắt Signature validation, trust-all signer certificate, đổi SOAPAction bừa hoặc gửi private key cho đối tác.
+**Never fix this by:** disabling Signature validation, trusting all signer certificates, changing `SOAPAction` blindly, or sending private keys to the partner.
 
-### 18.2. Tình huống B — SOAP Body không giải mã được sau rollback
+### 18.2. Scenario B — SOAP Body Fails to Decrypt After Rollback
 
-**Hiện tượng:** partner/client đã gửi một số SOAP messages encrypt cho New receiver cert. Receiver rollback code cùng keystore Old và chỉ còn private key Old, nên `EncryptedKey` trỏ đến New key không còn được giải mã.
+**Symptom:** partner/client already sent SOAP messages encrypted for the New receiver cert. Receiver rolls back code along with the Old keystore holding only the Old private key, so `EncryptedKey` targeting New fails to decrypt.
 
-Đường xử lý:
+Remediation path:
 
-1. Dừng việc xóa queue/DLQ hoặc bỏ message gây lỗi.
-2. Xác định key identifier/recipient cert version của ciphertext, không log plaintext.
-3. Khôi phục New private decrypt key từ **secret version/HSM backup hợp lệ**; chỉ cấp quyền decrypt cần thiết.
-4. Kiểm tra integrity/WS-Security validation sau decryption; không bỏ chữ ký/authorization.
-5. Xử lý lại messages theo idempotency key và business transaction rules.
-6. Nếu đã re-encrypt cho New, xác minh hashes/record counts và storage consistency.
-7. Giữ Old+New decrypt capability cho đến khi hoàn tất drain/retention.
-8. Cập nhật rollback manifest: code rollback **không được** làm mất New decrypt key.
+1. Stop purging queues/DLQs or dropping failing messages.
+2. Identify the ciphertext's key identifier/recipient cert version without logging plaintext.
+3. Restore the New private decrypt key from an **approved secret version/HSM backup**, granting only required decrypt access.
+4. Run full integrity and WS-Security validation post-decryption; never skip signatures or authorization.
+5. Reprocess messages honoring idempotency keys and business transaction rules.
+6. If re-encrypting to New, verify hashes, record counts, and storage consistency.
+7. Retain Old+New decryption capability until drain/retention finishes.
+8. Update the rollback manifest: code rollbacks **must never** strip away the New decrypt key.
 
-Nếu private key New không thể phục hồi và không có bản plaintext/escrow/recovery policy phù hợp, một số ciphertext có thể **không thể giải mã bằng tính toán thông thường**. Đừng hứa rằng đổi truststore sẽ sửa được lỗi này.
+If the New private key is unrecoverable and no plaintext, escrow, or recovery policy exists, those ciphertexts may be **computationally unrecoverable**. Never claim editing a truststore can recover missing decryption keys.
 
-### 18.3. Khi sự cố là certificate compromise
+### 18.3. When the Incident Is a Certificate Compromise
 
-Chứng chỉ bị lộ **public part** không đồng nghĩa private key bị compromise; cần phân biệt sự cố. Nếu **private key** bị lộ hoặc nghi ngờ bị chiếm dụng:
+Exposing a certificate's **public part** is not the same as compromising its private key; classify incidents accurately. If a **private key** is leaked or suspected compromised:
 
-- Phối hợp Security/PKI owner; đánh giá phạm vi khóa dùng cho signing/decryption/TLS.
-- Vô hiệu hóa/revoke theo policy và phát hành khóa mới.
-- Không dùng overlap kéo dài với compromised signer chỉ để tránh outage.
-- Kiểm tra signatures có thể bị giả mạo, replay hoặc quyền đã bị lạm dụng.
-- Khóa archive/historical decrypt access theo incident protocol; cân nhắc re-encrypt dữ liệu.
-- Lưu bằng chứng phục vụ audit/forensics, không lan truyền private key ra ticket/chat.
-- Nếu cần dùng khóa cũ để cứu ciphertext, phải có **phương án recovery có phê duyệt và isolation**, không khôi phục nó làm active signing key.
+- Coordinate with Security/PKI owners; assess scope across signing, decryption, and TLS.
+- Revoke/disable per policy and issue fresh keys.
+- Never keep a compromised signer active in overlap just to avoid an outage.
+- Audit for forged signatures, replays, or abused permissions.
+- Lock down archive/historical decrypt access per incident protocol; consider re-encrypting data.
+- Preserve audit/forensic evidence without spreading private keys in tickets or chats.
+- If the old key is needed to rescue ciphertexts, use an **approved isolated recovery plan**—never restore it as an active signing key.
 
-## 19. Ma trận kiểm thử trước/sau luân chuyển
+## 19. Pre- and Post-Rotation Test Matrix
 
-| # | Test case | Expected |
+| # | Test Case | Expected |
 |---|---|---|
-| 1 | Old signer → receiver Old trust | PASS trước rotation |
-| 2 | Old signer → receiver Old+New trust | PASS trong overlap |
-| 3 | New signer → receiver Old trust | FAIL như dự kiến; dùng phát hiện pre-trust thiếu |
+| 1 | Old signer → receiver Old trust | PASS prior to rotation |
+| 2 | Old signer → receiver Old+New trust | PASS during overlap |
+| 3 | New signer → receiver Old trust | FAIL as expected; catches missing pre-trust |
 | 4 | New signer → receiver Old+New trust | PASS |
-| 5 | New signer → receiver New-only trust | PASS sau retire |
-| 6 | Old signer → receiver New-only trust | FAIL sau retire |
-| 7 | Untrusted self-signed signer | FAIL ở mọi giai đoạn |
-| 8 | Certificate expired/not-yet-valid | FAIL theo policy |
-| 9 | Certificate có key usage/EKU sai | FAIL theo policy |
-| 10 | New signer có identity chưa được authorization | Không chạy domain dù chữ ký hợp lệ |
+| 5 | New signer → receiver New-only trust | PASS after retirement |
+| 6 | Old signer → receiver New-only trust | FAIL after retirement |
+| 7 | Untrusted self-signed signer | FAIL in every phase |
+| 8 | Expired / not-yet-valid certificate | FAIL per policy |
+| 9 | Certificate with wrong key usage / EKU | FAIL per policy |
+| 10 | New signer with unauthorized identity | Domain logic never runs despite valid signature |
 | 11 | Ciphertext for Old → Old decrypt private key | PASS |
 | 12 | Ciphertext for New → New decrypt private key | PASS |
-| 13 | Ciphertext for Old → chỉ có New private key | FAIL nếu không có recovery |
-| 14 | Ciphertext for New → rollback Old-only keystore | FAIL; runbook phải phát hiện |
-| 15 | Decrypt thành công nhưng signature/timestamp sai | FAIL trước domain processing |
-| 16 | TLS server cert Old/New, client trust cả hai | New handshakes thành công |
-| 17 | New TLS cert có SAN sai | FAIL hostname validation |
-| 18 | mTLS client cert New chưa được allowlist | FAIL như dự kiến |
-| 19 | mTLS client cert New đã được pre-trust | New handshake + SOAP call PASS |
-| 20 | TLS connection reuse qua cert switch | Không dùng reuse làm bằng chứng New |
-| 21 | WSS4J Crypto không reload | Monitoring/test phát hiện Old alias đang dùng |
-| 22 | Một replica Old còn lại sau switch | Không được retire Old sớm |
-| 23 | DR/failover region dùng secret version cũ | Readiness/rotation test phát hiện |
-| 24 | SOAP Fault business với signed response | Client verify response theo contract |
-| 25 | SOAP security fault cho invalid signature | Không gọi domain endpoint |
-| 26 | SOAP 1.1/1.2 và WS-SecurityPolicy liên thông | PASS đúng binding, không silent downgrade |
-| 27 | Queue có ciphertext Old sau switch | Old decrypt key còn khả dụng |
-| 28 | Rollback trước Old expiry/revocation | Chỉ PASS khi Old vẫn được phép dùng |
-| 29 | Old private key bị revoke/compromised | Không dùng Old để active sign |
-| 30 | Một service auto-scale khởi động sau rotation | Dùng New approved secret revisions |
-| 31 | Certificate fingerprint trên disk khác on-wire | FAIL rollout verification |
-| 32 | XSD/WSDL unchanged khi chỉ đổi cert | Contract regression PASS |
+| 13 | Ciphertext for Old → New private key only | FAIL unless recovery exists |
+| 14 | Ciphertext for New → rolled-back Old-only keystore | FAIL; runbook must catch |
+| 15 | Decrypt succeeds yet signature/timestamp invalid | FAIL prior to domain processing |
+| 16 | TLS server cert Old/New, client trusts both | Fresh handshakes succeed |
+| 17 | New TLS cert with mismatched SAN | FAIL hostname validation |
+| 18 | New mTLS client cert not yet allowlisted | FAIL as expected |
+| 19 | New mTLS client cert pre-trusted | Fresh handshake + SOAP call PASS |
+| 20 | TLS connection reuse across cert swap | Never treat reuse as proof of New |
+| 21 | WSS4J `Crypto` fails to reload | Monitoring/tests catch stale Old alias |
+| 22 | One Old replica remains after switch | Do not retire Old prematurely |
+| 23 | DR/failover region holds stale secret version | Readiness/rotation tests catch it |
+| 24 | Business SOAP Fault with signed response | Client verifies response per contract |
+| 25 | SOAP security fault for invalid signature | Domain endpoint never invoked |
+| 26 | SOAP 1.1/1.2 and WS-SecurityPolicy interop | PASS per binding without silent downgrade |
+| 27 | Queue holds Old ciphertext post-switch | Old decrypt key remains available |
+| 28 | Rollback before Old expiry/revocation | PASS only while Old remains permitted |
+| 29 | Old private key revoked/compromised | Old blocked from active signing |
+| 30 | Autoscaled instance boots post-rotation | Uses New approved secret revisions |
+| 31 | On-disk certificate fingerprint differs from wire | FAIL rollout verification |
+| 32 | XSD/WSDL unchanged during cert-only rotation | Contract regression PASS |
 
-**Kiểm thử cần chứng minh trạng thái bảo mật**, không chỉ HTTP status 200. Một SOAP Fault có thể trả qua HTTP 500; một TLS handshake failure có thể xảy ra trước khi có HTTP/SOAP XML; cần phân loại đúng.
+**Tests must prove security posture**, not merely HTTP 200. A SOAP Fault may arrive over HTTP 500; a TLS handshake failure happens before HTTP/SOAP XML exists; classify each properly.
 
-### 19.1. Tối thiểu phải có negative tests
+### 19.1. Mandatory Minimum Negative Tests
 
-- Chữ ký đúng toán học nhưng signer cert không trusted.
-- Signer trusted nhưng không được phép gọi operation/tenant.
-- Signature bị sửa, missing signature hoặc wrong signed Body.
-- Timestamp hết hạn hoặc replay.
-- Decryption với wrong key/algorithm.
-- New TLS cert có SAN/chain không đúng.
-- mTLS identity không nằm trong allowlist.
-- Rollback khi Old đã bị revoke phải bị chặn.
-- Deployment vẫn chứa secret version cũ phải bị fail readiness/release gate.
+- Mathematically valid signature whose signer cert is untrusted.
+- Trusted signer unauthorized for the operation/tenant.
+- Tampered signature, missing signature, or wrong signed Body.
+- Expired or replayed Timestamp.
+- Decryption with wrong key/algorithm.
+- New TLS cert with invalid SAN/chain.
+- mTLS identity absent from allowlist.
+- Rollback blocked when Old is already revoked.
+- Deployment referencing stale secret versions fails readiness/release gates.
 
-### 19.2. Đừng chỉ kiểm thử bằng Spring-WS mock
+### 19.2. Do Not Rely Solely on Spring-WS Mocks
 
-`MockWebServiceClient`/`MockWebServiceServer` có thể test SOAP XML, WSS4J interceptor và Faults trong ApplicationContext nhưng thường **không mô phỏng đầy đủ TLS handshake, cert chain của gateway, HTTP connection pooling hoặc external partner behavior**.
+`MockWebServiceClient`/`MockWebServiceServer` test SOAP XML, WSS4J interceptors, and Faults within the `ApplicationContext`, yet **do not simulate real TLS handshakes, gateway cert chains, HTTP connection pooling, or external partner behavior**.
 
-Cần ít nhất:
+Include at least:
 
-1. Unit test configuration/alias metadata.
-2. Spring context integration test WSS4J signed/encrypted SOAP.
-3. HTTP/TLS/mTLS tests với servlet hoặc stub server thật.
-4. Partner staging/interoperability test với SOAP toolkit ngoài Spring-WS khi tích hợp đa công nghệ.
-5. Canary production verification (thực handshake và SOAP call).
-6. DR recovery drill từ manifest và secret versions.
+1. Unit tests for config/alias metadata.
+2. Spring context integration tests for WSS4J signed/encrypted SOAP.
+3. HTTP/TLS/mTLS tests against a real servlet or test server stub.
+4. Partner staging/interop tests with non-Spring-WS SOAP toolkits in heterogeneous integrations.
+5. Canary production verification (fresh handshake and real SOAP call).
+6. DR recovery drills from manifests and secret versions.
 
-## 20. Các lỗi thiết kế lặp lại
+## 20. Recurring Design Mistakes
 
-### 20.1. Đổi sender trước receiver
+### 20.1. Switching Sender Before Receiver
 
-Signer New hoặc encryption recipient New được sử dụng trước khi receiver tin New/có decrypt key New → SOAP security failure. Sửa bằng **receiver readiness trước sender switch**, không bằng việc tắt validation.
+Using New signer or New encryption recipient before the receiver trusts New or holds New's decrypt key → SOAP security failures. Fix with **receiver readiness before sender cutover**, never by disabling validation.
 
-### 20.2. Loại khóa cũ ngay sau canary PASS
+### 20.2. Removing Old Keys Immediately After Canary Passes
 
-Canary chỉ chứng minh một đường đã chạy New. Replicas, queue, scheduled jobs, DR region hoặc external clients có thể còn Old. Dùng inventory/metrics/queue drain + overlap exit criteria trước retire.
+A canary proves only one path runs New. Replicas, queues, scheduled jobs, DR regions, and external clients may still use Old. Use inventory, metrics, queue drain, and explicit overlap exit criteria before retiring.
 
-### 20.3. Tin rằng keystore file mới đã được runtime dùng
+### 20.3. Assuming a New Keystore File Is Automatically Active in Runtime
 
-`KeyStore`, WSS4J `Crypto`, SSLContext, HTTP sender hoặc gateway có thể vẫn cache cấu hình cũ. Xác minh reload/restart trên mỗi thành phần và test **on-wire certificate**.
+`KeyStore`, WSS4J `Crypto`, `SSLContext`, HTTP senders, or gateways may cache old config. Verify reload/restart per component and test the **on-wire certificate**.
 
-### 20.4. Cho tất cả certificates chung vào truststore và xem là an toàn
+### 20.4. Dumping Every Certificate into Truststores and Calling It Safe
 
-Một truststore quá rộng có thể vô tình tin các identities/CA không được duyệt. Giới hạn trusted cert/CA, dùng partner identity mapping, key usage, algorithm policy và authorization. Không tin mọi certificate chỉ vì signature cryptographically valid.
+An overly broad truststore trusts unintended identities/CAs. Constrain trusted certs/CAs, enforce partner identity mapping, key usage, algorithm policies, and authorization. Never trust a certificate merely because a signature is cryptographically valid.
 
-### 20.5. Dùng lại private key cho mọi mục đích
+### 20.5. Reusing One Private Key for All Purposes
 
-Reuse TLS signing key làm XML encryption/signing key kéo theo blast radius rộng và vòng đời khó quản lý. Khi có thể, dùng keypairs riêng theo purpose, EKU và rotation window.
+Reusing a TLS signing key for XML encryption/signing widens blast radius and tangles lifecycles. Whenever possible, separate key pairs by purpose, EKU, and rotation window.
 
-### 20.6. Backup plaintext private key ra nơi không kiểm soát
+### 20.6. Backing Up Plaintext Private Keys to Uncontrolled Locations
 
-Một backup hữu ích nhưng để private key trong shared folder/chat/ticket sẽ làm hỏng security model. Dùng secret manager/HSM, encryption at rest, least privilege, audit và DR process được phê duyệt.
+Backups are necessary, yet dropping private keys in shared folders, chats, or tickets breaks the security model. Use secret managers/HSMs, encryption at rest, least privilege, auditing, and approved DR processes.
 
-### 20.7. Rollback vào chứng chỉ đã revoked/expired
+### 20.7. Rolling Back to a Revoked/Expired Certificate
 
-Thao tác này có thể gây outage tiếp hoặc mở lại rủi ro compromise. Rollback phải kiểm tra **policy status of Old key**; khi không hợp lệ, roll forward hoặc incident recovery.
+This triggers further outages or reopens compromise risk. Rollbacks must check **policy status of the Old key**; when invalid, roll forward or execute incident recovery.
 
-### 20.8. Không giữ key để giải mã messages lịch sử
+### 20.8. Failing to Retain Keys for Historical Message Decryption
 
-Đổi encryption recipient về New, xóa Old decrypt key rồi mới thấy DLQ chứa encrypted Old messages. Phòng bằng queue inventory, restricted archive key, retention và recovery tests.
+Switching encryption recipients to New and deleting Old's decrypt key leaves DLQs full of unreadable Old messages. Prevent with queue inventories, restricted archive keys, retention windows, and recovery tests.
 
-### 20.9. Không test hostname/SNI và chỉ xem issuer
+### 20.9. Ignoring Hostname/SNI and Checking Only Issuer
 
-Một TLS cert chain tin cậy vẫn có thể không hợp lệ cho `partner.example.org` nếu SAN không khớp. Test new handshake với đúng hostname/SNI, không dùng trust-all hoặc tắt hostname verification.
+A trusted TLS cert chain is still invalid for `partner.example.org` if its SAN mismatches. Test fresh handshakes with the exact hostname/SNI—never use trust-all or disable hostname verification.
 
-### 20.10. Gộp SOAP Fault, TLS lỗi và ký số lỗi làm «lỗi chứng chỉ»
+### 20.10. Lumping SOAP Faults, TLS Errors, and Signing Errors Together as "Certificate Errors"
 
-Một SOAP Fault nghiệp vụ như `ORDER_ALREADY_CANCELLED` không cần sửa truststore. Mỗi tầng có metric và log nguyên nhân riêng; không kéo dài outage bằng cách đổi certificate khi vấn đề thực nằm ở JAXB/XSD hoặc domain.
+A business SOAP Fault like `ORDER_ALREADY_CANCELLED` does not need a truststore edit. Each layer has its own metrics and error logs; never prolong an outage swapping certificates when the bug sits in JAXB/XSD or domain logic.
 
-## 21. Bài thực hành: luân chuyển Old → New không gián đoạn
+## 21. Lab Exercise: Zero-Downtime Old → New Rotation
 
-Thực hiện trên môi trường **local/staging cô lập** có Spring-WS SOAP provider/client, XSD/WSDL contract-first và WSS4J, không sử dụng production keys hoặc partner credentials.
+Perform in an **isolated local/staging environment** with a Spring-WS SOAP provider/client, contract-first XSD/WSDL, and WSS4J—never using production keys or partner credentials.
 
-### 21.1. Chuẩn bị một bộ khóa/chứng chỉ test
+### 21.1. Prepare Test Keys and Certificates
 
-1. Tạo test CA và hai cặp khóa **Old** và **New** cho SOAP client signing.
-2. Tạo Old/New receiver encryption keys riêng.
-3. Nếu bài thực hành có HTTPS/mTLS, cấp thêm test TLS server certificate và clientAuth certificate với SAN/EKU đúng.
-4. Lưu các test private keys trong keystore PKCS#12 có password từ test secret store, không commit password/key vào repo.
-5. Ghi fingerprint/serial/issuer/subject/SAN/EKU/`notBefore/notAfter` và key alias vào inventory **không chứa secret**.
-6. Tạo XSD/WSDL cho `CancelOrderRequest`, `CancelOrderResponse` và business fault; sinh JAXB classes.
-7. Tạo SOAP endpoints/test partners chạy qua HTTP/TLS stack phù hợp.
-8. Bật WSS4J securement/validation cho Timestamp và Signature, và Encryption trong một profile có kiểm thử riêng.
+1. Create a test CA and separate **Old** and **New** key pairs for SOAP client signing.
+2. Create separate Old/New receiver encryption keys.
+3. If the lab covers HTTPS/mTLS, issue test TLS server and `clientAuth` certificates with proper SAN/EKU.
+4. Store test private keys in PKCS#12 keystores using passwords from a test secret store; never commit passwords/keys to the repo.
+5. Record fingerprints/serials/issuers/subjects/SANs/EKUs/`notBefore/notAfter` and key aliases in a **secret-free** inventory.
+6. Author XSD/WSDL for `CancelOrderRequest`, `CancelOrderResponse`, and a business fault; generate JAXB classes.
+7. Stand up SOAP endpoints/test partners over the matching HTTP/TLS stack.
+8. Enable WSS4J securement/validation for Timestamp and Signature, plus Encryption in a dedicated test profile.
 
-### 21.2. Xác nhận baseline Old
+### 21.2. Verify the Old Baseline
 
-9. Client ký SOAP request bằng Old private key.
-10. Provider xác minh Old signer bằng Old trust policy và xử lý operation hợp lệ.
-11. Client mã hóa một message cho Old recipient public key; provider giải mã bằng Old private key.
-12. Nếu có mTLS, test handshake client cert Old và provider allowlist Old.
-13. Nếu có HTTPS server cert, test client trust/hostname với Old.
-14. Lưu baseline metrics: SOAP success/fault, signature errors, TLS handshakes, response times và current cert version.
+9. Client signs SOAP requests with the Old private key.
+10. Provider validates the Old signer under Old trust policy and processes valid operations.
+11. Client encrypts a message for the Old recipient public key; provider decrypts with the Old private key.
+12. For mTLS, test handshakes with Old client cert and Old provider allowlist.
+13. For HTTPS server certs, test client trust/hostname against Old.
+14. Record baseline metrics: SOAP success/faults, signature errors, TLS handshakes, latency, and active cert version.
 
-### 21.3. Pre-trust/pre-decrypt New
+### 21.3. Pre-Trust / Pre-Decrypt New
 
-15. Thêm New signing certificate hoặc CA/trust policy ở receiver; **giữ Old** nếu overlap được cho phép.
-16. Cài New private decrypt key vào receiver, vẫn giữ Old decrypt key.
-17. Pre-trust New HTTPS server certificate chain ở client.
-18. Pre-allowlist New mTLS client cert ở gateway/provider.
-19. Test Old-signed message và New-signed **fixture** đều được xác minh; untrusted signer vẫn bị từ chối.
-20. Test ciphertext mã hóa cho Old và New đều được giải mã trên receiver khi policy yêu cầu.
-21. Kiểm tra tất cả replicas/regions dùng đúng secret versions.
+15. Add New signing certificate or CA/trust policy on the receiver; **retain Old** when overlap is permitted.
+16. Install the New private decrypt key on the receiver while retaining the Old decrypt key.
+17. Pre-trust the New HTTPS server certificate chain on the client.
+18. Pre-allowlist the New mTLS client cert at the gateway/provider.
+19. Verify both Old-signed messages and New-signed **fixtures** pass validation while untrusted signers fail.
+20. Verify ciphertexts encrypted for both Old and New decrypt cleanly on the receiver when policy requires.
+21. Confirm all replicas/regions hold the right secret versions.
 
-### 21.4. Switch sender theo canary
+### 21.4. Canary Sender Cutover
 
-22. Đổi active signing alias trên một canary từ Old sang New.
-23. Gửi SOAP request ký New, xác minh SOAP response/Fault và domain outcome.
-24. Đổi encryption recipient certificate sang New khi receiver đã có key.
-25. Nếu có mTLS, đổi client key alias và tạo new TLS handshake.
-26. Nếu có HTTPS server cert, đổi gateway/server certificate và test SNI/hostname trên new handshake.
-27. Quan sát invalid signature/decrypt/TLS errors và so sánh baseline.
-28. Rolling deploy các replicas còn lại; đảm bảo background jobs/DR regions không dùng Old.
-29. Thử failover và autoscale sau khi switch để bắt stale secret references.
+22. Switch the active signing alias on one canary from Old to New.
+23. Send New-signed SOAP requests and verify SOAP responses/Faults and domain outcomes.
+24. Switch the encryption recipient certificate to New once the receiver holds the key.
+25. For mTLS, switch the client key alias and verify a fresh TLS handshake.
+26. For HTTPS server certs, swap the gateway/server certificate and test SNI/hostname on a fresh handshake.
+27. Monitor invalid signature/decrypt/TLS errors against baseline.
+28. Rolling-deploy remaining replicas; ensure background jobs and DR regions do not remain on Old.
+29. Test failover and autoscaling post-switch to catch stale secret references.
 
-### 21.5. Tình huống lỗi và khôi phục
+### 21.5. Failure and Recovery Drills
 
-30. Cố tình triển khai New signer trước pre-trust trên một test receiver; xác nhận **bị từ chối**.
-31. Restore receiver trust Old+New, kiểm tra request New thành công.
-32. Cố tình rollback receiver về Old-only decrypt key khi queue còn ciphertext New; xác nhận decryption failure.
-33. Khôi phục New private decrypt key từ secret version **được phê duyệt**, xử lý lại messages theo idempotency.
-34. Thử recovery manifest trên instance sạch, kiểm tra cả TLS handshake mới và XML Signature/Encryption.
-35. Thử signer cert bị revoke/compromised (mô phỏng bằng policy); khẳng định rollback sang Old **không được phép**.
-36. Lập runbook roll forward/emergency certificate, không bật trust-all.
-37. Thử signed SOAP request với XML Signature Wrapping hoặc missing signed Body; phải bị WSS4J từ chối.
-38. Tạo một SOAP Fault nghiệp vụ sau khi request đã được xác minh, đảm bảo client xử lý đúng contract.
+30. Intentionally deploy the New signer before pre-trust on a test receiver; confirm it is **rejected**.
+31. Restore receiver Old+New trust and verify New requests succeed.
+32. Intentionally roll back the receiver to an Old-only decrypt key while a queue holds New ciphertexts; observe decryption failure.
+33. Restore the New private decrypt key from an **approved secret version** and reprocess messages idempotently.
+34. Test the recovery manifest on a clean instance, verifying both fresh TLS handshakes and XML Signature/Encryption.
+35. Simulate a revoked/compromised signer cert (via policy); confirm rolling back to Old is **disallowed**.
+36. Draft a roll-forward / emergency certificate runbook without trust-all.
+37. Test a signed SOAP request with XML Signature Wrapping or an unsigned Body; WSS4J must reject it.
+38. Trigger a business SOAP Fault after request authentication and confirm the client handles it per contract.
 
-### 21.6. Hoàn tất và retire Old
+### 21.6. Finish and Retire Old
 
-39. Chứng minh không còn production-like replicas/jobs phát Old signatures.
-40. Chứng minh không còn producer mới encrypt cho Old.
-41. Liệt kê queues/DLQs/archives còn Old ciphertext; quyết định giữ restricted decrypt key hoặc re-encrypt.
-42. Loại Old khỏi active signer trust/pin/allowlist khi đủ điều kiện và policy cho phép.
-43. Kiểm tra New-only success, Old signer rejection và untrusted signer rejection.
-44. Cập nhật inventory, alert expiry, configuration manifest và recovery test results.
-45. Ghi một báo cáo change với timeline, cert versions, rollback decisions và bằng chứng acceptance.
+39. Prove no production-like replicas or jobs emit Old signatures.
+40. Prove no active producers encrypt for Old.
+41. Audit queues/DLQs/archives for remaining Old ciphertexts; decide between retaining a restricted decrypt key or re-encrypting.
+42. Remove Old from active signer trust/pins/allowlists once criteria and policy allow.
+43. Verify New-only success, Old signer rejection, and untrusted signer rejection.
+44. Update inventory, expiry alerts, configuration manifests, and recovery test logs.
+45. Write a change report detailing timeline, cert versions, rollback decisions, and acceptance evidence.
 
-### 21.7. Câu hỏi tự kiểm tra
+### 21.7. Self-Check Questions
 
-1. Vì sao phải thêm New signer certificate vào receiver trust trước khi sender ký New?
-2. Khi bên gửi encrypt bằng New public key, receiver bắt buộc có loại key nào?
-3. Có thể loại Old signer cert khỏi active trust trước khi loại Old private decrypt key không? Khi nào?
-4. Tại sao chỉ nhìn `.p12` trên đĩa không chứng minh WSS4J đang ký bằng New?
-5. TLS connection pool có thể khiến kiểm thử rotation bị dương tính giả như thế nào?
-6. Tại sao gateway TLS cert và backend TLS cert có thể cần kế hoạch rotation riêng?
-7. Việc New cert có cùng Subject DN với Old có bảo đảm mTLS identity mapping không?
-8. Khi nào rollback về Old là **không an toàn**?
-9. Nếu Old cert expired nhưng ứng dụng chạy lại code cũ, điều gì xảy ra với TLS/WS-Security?
-10. Khi dùng certificate pinning, vì sao cần New pin được provision trước?
-11. Khi nào việc đổi CA trust chain ảnh hưởng nhiều service hơn việc đổi một leaf cert?
-12. Nếu queue có ciphertext New nhưng receiver rollback Old-only, cách khôi phục đúng là gì?
-13. Vì sao non-exportable HSM key cần DR plan khác file PKCS#12?
-14. Có thể xóa Old private decrypt key ngay sau khi không còn Old signer không?
-15. Khác biệt giữa **certificate trusted** và **partner authorized**?
-16. Những logs/metrics nào cho thấy traffic vẫn dùng certificate Old?
-17. Làm sao kiểm chứng New signer trên SOAP wire thực, không chỉ bằng tên alias?
-18. Khi WSS4J Signature validation thành công nhưng SOAP Fault XSD invalid xảy ra, có nên đổi cert không?
-19. Vì sao cần test cả SOAP 1.1/1.2 và client ngoài Spring-WS nếu hai phía hỗ trợ?
-20. Bằng chứng nào đủ để quyết định retire Old sau overlap?
+1. Why must the New signer certificate be added to receiver trust before the sender signs with New?
+2. When the sender encrypts with the New public key, which key must the receiver hold?
+3. Can the Old signer cert be removed from active trust before removing the Old private decrypt key? When?
+4. Why does inspecting a `.p12` on disk not prove WSS4J is actively signing with New?
+5. How can TLS connection pooling cause false-positive rotation tests?
+6. Why might a gateway TLS cert and a backend TLS cert need separate rotation plans?
+7. Does a New cert sharing the same Subject DN as Old guarantee mTLS identity mapping works?
+8. When is rolling back to Old **unsafe**?
+9. If Old cert expired yet the app rolls back to old code, what happens to TLS/WS-Security?
+10. When using certificate pinning, why must the New pin be provisioned ahead of time?
+11. When does rotating a CA trust chain impact more services than rotating a single leaf cert?
+12. If a queue holds New ciphertexts yet the receiver rolled back to Old-only, what is the right recovery step?
+13. Why does a non-exportable HSM key need a different DR plan than a PKCS#12 file?
+14. Can you delete the Old private decrypt key as soon as Old signatures stop arriving?
+15. What is the difference between **trusted certificate** and **authorized partner**?
+16. Which logs/metrics show traffic still using the Old certificate?
+17. How do you verify the New signer on the real SOAP wire rather than checking alias names?
+18. When WSS4J Signature validation succeeds yet an XSD-invalid SOAP Fault occurs, should you rotate certs?
+19. Why test both SOAP 1.1/1.2 and non-Spring-WS clients if both parties support them?
+20. What evidence suffices to retire Old after overlap?
 
-## 22. Definition of Done — Rotation, overlap và recovery
+## 22. Definition of Done — Rotation, Overlap, and Recovery
 
-Một thay đổi certificate/key ở Spring-WS được xem là hoàn tất về mặt kỹ thuật **chỉ khi các tiêu chí dưới đây được xác minh**, không phải chỉ vì secret mới đã được deploy.
+A certificate/key change in Spring-WS is technically complete **only when all criteria below are verified**, not simply because a new secret was deployed.
 
-### 22.1. Chuẩn bị và phê duyệt
+### 22.1. Preparation and Approval
 
-- [ ] Xác định scope: HTTPS server, mTLS client, SOAP Signature, XML Encryption hoặc nhiều loại.
-- [ ] Có owners và danh sách partners/services/operations/endpoints bị ảnh hưởng.
-- [ ] Có inventory old/new serial, fingerprints, issuer, SAN, EKU, purpose, aliases và expiry.
-- [ ] Chứng chỉ New được kiểm tra qua kênh đáng tin, private key đúng alias và được bảo vệ.
-- [ ] Keystore/truststore/secret references được version hóa; không ghi đè file sống không kiểm soát.
-- [ ] Có security/partner approvals, change window, rollback/roll-forward policy.
-- [ ] XSD/WSDL, SOAPAction, WS-SecurityPolicy được đối chiếu để phát hiện yêu cầu identity/algorithm/endpoint metadata liên quan.
+- [ ] Scope identified: HTTPS server, mTLS client, SOAP Signature, XML Encryption, or multiple.
+- [ ] Owners and list of affected partners, services, operations, and endpoints documented.
+- [ ] Inventory captures old/new serials, fingerprints, issuers, SANs, EKUs, purposes, aliases, and expirations.
+- [ ] New certificate verified over a trusted channel; private key at right alias and secured.
+- [ ] Keystores, truststores, and secret references versioned; live files never overwritten unsafely.
+- [ ] Security/partner approvals, change window, and rollback/roll-forward policies documented.
+- [ ] XSD/WSDL, `SOAPAction`, and WS-SecurityPolicy checked for identity/algorithm/endpoint metadata dependencies.
 
-### 22.2. Giai đoạn chuyển tiếp
+### 22.2. Transition Window
 
-- [ ] Receiver pre-trust signer New trong trust policy giới hạn, vẫn giữ Old khi overlap được phép.
-- [ ] Receiver có khả năng decrypt Old + New trước khi sender đổi encryption recipient.
-- [ ] Client trust New HTTPS server chain trước khi server/gateway switch.
-- [ ] Provider allowlist/trust New mTLS client cert trước khi client đổi alias.
-- [ ] Overlap có ngày kết thúc, giới hạn trust và cơ chế ghi nhận Old usage.
-- [ ] Không có silent downgrade: untrusted/expired/revoked cert luôn bị từ chối.
-- [ ] Các regions/replicas/gateways đã triển khai receiver readiness trước sender switch.
+- [ ] Receiver pre-trusts New signer within a bounded trust policy while retaining Old during permitted overlap.
+- [ ] Receiver can decrypt both Old and New before the sender switches encryption recipients.
+- [ ] Client trusts New HTTPS server chain before server/gateway switch.
+- [ ] Provider allowlists/trusts New mTLS client cert before client switches aliases.
+- [ ] Overlap has an explicit end date, bounded trust, and Old-usage telemetry.
+- [ ] Zero silent downgrades: untrusted/expired/revoked certs are always rejected.
+- [ ] All regions, replicas, and gateways completed receiver readiness prior to sender cutover.
 
-### 22.3. Cutover và runtime
+### 22.3. Cutover and Runtime
 
-- [ ] Active signing alias thực dùng là New; đã xác minh thông qua SOAP message.
-- [ ] Encryption recipient certificate là New; receiver giải mã được bằng New private key.
-- [ ] TLS/mTLS certificate New được quan sát qua **new handshake**, đúng hostname/SNI/identity.
-- [ ] WSS4J Crypto, SSLContext, KeyManager/TrustManager và gateway secrets đã reload/restart theo API thực.
-- [ ] Existing HTTP connection pools được xử lý theo kế hoạch, không cắt ngang in-flight operations.
-- [ ] Có canary và rolling deployment; background jobs/DR/autoscale không hồi sinh Old.
-- [ ] SOAP success, business fault, WSS4J validation, encryption/decryption và HTTP/TLS metrics đúng baseline/SLO.
-- [ ] Có test positive và negative paths trên SOAP 1.1/1.2 theo binding và partner interoperability.
+- [ ] Active signing alias in use is New, verified directly in SOAP messages.
+- [ ] Encryption recipient certificate is New; receiver decrypts with the New private key.
+- [ ] New TLS/mTLS certificate observed via a **fresh handshake** with right hostname/SNI/identity.
+- [ ] WSS4J `Crypto`, `SSLContext`, `KeyManager`/`TrustManager`, and gateway secrets reloaded/restarted per real APIs.
+- [ ] Existing HTTP connection pools drained/cycled per plan without severing in-flight work.
+- [ ] Canary and rolling deployment completed; background jobs, DR, and autoscaling do not resurrect Old.
+- [ ] SOAP success, business faults, WSS4J validation, encryption/decryption, and HTTP/TLS metrics match baselines/SLOs.
+- [ ] Positive and negative tests passed across SOAP 1.1/1.2 bindings and partner interoperability.
 
-### 22.4. Khôi phục và kiểm soát lịch sử
+### 22.4. Recovery and Historical Retention
 
-- [ ] Rollback chỉ được phép nếu Old chưa expired/revoked/compromised và partner còn trust.
-- [ ] Có roll-forward/emergency procedure khi Old không thể dùng lại.
-- [ ] Rollback code/config **không làm mất New decrypt private key** khi queue còn ciphertext New.
-- [ ] Đã kiểm tra queues/DLQs/retries/archives/backups còn Old encrypted messages.
-- [ ] Old private decrypt key được archive/restrict hoặc re-encrypt/hủy theo retention/security policy.
-- [ ] HSM/non-exportable keys có DR replication/recovery plan phù hợp.
-- [ ] Có recovery manifest không chứa secrets và diễn tập restore trên instance sạch.
-- [ ] RTO/RPO và khả năng xử lý business/idempotency được kiểm tra sau khôi phục.
+- [ ] Rollback permitted only if Old is unexpired, unrevoked, uncompromised, and still partner-trusted.
+- [ ] Roll-forward / emergency procedure ready if Old cannot be reused.
+- [ ] Code/config rollbacks **never drop the New decrypt private key** while queues hold New ciphertexts.
+- [ ] Queues, DLQs, retries, archives, and backups checked for remaining Old-encrypted messages.
+- [ ] Old private decrypt key archived/restricted, or payloads re-encrypted/purged per retention and security policy.
+- [ ] HSM/non-exportable keys have matching DR replication/recovery plans.
+- [ ] Secret-free recovery manifest maintained and tested via clean-instance restore drills.
+- [ ] RTO/RPO, business processing, and idempotency verified post-recovery.
 
-### 22.5. Kết thúc và vận hành
+### 22.5. Completion and Operations
 
-- [ ] Không còn sources hợp lệ phát Old signatures hoặc encrypt cho Old (trừ retention ngoại lệ đã phê duyệt).
-- [ ] Đã loại Old khỏi active trust/pinning/allowlist theo kế hoạch, không để dual-trust vô thời hạn.
-- [ ] Certificate expiry monitoring đo cả inventory và certificate **trên wire**.
-- [ ] Secret/key access, rotation event, signing/decrypt usage được audit an toàn.
-- [ ] Không có private keys, keystore passwords, WS-Security tokens hoặc decrypted payloads trong logs/tickets.
-- [ ] Đã cập nhật inventory, change record, cert fingerprints, owners, incident playbook và test fixtures.
-- [ ] Đã có test cảnh báo stale config, duplicate IDs, invalid signature, wrong recipient cert, expired/revoked cert, wrong SAN, SOAP fault và rollback invalid.
+- [ ] Zero active callers emit Old signatures or encrypt for Old (outside approved retention exceptions).
+- [ ] Old removed from active trust/pins/allowlists per schedule, avoiding indefinite dual-trust.
+- [ ] Expiry monitoring covers both inventories and **on-wire** certificates.
+- [ ] Secret/key access, rotation events, and signing/decryption usage audited securely.
+- [ ] Zero private keys, keystore passwords, WS-Security tokens, or decrypted payloads in logs/tickets.
+- [ ] Inventory, change records, cert fingerprints, owners, incident playbooks, and test fixtures updated.
+- [ ] Automated tests guard against stale config, duplicate IDs, invalid signatures, wrong recipient certs, expired/revoked certs, mismatched SANs, SOAP faults, and invalid rollbacks.
 
-**Ghi nhớ:** luân chuyển chứng chỉ an toàn là một **chuỗi thay đổi trạng thái có phối hợp**, không phải một lần thay file. Hãy **chuẩn bị bên nhận trước, đổi bên gửi sau, giữ khả năng xử lý Old/New trong overlap đã giới hạn, rồi retire Old chỉ khi có bằng chứng**. Với sự cố khóa bị lộ hoặc bị thu hồi, ưu tiên **khôi phục an toàn/roll forward**, không âm thầm tái kích hoạt khóa cũ để đạt uptime.
+**Remember:** safe certificate rotation is a **coordinated state transition**, not a single file swap. **Prepare the receiver first, switch the sender second, maintain bounded Old/New overlap, and retire Old only with evidence.** Upon key compromise or revocation, prioritize **safe recovery / roll forward**—never silently re-enable compromised keys for uptime.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): Spring-WS SOAP contract-first, client/server, message security và WSS4J integration.
-- [Spring-WS — Wss4jSecurityInterceptor API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html): securement/validation actions, Crypto, signing và encryption settings.
-- [Apache WSS4J — Official Project](https://ws.apache.org/wss4j/): WS-Security implementation và Crypto/key/trust configuration.
-- [Apache WSS4J — Configuration](https://ws.apache.org/wss4j/config.html): security actions, crypto properties, signing/encryption aliases và callbacks.
-- [Spring Boot — SSL Bundles](https://docs.spring.io/spring-boot/reference/features/ssl.html): cấu hình SSL bundles và liên hệ với TLS consumers theo phiên bản.
-- [Oracle/OpenJDK — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html): SSLContext, key/trust managers, certificate validation và TLS.
-- [Oracle/OpenJDK — keytool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html): kiểm tra và quản lý Java keystores/certificates.
-- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): X.509 chain, extensions, validity và revocation.
+- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): Spring-WS contract-first SOAP, client/server, message security, and WSS4J integration.
+- [Spring-WS — Wss4jSecurityInterceptor API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html): securement/validation actions, `Crypto`, signing, and encryption settings.
+- [Apache WSS4J — Official Project](https://ws.apache.org/wss4j/): WS-Security implementation and `Crypto`/key/trust configuration.
+- [Apache WSS4J — Configuration](https://ws.apache.org/wss4j/config.html): security actions, crypto properties, signing/encryption aliases, and callbacks.
+- [Spring Boot — SSL Bundles](https://docs.spring.io/spring-boot/reference/features/ssl.html): configuring SSL bundles and version-specific TLS consumer behavior.
+- [Oracle/OpenJDK — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html): `SSLContext`, key/trust managers, certificate validation, and TLS.
+- [Oracle/OpenJDK — keytool](https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html): inspecting and managing Java keystores/certificates.
+- [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280): X.509 chains, extensions, validity, and revocation.
 - [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): hostname/service identity verification.
-- [RFC 8446 — TLS Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS handshakes và certificate authentication.
-- [OASIS — WS-Security SOAP Message Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): SOAP tokens, Signature, Encryption và references.
-- [OASIS — WS-SecurityPolicy 1.3](https://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702/ws-securitypolicy-1.3-spec-os.html): security bindings, signed/encrypted parts, X.509 token requirements.
-- [W3C — XML Signature Syntax and Processing 1.1](https://www.w3.org/TR/xmldsig-core1/): chữ ký XML và references.
-- [W3C — XML Encryption Syntax and Processing 1.1](https://www.w3.org/TR/xmlenc-core1/): encryption keys và encrypted data.
-- [OWASP — Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html): quản lý vòng đời khóa, backup, rotation và compromise.
-- [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS configuration, certificate validation và vận hành.
-- [OWASP — Web Service Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Service_Security_Cheat_Sheet.html): SOAP authentication, message security và input validation.
-
+- [RFC 8446 — TLS Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS handshakes and certificate authentication.
+- [OASIS — WS-Security SOAP Message Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): SOAP tokens, Signature, Encryption, and references.
+- [OASIS — WS-SecurityPolicy 1.3](https://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702/ws-securitypolicy-1.3-spec-os.html): security bindings, signed/encrypted parts, and X.509 token requirements.
+- [W3C — XML Signature Syntax and Processing 1.1](https://www.w3.org/TR/xmldsig-core1/): XML signatures and references.
+- [W3C — XML Encryption Syntax and Processing 1.1](https://www.w3.org/TR/xmlenc-core1/): encryption keys and encrypted data.
+- [OWASP — Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html): key lifecycle, backups, rotation, and compromise handling.
+- [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS config, certificate validation, and operations.
+- [OWASP — Web Service Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Service_Security_Cheat_Sheet.html): SOAP authentication, message security, and input validation.
 
 
 

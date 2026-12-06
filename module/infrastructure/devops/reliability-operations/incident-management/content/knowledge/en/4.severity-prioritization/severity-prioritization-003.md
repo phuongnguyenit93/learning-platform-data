@@ -1,242 +1,242 @@
-# Đánh giá ảnh hưởng đến tính sẵn sàng, độ trễ và tính đúng đắn
+# Assessing Impact on Availability, Latency, and Correctness
 
-Một hệ thống trả về mã HTTP 200 không có nghĩa người dùng đã hoàn thành công việc. Trang thanh toán có thể tải thành công nhưng mất 20 giây; giao dịch có thể được xác nhận nhanh nhưng bị ghi hai lần; dịch vụ có thể hoạt động bình thường ở phần lớn khu vực trong khi một nhóm khách hàng hoàn toàn không truy cập được. Khi phân cấp sự cố, cần nhìn qua ba chiều tác động bổ trợ cho nhau:
+A system returning HTTP 200 does not mean users completed their task. A checkout page may load successfully yet take 20 seconds; a transaction may confirm quickly yet be recorded twice; a service may operate normally in most regions while one customer group cannot access it at all. When classifying an incident, examine three complementary impact dimensions:
 
-- **Tính sẵn sàng (availability):** Người dùng có thể thực hiện tác vụ cần thiết hay không?
-- **Độ trễ (latency):** Tác vụ có hoàn thành trong khoảng thời gian còn hữu ích với người dùng hay không?
-- **Tính đúng đắn (correctness):** Kết quả và trạng thái dữ liệu có đúng theo quy tắc nghiệp vụ, nhất quán và an toàn hay không?
+- **Availability:** Can users perform the required task?
+- **Latency:** Does the task complete within a timeframe that is still useful to users?
+- **Correctness:** Are the results and data state accurate per business rules, consistent, and safe?
 
-Bài này thuộc chương **Phân cấp và ưu tiên** của module **DEVOPS_INCIDENT_MANAGEMENT**. Mục tiêu là đánh giá tác động từ tín hiệu kỹ thuật đến trải nghiệm thực tế, dùng bằng chứng để đề xuất severity, hỗ trợ Incident Commander (IC) điều phối điều tra và giảm thiểu, truyền thông có căn cứ, xác nhận phục hồi và cải tiến qua postmortem không đổ lỗi.
+This lesson belongs to the **Severity and Prioritization** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. Its goal is to evaluate impact from technical signals through to real user experience, use evidence to propose severity, support the Incident Commander (IC) in coordinating investigation and mitigation, communicate with evidence, verify recovery, and drive improvement via blameless postmortems.
 
-> **Nguyên tắc thực hành:** Đo cả ba chiều ở ranh giới hành trình người dùng; không suy ra “dịch vụ khỏe” từ một chỉ số tổng hợp. Khi có nhiều chiều bị ảnh hưởng, phân cấp theo **hậu quả nghiêm trọng nhất đã được hỗ trợ bởi bằng chứng**, đồng thời ghi đầy đủ các chiều còn lại.
+> **Practical Principle:** Measure all three dimensions at the user-journey boundary; never infer "service is healthy" from a single aggregate metric. When multiple dimensions are affected, classify according to **the most severe consequence supported by evidence**, while documenting all remaining dimensions in full.
 
-Các thang SEV và ngưỡng trong bài chỉ là **ví dụ minh họa**, không phải chuẩn bắt buộc. Chính sách của tổ chức quyết định ngưỡng phân loại, nhóm người dùng trọng yếu, quyền nâng/hạ mức và quy trình thông báo.
+The SEV scales and thresholds in this lesson are **illustrative examples**, not mandatory standards. Organizational policy determines classification thresholds, critical user cohorts, upgrade/downgrade authority, and notification procedures.
 
-## 1. Định nghĩa tác động theo hành trình người dùng
+## 1. Defining Impact by User Journey
 
-### 1.1. Một hành trình có thể “thành công” theo nhiều nghĩa
+### 1.1. A Journey Can "Succeed" in Multiple Ways
 
-Xét hành trình mua hàng: người dùng mở trang → thêm sản phẩm vào giỏ → xác nhận đơn → thanh toán → nhận thông báo đơn thành công.
+Consider a purchase journey: user opens page → adds item to cart → confirms order → pays → receives order confirmation.
 
-| Chiều quan sát | Câu hỏi ở hành trình mua hàng | Ví dụ thất bại |
+| Observation Dimension | Question in the Purchase Journey | Failure Example |
 |---|---|---|
-| Tính sẵn sàng | Người dùng đủ điều kiện có tạo và thanh toán đơn được không? | Không tạo được đơn do timeout hoặc service unavailable |
-| Độ trễ | Người dùng hoàn thành đơn trong thời gian chấp nhận được không? | Checkout mất 25 giây, nhiều người bỏ dở |
-| Tính đúng đắn | Đơn, tiền, tồn kho và xác nhận có khớp thực tế không? | Khách bị trừ tiền hai lần, đặt thành công nhưng hệ thống ghi “thất bại” |
+| Availability | Can eligible users create and pay for an order? | Cannot create order due to timeout or service unavailable |
+| Latency | Do users complete the order within an acceptable time? | Checkout takes 25 seconds; many users abandon |
+| Correctness | Do order, money, inventory, and confirmation match reality? | Customer charged twice; order placed successfully yet system records "failed" |
 
-Một yêu cầu API trả `200` có thể thỏa điều kiện thành công của giao thức nhưng **không thỏa điều kiện thành công của nghiệp vụ**. Ngược lại, một mã `4xx` do người dùng nhập sai thông tin có thể là xử lý hợp lệ, không phải sự cố availability. Vì vậy, trước khi xây dashboard hoặc quy tắc severity, cần viết rõ **người dùng định làm gì** và **điều kiện nào chứng minh đã hoàn tất chính xác**.
+An API request returning `200` may satisfy protocol-level success yet **fail business-level success**. Conversely, a `4xx` caused by invalid user input may be valid handling rather than an availability incident. Therefore, before building dashboards or severity rules, explicitly document **what the user is trying to do** and **what conditions prove accurate completion**.
 
-### 1.2. Phạm vi, hậu quả và thời lượng vẫn là bối cảnh bắt buộc
+### 1.2. Scope, Consequence, and Duration Remain Essential Context
 
-Không thể gán severity đáng tin cậy chỉ từ một phần trăm.
+Severity cannot be reliably assigned from a single percentage.
 
-1. **Phạm vi:** số người dùng duy nhất, phiên hoặc giao dịch đủ điều kiện; vùng, tenant, nền tảng, phiên bản; độ tập trung của lỗi.
-2. **Hậu quả:** hành trình trọng yếu bị ngăn, chậm đến mức không dùng được, dữ liệu sai, thiệt hại tài chính, an toàn hoặc bảo mật.
-3. **Thời lượng:** đang diễn ra bao lâu, liên tục hay gián đoạn, có backlog hoặc hậu quả kéo dài sau khi mã lỗi đã hết không?
-4. **Tính đảo ngược:** có workaround an toàn và đã được kiểm chứng không; kết quả sai có sửa được mà không gây tác động mới không?
-5. **Mức tin cậy:** đo trực tiếp hay suy luận; dữ liệu có thiếu vùng/kênh nào; cần kiểm tra gì tiếp?
+1. **Scope:** Count of unique users, eligible sessions or transactions; regions, tenants, platforms, versions; error concentration.
+2. **Consequence:** Critical journey blocked, slowed to unusability, wrong data, financial loss, safety, or security harm.
+3. **Duration:** How long it has been ongoing, continuous vs. intermittent, and whether backlog or lingering consequences persist after error codes subside.
+4. **Reversibility:** Does a safe, verified workaround exist; can wrong outcomes be fixed without introducing new impact?
+5. **Confidence:** Measured directly or inferred; are any regions/channels missing data; what needs checking next?
 
-Với các dấu hiệu ảnh hưởng dữ liệu, an toàn hoặc bảo mật, không chờ tỷ lệ người dùng vượt ngưỡng mới escalation. Phải dùng quy trình chuyên biệt của tổ chức và ghi severity tạm thời theo bằng chứng hiện có.
+For signs of impact to data, safety, or security, do not wait for user percentages to cross a threshold before escalating. Follow the organization's dedicated workflow and record provisional severity based on available evidence.
 
-### 1.3. Mối quan hệ giữa SLI, SLO và severity
+### 1.3. Relationship Between SLI, SLO, and Severity
 
-- **SLI (Service Level Indicator)** là phép đo chất lượng quan sát được: tỷ lệ thao tác thành công, tỷ lệ trả kết quả trong thời hạn, tỷ lệ đối soát đúng.
-- **SLO (Service Level Objective)** là mục tiêu chất lượng áp dụng cho SLI trong một khoảng thời gian: ví dụ “ít nhất 99,9% lượt thử thanh toán đủ điều kiện hoàn thành đúng trong 30 ngày”.
-- **Severity (SEV)** biểu diễn mức nghiêm trọng của **tác động sự cố cụ thể** tới người dùng và dữ liệu; phụ thuộc cả phạm vi, hậu quả, thời gian và các ngoại lệ.
-- **Priority (P)** cho biết hành động nào cần làm trước trong tình hình đang diễn tiến; có thể rất cao khi phải ngăn lỗi lan rộng dù severity hiện tại mới ở mức trung bình.
+- **SLI (Service Level Indicator)** is an observable measure of quality: percentage of successful operations, percentage returning within a deadline, percentage reconciling accurately.
+- **SLO (Service Level Objective)** is a quality target applied to an SLI over a period: e.g., "at least 99.9% of eligible payment attempts complete accurately over 30 days".
+- **Severity (SEV)** expresses the seriousness of **a specific incident's impact** on users and data; it depends on scope, consequence, duration, and exceptions.
+- **Priority (P)** tells which action must be done first in the evolving situation; it can be very high when preventing error spread even if current severity is moderate.
 
-SLO vượt ngưỡng hoặc burn rate của error budget tăng là tín hiệu mạnh để điều tra, nhưng **không tự động đồng nghĩa SEV1**. Ví dụ một tỷ lệ lỗi 1% có thể nghiêm trọng với một luồng thanh toán rất lớn, nhưng ít tác động trong một môi trường thử nghiệm không có người dùng thật. Ngược lại, một ghi đè dữ liệu không thể phục hồi có thể có severity cao ngay cả khi SLI yêu cầu HTTP vẫn đẹp.
+An SLO breach or rising error budget burn rate is a strong signal to investigate, yet **does not automatically mean SEV1**. For instance, a 1% error rate can be severe in a high-volume payment flow, yet have minimal impact in a test environment without real users. Conversely, an unrecoverable data overwrite can carry high severity even when HTTP request SLIs look green.
 
-## 2. Thiết kế phép đo chung trước khi đánh giá ba chiều
+## 2. Designing Shared Measurement Before Evaluating the Three Dimensions
 
-### 2.1. Xác định “sự kiện đủ điều kiện” và mẫu số
+### 2.1. Defining "Eligible Events" and Denominators
 
-Chỉ số cần gắn với một đơn vị nhất quán, chẳng hạn **lượt thử thanh toán hợp lệ**, **phiên đăng nhập đủ điều kiện** hoặc **đơn hàng đã nhận xử lý**. Không trộn số request ở gateway, số lần retry và số người dùng thành cùng một tỷ lệ.
+Metrics should tie to a consistent unit, such as **valid payment attempts**, **eligible login sessions**, or **orders accepted for processing**. Do not mix gateway request counts, retry counts, and user counts into the same ratio.
 
-| Trường định nghĩa | Ví dụ cho checkout | Lý do cần ghi rõ |
+| Definition Field | Checkout Example | Why Document Explicitly |
 |---|---|---|
-| Đơn vị đo | Một checkout attempt có mã định danh nghiệp vụ duy nhất | Retry của cùng thao tác không làm tăng giả mẫu số |
-| Điều kiện đủ | Người dùng đã xác thực, giỏ hàng hợp lệ, bước thanh toán được gửi | Loại yêu cầu không thuộc trách nhiệm dịch vụ |
-| Thành công | Thanh toán được chấp nhận, trạng thái đơn nhất quán và hiển thị kết quả đúng | Không coi HTTP 200 là đủ nếu dữ liệu sai |
-| Thời hạn hữu ích | Ví dụ 3 giây cho phản hồi tương tác | Đo chậm theo kỳ vọng của người dùng |
-| Phân tổ | Vùng, web/mobile, tenant, phiên bản, loại thanh toán | Phát hiện nhóm nhỏ bị outage toàn phần |
-| Cửa sổ | Ví dụ cửa sổ trượt 5 phút và 30 phút | Vừa phát hiện nhanh vừa tránh nhiễu |
-| Nguồn dữ liệu | Client RUM, synthetic, tracing, server và sự kiện nghiệp vụ | Đối chiếu khi một nguồn đo bị thiếu |
+| Measurement unit | One checkout attempt with a unique business identifier | Retries of the same attempt do not artificially inflate the denominator |
+| Eligibility | Authenticated user, valid cart, payment step submitted | Excludes requests outside the service's responsibility |
+| Success | Payment accepted, order state consistent, and accurate result displayed | Prevents treating HTTP 200 as sufficient when data is wrong |
+| Useful deadline | e.g., 3 seconds for interactive response | Measures slowness against user expectations |
+| Slicing | Region, web/mobile, tenant, version, payment type | Detects small groups experiencing total outage |
+| Window | e.g., 5-minute and 30-minute sliding windows | Balances fast detection with noise reduction |
+| Data sources | Client RUM, synthetic, tracing, server, and business events | Cross-checks when one measurement source is missing |
 
-**Không lấy tổng số request làm mẫu số** nếu một hành trình tạo 8 request, trong đó 7 thành công còn bước cuối thất bại. Người dùng vẫn thất bại một hành trình, không phải “7/8 thành công”.
+**Do not use total requests as the denominator** when one journey generates 8 requests where 7 succeed and the final step fails. The user still failed one journey—not "7/8 success".
 
-### 2.2. Đối chiếu nhiều nguồn đo
+### 2.2. Cross-Checking Multiple Measurement Sources
 
-| Nguồn | Mạnh ở đâu | Giới hạn thường gặp |
+| Source | Strengths | Common Limitations |
 |---|---|---|
-| **Real User Monitoring (RUM)** | Đo trải nghiệm thiết bị và đường mạng thực; thấy việc bỏ dở | Có thể bị chặn telemetry, thiếu người dùng rời trang ngay hoặc offline |
-| **Synthetic monitoring** | Kiểm tra định kỳ hành trình end-to-end, phát hiện outage trước khi nhiều khách hàng vào | Chỉ chạy theo kịch bản và các điểm đo có sẵn |
-| **Gateway/server metrics** | Số lượng lớn, tính ổn định và đối chiếu thay đổi kỹ thuật tốt | Không thấy toàn bộ thời gian client và kết quả nghiệp vụ |
-| **Distributed tracing** | Khoanh vùng bước chậm/lỗi giữa các service | Sampling, mất span và tracing context có thể che dấu một nhóm |
-| **Business events/đối soát** | Xác minh giao dịch, tiền, trạng thái và tính nhất quán | Có thể trễ, thiếu dữ liệu hoặc chỉ phát hiện lỗi sau một đợt batch |
-| **Customer support/phản ánh** | Phát hiện tác động mà telemetry chưa mô tả | Không đại diện đầy đủ cho mẫu người dùng, cần xác minh |
+| **Real User Monitoring (RUM)** | Measures real device and network experience; captures abandonment | Telemetry may be blocked; misses users leaving immediately or offline |
+| **Synthetic monitoring** | Periodically tests end-to-end journeys; detects outages before many customers hit them | Runs only configured scripts and available vantage points |
+| **Gateway/server metrics** | High volume, stable, good for correlating technical changes | Misses full client-side time and business outcomes |
+| **Distributed tracing** | Isolates slow/failing steps across services | Sampling, dropped spans, and missing trace context can hide a cohort |
+| **Business events / reconciliation** | Verifies transactions, money, state, and consistency | May lag, lack data, or catch errors only after a batch run |
+| **Customer support / user reports** | Surfaces impacts telemetry does not yet describe | Not fully representative of the user population; requires verification |
 
-Khi nguồn đo mâu thuẫn, không chọn nguồn “trông tốt” nhất. Ghi rõ **thời điểm, độ trễ thu thập, phạm vi phân tổ, tỷ lệ mất mẫu** và người đang kiểm chứng. Khi telemetry gián đoạn, đó là **độ bất định cần xử lý**, không phải bằng chứng “không có ảnh hưởng”.
+When measurement sources conflict, do not pick the "best-looking" source. Record **timestamp, collection lag, slice coverage, sample loss rate**, and who is verifying. When telemetry drops out, that is **uncertainty to manage**, not proof of "no impact".
 
-## 3. Đánh giá ảnh hưởng đến tính sẵn sàng
+## 3. Assessing Impact on Availability
 
-### 3.1. Đo khả năng hoàn thành tác vụ
+### 3.1. Measuring Task Completion Capability
 
-Với một tập thao tác đủ điều kiện trong cửa sổ đo:
+Given a set of eligible operations within the measurement window:
 
 ```text
 Availability SLI (%) =
-  100 × số thao tác hoàn thành thành công
-      / tổng số thao tác đủ điều kiện
+  100 × successfully completed operations
+      / total eligible operations
 
 Failure rate (%) =
-  100 × số thao tác không hoàn thành do lỗi thuộc phạm vi hệ thống
-      / tổng số thao tác đủ điều kiện
+  100 × operations failing to complete due to in-scope system errors
+      / total eligible operations
 ```
 
-Trong thực tế, `availability SLI` và `1 - failure rate` **chỉ bổ sung cho nhau nếu các trạng thái được định nghĩa đầy đủ và không trùng lặp**. Một thao tác đang chờ, bị người dùng hủy, nhận phản hồi mơ hồ hoặc mất telemetry có thể cần nhóm trạng thái riêng. Không tự tính tất cả các nhóm đó thành thành công.
+In practice, `availability SLI` and `1 - failure rate` **only complement each other when statuses are exhaustively defined and non-overlapping**. Pending operations, user cancellations, ambiguous responses, or lost telemetry may require separate status buckets. Never automatically count those buckets as successes.
 
-Ví dụ trong 10 phút có 20.000 lượt thử checkout đủ điều kiện, 19.400 lượt hoàn thành, 600 lượt thất bại do service:
+For example, in 10 minutes there are 20,000 eligible checkout attempts: 19,400 complete and 600 fail due to service errors:
 
-- Availability SLI = `19.400 / 20.000 = 97%`.
-- Failure rate = `600 / 20.000 = 3%`, nếu không có trạng thái chưa phân loại.
-- Muốn biết **bao nhiêu người** ảnh hưởng, cần khử nhiều lượt thử cùng người; 600 lượt lỗi không mặc nhiên là 600 khách hàng.
+- Availability SLI = `19,400 / 20,000 = 97%`.
+- Failure rate = `600 / 20,000 = 3%`, assuming no unclassified statuses.
+- To know **how many people** are affected, deduplicate retries per user; 600 failed attempts do not automatically mean 600 customers.
 
-Cần phân biệt thêm **không truy cập được toàn bộ hệ thống** với **mất một hành trình quan trọng**. Trang chủ vẫn vào được không đồng nghĩa checkout khả dụng; health check ở pod xanh không có nghĩa cơ sở dữ liệu thực hiện được giao dịch.
+Also distinguish **total system unreachability** from **loss of one critical journey**. A reachable homepage does not mean checkout is available; green pod health checks do not mean the database can execute transactions.
 
-### 3.2. Những bẫy đo availability
+### 3.2. Availability Measurement Traps
 
-**Mã HTTP không khớp trải nghiệm.** HTTP 200 chứa thông báo “thanh toán thất bại” là thất bại nghiệp vụ. HTTP 429 do rate limit có thể là chủ đích bảo vệ hệ thống nhưng vẫn làm người dùng không hoàn thành tác vụ; phải đánh giá hậu quả chứ không chỉ loại khỏi biểu đồ lỗi máy chủ.
+**HTTP status codes disagreeing with experience.** An HTTP 200 containing the message "payment failed" is a business failure. HTTP 429 from rate limiting may intentionally protect the system, yet still prevents users from completing tasks; evaluate the consequence rather than stripping it from server error charts.
 
-**Retry che lỗi ban đầu.** Nếu client gửi 5 lần và thành công ở lần cuối, request-level success rate thấp hơn user-journey success rate; tuy vậy retry gây chậm trễ và chi phí tài nguyên. Nên giữ cả hai phép đo.
+**Retries masking initial failures.** If a client sends 5 times and succeeds on the last attempt, request-level success rate is lower than user-journey success rate; nevertheless, retries add delay and resource cost. Keep both metrics.
 
-**Cửa sổ tổng thể che outage theo vùng.** Toàn hệ thống có 99% thành công nhưng một vùng chiếm 1% traffic đang thất bại 100%; phân tổ theo vùng và nhóm khách hàng là bắt buộc.
+**Aggregate windows hiding regional outages.** System-wide success is 99%, yet one region representing 1% of traffic is failing 100%; slicing by region and customer cohort is mandatory.
 
-**Hàng đợi làm trễ tác động.** API nhận thông điệp và trả `202 Accepted`, nhưng consumer chết khiến tác vụ không bao giờ hoàn thành. Với công việc bất đồng bộ, availability của hành trình cần xét việc **hoàn tất trong thời hạn**, không chỉ việc nhận vào queue.
+**Queues delaying impact.** An API accepts a message and returns `202 Accepted`, yet a dead consumer prevents the task from ever finishing. For asynchronous work, journey availability must evaluate **completion within the deadline**, not just queue ingestion.
 
-**Một số đường thay thế không khả thi.** “Dùng web thay mobile” không hẳn là workaround nếu nhóm khách hàng mục tiêu không có quyền/thiết bị thích hợp hoặc thao tác web tạo dữ liệu không an toàn.
+**Some workarounds are unfeasible.** "Use web instead of mobile" is not a workaround if target customers lack suitable access/devices or if the web flow produces unsafe data.
 
-### 3.3. Cách mô tả ảnh hưởng cho Incident Command
+### 3.3. Describing Impact to Incident Command
 
-Thay vì “service A xuống 3 node”, hãy viết:
+Instead of "service A is down on 3 nodes", write:
 
-> “Từ 09:02 đến 09:12 ICT, 18% lượt đăng nhập đủ điều kiện thất bại trên Android phiên bản X; ảnh hưởng ước tính 1.200 người dùng duy nhất. Web không bị ảnh hưởng theo mẫu đã đo. Chưa xác minh Android phiên bản cũ hơn.”
+> "From 09:02 to 09:12 ICT, 18% of eligible login attempts failed on Android version X; estimated 1,200 unique users affected. Web appears unaffected in measured samples. Older Android versions not yet verified."
 
-Câu này nối **tín hiệu kỹ thuật với đối tượng, hành trình, phạm vi, thời gian và mức tin cậy**. IC có thể dùng để đánh giá severity sơ bộ, quyết định người phụ trách và nội dung cập nhật tiếp theo.
+This statement links **technical signals to audience, journey, scope, timeframe, and confidence**. The IC can use it to assess provisional severity, assign owners, and shape the next update.
 
-## 4. Đánh giá ảnh hưởng đến độ trễ
+## 4. Assessing Impact on Latency
 
-### 4.1. Đo thời gian người dùng phải chờ, không chỉ thời gian một service xử lý
+### 4.1. Measure How Long Users Wait, Not Just One Service's Processing Time
 
-Độ trễ end-to-end có thể bao gồm DNS/kết nối, thời gian ở client, network, gateway, service, truy vấn dữ liệu, xử lý queue và chờ phản hồi giao diện. Tùy hành trình, thời điểm “kết thúc” cần là khi **người dùng nhìn thấy kết quả có ích**, không phải khi service đã gửi bytes đầu tiên.
+End-to-end latency can include DNS/connection, client time, network, gateway, service, database queries, queue wait, and UI rendering. Depending on the journey, the "end" timestamp should be when **the user sees a useful result**, not when the service sends the first byte.
 
-| Chỉ số | Nói lên điều gì | Dễ bị hiểu sai khi nào |
+| Metric | What It Shows | When Easily Misread |
 |---|---|---|
-| **p50 latency** | Trung vị, trải nghiệm điển hình của phần lớn thao tác đã đo | Không thấy nhóm bị chậm cực nặng |
-| **p95/p99 latency** | Ngưỡng mà lần lượt khoảng 95%/99% quan sát có thời gian không vượt quá | Không phải thời gian chờ của mọi người; thiếu mẫu có thể làm sai lệch |
-| **Tỷ lệ thao tác dưới ngưỡng** | Tỷ lệ hoàn thành trước hạn hữu ích, ví dụ ≤ 3 giây | Phải định nghĩa mẫu số và thao tác thất bại riêng |
-| **Timeout/abandonment rate** | Tỷ lệ hết hạn hoặc người dùng rời trước khi hoàn tất | Có yếu tố hành vi và bên ngoài; cần so với baseline |
-| **Thời gian chờ queue/backlog age** | Tiến độ tác vụ bất đồng bộ, nguy cơ công việc bị chậm kéo dài | API accept nhanh vẫn có thể dẫn đến xử lý cuối rất chậm |
+| **p50 latency** | Median; typical experience of most measured operations | Hides cohorts suffering extreme slowness |
+| **p95/p99 latency** | Threshold not exceeded by ~95%/99% of observations respectively | Not everyone's wait time; low sample counts can skew it |
+| **Share of operations under threshold** | Percentage finishing before a useful deadline, e.g., ≤ 3 seconds | Requires separate definition of denominator and failed operations |
+| **Timeout / abandonment rate** | Percentage timing out or users leaving before completion | Influenced by behavior and external factors; compare against baseline |
+| **Queue wait / backlog age** | Async task progress, risk of prolonged processing delays | Fast API acceptance can still lead to very slow final processing |
 
-Đối với tác vụ tương tác, một latency SLI dễ giải thích là:
+For interactive tasks, an easy-to-explain latency SLI is:
 
 ```text
 Latency-good fraction (%) =
-  100 × số thao tác hoàn tất trong thời hạn D
-      / số thao tác đã hoàn tất có thời gian đo hợp lệ
+  100 × operations completing within deadline D
+      / completed operations with valid measured duration
 
-Ví dụ D = 3 giây, với cửa sổ 10 phút.
+Example: D = 3 seconds, with a 10-minute window.
 ```
 
-Phép đo trên **chỉ xét thao tác hoàn tất có thời gian đo**. Cần hiển thị availability và tỷ lệ thao tác thất bại **cạnh** nó, vì nếu loại toàn bộ timeout khỏi mẫu số, latency có thể “cải thiện” giả tạo trong lúc outage. Một lựa chọn bổ sung là **good-journey fraction**: số thao tác vừa đúng vừa hoàn thành trước hạn, chia cho **tất cả** thao tác đủ điều kiện; khi đó sự kiện không hoàn thành được tính là không tốt. Không trộn hai định nghĩa mà không đổi nhãn.
+The measurement above **considers only completed operations with measured duration**. Display availability and failed-operation rate **alongside** it, because excluding all timeouts from the denominator can make latency "improve" artificially during an outage. A complementary option is **good-journey fraction**: operations that are both accurate and completed before the deadline, divided by **all** eligible operations; here incomplete events count as bad. Never mix the two definitions without changing the label.
 
-### 4.2. Vì sao p95, p99 không thể đứng một mình?
+### 4.2. Why Can't p95 and p99 Stand Alone?
 
-Ví dụ cùng một ngày:
+Same-day example:
 
-- Hệ thống A có p50 = 300 ms, p99 = 12 s: đa số thao tác nhanh, 1% chậm cực đoan.
-- Hệ thống B có p50 = 4 s, p99 = 6 s: đa số thao tác đã chậm đáng kể.
-- Nếu 2% request timeout và không có duration recorded, dashboard p99 chỉ của các request trả về thành công còn có thể đẹp.
+- System A has p50 = 300 ms, p99 = 12 s: most operations are fast, 1% are extremely slow.
+- System B has p50 = 4 s, p99 = 6 s: most operations are already noticeably slow.
+- If 2% of requests time out with no duration recorded, a p99 dashboard covering only successful responses may still look clean.
 
-Sự nghiêm trọng phụ thuộc vào **nhóm người dùng bị chậm, hành trình, thời hạn hữu ích và hậu quả**. Ví dụ 2 giây tăng thêm ở trang gợi ý có thể gây ít thiệt hại hơn 2 giây ở một quy trình xác thực có hạn giao dịch rất ngắn.
+Severity depends on **which users are slowed, the journey, the useful deadline, and the consequences**. For example, 2 extra seconds on a recommendations page likely causes less harm than 2 seconds in an authentication flow with a tight transaction timeout.
 
-Khi phân tổ latency, không lấy **trung bình các p99 của từng pod** để suy ra p99 toàn hệ thống. Percentile không cộng gộp bằng phép trung bình đơn giản; cần gộp quan sát/histogram tương thích hoặc dùng công cụ hỗ trợ tính percentile đúng. Cũng cần kiểm tra:
+When aggregating latency, never **average per-pod p99s** to infer system-wide p99. Percentiles cannot be combined by simple averaging; merge compatible histograms/observations or use tooling that computes percentiles properly. Also check for:
 
-- **Coordinated omission:** hệ thống đo chỉ gửi yêu cầu mới khi yêu cầu cũ hoàn tất, nên bỏ sót thời gian bị kẹt trong lúc quá tải.
-- **Sampling bias:** chỉ lưu trace thành công hoặc chỉ lấy mẫu request ngắn, khiến tail latency thấp giả tạo.
-- **Time window:** trung bình 24 giờ che đợt p99 30 giây trong 8 phút; xem cả cửa sổ sự cố và baseline tương ứng.
-- **Client-vs-server:** p95 server 200 ms nhưng p95 người dùng 8 giây có thể do mạng, trình duyệt, nhiều call nối tiếp, retry hoặc trạng thái UI.
+- **Coordinated omission:** Measurement tooling only sends a new request after the previous completes, missing time spent stalled during overload.
+- **Sampling bias:** Recording traces only for successes or sampling short requests makes tail latency look artificially low.
+- **Time window:** A 24-hour average hides an 8-minute spike of 30-second p99; inspect both the incident window and its matching baseline.
+- **Client vs. server:** A 200 ms server p95 alongside an 8-second user p95 can stem from network, browser, sequential calls, retries, or UI state.
 
-### 4.3. Ví dụ tính tác động độ trễ
+### 4.3. Latency Impact Calculation Example
 
-Từ 20.000 lượt checkout đủ điều kiện, 19.400 hoàn thành. Trong các lượt hoàn thành, 400 mất hơn 3 giây, 19.000 hoàn thành trong tối đa 3 giây.
+Out of 20,000 eligible checkout attempts, 19,400 complete. Among completed attempts, 400 take over 3 seconds and 19,000 finish in at most 3 seconds.
 
-- Availability SLI = `19.400 / 20.000 = 97%`.
-- Latency-good fraction **trên thao tác hoàn thành** = `19.000 / 19.400 ≈ 97,94%`.
-- Good-journey fraction **trên toàn bộ lượt đủ điều kiện**, chỉ xét hoàn thành trong hạn = `19.000 / 20.000 = 95%`, **chưa kiểm tra correctness**.
+- Availability SLI = `19,400 / 20,000 = 97%`.
+- Latency-good fraction **over completed operations** = `19,000 / 19,400 ≈ 97.94%`.
+- Good-journey fraction **over all eligible attempts**, considering timely completion only = `19,000 / 20,000 = 95%`, **without checking correctness yet**.
 
-Ba con số trả lời ba câu hỏi khác nhau. Nếu chỉ báo “97,94% đủ nhanh” mà bỏ qua 600 checkout thất bại, nhóm ứng phó có thể đánh giá thấp ảnh hưởng người dùng.
+Three numbers answer three different questions. Reporting only "97.94% fast enough" while ignoring 600 failed checkouts risks underestimating user impact.
 
-Với hệ thống bất đồng bộ, thay “≤ 3 giây” bằng hạn có ý nghĩa nghiệp vụ: ví dụ xử lý hoàn tất báo cáo trước giờ đối tác đóng sổ. Tác vụ nhận vào queue trước hạn nhưng xử lý sau hạn vẫn là thất bại về tính kịp thời đối với người dùng.
+For asynchronous systems, replace "≤ 3 seconds" with a business-meaningful deadline: e.g., report processing completed before partner cutoff. A task accepted into the queue before the cutoff yet processed after the cutoff is still a timeliness failure for users.
 
-## 5. Đánh giá ảnh hưởng đến tính đúng đắn
+## 5. Assessing Impact on Correctness
 
-### 5.1. Correctness là điều kiện của kết quả nghiệp vụ
+### 5.1. Correctness Is a Condition of the Business Outcome
 
-Correctness trả lời: kết quả có **đúng nội dung, đúng đối tượng, đúng số lượng, đúng trạng thái và đúng thời điểm nghiệp vụ** hay không? Các dạng sai thường gặp:
+Correctness asks: is the outcome **accurate in content, right party, right quantity, right state, and right business timing**? Common failure modes:
 
-- **Sai giá trị:** tổng tiền, thuế, giá, tồn kho, điểm thưởng hoặc dữ liệu báo cáo bị tính sai.
-- **Sai quan hệ:** thanh toán thành công nhưng đơn hàng không được xác nhận; dữ liệu giữa service không nhất quán ngoài khoảng cho phép.
-- **Sai tính duy nhất/idempotency:** retry gây thu tiền hai lần, tạo nhiều đơn hoặc kích hoạt cùng một job nhiều lần.
-- **Sai quyền/đối tượng:** dữ liệu tenant A xuất hiện trong kết quả của tenant B.
-- **Sai thời điểm:** dữ liệu quá cũ so với mức chấp nhận, báo cáo đã hết hạn nhưng vẫn được hiển thị như dữ liệu hiện hành.
-- **Sai do tính toàn vẹn:** bản ghi bị mất, ghi đè hoặc không thể khôi phục với độ tin cậy cần thiết.
+- **Wrong values:** Totals, taxes, prices, inventory, reward points, or report figures miscalculated.
+- **Wrong state/relations:** Payment captured yet order remains pending; cross-service data diverges beyond allowed bounds.
+- **Uniqueness / idempotency failure:** Retries cause double charging, duplicate orders, or triggering the same job multiple times.
+- **Wrong authorization / party:** Tenant A's data appears in Tenant B's results.
+- **Wrong timing:** Data is staler than acceptable; expired reports still surface as current.
+- **Integrity failure:** Records lost, overwritten, or unrecoverable with required confidence.
 
-Correctness cần được đánh giá bằng **bất biến nghiệp vụ (invariants)**, đối soát nguồn dữ liệu, kiểm thử end-to-end, đối chiếu event và phản ánh khách hàng; không thể suy ra đầy đủ từ status HTTP, CPU hay latency.
+Correctness must be assessed using **business invariants**, cross-source reconciliation, end-to-end checks, event comparison, and customer reports; it cannot be reliably inferred from HTTP statuses, CPU, or latency.
 
-### 5.2. Xây chỉ số correctness và biết rõ giới hạn đo
+### 5.2. Building Correctness Metrics and Knowing Measurement Limits
 
-Ví dụ với giao dịch thanh toán:
+Payment transaction example:
 
 ```text
 Verified-correct rate (%) =
-  100 × số giao dịch được kiểm tra và đáp ứng bất biến nghiệp vụ
-      / số giao dịch đã kiểm tra có kết quả xác minh
+  100 × checked transactions satisfying business invariants
+      / checked transactions with verification results
 
 Incorrect-observed count =
-  số giao dịch xác minh có sai lệch
+  verified transactions showing discrepancies
 ```
 
-Các chỉ số này chỉ có giá trị nếu ghi rõ **mức bao phủ**: kiểm tra bao nhiêu giao dịch trong toàn bộ giao dịch đã xử lý, chọn mẫu ra sao, có thiên lệch theo vùng/kênh/loại giao dịch hay không, kiểm tra kết quả ở thời điểm nào. Một mẫu kiểm tra 1% không đủ để tuyên bố 99% còn lại chắc chắn đúng.
+These metrics are meaningful only when **coverage** is stated: how many transactions out of all processed transactions were checked, how the sample was drawn, whether there is bias by region/channel/transaction type, and when outcomes were verified. A 1% sample is not enough to claim the remaining 99% are guaranteed correct.
 
-Các bất biến minh họa:
+Illustrative invariants:
 
-| Hành trình | Bất biến cần xác minh | Phương pháp kiểm tra |
+| Journey | Invariant to Verify | Verification Method |
 |---|---|---|
-| Thanh toán | Ghi nhận tiền và trạng thái đơn phù hợp; retry không tạo thu trùng trái quy định | Đối soát theo mã nghiệp vụ và idempotency key |
-| Đặt hàng/tồn kho | Số lượng giữ chỗ, xuất kho và đơn hợp lệ nhất quán | So sánh event, kho và trạng thái đơn |
-| Chuyển dữ liệu | Bản ghi mục tiêu đủ, đúng và không phá dữ liệu không thuộc phạm vi | Count theo khóa + checksum/kiểm tra mẫu có chọn lọc |
-| API tra cứu | Kết quả thuộc đúng tenant và tuân thủ quyền truy cập | Kiểm thử phân quyền và kiểm tra log truy cập |
-| Báo cáo | Tổng hợp khớp dữ liệu nguồn trong sai số đã định nghĩa | Reconciliation và đối chiếu mẫu có thể truy nguyên |
-| Xử lý bất đồng bộ | Mỗi công việc hoàn tất đúng một lần về **hiệu ứng nghiệp vụ**, hoặc có xử lý idempotent | Audit event + trạng thái cuối + kiểm tra trùng |
+| Payment | Money capture and order state match; retries do not create unauthorized duplicate charges | Reconcile by business ID and idempotency key |
+| Ordering / inventory | Reserved quantities, fulfilled stock, and valid orders remain consistent | Compare events, inventory, and order states |
+| Data migration | Target records are complete, accurate, and untouched outside scope | Keyed counts + checksums / targeted sample checks |
+| Query API | Results belong to the right tenant and obey access permissions | Authorization tests and access log audits |
+| Reporting | Aggregates match source data at the defined tolerance | Reconciliation and traceable sample cross-checks |
+| Async processing | Every job completes **exactly once in business effect**, or handles idempotently | Event audit + final state + duplicate checks |
 
-Không nhầm “message được giao ít nhất một lần” với “hiệu ứng nghiệp vụ được tạo đúng một lần”. Trong hệ thống phân tán, cơ chế delivery có thể lặp; bất biến cần kiểm chứng tác dụng cuối sau retry, idempotency và reconciliation.
+Do not confuse "message delivered at least once" with "business effect applied exactly once". In distributed systems, delivery can repeat; invariants must verify final effects after retries, idempotency, and reconciliation.
 
-### 5.3. Ví dụ: có lỗi correctness dù độ trễ và availability tốt
+### 5.3. Example: Correctness Failure Despite Good Latency and Availability
 
-Một dịch vụ phát hành hóa đơn trong 10 phút:
+An invoicing service over 10 minutes:
 
-- 99,98% yêu cầu HTTP trả phản hồi thành công.
-- p95 phản hồi dưới 300 ms.
-- Đối soát phát hiện 70 hóa đơn ghi sai thuế, trong đó một số đã phát hành ra bên ngoài.
+- 99.98% of HTTP requests return success.
+- Response p95 is under 300 ms.
+- Reconciliation finds 70 invoices with wrong tax calculations, some already sent externally.
 
-**Không kết luận dịch vụ ổn định từ hai metric đầu.** Cần hỏi: số hóa đơn sai so với tổng hóa đơn đủ điều kiện, loại sai, có thể sửa hợp lệ không, đã gửi cho ai, phát sinh nghĩa vụ thông báo/đối soát nào, lỗi còn tiếp diễn hay không. Tùy mức thiệt hại và chính sách, incident có thể được phân loại rất nghiêm trọng dù availability và latency nhìn tốt.
+**Do not conclude the service is healthy from the first two metrics.** Ask: share of wrong invoices out of total eligible invoices, error type, whether legally fixable, who received them, what notification/reconciliation obligations arise, and whether the bug is still ongoing. Depending on harm and policy, this incident can be classified very severely despite green availability and latency.
 
-**Correctness có thể tác động sau thời điểm lỗi được sửa.** Dừng ghi sai chỉ là mitigation; phải xác minh và khắc phục dữ liệu đã sai, xác nhận hệ thống phụ thuộc đã đồng bộ và có lịch theo dõi cho các bản ghi chưa xử lý.
+**Correctness impact can persist after the bug is fixed.** Stopping corrupt writes is only mitigation; existing wrong data must be verified and repaired, dependent systems confirmed synchronized, and unresolved records tracked.
 
-### 5.4. Một truy vấn kiểm chứng minh họa
+### 5.4. An Illustrative Verification Query
 
-Ví dụ giả định mỗi đơn trong một hệ thống **chỉ được có một capture thành công** và bảng `payment_captures` chứa `order_id`, `capture_id`, `status`, `created_at`. Có thể kiểm tra trường hợp nghi ngờ thu trùng:
+Suppose each order in a system **may have only one successful capture**, and `payment_captures` contains `order_id`, `capture_id`, `status`, `created_at`. Suspected duplicate charges can be checked with:
 
 ```sql
 SELECT
@@ -250,152 +250,152 @@ GROUP BY order_id
 HAVING COUNT(DISTINCT capture_id) > 1;
 ```
 
-Đây là truy vấn **minh họa để điều tra**, không dùng trực tiếp khi hệ thống cho phép nhiều capture/đơn, có partial capture hợp lệ hoặc sơ đồ dữ liệu khác. Cần xác minh kết quả với sổ giao dịch của bên thanh toán trước khi khẳng định đã thu trùng tiền hay thực hiện hoàn tiền. Truy vấn chỉ tìm **dấu hiệu bất thường**, không tự động chứng minh ảnh hưởng tài chính.
+This is an **illustrative investigation query**—do not run it directly where multiple captures per order are allowed, partial captures are valid, or the schema differs. Verify findings against the payment processor's ledger before confirming double charges or issuing refunds. The query finds **anomalies**, not automatic proof of financial impact.
 
-## 6. Kết hợp ba chiều để đánh giá severity
+## 6. Combining the Three Dimensions to Assess Severity
 
-### 6.1. Đọc ba chiều cùng lúc, nhưng không lấy trung bình
+### 6.1. Read All Three Simultaneously, Never Average Them
 
-| Tình trạng minh họa | Availability | Latency | Correctness | Cách hiểu tác động |
+| Illustrative Condition | Availability | Latency | Correctness | How to Interpret Impact |
 |---|---|---|---|---|
-| Gateway mất kết nối | Kém | Có thể không đo được cho request thất bại | Chưa rõ | Người dùng bị chặn thao tác; cần đo thời lượng và phạm vi |
-| Cơ sở dữ liệu quá tải | Có thể vẫn khá cao | Tăng mạnh, timeout | Có thể đúng nếu hoàn tất | Tác vụ đủ chậm có thể không còn hữu ích dù HTTP 200 |
-| Lỗi tính phí/thuế | Gần như bình thường | Bình thường | Sai | Nguy cơ tổn hại tài chính, không thể che bằng metric request |
-| Queue nghẽn | API nhận thông điệp bình thường | End-to-end hoàn tất chậm hoặc không hoàn tất | Có thể stale | Cần nhìn mục tiêu cuối chứ không chỉ API `202` |
-| Sai quyền truy cập | Bình thường | Bình thường | Sai nghiêm trọng | Có khả năng lộ dữ liệu; kích hoạt quy trình bảo mật |
-| Rollback đã khôi phục API | Đang cải thiện | Đang cải thiện | Có thể còn bản ghi sai | Chưa kết luận resolved khi chưa kiểm tra tính nhất quán |
+| Gateway disconnected | Poor | Possibly unmeasured for failed requests | Unknown | Users blocked from acting; measure duration and scope |
+| Database overloaded | May still appear fairly high | Spikes sharply, timeouts | May be correct if completed | Tasks slow enough to be useless despite HTTP 200 |
+| Fee/tax calculation bug | Near normal | Normal | Incorrect | Financial harm risk; cannot be masked by request metrics |
+| Queue backed up | Ingestion API normal | End-to-end slow or incomplete | Possibly stale | Look at final goal, not just API `202` |
+| Broken access control | Normal | Normal | Severely wrong | Potential data exposure; trigger security workflow |
+| Rollback restored API | Improving | Improving | Corrupt records may remain | Do not declare resolved before checking consistency |
 
-**Không gán trọng số tùy ý như 40% availability + 30% latency + 30% correctness để sinh SEV**. Một điểm trung bình đẹp có thể che mất một lỗi dữ liệu không thể đảo ngược. Phân cấp theo từng chiều tác động, rồi chọn severity phản ánh hậu quả nghiêm trọng nhất **đang có căn cứ**, cùng phạm vi và thời lượng thực tế.
+**Never assign arbitrary weights like 40% availability + 30% latency + 30% correctness to generate a SEV.** A nice average score can hide irreversible data corruption. Classify along each impact dimension, then choose the severity reflecting the worst **evidenced** consequence, alongside actual scope and duration.
 
-### 6.2. Ma trận đánh giá hậu quả tham khảo
+### 6.2. Reference Consequence Assessment Matrix
 
-| Chiều | Tác động giới hạn | Tác động đáng kể | Tác động đặc biệt nghiêm trọng |
+| Dimension | Limited Impact | Significant Impact | Exceptionally Severe Impact |
 |---|---|---|---|
-| **Availability** | Một tính năng phụ lỗi ở nhóm nhỏ; có workaround an toàn | Hành trình cốt lõi không dùng được ở một vùng/nhóm đáng kể | Hành trình thiết yếu ngừng diện rộng hoặc cả nhóm trọng yếu mất truy cập |
-| **Latency** | Chậm nhẹ nhưng người dùng còn hoàn thành tác vụ | Nhiều phiên vượt thời hạn hữu ích, bỏ dở hoặc không kịp hạn nghiệp vụ | Độ trễ làm tê liệt hành trình thiết yếu trên diện rộng, gây thiệt hại nghiêm trọng |
-| **Correctness** | Sai lệch nhỏ đã khoanh vùng, sửa được, chưa tạo hậu quả đáng kể | Nhiều kết quả nghiệp vụ sai hoặc khó sửa, ảnh hưởng dữ liệu/giao dịch | Nguy cơ mất dữ liệu không thể phục hồi, lộ thông tin nhạy cảm, hậu quả tài chính/an toàn lớn |
+| **Availability** | Secondary feature failing for small group; safe workaround exists | Core journey unusable in a notable region/cohort | Essential journey down broadly or entire critical group loses access |
+| **Latency** | Slightly slow, users still complete tasks | Many sessions miss useful deadline, abandon, or miss business cutoff | Latency paralyzes an essential journey broadly, causing severe harm |
+| **Correctness** | Narrow, isolated, fixable discrepancy with no material consequence | Many wrong or hard-to-fix business outcomes affecting data/transactions | Risk of irreversible data loss, sensitive exposure, major financial/safety harm |
 
-Bảng mô tả **tác động**, chưa phải ánh xạ cứng sang SEV. Khi triển khai, tổ chức cần thêm ngưỡng theo **hành trình, loại người dùng/tenant, số liệu lịch sử, nghĩa vụ và mức độ đảo ngược**. Nếu mức nguy hại chưa rõ, ghi nhãn tạm thời và đặt lịch xác minh; không mặc định mức thấp.
+This table describes **impact**, not a rigid mapping to SEV. In practice, organizations add thresholds by **journey, user/tenant type, historical metrics, obligations, and reversibility**. If degree of harm is unclear, assign a provisional label and schedule verification; never default to a low level.
 
-### 6.3. Ví dụ quyết định theo bằng chứng
+### 6.3. Evidence-Based Decision Example
 
-Một dịch vụ checkout có 20.000 lượt đủ điều kiện trong 10 phút. Số liệu tạm thời:
+A checkout service has 20,000 eligible attempts in 10 minutes. Provisional figures:
 
-- 19.400 hoàn tất → availability 97%.
-- Trong 19.400 lượt hoàn tất, 400 mất hơn 3 giây → tỷ lệ hoàn thành trong 3 giây là 97,94% **trên lượt hoàn thành**.
-- Trong 1.000 giao dịch đã đối soát, 8 giao dịch sai trạng thái đơn → 992/1.000 = 99,2% **đúng trong tập đã kiểm tra**; chưa biết mức đại diện của mẫu.
-- Một vùng duy nhất có 35% giao dịch lỗi; chưa biết có sai tiền hay không.
+- 19,400 complete → 97% availability.
+- Of 19,400 completed attempts, 400 take over 3 seconds → 97.94% completed within 3 seconds **among completions**.
+- Of 1,000 reconciled transactions, 8 have wrong order statuses → 992/1,000 = 99.2% **accurate in the checked sample**; sample representativeness unknown.
+- One single region has 35% failed transactions; unknown whether money is wrong.
 
-Không thể kết luận “tổng chất lượng 98% nên SEV3”. IC cần:
-1. Xác định **tác động tới checkout trong vùng bị lỗi** và liệu đó là outage một hành trình trọng yếu.
-2. Giao người kiểm tra **8 giao dịch sai** có nghĩa gì: hiển thị sai, ghi sai trạng thái, hay thực sự thu tiền/đơn sai; còn phát sinh không.
-3. Phân loại severity **tạm thời** theo tiêu chí tác động cao nhất của chính sách; đồng thời ưu tiên hành động giảm thiểu, không chờ kết quả mọi phép đo.
-4. Ghi mỗi con số kèm **mẫu số, khoảng thời gian, nguồn đo và độ tin cậy**; hẹn mốc đánh giá lại khi biết bản chất sai dữ liệu.
+You cannot conclude "overall quality is 98% so SEV3". The IC must:
+1. Determine **checkout impact in the failing region** and whether it is an outage of a critical journey.
+2. Assign verification of what the **8 wrong transactions** mean: display issue, wrong status write, or actual wrong charge/order; and whether it is ongoing.
+3. Classify **provisional severity** per the highest-impact criterion in policy while prioritizing mitigation—do not wait for all measurements.
+4. Record every figure with **denominator, timeframe, source, and confidence**; set a re-evaluation checkpoint once the nature of data errors is known.
 
-Một lỗi correctness xác nhận có mức thiệt hại lớn có thể quyết định severity cao hơn mức suy ra từ availability. Đây là **quy tắc lựa chọn theo hậu quả**, không phải cộng các phần trăm hay cộng nhãn severity.
+A confirmed correctness failure with major harm can dictate higher severity than availability alone suggests. This is **consequence-based selection**, not adding percentages or summing severity labels.
 
-## 7. Những tình huống dễ bỏ sót tác động
+## 7. Scenarios Where Impact Is Easily Missed
 
-### Tình huống A — Trả 200, nhưng người dùng không hoàn thành checkout
+### Scenario A — Returning 200, Yet Users Fail to Complete Checkout
 
-Trong 15 phút, tỷ lệ HTTP 5xx vẫn 0,1%; p95 trang checkout tăng từ 700 ms lên 11 giây, tỷ lệ bỏ dở tăng từ 3% lên 24% trên các phiên đủ điều kiện.
+Over 15 minutes, HTTP 5xx stays at 0.1%; checkout page p95 rises from 700 ms to 11 seconds, and abandonment rises from 3% to 24% across eligible sessions.
 
-- **Availability kỹ thuật:** chưa có dấu hiệu outage rộng chỉ từ HTTP status.
-- **Latency/trải nghiệm:** có dấu hiệu suy giảm nghiêm trọng, có thể khiến hành trình không hoàn thành hữu ích.
-- **Correctness:** chưa thấy bằng chứng sai kết quả, nhưng phải kiểm tra đơn bị ghi trùng khi người dùng retry.
-- **Hành động:** so sánh RUM theo vùng/kênh, trace phần chậm, giảm tải hoặc rollback an toàn; đánh giá severity theo số phiên thực sự bị ảnh hưởng.
-- **Tiêu chí khôi phục:** latency end-to-end, tỷ lệ checkout hoàn tất và abandonment trở lại mức kỳ vọng; kiểm chứng giao dịch không bị trùng.
+- **Technical availability:** No sign of broad outage from HTTP status alone.
+- **Latency / experience:** Signs of severe degradation that may render the journey practically uncompletable.
+- **Correctness:** No evidence of wrong outcomes yet, but check for duplicate orders from user retries.
+- **Actions:** Compare RUM by region/channel, trace slow components, shed load or roll back safely; evaluate severity by actually affected sessions.
+- **Recovery criteria:** End-to-end latency, checkout completion, and abandonment return to expected levels; verify no duplicate transactions.
 
-### Tình huống B — Outage hẹp theo tenant nhưng nghiêm trọng đối với nhóm đó
+### Scenario B — Narrow Tenant Outage That Is Severe for That Group
 
-Toàn hệ thống có availability 99,3%, nhưng một tenant phải nộp báo cáo trong 20 phút tới đang có 100% giao dịch xuất báo cáo thất bại.
+System-wide availability is 99.3%, yet one tenant that must submit a report in the next 20 minutes is experiencing 100% failures on report exports.
 
-- **Availability:** lỗi tập trung, không được che bằng tỷ lệ tổng.
-- **Latency:** nếu có retry kéo dài, cần đo khả năng hoàn thành trước hạn.
-- **Correctness:** phải bảo đảm không tạo hai báo cáo hoặc dữ liệu thiếu do retry.
-- **Hành động:** phân tổ tenant, xác minh nghĩa vụ thời hạn, thử workaround an toàn, ghi severity theo tiêu chí hậu quả vùng/khách hàng và priority hành động theo hạn chót.
+- **Availability:** Concentrated failure—do not hide behind aggregate rate.
+- **Latency:** If long retries occur, measure ability to finish before deadline.
+- **Correctness:** Ensure retries do not produce duplicate reports or incomplete data.
+- **Actions:** Slice by tenant, verify deadline obligations, test safe workaround, assign severity per regional/customer consequence criteria and action priority by deadline.
 
-### Tình huống C — Ghi trùng dù request thành công nhanh
+### Scenario C — Duplicate Writes Despite Fast, Successful Requests
 
-Sau thay đổi cơ chế retry, hệ thống phát hiện 25 đơn có hai bản ghi thanh toán thành công. p99 API là 450 ms, gần như không có lỗi HTTP.
+After a retry mechanism change, 25 orders show two successful payment capture records. API p99 is 450 ms, with virtually no HTTP errors.
 
-- **Correctness:** nghi ngờ ghi trùng có thể gây thiệt hại tài chính và yêu cầu đối soát.
-- **Availability/latency:** có thể bình thường nhưng không đại diện mức hại.
-- **Hành động:** chặn đường ghi gây trùng, bảo toàn log/bằng chứng, đối soát với nguồn thanh toán, phối hợp nghiệp vụ; đánh giá severity theo số tiền, khách hàng, khả năng đảo ngược và nghĩa vụ thông báo.
-- **Tiêu chí khôi phục:** không phát sinh ghi trùng mới; mọi giao dịch bị ảnh hưởng đã được xác minh và xử lý theo quy trình đúng.
+- **Correctness:** Suspected duplicate writes can cause financial harm and require reconciliation.
+- **Availability / latency:** May look normal yet do not represent the harm.
+- **Actions:** Block the duplicate write path, preserve logs/evidence, reconcile with the payment source, coordinate with business; evaluate severity by monetary amount, customers, reversibility, and notification obligations.
+- **Recovery criteria:** No new duplicate writes occur; every affected transaction is verified and handled per procedure.
 
-### Tình huống D — API nhận hàng đợi khỏe, công việc không hoàn tất
+### Scenario D — Queue Ingestion API Healthy, Work Never Finishes
 
-Gateway trả `202 Accepted` trong 120 ms, nhưng consumer dừng xử lý và 70.000 sự kiện còn chờ; tuổi backlog cao nhất vượt 50 phút so với mục tiêu xử lý 5 phút.
+The gateway returns `202 Accepted` in 120 ms, yet consumers stopped processing and 70,000 events are waiting; max backlog age exceeds 50 minutes versus a 5-minute processing target.
 
-- **Availability ở ranh giới API nhận:** có vẻ bình thường.
-- **Latency end-to-end:** bị vi phạm; với các báo cáo có thời hạn, cũng là thất bại chức năng.
-- **Correctness:** chưa biết sự kiện xử lý lại có idempotent và kết quả có đúng thứ tự không.
-- **Hành động:** đo backlog age, throughput và khả năng replay; kiểm tra trùng/mất sự kiện trước khi tăng worker hoặc replay.
-- **Tiêu chí khôi phục:** backlog được xử lý đến ngưỡng chấp nhận, sự kiện không bị mất/trùng và kết quả nghiệp vụ đúng.
+- **Availability at ingestion boundary:** Looks normal.
+- **End-to-end latency:** Breached; for time-bound reports, also a functional failure.
+- **Correctness:** Unknown whether replayed events are idempotent and outcomes preserve ordering.
+- **Actions:** Measure backlog age, throughput, and replay safety; check for duplicate/lost events before scaling workers or replaying.
+- **Recovery criteria:** Backlog drains to acceptable threshold, no events lost/duplicated, and business outcomes accurate.
 
-### Tình huống E — Rollback xong nhưng kết quả sai còn tồn tại
+### Scenario E — Rollback Finished, Yet Wrong Outcomes Persist
 
-Tính năng định giá sai trong 12 phút; rollback chấm dứt tính giá sai, nhưng 430 đơn trong khoảng đó cần đối soát.
+A pricing bug ran for 12 minutes; rollback stopped wrong pricing, yet 430 orders placed during that window need reconciliation.
 
-- **Availability:** trở lại mức nền.
-- **Latency:** bình thường sau rollback.
-- **Correctness:** hậu quả tồn lưu; chưa có chứng cứ tất cả 430 đơn đều đã đúng hoặc được sửa.
-- **Hành động:** lập danh sách giao dịch bị ảnh hưởng, bảo toàn thay đổi, kiểm tra tính đầy đủ, xây phương án sửa có phê duyệt, cập nhật khách hàng theo chính sách.
-- **Tiêu chí khôi phục:** vừa dừng nguồn gây sai **vừa** hoàn tất yêu cầu kiểm chứng và xử lý tác động tồn dư; nếu chính sách cho phép đóng incident trước khi mọi remediation hoàn tất, phải ghi rõ các đầu việc và rủi ro còn mở.
+- **Availability:** Back to baseline.
+- **Latency:** Normal after rollback.
+- **Correctness:** Residual consequences remain; no proof yet that all 430 orders are accurate or corrected.
+- **Actions:** Compile affected transaction list, preserve change records, check completeness, prepare an approved fix plan, and update customers per policy.
+- **Recovery criteria:** Both stopping the faulty source **and** completing required verification and residual remediation; if policy allows closing an incident before all remediation finishes, clearly log remaining tasks and open risks.
 
-### Tình huống F — Mất dữ liệu đo khiến dashboard trở nên “tốt”
+### Scenario F — Lost Measurement Data Makes the Dashboard Look "Good"
 
-Exporter metric của một vùng bị ngắt; dashboard toàn hệ thống bất ngờ tăng availability từ 98% lên 99,9%, trong khi hỗ trợ khách hàng vẫn nhận phản ánh truy cập lỗi tại vùng đó.
+One region's metric exporter disconnected; the system-wide dashboard suddenly jumped from 98% to 99.9% availability while customer support still receives access failure reports from that region.
 
-- **Availability:** số liệu đẹp có thể do mất quan sát từ vùng lỗi.
-- **Latency/correctness:** chưa đủ dữ liệu, không được ghi là bình thường.
-- **Hành động:** kiểm tra freshness, số mẫu, volume theo vùng, synthetic test và sự kiện nghiệp vụ; ghi mức tin cậy thấp.
-- **Quyết định:** severity tạm thời dựa trên bằng chứng tác động sẵn có; yêu cầu người khôi phục telemetry nhưng không trì hoãn mitigation.
+- **Availability:** Pretty numbers may result from losing visibility into the failing region.
+- **Latency / correctness:** Insufficient data—do not record as normal.
+- **Actions:** Check freshness, sample counts, regional volume, synthetic tests, and business events; record low confidence.
+- **Decision:** Provisional severity based on available impact evidence; assign someone to restore telemetry without delaying mitigation.
 
-## 8. Quy trình triage và Incident Command
+## 8. Triage Workflow and Incident Command
 
-### 8.1. Chu trình đánh giá theo ba chiều
+### 8.1. Three-Dimensional Assessment Cycle
 
 ```mermaid
 flowchart TD
-    A["Phát hiện tín hiệu hoặc phản ánh"] --> B["Xác định hành trình và tập người dùng đủ điều kiện"]
-    B --> C["Đo availability, latency, correctness và độ tin cậy"]
-    C --> D{"Có dấu hiệu mất dữ liệu, lộ dữ liệu hoặc an toàn?"}
-    D -->|"Có/nghi ngờ"| E["Escalate theo quy trình chuyên biệt; ghi severity tạm thời"]
-    D -->|"Chưa thấy"| F["Đánh giá phạm vi, hậu quả, thời lượng và workaround"]
-    F --> G["Chọn SEV có căn cứ; xác định priority của hành động giảm thiểu"]
+    A["Detect signal or user report"] --> B["Identify journey and eligible user cohort"]
+    B --> C["Measure availability, latency, correctness, and confidence"]
+    C --> D{"Signs of data loss, exposure, or safety risk?"}
+    D -->|"Yes / suspected"| E["Escalate per dedicated workflow; record provisional severity"]
+    D -->|"None observed"| F["Evaluate scope, consequence, duration, and workarounds"]
+    F --> G["Choose justified SEV; set mitigation action priority"]
     E --> G
-    G --> H["IC phân công kỹ thuật, nghiệp vụ và truyền thông"]
-    H --> I["Mitigate, đo lại cả ba chiều"]
-    I --> J{"Đáp ứng tiêu chí phục hồi và kiểm tra hậu quả tồn dư?"}
-    J -->|"Chưa"| C
-    J -->|"Có"| K["Xác nhận khôi phục, lưu severity đỉnh, chuyển hậu kiểm"]
+    G --> H["IC assigns technical, business, and comms roles"]
+    H --> I["Mitigate, re-measure all three dimensions"]
+    I --> J{"Recovery criteria and residual check met?"}
+    J -->|"No"| C
+    J -->|"Yes"| K["Verify recovery, preserve peak severity, hand off to postmortem"]
 ```
 
-**Bước 1 — Khai báo phạm vi:** chỉ rõ hành trình, đơn vị đo, vùng/kênh/tenant, thời điểm bắt đầu, bằng chứng đầu tiên. Tránh câu “hệ thống chậm” thiếu đối tượng.
+**Step 1 — Declare scope:** Specify journey, measurement unit, region/channel/tenant, start time, and initial evidence. Avoid "system is slow" without a subject.
 
-**Bước 2 — Đánh giá ba chiều:** mỗi chiều ghi `healthy/degraded/unknown` với con số, nguồn và mức chắc chắn. Chẳng hạn “availability 92% ở web checkout, latency p95 9 s trên request thành công, correctness chưa kiểm tra”.
+**Step 2 — Assess three dimensions:** Mark each dimension `healthy/degraded/unknown` with numbers, source, and confidence. For example: "availability 92% on web checkout, latency p95 9 s on successful requests, correctness not yet checked."
 
-**Bước 3 — Xác định hậu quả và phân cấp:** hỏi “người dùng không làm được gì, phải chờ quá bao lâu, kết quả có hại gì, có đảo ngược được không?”. Đặt **severity tạm thời** theo chính sách; đồng thời chọn **priority hành động** dựa trên nguy cơ nếu chậm, không tự đồng nhất hai nhãn.
+**Step 3 — Determine consequences and classify:** Ask "what can't users do, how long must they wait, what harmful outcomes exist, are they reversible?" Set **provisional severity** per policy; simultaneously pick **action priority** by cost of delay, without automatically equating the two labels.
 
-**Bước 4 — Tổ chức Incident Command:** IC xác nhận mức khai báo, phân công người phục hồi dịch vụ, người đánh giá hậu quả dữ liệu, người theo dõi số liệu, người ghi timeline và người truyền thông. Nếu correctness liên quan tiền hoặc dữ liệu nhạy cảm, mời chủ nghiệp vụ/bảo mật tương ứng.
+**Step 4 — Organize Incident Command:** IC confirms declaration level, assigns service restoration, data consequence assessment, metric tracking, timeline scribing, and communications. If correctness involves money or sensitive data, bring in the corresponding business/security owners.
 
-**Bước 5 — Giảm thiểu có kiểm chứng:** cân nhắc rollback, cô lập lưu lượng, vô hiệu hóa đường ghi, giảm tải hoặc chuyển vùng phù hợp runbook. Sau mỗi thao tác, đo lại cả ba chiều; việc một pod trở lại trạng thái ready không chứng minh kết quả nghiệp vụ đúng.
+**Step 5 — Verified mitigation:** Consider rollback, traffic isolation, disabling write paths, load shedding, or failover matching the runbook. After each action, re-measure all three dimensions; a pod returning to ready does not prove accurate business outcomes.
 
-**Bước 6 — Xác nhận khôi phục và cập nhật:** dùng điều kiện đã thống nhất, kiểm tra backlog/tác động tồn dư, ghi thời điểm phục hồi và severity đỉnh. Chuyển những vấn đề sửa lâu dài sang remediation có owner, hạn và tiêu chí nghiệm thu.
+**Step 6 — Verify recovery and update:** Use agreed conditions, check backlog/residual impact, record recovery timestamp and peak severity. Route long-term fixes to remediation items with owners, due dates, and acceptance criteria.
 
-### 8.2. Phân biệt severity hiện tại, severity đỉnh và priority
+### 8.2. Distinguishing Current Severity, Peak Severity, and Priority
 
-Một sự cố có thể **SEV1 ở thời điểm đỉnh**, rồi sau rollback availability/latency phục hồi. Trong hồ sơ hậu kiểm vẫn cần lưu tác động đỉnh. Công việc hậu sự cố có thể được xếp ưu tiên khác nếu không còn rủi ro cấp bách, nhưng sự cố cũ không vì thế bị xóa lịch sử.
+An incident may be **SEV1 at its peak**, then after rollback availability and latency recover. Historical records must still keep the peak impact. Post-incident work can carry a different priority if no urgent risk remains, yet the historical incident record is not erased.
 
-Nếu correctness còn nguy cơ gây mất dữ liệu, **priority ngăn tổn hại** có thể tiếp tục rất cao ngay cả khi availability đã phục hồi. Quy tắc giữ nguyên hoặc hạ severity của incident đang mở phụ thuộc chính sách; phải ghi minh bạch trạng thái tác động hiện tại và rủi ro tồn dư.
+If correctness still risks data loss, **harm-prevention priority** may remain very high even after availability recovers. Whether an open incident's severity stays fixed or lowers depends on policy; transparently record current impact status and residual risk.
 
-## 9. Mẫu ghi nhận và cập nhật cho người liên quan
+## 9. Documentation and Stakeholder Update Templates
 
-### 9.1. Bản ghi nội bộ có cấu trúc
+### 9.1. Structured Internal Record
 
-Ví dụ dưới đây là **mẫu tài liệu**, không phải schema bắt buộc của một hệ thống quản lý incident:
+The example below is a **documentation template**, not a mandatory schema for an incident management tool:
 
 ```yaml
 incident_id: INC-EXAMPLE-003
@@ -404,11 +404,11 @@ state: mitigating
 severity_current: SEV2
 severity_peak: SEV2
 severity_confidence: medium
-user_journey: "Hoàn tất thanh toán"
+user_journey: "Complete payment"
 affected_scope:
   region: "APAC-2"
   eligible_attempts: 20000
-  observed_window: "10 phút"
+  observed_window: "10 minutes"
 availability:
   succeeded: 19400
   eligible: 20000
@@ -421,66 +421,66 @@ latency:
 correctness:
   checked: 1000
   verified_correct: 992
-  coverage_note: "Mẫu đối soát chưa chắc đại diện toàn bộ giao dịch"
-impact_summary: "Checkout thất bại/chậm; đang xác minh sai trạng thái đơn"
-priority_next_action: "Ngăn sai lệch mới và khôi phục checkout"
-next_review: "Sau khi đối soát và xác nhận hiệu quả mitigation"
+  coverage_note: "Reconciliation sample may not represent all transactions"
+impact_summary: "Checkout failing/slow; verifying wrong order statuses"
+priority_next_action: "Prevent new discrepancies and restore checkout"
+next_review: "After reconciliation and mitigation effectiveness check"
 ```
 
-Khi ghi các tỷ lệ vào log/timeline, phải giữ **tử số, mẫu số, cửa sổ, phân tổ và định nghĩa**, vì chỉ lưu “97%” khó kiểm tra về sau. Giá trị `97.94` chỉ đại diện thao tác hoàn tất có duration; không đại diện 100% lượt thử.
+When logging ratios to timelines, preserve **numerator, denominator, window, slicing, and definition**, because storing only "97%" is hard to audit later. The value `97.94` represents only completed operations with duration; it does not represent 100% of attempts.
 
-### 9.2. Ví dụ cập nhật cho Incident Command
+### 9.2. Incident Command Update Example
 
-> **09:18 ICT — Checkout vùng APAC-2 đang giảm thiểu**
+> **09:18 ICT — APAC-2 Checkout Mitigating**
 >
-> - **Tác động được xác nhận:** 600/20.000 lượt checkout đủ điều kiện không hoàn tất trong 10 phút; 400/19.400 lượt hoàn tất mất hơn 3 giây.
-> - **Rủi ro correctness:** 8/1.000 giao dịch mẫu đối soát sai trạng thái đơn; đang xác minh mức đại diện, nguyên nhân và ảnh hưởng tài chính.
-> - **Severity tạm thời:** SEV2 theo tiêu chí checkout nội bộ giả định; IC sẽ đánh giá lại khi có kết quả đối soát.
-> - **Hành động:** Đội on-call rollback có kiểm soát; chủ thanh toán xác nhận giao dịch; đầu mối truyền thông chuẩn bị cập nhật.
-> - **Chưa rõ:** Số người dùng duy nhất, phạm vi của sai lệch và backlog ở kênh mobile.
-> - **Mốc tiếp theo:** Sau xác minh rollback và kết quả đối soát ban đầu.
+> - **Confirmed impact:** 600/20,000 eligible checkout attempts failed to complete over 10 minutes; 400/19,400 completed attempts took over 3 seconds.
+> - **Correctness risk:** 8/1,000 sampled transactions showed wrong order statuses; verifying sample representativeness, root cause, and financial impact.
+> - **Provisional severity:** SEV2 per hypothetical internal checkout criteria; IC will re-evaluate once reconciliation results arrive.
+> - **Actions:** On-call performing controlled rollback; payment owner verifying transactions; comms lead preparing update.
+> - **Unknowns:** Unique user count, full scope of discrepancies, and mobile channel backlog.
+> - **Next checkpoint:** After rollback verification and initial reconciliation results.
 
-Khi truyền thông ra bên ngoài, dùng ngôn ngữ hành trình người dùng: “một số khách hàng thanh toán chậm hoặc chưa hoàn tất”, cùng phạm vi đã xác minh, biện pháp đang thực hiện và lần cập nhật tiếp theo. Không tuyên bố “đã hoàn toàn khôi phục” khi kết quả correctness hoặc giao dịch tồn đọng còn chưa xác nhận.
+When communicating externally, use user-journey language: "some customers may experience slow or incomplete payments", along with verified scope, active measures, and the next update time. Never declare "fully recovered" while correctness outcomes or pending transactions remain unverified.
 
-## 10. Tiêu chí xác nhận khôi phục theo từng chiều
+## 10. Per-Dimension Recovery Verification Criteria
 
-Một checklist kết thúc incident cần tránh coi “không còn 5xx” là đủ:
+An incident closure checklist must avoid treating "no more 5xx" as sufficient:
 
-| Chiều | Điều kiện có thể kiểm chứng | Bằng chứng cần lưu |
+| Dimension | Verifiable Condition | Evidence to Preserve |
 |---|---|---|
-| **Availability** | Hành trình quan trọng hoạt động trở lại trong các nhóm đã ảnh hưởng; tỷ lệ thất bại về mức mục tiêu hoặc baseline được phê duyệt | SLI theo vùng/tenant, synthetic end-to-end và xác nhận nghiệp vụ |
-| **Latency** | Thời gian hoàn tất ở client và end-to-end trở lại ngưỡng; không còn timeout/queue age vượt mức chấp nhận | RUM, p95/p99, good fraction, backlog age và thời gian quan sát |
-| **Correctness** | Không phát sinh sai lệch mới; dữ liệu/giao dịch trong cửa sổ bị ảnh hưởng được xác minh hoặc có kế hoạch remediation được phê duyệt | Kết quả đối soát, kiểm tra bất biến, danh sách phần tồn dư có owner |
-| **Tính ổn định** | Không tái phát trong khoảng theo dõi do runbook quy định; không gây tải bất thường cho đường dự phòng | Dashboard, lịch sử rollout, tín hiệu capacity và error budget |
-| **Truyền thông** | Người liên quan nhận được thông tin tác động, mức chắc chắn và trạng thái cuối cùng | Timeline cập nhật, chủ quyết định và thông báo đóng incident |
+| **Availability** | Critical journey works again across affected groups; failure rate returns to target or approved baseline | Sliced SLI by region/tenant, end-to-end synthetics, and business confirmation |
+| **Latency** | Client and end-to-end completion times return within threshold; no unacceptable timeouts or queue age | RUM, p95/p99, good fraction, backlog age, and observation duration |
+| **Correctness** | No new discrepancies; data/transactions in affected window verified or covered by approved remediation plan | Reconciliation results, invariant checks, residual list with owner |
+| **Stability** | No recurrence over the runbook observation window; no abnormal load placed on fallback path | Dashboards, rollout history, capacity signals, and error budget |
+| **Communication** | Stakeholders received accurate impact, confidence level, and final status | Update timeline, decision owners, and incident closure notice |
 
-Mục tiêu là xác nhận **người dùng và dữ liệu** đã trở về trạng thái chấp nhận được, không chỉ health check “xanh”. Nếu tổ chức cho phép đóng incident khi còn remediation dài hạn, phải tách rõ **đã khôi phục dịch vụ** và **các hậu quả cần xử lý tiếp**, có owner và lịch theo dõi.
+The objective is confirming **users and data** have returned to an acceptable state—not just "green" health checks. If the organization permits closing an incident while long-term remediation remains, clearly separate **service restored** from **follow-up consequences**, with owners and tracking dates.
 
-## 11. Hậu kiểm không đổ lỗi và diễn tập
+## 11. Blameless Postmortems and Drills
 
-Sau khi incident ổn định, postmortem nên hỏi điều gì khiến nhóm không nhìn thấy tác động sớm hơn:
+After the incident stabilizes, the postmortem should ask what prevented the team from seeing the impact sooner:
 
-- Chỉ đo request status mà chưa đo **thành công của hành trình**?
-- Đã loại timeout khỏi mẫu latency và vô tình khiến p99 trông đẹp?
-- Thiếu phân tổ vùng/tenant nên outage tập trung bị pha loãng?
-- Thiếu kiểm tra correctness nên hóa đơn/đơn hàng sai chỉ phát hiện sau phản ánh?
-- Bản ghi incident có đủ mẫu số, nguồn, timestamp, độ tin cậy và lý do thay đổi severity?
-- Runbook có tiêu chí riêng để xác nhận **dữ liệu và backlog** được xử lý an toàn sau rollback?
+- Did we only measure request status without measuring **journey success**?
+- Were timeouts excluded from latency samples, making p99 look artificially clean?
+- Did missing regional/tenant slicing dilute a concentrated outage?
+- Did missing correctness checks cause wrong invoices/orders to be noticed only after customer complaints?
+- Did the incident record capture denominators, sources, timestamps, confidence, and reasons for severity changes?
+- Does the runbook specify criteria to verify **data and backlog** are handled safely after rollback?
 
-Biến kết luận thành công việc cụ thể: bổ sung SLI nghiệp vụ, gắn correlation ID, hoàn thiện idempotency, làm đối soát tự động, kiểm tra telemetry freshness, viết tiêu chí escalation và diễn tập tình huống “HTTP 200 nhưng kết quả sai”. Phân công owner, hạn và điều kiện nghiệm thu.
+Turn conclusions into concrete tasks: add business SLIs, attach correlation IDs, strengthen idempotency, automate reconciliation, monitor telemetry freshness, write escalation rules, and drill "HTTP 200 with wrong results". Assign owners, deadlines, and acceptance criteria.
 
-Để diễn tập, cho nhóm ba dashboard giả định: (1) 5xx tăng đột biến, (2) 5xx bình thường nhưng tail latency và tỷ lệ bỏ dở tăng, (3) mọi latency bình thường nhưng đối soát phát hiện ghi trùng. Yêu cầu mỗi người đánh giá tác động theo **cả ba chiều**, ghi phần chưa chắc chắn, đề xuất severity và hành động khẩn, rồi giải thích bằng dữ liệu. Sự khác biệt giữa các đánh giá chỉ ra chỗ cần làm rõ trong chính sách và runbook.
+To run a drill, give the team three hypothetical dashboards: (1) sudden 5xx spike, (2) normal 5xx yet rising tail latency and abandonment, (3) normal latencies yet reconciliation catches duplicate writes. Have each person evaluate impact across **all three dimensions**, note uncertainties, propose severity and urgent actions, and justify with data. Differences among assessments reveal where policy and runbooks need clarification.
 
-## 12. Checklist khi triage một sự cố mới
+## 12. Checklist When Triaging a New Incident
 
-- [ ] Đã xác định **hành trình người dùng** và điều kiện hoàn thành thành công, đúng đắn, kịp thời.
-- [ ] Có **tử số/mẫu số đúng**, cửa sổ thời gian, baseline, nguồn đo và độ tin cậy.
-- [ ] Đã phân tổ theo **vùng, kênh, tenant hoặc nhóm trọng yếu** để không che tác động tập trung.
-- [ ] Có bằng chứng về **availability của hành trình**, không chỉ số pod khỏe hoặc HTTP status.
-- [ ] Có bằng chứng về **latency end-to-end, tail latency, timeout và backlog**, không chỉ p50 server.
-- [ ] Đã kiểm tra **correctness/invariants, đối soát, dữ liệu sai/mất/trùng và mức bao phủ kiểm tra**.
-- [ ] Đã đánh giá **phạm vi, thời lượng, tính đảo ngược và hậu quả đặc biệt** để đề xuất severity có căn cứ.
-- [ ] IC đã phân công **người giảm thiểu, người xác nhận kết quả, người truyền thông** và mốc xem lại.
-- [ ] Tiêu chí phục hồi bao gồm **cả ba chiều và hậu quả tồn dư**, có bằng chứng và owner.
+- [ ] Identified the **user journey** and conditions for successful, accurate, timely completion.
+- [ ] Recorded **proper numerator/denominator**, time window, baseline, measurement source, and confidence.
+- [ ] Sliced by **region, channel, tenant, or critical cohort** to avoid masking concentrated impact.
+- [ ] Collected evidence of **journey availability**, not just healthy pods or HTTP status codes.
+- [ ] Collected evidence of **end-to-end latency, tail latency, timeouts, and backlog**, not just server p50.
+- [ ] Checked **correctness/invariants, reconciliation, corrupt/lost/duplicate data, and verification coverage**.
+- [ ] Evaluated **scope, duration, reversibility, and special consequences** to propose justified severity.
+- [ ] IC assigned **mitigation executor, outcome verifier, communications lead**, and review checkpoint.
+- [ ] Recovery criteria cover **all three dimensions and residual consequences**, with evidence and owners.
 
-**Ghi nhớ:** Availability trả lời *có làm được không*; latency trả lời *có kịp không*; correctness trả lời *có đúng và an toàn không*. Một chiều xanh không thể phủ nhận một chiều khác đang gây hại. Đánh giá tác động theo hành trình và phạm vi người dùng, giữ nguyên bằng chứng và độ bất định, rồi dùng kết quả đó để phân cấp sự cố, điều phối Incident Command và xác nhận khôi phục có trách nhiệm.
+**Key takeaway:** Availability answers *can it be done*; latency answers *is it fast enough*; correctness answers *is it accurate and safe*. A green dimension cannot negate another dimension causing harm. Evaluate impact by user journey and scope, preserve evidence and uncertainty, and use those findings to classify incidents, coordinate Incident Command, and verify recovery responsibly.

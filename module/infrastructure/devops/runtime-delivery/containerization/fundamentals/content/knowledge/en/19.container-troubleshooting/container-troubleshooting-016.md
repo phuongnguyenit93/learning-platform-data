@@ -1,48 +1,48 @@
-# Debug image không có shell bằng công cụ từ host hoặc container hỗ trợ
+# Debugging Images Without a Shell Using Host Tools or Helper Containers
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Một số image container được thiết kế rất tối giản. Image có thể chỉ chứa executable của ứng dụng, thư viện runtime và những file cần thiết để chạy. Các image distroless hoặc image được tạo từ scratch thường không có shell như sh/bash, không có package manager và cũng không chứa những công cụ quen thuộc như ps, curl, ping, ip hoặc ss.
+Some container images are designed to be ultra-minimal. An image may contain only the application executable, runtime libraries, and required assets. `Distroless` images or images built `FROM scratch` typically lack shells like `sh`/`bash`, have no package manager, and omit familiar utilities such as `ps`, `curl`, `ping`, `ip`, or `ss`.
 
-Thiết kế này giúp giảm kích thước image, số package phải vá và bề mặt tấn công. Đổi lại, khi ứng dụng gặp lỗi, người vận hành không thể mặc định chạy:
+This design shrinks image size, reduces packages needing patches, and lowers attack surface. In exchange, when the application misbehaves, operators cannot casually run:
 
     docker exec -it api sh
 
-hoặc:
+or:
 
     kubectl exec -it api -- /bin/sh
 
-Nếu shell không tồn tại, lệnh thất bại dù container vẫn đang chạy. Điều đó không có nghĩa container không thể debug. Runtime, host Linux, procfs, công cụ quan sát từ bên ngoài và một container hỗ trợ có thể cung cấp thông tin cần thiết mà không phải thêm shell vào image production.
+When no shell exists, that command fails even though the container is running fine. That does not mean the container cannot be debugged. The runtime, Linux host, `procfs`, external observability tools, and helper containers can supply the needed insights without adding a shell to production images.
 
-Bài học thuộc chương **Chẩn đoán các lỗi container thường gặp** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Common Container Troubleshooting** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module teaches how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao distroless, scratch và minimal image có thể không có shell.
-- Phân biệt việc gọi executable trực tiếp với việc mở shell trong container.
-- Dùng docker inspect, logs, events, stats và top để thu thập bằng chứng từ runtime.
-- Kiểm tra tiến trình, filesystem, network namespace và cgroup từ host.
-- Dùng nsenter và procfs để quan sát container mà không cần công cụ bên trong image.
-- Chạy container toolbox để kiểm tra network hoặc dùng Docker Debug khi môi trường hỗ trợ.
-- Dùng Kubernetes ephemeral container và node debug để điều tra Pod hoặc node.
-- Hiểu giới hạn về PID namespace, mount namespace, quyền truy cập và khả năng nhìn thấy filesystem.
-- Chọn phương pháp ít xâm lấn nhất cho từng câu hỏi.
-- Ghi nhận và dọn dẹp phiên debug theo nguyên tắc least privilege.
+- Explain why `distroless`, `scratch`, and minimal images may lack a shell.
+- Distinguish invoking an existing executable directly from opening a shell inside a container.
+- Use `docker inspect`, `logs`, `events`, `stats`, and `top` to collect runtime evidence.
+- Inspect processes, filesystems, network namespaces, and cgroups from the host.
+- Use `nsenter` and `procfs` to observe containers without tools inside the image.
+- Run toolbox containers for network checks or use Docker Debug where supported.
+- Use Kubernetes ephemeral containers and node debugging to investigate Pods or nodes.
+- Understand limitations around PID namespaces, mount namespaces, access permissions, and filesystem visibility.
+- Select the least invasive method for each diagnostic question.
+- Document and clean up debug sessions following least privilege.
 
-## Vì sao image không có shell?
+## Why Do Images Lack a Shell?
 
-### Image tối giản là lựa chọn có chủ đích
+### Minimal Images Are an Intentional Design Choice
 
-Image truyền thống thường chứa một hệ điều hành userspace tương đối đầy đủ: shell, core utilities, package manager, thư viện và các công cụ quản trị. Ứng dụng chỉ cần một phần nhỏ trong số đó để chạy.
+Traditional images often bundle a fairly complete Linux userspace: shell, core utilities, package manager, libraries, and admin tools. Most applications need only a tiny subset to run.
 
-Các kiểu image tối giản thường gặp:
+Common minimal image styles:
 
-- **Distroless:** chỉ đóng gói ứng dụng, runtime và thư viện cần thiết; thường không có shell hoặc package manager.
-- **Scratch:** image rỗng làm base; nội dung cần thiết được copy vào image trong quá trình build.
-- **Minimal runtime image:** loại bỏ compiler, package manager, shell và công cụ build khỏi stage cuối.
-- **Ứng dụng static:** executable liên kết tĩnh có thể chạy với rất ít file hệ thống.
+- **Distroless:** packages only the app, runtime, and needed libraries; usually omits shells and package managers.
+- **Scratch:** empty base image; only explicitly copied files exist in the built image.
+- **Minimal runtime image:** strips compilers, package managers, shells, and build tooling from the final stage.
+- **Static applications:** statically linked binaries needing minimal filesystem support.
 
-Ví dụ multi-stage build:
+Multi-stage build example:
 
     FROM golang:1.24 AS build
     WORKDIR /src
@@ -53,209 +53,209 @@ Ví dụ multi-stage build:
     COPY --from=build /out/api /api
     ENTRYPOINT ["/api"]
 
-Stage cuối chỉ chứa executable /api. Vì vậy, /bin/sh, ls và curl có thể không tồn tại.
+The final stage holds only `/api`. Consequently, `/bin/sh`, `ls`, and `curl` do not exist.
 
-### Lợi ích và đánh đổi
+### Benefits and Trade-Offs
 
-| Lợi ích | Đánh đổi |
+| Benefit | Trade-Off |
 |---|---|
-| Image nhỏ hơn và ít package hơn | Không có sẵn shell hoặc tiện ích chẩn đoán |
-| Giảm số package có thể chứa CVE | Khó kiểm tra trực tiếp từ bên trong image |
-| Ít công cụ có thể bị lạm dụng sau khi xâm nhập | Cần chuẩn bị quy trình debug bên ngoài |
-| Build và runtime tách biệt rõ ràng | Cần hiểu runtime, namespace và metadata của host |
+| Smaller images and fewer packages | No interactive shell or built-in diagnostic tools |
+| Fewer packages exposed to CVEs | Harder to inspect directly from inside the container |
+| Fewer utilities available for post-compromise abuse | Requires external debugging workflows |
+| Clear separation between build and runtime | Requires understanding runtimes, namespaces, and host metadata |
 
-Không nên thêm shell và hàng loạt công cụ vào mọi image production chỉ để việc debug thuận tiện hơn. Thay vào đó, dùng công cụ bên ngoài hoặc một image hỗ trợ được kiểm soát khi cần.
+Avoid adding shells and tool suites into every production image solely for convenience. Instead, use external tooling or controlled helper images when needed.
 
-### Lỗi exec shell không chứng minh ứng dụng bị lỗi
+### Shell `exec` Failure Does Not Prove the App Failed
 
-Thông báo dạng:
+An error like:
 
     OCI runtime exec failed: exec: "sh": executable file not found in $PATH
 
-cho biết runtime không tìm thấy executable sh trong container. Nó không nói ứng dụng chính đã crash hay container không còn hoạt động.
+merely tells you the runtime found no `sh` binary in the container. It does not mean the main app crashed or stopped working.
 
-Hãy kiểm tra trạng thái trước:
+Check container status first:
 
     docker ps -a
     docker inspect api
     docker logs --tail 100 api
 
-Trong Kubernetes:
+In Kubernetes:
 
     kubectl get pod api -o wide
     kubectl describe pod api
     kubectl logs api -c app --tail=100
 
-Nếu container đang chạy và ứng dụng vẫn phục vụ request, lỗi chỉ nằm ở cách mở phiên shell.
+If the container is running and serving traffic, the failure is strictly in trying to launch a shell.
 
-## Chọn phương pháp debug theo câu hỏi
+## Choosing a Debug Method by Question
 
-Không có một công cụ duy nhất phù hợp cho mọi trường hợp. Trước khi mở phiên debug, xác định muốn trả lời câu hỏi gì.
+No single tool fits every scenario. Before starting a debug session, clarify what question you are answering.
 
-| Câu hỏi | Phương pháp phù hợp |
+| Question | Appropriate Method |
 |---|---|
-| Container đang chạy hay đã thoát? | Runtime inspect, ps, Pod status |
-| Ứng dụng ghi lỗi gì trước khi dừng? | Runtime logs hoặc log backend |
-| Image có shell hay executable nào? | Image metadata, image inspection, Docker Debug hoặc filesystem inspection |
-| PID nào đang chạy? | Runtime process listing, host ps và procfs |
-| Port có listener không? | Host ss trong network namespace của container |
-| DNS từ container phân giải ra sao? | Toolbox dùng chung network namespace/network |
-| File cấu hình trong rootfs có giá trị gì? | Host đọc qua /proc/PID/root hoặc công cụ debug phù hợp |
-| Process dùng bao nhiêu CPU/memory? | Runtime stats, cgroup và metrics backend |
-| Syscall nào thất bại? | Audit/eBPF/strace trong môi trường có quyền phù hợp |
-| Pod có vấn đề ở node hay network? | Ephemeral container, node debug và telemetry cluster |
+| Is the container running or exited? | Runtime `inspect`, `ps`, Pod status |
+| What error did the app log before stopping? | Runtime logs or centralized log backend |
+| Which shells or binaries exist in the image? | Image metadata, image inspection, Docker Debug, or filesystem inspection |
+| Which PIDs are running? | Runtime process listing, host `ps`, and `procfs` |
+| Is a port listening? | Host `ss` inside the container's network namespace |
+| How does DNS resolve from the container? | Toolbox sharing network namespace or network |
+| What values are in config files in rootfs? | Host reading via `/proc/PID/root` or compatible debug tool |
+| How much CPU/memory is the process using? | Runtime `stats`, cgroups, and metrics backend |
+| Which syscall is failing? | Audit/eBPF/`strace` in an authorized environment |
+| Is a Pod failing at the node or network layer? | Ephemeral container, node debug, and cluster telemetry |
 
-Thứ tự nên bắt đầu từ runtime metadata và log, sau đó mới mở rộng sang host hoặc debug container. Cách này giảm thay đổi đối với workload đang chạy.
+Start with runtime metadata and logs before escalating to host-level or helper-container tools. This minimizes interference with running workloads.
 
-## Bước đầu tiên: dùng runtime thay vì shell
+## First Step: Use the Runtime Instead of a Shell
 
-### Kiểm tra trạng thái và cấu hình Docker
+### Inspecting Docker Status and Config
 
-Dùng:
+Run:
 
     docker ps -a
     docker inspect api
 
-Có thể trích xuất các trường cần thiết:
+Extract key fields:
 
     docker inspect --format \
       'id={{.Id}} status={{.State.Status}} running={{.State.Running}} exit={{.State.ExitCode}} pid={{.State.Pid}} image={{.Config.Image}}' \
       api
 
-Các trường hữu ích:
+Useful fields:
 
-- State.Status và State.Running: container đang chạy hay đã dừng.
-- State.ExitCode và State.Error: kết quả lần chạy gần nhất.
-- State.Pid: PID của tiến trình container trên host nếu container đang chạy.
-- Config.Image và Image: image reference và image ID.
-- Config.Entrypoint, Config.Cmd và Config.User: lệnh khởi chạy và user.
-- HostConfig: cấu hình runtime như network, mounts, capabilities và logging.
-- NetworkSettings: địa chỉ và network membership.
-- Mounts: volume và bind mount.
+- `State.Status` and `State.Running`: whether the container is active or stopped.
+- `State.ExitCode` and `State.Error`: outcome of the latest run.
+- `State.Pid`: host PID of the container process while running.
+- `Config.Image` and `Image`: image reference and image ID.
+- `Config.Entrypoint`, `Config.Cmd`, and `Config.User`: startup command and user.
+- `HostConfig`: runtime settings such as network, mounts, capabilities, and logging.
+- `NetworkSettings`: IPs and network attachments.
+- `Mounts`: volumes and bind mounts.
 
-Nếu container đã dừng, State.Pid thường bằng 0. Khi đó không thể dùng PID đó để enter namespace; hãy dùng inspect, logs, events và dữ liệu đã thu thập trước khi container dừng.
+If the container has stopped, `State.Pid` is `0`. You cannot enter namespaces via that PID; rely on `inspect`, `logs`, `events`, and evidence gathered prior to stop.
 
-### Đọc log và event
+### Reading Logs and Events
 
     docker logs --timestamps --tail 200 api
     docker events --since 30m --filter container=api
 
-Logs có thể cho biết lỗi ứng dụng. Events giúp dựng timeline start, die, oom, kill hoặc destroy nếu event còn trong buffer.
+Logs reveal app-level errors. Events reconstruct `start`, `die`, `oom`, `kill`, or `destroy` timelines while still buffered.
 
-Không có log cuối cùng không chứng minh tiến trình thoát bình thường. SIGKILL hoặc crash đột ngột có thể khiến ứng dụng không kịp flush buffer.
+Lacking final log lines does not prove a clean exit. `SIGKILL` or sudden crashes can prevent apps from flushing buffers.
 
-### Kiểm tra process và tài nguyên
+### Checking Processes and Resources
 
     docker top api
     docker stats --no-stream api
 
-docker top liệt kê process mà runtime nhìn thấy trong container. docker stats cho số liệu tài nguyên gần thời điểm truy vấn. Đây là nguồn tốt để định hướng, nhưng không thay thế time-series metrics hoặc lịch sử dài hạn.
+`docker top` lists processes seen inside the container by the runtime. `docker stats` provides point-in-time resource usage. These are great starting signals, though not substitutes for historical time-series metrics.
 
-### Gọi executable trực tiếp nếu image có sẵn
+### Invoking Existing Executables Directly
 
-Không có shell không có nghĩa image không có executable khác. Nếu biết chắc ứng dụng có lệnh hỗ trợ chẩn đoán, có thể gọi trực tiếp:
+Lacking a shell does not mean lacking other binaries. If the app binary supports diagnostic flags or subcommands, call it directly:
 
     docker exec api /app/api --version
 
-Hoặc gọi endpoint kiểm tra nội bộ nếu executable có subcommand phù hợp:
+Or invoke an internal check command if implemented:
 
     docker exec api /app/api healthcheck
 
-Lệnh cụ thể phụ thuộc ứng dụng. docker exec không tự cung cấp shell; nó chỉ chạy executable được chỉ định trong filesystem và PATH của container. Nếu binary không tồn tại hoặc không tương thích kiến trúc, lệnh vẫn thất bại.
+Exact subcommands depend on the app. `docker exec` does not provide a shell; it launches the specified binary inside the container's filesystem and `PATH`. If the binary is missing or incompatible with the architecture, it still fails.
 
-Trong Kubernetes cũng có thể gọi trực tiếp:
+In Kubernetes as well:
 
     kubectl exec api -- /app/api --version
 
-Nếu image không chứa binary phụ trợ, không thể gọi ls, cat hoặc ps chỉ bằng cách yêu cầu runtime chạy chúng.
+If the image lacks auxiliary binaries, you cannot run `ls`, `cat`, or `ps` merely by asking the runtime to execute them.
 
-## Kiểm tra image và filesystem mà không khởi chạy shell
+## Inspecting Images and Filesystems Without a Shell
 
-### Xác nhận image và command
+### Verifying Image and Command
 
 Docker:
 
     docker image inspect registry.example.com/team/api:1.0
 
-Kiểm tra Config.Entrypoint, Config.Cmd, User, WorkingDir và RootFS. Image inspect cho biết metadata, không phải trạng thái process đang chạy.
+Check `Config.Entrypoint`, `Config.Cmd`, `User`, `WorkingDir`, and `RootFS`. `image inspect` shows static metadata, not live process state.
 
-Với image có nhiều layer, công cụ phân tích image có thể liệt kê file trong từng layer mà không cần chạy container. Ví dụ, có thể dùng công cụ image inspection hoặc export image filesystem trong môi trường lab được kiểm soát.
+For multi-layer images, image inspection tools can list files across layers without running a container. For example, inspect or export an image filesystem inside a controlled lab environment.
 
-### Tạo container tạm để xem filesystem
+### Creating a Temporary Container to View the Filesystem
 
-Với Docker, có thể tạo container nhưng không khởi chạy ứng dụng:
+With Docker, create a container without starting the app:
 
     docker create --name api-fs registry.example.com/team/api:1.0
 
-Sau đó export filesystem:
+Export the filesystem:
 
     docker export api-fs -o api-rootfs.tar
 
-Giải nén hoặc liệt kê archive bằng công cụ host để xem file có trong rootfs. Lưu ý:
+List or extract the archive on the host to inspect rootfs files. Note:
 
-- docker export xuất filesystem của container, không bao gồm dữ liệu trong volume mount theo cách sao lưu volume.
-- Nội dung volume cần được kiểm tra riêng.
-- Container tạo bằng docker create có thể chưa có runtime-generated file.
-- Export image không cho biết trạng thái process đang chạy.
-- Archive có thể chứa dữ liệu nhạy cảm; lưu và xóa theo chính sách.
+- `docker export` exports the container filesystem, excluding volume-mount contents as a volume backup.
+- Volume contents must be inspected separately.
+- An unstarted container from `docker create` lacks runtime-generated files.
+- Exporting an image does not reveal running process state.
+- Archives may contain sensitive data; store and delete per policy.
 
-Dọn container tạm:
+Remove the temporary container:
 
     docker rm api-fs
 
-Không dùng thao tác export để thay thế backup volume hoặc thu thập forensic image theo quy trình chuyên dụng.
+Never treat `export` as a substitute for volume backups or formal forensic imaging.
 
-## Dùng công cụ từ host Linux
+## Using Tools from the Linux Host
 
-Host Linux có thể quan sát container vì container thực chất là các process được cô lập bằng namespaces, cgroups và các cơ chế bảo mật của kernel. Không cần shell trong image nếu host có công cụ phù hợp và có quyền truy cập.
+The Linux host can observe containers because containers are simply processes isolated via kernel namespaces, cgroups, and security mechanisms. No shell is required inside the image if the host has tools and sufficient privileges.
 
-### Lấy host PID của container
+### Finding the Container's Host PID
 
-Với Docker:
+With Docker:
 
     docker inspect --format '{{.State.Pid}}' api
 
-Giả sử kết quả là 24831. Đây là PID trong PID namespace của host, không nhất thiết là PID 1 bên trong container.
+Suppose this returns `24831`. That is the PID in the host PID namespace, not necessarily PID `1` inside the container.
 
-Kiểm tra process:
+Inspect the process:
 
     ps -fp 24831
     cat /proc/24831/status
 
-Trong /proc/PID/status, chú ý:
+In `/proc/PID/status`, watch:
 
-- Name: tên process.
-- State: trạng thái process.
-- Uid và Gid: UID/GID theo thông tin procfs.
-- VmRSS, VmSize: thông tin memory process.
-- Threads: số thread.
-- NSpid: chuỗi PID theo các PID namespace lồng nhau, nếu kernel cung cấp.
+- `Name`: process name.
+- `State`: process state.
+- `Uid` and `Gid`: UID/GID per `procfs`.
+- `VmRSS`, `VmSize`: process memory usage.
+- `Threads`: thread count.
+- `NSpid`: PID chain across nested PID namespaces, if exposed by kernel.
 
-NSpid giúp liên hệ PID trên host với PID bên trong container. Không giả định PID host và PID container luôn giống nhau.
+`NSpid` maps host PIDs to container PIDs. Never assume host PID equals container PID.
 
-### Đọc filesystem qua /proc/PID/root
+### Reading the Filesystem via `/proc/PID/root`
 
-Linux cung cấp liên kết:
+Linux exposes the link:
 
     /proc/<host-pid>/root
 
-Liên kết này cho phép process có quyền phù hợp truy cập root filesystem của tiến trình mục tiêu từ mount namespace hiện tại của host.
+With proper permissions, this lets a host process traverse the target process's root filesystem from the host mount namespace.
 
-Ví dụ:
+Example:
 
     sudo ls -la /proc/24831/root/
     sudo cat /proc/24831/root/etc/os-release
     sudo ls -la /proc/24831/root/app
 
-Nếu image không có /bin/sh, host vẫn có thể dùng ls hoặc cat của chính host để đọc file trong rootfs của container qua đường dẫn procfs.
+Even if the image lacks `/bin/sh`, the host can run its own `ls` or `cat` against files inside the container's rootfs through `procfs`.
 
-Quyền truy cập phụ thuộc UID, user namespace, ptrace access checks, LSM và cấu hình host. Nếu bị Permission denied, không tự động bật privileged hoặc tắt bảo vệ kernel; xác định policy và dùng phương thức được phép.
+Access depends on UID, user namespaces, `ptrace` checks, LSMs, and host policy. If receiving `Permission denied`, never automatically enable `privileged` or disable kernel protections; check policy and use authorized workflows.
 
-Không ghi hoặc sửa file production qua /proc/PID/root trong lúc điều tra nếu chưa có quy trình thay đổi rõ ràng. Ưu tiên đọc dữ liệu và giữ nguyên hiện trạng.
+Never edit production files through `/proc/PID/root` during investigation without an explicit change procedure. Stick to read-only inspection.
 
-### Đọc mount, cgroup và namespace metadata
+### Reading Mount, Cgroup, and Namespace Metadata
 
-Một số file hữu ích:
+Useful files:
 
     cat /proc/24831/mountinfo
     cat /proc/24831/cgroup
@@ -264,83 +264,83 @@ Một số file hữu ích:
     readlink /proc/24831/ns/mnt
     readlink /proc/24831/ns/user
 
-Ý nghĩa:
+Meaning:
 
-- mountinfo mô tả các mount trong mount namespace của process.
-- cgroup cho biết process thuộc cgroup nào.
-- ns/net là định danh network namespace.
-- ns/pid là định danh PID namespace.
-- ns/mnt là định danh mount namespace.
-- ns/user là định danh user namespace.
+- `mountinfo`: active mounts in the process's mount namespace.
+- `cgroup`: cgroups the process belongs to.
+- `ns/net`: network namespace identifier.
+- `ns/pid`: PID namespace identifier.
+- `ns/mnt`: mount namespace identifier.
+- `ns/user`: user namespace identifier.
 
-Các định danh namespace dạng inode như net:[402653xxxx] có thể dùng để so sánh hai process có cùng namespace hay không.
+Inode-style namespace identifiers like `net:[402653xxxx]` verify whether two processes share a namespace.
 
-### Quan sát network namespace bằng nsenter
+### Inspecting the Network Namespace with `nsenter`
 
-Nếu cần kiểm tra socket và route trong network namespace của container, có thể dùng nsenter từ host:
+To inspect sockets and routes inside the container's network namespace, run `nsenter` from the host:
 
     sudo nsenter -t 24831 -n -- ip addr
     sudo nsenter -t 24831 -n -- ip route
     sudo nsenter -t 24831 -n -- ss -lntp
 
-Tùy chọn -n chỉ tham gia network namespace. Các executable ip và ss được chạy từ host nếu không chuyển mount namespace, vì vậy image mục tiêu không cần chứa chúng.
+`-n` enters only the network namespace. Because the mount namespace is unchanged, `ip` and `ss` come from the host—the target image needs none of them.
 
-Có thể thử kết nối tới service từ đúng network namespace:
+Test service reachability from inside that network namespace:
 
     sudo nsenter -t 24831 -n -- curl -v http://127.0.0.1:8080/health
 
-Lệnh này dùng curl của host nhưng đi qua network namespace của process đích. localhost lúc này là loopback của namespace container. Nếu cần kiểm tra DNS, resolver config của container có thể khác host; hãy xem /proc/24831/root/etc/resolv.conf hoặc dùng công cụ phù hợp với mount/network namespace.
+This executes the host's `curl` inside the target's network namespace, where `localhost` is container loopback. To check DNS, note the container's resolver config may differ from the host's; inspect `/proc/24831/root/etc/resolv.conf` or use a tool aligned with both mount and network namespaces.
 
-Không dùng nsenter -m chỉ vì muốn chạy một công cụ host. Khi chuyển mount namespace, đường dẫn executable có thể được phân giải theo mount view của container và binary host có thể không còn ở đường dẫn đó. Chỉ tham gia những namespace cần thiết.
+Avoid passing `nsenter -m` merely to run host tools. Switching mount namespaces resolves executable paths against the container's mount view, where host binaries may not exist. Enter only the namespaces you need.
 
-### PID namespace và giới hạn quan sát process
+### PID Namespaces and Process Visibility Limits
 
-Có thể dùng:
+You can run:
 
     sudo nsenter -t 24831 -p -- ps -ef
 
-Tuy nhiên, để công cụ ps đọc đúng danh sách process của PID namespace, procfs cần được mount đúng theo namespace. Nếu chỉ enter PID namespace nhưng vẫn nhìn procfs của host, kết quả có thể gây nhầm lẫn.
+However, for `ps` to read that PID namespace's process list accurately, `procfs` must match that namespace. Entering only the PID namespace while still viewing host `/proc` yields misleading output.
 
-Trong nhiều tình huống, đọc host PID, NSpid và /proc/PID/status là đủ. Nếu cần danh sách process bên trong container, dùng công cụ runtime hoặc kết hợp PID và mount namespace theo cách được hiểu rõ, thay vì chạy lệnh nsenter với tất cả namespace một cách máy móc.
+Often, checking host PID, `NSpid`, and `/proc/PID/status` is sufficient. If you need an in-container process listing, use runtime tools or properly pair PID and mount namespaces rather than blindly passing every `nsenter` flag.
 
-### Điều kiện và giới hạn của host debugging
+### Preconditions and Limits of Host Debugging
 
-Host debugging thường cần quyền cao hơn thao tác CLI thông thường. Các yếu tố có thể hạn chế:
+Host debugging typically requires higher privileges than normal CLI usage. Limiting factors include:
 
-- Rootless Docker/Podman và user namespace mapping.
-- Linux capabilities của tài khoản debug.
-- Yama ptrace scope và procfs hidepid.
-- SELinux hoặc AppArmor.
-- Quyền đọc /proc/PID/root.
-- Container đã dừng hoặc process PID đã thay đổi.
-- Host không phải node đang chạy container.
-- Runtime quản lý container qua VM hoặc môi trường desktop.
+- Rootless Docker/Podman and user namespace mappings.
+- Linux capabilities of the debug account.
+- Yama `ptrace` scope and `procfs` `hidepid`.
+- SELinux or AppArmor.
+- Read permissions on `/proc/PID/root`.
+- Stopped containers or recycled PIDs.
+- Operator sitting on a different machine than the container host.
+- Runtimes running containers inside a VM or desktop environment.
 
-Nếu Docker Desktop chạy container bên trong Linux VM, PID và filesystem của container không nhất thiết hiển thị trực tiếp trong Windows host. Hãy dùng Docker CLI/Debug hoặc cơ chế debug của nền tảng thay vì giả định có thể đọc /proc trên Windows.
+On Docker Desktop, containers run inside a Linux VM, so container PIDs and filesystems are not directly exposed on Windows. Use Docker CLI/Debug or platform tooling rather than expecting `/proc` on Windows.
 
-## Dùng container toolbox để bổ sung công cụ
+## Using Toolbox Helper Containers
 
-### Toolbox không phải image production
+### A Toolbox Is Not a Production Image
 
-Một container hỗ trợ có thể chứa shell, curl, dig, iproute2, ss, tcpdump hoặc các tiện ích cần thiết. Toolbox dùng để quan sát workload từ một môi trường có công cụ đầy đủ.
+A helper container can bundle `sh`, `curl`, `dig`, `iproute2`, `ss`, `tcpdump`, and other utilities, letting you inspect workloads from a full toolset.
 
-Có hai mô hình khác nhau:
+Two distinct patterns exist:
 
-- **Container chẩn đoán độc lập:** chạy trên cùng Docker network để kiểm tra DNS và kết nối service.
-- **Container chia sẻ namespace:** tham gia một hoặc nhiều namespace của container mục tiêu để quan sát process hoặc network.
+- **Standalone diagnostic container:** runs on the same Docker network to test DNS and service reachability.
+- **Namespace-sharing container:** joins one or more namespaces of the target container to inspect its processes or network.
 
-Hai mô hình không tương đương. Container độc lập cùng network có thể thử kết nối đến service, nhưng không tự động thấy process hoặc filesystem của container đích.
+They are not equivalent. A standalone container on the same network tests service connectivity yet cannot see the target's processes or filesystem.
 
-### Chạy toolbox cùng Docker network
+### Running a Toolbox on the Same Docker Network
 
-Ví dụ:
+Example:
 
     docker run --rm -it \
       --network app-net \
       nicolaka/netshoot \
       sh
 
-Trong toolbox:
+Inside the toolbox:
 
     dig db
     getent hosts db
@@ -348,40 +348,40 @@ Trong toolbox:
     nc -vz db 5432
     curl -v http://api:8080/health
 
-Toolbox cần được nối vào cùng network với service mục tiêu. Nếu container mục tiêu thuộc nhiều network, chọn đúng network tương ứng.
+Attach the toolbox to the same network as the target service. If the target joins multiple networks, pick the relevant one.
 
-Image toolbox phải đến từ registry được tin cậy, được kiểm tra và được phép dùng trong môi trường. Không dùng image debug ngẫu nhiên trong production chỉ vì nó có nhiều công cụ.
+Toolbox images must come from trusted registries, scanned and approved for the environment. Never run unvetted debug images in production merely because they pack many tools.
 
-### Chia sẻ network namespace của container mục tiêu
+### Sharing the Target Container's Network Namespace
 
-Nếu cần chạy công cụ trong đúng network namespace của container Docker, có thể dùng:
+To run tools directly inside a Docker container's network namespace:
 
     docker run --rm -it \
       --network container:api \
       nicolaka/netshoot \
       sh
 
-Toolbox sẽ dùng network namespace của container api. Khi đó:
+The toolbox joins `api`'s network namespace:
 
-- localhost trong toolbox là loopback dùng chung với api.
-- Các interface và route thuộc network namespace của api.
-- Không tạo một network endpoint độc lập theo cách bridge thông thường.
-- Toolbox không tự động chia sẻ filesystem hoặc mount namespace của api.
+- `localhost` inside the toolbox is shared loopback with `api`.
+- Interfaces and routes belong to `api`'s network namespace.
+- No separate bridge network endpoint is created.
+- The toolbox does not automatically share `api`'s filesystem or mount namespace.
 
-Điều này hữu ích để kiểm tra port, route, DNS và kết nối từ đúng network namespace. Nó không chứng minh ứng dụng có cùng environment variables hoặc filesystem view.
+This excels at verifying ports, routes, DNS, and connections from the exact network namespace, though it does not expose the app's environment variables or filesystem view.
 
-### Chia sẻ PID namespace
+### Sharing the PID Namespace
 
-Nếu cần quan sát process, Docker có thể chạy toolbox với PID namespace của container mục tiêu:
+To inspect processes, run the toolbox in the target's PID namespace:
 
     docker run --rm -it \
       --pid=container:api \
       nicolaka/netshoot \
       sh
 
-Trong trường hợp runtime và cấu hình cho phép, toolbox có thể thấy process thuộc PID namespace đó qua procfs. Quyền đọc chi tiết process vẫn phụ thuộc UID, ptrace restrictions và policy host.
+Where runtime and configuration permit, the toolbox sees processes in that PID namespace via `procfs`. Reading detailed process info still depends on UID, `ptrace` rules, and host policies.
 
-Có thể kết hợp network và PID namespace khi thật sự cần:
+You can combine network and PID namespaces when genuinely needed:
 
     docker run --rm -it \
       --pid=container:api \
@@ -389,111 +389,111 @@ Có thể kết hợp network và PID namespace khi thật sự cần:
       nicolaka/netshoot \
       sh
 
-Không mặc định chia sẻ tất cả namespace. Toolbox vẫn không tự động thấy root filesystem của target. Muốn xem file cấu hình, dùng Docker Debug hoặc host procfs theo cách phù hợp.
+Do not share all namespaces by default. The toolbox still will not automatically see the target's root filesystem; to inspect config files, use Docker Debug or host `procfs` appropriately.
 
 ### Docker Debug
 
-Một số phiên bản/môi trường Docker có lệnh Docker Debug:
+Some Docker versions/environments provide the `docker debug` command:
 
     docker debug api
 
-Docker Debug cung cấp toolbox để debug container hoặc image không có shell. Nó được thiết kế để hỗ trợ tương tác với filesystem và môi trường của target mà không cần thêm shell vào image gốc.
+Docker Debug supplies an interactive toolbox tailored to debug containers or images lacking a shell, providing access to target filesystems and environments without adding shells into the source image.
 
-Khả năng và cách hoạt động cụ thể phụ thuộc Docker CLI, Docker Desktop/Engine và tính năng được cài đặt hoặc cấp quyền. Nếu lệnh không có trên môi trường, dùng host tools, toolbox container hoặc Kubernetes debug workflow tương ứng.
+Availability and exact behavior depend on Docker CLI, Docker Desktop/Engine, and licensing/permissions. If unavailable, fall back to host tools, toolbox containers, or Kubernetes debug workflows.
 
-Docker Debug không phải lý do để bỏ qua kiểm soát quyền. Phiên debug vẫn có thể truy cập dữ liệu nhạy cảm; hãy giới hạn người dùng, thời gian và hành động được phép.
+Docker Debug does not bypass access governance. Debug sessions can access sensitive data; restrict users, duration, and permitted actions.
 
-## Kubernetes: ephemeral debug container
+## Kubernetes: Ephemeral Debug Containers
 
-### Vì sao cần ephemeral container?
+### Why Ephemeral Containers?
 
-Pod có thể chạy image distroless không có shell. kubectl exec thất bại nếu executable được gọi không tồn tại trong container. Kubernetes hỗ trợ ephemeral containers để thêm một container hỗ trợ vào Pod đang chạy nhằm phục vụ debug.
+A Pod may run a `distroless` image without a shell, causing `kubectl exec` to fail. Kubernetes provides ephemeral containers to attach a temporary helper container to a running Pod for troubleshooting.
 
-Ví dụ:
+Example:
 
     kubectl debug -it pod/api-7c9d \
       --image=busybox:1.36 \
       --target=api \
       -- sh
 
-Hoặc dùng image có công cụ mạng:
+Or with networking utilities:
 
     kubectl debug -it pod/api-7c9d \
       --image=nicolaka/netshoot \
       --target=api \
       -- sh
 
-Ephemeral container chạy trong Pod nên chia sẻ network namespace của Pod. Vì vậy, nó có thể kiểm tra localhost và kết nối mạng của Pod. Tùy runtime và hỗ trợ target process namespace, --target có thể giúp debug container process namespace của container đích.
+Ephemeral containers run inside the Pod and therefore share the Pod's network namespace, enabling checks against `localhost` and Pod networking. Depending on runtime support for target process namespaces, `--target` lets the debug container inspect the target container's PID namespace.
 
-### Những gì ephemeral container nhìn thấy
+### What Ephemeral Containers Can See
 
-Ephemeral container thường có thể:
+An ephemeral container typically can:
 
-- Dùng chung Pod IP và network namespace.
-- Kết nối localhost tới listener của container khác trong cùng Pod.
-- Dùng công cụ DNS, route và TCP từ Pod network.
-- Quan sát process của target nếu runtime hỗ trợ target process namespace và quyền cho phép.
-- Đọc các endpoint hoặc file mà chính container debug được mount/cấp quyền.
+- Share the Pod IP and network namespace.
+- Connect over `localhost` to listeners in sibling Pod containers.
+- Run DNS, routing, and TCP tools from Pod networking.
+- Observe target processes if the runtime supports target process namespace sharing and permissions allow.
+- Read endpoints or files explicitly mounted/permitted to the debug container.
 
-Nó không tự động chia sẻ toàn bộ root filesystem của container mục tiêu. Nếu cần đọc file trong rootfs của target, có thể cần truy cập qua /proc/<pid>/root khi process namespace được chia sẻ và quyền cho phép, hoặc dùng node-level debugging. Không giả định rằng mount của target tự xuất hiện trong ephemeral container.
+It does not automatically share the target container's full root filesystem. Reading target rootfs files may require `/proc/<pid>/root` (when PID namespace sharing and permissions allow) or node-level debugging. Never assume target mounts appear inside the ephemeral container.
 
-### Kiểm tra ephemeral container
+### Inspecting Ephemeral Containers
 
-Xem Pod:
+View the Pod:
 
     kubectl get pod api-7c9d -o yaml
 
-Ephemeral container được ghi trong:
+Ephemeral containers appear under:
 
     spec.ephemeralContainers
 
-Trạng thái của chúng nằm trong status tương ứng. Sau khi debug, container ephemeral không được xóa riêng như một container thông thường; Pod thường được thay thế theo vòng đời workload khi cần loại bỏ dấu vết debug khỏi Pod spec.
+Their runtime state appears in `status`. Afterward, ephemeral containers cannot be deleted individually like normal containers; the Pod is typically replaced through the workload lifecycle when debug traces must be removed.
 
-Ephemeral container là công cụ điều tra có chủ đích. Việc thêm nó làm thay đổi Pod object và có thể bị admission policy hoặc RBAC từ chối. Cần ghi nhận lý do, image debug, người thực hiện và thời gian.
+Ephemeral containers are intentional investigative tools. Adding one mutates the Pod object and may be governed by admission policies or RBAC. Log the reason, debug image, operator, and timestamp.
 
-### Khi runtime không hỗ trợ target process namespace
+### When the Runtime Does Not Support Target Process Namespaces
 
-Nếu --target không làm lộ process của container mục tiêu, vẫn có thể dùng ephemeral container để kiểm tra network của Pod và gọi các endpoint nội bộ. Để xem process hoặc filesystem sâu hơn, chuyển sang node debug hoặc công cụ observability phù hợp.
+If `--target` does not expose the target container's processes, an ephemeral container can still test Pod networking and internal endpoints. For deeper process or filesystem inspection, use node debugging or cluster observability tools.
 
-Không kết luận ứng dụng không chạy chỉ vì ps trong ephemeral container không hiển thị process đích. Kiểm tra runtime, PID namespace sharing và quyền truy cập trước.
+Never conclude an app is dead merely because `ps` in an ephemeral container shows nothing. Check runtime support, PID namespace sharing, and permissions first.
 
-## Kubernetes: debug node khi cần quan sát host
+## Kubernetes: Node Debugging for Host Observation
 
-### Tạo node debug session
+### Starting a Node Debug Session
 
-Khi cần kiểm tra runtime, filesystem node, CNI hoặc log hệ thống, có thể dùng:
+To inspect node runtime, filesystem, CNI, or system logs:
 
     kubectl debug node/NODE_NAME -it \
       --image=ubuntu:24.04
 
-Node debug Pod thường được tạo với quyền truy cập host namespace và mount filesystem host tại /host theo hành vi của kubectl debug node. Chi tiết phụ thuộc phiên bản Kubernetes, policy cluster và image debug.
+A node debug Pod typically runs with host namespace access and mounts the host filesystem at `/host` per `kubectl debug node` behavior. Exact details vary with Kubernetes version, cluster policy, and debug image.
 
-Trong phiên debug, có thể kiểm tra filesystem host:
+During the session, inspect the host filesystem:
 
     ls /host
     chroot /host
 
-Từ host root, kiểm tra runtime, kubelet, journal và các file log theo cấu hình node. Không chạy lệnh thay đổi host nếu chỉ cần quan sát.
+From host root, inspect the container runtime, `kubelet`, journal, and node logs. Avoid modifying host state when you only need read-only diagnostics.
 
-### Quyền và rủi ro
+### Permissions and Risks
 
-Node debugging có thể có quyền rất rộng vì nó tiếp cận host namespace hoặc filesystem. Đây không phải bước đầu tiên cho lỗi ứng dụng thông thường.
+Node debugging grants broad privileges because it reaches host namespaces and filesystems. It is never the first step for routine application bugs.
 
-Chỉ dùng khi:
-- Có dấu hiệu lỗi ở node/runtime/CNI.
-- Pod-level debug không đủ.
-- Có quyền RBAC và phê duyệt phù hợp.
-- Có thể giới hạn thời gian và ghi nhận thao tác.
+Use only when:
+- Evidence points to node, runtime, or CNI issues.
+- Pod-level debugging is insufficient.
+- Proper RBAC and approvals are in place.
+- Duration is bounded and actions are logged.
 
-Không để node debug Pod chạy lâu hơn cần thiết. Xóa debug Pod sau khi hoàn tất nếu policy và công cụ cho phép; kiểm tra Pod debug không còn tồn tại và không giữ credential hoặc file tạm nhạy cảm.
+Never leave node debug Pods running longer than necessary. Delete debug Pods upon completion where permitted, confirming none linger with sensitive credentials or temp files.
 
-## Debug bằng CRI và containerd trên node
+## Debugging with CRI and `containerd` on the Node
 
-Trong Kubernetes, container runtime thường là containerd hoặc CRI-O. Khi cần điều tra trực tiếp trên node, công cụ CRI có thể cung cấp thông tin ngay cả khi image không có shell.
+In Kubernetes, the container runtime is typically `containerd` or CRI-O. When investigating directly on a node, CRI tools reveal container details even without a shell in the image.
 
-### crictl
+### `crictl`
 
-Một số lệnh thường dùng:
+Common commands:
 
     crictl ps -a
     crictl pods
@@ -501,47 +501,47 @@ Một số lệnh thường dùng:
     crictl logs CONTAINER_ID
     crictl stats
 
-crictl inspect có thể cung cấp metadata runtime như state, labels, image và thông tin process tùy runtime/version. crictl logs đọc log container theo CRI. crictl exec có thể chạy executable có sẵn trong container, nhưng không tạo shell nếu image không chứa shell.
+`crictl inspect` exposes runtime metadata such as state, labels, image, and process details depending on runtime/version. `crictl logs` reads container logs via CRI. `crictl exec` can run an existing binary inside the container, yet cannot spawn a shell if none exists.
 
-Ví dụ:
+Example:
 
     crictl exec CONTAINER_ID /app/api --version
 
-Để dùng crictl trên node, cần cấu hình endpoint CRI phù hợp và quyền truy cập socket. Không chạy crictl từ máy bất kỳ rồi giả định nó tự tìm đúng node.
+Using `crictl` on a node requires configuring the CRI endpoint and socket permissions. Never run `crictl` from an arbitrary host expecting it to locate a remote node.
 
-### containerd và ctr
+### `containerd` and `ctr`
 
-containerd có thể được kiểm tra bằng:
+Inspect `containerd` using:
 
     ctr containers list
     ctr tasks list
     ctr tasks info CONTAINER_ID
 
-ctr là công cụ mức thấp và không phải giao diện thân thiện cho mọi thao tác Kubernetes. Namespace containerd có thể là k8s.io; nếu cần liệt kê resource Kubernetes, cần chọn namespace phù hợp:
+`ctr` is a low-level tool rather than a user-friendly Kubernetes interface. `containerd` places Kubernetes resources in the `k8s.io` namespace; specify it explicitly:
 
     ctr -n k8s.io containers list
     ctr -n k8s.io tasks list
 
-nerdctl có thể cung cấp giao diện gần Docker cho containerd, nhưng khả năng và cấu hình phụ thuộc môi trường.
+`nerdctl` can offer a Docker-like CLI over `containerd`, depending on environment setup.
 
-Không dùng ctr để thay đổi task production trong lúc chỉ cần chẩn đoán. Ưu tiên lệnh inspect/read-only và công cụ CRI phù hợp.
+Never use `ctr` to alter production tasks when you only need read-only diagnostics. Favor inspect/read-only commands and standard CRI tools.
 
-## Đọc process và filesystem từ node Kubernetes
+## Reading Processes and Filesystems from a Kubernetes Node
 
-### Tìm container ID và PID
+### Finding Container ID and PID
 
-Bắt đầu từ Pod:
+Start from the Pod:
 
     kubectl get pod api-7c9d -o wide
     kubectl describe pod api-7c9d
 
-Trên đúng node, dùng crictl ps để tìm container ID. Sau đó:
+On the target node, run `crictl ps` to locate the container ID, then:
 
     crictl inspect CONTAINER_ID
 
-Tìm PID host trong metadata runtime. Tên field và cấu trúc JSON có thể khác theo CRI implementation, vì vậy đọc output thực tế thay vì sao chép một JSONPath cố định từ môi trường khác.
+Find the host PID in runtime metadata. Field names and JSON layout vary by CRI implementation, so read the live output instead of blindly pasting a JSONPath from another environment.
 
-Khi đã có host PID, có thể dùng các kỹ thuật procfs tương tự Docker:
+Once you have the host PID, apply the same `procfs` techniques as with Docker:
 
     ps -fp PID
     cat /proc/PID/status
@@ -549,77 +549,77 @@ Khi đã có host PID, có thể dùng các kỹ thuật procfs tương tự Doc
     cat /proc/PID/mountinfo
     ls -la /proc/PID/root/
 
-Đảm bảo PID còn tồn tại và vẫn thuộc đúng container. Container restart có thể tạo PID mới.
+Confirm the PID still belongs to the right container; container restarts assign new PIDs.
 
-### Quan sát network namespace
+### Inspecting the Network Namespace
 
     sudo nsenter -t PID -n -- ip addr
     sudo nsenter -t PID -n -- ip route
     sudo nsenter -t PID -n -- ss -lntp
 
-Các lệnh dùng công cụ từ node nhưng chạy trong network namespace của process. Điều này hữu ích khi cần xác định listener, route hoặc interface mà Pod đang sử dụng.
+These execute node tools inside the process's network namespace, identifying listeners, routes, and interfaces used by the Pod.
 
-Với Pod, các container chia sẻ network namespace. PID được chọn có thể là process thuộc bất kỳ container nào trong Pod; namespace mạng vẫn là Pod network namespace.
+Because containers in a Pod share one network namespace, picking a PID from any running container in the Pod exposes the same Pod network namespace.
 
-## Các kỹ thuật quan sát bổ sung
+## Additional Observation Techniques
 
-### Kiểm tra syscall bằng strace
+### Tracing Syscalls with `strace`
 
-Nếu cần biết process đang gọi syscall nào và syscall nào trả lỗi, strace có thể attach vào PID:
+To see which syscalls a process invokes and which fail, attach `strace` to the PID:
 
     sudo strace -p PID
 
-Hoặc lọc nhóm syscall phù hợp trong một phiên debug được kiểm soát. Tuy nhiên, ptrace có thể bị chặn bởi Yama, seccomp, capability, user namespace hoặc LSM. Attach strace có thể làm process chậm hoặc thay đổi timing.
+Or filter specific syscalls during a controlled session. Note that `ptrace` may be blocked by Yama, seccomp, capabilities, user namespaces, or LSMs, and attaching `strace` slows execution and alters timing.
 
-Chỉ dùng khi có căn cứ, được phép và có thể chấp nhận tác động. Không thêm SYS_PTRACE hoặc bật privileged vào production chỉ để thử ngẫu nhiên.
+Use only with clear justification, authorization, and acceptable performance impact. Never add `SYS_PTRACE` or `privileged` to production workloads casually.
 
-### Quan sát network bằng tcpdump
+### Packet Capture with `tcpdump`
 
-Nếu nghi ngờ DNS hoặc TCP packet bị drop, tcpdump trên host hoặc trong network namespace có thể giúp xác định gói tin đi/đến.
+When suspecting dropped DNS or TCP packets, `tcpdump` on the host or inside the network namespace captures inbound/outbound traffic.
 
-Ví dụ từ host:
+Host example:
 
     sudo nsenter -t PID -n -- tcpdump -ni any port 53
 
-Công cụ cần quyền packet capture phù hợp, thường liên quan CAP_NET_RAW và một số quyền network. Capture có thể chứa dữ liệu nhạy cảm; giới hạn interface, filter, thời gian và nơi lưu file.
+Requires packet-capture permissions, typically `CAP_NET_RAW` and network privileges. Captures may include sensitive payloads; restrict interfaces, filters, duration, and file storage.
 
-Nếu không có quyền hoặc policy không cho phép, dùng flow logs, CNI observability hoặc metrics của network plugin.
+Where permissions or policies disallow packet capture, rely on flow logs, CNI observability, or network plugin metrics.
 
-### eBPF và công cụ quan sát node
+### eBPF and Node Observability Tools
 
-Trong môi trường hỗ trợ, eBPF tools có thể quan sát syscall, TCP connect, DNS, process lifecycle và latency mà không cần cài công cụ trong image ứng dụng. Các công cụ này thường cần quyền host đáng kể và phải tương thích kernel.
+In supporting environments, eBPF tools trace syscalls, TCP connects, DNS, process lifecycles, and latency without modifying app images. These require elevated host access and kernel compatibility.
 
-Ví dụ nhóm công cụ có thể gồm bpftrace, BCC hoặc agent observability dựa trên eBPF. Không cài hoặc chạy script eBPF không rõ nguồn trên production. Dùng bộ công cụ được tổ chức quản lý và theo dõi tác động tài nguyên.
+Examples include `bpftrace`, BCC, or eBPF-based observability agents. Never run untrusted eBPF scripts in production; use organization-managed toolsets and monitor resource overhead.
 
-### Metrics và logs tập trung
+### Centralized Metrics and Logs
 
-Nếu cần biết vấn đề bắt đầu từ lúc nào, CLI và debug session có thể không đủ. Dùng metrics/log backend để xem:
-- CPU và memory theo thời gian.
-- Restart count và OOM event.
-- Request rate, error rate và latency.
-- Log trước thời điểm crash.
-- Node pressure, disk usage và network errors.
-- Trace liên quan request bị lỗi.
+To pinpoint when an incident began, CLI snapshots and debug sessions are rarely enough. Query metrics/log backends for:
+- CPU and memory over time.
+- Restart counts and OOM events.
+- Request rates, error rates, and latency.
+- Logs immediately preceding crashes.
+- Node pressure, disk usage, and network errors.
+- Distributed traces for failing requests.
 
-Host/debug container trả lời câu hỏi chi tiết tại thời điểm điều tra; observability backend cung cấp lịch sử và phạm vi nhiều workload.
+Host/debug containers answer point-in-time details; observability backends supply history and fleet-wide context.
 
-## Quy trình debug image không có shell
+## Workflow for Debugging Shell-Less Images
 
-Thực hiện từ ít xâm lấn đến sâu hơn.
+Progress from least invasive to deeper access.
 
-### Bước 1: Ghi nhận danh tính workload
+### Step 1: Record Workload Identity
 
-Lưu:
-- Image reference và digest.
-- Container ID hoặc Pod UID.
+Record:
+- Image reference and digest.
+- Container ID or Pod UID.
 - Node/host.
-- Thời điểm bắt đầu, restart và kết thúc.
-- Entrypoint, command và user.
-- Network, mount và resource limits liên quan.
+- Start, restart, and exit timestamps.
+- Entrypoint, command, and user.
+- Relevant networks, mounts, and resource limits.
 
-Điều này giúp tránh điều tra nhầm container cũ sau khi workload được recreate.
+This prevents accidentally inspecting a stale container after workload recreation.
 
-### Bước 2: Thu thập runtime state và logs
+### Step 2: Collect Runtime State and Logs
 
 Docker:
 
@@ -633,97 +633,97 @@ Kubernetes:
     kubectl logs api-7c9d -c app --tail=200
     kubectl logs api-7c9d -c app --previous
 
-Nếu container đã dừng, ưu tiên metadata và logs còn giữ. Không cố lấy PID khi State.Pid đã bằng 0.
+If the container stopped, focus on preserved metadata and logs. Do not attempt PID lookups when `State.Pid` is `0`.
 
-### Bước 3: Xác định executable có thể gọi trực tiếp
+### Step 3: Check for Directly Invokable Binaries
 
-Kiểm tra Entrypoint/Cmd và thử một subcommand đã biết nếu ứng dụng hỗ trợ. Không thử shell lặp lại nếu image đã xác nhận không có shell.
+Inspect `Entrypoint`/`Cmd` and test a known subcommand if supported by the app. Stop retrying shell invocations once you confirm the image has no shell.
 
-### Bước 4: Chọn phạm vi debug
+### Step 4: Choose the Narrowest Debug Scope
 
-- Cần DNS/TCP từ container: toolbox cùng network.
-- Cần đúng network namespace: toolbox dùng network container hoặc nsenter -n.
-- Cần process trên host: inspect PID, ps và procfs.
-- Cần filesystem: /proc/PID/root hoặc Docker Debug.
-- Cần Pod process/network: Kubernetes ephemeral container.
-- Cần node/runtime/CNI: node debug hoặc crictl/ctr trên đúng node.
+- Need DNS/TCP from container network: toolbox on same network.
+- Need exact network namespace: toolbox on target container network or `nsenter -n`.
+- Need host-side process view: inspect PID, `ps`, and `procfs`.
+- Need filesystem view: `/proc/PID/root` or Docker Debug.
+- Need Pod process/network view: Kubernetes ephemeral container.
+- Need node/runtime/CNI view: node debug or `crictl`/`ctr` on that node.
 
-### Bước 5: Cấp quyền tối thiểu
+### Step 5: Apply Least Privilege
 
-Chỉ yêu cầu quyền cần cho câu hỏi cụ thể. Bắt đầu read-only, không mount Docker socket vào toolbox nếu không cần, không dùng --privileged theo mặc định và không thêm capability rộng chỉ để chạy một công cụ.
+Request only permissions required for the specific question. Start read-only, avoid mounting the Docker socket into toolboxes needlessly, never default to `--privileged`, and avoid broad capabilities for single utilities.
 
-### Bước 6: Thu thập bằng chứng có timestamp
+### Step 6: Collect Timestamped Evidence
 
-Ghi timestamp, PID, container ID, namespace ID, network, command và kết quả. Đồng bộ timezone giữa host, collector và backend để ghép timeline.
+Record timestamps, PIDs, container IDs, namespace IDs, networks, commands, and outputs. Align timezones across hosts, collectors, and backends to assemble accurate timelines.
 
-### Bước 7: Khôi phục và dọn phiên debug
+### Step 7: Clean Up Debug Sessions
 
-Dừng toolbox, ephemeral container workflow hoặc node debug session theo quy trình. Thu hồi file tạm, capture và credential. Xác minh không còn debug container/Pod ngoài ý muốn.
+Terminate toolboxes, ephemeral debug workflows, or node debug sessions per procedure. Clean up temporary files, captures, and credentials, verifying no stray debug containers/Pods remain.
 
-### Bước 8: Sửa nguyên nhân trong build hoặc vận hành
+### Step 8: Improve Build or Operations
 
-Nếu cần công cụ chẩn đoán thường xuyên, cân nhắc:
-- Health endpoint và metrics của ứng dụng.
-- Structured logs ra stdout/stderr.
-- Debug symbols hoặc symbol package được lưu riêng.
-- Build artifact có provenance và SBOM.
-- Runbook dùng host/debug toolbox.
-- Một debug image riêng, được scan và quản lý version.
+If ongoing diagnostics are needed, invest in:
+- Application health endpoints and metrics.
+- Structured logs to `stdout`/`stderr`.
+- Separately stored debug symbols or symbol packages.
+- Build artifacts with provenance and SBOMs.
+- Runbooks leveraging host/debug toolboxes.
+- Scanned, versioned dedicated debug images.
 
-Không cần biến image production thành một hệ điều hành đầy đủ để có thể vận hành tốt.
+You never need to turn production images into full operating systems to achieve strong operability.
 
-## Những lỗi thường gặp khi debug image tối giản
+## Common Pitfalls When Debugging Minimal Images
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| docker exec ... sh báo executable not found | Image không chứa shell | Dùng executable có sẵn, Docker Debug, host tools hoặc toolbox |
-| kubectl exec ... /bin/sh thất bại | Distroless image không có shell | Dùng ephemeral debug container hoặc node debug |
-| docker top không hiển thị process mong đợi | Container đã dừng, PID namespace hoặc process thay đổi | Kiểm tra state, container ID và host PID |
-| nsenter -n chạy được nhưng không thấy file config | Chỉ tham gia network namespace, không chia sẻ filesystem | Đọc qua /proc/PID/root hoặc dùng phương pháp mount phù hợp |
-| Toolbox cùng network không thấy process target | Chỉ chia sẻ network namespace | Dùng PID namespace hoặc host procfs |
-| Ephemeral container không thấy process target | Runtime không hỗ trợ target namespace hoặc quyền hạn chế | Kiểm tra runtime, --target, RBAC và dùng node debug khi cần |
-| /proc/PID/root báo Permission denied | UID, user namespace, ptrace check hoặc LSM | Kiểm tra policy và quyền được cấp |
-| Host không thấy PID container | Container chạy trong VM hoặc đang dừng | Dùng runtime CLI/Debug của nền tảng hoặc đúng node |
-| crictl không kết nối runtime | Sai CRI endpoint hoặc thiếu quyền socket | Kiểm tra node/runtime endpoint được quản trị |
-| strace không attach được | ptrace bị chặn hoặc thiếu quyền | Kiểm tra security policy; không bật privileged tùy tiện |
-| tcpdump không capture được | Thiếu quyền packet capture hoặc sai namespace/interface | Kiểm tra capability, interface và policy |
-| Debug session làm ứng dụng chậm | Tracing/capture quá nặng hoặc chia sẻ tài nguyên | Giảm phạm vi, thời lượng và sampling |
+| `docker exec ... sh` says executable not found | Image has no shell | Use existing binaries, Docker Debug, host tools, or toolbox |
+| `kubectl exec ... /bin/sh` fails | `Distroless` image has no shell | Use ephemeral debug container or node debug |
+| `docker top` misses expected process | Container stopped, PID namespace, or process replaced | Check state, container ID, and host PID |
+| `nsenter -n` runs yet config files missing | Entered network namespace only, not filesystem | Read `/proc/PID/root` or appropriate mount method |
+| Network-shared toolbox misses target processes | Joined network namespace only | Join PID namespace or inspect host `procfs` |
+| Ephemeral container misses target processes | Runtime lacks target namespace support or restricted | Check runtime, `--target`, RBAC, or use node debug |
+| `/proc/PID/root` says `Permission denied` | UID, user namespace, `ptrace` check, or LSM | Check policies and granted privileges |
+| Host cannot find container PID | Container runs inside VM or stopped | Use platform runtime CLI/Debug or the actual node |
+| `crictl` fails to connect to runtime | Wrong CRI endpoint or missing socket permission | Check managed node/runtime endpoint |
+| `strace` cannot attach | `ptrace` blocked or missing privilege | Check security policy; never enable `privileged` casually |
+| `tcpdump` captures nothing | Missing capture privilege or wrong namespace/interface | Verify capabilities, interface, and policy |
+| Debug session slows the app | Heavy tracing/capture or shared resources | Narrow scope, duration, and sampling |
 
-## Bài thực hành: debug một container không có shell
+## Hands-On Lab: Debugging a Container Without a Shell
 
-Mục tiêu là dùng runtime metadata và toolbox để điều tra một container tối giản mà không thay đổi image của ứng dụng.
+Goal: use runtime metadata and a toolbox container to investigate a minimal container without modifying the app image.
 
-### Bước 1: Tạo workload lab
+### Step 1: Launch a Lab Workload
 
-Dùng image ứng dụng tối giản do tổ chức cung cấp hoặc một image distroless trong môi trường lab. Ghi lại image digest và command.
+Use an organization-provided minimal app image or a `distroless` image in a lab environment. Record its image digest and command.
 
-Không lấy image production rồi sửa trực tiếp để làm lab.
+Never modify production images directly for lab exercises.
 
-### Bước 2: Xác nhận shell không có
+### Step 2: Confirm No Shell Exists
 
-Thử có chủ đích một lần:
+Try intentionally once:
 
     docker exec api sh
 
-Ghi nhận lỗi executable not found. Sau đó không lặp lại lệnh này.
+Note the `executable not found` error, then stop repeating that command.
 
-### Bước 3: Đọc runtime metadata
+### Step 3: Read Runtime Metadata
 
     docker inspect api
     docker logs --tail 100 api
     docker top api
     docker stats --no-stream api
 
-Ghi lại state, PID host, image, command, user và resource usage.
+Record state, host PID, image, command, user, and resource metrics.
 
-### Bước 4: Dùng toolbox trên cùng network
+### Step 4: Use a Toolbox on the Same Network
 
     docker run --rm -it \
       --network container:api \
       nicolaka/netshoot \
       sh
 
-Kiểm tra:
+Inspect:
 
     ip addr
     ip route
@@ -731,15 +731,15 @@ Kiểm tra:
     cat /etc/resolv.conf
     nc -vz 127.0.0.1 8080
 
-Xác định listener và network namespace. Nếu cần thử kết nối tới service khác, dùng hostname/port mà ứng dụng thực sự sử dụng.
+Identify listeners and network namespace. To test connectivity to another service, use the hostname and port the app actually uses.
 
-### Bước 5: Quan sát từ host
+### Step 5: Observe from the Host
 
-Lấy PID:
+Retrieve PID:
 
     docker inspect --format '{{.State.Pid}}' api
 
-Thay PID thực tế vào:
+Substitute the real PID:
 
     ps -fp PID
     cat /proc/PID/status
@@ -747,22 +747,22 @@ Thay PID thực tế vào:
     cat /proc/PID/mountinfo
     ls -la /proc/PID/root/
 
-Ghi lại NSpid và namespace ID. Không sửa file trong rootfs.
+Record `NSpid` and namespace IDs. Do not modify files in rootfs.
 
-### Bước 6: Dùng Docker Debug nếu môi trường có hỗ trợ
+### Step 6: Use Docker Debug If Supported
 
     docker debug api
 
-Quan sát filesystem và môi trường theo khả năng Docker Debug cung cấp. So sánh với kết quả từ inspect và procfs. Nếu lệnh không có, tiếp tục dùng toolbox và host tools; không thay image gốc chỉ để thêm shell.
+Inspect filesystem and environment as supported by Docker Debug, comparing results against `inspect` and `procfs`. If unavailable, continue using toolbox and host tools without altering the original image to add a shell.
 
-### Bước 7: Dọn phiên lab
+### Step 7: Clean Up the Lab
 
-Dừng và xóa toolbox khi hoàn tất. Giữ lại ghi chú và bằng chứng cần thiết, nhưng không lưu credential hoặc dữ liệu nhạy cảm trong thư mục lab.
+Stop and remove the toolbox when finished. Keep necessary notes and evidence, ensuring no credentials or sensitive data remain in the lab directory.
 
-## Ghi nhớ
+## Key Takeaways
 
-Image distroless, scratch hoặc minimal có thể không chứa shell và công cụ quản trị. Lỗi docker exec ... sh hoặc kubectl exec ... /bin/sh chỉ cho biết executable không tồn tại. Hãy bắt đầu bằng runtime inspect, logs, events, stats và process listing; nếu ứng dụng có executable hỗ trợ, có thể gọi trực tiếp mà không cần shell.
+`Distroless`, `scratch`, and minimal images intentionally omit shells and admin utilities. Errors from `docker exec ... sh` or `kubectl exec ... /bin/sh` simply show the binary is absent. Start with runtime `inspect`, `logs`, `events`, `stats`, and process listings; invoke supported app binaries directly when available.
 
-Host Linux có thể quan sát container qua host PID, /proc/PID/status, /proc/PID/root, mountinfo, cgroup và namespace links. nsenter cho phép dùng công cụ host trong network namespace của container mà không cần công cụ bên trong image. Cần hiểu PID mapping, procfs, user namespace, LSM và quyền truy cập; không enter mọi namespace hoặc dùng privileged theo thói quen.
+On Linux hosts, inspect containers via host PID, `/proc/PID/status`, `/proc/PID/root`, `mountinfo`, `cgroup`, and namespace links. `nsenter` runs host utilities inside a container's network namespace without needing tools inside the image. Understand PID mapping, `procfs`, user namespaces, LSMs, and access rules instead of entering every namespace or turning on `privileged` by habit.
 
-Toolbox container có thể chạy trên cùng network hoặc chia sẻ PID/network namespace khi cần. Docker Debug có thể cung cấp môi trường hỗ trợ nếu phiên bản và nền tảng có tính năng này. Trong Kubernetes, ephemeral debug container giúp kiểm tra Pod network và có thể quan sát process khi runtime hỗ trợ target namespace; node debug dành cho điều tra node/runtime sâu hơn. Chọn cách ít xâm lấn nhất, ghi lại bằng chứng và dọn phiên debug sau khi hoàn tất.
+Toolbox containers can join networks or share PID/network namespaces when required. Docker Debug provides an interactive environment where supported. In Kubernetes, ephemeral debug containers inspect Pod networking and processes (when target namespaces are supported), while node debugging handles deeper node/runtime checks. Choose the least invasive approach, record evidence, and clean up debug sessions afterward.

@@ -1,82 +1,82 @@
-# Dữ liệu giả, cấu hình ngoài mã nguồn và phạm vi dọn dẹp
+# Mock Data, Externalized Configuration, and Cleanup Scope
 
-## 1. Mục tiêu của môi trường thực hành
+## 1. Practice Environment Objectives
 
-Khi một ứng dụng Java dùng **Spring Vault**, các lời gọi **VaultTemplate** có thể đọc KV secrets, gọi **Transit encryption**, yêu cầu chứng chỉ từ **PKI** hoặc sử dụng token/lease có thời hạn. Những chức năng này rất thuận tiện để học với HashiCorp Vault cục bộ, nhưng cũng tạo ra hai rủi ro thường bị xem nhẹ: dữ liệu thử nghiệm vô tình chứa thông tin thật và lệnh dọn dẹp được thực hiện trên phạm vi rộng hơn dự kiến.
+When a Java application uses **Spring Vault**, **VaultTemplate** calls can read KV secrets, invoke **Transit encryption**, request certificates from **PKI**, or use time-bound tokens/leases. While convenient to learn with a local HashiCorp Vault, these features introduce two commonly overlooked risks: test data accidentally containing real information, and cleanup commands affecting a broader scope than intended.
 
-Chủ đề của bài là **tạo dữ liệu giả**, **đưa cấu hình ra khỏi mã nguồn** và **xác định chính xác phạm vi dọn dẹp**. Mọi ví dụ đều đặt trong chương **Môi trường thực hành** và sử dụng một Vault riêng cho học tập; mục đích là có thể chạy lại bài mà không cần trao đổi mật khẩu, token hay dữ liệu nội bộ giữa những người học.
+This lesson focuses on **creating mock data**, **externalizing configuration**, and **defining exact cleanup scope**. All examples belong to the **Practice Environment** chapter and use a dedicated learning Vault so exercises can be re-run without sharing passwords, tokens, or internal data across learners.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn dữ liệu tổng hợp có cấu trúc sát nghiệp vụ nhưng không chứa credential hoặc dữ liệu cá nhân thật.
-2. Khởi tạo một KV v2 mount riêng, đặt tên logical key nhất quán và quan sát tác động của việc ghi lại lên version.
-3. Tách endpoint, mount, logical key, token và thông tin tin cậy TLS khỏi mã nguồn Java.
-4. Đọc dữ liệu mẫu qua **VaultTemplate** bằng token chỉ đọc và xác minh policy không cho phép ghi.
-5. Hiểu vòng đời dữ liệu thực hành trong KV v2, Transit, PKI, AppRole, client token và dynamic lease.
-6. Chọn đúng cấp dọn dẹp: dừng ứng dụng, thu hồi token, xóa một version, xóa một key, vô hiệu hóa mount hay xóa toàn bộ lab.
-7. Xây dựng checklist trước/sau khi dọn dẹp để không tác động Vault hoặc tài nguyên không thuộc bài thực hành.
+1. Choose synthetic data that closely resembles business structures without containing real credentials or personal data.
+2. Initialize a dedicated KV v2 mount, name logical keys consistently, and observe how re-writing affects versions.
+3. Separate endpoints, mounts, logical keys, tokens, and TLS trust settings from Java source code.
+4. Read sample data via **VaultTemplate** with a read-only token and verify that policies block writes.
+5. Understand practice data lifecycles across KV v2, Transit, PKI, AppRole, client tokens, and dynamic leases.
+6. Choose the right cleanup level: stopping the app, revoking a token, deleting a version, deleting a key, disabling a mount, or tearing down the entire lab.
+7. Build pre-/post-cleanup checklists so you never affect Vault instances or resources outside the exercise.
 
-**Quy ước:** Địa chỉ **127.0.0.1**, domain **example.invalid**, user **demo** và các chuỗi có tiền tố **fake-** trong bài đều dành cho lab. Vault dev mode dùng HTTP và root token cố định chỉ để tạo tài nguyên; token root không được đưa vào ứng dụng Java. Không chạy các lệnh xóa dữ liệu ngoài môi trường học mà bạn có quyền sở hữu và đã xác định rõ phạm vi.
+**Conventions:** Addresses such as **127.0.0.1**, domains like **example.invalid**, user **demo**, and strings prefixed with **fake-** in this lesson are strictly for the lab. Dev-mode Vault using HTTP and a fixed root token is solely for creating resources; the root token must never go into the Java application. Never run data-deletion commands outside a learning environment that you own and whose scope you have explicitly verified.
 
-## 2. Thiết kế dữ liệu giả: đủ thật để kiểm thử, không chứa bí mật thật
+## 2. Designing Mock Data: Realistic Enough to Test, Free of Real Secrets
 
-### 2.1. Dữ liệu giả khác dữ liệu đã che bớt
+### 2.1. Mock Data Is Not Redacted Production Data
 
-**Dữ liệu giả/tổng hợp** được tạo riêng cho bài tập, không lấy từ sản phẩm hay tài khoản thật. Ngược lại, thay vài ký tự của mật khẩu thật, che một phần API key, sử dụng bản sao database production hoặc sửa tên khách hàng trong dữ liệu nhạy cảm vẫn có thể làm lộ thông tin.
+**Mock/synthetic data** is created specifically for exercises, never pulled from real products or accounts. By contrast, changing a few characters of a real password, masking part of an API key, copying a production database, or renaming customers in sensitive records can still leak information.
 
-| Trường cần minh họa | Giá trị giả phù hợp | Không nên đưa vào lab |
+| Field to illustrate | Suitable mock value | What must not enter the lab |
 | --- | --- | --- |
-| Tên ứng dụng | **orders-training** | Tên gắn với hệ thống hoặc khách hàng nhạy cảm khi không cần thiết |
-| API endpoint | **https://orders.example.invalid/api** | URL dịch vụ nội bộ thật |
-| Tên database | **orders_lab** | Tên database production kèm host thật |
-| Tài khoản database | **demo_reader** | Tài khoản thật hoặc bản sao thông tin đăng nhập |
-| Mật khẩu trong ví dụ | **fake-db-password-001** | Mật khẩu đang được dùng ở bất kỳ môi trường nào |
-| API token trong ví dụ | **fake-token-no-access** | Token thực, kể cả token đã được che một phần |
-| Email kiểm thử | **learner@example.invalid** | Email cá nhân/khách hàng thật |
-| Dữ liệu nghiệp vụ | **order_id=LAB-ORDER-001**, **amount=125000** | Bản ghi giao dịch thật, dữ liệu được trích xuất từ production |
+| Application name | **orders-training** | Names tied to sensitive systems or customers unnecessarily |
+| API endpoint | **https://orders.example.invalid/api** | Real internal service URLs |
+| Database name | **orders_lab** | Production database name with a real host |
+| Database account | **demo_reader** | Real accounts or copied credentials |
+| Example password | **fake-db-password-001** | Passwords active in any environment |
+| Example API token | **fake-token-no-access** | Real tokens, even partially masked ones |
+| Test email | **learner@example.invalid** | Real personal/customer emails |
+| Business data | **order_id=LAB-ORDER-001**, **amount=125000** | Real transaction records or production extracts |
 
-Miền **.invalid** được dùng để biểu thị đích không tồn tại trong ví dụ; đừng trông đợi HTTP request tới **example.invalid** thành công. Nếu bài cần gọi một dịch vụ thực, hãy tạo một mock server local và cấp địa chỉ của mock qua cấu hình chạy test.
+The **.invalid** domain explicitly denotes a non-existent destination in examples; do not expect HTTP requests to **example.invalid** to succeed. If an exercise needs to call a live service, spin up a local mock server and pass its address through test runtime configuration.
 
-Giá trị **fake-db-password-001** là một chuỗi minh họa, không được coi là mật khẩu “khá mạnh” hoặc credential dành cho một hệ thống thật. Một lab có thể dùng giá trị giả có vẻ giống cấu hình nghiệp vụ để kiểm thử luồng đọc, nhưng không cần chứng minh chúng đăng nhập được vào dịch vụ bên ngoài.
+**fake-db-password-001** is an illustrative string, never a "strong enough" password or a credential meant for a real system. A lab may use realistic-looking mock values to test read flows without needing them to authenticate against external services.
 
-### 2.2. Tạo dataset nhỏ, đặt tên dễ truy vết
+### 2.2. Keeping Datasets Small and Traceable
 
-Giả sử có hai workload **orders-api** và **billing-worker**. Mỗi workload có cấu hình riêng:
+Suppose there are two workloads, **orders-api** and **billing-worker**, each with its own configuration:
 
 ~~~text
-lab-kv/                            # Mount KV v2 dành riêng cho phòng lab
+lab-kv/                            # KV v2 mount dedicated to the lab
 └── exercises/
     └── cleanup-008/
         ├── orders/
-        │   ├── config              # Cấu hình ứng dụng Orders giả
-        │   └── db                  # Credential database giả
+        │   ├── config              # Mock Orders app configuration
+        │   └── db                  # Mock database credentials
         └── billing/
-            └── config              # Secret khác để test 403
+            └── config              # Separate secret to test 403
 ~~~
 
-Chọn tiền tố **exercises/cleanup-008/** để người thực hành nhận ra tài nguyên được tạo bởi bài này. Đây là **logical key prefix bên trong KV**, không phải namespace bảo mật độc lập. Quyền truy cập được kiểm soát bởi policy trên **API path**; prefix chỉ hỗ trợ tổ chức, kiểm thử và xác định phạm vi cleanup.
+Choosing the **exercises/cleanup-008/** prefix helps learners identify resources created by this lesson. This is a **logical key prefix inside KV**, not an independent security namespace. Access is enforced by policies on **API paths**; prefixes only help with organization, testing, and cleanup scoping.
 
-Mẫu dữ liệu và kỳ vọng:
+Sample data and expectations:
 
-| Logical key | Trường trong secret | Dùng để kiểm thử |
+| Logical key | Fields in secret | Used to test |
 | --- | --- | --- |
-| **exercises/cleanup-008/orders/config** | app_name, api_url, timeout_ms | Đọc KV v2 bằng VaultTemplate |
-| **exercises/cleanup-008/orders/db** | jdbc_url, username, password | Giữ dữ liệu giả theo cấu trúc credential |
-| **exercises/cleanup-008/billing/config** | app_name, api_token | Kiểm tra Orders không đọc được Billing |
+| **exercises/cleanup-008/orders/config** | app_name, api_url, timeout_ms | Reading KV v2 with `VaultTemplate` |
+| **exercises/cleanup-008/orders/db** | jdbc_url, username, password | Holding mock data structured like credentials |
+| **exercises/cleanup-008/billing/config** | app_name, api_token | Verifying Orders cannot read Billing |
 
-Quy tắc tốt cho fixture: mỗi key có một mục đích; một lần chạy test biết rõ nó tạo và sửa những key nào; tên key không trùng với dữ liệu không thuộc lab. Khi cần thử version, dùng một key cụ thể chứ không ghi đi ghi lại tùy ý lên toàn bộ mount.
+Good fixture rules: each key has a clear purpose; a test run knows exactly which keys it creates and modifies; key names never collide with non-lab data. When testing versioning, target a specific key rather than rewriting across the whole mount indiscriminately.
 
-### 2.3. Dữ liệu giả vẫn cần được đối xử như secret trong code
+### 2.3. Mock Data Should Still Be Treated Like Secrets in Code
 
-Ngay cả khi nội dung là giả, **ứng dụng và test nên có thói quen không log nguyên response**. Nếu luồng code được sao chép sang production mà trước đó có dòng **System.out.println(secret)**, thông tin thật có thể xuất hiện trong log.
+Even when contents are fake, **applications and tests should build the habit of never logging raw responses**. If code containing **System.out.println(secret)** is ever copied toward production, real secrets can end up in logs.
 
-Có thể ghi log loại request, mount/key logic (sau khi kiểm tra không chứa thông tin nhạy cảm), mã HTTP, thời gian thực hiện và số version. Không log giá trị của các trường **password**, **api_token**, plaintext Transit, private key PKI hoặc client token. Trong test, assertion nên so khớp dữ liệu giả rồi báo kết quả, không tự động dump toàn bộ cấu hình mỗi khi thất bại.
+You may log request types, mounts/logical keys (after checking they contain no sensitive info), HTTP status codes, durations, and version numbers. Never log values of **password**, **api_token**, Transit plaintext, PKI private keys, or client tokens. In tests, assertions should validate expected mock values and report outcomes rather than dumping the entire configuration on every failure.
 
-## 3. Chạy Vault dev chỉ trên máy cá nhân
+## 3. Running Dev Vault Strictly on a Personal Machine
 
-### 3.1. Cấu hình Docker Compose
+### 3.1. Docker Compose Configuration
 
-Ví dụ dưới đây yêu cầu Docker Engine/Docker Desktop, Docker Compose v2 và cổng **8200** còn trống. Tạo một thư mục lab riêng và tệp **compose.yaml**:
+The example below requires Docker Engine/Docker Desktop, Docker Compose v2, and an unused port **8200**. Create a dedicated lab directory and **compose.yaml**:
 
 ~~~yaml
 services:
@@ -94,7 +94,7 @@ services:
     restart: "no"
 ~~~
 
-Từ thư mục chứa **compose.yaml**:
+From the directory containing **compose.yaml**:
 
 ~~~bash
 docker compose up -d
@@ -103,15 +103,15 @@ docker compose exec -T vault vault status
 docker compose exec -T vault vault secrets list -detailed
 ~~~
 
-Trạng thái kỳ vọng: **Initialized = true**, **Sealed = false**. Cổng trên host chỉ được bind vào **127.0.0.1**; trong container Vault nghe **0.0.0.0:8200** để Docker có thể chuyển tiếp kết nối. Image được cố định phiên bản để lab lặp lại được, không hàm ý đó là phiên bản Vault mới nhất.
+Expected state: **Initialized = true**, **Sealed = false**. The host port is bound solely to **127.0.0.1**; inside the container Vault listens on **0.0.0.0:8200** so Docker can forward connections. Pinning the image version makes the lab reproducible, not an indication that it is the latest Vault release.
 
-Ví dụ sử dụng **Vault CLI bên trong container** thông qua **docker compose exec -T vault vault**. Các lệnh bootstrap có quyền root từ biến môi trường trong container; **phải thay token** khi kiểm thử vai trò ứng dụng.
+Examples run the **Vault CLI inside the container** via **docker compose exec -T vault vault**. Bootstrap commands use root privileges from the container environment variable; **always override the token** when testing application roles.
 
-**Tính chất dev mode:** Trạng thái được lưu trong bộ nhớ và có thể mất khi tiến trình/container restart. Việc dữ liệu biến mất sau restart không chứng minh cơ chế cleanup production hoạt động; đó là đặc điểm của máy chủ dev. Trong non-dev, dữ liệu có thể còn trên storage sau khi container dừng.
+**Dev mode behavior:** State lives in memory and can be lost when the process or container restarts. Data disappearing on restart does not prove production cleanup mechanisms work; it is simply how dev mode operates. In non-dev setups, data may persist on storage after the container stops.
 
-### 3.2. Nhận diện Vault trước khi tạo hoặc xóa tài nguyên
+### 3.2. Identifying the Target Vault Before Creating or Deleting Resources
 
-Trước khi thao tác, kiểm tra:
+Before acting, verify:
 
 ~~~bash
 docker compose ps
@@ -119,26 +119,26 @@ docker compose exec -T vault vault status
 docker compose exec -T vault vault secrets list -detailed
 ~~~
 
-Phạm vi phải xác nhận gồm **Compose project/thư mục**, **container service**, **VAULT_ADDR**, **Vault namespace nếu có**, **mount path** và **token hiện dùng**. Nếu chạy CLI trên host thay vì container, token và Vault URL có thể khác; việc gõ đúng tên mount nhưng trỏ tới server khác vẫn tác động sai hệ thống.
+Scope to confirm includes **Compose project/directory**, **container service**, **VAULT_ADDR**, **Vault namespace if any**, **mount path**, and **active token**. If running the CLI on the host instead of inside the container, the token and Vault URL may differ; typing the right mount name against the wrong server still modifies the wrong system.
 
-Không dùng root token từ phòng lab để chạy Java. Khi tạo token ứng dụng, truyền vào một biến môi trường khác và kiểm chứng nó chỉ có policy cần thiết.
+Never use the lab root token to run Java. When issuing an application token, supply it in a separate environment variable and verify it holds only the required policies.
 
-## 4. Seed dữ liệu giả trong KV v2
+## 4. Seeding Mock Data in KV v2
 
-### 4.1. Tạo mount riêng
+### 4.1. Creating a Dedicated Mount
 
-Nếu trong **vault secrets list -detailed** chưa có **lab-kv/**:
+If **lab-kv/** is not yet listed in **vault secrets list -detailed**:
 
 ~~~bash
 docker compose exec -T vault vault secrets enable -path=lab-kv kv-v2
 docker compose exec -T vault vault secrets list -detailed
 ~~~
 
-Khi mount đã tồn tại, bỏ qua lệnh **secrets enable**. Mount này có thể phục vụ nhiều bài học trong một lab; vì vậy việc dọn một bài nên bắt đầu từ **logical key prefix** của bài đó, không tự động disable toàn bộ mount.
+If the mount already exists, skip **secrets enable**. Because this mount can serve multiple lessons in one lab, cleaning up one lesson should start at that lesson's **logical key prefix**, not automatically disable the entire mount.
 
-### 4.2. Ghi các bản ghi giả
+### 4.2. Writing Mock Records
 
-Các lệnh một dòng sau chạy được qua CLI trong container mà không cần cài Vault CLI trên host:
+These single-line commands work via the container CLI without installing the Vault CLI on the host:
 
 ~~~bash
 docker compose exec -T vault vault kv put -mount=lab-kv exercises/cleanup-008/orders/config app_name=orders-training api_url=https://orders.example.invalid/api timeout_ms=1500
@@ -146,7 +146,7 @@ docker compose exec -T vault vault kv put -mount=lab-kv exercises/cleanup-008/or
 docker compose exec -T vault vault kv put -mount=lab-kv exercises/cleanup-008/billing/config app_name=billing-training api_token=fake-token-no-access
 ~~~
 
-Đọc lại bằng CLI:
+Read back via CLI:
 
 ~~~bash
 docker compose exec -T vault vault kv get -mount=lab-kv exercises/cleanup-008/orders/config
@@ -155,11 +155,11 @@ docker compose exec -T vault vault kv list -mount=lab-kv exercises/cleanup-008/
 docker compose exec -T vault vault kv list -mount=lab-kv exercises/cleanup-008/orders/
 ~~~
 
-Lệnh **kv list** liệt kê *tên key hoặc prefix con* chứ không in nội dung mọi secret. Trong phòng lab có thể đọc giá trị giả để kiểm chứng; trên hệ thống thật, không nên in credential lên terminal được lưu log.
+**kv list** lists *key names or child prefixes* without printing secret contents. In the lab you can read mock values to verify; on real systems, avoid printing credentials to logged terminals.
 
-### 4.3. Version tạo ra tác động phụ khi seed lại
+### 4.3. Versioning Side Effects When Re-Seeding
 
-Gọi **kv put** lần thứ hai trên cùng key sẽ tạo version mới. Để quan sát có kiểm soát:
+Calling **kv put** a second time on the same key creates a new version. Observe in a controlled way:
 
 ~~~bash
 docker compose exec -T vault vault kv patch -mount=lab-kv exercises/cleanup-008/orders/config timeout_ms=2500
@@ -167,22 +167,22 @@ docker compose exec -T vault vault kv get -mount=lab-kv exercises/cleanup-008/or
 docker compose exec -T vault vault kv metadata get -mount=lab-kv exercises/cleanup-008/orders/config
 ~~~
 
-Nếu mount/key mới được tạo và chưa có version bổ sung, lần **kv put** đầu tạo version 1, còn **kv patch** tạo version 2. Nếu chạy lại các bước, số version tiếp tục tăng. **kv patch** giữ các trường cũ không được thay; **kv put** mới có thể thay thế toàn bộ tập dữ liệu của version hiện tại nếu bỏ trường.
+If the mount/key was freshly created with no extra writes, the first **kv put** creates version 1 and **kv patch** creates version 2. Re-running steps continues incrementing version numbers. **kv patch** preserves untouched fields; a new **kv put** can replace the current version's entire field set if fields are omitted.
 
-Trong KV v2:
+In KV v2:
 
-- CLI **vault kv get -mount=lab-kv exercises/cleanup-008/orders/config** sử dụng logical key.
-- HTTP API đọc ở **/v1/lab-kv/data/exercises/cleanup-008/orders/config**.
-- Vault policy cho dữ liệu viết **path "lab-kv/data/exercises/cleanup-008/orders/config"**.
-- Metadata dùng **lab-kv/metadata/exercises/cleanup-008/orders/config**; quyền list khác quyền read.
+- CLI **vault kv get -mount=lab-kv exercises/cleanup-008/orders/config** uses the logical key.
+- The HTTP API reads from **/v1/lab-kv/data/exercises/cleanup-008/orders/config**.
+- A Vault data policy specifies **path "lab-kv/data/exercises/cleanup-008/orders/config"**.
+- Metadata uses **lab-kv/metadata/exercises/cleanup-008/orders/config**; `list` capability is distinct from `read`.
 
-**KV v2 version không phải dynamic lease**. Việc đọc một secret KV tĩnh không tự tạo credential tạm thời có **lease_id** như database secrets engine. Đừng dùng cách xóa lease để thay thế quy trình xóa version KV v2.
+**KV v2 versions are not dynamic leases**. Reading a static KV secret does not generate temporary credentials with a **lease_id** like the database secrets engine. Do not confuse lease revocation with KV v2 version deletion.
 
-## 5. Quyền tối thiểu để Java đọc dữ liệu mẫu
+## 5. Least-Privilege Permissions for Java to Read Sample Data
 
-### 5.1. Policy read-only
+### 5.1. Read-Only Policy
 
-Tạo tệp **policies/cleanup-008-reader.hcl** ở thư mục lab:
+Create **policies/cleanup-008-reader.hcl** in the lab directory:
 
 ~~~hcl
 path "lab-kv/data/exercises/cleanup-008/orders/config" {
@@ -194,9 +194,9 @@ path "lab-kv/data/exercises/cleanup-008/orders/db" {
 }
 ~~~
 
-Policy này không cấp quyền cho dữ liệu Billing, không cho ghi vào KV và không cho thao tác trên Transit, PKI hoặc path quản trị. Không cần cấp **list** trên **metadata/** nếu ứng dụng chỉ đọc hai key đã biết.
+This policy grants no access to Billing data, no KV writes, and no operations on Transit, PKI, or admin paths. You do not need **list** on **metadata/** if the app only reads two known keys.
 
-Nạp policy:
+Load the policy:
 
 ~~~bash
 docker compose cp policies/cleanup-008-reader.hcl vault:/tmp/cleanup-008-reader.hcl
@@ -204,27 +204,27 @@ docker compose exec -T vault vault policy write cleanup-008-reader /tmp/cleanup-
 docker compose exec -T vault vault policy read cleanup-008-reader
 ~~~
 
-Tạo token TTL ngắn và chỉ dành cho lab:
+Issue a short-TTL lab-only token:
 
 ~~~bash
 docker compose exec -T vault vault token create -policy=cleanup-008-reader -ttl=15m -field=token
 ~~~
 
-Lưu token vừa tạo vào biến môi trường trong shell thực hành, **không ghi token trực tiếp vào code**. Với Bash/zsh:
+Save the generated token in an environment variable in your practice shell—**never embed the token directly in code**. With Bash/zsh:
 
 ~~~bash
-export LAB_VAULT_TOKEN="<reader-token-vua-tao>"
+export LAB_VAULT_TOKEN="<newly-created-reader-token>"
 ~~~
 
-Với PowerShell:
+With PowerShell:
 
 ~~~powershell
-$env:LAB_VAULT_TOKEN = "<reader-token-vua-tao>"
+$env:LAB_VAULT_TOKEN = "<newly-created-reader-token>"
 ~~~
 
-### 5.2. Kiểm chứng policy bằng token ứng dụng
+### 5.2. Verifying Policy with the Application Token
 
-Container Vault đang có **VAULT_TOKEN=dev-root-only**; để không vô tình chạy bằng root, cần ghi đè biến này cho từng request kiểm thử. Bash/zsh:
+The Vault container currently has **VAULT_TOKEN=dev-root-only**; to avoid accidentally running as root, override this variable per test request. Bash/zsh:
 
 ~~~bash
 docker compose exec -T -e "VAULT_TOKEN=$LAB_VAULT_TOKEN" vault vault kv get -mount=lab-kv exercises/cleanup-008/orders/config
@@ -232,31 +232,31 @@ docker compose exec -T -e "VAULT_TOKEN=$LAB_VAULT_TOKEN" vault vault kv get -mou
 docker compose exec -T -e "VAULT_TOKEN=$LAB_VAULT_TOKEN" vault vault kv put -mount=lab-kv exercises/cleanup-008/orders/config app_name=unauthorized
 ~~~
 
-Với PowerShell, dùng **-e "VAULT_TOKEN=$env:LAB_VAULT_TOKEN"** thay cho cách tham chiếu biến của Bash. Kỳ vọng: lệnh đọc Orders thành công; đọc Billing và ghi Orders bị **403 permission denied**. Nếu ghi được thì cần kiểm tra token, chính sách gắn với token và xem có đang dùng root token hay không.
+With PowerShell, use **-e "VAULT_TOKEN=$env:LAB_VAULT_TOKEN"** instead of Bash variable syntax. Expected: reading Orders succeeds; reading Billing and writing Orders return **403 permission denied**. If writing succeeds, inspect the token, its attached policies, and whether the root token was used.
 
-**Không cấp root token để sửa lỗi 403.** Lỗi có thể do policy sai API path **data/**, thiếu capability, token hết hạn, sai mount hoặc gọi bằng credential không phải của workload. Khi triển khai, dùng AppRole, Kubernetes/JWT hoặc cloud auth phù hợp danh tính workload và quản lý token TTL/renew/re-login, thay vì phát một token thủ công dùng lâu dài.
+**Never grant the root token to fix a 403.** Errors can stem from a missing **data/** segment in policy, missing capabilities, an expired token, the wrong mount, or calling with the wrong workload credential. In deployments, use AppRole, Kubernetes/JWT, or cloud auth aligned with workload identity and manage token TTL/renewal/re-login instead of issuing a long-lived manual token.
 
-## 6. Đưa cấu hình kết nối ra khỏi mã nguồn
+## 6. Externalizing Connection Configuration from Source Code
 
-### 6.1. Phân loại những gì cần cấu hình từ bên ngoài
+### 6.1. Classifying What Should Be Externalized
 
-| Giá trị | Có thể đặt trong file cấu hình được review? | Nguồn khuyến nghị |
+| Value | Safe in reviewed config files? | Recommended source |
 | --- | --- | --- |
-| **Tên mount lab-kv** | Có, nếu không nhạy cảm | File profile/environment config |
-| **Logical key exercises/cleanup-008/orders/config** | Có, nếu không tiết lộ dữ liệu nhạy cảm | File profile hoặc deployment config |
-| **Vault URL local** | Có, nếu là URL giả hoặc loopback | File profile local |
-| **Vault URL production** | Tùy chính sách hạ tầng, thường là cấu hình không bí mật | Deployment/environment config |
-| **Root token / client token** | **Không** | Workload identity, secret delivery hoặc biến môi trường bảo vệ |
-| **AppRole secret ID, JWT riêng tư, client private key** | **Không** | Cơ chế cấp credential an toàn của nền tảng |
-| **Mật khẩu DB, API key thật** | **Không** | Vault KV/dynamic secrets engine phù hợp |
-| **CA certificate công khai** | Có thể phân phối như trust anchor được xác minh | Truststore, cấu hình TLS |
-| **Private key của CA/PKI/server TLS** | **Không** | Cơ chế quản lý khóa/secret riêng và quyền đọc giới hạn |
+| **Mount name `lab-kv`** | Yes, if non-sensitive | Profile/environment config file |
+| **Logical key `exercises/cleanup-008/orders/config`** | Yes, if it leaks no sensitive data | Profile or deployment config |
+| **Local Vault URL** | Yes, if mock or loopback URL | Local profile file |
+| **Production Vault URL** | Depends on infra policy; usually non-secret config | Deployment/environment config |
+| **Root token / client token** | **No** | Workload identity, secret delivery, or protected env vars |
+| **AppRole secret ID, private JWT, client private key** | **No** | Platform secure credential issuance |
+| **Real DB passwords, real API keys** | **No** | Appropriate Vault KV / dynamic secrets engine |
+| **Public CA certificate** | Can be distributed as a verified trust anchor | Truststore, TLS config |
+| **CA/PKI/server TLS private keys** | **No** | Dedicated key/secret management with restricted read access |
 
-Một quy tắc đơn giản: **nội dung secret không nên được đưa vào artifact build**, còn tên key và cấu hình định tuyến có thể được kiểm soát bằng version control nếu không làm lộ thông tin nhạy cảm. File cấu hình chỉ nên chứa cách **tìm** và **được phép đọc** secret, không chứa bản sao secret.
+Simple rule: **secret values must never enter build artifacts**, whereas key names and routing settings can live under version control as long as they expose nothing sensitive. Config files should describe how to **locate** and **gain authorized access to** secrets, never store copies of secrets.
 
-### 6.2. Ví dụ Spring Boot profile local
+### 6.2. Example Spring Boot Local Profile
 
-Giả sử ứng dụng dùng Spring Boot với **Spring Vault Core**. Có thể định nghĩa các thuộc tính tùy chỉnh dưới **training.vault** trong **application-local.yml**:
+Assuming the app uses Spring Boot with **Spring Vault Core**, define custom properties under **training.vault** in **application-local.yml**:
 
 ~~~yaml
 training:
@@ -266,9 +266,9 @@ training:
     config-key: exercises/cleanup-008/orders/config
 ~~~
 
-Các thuộc tính **training.vault.*** **không tự động** cấu hình VaultTemplate; cần có Java configuration đọc chúng và tạo client. Profile local cho phép default loopback để học. Đối với profile staging/production, phải yêu cầu người triển khai cung cấp URI HTTPS, auth method và trust configuration thực tế, không có fallback về localhost hoặc root token.
+Properties under **training.vault.*** do **not automatically** configure `VaultTemplate`; Java configuration must read them and construct the client. The local profile allows a loopback default for learning. Staging/production profiles must require deployers to provide real HTTPS URIs, auth methods, and trust configuration, with no fallback to localhost or a root token.
 
-Ví dụ **application-prod.yml** biểu đạt sự khác nhau:
+Example **application-prod.yml** showing the difference:
 
 ~~~yaml
 training:
@@ -278,13 +278,13 @@ training:
     config-key: exercises/cleanup-008/orders/config
 ~~~
 
-Đường dẫn **exercises/cleanup-008/orders/config** chỉ được dùng ở đây để minh họa khả năng tham số hóa. Không triển khai profile production thật với một key của bài lab; trong ứng dụng vận hành, thay bằng key nghiệp vụ, policy và mount được quản trị riêng.
+The path **exercises/cleanup-008/orders/config** is used here solely to illustrate parameterization. Never deploy a real production profile pointing to a lab exercise key; in operational apps, use separately governed business keys, policies, and mounts.
 
-**Phân biệt Spring Vault Core và Spring Cloud Vault:** **VaultTemplate** là API truy cập Vault tại runtime. **Spring Cloud Vault** có thêm cơ chế nạp property từ Vault vào Spring Environment nếu được cấu hình đúng theo phiên bản dự án. Không nên nhầm một thuộc tính tùy chỉnh như **training.vault.kv-mount** với thuộc tính tự động được Spring Cloud Vault hiểu; một hệ thống cần xác định rõ cơ chế nạp secret nào đang là nguồn chính.
+**Distinguishing Spring Vault Core and Spring Cloud Vault:** **VaultTemplate** is a runtime API for accessing Vault. **Spring Cloud Vault** adds mechanisms to load properties from Vault into the Spring Environment when configured appropriately for your project version. Never confuse a custom property like **training.vault.kv-mount** with properties automatically recognized by Spring Cloud Vault; a system should clearly designate which secret-loading mechanism is authoritative.
 
-### 6.3. Java cấu hình VaultTemplate chỉ dành cho local
+### 6.3. Local-Only Java Configuration for `VaultTemplate`
 
-Ví dụ dưới đây minh họa việc đọc URL từ Spring profile và token từ environment của tiến trình Java:
+The example below illustrates reading the URL from a Spring profile and the token from the Java process environment:
 
 ~~~java
 import java.net.URI;
@@ -325,9 +325,9 @@ public class LocalVaultConfiguration {
 }
 ~~~
 
-Đây là **cấu hình local có chủ đích**, không phải cấu hình production. Khi dùng alias **localhost** thay IP, phải điều chỉnh kiểm tra URI cho phù hợp; ví dụ buộc đúng IP nhằm tránh vô tình kết nối đến một host khác. Trong môi trường deploy, cần một **VaultTemplate bean khác** với HTTPS, CA/truststore và **ClientAuthentication/SessionManager** theo workload. Không làm fallback sang token root nếu thiếu token ứng dụng.
+This is an **intentionally local configuration**, not a production configuration. If using **localhost** instead of an IP, adjust the URI validation accordingly; enforcing the IP prevents accidentally connecting to another host. In deployment environments, provide a **separate `VaultTemplate` bean** with HTTPS, CA/truststore, and workload-appropriate **ClientAuthentication/SessionManager**. Never fall back to a root token when the application token is missing.
 
-Service đọc secret cũng lấy mount và logical key từ cấu hình:
+The secret-reading service also retrieves mount and logical key from configuration:
 
 ~~~java
 import java.util.Map;
@@ -366,33 +366,33 @@ public class OrdersLabConfigReader {
 }
 ~~~
 
-Lời gọi Java **opsForVersionedKeyValue("lab-kv").get("exercises/cleanup-008/orders/config")** tương ứng với API **GET /v1/lab-kv/data/exercises/cleanup-008/orders/config**. Việc chọn sai **mount** không thể được sửa bằng cách thêm **data/** vào logical key.
+The Java call **opsForVersionedKeyValue("lab-kv").get("exercises/cleanup-008/orders/config")** maps to **GET /v1/lab-kv/data/exercises/cleanup-008/orders/config**. Choosing the wrong **mount** cannot be fixed by inserting **data/** into the logical key.
 
-Khi thực hành, sử dụng bean đọc này trong một test hoặc controller chỉ in **tên các trường**, không in toàn bộ bản đồ dữ liệu. Nếu đưa dữ liệu thực tế vào log, việc dọn KV sau đó cũng không xóa bản sao từng xuất hiện trong hệ thống log.
+When practicing, use this reader bean in a test or controller that prints only **field names**, never the full data map. If real data ever enters logs, cleaning up KV afterward will not remove copies already stored in log systems.
 
-### 6.4. Chạy local bằng biến môi trường
+### 6.4. Running Locally with Environment Variables
 
-Trên Bash/zsh:
+On Bash/zsh:
 
 ~~~bash
 export SPRING_PROFILES_ACTIVE=local
 export LAB_VAULT_URI="http://127.0.0.1:8200"
 export LAB_VAULT_KV_MOUNT="lab-kv"
-# LAB_VAULT_TOKEN phải là token read-only đã cấp ở mục 5.
+# LAB_VAULT_TOKEN must be the read-only token issued in section 5.
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 $env:SPRING_PROFILES_ACTIVE = "local"
 $env:LAB_VAULT_URI = "http://127.0.0.1:8200"
 $env:LAB_VAULT_KV_MOUNT = "lab-kv"
-# LAB_VAULT_TOKEN phải là token read-only đã cấp ở mục 5.
+# LAB_VAULT_TOKEN must be the read-only token issued in section 5.
 ~~~
 
-Chọn profile từ môi trường chạy, ví dụ dùng cấu hình của IDE, lệnh khởi chạy ứng dụng hoặc test harness. Không cấu hình production sao cho profile local có thể tự kích hoạt hoặc bị ghi đè bởi một file test.
+Select the profile from the runtime environment, such as IDE run configs, launch commands, or the test harness. Never configure production in a way that lets the local profile activate itself or get overridden by a test file.
 
-Nếu cần một tệp mẫu cho đồng đội, có thể cung cấp **.env.example** chỉ có placeholder:
+If teammates need a template file, provide **.env.example** with placeholders only:
 
 ~~~dotenv
 SPRING_PROFILES_ACTIVE=local
@@ -401,7 +401,7 @@ LAB_VAULT_KV_MOUNT=lab-kv
 LAB_VAULT_TOKEN=<obtain-a-read-only-token-locally>
 ~~~
 
-File **.env.example** là tài liệu tham chiếu, không chứa credential thật. Nếu sử dụng **.env** thật để chạy ứng dụng, phải giới hạn quyền đọc và bảo đảm nó không được commit. Một đoạn **.gitignore** gợi ý:
+**.env.example** is reference documentation containing no real credentials. If you use a real **.env** file to run the app, restrict read permissions and ensure it is never committed. Suggested **.gitignore** snippet:
 
 ~~~gitignore
 .env
@@ -412,163 +412,163 @@ File **.env.example** là tài liệu tham chiếu, không chứa credential th�
 local-secrets/
 ~~~
 
-Đây là gợi ý cho thư mục lab độc lập, không phải chỉ thị tự động thay **.gitignore** của dự án. **.gitignore không loại bỏ một bí mật đã từng được commit**; khi lỡ đưa credential thật vào lịch sử Git, cần thu hồi/đổi credential và xử lý lịch sử theo quy trình sự cố của tổ chức.
+This is a suggestion for an isolated lab folder, not an instruction to automatically overwrite your project's **.gitignore**. **.gitignore does not remove a secret already committed**; if a real credential ever enters Git history, revoke/rotate the credential and scrub history according to your organization's incident procedure.
 
-### 6.5. Dùng Secret Manager không đồng nghĩa với được log dữ liệu
+### 6.5. Using a Secret Manager Does Not Permit Logging Data
 
-Trong test CI, một số hệ thống có thể truyền token qua environment, file mount hoặc secret injection. Phương thức nào cũng cần xét quyền đọc của job/container, cấu hình shell tracing, log test thất bại và thời gian sống của credential. Tránh in toàn bộ biến môi trường hoặc Spring Environment khi debug vì có thể chứa token.
+In CI tests, systems may pass tokens via environment variables, mounted files, or secret injection. Every method must evaluate job/container read permissions, shell tracing settings, failed-test logs, and credential lifetimes. Avoid printing all environment variables or the Spring Environment during debugging because they may contain tokens.
 
-Với production, ưu tiên workload identity phù hợp hạ tầng như Kubernetes auth/JWT/cloud auth hoặc AppRole có kênh phân phối **secret_id** được quản lý. Không sao chép token đọc lab vào container image hoặc manifest deploy. Cấu hình bên ngoài mã nguồn là điều kiện cần, còn policy tối thiểu, TLS và vòng đời credential mới quyết định hệ thống có vận hành đúng hay không.
+In production, prefer platform workload identities such as Kubernetes auth/JWT/cloud auth, or AppRole with a managed **secret_id** delivery channel. Never copy lab read tokens into container images or deployment manifests. Externalized configuration is necessary, while least-privilege policies, TLS, and credential lifecycles determine whether the system operates safely.
 
-## 7. Phạm vi cleanup: hiểu tài nguyên trước khi xóa
+## 7. Cleanup Scope: Understand Resources Before Deleting
 
-Không có một lệnh “dọn lab” duy nhất phù hợp mọi trường hợp. Các tài nguyên do Vault quản lý có phạm vi và ý nghĩa thu hồi khác nhau:
+There is no single "clean up lab" command suitable for every case. Vault-managed resources have different scopes and revocation semantics:
 
-| Tài nguyên | Phạm vi chịu tác động | Có thể phục hồi? | Ghi chú |
+| Resource | Impacted scope | Recoverable? | Notes |
 | --- | --- | --- | --- |
-| Biến môi trường ở shell | Chỉ phiên shell/process liên quan | Có thể cấp lại | Không xóa bản sao trong log, IDE, CI hoặc process đã chạy |
-| Client token | Credential cụ thể và quan hệ token/lease liên quan | Thường phải cấp token mới sau revoke | Không tương đương xóa KV secret |
-| AppRole secret ID | Một khả năng đăng nhập cụ thể | Cấp secret ID mới | Không tự thu hồi mọi token đã login từ trước |
-| KV v2 **delete version** | Version đang được soft-delete | Có thể undelete nếu chưa destroy và theo cấu hình | Metadata và version khác có thể vẫn còn |
-| KV v2 **destroy version** | Dữ liệu của version chỉ định | Không khôi phục bằng undelete | Phạm vi hẹp hơn xóa toàn bộ key |
-| KV v2 **metadata delete** | **Toàn bộ các version** và metadata của một logical key | Không phục hồi qua KV undelete | Phải xác minh chính xác key |
-| **secrets disable** một mount | Toàn bộ dữ liệu và cấu hình engine tại mount | Không dùng làm thao tác dọn key lẻ | Dễ tác động tới nhiều bài và workload |
-| Transit key / PKI CA / PKI role | Khả năng mã hóa/giải mã hoặc phát hành chứng chỉ | Phụ thuộc loại tài nguyên và backup | Có thể gây tác động lâu dài đến ciphertext/chứng chỉ |
-| Docker container dev | Tiến trình và storage dev trong bộ nhớ | Có thể seed lại dữ liệu giả | Không tự xóa các file trên host |
-| Named volume non-dev | Dữ liệu Vault bền vững của volume đó | Cần backup/restore ngoài volume | Xóa volume là tác động lớn |
+| Shell environment variable | Only the affected shell/process | Can be re-issued | Does not erase copies in logs, IDEs, CI, or running processes |
+| Client token | Specific credential and linked token/lease relationships | Usually requires issuing a new token after revocation | Not equivalent to deleting a KV secret |
+| AppRole secret ID | One specific login capability | Issue a new secret ID | Does not automatically revoke previously logged-in tokens |
+| KV v2 **delete version** | Version being soft-deleted | Can be undeleted if not destroyed and policy allows | Metadata and other versions may remain |
+| KV v2 **destroy version** | Data of the specified version | Cannot be recovered via undelete | Narrower scope than deleting the whole key |
+| KV v2 **metadata delete** | **All versions** and metadata of one logical key | Cannot be recovered via KV undelete | Must verify the exact key |
+| **secrets disable** on a mount | All data and engine config at that mount | Never use to clean up individual keys | Easily affects multiple lessons and workloads |
+| Transit key / PKI CA / PKI role | Encryption/decryption or certificate-issuance capability | Depends on resource type and backups | Can have long-term effects on ciphertexts/certificates |
+| Dev Docker container | Dev process and in-memory storage | Mock data can be re-seeded | Does not delete files on the host |
+| Non-dev named volume | Persistent Vault data in that volume | Requires external backup/restore | Deleting a volume has major impact |
 
-**Quy tắc sắp xếp:** Bắt đầu từ tài nguyên hẹp nhất mà bài tạo ra; chỉ mở rộng phạm vi khi người học biết chắc không còn đối tượng khác phụ thuộc. **Prefix logical key** không tự là một mount; không được dùng lệnh **secrets disable** chỉ vì muốn xóa dữ liệu dưới prefix.
+**Ordering rule:** Start from the narrowest resource created by the exercise; widen scope only when you are certain no other consumers depend on it. A **logical key prefix** is not a mount; never run **secrets disable** just to clear data under a prefix.
 
-### 7.1. Hai loại “xóa” dễ bị nhầm của KV v2
+### 7.1. Two Easily Confused Types of KV v2 Deletion
 
-Giả sử key **exercises/cleanup-008/orders/config** có version 1 và version 2:
+Suppose key **exercises/cleanup-008/orders/config** has version 1 and version 2:
 
-- **Soft delete:** đánh dấu một hoặc nhiều version bị xóa; metadata và các version khác vẫn tồn tại, phiên bản soft-deleted có thể undelete theo điều kiện.
-- **Destroy:** phá hủy dữ liệu của version được chọn; không thể lấy lại bằng thao tác undelete.
-- **Delete metadata:** xóa bản ghi metadata và toàn bộ lịch sử version của logical key; đây là thao tác có phạm vi rộng nhất ở mức key.
+- **Soft delete:** marks one or more versions as deleted; metadata and other versions remain, and soft-deleted versions can be undeleted if permitted.
+- **Destroy:** permanently destroys data for selected versions; cannot be recovered via undelete.
+- **Delete metadata:** removes the metadata record and the entire version history of the logical key; this is the broadest key-level operation.
 
-Đọc metadata trước khi quyết định:
+Inspect metadata before deciding:
 
 ~~~bash
 docker compose exec -T vault vault kv metadata get -mount=lab-kv exercises/cleanup-008/orders/config
 ~~~
 
-Với key của **chính bài này**, thao tác soft-delete version hiện tại có dạng:
+For **this lesson's own key**, soft-deleting the latest version looks like:
 
 ~~~bash
-# Chỉ thực hiện trên Vault lab đã xác minh đúng target.
+# Execute only on a lab Vault verified to be the right target.
 docker compose exec -T vault vault kv delete -mount=lab-kv exercises/cleanup-008/orders/config
 ~~~
 
-**kv delete** của KV v2 soft-delete version mới nhất của key; version cũ và metadata vẫn có thể còn. Để phục hồi version bị soft-delete, cần biết số version thật sự và có policy phù hợp. Ví dụ, nếu version 2 vừa bị soft-delete:
+KV v2 **kv delete** soft-deletes the latest version of the key; older versions and metadata can remain. To restore a soft-deleted version, you must know the actual version number and have suitable policy permissions. For example, if version 2 was soft-deleted:
 
 ~~~bash
 docker compose exec -T vault vault kv undelete -versions=2 -mount=lab-kv exercises/cleanup-008/orders/config
 ~~~
 
-Số **2** chỉ là ví dụ. Nếu key đã được ghi lại nhiều lần, phải xem metadata thay vì giả định version bị xóa là 2. Đối với các thao tác **destroy** hoặc **metadata delete**, không có “undelete” tương đương để khôi phục dữ liệu đã phá hủy.
+The number **2** is only an example. If the key was written multiple times, inspect metadata instead of assuming the deleted version was 2. For **destroy** or **metadata delete**, there is no equivalent "undelete" to restore destroyed data.
 
-### 7.2. Khi thật sự cần xóa hoàn toàn một key
+### 7.2. When You Truly Need to Delete a Key Completely
 
-Trong một lab hoàn toàn dành riêng cho bạn, sau khi đã liệt kê và xác nhận **đúng mount**, **đúng key**, **không còn bài khác sử dụng**, có thể xóa metadata và mọi version của **một key** như sau:
+In a lab wholly dedicated to you, after listing and verifying **the exact mount**, **the exact key**, and **that no other lesson uses it**, you can delete metadata and every version of **one key** as follows:
 
 ~~~bash
-# Không chạy khi key/mount có dữ liệu của người hoặc bài khác.
+# Do not run if the key/mount contains data belonging to others or other lessons.
 docker compose exec -T vault vault kv metadata delete -mount=lab-kv exercises/cleanup-008/orders/config
 ~~~
 
-Lệnh này **xóa toàn bộ lịch sử của key đã chỉ định**. Nó khác với **vault kv delete** vốn soft-delete version; sau **metadata delete**, không thể dùng **kv undelete** để lấy lại các version cũ. Dùng lệnh tương tự cho key **orders/db** hoặc **billing/config** chỉ khi các key đó do bài thực hành sở hữu và đã được kiểm kê.
+This command **deletes the entire history of the specified key**. Unlike **vault kv delete** which soft-deletes versions, after **metadata delete** you cannot use **kv undelete** to bring older versions back. Run the same command for **orders/db** or **billing/config** only if those keys belong to this exercise and have been inventoried.
 
-Một thao tác khác là phá hủy **chỉ một số version**:
+Another operation destroys **only specific versions**:
 
 ~~~bash
-# Ví dụ phá hủy version 1: không thể khôi phục bằng undelete.
+# Example destroying version 1: cannot be recovered via undelete.
 docker compose exec -T vault vault kv destroy -versions=1 -mount=lab-kv exercises/cleanup-008/orders/config
 ~~~
 
-Chỉ dùng khi bài tập thật sự yêu cầu chứng minh sự khác nhau giữa **soft delete** và **destroy**. Với mục tiêu thông thường là bỏ hết fixture của bài, xóa metadata của đúng key sau khi kiểm tra phụ thuộc sẽ rõ nghĩa hơn việc gọi destroy nhiều lần cho từng version. Với mục tiêu cho phép quay lại phiên bản trước, **không destroy**.
+Use this only when an exercise explicitly requires demonstrating the difference between **soft delete** and **destroy**. For the normal goal of removing an exercise's fixtures, deleting metadata of the exact key after checking dependencies is clearer than calling destroy repeatedly per version. When the goal is preserving rollback to prior versions, **do not destroy**.
 
-**Thứ tự an toàn:** Dừng các ứng dụng/test đang dùng key → kiểm tra target Vault → ghi lại các key do bài sở hữu → quyết định cần soft delete hay permanent delete → thực hiện từng key → xác minh hậu trạng thái. Không tạo một script dùng wildcard rộng rồi mặc định chạy trên mọi Vault.
+**Safe sequence:** Stop apps/tests using the key → verify target Vault → record keys owned by the exercise → decide soft vs. permanent delete → execute per key → verify post-cleanup state. Never build a script with broad wildcards and run it blindly against any Vault.
 
-### 7.3. Dọn token, AppRole và lease
+### 7.3. Cleaning Up Tokens, AppRoles, and Leases
 
-Trước khi kết thúc bài, nên thu hồi token ứng dụng dành riêng cho bài. Khi token hợp lệ vẫn còn trong **LAB_VAULT_TOKEN** và bạn đã xác nhận đó **không phải root token**, token có thể tự revoke bằng chính credential của nó:
+Before finishing the lesson, revoke the application token issued for the lesson. When a valid token is still in **LAB_VAULT_TOKEN** and you have confirmed it is **not the root token**, it can self-revoke using its own credential:
 
 ~~~bash
-# Bash/zsh: chỉ dùng với token lab của chính bài; biến không được rỗng.
+# Bash/zsh: use only with this lesson's lab token; variable must not be empty.
 docker compose exec -T -e "VAULT_TOKEN=$LAB_VAULT_TOKEN" vault vault token lookup
 docker compose exec -T -e "VAULT_TOKEN=$LAB_VAULT_TOKEN" vault vault token revoke -self
 ~~~
 
-PowerShell dùng **-e "VAULT_TOKEN=$env:LAB_VAULT_TOKEN"** thay vì biến Bash. Nếu biến chưa được cấp hoặc đã rỗng, hãy dừng và kiểm tra thay vì dựa vào token mặc định của container. Sau revoke, token đó không còn được dùng để đọc KV; nếu muốn tiếp tục bài, tạo token mới có policy phù hợp.
+PowerShell uses **-e "VAULT_TOKEN=$env:LAB_VAULT_TOKEN"** instead of Bash variable syntax. If the variable is unset or empty, stop and check rather than falling back to the container's default token. After revocation, that token can no longer read KV; to continue practicing, issue a new token with the right policy.
 
-Nếu một bài khác đã bật AppRole và tạo **secret ID** thử nghiệm, việc secret ID hết hạn, hết lượt dùng hoặc bị thu hồi sẽ ngăn *lần đăng nhập mới* bằng secret ID đó; các **client token đã được phát hành trước đó** có vòng đời riêng. Không giả định xóa AppRole secret ID sẽ tự thu hồi mọi token đã nhận từ AppRole. Muốn dọn một client token cụ thể, dùng quy trình revoke phù hợp với quyền quản trị hoặc cơ chế tự revoke của token.
+If another lesson enabled AppRole and generated a test **secret ID**, expiring, exhausting, or revoking that secret ID prevents *new logins* with that secret ID; **previously issued client tokens** keep their own lifecycles. Do not assume deleting an AppRole secret ID revokes all tokens already obtained from AppRole. To clean up a specific client token, use admin revocation or the token's self-revoke mechanism.
 
-Với secrets engine sinh **dynamic lease** (ví dụ credential database), phải xem **lease_id**, thời hạn và khả năng renew/revoke của tài nguyên được cấp. Một lease có thể liên quan đến tài khoản thực ở hệ thống bên ngoài. Chỉ revoke những lease do bài tạo và đã định danh rõ; tránh lệnh revoke theo prefix rộng trong Vault dùng chung. Dữ liệu KV v2 tĩnh không có dynamic lease để dọn theo cách này.
+For secrets engines producing **dynamic leases** (such as database credentials), inspect the **lease_id**, expiration, and renew/revoke behavior of the issued resource. A lease may correspond to a real account in an external system. Only revoke leases created by your exercise and clearly identified; avoid broad prefix revocations on a shared Vault. Static KV v2 data has no dynamic leases to clean up this way.
 
-### 7.4. Transit và PKI: không xóa khóa vì muốn xóa bản ghi
+### 7.4. Transit and PKI: Do Not Delete Keys Just to Clear Records
 
-**Transit key** có thể là chìa khóa để giải mã ciphertext đã được ứng dụng lưu ở nơi khác. Xóa khóa Transit có thể làm các ciphertext đó không thể giải mã được. Nếu bài chỉ mã hóa một chuỗi giả rồi bỏ ciphertext, thường **không cần** xóa khóa nếu mount thuộc môi trường chia sẻ; trong lab tách biệt có thể dọn cả mount khi chắc chắn không còn dữ liệu cần giải mã. Tránh tự động xóa khóa chỉ vì tên có chữ **test**.
+A **Transit key** may be needed to decrypt ciphertexts stored elsewhere by the application. Deleting a Transit key can render those ciphertexts permanently unreadable. If an exercise only encrypted a mock string and discarded the ciphertext, you usually **do not need** to delete the key if the mount is shared; in an isolated lab, you can clean up the whole mount once sure no data needs decryption. Avoid auto-deleting keys simply because their name contains **test**.
 
-**PKI** còn có nhiều lớp tài nguyên: CA, role, certificate đã cấp, private key người nhận, CRL và TTL. Xóa **PKI role** sẽ ngăn cấp chứng chỉ mới qua role đó, nhưng **không tự làm các chứng chỉ đã cấp hết hiệu lực**. Nếu cần thu hồi chứng chỉ đã phát hành, phải dùng quy trình revoke/CRL của PKI và hiểu việc client kiểm tra thu hồi. Không xóa root CA hoặc toàn bộ PKI mount như bước “dọn tệp tạm” thông thường.
+**PKI** involves even more layers: CA, roles, issued certificates, recipient private keys, CRLs, and TTLs. Deleting a **PKI role** stops new certificates from being issued through that role, yet **does not automatically invalidate already issued certificates**. To revoke an issued certificate, use PKI's revoke/CRL workflow and ensure clients check revocation. Never delete a root CA or an entire PKI mount as routine "temp file cleanup."
 
-**Auth mount** cũng có phạm vi riêng: vô hiệu hóa cả auth method như **approle/** có thể ảnh hưởng nhiều role và workload; dọn một secret ID hoặc một role cụ thể có phạm vi nhỏ hơn. Tách biệt cách dọn cấu hình engine với cách thu hồi credential đang được sử dụng.
+**Auth mounts** also have distinct scope: disabling an entire auth method like **approle/** can affect many roles and workloads; cleaning up one secret ID or one specific role has narrower impact. Keep engine config cleanup separate from revoking active credentials.
 
-### 7.5. Dừng container và volume
+### 7.5. Stopping Containers and Volumes
 
-Với **Vault dev mode** Compose ở mục 3:
+For the **dev-mode Vault** Compose setup in section 3:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lệnh này dừng/xóa container và network của Compose project. Vì dev server trong bài lưu trạng thái Vault trong bộ nhớ, dữ liệu lab bị mất khi tiến trình dev kết thúc. Tuy nhiên lệnh **không tự xóa**:
+This stops and removes the Compose project's container and network. Because the dev server stores Vault state in memory, lab data is cleared when the dev process exits. However, this command does **not automatically delete**:
 
-- File **compose.yaml**, policy HCL, file **.env** trên host.
-- Token/credential đã được in vào terminal, copy sang clipboard hoặc ghi log.
-- Các file truststore, certificate/private key do bài TLS khác tạo.
-- Dữ liệu từ một **dịch vụ khác** hoặc volume được quản lý ngoài Compose project này.
+- Host files such as **compose.yaml**, HCL policies, or **.env** files.
+- Tokens/credentials printed to terminals, copied to the clipboard, or captured in logs.
+- Truststores, certificates/private keys created by separate TLS exercises.
+- Data from **another service** or volumes managed outside this Compose project.
 
-Đối với Vault **non-dev** có named volume hoặc persistent storage, **docker compose down** thường vẫn giữ volume. Tùy project và lựa chọn dọn dẹp, **docker compose down -v** có thể xóa named volumes của project và làm mất dữ liệu bền vững; không dùng tùy chọn **-v** trên hệ thống có dữ liệu cần giữ. Nếu muốn xóa hoàn toàn một lab non-dev, phải kiểm tra tên Compose project, volume và backup trước khi chọn thao tác xóa.
+For **non-dev** Vault with named volumes or persistent storage, **docker compose down** normally preserves volumes. Depending on project setup and cleanup flags, **docker compose down -v** deletes project named volumes and destroys persistent data; never use **-v** where data must be kept. To fully wipe a non-dev lab, verify the Compose project name, volume names, and backups before deleting anything.
 
-**Không sử dụng** lệnh **vault secrets disable lab-kv** như bước mặc định cuối bài nếu mount **lab-kv/** còn chứa key của các bài khác. Lệnh đó loại bỏ *toàn bộ secrets engine tại mount*, không chỉ các key dưới **exercises/cleanup-008/**.
+**Do not run** **vault secrets disable lab-kv** as a routine end-of-lesson step if **lab-kv/** also holds keys from other lessons. That command removes the *entire secrets engine at that mount*, not merely keys under **exercises/cleanup-008/**.
 
-## 8. Quy trình dọn dẹp theo phạm vi đã xác minh
+## 8. Verified-Scope Cleanup Procedure
 
-Một runbook tốt giúp người học trả lời được: *Tài nguyên nào do bài tạo? Những gì sẽ bị ảnh hưởng? Tôi sẽ kiểm tra điều gì sau thao tác?*
+A solid runbook helps learners answer: *Which resources did this exercise create? What will be impacted? What will I verify afterward?*
 
-### 8.1. Bảng sở hữu tài nguyên
+### 8.1. Resource Ownership Table
 
-Trước khi xóa, ghi lại một bảng cho **chính phiên thực hành hiện tại**:
+Before deleting anything, write down a table for **your current practice session**:
 
-| Tài nguyên | Chủ sở hữu trong lab | Cách kiểm tra trước | Hành động phù hợp |
+| Resource | Lab owner | Pre-check command | Appropriate action |
 | --- | --- | --- | --- |
-| **lab-kv/** | Có thể dùng chung nhiều bài | **vault secrets list -detailed** | Giữ mount nếu bài khác dùng |
-| **exercises/cleanup-008/orders/config** | Bài này | **vault kv metadata get** | Soft delete hoặc metadata delete đúng key |
-| **exercises/cleanup-008/orders/db** | Bài này | **vault kv metadata get** | Dọn riêng key |
-| **exercises/cleanup-008/billing/config** | Bài này | **vault kv metadata get** | Dọn riêng key |
-| Policy **cleanup-008-reader** | Bài này, nếu chỉ token của bài dùng | **vault policy read** | Xem xét xóa sau khi token đã revoke |
-| Token **LAB_VAULT_TOKEN** | Phiên lab này | **vault token lookup** bằng token ấy | Revoke token, rồi bỏ biến khỏi shell |
-| Vault dev container | Compose project của lab | **docker compose ps** | **docker compose down** khi kết thúc |
-| File HCL/.env trên host | Thư mục lab | Danh sách file do chính mình tạo | Giữ làm tài liệu hoặc dọn theo mục tiêu |
+| **lab-kv/** | Possibly shared across lessons | **vault secrets list -detailed** | Keep mount if other lessons use it |
+| **exercises/cleanup-008/orders/config** | This lesson | **vault kv metadata get** | Soft delete or metadata delete exact key |
+| **exercises/cleanup-008/orders/db** | This lesson | **vault kv metadata get** | Clean up key individually |
+| **exercises/cleanup-008/billing/config** | This lesson | **vault kv metadata get** | Clean up key individually |
+| Policy **cleanup-008-reader** | This lesson, if only used by its token | **vault policy read** | Consider deleting after token revocation |
+| Token **LAB_VAULT_TOKEN** | This lab session | **vault token lookup** with that token | Revoke token, then unset shell variable |
+| Dev Vault container | Lab Compose project | **docker compose ps** | **docker compose down** when finished |
+| Host HCL/.env files | Lab directory | List of files you created | Keep as reference or remove per goal |
 
-Một mount có thể được chia sẻ, nhưng các logical key của bài đã được đặt trong prefix riêng. **Không tự suy rộng quyền sở hữu từ tên prefix**: nếu có worker khác đồng thời làm trên cùng key, cần phối hợp thay vì dọn khi họ đang sử dụng.
+A mount may be shared, yet this lesson's logical keys sit under a dedicated prefix. **Do not assume broad ownership from a prefix name alone**: if another worker operates on the same keys concurrently, coordinate rather than deleting while active.
 
-### 8.2. Thứ tự cleanup mẫu
+### 8.2. Sample Cleanup Sequence
 
-1. **Ngừng client/test** đang đọc hoặc ghi secret của bài; nếu không, chúng có thể tạo lại version hoặc báo lỗi giữa chừng.
-2. **Xác minh đúng Vault** qua Compose project, trạng thái server, địa chỉ và danh sách mount. Với Vault nhiều namespace, phải xác nhận namespace.
-3. **Xem metadata và version** của từng key trong **exercises/cleanup-008/**; quyết định soft delete hay permanent delete theo mục tiêu.
-4. **Dọn đúng các key của bài**. Không đưa cả **lab-kv/** hay **exercises/** vào thao tác disable rộng.
-5. **Thu hồi token test**. Chỉ dọn policy/auth role khi chắc chắn không còn ứng dụng nào phụ thuộc.
-6. **Đọc lại để xác minh** key/version không còn khả dụng theo kết quả mong đợi và các key ngoài phạm vi vẫn tồn tại.
-7. **Dừng container** khi không cần Vault nữa; xử lý biến môi trường và file cục bộ theo chính sách của lab.
+1. **Stop clients/tests** reading or writing the lesson's secrets; otherwise they may recreate versions or fail mid-run.
+2. **Verify the exact Vault** via Compose project, server status, address, and mount list. On multi-namespace Vaults, confirm the namespace.
+3. **Inspect metadata and versions** of each key in **exercises/cleanup-008/**; choose soft delete or permanent delete according to goal.
+4. **Clean up only the lesson's keys**. Never include all of **lab-kv/** or **exercises/** in a broad disable command.
+5. **Revoke the test token**. Only delete policies/auth roles once sure no apps depend on them.
+6. **Re-read to verify** target keys/versions are gone as expected while out-of-scope keys remain intact.
+7. **Stop the container** when Vault is no longer needed; handle environment variables and local files per lab policy.
 
-Một bài có yêu cầu giữ lịch sử KV để so sánh nên **không** xóa metadata ngay. Khi mục tiêu chỉ là khôi phục một bản trước đó, dùng version/undelete phù hợp thay vì xóa hết key.
+An exercise needing KV history for comparison should **not** delete metadata right away. When the goal is simply restoring an earlier revision, use versioning/undelete rather than wiping the key.
 
-### 8.3. Kiểm tra hậu trạng thái
+### 8.3. Verifying Post-Cleanup State
 
-Sau khi soft-delete hoặc metadata-delete một key, dùng CLI quản trị kiểm tra kết quả:
+After soft-deleting or metadata-deleting a key, verify with the admin CLI:
 
 ~~~bash
 docker compose exec -T vault vault kv get -mount=lab-kv exercises/cleanup-008/orders/config
@@ -576,11 +576,11 @@ docker compose exec -T vault vault kv list -mount=lab-kv exercises/cleanup-008/o
 docker compose exec -T vault vault secrets list -detailed
 ~~~
 
-**Kết quả khác nhau tùy thao tác đã chọn:** Nếu chỉ soft-delete version mới nhất, metadata và version cũ có thể vẫn hiện diện; lệnh list có thể vẫn cho thấy tên key. Nếu metadata đã bị xóa hoàn toàn, tên key không còn như trước và không thể undelete. Điều cần kiểm tra là **đúng phạm vi mong đợi**, không phải mọi lệnh đều trả “not found”.
+**Outcomes depend on the operation chosen:** If only the latest version was soft-deleted, metadata and older versions may remain, and `list` may still show the key name. If metadata was completely deleted, the key name disappears and cannot be undeleted. Verify the **expected scope**, rather than expecting every command to return "not found."
 
-Để chắc chắn không ảnh hưởng ngoài phạm vi, trước khi dọn có thể tạo key giả **exercises/keep-me/config** (nếu bạn thực sự sở hữu nó) rồi xác minh key đó vẫn đọc được sau khi dọn **exercises/cleanup-008/**. Không tạo hoặc sửa key của người khác chỉ để kiểm tra cleanup.
+To confirm nothing out of scope was touched, before cleanup you can create a dummy key **exercises/keep-me/config** (provided you own it) and verify it stays readable after cleaning up **exercises/cleanup-008/**. Never create or modify someone else's key just to test cleanup.
 
-Cuối cùng, bỏ biến token khỏi shell hiện tại:
+Finally, clear the token variable from the current shell:
 
 ~~~bash
 # Bash / zsh
@@ -592,105 +592,105 @@ unset LAB_VAULT_TOKEN
 Remove-Item Env:LAB_VAULT_TOKEN
 ~~~
 
-Thao tác này chỉ xóa biến trong **shell hiện tại**. Nó không xóa credential từng được sao chép vào file, history, log, clipboard hoặc process đã kế thừa biến trước đó. Nếu phát hiện đã dùng token thật trong log, phải thu hồi/rotate token và xử lý bản ghi theo quy trình sự cố, không coi **unset** là đủ.
+This removes the variable only in the **current shell**. It does not erase credentials copied into files, shell history, logs, the clipboard, or child processes that inherited the variable earlier. If a real token ever entered logs, revoke/rotate the token and handle logs per incident procedure—never treat **unset** as sufficient.
 
-## 9. Kiểm thử tích hợp và phòng ngừa chạy nhầm môi trường
+## 9. Integration Testing and Preventing Cross-Environment Accidents
 
-### 9.1. Test fixture phải tự tạo, tự dọn
+### 9.1. Test Fixtures Must Self-Create and Self-Clean
 
-Trong CI, ưu tiên một Vault dev tạm thời bằng **Testcontainers VaultContainer** hoặc container riêng cho mỗi test suite. Mỗi run nên thực hiện:
+In CI, prefer an ephemeral dev Vault via **Testcontainers VaultContainer** or a dedicated container per test suite. Each run should execute:
 
 ~~~mermaid
 flowchart LR
-    Start["Bắt đầu suite"] --> Vault["Tạo Vault test<br/>host/port động"]
-    Vault --> Seed["Bootstrap ci-kv<br/>dữ liệu giả"]
-    Seed --> Policy["Cấp policy + token test"]
+    Start["Suite starts"] --> Vault["Start test Vault<br/>dynamic host/port"]
+    Vault --> Seed["Bootstrap ci-kv<br/>mock data"]
+    Seed --> Policy["Grant policy + test token"]
     Policy --> Execute["VaultTemplate read<br/>negative permissions"]
-    Execute --> Revoke["Revoke token<br/>nếu cần"]
-    Revoke --> Stop["Dọn container<br/>và fixture test"]
+    Execute --> Revoke["Revoke token<br/>if needed"]
+    Revoke --> Stop["Clean up container<br/>and test fixtures"]
 ~~~
 
-Không dùng URL cố định của Vault trên máy lập trình viên làm fallback cho test. Khi test suite thiếu endpoint do container cấp, nó nên **thất bại sớm** thay vì kết nối đến Vault bên ngoài. Dữ liệu test không phụ thuộc vào key, mount hoặc token được tạo thủ công từ phiên học trước.
+Never use a fixed Vault URL on a developer's laptop as a test fallback. When a test suite lacks a container-supplied endpoint, it should **fail fast** instead of reaching out to an external Vault. Test data must not depend on keys, mounts, or tokens created manually in a prior study session.
 
-**Kiểm thử quyền tối thiểu:** token chỉ đọc Orders phải đọc được Orders, không ghi được Orders và không đọc được Billing. Kiểm thử âm bằng root token sẽ không phát hiện đúng lỗi policy.
+**Least-privilege testing:** an Orders read-only token must read Orders, fail to write Orders, and fail to read Billing. Negative testing with a root token fails to catch policy defects.
 
-### 9.2. Checklist kiểm thử có thể tự động hóa
+### 9.2. Automatable Test Checklist
 
-| Ca test | Chuẩn bị | Kỳ vọng |
+| Test case | Setup | Expectation |
 | --- | --- | --- |
-| Seed độc lập | Khởi tạo mount **ci-kv/** và key tổng hợp | Chạy lặp lại trên Vault mới vẫn có dữ liệu dự kiến |
-| Token reader | Policy read đúng API **data/** | **VaultTemplate** đọc được key |
-| Truy cập ngoài quyền | Đọc Billing, ghi Orders bằng token reader | **403** hoặc lỗi quyền tương ứng; không sinh version mới |
-| KV v2 version | Put rồi patch một field | Version mới, các field giữ/đổi như kỳ vọng |
-| Soft delete | Xóa version cụ thể trong fixture | Version bị đánh dấu xóa, metadata vẫn còn |
-| Metadata delete | Xóa đúng một key do test tạo | Key không còn, key đối chứng vẫn nguyên |
-| Token revoke | Thu hồi token test | Request tiếp theo không còn được chấp nhận |
-| Lỗi kết nối | Dừng Vault test | Phân loại connection error, retry có giới hạn |
-| TLS | Chạy test chuyên biệt với CA/SAN khác nhau | CA hoặc hostname sai bị từ chối |
-| Transit/PKI | Seed engine và quyền test riêng | Chỉ thao tác được phép thành công |
+| Independent seed | Initialize **ci-kv/** mount and synthetic keys | Re-running on a fresh Vault produces expected data |
+| Reader token | Read policy on exact **data/** API path | `VaultTemplate` reads the key |
+| Out-of-scope access | Read Billing, write Orders with reader token | **403** or corresponding permission error; no new version created |
+| KV v2 versioning | Put then patch one field | New version created; fields preserved/updated as expected |
+| Soft delete | Delete a specific version in fixture | Version marked deleted; metadata remains |
+| Metadata delete | Delete one test-created key | Key gone; control key remains untouched |
+| Token revoke | Revoke test token | Subsequent requests rejected |
+| Connection error | Stop test Vault | Categorized connection error; bounded retry |
+| TLS | Run dedicated test with mismatched CA/SAN | Wrong CA or hostname rejected |
+| Transit/PKI | Seed dedicated engines and test permissions | Only permitted operations succeed |
 
-Đối với Transit, **ciphertext** giả có thể dùng để kiểm tra encrypt/decrypt khi role cho phép, nhưng test không nên xóa khóa còn cần để giải mã dữ liệu khác. Với PKI, test nên dùng CA/role riêng, tránh dùng CA production hoặc xuất private key vào log.
+For Transit, mock **ciphertext** can test encrypt/decrypt when allowed by role, but tests must not delete keys still required to decrypt other data. For PKI, tests should use isolated CAs/roles, avoiding production CAs or logging private keys.
 
-### 9.3. Ngăn profile production trỏ về lab
+### 9.3. Preventing the Production Profile from Pointing to the Lab
 
-Một profile production hợp lệ phải có những điều kiện cơ bản:
+A valid production profile requires baseline safeguards:
 
-- **HTTPS** với CA và hostname xác minh được; không có chế độ bỏ qua kiểm tra certificate.
-- Endpoint nằm trong nhóm địa chỉ Vault production được quản trị.
-- Danh tính workload được cấp riêng, không dựa trên **LAB_VAULT_TOKEN** hay **dev-root-only**.
-- Mount/key/role và namespace đúng môi trường; không trỏ tới **lab-kv/** hay key **exercises/cleanup-008/**.
-- Secret không tồn tại hoặc token không được phép sẽ gây lỗi có kiểm soát, **không fallback sang local**.
+- **HTTPS** with verifiable CA and hostname; no certificate-verification bypass mode.
+- Endpoint belongs to the governed list of production Vault addresses.
+- Workload identity is provisioned separately, never relying on **LAB_VAULT_TOKEN** or **dev-root-only**.
+- Mount/key/role and namespace match the environment; never point to **lab-kv/** or **exercises/cleanup-008/**.
+- Missing secrets or unauthorized tokens fail cleanly, **never falling back to local**.
 
-Kiểm tra startup trong Spring Boot có thể xác minh scheme, host, mount và auth mode đã cấu hình. Tuy vậy, profile name không phải ranh giới bảo mật duy nhất: policy Vault, TLS, mạng và workload identity vẫn phải kiểm soát độc lập.
+Spring Boot startup validation can verify the configured scheme, host, mount, and auth mode. Even so, profile names are not the sole security boundary: Vault policies, TLS, networking, and workload identity must still be enforced independently.
 
-## 10. Chẩn đoán lỗi thường gặp
+## 10. Common Troubleshooting Matrix
 
-| Hiện tượng | Nguyên nhân có khả năng | Cách kiểm tra |
+| Symptom | Likely cause | How to check |
 | --- | --- | --- |
-| Java **Missing LAB_VAULT_TOKEN** | Chưa cấp token cho process, sai tên env | Cấu hình IDE/test runner, không in giá trị token |
-| **403** khi đọc Orders | Token hết hạn, policy thiếu **data/** hoặc dùng token sai | **vault token lookup**, **vault policy read**, path API |
-| **403** khi Billing | Đúng kỳ vọng với token Orders | Xác nhận test âm đi đúng key |
-| **404** / kết quả null | Key chưa được seed, bị xóa, sai mount/version | **vault kv metadata get** và **kv get** bằng admin lab |
-| Version tăng sau khi chạy lại | **kv put/patch** được gọi thêm lần nữa | Metadata versions, thứ tự seed |
-| Key “đã xóa” vẫn xuất hiện trong list | Chỉ soft-delete version | Xem metadata; cân nhắc mục tiêu cleanup |
-| **kv undelete** không khôi phục | Version bị destroy hoặc metadata đã bị xóa | Xác định thao tác xóa đã dùng |
-| Container dừng nhưng file/token vẫn còn | **compose down** không dọn host environment/file | Kiểm tra thư mục lab, CI log, shell session |
-| CI đọc dữ liệu lạ | Test trỏ nhầm Vault local/shared | Endpoint được inject, Compose project, namespace |
-| **PKIX** hoặc hostname mismatch | JVM chưa tin CA hoặc SAN không khớp URL | Truststore, chain, hostname, TLS scheme |
-| **503** từ Vault | Server sealed/unavailable | Vault status/health, cơ chế unseal |
-| Transit/PKI bị từ chối | Thiếu quyền đúng endpoint hoặc role hạn chế dữ liệu | Policy encrypt/decrypt, PKI issue role |
+| Java **Missing LAB_VAULT_TOKEN** | Token not passed to process, wrong env var name | Check IDE/test runner config without printing token value |
+| **403** reading Orders | Expired token, policy missing **data/**, or wrong token | **vault token lookup**, **vault policy read**, API path |
+| **403** on Billing | Expected with Orders token | Confirm negative test targets the intended key |
+| **404** / null result | Key unseeded, deleted, wrong mount/version | **vault kv metadata get** and **kv get** as lab admin |
+| Version increments after re-run | **kv put/patch** invoked again | Metadata versions, seeding order |
+| "Deleted" key still appears in `list` | Only version was soft-deleted | Inspect metadata; reconsider cleanup goal |
+| **kv undelete** fails to restore | Version was destroyed or metadata was deleted | Identify which deletion command ran |
+| Container stopped yet files/tokens remain | **compose down** does not remove host env/files | Check lab folder, CI logs, shell session |
+| CI reads unexpected data | Test accidentally hit local/shared Vault | Injected endpoint, Compose project, namespace |
+| **PKIX** or hostname mismatch | JVM lacks trusted CA or SAN misses URL | Truststore, chain, hostname, TLS scheme |
+| **503** from Vault | Server sealed/unavailable | Vault status/health, unseal mechanism |
+| Transit/PKI denied | Missing permission on exact endpoint or role constraint | Encrypt/decrypt policy, PKI issue role |
 
-**Không retry vô hạn** với lỗi 403, 404 do key thiếu hoặc lỗi cấu hình truststore. Với lỗi mạng/5xx có thể retry có giới hạn, backoff và quan sát. Các thao tác như cấp chứng chỉ PKI, ghi KV hoặc tạo token không phải lúc nào cũng an toàn khi tự động gửi lại sau timeout mà không biết request đầu đã thành công hay chưa.
+**Never retry infinitely** on 403s, 404s from missing keys, or truststore misconfigurations. Bounded retries with backoff and observability suit transient network/5xx errors. Operations like issuing PKI certificates, writing KV, or creating tokens are not always safe to auto-retry after a timeout without knowing whether the first attempt succeeded.
 
-## 11. Bài tập cuối bài
+## 11. End-of-Lesson Exercises
 
-**Bài A — Tạo dữ liệu tổng hợp có ý nghĩa.** Thiết kế ba key riêng cho Orders, Billing và một worker khác. Dùng **example.invalid**, user demo và token giả. Viết hai phép thử khẳng định dữ liệu có cấu trúc hợp lệ và không cần dịch vụ ngoài lab.
+**Exercise A — Designing Meaningful Synthetic Data.** Design three separate keys for Orders, Billing, and another worker. Use **example.invalid**, demo users, and fake tokens. Write two checks confirming the data has valid structure without requiring services outside the lab.
 
-**Bài B — Cấu hình ngoài mã nguồn.** Tạo profile local gồm URI, mount và logical key; đưa token vào môi trường của process Java. Dùng **VaultTemplate** để đọc một key. Thử bỏ biến token và xác nhận ứng dụng báo thiếu credential thay vì tự dùng root token.
+**Exercise B — Externalizing Configuration.** Create a local profile with URI, mount, and logical key; inject the token into the Java process environment. Use **VaultTemplate** to read a key. Remove the token variable and verify the application reports missing credentials instead of falling back to a root token.
 
-**Bài C — Quyền tối thiểu.** Tạo token read-only cho Orders, thử đọc Billing và ghi Orders. Kết quả mong đợi là bị từ chối. Giải thích vì sao tên key **exercises/cleanup-008/** chưa đủ để tạo ranh giới quyền nếu không có policy đúng API path.
+**Exercise C — Least Privilege.** Issue a read-only token for Orders, then attempt to read Billing and write Orders. Expected result is denial. Explain why naming keys **exercises/cleanup-008/** does not establish a permission boundary without a policy targeting the exact API path.
 
-**Bài D — Ba cách xóa của KV v2.** Trên một key giả hoàn toàn thuộc quyền sở hữu của bạn, so sánh soft delete, undelete và metadata delete. Ghi lại ảnh hưởng lên **kv get**, **kv list**, metadata và khả năng phục hồi. Không thực hiện thử nghiệm destructive trên mount/key dùng chung.
+**Exercise D — Three KV v2 Deletion Modes.** On a mock key you completely own, compare soft delete, undelete, and metadata delete. Record their effects on **kv get**, **kv list**, metadata, and recoverability. Never run destructive experiments on shared mounts or keys.
 
-**Bài E — Dọn token và client.** Dùng token lab kiểm tra TTL, revoke chính token đó, sau đó thử đọc lại. Phân biệt thu hồi client token với việc xóa một KV secret; giải thích trường hợp AppRole secret ID đã dùng nhưng client token vẫn còn hiệu lực.
+**Exercise E — Cleaning Up Tokens and Clients.** Inspect TTL with the lab token, self-revoke that token, then try reading again. Distinguish revoking a client token from deleting a KV secret; explain why a spent AppRole secret ID still leaves an existing client token valid.
 
-**Bài F — Ranh giới Docker.** Dừng Vault dev bằng **docker compose down**. Liệt kê thứ gì mất trong Vault dev, thứ gì còn lại trên host và sự khác biệt nếu Vault được cấu hình storage bền vững trên named volume.
+**Exercise F — Docker Boundaries.** Stop dev Vault with **docker compose down**. List what disappears inside dev Vault, what remains on the host, and how behavior differs if Vault uses persistent storage on a named volume.
 
-**Bài G — Mở rộng Transit/PKI.** Giả sử ciphertext Transit và chứng chỉ PKI được cấp cho một ứng dụng thật. Hãy giải thích vì sao xóa Transit key hoặc root CA không phải thao tác dọn fixture tương đương xóa một key KV giả.
+**Exercise G — Transit/PKI Extension.** Suppose Transit ciphertexts and PKI certificates were issued for a real application. Explain why deleting a Transit key or root CA is not equivalent to deleting a mock KV fixture key.
 
-## 12. Checklist hoàn thành
+## 12. Completion Checklist
 
-- [ ] Dữ liệu mẫu được **tạo mới cho lab**, không sao chép bản ghi hoặc credential thật.
-- [ ] Có mount KV v2 và prefix logical key riêng để nhận diện dữ liệu của bài.
-- [ ] Đã seed, đọc và xem metadata/version bằng Vault CLI; hiểu chạy lại **kv put** tạo version mới.
-- [ ] Các thông số URI/mount/key được đưa ra ngoài code, token được cấp theo môi trường chạy.
-- [ ] Java **VaultTemplate** đọc bằng token có policy tối thiểu; không log nội dung secret.
-- [ ] Biết phân biệt **data/** và **metadata/** trong policy của KV v2.
-- [ ] Hiểu **soft delete**, **destroy version**, **metadata delete** và **secrets disable** có phạm vi khác nhau.
-- [ ] Trước khi dọn, đã xác minh Compose project, Vault endpoint, namespace, mount, key và quyền sở hữu tài nguyên.
-- [ ] Đã thu hồi token lab khi kết thúc và kiểm tra còn file/env/log nào có credential.
-- [ ] Biết **docker compose down** khác với xóa named volume hoặc xóa file trên host.
-- [ ] Không dùng cách dọn KV để suy luận sai về token/lease, Transit key hoặc PKI CA.
-- [ ] CI/test suite có fixture độc lập và không tự fallback sang Vault của staging/production.
+- [ ] Sample data was **created fresh for the lab**, never copied from real records or credentials.
+- [ ] Dedicated KV v2 mount and logical key prefix exist to identify lesson data.
+- [ ] Seeded, read, and inspected metadata/versions via Vault CLI; understand re-running **kv put** creates new versions.
+- [ ] URI/mount/key settings are externalized from code, and tokens are supplied per runtime environment.
+- [ ] Java **VaultTemplate** reads using a least-privilege policy token without logging secret contents.
+- [ ] Know how to distinguish **data/** and **metadata/** in KV v2 policies.
+- [ ] Understand the distinct scopes of **soft delete**, **destroy version**, **metadata delete**, and **secrets disable**.
+- [ ] Before cleanup, verified Compose project, Vault endpoint, namespace, mount, key, and resource ownership.
+- [ ] Revoked the lab token upon completion and checked whether any files/env vars/logs still hold credentials.
+- [ ] Know how **docker compose down** differs from deleting named volumes or deleting host files.
+- [ ] Do not misapply KV cleanup rules to token/lease lifecycles, Transit keys, or PKI CAs.
+- [ ] CI/test suites use independent fixtures and never fall back to staging/production Vaults.
 
-**Kết luận học tập:** Một môi trường Spring Vault tốt cần dữ liệu giả có thể tái tạo, cấu hình được cung cấp lúc chạy và một phạm vi dọn dẹp được mô tả rõ. Khi mỗi lệnh biết chính xác **Vault nào, mount nào, key/version/token nào** chịu tác động, người học có thể thực hành KV, token/lease, Transit và PKI mà không làm lẫn dữ liệu hay quyền truy cập giữa các workload và môi trường.
+**Learning takeaway:** A sound Spring Vault environment needs reproducible mock data, runtime-supplied configuration, and a clearly defined cleanup scope. When every command targets an exact **Vault, mount, key/version, and token**, learners can practice KV, tokens/leases, Transit, and PKI without mixing data or permissions across workloads and environments.

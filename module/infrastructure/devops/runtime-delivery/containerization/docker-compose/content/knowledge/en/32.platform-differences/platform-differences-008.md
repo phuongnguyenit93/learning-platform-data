@@ -1,73 +1,73 @@
-# Khác biệt nền tảng
+# Platform Differences
 
-## Đồng bộ phiên bản Compose trong nhóm và kiểm tra tệp cấu hình dùng chung
+## Standardizing Compose Versions Across a Team and Validating Shared Config Files
 
-Một nhóm có thể cùng lưu **compose.yaml** trong Git nhưng vẫn nhận kết quả khác nhau: máy Linux chạy Docker Engine trực tiếp, macOS/Windows dùng Docker Desktop và một CI runner cài Compose plugin khác phiên bản. Trên máy của người A, **docker compose config** được chấp nhận; máy người B báo cấu hình không được hỗ trợ; còn ở CI, biến môi trường đã nội suy sang giá trị khác, cổng host bị chiếm hoặc bind mount không tìm thấy file.
+A team may commit the exact same **compose.yaml** to Git yet get different results: Linux machines run Docker Engine directly, macOS/Windows run Docker Desktop, and a CI runner has a different Compose plugin version installed. On Person A's machine, **docker compose config** passes; Person B's machine reports an unsupported field; and in CI, environment variables interpolate to different values, host ports collide, or bind mounts fail to locate files.
 
-Bài toán không chỉ là “cả nhóm đều cài Docker”. Cần thống nhất **hợp đồng tương thích** giữa:
+The problem is not simply "everyone has Docker installed." You must align a **compatibility contract** across:
 
-1. **Docker Compose CLI/plugin v2** đọc và chuẩn hóa Compose model.
-2. **Docker Engine/daemon** thực thi container, network, volume và port publishing.
-3. **Nền tảng host** (Linux native, Docker Desktop, WSL2, CI runner), filesystem và shell.
-4. **Tập tệp Compose** (**-f** theo đúng thứ tự), biến nội suy và profile đang dùng.
-5. **Image artifacts** và platform CPU của Docker daemon.
+1. **Docker Compose CLI/plugin v2** reading and normalizing the Compose model.
+2. **Docker Engine/daemon** running containers, networks, volumes, and port publishing.
+3. **Host platform** (native Linux, Docker Desktop, WSL2, CI runner), filesystem, and shell.
+4. **Compose file set** (**-f** in exact order), interpolation variables, and active profiles.
+5. **Image artifacts** and the Docker daemon's CPU platform.
 
-Mục tiêu là để mọi thành viên và pipeline kiểm tra **cùng một cấu hình hiệu lực**, xác định được sai khác do môi trường, tránh cập nhật Compose file theo cách chỉ chạy trên máy một người.
+The goal is for every team member and pipeline to validate **the exact same effective configuration**, isolate environment-driven differences, and avoid updating Compose files in ways that only work on one person's laptop.
 
-Bài thuộc chương **Khác biệt nền tảng**, module **DEVOPS_DOCKER_COMPOSE**. Module hướng dẫn khai báo/vận hành ứng dụng nhiều container bằng service, network, volume, biến môi trường, healthcheck, phụ thuộc và secrets; các stack phát triển hoặc kiểm thử tích hợp cần có tính tái tạo và dễ xử lý sự cố. Trọng tâm ở đây là **đồng bộ công cụ Compose trong nhóm và xác thực cấu hình chung**, không dùng một phiên bản máy cá nhân làm tiêu chuẩn ngầm cho cả dự án.
+This lesson belongs to the **Platform Differences** chapter, **DEVOPS_DOCKER_COMPOSE** module. The module teaches declaring and operating multi-container apps using services, networks, volumes, environment variables, healthchecks, dependencies, and secrets; dev and integration test stacks must be reproducible and straightforward to troubleshoot. The focus here is **aligning Compose tooling across the team and validating shared configurations**, never letting one personal workstation serve as the implicit standard for the whole project.
 
-> **Nguyên tắc:** Commit Compose file vào Git là **điều kiện cần**, không đủ. Phải ghi rõ phiên bản Compose đã kiểm chứng, kiểm tra **docker compose config** với **cùng file set + cùng env nguồn + đúng project**, và thử chạy stack/test trên những môi trường mà nhóm chính thức hỗ trợ.
+> **Principle:** Committing a Compose file to Git is a **necessary condition**, not a sufficient one. Record the verified Compose versions, run **docker compose config** with **the same file set + same env sources + right project**, and test running the stack/tests across every platform the team officially supports.
 
-### 1. Kết quả học tập
+### 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Compose v2 plugin**, **Docker Engine**, **Docker CLI**, **Buildx**, Compose Specification và cú pháp legacy.
-2. Giải thích vì sao **version: "3.8"** ở đầu file không ghim phiên bản Compose đang được sử dụng.
-3. Thiết lập một **compatibility contract** trong nhóm: phiên bản tối thiểu đã test, platform, update cadence và trách nhiệm nâng cấp.
-4. Sử dụng **docker compose version**, **docker version**, **docker context** để xác định môi trường thật.
-5. Kiểm tra một file bằng **docker compose config --quiet**, **--services**, **--images**, **--profiles** và bản model đã render.
-6. Hiểu cách Compose ghép **compose.yaml** với các overrides theo đúng thứ tự **-f**, tránh dùng nhầm tệp được tự nạp.
-7. Phân biệt **.env**, **--env-file**, **env_file**, shell environment và biến **APP_TAG**, **APP_ENV**.
-8. Nhận diện khác biệt Linux/macOS/Windows về path, bind mounts, quyền file, CRLF/LF và case sensitivity.
-9. Xây dựng lab **API Python + Redis + file cấu hình dùng chung**, với overrides cho local dev và CI.
-10. Chạy kiểm tra cấu hình và integration smoke bằng Compose trước khi merge pull request.
-11. Tổ chức kiểm tra thay đổi Compose, image compatibility và rollback khi cập nhật Docker Desktop/Compose plugin.
-12. Chẩn đoán lỗi “chạy máy tôi được”, từ nội suy biến đến network/DNS, bind mount và thiếu feature.
+1. Distinguish **Compose v2 plugin**, **Docker Engine**, **Docker CLI**, **Buildx**, the Compose Specification, and legacy syntax.
+2. Explain why **version: "3.8"** at the top of a file does not pin the active Compose version.
+3. Establish a team **compatibility contract**: tested minimum version, platforms, update cadence, and upgrade ownership.
+4. Use **docker compose version**, **docker version**, and **docker context** to identify the actual environment.
+5. Validate files with **docker compose config --quiet**, **--services**, **--images**, **--profiles**, and rendered models.
+6. Understand how Compose merges **compose.yaml** with overrides in exact **-f** order, avoiding unintended auto-loaded files.
+7. Distinguish **.env**, **--env-file**, **env_file**, shell environment, and **APP_TAG** / **APP_ENV** variables.
+8. Identify Linux/macOS/Windows differences in paths, bind mounts, file permissions, CRLF/LF, and case sensitivity.
+9. Build a lab with **Python API + Redis + shared config file**, featuring overrides for local dev and CI.
+10. Run configuration checks and integration smoke tests via Compose before merging pull requests.
+11. Organize validation of Compose changes, image compatibility, and rollbacks when updating Docker Desktop or Compose plugins.
+12. Diagnose "works on my machine" errors, from variable interpolation to networking/DNS, bind mounts, and missing features.
 
-### 2. Sơ đồ các thành phần thường bị gọi chung là “Docker version”
+### 2. Diagram of Components Often Lumped Together as "Docker Version"
 
 ~~~mermaid
 flowchart TB
-    Git["Repository dùng chung<br/>compose.yaml + overrides + env examples"] --> CLI["docker compose v2 plugin<br/>parse, merge, interpolate, validate"]
+    Git["Shared repository<br/>compose.yaml + overrides + env examples"] --> CLI["docker compose v2 plugin<br/>parse, merge, interpolate, validate"]
     Shell["Shell environment / --env-file"] --> CLI
-    CLI --> Model["Compose model hiệu lực"]
+    CLI --> Model["Effective Compose model"]
     Model --> Engine["Docker Engine / daemon"]
     Engine --> Containers["Services, containers, networks, volumes"]
     Desktop["Host platform<br/>Linux / macOS / Windows / CI"] --> CLI
     Desktop --> Engine
-    Registry["Image registry<br/>manifest amd64/arm64"] --> Engine
+    Registry["Image registry<br/>amd64/arm64 manifests"] --> Engine
 ~~~
 
-Cần phân biệt hai thao tác:
+Distinguish two operations:
 
-- **docker compose config** chủ yếu xử lý cấu hình: đọc files, nội suy biến, merge/normalize và kiểm tra model. Nó không chứng minh Docker daemon có đủ quyền/chỗ trống để chạy app.
-- **docker compose up** điều khiển Engine để tạo containers, volumes và networks; kết quả còn phụ thuộc host, image/platform, disk, cổng và runtime permissions.
+- **docker compose config** primarily processes configuration: reading files, interpolating variables, merging/normalizing, and validating the model. It does not prove the Docker daemon has permissions or disk space to run the app.
+- **docker compose up** drives Engine to create containers, volumes, and networks; outcomes still depend on host, image/platform, disk, ports, and runtime permissions.
 
-**Một Compose YAML parse được nhưng không phải là bằng chứng deploy thành công.** Ngược lại, một service healthy trên máy cá nhân không chứng minh CI/staging chạy đúng khi file set hoặc env bị khác.
+**A parseable Compose YAML is not proof of a successful deployment.** Conversely, a healthy service on a personal laptop does not prove CI/staging will work if the file set or env differs.
 
-### 3. Compose v2 plugin, Engine và Buildx có vòng đời riêng
+### 3. Compose v2 Plugin, Engine, and Buildx Have Separate Lifecycles
 
-| Thành phần | Lệnh kiểm tra | Vai trò |
+| Component | Inspection command | Role |
 |---|---|---|
-| **Docker CLI** | **docker --version** | Client binary giao tiếp với Docker Engine |
-| **Docker Engine** | **docker version** / **docker info** | Server tạo và vận hành container, network, volume |
-| **Compose v2 plugin** | **docker compose version** | CLI đọc model và thực thi Compose workflows |
-| **Buildx** | **docker buildx version** | Build backend/tooling, hữu ích cho multi-platform builds |
-| **Docker context** | **docker context show** / **docker context ls** | Chọn daemon đích (local/Desktop/remote) |
-| **Image manifest** | Registry image metadata | Quyết định image có chạy đúng CPU/OS target không |
+| **Docker CLI** | **docker --version** | Client binary communicating with Docker Engine |
+| **Docker Engine** | **docker version** / **docker info** | Server creating and operating containers, networks, volumes |
+| **Compose v2 plugin** | **docker compose version** | CLI reading the model and executing Compose workflows |
+| **Buildx** | **docker buildx version** | Build backend/tooling, useful for multi-platform builds |
+| **Docker context** | **docker context show** / **docker context ls** | Selects target daemon (local/Desktop/remote) |
+| **Image manifest** | Registry image metadata | Determines whether an image matches the target CPU/OS |
 
-Chạy cùng bộ lệnh trên mọi máy đã được nhóm hỗ trợ:
+Run the same command set on every machine supported by the team:
 
 ~~~bash
 docker --version
@@ -78,15 +78,15 @@ docker context show
 docker context ls
 ~~~
 
-Nếu **docker --version** thành công nhưng **docker info** báo không kết nối được daemon, đó là vấn đề **Engine/context/permission**, không nhất thiết là lỗi Compose schema.
+If **docker --version** succeeds yet **docker info** fails to reach the daemon, that is an **Engine/context/permission** problem, not necessarily a Compose schema error.
 
-**docker compose** (có dấu cách) là giao diện plugin hiện đại. Lệnh **docker-compose** (dấu gạch nối) có thể là legacy Python v1 hoặc một wrapper khác tùy host; không coi hai lệnh cùng phiên bản chỉ vì cùng chữ Compose. Tránh dùng lẫn chúng trong README và pipeline.
+**docker compose** (with a space) is the modern plugin interface. **docker-compose** (hyphenated) may be legacy Python v1 or another wrapper depending on host; never assume both commands share the same version just because both say Compose. Avoid mixing them in READMEs and pipelines.
 
-Trên Docker Desktop, Engine thường nằm trong Linux VM; Compose plugin có thể được cập nhật cùng Desktop. Trên Linux server, Engine và plugin có thể được cài từ packages riêng. Vì thế version trên laptop mới cập nhật **không mặc nhiên bằng** version ở CI hoặc production host.
+On Docker Desktop, Engine usually runs inside the Linux VM; the Compose plugin updates alongside Desktop. On Linux servers, Engine and plugins may come from separate OS packages. Hence a newly updated laptop version **does not automatically equal** the CI or production host version.
 
-### 4. Compose Specification không phải số version: "3.8"
+### 4. The Compose Specification Is Not `version: "3.8"`
 
-Một mẫu cũ thường thấy:
+An older pattern often seen:
 
 ~~~yaml
 version: "3.8"
@@ -95,9 +95,9 @@ services:
     image: example/api:dev
 ~~~
 
-**version** từng được dùng để phân biệt các format lịch sử, nhưng với Compose v2 theo Compose Specification hiện đại, top-level **version** là thuộc tính mang tính tương thích ngược/đã lỗi thời và có thể phát cảnh báo; nó **không ép CLI parser chạy “chế độ Compose 3.8” hay tự cài một Compose version tương ứng**.
+**version** previously distinguished historical formats, yet with Compose v2 following the modern Compose Specification, top-level **version** is a backward-compatibility/obsolete field that can emit warnings; it **does not force the CLI parser into "Compose 3.8 mode" or install a matching Compose version**.
 
-Cấu hình mới nên theo Compose Specification:
+New configurations should follow the Compose Specification:
 
 ~~~yaml
 services:
@@ -105,51 +105,51 @@ services:
     image: example/api:dev
 ~~~
 
-**Tuy nhiên, bỏ dòng version không làm một CLI v2 quá cũ hiểu feature mới.** Một service key hoặc options mới có thể không được plugin cũ hỗ trợ, hoặc được plugin chấp nhận nhưng Engine/runtime không thực thi đúng theo kỳ vọng. Cần hai mức kiểm tra:
+**However, removing the `version` line does not make an overly old v2 CLI understand newer features.** Newer service keys or options may be rejected by older plugins, or accepted by the plugin yet ignored/misbehaved by Engine/runtime. Two check levels are needed:
 
-1. **Model compatibility**: CLI đã parse và chuẩn hóa được cấu hình?
-2. **Runtime compatibility**: Docker Engine/image/host thực sự có chạy được stack với hành vi được yêu cầu?
+1. **Model compatibility**: Did the CLI parse and normalize the configuration?
+2. **Runtime compatibility**: Do the Docker Engine/image/host actually run the stack with the required behavior?
 
-**Không coi câu “file có version 3.8” là pin toolchain.** Ghi pin/test matrix và kiểm thử tự động ở cấp tool khác.
+**Do not treat "the file has `version: 3.8`" as toolchain pinning.** Maintain explicit pins, test matrices, and automated checks at the tooling layer.
 
-### 5. Hợp đồng phiên bản mà nhóm nên công bố
+### 5. Version Contract a Team Should Publish
 
-Tạo một trang hướng dẫn nhóm (nằm trong repo theo quy trình quản lý của tổ chức) với các mục sau:
+Create a team guide page (stored in the repo per organizational process) covering these items:
 
-| Thành phần | Quy tắc nên có | Ví dụ giá trị minh họa |
+| Element | Rule to include | Illustrative example |
 |---|---|---|
-| **Compose CLI tối thiểu** | Phiên bản thấp nhất đã chạy được config + integration test của nhóm | **v2.x** với bản tối thiểu do CI xác minh |
-| **Compose CLI chuẩn cho CI** | Bản cụ thể có thể tái tạo hoặc runner image đã được kiểm soát | Ghi output **docker compose version** |
-| **Docker Engine hỗ trợ** | Những phiên bản thực sự đã thử với Compose file | Ghi output **docker version** |
-| **OS/arch** | Linux/Windows/macOS và loại Linux containers được hỗ trợ | Linux amd64; Desktop amd64/arm64 |
-| **Build tool** | Buildx/buildkit, image platform và registry | Ghi buildx version + manifest |
-| **Syntax contract** | Các Compose features nhóm được phép dùng | healthcheck, depends_on, long bind syntax |
-| **Upgrade policy** | Ai nâng và kiểm thử, cách rollback | Cập nhật theo PR, CI test trước rollout |
-| **Fallback** | Hướng xử lý khi máy không tương thích | Nâng plugin đúng nguồn/pin môi trường dev |
+| **Minimum Compose CLI** | Lowest version tested with the team's config + integration tests | **v2.x** with CI-verified minimum |
+| **Standard CI Compose CLI** | Specific reproducible version or controlled runner image | Record **docker compose version** output |
+| **Supported Docker Engine** | Versions actually tested with Compose files | Record **docker version** output |
+| **OS/arch** | Supported Linux/Windows/macOS and Linux container modes | Linux amd64; Desktop amd64/arm64 |
+| **Build tool** | Buildx/buildkit, image platforms, and registry | Record buildx version + manifests |
+| **Syntax contract** | Compose features the team is permitted to use | healthcheck, depends_on, long bind syntax |
+| **Upgrade policy** | Who upgrades and tests, plus rollback procedure | Upgrade via PR, CI tests before rollout |
+| **Fallback** | How to handle incompatible machines | Upgrade plugin from official source / pin dev environment |
 
-**Không bịa một số phiên bản “latest” làm chuẩn.** Dùng phiên bản đã được CI và các máy mục tiêu kiểm thử, ghi ngày kiểm chứng và lịch cập nhật. Ví dụ “v2.x” trong bảng là **nhóm phiên bản**, chưa phải hợp đồng cụ thể: trong dự án thật phải điền **phiên bản tối thiểu và phiên bản CI chính xác** dựa trên kết quả test.
+**Do not invent "latest" as a standard version.** Use versions verified by CI and target machines, noting verification dates and upgrade schedules. "v2.x" in the table is a **version family**, not a concrete contract: in a real project, fill in the **exact minimum and CI versions** backed by test results.
 
-**Ghim phiên bản ứng dụng Docker Engine khác với ghim Compose plugin.** Đừng tự cập nhật Engine trên production ngay khi một laptop nâng Docker Desktop. Thay đổi runtime cần kiểm tra networking, storage, security và backup theo chính sách hạ tầng.
+**Pinning Docker Engine versions differs from pinning the Compose plugin.** Never upgrade production Engine immediately just because one laptop upgraded Docker Desktop. Runtime upgrades require checking networking, storage, security, and backups per infrastructure policy.
 
-### 6. Cập nhật plugin khi một thành viên bị lỗi unsupported field
+### 6. Updating the Plugin When One Member Hits an Unsupported Field
 
-Khi **docker compose config** trên máy A báo lỗi về trường cấu hình mà CI chấp nhận:
+When **docker compose config** on Machine A fails on a field accepted by CI:
 
-1. Đối chiếu **docker compose version** của máy A và CI.
-2. Xác minh cùng cú pháp **docker compose** chứ không vô tình dùng **docker-compose** legacy.
-3. Kiểm tra A dùng đúng repo revision, đúng **-f** và env inputs.
-4. Xác định key/feature đó có nằm trong Compose Specification được toolchain mục tiêu hỗ trợ không.
-5. Nếu CLI quá cũ, nâng qua **nguồn cài đặt chính thức hoặc package manager được tổ chức duyệt**, đúng OS/arch, không tải binary tùy tiện.
-6. Nếu feature không chạy trên runtime/host đích, cần lựa chọn khác hoặc thay đổi support matrix.
-7. Chạy lại **config** và smoke test, không chỉ ngừng ở việc CLI hết báo lỗi.
+1. Compare **docker compose version** between Machine A and CI.
+2. Verify both use **docker compose** rather than accidentally invoking legacy **docker-compose**.
+3. Check Machine A uses the exact repo revision, exact **-f** flags, and env inputs.
+4. Check whether that key/feature belongs to the Compose Specification supported by the target toolchain.
+5. If the CLI is too old, upgrade via **official installation sources or organization-approved package managers** for the right OS/arch; never download unverified binaries.
+6. If the feature does not run on the target runtime/host, pick an alternative or adjust the support matrix.
+7. Re-run **config** and smoke tests; never stop just because CLI errors disappear.
 
-**Không sửa bằng cách chèn lại version: "3.8"**: dòng đó không hạ cấp một plugin mới về parser cũ, cũng không biến plugin cũ thành mới.
+**Do not "fix" it by re-inserting `version: "3.8"`**: that line neither downgrades a new plugin to an old parser nor upgrades an old plugin.
 
-**Không đòi mọi máy nâng cùng ngày vào một phiên bản chưa qua test** nếu điều đó gây gián đoạn dự án hoặc production. Đường nâng cấp cần có tương thích ngược, release notes, test coverage và phương án rollback tool.
+**Do not force every machine to upgrade the same day to an untested version** if doing so risks project disruption or production stability. Upgrade paths need backward compatibility, release notes, test coverage, and tool rollback options.
 
-### 7. Một Compose model gồm những đầu vào nào?
+### 7. What Inputs Make Up a Compose Model?
 
-Giả sử nhóm chạy:
+Suppose the team runs:
 
 ~~~bash
 docker compose \
@@ -159,39 +159,39 @@ docker compose \
   config
 ~~~
 
-Cấu hình hiệu lực phụ thuộc vào:
+The effective configuration depends on:
 
-- Nội dung **compose.yaml** ở commit đang checkout.
-- Nội dung **compose.dev.yaml** và **thứ tự file -f**.
-- Giá trị nội suy lấy từ **shell environment**, **--env-file** hoặc nguồn mặc định theo quy tắc của Compose.
-- Project directory, đường dẫn tương đối và file sources được resolve.
-- Những services/profiles/targets do lệnh hoặc CLI flags chọn.
-- Phiên bản Compose plugin xử lý các syntax/options đó.
+- Contents of **compose.yaml** at the checked-out commit.
+- Contents of **compose.dev.yaml** and **the order of `-f` files**.
+- Interpolated values from the **shell environment**, **--env-file**, or defaults per Compose rules.
+- Project directory, relative paths, and resolved file sources.
+- Services/profiles/targets selected by command or CLI flags.
+- The Compose plugin version processing those syntaxes/options.
 
-**Cùng nội dung compose.yaml nhưng khác --env-file hoặc khác override có thể tạo ra stack hoàn toàn khác.** Vì vậy phải chuẩn hóa **lệnh config/up đầy đủ**, không chỉ ghi “chạy docker compose up”.
+**Identical `compose.yaml` contents with a different `--env-file` or override can produce a completely different stack.** Standardize the **full config/up command**, rather than merely writing "run docker compose up."
 
-### 8. Khi không chỉ định -f, file nào được chọn?
+### 8. When `-f` Is Omitted, Which Files Are Selected?
 
-Trong workflow mặc định, Compose tìm file chính theo tên được hỗ trợ như **compose.yaml**, và có thể nạp file override mặc định **compose.override.yaml** nếu tồn tại. Một số tên legacy **docker-compose.yml**/**docker-compose.override.yml** cũng có cơ chế tương thích.
+In default workflows, Compose looks for main files by supported names such as **compose.yaml**, and may load a default override file **compose.override.yaml** if present. Legacy names **docker-compose.yml**/**docker-compose.override.yml** also have compatibility handling.
 
-Điều cần tránh:
+Pitfalls to avoid:
 
-- Thành viên A tạo **compose.override.yaml** riêng để publish ports rồi không commit, khiến A có cấu hình khác cả nhóm.
-- Thành viên B chạy không có **-f** ở một working directory khác, Compose chọn project/file khác.
-- CI dùng **-f compose.yaml** tường minh nên không nạp override mặc định; kết quả khác local.
-- Một file **compose.dev.yaml** được tưởng là tự nạp, nhưng thực tế phải chỉ định bằng **-f**.
+- Member A creates a personal **compose.override.yaml** to publish ports without committing it, giving A a different config from the rest of the team.
+- Member B runs without **-f** from another working directory, picking up a different project/file.
+- CI passes **-f compose.yaml** explicitly and skips default overrides, yielding results different from local.
+- Someone assumes **compose.dev.yaml** loads automatically, when in fact it must be specified with **-f**.
 
-**Chính sách đơn giản cho dự án nhiều môi trường:** Chọn explicit file list:
+**Simple policy for multi-environment projects:** Pick an explicit file list:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml config
 ~~~
 
-và lặp lại **đúng cùng thứ tự** ở **up**, **ps**, **logs**, **down**. Không dựa vào một tệp override không được quản lý hoặc đường dẫn project ngầm.
+and repeat **in the exact same order** across **up**, **ps**, **logs**, and **down**. Do not rely on unmanaged override files or implicit project paths.
 
-### 9. Thứ tự merge và phạm vi kết quả
+### 9. Merge Order and Scope of Resulting Config
 
-Ví dụ base:
+Base example:
 
 ~~~yaml
 services:
@@ -213,21 +213,21 @@ services:
       - "127.0.0.1:18081:8000"
 ~~~
 
-Với lệnh:
+With:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml config
 ~~~
 
-Model hiệu lực có **LOG_LEVEL=debug**, vẫn giữ **APP_ENV=common**, và có host port của dev. Khi ghép Compose files, **các mappings** thường được merge theo keys, **scalar values** có thể bị override; **lists** tùy thuộc ngữ nghĩa Compose (một số được nối hoặc xử lý theo uniqueness). Không suy rằng mọi trường list đều tự “thay thế toàn bộ”.
+The effective model has **LOG_LEVEL=debug**, preserves **APP_ENV=common**, and includes the dev host port. When merging Compose files, **mappings** typically merge by keys, **scalar values** can be overridden, and **lists** follow Compose-specific merge semantics (some append or deduplicate by uniqueness). Do not assume every list field simply "replaces the whole list."
 
-**Với ports, volumes và environment phải đọc model sau merge.** Một override có thể **bổ sung** published port ngoài ý muốn thay vì xóa port trong base; bảo mật và CI isolation có thể khác điều bạn nghĩ.
+**Always inspect the merged model for `ports`, `volumes`, and `environment`.** An override may unexpectedly **append** a published port rather than removing one from base; security and CI isolation may differ from your expectations.
 
-**Quy tắc của lab:** Base **không publish API port**; file dev mới thêm port. File CI chỉ thêm test runner. Nhờ vậy không phải dùng cơ chế xóa port giữa các môi trường.
+**Lab rule:** Base **does not publish the API port**; the dev file adds the port. The CI file adds only the test runner. That avoids needing to strip ports across environments.
 
-### 10. Đường dẫn tương đối khi ghép nhiều Compose files
+### 10. Relative Paths When Merging Multiple Compose Files
 
-Với lệnh:
+With:
 
 ~~~bash
 docker compose \
@@ -236,92 +236,92 @@ docker compose \
   config
 ~~~
 
-những đường dẫn tương đối trong tập file Compose thông thường được resolve theo **base/project directory gắn với file Compose đầu tiên**, không đơn giản mỗi path relative với chính file override. Vì thế:
+relative paths across the merged Compose files usually resolve against **the base/project directory associated with the first Compose file**, not relative to each override file. Therefore:
 
 ~~~yaml
 volumes:
   - ./config/message.txt:/app/config/message.txt:ro
 ~~~
 
-cần được kiểm tra theo thư mục gốc đã chọn.
+must be checked against the chosen root directory.
 
-Các lỗi hay gặp:
+Common mistakes:
 
-- Người làm việc từ một thư mục khác dùng **-f** đường dẫn tuyệt đối nhưng **--env-file** tương đối theo vị trí khác.
-- Di chuyển file override sang folder mới mà tưởng **./** tự theo folder của override.
-- Docker Desktop Windows chuyển đổi đường dẫn host với quy tắc path của platform; path cuối cùng không tồn tại ở Docker daemon host.
-- Bind mount một **file không tồn tại** bằng short syntax có thể tạo thư mục hoặc gây lỗi theo cú pháp/engine, làm ứng dụng nhìn thấy directory thay vì file mong đợi.
+- Working from a different directory with an absolute **-f** path yet a relative **--env-file** path from somewhere else.
+- Moving an override file into a new folder assuming **./** follows the override's folder.
+- Windows Docker Desktop translating host paths per platform rules, leaving a final path nonexistent on the Docker daemon host.
+- Bind-mounting a **missing file** via short syntax, creating an empty directory or erroring depending on syntax/engine so the app sees a directory instead of the expected file.
 
-**Preflight bắt buộc:** Đọc **docker compose config** và xác minh **source paths thực**. Đối với mount file quan trọng, có thể dùng long syntax và **bind.create_host_path: false** khi phiên bản Compose hỗ trợ; điều đó làm lỗi path thiếu rõ ràng hơn thay vì tự tạo thư mục.
+**Mandatory preflight:** Read **docker compose config** and verify **actual source paths**. For critical file mounts, use long syntax with **bind.create_host_path: false** when supported by your Compose version; missing paths fail clearly instead of auto-creating directories.
 
-### 11. .env, --env-file và env_file không giống nhau
+### 11. `.env`, `--env-file`, and `env_file` Are Not the Same
 
-| Cơ chế | Vai trò | Ví dụ |
+| Mechanism | Role | Example |
 |---|---|---|
-| **Shell environment** | Cấp giá trị nội suy khi CLI chạy; có thể ưu tiên hơn env file | **APP_TAG=dev** |
-| **.env** mặc định | Cấp giá trị nội suy theo quy tắc project/CLI | **APP_ENV=development** |
-| **--env-file env/dev.env** | Chọn tệp dùng cho nội suy của Compose CLI | Lệnh local dev |
-| **services.api.env_file** | Cấp biến môi trường vào **container** khi tạo service | **DATABASE_HOST=db** |
-| **services.api.environment** | Khai báo biến runtime container, có thể nội suy từ CLI | **APP_ENV: "\${APP_ENV}"** |
-| **Compose secrets** | Cấp tài nguyên secret cho đúng service | File secret/secret provider |
+| **Shell environment** | Provides interpolation values when CLI runs; can override env files | **APP_TAG=dev** |
+| Default **.env** | Provides interpolation values per project/CLI rules | **APP_ENV=development** |
+| **--env-file env/dev.env** | Selects file for Compose CLI interpolation | Local dev command |
+| **services.api.env_file** | Injects environment variables into the **container** on creation | **DATABASE_HOST=db** |
+| **services.api.environment** | Sets container runtime variables; may use CLI interpolation | **APP_ENV: "${APP_ENV}"** |
+| **Compose secrets** | Supplies secret resources to specific services | Secret files / secret providers |
 
-**Một giá trị shell export có thể override giá trị bạn mong đợi từ --env-file.** Bởi vậy ngay cả khi repo đã commit **env/dev.env**, hai developers vẫn có thể render **APP_TAG/APP_ENV** khác nhau nếu terminal có biến trùng tên.
+**An exported shell variable can override values you expected from `--env-file`.** Thus even when `env/dev.env` is committed, two developers may render different **APP_TAG/APP_ENV** values if their terminals hold identically named variables.
 
-**.env không phải secret vault.** Không commit DB password, registry token hoặc cloud credential vào env files công khai. **docker compose config** thường hiển thị giá trị đã nội suy; tránh đưa output đầy đủ vào logs công khai khi có thông tin nhạy cảm.
+**.env is not a secret vault.** Never commit DB passwords, registry tokens, or cloud credentials to public env files. **docker compose config** normally prints interpolated values; avoid dumping full output to public logs when sensitive values are present.
 
-### 12. Shell khác nhau trên Linux, macOS và Windows
+### 12. Shell Differences on Linux, macOS, and Windows
 
-Dùng lệnh Compose explicit **--env-file** là cách giảm phụ thuộc vào syntax đặt biến ở từng shell.
+Using explicit **--env-file** in Compose commands reduces reliance on per-shell variable syntax.
 
-| Mục tiêu | Bash/Zsh | PowerShell |
+| Goal | Bash/Zsh | PowerShell |
 |---|---|---|
-| Xem Compose version | **docker compose version** | Giống nhau |
-| Đặt biến tạm | **export APP_TAG=dev** | **$env:APP_TAG = "dev"** |
-| Xóa biến khỏi shell | **unset APP_TAG** | **Remove-Item Env:APP_TAG** |
-| Gọi HTTP local | **curl -fsS URL** | **Invoke-RestMethod -Uri URL** |
-| Gán project name | **-p team-dev** | Giống nhau |
-| Chọn env file | **--env-file env/dev.env** | Giống nhau |
+| Check Compose version | **docker compose version** | Same |
+| Set temporary variable | **export APP_TAG=dev** | **$env:APP_TAG = "dev"** |
+| Unset shell variable | **unset APP_TAG** | **Remove-Item Env:APP_TAG** |
+| Call local HTTP | **curl -fsS URL** | **Invoke-RestMethod -Uri URL** |
+| Set project name | **-p team-dev** | Same |
+| Select env file | **--env-file env/dev.env** | Same |
 
-**PowerShell có thể dùng alias curl cho Invoke-WebRequest** trên một số hệ thống, nên những ví dụ dựa trên flags **curl -fsS** không nhất thiết chạy y hệt. Bài lab cung cấp lệnh **Invoke-RestMethod** khi kiểm thử trên PowerShell.
+**PowerShell may alias `curl` to `Invoke-WebRequest`** on some systems, so examples relying on **`curl -fsS`** flags may not behave identically. The lab provides **`Invoke-RestMethod`** commands when testing in PowerShell.
 
-Trên Windows CMD, syntax gán biến khác nữa (**set APP_TAG=dev**). Trong team docs, nên ghi chính xác shell được hỗ trợ hoặc tránh yêu cầu người dùng export nhiều biến bằng cách dùng **--env-file**.
+On Windows CMD, variable assignment syntax differs again (**set APP_TAG=dev**). In team docs, state exactly which shells are supported or avoid asking users to export multiple variables by using **--env-file**.
 
-### 13. Khác biệt filesystem và quyền file
+### 13. Filesystem and Permission Differences
 
-| Chủ đề | Linux Engine native | Docker Desktop macOS/Windows | Hệ quả cho Compose |
+| Topic | Native Linux Engine | Docker Desktop macOS/Windows | Impact on Compose |
 |---|---|---|---|
-| **Bind mount** | File host chia sẻ trực tiếp theo path Engine thấy | Thường qua lớp VM/file sharing | Performance, permissions và path translation có thể khác |
-| **Case sensitivity** | Thường phân biệt chữ hoa/thường | Host filesystem có thể không phân biệt mặc định | **Message.txt** khác **message.txt** trong Linux container |
-| **UID/GID** | Liên hệ với user namespace và host permissions | Qua lớp virtualized file sharing | Non-root container có thể bị Permission denied khác nhau |
-| **Line ending** | LF phổ biến | Git checkout có thể tạo CRLF | Shell scripts với shebang Linux có thể lỗi nếu CRLF |
-| **Symlinks** | Theo host filesystem/daemon path | Qua cơ chế chia sẻ của Desktop/WSL | Có thể trỏ ngoài path dự định |
-| **Performance** | Bind mount local thường nhanh | Bind mount lớn có thể chậm khi đi qua VM boundary | Dev hot reload và node_modules có thể cần điều chỉnh |
-| **Named volume** | Được Docker quản lý trong daemon data-root | Thường nằm trong Linux VM Docker | Không tìm named volume như thư mục host thông thường |
-| **host.docker.internal** | Không luôn có mặc định ở Linux native | Thường được Desktop cung cấp | Không dùng thay cho **service DNS** giữa containers |
+| **Bind mounts** | Host files shared directly by Engine-visible path | Usually crosses VM/file-sharing layer | Performance, permissions, and path translation can differ |
+| **Case sensitivity** | Usually case-sensitive | Host filesystem may be case-insensitive by default | **Message.txt** differs from **message.txt** inside Linux containers |
+| **UID/GID** | Tied to user namespaces and host permissions | Passes through virtualized file-sharing layer | Non-root containers may encounter differing Permission denied errors |
+| **Line endings** | LF common | Git checkout may produce CRLF | Shell scripts with Linux shebangs may fail if CRLF |
+| **Symlinks** | Follows host filesystem/daemon paths | Goes through Desktop/WSL sharing mechanism | May point outside intended path |
+| **Performance** | Local bind mounts typically fast | Large bind mounts can slow across VM boundary | Dev hot reload and node_modules may need adjustments |
+| **Named volumes** | Managed by Docker inside daemon data-root | Usually reside inside Docker's Linux VM | Do not look for named volumes as normal host folders |
+| **host.docker.internal** | Not always present by default on native Linux | Typically provided by Desktop | Never use in place of **service DNS** between containers |
 
-**Ưu tiên service names** như **api**, **cache**, **db** thay vì hardcode container IP hoặc **host.docker.internal** cho giao tiếp container-to-container. Dùng named volumes cho dữ liệu DB và bind mount thư mục source/config có chủ đích.
+**Prefer service names** like **api**, **cache**, and **db** instead of hardcoding container IPs or **host.docker.internal** for container-to-container traffic. Use named volumes for DB data and intentional bind mounts for source/configs.
 
-**Không dùng chmod 777 hoặc privileged để “sửa cho chạy đa nền tảng”.** Xác định UID/GID, quyền nguồn mount và Docker Desktop/WSL file sharing rồi sửa đúng phạm vi.
+**Never use `chmod 777` or `privileged` to "make it cross-platform."** Identify UID/GID, mount source permissions, and Docker Desktop/WSL file sharing, then fix within scope.
 
-### 14. Windows CRLF, Linux container và case-sensitive path
+### 14. Windows CRLF, Linux Containers, and Case-Sensitive Paths
 
-Ví dụ repository có:
+Example repository:
 
 ~~~text
 scripts/start.sh
 config/message.txt
 ~~~
 
-Nếu trên Windows Git checkout tạo **CRLF** cho một shell script có shebang:
+If a Windows Git checkout produces **CRLF** for a shell script with a shebang:
 
 ~~~bash
 #!/bin/sh
 echo "start"
 ~~~
 
-container Linux có thể báo lỗi kiểu **/bin/sh^M** hoặc **exec format/permission** tùy cách chạy, mặc dù script trông đúng trên editor.
+a Linux container can report **/bin/sh^M** or **exec format/permission** errors depending on invocation, even though the script looks clean in an editor.
 
-Một gợi ý quản trị repository là **Git attributes** phù hợp:
+A repository-management suggestion is proper **Git attributes**:
 
 ~~~gitattributes
 *.sh text eol=lf
@@ -330,26 +330,26 @@ Một gợi ý quản trị repository là **Git attributes** phù hợp:
 Dockerfile text eol=lf
 ~~~
 
-Đây là **mẫu chính sách**, cần áp dụng qua PR và kiểm tra tương thích toolchain của repository; không tự thay đổi line endings toàn bộ repo khi chưa đánh giá.
+This is a **policy template** that should be applied via PR after checking repository toolchain compatibility; do not rewrite line endings across an entire repo unexamined.
 
-Trên Linux container, **/app/config/message.txt** và **/app/config/Message.txt** là hai đường dẫn khác nhau. Nếu host Windows/macOS filesystem không phân biệt hoa/thường, một sai sót có thể không lộ cho đến CI Linux. CI validation/build trên Linux là phương pháp phát hiện hiệu quả, nhưng **không loại bỏ nhu cầu thử workload trên platform được hỗ trợ khác**.
+Inside a Linux container, **/app/config/message.txt** and **/app/config/Message.txt** are two distinct paths. If a Windows/macOS host filesystem is case-insensitive, a casing bug can stay hidden until Linux CI. Running CI validation/builds on Linux catches this effectively, yet **does not eliminate testing workloads on other supported platforms**.
 
-### 15. Network và localhost không đồng nghĩa ở mọi vị trí
+### 15. Networks and `localhost` Are Not Identical Everywhere
 
-Một host publish:
+With host publishing:
 
 ~~~yaml
 ports:
   - "127.0.0.1:18081:8000"
 ~~~
 
-thì trên **chính Docker host**, HTTP client có thể gọi **127.0.0.1:18081**. Trong API container, **127.0.0.1:8000** là loopback của **container**, không phải host.
+on the **Docker host itself**, an HTTP client can call **127.0.0.1:18081**. Inside the API container, **127.0.0.1:8000** is the **container's** loopback, not the host's.
 
-Giữa hai containers trên cùng Compose network, gọi **api:8000** hoặc **cache:6379** bằng Docker service DNS. Đừng hardcode địa chỉ IP container được cấp ở lần chạy trước.
+Between two containers on the same Compose network, call **api:8000** or **cache:6379** via Docker service DNS. Never hardcode a container IP assigned during a previous run.
 
-Trên Docker Desktop, host listener có thể được chuyển qua VM; local host access thường được hỗ trợ nhưng phải kiểm tra firewall/port conflict. Remote Docker context khiến **host loopback là của daemon host**, không phải laptop chạy CLI; đừng suy một URL localhost luôn có cùng đích trên mọi môi trường.
+On Docker Desktop, host listeners can be forwarded through the VM; local host access typically works yet requires checking firewalls/port conflicts. A remote Docker context means **host loopback belongs to the daemon host**, not the CLI laptop; never assume a `localhost` URL hits the same destination everywhere.
 
-### 16. Khung kiểm tra trước khi bắt đầu lab
+### 16. Pre-Lab Verification Framework
 
 ~~~text
 1. docker compose version
@@ -364,27 +364,27 @@ Trên Docker Desktop, host listener có thể được chuyển qua VM; local ho
 10. Cleanup correct project, no destructive volume removal on shared systems
 ~~~
 
-**Không chỉ test “có thể parse một file”.** Một cùng repo có thể có nhiều tổ hợp Compose: default, dev, CI, staging, production hoặc profiles. Mỗi tổ hợp mà nhóm thực sự sử dụng phải được validate theo file set và env riêng.
+**Do not test only "whether one file parses."** A single repo can have many Compose combinations: default, dev, CI, staging, production, or profiles. Each combination the team actually uses must be validated with its own file set and env.
 
-Phần tiếp theo xây dựng một project có thể dùng lại cho local và CI để biến checklist thành phép kiểm chứng cụ thể.
+The next section builds a project reusable for both local dev and CI to turn this checklist into concrete verification.
 
-### 17. Lab: cùng một Compose base cho local dev và CI
+### 17. Lab: One Shared Compose Base for Local Dev and CI
 
-Ta sẽ tạo một project **team-compose-portability** gồm:
+We will create a **team-compose-portability** project containing:
 
-| Thành phần | Vai trò | Chạy ở môi trường nào |
+| Component | Role | Where it runs |
 |---|---|---|
-| **cache** | Redis, có healthcheck, giữ dữ liệu trong named volume | Base: dev và CI |
-| **api** | Python HTTP API, kiểm tra Redis và file cấu hình được bind mount | Base: dev và CI |
-| **smoke** | One-shot test từ Docker network, trả exit code khi kiểm tra thất bại | Chỉ trong CI override |
-| **compose.dev.yaml** | Publish API lên host loopback qua port cấu hình | Chỉ local dev |
-| **compose.ci.yaml** | Thêm smoke test runner, không publish API host port | Chỉ CI |
-| **env/dev.env, env/ci.env** | Metadata không bí mật dùng cho nội suy | Mỗi workflow một env file |
-| **config/message.txt** | Một file dùng chung với case/path cố định | Cả dev và CI |
+| **cache** | Redis with healthcheck, storing data in a named volume | Base: dev and CI |
+| **api** | Python HTTP API checking Redis and a bind-mounted config file | Base: dev and CI |
+| **smoke** | One-shot test on the Docker network, returning non-zero exit code on failure | CI override only |
+| **compose.dev.yaml** | Publishes API on host loopback via configurable port | Local dev only |
+| **compose.ci.yaml** | Adds smoke test runner, no published API host port | CI only |
+| **env/dev.env, env/ci.env** | Non-secret metadata for interpolation | One env file per workflow |
+| **config/message.txt** | Shared file with fixed case/path | Both dev and CI |
 
-Lab không dùng Docker socket mount, không publish Redis ra host và không chứa secret thật. Các file Compose có thể được commit vào Git để tất cả các máy dùng cùng cấu hình.
+The lab does not mount the Docker socket, does not publish Redis to the host, and contains no real secrets. All Compose files can be committed to Git so every machine uses identical configurations.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 team-compose-portability/
@@ -403,13 +403,13 @@ team-compose-portability/
     └── app.py
 ~~~
 
-**Chạy các lệnh từ thư mục team-compose-portability.** Nếu máy dùng Docker context từ xa, các bind mount phải tồn tại ở **filesystem mà daemon thực sự có thể truy cập**, không phải đương nhiên từ máy chạy CLI. Lab phù hợp nhất với local Engine hoặc Docker Desktop đã bật filesystem sharing.
+**Run commands from the `team-compose-portability` directory.** If using a remote Docker context, bind mounts must exist on the **filesystem actually accessible by the daemon**, not automatically on the CLI machine. The lab works best with a local Engine or Docker Desktop with file sharing enabled.
 
-### 18. Kiểm tra điều kiện lab và repository checkout
+### 18. Lab Prerequisites and Repository Checkout
 
-Cần Docker Engine đang chạy, Compose plugin v2 hiện đại có hỗ trợ **long bind syntax** và **bind.create_host_path**, CPU/memory đủ cho Python + Redis và Internet lần đầu để pull images. Không có private registry hoặc database credential thật.
+You need a running Docker Engine, a modern Compose v2 plugin supporting **long bind syntax** and **bind.create_host_path**, enough CPU/memory for Python + Redis, and initial Internet access to pull images. No private registry or real database credentials are used.
 
-Trước khi tạo file:
+Before creating files:
 
 ~~~bash
 docker --version
@@ -419,13 +419,13 @@ docker context show
 docker info
 ~~~
 
-**Nếu CLI cài được nhưng daemon chưa hoạt động**, sửa runtime/context/permission trước; không dùng **sudo chmod 666 /var/run/docker.sock** hoặc chạy container privileged để né lỗi.
+**If CLI works yet daemon is unreachable**, fix runtime/context/permissions first; never run **`sudo chmod 666 /var/run/docker.sock`** or start privileged containers to bypass errors.
 
-Dự án thực nên commit **compose.yaml**, hai overrides, hai env files không chứa secret, config/message.txt, Dockerfile và app.py. **Không commit dữ liệu thực từ volumes, .env chứa secrets hoặc registry token**.
+Real projects should commit **compose.yaml**, both overrides, both non-secret env files, `config/message.txt`, `Dockerfile`, and `app.py`. **Never commit real volume data, `.env` files holding secrets, or registry tokens**.
 
-### 19. Tạo Python API kiểm tra DNS Redis và file dùng chung
+### 19. Create a Python API Checking Redis DNS and the Shared File
 
-Tạo **app/app.py**:
+Create **app/app.py**:
 
 ~~~python
 import json
@@ -495,19 +495,19 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Ứng dụng kiểm tra **ba đầu vào có thể bị lệch giữa các máy**:
+The app checks **three inputs that can drift across machines**:
 
-1. **APP_ENV** do Compose nội suy từ tệp env của workflow.
-2. **CACHE_HOST=cache** được Docker DNS phân giải trên Compose network.
-3. **/app/config/message.txt** được bind mount từ file có tên và chữ hoa/thường chính xác ở host.
+1. **APP_ENV** interpolated by Compose from the workflow's env file.
+2. **CACHE_HOST=cache** resolved by Docker DNS on the Compose network.
+3. **/app/config/message.txt** bind-mounted from a host file with exact filename and casing.
 
-Nếu file không tìm thấy, nội dung sai hoặc Redis không trả PONG, API **/health** trả HTTP 503. Nhờ đó CI không thể chỉ thấy container đang chạy rồi kết luận cấu hình đúng.
+If the file is missing, its contents are wrong, or Redis does not reply PONG, API **/health** returns HTTP 503. Thus CI cannot see a running container and falsely assume the config is right.
 
-**APP_ENV không phải secret.** Demo không đưa token/password vào response. Với production, không nên tạo endpoint tiết lộ cấu hình nhạy cảm hoặc nội suy database credentials từ env file được commit.
+**APP_ENV is not a secret.** The demo exposes no tokens/passwords in responses. In production, do not create endpoints leaking sensitive configs or interpolate database credentials from committed env files.
 
-### 20. Dockerfile Python: không cần dependency ngoài standard library
+### 20. Python Dockerfile: No Dependencies Outside the Standard Library
 
-Tạo **app/Dockerfile**:
+Create **app/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -530,9 +530,9 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-**USER 10001:10001** giúp giảm quyền process API. Folder **/app/config** được tạo trước để file bind mount có đích tồn tại. **EXPOSE 8000** chỉ là metadata cổng container, không publish cổng host.
+**USER 10001:10001** lowers API process privileges. **/app/config** is created beforehand so the bind-mounted file has an existing target path. **EXPOSE 8000** is container port metadata only, not host port publishing.
 
-Tạo **app/.dockerignore**:
+Create **app/.dockerignore**:
 
 ~~~text
 .git/
@@ -545,25 +545,25 @@ __pycache__/
 *.log
 ~~~
 
-Build context nằm ở **./app**, nên .dockerignore này chỉ áp dụng cho file từ context đó. Nếu đổi build context thành root repository, phải kiểm tra lại ignore file để không đưa secrets/caches không mong muốn vào image layers.
+The build context is **./app**, so this `.dockerignore` applies only to files within that context. If you change the build context to the repository root, update the ignore file so unwanted secrets/caches do not enter image layers.
 
-Đối với release production có tính tái lập nghiêm ngặt, pin image digest, quản lý image rebuild và security scanning. Tag **python:3.12-slim** được dùng cho tính dễ thực hành, không bảo đảm bytes image luôn bất biến qua thời gian.
+For strictly reproducible production releases, pin image digests and manage image rebuilds and security scanning. Tag **python:3.12-slim** is used here for ease of practice and does not guarantee immutable image bytes over time.
 
-### 21. File cấu hình dùng chung: tên và encoding là dữ liệu đầu vào
+### 21. Shared Config File: Name and Encoding Are Input Data
 
-Tạo **config/message.txt**, có đúng một dòng:
+Create **config/message.txt** containing exactly one line:
 
 ~~~text
 SHARED_CONFIG_OK
 ~~~
 
-**Tên file phải chính xác là message.txt**, không phải **Message.txt**. Trên host Windows/macOS filesystem mặc định, lỗi viết hoa có thể không lộ ngay; Linux container/CI dùng path case-sensitive và có thể báo file không tồn tại.
+**The filename must be exactly `message.txt`**, not **Message.txt**. On default Windows/macOS filesystems, capitalization mistakes may stay hidden; Linux containers/CI use case-sensitive paths and may report file not found.
 
-Lưu file dạng UTF-8, LF được khuyến nghị. Hàm **str.strip()** trong app loại newline ở cuối, nên file vẫn đọc đúng nếu chỉ khác CRLF/LF, nhưng không phải mọi config parser/script đều có khả năng như vậy. **Không sử dụng một file config thay tên tùy ý chỉ vì máy cá nhân vẫn tìm thấy**.
+Save as UTF-8, with LF recommended. Python's **str.strip()** trims trailing newlines so the file still parses despite CRLF/LF differences, yet not every config parser/script is that forgiving. **Never rely on an arbitrarily cased config file just because a personal workstation finds it**.
 
-### 22. compose.yaml chung: service, DNS, health và bind mount
+### 22. Shared `compose.yaml`: Services, DNS, Health, and Bind Mount
 
-Tạo **compose.yaml**:
+Create **compose.yaml**:
 
 ~~~yaml
 services:
@@ -622,29 +622,29 @@ volumes:
   cache_data:
 ~~~
 
-Cấu hình này **không có ports cho API hoặc Redis**. Hai service giao tiếp trong network mặc định của project bằng tên **cache**, không cần host IP. Nó phù hợp để ghép thêm một **local dev override** hoặc một **CI smoke runner**.
+This configuration **defines no host `ports` for API or Redis**. Both services communicate inside the project's default network using **cache**, needing no host IP. It is ready to pair with either a **local dev override** or a **CI smoke runner**.
 
-**Lưu ý khi so sánh nền tảng:**
+**Notes when comparing platforms:**
 
-| Chi tiết | Ý nghĩa |
+| Detail | Meaning |
 |---|---|
-| **source: ./config/message.txt** | Relative path phụ thuộc Compose base/project directory |
-| **read_only: true** trên bind | Tránh API sửa file host thông qua mount |
-| **bind.create_host_path: false** | Không tự tạo đường nguồn khi path thiếu, với plugin hỗ trợ |
-| **user non-root** | Cần host file được phép đọc bởi process UID 10001 |
-| **cache_data** | Named volume thuộc daemon; không phải thư mục trong repo |
-| **depends_on service_healthy** | Chờ Redis healthy lúc API được tạo |
-| **api.healthcheck** | Bắt được lỗi nội suy config, file mount hoặc kết nối Redis |
-| **expose 8000** | Chỉ mô tả cổng nội bộ; không publish host port |
-| **Không có top-level version** | Dùng Compose Specification, không ghim CLI theo số format cũ |
+| **source: ./config/message.txt** | Relative path depends on Compose base/project directory |
+| **read_only: true** on bind | Prevents API from altering host file via the mount |
+| **bind.create_host_path: false** | Refuses to auto-create source path when missing, on supporting plugins |
+| **non-root user** | Requires host file to be readable by process UID 10001 |
+| **cache_data** | Daemon-managed named volume; not a directory inside the repo |
+| **depends_on service_healthy** | Waits for Redis healthy when creating API |
+| **api.healthcheck** | Catches interpolation, mount file, or Redis connectivity errors |
+| **expose 8000** | Documents internal port only; does not publish a host port |
+| **No top-level version** | Follows Compose Specification; does not pin CLI to an old format number |
 
-Dòng **bind.create_host_path: false** cũng là một ví dụ tốt để kiểm tra version contract: nếu plugin cũ không hỗ trợ trường này, **config** có thể báo lỗi. Hãy nâng plugin theo policy thay vì bỏ hẳn kiểm soát đường dẫn chỉ để một máy cũ chạy qua.
+**bind.create_host_path: false** is also a good example for testing the version contract: if an older plugin lacks support for this field, **config** may error. Upgrade the plugin per policy rather than dropping path safety checks just to let an outdated machine pass.
 
-**Quan trọng:** Named volume Redis có thể tồn tại giữa các lần **down**. Với CI ephemeral có thể xóa test volume **chỉ khi project name riêng và dữ liệu là disposable**. Trên project dev/shared thật, không dùng **down --volumes** tùy tiện.
+**Important:** The Redis named volume can persist between **down** runs. In ephemeral CI, you may remove test volumes **only when using a dedicated project name and disposable data**. On real dev/shared projects, never run **down --volumes** casually.
 
-### 23. compose.dev.yaml: host port chỉ dành cho developer
+### 23. `compose.dev.yaml`: Host Port Strictly for Developers
 
-Tạo **compose.dev.yaml**:
+Create **compose.dev.yaml**:
 
 ~~~yaml
 services:
@@ -653,15 +653,15 @@ services:
       - "127.0.0.1:${APP_HOST_PORT:-18081}:8000"
 ~~~
 
-File này chỉ thêm host port cho API khi chạy local. Nếu không có override, **base không publish API**, nên CI không cần phải xóa hoặc sửa port của dev.
+This file adds only the API host port for local runs. Without this override, **base does not publish API**, so CI never has to strip or rewrite dev ports.
 
-Dùng **127.0.0.1** để hạn chế truy cập từ host local; ứng dụng demo không có authentication/TLS. Trong Docker Desktop, port forwarding qua VM thường được hỗ trợ; nếu client chạy trên một máy khác với daemon, localhost ở client và daemon là hai địa chỉ khác nhau.
+Use **127.0.0.1** to restrict access to the local host; the demo app has no authentication/TLS. In Docker Desktop, port forwarding across the VM is normally supported; if the client runs on a different machine from the daemon, client localhost and daemon localhost are two different addresses.
 
-**Không chạy hai Compose projects cùng publish 127.0.0.1:18081 trên cùng host.** Project names khác nhau không chia tách host binding.
+**Do not run two Compose projects publishing 127.0.0.1:18081 on the same host.** Different project names do not isolate host port bindings.
 
-### 24. compose.ci.yaml: smoke runner không cần published host port
+### 24. `compose.ci.yaml`: Smoke Runner Without Published Host Ports
 
-Tạo **compose.ci.yaml**:
+Create **compose.ci.yaml**:
 
 ~~~yaml
 services:
@@ -689,15 +689,15 @@ services:
         print("SMOKE_PASS", payload["environment"], flush=True)
 ~~~
 
-CI smoke là container **one-shot**: nó gọi **http://api:8000/** qua network nội bộ, kiểm tra response rồi **exit 0** nếu tất cả assertions đúng. Khi lỗi, nó exit khác 0 để CI job có thể fail.
+CI smoke is a **one-shot** container: it calls **http://api:8000/** over the internal network, checks the response, and **exits 0** if all assertions pass. On failure, it exits non-zero so the CI job fails.
 
-**Không cần publish host port ở CI.** Đây là một cách tốt để giảm port conflict giữa nhiều CI jobs và tránh mở backend test ra network host.
+**No host port needs publishing in CI.** This reduces port conflicts across concurrent CI jobs and avoids exposing test backends on the host network.
 
-**Giới hạn kiểm thử:** One-shot smoke xác nhận một luồng cơ bản; nó không thay unit tests, security tests, DB migration tests hay load tests. Phần bài này dùng smoke để chứng minh model Compose và config files được chia sẻ đúng.
+**Testing limits:** One-shot smoke verifies one basic path; it does not replace unit tests, security tests, DB migration tests, or load tests. This section uses smoke to prove the Compose model and shared config files match.
 
-### 25. env files có version control, không chứa secrets
+### 25. Version-Controlled Env Files Without Secrets
 
-Tạo **env/dev.env**:
+Create **env/dev.env**:
 
 ~~~dotenv
 APP_TAG=dev
@@ -705,29 +705,29 @@ APP_ENV=development
 APP_HOST_PORT=18081
 ~~~
 
-Tạo **env/ci.env**:
+Create **env/ci.env**:
 
 ~~~dotenv
 APP_TAG=ci
 APP_ENV=ci
 ~~~
 
-Tạo **.env.example**:
+Create **.env.example**:
 
 ~~~dotenv
-# Không chứa secrets. Copy và thay các giá trị không nhạy cảm nếu cần.
+# Contains no secrets. Copy and replace non-sensitive values if needed.
 APP_TAG=dev
 APP_ENV=development
 APP_HOST_PORT=18081
 ~~~
 
-Chỉ commit các file **không chứa credentials**. Nếu repository dùng .gitignore cho **.env**, vẫn commit **.env.example**, **env/dev.env**, **env/ci.env** vì đây là metadata của lab và không chứa thông tin bí mật.
+Commit only files **containing no credentials**. Even if the repository ignores **.env** via `.gitignore`, commit **.env.example**, **env/dev.env**, and **env/ci.env** because they are lab metadata containing no secrets.
 
-**Dùng --env-file rõ ràng** thay vì phụ thuộc .env cá nhân. Dù vậy, **shell environment vẫn có thể có độ ưu tiên cao hơn**; phải kiểm tra **config** nếu một người thấy tag/port/environment khác mọi người.
+**Use explicit `--env-file`** instead of relying on personal `.env` files. Even then, **the shell environment can still take higher precedence**; inspect **config** if one developer sees a different tag/port/environment than everyone else.
 
-### 26. Preflight config local dev
+### 26. Local Dev Config Preflight
 
-Chạy từ thư mục project:
+Run from the project directory:
 
 ~~~bash
 docker compose \
@@ -738,9 +738,9 @@ docker compose \
   config --quiet
 ~~~
 
-**Kỳ vọng:** Không có output khi model hợp lệ; process exit code **0**. Nếu CLI báo unsupported attribute hoặc interpolation failure, xử lý trước khi up. **config --quiet không bảo đảm file bind source có thật hoặc daemon truy cập được path đó**; phải kiểm tra file trên Docker host và xác minh khi chạy stack.
+**Expected:** No output when the model is valid; process exit code **0**. If the CLI reports an unsupported attribute or interpolation failure, resolve before running `up`. **config --quiet does not guarantee the bind source file exists or the daemon can access that path**; inspect the file on the Docker host and verify upon starting the stack.
 
-Xem services và image references:
+Inspect services and image references:
 
 ~~~bash
 docker compose \
@@ -758,9 +758,9 @@ docker compose \
   config --images
 ~~~
 
-Kỳ vọng services là **api** và **cache** (thứ tự có thể khác); image API là **team-compose-api:dev** và Redis là **redis:7-alpine**.
+Expected services are **api** and **cache** (order may vary); API image is **team-compose-api:dev** and Redis is **redis:7-alpine**.
 
-Xem model hiệu lực:
+Inspect the effective model:
 
 ~~~bash
 docker compose \
@@ -771,25 +771,25 @@ docker compose \
   config
 ~~~
 
-Đối chiếu các điểm:
+Check these items:
 
 ~~~text
 api.image          → team-compose-api:dev
 api.environment    → APP_ENV=development, CACHE_HOST=cache
 api.ports          → 127.0.0.1:18081/TCP → container:8000/TCP
-api bind source    → đường dẫn tuyệt đối của config/message.txt
-cache host ports   → không có
-cache_data         → named volume theo project
-smoke              → không có
+api bind source    → resolved absolute path of config/message.txt
+cache host ports   → none
+cache_data         → project-scoped named volume
+smoke              → absent
 ~~~
 
-Đây là **kỳ vọng logic**, không phải bản YAML output exact của mọi Compose version. CLI có thể chuẩn hóa field ports sang dạng **target/published/host_ip/protocol** và hiển thị build path tuyệt đối.
+These are **logical expectations**, not exact YAML output across every Compose version. The CLI may normalize `ports` into **target/published/host_ip/protocol** form and show absolute build paths.
 
-**Nếu APP_ENV thành ci hoặc port không phải 18081**, nghi ngờ biến shell export đang override env/dev.env, file set sai hoặc đang đọc một tệp .env khác. Không chạy up cho đến khi giải thích được sai khác.
+**If APP_ENV becomes `ci` or port is not `18081`**, suspect an exported shell variable overriding `env/dev.env`, the wrong file set, or another `.env` being read. Do not run `up` until the discrepancy is explained.
 
-### 27. Preflight config CI: chỉ thêm smoke, không thêm host port
+### 27. CI Config Preflight: Adds Only Smoke, No Host Ports
 
-Chạy một lệnh khác với env file **ci** và CI overlay:
+Run another check with the **ci** env file and CI overlay:
 
 ~~~bash
 docker compose \
@@ -814,18 +814,18 @@ docker compose \
   config --images
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
-services: api, cache, smoke (thứ tự có thể khác)
+services: api, cache, smoke (order may vary)
 api image: team-compose-api:ci
 api APP_ENV: ci
-api host published ports: không có
-smoke: sử dụng python:3.12-slim
+api host published ports: none
+smoke: uses python:3.12-slim
 cache: redis:7-alpine
 ~~~
 
-Xem model đầy đủ để chắc chắn:
+Inspect the full model to be sure:
 
 ~~~bash
 docker compose \
@@ -836,11 +836,11 @@ docker compose \
   config
 ~~~
 
-**Chỉ việc config --quiet PASS không đủ.** Nếu CI vô tình ghép thêm **compose.dev.yaml**, model vẫn có thể hợp lệ nhưng sẽ publish cổng 18081 trên runner, làm thay đổi bề mặt mạng và tăng nguy cơ xung đột giữa jobs.
+**Passing `config --quiet` alone is insufficient.** If CI accidentally merges **compose.dev.yaml**, the model still passes validation yet publishes port 18081 on the runner, altering the network surface and raising job collision risks.
 
-### 28. So sánh bản render giữa hai nền tảng một cách đúng đắn
+### 28. Properly Comparing Rendered Output Across Two Platforms
 
-Trên Compose v2 hỗ trợ tùy chọn JSON, có thể render:
+On Compose v2 supporting the JSON option, you can render:
 
 ~~~bash
 docker compose \
@@ -849,20 +849,20 @@ docker compose \
   config --format json
 ~~~
 
-Sử dụng bản render để kiểm tra các **ý nghĩa cấu hình** như services, images, environment metadata, ports, volumes, dependencies và healthchecks.
+Use the rendered output to inspect **configuration semantics** such as services, images, environment metadata, ports, volumes, dependencies, and healthchecks.
 
-**Đừng yêu cầu hash nguyên output config giống nhau tuyệt đối giữa Windows và Linux.** Compose có thể hiện **đường dẫn bind source tuyệt đối theo host**, tên project hoặc giá trị biến cụ thể khác nhau mà vẫn hợp lệ. Cần phân biệt:
+**Do not demand an identical raw hash of `config` output between Windows and Linux.** Compose may output **host-specific absolute bind source paths**, different project names, or intentional env values while still remaining valid. Distinguish:
 
-- **Khác biệt mong đợi:** Windows drive/path so với POSIX path, project name hoặc env dev/CI có chủ đích.
-- **Khác biệt không mong đợi:** Image tag khác release contract, service thiếu, host port công khai thêm, đường bind trỏ thư mục sai, secret path hoặc environment lệch.
+- **Expected differences:** Windows drive/path vs POSIX path, intentional dev/CI project names or env vars.
+- **Unexpected differences:** Image tag violating release contract, missing service, extra public host port, bind pointing to wrong folder, mismatched secret path, or drifted environment.
 
-Nếu muốn dùng machine-readable comparison trong CI, hãy chuẩn hóa chỉ những trường có ý nghĩa với policy, bỏ host-specific paths có chủ đích và không in secrets ra logs.
+If using machine-readable comparisons in CI, normalize only policy-significant fields, exclude intentional host-specific paths, and never print secrets to logs.
 
-**Không chạy config --format json trên CLI không hỗ trợ rồi kết luận Compose YAML sai.** Trong trường hợp đó cần đối chiếu phiên bản plugin và nâng cấp/pin theo support policy; **config --quiet** và output YAML thường là baseline rộng hơn.
+**Do not run `config --format json` on an unsupported CLI and conclude the Compose YAML is invalid.** In that case, check the plugin version and upgrade/pin per support policy; **config --quiet** and YAML output are the broader baseline.
 
-### 29. Khởi động local dev và kiểm chứng HTTP
+### 29. Start Local Dev and Verify HTTP
 
-Khi đã xác nhận model local:
+Once the local model is verified:
 
 ~~~bash
 docker compose \
@@ -881,23 +881,23 @@ docker compose \
   logs --tail=60 api cache
 ~~~
 
-Compose tạo named volume **cache_data**, network của project và khởi động Redis. Khi Redis healthy, API được tạo và healthcheck GET **/health** của API kiểm tra cả file mount và Redis PING.
+Compose creates named volume **cache_data**, the project network, and starts Redis. Once Redis is healthy, API is created, and API's GET **/health** check verifies both the mounted file and Redis PING.
 
-Trên Linux/macOS shell có curl:
+On Linux/macOS shells with curl:
 
 ~~~bash
 curl -i http://127.0.0.1:18081/health
 curl -fsS http://127.0.0.1:18081/
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Invoke-RestMethod -Uri http://127.0.0.1:18081/health
 Invoke-RestMethod -Uri http://127.0.0.1:18081/
 ~~~
 
-Ví dụ JSON của endpoint **/**:
+Example JSON from **/**:
 
 ~~~json
 {
@@ -908,19 +908,19 @@ Ví dụ JSON của endpoint **/**:
 }
 ~~~
 
-Những tiêu chí cần quan sát:
+Criteria to observe:
 
-1. **HTTP 200** tại /health.
-2. **environment=development** chứng minh dùng đúng env/dev.env sau nội suy.
-3. **message=SHARED_CONFIG_OK** chứng minh file config host được bind đúng và process non-root đọc được.
-4. **redis_ok=true** chứng minh Docker DNS/cache connectivity.
-5. **ps -a** cho thấy api/cache có health status phù hợp.
+1. **HTTP 200** at `/health`.
+2. **environment=development** proving `env/dev.env` was interpolated properly.
+3. **message=SHARED_CONFIG_OK** proving the host config file bound properly and is readable by the non-root process.
+4. **redis_ok=true** proving Docker DNS/cache connectivity.
+5. **ps -a** showing api/cache with healthy status.
 
-**Nếu cổng host đã bị service khác chiếm**, không sửa bằng cách publish bừa ra 0.0.0.0. Kiểm tra host listening ports rồi chọn một port khác có chủ đích qua env/dev.env và đọc lại config. Với nhiều developers dùng cùng một Docker host, các project names khác nhau **không cô lập host ports**.
+**If the host port is already taken by another service**, do not fix it by blindly publishing on `0.0.0.0`. Inspect host listening ports, deliberately pick another port via `env/dev.env`, and re-check `config`. With multiple developers sharing a Docker host, distinct project names **do not isolate host ports**.
 
-### 30. Chạy CI smoke với Compose model hiệu lực khác dev
+### 30. Run CI Smoke with an Effective Model Distinct from Dev
 
-Trước khi chạy, phải chắc **team-ci** không đang là tên của một project khác có dữ liệu cần giữ. Để minh họa, chạy CI stack trên máy lab bằng project name **team-ci**:
+Before running, make sure **team-ci** is not currently the name of another project holding data to keep. For demonstration, run the CI stack locally using project name **team-ci**:
 
 ~~~bash
 docker compose \
@@ -929,15 +929,15 @@ docker compose \
   up --build --exit-code-from smoke
 ~~~
 
-**--exit-code-from smoke** làm Compose trả mã thoát của service **smoke**; trong quy trình này Compose sẽ dừng các containers liên quan khi smoke kết thúc. Vì **smoke** là one-shot, việc API/cache dừng sau khi test hoàn tất **không tự nghĩa là thất bại**. Điều cần kiểm tra là process exit code và output:
+**--exit-code-from smoke** makes Compose return the exit code of **smoke**; in this workflow, Compose stops the other containers once smoke finishes. Because **smoke** is one-shot, API/cache stopping after test completion **does not mean failure**. What matters is the process exit code and output:
 
 ~~~text
 SMOKE_PASS ci
 ~~~
 
-Khi smoke test lỗi, nó có thể exit khác 0 do AssertionError hoặc không gọi được API. Pipeline phải đánh dấu thất bại, không bỏ qua lỗi bằng **|| true** ở lệnh up.
+When the smoke test fails, it exits non-zero due to an `AssertionError` or unreachable API. The pipeline must mark the job failed; never mask errors with **|| true** on the `up` command.
 
-Xem kết quả sau test (các containers có thể đã stopped):
+Inspect post-test status (containers may already be stopped):
 
 ~~~bash
 docker compose \
@@ -951,9 +951,9 @@ docker compose \
   logs --tail=80
 ~~~
 
-**Kỳ vọng:** **smoke** exit 0 nếu APP_ENV=ci, file message đúng và Redis trả PONG. **api** và **cache** không có host port; smoke không gửi request tới localhost:18081; logs không chứa secrets.
+**Expected:** **smoke** exits 0 if `APP_ENV=ci`, message file matches, and Redis returns PONG. **api** and **cache** have no host ports; smoke makes no requests to `localhost:18081`; logs contain no secrets.
 
-Dọn project CI chạy thử trên máy cá nhân:
+Clean up the local test CI project:
 
 ~~~bash
 docker compose \
@@ -962,11 +962,11 @@ docker compose \
   down
 ~~~
 
-Lệnh này **giữ named volume test**. Nếu bạn chạy lại cùng project name, Redis AOF có thể vẫn tồn tại; smoke của lab không phụ thuộc vào dữ liệu Redis đã lưu. Một CI pipeline thật nên dùng **project name duy nhất mỗi run** để tránh các job chia sẻ containers/volumes.
+This command **keeps the test named volume**. If you re-run under the same project name, Redis AOF may still exist; the lab's smoke check does not rely on persisted Redis data. A real CI pipeline should use a **unique project name per run** so jobs never share containers or volumes.
 
-### 31. Dọn project dev đúng cách
+### 31. Clean Up the Dev Project Properly
 
-Khi kết thúc môi trường dev:
+When done with the dev environment:
 
 ~~~bash
 docker compose \
@@ -975,20 +975,20 @@ docker compose \
   down
 ~~~
 
-**down** mặc định không xóa named volume **cache_data**; Redis data của project có thể còn. Đây là chủ ý để không hình thành thói quen xóa dữ liệu khi chỉ muốn dừng container.
+**down** preserves named volume **cache_data** by default; project Redis data can remain. This is intentional so you do not build a habit of wiping data when simply stopping containers.
 
-Không sử dụng lệnh sau để dọn môi trường có dữ liệu:
+Do not use this command on projects holding data:
 
 ~~~bash
-# CẢNH BÁO: chỉ phân tích, không dùng trên project có dữ liệu.
+# WARNING: for analysis only; do not run on projects with data.
 docker compose down --volumes
 ~~~
 
-**Chỉ dùng --volumes với môi trường test disposable đã được cô lập và được phép xóa dữ liệu**, không áp dụng cho dev/shared/prod khi chưa có backup và approval.
+**Use `--volumes` strictly on isolated, disposable test environments authorized for data removal**, never on dev/shared/prod without backups and approval.
 
-### 32. GitHub Actions minh họa: kiểm tra model của cả dev và CI
+### 32. Illustrative GitHub Actions Workflow: Validating Both Dev and CI Models
 
-Một workflow mẫu có thể được lưu trong repository nếu nhóm sử dụng GitHub Actions. Bài chỉ cung cấp nội dung mẫu, **không ghi file pipeline nào ngoài Markdown được giao**.
+An example workflow can live in the repository if the team uses GitHub Actions. This lesson provides sample content only; **do not write pipeline files outside the assigned Markdown**.
 
 ~~~yaml
 name: compose-shared-config-check
@@ -1062,35 +1062,35 @@ jobs:
             up --build --exit-code-from smoke
 ~~~
 
-**Giới hạn của workflow minh họa:**
+**Limitations of this illustrative workflow:**
 
-- **ubuntu-latest** có thể thay đổi tool versions theo thời gian. Trong pipeline production cần **runner image/toolchain được kiểm soát**, hoặc bước cài plugin version đã duyệt/pin; chỉ in version ra logs chưa phải pin.
-- **actions/checkout@v4** là ví dụ dependency, không khẳng định bản mới nhất hoặc bất biến. Chính sách nội bộ có thể yêu cầu pin action theo commit SHA.
-- Với pull request từ bên ngoài, phải kiểm tra quyền GitHub token, secret exposure và runner isolation; không chạy code PR không tin cậy trên shared self-hosted Docker daemon chứa dữ liệu production.
-- **down --volumes** ở workflow chỉ thích hợp do project name riêng cho run và volume CI hoàn toàn **disposable**. Không dùng đoạn cleanup này cho DB production.
-- **trap cleanup EXIT** lưu exit code của lệnh up, cố thu logs, dọn project rồi trả lại exit code ban đầu. Lỗi smoke vẫn làm job fail.
-- Không in **docker compose config** đầy đủ lên CI logs nếu có nội suy secrets. Ví dụ dùng **config --quiet** để giảm rò rỉ thông tin.
+- **ubuntu-latest** can change tool versions over time. Production pipelines need a **controlled runner image/toolchain**, or a step installing an approved/pinned plugin version; merely logging the version is not pinning.
+- **actions/checkout@v4** is an example dependency, not guaranteed latest or immutable. Internal policy may require pinning actions by commit SHA.
+- For external pull requests, check GitHub token permissions, secret exposure, and runner isolation; never run untrusted PR code on a shared self-hosted Docker daemon holding production data.
+- **down --volumes** in the workflow is safe only because the project name is unique per run and CI volumes are strictly **disposable**. Never copy that cleanup snippet for a production DB.
+- **trap cleanup EXIT** saves the `up` exit code, collects logs best-effort, tears down the project, and exits with the original status. Smoke failures still fail the job.
+- Do not print full **docker compose config** to CI logs if secrets are interpolated. Use **config --quiet** to reduce exposure.
 
-**Bước bổ sung khi triển khai thật:** Pin/kiểm soát phiên bản Compose CLI của runner, xác minh plugin trước khi test, và phát hiện drift. Workflow minh họa các phép kiểm thử Compose chứ không cung cấp bản cài plugin/runner cố định.
+**Additional steps for real deployments:** Pin/control the runner's Compose CLI version, verify the plugin before testing, and detect drift. The workflow illustrates Compose validation checks rather than supplying a fixed plugin/runner installer.
 
-### 33. Quy trình pin và kiểm chứng Compose CLI cho nhóm
+### 33. Process for Pinning and Verifying the Compose CLI for a Team
 
-Có hai mô hình hỗ trợ hợp lý:
+Two sensible support models exist:
 
-**Mô hình A — Pin toolchain CI, định nghĩa dải versions hỗ trợ trên máy dev.**
+**Model A — Pin the CI toolchain, define a supported version range on dev machines.**
 
-- CI dùng runner image/toolchain hoặc cách cài plugin phiên bản cụ thể từ nguồn đã duyệt.
-- Developer dùng Compose v2 nằm trong dải đã được kiểm thử.
-- Mọi thay đổi file Compose chạy trên **version thấp nhất** và **CI version**.
-- Upgrade được thực hiện qua PR, có changelog, config diff, smoke và đường rollback tool.
+- CI uses a runner image/toolchain or installs a specific plugin version from an approved source.
+- Developers run Compose v2 within the tested range.
+- Every Compose file change is tested on both the **minimum supported version** and the **CI version**.
+- Upgrades happen via PR with changelog, config diff, smoke tests, and a tool rollback path.
 
-**Mô hình B — Cung cấp toolchain dev chuẩn do tổ chức quản lý.**
+**Model B — Provide an organization-managed standard dev toolchain.**
 
-- VM/devcontainer/managed workstation hoặc package provisioning cố định plugin trong phạm vi dự án.
-- Vẫn kiểm tra Docker Engine, volume/port và filesystem sharing trên các nền tảng được hỗ trợ.
-- Không coi việc pin plugin là cách tự pin Engine, base images hay kiến trúc CPU.
+- VMs/devcontainers/managed workstations or package provisioning fix the plugin within project scope.
+- Still verify Docker Engine, volumes/ports, and filesystem sharing across supported platforms.
+- Do not treat plugin pinning as automatically pinning Engine, base images, or CPU architecture.
 
-Trên shell POSIX, sau khi nhóm đã điền **phiên bản chính xác có thật**, có thể kiểm tra:
+In a POSIX shell, once the team fills in **a real verified version**, you can check:
 
 ~~~bash
 expected="2.X.Y"
@@ -1102,97 +1102,97 @@ if [ "$actual" != "$expected" ]; then
 fi
 ~~~
 
-**2.X.Y là placeholder, không phải version đã được xác minh hoặc lệnh có thể dùng nguyên dạng.** Thay bằng version đã được test trong nhóm. Khi policy chấp nhận một dải version, cần dùng semver comparison thực sự hoặc feature/test matrix, không chỉ phép so sánh bằng chuỗi.
+**2.X.Y is a placeholder, not a verified version or a verbatim runnable command.** Replace it with a team-tested version. When policy allows a version range, use proper semver comparison or a feature/test matrix rather than simple string equality.
 
-**Không tải binary không rõ nguồn, bỏ checksum/signature hoặc nâng cấp Docker Engine production chỉ vì một file mới không parse được.** Version governance cần owner, changelog, test matrix, lịch nâng và rollback.
+**Never download binaries from unknown sources, skip checksum/signature verification, or upgrade a production Docker Engine just because a new file fails to parse.** Version governance needs owners, changelogs, test matrices, upgrade schedules, and rollbacks.
 
-### 34. Các phép kiểm tra config nên đặt trong PR
+### 34. Config Checks to Put in Pull Requests
 
-| Phép kiểm tra | Mục đích | Kết quả mong muốn |
+| Check | Purpose | Expected outcome |
 |---|---|---|
-| **docker compose version** | Ghi nhận parser version | Nằm trong support contract |
+| **docker compose version** | Record parser version | Within support contract |
 | **docker compose config --quiet** | Validate parse/merge/interpolation | Exit code 0 |
-| **docker compose config --services** | Xem service set hiệu lực | Không thừa/thiếu services |
-| **docker compose config --images** | Xem artifact names | Đúng image/release tags |
-| **docker compose config --profiles** | Xem profiles nếu dùng | Không bật nhầm admin/debug |
-| **docker compose config** | Đọc effective model | Ports, paths, env, volumes, deps đúng |
-| **docker compose config --format json** | Machine-readable trên CLI hỗ trợ | So sánh fields theo policy |
-| **Compose up + one-shot smoke** | Test runtime/network/health thật | Exit 0 và JSON dự kiến |
-| **Compose down đúng project** | Cleanup không ảnh hưởng môi trường khác | Project tách biệt, dữ liệu an toàn |
+| **docker compose config --services** | Inspect effective service set | No extra/missing services |
+| **docker compose config --images** | Inspect artifact references | Right images/release tags |
+| **docker compose config --profiles** | Inspect profiles if used | No unintended admin/debug services enabled |
+| **docker compose config** | Review effective model | Right ports, paths, env, volumes, deps |
+| **docker compose config --format json** | Machine-readable on supporting CLIs | Policy checks across fields |
+| **Compose up + one-shot smoke** | Test actual runtime/network/health | Exit 0 and expected JSON |
+| **Compose down on exact project** | Cleanup without touching other environments | Isolated project, data safe |
 
-**Đối với production:** Cần kiểm tra thêm image registry/digest, secrets, host mounts, Docker socket, TLS/firewall, backup/migration và reviewer quyền hạ tầng. **config --quiet PASS không phải security approval**: một cấu hình hợp lệ vẫn có thể publish database ra public network hoặc mount full Docker socket.
+**For production:** Also verify image registries/digests, secrets, host mounts, Docker socket, TLS/firewalls, backup/migration, and infrastructure-authorized reviewers. **Passing `config --quiet` is not security approval**: a valid config can still publish a database to public networks or mount the full Docker socket.
 
-### 35. Chính sách review khi có thay đổi Compose
+### 35. Review Policy for Compose Changes
 
-Một pull request đụng tới Compose cần đánh dấu các thay đổi quan trọng:
+A pull request touching Compose should flag critical changes:
 
-| Thay đổi | Rủi ro | Cần kiểm tra |
+| Change | Risk | What to verify |
 |---|---|---|
-| Thêm **ports** vào cache/database | Expose service nội bộ | Host bind IP, firewall, lý do publish |
-| Thêm mount **/** hoặc Docker socket | Quyền vượt ranh giới container | Security review và alternative |
-| Thêm **privileged**, **cap_add**, host networking | Mở rộng quyền và bề mặt tấn công | Owner, policy, least privilege |
-| Đổi **APP_TAG** thành **latest** | Không biết release chính xác | Pin digest/tag theo policy |
-| Bỏ healthcheck hoặc đổi depends_on | Readiness/startup behavior thay đổi | Integration smoke và failure tests |
-| Đổi **volumes** hoặc DB mount | Chuyển sang volume khác, rủi ro dữ liệu | Backup, migration, rollback |
-| Thêm **env_file** có credential | Lộ secret qua Git/logs | Secret provider và scope |
-| Đổi build context thành **.** | Gửi nhiều file không cần thiết vào build | .dockerignore, kiểm tra secrets |
-| Thêm Compose key mới | Máy có plugin cũ không hỗ trợ | Thử trên version thấp nhất |
-| Ép image **platform** | Có thể dùng emulation không mong muốn | amd64/arm64 runtime tests |
-| Thay thứ tự **-f** | Port/env/volume merge thay đổi | Render effective model |
-| Đổi **project name** | Networks/volumes tên khác, host ports vẫn chia sẻ | Kiểm kê tài nguyên tồn tại |
+| Adding **ports** to cache/database | Exposes internal service | Host bind IP, firewall, reason for publishing |
+| Adding mount of **/** or Docker socket | Privileges crossing container boundary | Security review and safer alternative |
+| Adding **privileged**, **cap_add**, host networking | Expands privileges and attack surface | Owner, policy, least privilege |
+| Changing **APP_TAG** to **latest** | Loses exact release identity | Pin digest/tag per policy |
+| Removing healthcheck or altering `depends_on` | Changes readiness/startup behavior | Integration smoke and failure tests |
+| Changing **volumes** or DB mount | Switches to another volume, data risk | Backup, migration, rollback |
+| Adding **env_file** containing credentials | Leaks secrets via Git/logs | Secret provider and scoping |
+| Changing build context to **.** | Sends unneeded files to build | `.dockerignore`, check for secrets |
+| Adding a new Compose key | Older plugins may reject it | Test on minimum supported version |
+| Forcing image **platform** | May trigger unwanted emulation | amd64/arm64 runtime tests |
+| Changing **-f** order | Alters port/env/volume merging | Render effective model |
+| Changing **project name** | Different network/volume names; host ports still shared | Inventory existing resources |
 
-Một **config diff** đáng tin phải được sinh từ **cùng file set, env source, project policy và phiên bản plugin đã chuẩn hóa**. Không chỉ diff text base YAML; bỏ qua host-specific resolved path differences có chủ đích, nhưng không bỏ qua thay đổi host port, volume source hoặc image tag.
+A trustworthy **config diff** must be generated from **the exact same file set, env sources, project policy, and standardized plugin version**. Do not diff only raw base YAML text; filter out intentional host-specific resolved paths while never overlooking changes to host ports, volume sources, or image tags.
 
-### 36. Quy trình nâng Compose plugin theo PR
+### 36. Process for Upgrading the Compose Plugin via PR
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất plugin version mới"] --> B["Đọc release notes và khả năng Engine tương thích"]
-    B --> C["Thử trên CI/toolchain test"]
-    C --> D["Render config mọi file set"]
-    D --> E{"Model hiệu lực thay đổi ngoài ý muốn?"}
-    E -->|"Có"| F["Điều chỉnh file/test hoặc hoãn nâng cấp"]
-    E -->|"Không"| G["Chạy smoke trên các platform được hỗ trợ"]
+    A["Propose new plugin version"] --> B["Read release notes and Engine compatibility"]
+    B --> C["Test on CI/test toolchain"]
+    C --> D["Render config across all file sets"]
+    D --> E{"Effective model changed unexpectedly?"}
+    E -->|"Yes"| F["Adjust files/tests or postpone upgrade"]
+    E -->|"No"| G["Run smoke across supported platforms"]
     F --> D
-    G --> H{"Runtime, paths, ports, permissions đều đạt?"}
-    H -->|"Không"| F
-    H -->|"Có"| I["Cập nhật support matrix và README"]
-    I --> J["Rollout có kiểm soát và chuẩn bị downgrade tool"]
+    G --> H{"Runtime, paths, ports, permissions all pass?"}
+    H -->|"No"| F
+    H -->|"Yes"| I["Update support matrix and README"]
+    I --> J["Controlled rollout and prepare tool downgrade"]
 ~~~
 
-Câu hỏi cần trả lời:
+Questions to answer:
 
-1. Plugin mới có thay đổi cách merge/mặc định paths, profiles hoặc environment không?
-2. Tính năng file mới còn được CLI thấp nhất được hỗ trợ parse đúng không?
-3. Docker Engine và API server version trên production có tương thích không?
-4. Một Docker Desktop update có ảnh hưởng VM networking, bind permissions hoặc file sharing không?
-5. Container/image architecture amd64/arm64 có được kiểm thử không?
-6. CI runner tự update version thì hệ thống có phát hiện và báo thất bại sớm không?
-7. Có thể quay lại plugin version trước và giữ nguyên volumes/container state khi cần không?
+1. Does the new plugin alter path merging/defaults, profiles, or environment handling?
+2. Can the lowest supported CLI still parse new file features properly?
+3. Are Docker Engine and API server versions in production compatible?
+4. Does a Docker Desktop update affect VM networking, bind permissions, or file sharing?
+5. Are both amd64/arm64 container/image architectures tested?
+6. If a CI runner auto-updates its version, will the system detect it and fail early?
+7. Can you revert to the previous plugin version while preserving volumes/container state if needed?
 
-**Không nâng Docker Engine/Compose trên production chỉ để một test cấu hình dev qua được** khi chưa có lịch, backup và đánh giá tương thích. Tooling upgrade và application release nên có phân định trách nhiệm.
+**Never upgrade Docker Engine/Compose in production just to make one dev config test pass** without scheduling, backups, and compatibility verification. Tooling upgrades and application releases should have distinct ownership.
 
-### 37. Nếu developer không thể nâng plugin ngay
+### 37. If Developers Cannot Upgrade the Plugin Immediately
 
-Một dự án có thể tạm hỗ trợ nhiều Compose v2 versions nếu:
+A project can temporarily support multiple Compose v2 versions if:
 
-- File chung không sử dụng tính năng ngoài khả năng của version thấp nhất đã duyệt.
-- CI validate bằng cả minimum-supported CLI và CI deployment CLI.
-- Các biến/override/paths được thử trên OS/CPU nằm trong support matrix.
-- Có hướng dẫn upgrade bằng nguồn cài chính thức và đường hỗ trợ nếu gặp lỗi.
-- Thay đổi có thể khiến một platform lỗi phải có kế hoạch thay thế hoặc nâng minimum version có chủ đích.
+- Shared files avoid features beyond the lowest approved version's capabilities.
+- CI validates with both the minimum-supported CLI and the CI deployment CLI.
+- Variables/overrides/paths are tested across OSes/CPUs in the support matrix.
+- Upgrade guides using official install sources and troubleshooting help are provided.
+- Any change likely to break a platform has an alternative or an intentional minimum-version bump.
 
-**Không tự downgrade cú pháp bảo mật** chỉ để CLI cũ chấp nhận. Ví dụ, nếu plugin cũ không nhận **bind.create_host_path: false**, không đơn giản bỏ nó rồi để short bind mount tự tạo path trong môi trường deployment quan trọng. Tốt hơn là đưa minimum version có hỗ trợ vào contract hoặc chọn một cơ chế kiểm tra host path tương đương đã được review.
+**Never downgrade security syntax** just to satisfy an older CLI. For example, if an older plugin rejects **bind.create_host_path: false**, do not simply delete it and let short bind mounts auto-create paths in critical deployments. Either add the supporting minimum version to the contract or use an equivalent reviewed host-path check.
 
-**Nâng plugin không sửa tất cả sự khác biệt.** Nếu lỗi đến từ Windows path case, filesystem sharing, Docker context hay token registry, cách xử lý thuộc lớp khác chứ không phải parser.
+**Upgrading the plugin does not fix every difference.** If an error comes from Windows path casing, filesystem sharing, Docker context, or registry tokens, the fix belongs in that layer rather than the parser.
 
-### 38. Những cách vô tình chọn nhầm file và project
+### 38. Ways Files and Projects Get Selected Accidentally
 
-Ngoài **-f**, Compose còn nhận settings qua môi trường như **COMPOSE_FILE**, **COMPOSE_PROJECT_NAME** và **COMPOSE_PROFILES**. Nếu script nhóm không chỉ định tường minh file/project, shell environment có thể thay đổi model hoặc container target.
+Beyond **-f**, Compose reads settings from environment variables like **COMPOSE_FILE**, **COMPOSE_PROJECT_NAME**, and **COMPOSE_PROFILES**. If team scripts do not pass files/projects explicitly, the shell environment can alter the model or target containers.
 
-Đặc biệt, **COMPOSE_FILE** có thể chứa danh sách file với dấu phân tách khác nhau theo platform (thường là dấu hai chấm ở POSIX và dấu chấm phẩy ở Windows; có thể bị cấu hình lại). Vì vậy việc copy nguyên chuỗi COMPOSE_FILE từ terminal Linux sang PowerShell có thể sai.
+In particular, **COMPOSE_FILE** can list files with OS-specific separators (typically colon on POSIX and semicolon on Windows; configurable). Thus copying a `COMPOSE_FILE` string verbatim from a Linux terminal into PowerShell can break.
 
-Để giảm sai khác, dùng một lệnh đầy đủ:
+To minimize drift, use a full explicit command:
 
 ~~~bash
 docker compose \
@@ -1203,15 +1203,15 @@ docker compose \
   config --quiet
 ~~~
 
-và áp dụng **chính các flags đó** khi up/ps/logs/down.
+and pass **those exact flags** across `up`/`ps`/`logs`/`down`.
 
-**Khi thiếu -f nhưng lệnh chọn file lạ**, kiểm tra biến **COMPOSE_FILE**, working directory và các file override default. **Khi tên project bất ngờ khác**, kiểm tra **-p**, top-level **name**, biến **COMPOSE_PROJECT_NAME**, thư mục project và thứ tự ưu tiên CLI.
+**When `-f` is omitted and unexpected files load**, inspect **COMPOSE_FILE**, working directory, and default override files. **When the project name differs unexpectedly**, check **-p**, top-level **name**, **COMPOSE_PROJECT_NAME**, project directory, and CLI precedence.
 
-**Profiles chỉ quyết định service selection, không phải security authorization.** Nếu dùng profile cho debug/admin, vẫn phải đánh giá quyền của service đó và file set được dùng ở CI.
+**Profiles control only service selection, not security authorization.** When using profiles for debug/admin services, still audit their privileges and the file sets used in CI.
 
-### 39. Khi config khác dù cùng commit: kiểm tra shell environment
+### 39. When Configs Differ on the Same Commit: Check the Shell Environment
 
-Sự khác nhau có thể đến từ **shell variables** còn tồn tại từ dự án khác. Trên shell POSIX có thể kiểm tra **những biến không bí mật** mà lab sử dụng:
+Differences can stem from **shell variables** lingering from another project. In a POSIX shell, inspect the **non-secret variables** used by the lab:
 
 ~~~bash
 printf 'APP_TAG=%s\n' "${APP_TAG-UNSET}"
@@ -1224,13 +1224,13 @@ docker compose \
   config --images
 ~~~
 
-Nếu thấy biến bị export ngoài ý muốn, có thể xóa trong terminal dùng cho bài lab:
+If an unintended export is found, unset it in the lab terminal:
 
 ~~~bash
 unset APP_TAG APP_ENV APP_HOST_PORT
 ~~~
 
-Sau đó chạy lại lệnh **config** để kiểm tra image/environment/port dự kiến. Trên PowerShell:
+Then re-run **config** to verify the expected images/environment/ports. In PowerShell:
 
 ~~~powershell
 Get-ChildItem Env:APP_TAG,Env:APP_ENV,Env:APP_HOST_PORT -ErrorAction SilentlyContinue
@@ -1238,195 +1238,195 @@ Get-ChildItem Env:APP_TAG,Env:APP_ENV,Env:APP_HOST_PORT -ErrorAction SilentlyCon
 docker compose --env-file env/dev.env -f compose.yaml -f compose.dev.yaml config --images
 ~~~
 
-Để xóa một biến không nhạy cảm trong session PowerShell, ví dụ:
+To remove a non-sensitive variable in a PowerShell session, e.g.:
 
 ~~~powershell
 Remove-Item Env:APP_TAG -ErrorAction SilentlyContinue
 ~~~
 
-**PowerShell dùng cú pháp nối dòng riêng, không dùng backslash cuối dòng như Bash.** Đối với các lệnh dùng chung trong nhóm, một lệnh trên một dòng là lựa chọn dễ copy giữa shells.
+**PowerShell uses its own line-continuation syntax, not trailing backslashes like Bash.** For commands shared across a team, a single-line command is easiest to copy between shells.
 
-**Không in secrets để debug Compose**. Chỉ kiểm tra biến metadata đã được phép hiển thị; registry token, DB passwords và cloud keys cần ở secret manager và có cơ chế audit riêng.
+**Never print secrets to debug Compose.** Inspect only approved metadata variables; registry tokens, DB passwords, and cloud keys belong in secret managers with dedicated auditing.
 
-### 40. Troubleshooting: tìm đúng lớp gây khác biệt
+### 40. Troubleshooting: Find the Exact Layer Causing the Difference
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra và xử lý |
+| Symptom | Common cause | Check and remediation |
 |---|---|---|
-| **docker compose** không nhận diện | Thiếu plugin v2 hoặc PATH/cài đặt khác | docker compose version, nguồn cài |
-| **docker-compose** có nhưng plugin v2 không có | Binary legacy/wrapper | Chuẩn hóa CLI dùng dấu cách |
-| Warning **version is obsolete** | Có top-level version cũ | Loại bỏ version, quản lý CLI version riêng |
-| Unsupported **bind.create_host_path** | Plugin v2 quá cũ hoặc syntax không phù hợp | Xem plugin version, nâng theo contract |
-| **Cannot connect to Docker daemon** | Daemon chưa chạy hoặc context sai | docker version/info, system service/context |
-| Docker socket **permission denied** | Identity không được cấp quyền Engine | Security review, không chmod 666 |
-| **config --quiet** PASS nhưng app lỗi bind | Host path/permissions/file sharing sai | Config source path, file existence và UID |
-| Windows có file nhưng Linux CI không | Case sensitivity, tên file khác chữ hoa | Sửa tên file và Git index đúng |
-| Script Linux lỗi **/bin/sh^M** | Git checkout CRLF | .gitattributes LF cho shell scripts |
-| APP_ENV khác env/dev.env | Shell environment override | Kiểm tra config và biến shell |
-| APP_TAG khác | .env/--env-file/shell nguồn khác | config --images |
-| compose.dev.yaml không được áp dụng | Thiếu -f dev | Dùng explicit file set |
-| CI publish API port ngoài ý muốn | CI ghép nhầm dev override | Kiểm tra ports của effective model |
-| **api:8000** không gọi được | API bind localhost, network khác hoặc unhealthy | Bind 0.0.0.0 trong container; logs/DNS |
-| Host không gọi được **api** DNS | Service DNS chỉ thuộc Compose network | Từ host dùng published port/gateway |
-| **port is already allocated** | Process khác giữ host port | Kiểm tra host listeners và project khác |
-| Bind mount rất chậm | Docker Desktop VM filesystem sharing | Giảm mount scope, chọn filesystem phù hợp |
-| Image không có manifest | Daemon CPU/OS không được image hỗ trợ | Registry manifest/platform |
-| Private registry pull fail | Auth/TLS/rate limit/network | Token scope, CA, registry logs |
-| Named volume có dữ liệu cũ | Docker daemon/project name tái sử dụng | Test seed/cleanup có chủ đích |
-| **--env-file** thiếu file | Working directory không đúng | Chạy từ repo root hoặc path rõ |
-| CI smoke exit khác 0 | Redis/file/DNS/env không đúng | Logs api/cache/smoke và effective config |
-| CI runner tự update plugin | Runner mutable | Pin và kiểm tra version theo policy |
-| Local pass nhưng staging fail | Engine/secret/volume/TLS/firewall khác | Staging smoke theo target architecture |
+| **docker compose** unrecognized | Missing v2 plugin or different PATH/install | `docker compose version`, install source |
+| **docker-compose** exists yet v2 plugin missing | Legacy binary/wrapper | Standardize on space-separated CLI |
+| Warning **version is obsolete** | Legacy top-level `version` present | Remove `version`, manage CLI version separately |
+| Unsupported **bind.create_host_path** | v2 plugin too old or mismatched syntax | Check plugin version, upgrade per contract |
+| **Cannot connect to Docker daemon** | Daemon stopped or wrong context | `docker version`/`info`, system service/context |
+| Docker socket **permission denied** | Identity lacks Engine access | Security review; never `chmod 666` |
+| **config --quiet** PASSES yet app fails bind | Host path/permissions/file sharing wrong | Config source path, file existence, and UID |
+| Windows has file yet Linux CI misses it | Case sensitivity, capitalized filename | Fix filename and Git index properly |
+| Linux script fails **/bin/sh^M** | Git checkout CRLF | `.gitattributes` LF for shell scripts |
+| `APP_ENV` differs from `env/dev.env` | Shell environment override | Inspect `config` and shell variables |
+| `APP_TAG` differs | Different `.env`/`--env-file`/shell source | `config --images` |
+| `compose.dev.yaml` not applied | Missing `-f dev` | Use explicit file set |
+| CI publishes API port unintentionally | CI accidentally merged dev override | Inspect `ports` in effective model |
+| **api:8000** unreachable | API bound localhost, wrong network, or unhealthy | Bind `0.0.0.0` in container; logs/DNS |
+| Host cannot reach **api** DNS | Service DNS exists only on Compose network | From host use published port/gateway |
+| **port is already allocated** | Another process holds host port | Check host listeners and other projects |
+| Bind mount very slow | Docker Desktop VM filesystem sharing | Narrow mount scope, choose suitable filesystem |
+| Image lacks manifest | Daemon CPU/OS unsupported by image | Registry manifest/platform |
+| Private registry pull fails | Auth/TLS/rate limit/network | Token scope, CA, registry logs |
+| Named volume holds old data | Reused Docker daemon/project name | Intentional test seeding/cleanup |
+| **--env-file** missing file | Wrong working directory | Run from repo root or explicit path |
+| CI smoke exits non-zero | Wrong Redis/file/DNS/env | `api`/`cache`/`smoke` logs and effective config |
+| CI runner auto-updated plugin | Mutable runner | Pin and verify versions per policy |
+| Local passes yet staging fails | Different Engine/secrets/volumes/TLS/firewalls | Staging smoke on target architecture |
 
-Quy trình ít rủi ro:
+Low-risk sequence:
 
-1. So **docker compose version**, **docker context show**, OS/arch, Engine version.
-2. So Git commit, file set **-f**, env file và shell variables không bí mật.
-3. Render **config --quiet**, **--services**, **--images**, rồi xem model hiệu lực.
-4. Kiểm tra host paths, bind permissions, ports, networks và image platform.
-5. Chạy **up** có kiểm soát, xem **ps -a**, **logs**, health và smoke.
-6. Chỉ sửa **đúng lớp** lỗi; không bắt đầu bằng sudo, chmod 777, prune hoặc down -v.
+1. Compare **docker compose version**, **docker context show**, OS/arch, Engine version.
+2. Compare Git commit, **-f** file set, env files, and non-secret shell variables.
+3. Render **config --quiet**, **--services**, **--images**, then inspect the effective model.
+4. Check host paths, bind permissions, ports, networks, and image platform.
+5. Run controlled **up**, inspect **ps -a**, **logs**, health, and smoke.
+6. Fix **only the exact failing layer**; never start with `sudo`, `chmod 777`, `prune`, or `down -v`.
 
-### 41. Sơ đồ tìm lỗi “chạy máy tôi được”
+### 41. Flowchart for Debugging "Works on My Machine"
 
 ~~~mermaid
 flowchart TD
-    A["Máy A chạy, máy B lỗi"] --> B{"config --quiet PASS?"}
-    B -->|"Không"| C["So plugin version, -f, env, syntax"]
-    B -->|"Có"| D{"Effective model đúng?"}
-    D -->|"Không"| E["So image, ports, paths, profiles, env"]
-    D -->|"Có"| F{"Engine/context đúng?"}
-    F -->|"Không"| G["Daemon, quyền, Docker context"]
-    F -->|"Có"| H{"Pull/build/up thành công?"}
-    H -->|"Không"| I["Image platform, registry, disk, ports, mounts"]
-    H -->|"Có"| J["Health/logs/DNS/smoke và volumes"]
-    C --> K["Sửa đúng nguyên nhân rồi kiểm tra lại"]
+    A["Works on Machine A, fails on Machine B"] --> B{"config --quiet PASS?"}
+    B -->|"No"| C["Compare plugin version, -f, env, syntax"]
+    B -->|"Yes"| D{"Effective model right?"}
+    D -->|"No"| E["Compare images, ports, paths, profiles, env"]
+    D -->|"Yes"| F{"Engine/context right?"}
+    F -->|"No"| G["Daemon, permissions, Docker context"]
+    F -->|"Yes"| H{"Pull/build/up succeeded?"}
+    H -->|"No"| I["Image platform, registry, disk, ports, mounts"]
+    H -->|"Yes"| J["Health/logs/DNS/smoke and volumes"]
+    C --> K["Fix true root cause and re-verify"]
     E --> K
     G --> K
     I --> K
     J --> K
 ~~~
 
-**Một config --quiet thành công không có nghĩa host có disk, credentials hoặc runtime permissions phù hợp.** Ngược lại, app unhealthy không nhất thiết do phiên bản Compose; xem dependency errors và môi trường.
+**A passing `config --quiet` does not mean the host has disk space, credentials, or runtime permissions.** Conversely, an unhealthy app does not necessarily mean a Compose version mismatch; check dependency errors and the environment.
 
-### 42. Tình huống thực tế: môi trường phát triển, CI và production
+### 42. Real-World Scenarios: Dev, CI, and Production
 
-| Yếu tố | Local dev | Integration CI | Production single host |
+| Factor | Local dev | Integration CI | Single-host production |
 |---|---|---|---|
-| Compose plugin | Trong dải hỗ trợ | Pin/kiểm soát version đã test | Version theo change management |
-| Engine | Docker Desktop hoặc Linux dev | Runner Engine/daemon cô lập | Engine được quản trị và giám sát |
-| Compose files | Base + dev override | Base + CI override | Base + production override đã duyệt |
-| Environment | env/dev.env không chứa secret | env/ci.env + CI secret store | Release metadata + secret manager |
-| Ports | Có thể publish API loopback | Thường không cần publish backend | Chỉ ingress đã được thiết kế/TLS |
-| Bind mount | Source/config phục vụ dev | Test fixture đã commit | Hạn chế bind mounts; không mở host paths không cần |
-| Named volumes | Có thể giữ state giữa lần dev | Disposable, tách theo CI run | Dữ liệu cần backup/restore |
-| Image | Build nhanh/local tag | Build/test image thực | Pull digest release đã duyệt |
-| Verification | config + HTTP smoke | config + one-shot test exit code | config + readiness + metrics + rollback plan |
-| Cleanup | down giữ data | down --volumes khi disposable và cô lập | Không tự xóa volumes |
+| Compose plugin | Within supported range | Pinned/controlled tested version | Version under change management |
+| Engine | Docker Desktop or dev Linux | Isolated runner Engine/daemon | Managed and monitored Engine |
+| Compose files | Base + dev override | Base + CI override | Base + approved production override |
+| Environment | Non-secret `env/dev.env` | `env/ci.env` + CI secret store | Release metadata + secret manager |
+| Ports | May publish API on loopback | Usually no backend port publishing | Only designed ingress/TLS |
+| Bind mounts | Source/config for dev | Committed test fixtures | Restricted bind mounts; no unneeded host paths |
+| Named volumes | May persist state across dev runs | Disposable, isolated per CI run | Data requiring backup/restore |
+| Images | Fast build / local tag | Real built/tested image | Pull approved release digest |
+| Verification | `config` + HTTP smoke | `config` + one-shot test exit code | `config` + readiness + metrics + rollback plan |
+| Cleanup | `down` keeps data | `down --volumes` when disposable and isolated | Never auto-delete volumes |
 
-**Không đưa file override dev lên production chỉ vì nó tiện dùng.** Dev thường publish local ports, mount source và có log level khác; CI lại cần project name duy nhất và deterministic test fixtures. Mỗi môi trường cần một effective model được review riêng.
+**Never push a dev override file to production just because it is convenient.** Dev files commonly publish local ports, mount source trees, and alter log levels; CI needs unique project names and deterministic test fixtures. Each environment needs an independently reviewed effective model.
 
-### 43. Bài tập thực hành
+### 43. Practice Exercises
 
-**Bài 1 — Compose và Engine.** Trên một máy, docker --version chạy được nhưng docker compose version lỗi; trên máy khác docker compose version chạy nhưng docker info lỗi. Chẩn đoán hai lớp khác nhau.
+**Exercise 1 — Compose and Engine.** On one machine, `docker --version` works yet `docker compose version` fails; on another, `docker compose version` works yet `docker info` fails. Diagnose both layers.
 
-**Bài 2 — version: "3.8".** Vì sao thêm dòng version này không thể đảm bảo mọi developer dùng cùng phiên bản Compose v2? Nêu cách quản lý phiên bản đúng.
+**Exercise 2 — `version: "3.8"`.** Why can't adding this `version` line ensure every developer runs the same Compose v2 version? Describe proper version management.
 
-**Bài 3 — File selection.** Developer chạy docker compose up không có -f, CI chạy -f compose.yaml. Trên máy developer tồn tại compose.override.yaml riêng. Giải thích sự khác biệt có thể xảy ra.
+**Exercise 3 — File selection.** A developer runs `docker compose up` without `-f`, while CI runs `-f compose.yaml`. A private `compose.override.yaml` sits on the developer's machine. Explain the resulting divergence.
 
-**Bài 4 — Merge order.** Base đặt LOG_LEVEL=info, dev override đặt LOG_LEVEL=debug. Sau -f base -f dev, giá trị nào có hiệu lực? Làm sao xác minh?
+**Exercise 4 — Merge order.** Base sets `LOG_LEVEL=info`; dev override sets `LOG_LEVEL=debug`. After `-f base -f dev`, which value takes effect? How do you verify?
 
-**Bài 5 — Ports.** Base đã có ports 8080:8000, override cố “đổi” sang 18081:8000. Vì sao có thể xuất hiện nhiều mapping thay vì chỉ một mapping mới? Thiết kế base phù hợp hơn là gì?
+**Exercise 5 — Ports.** Base already has `ports: 8080:8000`, and an override tries to "change" it to `18081:8000`. Why can multiple mappings appear instead of just the new one? What is a cleaner base design?
 
-**Bài 6 — .env và --env-file.** env/dev.env ghi APP_TAG=dev, nhưng shell đã export APP_TAG=ci. Giá trị nào được dùng? Lệnh nào kiểm chứng image reference sau interpolation?
+**Exercise 6 — `.env` and `--env-file`.** `env/dev.env` sets `APP_TAG=dev`, yet the shell exported `APP_TAG=ci`. Which value is used? Which command verifies the post-interpolation image reference?
 
-**Bài 7 — env_file.** Vì sao services.api.env_file không giống --env-file trong CLI? Một service nhận DATABASE_HOST vào container theo cơ chế nào?
+**Exercise 7 — `env_file`.** Why does `services.api.env_file` differ from CLI `--env-file`? Through which mechanism does a service receive `DATABASE_HOST` inside its container?
 
-**Bài 8 — Paths.** Override nằm ở overrides/compose.dev.yaml nhưng có source: ./config/message.txt. Cần kiểm tra đường dẫn theo thư mục nào trong mô hình merge files của Compose?
+**Exercise 8 — Paths.** An override sits at `overrides/compose.dev.yaml` yet contains `source: ./config/message.txt`. Against which directory should the path be checked under Compose's file-merge rules?
 
-**Bài 9 — Windows/Linux case.** Một file tên Message.txt có thể được đọc trên laptop nhưng CI Linux tìm message.txt không thấy. Nguyên nhân là gì? Sửa từ đâu?
+**Exercise 9 — Windows/Linux casing.** A file named `Message.txt` reads fine on a laptop yet Linux CI fails to find `message.txt`. What is the cause? Where should it be fixed?
 
-**Bài 10 — CRLF.** Shell script có shebang /bin/sh và được checkout CRLF trên Windows. Nêu lỗi có thể gặp trong Linux container và một cách quản trị line endings qua Git.
+**Exercise 10 — CRLF.** A shell script with a `/bin/sh` shebang is checked out with CRLF on Windows. Name a likely error inside a Linux container and a way to manage line endings via Git.
 
-**Bài 11 — Docker Desktop filesystem.** Vì sao named volume và bind mount khác nhau về nơi lưu, hiệu năng và permission model? Trường hợp nào dùng named volume cho database?
+**Exercise 11 — Docker Desktop filesystems.** Why do named volumes and bind mounts differ in storage location, performance, and permission models? When should named volumes be used for databases?
 
-**Bài 12 — Loopback.** Vì sao API container không thể dùng 127.0.0.1 để gọi Redis container? Tên/port đúng trong Docker Compose network là gì?
+**Exercise 12 — Loopback.** Why can't the API container use `127.0.0.1` to reach the Redis container? What is the right name/port on the Docker Compose network?
 
-**Bài 13 — Version contract.** Lập bảng phiên bản tối thiểu Compose, phiên bản CI được pin, Docker Engine, OS/arch và owner upgrade. Vì sao không nên ghi “cài bản mới nhất” làm policy duy nhất?
+**Exercise 13 — Version contract.** Build a table listing minimum Compose version, pinned CI version, Docker Engine, OS/arch, and upgrade owner. Why avoid writing "install latest" as the sole policy?
 
-**Bài 14 — Config-only vs runtime.** config --quiet PASS nhưng Docker Engine không chạy. Cần tách bằng chứng nào để kết luận tệp hợp lệ và runtime sẵn sàng?
+**Exercise 14 — Config-only vs runtime.** `config --quiet` PASSES while Docker Engine is stopped. What evidence must be separated to claim the file is valid vs the runtime is ready?
 
-**Bài 15 — Dev/CI overlays.** Vì sao lab đặt API published port trong compose.dev.yaml nhưng không đặt trong compose.yaml? Điều này giúp gì cho CI?
+**Exercise 15 — Dev/CI overlays.** Why did the lab put the published API port in `compose.dev.yaml` instead of `compose.yaml`? How does this help CI?
 
-**Bài 16 — CI exit status.** One-shot smoke exit 1, nhưng script có cleanup down thành công. Làm sao bảo toàn exit code thất bại và tránh báo job xanh giả?
+**Exercise 16 — CI exit status.** One-shot smoke exits 1, yet the cleanup `down` command succeeds. How do you preserve the failing exit code and avoid false-green jobs?
 
-**Bài 17 — Security review.** Một PR thêm /var/run/docker.sock:/var/run/docker.sock:ro vào service test runner. Vì sao đây không chỉ là một thay đổi path vô hại, và tại sao :ro không bảo đảm Docker API chỉ đọc?
+**Exercise 17 — Security review.** A PR adds `/var/run/docker.sock:/var/run/docker.sock:ro` to a test runner service. Why is this not just a harmless path change, and why does `:ro` fail to make the Docker API read-only?
 
-**Bài 18 — Image platform.** Compose file parse được trên máy amd64 lẫn arm64, nhưng image registry chỉ có linux/amd64. Tại sao config --quiet không đủ để chứng minh runtime hợp lệ?
+**Exercise 18 — Image platform.** A Compose file parses on both amd64 and arm64 machines, yet the registry image only has `linux/amd64`. Why is `config --quiet` insufficient to prove runtime validity?
 
-**Bài 19 — GitHub Actions runner.** Workflow dùng ubuntu-latest và chỉ ghi version ra logs. Có phải Compose plugin đã được pin chưa? Nêu cách kiểm soát runner/toolchain.
+**Exercise 19 — GitHub Actions runner.** A workflow uses `ubuntu-latest` and merely prints the version to logs. Is the Compose plugin pinned yet? Explain how to control the runner/toolchain.
 
-**Bài 20 — Dữ liệu Redis.** Team dev và CI dùng project names khác nhau, nhưng developer chạy down --volumes ở project dev. Vì sao có thể mất data dev dù CI vẫn ổn? Cần dọn đúng cách nào?
+**Exercise 20 — Redis data.** Dev and CI use separate project names, yet a developer runs `down --volumes` on the dev project. Why is dev data lost even though CI remains unaffected? What is the right cleanup?
 
-### 44. Gợi ý đáp án và tiêu chí đánh giá
+### 44. Answer Guidelines and Grading Criteria
 
-| Bài | Ý chính cần có |
+| Exercise | Core points required |
 |---|---|
-| **1** | Thiếu Compose plugin khác với daemon/context không truy cập được |
-| **2** | version thuộc format lịch sử; quản lý plugin version qua contract/toolchain và CI |
-| **3** | Override mặc định ở local có thể được nạp, CI -f explicit không dùng nó |
-| **4** | debug; chạy config để xem mapping sau merge |
-| **5** | Ports là cấu hình có quy tắc merge theo uniqueness; nên giữ base không publish |
-| **6** | Shell env có thể ưu tiên hơn --env-file; kiểm tra config --images |
-| **7** | CLI --env-file phục vụ interpolation; service env_file cấp runtime container env |
-| **8** | Theo first/base Compose file và project directory trong workflow merge thông thường |
-| **9** | Case sensitivity khác; sửa tên/đường dẫn đúng, commit qua Git và CI Linux |
-| **10** | CRLF có thể thành /bin/sh^M; dùng gitattributes eol=lf cho shell scripts |
-| **11** | Bind theo host path/file sharing; named volume do daemon quản lý; DB thường dùng volume |
-| **12** | 127.0.0.1 là loopback container; gọi cache:6379 qua Docker DNS |
-| **13** | Version đã test, không dùng latest trôi; có owner, upgrade và rollback |
-| **14** | config validate model; docker info/up/health cần daemon/runtime |
-| **15** | CI không bị publish host port hoặc phải xóa mapping thừa |
-| **16** | Lưu exit code up, cleanup best-effort, trả lại exit code gốc |
-| **17** | Socket là control plane; RO mount không lọc Docker API methods |
-| **18** | Parser không pull/execute image; cần manifest/arch/runtime test |
-| **19** | Chưa pin; dùng runner/toolchain version kiểm soát và kiểm tra tự động |
-| **20** | Named volumes là project resources; down --volumes có thể xóa data dev |
+| **1** | Missing Compose plugin differs from unreachable daemon/context |
+| **2** | `version` is historical format; govern plugin versions via contract/toolchain and CI |
+| **3** | Local default override may be loaded; explicit CI `-f` ignores it |
+| **4** | `debug`; run `config` to inspect merged mapping |
+| **5** | Ports merge by uniqueness rules; keep base unpublished |
+| **6** | Shell env can outrank `--env-file`; check with `config --images` |
+| **7** | CLI `--env-file` feeds interpolation; service `env_file` injects container runtime env |
+| **8** | Against first/base Compose file and project directory in standard merge workflows |
+| **9** | Case sensitivity differs; fix exact filename/path, commit via Git and Linux CI |
+| **10** | CRLF can become `/bin/sh^M`; use gitattributes `eol=lf` for shell scripts |
+| **11** | Bind uses host paths/file sharing; named volumes managed by daemon; DBs usually use volumes |
+| **12** | `127.0.0.1` is container loopback; call `cache:6379` via Docker DNS |
+| **13** | Tested versions, no drifting `latest`; clear owner, upgrade, and rollback |
+| **14** | `config` validates model; `docker info`/`up`/health verify daemon/runtime |
+| **15** | CI avoids published host ports or having to strip extra mappings |
+| **16** | Capture `up` exit code, run best-effort cleanup, exit with original code |
+| **17** | Socket is the control plane; RO mount does not filter Docker API methods |
+| **18** | Parser neither pulls nor executes images; needs manifest/arch/runtime tests |
+| **19** | Not pinned; use controlled runner/toolchain versions and automated checks |
+| **20** | Named volumes are project resources; `down --volumes` can wipe dev data |
 
-Đáp án là tiêu chí thảo luận, không phải script có thể dùng trong mọi môi trường. Với security, data và production impact, phải đánh giá theo quyền host, backup và chính sách tổ chức cụ thể.
+These answers serve as discussion criteria, not universal scripts. For security, data, and production impact, evaluate against host privileges, backups, and specific organizational policies.
 
-### 45. Checklist trước khi merge Compose changes
+### 45. Checklist Before Merging Compose Changes
 
-- [ ] Nhóm đã ghi **Compose v2 minimum-supported** và CI-tested version có thật.
-- [ ] Tôi phân biệt Compose CLI với Docker Engine và Docker context.
-- [ ] Tôi không dùng top-level **version: "3.8"** để giả vờ pin plugin.
-- [ ] Tôi đã kiểm tra version/toolchain theo support matrix của project.
-- [ ] Tôi biết máy Linux/macOS/Windows nào được nhóm chính thức hỗ trợ.
-- [ ] Tôi biết image có platform phù hợp với daemon amd64/arm64.
-- [ ] Tôi dùng explicit **-f** theo thứ tự thống nhất.
-- [ ] Tôi không dựa vào compose.override.yaml cá nhân không được commit.
-- [ ] Tôi kiểm tra **COMPOSE_FILE**, **COMPOSE_PROJECT_NAME** nếu config lựa chọn bất ngờ.
-- [ ] Tôi dùng **--env-file** rõ ràng và kiểm tra shell variables có thể override.
-- [ ] Tôi phân biệt CLI **--env-file** với service **env_file**.
-- [ ] Tôi không đưa secrets vào .env được commit hoặc config output công khai.
-- [ ] Tôi chạy **config --quiet** cho cả dev và CI file sets.
-- [ ] Tôi kiểm tra **config --services** và **config --images**.
-- [ ] Tôi review model hiệu lực: ports, environment, volumes, dependencies, healthchecks.
-- [ ] Tôi xem đường bind source sau khi Compose resolve.
-- [ ] Tôi kiểm tra tên file có đúng chữ hoa/thường, encoding và LF cho scripts Linux.
-- [ ] Tôi hiểu UID/GID và file sharing có thể khác trên Docker Desktop/WSL/Linux.
-- [ ] Tôi không hardcode container IP hoặc host.docker.internal thay service DNS.
-- [ ] Tôi không publish Redis/cache trong CI chỉ để smoke test.
-- [ ] Tôi dùng một CI one-shot test có exit code thực và health dependency.
-- [ ] Tôi không để cleanup che mất exit code thất bại.
-- [ ] Tôi không chạy PR code không tin cậy trên shared production Docker daemon.
-- [ ] Tôi không mount Docker socket vào test service tùy tiện.
-- [ ] Tôi chỉ dùng **down --volumes** trên project CI disposable và cô lập.
-- [ ] Tôi biết config hợp lệ chưa chứng minh daemon/registry/runtime/backup an toàn.
-- [ ] Tôi có test/upgrade/rollback plan trước khi đổi Compose plugin hoặc Engine.
+- [ ] Team has recorded a real **minimum-supported Compose v2** and CI-tested version.
+- [ ] I distinguish Compose CLI from Docker Engine and Docker context.
+- [ ] I do not use top-level **version: "3.8"** to pretend the plugin is pinned.
+- [ ] I verified version/toolchain against the project's support matrix.
+- [ ] I know which Linux/macOS/Windows setups the team officially supports.
+- [ ] I verified images carry platforms matching amd64/arm64 daemons.
+- [ ] I pass explicit **-f** in a consistent order.
+- [ ] I do not rely on uncommitted personal `compose.override.yaml` files.
+- [ ] I check **COMPOSE_FILE** and **COMPOSE_PROJECT_NAME** if unexpected configs are picked up.
+- [ ] I pass **--env-file** explicitly and check for overriding shell variables.
+- [ ] I distinguish CLI **--env-file** from service **env_file**.
+- [ ] I never put secrets into committed `.env` files or public config output.
+- [ ] I run **config --quiet** for both dev and CI file sets.
+- [ ] I check **config --services** and **config --images**.
+- [ ] I review the effective model: ports, environment, volumes, dependencies, healthchecks.
+- [ ] I inspect bind source paths after Compose resolves them.
+- [ ] I check exact filename casing, encoding, and LF for Linux scripts.
+- [ ] I understand UID/GID and file sharing can differ across Docker Desktop/WSL/Linux.
+- [ ] I never hardcode container IPs or `host.docker.internal` in place of service DNS.
+- [ ] I do not publish Redis/cache in CI just for smoke tests.
+- [ ] I use a CI one-shot test with a real exit code and health dependency.
+- [ ] I never let cleanup mask a failing exit code.
+- [ ] I never run untrusted PR code on a shared production Docker daemon.
+- [ ] I never mount the Docker socket into test services arbitrarily.
+- [ ] I use **down --volumes** only on isolated, disposable CI projects.
+- [ ] I know a valid config does not prove daemon/registry/runtime/backup safety.
+- [ ] I have a test/upgrade/rollback plan before changing the Compose plugin or Engine.
 
-### 46. Kết thúc lab và bảo toàn volumes
+### 46. Finishing the Lab and Preserving Volumes
 
-Kết thúc local dev nếu nó đang chạy:
+Stop local dev if still running:
 
 ~~~bash
 docker compose \
@@ -1435,7 +1435,7 @@ docker compose \
   down
 ~~~
 
-Kết thúc CI local nếu còn containers:
+Stop local CI if containers remain:
 
 ~~~bash
 docker compose \
@@ -1444,14 +1444,14 @@ docker compose \
   down
 ~~~
 
-Hai lệnh trên mặc định **giữ named volumes**. Nếu CI thực được triển khai bằng project name duy nhất và dữ liệu disposable, cleanup của pipeline có thể dùng **down --volumes** theo quyền đã xác minh; **không lặp lệnh xóa dữ liệu ấy trên project dev/staging/production**.
+Both commands **preserve named volumes** by default. If real CI runs with unique project names and disposable data, pipeline cleanup may use **down --volumes** per verified permissions; **never repeat that data-deleting command on dev/staging/production projects**.
 
-**Không dùng prune toàn Docker host để sửa lỗi tool version hoặc config drift.** Cần sửa đúng parser, file set, môi trường hoặc host path và bảo vệ dữ liệu hiện hữu.
+**Never run host-wide prunes to fix tool version errors or config drift.** Fix the exact parser, file set, environment, or host path while protecting existing data.
 
-### 47. Tổng kết
+### 47. Summary
 
-Đồng bộ Docker Compose trong nhóm không chỉ là yêu cầu mọi người cài cùng một ứng dụng. Nó là quá trình thống nhất **Compose plugin/Engine support contract**, **cùng Git revision**, **file merge order**, **interpolation inputs**, **project identity** và **những thuộc tính phải tương đương về ngữ nghĩa** trên Linux/macOS/Windows/CI.
+Standardizing Docker Compose across a team is more than asking everyone to install the same app. It means aligning a **Compose plugin/Engine support contract**, **the same Git revision**, **file merge order**, **interpolation inputs**, **project identity**, and **semantically equivalent attributes** across Linux/macOS/Windows/CI.
 
-Lab dùng một **compose.yaml** chung cho API Python và Redis, file config bind read-only, **compose.dev.yaml** chỉ publish API ở loopback, **compose.ci.yaml** thêm smoke test nội bộ, cùng hai tệp env không chứa secrets. Người học đã có thể kiểm chứng **config trước up**, phát hiện image/port/path sai, chạy dev smoke và trả exit code đúng trong CI.
+The lab used a shared **compose.yaml** for a Python API and Redis, a read-only bind-mounted config file, **compose.dev.yaml** publishing the API only on loopback, **compose.ci.yaml** adding an internal smoke test, and two non-secret env files. You can now validate **config before up**, catch wrong images/ports/paths, run dev smoke tests, and return accurate CI exit codes.
 
-**Kết quả mong đợi:** Bạn có thể giải thích vì sao “chạy được trên máy tôi” chưa phải là khả năng tái tạo của nhóm, thiết lập hợp đồng phiên bản Compose có kiểm thử, và dùng **docker compose config + integration smoke** để xác minh các file cấu hình dùng chung trên nền tảng/runner được hỗ trợ — mà không đánh đổi an toàn dữ liệu, quyền Docker hoặc bảo mật host chỉ để cho cấu hình qua được.
+**Expected outcome:** You can explain why "works on my machine" is not team reproducibility, establish a tested Compose version contract, and use **docker compose config + integration smoke** to verify shared configurations across supported platforms/runners — without trading off data safety, Docker privileges, or host security just to make a config pass.

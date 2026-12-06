@@ -1,14 +1,14 @@
-# Tính bất biến của định danh sau khi đối tượng được quản lý
+# Identifier Immutability After an Object Becomes Managed
 
-Trong JPA/Hibernate, mỗi entity có **định danh (identifier)** để phân biệt bản ghi mà nó đại diện. Một khi entity đã được Hibernate quản lý trong **persistence context**, định danh đó phải được xem là **bất biến**: ứng dụng không được đổi khóa chính của cùng một entity từ giá trị này sang giá trị khác.
+In JPA/Hibernate, every entity has an **identifier** to distinguish the database record it represents. Once an entity is managed by Hibernate in a **persistence context**, that identifier must be treated as **immutable**: the application must not change the primary key of the same entity from one value to another.
 
-Quy tắc này không chỉ nhằm giữ dữ liệu trong bảng SQL nhất quán. Hibernate còn dùng định danh để nhận biết đối tượng trong bộ nhớ, quản lý cache cấp một, theo dõi thay đổi, liên kết quan hệ và quyết định cần cập nhật hàng nào khi flush. Nếu thay đổi `@Id` tùy ý, ta làm sai lệch mối liên hệ giữa đối tượng Java và hàng cơ sở dữ liệu.
+This rule is not merely for keeping SQL table data consistent. Hibernate also relies on the identifier to recognize the object in memory, manage the first-level cache, track changes, link associations, and decide which row to update on flush. Arbitrarily mutating `@Id` breaks the link between the Java object and the database row.
 
-Bài học nằm trong chủ đề **Định danh** của module *Data Persistence Relational Access ORM Hibernate*. Các ví dụ dùng Jakarta Persistence (`jakarta.persistence.*`) và Hibernate; phần SQL sử dụng cú pháp PostgreSQL khi cần minh họa. Khái niệm áp dụng rộng rãi cho các hệ quản trị cơ sở dữ liệu quan hệ.
+This lesson belongs to the **Identifiers** topic in the *Data Persistence Relational Access ORM Hibernate* module. Examples use Jakarta Persistence (`jakarta.persistence.*`) and Hibernate; SQL snippets use PostgreSQL syntax where needed for illustration. The concepts apply broadly across relational database management systems.
 
-## 1. Định danh là gì trong mô hình entity?
+## 1. What Is an Identifier in the Entity Model?
 
-Giả sử bảng sản phẩm:
+Suppose we have a products table:
 
 ~~~sql
 CREATE TABLE products (
@@ -19,20 +19,20 @@ CREATE TABLE products (
 );
 ~~~
 
-Một trạng thái dữ liệu:
+A sample data state:
 
 | `id` (PK) | `sku` | `name` | `price` |
 | ---: | --- | --- | ---: |
-| 101 | SP-001 | Bàn phím | 350000.00 |
-| 102 | SP-002 | Chuột | 180000.00 |
+| 101 | SP-001 | Keyboard | 350000.00 |
+| 102 | SP-002 | Mouse | 180000.00 |
 
-Ở đây:
+Here:
 
-- **`id`** là khóa chính (**primary key**, PK) xác định duy nhất một hàng.
-- **`sku`** là mã nghiệp vụ, cũng có ràng buộc `UNIQUE` nhưng **không phải khóa chính của entity** trong mô hình ví dụ.
-- **`name`, `price`** là dữ liệu nghiệp vụ có thể thay đổi mà không cần biến sản phẩm thành một bản ghi khác.
+- **`id`** is the **primary key** (PK) uniquely identifying a row.
+- **`sku`** is a business code, also carrying a `UNIQUE` constraint, yet **not the entity's primary key** in this example model.
+- **`name`, `price`** are business data that can change without turning the product into a different record.
 
-Ở phía Java:
+On the Java side:
 
 ~~~java
 package com.example.catalog.domain;
@@ -63,7 +63,7 @@ public class Product {
     private BigDecimal price;
 
     protected Product() {
-        // Dành cho JPA/Hibernate.
+        // Required by JPA/Hibernate.
     }
 
     public Product(String sku, String name, BigDecimal price) {
@@ -94,15 +94,15 @@ public class Product {
 }
 ~~~
 
-Thiết kế này **không cung cấp `setId(...)`** cho mã nghiệp vụ. Đó là cách diễn đạt ý định: khi một `Product` đã gắn với hàng `products.id = 101`, ứng dụng có thể sửa `sku`, `name` và `price`, nhưng không đổi nó thành hàng `products.id = 102`.
+This design **does not expose `setId(...)`** to business code. That expresses clear intent: once a `Product` is bound to row `products.id = 101`, the application can edit `sku`, `name`, and `price`, but cannot turn it into row `products.id = 102`.
 
-**Không nên nhầm “khóa chính” với “bất kỳ cột nào có giá trị duy nhất”.** Ràng buộc `UNIQUE` của `sku` giúp bảo vệ nghiệp vụ. Hibernate vẫn dùng `@Id` (ở đây là `id`) làm định danh entity.
+**Do not confuse "primary key" with "any column having unique values".** The `UNIQUE` constraint on `sku` enforces a business invariant. Hibernate still uses `@Id` (here `id`) as the entity identifier.
 
-## 2. Vì sao Hibernate cần định danh không thay đổi?
+## 2. Why Does Hibernate Require Identifiers Not to Change?
 
-### 2.1. Persistence context dùng định danh như khóa tra cứu
+### 2.1. The Persistence Context Uses Identifiers as Lookup Keys
 
-`EntityManager` của JPA và `Session` của Hibernate có một **persistence context**, nơi lưu các entity đang được quản lý. Về mặt khái niệm, nó duy trì ánh xạ:
+JPA's `EntityManager` and Hibernate's `Session` have a **persistence context** storing managed entities. Conceptually, it maintains a mapping:
 
 ~~~text
 (Entity type, primary-key value)  ──>  Managed Java object
@@ -111,56 +111,56 @@ Thiết kế này **không cung cấp `setId(...)`** cho mã nghiệp vụ. Đó
 (Product, 102)                    ──>  Product object B
 ~~~
 
-Đây là cách mô tả khái niệm, không phải cấu trúc dữ liệu public API cụ thể của Hibernate.
+This is a conceptual description, not a specific Hibernate public API data structure.
 
-Khi gọi:
+When calling:
 
 ~~~java
 Product first = em.find(Product.class, 101L);
 Product second = em.find(Product.class, 101L);
 
-System.out.println(first == second); // true trong cùng persistence context
+System.out.println(first == second); // true within the same persistence context
 ~~~
 
-JPA bảo đảm **tính đồng nhất của managed entity trong cùng persistence context**: với cùng kiểu entity và cùng định danh, ứng dụng làm việc với cùng một instance managed. Hibernate có thể phục vụ lần gọi sau từ context mà không cần chạy một `SELECT` mới.
+JPA guarantees **managed entity identity within the same persistence context**: for the same entity type and identifier, the application works with the exact same managed instance. Hibernate can serve the second call from the context without executing a new `SELECT`.
 
-Hãy tưởng tượng ứng dụng sửa trực tiếp `first.id` từ `101` thành `102` sau khi object đã được quản lý:
+Imagine if the application directly altered `first.id` from `101` to `102` after the object became managed:
 
 ~~~text
-Bản ghi context lúc nạp:
+Context entry at load time:
   (Product, 101) ──> Product object A { id = 101 }
 
-Ứng dụng thay field id trái quy tắc:
+Application breaks the rule by mutating id:
   (Product, 101) ──> Product object A { id = 102 }
                     ↑
-          Khóa lưu trong context và giá trị trong object không còn khớp
+          Key stored in context and value inside object no longer match
 ~~~
 
-Nếu tiếp tục tra cứu, flush hoặc quản lý quan hệ, Hibernate không còn một ánh xạ định danh đáng tin cậy. Vì vậy việc đổi khóa chính của **một entity đang persistent** là hành vi bị cấm theo quy ước Hibernate.
+If lookups, flushes, or relationship management continue, Hibernate no longer has a reliable identity mapping. Therefore, changing the primary key of a **persistent entity** is forbidden under Hibernate's rules.
 
-### 2.2. Hibernate dùng định danh để sinh SQL cập nhật hàng
+### 2.2. Hibernate Uses the Identifier to Generate Row Update SQL
 
-Giả sử `Product` có `id = 101` và ứng dụng gọi:
+Suppose `Product` has `id = 101` and the application calls:
 
 ~~~java
-product.rename("Bàn phím cơ");
+product.rename("Mechanical Keyboard");
 ~~~
 
-Khi flush, Hibernate có thể sinh SQL tương đương:
+On flush, Hibernate can generate equivalent SQL:
 
 ~~~sql
 UPDATE products
-SET name = 'Bàn phím cơ'
+SET name = 'Mechanical Keyboard'
 WHERE id = 101;
 ~~~
 
-Điều kiện `WHERE id = 101` biểu thị hàng mà entity đang đại diện. Nếu ứng dụng thay `id` thành `102`, câu hỏi “sửa hàng cũ, sửa hàng mới, hay chuyển định danh?” trở nên mơ hồ và có nguy cơ thao tác nhầm bản ghi.
+The `WHERE id = 101` clause specifies which row the entity represents. If the application changes `id` to `102`, the question "update the old row, update the new row, or change the key?" becomes ambiguous and risks updating the wrong record.
 
-Hibernate **không thiết kế việc thay `@Id` trên managed entity như một cách thực hiện `UPDATE products SET id = ...`**. Theo quy định của Jakarta Persistence, hành vi thay giá trị khóa chính của entity sau khi nó đã persistent là **không được xác định**; Hibernate thường phát hiện thay đổi định danh trong quá trình flush và ném ngoại lệ.
+Hibernate **does not design changing `@Id` on a managed entity as a way to execute `UPDATE products SET id = ...`**. Under the Jakarta Persistence specification, the behavior of modifying an entity's primary key value after it has become persistent is **undefined**; Hibernate typically detects identifier changes during flush and throws an exception.
 
-### 2.3. Định danh là nền tảng của quan hệ và khóa ngoại
+### 2.3. Identifiers Are the Foundation of Associations and Foreign Keys
 
-Xét bảng đơn hàng:
+Consider an orders table:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -170,26 +170,26 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Một đơn có `product_id = 101` tham chiếu sản phẩm `101`. Nếu ứng dụng tùy tiện đổi khóa chính của sản phẩm sang `102`, các FK có thể bị vi phạm, xung đột với hàng đã có hoặc yêu cầu cập nhật toàn bộ dữ liệu liên quan.
+An order with `product_id = 101` references product `101`. If the application arbitrarily changes the product's primary key to `102`, FKs can be violated, collide with existing rows, or require cascading updates across all referencing data.
 
-Ngay cả khi database có hỗ trợ `ON UPDATE CASCADE` cho khóa ngoại, cơ chế đó **không cập nhật đồng bộ khóa trong persistence context và cache của Hibernate**. Cascade ở database không biến thao tác thay ID trong entity thành hành vi an toàn của ORM.
+Even if a database supports `ON UPDATE CASCADE` on foreign keys, that mechanism **does not automatically synchronize keys inside Hibernate's persistence context and caches**. Database-level cascades do not make mutating entity IDs a safe ORM operation.
 
-## 3. “Bất biến” bắt đầu từ khi nào?
+## 3. When Does "Immutability" Begin?
 
-Cần phân biệt giá trị ID **chưa được gán**, **được gán lần đầu**, và **bị đổi sau khi entity đã có định danh**.
+Distinguish between an **unassigned** ID, **initial assignment**, and **changing the ID after the entity already has identity**.
 
-| Thời điểm | Trạng thái object | Đối với định danh |
+| Point in Time | Object State | Regarding the Identifier |
 | --- | --- | --- |
-| Mới gọi `new Product(...)` | New/transient | Với ID sinh tự động, `id` có thể là `null` |
-| Gọi `persist(product)` | Trở thành managed | Provider chuẩn bị hoặc thực hiện gán ID theo chiến lược sinh khóa |
-| Provider cấp ID lần đầu | Managed | Được phép: đây là **khởi tạo định danh**, không phải ứng dụng đổi ID cũ |
-| Sau khi entity đã có ID và đang managed | Managed | Ứng dụng **không được** sửa từ ID A sang ID B |
-| Sau khi đóng context | Detached | Vẫn cần giữ nguyên identity của entity đã từng được lưu |
-| Nạp lại entity ở context khác | Managed trong context mới | ID vẫn chỉ hàng dữ liệu tương ứng, không trở thành một giá trị được tự do thay |
+| Right after `new Product(...)` | New/transient | With auto-generated IDs, `id` may be `null` |
+| Calling `persist(product)` | Becomes managed | Provider prepares or performs ID assignment per generation strategy |
+| Provider assigns ID for the first time | Managed | Allowed: this is **initializing the identifier**, not the application replacing an old ID |
+| After entity has an ID and is managed | Managed | Application **must not** change it from ID A to ID B |
+| After closing the context | Detached | Must still preserve the identity of the previously saved entity |
+| Reloading the entity in another context | Managed in new context | ID still refers to that specific database row, not a freely mutable value |
 
-### ID sinh tự động không mâu thuẫn với bất biến
+### Auto-Generated IDs Do Not Contradict Immutability
 
-Với:
+With:
 
 ~~~java
 @Id
@@ -197,20 +197,20 @@ Với:
 private Long id;
 ~~~
 
-một đối tượng mới thường bắt đầu với `id == null`. Khi persist, Hibernate có thể thực hiện `INSERT` sớm để nhận ID từ database. Với chiến lược `SEQUENCE`, provider có thể lấy ID trước khi phát lệnh `INSERT`; thời điểm chính xác phụ thuộc generator và cách flush.
+a new object usually starts with `id == null`. When persisted, Hibernate may execute `INSERT` early to obtain the ID from the database. With `SEQUENCE`, the provider may fetch an ID before emitting `INSERT`; exact timing depends on the generator and flush behavior.
 
-Vì vậy không nên viết logic nghiệp vụ mặc định rằng:
+Thus, never write business logic assuming:
 
 ~~~java
-Product p = new Product("SP-003", "Màn hình", price);
-assert p.getId() != null; // Không đúng cho new entity dùng generated ID
+Product p = new Product("SP-003", "Monitor", price);
+assert p.getId() != null; // Incorrect for a new entity using a generated ID
 ~~~
 
-Sau khi provider đã cấp giá trị ID, mã ứng dụng phải coi nó là **định danh cố định** cho entity đó. Việc hệ thống cấp ID lần đầu khác căn bản với hành động của lập trình viên gọi `product.setId(999L)` sau khi entity đã managed.
+Once the provider has issued the ID value, application code must treat it as the **fixed identifier** for that entity. The system assigning an ID for the first time is fundamentally different from a developer calling `product.setId(999L)` after the entity is managed.
 
-### Nếu tự gán ID thì sao?
+### What About Application-Assigned IDs?
 
-Với assigned identifier:
+With assigned identifiers:
 
 ~~~java
 @Entity
@@ -237,13 +237,13 @@ public class Warehouse {
 }
 ~~~
 
-Ứng dụng chủ động cấp `code` ngay khi tạo `Warehouse`, trước khi `persist`. Khi đã dùng `code` như entity ID, **đổi mã kho đồng nghĩa cố thay primary key** và không nên được thực hiện bằng cách sửa field trên managed entity.
+The application proactively provides `code` when instantiating `Warehouse`, before `persist`. Once `code` serves as the entity ID, **changing the warehouse code means attempting to change the primary key** and should not be done by mutating the field on a managed entity.
 
-Nếu mã kho có thể đổi theo nghiệp vụ, nên cân nhắc một khóa chính thay thế (ví dụ `Long id`) và để `code` là thuộc tính có ràng buộc duy nhất nhưng có thể cập nhật.
+If warehouse codes can change under business rules, consider a surrogate primary key (such as `Long id`) and keep `code` as a uniquely constrained yet updatable attribute.
 
-## 4. Thí nghiệm ý tưởng: lỗi khi sửa khóa của managed entity
+## 4. Thought Experiment: Error When Mutating a Managed Entity's Key
 
-Giả sử một `Product` đã tồn tại với ID `101`:
+Suppose a `Product` already exists with ID `101`:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -254,10 +254,10 @@ try {
 
     Product product = em.find(Product.class, 101L);
     if (product == null) {
-        throw new IllegalStateException("Sản phẩm 101 không tồn tại");
+        throw new IllegalStateException("Product 101 does not exist");
     }
 
-    product.rename("Bàn phím cơ");
+    product.rename("Mechanical Keyboard");
 
     tx.commit();
 } catch (RuntimeException e) {
@@ -270,54 +270,54 @@ try {
 }
 ~~~
 
-Đây là thao tác **hợp lệ**: chỉ `name` thay đổi, ID vẫn là `101`. Hibernate có thể phát `UPDATE` cho hàng có khóa `101`.
+This operation is **valid**: only `name` changes, while ID remains `101`. Hibernate can emit an `UPDATE` for the row with key `101`.
 
-Ngược lại, hãy xem **đoạn sai cố ý sau; không đưa vào mã sản xuất**:
+Conversely, examine **this deliberately wrong snippet; never put it in production code**:
 
 ~~~java
-// Ví dụ phản diện: giả sử entity có setter id không được khuyến nghị.
+// Anti-pattern example: assuming the entity exposes a discouraged id setter.
 Product product = em.find(Product.class, 101L);
-product.setId(102L); // Sai: thay định danh của managed entity.
-em.flush();          // Hibernate có thể báo identifier altered.
+product.setId(102L); // Wrong: mutating a managed entity's identifier.
+em.flush();          // Hibernate may report identifier altered.
 ~~~
 
-Một thông báo Hibernate thường gặp có dạng:
+A commonly seen Hibernate error message resembles:
 
 ~~~text
 identifier of an instance of ... was altered from 101 to 102
 ~~~
 
-Thông điệp chính xác, loại ngoại lệ và thời điểm phát hiện có thể khác nhau giữa phiên bản Hibernate, access strategy và đường thực thi. **Không nên dựa vào việc một lệnh setter có ném lỗi ngay hay không.** Có trường hợp lỗi xuất hiện muộn ở flush, auto-flush trước query hoặc commit. Bản thân yêu cầu là **không làm thay đổi ID**.
+The exact message, exception type, and detection timing can vary across Hibernate versions, access strategies, and execution paths. **Do not rely on whether a setter call throws immediately or not.** Sometimes the error surfaces later at flush, auto-flush before a query, or commit. The rule itself is **never mutate the ID**.
 
-### Nếu transaction đã lỗi
+### If a Transaction Has Errored
 
-Sau một lỗi persistence như thay ID, nên rollback transaction và kết thúc hoặc loại bỏ persistence context đang lỗi theo quy tắc quản lý tài nguyên của ứng dụng. Đừng tiếp tục dùng một `EntityManager` đã ở trạng thái không tin cậy rồi thử “đổi ID về như cũ” để cứu transaction.
+After a persistence error such as identifier alteration, roll back the transaction and close or discard the corrupted persistence context per your application's resource management rules. Do not continue using an `EntityManager` in an untrusted state and try to "set the ID back to its old value" to salvage the transaction.
 
-Trạng thái các object Java có thể không tự quay lại như trước sau rollback. Khi cần làm việc tiếp, mở context mới và nạp lại entity từ database.
+Java object state may not automatically revert after rollback. When continuing work, open a fresh context and reload entities from the database.
 
-## 5. Entity ID và mã nghiệp vụ là hai vai trò khác nhau
+## 5. Entity ID and Business Code Have Different Roles
 
-Nhiều hệ thống ban đầu lấy một mã nghiệp vụ làm khóa chính, rồi sau này phát hiện mã đó có thể đổi. Ví dụ:
+Many systems initially pick a business code as the primary key, only to later discover that the code can change. For example:
 
-- Mã sản phẩm `SKU` có thể đổi khi đổi quy chuẩn catalog.
-- Email có thể đổi khi người dùng thay địa chỉ liên hệ.
-- Số điện thoại có thể bị thu hồi hoặc cập nhật.
-- Mã nhân viên có thể đổi khi sáp nhập tổ chức.
-- Số hợp đồng có thể được gán lại theo quy trình.
+- Product `SKU` codes may change when catalog standards are updated.
+- Emails change when users update their contact addresses.
+- Phone numbers may be reclaimed or updated.
+- Employee codes may change during organizational mergers.
+- Contract numbers may be reassigned per workflow rules.
 
-Nếu một giá trị **có khả năng thay đổi**, không nên vội dùng nó làm `@Id` chỉ vì nó đang có ràng buộc duy nhất.
+If a value **is capable of changing**, do not hastily make it `@Id` merely because it currently has a unique constraint.
 
-### Khóa thay thế và khóa nghiệp vụ
+### Surrogate Keys vs. Business Keys
 
-| Tiêu chí | Khóa chính thay thế, ví dụ `Long id` | Khóa nghiệp vụ, ví dụ `sku` |
+| Criterion | Surrogate Primary Key, e.g., `Long id` | Business Key, e.g., `sku` |
 | --- | --- | --- |
-| Mục đích | Định danh entity ổn định | Diễn đạt mã có ý nghĩa nghiệp vụ |
-| Khả năng đổi | Không nên đổi sau khi entity persistent | Có thể đổi nếu quy tắc nghiệp vụ cho phép |
-| Ràng buộc | `PRIMARY KEY` | Có thể `UNIQUE` và `NOT NULL` |
-| Tham chiếu FK | Thường dùng làm đích FK | Có thể được truy vấn qua unique key |
-| Rủi ro khi thay đổi | Rất cao, ảnh hưởng identity ORM | Có thể cập nhật như field thường nếu thiết kế cho phép |
+| Purpose | Stable entity identification | Expresses a code with business meaning |
+| Mutability | Must not change after entity becomes persistent | Can change if business rules permit |
+| Constraint | `PRIMARY KEY` | Can be `UNIQUE` and `NOT NULL` |
+| FK target | Commonly used as FK target | Can be queried via unique key |
+| Risk when changed | Very high, affects ORM identity | Updatable like a normal field if designed for it |
 
-Ví dụ phù hợp khi SKU có thể đổi:
+Appropriate example when SKU can change:
 
 ~~~java
 @Entity
@@ -342,7 +342,7 @@ public class Product {
 }
 ~~~
 
-Khi mã `SP-001` đổi thành `SP-2026-001`, ID `101` vẫn giữ nguyên:
+When code `SP-001` changes to `SP-2026-001`, ID `101` stays intact:
 
 ~~~sql
 UPDATE products
@@ -350,11 +350,11 @@ SET sku = 'SP-2026-001'
 WHERE id = 101;
 ~~~
 
-Hàng `products.id = 101` và các đơn hàng tham chiếu nó vẫn đại diện cùng sản phẩm.
+Row `products.id = 101` and orders referencing it continue to represent the exact same product.
 
-### `@NaturalId` trong Hibernate
+### `@NaturalId` in Hibernate
 
-Hibernate có annotation riêng `org.hibernate.annotations.NaturalId` để đánh dấu một khóa tự nhiên. Chẳng hạn:
+Hibernate provides the specific annotation `org.hibernate.annotations.NaturalId` to mark a natural key. For example:
 
 ~~~java
 import org.hibernate.annotations.NaturalId;
@@ -364,31 +364,31 @@ import org.hibernate.annotations.NaturalId;
 private String sku;
 ~~~
 
-`@NaturalId(mutable = true)` biểu thị **natural ID có thể thay đổi**, theo cách Hibernate hỗ trợ. Nó **không thay thế `@Id`** và không có nghĩa primary key của entity được phép thay đổi. Nếu dùng annotation này, cần hiểu cơ chế tra cứu và đồng bộ natural-id resolution/cache của Hibernate, đồng thời bảo đảm ràng buộc duy nhất thực sự tồn tại ở database.
+`@NaturalId(mutable = true)` indicates a **mutable natural ID**, supported by Hibernate. It **does not replace `@Id`** and does not mean the entity's primary key is allowed to change. When using this annotation, understand Hibernate's lookup and natural-id resolution/cache synchronization mechanisms, and ensure a real unique constraint exists in the database.
 
-Trong một ứng dụng cần giữ tính di động giữa nhiều JPA provider, chỉ dùng `@Column(unique = true)` hoặc mapping/schema tiêu chuẩn cho business key thường đơn giản hơn phụ thuộc annotation đặc thù Hibernate.
+In an application needing portability across multiple JPA providers, sticking to `@Column(unique = true)` or standard schema/mappings for business keys is often simpler than relying on Hibernate-specific annotations.
 
-## 6. Bất biến của định danh không có nghĩa mọi field đều bất biến
+## 6. Identifier Immutability Does Not Mean Every Field Is Immutable
 
-Một đối tượng entity có thể đổi trạng thái nghiệp vụ qua thời gian:
+An entity object can change its business state over time:
 
 ~~~java
-product.rename("Bàn phím không dây");
+product.rename("Wireless Keyboard");
 product.changePrice(new BigDecimal("420000.00"));
 product.changeSku("SP-001-NEW");
 ~~~
 
-Các thay đổi này được phép nếu quy tắc nghiệp vụ, ràng buộc schema và transaction cho phép. **ID vẫn giữ nguyên**.
+These changes are permitted whenever business rules, schema constraints, and transactions allow them. **The ID stays constant.**
 
-Cũng không cần khai báo field ID với từ khóa Java `final`:
+Nor should you declare the ID field with Java's `final` keyword:
 
 ~~~java
 @Id
 @GeneratedValue
-private final Long id = null; // Không phải mẫu phù hợp cho JPA entity.
+private final Long id = null; // Not an appropriate pattern for JPA entities.
 ~~~
 
-`final` hạn chế khả năng provider gán ID và không đáp ứng mô hình field persistent thông thường của JPA. Cách phổ biến là để field `private`, không tạo public setter và để ORM gán giá trị lần đầu:
+`final` restricts the provider's ability to assign the ID and does not fit JPA's standard persistent field model. The common practice is making the field `private`, providing no public setter, and letting the ORM assign the initial value:
 
 ~~~java
 @Id
@@ -400,11 +400,11 @@ public Long getId() {
 }
 ~~~
 
-Như vậy, **bất biến ở đây là bất biến về identity và hợp đồng sử dụng**, không phải bắt buộc biểu diễn bằng `final` trong mã Java.
+Thus, **immutability here means immutability of identity and usage contract**, not necessarily expressing it with `final` in Java code.
 
-## 7. Khóa ghép cũng phải giữ nguyên từng thành phần
+## 7. Composite Keys Must Also Keep Every Component Unchanged
 
-Một entity đôi khi dùng khóa ghép gồm nhiều trường, ví dụ dòng đơn hàng có khóa:
+An entity sometimes uses a composite key spanning multiple fields, such as order lines keyed by:
 
 ~~~text
 (order_id, line_number)
@@ -412,9 +412,9 @@ Một entity đôi khi dùng khóa ghép gồm nhiều trường, ví dụ dòng
 (5001, 2)
 ~~~
 
-Hai thành phần `order_id` và `line_number` kết hợp định danh từng dòng. JPA hỗ trợ `@EmbeddedId` hoặc `@IdClass`.
+Both `order_id` and `line_number` combine to identify each row. JPA supports `@EmbeddedId` or `@IdClass`.
 
-Ví dụ sử dụng `@EmbeddedId`:
+Example using `@EmbeddedId`:
 
 **`OrderLineId.java`:**
 
@@ -435,7 +435,7 @@ public class OrderLineId implements Serializable {
     private Integer lineNumber;
 
     protected OrderLineId() {
-        // JPA sử dụng.
+        // Used by JPA.
     }
 
     public OrderLineId(Long orderId, Integer lineNumber) {
@@ -503,14 +503,14 @@ public class OrderLine {
 
     public void changeQuantity(int quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
         this.quantity = quantity;
     }
 }
 ~~~
 
-SQL tương ứng:
+Corresponding SQL:
 
 ~~~sql
 CREATE TABLE order_lines (
@@ -521,60 +521,60 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-Sau khi `OrderLine` được lưu, không được sửa `id.orderId` từ `5001` sang `5002`, sửa `id.lineNumber` từ `1` sang `3`, hoặc thay cả `OrderLineId` để “chuyển” dòng hiện có thành dòng khác. **Thay đổi một thành phần trong khóa ghép vẫn là thay đổi entity identity**.
+Once `OrderLine` is saved, never change `id.orderId` from `5001` to `5002`, change `id.lineNumber` from `1` to `3`, or swap out the entire `OrderLineId` to "move" an existing line into another line. **Changing even a single component in a composite key still changes entity identity.**
 
-Trong ví dụ, các field của `OrderLineId` được để non-final vì yêu cầu khởi tạo/ghi của JPA, nhưng lớp không cung cấp setter. Mã nghiệp vụ tạo object ID một lần và không sửa các thành phần sau khi dòng đơn được persist.
+In the example, `OrderLineId` fields are non-final to satisfy JPA instantiation/population needs, yet the class exposes no setters. Business code constructs the ID object once and never mutates its components after the line is persisted.
 
-### Trường hợp `@MapsId` và khóa ngoại tham gia khóa chính
+### Case of `@MapsId` and Foreign Keys Participating in Primary Keys
 
-JPA hỗ trợ **derived identity**: khóa của một entity có thể phụ thuộc vào định danh entity liên quan. Ví dụ, `OrderLine` có quan hệ tới `Order` và FK `order_id` đồng thời tham gia `@EmbeddedId`, thông qua `@MapsId("orderId")` khi mapping được thiết kế phù hợp.
+JPA supports **derived identity**: an entity's key can depend on a related entity's identifier. For instance, `OrderLine` associates with `Order` and the FK `order_id` simultaneously participates in `@EmbeddedId` via `@MapsId("orderId")` when mapped accordingly.
 
-Trong trường hợp đó, **đổi đối tượng `Order` tham chiếu** có thể kéo theo ý nghĩa đổi một phần PK của `OrderLine`. Không nên chỉ gán relationship sang đơn khác rồi mong Hibernate tự chuyển khóa của managed entity. Nếu nghiệp vụ cần “chuyển dòng sang đơn khác”, hãy mô hình hóa như thao tác xóa/tạo hoặc thiết kế ID thay thế ngay từ đầu.
+In that case, **changing the referenced `Order` object** carries the effect of changing part of `OrderLine`'s PK. Do not merely reassign the association to another order and expect Hibernate to rewrite the managed entity's key. If business rules require "moving a line to another order", model it as delete/create operations or design a surrogate ID from the start.
 
-## 8. Định danh và `equals()`/`hashCode()`
+## 8. Identifiers and `equals()`/`hashCode()`
 
-Định danh ổn định quan trọng không chỉ với Hibernate mà còn với các collection Java.
+Stable identifiers matter not only to Hibernate, but also to Java collections.
 
-Một kiểu triển khai `hashCode()` đơn giản dựa trên ID sinh tự động có thể gặp vấn đề:
+A naive `hashCode()` implementation based on an auto-generated ID runs into trouble:
 
 ~~~java
-// Ví dụ nguy hiểm nếu hashCode thay đổi theo generated id.
+// Dangerous example if hashCode changes with a generated id.
 @Override
 public int hashCode() {
     return Objects.hashCode(id);
 }
 ~~~
 
-Giả sử:
+Suppose:
 
 ~~~java
-Product product = new Product("SP-003", "Màn hình", price);
+Product product = new Product("SP-003", "Monitor", price);
 
 Set<Product> set = new HashSet<>();
-set.add(product); // id hiện có thể là null.
+set.add(product); // id may currently be null.
 
-em.persist(product); // Hibernate cấp id = 103, tùy generator.
+em.persist(product); // Hibernate assigns id = 103, depending on generator.
 
-boolean found = set.contains(product); // Có thể false nếu hashCode đã đổi.
+boolean found = set.contains(product); // May return false because hashCode changed.
 ~~~
 
-`HashSet` dùng hash lúc thêm phần tử để xác định vị trí lưu. Nếu hash thay đổi khi ID từ `null` trở thành `103`, việc tìm lại bằng cùng object có thể thất bại.
+`HashSet` uses the hash at insertion time to choose the storage bucket. If the hash changes when ID transitions from `null` to `103`, looking up the exact same object can fail.
 
-Điều này không làm việc Hibernate cấp ID lần đầu trở thành “sai”; nó chỉ cho thấy **không nên dựa vào ID đang được sinh như một giá trị hash có thể thay đổi mà không cân nhắc vòng đời entity**.
+This does not make Hibernate's initial ID assignment "wrong"; it simply shows **you should not rely on a yet-to-be-generated ID as a mutable hash code without accounting for entity lifecycle**.
 
-Một vài nguyên tắc khi thiết kế equality của entity:
+Several guidelines for designing entity equality:
 
-- Nếu entity có **business key thật sự bất biến và duy nhất**, đôi khi có thể dựa vào khóa đó, nhưng phải bảo đảm nó thực sự không đổi.
-- Nếu dùng **generated ID**, cần xử lý giai đoạn `id == null`; hai entity mới có ID null không tự nhiên trở thành cùng một entity.
-- Nhiều hướng triển khai sử dụng ID đã có cho `equals` và một `hashCode` ổn định theo class; cần tính đến Hibernate proxy, quan hệ kế thừa và yêu cầu cụ thể.
-- Không tự động dùng toàn bộ các quan hệ hai chiều và field mutable trong `equals`/`hashCode`, vì có thể kích hoạt lazy loading, đệ quy hoặc thay đổi hash.
-- Không mặc định sinh `equals`/`hashCode` bằng annotation Lombok `@Data` là phù hợp cho mọi entity.
+- If an entity has a **truly immutable and unique business key**, equality can sometimes rely on it, provided it truly never changes.
+- When using **generated IDs**, handle the `id == null` phase; two new entities with null IDs must not automatically become equal.
+- Many implementations compare non-null IDs in `equals` and use a class-stable `hashCode`; account for Hibernate proxies, inheritance hierarchies, and specific requirements.
+- Never blindly include bidirectional associations and mutable fields in `equals`/`hashCode`, as this can trigger lazy loading, infinite recursion, or shifting hashes.
+- Do not assume Lombok's `@Data`-generated `equals`/`hashCode` is appropriate for every entity.
 
-Không có một công thức equality tối ưu cho mọi mapping. Nhưng **không thay entity ID sau khi persistent** là một tiền đề giúp các lựa chọn equality và identity dễ kiểm soát hơn.
+There is no single equality formula optimal for every mapping. Yet **never altering an entity's ID once persistent** is a prerequisite that makes equality and identity designs far easier to reason about.
 
-## 9. Nếu entity đã detached thì có được đổi ID không?
+## 9. Can an ID Be Changed Once the Entity Is Detached?
 
-Giả sử:
+Suppose:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -586,14 +586,14 @@ try {
     em.close();
 }
 
-// product giờ là detached nếu trước đó đã được nạp thành công.
+// product is now detached if it was previously loaded successfully.
 ~~~
 
-Ở trạng thái detached, persistence context cũ không còn theo dõi object. Tuy nhiên object vẫn mang **identity của bản ghi `101`**. Việc gán `id = 202` vào object detached rồi gọi `merge` trong context khác không phải cơ chế chuẩn để “đổi primary key”.
+When detached, the old persistence context no longer tracks the object. However, the object still carries the **identity of record `101`**. Setting `id = 202` on the detached object and calling `merge` in another context is not a valid mechanism to "change the primary key".
 
-`merge` có mục tiêu hợp nhất trạng thái của entity detached vào **một managed instance tương ứng với identity của nó**, trả về managed instance đó. Nếu lập trình viên đã tự sửa identity, JPA không có hợp đồng hỗ trợ thay khóa của cùng entity; hành vi có thể dẫn đến lỗi, nhận diện nhầm bản ghi, chèn sai hoặc không đạt kết quả mong muốn tùy provider và tình trạng database.
+`merge` aims to merge a detached entity's state onto **a managed instance matching its identity**, returning that managed instance. If the developer manually altered identity, JPA has no contract supporting key mutation on the same entity; behavior can cause errors, misidentified records, accidental inserts, or unexpected outcomes depending on provider and database state.
 
-Ví dụ cách dùng `merge` đúng về mặt định danh:
+Example of identity-consistent `merge` usage:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -602,11 +602,11 @@ EntityTransaction tx = em.getTransaction();
 try {
     tx.begin();
 
-    // detachedProduct có ID cũ và chỉ sửa name/price/sku hợp lệ.
+    // detachedProduct retains its original ID and only modifies valid name/price/sku.
     Product managedCopy = em.merge(detachedProduct);
 
-    // managedCopy là đối tượng do em hiện tại quản lý.
-    // detachedProduct không tự trở thành managed instance.
+    // managedCopy is the instance managed by the current em.
+    // detachedProduct itself does not become the managed instance.
 
     tx.commit();
 } catch (RuntimeException e) {
@@ -619,17 +619,17 @@ try {
 }
 ~~~
 
-Đoạn này giả định biến `detachedProduct` đã tồn tại và dữ liệu được kiểm tra hợp lệ. Các cập nhật đồng thời có thể cần `@Version` để tránh ghi đè thông tin mới hơn.
+This assumes `detachedProduct` exists and data is validated. Concurrent updates may need `@Version` to avoid overwriting newer changes.
 
-**Giữ nguyên ID cả khi detached.** Nếu muốn tạo một bản sao là entity khác, tạo **instance mới** với identity mới theo thiết kế, thay vì thay ID của object cũ rồi dựa vào `merge`.
+**Preserve IDs even when detached.** If you want to create a copy as a separate entity, instantiate a **new instance** with a new identity per design instead of mutating the old object's ID and relying on `merge`.
 
-## 10. Có nên đổi ID để tạo bản sao entity không?
+## 10. Should You Change an ID to Clone an Entity?
 
-Một tình huống dễ gặp: “Tôi muốn sao chép sản phẩm `101` thành sản phẩm mới `201`; có thể lấy entity cũ rồi set ID mới không?”
+A common question: "I want to copy product `101` into a new product `201`; can I take the old entity and just set a new ID?"
 
-Không nên. Entity cũ có thể đang managed hoặc detached, mang liên kết và trạng thái nội bộ. Đổi ID sẽ tạo ra sự nhập nhằng giữa “cập nhật bản ghi cũ” và “tạo bản ghi mới”.
+No. The old entity may be managed or detached, holding associations and internal state. Mutating its ID creates ambiguity between "updating the old record" and "creating a new record".
 
-Một cách rõ ràng hơn:
+A cleaner approach:
 
 ~~~java
 Product original = em.find(Product.class, 101L);
@@ -643,29 +643,29 @@ Product copy = new Product(
 em.persist(copy);
 ~~~
 
-Trong ví dụ hoàn chỉnh ở trên, `getName()` và `getPrice()` là các accessor cần có trong `Product` nếu sử dụng đoạn sao chép. Nếu khóa chính tự sinh, để provider gán khóa cho `copy`. Nếu ID do ứng dụng tự cấp, tạo **object mới với ID mới được cấp trước khi persist**.
+In the full example above, `getName()` and `getPrice()` accessors would be added to `Product` when using this copy snippet. If the primary key is auto-generated, let the provider assign a key to `copy`. If the ID is application-assigned, construct a **new object with its newly assigned ID before persist**.
 
-Cần chủ động quyết định các quan hệ và collection nào được sao chép; **không** phải mọi association đều nên sao chép ngầm theo `cascade`. Nếu `sku` cần duy nhất, bản sao phải có SKU mới phù hợp ràng buộc.
+Explicitly decide which associations and collections should be copied; **not** every association should be implicitly copied via `cascade`. If `sku` must be unique, the copy must receive a new SKU satisfying constraints.
 
-## 11. Nếu thật sự cần đổi giá trị khóa chính trong database thì sao?
+## 11. What If a Primary Key Value Genuinely Must Change in the Database?
 
-Đôi khi yêu cầu đến từ di chuyển dữ liệu, sửa thiết kế schema hoặc hợp nhất hệ thống, chứ không phải từ nghiệp vụ cập nhật entity thường ngày. Ví dụ, muốn đổi một số khóa nguyên thủy đã nhập sai trong dữ liệu cũ.
+Sometimes a requirement arises from data migration, schema refactoring, or system consolidation rather than normal entity updates. For instance, correcting legacy primary keys entered wrongly in historical data.
 
-Cần phân biệt hai tình huống:
+Distinguish two situations:
 
-1. **Muốn đổi mã hiển thị hoặc mã nghiệp vụ:** tốt nhất để mã đó là thuộc tính thường có unique constraint, giữ nguyên PK.
-2. **Buộc phải tái cấu trúc primary key ở database:** đây là hoạt động **migration dữ liệu và schema**, phải xử lý toàn bộ tham chiếu liên quan, transaction, index/constraint, các hệ thống lưu ID và cache.
+1. **Need to change a display or business code:** keep that code as a regular uniquely constrained attribute and leave the PK untouched.
+2. **Forced to restructure primary keys in the database:** this is a **data and schema migration**, requiring updates across all referencing foreign keys, transactions, indexes/constraints, external systems storing IDs, and caches.
 
-Các bước tư duy cho migration:
+Mental checklist for migration:
 
-- Xác định mọi bảng có FK trỏ tới khóa cũ.
-- Xác định tham chiếu ngoài DB: message, URL, log, dữ liệu xuất bản hoặc hệ thống tích hợp.
-- Thiết kế khóa mới và cách ánh xạ từ ID cũ sang ID mới.
-- Thực hiện migration trong phạm vi transaction và theo quy tắc ràng buộc database phù hợp.
-- Đồng bộ ứng dụng, cache và các thành phần vẫn tham chiếu ID cũ.
-- Kết thúc persistence context cũ và khởi tạo ngữ cảnh mới sau thay đổi cấu trúc dữ liệu.
+- Identify every table with FKs pointing to the old key.
+- Identify external references outside the DB: messages, URLs, logs, exports, or integrated systems.
+- Design new keys and the mapping from old IDs to new IDs.
+- Execute migration within proper transactions and database constraint rules.
+- Synchronize applications, caches, and components still holding old IDs.
+- Discard stale persistence contexts and open fresh contexts after structural data changes.
 
-SQL như:
+SQL such as:
 
 ~~~sql
 UPDATE products
@@ -673,15 +673,15 @@ SET id = 201
 WHERE id = 101;
 ~~~
 
-**không phải lời giải dùng trong luồng cập nhật entity Hibernate thông thường.** SQL trực tiếp có thể va vào PK/FK và làm các entity đang được quản lý trở nên lỗi thời. Các hệ thống có `ON UPDATE CASCADE` vẫn cần giải quyết cache, identity map và những nơi sử dụng ID bên ngoài database.
+**is not a solution for normal Hibernate entity update flows.** Direct SQL can collide with PK/FK constraints and leave currently managed entities stale. Even systems with `ON UPDATE CASCADE` must still address caches, identity maps, and external ID references.
 
-Nếu một ứng dụng cần thay “định danh” nhiều lần theo nghiệp vụ, đó là tín hiệu nên **thiết kế lại ý nghĩa của khóa**, thay vì cố cho phép sửa `@Id`.
+If an application frequently needs to change an "identifier" due to business workflows, that is a clear signal to **redesign what the key represents** rather than enabling `@Id` mutation.
 
-## 12. Bất biến của ID và optimistic locking là hai cơ chế khác nhau
+## 12. ID Immutability and Optimistic Locking Are Different Mechanisms
 
-Giữ nguyên ID không giải quyết mọi lỗi đồng thời. Hai transaction có thể cùng nạp `Product id=101`, mỗi bên sửa giá, rồi transaction sau ghi đè transaction trước.
+Keeping IDs immutable does not solve all concurrency bugs. Two transactions can both load `Product id=101`, each change its price, and the later transaction overwrites the earlier one.
 
-Để phát hiện cập nhật cạnh tranh, JPA hỗ trợ `@Version`:
+To detect concurrent updates, JPA supports `@Version`:
 
 ~~~java
 @Version
@@ -689,7 +689,7 @@ Giữ nguyên ID không giải quyết mọi lỗi đồng thời. Hai transacti
 private Long version;
 ~~~
 
-Một lệnh cập nhật có thể mang điều kiện đồng thời:
+An update statement can include the concurrency predicate:
 
 ~~~sql
 UPDATE products
@@ -697,46 +697,46 @@ SET price = 420000.00, version = 6
 WHERE id = 101 AND version = 5;
 ~~~
 
-Nếu transaction khác đã tăng version, câu lệnh có thể không cập nhật hàng kỳ vọng và Hibernate báo xung đột optimistic locking.
+If another transaction already incremented the version, the statement fails to update the expected row and Hibernate reports an optimistic locking conflict.
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 | --- | --- |
-| `@Id` | Định danh bản ghi/entity, phải ổn định sau khi entity persistent |
-| `@Version` | Theo dõi phiên bản để phát hiện cập nhật đồng thời |
-| `@Column(unique = true)` | Mô tả/ràng buộc tính duy nhất của cột khi schema được áp dụng |
-| `@NaturalId` (Hibernate) | Khóa tự nhiên phục vụ tra cứu, có thể khai báo mutable theo quy tắc riêng |
-| Transaction | Gom các thay đổi thành đơn vị commit/rollback |
+| `@Id` | Identifies the record/entity; must remain stable once entity is persistent |
+| `@Version` | Tracks versions to detect concurrent updates |
+| `@Column(unique = true)` | Declares/enforces column uniqueness when schema is applied |
+| `@NaturalId` (Hibernate) | Natural key for lookups; can be configured mutable under specific rules |
+| Transaction | Groups changes into an atomic commit/rollback unit |
 
-Không nên dùng `@Version` như một khóa chính thay thế, cũng không được sửa `@Id` như cách “giải quyết” xung đột phiên bản.
+Do not treat `@Version` as a substitute primary key, and never alter `@Id` as a way to "resolve" version conflicts.
 
-## 13. Những lỗi thường gặp liên quan tới identity
+## 13. Common Mistakes Related to Identity
 
-| Tình huống | Hậu quả có thể gặp | Hướng xử lý |
+| Situation | Potential Consequence | Resolution |
 | --- | --- | --- |
-| Tạo `setId(...)` public rồi gọi khi entity managed | Hibernate có thể báo identifier altered khi flush | Không expose setter ID; chỉ thay field nghiệp vụ |
-| Sử dụng mã có thể đổi làm `@Id` | Bị kẹt khi mã cần đổi, FK và tham chiếu phụ thuộc | Dùng surrogate PK, đặt unique constraint trên mã |
-| Tạo bản sao bằng cách thay ID của entity cũ | Lẫn lộn entity cũ và entity mới | Khởi tạo instance mới và persist |
-| Đổi ID trong object detached rồi `merge` | Kết quả không xác định theo hợp đồng JPA | Giữ ID cũ; sửa field khác hoặc tạo entity mới |
-| Sửa một thành phần của `@EmbeddedId` | Thay đổi identity khóa ghép | Giữ toàn bộ giá trị ID bất biến trong vòng đời entity |
-| Đổi entity parent khi FK đồng thời là PK qua `@MapsId` | Vô tình đổi khóa của dependent entity | Thiết kế lại thao tác nghiệp vụ hoặc tạo dependent entity mới |
-| `hashCode` dựa vào ID từ null sang generated ID | `HashSet`/`HashMap` có thể không tìm được object | Thiết kế equality nhất quán qua vòng đời |
-| Tự viết SQL đổi PK khi context còn mở | Cache/context giữ identity cũ, có thể tham chiếu sai | Xử lý như migration riêng, đóng/làm mới context |
-| Dùng `@GeneratedValue` nhưng tự chèn ID vào managed entity | Xung đột với trách nhiệm generator | Để provider gán ID lần đầu |
-| Tưởng rollback sẽ xóa ID khỏi object Java | Java object có thể vẫn mang ID đã được cấp | Đóng context lỗi, xác định lại trạng thái bằng truy vấn mới |
+| Exposing public `setId(...)` and calling it when managed | Hibernate may throw identifier altered at flush | Do not expose ID setters; mutate only business fields |
+| Using a mutable code as `@Id` | Stuck when code must change; breaks FKs and references | Use a surrogate PK with a unique constraint on the code |
+| Cloning by changing an old entity's ID | Confuses old entity with new entity | Instantiate a new instance and persist |
+| Changing ID on detached object and calling `merge` | Undefined behavior per JPA contract | Keep original ID; edit other fields or create a new entity |
+| Modifying one component of `@EmbeddedId` | Alters composite key identity | Keep all ID values immutable across entity lifecycle |
+| Changing parent entity when FK is also PK via `@MapsId` | Accidentally mutates dependent entity's key | Remodel business workflow or create a new dependent entity |
+| `hashCode` based on ID transitioning from null to generated ID | `HashSet`/`HashMap` may fail to locate the object | Design lifecycle-consistent equality |
+| Writing raw SQL to change PK while context is open | Caches/contexts hold stale identities, causing bad references | Handle as separate migration; close/refresh contexts |
+| Using `@GeneratedValue` yet manually injecting ID on managed entity | Conflicts with generator responsibilities | Let provider perform initial ID assignment |
+| Assuming rollback clears the ID from the Java object | Java object may still hold the issued ID | Close corrupted context; re-establish state with fresh queries |
 
-### Phân biệt lỗi mất bản ghi với lỗi đổi identifier
+### Distinguishing Missing Record from Identifier Alteration
 
-Khi gọi `em.find(Product.class, 101L)` mà không tồn tại hàng, kết quả thường là `null`. Điều đó khác hoàn toàn với chuyện đã nạp entity ID `101` rồi gán ID `102`: trường hợp sau là **lỗi quy tắc identity của entity**, không phải “truy vấn không có dữ liệu”.
+Calling `em.find(Product.class, 101L)` when no row exists typically returns `null`. That is completely different from loading entity ID `101` and setting ID `102`: the latter is an **entity identity rule violation**, not "query returned no data".
 
-### Phân biệt định danh của Java object và khóa của hàng SQL
+### Distinguishing Java Object Identity from SQL Row Key
 
-Toán tử `==` kiểm tra **cùng tham chiếu Java**. Giá trị `@Id` là **định danh entity theo dữ liệu**. Hai object từ hai persistence context khác nhau có thể biểu diễn cùng hàng SQL và cùng ID, nhưng `a == b` là `false`.
+The `==` operator checks **Java reference equality**. The `@Id` value is **data-level entity identity**. Two objects from two different persistence contexts can represent the same SQL row and carry the same ID, yet `a == b` is `false`.
 
-Vì vậy, việc quy định ID bất biến **không làm tất cả Java object trở thành cùng một instance**; nó giúp provider nhận diện ổn định entity bên trong từng context.
+Thus, enforcing ID immutability **does not force all Java objects to be the same instance**; it lets the provider reliably recognize the entity within each context.
 
-## 14. Thiết kế API để tránh sửa ID ngoài ý muốn
+## 14. API Design to Prevent Unintentional ID Modification
 
-Một lớp entity có thể đặt quy tắc ở mức API:
+An entity class can enforce rules at its API boundary:
 
 ~~~java
 @Entity
@@ -762,26 +762,26 @@ public class Customer {
 
     public void rename(String newName) {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
         this.displayName = newName.trim();
     }
 }
 ~~~
 
-Các lựa chọn thiết kế có chủ đích:
+Intentional design choices:
 
-- **`id` là `private`** để mã bên ngoài không thể gán trực tiếp.
-- **Không có public `setId(...)`**. Provider vẫn có thể dùng field access để gán ID lần đầu.
-- **`getId()` chỉ đọc**: các tầng khác có thể dùng ID để truy vấn, lập URL hoặc ghi log.
-- **Phương thức nghiệp vụ `rename(...)`** thay đổi đúng phần dữ liệu được phép đổi.
-- **Không dùng `final` trên trường ID persisted** chỉ để đạt vẻ “immutable” của Java; quy tắc bất biến đến từ vòng đời entity.
+- **`id` is `private`** so external code cannot assign it directly.
+- **No public `setId(...)`**. The provider still uses field access for initial ID assignment.
+- **Read-only `getId()`**: outer layers can read IDs for queries, URLs, or logging.
+- **Business method `rename(...)`** mutates only the fields permitted to change.
+- **No `final` on persisted ID fields** merely to achieve Java "immutability"; immutability comes from entity lifecycle rules.
 
-Nếu dùng công cụ sinh mã getter/setter như Lombok, cần tránh vô tình sinh setter public cho `@Id`. Với entity có quan hệ hai chiều hoặc collection, cũng tránh sinh tự động equality/toString dựa trên toàn bộ graph vì có thể gây vòng lặp hoặc truy vấn lazy ngoài ý muốn.
+If using code generators like Lombok for getters/setters, avoid accidentally generating a public setter for `@Id`. For entities with bidirectional associations or collections, also avoid auto-generating equality or `toString` across the entire object graph, which can cause cycles or unintended lazy queries.
 
-### Nếu cần setter để hỗ trợ import dữ liệu?
+### What If a Setter Is Needed for Data Import?
 
-Với **assigned ID**, có thể cấp ID qua constructor/factory lúc tạo **entity mới**, trước khi persist:
+With **assigned IDs**, pass the ID through a constructor or factory method when creating a **new entity**, prior to persist:
 
 ~~~java
 public static ExternalRecord newRecord(String externalId, String payload) {
@@ -789,111 +789,111 @@ public static ExternalRecord newRecord(String externalId, String payload) {
 }
 ~~~
 
-Nếu dùng entity ID sinh tự động, không cần setter công khai chỉ để nhập dữ liệu. Mã import có thể lưu mã bên ngoài ở một cột riêng, ví dụ `external_reference` có ràng buộc unique, còn ID nội bộ vẫn do Hibernate/database cấp.
+For auto-generated ID entities, you do not need a public ID setter just to import data. Imported codes can be stored in a separate column, such as a uniquely constrained `external_reference`, while internal IDs continue to be issued by Hibernate/the database.
 
-## 15. Minh họa vòng đời ID theo thời gian
+## 15. Illustrating the ID Lifecycle Over Time
 
 ~~~mermaid
 flowchart TD
     A["new Product(...): id = null"] --> B["persist(product)"]
-    B --> C["Provider gán ID lần đầu theo generator"]
+    B --> C["Provider assigns ID initially via generator"]
     C --> D["Managed Product: id = 101"]
-    D --> E["Thay name/price/sku"]
+    D --> E["Change name/price/sku"]
     E --> F["flush / commit: UPDATE WHERE id = 101"]
-    D --> G["Thử thay id = 102"]
-    G --> H["Vi phạm quy tắc identity; có thể lỗi khi flush"]
-    F --> I["Đóng EntityManager"]
-    I --> J["Detached Product: vẫn id = 101"]
-    J --> K["Mở context mới và nạp/merge theo id = 101"]
+    D --> G["Attempt to change id = 102"]
+    G --> H["Violates identity rule; may fail on flush"]
+    F --> I["Close EntityManager"]
+    I --> J["Detached Product: still id = 101"]
+    J --> K["Open new context and load/merge by id = 101"]
 ~~~
 
-Một phiên làm việc đúng với entity ID `101` không có bước “chuyển nó thành entity ID `102`”. Nếu muốn tạo entity `102`, hãy tạo instance mới và để provider hoặc ứng dụng cấp ID theo chiến lược của **entity mới**.
+A valid workflow on entity ID `101` never includes a step to "turn it into entity ID `102`". If you want entity `102`, instantiate a new entity and let the provider or application assign an ID according to the **new entity's** strategy.
 
-### Liên hệ với thao tác `remove`
+### Relation to `remove`
 
-`em.remove(product)` đánh dấu entity managed để xóa. Xóa một entity rồi tạo entity khác có ID mới là **hai hoạt động riêng**; nó không được thực hiện bằng cách sửa giá trị `@Id` của entity bị xóa. Việc xóa có thể thất bại do FK, cascade, optimistic locking hoặc các ràng buộc khác, nên cần xác định ranh giới transaction và điều kiện nghiệp vụ cho mỗi thao tác.
+`em.remove(product)` marks a managed entity for deletion. Deleting one entity and creating another with a new ID are **two distinct operations**; it is not achieved by editing `@Id` on the deleted entity. Deletion can fail due to FKs, cascades, optimistic locking, or other constraints, so define transaction boundaries and business rules for each operation.
 
-## 16. Bài tập tình huống
+## 16. Case Studies
 
-### Tình huống A: cập nhật giá sản phẩm
+### Case A: Updating a Product's Price
 
-Đã nạp `Product id=101` với giá 350.000 đồng. Người dùng muốn đổi giá thành 400.000 đồng.
+`Product id=101` was loaded with price 350,000 VND. The user wants to change the price to 400,000 VND.
 
-**Cách làm:** gọi phương thức đổi giá trên entity đang managed trong transaction phù hợp. Hibernate giữ `id=101` và cập nhật cột `price` của hàng đó. Không liên quan đến việc đổi identifier.
+**Approach:** call the price-change method on the managed entity inside an active transaction. Hibernate keeps `id=101` and updates the row's `price` column. No identifier change is involved.
 
-### Tình huống B: đổi mã SKU
+### Case B: Changing a Product's SKU Code
 
-Sản phẩm `id=101` có `sku="SP-001"` và công ty muốn đổi thành `"SP-NEW-001"`.
+Product `id=101` has `sku="SP-001"` and the company wants to change it to `"SP-NEW-001"`.
 
-**Cách làm:** nếu SKU là thuộc tính thường có unique constraint, cập nhật SKU như một trường nghiệp vụ. Nếu SKU đang được dùng làm `@Id`, đó là dấu hiệu cần xem lại mô hình: muốn cho phép đổi mã một cách thường xuyên nên tách surrogate primary key khỏi mã nghiệp vụ.
+**Approach:** if SKU is a regular uniquely constrained attribute, update SKU like a normal business field. If SKU was used as `@Id`, that signals the model needs review: when codes must change regularly, decouple the surrogate primary key from the business code.
 
-### Tình huống C: hai lần gọi `find`
+### Case C: Two `find` Calls
 
-Trong cùng `EntityManager`:
+Inside the same `EntityManager`:
 
 ~~~java
 Product a = em.find(Product.class, 101L);
 Product b = em.find(Product.class, 101L);
 ~~~
 
-**Kết quả:** nếu entity tồn tại và đang được quản lý, `a == b` là `true`. Persistence context giữ một managed instance theo identity của entity.
+**Result:** if the entity exists and is managed, `a == b` is `true`. The persistence context maintains one managed instance per entity identity.
 
-### Tình huống D: đổi khóa ghép
+### Case D: Modifying a Composite Key
 
-Một `OrderLine` có `@EmbeddedId(orderId=5001, lineNumber=2)`. Ứng dụng muốn chuyển dòng đó sang đơn `5002` bằng cách gọi `line.getId().setOrderId(5002L)`.
+An `OrderLine` has `@EmbeddedId(orderId=5001, lineNumber=2)`. The application wants to move that line to order `5002` by calling `line.getId().setOrderId(5002L)`.
 
-**Đánh giá:** sai nếu `OrderLine` đã persistent. Thay một thành phần của `EmbeddedId` làm thay đổi identity của entity. Nghiệp vụ “chuyển dòng” cần mô hình hóa thành các thao tác riêng hoặc thiết kế khóa thay thế.
+**Evaluation:** wrong if `OrderLine` is already persistent. Modifying a component of `EmbeddedId` changes the entity's identity. "Moving a line" must be modeled as separate operations or with a surrogate key.
 
-### Tình huống E: bản sao entity
+### Case E: Cloning an Entity
 
-Cần tạo sản phẩm mới có tên/giá giống `id=101` nhưng với SKU khác.
+Need to create a new product with the same name/price as `id=101` but a different SKU.
 
-**Cách làm:** khởi tạo `new Product(newSku, original.getName(), original.getPrice())` rồi `persist`. Không được thay ID của `original`.
+**Approach:** instantiate `new Product(newSku, original.getName(), original.getPrice())` and `persist` it. Never modify `original`'s ID.
 
-### Tình huống F: provider đã phát ID nhưng transaction rollback
+### Case F: Provider Issued an ID, Then the Transaction Rolled Back
 
-`persist` đã làm IDENTITY generator gán `id=103`; sau đó một ràng buộc khác khiến transaction rollback.
+`persist` caused the IDENTITY generator to assign `id=103`; later, another constraint caused the transaction to roll back.
 
-**Giải thích:** việc cấp số ID không đảm bảo transaction commit. Object Java có thể vẫn giữ ID `103` dù hàng tương ứng chưa được commit; ID có thể bị bỏ qua trong sequence/identity. Đóng context lỗi và thiết kế lại đường retry, **không** dùng `setId(null)` hoặc `setId(otherValue)` như một cách phục hồi tùy tiện.
+**Explanation:** issuing an ID does not guarantee transaction commit. The Java object may still hold ID `103` even though the row was never committed; that ID may be skipped in the sequence/identity. Close the failed context and design clean retry logic—**never** call `setId(null)` or `setId(otherValue)` as an ad-hoc recovery hack.
 
-## 17. Tự kiểm tra kiến thức
+## 17. Knowledge Self-Check
 
-**1. Vì sao không được sửa `@Id` khi entity đã managed?**
+**1. Why must `@Id` not be modified once an entity is managed?**
 
-Vì Hibernate/JPA dùng ID làm khóa nhận diện entity trong persistence context, phục vụ quan hệ, cache và phát SQL. Thay ID phá vỡ hợp đồng identity; JPA không xác định hành vi này và Hibernate thường phát hiện lỗi.
+Because Hibernate/JPA uses the ID as the lookup key identifying the entity in the persistence context, for associations, caches, and generating SQL. Changing the ID breaks the identity contract; JPA leaves this undefined and Hibernate commonly flags it as an error.
 
-**2. Provider gán ID từ `null` thành `101` khi persist có vi phạm bất biến không?**
+**2. Does the provider assigning an ID from `null` to `101` on persist violate immutability?**
 
-Không. Đây là lần **khởi tạo** định danh theo generator. Điều bị cấm là ứng dụng sửa identity đã được thiết lập của một persistent entity.
+No. That is **initializing** the identifier via the generator. What is forbidden is the application altering the already-established identity of a persistent entity.
 
-**3. Có nên khai báo `private final Long id` để ngăn đổi ID không?**
+**3. Should you declare `private final Long id` to prevent ID changes?**
 
-Không nên trong entity JPA thông thường. JPA/provider cần khả năng gán ID. Hãy dùng field `private`, getter đọc và không cung cấp public setter ID.
+No, not in standard JPA entities. JPA/the provider needs to populate the ID. Use a `private` field, a read getter, and omit any public ID setter.
 
-**4. Với khóa ghép, có được sửa một thành phần nếu các thành phần còn lại không đổi không?**
+**4. With a composite key, can one component be edited if the remaining components stay unchanged?**
 
-Không. Bất kỳ thành phần nào đổi đều có thể làm thay đổi toàn bộ primary key/identity.
+No. Changing any component alters the overall primary key/identity.
 
-**5. Entity đã detached thì có được đổi ID rồi `merge` để di chuyển bản ghi không?**
+**5. Once an entity is detached, can you change its ID and `merge` to move the record?**
 
-Không. Detached không làm ID trở thành giá trị được tự do đổi; `merge` không phải API đổi primary key.
+No. Detachment does not make the ID freely mutable; `merge` is not a primary-key-changing API.
 
-**6. Tại sao mã nghiệp vụ có thể thay đổi không nên làm PK?**
+**6. Why should mutable business codes not serve as primary keys?**
 
-Vì thay mã sẽ cần đổi entity identity và có thể ảnh hưởng FK, cache, tham chiếu ngoài. Một PK ổn định cùng cột mã nghiệp vụ unique có thể cập nhật sẽ tách được hai vai trò.
+Because changing the code would require changing entity identity and impact FKs, caches, and external references. A stable PK paired with an updatable unique business code column separates both roles cleanly.
 
-**7. `@Version` có cho phép đổi ID mà vẫn tránh xung đột không?**
+**7. Does `@Version` allow mutating IDs while avoiding conflicts?**
 
-Không. `@Version` hỗ trợ phát hiện xung đột khi cập nhật, còn `@Id` xác định entity. Hai annotation giải quyết hai vấn đề khác nhau.
+No. `@Version` detects update conflicts, whereas `@Id` identifies the entity. Both annotations solve separate problems.
 
-**8. `ON UPDATE CASCADE` ở database có làm `product.setId(...)` hợp lệ trong Hibernate không?**
+**8. Does `ON UPDATE CASCADE` in the database make `product.setId(...)` valid in Hibernate?**
 
-Không. Cascade ràng buộc database không điều phối lại entity key của persistence context và cache ORM.
+No. Database constraint cascades do not update entity keys inside the persistence context or ORM caches.
 
-## 18. Quy tắc áp dụng vào thiết kế
+## 18. Rules to Apply in Design
 
-Khi thiết kế entity JPA/Hibernate, hãy đặt câu hỏi: **giá trị nào thực sự định danh bản ghi trong suốt vòng đời của nó?** Một giá trị dùng làm `@Id` cần ổn định. Với dữ liệu nghiệp vụ có thể đổi, đặt nó trong thuộc tính khác, thêm ràng buộc duy nhất khi cần và cho phép thay đổi qua phương thức nghiệp vụ đúng.
+When designing JPA/Hibernate entities, ask: **which value truly identifies this record throughout its entire lifetime?** Any value chosen as `@Id` must be stable. For business data that can change, place it in a separate attribute, add a unique constraint when needed, and allow changes through proper business methods.
 
-Một entity đang managed có thể **thay đổi trạng thái**, nhưng vẫn phải **giữ nguyên identity**. Với ID sinh tự động, để provider gán lần đầu; với ID tự cấp, cấp trước khi persist; với khóa ghép, giữ nguyên toàn bộ thành phần. Nếu cần một identity khác, đó thường là **một entity mới hoặc một migration dữ liệu riêng**, không phải một lần gọi setter.
+A managed entity can **change state**, yet must **preserve identity**. For auto-generated IDs, let the provider perform initial assignment; for assigned IDs, assign before persist; for composite keys, keep all components unchanged. When a different identity is required, that represents **a new entity or a dedicated data migration**, not a setter call.
 
-Hiểu và tuân thủ tính bất biến của định danh giúp persistence context hoạt động nhất quán, câu lệnh cập nhật nhắm đúng hàng, quan hệ không bị phá vỡ và logic nghiệp vụ không phụ thuộc vào những hành vi ngoài hợp đồng JPA.
+Understanding and respecting identifier immutability keeps the persistence context consistent, ensures updates target the right rows, preserves association integrity, and prevents business logic from depending on undefined behavior outside the JPA contract.

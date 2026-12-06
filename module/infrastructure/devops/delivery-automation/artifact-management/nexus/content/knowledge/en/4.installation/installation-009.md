@@ -1,72 +1,72 @@
-# Phân biệt môi trường thực hành với yêu cầu triển khai thực tế Sonatype Nexus Repository
+# Distinguishing Lab Environments from Production Requirements for Sonatype Nexus Repository
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong quá trình học **Sonatype Nexus Repository**, bạn có thể khởi chạy một container, mở giao diện web và tạo repository đầu tiên chỉ trong một buổi thực hành. Tuy nhiên, việc **cài đặt thành công** mới chứng minh phần mềm có thể chạy; nó chưa chứng minh hệ thống sẵn sàng làm kho artifact chung cho chuỗi build và phát hành của doanh nghiệp.
+While learning **Sonatype Nexus Repository**, you can start a container, open the web UI, and create your first repository in a single lab session. However, a **successful installation** only proves the software boots; it does not prove the system is ready to serve as a shared enterprise artifact repository for builds and releases.
 
-Bài học thuộc chương **Cài đặt** này giúp bạn:
+This lesson in the **Installation** chapter helps you:
 
-1. Phân biệt mục tiêu, giả định và rủi ro giữa **lab/PoC (proof of concept)** với **production**.
-2. Thiết kế môi trường thực hành đủ an toàn để học hosted, proxy, group repository, Maven, npm và Docker mà không nhầm cấu hình lab với cấu hình vận hành.
-3. Chuyển yêu cầu nghiệp vụ thành các tiêu chí production về năng lực tải, dữ liệu bền vững, TLS, quyền truy cập, mạng, sao lưu và giám sát.
-4. Biết vì sao công thức “chạy được trên localhost” chưa đủ để phục vụ CI/CD, triển khai release hoặc khôi phục sau sự cố.
-5. Xây dựng kế hoạch thẩm định và chuyển giao môi trường Nexus từ thử nghiệm sang sử dụng thực tế.
+1. Distinguish the goals, assumptions, and risks of a **lab/PoC (proof of concept)** versus **production**.
+2. Design a lab environment safe enough for practicing hosted, proxy, and group repositories across Maven, npm, and Docker without mistaking lab shortcuts for operational configs.
+3. Translate business needs into production criteria for throughput, persistent storage, TLS, access control, networking, backups, and monitoring.
+4. Understand why "it works on localhost" is insufficient for CI/CD, release deployments, or incident recovery.
+5. Build a structured validation and promotion plan to move Nexus from testing to production use.
 
-> **Phạm vi kỹ thuật:** Ví dụ tập trung vào Nexus Repository 3 và mang tính kiến trúc. Tên tùy chọn UI, hệ lưu trữ, cơ sở dữ liệu, connector, API, khả năng HA và một số tính năng bảo mật phụ thuộc vào phiên bản, edition và giấy phép. Luôn đối chiếu tài liệu hỗ trợ của **phiên bản cụ thể** trước khi triển khai sản xuất.
+> **Technical scope:** Examples focus on Nexus Repository 3 at an architectural level. UI option names, storage backends, databases, connectors, APIs, HA support, and security features vary by version, edition, and license. Always verify support documentation for your **exact version** before deploying to production.
 
-## 1. Hai môi trường có câu hỏi thành công khác nhau
+## 1. Two Environments Answer Different Questions of Success
 
-**Môi trường thực hành (lab)** đặt câu hỏi: *“Tôi có thể hiểu chức năng và thử thao tác trong phạm vi nhỏ không?”*
+A **lab environment** asks: *"Can I understand the features and test workflows on a small scale?"*
 
-**Môi trường triển khai thực tế (production)** đặt câu hỏi: *“Dịch vụ có thể cung cấp artifact đúng, đủ, an toàn và phục hồi được cho các đội phát triển trong thời gian dài không?”*
+A **production environment** asks: *"Can this service deliver accurate, complete, secure, and recoverable artifacts to engineering teams over the long term?"*
 
-Hai câu hỏi dẫn đến cách thiết kế khác nhau:
+Those two questions drive very different designs:
 
-| Tiêu chí | Lab / máy cá nhân / PoC nhỏ | Production |
+| Criterion | Lab / Local Machine / Small PoC | Production |
 | --- | --- | --- |
-| Mục tiêu | Học cài đặt và kiểm chứng chức năng | Cung cấp dịch vụ artifact có cam kết và chủ sở hữu |
-| Người dùng | Một người hoặc nhóm thử nghiệm | Nhiều pipeline, developer, công cụ triển khai |
-| Khả năng ngừng dịch vụ | Có thể dừng/xóa và làm lại | Có yêu cầu thời gian hoạt động, lịch bảo trì, xử lý sự cố |
-| Dữ liệu | Package mẫu, có thể tạo lại | Binary release, thư viện nội bộ, image cần rollback |
-| Máy chủ | Laptop, VM thử nghiệm hoặc container đơn | Host/container có tài nguyên, monitoring và vòng đời được quản lý |
-| Lưu trữ | Docker volume hoặc thư mục thử nghiệm | Storage bền vững, định cỡ, cảnh báo và backup nhất quán |
-| Endpoint | `http://127.0.0.1:8081` khi chỉ dùng cục bộ | Tên DNS, TLS, reverse proxy/ingress và endpoint registry đúng chuẩn |
-| Tài khoản | Admin lab phục vụ khám phá, chỉ trên mạng riêng | Tài khoản cá nhân và dịch vụ, RBAC tối thiểu, secret được bảo vệ |
-| Mạng | Ít thành phần, truy cập trực tiếp | Chính sách egress/ingress, proxy doanh nghiệp, DNS và firewall |
-| Repository | Một vài kho mẫu | Quy ước rõ ràng theo định dạng, mục đích và lifecycle |
-| CI/CD | Chạy một lệnh publish/pull thử | Pipeline tự động, quản lý credential, tính bất biến và provenance |
-| Vận hành | Xem console log khi lỗi | Metrics, log tập trung, cảnh báo, runbook, nhân sự phụ trách |
-| Backup | Có thể không cần nếu dữ liệu bỏ được | Có RPO/RTO, bản sao độc lập và bài kiểm tra restore |
-| Nâng cấp | Thay image thử và tạo lại nếu cần | Kiểm thử tương thích, kế hoạch backup, bảo trì và khôi phục |
-| Tiêu chí chấp nhận | Login được, tạo kho, tải package thử | Vượt bài kiểm tra chức năng, tải, bảo mật, sự cố và restore |
+| Goal | Learn installation and verify basic features | Provide a committed artifact service with clear ownership |
+| Users | One person or a small test group | Multiple pipelines, developers, deployment tools |
+| Downtime tolerance | Can be stopped, wiped, and recreated anytime | Defined uptime expectations, maintenance windows, incident response |
+| Data | Sample packages, easily recreated | Release binaries, internal libraries, rollback-critical images |
+| Compute | Laptop, test VM, or single container | Managed hosts/containers with sized resources, monitoring, lifecycle |
+| Storage | Local Docker volume or scratch directory | Persistent, sized storage with alerts and consistent backups |
+| Endpoint | `http://127.0.0.1:8081` when used locally only | Stable DNS, TLS, reverse proxy/ingress, and proper registry endpoints |
+| Accounts | Lab admin for exploration on a private network | Individual and service accounts, least-privilege RBAC, protected secrets |
+| Network | Minimal components, direct access | Egress/ingress policies, corporate proxies, DNS, and firewalls |
+| Repositories | A few sample repositories | Clear conventions by format, purpose, and lifecycle |
+| CI/CD | Manual test publish/pull commands | Automated pipelines, credential management, immutability, provenance |
+| Operations | Checking console logs when broken | Metrics, centralized logs, alerts, runbooks, on-call ownership |
+| Backups | Optional if test data is disposable | Defined RPO/RTO, independent copies, and restore drills |
+| Upgrades | Swap test image and recreate if needed | Compatibility testing, backup plans, maintenance windows, recovery |
+| Acceptance bar | Login works, repo created, sample package pulled | Passes functional, load, security, failure, and restore tests |
 
-**Sai lầm phổ biến:** “Docker container chạy ổn hai ngày” không đồng nghĩa “dịch vụ đã sẵn sàng production”. Container chỉ là phương thức đóng gói/chạy ứng dụng; **tính bền vững của artifact phụ thuộc vào cả lớp lưu trữ, metadata/cơ sở dữ liệu, quy trình vận hành và khả năng khôi phục**.
+**Common misconception:** "The Docker container ran smoothly for two days" does not mean "the service is production-ready." Containers only package and run the app; **artifact durability depends on storage, metadata/databases, operational processes, and recovery readiness**.
 
-## 2. Kiến trúc tối giản cho lab
+## 2. Minimalist Lab Architecture
 
-Trong lab, mục đích là nhìn được luồng artifact đi qua Nexus:
+In a lab, the goal is observing artifact flows through Nexus:
 
 ```mermaid
 flowchart LR
-    U["Developer / terminal thử nghiệm"] -->|"localhost:8081"| NX["Nexus Repository lab"]
-    CI["CI test hoặc công cụ Maven/npm"] --> NX
-    NX --> VOL["Docker volume: dữ liệu Nexus"]
-    NX -->|"proxy khi cần"| PUB["Nguồn package công khai"]
+    U["Developer / test terminal"] -->|"localhost:8081"| NX["Lab Nexus Repository"]
+    CI["Test CI or Maven/npm CLI"] --> NX
+    NX --> VOL["Docker volume: Nexus data"]
+    NX -->|"proxy as needed"| PUB["Public package sources"]
 ```
 
-Bạn có thể dùng một máy và một container để:
+On a single machine with one container, you can:
 
-- Tạo **Maven hosted** cho JAR/POM mẫu, **Maven proxy** đến repository công khai và **Maven group** gom các kho tương thích.
-- Tạo **npm hosted/proxy/group** theo cách định dạng và phiên bản Nexus hỗ trợ; kiểm tra publish một package giả lập.
-- Khảo sát **Docker hosted registry**, manifest, layer và tag với cấu hình endpoint phù hợp; Docker cần thiết lập registry endpoint/TLS khác Maven hoặc npm.
-- Thử tài khoản được quyền đọc hoặc ghi, thấy tác dụng của privilege và repository role.
-- Mô phỏng retention và quan sát kết quả theo phiên bản hỗ trợ, sử dụng dữ liệu không quan trọng.
+- Create **Maven hosted** for sample JARs/POMs, **Maven proxy** to public repos, and **Maven group** combining compatible repos.
+- Create **npm hosted/proxy/group** per format and version support; test publishing a mock package.
+- Explore **Docker hosted registries**, manifests, layers, and tags with proper endpoint setup; Docker requires different registry endpoint/TLS setup than Maven or npm.
+- Test read-only vs. write accounts to observe privileges and repository roles.
+- Simulate retention policies on non-critical data and observe results per version behavior.
 
-Một môi trường học có thể bỏ qua một số thành phần của production như load balancer, cảnh báo 24/7 hoặc backup đa vùng **nếu dữ liệu thực hành có thể xóa và tạo lại**. Nhưng vẫn nên tạo thói quen tốt: không đặt mật khẩu thật trong file bài tập, không public port ra Internet và không lấy artifact thử làm bản phát hành chính thức.
+A learning environment can omit production components like load balancers, 24/7 alerting, or multi-zone backups **as long as practice data is disposable**. Still, build good habits: never put real passwords in exercise files, never expose ports to the public Internet, and never treat test artifacts as official releases.
 
-### 2.1. Ví dụ chạy thử bằng Docker
+### 2.1. Docker lab startup example
 
-Ví dụ sau dành cho **Docker Engine hoặc Docker Desktop đã hoạt động**. Chọn một tag image Nexus 3 **có thật và phù hợp** trong tài liệu/phân phối bạn sử dụng, rồi thay `TAG_DA_CHON` trước khi chạy:
+This example assumes a working **Docker Engine or Docker Desktop**. Pick a **real, appropriate Nexus 3 image tag** from your release docs/channel and replace `SELECTED_TAG` before running:
 
 ```bash
 docker volume create nexus-lab-data
@@ -75,439 +75,439 @@ docker run -d --name nexus-lab \
   --restart no \
   -p 127.0.0.1:8081:8081 \
   -v nexus-lab-data:/nexus-data \
-  sonatype/nexus3:TAG_DA_CHON
+  sonatype/nexus3:SELECTED_TAG
 ```
 
-Lệnh trình bày theo cú pháp shell Bash nhiều dòng. Với PowerShell trên Windows, gộp lệnh `docker run` thành **một dòng** hoặc dùng cú pháp xuống dòng của PowerShell; dấu gạch chéo ngược (backslash) cuối dòng ở trên không phải ký tự nối dòng PowerShell.
+This snippet uses Bash multi-line syntax. In Windows PowerShell, combine `docker run` onto **one line** or use PowerShell line-continuation syntax; trailing backslashes are not PowerShell line continuations.
 
-**Ý nghĩa từng lựa chọn:**
+**Meaning of each option:**
 
-- `-p 127.0.0.1:8081:8081`: chỉ publish cổng giao diện HTTP qua loopback của máy chạy Docker cho lab. Không mở rộng port ra mạng doanh nghiệp/public nếu chưa bảo vệ kết nối.
-- `-v nexus-lab-data:/nexus-data`: dùng Docker named volume để dữ liệu không tự mất ngay khi container bị xóa và tạo lại; **volume không phải backup**.
-- `--restart no`: môi trường học không tự khởi động lại sau khi máy reboot; tùy nhu cầu lab có thể chọn khác.
-- Tag image được chỉ rõ giúp ghi lại phiên bản bài thực hành. Tránh thói quen tùy tiện dùng `latest` khi muốn lặp lại kết quả.
+- `-p 127.0.0.1:8081:8081`: binds the HTTP UI only on the Docker host's loopback for lab use. Never expose ports to corporate/public networks without connection protection.
+- `-v nexus-lab-data:/nexus-data`: uses a Docker named volume so data survives container deletion/recreation; **a volume is not a backup**.
+- `--restart no`: keeps the learning instance from auto-starting on host reboot; adjust per lab preference.
+- Explicit image tag records the exact lab version. Avoid `latest` when reproducibility matters.
 
-Có thể kiểm tra tiến trình bằng:
+Inspect the running container with:
 
 ```bash
 docker ps --filter name=nexus-lab
 docker logs --tail 100 nexus-lab
 ```
 
-Sau khi Nexus sẵn sàng, truy cập `http://127.0.0.1:8081/` trên máy cục bộ. Thời gian khởi động phụ thuộc máy và cấu hình; việc container ở trạng thái `running` chưa chắc UI đã sẵn sàng. Nếu cần mật khẩu quản trị ban đầu cho Nexus 3, phiên bản tương ứng thường đặt tại `/nexus-data/admin.password`; có thể đọc **cục bộ** bằng:
+Once Nexus is ready, open `http://127.0.0.1:8081/` locally. Startup duration depends on hardware and config; `running` status does not mean the UI is ready yet. When initial password setup applies in Nexus 3, `/nexus-data/admin.password` usually holds the initial password; read it **locally** via:
 
 ```bash
 docker exec nexus-lab cat /nexus-data/admin.password
 ```
 
-Ngay sau đăng nhập đầu tiên, làm theo luồng thiết lập mật khẩu quản trị mới. **Không đưa mật khẩu ra ticket, log CI, bản ghi màn hình hoặc repository Git.** Tên file và wizard ban đầu có thể thay đổi theo phiên bản; nếu khác, xem hướng dẫn sản phẩm đúng phiên bản.
+Right after first login, complete the new admin password wizard. **Never paste the password into tickets, CI logs, screen recordings, or Git repositories.** File paths and setup wizards may vary by version; consult product docs for your exact release.
 
-Khi không cần lab:
+When finished with the lab:
 
 ```bash
 docker stop nexus-lab
 docker rm nexus-lab
 ```
 
-Hai lệnh này chỉ dừng và xóa container; named volume vẫn tồn tại. Việc xóa volume sẽ làm mất dữ liệu lab và phải được thực hiện có chủ đích nếu muốn dọn toàn bộ môi trường.
+These commands stop and delete only the container; the named volume remains intact. Deleting the volume removes lab data and should be done deliberately when cleaning up the whole lab.
 
-### 2.2. Lab cần có ranh giới
+### 2.2. Labs need clear boundaries
 
-Không dùng dữ liệu phát hành thật hoặc token có quyền production để thử cấu hình. Nên:
+Never use real release data or production tokens to test configs. Instead:
 
-- Dùng package/image mẫu, có thể tái tạo hoặc xóa.
-- Giữ endpoint chỉ trên localhost, mạng lab hoặc VPN đã kiểm soát.
-- Tạo tài khoản thử riêng với quyền vừa đủ; thử đăng nhập bằng cả tài khoản có quyền và không có quyền.
-- Thử chức năng cache bằng dependency công khai theo chính sách của tổ chức; lab vẫn cần tuân thủ giới hạn truy cập upstream.
-- Ghi lại lệnh, tag image, cấu hình repository, giả định mạng và kết quả bài thực hành để có thể tái tạo lab.
+- Use sample packages/images that can be regenerated or deleted.
+- Keep endpoints restricted to localhost, a lab network, or a controlled VPN.
+- Create dedicated test accounts with scoped rights; test both authorized and unauthorized logins.
+- Test proxy caching with public dependencies following company policy; labs must still respect upstream access rules.
+- Record commands, image tags, repository configs, network assumptions, and lab outcomes so setups are reproducible.
 
-Nếu lab cần thử Docker Registry qua HTTP nội bộ, hiểu rằng client có thể yêu cầu cấu hình `insecure registries` riêng. **Đây chỉ là biện pháp thử trong mạng cô lập**; production nên dùng TLS và chain chứng chỉ đáng tin cậy. Không lan truyền cấu hình bỏ xác minh TLS vào workstation hoặc CI runner thật.
+If a lab tests Docker Registry over internal HTTP, note that clients may require explicit `insecure registries` config. **This is strictly for isolated lab networks**; production requires TLS and a trusted certificate chain. Never propagate TLS-skipping settings onto developer workstations or real CI runners.
 
-## 3. Kiến trúc production: thêm những thành phần nào?
+## 3. Production Architecture: What Extra Components Are Added?
 
-Một kiến trúc production tham khảo:
+A reference production architecture:
 
 ```mermaid
 flowchart TD
-    DEV["Lập trình viên / CI / CD"]
+    DEV["Developers / CI / CD"]
     DNS["DNS: artifact.example.internal"]
     EDGE["Ingress / reverse proxy / TLS"]
     NEX["Nexus Repository"]
-    META["Metadata / datastore theo phiên bản được hỗ trợ"]
-    BLOB["Blob store bền vững"]
-    UP["Nguồn upstream được phép truy cập"]
-    OBS["Metrics, log, cảnh báo"]
-    BAK["Backup nhất quán + restore test"]
+    META["Supported metadata / datastore for version"]
+    BLOB["Persistent blob store"]
+    UP["Allowed upstream sources"]
+    OBS["Metrics, logs, alerts"]
+    BAK["Consistent backup + restore test"]
 
     DEV --> DNS --> EDGE --> NEX
     NEX <--> META
     NEX <--> BLOB
-    NEX -->|"Proxy theo chính sách"| UP
+    NEX -->|"Policy-controlled proxy"| UP
     NEX --> OBS
-    META -. "phạm vi backup" .-> BAK
-    BLOB -. "phạm vi backup" .-> BAK
+    META -. "backup scope" .-> BAK
+    BLOB -. "backup scope" .-> BAK
 ```
 
-Sơ đồ biểu diễn **vai trò logic**, không phải quy định một Nexus production luôn có datastore rời hoặc HA. Phương thức lưu metadata, backend blob store được hỗ trợ, số node và khả năng HA phụ thuộc phiên bản/edition. Không triển khai nhiều replica dùng chung storage rồi tự kết luận đã có HA; cần kiến trúc và điều kiện hỗ trợ chính thức.
+This diagram illustrates **logical roles**, not a mandate that every production Nexus uses a separate datastore or HA. Metadata storage, supported blob backends, node count, and HA depend on version/edition. Never point multiple replicas at shared storage and assume you have HA; use a vendor-supported architecture and prerequisites.
 
-### 3.1. DNS, TLS và reverse proxy
+### 3.1. DNS, TLS, and reverse proxy
 
-Trong lab, `localhost:8081` có thể đủ. Production cần tên miền dịch vụ ổn định, ví dụ `artifacts.internal.example`, chứng chỉ TLS hợp lệ và chính sách chuyển tiếp phù hợp.
+In a lab, `localhost:8081` suffices. Production requires a stable service domain—such as `artifacts.internal.example`—valid TLS certificates, and accurate proxy forwarding.
 
-Các câu hỏi phải trả lời:
+Questions to answer:
 
-1. Pipeline chạy từ đâu, qua những mạng nào, có cần truy cập từ nhiều khu vực/VPN không?
-2. Ai quản lý DNS và gia hạn chứng chỉ? Nếu CA nội bộ, client/runners đã tin cậy CA đó chưa?
-3. Reverse proxy truyền đúng host, scheme, path và các header cần thiết chưa? Có giới hạn upload hoặc timeout ảnh hưởng Docker image/layer lớn không?
-4. Với Docker registry, endpoint, connector hoặc hostname được thiết lập như thế nào cho phiên bản Nexus đang dùng?
-5. Có cho phép đăng nhập ẩn danh không? Nếu có, được giới hạn tới repository và tài nguyên nào?
+1. Where do pipelines run, which networks do they traverse, and is multi-region/VPN access required?
+2. Who manages DNS and certificate renewals? If using an internal CA, do all clients and runners trust that CA?
+3. Does the reverse proxy preserve host, scheme, path, and required headers? Do request body limits or timeouts break large Docker layers/images?
+4. For Docker registries, how are connectors, endpoints, or hostnames configured for your Nexus version?
+5. Is anonymous read access allowed? If so, to which exact repositories and resources is it restricted?
 
-**Ví dụ thực tế:** giao diện web Nexus mở được qua HTTPS, nhưng `docker push` thất bại vì endpoint registry không được reverse proxy chuyển đúng hoặc hạn mức kích thước request thấp. Thử UI thành công **không** chứng minh Maven, npm và Docker đều publish/pull được. Mỗi giao thức cần bài kiểm tra end-to-end riêng.
+**Real-world example:** the Nexus web UI opens over HTTPS, yet `docker push` fails because the reverse proxy mishandles the registry endpoint or caps request size too low. Passing a UI check **does not** prove Maven, npm, and Docker can push/pull. Every protocol needs its own end-to-end test.
 
-### 3.2. Tài nguyên tính toán và hiệu năng
+### 3.2. Compute resources and performance
 
-Bản thực hành có thể hoạt động với vài pipeline giả lập, nhưng production cần dự báo tải đồng thời:
+A lab runs smoothly with a couple of mock jobs, whereas production must handle concurrent demand:
 
-- Số developer/runner truy cập tại giờ cao điểm.
-- Kích thước artifact và số lượt download/upload mỗi ngày.
-- Số lượng kết nối song song khi nhiều Docker layer được tải cùng lúc.
-- Đặc điểm blob store: băng thông, độ trễ, IOPS, quyền, giới hạn file/object.
-- Bộ nhớ cho ứng dụng và runtime; CPU cho xử lý metadata, checksum, network.
-- Vùng đệm cho tăng trưởng, tác vụ dọn dẹp, backup, bảo trì và đột biến tải.
+- Peak concurrent developers and CI runners.
+- Artifact sizes and daily download/upload counts.
+- Parallel connections when multiple Docker layers pull simultaneously.
+- Blob store characteristics: bandwidth, latency, IOPS, permissions, file/object limits.
+- Application/runtime memory; CPU for metadata processing, checksums, and networking.
+- Headroom for growth, cleanup tasks, backups, maintenance, and traffic bursts.
 
-Không có một con số CPU/RAM/disk áp dụng cho mọi phiên bản và mọi lưu lượng. Cần lấy **yêu cầu tối thiểu/khuyến nghị chính thức của phiên bản** làm điểm xuất phát, rồi đo với workload thực. Không sao chép thẳng tài nguyên trên laptop thành cấu hình production.
+No single CPU/RAM/disk formula fits every version and traffic pattern. Start from the **official minimum/recommended requirements for your version**, then measure under realistic workloads. Never copy laptop specs straight into production.
 
-Một phương pháp đo: chọn 3 workload đại diện (Maven dependency nhiều gói, npm install có lockfile, Docker image nhiều layer), chạy ở mức tải thường và tải cao điểm, ghi lại `p95` thời gian tải, tỷ lệ lỗi, CPU, RAM, dung lượng và mức sử dụng I/O.
+One measurement approach: pick three representative workloads (a multi-dependency Maven build, an `npm install` with lockfile, and a multi-layer Docker image), run them at normal and peak load, and record `p95` download duration, error rate, CPU, RAM, disk, and I/O usage.
 
-### 3.3. Lưu trữ bền vững và metadata
+### 3.3. Persistent storage and metadata
 
-Artifact có giá trị khi cả **byte nội dung** lẫn **metadata/tham chiếu repository** được bảo toàn. Dữ liệu cần thiết để khôi phục phải được xác định theo kiến trúc và backend của phiên bản Nexus.
+An artifact is only usable when both **payload bytes** and **repository metadata/references** are intact. Everything needed for recovery must be mapped to your Nexus version's architecture and backends.
 
-Trong lab, Docker named volume đủ cho việc đóng/mở container. Trong production, cần quyết định:
+In a lab, a Docker named volume suffices for restarting containers. In production, decide:
 
-- Volume/disk/object storage được **phiên bản, edition và môi trường triển khai hỗ trợ**.
-- Dung lượng hiện tại, tốc độ tăng trưởng, ngưỡng cảnh báo, headroom và kế hoạch mở rộng.
-- Chính sách mã hóa dữ liệu tại nơi lưu và truyền tải, quyền truy cập storage.
-- Cách sao lưu metadata/datastore và blob nhất quán; kiểm thử phục hồi chứ không chỉ copy tệp.
-- Tương thích khi nâng cấp, migrate blob store hoặc datastore.
+- Volumes/disks/object storage **supported by your version, edition, and deployment target**.
+- Current usage, daily growth rate, alert thresholds, headroom, and expansion plans.
+- Encryption at rest and in transit, plus storage access controls.
+- Consistent backup of metadata/datastore and blobs; verify via restore drills rather than copying files blindly.
+- Compatibility across upgrades, blob store migrations, and datastore transitions.
 
-**Không** giả định mọi backend lưu trữ cloud/object storage hoặc cơ chế database đều được hỗ trợ bởi mọi edition. Không sửa file blob hay bản ghi datastore trực tiếp để “sửa nhanh”; dùng API, tác vụ quản trị và quy trình được hỗ trợ.
+**Never** assume every cloud/object storage backend or database mode is supported in every edition. Never edit blob files or datastore records directly as a "quick fix"; use supported APIs, admin tasks, and procedures.
 
-## 4. Sizing: từ bài thử một package đến dữ liệu nhiều tháng
+## 4. Sizing: From One Test Package to Months of Data
 
-Trong lab, bạn có thể publish một JAR 5 MB và một image 300 MB. Production phải tính cả **số artifact mới**, **dữ liệu tăng thực**, **thời gian lưu** và **dữ liệu cần giữ để rollback**.
+In a lab, you might publish one 5 MB JAR and one 300 MB image. Production must account for **daily new artifacts**, **actual physical growth**, **retention windows**, and **rollback retention**.
 
-Công thức dự báo ban đầu:
+Initial estimation formula:
 
 ```text
-Dung lượng artifact giữ lại ≈
-  Số artifact mới/ngày
-  × Dung lượng tăng thực trung bình/artifact
-  × Số ngày giữ
+Retained artifact capacity ≈
+  New artifacts/day
+  × Average actual physical growth/artifact
+  × Retention days
 
-Dung lượng chính cần dự trù ≈
-  Dung lượng artifact giữ lại
-  + metadata, dữ liệu tạm, log và phần tăng trưởng khác
-  + headroom vận hành
+Primary capacity to provision ≈
+  Retained artifact capacity
+  + metadata, temp files, logs, and other growth
+  + operational headroom
 
-Dung lượng backup = dự toán riêng theo lịch và thời gian lưu bản sao
+Backup capacity = budgeted separately by schedule and snapshot retention
 ```
 
-**Ví dụ giả định để thực hành tính toán:**
+**Hypothetical sizing calculation exercise:**
 
-Một hệ thống có 30 Docker image mới/ngày, mỗi image thêm trung bình 300 MB **dữ liệu vật lý mới** sau khi tính đến layer được chia sẻ. Giữ 30 ngày:
+A system produces 30 new Docker images/day, each adding an average of 300 MB of **actual new physical data** after layer sharing. Retained for 30 days:
 
-- Dữ liệu tăng/ngày: `30 × 300 MB = 9.000 MB` ≈ **9 GB**.
-- Dữ liệu giữ lại: `9 GB × 30 = 270 GB`.
-- Nếu dành 40% headroom cho dự đoán ban đầu: `270 GB × 1,4 = 378 GB` dung lượng dự trù **trước khi cộng các khoản ngoài giả định**, như metadata lớn, Docker image phụ trợ, cache proxy, Maven/npm và dữ liệu tạm.
-- Backup và dung lượng bản sao phục hồi **chưa nằm trong 378 GB**.
+- Daily growth: `30 × 300 MB = 9,000 MB` ≈ **9 GB**.
+- Retained data: `9 GB × 30 = 270 GB`.
+- Adding 40% initial headroom: `270 GB × 1.4 = 378 GB` provisioned capacity **before adding excluded items** like large metadata, auxiliary Docker images, proxy caches, Maven/npm data, and temp files.
+- Backups and recovery staging copies **are not included in that 378 GB**.
 
-Số trên chỉ là mô hình, không phải cấu hình do Sonatype khuyến nghị. Tổng kích thước các Docker image khác với dung lượng blob vật lý vì chia sẻ layer, deduplication và cách cleanup/compaction hoạt động. Ngược lại, xóa component ở tầng logic có thể chưa giải phóng đĩa ngay. Sau pilot, dùng số liệu **thực đo của blob store** để hiệu chỉnh.
+These numbers are only a modeling exercise, not a Sonatype recommendation. Summed Docker image sizes differ from physical blob storage due to shared layers, deduplication, and cleanup/compaction behavior. Conversely, logical component deletion may not reclaim disk immediately. After a pilot, calibrate using **measured blob store growth**.
 
-### 4.1. Kịch bản tăng trưởng cần chuẩn bị
+### 4.1. Growth scenarios to prepare for
 
-| Tình huống | Lab thường không lộ rõ | Production phải có |
+| Scenario | Often Hidden in a Lab | Required in Production |
 | --- | --- | --- |
-| 50 build đồng thời tải dependency | Một máy test luôn nhanh | Đo concurrent throughput và giới hạn kết nối |
-| Image Docker nhiều GB | Image mẫu nhỏ | Giới hạn upload/download, timeout, băng thông và dung lượng |
-| Giữ snapshot nhiều tháng | Chỉ vài phiên bản | Cleanup policy có điều kiện, tránh xóa release đang dùng |
-| Proxy cache tăng liên tục | Vài dependency | Đo cache, retention và kích thước thực |
-| Đĩa gần đầy | Xóa volume và làm lại | Cảnh báo trước ngưỡng, mở rộng và runbook khôi phục |
+| 50 concurrent builds pulling dependencies | Single test laptop always feels fast | Measure concurrent throughput and connection limits |
+| Multi-GB Docker images | Tiny sample images | Tune upload/download limits, timeouts, bandwidth, capacity |
+| Multi-month snapshot retention | Only a handful of builds | Conditional cleanup policies protecting active releases |
+| Continuously growing proxy cache | A few dependencies | Track cache size, retention, and real footprint |
+| Disk nearing full | Wipe volume and start fresh | Pre-threshold alerts, expansion plan, recovery runbook |
 
-## 5. Bảo mật: mặc định lab và đường chuẩn production
+## 5. Security: Lab Defaults vs. Production Baseline
 
-### 5.1. Tài khoản, role và privilege
+### 5.1. Accounts, roles, and privileges
 
-Trong lab, bạn có thể dùng admin để quan sát mọi menu và tạo repository. Trong production, **admin chỉ dành cho quản trị được kiểm soát**, không dùng làm credential cho Jenkins, GitLab CI, GitHub Actions hoặc runner bất kỳ.
+In a lab, you may log in as `admin` to browse menus and create repos. In production, **`admin` is strictly for controlled administration**—never embed it in Jenkins, GitLab CI, GitHub Actions, or any runner.
 
-Thiết kế quyền theo trách nhiệm:
+Design least-privilege roles by responsibility:
 
-| Vai trò | Ví dụ quyền cần thiết | Quyền nên loại bỏ |
+| Role | Example Required Permissions | Permissions to Remove |
 | --- | --- | --- |
-| Developer cài dependency | Đọc repository/group được phép | Publish, xóa, cấu hình hệ thống |
-| CI publisher | Đọc dependency và ghi vào hosted đích | Admin, thay đổi quyền, xóa toàn bộ repository |
-| Deployment agent | Chỉ đọc release/image được phê duyệt | Publish hoặc thay đổi bản phát hành |
-| Nhân sự vận hành | Quản trị theo nhiệm vụ có phê duyệt | Dùng chung tài khoản cá nhân hoặc secret không kiểm soát |
-| Automation dọn dẹp | Quyền giới hạn và tác vụ được kiểm soát | Truy cập kho và thành phần không liên quan |
+| Developer installing dependencies | Read allowed repositories/groups | Publish, delete, system config |
+| CI publisher | Read dependencies and write to target hosted repo | Admin, privilege edits, deleting entire repos |
+| Deployment agent | Read-only access to approved releases/images | Publish or alter releases |
+| Operations staff | Approved task-based administration | Shared personal logins or uncontrolled secrets |
+| Cleanup automation | Scoped privileges and controlled tasks | Access to unrelated repos and components |
 
-Dùng tài khoản dịch vụ riêng cho mỗi luồng quan trọng, lưu secret trong secret manager hoặc cơ chế bí mật của CI, xoay vòng/thu hồi khi thay đổi nhân sự hoặc sự cố. Tích hợp SSO, cơ chế token, audit hoặc chính sách cấp quyền nâng cao cần xác minh theo tính năng phiên bản/edition.
+Create dedicated service accounts per major workflow, store secrets in a secret manager or CI secret store, and rotate/revoke on staff changes or incidents. Verify SSO, token systems, auditing, and advanced RBAC capabilities against your version/edition.
 
-### 5.2. Mã hóa, giới hạn truy cập và nguồn phụ thuộc
+### 5.2. Encryption, access control, and dependency sources
 
-Production cần **TLS** cho truy cập của client và kết nối quan trọng; chứng chỉ phải được kiểm tra, gia hạn và tin cậy đúng cách. Không đưa cấu hình bỏ kiểm tra TLS từ lab sang production.
+Production requires **TLS** for client access and critical backend links; certificates must be validated, renewed, and trusted properly. Never carry lab TLS-bypass flags into production.
 
-Với proxy repository, xác định upstream nào được phép dùng theo quy định tổ chức. Nexus proxy/cache không tự biến mọi dependency thành an toàn. Nếu có yêu cầu phân tích lỗ hổng, SBOM, ký artifact/image hoặc phê duyệt nguồn package, hãy thiết kế tích hợp với công cụ/phần sản phẩm phù hợp; **không tự giả định Nexus Repository cài mặc định đã cung cấp tất cả chức năng bảo mật chuỗi cung ứng**.
+For proxy repositories, explicitly define approved upstream sources per organizational policy. A Nexus proxy/cache does not automatically sanitize untrusted packages. If you need vulnerability scanning, SBOMs, artifact/image signing, or package firewalling, integrate appropriate tooling/products; **never assume a default Nexus Repository install provides complete supply-chain security out of the box**.
 
-### 5.3. Phân tách môi trường
+### 5.3. Environment isolation
 
-Tránh cho pipeline thử nghiệm có quyền ghi trực tiếp vào kho release chính thức. Một cách phân chia thường gặp:
+Prevent test pipelines from writing straight into official release repos. A common separation:
 
-- Repository cho **snapshot/thử nghiệm**, có retention ngắn và quyền publish dành cho job kiểm thử.
-- Repository **release**, có quy định version bất biến và chỉ job release được publish.
-- Endpoint **group đọc**, giúp Maven/npm client tải dependency từ nguồn được chấp thuận.
-- Docker registry/repository tách theo mục đích nếu chính sách tổ chức và cơ chế định dạng cần như vậy.
+- **Snapshot/test** repositories with short retention and publish rights scoped to test jobs.
+- **Release** repositories with immutable version policies writable only by release jobs.
+- **Read group** endpoints allowing Maven/npm clients to pull from approved sources.
+- Purpose-separated Docker registries/repositories where organizational policy and format constraints dictate.
 
-Có thể phân tách bằng repository, quyền, môi trường hoặc instance độc lập tùy mức độ rủi ro. Một production instance không nhất thiết phải đồng thời chứa mọi môi trường kiểm thử; yêu cầu cách ly phải được quyết định có chủ đích.
+Isolation can be achieved via separate repositories, roles, environments, or dedicated instances depending on risk tolerance. A single production instance does not have to host every sandbox environment; isolation boundaries should be an explicit decision.
 
-## 6. Gắn Nexus với quy trình CI/CD thật
+## 6. Integrating Nexus with Real CI/CD Workflows
 
-Một lần `mvn deploy` hoặc `npm publish` trong lab chỉ xác nhận kết nối cơ bản. Production phải trả lời: *ai* publish, *gói nào*, *từ commit và pipeline nào*, *có được kiểm thử không*, *làm sao phát hành và rollback cùng byte đó*?
+A single `mvn deploy` or `npm publish` in a lab only verifies basic connectivity. Production must answer: *who* published, *which package*, *from which commit and pipeline*, *was it tested*, and *how do we deploy and roll back those exact bytes*?
 
-Luồng tham khảo:
+Reference pipeline flow:
 
 ```mermaid
 flowchart LR
-    SRC["Commit được kiểm soát"] --> BUILD["CI build + test"]
-    BUILD --> PKG["Đóng gói artifact"]
+    SRC["Controlled commit"] --> BUILD["CI build + test"]
+    BUILD --> PKG["Package artifact"]
     PKG --> HOST["Nexus hosted: publish"]
-    HOST --> VERIFY["Xác minh version/checksum/digest"]
-    VERIFY --> STG["Triển khai staging"]
-    STG --> APPROVE["Phê duyệt phát hành"]
-    APPROVE --> PRD["Production pull cùng artifact"]
+    HOST --> VERIFY["Verify version/checksum/digest"]
+    VERIFY --> STG["Deploy staging"]
+    STG --> APPROVE["Release approval"]
+    APPROVE --> PRD["Production pulls exact artifact"]
 ```
 
-Yêu cầu thực tế:
+Real-world requirements:
 
-1. **Publish đúng đích:** Job phát hành ghi vào hosted repository; client đọc dependency qua endpoint phù hợp, thường là group tương thích định dạng. Không cấu hình group như điểm upload mặc định khi cơ chế repository không hỗ trợ.
-2. **Secret an toàn:** Credential được CI cung cấp tại runtime, mask log, giới hạn quyền, không nằm trong source hoặc Docker image.
-3. **Version và provenance:** Ghi lại artifact name, version, checksum/digest, CI job, commit, người/luồng phê duyệt. Đối với Docker, ưu tiên triển khai theo digest khi cần cố định byte, vì tag có thể thay đổi.
-4. **Release bất biến:** Chính sách ghi đè phải đáp ứng nhu cầu kiểm toán/rollback; phân biệt release với snapshot và tag thử nghiệm.
-5. **Xử lý lỗi:** Khi Nexus timeout hoặc upload dở dang, job phải phát hiện lỗi, kiểm tra tình trạng artifact và retry an toàn. Không mặc định mọi request thất bại có nghĩa là chưa ghi dữ liệu.
-6. **Quản lý phụ thuộc:** Lockfile npm, Maven version và base image digest cần được kiểm soát để build có thể lặp lại; một mình Nexus không đảm bảo tính tái lập.
+1. **Publish to the right target:** release jobs write to hosted repositories; clients resolve dependencies through format-compatible group endpoints. Never configure a group repository as an upload target when the repository model forbids it.
+2. **Secure secrets:** CI injects credentials at runtime, masks logs, scopes privileges, and keeps secrets out of source code and Docker images.
+3. **Versioning and provenance:** record artifact name, version, checksum/digest, CI job, commit SHA, and approver. For Docker, prefer deploying by digest when byte immutability is required, because tags can move.
+4. **Immutable releases:** overwrite policies must support auditability and rollbacks; clearly separate releases from snapshots and test tags.
+5. **Failure handling:** when Nexus times out or an upload drops midway, jobs must detect errors, check artifact state, and retry safely. Never assume every failed HTTP call wrote nothing.
+6. **Dependency control:** lockfiles for npm, pinned Maven versions, and base image digests remain essential for reproducible builds; Nexus alone does not guarantee build reproducibility.
 
-### 6.1. Bộ bài kiểm tra end-to-end bắt buộc
+### 6.1. Mandatory end-to-end test suite
 
-| Thử nghiệm | Lab tối thiểu | Production chấp nhận |
+| Test | Lab Minimum | Production Acceptance |
 | --- | --- | --- |
-| Maven | Publish JAR/POM mẫu rồi pull lại | Build đa module của dự án thật từ runner thật, qua repo đúng quyền |
-| npm | Publish/cài một package mẫu | Install theo lockfile, proxy metadata và tarball, auth/scoped package |
-| Docker | Push/pull một image nhỏ | Push/pull image thật qua hostname/TLS, kiểm digest và layer lớn |
-| Tài khoản đọc | Tải được artifact | Có thể đọc đúng scope; bị chặn publish/xóa |
-| Tài khoản publish | Upload được artifact | Không thể đổi cấu hình, tạo role hoặc xóa ngoài phạm vi |
-| Lỗi upstream | Quan sát proxy/cache | Test cache hit/miss và kỳ vọng khi nguồn công khai lỗi |
-| Khôi phục | Có thể bỏ qua nếu dữ liệu lab vô giá trị | Restore một bản backup rồi xác minh tải artifact thật |
+| Maven | Publish sample JAR/POM and pull back | Real multi-module project build from real runner with scoped repo roles |
+| npm | Publish/install sample package | Install via lockfile, proxy metadata and tarballs, auth/scoped packages |
+| Docker | Push/pull small image | Push/pull real image over hostname/TLS, verify digest and large layers |
+| Read-only account | Download artifact | Can read allowed scope; blocked from publishing/deleting |
+| Publish account | Upload artifact | Cannot alter config, create roles, or delete outside scope |
+| Upstream failure | Observe proxy/cache | Test cache hit/miss and expected behavior during public registry outages |
+| Recovery | Optional if lab data is disposable | Restore a real backup and verify pulling real artifacts |
 
-Không nhất thiết phải kiểm thử bằng mọi gói có trong hệ thống, nhưng phải dùng workload đại diện cho **mỗi định dạng** mà production sẽ hỗ trợ.
+You do not need to test every package in the catalog, but you must run representative workloads for **every format** production supports.
 
-## 7. Backup, restore và điều kiện chấp nhận dữ liệu
+## 7. Backups, Restores, and Data Acceptance Criteria
 
-Trong lab, named volume giữ dữ liệu qua vòng đời container nhưng **không bảo vệ được khi ổ đĩa hỏng, máy bị xóa, volume bị mất hoặc metadata không nhất quán**. Production cần bản sao phục hồi được.
+In a lab, a named volume preserves data across container restarts, yet **offers no protection against disk failure, host deletion, lost volumes, or metadata corruption**. Production requires recoverable copies.
 
-Hai khái niệm để thiết kế:
+Two core design metrics:
 
-- **RPO (Recovery Point Objective):** tối đa bao nhiêu dữ liệu có thể chấp nhận mất sau sự cố. Ví dụ RPO 4 giờ cho phép mất tối đa khoảng 4 giờ cập nhật theo mục tiêu đã thống nhất.
-- **RTO (Recovery Time Objective):** tối đa bao lâu để khôi phục khả năng phục vụ sau sự cố. Ví dụ RTO 2 giờ là mục tiêu có thể download/publish theo phạm vi đã định trong vòng 2 giờ, không chỉ khởi động lại một process.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss after an incident. For example, a 4-hour RPO allows losing at most roughly 4 hours of updates under agreed policy.
+- **RTO (Recovery Time Objective):** maximum acceptable time to restore service after an incident. For example, a 2-hour RTO means restoring scoped download/publish operations within 2 hours—not merely restarting a process.
 
-Ví dụ production chứa bản phát hành đã được duyệt phải có backup **bao gồm cả blob và metadata/datastore/cấu hình liên quan** theo phương án được hỗ trợ. Copy blob ở thời điểm A rồi copy metadata ở thời điểm B trong lúc pipeline vẫn publish có thể tạo trạng thái khôi phục không nhất quán.
+Production holding approved releases must back up **both blobs and matching metadata/datastore/configs** using a vendor-supported method. Copying blobs at time A and metadata at time B while pipelines keep publishing can yield an inconsistent restore.
 
-Quy trình thực hành restore nên bao gồm:
+A restore drill should cover:
 
-1. Tạo artifact Maven, npm và Docker mẫu, lưu lại tọa độ phiên bản cùng checksum/digest.
-2. Thực hiện backup theo quy trình hỗ trợ của phiên bản, backend và cơ sở dữ liệu.
-3. Khôi phục ở môi trường **cách ly**, không ghi đè production đang chạy.
-4. Kiểm tra repository, phân quyền, endpoint và download của cả ba định dạng.
-5. Đối chiếu checksum/digest với danh sách đã lưu trước khi backup.
-6. Đo thời gian khôi phục, lượng dữ liệu mất và đối chiếu RPO/RTO.
-7. Ghi lại runbook, người phụ trách và cách ứng phó khi một thành phần backup lỗi.
+1. Create sample Maven, npm, and Docker artifacts and record version coordinates plus checksums/digests.
+2. Take a backup following the supported procedure for your Nexus version, backend, and database.
+3. Restore into an **isolated** environment—never overwrite live production.
+4. Verify repositories, permissions, endpoints, and downloads across all three formats.
+5. Match checksums/digests against the pre-backup inventory.
+6. Measure restore duration and data loss against RPO/RTO targets.
+7. Document the runbook, owner, and escalation steps if part of a backup fails.
 
-**Chỉ có file backup** chưa đủ để tuyên bố an toàn. Cần restore thử để chắc chắn metadata vẫn liên kết đúng đến byte artifact, và quyền/cấu hình cũng được khôi phục như dự kiến.
+**Having backup files alone** is never enough to claim safety. Restore drills prove metadata still links cleanly to artifact bytes and permissions/configs return intact.
 
-### 7.1. Rủi ro tập trung
+### 7.1. Concentration risk
 
-Khi tất cả runner dùng chung một endpoint Nexus, việc chuẩn hóa rất có giá trị, nhưng lỗi Nexus có thể ảnh hưởng đồng thời đến nhiều pipeline. Trong production phải xác định:
+Pointing every runner to one Nexus endpoint standardizes builds nicely, but an outage can stall many pipelines at once. Production must define:
 
-- Mức độ sẵn sàng và thời gian ngừng chấp nhận được.
-- Cơ chế tự khởi động/giám sát và cảnh báo.
-- Phương án backup/khôi phục hoặc kiến trúc HA chính thức nếu phiên bản/edition và nhu cầu hỗ trợ.
-- Kế hoạch sửa sự cố khi registry không sẵn sàng: tạm hoãn deploy, chuyển lịch phát hành, quy trình rollback an toàn, tránh âm thầm đổi sang nguồn artifact thiếu kiểm soát.
+- Target availability and acceptable outage duration.
+- Auto-recovery, monitoring, and alerting mechanisms.
+- Backup/recovery plans or an official HA architecture where supported by version, edition, and requirements.
+- Incident fallback procedures when the registry is down: pausing deploys, rescheduling releases, safe rollbacks, and avoiding unvetted external artifact sources.
 
-Không coi một deployment có `replicas: 2` trong Kubernetes là giải pháp HA được hỗ trợ nếu datastore, blob store và cơ chế phối hợp node chưa được thiết kế đúng.
+Never treat a Kubernetes `replicas: 2` Deployment as supported HA unless datastore, blob store, and node coordination meet official requirements.
 
-## 8. Giám sát, vận hành và nâng cấp
+## 8. Monitoring, Operations, and Upgrades
 
-Môi trường lab thường chỉ xem `docker logs` khi trang web không mở. Production cần có observability và một nhóm chịu trách nhiệm xử lý sự cố.
+Labs typically only check `docker logs` when a page fails to load. Production requires full observability and designated incident responders.
 
-| Đối tượng | Tín hiệu cần theo dõi | Hành động khi bất thường |
+| Target | Signals to Monitor | Action on Anomaly |
 | --- | --- | --- |
-| Endpoint và API | Tình trạng truy cập, lỗi 4xx/5xx, thời gian phản hồi | Phân biệt auth/network/repository/ứng dụng |
-| Blob store | Dung lượng sử dụng, tăng trưởng, I/O lỗi hoặc độ trễ | Kiểm tra retention, mở rộng trước khi hết đĩa |
-| Datastore/metadata | Sức khỏe backend và log lỗi | Phân tích ảnh hưởng đến phân giải/download |
-| Proxy | Timeout upstream, cache miss, lỗi refresh metadata | Kiểm tra DNS, TLS, chính sách egress và upstream |
-| CI/CD | Tỷ lệ job lỗi vì không pull/publish được | Khoanh vùng dịch vụ, điều chỉnh retry/backoff |
-| Backup | Thành công/thất bại, tuổi bản backup, restore test | Cảnh báo khi mất khả năng phục hồi theo RPO/RTO |
-| TLS và identity | Thời hạn chứng chỉ, xác thực bất thường | Gia hạn, xoay secret, kiểm tra quyền |
+| Endpoints and API | Reachability, 4xx/5xx errors, response latency | Isolate auth vs. network vs. repository vs. app |
+| Blob store | Utilization, growth rate, I/O errors or latency | Review retention, expand before disk fills |
+| Datastore/metadata | Backend health and error logs | Assess impact on resolution and downloads |
+| Proxy | Upstream timeouts, cache misses, metadata refresh errors | Check DNS, TLS, egress policy, and upstream health |
+| CI/CD | Job failure rates from pull/publish errors | Isolate service bottlenecks, tune retries/backoff |
+| Backups | Job pass/fail, backup age, restore drills | Alert whenever RPO/RTO compliance slips |
+| TLS and identity | Certificate expiration, abnormal auth events | Renew certs, rotate secrets, audit roles |
 
-Định nghĩa người nhận cảnh báo, mức ưu tiên và runbook. Ví dụ: khi đĩa vượt ngưỡng cảnh báo đã xác định, người vận hành cần biết repository nào tăng nhanh, cleanup nào được phép chạy, backup gần nhất, dung lượng khả dụng và cách mở rộng storage; không tự xóa các file bên trong blob store.
+Define alert recipients, severity levels, and runbooks. For instance, when disk crosses a warning threshold, operators must know which repository is growing fastest, which cleanup tasks are safe to run, when the last backup succeeded, how much space remains, and how to expand storage—without ever deleting files inside the blob store manually.
 
-### 8.1. Nâng cấp có kiểm soát
+### 8.1. Controlled upgrades
 
-Các bước production cần có:
+Production upgrades must include:
 
-1. Theo dõi hỗ trợ hệ điều hành, Java/container image, datastore, blob store và tính năng đang sử dụng của **phiên bản Nexus mục tiêu**.
-2. Thử nâng cấp trên staging dùng cấu hình và workload đại diện; kiểm tra plugin/integration nếu có.
-3. Thực hiện backup và kiểm tra khả năng rollback theo quy trình chính thức trước cửa sổ bảo trì.
-4. Công bố tác động đến CI/CD, lên lịch ngừng dịch vụ nếu cần và giám sát sau nâng cấp.
-5. Xác minh chức năng Maven, npm, Docker, quyền, cleanup, backup và endpoint sau thay đổi.
+1. Tracking OS, Java/container image, datastore, blob store, and feature support for the **target Nexus version**.
+2. Testing upgrades in staging with representative configs and workloads, including plugins/integrations.
+3. Taking backups and verifying rollback capability per official docs before the maintenance window.
+4. Communicating CI/CD impact, scheduling downtime if needed, and monitoring post-upgrade.
+5. Verifying Maven, npm, Docker, permissions, cleanup, backups, and endpoints afterward.
 
-Tránh tùy tiện “pull latest rồi restart” trong production; việc nâng cấp có thể liên quan migration metadata/datastore, thay đổi định dạng lưu trữ hoặc tương thích client. Không có bảo đảm rằng mọi bản nâng cấp đều có thể rollback chỉ bằng đổi tag image về phiên bản cũ.
+Avoid casual "pull latest and restart" upgrades in production; upgrades can trigger metadata/datastore migrations, storage format changes, or client incompatibilities. There is no guarantee that any upgrade can be rolled back merely by reverting an image tag.
 
-## 9. Dự trù chi phí và quyết định mô hình triển khai
+## 9. Cost Estimation and Deployment Model Decisions
 
-Chi phí production không chỉ là số tiền chạy một VM hoặc container:
+Production cost extends well beyond a single VM or container bill:
 
 ```text
-TCO ≈ Compute + Storage chính + Backup + Network
-    + License/hỗ trợ nếu áp dụng
-    + Nhân công thiết lập/bảo trì/on-call
-    + Monitoring, nâng cấp, kiểm thử restore
-    + Chi phí rủi ro ngừng dịch vụ
+TCO ≈ Compute + Primary storage + Backup + Network
+    + Licensing/support if applicable
+    + Engineering setup/maintenance/on-call labor
+    + Monitoring, upgrades, restore drills
+    + Cost of downtime risk
 ```
 
-Khi xác định mô hình triển khai, cần xem xét:
+When selecting a deployment model, weigh:
 
-- **Tự vận hành trên VM:** có thể phù hợp khi đội ngũ quản lý server/storage tốt và cần kiểm soát mạng; vẫn phải xử lý patch, backup và restore.
-- **Tự vận hành bằng Docker/container:** tiện triển khai lặp lại, nhưng storage bền vững, DNS/TLS, lifecycle và datastore vẫn cần vận hành.
-- **Triển khai trên Kubernetes:** hợp với tổ chức đã có vận hành K8s ổn định; phải thiết kế volume, ingress, monitoring và quá trình nâng cấp phù hợp. K8s không tự biến Nexus thành dịch vụ không cần quản trị.
-- **Dịch vụ artifact registry managed thay thế:** cân nhắc khi phạm vi package và kiểm soát mạng phù hợp, chi phí/on-call tự vận hành Nexus cao hơn lợi ích.
+- **Self-managed VM:** fits teams strong in server/storage ops needing tight network control; still requires patching, backups, and restores.
+- **Self-managed Docker/container:** improves deployment repeatability, though persistent storage, DNS/TLS, lifecycle, and datastore operations remain your responsibility.
+- **Kubernetes:** suits teams with mature K8s operations; requires careful volume, ingress, monitoring, and upgrade design. K8s does not make Nexus zero-ops.
+- **Managed artifact registry alternative:** worth considering if supported package formats and network controls fit and self-hosting/on-call costs outweigh benefits.
 
-Giấy phép, khả năng HA, hỗ trợ object storage và các tính năng doanh nghiệp có thể thay đổi theo edition/version. Vì thế, bản đề xuất production cần ghi rõ **phiên bản, edition, tính năng thực sự được cấp quyền sử dụng và điều kiện hỗ trợ**.
+Licensing, HA support, object storage, and enterprise features vary across editions and versions. Production proposals must explicitly state **version, edition, actually licensed features, and support constraints**.
 
-## 10. Ba tình huống chuyển từ lab sang thực tế
+## 10. Three Real-World Lab-to-Production Scenarios
 
-### Tình huống A — Nexus trên laptop của một developer
+### Scenario A — Nexus on a developer's laptop
 
-**Bối cảnh:** Một developer chạy Nexus trong Docker, tạo Maven hosted, upload một JAR và gửi URL `localhost:8081` cho đồng nghiệp.
+**Context:** A developer runs Nexus in Docker, creates a Maven hosted repo, uploads a JAR, and shares `localhost:8081` with teammates.
 
-**Đánh giá:** Bài học publish đã thành công, nhưng hostname `localhost` trên máy đồng nghiệp trỏ về chính máy đồng nghiệp. Máy chủ có thể tắt khi laptop sleep, port chỉ bind loopback, dữ liệu nằm trong Docker volume của một cá nhân, không có cam kết backup hoặc quyền quản trị.
+**Assessment:** The publish lab worked, yet `localhost` on a colleague's machine points to that colleague's own machine. The laptop sleeps, the port binds only to loopback, data sits in an individual's Docker volume, and there are no backups or access controls.
 
-**Hướng xử lý:** Giữ môi trường này là lab. Nếu muốn làm dịch vụ chung, chuyển sang host được quản trị, DNS/TLS phù hợp, thiết lập tài khoản và backup, rồi chạy kiểm thử từ runner thật. Không mở nhanh `0.0.0.0:8081` ra Internet để “chữa lỗi truy cập”.
+**Action:** Keep this strictly as a personal lab. To share it as a team service, move to a managed host with proper DNS/TLS, dedicated accounts, and backups, then test from real CI runners. Never expose `0.0.0.0:8081` to the Internet as a quick fix.
 
-### Tình huống B — Công ty cần registry Maven/npm/Docker cho 40 pipeline
+### Scenario B — Company needs Maven/npm/Docker registries for 40 pipelines
 
-**Bối cảnh:** Một PoC có thể publish package và push image Docker với lưu lượng thấp. Nhóm đề xuất đưa nguyên cấu hình PoC vào production.
+**Context:** A low-traffic PoC successfully publishes packages and pushes Docker images. The team proposes promoting the PoC setup directly to production.
 
-**Đánh giá:** Chưa có bằng chứng về concurrent throughput, giới hạn image lớn, hiệu lực quyền theo từng nhóm, cấu hình reverse proxy/TLS hoặc ảnh hưởng khi upstream mất kết nối.
+**Assessment:** There is no evidence covering concurrent throughput, multi-GB image handling, group-level RBAC enforcement, reverse proxy/TLS tuning, or upstream outage behavior.
 
-**Hướng xử lý:** Tạo staging đại diện với endpoint, identity và storage tương tự production; xây bộ tải đồng thời, đo chỉ số, thử push/pull Docker theo digest, npm lockfile và Maven releases. Chỉ chuyển khi đáp ứng SLO, backup/restore và tiêu chí bảo mật.
+**Action:** Build a representative staging environment matching production endpoints, identity, and storage; run concurrent load tests, measure metrics, test Docker push/pull by digest, npm lockfiles, and Maven releases. Promote only after passing SLOs, backup/restore, and security gates.
 
-### Tình huống C — CI/CD phụ thuộc bản release để rollback
+### Scenario C — CI/CD depends on releases for rollbacks
 
-**Bối cảnh:** Công ty giữ image và JAR trong một Nexus duy nhất, release được tự dọn sau 14 ngày. Khi production gặp lỗi ở ngày 20, nhóm không kéo được bản đã kiểm thử.
+**Context:** A company keeps images and JARs in one Nexus instance where releases auto-delete after 14 days. When production breaks on day 20, the team cannot pull the previously tested release.
 
-**Đánh giá:** Hệ thống có thể vẫn “up” nhưng không đáp ứng yêu cầu kinh doanh về rollback. Vấn đề nằm ở lifecycle và retention.
+**Assessment:** The server may be "up," yet it fails business rollback requirements. The flaw is in lifecycle and retention design.
 
-**Hướng xử lý:** Lập danh mục artifact đang triển khai theo version/digest, đặt retention tối thiểu theo cửa sổ rollback, tách snapshot và release, làm backup phù hợp và diễn tập khôi phục. Test khả năng tải lại bản release cũ trước khi chấp nhận chính sách cleanup.
+**Action:** Inventory actively deployed artifacts by version/digest, set minimum retention exceeding rollback windows, separate snapshots from releases, configure proper backups, and run restore drills. Verify retrieving older releases before approving cleanup policies.
 
-## 11. Kế hoạch thẩm định production theo từng cổng chất lượng
+## 11. Quality-Gate Plan for Production Readiness
 
-Chuyển từ lab sang production nên đi qua các bước có kết quả kiểm chứng:
+Promoting from lab to production should pass verifiable quality gates:
 
-### Cổng 1 — Xác nhận phạm vi và chủ sở hữu
+### Gate 1 — Confirm scope and ownership
 
-Tài liệu phải ghi ai quản trị Nexus, nhóm nào cần Maven/npm/Docker, artifact nào là critical, yêu cầu lưu giữ, phân quyền, vị trí dữ liệu và người phê duyệt thay đổi. Không có owner rõ ràng thì không thể vận hành dịch vụ chung lâu dài.
+Document who administers Nexus, which teams need Maven/npm/Docker, which artifacts are critical, retention rules, RBAC, data locations, and change approvers. Without clear ownership, no shared service remains healthy long-term.
 
-### Cổng 2 — Chốt kiến trúc và cấu hình có thể tái tạo
+### Gate 2 — Lock reproducible architecture and configuration
 
-Chọn phiên bản/edition, kiến trúc host, storage, datastore, TLS/DNS, chính sách network, IAM, quy ước repository và cách quản lý cấu hình. Lưu quy trình dựng hệ thống dưới dạng tài liệu hoặc công cụ hạ tầng phù hợp. Tách secret khỏi nội dung công khai.
+Select version/edition, host architecture, storage, datastore, TLS/DNS, network policy, IAM, repo conventions, and config management. Store build/deploy workflows in documentation or IaC, keeping secrets separate.
 
-### Cổng 3 — Chạy thử chức năng và quyền
+### Gate 3 — Test functionality and permissions
 
-Publish/pull ít nhất một artifact điển hình cho mỗi định dạng thực dùng. Xác minh job chỉ đọc không có quyền ghi/xóa; job publish không thể đổi cấu hình. Kiểm tra endpoint từ runner CI/CD ở đúng subnet/VPN.
+Publish/pull at least one representative artifact per active format. Verify read-only jobs cannot write/delete and publish jobs cannot alter configuration. Test endpoints from actual CI/CD runners inside target subnets/VPNs.
 
-### Cổng 4 — Thử tải và sự cố
+### Gate 4 — Load and failure testing
 
-Chạy lưu lượng ở mức bình thường và cao điểm dự kiến. Đo độ trễ, tỷ lệ lỗi, CPU, RAM, I/O và tốc độ tăng dung lượng. Thử tình huống upstream timeout, DNS/TLS có vấn đề, token hết hạn và dung lượng sắp đầy **trên staging**, bảo đảm hệ thống cảnh báo và có runbook phù hợp.
+Run normal and expected peak traffic. Measure latency, error rate, CPU, RAM, I/O, and storage growth. Simulate upstream timeouts, DNS/TLS issues, expired tokens, and approaching disk limits **in staging**, confirming alerts fire and runbooks work.
 
-### Cổng 5 — Backup và phục hồi
+### Gate 5 — Backup and recovery
 
-Thực hiện restore trong môi trường cách ly bằng bản backup thật, đo RPO/RTO và đối chiếu artifact theo checksum/digest. Kiểm tra cả hosted release, metadata repository và cấu hình quyền cần thiết.
+Perform an isolated restore from a real backup, measure RPO/RTO, and verify artifacts by checksum/digest. Check hosted releases, repository metadata, and access configurations.
 
-### Cổng 6 — Chuyển traffic và theo dõi
+### Gate 6 — Traffic cutover and hypercare
 
-Nếu đang thay thế registry cũ, khảo sát artifact cần di chuyển, tương thích URL/format và cơ chế đồng bộ. Dùng kế hoạch cutover có mốc, người phụ trách, tiêu chí dừng, kế hoạch rollback. Sau chuyển, theo dõi mức lỗi CI/CD, download/upload, hoạt động proxy và tăng trưởng storage.
+If replacing a legacy registry, inventory artifacts to migrate, URL/format compatibility, and sync plans. Follow a cutover plan with milestones, owners, abort criteria, and rollback steps. Afterward, monitor CI/CD error rates, upload/download health, proxy behavior, and storage growth.
 
-**Không tự coi pilot thành production chỉ vì đã đổi DNS hoặc mở cổng.** Việc chuyển trạng thái phải dựa trên kết quả của các cổng chất lượng phù hợp với mức độ quan trọng của dịch vụ.
+**Never treat a pilot as production merely because DNS switched or a port opened.** Promotion must rely on passing quality gates proportional to service criticality.
 
-## 12. Checklist trước khi đưa Nexus vào sử dụng chung
+## 12. Pre-Shared-Use Production Checklist
 
-Dùng bảng sau làm checklist thẩm định. Các trạng thái “Đã đạt/Chưa đạt/Không áp dụng” cần có bằng chứng, ví dụ link biên bản test, dashboard hoặc runbook, thay vì đánh dấu theo cảm tính.
+Use the table below as an acceptance checklist. Mark "Pass / Fail / N/A" using concrete evidence—such as test reports, dashboards, or runbook links—rather than guesswork.
 
-| Nhóm | Câu hỏi kiểm tra | Bằng chứng chấp nhận |
+| Area | Verification Question | Accepted Evidence |
 | --- | --- | --- |
-| Phiên bản | Phiên bản/edition và khả năng hỗ trợ đã chốt? | Bản thiết kế ghi rõ version, tính năng và ràng buộc |
-| Ownership | Có người trực, quy trình thay đổi và liên hệ sự cố? | Owner và runbook |
-| Kết nối | DNS, TLS, CA trust, firewall/egress và reverse proxy đã kiểm tra? | Kiểm thử từ runner thực |
-| Storage | Blob store và datastore được hỗ trợ, dung lượng có headroom? | Biểu đồ usage và kế hoạch mở rộng |
-| Backup | Backup nhất quán có điểm khôi phục phù hợp? | Báo cáo backup và restore test |
-| Recovery | Đạt RPO/RTO, tải lại release đã lưu? | Nhật ký diễn tập và checksum/digest |
-| IAM | Quyền đọc/ghi/admin đúng nguyên tắc tối thiểu? | Kiểm thử quyền tích cực và tiêu cực |
-| CI/CD | Maven/npm/Docker chạy end-to-end? | Job mẫu thành công ở đường mạng thật |
-| Artifact | Có chính sách version, retention và rollback? | Policy và thử lấy lại bản cũ |
-| Observability | Cảnh báo lỗi endpoint, lưu trữ, backup, TLS hoạt động? | Dashboard, alert và người nhận |
-| Performance | Đạt ngưỡng latency/throughput của workload đại diện? | Kết quả load test |
-| Vận hành | Có kế hoạch nâng cấp, backup trước thay đổi, xử lý sự cố? | Runbook và lịch bảo trì |
+| Version | Target version/edition and support terms finalized? | Design doc specifying version, features, constraints |
+| Ownership | On-call rotation, change workflow, incident contacts set? | Named owners and runbook |
+| Connectivity | DNS, TLS, CA trust, firewall/egress, reverse proxy tested? | End-to-end test from real runners |
+| Storage | Supported blob store/datastore with sufficient headroom? | Usage charts and expansion plan |
+| Backups | Consistent backups with valid recovery points? | Backup logs and restore test report |
+| Recovery | Meets RPO/RTO and restores saved releases intact? | Drill log and checksum/digest match |
+| IAM | Read/write/admin roles follow least privilege? | Positive and negative auth test results |
+| CI/CD | Maven/npm/Docker tested end-to-end? | Sample jobs passing over production network paths |
+| Artifacts | Versioning, retention, and rollback policies enforced? | Policy config and historical pull test |
+| Observability | Alerts active for endpoints, storage, backups, TLS? | Dashboards, alerts, verified recipients |
+| Performance | Meets latency/throughput targets under representative load? | Load test report |
+| Operations | Plans ready for upgrades, pre-change backups, incidents? | Runbooks and maintenance schedule |
 
-Một ví dụ tiêu chí chấp nhận được viết rõ là: **“Trong staging, restore backup gần nhất vào hệ thống cách ly rồi download được JAR phiên bản 1.4.0 và Docker image theo digest đã lưu; checksum/digest khớp và thời gian khôi phục trong ngưỡng RTO đã đặt.”** Tiêu chí này kiểm chứng kết quả thực tế tốt hơn câu “đã bật backup”.
+A well-written acceptance criterion reads: **"In staging, restore the latest backup to an isolated instance, download JAR version 1.4.0 and the recorded Docker image digest; checksums/digests match and total recovery completes within the target RTO."** That verifies real capability far better than "backups are enabled."
 
-## 13. Bài tập thực hành và câu hỏi tư duy
+## 13. Hands-On Exercises and Critical-Thinking Questions
 
-### Bài tập 1 — Phân loại môi trường
+### Exercise 1 — Classify the environment
 
-Một nhóm chạy Nexus trên VM, có DNS/TLS, tạo Maven hosted và chia quyền đọc/ghi. Chưa có backup, monitoring hoặc người chịu trách nhiệm sự cố. Đây đã là production chưa? Giải thích.
+A team runs Nexus on a VM with DNS/TLS, a Maven hosted repo, and read/write roles. There are no backups, monitoring, or incident owners. Is this production yet? Explain.
 
-**Gợi ý đáp án:** Có một số thành phần gần production, nhưng chưa đáp ứng yêu cầu dữ liệu bền vững và vận hành. Chưa thể chấp nhận là dịch vụ artifact quan trọng nếu chưa có RPO/RTO, backup/restore, giám sát, quy trình xử lý sự cố và chủ sở hữu. Việc xác định đủ điều kiện còn phụ thuộc mức quan trọng của artifact và rủi ro được tổ chức chấp nhận.
+**Suggested Answer:** It has some production-like elements, yet fails data durability and operational requirements. It cannot serve as a critical artifact store without RPO/RTO targets, backup/restore, monitoring, incident procedures, and clear ownership. Final readiness also depends on artifact criticality and organizational risk tolerance.
 
-### Bài tập 2 — Thiết kế test cho ba định dạng
+### Exercise 2 — Design tests across three formats
 
-Một tổ chức dùng Maven, npm và Docker trong CI/CD. Hãy lập mỗi định dạng ít nhất hai kiểm thử để chứng minh Nexus phục vụ được production.
+An organization uses Maven, npm, and Docker in CI/CD. Define at least two tests per format to prove Nexus is production-ready.
 
-**Gợi ý đáp án:**
+**Suggested Answer:**
 
-- Maven: publish JAR/POM bằng tài khoản publisher; build từ runner chỉ có quyền đọc và resolve được đúng version.
-- npm: publish package nội bộ; cài từ lockfile qua đúng registry endpoint, xác thực package scoped.
-- Docker: push image có nhiều layer qua TLS; pull từ runner khác theo digest và xác minh digest/size.
-- Cho cả ba: kiểm thử `401/403` hoặc lỗi quyền tương ứng khi tài khoản thiếu quyền, cùng khả năng phục hồi artifact đã backup.
+- Maven: publish sample JAR/POM via publisher account; resolve that exact version from a read-only build runner.
+- npm: publish an internal package; install from a lockfile via the proper registry endpoint and verify scoped package auth.
+- Docker: push a multi-layer image over TLS; pull from another runner by digest and verify digest/size.
+- Across all three: test `401/403` or equivalent permission denial for unauthorized accounts, plus restoring backed-up artifacts.
 
-### Bài tập 3 — Ước tính dung lượng
+### Exercise 3 — Estimate capacity
 
-Từ công thức phần 4, giả sử có thêm 15 package Maven/ngày, mỗi gói tăng thật 20 MB, giữ 90 ngày. Tính lượng dữ liệu tăng của riêng nhóm Maven và chỉ ra ít nhất ba yếu tố chưa được tính trong kết quả.
+Using the formula in Section 4, assume 15 new Maven packages/day averaging 20 MB of actual growth each, retained for 90 days. Calculate the Maven-only data growth and name at least three factors excluded from that figure.
 
-**Đáp án tham khảo:** `15 × 20 MB × 90 = 27.000 MB` ≈ **27 GB** trước khi xét headroom. Chưa tính npm, Docker, proxy cache, metadata, log, dữ liệu tạm, bản sao backup và ảnh hưởng cleanup. Nếu cần quy hoạch lâu dài, đo dữ liệu thực theo ngày và dự báo tăng trưởng.
+**Reference Answer:** `15 × 20 MB × 90 = 27,000 MB` ≈ **27 GB** before headroom. Excludes npm, Docker, proxy caches, metadata, logs, temporary files, backup copies, and cleanup behavior. For long-term planning, measure daily actuals and project growth.
 
-### Bài tập 4 — Xử lý yêu cầu “mở HTTP tạm”
+### Exercise 4 — Handling a request to "temporarily open HTTP"
 
-Nhóm CI gặp lỗi push Docker qua Nexus và đề nghị tắt TLS, mở `8081` ra Internet để kịp phát hành. Bạn sẽ điều tra và xử lý thế nào?
+A CI team hits a Docker push error through Nexus and asks to disable TLS and open `8081` to the Internet to meet a release deadline. How do you investigate and respond?
 
-**Gợi ý đáp án:** Ghi lại URL registry, Docker client error, chứng chỉ/CA trust, cấu hình reverse proxy hoặc connector, giới hạn request và mạng giữa runner với server. Kiểm tra với môi trường staging và endpoint HTTPS đúng thiết kế. Chỉ chỉnh phần cấu hình gây lỗi sau khi xác minh, giữ nguyên kiểm soát truy cập và TLS production. Nếu ảnh hưởng lịch phát hành, kích hoạt quy trình xử lý sự cố/điều chỉnh lịch đã thống nhất.
+**Suggested Answer:** Record the registry URL, exact Docker client error, certificate/CA trust state, reverse proxy or connector config, request size limits, and network path between runner and server. Test in staging against the proper HTTPS endpoint. Fix only the misconfigured component while keeping production TLS and access controls intact. If the release window is impacted, trigger the agreed incident/release exception workflow.
 
-### Bài tập 5 — Chốt điều kiện go-live
+### Exercise 5 — Making a go-live decision
 
-Giả sử pilot đã pass publish/pull và load test, nhưng restore backup chưa thành công. Nhóm muốn go-live với release quan trọng. Nêu quyết định đề xuất và dữ liệu cần để đánh giá.
+A pilot passes publish/pull and load tests, yet the backup restore drill failed. The team wants to go live with critical releases anyway. State your recommendation and required evaluation data.
 
-**Gợi ý đáp án:** Chưa có bằng chứng khôi phục artifact và metadata nên không đủ căn cứ để cam kết RPO/RTO cho release quan trọng. Cần xử lý nguyên nhân restore lỗi, diễn tập lại, xác minh checksum/digest và ghi nhận kết quả trước khi phê duyệt chuyển chính thức.
+**Suggested Answer:** Without verified recovery of artifacts and metadata, you cannot commit to RPO/RTO for critical releases. Fix the restore failure, re-run the drill, verify checksums/digests, and document the passing result before approving production go-live.
 
-## 14. Tổng kết
+## 14. Summary
 
-**Lab giúp học chức năng; production phải duy trì một dịch vụ artifact tin cậy trong suốt vòng đời build và phát hành.** Điều khác biệt không chỉ nằm ở số CPU, RAM hoặc việc chạy bằng Docker hay Kubernetes. Nó nằm ở cách bảo vệ nội dung và metadata, xác thực người dùng, truy xuất phiên bản, kiểm soát mạng, xử lý tải thực, lưu giữ release và khôi phục sau sự cố.
+**A lab helps you learn features; production must sustain a reliable artifact service across the entire build and release lifecycle.** The difference is not merely vCPUs, RAM, or running on Docker versus Kubernetes. It lies in protecting payloads and metadata, authenticating users, tracing versions, controlling networks, handling real load, retaining releases, and recovering from failures.
 
-Khi đánh giá Sonatype Nexus Repository cho hệ thống DevOps, hãy bắt đầu bằng workload và rủi ro thực tế, thử từng định dạng Maven/npm/Docker qua CI/CD, kiểm tra policy và quyền, rồi xác minh backup/restore bằng artifact có checksum hoặc digest đã biết. **Hệ thống sẵn sàng triển khai khi có bằng chứng đáp ứng các yêu cầu đã thống nhất, không chỉ khi trang quản trị mở được và một lệnh upload thử thành công.**
+When evaluating Sonatype Nexus Repository for DevOps, start from actual workloads and risks, test Maven/npm/Docker end-to-end through CI/CD, verify policies and permissions, and validate backup/restore using artifacts with known checksums or digests. **A system is ready for deployment when evidence proves agreed requirements are met—not simply when the admin UI opens and one test upload succeeds.**

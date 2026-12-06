@@ -1,23 +1,23 @@
-# Shared subscription và giới hạn hỗ trợ của từng broker, client và phiên bản
+# Shared Subscriptions and Support Limits Across Brokers, Clients, and Versions
 
-> **Chương:** Queue và Topic  
-> **Phạm vi:** Apache ActiveMQ Classic, ActiveMQ Artemis và Java/JMS trong hệ thống phân phối sự kiện bất đồng bộ. Bài này tập trung vào việc **nhiều consumer cùng chia tải trên một subscription của topic**, các loại subscription, ràng buộc API và tính tương thích theo phiên bản.
+> **Chapter:** Queues and Topics  
+> **Scope:** Apache ActiveMQ Classic, ActiveMQ Artemis, and Java/JMS in asynchronous event delivery systems. This lesson focuses on **multiple consumers sharing load on one topic subscription**, subscription types, API constraints, and version compatibility.
 
-## 1. Mục tiêu và tình huống cần giải quyết
+## 1. Goal and Problem to Solve
 
-Giả sử một hệ thống phát sự kiện `OrderCreated` lên JMS topic `orders.events`. Hai hệ thống độc lập cần nhận **tất cả** sự kiện:
+Suppose a system publishes `OrderCreated` events to the JMS topic `orders.events`. Two independent systems need to receive **all** events:
 
-- **Notification**: gửi email hoặc thông báo cho khách.
-- **Analytics**: cập nhật báo cáo theo đơn hàng.
+- **Notification**: sends emails or notifications to customers.
+- **Analytics**: updates order reports.
 
-Khi lưu lượng tăng, mỗi hệ thống muốn chạy nhiều bản sao worker để chia tải. Mong muốn chính xác là:
+As traffic grows, each system wants to run multiple worker replicas to share load. Specifically, the requirements are:
 
-1. Với mỗi sự kiện, **Notification nhận một bản sao** và **Analytics nhận một bản sao**.
-2. Bên trong mỗi nhóm, **chỉ một worker xử lý một lần giao** của sự kiện đó; worker khác sẽ lấy việc tiếp theo.
-3. Nếu toàn bộ worker của một nhóm tạm dừng, các sự kiện vẫn được giữ để xử lý sau, trong giới hạn cấu hình và độ bền.
-4. Khi worker lỗi sau khi đã tạo hiệu ứng nghiệp vụ nhưng trước khi xác nhận, hệ thống chấp nhận khả năng **redelivery** và chống xử lý lặp.
+1. For each event, **Notification receives one copy** and **Analytics receives one copy**.
+2. Within each group, **only one worker handles a given delivery** of that event; other workers pick up subsequent work.
+3. If all workers in one group temporarily stop, events are retained for later processing, within configuration and durability limits.
+4. When a worker fails after producing business side effects but before acknowledging, the system accepts the possibility of **redelivery** and prevents duplicate processing.
 
-Đó là trường hợp điển hình của **shared durable subscription** theo JMS 2.0/Jakarta Messaging, với điều kiện broker, thư viện client và giao thức đều hỗ trợ.
+This is the classic use case for **shared durable subscriptions** in JMS 2.0/Jakarta Messaging, provided the broker, client library, and protocol all support it.
 
 ~~~mermaid
 flowchart LR
@@ -31,59 +31,59 @@ flowchart LR
     A --> A2[Analytics worker 2]
 ~~~
 
-**Đọc sơ đồ:** Topic nhân bản thông điệp **theo subscription**; nhiều consumer của **cùng một subscription** cạnh tranh nhận thông điệp từ bản sao dành cho nhóm đó. Hai nhóm nhận hai luồng logic độc lập. Không có yêu cầu rằng các worker trong một nhóm phải được chia đều 50/50 hoặc đảm bảo thứ tự xử lý hoàn toàn giống nhau.
+**Reading the diagram:** The topic duplicates messages **per subscription**; multiple consumers on **the same subscription** compete to receive messages from the copy allocated to that group. The two groups receive two independent logical streams. There is no requirement that workers within a group receive an exact 50/50 split or observe identical processing order.
 
-### Kỳ vọng khi phát 100 sự kiện
+### Expectations When Publishing 100 Events
 
-| Thành phần | Số thông điệp nghiệp vụ cần xử lý |
+| Component | Business messages to process |
 |---|---:|
-| Notification, tổng ba worker | 100 message |
-| Analytics, tổng hai worker | 100 message |
-| Mỗi worker riêng lẻ | Phụ thuộc lịch phân phối/prefetch; không suy ra 100 / số worker |
-| Tổng bản sao logic cho hai subscription | 200 lượt xử lý nếu không có lọc, hết hạn hay lỗi |
-| Nếu có rollback/redelivery | Số **lần giao** có thể lớn hơn 200 |
+| Notification, across all three workers | 100 messages |
+| Analytics, across both workers | 100 messages |
+| Each individual worker | Depends on dispatch schedule/prefetch; do not assume 100 / worker count |
+| Total logical copies across both subscriptions | 200 processing runs if no filtering, expiry, or errors occur |
+| If rollbacks/redeliveries occur | Total **deliveries** may exceed 200 |
 
-Số liệu này mô tả trường hợp vận hành bình thường: hai subscription đã tồn tại trước khi publish, selector đều khớp, không có message hết hạn và mọi thông điệp cuối cùng được xác nhận. Một hệ thống khác cần nhận cùng sự kiện phải dùng **subscription riêng**, không tham gia chung subscription của Notification.
+These figures describe normal operation: both subscriptions existed before publishing, selectors match, no messages expire, and every message is eventually acknowledged. Another system needing the same events must use its **own subscription**, rather than joining Notification's subscription.
 
-## 2. Bốn kiểu subscription: shared và durable là hai trục khác nhau
+## 2. Four Subscription Types: Shared and Durable Are Two Distinct Axes
 
-`Shared` nghĩa là nhiều consumer đang hoạt động có thể lấy message từ **cùng một subscription**. `Durable` nghĩa là subscription vẫn tồn tại và giữ message đủ điều kiện khi không còn consumer kết nối. Hai tính chất kết hợp thành bốn trường hợp.
+`Shared` means multiple active consumers can pull messages from **the same subscription**. `Durable` means the subscription persists and retains eligible messages when no consumers are connected. Combining these two properties yields four combinations.
 
-| Kiểu subscription | API JMS/Jakarta Messaging | Số consumer đồng thời | Khi tất cả consumer dừng |
+| Subscription type | JMS/Jakarta Messaging API | Concurrent consumers | When all consumers stop |
 |---|---|---|---|
-| **Unshared, non-durable** | `context.createConsumer(topic)` | Một consumer trên một subscription vô danh; mỗi lần tạo consumer lại là subscription khác | Subscription biến mất; những message được phát sau đó không được tích lũy cho nó |
-| **Shared, non-durable** | `context.createSharedConsumer(topic, "name")` | Nhiều consumer trên một subscription có tên | Khi consumer cuối cùng đóng, subscription bị xóa; message chưa nhận của nó mất |
-| **Unshared, durable** | `context.createDurableConsumer(topic, "name")` | Chỉ một consumer đang hoạt động trên subscription | Subscription và backlog được giữ; cần `clientID` theo chuẩn |
-| **Shared, durable** | `context.createSharedDurableConsumer(topic, "name")` | Nhiều consumer trên một subscription có tên | Subscription vẫn tồn tại cho đến khi `unsubscribe`, nên có thể tích lũy message mới |
+| **Unshared, non-durable** | `context.createConsumer(topic)` | One consumer on an anonymous subscription; creating a consumer again forms a different subscription | Subscription disappears; messages published afterward do not accumulate for it |
+| **Shared, non-durable** | `context.createSharedConsumer(topic, "name")` | Multiple consumers on a named subscription | When the last consumer closes, the subscription is deleted; unreceived messages are lost |
+| **Unshared, durable** | `context.createDurableConsumer(topic, "name")` | Only one active consumer on the subscription | Subscription and backlog are preserved; requires `clientID` per spec |
+| **Shared, durable** | `context.createSharedDurableConsumer(topic, "name")` | Multiple consumers on a named subscription | Subscription persists until `unsubscribe`, so it can accumulate new messages |
 
-Các API shared ở trên được giới thiệu trong **JMS 2.0** và tiếp tục có mặt trong Jakarta Messaging. Chỉ import được kiểu `JMSContext` không chứng minh broker/client hỗ trợ các phương thức shared cụ thể.
+The shared APIs above were introduced in **JMS 2.0** and remain present in Jakarta Messaging. Merely being able to import `JMSContext` does not prove the broker/client supports specific shared methods.
 
-### Tình huống theo dòng thời gian
+### Scenario Along a Timeline
 
 ~~~mermaid
 sequenceDiagram
     participant P as Publisher
     participant B as Broker
     participant G as Shared durable group
-    Note over G: Tạo subscription, rồi đóng mọi consumer
+    Note over G: Create subscription, then close all consumers
     P->>B: Publish E1
-    B->>B: Giữ E1 cho group đã tồn tại
+    B->>B: Retain E1 for existing group
     P->>B: Publish E2
-    B->>B: Giữ E2
-    G->>B: Worker A, B kết nối lại
-    B-->>G: Phân phối E1 và E2 giữa A/B
+    B->>B: Retain E2
+    G->>B: Workers A, B reconnect
+    B-->>G: Distribute E1 and E2 across A/B
     G-->>B: Commit/Acknowledge
 ~~~
 
-Nếu thay nhóm trên bằng **shared non-durable**, khi consumer cuối cùng đã đóng thì các sự kiện E1, E2 sẽ **không được giữ** để chờ nhóm đó. Nếu một nhóm shared durable hoàn toàn **chưa từng được tạo** trước E1 thì tạo mới nhóm sau E1 cũng không giúp đọc lại E1 từ quá khứ. JMS topic không mặc nhiên có tính năng replay vô hạn như một event log.
+If you replace the group above with **shared non-durable**, once the last consumer closes, events E1 and E2 are **not retained** for that group. If a shared durable group had **never been created** before E1, creating the group after E1 will not read E1 from the past either. JMS topics do not provide unbounded replay like an event log by default.
 
-**Durability và persistence không đồng nghĩa:** durable subscription tồn tại khi consumer offline; để message tồn tại bền vững qua broker restart/crash, producer cần gửi `DeliveryMode.PERSISTENT` và broker phải có persistence cấu hình phù hợp. Message TTL, quota, address-full policy và chính sách quản trị vẫn có thể giới hạn thời gian/số lượng message giữ lại.
+**Durability and persistence are not synonymous:** a durable subscription survives while consumers are offline; for messages to survive a broker restart/crash, the producer must send with `DeliveryMode.PERSISTENT` and the broker must have proper persistence configured. Message TTL, quotas, address-full policies, and administrative rules can still limit retention time/count.
 
-## 3. Danh tính subscription và những va chạm khó phát hiện
+## 3. Subscription Identity and Subtle Collisions
 
-Một shared subscription trong JMS được nhận diện bởi **subscription name** và **JMS client identifier nếu có đặt**. Topic và message selector là những thuộc tính phải tương thích khi nhiều consumer muốn tham gia **cùng** subscription.
+A shared subscription in JMS is identified by its **subscription name** and **JMS client identifier if set**. Topic and message selector are attributes that must be compatible when multiple consumers intend to join **the same** subscription.
 
-Ví dụ:
+Example:
 
 ~~~text
 Topic: orders.events
@@ -98,20 +98,20 @@ Subscription "analytics":
   Consumer A2
 ~~~
 
-Để N1/N2/N3 chia một backlog, tất cả phải sử dụng cùng topic, cùng subscription name, cùng loại shared durable hoặc shared non-durable và cùng selector. Một số hệ thống dùng tên nhóm theo `namespace/environment/service`, ví dụ `prod.notification.v1`, để tránh nhóm khác vô tình tham gia.
+For N1/N2/N3 to share one backlog, all must use the same topic, the same subscription name, the same shared durable or shared non-durable type, and the same selector. Some systems name groups by `namespace/environment/service`, e.g., `prod.notification.v1`, to prevent another group from joining accidentally.
 
-### ClientID: nên đặt hay không?
+### ClientID: Should You Set It or Not?
 
-- **Unshared durable:** cần clientID; sự độc quyền clientID trên connection khiến nhiều replica thường không thể dùng chung clientID đang hoạt động.
-- **Shared durable / shared non-durable:** chuẩn cho phép clientID **không được đặt**. Đó là cách đơn giản để các replica dùng cùng tên subscription mà không gặp lỗi hai connection cùng dùng một clientID.
-- Nếu **có đặt clientID**, các consumer muốn tham gia cùng subscription phải dùng cùng định danh theo quy định provider. Đồng thời phải tôn trọng hạn chế về tính duy nhất của clientID trên kết nối; do đó đừng copy một cấu hình clientID cố định sang nhiều pod rồi giả định chúng vẫn kết nối đồng thời.
-- Nếu hai nhóm vô tình tạo cùng subscription name mà không clientID, chúng có nguy cơ **chia tải lẫn nhau**, tức mỗi nhóm không nhận đủ sự kiện. Nếu dùng hai clientID khác nhau, chúng lại có thể tạo **hai subscription khác nhau** và nhận các bản sao độc lập.
+- **Unshared durable:** requires clientID; clientID exclusivity per connection prevents multiple replicas from sharing the same active clientID.
+- **Shared durable / shared non-durable:** the spec allows clientID to be **unset**. That is the simplest way for replicas to share a subscription name without triggering duplicate-clientID connection errors.
+- If **clientID is set**, consumers joining the same subscription must use the same identifier per provider rules. They must also respect connection-level clientID uniqueness constraints; therefore, do not copy a fixed clientID configuration onto multiple pods and assume they can connect simultaneously.
+- If two distinct groups accidentally use the same subscription name without a clientID, they risk **competing with each other**, causing each group to miss events. If they use two different clientIDs, they can create **two separate subscriptions** and receive independent copies.
 
-Đừng tự sinh subscription name từ `workerId` hoặc `podName` nếu mục tiêu là shared subscription: cách đó tạo ra nhiều subscription độc lập, gây nhân bản thông điệp cho từng worker.
+Do not generate subscription names from `workerId` or `podName` when the goal is a shared subscription: doing so creates separate subscriptions and multiplies messages per worker.
 
-### Selector phải được quản lý như một phần của hợp đồng
+### Selectors Must Be Managed as Part of the Contract
 
-Giả sử nhóm Notification chỉ xử lý `eventType = 'OrderCreated'`. Tất cả replica nên gọi:
+Suppose the Notification group only processes `eventType = 'OrderCreated'`. All replicas should call:
 
 ~~~java
 JMSConsumer consumer = context.createSharedDurableConsumer(
@@ -121,60 +121,60 @@ JMSConsumer consumer = context.createSharedDurableConsumer(
 );
 ~~~
 
-Nếu một replica dùng selector khác hoặc đổi sang topic khác khi subscription đang có consumer hoạt động, provider có thể từ chối theo chuẩn. Với **shared durable** không còn consumer hoạt động, việc tạo lại cùng tên với topic/selector khác có thể được hiểu tương đương **xóa subscription cũ và tạo lại**, khiến backlog cũ không còn. Vì vậy **không đổi selector bằng rollout tùy tiện**; hãy tạo tên subscription mới, kiểm tra backlog cũ và có kế hoạch chuyển đổi.
+If a replica uses a different selector or switches topics while the subscription has active consumers, the provider can reject it per spec. For a **shared durable** subscription with no active consumers, re-creating the same name with a different topic/selector may be treated as **deleting the old subscription and creating a new one**, losing the old backlog. Therefore, **do not alter selectors via an ad-hoc rollout**; create a new subscription name, inspect the old backlog, and plan a transition.
 
-Selector chỉ thấy **JMS message properties/headers** mà provider hỗ trợ, không tự lọc JSON body bằng biểu thức SQL. Ví dụ phải đặt `eventType` vào property ở producer; viết `eventType` chỉ trong chuỗi JSON không đủ để selector trên hoạt động.
+Selectors only inspect supported **JMS message properties/headers**; they do not parse JSON bodies with SQL expressions. For example, `eventType` must be set as a property by the producer; putting `eventType` only inside the JSON string is not enough for the selector above to work.
 
-### Shared không đồng nghĩa với exactly-once
+### Shared Does Not Mean Exactly-Once
 
-Một message được cấp cho một consumer tại một thời điểm thông thường, nhưng nếu consumer chết trước ACK hoặc transaction rollback, message có thể được giao lại cho consumer khác. Với nghiệp vụ gửi email, trừ tiền hoặc tạo vận đơn, dùng `eventId` cố định cùng unique constraint/idempotency key; không kỳ vọng tên “shared durable” tự loại bỏ mọi hiệu ứng trùng lặp.
+Normally a message is given to one consumer at a time, but if a consumer dies before ACK or its transaction rolls back, the message may be redelivered to another consumer. For business actions like sending emails, charging cards, or generating shipping labels, use a stable `eventId` with a unique constraint/idempotency key; do not expect the name "shared durable" to eliminate duplicate effects on its own.
 
-## 4. Ma trận hỗ trợ: JMS API, client, broker và giao thức
+## 4. Support Matrix: JMS API, Clients, Brokers, and Protocols
 
-**Kiểm tra tại ngày 17/11/2026:** Trang hỗ trợ JMS 2.0/Jakarta Messaging của ActiveMQ Classic vẫn liệt kê **Shared Topic Consumer** (AMQ-8323) ở mục đang phát triển, mục tiêu phiên bản `7.0.0` nhưng chưa có phiên bản hoàn tất. Trang download Classic tại thời điểm kiểm tra liệt kê dòng sản phẩm phát hành `6.4.x` và `5.19.x`, chưa liệt kê `7.0.0`. Đừng diễn giải “target version” thành “feature đã ra mắt”.
+**Verified as of 2026-11-17:** The ActiveMQ Classic JMS 2.0/Jakarta Messaging support page still lists **Shared Topic Consumer** (AMQ-8323) as in progress, targeting version `7.0.0`, with no completed release. At the time of verification, the Classic download page lists release lines `6.4.x` and `5.19.x`, and does not list `7.0.0`. Do not interpret a "target version" as a "shipped feature".
 
-| Broker / client / API | Có thể dùng JMS shared subscription chuẩn? | Kết luận thực hành |
+| Broker / client / API | Can standard JMS shared subscriptions be used? | Practical conclusion |
 |---|---|---|
-| **ActiveMQ Artemis** với Artemis JMS/Jakarta client tương thích, kết nối bằng giao thức được client hỗ trợ | **Có**, các phương thức JMS 2.0 shared được Artemis triển khai | Lựa chọn trực tiếp cho `createSharedConsumer` và `createSharedDurableConsumer` |
-| **ActiveMQ Classic 5.18.x–5.19.x** và dòng client Classic `javax.jms` tương ứng | **Không nên giả định hỗ trợ**; bảng JMS 2.0 của Classic ghi shared topic consumer chưa hoàn tất | Dùng virtual topics/queue consumers nếu cần chia tải |
-| **ActiveMQ Classic 6.x** với `activemq-client` dùng `jakarta.jms` | **Không nên giả định hỗ trợ**; Classic 6.x hỗ trợ một phần Jakarta Messaging 3.1, shared topic consumer vẫn được liệt kê chưa hoàn tất | Phải smoke-test đúng phương thức; virtual topics vẫn là phương án phổ biến |
-| **Client hoặc ứng dụng chỉ có JMS 1.1 API** | **Không có các phương thức shared trong chuẩn JMS 1.1** | Nâng client/API nếu broker hỗ trợ, hoặc dùng queue/virtual topics |
-| **Artemis broker + ActiveMQ Classic OpenWire JMS client** | **Không được suy từ broker Artemis mà kết luận client cũ hỗ trợ phương thức JMS shared** | Kiểm tra cả client và mapping giao thức; cân nhắc Artemis JMS client hoặc Artemis FQQN |
-| **STOMP, MQTT, AMQP client không thông qua JMS API** | Không có bảo đảm tương đương phương thức `createSharedDurableConsumer` | Dùng cơ chế subscription, shared subscription hoặc queue riêng của từng protocol và kiểm thử broker tương ứng |
+| **ActiveMQ Artemis** with compatible Artemis JMS/Jakarta client over a supported protocol | **Yes**, JMS 2.0 shared methods are implemented by Artemis | Direct choice for `createSharedConsumer` and `createSharedDurableConsumer` |
+| **ActiveMQ Classic 5.18.x–5.19.x** and matching Classic `javax.jms` client | **Do not assume support**; Classic's JMS 2.0 matrix lists shared topic consumer as incomplete | Use Virtual Topics / queue consumers for load sharing |
+| **ActiveMQ Classic 6.x** with `activemq-client` using `jakarta.jms` | **Do not assume support**; Classic 6.x supports partial Jakarta Messaging 3.1, with shared topic consumer still listed incomplete | Smoke-test the exact method; Virtual Topics remain the common option |
+| **Clients or apps restricted to JMS 1.1 API** | **Shared methods do not exist in JMS 1.1** | Upgrade client/API if the broker supports it, or use queues/Virtual Topics |
+| **Artemis broker + ActiveMQ Classic OpenWire JMS client** | **Do not infer from the Artemis broker that the older client supports JMS shared methods** | Verify both client and protocol mapping; consider the Artemis JMS client or Artemis FQQN |
+| **STOMP, MQTT, AMQP clients not going through the JMS API** | No guarantee equivalent to `createSharedDurableConsumer` | Use each protocol's native subscription, shared subscription, or queue mechanism and test against the broker |
 
-**Vấn đề cốt lõi:** khả năng hỗ trợ là giao điểm của **phiên bản API** × **implementation trong client** × **broker/provider** × **giao thức truyền** × **cấu hình destination/authorization**. Một phương thức có mặt lúc biên dịch vẫn có thể ném `UnsupportedOperationException` ở runtime; tài liệu Classic nêu rõ loại ngoại lệ này cho những chức năng JMS 2.0 chưa triển khai.
+**Core issue:** support is the intersection of **API version** × **client implementation** × **broker/provider** × **wire protocol** × **destination/authorization config**. A method present at compile time can still throw `UnsupportedOperationException` at runtime; Classic documentation explicitly notes this exception for unimplemented JMS 2.0 features.
 
-### Tránh nhầm phiên bản thư viện với namespace
+### Avoid Confusing Library Versions with Namespaces
 
-| Thư viện/môi trường tiêu biểu | Namespace | Ý nghĩa |
+| Typical library/environment | Namespace | Meaning |
 |---|---|---|
-| ActiveMQ Classic `activemq-client` 5.18.x | `javax.jms.*` | Một phần JMS 2.0; thiếu tính năng không được suy là đã hỗ trợ |
-| ActiveMQ Classic `activemq-client-jakarta` ở nhánh chuyển tiếp 5.18.1+ | `jakarta.jms.*` | Phục vụ chuyển namespace cho remote client; **không biến** phương thức shared chưa triển khai thành có hỗ trợ |
-| ActiveMQ Classic `activemq-client` 6.x | `jakarta.jms.*` | Một phần Jakarta Messaging 3.1; không còn dùng module chuyển tiếp `activemq-client-jakarta` như nhánh 5.18.x |
-| Artemis `artemis-jms-client` ở nhánh API javax tương thích | `javax.jms.*` | Chọn theo phiên bản Artemis/JMS tương ứng |
-| Artemis `artemis-jakarta-client` ở nhánh Jakarta tương thích | `jakarta.jms.*` | Dùng cho ví dụ Java 17 trong bài |
+| ActiveMQ Classic `activemq-client` 5.18.x | `javax.jms.*` | Partial JMS 2.0; unimplemented features must not be assumed supported |
+| ActiveMQ Classic `activemq-client-jakarta` in 5.18.1+ transition branch | `jakarta.jms.*` | Provides namespace transition for remote clients; **does not turn** unimplemented shared methods into supported ones |
+| ActiveMQ Classic `activemq-client` 6.x | `jakarta.jms.*` | Partial Jakarta Messaging 3.1; no longer uses the `activemq-client-jakarta` bridge module from 5.18.x |
+| Artemis `artemis-jms-client` in compatible javax API line | `javax.jms.*` | Choose matching Artemis/JMS release |
+| Artemis `artemis-jakarta-client` in compatible Jakarta line | `jakarta.jms.*` | Used for the Java 17 example in this lesson |
 
-Các dòng trên mô tả **các nhánh điển hình theo tài liệu sản phẩm**, không thay thế bảng dependency của ứng dụng đang chạy. Maven có thể kéo lẫn `javax.jms` và `jakarta.jms` qua transitive dependency. Kiểm tra cây dependency và package import; không ép cast giữa hai API.
+The rows above describe **typical product branches per documentation** and do not replace checking your running application's dependency tree. Maven can pull both `javax.jms` and `jakarta.jms` transitively. Inspect the dependency tree and package imports; never force-cast between the two APIs.
 
-### Thủ tục xác nhận hỗ trợ trước khi triển khai
+### Pre-Deployment Verification Procedure
 
-1. Ghi lại **broker product + phiên bản chạy**, **JMS provider jar + phiên bản**, **API package (javax/jakarta)** và **protocol/URL**.
-2. Xác nhận compile được `createSharedDurableConsumer` trên client thực tế.
-3. Chạy **hai process consumer** cùng tên subscription, cùng selector, không gán clientID cố định; cả hai phải đăng ký thành công.
-4. Publish N message, kiểm tra mỗi `eventId` được nhóm đó xử lý một lần trong điều kiện không lỗi, và nhóm độc lập thứ hai cũng nhận đủ N message.
-5. Dừng tất cả consumer, publish N message khác rồi khởi động lại; kiểm tra backlog dành cho **durable** subscription.
-6. Cố tình rollback một message, quan sát redelivery, ACK, DLQ, số lượt giao và cách idempotency hoạt động.
-7. Lặp lại kiểm tra sau mỗi lần nâng phiên bản broker hoặc client. Với Classic, kiểm tra riêng release notes/AMQ-8323 thay vì dựa vào số version.
+1. Record **broker product + running version**, **JMS provider JAR + version**, **API package (javax/jakarta)**, and **protocol/URL**.
+2. Confirm `createSharedDurableConsumer` compiles against the actual client.
+3. Run **two consumer processes** with the same subscription name, same selector, and no fixed clientID; both must register successfully.
+4. Publish N messages; verify each `eventId` is processed once by that group under fault-free conditions, and a second independent group also receives all N messages.
+5. Stop all consumers, publish another N messages, then restart; verify backlog retention for the **durable** subscription.
+6. Intentionally roll back a message; observe redelivery, ACK, DLQ, delivery count, and idempotency behavior.
+7. Repeat verification after every broker or client upgrade. For Classic, check release notes / AMQ-8323 specifically rather than relying on version numbers.
 
-Nếu kiểm tra số 2 thành công nhưng số 3 ném `UnsupportedOperationException`, chưa đủ điều kiện triển khai shared JMS API. Việc broker có chức năng queue nhiều consumer không tự làm cho phương thức shared JMS của client hoạt động.
+If step 2 passes but step 3 throws `UnsupportedOperationException`, the stack is not eligible for the JMS shared API. A broker having multi-consumer queues does not automatically make the client's JMS shared methods work.
 
-## 5. Cấu hình Artemis để shared durable được tạo đúng
+## 5. Configuring Artemis for Proper Shared Durable Creation
 
-Bài lab giả định broker Artemis chạy local ở `tcp://127.0.0.1:61616`, chấp nhận CORE protocol và có user/password với quyền gửi, nhận, tạo durable queue. Đừng thay toàn bộ file `broker.xml`; chỉ đặt các **mảnh cấu hình vào đúng section có sẵn**.
+The lab assumes a local Artemis broker at `tcp://127.0.0.1:61616`, accepting the CORE protocol, with a user/password permitted to send, consume, and create durable queues. Do not replace the entire `broker.xml`; place **configuration snippets into the proper existing sections**.
 
-### 5.1. Địa chỉ multicast cho JMS topic
+### 5.1. Multicast Address for the JMS Topic
 
-Bên trong `<addresses>` của `ARTEMIS_INSTANCE/etc/broker.xml`:
+Inside `<addresses>` of `ARTEMIS_INSTANCE/etc/broker.xml`:
 
 ~~~xml
 <address name="orders.events">
@@ -182,9 +182,9 @@ Bên trong `<addresses>` của `ARTEMIS_INSTANCE/etc/broker.xml`:
 </address>
 ~~~
 
-Khi consumer dùng JMS API shared subscription, Artemis ánh xạ **mỗi subscription thành một multicast queue** trên address của topic. Các consumer cùng shared subscription kết nối vào **cùng queue**; subscription khác có queue riêng.
+When consumers use the JMS shared subscription API, Artemis maps **each subscription to a multicast queue** on the topic's address. Consumers of the same shared subscription attach to **the same queue**; a different subscription gets its own queue.
 
-Không dùng `<anycast>` cho topic này chỉ vì bên trong subscription có nhiều worker: multicast quyết định nhân bản thông điệp **giữa các subscription**, còn queue và các consumer trên queue quyết định chia tải **trong subscription**.
+Do not use `<anycast>` for this topic just because multiple workers exist inside a subscription: multicast governs duplicating messages **across subscriptions**, while the queue and its consumers govern load sharing **within a subscription**.
 
 ~~~mermaid
 flowchart TB
@@ -197,9 +197,9 @@ flowchart TB
     Q2 --> W4[analytics-2]
 ~~~
 
-### 5.2. Quyền của ứng dụng
+### 5.2. Application Permissions
 
-Nếu muốn hạn chế theo role `order-workers`, trong phần `<security-settings>` hiện có có thể cần các quyền tương ứng:
+If restricting access by role `order-workers`, the existing `<security-settings>` section may need corresponding permissions:
 
 ~~~xml
 <security-setting match="orders.events">
@@ -210,28 +210,28 @@ Nếu muốn hạn chế theo role `order-workers`, trong phần `<security-sett
 </security-setting>
 ~~~
 
-Đây là ví dụ minh họa **quyền tối thiểu theo tác vụ thử nghiệm**, chưa bao gồm các quyền/role khác mà template broker có thể cần. Role phải được khai báo trong hệ thống xác thực của instance. Trong production nên tách quyền publisher, worker và operator; đặc biệt không cấp `deleteDurableQueue` cho worker thường nếu không cần quản lý vòng đời subscription.
+This illustrates **minimal permissions for lab tasks**, excluding other roles/permissions a broker template might need. The role must be defined in the instance's authentication system. In production, separate publisher, worker, and operator permissions; in particular, do not grant `deleteDurableQueue` to ordinary workers unless they need to manage subscription lifecycle.
 
-Khi nhận lỗi không được phép tạo subscription, hãy kiểm tra quyền `createDurableQueue` trước khi cố xóa dữ liệu hay thay tên queue thủ công.
+When encountering permission errors while creating a subscription, check `createDurableQueue` before attempting to delete data or rename queues manually.
 
-### 5.3. Có nên tự khai báo queue của shared subscription?
+### 5.3. Should You Manually Declare Shared Subscription Queues?
 
-Đối với ứng dụng dùng JMS shared API, **thường nên để provider tạo subscription queue** và quản lý vòng đời qua `createSharedDurableConsumer`/`unsubscribe`. Queue name nội bộ có thể phụ thuộc clientID, subscription name và cơ chế ánh xạ của phiên bản; không tự đoán tên vật lý rồi đưa vào file.
+For applications using the JMS shared API, **you should generally let the provider create subscription queues** and manage lifecycle via `createSharedDurableConsumer`/`unsubscribe`. Internal queue names may depend on clientID, subscription name, and version-specific mapping rules; do not guess physical names and hardcode them into files.
 
-Nếu cần **kiểm soát queue vật lý** hoặc tích hợp client legacy, Artemis có phương án khác qua **FQQN** (phần 8), nơi queue được định nghĩa tường minh. Phương án FQQN và shared JMS API có thể tạo cùng hiệu ứng phân phối nhưng **không đồng nhất về tên, đăng ký và vòng đời**.
+If you need **control over physical queues** or legacy client integration, Artemis offers an alternative via **FQQN** (Section 8), where queues are explicitly defined. FQQN and the shared JMS API can achieve similar distribution effects, but **they differ in naming, registration, and lifecycle**.
 
-## 6. Java/JMS thực hành: hai nhóm, mỗi nhóm nhiều worker
+## 6. Hands-On Java/JMS: Two Groups, Multiple Workers Each
 
-Để quan sát hành vi thật, triển khai một chương trình Java với bốn mode:
+To observe real behavior, implement a Java program with four modes:
 
-- `init`: tạo **hai shared durable subscription** rồi đóng consumer, giữ subscription tồn tại.
-- `publish`: gửi 20 sự kiện trong một JMS transaction.
-- `work <group> <workerName>`: một worker thuộc nhóm `notification` hoặc `analytics`; có thể chạy nhiều process cùng nhóm.
-- `cleanup`: chỉ xóa subscription sau khi **mọi consumer đã dừng**, có quyết định bỏ backlog và quyền quản trị phù hợp.
+- `init`: creates **two shared durable subscriptions** then closes the consumers, leaving the subscriptions alive.
+- `publish`: sends 20 events in one JMS transaction.
+- `work <group> <workerName>`: a worker belonging to `notification` or `analytics`; multiple processes can run in the same group.
+- `cleanup`: deletes subscriptions only after **all consumers have stopped**, after deciding to discard remaining backlog, and with appropriate admin permissions.
 
-### 6.1. Dependency và điều kiện
+### 6.1. Dependencies and Prerequisites
 
-Ví dụ dùng Java 17, `jakarta.jms.*` và Artemis JMS client tương thích. Trong `pom.xml`, đặt một **phiên bản Artemis client thực tế** cho biến Maven `artemis.version`, ví dụ khớp bản đang kiểm chứng trong lab:
+The example uses Java 17, `jakarta.jms.*`, and a compatible Artemis JMS client. In `pom.xml`, set an **actual Artemis client version** for Maven property `artemis.version`, e.g., matching the version verified in your lab:
 
 ~~~xml
 <properties>
@@ -248,11 +248,11 @@ Ví dụ dùng Java 17, `jakarta.jms.*` và Artemis JMS client tương thích. T
 </dependencies>
 ~~~
 
-Số phiên bản trên dùng để định hướng môi trường thực hành theo tài liệu Artemis 2.57.0; khi sử dụng bản khác, đối chiếu mức Java yêu cầu, dependency Jakarta và broker compatibility trước khi chạy. Không sử dụng dependency `activemq-client` của Classic thay thế một cách tùy tiện.
+The version number above aligns the lab environment with Artemis 2.57.0 documentation; if using a different version, verify required Java level, Jakarta dependencies, and broker compatibility before running. Do not arbitrarily substitute Classic's `activemq-client` dependency.
 
-Đặt biến môi trường `ARTEMIS_USER` và `ARTEMIS_PASSWORD` tương ứng với tài khoản đã được cấp quyền. Với cùng tên subscription shared, **không đặt clientID riêng theo worker**.
+Set environment variables `ARTEMIS_USER` and `ARTEMIS_PASSWORD` for an account granted the necessary permissions. For the same shared subscription name, **do not assign per-worker clientIDs**.
 
-### 6.2. Mã nguồn đầy đủ
+### 6.2. Complete Source Code
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -311,7 +311,7 @@ public final class SharedSubscriptionLab {
         }
     }
 
-    // Đăng ký trước để nhận sự kiện publish lúc không có worker.
+    // Pre-register to capture events published while no workers are running.
     private static void register(
             ActiveMQConnectionFactory factory,
             String user, String password, String group) {
@@ -321,8 +321,8 @@ public final class SharedSubscriptionLab {
             Topic topic = ctx.createTopic(TOPIC);
             JMSConsumer consumer = ctx.createSharedDurableConsumer(
                 topic, group, SELECTOR);
-            consumer.close(); // Durable subscription vẫn tồn tại.
-            System.out.println("Đã tạo shared durable group: " + group);
+            consumer.close(); // Durable subscription remains alive.
+            System.out.println("Created shared durable group: " + group);
         }
     }
 
@@ -347,8 +347,8 @@ public final class SharedSubscriptionLab {
                         .setDeliveryMode(DeliveryMode.PERSISTENT)
                         .send(topic, msg);
                 }
-                ctx.commit(); // Commit lô 20 message.
-                System.out.println("Đã publish " + count + " sự kiện.");
+                ctx.commit(); // Commit batch of 20 messages.
+                System.out.println("Published " + count + " events.");
             } catch (RuntimeException ex) {
                 ctx.rollback();
                 throw ex;
@@ -379,23 +379,23 @@ public final class SharedSubscriptionLab {
                 try {
                     if (!(msg instanceof TextMessage)) {
                         throw new IllegalArgumentException(
-                            "Chỉ hỗ trợ TextMessage trong ví dụ");
+                            "Only TextMessage supported in example");
                     }
 
                     TextMessage body = (TextMessage) msg;
                     String eventId = body.getStringProperty("eventId");
                     int seq = body.getIntProperty("seq");
 
-                    // Chỉ ghi log trong lab; production cần
-                    // idempotency với eventId trong transaction nghiệp vụ.
+                    // Log only in lab; production needs
+                    // idempotency on eventId inside the business transaction.
                     System.out.printf(
                         "[%s/%s] seq=%d eventId=%s body=%s%n",
                         group, workerName, seq, eventId, body.getText());
 
-                    Thread.sleep(60); // Giả lập xử lý.
-                    ctx.commit(); // Xác nhận xử lý thành công.
+                    Thread.sleep(60); // Simulate processing.
+                    ctx.commit(); // Confirm successful processing.
                 } catch (Exception ex) {
-                    ctx.rollback(); // Cho phép redelivery.
+                    ctx.rollback(); // Allow redelivery.
                     System.err.println("Rollback: " + ex.getMessage());
                 }
             }
@@ -403,8 +403,8 @@ public final class SharedSubscriptionLab {
         }
     }
 
-    // Chỉ chạy sau khi đã dừng tất cả worker trong mọi group
-    // và chủ động quyết định xóa backlog còn lại.
+    // Run only after stopping all workers in every group
+    // and intentionally deciding to discard remaining backlog.
     private static void cleanup(
             ActiveMQConnectionFactory factory,
             String user, String password) {
@@ -412,21 +412,21 @@ public final class SharedSubscriptionLab {
                 user, password, JMSContext.AUTO_ACKNOWLEDGE)) {
             for (String group : GROUPS) {
                 ctx.unsubscribe(group);
-                System.out.println("Đã unsubscribe " + group);
+                System.out.println("Unsubscribed " + group);
             }
         }
     }
 
     private static void checkGroup(String group) {
         if (!GROUPS.contains(group)) {
-            throw new IllegalArgumentException("Group không hợp lệ: " + group);
+            throw new IllegalArgumentException("Invalid group: " + group);
         }
     }
 
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến " + name);
+            throw new IllegalStateException("Missing env var " + name);
         }
         return value;
     }
@@ -434,7 +434,7 @@ public final class SharedSubscriptionLab {
     private static void requireArgs(String[] args, int expected) {
         if (args.length != expected) {
             throw new IllegalArgumentException(
-                "Cần đúng " + (expected - 1) + " đối số cho " + args[0]);
+                "Expected exactly " + (expected - 1) + " arguments for " + args[0]);
         }
     }
 
@@ -448,65 +448,65 @@ public final class SharedSubscriptionLab {
 }
 ~~~
 
-**Cần lưu ý khi chạy code:**
+**Notes when running the code:**
 
-- Mỗi tiến trình `work` tạo **JMSContext và kết nối riêng**. Không chia sẻ một `JMSContext` hoặc `Session` giữa nhiều thread vì API session thông thường không an toàn để gọi đồng thời.
-- Các lời gọi `createSharedDurableConsumer` luôn dùng cùng `TOPIC`, cùng tên group và cùng `SELECTOR`. Không gán clientID để các process có thể tham gia cùng subscription.
-- `publish` dùng transaction và persistent delivery. Nếu process lỗi trước `commit`, gửi không được xác nhận là thành công. Nếu lỗi kết nối xảy ra đúng lúc commit, bên gửi có thể không biết chắc kết quả; idempotency vẫn cần thiết.
-- Hai worker cùng nhóm đều có thể nhận message; **không yêu cầu mỗi worker đúng 10 message**. Phân phối phụ thuộc timing, prefetch/window, tốc độ worker và chính sách broker.
-- Phần `work` dùng idle timeout để demo kết thúc tự động. Trong dịch vụ thật, consumer thường chạy liên tục và có vòng đời graceful shutdown.
-- Phương thức `cleanup` xóa durable subscription cùng backlog chưa nhận; không chạy nếu vẫn còn consumer hoặc còn giao dịch/ack chưa hoàn tất.
+- Each `work` process creates **its own JMSContext and connection**. Do not share one `JMSContext` or `Session` across multiple threads because session APIs are generally not thread-safe for concurrent calls.
+- Calls to `createSharedDurableConsumer` always use the same `TOPIC`, group name, and `SELECTOR`. Leave clientID unset so processes can join the same subscription.
+- `publish` uses a transaction and persistent delivery. If the process fails before `commit`, the send is not confirmed successful. If a connection error occurs during commit, the sender may not know the outcome; idempotency is still required.
+- Both workers in the same group can receive messages; **do not expect each worker to get exactly 10 messages**. Distribution depends on timing, prefetch/window, worker speed, and broker policy.
+- `work` uses an idle timeout so the demo exits automatically. In real services, consumers typically run continuously with a graceful shutdown lifecycle.
+- `cleanup` deletes the durable subscriptions and any unreceived backlog; do not run it while consumers remain active or transactions/ACKs are pending.
 
-### 6.3. Kịch bản chạy và kết quả cần quan sát
+### 6.3. Run Scenario and Observed Results
 
-Sau khi build/run lớp trên bằng IDE hoặc công cụ Java của dự án:
+After building/running the class above with your IDE or Java build tool:
 
-1. Chạy một process với `init`. Hai subscription `notification` và `analytics` được tạo rồi đóng consumer.
-2. Khi **không có worker** đang chạy, gọi `publish`. Mỗi nhóm durable có thể giữ 20 message phù hợp với selector.
-3. Khởi động gần như đồng thời bốn process:
+1. Run one process with `init`. Both `notification` and `analytics` subscriptions are created and their consumers close.
+2. With **no workers** running, call `publish`. Each durable group can hold 20 messages matching the selector.
+3. Start four processes nearly simultaneously:
    - `work notification N1`
    - `work notification N2`
    - `work analytics A1`
    - `work analytics A2`
-4. Tổng các dòng log cho `notification` phải đại diện cho 20 `eventId` được xử lý; `analytics` cũng đại diện cho 20 `eventId`. Mỗi nhóm có hai process nhưng hai process **không được cùng xử lý một event như hai subscription khác nhau** trong đường đi thành công, không có retry.
-5. Chạy `publish` lần nữa lúc hai worker của mỗi nhóm đang hoạt động để quan sát phân phối trực tiếp. Quan sát queue depth, consumer count và ACK trong console/JMX của broker.
-6. Sau khi tất cả worker dừng, có thể publish thêm một lô; durable subscription giữ backlog. Đối chiếu với shared non-durable ở phần 7.
-7. Chỉ khi không cần giữ dữ liệu thử nghiệm nữa, dừng mọi worker rồi gọi `cleanup`.
+4. Total log lines for `notification` should represent 20 processed `eventId`s; `analytics` should also represent 20 `eventId`s. Each group has two processes, yet both processes **must not both process the same event like two separate subscriptions** on the happy path without retries.
+5. Run `publish` again while two workers per group are active to observe live distribution. Inspect queue depth, consumer count, and ACKs in the broker console/JMX.
+6. After all workers stop, you can publish another batch; durable subscriptions retain the backlog. Compare this with shared non-durable in Section 7.
+7. Only when test data is no longer needed, stop all workers and call `cleanup`.
 
-Khi xác minh, sử dụng **eventId** làm khóa đối chiếu, không chỉ đếm số log. Một event có thể xuất hiện hai lần vì rollback và redelivery; tổng log lớn hơn 20 không tự chứng minh nhóm nhận nhiều hơn một bản sao logic.
+When verifying, reconcile using **eventId** rather than just counting log lines. One event may appear twice due to rollback and redelivery; total log lines exceeding 20 does not by itself prove the group received multiple logical copies.
 
-## 7. Thử shared non-durable để thấy ranh giới vòng đời
+## 7. Testing Shared Non-Durable to See Lifecycle Boundaries
 
-Không cần viết lại chương trình đầy đủ. Thay lời gọi tạo consumer trong nhánh worker:
+No full rewrite is needed. Replace the consumer creation call in the worker branch:
 
 ~~~java
 JMSConsumer consumer = ctx.createSharedConsumer(
     topic, "lab.live.notification", SELECTOR);
 ~~~
 
-Cho **hai consumer hoạt động đồng thời** với cùng tên `lab.live.notification`, publish 10 message và quan sát hai consumer chia tải. Sau đó đóng **cả hai** consumer; publish tiếp 5 message. Khi tạo lại shared non-durable consumer cùng tên, **5 message đã gửi lúc không consumer nào hoạt động không thuộc backlog của subscription cũ**.
+Run **two concurrent consumers** with the same name `lab.live.notification`, publish 10 messages, and watch them share load. Then close **both** consumers and publish 5 more messages. When you recreate a shared non-durable consumer with the same name, **the 5 messages sent while no consumer was active do not belong to the old subscription's backlog**.
 
-Điều này khác với shared durable subscription: đóng consumer cuối **không** xóa subscription durable; nó tiếp tục giữ message phù hợp cho lần kết nối tiếp theo.
+This differs from a shared durable subscription: closing the last consumer does **not** delete a durable subscription; it continues retaining matching messages for the next connection.
 
-| Trạng thái | Shared non-durable | Shared durable |
+| State | Shared non-durable | Shared durable |
 |---|---|---|
-| Publish khi còn ít nhất một consumer của nhóm | Có thể nhận và phân phối trong nhóm | Có thể nhận và phân phối trong nhóm |
-| Publish khi consumer cuối đã đóng | Không tích lũy cho nhóm | Tích lũy nếu subscription tồn tại và message còn hợp lệ |
-| Tạo lại cùng tên sau khi nhóm đã vắng mặt | Tạo subscription mới, không có lịch sử cũ | Tiếp tục subscription đã có |
-| Muốn xóa hẳn | Thường đóng consumer cuối là đủ | Gọi `unsubscribe` khi không còn consumer/ACK/transaction pending |
-| Muốn scale nhiều worker | Cả hai hỗ trợ khi broker/client triển khai shared API | Cả hai hỗ trợ khi broker/client triển khai shared API |
+| Publish while at least one group consumer is active | Can be received and distributed within the group | Can be received and distributed within the group |
+| Publish after the last consumer closes | Does not accumulate for the group | Accumulates if the subscription exists and messages remain valid |
+| Re-created with the same name after group absence | Creates a new subscription, with no prior history | Resumes the existing subscription |
+| To delete completely | Usually closing the last consumer suffices | Call `unsubscribe` when no consumers or pending ACKs/transactions remain |
+| Scaling out multiple workers | Both support it when broker/client implement the shared API | Both support it when broker/client implement the shared API |
 
-## 8. Khi không dùng được JMS 2.0 shared API: Classic Virtual Topic và Artemis FQQN
+## 8. When the JMS 2.0 Shared API Cannot Be Used: Classic Virtual Topics and Artemis FQQN
 
-### 8.1. ActiveMQ Classic: Virtual Topic + competing queue consumers
+### 8.1. ActiveMQ Classic: Virtual Topic + Competing Queue Consumers
 
-ActiveMQ Classic có cơ chế **Virtual Topics** để mô phỏng ý tưởng fan-out giữa nhóm và chia tải trong nhóm bằng queue, phù hợp khi client/broker Classic chưa hỗ trợ phương thức shared JMS 2.0.
+ActiveMQ Classic provides **Virtual Topics** to model fan-out across groups and queue-based load sharing within a group, suitable when the Classic client/broker does not yet support JMS 2.0 shared methods.
 
-Với quy ước mặc định thường gặp:
+Under the common default convention:
 
-- Publisher gửi JMS Topic `VirtualTopic.Orders`.
-- Worker Notification cùng consume JMS Queue `Consumer.Notification.VirtualTopic.Orders`.
-- Worker Analytics cùng consume JMS Queue `Consumer.Analytics.VirtualTopic.Orders`.
+- Publishers send to JMS Topic `VirtualTopic.Orders`.
+- Notification workers consume from JMS Queue `Consumer.Notification.VirtualTopic.Orders`.
+- Analytics workers consume from JMS Queue `Consumer.Analytics.VirtualTopic.Orders`.
 
 ~~~mermaid
 flowchart LR
@@ -519,25 +519,25 @@ flowchart LR
     QA --> A2[Analytics 2]
 ~~~
 
-Mã consumer ở Classic dùng **JMS Queue** thay vì gọi shared topic API:
+Classic consumer code uses a **JMS Queue** instead of calling the shared topic API:
 
 ~~~java
-// Mã minh họa với javax.jms.* và ActiveMQ Classic client phù hợp:
+// Illustrative code using javax.jms.* and a compatible ActiveMQ Classic client:
 Queue queue = session.createQueue(
     "Consumer.Notification.VirtualTopic.Orders");
 
 MessageConsumer consumer = session.createConsumer(queue);
 ~~~
 
-Bên Analytics thay `Notification` bằng `Analytics`. Mỗi queue logic nhận bản sao sự kiện từ Virtual Topic và nhiều consumer trên queue cạnh tranh lấy việc. Đây là tính năng **Classic Virtual Destinations**, không phải chính API `createSharedDurableConsumer` của JMS 2.0.
+Analytics replaces `Notification` with `Analytics`. Each logical queue receives a copy of events from the Virtual Topic, and multiple consumers on each queue compete for work. This is a **Classic Virtual Destinations** feature, not JMS 2.0's `createSharedDurableConsumer` API.
 
-**Cần kiểm tra trước khi dùng:** broker phải bật/giữ đúng quy tắc Virtual Topic; tên destination có thể đã được tùy chỉnh; queue của nhóm nên được tạo/đăng ký trước lúc publisher gửi message cần giữ; selector-aware policy có thể ảnh hưởng backlog khi consumer offline. Ở hệ thống có nhiều Classic brokers, cần kiểm tra network bridge để tránh chuyển tiếp cả virtual topic lẫn consumer queues gây xử lý lặp.
+**Pre-use checks:** the broker must enable/preserve Virtual Topic rules; destination naming conventions may be customized; group queues should be created/registered before publishers send messages that must be retained; selector-aware policies can affect backlog while consumers are offline. In multi-broker Classic topologies, verify network bridges so you do not forward both the virtual topic and consumer queues, causing duplicate processing.
 
-### 8.2. Artemis: multicast subscription queue + FQQN
+### 8.2. Artemis: Multicast Subscription Queues + FQQN
 
-Nếu client cũ không dùng được JMS shared API nhưng broker đích là Artemis, có thể khai báo tường minh **queue trên multicast address** và truy cập queue bằng Fully Qualified Queue Name (FQQN).
+If legacy clients cannot use the JMS shared API but the target broker is Artemis, you can explicitly declare **queues on a multicast address** and access them via Fully Qualified Queue Name (FQQN).
 
-Bên trong `<addresses>` của `broker.xml`:
+Inside `<addresses>` of `broker.xml`:
 
 ~~~xml
 <address name="orders.events">
@@ -552,10 +552,10 @@ Bên trong `<addresses>` của `broker.xml`:
 </address>
 ~~~
 
-Hai Java consumers của Notification có thể dùng:
+Two Notification Java consumers can use:
 
 ~~~java
-// Dùng với provider/client JMS tương thích FQQN của Artemis:
+// Used with an FQQN-compatible Artemis JMS provider/client:
 Queue subscriptionQueue =
     session.createQueue("orders.events::orders.notification");
 
@@ -563,106 +563,106 @@ MessageConsumer consumer =
     session.createConsumer(subscriptionQueue);
 ~~~
 
-Nhóm Analytics dùng `orders.events::orders.analytics`. Với cấu hình trên, mỗi message multicast được chuyển vào hai queue, và các consumer trên mỗi queue chia tải như queue thông thường.
+The Analytics group uses `orders.events::orders.analytics`. With this setup, each multicast message is routed into both queues, and consumers on each queue share load like an ordinary queue.
 
-**Ba khác biệt phải nêu rõ:**
+**Three differences to call out explicitly:**
 
-1. FQQN là **cú pháp truy cập trực tiếp queue** qua Artemis address model, không bảo đảm queue được xem là một JMS shared subscription tạo bằng API cùng tên.
-2. `max-consumers="4"` là giới hạn số consumer đồng thời của queue, không phải lệnh “chia đều 4 phần” và không bắt buộc dùng giá trị 4.
-3. Tuổi thọ, tạo/xóa queue và phân quyền được quản lý theo **queue vật lý**. Không tùy tiện gọi `unsubscribe("orders.notification")` rồi mong broker xóa queue khai báo thủ công giống như một subscription JMS.
+1. FQQN is **syntax for directly accessing a queue** in Artemis's address model; it does not guarantee the queue is treated as a JMS shared subscription created via the JMS API of the same name.
+2. `max-consumers="4"` is a cap on concurrent consumers on the queue, not a directive to "split evenly into 4 parts", nor is the value 4 mandatory.
+3. Lifetime, creation/deletion, and permissions are managed as **physical queues**. Do not arbitrarily call `unsubscribe("orders.notification")` expecting the broker to delete a manually declared queue like a JMS subscription.
 
-Artemis có hướng dẫn migration Virtual Topics từ Classic sang FQQN/OpenWire wildcard mapping. Khi chuyển hệ thống, phải kiểm tra naming và cơ chế bridge bằng integration test; không chỉ đổi connection URL rồi coi mọi consumer giữ nguyên semantics.
+Artemis provides migration guidance for Virtual Topics from Classic to FQQN/OpenWire wildcard mappings. When migrating systems, verify naming and bridge behavior with integration tests; do not just swap the connection URL and assume all consumers preserve identical semantics.
 
-### 8.3. Chọn phương án theo điều kiện
+### 8.3. Choosing an Approach Based on Constraints
 
-| Điều kiện thực tế | Phương án ưu tiên |
+| Practical condition | Preferred approach |
 |---|---|
-| Artemis broker + Artemis JMS 2.0/Jakarta client hỗ trợ | `createSharedDurableConsumer` (hoặc `createSharedConsumer` nếu chấp nhận không giữ lúc offline) |
-| Classic broker + Classic client 5.x/6.x chưa có shared API theo matrix | Virtual Topic, mỗi nhóm một queue, nhiều worker trên queue |
-| Artemis broker nhưng app dùng JMS 1.1 hoặc cần tên queue cố định | Multicast queue + FQQN, kiểm chứng giao thức client |
-| Chỉ một nhóm xử lý công việc, không cần phát cho nhiều nhóm | JMS Queue + competing consumers có thể đơn giản hơn topic shared |
-| Đòi hỏi replay sự kiện theo offset ở nhiều thời điểm tùy ý | Đánh giá event log/bus khác hoặc cơ chế lưu trữ sự kiện riêng; durable JMS subscription không tự cung cấp replay tùy ý |
+| Artemis broker + supporting Artemis JMS 2.0/Jakarta client | `createSharedDurableConsumer` (or `createSharedConsumer` if offline retention is not needed) |
+| Classic broker + Classic 5.x/6.x client without shared API per matrix | Virtual Topic, one queue per group, multiple workers per queue |
+| Artemis broker, but app uses JMS 1.1 or requires fixed queue names | Multicast queue + FQQN, verified against client protocol |
+| Only one processing group, no fan-out to multiple groups needed | JMS Queue + competing consumers may be simpler than shared topics |
+| Requires replaying events by offset across arbitrary points in time | Evaluate an event log/bus or dedicated event store; durable JMS subscriptions do not provide arbitrary offset replay |
 
-## 9. Giới hạn vận hành ngay cả khi shared subscription hoạt động
+## 9. Operational Limits Even When Shared Subscriptions Work
 
-### 9.1. Tăng consumer không làm mất giới hạn throughput
+### 9.1. Adding Consumers Does Not Eliminate Throughput Bottlenecks
 
-Shared subscription giúp song song hóa việc xử lý nhưng tổng throughput vẫn bị chặn bởi CPU, DB, API downstream, khả năng broker và tốc độ producer. Nếu publisher tăng 3.000 event/giây còn nhóm Notification chỉ xử lý 2.000 event/giây, backlog của **subscription Notification** tăng khoảng 1.000 event/giây dù Analytics xử lý kịp. Hai nhóm phải có chỉ số SLA, backlog và cảnh báo riêng.
+Shared subscriptions parallelize processing, yet total throughput remains bounded by CPU, DB, downstream APIs, broker capacity, and producer speed. If publishing rises to 3,000 events/second while Notification processes only 2,000 events/second, the backlog of the **Notification subscription** grows by roughly 1,000 events/second even if Analytics keeps up. Both groups must have independent SLAs, backlog tracking, and alerts.
 
-### 9.2. Không mặc định đảm bảo thứ tự xử lý toàn cục
+### 9.2. Global Processing Order Is Not Guaranteed by Default
 
-Khi hai worker nhận event số 11 và 12 gần nhau, event 12 có thể xử lý/commit trước 11. Có thể dùng `JMSXGroupID` hoặc cấu hình grouping của provider để định tuyến các message cùng khóa vào cùng consumer trong một số trường hợp, nhưng cần kiểm tra hỗ trợ/version, failover và tác động đến throughput; nhóm message không tự đảm bảo thứ tự tổng quát khi có nhiều nguồn xuất bản.
+When two workers receive events 11 and 12 close together, event 12 may finish/commit before 11. You can use `JMSXGroupID` or provider grouping configuration to route messages with the same key to the same consumer in some cases, but verify version support, failover behavior, and throughput impact; message grouping does not guarantee global order across multiple publishing sources.
 
-Nghiệp vụ phụ thuộc thứ tự nên xác minh `aggregateId`/`version` ở nơi ghi trạng thái và xử lý sự kiện đến muộn. Chẳng hạn `OrderCancelled` đến sau `OrderShipped` không được âm thầm ghi đè trạng thái đã giao hàng.
+Order-sensitive business logic should validate `aggregateId`/`version` when writing state and handle late arrivals. For instance, `OrderCancelled` arriving after `OrderShipped` must not silently overwrite shipped state.
 
-### 9.3. Acknowledgment, transaction và redelivery
+### 9.3. Acknowledgment, Transactions, and Redelivery
 
-Với một shared subscription, ACK từ consumer chỉ xác nhận message đã được xử lý trong **subscription đó**, không xác nhận message đã được nhóm khác xử lý. Khi worker rollback/crash, cùng message có thể được giao lại cho worker khác trong **cùng nhóm**.
+Within a shared subscription, a consumer ACK confirms processing only within **that subscription**, not that any other group has processed the message. When a worker rolls back or crashes, the same message may be redelivered to another worker in **the same group**.
 
-Một quy trình an toàn ở bên nhận có thể là:
+A safe consumer workflow can be:
 
-1. Lấy `eventId` và dữ liệu cần xử lý từ message.
-2. Trong transaction DB, ghi `processed_messages(event_id, group_name)` với unique constraint **và** thực hiện tác động nghiệp vụ.
-3. DB commit thành công thì JMS commit/ACK.
-4. Nếu message bị giao lại, transaction DB phát hiện cặp `(eventId, groupName)` đã xử lý và bỏ qua tác động lần hai rồi ACK.
+1. Extract `eventId` and payload data from the message.
+2. Within a DB transaction, insert `processed_messages(event_id, group_name)` with a unique constraint **and** apply the business mutation.
+3. Once the DB commit succeeds, commit/ACK the JMS message.
+4. If redelivered, the DB transaction detects that `(eventId, groupName)` was already processed, skips repeating the mutation, and ACKs.
 
-Không lấy `eventId` riêng lẻ làm khóa dùng chung cho mọi nhóm nếu hai nhóm có bảng idempotency dùng chung: Notification đã xử lý không được khiến Analytics bỏ qua event hợp lệ của mình.
+Do not use `eventId` alone as a shared key across all groups if two groups share one idempotency table: Notification finishing must not cause Analytics to skip its legitimate copy.
 
-Nếu consumer thực hiện hành động ngoài DB như gửi email hoặc gọi API đối tác, cần idempotency key mà downstream hiểu, hoặc cơ chế outbox riêng cho side effect. Một transaction JMS **không tự làm** HTTP request và DB transaction trở thành nguyên tử.
+If a consumer performs external side effects like sending emails or calling partner APIs, use a downstream-recognized idempotency key or an outbox pattern for side effects. A JMS transaction **does not automatically make** an HTTP request and a DB transaction atomic.
 
-### 9.4. Retry, poison message và DLQ theo nhóm
+### 9.4. Per-Group Retries, Poison Messages, and DLQs
 
-Nếu một event không hợp lệ khiến Notification rollback liên tục, DLQ/giới hạn redelivery cần bảo vệ nhóm Notification mà không khiến Analytics bị kẹt. Trên Artemis, các queue subscription cùng một address có thể chịu address-settings chung; khi cần chính sách phân loại lỗi khác nhau, cân nhắc queue/route riêng theo kiến trúc và khả năng cấu hình thực tế.
+If an invalid event causes Notification to roll back continuously, DLQ/redelivery limits must protect Notification without stalling Analytics. On Artemis, subscription queues under the same address can inherit shared `address-settings`; when different error-handling policies are required, consider separate queues/routes per architecture and configuration capabilities.
 
-Theo dõi tối thiểu:
+Track at minimum:
 
-- Số queue/subscription đang tồn tại và số consumer trên từng subscription.
-- Message count/backlog và **tuổi message cũ nhất** của từng queue.
-- Enqueue/dequeue/ACK rate, redelivery count và DLQ growth.
-- Số lượng message được xử lý **duy nhất theo eventId + group**, không chỉ lượt nhận.
-- Dung lượng broker, address-full policy, paging/journal và độ trễ từ publish đến hoàn tất ở từng nhóm.
+- Number of existing queues/subscriptions and consumer count per subscription.
+- Message count/backlog and **oldest message age** per queue.
+- Enqueue/dequeue/ACK rates, redelivery count, and DLQ growth.
+- Unique messages processed **by eventId + group**, not merely receive attempts.
+- Broker disk usage, address-full policy, paging/journal state, and end-to-end latency from publish to completion per group.
 
-Tránh tự động tạo subscription name khác nhau cho từng lần deploy hoặc từng pod. Với durable subscription, những subscription bị bỏ quên có thể giữ message liên tục, tiêu tốn đĩa mà không consumer nào tiêu thụ.
+Avoid dynamically generating different subscription names per deployment or per pod. With durable subscriptions, abandoned subscriptions can continuously retain messages and consume disk with no consumers draining them.
 
-## 10. Các lỗi đặc thù và cách phân biệt
+## 10. Specific Failures and How to Distinguish Them
 
-| Triệu chứng | Khả năng xảy ra | Kiểm tra |
+| Symptom | Likely cause | Check |
 |---|---|---|
-| `UnsupportedOperationException` ngay tại `createSharedDurableConsumer` | Client Classic chưa triển khai JMS shared API dù compile được | Đối chiếu provider jar/version với Classic JMS2 feature matrix; dùng Artemis provider hoặc Virtual Topics |
-| `ClassNotFoundException` / `NoSuchMethodError` / lỗi import | Dependency JMS 1.1 hoặc trộn `javax.jms`/`jakarta.jms` | Maven dependency tree và version thực sự trong runtime |
-| Hai worker “cùng nhóm” mỗi người nhận đủ mọi event | Chúng đã tạo **hai subscription khác nhau** | Kiểm tra clientID, subscription name, loại durable và topic |
-| Worker không được tạo thêm subscription | Trùng clientID, selector/topic khác, loại shared/unshared không khớp | Kiểm tra identity và consumer đang hoạt động |
-| Shared subscription được tạo nhưng không nhận sự kiện cũ | Subscription được tạo **sau** khi publish | Khởi tạo durable group trước khi phát event; không coi topic là event log |
-| Sau restart mất message | Dùng shared non-durable, non-persistent message hoặc cấu hình lưu trữ không bền | Xác nhận `createSharedDurableConsumer`, persistent delivery, broker persistence/TTL |
-| Chỉ một worker bận, các worker khác ít việc | Prefetch/window, nhóm quá nhỏ, chi phí xử lý khác nhau | Quan sát consumer counts/rates; không suy chia đều |
-| Khi thêm worker, throughput giảm | DB/API downstream bị quá tải hoặc tranh chấp | Điều tiết concurrency, connection pool, rate limit |
-| Lỗi permission khi tạo subscription | Thiếu quyền tạo durable queue trên Artemis | Kiểm tra `security-settings` và role của user |
-| Unsubscribe không được | Còn consumer đang mở hoặc message unacked/transaction pending | Đóng worker, xử lý transaction và quyết định bỏ backlog trước khi xóa |
+| `UnsupportedOperationException` right at `createSharedDurableConsumer` | Classic client does not implement JMS shared API even though it compiles | Check provider JAR/version against Classic JMS2 feature matrix; use Artemis provider or Virtual Topics |
+| `ClassNotFoundException` / `NoSuchMethodError` / import error | JMS 1.1 dependency or mixed `javax.jms`/`jakarta.jms` | Inspect Maven dependency tree and actual runtime versions |
+| Two workers "in the same group" each receive all events | They created **two distinct subscriptions** | Check clientID, subscription name, durable flag, and topic |
+| Second worker fails to join subscription | Duplicate clientID, mismatched selector/topic, or shared/unshared mismatch | Inspect identity and active consumers |
+| Shared subscription created but misses older events | Subscription created **after** publish | Pre-register durable groups before publishing; do not treat topics as event logs |
+| Messages lost after restart | Using shared non-durable, non-persistent messages, or non-persistent broker config | Verify `createSharedDurableConsumer`, persistent delivery, broker persistence/TTL |
+| Only one worker is busy while others stay mostly idle | Prefetch/window, batch too small, differing processing costs | Check consumer counts/rates; do not assume equal splits |
+| Adding workers lowers throughput | Downstream DB/API overloaded or contending | Throttle concurrency, size connection pools, apply rate limits |
+| Permission error when creating subscription | Missing permission to create durable queue on Artemis | Check `security-settings` and user roles |
+| Unsubscribe fails | Consumers still open or unACKed messages/pending transactions | Stop workers, resolve transactions, and decide on discarding backlog before deleting |
 
-## 11. Bài tập kiểm chứng kiến thức
+## 11. Knowledge-Check Exercises
 
-**Bài 1 — Chẩn đoán nhân bản:** Một publisher phát 30 sự kiện. Hai service chạy cùng topic với tên subscription là `email-v1` và `email-v2`. Mỗi service xử lý được 30 event. Đây có phải “shared group hai worker” không? Hãy chỉ ra cách đổi tên subscription và cấu hình để hai worker **cộng lại** xử lý 30 message.
+**Exercise 1 — Diagnosing Duplication:** A publisher sends 30 events. Two services run on the same topic with subscription names `email-v1` and `email-v2`. Each service processes 30 events. Is this a "two-worker shared group"? Show how to change subscription naming and configuration so both workers **combined** process 30 messages.
 
-**Bài 2 — Mất message khi offline:** Một nhóm dùng `createSharedConsumer`, toàn bộ process dừng 10 phút trong khi producer vẫn publish. Tại sao khi bật lại nhóm chỉ nhận sự kiện mới? Thay sang `createSharedDurableConsumer` cần lưu ý điều gì về thời điểm tạo subscription, persistence và việc xóa subscription?
+**Exercise 2 — Losing Messages Offline:** A group uses `createSharedConsumer`; all processes stop for 10 minutes while the producer keeps publishing. Why does the group receive only new events upon restart? When switching to `createSharedDurableConsumer`, what must be considered regarding subscription creation timing, persistence, and deletion?
 
-**Bài 3 — So sánh broker:** Một ứng dụng `javax.jms` chạy ActiveMQ Classic 5.18.x, compile được phương thức shared nhưng runtime ném `UnsupportedOperationException`. Tại sao nâng dependency lên nhánh có JMS 2.0 API chưa đủ? Nêu hai đường đi: nâng cả stack đã kiểm chứng hoặc dùng Virtual Topic + queue consumers.
+**Exercise 3 — Comparing Brokers:** A `javax.jms` app runs against ActiveMQ Classic 5.18.x, compiles shared methods, but throws `UnsupportedOperationException` at runtime. Why is upgrading dependencies to a JMS 2.0 API branch insufficient? Outline two paths forward: upgrading the entire verified stack or using Virtual Topics + queue consumers.
 
-**Bài 4 — Không thấy queue trong Artemis:** Một producer gửi vào `orders.events` nhưng chưa có subscription/queue nào cho nhóm Analytics. Theo mô hình multicast, message có được giữ đợi Analytics đến sau không? Hãy đề xuất cách đăng ký durable subscription trước khi publish.
+**Exercise 4 — Missing Queue in Artemis:** A producer sends to `orders.events`, but no subscription/queue exists yet for Analytics. Under multicast, are messages kept waiting for Analytics to arrive later? Propose how to register the durable subscription before publishing.
 
-**Bài 5 — Duplicate và ordering:** Worker N1 xử lý `OrderCreated/E-42` thành công trong DB nhưng chết trước JMS commit; N2 nhận lại E-42. Phác thảo transaction DB có unique constraint `(event_id, consumer_group)` và một phương án bảo vệ việc gửi email thực tế.
+**Exercise 5 — Duplicates and Ordering:** Worker N1 processes `OrderCreated/E-42` in the DB successfully but crashes before JMS commit; N2 receives E-42 again. Sketch a DB transaction with unique constraint `(event_id, consumer_group)` and one approach to safeguard actual email sending.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Bạn chỉ nên kết luận “ứng dụng hỗ trợ shared durable subscription” khi đã chứng minh được **hai consumer đồng thời trên cùng subscription, một bản sao logic mỗi event trong nhóm, fan-out độc lập giữa nhóm, giữ message lúc mọi worker offline và phục hồi sau rollback**. Đồng thời ghi nhận rõ broker/client/protocol/version của phép thử; câu trả lời “JMS 2.0 nên chắc chắn có” là chưa đủ.
+You should only conclude "the application supports shared durable subscriptions" after proving **two concurrent consumers on the same subscription, one logical copy per event per group, independent fan-out across groups, message retention while all workers are offline, and recovery after rollback**. Also record the exact broker/client/protocol/version tested; claiming "it is JMS 2.0 so it must work" is not sufficient.
 
-## Tài liệu chính thức để đối chiếu phiên bản
+## Official Documentation for Version Verification
 
-- [ActiveMQ Classic — Jakarta Messaging 3.1 & JMS 2.0 Support](https://activemq.apache.org/components/classic/documentation/jms2): bảng tiến độ và tình trạng AMQ-8323.
-- [ActiveMQ Classic — Download](https://activemq.apache.org/components/classic/download/): các dòng Classic đã phát hành.
-- [ActiveMQ Classic — Virtual Destinations](https://activemq.apache.org/components/classic/documentation/virtual-destinations): convention của Virtual Topic và consumer queues.
-- [ActiveMQ Artemis — Virtual Topics Migration](https://artemis.apache.org/components/artemis/migration-documentation/VirtualTopics.html): shared subscriptions và đường chuyển sang FQQN.
-- [ActiveMQ Artemis — Mapping JMS Concepts to the Core API](https://artemis.apache.org/components/artemis/documentation/latest/jms-core-mapping.html): một subscription topic tương ứng một multicast queue.
+- [ActiveMQ Classic — Jakarta Messaging 3.1 & JMS 2.0 Support](https://activemq.apache.org/components/classic/documentation/jms2): progress table and AMQ-8323 status.
+- [ActiveMQ Classic — Download](https://activemq.apache.org/components/classic/download/): released Classic product lines.
+- [ActiveMQ Classic — Virtual Destinations](https://activemq.apache.org/components/classic/documentation/virtual-destinations): Virtual Topic conventions and consumer queues.
+- [ActiveMQ Artemis — Virtual Topics Migration](https://artemis.apache.org/components/artemis/migration-documentation/VirtualTopics.html): shared subscriptions and FQQN migration path.
+- [ActiveMQ Artemis — Mapping JMS Concepts to the Core API](https://artemis.apache.org/components/artemis/documentation/latest/jms-core-mapping.html): one topic subscription mapping to one multicast queue.
 - [ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): multicast queues, FQQN, `max-consumers`.
-- [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): ràng buộc shared/non-shared, durable/non-durable, identity, selector và vòng đời subscription.
+- [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): shared/unshared, durable/non-durable constraints, identity, selectors, and subscription lifecycle.
 
-**Kết luận thực hành:** Shared subscription mang lại mô hình “**mỗi nhóm nhận một bản sao, nhiều worker cùng nhóm chia tải**”. Để dùng đúng, bạn phải chọn shared hay unshared, durable hay non-durable, xác định rõ danh tính subscription và kiểm chứng tính năng trên **cả client lẫn broker**. Artemis hỗ trợ các API shared JMS; với ActiveMQ Classic 5.x/6.x cần dựa vào bảng hỗ trợ chính thức và ưu tiên Virtual Topics khi shared API chưa có. Dù chọn phương án nào, reliability vẫn phụ thuộc message persistence, idempotency, retry/DLQ và quan sát vận hành.
+**Practical conclusion:** Shared subscriptions deliver the "**one copy per group, multiple workers within a group share load**" model. To use them properly, choose shared vs. unshared and durable vs. non-durable, define subscription identity clearly, and verify feature support on **both client and broker**. Artemis supports the shared JMS APIs; on ActiveMQ Classic 5.x/6.x, rely on the official support matrix and prefer Virtual Topics when shared APIs are unavailable. Regardless of approach, reliability still depends on message persistence, idempotency, retry/DLQ policies, and operational observability.

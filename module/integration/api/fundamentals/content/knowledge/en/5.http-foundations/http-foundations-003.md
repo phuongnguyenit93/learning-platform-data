@@ -1,12 +1,12 @@
-# Phân biệt method, request target, header và message body
+# Distinguishing Method, Request Target, Headers, and Message Body
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, HTTP là một trong những nền tảng để các hệ thống thực thi **hợp đồng API**. Để thiết kế và đọc chính xác một lời gọi, cần phân biệt bốn phần mang trách nhiệm khác nhau: **method** nói client muốn thực hiện thao tác nào; **request target** nói request hướng đến tài nguyên/đích nào; **headers** truyền thông tin điều khiển và siêu dữ liệu; **message body** mang nội dung dữ liệu nếu có.
+In the **INTEGRATION_API_FUNDAMENTALS** module, HTTP is one of the foundations through which systems execute an **API contract**. To design and read an API call accurately, it is necessary to distinguish four parts with different responsibilities: the **method** states what operation the client wants to perform; the **request target** states which resource/destination the request is directed to; **headers** carry control information and metadata; and the **message body** carries the data payload, if any.
 
-Bài thuộc chương **Nền tảng HTTP và cấu trúc thông điệp**. Ta sử dụng một ví dụ tích hợp: ứng dụng bán hàng gửi yêu cầu **giữ hàng** tới dịch vụ kho. Việc phân biệt bốn phần giúp giải thích vì sao cùng một URL có thể hỗ trợ đọc và tạo tài nguyên, vì sao `Content-Type` không tương đương `Accept`, và tại sao lỗi trong path khác lỗi trong JSON body.
+This lesson belongs to the chapter **HTTP Foundations and Message Structure**. We use an integration example: a sales application sends an **inventory reservation** request to a warehouse service. Distinguishing these four parts explains why the same URL can support both reading and creating resources, why `Content-Type` is not equivalent to `Accept`, and why an error in the path differs from an error in the JSON body.
 
-## 1. Một request HTTP gồm những gì?
+## 1. What Does an HTTP Request Consist Of?
 
-Đây là request minh họa ở **cách biểu diễn HTTP/1.1**:
+Here is an illustrative request in **HTTP/1.1 notation**:
 
 ```http
 POST /v1/reservations?channel=web HTTP/1.1
@@ -26,18 +26,18 @@ X-Request-Id: req-37ac
 }
 ```
 
-Phân tích:
+Breakdown:
 
-| Phần | Giá trị từ ví dụ | Vai trò |
+| Part | Value from Example | Role |
 | --- | --- | --- |
-| **Method** | `POST` | Yêu cầu thực hiện thao tác tạo/tiếp nhận giữ hàng theo hợp đồng |
-| **Request target** | `/v1/reservations?channel=web` | Tài nguyên/bộ xử lý được nhắm tới, kèm tham số query |
-| **Phiên bản HTTP** | `HTTP/1.1` | Xác định dạng request line trong ví dụ |
-| **Headers** | `Host`, `Authorization`, `Content-Type`, ... | Thông tin về đích, xác thực, representation và quy tắc xử lý |
-| **Dòng trống** | Sau `X-Request-Id` | Ngăn cách phần headers và body trong cách viết HTTP/1.1 |
-| **Message body** | Khối JSON | Dữ liệu nghiệp vụ cần gửi để server xử lý |
+| **Method** | `POST` | Requests performing a creation/reservation intake operation per the contract |
+| **Request target** | `/v1/reservations?channel=web` | Target resource/handler, including query parameters |
+| **HTTP version** | `HTTP/1.1` | Identifies the request line format in the example |
+| **Headers** | `Host`, `Authorization`, `Content-Type`, ... | Target info, authentication, representation, and processing rules |
+| **Blank line** | After `X-Request-Id` | Separates the headers section and body in HTTP/1.1 syntax |
+| **Message body** | JSON block | Business data sent for the server to process |
 
-Ví dụ không hiển thị các byte điều khiển và header framing mà thư viện HTTP có thể tự thêm. Với HTTP/1.1 thực tế, các dòng trong phần đầu được kết thúc bằng CRLF (`\r\n`). Chọn **method**, **request target**, **headers** và **body** đúng là việc của hợp đồng API; còn chi tiết đóng gói trên kết nối thường do HTTP client/server xử lý.
+The example does not show control bytes or framing headers that an HTTP library might automatically add. In actual HTTP/1.1, lines in the header section are terminated with CRLF (`\r\n`). Choosing the right **method**, **request target**, **headers**, and **body** is the job of the API contract; connection-level packaging details are normally handled by the HTTP client/server.
 
 ```mermaid
 flowchart TB
@@ -45,42 +45,42 @@ flowchart TB
     M["Method<br/>POST"]
     T["Request target<br/>/v1/reservations?channel=web"]
     H["Headers<br/>Authorization, Content-Type, Accept..."]
-    B["Message body<br/>JSON gồm mã đơn và danh sách hàng"]
+    B["Message body<br/>JSON containing order ID and item list"]
     R --> M
     R --> T
     R --> H
     R --> B
 ```
 
-Đây là **các thành phần logic**, không phải bốn cuộc gọi mạng riêng. Một request là một thông điệp hoàn chỉnh và client không được chuyển dữ liệu giữa các phần tùy ý nếu hợp đồng không cho phép.
+These are **logical components**, not four separate network calls. One request is one complete message, and the client must not arbitrarily move data between parts unless permitted by the contract.
 
-## 2. Method: client yêu cầu hành động gì?
+## 2. Method: What Action Is the Client Requesting?
 
-HTTP method là **token mô tả ngữ nghĩa thao tác**; nó không phải tên hàm của server và cũng không phải một phần của URL. Method được gửi cùng request target để server hoặc trung gian xác định xử lý.
+An HTTP method is a **token describing the operation's semantics**; it is not a server function name and is not part of the URL. The method is sent together with the request target so the server or intermediary can determine how to process it.
 
-### 2.1. Các method thường dùng trong API
+### 2.1. Common Methods Used in APIs
 
-| Method | Ý định thường gặp | Safe? | Idempotent? | Lưu ý |
+| Method | Common Intent | Safe? | Idempotent? | Notes |
 | --- | --- | --- | --- | --- |
-| `GET` | Lấy representation của tài nguyên | Có | Có | Không nên dùng cho thao tác thay đổi trạng thái nghiệp vụ theo ý định |
-| `HEAD` | Nhận metadata tương tự `GET`, không nhận response body | Có | Có | Hữu ích để kiểm tra metadata hoặc sự tồn tại theo chính sách API |
-| `POST` | Gửi dữ liệu để xử lý, thường tạo tài nguyên hoặc khởi tạo tác vụ | Không | Không mặc định | Có thể tạo tác dụng phụ khi được gửi lặp |
-| `PUT` | Tạo hoặc thay thế trạng thái của tài nguyên tại URI được chọn theo hợp đồng | Không | Có | Cùng yêu cầu lặp lại có tác động mong muốn như một lần |
-| `PATCH` | Yêu cầu sửa một phần trạng thái tài nguyên | Không | Không mặc định | Có thể thiết kế idempotent nếu phép cập nhật cho phép |
-| `DELETE` | Yêu cầu xóa/liên kết bị hủy theo định nghĩa API | Không | Có | Lần xóa thứ hai có thể nhận status khác lần đầu |
-| `OPTIONS` | Hỏi các tùy chọn giao tiếp được phép/hỗ trợ | Có | Có | Cũng xuất hiện trong CORS preflight ở trình duyệt |
+| `GET` | Retrieve a resource representation | Yes | Yes | Should not be used for operations intended to change business state |
+| `HEAD` | Receive metadata equivalent to `GET`, without a response body | Yes | Yes | Useful for checking metadata or existence per API policy |
+| `POST` | Submit data for processing, often creating a resource or initiating a task | No | Not by default | Can produce duplicate side effects when sent repeatedly |
+| `PUT` | Create or replace the state of the resource at the target URI per the contract | No | Yes | Repeating the same request has the same intended effect as a single call |
+| `PATCH` | Request a partial modification of a resource's state | No | Not by default | Can be designed to be idempotent if the update semantics allow |
+| `DELETE` | Request deletion/removal of a link as defined by the API | No | Yes | A second deletion may return a different status than the first |
+| `OPTIONS` | Query permitted/supported communication options | Yes | Yes | Also appears in browser CORS preflight requests |
 
-Các tính chất **safe** và **idempotent** là ngữ nghĩa của phương thức HTTP theo đặc tả, không phải mô tả việc code server có thể thực hiện log hay metric:
+The **safe** and **idempotent** properties belong to the HTTP method semantics per the specification, rather than describing whether server code writes logs or metrics:
 
-- **Safe:** client không yêu cầu thay đổi trạng thái nghiệp vụ. `GET` có thể khiến server ghi access log, nhưng không nên âm thầm tạo đơn hàng.
-- **Idempotent:** gửi cùng request nhiều lần có **tác động dự kiến đối với server** giống một lần. Response không buộc phải giống nhau; ví dụ `DELETE` lần đầu trả `204`, lần sau trả `404`.
-- **Không mặc định idempotent:** `POST` có thể được thiết kế an toàn khi gửi lại qua `Idempotency-Key` hoặc mã nghiệp vụ duy nhất, nhưng **method `POST` tự nó không cung cấp đảm bảo ấy**.
+- **Safe:** the client does not request a change in business state. A `GET` may cause the server to write an access log, but it should not silently create an order.
+- **Idempotent:** sending the same request multiple times has the same **intended effect on the server** as sending it once. Responses do not have to be identical; for example, the first `DELETE` may return `204`, and the next `404`.
+- **Not idempotent by default:** `POST` can be designed to be safe on retry via `Idempotency-Key` or a unique business ID, but **the `POST` method itself does not provide that guarantee**.
 
-Method phân biệt chữ hoa/chữ thường ở mức giao thức; dùng `GET`, `POST` như tên chuẩn. Đừng chuyển `post` thành biến thể tùy ý rồi giả định mọi server hiểu giống `POST`.
+Methods are case-sensitive at the protocol level; use standard uppercase names like `GET` and `POST`. Do not change `post` into arbitrary variants and assume every server treats it like `POST`.
 
-### 2.2. Cùng request target nhưng khác method
+### 2.2. Same Request Target, Different Method
 
-Xét cùng path `/v1/reservations`:
+Consider the same path `/v1/reservations`:
 
 ```http
 GET /v1/reservations HTTP/1.1
@@ -88,7 +88,7 @@ Host: api.warehouse.example
 Accept: application/json
 ```
 
-Ý định: **đọc danh sách** giữ hàng, nếu API hỗ trợ.
+Intent: **read the list** of reservations, if the API supports it.
 
 ```http
 POST /v1/reservations HTTP/1.1
@@ -98,19 +98,19 @@ Content-Type: application/json
 {"externalOrderId":"order-1042","warehouseId":"WH-HCM","items":[{"sku":"SKU-101","quantity":2}]}
 ```
 
-Ý định: **tạo yêu cầu giữ hàng mới**, nếu hợp đồng quy định như vậy. Cùng path không có nghĩa hai request làm cùng việc. Với `PUT /v1/reservations/res_8472`, đích lại là tài nguyên được định danh sẵn và ngữ nghĩa thay thế/phát sinh tài nguyên tùy hợp đồng.
+Intent: **create a new reservation request**, if specified by the contract. Having the same path does not mean the two requests do the same thing. With `PUT /v1/reservations/res_8472`, the target is an already identified resource and its replace/create semantics depend on the contract.
 
-**Không dùng status thành công để đoán method.** `200` có thể đến từ `GET` hoặc `POST`, trong khi `201 Created` thường phù hợp với tạo tài nguyên. Method nói hành động yêu cầu; status nói kết quả xử lý của lần gọi.
+**Do not use a success status code to guess the method.** `200` can come from either `GET` or `POST`, whereas `201 Created` usually corresponds to resource creation. The method specifies the requested action; the status reports the outcome of the call.
 
-### 2.3. Method không quyết định toàn bộ nghiệp vụ
+### 2.3. Method Does Not Determine All Business Logic
 
-HTTP chỉ cung cấp ngữ nghĩa chung. Ví dụ, `POST /v1/reservations` cần tài liệu quy định các quy tắc cụ thể: có thể giữ một phần hay phải đủ tất cả SKU? Có thời hạn giữ hàng? Mã đơn có duy nhất không? Nếu kho hết hàng trả gì? Có hỗ trợ gửi lại không?
+HTTP only provides general semantics. For example, `POST /v1/reservations` requires documentation specifying concrete business rules: can it reserve partially or must all SKUs be available? Is there a reservation expiration time? Must the order ID be unique? What is returned if inventory is out of stock? Are retries supported?
 
-Vì vậy, một API tuân HTTP về method vẫn có thể không tương thích về **ngữ nghĩa hợp đồng** nếu hai hệ thống hiểu khác các quy tắc nghiệp vụ.
+Thus, an API that follows HTTP for methods can still be incompatible in **contract semantics** if two systems interpret business rules differently.
 
-## 3. Request target: request nhắm tới đâu?
+## 3. Request Target: Where Is the Request Aimed?
 
-Trong request line HTTP/1.1, **request target** là phần nằm giữa method và phiên bản, ví dụ:
+In an HTTP/1.1 request line, the **request target** is the part between the method and the version, for example:
 
 ```text
 POST /v1/reservations?channel=web HTTP/1.1
@@ -118,7 +118,7 @@ POST /v1/reservations?channel=web HTTP/1.1
 method        request target       version
 ```
 
-Request target không đồng nhất với toàn bộ URL. URL cấu thành có thể là:
+The request target is not identical to the full URL. The full URL may be:
 
 ```text
 https://api.warehouse.example/v1/reservations?channel=web
@@ -126,67 +126,67 @@ https://api.warehouse.example/v1/reservations?channel=web
 scheme             host                path       query
 ```
 
-Trong trường hợp thông thường client gửi trực tiếp tới origin server bằng HTTP/1.1, request line dùng **origin-form** (`/path?query`), còn host nằm trong header `Host`. Sự khác biệt này giải thích vì sao request line ở ví dụ không chứa `https://api.warehouse.example`.
+In the common case where a client sends directly to an origin server over HTTP/1.1, the request line uses **origin-form** (`/path?query`), while the host sits in the `Host` header. This difference explains why the request line in the example does not include `https://api.warehouse.example`.
 
-### 3.1. Path và query có vai trò khác nhau
+### 3.1. Path and Query Have Different Roles
 
-| Thành phần | Ví dụ | Ý nghĩa theo hợp đồng |
+| Component | Example | Contract Meaning |
 | --- | --- | --- |
-| **Path** | `/v1/reservations/res_8472` | Chọn một tài nguyên giữ hàng cụ thể |
-| **Path parameter** | `res_8472` | Mã định danh tài nguyên đặt trong path |
-| **Query string** | `?status=reserved&limit=20` | Chọn cách truy vấn: lọc, giới hạn, phân trang... nếu API quy định |
-| **Fragment** | `#details` ở cuối URL | Phía client diễn giải; **không được gửi trong HTTP request target** |
+| **Path** | `/v1/reservations/res_8472` | Selects a specific reservation resource |
+| **Path parameter** | `res_8472` | Resource identifier placed inside the path |
+| **Query string** | `?status=reserved&limit=20` | Selects query options: filtering, limits, pagination, etc., if defined by the API |
+| **Fragment** | `#details` at the end of a URL | Interpreted by the client; **not sent in the HTTP request target** |
 
-`/v1/reservations?status=reserved` có thể dùng để lấy danh sách đã lọc; `/v1/reservations/res_8472` nhắm một bản ghi cụ thể. Tuy nhiên, không có quy tắc tuyệt đối rằng “query không bao giờ tham gia định danh”: URI bao gồm query và API có quyền định nghĩa ý nghĩa của nó.
+`/v1/reservations?status=reserved` can be used to fetch a filtered list; `/v1/reservations/res_8472` targets a specific record. However, there is no absolute rule that "queries never participate in identification": the URI includes the query, and the API has the right to define its meaning.
 
-Khi xây URI, **mã hóa ký tự** quan trọng. Một SKU có dấu `/` không thể được nối thẳng như segment path tùy tiện; dấu phân tách này có thể làm thay đổi route. Nên dùng URI builder và percent-encoding theo quy định của API, đồng thời thống nhất cách server/gateway giải mã. Path thường có ý nghĩa phân biệt hoa/thường; không tự đổi `SKU-A` thành `sku-a`.
+When constructing a URI, **character encoding** matters. A SKU containing `/` cannot be concatenated directly as an arbitrary path segment; that delimiter can change routing. Use a URI builder and percent-encoding per API rules, and align decoding across server/gateway. Paths are often case-sensitive; do not automatically turn `SKU-A` into `sku-a`.
 
-**Không đặt credential hoặc dữ liệu bí mật vào query.** URL thường xuất hiện trong log, lịch sử, công cụ giám sát và hệ thống trung gian.
+**Do not put credentials or secrets in the query.** URLs commonly appear in logs, history, monitoring tools, and intermediaries.
 
-### 3.2. Bốn dạng request target trong HTTP/1.1
+### 3.2. Four Request Target Forms in HTTP/1.1
 
-Ngoài origin-form thường dùng, HTTP/1.1 còn có các dạng dành cho tình huống đặc biệt:
+Besides the commonly used origin-form, HTTP/1.1 has forms for special scenarios:
 
-| Dạng | Ví dụ request line | Khi gặp |
+| Form | Request Line Example | When Encountered |
 | --- | --- | --- |
-| **origin-form** | `GET /v1/items/123?include=stock HTTP/1.1` | Phần lớn lời gọi trực tiếp tới origin server |
-| **absolute-form** | `GET http://api.example.test/v1/items HTTP/1.1` | Một số request gửi tới HTTP proxy theo quy tắc của giao thức |
-| **authority-form** | `CONNECT api.example.test:443 HTTP/1.1` | Thiết lập tunnel qua proxy bằng `CONNECT` |
-| **asterisk-form** | `OPTIONS * HTTP/1.1` | `OPTIONS` hỏi về khả năng của server như một tổng thể |
+| **origin-form** | `GET /v1/items/123?include=stock HTTP/1.1` | Most direct calls to an origin server |
+| **absolute-form** | `GET http://api.example.test/v1/items HTTP/1.1` | Certain requests sent to an HTTP proxy per protocol rules |
+| **authority-form** | `CONNECT api.example.test:443 HTTP/1.1` | Establishing a tunnel through a proxy using `CONNECT` |
+| **asterisk-form** | `OPTIONS * HTTP/1.1` | `OPTIONS` querying the capabilities of the server as a whole |
 
-**Không nên chọn absolute-form hoặc authority-form chỉ vì chúng trông “đầy đủ hơn”.** Các dạng này có ngữ nghĩa giao thức riêng, liên quan tới proxy và tunnel. Ứng dụng gọi JSON API thông thường để đọc/ghi tài nguyên sẽ sử dụng origin-form khi chạy HTTP/1.1 trực tiếp tới origin. Proxy, gateway và HTTP client thường tự xử lý cách biểu diễn tương ứng.
+**Do not choose absolute-form or authority-form simply because they look "more complete".** Those forms have specific protocol semantics related to proxies and tunnels. Applications calling regular JSON APIs to read/write resources use origin-form when speaking HTTP/1.1 directly to an origin. Proxies, gateways, and HTTP clients normally handle the appropriate representation themselves.
 
-**HTTP/2 và HTTP/3 không truyền request line văn bản giống HTTP/1.1.** Thay vào đó, các giá trị tương ứng được thể hiện bằng những pseudo-header như `:method`, `:scheme`, `:authority`, `:path` theo giao thức. Dù biểu diễn trên đường truyền khác, các khái niệm **method** và **đích request** vẫn còn nguyên.
+**HTTP/2 and HTTP/3 do not transmit text request lines like HTTP/1.1.** Instead, the corresponding values are conveyed via pseudo-headers such as `:method`, `:scheme`, `:authority`, and `:path` per the protocol. Although the wire representation differs, the concepts of **method** and **request target** remain intact.
 
-### 3.3. Target không tự xác thực người gọi
+### 3.3. The Target Does Not Authenticate the Caller
 
-Một path có `/v1/warehouses/WH-HCM` không có nghĩa caller được phép xem kho `WH-HCM`. Server cần xác thực caller và kiểm tra quyền **đối với tài nguyên thực tế**. Dựa vào việc client biết URI để cho phép truy cập có thể dẫn đến lỗi đọc/sửa dữ liệu của người khác.
+A path containing `/v1/warehouses/WH-HCM` does not mean the caller is allowed to view warehouse `WH-HCM`. The server must authenticate the caller and check permissions **against the actual resource**. Relying on the client knowing a URI to grant access can lead to unauthorized reading or modification of another party's data.
 
-## 4. Headers: các trường điều khiển và metadata
+## 4. Headers: Control Fields and Metadata
 
-Headers là những trường `tên: giá trị` trong HTTP/1.1 (và có dạng mã hóa thích hợp trong HTTP/2/3). Chúng diễn đạt **thông tin phụ trợ cho việc xử lý thông điệp**: nơi gửi đến, loại nội dung, cơ chế xác thực, điều kiện cache, tracing và nhiều đặc điểm khác.
+Headers are `name: value` fields in HTTP/1.1 (with corresponding encoded forms in HTTP/2 and HTTP/3). They express **auxiliary information for message processing**: destination, content type, authentication mechanism, cache conditions, tracing, and many other attributes.
 
-### 4.1. Những header thường gặp trong API
+### 4.1. Common Headers in APIs
 
-| Header | Từ phía nào? | Vai trò thực tế |
+| Header | From Which Side? | Practical Role |
 | --- | --- | --- |
-| `Host: api.warehouse.example` | Request HTTP/1.1 | Xác định host/authority mà client hướng đến |
-| `Authorization: Bearer ...` | Request | Chuyển thông tin xác thực theo cơ chế API công bố |
-| `Content-Type: application/json` | Request hoặc response có content | Cho biết media type của nội dung/representation kèm theo |
-| `Accept: application/json` | Request | Client mô tả media type có thể chấp nhận trong response |
-| `Accept-Language: vi` | Request | Gợi ý ngôn ngữ response nếu API hỗ trợ thương lượng ngôn ngữ |
-| `Idempotency-Key: ...` | Request theo hợp đồng | Hỗ trợ chống trùng khi provider triển khai tính năng tương ứng |
-| `If-Match: "v3"` | Request | Chỉ cho phép thao tác khi validator ETag phù hợp điều kiện |
-| `X-Request-Id: ...` / `traceparent` | Request/response tùy quy ước | Liên kết log hoặc distributed tracing |
-| `Cache-Control: no-store` | Có thể xuất hiện cả hai chiều | Điều khiển cache theo ngữ nghĩa cụ thể của trường |
-| `Location: /v1/reservations/res_8472` | Response phù hợp | Tham chiếu tới tài nguyên được tạo hoặc nơi chuyển hướng |
-| `Retry-After: 5` | Response trong trường hợp phù hợp | Gợi ý client trì hoãn gửi lại, ví dụ với `429` hoặc `503` |
+| `Host: api.warehouse.example` | HTTP/1.1 Request | Identifies the target host/authority the client is addressing |
+| `Authorization: Bearer ...` | Request | Carries authentication credentials per the published API mechanism |
+| `Content-Type: application/json` | Request or response with content | Indicates the media type of the accompanying content/representation |
+| `Accept: application/json` | Request | Client declares media types acceptable in the response |
+| `Accept-Language: vi` | Request | Hints preferred response language if the API supports language negotiation |
+| `Idempotency-Key: ...` | Request per contract | Supports deduplication when implemented by the provider |
+| `If-Match: "v3"` | Request | Allows operation only if the ETag validator matches the precondition |
+| `X-Request-Id: ...` / `traceparent` | Request/response per convention | Correlates logs or distributed tracing |
+| `Cache-Control: no-store` | Can appear in either direction | Controls caching per the field's specific semantics |
+| `Location: /v1/reservations/res_8472` | Appropriate response | References the created resource or redirect destination |
+| `Retry-After: 5` | Response in appropriate cases | Hints that the client should delay retrying, e.g., with `429` or `503` |
 
-Header name không phân biệt chữ hoa/chữ thường: `Content-Type` và `content-type` cùng tên trường. **Giá trị** có quy tắc riêng từng header, không nên tự đổi chữ hoa/thường, tách/gộp hoặc diễn giải tùy ý. Một số header có thể lặp, có thể mang nhiều giá trị theo đặc tả; không được mặc định mọi header lặp đều gộp bằng dấu phẩy mà không thay ý nghĩa.
+Header names are case-insensitive: `Content-Type` and `content-type` refer to the same field name. **Values** have rules specific to each header and should not be arbitrarily re-cased, split/merged, or interpreted freely. Some headers may repeat or carry multiple values per the spec; do not assume every repeated header can be comma-joined without altering meaning.
 
-### 4.2. Content-Type khác Accept
+### 4.2. Content-Type Differs from Accept
 
-Đây là một nhầm lẫn rất phổ biến:
+This is a very common source of confusion:
 
 ```http
 POST /v1/reservations HTTP/1.1
@@ -197,47 +197,47 @@ Accept: application/problem+json, application/json
 {"externalOrderId":"order-1042","warehouseId":"WH-HCM","items":[{"sku":"SKU-101","quantity":2}]}
 ```
 
-- `Content-Type` nói: **“Tôi đang gửi nội dung JSON.”**
-- `Accept` nói: **“Tôi có thể nhận các media type này từ server.”**
+- `Content-Type` says: **"I am sending JSON content."**
+- `Accept` says: **"I can receive these media types from the server."**
 
-Nếu client gửi XML trong khi API chỉ hỗ trợ JSON, server có thể trả `415 Unsupported Media Type`. Nếu client chỉ yêu cầu một dạng response server không thể cung cấp theo cơ chế thương lượng, `406 Not Acceptable` có thể phù hợp. Không phải mọi server đều triển khai negotiation theo cùng cách; hợp đồng phải mô tả hành vi cụ thể.
+If a client sends XML when the API only supports JSON, the server may return `415 Unsupported Media Type`. If a client only requests a response format the server cannot supply under content negotiation, `406 Not Acceptable` may be appropriate. Not every server implements negotiation the same way; the contract must document concrete behavior.
 
-Response có thể là JSON thường khi thành công và **Problem Details** (`application/problem+json`) khi lỗi, nếu API chọn chuẩn lỗi đó. Client nên đọc **status và Content-Type của response thực tế**, thay vì mặc định body của mọi status đều có schema thành công.
+A response might be plain JSON on success and **Problem Details** (`application/problem+json`) on error, if the API adopts that error standard. Clients should inspect **both the actual response status and Content-Type**, rather than assuming the body for every status shares the success schema.
 
-### 4.3. Headers không thể tùy tiện thay thế body
+### 4.3. Headers Cannot Arbitrarily Replace the Body
 
-Header phù hợp với thông tin điều khiển **nhỏ, có cấu trúc theo quy tắc HTTP**. Danh sách dài SKU và số lượng nên nằm trong JSON body, không nhồi vào một header riêng. Các proxy, gateway và HTTP server có thể giới hạn kích thước header; header quá lớn có thể bị từ chối.
+Headers are suitable for **small control metadata structured per HTTP rules**. A long list of SKUs and quantities belongs in the JSON body, not stuffed into a custom header. Proxies, gateways, and HTTP servers often limit header sizes; oversized headers can be rejected.
 
-Ngược lại, có những thông tin nên ở header thay vì trộn vào JSON: `Authorization` mang thông tin xác thực HTTP theo cơ chế được chọn; `If-Match` truyền điều kiện cập nhật; `Content-Type` mô tả representation. **Không chuyển token vào query hoặc body chỉ để “tất cả đều là JSON”** nếu giao thức xác thực được chọn yêu cầu header.
+Conversely, some information belongs in headers rather than mixed into JSON: `Authorization` carries HTTP credentials per the chosen mechanism; `If-Match` carries update preconditions; `Content-Type` describes the representation. **Do not move tokens into the query or body just so "everything is JSON"** if the chosen authentication protocol requires a header.
 
-### 4.4. Headers và ranh giới tin cậy
+### 4.4. Headers and Trust Boundaries
 
-- Token trong `Authorization` là dữ liệu nhạy cảm. Không ghi nguyên văn vào access log, trace hoặc thông điệp lỗi.
-- Các header `Forwarded`, `X-Forwarded-For` có thể chứa thông tin từ proxy nhưng **có thể bị giả mạo nếu nhận trực tiếp từ client**. Chỉ tin giá trị được các proxy đáng tin cậy xác lập.
-- Không dựng URL tuyệt đối hoặc cấp quyền dựa trên `Host`, `X-Forwarded-Host` chưa được xác nhận hợp lệ.
-- Header có dữ liệu đầu vào không an toàn phải được HTTP stack và ứng dụng kiểm tra để tránh response splitting, header injection hoặc sự khác biệt phân tích HTTP giữa các proxy.
+- Tokens in `Authorization` are sensitive data. Do not log them verbatim into access logs, traces, or error messages.
+- Headers like `Forwarded` and `X-Forwarded-For` can carry proxy metadata, yet **can be spoofed if accepted directly from clients**. Only trust values set by trusted proxies.
+- Do not build absolute URLs or grant permissions based on unvalidated `Host` or `X-Forwarded-Host` values.
+- Headers containing untrusted input must be validated by the HTTP stack and application to prevent response splitting, header injection, or HTTP parsing discrepancies across proxies.
 
-## 5. Message body: phần nội dung trao đổi (nếu có)
+## 5. Message Body: The Exchanged Payload (If Any)
 
-**Message body** là dãy byte theo cấu trúc thông điệp của giao thức. Trong API, body thường mang **representation** như JSON, văn bản, form, multipart hoặc dữ liệu nhị phân. JSON trong ví dụ giữ hàng chỉ là một lựa chọn mã hóa; HTTP không mặc định body là JSON.
+The **message body** is a sequence of bytes structured according to the protocol's message framing. In APIs, the body typically carries a **representation** such as JSON, text, form data, multipart, or binary data. JSON in the reservation example is just one encoding choice; HTTP does not default bodies to JSON.
 
-### 5.1. Body có thể có, rỗng, hoặc không tồn tại
+### 5.1. A Body Can Be Present, Empty, or Absent
 
-| Trường hợp | Ví dụ | Cách hiểu |
+| Case | Example | Interpretation |
 | --- | --- | --- |
-| Request có body JSON | `POST` kèm `{"quantity":2}` | Dữ liệu thực sự được gửi để xử lý |
-| Request không có body | `GET /v1/inventory/SKU-101` | Client chỉ định tài nguyên và các trường điều khiển khác |
-| Body có độ dài 0 byte | Thông điệp hợp lệ với body rỗng | Không có byte nội dung; tùy API có thể là request hợp lệ hoặc sai |
-| Body chứa JSON `null` | Chuỗi byte `null` | **Có body** và giá trị JSON là null; không đồng nghĩa body rỗng |
-| Body chứa JSON `{}` | Chuỗi byte `{}` | Có một JSON object rỗng; schema có thể cho phép hoặc từ chối |
+| Request with JSON body | `POST` with `{"quantity":2}` | Actual data sent for processing |
+| Request without a body | `GET /v1/inventory/SKU-101` | Client specifies resource and other control fields |
+| Body of 0 bytes | Valid message with an empty body | Zero content bytes; depending on the API, valid or invalid |
+| Body containing JSON `null` | Byte sequence `null` | **Has a body** whose JSON value is null; not equivalent to an empty body |
+| Body containing JSON `{}` | Byte sequence `{}` | Has an empty JSON object; schema may allow or reject it |
 
-Ba giá trị **“không gửi body”**, **body 0 byte** và **JSON `null`/`{}`** có thể dẫn tới kết quả xử lý khác nhau. Hợp đồng API phải quy định trường bắt buộc, giá trị null, mảng rỗng, giá trị mặc định và kiểu dữ liệu thay vì để client đoán.
+The three cases—**"no body sent"**, **0-byte body**, and **JSON `null`/`{}`**—can lead to different processing outcomes. The API contract must specify required fields, nullability, empty arrays, defaults, and data types rather than leaving clients to guess.
 
-Không phải tất cả method đều cần body: `GET` thường không có request body; nội dung trong body của `GET` không có ngữ nghĩa được chấp nhận chung trong HTTP và một số trung gian có thể từ chối. `POST`/`PUT` thường mang representation nhưng không có quy định “luôn bắt buộc” cho mọi endpoint. Với `DELETE`, không nên dựa vào body mang ngữ nghĩa chưa được cả hai bên và các trung gian hỗ trợ.
+Not every method needs a body: `GET` normally has no request body; content in a `GET` body has no universally accepted HTTP semantics and some intermediaries may reject it. `POST`/`PUT` typically carry representations, though there is no rule making them "always mandatory" for every endpoint. For `DELETE`, do not rely on a body carrying semantics not supported by both sides and intermediaries.
 
-### 5.2. Schema body quyết định tính đúng đắn nghiệp vụ
+### 5.2. Body Schema Determines Business Correctness
 
-Ví dụ body giữ hàng:
+Example reservation body:
 
 ```json
 {
@@ -252,35 +252,35 @@ Ví dụ body giữ hàng:
 }
 ```
 
-Hợp đồng cần giải thích:
+The contract needs to explain:
 
-- `externalOrderId` là mã của hệ thống bán hàng, có duy nhất theo tenant/cửa hàng hay toàn hệ thống?
-- `warehouseId` phải là kho mà caller được phép sử dụng?
-- `items` có thể rỗng không, số lượng dòng tối đa là bao nhiêu?
-- `quantity` là số nguyên dương hay số thập phân, đơn vị được hiểu là gì?
-- Nếu body thêm trường không được biết, provider bỏ qua hay báo lỗi?
-- Một request giữ hàng có xử lý **all-or-nothing** hay cho phép thành công một phần?
+- Is `externalOrderId` the sales system's ID, and is it unique per tenant/store or globally?
+- Must `warehouseId` be a warehouse the caller is authorized to use?
+- Can `items` be empty, and what is the maximum number of line items?
+- Is `quantity` a positive integer or decimal, and what is the unit?
+- If the body includes unknown fields, does the provider ignore them or return an error?
+- Is a reservation request processed **all-or-nothing** or allowed to succeed partially?
 
-HTTP có thể chuyển đúng byte JSON nhưng **nghĩa của dữ liệu vẫn sai** nếu provider và consumer không thống nhất đơn vị hoặc quy tắc. Đó là lý do tài liệu hóa schema chỉ là một phần của hợp đồng API.
+HTTP can faithfully deliver exact JSON bytes while **the meaning of the data is still wrong** if provider and consumer disagree on units or rules. That is why documenting the schema is only one part of an API contract.
 
-### 5.3. Byte, encoding và framing
+### 5.3. Bytes, Encoding, and Framing
 
-Body là byte; để giải mã đúng cần hiểu media type và các quy tắc liên quan. Chẳng hạn:
+A body consists of bytes; decoding it properly requires knowing its media type and related rules. For instance:
 
 ```http
 Content-Type: application/json
 Content-Encoding: gzip
 ```
 
-Trong ví dụ này, nội dung JSON đã được nén bằng gzip ở tầng representation và phía nhận cần giải nén đúng trước khi phân tích JSON. `Content-Encoding` khác `Content-Type`: một trường chỉ cách mã hóa bổ sung, trường còn lại chỉ media type.
+In this example, the JSON content has been gzip-compressed at the representation layer, and the receiver must decompress it properly before parsing JSON. `Content-Encoding` differs from `Content-Type`: one indicates additional encoding applied to the representation, while the other indicates the media type.
 
-Với HTTP/1.1, framing có thể sử dụng `Content-Length` hoặc `Transfer-Encoding: chunked` theo quy tắc HTTP. **Không được gửi kết hợp mâu thuẫn** các thông tin framing này; việc các tầng trung gian phân tích khác nhau có thể gây lỗi nghiêm trọng. Với HTTP/2 và HTTP/3, thông điệp được truyền qua các frame của giao thức tương ứng, **không dùng `Transfer-Encoding: chunked` như HTTP/1.1**.
+In HTTP/1.1, framing can use `Content-Length` or `Transfer-Encoding: chunked` per HTTP rules. **Do not send conflicting combinations** of framing headers; differing interpretations across intermediate layers can cause serious bugs. In HTTP/2 and HTTP/3, messages are carried over protocol frames, **without HTTP/1.1's `Transfer-Encoding: chunked`**.
 
-Thư viện HTTP thường tự thiết lập framing và encoding cần thiết. Người phát triển API nên tập trung schema, dung lượng dữ liệu, giới hạn size, nén và kiểm tra body; tránh tự tính `Content-Length` sai khi body chứa ký tự Unicode hoặc khi đã nén.
+HTTP libraries usually set framing and encoding automatically. API developers should focus on schema, payload volume, size limits, compression, and body validation; avoid manually miscalculating `Content-Length` when bodies contain Unicode characters or compression.
 
-### 5.4. Body request và body response là hai chiều khác nhau
+### 5.4. Request Body and Response Body Are Two Different Directions
 
-Response của một lời gọi thành công có thể là:
+A response to a successful call might be:
 
 ```http
 HTTP/1.1 201 Created
@@ -295,80 +295,80 @@ Cache-Control: no-store
 }
 ```
 
-Ở **request**, body mô tả dữ liệu client cung cấp. Ở **response**, body mô tả kết quả/representation server trả về; hai body **không buộc cùng schema**. Phần đầu response HTTP/1.1 có **status line** (`HTTP/1.1 201 Created`) thay vì method và request target. Response cũng có headers và có thể có body.
+In the **request**, the body describes data provided by the client. In the **response**, the body describes the outcome/representation returned by the server; the two bodies **do not have to share the same schema**. The start of an HTTP/1.1 response has a **status line** (`HTTP/1.1 201 Created`) instead of a method and request target. A response also has headers and may have a body.
 
-Ví dụ `204 No Content` là thành công nhưng **không có response body**. Response cho `HEAD` cũng không mang body; một client cố parse mọi response thành JSON sẽ lỗi dù giao thức được tuân thủ.
+For example, `204 No Content` indicates success **without a response body**. Responses to `HEAD` also carry no body; a client that blindly tries to parse every response as JSON will fail even when the protocol is strictly followed.
 
-## 6. Các phần phối hợp để hình thành hợp đồng API
+## 6. How the Parts Work Together to Form an API Contract
 
-Ta xem đường đi logic của một request giữ hàng:
+Let us trace the logical path of a reservation request:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Client bán hàng
+    participant C as Sales Client
     participant G as Gateway
-    participant W as API kho
+    participant W as Warehouse API
     participant D as Database
     C->>G: POST /v1/reservations?channel=web
     Note over C,G: Headers: Authorization, Content-Type, Idempotency-Key
-    Note over C,G: Body: mã đơn, kho, SKU, quantity
-    G->>W: Chuyển request theo method + target + chính sách
-    W->>W: Kiểm tra quyền và schema body
-    W->>D: Lưu yêu cầu giữ hàng
-    D-->>W: Kết quả
+    Note over C,G: Body: order ID, warehouse, SKU, quantity
+    G->>W: Forward request by method + target + policy
+    W->>W: Check permissions and body schema
+    W->>D: Save reservation request
+    D-->>W: Result
     W-->>G: 201 Created + Location + JSON
     G-->>C: Response
 ```
 
-Từ góc nhìn consumer, từng phần có một mục đích kiểm chứng riêng:
+From the consumer's perspective, each part serves a distinct verification purpose:
 
-| Nếu thay đổi... | Hậu quả có thể xảy ra | Cách phân tích |
+| If You Change... | Potential Consequence | How to Analyze |
 | --- | --- | --- |
-| `POST` thành `GET` | Ý định đổi từ tạo/xử lý sang đọc; route có thể không hỗ trợ | Kiểm tra method đúng hợp đồng và `405 Method Not Allowed` khi phù hợp |
-| `/v1/reservations` thành `/v1/reservation` | Request nhắm route khác; có thể trả `404` | Kiểm tra request target và route |
-| `?channel=web` thành `?channel=partner` | Metadata của nghiệp vụ/phân loại nguồn có thể thay | Xem hợp đồng định nghĩa query và quyền liên quan |
-| Bỏ `Authorization` | Caller chưa cung cấp credential theo cơ chế dùng | Có thể nhận `401 Unauthorized` |
-| Gửi `Content-Type: text/plain` nhưng body JSON | Server có thể không chấp nhận media type được công bố | Có thể nhận `415 Unsupported Media Type` |
-| Bỏ `warehouseId` trong body | Không còn đủ dữ liệu để kiểm tra/quyết định kho | Lỗi validation theo hợp đồng, chẳng hạn `422` |
-| Dùng `quantity: -2` | Body có thể là JSON hợp cú pháp nhưng vi phạm nghiệp vụ | Lỗi validation/nghiệp vụ và không tạo giữ hàng |
-| Gửi lại `POST` sau timeout | Có thể tạo bản ghi thứ hai nếu provider không chống trùng | Dùng idempotency theo cam kết hoặc tra cứu kết quả |
+| `POST` to `GET` | Intent changes from create/process to read; route may not support it | Check method against contract and `405 Method Not Allowed` when appropriate |
+| `/v1/reservations` to `/v1/reservation` | Request hits a different route; may return `404` | Check request target and routing |
+| `?channel=web` to `?channel=partner` | Business metadata/source classification may change | Review how the contract defines query parameters and related permissions |
+| Omit `Authorization` | Caller has not supplied credentials per the mechanism used | May receive `401 Unauthorized` |
+| Send `Content-Type: text/plain` with JSON body | Server may reject the declared media type | May receive `415 Unsupported Media Type` |
+| Omit `warehouseId` in body | Insufficient data to validate/select the warehouse | Validation error per contract, e.g., `422` |
+| Use `quantity: -2` | Body may be syntactically valid JSON yet violate business rules | Validation/business error; no reservation created |
+| Retry `POST` after a timeout | May create a duplicate record if the provider lacks deduplication | Use agreed idempotency or look up the result |
 
-**Không thể chỉ nhìn một trường để khẳng định toàn bộ hành vi.** Ví dụ, `Content-Type: application/json` không chứng minh body hợp lệ; `Authorization` không chứng minh người gọi có quyền tại kho đích; method `POST` không chứng minh server đã tạo thành công.
+**You cannot look at just one field to assert overall behavior.** For example, `Content-Type: application/json` does not prove the body is valid; `Authorization` does not prove the caller has permission on the target warehouse; the `POST` method does not prove the server succeeded in creating the resource.
 
-## 7. Những nhầm lẫn cần tránh khi thiết kế tích hợp
+## 7. Mistakes to Avoid When Designing Integrations
 
-### Nhầm 1 — “Method là tên endpoint”
+### Mistake 1 — "The method is the endpoint name"
 
-Sai. Method biểu diễn hành động HTTP, còn endpoint mô tả điểm truy cập/route và hợp đồng tương ứng. `GET /v1/reservations` khác `POST /v1/reservations` dù cùng path.
+False. The method represents the HTTP action, whereas the endpoint describes the access point/route and its corresponding contract. `GET /v1/reservations` differs from `POST /v1/reservations` even on the same path.
 
-### Nhầm 2 — “Request target là toàn bộ URL”
+### Mistake 2 — "The request target is the entire URL"
 
-Không luôn đúng. Trong HTTP/1.1 origin-form, target thường chỉ có path và query; authority nằm ở `Host`. HTTP/2/3 truyền các giá trị qua pseudo-headers. Cần hiểu định dạng cụ thể khi đọc log hoặc proxy.
+Not always true. In HTTP/1.1 origin-form, the target usually has only the path and query; the authority lives in `Host`. HTTP/2 and HTTP/3 pass these values through pseudo-headers. You must understand the specific format when reading logs or proxy traces.
 
-### Nhầm 3 — “Mọi thứ sau dấu ? đều là header”
+### Mistake 3 — "Everything after ? is a header"
 
-Sai. `?status=reserved` là **query của URI**, không phải header. Header xuất hiện dưới dạng trường riêng. Chúng có vị trí, cách mã hóa và tác động lên cache/log khác nhau.
+False. `?status=reserved` is the **URI query**, not a header. Headers appear as separate fields. They differ in placement, encoding, and impact on caching/logging.
 
-### Nhầm 4 — “Content-Type: application/json nghĩa là server phải trả JSON”
+### Mistake 4 — "Content-Type: application/json means the server must return JSON"
 
-Sai. `Content-Type` của request nói media type của **body đang gửi**. `Accept` là cơ chế để client mô tả media type **mong nhận**. Response thực tế còn tùy server và mã status.
+False. A request's `Content-Type` states the media type of the **body being sent**. `Accept` is the mechanism for the client to declare the media type it **wishes to receive**. The actual response still depends on the server and status code.
 
-### Nhầm 5 — “Không có body thì request sai”
+### Mistake 5 — "A request without a body is invalid"
 
-Sai. Nhiều lời gọi `GET`, `HEAD`, `DELETE` hợp lệ không có body. Ngược lại, `POST` với body rỗng có thể hợp lệ hoặc không theo hợp đồng endpoint.
+False. Many valid `GET`, `HEAD`, and `DELETE` calls have no body. Conversely, `POST` with an empty body may be valid or invalid depending on the endpoint contract.
 
-### Nhầm 6 — “Đã có JSON đúng cú pháp nghĩa là đã đúng hợp đồng”
+### Mistake 6 — "Syntactically valid JSON means contract-compliant"
 
-Sai. JSON đúng cú pháp vẫn có thể thiếu trường, sai loại dữ liệu, vượt giới hạn hoặc vi phạm quyền và quy tắc nghiệp vụ. Validator/schema và server phải kiểm tra các ràng buộc đó.
+False. Syntactically valid JSON can still miss fields, have wrong types, exceed limits, or violate permissions and business rules. Validators/schemas and the server must enforce those constraints.
 
-### Nhầm 7 — “Timeout nghĩa là POST chắc chắn chưa được thực thi”
+### Mistake 7 — "A timeout means the POST definitely did not execute"
 
-Sai. Client có thể timeout **sau khi server đã ghi thành công nhưng response bị mất**. Không retry thao tác có side effect một cách mù quáng; cần chiến lược idempotency hoặc đối soát đã thống nhất.
+False. A client can time out **after the server has committed successfully and the response was lost**. Do not blindly retry operations with side effects; use an agreed idempotency or reconciliation strategy.
 
-## 8. Thực hành với thông điệp HTTP
+## 8. Practice with an HTTP Message
 
-Cho request:
+Given the request:
 
 ```http
 PATCH /v1/reservations/res_8472?notify=false HTTP/1.1
@@ -378,22 +378,22 @@ Content-Type: application/merge-patch+json
 Accept: application/json
 If-Match: "res-v3"
 
-{"note":"Khách yêu cầu giao buổi chiều"}
+{"note":"Customer requested afternoon delivery"}
 ```
 
-Giả sử hợp đồng hỗ trợ `PATCH` với JSON Merge Patch (RFC 7396) và trường `note`. Hãy phân loại:
+Assume the contract supports `PATCH` with JSON Merge Patch (RFC 7396) and the `note` field. Identify:
 
-1. **Method là gì?** — `PATCH`; yêu cầu cập nhật một phần tài nguyên theo quy tắc của API.
-2. **Request target là gì?** — `/v1/reservations/res_8472?notify=false`; path định danh bản giữ hàng, query là tham số `notify` theo hợp đồng.
-3. **Header nào mô tả body đang gửi?** — `Content-Type: application/merge-patch+json`.
-4. **Header nào mô tả kiểu response mong nhận?** — `Accept: application/json`.
-5. **Body nằm ở đâu, chứa gì?** — Khối JSON sau dòng trống, cập nhật trường `note`.
-6. **Header nào hỗ trợ tránh ghi đè thay đổi mới của người khác?** — `If-Match: "res-v3"`; nếu ETag không còn phù hợp, server có thể trả `412 Precondition Failed`.
-7. **Nếu client chuyển `notify=false` vào body mà không sửa hợp đồng, kết quả có tương đương không?** — Không có bảo đảm; server đang đọc tham số từ query, còn schema body có thể từ chối trường lạ hoặc hiểu nội dung khác.
+1. **What is the method?** — `PATCH`; requests a partial update of the resource according to the API's rules.
+2. **What is the request target?** — `/v1/reservations/res_8472?notify=false`; the path identifies the reservation record, and the query carries the `notify` parameter per contract.
+3. **Which header describes the body being sent?** — `Content-Type: application/merge-patch+json`.
+4. **Which header describes the desired response type?** — `Accept: application/json`.
+5. **Where is the body, and what does it contain?** — The JSON block after the blank line, updating the `note` field.
+6. **Which header helps prevent overwriting recent changes by others?** — `If-Match: "res-v3"`; if the ETag no longer matches, the server can return `412 Precondition Failed`.
+7. **If the client moves `notify=false` into the body without updating the contract, is the result equivalent?** — No guarantee; the server reads the parameter from the query, while the body schema might reject unknown fields or interpret the content differently.
 
-### Ví dụ thao tác với công cụ HTTP
+### Example Using an HTTP Tool
 
-Khi kiểm tra thực tế, có thể dùng `curl` để quan sát method, request target, headers và body theo cùng một cách có hệ thống. Lệnh sau **chỉ là minh họa cú pháp**, tên miền `.example` không phải API để gọi thật:
+During practical testing, `curl` can be used to systematically observe method, request target, headers, and body. The following command is **for syntax illustration only**; the `.example` domain is not a live API to call:
 
 ```bash
 curl --include --request POST \
@@ -404,24 +404,24 @@ curl --include --request POST \
   --data '{"externalOrderId":"order-demo-1","warehouseId":"WH-HCM","items":[{"sku":"SKU-101","quantity":2}]}'
 ```
 
-Lệnh không có `Authorization` nên nếu API thật yêu cầu đăng nhập, nó có thể trả lỗi xác thực. Khi thử với credential thật, không đưa token lên terminal history, log chia sẻ hoặc báo cáo học tập. Đối với request có tác dụng phụ, chỉ chạy trên môi trường và dữ liệu được phép thử.
+The command omits `Authorization`, so if a real API requires authentication, it may return an authentication error. When testing with real credentials, do not put tokens into terminal history, shared logs, or study reports. For requests with side effects, run only against permitted test environments and test data.
 
-## 9. Checklist khi đọc hoặc viết một endpoint mới
+## 9. Checklist When Reading or Writing a New Endpoint
 
-Trước khi công bố hợp đồng API, kiểm tra từng phần:
+Before publishing an API contract, verify each part:
 
-| Phần | Câu hỏi cần được trả lời |
+| Part | Questions That Must Be Answered |
 | --- | --- |
-| **Method** | Hành động là đọc, tạo, thay thế, cập nhật phần hay xóa? Có safe/idempotent không? |
-| **Request target** | Path/ID/query định nghĩa gì? Mã hóa ký tự ra sao? Có version và phân trang không? |
-| **Headers** | Cần xác thực gì, kiểm soát cache/idempotency/phiên bản ra sao, `Content-Type` và `Accept` hỗ trợ những giá trị nào? |
-| **Message body** | Có bắt buộc không? Schema, giới hạn, null/empty, kiểu số, đơn vị, trường không nhận diện và quy tắc validation thế nào? |
-| **Response tương ứng** | Status, headers, body thành công/lỗi ra sao; `204` hoặc `HEAD` có body không? |
-| **Lỗi mạng và retry** | Timeout/không nhận response thì consumer tra cứu hoặc gửi lại theo cơ chế nào? |
-| **Bảo mật, hiệu năng, tương thích** | Đúng quyền tài nguyên, giới hạn header/body, pagination và khả năng tiếp tục hỗ trợ client cũ thế nào? |
+| **Method** | Is the action read, create, replace, partial update, or delete? Is it safe/idempotent? |
+| **Request target** | What do path/ID/query define? How are characters encoded? Are versioning and pagination covered? |
+| **Headers** | What authentication is needed, how are caching/idempotency/versions controlled, and which `Content-Type` and `Accept` values are supported? |
+| **Message body** | Is it required? What are the schema, limits, null/empty rules, numeric types, units, unknown fields, and validation rules? |
+| **Corresponding response** | What are the status, headers, and success/error bodies; do `204` or `HEAD` have a body? |
+| **Network errors and retries** | On timeout or lost response, how does the consumer look up status or safely retry? |
+| **Security, performance, compatibility** | How are resource permissions, header/body size limits, pagination, and backwards compatibility for older clients handled? |
 
-## Ghi nhớ
+## Key Takeaways
 
-**Method = muốn làm gì. Request target = nhắm tới đâu. Headers = thông tin điều khiển và siêu dữ liệu. Message body = dữ liệu nội dung được truyền (nếu có).** Trong HTTP/1.1, method và request target nằm ở request line, headers đứng trước dòng trống, còn body đứng sau; HTTP/2 và HTTP/3 biểu diễn khác ở tầng truyền nhưng giữ nguyên ý nghĩa logic.
+**Method = what you want to do. Request target = where you are aiming. Headers = control information and metadata. Message body = payload data transmitted (if any).** In HTTP/1.1, the method and request target are in the request line, headers precede the blank line, and the body follows it; HTTP/2 and HTTP/3 use different wire representations while preserving the same logical meaning.
 
-Khi thiết kế API giữa các hệ thống, cả bốn phần phải cùng tuân một hợp đồng: method đúng ngữ nghĩa, target định danh đúng tài nguyên, headers rõ điều kiện xử lý, body đúng schema nghiệp vụ. Nhờ đó, consumer và provider có thể phân biệt lỗi HTTP, lỗi dữ liệu, lỗi quyền và sự cố mạng, đồng thời thiết kế retry, khả năng tương thích và bảo mật phù hợp với nhu cầu tích hợp.
+When designing APIs between systems, all four parts must follow one unified contract: semantically correct method, accurately identified target resource, clear processing conditions in headers, and business-valid body schema. This enables consumers and providers to distinguish HTTP errors, data errors, permission errors, and network failures, and to design retry, compatibility, and security mechanisms suited to integration needs.

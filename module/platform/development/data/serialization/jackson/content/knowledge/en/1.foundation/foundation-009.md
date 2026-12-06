@@ -1,37 +1,37 @@
-# Khi nào chọn Jackson và khi nào cần công cụ khác
+# When to Choose Jackson and When to Choose Another Tool
 
-Jackson là lựa chọn rất phù hợp khi một ứng dụng Java cần đọc và ghi JSON, đặc biệt trong API HTTP, tích hợp dịch vụ và xử lý dữ liệu trao đổi giữa các hệ thống. Tuy vậy, không nên chọn thư viện chỉ vì nó phổ biến hoặc đã có sẵn trong dự án. Hãy bắt đầu từ định dạng dữ liệu, cấu trúc hợp đồng, kích thước dữ liệu, ngôn ngữ đang dùng và mức độ kiểm soát cần thiết.
+Jackson is a strong fit when a Java application needs to read and write JSON, particularly in HTTP APIs, service integrations, and inter-system data exchange. However, you should not pick a library solely because it is popular or already present in a project. Start from the data format, contract structure, data size, programming language in use, and the level of control required.
 
-Quy tắc thực tế là: **chọn Jackson làm mặc định cho JSON trong ứng dụng Java nếu hệ sinh thái hiện tại đã hỗ trợ tốt; chuyển sang công cụ khác khi công cụ đó giải quyết một yêu cầu cụ thể tốt hơn.**
+A practical rule is: **choose Jackson as the default for JSON in Java applications when the existing ecosystem supports it well; switch to another tool when that tool solves a specific requirement better.**
 
-## 1. Bảng quyết định nhanh
+## 1. Quick Decision Table
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Commonly Suitable Choice | Reason |
 |---|---|---|
-| REST API Java nhận và trả JSON, ánh xạ JSON vào DTO | Jackson Databind | Tích hợp tốt với hệ sinh thái Java và Spring, hỗ trợ annotation, module và kiểu dữ liệu phong phú |
-| JSON có cấu trúc thay đổi theo từng bản tin | Jackson Tree Model hoặc JSON-P | Có thể duyệt cây dữ liệu hoặc thao tác JSON mà không cần định nghĩa trước toàn bộ DTO |
-| Đọc hoặc ghi JSON rất lớn theo từng phần | Jackson Streaming API hoặc JSON-P Streaming | Xử lý tuần tự từng token, tránh giữ cả cây dữ liệu lớn trong bộ nhớ |
-| Ứng dụng Kotlin cần serialization theo kiểu Kotlin, đa nền tảng | kotlinx.serialization | Sinh serializer theo compiler plugin, hỗ trợ Kotlin multiplatform và mô hình Kotlin |
-| Ứng dụng cần thư viện JSON gọn, API đơn giản | Gson hoặc Moshi | Có thể đáp ứng tốt các trường hợp JSON cơ bản; Moshi thường phù hợp với hệ sinh thái Kotlin/Android |
-| Cần chuẩn Jakarta để giảm phụ thuộc vào một nhà cung cấp | JSON-B hoặc JSON-P | API chuẩn hóa trong hệ sinh thái Jakarta |
-| Dữ liệu trao đổi cần schema rõ ràng, payload gọn và tương thích phiên bản nghiêm ngặt | Protocol Buffers hoặc Avro | Có schema, quy tắc tương thích và biểu diễn nhị phân hiệu quả |
-| Cần XML có ràng buộc schema, namespace hoặc mapping nghiệp vụ phức tạp | JAXB hoặc StAX; đôi khi Jackson XML | Công cụ XML chuyên biệt có thể biểu đạt đầy đủ hơn các đặc điểm của XML |
-| Cần đọc/ghi CSV | Apache Commons CSV hoặc OpenCSV | Xử lý delimiter, quote, escape và record theo đúng ngữ nghĩa CSV |
-| Cần đọc/ghi YAML | Jackson YAML hoặc SnakeYAML | Chọn theo nhu cầu mapping đối tượng hay thao tác trực tiếp với cấu trúc YAML |
-| Chuyển đổi giữa hai mô hình Java trong cùng ứng dụng | MapStruct hoặc mapping thủ công | Đây là bài toán object-to-object mapping, không phải serialization |
-| Muốn lưu object Java tùy ý thành luồng byte để nhận lại sau này | Thiết kế định dạng lưu trữ rõ ràng; tránh Java native serialization | Serialization nhị phân gắn chặt với lớp Java và có rủi ro bảo mật khi đọc dữ liệu không tin cậy |
+| Java REST API receiving/returning JSON, mapping JSON to DTOs | Jackson Databind | Integrates well with Java and Spring ecosystems; supports rich annotations, modules, and data types |
+| JSON whose structure varies per message | Jackson Tree Model or JSON-P | Allows traversing a data tree or manipulating JSON without defining every DTO upfront |
+| Reading or writing very large JSON incrementally | Jackson Streaming API or JSON-P Streaming | Processes tokens sequentially, avoiding holding large data trees in memory |
+| Kotlin application needing Kotlin-idiomatic, multiplatform serialization | kotlinx.serialization | Generates serializers via compiler plugin; supports Kotlin multiplatform and Kotlin models |
+| Application needing a compact JSON library with a simple API | Gson or Moshi | Handles basic JSON cases well; Moshi often fits Kotlin/Android ecosystems |
+| Need Jakarta standards to reduce vendor lock-in | JSON-B or JSON-P | Standardized APIs within the Jakarta ecosystem |
+| Exchange data needing explicit schemas, compact payloads, and strict version compatibility | Protocol Buffers or Avro | Provides schemas, compatibility rules, and efficient binary representations |
+| Need XML with strict schemas, namespaces, or complex business mapping | JAXB or StAX; sometimes Jackson XML | Specialized XML tools more completely express XML-specific features |
+| Need to read/write CSV | Apache Commons CSV or OpenCSV | Handles delimiters, quotes, escaping, and records with proper CSV semantics |
+| Need to read/write YAML | Jackson YAML or SnakeYAML | Choose based on object-mapping needs vs. direct manipulation of YAML structures |
+| Converting between two Java models within the same application | MapStruct or manual mapping | This is an object-to-object mapping problem, not serialization |
+| Persisting arbitrary Java objects as byte streams for later retrieval | Design an explicit storage format; avoid Java native serialization | Binary serialization is tightly coupled to Java classes and carries security risks with untrusted input |
 
-Bảng trên là điểm bắt đầu. Một dự án có thể dùng nhiều công cụ: Jackson cho REST API, Protocol Buffers cho giao tiếp nội bộ tốc độ cao và Apache Commons CSV cho chức năng import/export.
+The table above is a starting point. One project can use multiple tools: Jackson for REST APIs, Protocol Buffers for high-speed internal communication, and Apache Commons CSV for import/export features.
 
-## 2. Khi nào Jackson là lựa chọn tốt?
+## 2. When Is Jackson a Good Choice?
 
-### 2.1. Ứng dụng Java trao đổi JSON qua HTTP
+### 2.1. Java applications exchanging JSON over HTTP
 
-Jackson đặc biệt phù hợp khi backend nhận JSON từ client và trả JSON cho client. Mô hình phổ biến là ánh xạ request vào DTO, kiểm tra dữ liệu, xử lý nghiệp vụ rồi ánh xạ response DTO thành JSON.
+Jackson is especially well suited when a backend receives JSON from clients and returns JSON to clients. The common pattern is mapping requests to DTOs, validating data, executing business logic, and mapping response DTOs to JSON.
 
-Trong Spring MVC và Spring WebFlux, Jackson thường được tích hợp thông qua HTTP message converter hoặc codec khi dependency phù hợp có mặt trên classpath. Điều này giúp controller tập trung vào request, response và nghiệp vụ thay vì tự gọi parser ở từng endpoint.
+In Spring MVC and Spring WebFlux, Jackson is typically integrated via HTTP message converters or codecs when the appropriate dependencies are on the classpath. This lets controllers focus on requests, responses, and business logic instead of calling a parser in every endpoint.
 
-Ví dụ một request DTO:
+Example request DTO:
 
 ~~~java
 import java.time.Instant;
@@ -44,11 +44,11 @@ public record CreateOrderRequest(
 ) {}
 ~~~
 
-Jackson có thể ánh xạ JSON thành record và ngược lại. Với các kiểu ngày giờ của Java, ứng dụng cần module hỗ trợ tương ứng, thường là jackson-datatype-jsr310 với JavaTimeModule trong Jackson 2. Khi dùng Spring Boot, nên ưu tiên dependency management và cấu hình ObjectMapper do Spring Boot cung cấp trước khi tự tạo một bộ cấu hình riêng.
+Jackson can map JSON into records and back. For Java date/time types, the application needs the corresponding support module, typically `jackson-datatype-jsr310` with `JavaTimeModule` in Jackson 2. When using Spring Boot, prefer Spring Boot's dependency management and `ObjectMapper` auto-configuration before writing your own separate configuration.
 
-### 2.2. Cần ánh xạ JSON vào DTO một cách linh hoạt
+### 2.2. Flexible mapping of JSON into DTOs
 
-Jackson Databind phù hợp khi cấu trúc JSON đã được mô hình hóa thành class, record hoặc DTO. Annotation giúp điều chỉnh tên field, định dạng, thuộc tính bị bỏ qua và cách xử lý các trường hợp đặc biệt.
+Jackson Databind fits well when JSON structures are modeled as classes, records, or DTOs. Annotations adjust field names, formatting, ignored properties, and special-case handling.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -66,21 +66,21 @@ public record CustomerResponse(
 }
 ~~~
 
-Các khả năng như custom serializer, custom deserializer, mix-in annotation và module hữu ích khi hợp đồng JSON có quy tắc đặc thù hoặc cần tích hợp kiểu dữ liệu từ thư viện khác.
+Capabilities such as custom serializers, custom deserializers, mix-in annotations, and modules are helpful when JSON contracts have specialized rules or must integrate third-party data types.
 
-Tuy nhiên, annotation không thay thế thiết kế DTO. Không nên để mọi quy tắc nghiệp vụ, kiểm tra quyền truy cập hoặc chuyển đổi dữ liệu phức tạp nằm trong serializer. Serializer nên tập trung vào biểu diễn dữ liệu.
+However, annotations do not replace DTO design. Do not put business rules, access-control checks, or complex data transformations inside serializers. Serializers should focus on data representation.
 
-### 2.3. Cần cả ba cách tiếp cận: object, tree và streaming
+### 2.3. Needing all three approaches: object, tree, and streaming
 
-Jackson không chỉ có một cách xử lý JSON. Có ba mô hình chính, phù hợp với ba dạng vấn đề khác nhau.
+Jackson does not have just one way to handle JSON. There are three primary models, suited to three different problem shapes.
 
-| Mô hình | Cách làm | Khi nên dùng |
+| Model | Approach | When to Use |
 |---|---|---|
-| Databind | Ánh xạ JSON trực tiếp vào Java object và ngược lại | Cấu trúc dữ liệu ổn định, đã có DTO |
-| Tree Model | Đọc JSON thành cây JsonNode rồi truy cập từng node | Cấu trúc không hoàn toàn cố định, chỉ cần một số trường hoặc cần biến đổi có điều kiện |
-| Streaming API | Đọc/ghi token tuần tự bằng JsonParser và JsonGenerator | File lớn, dữ liệu liên tục hoặc cần kiểm soát bộ nhớ |
+| Databind | Maps JSON directly to Java objects and back | Stable data structure with existing DTOs |
+| Tree Model | Reads JSON into a `JsonNode` tree and accesses individual nodes | Structure not completely fixed, only certain fields needed, or conditional transformations required |
+| Streaming API | Reads/writes tokens sequentially via `JsonParser` and `JsonGenerator` | Large files, continuous streams, or memory-constrained processing |
 
-Ví dụ Tree Model:
+Tree Model example:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -97,113 +97,113 @@ if (!statusNode.isMissingNode()) {
 }
 ~~~
 
-Tree Model tiện khi một webhook có nhiều phiên bản payload hoặc chỉ một vài thuộc tính cần được trích xuất. Dùng path giúp tránh lỗi null khi một node không tồn tại, nhưng vẫn cần kiểm tra kiểu và giá trị trước khi dùng dữ liệu cho nghiệp vụ.
+The Tree Model is handy when a webhook has multiple payload versions or only a few properties need to be extracted. Using `path` avoids null errors when a node does not exist, though you still need to check type and value before using data in business logic.
 
-Streaming API phù hợp hơn khi xử lý một file JSON lớn đến mức không muốn tạo toàn bộ object graph hoặc JsonNode tree. Parser đọc token theo thứ tự; ứng dụng chỉ giữ lại phần dữ liệu cần thiết. Cách này tiết kiệm bộ nhớ nhưng code thường dài và cần quản lý trạng thái đọc cẩn thận hơn.
+The Streaming API is better suited when processing a JSON file too large to construct a full object graph or `JsonNode` tree. The parser reads tokens in order; the application retains only the needed data. This saves memory, though the code is typically longer and requires more careful read-state management.
 
-### 2.4. Hệ sinh thái hiện tại đã dùng Jackson
+### 2.4. The existing ecosystem already uses Jackson
 
-Nếu dự án Java đã dùng Jackson thông qua Spring Boot, thư viện nội bộ hoặc các dependency khác, tiếp tục dùng Jackson thường giúp giảm số lượng thư viện và cấu hình phải duy trì. Một ObjectMapper được cấu hình thống nhất cũng giúp các endpoint có hành vi JSON nhất quán.
+If a Java project already uses Jackson through Spring Boot, internal libraries, or other dependencies, continuing with Jackson usually reduces the number of libraries and configurations to maintain. A consistently configured `ObjectMapper` also ensures uniform JSON behavior across endpoints.
 
-Đây là lợi thế về vận hành và bảo trì, nhưng không phải lý do để ép mọi định dạng dữ liệu vào Jackson. Ví dụ, việc dùng Jackson để đọc CSV chỉ hợp lý nếu module CSV đáp ứng đúng yêu cầu; nếu cần xử lý CSV chuyên sâu, thư viện chuyên biệt có thể dễ hiểu và ít lỗi hơn.
+This is an operational and maintenance advantage, not a reason to force every data format into Jackson. For example, using Jackson to read CSV only makes sense if the CSV module satisfies requirements; if advanced CSV handling is needed, a dedicated library can be clearer and less error-prone.
 
-## 3. Khi nào nên chọn công cụ khác?
+## 3. When Should You Choose Another Tool?
 
-### 3.1. Gson: JSON đơn giản và nhu cầu mapping cơ bản
+### 3.1. Gson: simple JSON and basic mapping needs
 
-Gson là thư viện JSON của Google, có API tương đối đơn giản để chuyển đổi Java object và JSON. Nó có thể phù hợp với ứng dụng nhỏ, tiện ích độc lập hoặc hệ thống đã sử dụng Gson ổn định.
+Gson is Google's JSON library, offering a relatively simple API for converting Java objects and JSON. It can fit small applications, standalone utilities, or systems already stably using Gson.
 
-Nên cân nhắc Gson khi:
+Consider Gson when:
 
-- Nhu cầu chủ yếu là đọc và ghi JSON cơ bản.
-- Dự án đã chuẩn hóa Gson và không cần các khả năng đặc thù của Jackson.
-- Đội ngũ quen với API của Gson và chi phí chuyển đổi không mang lại lợi ích rõ ràng.
+- Needs are mainly basic JSON reading and writing.
+- The project has standardized on Gson and does not need Jackson-specific capabilities.
+- The team is familiar with Gson's API and switching costs bring no clear benefit.
 
-Nên cân nhắc Jackson khi cần tích hợp sâu với Spring, nhiều module kiểu dữ liệu, streaming, tree model, annotation phong phú hoặc cấu hình chung cho nhiều thành phần.
+Consider Jackson when you need deep Spring integration, rich data-type modules, streaming, tree model, extensive annotations, or shared configuration across multiple components.
 
-Không nên chuyển thư viện chỉ vì một bài benchmark đơn lẻ. Hiệu năng phụ thuộc vào cấu trúc payload, cách cấu hình, kiểu dữ liệu, kích thước dữ liệu và phiên bản thư viện. Nếu hiệu năng là lý do chính, hãy benchmark bằng payload và luồng xử lý thực tế của ứng dụng.
+Do not switch libraries based on a single isolated benchmark. Performance depends on payload shape, configuration, data types, payload sizes, and library versions. If performance is a primary concern, benchmark with your application's actual payloads and processing flows.
 
-### 3.2. Moshi: lựa chọn đáng cân nhắc trong Kotlin và Android
+### 3.2. Moshi: a strong candidate in Kotlin and Android
 
-Moshi là thư viện JSON của Square, thường xuất hiện trong các ứng dụng Android và Kotlin. API của Moshi tập trung vào việc đọc/ghi JSON và có hỗ trợ adapter để tùy chỉnh cách chuyển đổi.
+Moshi is Square's JSON library, commonly found in Android and Kotlin applications. Moshi's API focuses on reading/writing JSON and supports adapters for customizing conversion.
 
-Có thể chọn Moshi khi dự án Android hoặc Kotlin đã dùng Moshi, cần adapter phù hợp với mô hình hiện tại và muốn giữ hệ sinh thái dependency gọn. Với backend Java/Spring đã dùng Jackson, việc thêm Moshi chỉ để xử lý một DTO thông thường thường không tạo ra lợi ích đủ lớn.
+You might choose Moshi when an Android or Kotlin project already uses Moshi, needs adapters fitting existing models, and wants to keep the dependency footprint lean. For a Java/Spring backend already using Jackson, adding Moshi just to handle a regular DTO rarely offers sufficient benefit.
 
-### 3.3. kotlinx.serialization: mô hình Kotlin và đa nền tảng
+### 3.3. kotlinx.serialization: Kotlin models and multiplatform
 
-kotlinx.serialization phù hợp khi Kotlin là ngôn ngữ trung tâm, đặc biệt nếu ứng dụng cần chia sẻ mô hình dữ liệu giữa JVM, Android, JavaScript hoặc Native. Serializer được tạo dựa trên metadata của compiler plugin và annotation của Kotlin.
+kotlinx.serialization fits when Kotlin is the central language, especially if the application shares data models across JVM, Android, JavaScript, or Native. Serializers are generated using Kotlin compiler-plugin metadata and annotations.
 
-Nên cân nhắc thư viện này khi:
+Consider this library when:
 
-- Dự án cần Kotlin multiplatform.
-- Muốn mô hình hóa serialization theo kiểu dữ liệu Kotlin.
-- Cần kiểm soát serializer theo từng kiểu và muốn hạn chế reflection trong các trường hợp được hỗ trợ.
+- The project targets Kotlin Multiplatform.
+- You want serialization modeled around Kotlin's type system.
+- You want per-type serializer control and wish to minimize reflection in supported scenarios.
 
-Jackson vẫn có thể dùng trong ứng dụng Kotlin chạy trên JVM, nhưng kotlinx.serialization thường tự nhiên hơn khi yêu cầu đa nền tảng là trọng tâm. Quyết định cần xét đến các dependency hiện có, kiểu dữ liệu đang dùng và khả năng tương thích với thư viện khác.
+Jackson can still be used in Kotlin applications running on the JVM, though kotlinx.serialization is often more natural when multiplatform support is central. Base your decision on existing dependencies, data types in use, and compatibility with other libraries.
 
-### 3.4. JSON-B và JSON-P: khi cần API chuẩn Jakarta
+### 3.4. JSON-B and JSON-P: when standard Jakarta APIs are required
 
-JSON-B (Jakarta JSON Binding) cung cấp cách binding giữa JSON và Java object theo chuẩn Jakarta. JSON-P (Jakarta JSON Processing) cung cấp API xử lý JSON ở mức thấp hơn, gồm object model và streaming.
+JSON-B (Jakarta JSON Binding) provides binding between JSON and Java objects according to the Jakarta standard. JSON-P (Jakarta JSON Processing) provides lower-level JSON processing APIs, including an object model and streaming.
 
-Hai chuẩn này đáng cân nhắc khi:
+These two standards are worth considering when:
 
-- Ứng dụng Jakarta EE cần giảm phụ thuộc vào API riêng của một thư viện.
-- Hạ tầng hoặc nền tảng triển khai yêu cầu chuẩn Jakarta.
-- Tính di động giữa các runtime Jakarta quan trọng hơn các tính năng riêng của Jackson.
+- A Jakarta EE application needs to reduce coupling to a single vendor's API.
+- Deployment infrastructure or platform standards mandate Jakarta APIs.
+- Portability across Jakarta runtimes matters more than Jackson-specific features.
 
-JSON-B và Jackson giải quyết nhiều nhu cầu giống nhau ở lớp binding, nhưng không có nghĩa là mọi tính năng hoặc annotation của hai bên có thể thay thế trực tiếp cho nhau. JSON-P thích hợp khi cần thao tác JSON theo API chuẩn mà không muốn gắn vào một object mapper cụ thể.
+JSON-B and Jackson address similar needs at the binding layer, though features and annotations are not directly interchangeable one-for-one. JSON-P fits when standard-API JSON manipulation is needed without tying to a specific object mapper.
 
-### 3.5. Protocol Buffers và Avro: khi JSON không còn phù hợp
+### 3.5. Protocol Buffers and Avro: when JSON is no longer suitable
 
-Jackson là công cụ xử lý định dạng dữ liệu; nó không tự tạo ra một hợp đồng nhị phân có schema và quy tắc tương thích phiên bản như Protocol Buffers hoặc Avro.
+Jackson is a data-format processing tool; it does not by itself create a binary contract with schemas and version compatibility rules like Protocol Buffers or Avro.
 
-Hãy cân nhắc Protocol Buffers khi:
+Consider Protocol Buffers when:
 
-- Các dịch vụ cần giao tiếp hiệu quả với payload nhị phân.
-- Hợp đồng API cần được định nghĩa bằng schema.
-- Muốn sinh code cho nhiều ngôn ngữ.
-- Cần quản lý việc thêm, bỏ hoặc thay đổi field theo quy tắc tương thích.
+- Services need efficient communication with binary payloads.
+- API contracts should be formally defined via schemas.
+- Code generation across multiple languages is desired.
+- Adding, removing, or changing fields must follow strict compatibility rules.
 
-Avro thường phù hợp trong hệ sinh thái dữ liệu lớn và event streaming, nơi schema có thể được quản lý tập trung và reader/writer schema có vai trò quan trọng.
+Avro is often suitable in big-data and event-streaming ecosystems where schemas can be centrally managed and reader/writer schemas play a major role.
 
-Các định dạng này có chi phí về schema, code generation, tooling và khả năng debug. JSON thường dễ đọc trực tiếp hơn và thuận tiện cho API công khai, tích hợp thủ công hoặc hệ thống cần tính linh hoạt cao. Chọn binary format khi yêu cầu về kích thước, tốc độ, schema hoặc tương thích hợp đồng đủ rõ ràng.
+These formats carry costs in schemas, code generation, tooling, and debuggability. JSON is typically easier to inspect directly and convenient for public APIs, manual integration, or systems needing high flexibility. Choose binary formats when requirements for payload size, speed, schemas, or contract compatibility are clear.
 
-### 3.6. XML: JAXB, StAX hoặc Jackson XML
+### 3.6. XML: JAXB, StAX, or Jackson XML
 
-XML có các đặc điểm mà JSON không có, chẳng hạn namespace, attribute, mixed content, schema và cấu trúc tài liệu. Vì vậy, chọn công cụ XML cần dựa vào dạng XML thực tế.
+XML has features JSON lacks, such as namespaces, attributes, mixed content, schemas, and document structure. Consequently, choosing an XML tool should be driven by the actual XML shape.
 
-- **JAXB (Jakarta XML Binding):** phù hợp khi cần binding XML với Java class, đặc biệt trong hệ thống dùng XSD và các mô hình XML đã được định nghĩa.
-- **StAX:** phù hợp khi cần đọc hoặc ghi XML theo luồng, kiểm soát từng event và xử lý tài liệu lớn.
-- **Jackson XML:** thuận tiện khi dự án đã dùng Jackson và cấu trúc XML tương đối phù hợp với cách ánh xạ object của Jackson.
+- **JAXB (Jakarta XML Binding):** suitable when binding XML to Java classes, especially in systems using XSDs and predefined XML models.
+- **StAX:** suitable when reading or writing XML sequentially, controlling events, and processing large documents.
+- **Jackson XML:** convenient when a project already uses Jackson and the XML structure maps reasonably to Jackson's object-mapping model.
 
-Không nên giả định rằng Jackson XML có thể biểu diễn mọi cấu trúc XML phức tạp giống như một công cụ XML chuyên biệt. Hãy thử với tài liệu đại diện có namespace, attribute, danh sách phần tử, phần tử tùy chọn và mixed content trước khi quyết định.
+Do not assume Jackson XML can represent every complex XML structure identically to a dedicated XML tool. Test with representative documents containing namespaces, attributes, element lists, optional elements, and mixed content before deciding.
 
-### 3.7. CSV: Apache Commons CSV hoặc OpenCSV
+### 3.7. CSV: Apache Commons CSV or OpenCSV
 
-CSV trông đơn giản nhưng có nhiều quy tắc dễ xử lý sai: dấu phân cách, dấu nháy, ký tự escape, xuống dòng bên trong một ô, encoding và header. Jackson có module CSV, nhưng Apache Commons CSV hoặc OpenCSV thường là lựa chọn trực tiếp khi chức năng chính là import/export bảng dữ liệu.
+CSV looks simple yet has many rules that are easy to get wrong: delimiters, quotes, escape characters, embedded newlines inside cells, encodings, and headers. Jackson has a CSV module, but Apache Commons CSV or OpenCSV is often the more direct choice when tabular import/export is a primary feature.
 
-Hãy chọn thư viện CSV chuyên biệt khi cần:
+Choose a dedicated CSV library when you need to:
 
-- Đọc file có nhiều biến thể delimiter hoặc quote.
-- Xử lý header và mapping cột.
-- Đọc file lớn theo từng record.
-- Xuất dữ liệu có quy tắc escape và format rõ ràng.
+- Read files with varying delimiter or quote dialects.
+- Handle headers and column mapping.
+- Read large files record by record.
+- Export data with explicit escaping and formatting rules.
 
-Nếu hệ thống chỉ trao đổi một cấu trúc bảng đơn giản và đã có Jackson CSV, có thể tiếp tục dùng module đó để giảm số dependency.
+If a system only exchanges a simple tabular structure and already uses Jackson CSV, keeping that module can reduce dependency count.
 
-### 3.8. YAML: Jackson YAML hoặc SnakeYAML
+### 3.8. YAML: Jackson YAML or SnakeYAML
 
-Jackson YAML phù hợp khi muốn ánh xạ YAML vào Java object bằng mô hình gần với Jackson Databind. SnakeYAML phù hợp khi cần thao tác trực tiếp với cấu trúc YAML hoặc sử dụng các khả năng đặc thù của hệ sinh thái SnakeYAML.
+Jackson YAML fits when you want to map YAML into Java objects using a model close to Jackson Databind. SnakeYAML fits when you need direct manipulation of YAML structures or specific features of the SnakeYAML ecosystem.
 
-YAML thường được dùng cho cấu hình, vì vậy cần quan tâm đến việc nạp dữ liệu không tin cậy, kiểu dữ liệu được phép tạo và các tùy chọn an toàn của phiên bản thư viện. Không bật cơ chế tạo object tùy ý từ input không tin cậy. Hãy giới hạn kiểu dữ liệu và dùng cấu hình an toàn được thư viện khuyến nghị.
+YAML is commonly used for configuration, so pay attention to loading untrusted input, permitted types to instantiate, and safety options in your library version. Never enable arbitrary object instantiation from untrusted input. Restrict types and use safe configurations recommended by the library.
 
-## 4. Phân biệt serialization với những bài toán gần giống
+## 4. Distinguishing Serialization from Related Tasks
 
-Không phải mọi thao tác chuyển đổi dữ liệu đều cần một JSON library.
+Not every data transformation requires a JSON library.
 
-### 4.1. Object-to-object mapping: dùng MapStruct khi phù hợp
+### 4.1. Object-to-object mapping: use MapStruct when appropriate
 
-Ví dụ ứng dụng có Entity và Response DTO:
+Suppose an application has an Entity and a Response DTO:
 
 ~~~java
 public class UserEntity {
@@ -215,87 +215,87 @@ public class UserEntity {
 public record UserResponse(Long id, String email) {}
 ~~~
 
-Đây là bài toán chuyển đổi giữa hai mô hình Java trong bộ nhớ. MapStruct có thể sinh code mapping ở compile time; mapping thủ công cũng có thể đủ tốt nếu chỉ có vài trường. Jackson không phải công cụ phù hợp nhất cho bài toán này vì nó được thiết kế chủ yếu để chuyển đổi giữa object và định dạng dữ liệu bên ngoài.
+This is a problem of converting between two Java models in memory. MapStruct can generate mapping code at compile time; manual mapping may also suffice when there are only a few fields. Jackson is not the right tool for this job because it is primarily designed to convert between objects and external data formats.
 
-Không nên serialize Entity trực tiếp để tạo response API. Cách đó có thể làm lộ field nội bộ, kéo theo quan hệ lazy của ORM, gây vòng tham chiếu hoặc khiến hợp đồng API phụ thuộc vào cấu trúc database. Hãy định nghĩa DTO cho dữ liệu cần trao đổi.
+Do not serialize Entities directly to create API responses. Doing so can leak internal fields, trigger ORM lazy-loading relationships, cause circular references, or couple the API contract to database layout. Define DTOs for exchanged data.
 
-### 4.2. Validation: dùng Bean Validation hoặc JSON Schema khi cần
+### 4.2. Validation: use Bean Validation or JSON Schema when needed
 
-Jackson có thể kiểm tra JSON có parse được và có thể ánh xạ vào kiểu Java hay không. Điều đó không đồng nghĩa dữ liệu đã hợp lệ theo nghiệp vụ.
+Jackson can verify whether JSON parses and maps into Java types. That does not mean the data is valid under business rules.
 
-Ví dụ, Jackson có thể đọc một chuỗi thành trường email, nhưng không tự kết luận email đó có đúng định dạng mong muốn hay người gửi có quyền sử dụng nó hay không.
+For example, Jackson can read a string into an `email` field, but it cannot determine whether that email matches the desired format or whether the sender is authorized to use it.
 
-Có thể kết hợp:
+You can combine:
 
-- Bean Validation với các annotation như @NotNull, @Size, @Email để kiểm tra DTO.
-- JSON Schema khi hợp đồng JSON cần được mô tả và kiểm tra độc lập với Java class.
-- Kiểm tra nghiệp vụ trong service/domain layer, chẳng hạn trạng thái đơn hàng có được phép chuyển đổi hay không.
+- Bean Validation with annotations such as `@NotNull`, `@Size`, and `@Email` to validate DTOs.
+- JSON Schema when the JSON contract needs to be described and validated independently of Java classes.
+- Business checks in the service/domain layer, such as whether an order status transition is allowed.
 
-Hãy phân biệt ba bước: parse dữ liệu, kiểm tra cấu trúc/giá trị và xác nhận quy tắc nghiệp vụ.
+Distinguish three steps: parsing data, validating structure/values, and verifying business rules.
 
-### 4.3. Java native serialization: tránh dùng cho dữ liệu không tin cậy
+### 4.3. Java native serialization: avoid for untrusted data
 
-Java native serialization gắn dữ liệu nhị phân với cơ chế object serialization của JVM. Nó có thể xuất hiện trong hệ thống cũ hoặc một số tình huống nội bộ, nhưng không nên dùng làm định dạng trao đổi chung giữa các dịch vụ.
+Java native serialization ties binary data to the JVM's object serialization mechanism. It may appear in legacy systems or certain internal scenarios, but should not be used as a general exchange format between services.
 
-Các vấn đề chính gồm:
+Key issues include:
 
-- Khó tương thích lâu dài khi class thay đổi.
-- Dữ liệu khó quan sát và debug hơn JSON.
-- Đọc object graph từ nguồn không tin cậy có thể mở ra rủi ro thực thi hành vi nguy hiểm thông qua gadget chain.
-- Phụ thuộc vào hệ sinh thái Java và cách triển khai class.
+- Difficult long-term compatibility when classes change.
+- Harder to inspect and debug than JSON.
+- Reading object graphs from untrusted sources can expose dangerous gadget-chain execution risks.
+- Coupling to the Java ecosystem and class implementations.
 
-Đối với dữ liệu lưu trữ hoặc trao đổi lâu dài, hãy chọn định dạng có hợp đồng rõ ràng như JSON, Protocol Buffers hoặc Avro tùy yêu cầu. Nếu buộc phải duy trì native serialization trong hệ thống cũ, cần giới hạn nguồn dữ liệu, áp dụng filter phù hợp và có kế hoạch thay thế.
+For long-term storage or exchange, choose a format with an explicit contract such as JSON, Protocol Buffers, or Avro depending on requirements. If legacy native serialization must be retained, restrict data sources, apply appropriate filters, and plan a migration path.
 
-## 5. Các tiêu chí cần đánh giá trước khi quyết định
+## 5. Criteria to Evaluate Before Deciding
 
-### 5.1. Định dạng và hợp đồng dữ liệu
+### 5.1. Data format and contract
 
-Trước tiên xác định dữ liệu là JSON, XML, CSV, YAML hay binary. Sau đó xác định schema có ổn định không, có cần versioning không, có cho phép field mới hay field không biết trước không.
+First determine whether data is JSON, XML, CSV, YAML, or binary. Then assess whether the schema is stable, whether versioning is needed, and whether new or unknown fields are allowed.
 
-Nếu hợp đồng JSON ổn định, DTO và Jackson Databind thường đơn giản. Nếu cấu trúc thay đổi nhiều, Tree Model hoặc streaming có thể hợp lý hơn. Nếu hợp đồng binary và tương thích schema là yêu cầu chính, hãy xem xét Protobuf hoặc Avro.
+If the JSON contract is stable, DTOs and Jackson Databind are usually straightforward. If structures vary widely, Tree Model or streaming may make more sense. If binary contracts and schema compatibility are primary requirements, consider Protobuf or Avro.
 
-### 5.2. Kích thước dữ liệu và giới hạn bộ nhớ
+### 5.2. Data size and memory limits
 
-Với request JSON nhỏ hoặc vừa, Databind thường dễ bảo trì. Với file rất lớn, hãy xem xét streaming thay vì đọc toàn bộ nội dung thành String rồi tạo object graph.
+For small or medium JSON requests, Databind is usually easy to maintain. For very large files, consider streaming instead of reading everything into a `String` and building an object graph.
 
-Cần đánh giá cả giới hạn kích thước request, độ sâu JSON, số phần tử trong mảng và thời gian xử lý. Một thư viện nhanh vẫn có thể gây sự cố nếu ứng dụng cho phép payload quá lớn hoặc lồng nhau quá sâu.
+Also evaluate request size limits, JSON nesting depth, array element counts, and processing time. Even a fast library can cause incidents if the application permits oversized or deeply nested payloads.
 
-### 5.3. Ngôn ngữ và nền tảng
+### 5.3. Language and platform
 
-Java trên JVM, Kotlin đa nền tảng và Android có hệ sinh thái khác nhau. Jackson thường thuận lợi cho Java backend; kotlinx.serialization có lợi thế khi chia sẻ mô hình Kotlin đa nền tảng; Moshi là một lựa chọn phổ biến trong một số ứng dụng Android/Kotlin.
+Java on the JVM, Kotlin multiplatform, and Android have different ecosystems. Jackson is generally advantageous for Java backends; kotlinx.serialization has advantages when sharing Kotlin multiplatform models; Moshi is a popular choice in certain Android/Kotlin apps.
 
-Hãy chọn thư viện phù hợp với nền tảng chính của dự án và khả năng hỗ trợ của các dependency đang sử dụng.
+Pick a library suited to the project's primary platform and the support offered by existing dependencies.
 
-### 5.4. Khả năng tương thích và bảo trì
+### 5.4. Compatibility and maintainability
 
-Kiểm tra:
+Check:
 
-- Phiên bản thư viện có được nền tảng quản lý dependency hỗ trợ không.
-- Các module đi kèm có cùng dòng phiên bản tương thích không.
-- Thư viện có được cập nhật và có tài liệu rõ ràng không.
-- Có thể kiểm thử contract bằng payload thực tế không.
-- Việc thay đổi serializer có làm thay đổi JSON đã phát hành hay không.
+- Whether the library version is supported by your platform's dependency management.
+- Whether accompanying modules share the same compatible version line.
+- Whether the library is actively maintained and clearly documented.
+- Whether contracts can be tested using real payloads.
+- Whether changing serializers alters already-published JSON output.
 
-Với Jackson, nên quản lý phiên bản các artifact cùng dòng thông qua dependency management của nền tảng hoặc BOM thích hợp. Tránh tùy tiện trộn các phiên bản khác nhau của core, databind và module.
+With Jackson, manage artifact versions on the same release line through platform dependency management or an appropriate BOM. Avoid arbitrarily mixing differing versions of core, databind, and modules.
 
-### 5.5. Bảo mật khi đọc dữ liệu bên ngoài
+### 5.5. Security when reading external data
 
-Dữ liệu JSON từ HTTP, file upload, message broker hoặc webhook đều có thể không đáng tin cậy. Cần:
+JSON from HTTP, file uploads, message brokers, or webhooks can all be untrusted. You should:
 
-- Giới hạn kích thước payload và độ sâu lồng nhau phù hợp.
-- Chỉ bật polymorphic typing khi có yêu cầu rõ ràng; dùng allowlist kiểu cụ thể.
-- Không bật default typing rộng cho dữ liệu không tin cậy.
-- Kiểm tra giá trị sau khi parse trước khi đưa vào nghiệp vụ.
-- Tránh để lỗi parse trả về stack trace hoặc thông tin nội bộ cho client.
-- Cập nhật phiên bản thư viện để nhận các bản vá bảo mật.
+- Set appropriate payload size and nesting depth limits.
+- Enable polymorphic typing only when explicitly required, using a strict type allowlist.
+- Never enable broad default typing for untrusted data.
+- Validate parsed values before passing them to business logic.
+- Avoid returning parse stack traces or internal details to clients.
+- Keep library versions updated to receive security patches.
 
-Jackson xử lý chuyển đổi dữ liệu; nó không tự biến input bên ngoài thành dữ liệu an toàn.
+Jackson performs data conversion; it does not automatically sanitize external input into safe data.
 
-## 6. Cấu hình Jackson nên được tổ chức như thế nào?
+## 6. How Should Jackson Configuration Be Organized?
 
-Trong một ứng dụng Java, nên có một cấu hình ObjectMapper thống nhất cho từng bộ quy tắc serialization. Cấu hình module, naming strategy, date format và feature trước khi dùng mapper. Sau khi cấu hình xong, có thể chia sẻ mapper đã cấu hình trong ứng dụng thay vì tạo mới cho từng request.
+In a Java application, maintain one consistent `ObjectMapper` configuration per serialization rule set. Configure modules, naming strategies, date formats, and features before using the mapper. Once configured, share the configured mapper across the application rather than instantiating a new one per request.
 
-Ví dụ độc lập cho Jackson 2:
+Standalone example for Jackson 2:
 
 ~~~java
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -316,71 +316,70 @@ public final class JsonConfiguration {
 }
 ~~~
 
-Đoạn code trên giả định dependency Jackson Databind và jackson-datatype-jsr310 tương thích đã có trong dự án. Trong Spring Boot, hãy kiểm tra auto-configuration và các customizer hiện có trước khi tự khai báo một ObjectMapper mới, vì tạo mapper riêng có thể làm mất các module hoặc quy tắc mà framework đã đăng ký.
+The snippet assumes compatible Jackson Databind and `jackson-datatype-jsr310` dependencies are present in the project. In Spring Boot, inspect auto-configuration and existing customizers before declaring your own `ObjectMapper`, because defining a custom mapper can override modules or rules registered by the framework.
 
-Một số nguyên tắc cấu hình:
+Configuration principles:
 
-1. Tạo và cấu hình mapper ở nơi tập trung.
-2. Không thay đổi cấu hình mapper sau khi đã đưa vào sử dụng đồng thời.
-3. Đăng ký module cần thiết cho kiểu dữ liệu của ứng dụng.
-4. Viết test cho JSON đầu ra và đầu vào quan trọng để phát hiện thay đổi hợp đồng.
-5. Không bật tính năng permissive chỉ để làm cho một payload bất thường parse được.
-6. Tách cấu hình cho các hợp đồng khác nhau khi chúng thực sự cần quy tắc khác nhau; tránh một mapper toàn cục chứa quá nhiều ngoại lệ khó hiểu.
+1. Create and configure the mapper in a centralized location.
+2. Do not mutate mapper configuration after putting it into concurrent use.
+3. Register modules needed for the application's data types.
+4. Write tests for critical input and output JSON to catch contract changes.
+5. Do not enable permissive features just to make an anomalous payload parse.
+6. Separate configurations for distinct contracts when they genuinely require different rules; avoid one global mapper packed with confusing exceptions.
 
-## 7. Ví dụ chọn công cụ theo tình huống
+## 7. Example Tool Selection by Scenario
 
-### Tình huống A: REST API quản lý đơn hàng
+### Scenario A: Order management REST API
 
-Backend Java nhận request JSON có cấu trúc ổn định, kiểm tra dữ liệu rồi lưu đơn hàng. Response cũng là JSON.
+A Java backend receives JSON requests with a stable structure, validates data, and saves orders. Responses are also JSON.
 
-**Chọn Jackson Databind.** Dùng request/response DTO, Bean Validation và cấu hình Jackson thống nhất. Không cần thêm Gson hoặc Moshi chỉ để ánh xạ một vài DTO.
+**Choose Jackson Databind.** Use request/response DTOs, Bean Validation, and unified Jackson configuration. There is no need to add Gson or Moshi merely to map a few DTOs.
 
-### Tình huống B: Webhook từ nhiều nhà cung cấp
+### Scenario B: Webhooks from multiple providers
 
-Mỗi nhà cung cấp gửi JSON có cấu trúc hơi khác nhau; ứng dụng chỉ cần đọc event type, event id và một số trường tùy loại.
+Each provider sends JSON with slightly different shapes; the application only needs to read event type, event id, and a few type-dependent fields.
 
-**Cân nhắc Jackson Tree Model.** Đọc JsonNode, xác định loại event rồi ánh xạ phần payload tương ứng sang DTO. Nếu các biến thể đã được mô tả rõ và ổn định, có thể dùng Databind với các DTO riêng. Tránh bật polymorphic typing rộng cho dữ liệu webhook không tin cậy.
+**Consider Jackson Tree Model.** Read `JsonNode`, identify the event type, and then map the corresponding payload portion to a DTO. If variants are well-defined and stable, Databind with dedicated DTOs can be used. Avoid enabling broad polymorphic typing for untrusted webhook data.
 
-### Tình huống C: Import file JSON hàng gigabyte
+### Scenario C: Importing gigabyte-scale JSON files
 
-Ứng dụng cần đọc từng record, xử lý và ghi vào database mà không giữ toàn bộ file trong RAM.
+The application needs to read each record, process it, and write to a database without holding the entire file in RAM.
 
-**Chọn Jackson Streaming API hoặc JSON-P Streaming.** Đọc token tuần tự, xử lý từng record và giải phóng dữ liệu đã dùng. Thiết kế thêm giới hạn record, xử lý lỗi từng phần và cơ chế resume nếu nghiệp vụ yêu cầu.
+**Choose Jackson Streaming API or JSON-P Streaming.** Read tokens sequentially, process each record, and release used data. Also design record limits, per-record error handling, and resume mechanisms if required by business logic.
 
-### Tình huống D: Hai microservice trao đổi event với schema được quản lý
+### Scenario D: Two microservices exchanging schema-managed events
 
-Payload lớn, nhiều ngôn ngữ cùng tham gia và cần kiểm soát tương thích schema giữa producer và consumer.
+Payloads are large, multiple languages participate, and schema compatibility between producers and consumers must be enforced.
 
-**Cân nhắc Avro hoặc Protocol Buffers.** Định nghĩa schema, quy tắc tương thích và quy trình sinh code. JSON/Jackson vẫn có thể được giữ cho API công khai hoặc công cụ quan sát.
+**Consider Avro or Protocol Buffers.** Define schemas, compatibility rules, and code-generation pipelines. JSON/Jackson can still be kept for public APIs or observability tooling.
 
-### Tình huống E: Ứng dụng Kotlin chia sẻ model giữa Android và iOS
+### Scenario E: Kotlin application sharing models between Android and iOS
 
-Một phần model được dùng chung trên nhiều nền tảng, không chỉ JVM.
+Part of the model is shared across multiple platforms, not just the JVM.
 
-**Cân nhắc kotlinx.serialization.** Khả năng đa nền tảng là tiêu chí quyết định. Jackson có thể vẫn xuất hiện ở backend Java, nhưng không nhất thiết phải là serializer chung cho mọi nền tảng.
+**Consider kotlinx.serialization.** Multiplatform capability is the deciding criterion. Jackson may still appear in the Java backend, but does not have to be the shared serializer across all platforms.
 
-### Tình huống F: Xuất báo cáo CSV cho người dùng
+### Scenario F: Exporting CSV reports for users
 
-Ứng dụng tạo file CSV có header, dấu phẩy trong nội dung, dấu nháy kép và ký tự xuống dòng trong ô.
+The application generates CSV files containing headers, commas inside content, double quotes, and newlines inside cells.
 
-**Chọn Apache Commons CSV hoặc OpenCSV.** Dùng API xử lý record và escaping theo chuẩn thư viện; không tự nối chuỗi bằng dấu phẩy vì dễ tạo file sai khi dữ liệu có ký tự đặc biệt.
+**Choose Apache Commons CSV or OpenCSV.** Use library-standard record and escaping APIs; do not manually join strings with commas, as that easily produces broken files when data contains special characters.
 
-## 8. Checklist lựa chọn
+## 8. Selection Checklist
 
-Trước khi thêm hoặc thay thư viện, hãy trả lời các câu hỏi sau:
+Before adding or replacing a library, answer these questions:
 
-- [ ] Định dạng dữ liệu thực tế là gì?
-- [ ] Dữ liệu có cấu trúc ổn định hay thay đổi theo từng bản tin?
-- [ ] Có cần ánh xạ sang DTO, thao tác cây dữ liệu hay xử lý theo luồng?
-- [ ] Kích thước payload và giới hạn bộ nhớ là bao nhiêu?
-- [ ] Có cần schema, code generation hoặc quy tắc tương thích phiên bản?
-- [ ] Ngôn ngữ và nền tảng chính là Java, Kotlin/JVM hay đa nền tảng?
-- [ ] Dự án đã có thư viện nào được quản lý và sử dụng thống nhất?
-- [ ] Công cụ được chọn có xử lý đúng các trường hợp đặc biệt của định dạng không?
-- [ ] Đã có test cho payload đầu vào, đầu ra và dữ liệu lỗi chưa?
-- [ ] Đã đặt giới hạn và cấu hình an toàn cho dữ liệu không tin cậy chưa?
+- [ ] What is the actual data format?
+- [ ] Does the data have a stable structure, or does it vary per message?
+- [ ] Do we need DTO mapping, tree manipulation, or stream processing?
+- [ ] What are the payload sizes and memory limits?
+- [ ] Are schemas, code generation, or version compatibility rules needed?
+- [ ] Are the primary language and platform Java, Kotlin/JVM, or multiplatform?
+- [ ] Which libraries are already managed and standardized in the project?
+- [ ] Does the chosen tool properly handle edge cases of the format?
+- [ ] Are there tests for input payloads, output payloads, and invalid data?
+- [ ] Are limits and safe settings configured for untrusted data?
 
-Nếu chưa có yêu cầu đặc biệt, Jackson thường là lựa chọn hợp lý cho JSON trong Java backend. Nếu yêu cầu tập trung vào đa nền tảng Kotlin, chuẩn Jakarta, schema nhị phân, XML/CSV chuyên sâu, streaming hoặc mapping giữa các object Java, hãy chọn công cụ được thiết kế cho bài toán đó.
+Absent special requirements, Jackson is usually a sound choice for JSON in Java backends. If requirements center on Kotlin multiplatform, Jakarta standards, binary schemas, specialized XML/CSV, streaming, or Java object-to-object mapping, choose the tool built specifically for that problem.
 
-Điều quan trọng là giữ ranh giới rõ ràng: **Jackson chuyển đổi giữa Java object và định dạng dữ liệu; validation kiểm tra dữ liệu; MapStruct chuyển đổi giữa các mô hình object; còn Protobuf/Avro giải quyết hợp đồng dữ liệu nhị phân có schema.** Chọn đúng lớp công cụ giúp code dễ đọc, hợp đồng ổn định và hệ thống dễ bảo trì.
-
+What matters is keeping boundaries clear: **Jackson converts between Java objects and data formats; validation checks data; MapStruct converts between object models; and Protobuf/Avro handle schema-driven binary contracts.** Picking the right tool layer keeps code readable, contracts stable, and systems maintainable.

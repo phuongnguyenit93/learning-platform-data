@@ -1,16 +1,16 @@
-# Lựa chọn phạm vi Application theo quyền sở hữu và vòng đời tài nguyên
+# Choosing Application Scope by Resource Ownership and Lifecycle
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể xác định tài nguyên nào nên thuộc cùng một Application, phân biệt bên sở hữu cấu hình với bên sử dụng tài nguyên, tách những vòng đời khác nhau và đánh giá tác động của sync, prune hoặc xóa Application.
+After this lesson, you will be able to determine which resources should belong to the same Application, distinguish configuration owners from resource consumers, separate differing lifecycles, and evaluate the impact of sync, prune, or Application deletion.
 
-Bài thuộc chương **Application** của module `DEVOPS_ARGO_CD`. Ranh giới Application quyết định phạm vi một thay đổi Git được đối soát và vận hành, nên cần được chọn theo trách nhiệm và vòng đời thực tế thay vì chỉ theo vị trí thư mục hoặc số lượng file YAML.
+This lesson belongs to the **Application** chapter of the `DEVOPS_ARGO_CD` module. Application boundaries define the scope within which a Git change is reconciled and operated, so they must be chosen based on real responsibilities and lifecycles rather than folder layout or YAML file count alone.
 
-## 1. Application là một ranh giới vận hành
+## 1. An Application Is an Operational Boundary
 
-Một Application nối nguồn manifest với đích Kubernetes và các chính sách liên quan. Khi chọn phạm vi của nó, bạn đang chọn một tập tài nguyên để quan sát, đồng bộ, phân quyền và xử lý vòng đời cùng nhau.
+An Application connects a manifest source with a Kubernetes destination and associated policies. When choosing its scope, you select a set of resources to observe, synchronize, authorize, and lifecycle-manage together.
 
-Ví dụ, Application `catalog-prod-east` có thể quản lý:
+For example, the Application `catalog-prod-east` might manage:
 
 ```text
 Deployment/catalog-api
@@ -19,102 +19,102 @@ ConfigMap/catalog-config
 Ingress/catalog-api
 ```
 
-Tập này thường có cùng đội chịu trách nhiệm và cùng nhịp phát hành. Nhưng một Namespace dùng chung, database có dữ liệu lâu dài hoặc operator phục vụ nhiều nhóm có thể có quyết định quản lý khác.
+This set typically shares an owning team and release cadence. However, a shared Namespace, a database holding long-lived data, or a multi-team operator may call for different management decisions.
 
-Câu hỏi quan trọng là:
+The key question is:
 
-> Nếu Application này được cập nhật, ngừng phục vụ hoặc bị xóa, những tài nguyên nào thực sự nên thay đổi theo cùng quyết định?
+> If this Application is updated, retired, or deleted, which resources should genuinely change together under that same decision?
 
-Một Application không bắt buộc tương ứng với một repository, một namespace hoặc một Pod. Cũng không có quy tắc mọi microservice phải dùng chính xác cùng một cách chia Application.
+One Application does not have to map 1:1 to a repository, a namespace, or a Pod. Nor is there a rule requiring every microservice to use the exact same Application split.
 
-## 2. Phân biệt ba loại quan hệ sở hữu
+## 2. Distinguish Three Types of Ownership Relationships
 
-| Quan hệ | Câu hỏi | Ví dụ |
+| Relationship | Question | Example |
 | --- | --- | --- |
-| Trách nhiệm tổ chức | Đội nào được quyết định thay đổi và chịu trách nhiệm sự cố? | Đội catalog duyệt cấu hình API |
-| Nguồn điều khiển cấu hình | Application/controller nào được quản lý đối tượng hoặc field? | Argo CD quản lý Deployment; HPA quản lý số replica theo thiết kế |
-| Owner/dependent Kubernetes | Đối tượng nào liên hệ qua cơ chế vòng đời của Kubernetes? | ReplicaSet sở hữu các Pod được tạo |
+| Organizational responsibility | Which team approves changes and owns incidents? | The catalog team approves API configuration |
+| Configuration control source | Which Application/controller manages the object or field? | Argo CD manages Deployment; HPA manages replica count by design |
+| Kubernetes owner/dependent | Which objects are linked via Kubernetes lifecycle mechanics? | ReplicaSet owns the created Pods |
 
-Argo CD có cơ chế resource tracking bằng annotation hoặc label tùy cấu hình. Tracking giúp liên hệ tài nguyên với Application; nó không có nghĩa mọi workload đều có Kubernetes owner reference trỏ trực tiếp tới Application. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Argo CD supports resource tracking via annotations or labels depending on configuration. Tracking links resources to an Application; it does not mean every workload has a Kubernetes `ownerReference` pointing directly to the Application. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Đội sử dụng một tài nguyên cũng chưa chắc sở hữu tài nguyên đó. Ví dụ, nhiều dịch vụ dùng chung ingress controller nhưng không nên mỗi Application dịch vụ đều quản lý Deployment của ingress controller.
+A team consuming a resource does not necessarily own that resource. For instance, many services share an ingress controller, yet each service Application should not manage the ingress controller's Deployment.
 
-Cần xác định cả cấp đối tượng lẫn cấp field. Một ranh giới Application rõ vẫn có thể gặp xung đột nếu manifest cố giữ `replicas` cố định trong khi autoscaler cũng đang thay field đó.
+Clarify ownership at both the object level and the field level. A clean Application boundary can still hit conflicts if manifests pin `replicas` while an autoscaler continuously changes that field.
 
-## 3. Bắt đầu từ chủ sở hữu và đơn vị phát hành
+## 3. Start from Owner and Release Unit
 
-Một cách lập nhóm hợp lý là tìm những tài nguyên cùng có:
+A sensible grouping brings together resources that share:
 
-- Bên chịu trách nhiệm review và vận hành.
-- Nhịp phát hành hoặc quảng bá môi trường.
-- Nhu cầu quyền và destination tương thích.
-- Chính sách sync và khôi phục tương tự.
-- Kỳ vọng bị loại bỏ cùng nhau khi kết thúc vòng đời.
+- The party responsible for reviewing and operating them.
+- Release cadence or environment promotion flow.
+- Compatible permission and destination requirements.
+- Similar sync and recovery policies.
+- Expectation of being retired together at end of lifecycle.
 
-| Câu hỏi thiết kế | Nếu câu trả lời khác nhau rõ rệt |
+| Design question | If answers diverge sharply |
 | --- | --- |
-| Ai được duyệt thay đổi? | Cân nhắc tách để quyền phản ánh trách nhiệm |
-| Có phát hành và rollback cùng nhau không? | Cân nhắc tách các nhịp độc lập |
-| Có cùng sống/chết không? | Cân nhắc tách tài nguyên tồn tại lâu hơn |
-| Có cùng cluster và phạm vi quyền không? | Cần thiết kế destination/project phù hợp |
-| Một phần lỗi có nên chặn mọi phần còn lại không? | Đánh giá lại phạm vi đồng bộ |
+| Who approves changes? | Consider splitting so permissions reflect responsibility |
+| Are they released and rolled back together? | Consider separating independent cadences |
+| Do they live and die together? | Consider separating longer-lived resources |
+| Do they share cluster and permission scope? | Design matching destinations/projects |
+| Should failure in one part block the rest? | Re-evaluate synchronization scope |
 
-Đây là tiêu chí ra quyết định, không phải công thức bắt buộc mỗi câu trả lời khác nhau đều phải tạo thêm Application. Tách quá nhỏ cũng tăng số quan hệ, cấu hình và thao tác cần điều phối.
+These are decision criteria, not a rigid formula forcing a separate Application for every difference. Splitting too finely also increases relationships, configs, and operational coordination overhead.
 
-## 4. Ví dụ chia phạm vi cho một sản phẩm
+## 4. Example Scope Split for a Product
 
-Giả sử hệ thống bán hàng có catalog, checkout, database và một số thành phần nền tảng:
+Suppose an e-commerce system has catalog, checkout, a database, and shared platform components:
 
 ```mermaid
 flowchart TD
-    PLATFORM[Đội platform] --> FOUNDATION[Application nền tảng theo cluster]
-    FOUNDATION --> NS[Namespace và chính sách nền]
-    FOUNDATION --> OPER[Operator, CRD hoặc dịch vụ dùng chung]
-    CATALOG[Đội catalog] --> CA[Application catalog theo môi trường]
-    CA --> CW[Deployment, Service, ConfigMap của catalog]
-    CHECKOUT[Đội checkout] --> CH[Application checkout theo môi trường]
-    CH --> CHW[Deployment, Service, ConfigMap của checkout]
-    DATA[Đội hoặc trách nhiệm dữ liệu] --> DB[Phạm vi quản lý database và dữ liệu]
-    CA -.->|Sử dụng| DB
-    CH -.->|Sử dụng| DB
+    PLATFORM[Platform team] --> FOUNDATION[Per-cluster foundation Application]
+    FOUNDATION --> NS[Namespaces and baseline policies]
+    FOUNDATION --> OPER[Operators, CRDs, or shared services]
+    CATALOG[Catalog team] --> CA[Per-env catalog Application]
+    CA --> CW[Catalog Deployment, Service, ConfigMap]
+    CHECKOUT[Checkout team] --> CH[Per-env checkout Application]
+    CH --> CHW[Checkout Deployment, Service, ConfigMap]
+    DATA[Data team or responsibility] --> DB[Database and data management scope]
+    CA -.->|Uses| DB
+    CH -.->|Uses| DB
 ```
 
-Sơ đồ là một phương án thiết kế minh họa, không phải yêu cầu luôn tách database thành Application riêng. Quyết định phụ thuộc vào trách nhiệm thật, controller đang quản lý dữ liệu và khả năng khôi phục.
+This diagram illustrates one possible design, not a mandate to always isolate databases into a separate Application. Decisions depend on actual ownership, the controller managing data, and recovery capabilities.
 
-| Nhóm | Tài nguyên tiêu biểu | Lý do cân nhắc chung phạm vi |
+| Group | Typical resources | Reason to consider shared scope |
 | --- | --- | --- |
-| `catalog-dev` | Workload và cấu hình riêng của catalog dev | Một nhịp phát hành của đội catalog |
-| `checkout-dev` | Workload và cấu hình riêng của checkout dev | Có thể phát hành độc lập |
-| `cluster-platform` | Một số thành phần dùng chung theo cluster | Đội platform quản lý quyền và vòng đời |
-| `data-services` hoặc phạm vi dữ liệu thích hợp | Khai báo database, storage theo thiết kế | Vòng đời dài hơn một lần triển khai ứng dụng |
+| `catalog-dev` | Catalog dev workloads and private config | Single release cadence for the catalog team |
+| `checkout-dev` | Checkout dev workloads and private config | Can release independently |
+| `cluster-platform` | Cluster-wide shared components | Platform team governs permissions and lifecycle |
+| `data-services` or fitting data scope | Database and storage declarations per design | Longer lifecycle than a single app deployment |
 
-Một thay đổi API catalog không nên vô tình mang quyền nâng cấp CRD của operator toàn cluster nếu hai việc thuộc hai quyết định khác nhau.
+A catalog API change should not accidentally carry permission to upgrade cluster-wide operator CRDs when those two belong to separate decisions.
 
-## 5. Tài nguyên dùng chung cần một nguồn điều khiển rõ ràng
+## 5. Shared Resources Need One Clear Source of Control
 
-Danh tính tài nguyên phụ thuộc cluster, group/kind, namespace khi có và name. Hai file ở hai repository khác nhau vẫn có thể mô tả cùng một đối tượng live.
+Resource identity depends on cluster, group/kind, namespace (if namespaced), and name. Two files in two separate repositories can still describe the exact same live object.
 
-Ví dụ xung đột:
+Conflict example:
 
 ```text
 Application catalog-prod:
-  ConfigMap shared-settings trong namespace shop-prod
+  ConfigMap shared-settings in namespace shop-prod
 
 Application checkout-prod:
-  ConfigMap shared-settings trong namespace shop-prod
+  ConfigMap shared-settings in namespace shop-prod
 ```
 
-Nếu hai Application cùng quản lý đối tượng này, sync từ bên này có thể thay đổi cấu hình mà bên kia kỳ vọng. Nội dung hiện đang giống nhau cũng không làm vòng đời hoặc quyền sở hữu tự rõ ràng.
+If two Applications manage the same object, syncing one can overwrite configuration expected by the other. Even if current contents match, lifecycle and ownership remain ambiguous.
 
-Những lựa chọn thiết kế:
+Design options:
 
-- Đặt đối tượng dùng chung vào một phạm vi do bên sở hữu thực sự quản lý; các ứng dụng chỉ tham chiếu theo cơ chế Kubernetes phù hợp.
-- Tạo các đối tượng riêng có danh tính khác nhau khi cấu hình không cần là một đối tượng chung.
-- Tái sử dụng template/base để sinh tài nguyên riêng cho từng môi trường, thay vì để nhiều Application cùng sở hữu một đối tượng.
+- Place the shared object in a single scope managed by its true owner; consuming apps reference it through standard Kubernetes mechanisms.
+- Create separate objects with distinct identities when configurations do not need to be a single shared object.
+- Reuse templates/bases to generate distinct per-environment resources rather than having multiple Applications own one object.
 
-Tái sử dụng mã cấu hình và chia sẻ một tài nguyên live là hai việc khác nhau. Hai namespace khác nhau có thể chứa ConfigMap cùng tên mà vẫn là hai đối tượng độc lập.
+Reusing configuration code and sharing a single live resource are two different things. Two different namespaces can hold ConfigMaps with the same name while remaining independent objects.
 
-Argo CD có tùy chọn phát hiện và làm sync thất bại khi gặp tài nguyên đã thuộc Application khác:
+Argo CD provides an option to detect and fail sync when encountering a resource already belonging to another Application:
 
 ```yaml
 spec:
@@ -123,56 +123,56 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Tùy chọn là lớp kiểm tra hữu ích khi phù hợp thiết kế, không tự phân chia lại ownership cho bạn. [FailOnSharedResource](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+This option is a useful safeguard where appropriate, though it does not divide ownership for you. [FailOnSharedResource](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-## 6. Namespace và tài nguyên cluster scoped có phạm vi lớn hơn tên Application
+## 6. Namespaces and Cluster-Scoped Resources Have Broader Blast Radius Than Application Names
 
-### Namespace dùng chung
+### Shared Namespaces
 
-Nếu nhiều Application chạy trong cùng namespace, cần quyết định ai quản lý Namespace object, ResourceQuota, LimitRange hoặc chính sách chung của nó.
+When multiple Applications run in the same namespace, decide who manages the Namespace object, `ResourceQuota`, `LimitRange`, and shared policies.
 
-Một Application dịch vụ có thể triển khai vào namespace đã được platform chuẩn bị mà không cần sở hữu vòng đời Namespace object. Việc chọn `destination.namespace` cũng không đồng nghĩa Application tự quản lý mọi tài nguyên có trong namespace đó.
+A service Application can deploy into a platform-prepared namespace without owning the Namespace object's lifecycle. Setting `destination.namespace` also does not mean the Application manages every resource inside that namespace.
 
-Nếu một Application quản lý Namespace object và Namespace bị xóa, tác động có thể vượt ngoài các đối tượng bạn nghĩ thuộc riêng Application dịch vụ. Vì vậy ranh giới xóa phải được đánh giá ở cả cấp namespace, không chỉ danh sách file workload.
+If an Application manages a Namespace object and that Namespace is deleted, the impact extends beyond resources you considered unique to that service Application. Deletion boundaries must therefore be evaluated at the namespace level, not only by listing workload files.
 
-### Tài nguyên cluster scoped
+### Cluster-Scoped Resources
 
-CRD, ClusterRole hoặc StorageClass không thuộc namespace. Đặt chúng trong source của `catalog-dev` không làm tác động tự giới hạn ở catalog dev.
+CRDs, ClusterRoles, or StorageClasses do not belong to a namespace. Placing them in the source of `catalog-dev` does not confine their impact to catalog dev.
 
-Các tài nguyên này thường cần quyền và quy trình thay đổi rộng hơn một ứng dụng. Có thể tách thành phần nền tảng khi chủ sở hữu, nhịp nâng cấp hoặc phạm vi tác động khác với workload của đội.
+Such resources typically require broader permissions and change processes than an individual app. They can be separated into a platform scope when owners, upgrade cadence, or blast radius differ from team workloads.
 
-Một Application có thể chứa tài nguyên namespaced và cluster scoped khi được phép. Tính hợp lệ kỹ thuật không tự chứng minh đó là ranh giới vận hành tốt.
+A single Application can contain both namespaced and cluster-scoped resources when permitted. Technical validity does not automatically make it a good operational boundary.
 
-## 7. Vòng đời triển khai khác vòng đời dữ liệu
+## 7. Deployment Lifecycle Differs from Data Lifecycle
 
-Deployment thường có thể được tạo lại từ Git. Dữ liệu database hoặc storage có thể không tái tạo được chỉ bằng cùng YAML.
+Deployments can usually be recreated from Git. Database data or persistent storage often cannot be recreated from the same YAML alone.
 
-Ví dụ, đội muốn xóa môi trường demo nhưng giữ dữ liệu để điều tra; hoặc muốn thay ứng dụng mà không thay database. Nếu gom tất cả vào một vòng xóa duy nhất, quyết định ngừng workload có thể kéo theo quyết định dữ liệu chưa được chấp thuận.
+For example, a team may want to delete a demo environment while keeping data for investigation, or replace an application without replacing its database. Bundling everything into a single deletion cycle means retiring a workload can drag along unapproved data deletion.
 
-Cần xác định riêng:
+Clarify separately:
 
-- Ai sở hữu PVC, database custom resource và cấu hình sao lưu?
-- Ai được quyết định xóa dữ liệu?
-- Dữ liệu cần tồn tại bao lâu sau khi Application workload ngừng?
-- StorageClass/PV reclaim policy và controller dữ liệu sẽ xử lý việc xóa thế nào?
-- Quy trình khôi phục đã được kiểm chứng chưa?
+- Who owns PVCs, database custom resources, and backup configurations?
+- Who is authorized to decide data deletion?
+- How long must data persist after the workload Application is retired?
+- How will StorageClass/PV reclaim policies and data controllers handle deletion?
+- Has the restore procedure been tested and verified?
 
-Kubernetes có vòng đời PVC/PV và reclaim policy riêng. Với những provisioner hỗ trợ chính sách Delete, việc giải phóng/xóa có thể dẫn tới xóa tài sản storage bên dưới; Retain có hành vi khác. Phải đọc đúng cấu hình thực tế. [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
+Kubernetes has distinct PVC/PV lifecycles and reclaim policies. For provisioners supporting `Delete`, releasing/deleting a claim can trigger deletion of underlying storage assets; `Retain` behaves differently. Always read the actual configuration. [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
 
-Tách Application dữ liệu là một công cụ tổ chức, không thay thế backup hoặc bảo đảm dữ liệu không bị xóa. Cần phối hợp policy của Argo CD, Kubernetes và operator/storage provider.
+Separating a data Application is an organizational tool, not a substitute for backups or a guarantee against deletion. Align policies across Argo CD, Kubernetes, and operators/storage providers.
 
-## 8. Tách prune khỏi xóa Application
+## 8. Distinguish Pruning from Application Deletion
 
-Có hai sự kiện cần phân biệt:
+Distinguish two events:
 
-| Sự kiện | Câu hỏi |
+| Event | Question |
 | --- | --- |
-| Tài nguyên biến mất khỏi manifest mong muốn | Có prune đối tượng live tương ứng không? |
-| Đối tượng Application bị xóa | Có cascade xóa các tài nguyên do nó quản lý không? |
+| Resource disappears from desired manifests | Should the corresponding live object be pruned? |
+| The Application object itself is deleted | Should its managed resources be cascade-deleted? |
 
-Prune được điều khiển bởi yêu cầu/chính sách sync và tùy chọn liên quan. Xóa Application còn liên quan tới cách xóa và finalizer. Application có `resources-finalizer.argocd.argoproj.io` có thể thực hiện cascading deletion của tài nguyên được quản lý. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
+Pruning is governed by sync requests/policies and related options. Application deletion also involves deletion mode and finalizers. An Application carrying `resources-finalizer.argocd.argoproj.io` can perform cascading deletion of managed resources. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
 
-Một ví dụ annotation trên tài nguyên cần chính sách giữ riêng:
+Example resource annotation requiring dedicated retention settings:
 
 ```yaml
 metadata:
@@ -180,138 +180,138 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 ```
 
-Đây là trích đoạn minh họa hai lựa chọn riêng: ngăn prune và ngăn dọn tài nguyên trong luồng xóa Application tương ứng. Chúng không bảo vệ tài nguyên khỏi mọi con đường xóa, chẳng hạn thao tác trực tiếp hoặc xóa namespace chứa nó. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+This excerpt illustrates two separate choices: preventing pruning and preventing cleanup during the corresponding Application deletion flow. They do not shield a resource from every deletion path, such as direct commands or deleting its containing namespace. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-Không nên dùng annotation giữ tài nguyên để che một ranh giới chưa rõ ai sở hữu. Nếu một tài nguyên bị giữ lại sau khi Application biến mất, phải biết ai tiếp tục quản lý, giám sát và xử lý nó về sau.
+Do not use retention annotations to paper over unclear ownership. If a resource survives after an Application disappears, someone must clearly continue managing, monitoring, and eventually handling it.
 
-Với tài nguyên quan trọng, có thể thiết kế bước xác nhận trước các thao tác xóa theo khả năng của phiên bản và quy trình. Quyết định đó cần đi cùng quyền và trách nhiệm cụ thể.
+For critical resources, confirmation steps before deletions can be designed per version capabilities and processes. Such decisions must be paired with concrete permissions and accountability.
 
-## 9. AppProject giúp thực thi ranh giới quyền
+## 9. AppProjects Help Enforce Permission Boundaries
 
-AppProject nhóm Application và có thể hạn chế repository, destination, loại tài nguyên và quyền thao tác ứng dụng. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+AppProject groups Applications and can restrict repositories, destinations, resource kinds, and application operation permissions. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Ví dụ ranh giới:
+Example boundaries:
 
 ```text
 Project catalog-team:
-  nguồn được tin cậy của đội catalog
-  các namespace catalog ở cluster được phép
-  những loại tài nguyên workload cần thiết
+  trusted sources of the catalog team
+  allowed catalog namespaces on permitted clusters
+  needed workload resource kinds
 
 Project platform:
-  nguồn platform
-  tài nguyên cluster scoped theo nhiệm vụ
-  người vận hành và review phù hợp
+  platform sources
+  cluster-scoped resources per role
+  appropriate operators and reviewers
 ```
 
-Nếu một Application vừa chứa Deployment của một đội vừa chứa cluster-wide RBAC do đội khác quản lý, khó cấp quyền đúng cho hai trách nhiệm đó. Tách Application cùng project thích hợp có thể giúp mô hình quyền dễ giải thích hơn.
+If one Application contains both one team's Deployment and cluster-wide RBAC managed by another team, granting least-privilege permissions for both responsibilities becomes difficult. Separating Applications under appropriate projects makes the permission model far clearer to explain.
 
-Tuy nhiên, project không tạo giao dịch vòng đời cho mọi Application trong nó. Xóa một Application không có nghĩa tự động xóa tất cả Application cùng project. Cũng không được suy rằng giới hạn trên UI thay thế hoàn toàn Kubernetes RBAC của danh tính Argo CD ở đích.
+However, a project does not create a shared lifecycle transaction across its Applications. Deleting one Application does not automatically delete all Applications in the same project. Nor should UI restrictions be assumed to replace Kubernetes RBAC of Argo CD's identity on the target cluster.
 
-## 10. Chọn kích thước Application: tránh gom quá rộng hoặc tách quá vụn
+## 10. Choosing Application Granularity: Avoid Over-Bundling or Over-Fragmenting
 
-### Gom quá rộng
+### Over-Bundling
 
-Một Application chứa toàn bộ nền tảng và mọi dịch vụ có thể dẫn tới:
+A single Application holding an entire platform and all services can cause:
 
-- Diff lớn, khó xác định người cần review từng phần.
-- Quyền rộng hơn nhu cầu của một đội.
-- Những chính sách sync hoặc xóa khó phù hợp cho mọi tài nguyên.
-- Một phần lỗi làm luồng đồng bộ chung khó quan sát.
-- Quyết định phát hành và khôi phục của nhiều nhóm bị gắn vào nhau.
+- Huge diffs where identifying who should review each part is hard.
+- Broader permissions than any single team needs.
+- Sync or deletion policies that poorly fit heterogeneous resources.
+- One failing component obscuring overall synchronization status.
+- Coupled release and rollback decisions across independent teams.
 
-### Tách quá vụn
+### Over-Fragmenting
 
-Mỗi ConfigMap, Service hoặc Deployment đều thành Application riêng có thể làm tăng:
+Turning every ConfigMap, Service, or Deployment into its own Application can increase:
 
-- Số cấu hình nguồn/đích và policy phải duy trì.
-- Quan hệ phụ thuộc phải điều phối.
-- Số trạng thái và thao tác mà người vận hành phải theo dõi.
-- Khả năng cập nhật không đồng bộ giữa những tài nguyên thực sự cần đi cùng.
+- Source/destination configs and policies to maintain.
+- Dependencies needing coordination.
+- Statuses and operations operators must monitor.
+- Risk of out-of-step updates between resources that genuinely belong together.
 
-Điểm bắt đầu thường hữu ích là một đơn vị workload có chủ sở hữu, môi trường, đích và vòng đời rõ. Sau đó tách thêm ở nơi có khác biệt thật về quyền hoặc vòng đời, thay vì dựa trên số file.
+A helpful starting point is a workload unit with a clear owner, environment, destination, and lifecycle. Split further where genuine differences in permissions or lifecycles exist, rather than splitting by file count.
 
-Nhiều tài nguyên nằm trong cùng Application cũng không tạo một giao dịch cơ sở dữ liệu “tất cả hoặc không có gì”. Sync có thể có phần đã thành công và phần thất bại; thiết kế ứng dụng vẫn phải chịu được trạng thái chuyển tiếp.
+Grouping multiple resources in one Application also does not create an "all-or-nothing" database transaction. A sync can partially succeed and partially fail; application design must tolerate transitional states.
 
-## 11. Phụ thuộc giữa Application cần được biểu diễn và vận hành
+## 11. Inter-Application Dependencies Must Be Modeled and Operated
 
-Ví dụ Application dịch vụ cần operator/CRD có trước, hoặc phải có một Secret được hệ thống bí mật cung cấp. Tách phạm vi làm ownership rõ hơn nhưng không làm dependency biến mất.
+For instance, a service Application may require an operator/CRD beforehand, or a Secret provisioned by a secrets manager. Splitting scope clarifies ownership without eliminating dependencies.
 
-Cần quyết định:
+Decide:
 
-- Điều kiện nền tảng nào phải sẵn sàng trước?
-- Làm sao xác minh điều kiện đó?
-- Nếu dependency bị nâng cấp hoặc tạm không sẵn sàng thì workload xử lý thế nào?
-- Ai phối hợp thay đổi phá vỡ tương thích?
+- Which platform prerequisites must be ready first?
+- How are those prerequisites verified?
+- If a dependency is upgraded or temporarily unavailable, how does the workload behave?
+- Who coordinates breaking compatibility changes?
 
-Sync phases và waves hỗ trợ thứ tự tài nguyên trong quá trình sync theo cấu hình. Không nên mặc định hai Application độc lập đã có một đồ thị phụ thuộc toàn hệ thống chỉ vì chúng cùng ở một repository. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Sync phases and waves order resources within a sync per configuration. Do not assume two independent Applications automatically form a system-wide dependency graph simply because they live in the same repository. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-ApplicationSet giúp sinh nhiều Application theo một template, nhưng các Application vẫn có tài nguyên và vòng đối soát riêng. Multiple sources giúp kết hợp đầu vào của một Application; nó không phải cách chung để nhập mọi ứng dụng độc lập vào cùng vòng đời. [Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+ApplicationSet generates multiple Applications from a template, yet each generated Application still has its own resources and reconciliation loop. Multiple sources combine inputs for a single Application; it is not a general way to merge unrelated applications into one lifecycle. [Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-## 12. ApplicationSet và Application cha mở rộng phạm vi vòng đời
+## 12. ApplicationSet and Parent Applications Extend Lifecycle Scope
 
-Với ApplicationSet, Application được sinh có thể có owner reference tới ApplicationSet, cùng finalizer theo cấu hình. Khi kết quả generator thay đổi hoặc ApplicationSet bị xóa, vòng đời các Application con và workload có thể bị ảnh hưởng. `preserveResourcesOnDeletion` là một lựa chọn liên quan việc giữ workload, không đồng nghĩa giữ nguyên mọi đối tượng Application trong mọi cách xóa. [ApplicationSet Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+With an ApplicationSet, generated Applications may carry an `ownerReference` to the ApplicationSet along with configured finalizers. When generator output changes or the ApplicationSet is deleted, child Applications and workloads can be affected. `preserveResourcesOnDeletion` is an option concerning retaining workloads, not preserving every Application object across all deletion paths. [ApplicationSet Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-Tương tự, một Application cha quản lý các manifest Application con có thể prune chúng khi nguồn cha loại bỏ khai báo và policy cho phép. Hệ quả sau đó phụ thuộc vòng đời của từng Application con.
+Similarly, a parent Application managing child Application manifests can prune them when the parent source removes their declarations and policy allows. Downstream effects depend on each child Application's lifecycle configuration.
 
-Vì vậy phải đọc chuỗi quản lý:
+Always trace the full management chain:
 
 ```text
-Nguồn quản lý cha
-  → ApplicationSet hoặc Application cha
-    → Application con
-      → tài nguyên workload
-        → tài nguyên phụ thuộc và dữ liệu
+Parent management source
+  → ApplicationSet or parent Application
+    → child Application
+      → workload resources
+        → dependent resources and data
 ```
 
-Không chỉ đánh giá quyền xóa một Deployment. Quyền thay đổi dữ liệu generator hoặc source của lớp cha có thể tác động tới nhiều phạm vi con cùng lúc.
+Do not evaluate only permission to delete a Deployment. Permission to alter generator data or a parent layer's source can impact many child scopes simultaneously.
 
-## 13. Đánh giá một ranh giới bằng ma trận quyết định
+## 13. Evaluate a Boundary with a Decision Matrix
 
-Trước khi tạo hoặc tách Application, có thể lập bảng:
+Before creating or splitting an Application, build a table:
 
-| Tài nguyên/nhóm | Chủ sở hữu | Nhịp thay đổi | Khi xóa workload? | Quyền cần thiết |
+| Resource/group | Owner | Change cadence | On workload deletion? | Required permissions |
 | --- | --- | --- | --- | --- |
-| Deployment/Service catalog | Đội catalog | Theo release catalog | Thường dọn cùng dịch vụ | Namespace catalog |
-| ConfigMap riêng catalog | Đội catalog | Theo cấu hình/release | Thường dọn cùng dịch vụ | Namespace catalog |
-| Namespace dùng chung | Platform | Theo môi trường | Không theo một dịch vụ đơn lẻ | Tạo/xóa namespace |
-| Operator/CRD dùng chung | Platform hoặc đội chuyên trách | Theo upgrade nền tảng | Không dọn theo catalog | Cluster scoped |
-| PVC/database | Trách nhiệm dữ liệu được chỉ định | Theo kế hoạch dữ liệu | Theo quyết định giữ/xóa riêng | Quyền tài nguyên dữ liệu |
+| Catalog Deployment/Service | Catalog team | Per catalog release | Usually cleaned up with service | Catalog namespace |
+| Catalog-private ConfigMap | Catalog team | Per config/release | Usually cleaned up with service | Catalog namespace |
+| Shared Namespace | Platform | Per environment | Not tied to one service | Namespace create/delete |
+| Shared Operator/CRD | Platform or dedicated team | Per platform upgrade | Not cleaned up with catalog | Cluster-scoped |
+| PVC/database | Designated data owner | Per data plan | Follows separate retain/delete decision | Data resource permissions |
 
-Đây là ví dụ để thảo luận. Khi thông tin trong một hàng khác đáng kể với phần còn lại, hãy xem có cần phạm vi riêng, policy riêng hoặc cơ chế quản lý khác không.
+This is an example for discussion. Whenever one row differs significantly from the rest, consider whether it warrants a separate scope, distinct policy, or different management mechanism.
 
-Một quyết định đủ rõ cần trả lời được: **ai sửa, ai duyệt, ai sync, ai được xóa và ai phục hồi**. Nếu các câu trả lời mâu thuẫn, tên thư mục đẹp chưa giải quyết được vấn đề.
+A clear decision answers: **who edits, who approves, who syncs, who can delete, and who recovers**. If answers conflict, tidy folder names will not fix the underlying problem.
 
-## 14. Khi thay đổi ranh giới đã tồn tại
+## 14. Changing Existing Boundaries
 
-Chuyển một tài nguyên từ Application A sang B không chỉ là di chuyển file Git. Argo CD còn có tracking, lịch sử quản lý, policy prune và đối tượng live hiện có.
+Moving a resource from Application A to Application B is not just moving a Git file. Argo CD also tracks resources, history, pruning policies, and existing live objects.
 
-Một kế hoạch chuyển giao cần bao gồm:
+A handover plan should cover:
 
-1. Kiểm kê danh tính tài nguyên và những bên phụ thuộc.
-2. Xác định nguồn/đội sở hữu sau chuyển đổi.
-3. Đánh giá prune, finalizer và chính sách dữ liệu trước khi loại khỏi source cũ.
-4. Lập cách ngừng quản lý ở bên cũ và tiếp nhận ở bên mới mà không tạo hai vòng đối soát xung đột.
-5. Kiểm tra quyền, desired manifest và tracking sau chuyển giao.
-6. Xác minh dữ liệu, dịch vụ và đường khôi phục.
+1. Inventory resource identities and dependents.
+2. Identify the new managing source/team after migration.
+3. Evaluate prune, finalizers, and data policies before removing from the old source.
+4. Plan how to stop managing on the old side and adopt on the new side without triggering conflicting reconciliation loops.
+5. Verify permissions, desired manifests, and tracking after handover.
+6. Verify data, service availability, and rollback path.
 
-Không có một thứ tự lệnh chung an toàn cho mọi migration: Namespace, CRD, PVC và Deployment có các hệ quả khác nhau. Tùy chọn phát hiện shared resource cũng có thể yêu cầu xử lý ownership trước khi Application mới nhận tài nguyên.
+No single command sequence is safe for every migration: Namespaces, CRDs, PVCs, and Deployments carry different consequences. Shared-resource detection options may also require resolving ownership before the new Application adopts the resource.
 
-Trong lần tách phạm vi, giữ rõ đâu là thay đổi tổ chức quản lý và đâu là thay đổi cấu hình ứng dụng. Đổi cả tên đối tượng, namespace, image và chủ sở hữu cùng lúc làm việc đánh giá khó hơn.
+During scope splits, keep organizational management changes separate from application configuration changes. Changing object names, namespaces, images, and owners all at once makes evaluation much harder.
 
-## 15. Bài tập thiết kế
+## 15. Design Exercise
 
-Một Application hiện chứa frontend, API, Namespace `shop-prod`, CRD của database operator và PVC có dữ liệu. Frontend do đội web phát hành hằng ngày; API do đội commerce phát hành riêng; operator do platform nâng cấp; dữ liệu phải giữ sau khi ngừng frontend.
+An Application currently contains a frontend, an API, Namespace `shop-prod`, a database operator CRD, and a PVC holding data. The frontend is released daily by the web team; the API is released independently by the commerce team; the operator is upgraded by platform; data must survive after retiring the frontend.
 
-Hãy đề xuất:
+Propose:
 
-1. Những nhóm tài nguyên nào có cùng chủ sở hữu và vòng đời?
-2. Namespace và CRD nên thuộc phạm vi nào?
-3. Ai được phép quyết định giữ/xóa PVC và dữ liệu bên dưới?
-4. Nếu xóa frontend Application, bạn muốn tác động tới những đối tượng nào?
-5. Có dependency nào cần điều phối sau khi tách?
-6. Cần xem policy gì trước khi chuyển các tài nguyên hiện có sang Application mới?
+1. Which resource groups share an owner and lifecycle?
+2. Which scope should the Namespace and CRD belong to?
+3. Who should be authorized to decide retaining/deleting the PVC and underlying data?
+4. If the frontend Application is deleted, which objects should be affected?
+5. Which dependencies need coordination after splitting?
+6. Which policies should be reviewed before migrating existing resources to new Applications?
 
-Một phương án hợp lý có thể tách web, commerce và platform, rồi thiết kế trách nhiệm dữ liệu riêng hoặc policy phù hợp. Điều cần chứng minh là quyền và vòng đời được giải thích rõ, không phải đạt một số lượng Application cố định.
+A reasonable approach might separate web, commerce, and platform, and design dedicated data responsibility or matching policies. What matters is demonstrating clear justification for permissions and lifecycles—not hitting a fixed number of Applications.
 
-Hoàn thành bài khi bạn có thể chọn phạm vi Application bằng **chủ sở hữu, quyền, nhịp phát hành và kỳ vọng xóa/giữ tài nguyên**, đồng thời chỉ ra những dependency vẫn phải quản lý. Ranh giới rõ làm diff, sync và xử lý sự cố trong GitOps dễ hiểu hơn.
+You complete this lesson when you can choose Application boundaries by **ownership, permissions, release cadence, and delete/retain expectations**, while identifying dependencies that still require coordination. Clear boundaries make diffing, syncing, and incident response in GitOps far easier to reason about.

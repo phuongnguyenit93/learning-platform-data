@@ -1,103 +1,103 @@
-# Phân biệt checksum, chữ ký số và bằng chứng nguồn gốc build
+# Distinguishing Checksums, Digital Signatures, and Build Provenance
 
-> **Chương:** Chuỗi cung ứng  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành; gồm hosted/proxy/group repository, Maven, npm, Docker registry, chính sách lưu giữ, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Supply Chain  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage, distribute, and control artifacts across build/release pipelines; covering hosted/proxy/group repositories, Maven, npm, Docker registry, retention policies, access control, CI/CD, backup, and incident handling.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Phân biệt checksum, chữ ký số và provenance/attestation theo mục tiêu bảo mật mà từng loại bằng chứng giải quyết.
-2. Giải thích giới hạn của checksum nếu artifact và file checksum cùng lấy từ một nguồn chưa được tin cậy.
-3. Xác minh chữ ký bằng trust anchor, kiểm tra danh tính signer và xử lý key rotation/revocation.
-4. Đọc provenance để liên hệ artifact với source revision, builder, workflow, tham số và thời điểm build.
-5. Thiết kế luồng CI/CD publish, verify và promote artifact qua Nexus Repository.
-6. Lưu bằng chứng cùng artifact, kiểm tra từ consumer sạch và điều tra khi hash, signature hoặc provenance không hợp lệ.
+After this lesson, you will be able to:
+1. Distinguish checksums, digital signatures, and provenance/attestation by the security goal each type of evidence addresses.
+2. Explain the limitations of checksums when both the artifact and checksum file come from an untrusted source.
+3. Verify signatures using trust anchors, validate signer identities, and handle key rotation/revocation.
+4. Read provenance to correlate artifacts with source revisions, builders, workflows, parameters, and build timestamps.
+5. Design a CI/CD flow to publish, verify, and promote artifacts through Nexus Repository.
+6. Store evidence alongside artifacts, verify from a clean consumer, and investigate invalid hashes, signatures, or provenance.
 
-## 1. Ba câu hỏi bảo mật khác nhau
+## 1. Three Distinct Security Questions
 
-Trong chuỗi cung ứng phần mềm, checksum, chữ ký số và provenance thường xuất hiện cạnh nhau, nhưng chúng trả lời ba câu hỏi khác nhau:
+In the software supply chain, checksums, digital signatures, and provenance often appear side by side, yet they answer three different questions:
 
-| Bằng chứng | Câu hỏi chính | Điều có thể chứng minh | Điều không tự chứng minh |
+| Evidence | Core Question | What It Can Prove | What It Does Not Prove on Its Own |
 | --- | --- | --- | --- |
-| **Checksum/hash** | Nội dung có khớp với digest đã biết không? | Artifact hiện tại có cùng nội dung byte với dữ liệu tham chiếu | Ai tạo artifact, nguồn nào tạo ra digest, build có an toàn không |
-| **Chữ ký số** | Dữ liệu có được ký bởi khóa tương ứng không, và chữ ký có còn hợp lệ theo trust policy không? | Nội dung ký không đổi kể từ khi ký; chữ ký tạo bởi private key tương ứng | Source commit, workflow hay môi trường build có đáng tin không nếu payload không nêu và xác minh điều đó |
-| **Provenance/attestation** | Artifact được tạo ra từ source, builder và quy trình nào? | Các claim về source, build definition, builder, invocation và artifact được một attestation ký/xác thực ghi nhận | Nội dung artifact an toàn tuyệt đối hoặc claim đúng nếu signer/builder bị xâm nhập |
+| **Checksum/hash** | Does the content match a known digest? | The current artifact has identical byte content to the reference data | Who created the artifact, which source produced the digest, or whether the build is safe |
+| **Digital signature** | Was the data signed by the corresponding key, and is the signature valid under trust policy? | The signed content has not changed since signing; the signature was created by the corresponding private key | Whether the source commit, workflow, or build environment is trustworthy unless stated and verified in the payload |
+| **Provenance/attestation** | From which source, builder, and process was the artifact created? | Claims about source, build definition, builder, invocation, and artifacts recorded by a signed/verified attestation | Whether the artifact content is completely safe or whether claims are accurate if the signer/builder was compromised |
 
-Một quy trình phát hành tốt thường dùng cả ba: hash để nhận diện nội dung, signature để xác thực bằng chứng, provenance để truy vết cách artifact được tạo. Chúng bổ sung cho nhau; không loại nào thay thế hoàn toàn loại còn lại.
+A sound release process uses all three: hashes to identify content, signatures to authenticate evidence, and provenance to trace how the artifact was built. They complement one another; none completely replaces the others.
 
 ~~~mermaid
 flowchart TD
-    A["Artifact bytes"] --> H["Checksum: hash nội dung"]
-    A --> S["Signature: ký artifact hoặc statement"]
+    A["Artifact bytes"] --> H["Checksum: hash content"]
+    A --> S["Signature: sign artifact or statement"]
     A --> P["Provenance: source + builder + workflow + materials"]
-    H --> V["Consumer kiểm tra digest"]
-    S --> V2["Consumer xác minh signer/trust policy"]
-    P --> V3["Consumer kiểm tra source/build claims"]
-    V --> G{"Tất cả policy checks đạt?"}
+    H --> V["Consumer verifies digest"]
+    S --> V2["Consumer verifies signer/trust policy"]
+    P --> V3["Consumer verifies source/build claims"]
+    V --> G{"All policy checks pass?"}
     V2 --> G
     V3 --> G
-    G -->|Có| R["Cho phép promote/deploy"]
-    G -->|Không| X["Quarantine / điều tra"]
+    G -->|Yes| R["Allow promote/deploy"]
+    G -->|No| X["Quarantine / investigate"]
 ~~~
 
-## 2. Checksum và cryptographic hash
+## 2. Checksums and Cryptographic Hashes
 
-Checksum là giá trị được tính từ nội dung dữ liệu. Trong quy trình artifact, thường dùng cryptographic hash như SHA-256 để tạo digest có độ dài cố định từ file bất kỳ.
+A checksum is a value computed from data content. In artifact workflows, cryptographic hashes like SHA-256 are commonly used to produce a fixed-length digest from any file.
 
-Ví dụ trên Linux:
+Linux example:
 
 ~~~bash
 sha256sum service-2.8.1.tar.gz
 ~~~
 
-Ví dụ trên PowerShell:
+PowerShell example:
 
 ~~~powershell
 Get-FileHash .\service-2.8.1.tar.gz -Algorithm SHA256
 ~~~
 
-Khi tải file, consumer tính lại hash và so sánh với digest đã được chấp nhận:
+When downloading a file, consumers recompute the hash and compare it against an accepted digest:
 
 ~~~bash
 sha256sum --check SHA256SUMS
 ~~~
 
-Nếu nội dung khác dù chỉ một byte, digest SHA-256 gần như chắc chắn khác. Thuật ngữ “checksum” đôi khi được dùng rộng cho các mã kiểm tra đơn giản; trong supply chain nên ghi rõ thuật toán hash, chẳng hạn `sha256`, và tránh dùng thuật toán lỗi thời cho mục tiêu chống giả mạo.
+If content differs by even a single byte, the SHA-256 digest is virtually guaranteed to differ. The term "checksum" is sometimes used broadly for simple error-checking codes; in supply chain contexts, specify the exact hash algorithm, such as `sha256`, and avoid obsolete algorithms for tamper resistance.
 
-### 2.1. Hash giúp phát hiện thay đổi, không xác thực nguồn
+### 2.1. Hashes Detect Modification, Not Source Authenticity
 
-Giả sử Nexus lưu:
+Suppose Nexus stores:
 
 ~~~text
 service-2.8.1.tar.gz
 service-2.8.1.tar.gz.sha256
 ~~~
 
-Nếu consumer tải cả artifact và file `.sha256` từ cùng một endpoint đã bị attacker kiểm soát, attacker có thể thay cả hai. Hash vẫn khớp nhưng consumer không biết file đến từ release pipeline thật.
+If a consumer downloads both the artifact and the `.sha256` file from the same compromised endpoint, an attacker can replace both. The hash still matches, yet the consumer has no guarantee the file originated from the real release pipeline.
 
-Độ tin cậy của checksum phụ thuộc vào **kênh mà digest được tin cậy**. Digest có thể được lấy từ release record đã ký, một hệ thống attestation tin cậy, hoặc kênh phân phối độc lập được kiểm soát. Chỉ lưu checksum cạnh artifact rất hữu ích để phát hiện lỗi truyền tải/corruption, nhưng chưa đủ chống kẻ có quyền thay cả hai.
+Checksum trustworthiness depends on **the channel through which the digest is trusted**. Digests can come from a signed release record, a trusted attestation system, or an independent controlled distribution channel. Storing checksums next to artifacts is very useful for catching transmission/corruption errors, but insufficient against an adversary able to swap both.
 
-### 2.2. Digest phải gắn với đúng nội dung
+### 2.2. Digests Must Bind to the Exact Content
 
-Cần xác định chính xác file được hash:
-- Hash của file archive sau khi build (`.jar`, `.nupkg`, `.whl`, `.zip`, `.tar.gz`).
-- Hash của từng OCI layer/manifest hoặc image digest theo Docker/OCI model.
-- Hash của manifest/provenance nếu cần ràng buộc bằng chứng với artifact.
+Identify precisely which file is hashed:
+- Hash of the built archive file (`.jar`, `.nupkg`, `.whl`, `.zip`, `.tar.gz`).
+- Hash of individual OCI layers/manifests or image digests per the Docker/OCI model.
+- Hash of manifests/provenance if binding evidence to artifacts.
 
-Không so hash của file nén với hash thư mục đã giải nén; khác cách đóng gói, metadata hoặc thứ tự file sẽ tạo digest khác. Lưu tên file, thuật toán, digest, kích thước và version cùng nhau để tránh nhầm lẫn.
+Do not compare the hash of a compressed archive against an extracted directory; packaging differences, metadata, or file ordering produce different digests. Store filename, algorithm, digest, size, and version together to avoid ambiguity.
 
-## 3. Chữ ký số và trust
+## 3. Digital Signatures and Trust
 
-Chữ ký số dùng cặp khóa bất đối xứng. Signer dùng private key để ký một payload hoặc digest; verifier dùng public key hoặc trust root được chấp nhận để kiểm tra chữ ký.
+Digital signatures use asymmetric key pairs. The signer uses a private key to sign a payload or digest; the verifier uses a public key or accepted trust root to validate the signature.
 
-Quy trình khái quát:
+High-level workflow:
 
-1. Xác định payload cần ký: artifact trực tiếp, manifest, provenance statement hoặc digest reference.
-2. Tính hash của payload theo thuật toán mà định dạng chữ ký quy định.
-3. Dùng private key ký theo thuật toán và format đã chuẩn hóa.
-4. Consumer lấy chữ ký và public key/certificate/identity trust theo kênh độc lập.
-5. Verifier kiểm tra cryptographic signature, danh tính signer và policy về thời gian/issuer/subject.
-6. Consumer áp dụng policy trước khi cài đặt hoặc deploy.
+1. Identify the payload to sign: direct artifact, manifest, provenance statement, or digest reference.
+2. Hash the payload per the algorithm specified by the signature format.
+3. Sign with the private key using the standardized algorithm and format.
+4. Consumer retrieves the signature and public key/certificate/identity trust over an independent channel.
+5. Verifier validates the cryptographic signature, signer identity, and policies on validity window/issuer/subject.
+6. Consumer enforces policy before installing or deploying.
 
 ~~~mermaid
 sequenceDiagram
@@ -114,65 +114,65 @@ sequenceDiagram
     C->>C: Evaluate release policy
 ~~~
 
-Chữ ký chỉ có ý nghĩa khi public key hoặc signer identity được tin cậy. Nếu consumer lấy public key không xác thực từ cùng nguồn có thể bị thay, attacker có thể cung cấp key riêng và chữ ký tương ứng.
+A signature is meaningful only when the public key or signer identity is trusted. If a consumer pulls an unauthenticated public key from the same mutable source, an attacker can supply their own key and matching signature.
 
-### 3.1. Điều cần kiểm tra ngoài chữ ký toán học
+### 3.1. What to Check Beyond Mathematical Validity
 
-- **Signer identity:** key/certificate/identity thuộc release workflow hoặc tổ chức nào?
-- **Trust root:** public key/certificate/issuer được đưa vào trust store bằng kênh nào?
-- **Scope:** signer được phép ký loại artifact, repository hay sản phẩm nào?
-- **Time validity:** certificate còn hạn tại thời điểm phù hợp không; timestamp có được tin cậy không?
-- **Revocation/rotation:** key có bị thu hồi hoặc thay thế không?
-- **Algorithm policy:** thuật toán và key size có được tổ chức chấp nhận không?
-- **Payload binding:** chữ ký bao phủ artifact bytes, digest hay statement nào?
+- **Signer identity:** which release workflow or organization owns the key/certificate/identity?
+- **Trust root:** through which channel was the public key/certificate/issuer added to the trust store?
+- **Scope:** which artifact types, repositories, or products is the signer authorized to sign?
+- **Time validity:** was the certificate valid at the appropriate time; is the timestamp trusted?
+- **Revocation/rotation:** has the key been revoked or superseded?
+- **Algorithm policy:** are the algorithm and key size approved by the organization?
+- **Payload binding:** does the signature cover the artifact bytes, digest, or specific statement?
 
-Không dừng ở thông báo “signature valid”. Một chữ ký hợp lệ từ signer không thuộc allowlist hoặc ký sai repository/release channel vẫn phải bị từ chối.
+Do not stop at "signature valid." A mathematically valid signature from a signer outside the allowlist, or one signing for the wrong repository/release channel, must still be rejected.
 
-## 4. Provenance và attestation
+## 4. Provenance and Attestation
 
-**Provenance** là thông tin mô tả cách artifact được tạo. Nó thường liên hệ artifact với source repository/revision, builder identity, build definition, invocation parameters, materials/dependencies và kết quả đầu ra.
+**Provenance** describes how an artifact was produced. It typically links the artifact to a source repository/revision, builder identity, build definition, invocation parameters, materials/dependencies, and outputs.
 
-**Attestation** là một statement được đóng gói theo định dạng quy ước, có thể được ký/xác thực bởi một identity đáng tin cậy. Provenance thường được phát hành dưới dạng attestation. Một manifest tự viết không tự trở thành attestation đáng tin cậy chỉ vì có trường `buildId`.
+An **attestation** is a statement packaged in a standardized format that can be signed/verified by a trusted identity. Provenance is commonly issued as an attestation. A custom manifest does not become a trusted attestation simply by having a `buildId` field.
 
-Các thông tin thường có trong provenance:
+Information commonly included in provenance:
 
-| Nhóm claim | Ví dụ | Vì sao cần |
+| Claim Group | Example | Why Needed |
 | --- | --- | --- |
-| Subject | Artifact name và digest | Xác định chính xác artifact được mô tả |
-| Source | Repository URI, commit/tag | Liên hệ build với source revision |
-| Builder | CI system/workflow identity | Xác định ai/điều gì thực hiện build |
-| Build definition | Pipeline/workflow reference và revision | Biết quy trình build đã dùng |
-| Invocation | Tham số hoặc trigger liên quan | Giải thích điều kiện của lần build |
-| Materials | Dependency/base image/toolchain | Truy vết thành phần đầu vào |
-| Timing | Thời điểm build | Hỗ trợ audit và điều tra |
-| Output | Digest của artifact | Ràng buộc statement với đúng bytes |
+| Subject | Artifact name and digest | Precisely identifies the artifact being described |
+| Source | Repository URI, commit/tag | Links the build to a source revision |
+| Builder | CI system/workflow identity | Identifies who/what performed the build |
+| Build definition | Pipeline/workflow reference and revision | Identifies the build process used |
+| Invocation | Parameters or related triggers | Explains the conditions of the build run |
+| Materials | Dependencies/base image/toolchain | Traces input components |
+| Timing | Build timestamp | Aids auditing and investigation |
+| Output | Artifact digest | Binds the statement to exact bytes |
 
-Provenance có thể theo SLSA provenance format hoặc in-toto attestation model. Schema và field cụ thể phụ thuộc format/version. Consumer phải validate predicate type/schema, subject digest và các claim theo policy thay vì parse JSON tùy tiện.
+Provenance can follow the SLSA provenance format or the in-toto attestation model. Exact schemas and fields depend on format/version. Consumers must validate the predicate type/schema, subject digest, and claims against policy rather than parsing arbitrary JSON loosely.
 
-### 4.1. Provenance không tự đảm bảo build an toàn
+### 4.1. Provenance Does Not Guarantee a Safe Build
 
-Provenance cho biết build được khai báo diễn ra như thế nào. Nếu builder bị compromise, workflow có quyền quá rộng hoặc dependency đầu vào độc hại, provenance vẫn có thể mô tả trung thực một build không an toàn.
+Provenance reports how a build is claimed to have happened. If a builder is compromised, a workflow holds excessive permissions, or input dependencies are malicious, provenance can still faithfully describe an unsafe build.
 
-Do đó, trust policy phải đánh giá builder/workflow identity, source protection, cách quản lý secret, độ cô lập runner, dependency policy và khả năng tái lập. Một file provenance do bất kỳ ai upload không có chữ ký hoặc identity đáng tin cậy chỉ là dữ liệu khai báo.
+Therefore, trust policies must evaluate builder/workflow identity, source protection, secret management, runner isolation, dependency policies, and reproducibility. An unsigned provenance file uploaded by anyone without a trusted identity is merely unverified claimed data.
 
-## 5. Các format và tiêu chuẩn thường gặp
+## 5. Common Formats and Standards
 
-| Công nghệ/định dạng | Vai trò | Dùng khi |
+| Technology/Format | Role | When Used |
 | --- | --- | --- |
-| SHA-256 | Hash artifact | Kiểm tra byte integrity và định danh file |
-| OpenPGP/CMS hoặc cơ chế ký được tổ chức chuẩn hóa | Chữ ký số | Xác thực signer và payload |
-| Sigstore/cosign | Ký artifact/OCI image và xác minh identity theo trust model | Container hoặc artifact pipeline hỗ trợ Sigstore |
-| in-toto Attestation Framework | Mô tả và xác minh statement/attestation | Ràng buộc artifact với predicate và signer |
-| SLSA Provenance | Mô tả source, builder và build process theo mức/format SLSA | Đánh giá nguồn gốc build và yêu cầu supply-chain |
-| SBOM (SPDX/CycloneDX) | Liệt kê thành phần phần mềm | Inventory, license và vulnerability analysis |
+| SHA-256 | Artifact hashing | Checking byte integrity and identifying files |
+| OpenPGP/CMS or org-standardized signing | Digital signatures | Authenticating signers and payloads |
+| Sigstore/cosign | Sign artifacts/OCI images and verify identity via trust model | Container or artifact pipelines supporting Sigstore |
+| in-toto Attestation Framework | Describe and verify statements/attestations | Binding artifacts to predicates and signers |
+| SLSA Provenance | Describe source, builder, and build process per SLSA levels/format | Evaluating build origin and supply-chain requirements |
+| SBOM (SPDX/CycloneDX) | List software components | Inventory, license, and vulnerability analysis |
 
-SBOM không giống provenance: SBOM mô tả thành phần được đưa vào artifact; provenance mô tả cách artifact được tạo. Cả hai có thể được ký và gắn digest để liên hệ với đúng release.
+SBOM is not the same as provenance: an SBOM describes the components included inside an artifact; provenance describes how the artifact was created. Both can be signed and bound by digest to the corresponding release.
 
-Nexus Repository là nơi lưu/truyền artifact và các file bằng chứng theo khả năng repository/API. Không mặc định Nexus tự tạo hoặc tự xác minh mọi chuẩn chữ ký, SLSA hay in-toto. Việc generate, sign, verify và enforce policy thường cần CI tooling, admission/deployment policy hoặc hệ thống quản lý trust bổ sung.
+Nexus Repository stores/distributes artifacts and evidence files according to repository/API capabilities. Do not assume Nexus automatically generates or verifies all signature, SLSA, or in-toto standards. Generating, signing, verifying, and enforcing policies typically require CI tooling, admission/deployment policies, or supplemental trust management systems.
 
-## 6. Gắn bằng chứng với artifact trong Nexus
+## 6. Attaching Evidence to Artifacts in Nexus
 
-Một layout ví dụ trong Raw hosted hoặc repository phù hợp:
+An example layout in a Raw hosted or suitable repository:
 
 ~~~text
 releases/
@@ -184,53 +184,53 @@ releases/
     release-metadata.json
 ~~~
 
-Đây chỉ là layout minh họa. Với Maven/npm/NuGet/PyPI/Go/Docker, nên đặt package vào repository đúng format để client tiếp tục dùng package protocol; evidence có thể được lưu theo khả năng hệ thống và quy ước release. Với OCI image, digest/manifest identity có semantics riêng và không nên thay bằng hash file tar được export nếu mục tiêu là xác minh image registry.
+This is an illustrative layout. For Maven/npm/NuGet/PyPI/Go/Docker, place packages in format-appropriate repositories so clients continue using native package protocols; evidence can be stored according to system capabilities and release conventions. For OCI images, digest/manifest identities have distinct semantics and should not be replaced by hashing an exported tar file when the goal is image registry verification.
 
-Quy tắc liên kết:
-- Mỗi evidence phải chỉ ra artifact subject bằng digest, không chỉ tên/version mutable.
-- Tên/version của file evidence nên cho biết sản phẩm/release nhưng không thay subject digest.
-- Giữ artifact và evidence trong vùng truy cập/retention tương thích; không để một bên bị dọn trước bên kia.
-- Dùng repository/permission riêng cho publisher và consumer phù hợp.
-- Không cho consumer tự thay checksum, signature hay provenance trong namespace release.
-- Lưu bản trust policy hoặc signer identity reference mà release đã được kiểm tra.
+Linking rules:
+- Every piece of evidence must reference the artifact subject by digest, not just mutable names/versions.
+- Evidence filenames/versions should indicate the product/release without replacing the subject digest.
+- Keep artifacts and evidence within compatible access/retention scopes; do not let one be purged before the other.
+- Use separate repositories/permissions for publishers and consumers where appropriate.
+- Prevent consumers from modifying checksums, signatures, or provenance inside release namespaces.
+- Record the trust policy version or signer identity reference used to verify the release.
 
-### 6.1. Publish theo thứ tự có thể kiểm chứng
+### 6.1. Publish in a Verifiable Sequence
 
-1. CI build artifact từ source revision đã duyệt.
-2. CI tạo digest của artifact.
-3. Công cụ phát hành tạo provenance/attestation trỏ tới digest đó.
-4. Signing identity ký statement/artifact theo policy.
-5. CI publish artifact và evidence tới Nexus hosted/repository phù hợp.
-6. CI hoặc release verifier tải lại từ Nexus, xác minh digest/signature/provenance.
-7. Chỉ sau khi verify đạt, release được promote hoặc deploy.
+1. CI builds the artifact from an approved source revision.
+2. CI computes the artifact's digest.
+3. Release tooling generates provenance/attestation pointing to that digest.
+4. Signing identity signs the statement/artifact per policy.
+5. CI publishes the artifact and evidence to the appropriate Nexus hosted repository.
+6. CI or a release verifier downloads back from Nexus and verifies digest/signature/provenance.
+7. Only after verification passes is the release promoted or deployed.
 
-Không publish một file checksum trước rồi sau đó tạo artifact khác cùng version. Với release immutable, version/path phải duy nhất; nếu nội dung thay đổi, tạo release version/build identity mới và lưu lịch sử.
+Never publish a checksum file first and then rebuild a different artifact under the same version. For immutable releases, versions/paths must be unique; if content changes, issue a new release version/build identity and preserve history.
 
-## 7. Ví dụ checksum và chữ ký cho file phát hành
+## 7. Checksum and Signature Example for Release Files
 
-Ví dụ tạo SHA-256 và manifest checksum trên Linux:
+Example creating SHA-256 and checksum manifest on Linux:
 
 ~~~bash
 sha256sum payments-api-2.8.1.jar > SHA256SUMS
 sha256sum --check SHA256SUMS
 ~~~
 
-Ví dụ ký file checksum bằng GPG trong môi trường lab đã cấu hình key:
+Example signing the checksum file with GPG in a lab environment with configured keys:
 
 ~~~bash
 gpg --armor --detach-sign --output SHA256SUMS.asc SHA256SUMS
 ~~~
 
-Consumer cần public key đã được xác thực qua trust channel:
+Consumers need the public key authenticated over a trust channel:
 
 ~~~bash
 gpg --verify SHA256SUMS.asc SHA256SUMS
 sha256sum --check SHA256SUMS
 ~~~
 
-Thứ tự quan trọng: kiểm tra chữ ký của checksum file trước, rồi kiểm tra artifact theo digest bên trong file đã được xác thực. Nếu chỉ chạy `sha256sum --check` mà không xác thực nguồn của SHA256SUMS, bạn mới chỉ so sánh hai file tải về.
+Order matters: verify the checksum file's signature first, then check the artifact against the digest inside the authenticated file. Running `sha256sum --check` without authenticating the origin of `SHA256SUMS` only compares two downloaded files.
 
-Ví dụ dùng biến để tải từ Nexus và verify:
+Example using variables to download from Nexus and verify:
 
 ~~~bash
 set -eu
@@ -242,22 +242,22 @@ gpg --verify SHA256SUMS.asc SHA256SUMS
 sha256sum --check SHA256SUMS
 ~~~
 
-Đảm bảo public key/key fingerprint được phân phối và pin qua kênh độc lập. Không đưa private signing key vào Nexus hoặc lưu chung trong thư mục artifact public.
+Ensure public keys/key fingerprints are distributed and pinned via an independent channel. Never put private signing keys into Nexus or store them alongside artifacts in public folders.
 
-## 8. Xác minh provenance trước khi promote
+## 8. Verifying Provenance Before Promotion
 
-Với attestation theo in-toto/SLSA, consumer hoặc release gate cần kiểm tra ít nhất:
+For in-toto/SLSA attestations, consumers or release gates must check at least:
 
-1. **Subject digest:** attestation mô tả đúng digest artifact đang tải.
-2. **Predicate/schema:** predicate type và version được hỗ trợ; dữ liệu parse/validate thành công.
-3. **Signer identity:** chữ ký hợp lệ và signer thuộc trust policy.
-4. **Builder identity:** builder/workflow nằm trong allowlist và được bảo vệ.
-5. **Source repository/revision:** source URI và commit/tag đúng release đã duyệt.
-6. **Build definition:** pipeline/workflow revision và tham số phù hợp policy.
-7. **Materials:** base image/dependencies/toolchain được ghi nhận và đáp ứng policy.
-8. **Policy result:** không có claim bắt buộc bị thiếu hoặc xung đột.
+1. **Subject digest:** attestation describes the exact digest of the downloaded artifact.
+2. **Predicate/schema:** predicate type and version are supported; data parses/validates cleanly.
+3. **Signer identity:** signature is valid and signer matches trust policy.
+4. **Builder identity:** builder/workflow is on the allowlist and protected.
+5. **Source repository/revision:** source URI and commit/tag match the approved release.
+6. **Build definition:** pipeline/workflow revision and parameters comply with policy.
+7. **Materials:** base images/dependencies/toolchains are recorded and compliant with policy.
+8. **Policy result:** no mandatory claims are missing or conflicting.
 
-Ví dụ dữ liệu provenance rút gọn để minh họa, không phải attestation hoàn chỉnh theo schema chuẩn:
+A condensed provenance data example for illustration—not a complete standard-compliant attestation:
 
 ~~~json
 {
@@ -280,20 +280,20 @@ Ví dụ dữ liệu provenance rút gọn để minh họa, không phải attes
 }
 ~~~
 
-Consumer không được xem ví dụ JSON này là bằng chứng có thể tin ngay. Cần định dạng attestation chuẩn, chữ ký, signer identity và verifier thực thi policy. Các trường trên cũng phải được ánh xạ đúng schema đã chọn.
+Consumers must not treat this example JSON as immediately trustworthy evidence. Standardized attestation formats, signatures, signer identities, and policy-enforcing verifiers are required. These fields must also map accurately to the chosen schema.
 
-## 9. CI/CD: phân công nhiệm vụ tạo và xác minh bằng chứng
+## 9. CI/CD: Dividing Evidence Generation and Verification Responsibilities
 
-| Giai đoạn | Trách nhiệm | Bằng chứng đầu ra |
+| Stage | Responsibility | Output Evidence |
 | --- | --- | --- |
-| Source checkout | Chọn commit/tag bất biến, kiểm tra branch protection | Source URI, commit SHA, tag |
-| Build | Dùng builder/workflow được phê duyệt, quản lý dependency | Build ID, builder identity, materials |
-| Test/scan | Chạy test, SCA, secret scan, policy gates | Kết quả kiểm tra và report |
-| Package | Tạo artifact, version và digest | Artifact + SHA-256 |
-| Attest/sign | Tạo provenance/statement, ký bằng identity được bảo vệ | Signed attestation/signature |
-| Publish | Upload artifact và evidence tới Nexus hosted | URL, component/version, upload result |
-| Verify/readback | Tải lại và xác minh hash, signature, provenance | Verification report |
-| Promote/deploy | Chỉ dùng artifact đã qua policy; giữ digest | Promotion record, deployed digest |
+| Source checkout | Select immutable commit/tag, check branch protection | Source URI, commit SHA, tag |
+| Build | Use approved builder/workflow, manage dependencies | Build ID, builder identity, materials |
+| Test/scan | Run tests, SCA, secret scans, policy gates | Test results and reports |
+| Package | Produce artifact, version, and digest | Artifact + SHA-256 |
+| Attest/sign | Generate provenance/statement, sign with protected identity | Signed attestation/signature |
+| Publish | Upload artifact and evidence to Nexus hosted | URL, component/version, upload result |
+| Verify/readback | Download back and verify hash, signature, provenance | Verification report |
+| Promote/deploy | Use only policy-passing artifacts; preserve digest | Promotion record, deployed digest |
 
 ~~~mermaid
 flowchart TD
@@ -309,128 +309,132 @@ flowchart TD
     I -->|Yes| P["Promote immutable artifact"]
 ~~~
 
-Signing credential phải được bảo vệ khỏi job chạy code không tin cậy. Ưu tiên workload identity/keyless hoặc signing service/HSM/KMS theo khả năng tổ chức; nếu dùng private key file, giới hạn job, quyền file và thời gian tồn tại. Không cho pull request fork truy cập signing secret.
+Signing credentials must be protected from jobs running untrusted code. Prefer workload identity/keyless signing or signing services/HSM/KMS as supported by the organization; if using private key files, restrict jobs, file permissions, and lifetime. Never grant fork pull requests access to signing secrets.
 
-## 10. Threat scenarios và cách diễn giải bằng chứng
+## 10. Threat Scenarios and Interpreting Evidence
 
-| Tình huống | Checksum | Signature | Provenance | Hành động |
+| Scenario | Checksum | Signature | Provenance | Action |
 | --- | --- | --- | --- | --- |
-| File bị lỗi khi truyền tải | Có thể phát hiện nếu digest tin cậy | Có thể phát hiện nếu ký artifact/statement | Không nhất thiết phát hiện nguyên nhân | Tải lại và kiểm tra storage/network |
-| Attacker thay artifact và checksum cùng nguồn | Có thể vẫn khớp | Signature đáng tin cậy sẽ không khớp | Attestation digest cũ sẽ không khớp subject | Quarantine và điều tra |
-| Artifact ký bởi key không được phép | Hash có thể đúng | Chữ ký toán học hợp lệ nhưng signer không đáng tin | Có thể chứa claim hợp lệ nhưng signer chưa được tin | Từ chối theo trust policy |
-| Build từ commit không được duyệt | Hash không nhận biết | Signature đơn lẻ không đủ biết source | Có thể chỉ ra source revision sai | Từ chối promotion |
-| Builder bị compromise | Hash có thể đúng với output | Ký từ builder bị compromise vẫn hợp lệ về toán học | Provenance có thể phản ánh build bị thao túng | Điều tra builder, workflow và materials |
-| Metadata bị tách khỏi artifact | Digest liên kết có thể phát hiện mismatch | Signature payload có thể không đúng subject | Subject digest cho biết evidence thuộc file nào | Yêu cầu đúng evidence |
-| Key bị lộ sau release | Hash không giải quyết trust key | Cần rotation/revocation và thời điểm | Attestation cũ cần đánh giá theo signer/time policy | Revoke, rotate, xác định phạm vi ảnh hưởng |
+| File corrupted in transit | Can detect if digest is trusted | Can detect if artifact/statement is signed | Does not necessarily identify cause | Re-download and check storage/network |
+| Attacker replaces artifact and checksum at same source | May still match | Trusted signature will not match | Old attestation digest will not match subject | Quarantine and investigate |
+| Artifact signed by unauthorized key | Hash may be right | Signature mathematically valid but signer untrusted | May contain valid claims but signer untrusted | Reject per trust policy |
+| Built from unapproved commit | Hash cannot tell | Signature alone is insufficient to know source | Can indicate wrong source revision | Reject promotion |
+| Builder compromised | Hash may match output | Signature from compromised builder remains mathematically valid | Provenance may reflect a tampered build | Investigate builder, workflow, and materials |
+| Metadata detached from artifact | Linking digest can detect mismatch | Signature payload may target wrong subject | Subject digest shows which file evidence belongs to | Require matching evidence |
+| Key exposed after release | Hash does not resolve key trust | Needs rotation/revocation and timestamping | Old attestations need evaluation against signer/time policy | Revoke, rotate, scope impact |
 
-Không một bằng chứng riêng lẻ nào biến artifact thành an toàn tuyệt đối. Quyết định cần kết hợp digest, trust identity, source policy, builder controls, dependency review, test/scan và approval.
+No single piece of evidence makes an artifact unconditionally safe. Decisions must combine digests, trusted identities, source policies, builder controls, dependency reviews, tests/scans, and approvals.
 
-## 11. Xử lý lỗi xác minh
+## 11. Troubleshooting Verification Failures
 
-| Triệu chứng | Khả năng | Hướng kiểm tra |
+| Symptom | Possibility | Investigation Path |
 | --- | --- | --- |
-| SHA-256 mismatch | File sai, upload/download corruption hoặc artifact bị thay | Giữ bản lỗi, tính hash lại ở source và Nexus; không bỏ qua |
-| Signature invalid | Payload khác, signature lỗi hoặc file bị cắt | Xác nhận chính xác payload/encoding và tải lại evidence |
-| Unknown signer/key | Trust root chưa cài hoặc signer ngoài allowlist | Xác minh fingerprint/identity qua kênh tin cậy; không tự thêm key lạ |
-| Certificate expired/revoked | Chứng thư hết hạn hoặc bị thu hồi | Kiểm tra timestamp, chain, revocation và policy thời điểm ký |
-| Provenance subject mismatch | Attestation trỏ digest khác artifact | Dừng promotion, truy vết build/version |
-| Source revision không đúng | Build từ commit/tag khác release được duyệt | Đối chiếu Git SHA, pipeline run và release approval |
-| Builder/workflow không tin cậy | Identity hoặc workflow không nằm trong policy | Kiểm tra issuer, repository, workflow ref và protected environment |
-| Thiếu provenance/SBOM | Pipeline chưa tạo hoặc retention tách rời artifact | Kiểm tra build stage và artifact association |
-| Verify được trên laptop nhưng fail trong CI | Trust store/tool version/config khác | Chuẩn hóa verifier, CA, public key và policy file |
-| Artifact có trong Nexus nhưng evidence 404 | Upload thiếu, path lệch hoặc cleanup policy | Kiểm tra publish manifest, repository path và retention |
+| SHA-256 mismatch | Wrong file, upload/download corruption, or tampered artifact | Preserve bad copy, recompute hash at source and Nexus; do not ignore |
+| Signature invalid | Different payload, corrupted signature, or truncated file | Confirm exact payload/encoding and re-download evidence |
+| Unknown signer/key | Trust root not installed or signer outside allowlist | Verify fingerprint/identity over trusted channel; do not blindly add unknown keys |
+| Certificate expired/revoked | Certificate expired or revoked | Check timestamp, chain, revocation, and signing-time policy |
+| Provenance subject mismatch | Attestation points to a different artifact digest | Halt promotion, trace build/version |
+| Wrong source revision | Built from a different commit/tag than approved release | Cross-check Git SHA, pipeline run, and release approval |
+| Untrusted builder/workflow | Identity or workflow not permitted by policy | Check issuer, repository, workflow ref, and protected environment |
+| Missing provenance/SBOM | Pipeline failed to generate or retention detached from artifact | Check build stage and artifact association |
+| Verifies on laptop but fails in CI | Differing trust stores/tool versions/configs | Standardize verifier, CA, public keys, and policy files |
+| Artifact in Nexus but evidence 404 | Incomplete upload, path mismatch, or cleanup policy | Check publish manifest, repository path, and retention |
 
-### 11.1. Quy trình điều tra
+### 11.1. Investigation Procedure
 
-1. Dừng promote/deploy artifact đang fail verification.
-2. Ghi tên/version, repository URL, digest mong đợi và digest tính được.
-3. Giữ nguyên bytes, response headers, timestamp và evidence để phục vụ điều tra.
-4. Kiểm tra signer identity/trust root từ nguồn độc lập; không import key chỉ vì server đề xuất.
-5. Kiểm tra statement subject digest, source revision, builder và predicate/schema.
-6. Đối chiếu CI logs, Git ref, dependency materials, Nexus upload/download log.
-7. Nếu nghi key/builder compromise, revoke/disable theo incident process và xác định release bị ảnh hưởng.
-8. Chỉ build/publish lại theo version hoặc release identity mới sau khi nguyên nhân được xử lý.
+1. Halt promotion/deployment of the artifact failing verification.
+2. Record name/version, repository URL, expected digest, and computed digest.
+3. Preserve exact bytes, response headers, timestamps, and evidence for investigation.
+4. Check signer identity/trust root from an independent source; do not import a key merely because a server suggests it.
+5. Check statement subject digest, source revision, builder, and predicate/schema.
+6. Cross-check CI logs, Git refs, dependency materials, and Nexus upload/download logs.
+7. If key/builder compromise is suspected, revoke/disable per incident process and identify affected releases.
+8. Rebuild/republish only under a new version or release identity after addressing the root cause.
 
-Không cập nhật file checksum để làm cho artifact lỗi trở nên pass. Nếu cùng version immutable có nội dung khác, xử lý như incident release và lưu audit.
+Never update a checksum file to make a failing artifact pass. If the same immutable version exhibits altered content, treat it as a release incident and preserve audit records.
 
-## 12. Chính sách lưu trữ và truy vết trên Nexus
+## 12. Retention Policy and Traceability on Nexus
 
-Artifact và bằng chứng phải có vòng đời tương thích:
-- Giữ artifact, checksum, signature, provenance, SBOM và release record đủ lâu theo retention policy.
-- Không để cleanup xóa evidence trước khi xóa artifact hoặc ngược lại nếu consumer cần xác minh release cũ.
-- Dùng repository/role riêng để publisher ghi và consumer đọc; hạn chế sửa/xóa metadata sau phát hành.
-- Ghi lại repository, path, component/version, digest và thời điểm upload.
-- Backup blob store cùng database/configuration theo quy trình Nexus; kiểm thử restore để bảo đảm artifact và evidence vẫn liên kết được.
-- Sau restore hoặc migration, chạy verification sample cho release cũ thay vì chỉ kiểm tra UI hiển thị file.
+Artifacts and evidence must share compatible lifecycles:
+- Retain artifacts, checksums, signatures, provenance, SBOMs, and release records long enough under retention policy.
+- Prevent cleanup from deleting evidence before artifacts or vice versa if consumers must verify older releases.
+- Use separate repositories/roles for publisher writes and consumer reads; restrict editing/deleting metadata post-release.
+- Log repository, path, component/version, digest, and upload timestamp.
+- Back up blob stores alongside databases/configurations per Nexus procedures; test restores to ensure artifacts and evidence stay linked.
+- After restore or migration, run verification samples on older releases rather than merely checking file visibility in the UI.
 
-Nexus lưu evidence như artifact theo cơ chế repository; việc enforce release policy cần verifier hoặc gate phía CI/deployment. Một component có đầy đủ file chữ ký chưa có nghĩa Nexus tự từ chối mọi download khi signature invalid.
+Nexus stores evidence as artifacts according to repository mechanisms; enforcing release policy requires verifiers or gates on the CI/deployment side. Having signature files alongside a component does not mean Nexus automatically rejects downloads when a signature is invalid.
 
-## 13. Bài thực hành: chứng minh một release có thể truy vết
+## 13. Practical Exercise: Proving a Release Is Traceable
 
-**Bối cảnh:** Pipeline phát hành `payments-api` version `2.8.1` lên Nexus Maven hosted. Consumer production chỉ được triển khai artifact đã được xác minh.
+**Scenario:** A pipeline releases `payments-api` version `2.8.1` to a Nexus Maven hosted repository. Production consumers may deploy only verified artifacts.
 
-### Nhiệm vụ A — tạo artifact và checksum
-1. Checkout Git tag release đã duyệt và ghi commit SHA.
-2. Build JAR bằng pipeline/toolchain đã chuẩn hóa.
-3. Tạo SHA-256 cho JAR và lưu digest trong release record.
-4. Upload JAR lên Maven hosted; không sửa lại nội dung/version sau publish.
-5. Tải JAR về workspace sạch và tính lại hash.
+### Task A — Create Artifact and Checksum
 
-### Nhiệm vụ B — ký và tạo provenance
-1. Dùng signing identity được phê duyệt để ký digest hoặc attestation theo format chuẩn của nhóm.
-2. Tạo provenance nêu subject digest, source URI/revision, builder/workflow và materials quan trọng.
-3. Nếu pipeline tạo SBOM, gắn SBOM với đúng artifact digest.
-4. Publish signature, attestation và SBOM tới vị trí được quy định.
-5. Đảm bảo public key/trust policy được phân phối qua kênh độc lập.
+1. Check out the approved release Git tag and record the commit SHA.
+2. Build the JAR using the standardized pipeline/toolchain.
+3. Generate SHA-256 for the JAR and record the digest in the release record.
+4. Upload the JAR to Maven hosted; do not modify content/version after publishing.
+5. Download the JAR into a clean workspace and recompute the hash.
 
-### Nhiệm vụ C — kiểm tra consumer
-1. Tải JAR và evidence từ Nexus bằng consumer identity chỉ có quyền read.
-2. Xác minh digest.
-3. Xác minh signature và signer identity.
-4. Kiểm tra provenance subject trùng digest, source revision và builder/workflow được cho phép.
-5. Chỉ đánh dấu release eligible khi mọi policy check đạt.
-6. Thử thay một byte của JAR, thay checksum file, dùng key không tin cậy và đổi subject digest trong attestation; từng phép thử phải bị phát hiện.
+### Task B — Sign and Generate Provenance
 
-### Biên bản nghiệm thu
+1. Use an approved signing identity to sign the digest or attestation in the team's standard format.
+2. Generate provenance stating subject digest, source URI/revision, builder/workflow, and key materials.
+3. If the pipeline generates an SBOM, bind the SBOM to the exact artifact digest.
+4. Publish the signature, attestation, and SBOM to designated locations.
+5. Ensure public keys/trust policies are distributed via an independent channel.
 
-| Trường | Dữ liệu cần ghi |
+### Task C — Consumer Verification
+
+1. Download the JAR and evidence from Nexus using a read-only consumer identity.
+2. Verify the digest.
+3. Verify the signature and signer identity.
+4. Check that provenance subject matches the digest, and that source revision and builder/workflow are permitted.
+5. Mark the release eligible only when all policy checks pass.
+6. Test altering one byte of the JAR, altering the checksum file, using an untrusted key, and changing the subject digest in the attestation; each test must be caught.
+
+### Acceptance Report
+
+| Field | Data to Record |
 | --- | --- |
-| Nexus repository | Repository format/name và artifact URL |
-| Artifact | Name, version, size và SHA-256 |
+| Nexus repository | Repository format/name and artifact URL |
+| Artifact | Name, version, size, and SHA-256 |
 | Source | Git repository, tag, commit SHA |
 | Builder | CI identity, workflow reference, run ID |
 | Signature | Format, signer identity, trust root, result |
 | Provenance | Predicate/schema, subject digest, verification result |
-| SBOM | Format/version và artifact digest được liên kết |
+| SBOM | Format/version and linked artifact digest |
 | Consumer | Verifier version, trust policy, read identity |
-| Result | Pass/fail và policy reason |
-| Retention | Artifact/evidence retention và backup reference |
+| Result | Pass/fail and policy reason |
+| Retention | Artifact/evidence retention and backup reference |
 
-### Câu hỏi tự đánh giá
-1. Checksum khác chữ ký số ở điểm nào?
-2. Vì sao checksum và artifact tải từ cùng một nguồn không đủ chống attacker thay cả hai?
-3. Chữ ký hợp lệ về mặt toán học có đồng nghĩa signer được tin cậy không?
-4. Public key/trust root phải được phân phối bằng cách nào?
-5. Provenance khác SBOM ra sao?
-6. Vì sao subject digest phải trùng artifact mà consumer đang tải?
-7. Những claim nào trong provenance giúp liên hệ build với source và builder?
-8. Builder bị compromise ảnh hưởng ý nghĩa provenance và signature như thế nào?
-9. Vì sao phải verify lại artifact sau khi đọc từ Nexus?
-10. Những thành phần nào cần được giữ cùng nhau theo retention policy?
-11. Khi signature invalid hoặc provenance mismatch, pipeline nên xử lý thế nào?
-12. Làm thế nào chứng minh release có thể truy vết từ production artifact về Git commit và CI run?
+### Self-Assessment Questions
 
-## 14. Ghi nhớ
+1. How does a checksum differ from a digital signature?
+2. Why are a checksum and artifact downloaded from the same source insufficient against an attacker replacing both?
+3. Does a mathematically valid signature automatically mean the signer is trusted?
+4. How must public keys/trust roots be distributed?
+5. How does provenance differ from an SBOM?
+6. Why must the subject digest match the artifact the consumer is downloading?
+7. Which claims in provenance link a build to its source and builder?
+8. How does a compromised builder affect the meaning of provenance and signatures?
+9. Why should an artifact be re-verified after reading back from Nexus?
+10. Which components must be retained together under retention policies?
+11. How should a pipeline respond to invalid signatures or provenance mismatches?
+12. How can you prove a release is traceable from a production artifact back to a Git commit and CI run?
 
-- **Checksum** nhận diện nội dung và giúp phát hiện bytes thay đổi; mức tin cậy phụ thuộc nguồn cung cấp digest.
-- **Chữ ký số** ràng buộc payload với private key; consumer còn phải xác minh signer identity, trust root, scope và trạng thái key.
-- **Provenance/attestation** mô tả source, builder, workflow, materials và output; chỉ đáng tin khi format được validate và signer/builder được policy chấp nhận.
-- SBOM mô tả thành phần phần mềm; provenance mô tả cách artifact được tạo. Gắn cả hai với subject digest phù hợp.
-- Nexus có thể lưu và phân phối artifact/evidence, nhưng CI hoặc verifier chuyên dụng phải tạo chữ ký, kiểm tra provenance và thực thi release policy.
-- Luồng an toàn là build → hash → attest/sign → publish → readback → verify → promote; fail verification thì quarantine và điều tra.
-- Giữ artifact và evidence cùng vòng đời, quyền truy cập tối thiểu, backup và audit để truy vết được release sau này.
+## 14. Key Takeaways
 
-## Tài liệu tham khảo
+- **Checksums** identify content and detect altered bytes; trustworthiness depends on the source providing the digest.
+- **Digital signatures** bind payloads to private keys; consumers must still verify signer identity, trust root, scope, and key status.
+- **Provenance/attestations** describe source, builder, workflow, materials, and output; trustworthy only when format is validated and signer/builder are accepted by policy.
+- SBOMs describe software components; provenance describes how artifacts were built. Bind both to the appropriate subject digest.
+- Nexus can store and distribute artifacts/evidence, but CI or dedicated verifiers must sign, inspect provenance, and enforce release policies.
+- The safe flow is build → hash → attest/sign → publish → readback → verify → promote; on verification failure, quarantine and investigate.
+- Keep artifacts and evidence on aligned lifecycles, with least-privilege access, backups, and audits to preserve release traceability.
+
+## References
 
 - [NIST FIPS 180-4 — Secure Hash Standard](https://csrc.nist.gov/pubs/fips/180-4/upd1/final)
 - [NIST FIPS 186-5 — Digital Signature Standard](https://csrc.nist.gov/pubs/fips/186-5/final)

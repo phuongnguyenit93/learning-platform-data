@@ -1,22 +1,22 @@
-# Nhận diện truy vấn tốn nhiều phân vùng và thiết kế lại cách truy cập
+# Identifying Multi-Partition Queries and Redesigning Access Paths
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích **partition key**, **clustering key**, coordinator và replica trong Cassandra, từ đó phân biệt một query tìm đúng partition với một query phải thăm dò nhiều partition.
-- Phát hiện mẫu **multi-partition fan-out**, token/range scan, partition quá rộng, hot partition, tombstone-heavy read và các cách sử dụng `ALLOW FILTERING` dễ gây chi phí cao.
-- Đọc mẫu CQL, mô hình primary key, log/tracing và metric để dự đoán chi phí truy vấn trước khi tối ưu Java.
-- Thiết kế bảng Cassandra **theo query pattern**: thay đổi partition key, time bucket, shard/bucket, bảng đọc chuyên dụng và giới hạn cửa sổ thời gian.
-- Viết Java bằng **Apache Cassandra Java Driver 4** với prepared statement, paging có giới hạn, deadline, bounded fan-out, sort/merge và cơ chế trả kết quả từng phần rõ ràng.
-- Hiểu tại sao `LIMIT`, `fetch size`, `paging state`, `IN` hay tăng consistency level **không tự biến** một truy vấn quét rộng thành truy vấn rẻ.
-- Lập kế hoạch di trú từ bảng cũ sang read model mới, xử lý late event, version, TTL/tombstone và kiểm thử dựa trên dataset có độ lệch phân phối.
+- Explain **partition keys**, **clustering keys**, coordinators, and replicas in Cassandra, distinguishing a single-partition lookup from a query probing multiple partitions.
+- Detect **multi-partition fan-out**, token/range scans, overly wide partitions, hot partitions, tombstone-heavy reads, and costly uses of `ALLOW FILTERING`.
+- Read CQL patterns, primary-key models, logs/tracing, and metrics to predict query cost before micro-optimizing Java.
+- Design Cassandra tables **around query patterns**: changing partition keys, time bucketing, sharding/bucketing, dedicated read tables, and bounding time windows.
+- Write Java using **Apache Cassandra Java Driver 4** with prepared statements, bounded paging, deadlines, bounded fan-out, sorting/merging, and explicit partial-result handling.
+- Understand why `LIMIT`, fetch size, `paging state`, `IN`, or raising consistency level **does not by itself turn** a wide scan into a cheap query.
+- Plan migrations from legacy tables to new read models, handling late events, versioning, TTL/tombstones, and testing against skewed datasets.
 
-## 1. Bối cảnh: một API đơn giản có thể đánh thức cả cluster
+## 1. Context: One Simple API Can Wake Up the Entire Cluster
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Chương **Java và Cassandra** quan tâm đến việc hiện thực những mẫu đọc/ghi phù hợp với mô hình phân tán của Cassandra.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). The **Java and Cassandra** chapter focuses on implementing read/write patterns aligned with Cassandra's distributed model.
 
-Một hệ thống giám sát thiết bị lưu telemetry:
+A device monitoring system stores telemetry:
 
 ~~~text
 tenantId      = factory-a
@@ -26,11 +26,11 @@ temperatureC  = 41.7
 eventId       = 550e8400-e29b-41d4-a716-446655440000
 ~~~
 
-Yêu cầu API:
+API requirement:
 
-> Cho tôi **50 bản ghi nhiệt độ mới nhất** của thiết bị `pump-07` trong nhà máy `factory-a`.
+> Give me **the 50 latest temperature readings** for device `pump-07` in `factory-a`.
 
-Lập trình viên có thể nghĩ rằng:
+A developer might assume:
 
 ~~~sql
 SELECT *
@@ -41,47 +41,47 @@ ORDER BY observed_at DESC
 LIMIT 50;
 ~~~
 
-là truy vấn nhỏ vì chỉ trả 50 row. Nhưng **chi phí không do số row trả về quyết định một mình**. Nếu partition key không được ràng buộc hoặc các bản ghi phân bố vào quá nhiều partition, Cassandra có thể phải xét nhiều vùng dữ liệu, nhiều node hoặc nhiều tombstone trước khi tìm đủ 50 kết quả.
+is a tiny query because it returns only 50 rows. Yet **cost is not determined by returned row count alone**. If the partition key is unconstrained or records scatter across too many partitions, Cassandra may have to inspect many data regions, nodes, or tombstones before gathering 50 results.
 
-Một query có `LIMIT 50` nhưng cần thăm hàng nghìn partition **khác hẳn** một query lấy 50 row đầu từ một partition đã biết.
+A query with `LIMIT 50` that touches thousands of partitions is **fundamentally different** from fetching the first 50 rows of one known partition.
 
-### 1.1. Hai loại chi phí cần quan sát
+### 1.1. Two Kinds of Cost to Watch
 
-| Loại chi phí | Ví dụ | Tại sao nguy hiểm |
+| Cost Type | Example | Why It Is Dangerous |
 | --- | --- | --- |
-| **Nhiều partition** | Query phân tán qua 90 ngày, nhiều shard, nhiều thiết bị | Nhiều request/replica, fan-out, điều phối và merge |
-| **Một partition quá lớn** | Một thiết bị ghi 1.000 sự kiện/giây vào cùng partition cả ngày | Partition rộng/hot, SSTable/tombstone scan, memory và latency |
+| **Many partitions** | Query scatters across 90 days, many shards, many devices | Many requests/replicas, fan-out, coordination, and merging |
+| **One oversized partition** | One device writes 1,000 events/sec into the same partition all day | Wide/hot partition, SSTable/tombstone scans, memory and latency |
 
-Thiết kế chỉ giảm số partition mà không kiểm soát **kích thước và độ nóng của mỗi partition** cũng có thể thất bại. Ngược lại, chia quá nhỏ khiến một trang kết quả phải đi qua quá nhiều partition.
+A design that reduces partition counts without controlling **each partition's size and hotness** can also fail. Conversely, splitting too finely forces a single result page to hit too many partitions.
 
-### 1.2. Kết quả học tập cụ thể
+### 1.2. Concrete Target Design
 
-Cuối bài, ta sẽ thay một thiết kế “lấy tất cả rồi lọc/sort ở Java” bằng:
+By the end of this lesson, we replace "fetch everything then filter/sort in Java" with:
 
 ~~~text
 API: GET /tenants/me/devices/pump-07/readings?from=...&to=...
            |
            v
-Java: xác thực tenant + giới hạn cửa sổ
+Java: authenticate tenant + cap window
            |
            v
-Tính danh sách bucket_day hữu hạn (ví dụ tối đa 7 ngày)
+Compute bounded list of bucket_days (e.g., max 7 days)
            |
            v
-Query từng partition (tenant, device, day) bằng prepared CQL
+Query each (tenant, device, day) partition via prepared CQL
            |
            v
-Giới hạn row, page size, số query đồng thời và deadline
+Bound rows, page size, concurrent queries, and deadline
            |
            v
-Tạo response + cursor/hasMore có semantics rõ
+Build response + cursor/hasMore with explicit semantics
 ~~~
 
-## 2. Cassandra định tuyến dữ liệu theo partition như thế nào?
+## 2. How Does Cassandra Route Data by Partition?
 
-### 2.1. Partition key xác định nơi dữ liệu được đặt
+### 2.1. The Partition Key Determines Where Data Lives
 
-Xét bảng:
+Consider the table:
 
 ~~~sql
 CREATE TABLE readings_by_device_day (
@@ -103,12 +103,12 @@ CREATE TABLE readings_by_device_day (
 );
 ~~~
 
-Giải thích:
+Explanation:
 
-- **Partition key:** `(tenant_id, device_id, bucket_day)` là bộ giá trị xác định partition.
-- **Clustering columns:** `(observed_at, event_id)` sắp các row **bên trong partition** theo thứ tự đã định nghĩa.
-- **Regular columns:** `temperature_c`, `quality` là payload.
-- `event_id` tránh hai sự kiện cùng `observed_at` bị đè lên nhau do trùng toàn bộ primary key; nó còn tạo tie-breaker ổn định trong partition.
+- **Partition key:** `(tenant_id, device_id, bucket_day)` identifies the partition.
+- **Clustering columns:** `(observed_at, event_id)` order rows **inside the partition** according to the declared clustering order.
+- **Regular columns:** `temperature_c`, `quality` are payload data.
+- `event_id` prevents two events at the same `observed_at` from overwriting each other via duplicate primary keys, and provides a deterministic tie-breaker within the partition.
 
 ~~~text
 Partition (factory-a, pump-07, 2026-11-29):
@@ -121,9 +121,9 @@ Partition (factory-a, pump-07, 2026-11-28):
   23:59:58  event-8   40.7
 ~~~
 
-Trong cluster, một partition có **token** từ partition key. Cơ chế phân phối token và replication strategy chọn các replica chịu trách nhiệm. Driver hỗ trợ **token-aware routing** khi biết đầy đủ partition key và metadata phù hợp.
+In a cluster, a partition gets a **token** hashed from its partition key. Token distribution and replication strategy assign the responsible replicas. The driver supports **token-aware routing** when given the complete partition key and matching metadata.
 
-### 2.2. Query đúng partition
+### 2.2. Querying the Exact Partition
 
 ~~~sql
 SELECT observed_at, event_id, temperature_c
@@ -134,14 +134,14 @@ WHERE tenant_id = 'factory-a'
 LIMIT 50;
 ~~~
 
-Query có đầy đủ partition key, nên Cassandra có thể xác định token/replica tương ứng. Với clustering order đã khai báo, nó trả các row mới hơn trước **trong partition đó**.
+The query specifies the full partition key, so Cassandra can compute the token and locate replicas. With the declared clustering order, it returns the newest rows first **within that partition**.
 
-Tất nhiên một partition cũng có thể quá lớn hoặc chứa rất nhiều tombstone. **Đúng partition là điều kiện cần cho một truy vấn trực tuyến rẻ, chưa phải bảo đảm độ trễ tốt trong mọi hoàn cảnh.**
+Of course, a single partition can still grow oversized or accumulate many tombstones. **Targeting one partition is a necessary condition for cheap online queries, not a universal guarantee of low latency.**
 
-### 2.3. Query thiếu một phần partition key
+### 2.3. Query Missing Part of the Partition Key
 
 ~~~sql
--- Sai mẫu truy vấn đối với bảng trên:
+-- Wrong query pattern for the table above:
 SELECT observed_at, event_id, temperature_c
 FROM readings_by_device_day
 WHERE tenant_id = 'factory-a'
@@ -149,61 +149,61 @@ WHERE tenant_id = 'factory-a'
 LIMIT 50;
 ~~~
 
-`bucket_day` là **thành phần của partition key**. Query không thể đơn giản “bỏ qua” trường này rồi vẫn thực hiện một index seek đến một partition. Với schema trên, CQL có thể từ chối truy vấn thiếu điều kiện partition key; thêm `ALLOW FILTERING` không biến bài toán thành truy vấn một partition.
+`bucket_day` is a **component of the partition key**. A query cannot simply "omit" it and still perform an index seek to one partition. Under this schema, CQL rejects queries missing partition-key predicates; adding `ALLOW FILTERING` does not turn the problem into a single-partition query.
 
-Trong Cassandra, một composite partition key **không giống prefix index trong RDBMS** để query trên một vài thành phần mà vẫn tự động truy cập hiệu quả tất cả partition liên quan.
+In Cassandra, a composite partition key **is not an RDBMS prefix index** that lets you query on a subset of columns and still efficiently reach only matching partitions.
 
-### 2.4. Clustering key không thay partition key
+### 2.4. Clustering Keys Do Not Replace Partition Keys
 
 ~~~sql
--- Có thời gian, nhưng không đủ để tìm đúng partition:
+-- Has time, yet cannot locate the partition:
 SELECT *
 FROM readings_by_device_day
 WHERE observed_at >= '2026-11-29T08:00:00Z';
 ~~~
 
-`observed_at` là clustering key, chỉ hữu ích **sau khi đã chọn partition**. Nó không phải một global index để tìm mọi thiết bị trong cluster theo thời gian.
+`observed_at` is a clustering key, useful **only after a partition has been selected**. It is not a global index to search across all devices in the cluster by time.
 
-Nếu API cần “50 event mới nhất **toàn nhà máy**”, cần một **bảng theo query pattern khác**, search engine hoặc read model đã tổng hợp. Đừng dùng bảng `readings_by_device_day` và kỳ vọng Cassandra tự JOIN/sort toàn bộ partition như một RDBMS.
+If an API needs "the 50 latest events **across the whole factory**", you need **another query-oriented table**, a search engine, or a pre-aggregated read model. Never point at `readings_by_device_day` expecting Cassandra to join/sort all partitions like an RDBMS.
 
-### 2.5. Một query đụng bao nhiêu node?
+### 2.5. How Many Nodes Does One Query Touch?
 
-Không nên khẳng định:
+Never claim:
 
-> Một partition luôn chỉ truy cập đúng một node.
+> A single-partition query always touches exactly one node.
 
-Cassandra lưu **bản sao** của partition theo replication factor, và số replica được coordinator hỏi/nhận phản hồi phụ thuộc read consistency level, topology và tình trạng cluster.
+Cassandra stores **replicas** of a partition per replication factor, and how many replicas the coordinator queries/awaits depends on read consistency level, topology, and cluster health.
 
-Điều cần phân biệt:
+Distinguish:
 
-- **Một logical partition:** tập row có cùng partition key.
-- **Các replica của partition đó:** nhiều bản sao được đặt trên các node.
-- **Fan-out nhiều partition:** query hoặc ứng dụng phải tìm nhiều partition key khác nhau.
+- **One logical partition:** the set of rows sharing the same partition key.
+- **Replicas of that partition:** multiple copies placed across nodes.
+- **Multi-partition fan-out:** a query or app having to look up many different partition keys.
 
-Một truy vấn single-partition ở `LOCAL_QUORUM` vẫn có thể liên hệ nhiều replica, nhưng không cần quét mọi partition của tenant để biết row nào thuộc key đang hỏi.
+A single-partition query at `LOCAL_QUORUM` can still contact multiple replicas, yet it never needs to scan every partition of a tenant to find rows belonging to the requested key.
 
-## 3. Những mẫu query cảnh báo chi phí phân vùng cao
+## 3. Query Patterns Signaling High Partition Cost
 
-### 3.1. Ma trận nhận diện từ CQL
+### 3.1. CQL Identification Matrix
 
-| Mẫu query | Dấu hiệu | Phân tích |
+| Query Pattern | Signal | Analysis |
 | --- | --- | --- |
-| Equality trên **toàn bộ partition key** | `tenant_id=? AND device_id=? AND bucket_day=?` | Có thể định tuyến một partition |
-| Range trên clustering key sau full partition key | `... AND observed_at>=? AND observed_at<?` | Thường tốt nếu phạm vi trong partition có cận |
-| Bỏ thiếu thành phần partition key | Không có `bucket_day` | Không thể single-partition seek như mong muốn |
-| Query chỉ theo non-key | `WHERE quality='BAD'` | Cần index/read table khác hoặc filtering tốn kém |
-| `IN` chứa nhiều partition keys | `device_id IN (...)` trong mẫu được CQL hỗ trợ | Fan-out logic; không miễn phí vì là một statement |
-| Nhiều bucket với một query cho mỗi bucket | App gọi 365 ngày liên tiếp | 365 partition visits; cần giới hạn cửa sổ |
-| `token(...)` range scan | Đọc theo token range | Phù hợp batch/ETL có kiểm soát, không phải API top-N tương tác |
-| `ALLOW FILTERING` | Planner có thể phải lọc sau khi đọc dữ liệu | Cảnh báo scan, không phải công tắc tối ưu |
-| `LIMIT 20` nhưng không có partition predicate | Kết quả nhỏ mà scan lớn | LIMIT chỉ giới hạn kết quả, không định tuyến |
-| `SELECT *` trên row/collection lớn | Payload lớn dù ít row | Cần projection và giới hạn result size |
+| Equality on **entire partition key** | `tenant_id=? AND device_id=? AND bucket_day=?` | Can route to one partition |
+| Range on clustering key after full partition key | `... AND observed_at>=? AND observed_at<?` | Usually good if range inside partition is bounded |
+| Omitted partition-key component | Missing `bucket_day` | Cannot perform intended single-partition seek |
+| Non-key filter only | `WHERE quality='BAD'` | Needs index/other read table or costly filtering |
+| `IN` across multiple partition keys | `device_id IN (...)` where CQL supports | Logical fan-out; not free just because it is one statement |
+| Many buckets with one query per bucket | App loops 365 consecutive days | 365 partition visits; must bound window |
+| `token(...)` range scan | Reading by token intervals | Fits controlled batch/ETL, not interactive top-N APIs |
+| `ALLOW FILTERING` | Planner may filter after reading data | Scan warning, not an optimization toggle |
+| `LIMIT 20` without partition predicate | Small output yet large scan | `LIMIT` caps output, not routing |
+| `SELECT *` on large rows/collections | Large payload despite few rows | Needs projection and result-size bounds |
 
-**Quan trọng:** có một số phiên bản Cassandra/index như SAI và những kiểu query chuyên biệt có thể tìm theo non-partition fields hiệu quả hơn. Nhưng sự có mặt của một index **không tự bảo đảm** sort toàn cục, group-by hay đọc ít partition. Phải kiểm tra phiên bản, query plan/metrics và dữ liệu thực.
+**Important:** modern Cassandra versions/indexes like SAI and specialized query patterns can look up non-partition fields more efficiently. Still, having an index **does not automatically guarantee** global sorting, group-bys, or visiting few partitions. Verify version, query plans/metrics, and real data.
 
-### 3.2. Ví dụ anti-pattern: phân trang bằng scan
+### 3.2. Anti-Pattern Example: Paginating via a Scan
 
-Giả sử nhà phát triển viết:
+Suppose a developer writes:
 
 ~~~sql
 SELECT tenant_id, device_id, observed_at, temperature_c
@@ -212,19 +212,19 @@ WHERE quality = 'BAD'
 ALLOW FILTERING;
 ~~~
 
-Cassandra không có đủ thông tin từ query để tìm một partition. Với trường `quality` chưa có index phù hợp, server có thể phải quét và lọc một lượng lớn dữ liệu.
+Cassandra lacks sufficient key info to target one partition. Without a suitable index on `quality`, the server may scan and filter vast amounts of data.
 
-Thêm:
+Adding:
 
 ~~~sql
 LIMIT 20
 ~~~
 
-chỉ nói “tối đa 20 row phù hợp được trả”, **không nói rằng chỉ 20 row/partition đã bị kiểm tra**. Nếu sự kiện `BAD` rất hiếm, có thể phải xét rất nhiều dữ liệu trước khi thấy đủ 20.
+means only "return at most 20 matching rows", **not that only 20 rows/partitions were inspected**. If `BAD` events are rare, massive amounts of data may be scanned before finding 20 matches.
 
-### 3.3. `ALLOW FILTERING` không phải giải pháp kiến trúc
+### 3.3. `ALLOW FILTERING` Is Not an Architectural Solution
 
-Câu lệnh:
+A query like:
 
 ~~~sql
 SELECT *
@@ -233,22 +233,22 @@ WHERE quality = 'BAD'
 ALLOW FILTERING;
 ~~~
 
-có thể được dùng trong thử nghiệm với dataset nhỏ, nhưng thường không thích hợp cho endpoint có SLO nghiêm ngặt và dữ liệu phát triển liên tục.
+might work in small-dataset experiments, yet rarely fits endpoints with strict SLAs and continuously growing data.
 
-Các câu hỏi bắt buộc trước khi dùng:
+Mandatory questions before using it:
 
-1. Query có biết partition key không?
-2. Có index chuyên dụng nào tương thích predicate không?
-3. Dữ liệu cần xét để trả một kết quả là bao nhiêu?
-4. Tần suất gọi và concurrency ra sao?
-5. Dữ liệu lớn/giai đoạn sau migration có làm chi phí tăng đột ngột không?
-6. Có thể tạo **bảng theo nhu cầu đọc** thay thế không?
+1. Does the query specify the partition key?
+2. Is a dedicated index compatible with the predicate?
+3. How much data must be inspected to produce one result?
+4. What are the call frequency and concurrency?
+5. Will growing data or post-migration phases cause costs to spike suddenly?
+6. Can we build a **query-driven read table** instead?
 
-Trường hợp lọc sau trên một **partition nhỏ đã biết** có thể chấp nhận trong một số bài toán giới hạn; không biến cảnh báo thành quy tắc “cấm mọi ALLOW FILTERING” nhưng cũng không dùng nó che vấn đề modeling.
+Post-filtering inside a **known small partition** can be acceptable in bounded cases; do not turn the warning into a blind ban on `ALLOW FILTERING`, yet never use it to mask modeling flaws.
 
-### 3.4. `IN` trên partition key vẫn tạo fan-out
+### 3.4. `IN` on a Partition Key Still Causes Fan-Out
 
-Giả sử ta có bảng:
+Suppose we have:
 
 ~~~sql
 CREATE TABLE device_state_by_id (
@@ -260,7 +260,7 @@ CREATE TABLE device_state_by_id (
 );
 ~~~
 
-Một giao diện hiển thị 500 thiết bị có thể lấy chi tiết bằng nhiều query key:
+A UI showing 500 devices can fetch details via keyed lookups:
 
 ~~~text
 GET state(factory-a, pump-001)
@@ -269,11 +269,11 @@ GET state(factory-a, pump-002)
 GET state(factory-a, pump-500)
 ~~~
 
-Đây vẫn là **500 logical partitions**, dù Java gói qua một API method, dùng pipeline hay tạo một query dạng `IN` khi CQL hỗ trợ. Với composite key, cú pháp `IN` còn phụ thuộc vị trí thành phần key và phiên bản CQL; không giả định có thể truyền danh sách tuple tùy ý rồi bỏ qua routing.
+This remains **500 logical partitions**, whether Java wraps them in one method, pipelines them, or uses `IN` syntax where CQL permits. For composite keys, `IN` syntax also depends on key position and CQL version; never assume you can pass arbitrary tuple lists and ignore routing.
 
-Tối ưu nên bắt đầu từ việc **UI có thực sự cần 500 entity không**, có read model theo nhóm/site hay không, batch size bao nhiêu và giới hạn fan-out thế nào.
+Optimization starts with asking **whether the UI truly needs 500 entities**, whether a group/site read model exists, what batch size fits, and how fan-out is bounded.
 
-### 3.5. Một partition quá rộng cũng là anti-pattern
+### 3.5. One Oversized Partition Is Also an Anti-Pattern
 
 ~~~sql
 CREATE TABLE all_events_by_device (
@@ -286,55 +286,55 @@ CREATE TABLE all_events_by_device (
 );
 ~~~
 
-Một thiết bị sản sinh telemetry liên tục **nhiều năm** khiến một partition tăng không giới hạn. Khi một device là “hot key”, tải ghi/đọc tập trung vào cùng tập replica. Cluster có thêm node không tự chia **một partition key đơn lẻ** thành nhiều token khác nhau.
+A device emitting telemetry continuously for **years** causes one partition to grow unboundedly. When a device becomes a "hot key", read/write load concentrates on the same replica set. Adding cluster nodes does not split **a single partition key** across multiple tokens.
 
-Giải pháp thường gặp là **time bucketing**, và khi một bucket vẫn quá nóng thì thêm **deterministic sharding/bucketing** có chủ đích.
+Common remedies are **time bucketing**, and when a single bucket remains too hot, intentional **deterministic sharding/bucketing**.
 
-## 4. Quan sát bằng dữ liệu và chỉ số thay vì đoán
+## 4. Observe with Data and Metrics Instead of Guessing
 
-### 4.1. Viết “thẻ query pattern” cho từng endpoint
+### 4.1. Write a "Query Pattern Card" per Endpoint
 
-Trước khi sửa code, ghi:
+Before editing code, document:
 
 ~~~text
-Tên: telemetry.latestByDevice
+Name: telemetry.latestByDevice
 Caller: REST GET /devices/{id}/readings
-Tenant: từ principal đã xác thực
+Tenant: from authenticated principal
 Filter: tenantId, deviceId, [from,to)
 Sort: observedAt DESC, eventId ASC
 Limit: 50 (max 100)
-SLO: mục tiêu p95 được đội vận hành định nghĩa
-Dataset: 1 triệu thiết bị, traffic lệch mạnh theo thiết bị
-Fan-out hiện tại: 1..365 day partitions
+SLO: p95 target defined by ops team
+Dataset: 1 million devices, heavily skewed traffic by device
+Current fan-out: 1..365 day partitions
 Authority: Cassandra readings table
-Cache: có/không; độ mới cho phép
-Kết quả khi một bucket lỗi: fail toàn request hoặc partial theo contract
+Cache: yes/no; allowed staleness
+Failure on one bucket: fail whole request or partial per contract
 ~~~
 
-Sau đó mới quyết định index, bucket size và giới hạn API. Không thể tối ưu một endpoint nếu không biết **phân bố kích thước và tần suất truy cập của partition**.
+Only then decide indexes, bucket sizes, and API limits. You cannot tune an endpoint without knowing **partition size and access frequency distributions**.
 
-### 4.2. Dấu hiệu trên ứng dụng Java
+### 4.2. Signals in the Java Application
 
-Các metric và log cần có:
+Metrics and logs to collect:
 
-| Metric/thuộc tính | Dùng để trả lời |
+| Metric / Attribute | Question Answered |
 | --- | --- |
-| `partition_keys_per_request` | Một request hỏi bao nhiêu partition? |
-| `days_or_buckets_per_request` | Cửa sổ thời gian rộng đến đâu? |
-| `rows_returned_per_partition` | Mỗi partition đóng góp bao nhiêu row? |
-| `partition_read_latency` p50/p95/p99 | Có tail latency do một bucket không? |
-| `fanout_inflight_requests` | Có gây overload vì truy vấn song song không? |
-| `driver_request_timeout_total` | Tần suất read timeout tăng không? |
-| `driver_retry_count` | Driver đã retry bao nhiêu trước khi app retry? |
-| `api_deadline_exceeded_total` | Deadline tổng bị vượt bao nhiêu? |
-| `request_payload_bytes` | Ít row nhưng payload quá lớn không? |
-| `partial_result_total` | Có trả thiếu dữ liệu và client biết không? |
+| `partition_keys_per_request` | How many partitions does one request touch? |
+| `days_or_buckets_per_request` | How wide is the requested time window? |
+| `rows_returned_per_partition` | How many rows does each partition contribute? |
+| `partition_read_latency` p50/p95/p99 | Is one bucket driving tail latency? |
+| `fanout_inflight_requests` | Are parallel queries causing overload? |
+| `driver_request_timeout_total` | Are read timeouts climbing? |
+| `driver_retry_count` | How often did the driver retry before app retries? |
+| `api_deadline_exceeded_total` | How often do overall deadlines expire? |
+| `request_payload_bytes` | Are few rows carrying huge payloads? |
+| `partial_result_total` | Are incomplete results returned, and do clients know? |
 
-Không dùng raw `tenantId`, `deviceId` hay partition key làm metric label có cardinality cao. Có thể dùng correlation ID trong trace/log nội bộ theo chính sách lưu giữ và bảo mật.
+Never use raw `tenantId`, `deviceId`, or partition keys as high-cardinality metric labels. Use correlation IDs in internal traces/logs under retention and security policies.
 
-### 4.3. Truy vết CQL có chọn lọc
+### 4.3. Selective CQL Tracing
 
-Trong `cqlsh` ở môi trường kiểm thử:
+In `cqlsh` in a test environment:
 
 ~~~text
 TRACING ON;
@@ -347,25 +347,25 @@ LIMIT 20;
 TRACING OFF;
 ~~~
 
-CQL tracing có thể cho biết coordinator, các bước tìm dữ liệu và trao đổi với replica. Nhưng tracing có overhead; **không bật đại trà trên production traffic** chỉ để “xem query nhanh hay chậm”.
+CQL tracing shows the coordinator, data lookup steps, and replica exchanges. Tracing carries overhead, however; **never enable it broadly on production traffic** just to "see if queries are fast or slow".
 
-Một Cassandra query không có `EXPLAIN` phổ quát giống MongoDB `explain("executionStats")` cho mọi mẫu CQL. Khi làm việc với Cassandra, kết hợp **schema, trace, driver metrics và node metrics** để phân tích phạm vi/chi phí.
+Cassandra queries have no universal `EXPLAIN` like MongoDB's `explain("executionStats")` across all CQL patterns. Combine **schemas, traces, driver metrics, and node metrics** to analyze scope and cost.
 
-### 4.4. Các phép đo phía node
+### 4.4. Node-Side Measurements
 
-Tùy phiên bản và deployment, có thể dùng công cụ/chỉ số như:
+Depending on version and deployment, use tools/metrics such as:
 
-- `nodetool tablestats`: thống kê table, partition estimates, SSTables, read/write và các thông tin storage.
-- `nodetool tablehistograms`: thống kê phân bố latency, partition/cell size theo khả năng phiên bản.
-- Hệ metric Cassandra/JMX/Prometheus: read latency, SSTables-per-read, tombstone scanned, pending compactions, dropped messages và threadpool backlog.
-- `system.size_estimates` hoặc metadata phân vùng phù hợp khi hệ hỗ trợ: **ước lượng**, không phải danh sách kích thước chính xác từng partition.
-- Slow query logging/trace sampling khi có cấu hình và quyền vận hành.
+- `nodetool tablestats`: table statistics, partition estimates, SSTables, read/write counts, and storage info.
+- `nodetool tablehistograms`: latency, partition/cell size distributions per version capabilities.
+- Cassandra/JMX/Prometheus metrics: read latency, SSTables-per-read, tombstones scanned, pending compactions, dropped messages, and threadpool backlogs.
+- `system.size_estimates` or suitable partition metadata where supported: **estimates**, not exact per-partition byte lists.
+- Slow query logging / sampled traces when configured and authorized.
 
-Đừng tuyên bố “bảng có 10 triệu rows nên truy vấn chậm” nếu 10 triệu rows nằm ở nhiều partition nhỏ và API chỉ đọc đúng một partition. Ngược lại, bảng 100.000 rows có **một partition cực rộng** vẫn có thể gây vấn đề.
+Never claim "a table with 10 million rows will be slow to query" if those 10 million rows spread across many small partitions and the API reads one partition. Conversely, a 100,000-row table with **one massive partition** can still cause severe trouble.
 
-### 4.5. Công thức ước lượng rủi ro partition
+### 4.5. Partition Risk Estimation Formula
 
-Với workload ghi:
+For a write workload:
 
 \[
 \text{rows/partition} \approx
@@ -374,7 +374,7 @@ Với workload ghi:
 \div \text{number of shards}
 \]
 
-Và:
+And:
 
 \[
 \text{logical payload bytes} \approx
@@ -382,49 +382,49 @@ Và:
 \text{average row payload bytes}
 \]
 
-Ví dụ một thiết bị ghi **1.000 events/giây**, mỗi event có khoảng **300 byte payload**:
+Suppose a device writes **1,000 events/second**, each roughly **300 bytes payload**:
 
-| Thiết kế | Số row trên partition (ước tính) | Payload thuần, chưa gồm overhead |
+| Design | Estimated Rows per Partition | Raw Payload (Excluding Overhead) |
 | --- | ---: | ---: |
-| Một partition/ngày, không shard | 86.400.000 | ~25,9 GB |
-| Một partition/giờ, không shard | 3.600.000 | ~1,08 GB |
-| Một partition/10 phút, không shard | 600.000 | ~180 MB |
-| Một partition/10 phút, 8 shard | ~75.000 | ~22,5 MB |
+| One partition/day, unsharded | 86,400,000 | ~25.9 GB |
+| One partition/hour, unsharded | 3,600,000 | ~1.08 GB |
+| One partition/10 min, unsharded | 600,000 | ~180 MB |
+| One partition/10 min, 8 shards | ~75,000 | ~22.5 MB |
 
-Đây là **phép ước lượng hướng thiết kế**, không phải kích thước on-disk thực. Storage overhead, compression, tombstone, SSTable fragmentation, kiểu dữ liệu và distribution khiến kết quả thật khác. Đồng thời, 8 shard khiến query “50 event mới nhất” phải **đụng tối đa 8 partition cho cùng bucket**, trừ khi biết trước shard chứa dữ liệu cần đọc.
+These are **design-guidance estimates**, not exact on-disk sizes. Storage overhead, compression, tombstones, SSTable fragmentation, data types, and skew change real numbers. Meanwhile, 8 shards force a "50 latest events" query to **hit up to 8 partitions for the same bucket**, unless the exact target shard is known beforehand.
 
-Không có một kích thước partition tối ưu cố định cho mọi Cassandra version, phần cứng và SLO. Phải đo với telemetry thật.
+There is no single fixed optimal partition size across all Cassandra versions, hardware, and SLOs. Measure with realistic telemetry.
 
-## 5. Quy trình thiết kế lại cách truy cập (*query-first modeling*)
+## 5. Access-Path Redesign Process (*Query-First Modeling*)
 
-### 5.1. Bước 1: phân biệt đường đọc
+### 5.1. Step 1: Separate Read Paths
 
-Một hệ telemetry thường có:
+A telemetry system often has:
 
-1. **Point lookup:** lấy một reading theo `eventId`.
-2. **Latest by device:** 50 reading mới nhất của một device.
-3. **Range by device:** tất cả readings của một device trong 15 phút.
-4. **Alert by site:** thiết bị trong `site-2` có cảnh báo chưa xử lý.
-5. **Daily aggregation:** count, min/max/average nhiệt độ theo site/ngày.
-6. **Ad-hoc investigation:** tìm bất kỳ field bất kỳ xuyên nhiều tháng.
+1. **Point lookup:** fetch one reading by `eventId`.
+2. **Latest by device:** 50 latest readings of a device.
+3. **Range by device:** all readings of a device over 15 minutes.
+4. **Alerts by site:** devices in `site-2` with unhandled alerts.
+5. **Daily aggregation:** count, min/max/avg temperature by site/day.
+6. **Ad-hoc investigation:** search arbitrary fields across months.
 
-Một bảng duy nhất hiếm khi phục vụ tốt cả sáu đường đọc. Cassandra khuyến khích **bảng theo query**, có thể nhân bản dữ liệu có kiểm soát và chấp nhận chi phí write amplification.
+One table rarely serves all six read paths well. Cassandra favors **query-driven tables**, accepting controlled data duplication and write amplification.
 
-### 5.2. Bước 2: xác định phạm vi khóa truy cập
+### 5.2. Step 2: Determine Key Scope
 
-| Query | Partition key ứng viên | Clustering |
+| Query | Candidate Partition Key | Clustering |
 | --- | --- | --- |
-| Đọc reading theo event ID | `(tenant_id, event_id)` | Không cần clustering nếu một row |
-| Latest/range của thiết bị theo ngày | `(tenant_id, device_id, bucket_day)` | `observed_at DESC, event_id` |
-| Cảnh báo theo site và trạng thái | `(tenant_id, site_id, status, bucket_day)` | `triggered_at DESC, alert_id` |
-| Kết quả tổng hợp theo site/ngày | `(tenant_id, site_id, bucket_day)` | Metric/device ID tùy query |
-| Truy vấn ad-hoc nhiều field | Index/Search/analytics thích hợp | Không cố ép mọi thứ vào partition key |
+| Read reading by event ID | `(tenant_id, event_id)` | None needed if single row |
+| Latest/range for device by day | `(tenant_id, device_id, bucket_day)` | `observed_at DESC, event_id` |
+| Alerts by site and status | `(tenant_id, site_id, status, bucket_day)` | `triggered_at DESC, alert_id` |
+| Daily site aggregates | `(tenant_id, site_id, bucket_day)` | Metric/device ID per query |
+| Multi-field ad-hoc search | Suitable index/search/analytics store | Do not force everything into a partition key |
 
-Một partition key có quá nhiều cột **không tự là tốt**; nó phải xuất phát từ những trường **luôn được biết** ở thời điểm query. Nếu query không có `bucket_day`, ứng dụng phải tính được danh sách bucket hợp lệ từ khoảng thời gian yêu cầu.
+A partition key with too many columns **is not automatically better**; it must consist solely of fields **always known** at query time. If the query lacks `bucket_day`, the app must be able to derive valid buckets from the requested time range.
 
-### 5.3. Bước 3: đặt giới hạn truy cập trong API contract
+### 5.3. Step 3: Put Access Limits into the API Contract
 
-Ví dụ:
+Example:
 
 ~~~text
 maxLookbackDays = 7
@@ -432,27 +432,27 @@ maxPageSize = 100
 maxDistinctDevices = 20
 maxBucketsPerRequest = 8
 maxConcurrentPartitionReads = 4 per request
-requestDeadline = theo ngân sách latency của API
+requestDeadline = aligned with API latency budget
 ~~~
 
-Các con số trên chỉ là **ví dụ thiết kế**. Với một dịch vụ đọc dữ liệu cả năm, thay vì cho phép một request HTTP fan-out 365 ngày, có thể cung cấp **export job bất đồng bộ** và checkpoint có thể tiếp tục.
+These numbers are **design examples**. For a service exporting a full year of data, instead of letting one HTTP request fan out across 365 days, provide an **asynchronous export job** with resumable checkpoints.
 
-### 5.4. Bước 4: đo lại trên dữ liệu lệch phân phối
+### 5.4. Step 4: Re-Measure on Skewed Datasets
 
-Dataset test cần ít nhất:
+Test datasets should include at least:
 
-- Thiết bị hầu như không hoạt động.
-- Thiết bị bình thường, ghi vài events/phút.
-- Thiết bị “nóng” ghi hàng trăm hoặc hàng nghìn events/giây.
-- Tenant lớn nhiều hơn tenant trung bình vài bậc độ lớn.
-- Có nhiều tombstone/TTL và late events.
-- Có replica lag hoặc read timeout trong môi trường test phân tán.
+- Nearly idle devices.
+- Normal devices emitting a few events/minute.
+- "Hot" devices emitting hundreds or thousands of events/second.
+- Large tenants orders of magnitude bigger than average tenants.
+- Heavy tombstones/TTLs and late-arriving events.
+- Replica lag or read timeouts in a distributed test environment.
 
-Đừng chỉ seed 1.000 rows phân bố đều rồi kết luận thiết kế dùng tốt khi một tenant có 80% traffic.
+Never seed 1,000 evenly distributed rows and declare the design ready when one tenant drives 80% of traffic.
 
-## 6. Thiết kế time bucket để giới hạn partition
+## 6. Designing Time Buckets to Bound Partitions
 
-### 6.1. Một bucket theo ngày
+### 6.1. A Daily Bucket
 
 DDL:
 
@@ -491,9 +491,9 @@ VALUES (
 );
 ~~~
 
-Một device–ngày ứng với một partition. Do `observed_at DESC`, các reading mới nhất trong ngày ở đầu thứ tự clustering; `event_id ASC` giải quyết trường hợp nhiều event cùng timestamp.
+One device–day maps to one partition. Thanks to `observed_at DESC`, the newest readings of the day sit at the head of clustering order; `event_id ASC` resolves tied timestamps.
 
-### 6.2. Query theo khoảng thời gian trong một partition
+### 6.2. Time-Range Query Within One Partition
 
 ~~~sql
 SELECT observed_at, event_id, temperature_c, quality
@@ -506,62 +506,62 @@ WHERE tenant_id = 'factory-a'
 LIMIT 100;
 ~~~
 
-Predicate:
+Predicates:
 
-- Định vị một partition nhờ `(tenant_id, device_id, bucket_day)`.
-- Giới hạn clustering range trong chính partition đó.
-- Trả nhiều nhất 100 rows theo clustering order.
+- Pinpoint one partition via `(tenant_id, device_id, bucket_day)`.
+- Bound the clustering range inside that exact partition.
+- Return at most 100 rows in clustering order.
 
-Chú ý đây là **nửa khoảng** `[from, until)`. Khi chia khoảng thành các bucket liền nhau, dùng biên loại trừ giúp hạn chế double count ở ranh giới.
+Notice the **half-open interval** `[from, until)`. When splitting ranges across adjacent buckets, exclusive upper bounds prevent double-counting boundary events.
 
-### 6.3. Query một tuần là danh sách bucket có cận
+### 6.3. A One-Week Query Is a Bounded Bucket List
 
 ~~~text
 from = 2026-11-23T00:00:00Z
 to   = 2026-11-30T00:00:00Z
 
-7 ngày: 2026-11-23 ... 2026-11-29
-=> 7 partition keys cho một device
+7 days: 2026-11-23 ... 2026-11-29
+=> 7 partition keys for one device
 ~~~
 
-Ứng dụng Java tự tính bucket days từ khoảng thời gian, giới hạn tối đa 7 hoặc 8 bucket. Nếu client yêu cầu 5 năm, API không im lặng tạo 1.826 query song song.
+The Java app computes day buckets from the time range, capped at e.g. 7 or 8 buckets. If a client requests 5 years, the API must not silently spawn 1,826 parallel queries.
 
-### 6.4. Tại sao bucket phải được tính nhất quán?
+### 6.4. Why Must Buckets Be Computed Consistently?
 
-Với event:
+Given an event:
 
 ~~~text
 observedAt = 2026-11-29T23:59:59.900Z
 ~~~
 
-Nếu writer tính ngày theo timezone địa phương còn reader tính ngày theo UTC, một event có thể nằm ở `bucket_day` khác dự đoán. Quy định:
+If writers compute dates in local time while readers compute in UTC, an event lands in an unexpected `bucket_day`. Rules:
 
-- Chuẩn hóa timestamp và bucket theo **UTC** hoặc một timezone doanh nghiệp đã xác định rõ.
-- Chọn bucket từ **event time** hay **ingest time** theo contract; đừng trộn hai loại.
-- Khi event đến muộn, writer vẫn ghi đúng bucket của event time (nếu mô hình chọn event time).
-- Khi đã đổi quy tắc bucket, cần data migration/read fallback có thời hạn.
+- Standardize timestamps and buckets on **UTC** or one explicitly agreed business timezone.
+- Derive buckets from **event time** or **ingest time** per contract; never mix both.
+- On late-arriving events, writers must still target the event-time bucket (when using event-time bucketing).
+- Whenever bucketing rules change, plan data migration or a time-bounded read fallback.
 
-### 6.5. Bucket ngày không đủ cho một thiết bị cực nóng
+### 6.5. Daily Buckets Are Not Enough for Extreme Hot Devices
 
-Với 1.000 events/giây, bucket ngày tạo partition cực rộng. Có thể đổi thành bucket giờ hoặc 10 phút:
+At 1,000 events/second, a daily bucket builds a massive partition. Switch to hourly or 10-minute buckets:
 
 ~~~text
 partition key = (tenant_id, device_id, bucket_start_utc)
 ~~~
 
-`bucket_start_utc` là mốc cố định, ví dụ `2026-11-29T08:20:00Z` cho bucket 10 phút. Nó là **thành phần định danh partition**, không được tính khác nhau ở Java producer và consumer.
+`bucket_start_utc` is a fixed boundary, e.g., `2026-11-29T08:20:00Z` for a 10-minute bucket. It is **part of the partition identity** and must never be calculated differently between Java producers and consumers.
 
-Đổi từ bucket ngày sang bucket 10 phút làm:
+Moving from daily to 10-minute buckets:
 
-- Partition nhỏ hơn và ít nguy cơ hot partition.
-- Số partition cần query trong cùng một khoảng thời gian **tăng**.
-- Cursor và migration phức tạp hơn.
+- Shrinks partitions and lowers hot-partition risk.
+- **Increases** how many partitions a query spans for the same time window.
+- Complicates cursors and migrations.
 
-Không chọn bucket nhỏ nhất một cách máy móc. Chọn theo **tốc độ ghi, độ rộng query thường gặp, kích thước partition và fan-out chấp nhận được**.
+Do not pick the smallest bucket mechanically. Base it on **ingest rate, typical query span, partition size, and acceptable fan-out**.
 
-### 6.6. Phân biệt data TTL với retention bucket
+### 6.6. Distinguish Data TTL from Retention Buckets
 
-Nếu giữ readings 90 ngày, có thể dùng TTL tại insert/update theo chính sách:
+To retain readings for 90 days, use per-insert/update TTL per policy:
 
 ~~~sql
 INSERT INTO readings_by_device_day (
@@ -572,15 +572,15 @@ VALUES (?, ?, ?, ?, ?, ?, ?)
 USING TTL ?;
 ~~~
 
-TTL theo **lần ghi** có thể khiến late event tồn tại lâu hơn dự kiến nếu ứng dụng luôn đặt TTL 90 ngày từ lúc ingest. Muốn giữ theo `observed_at` cần tính TTL còn lại theo policy và xử lý sự kiện quá cũ, tránh TTL không hợp lệ hoặc tạo dữ liệu quá retention.
+A TTL anchored to **write time** can keep late events alive longer than intended if the app always sets 90 days at ingest. To expire relative to `observed_at`, calculate remaining TTL per policy and reject or handle overly old events to avoid invalid TTLs or retention leaks.
 
-TTL tạo expired cells/tombstones; nhiều xóa/truy vấn dài có thể làm read amplification tăng. Với telemetry, hãy xét compaction strategy phù hợp, retention, repair và late-arriving data trước khi quyết định.
+TTLs create expired cells/tombstones; frequent deletes/long scans inflate read amplification. For telemetry, pair suitable compaction strategies, retention, repair, and late-arriving data handling.
 
-## 7. Thiết kế bảng đọc chuyên dụng thay vì fan-out trạng thái
+## 7. Designing Dedicated Read Tables Instead of Status Fan-Out
 
-### 7.1. API “đơn hàng PAID mới nhất” là query khác
+### 7.1. "Latest PAID Orders" Is a Different Query
 
-Giả sử Cassandra có:
+Suppose Cassandra has:
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -594,7 +594,7 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-Để liệt kê **20 đơn PAID mới nhất của một tenant**, query:
+To list **the 20 latest PAID orders for a tenant**, querying:
 
 ~~~sql
 SELECT *
@@ -604,9 +604,9 @@ WHERE tenant_id = 'shop-a'
 ALLOW FILTERING;
 ~~~
 
-không tương đương với một index seek hiệu quả theo status/time. Primary key `(tenant_id, order_id)` phục vụ **lookup theo ID**, không phục vụ liệt kê theo status.
+is not equivalent to an efficient status/time index seek. Primary key `(tenant_id, order_id)` serves **ID lookups**, not status listings.
 
-### 7.2. Read table theo query pattern
+### 7.2. Query-Oriented Read Table
 
 ~~~sql
 CREATE TABLE orders_by_tenant_status_month (
@@ -628,7 +628,7 @@ CREATE TABLE orders_by_tenant_status_month (
 );
 ~~~
 
-Query một partition:
+Single-partition query:
 
 ~~~sql
 SELECT created_at, order_id, total_amount_minor, version
@@ -639,32 +639,32 @@ WHERE tenant_id = 'shop-a'
 LIMIT 20;
 ~~~
 
-Vì `month_bucket` đến từ `created_at`, ứng dụng có thể **traversal theo tháng giảm dần** để lấy các đơn mới nhất mà không cần fan-out mọi tháng cùng lúc. Ví dụ đọc tháng 11, nếu không đủ 20 thì đọc tiếp tháng 10.
+Since `month_bucket` derives from `created_at`, the app can **traverse backward by month** to gather the newest orders without fanning out across all months at once — e.g., read November, and only fetch October if fewer than 20 rows match.
 
-### 7.3. Sự đánh đổi của partition theo status
+### 7.3. Trade-Offs of Partitioning by Mutable Status
 
-`status` của đơn hàng là field có thể thay đổi. Khi đơn `NEW -> PAID`, bản ghi cần được **xóa khỏi partition `NEW` và thêm vào partition `PAID`**. Cassandra không tự chuyển row qua partition key; phải cập nhật projection theo cơ chế có kiểm soát.
+Order `status` is mutable. When an order transitions `NEW -> PAID`, its record must be **deleted from the `NEW` partition and inserted into the `PAID` partition**. Cassandra does not move rows across partition keys automatically; projections must be maintained carefully.
 
-Hai thao tác trên:
+These two operations:
 
 ~~~text
 DELETE from orders_by_tenant_status_month(status=NEW)
 INSERT into orders_by_tenant_status_month(status=PAID)
 ~~~
 
-có thể để lộ khoảng thời gian **thiếu hoặc trùng** trong read model, nhất là khi có retry/out-of-order events. Một logged batch không tự biến chúng thành một transaction có isolation cho nhiều reader và mọi partition; không dùng batch như cách “chữa” toàn bộ consistency.
+can expose brief windows of **missing or duplicate** items in the read model, especially under retries or out-of-order events. A logged batch does not turn them into an isolated transaction across readers and partitions; never treat batches as a universal consistency cure.
 
-Thiết kế vững hơn:
+Sounder design:
 
-1. `orders_by_id` hoặc nguồn có thẩm quyền bảo vệ status/version bằng conditional update.
-2. Phát `OrderStatusChanged(orderId, oldStatus, newStatus, version, operationId)`.
-3. Consumer đọc sự kiện theo version và cập nhật read table.
-4. Có tombstone/generation hoặc reconciliation tránh event cũ làm sống lại row đã xóa.
-5. API danh sách công bố độ trễ projection; thao tác ra quyết định quan trọng đọc nguồn.
+1. `orders_by_id` or the authoritative source guards status/version with conditional updates.
+2. Emit `OrderStatusChanged(orderId, oldStatus, newStatus, version, operationId)`.
+3. Consumers process events in version order to update read tables.
+4. Use tombstones/generations or reconciliation so stale events cannot resurrect deleted rows.
+5. Listing APIs document projection lag; critical decision paths read the authoritative source.
 
-### 7.4. Tách query cần khóa khác
+### 7.4. Split Queries Needing Different Keys
 
-Các đường truy cập:
+Access paths:
 
 ~~~text
 order by ID          -> orders_by_id
@@ -672,15 +672,15 @@ order by customer    -> orders_by_customer_month
 order by status/time -> orders_by_tenant_status_month
 ~~~
 
-có thể hợp lý là **ba bảng** trong Cassandra. Đây là denormalization dựa trên query pattern, không phải lỗi thiết kế. Cái giá là write amplification, nhiều đường đồng bộ và nhu cầu reconciliation.
+make sense as **three tables** in Cassandra. This is query-driven denormalization, not a design flaw. The trade-off is write amplification, multiple sync paths, and reconciliation needs.
 
-Không nên tạo một bảng cho mỗi biến thể filter tùy ý; hãy phân tích tần suất/cost của từng query rồi quyết định bảng nào đáng duy trì.
+Do not create a dedicated table for every minor filter permutation; analyze query frequency and cost to decide which tables earn their maintenance cost.
 
-## 8. Trường hợp một bucket vẫn quá nóng: shard có kiểm soát
+## 8. When One Bucket Is Still Too Hot: Controlled Sharding
 
-### 8.1. Thêm shard vào partition key
+### 8.1. Adding a Shard to the Partition Key
 
-Khi một device tạo 1.000 events/giây và bucket 10 phút vẫn quá lớn, một bảng có thể dùng:
+When a device produces 1,000 events/second and a 10-minute bucket is still oversized, a table can use:
 
 ~~~sql
 CREATE TABLE readings_by_device_10m_shard (
@@ -702,30 +702,30 @@ CREATE TABLE readings_by_device_10m_shard (
 );
 ~~~
 
-Writer chọn shard có tính xác định, ví dụ:
+Writers compute a deterministic shard, e.g.:
 
 ~~~text
 shard = floorMod(hash(eventId), 8)
 ~~~
 
-Giúp phân bố các event thuộc một bucket ra **8 logical partitions**. Nhưng query tất cả event của device trong 10 phút phải hỏi **tối đa 8 partitions**, sau đó merge theo `(observed_at DESC, event_id ASC)`.
+This spreads a bucket's events across **8 logical partitions**. However, querying all events for a device in 10 minutes must query **up to 8 partitions** and merge by `(observed_at DESC, event_id ASC)`.
 
-### 8.2. Trade-off bảng shard
+### 8.2. Sharded Table Trade-Offs
 
-| Thuộc tính | Ít shard | Nhiều shard |
+| Property | Fewer Shards | More Shards |
 | --- | --- | --- |
-| Kích thước partition | Lớn hơn | Nhỏ hơn |
-| Hot partition | Rủi ro cao hơn | Có thể giảm |
-| Số partition mỗi query | Ít | Nhiều |
-| Fan-out/merge ở Java | Nhỏ hơn | Lớn hơn |
-| Chi phí điều phối | Thường thấp hơn | Thường cao hơn |
-| Khả năng scale ingest nóng | Có thể bị giới hạn | Có thể tốt hơn nếu phân bố đều |
+| Partition size | Larger | Smaller |
+| Hot partition risk | Higher | Can reduce |
+| Partitions per query | Fewer | More |
+| Fan-out/merge in Java | Smaller | Larger |
+| Coordination overhead | Usually lower | Usually higher |
+| Hot ingest scalability | Potentially constrained | Better if hashes distribute evenly |
 
-Sharding theo event ID giúp phân tải ghi nhưng **không tạo một thứ tự toàn cục miễn phí**. Nếu kết quả cần `latest 20`, mỗi shard có thể đóng góp nhiều hoặc không góp row nào; application phải merge với bounded read và xử lý cursor cẩn thận.
+Sharding by event ID distributes write load yet **does not give free global ordering**. For `latest 20`, any shard could contribute multiple rows or zero rows; the app must merge via bounded reads and handle cursors carefully.
 
-### 8.3. Không biến shard count thành input tùy ý
+### 8.3. Never Make Shard Count an Arbitrary Input
 
-Schema/protocol phải định nghĩa số shard hiệu lực, hàm băm, seed, cách đổi version:
+Schemas/protocols must pin active shard counts, hash functions, seeds, and versioning rules:
 
 ~~~text
 shardAlgorithmVersion=1
@@ -733,22 +733,22 @@ shardCount=8
 sourceOfHash=eventId
 ~~~
 
-Nếu producer dùng 8 shard nhưng reader dùng 16 shard, một phần dữ liệu có thể bị bỏ sót. Khi tăng shard count, cần **versioned bucket mapping** hoặc dual read/migration, không đổi hằng số rồi hy vọng dữ liệu cũ tự phân phối lại.
+If producers write 8 shards while readers read 16, half the shard IDs yield misses or old writes fall outside expected buckets. Changing shard counts requires **versioned bucket mappings** or dual-read migrations, never changing a constant and expecting old data to rebalance itself.
 
-### 8.4. Chiến lược khác: phân tầng hot và cold
+### 8.4. Alternative Strategy: Tiering Hot and Cold Paths
 
-Có thể chọn:
+Options include:
 
-- Dùng bucket nhỏ cho thiết bị cực nóng và lớn hơn cho thiết bị bình thường, với **metadata mapping** rõ cho reader.
-- Giữ hot window ngắn ở Redis (Sorted Set/Streams với giới hạn), dữ liệu lâu dài ở Cassandra; đây là hai read models với độ mới khác nhau.
-- Dùng tầng ingest ghi event log rồi materialize Cassandra views theo lưu lượng.
-- Dùng analytics/search store cho truy vấn tổng hợp toàn tenant hoặc ad-hoc.
+- Smaller buckets for ultra-hot devices and larger buckets for normal devices, with explicit **metadata mapping** for readers.
+- Short hot windows in Redis (bounded Sorted Sets/Streams) and long-term history in Cassandra — two read models with distinct freshness contracts.
+- An ingest layer writing an event log and materializing Cassandra views per traffic tier.
+- Analytics/search stores for tenant-wide aggregations or ad-hoc filtering.
 
-Mỗi lựa chọn làm tăng độ phức tạp. Không tối ưu nóng bằng cách tạo 1.000 shard cho mọi thiết bị, khiến phần lớn thiết bị thưa dữ liệu phải truy cập quá nhiều partition rỗng.
+Every option adds complexity. Do not "optimize for hot keys" by forcing 1,000 shards onto every device, forcing sparse devices to probe hundreds of empty partitions.
 
-## 9. LIMIT, driver fetch size và paging state: ba thứ khác nhau
+## 9. `LIMIT`, Driver Fetch Size, and Paging State: Three Distinct Concepts
 
-### 9.1. `LIMIT` hạn chế số row query trả
+### 9.1. `LIMIT` Caps Rows Returned by a Query
 
 ~~~sql
 SELECT observed_at, event_id, temperature_c
@@ -759,11 +759,11 @@ WHERE tenant_id = ?
 LIMIT 100;
 ~~~
 
-Nó áp dụng cho kết quả CQL **sau khi đã định vị/đọc**, không tự làm giảm số partition cần tìm nếu predicate thiếu partition key. `LIMIT 100` trên một query tốt giúp hạn chế response size; trên một scan rộng nó không bảo đảm bounded work.
+It applies to CQL results **after locating/reading**, without reducing partitions visited if the predicate lacks partition keys. `LIMIT 100` on a keyed query bounds response size; on a wide scan it does not guarantee bounded server work.
 
-### 9.2. Fetch size là kích thước trang transport của driver
+### 9.2. Fetch Size Is the Driver's Transport Page Size
 
-Trong Java Driver 4:
+In Java Driver 4:
 
 ~~~java
 BoundStatement bound = prepared.bind(
@@ -772,55 +772,55 @@ BoundStatement bound = prepared.bind(
         .setPageSize(50);
 ~~~
 
-`setPageSize(50)` hướng dẫn driver/Cassandra về kích thước trang kết quả **trong một lần fetch**, không thay `LIMIT`, không giới hạn số partition của truy vấn. Nếu application iterate hết `ResultSet`, driver có thể **tự fetch các page tiếp theo**.
+`setPageSize(50)` hints to the driver/Cassandra the result page size **per fetch**, never replacing `LIMIT` or capping partitions visited. Iterating through the full `ResultSet` lets the driver **auto-fetch subsequent pages**.
 
-Không gọi `.all()` trên một query unbounded rồi nói rằng `setPageSize(50)` đã “an toàn bộ nhớ”. `.all()` vẫn có thể tải **toàn bộ kết quả**, chỉ qua nhiều đợt.
+Never call `.all()` on an unbounded query claiming `setPageSize(50)` made it "memory-safe". `.all()` still pulls **every result into RAM**, just over multiple round trips.
 
-### 9.3. Paging state tiếp tục cùng một truy vấn
+### 9.3. Paging State Resumes the Same Query
 
-Driver cung cấp paging state cho việc tiếp tục một query có nhiều row. Trạng thái này thường gắn với **statement, protocol/driver và trạng thái server**, không phải một con số offset tự do có thể đổi filter tùy ý.
+The driver provides paging state to continue reading multi-row queries. This state binds to **the statement, protocol/driver, and server state**, not a free offset number allowing arbitrary filter edits.
 
-Nếu client đưa paging state vào API cursor:
+When exposing paging state in an API cursor:
 
-- **Không tin/deserialize tùy ý** token do người dùng tạo.
-- Gắn token với tenant, query signature, page size, version/schema và expiry.
-- Ký hoặc lưu server-side; không chứa thông tin nhạy cảm ở dạng công khai.
-- Không dùng paging state của query/partition này để tiếp tục query/partition khác.
-- Có thể xảy ra lỗi token hết hiệu lực khi nâng phiên bản/đổi query; phải có hành vi dự phòng rõ.
+- **Never trust/deserialize unvalidated** user-provided tokens.
+- Bind tokens to tenant, query signature, page size, version/schema, and expiration.
+- Sign or store server-side; never leak sensitive internals in plaintext.
+- Never apply one query/partition's paging state to another query/partition.
+- Tokens can invalidate across version upgrades or query changes; define a clear fallback.
 
-Đối với **nhiều partition** được query độc lập, một paging state của Cassandra **không đại diện cho vị trí hợp nhất** của tất cả partition.
+For **multiple partitions** queried independently, a single Cassandra paging state **cannot represent the merged cursor** across all partitions.
 
-### 9.4. Ví dụ cursor khi duyệt từng bucket theo thời gian
+### 9.4. Example Cursor Traversing Time Buckets
 
-Với bảng `readings_by_device_day` và sort mới trước:
+For `readings_by_device_day` sorted newest first:
 
 ~~~text
 Cursor:
   bucketDay        = 2026-11-29
-  pageStateForDay  = opaque bytes hoặc vị trí thích hợp
-  lastReturnedKey  = (observedAt,eventId) nếu dùng seek
-  filterFingerprint= hash(query canonical)
+  pageStateForDay  = opaque bytes or suitable position
+  lastReturnedKey  = (observedAt,eventId) if seeking
+  filterFingerprint= hash(canonical query)
   formatVersion    = 1
   expiresAt        = server-defined
 ~~~
 
-Với cursor dùng paging state, ứng dụng duyệt xong bucket ngày 29 rồi chuyển sang 28. Muốn có `hasMore` **chính xác** khi các bucket phía sau có thể rỗng, có thể cần đọc sentinel từ bucket tiếp theo hoặc công bố semantics `nextCursor` là “còn vùng để thử”, không khẳng định chắc có item.
+With a paging-state cursor, the app finishes day 29 and advances to day 28. To return an **accurate `hasMore`** when trailing buckets might be empty, either probe a sentinel from the next bucket or document `nextCursor` as "more range to scan" rather than guaranteeing items exist.
 
-Với keyset pagination tự xây, predicate phải phản ánh cả thứ tự `(observed_at DESC, event_id ASC)`. Cassandra CQL **không hỗ trợ tùy ý mọi dạng OR giữa clustering columns và chiều sort** như một query MongoDB. Không copy công thức `$or` của MongoDB sang CQL mà chưa kiểm tra hỗ trợ. Driver paging state cho một partition hoặc một khóa sort được thiết kế riêng có thể dễ đúng hơn.
+With custom keyset pagination, predicates must match `(observed_at DESC, event_id ASC)` ordering. Cassandra CQL **does not support arbitrary ORs across clustering columns and mixed sort directions** like MongoDB. Never copy MongoDB `$or` formulas to CQL without verifying support. Driver paging state for a single partition or a single dedicated sort key is often less error-prone.
 
-### 9.5. Paging không đóng băng dữ liệu
+### 9.5. Paging Does Not Freeze Data
 
-Cassandra paging state **không mặc nhiên tạo snapshot bất biến** xuyên nhiều HTTP requests hoặc nhiều partitions. Event mới, TTL hết hạn, deletion hoặc replica lag có thể làm kết quả ở các page khác nhau.
+Cassandra paging state **does not automatically create an immutable snapshot** across HTTP requests or partitions. New events, TTL expirations, deletions, or replica lag can alter results across pages.
 
-Phải phân biệt:
+Distinguish:
 
-- **Duyệt tuần tự theo partition và clustering order:** phù hợp feed lịch sử.
-- **Trích xuất một báo cáo chính xác tại thời điểm T:** có thể cần chốt window/snapshot/event log hoặc job riêng.
-- **Tính tổng không được thiếu/trùng:** không nên dựa vào lật trang của dataset động như một phép cộng exactly-once.
+- **Sequential traversal by partition and clustering order:** fits historical feeds.
+- **Extracting an exact point-in-time report at T:** may require closed windows/snapshots/event logs or dedicated jobs.
+- **Exact sums without omissions/duplicates:** never rely on paging a mutating dataset as an exactly-once sum.
 
-## 10. Java Driver 4: truy vấn một partition có giới hạn
+## 10. Java Driver 4: Bounded Single-Partition Queries
 
-### 10.1. Định nghĩa DTO và tham số
+### 10.1. Defining DTO and Parameters
 
 ~~~java
 import java.time.Instant;
@@ -858,9 +858,9 @@ record DeviceQuery(
 }
 ~~~
 
-`tenantId` phải được tạo từ security context hoặc phạm vi tin cậy, không lấy tự do từ client trong hệ multi-tenant. `bucketDay` phải được tính và xác minh tương thích với `[fromInclusive, untilExclusive)`; nếu lấy trực tiếp từ input chưa kiểm tra, caller có thể yêu cầu bucket khác khoảng thời gian hợp lệ.
+`tenantId` must come from a trusted security context, never freely from multi-tenant clients. `bucketDay` must be derived and verified against `[fromInclusive, untilExclusive)`; accepting unvalidated bucket input lets callers query outside the authorized time window.
 
-### 10.2. Prepared statement và paging hữu hạn
+### 10.2. Prepared Statement and Bounded Paging
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -909,7 +909,7 @@ final class CassandraReadingQueries {
         List<Reading> items = new ArrayList<>();
 
         for (Row row : result) {
-            // LIMIT đặt cận tổng số row của query.
+            // LIMIT bounds total rows returned by the query.
             items.add(new Reading(
                     row.getInstant("observed_at"),
                     row.getUuid("event_id"),
@@ -920,31 +920,31 @@ final class CassandraReadingQueries {
 }
 ~~~
 
-**Giả định và lưu ý:**
+**Assumptions and notes:**
 
-- Bảng/schema như mục 2, `tenant_id`/`device_id` là `text`, `bucket_day` là CQL `date`, `observed_at` là CQL `timestamp`, `event_id` là `uuid`.
-- Trong Java Driver 4, `LocalDate` và `Instant` được bind theo codec phù hợp; không cần tự ép mọi thời gian thành string.
-- `LOCAL_QUORUM` chỉ phù hợp khi topology/replication trong datacenter hỗ trợ; hãy chọn consistency từ yêu cầu đọc, không dùng mặc định mù quáng.
-- `setIdempotent(true)` đúng với SELECT không có side effect, nhưng driver retry vẫn cần deadline và retry policy có kiểm soát.
-- `LIMIT maxRows` giúp iterator không đọc vượt 100 row; fetch size là 50 để response chia đợt nhỏ hơn.
-- Code không bắt `Exception` để trả danh sách rỗng khi Cassandra timeout. Một query lỗi không thể được coi là “không có readings”.
+- Schema matches Section 2: `tenant_id`/`device_id` are `text`, `bucket_day` is CQL `date`, `observed_at` is CQL `timestamp`, `event_id` is `uuid`.
+- In Java Driver 4, `LocalDate` and `Instant` bind natively via codecs without turning timestamps into strings.
+- `LOCAL_QUORUM` fits only when datacenter topology/replication supports it; choose consistency from read needs rather than blindly.
+- `setIdempotent(true)` fits side-effect-free `SELECT`s, yet driver retries still require deadlines and bounded retry policies.
+- `LIMIT maxRows` caps iterator reads at 100 rows; fetch size 50 splits responses into smaller chunks.
+- Code never catches `Exception` to return an empty list on Cassandra timeouts. A failed query must never be reported as "no readings".
 
-### 10.3. Tại sao không nên gọi `.all()` không giới hạn?
+### 10.3. Why Never Call Unbounded `.all()`?
 
 ~~~java
-// Phản ví dụ nếu statement không có LIMIT/range cụ thể:
+// Anti-pattern when statement lacks explicit LIMIT/range:
 var allRows = session.execute(unboundedStatement).all();
 ~~~
 
-Driver có thể fetch nhiều pages và giữ chúng trong bộ nhớ Java, dẫn tới GC pressure, memory spike và tail latency. `setPageSize(50)` chỉ giới hạn từng lần fetch, không bảo đảm tổng số row hay số partition được hỏi.
+The driver can pull many pages into Java heap, causing GC pressure, memory spikes, and tail latency. `setPageSize(50)` caps only each individual fetch, not total rows or partitions read.
 
-Thiết kế tốt gồm **phạm vi partition đã biết**, **range trên clustering**, **limit tổng**, **page size** và **deadline**. Nếu cần export hàng triệu records, dùng job streaming/checkpoint có backpressure thay vì một request trả `List` vô hạn.
+Sound designs combine **known partition bounds**, **clustering ranges**, **overall limits**, **page sizes**, and **deadlines**. For exporting millions of records, use a backpressure-aware streaming/checkpoint job instead of an unbounded `List`-returning request.
 
-## 11. Java Driver 4: đọc bất đồng bộ theo page và kiểm soát backpressure
+## 11. Java Driver 4: Async Page Reading and Backpressure Control
 
-### 11.1. AsyncResultSet và current page
+### 11.1. `AsyncResultSet` and Current Page
 
-Java Driver 4 cung cấp `AsyncResultSet` để đọc các page không blocking trực tiếp một thread chờ I/O:
+Java Driver 4 provides `AsyncResultSet` to read pages without blocking a thread on I/O:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -1002,24 +1002,24 @@ final class AsyncBucketReader {
 }
 ~~~
 
-Ví dụ tập trung vào **đọc từng trang của một statement đã được giới hạn query hợp lệ**. `maxRows` là giới hạn bên Java; khi build statement vẫn cần **partition key, range và LIMIT** phù hợp để server không thực hiện công việc lớn vô ích.
+This focuses on **page-by-page reads for an already validly bounded statement**. `maxRows` is a Java-side cap; the statement itself still needs proper **partition keys, ranges, and `LIMIT`** so the server avoids wasted work.
 
-Callback của async result có thể chạy trên thread liên quan I/O của driver. Đừng đặt xử lý CPU nặng, sleep, blocking HTTP call hoặc synchronous DB access trong callback; hãy chuyển công việc nặng sang executor riêng có cận.
+Async result callbacks may run on driver I/O threads. Never put heavy CPU work, sleeps, blocking HTTP calls, or synchronous DB queries inside callbacks; offload heavy work to a bounded executor.
 
-### 11.2. Backpressure không chỉ là async API
+### 11.2. Backpressure Is More Than Just Async APIs
 
-`executeAsync` **không tự giải quyết** việc một request gửi 10.000 queries tới Cassandra cùng lúc. Việc tạo nhiều future rồi `CompletableFuture.allOf` chỉ giúp quản lý kết quả, không tự áp dụng hạn chế in-flight.
+`executeAsync` **does not stop** one request from firing 10,000 queries to Cassandra simultaneously. Spawning many futures and calling `CompletableFuture.allOf` only gathers results; it does not enforce in-flight limits.
 
-Cần có:
+You need:
 
-- Hard cap số partition/bucket của một request.
-- Global/per-request semaphore hoặc giới hạn concurrency từ executor/reactive pipeline.
-- Hàng đợi hữu hạn và cơ chế từ chối khi quá tải.
-- Deadline toàn request và per-query timeout hợp lý.
-- Chính sách partial failure theo API contract.
-- Theo dõi thực tế số query in-flight, retry và tail latency.
+- Hard caps on partitions/buckets per request.
+- Global/per-request semaphores or executor/reactive concurrency limits.
+- Bounded queues and overload rejection.
+- Overall request deadlines and per-query timeouts.
+- Explicit partial-failure policies per API contract.
+- Real monitoring of in-flight queries, retries, and tail latency.
 
-### 11.3. Cận fan-out ngay từ bước lập kế hoạch
+### 11.3. Cap Fan-Out at Planning Time
 
 ~~~java
 import java.time.LocalDate;
@@ -1042,9 +1042,9 @@ final class BucketPolicy {
 }
 ~~~
 
-Điểm quan trọng: **từ chối query quá rộng trước khi mở futures**. `MAX_BUCKETS=8` là ví dụ; nếu API có 100 devices × 8 days, số partition tối đa thực tế là **800**, không phải 8. Phải tính **tích tất cả chiều fan-out**.
+Key takeaway: **reject overly wide queries before launching any futures**. `MAX_BUCKETS=8` is illustrative; if an API supports 100 devices × 8 days, the true upper bound is **800 partitions**, not 8. Multiply **all fan-out dimensions**.
 
-### 11.4. Cận tổng công việc phải nằm ở nhiều cấp
+### 11.4. Total Work Caps Must Span All Dimensions
 
 ~~~text
 maxDevicesPerRequest = 20
@@ -1055,31 +1055,31 @@ Upper bound logical partitions:
   20 × 8 × 4 = 640
 ~~~
 
-640 partition có thể vẫn quá cao cho API latency-sensitive dù mỗi partition đọc 10 row. Cần phối hợp:
+640 partitions may still be excessive for latency-sensitive APIs even when each partition reads 10 rows. Combine:
 
-- Chặn bớt chiều tự do của request.
-- Chia request thành batch nhỏ.
-- Có endpoint aggregate/read model thay thế.
-- Dùng background export cho phạm vi lớn.
+- Tighter bounds on request degrees of freedom.
+- Splitting requests into smaller batches.
+- Aggregate endpoints or alternate read models.
+- Background exports for wide spans.
 
-**Không lấy tổng `LIMIT` chia 640 rồi mặc định Cassandra chỉ làm tổng 20 units công việc.** Có latency, coordinator/replica work và ít nhất một request cho từng partition.
+**Never divide total `LIMIT` by 640 assuming Cassandra only performs 20 units of work.** Every partition incurs latency, coordinator/replica work, and at least one query step.
 
-## 12. Fan-out có kiểm soát và cách hợp nhất kết quả
+## 12. Controlled Fan-Out and Merging Results
 
-### 12.1. Hai chiến lược khác nhau
+### 12.1. Two Distinct Strategies
 
-**Chiến lược A — tuần tự theo bucket**: thích hợp với time bucket **không chồng thời gian** và sort từ mới đến cũ. Đọc bucket gần nhất, nếu chưa đủ thì mới đọc bucket trước; không cần k-way merge vì mọi timestamp của ngày 29 mới hơn ngày 28.
+**Strategy A — sequential across buckets**: fits **non-overlapping** time buckets sorted newest first. Read the newest bucket, and only query the prior bucket if more items are needed; no k-way merge is required because every timestamp on day 29 is newer than day 28.
 
 ~~~text
 Page size 20:
-  ngày 29 -> lấy 12 readings
-  ngày 28 -> lấy 8 readings
-  dừng
+  day 29 -> 12 readings
+  day 28 -> 8 readings
+  stop
 ~~~
 
-Chi phí là tối đa số bucket cần để có đủ kết quả. Khi dữ liệu mới nhất dày, chỉ cần một bucket. Khi dữ liệu thưa, số bucket tăng; vì vậy vẫn cần `maxBucketsPerRequest`.
+Cost is bounded by the buckets needed to fill the page. When recent data is dense, one bucket suffices. When sparse, more buckets are visited — hence `maxBucketsPerRequest` remains mandatory.
 
-**Chiến lược B — song song rồi merge**: cần thiết khi mỗi bucket có nhiều shard và timestamp trộn lẫn giữa các shard. Query tối đa K shard, mỗi shard trả các phần tử sắp theo local order, sau đó merge top N bằng priority queue.
+**Strategy B — parallel then merge**: needed when each bucket has multiple shards and timestamps interleave across shards. Query at most K shards, each returning items in local sort order, then merge top N via a priority queue.
 
 ~~~text
 shard 0: 10:00 09:58 09:51
@@ -1090,17 +1090,17 @@ merge DESC:
   10:01, 10:00, 09:59, 09:58, ...
 ~~~
 
-**Không** ghép kết quả theo thứ tự futures hoàn thành, vì partition phản hồi nhanh không nhất thiết chứa event mới hơn.
+**Never** concatenate results in future-completion order, as faster-responding partitions do not necessarily hold newer events.
 
-### 12.2. So sánh thứ tự ở Java phải khớp Cassandra
+### 12.2. Java Sort Order Must Match Cassandra
 
-Với bảng đã tạo:
+For our table:
 
 ~~~sql
 WITH CLUSTERING ORDER BY (observed_at DESC, event_id ASC)
 ~~~
 
-Java có thể sắp xếp:
+Java can sort with:
 
 ~~~java
 import java.util.Comparator;
@@ -1112,109 +1112,109 @@ Comparator<Reading> newestFirst =
                 Reading::eventId);
 ~~~
 
-Với UUID, chú ý comparator Java `UUID.compareTo` so sánh giá trị các phần theo biểu diễn Java; thứ tự CQL của UUID/bytes có quy tắc encoding riêng và cần **test tie-breaker bằng dữ liệu thật** trước khi khẳng định hoàn toàn đồng nhất trong mọi trường hợp. Khi yêu cầu cursor và thứ tự chuẩn xác tuyệt đối, dùng ID/encoding có thứ tự được xác định thống nhất hoặc comparator được chứng minh phù hợp với CQL type.
+For UUIDs, note that Java's `UUID.compareTo` compares signed longs in Java representation; CQL ordering for `uuid`/`timeuuid` bytes has specific encoding rules, so **test tie-breakers with real data** before claiming identical order in every case. When strict cursor ordering is critical, choose IDs/encodings with uniform ordering or a comparator verified against CQL types.
 
-Không tự suy rằng `row order` từ 10 shard có thể concat rồi thành thứ tự toàn cục.
+Never assume row lists from 10 shards can simply be concatenated into a global order.
 
-### 12.3. Top-N có thể tối ưu số row đọc
+### 12.3. Top-N Can Bound Rows Read per Shard
 
-Nếu cần **20 kết quả mới nhất** và có K shard với cùng sort order, một bound đơn giản là đọc **tối đa 20 item đầu ở mỗi shard**, rồi chọn top 20 toàn cục. Vì không shard nào có thể đóng góp hơn 20 item vào top 20, ta không cần tải toàn bộ lịch sử để quyết định trang đầu.
+If you need **the 20 newest results** across K shards sharing the same sort order, a simple bound is fetching **at most the top 20 items from each shard**, then selecting the global top 20. Because no shard can contribute more than 20 items to the global top 20, you never need the entire history for page 1.
 
-Tuy nhiên:
+Still:
 
-- Chi phí response có thể lên tới `K × 20` items.
-- Với page kế tiếp, phải giữ **cursor riêng từng shard** và kiểm soát những item đã fetch nhưng chưa trả.
-- Kết quả thay đổi đồng thời có thể làm snapshot giữa shards không đồng nhất.
-- Một shard timeout không được âm thầm bỏ khỏi merge rồi trả danh sách “đủ” nếu API hứa đầy đủ dữ liệu.
+- Total fetched items can reach `K × 20`.
+- For subsequent pages, maintain **per-shard cursors** and track items fetched yet not emitted.
+- Concurrent mutations can make snapshots inconsistent across shards.
+- A timed-out shard must never be silently dropped from the merge while returning a "complete" list if the API promises completeness.
 
-### 12.4. Bài toán cursor hợp nhất nhiều shard
+### 12.4. Multi-Shard Merged Cursor Problem
 
-Giả sử mỗi shard fetch 20 row nhưng chỉ một số được trả cho client. Nếu ghi cursor bằng **vị trí fetch cuối** ở mỗi shard, các row đã fetch nhưng chưa tiêu thụ có thể bị **bỏ qua** ở trang sau.
+Suppose each shard fetches 20 rows yet only some are emitted to the client. Recording the **last fetched position** per shard in the cursor causes fetched-but-unconsumed rows to be **skipped** on the next page.
 
-Thiết kế đúng cần một trong các phương án:
+Correct designs use one of:
 
-1. Cursor chứa **vị trí đã tiêu thụ** của từng shard, không phải vị trí fetch.
-2. Lưu **buffer chưa trả** trong server-side cursor state với TTL.
-3. Thiết kế composite seek key được query đúng theo CQL của từng shard.
-4. Giảm nhu cầu merge bằng cách duyệt bucket tuần tự hoặc tạo bảng read order phù hợp.
+1. Store each shard's **consumed position** in the cursor, not its fetched position.
+2. Cache **unemitted buffers** in a server-side cursor state with TTL.
+3. Use composite seek keys queried cleanly via CQL on each shard.
+4. Reduce merge needs by traversing sequential buckets or building an ordered read table.
 
-Không dùng một driver paging state duy nhất đại diện cho 8 partition. Mỗi statement có cursor/position riêng, và API phải gắn chúng vào cùng filter/sort contract.
+Never use one single driver paging state to represent 8 partitions. Each statement has its own cursor/position, and the API must bind them to the same filter/sort contract.
 
-### 12.5. Partial failures phải hiển thị rõ
-
-~~~text
-Bucket ngày 29: thành công, 8 items
-Bucket ngày 28: timeout
-Bucket ngày 27: thành công, 12 items
-~~~
-
-Nếu client nhận 20 items không kèm cảnh báo, họ có thể tưởng đây là **20 readings mới nhất**, trong khi ngày 28 có thể chứa dữ liệu mới hơn ngày 27.
-
-Tùy API, có thể chọn:
-
-- **Fail closed**: trả lỗi dependency timeout, không tuyên bố danh sách đầy đủ.
-- **Partial result**: chỉ nếu contract cho phép, trả `partial=true`, thông tin bucket lỗi an toàn và cơ chế retry/resume.
-- **Async export**: tiếp tục job sau và thông báo trạng thái riêng.
-
-Không trả 404/page rỗng chỉ vì một partition timeout.
-
-## 13. Điều chỉnh consistency, speculative execution và retry
-
-### 13.1. Tăng consistency level không giảm fan-out
-
-`LOCAL_QUORUM` có thể cung cấp mức độ giao nhau replica thích hợp cho các read/write trong một DC khi thiết kế đúng. Nhưng:
+### 12.5. Partial Failures Must Be Surfaced Explicitly
 
 ~~~text
-1 partition ở LOCAL_QUORUM   -> đọc theo key, nhiều replica có thể phản hồi
-640 partitions ở LOCAL_QUORUM -> nhiều logical reads, mỗi read lại có replica work
+Bucket day 29: succeeded, 8 items
+Bucket day 28: timeout
+Bucket day 27: succeeded, 12 items
 ~~~
 
-Đổi `ONE` thành `LOCAL_QUORUM` có thể thay độ mới và số replica cần phản hồi, **không làm 640 partition biến thành một**.
+If the client receives 20 items with no warning, it assumes those are **the 20 latest readings**, even though day 28 may hold newer readings than day 27.
 
-Với dữ liệu cần bảo đảm mạnh hoặc nhạy cảm, consistency là quyết định nghiệp vụ, không nên hạ xuống `ONE` chỉ để che latency do model dữ liệu sai.
+Depending on API contract, choose:
 
-### 13.2. Retry storm là rủi ro khi fan-out lớn
+- **Fail closed**: return a dependency timeout error; never claim a complete list.
+- **Partial result**: only when contractually allowed, return `partial=true`, safe failed-bucket info, and retry/resume support.
+- **Async export**: resume the job later with separate status reporting.
 
-Một API hỏi 100 partition, mỗi partition có 1% xác suất timeout ngắn hạn, có thể kéo theo nhiều retry. Driver có retry policy; ứng dụng thêm vòng retry ngoài mà không có budget sẽ làm số request nhân lên.
+Never return 404 or an empty page simply because one partition timed out.
 
-Cần:
+## 13. Tuning Consistency, Speculative Execution, and Retries
 
-- Biết driver đã retry bao nhiêu attempt và trong trường hợp nào.
-- Deadline tổng; không cho một request 2 giây sinh hàng trăm retries sau khi caller đã bỏ đi.
-- Backoff và jitter khi phù hợp.
-- Global/per-key concurrency caps để bảo vệ cluster.
-- Circuit breaker khi dependency suy giảm.
-- Phân loại read-only query là idempotent nếu đúng; cẩn trọng với write/counter/LWT.
+### 13.1. Raising Consistency Level Does Not Reduce Fan-Out
 
-### 13.3. Speculative execution chỉ dùng khi hiểu chi phí
-
-Driver có thể hỗ trợ **speculative execution** cho một số request idempotent, gửi thêm attempt khi request đầu chậm. Trên query single-partition được tối ưu và tail latency lẻ tẻ, có thể cân nhắc theo telemetry.
-
-Nhưng với fan-out 200 partition, speculation có thể nhân đôi tải ở lúc cluster đã chậm. Không bật speculation rộng rồi kỳ vọng nó sửa thiết kế quét nhiều partition.
-
-### 13.4. Timeout sau read và timeout sau write khác nhau
-
-Với read:
+`LOCAL_QUORUM` provides proper replica overlap for reads/writes inside a DC when designed well. Yet:
 
 ~~~text
-Timeout -> chưa có kết quả đọc.
-Không được suy ra row không tồn tại.
+1 partition at LOCAL_QUORUM   -> keyed read, multiple replicas may reply
+640 partitions at LOCAL_QUORUM -> 640 logical reads, each doing replica work
 ~~~
 
-Với write/update:
+Switching `ONE` to `LOCAL_QUORUM` changes freshness and replica quorum counts; **it does not turn 640 partitions into one**.
+
+For sensitive or strongly guaranteed data, consistency is a business decision; never drop to `ONE` just to mask latency from a bad data model.
+
+### 13.2. Retry Storms Risk Under Large Fan-Out
+
+An API hitting 100 partitions where each has a 1% transient timeout probability triggers frequent retries. The driver has retry policies; adding outer app retries without a budget multiplies request volume.
+
+Requirements:
+
+- Track how many attempts the driver retried and under what conditions.
+- Enforce an overall deadline; never let a 2-second request spawn hundreds of retries after the caller abandoned it.
+- Use backoff and jitter where appropriate.
+- Enforce global/per-key concurrency caps to protect the cluster.
+- Add circuit breakers when dependencies degrade.
+- Mark read-only queries idempotent when accurate; treat writes/counters/LWTs carefully.
+
+### 13.3. Use Speculative Execution Only When Cost Is Understood
+
+The driver supports **speculative execution** for eligible idempotent requests, sending an extra attempt when the first runs slowly. On well-tuned single-partition queries with occasional tail spikes, it can be evaluated with telemetry.
+
+Across a 200-partition fan-out, however, speculation can double load right when the cluster slows down. Never enable broad speculation expecting it to fix multi-partition scans.
+
+### 13.4. Read Timeouts vs. Write Timeouts Differ
+
+For reads:
 
 ~~~text
-Timeout sau khi gửi -> có thể đã áp dụng ở một số replica.
-Không mặc định retry nếu operation không idempotent.
+Timeout -> no read result obtained.
+Never infer the row does not exist.
 ~~~
 
-Đường migration/read-model update ở các mục sau cần operation ID và version để không làm duplicate hoặc bỏ mất event khi gặp timeout.
+For writes/updates:
 
-## 14. Tombstone, TTL và scan trong một partition
+~~~text
+Timeout after send -> may have applied on some replicas.
+Never blindly retry if the operation is non-idempotent.
+~~~
 
-### 14.1. Đúng partition vẫn có thể đọc rất nặng
+Migration and read-model updates in the next section need operation IDs and versions so timeouts neither duplicate nor drop events.
 
-Giả sử trong partition của `pump-07`, rất nhiều readings đã bị xóa hoặc hết TTL:
+## 14. Tombstones, TTLs, and Single-Partition Scans
+
+### 14.1. Even the Right Partition Can Still Read Very Slowly
+
+Suppose `pump-07`'s partition had many readings deleted or expired via TTL:
 
 ~~~text
 10:00  live
@@ -1225,56 +1225,56 @@ Giả sử trong partition của `pump-07`, rất nhiều readings đã bị xó
 00:00  live
 ~~~
 
-Một query `LIMIT 20` có thể cần xem nhiều dữ liệu/tombstones trước khi tìm đủ 20 live rows. Chi phí **partition read amplification** có thể lớn dù chỉ một logical partition.
+A `LIMIT 20` query may scan past huge numbers of tombstones before collecting 20 live rows. **Partition read amplification** can be severe even on a single logical partition.
 
-### 14.2. Nguyên nhân tombstone nặng
+### 14.2. Causes of Heavy Tombstones
 
-- TTL đặt rất ngắn trên hàng triệu readings.
-- Update/delete nhiều cột hoặc row trong một partition lớn.
-- Late writes sau khi tombstone được tạo.
-- Partition/bucket không phù hợp retention.
-- Repair/compaction không theo nhịp mong muốn.
-- Query quét nhiều dữ liệu đã hết hạn vì range không hẹp.
+- Very short TTLs applied to millions of readings.
+- Updating/deleting many columns or rows in a large partition.
+- Late writes arriving after tombstones were written.
+- Partitions/buckets misaligned with retention windows.
+- Repairs/compactions lagging behind schedule.
+- Queries scanning broad expired ranges instead of tight clustering intervals.
 
-Cần cân nhắc compaction strategy, retention window, gc grace/repair, loại delete, SLA query, và phiên bản Cassandra. Không coi đặt `gc_grace_seconds=0` là tối ưu chung, vì có thể ảnh hưởng an toàn của deletion khi replica chậm hoặc restore.
+Evaluate compaction strategies, retention windows, `gc_grace_seconds`/repairs, delete patterns, query SLAs, and Cassandra version. Never treat setting `gc_grace_seconds=0` as a universal optimization, as it undermines deletion safety under lagging replicas or restores.
 
-### 14.3. Dọn theo bucket thường dễ hơn quét xóa lẻ
+### 14.3. Dropping/Expiring by Bucket Beats Deleting Individual Rows
 
-Đối với telemetry có retention theo thời gian, dùng **bucket theo ngày/giờ** và policy TTL hợp lý giúp giới hạn vùng dữ liệu cũ. Một số workload timeseries có thể phù hợp với TimeWindowCompactionStrategy (TWCS) và chiến lược TTL/bucket tương ứng.
+For time-bounded telemetry, **daily/hourly buckets** paired with sensible TTLs contain old data regions. Time-series workloads often pair well with `TimeWindowCompactionStrategy (TWCS)` and matching TTL/bucket policies.
 
-Nhưng TWCS không sửa được:
+Yet TWCS cannot fix:
 
-- Query thiếu partition key.
-- Một bucket còn quá lớn hoặc hot.
-- Sự kiện đến trễ/backfill làm dữ liệu thời gian chồng chéo cửa sổ.
-- Model cho phép truy vấn không giới hạn tenant/time.
+- Queries missing partition keys.
+- Oversized or hot buckets.
+- Late-arriving/backfilled events crossing time windows.
+- Models permitting unbounded tenant/time queries.
 
-Phải phối hợp **schema + query + TTL + compaction**, không chỉ bật một compaction option.
+Coordinate **schema + queries + TTL + compaction**, rather than flipping a compaction setting alone.
 
-## 15. SAI/secondary index: khi nào cần và khi nào không?
+## 15. SAI / Secondary Indexes: When to Use and When Not To
 
-### 15.1. Cassandra có index, nhưng index không phải “miễn phí”
+### 15.1. Cassandra Has Indexes, Yet They Are Not "Free"
 
-Các phiên bản hiện đại có cơ chế index như **Storage-Attached Indexing (SAI)** ở những bản Cassandra/distribution hỗ trợ; cơ chế, phạm vi và khả năng query phụ thuộc phiên bản cụ thể. Ngoài ra còn tồn tại các dạng secondary index khác với trade-off khác nhau.
+Modern releases include indexing mechanisms like **Storage-Attached Indexing (SAI)** on supported Cassandra versions/distributions; exact mechanics, scope, and query capabilities depend on your release. Legacy secondary index forms also exist with distinct trade-offs.
 
-Ví dụ nhu cầu:
+Example requirement:
 
 ~~~text
 Find all device_state rows with status = 'DISABLED'
 ~~~
 
-Một index phù hợp có thể giúp tránh full-table scan trong một số tình huống, nhưng phải đánh giá:
+A suitable index can avoid full-table scans in specific cases, provided you evaluate:
 
-- Độ chọn lọc của `status`: `ACTIVE` chiếm 99% khác `FAILED` chiếm 0,1%.
-- Có filter tenant/site và độ rộng tập trả không?
-- Query có cần sort/range global hay aggregate không?
-- Index maintenance, write amplification, compaction và disk.
-- Dữ liệu phân bố trên bao nhiêu node/partition.
-- Khả năng page, LIMIT và consistency thực tế của index query.
+- Selectivity of `status`: `ACTIVE` at 99% behaves very differently from `FAILED` at 0.1%.
+- Are tenant/site filters included, and how big is the result set?
+- Does the query require global sorting/ranges or aggregations?
+- Index maintenance, write amplification, compaction, and disk footprint.
+- How many nodes/partitions data spans.
+- Practical paging, `LIMIT`, and consistency behavior of indexed queries.
 
-### 15.2. Khi bảng query-specific tốt hơn index
+### 15.2. When a Query-Specific Table Beats an Index
 
-Nếu dashboard cần `top 20 alerts by site` mỗi giây, một read table:
+If a dashboard queries `top 20 alerts by site` every second, a read table:
 
 ~~~sql
 CREATE TABLE alerts_by_site_day (
@@ -1296,125 +1296,125 @@ CREATE TABLE alerts_by_site_day (
 );
 ~~~
 
-cho phép đọc đúng `(tenant, site, day)` và lấy top N theo thứ tự clustering. Với alert status thay đổi, cần thêm cơ chế materialized view/projection theo trạng thái nếu query yêu cầu “chỉ alert chưa xử lý”, kèm chính sách đồng bộ/version.
+reads `(tenant, site, day)` directly and returns top N in clustering order. If alert status is mutable and the query wants "open alerts only", use a status-specific projection/materialized mechanism with clear synchronization/versioning.
 
-SAI có thể phù hợp với truy vấn filter linh hoạt và độ chọn lọc cao, còn bảng query-specific thường phù hợp hơn với **access pattern ổn định, throughput cao, sort/limit rõ**. Quyết định bằng benchmark.
+SAI suits selective, flexible filter queries, whereas query-specific tables suit **stable, high-throughput access patterns with strict sorting/limits**. Decide via benchmarks.
 
-### 15.3. Không đánh đồng token scan với secondary index
+### 15.3. Never Confuse Token Scans with Secondary Indexes
 
-Đọc token ranges:
+Reading token ranges:
 
 ~~~text
 Scan all partitions in token interval A..B
 ~~~
 
-là cách phân phối **batch job** chứ không phải tìm kiếm bằng giá trị business field. Một cluster lớn có thể thực hiện scan theo nhiều token ranges có checkpoint để export/ETL, nhưng không nên đặt nó trong đường request HTTP top-20 đòi p95 thấp.
+is a **batch-job** distribution pattern, not searching by business fields. Large clusters can scan checkpointed token ranges for exports/ETL, never inside low-p95 interactive top-20 HTTP endpoints.
 
-## 16. Migration từ thiết kế cũ sang read model mới
+## 16. Migrating from Legacy Designs to New Read Models
 
-### 16.1. Không đổi primary key tại chỗ
+### 16.1. You Cannot Alter Primary Keys In Place
 
-Cassandra primary key là thành phần cốt lõi của storage layout; không thể đơn giản:
+Cassandra's primary key defines storage layout; you cannot simply run:
 
 ~~~sql
 ALTER TABLE readings SET PRIMARY KEY (...);
 ~~~
 
-để đổi cách phân vùng của các row đã lưu. Một migration thường cần **bảng mới** và cơ chế copy/backfill.
+to re-partition existing rows. Migrations typically require **a new table** and a copy/backfill pipeline.
 
-### 16.2. Quy trình chuyển đổi có kiểm soát
+### 16.2. Controlled Migration Process
 
-1. **Định nghĩa query pattern, SLO và schema đích** từ workload thực.
-2. **Tạo bảng đích** (ví dụ `readings_by_device_day_v2`) với partition key/bucket/shard hợp lý.
-3. **Cập nhật write path** để đưa event mới vào đích; tốt hơn phát event/idempotency từ nguồn để tránh hai write không đồng bộ.
-4. **Backfill có checkpoint** theo phạm vi token/time/tenant nhỏ, bounded concurrency.
-5. **Đảm bảo late events** rơi đúng bucket của đích, không bị bỏ sót vì đã backfill qua thời gian đó.
-6. **So sánh dữ liệu và metric** ở những tenant/sample cụ thể: row count có cơ sở, checksum, latest event, latency.
-7. **Dual-read/shadow-read có kiểm soát**, không áp tải full compare trên mọi request.
-8. **Chuyển traffic đọc theo tỉ lệ** và theo dõi latency, timeout, missing/duplicate.
-9. **Có đường rollback** đến read path cũ trong một cửa sổ thích hợp.
-10. **Dọn bảng cũ** sau khi xác nhận retention, backup và quyền phụ thuộc; không xóa vội.
+1. **Define target query patterns, SLAs, and schema** from real workloads.
+2. **Create target table** (e.g. `readings_by_device_day_v2`) with sound partition keys/buckets/shards.
+3. **Update write path** to feed new events to the target; preferably emit from an authoritative source/idempotent stream rather than two unsynced writes.
+4. **Checkpoint-based backfill** across small token/time/tenant slices with bounded concurrency.
+5. **Ensure late events** land in the right target buckets rather than being missed once backfill passes that timestamp.
+6. **Compare data and metrics** across sampled tenants: grounded row counts, checksums, latest events, latency.
+7. **Controlled dual-read/shadow-read**, without running full comparisons on every live request.
+8. **Shift read traffic gradually** while monitoring latency, timeouts, omissions, and duplicates.
+9. **Keep a rollback path** to the old read path for a defined window.
+10. **Retire legacy table** only after verifying retention, backups, and zero remaining dependents.
 
-### 16.3. Đừng tạo duplicate khi replay
+### 16.3. Avoid Duplicates on Replay
 
-Nếu event identity là `(tenant,device,bucket_day,observed_at,event_id)`, replay cùng event với cùng khóa và payload có thể an toàn trong một số trường hợp. Nhưng nếu dùng random ID mới mỗi lần retry, **hai row** có thể xuất hiện.
+When event identity is `(tenant,device,bucket_day,observed_at,event_id)`, replaying the same event with identical key and payload can be safe in many cases. Generating a fresh random ID per retry, however, creates **duplicate rows**.
 
-Cần:
+Requirements:
 
-- Event ID ổn định do nguồn cấp.
-- Quy tắc timestamp/write ordering không để event cũ ghi đè trạng thái mới ngoài ý muốn.
-- Operation ID/version khi cập nhật projection mutable.
-- Dedup/reconciliation nếu phát event lặp hoặc sai thứ tự.
-- Cơ chế “delete/tombstone đã xử lý” ngăn event cũ tạo lại row đã xóa.
+- Stable event IDs supplied by the source.
+- Timestamp/write-ordering rules preventing stale events from overwriting newer states.
+- Operation IDs/versions when updating mutable projections.
+- Deduplication/reconciliation for duplicate or out-of-order deliveries.
+- Processed delete/tombstone tracking so old events never resurrect deleted rows.
 
-### 16.4. Dual-write không tự có transaction
+### 16.4. Dual-Writes Are Not Transactional
 
 ~~~text
 INSERT old_table   -> OK
 INSERT new_table   -> TIMEOUT
 ~~~
 
-Một timeout ở bảng mới **không chứng minh insert chưa xảy ra**. Hai table Cassandra, Redis cache hay MongoDB nguồn cũng không tự cùng commit/rollback như một transaction duy nhất.
+A timeout on the new table **does not prove the insert failed**. Two Cassandra tables, a Redis cache, and a MongoDB source never commit/rollback together automatically.
 
-Nếu cần triển khai đáng tin cậy, dùng event log/outbox, retry idempotent, checkpoint, đối soát và trạng thái migration được theo dõi. Với một số mutation cùng partition, Cassandra có batch semantics riêng, nhưng nó **không thay đổi** giới hạn isolation xuyên nhiều partition/hệ thống.
+For reliability, use event logs/outboxes, idempotent retries, checkpoints, reconciliation, and tracked migration state. Single-partition Cassandra batches have narrow semantics that **never change** isolation limits across partitions or stores.
 
-## 17. Kiểm thử truy vấn phân vùng và hiệu năng
+## 17. Testing Partitioned Queries and Performance
 
-### 17.1. Ma trận kiểm thử chức năng
+### 17.1. Functional Test Matrix
 
-| Tình huống | Cách kiểm tra | Kỳ vọng |
+| Scenario | How to Test | Expectation |
 | --- | --- | --- |
-| Truy vấn một device–ngày | Full partition key + range | Đúng row và thứ tự |
-| Thiếu `bucket_day` | Query sai schema | Bị từ chối hoặc yêu cầu giải pháp khác, không làm query rẻ giả |
-| Cửa sổ 3 ngày | Query 3 partition tương ứng | Không đọc ngoài phạm vi đã tính |
-| Cửa sổ 365 ngày | API max 7 ngày | Từ chối trước khi gửi query |
-| Hai event cùng timestamp | `event_id` khác | Không overwrite; thứ tự xác định |
-| Event ở ranh giới UTC | 23:59:59 và 00:00:00 | Đúng bucket, không trùng ở half-open range |
-| Request 20 devices × 8 buckets | Planner | Tính đúng 160 logical partitions, áp limit |
-| 8 shard với top N | Merge | Kết quả khớp reference order trên dataset cố định |
-| Cursor ở giữa bucket | Paging state/seek | Không skip/duplicate do sentinel/fetch |
-| Một shard timeout | Query k-way merge | Không báo kết quả đầy đủ giả |
-| Tombstone-heavy partition | Test retention | Latency/read amplification được theo dõi |
-| Late event | Writer bucket theo event time | Event có mặt trong bucket đúng |
-| Retry insert cùng event ID | Idempotent write path | Không tạo row trùng |
-| Tenant khác | Query/adapter | Không đọc ra event ngoài tenant được phép |
+| Query one device–day | Full partition key + range | Accurate rows and ordering |
+| Missing `bucket_day` | Invalid schema query | Rejected or flagged; never disguised as cheap |
+| 3-day window | Query 3 matching partitions | Reads nothing outside computed range |
+| 365-day window | API max 7 days | Rejected before issuing queries |
+| Two events sharing timestamp | Distinct `event_id`s | No overwrite; deterministic order |
+| Events on UTC boundary | `23:59:59` and `00:00:00` | Correct buckets, no double-count on half-open range |
+| 20 devices × 8 buckets | Planner | Computes exactly 160 logical partitions and enforces limits |
+| 8 shards with top N | Merge | Matches reference sort order on static dataset |
+| Mid-bucket cursor | Paging state/seek | No skips/duplicates from sentinels or prefetches |
+| One shard times out | k-way merge query | Never reports fake complete result |
+| Tombstone-heavy partition | Retention test | Latency/read amplification monitored |
+| Late event | Writer buckets by event time | Event lands in proper bucket |
+| Retry insert with same event ID | Idempotent write path | No duplicate row created |
+| Different tenant | Query/adapter | Never leaks events outside authorized tenant |
 
-### 17.2. Benchmark tối thiểu
+### 17.2. Minimal Benchmark Profiles
 
-Đặt các profile khác nhau:
+Define distinct profiles:
 
 ~~~text
 Profile A:
-  device lạnh: 1 event / 10 phút
-  30 ngày retention
+  cold device: 1 event / 10 min
+  30-day retention
 
 Profile B:
-  device trung bình: 1 event / giây
-  90 ngày retention
+  average device: 1 event / sec
+  90-day retention
 
 Profile C:
-  device nóng: 1.000 events / giây
-  7 ngày hot retention
+  hot device: 1,000 events / sec
+  7-day hot retention
 
 Profile D:
-  tenant có nhiều devices, phân bố Zipf/skew
+  tenant with many devices, Zipf/skewed distribution
 ~~~
 
-Đo các thiết kế:
+Measure designs:
 
-| Thiết kế | Đo |
+| Design | Metrics |
 | --- | --- |
-| Một partition/device | Kích thước và hot partition |
-| Partition/device/day | Số day visits, size per partition |
-| Partition/device/10min | Fan-out tăng, size giảm |
-| Partition/device/10min/shard | Tail latency, merge cost, hot slot |
-| Read table theo site/status | Query cost và write amplification |
+| One partition/device | Size and hot-partition pressure |
+| Partition/device/day | Day visits and size per partition |
+| Partition/device/10min | Increased fan-out vs. smaller partitions |
+| Partition/device/10min/shard | Tail latency, merge cost, hot slots |
+| Read table by site/status | Query cost and write amplification |
 
-Chỉ chạy benchmark trên môi trường được phép, có dữ liệu đại diện, không làm ảnh hưởng cluster production. Sử dụng seed rõ ràng và deadline cố định để so sánh công bằng.
+Run benchmarks only in authorized environments with representative data, never impacting production clusters. Use deterministic seeds and fixed deadlines for fair comparisons.
 
-### 17.3. Kiểm thử bằng Java có mục tiêu
+### 17.3. Targeted Java Unit Tests
 
-Một lớp kiểm tra query planning thuần Java:
+A pure Java test checking query planning:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1451,41 +1451,41 @@ class BucketPolicyTest {
 }
 ~~~
 
-Đây là unit test cho **hard cap**, không chứng minh Cassandra routing thực sự tối ưu. Integration test phải chạy prepared CQL với Cassandra thật, kiểm tra tính đúng/sai của partition key, kết quả paging, CL, latency và lỗi driver.
+This unit-tests the **hard cap**, not Cassandra routing optimality. Integration tests must execute prepared CQL against real Cassandra, verifying partition-key validity, paging results, CL, latency, and driver errors.
 
-### 17.4. Test fault injection
+### 17.4. Fault Injection Tests
 
-Ở môi trường test có nhiều replica:
+In a multi-replica test environment:
 
-- Một replica chậm hoặc offline khi đọc bucket.
-- Timeout của một partition giữa k-way merge.
-- Throttling/overload khi Java fan-out nhiều requests.
-- Failover khi paging state đang được dùng.
-- Timestamp/chuyển bucket và late event khi migration đang chạy.
-- Các tombstone từ TTL/delete và read repair/compaction.
+- Slow or offline replica while reading a bucket.
+- One partition timing out mid k-way merge.
+- Throttling/overload when Java fans out many requests.
+- Failover while paging state is in use.
+- Timestamp/bucket transitions and late events during an active migration.
+- Tombstones from TTL/deletes alongside read repair/compaction.
 
-Test cần assert **semantic outcome**: thiếu bucket phải làm API biết rằng kết quả không đầy đủ; không chỉ assert rằng exception được ném đúng tên.
+Assert **semantic outcomes**: a missing bucket must tell the API the result is incomplete, rather than asserting only exception class names.
 
-### 17.5. Không lấy mock làm bằng chứng hiệu năng
+### 17.5. Never Use Mocks as Performance Proof
 
-Mock có thể chứng minh Java dựng đúng 3 `BoundStatement`, nhưng không đo token-aware routing, SSTable, tombstone scan, partition size hay network fan-out. Các giả định về latency phải được kiểm tra qua data distribution thật và Cassandra cluster có topology phù hợp.
+Mocks prove Java built 3 `BoundStatement`s, yet cannot measure token-aware routing, SSTables, tombstone scans, partition sizes, or network fan-out. Verify latency assumptions against realistic data distributions on a topology-matched Cassandra cluster.
 
-## 18. Bài tập tình huống: API telemetry đa tenant
+## 18. Case-Study Exercise: Multi-Tenant Telemetry API
 
-Hệ thống có 300 nhà máy, 500.000 thiết bị và hai nhóm thiết bị:
+A system has 300 factories, 500,000 devices, and two traffic tiers:
 
-- 95% phát một reading/phút.
-- 5% phát 500 readings/giây khi hoạt động.
+- 95% emit one reading/minute.
+- 5% emit 500 readings/second when active.
 
-Người dùng muốn:
+Users want:
 
-1. Xem **30 readings mới nhất** của một thiết bị.
-2. Tìm readings theo **khoảng 2 giờ** của một thiết bị.
-3. Xem **20 cảnh báo mới nhất** của một site.
-4. Xuất toàn bộ 90 ngày dữ liệu của 100 thiết bị.
-5. Tìm mọi reading có `temperature_c > 80` trong toàn bộ tenant.
+1. View **the 30 latest readings** of one device.
+2. Search readings across **a 2-hour window** of one device.
+3. View **the 20 latest alerts** of one site.
+4. Export 90 days of data for 100 devices.
+5. Find all readings with `temperature_c > 80` across an entire tenant.
 
-Ban đầu chỉ có bảng:
+Initially only one table exists:
 
 ~~~sql
 CREATE TABLE telemetry_bad (
@@ -1502,73 +1502,73 @@ CREATE TABLE telemetry_bad (
 );
 ~~~
 
-### 18.1. Nhiệm vụ
+### 18.1. Tasks
 
-1. Chỉ ra partition key và clustering key của bảng `telemetry_bad`.
-2. Ước lượng rủi ro khi 5% thiết bị phát 500 readings/giây vào một partition không có bucket.
-3. Thiết kế tối thiểu hai bảng/read models phù hợp với yêu cầu (1), (2), (3).
-4. Đề xuất time bucket và/hoặc shard, nêu đánh đổi partition size/fan-out.
-5. Thiết kế cách xử lý yêu cầu (4) để không block một HTTP request hoặc tạo hàng trăm nghìn futures.
-6. Nêu vì sao yêu cầu (5) không tự giải quyết bằng `ALLOW FILTERING LIMIT 20`.
-7. Chọn API Java Driver 4 cho đọc page hữu hạn và phân biệt `LIMIT` với `setPageSize`.
-8. Khi một shard timeout, API có được trả “30 readings mới nhất” đầy đủ không?
-9. Khi event đến trễ hoặc status alert đổi, read model được cập nhật thế nào?
-10. Nêu ít nhất 5 chỉ số cần đo trước khi nói mô hình mới tốt hơn.
+1. Identify the partition key and clustering key of `telemetry_bad`.
+2. Estimate the risk when 5% of devices emit 500 readings/second into an unbucketed partition.
+3. Design at least two tables/read models serving requirements (1), (2), and (3).
+4. Propose time buckets and/or shards, detailing partition-size vs. fan-out trade-offs.
+5. Design how to handle requirement (4) without blocking an HTTP request or launching hundreds of thousands of futures.
+6. Explain why requirement (5) is not solved by `ALLOW FILTERING LIMIT 20`.
+7. Choose Java Driver 4 APIs for bounded page reads and distinguish `LIMIT` from `setPageSize`.
+8. When one shard times out, may the API return a "complete 30 latest readings"?
+9. When events arrive late or alert statuses change, how are read models updated?
+10. Name at least 5 metrics to measure before claiming the new model is better.
 
-### 18.2. Hướng giải và đánh đổi
+### 18.2. Solution Guidance and Trade-Offs
 
-**Câu 1:** partition `(tenant_id, device_id)`; clustering `(observed_at, event_id)` theo thứ tự khai báo mặc định nếu không override. Nó hỗ trợ lookup theo device nhưng partition **không có cận thời gian**.
+**Q1:** partition `(tenant_id, device_id)`; clustering `(observed_at, event_id)` ascending by default if not overridden. It supports device lookups yet partitions **have no time bound**.
 
-**Câu 2:** 500 events/giây × 86.400 giây = 43,2 triệu events/ngày cho một thiết bị nóng. Nếu không bucket, partition tiếp tục phình qua nhiều ngày/tháng; hot reads/writes tập trung vào một partition.
+**Q2:** 500 events/sec × 86,400 sec = 43.2 million events/day for one hot device. Without bucketing, the partition grows across days/months; hot reads/writes hammer one partition.
 
-**Câu 3:** dùng `readings_by_device_day` hoặc `readings_by_device_10m_shard` cho (1)/(2), và `alerts_by_site_day` cho (3). Nếu alert “mới nhất” bao gồm trạng thái mutable, cần projection/status handling rõ.
+**Q3:** use `readings_by_device_day` or `readings_by_device_10m_shard` for (1)/(2), and `alerts_by_site_day` for (3). If "latest" alerts involve mutable status, design explicit projection/status handling.
 
-**Câu 4:** thiết bị bình thường có thể dùng bucket ngày; thiết bị nóng cân nhắc bucket 10 phút hoặc ngắn hơn và vài shard, **theo số liệu đo**. Nếu có bucket động theo nhóm thiết bị, cần metadata mapping/version để reader tìm đúng.
+**Q4:** normal devices can use daily buckets; hot devices should consider 10-minute or smaller buckets plus a few shards, **guided by measurements**. If bucketing varies dynamically by device tier, maintain versioned metadata mappings so readers find the right partitions.
 
-**Câu 5:** tách thành job export async, xử lý token/bucket ranges theo batch nhỏ, checkpoint, throttling, lưu kết quả vào nơi tải xuống được theo chính sách bảo mật. Không dùng `GET` giữ connection HTTP tới khi đọc hết dữ liệu.
+**Q5:** move to an async export job scanning token/bucket ranges in small batches with checkpoints and throttling, writing output to a secured download location. Never hold an HTTP `GET` connection open until all data is read.
 
-**Câu 6:** temperature là regular column, query toàn tenant không biết partition key; filtering có thể quét lượng lớn. Cân nhắc SAI/search/analytics, threshold event index hoặc bảng read pattern phù hợp với tần suất sử dụng.
+**Q6:** `temperature_c` is a regular column and tenant-wide queries do not pinpoint partition keys; filtering can scan massive data. Consider SAI/search/analytics, a threshold-event index, or a dedicated read table if frequency justifies it.
 
-**Câu 7:** prepared `SELECT ... WHERE full partition key ... LIMIT ?`, `.setPageSize(...)`, `AsyncResultSet` và `.fetchNextPage()` để giới hạn memory và tách pages. `setPageSize` không giới hạn tổng row.
+**Q7:** prepared `SELECT ... WHERE full partition key ... LIMIT ?`, `.setPageSize(...)`, `AsyncResultSet`, and `.fetchNextPage()` to bound memory and paginate cleanly. `setPageSize` does not cap total rows.
 
-**Câu 8:** không, nếu shard lỗi có thể chứa event mới hơn toàn bộ shards đã trả. Phải fail hoặc báo partial theo contract, không tuyên bố đủ 30 item.
+**Q8:** no — the failed shard could contain newer events than all surviving shards combined. Fail or return `partial` per contract; never claim all 30 items are complete.
 
-**Câu 9:** dùng event ID/version, outbox/CDC hoặc pipeline ghi có khả năng dedup, cập nhật đúng bucket theo event time; với mutable status, consumer có tombstone/generation/reconciliation để tránh stale resurrection.
+**Q9:** use event IDs/versions and an outbox/CDC or deduplicating pipeline routing to the event-time bucket; for mutable status, consumers use tombstones/generations/reconciliation to stop stale resurrections.
 
-**Câu 10:** đo partition size, partitions/request, p95/p99, SSTables-per-read, tombstones scanned, driver timeouts, retry attempts, CPU/disk/compaction, cross-node load, số rows fetched/returned, chi phí merge và write amplification.
+**Q10:** measure partition sizes, partitions/request, p95/p99, SSTables-per-read, tombstones scanned, driver timeouts, retry attempts, CPU/disk/compaction, cross-node load, rows fetched vs. returned, merge overhead, and write amplification.
 
-### 18.3. Câu hỏi mở rộng
+### 18.3. Extension Questions
 
-Một đội muốn tăng shard của thiết bị nóng từ 4 lên 16 ngay trong ngày. Điều gì xảy ra nếu writer dùng 16 shard còn reader tiếp tục dùng 4? Hãy đề xuất cơ chế shard config version, dual-read cửa sổ di trú và đối soát để không mất events.
+A team wants to increase hot-device shards from 4 to 16 mid-day. What happens if writers switch to 16 shards while readers stay on 4? Propose versioned shard configs, dual-read migration windows, and reconciliation so zero events are lost.
 
-Một đội khác dùng paging state của một partition cho `nextCursor` của kết quả hợp nhất 16 shard. Hãy chứng minh bằng ví dụ có **prefetched but not emitted rows** rằng cursor này có thể làm bỏ sót event; rồi đề xuất cursor từng shard hoặc server-side buffered cursor.
+Another team uses one partition's paging state as `nextCursor` for a 16-shard merged result. Prove with an example of **prefetched-but-not-emitted rows** how that cursor drops events; then propose per-shard cursors or server-side buffered cursors.
 
-## 19. Checklist trước khi phát hành đường truy vấn Java/Cassandra
+## 19. Pre-Release Checklist for Java/Cassandra Query Paths
 
-1. **Có query pattern rõ** gồm tenant, partition keys, range, sort, limit và SLO.
-2. **Mỗi CQL read biết chính xác partition key** hoặc đã đánh giá chi phí index/scatter-gather.
-3. **Không dùng `ALLOW FILTERING` như phương án mặc định** cho API latency-sensitive.
-4. **Không hiểu `LIMIT` là giới hạn partition visits**.
-5. **Không hiểu driver `setPageSize` là giới hạn tổng rows**.
-6. **Kiểm soát partition size và hot partition**, không chỉ tổng số rows của table.
-7. **Tính kích thước bucket từ tốc độ ingest thực**, kiểm tra tenant/device cực nóng.
-8. **Bucket time thống nhất** giữa writer và reader, có quy tắc late event.
-9. **Mọi chiều fan-out đều có hard cap**: devices × days × shards.
-10. **Cấu hình concurrency và deadline toàn request**, không tạo futures vô hạn.
-11. **Merge shard theo sort key thật**, không theo thứ tự futures hoàn thành.
-12. **Cursor của multi-partition không dùng một paging state đơn**; xử lý prefetched rows.
-13. **API công bố độ mới và partial-result semantics**, không che timeout thành page rỗng.
-14. **Đặt consistency level theo yêu cầu nghiệp vụ**, không hạ CL để che query xấu.
-15. **Biết driver retry/speculative execution đang làm gì**, có retry budget.
-16. **Kiểm tra tombstone/TTL/compaction** cho các partition được đọc thường xuyên.
-17. **Nếu dùng index SAI/secondary index**, xác minh phiên bản, selectivity và benchmark.
-18. **Read model trạng thái mutable có version/tombstone/reconciliation**.
-19. **Migration dùng bảng mới, backfill checkpoint và cutover có rollback**, không đổi primary key tại chỗ.
-20. **Authorization tenant nằm trong query construction**, không tin tenant từ cursor/raw input.
-21. **Kiểm thử với Cassandra thật và phân bố lệch**, không dùng mock làm bằng chứng hiệu năng.
-22. **Theo dõi p95/p99, partition counts, scan/tombstones, memory, retry và compaction**.
-23. **Tách export/ad-hoc analytics khỏi endpoint tương tác** nếu chi phí phân vùng lớn.
+1. **Clear query pattern** covering tenant, partition keys, ranges, sort, limit, and SLO.
+2. **Every CQL read knows its exact partition key**, or index/scatter-gather cost has been evaluated.
+3. **No `ALLOW FILTERING` by default** on latency-sensitive APIs.
+4. **Never treat `LIMIT` as a bound on partition visits.**
+5. **Never treat driver `setPageSize` as a total row cap.**
+6. **Monitor partition size and hot partitions**, not only total table row counts.
+7. **Size buckets from real ingest rates**, testing extreme tenants/devices.
+8. **Align bucket time calculation** between writers and readers, with late-event rules.
+9. **Enforce hard caps on every fan-out dimension**: `devices × days × shards`.
+10. **Bound concurrency and overall request deadlines**; never spawn unbounded futures.
+11. **Merge shards by true sort keys**, never future-completion order.
+12. **Multi-partition cursors never rely on a single paging state**; account for prefetched rows.
+13. **APIs disclose freshness and partial-result semantics**, never hiding timeouts as empty pages.
+14. **Set consistency levels from business requirements**, never lowering CL to hide bad queries.
+15. **Know what driver retries/speculative execution do** and enforce a retry budget.
+16. **Check tombstones/TTLs/compaction** on frequently read partitions.
+17. **If using SAI/secondary indexes**, verify version support, selectivity, and benchmarks.
+18. **Mutable-state read models enforce versioning/tombstones/reconciliation**.
+19. **Migrations use new tables, checkpointed backfills, and rollbackable cutovers** — never alter primary keys in place.
+20. **Tenant authorization governs query construction**, never trusting cursors or raw input.
+21. **Test against real Cassandra with skewed distributions**, never using mocks as performance proof.
+22. **Monitor p95/p99, partition counts, scans/tombstones, memory, retries, and compaction**.
+23. **Separate bulk exports/ad-hoc analytics from interactive endpoints** when partition costs are high.
 
-## Kết luận
+## Conclusion
 
-Trong Cassandra, một truy vấn tốt không chỉ “trả ít row” mà phải **xác định được ít partition, giữ partition có kích thước hợp lý và truy cập clustering range có cận**. Các dấu hiệu như thiếu partition key, nhiều bucket/shard, `ALLOW FILTERING`, hot partition, tombstone-heavy read hoặc `LIMIT` che giấu scan là lời nhắc phải xem lại **cách truy cập dữ liệu**, không chỉ đổi timeout trong Java. Hãy bắt đầu từ query pattern, thiết kế bảng theo đường đọc, tính time bucket/shard từ workload, đặt giới hạn fan-out và thực hiện đọc bằng prepared statement/paging có cận. Với kết quả từ nhiều partition, phải tính đúng global ordering, cursor và partial failures; với projection mutable, cần version và reconciliation. Chỉ khi **schema, Java Driver, consistency policy, kiểm thử và metric vận hành** cùng phù hợp thì API mới có thể mở rộng mà không biến mỗi lần xem một trang thành một đợt quét cả cluster.
+In Cassandra, a good query is not merely one that "returns few rows" — it must **target few partitions, keep partitions sensibly sized, and scan bounded clustering ranges**. Warning signs like missing partition keys, excessive buckets/shards, `ALLOW FILTERING`, hot partitions, tombstone-heavy reads, or `LIMIT` masking large scans signal that **the data access design** needs revision, not just Java timeouts. Start from query patterns, build query-oriented tables, size time buckets/shards from workload metrics, cap fan-out, and read with prepared statements and bounded paging. For multi-partition results, handle global ordering, cursors, and partial failures accurately; for mutable projections, enforce versions and reconciliation. Only when **schema, Java Driver, consistency policies, testing, and operational metrics** align can an API scale without turning every page view into a cluster-wide scan.

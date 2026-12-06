@@ -1,14 +1,14 @@
-# Giới hạn định danh và ánh xạ trong hệ phân cấp JPA
+# Identity and Mapping Constraints in a JPA Hierarchy
 
-Kế thừa trong Java cho phép các lớp con chia sẻ thuộc tính và hành vi của lớp cha. Khi những lớp đó là **entity JPA**, kế thừa còn đặt ra câu hỏi về **định danh bền vững**, **bảng và cột cơ sở dữ liệu**, **cách lưu thuộc tính riêng của từng lớp**, **truy vấn đa hình** và **ràng buộc toàn vẹn**.
+Inheritance in Java allows subclasses to share attributes and behaviors from a superclass. When those classes are **JPA entities**, inheritance also raises questions about **persistent identity**, **database tables and columns**, **how subtype-specific attributes are stored**, **polymorphic queries**, and **integrity constraints**.
 
-Một thiết kế dễ mắc lỗi là xem mỗi subclass như một entity hoàn toàn độc lập về khóa chính, trong khi JPA đang quản lý chúng như các kiểu con trong **cùng một hệ phân cấp entity**. Ví dụ, `DigitalAsset` và `PhysicalAsset` cùng kế thừa entity `Asset`: mỗi đối tượng cần một định danh nhất quán trong hệ phân cấp, còn cách ID được lưu xuống các bảng tùy vào chiến lược `SINGLE_TABLE`, `JOINED` hay `TABLE_PER_CLASS`.
+An error-prone design is treating each subclass as a completely independent entity with its own primary key, while JPA manages them as subtypes within **the same entity hierarchy**. For example, `DigitalAsset` and `PhysicalAsset` both extend entity `Asset`: each object needs a consistent identifier within the hierarchy, while how that ID is stored across tables depends on `SINGLE_TABLE`, `JOINED`, or `TABLE_PER_CLASS`.
 
-Bài học giải thích những **giới hạn và quy tắc** đó, đồng thời phân biệt **`@Entity` inheritance** với **`@MappedSuperclass`**. Mục tiêu không chỉ là nhớ annotation, mà còn hiểu hệ quả của việc chọn chiến lược ánh xạ đối với khóa chính, khóa ngoại, ràng buộc kiểu dữ liệu và truy vấn.
+This lesson explains those **constraints and rules**, while distinguishing **`@Entity` inheritance** from **`@MappedSuperclass`**. The goal is not merely memorizing annotations, but understanding the consequences of choosing a mapping strategy on primary keys, foreign keys, data type constraints, and queries.
 
-## 1. Hai tầng kế thừa: Java và ORM
+## 1. Two layers of inheritance: Java and ORM
 
-Giả sử mô hình tài sản:
+Suppose an asset model:
 
 ~~~text
                          Asset (entity)
@@ -19,20 +19,20 @@ Giả sử mô hình tài sản:
            downloadUrl                weightGrams
 ~~~
 
-Ở tầng Java:
+At the Java layer:
 
-- `DigitalAsset extends Asset` nên kế thừa các trường/phương thức phù hợp của `Asset`.
-- `PhysicalAsset extends Asset` cũng kế thừa ID và assetCode.
-- Một biến kiểu `Asset` có thể tham chiếu tới object của một subclass.
-- Java không quy định object đó được lưu ở bảng nào.
+- `DigitalAsset extends Asset` inherits the appropriate fields/methods of `Asset`.
+- `PhysicalAsset extends Asset` also inherits ID and assetCode.
+- A variable of type `Asset` can reference an object of a subclass.
+- Java does not prescribe which table stores that object.
 
-Ở tầng JPA:
+At the JPA layer:
 
-- `Asset` là **root entity** của hệ phân cấp nếu nó được đánh dấu `@Entity` và không có superclass entity khác.
-- `@Inheritance` trên root xác định chiến lược lưu hệ phân cấp.
-- Mọi subtype entity sử dụng **định danh được khai báo trong root hierarchy**, không tạo một vòng đời ID tách biệt chỉ vì có class con.
-- JPA có thể truy vấn root và nhận các concrete subtype bằng **truy vấn đa hình**.
-- Database có thể lưu toàn bộ phân cấp trong một bảng, nhiều bảng nối bằng khóa hoặc nhiều bảng riêng, tùy chiến lược.
+- `Asset` is the **root entity** of the hierarchy if it is annotated with `@Entity` and has no other entity superclass.
+- `@Inheritance` on the root determines the storage strategy for the hierarchy.
+- Every entity subtype uses the **identifier declared in the root hierarchy**, not spawning a separate ID lifecycle just because a subclass exists.
+- JPA can query the root and retrieve concrete subtypes via **polymorphic queries**.
+- The database can store the entire hierarchy in one table, multiple tables joined by key, or multiple separate tables, depending on the strategy.
 
 ~~~text
               Java class hierarchy
@@ -43,22 +43,22 @@ Giả sử mô hình tài sản:
        |              |              |
    SINGLE_TABLE      JOINED      TABLE_PER_CLASS
        |              |              |
-     1 bảng       root + các      bảng cho từng
-    toàn hệ       bảng subtype     concrete entity
+    1 table       root +           table per
+   for system    subtype tables   concrete entity
        |              |              |
        +--------------+--------------+
                       |
               Entity identity
-       (mỗi đối tượng có một ID logic)
+        (each object has one logical ID)
 ~~~
 
-**Cần tách “một object có một ID” khỏi “ID xuất hiện tại bao nhiêu bảng”.** Trong `JOINED`, cùng giá trị ID có thể nằm ở bảng root và bảng subclass để liên kết một đối tượng duy nhất; đó không phải hai entity khác nhau.
+**Separate "one object has one ID" from "how many tables that ID appears in".** In `JOINED`, the same ID value can appear in the root table and a subclass table to link a single object; those are not two different entities.
 
-## 2. Giới hạn quan trọng nhất: khóa chính thuộc về hệ phân cấp
+## 2. The most important constraint: the primary key belongs to the hierarchy
 
-### 2.1. Khai báo @Id ở root entity
+### 2.1. Declaring @Id on the root entity
 
-Một cách thiết kế phổ biến:
+A common design:
 
 ~~~java
 package com.example.assets.domain;
@@ -110,7 +110,7 @@ public abstract class Asset {
 }
 ~~~
 
-Subclass thứ nhất:
+First subclass:
 
 ~~~java
 package com.example.assets.domain;
@@ -145,7 +145,7 @@ public class DigitalAsset extends Asset {
 }
 ~~~
 
-Subclass thứ hai:
+Second subclass:
 
 ~~~java
 package com.example.assets.domain;
@@ -180,45 +180,45 @@ public class PhysicalAsset extends Asset {
 }
 ~~~
 
-Điểm cần lưu ý:
+Points to note:
 
-1. `Asset` chứa **một `@Id`** cùng cơ chế sinh khóa cho hierarchy.
-2. `DigitalAsset` và `PhysicalAsset` **không khai báo thêm `@Id`** hoặc `@GeneratedValue`.
-3. Dù là class `abstract`, `Asset` vẫn có thể là **entity** và là đối tượng của JPQL `FROM Asset`.
-4. `@Inheritance(strategy = JOINED)` xác định cách map entity kế thừa, không thay đổi quy tắc Java `extends`.
-5. `@PrimaryKeyJoinColumn` đổi tên cột PK/FK ở bảng subclass thành `asset_id`; không sinh một ID khác.
+1. `Asset` contains **one `@Id`** along with the key generation mechanism for the hierarchy.
+2. `DigitalAsset` and `PhysicalAsset` **do not declare an additional `@Id`** or `@GeneratedValue`.
+3. Even as an `abstract` class, `Asset` can still be an **entity** and the target of JPQL `FROM Asset`.
+4. `@Inheritance(strategy = JOINED)` specifies how entity inheritance is mapped, without changing Java `extends` rules.
+5. `@PrimaryKeyJoinColumn` renames the PK/FK column on subclass tables to `asset_id`; it does not generate another ID.
 
-Ví dụ trên giả định database và provider hỗ trợ sequence. Với database không có sequence, cần chọn chiến lược tạo khóa tương thích, nhưng **vẫn dùng một quy tắc định danh thống nhất cho hierarchy**.
+The example above assumes the database and provider support sequences. For databases without sequences, choose a compatible key generation strategy, while **still using one unified identification rule for the hierarchy**.
 
-### 2.2. Vì sao không khai báo khóa riêng trong subclass?
+### 2.2. Why not declare a separate key in the subclass?
 
-Tránh cấu hình ý tưởng như sau:
+Avoid configurations like this idea:
 
 ~~~java
 @Entity
 public class WrongDigitalAsset extends Asset {
 
-    // Không dùng trong entity subclass của hierarchy đã có @Id.
+    // Do not use in an entity subclass of a hierarchy that already has @Id.
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long digitalId;
 }
 ~~~
 
-Nếu root đã định nghĩa `Asset.id` là primary key, việc thêm một `@Id` độc lập ở subclass sẽ trái với mô hình entity inheritance chuẩn: một đối tượng subtype không có đồng thời “ID của Asset” và một “primary key riêng của DigitalAsset” được JPA quản lý như hai định danh entity.
+If the root has already defined `Asset.id` as the primary key, adding an independent `@Id` on a subclass goes against standard entity inheritance: a subtype object does not simultaneously have an "Asset ID" and a "separate DigitalAsset primary key" managed by JPA as two entity identifiers.
 
-Nếu subclass cần một **mã nghiệp vụ riêng**, hãy dùng một thuộc tính thông thường có unique constraint khi cần:
+If a subclass needs a **distinct business code**, use a normal attribute with a unique constraint when needed:
 
 ~~~java
 @Column(name = "license_code", unique = true)
 private String licenseCode;
 ~~~
 
-`licenseCode` có thể dùng để tra cứu nghiệp vụ, nhưng nó không thay thế identity do `@Id` của root quy định.
+`licenseCode` can be used for business lookups, yet it does not replace the identity defined by the root's `@Id`.
 
-### 2.3. Một @Id không đồng nghĩa mọi bảng cùng có một cột tên id
+### 2.3. One @Id does not mean every table has a column named id
 
-Ví dụ `JOINED`:
+Example `JOINED`:
 
 ~~~text
 assets                digital_assets
@@ -228,32 +228,32 @@ assets                digital_assets
 +----------------+    +--------------------------+
 ~~~
 
-Tên cột `assets.id` và `digital_assets.asset_id` khác nhau. Nhưng cả hai tham gia lưu **cùng một entity `DigitalAsset#41`**. Đây là vấn đề ánh xạ khóa ở SQL, không phải khai báo hai ID ở Java.
+The column names `assets.id` and `digital_assets.asset_id` differ. Yet both participate in storing **the same entity `DigitalAsset#41`**. This is a matter of SQL key mapping, not declaring two IDs in Java.
 
-## 3. Quy tắc cơ bản của entity inheritance
+## 3. Fundamental rules of entity inheritance
 
-Một vài quy tắc có ảnh hưởng trực tiếp tới thiết kế:
+Several rules directly affect design:
 
-| Vấn đề | Nguyên tắc cần nhớ |
+| Concern | Rule to remember |
 | --- | --- |
-| Kế thừa trong Java | Entity subclass có thể kế thừa từ entity superclass theo hierarchy |
-| Khóa chính | Được khai báo trong root entity hoặc được kế thừa từ mapped superclass |
-| Generator khóa | Không cấu hình generator độc lập mâu thuẫn ở từng entity subtype |
-| `@Inheritance` | Được khai báo trên root entity để chọn mapping hierarchy |
-| `@Entity` ở subclass | Class con tham gia hierarchy khi được khai báo là entity |
-| `@Table` | Ý nghĩa tùy chiến lược; SINGLE_TABLE không có bảng riêng cho mỗi subclass |
-| Quan hệ JPA | Có thể khai báo ở root và được các subtype kế thừa theo mapping |
-| Truy vấn root | Có thể trả các subclass entity thích hợp |
-| `@MappedSuperclass` | Tái sử dụng mapping nhưng không tự là entity để `find` hoặc JPQL đa hình |
-| Đổi primary key sau persist | Không phải thao tác cập nhật entity thông thường, cần tránh |
+| Inheritance in Java | Entity subclasses can inherit from an entity superclass in a hierarchy |
+| Primary key | Declared in the root entity or inherited from a mapped superclass |
+| Key generator | Do not configure conflicting independent generators on individual entity subtypes |
+| `@Inheritance` | Declared on the root entity to select the hierarchy mapping |
+| `@Entity` on subclass | Child class joins the hierarchy when declared as an entity |
+| `@Table` | Meaning depends on strategy; SINGLE_TABLE has no separate table per subclass |
+| JPA relationships | Can be declared on root and inherited by subtypes per mapping |
+| Querying root | Can return appropriate entity subtypes |
+| `@MappedSuperclass` | Reuses mappings yet is not itself an entity for `find` or polymorphic JPQL |
+| Changing primary key after persist | Not a normal entity update operation; avoid |
 
-Trong JPA chuẩn, entity class phải đáp ứng ràng buộc về constructor, khả năng provider tạo/quản lý instance và class không được `final`. Đừng áp dụng bừa Java `record` hoặc một cấu trúc `final` làm entity subclass chỉ vì nó tiện biểu diễn data.
+In standard JPA, entity classes must meet constraints on constructors, provider instantiation/management, and cannot be `final`. Do not carelessly use Java `record` or a `final` structure as an entity subclass just because it is convenient for representing data.
 
-## 4. SINGLE_TABLE: toàn bộ hệ phân cấp dùng một bảng
+## 4. SINGLE_TABLE: the entire hierarchy uses one table
 
-### 4.1. Cách ánh xạ
+### 4.1. How to map
 
-Trên `Asset` thay chiến lược thành:
+On `Asset`, change the strategy to:
 
 ~~~java
 @Entity
@@ -269,11 +269,11 @@ public abstract class Asset {
     @GeneratedValue(strategy = GenerationType.SEQUENCE)
     private Long id;
 
-    // Các thuộc tính chung...
+    // Shared attributes...
 }
 ~~~
 
-Trên các subtype:
+On subtypes:
 
 ~~~java
 @Entity
@@ -291,11 +291,11 @@ public class PhysicalAsset extends Asset {
 }
 ~~~
 
-Đây là **biến thể thay thế mapping `JOINED` ở mục 2**. Khi dùng `SINGLE_TABLE`, không giữ `@PrimaryKeyJoinColumn` dành cho bảng subclass của ví dụ trước; các thuộc tính subtype được lưu trực tiếp trong **cùng bảng root**.
+This is an **alternative variant to the `JOINED` mapping in Section 2**. When using `SINGLE_TABLE`, do not keep `@PrimaryKeyJoinColumn` meant for subclass tables in the previous example; subtype attributes are stored directly in the **same root table**.
 
-`@DiscriminatorColumn` và `@DiscriminatorValue` giúp provider phân biệt record nào tương ứng với entity subtype nào. Với discriminator kiểu chuỗi, cột `asset_kind` có thể chứa `DIGITAL` hoặc `PHYSICAL`.
+`@DiscriminatorColumn` and `@DiscriminatorValue` help the provider tell which record corresponds to which entity subtype. With a string discriminator, the `asset_kind` column can contain `DIGITAL` or `PHYSICAL`.
 
-### 4.2. Schema và một identity space trong bảng
+### 4.2. Schema and a single identity space in the table
 
 ~~~sql
 CREATE TABLE assets (
@@ -307,7 +307,7 @@ CREATE TABLE assets (
 );
 ~~~
 
-Ví dụ dữ liệu:
+Example data:
 
 | `id` | `asset_kind` | `asset_code` | `download_url` | `weight_grams` |
 | ---: | --- | --- | --- | ---: |
@@ -315,21 +315,21 @@ Ví dụ dữ liệu:
 | 42 | PHYSICAL | PHY-042 | *NULL* | 850 |
 | 43 | DIGITAL | DL-043 | /files/course.zip | *NULL* |
 
-**ID luôn duy nhất trong bảng `assets`**, bất kể record biểu diễn subtype nào. Không thể có cả `DigitalAsset#41` và `PhysicalAsset#41` dưới dạng hai hàng khác nhau trong cùng bảng với `id` là primary key.
+**ID is always unique in the `assets` table**, regardless of which subtype a record represents. You cannot have both `DigitalAsset#41` and `PhysicalAsset#41` as two different rows in the same table with `id` as the primary key.
 
-### 4.3. Giới hạn NOT NULL với thuộc tính chỉ có ở subtype
+### 4.3. NOT NULL limitations on subtype-only attributes
 
-`DigitalAsset.downloadUrl` có thể bắt buộc theo nghiệp vụ, nhưng các hàng `PHYSICAL` không có giá trị `download_url`.
+`DigitalAsset.downloadUrl` may be required by business logic, yet `PHYSICAL` rows have no `download_url` value.
 
-Nếu đặt:
+If you set:
 
 ~~~sql
 download_url VARCHAR(500) NOT NULL
 ~~~
 
-cho toàn bộ bảng `assets`, bản ghi `PHYSICAL` có thể không thể được chèn, vì nó không có `download_url`.
+across the entire `assets` table, `PHYSICAL` records cannot be inserted because they lack `download_url`.
 
-Do đó, ở `SINGLE_TABLE`, những cột chỉ thuộc một subtype thường cần **cho phép NULL ở mức toàn bảng**, dù logic nghiệp vụ yêu cầu chúng không được null đối với subtype tương ứng. Validation tại Java và ràng buộc CHECK có điều kiện ở DB có thể bổ sung:
+Therefore, in `SINGLE_TABLE`, columns belonging only to one subtype usually must **allow NULL at the table-wide level**, even though business logic requires them to be non-null for that subtype. Java validation and conditional CHECK constraints in the DB can supplement this:
 
 ~~~sql
 ALTER TABLE assets
@@ -347,30 +347,30 @@ CHECK (
 );
 ~~~
 
-Hai CHECK trên là ví dụ thiết kế database khi `asset_kind` chỉ nhận các discriminator hợp lệ; tùy dialect, cần dùng migration tương ứng. `@Column(nullable = false)` trên field subtype không thể tự giải quyết mọi ràng buộc điều kiện của một bảng chứa nhiều loại entity.
+These two CHECKs are database design examples when `asset_kind` only accepts valid discriminators; depending on the dialect, use corresponding migrations. `@Column(nullable = false)` on a subtype field alone cannot solve all conditional constraints of a table holding multiple entity types.
 
-### 4.4. Khi nào phù hợp?
+### 4.4. When is it suitable?
 
-`SINGLE_TABLE` có lợi khi:
+`SINGLE_TABLE` is beneficial when:
 
-- Hierarchy không có quá nhiều thuộc tính đặc thù ở từng subtype.
-- Đọc đa hình nhiều và muốn tránh join qua bảng subclass.
-- Muốn một PK/unique constraint dễ quản lý trên toàn hệ phân cấp.
+- The hierarchy does not have overly many subtype-specific attributes.
+- Polymorphic reads are frequent and you want to avoid joins across subclass tables.
+- You want a single PK/unique constraint that is easy to manage across the entire hierarchy.
 
-Nhược điểm:
+Drawbacks:
 
-- Bảng có thể có nhiều cột `NULL` đối với subtype khác.
-- Khó dùng ràng buộc `NOT NULL` thuần cho các trường chỉ bắt buộc ở một subtype.
-- Thêm một subtype với nhiều cột riêng làm bảng root phình to.
-- Một số ràng buộc unique có điều kiện phải thể hiện bằng constraint/index DB riêng, không chỉ annotation JPA.
+- The table can have many `NULL` columns for other subtypes.
+- Hard to use plain `NOT NULL` constraints for fields required only on one subtype.
+- Adding a subtype with many distinct columns bloats the root table.
+- Some conditional unique constraints must be expressed via DB-specific constraints/indexes, not just JPA annotations.
 
-**Kết luận về ID:** `SINGLE_TABLE` dùng một primary key vật lý chung, nên định danh giữa các subtype được DB cưỡng chế trực tiếp tại bảng root.
+**ID conclusion:** `SINGLE_TABLE` uses one shared physical primary key, so identity across subtypes is enforced directly by the DB on the root table.
 
-## 5. JOINED: các bảng subtype chia sẻ cùng khóa root
+## 5. JOINED: subtype tables share the same root key
 
-`JOINED` được dùng trong ví dụ entity hoàn chỉnh ở mục 2. Có một bảng root và bảng riêng cho các phần dữ liệu subtype.
+`JOINED` was used in the complete entity example in Section 2. There is a root table and separate tables for subtype data parts.
 
-### 5.1. Schema minh họa
+### 5.1. Illustrative schema
 
 ~~~sql
 CREATE SEQUENCE asset_id_seq START WITH 1 INCREMENT BY 1;
@@ -395,7 +395,7 @@ CREATE TABLE physical_assets (
 );
 ~~~
 
-Một `DigitalAsset` có ID 41 được lưu thành **hai hàng**:
+A `DigitalAsset` with ID 41 is stored as **two rows**:
 
 ~~~sql
 INSERT INTO assets (id, asset_code)
@@ -405,9 +405,9 @@ INSERT INTO digital_assets (asset_id, download_url)
 VALUES (41, '/files/book.pdf');
 ~~~
 
-`DigitalAsset#41` vẫn là **một entity**. Bảng `digital_assets` chứa các thuộc tính bổ sung và dùng `asset_id` đồng thời làm PK/FK tới bảng root.
+`DigitalAsset#41` remains **one entity**. The `digital_assets` table holds additional attributes and uses `asset_id` simultaneously as PK and FK to the root table.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
                 assets
@@ -420,11 +420,11 @@ Sơ đồ:
      download_url         weight_grams
 ~~~
 
-Trong một hierarchy hợp lệ, mỗi row ở root đại diện cho đúng loại entity thực tế; cách provider nhận biết subtype có thể thông qua sự hiện diện của row ở bảng subclass hoặc discriminator nếu có cấu hình tương ứng. Không nên tự chèn dữ liệu mâu thuẫn vào nhiều bảng subclass cho cùng root ID.
+In a valid hierarchy, each row in the root represents the exact actual entity type; how the provider recognizes the subtype can be via row presence in a subclass table or a discriminator if configured accordingly. Never manually insert conflicting rows into multiple subclass tables for the same root ID.
 
-### 5.2. @PrimaryKeyJoinColumn thay đổi điều gì?
+### 5.2. What does @PrimaryKeyJoinColumn change?
 
-Ở subclass:
+On the subclass:
 
 ~~~java
 @Entity
@@ -438,58 +438,58 @@ public class DigitalAsset extends Asset {
 }
 ~~~
 
-`name = "asset_id"` là tên cột PK của bảng `digital_assets`; `referencedColumnName = "id"` là cột PK ở bảng parent. Đây là liên kết **giữa bảng của lớp con và bảng của lớp cha trong cùng entity**.
+`name = "asset_id"` is the PK column name of `digital_assets`; `referencedColumnName = "id"` is the PK column on the parent table. This is a link **between the child class table and the parent class table within the same entity**.
 
-Đừng nhầm `@PrimaryKeyJoinColumn` của `JOINED` với `@OneToOne @MapsId`. Cả hai có thể tạo PK/FK liên kết các bảng, nhưng:
+Do not confuse `@PrimaryKeyJoinColumn` of `JOINED` with `@OneToOne @MapsId`. Both can create PK/FK links between tables, yet:
 
-- `JOINED` dùng để lưu **một object có kiểu subclass** qua nhiều bảng theo inheritance.
-- `@OneToOne @MapsId` dùng cho **hai entity khác nhau** với định danh phụ thuộc.
+- `JOINED` is used to store **one object of a subclass type** across multiple tables via inheritance.
+- `@OneToOne @MapsId` is used for **two distinct entities** with derived identity.
 
-### 5.3. Thứ tự INSERT và DELETE
+### 5.3. INSERT and DELETE ordering
 
-Để tạo `DigitalAsset` mới, provider cần bảo đảm row root có ID trước khi row subclass tham chiếu tới nó.
+To create a new `DigitalAsset`, the provider must ensure the root row has an ID before the subclass row references it.
 
 ~~~sql
--- Minh họa thứ tự ràng buộc
+-- Illustrating constraint order
 INSERT INTO assets (id, asset_code) VALUES (41, 'DL-041');
 INSERT INTO digital_assets (asset_id, download_url)
 VALUES (41, '/files/book.pdf');
 ~~~
 
-Khi xóa, DB không có `ON DELETE CASCADE` thường cần xử lý row subclass trước rồi mới root:
+When deleting, a DB without `ON DELETE CASCADE` usually needs to delete the subclass row first, then the root row:
 
 ~~~sql
 DELETE FROM digital_assets WHERE asset_id = 41;
 DELETE FROM assets WHERE id = 41;
 ~~~
 
-Provider quản lý những thao tác này thông qua lifecycle của **một entity subtype**. Thời điểm thực thi SQL có thể thay đổi theo flush và provider; code ứng dụng không cần tạo hai entity riêng để biểu diễn hai hàng.
+The provider manages these operations through the lifecycle of **one subtype entity**. SQL execution timing can vary with flush and provider; application code does not create two separate entities to represent two rows.
 
-### 5.4. Ưu và nhược điểm của JOINED
+### 5.4. Pros and cons of JOINED
 
-Ưu điểm:
+Pros:
 
-- Các cột chỉ thuộc subtype nằm ở bảng subtype, nên dễ đặt `NOT NULL` phù hợp.
-- Hạn chế các cột rỗng không liên quan ở bảng root.
-- ID thống nhất tại bảng root.
-- Các quan hệ tham chiếu đến root có thể dùng FK tới `assets.id` rõ ràng.
+- Subtype-only columns sit in subtype tables, making `NOT NULL` easy to place appropriately.
+- Limits irrelevant empty columns on the root table.
+- Unified ID at the root table.
+- Relationships referencing the root can cleanly use FKs to `assets.id`.
 
-Nhược điểm:
+Cons:
 
-- Đọc subtype thường cần join root và bảng subtype.
-- Truy vấn đa hình qua root có thể cần nhiều join hoặc logic bổ sung.
-- Lưu/xóa một entity subtype có thể đụng đến nhiều bảng.
-- Schema và migration phức tạp hơn `SINGLE_TABLE`.
+- Reading a subtype usually requires joining root and subtype tables.
+- Polymorphic queries through the root may need multiple joins or extra logic.
+- Saving/deleting a subtype entity touches multiple tables.
+- Schema and migrations are more complex than `SINGLE_TABLE`.
 
-**Kết luận về ID:** các bảng subtype có cột PK riêng về mặt vật lý, nhưng **giá trị phải giống PK của hàng root**; không sinh số độc lập ở mỗi subtype.
+**ID conclusion:** subtype tables physically have their own PK column, yet **the value must match the root row's PK**; do not generate independent numbers per subtype.
 
-## 6. TABLE_PER_CLASS: mỗi loại cụ thể có bảng riêng
+## 6. TABLE_PER_CLASS: each concrete type has its own table
 
-### 6.1. Ý tưởng
+### 6.1. Concept
 
-`TABLE_PER_CLASS` đưa các thuộc tính kế thừa và thuộc tính riêng của từng concrete entity vào **bảng dành cho concrete class**. Với root `Asset` là abstract, bảng riêng cho root thường không cần thiết để lưu object root, bởi không thể tạo instance trực tiếp của abstract class.
+`TABLE_PER_CLASS` puts inherited attributes and subtype-specific attributes of each concrete entity into a **table dedicated to the concrete class**. When root `Asset` is abstract, a separate table for the root is usually unnecessary to store root objects, since direct instances of an abstract class cannot be created.
 
-Ví dụ schema:
+Example schema:
 
 ~~~sql
 CREATE TABLE digital_assets (
@@ -505,7 +505,7 @@ CREATE TABLE physical_assets (
 );
 ~~~
 
-Nếu dùng chiến lược này, thay annotation root của ví dụ thành:
+If using this strategy, change the example's root annotation to:
 
 ~~~java
 @Entity
@@ -519,17 +519,17 @@ public abstract class Asset {
     )
     private Long id;
 
-    // Các thuộc tính chung...
+    // Shared attributes...
 }
 ~~~
 
-và thiết kế tên bảng phù hợp trên các concrete subclasses.
+and configure appropriate table names on the concrete subclasses.
 
-Đây là **biến thể mapping thay thế**. Không giữ nguyên assumptions về bảng root `assets` có PK khi chuyển từ `JOINED` sang `TABLE_PER_CLASS`.
+This is an **alternative mapping variant**. Do not keep assumptions about a root `assets` table with a PK when switching from `JOINED` to `TABLE_PER_CLASS`.
 
-### 6.2. Giới hạn quan trọng: uniqueness trên toàn hierarchy
+### 6.2. Important constraint: hierarchy-wide uniqueness
 
-Hai bảng `digital_assets` và `physical_assets` có primary key riêng:
+Both `digital_assets` and `physical_assets` have their own primary keys:
 
 ~~~text
 digital_assets.id          physical_assets.id
@@ -537,9 +537,9 @@ digital_assets.id          physical_assets.id
       (PK)                       (PK)
 ~~~
 
-Mỗi bảng có thể chấp nhận ID 41 **nếu chỉ nhìn ràng buộc PK của chính bảng đó**. Nhưng chúng cùng là concrete subtype thuộc một entity hierarchy, nên **không nên để hai loại khác nhau trong cùng hệ phân cấp dùng ID trùng nhau**. Khi JPA truy vấn đa hình và quản lý identity trong hệ phân cấp, khóa cần nhất quán xuyên các bảng.
+Each table can accept ID 41 **if looking only at that table's PK constraint**. Yet both are concrete subtypes in one entity hierarchy, so **two different types in the same hierarchy should not use colliding IDs**. When JPA executes polymorphic queries and manages identity in the hierarchy, keys need to stay consistent across tables.
 
-Với `TABLE_PER_CLASS`, JPA provider không có một bảng root với PK chung để database tự cưỡng chế uniqueness toàn hierarchy. Vì vậy cần một **nguồn cấp ID chung**:
+With `TABLE_PER_CLASS`, the JPA provider lacks a single root table with a shared PK for the database to enforce hierarchy-wide uniqueness automatically. Therefore, a **shared ID source** is needed:
 
 ~~~text
             Shared ID generator
@@ -553,11 +553,11 @@ Với `TABLE_PER_CLASS`, JPA provider không có một bảng root với PK chun
        digital_assets      physical_assets
 ~~~
 
-Một sequence chung hoặc cơ chế UUID thích hợp có thể giải quyết yêu cầu cấp khóa ở tầng ứng dụng/provider. Nếu dùng hai database sequence riêng bắt đầu cùng giá trị, khả năng trùng khóa giữa subtype là hiện hữu.
+A shared sequence or an appropriate UUID mechanism can solve key generation at the application/provider tier. If two separate database sequences start at the same value, key collisions between subtypes become likely.
 
-Một số ORM, ví dụ các bản Hibernate tương ứng, có hạn chế khi kết hợp `TABLE_PER_CLASS` với `GenerationType.IDENTITY` vì mỗi bảng tự cấp ID có thể gây đụng ID toàn hierarchy. **Không giả định `IDENTITY` trên từng bảng luôn dùng được cho polymorphic inheritance.** Chọn generator được provider hỗ trợ và bảo đảm tính duy nhất xuyên hierarchy.
+Some ORMs, such as corresponding versions of Hibernate, have restrictions when combining `TABLE_PER_CLASS` with `GenerationType.IDENTITY` because each table generating its own IDs can cause hierarchy-wide ID collisions. **Do not assume per-table `IDENTITY` always works for polymorphic inheritance.** Choose a generator supported by your provider that guarantees uniqueness across the hierarchy.
 
-### 6.3. Truy vấn đa hình có thể sử dụng UNION
+### 6.3. Polymorphic queries may use UNION
 
 JPQL:
 
@@ -567,7 +567,7 @@ FROM Asset a
 ORDER BY a.assetCode
 ~~~
 
-Với `TABLE_PER_CLASS`, provider có thể cần truy vấn nhiều bảng, ví dụ logic SQL tương đương:
+With `TABLE_PER_CLASS`, the provider may need to query multiple tables, such as equivalent SQL logic:
 
 ~~~sql
 SELECT id, asset_code, 'DIGITAL' AS asset_kind
@@ -577,48 +577,48 @@ SELECT id, asset_code, 'PHYSICAL' AS asset_kind
 FROM physical_assets;
 ~~~
 
-Đây là **minh họa cơ chế UNION**, không phải SQL đầy đủ của mọi provider; truy vấn thực tế còn phải chọn cột riêng, bổ sung giá trị NULL cho cột không thuộc subtype và xử lý sắp xếp/kiểu dữ liệu theo dialect.
+This is an **illustration of the UNION mechanism**, not complete SQL of every provider; actual queries must also select subtype columns, supply NULLs for columns not belonging to a subtype, and handle sorting/data types per dialect.
 
-Hệ quả:
+Consequences:
 
-- Truy vấn theo root có thể tốn chi phí kết hợp nhiều bảng.
-- Thêm subtype mới có thể làm truy vấn đa hình rộng hơn.
-- Khóa ngoại tới một “Asset bất kỳ” khó thể hiện bằng **một FK thông thường** nếu không có bảng root chung.
-- DB thường không thể dùng một ràng buộc UNIQUE/FOREIGN KEY duy nhất trải trên tất cả các bảng subtype.
+- Querying by root can incur the cost of combining multiple tables.
+- Adding a new subtype can widen polymorphic queries.
+- A foreign key to "any Asset" is hard to express with **a standard single FK** if there is no shared root table.
+- The DB usually cannot use a single UNIQUE/FOREIGN KEY constraint spanning all subtype tables.
 
-### 6.4. Khi nào nên chọn TABLE_PER_CLASS?
+### 6.4. When should TABLE_PER_CLASS be chosen?
 
-Cân nhắc khi:
+Consider when:
 
-- Các subtype tương đối độc lập và có tập thuộc tính riêng lớn.
-- Truy vấn thường đi trực tiếp vào concrete subclass hơn là root.
-- Có chiến lược cấp ID toàn hierarchy phù hợp.
-- Chấp nhận chi phí query đa hình và hạn chế FK chung.
+- Subtypes are relatively independent and have large sets of subtype-specific attributes.
+- Queries mostly target concrete subclasses directly rather than the root.
+- A suitable hierarchy-wide ID generation strategy is in place.
+- Polymorphic query costs and shared FK limitations are acceptable.
 
-Không nên chọn chỉ vì “mỗi class Java muốn một bảng riêng”. Việc không có root table để cưỡng chế định danh chung có thể gây phức tạp cho mối quan hệ và dữ liệu tích hợp.
+Do not choose it merely because "each Java class wants its own table". Lacking a root table to enforce shared identity can complicate relationships and integrated data.
 
-## 7. So sánh ba chiến lược theo định danh và ánh xạ
+## 7. Comparing the three strategies by identity and mapping
 
-| Tiêu chí | `SINGLE_TABLE` | `JOINED` | `TABLE_PER_CLASS` |
+| Criterion | `SINGLE_TABLE` | `JOINED` | `TABLE_PER_CLASS` |
 | --- | --- | --- | --- |
-| Bảng lưu hierarchy | Một bảng | Bảng root + bảng subtype | Bảng cho từng concrete class |
-| Cột ID | Một PK trong bảng chung | PK root và PK/FK ở subtype | PK riêng tại bảng concrete |
-| Identity logic của entity subtype | Một ID từ root hierarchy | Một ID từ root hierarchy | Cần ID thống nhất/không va chạm trong hierarchy |
-| Generator nên dùng | Phù hợp root, thống nhất | Phù hợp root, thống nhất | Nguồn ID chung rất quan trọng |
-| Discriminator | Thường cần để phân biệt subtype | Có thể dùng, phụ thuộc mapping/provider | Không dựa vào một cột discriminator chung |
-| Cột chỉ thuộc subtype | Trong bảng chung; thường nullable | Trong bảng subtype, đặt NOT NULL trực tiếp | Trong bảng concrete, đặt NOT NULL trực tiếp |
-| JOIN khi đọc subtype | Thường không cần join do inheritance | Thường cần join root + subtype | Thường không cần join root |
-| Query root đa hình | Một bảng | Có thể nhiều join | Có thể UNION qua nhiều bảng |
-| FK tới root entity | Đơn giản | Đơn giản tới bảng root | Khó cưỡng chế bằng một FK DB duy nhất |
-| Điểm cần chú ý | Cột subtype và constraints điều kiện | PK/FK giữa các bảng và chi phí join | Global ID, UNION và quan hệ đa hình |
+| Hierarchy storage tables | One table | Root table + subtype tables | One table per concrete class |
+| ID columns | One PK in shared table | Root PK and PK/FK on subtypes | Separate PK on concrete tables |
+| Logical identity of subtype entity | One ID from root hierarchy | One ID from root hierarchy | Needs unified/non-colliding ID across hierarchy |
+| Recommended generator | Root-appropriate, unified | Root-appropriate, unified | Shared ID source is very important |
+| Discriminator | Usually needed to distinguish subtypes | Can be used, depends on mapping/provider | Does not rely on a shared discriminator column |
+| Subtype-only columns | In shared table; usually nullable | In subtype table, set NOT NULL directly | In concrete table, set NOT NULL directly |
+| JOIN when reading a subtype | Usually no inheritance join needed | Usually needs root + subtype join | Usually no root join needed |
+| Polymorphic root query | One table | Potentially many joins | Potentially UNION across many tables |
+| FK to root entity | Simple | Simple to root table | Hard to enforce with a single DB FK |
+| Points to watch | Subtype columns and conditional constraints | PK/FK between tables and join costs | Global IDs, UNION, and polymorphic relations |
 
-Không có chiến lược nào “tốt nhất cho mọi hệ thống”. Hãy chọn theo **định danh**, **quan hệ FK**, **cách truy vấn**, **mức độ khác biệt giữa các subtype** và **ràng buộc schema**.
+No strategy is "best for all systems". Choose based on **identity**, **FK relationships**, **query patterns**, **how much subtypes differ**, and **schema constraints**.
 
-## 8. @MappedSuperclass khác root @Entity như thế nào?
+## 8. How does @MappedSuperclass differ from a root @Entity?
 
-### 8.1. Tái sử dụng mapping nhưng không tạo hierarchy entity chung
+### 8.1. Reusing mapping without creating a shared entity hierarchy
 
-Một kiểu base khác:
+Another kind of base:
 
 ~~~java
 package com.example.assets.domain;
@@ -645,7 +645,7 @@ public abstract class BaseRecord {
 }
 ~~~
 
-Các entity độc lập:
+Independent entities:
 
 ~~~java
 @Entity
@@ -661,19 +661,19 @@ public class Warehouse extends BaseRecord {
 }
 ~~~
 
-Cả `Supplier` và `Warehouse` được thừa hưởng khai báo `@Id` và `createdBy`. Tuy nhiên:
+Both `Supplier` and `Warehouse` inherit the `@Id` and `createdBy` declarations. However:
 
-- `BaseRecord` **không phải entity**.
-- Không dùng `em.find(BaseRecord.class, ...)`.
-- Không dùng JPQL `FROM BaseRecord` để lấy cả Supplier lẫn Warehouse.
-- Không có nghĩa Supplier và Warehouse thuộc **một JPA entity inheritance hierarchy duy nhất**.
-- ID của `Supplier#1` và `Warehouse#1` có thể giống nhau nếu các bảng/generator được cấu hình độc lập, vì chúng là **hai entity root khác nhau**.
+- `BaseRecord` **is not an entity**.
+- Cannot use `em.find(BaseRecord.class, ...)`.
+- Cannot use JPQL `FROM BaseRecord` to fetch both Supplier and Warehouse.
+- Does not mean Supplier and Warehouse belong to **a single JPA entity inheritance hierarchy**.
+- IDs of `Supplier#1` and `Warehouse#1` can be identical if tables/generators are configured independently, because they are **two different root entities**.
 
-Đây là sự khác biệt rất quan trọng giữa **tái sử dụng trường ID** và **chia sẻ identity space của một entity hierarchy**.
+This is a vital distinction between **reusing an ID field** and **sharing the identity space of an entity hierarchy**.
 
-### 8.2. @MappedSuperclass có thể nằm phía trên entity root
+### 8.2. @MappedSuperclass can sit above an entity root
 
-Một hierarchy có thể được tổ chức như sau:
+A hierarchy can be organized as:
 
 ~~~text
 BaseRecord (@MappedSuperclass)
@@ -684,29 +684,29 @@ BaseRecord (@MappedSuperclass)
    +-- PhysicalAsset (@Entity)
 ~~~
 
-Trong trường hợp này, `Asset` thừa hưởng metadata `@Id` từ `BaseRecord`. `Asset` vẫn là **root entity** của hệ phân cấp giữa Asset và các subclass. Các subtype không tự sinh thêm định danh chỉ vì metadata ID được khai báo cao hơn ở mapped superclass.
+In this case, `Asset` inherits `@Id` metadata from `BaseRecord`. `Asset` remains the **root entity** of the hierarchy between Asset and its subclasses. Subtypes do not automatically generate extra identifiers just because ID metadata was declared higher up in a mapped superclass.
 
-Một nguyên tắc hữu ích: **vị trí khai báo Java của `@Id` và ranh giới entity hierarchy không phải lúc nào trùng nhau**. `@Id` có thể được thừa hưởng từ `@MappedSuperclass`; nhưng JPA quản lý polymorphic identity từ **root entity** thực sự.
+A useful rule: **the Java declaration location of `@Id` and the boundary of the entity hierarchy do not always coincide**. `@Id` can be inherited from `@MappedSuperclass`; yet JPA manages polymorphic identity from the actual **root entity**.
 
-### 8.3. Mapped superclass không thể làm target quan hệ entity
+### 8.3. A mapped superclass cannot serve as an entity relationship target
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ~~~java
-// Không thể xem BaseRecord như target entity polymorphic:
+// Cannot treat BaseRecord as a polymorphic entity target:
 @ManyToOne
 private BaseRecord owner;
 ~~~
 
-`BaseRecord` không là entity, nên không có bảng/identity entity để JPA mapping quan hệ đa hình tới nó. Nếu nghiệp vụ cần một association đến nhiều subtype, phải có **entity root phù hợp**, một bảng tham chiếu có thiết kế rõ ràng, hoặc một mô hình quan hệ khác.
+`BaseRecord` is not an entity, so it has no table/entity identity for JPA to map a polymorphic relationship to it. If the business needs an association to multiple subtypes, there must be a **suitable entity root**, an explicitly designed reference table, or another relationship model.
 
-## 9. Giới hạn của @AttributeOverride và @AssociationOverride khi kế thừa
+## 9. Limits of @AttributeOverride and @AssociationOverride in inheritance
 
-Kế thừa giúp chia sẻ thuộc tính mapping, nhưng có những trường hợp cần đổi tên cột khi tái sử dụng mapping từ `@MappedSuperclass`.
+Inheritance helps share mapping attributes, yet there are cases where column names must be changed when reusing mappings from `@MappedSuperclass`.
 
-### 9.1. Override cột của thuộc tính kế thừa từ mapped superclass
+### 9.1. Overriding columns of attributes inherited from a mapped superclass
 
-Giả sử:
+Suppose:
 
 ~~~java
 @MappedSuperclass
@@ -720,7 +720,7 @@ public abstract class AuditFields {
 }
 ~~~
 
-Một entity kế thừa:
+An inheriting entity:
 
 ~~~java
 @Entity
@@ -736,13 +736,13 @@ public class SupplierAccount extends AuditFields {
 }
 ~~~
 
-`@AttributeOverride(name = "createdBy")` dùng **tên thuộc tính Java** được kế thừa, còn `@Column(name = "creator_login")` khai báo tên cột vật lý tại bảng entity này.
+`@AttributeOverride(name = "createdBy")` uses the inherited **Java attribute name**, while `@Column(name = "creator_login")` declares the physical column name on this entity's table.
 
-Đây là một ứng dụng thông dụng của override khi mapping được chia sẻ từ **mapped superclass** hoặc embeddable.
+This is a common use of overrides when mappings are shared from a **mapped superclass** or embeddable.
 
-### 9.2. Với association kế thừa, dùng @AssociationOverride
+### 9.2. For inherited associations, use @AssociationOverride
 
-Nếu mapped superclass có:
+If a mapped superclass has:
 
 ~~~java
 @MappedSuperclass
@@ -754,7 +754,7 @@ public abstract class OwnedRecord {
 }
 ~~~
 
-Một entity cụ thể muốn đổi cột FK:
+A concrete entity wants to rename the FK column:
 
 ~~~java
 @Entity
@@ -770,26 +770,26 @@ public class Document extends OwnedRecord {
 }
 ~~~
 
-`@AssociationOverride` dùng cho association mapping; `@AttributeOverride` dùng cho basic/embedded attributes. Không dùng `@AttributeOverride` để đổi tên join column của một `@ManyToOne`.
+`@AssociationOverride` is for association mappings; `@AttributeOverride` is for basic/embedded attributes. Do not use `@AttributeOverride` to rename the join column of a `@ManyToOne`.
 
-### 9.3. Không coi override là cách đổi identity của subclass
+### 9.3. Do not treat overrides as a way to change a subclass's identity
 
-Nếu root `Asset` đã có `@Id Long id`, một subclass không nên dùng `@AttributeOverride` để “tạo một khóa chính mới” hoặc thay nguồn sinh ID chỉ cho nó.
+If root `Asset` already has `@Id Long id`, a subclass should not use `@AttributeOverride` to "create a new primary key" or swap the ID source just for itself.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Override metadata của thuộc tính kế thừa** trong phạm vi JPA cho phép, ví dụ đổi tên cột của mapped superclass.
-- **Thay chiến lược inheritance** bằng `@Inheritance` trên root entity.
-- **Đặt cột PK/FK của bảng subclass** trong `JOINED` bằng `@PrimaryKeyJoinColumn`.
-- **Định nghĩa entity identity** bằng `@Id`/`@EmbeddedId` tại hierarchy phù hợp.
+- **Overriding inherited attribute metadata** within JPA limits, such as renaming a column from a mapped superclass.
+- **Changing inheritance strategy** via `@Inheritance` on the root entity.
+- **Setting the subclass table's PK/FK column** in `JOINED` via `@PrimaryKeyJoinColumn`.
+- **Defining entity identity** via `@Id`/`@EmbeddedId` at the appropriate hierarchy.
 
-Bốn thao tác trên giải quyết những vấn đề khác nhau.
+These four operations solve different problems.
 
-## 10. Tên bảng và cột được quyết định theo hierarchy
+## 10. Table and column names are governed by the hierarchy
 
-Không nên mặc định mỗi `@Entity` đều có thể chọn bảng độc lập trong mọi chiến lược.
+Do not assume every `@Entity` can choose an independent table in every strategy.
 
-### Với SINGLE_TABLE
+### With SINGLE_TABLE
 
 ~~~java
 @Entity
@@ -798,12 +798,13 @@ Không nên mặc định mỗi `@Entity` đều có thể chọn bảng độc 
 abstract class Asset { ... }
 
 @Entity
+@Table(name = "digital_assets") // Does not create a separate subtype table as in JOINED.
 class DigitalAsset extends Asset { ... }
 ~~~
 
-`DigitalAsset` dùng **bảng root**. Một `@Table(name = "digital_assets")` đặt trên subclass không làm provider tạo thêm bảng subtype đúng như `JOINED`; ý nghĩa thực tế phải tuân theo strategy được chọn.
+`DigitalAsset` uses the **root table**. Putting `@Table(name = "digital_assets")` on a subclass does not make the provider create a subtype table like `JOINED`; actual behavior must follow the chosen strategy.
 
-### Với JOINED
+### With JOINED
 
 ~~~java
 @Entity
@@ -816,9 +817,9 @@ abstract class Asset { ... }
 class DigitalAsset extends Asset { ... }
 ~~~
 
-Tên `digital_assets` áp dụng cho bảng chứa cột riêng của subtype, với PK/FK nối về `assets`.
+The name `digital_assets` applies to the table containing subtype-specific columns, with PK/FK joining to `assets`.
 
-### Với TABLE_PER_CLASS
+### With TABLE_PER_CLASS
 
 ~~~java
 @Entity
@@ -830,13 +831,13 @@ abstract class Asset { ... }
 class DigitalAsset extends Asset { ... }
 ~~~
 
-Bảng `digital_assets` chứa cả trường `asset_code` kế thừa và `download_url` riêng.
+The `digital_assets` table contains both the inherited `asset_code` field and the distinct `download_url` field.
 
-**Không thể kết hợp các ý tưởng tùy ý**, ví dụ mong cùng một root entity vừa dùng SINGLE_TABLE cho subtype A, vừa JOINED cho subtype B, nếu không có cơ chế provider đặc thù ngoài phạm vi mapping portable. JPA chuẩn chọn **một inheritance strategy cho một entity hierarchy**.
+**You cannot mix ideas arbitrarily**, such as expecting the same root entity to use SINGLE_TABLE for subtype A and JOINED for subtype B without provider-specific extensions beyond portable mappings. Standard JPA picks **one inheritance strategy for one entity hierarchy**.
 
-## 11. Truy vấn đa hình và kiểu thực của entity
+## 11. Polymorphic queries and the real type of an entity
 
-Khi `Asset` là `@Entity` root, JPQL có thể truy vấn:
+When `Asset` is an `@Entity` root, JPQL can query:
 
 ~~~java
 List<Asset> assets = em.createQuery(
@@ -849,9 +850,9 @@ List<Asset> assets = em.createQuery(
 ).getResultList();
 ~~~
 
-Danh sách trả về có thể gồm `DigitalAsset` và `PhysicalAsset` theo dữ liệu, dù biến trong Java có kiểu `Asset`. Đó là **polymorphic query**.
+The returned list can contain `DigitalAsset` and `PhysicalAsset` depending on the data, even though the Java variable has type `Asset`. That is a **polymorphic query**.
 
-### 11.1. Truy vấn trực tiếp một subtype
+### 11.1. Querying one subtype directly
 
 ~~~java
 List<DigitalAsset> digitalAssets = em.createQuery(
@@ -864,11 +865,11 @@ List<DigitalAsset> digitalAssets = em.createQuery(
 ).getResultList();
 ~~~
 
-Truy vấn từ subtype này không cần lấy các entity `PhysicalAsset`.
+This query from a subtype does not need to fetch `PhysicalAsset` entities.
 
-### 11.2. TYPE và TREAT
+### 11.2. TYPE and TREAT
 
-JPQL hỗ trợ lọc theo kiểu entity:
+JPQL supports filtering by entity type:
 
 ~~~java
 List<Asset> onlyDigital = em.createQuery(
@@ -881,7 +882,7 @@ List<Asset> onlyDigital = em.createQuery(
 ).getResultList();
 ~~~
 
-Khi cần truy cập field chỉ có ở subtype trong một truy vấn qua root, JPA hỗ trợ `TREAT` theo phiên bản đặc tả thích hợp:
+When you need to access a field present only on a subtype in a query through the root, JPA supports `TREAT` per the appropriate specification version:
 
 ~~~jpql
 SELECT a
@@ -889,30 +890,30 @@ FROM Asset a
 WHERE TREAT(a AS DigitalAsset).downloadUrl = :url
 ~~~
 
-Cú pháp `TYPE` và `TREAT` có ý nghĩa ở **entity inheritance hierarchy**; không thể dùng `TYPE(a)` với một `@MappedSuperclass` như thể nó là entity query root.
+`TYPE` and `TREAT` syntax make sense in an **entity inheritance hierarchy**; you cannot use `TYPE(a)` with a `@MappedSuperclass` as though it were an entity query root.
 
-### 11.3. ID giống nhau không đủ để suy ra cùng entity
+### 11.3. Same ID does not suffice to infer the same entity
 
-Trong hệ phân cấp, JPA nhận biết cả kiểu entity thực tế. Hai reference Java có thể được truy xuất bằng nhiều query khác nhau nhưng cùng biểu diễn một entity đã managed, ví dụ `Asset#41` thực chất là `DigitalAsset#41`.
+Within a hierarchy, JPA also recognizes the actual entity type. Two Java references retrieved via different queries can represent the same managed entity, such as `Asset#41` actually being `DigitalAsset#41`.
 
-Ngược lại, `Supplier#41` và `Warehouse#41` kế thừa cùng `@MappedSuperclass BaseRecord` vẫn là **hai entity độc lập**. Chỉ vì đều có field tên `id` và cùng giá trị `41` không khiến chúng là một đối tượng persistent.
+Conversely, `Supplier#41` and `Warehouse#41` inheriting from the same `@MappedSuperclass BaseRecord` remain **two independent entities**. Just having a field named `id` with the same value `41` does not make them the same persistent object.
 
-### 11.4. equals/hashCode không tự động được JPA cài đặt bằng ID
+### 11.4. equals/hashCode are not automatically implemented by JPA using ID
 
-Entity class có thể dùng Java reference equality mặc định hoặc tự triển khai `equals/hashCode`. Với inheritance, việc tự viết `equals` càng cần suy nghĩ về:
+Entity classes can use default Java reference equality or implement custom `equals/hashCode`. With inheritance, writing custom `equals` requires thinking even more about:
 
-- So sánh giữa root và subclass.
-- ID chưa được cấp cho entity mới.
-- Proxy của provider và class runtime.
-- Tính ổn định của `hashCode` nếu ID được gán sau khi đưa object vào `HashSet`.
+- Comparisons between root and subclass.
+- Unassigned IDs for new entities.
+- Provider proxies and runtime classes.
+- `hashCode` stability if an ID is assigned after inserting the object into a `HashSet`.
 
-**Đừng đồng nhất JPA persistence identity với Java `equals()` ở mọi entity.** Nếu dự án định nghĩa equality dựa trên ID, phải có chính sách nhất quán cho toàn hierarchy và kiểm tra các tình huống new/managed/detached. Bài học này tập trung vào **định danh ORM**, không yêu cầu một công thức `equals/hashCode` duy nhất cho mọi ứng dụng.
+**Do not equate JPA persistence identity with Java `equals()` on every entity.** If a project defines ID-based equality, establish a consistent policy across the entire hierarchy and test new/managed/detached scenarios. This lesson focuses on **ORM identity**, without prescribing a single `equals/hashCode` template for every application.
 
-## 12. Kế thừa khóa ghép có được không?
+## 12. Can composite keys be inherited?
 
-Một root entity có thể dùng khóa ghép theo mô hình `@EmbeddedId` hoặc `@IdClass` khi nghiệp vụ yêu cầu. Điểm quan trọng là các subclass vẫn **kế thừa cùng định danh đó**, không tự thiết lập thêm một bộ khóa riêng.
+A root entity can use a composite key under `@EmbeddedId` or `@IdClass` when the domain requires it. The key point is that subclasses still **inherit that same identifier**, without setting up a separate key set of their own.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~java
 @Embeddable
@@ -924,7 +925,7 @@ public class AssetId implements java.io.Serializable {
     protected AssetId() {
     }
 
-    // Constructor, getters, equals và hashCode...
+    // Constructor, getters, equals, and hashCode...
 }
 ~~~
 
@@ -936,11 +937,11 @@ public abstract class Asset {
     @EmbeddedId
     private AssetId id;
 
-    // Thuộc tính chung...
+    // Shared attributes...
 }
 ~~~
 
-Một subtype:
+A subtype:
 
 ~~~java
 @Entity
@@ -948,17 +949,17 @@ public class DigitalAsset extends Asset {
 
     private String downloadUrl;
 
-    // Không khai báo thêm @Id.
+    // Do not declare an additional @Id.
 }
 ~~~
 
-Với `JOINED`, việc tạo bảng subclass đòi hỏi **khóa chính/khóa ngoại ghép** tham chiếu tới bộ cột khóa của root. Annotation và schema cần ánh xạ đầy đủ mọi thành phần khóa, không được lấy mỗi một phần rồi coi đó là định danh đủ của subclass.
+With `JOINED`, creating the subclass table requires a **composite primary/foreign key** referencing the root's key columns. Annotations and schemas must map every key component completely, never taking just one part and treating it as sufficient identity for the subclass.
 
-Khi khóa ghép chứa quan hệ derived identity, có thể cần `@MapsId` và các annotation liên quan trong mô hình thích hợp; tuy nhiên **derived identity giữa hai entity liên kết** khác với **PK join giữa bảng root/subclass của entity inheritance**.
+When a composite key contains a derived identity relationship, `@MapsId` and related annotations may be needed in an appropriate model; however, **derived identity between two linked entities** differs from **a PK join between root/subclass tables of entity inheritance**.
 
-## 13. Truy vấn và quan hệ khi target là root entity
+## 13. Queries and relationships when the target is the root entity
 
-Ví dụ một `Campaign` liên kết đến một tài sản bất kỳ:
+Example of a `Campaign` linking to any asset:
 
 ~~~java
 @Entity
@@ -973,19 +974,19 @@ public class Campaign {
 }
 ~~~
 
-Đây là ví dụ association tới **entity root `Asset`**. Do `Asset` là entity, JPA có thể trả instance thực tế là `DigitalAsset` hoặc `PhysicalAsset`.
+This is an example association to the **`Asset` root entity**. Because `Asset` is an entity, JPA can return an actual instance of `DigitalAsset` or `PhysicalAsset`.
 
-Ở database:
+In the database:
 
-- Với `SINGLE_TABLE`, FK có thể trỏ thẳng `assets.id`.
-- Với `JOINED`, FK cũng có thể trỏ `assets.id` vì tất cả subtype có hàng root.
-- Với `TABLE_PER_CLASS` và root abstract không có bảng root, một FK SQL duy nhất trỏ tới “mọi bảng concrete asset” không được diễn đạt bằng một FK thông thường. Provider có thể hỗ trợ truy vấn đa hình nhưng database constraint trở nên khó thiết kế hơn.
+- With `SINGLE_TABLE`, the FK can point directly to `assets.id`.
+- With `JOINED`, the FK can also point to `assets.id` because all subtypes have root rows.
+- With `TABLE_PER_CLASS` and an abstract root lacking a root table, a single SQL FK pointing to "all concrete asset tables" cannot be expressed as a standard FK. The provider can support polymorphic queries, yet database constraints become harder to design.
 
-Nếu một phần lớn mô hình có quan hệ tới “bất kỳ subtype nào của Asset”, đây là lý do quan trọng để cân nhắc `SINGLE_TABLE` hoặc `JOINED` thay cho `TABLE_PER_CLASS`.
+If a large part of the model relates to "any subtype of Asset", this is a major reason to consider `SINGLE_TABLE` or `JOINED` over `TABLE_PER_CLASS`.
 
-### 13.1. Association đến subclass cụ thể
+### 13.1. Association to a concrete subclass
 
-Nếu trường có kiểu `DigitalAsset`:
+If a field has type `DigitalAsset`:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -993,13 +994,13 @@ Nếu trường có kiểu `DigitalAsset`:
 private DigitalAsset digitalAsset;
 ~~~
 
-association chỉ chấp nhận concrete subclass phù hợp. Với `JOINED`, mapping FK ở DB có thể trỏ bảng subtype hoặc bảng phù hợp theo mapping/provider; khi cần ràng buộc chỉ cho phép digital asset, cần kiểm tra thiết kế FK/PK thực tế.
+the association accepts only the matching concrete subclass. With `JOINED`, the DB FK mapping can point to the subtype table or appropriate table depending on mapping/provider; when you need to restrict to digital assets only, check the actual FK/PK design.
 
-## 14. Không phải mọi khác biệt nghiệp vụ đều cần subclass entity
+## 14. Not every business difference needs an entity subclass
 
-Một mô hình phân cấp có thể hấp dẫn ở tầng Java nhưng làm schema phức tạp không cần thiết.
+An inheritance model can look appealing in Java while unnecessarily complicating the schema.
 
-Ví dụ hai loại Asset chỉ khác một thuộc tính `formatCode` và không có hành vi riêng. Có thể chỉ cần:
+For instance, two Asset kinds differ only by a `formatCode` attribute with no distinct behavior. You might only need:
 
 ~~~java
 @Entity
@@ -1015,7 +1016,7 @@ public class Asset {
 }
 ~~~
 
-Hoặc dùng **composition**:
+Or use **composition**:
 
 ~~~java
 @Entity
@@ -1028,21 +1029,21 @@ public class Asset {
 }
 ~~~
 
-Hai ví dụ là **phương án thiết kế thay thế**, không phải code kết hợp trực tiếp với hierarchy trước đó.
+These two examples are **alternative design options**, not code combined directly with the previous hierarchy.
 
-| Nhu cầu | Thiết kế nên cân nhắc |
+| Need | Design to consider |
 | --- | --- |
-| Có hành vi và thuộc tính khác nhau theo subtype, cần query đa hình | Entity inheritance |
-| Chỉ cần vài field phân loại, không có subclass behavior đáng kể | Một entity với enum |
-| Nhóm field là value object không có ID riêng | `@Embeddable` + `@Embedded` |
-| Hai đối tượng có vòng đời và identity riêng, liên kết với nhau | Association `@OneToOne`, `@ManyToOne`... |
-| Muốn tái sử dụng ID và audit field giữa nhiều entity độc lập | `@MappedSuperclass` |
+| Distinct behavior and attributes per subtype, polymorphic queries needed | Entity inheritance |
+| Only a few classification fields, no significant subclass behavior | One entity with an enum |
+| Group of fields forming a value object with no separate ID | `@Embeddable` + `@Embedded` |
+| Two objects with separate lifecycles and identities linked together | `@OneToOne`, `@ManyToOne`, ... association |
+| Want to reuse ID and audit fields across independent entities | `@MappedSuperclass` |
 
-Đặc biệt, không nhầm `@MappedSuperclass` với entity inheritance. Việc hai entity cùng kế thừa một Java base class không nhất thiết có nghĩa chúng được lưu như một hierarchy ORM.
+In particular, do not confuse `@MappedSuperclass` with entity inheritance. Having two entities extend the same Java base class does not necessarily mean they are stored as one ORM hierarchy.
 
-## 15. Giới hạn về ràng buộc UNIQUE trong các chiến lược
+## 15. Limits on UNIQUE constraints across strategies
 
-Giả sử `assetCode` phải duy nhất **trên toàn bộ hệ phân cấp**, bất kể subtype.
+Suppose `assetCode` must be unique **across the entire hierarchy**, regardless of subtype.
 
 ### SINGLE_TABLE
 
@@ -1051,7 +1052,7 @@ ALTER TABLE assets
 ADD CONSTRAINT uk_assets_code UNIQUE (asset_code);
 ~~~
 
-Bởi vì mọi subtype nằm trong một bảng, unique constraint đơn giản và rõ ràng.
+Because all subtypes reside in one table, the unique constraint is simple and clear.
 
 ### JOINED
 
@@ -1060,7 +1061,7 @@ ALTER TABLE assets
 ADD CONSTRAINT uk_assets_code UNIQUE (asset_code);
 ~~~
 
-`assetCode` được lưu ở bảng root, nên unique constraint root kiểm tra toàn hierarchy.
+`assetCode` is stored in the root table, so the root unique constraint checks the entire hierarchy.
 
 ### TABLE_PER_CLASS
 
@@ -1069,36 +1070,36 @@ digital_assets(asset_code UNIQUE)
 physical_assets(asset_code UNIQUE)
 ~~~
 
-Hai unique constraint ở hai bảng riêng **không ngăn** cùng `assetCode` xuất hiện ở cả hai bảng. Nếu thật sự cần uniqueness xuyên hierarchy, phải có cơ chế bổ sung như bảng đăng ký mã chung, dịch vụ cấp phát được giao dịch hóa hoặc lựa chọn lại inheritance strategy.
+Two unique constraints on two separate tables **do not prevent** the same `assetCode` from appearing in both tables. If hierarchy-wide uniqueness is truly needed, an additional mechanism such as a shared code registry table, transactional allocation service, or revisiting the inheritance strategy is required.
 
-Tương tự với ID: một PK tại mỗi concrete table không tự kiểm tra uniqueness xuyên tất cả bảng. Đây là giới hạn của **ràng buộc ở mức schema**, không thể được giải quyết chỉ bằng cách đặt `@Column(unique = true)` trên field kế thừa.
+The same goes for IDs: a PK on each concrete table does not automatically check uniqueness across all tables. This is a **schema-level constraint limitation** that cannot be solved merely by putting `@Column(unique = true)` on an inherited field.
 
-## 16. Giới hạn về thay đổi subtype của entity đã tồn tại
+## 16. Limits on changing the subtype of an existing entity
 
-Giả sử database hiện có `DigitalAsset#41`, sau đó nghiệp vụ muốn “đổi nó thành `PhysicalAsset#41`”.
+Suppose the database currently holds `DigitalAsset#41`, and later the business wants to "change it to `PhysicalAsset#41`".
 
-Không thể chỉ gọi:
+You cannot simply call:
 
 ~~~java
 Asset asset = em.find(Asset.class, 41L);
 
-// Không có thao tác JPA chuẩn:
+// No standard JPA operation exists:
 // em.changeEntityType(asset, PhysicalAsset.class);
 ~~~
 
-JPA không cung cấp một API tổng quát để biến **managed instance thuộc một entity subtype** thành instance của subtype khác nhưng giữ nguyên identity và trạng thái persistence. Class runtime của object không thể bị thay tại chỗ.
+JPA provides no general API to transform a **managed instance of one entity subtype** into an instance of another subtype while keeping the same identity and persistence state. An object's runtime class cannot be swapped in place.
 
-Ở tầng SQL, thao tác cũng phức tạp:
+At the SQL tier, the operation is also complex:
 
-- `SINGLE_TABLE`: cần đổi discriminator, dọn/điền các cột subtype và bảo đảm các ràng buộc điều kiện.
-- `JOINED`: cần thay dòng ở bảng subclass, giữ root ID và liên kết liên quan.
-- `TABLE_PER_CLASS`: cần chuyển hàng giữa các bảng concrete và kiểm tra uniqueness/quan hệ.
+- `SINGLE_TABLE`: needs changing the discriminator, clearing/populating subtype columns, and satisfying conditional constraints.
+- `JOINED`: needs swapping rows in subclass tables while preserving root ID and related links.
+- `TABLE_PER_CLASS`: needs moving the row between concrete tables and checking uniqueness/relationships.
 
-Các bước này có thể làm các entity/proxy đang managed trở nên không nhất quán. Do đó, nếu “đổi loại tài sản” là một nghiệp vụ thường xuyên, hãy cân nhắc **một entity với type field và composition**, hoặc một quy trình migration dữ liệu có kiểm soát. **Subtyping entity thường phù hợp khi loại entity tương đối ổn định trong vòng đời của nó.**
+These steps can leave managed entities/proxies inconsistent. Therefore, if "changing asset type" is a frequent business operation, consider **one entity with a type field and composition**, or a controlled data migration workflow. **Entity subtyping usually fits when an entity's type is relatively stable over its lifecycle.**
 
-## 17. Kế thừa nhiều tầng và giới hạn chiến lược
+## 17. Multi-level inheritance and strategy limits
 
-Một hệ phân cấp có thể có nhiều tầng:
+A hierarchy can have multiple levels:
 
 ~~~text
 Asset (@Entity, root)
@@ -1111,23 +1112,23 @@ Asset (@Entity, root)
   +-- PhysicalAsset (@Entity)
 ~~~
 
-Vẫn phải suy nghĩ tới:
+You still need to think through:
 
-1. **Một ID logic** được kế thừa qua các tầng.
-2. Chiến lược `@Inheritance` tại root được áp dụng cho mapping hệ phân cấp.
-3. Các bảng cụ thể và PK/FK theo chiến lược đã chọn.
-4. Truy vấn `FROM Asset`, `FROM DigitalAsset` và `FROM DownloadableBook` tương ứng phạm vi các kiểu được phép.
-5. Tên entity/discriminator tránh va chạm và phản ánh schema nhất quán.
+1. **One logical ID** inherited across levels.
+2. The `@Inheritance` strategy at the root applied to mapping the hierarchy.
+3. Concrete tables and PK/FK per the chosen strategy.
+4. Queries `FROM Asset`, `FROM DigitalAsset`, and `FROM DownloadableBook` matching allowed type scopes.
+5. Entity/discriminator names avoiding collisions and reflecting a consistent schema.
 
-Không cố áp dụng `JOINED` cho riêng nhánh `DigitalAsset` rồi `SINGLE_TABLE` cho nhánh `PhysicalAsset` như một cấu hình JPA portable của cùng root, vì đó là các chiến lược mapping hierarchy khác nhau. Nếu cần kết hợp phức tạp ngoài khả năng JPA chuẩn, phải đánh giá tính năng provider cụ thể và khả năng duy trì lâu dài.
+Do not try to apply `JOINED` just to the `DigitalAsset` branch and `SINGLE_TABLE` to the `PhysicalAsset` branch as a portable JPA config for the same root, because those are different hierarchy mapping strategies. If complex mixing beyond standard JPA is needed, evaluate provider-specific features and long-term maintainability.
 
-## 18. Khi thiết kế migration, phải đánh giá identity trước
+## 18. When designing migrations, evaluate identity first
 
-Đổi từ `SINGLE_TABLE` sang `JOINED` hoặc từ `JOINED` sang `TABLE_PER_CLASS` là **thay đổi mô hình lưu dữ liệu**, không phải chỉ sửa annotation.
+Switching from `SINGLE_TABLE` to `JOINED` or from `JOINED` to `TABLE_PER_CLASS` is a **data storage model change**, not just editing annotations.
 
-### Ví dụ: SINGLE_TABLE sang JOINED
+### Example: SINGLE_TABLE to JOINED
 
-Trạng thái ban đầu:
+Initial state:
 
 ~~~text
 assets(
@@ -1139,7 +1140,7 @@ assets(
 )
 ~~~
 
-Trạng thái đích:
+Target state:
 
 ~~~text
 assets(id PK, asset_code)
@@ -1147,49 +1148,49 @@ digital_assets(asset_id PK/FK, download_url)
 physical_assets(asset_id PK/FK, weight_grams)
 ~~~
 
-Một kế hoạch tổng quát:
+A general plan:
 
-1. Tạo bảng subtype với PK/FK tham chiếu bảng root.
-2. Sao chép dữ liệu subtype dựa trên discriminator, **giữ nguyên ID**.
-3. Kiểm tra mỗi row root có đúng subtype cần thiết.
-4. Cập nhật ứng dụng/mapping theo lộ trình triển khai.
-5. Chuyển ràng buộc `NOT NULL`, `UNIQUE` và các index tương ứng.
-6. Chỉ loại bỏ cột cũ khi các ứng dụng và truy vấn đã chuyển hoàn toàn.
+1. Create subtype tables with PK/FK referencing the root table.
+2. Copy subtype data based on discriminator, **preserving existing IDs**.
+3. Verify each root row has the exact required subtype.
+4. Update the application/mappings according to the rollout plan.
+5. Move `NOT NULL`, `UNIQUE`, and corresponding indexes.
+6. Drop old columns only once applications and queries have completely switched over.
 
-Không nên tạo ID mới khi chuyển dữ liệu subclass nếu các hệ thống bên ngoài đang tham chiếu ID cũ. Giữ identity là yêu cầu quan trọng trong migration kế thừa.
+Do not generate new IDs when migrating subtype data if external systems reference old IDs. Preserving identity is a critical requirement in inheritance migrations.
 
-### Đổi sang TABLE_PER_CLASS
+### Switching to TABLE_PER_CLASS
 
-Cần xem thêm:
+Additional things to consider:
 
-- Không còn một bảng root thống nhất để mọi association trỏ tới.
-- ID và unique value có thể va chạm giữa các bảng concrete.
-- Truy vấn root thay đổi sang cơ chế đa bảng/union.
-- FK tới root hoặc audit/event dùng ID phải được thiết kế lại.
+- There is no longer a unified root table for all associations to point to.
+- IDs and unique values can collide between concrete tables.
+- Root queries shift to a multi-table/union mechanism.
+- FKs to root or audits/events using IDs must be redesigned.
 
-Nếu dự án có nhiều relation tới root entity, chi phí chuyển sang `TABLE_PER_CLASS` có thể lớn hơn rất nhiều so với việc chỉ tách một vài cột.
+If the project has many relations to the root entity, the cost of switching to `TABLE_PER_CLASS` can be far greater than merely splitting a few columns.
 
-## 19. Các lỗi cấu hình thường gặp
+## 19. Common configuration errors
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Subclass khai báo `@Id` mới | Nhầm một subtype với entity root độc lập | Để khóa thuộc root/mapped superclass, không thêm PK độc lập |
-| `DigitalAsset.id` và `PhysicalAsset.id` trùng khi TABLE_PER_CLASS | Mỗi bảng tự cấp ID riêng | Dùng nguồn ID chung/thiết kế ID phù hợp toàn hierarchy |
-| FK giữa bảng JOINED lỗi khi insert | Chưa có row root tương ứng hoặc PK join sai | Kiểm tra `@PrimaryKeyJoinColumn` và schema PK/FK |
-| Một subclass field NOT NULL gây lỗi ở subtype khác | SINGLE_TABLE có các cột subtype cùng một bảng | Cho phép null ở schema chung và dùng constraint theo discriminator/validation |
-| JPQL `FROM BaseRecord` không hoạt động | `BaseRecord` là `@MappedSuperclass` | Query entity root hoặc entity cụ thể |
-| `@Table` trên subclass không tạo bảng mong đợi | Root đang dùng SINGLE_TABLE | Xác định `@Inheritance` và schema thực tế |
-| Truy vấn `FROM Asset` chậm | JOINED tạo join hoặc TABLE_PER_CLASS tạo union | Đánh giá plan và chiến lược theo workload |
-| Không thể khai báo một FK tới mọi concrete subtype | TABLE_PER_CLASS thiếu root table thống nhất | Cân nhắc SINGLE_TABLE/JOINED hoặc mô hình tham chiếu khác |
-| `@AttributeOverride` không đổi khóa của subclass | Override field không tạo identity riêng | Thiết kế @Id tại root, PK join theo inheritance |
-| `@AssociationOverride` dùng sai cho basic field | Nhầm association với thuộc tính thường | Dùng `@AttributeOverride` cho basic/embeddable mapping |
-| Dùng Java `final`/record làm entity subtype | Không phù hợp với ràng buộc entity class portable | Dùng class entity đáp ứng yêu cầu JPA |
-| Muốn thay discriminator sau khi persist | Thực chất là thay entity type | Thiết kế migration hoặc dùng model composition/type field |
-| Đổi strategy làm mất liên kết ID | Migration thay đổi bảng/khóa nhưng không chuyển FK đầy đủ | Lên kế hoạch giữ identity và cập nhật tham chiếu |
+| Subclass declares a new `@Id` | Confusing a subtype with an independent root entity | Keep key on root/mapped superclass, do not add an independent PK |
+| `DigitalAsset.id` and `PhysicalAsset.id` collide under TABLE_PER_CLASS | Each table generates its own IDs | Use a shared ID source/hierarchy-wide ID design |
+| FK between JOINED tables fails on insert | Missing corresponding root row or wrong PK join | Check `@PrimaryKeyJoinColumn` and PK/FK schema |
+| A subclass field NOT NULL fails for other subtypes | SINGLE_TABLE shares one table across subtype columns | Allow null in shared schema and use discriminator-based constraints/validation |
+| JPQL `FROM BaseRecord` does not work | `BaseRecord` is `@MappedSuperclass` | Query an entity root or concrete entities |
+| `@Table` on subclass does not create expected table | Root uses SINGLE_TABLE | Check `@Inheritance` and actual schema |
+| `FROM Asset` query is slow | JOINED creates joins or TABLE_PER_CLASS creates unions | Evaluate query plan and strategy against workload |
+| Cannot declare one FK to all concrete subtypes | TABLE_PER_CLASS lacks a unified root table | Consider SINGLE_TABLE/JOINED or another reference model |
+| `@AttributeOverride` does not change subclass key | Field override does not create a separate identity | Design `@Id` at root, PK join per inheritance |
+| `@AssociationOverride` misused on basic field | Confusing association with plain attribute | Use `@AttributeOverride` for basic/embeddable mappings |
+| Using Java `final`/record as an entity subtype | Incompatible with portable entity class constraints | Use entity classes meeting JPA requirements |
+| Trying to change discriminator after persist | Actually changing the entity type | Design a migration or use composition/type-field model |
+| Changing strategy breaks ID links | Migration altered tables/keys without migrating FKs completely | Plan to preserve identity and update references |
 
-## 20. Tình huống thực hành
+## 20. Practice scenarios
 
-### Bài 1. Root đã có @Id, subclass có cần @Id khác?
+### Exercise 1. Root already has @Id; does the subclass need another @Id?
 
 ~~~java
 @Entity
@@ -1205,59 +1206,59 @@ class DigitalAsset extends Asset {
 }
 ~~~
 
-**Đáp án:** Không. `DigitalAsset` kế thừa ID từ `Asset`. Trong `JOINED`, bảng của `DigitalAsset` có thể có PK/FK trỏ bảng root, nhưng Java entity không khai báo primary key khác.
+**Answer:** No. `DigitalAsset` inherits ID from `Asset`. In `JOINED`, `DigitalAsset`'s table can have a PK/FK pointing to the root table, yet the Java entity does not declare another primary key.
 
-### Bài 2. Vì sao hai bảng JOINED cùng lưu ID 90?
+### Exercise 2. Why do two JOINED tables both store ID 90?
 
 ~~~text
 assets.id = 90
 digital_assets.asset_id = 90
 ~~~
 
-**Đáp án:** Hai hàng là các phần lưu trữ của **cùng một entity `DigitalAsset#90`**. `asset_id` tại bảng child là PK/FK về bảng root, không phải ID của một entity độc lập.
+**Answer:** Both rows are storage parts of **the same entity `DigitalAsset#90`**. `asset_id` in the child table is a PK/FK to the root table, not the ID of an independent entity.
 
-### Bài 3. SINGLE_TABLE có thể đặt download_url NOT NULL cho mọi hàng?
+### Exercise 3. Can SINGLE_TABLE set download_url NOT NULL for all rows?
 
-**Đáp án:** Không nếu subtype `PhysicalAsset` không có thuộc tính downloadUrl. Cần cho phép NULL ở cấp bảng chung và kiểm tra có điều kiện theo discriminator, hoặc thiết kế mapping khác.
+**Answer:** No if subtype `PhysicalAsset` lacks a `downloadUrl` attribute. Keep it nullable at the shared table level and validate conditionally by discriminator, or use a different mapping.
 
-### Bài 4. Supplier và Warehouse cùng kế thừa @MappedSuperclass, ID cùng bằng 1 có lỗi không?
+### Exercise 4. Supplier and Warehouse both extend @MappedSuperclass; is having ID equal to 1 an error?
 
-**Đáp án:** Không nhất thiết. Nếu chúng là hai entity root độc lập, mỗi bảng có ID 1 là bình thường. `@MappedSuperclass` chỉ chia sẻ metadata, không tạo một entity hierarchy đa hình có ID chung.
+**Answer:** Not necessarily. If they are two independent root entities, each table having ID 1 is normal. `@MappedSuperclass` only shares metadata; it does not create a polymorphic entity hierarchy with shared IDs.
 
-### Bài 5. TABLE_PER_CLASS dùng hai sequence riêng có vấn đề gì?
+### Exercise 5. What problem does TABLE_PER_CLASS have when using two separate sequences?
 
-**Đáp án:** Hai sequence có thể cấp cùng một ID cho hai subclass. Nếu các entity cùng hierarchy phải được quản lý và truy vấn đa hình, đây là thiết kế định danh không nhất quán. Nên dùng nguồn cấp ID chung và bảo đảm tính duy nhất toàn hierarchy.
+**Answer:** Two sequences can assign the exact same ID to two subclasses. If entities in the same hierarchy must be managed and queried polymorphically, this is an inconsistent identity design. Use a shared ID source and guarantee hierarchy-wide uniqueness.
 
-### Bài 6. @PrimaryKeyJoinColumn có giống @MapsId không?
+### Exercise 6. Is @PrimaryKeyJoinColumn the same as @MapsId?
 
-**Đáp án:** Cùng liên quan đến PK/FK nhưng khác ngữ nghĩa. `@PrimaryKeyJoinColumn` trong `JOINED` nối bảng root/subclass của **một entity**; `@OneToOne @MapsId` biểu diễn **hai entity riêng** có khóa phụ thuộc.
+**Answer:** Both involve PK/FK yet differ in semantics. `@PrimaryKeyJoinColumn` in `JOINED` joins root/subclass tables of **one entity**; `@OneToOne @MapsId` represents **two distinct entities** with a derived key.
 
-### Bài 7. Vì sao FK tới Asset khó với TABLE_PER_CLASS?
+### Exercise 7. Why are FKs to Asset difficult with TABLE_PER_CLASS?
 
-**Đáp án:** Vì có thể không tồn tại bảng root chứa tất cả asset ID, còn ID thực nằm ở nhiều concrete table. Một FK thông thường cần một bảng/cột đích cụ thể; nó không trỏ đồng thời đến nhiều bảng subtype một cách portable.
+**Answer:** Because there may be no root table holding all asset IDs, while real IDs reside across multiple concrete tables. A standard FK requires one specific target table/column; it cannot portably point simultaneously to multiple subtype tables.
 
-### Bài 8. Một asset đang là DigitalAsset có thể đổi sang PhysicalAsset bằng setter không?
+### Exercise 8. Can an asset currently a DigitalAsset switch to PhysicalAsset via a setter?
 
-**Đáp án:** Không. Đây là thay đổi kiểu entity và mapping lưu trữ, không phải thay giá trị một field. Cần quy trình dữ liệu thích hợp hoặc chọn mô hình với trường phân loại thay vì subclass nếu việc đổi loại xảy ra thường xuyên.
+**Answer:** No. That changes the entity type and storage mapping, not just a field value. A suitable data workflow is needed, or choose a model with a classification field instead of subclasses if type changes happen frequently.
 
-### Bài 9. Truy vấn từ root có trả các subclass không?
+### Exercise 9. Does querying from the root return subclasses?
 
 ~~~jpql
 SELECT a FROM Asset a
 ~~~
 
-**Đáp án:** Có thể trả mọi concrete entity thuộc hierarchy phù hợp, vì `Asset` là root entity; nếu `Asset` chỉ là `@MappedSuperclass` thì JPQL trên không hợp lệ với vai trò entity root.
+**Answer:** It can return all concrete entities belonging to the matching hierarchy, because `Asset` is the root entity; if `Asset` were only `@MappedSuperclass`, the JPQL above would be invalid as an entity root.
 
-## 21. Tổng kết nguyên tắc thiết kế
+## 21. Summary of design principles
 
-Giới hạn định danh và ánh xạ trong hệ phân cấp có thể cô đọng thành các nguyên tắc:
+Identity and mapping constraints in a hierarchy can be condensed into these principles:
 
-1. **Khai báo một identity model cho entity hierarchy**: `@Id`/`@EmbeddedId` ở root entity hoặc được root kế thừa từ mapped superclass, không tự tạo primary key độc lập ở subclass.
-2. **Chọn đúng chiến lược lưu bảng**: `SINGLE_TABLE` có một bảng và discriminator; `JOINED` có PK/FK giữa root và subtype; `TABLE_PER_CLASS` dùng nhiều bảng concrete và cần kiểm soát uniqueness toàn hierarchy.
-3. **Đừng nhầm Java inheritance với JPA entity inheritance**: `@MappedSuperclass` chia sẻ metadata nhưng không là entity truy vấn đa hình.
-4. **Giới hạn constraint phụ thuộc strategy**: SINGLE_TABLE khó đặt NOT NULL chung cho trường chỉ thuộc một subtype; TABLE_PER_CLASS khó cưỡng chế uniqueness/FK toàn hierarchy; JOINED tăng số bảng và join.
-5. **Không dùng override để thay ID của subtype**: `@AttributeOverride`/`@AssociationOverride` giải quyết chi tiết mapping kế thừa phù hợp, còn `@PrimaryKeyJoinColumn` nối bảng subclass với root trong JOINED.
-6. **Truy vấn đa hình có chi phí và quy tắc riêng**: query root có thể trả subtype; TYPE/TREAT hoạt động với hierarchy entity; SQL thực tế có thể dùng discriminator, join hoặc union.
-7. **Chọn inheritance theo vòng đời và quan hệ**: nếu subtype thường xuyên đổi loại hoặc cần identity độc lập, cân nhắc một entity với type field, composition, hoặc các entity liên kết thay vì cố dùng kế thừa.
+1. **Declare one identity model for the entity hierarchy**: `@Id`/`@EmbeddedId` on the root entity or inherited by the root from a mapped superclass; do not create independent primary keys on subclasses.
+2. **Choose the right table storage strategy**: `SINGLE_TABLE` has one table and discriminator; `JOINED` has PK/FK between root and subtypes; `TABLE_PER_CLASS` uses multiple concrete tables and needs hierarchy-wide uniqueness control.
+3. **Do not confuse Java inheritance with JPA entity inheritance**: `@MappedSuperclass` shares metadata yet is not a polymorphically queryable entity.
+4. **Constraint limits depend on the strategy**: SINGLE_TABLE struggles with table-wide NOT NULL on single-subtype fields; TABLE_PER_CLASS struggles with hierarchy-wide uniqueness/FKs; JOINED increases table count and joins.
+5. **Do not use overrides to replace a subtype's ID**: `@AttributeOverride`/`@AssociationOverride` handle appropriate inherited mapping details, whereas `@PrimaryKeyJoinColumn` joins subclass tables to the root in JOINED.
+6. **Polymorphic queries have their own costs and rules**: root queries can return subtypes; TYPE/TREAT work on entity hierarchies; actual SQL may use discriminators, joins, or unions.
+7. **Choose inheritance by lifecycle and relationships**: if subtypes frequently change type or need independent identities, consider one entity with a type field, composition, or linked entities instead of forcing inheritance.
 
-Ghi nhớ hình ảnh cuối: **một đối tượng `DigitalAsset` có một định danh JPA**, dù dữ liệu của nó nằm trong **một hàng chung** (`SINGLE_TABLE`), **một hàng root cộng một hàng subclass** (`JOINED`), hay **một hàng trong bảng concrete** (`TABLE_PER_CLASS`). Cách phân bố hàng có thể khác, nhưng không được biến mỗi class con thành một hệ thống khóa và ánh xạ tùy ý tách khỏi mô hình hierarchy đã chọn.
+Remember the final picture: **a `DigitalAsset` object has one JPA identifier**, whether its data sits in **one shared row** (`SINGLE_TABLE`), **one root row plus one subclass row** (`JOINED`), or **one row in a concrete table** (`TABLE_PER_CLASS`). Row distribution may vary, yet each child class must never become an arbitrary separate key and mapping system detached from the chosen hierarchy model.

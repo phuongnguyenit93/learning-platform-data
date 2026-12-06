@@ -1,52 +1,52 @@
-# Đưa cấu hình ra ngoài image và ghi nhật ký ra stdout/stderr
+# Externalizing Configuration from Images and Logging to stdout/stderr
 
-Một nhóm đóng gói Java API thành image `company/api:1.4.0`. Khi triển khai staging, họ sửa Dockerfile để đặt địa chỉ database staging, build một image mới. Khi đưa lên production, họ lại sửa Dockerfile để chèn địa chỉ database production và mật khẩu, rồi build lần nữa. Mỗi môi trường có **một image khác nhau**, khó đối chiếu artifact đã kiểm thử; mật khẩu có nguy cơ đi vào layer/metadata. Trong khi đó, ứng dụng ghi lỗi vào `/app/logs/error.log` bên trong container: khi container bị tạo lại, người vận hành không thể xem lịch sử lỗi bằng `docker logs` và có thể mất file nếu không có cơ chế lưu trữ phù hợp.
+A team packages a Java API into the image `company/api:1.4.0`. When deploying to staging, they edit the Dockerfile to set the staging database address and build a new image. When promoting to production, they edit the Dockerfile again to insert the production database address and password, then rebuild. Each environment ends up with **a different image**, making it hard to trace which artifact was tested; passwords risk leaking into layers and metadata. Meanwhile, the application writes errors to `/app/logs/error.log` inside the container: when the container is recreated, operators cannot inspect error history via `docker logs` and can lose files without proper storage.
 
-Hai thay đổi kiến trúc giải quyết phần lớn vấn đề:
+Two architectural changes solve most of these problems:
 
-1. **Image chỉ chứa ứng dụng và những giá trị mặc định không nhạy cảm.** Cấu hình thay đổi theo môi trường được cấp **lúc tạo container** qua biến môi trường, file mount, Compose configs hoặc secrets phù hợp.
-2. **Ứng dụng phát nhật ký ra luồng chuẩn của tiến trình:** thông tin hoạt động thường qua **stdout**; lỗi và thông tin nghiêm trọng có thể qua **stderr**. Docker Engine thu thập các luồng này bằng logging driver, từ đó người vận hành có thể xem bằng `docker logs`/`docker compose logs` hoặc chuyển tiếp vào hạ tầng log tập trung.
+1. **Images should contain only the application and non-sensitive defaults.** Environment-specific configuration is injected **at container creation time** through environment variables, mounted files, Compose configs, or proper secrets.
+2. **Applications emit logs to standard process streams:** normal operational events typically to **stdout**; errors and critical diagnostics to **stderr**. Docker Engine collects these streams via a logging driver so operators can inspect them with `docker logs`/`docker compose logs` or forward them to centralized logging infrastructure.
 
-Bài thuộc chương **Container hóa ứng dụng** của module Docker về Docker Engine, image, container, volume, mạng, Dockerfile, BuildKit, Compose, vận hành và bảo mật chuỗi cung ứng. Trọng tâm là **tách cấu hình khỏi image** và **ghi nhật ký theo mô hình container**, không nhầm cấu hình với dữ liệu bền vững hay bản thân hệ thống lưu trữ log.
+This lesson belongs to the **Application Containerization** chapter of the Docker module covering Docker Engine, images, containers, volumes, networking, Dockerfiles, BuildKit, Compose, operations, and supply-chain security. The focus is on **separating configuration from images** and **container-native logging**, without confusing configuration with persistent state or treating logs as a storage backend themselves.
 
-**Sau bài học**, bạn cần biết thiết kế đường đi của configuration, lựa chọn đúng giữa env/file/secrets, phân biệt `.env` với `env_file`, viết Dockerfile không hard-code môi trường và không ghi secret, cấu hình ứng dụng log ra stdout/stderr, kiểm tra logging driver/rotation, xử lý thay đổi cấu hình khi deploy và điều tra trường hợp không thấy log hoặc log bị mất khi recreate.
+**After this lesson**, you should be able to design configuration flows, choose appropriately among env vars, files, and secrets, distinguish `.env` from `env_file`, write Dockerfiles without hardcoded environments or embedded secrets, configure applications to log to stdout/stderr, inspect logging drivers and rotation, apply configuration changes during deployment, and troubleshoot missing logs or logs lost during recreation.
 
-## 1. Nguyên tắc kiến trúc: một image, nhiều môi trường
+## 1. Architectural Principle: One Image, Many Environments
 
-### 1.1. Image là artifact được xây dựng, config là input lúc chạy
+### 1.1. The Image Is a Built Artifact; Configuration Is a Runtime Input
 
-Một image Docker nên có thể được kiểm thử ở CI, lưu trong registry bằng version/digest, sau đó **triển khai cùng artifact** vào development, staging và production, miễn là các môi trường tương thích về kiến trúc CPU/OS và dependency.
+A Docker image should be testable in CI, stored in a registry by version/digest, and then **deployed as the exact same artifact** into development, staging, and production, provided CPU/OS architecture and dependencies match.
 
 ~~~mermaid
 flowchart TD
     SRC["Source + Dockerfile + lockfiles"] --> BUILDKIT["BuildKit: build/test/scan"]
-    BUILDKIT --> REG["Registry: image tag/digest cố định"]
-    REG --> DEV["Container development"]
-    REG --> STAGE["Container staging"]
-    REG --> PROD["Container production"]
-    DEV_CFG["Dev config và secret riêng"] --> DEV
-    STG_CFG["Staging config và secret riêng"] --> STAGE
-    PRD_CFG["Production config và secret riêng"] --> PROD
+    BUILDKIT --> REG["Registry: fixed image tag/digest"]
+    REG --> DEV["Development container"]
+    REG --> STAGE["Staging container"]
+    REG --> PROD["Production container"]
+    DEV_CFG["Dev config & dedicated secrets"] --> DEV
+    STG_CFG["Staging config & dedicated secrets"] --> STAGE
+    PRD_CFG["Production config & dedicated secrets"] --> PROD
     DEV --> LOG["stdout/stderr → Docker logging driver"]
     STAGE --> LOG
     PROD --> LOG
 ~~~
 
-Điều thay đổi theo môi trường là **input runtime**, không phải nội dung binary trong image:
+What varies across environments is **runtime input**, not the compiled binaries inside the image:
 
-| Thành phần | Nên ở đâu? | Vì sao? |
+| Component | Where Should It Live? | Why? |
 |---|---|---|
-| Source đã biên dịch, thư viện, runtime | Image | Cho phép phát hành và kiểm thử artifact nhất quán |
-| Port lắng nghe bên trong, khi không phụ thuộc môi trường | Có thể có default không nhạy cảm trong image | Giảm cấu hình lặp; runtime vẫn có quyền override nếu app hỗ trợ |
-| URL database, endpoint API, feature flag theo môi trường | Environment/file cấu hình bên ngoài image | Thay theo nơi triển khai mà không build lại |
-| Password, API key, private key | Secret store/Compose secrets hoặc cơ chế cấp phát bí mật được bảo vệ | Hạn chế lưu credential trong image và metadata |
-| Upload, database, trạng thái bền vững | Volume/storage service thích hợp | Recreate container không làm mất dữ liệu cần giữ |
-| Log hoạt động và lỗi | stdout/stderr, được logging driver thu thập và chuyển tới backend | Quan sát được qua Docker và hệ thống log tập trung |
-| Lớp cache build/package manager | BuildKit cache hoặc cơ chế cache có kiểm soát | Giúp build nhanh, không phải nơi cấp runtime secret |
+| Compiled source, libraries, runtime | Image | Enables consistent artifact testing and release |
+| Internal listening port, when environment-independent | Can have a non-sensitive default in the image | Reduces repetitive config; runtime can still override if supported |
+| Database URL, API endpoints, environment feature flags | External environment vars or config files | Varies by deployment target without rebuilding |
+| Passwords, API keys, private keys | Secret store/Compose secrets or protected secret delivery | Limits credential exposure in images and metadata |
+| Uploads, databases, persistent state | Appropriate volume/storage service | Container recreation does not wipe data that must survive |
+| Operational and error logs | stdout/stderr collected by logging driver and shipped to backend | Observable via Docker and centralized logging |
+| Build/package manager caches | BuildKit cache or controlled cache mechanism | Speeds up builds; not a place for runtime secrets |
 
-### 1.2. Điều gì xảy ra nếu nhúng cấu hình môi trường vào image?
+### 1.2. What Happens If Environment Config Is Baked into the Image?
 
-Ví dụ **không nên dùng**:
+Example to **avoid**:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -57,15 +57,15 @@ ENV DB_PASSWORD=example-password-do-not-use
 CMD ["java", "-jar", "/app/api.jar"]
 ~~~
 
-Hệ quả:
+Consequences:
 
-- Image đã phụ thuộc production, khó test chính xác artifact đó trên staging.
-- Giá trị `DB_PASSWORD` có thể hiển thị qua image metadata, container environment và các công cụ inspect.
-- Đổi password/URL bắt buộc chỉnh cấu hình build hoặc image, làm pipeline phức tạp.
-- Một image bị sao chép sang registry hoặc máy khác có thể mang dữ liệu nhạy cảm không cần thiết.
-- Việc gỡ một dòng secret ở Dockerfile về sau **không đảm bảo xóa dấu vết** khỏi image cũ, build history, cache, registry hoặc log; cần kiểm tra và rotate credential nếu đã lộ.
+- The image is tied to production, making it hard to test that exact artifact in staging.
+- `DB_PASSWORD` can appear in image metadata, container environments, and inspection tools.
+- Rotating a password or changing a URL forces build/image edits, complicating pipelines.
+- Copying the image to another registry or host spreads unnecessary sensitive data.
+- Deleting a secret line from the Dockerfile later **does not erase traces** from old images, build history, caches, registries, or logs; exposed credentials must be audited and rotated.
 
-Dùng image có thông số vận hành được cấp lúc chạy:
+Use an image whose operational parameters are supplied at runtime:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -76,48 +76,48 @@ EXPOSE 8080
 CMD ["java", "-jar", "/app/api.jar"]
 ~~~
 
-Các đường dẫn JAR chỉ là ví dụ; project dùng Maven/Gradle có thể có output khác và nhiều ứng dụng cần multi-stage build. Ở runtime, cung cấp `DB_HOST` và bí mật bằng hệ thống triển khai, không nhét giá trị production vào image.
+The JAR paths are illustrative; Maven/Gradle projects may output elsewhere, and many apps need multi-stage builds. At runtime, supply `DB_HOST` and secrets via the deployment system instead of baking production values into the image.
 
-### 1.3. Tính bất biến không đồng nghĩa không được cấu hình
+### 1.3. Immutability Does Not Mean Unconfigurable
 
-“Immutable image” nghĩa là không nên sửa thủ công nội dung image/container để chuẩn bị từng môi trường. **Container vẫn có cấu hình runtime**, chẳng hạn:
+An "immutable image" means you should not manually mutate image or container contents to prepare each environment. **Containers still receive runtime configuration**, such as:
 
-- Biến môi trường.
-- File mount chỉ đọc.
-- Command/arguments khi khởi động.
-- Secret file.
-- Service discovery/DNS và network.
-- Tài nguyên cgroup, healthcheck và chính sách logging do Engine/Compose cấp.
+- Environment variables.
+- Read-only mounted files.
+- Startup commands and arguments.
+- Secret files.
+- Service discovery/DNS and networking.
+- Cgroup resources, healthchecks, and logging policies provided by Engine/Compose.
 
-Một image có thể chạy bằng nhiều cấu hình khác nhau. Muốn có tính lặp lại, cần quản lý cả **image digest và cấu hình triển khai** (không chỉ tag image).
+One image can run with many different configurations. To achieve reproducibility, track both the **image digest and deployment configuration**—not only the image tag.
 
-## 2. Chọn cơ chế cấu hình: env, file, config hay secret?
+## 2. Choosing a Configuration Mechanism: Env, File, Config, or Secret?
 
-### 2.1. Bảng quyết định
+### 2.1. Decision Table
 
-| Nhu cầu | Cơ chế phù hợp | Điểm cần lưu ý |
+| Need | Suitable Mechanism | Key Considerations |
 |---|---|---|
-| `APP_ENV=staging`, `LOG_LEVEL=INFO`, tính năng bật/tắt | Biến môi trường | Dễ cấu hình nhưng có thể lộ qua inspect/process/debug log |
-| Thông số nhiều trường/đa dòng, cấu trúc JSON/YAML | File bind mount chỉ đọc hoặc Compose config | App phải đọc file đúng đường dẫn; kiểm tra permission/format |
-| Config không nhạy cảm dùng chung nhiều service | Compose `configs` nếu backend hỗ trợ | File mount, không tự hot-reload ứng dụng |
-| Password/key/certificate nhạy cảm | Compose `secrets`, secret manager, cơ chế cấp phát an toàn | App phải hiểu cách đọc file; bảo vệ source/rotation |
-| Upload, database, queue state | Named volume/storage bền vững | Đây là **dữ liệu**, không phải config hay log |
-| Tham số chỉ cần khi compile/build | `ARG` **không nhạy cảm**, BuildKit secret mount nếu cần credential | Không đưa build secret vào layer/`ENV` |
+| `APP_ENV=staging`, `LOG_LEVEL=INFO`, feature toggles | Environment variables | Easy to configure, but visible via inspect/process/debug logs |
+| Multi-field/multi-line settings, JSON/YAML structure | Read-only bind mount or Compose `configs` | App must read the exact target path; verify permissions/format |
+| Non-sensitive config shared across services | Compose `configs` if supported by backend | File mount; does not automatically hot-reload the app |
+| Sensitive passwords/keys/certificates | Compose `secrets`, secret manager, secure provisioning | App must read from file; protect source and rotation |
+| Uploads, databases, queue state | Named volumes or persistent storage | These are **data**, not config or logs |
+| Parameters needed only at compile/build time | Non-sensitive `ARG`, BuildKit secret mounts for credentials | Never put build secrets into layers or `ENV` |
 
-Một cấu hình cụ thể có thể cần **nhiều cơ chế**: biến môi trường chọn chế độ/đường dẫn, file mount chứa cấu hình có cấu trúc và secret file chứa credential.
+A real setup often combines **multiple mechanisms**: environment variables select modes or paths, a mounted file holds structured configuration, and a secret file delivers credentials.
 
-### 2.2. Phân biệt cấu hình, secret và trạng thái
+### 2.2. Distinguishing Configuration, Secrets, and State
 
-- **Configuration:** ảnh hưởng hành vi ứng dụng, có thể thay giữa môi trường; ví dụ `APP_MODE=production`, danh sách endpoint và log level.
-- **Secret:** thông tin có thể cho phép truy cập trái phép nếu lộ; ví dụ token, password, private key. Secret là **một loại input cấu hình cần bảo vệ đặc biệt**, không chỉ “một biến environment khác”.
-- **State/data:** thông tin được ứng dụng tạo/sửa theo thời gian; ví dụ record PostgreSQL, file upload, message queue offset. Không coi dữ liệu cần lưu bền vững là một file cấu hình được COPY vào image.
-- **Log:** chuỗi sự kiện để quan sát và điều tra; log có thể chứa dữ liệu nhạy cảm nếu thiết kế sai, nên cũng cần chính sách truy cập/lưu giữ.
+- **Configuration:** alters application behavior across environments (e.g., `APP_MODE=production`, endpoint lists, log levels).
+- **Secret:** information that grants unauthorized access if exposed (e.g., tokens, passwords, private keys). A secret is **a special class of configuration input requiring extra protection**, not just "another env var."
+- **State/data:** information created or mutated by the app over time (e.g., PostgreSQL records, uploaded files, queue offsets). Never treat durable state as a config file copied into the image.
+- **Logs:** streams of events for observability and investigation; poorly designed logs can leak sensitive data, so access and retention policies also apply.
 
-Không đổ tất cả dữ liệu vào một bind mount `/app`. Điều này có thể che binary trong image, khó quản lý quyền và làm nhòe ranh giới giữa immutable artifact và runtime state.
+Do not dump everything into a bind mount at `/app`. That can shadow image binaries, complicate permissions, and blur the boundary between an immutable artifact and runtime state.
 
-## 3. Đưa cấu hình ra runtime bằng `docker run -e`
+## 3. Passing Runtime Configuration with `docker run -e`
 
-### 3.1. Cấp biến môi trường không nhạy cảm
+### 3.1. Supplying Non-Sensitive Environment Variables
 
 ~~~bash
 docker run --rm \
@@ -127,19 +127,19 @@ docker run --rm \
   sh -c 'printf "app=%s level=%s\n" "$APP_ENV" "$LOG_LEVEL"'
 ~~~
 
-Output kỳ vọng:
+Expected output:
 
 ~~~text
 app=staging level=INFO
 ~~~
 
-Docker chuyển các key/value này vào môi trường của tiến trình container tại **thời điểm tạo container**. App phải tự đọc biến bằng API của ngôn ngữ/framework, ví dụ `System.getenv("APP_ENV")` (Java), `process.env.APP_ENV` (Node.js), hoặc `os.getenv("APP_ENV")` (Python).
+Docker injects these key/value pairs into the container process environment at **container creation time**. The application must read them via language/framework APIs such as `System.getenv("APP_ENV")` (Java), `process.env.APP_ENV` (Node.js), or `os.getenv("APP_ENV")` (Python).
 
-**Không phải mọi sửa đổi biến trên host sau đó đều tự đi vào container đang chạy.** Restart cùng container vẫn sử dụng cấu hình đã ghi nhận khi tạo.
+**Subsequent changes to host variables do not automatically propagate into a running container.** Restarting the same container still uses the configuration captured when it was created.
 
-### 3.2. Cấp nhiều biến qua `--env-file` của `docker run`
+### 3.2. Supplying Multiple Variables via `docker run --env-file`
 
-File `runtime.env` chỉ dùng giá trị demo:
+File `runtime.env` using demo values only:
 
 ~~~dotenv
 APP_ENV=staging
@@ -147,7 +147,7 @@ LOG_LEVEL=DEBUG
 WELCOME_MESSAGE=hello-from-env-file
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker run --rm --env-file ./runtime.env \
@@ -155,34 +155,34 @@ docker run --rm --env-file ./runtime.env \
   sh -c 'printf "app=%s\n" "$APP_ENV"'
 ~~~
 
-Lưu ý cú pháp/dotenv parsing có thể khác giữa `docker run --env-file` và **Docker Compose CLI interpolation**. Không mặc định Docker CLI hiểu tất cả biểu thức `${VAR}`, multi-file merge hay quote giống Compose.
+Note that dotenv parsing syntax can differ between `docker run --env-file` and **Docker Compose CLI interpolation**. Do not assume the plain Docker CLI interprets `${VAR}` expressions, multi-file merges, or quoting identically to Compose.
 
-### 3.3. Vì sao không nên dùng env cho bí mật có độ nhạy cao?
+### 3.3. Why Avoid Environment Variables for High-Sensitivity Secrets?
 
-Env tiện lợi nhưng không phải kênh bảo mật tuyệt đối:
+Environment variables are convenient, not an absolute security boundary:
 
-- Người có quyền phù hợp trên Docker host có thể xem cấu hình container, ví dụ `docker inspect ... .Config.Env`.
-- Ứng dụng có thể vô tình in toàn bộ environment vào log hoặc crash report.
-- Biến có thể được kế thừa bởi child process.
-- Một số công cụ giám sát/troubleshooting có thể thu thập env nếu cấu hình không thận trọng.
-- Credential có thể xuất hiện trong CI logs, shell history hoặc file .env sao lưu.
+- Users with sufficient privileges on the Docker host can view container configuration (e.g., `docker inspect ... .Config.Env`).
+- Applications can accidentally dump the entire environment into logs or crash reports.
+- Variables can be inherited by child processes.
+- Some monitoring or troubleshooting tools may capture environment variables if configured carelessly.
+- Credentials can end up in CI logs, shell history, or backed-up `.env` files.
 
-Đừng đưa password production trong ví dụ `docker run -e PASSWORD=...` trên terminal dùng chung, vì lệnh có thể đi vào history hoặc bị quan sát. Khi ứng dụng hỗ trợ file secret, ưu tiên cơ chế secrets được quản lý phù hợp.
+Never pass production passwords via `docker run -e PASSWORD=...` on shared terminals, as commands enter shell history and process listings. When an application supports secret files, prefer a managed secrets mechanism.
 
-## 4. Docker Compose: hai giai đoạn biến môi trường dễ nhầm nhất
+## 4. Docker Compose: Two Variable Stages Commonly Confused
 
-Docker Compose sử dụng cả **nguồn biến nội suy Compose model** và **nguồn biến thực sự của container**. Hai nhóm này không giống nhau.
+Docker Compose uses both **Compose model interpolation sources** and **actual container environment sources**. These two groups are not the same.
 
-### 4.1. `.env` và `docker compose --env-file`: nội suy Compose model
+### 4.1. `.env` and `docker compose --env-file`: Compose Model Interpolation
 
-Ví dụ file `.env`:
+Example `.env` file:
 
 ~~~dotenv
 IMAGE_TAG=1.3.0
 HOST_PORT=18082
 ~~~
 
-Trong `compose.yaml`:
+In `compose.yaml`:
 
 ~~~yaml
 services:
@@ -192,20 +192,20 @@ services:
       - "127.0.0.1:${HOST_PORT:-18082}:8080"
 ~~~
 
-Compose nội suy `IMAGE_TAG` và `HOST_PORT` để **chọn image và host port**. Nhưng hai biến **không tự được truyền xuống process trong container** nếu không khai báo qua `environment` hoặc `env_file` của service.
+Compose interpolates `IMAGE_TAG` and `HOST_PORT` to **select the image and host port**. However, those two variables **are not automatically passed to the container process** unless declared under the service's `environment` or `env_file`.
 
-Cần hiểu độ ưu tiên: shell environment thường **cao hơn** `.env` và các nguồn file nội suy. Một biến `IMAGE_TAG=latest` vô tình còn trong shell/CI có thể khiến Compose dùng artifact khác. Kiểm tra bằng:
+Understand precedence: shell environment variables typically **take precedence over** `.env` and interpolation files. A stray `IMAGE_TAG=latest` in your shell or CI runner can cause Compose to deploy a different artifact. Verify with:
 
 ~~~bash
 docker compose config
 docker compose config --environment
 ~~~
 
-**Cảnh báo:** hai lệnh có thể hiển thị giá trị cấu hình/secret được nội suy. Không in chúng nguyên vẹn ra log công khai.
+**Warning:** Both commands can display interpolated config or secret values. Never print them verbatim to public logs.
 
-### 4.2. `env_file` trong service: môi trường container
+### 4.2. Service `env_file`: The Container's Environment
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -217,34 +217,34 @@ services:
       LOG_LEVEL: WARN
 ~~~
 
-Nếu `runtime.env` có `LOG_LEVEL=DEBUG`, giá trị literal `environment.LOG_LEVEL=WARN` **ghi đè** giá trị từ `env_file`. Trong Compose, một key được định nghĩa ở `environment` có ưu tiên hơn `env_file` ngay cả khi rỗng hoặc unresolved theo các quy tắc áp dụng.
+If `runtime.env` sets `LOG_LEVEL=DEBUG`, the literal `environment.LOG_LEVEL=WARN` **overrides** the value from `env_file`. In Compose, a key defined under `environment` takes precedence over `env_file`, even when empty or unresolved per applicable rules.
 
-Với nhiều `env_file`, file sau có thể ghi đè key từ file trước. Dockerfile `ENV` chỉ là default thấp hơn các nguồn runtime tương ứng.
+With multiple `env_file` entries, later files can override keys from earlier ones. Dockerfile `ENV` acts only as a lower-priority default relative to runtime sources.
 
-### 4.3. File env của service có phải secret store không?
+### 4.3. Is a Service `env_file` a Secret Store?
 
-**Không.** `env_file` giúp tổ chức các biến runtime, nhưng key/value vẫn trở thành environment của container. Nên dùng cho thông số không nhạy cảm hoặc khi tổ chức đã chấp nhận rủi ro và có kiểm soát phù hợp; với credential quan trọng, dùng secrets hay secret manager.
+**No.** `env_file` organizes runtime variables, yet every key/value still becomes part of the container's environment. Use it for non-sensitive settings or where organizational controls accept the risk; for critical credentials, use secrets or a secret manager.
 
-### 4.4. Biến bắt buộc phải có giá trị
+### 4.4. Requiring Mandatory Variables
 
-Ví dụ:
+Example:
 
 ~~~yaml
 environment:
   APP_ENV: "${APP_ENV:?APP_ENV must be set and non-empty}"
 ~~~
 
-Cú pháp `:?` yêu cầu biến **được đặt và không rỗng** trước khi Compose tạo model. Điều này giúp fail-fast khi CI thiếu biến deployment. Nó không kiểm tra ý nghĩa nghiệp vụ; app vẫn phải validate đầu vào (URL, port, log level, enum, vùng network...).
+The `:?` syntax requires the variable to **be set and non-empty** before Compose builds the model. This fails fast if CI misses a deployment variable. It does not validate business semantics; the application must still validate inputs (URLs, ports, log levels, enums, network ranges, etc.).
 
-Không dùng default kiểu `${APP_ENV:-development}` cho production nếu việc thiếu biến có thể chuyển ứng dụng vào chế độ không an toàn.
+Never use defaults like `${APP_ENV:-development}` in production if a missing variable could silently switch the app into an unsafe mode.
 
-## 5. Cấu hình file bên ngoài image bằng bind mount chỉ đọc
+## 5. External Config Files via Read-Only Bind Mounts
 
-Các ứng dụng Java/Spring, Nginx, ứng dụng đọc JSON/YAML hoặc certificate thường cần file thay vì chuỗi env.
+Java/Spring apps, Nginx, and services reading JSON/YAML or certificates often require files rather than env strings.
 
-### 5.1. Gắn một file config vào container
+### 5.1. Mounting a Config File into a Container
 
-Giả sử trên host Docker Engine đã có file `/srv/api/config/application.yml`. Dùng:
+Assume `/srv/api/config/application.yml` exists on the Docker Engine host. Use:
 
 ~~~bash
 docker run --rm \
@@ -254,42 +254,42 @@ docker run --rm \
   sh -c 'test -f "$APP_CONFIG_FILE" && echo "config-file-present"'
 ~~~
 
-Đây là **ví dụ cú pháp**, không phải lệnh bảo đảm chạy trên mọi host: file `/srv/api/config/application.yml` phải tồn tại trên **host của Docker Engine**, có đúng loại regular file và quyền đọc phù hợp. Không cần copy file cấu hình này vào image.
+This is a **syntax example**, not a command guaranteed to run on every host: `/srv/api/config/application.yml` must exist on the **Docker Engine host**, be a regular file, and have appropriate read permissions. There is no need to copy this config file into the image.
 
-`--mount type=bind` thông thường **báo lỗi nếu source path không tồn tại**, trong khi dạng `-v /host/missing:/container/path` có thể tạo **thư mục host** mới ở source thiếu và gây lỗi file-vs-directory. Với file bắt buộc, ưu tiên fail-fast và kiểm tra loại/tồn tại nội dung trước triển khai.
+`--mount type=bind` normally **errors if the source path does not exist**, whereas `-v /host/missing:/container/path` can create a new **host directory** at a missing source and cause a file-vs-directory error. For required files, prefer fail-fast behavior and pre-deployment checks on existence and file type.
 
-### 5.2. `readonly` là kiểm soát ghi, không phải mã hóa hay quyền bí mật tuyệt đối
+### 5.2. `readonly` Controls Writes—It Is Not Encryption or Access Secrecy
 
-Gắn readonly giúp app không ghi vào file qua mount, nhưng:
+Mounting `readonly` prevents the app from writing to the file through the mount, but:
 
-- File source vẫn tồn tại/được quản lý trên host; host permissions, backup và phân quyền vẫn cần đúng.
-- Process có quyền đọc vẫn **có thể đọc nội dung**, nên readonly không thay thế bảo vệ secret.
-- Một container có quyền/namespace đặc biệt hoặc cấu hình host không phù hợp có thể gây rủi ro khác; không dùng `--privileged` hoặc mount Docker socket cho app chỉ đọc config.
-- Trên Docker Desktop, host path được chia sẻ vào Linux VM/WSL theo backend và quyền chia sẻ file có thể tạo khác biệt.
-- Với remote Docker Engine, source path thuộc **remote host**, không tự được upload từ máy gọi CLI.
+- The source file still exists and is managed on the host; host permissions, backups, and access controls must still be sound.
+- Processes with read permission can still **read the contents**, so `readonly` does not replace secret protection.
+- Special container privileges, namespaces, or misconfigured host setups introduce separate risks; never add `--privileged` or mount the Docker socket for a config-reading app.
+- On Docker Desktop, host paths are shared into a Linux VM/WSL via a backend, and file-sharing permissions can behave differently.
+- With a remote Docker Engine, the source path resides on the **remote host** and is not automatically uploaded from the CLI machine.
 
-### 5.3. File config và cập nhật tại runtime
+### 5.3. Config Files and Runtime Updates
 
-Đổi nội dung file trên host **không đồng nghĩa app tự reload cấu hình**:
+Changing a file on the host **does not mean the app automatically reloads configuration**:
 
-1. **App chỉ đọc file lúc startup:** phải restart process/container hoặc dùng cơ chế reload của app để đọc lại.
-2. **App xem lại file mỗi request:** có thể thấy nội dung mới (nếu filesystem/mount cung cấp bản mới), nhưng cần tránh cấu hình nửa chừng.
-3. **App watch file:** phải hỗ trợ cơ chế change notification/reload phù hợp, test trên Docker Desktop/Linux; không mặc định filesystem event xuyên host ↔ VM luôn giống native.
-4. **Bind mount trực tiếp một file:** nếu host thay file bằng thao tác **atomic rename/replacement**, container có thể vẫn nhìn inode/file cũ của mount, thay vì nội dung mới. Với nhu cầu hot reload, cân nhắc mount **cả thư mục** và app re-open path, hoặc recreate container theo quy trình.
+1. **App reads the file only at startup:** requires restarting the process/container or triggering an app-level reload.
+2. **App re-reads the file per request:** can see updated contents (if the filesystem/mount exposes them), though partial/half-written reads must be avoided.
+3. **App watches the file:** must support change notifications/reloading properly and be tested on Docker Desktop/Linux; never assume filesystem events cross host ↔ VM identically to native Linux.
+4. **Single-file bind mount:** if the host replaces the file via an **atomic rename/replacement**, the container may still see the old inode rather than the new contents. For hot reload, consider mounting the **parent directory** and reopening the path, or recreating the container cleanly.
 
-Một lựa chọn chắc chắn cho thay đổi lớn là **cấp config phiên bản mới, recreate có kiểm soát và xác nhận health**. Đừng giả định chỉ cần sửa file host là mọi instance đã dùng cấu hình mới.
+A reliable option for significant changes is **provisioning a new versioned config, performing a controlled recreate, and verifying health**. Never assume editing a host file updates every running instance.
 
-### 5.4. Tách thư mục và quyền
+### 5.4. Separate Directories and Permissions
 
-Nên mount ở đường dẫn riêng như `/run/config` hoặc `/etc/myapp`, không mount chồng lên toàn bộ `/app` khiến binary/library trong image bị che.
+Mount into a dedicated path such as `/run/config` or `/etc/myapp` rather than mounting over `/app`, which would shadow binaries and libraries inside the image.
 
-Với user không phải root trong container, file host/config cần có quyền đọc phù hợp cho UID/GID thực. Không giải quyết `Permission denied` bằng `chmod -R 777` hoặc cấp root mặc định cho ứng dụng.
+For non-root container users, host config files need read permissions matching the effective UID/GID. Never resolve `Permission denied` with `chmod -R 777` or by running the application as root by default.
 
-## 6. Compose `configs` và `secrets`: hai mục đích khác nhau
+## 6. Compose `configs` and `secrets`: Two Different Purposes
 
-### 6.1. `configs` dành cho dữ liệu cấu hình
+### 6.1. `configs` for Configuration Data
 
-Ví dụ một service cần file cấu hình **không nhạy cảm**:
+Example of a service needing a **non-sensitive** config file:
 
 ~~~yaml
 services:
@@ -304,13 +304,13 @@ configs:
     file: ./config/settings.yaml
 ~~~
 
-Compose cấp nội dung config dưới dạng file cho service, theo backend và phiên bản hỗ trợ. Ứng dụng phải đọc đúng target. Khái niệm `configs` giúp khai báo rõ **đây là runtime configuration**, không phải file đã COPY vào image.
+Compose delivers the config contents as a file to the service per backend and version support. The application must read the specified target path. Using `configs` makes it explicit that **this is runtime configuration**, not a file copied into the image.
 
-Với local Docker Compose, config có nguồn là file có thể được triển khai qua bind-mount-like mechanism; các thuộc tính `uid`/`gid`/`mode` có giới hạn hỗ trợ tùy nguồn/backend. Không tự coi Compose configs là hệ thống quản lý secret hay tự động hot-reload.
+In local Docker Compose, file-backed configs may be implemented via a bind-mount-like mechanism; attributes like `uid`/`gid`/`mode` have backend-dependent support limits. Do not assume Compose `configs` act as a secret manager or automatic hot-reload mechanism.
 
-### 6.2. `secrets` dành cho bí mật cần bảo vệ
+### 6.2. `secrets` for Sensitive Credentials
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -326,76 +326,76 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-App phải **hỗ trợ đọc nội dung từ file** tại `/run/secrets/db_password`; Docker không tự giải nghĩa `DB_PASSWORD_FILE` cho mọi framework. Với Docker Compose local, nguồn secret từ file vẫn được lưu ở host theo phương thức file-based; cần bảo vệ quyền file và backup. Đừng mặc định nó có cùng cơ chế lưu trữ mã hóa như một secret manager chuyên dụng.
+The application must **support reading from `/run/secrets/db_password`**; Docker does not automatically interpret `DB_PASSWORD_FILE` for every framework. In local Docker Compose, file-backed secret sources remain stored on the host as files, so file permissions and backups must be protected. Do not assume it provides encrypted storage equivalent to a dedicated secret manager.
 
-**Không cam kết secret không bao giờ lộ**: ứng dụng có thể vô tình in nội dung file secret vào log, diagnostic endpoint hoặc exception. Cần nguyên tắc least privilege, hạn chế truy cập Docker API, mã hóa/lưu trữ thích hợp và rotation.
+**Never assume a secret cannot leak**: an app can still log secret file contents, diagnostic endpoints, or exception details. Apply least privilege, restrict Docker API access, use proper encryption/storage, and rotate credentials.
 
-### 6.3. Có nên nhúng config file vào image để “tiện dùng”?
+### 6.3. Should You Embed a Config File in the Image for "Convenience"?
 
-Có thể có **default config không nhạy cảm** đi cùng image, nhưng config production phải có thể override và không làm image phụ thuộc riêng một môi trường. Nếu default ảnh hưởng bảo mật (debug, cho phép guest, tin mọi TLS certificate), phải bảo đảm production **không rơi về default không an toàn** khi runtime config thiếu.
+You may include **non-sensitive default config** in the image, provided production configuration can override it cleanly and the image is not coupled to one environment. If defaults affect security (debug mode, guest access, trusting all TLS certificates), ensure production **cannot fall back to unsafe defaults** when runtime config is missing.
 
-Một cách kiểm soát tốt là yêu cầu app **fail-fast** với biến/file production bắt buộc; thông báo lỗi rõ nhưng không in secret.
+A solid safeguard is making the app **fail fast** on missing required production variables or files, logging a clear error without printing secret values.
 
-## 7. Vì sao stdout/stderr là điểm thu thập log tự nhiên của container?
+## 7. Why Are stdout/stderr the Natural Log Sinks for Containers?
 
-### 7.1. File log bên trong container có thể gây rủi ro
+### 7.1. Log Files Inside Containers Create Risks
 
-Nếu app chỉ ghi vào `/app/logs/app.log` trong writable layer:
+If an application writes only to `/app/logs/app.log` inside the writable layer:
 
-- `docker logs` không mặc nhiên đọc file tùy ý trong filesystem.
-- Khi Compose recreate container, writable layer cũ có thể bị xóa cùng instance, làm mất những file chưa chuyển đi.
-- Khó kết hợp log từ nhiều replica hoặc nhiều node.
-- File có thể tăng vô hạn, làm đầy storage/image filesystem của Docker.
-- Người vận hành phải biết đường dẫn bên trong container, quyền đọc và chính sách rotation riêng.
+- `docker logs` does not automatically read arbitrary files in the container filesystem.
+- When Compose recreates the container, the old writable layer may be removed along with the instance, losing unshipped log files.
+- Aggregating logs across multiple replicas or nodes becomes difficult.
+- Files can grow unbounded, filling Docker storage or the image filesystem.
+- Operators must track container-specific log paths, read permissions, and separate rotation policies.
 
-**Không phải file logging luôn sai:** có hệ thống legacy, audit log, thư viện bắt buộc ghi file hoặc agent cần tail file. Nhưng khi thiết kế ứng dụng container mới, **ưu tiên stream**; nếu bắt buộc dùng file, phải có mount bền vững, rotation, quyền, shipper và chính sách lưu giữ độc lập.
+**File logging is not always wrong:** legacy systems, audit requirements, third-party libraries forcing file output, or file-tailing agents exist. For new containerized apps, **prefer streams**; when files are mandatory, use persistent mounts, rotation, permissions, shippers, and dedicated retention policies.
 
-### 7.2. Docker thu thập stdout/stderr như thế nào?
+### 7.2. How Does Docker Collect stdout/stderr?
 
 ~~~mermaid
 flowchart LR
-    APP["Process ứng dụng<br/>PID 1 + process con"] --> STDOUT["File descriptor 1<br/>stdout"]
+    APP["Application process<br/>PID 1 + child processes"] --> STDOUT["File descriptor 1<br/>stdout"]
     APP --> STDERR["File descriptor 2<br/>stderr"]
     STDOUT --> DOCKER["Docker Engine<br/>logging driver"]
     STDERR --> DOCKER
-    DOCKER --> CLI["docker logs / compose logs<br/>khi driver hỗ trợ"]
-    DOCKER --> STORE["Local log storage<br/>hoặc logging backend"]
-    STORE --> AGG["Collector / alert / retention<br/>tùy kiến trúc"]
+    DOCKER --> CLI["docker logs / compose logs<br/>when driver supports readback"]
+    DOCKER --> STORE["Local log storage<br/>or logging backend"]
+    STORE --> AGG["Collector / alerts / retention<br/>per architecture"]
 ~~~
 
-Mô hình Docker tiêu chuẩn kết nối output stream của tiến trình container đến logging driver của daemon. Với image không chạy daemon hóa bên trong, tiến trình chính giữ stdout/stderr mở, giúp log có thể quan sát qua Docker.
+Docker's standard model connects the container process output streams to the daemon's logging driver. When the image does not daemonize internally, the main process keeps stdout/stderr attached so logs remain observable through Docker.
 
-**Chạy container ở chế độ detached `-d` không phải tắt logging.** Container chạy nền vẫn có stdout/stderr và Docker có thể thu thập. `docker logs`/`docker compose logs` giúp người vận hành đọc lại khi backend hỗ trợ.
+**Running detached (`-d`) does not disable logging.** Background containers still have stdout/stderr collected by Docker, and `docker logs`/`docker compose logs` let operators read them when supported by the backend.
 
-### 7.3. Phân vai stdout và stderr
+### 7.3. Dividing Roles Between stdout and stderr
 
-| Luồng | Đề xuất dùng | Lưu ý |
+| Stream | Recommended Use | Notes |
 |---|---|---|
-| **stdout** (fd 1) | Sự kiện bình thường: startup, request đã xử lý, thay đổi trạng thái không nhạy cảm | Có thể có nhiều level INFO/DEBUG; log phải có level rõ trong record |
-| **stderr** (fd 2) | Lỗi, warning nghiêm trọng, stack trace khi cần | Không mặc định mọi dòng stderr đều là lỗi nghiêm trọng; nhiều runtime/framework ghi diagnostic vào stderr |
-| **Log backend** | Lưu giữ, lọc, phân tích, cảnh báo xuyên nhiều container/host | Cần retention, access control, sampling, bảo vệ PII/secret |
+| **stdout** (fd 1) | Normal events: startup, handled requests, non-sensitive state transitions | May carry INFO/DEBUG records; include a clear `level` field |
+| **stderr** (fd 2) | Errors, critical warnings, stack traces when needed | Do not assume every stderr line is critical; many runtimes/frameworks write diagnostics to stderr |
+| **Log backend** | Retention, filtering, analysis, cross-container/host alerting | Needs retention, access control, sampling, and PII/secret protection |
 
-Docker **không quyết định level INFO/ERROR** chỉ dựa trên stream ở mọi logging backend. Nên ghi field `level` rõ ràng (đặc biệt khi dùng structured logs), đồng thời dùng stderr phù hợp.
+Docker **does not infer INFO/ERROR levels** solely from the stream across all logging backends. Always emit an explicit `level` field (especially in structured logs) while using stderr appropriately.
 
-### 7.4. Không để ứng dụng tự daemonize/fork mù quáng
+### 7.4. Never Blindly Daemonize or Fork the Application
 
-Ứng dụng container nên chạy ở foreground. Không dùng `service start`, `nohup ... &` rồi thoát PID 1, hoặc chạy Java server dưới một supervisor không forward signal/log nếu không thực sự cần.
+Container apps should run in the foreground. Avoid `service start`, `nohup ... &` followed by PID 1 exiting, or wrapping a Java server under a supervisor that drops signals or logs unnecessarily.
 
-Ví dụ Dockerfile đúng hướng:
+Well-structured Dockerfile:
 
 ~~~dockerfile
 CMD ["java", "-jar", "/app/api.jar"]
 ~~~
 
-Ví dụ nên tránh nếu không hiểu rõ signal/output:
+Pattern to avoid without understanding signals and output redirection:
 
 ~~~dockerfile
 CMD java -jar /app/api.jar > /app/logs/api.log 2>&1 &
 ~~~
 
-Dạng sau có thể làm process nền tách khỏi PID 1 và chuyển log khỏi stdout/stderr. Docker quản lý vòng đời container theo process chính; nếu PID 1 kết thúc, container có thể dừng dù process con từng được khởi động.
+The latter detaches the background process from PID 1 and redirects logs away from stdout/stderr. Docker manages container lifecycle via the main process; once PID 1 exits, the container can stop even if child processes were started.
 
-## 8. Các kiểu ghi log phổ biến trong ứng dụng
+## 8. Common Application Logging Patterns
 
 ### 8.1. Python
 
@@ -413,9 +413,9 @@ logging.info("app_started port=%d", 8080)
 logging.error("request_failed status=%d", 500)
 ~~~
 
-Đoạn trên đưa cả log vào stdout theo cấu hình một handler. Nếu muốn **lỗi ra stderr**, cần handler riêng hoặc dùng `print(..., file=sys.stderr, flush=True)`. Không nên dựa vào mặc định `logging.basicConfig` rồi tuyên bố mọi INFO ở stdout: handler `StreamHandler` mặc định dùng stderr nếu không chỉ định stream.
+This snippet routes all logs to stdout via a single handler. To send **errors to stderr**, configure separate handlers or use `print(..., file=sys.stderr, flush=True)`. Do not rely on default `logging.basicConfig` assuming INFO goes to stdout: the default `StreamHandler` uses stderr when no stream is specified.
 
-Đối với Python chạy container, nên dùng `python -u` hoặc `PYTHONUNBUFFERED=1` để hạn chế hiện tượng output stdout bị buffer khi không gắn terminal.
+For Python in containers, use `python -u` or `PYTHONUNBUFFERED=1` to avoid stdout buffering when no terminal is attached.
 
 ### 8.2. Node.js
 
@@ -424,13 +424,13 @@ console.log("app_started port=8080");
 console.error("request_failed status=500");
 ~~~
 
-Thông thường `console.log` ghi stdout, `console.error` ghi stderr. Với service thực, dùng structured logger, request ID, redaction và định dạng một JSON object mỗi dòng để backend dễ parse.
+Typically `console.log` writes to stdout and `console.error` writes to stderr. In production services, use a structured logger with request IDs, redaction, and one JSON object per line for reliable parsing.
 
 ### 8.3. Java / Spring Boot
 
-Với Java service, dùng console appender của hệ thống logging (Logback/Log4j2/JUL phù hợp) thay vì chỉ cấu hình `RollingFileAppender` trỏ vào đường dẫn trong writable layer.
+For Java services, configure a console appender (Logback/Log4j2/JUL) rather than a `RollingFileAppender` pointing only into the writable layer.
 
-Ví dụ khái niệm cho Logback:
+Conceptual Logback example:
 
 ~~~xml
 <configuration>
@@ -447,26 +447,26 @@ Ví dụ khái niệm cho Logback:
 </configuration>
 ~~~
 
-Đây là cấu hình **in log ra console**. Nếu muốn ERROR đi riêng stderr, có thể cấu hình ConsoleAppender `System.err` cùng filter level phù hợp, tránh **ghi trùng** mỗi sự kiện vào cả hai stream.
+This prints logs to the console. To route ERROR separately to stderr, configure a `System.err` ConsoleAppender with appropriate level filters so events are **not duplicated** to both streams.
 
-Java application cần log framework configuration đúng classpath/version. Không hard-code password, API token hay payload nhạy cảm trong pattern hoặc statement logging.
+Java apps need logging configuration matching their classpath and version. Never hardcode passwords, API tokens, or sensitive payloads into log patterns or statements.
 
-### 8.4. Nginx và ứng dụng legacy
+### 8.4. Nginx and Legacy Applications
 
-Một số server truyền thống ghi file `access.log` và `error.log` theo cấu hình. Image Nginx chính thức thường thiết kế để log được chuyển vào stdout/stderr, ví dụ qua đường dẫn đặc biệt `/dev/stdout` và `/dev/stderr` khi phù hợp.
+Some traditional servers write `access.log` and `error.log` files by default. Official Nginx images are typically designed to route logs to stdout/stderr, for example via special paths `/dev/stdout` and `/dev/stderr` when appropriate.
 
-Cú pháp cấu hình Nginx minh họa:
+Illustrative Nginx configuration:
 
 ~~~nginx
 access_log /dev/stdout;
 error_log  /dev/stderr warn;
 ~~~
 
-Không mặc định mọi image, user runtime và filesystem đều cho phép cùng đường dẫn đặc biệt. Với service khác, ưu tiên tùy chọn console logging chính thức của ứng dụng; nếu phải redirect file, kiểm tra symlink/FD, quyền và cơ chế rotate.
+Do not assume every image, runtime user, and filesystem allows the same special paths. For other services, prefer official console-logging flags; if file redirection is unavoidable, verify symlinks/FDs, permissions, and rotation.
 
-## 9. Docker logging driver: nơi stream được lưu và xem
+## 9. Docker Logging Drivers: Where Streams Are Stored and Read
 
-### 9.1. Docker CLI đọc log như thế nào?
+### 9.1. How Does the Docker CLI Read Logs?
 
 ~~~bash
 docker logs CONTAINER_NAME
@@ -475,9 +475,9 @@ docker logs --follow --tail 20 CONTAINER_NAME
 docker logs --since 10m --timestamps CONTAINER_NAME
 ~~~
 
-`docker logs` đọc lịch sử log **đã được Docker thu thập** của container theo khả năng của logging driver. `--follow` tiếp tục nhận bản ghi mới cho tới khi bạn dừng bằng Ctrl+C. `--timestamps` thêm timestamp của Docker khi hiển thị, không thay thế timestamp do app tự ghi trong structured log.
+`docker logs` reads logs **collected by Docker** for that container according to the logging driver's capabilities. `--follow` streams new records until interrupted with Ctrl+C. `--timestamps` prepends Docker display timestamps and does not replace timestamps emitted inside structured app logs.
 
-Với Compose project:
+With a Compose project:
 
 ~~~bash
 docker compose logs api
@@ -485,41 +485,41 @@ docker compose logs --tail 50 --follow api
 docker compose logs --since 10m --timestamps api
 ~~~
 
-Compose giúp lọc theo service và thường thêm tên service/container vào dòng log. Khi service có nhiều replica, đây là cách dễ xem log nhóm; với hệ thống lớn, cần backend tập trung để tìm theo request ID/trace ID xuyên node.
+Compose filters by service and typically prefixes lines with the service/container name. Across multiple replicas, this helps view grouped logs; in larger systems, centralized backends are needed to search by request/trace ID across nodes.
 
-### 9.2. Logging driver không phải một thư mục tùy ý trong container
+### 9.2. A Logging Driver Is Not an Arbitrary Folder Inside the Container
 
-Docker Engine hỗ trợ các logging driver như `json-file`, `local`, `journald` hoặc driver gửi log tới các backend từ xa tùy nền tảng. Không nên kết luận rằng **mọi cấu hình** đều lưu được lịch sử với `docker logs` như nhau; tính năng đọc lại phụ thuộc driver và cơ chế cache/dual logging được hỗ trợ.
+Docker Engine supports drivers such as `json-file`, `local`, `journald`, or drivers forwarding logs to remote backends depending on platform. Do not assume **every configuration** retains history identically for `docker logs`; readback depends on the driver and whether caching/dual logging is enabled.
 
-Xem driver mặc định mà Engine báo:
+View the Engine's default driver:
 
 ~~~bash
 docker info --format 'default-logging-driver={{.LoggingDriver}}'
 ~~~
 
-Xem cấu hình của một container:
+View a specific container's logging configuration:
 
 ~~~bash
 docker inspect CONTAINER_NAME \
   --format 'driver={{.HostConfig.LogConfig.Type}} opts={{json .HostConfig.LogConfig.Config}}'
 ~~~
 
-Thay placeholder bằng container có thật. Một container có thể dùng driver/config khác với mặc định hiện tại do Compose hoặc tùy chọn `docker run --log-driver`, và thay mặc định daemon **không tự sửa cấu hình logging của container đã tạo**.
+Replace the placeholder with a real container. A container can use a driver/config different from the daemon default via Compose or `docker run --log-driver`, and changing the daemon default **does not alter existing containers**.
 
-### 9.3. `json-file` và `local`
+### 9.3. `json-file` and `local`
 
-- **`json-file`** thường ghi từng log record vào file JSON do Docker quản lý. Nếu không cấu hình rotation, dữ liệu có thể tăng rất lớn. Không chỉnh sửa trực tiếp file log nội bộ trong Docker data root.
-- **`local`** là logging driver định hướng dùng storage hiệu quả và hỗ trợ cơ chế rotation. Docker khuyến nghị nó cho nhiều trường hợp cần lưu log local; phải kiểm tra cấu hình/phiên bản cụ thể.
-- **`journald`** phù hợp khi host có systemd journal và quy trình thu thập tương ứng.
-- **Driver gửi log ra remote backend** cần quan tâm network, auth/TLS, backpressure, chế độ delivery và chính sách đọc lại qua CLI. Không mặc định mạng mất kết nối thì log vẫn được giữ vĩnh viễn.
+- **`json-file`** typically writes each log record to a Docker-managed JSON file. Without rotation, files can grow very large. Never manually edit internal log files inside Docker's data root.
+- **`local`** is a storage-efficient logging driver with built-in rotation support. Docker recommends it for many local logging scenarios; verify version-specific options.
+- **`journald`** fits hosts running systemd journal with matching collection pipelines.
+- **Remote logging drivers** require attention to networking, auth/TLS, backpressure, delivery modes, and CLI readback policies. Do not assume logs persist indefinitely if the network drops.
 
-Đường lưu trữ của Docker Desktop thường nằm trong Linux VM/WSL, không phải thư mục dễ nhìn thấy như một file log thông thường của Windows/macOS. Dùng Docker CLI/UI và công cụ quản trị được hỗ trợ, thay vì sửa file hệ thống Docker trực tiếp.
+On Docker Desktop, log storage typically resides inside the Linux VM/WSL rather than a directly browsable Windows/macOS folder. Use Docker CLI/UI and supported tooling instead of modifying Docker's internal storage directly.
 
-## 10. Giới hạn dung lượng log và thời gian lưu giữ
+## 10. Log Size Limits and Retention
 
-### 10.1. Ví dụ cấu hình rotation ở cấp container
+### 10.1. Container-Level Rotation Example
 
-Compose cho phép đặt logging driver và một số tùy chọn:
+Compose lets you specify a logging driver and options:
 
 ~~~yaml
 services:
@@ -532,81 +532,81 @@ services:
         max-file: "3"
 ~~~
 
-Ý nghĩa theo khả năng driver:
+Meaning per driver capabilities:
 
-- `max-size`: giới hạn kích thước mỗi log file/segment trước khi rotation.
-- `max-file`: số lượng file/segment được giữ theo chính sách rotation.
-- `10m` và `3` là **giá trị minh họa**, không phải preset chuẩn cho mọi service.
-- Phạm vi là **log local do driver của container quản lý**, không đồng nghĩa toàn bộ hệ thống log tập trung giữ đúng 30 MB hay trong một khoảng ngày cố định.
+- `max-size`: maximum size of each log file/segment before rotation.
+- `max-file`: number of files/segments retained under the rotation policy.
+- `10m` and `3` are **illustrative values**, not universal presets for every service.
+- Scope is **local logs managed by the container's driver**, not a guarantee that centralized logging keeps 30 MB or retains logs for a fixed number of days.
 
-Tùy driver, ý nghĩa/giới hạn thông số khác nhau; không copy `max-size/max-file` sang mọi driver rồi coi có hiệu lực.
+Option semantics and limits vary by driver; do not copy `max-size`/`max-file` to every driver assuming identical behavior.
 
-### 10.2. Khác biệt “kích thước” và “retention”
+### 10.2. Size Limits vs. Time Retention
 
-Dùng rotation theo size giúp hạn chế mức disk usage trong một phạm vi, nhưng **không bảo đảm lưu đủ 7 ngày**. Một service ghi quá nhiều có thể xoay hết log của một ngày trong vài phút. Muốn retention theo thời gian, tìm kiếm nhiều node và audit, cần log backend có chính sách lưu trữ phù hợp.
+Size-based rotation caps disk usage within a bound, but **does not guarantee 7-day retention**. A noisy service can rotate through a full day's logs in minutes. For time-based retention, cross-node search, and auditing, use a log backend with proper retention policies.
 
-### 10.3. Tại sao log không còn sau recreate?
+### 10.3. Why Do Logs Disappear After Recreation?
 
-Khi Compose recreate, container ID thay đổi; container cũ có thể bị xóa cùng metadata và log local tương ứng. `docker logs <old-container>` không đọc được khi container object đã bị xóa. Đó là một lý do cần **log aggregation bên ngoài lifecycle container** nếu cần điều tra sự cố lịch sử.
+When Compose recreates a container, the container ID changes, and the old container along with its metadata and local logs may be deleted. `docker logs <old-container>` cannot read logs once the container object is gone. That is why **log aggregation outside the container lifecycle** is necessary for historical incident investigation.
 
-Cũng không nên ghi log duy nhất vào named volume để “khỏi mất” mà bỏ qua rotation/collector: volume có thể đầy hoặc gây khó khi tìm theo replica, timestamp và request ID.
+Likewise, do not write logs solely into a named volume just to "avoid losing them" while skipping rotation and collectors: volumes can fill up and make searching across replicas, timestamps, and request IDs difficult.
 
-### 10.4. Bài học cho vận hành
+### 10.4. Operational Takeaways
 
-- Cấu hình rotation ở đúng driver.
-- Giám sát dung lượng Docker data root và ổ host/VM.
-- Gửi log quan trọng tới hệ thống tập trung theo chính sách truy cập/retention.
-- Đặt alert cho log volume tăng bất thường; tránh DEBUG quá nhiều trong production.
-- Đừng dùng `docker system prune -a --volumes` như cách “xử lý log đầy” khi chưa xác định volume/image nào chứa dữ liệu cần giữ.
-- Khi cần giữ bằng chứng sự cố, thu log/trace trước khi xóa container.
+- Configure rotation on the appropriate driver.
+- Monitor Docker data root and host/VM disk usage.
+- Ship important logs to centralized storage with access and retention policies.
+- Alert on abnormal log-volume spikes; avoid excessive DEBUG logging in production.
+- Never run `docker system prune -a --volumes` to "fix full logs" without verifying which volumes/images hold required data.
+- Preserve incident logs and traces before deleting failing containers.
 
-## 11. Structured logging: hữu ích hơn chuỗi tự do
+## 11. Structured Logging: Better Than Free-Form Text
 
-Một dòng JSON cho mỗi sự kiện giúp hệ thống log parse và lọc tốt hơn so với các chuỗi tùy ý.
+One JSON line per event enables reliable parsing and filtering compared to arbitrary strings.
 
 ~~~json
 {"time":"2026-11-30T10:00:00Z","level":"INFO","service":"api","version":"1.3.0","event":"http_request","request_id":"a1b2c3","path":"/healthz","status":200,"duration_ms":3}
 ~~~
 
-Bản ghi trên là ví dụ **hình thức**, không phải metric thực tế từ một dịch vụ đang chạy.
+This record is a **formal example**, not live metrics from a running service.
 
-### 11.1. Những trường hữu ích
+### 11.1. Useful Fields
 
-| Trường | Ý nghĩa | Điều cần tránh |
+| Field | Meaning | What to Avoid |
 |---|---|---|
-| `time`/`timestamp` | Thời điểm sự kiện, nên thống nhất UTC/ISO 8601 | Dùng nhiều timezone không ghi offset |
-| `level` | DEBUG, INFO, WARN, ERROR | Coi mọi dòng stderr đều chắc chắn ERROR |
-| `service`, `version` | Xác định ứng dụng/artifact | Phụ thuộc mỗi container name động |
-| `event` | Loại sự kiện ngắn, ổn định | Log thông báo tự do không thể lọc |
-| `request_id`/`trace_id` | Ghép sự kiện cùng request xuyên service | Tạo dữ liệu cá nhân không cần thiết trong ID |
-| `status`/`duration_ms` | Trạng thái và độ trễ | Ghi request body/raw token |
-| `dependency`/`error_code` | Phân loại lỗi | In credential, DB URL chứa password hoặc stack trace nhạy cảm |
+| `time`/`timestamp` | Event timestamp, ideally UTC/ISO 8601 | Mixing timezones without offsets |
+| `level` | DEBUG, INFO, WARN, ERROR | Assuming every stderr line is ERROR |
+| `service`, `version` | Identifies the application/artifact | Relying solely on dynamic container names |
+| `event` | Short, stable event identifier | Unfilterable free-form prose |
+| `request_id`/`trace_id` | Correlates events for a request across services | Embedding unnecessary personal data in IDs |
+| `status`/`duration_ms` | Outcome status and latency | Logging request bodies or raw tokens |
+| `dependency`/`error_code` | Error classification | Printing credentials, DB URLs with passwords, or sensitive stack traces |
 
-### 11.2. Một event nên là một record
+### 11.2. One Event Should Be One Record
 
-Với JSON Lines, mỗi sự kiện nên được in trong **một dòng** rồi newline; Docker logging driver dễ phân tách theo record. Stack trace nhiều dòng có thể được đóng gói vào một field string có escaping, hoặc dựa vào parsing/multiline handling của hệ thống log tập trung.
+With JSON Lines, each event should be printed on **a single line** followed by a newline so Docker's logging driver splits records cleanly. Multi-line stack traces can be encoded as an escaped string field or handled via multiline parsing in centralized log collectors.
 
-Không ghi 50.000 event DEBUG mỗi giây nếu không có lý do: log quá nhiều có thể tăng CPU/I/O, network egress, chi phí lưu trữ và làm mất những tín hiệu quan trọng khác do rotation.
+Avoid emitting 50,000 DEBUG events per second without reason: excessive logging increases CPU/I/O, network egress, and storage costs while rotating away critical signals.
 
-### 11.3. PII, token và dữ liệu nghiệp vụ
+### 11.3. PII, Tokens, and Business Data
 
-Không log:
+Do not log:
 
-- `Authorization`/cookie/session token.
-- Password, private key, database connection string chứa credential.
-- Số định danh cá nhân, thông tin tài chính hoặc payload người dùng không cần thiết.
-- Toàn bộ biến môi trường hoặc cấu hình đã merge từ nhiều file.
-- Query string có token bí mật.
+- `Authorization` headers, cookies, or session tokens.
+- Passwords, private keys, or database connection strings containing credentials.
+- National IDs, financial details, or unnecessary user payloads.
+- Full environment variable dumps or merged configuration files.
+- Query strings containing secret tokens.
 
-Nếu cần diagnostic context, dùng redaction và allowlist field. URL path `/login` có thể hữu ích, nhưng query `?token=...` không nên in nguyên văn. Với lỗi, cân nhắc stack trace/exception message có thể chứa giá trị nhạy cảm; bảo vệ kênh log và thời gian lưu giữ.
+When diagnostic context is needed, use redaction and field allowlists. Logging path `/login` is useful; logging `?token=...` verbatim is unsafe. For errors, check whether stack traces or exception messages contain sensitive values; protect log pipelines and enforce retention limits.
 
-## 12. Lab đầy đủ — Một image, cấu hình runtime và log stdout/stderr
+## 12. Full Lab — One Image, Runtime Config, and stdout/stderr Logs
 
-Lab sử dụng **Python thư viện chuẩn**, không có dependency ngoài và không cần database. Ta build **một image** có HTTP server, đưa `APP_ENV` và `LOG_LEVEL` từ `runtime.env`; đưa thông điệp mặc định từ file JSON **mount chỉ đọc**; rồi quan sát stdout (INFO) và stderr (ERROR) bằng Docker CLI/Compose.
+This lab uses the **Python standard library** with no external dependencies and no database. We build **one image** containing an HTTP server, inject `APP_ENV` and `LOG_LEVEL` from `runtime.env`, mount a default message from a **read-only** JSON file, and observe stdout (INFO) and stderr (ERROR) via Docker CLI/Compose.
 
-**Yêu cầu:** Docker Engine chạy Linux containers, Docker Compose plugin, có thể pull `python:3.12-slim` lần đầu; môi trường Bash/WSL/macOS hoặc PowerShell khi chạy lệnh Docker; một thư mục lab mới. Không chạy trên Docker context remote/production nếu không được phép. Các giá trị demo không chứa secret.
+**Requirements:** Docker Engine running Linux containers, Docker Compose plugin, ability to pull `python:3.12-slim` initially; Bash/WSL/macOS or PowerShell to run Docker commands; a fresh lab directory. Do not run against remote/production Docker contexts without authorization. Demo values contain no secrets.
 
-### 12.1. Cấu trúc
+### 12.1. Structure
 
 ~~~text
 config-logs-lab/
@@ -619,9 +619,9 @@ config-logs-lab/
     └── app.json
 ~~~
 
-Tên thư mục chỉ để tổ chức lab. Các lệnh bên dưới chạy từ **thư mục có `compose.yaml`**; tránh dùng tên image/service trùng với dự án khác trên cùng Engine.
+Directory names simply organize the lab. Run the commands below from the **directory containing `compose.yaml`**; avoid image or service names that collide with other projects on the same Engine.
 
-### 12.2. File `app.py` — HTTP server có cấu hình và structured logging
+### 12.2. File `app.py` — Configurable HTTP Server with Structured Logging
 
 ~~~python
 import json
@@ -694,12 +694,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-        # Chỉ log path, không log query string hoặc request body.
+        # Log only the path; never log query strings or request bodies.
         log("INFO", "http_request", path=path, status=status,
             request_id=request_id)
 
     def log_message(self, format, *args):
-        # Bỏ logging mặc định của HTTPServer lên stderr để tránh trùng.
+        # Suppress HTTPServer's default stderr logging to avoid duplicates.
         pass
 
 
@@ -726,20 +726,20 @@ worker.join()
 log("INFO", "shutdown_complete")
 ~~~
 
-**Giải thích thiết kế:**
+**Design notes:**
 
-- `APP_ENV`, `LOG_LEVEL`, `PORT` và `WELCOME_MESSAGE` là runtime env; mặc định không nhạy cảm.
-- `APP_SETTINGS_FILE` trỏ đến file cấu hình **bên ngoài image**. File JSON được đọc **một lần khi tiến trình khởi động**.
-- `WELCOME_MESSAGE` nếu được cấp qua env sẽ **ưu tiên** hơn `welcome_message` từ JSON, theo quy tắc **do ứng dụng tự đặt** — không phải quy tắc tự động của Docker.
-- `log(...)` ghi một JSON object mỗi dòng và `flush=True`, chọn stdout cho INFO/DEBUG và stderr cho WARN/ERROR.
-- Endpoint `/fail` cố tình trả HTTP 500 và ghi một sự kiện ERROR, để kiểm tra luồng stderr; không tạo lỗi dữ liệu thật.
-- `urlsplit(self.path).path` tránh đưa query string vào log, giảm rủi ro lộ token trên URL.
-- Signal handler đặt event; `server.shutdown()` được gọi từ **thread khác với thread chạy `serve_forever()`**, tránh deadlock. Ví dụ dùng HTTPServer đơn giản một request tại một thời điểm, không phải web framework production.
-- Đây là **ứng dụng lab**, chưa có authentication, TLS, concurrency/scaling thực tế, tracing hay secret backend.
+- `APP_ENV`, `LOG_LEVEL`, `PORT`, and `WELCOME_MESSAGE` are runtime env vars with non-sensitive defaults.
+- `APP_SETTINGS_FILE` points to an **external** config file outside the image. The JSON file is read **once at process startup**.
+- If `WELCOME_MESSAGE` is provided via env, it **takes precedence** over `welcome_message` in JSON—by **application-defined precedence**, not an automatic Docker rule.
+- `log(...)` prints one JSON object per line with `flush=True`, choosing stdout for INFO/DEBUG and stderr for WARN/ERROR.
+- `/fail` intentionally returns HTTP 500 and emits an ERROR event to test the stderr stream without corrupting data.
+- `urlsplit(self.path).path` strips query strings from logs, reducing token exposure via URLs.
+- The signal handler sets an event; `server.shutdown()` runs on a **different thread from `serve_forever()`** to avoid deadlocking. This uses a simple single-request-at-a-time `HTTPServer`, not a production web framework.
+- This is a **lab app** without authentication, TLS, production concurrency/scaling, tracing, or a secret backend.
 
-Nếu file cấu hình bắt buộc thiếu hoặc JSON sai, app sẽ fail-fast trước khi start HTTP server và Python có thể in traceback ra stderr. Trong hệ thống thực, nên log lỗi cấu hình với mã lỗi rõ ràng **nhưng không in nội dung secret**.
+If a required config file is missing or contains invalid JSON, the app fails fast before starting the HTTP server, and Python prints a traceback to stderr. In real systems, log configuration errors with clear codes **without printing secret contents**.
 
-### 12.3. Dockerfile — không chứa config production
+### 12.3. Dockerfile — No Production Config Embedded
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -755,15 +755,15 @@ STOPSIGNAL SIGTERM
 CMD ["python", "/app/app.py"]
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- `PYTHONUNBUFFERED=1` là default runtime không nhạy cảm, giúp log hiển thị sớm.
-- `COPY` chỉ đưa **mã ứng dụng** vào image. Không COPY `runtime.env` hay `config/app.json`.
-- `USER 10001:10001` chạy non-root, cổng 8080 không cần quyền bind cổng privileged.
-- `CMD` dùng exec form để Python nhận stop signal trực tiếp khi là process chính.
-- Không lưu token, password hoặc môi trường production trong layer/metadata.
+- `PYTHONUNBUFFERED=1` is a non-sensitive runtime default ensuring logs flush promptly.
+- `COPY` places only **application code** into the image—not `runtime.env` or `config/app.json`.
+- `USER 10001:10001` runs non-root; port 8080 needs no privileged binding rights.
+- `CMD` uses exec form so Python receives stop signals directly as the main process.
+- No tokens, passwords, or production environments are stored in layers or metadata.
 
-### 12.4. `.dockerignore` — loại cấu hình khỏi build context
+### 12.4. `.dockerignore` — Keep Config Out of the Build Context
 
 ~~~text
 .git/
@@ -776,9 +776,9 @@ __pycache__/
 secrets/
 ~~~
 
-`.dockerignore` giảm các file không cần thiết gửi vào build context và tránh copy nhầm dữ liệu nhạy cảm khi Dockerfile được mở rộng. Nó **không tự là cơ chế bảo mật duy nhất**: người build vẫn phải kiểm tra Dockerfile, build args, secret mounts và quyền registry.
+`.dockerignore` reduces unnecessary files sent to the build context and prevents accidentally copying sensitive files if the Dockerfile expands. It is **not a standalone security boundary**: builders must still audit Dockerfiles, build args, secret mounts, and registry permissions.
 
-### 12.5. File `runtime.env` và JSON config
+### 12.5. `runtime.env` and JSON Config Files
 
 `runtime.env`:
 
@@ -796,9 +796,9 @@ PORT=8080
 }
 ~~~
 
-Không có password/token thật trong hai file. Lab cố ý đặt thông điệp trong JSON file ngoài image để chứng minh cùng image có thể nhận **file cấu hình khác** mà không rebuild.
+Neither file holds real passwords or tokens. The lab deliberately puts the message in an external JSON file to demonstrate that the same image can accept **different config files** without rebuilding.
 
-### 12.6. `compose.yaml` — cấp env, readonly config và logging driver
+### 12.6. `compose.yaml` — Providing Env, Read-Only Config, and Logging Driver
 
 ~~~yaml
 services:
@@ -829,19 +829,19 @@ services:
         max-file: "3"
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- `env_file` cung cấp `APP_ENV`, `LOG_LEVEL`, `PORT` vào **container**.
-- `environment.APP_SETTINGS_FILE` chỉ định nơi app đọc config JSON đã mount.
-- `volumes.type=bind` với `read_only: true` gắn đúng một file host có thật; `bind.create_host_path: false` yêu cầu không tự tạo source khi thiếu trên phiên bản Compose hỗ trợ.
-- `ports` chỉ mở web demo trên **IPv4 loopback host**, không định công khai Internet.
-- `logging.driver: local` và rotation minh họa cách giới hạn dung lượng local logs.
-- `init: true` thêm init tối thiểu để forward signal/reap child theo cơ chế Compose/Docker; Python vẫn có handler SIGTERM riêng.
-- Không có named volume vì bài tập không cần lưu dữ liệu ứng dụng.
+- `env_file` injects `APP_ENV`, `LOG_LEVEL`, and `PORT` into the **container**.
+- `environment.APP_SETTINGS_FILE` tells the app where to read the mounted JSON config.
+- `volumes` with `type: bind` and `read_only: true` mounts a real host file; `bind.create_host_path: false` prevents creating a directory if the file is missing on supported Compose versions.
+- `ports` binds the demo web service strictly to **host IPv4 loopback**, not the public Internet.
+- `logging.driver: local` with rotation demonstrates capping local log storage.
+- `init: true` adds minimal init for signal forwarding/reaping per Compose/Docker mechanics; Python still defines its own `SIGTERM` handler.
+- No named volume is needed because this exercise stores no application state.
 
-### 12.7. Build và chạy
+### 12.7. Build and Run
 
-Trong thư mục `config-logs-lab`:
+Inside `config-logs-lab`:
 
 ~~~bash
 docker compose config --quiet
@@ -851,7 +851,7 @@ docker compose ps
 docker compose logs --tail 30 api
 ~~~
 
-Sau đó thử trên Bash/macOS/WSL:
+Then test on Bash/macOS/WSL:
 
 ~~~bash
 curl -i http://127.0.0.1:18082/healthz
@@ -859,9 +859,9 @@ curl -i http://127.0.0.1:18082/
 curl -i http://127.0.0.1:18082/fail
 ~~~
 
-Trên Windows PowerShell, có thể dùng `curl.exe` để tránh alias khác nhau. Request `/fail` **được thiết kế trả HTTP 500**; đó là test log error, không phải sự cố của lab.
+On Windows PowerShell, use `curl.exe` to avoid PowerShell's `curl` alias differences. Requesting `/fail` is **designed to return HTTP 500** as an error-log test, not a lab malfunction.
 
-Kỳ vọng:
+Expected results:
 
 ~~~text
 GET /healthz  → HTTP 200, {"status":"ok"}
@@ -869,25 +869,25 @@ GET /         → HTTP 200, {"message":"hello-from-external-config","environment
 GET /fail     → HTTP 500, {"error":"simulated_failure"}
 ~~~
 
-Nội dung trên là mô tả kết quả, không phải raw output chính xác của `curl -i`.
+These summarize expected responses, not exact raw `curl -i` output.
 
-### 12.8. Xem stdout/stderr qua Docker
+### 12.8. Inspect stdout/stderr Through Docker
 
 ~~~bash
 docker compose logs --tail 50 api
 docker compose logs --follow --tail 20 api
 ~~~
 
-Trong terminal khác gọi lại `/` và `/fail`. Bạn sẽ thấy các event JSON:
+In another terminal, call `/` and `/fail` again. You will see JSON events:
 
 ~~~json
 {"time":"2026-11-30T10:00:00+00:00","level":"INFO","event":"http_request","app_env":"staging","path":"/","status":200,"request_id":"example123"}
 {"time":"2026-11-30T10:00:01+00:00","level":"ERROR","event":"simulated_failure","app_env":"staging","request_id":"example456"}
 ~~~
 
-Đây là **sample rút gọn**; thực tế timestamp/request ID thay đổi, Compose có thể thêm prefix, và event ERROR sẽ có thêm record INFO cho request HTTP 500 nếu mức log cho phép.
+These are **abbreviated samples**; real timestamps and request IDs will differ, Compose may prepend service prefixes, and `/fail` also emits an INFO `http_request` record for HTTP 500 if log level permits.
 
-Để xác định chính xác logging driver của container:
+To verify the container's exact logging driver:
 
 ~~~bash
 docker compose ps -q api
@@ -895,15 +895,15 @@ docker inspect CONTAINER_ID \
   --format 'driver={{.HostConfig.LogConfig.Type}} config={{json .HostConfig.LogConfig.Config}}'
 ~~~
 
-Thay `CONTAINER_ID` bằng ID in bởi lệnh `docker compose ps -q api`. Dự kiến driver của lab là `local` và các tùy chọn rotation đã cấu hình. Docker stdout/stderr không yêu cầu ứng dụng tự tạo `/app/logs/*.log`.
+Replace `CONTAINER_ID` with the ID printed by `docker compose ps -q api`. The lab driver should be `local` with the configured rotation options. Docker stdout/stderr collection removes the need for the app to create `/app/logs/*.log`.
 
-## 13. Lab biến thể A — Cùng image, đổi runtime env không build lại
+## 13. Lab Variant A — Same Image, Change Runtime Env Without Rebuilding
 
-Mục đích là chứng minh **đổi cấu hình không cần sửa image**, nhưng container thường phải **được recreate** để nhận environment mới.
+This demonstrates **changing configuration without modifying the image**, while showing that containers usually must be **recreated** to pick up new environment variables.
 
-### 13.1. Sửa `runtime.env`
+### 13.1. Edit `runtime.env`
 
-Đổi:
+Update to:
 
 ~~~dotenv
 APP_ENV=production-like
@@ -912,9 +912,9 @@ PORT=8080
 WELCOME_MESSAGE=hello-from-env-override
 ~~~
 
-Đây chỉ là nhãn mô phỏng production; không có credential hoặc điều kiện production thật.
+This label merely simulates production; there are no real credentials or production conditions.
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose config
@@ -922,11 +922,11 @@ docker compose restart api
 curl -fsS http://127.0.0.1:18082/
 ~~~
 
-**Điểm cần quan sát:** `docker compose restart` sử dụng container hiện tại với environment đã được chốt khi tạo. Vì vậy app sau restart có thể vẫn thấy `APP_ENV=staging` và thông điệp từ JSON, dù file env đã đổi.
+**What to observe:** `docker compose restart` reuses the existing container with the environment frozen at creation time. After restart, the app can still report `APP_ENV=staging` and the JSON message even though the env file changed.
 
-Nếu bạn chỉ sửa `runtime.env` rồi gọi `restart`, không được mặc định env mới được áp dụng. Đây là khác biệt giữa **file nguồn của Compose** và **biến môi trường trong container object**.
+Editing `runtime.env` and calling `restart` does not automatically apply new environment variables. This illustrates the difference between **Compose source files** and **environment variables inside the container object**.
 
-### 13.2. Áp dụng qua recreate, không build
+### 13.2. Apply via Recreate Without Rebuilding
 
 ~~~bash
 docker compose up -d --no-build api
@@ -935,32 +935,32 @@ curl -fsS http://127.0.0.1:18082/
 docker compose logs --tail 30 api
 ~~~
 
-Trong Compose hiện đại, nếu giá trị environment của service đã resolve thay đổi, `up` có thể recreate để áp dụng. Dự kiến:
+In modern Compose, when resolved service environment values change, `up` recreates the container to apply them. Expected response:
 
 ~~~json
 {"message":"hello-from-env-override","environment":"production-like"}
 ~~~
 
-Image `config-logs-lab:1.0` **không đổi** vì không sửa app.py hoặc Dockerfile và dùng `--no-build`; container ID có thể đổi vì service config/env khác.
+Image `config-logs-lab:1.0` **does not change** because neither `app.py` nor `Dockerfile` changed and `--no-build` was passed; the container ID changes because the service config/env changed.
 
-Nếu không thấy thay đổi, kiểm tra:
+If no change appears, verify:
 
-- File `runtime.env` đã lưu đúng chỗ chưa?
-- Compose đang dùng đúng project/context chưa?
-- Có `environment` hoặc biến shell ghi đè key không?
-- `docker compose config` cho thấy giá trị gì (tránh in secret)?
-- Có `--no-recreate` đang áp dụng không?
-- Container có thực sự được recreate không?
+- Was `runtime.env` saved in the right directory?
+- Is Compose targeting the right project and context?
+- Does `environment` or a shell variable override the key?
+- What does `docker compose config` show (avoid printing secrets)?
+- Was `--no-recreate` passed?
+- Was the container actually recreated?
 
-### 13.3. Trở lại cơ chế ưu tiên file JSON
+### 13.3. Reverting to JSON File Precedence
 
-Nếu xóa dòng `WELCOME_MESSAGE` khỏi `runtime.env` rồi chạy `docker compose up -d --no-build api` để áp dụng, app lại dùng `welcome_message` từ file JSON. **Đó là quy tắc ưu tiên do code app định nghĩa**, không phải Docker tự quyết định “file luôn thấp hơn env” ở mọi ứng dụng.
+Remove the `WELCOME_MESSAGE` line from `runtime.env` and run `docker compose up -d --no-build api`; the app falls back to `welcome_message` from the JSON file. **That precedence is implemented by the application code**, not enforced automatically by Docker across all apps.
 
-## 14. Lab biến thể B — Sửa file config mount và cách app reload
+## 14. Lab Variant B — Editing the Mounted Config File and App Reloading
 
-### 14.1. Sửa JSON bên ngoài image
+### 14.1. Edit JSON Outside the Image
 
-Trong `config/app.json`, đổi thành:
+In `config/app.json`, change to:
 
 ~~~json
 {
@@ -968,78 +968,78 @@ Trong `config/app.json`, đổi thành:
 }
 ~~~
 
-Đảm bảo `WELCOME_MESSAGE` đã được gỡ khỏi `runtime.env` ở mục 13.3, vì nếu env còn tồn tại thì code sẽ tiếp tục dùng env override.
+Ensure `WELCOME_MESSAGE` was removed from `runtime.env` in Section 13.3, otherwise the env override still wins.
 
-Lúc này, app lab **đọc JSON một lần lúc startup**, nên request HTTP tới instance đang chạy có thể vẫn trả thông điệp cũ. Compose cũng không nhất thiết recreate chỉ vì **nội dung file bind mount** đổi.
+Because the lab app **reads JSON once at startup**, requests to the running container still return the old message. Compose also does not recreate containers merely because **bind-mounted file contents** changed.
 
-### 14.2. Dùng restart để app đọc lại file
+### 14.2. Restart to Make the App Re-Read the File
 
 ~~~bash
 docker compose restart api
 curl -fsS http://127.0.0.1:18082/
 ~~~
 
-Khi restart, process Python mới đọc file JSON ở path đã mount. Nếu file hiện tại thực sự nhìn thấy trong container, kết quả sẽ là:
+On restart, the fresh Python process reads the mounted JSON file. Assuming the updated file is visible inside the container, the response is:
 
 ~~~json
 {"message":"hello-from-config-v2","environment":"production-like"}
 ~~~
 
-**Vì sao khác với env_file?** Environment đã được Docker ghi nhận trong container lúc tạo; thay file env source trên host **không sửa environment của container đã có**. Trong khi đó, file bind mount **nằm ngoài image/container writable layer** và process có thể đọc nội dung của nó khi khởi động lại.
+**Why is this different from `env_file`?** Environment variables are recorded in the container object at creation time; editing the host env source file **does not mutate an existing container's environment**. By contrast, a bind-mounted file **lives outside the image and writable layer**, so the process can read its updated contents upon restart.
 
-### 14.3. Lưu ý file-level bind mount và atomic replace
+### 14.3. Note on Single-File Bind Mounts and Atomic Replacement
 
-Nếu editor/automation cập nhật `config/app.json` bằng cách ghi một file mới rồi **đổi tên thay thế (atomic rename)**, một file bind mount trực tiếp có thể vẫn tham chiếu inode cũ. Khi đó ngay cả restart cùng container vẫn có thể đọc nội dung cũ.
+If an editor or automation tool updates `config/app.json` by writing a new file and performing an **atomic rename**, a single-file bind mount can keep pointing to the old inode. Even restarting the same container may still read the old content.
 
-Để giảm rủi ro với hot reload, cân nhắc:
+To reduce hot-reload surprises, consider:
 
-- Mount **cả thư mục** `./config:/run/config:ro` rồi app mở lại path trong thư mục.
-- Cập nhật file theo cơ chế phù hợp, kiểm tra atomicity và reader behavior.
-- Hoặc recreate container với mount mới khi cần bảo đảm thay đổi được áp dụng.
+- Mounting the **parent directory** (`./config:/run/config:ro`) and having the app reopen the path inside that directory.
+- Updating the file appropriately while verifying atomicity and reader behavior.
+- Recreating the container with the updated mount when changes must apply reliably.
 
-Không tuyên bố mọi file mount đều live-update giống nhau trên Linux, Docker Desktop VM/WSL, remote Engine và các filesystem.
+Never claim every file mount live-updates identically across native Linux, Docker Desktop VM/WSL, remote Engines, and different filesystems.
 
-### 14.4. Cấu hình không hợp lệ phải fail-fast
+### 14.4. Invalid Configuration Must Fail Fast
 
-Thử trong **bản lab riêng** (không production) sửa file JSON thành chuỗi sai cú pháp rồi restart. App sẽ thất bại lúc `json.load`, có thể in traceback ra stderr và container dừng. Kiểm tra:
+In your **isolated lab** (never production), break the JSON syntax in `config/app.json` and restart. The app will fail during `json.load`, print a traceback to stderr, and stop. Inspect:
 
 ~~~bash
 docker compose ps -a
 docker compose logs --tail 50 api
 ~~~
 
-Sau khi xem lỗi, khôi phục JSON hợp lệ rồi `docker compose up -d api`. Điều này cho thấy **có logs stderr** giúp nhận diện lỗi config sớm; nhưng không nên in nội dung secret trong exception.
+After reviewing the error, restore valid JSON and run `docker compose up -d api`. This shows how **stderr logs** surface config mistakes early—just ensure exceptions never print secret contents.
 
-## 15. Lab biến thể C — Lỗi và debug logs không được làm lộ secret
+## 15. Lab Variant C — Errors and Debug Logs Without Leaking Secrets
 
-### 15.1. Phân biệt log level
+### 15.1. Distinguishing Log Levels
 
-Code lab chỉ hiển thị sự kiện có level không thấp hơn `LOG_LEVEL`; hiện tại sự kiện startup/request là INFO, error mô phỏng là ERROR.
+The lab code logs events at or above `LOG_LEVEL`; startup/requests are INFO and simulated errors are ERROR.
 
-- `LOG_LEVEL=INFO`: in INFO, WARN, ERROR.
-- `LOG_LEVEL=WARN`: không in INFO trong logger của app, vẫn in ERROR.
-- `LOG_LEVEL=DEBUG`: cho phép DEBUG nếu code có sự kiện DEBUG.
-- Nếu set level không được hỗ trợ, app lab fallback INFO; hệ thống production nên **validate và fail-fast** với giá trị lạ để tránh lỗi cấu hình âm thầm.
+- `LOG_LEVEL=INFO`: prints INFO, WARN, ERROR.
+- `LOG_LEVEL=WARN`: omits app INFO logs, still prints ERROR.
+- `LOG_LEVEL=DEBUG`: allows DEBUG if emitted by code.
+- On an unsupported level, the lab app falls back to INFO; production systems should **validate and fail fast** on unknown values to avoid silent misconfiguration.
 
-Không dùng “chuyển DEBUG rồi in toàn bộ headers/body/config” như cách chẩn đoán mặc định. Nếu hệ thống cần debug, nên chọn log field allowlist và redaction.
+Never adopt "turn on DEBUG and dump all headers/bodies/configs" as a default troubleshooting step. When debugging is needed, use field allowlists and redaction.
 
-### 15.2. Error event ở stderr có thể vẫn xuất hiện qua `docker logs`
+### 15.2. Error Events on stderr Still Appear in `docker logs`
 
-Vì Docker logging driver thường thu thập **cả stdout và stderr**, một lệnh `docker compose logs api` có thể hiển thị cùng lúc startup INFO và simulated failure ERROR. Nó không nhất thiết phân biệt bằng màu hay level field ở mọi driver.
+Because Docker logging drivers usually collect **both stdout and stderr**, `docker compose logs api` displays startup INFO and simulated ERROR events together without necessarily distinguishing streams by color or level fields across all drivers.
 
-Nếu bạn cần chia routing/alert theo stream, hãy kiểm tra format của logging backend để biết có trường stream metadata hay không. Dòng JSON của app đã có trường `level`, thuận tiện cho lọc phân tích.
+If you need routing or alerting by stream, verify whether your logging backend preserves stream metadata. Emitting an explicit `level` field in JSON makes filtering reliable.
 
-### 15.3. Thêm request ID để truy vấn
+### 15.3. Request IDs for Traceability
 
-App tạo `request_id` mới cho mỗi request demo. Trong microservice thật, request ID/trace ID nên **được propagate** từ ingress/tracing context theo chuẩn đã chọn, không tạo rời rạc tại mọi service nếu mục tiêu là liên kết chuỗi sự kiện.
+The demo generates a new `request_id` per request. In real microservices, request/trace IDs should **propagate** from ingress/tracing context per your chosen standard rather than being generated independently at every hop when end-to-end correlation is needed.
 
-Log cần phục vụ chẩn đoán nhưng không nên chứa URL query/body nhạy cảm. Nếu đã lộ token qua logs, không chỉ xóa log local: phải thực hiện rotate credential và xử lý bản sao ở log backend, backup, alert/export theo policy.
+Logs aid diagnostics without needing sensitive query strings or bodies. If a token leaks into logs, deleting local logs is insufficient: rotate the credential and handle copies in centralized backends, backups, alerts, and exports per policy.
 
-## 16. Thay logging driver/config cần recreate phù hợp
+## 16. Changing Logging Driver/Config Requires Recreating the Container
 
-Sửa `logging.driver` hoặc `logging.options` trong Compose là thay đổi **cấu hình tạo container**, không phải một lệnh yêu cầu ứng dụng tự đổi log sink.
+Editing `logging.driver` or `logging.options` in Compose alters **container creation configuration**, not a live instruction asking the app to switch log sinks.
 
-Ví dụ chuyển từ:
+For example, changing from:
 
 ~~~yaml
 logging:
@@ -1049,21 +1049,21 @@ logging:
     max-file: "3"
 ~~~
 
-sang cấu hình logging khác phải được áp dụng qua Compose `up` để tạo container theo cấu hình mới khi cần. Không mặc định `docker compose restart` là đủ để đổi driver đã gắn với container cũ.
+to another logging configuration must be applied via Compose `up` so the container is recreated with the new config. Do not assume `docker compose restart` updates the driver attached to an existing container.
 
-### 16.1. Log driver có thể bị policy ở daemon/host chi phối
+### 16.1. Daemon/Host Policies Can Govern Log Drivers
 
-- Docker daemon có logging driver mặc định và tùy chọn mặc định.
-- Compose service có thể override theo policy hỗ trợ của Engine.
-- Docker Desktop thường chạy Engine trong Linux VM/WSL; quyền/config có thể bị tổ chức quản lý.
-- Một số remote logging drivers không bảo đảm `docker logs` đọc lại được mọi sự kiện, hoặc phụ thuộc cache.
-- Khi logging backend không sẵn sàng, cần hiểu chiến lược blocking/non-blocking, drop, buffering và ảnh hưởng đến ứng dụng theo driver.
+- The Docker daemon sets a default logging driver and default options.
+- Compose services can override them where permitted by Engine policy.
+- Docker Desktop runs the Engine in a Linux VM/WSL whose settings/permissions may be centrally managed.
+- Some remote logging drivers do not guarantee full `docker logs` readback, or depend on dual-logging caches.
+- When a remote backend is unreachable, understand the driver's blocking/non-blocking behavior, dropping, buffering, and application impact.
 
-**Tránh sửa file `daemon.json` trên máy production trong bài lab.** Việc thay logging driver ở daemon có thể yêu cầu restart và ảnh hưởng nhiều container; chỉ người vận hành được phân quyền nên thực hiện theo kế hoạch.
+**Avoid editing `daemon.json` on production hosts during this lab.** Changing daemon-wide logging defaults can require a daemon restart affecting many containers and should be planned by authorized operators.
 
-### 16.2. Đo hiệu quả logging trên host
+### 16.2. Measuring Logging Footprint on the Host
 
-Trên Docker Engine có thể xem:
+On Docker Engine you can check:
 
 ~~~bash
 docker info --format 'default={{.LoggingDriver}}'
@@ -1072,20 +1072,20 @@ docker compose logs --tail 20 api
 docker system df
 ~~~
 
-Không dùng `docker system df` như một công cụ duy nhất để tính dung lượng mọi log driver: có logging backend lưu ở ngoài Engine và các báo cáo storage có phạm vi khác. Kết hợp số liệu host filesystem, Docker data root và backend log tập trung.
+Do not rely on `docker system df` alone to account for all log drivers: remote backends store data outside the Engine, and storage reports vary in scope. Combine host filesystem metrics, Docker data root usage, and centralized backend metrics.
 
-## 17. Ứng dụng Java: mô hình runtime config và console logs
+## 17. Java Applications: Runtime Config and Console Logs Pattern
 
-Một case thường gặp trong dự án Java:
+A common Java project workflow:
 
-- Build CI tạo file `api.jar` một lần bằng Maven/Gradle.
-- Dockerfile đóng gói JAR trong JRE image và chạy bằng exec-form.
-- Compose cấp `SPRING_PROFILES_ACTIVE`, URL database không nhạy cảm và secrets qua cơ chế phù hợp.
-- Spring/Logback cấu hình ConsoleAppender hoặc mặc định console logging.
-- Khi image được deploy lên staging và production, **digest image không đổi**, còn runtime inputs khác.
-- Logging driver của Docker thu thập stdout/stderr, shipper đẩy log vào backend tập trung.
+- CI builds `api.jar` once using Maven/Gradle.
+- A Dockerfile packages the JAR into a JRE image using exec form.
+- Compose injects `SPRING_PROFILES_ACTIVE`, non-sensitive database URLs, and secrets via an approved mechanism.
+- Spring/Logback uses `ConsoleAppender` or default console logging.
+- When deploying the image to staging and production, the **image digest stays identical** while runtime inputs vary.
+- Docker's logging driver captures stdout/stderr and a shipper forwards logs to centralized storage.
 
-### 17.1. Dockerfile mẫu runtime Java
+### 17.1. Sample Java Runtime Dockerfile
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -1101,14 +1101,14 @@ STOPSIGNAL SIGTERM
 CMD ["java", "-jar", "/app/api.jar"]
 ~~~
 
-Giải thích:
+Explanation:
 
-- `JAVA_TOOL_OPTIONS` là default **không chứa bí mật**, cần được đánh giá theo cgroup memory limit/heap/native memory của dịch vụ.
-- Không cấu hình URL database hoặc password trong Dockerfile.
-- Signal SIGTERM giúp JVM/framework có cơ hội chạy shutdown hooks; application phải thật sự hỗ trợ graceful shutdown.
-- Dùng runtime image được cập nhật và pin version/digest theo policy supply chain.
+- `JAVA_TOOL_OPTIONS` is a **non-secret** default tuned against the service's cgroup memory limit, heap, and native memory.
+- No database URL or password is set in the Dockerfile.
+- `SIGTERM` allows JVM/framework shutdown hooks to run; the application must actually implement graceful shutdown.
+- Use updated runtime images and pin versions/digests per supply-chain policy.
 
-### 17.2. Compose cấp cấu hình Java API
+### 17.2. Compose Supplying Configuration to the Java API
 
 ~~~yaml
 services:
@@ -1137,133 +1137,133 @@ networks:
   backend:
 ~~~
 
-Đây là **sơ đồ Compose để minh họa**, chưa đủ cho ứng dụng Java cụ thể: app cần cấu hình datasource thực tế, cách đọc secret và service `database` có thật nếu dùng tên DNS như trên. Không mặc định mọi framework Spring Boot tự hiểu `DB_HOST` hoặc file `/run/secrets/db_password` nếu chưa cấu hình property/source tương ứng.
+This is an **illustrative Compose diagram**, incomplete for a specific Java app: the app still needs real datasource configuration, secret file loading, and an actual `database` service if using that DNS name. Do not assume every Spring Boot setup automatically recognizes `DB_HOST` or `/run/secrets/db_password` without configuring matching properties/sources.
 
-**Điểm cốt lõi:** cùng một image có thể được cấu hình lại qua Compose khi tạo container mới, và log vẫn đi qua stdout/stderr mà không cần ghi file tùy ý trong image.
+**Core takeaway:** the same image can be reconfigured via Compose whenever containers are created, and logs flow cleanly through stdout/stderr without writing arbitrary files inside the image.
 
-## 18. Chẩn đoán: nguyên nhân khi app “không đọc config” hoặc “không có logs”
+## 18. Diagnosing Why an App "Ignores Config" or "Has No Logs"
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Thay file `.env` nhưng container vẫn config cũ | `.env` là nguồn interpolation, `restart` không recreate environment | `docker compose config`, `up` áp dụng thay đổi |
-| Biến trong `.env` không xuất hiện trong container | Chưa khai báo `environment`/`env_file` | Tách interpolation với runtime env |
-| `environment` đang là chuỗi rỗng | Key override `env_file` hoặc interpolation biến thiếu | Validate required và giá trị cuối, không in secrets |
-| Config file lỗi `No such file` | Bind source chưa tồn tại, Docker context remote hoặc target sai | Kiểm tra source trên Engine host, mount type và path |
-| File `app.json` bị tạo thành directory | `-v` tự tạo host path thiếu thành directory | Preflight regular file và `--mount type=bind` |
-| Container không đọc được config readonly | UID/GID/mode/SELinux hoặc mount target sai | Xác minh quyền host/container, không dùng privileged |
-| Sửa file host mà app vẫn thấy giá trị cũ | App chỉ đọc startup hoặc file bind mount tham chiếu inode cũ | Restart/recreate có kiểm soát, mount directory, reload |
-| Bind mount làm mất file trong image | Mount che nội dung image ở cùng target | `docker inspect .Mounts`, chỉnh target riêng |
-| Container chạy nhưng `docker logs` trống | App ghi file nội bộ, redirect stream hoặc chưa flush | Kiểm tra stdout/stderr, CMD/ENTRYPOINT, buffering |
-| Docker logs chỉ có vài dòng gần đây | Rotation/retention đã xoay, container recreate | Xem logging driver, log backend, container ID |
-| Error log không thấy trong output | Log framework chỉ ghi vào file/không có ConsoleAppender | Cấu hình console, đúng log level và driver |
-| Python log chỉ xuất hiện khi exit | stdout bị buffer | `python -u`, `PYTHONUNBUFFERED=1` hoặc flush |
-| `docker logs` báo không hỗ trợ đọc | Driver remote/config readback khác nhau | Kiểm tra `LogConfig.Type` và log collector phù hợp |
-| Log tăng nhanh, disk gần đầy | Debug spam, thiếu log rotation hoặc backend lỗi | Giảm level, rotation/retention, giám sát storage |
-| Log có password/token | Debug quá rộng, in env/URL/query/headers | Redact và rotate secret, xử lý log copies |
-| Build image mới nhưng config không đổi | Runtime env/mount của container không đổi hoặc chưa recreate | Kiểm tra source runtime, `docker compose config` |
-| Container OOM khi log quá nhiều | Bản ghi lớn/buffer/sidecar/đọc log không phù hợp hoặc workload thiếu RAM | `docker stats`, cgroup memory, logging throughput |
-| Healthcheck pass nhưng app lỗi | Probe quá nông, không kiểm tra dependency thiết yếu | Thiết kế readiness, smoke test và metrics |
-| Image chạy ở dev nhưng prod fail | Thiếu config/secret hoặc đường dẫn/permission khác | Fail-fast, deployment validation, logs an toàn |
+| `.env` changed, container keeps old config | `.env` drives interpolation; `restart` does not recreate env | `docker compose config`, apply changes with `up` |
+| Variable in `.env` missing inside container | Not listed in `environment`/`env_file` | Separate interpolation from runtime env |
+| `environment` resolves to empty string | Key overrides `env_file` or interpolation var unset | Validate required vars and resolved values (without printing secrets) |
+| Config file error `No such file` | Bind source missing, remote Docker context, or wrong target | Check source on Engine host, mount type, and paths |
+| `app.json` created as a directory | `-v` auto-created a directory for a missing host path | Preflight regular file and use `--mount type=bind` |
+| Container cannot read `readonly` config | UID/GID/mode/SELinux issue or wrong mount target | Verify host/container permissions; do not use `--privileged` |
+| Host file edited, app still sees old value | App reads only at startup or file bind mount tracks old inode | Controlled restart/recreate, mount parent directory, reload |
+| Bind mount hides files inside image | Mount overlays image contents at the same target | `docker inspect .Mounts`, adjust mount target |
+| Container running, `docker logs` empty | App writes to an internal file, redirects streams, or buffers output | Check stdout/stderr, `CMD`/`ENTRYPOINT`, buffering |
+| `docker logs` shows only recent lines | Rotation pruned older files or container was recreated | Check logging driver, log backend, container ID |
+| Error logs missing from output | Framework logs only to file or lacks `ConsoleAppender` | Configure console appender, log level, and driver |
+| Python logs appear only on exit | stdout is buffered | Use `python -u`, `PYTHONUNBUFFERED=1`, or explicit flush |
+| `docker logs` reports unsupported read | Remote driver/config readback varies | Check `LogConfig.Type` and the appropriate log collector |
+| Logs grow rapidly, disk nearly full | Debug spam, missing rotation, or backend stall | Lower level, configure rotation/retention, monitor storage |
+| Logs contain passwords/tokens | Overbroad debug logging of env/URL/query/headers | Redact and rotate secrets; clean up log copies |
+| Built new image, config unchanged | Container runtime env/mounts unchanged or not recreated | Inspect runtime sources and `docker compose config` |
+| Container OOM under heavy logging | Huge records/buffers/sidecars or insufficient workload RAM | `docker stats`, cgroup memory, logging throughput |
+| Healthcheck passes while app fails | Probe is too shallow and ignores vital dependencies | Add readiness checks, smoke tests, and metrics |
+| Image works in dev, fails in prod | Missing config/secrets or differing paths/permissions | Fail fast, validate deployments, log safely |
 
-### 18.1. Trình tự kiểm tra khi config sai
+### 18.1. Checklist When Configuration Looks Wrong
 
-1. Đang dùng đúng `docker context show`, Compose project và file `-f` không?
-2. Image/container ID là phiên bản nào?
-3. `docker compose config` đã resolve env/volume đúng chưa (ẩn secrets trước khi chia sẻ)?
-4. Biến có đang bị shell/`environment`/`env_file` ghi đè không?
-5. Host source của file config có tồn tại đúng loại và quyền tại Engine host không?
-6. Container có mount đúng path, đúng read-only không? Xem `docker inspect ... .Mounts`.
-7. App đọc env/file ở startup hay dynamic reload?
-8. Thay đổi đã được áp dụng qua recreate/restart đúng cơ chế chưa?
-9. Có lỗi parse config/permission trong stderr không?
-10. Sau fix, healthcheck và nghiệp vụ có thực sự hoạt động không?
+1. Are you using the intended `docker context show`, Compose project, and `-f` files?
+2. Which image and container IDs are actually running?
+3. Did `docker compose config` resolve env vars and volumes properly (strip secrets before sharing)?
+4. Is a variable overridden by shell env, `environment`, or `env_file`?
+5. Does the host config file exist with the right type and permissions on the Engine host?
+6. Is the container mounting the exact target path as read-only? Check `docker inspect ... .Mounts`.
+7. Does the app read env/files only at startup or dynamically?
+8. Were changes applied via recreate/restart as required?
+9. Are there config parse or permission errors in stderr?
+10. After fixing, do healthchecks and business requests actually succeed?
 
-### 18.2. Trình tự kiểm tra khi logs thiếu
+### 18.2. Checklist When Logs Are Missing
 
-1. App có thật sự ghi tới stdout/stderr không? Hay chỉ ghi file?
-2. Process có chạy foreground/exec-form, output stream được nối với container không?
-3. Có buffering (Python, runtime, framework) hoặc async logging chưa flush không?
-4. Docker logging driver của **container thực tế** là gì?
-5. `docker logs` và `docker compose logs` có hỗ trợ driver/config đang dùng không?
-6. Container ID đã bị recreate/xóa chưa? Có đang xem log của bản cũ không?
-7. Rotation/retention đã xóa bản ghi cũ chưa?
-8. Collector hoặc backend remote có nhận/ghi log bình thường không?
-9. Error có bị log-level filter chặn hoặc framework đưa sang sink khác không?
-10. Quyền xem logs/tài liệu audit có phù hợp chính sách bảo mật không?
+1. Is the app genuinely writing to stdout/stderr rather than a file?
+2. Is the process running in foreground/exec form with streams attached?
+3. Is output buffered (Python, runtime, framework) or awaiting async logger flush?
+4. What Docker logging driver is attached to the **actual container**?
+5. Do `docker logs` and `docker compose logs` support readback for that driver/config?
+6. Was the container recreated or removed, leaving you inspecting an old ID?
+7. Did rotation or retention already discard older segments?
+8. Is the collector or remote backend accepting and storing logs normally?
+9. Are errors filtered out by `LOG_LEVEL` or routed to a different sink?
+10. Do log access and audit artifacts conform to security policy?
 
-## 19. Quy trình release có cấu hình tách biệt và logging an toàn
+## 19. Release Workflow with Externalized Config and Safe Logging
 
-### 19.1. Các bước đề xuất
+### 19.1. Recommended Steps
 
-1. **Build/test** source và Dockerfile trong CI, kiểm tra dependency lockfile và scan image.
-2. **Định danh artifact** bằng tag version và digest, lưu SBOM/provenance khi áp dụng.
-3. **Không build lại theo môi trường** chỉ để đổi URL, feature flag, log level hoặc credential.
-4. **Cấp env/config/secrets** từ nguồn được quản lý đúng môi trường; kiểm tra các biến bắt buộc.
-5. **Kiểm tra Compose model** đúng project/context/profile trước khi deploy, không tiết lộ secrets ra log.
-6. **Triển khai/recreate có kiểm soát** để nhận env mới; với file mount, xác định cách app reload.
-7. **Kiểm tra health/readiness** và các request nghiệp vụ, không chỉ `container running`.
-8. **Kiểm tra log streams**: startup INFO, lỗi ERROR, request ID, timestamp và log redaction.
-9. **Đặt rotation và retention**, chuyển log quan trọng tới backend tập trung.
-10. **Duy trì rollback** cho image/config/schema và kế hoạch backup của dữ liệu volume.
+1. **Build and test** source and Dockerfile in CI; verify lockfiles and scan the image.
+2. **Identify the artifact** by version tag and digest; store SBOM/provenance where required.
+3. **Never rebuild per environment** solely to change URLs, feature flags, log levels, or credentials.
+4. **Supply env/config/secrets** from managed per-environment sources; validate required variables.
+5. **Validate the Compose model** for the right project, context, and profile before deploying without exposing secrets in logs.
+6. **Deploy/recreate in a controlled manner** so new env takes effect; for mounted files, verify how the app reloads.
+7. **Verify health/readiness** and business requests rather than `container running` alone.
+8. **Verify log streams**: INFO startup, ERROR events, request IDs, timestamps, and redaction.
+9. **Configure rotation and retention**, shipping critical logs to centralized storage.
+10. **Maintain rollback capability** for images, configs, schemas, and volume backups.
 
-### 19.2. Hai điều phải xác minh trước khi rollback
+### 19.2. Two Checks Before Rolling Back
 
-- **Image và cấu hình phải tương thích nhau.** Quay lại image cũ trong khi env/schema mới không tương thích có thể vẫn làm ứng dụng lỗi.
-- **Logs phải được giữ độc lập với container đã bị xóa** nếu muốn điều tra sự cố rollback. Đừng chỉ trông chờ `docker logs` trên container đã bị Compose thay thế.
+- **Image and configuration must remain compatible.** Rolling back to an older image against incompatible new env vars or schemas can still fail.
+- **Logs must outlive deleted containers** if you need to investigate why a rollback occurred. Do not rely solely on `docker logs` for containers replaced by Compose.
 
-### 19.3. Ranh giới bảo mật và vận hành
+### 19.3. Security and Operational Boundaries
 
-| Ranh giới | Kiểm soát tối thiểu |
+| Boundary | Minimum Controls |
 |---|---|
-| Image/registry | Không nhúng secret, scan/pin version/digest, quyền push/pull tối thiểu |
-| Runtime env/config | Validate schema/required, quản lý từng môi trường, tránh override tình cờ |
-| File config | Read-only khi có thể, UID/GID/mode đúng, không mount dư filesystem |
-| Secrets | Secret manager/file được bảo vệ, rotation, hạn chế nơi xuất hiện |
-| Logs | Redaction, quyền truy cập, retention, giám sát lưu lượng và disk usage |
-| Container lifecycle | Foreground PID 1, SIGTERM, startup/health, recreate đúng thời điểm |
-| Data/volume | Backup/restore, không để dữ liệu cần giữ ở writable layer |
-| Docker host/Engine | Hạn chế quyền Docker API, quản lý remote context, firewall và Docker Desktop VM |
+| Image/registry | No embedded secrets, scan/pin version/digest, least-privilege push/pull |
+| Runtime env/config | Validate schema/required keys, manage per environment, guard against accidental overrides |
+| File config | Read-only where possible, proper UID/GID/mode, narrow mount scope |
+| Secrets | Secret manager or protected file, rotation, limit exposure |
+| Logs | Redaction, access controls, retention, throughput and disk monitoring |
+| Container lifecycle | Foreground PID 1, `SIGTERM`, startup/health checks, timely recreation |
+| Data/volumes | Backups/restore drills, keep durable data out of writable layer |
+| Docker host/Engine | Restrict Docker API access, verify remote contexts, firewalls, Docker Desktop VM |
 
-## 20. Bài tập tổng hợp và tự đánh giá
+## 20. Capstone Exercise and Self-Assessment
 
-**Tình huống:** nhóm có ứng dụng Java API và Redis, cùng một Dockerfile được build riêng cho staging/prod chỉ vì hai môi trường khác nhau ở `DB_HOST` và log level. Developer đưa password vào `ARG` để build, ứng dụng chỉ ghi `/var/log/api.log` trong container. CI gọi `docker compose up -d --build` mỗi lần deploy; sau khi recreate, log của bản trước không còn, khó biết vì sao API từng báo lỗi. Ban vận hành muốn giữ **một image đã kiểm thử**, mỗi môi trường có config và secret riêng, logs có thể tìm theo request ID, không làm lộ token.
+**Scenario:** A team runs a Java API and Redis, rebuilding the same Dockerfile separately for staging and production solely because `DB_HOST` and log levels differ. Developers pass passwords in `ARG` during builds, and the app writes only to `/var/log/api.log` inside the container. CI runs `docker compose up -d --build` on every deploy; after recreation, previous logs vanish, making past API errors hard to diagnose. Operations wants **one tested image**, per-environment configs and secrets, logs searchable by request ID, and zero token leaks.
 
-### 20.1. Nhiệm vụ thực hành
+### 20.1. Practical Tasks
 
-| Bước | Minh chứng cần tạo | Câu hỏi cần giải thích |
+| Step | Evidence to Produce | Question to Explain |
 |---|---|---|
-| 1 | Vẽ source → image → runtime config + secret → process/logging driver | Vì sao config environment không nên quyết định image artifact? |
-| 2 | Phân loại `DB_HOST`, `DB_PASSWORD`, `LOG_LEVEL` và database records | Cái nào là env, secret, state? |
-| 3 | Viết Dockerfile chỉ copy ứng dụng và chạy foreground | Vì sao không hard-code password/URL? |
-| 4 | Dùng `env_file` của Compose | Nó khác `.env` nội suy ra sao? |
-| 5 | Dùng bind config read-only hoặc Compose configs | Khi nào file ngoài image phù hợp hơn env? |
-| 6 | Triển khai lab Python `app.py` và gọi `/`, `/healthz`, `/fail` | Phân biệt stdout INFO và stderr ERROR |
-| 7 | Đọc `docker compose logs --tail 50 api` | Vì sao không cần ssh/exec để xem log file? |
-| 8 | Đổi `runtime.env` rồi chỉ restart | Vì sao environment container thường vẫn giữ giá trị cũ? |
-| 9 | Áp dụng `up -d --no-build` | Tại sao cùng image nhưng container/env có thể thay đổi? |
-| 10 | Đổi `config/app.json` và restart | Sự khác nhau giữa file mount và env runtime lúc tạo container |
-| 11 | Kiểm tra logging driver/rotation | Vì sao stdout không đồng nghĩa log được giữ mãi? |
-| 12 | Thiết kế secrets, log redaction, backend tập trung và rollback | Làm sao giảm nguy cơ lộ token và mất log khi recreate? |
+| 1 | Diagram source → image → runtime config + secrets → process/logging driver | Why should environment config not dictate the image artifact? |
+| 2 | Classify `DB_HOST`, `DB_PASSWORD`, `LOG_LEVEL`, and database records | Which are env, secret, or state? |
+| 3 | Write a Dockerfile copying only the app and running foreground | Why avoid hardcoding passwords or URLs? |
+| 4 | Use Compose `env_file` | How does it differ from `.env` interpolation? |
+| 5 | Use read-only bind config or Compose `configs` | When is an external file better than env vars? |
+| 6 | Deploy the Python `app.py` lab and hit `/`, `/healthz`, `/fail` | Distinguish stdout INFO from stderr ERROR |
+| 7 | Read `docker compose logs --tail 50 api` | Why is SSH/exec unnecessary to inspect logs? |
+| 8 | Edit `runtime.env` and only `restart` | Why does the container environment usually keep old values? |
+| 9 | Apply `up -d --no-build` | Why can container/env change while the image stays identical? |
+| 10 | Edit `config/app.json` and restart | Compare file mounts with container-creation runtime env |
+| 11 | Inspect logging driver and rotation | Why does stdout not mean logs are kept forever? |
+| 12 | Design secrets, log redaction, centralized backend, and rollback | How to curb token leaks and log loss across recreations? |
 
-### 20.2. Câu hỏi tự kiểm tra nhanh
+### 20.2. Quick Self-Check Questions
 
-- **Có cần build image khác nhau chỉ để thay `DB_HOST` không?** Không; nên đưa cấu hình thay đổi theo môi trường vào runtime.
-- **`ENV DB_PASSWORD=...` trong Dockerfile có phải cách bảo mật tốt?** Không; image metadata/cache/registry có thể lưu bí mật.
-- **`ARG PASSWORD` có bảo đảm bí mật không nằm trong build history/provenance không?** Không. Khi build cần secret, dùng BuildKit secret mounts.
-- **File `.env` của Compose có tự chèn mọi key vào container không?** Không; đó chủ yếu là nguồn interpolation.
-- **`env_file` trong service dùng để làm gì?** Cung cấp biến môi trường cho container của service.
-- **Có thể dùng file JSON/YAML qua bind mount không?** Có; app phải biết path, file tồn tại và permission phù hợp.
-- **`readonly` có mã hóa nội dung secret không?** Không. Nó chỉ giới hạn ghi qua mount.
-- **Thay `runtime.env` rồi `docker compose restart` có cập nhật env process không?** Không theo nguyên tắc chung; cần áp dụng cấu hình qua recreate.
-- **Thay nội dung file bind mount có luôn tự reload app không?** Không; phụ thuộc cách app đọc file và ngữ nghĩa filesystem/mount.
-- **`docker logs` đọc file `/app/logs/error.log` bất kỳ không?** Không; nó thu log qua stdout/stderr theo driver.
-- **Để Python hiện log kịp thời nên làm gì?** Dùng `PYTHONUNBUFFERED=1`, `python -u` hoặc flush đúng.
-- **`docker compose up -d` có tắt stdout/stderr của app không?** Không; detached mode không có nghĩa disable logging.
-- **`stderr` có luôn biểu thị ERROR ở mọi logger không?** Không; framework có thể đưa nhiều mức log qua stderr.
-- **Cấu hình rotation 10 MB × 3 file có bảo đảm retention 7 ngày không?** Không; đó là giới hạn theo kích thước/số segment, không phải theo thời gian.
-- **Container bị recreate thì `docker logs` của container cũ còn truy cập mãi không?** Không; cần log aggregation/retention bên ngoài lifecycle container.
-- **Có nên log mọi request header/query/body khi DEBUG không?** Không; cần redaction/allowlist để tránh lộ PII/token.
-- **Có phải dùng named volume để lưu application logs không?** Không bắt buộc; mặc định nên stream log và dùng backend thu thập, file+volume chỉ khi có nhu cầu rõ.
-- **Healthcheck 200 có chứng minh logs/secret management đúng không?** Không; health, logging và security là các kiểm soát khác nhau.
+- **Do we need separate images just to change `DB_HOST`?** No; environment-specific settings belong at runtime.
+- **Is `ENV DB_PASSWORD=...` in a Dockerfile secure?** No; image metadata, caches, and registries can retain secrets.
+- **Does `ARG PASSWORD` guarantee secrets stay out of build history or provenance?** No. Use BuildKit secret mounts when builds require credentials.
+- **Does Compose `.env` automatically inject every key into containers?** No; it primarily feeds Compose interpolation.
+- **What is a service's `env_file` used for?** Providing environment variables to that service's containers.
+- **Can JSON/YAML config files be bind-mounted?** Yes; the app must know the path, and the file must exist with proper permissions.
+- **Does `readonly` encrypt secret contents?** No. It only prevents writes through the mount.
+- **Does editing `runtime.env` then running `docker compose restart` update process env?** Not generally; container recreation is required.
+- **Does editing a bind-mounted file always auto-reload the app?** No; it depends on how the app reads files and mount/filesystem semantics.
+- **Does `docker logs` read arbitrary files like `/app/logs/error.log`?** No; it captures stdout/stderr via the logging driver.
+- **How do you make Python emit logs promptly?** Use `PYTHONUNBUFFERED=1`, `python -u`, or explicit flushing.
+- **Does `docker compose up -d` disable app stdout/stderr?** No; detached mode still collects streams.
+- **Does `stderr` always mean ERROR in every logger?** No; frameworks may emit multiple log levels to stderr.
+- **Does a 10 MB × 3 rotation config guarantee 7 days of retention?** No; that caps size and segment count, not time.
+- **After container recreation, can `docker logs` access the old container forever?** No; centralized aggregation and retention outside container lifecycles are required.
+- **Should DEBUG log all request headers, queries, and bodies?** No; use redaction and allowlists to prevent PII/token exposure.
+- **Must application logs go into a named volume?** Not by default; prefer streaming to a collector, using volumes only with clear justification.
+- **Does an HTTP 200 healthcheck prove logging and secret management are sound?** No; health, logging, and security are distinct controls.
 
-**Kết luận:** **Container hóa ứng dụng hiệu quả khi image chứa artifact bất biến, cấu hình được đưa vào đúng lúc chạy và log được phát ra stdout/stderr để Docker thu thập.** Cách này giúp dùng lại cùng image trên nhiều môi trường, giảm rủi ro nhúng secret, triển khai qua Compose nhất quán, xem logs dễ dàng và hỗ trợ chẩn đoán sau sự cố. Tuy nhiên, env không phải kho secret, bind mount không tự reload, stdout/stderr không tự bảo đảm retention vô hạn; cần thêm logging driver phù hợp, rotation, backend tập trung, kiểm tra cấu hình, healthcheck và quy trình rollback để vận hành an toàn.
+**Conclusion:** **Effective application containerization pairs immutable image artifacts with runtime-injected configuration and stdout/stderr logging collected by Docker.** This enables reusing a single image across environments, keeps secrets out of images, yields consistent Compose deployments, simplifies log inspection, and speeds incident triage. However, env vars are not secret stores, bind mounts do not auto-reload apps, and stdout/stderr do not guarantee infinite retention; pair them with appropriate logging drivers, rotation, centralized backends, config validation, healthchecks, and rollback procedures for safe operations.

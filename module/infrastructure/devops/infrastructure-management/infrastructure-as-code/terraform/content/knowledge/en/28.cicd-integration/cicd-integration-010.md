@@ -1,372 +1,372 @@
-# Xử lý kế hoạch lỗi thời, job bị hủy và apply thất bại giữa chừng
+# Handling Stale Plans, Canceled Jobs, and Mid-Run Apply Failures
 
-Trong pipeline Terraform, một lần apply có thể bị gián đoạn bởi state thay đổi từ pipeline khác, job bị hủy, runner mất kết nối, provider timeout hoặc API cloud chỉ hoàn tất một phần thao tác. Khi đó, saved plan cũ có thể không còn hợp lệ và trạng thái thực tế của hạ tầng có thể khác với điều mà pipeline cuối cùng ghi nhận.
+In a Terraform pipeline, an apply run can be interrupted by state changes from another pipeline, a canceled job, a disconnected runner, provider timeouts, or cloud APIs completing only part of an operation. When that happens, the old saved plan may no longer be valid and the real infrastructure state may differ from what the pipeline last recorded.
 
-Khôi phục an toàn cần xác minh ba nguồn thông tin: cấu hình Terraform trong commit được triển khai, state hiện tại trong backend và trạng thái resource thực tế trên cloud/API. Không nên tự động chạy lại apply chỉ vì job trước đó thất bại. Trước khi tạo plan mới, phải xác định process cũ đã dừng, state lock được xử lý đúng và các thao tác đã hoàn tất một phần được nhận diện.
+Safe recovery requires verifying three sources of truth: the Terraform configuration in the deployed commit, the current state in the backend, and the actual resource status in the cloud/API. Never automatically rerun apply simply because the prior job failed. Before generating a new plan, confirm the old process has stopped, handle state locks properly, and identify any partially completed operations.
 
-## 1. Hiểu vòng đời của một saved plan
+## 1. Understanding the Lifecycle of a Saved Plan
 
-Khi chạy `terraform plan -out=tfplan`, Terraform đọc cấu hình, refresh các resource có thể đọc qua provider, so sánh với state và tạo một plan artifact. Saved plan chứa thông tin cần thiết để apply các hành động đã tính toán trong bối cảnh đó.
+When running `terraform plan -out=tfplan`, Terraform reads configuration, refreshes readable resources via providers, compares with state, and creates a plan artifact. The saved plan holds the data needed to apply the computed actions within that context.
 
-Khi chạy `terraform apply tfplan`, Terraform lấy lock của state, kiểm tra saved plan còn áp dụng được với state hiện tại hay không rồi thực hiện các hành động đã lưu. Nếu state đã thay đổi kể từ khi plan được tạo, Terraform có thể từ chối apply vì plan stale.
+When running `terraform apply tfplan`, Terraform acquires the state lock, verifies the saved plan still applies to the current state, and executes the stored actions. If state changed since the plan was created, Terraform may reject the apply because the plan is stale.
 
-Plan không phải một lệnh triển khai có thể dùng lại vô hạn. Nó là một quyết định thay đổi dựa trên một phiên bản state và một bộ đầu vào cụ thể. Sau khi một thao tác apply khác cập nhật state, saved plan cũ có thể không còn hợp lệ ngay cả khi file plan vẫn tồn tại trong artifact store.
+A plan is not an indefinitely reusable deployment command. It is a change decision grounded in one state version and one specific input set. Once another apply updates state, the old saved plan can become invalid even if the plan file still exists in the artifact store.
 
-## 2. Phân biệt các loại lỗi
+## 2. Distinguishing Failure Types
 
-Không phải mọi lỗi pipeline đều có cùng cách khắc phục:
+Not every pipeline failure has the same remediation:
 
-| Loại lỗi | Dấu hiệu | Điều cần xác minh |
+| Failure Type | Symptoms | What to Verify |
 |---|---|---|
-| Stale plan | Terraform báo saved plan không còn hợp lệ | State đã được cập nhật bởi operation nào |
-| Lock conflict | Không lấy được state lock | Process nào đang giữ lock và còn chạy không |
-| Job canceled | CI đánh dấu job canceled hoặc runner bị terminate | Terraform process đã dừng hẳn chưa, thao tác cloud đã bắt đầu chưa |
-| Provider/API timeout | Request hết thời gian chờ hoặc kết nối bị ngắt | Cloud đã thực hiện thao tác hay chưa |
-| Partial apply | Một số resource đã đổi, bước sau thất bại | Resource nào đã hoàn tất và state đã ghi nhận tới đâu |
-| State/backend error | Không đọc hoặc ghi được state | Backend có sẵn sàng, version/lock có nhất quán không |
-| Configuration error | Validation, provider schema hoặc dependency lỗi | Commit và cấu hình nào cần sửa |
+| Stale plan | Terraform reports the saved plan is no longer valid | Which operation updated state |
+| Lock conflict | Unable to acquire state lock | Which process holds the lock and whether it is still running |
+| Job canceled | CI marks job canceled or runner terminated | Whether the Terraform process fully stopped and whether cloud actions started |
+| Provider/API timeout | Request timed out or connection dropped | Whether the cloud already performed the operation |
+| Partial apply | Some resources changed, a later step failed | Which resources finished and what state recorded |
+| State/backend error | Cannot read or write state | Backend availability and version/lock consistency |
+| Configuration error | Validation, provider schema, or dependency failure | Which commit and configuration need fixing |
 
-Phân loại đúng giúp tránh dùng một biện pháp nguy hiểm cho sai nguyên nhân. Ví dụ, lock conflict không có nghĩa state bị hỏng; provider timeout cũng không chứng minh thao tác cloud chưa xảy ra.
+Proper classification prevents applying dangerous fixes to the wrong cause. For example, a lock conflict does not mean state is corrupted; a provider timeout likewise does not prove the cloud operation never happened.
 
-## 3. Vì sao saved plan trở thành stale?
+## 3. Why Does a Saved Plan Become Stale?
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Một pipeline khác apply cùng backend key/workspace và cập nhật state.
-- Người vận hành thay đổi resource hoặc chạy Terraform từ máy khác.
-- Một lần import, state move, state removal hoặc refresh-only apply làm state thay đổi.
-- Một operation trước đó thành công một phần và đã ghi checkpoint vào state.
-- Một deployment khác quản lý cùng resource và cập nhật trạng thái.
-- Một quy trình khôi phục state đã thay đổi lineage hoặc serial.
+- Another pipeline applied to the same backend key/workspace and updated state.
+- An operator modified resources or ran Terraform from another machine.
+- An import, state move, state removal, or refresh-only apply altered state.
+- An earlier operation partially succeeded and wrote a checkpoint to state.
+- Another deployment managing the same resource updated its state.
+- A state recovery procedure changed lineage or serial.
 
-Terraform dùng thông tin state để xác định saved plan có còn dựa trên đúng phiên bản state hay không. Khi state đã thay đổi, plan cũ cần được tạo lại trên trạng thái hiện tại. Không sửa file plan để vượt qua kiểm tra stale và không cố dùng lại artifact chỉ vì nó đã được approve trước đó.
+Terraform uses state metadata to check whether a saved plan still rests on the exact state version. Once state has changed, the old plan must be regenerated against current state. Never edit the plan file to bypass stale checks, and never reuse an artifact merely because it was approved earlier.
 
-## 4. Dấu hiệu nhận biết plan stale
+## 4. Recognizing Stale Plans
 
-Khi apply một saved plan không còn hợp lệ, Terraform thường báo lỗi cho biết plan file đã stale hoặc state đã thay đổi kể từ khi plan được tạo. Pipeline cần lưu lại:
+When applying an invalid saved plan, Terraform normally outputs an error indicating the plan file is stale or state changed since the plan was created. The pipeline should preserve:
 
-- Nội dung lỗi đầy đủ và exit code.
-- Pipeline run ID, job ID và thời điểm chạy.
-- Commit SHA, root module và environment.
-- Backend key/workspace và Terraform version.
-- Plan artifact ID hoặc checksum.
-- Thông tin state version/serial nếu backend cung cấp.
-- Các pipeline hoặc thao tác vận hành khác chạy cùng state trong khoảng thời gian đó.
+- Complete error text and exit code.
+- Pipeline run ID, job ID, and execution timestamp.
+- Commit SHA, root module, and environment.
+- Backend key/workspace and Terraform version.
+- Plan artifact ID or checksum.
+- State version/serial details if provided by the backend.
+- Other pipelines or operational actions targeting the same state around that time.
 
-Không cần mở hoặc chỉnh sửa cấu trúc nhị phân của saved plan. Dùng Terraform CLI và metadata pipeline để điều tra; plan artifact cần được giữ theo chính sách bảo mật vì nó có thể chứa dữ liệu nhạy cảm.
+Do not open or edit the binary structure of a saved plan. Use the Terraform CLI and pipeline metadata to investigate; plan artifacts must remain protected under security policies because they can contain sensitive data.
 
-## 5. Job bị hủy không đồng nghĩa operation đã hoàn tác
+## 5. A Canceled Job Does Not Mean Operations Rolled Back
 
-CI platform có thể đánh dấu job là canceled khi người dùng bấm Cancel, pipeline timeout, runner mất heartbeat hoặc một job mới thay thế job cũ. Hành động đó chỉ mô tả trạng thái điều phối của CI; nó không chứng minh cloud đã quay về trạng thái trước khi apply.
+CI platforms may mark a job as canceled when a user clicks Cancel, a pipeline times out, a runner loses heartbeat, or a newer job supersedes an older one. That status describes only CI orchestration state; it does not prove the cloud reverted to pre-apply state.
 
-Tùy thời điểm hủy:
+Depending on when cancellation occurred:
 
-- Terraform có thể chưa bắt đầu gọi API cloud.
-- Provider có thể đang chờ API phản hồi.
-- Cloud có thể đã hoàn tất thao tác nhưng runner chưa nhận được response.
-- Một số resource có thể đã được tạo/cập nhật và state đã ghi nhận.
-- Terraform process có thể đang dọn dẹp hoặc giải phóng state lock.
-- Runner có thể bị terminate đột ngột trước khi ghi checkpoint cuối cùng.
+- Terraform may not have started calling cloud APIs yet.
+- Providers may have been awaiting an API response.
+- The cloud may have completed the operation before the runner received the response.
+- Some resources may already be created/updated and recorded in state.
+- The Terraform process may still be cleaning up or releasing the state lock.
+- The runner may have terminated abruptly before writing the final checkpoint.
 
-Vì vậy, không dùng trạng thái canceled của CI làm căn cứ duy nhất để quyết định chạy lại. Phải xác minh process cũ và trạng thái resource thực tế trước.
+Therefore, never rely solely on CI's canceled status to decide on rerunning. Verify the old process and actual resource state first.
 
-## 6. Apply thất bại giữa chừng có thể để lại trạng thái nào?
+## 6. What State Can a Mid-Run Apply Failure Leave Behind?
 
-Terraform thực hiện các resource operation theo dependency graph. Một apply có thể hoàn thành một số thao tác rồi thất bại ở một thao tác sau. State thường được cập nhật theo các checkpoint trong quá trình thực thi, vì vậy state sau lỗi có thể phản ánh một phần thay đổi đã hoàn tất.
+Terraform executes resource operations along the dependency graph. An apply can complete several operations and fail on a later one. State is typically updated at checkpoints during execution, so post-failure state may reflect partially completed changes.
 
-Các tình huống cần phân biệt:
+Scenarios to distinguish:
 
-1. **Chưa có thao tác cloud nào thành công:** state và remote infrastructure có thể vẫn như trước; plan mới sẽ xác minh điều này.
-2. **Một số resource đã hoàn tất:** state có thể đã ghi nhận các resource đó; plan mới sẽ tính phần còn lại.
-3. **Cloud đã tạo resource nhưng provider timeout trước khi Terraform ghi nhận:** resource có thể tồn tại trên cloud nhưng chưa có address tương ứng trong state.
-4. **Update đã xảy ra nhưng response hoặc checkpoint không rõ ràng:** cần đọc trạng thái thực tế và refresh trước khi lập kế hoạch tiếp.
-5. **Destroy đã xảy ra một phần:** resource có thể không còn trên cloud, trong khi state hoặc dependency liên quan cần được đối chiếu.
+1. **No cloud operations succeeded:** state and remote infrastructure may remain unchanged; a new plan verifies this.
+2. **Some resources completed:** state may already record those resources; a new plan computes the remainder.
+3. **Cloud created a resource but provider timed out before Terraform recorded it:** the resource may exist in the cloud without a corresponding address in state.
+4. **An update occurred but response or checkpoint is unclear:** read real state and refresh before planning further.
+5. **Destroy occurred partially:** the resource may be gone from the cloud, while state or related dependencies need reconciliation.
 
-Không giả định apply có tính transaction toàn phần. Terraform không tự động rollback mọi resource đã thay đổi khi một resource khác thất bại.
+Never assume apply is fully transactional. Terraform does not automatically roll back already modified resources when another resource fails.
 
-## 7. Hành động đầu tiên khi job bị hủy hoặc apply lỗi
+## 7. First Actions When a Job Is Canceled or Apply Fails
 
-Runbook nên bắt đầu bằng các bước an toàn:
+A runbook should begin with safe steps:
 
-1. Dừng các job mới có thể ghi vào cùng state.
-2. Ghi lại run ID, commit SHA, environment, backend key/workspace và thời điểm hủy/lỗi.
-3. Xác nhận runner và Terraform process cũ đã kết thúc hoàn toàn.
-4. Lưu log, plan artifact, provider diagnostics và approval record theo quyền truy cập phù hợp.
-5. Kiểm tra state lock và xác định owner/lock ID nếu backend cung cấp.
-6. Lấy snapshot/version backup state trước khi có thao tác sửa chữa.
-7. Đối chiếu state với remote infrastructure bằng provider/API hoặc công cụ cloud.
-8. Chỉ sau khi hiểu trạng thái hiện tại mới tạo plan mới.
+1. Pause new jobs capable of writing to the same state.
+2. Record run ID, commit SHA, environment, backend key/workspace, and cancellation/failure time.
+3. Confirm the old runner and Terraform process have stopped completely.
+4. Preserve logs, plan artifacts, provider diagnostics, and approval records under proper access control.
+5. Check the state lock and identify owner/lock ID if provided by the backend.
+6. Capture a state snapshot/version backup before any repair operations.
+7. Reconcile state against remote infrastructure via provider/API or cloud tools.
+8. Generate a new plan only after understanding the current state.
 
-Không khởi chạy apply mới trong lúc process cũ còn hoạt động. Hai process có thể tranh state lock, cùng thao tác một resource hoặc khiến kết quả điều tra khó xác định.
+Never start a new apply while the old process remains active. Two processes can fight over the state lock, mutate the same resource simultaneously, or obscure investigation results.
 
-## 8. Kiểm tra Terraform process và runner
+## 8. Checking Terraform Processes and Runners
 
-Trước khi xử lý lock, xác nhận job cũ thực sự đã dừng:
+Before handling locks, confirm the old job truly stopped:
 
-- Kiểm tra trạng thái job và runner trong CI platform.
-- Kiểm tra process Terraform còn chạy trên runner hoặc worker node không.
-- Xác minh job không còn trong thời gian shutdown/graceful termination.
-- Kiểm tra provider child process hoặc script wrapper còn hoạt động không.
-- Xác định runner có bị tái sử dụng cho job khác hay đã bị hủy.
+- Check job and runner status in the CI platform.
+- Check whether any Terraform process is still running on the runner or worker node.
+- Verify the job is no longer in shutdown/graceful termination.
+- Check whether provider child processes or wrapper scripts are still active.
+- Determine whether the runner was reused for another job or destroyed.
 
-Nếu CI chỉ gửi tín hiệu hủy nhưng process vẫn đang graceful shutdown, hãy chờ theo timeout vận hành của hệ thống và theo dõi log. Không force-unlock trong lúc process có thể còn ghi state.
+If CI merely sent a cancel signal while the process is still gracefully shutting down, wait according to the system's operational timeout and monitor logs. Never force-unlock while a process could still write state.
 
-Với runner ephemeral, cần xác minh VM/container thực sự đã dừng. Trạng thái job đã đóng trong giao diện CI không nhất thiết đồng bộ tức thời với trạng thái process ở máy thực thi.
+With ephemeral runners, confirm the VM/container actually stopped. A closed job status in the CI UI does not necessarily synchronize instantaneously with process status on the execution host.
 
-## 9. Xử lý state lock an toàn
+## 9. Handling State Locks Safely
 
-Remote backend có locking giúp ngăn nhiều writer cùng cập nhật một state. Khi operation kết thúc bình thường, Terraform giải phóng lock. Nếu runner bị kill hoặc mất kết nối, lock có thể còn tồn tại tùy backend và thời điểm lỗi.
+Remote backends with locking prevent multiple writers from updating a state concurrently. When an operation finishes normally, Terraform releases the lock. If a runner is killed or disconnected, a lock may remain depending on the backend and failure timing.
 
-Không dùng `-lock=false` để vượt qua lock conflict. Tùy chọn này bỏ qua cơ chế bảo vệ đồng thời và có thể khiến hai operation cùng ghi state.
+Never use `-lock=false` to bypass lock conflicts. This option disables concurrency protection and can let two operations write state simultaneously.
 
-Nếu lock còn tồn tại:
+If a lock remains:
 
-1. Đọc lock metadata từ backend hoặc thông báo lỗi.
-2. Xác định lock ID, operation, người/job tạo lock và thời điểm.
-3. Kiểm tra process giữ lock đã dừng hoàn toàn.
-4. Kiểm tra audit log/backend version để xác nhận không có operation đang tiếp tục.
-5. Chỉ dùng quy trình force-unlock đã được phê duyệt nếu xác nhận lock thực sự bị bỏ lại.
+1. Read lock metadata from the backend or error message.
+2. Identify the lock ID, operation, creator user/job, and timestamp.
+3. Confirm the lock-holding process has stopped completely.
+4. Check audit logs/backend versions to ensure no operation is still progressing.
+5. Execute an approved `force-unlock` procedure only after confirming the lock is genuinely orphaned.
 
-Ví dụ cú pháp lệnh:
+Example command syntax:
 
 ~~~bash
 terraform force-unlock LOCK_ID
 ~~~
 
-`force-unlock` có thể làm mất bảo vệ nếu operation gốc vẫn đang chạy. Chỉ dùng lock ID của đúng state và sau khi xác minh process cũ không còn hoạt động. Không xóa lock record trực tiếp trong storage backend bằng tay.
+`force-unlock` removes protection if the original operation is still running. Use only the lock ID for the exact state and only after confirming the old process is no longer active. Never manually delete lock records directly inside storage backends.
 
-## 10. Bảo toàn state trước khi điều tra sâu
+## 10. Preserving State Before Deep Investigation
 
-State là nguồn dữ liệu quan trọng để Terraform liên kết resource trong cấu hình với resource ngoài cloud. Trước khi dùng các lệnh state hoặc thực hiện import/move/remove, hãy bảo toàn một bản snapshot theo quy trình backend.
+State is the critical data linking configured resources to cloud resources. Before running state commands or performing import/move/remove operations, preserve a snapshot per backend procedures.
 
-Với remote backend, ưu tiên versioning/snapshot được backend hỗ trợ và ghi lại version ID. Với local state, sao lưu file state và backup vào vị trí bảo vệ, có quyền truy cập hạn chế.
+With remote backends, prefer backend-supported versioning/snapshots and record the version ID. With local state, back up the state file and backups to a protected location with restricted access.
 
-Không gửi state nguyên vẹn vào ticket hoặc log công khai. State có thể chứa password, token, endpoint và thuộc tính nhạy cảm. Các thao tác đọc state cần thực hiện trong môi trường được phép và bảo vệ đầu ra.
+Never paste raw state into tickets or public logs. State can contain passwords, tokens, endpoints, and sensitive attributes. State inspection commands must run in authorized environments with protected output.
 
-Không sửa JSON state trực tiếp để làm pipeline chạy tiếp. Một chỉnh sửa thủ công sai có thể làm hỏng mapping resource hoặc khiến Terraform quản lý nhầm đối tượng.
+Never edit JSON state by hand just to unblock a pipeline. A flawed manual edit can break resource mappings or cause Terraform to manage the wrong objects.
 
-## 11. Đối chiếu state với remote infrastructure
+## 11. Reconciling State with Remote Infrastructure
 
-Sau khi process cũ dừng và lock được xử lý, so sánh:
+Once the old process has stopped and locks are resolved, compare:
 
-- Resource addresses trong state.
-- ID và thuộc tính hiện tại do provider/API trả về.
-- Resource thực tế có tồn tại hay không.
-- Tag/name dùng để nhận diện resource do job tạo.
-- Thời điểm tạo/cập nhật trong audit log cloud.
-- Operation cuối cùng mà provider báo thành công hoặc thất bại.
+- Resource addresses in state.
+- Current IDs and attributes returned by providers/APIs.
+- Whether actual resources exist.
+- Tags/names identifying resources created by the job.
+- Creation/modification timestamps in cloud audit logs.
+- The last operation reported as succeeded or failed by the provider.
 
-Có thể dùng các lệnh đọc state trong working directory đã được xác thực:
+You can use state inspection commands in an authenticated working directory:
 
 ~~~bash
 terraform state list
 terraform state show aws_subnet.private_a
 ~~~
 
-Các lệnh trên có thể hiển thị dữ liệu nhạy cảm. Chỉ lưu output tối thiểu cần thiết và không đưa nguyên output vào log CI công khai.
+These commands can expose sensitive data. Retain only minimal necessary output and never dump raw output into public CI logs.
 
-Sau khi kiểm tra state, tạo plan mới để Terraform refresh trạng thái có thể đọc và tính toán khác biệt. Nếu mục tiêu là cập nhật state theo remote mà không thay đổi cấu hình, có thể xem xét `terraform plan -refresh-only`, review kết quả rồi mới apply refresh-only plan. Không dùng refresh-only để che một thay đổi cấu hình chưa được giải quyết.
+After inspecting state, generate a new plan so Terraform refreshes readable status and computes differences. If the goal is updating state to match remote without changing configuration, consider `terraform plan -refresh-only`, review the result, and only then apply the refresh-only plan. Never use refresh-only to mask an unresolved configuration change.
 
-## 12. Trường hợp resource được tạo trên cloud nhưng không có trong state
+## 12. Resource Created in Cloud but Missing from State
 
-Một trường hợp khó là API cloud đã tạo resource nhưng response bị timeout hoặc runner bị dừng trước khi Terraform ghi nhận ID. Khi đó:
+A tricky scenario occurs when cloud APIs create a resource, yet the response times out or the runner dies before Terraform records the ID. In that case:
 
-- Kiểm tra cloud audit log và truy vấn resource theo tag/name/creation time.
-- Xác minh resource có thuộc đúng environment và pipeline run không.
-- Kiểm tra resource có đang được một state khác quản lý không.
-- Không chạy lại lệnh create mù quáng vì có thể tạo resource trùng hoặc phát sinh chi phí.
-- Nếu resource cần được Terraform quản lý, dùng import block hoặc `terraform import` theo đúng address và ID sau khi xác minh.
-- Tạo plan mới và review các hành động Terraform đề xuất sau import.
+- Check cloud audit logs and query resources by tag/name/creation time.
+- Verify the resource belongs to the right environment and pipeline run.
+- Check whether another state already manages the resource.
+- Never blindly re-run create, as it can duplicate resources or incur costs.
+- If Terraform should manage the resource, use an import block or `terraform import` with the exact address and ID after verification.
+- Generate a new plan and review the actions Terraform proposes post-import.
 
-Nếu resource là tài nguyên tạm và không cần giữ, việc xóa phải theo quy trình vận hành và có xác minh owner/dependency. Không xóa chỉ dựa trên suy đoán từ tên hoặc tag.
+If the resource is temporary and unneeded, deletion must follow operational procedures with verified owner/dependency checks. Never delete solely by guessing from names or tags.
 
-## 13. Trường hợp resource đã được cập nhật nhưng state chưa phản ánh đầy đủ
+## 13. Resource Updated but State Does Not Fully Reflect It
 
-Nếu provider báo timeout trong khi cloud đã cập nhật thuộc tính, state có thể chưa thể hiện giá trị cuối cùng. Không giả định Terraform đã hoàn tác update.
+If a provider reports a timeout after the cloud already updated attributes, state may not reflect the final values. Do not assume Terraform reverted the update.
 
-Quy trình:
+Procedure:
 
-1. Đọc thuộc tính thực tế từ cloud API.
-2. Kiểm tra audit log để xác định request đã được thực thi.
-3. Chạy plan mới để refresh resource và so sánh với cấu hình.
-4. Nếu state cần được cập nhật theo remote, review refresh-only plan.
-5. Nếu cấu hình cần điều chỉnh để khớp mong muốn, sửa HCL trong commit mới.
-6. Review plan mới trước khi apply.
+1. Read actual attributes from the cloud API.
+2. Check audit logs to confirm the request executed.
+3. Run a new plan to refresh the resource and compare against configuration.
+4. If state must update to match remote, review a refresh-only plan.
+5. If configuration must be adjusted to match intent, update HCL in a new commit.
+6. Review the new plan before applying.
 
-Không thay đổi state bằng tay chỉ để ép một giá trị mong muốn. State cần phản ánh resource thực tế; cấu hình mới là nơi mô tả trạng thái mong muốn.
+Never manually edit state just to force a desired value. State must reflect real resources; configuration is where desired state belongs.
 
-## 14. Trường hợp destroy hoặc replacement bị gián đoạn
+## 14. Interrupted Destroy or Replacement
 
-Destroy/replacement cần mức thận trọng cao vì có thể ảnh hưởng dữ liệu hoặc endpoint:
+Destroy/replacement requires extra caution because it can affect data or endpoints:
 
-- Xác minh resource cũ còn tồn tại hay đã bị xóa.
-- Kiểm tra resource thay thế đã được tạo hay chưa.
-- Kiểm tra dependency có còn tham chiếu ID cũ không.
-- Kiểm tra snapshot/backup và khả năng phục hồi dữ liệu.
-- Xác minh load balancer, DNS, route và ứng dụng đang trỏ tới endpoint nào.
-- Tạo plan mới và xem rõ các hành động create/destroy còn lại.
+- Verify whether the old resource still exists or was deleted.
+- Check whether the replacement resource was already created.
+- Check whether dependencies still reference the old ID.
+- Verify snapshots/backups and data recoverability.
+- Verify which endpoint load balancers, DNS, routes, and applications point to.
+- Generate a new plan and inspect remaining create/destroy actions carefully.
 
-Nếu database hoặc storage đã bị xóa, không tự động apply lại để tạo resource rỗng. Cần đánh giá khả năng restore từ backup/snapshot và xác nhận với owner dữ liệu trước khi triển khai.
+If a database or storage volume was deleted, never auto-apply again to create an empty resource. Evaluate backup/snapshot restoration and confirm with the data owner before deploying.
 
-## 15. Quy trình tạo lại plan sau stale plan
+## 15. Re-Planning After a Stale Plan
 
-Khi đã xác nhận không còn process cũ và state/backend hoạt động bình thường:
+Once confirmed that no old process remains and state/backend operate normally:
 
-1. Checkout đúng commit được phép triển khai; nếu source đã thay đổi, tạo change review mới.
-2. Khởi tạo đúng Terraform version, provider lock file, backend và workspace.
-3. Xác minh provider identity và account/project/subscription.
-4. Chạy plan mới với input variables và var-file đã được xác nhận.
-5. Đọc summary và kiểm tra các hành động destroy/replacement.
-6. Chạy policy checks và review lại toàn bộ thay đổi.
-7. Xin approval mới cho plan artifact mới.
-8. Apply chính saved plan vừa được chấp thuận.
+1. Check out the exact deployable commit; if source changed, create a new change review.
+2. Initialize the exact Terraform version, provider lock file, backend, and workspace.
+3. Verify provider identity and account/project/subscription.
+4. Run a new plan with confirmed input variables and var-files.
+5. Inspect summaries and check destroy/replacement actions.
+6. Run policy checks and re-review all changes.
+7. Request new approval for the new plan artifact.
+8. Apply that exact newly approved saved plan.
 
-Approval cũ chỉ áp dụng cho artifact cũ. Khi plan được tạo lại, ngay cả khi summary có vẻ tương tự, phải gắn quyết định phê duyệt với artifact mới theo chính sách.
+Old approvals apply only to old artifacts. When a plan is regenerated, even if summaries look similar, bind the approval decision to the new artifact per policy.
 
-## 16. Quy trình phục hồi sau partial apply
+## 16. Recovery Workflow After Partial Apply
 
-Với apply thất bại giữa chừng, không bắt đầu bằng retry. Hãy thực hiện theo thứ tự:
+For mid-run apply failures, never start with a retry. Follow this order:
 
-1. **Freeze:** tạm dừng pipeline khác trên cùng state.
-2. **Confirm stop:** xác minh Terraform process và provider operation cũ đã dừng.
-3. **Preserve:** lưu log, plan, approval metadata và snapshot/version state.
-4. **Inspect lock:** xác minh lock owner; giải phóng lock bị bỏ lại theo quy trình được phê duyệt.
-5. **Reconcile:** đối chiếu resource trong state với cloud API và audit log.
-6. **Resolve unknowns:** import resource bị bỏ sót, xử lý resource ngoài ý muốn hoặc cập nhật state theo remote sau review.
-7. **Re-plan:** tạo plan mới để nhìn thấy toàn bộ hành động còn lại.
-8. **Review:** kiểm tra dependency, destroy/replacement, dữ liệu và chi phí.
-9. **Approve:** xin approval mới cho plan mới.
-10. **Apply:** chạy saved plan đã duyệt và theo dõi đến khi kết thúc.
-11. **Verify:** chạy kiểm tra sau apply và ghi nhận kết quả.
+1. **Freeze:** pause other pipelines targeting the same state.
+2. **Confirm stop:** verify old Terraform processes and provider operations stopped.
+3. **Preserve:** save logs, plans, approval metadata, and state snapshots/versions.
+4. **Inspect lock:** verify lock owner; release orphaned locks via an approved procedure.
+5. **Reconcile:** compare state resources against cloud APIs and audit logs.
+6. **Resolve unknowns:** import missed resources, handle unintended resources, or update state from remote after review.
+7. **Re-plan:** generate a new plan to reveal all remaining actions.
+8. **Review:** inspect dependencies, destroys/replacements, data, and costs.
+9. **Approve:** obtain fresh approval for the new plan.
+10. **Apply:** execute the approved saved plan and monitor to completion.
+11. **Verify:** run post-apply checks and record results.
 
-Mọi thao tác import, state move, state removal hoặc refresh-only apply cần được ghi lại trong change record. Đây là thao tác thay đổi trạng thái quản lý, không phải bước dọn dẹp tùy tiện.
+Every import, state move, state removal, or refresh-only apply must be recorded in the change record. These modify management state and are not casual cleanup steps.
 
-## 17. Không tự động retry apply sau khi job thất bại
+## 17. Do Not Auto-Retry Apply After Job Failure
 
-CI platform thường hỗ trợ retry job. Với Terraform apply, tự động retry có thể nguy hiểm vì thao tác trước có thể đã thành công trên cloud, state có thể đã được ghi một phần, resource có thể tồn tại nhưng chưa được ghi vào state, saved plan có thể stale và API timeout không cho biết request đã được thực hiện hay chưa.
+CI platforms commonly support job retries. For Terraform apply, automatic retries can be dangerous because the prior operation may have succeeded in the cloud, state may have been partially written, resources may exist unrecorded in state, saved plans may be stale, and API timeouts do not reveal whether requests executed.
 
-Mặc định nên để apply failure cần người vận hành đánh giá. Có thể tự động retry các bước ít tác động như tải dependency hoặc truy vấn read-only theo chính sách, nhưng apply phải đi qua bước xác minh state và plan mới nếu trạng thái không chắc chắn.
+By default, apply failures should require operator evaluation. Low-impact steps like fetching dependencies or read-only queries may auto-retry per policy, whereas apply must go through state verification and re-planning if status is uncertain.
 
-Không retry chỉ dựa trên exit code. Kết hợp error class, operation state, backend lock, provider diagnostics và cloud audit log.
+Never retry based solely on exit code. Combine error class, operation status, backend locks, provider diagnostics, and cloud audit logs.
 
-## 18. Thiết kế pipeline chống chạy chồng
+## 18. Designing Overlap-Resistant Pipelines
 
-Pipeline nên serialize các operation có thể ghi cùng backend key/workspace. Một concurrency group có thể được đặt theo environment và state identity, ví dụ:
+Pipelines should serialize operations capable of writing the same backend key/workspace. Concurrency groups can be named by environment and state identity, for example:
 
 ~~~text
 terraform:production:network-state
 terraform:staging:application-state
 ~~~
 
-Đây là tên minh họa cho khóa concurrency. Cần dùng tính năng tương ứng của CI platform để chỉ một apply job được phép chạy cho cùng state tại một thời điểm.
+These are illustrative concurrency lock keys. Use your CI platform's equivalent feature so only one apply job executes for the same state at a time.
 
-Khi pipeline mới được kích hoạt, không nên tự động hủy apply job đang chạy nếu job đó có thể đang thay đổi hạ tầng. Nếu tổ chức cần cancel-in-progress, phải có quy trình xác minh trạng thái remote/state và xử lý lock sau khi hủy.
+When a new pipeline triggers, avoid auto-canceling an active apply job that may be altering infrastructure. If the organization requires `cancel-in-progress`, establish procedures to verify remote/state status and handle locks post-cancellation.
 
-State locking ở backend và concurrency control ở CI bổ sung cho nhau. Backend lock bảo vệ thao tác state; CI concurrency giúp tránh hàng loạt job tạo plan rồi lần lượt trở thành stale.
+Backend state locking and CI concurrency controls complement each other. Backend locks protect state operations; CI concurrency avoids queues of pipelines generating plans that sequentially turn stale.
 
-## 19. Kiểm soát timeout và tín hiệu hủy
+## 19. Controlling Timeouts and Cancellation Signals
 
-Timeout của CI nên dài hơn thời gian vận hành bình thường của provider/resource, đồng thời có khoảng grace period để Terraform kết thúc và giải phóng lock.
+CI timeouts should exceed normal provider/resource runtimes while providing a grace period for Terraform to finish and release locks.
 
-Thiết kế runner cần:
+Runner design should:
 
-- Cho Terraform cơ hội nhận tín hiệu dừng và kết thúc operation.
-- Tránh kill process ngay khi job timeout nếu nền tảng hỗ trợ graceful shutdown.
-- Ghi log thời điểm gửi cancel và thời điểm process thực sự kết thúc.
-- Giữ lại backend lock metadata để điều tra.
-- Không tự chạy job apply mới trước khi xác minh process cũ.
-- Đặt timeout riêng cho provider/API và cho toàn job.
+- Give Terraform an opportunity to catch stop signals and finish operations.
+- Avoid killing processes immediately upon job timeout if the platform supports graceful shutdown.
+- Log when cancel was sent and when the process actually terminated.
+- Preserve backend lock metadata for investigation.
+- Never start a new apply job before verifying the old process.
+- Set separate timeouts for providers/APIs and the overall job.
 
-Không có timeout nào bảo đảm API cloud đã hủy một request đang xử lý. Sau khi runner dừng, vẫn phải kiểm tra trạng thái resource thực tế.
+No timeout guarantees the cloud API canceled an in-flight request. After the runner stops, still inspect actual resource status.
 
-## 20. Giữ plan artifact và approval có thời hạn
+## 20. Keeping Plan Artifacts and Approvals Time-Bounded
 
-Plan artifact không nên được giữ hoặc dùng lại vô thời hạn. Có thể đặt thời hạn ngắn theo quy trình release và hủy approval khi state thay đổi sau lúc tạo plan, source commit hoặc module dependency thay đổi, provider lock file hoặc Terraform version thay đổi, backend/workspace/environment bị đổi, plan vượt quá thời gian review cho phép hoặc job tạo plan/apply bị hủy trong trạng thái không xác định.
+Plan artifacts should not be retained or reused indefinitely. Set short lifetimes per release process and invalidate approvals if state changes after planning, source commits or module dependencies change, provider lock files or Terraform versions change, backend/workspace/environment changes, the plan exceeds the allowed review window, or the plan/apply job is canceled in an indeterminate state.
 
-Plan binary và JSON plan có thể chứa state, input values và secret. Artifact store cần giới hạn quyền đọc, mã hóa khi lưu/truyền, audit và retention phù hợp. Không đưa artifact nhạy cảm vào log hoặc repository.
+Binary plans and JSON plans can contain state, input values, and secrets. Artifact stores must restrict read access, encrypt at rest/in transit, audit, and enforce proper retention. Never dump sensitive artifacts into logs or repositories.
 
-## 21. Theo dõi và cảnh báo
+## 21. Monitoring and Alerting
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Stale plan rate | Tần suất plan bị lỗi thời trước apply |
-| Apply failure rate | Tỷ lệ apply thất bại |
-| Canceled apply count | Số job apply bị hủy |
-| Lock wait duration | Thời gian chờ state lock |
-| Orphan resource count | Resource có trên cloud nhưng không có trong state |
-| Recovery duration | Thời gian từ lỗi tới khi state/hạ tầng được xác minh |
-| Re-plan count | Số lần cần tạo lại plan trước triển khai |
-| Approval age | Thời gian từ plan tới approval/apply |
+| Stale plan rate | Frequency of plans becoming stale before apply |
+| Apply failure rate | Percentage of failed applies |
+| Canceled apply count | Number of canceled apply jobs |
+| Lock wait duration | Time spent waiting on state locks |
+| Orphan resource count | Resources existing in cloud but absent from state |
+| Recovery duration | Time from failure until state/infrastructure is verified |
+| Re-plan count | Number of times plans had to be regenerated before deployment |
+| Approval age | Elapsed time from plan to approval/apply |
 
-Nếu stale plan tăng, có thể pipeline tạo plan quá sớm, nhiều run chạy song song hoặc thao tác ngoài pipeline chưa được điều phối. Nếu canceled apply tăng, xem xét timeout, runner stability và chính sách cancel-in-progress.
+If stale plans spike, pipelines may be generating plans too early, running too many jobs concurrently, or failing to coordinate out-of-pipeline actions. If canceled applies rise, examine timeouts, runner stability, and `cancel-in-progress` rules.
 
-## 22. Ví dụ tình huống: provider timeout sau khi tạo subnet
+## 22. Scenario Example: Provider Timeout After Creating a Subnet
 
-Một plan gồm tạo subnet, route table và association. Apply log cho thấy subnet được tạo nhưng provider timeout trước khi ghi nhận kết quả; job bị đánh dấu failed.
+A plan includes creating a subnet, route table, and association. Apply logs show the subnet was created, yet the provider timed out before recording the result; the job was marked failed.
 
-Không chạy lại saved plan ngay. Trước tiên xác nhận runner đã dừng, kiểm tra state và truy vấn cloud API theo VPC, CIDR, tag và thời điểm tạo. Nếu subnet tồn tại nhưng chưa có trong state, xác minh nó được tạo bởi đúng run và không bị state khác quản lý. Sau đó import vào đúng resource address nếu cần quản lý tiếp, tạo plan mới để Terraform tính route table và association còn thiếu, review và approve lại.
+Do not immediately rerun the saved plan. First confirm the runner stopped, inspect state, and query cloud APIs by VPC, CIDR, tags, and creation time. If the subnet exists outside state, confirm it was created by that exact run and is not managed by another state. Import it into the exact resource address if management should continue, generate a new plan so Terraform computes the missing route table and association, review, and re-approve.
 
-Nếu subnet không tồn tại, plan mới có thể đề xuất tạo lại. Nếu subnet đã tồn tại và state đã ghi nhận, plan mới có thể chỉ đề xuất các dependency còn lại. Quyết định phải dựa trên state và remote infrastructure đã được xác minh.
+If the subnet does not exist, a new plan will propose creating it again. If the subnet exists and state already recorded it, the new plan will propose only the remaining dependencies. Decisions must rely on verified state and remote infrastructure.
 
-## 23. Ví dụ tình huống: job bị hủy trong lúc replacement database
+## 23. Scenario Example: Job Canceled During Database Replacement
 
-Một apply bắt đầu thay thế database do thay đổi thuộc tính không hỗ trợ update tại chỗ. Người vận hành hủy job vì phát hiện change window sắp kết thúc.
+An apply begins replacing a database due to an attribute change that cannot update in place. An operator cancels the job upon realizing the change window is about to end.
 
-Không giả định database cũ vẫn nguyên vẹn hoặc database mới chưa được tạo. Xác minh process Terraform đã dừng; kiểm tra state, cloud resource, snapshot, replication, endpoint và audit log. Nếu database mới đã được tạo, đánh giá dữ liệu và kết nối ứng dụng trước khi quyết định tiếp tục. Nếu database cũ đã bị xóa, dừng mọi hành động tạo lại tự động và chuyển sang quy trình phục hồi dữ liệu với owner.
+Do not assume the old database remained intact or the new database was not created. Confirm the Terraform process stopped; inspect state, cloud resources, snapshots, replication, endpoints, and audit logs. If the new database was created, evaluate data and application connectivity before deciding how to proceed. If the old database was deleted, halt any automatic recreation and shift to data recovery procedures with the owner.
 
-Sau khi xác định trạng thái, tạo plan mới, review replacement/destroy còn lại và xin approval theo change window mới. Không dùng approval cũ nếu hành động hoặc điều kiện dữ liệu đã thay đổi.
+Once status is established, generate a new plan, review remaining replacements/destroys, and obtain approval for a new change window. Never reuse the old approval if actions or data conditions changed.
 
-## 24. Những lỗi phục hồi thường gặp
+## 24. Common Recovery Mistakes
 
-| Cách xử lý sai | Rủi ro | Cách xử lý đúng |
+| Wrong Action | Risk | Right Action |
 |---|---|---|
-| Retry ngay job apply | Tạo resource trùng hoặc apply plan stale | Xác minh state và cloud, tạo plan mới |
-| Dùng `-lock=false` | Hai process ghi cùng state | Xác định lock owner và xử lý đúng quy trình |
-| Force-unlock khi process còn chạy | Mất bảo vệ đồng thời | Chỉ unlock sau khi xác nhận process cũ đã dừng |
-| Xóa lock record trực tiếp trong backend | Làm hỏng metadata hoặc che giấu operation | Dùng cơ chế Terraform/backend được hỗ trợ |
-| Sửa JSON state bằng tay | Sai mapping resource hoặc hỏng state | Dùng lệnh state/import được hỗ trợ và review |
-| Xóa resource nghi là orphan ngay | Mất dữ liệu hoặc ảnh hưởng dependency | Xác minh owner, ID và tác động trước |
-| Dùng approval cũ cho plan mới | Hành động mới chưa được review | Approval phải gắn với artifact mới |
-| Tin rằng canceled nghĩa là rollback | Cloud có thể đã thay đổi | Đối chiếu audit log và remote state |
+| Immediately retrying apply job | Duplicates resources or applies stale plan | Verify state and cloud, generate a new plan |
+| Using `-lock=false` | Two processes write the same state | Identify lock owner and follow proper procedure |
+| Force-unlocking while process is running | Loses concurrency protection | Unlock only after confirming old process stopped |
+| Deleting lock records directly in backend | Corrupts metadata or hides active operations | Use supported Terraform/backend mechanisms |
+| Hand-editing state JSON | Breaks resource mappings or corrupts state | Use supported state/import commands and review |
+| Deleting suspected orphan resources immediately | Data loss or broken dependencies | Verify owner, ID, and impact first |
+| Reusing old approval for new plan | New actions go unreviewed | Approval must bind to the new artifact |
+| Assuming canceled means rolled back | Cloud may already have changed | Reconcile audit logs and remote state |
 
-## 25. Checklist cho người trực vận hành
+## 25. On-Call Operator Checklist
 
-Khi nhận cảnh báo stale plan, canceled job hoặc partial apply:
+When alerted to a stale plan, canceled job, or partial apply:
 
-- [ ] Xác định đúng module, environment, backend key và workspace.
-- [ ] Ghi lại pipeline run ID, commit SHA, job ID và thời điểm lỗi.
-- [ ] Xác nhận Terraform/provider process cũ đã dừng hoàn toàn.
-- [ ] Không có pipeline khác đang apply cùng state.
-- [ ] Lưu log và artifact cần thiết trong vùng được bảo vệ.
-- [ ] Kiểm tra lock owner và lock ID.
-- [ ] Snapshot/version backup state trước thao tác phục hồi.
-- [ ] Đối chiếu resource trong state với cloud API.
-- [ ] Xác định resource có thể đã tạo/cập nhật/xóa nhưng chưa được ghi nhận.
-- [ ] Xử lý orphan hoặc import theo change record.
-- [ ] Tạo plan mới và review các hành động.
-- [ ] Có approval mới trước apply.
-- [ ] Apply đúng saved plan mới và thực hiện post-apply verification.
+- [ ] Identify exact module, environment, backend key, and workspace.
+- [ ] Record pipeline run ID, commit SHA, job ID, and failure timestamp.
+- [ ] Confirm old Terraform/provider processes stopped completely.
+- [ ] Confirm no other pipeline is applying to the same state.
+- [ ] Save required logs and artifacts in a protected location.
+- [ ] Check lock owner and lock ID.
+- [ ] Snapshot/version-backup state before recovery operations.
+- [ ] Reconcile resources in state against cloud APIs.
+- [ ] Identify resources possibly created/updated/deleted yet unrecorded.
+- [ ] Handle orphans or imports under change records.
+- [ ] Generate a new plan and review actions.
+- [ ] Obtain fresh approval before apply.
+- [ ] Apply the exact new saved plan and perform post-apply verification.
 
-## 26. Checklist thiết kế pipeline
+## 26. Pipeline Design Checklist
 
-Trước khi đưa workflow Terraform vào vận hành:
+Before putting a Terraform workflow into production:
 
-- [ ] Có concurrency group theo backend key/workspace.
-- [ ] Không tự hủy apply đang chạy nếu chưa có quy trình recovery.
-- [ ] Timeout và graceful termination được cấu hình phù hợp.
-- [ ] Apply job không tự retry mù quáng.
-- [ ] Saved plan được gắn với commit, environment và state identity.
-- [ ] Approval hết hiệu lực khi plan hoặc state cần được tạo lại.
-- [ ] State backend có versioning/backup, locking và audit.
-- [ ] Runner có log đủ để xác định process và operation cuối cùng.
-- [ ] Có runbook cho stale plan, orphan resource và partial apply.
-- [ ] Artifact plan/state được bảo vệ và có retention.
-- [ ] Post-apply verification kiểm tra cả Terraform và dịch vụ thực tế.
+- [ ] Concurrency groups keyed by backend key/workspace exist.
+- [ ] Active applies are not auto-canceled without recovery procedures.
+- [ ] Timeouts and graceful termination are configured properly.
+- [ ] Apply jobs never auto-retry blindly.
+- [ ] Saved plans bind to commit, environment, and state identity.
+- [ ] Approvals expire whenever plans or state require regeneration.
+- [ ] State backend has versioning/backups, locking, and auditing.
+- [ ] Runners log enough to identify the last process and operation.
+- [ ] Runbooks exist for stale plans, orphan resources, and partial applies.
+- [ ] Plan/state artifacts are protected with retention limits.
+- [ ] Post-apply verification checks both Terraform and real services.
 
-## 27. Thực hành tốt
+## 27. Best Practices
 
-Khi plan stale, tạo plan mới sau khi xác minh state. Khi job bị hủy, xác nhận process cũ đã dừng và cloud operation đã được đối chiếu. Khi apply thất bại giữa chừng, bảo toàn state, kiểm tra lock, so sánh resource trong state với remote infrastructure rồi mới quyết định import, refresh-only hoặc triển khai tiếp.
+When a plan is stale, generate a new plan after verifying state. When a job is canceled, confirm the old process stopped and reconcile cloud operations. When an apply fails mid-run, preserve state, inspect locks, compare state resources against remote infrastructure, and only then decide on imports, refresh-only updates, or continuing deployment.
 
-Không tự động retry apply khi kết quả operation chưa rõ. Dùng backend locking, concurrency control, identity riêng cho job, plan artifact có thời hạn và approval gắn với đúng artifact. Mọi thao tác state repair cần được ghi nhận, review và kiểm chứng.
+Never automatically retry apply when operation outcomes are uncertain. Use backend locking, concurrency controls, per-job identities, time-bounded plan artifacts, and approvals bound to exact artifacts. All state repair actions must be logged, reviewed, and verified.
 
-Một quy trình phục hồi đáng tin cậy luôn bắt đầu từ trạng thái đã xác minh. Khi biết chính xác process nào còn chạy, state đang ở phiên bản nào và resource nào thực sự tồn tại trên cloud, nhóm mới có thể tạo plan mới và tiếp tục triển khai mà không làm tăng rủi ro cho hạ tầng.
+A reliable recovery process always starts from verified state. Only when the team knows exactly which processes are running, which version state sits at, and which resources truly exist in the cloud can it safely generate a new plan and continue deployment without increasing infrastructure risk.

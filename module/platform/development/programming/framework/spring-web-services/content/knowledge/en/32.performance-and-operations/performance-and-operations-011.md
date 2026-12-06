@@ -1,26 +1,26 @@
-# Tắt có trật tự, thu hồi kết nối và xử lý yêu cầu chưa hoàn tất
+# Graceful Shutdown, Connection Reclamation, and Handling In-Flight Requests
 
-> **Chương:** Hiệu năng và vận hành  
-> **Module:** SPRING_WEB_SERVICES — phát triển dịch vụ SOAP theo hướng contract-first với Spring Web Services, thiết kế XSD/WSDL, ánh xạ JAXB và xây dựng endpoint cùng SOAP client; xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích trong tích hợp doanh nghiệp ổn định.
+> **Chapter:** Performance and Operations  
+> **Module:** SPRING_WEB_SERVICES — contract-first SOAP service development with Spring Web Services, XSD/WSDL design, JAXB mapping, building endpoints and SOAP clients; handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing for stable enterprise integration.
 
-## 1. Vì sao SOAP service cần graceful shutdown?
+## 1. Why Does a SOAP Service Need Graceful Shutdown?
 
-Một SOAP request đi qua HTTP connector, servlet container, MessageDispatcherServlet, XML parser, endpoint interceptors, JAXB, business service, database và có thể gọi tiếp sang SOAP partner. Khi process dừng đột ngột, request có thể đang parse attachment, chờ database, gọi đối tác hoặc commit giao dịch. Socket bị đóng không cho biết business operation đã chạy đến đâu.
+A SOAP request passes through the HTTP connector, servlet container, `MessageDispatcherServlet`, XML parser, endpoint interceptors, JAXB, business service, database, and potentially outbound calls to SOAP partners. When a process stops abruptly, requests may be mid-way through parsing attachments, waiting on the database, calling a partner, or committing a transaction. A closed socket gives no indication of how far the business operation progressed.
 
-Tắt có trật tự là quy trình ngừng nhận công việc mới, cho công việc đã được chấp nhận thời gian hoàn tất, thu hồi tài nguyên theo thứ tự và kết thúc process trước deadline của nền tảng. Cần phối hợp nhiều nhóm tài nguyên:
+Graceful shutdown is the process of stopping new work, giving already-accepted work time to finish, reclaiming resources in dependency order, and exiting cleanly before the platform's termination deadline. Multiple resource groups must coordinate:
 
-- **Server:** ngừng nhận request mới, drain request đang chạy, hoàn tất hoặc abort an toàn.
-- **Client:** ngừng tạo outbound calls mới, đợi calls đang chạy, đóng connection pools và executors.
-- **Business workflow:** xác định request nào đã commit, request nào chưa xử lý và request nào có kết quả không chắc chắn.
-- **Platform:** gửi tín hiệu dừng, dành đủ grace period và không kill process trước khi ứng dụng hoàn tất.
+- **Server:** stop accepting new requests, drain running requests, and finish or abort safely.
+- **Client:** stop starting new outbound calls, wait for active calls, and close connection pools and executors.
+- **Business workflow:** determine which requests committed, which were never processed, and which have uncertain outcomes.
+- **Platform:** deliver the stop signal, allocate an adequate grace period, and avoid killing the process before the application finishes.
 
-Nếu chỉ dừng HTTP listener, executor có thể vẫn giữ JVM sống. Nếu đóng connection pool quá sớm, request đang gọi partner có thể bị cắt. Nếu chỉ đợi HTTP threads, background jobs hoặc temporary files vẫn có thể bị bỏ lại.
+Stopping only the HTTP listener may leave executors keeping the JVM alive. Closing connection pools too early cuts off requests mid-call to partners. Waiting only on HTTP threads may abandon background jobs or temporary files.
 
-Sau bài này, bạn có thể mô hình hóa lifecycle shutdown, cấu hình graceful shutdown của Spring Boot, dùng readiness để rút instance khỏi traffic, drain SOAP requests, dừng workers, thu hồi HTTP pools, xử lý retry/idempotency và kiểm thử SIGTERM.
+After this lesson, you will be able to model shutdown lifecycles, configure Spring Boot graceful shutdown, use readiness probes to drain traffic, drain SOAP requests, stop workers, reclaim HTTP pools, handle retries/idempotency, and test `SIGTERM` behavior.
 
-**Nguyên tắc:** Graceful shutdown không bảo đảm mọi request luôn hoàn tất. Nó tạo một khoảng thời gian có kiểm soát để hoàn tất việc đang chạy và để phần còn lại có thể retry/reconcile an toàn.
+**Principle:** Graceful shutdown does not guarantee every request finishes. It provides a bounded window to complete running work cleanly so the remainder can retry or reconcile safely.
 
-## 2. Mô hình lifecycle shutdown
+## 2. Shutdown Lifecycle Model
 
 ~~~mermaid
 stateDiagram-v2
@@ -38,40 +38,40 @@ stateDiagram-v2
     ForcedStop --> Stopped
 ~~~
 
-| Trạng thái | Hành vi |
+| State | Behavior |
 |---|---|
-| Starting | Khởi tạo context, server, pools, schema và keys |
-| Ready | Nhận traffic mới |
-| Quiescing | Đánh dấu instance không còn nhận traffic mới |
-| Draining | Chờ request đã accept hoàn tất |
-| StoppingWorkers | Ngừng scheduler/consumer, drain queue |
-| ClosingClients | Đóng outbound clients và pools |
-| ClosingContext | Đóng Spring application context |
-| ForcedStop | Deadline hết, hủy phần việc còn lại theo policy |
-| Stopped | Process dừng |
+| `Starting` | Initializes context, server, pools, schemas, and keys |
+| `Ready` | Accepts new traffic |
+| `Quiescing` | Marks the instance as no longer accepting new traffic |
+| `Draining` | Waits for accepted requests to finish |
+| `StoppingWorkers` | Stops schedulers/consumers and drains queues |
+| `ClosingClients` | Closes outbound clients and pools |
+| `ClosingContext` | Closes the Spring application context |
+| `ForcedStop` | Deadline expired; cancels remaining work per policy |
+| `Stopped` | Process exits |
 
-Thứ tự thực tế phụ thuộc container/framework. Phải xác định component nào chặn việc nhận request, component nào đo in-flight requests và component nào sở hữu từng resource.
+Actual ordering depends on container and framework. Identify which component gates new requests, which tracks in-flight requests, and which owns each resource.
 
-## 3. Readiness khác liveness
+## 3. Readiness Differs from Liveness
 
-Readiness trả lời instance có nên nhận traffic mới hay không. Liveness trả lời process có còn sống/tiến triển theo tiêu chí health check hay không. Khi shutdown bắt đầu, readiness thường cần chuyển DOWN trước khi đóng listener, trong khi liveness vẫn UP trong giai đoạn drain.
+Readiness answers whether an instance should receive new traffic. Liveness answers whether the process is alive and making progress per health-check criteria. When shutdown starts, readiness normally transitions to `DOWN` before closing listeners, while liveness stays `UP` during draining.
 
-Trình tự đề xuất:
+Recommended sequence:
 
-1. Nhận tín hiệu shutdown.
-2. Đặt application thành quiescing.
-3. Readiness chuyển DOWN để load balancer/orchestrator ngừng route traffic mới.
-4. Chờ endpoint removal propagate.
-5. HTTP server ngừng nhận connections mới và drain exchanges đã accept.
-6. Dừng background producers/consumers.
-7. Chờ in-flight SOAP operations và jobs.
-8. Thu hồi outbound clients, pools và application context.
+1. Receive shutdown signal.
+2. Put the application into quiescing mode.
+3. Transition readiness to `DOWN` so load balancers/orchestrators stop routing new traffic.
+4. Wait for endpoint removal to propagate.
+5. HTTP server stops accepting new connections and drains accepted exchanges.
+6. Stop background producers and consumers.
+7. Wait for in-flight SOAP operations and jobs.
+8. Reclaim outbound clients, pools, and the application context.
 
-Readiness không thay server-side graceful shutdown. Request vẫn có thể đến trong khoảng propagation hoặc qua keep-alive connection đã tồn tại. Nếu cả readiness và liveness cùng fail ngay, orchestrator có thể kill process trước khi drain xong.
+Readiness does not replace server-side graceful shutdown. Requests can still arrive during propagation or over existing keep-alive connections. If both readiness and liveness fail immediately, the orchestrator may kill the process before draining finishes.
 
-## 4. Graceful shutdown trong Spring Boot
+## 4. Graceful Shutdown in Spring Boot
 
-Các phiên bản Spring Boot hiện đại hỗ trợ graceful shutdown cho embedded web servers. Cấu hình điển hình:
+Modern Spring Boot versions support graceful shutdown for embedded web servers. Typical configuration:
 
 ~~~yaml
 server:
@@ -82,39 +82,39 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-server.shutdown yêu cầu embedded web server ngừng nhận requests mới và cho requests đang xử lý thời gian hoàn tất. spring.lifecycle.timeout-per-shutdown-phase giới hạn thời gian cho từng Spring lifecycle shutdown phase. Kiểm tra tài liệu đúng Spring Boot version, embedded container và deployment model; behavior không giống nhau trên mọi Tomcat/Jetty/Undertow version.
+`server.shutdown` tells the embedded web server to stop accepting new requests and give active requests time to complete. `spring.lifecycle.timeout-per-shutdown-phase` caps the duration of each Spring lifecycle shutdown phase. Check documentation for your exact Spring Boot version, embedded container, and deployment model; behavior varies across Tomcat, Jetty, and Undertow versions.
 
-### 4.1. Timeout phase và tổng deadline
+### 4.1. Phase Timeouts vs. Overall Deadline
 
-Timeout của Spring lifecycle phase không nhất thiết bằng tổng thời gian process được orchestrator cho phép. Platform grace period còn phải bao gồm readiness propagation, HTTP drain, background workers, outbound calls, cleanup và context destruction.
+A Spring lifecycle phase timeout does not automatically equal the total time the orchestrator grants the process. The platform grace period must also cover readiness propagation, HTTP draining, background workers, outbound calls, cleanup, and context destruction.
 
-Đừng để nhiều component tự chờ tối đa 30 giây nối tiếp nếu platform chỉ cho process 30 giây tổng cộng. Đặt deadline tổng lớn hơn các phase nội bộ với headroom hợp lý.
+Do not allow sequential components to each wait up to 30 seconds if the platform only grants 30 seconds total. Set the overall platform deadline larger than internal phases with sensible headroom.
 
-### 4.2. Embedded và external servlet container
+### 4.2. Embedded vs. External Servlet Containers
 
-Với embedded server, Spring Boot quản lý web server lifecycle. Với WAR deploy trong external servlet container, lifecycle do container quản lý nhiều hơn; thuộc tính Boot không tự điều khiển mọi behavior bên ngoài. Test đúng mô hình deploy production.
+With an embedded server, Spring Boot manages the web server lifecycle. With WAR deployments inside an external servlet container, the container owns more of the lifecycle; Boot properties do not control every external behavior. Test the exact production deployment model.
 
-## 5. Readiness và drain trong Kubernetes
+## 5. Readiness and Draining in Kubernetes
 
-Một deployment cần phối hợp readiness, SIGTERM, preStop và terminationGracePeriodSeconds. Readiness DOWN để rút instance khỏi routing; SIGTERM kích hoạt shutdown hook/framework lifecycle; preStop nếu có không được tiêu hết grace period; termination grace phải đủ cho drain và cleanup; load balancer cần thời gian propagate endpoint removal.
+A deployment must coordinate readiness, `SIGTERM`, `preStop`, and `terminationGracePeriodSeconds`. Readiness `DOWN` removes the instance from routing; `SIGTERM` triggers shutdown hooks and framework lifecycles; `preStop` (if used) must not eat up the grace period; termination grace must cover draining and cleanup; and load balancers need time to propagate endpoint removal.
 
-Ví dụ phân bổ budget 60 giây:
+Example 60-second budget breakdown:
 
-| Giai đoạn | Budget minh họa |
+| Phase | Illustrative Budget |
 |---|---:|
-| Readiness propagation | 5 giây |
-| Drain SOAP requests | 35 giây |
-| Stop workers và client pools | 10 giây |
-| Context cleanup/headroom | 10 giây |
-| Tổng | 60 giây |
+| Readiness propagation | 5 seconds |
+| Drain SOAP requests | 35 seconds |
+| Stop workers and client pools | 10 seconds |
+| Context cleanup / headroom | 10 seconds |
+| Total | 60 seconds |
 
-Đây là ví dụ planning, không phải default. Dựa trên p99 request duration, downstream timeout và platform behavior thực tế.
+This is a planning example, not a default. Base budgets on p99 request duration, downstream timeouts, and real platform behavior.
 
-Không dùng sleep cứng dài trong preStop nếu readiness/drain signal có thể làm tốt hơn. Nếu cần delay, đo propagation time và bảo đảm còn đủ thời gian cho process cleanup.
+Do not put a long hardcoded sleep in `preStop` if readiness/drain signals can handle it cleanly. When a delay is needed, measure propagation latency and ensure ample time remains for process cleanup.
 
-## 6. Dừng nhận request mới
+## 6. Rejecting New Requests
 
-Readiness là tín hiệu ngoài; application có thể cần trạng thái quiescing nội bộ để chặn traffic từ nguồn khác hoặc background producers.
+Readiness is an external signal; the application may also need an internal quiescing flag to block traffic from other sources or background producers.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -134,11 +134,11 @@ public class ShutdownGate {
 }
 ~~~
 
-Admission filter/interceptor có thể kiểm tra trạng thái này. Với SOAP, định nghĩa response phù hợp khi request mới đến sau quiescing: HTTP/service unavailable hoặc SOAP Fault theo API contract. Không trả success giả.
+Admission filters/interceptors can check this state. For SOAP, define the appropriate response when new requests arrive after quiescing: HTTP service unavailable or a contracted SOAP Fault. Never return fake success.
 
-Chặn sớm ở ingress/container tốt hơn chỉ kiểm tra trong endpoint vì request có thể đã tiêu tốn parser/heap trước khi tới method business.
+Blocking early at ingress/container is better than checking only inside the endpoint, since requests may otherwise burn parser/heap capacity before hitting business methods.
 
-### 6.1. In-flight request counter
+### 6.1. In-Flight Request Counter
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -164,26 +164,26 @@ public final class InFlightRequests {
 }
 ~~~
 
-Đây chỉ là building block. completed phải được gọi đúng một lần trong finally sau khi request kết thúc, kể cả parse error, Fault, timeout và exception. Không đếm riêng ở endpoint nếu request có thể fail trước endpoint. Spring/container đã có graceful behavior; chỉ thêm custom counter khi có nhu cầu đo/điều phối rõ ràng.
+This is only a building block. `completed()` must run exactly once in a `finally` block after request completion, including parse errors, Faults, timeouts, and exceptions. Do not count solely inside endpoints if requests can fail upstream. Spring and the container already provide graceful shutdown behavior; add custom counters only for explicit measurement or coordination needs.
 
-## 7. Drain SOAP requests đang xử lý
+## 7. Draining In-Flight SOAP Requests
 
-Một request có thể đang đọc HTTP body/MIME attachment, verify WS-Security, validate XSD, unmarshal JAXB, chạy transaction, gọi downstream hoặc serialize response. Không phải mọi stage có thể dừng an toàn. Transaction đã commit không thể bị coi như chưa chạy chỉ vì response socket đóng.
+A request may be reading HTTP bodies/MIME attachments, verifying WS-Security, validating XSD, unmarshalling JAXB, running transactions, calling downstreams, or serializing responses. Not every stage can stop mid-way safely. A committed transaction cannot be treated as undone merely because the response socket closed.
 
-| Loại operation | Drain policy |
+| Operation Type | Drain Policy |
 |---|---|
-| Read-only query nhanh | Cho hoàn tất trong drain window |
-| Write transaction ngắn | Đợi commit/rollback |
-| Long-running synchronous | Giới hạn duration, cân nhắc async |
-| Large upload/attachment | Không nhận mới; hoàn tất hoặc abort/cleanup |
-| Outbound partner call | Timeout nằm trong shutdown budget |
-| Background job | Ngừng claim job mới; xử lý lease/current job |
+| Fast read-only query | Let complete within drain window |
+| Short write transaction | Wait for commit/rollback |
+| Long-running synchronous | Cap duration; consider async design |
+| Large upload/attachment | Reject new ones; complete or abort/clean up active ones |
+| Outbound partner call | Keep timeout inside shutdown budget |
+| Background job | Stop claiming new jobs; honor lease/finish active job |
 
-Không đóng datasource/connection pool trong khi request còn dùng transaction. Đóng dependencies sau khi consumers của chúng đã dừng.
+Never close datasources/connection pools while requests still hold active transactions. Close dependencies only after their consumers have stopped.
 
-## 8. Background executors và schedulers
+## 8. Background Executors and Schedulers
 
-SOAP systems có thể chạy audit, outbox publisher, attachment scanner, partner polling, reconciliation hoặc cleanup jobs. Shutdown cần ngừng tạo tasks mới, dừng scheduler triggers, drain bounded queues, đợi workers trong budget và để durable queue/lease khôi phục phần còn lại sau restart.
+SOAP systems often run audit tasks, outbox publishers, attachment scanners, partner pollers, reconciliation, or cleanup jobs. Shutdown must stop spawning new tasks, halt scheduler triggers, drain bounded queues, await workers within budget, and let durable queues/leases recover remaining work after restart.
 
 ~~~java
 @Bean
@@ -199,33 +199,33 @@ ThreadPoolTaskExecutor documentExecutor() {
 }
 ~~~
 
-Setter shutdown behavior cần kiểm tra trên Spring Framework version thực tế. Bounded queue quan trọng vì queue vô hạn có thể giữ request/attachment references và làm shutdown kéo dài.
+Verify shutdown setter behavior against your actual Spring Framework version. Bounded queues matter because unbounded queues retain request/attachment references and stall shutdown.
 
-Không chờ vô hạn một task bị block trong network call hoặc scanner. Đặt timeout cho dependencies, await termination hữu hạn và định nghĩa cách retry/requeue. Dừng schedule triggers trước worker executor để không phát task mới khi executor đã đóng. Dùng distributed lease/lock nếu cron task chỉ được chạy một lần trên cluster.
+Never wait indefinitely on a task blocked in a network call or scanner. Enforce dependency timeouts, finite termination waits, and clear retry/requeue rules. Stop scheduler triggers before worker executors so tasks are not submitted after executors close. Use distributed leases/locks when scheduled tasks must run at most once across a cluster.
 
-## 9. Thu hồi WebServiceTemplate và outbound HTTP connections
+## 9. Reclaiming `WebServiceTemplate` and Outbound HTTP Connections
 
-WebServiceTemplate là abstraction client. HTTP connections thuộc message sender và underlying HTTP client/pool. Đóng template không nhất thiết đóng pool nếu pool được quản lý bởi bean khác hoặc dùng chung.
+`WebServiceTemplate` is a client abstraction. HTTP connections belong to the message sender and underlying HTTP client/pool. Closing a template does not necessarily close the pool if another bean owns or shares it.
 
-Xác định rõ:
-- Template dùng sender nào?
-- Sender dùng HTTP client/connection manager nào?
-- Pool có shared giữa nhiều templates không?
-- Bean nào sở hữu trách nhiệm close?
-- Có eviction/housekeeping threads không?
-- Interceptor có resource riêng không?
+Determine explicitly:
+- Which sender does the template use?
+- Which HTTP client/connection manager does the sender use?
+- Is the pool shared across multiple templates?
+- Which bean owns closing responsibility?
+- Are there eviction/housekeeping threads?
+- Do interceptors hold separate resources?
 
-Trình tự phía client: quiesce gateway để không nhận calls mới; đợi in-flight calls hoặc tới deadline; cancel/abort calls còn lại theo policy; đóng pool bởi owner; dừng housekeeping threads; rồi đóng context.
+Client shutdown order: quiesce gateways against new calls; wait for in-flight calls up to deadline; cancel/abort stragglers per policy; let the owner close the pool; stop housekeeping threads; then close the context.
 
-Nếu nhiều templates dùng chung pool, chỉ owner pool nên đóng sau khi tất cả callers đã dừng. Connection pool có API shutdown khác nhau theo Apache HttpComponents, JDK HttpClient và custom sender; dùng lifecycle callback đúng version. Không đóng pool shared quá sớm.
+If multiple templates share a pool, only the pool owner should close it after all callers have stopped. Pool shutdown APIs differ across Apache HttpComponents, JDK `HttpClient`, and custom senders; wire version-appropriate lifecycle callbacks. Never close a shared pool prematurely.
 
-### 9.1. Keep-alive và stale connections
+### 9.1. Keep-Alive and Stale Connections
 
-Client có thể giữ persistent connections tới instance đang shutdown. Server graceful shutdown cần ngừng nhận exchanges mới trong khi drain existing exchanges. Load balancer/client phải xử lý connection close và reconnect sang instance healthy. Kiểm tra behavior với keep-alive, proxy và TLS termination thực tế.
+Clients may keep persistent connections open to a shutting-down instance. Server graceful shutdown must reject new exchanges while draining existing ones. Load balancers and clients must handle connection closures and reconnect to healthy instances. Test behavior with real keep-alive, proxies, and TLS termination.
 
-## 10. Timeout nằm trong shutdown budget
+## 10. Fitting Timeouts Inside the Shutdown Budget
 
-Request gọi partner có read timeout 90 giây nhưng platform chỉ cho process 30 giây grace period thì không thể bảo đảm request hoàn tất. Outbound deadline phải nhỏ hơn thời gian drain còn lại, có tính serialization, DB commit và response flush.
+A partner call with a 90-second read timeout cannot be guaranteed to finish inside a 30-second platform grace period. Outbound deadlines must be shorter than remaining drain time, leaving room for serialization, DB commits, and response flushing.
 
 ~~~text
 Platform termination deadline
@@ -238,69 +238,69 @@ Platform termination deadline
   └─ client pool + context cleanup
 ~~~
 
-Đặt per-operation timeout, deadline propagation nếu ứng dụng hỗ trợ, graceful cancellation và metrics cho requests còn lại. Không tăng timeout vô hạn để “bảo vệ” request; điều đó có thể khiến shutdown không bao giờ kết thúc.
+Configure per-operation timeouts, deadline propagation where supported, graceful cancellation, and metrics tracking remaining requests. Never raise timeouts endlessly to "protect" requests; doing so prevents shutdown from finishing cleanly.
 
-## 11. Request chưa hoàn tất và kết quả không chắc chắn
+## 11. Incomplete Requests and Uncertain Outcomes
 
-Khi kết nối bị đóng, client có thể không biết server đã xử lý tới đâu:
+When a connection drops, the client cannot tell how far the server got:
 
-1. Request chưa tới server hoặc bị reject trước business execution.
-2. Server đang xử lý và chưa commit.
-3. Server đã commit nhưng response chưa tới client.
+1. Request never reached the server or failed before business execution.
+2. Server was processing and had not committed yet.
+3. Server committed, but the response never reached the client.
 
-Client không thể suy ra business state chỉ từ socket reset/timeout.
+Clients cannot infer business state from socket resets or timeouts alone.
 
 ### 11.1. Idempotency
 
-Với write operations:
-- Có request ID/idempotency key ổn định qua retry.
-- Scope key theo authenticated partner/tenant và operation.
-- Lưu trạng thái processing/completed cùng result.
-- Cùng key/cùng payload trả kết quả trước đó.
-- Cùng key nhưng payload khác bị reject conflict.
-- Retry sau timeout truy vấn trạng thái trước khi thực hiện lại.
+For write operations:
+- Carry a stable request ID / idempotency key across retries.
+- Scope keys by authenticated partner/tenant and operation.
+- Persist processing/completed state alongside the result.
+- Same key + same payload returns the stored prior result.
+- Same key + different payload rejects with a conflict error.
+- Retries after timeouts query status before re-executing.
 
-Không dùng SOAP MessageID làm idempotency key nếu contract không bảo đảm uniqueness, persistence và retention.
+Never use SOAP `MessageID` as an idempotency key unless the contract explicitly guarantees uniqueness, persistence, and retention.
 
-### 11.2. Retry classification
+### 11.2. Retry Classification
 
-Không retry mọi lỗi:
-- SOAP Sender/Client Fault thường là request/contract error.
-- Receiver/Server Fault chỉ retry nếu fault code/operation policy cho phép.
-- Connection reset/timeout có outcome không chắc chắn; cần idempotency/status lookup.
-- HTTP 429/503 cần tôn trọng retry hints nếu contract cho phép.
-- TLS/certificate failure không nên retry liên tục như lỗi transient.
+Never retry every failure:
+- SOAP Sender/Client Faults are normally request/contract errors.
+- Receiver/Server Faults are retryable only when fault codes and operation policies permit.
+- Connection resets/timeouts yield uncertain outcomes requiring idempotency/status lookups.
+- HTTP 429/503 should honor retry hints if allowed by contract.
+- TLS/certificate failures must never be retried repeatedly as transient errors.
 
-Khi local app đã quiescing, không bắt đầu retry mới làm tăng load. Retry phải nằm trong deadline của caller.
+When the local app is quiescing, avoid starting fresh retries that add load. Retries must stay within the caller's deadline.
 
-## 12. Database transaction, outbox và background jobs
+## 12. Database Transactions, Outboxes, and Background Jobs
 
-Operation có thể commit DB rồi mới publish event/call partner. Shutdown giữa hai bước tạo trạng thái nửa hoàn tất.
+An operation might commit to the database and then publish an event or call a partner. Shutting down between those two steps leaves partial state.
 
-Dùng outbox để commit business state và message record trong cùng transaction. Publisher ngừng claim jobs mới khi shutdown; job đang chạy hoàn tất hoặc lease hết hạn để instance mới claim lại. Consumer downstream idempotent theo job/event ID. Reconciliation phát hiện state đã commit nhưng notification chưa gửi.
+Use the outbox pattern to commit business state and message records in the same transaction. Publishers stop claiming new jobs on shutdown; active jobs finish or expire their leases so another instance can reclaim them. Downstream consumers must be idempotent per job/event ID. Reconciliation detects committed state whose notifications were never dispatched.
 
-| State | Shutdown behavior |
+| State | Shutdown Behavior |
 |---|---|
-| PENDING | Giữ trong durable queue |
-| CLAIMED/LEASED | Đợi trong budget hoặc để lease expire |
-| PROCESSING | Ghi checkpoint/idempotency; không giả định rollback |
-| COMPLETED | Không chạy lại nếu không cần |
-| FAILED_RETRYABLE | Retry theo schedule |
-| FAILED_TERMINAL | Giữ diagnostic và xử lý theo policy |
+| `PENDING` | Leave in durable queue |
+| `CLAIMED`/`LEASED` | Finish within budget or allow lease to expire |
+| `PROCESSING` | Record checkpoint/idempotency; do not assume rollback |
+| `COMPLETED` | Do not re-run unnecessarily |
+| `FAILED_RETRYABLE` | Retry per schedule |
+| `FAILED_TERMINAL` | Retain diagnostics and handle per policy |
 
-Không dựa vào in-memory queue duy nhất cho công việc không được phép mất.
+Never rely solely on an in-memory queue for work that cannot be lost.
 
-## 13. Uploads, MTOM và temporary files
+## 13. Uploads, MTOM, and Temporary Files
 
-Request MTOM có thể đang stream attachment vào disk khi shutdown bắt đầu. Phải xác định có ngừng upload mới không, upload đang nhận được hoàn tất hay abort, partial file được đánh dấu incomplete/xóa ra sao, async scanner còn ownership không, durable storage đã commit chưa và retry có tạo duplicate không.
+An MTOM request may be streaming an attachment to disk when shutdown starts. Decide whether to reject new uploads, let active uploads finish or abort, mark/delete partial files, preserve ownership for async scanners, check durable storage commits, and prevent duplicate files on retries.
 
-Không xóa temp file trong finally của HTTP request nếu worker async còn dùng. Chuyển ownership qua job/storage lifecycle. Orphan cleanup cần nhận biết file nào thuộc job còn lease hợp lệ để không xóa nhầm.
+Never delete temporary files in the HTTP request's `finally` block if an async worker still uses them. Transfer ownership to the job/storage lifecycle. Orphan cleanup must recognize files belonging to jobs with active leases so they are not deleted prematurely.
 
-## 14. Spring lifecycle và thứ tự dừng
+## 14. Spring Lifecycle and Shutdown Ordering
 
-Spring cung cấp Lifecycle, SmartLifecycle, bean destroy methods và context close callbacks. Dùng chúng cho resources do ứng dụng sở hữu; không xây shutdown framework riêng phức tạp nếu Boot/embedded server đã xử lý web server lifecycle.
+Spring provides `Lifecycle`, `SmartLifecycle`, bean destroy methods, and context close callbacks. Use them for application-owned resources; avoid building custom shutdown frameworks when Boot/embedded servers already manage the web server lifecycle.
 
-SmartLifecycle cho component tham gia start/stop và khai báo phase. Phase cao hơn thường start sau và stop trước phase thấp hơn. Có thể dùng để dừng producers trước workers hoặc đóng clients sau workers. Kiểm tra phase ordering theo Spring version.
+`SmartLifecycle` lets components participate in start/stop with explicit phases. Higher phases generally start later and stop earlier than lower phases. Use phases to halt producers before workers or close clients after workers. Verify phase ordering for your Spring version.
 
 ~~~java
 @Component
@@ -342,149 +342,149 @@ public class PartnerPollingLifecycle implements SmartLifecycle {
 }
 ~~~
 
-Ví dụ rút gọn. Trong implementation thật, callback chỉ gọi khi component đã hoàn tất stop, không gọi ngay nếu còn async work. Implement đầy đủ lifecycle methods theo interface/version. Tránh đóng cùng một resource ở nhiều callbacks không idempotent.
+Simplified example. In production implementations, invoke `callback` only after the component finishes stopping—not immediately if async work remains. Implement all lifecycle methods per your interface/version. Avoid closing the same resource in multiple non-idempotent callbacks.
 
-## 15. Logging, metrics và readiness trong lúc drain
+## 15. Logging, Metrics, and Readiness During Draining
 
-Theo dõi shutdown requested timestamp/reason, readiness state, in-flight SOAP requests, requests mới bị reject, active/queued jobs, outbound calls, pool active/idle connections, temp files/bytes, phase duration, deadline exceeded, forced cancellation và uncertain outcomes.
+Track shutdown request timestamp/reason, readiness state, in-flight SOAP requests, rejected new requests, active/queued jobs, outbound calls, pool active/idle connections, temp files/bytes, phase durations, deadline expirations, forced cancellations, and uncertain outcomes.
 
-Dùng labels có cardinality thấp. Không log SOAP body, tokens, private keys hoặc PII. Log request/correlation ID cùng phase và outcome để điều tra.
+Use low-cardinality labels. Never log SOAP bodies, tokens, private keys, or PII. Log request/correlation IDs alongside phase and outcome for investigation.
 
-## 16. Kiểm thử graceful shutdown
+## 16. Testing Graceful Shutdown
 
-### 16.1. Test cơ bản
+### 16.1. Baseline Test
 
-1. Khởi động server trên random port.
-2. Gửi SOAP request chậm và giữ bằng latch/barrier.
-3. Đặt application thành quiescing hoặc kích hoạt shutdown.
-4. Xác minh readiness DOWN và request mới bị rút khỏi routing/reject.
-5. Cho request đang chạy hoàn tất trong deadline.
-6. Xác minh response và transaction.
-7. Xác minh executors/client pools được đóng.
-8. Xác minh context/process kết thúc.
+1. Start the server on a random port.
+2. Send a slow SOAP request and hold it with a latch/barrier.
+3. Put the application into quiescing mode or trigger shutdown.
+4. Verify readiness flips to `DOWN` and new requests are routed away or rejected.
+5. Release the latch so the active request finishes within the deadline.
+6. Verify response and transaction outcomes.
+7. Verify executors and client pools close.
+8. Verify context and process terminate cleanly.
 
-### 16.2. Test deadline exceeded
+### 16.2. Deadline-Exceeded Test
 
-Tạo downstream call lâu hơn shutdown budget. Xác minh process không chờ vô hạn, request bị cancel/connection close theo policy, không trả success giả, uncertain outcome được ghi nhận, client có thể query/retry idempotently và metrics ghi timeout.
+Simulate a downstream call longer than the shutdown budget. Verify the process does not hang indefinitely, requests cancel/close per policy, no fake success is returned, uncertain outcomes are logged, clients can query/retry idempotently, and metrics record timeouts.
 
-### 16.3. Test background worker và outbound pool
+### 16.3. Background Worker and Outbound Pool Tests
 
-Giữ một job trong trạng thái processing rồi bắt đầu shutdown. Xác minh không claim job mới, job hoàn tất hoặc lease cho instance mới, không duplicate side effect. Với outbound client, giữ partner response đang chờ; shutdown chỉ đóng pool sau khi call drain hoặc cancel.
+Hold a job in processing state and initiate shutdown. Verify no new jobs are claimed, the job completes or transfers cleanly via lease without duplicate side effects. For outbound clients, hold a partner response open; verify shutdown closes the pool only after calls drain or cancel.
 
-### 16.4. Test SIGTERM thật
+### 16.4. Real `SIGTERM` Test
 
-Context close test không hoàn toàn giống process nhận SIGTERM trong container. Với release quan trọng, chạy process/container test, gửi SIGTERM, đo thời gian exit, readiness transition, việc ngừng accept calls mới, active request policy và xác minh process không bị SIGKILL quá sớm.
+Closing an `ApplicationContext` in a unit test does not fully mirror a container receiving `SIGTERM`. For critical releases, run a process/container test, send `SIGTERM`, and measure exit time, readiness transition, refusal of new calls, active request handling, and confirm the process is not prematurely `SIGKILL`ed.
 
-## 17. Runbook deployment và case study
+## 17. Deployment Runbook and Case Study
 
-### 17.1. Trước rolling deployment
+### 17.1. Before Rolling Deployment
 
-1. Xác nhận replica mới Ready và đủ capacity.
-2. Rút replica cũ khỏi routing trước terminate.
-3. Kiểm termination grace period lớn hơn shutdown budget.
-4. Theo dõi drain duration, in-flight requests và connection pools.
-5. Theo dõi error/timeout/retry spike.
-6. Xác nhận durable jobs/outbox tiếp tục ở replica mới.
-7. Chỉ xem deployment hoàn tất khi old instance đã exit.
+1. Confirm new replicas are `Ready` with sufficient capacity.
+2. Remove old replicas from routing before terminating.
+3. Verify termination grace period exceeds total shutdown budget.
+4. Watch drain duration, in-flight requests, and connection pools.
+5. Watch for error, timeout, and retry spikes.
+6. Confirm durable jobs/outbox items resume on new replicas.
+7. Mark deployment complete only after old instances exit cleanly.
 
-Khi rollback, không xóa jobs/outbox mà phiên bản cũ cần đọc; giữ idempotency records đủ lâu; reconcile uncertain outcomes; không xóa attachments thuộc active jobs.
+During rollbacks, do not delete jobs/outbox rows needed by the older version; keep idempotency records long enough; reconcile uncertain outcomes; and never delete attachments tied to active jobs.
 
-### 17.2. Case study: mất response sau SubmitOrder commit
+### 17.2. Case Study: Lost Response After `SubmitOrder` Commit
 
-Trong rolling deployment, client gửi SubmitOrder. Instance cũ commit order vào database nhưng bị terminate trước khi SOAP response tới client. Client nhận connection reset và retry instance mới. Không có idempotency có thể tạo hai orders.
+During a rolling deployment, a client sends `SubmitOrder`. The old instance commits the order to the database but gets terminated before the SOAP response reaches the client. The client sees a connection reset and retries against a new instance. Without idempotency, two orders get created.
 
-Nguyên nhân có thể là readiness không DOWN, drain window quá ngắn, grace period nhỏ hơn tổng phases, client không có request identity ổn định hoặc DB pool bị đóng quá sớm.
+Root causes may include readiness failing to go `DOWN`, an undersized drain window, a grace period shorter than summed shutdown phases, missing stable client request identity, or closing the DB pool too early.
 
-Khắc phục bằng readiness-first, graceful shutdown với deadline phù hợp, drain HTTP requests, giữ datasource mở đến hết in-flight transactions, lưu idempotency key/result trong transaction và cho client retry bằng cùng key. Thêm integration test gửi SIGTERM khi request đang chờ response.
+Fix with readiness-first draining, graceful shutdown with aligned deadlines, draining HTTP requests, keeping datasources open until in-flight transactions finish, persisting idempotency keys/results inside the transaction, and having clients retry with the same key. Add an integration test sending `SIGTERM` while a request awaits its response.
 
-Tiêu chí đóng: request mới không vào instance quiescing; request đã commit nhưng mất response không duplicate; in-flight operations hoàn tất trong budget hoặc được phân loại uncertain; workers/outbox resume; pools đóng sau drain; temp files không orphan ngoài cleanup policy.
+Closure criteria: new requests do not enter quiescing instances; committed requests with lost responses do not duplicate; in-flight operations complete within budget or get classified as uncertain; workers/outboxes resume; pools close after draining; temp files do not leak beyond cleanup policy.
 
-## 18. Bài tập và checklist nghiệm thu
+## 18. Exercises and Acceptance Checklists
 
-### 18.1. Bài tập
+### 18.1. Exercises
 
-**Bài 1 — Readiness:** Khi shutdown bắt đầu, có nên fail liveness ngay?
+**Exercise 1 — Readiness:** When shutdown begins, should liveness fail immediately?
 
-**Đáp án:** Thông thường không. Readiness DOWN để rút traffic; liveness vẫn UP khi process đang drain bình thường.
+**Answer:** Usually no. Readiness goes `DOWN` to shed traffic; liveness stays `UP` while the process drains normally.
 
-**Bài 2 — Graceful property:** Bật server.shutdown=graceful có bảo đảm mọi async jobs hoàn tất?
+**Exercise 2 — Graceful property:** Does enabling `server.shutdown=graceful` guarantee all async jobs finish?
 
-**Đáp án:** Không. Embedded web server request handling và background executor có lifecycle riêng.
+**Answer:** No. Embedded web server request handling and background executors have separate lifecycles.
 
-**Bài 3 — Response mất:** Client nhận connection reset có biết server đã commit chưa?
+**Exercise 3 — Lost response:** When a client sees a connection reset, does it know whether the server committed?
 
-**Đáp án:** Không. Cần idempotency/status lookup và reconciliation.
+**Answer:** No. Idempotency, status lookups, and reconciliation are required.
 
-**Bài 4 — Client pool:** Đóng pool ngay khi nhận SIGTERM?
+**Exercise 4 — Client pool:** Should the pool close immediately upon receiving `SIGTERM`?
 
-**Đáp án:** Không nếu in-flight calls còn dùng pool. Quiesce, drain/cancel rồi đóng bởi owner.
+**Answer:** No, if in-flight calls still use it. Quiesce, drain/cancel active calls, then let the owner close it.
 
-**Bài 5 — Executor queue:** Queue vô hạn gây rủi ro gì?
+**Exercise 5 — Executor queue:** What risks do unbounded queues create?
 
-**Đáp án:** Giữ task/request references, tăng heap và khiến shutdown kéo dài. Dùng bounded queue/durable jobs.
+**Answer:** They retain task/request references, inflate heap, and drag out shutdown. Use bounded queues or durable jobs.
 
-**Bài 6 — Timeout:** Downstream timeout lớn hơn platform grace period?
+**Exercise 6 — Timeout:** What happens if downstream timeouts exceed the platform grace period?
 
-**Đáp án:** Request có thể bị kill trước timeout; đặt deadline trong shutdown budget.
+**Answer:** Requests may be killed before timing out cleanly; keep deadlines inside the shutdown budget.
 
-**Bài 7 — Temporary file:** Async scanner đang đọc file, HTTP request kết thúc. Có xóa ngay?
+**Exercise 7 — Temporary files:** An async scanner is reading a file when the HTTP request finishes. Delete immediately?
 
-**Đáp án:** Không. Chuyển ownership sang job lifecycle.
+**Answer:** No. Transfer ownership to the job lifecycle.
 
-**Bài 8 — Database:** Đóng datasource trước HTTP drain?
+**Exercise 8 — Database:** Should the datasource close before HTTP draining finishes?
 
-**Đáp án:** Không. In-flight transactions có thể fail; đóng dependency sau consumers.
+**Answer:** No. In-flight transactions will fail; close dependencies after their consumers stop.
 
-**Bài 9 — preStop:** Sleep cố định 30 giây luôn an toàn?
+**Exercise 9 — `preStop`:** Is a fixed 30-second sleep always safe?
 
-**Đáp án:** Không. Nó tiêu tốn grace period; cần đo readiness propagation và budget.
+**Answer:** No. It consumes grace period; measure readiness propagation and budget accordingly.
 
-**Bài 10 — Background job:** Job đang leased khi instance chết?
+**Exercise 10 — Background job:** What if a job is leased when an instance dies?
 
-**Đáp án:** Lease expiry/reclaim, checkpoint và idempotent processing cho phép instance mới tiếp tục.
+**Answer:** Lease expiry/reclaim, checkpoints, and idempotent processing allow a new instance to resume safely.
 
-**Bài 11 — Retry:** Có retry Sender/Client SOAP Fault?
+**Exercise 11 — Retries:** Should Sender/Client SOAP Faults be retried?
 
-**Đáp án:** Thông thường không tự retry vì thường là request/contract error; phân loại theo operation policy.
+**Answer:** Usually not automatically, as they are typically request/contract errors; classify per operation policy.
 
-**Bài 12 — Shutdown test:** Đóng ApplicationContext có chứng minh SIGTERM container behavior?
+**Exercise 12 — Shutdown testing:** Does closing `ApplicationContext` prove container `SIGTERM` behavior?
 
-**Đáp án:** Không hoàn toàn. Cần process/container test gửi SIGTERM và đo readiness, drain, exit.
+**Answer:** Not completely. Run a real process/container test sending `SIGTERM` and measuring readiness, draining, and exit.
 
-### 18.2. Checklist admission và readiness
-- [ ] Có trạng thái quiescing rõ ràng.
-- [ ] Readiness DOWN trước khi server dừng.
-- [ ] Liveness không fail chỉ vì đang drain.
-- [ ] Ingress/load balancer có thời gian remove endpoint.
-- [ ] Request mới trong quiescing bị reject theo contract.
+### 18.2. Admission and Readiness Checklist
+- [ ] Explicit quiescing state implemented.
+- [ ] Readiness goes `DOWN` before the server stops.
+- [ ] Liveness does not fail merely because draining is underway.
+- [ ] Ingress/load balancer has enough time to deregister endpoints.
+- [ ] New requests arriving during quiescing are rejected per contract.
 
-### 18.3. Checklist HTTP/SOAP drain
-- [ ] Graceful shutdown bật và kiểm đúng Spring Boot/container version.
-- [ ] MessageDispatcherServlet và active exchanges được drain.
-- [ ] Có in-flight request metrics.
-- [ ] Upload/MTOM có abort và cleanup policy.
-- [ ] DB/dependencies mở đến khi request consumers dừng.
-- [ ] Shutdown deadline nằm trong platform grace period.
+### 18.3. HTTP/SOAP Drain Checklist
+- [ ] Graceful shutdown enabled and verified for your Spring Boot/container version.
+- [ ] `MessageDispatcherServlet` and active exchanges drain cleanly.
+- [ ] In-flight request metrics instrumented.
+- [ ] Uploads/MTOM enforce abort and cleanup policies.
+- [ ] DB/dependencies remain open until request consumers finish.
+- [ ] Shutdown deadlines fit inside the platform grace period.
 
-### 18.4. Checklist workers và clients
-- [ ] Scheduler ngừng trigger trước worker shutdown.
-- [ ] Executor queue bounded, await termination hữu hạn.
-- [ ] Durable jobs/outbox có lease/recovery.
-- [ ] Client gateways không nhận outbound calls mới.
-- [ ] In-flight WebServiceTemplate calls drain/cancel.
-- [ ] HTTP pool đóng bởi owner sau drain.
-- [ ] Housekeeping threads được dừng.
+### 18.4. Workers and Clients Checklist
+- [ ] Schedulers stop firing before worker shutdown.
+- [ ] Executor queues are bounded with finite termination waits.
+- [ ] Durable jobs/outboxes support leases and recovery.
+- [ ] Client gateways block new outbound calls on quiescing.
+- [ ] In-flight `WebServiceTemplate` calls drain or cancel cleanly.
+- [ ] HTTP pools are closed by their owner after draining.
+- [ ] Housekeeping threads terminate cleanly.
 
-### 18.5. Checklist consistency, tests và observability
-- [ ] Write requests có idempotency key.
-- [ ] Timeout/connection reset có trạng thái uncertain.
-- [ ] Retry phân loại theo Fault/transport/business semantics.
-- [ ] DB commit/outbox phối hợp nhất quán.
-- [ ] Temporary files có ownership, retention và orphan cleanup.
-- [ ] Test readiness, in-flight completion, deadline và cancellation.
-- [ ] Test background worker lease/resume và outbound pool drain.
-- [ ] Có actual SIGTERM process/container test.
-- [ ] Metrics có drain duration, in-flight, forced stop và uncertain outcomes.
-- [ ] Logs không chứa SOAP secrets/PII; runbook deployment/rollback đã xác minh.
+### 18.5. Consistency, Testing, and Observability Checklist
+- [ ] Write requests carry idempotency keys.
+- [ ] Timeouts and connection resets map to uncertain status.
+- [ ] Retries classify Fault, transport, and business semantics.
+- [ ] DB commits and outboxes coordinate atomically.
+- [ ] Temporary files enforce ownership, retention, and orphan cleanup.
+- [ ] Tests cover readiness, in-flight completion, deadlines, and cancellation.
+- [ ] Tests cover background worker lease/resume and outbound pool draining.
+- [ ] Real `SIGTERM` process/container test executed.
+- [ ] Metrics track drain duration, in-flight counts, forced stops, and uncertain outcomes.
+- [ ] Logs exclude SOAP secrets/PII; deployment and rollback runbooks verified.
 
-**Ghi nhớ:** Tắt có trật tự là một giao thức lifecycle giữa ứng dụng, HTTP server, background workers, outbound clients, storage và platform. Hãy rút instance khỏi traffic bằng readiness trước, drain request đã accept trong deadline hữu hạn, dừng producers trước workers, đóng connection pools sau in-flight calls và giữ database/storage đủ lâu để hoàn tất giao dịch. Với request có kết quả không chắc chắn, idempotency và reconciliation bảo vệ dữ liệu; một kết nối đóng không chứng minh operation chưa commit.
+**Key Takeaway:** Graceful shutdown is a lifecycle protocol across the application, HTTP server, background workers, outbound clients, storage, and platform. Pull the instance out of traffic via readiness first, drain accepted requests within a finite deadline, stop producers before workers, close connection pools after in-flight calls, and keep databases/storage open long enough for active transactions to finish. For requests with uncertain outcomes, idempotency and reconciliation protect data integrity—a closed socket never proves an operation did not commit.

@@ -1,19 +1,19 @@
-# Xây dựng Blue-Green bằng workload riêng và cơ chế chọn backend phù hợp
+# Implementing Blue-Green with Separate Workloads and Proper Backend Selection
 
-> **Chương: Triển khai Kubernetes.** Trong module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này hướng dẫn xây dựng Blue-Green bằng hai workload độc lập, dùng Service selector hoặc traffic routing để chọn backend, xác minh phiên bản mới trước cutover và giữ khả năng quay lại an toàn.
+> **Chapter: Kubernetes Deployment.** Within module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk level; practice traffic shifting, health checks, release observation, data compatibility, and rollback on Kubernetes or cloud. This lesson guides implementing Blue-Green using two independent workloads, using Service selectors or traffic routing to select backends, verifying the new version before cutover, and preserving a safe fallback path.
 
-## 1. Blue-Green là gì?
+## 1. What Is Blue-Green?
 
-Blue-Green Deployment duy trì hai nhóm workload có thể phục vụ cùng một ứng dụng:
+Blue-Green Deployment maintains two workload pools capable of serving the same application:
 
-- **Blue:** phiên bản hiện đang nhận traffic production.
-- **Green:** phiên bản mới được triển khai song song, kiểm tra riêng trước khi nhận traffic production.
+- **Blue:** the version currently receiving production traffic.
+- **Green:** the new version deployed in parallel and verified separately before taking production traffic.
 
-Khi Green đã đạt điều kiện, hệ thống chuyển traffic từ Blue sang Green. Blue được giữ lại trong một khoảng rollback window để có thể chuyển traffic trở lại nếu phát hiện vấn đề và nếu dữ liệu vẫn tương thích.
+Once Green meets validation criteria, the system shifts traffic from Blue to Green. Blue is retained during a rollback window so traffic can switch back if issues surface and data remains compatible.
 
-Hai nhóm workload có thể dùng chung database, cache, message broker và object storage. Blue-Green không bắt buộc phải nhân đôi toàn bộ hạ tầng hoặc dữ liệu. Tuy nhiên, việc dùng chung dependency khiến compatibility giữa hai phiên bản trở thành yêu cầu quan trọng.
+Both workload pools can share databases, caches, message brokers, and object storage. Blue-Green does not require duplicating all infrastructure or data. However, sharing dependencies makes version compatibility critical.
 
-### 1.1. Luồng tổng quát
+### 1.1. Overall Flow
 
 ~~~text
                  Client traffic
@@ -40,54 +40,54 @@ Cutover:       Stable -----------------> GREEN
 Rollback:     Stable <------------------ BLUE
 ~~~
 
-Điểm cốt lõi là hai pool phải được nhận diện và vận hành độc lập. Khi kiểm tra Green, không để traffic production vô tình đi vào Green trước khi quyết định cutover.
+The core requirement is that the two pools must be distinctly identifiable and operated independently. While testing Green, production traffic must not inadvertently reach Green before the cutover decision.
 
-### 1.2. Khi nào Blue-Green phù hợp?
+### 1.2. When Does Blue-Green Fit?
 
-- Cần kiểm tra phiên bản mới trên môi trường production-like trước khi chuyển traffic.
-- Muốn chuyển traffic về một pool đã chạy sẵn thay vì phải dựng lại phiên bản cũ khi sự cố xảy ra.
-- Ứng dụng stateless hoặc có state bên ngoài với schema tương thích.
-- Có đủ capacity và quota để chạy song song hai pool.
-- Có cơ chế chọn backend rõ ràng ở Service, Ingress, Gateway, load balancer hoặc service mesh.
-- Có thể xác minh readiness, smoke test và business outcome trước/sau cutover.
+- You need to verify the new version in a production-like environment before shifting traffic.
+- You want to shift traffic back to an already-running pool rather than rebuilding the old version during an incident.
+- The application is stateless or holds state externally with a compatible schema.
+- Sufficient capacity and quota exist to run both pools concurrently.
+- A clear backend selection mechanism exists at the Service, Ingress, Gateway, load balancer, or service mesh layer.
+- Readiness, smoke tests, and business outcomes can be verified before and after cutover.
 
-Blue-Green thường tốn tài nguyên hơn Rolling Update vì phải duy trì hai pool. Đổi lại, việc tách workload giúp kiểm soát candidate rõ hơn và có đường chuyển traffic trở lại nhanh hơn khi điều kiện dữ liệu cho phép.
+Blue-Green typically consumes more resources than Rolling Update because it maintains two pools. In return, workload separation offers clearer candidate validation and faster traffic reversal when data conditions allow.
 
-## 2. Kiến trúc Blue-Green trên Kubernetes
+## 2. Blue-Green Architecture on Kubernetes
 
-Một cách triển khai phổ biến là tạo hai Deployment riêng:
+A common implementation creates two separate Deployments:
 
-- orders-api-blue chạy image phiên bản đang phục vụ.
-- orders-api-green chạy image phiên bản mới.
+- `orders-api-blue` running the currently serving image version.
+- `orders-api-green` running the new image version.
 
-Hai Deployment dùng chung nhãn ứng dụng nhưng có nhãn slot riêng. Mỗi Deployment có selector riêng, không chọn Pod của pool còn lại.
+Both Deployments share an application label while carrying distinct slot labels. Each Deployment has its own selector so it never selects Pods from the other pool.
 
-Các Service có thể được tổ chức theo hai cách:
+Services can be structured in two ways:
 
-1. **Stable Service + Preview Service:** Service production chọn Blue; Service preview chỉ chọn Green. Khi cutover, cập nhật selector của Stable Service sang Green.
-2. **Service riêng cho từng pool:** Blue Service và Green Service là hai backend độc lập. Ingress/Gateway/service mesh chọn backend hoặc phân chia trọng số traffic.
+1. **Stable Service + Preview Service:** the production Service selects Blue; the preview Service selects only Green. At cutover, update the Stable Service's selector to Green.
+2. **Dedicated Service per pool:** Blue Service and Green Service act as two independent backends. Ingress/Gateway/service mesh selects the backend or splits traffic weights.
 
-Hai cách đều hợp lệ. Chọn cách phù hợp với khả năng routing và nhu cầu cutover của hệ thống.
+Both patterns are valid. Choose whichever aligns with your routing capabilities and cutover needs.
 
-### 2.1. Nhãn phải tách biệt hai pool
+### 2.1. Labels Must Separate the Two Pools
 
-Ví dụ nhãn:
+Example labels:
 
-| Nhãn | Blue | Green |
+| Label | Blue | Green |
 | --- | --- | --- |
-| app | orders-api | orders-api |
-| slot | blue | green |
-| release | 3.1.0 | 3.2.0 |
+| `app` | `orders-api` | `orders-api` |
+| `slot` | `blue` | `green` |
+| `release` | `3.1.0` | `3.2.0` |
 
-Deployment selector phải chứa cả app và slot. Service production ban đầu chọn app=orders-api, slot=blue. Service preview chọn app=orders-api, slot=green.
+Deployment selectors must include both `app` and `slot`. The production Service initially selects `app=orders-api, slot=blue`. The preview Service selects `app=orders-api, slot=green`.
 
-Nếu Service chỉ chọn app=orders-api, nó sẽ chọn cả Pod Blue và Green. Traffic production khi đó có thể tới phiên bản mới trước cutover, làm mất ý nghĩa kiểm soát của Blue-Green.
+If a Service only selects `app=orders-api`, it will match both Blue and Green Pods. Production traffic could then reach the new version before cutover, defeating Blue-Green isolation.
 
-Deployment selector của Kubernetes là trường bất biến sau khi tạo. Không thiết kế một Deployment rồi sửa selector để biến Blue thành Green. Hãy tạo hai Deployment riêng với selector ổn định.
+A Kubernetes Deployment's selector is immutable after creation. Do not design a single Deployment and mutate its selector to turn Blue into Green. Create two separate Deployments with stable selectors.
 
-## 3. Ví dụ manifest: hai Deployment và hai Service
+## 3. Example Manifest: Two Deployments and Two Services
 
-Manifest sau minh họa workload HTTP stateless. Thay image mẫu bằng image digest đã được build, scan và phê duyệt trong release thực tế. Cấu hình probe, resource và replica cần điều chỉnh theo service.
+The following manifest illustrates a stateless HTTP workload. Replace sample image tags with built, scanned, and approved image digests in real releases. Tune probes, resources, and replicas to fit the service.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -229,19 +229,19 @@ spec:
       targetPort: http
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- orders-api là stable Service mà client production sử dụng.
-- orders-api-preview chỉ định tuyến tới Green để smoke test.
-- Cả hai Deployment có ba replica để Green có thể được kiểm tra với capacity gần production.
-- Readiness probe quyết định Pod có đủ điều kiện làm endpoint hay không.
-- Startup probe bảo vệ ứng dụng khởi động chậm; liveness probe phát hiện process không còn tiến triển.
+- `orders-api` is the stable Service used by production clients.
+- `orders-api-preview` routes exclusively to Green for smoke testing.
+- Both Deployments run three replicas so Green can be validated at production-like capacity.
+- Readiness probes govern whether Pods qualify as endpoints.
+- Startup probes protect slow-starting apps; liveness probes detect stalled processes.
 
-Tag image trong ví dụ giúp dễ đọc. Production nên pin digest bất biến và ghi image digest vào release record. Không dùng tag mutable như latest làm định danh duy nhất.
+Image tags in the example improve readability. Production should pin immutable digests and record image digests in release records. Never use mutable tags like `latest` as sole identifiers.
 
-### 3.1. Xác minh Service chọn đúng Pod
+### 3.1. Verify Services Select the Intended Pods
 
-Sau khi tạo hai Deployment và Service, kiểm tra nhãn Pod:
+After creating both Deployments and Services, inspect Pod labels:
 
 ~~~bash
 kubectl get pods -n production -l app=orders-api --show-labels
@@ -249,27 +249,27 @@ kubectl get endpointslice -n production -l kubernetes.io/service-name=orders-api
 kubectl get endpointslice -n production -l kubernetes.io/service-name=orders-api-preview
 ~~~
 
-EndpointSlice của stable Service phải chỉ chứa endpoint Ready của Blue. Preview Service phải chỉ chứa endpoint Ready của Green. Nếu thấy endpoint thuộc sai slot, dừng trước khi chuyển traffic và kiểm tra selector/label.
+The stable Service's EndpointSlice must contain only Ready endpoints from Blue. The preview Service must contain only Ready endpoints from Green. If endpoints from the wrong slot appear, halt before switching traffic and inspect selectors/labels.
 
-## 4. Quy trình triển khai Blue-Green
+## 4. Blue-Green Deployment Procedure
 
-Một lần triển khai có thể chia thành các giai đoạn sau:
+A deployment can be broken into the following phases:
 
-1. Xác nhận Blue đang phục vụ và lưu release identity.
-2. Tạo hoặc cập nhật Green Deployment.
-3. Chờ Green startup và readiness hoàn tất.
-4. Kiểm tra capacity, config, secret và dependency.
-5. Chạy smoke test/synthetic test qua Preview Service.
-6. Kiểm tra business flow, schema compatibility và side effect.
-7. Phê duyệt cutover theo release gate.
-8. Chuyển stable backend sang Green.
-9. Quan sát sau cutover trong rollback window.
-10. Giữ Blue sẵn sàng cho tới khi hết thời gian rollback và xác nhận dữ liệu tương thích.
-11. Sau khi release ổn định, thu hồi pool Blue theo chính sách.
+1. Confirm Blue is serving and record its release identity.
+2. Create or update the Green Deployment.
+3. Wait for Green startup and readiness to succeed.
+4. Verify capacity, configs, secrets, and dependencies.
+5. Run smoke/synthetic tests via the Preview Service.
+6. Verify business flows, schema compatibility, and side effects.
+7. Approve cutover per release gate.
+8. Switch the stable backend to Green.
+9. Observe post-cutover health throughout the rollback window.
+10. Keep Blue standing by until the rollback window closes and data compatibility is confirmed.
+11. Once the release is stable, decommission the Blue pool per policy.
 
-### 4.1. Triển khai Green
+### 4.1. Deploying Green
 
-Áp dụng manifest Green:
+Apply the Green manifest:
 
 ~~~bash
 kubectl apply -f orders-api-green.yaml
@@ -277,40 +277,40 @@ kubectl rollout status deployment/orders-api-green -n production --timeout=10m
 kubectl get pods -n production -l app=orders-api,slot=green
 ~~~
 
-Chỉ tiếp tục khi đủ replica mong muốn, Pod Ready ổn định và không có lỗi restart bất thường. Deployment rollout status chỉ xác nhận tiến trình rollout theo điều kiện Kubernetes; nó không chứng minh nghiệp vụ đã đúng.
+Proceed only when all desired replicas are running, Pods are stably Ready, and no abnormal restarts occur. Deployment `rollout status` only confirms rollout progress by Kubernetes criteria; it does not prove business correctness.
 
-### 4.2. Kiểm tra Green qua Preview Service
+### 4.2. Verifying Green via Preview Service
 
-Preview Service cho phép gọi Green bằng đường nội bộ mà không đổi stable Service.
+The Preview Service allows calling Green internally without touching the stable Service.
 
 ~~~bash
 kubectl run orders-api-smoke -n production --rm -i --restart=Never --image=curlimages/curl -- curl -fsS http://orders-api-preview/readyz
 ~~~
 
-Lệnh minh họa kiểm tra endpoint từ một Pod tạm trong cùng namespace. Tùy policy cluster, có thể dùng job kiểm thử đã được phê duyệt hoặc một test runner nội bộ. Không expose preview service công khai chỉ để tiện test.
+This command illustrates checking an endpoint from an ephemeral Pod in the same namespace. Depending on cluster policy, use approved test jobs or an internal test runner. Never expose preview services publicly just for testing convenience.
 
-Smoke test nên bao gồm:
+Smoke tests should cover:
 
-- Health endpoint và dependency thiết yếu.
-- Một số request đọc có dữ liệu đại diện.
-- Luồng nghiệp vụ kiểm thử an toàn.
-- Serialization/deserialization của state cũ.
-- Tương thích API với client và consumer đang hỗ trợ.
-- Quyền truy cập và cấu hình đúng môi trường.
+- Health endpoints and essential dependencies.
+- Representative read requests with realistic data.
+- Safe test business flows.
+- Serialization/deserialization of legacy state.
+- API compatibility with supported clients and consumers.
+- Access permissions and environment configuration.
 
-Không dùng synthetic transaction tạo payment thật, gửi thông báo khách hàng thật hoặc tạo side effect không thể thu hồi. Dùng sandbox, test tenant hoặc dữ liệu có thể dọn an toàn.
+Never run synthetic transactions that trigger real payments, email real customers, or leave irreversible side effects. Use sandboxes, test tenants, or safely cleanable data.
 
-## 5. Cutover bằng cách đổi Service selector
+## 5. Cutover by Updating the Service Selector
 
-Với mô hình stable Service chọn một slot, cutover là thay selector từ Blue sang Green:
+With a stable Service selecting one slot, cutover switches the selector from Blue to Green:
 
 ~~~bash
 kubectl patch service orders-api -n production --type merge -p '{"spec":{"selector":{"app":"orders-api","slot":"green"}}}'
 ~~~
 
-Service vẫn giữ cùng tên và ClusterIP. Kubernetes cập nhật EndpointSlice theo selector mới; kube-proxy hoặc dataplane cập nhật đường chuyển tiếp sau đó. Client tiếp tục gọi cùng DNS/service name.
+The Service keeps its name and ClusterIP. Kubernetes updates EndpointSlices to match the new selector; kube-proxy or the dataplane updates forwarding paths afterward. Clients keep calling the same DNS/service name.
 
-### 5.1. Xác minh sau cutover
+### 5.1. Post-Cutover Verification
 
 ~~~bash
 kubectl get service orders-api -n production -o yaml
@@ -318,62 +318,62 @@ kubectl get endpointslice -n production -l kubernetes.io/service-name=orders-api
 kubectl get pods -n production -l app=orders-api,slot=green
 ~~~
 
-Xác minh endpoint stable Service chỉ trỏ tới Green và readiness vẫn đạt. Sau đó kiểm tra metric theo release version, business outcome, error rate, latency, dependency và data integrity.
+Verify the stable Service's endpoints point solely to Green and readiness stays healthy. Then inspect metrics by release version, business outcomes, error rates, latency, dependencies, and data integrity.
 
-### 5.2. Service selector switch không phải một giao dịch toàn mạng
+### 5.2. A Service Selector Switch Is Not a Network-Wide Atomic Transaction
 
-Việc cập nhật selector là thay đổi API object; EndpointSlice controller và dataplane cần thời gian để hội tụ. Không nên mô tả cutover như một thao tác nguyên tử tức thời trên mọi node:
+Updating a selector alters an API object; the EndpointSlice controller and dataplane need time to converge. Do not describe cutover as an instantaneous atomic switch across every node:
 
-- Một số node có thể cập nhật endpoint trước node khác.
-- Connection đã mở có thể tiếp tục tới backend cũ cho tới khi đóng.
-- WebSocket/gRPC stream và request dài có thể còn sống trên Blue.
-- Load balancer bên ngoài có thể có thời gian propagation riêng.
+- Some nodes may update endpoints earlier than others.
+- Already-open connections can keep flowing to the old backend until closed.
+- WebSockets/gRPC streams and long-lived requests may stay pinned to Blue.
+- External load balancers can have their own propagation delays.
 
-Hãy đo thời gian hội tụ, đặt timeout/drain policy và theo dõi request theo backend version. Nếu cần chuyển traffic có trọng số hoặc kiểm soát connection draining chi tiết, dùng Ingress/Gateway/service mesh hoặc load balancer phù hợp.
+Measure convergence time, enforce timeout/drain policies, and track requests by backend version. If you need weighted traffic shifts or granular connection draining, use Ingress/Gateway/service mesh or an appropriate load balancer.
 
-### 5.3. Kiểm tra Service selector không chọn cả hai pool
+### 5.3. Ensure the Service Selector Does Not Match Both Pools
 
-Sau khi cutover, selector phải có cả nhãn app và slot. Không xóa slot khỏi selector nếu Blue và Green vẫn cùng có nhãn app=orders-api. Nếu bỏ điều kiện slot, Service có thể phân phối request cho cả hai phiên bản.
+After cutover, the selector must retain both `app` and `slot`. Never remove `slot` from the selector while Blue and Green still share `app=orders-api`. Dropping `slot` causes the Service to distribute requests across both versions.
 
-## 6. Rollback bằng cách chuyển stable Service về Blue
+## 6. Rollback by Switching the Stable Service Back to Blue
 
-Nếu Green gặp lỗi sau cutover và Blue vẫn tương thích với dữ liệu hiện tại, chuyển selector trở lại:
+If Green fails after cutover and Blue remains compatible with current data, patch the selector back:
 
 ~~~bash
 kubectl patch service orders-api -n production --type merge -p '{"spec":{"selector":{"app":"orders-api","slot":"blue"}}}'
 ~~~
 
-Sau đó xác minh EndpointSlice của stable Service chỉ chứa Blue và kiểm tra request/business outcome.
+Then confirm the stable Service's EndpointSlice contains only Blue and verify requests/business outcomes.
 
-Rollback bằng Service selector không thay image trong hai Deployment. Nó chỉ thay backend được stable Service chọn. Giữ Green để điều tra nếu cần; không xóa Pod hoặc log trước khi lưu bằng chứng.
+Rolling back via Service selector does not alter images in either Deployment. It only changes which backend the stable Service selects. Keep Green intact for investigation if needed; never delete Pods or logs before preserving evidence.
 
-### 6.1. Điều kiện rollback về Blue
+### 6.1. Conditions for Rolling Back to Blue
 
-- Blue còn chạy và đủ capacity để nhận traffic.
-- Blue có readiness và dependency access tốt.
-- Blue đọc được schema/state mà Green đã ghi.
-- Không có side effect mới cần Green tiếp tục hoàn tất.
-- Worker/cronjob và event consumer đã được kiểm soát.
-- Connection draining và retry policy không tạo giao dịch trùng.
+- Blue is still running with sufficient capacity to serve traffic.
+- Blue passes readiness and has healthy dependency access.
+- Blue can read the schema/state written by Green.
+- No new side effects exist that require Green to finish.
+- Workers/cronjobs and event consumers are under control.
+- Connection draining and retry policies will not duplicate transactions.
 
-Nếu Green đã ghi schema hoặc enum mà Blue không hiểu, route-back có thể làm outage nặng hơn. Khi đó cần forward-fix, adapter hoặc data repair trước khi chuyển về Blue.
+If Green already wrote schemas or enum values Blue cannot parse, routing back can worsen the outage. In that situation, perform a forward fix, adapter deploy, or data repair before switching back to Blue.
 
-### 6.2. Không dùng rollout undo thay cho cutover rollback
+### 6.2. Do Not Confuse `rollout undo` with Cutover Rollback
 
-Với mô hình hai Deployment riêng, rollback traffic là đổi selector của stable Service. Lệnh rollout undo trên Deployment Green chỉ thay Pod template của Green; nó không đưa stable Service về Blue. Ngược lại, rollout undo Deployment Blue cũng không phải cách chuyển traffic.
+With two separate Deployments, traffic rollback means switching the stable Service's selector. Running `rollout undo` on the Green Deployment only alters Green's Pod template; it does not point the stable Service back to Blue. Conversely, running `rollout undo` on Blue is not how traffic shifts.
 
-Hãy chọn đúng đối tượng:
+Target the right object:
 
-- Service selector/route: chọn backend.
-- Deployment: chọn artifact và Pod template của một pool.
-- Config/Secret: chọn runtime settings/credential reference đã được xác minh.
-- Database: xử lý riêng schema và dữ liệu.
+- Service selector/route: selects backend.
+- Deployment: selects artifact and Pod template for a pool.
+- Config/Secret: selects verified runtime settings/credential references.
+- Database: manages schema and data separately.
 
-## 7. Dùng Gateway API hoặc Ingress để chọn backend
+## 7. Using Gateway API or Ingress for Backend Selection
 
-Service selector phù hợp với cutover toàn bộ backend theo một lần cập nhật. Nếu cần điều khiển traffic ở layer gateway, có thể định tuyến tới hai Service riêng và sử dụng weighted backend khi implementation hỗ trợ.
+Service selectors suit full-cutover backend swaps in a single update. When gateway-layer traffic control is needed, route to two separate Services and use weighted backends when supported by the implementation.
 
-Gateway API HTTPRoute có thể biểu diễn nhiều backend với weight:
+Gateway API `HTTPRoute` can express multiple backends with weights:
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -397,44 +397,44 @@ spec:
           weight: 10
 ~~~
 
-Để dùng ví dụ này, cần tạo hai Service riêng:
+To use this pattern, create two separate Services:
 
-- orders-api-blue chọn app=orders-api, slot=blue.
-- orders-api-green chọn app=orders-api, slot=green.
+- `orders-api-blue` selecting `app=orders-api, slot=blue`.
+- `orders-api-green` selecting `app=orders-api, slot=green`.
 
-Gateway implementation phải hỗ trợ weighted backendRefs và cấu hình GatewayClass/route phù hợp. Kiểm tra trạng thái Accepted/Programmed của route và metric thực tế; không giả định mọi controller hỗ trợ đầy đủ cùng tính năng.
+The Gateway implementation must support weighted `backendRefs` with matching `GatewayClass`/route settings. Check `Accepted`/`Programmed` route statuses and live metrics; do not assume every controller supports all features identically.
 
-### 7.1. Chọn giữa selector switch và weighted routing
+### 7.1. Choosing Between Selector Switching and Weighted Routing
 
-| Cơ chế | Phù hợp khi | Đặc điểm |
+| Mechanism | Suitable when | Characteristics |
 | --- | --- | --- |
-| Stable Service selector | Cần chuyển backend chính từ Blue sang Green | Đơn giản, chuyển gần như toàn bộ request mới sau propagation |
-| Gateway/Ingress weighted backend | Cần kiểm tra một phần traffic hoặc gradual cutover | Có thể chia tỷ lệ; phụ thuộc controller |
-| Service mesh traffic policy | Cần routing theo header, identity, locality hoặc retry policy | Linh hoạt nhưng thêm control plane và vận hành |
-| External load balancer target group | Blue/Green chạy ở nhiều node pool/cluster/environment | Có thể tích hợp health check và traffic switch ở ngoài cluster |
-| DNS switch | Chuyển giữa endpoint/environment độc lập | Chịu ảnh hưởng TTL, cache resolver và connection; khó kiểm soát tức thời |
+| Stable Service selector | Switching primary backend from Blue to Green | Simple; shifts nearly all new requests after propagation |
+| Gateway/Ingress weighted backends | Testing partial traffic or gradual cutover | Splits ratios; depends on controller |
+| Service mesh traffic policy | Routing by header, identity, locality, or retry policy | Flexible, but adds control plane and operational overhead |
+| External LB target groups | Blue/Green run across separate node pools/clusters/environments | Can integrate health checks and traffic switching outside the cluster |
+| DNS switch | Shifting between independent endpoints/environments | Affected by TTL, resolver caching, and connections; hard to control instantly |
 
-Weighted routing 90/10 rồi tăng dần 25/75 là một hình thức progressive delivery gần với Canary. Blue-Green cơ bản thường chuẩn bị Green đầy đủ rồi cutover; có thể kết hợp hai mô hình nhưng cần gọi rõ mục tiêu và cách đo.
+Weighted routing like 90/10 progressing to 25/75 is a form of progressive delivery close to Canary. Classic Blue-Green prepares Green completely and then cuts over; you can combine both patterns, provided goals and measurements are clearly stated.
 
-## 8. Tài nguyên và capacity trong Blue-Green
+## 8. Resources and Capacity in Blue-Green
 
-Nếu Blue có ba replica và Green cũng có ba replica, thời gian hai pool cùng tồn tại cần gần gấp đôi tài nguyên workload, chưa tính surge khi triển khai Green và tài nguyên phục vụ test.
+If Blue runs three replicas and Green runs three replicas, running both pools concurrently requires nearly double the workload's resources—before accounting for surge during Green rollout and testing overhead.
 
-Hãy tính:
+Calculate:
 
-- CPU/memory requests và limits của cả hai pool.
-- Node capacity, quota, pod density và IP address.
-- HPA min/max của mỗi Deployment.
-- Resource overhead của sidecar, proxy và observability agent.
-- Database connection pool tổng của Blue và Green.
-- Cache connection, broker connection và downstream rate limit.
-- Dung lượng cho job migration, warm cache và synthetic test.
+- CPU/memory requests and limits for both pools.
+- Node capacity, quotas, Pod density, and IP addresses.
+- HPA min/max for each Deployment.
+- Resource overhead of sidecars, proxies, and observability agents.
+- Combined database connection pools for Blue and Green.
+- Cache connections, broker connections, and downstream rate limits.
+- Headroom for migration jobs, cache warming, and synthetic tests.
 
-### 8.1. HPA và scale riêng từng pool
+### 8.1. HPA and Independent Scaling per Pool
 
-Blue và Green là hai Deployment riêng, vì vậy HPA cũng nên quản lý riêng. Không để một HPA chọn Pod bằng selector app=orders-api chung vì nó có thể nhắm cả hai pool.
+Because Blue and Green are separate Deployments, HPAs should manage each independently. Never point a single HPA using `app=orders-api` at shared Pods or target the wrong pool.
 
-Ví dụ HPA cho Green:
+Example HPA for Green:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -458,259 +458,259 @@ spec:
           averageUtilization: 65
 ~~~
 
-HPA chỉ là ví dụ về scale Green độc lập. Nếu metric CPU không phản ánh bottleneck, dùng metric phù hợp hơn và đặt request đúng để utilization có ý nghĩa.
+This HPA simply illustrates scaling Green independently. If CPU does not reflect the bottleneck, choose a better metric and configure requests properly so utilization stays meaningful.
 
-### 8.2. Đừng scale Blue về zero quá sớm
+### 8.2. Do Not Scale Blue to Zero Too Early
 
-Giữ Blue đủ replica trong rollback window giúp chuyển traffic trở lại nhanh. Scale Blue về zero tiết kiệm tài nguyên nhưng tạo cold start, warm cache, connection establishment và thời gian scale-up khi rollback.
+Keeping enough Blue replicas during the rollback window enables rapid traffic fallback. Scaling Blue to zero saves compute, yet introduces cold starts, cache warming, connection establishment, and scale-up delay during rollback.
 
-Quyết định giữ bao nhiêu replica cần dựa trên:
+Decide how many replicas to retain based on:
 
-- Mức rủi ro của release.
-- Thời gian rollback mục tiêu.
-- Capacity hiện tại và chi phí.
-- Thời gian khởi động/warm-up.
-- Tình trạng schema/state compatibility.
+- Release risk level.
+- Target rollback time.
+- Current capacity and cost.
+- Boot/warm-up duration.
+- Schema/state compatibility status.
 
-## 9. Database và dữ liệu dùng chung giữa Blue và Green
+## 9. Shared Databases and Data Between Blue and Green
 
-Blue-Green không cô lập database nếu cả hai Deployment cùng kết nối một database. Trong giai đoạn chuyển đổi, cả hai phiên bản có thể cùng đọc/ghi. Schema và semantics phải tương thích.
+Blue-Green does not isolate the database when both Deployments connect to the same database. During transition, both versions may read and write concurrently. Schemas and semantics must stay compatible.
 
-Ví dụ:
+Example:
 
-- Blue chỉ hiểu status PAID, PACKING, SHIPPED.
-- Green thêm status READY_FOR_PICKUP.
-- Green ghi READY_FOR_PICKUP trước cutover.
-- Nếu rollback traffic về Blue, code Blue có thể không hiểu state mới.
+- Blue only understands statuses `PAID`, `PACKING`, `SHIPPED`.
+- Green introduces `READY_FOR_PICKUP`.
+- Green writes `READY_FOR_PICKUP` before or after cutover.
+- If traffic rolls back to Blue, Blue code may fail to understand the new state.
 
-### 9.1. Expand-migrate-contract
+### 9.1. Expand-Migrate-Contract
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. **Expand:** thêm field/table/index theo hướng additive, giữ schema cũ.
-2. **Deploy compatible version:** Blue và Green đều đọc được dữ liệu trong giai đoạn chuyển đổi.
-3. **Migrate:** backfill theo batch, có checkpoint và đối soát.
-4. **Switch:** chuyển traffic sau khi health/business gate đạt.
-5. **Observe:** giữ rollback window và theo dõi dữ liệu được ghi bởi Green.
-6. **Contract:** chỉ xóa schema cũ khi hết thời gian rollback và không còn consumer cũ.
+1. **Expand:** add fields/tables/indexes additively while preserving old schema.
+2. **Deploy compatible version:** both Blue and Green can read data during transition.
+3. **Migrate:** backfill in checkpointed batches with reconciliation.
+4. **Switch:** shift traffic after health/business gates pass.
+5. **Observe:** hold the rollback window and monitor data written by Green.
+6. **Contract:** drop old schema only after the rollback window closes and no old consumers remain.
 
-Migration phá hủy không nên gộp vào thời điểm cutover nếu nó khiến Blue không còn khả năng chạy.
+Destructive migrations must not be bundled into cutover if doing so prevents Blue from running.
 
-### 9.2. Kiểm tra semantics, không chỉ schema
+### 9.2. Check Semantics, Not Just Schema
 
-Hai phiên bản có thể đọc cùng cột nhưng hiểu ý nghĩa khác nhau. Kiểm tra:
+Two versions can read the same column while interpreting it differently. Check:
 
-- Enum và state transition.
-- Đơn vị tiền tệ, timezone và precision.
-- Quy tắc quyền truy cập.
-- Idempotency key và deduplication.
-- Thứ tự event và retry semantics.
+- Enums and state transitions.
+- Currency units, timezones, and precision.
+- Access control rules.
+- Idempotency keys and deduplication.
+- Event ordering and retry semantics.
 - Default/null handling.
-- Các invariant giữa nhiều bảng hoặc dịch vụ.
+- Invariants spanning multiple tables or services.
 
-## 10. Background worker, queue và CronJob
+## 10. Background Workers, Queues, and CronJobs
 
-Blue-Green dễ gây xử lý trùng nếu cả hai pool cùng chạy worker hoặc scheduler.
+Blue-Green can easily cause duplicate processing if both pools run workers or schedulers simultaneously.
 
-Ví dụ:
+Examples:
 
-- Blue và Green cùng subscribe một topic nhưng dùng hai consumer group riêng: cả hai có thể xử lý toàn bộ message.
-- Hai Deployment cùng chạy scheduler: cùng tạo báo cáo hoặc thanh toán định kỳ.
-- Worker Green xử lý message production trong lúc chỉ muốn kiểm tra API.
-- Cả hai phiên bản cùng gửi webhook hoặc notification.
+- Blue and Green subscribe to the same topic using two separate consumer groups: both process every message.
+- Both Deployments run schedulers: duplicating periodic reports or billing runs.
+- Green workers consume production messages while you only intended to test the API.
+- Both versions fire webhooks or notifications.
 
-### 10.1. Tách traffic API khỏi quyền xử lý job
+### 10.1. Decoupling API Traffic from Job Processing Ownership
 
-Trong thời gian Green preview:
+During Green preview:
 
-- Có thể deploy API container nhưng tắt worker intake.
-- Tách worker thành Deployment riêng với replica/feature config rõ.
-- Chỉ bật Green consumer sau khi cutover hoặc sau khi có chiến lược ownership.
-- Dùng idempotency/deduplication và lease/fencing nếu nhiều worker có thể cạnh tranh.
-- Với CronJob, kiểm soát suspend/activation và lịch chạy để tránh hai pool chạy trùng.
+- Deploy the API container with worker intake disabled.
+- Separate workers into an independent Deployment with explicit replica/feature config.
+- Enable Green consumers only after cutover or under an explicit ownership strategy.
+- Use idempotency/deduplication and leases/fencing when multiple workers might contend.
+- For CronJobs, manage suspend/activation and schedules so both pools do not run overlapping jobs.
 
-Không dùng riêng Service selector để kiểm soát consumer vì consumer thường kết nối broker trực tiếp, không đi qua Service nhận HTTP.
+Do not rely solely on Service selectors to control consumers, since consumers normally connect directly to brokers rather than receiving HTTP traffic through a Service.
 
-### 10.2. Side effect của smoke test
+### 10.2. Smoke Test Side Effects
 
-Test Green trên dữ liệu production có thể tạo đơn, email, payment hoặc message thật. Dùng test tenant, sandbox provider, transaction có thể hủy và idempotency key riêng. Ghi rõ test event để loại khỏi business metric nhưng không loại các lỗi thật phát sinh trong test.
+Testing Green against production data can generate real orders, emails, payments, or messages. Use test tenants, sandbox providers, cancellable transactions, and dedicated idempotency keys. Tag test events clearly to exclude them from business metrics without masking real errors raised during testing.
 
-## 11. Session và connection khi chuyển backend
+## 11. Sessions and Connections During Backend Switching
 
-Blue và Green có thể dùng chung session store để người dùng giữ trạng thái logic khi request mới chuyển sang Green. Nhưng TCP socket, WebSocket và gRPC stream hiện tại vẫn thuộc Pod đang sở hữu kết nối.
+Blue and Green can share a session store so users keep logical session state as new requests hit Green. However, active TCP sockets, WebSockets, and gRPC streams remain bound to whichever Pod owns the connection.
 
-Trước cutover, cần xem:
+Before cutover, examine:
 
-- Session schema có tương thích hai chiều không?
-- Cookie/token/key signing có tương thích không?
-- Connection draining có giới hạn thời gian không?
-- Client có reconnect/resume được không?
-- Sticky session có giữ client trên Blue sau cutover không?
-- WebSocket/gRPC stream có được drain hoặc để tồn tại trong rollback window không?
+- Is the session schema backward- and forward-compatible?
+- Are cookies/tokens/signing keys compatible?
+- Does connection draining enforce time bounds?
+- Can clients reconnect/resume cleanly?
+- Will sticky sessions pin clients to Blue after cutover?
+- Should WebSocket/gRPC streams drain or persist through the rollback window?
 
-Nếu cần mọi request mới đi vào Green, kiểm tra affinity, cookie routing hoặc service mesh policy. Một client có thể tiếp tục connection hiện tại tới Blue trong một khoảng thời gian ngay cả khi stable Service đã chuyển.
+If all new requests must reach Green immediately, check affinity, cookie routing, or service mesh policies. Clients may continue using existing connections to Blue briefly even after the stable Service flips.
 
-## 12. Health gate và business gate trước cutover
+## 12. Health Gates and Business Gates Before Cutover
 
-Không cutover chỉ vì Deployment Green đã Available. Cần kết hợp:
+Do not cut over simply because the Green Deployment is Available. Combine:
 
-### Kubernetes/technical gate
+### Kubernetes/Technical Gates
 
-- Đủ replica Ready.
-- Startup/liveness/readiness không có lỗi bất thường.
-- Không có crash loop hoặc OOM.
-- Capacity đủ cho tải dự kiến.
-- Dependency connectivity và latency đạt.
-- Service preview chỉ chọn endpoint Green.
-- Network policy, TLS và identity đúng.
+- Sufficient Ready replicas.
+- No abnormal startup/liveness/readiness errors.
+- Zero crash loops or OOMs.
+- Capacity sufficient for expected load.
+- Dependency connectivity and latency within targets.
+- Preview Service selects only Green endpoints.
+- Network policies, TLS, and identities verified.
 
-### Functional/business gate
+### Functional/Business Gates
 
-- Smoke test và synthetic transaction đạt.
-- API contract với client/consumer tương thích.
-- Business outcome trong giới hạn baseline.
-- Không có data integrity violation.
-- Không có duplicate side effect.
-- Metric theo release/version được phân biệt.
-- Telemetry đầy đủ và đủ mẫu.
+- Smoke tests and synthetic transactions pass.
+- API contracts compatible with clients/consumers.
+- Business outcomes within baseline bounds.
+- Zero data integrity violations.
+- Zero duplicate side effects.
+- Metrics separated by release/version.
+- Telemetry complete with adequate sample size.
 
-### Approval gate
+### Approval Gate
 
-- Release digest/config revision đúng.
-- Data/schema compatibility đã xác minh.
-- Cutover scope và thời điểm được duyệt.
-- Rollback target và điều kiện route-back rõ.
-- Người chịu trách nhiệm quan sát sau cutover đã được chỉ định.
+- Release digest/config revision confirmed.
+- Data/schema compatibility verified.
+- Cutover scope and timing approved.
+- Rollback target and route-back conditions defined.
+- Post-cutover observation owner assigned.
 
-## 13. Quan sát sau cutover
+## 13. Post-Cutover Observation
 
-Sau khi chuyển traffic, theo dõi trong một rollback window được xác định trước. Không xóa Blue ngay khi smoke test thành công.
+After shifting traffic, monitor throughout a predefined rollback window. Never delete Blue the instant smoke tests pass.
 
-Metric nên tách theo version/slot:
+Split metrics by version/slot:
 
-- Request rate, 4xx/5xx, timeout.
+- Request rate, 4xx/5xx, timeouts.
 - p50/p95/p99 latency.
-- CPU, memory, throttling và restart.
-- Database pool, query latency và error.
-- Cache hit/miss, eviction và latency.
-- Queue lag, retry, DLQ và job completion.
-- Checkout/payment/order success hoặc outcome cốt lõi.
-- Session restore, forced logout và reconnect.
-- Data integrity, duplicate transaction và reconciliation mismatch.
+- CPU, memory, throttling, and restarts.
+- Database pools, query latency, and errors.
+- Cache hit/miss, evictions, and latency.
+- Queue lag, retries, DLQ, and job completion.
+- Checkout/payment/order success or core outcomes.
+- Session restores, forced logouts, and reconnects.
+- Data integrity, duplicate transactions, and reconciliation mismatches.
 
-Gắn release ID, image digest, config revision, slot và region vào log/trace/metric theo cách tránh cardinality quá cao và không chứa dữ liệu nhạy cảm.
+Attach release ID, image digest, config revision, slot, and region to logs/traces/metrics while avoiding excessive cardinality and never logging sensitive data.
 
-### 13.1. Continue, pause hay rollback?
+### 13.1. Continue, Pause, or Roll Back?
 
-| Tình trạng | Hành động |
+| Condition | Action |
 | --- | --- |
-| Green đạt technical và business gate, đủ thời gian quan sát | Tiếp tục phục vụ, lên kế hoạch kết thúc rollback window |
-| Metric thiếu mẫu hoặc telemetry trễ | Giữ trạng thái hiện tại, pause promotion/cleanup |
-| Regression nhẹ chưa rõ nguyên nhân | Giữ hoặc giảm exposure theo policy, điều tra |
-| Hard business/data/security guardrail vi phạm | Dừng mở rộng, chuyển traffic/disable feature theo recovery plan đã xác minh |
-| Blue không còn tương thích với state mới | Không route-back mù; roll-forward hoặc repair trước |
+| Green passes technical and business gates over sufficient window | Continue serving; plan rollback window closure |
+| Insufficient metric samples or telemetry lag | Hold current state; pause promotion/cleanup |
+| Minor regression with unclear cause | Hold or reduce exposure per policy; investigate |
+| Hard business/data/security guardrail breached | Stop expansion; shift traffic or disable features per verified recovery plan |
+| Blue incompatible with new state | Do not route back blindly; roll forward or repair first |
 
-## 14. Dọn dẹp Blue sau khi release ổn định
+## 14. Cleaning Up Blue Once the Release Stabilizes
 
-Chỉ scale down hoặc xóa Blue khi:
+Scale down or delete Blue only when:
 
-- Rollback window đã hết.
-- Green đạt SLO/business outcome qua thời gian quan sát.
-- Không còn connection/request/job đang chạy trên Blue.
-- Worker/cron ownership đã chuyển.
-- Dữ liệu do Green ghi tương thích với kế hoạch release tiếp theo.
-- Có artifact/config release record và phương án phục hồi khác.
-- Owner chấp thuận kết thúc khả năng route-back.
+- The rollback window has elapsed.
+- Green meets SLOs/business outcomes over the observation period.
+- No active connections/requests/jobs remain on Blue.
+- Worker/cron ownership has transferred.
+- Data written by Green aligns with upcoming release plans.
+- Artifact/config release records and alternative recovery paths exist.
+- Owner approves closing the route-back option.
 
-Giữ lại image digest, manifest, config revision và logs theo retention. Không nhất thiết phải giữ Pod Blue vô thời hạn; giữ artifact và metadata đủ để tái triển khai khi cần.
+Retain image digests, manifests, config revisions, and logs per retention policy. You do not have to keep Blue Pods running indefinitely; keeping artifacts and metadata enables redeployment when needed.
 
-## 15. Các lỗi triển khai Blue-Green thường gặp
+## 15. Common Blue-Green Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Service selector chỉ lọc app, không lọc slot | Traffic đi vào cả Blue và Green trước cutover | Selector gồm app và slot |
-| Dùng một Deployment rồi sửa selector | Selector bất biến hoặc Pod bị chọn sai | Tạo Deployment Blue và Green riêng |
-| Green chưa Ready nhưng đã chuyển Service | Request lỗi hoặc không có endpoint | Chờ rollout, readiness và preview test |
-| Nghĩ Service selector switch là atomic toàn cluster | Một số request/connection còn đi Blue | Theo dõi propagation và drain |
-| Xóa Blue ngay sau cutover | Mất đường rollback nhanh | Giữ Blue trong rollback window |
-| Rollback traffic nhưng schema không tương thích | Code cũ lỗi hoặc làm sai dữ liệu | Expand-contract, compatibility test |
-| Hai pool cùng chạy consumer/scheduler | Job, payment hoặc notification bị lặp | Tách worker ownership, pause standby và idempotency |
-| Chạy synthetic test bằng dữ liệu thật | Tạo side effect production | Test tenant/sandbox và cleanup an toàn |
-| Không tính resource double-run | Không đủ CPU/memory/quota để chạy Green | Capacity planning và HPA riêng |
-| HPA selector nhắm cả hai pool | Scale sai workload | scaleTargetRef theo Deployment riêng |
-| Chỉ xem Pod Ready | Không phát hiện business regression | Business gate và metric theo version |
-| DNS cutover nhưng bỏ qua TTL | Client vẫn tới endpoint cũ | Dùng routing layer có kiểm soát hoặc chuẩn bị TTL/connection behavior |
+| Service selector filters only `app`, not `slot` | Traffic hits both Blue and Green before cutover | Include both `app` and `slot` in selector |
+| Using one Deployment and mutating its selector | Selector is immutable or Pods get mismatched | Create separate Blue and Green Deployments |
+| Switching Service before Green is Ready | Requests fail or hit empty endpoints | Wait for rollout, readiness, and preview tests |
+| Assuming Service selector switch is cluster-wide atomic | Some requests/connections still reach Blue | Monitor propagation and draining |
+| Deleting Blue immediately after cutover | Lose fast rollback path | Keep Blue during the rollback window |
+| Rolling back traffic despite incompatible schema | Old code errors or corrupts data | Expand-contract and compatibility tests |
+| Both pools running consumers/schedulers | Jobs, payments, or notifications duplicated | Separate worker ownership, pause standby, and use idempotency |
+| Running synthetic tests with real data | Causes production side effects | Test tenants/sandboxes and safe cleanup |
+| Failing to budget double-run resources | Missing CPU/memory/quota to run Green | Capacity planning and independent HPAs |
+| HPA selector targeting both pools | Scales wrong workload | Set `scaleTargetRef` per Deployment |
+| Checking only Pod Ready | Fails to catch business regressions | Business gates and per-version metrics |
+| DNS cutover ignoring TTL | Clients still hit old endpoints | Use controlled routing layer or plan TTL/connection behavior |
 
-## 16. Bài thực hành: dựng Blue-Green cho orders-api
+## 16. Lab: Setting Up Blue-Green for `orders-api`
 
-### Bối cảnh
+### Context
 
-Một service orders-api đang chạy v3.1.0 trên Kubernetes, ba replica. Service orders-api chọn label app=orders-api. Nhóm muốn triển khai v3.2.0 bằng Blue-Green và giữ đường rollback.
+`orders-api` is running v3.1.0 on Kubernetes with three replicas. The `orders-api` Service selects `app=orders-api`. The team wants to deploy v3.2.0 using Blue-Green while preserving a rollback path.
 
-### Nhiệm vụ
+### Tasks
 
-1. Tạo Deployment Blue và Green với selector tách slot.
-2. Tạo stable Service và preview Service.
-3. Chứng minh stable Service ban đầu chỉ chọn Blue.
-4. Deploy Green và chờ readiness.
-5. Chạy smoke test qua preview Service.
-6. Kiểm tra schema/session compatibility và worker side effect.
-7. Chuyển stable Service selector sang Green.
-8. Quan sát business/technical metric.
-9. Thực hành route-back về Blue trong môi trường lab.
-10. Xác định điều kiện giữ hoặc dọn Blue.
+1. Create Blue and Green Deployments with slot-separated selectors.
+2. Create a stable Service and a preview Service.
+3. Prove the stable Service initially selects only Blue.
+4. Deploy Green and wait for readiness.
+5. Run smoke tests via the preview Service.
+6. Verify schema/session compatibility and worker side effects.
+7. Switch the stable Service selector to Green.
+8. Observe business/technical metrics.
+9. Practice routing back to Blue in the lab environment.
+10. Define criteria for retaining or cleaning up Blue.
 
-### Gợi ý lời giải
+### Solution Hint
 
-Gắn label app=orders-api, slot=blue cho Blue và app=orders-api, slot=green cho Green. Deployment selector của mỗi pool phải khớp đúng hai nhãn đó. Stable Service ban đầu chọn slot=blue; preview Service chọn slot=green. Kiểm tra EndpointSlice để chắc chắn hai Service không chọn lẫn Pod.
+Label Blue with `app=orders-api, slot=blue` and Green with `app=orders-api, slot=green`. Each Deployment's selector must match both labels. The stable Service initially selects `slot=blue`; the preview Service selects `slot=green`. Inspect EndpointSlices to confirm neither Service mixes Pods.
 
-Deploy Green với capacity đủ, kiểm tra startup/readiness, sau đó gọi preview service bằng smoke test nội bộ. Xác minh version, config, secret reference, dependency và business flow. Tắt worker/scheduler Green trong giai đoạn preview hoặc bảo đảm chúng không tiêu thụ cùng công việc production.
+Deploy Green with adequate capacity, verify startup/readiness, then invoke the preview service via internal smoke tests. Verify version, config, secret references, dependencies, and business flows. Disable Green workers/schedulers during preview or ensure they do not consume production work concurrently.
 
-Sau khi release gate đạt và được phê duyệt, patch selector của stable Service sang slot=green. Xác minh EndpointSlice, request version và business outcome. Trong lab, patch ngược về blue để thực hành rollback traffic. Trước khi route-back trong production, xác minh Blue đọc được dữ liệu Green đã ghi và không có side effect cần xử lý tiếp.
+Once release gates pass and approval is granted, patch the stable Service's selector to `slot=green`. Verify EndpointSlices, response versions, and business outcomes. In the lab, patch back to `blue` to practice traffic rollback. Before routing back in production, confirm Blue can read data written by Green and no pending side effects require follow-up.
 
-## 17. Checklist triển khai Blue-Green
+## 17. Blue-Green Deployment Checklist
 
-### Workload và routing
+### Workload and Routing
 
-- [ ] Blue và Green là hai Deployment riêng.
-- [ ] Deployment selector có nhãn app và slot riêng, không sửa selector sau khi tạo.
-- [ ] Stable Service chỉ chọn pool đang active.
-- [ ] Preview Service chỉ chọn Green.
-- [ ] EndpointSlice được kiểm tra trước và sau cutover.
-- [ ] Gateway/Ingress implementation hỗ trợ đúng kiểu routing đã chọn.
-- [ ] Có cách xử lý connection cũ, sticky session và drain.
+- [ ] Blue and Green are two separate Deployments.
+- [ ] Deployment selectors include distinct `app` and `slot` labels and are never mutated post-creation.
+- [ ] Stable Service selects only the active pool.
+- [ ] Preview Service selects only Green.
+- [ ] EndpointSlices verified before and after cutover.
+- [ ] Gateway/Ingress implementation supports the chosen routing mechanism.
+- [ ] Handling exists for old connections, sticky sessions, and draining.
 
-### Green validation
+### Green Validation
 
-- [ ] Image digest và config revision đúng release.
-- [ ] Green đủ replica, Ready ổn định và capacity đủ.
-- [ ] Smoke/synthetic test chạy qua preview backend.
-- [ ] Dependency, TLS, identity và network policy đạt.
-- [ ] Session/schema/API compatibility đã kiểm tra.
-- [ ] Worker/CronJob không chạy trùng.
-- [ ] Test không tạo side effect production ngoài dự kiến.
+- [ ] Image digest and config revision match the release.
+- [ ] Green has full replicas, stable Ready status, and sufficient capacity.
+- [ ] Smoke/synthetic tests pass through the preview backend.
+- [ ] Dependencies, TLS, identities, and network policies pass.
+- [ ] Session/schema/API compatibility verified.
+- [ ] Workers/CronJobs do not duplicate runs.
+- [ ] Tests create no unintended production side effects.
 
-### Cutover và rollback
+### Cutover and Rollback
 
-- [ ] Có approval và release gate.
-- [ ] Có thời gian quan sát sau cutover.
-- [ ] Metric technical/business được tách theo version/slot.
-- [ ] Blue được giữ trong rollback window.
-- [ ] Route-back đã được kiểm tra với dữ liệu hiện tại.
-- [ ] Không nhầm Service selector rollback với Deployment rollout undo.
-- [ ] Chỉ dọn Blue sau khi hết rollback window và được xác nhận.
+- [ ] Approval and release gates satisfied.
+- [ ] Post-cutover observation window established.
+- [ ] Technical/business metrics separated by version/slot.
+- [ ] Blue retained throughout the rollback window.
+- [ ] Route-back validated against current data.
+- [ ] Service selector rollback is not confused with Deployment `rollout undo`.
+- [ ] Blue cleaned up only after rollback window closes and confirmation is recorded.
 
-### Capacity và dữ liệu
+### Capacity and Data
 
-- [ ] Đã tính tài nguyên chạy đồng thời hai pool.
-- [ ] HPA và quota được cấu hình riêng.
-- [ ] Database connection pool tổng không vượt capacity.
-- [ ] Migration theo expand-migrate-contract.
-- [ ] Có idempotency/reconciliation cho side effect.
-- [ ] Có kế hoạch cho event, queue, cache, session và object state.
+- [ ] Concurrent resources budgeted for both pools.
+- [ ] HPAs and quotas configured independently.
+- [ ] Combined database connection pools stay within capacity.
+- [ ] Migrations follow expand-migrate-contract.
+- [ ] Idempotency/reconciliation handles side effects.
+- [ ] Plans cover events, queues, caches, sessions, and object state.
 
-## Ghi nhớ
+## Key Takeaways
 
-Blue-Green trên Kubernetes cần hai workload riêng và một cơ chế chọn backend rõ ràng. Dùng label slot để tách Pod, Deployment selector ổn định, stable Service trỏ tới Blue và preview Service trỏ tới Green. Chỉ chuyển stable Service selector hoặc Gateway route sau khi Green đạt readiness, smoke test, compatibility và business gate.
+Blue-Green on Kubernetes requires two separate workloads and an explicit backend selection mechanism. Use `slot` labels to isolate Pods, immutable Deployment selectors, a stable Service pointing to Blue, and a preview Service pointing to Green. Switch the stable Service selector or Gateway route only after Green passes readiness, smoke tests, compatibility checks, and business gates.
 
-Service selector switch không phải một giao dịch nguyên tử trên mọi node; EndpointSlice và dataplane cần thời gian hội tụ, còn connection cũ có thể tiếp tục tới Blue. Giữ Blue trong rollback window, nhưng chỉ route-back khi schema, session và side effect vẫn tương thích. Tính tài nguyên cho hai pool, kiểm soát worker/CronJob để tránh xử lý trùng và chỉ dọn Blue sau khi xác nhận release ổn định.
+A Service selector switch is not an atomic transaction across every node; EndpointSlices and the dataplane take time to converge, and existing connections can continue reaching Blue. Retain Blue during the rollback window, yet route back only if schemas, sessions, and side effects remain compatible. Budget resources for both pools, control workers/CronJobs to prevent duplicate execution, and decommission Blue only after confirming release stability.

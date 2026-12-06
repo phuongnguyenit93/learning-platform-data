@@ -1,109 +1,109 @@
-# Kiểm thử tích hợp, đo tải và theo dõi các chỉ số truy cập
+# Integration Testing, Load Testing, and Access Metrics Monitoring
 
-Một endpoint đọc sản phẩm có thể trả đúng dữ liệu trong thử nghiệm thủ công nhưng vẫn mất cập nhật khi có hai người ghi cùng lúc, nghẽn pool kết nối khi tăng tải hoặc trả dữ liệu cũ do cache. Để đánh giá luồng truy cập NoSQL, cần kiểm tra đồng thời hợp đồng dữ liệu, hành vi khi cạnh tranh và các chỉ số trong lúc hệ thống phục vụ lưu lượng.
+A product read endpoint can pass manual checks yet still lose updates under concurrent writes, exhaust connection pools under load, or serve stale cache values. Evaluating a NoSQL access layer requires testing data contracts, concurrency behavior, and metrics simultaneously under realistic traffic.
 
-Bài thực hành của mô-đun DATA_PERSISTENCE_NON_RELATIONAL_ACCESS xây dựng một quy trình áp dụng cho ứng dụng Java dùng MongoDB, Redis, Cassandra hoặc Neo4j. Không cần gắn cả bốn hệ vào một endpoint. Chọn backend mà ứng dụng thực sự sử dụng, giữ cùng nguyên tắc kiểm chứng, rồi bổ sung các đặc tính riêng của document, key-value, wide-column hoặc graph.
+This lab in module DATA_PERSISTENCE_NON_RELATIONAL_ACCESS establishes a workflow for Java applications using MongoDB, Redis, Cassandra, or Neo4j. You do not need all four engines behind one endpoint. Pick the backend your application actually uses, follow the same verification principles, and layer in specifics for document, key-value, wide-column, or graph stores.
 
-Kết quả của bài là một bộ tình huống kiểm thử tích hợp, một kịch bản tải có hợp đồng rõ ràng và một cách đọc chỉ số đủ để giải thích kết quả. Không coi “không có exception” hoặc “CPU chưa đầy” là bằng chứng hệ thống đã đáp ứng yêu cầu.
+Deliverables are an integration test suite, a load scenario with clear contracts, and metric interpretation explaining observed behavior. Never treat "zero exceptions" or "low CPU" as proof the system meets requirements.
 
-## 1. Xác định điều cần chứng minh trước khi chạy công cụ
+## 1. Define What to Prove Before Running Tools
 
-Tách ba câu hỏi:
+Separate three distinct questions:
 
-| Câu hỏi | Cách kiểm chứng chính | Ví dụ |
+| Question | Primary verification | Example |
 |---|---|---|
-| Dữ liệu có đúng không? | Kiểm thử tích hợp theo bất biến nghiệp vụ | Chỉ một cập nhật được chấp nhận từ cùng một version |
-| Hệ thống đáp ứng bao nhiêu tải? | Đo tải có lưu lượng và dữ liệu đại diện | 50 lượt đọc/giây trong 3 phút đạt p95 dưới mục tiêu |
-| Khi chậm hoặc lỗi, nguyên nhân ở đâu? | Chỉ số, log và trace theo cùng khoảng thời gian | Thời gian chờ pool tăng cùng với p99 |
+| Is data correct? | Invariant-driven integration tests | Only one update succeeds from the same version |
+| How much load can it sustain? | Load tests with representative traffic and data | 50 reads/s for 3 minutes stays within p95 targets |
+| When slow or failing, where is the bottleneck? | Correlated metrics, logs, and traces across the same window | Pool wait time rises alongside p99 |
 
-Một phép đo tải không thay thế kiểm thử đúng dữ liệu. Ngược lại, vài kiểm thử JUnit thành công không chứng minh được khả năng phục vụ lưu lượng cao. Cần giữ liên kết giữa chúng: cùng phiên bản ứng dụng, cùng cấu hình truy cập, cùng kiểu dữ liệu và cùng các quy tắc nhất quán.
+Load tests never replace correctness tests. Conversely, passing JUnit suites never proves throughput under contention. Keep them aligned: identical app version, access settings, data types, and consistency rules.
 
-### Hợp đồng của ứng dụng thực hành
+### Lab Application Contract
 
-Giả sử ứng dụng có hai API đọc:
+Assume two read endpoints:
 
-- GET /products/{id}: trả HTTP 200 với một sản phẩm có id đúng với yêu cầu.
-- GET /products?category=accessories&page=0&size=20: trả HTTP 200 với trường items là mảng, có tối đa 20 phần tử và thứ tự đã được quy định.
+- `GET /products/{id}`: returns HTTP 200 with a product matching the requested `id`.
+- `GET /products?category=accessories&page=0&size=20`: returns HTTP 200 with an `items` array of at most 20 elements in defined order.
 
-Nếu ứng dụng có cache, nguồn dữ liệu sản phẩm là backend chính và Redis là lớp cache. Trường hợp dùng Cassandra hoặc Neo4j làm nguồn cho một truy vấn khác, thay endpoint và hợp đồng tương ứng; không giữ nguyên một bài đọc danh mục rồi kết luận cho mọi kiểu truy vấn.
+If caching is enabled, the primary backend is the product source and Redis caches reads. When testing Cassandra or Neo4j for another access pattern, adapt endpoints and contracts to match; never test one catalog read and generalize to all query types.
 
-Các ngưỡng sau chỉ là yêu cầu giả định của phòng thực hành, không phải kết quả đã đo hay chuẩn chung:
+These thresholds are illustrative lab assumptions, not measured numbers or universal standards:
 
-| Chỉ tiêu | Mục tiêu minh họa |
+| Metric | Illustrative target |
 |---|---:|
-| Lưu lượng pha đo | 50 lượt đọc/giây |
-| Thời lượng pha đo | 3 phút sau warm-up |
-| Tỷ lệ lỗi HTTP | Dưới 0,1% |
-| Tỷ lệ sai hợp đồng phản hồi | Dưới 0,1% |
-| p95 đọc chi tiết | Dưới 200 ms |
-| p99 đọc chi tiết | Dưới 500 ms |
-| p95 đọc danh sách | Dưới 300 ms |
-| p99 đọc danh sách | Dưới 800 ms |
-| Iteration bị bỏ vì máy phát tải không cấp đủ VU | 0 |
+| Measurement phase rate | 50 reads/s |
+| Measurement duration | 3 minutes post warm-up |
+| HTTP error rate | Under 0.1% |
+| Contract violation rate | Under 0.1% |
+| Detail read p95 | Under 200 ms |
+| Detail read p99 | Under 500 ms |
+| List read p95 | Under 300 ms |
+| List read p99 | Under 800 ms |
+| Dropped iterations due to VU starvation | 0 |
 
-Trong một dịch vụ thực tế, một số lỗi dữ liệu phải có mục tiêu bằng 0. Ngưỡng tỷ lệ lỗi ở đây phục vụ ví dụ đo tải, không cho phép bỏ qua việc trả nhầm sản phẩm hoặc mất cập nhật.
+In real services, certain data corruptions must target zero errors. Error thresholds here illustrate load benchmarks and never excuse returning wrong products or losing updates.
 
-## 2. Dựng môi trường kiểm thử có thể tái lập
+## 2. Build a Reproducible Test Environment
 
-Ứng dụng phải sử dụng adapter và driver thật trong kiểm thử tích hợp. Mock hữu ích cho kiểm thử đơn vị nhưng không thể chứng minh BSON được lưu đúng kiểu, Redis thực sự hết hạn khóa, Cassandra đọc theo consistency level đã chọn hoặc Neo4j rollback các quan hệ.
+Integration tests must exercise real adapters and drivers. Mocks validate unit logic yet cannot prove BSON decimal types, Redis key expiration, Cassandra consistency levels, or Neo4j relationship rollbacks.
 
-Có thể dùng container ngắn hạn, Testcontainers hoặc một môi trường kiểm thử chuyên dụng. Chọn phiên bản thư viện và API Testcontainers tương thích với dự án; không sao chép lẫn cấu hình từ các dòng phiên bản khác nhau.
+Use ephemeral containers, Testcontainers, or dedicated test environments. Align Testcontainers and driver versions with your project rather than mixing config across incompatible versions.
 
-Trước mỗi lần chạy, ghi nhận:
+Before every run, record:
 
-- Commit ứng dụng, JDK, driver và framework.
-- Phiên bản server cùng image digest hoặc định danh bản triển khai.
-- Cấu hình topology, replication, sharding nếu có, consistency và timeout.
-- Dung lượng CPU, RAM, đĩa, giới hạn container và vị trí mạng của ứng dụng, database, máy phát tải.
-- Số bản ghi, kích thước document hoặc giá trị, số quan hệ, phân bố khóa và bộ chỉ mục.
-- Cách seed dữ liệu, namespace kiểm thử và trạng thái cache.
-- Kịch bản, số lần lặp và thời gian bắt đầu, kết thúc pha đo.
+- App commit, JDK, driver, and framework versions.
+- Server version plus image digest or deployment build ID.
+- Topology, replication, sharding if any, consistency, and timeouts.
+- CPU, RAM, disk, container limits, and network placement of app, DB, and load generator.
+- Record counts, document/value sizes, edge counts, key distributions, and indexes.
+- Seeding method, test namespaces, and cache state.
+- Scenario parameters, iteration counts, and measurement start/end timestamps.
 
-Dùng tên database, key prefix hoặc tenant kiểm thử do lần chạy tạo ra. Tài khoản kiểm thử chỉ cần quyền trong phạm vi đó. Cleanup theo đúng tài nguyên do lần chạy sở hữu; không dùng một lệnh xóa rộng để làm sạch môi trường có dữ liệu khác.
+Use run-scoped database names, key prefixes, or test tenants. Grant test credentials least-privilege access inside that scope. Clean up only resources created by that run; never run sweeping wipes across shared environments.
 
-### Topology phải phù hợp với điều cần kiểm tra
+### Topology Must Match What You Claim to Verify
 
-| Backend | Môi trường đơn giản kiểm tra được | Điều không thể suy ra chỉ từ đó |
+| Backend | What a minimal setup checks | What cannot be inferred from it alone |
 |---|---|---|
-| MongoDB một node | Ánh xạ, chỉ mục, CRUD cơ bản | Chịu lỗi đa node hoặc hành vi quorum khi mất node |
-| MongoDB replica set thực hành | Các tính năng yêu cầu replica set, transaction theo cấu hình | Độ sẵn sàng nếu chỉ có một thành viên |
-| Redis độc lập | TTL, định dạng giá trị, thao tác nguyên tử trên một instance | Failover, mất ghi do replication, hành vi nhiều shard |
-| Cassandra một node | CQL, schema, truy vấn theo partition | Khả năng chịu lỗi và LOCAL_QUORUM có ý nghĩa với nhiều replica |
-| Neo4j một instance | Cypher, constraint, transaction, mô hình graph | Định tuyến và đọc sau ghi giữa các thành viên cụm |
+| Single-node MongoDB | Mapping, indexes, basic CRUD | Multi-node fault tolerance or quorum behavior on node loss |
+| Lab MongoDB replica set | Replica-set features, transactions per config | High availability if running only one member |
+| Standalone Redis | TTLs, value formats, single-instance atomics | Failover, replication write loss, multi-shard routing |
+| Single-node Cassandra | CQL, schema, partition queries | Fault tolerance and meaningful `LOCAL_QUORUM` across replicas |
+| Single-instance Neo4j | Cypher, constraints, transactions, graph model | Cluster routing and causal read-after-write across members |
 
-Ví dụ, LOCAL_QUORUM với replication factor bằng 1 không mô phỏng được một cụm replication factor bằng 3 khi một replica lỗi. Cấu hình chuỗi kết nối không tự tạo topology mà bài kiểm thử mong muốn.
+For instance, `LOCAL_QUORUM` at replication factor 1 does not model a three-replica cluster losing a replica. Connection string flags never conjure topology by themselves.
 
-Kiểm tra readiness bằng kết nối và một thao tác phù hợp, không chỉ nhìn cổng TCP đã mở. Chờ schema, chỉ mục hoặc quá trình khởi tạo cần thiết hoàn tất rồi mới seed và chạy. Một bài đo chỉ mục đang xây dựng lẫn với bài đo đọc bình thường sẽ trả lời một câu hỏi khác.
+Verify readiness via real connections and a lightweight probe operation, not merely open TCP ports. Wait until schemas, indexes, or migrations complete before seeding and measuring. Measuring reads while indexes build answers a completely different question.
 
-## 3. Thiết kế các kiểm thử tích hợp theo bất biến
+## 3. Design Integration Tests Around Invariants
 
-Bắt đầu bằng tập nhỏ nhưng có ý nghĩa:
+Start with a small yet meaningful suite:
 
-| Nhóm | Dữ liệu hoặc thao tác | Điều phải khẳng định |
+| Category | Data or action | Assertion required |
 |---|---|---|
-| Round-trip | Ghi rồi đọc số tiền, thời gian, ID | Kiểu và giá trị đúng hợp đồng |
-| Định danh | Hai lệnh tạo cùng khóa nghiệp vụ | Không có hai bản ghi cùng danh tính |
-| Cạnh tranh | Hai cập nhật từ cùng một version | Không ghi đè âm thầm |
-| Không tìm thấy | Một khóa hợp lệ nhưng chưa tồn tại | Kết quả thiếu được phân biệt với lỗi kết nối |
-| Phân trang | Nhiều bản ghi trùng giá trị sort | Thứ tự có khóa phụ ổn định |
-| Giới hạn dữ liệu | Page size, số dòng, độ dài giá trị | Bị chặn trước khi tạo truy vấn quá lớn |
-| Giao dịch | Cố ý lỗi giữa một nghiệp vụ nhiều bước | Không có trạng thái ghi một phần ngoài hợp đồng |
-| Lệnh phát lại | Gửi lại ID lệnh cố định | Đạt hợp đồng idempotency hoặc báo xung đột rõ ràng |
-| Kết nối lỗi | Từ chối kết nối hoặc timeout có kiểm soát | Không trả giả một kết quả nghiệp vụ thành công |
+| Round-trip | Write and read money, timestamps, IDs | Types and precision match contract |
+| Uniqueness | Two creates with same business key | Never two records with same identity |
+| Contention | Two updates from identical version | No silent overwrite |
+| Not found | Valid key absent from store | Missing result distinguished from connection errors |
+| Pagination | Multiple items sharing sort key | Deterministic tie-breaker ordering |
+| Input bounds | Page size, line counts, payload length | Rejected before running oversized queries |
+| Transactions | Inject failure mid-multi-step operation | No partial writes outside contract |
+| Replayed commands | Resend fixed command ID | Honors idempotency or reports conflict clearly |
+| Connection faults | Refused connection or controlled timeout | Never returns fake business success |
 
-Không kiểm tra bằng cách gọi đúng phương thức rồi chỉ xác nhận mock đã được gọi. Một kiểm thử tích hợp cần quan sát trạng thái hoặc kết quả có thể phân biệt hành vi đúng với một lỗi thực tế.
+Never verify behavior simply by calling a method and asserting a mock was invoked. Integration tests must observe real persisted state or outcomes distinguishing valid behavior from bugs.
 
-### Chọn dữ liệu gây lộ lỗi
+### Choose Bug-Exposing Test Data
 
-Với sản phẩm, thêm hai bản ghi có cùng updatedAt để kiểm tra khóa sort phụ. Với graph, thêm cùng một khách hàng mua cùng ứng viên ở hai đơn để phát hiện đếm trùng đường đi. Với Cassandra, dùng ít nhất hai partition để phát hiện truy vấn vô tình trộn phạm vi. Với cache, dùng một khóa đã được điền và một khóa chưa có để phân biệt hit và miss.
+For products, seed two records sharing identical `updatedAt` to verify secondary sort keys. For graphs, have one customer buy the same candidate across two orders to catch path-multiplication bugs. For Cassandra, seed at least two partitions to catch accidental cross-partition leaks. For caches, test one populated key and one absent key to distinguish hits from misses.
 
-Mỗi kiểm thử nên có namespace riêng hoặc dữ liệu riêng. Không để một test phụ thuộc vào việc test khác chạy trước. Nếu bật chạy song song, kiểm tra cả tên tài nguyên, dữ liệu seed và cleanup.
+Isolate namespaces or data per test. Never depend on execution order between tests. When running tests in parallel, isolate resource names, seed data, and cleanup hooks.
 
-## 4. Ví dụ JUnit: ràng buộc SKU và cập nhật có điều kiện trong MongoDB
+## 4. JUnit Example: SKU Uniqueness and Conditional Updates in MongoDB
 
-Ví dụ dưới đây dùng MongoDB Java Driver đồng bộ và JUnit 5. Nó kiểm chứng hành vi lưu trữ thực: unique index và compare-and-set theo version. Đây là lớp kiểm tra hợp đồng driver/database; trong dự án, cần thêm kiểm thử gọi adapter hoặc API thật để xác nhận logic ứng dụng cũng truyền đúng điều kiện đó.
+This example uses the synchronous MongoDB Java Driver and JUnit 5. It verifies real store semantics: unique indexes and versioned compare-and-set. This checks the driver/database contract; in projects, pair it with tests invoking your real adapter or API to prove app code supplies those conditions.
 
-Môi trường cung cấp IT_MONGO_URI trỏ đến MongoDB kiểm thử. Tài khoản phải được giới hạn cho database kiểm thử. Mỗi lớp chạy tạo một database có tên ngẫu nhiên và chỉ xóa database mình tạo.
+Provide `IT_MONGO_URI` pointing to a test MongoDB instance via environment variables. Scope credentials to the test database. Each test class creates a randomized database and drops only what it created.
 
 ```java
 import com.mongodb.MongoWriteException;
@@ -236,19 +236,19 @@ class MongoProductContractIT {
 }
 ```
 
-CountDownLatch làm hai tác vụ cùng đủ điều kiện bắt đầu, nhưng không cam kết server nhận đúng cùng một nano giây. Kiểm thử vẫn có ý nghĩa: dù thứ tự thực thi ra sao, chỉ một điều kiện version=0 được khớp và version cuối bằng 1.
+`CountDownLatch` releases both tasks concurrently, though it cannot force exact nanosecond arrival at the server. The test remains valid: regardless of scheduling order, only one `version=0` filter matches and final version becomes 1.
 
-Không bắt buộc writer A thắng. Một assertion luôn yêu cầu tên cuối bằng A sẽ biến lịch lập lịch luồng thành điều kiện thành công giả. Thời gian 10 giây ở Future.get là giới hạn chờ để test không treo, không phải ngưỡng hiệu năng của MongoDB.
+Do not insist writer A must win. Asserting `name == "A"` turns OS thread scheduling into a flaky pass condition. The 10-second `Future.get` timeout stops hung tests rather than acting as a MongoDB performance threshold.
 
-Trong ứng dụng dùng Spring Data @Version, thêm kiểm thử gọi repository hoặc dịch vụ thật và xác nhận một bên nhận lỗi optimistic locking. Đoạn driver ở trên không tự chứng minh annotation trong ứng dụng đã được cấu hình hoặc không bị bỏ qua bởi một lệnh update viết tay.
+In Spring Data `@Version` apps, add tests calling your real repository or service verifying one caller gets an optimistic locking exception. The driver test above does not prove app annotations are active or not bypassed by custom updates.
 
-## 5. Bổ sung tình huống đặc thù cho từng backend
+## 5. Adding Backend-Specific Scenarios
 
-### 5.1. Redis: TTL, định dạng và cache-aside
+### 5.1. Redis: TTLs, Formats, and Cache-Aside
 
-Một bài kiểm thử TTL phải kiểm tra theo điều kiện cuối cùng trong một khoảng chờ, không ngủ đúng 2 giây rồi giả định bộ lập lịch và thời gian hết hạn luôn trùng khít.
+TTL tests should poll an eventual condition within a bounded window instead of sleeping 2 seconds assuming exact scheduler/expiration alignment.
 
-Ví dụ với Spring StringRedisTemplate và Awaitility đã có trong dependency kiểm thử:
+Example with Spring `StringRedisTemplate` and Awaitility in test dependencies:
 
 ```java
 String key = "it:" + java.util.UUID.randomUUID() + ":product:p-001";
@@ -270,26 +270,26 @@ try {
 }
 ```
 
-Đây là ví dụ thân phương thức test với redisTemplate đã kết nối tới instance kiểm thử. Khoảng chờ 20 giây là ngân sách dành cho môi trường test, không phải TTL thực của khóa. Nếu host bị treo lâu hoặc deadline không đạt, cần lưu thông tin môi trường để phân biệt lỗi chức năng với sự cố máy chạy.
+This snippet belongs inside a test method where `redisTemplate` connects to a test instance. The 20-second wait is a test-runner budget, not the key's actual TTL. If host stalls blow the budget, inspect environment logs to separate CI glitches from functional bugs.
 
-Kết quả GET không còn trả giá trị là điều quan trọng đối với cache. Không cần đòi hỏi bộ nhớ được thu hồi đúng tại một thời điểm quan sát tuyệt đối; cơ chế hết hạn và dọn dữ liệu có các bước khác nhau.
+Confirming `GET` stops returning values is what matters for cache contracts. Do not assert exact byte-reclamation timestamps; key expiration and memory reclamation run separately.
 
-Với cache-aside, kiểm thử qua dịch vụ thật theo các bước:
+For cache-aside, test through the real service:
 
-1. Ghi sản phẩm vào nguồn chính; cache của sản phẩm đó chưa có.
-2. Đọc qua ứng dụng, kiểm tra đúng dữ liệu và ứng dụng ghi nhận một cache miss.
-3. Đọc lại, kiểm tra dữ liệu và một cache hit.
-4. Sửa sản phẩm qua đúng luồng ghi của ứng dụng.
-5. Kiểm tra hành vi mới theo hợp đồng: invalidation hoặc cập nhật cache, cùng mức dữ liệu cũ được chấp nhận.
-6. Mô phỏng Redis lỗi có kiểm soát, xác nhận có đọc từ nguồn chính hay trả lỗi theo thiết kế.
+1. Write product to primary source; cache has no entry.
+2. Read via app; verify data and cache miss counter.
+3. Read again; verify data and cache hit counter.
+4. Edit product through the normal app write flow.
+5. Verify behavior per contract: invalidation or cache refresh, within accepted staleness.
+6. Inject controlled Redis failure; verify fallback to source or defined error per design.
 
-Đặc biệt, tạo một tình huống reader đang nạp dữ liệu cũ trong lúc writer cập nhật và xóa cache. Nếu reader ghi dữ liệu cũ vào cache sau thao tác xóa, dữ liệu cũ có thể quay lại. Muốn test này lặp lại được, dùng điểm đồng bộ có chủ đích trong adapter kiểm thử hoặc proxy hạ tầng; không dựa vào sleep ngẫu nhiên rồi mong race condition xuất hiện.
+Specifically, stage a race where a reader loads stale data while a writer updates and deletes cache. If the reader writes stale data back post-delete, stale values return. Make this reproducible via intentional test synchronization hooks or infrastructure proxies rather than random `sleep`s hoping a race appears.
 
-Không ghi cache hit vào chỉ số truy cập MongoDB như thể đã gọi database. Cần phân biệt API read, cache lookup và backend read để giải thích vì sao số request API khác số lệnh database.
+Never count cache hits as MongoDB reads. Distinguish API reads, cache lookups, and backend reads so you can explain why API request counts diverge from database command counts.
 
-### 5.2. Cassandra: đúng partition và đúng consistency
+### 5.2. Cassandra: Exact Partitions and Consistency
 
-Giả sử schema phục vụ việc đọc sự kiện của một sản phẩm theo ngày:
+Suppose a table stores daily product events:
 
 ```sql
 CREATE TABLE product_events_by_day (
@@ -301,16 +301,16 @@ CREATE TABLE product_events_by_day (
 ) WITH CLUSTERING ORDER BY (event_id DESC);
 ```
 
-Một bộ test có ý nghĩa cần:
+A meaningful test suite must:
 
-- Ghi dữ liệu cho hai product_id và hai ngày khác nhau.
-- Đọc theo toàn bộ partition key, kiểm tra chỉ trả đúng phạm vi.
-- Kiểm tra giới hạn số hàng và thứ tự theo clustering key.
-- Dùng prepared statement và consistency level đúng như adapter vận hành.
-- Nếu có TTL, kiểm tra thời điểm ghi, thời hạn và điều kiện hết hạn với khoảng chờ phù hợp.
-- Nếu có LWT, kiểm tra kết quả applied và điều kiện cạnh tranh, không chỉ kiểm tra lời gọi không ném lỗi.
+- Write rows across two distinct `product_id`s and two distinct days.
+- Query by full partition key and verify strict partition scoping.
+- Verify row limits and clustering key order.
+- Use prepared statements and the exact consistency level used in production adapters.
+- For TTLs, verify write timing, expiration duration, and disappearance within a bounded wait.
+- For LWTs, check `[applied]` outcomes and contention behavior rather than merely expecting no thrown exception.
 
-Truy vấn đọc mẫu:
+Sample read query:
 
 ```sql
 SELECT product_id, event_day, event_id, event_type
@@ -319,15 +319,15 @@ WHERE product_id = ? AND event_day = ?
 LIMIT ?;
 ```
 
-Không thêm ALLOW FILTERING chỉ để một test dùng sai khóa trở nên xanh. Một test tích hợp cũng nên làm lộ sự lệch giữa truy vấn cần phục vụ và schema theo partition.
+Never add `ALLOW FILTERING` just to turn a poorly keyed test green. Integration tests should expose mismatches between required queries and partition schemas.
 
-Đối với kiểm thử lỗi replica, ghi rõ replication factor, topology theo datacenter, consistency đọc và ghi, cùng số replica còn khả dụng. Một bài test một node không thể chứng minh yêu cầu “mất một node vẫn đọc ghi LOCAL_QUORUM thành công”. Cũng không mặc định mọi thao tác ghi đều an toàn để đánh dấu idempotent cho retry; counter, TTL và loại câu lệnh có thể thay đổi ý nghĩa khi thực hiện lại.
+For replica-fault tests, document replication factor, datacenter topology, read/write consistency levels, and surviving replicas. A single-node test cannot prove "survives one node outage under `LOCAL_QUORUM`". Nor assume every write is safe to mark idempotent; counters, TTLs, and statement types can change semantics on retry.
 
-### 5.3. Neo4j: rollback và không đếm trùng đường đi
+### 5.3. Neo4j: Rollbacks and Avoiding Path Double-Counting
 
-Seed đồ thị nhỏ có một khách hàng mua cùng sản phẩm ở nhiều đơn. Truy vấn gợi ý cần kiểm tra count(DISTINCT customer) nếu hợp đồng tính điểm theo người khác nhau; chỉ kiểm tra danh sách có một sản phẩm sẽ không phát hiện sai điểm do nhân số đường đi.
+Seed a small graph where one customer buys the same candidate across multiple orders. Recommendation queries must test `count(DISTINCT customer)` if scoring counts unique peers; checking only that one product appears in the list misses path-multiplication scoring bugs.
 
-Đối với transaction ghi, có thể cố ý ném lỗi sau khi tạo một node:
+For write transactions, throw an intentional error after creating a node:
 
 ```java
 String orderId = "it-" + java.util.UUID.randomUUID();
@@ -345,7 +345,7 @@ try (var session = driver.session(
         })
     );
 
-    // Dùng executeWrite cho bước đọc kiểm chứng để định tuyến tới writer.
+    // Use executeWrite for verification read to route to writer.
     long count = session.executeWrite(tx -> tx.run(
         "MATCH (o:Order {orderId: $id}) RETURN count(o) AS count",
         org.neo4j.driver.Values.parameters("id", orderId)
@@ -355,50 +355,50 @@ try (var session = driver.session(
 }
 ```
 
-driver và database trong ví dụ được fixture kiểm thử khởi tạo. Callback ném lỗi khiến managed transaction rollback. Kiểm thử nghiệp vụ đầy đủ cần xác nhận cả node và các relationship liên quan không bị ghi một phần, đồng thời có một trường hợp đối chứng cho thấy thao tác bình thường thực sự commit được.
+`driver` and `database` are initialized by test fixtures. Throwing inside the callback rolls back the managed transaction. Full business tests should verify neither nodes nor edges persist partially, alongside a positive control proving normal writes commit.
 
-Trong cụm, nếu dùng một session đọc khác để kiểm chứng trạng thái vừa ghi, quản lý bookmarks hoặc định tuyến theo yêu cầu nhất quán. Không để việc đọc một bản sao chưa theo kịp làm test “không thấy dữ liệu” xanh một cách sai lầm.
+In clusters, if verifying newly written data in a separate read session, manage bookmarks or routing per consistency requirements. Never let reading a lagging replica make a "data absent" assertion pass falsely.
 
-## 6. Chuẩn bị dữ liệu đo tải theo kiểu truy cập
+## 6. Preparing Load Test Data by Access Distribution
 
-Một nghìn request vào cùng một sản phẩm và một nghìn request vào một nghìn sản phẩm tạo các đặc tính cache, chỉ mục và bộ nhớ khác nhau. Kịch bản tải phải mô tả phân bố đó.
+Sending 1,000 requests to one product vs. 1,000 requests across 1,000 products creates vastly different cache, index, and memory profiles. Load scripts must reflect that distribution.
 
-Đề xuất ba bộ dữ liệu cho bài thực hành:
+Recommended three datasets for this lab:
 
-| Bộ | Đặc tính | Câu hỏi muốn trả lời |
+| Dataset | Characteristics | Question answered |
 |---|---|---|
-| Nhỏ, xác định | Vài chục bản ghi với dữ liệu biên | Chức năng và hợp đồng có đúng không? |
-| Đại diện | Kích thước, phân bố khóa và payload gần môi trường dự kiến | Độ trễ và thông lượng trong điều kiện bình thường? |
-| Gây áp lực có chủ đích | Khóa nóng, partition lớn hoặc node bậc cao | Nút thắt xuất hiện ở đâu? |
+| Small deterministic | A few dozen records with edge cases | Are functionality and contracts right? |
+| Representative | Sizes, key distributions, and payloads matching target traffic | What are latency and throughput under normal conditions? |
+| Intentional stress | Hot keys, oversized partitions, or high-degree nodes | Where do bottlenecks appear? |
 
-Ghi seed hoặc danh sách khóa để chạy lại cùng phân bố. Nếu dùng lựa chọn ngẫu nhiên, lưu quy tắc lựa chọn và chạy đủ thời gian; không giải thích khác biệt nhỏ giữa hai lần chạy như một cải tiến chắc chắn.
+Record seeds or key lists so distributions reproduce cleanly. With random choices, save selection rules and run long enough; never claim tiny variations between two runs prove a real improvement.
 
-Một bộ dữ liệu đại diện nên bao gồm:
+A representative dataset should specify:
 
-- Tỷ lệ sản phẩm active và phân bố category.
-- Kích thước document hoặc giá trị, không chỉ số bản ghi.
-- Tỷ lệ khóa nóng và khóa ít dùng.
-- Số hàng trên partition với Cassandra.
-- Phân bố bậc và số đường đi với Neo4j.
-- Tỷ lệ cache hit, miss, expired và mức bộ nhớ với Redis.
-- Số chỉ mục và chi phí ghi đi kèm.
+- Active product ratio and category skew.
+- Document or value byte sizes, not just row counts.
+- Hot-key vs. long-tail key ratios.
+- Rows per partition for Cassandra.
+- Node degree and path-count distributions for Neo4j.
+- Cache hit, miss, expiration rates, and Redis memory usage.
+- Index count and associated write overhead.
 
-Đo trạng thái cache lạnh và ấm thành hai bài riêng. Có thể dùng key namespace mới cho lần chạy hoặc một instance kiểm thử mới để có cache lạnh. Warm-up bằng đúng tập dữ liệu và cấu hình cần đo. Khởi động lại ứng dụng chưa chắc làm lạnh Redis dùng chung; cũng không dùng FLUSHALL trên môi trường có dữ liệu không thuộc lần chạy.
+Measure cold-cache and warm-cache runs separately. Use fresh key namespaces or fresh instances for cold runs. Warm up using the exact dataset and config under measurement. Restarting the app rarely clears shared Redis caches; never run `FLUSHALL` on shared environments containing unrelated data.
 
-## 7. Kịch bản k6 cho hai API đọc
+## 7. k6 Script for Two Read APIs
 
-Kịch bản sau phát một request trong mỗi iteration. Với executor constant-arrival-rate, rate vì vậy tương ứng số lượt đọc dự kiến bắt đầu mỗi giây. Nó dùng 80% đọc chi tiết và 20% đọc danh sách.
+The following script sends one request per iteration. With `constant-arrival-rate`, `rate` sets the target start rate per second. Traffic splits 80% detail reads and 20% list reads.
 
-Đặt các biến môi trường:
+Set environment variables:
 
 ```text
 BASE_URL=http://localhost:8080
-PRODUCT_IDS=<id-thuc-1>,<id-thuc-2>,<id-thuc-3>
+PRODUCT_IDS=<real-id-1>,<real-id-2>,<real-id-3>
 CATEGORY=accessories
 RATE=50
 ```
 
-PRODUCT_IDS phải là các ID đã seed và được phép truy cập trong môi trường kiểm thử. Nếu API yêu cầu token, bổ sung header từ biến môi trường và không đưa token vào mã nguồn, URL hoặc log.
+`PRODUCT_IDS` must be seeded IDs accessible in your test environment. If the API requires tokens, pass headers via environment variables and never hardcode tokens in scripts, URLs, or logs.
 
 ```javascript
 import http from 'k6/http';
@@ -490,42 +490,42 @@ export function readProduct() {
 }
 ```
 
-Tag name chuẩn hóa đường dẫn, tránh tạo một series riêng theo mỗi productId. Các threshold có scenario:measure để không trộn warm-up vào kết quả quyết định. Thời gian 35 giây cho pha đo bắt đầu sau cửa sổ warm-up và graceful stop được khai báo; xác nhận thực tế khi thay đổi timeout hoặc thời lượng.
+The `name` tag normalizes route labels so per-`productId` metric cardinality doesn't explode. Thresholds scope to `scenario:measure` to keep warm-up out of pass/fail verdicts. The 35s `startTime` places measurement right after the 30s warm-up plus 5s graceful stop; adjust if changing timeouts or durations.
 
-Kịch bản không dùng sleep trong iteration vì executor đã lập lịch tốc độ bắt đầu. Nếu đổi sang mô hình số VU cố định với think time, ý nghĩa phép đo sẽ khác: khi hệ thống chậm, mỗi VU hoàn tất ít iteration hơn và lưu lượng có thể tự giảm.
+The script omits `sleep` inside iterations because the executor schedules start rates. Switching to fixed VU counts with think time changes measurement semantics: as the server slows down, each VU finishes fewer iterations and offered load drops automatically.
 
-### Những điều kịch bản trên chưa chứng minh
+### What This Script Does Not Prove
 
-Check cho danh sách mới kiểm tra hình dạng và số mục, chưa chứng minh thứ tự, nội dung từng sản phẩm hoặc độ mới của cache. Các điều đó thuộc bộ kiểm thử tích hợp xác định. Có thể mở rộng check theo hợp đồng, nhưng tránh biến mỗi request tải thành một truy vấn kiểm chứng khác làm thay đổi tải backend.
+The list check verifies response shape and item limit, not sort order, individual item accuracy, or cache freshness. Those belong to deterministic integration tests. You can extend contract checks, while avoiding turning each load request into extra verification queries that distort backend traffic.
 
-Kịch bản là read-only, không chứng minh năng lực ghi hoặc kiểm soát cạnh tranh. Muốn đo ghi, dùng dữ liệu và ID lệnh riêng cho từng iteration, giữ quy tắc idempotency và định nghĩa rõ các xung đột dự kiến. Không để mọi VU ghi cùng một version rồi tính toàn bộ 409 thành lỗi hạ tầng.
+This script is read-only and proves nothing about write throughput or contention control. To benchmark writes, supply unique test data and command IDs per iteration, follow idempotency rules, and define expected conflicts explicitly. Never let all VUs write to one version and count every 409 as an infrastructure failure.
 
-Máy phát tải phải có đủ CPU, bộ nhớ và kết nối. dropped_iterations có thể do không đủ VU hoặc máy phát tải bão hòa; khi đó lưu lượng dự kiến chưa được áp dụng đầy đủ. Không công bố “chịu được 1000 request/giây” chỉ vì đã đặt RATE=1000.
+The load generator itself needs ample CPU, RAM, and sockets. `dropped_iterations` means VUs or generator resources saturated, so target rate was never actually reached. Never claim "handles 1,000 req/s" solely because `RATE=1000` was configured.
 
-## 8. Đo tại ba ranh giới thay vì dùng một con số “DB latency”
+## 8. Measure at Three Boundaries Instead of One "DB Latency" Number
 
-Tối thiểu cần ba góc nhìn:
+Capture at least three perspectives:
 
 ```mermaid
 flowchart LR
-    K["Máy phát tải: lưu lượng, HTTP, hợp đồng"]
-    A["Ứng dụng Java: request, queue, cache, adapter"]
-    D["Backend: thực thi, khóa, I/O, replication"]
+    K["Load Generator: throughput, HTTP, contract"]
+    A["Java App: requests, queues, cache, adapter"]
+    D["Backend: execution, locks, I/O, replication"]
     K -->|"HTTP"| A
-    A -->|"driver và pool"| D
+    A -->|"driver & pool"| D
 ```
 
-1. **Phía client:** độ trễ quan sát, lỗi và lưu lượng thực sự hoàn tất.
-2. **Phía ứng dụng:** thời gian xử lý request, chờ tài nguyên, gọi cache và gọi backend.
-3. **Phía server dữ liệu:** thời gian thực thi, đọc đĩa, khóa, compaction, replication và các giới hạn đặc thù.
+1. **Client side:** observed latency, errors, and actual completed throughput.
+2. **Application side:** request processing, resource wait times, cache hits/misses, and backend calls.
+3. **Data server side:** execution times, disk I/O, locks, compaction, replication, and store-specific limits.
 
-Một timer bao quanh phương thức repository thường bao gồm chờ lấy kết nối, mạng, server và giải mã kết quả. Không đặt tên hoặc diễn giải nó như thời gian thực thi thuần trong server.
+A timer wrapping a repository method normally includes connection pool waits, network travel, server execution, and decoding. Never label or interpret it as pure server-side execution time.
 
-Ngược lại, thời gian lệnh driver có thể không bao gồm toàn bộ thời gian request bị xếp hàng ở thread pool trước đó. Khi so số đo, luôn ghi ranh giới bắt đầu, kết thúc và đơn vị.
+Conversely, driver command timers may exclude time requests spent queued in thread pools beforehand. When comparing measurements, always record start boundary, end boundary, and units.
 
-### Ví dụ Micrometer cho một lời gọi adapter
+### Micrometer Example for an Adapter Call
 
-Lớp sau tạo hai timer cố định cho success và error. Tạo một instance của lớp này cho một thao tác xác định trong vòng đời ứng dụng; không tạo meter theo productId hoặc từng request.
+This helper registers two fixed timers for `success` and `error`. Instantiate it once per operation over the app lifecycle; never create meters per `productId` or per request.
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -564,19 +564,19 @@ public final class ObservedAccess {
 }
 ```
 
-Ví dụ khởi tạo một lần với store=mongodb và operation=find_product. Khi đọc, gọi observed.record(() -> repository.findById(id)). Các giá trị store và operation phải lấy từ tập tên được kiểm soát, không từ dữ liệu người dùng.
+Example: instantiate once with `store=mongodb` and `operation=find_product`. On reads, call `observed.record(() -> repository.findById(id))`. `store` and `operation` values must come from a controlled vocabulary, never user input.
 
-Một kết quả Optional.empty vẫn có thể là lời gọi database thành công. Việc đó có trở thành HTTP 404 đúng hợp đồng hay lỗi nghiệp vụ là quyết định của tầng trên. Đừng gộp mọi “không có dữ liệu” thành lỗi hạ tầng trong timer.
+Returning `Optional.empty()` is still a successful database call. Whether that maps to HTTP 404 or a domain error belongs to upper layers. Never lump "record absent" into infrastructure error timers.
 
-Với driver hỗ trợ transaction retry, đặt timer này ngoài toàn bộ managed transaction nếu muốn đo một lời gọi adapter nhìn từ ứng dụng. Đếm số attempt riêng bằng khả năng quan sát của driver hoặc instrumentation phù hợp. Một request nghiệp vụ có thể tương ứng nhiều attempt; không trộn hai mẫu số rồi diễn giải tỷ lệ lỗi.
+With drivers supporting transaction retries, wrap the timer outside the full managed transaction to measure one app-level adapter call. Count individual attempts via driver telemetry or dedicated counters. One business call can span multiple attempts; never mix denominators when computing error rates.
 
-Histogram có chi phí bộ nhớ và số series. Chọn bucket theo mục tiêu độ trễ, kiểm soát số nhãn và cấu hình exporter phù hợp. Không thêm customerId, orderId, productId, query text, URL chứa ID hoặc exception message làm nhãn metric. Những thông tin cần đối chiếu chi tiết có thể nằm trong log hoặc trace theo chính sách dữ liệu, không phải trong một tập nhãn tăng không giới hạn.
+Histograms consume memory and time-series capacity. Pick buckets aligned with latency targets, bound label cardinality, and configure exporters properly. Never attach `customerId`, `orderId`, `productId`, raw query text, unnormalized URLs, or exception messages as metric tags. Put detailed diagnostics in controlled logs or traces instead of unbounded metric dimensions.
 
-### Ví dụ PromQL khi dùng Prometheus
+### PromQL Examples for Prometheus
 
-Với cách đặt tên thông thường của Micrometer Prometheus registry, timer trên được xuất với tên như learning_data_access_seconds_bucket và learning_data_access_seconds_count. Kiểm tra endpoint metrics thực tế vì naming convention và cấu hình exporter có thể thay đổi tên.
+With standard Micrometer Prometheus registry naming, the timer exports series such as `learning_data_access_seconds_bucket` and `learning_data_access_seconds_count`. Verify exact endpoints because exporter configs and naming conventions can vary.
 
-p95 theo store và operation trong cửa sổ một phút:
+p95 by store and operation over a 1-minute window:
 
 ```promql
 histogram_quantile(
@@ -587,7 +587,7 @@ histogram_quantile(
 )
 ```
 
-Tỷ lệ lỗi của lời gọi adapter:
+Adapter call error rate:
 
 ```promql
 sum by (store, operation) (
@@ -599,148 +599,148 @@ sum by (store, operation) (
 )
 ```
 
-Chỉ diễn giải tỷ lệ khi có lưu lượng và đủ mẫu; không có request không phải bằng chứng tỷ lệ lỗi bằng 0. Cửa sổ một phút là đường theo thời gian, không phải tự động là p95 của toàn bộ pha đo ba phút.
+Interpret ratios only when traffic and sample counts are sufficient; zero traffic does not mean zero error rate. One-minute windows show rolling trends, not automatically the p95 across a full 3-minute phase.
 
-Để tổng hợp cả pha đo, dùng dữ liệu histogram thuộc đúng khoảng thời gian đó hoặc công cụ báo cáo tải tương ứng. Không lấy trung bình các giá trị p95 theo phút, theo instance hoặc theo pod để suy ra p95 chung. Với histogram, phải cộng số quan sát theo bucket trước khi tính phân vị.
+To aggregate an entire measurement phase, query histogram buckets covering that exact window or use your load report tool. Never average per-minute, per-instance, or per-pod p95 values to derive an overall p95. Aggregate histogram bucket counts first before computing quantiles.
 
-## 9. Bộ chỉ số tối thiểu để giải thích kết quả
+## 9. Minimal Metric Set to Explain Outcomes
 
-| Tầng | Chỉ số cần theo dõi | Câu hỏi giúp trả lời |
+| Layer | Metrics to track | Questions answered |
 |---|---|---|
-| Máy phát tải | Request thực tế, dropped iterations, CPU, mạng | Đã tạo đủ tải dự kiến chưa? |
-| HTTP | p50, p95, p99, lỗi theo route và loại | Người dùng quan sát điều gì? |
-| Java | CPU, heap, GC pause, số luồng, hàng đợi xử lý | Ứng dụng có bão hòa trước database không? |
-| Pool driver | Đang dùng, đang chờ, thời gian lấy kết nối, timeout | Có nghẽn hoặc rò tài nguyên không? |
-| Adapter | Số lần gọi, thời gian, lỗi, retry attempt | API tạo bao nhiêu công việc dữ liệu? |
-| Cache | Hit, miss, load từ nguồn, lỗi, eviction | Cache đang giảm tải hay tạo áp lực mới? |
-| Backend | Tài nguyên và chỉ số đặc thù | Công việc bên trong đang bị giới hạn ở đâu? |
+| Load generator | Actual requests, dropped iterations, CPU, network | Did we generate the intended load? |
+| HTTP | p50, p95, p99, errors by route and class | What did callers observe? |
+| Java | CPU, heap, GC pauses, threads, executor queues | Did the app saturate before the database? |
+| Driver pool | In-use, waiting, acquisition time, timeouts | Are connections bottlenecked or leaking? |
+| Adapter | Call counts, duration, errors, retry attempts | How much DB work does the API generate? |
+| Cache | Hits, misses, source loads, errors, evictions | Is caching reducing load or amplifying misses? |
+| Backend | Engine-specific resource and internal metrics | Where is work bounded inside the store? |
 
 ### MongoDB
 
-Theo dõi độ trễ lệnh, pool phía client, tỷ lệ timeout, tài nguyên server và replication lag nếu có đọc từ bản sao. Khi điều tra một truy vấn, xem kế hoạch, số document hoặc key đã xét, số bản ghi trả về và bước sort.
+Track command latency, client pools, timeout rates, server resources, and replication lag if reading secondaries. When investigating a query, inspect plans, keys/docs examined, returned counts, and in-memory sorts.
 
-Không chạy explain hoặc profiler nặng trên mọi request tải. Dùng truy vấn đại diện ngoài pha đo hoặc cơ chế lấy mẫu có kiểm soát, rồi ghi nhận overhead nếu bật profiler trong khi đo.
+Never run heavy `explain` or full profiling on every load request. Inspect representative queries outside measurement runs or sample lightly, noting any profiler overhead if enabled during runs.
 
 ### Redis
 
-Theo dõi độ trễ lệnh, kết nối, bộ nhớ, số khóa bị eviction, hit/miss và replication khi liên quan. Đọc counter theo delta hoặc rate của khoảng đo thay vì so tổng tích lũy từ lúc server khởi động.
+Track command latency, connections, memory, evicted keys, hits/misses, and replication where relevant. Measure deltas or rates over the run window rather than cumulative counters since server boot.
 
-Tỷ lệ hit/miss cấp server có thể gồm ứng dụng khác hoặc các thao tác không thuộc cache sản phẩm. Cần chỉ số cache của ứng dụng để biết hit ratio đúng nghiệp vụ. Tỷ lệ hit cao cũng không chứng minh dữ liệu đủ mới; hợp đồng freshness cần được kiểm tra riêng.
+Server-wide hit/miss stats can mix unrelated apps or non-catalog keys. Track application-level cache counters for true business hit ratios. High hit ratios also do not prove freshness; verify staleness contracts separately.
 
-Khi Redis lỗi và mọi request chuyển sang nguồn chính, quan sát số backend call và pool của nguồn chính. Một cơ chế fallback hoạt động với một request vẫn có thể tạo quá tải dây chuyền khi hàng nghìn request cùng miss.
+When Redis fails and traffic falls back to the primary source, watch source calls and source connection pools. A fallback working for one request can trigger cascading overload when thousands of requests miss simultaneously.
 
 ### Cassandra
 
-Theo dõi read/write latency, timeout, unavailable, pending compaction, tombstone, dropped message hoặc mutation theo khả năng quan sát của triển khai. Gắn kết quả với consistency level và partition được đọc.
+Track read/write latencies, timeouts, unavailable errors, pending compactions, tombstones, and dropped messages/mutations per your deployment's telemetry. Tie numbers to consistency levels and accessed partitions.
 
-Một vài partition rất lớn có thể chi phối p99 trong khi phần lớn request vẫn nhanh. Đếm tổng số hàng trong bảng chưa đủ để giải thích. Chỉ số retry hoặc speculative execution cũng phải được đọc cùng số request gốc và tải tăng thêm mà chúng tạo ra.
+A few giant partitions can dominate p99 while most requests stay fast. Total table row counts hide skew. Read retry and speculative execution metrics alongside baseline request counts to spot amplified traffic.
 
 ### Neo4j
 
-Theo dõi transaction đang hoạt động, thời gian chờ khóa, bộ nhớ, page cache và thời gian truy vấn theo khả năng của edition hoặc dịch vụ đang dùng. Với truy vấn graph, xem số hàng trung gian, số lần truy cập dữ liệu và nơi phép mở rộng quan hệ tăng mạnh.
+Track active transactions, lock wait times, memory, page cache, and query durations per edition/provider visibility. For graph queries, inspect intermediate rows, db hits, and where expansions fan out sharply.
 
-Một truy vấn trả 10 sản phẩm vẫn có thể duyệt hàng triệu quan hệ trước bước LIMIT. Do đó, cùng endpoint và cùng số hàng trả về không có nghĩa cùng chi phí nếu bậc của các node trong dữ liệu khác nhau.
+A query returning 10 products can still traverse millions of edges before `LIMIT`. Thus identical endpoints and output sizes can have drastically different costs depending on node degrees.
 
-Tên và độ sẵn có của metric server phụ thuộc exporter, edition và dịch vụ triển khai. Bảng trên mô tả đại lượng cần quan sát; ánh xạ sang metric thực tế trước khi thiết kế dashboard.
+Server metric names and availability vary by exporter, edition, and managed provider. This list describes what to observe; map each item to real metrics before building dashboards.
 
-## 10. Chạy thí nghiệm theo từng pha
+## 10. Running Phased Experiments
 
-Một trình tự gợi ý:
+Suggested sequence:
 
-1. Chạy kiểm thử tích hợp chức năng trên môi trường đúng topology.
-2. Seed bộ dữ liệu đo và xác nhận số lượng, chỉ mục, namespace, cache.
-3. Ghi một khoảng không tải để biết nền tài nguyên và các tác vụ đang chạy.
-4. Warm-up ứng dụng, pool, JIT và cache theo đúng kịch bản.
-5. Chạy pha đo bình thường, ví dụ 50 lượt đọc/giây.
-6. Tăng tải từng bậc ở các lần chạy riêng, giữ các biến khác ổn định.
-7. Dừng tải và quan sát phục hồi: hàng đợi, pool, retry, GC và độ trễ có trở về nền không?
-8. Đọc chỉ số cùng log hoặc trace trong đúng khoảng thời gian; lưu báo cáo và cấu hình.
+1. Run functional integration tests against the right topology.
+2. Seed benchmark datasets and verify counts, indexes, namespaces, and cache state.
+3. Record an idle baseline to capture background load and running tasks.
+4. Warm up the app, pools, JIT, and caches per scenario.
+5. Run steady-state load, e.g., 50 reads/s.
+6. Step up load in separate runs while holding other variables constant.
+7. Stop load and observe recovery: do queues, pools, retries, GC, and latencies return to baseline?
+8. Inspect metrics alongside logs and traces for the exact time window; archive reports and configs.
 
-Có thể bắt đầu ở các mức 5, 25, 50 và 100 lượt/giây. Đây là các mức thí nghiệm, không phải khuyến nghị năng lực cho mọi máy. Giữ đủ thời gian để quan sát trạng thái ổn định; kiểm tra thêm bài chạy dài khi cần phát hiện tăng bộ nhớ, kết nối không được trả hoặc công việc nền tích lũy.
+Starting rates of 5, 25, 50, and 100 req/s work well as lab steps, not universal machine sizing recommendations. Run long enough to observe steady state; add soak tests when hunting memory leaks, leaked connections, or growing background backlogs.
 
-Không trộn nhiều thay đổi trong một phép so sánh. Nếu vừa tăng pool, vừa thêm cache và đổi chỉ mục, không thể quy toàn bộ cải thiện cho một yếu tố. Chạy lại nhiều lần khi khác biệt nhỏ và ghi nhận độ biến thiên.
+Never bundle multiple changes in one comparison. Changing pool sizes, adding caching, and altering indexes together prevents attributing gains to any single change. Repeat runs when deltas are small and note variance.
 
-### Đọc p95, p99 và thông lượng cùng nhau
+### Reading p95, p99, and Throughput Together
 
-p95 dưới 200 ms nghĩa là khoảng 95% quan sát thuộc tập đo không vượt ngưỡng đó theo cách tính phân vị của công cụ; nó không nói mọi request đều nhanh. p99 phản ánh đuôi hơn nhưng cần đủ mẫu và có thể dao động với tập dữ liệu nhỏ.
+A p95 below 200 ms means roughly 95% of measured samples did not exceed 200 ms per the tool's quantile estimator; it does not mean every request was fast. p99 exposes tail latency yet needs sufficient samples and fluctuates on small sets.
 
-Ví dụ 50 request/giây trong 3 phút tạo khoảng 9.000 request nếu máy phát tải đạt đủ lịch. Nhóm danh sách khoảng 20% chỉ có khoảng 1.800 mẫu, nên phần đuôi rất cao của nhóm này có ít quan sát hơn. Báo cáo số mẫu cùng phân vị thay vì chỉ trình bày một con số p99.
+For example, 50 req/s for 3 minutes generates ~9,000 samples if no iterations drop. The 20% list slice gets only ~1,800 samples, leaving fewer points in the extreme tail. Report sample counts alongside quantiles rather than quoting a bare p99 number.
 
-Thời gian trung bình hữu ích nhưng có thể che một nhóm nhỏ rất chậm. Đồng thời, một phân vị thấp trên vài request còn được nhận không có ý nghĩa nếu hệ thống từ chối phần lớn request khác. Luôn trình bày độ trễ, tỷ lệ lỗi và thông lượng hoàn tất cạnh nhau.
+Mean latency helps yet hides slow outliers. Conversely, low tail latency on a handful of accepted requests means nothing if most traffic gets rejected. Always present latency, error rate, and completed throughput side by side.
 
-### Phân biệt các thành phần thời gian phía k6
+### Separating k6 Timing Components
 
-http_req_duration phản ánh thời gian gửi, chờ và nhận HTTP theo định nghĩa của công cụ. Nó không bao trùm mọi pha như bị chặn chờ kết nối, thiết lập TCP hoặc TLS. Khi đối chiếu trải nghiệm đầu cuối, xem thêm iteration_duration, http_req_blocked, http_req_connecting và các chỉ số liên quan.
+`http_req_duration` measures sending, waiting, and receiving HTTP responses per k6 definitions. It excludes steps such as blocked connection waiting, TCP handshakes, or TLS negotiation. For full end-to-end insight, inspect `iteration_duration`, `http_req_blocked`, `http_req_connecting`, and related metrics.
 
-Không trừ p95 của server khỏi p95 của client để suy ra “p95 mạng”. Hai phân vị có thể thuộc các request khác nhau. Muốn phân rã một request, dùng trace hoặc các mốc thời gian tương ứng trên cùng request.
+Never subtract server p95 from client p95 to claim "network p95". Those two quantiles can represent different requests. To break down one request, use distributed traces or correlated per-request timestamps.
 
-## 11. Chẩn đoán theo bằng chứng
+## 11. Evidence-Driven Diagnosis
 
-| Dấu hiệu | Giả thuyết cần kiểm tra | Bằng chứng tiếp theo |
+| Symptom | Hypothesis to test | Next evidence to inspect |
 |---|---|---|
-| p99 tăng, pool chờ nhiều, server chưa bão hòa | Pool quá nhỏ, kết nối bị giữ lâu hoặc rò | Thời gian lấy kết nối, active session, vòng đời Result/stream |
-| CPU Java cao, server dữ liệu nhẹ | Ánh xạ, JSON, GC hoặc xử lý ứng dụng | CPU profile, allocation, GC pause |
-| Backend latency tăng, I/O hoặc công việc nền cao | Giới hạn đĩa, compaction hoặc truy vấn quá rộng | Chỉ số I/O và kế hoạch truy vấn |
-| Cache hit giảm, backend call tăng đột biến | TTL đồng loạt, eviction hoặc lỗi cache | Delta miss/eviction, số lần cache load, memory |
-| Query graph chậm ở vài khách hàng | Seed hoặc peer có bậc cao | PROFILE trên các trường hợp đại diện, số hàng trung gian |
-| Cassandra chậm ở vài khóa | Partition lớn hoặc tombstone nhiều | Kích thước partition và chỉ số đọc theo khóa |
-| HTTP 200 nhưng business check lỗi | Sai payload, dữ liệu cũ hoặc sai endpoint | Nội dung phản hồi có kiểm soát và trace |
-| Lưu lượng hoàn tất thấp, dropped iterations tăng | Máy phát tải hoặc giới hạn VU | CPU máy phát, số VU, lịch bắt đầu và timeout |
+| p99 spikes, pool waits rise, server lightly loaded | Pool too small, connections held too long, or leaks | Pool wait time, active sessions, Result/stream lifecycles |
+| High Java CPU, light DB load | Mapping, JSON parsing, GC, or app logic | CPU profiles, allocation rates, GC pauses |
+| Backend latency rises, high I/O or background tasks | Disk saturation, compaction, or overly broad scans | Disk I/O metrics and query plans |
+| Cache hits drop, backend calls surge | Synchronized TTL expiry, evictions, or cache errors | Miss/eviction deltas, cache load counts, memory usage |
+| Graph queries slow for certain customers | High-degree seeds or peers | `PROFILE` on representative cases, intermediate row counts |
+| Cassandra slow on certain keys | Oversized partitions or excessive tombstones | Partition sizes and per-key read metrics |
+| HTTP 200 yet business checks fail | Wrong payload, stale data, or wrong endpoint | Controlled response samples and traces |
+| Completed throughput low, dropped iterations rising | Saturated load generator or insufficient VUs | Generator CPU, VU counts, start schedules, timeouts |
 
-Các dấu hiệu là điểm bắt đầu điều tra, không phải kết luận tự động. CPU thấp không loại trừ nghẽn I/O, khóa hoặc chờ pool. Tăng pool có thể làm database chịu nhiều truy vấn đồng thời hơn và tăng độ trễ thay vì giải quyết vấn đề.
+Symptoms guide investigation, not automatic conclusions. Low CPU never rules out I/O waits, locks, or pool contention. Enlarging pools can push more concurrent queries onto the database and worsen latency instead of fixing it.
 
-Có thể dùng quan hệ gần đúng L = λ × W để kiểm tra tính hợp lý của số request đang xử lý khi hệ thống tương đối ổn định. Ví dụ trung bình 50 request/giây với thời gian trung bình 0,2 giây tương ứng khoảng 10 request đang xử lý ở ranh giới được đo. Đây là quan hệ giữa các đại lượng trung bình, không phải công thức lấy p95 nhân RPS để ra kích thước pool tối ưu.
+Use Little's Law approximately, $L = \lambda \times W$, to sanity-check in-flight concurrency during steady state. For instance, an average of 50 req/s with 0.2 s average duration corresponds to ~10 concurrent requests at that measured boundary. This relates averages—never multiply p95 by RPS as a formula for optimal pool size.
 
-## 12. Kiểm thử lỗi thành một nhóm riêng
+## 12. Testing Faults as a Separate Group
 
-Sau khi đã biết hệ thống hoạt động bình thường, mới đưa lỗi có kiểm soát vào môi trường thực hành:
+Only after establishing normal baselines, inject controlled faults in the lab:
 
-- Từ chối kết nối trước khi request được gửi.
-- Tăng độ trễ hoặc làm rớt phản hồi qua proxy kiểm thử.
-- Làm một replica không khả dụng trong topology đã xác định.
-- Giới hạn pool hoặc tạo một lệnh chậm có kiểm soát để kiểm tra timeout.
-- Tạo Redis miss hàng loạt để quan sát fallback và stampede.
+- Refuse connections prior to request dispatch.
+- Add latency or drop responses via a test proxy.
+- Take one replica offline within your defined topology.
+- Constrain pools or run a controlled slow command to verify timeouts.
+- Trigger bulk Redis misses to observe fallback and stampede protection.
 
-Không trộn lỗi ngẫu nhiên vào lần đo baseline rồi so p95 như thể môi trường bình thường. Mỗi kịch bản cần ghi thời điểm bắt đầu, kết thúc, loại lỗi và điều mong đợi.
+Never mix random faults into baseline runs and compare p95 as if conditions were normal. Record start time, end time, fault type, and expected behavior for every test.
 
-Với thao tác đọc, thất bại hạ tầng phải được phân biệt với kết quả không tìm thấy. Với thao tác ghi, mất phản hồi gần commit có thể để lại kết quả chưa xác định: dữ liệu có thể đã được ghi. Giữ ID lệnh ổn định, đối chiếu trạng thái và kiểm tra cơ chế idempotency thay vì tự động gửi một lệnh mới không có khóa chống lặp.
+For reads, distinguish infrastructure failures from not-found outcomes. For writes, lost replies near commit leave unknown outcomes: data may have persisted. Keep command IDs stable, reconcile state, and test idempotency rather than minting new unguarded commands.
 
-Cần quan sát cả giai đoạn phục hồi. Ví dụ khi Redis trở lại, nguồn chính có giảm tải không? Khi replica phục hồi, các request có còn retry dồn dập không? Khi lỗi kết nối kết thúc, pool có được tái sử dụng đúng hay ứng dụng tiếp tục tạo client mới cho mỗi request?
+Observe recovery afterward too. When Redis returns, does primary source load drop back down? When a replica recovers, do retry storms subside? Once connection faults clear, are pools reused cleanly instead of creating fresh clients per request?
 
-Các bài kiểm thử failover chỉ chạy trên môi trường thực hành do nhóm kiểm thử quản lý. Kịch bản có ý nghĩa khi topology và bất biến mong đợi được khai báo trước; “tắt một container xem sao” chưa đủ để đánh giá tính sẵn sàng.
+Run failover tests only in team-owned lab environments. Scenarios carry meaning only when topology and invariants are declared upfront; "killing a random container" alone does not verify availability.
 
-## 13. Báo cáo kết quả để người khác có thể kiểm tra
+## 13. Reporting Results So Others Can Audit Them
 
-Một báo cáo tối thiểu cần các phần sau:
+A minimal report needs:
 
-| Nội dung | Dữ liệu phải ghi |
+| Section | Data to record |
 |---|---|
-| Định danh lần chạy | Thời gian, commit, tên kịch bản, môi trường |
-| Cấu hình | Driver, server, pool, timeout, consistency, topology |
-| Dữ liệu | Kích thước, phân bố khóa, seed, chỉ mục, trạng thái cache |
-| Tải | Mục tiêu và thực tế, tỷ lệ loại request, thời lượng, VU, dropped iteration |
-| Kết quả | Số mẫu, p50/p95/p99 theo thao tác, lỗi HTTP và lỗi hợp đồng |
-| Backend | Số lần gọi, retry, cache hit, pool wait và tài nguyên trong pha đo |
-| Tính đúng | Các kiểm thử tích hợp và bất biến đạt hoặc không đạt |
-| Nhận định | Bằng chứng nút thắt, điều chưa biết và thí nghiệm tiếp theo |
+| Run identity | Timestamp, commit, scenario name, environment |
+| Configuration | Driver, server, pools, timeouts, consistency, topology |
+| Dataset | Scale, key skew, seeds, indexes, cache state |
+| Load | Target vs. actual rate, mix ratios, duration, VUs, dropped iterations |
+| Outcomes | Sample counts, p50/p95/p99 per operation, HTTP and contract errors |
+| Backend | Call counts, retries, cache hits, pool waits, resource usage during measure phase |
+| Correctness | Passing and failing integration tests and invariant checks |
+| Assessment | Bottleneck evidence, remaining unknowns, next experiments |
 
-Nếu chưa thực hiện phép đo, ghi “chưa đo”; không điền số mục tiêu vào cột kết quả. Nếu một threshold không đạt, giữ nguyên dữ liệu thất bại trong báo cáo. Điều chỉnh ngưỡng sau khi xem kết quả mà không nêu lý do sẽ làm mất ý nghĩa của tiêu chí chấp nhận.
+If a metric wasn't measured, write "not measured"; never put target goals in the results column. Keep failing thresholds visible in reports. Lowering targets after seeing results without documented justification invalidates acceptance criteria.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Đạt chức năng:** những bất biến và lỗi dự kiến đã được kiểm tra.
-- **Đạt mục tiêu tải:** lưu lượng thực tế và các ngưỡng trong điều kiện đã mô tả đạt.
-- **Đã hiểu giới hạn:** có bằng chứng về điểm bão hòa hoặc trường hợp dữ liệu chưa đáp ứng.
-- **Chưa được chứng minh:** topology, kích thước dữ liệu hoặc loại lỗi chưa chạy.
+- **Functionally verified:** expected invariants and failure modes tested.
+- **Load targets met:** actual throughput and thresholds met under documented conditions.
+- **Limits understood:** evidence shows saturation points or unhandled data skew.
+- **Unproven:** untested topologies, dataset scales, or failure modes.
 
-Không kết luận “NoSQL nhanh hơn” từ việc so Redis cache ấm đọc một khóa với Neo4j duyệt nhiều bước hoặc MongoDB đọc một document lớn. So sánh có ý nghĩa phải phục vụ cùng yêu cầu và trình bày rõ sự khác biệt về mô hình, lượng công việc và mức bảo đảm.
+Never claim "NoSQL is faster" by comparing a warm Redis single-key lookup against multi-hop Neo4j traversals or large MongoDB document reads. Meaningful comparisons serve identical requirements and disclose differences in data models, work performed, and guarantees.
 
-## 14. Đưa kiểm thử vào quy trình phát triển
+## 14. Integrating Tests into Development Workflows
 
-Giữ kiểm thử tích hợp xác định trong pipeline phù hợp, với log đủ để chẩn đoán khi fail. Những test cần container hoặc dịch vụ thật phải báo rõ khi hạ tầng không sẵn sàng; không âm thầm bỏ qua rồi ghi nhận build đã kiểm chứng đầy đủ.
+Keep deterministic integration suites in CI pipelines with diagnostic logs on failures. Tests needing containers or real engines must fail loudly if infrastructure is unavailable; never skip them silently and report a fully verified build.
 
-Bài đo hiệu năng nên chạy trên môi trường kiểm soát hơn, có dữ liệu và cấu hình được ghi lại. Không dùng một máy phát triển đang chạy nhiều tác vụ làm nơi áp một ngưỡng p99 rất chặt rồi xem mọi lần fail là regression của code.
+Run performance benchmarks in controlled environments with documented data and configs. Never enforce tight p99 thresholds on a busy developer laptop and treat every failure as a code regression.
 
-Khi thay đổi driver, chỉ mục, schema, consistency, serialization hoặc pool, chọn lại các tình huống bị ảnh hưởng. Ví dụ đổi kiểu tiền cần round-trip, thêm cache cần kiểm tra freshness và fallback, đổi partition key cần kiểm tra phạm vi truy vấn, còn đổi truy vấn graph cần kiểm tra điểm và số hàng trung gian.
+Whenever drivers, indexes, schemas, consistency, serialization, or pools change, re-run affected scenarios. Changing money types demands round-trip checks; adding caching requires freshness and fallback tests; changing partition keys requires query-scope checks; changing graph queries requires scoring and intermediate-row checks.
 
-Bài thực hành hoàn tất khi bạn có thể chỉ ra điều đã được chứng minh bằng kiểm thử, điều đã được quan sát dưới tải và chỉ số nào giải thích hành vi đó. Một hệ truy cập dữ liệu đáng tin cậy cần cả kết quả đúng lẫn khả năng nhận ra khi độ trễ, tải hoặc trạng thái hạ tầng vượt khỏi hợp đồng phục vụ.
+The lab is complete when you can point to what integration tests proved, what load runs observed, and which metrics explain that behavior. A dependable data access layer requires both accurate results and visibility whenever latency, load, or infrastructure drift outside serving contracts.

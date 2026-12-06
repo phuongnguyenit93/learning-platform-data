@@ -1,49 +1,49 @@
-# Những trường hợp cần mở rộng thay vì cấu hình sẵn có
+# When Extensions Are Needed Instead of Built-in Configuration
 
-MyBatis cung cấp nhiều khả năng qua SQL, `resultMap`, SQL động, setting, TypeHandler có sẵn và cơ chế tích hợp Spring. Chỉ nên viết phần mở rộng khi đã xác định một hành vi cần thiết mà những công cụ đó chưa diễn tả được rõ ràng hoặc nhất quán.
+MyBatis provides extensive capabilities through SQL, `resultMap`, dynamic SQL, settings, built-in TypeHandlers, and Spring integration mechanisms. You should only write an extension when you have identified a necessary behavior that those tools cannot express clearly or consistently.
 
-Mở rộng không chỉ là viết interceptor. Có thể cần một `TypeHandler`, `ObjectFactory`, `LanguageDriver`, cache tùy chỉnh hoặc một điểm mở rộng khác. Chọn đúng tầng giúp giữ phạm vi thay đổi nhỏ và tránh vô tình can thiệp vào cache, giao dịch hoặc SQL của toàn ứng dụng.
+Extending MyBatis is not just about writing an interceptor. You might need a `TypeHandler`, `ObjectFactory`, `LanguageDriver`, custom cache, or another extension point. Choosing the right layer keeps the scope of change small and avoids accidentally interfering with caching, transactions, or SQL across the entire application.
 
-## 1. Phân biệt sử dụng khả năng có sẵn với mở rộng hành vi
+## 1. Distinguishing Built-in Capabilities from Behavior Extensions
 
-Viết SQL riêng cho một nghiệp vụ là cách sử dụng bình thường của MyBatis, chưa phải lý do để thêm plugin. Tương tự, một `resultMap` tường minh có thể giải quyết tên cột, constructor hoặc quan hệ mà không cần sửa cơ chế ánh xạ.
+Writing custom SQL for a business operation is the normal way to use MyBatis, not a reason to add a plugin. Similarly, an explicit `resultMap` can handle column names, constructors, or relationships without modifying the mapping mechanism.
 
-| Cách làm | Loại thay đổi |
+| Approach | Type of change |
 |---|---|
-| Thêm `WHERE`, JOIN hoặc SQL động trong Mapper | Mô tả truy vấn nghiệp vụ bằng khả năng sẵn có |
-| Đặt `mapUnderscoreToCamelCase` | Cấu hình hành vi được MyBatis hỗ trợ |
-| Khai báo alias hoặc ánh xạ constructor | Cấu hình metadata ánh xạ |
-| Viết lớp chuyển một kiểu miền riêng sang JDBC | Mở rộng bằng TypeHandler |
-| Chặn một điểm thực thi bằng Interceptor | Mở rộng luồng thực thi |
-| Viết bộ xử lý ngôn ngữ SQL script mới | Mở rộng cách tạo SQL |
+| Adding `WHERE`, JOIN, or dynamic SQL in a Mapper | Expressing business queries with built-in capabilities |
+| Setting `mapUnderscoreToCamelCase` | Configuring behavior supported by MyBatis |
+| Declaring aliases or constructor mapping | Configuring mapping metadata |
+| Writing a class to convert a domain type to JDBC | Extending via TypeHandler |
+| Intercepting an execution point with an Interceptor | Extending the execution flow |
+| Writing a new SQL script language processor | Extending how SQL is generated |
 
-Mục tiêu không phải tránh mọi mã tùy chỉnh. Mục tiêu là không viết một cơ chế tổng quát khi cấu hình trực tiếp đã thể hiện đúng yêu cầu.
+The goal is not to avoid all custom code. The goal is to avoid writing a generic mechanism when direct configuration already expresses the requirement accurately.
 
-## 2. Bắt đầu bằng một khoảng thiếu cụ thể
+## 2. Start with a Specific Gap
 
-Trước khi chọn interface để triển khai, mô tả ba điều:
+Before choosing an interface to implement, describe three things:
 
-1. Đầu vào và kết quả mong muốn là gì?
-2. Hành vi hiện tại thiếu đúng phần nào?
-3. Những setting, mapping hoặc API có sẵn nào đã được xem xét?
+1. What are the expected inputs and outputs?
+2. Which exact part is missing from the current behavior?
+3. Which built-in settings, mappings, or APIs have already been considered?
 
-Ví dụ một mô tả rõ:
+Example of a clear description:
 
 ```text
-Cột VARCHAR lưu mã P, model dùng OrderStatus.PAID.
-Cần ghi và đọc hai chiều theo bảng mã nghiệp vụ.
-Enum handler mặc định theo tên enum không biểu diễn quy tắc P này.
+The VARCHAR column stores code P, while the model uses OrderStatus.PAID.
+Two-way reading and writing according to the business code table is required.
+The default enum handler by enum name does not represent this P rule.
 ```
 
-Từ đó có thể chọn TypeHandler. Ngược lại, mô tả “muốn tự động hóa Mapper” quá rộng để quyết định có nên can thiệp Executor, SQL động hay service.
+From there, a TypeHandler can be chosen. Conversely, a description like “want to automate Mappers” is too broad to decide whether to intervene in the Executor, dynamic SQL, or service layer.
 
-Một nhu cầu xuất hiện trong nhiều statement có thể là dấu hiệu cần dùng chung, nhưng số lần lặp không phải tiêu chí duy nhất. Một quy tắc chuyển đổi nhỏ vẫn nên nằm trong TypeHandler dù chỉ một cột dùng nó; một điều kiện nghiệp vụ lặp ở vài SQL chưa chắc nên trở thành interceptor toàn cục.
+A requirement appearing in multiple statements may indicate a need for sharing, but repetition count is not the sole criterion. A small conversion rule still belongs in a TypeHandler even if only one column uses it; a business condition repeated across a few SQL statements should not necessarily become a global interceptor.
 
-## 3. Những trường hợp cấu hình thường đã đủ
+## 3. Cases Where Configuration Is Usually Enough
 
-### 3.1. Tên cột khác tên thuộc tính
+### 3.1. Column Names Differ from Property Names
 
-Nếu chỉ khác quy ước dấu gạch dưới:
+If they only differ by underscore conventions:
 
 ```yaml
 mybatis:
@@ -51,7 +51,7 @@ mybatis:
     map-underscore-to-camel-case: true
 ```
 
-Hoặc ánh xạ tường minh:
+Or explicit mapping:
 
 ```xml
 <resultMap id="productMap" type="example.ProductRow">
@@ -60,9 +60,9 @@ Hoặc ánh xạ tường minh:
 </resultMap>
 ```
 
-Không cần một interceptor đổi tên mọi cột hoặc một cơ chế reflection riêng cho sự khác biệt này.
+You do not need an interceptor to rename every column or a custom reflection mechanism for this difference.
 
-### 3.2. Điều kiện truy vấn tùy chọn
+### 3.2. Optional Query Conditions
 
 ```xml
 <where>
@@ -75,173 +75,173 @@ Không cần một interceptor đổi tên mọi cột hoặc một cơ chế re
 </where>
 ```
 
-SQL động có sẵn giải quyết việc có/không có điều kiện. Không cần plugin sửa chuỗi SQL sau khi MyBatis đã dựng xong chỉ để thêm một điều kiện thông thường mà Mapper đã biết.
+Built-in dynamic SQL handles the presence or absence of conditions. You do not need a plugin to modify the SQL string after MyBatis has built it just to add a standard condition that the Mapper already knows.
 
-### 3.3. Khác biệt dialect đã có thể chọn bằng statement
+### 3.3. Dialect Differences Selectable by Statement
 
-Nếu PostgreSQL và SQL Server cần hai cú pháp phân trang, `databaseIdProvider` cùng các statement riêng hoặc `_databaseId` có thể phù hợp.
+If PostgreSQL and SQL Server require two pagination syntaxes, `databaseIdProvider` along with separate statements or `_databaseId` may be suitable.
 
-Không cần tự viết một bộ chuyển đổi toàn bộ SQL giữa các vendor chỉ vì một mệnh đề khác nhau. Provider cũng không thay việc viết đúng các biến thể và kiểm thử từng driver.
+You do not need to write a full SQL translator across vendors just because one clause differs. A provider also does not replace writing the variants properly and testing each driver.
 
-### 3.4. Mô hình tạo đối tượng thông thường
+### 3.4. Standard Object Creation Models
 
-Nếu DTO dùng constructor thay vì setter, xem khả năng ánh xạ constructor của `resultMap`. Nếu nhiều cột JOIN tạo association/collection, xem mapping quan hệ có sẵn trước khi viết bộ dựng đồ thị riêng.
+If a DTO uses a constructor instead of setters, check the constructor mapping capability of `resultMap`. If multiple JOIN columns produce associations/collections, check built-in relationship mapping before writing a custom graph builder.
 
-Tạo lớp `ObjectFactory` chỉ để gọi một constructor mà mapping chuẩn đã hỗ trợ thường làm cấu hình khó hiểu hơn mà không đem lại một hành vi mới cần thiết.
+Creating an `ObjectFactory` class just to invoke a constructor that standard mapping already supports usually makes configuration harder to understand without providing any needed new behavior.
 
-## 4. Khi nào một TypeHandler là lựa chọn đúng?
+## 4. When Is a TypeHandler the Right Choice?
 
-TypeHandler phù hợp khi vấn đề nằm ở ranh giới **một giá trị Java ↔ một giá trị JDBC**:
+A TypeHandler fits when the problem lies at the boundary of **one Java value ↔ one JDBC value**:
 
-| Nhu cầu | Lý do có thể cần handler riêng |
+| Requirement | Reason a custom handler may be needed |
 |---|---|
-| Enum có mã nghiệp vụ khác tên/ordinal | Cần bảng chuyển đổi rõ ràng |
-| JSON ánh xạ vào model cụ thể | Cần serialization, parse, null và hợp đồng lỗi |
-| UUID lưu theo biểu diễn đặc thù | Cần chọn API và kiểu JDBC phù hợp |
-| Kiểu riêng của vendor | Cần giữ chi tiết driver ở tầng persistence |
+| Enum with business codes differing from name/ordinal | Needs an explicit conversion table |
+| JSON mapped into a specific model | Needs serialization, parsing, null handling, and an error contract |
+| UUID stored in a specialized representation | Needs appropriate API and JDBC type selection |
+| Vendor-specific type | Needs to keep driver details in the persistence layer |
 
-Ví dụ:
+Example:
 
 ```text
 OrderStatus.NEW  <--> N
 OrderStatus.PAID <--> P
 ```
 
-Handler giữ quy tắc đó ở một nơi, thay vì mỗi Mapper và service tự chuyển đổi một lần.
+The handler keeps that rule in one place, instead of having every Mapper and service perform the conversion independently.
 
-Trước khi viết, kiểm tra handler có sẵn và cấu hình kiểu enum mà dự án đang dùng. Nếu handler chuẩn đã đúng hợp đồng, chỉ cần đăng ký hoặc chọn nó.
+Before writing one, check the built-in handlers and the enum type configuration the project is using. If a standard handler already satisfies the contract, you only need to register or select it.
 
-Đừng đưa một quy trình nghiệp vụ vào TypeHandler. Việc gửi sự kiện, gọi một service khác hoặc chạy thêm truy vấn để quyết định quyền truy cập thường không phải chuyển đổi một giá trị JDBC thuần túy.
+Do not put a business workflow inside a TypeHandler. Emitting events, calling another service, or running extra queries to decide access permissions is generally not pure JDBC value conversion.
 
-## 5. Khi nào cần Interceptor?
+## 5. When Is an Interceptor Needed?
 
-Interceptor phù hợp với một hành vi cắt ngang những điểm thực thi MyBatis được hỗ trợ. Các nhóm điểm thường liên quan đến `Executor`, `StatementHandler`, `ParameterHandler` và `ResultSetHandler`.
+An Interceptor fits a cross-cutting behavior across supported MyBatis execution points. The groups of points typically involve `Executor`, `StatementHandler`, `ParameterHandler`, and `ResultSetHandler`.
 
-Những nhu cầu có thể đáng cân nhắc gồm quan sát thời gian theo mapped statement, tích hợp một công cụ theo dõi hoặc một chính sách thực thi dùng chung mà không có setting đáp ứng.
+Requirements worth considering include observing execution time per mapped statement, integrating a tracing tool, or applying a shared execution policy that no built-in setting addresses.
 
-Trước đó, xem logging chuẩn, instrumentation của hạ tầng hoặc một lớp bao ở repository đã đủ chưa. Chỉ muốn nhìn SQL và tham số trong môi trường phát triển chưa chắc cần plugin riêng.
+Before doing so, check whether standard logging, infrastructure instrumentation, or a wrapper at the repository layer is already sufficient. Simply wanting to inspect SQL and parameters in a development environment does not necessarily require a custom plugin.
 
-### 5.1. Chọn đúng ý nghĩa quan sát
+### 5.1. Choose the Right Observation Semantics
 
-Nếu đo ở `Executor`, số đo có thể bao gồm cache hoặc thời gian thêm lệnh vào batch, không nhất thiết chỉ là thời gian máy chủ thực thi SQL. Nếu đo ở một điểm JDBC thấp hơn, phạm vi lại khác.
+If measured at `Executor`, the measurement may include caching or the time to add commands to a batch, not necessarily just the time the database server spends executing SQL. If measured at a lower JDBC point, the scope differs.
 
-Phần mở rộng cần đặt tên và diễn giải số liệu đúng với điểm nó quan sát. Không dùng một timer ở bất kỳ method nào rồi gọi chung là “thời gian truy vấn cơ sở dữ liệu”.
+The extension must name and interpret metrics accurately for the point it observes. Do not put a timer on an arbitrary method and label it generically as “database query time”.
 
-### 5.2. Giữ nguyên hợp đồng của lời gọi
+### 5.2. Preserve the Call Contract
 
-Một interceptor quan sát không nên nuốt exception, tự commit, đổi kết quả trả về hoặc lặp lại thao tác ghi ngoài chính sách. Nó cần gọi tiếp luồng thực thi theo hợp đồng và giữ nguyên nguyên nhân lỗi.
+An observing interceptor should not swallow exceptions, auto-commit, alter return values, or repeat write operations outside of policy. It must forward the execution flow according to the contract and preserve the original failure cause.
 
-Nếu can thiệp SQL hoặc tham số, phạm vi rủi ro lớn hơn nhiều. Cần xét cả placeholder, thứ tự bind, cache key, generated keys, batch và những plugin khác đang cùng hoạt động.
+If modifying SQL or parameters, the risk scope is much larger. You must consider placeholders, binding order, cache keys, generated keys, batching, and other plugins operating together.
 
-## 6. SQL dùng chung như tenant hoặc xóa mềm: cần cân nhắc kỹ
+## 6. Shared SQL Such as Tenant or Soft Delete: Requires Careful Consideration
 
-Một nhu cầu phổ biến là tự động thêm tenant hoặc điều kiện chưa xóa vào mọi truy vấn. Không nên bắt đầu bằng phép nối chuỗi đơn giản như “thêm `AND tenant_id = ...` ở cuối SQL”.
+A common requirement is automatically adding a tenant or not-deleted condition to every query. You should not start with simple string concatenation like “append `AND tenant_id = ...` to the end of the SQL”.
 
-SQL có thể có subquery, UNION, alias, JOIN, CTE và nhiều vị trí WHERE khác nhau. Một thay đổi tưởng nhỏ có thể sai cú pháp hoặc đổi ý nghĩa truy vấn.
+SQL can contain subqueries, UNIONs, aliases, JOINs, CTEs, and multiple WHERE locations. A seemingly minor change can cause syntax errors or alter query semantics.
 
-Trước khi mở rộng, xem các lựa chọn:
+Before extending, review the options:
 
-- Viết điều kiện tường minh ở Mapper và dùng fragment để giảm lặp khi phù hợp.
-- Tổ chức view, nguồn dữ liệu hoặc cơ chế bảo vệ ở cơ sở dữ liệu theo thiết kế hệ thống.
-- Dùng một giải pháp phân tích/biến đổi SQL đã được đánh giá nếu nhu cầu thực sự là chính sách diện rộng.
+- Write explicit conditions in Mappers and use fragments to reduce duplication when appropriate.
+- Organize views, data sources, or database-level guard mechanisms according to the system design.
+- Use an evaluated SQL parsing/transformation solution if the requirement is genuinely a broad policy.
 
-Nếu vẫn chọn plugin, cần có hợp đồng về những dạng SQL được hỗ trợ và cách xử lý dạng không nhận diện được. Phải bảo đảm tenant có mặt trong logic tạo cache key phù hợp; sửa SQL quá muộn sau khi một cache key không chứa ngữ cảnh cần thiết đã được tạo có thể dẫn tới tái sử dụng dữ liệu sai.
+If you still choose a plugin, you need a clear contract covering supported SQL shapes and how unrecognized shapes are handled. You must ensure the tenant is included in the appropriate cache key generation logic; modifying SQL too late after a cache key lacking the required context has already been generated can lead to reusing wrong data.
 
-Đây là ví dụ phần mở rộng cần đánh giá theo cả chuỗi xử lý, không chỉ xác nhận câu SQL cuối cùng chạy được ở một Mapper đơn giản.
+This is an example of an extension that must be evaluated across the entire processing chain, not just verified by confirming the final SQL runs in a simple Mapper.
 
-## 7. Các điểm mở rộng khác và phạm vi của chúng
+## 7. Other Extension Points and Their Scopes
 
-| Điểm mở rộng | Khi có thể cần | Nên kiểm tra trước |
+| Extension point | When it may be needed | What to check first |
 |---|---|---|
-| `ObjectFactory` | Có quy tắc tạo đối tượng đặc biệt mà cơ chế mặc định không đáp ứng | Constructor/resultMap có sẵn |
-| `ObjectWrapperFactory` | Có mô hình truy cập thuộc tính đặc biệt cần tích hợp | JavaBean, Map và mapping chuẩn |
-| `ReflectorFactory` | Có yêu cầu đặc thù ở cơ chế metadata reflection | Khả năng reflection mặc định và hợp đồng model |
-| `LanguageDriver` | Cần hỗ trợ một ngôn ngữ hoặc cách xử lý SQL script khác | XML dynamic SQL hoặc SQL provider phù hợp |
-| `DatabaseIdProvider` tùy chỉnh | Cần nhận diện khả năng DB ngoài ánh xạ vendor thông thường | `VendorDatabaseIdProvider` và phạm vi version được hỗ trợ |
-| `Cache` tùy chỉnh | Cần một backend/chính sách cache mà triển khai tích hợp không đáp ứng | Cache cấp một/cấp hai và các thuộc tính có sẵn |
+| `ObjectFactory` | Special object creation rules that the default mechanism cannot meet | Built-in constructor/`resultMap` support |
+| `ObjectWrapperFactory` | Special property access models requiring integration | JavaBean, Map, and standard mapping |
+| `ReflectorFactory` | Specialized requirements in reflection metadata mechanisms | Default reflection capabilities and model contracts |
+| `LanguageDriver` | Need to support a different SQL script language or processing style | XML dynamic SQL or appropriate SQL providers |
+| Custom `DatabaseIdProvider` | Need to detect DB capabilities beyond typical vendor mapping | `VendorDatabaseIdProvider` and supported version ranges |
+| Custom `Cache` | Need a cache backend/policy that built-in implementations do not satisfy | First-level/second-level cache and built-in properties |
 
-Những điểm này không thể thay cho nhau. Một quy tắc giải mã JSON không nên được giấu trong `ObjectFactory`; một chính sách điều phối giao dịch không nên nằm trong cache.
+These points are not interchangeable. A JSON decoding rule should not be hidden inside an `ObjectFactory`; a transaction coordination policy should not live inside a cache.
 
-Mỗi interface mở rộng cần được hiểu theo vòng đời gọi, đối tượng dùng chung và hợp đồng lỗi của nó. Chỉ tìm được một method có thể sửa dữ liệu chưa đủ để chứng minh đó là điểm phù hợp.
+Each extension interface must be understood in terms of its invocation lifecycle, shared objects, and error contract. Simply finding a method that can mutate data is not enough to prove it is the right point.
 
-## 8. LanguageDriver và SQL provider: chọn theo nhu cầu sinh SQL
+## 8. LanguageDriver and SQL Providers: Choosing by SQL Generation Needs
 
-Nếu muốn viết một phần SQL bằng Java thay vì XML, các cơ chế SQL provider có thể đáp ứng mà chưa cần một `LanguageDriver` mới.
+If you want to write part of your SQL in Java instead of XML, SQL provider mechanisms can fulfill that need without requiring a new `LanguageDriver`.
 
-`LanguageDriver` có ý nghĩa khi cần một cách phân tích hoặc ngôn ngữ script khác để tạo SQL/parameter handling theo hợp đồng MyBatis. Đó là mức mở rộng sâu hơn việc ghép một truy vấn nghiệp vụ.
+`LanguageDriver` makes sense when you need a different parser or script language to produce SQL/parameter handling under the MyBatis contract. That is a deeper level of extension than assembling a business query.
 
-Trước khi chọn, xác định người sẽ viết và bảo trì truy vấn, công cụ kiểm tra SQL, cách bind tham số và khả năng quan sát SQL cuối. Một ngôn ngữ mới tạo thêm chi phí học tập cùng một nơi có thể phát sinh khác biệt hành vi.
+Before choosing it, identify who will write and maintain the queries, SQL checking tools, how parameters are bound, and observability of the final SQL. A new language adds learning overhead along with a place where behavioral differences can arise.
 
-Không tự dựng cơ chế thay thế `${...}` bằng chuỗi rồi coi đã tạo một giải pháp sinh SQL an toàn. Phần mở rộng phải giữ được ranh giới giữa cú pháp SQL và giá trị được bind.
+Do not build your own string-replacement mechanism for `${...}` and assume you have created a safe SQL generation solution. The extension must preserve the boundary between SQL syntax and bound values.
 
-## 9. Cache tùy chỉnh không chỉ là đổi nơi cất dữ liệu
+## 9. Custom Cache Is More Than Changing Storage Location
 
-Một backend cache khác có thể cần cân nhắc khi có yêu cầu chia sẻ, giới hạn bộ nhớ hoặc vận hành mà cache tích hợp không đáp ứng. Nhưng triển khai phải giữ đúng hợp đồng lưu, lấy, xóa và phối hợp vòng đời mà MyBatis sử dụng.
+A different cache backend may be worth considering when there are sharing, memory limit, or operational requirements that the built-in cache does not meet. However, the implementation must preserve the storage, retrieval, eviction, and lifecycle coordination contracts that MyBatis uses.
 
-Cần xem cả khả năng serialization, giá trị mutable, khóa cache, namespace và thời điểm công bố/làm sạch theo giao dịch. Đưa dữ liệu lên một nơi dùng chung không tự làm mọi nguồn ghi khác biết vô hiệu hóa.
+You must also consider serialization, mutable values, cache keys, namespaces, and transaction-scoped publication/clearing timing. Moving data to a shared store does not automatically inform every other write source how to invalidate it.
 
-Nếu vấn đề thực tế là một truy vấn chậm, trước hết kiểm tra SQL, index, số hàng và ánh xạ. Thêm cache tùy chỉnh cho một truy vấn chưa được hiểu có thể che chi phí đọc nhưng tạo một bài toán dữ liệu cũ khó kiểm soát hơn.
+If the actual problem is a slow query, check the SQL, indexes, row counts, and mapping first. Adding a custom cache for an unexamined query may mask read costs while creating a harder-to-control stale data problem.
 
-## 10. Những nhu cầu thường nằm ngoài tầng mở rộng MyBatis
+## 10. Requirements That Usually Belong Outside the MyBatis Extension Layer
 
-| Nhu cầu | Tầng thường cần xem xét |
+| Requirement | Layer usually worth considering |
 |---|---|
-| Nhiều DataSource và lựa chọn transaction manager | Cấu hình nguồn dữ liệu/Spring transaction |
-| Retry toàn bộ nghiệp vụ khi deadlock | Bộ điều phối và ranh giới giao dịch |
-| Ngăn trùng một khóa nghiệp vụ | Unique constraint cùng xử lý kết quả ghi |
-| Ngăn lost update | SQL có điều kiện/version và chính sách giao dịch |
-| Giảm N+1 | Thiết kế truy vấn, JOIN, đọc tập khóa và resultMap |
-| Giới hạn bộ nhớ khi đọc lớn | SQL theo lô/Cursor/driver và cách tiêu thụ dữ liệu |
-| Cập nhật trường audit | Service, giá trị mặc định/trigger hoặc cơ chế dùng chung được thiết kế phù hợp |
+| Multiple DataSources and transaction manager selection | Data source / Spring transaction configuration |
+| Retrying an entire business operation on deadlock | Coordinator and transaction boundaries |
+| Preventing duplicate business keys | Unique constraints along with write-result handling |
+| Preventing lost updates | Conditional/versioned SQL and transaction policies |
+| Reducing N+1 | Query design, JOINs, key-set reads, and `resultMap` |
+| Limiting memory on large reads | Batched SQL / Cursor / driver and data consumption |
+| Updating audit fields | Service layer, defaults/triggers, or properly designed shared mechanisms |
 
-Có thể có một phần hỗ trợ ở MyBatis, nhưng không nên dùng interceptor làm nơi sở hữu mọi quy tắc của ứng dụng. Đặt logic ở tầng có đủ thông tin và quyền quyết định tương ứng.
+There may be partial support in MyBatis, but an interceptor should not be used as the owner of all application rules. Place logic in the layer that has the corresponding information and decision authority.
 
-Ví dụ plugin retry một lệnh UPDATE không thể tự biết các bước đọc trước đó cần chạy lại hay một sự kiện đã được gửi ra ngoài. Bộ điều phối nghiệp vụ và transaction boundary mới quyết định được đơn vị phải thử lại.
+For example, a plugin retrying an UPDATE command cannot know on its own whether preceding read steps must be re-executed or whether an external event was already emitted. The business coordinator and transaction boundary determine the unit that must be retried.
 
-## 11. Điểm mở rộng của starter là công cụ cấu hình
+## 11. Starter Extension Points Are Configuration Tools
 
-Trong Spring Boot, `ConfigurationCustomizer` và `SqlSessionFactoryBeanCustomizer` có thể giúp đăng ký hoặc cấu hình thành phần mà không cần xây lại factory từ đầu.
+In Spring Boot, `ConfigurationCustomizer` and `SqlSessionFactoryBeanCustomizer` can help register or configure components without rebuilding the factory from scratch.
 
-Chúng tham gia giai đoạn khởi tạo, không tự trở thành plugin theo từng truy vấn. Nếu nhu cầu chỉ là gọi một setter theo chính sách cấu hình, customizer có thể đủ; nếu nhu cầu là quan sát mỗi lần thực thi, cần một thành phần hành vi tương ứng.
+They participate during initialization and do not automatically become per-query plugins. If the requirement is merely calling a setter according to a configuration policy, a customizer may suffice; if the requirement is observing every execution, a corresponding behavioral component is needed.
 
-Khi tự tạo factory, những customizer của starter không mặc nhiên được áp dụng vào tất cả factory người dùng cung cấp. Cần làm rõ đường tạo factory và registry nào nhận phần mở rộng.
+When manually creating factories, starter customizers are not automatically applied to all user-provided factories. You must clarify the factory creation path and which registry receives the extensions.
 
-Tránh đăng ký cùng một plugin/handler qua bean, package scan, XML và customizer cùng lúc mà không có chủ đích. Hành vi chạy hai lần hoặc đăng ký bị ghi đè thường xuất phát từ quyền sở hữu cấu hình không rõ ràng.
+Avoid registering the same plugin/handler simultaneously via bean, package scan, XML, and customizer unintentionally. Duplicate execution or overwritten registrations usually stem from unclear configuration ownership.
 
-## 12. Đánh giá phạm vi trước khi triển khai
+## 12. Evaluate Scope Before Implementing
 
-Một phần mở rộng có lợi khi hành vi được mô tả được, có ranh giới nhỏ và có thể kiểm chứng. Cần trả lời:
+An extension is beneficial when its behavior can be clearly described, has narrow boundaries, and is verifiable. You need to answer:
 
-1. Nó tác động tới một cột, một statement, một nhóm Mapper hay mọi factory?
-2. Đối tượng có được dùng chung giữa nhiều luồng không?
-3. Có thay đổi SQL, parameter binding, cache key hoặc thời điểm thực thi không?
-4. Nó giữ nguyên exception, transaction và kết quả của lời gọi như thế nào?
-5. Những driver, dialect và phiên bản thư viện nào được hỗ trợ?
-6. Khi gặp một trường hợp không hỗ trợ, nó báo lỗi hay tiếp tục theo quy tắc nào?
+1. Does it affect one column, one statement, a group of Mappers, or every factory?
+2. Is the object shared across multiple threads?
+3. Does it alter SQL, parameter binding, cache keys, or execution timing?
+4. How does it preserve exceptions, transactions, and call results?
+5. Which drivers, dialects, and library versions are supported?
+6. When encountering an unsupported case, does it fail with an error or continue under what rule?
 
-Nếu câu trả lời đòi hỏi xử lý mọi SQL và mọi transaction nhưng nhu cầu ban đầu chỉ thuộc một Mapper, nên thu hẹp thiết kế trước khi viết mã.
+If the answers require handling every SQL statement and every transaction while the initial need belongs to only one Mapper, narrow the design before writing code.
 
-Đừng mở rộng dựa vào chi tiết nội bộ có thể thay đổi khi một API công khai đã đáp ứng được. Phần mở rộng càng phụ thuộc một cấu trúc không được cam kết, chi phí nâng cấp càng khó dự đoán.
+Do not extend based on internal details that may change when a public API already suffices. The more an extension depends on unguaranteed structures, the harder upgrade costs are to predict.
 
-## 13. Kiểm chứng phần mở rộng theo tác động thật
+## 13. Verify Extensions by Actual Impact
 
-| Loại thay đổi | Những phép kiểm quan trọng |
+| Type of change | Key checks |
 |---|---|
-| TypeHandler | Ghi/đọc hai chiều, null, dữ liệu không hợp lệ, driver thật |
-| Plugin quan sát | Đúng số lần gọi, đúng phạm vi số đo, không thay kết quả hoặc nuốt lỗi |
-| Plugin sửa SQL | SQL động, tham số, JOIN/subquery, cache, batch, nhiều plugin |
-| Tạo/bao đối tượng | Constructor, collection, model không hỗ trợ và tính an toàn luồng |
-| Ngôn ngữ SQL mới | Parse, bind, SQL cuối và chẩn đoán lỗi |
-| Cache | Hit/miss, xóa, serialization, giao dịch và cạnh tranh |
+| TypeHandler | Two-way write/read, null, invalid data, real driver |
+| Observing plugin | Exact invocation count, accurate metric scope, no result alteration or error swallowing |
+| SQL-modifying plugin | Dynamic SQL, parameters, JOIN/subquery, cache, batch, multiple plugins |
+| Object creation/wrapping | Constructors, collections, unsupported models, and thread safety |
+| New SQL language | Parsing, binding, final SQL, and error diagnostics |
+| Cache | Hit/miss, eviction, serialization, transactions, and concurrency |
 
-Kiểm thử đơn vị hữu ích cho quy tắc thuần Java. Những tác động đi qua JDBC, cache và transaction cần kiểm thử tích hợp đại diện.
+Unit tests are useful for pure Java rules. Effects passing through JDBC, cache, and transactions require representative integration tests.
 
-Với phần mở rộng cắt ngang nhiều Mapper, nên có một tập statement đại diện thay vì chỉ một câu SELECT đơn giản. Chạy được ví dụ thuận lợi chưa xác nhận plugin không làm thay đổi các luồng khác.
+For extensions cutting across multiple Mappers, use a representative set of statements instead of only a simple SELECT. Passing a favorable example does not verify that the plugin leaves other flows unaffected.
 
-## 14. Một quy trình quyết định thực tế
+## 14. A Practical Decision Process
 
-Đầu tiên thử mô tả yêu cầu bằng SQL, mapping và setting có sẵn. Nếu còn khoảng thiếu, chọn điểm mở rộng gần nhất với bản chất vấn đề: chuyển đổi giá trị dùng TypeHandler, tạo đối tượng dùng cơ chế tương ứng, hành vi thực thi dùng plugin, ngôn ngữ script dùng LanguageDriver.
+First try expressing the requirement with built-in SQL, mappings, and settings. If a gap remains, choose the extension point closest to the nature of the problem: value conversion uses TypeHandler, object creation uses the corresponding mechanism, execution behavior uses plugins, and script languages use LanguageDriver.
 
-Sau đó giới hạn phạm vi đăng ký và viết hợp đồng đầu vào/kết quả/lỗi rõ ràng. Chỉ đưa vào ứng dụng sau khi đã kiểm chứng các đường dữ liệu mà nó tác động.
+Next, limit the registration scope and write a clear input/output/error contract. Only introduce it into the application after verifying the data paths it affects.
 
-Một phần mở rộng tốt giải quyết một khoảng thiếu cụ thể và vẫn giữ SQL cùng vòng đời MyBatis dễ hiểu. Nó nên giảm sự phân tán của một quy tắc cần dùng chung, đồng thời giữ các quyết định nghiệp vụ, giao dịch và tính đúng đắn dữ liệu ở đúng tầng.
+A good extension solves a specific gap while keeping SQL and the MyBatis lifecycle easy to understand. It should reduce the scattering of a shared rule while keeping business decisions, transactions, and data correctness in the proper layers.

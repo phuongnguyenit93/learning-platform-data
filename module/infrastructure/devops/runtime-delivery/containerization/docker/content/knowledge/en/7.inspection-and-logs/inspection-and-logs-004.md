@@ -1,57 +1,57 @@
-# Chạy lệnh kiểm tra bằng docker exec
+# Running Diagnostic Commands with `docker exec`
 
-Khi một container đang chạy nhưng ứng dụng phản hồi lỗi, người vận hành cần biết tiến trình nào đang hoạt động, tệp cấu hình nào được nạp, service có lắng nghe đúng cổng và dữ liệu có được gắn đúng vị trí hay không. **`docker exec`** cho phép chạy một **tiến trình mới bên trong container đang chạy**, sử dụng môi trường container đó để kiểm tra trực tiếp. Đây là công cụ quan trọng trong giai đoạn quan sát và chẩn đoán của Docker Engine.
+When a container is running yet the application returns errors, operators need to know which processes are active, which config files are loaded, whether the service listens on the expected port, and whether data is mounted at the right path. **`docker exec`** lets you run a **new process inside a running container**, using that container's runtime environment for direct inspection. It is an essential tool during the observation and diagnostics phase of Docker Engine operations.
 
-Bài học thuộc chương **Kiểm tra và nhật ký** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Khả năng chạy lệnh kiểm tra hỗ trợ người học làm việc với image, container, network, volume, Dockerfile, BuildKit và Compose; đồng thời xác minh cấu hình, quyền truy cập, giới hạn tài nguyên, vấn đề triển khai và các dấu hiệu lỗi vận hành. Ví dụ tập trung vào **Linux container** và chỉ sử dụng tài nguyên thử nghiệm có tên rõ ràng.
+This lesson belongs to the **Inspection and Logs** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Knowing how to run inspection commands supports working with images, containers, networks, volumes, Dockerfiles, BuildKit, and Compose, while verifying configuration, permissions, resource limits, deployment issues, and operational fault symptoms. Examples focus on **Linux containers** and use clearly named test resources only.
 
-## 1. `docker exec` thực sự làm gì?
+## 1. What Does `docker exec` Actually Do?
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```bash
 docker exec [OPTIONS] CONTAINER COMMAND [ARG...]
 ```
 
-Lệnh Docker CLI gửi yêu cầu tới **Docker Engine hiện được chọn**. Engine phối hợp với container runtime để khởi chạy một tiến trình bổ sung **trong các namespace, filesystem và ngữ cảnh container phù hợp**. Tiến trình đó sử dụng cùng môi trường chạy liên quan, nhưng không thay thế tiến trình chính và không tạo một container mới.
+The Docker CLI sends a request to the **currently selected Docker Engine**. The Engine coordinates with the container runtime to launch an additional process **inside the container's namespaces, filesystem, and runtime context**. That process shares the relevant execution environment, without replacing the main process and without creating a new container.
 
 ```mermaid
 flowchart LR
     CLI["Docker CLI: docker exec"] --> ENG["Docker Engine"]
     ENG --> RT["Container runtime"]
-    RT --> MAIN["Container đang chạy"]
-    MAIN --> P1["Tiến trình chính / PID 1"]
-    MAIN --> P2["Tiến trình mới: COMMAND"]
-    MAIN --> FS["Filesystem và mount"]
+    RT --> MAIN["Running container"]
+    MAIN --> P1["Main process / PID 1"]
+    MAIN --> P2["New process: COMMAND"]
+    MAIN --> FS["Filesystem and mounts"]
     MAIN --> NET["Network namespace"]
     P2 --- FS
     P2 --- NET
 ```
 
-Ví dụ, một container Nginx có tiến trình chính phục vụ HTTP. `docker exec` có thể mở thêm tiến trình `nginx -t` để kiểm tra cú pháp cấu hình, trong lúc Nginx chính vẫn đang phục vụ ứng dụng.
+For example, an Nginx container has a main process serving HTTP. `docker exec` can launch `nginx -t` to test configuration syntax while the main Nginx server continues serving traffic.
 
 ```bash
 docker exec web nginx -t
 ```
 
-Lệnh này giả định có container **đang chạy** tên `web` và image chứa chương trình `nginx`.
+This command assumes a **running** container named `web` and an image containing the `nginx` binary.
 
-**Những điều cần phân biệt:**
+**Tools to distinguish:**
 
-| Công cụ | Đối tượng và cơ chế | Dùng khi nào? |
+| Tool | Target and Mechanism | When to Use |
 | --- | --- | --- |
-| `docker exec` | Tạo thêm tiến trình trong container đang chạy | Kiểm tra tệp, tiến trình, DNS, cấu hình ứng dụng |
-| `docker run` | Tạo và chạy **container mới** từ image | Thử image, tạo môi trường tách biệt |
-| `docker start` | Khởi động container đã được tạo nhưng đang dừng | Đưa container cũ trở lại trạng thái chạy |
-| `docker attach` | Gắn terminal vào luồng chuẩn của tiến trình chính/container | Quan sát/tương tác trực tiếp với tiến trình đã có |
-| `docker logs` | Đọc đầu ra được logging driver lưu hoặc cung cấp | Xem lịch sử stdout/stderr của container |
-| `docker inspect` | Đọc metadata và cấu hình Docker Engine ghi nhận | Kiểm tra mounts, network, image ID, environment, state |
-| `docker top` | Liệt kê tiến trình container từ góc nhìn Docker/host | Xem process ngay cả khi image không có lệnh `ps` |
+| `docker exec` | Starts an additional process inside a running container | Inspecting files, processes, DNS, app configuration |
+| `docker run` | Creates and runs a **new container** from an image | Testing an image, creating an isolated environment |
+| `docker start` | Starts an already-created container that is stopped | Bringing an existing container back to running state |
+| `docker attach` | Attaches terminal to standard streams of the main/existing container process | Directly observing or interacting with the existing process |
+| `docker logs` | Reads output stored or exposed by the logging driver | Viewing stdout/stderr history of the container |
+| `docker inspect` | Reads metadata and configuration recorded by Docker Engine | Checking mounts, network, image ID, environment, state |
+| `docker top` | Lists container processes from Docker/host view | Inspecting processes even when the image lacks `ps` |
 
-`docker exec` **không khởi động lại `ENTRYPOINT`/`CMD` của image**. Nó chỉ chạy lệnh được chỉ định dưới dạng một tiến trình mới. Tiến trình này phải chạy khi container còn hoạt động; nếu tiến trình chính của container kết thúc và container ngừng chạy, phiên `exec` cũng không còn môi trường để tiếp tục.
+`docker exec` **does not re-run the image's `ENTRYPOINT`/`CMD`**. It only executes the specified command as a new process. That process can run only while the container remains active; if the container's main process exits and the container stops, the `exec` session no longer has a live environment to continue.
 
-## 2. Chọn đúng container trước khi thực thi
+## 2. Selecting the Right Container Before Executing
 
-Một Docker CLI có thể kết nối đến Engine cục bộ hoặc Engine từ xa qua context. Một tên container như `api` có thể tồn tại ở nhiều Engine. Vì vậy, trước lệnh kiểm tra, hãy xác nhận **daemon, container và trạng thái**:
+A single Docker CLI can target a local Engine or a remote Engine via context. A container name like `api` might exist on multiple Engines. Therefore, before running diagnostic commands, verify the **daemon, container, and state**:
 
 ```bash
 docker context show
@@ -62,64 +62,64 @@ docker inspect --format \
   web
 ```
 
-`docker ps` chỉ liệt kê container đang chạy, còn `docker ps -a` bao gồm container đã dừng. Lệnh `docker exec` cần container ở trạng thái phù hợp để thực thi tiến trình mới, thông thường là `running`; container `exited`, `created`, `dead` hoặc đang `paused` không thể được kiểm tra như một container đang thực thi lệnh bình thường.
+`docker ps` lists only running containers, whereas `docker ps -a` includes stopped ones. `docker exec` requires the container to be in a state capable of running a new process, normally `running`; containers that are `exited`, `created`, `dead`, or `paused` cannot be inspected like a normally running container.
 
-Nếu muốn chỉ rõ Engine từ xa cho một lệnh:
+To target a remote Engine for a single command:
 
 ```bash
 docker --context staging ps
 docker --context staging exec web nginx -t
 ```
 
-Tên context `staging` là ví dụ; cần tồn tại và trỏ đúng Engine được phép thao tác. `docker exec` thực thi lệnh **trên daemon/container đích**, chứ không thực thi chương trình cục bộ trên laptop. Vì vậy, file, network, đường dẫn mount và công cụ bên trong container đích có thể khác hoàn toàn máy chạy CLI.
+The `staging` context name is illustrative; it must exist and point to an authorized Engine. `docker exec` executes the command **on the target daemon/container**, not locally on your laptop. Consequently, files, networking, mount paths, and binaries inside the target container may differ completely from the CLI host.
 
-Không cần `docker exec` chỉ để lấy các metadata đã có bằng `docker inspect`; kiểm tra cấu hình trước khi truy cập bên trong thường giúp tránh lệnh không cần thiết.
+Avoid calling `docker exec` merely to retrieve metadata already exposed by `docker inspect`; checking configuration first often eliminates unnecessary commands inside the container.
 
-## 3. Chế độ tương tác: `-i`, `-t` và `-it`
+## 3. Interactive Mode: `-i`, `-t`, and `-it`
 
-Hai tùy chọn thường gặp:
+Two common flags:
 
-- `-i` hoặc `--interactive`: giữ luồng **stdin** mở để có thể nhập dữ liệu cho tiến trình.
-- `-t` hoặc `--tty`: cấp một **pseudo-TTY** cho tiến trình.
-- `-it`: kết hợp cả hai, thường dùng để mở terminal tương tác trong container.
+- `-i` or `--interactive`: keeps **stdin** open so input can be sent to the process.
+- `-t` or `--tty`: allocates a **pseudo-TTY** for the process.
+- `-it`: combines both, typically used to open an interactive shell inside the container.
 
-Ví dụ:
+Examples:
 
 ```bash
-# Mở shell tương tác trong container có /bin/sh
+# Open an interactive shell in a container that has /bin/sh
 docker exec -it web sh
 
-# Cùng mục đích khi image có Bash
+# Same goal when the image includes Bash
 docker exec -it web bash
 ```
 
-Lệnh `bash` **không luôn có sẵn**. Các image tối giản dựa trên Alpine thường có `sh` nhưng không có `bash`; image distroless hoặc `scratch` có thể không chứa shell nào.
+`bash` is **not always present**. Minimal Alpine-based images usually include `sh` without `bash`; distroless or `scratch` images may contain no shell at all.
 
-| Cách chạy | Tình huống phù hợp | Đặc điểm |
+| Invocation | Suitable Scenario | Characteristics |
 | --- | --- | --- |
-| `docker exec web ls /` | Lệnh một lần, không cần nhập | Không cấp TTY, dễ dùng trong script |
-| `docker exec -i web sh` | Nhập lệnh/script qua stdin | Giữ stdin nhưng không cấp TTY |
-| `docker exec -t web ...` | Chương trình cần TTY nhưng không cần giữ stdin tương tác | Có thể gặp lỗi nếu môi trường gọi không hỗ trợ terminal |
-| `docker exec -it web sh` | Người vận hành thao tác trực tiếp qua shell | Nhập lệnh và nhìn kết quả trong phiên tương tác |
-| `docker exec -d web COMMAND` | Chạy tiến trình mới ở chế độ tách nền | Không chờ/thu trực tiếp output như lệnh thường |
+| `docker exec web ls /` | One-off command requiring no input | No TTY allocated; script-friendly |
+| `docker exec -i web sh` | Piping commands/scripts via stdin | Keeps stdin open without allocating a TTY |
+| `docker exec -t web ...` | Program requires a TTY without interactive stdin | May fail if the caller environment has no terminal |
+| `docker exec -it web sh` | Operator interacting manually through a shell | Type commands and see results interactively |
+| `docker exec -d web COMMAND` | Run the new process detached in the background | Does not wait for or directly stream output like normal commands |
 
-**Trong CI/CD hoặc pipeline thu log**, thường nên tránh `-t` nếu không thực sự cần terminal: pseudo-TTY có thể thay đổi định dạng output, kết hợp luồng stdout/stderr và gây lỗi `the input device is not a TTY` khi môi trường thực thi không có TTY phù hợp.
+**In CI/CD or log-capture pipelines**, avoid `-t` unless a terminal is genuinely needed: a pseudo-TTY can alter output formatting, merge stdout/stderr, and fail with `the input device is not a TTY` in non-interactive runners.
 
-Khi vào shell, dùng `exit` để kết thúc **shell vừa tạo**, không phải dừng toàn bộ container:
+Inside a shell, run `exit` to terminate the **newly spawned shell**, not the entire container:
 
 ```sh
 exit
 ```
 
-Đừng nhầm với `docker attach`: với `attach`, bạn kết nối đến tiến trình container đã có; việc nhập điều khiển hoặc gửi signal có thể ảnh hưởng tiến trình chính theo cấu hình terminal và Docker CLI.
+Do not confuse this with `docker attach`: with `attach`, you connect to the existing main container process, so typing control sequences or sending signals may affect the main process depending on terminal and Docker CLI settings.
 
-## 4. Thực hành: kiểm tra Nginx bằng `docker exec`
+## 4. Lab: Inspecting Nginx with `docker exec`
 
-Ví dụ dưới đây tạo một container Nginx riêng chỉ để thực hành, sau đó dùng `exec` để quan sát service, tệp cấu hình và kết nối mạng nội bộ.
+The exercise below creates a dedicated Nginx container solely for practice, then uses `exec` to inspect the service, config files, and internal network connectivity.
 
-**Điều kiện:** Docker Engine hoặc Docker Desktop hỗ trợ Linux containers, có quyền dùng CLI và tải được `nginx:alpine`. Trước khi chạy, bảo đảm không có container quan trọng trùng tên `exec-lab`.
+**Prerequisites:** Docker Engine or Docker Desktop supporting Linux containers, CLI access, and ability to pull `nginx:alpine`. Before starting, verify no important container is already named `exec-lab`.
 
-### Bước 1. Tạo container
+### Step 1. Create the Container
 
 ```bash
 docker run -d \
@@ -129,18 +129,18 @@ docker run -d \
 docker ps --filter "name=^/exec-lab$"
 ```
 
-Không cần `-p` vì ta sẽ kiểm tra kết nối HTTP **bên trong container**; ví dụ không công bố cổng ra host. `nginx:alpine` có Nginx, BusyBox và shell `sh` phù hợp với các bước thực hành. Nội dung có thể thay đổi theo tag và phiên bản image được tải.
+`-p` is unnecessary because we will test HTTP connectivity **from inside the container**; this example publishes no host ports. `nginx:alpine` includes Nginx, BusyBox, and `sh`, which fit the lab steps. Contents may vary slightly by image tag and version pulled.
 
-### Bước 2. Xem danh sách tiến trình
+### Step 2. List Running Processes
 
 ```bash
 docker exec exec-lab ps
 docker top exec-lab
 ```
 
-Lệnh đầu chạy chương trình `ps` **trong container**, quan sát các PID theo namespace tương ứng. Lệnh sau gọi Docker Engine để liệt kê tiến trình container; kết quả có thể có cách đánh số hoặc định dạng khác và không phụ thuộc công cụ `ps` trong image. Khi debug, sử dụng kết hợp để nhận biết tiến trình chính và worker Nginx.
+The first command runs `ps` **inside the container**, showing PIDs from its own namespace. The second asks Docker Engine to list container processes; output numbering and columns may differ and do not depend on `ps` existing in the image. Use both when debugging to distinguish the main Nginx process from workers.
 
-### Bước 3. Kiểm tra file và cấu hình Nginx
+### Step 3. Inspect Nginx Files and Configuration
 
 ```bash
 docker exec exec-lab ls -l /etc/nginx
@@ -148,27 +148,27 @@ docker exec exec-lab nginx -t
 docker exec exec-lab cat /etc/nginx/nginx.conf
 ```
 
-`nginx -t` kiểm tra cú pháp và khả năng truy cập những file cần thiết của cấu hình Nginx; nếu lệnh báo thành công thì **chỉ chứng minh kết quả kiểm tra cấu hình**, không chứng minh hệ thống bên ngoài truy cập được service.
+`nginx -t` validates configuration syntax and access to referenced files; a successful check **only proves the configuration test passed**, not that external clients can reach the service.
 
-Cẩn trọng khi in toàn bộ tệp cấu hình production: một số tệp có thể chứa thông tin nhạy cảm như credential hoặc đường dẫn bí mật. Trong vận hành thực tế, chỉ đọc các phần cần thiết và tránh sao chép nội dung nhạy cảm vào hệ thống log chung.
+Exercise caution before printing full production config files: some files contain credentials or sensitive paths. In real operations, read only what you need and avoid pasting sensitive contents into shared logs.
 
-### Bước 4. Kiểm tra HTTP từ bên trong
+### Step 4. Test HTTP from Inside
 
 ```bash
 docker exec exec-lab wget -qO- http://127.0.0.1:80/
 ```
 
-Lệnh thực thi HTTP request từ **network namespace của container** tới Nginx đang lắng nghe bên trong. Nếu nhận được HTML mặc định, Nginx có thể phục vụ HTTP tại loopback của container.
+This sends an HTTP request from the **container's network namespace** to Nginx listening internally. Receiving the default HTML confirms Nginx serves HTTP on the container's loopback interface.
 
-**Không suy ra** người dùng ngoài host có thể truy cập website: bài thực hành chưa công bố cổng `-p`, và trạng thái mạng bên ngoài còn phụ thuộc Docker network, DNS, route, firewall và reverse proxy.
+**Do not conclude** that external users on the host can reach the site: this lab has not published any `-p` ports, and external reachability still depends on Docker networks, DNS, routing, firewalls, and reverse proxies.
 
-### Bước 5. Mở shell kiểm tra thủ công
+### Step 5. Open a Shell for Manual Inspection
 
 ```bash
 docker exec -it exec-lab sh
 ```
 
-Bên trong shell:
+Inside the shell:
 
 ```sh
 pwd
@@ -177,91 +177,91 @@ ls -l /usr/share/nginx/html
 exit
 ```
 
-Lệnh `exit` chỉ đóng shell vừa mở. Kiểm tra rằng container vẫn chạy:
+`exit` closes only the shell you opened. Verify the container is still running:
 
 ```bash
 docker ps --filter "name=^/exec-lab$"
 ```
 
-### Bước 6. Dọn dẹp
+### Step 6. Clean Up
 
 ```bash
 docker stop exec-lab
 docker rm exec-lab
 ```
 
-Dừng có thời gian chờ rồi xóa **đúng container thử nghiệm**. Không sử dụng lệnh xóa hàng loạt container từ bộ lọc tùy tiện trong môi trường có service thực.
+Stop with graceful timeout and remove **only the test container**. Never run bulk-removal commands with broad filters on hosts running real services.
 
-## 5. Thay đổi user, thư mục làm việc và biến môi trường cho một lệnh
+## 5. Changing User, Working Directory, and Environment Variables for a Single Command
 
-`docker exec` có các tùy chọn thay đổi **ngữ cảnh của tiến trình kiểm tra**, không phải thay đổi toàn bộ cấu hình container.
+`docker exec` offers options that modify the **context of the inspection process**, not the configuration of the entire container.
 
-### 5.1. `--user` hoặc `-u`
+### 5.1. `--user` or `-u`
 
-Mặc định tiến trình `exec` chạy theo cấu hình người dùng mà Docker áp dụng cho container, trừ khi có ghi đè. Có thể chỉ định UID, tên người dùng hoặc UID:GID phù hợp:
+By default, an `exec` process runs as the user Docker configured for the container unless overridden. You can specify a UID, username, or `UID:GID`:
 
 ```bash
-# Quan sát danh tính tiến trình kiểm tra theo cấu hình mặc định
+# Observe the default identity of an inspection process
 docker exec exec-lab id
 
-# Chỉ định tài khoản root riêng cho lệnh kiểm tra
+# Specify root explicitly for the inspection command
 docker exec --user 0 exec-lab id
 ```
 
-Ví dụ thứ hai chỉ minh họa cách tùy chọn hoạt động, **không khuyến nghị nâng quyền tùy tiện trong production**. Dù tiến trình chính của container có thể đang chạy với user không phải root, người có quyền điều khiển Docker daemon thường có thể thực hiện nhiều thao tác đặc quyền trong container. Quyền thực tế còn phụ thuộc user namespace, capabilities, filesystem, seccomp và cấu hình runtime.
+The second example merely demonstrates how the flag works and is **not a recommendation to escalate privileges casually in production**. Even when the main process runs non-root, anyone authorized to control the Docker daemon can often perform privileged operations inside containers. Actual effective permissions still depend on user namespaces, capabilities, filesystem permissions, seccomp, and runtime settings.
 
-Nếu chỉ cần kiểm tra quyền truy cập của ứng dụng, hãy thử với UID/GID ứng dụng đang sử dụng. Chạy lệnh kiểm tra với UID 0 có thể che giấu lỗi permission mà chính tiến trình ứng dụng gặp phải.
+If you are checking application file permissions, test with the UID/GID the application actually uses. Running diagnostic commands as UID 0 can mask permission errors hit by the application process.
 
-### 5.2. `--workdir` hoặc `-w`
+### 5.2. `--workdir` or `-w`
 
-Chọn thư mục làm việc ban đầu cho tiến trình mới:
+Sets the initial working directory for the new process:
 
 ```bash
 docker exec --workdir /usr/share/nginx/html exec-lab pwd
 docker exec -w /usr/share/nginx/html exec-lab ls -l
 ```
 
-Đường dẫn phải tồn tại và truy cập được theo quyền của tiến trình. Tùy chọn này không chuyển thư mục làm việc của Nginx đang chạy; nó chỉ ảnh hưởng tiến trình `pwd`/`ls` do `exec` khởi chạy.
+The path must exist and be accessible to the process. This option does not change the working directory of the running Nginx process; it affects only the `pwd`/`ls` process launched by `exec`.
 
-### 5.3. `--env` hoặc `-e`
+### 5.3. `--env` or `-e`
 
-Chỉ định biến môi trường bổ sung hoặc ghi đè **cho tiến trình mới**:
+Sets additional or overridden environment variables **for the new process**:
 
 ```bash
 docker exec --env DIAG_MODE=1 exec-lab printenv DIAG_MODE
 ```
 
-Kết quả kỳ vọng là `1`. Giá trị biến `DIAG_MODE` không được áp dụng ngược cho tiến trình Nginx chính và không thay đổi biến môi trường đã gắn với container khi tạo.
+Expected output is `1`. `DIAG_MODE` is not injected back into the main Nginx process and does not alter the container's creation-time environment variables.
 
-Docker CLI còn hỗ trợ `--env-file` trong các phiên bản có tùy chọn này để đặt biến cho tiến trình exec. Tuy nhiên, dù dùng `-e` hay tệp biến môi trường, không truyền password/token vào lệnh được lưu trong shell history hoặc công cụ giám sát khi có giải pháp secrets phù hợp.
+In supporting Docker CLI versions, `--env-file` can also pass variables to an exec process. Whether using `-e` or env files, never pass passwords or tokens directly in commands recorded in shell history or monitoring tools when proper secret management exists.
 
-### 5.4. Tham số thuộc đúng lệnh nào?
+### 5.4. Which Command Owns Which Flags?
 
 ```bash
 docker exec --user 0 --workdir /tmp --env DEBUG=1 exec-lab sh
 ```
 
-Ở đây `--user`, `--workdir`, `--env` được Docker CLI xử lý **trước tên container**. `sh` nằm sau tên container là **chương trình trong container**. Cấu hình này không làm Docker daemon hoặc toàn bộ container đổi user, working directory hay environment.
+Here `--user`, `--workdir`, and `--env` are parsed by the Docker CLI **before the container name**. `sh` after the container name is the **program inside the container**. These flags do not alter the user, working directory, or environment of the Docker daemon or the container as a whole.
 
-Không đặt các tùy chọn của Docker CLI sau tên chương trình rồi mong CLI áp dụng chúng cho Engine; khi đó chúng có thể trở thành tham số của chương trình được chạy.
+Do not place Docker CLI flags after the program name expecting the CLI to apply them to the Engine; they will instead be passed as arguments to the target program.
 
-## 6. Khi cần pipe, redirect hoặc chuỗi lệnh
+## 6. When You Need Pipes, Redirection, or Command Chains
 
-Docker CLI không tự cung cấp một shell để diễn giải dấu `|`, `>`, `&&` bên trong container. Ví dụ:
+The Docker CLI does not automatically provide a shell to interpret `|`, `>`, or `&&` inside the container. For example:
 
 ```bash
 docker exec exec-lab ps
 ```
 
-chạy trực tiếp một chương trình. Nếu thêm pipe ở terminal host như:
+executes a program directly. If you add a pipe on your host terminal:
 
 ```bash
 docker exec exec-lab ps | grep nginx
 ```
 
-thì `grep` chạy **ở máy host** (khi host có `grep`), còn `ps` chạy trong container. Điều này có thể phù hợp để lọc output, nhưng phải nhận biết ranh giới thực thi.
+then `grep` runs **on the host** (assuming the host has `grep`), while `ps` runs in the container. That works for filtering output, but be aware of the execution boundary.
 
-Muốn pipe và redirect **bên trong container**, gọi shell ở container:
+To run pipes and redirection **inside the container**, invoke a shell inside the container:
 
 ```bash
 docker exec exec-lab sh -c 'ps | grep nginx'
@@ -269,191 +269,191 @@ docker exec exec-lab sh -c 'ls -l /etc/nginx > /tmp/nginx-files.txt'
 docker exec exec-lab cat /tmp/nginx-files.txt
 ```
 
-Các câu lệnh này giả định image có `sh` và `grep`. Ví dụ redirect ghi file `/tmp/nginx-files.txt` vào **filesystem của container**; file sẽ có thể tồn tại qua `stop/start` cùng container nhưng không được bảo đảm còn sau khi xóa và tạo lại container, trừ khi được đặt trong volume/bind mount.
+These commands assume the image contains `sh` and `grep`. The redirect writes `/tmp/nginx-files.txt` to the **container's writable filesystem**; the file persists across `stop/start` of that container, but is not guaranteed to survive container deletion and recreation unless placed on a volume or bind mount.
 
-Quoting khác nhau giữa Bash, PowerShell và Windows CMD. Khi viết script tự động hóa đa nền tảng, hãy xác định rõ lớp shell nào diễn giải ký tự đặc biệt (host hay container) và kiểm thử quoting, nhất là với dấu `$`, nháy đơn/đôi và đường dẫn chứa khoảng trắng.
+Quoting rules differ across Bash, PowerShell, and Windows CMD. When writing cross-platform automation scripts, clearly identify which shell layer interprets special characters (host vs. container) and test quoting—especially around `$`, single/double quotes, and paths with spaces.
 
-**Lưu ý:** sử dụng `docker exec` để chỉnh sửa file đang chạy chỉ nên là bước chẩn đoán có chủ đích. Nếu sửa cấu hình ứng dụng bằng tay, thay đổi đó có thể bị mất khi container được tạo lại và khiến production lệch khỏi Dockerfile/Compose/IaC đã được duyệt.
+**Note:** using `docker exec` to modify files in a running container should only be an intentional diagnostic step. Manual config edits inside a container can disappear when recreated and cause production to drift from approved Dockerfiles, Compose files, or IaC.
 
-## 7. `docker exec` và kiểm tra tiến trình, mạng, volume
+## 7. `docker exec` for Inspecting Processes, Networking, and Volumes
 
-Bên cạnh Nginx, các lệnh sau minh họa những nhóm kiểm tra phổ biến; cần thay `CONTAINER` bằng ID/tên thực tế và bảo đảm image có lệnh tương ứng.
+Beyond Nginx, the commands below illustrate common inspection groups; replace `CONTAINER` with a real ID/name and confirm the image includes the binary.
 
-| Mục tiêu | Ví dụ | Cần diễn giải |
+| Goal | Example | How to Interpret |
 | --- | --- | --- |
-| Kiểm tra user hiện tại | `docker exec CONTAINER id` | UID/GID của tiến trình kiểm tra, không tự chứng minh quyền mọi tiến trình |
-| Danh sách tiến trình | `docker exec CONTAINER ps` | Các PID mà công cụ trong container nhìn thấy |
-| Kiểm tra hostname | `docker exec CONTAINER hostname` | Hostname theo UTS namespace |
-| Xem DNS resolver | `docker exec CONTAINER cat /etc/resolv.conf` | Cấu hình resolver mà tiến trình container đọc |
-| Xem thông tin mount | `docker exec CONTAINER cat /proc/self/mountinfo` | Mount theo góc nhìn tiến trình mới |
-| Xem ánh xạ UID | `docker exec CONTAINER cat /proc/self/uid_map` | Ánh xạ danh tính của tiến trình |
-| Kiểm tra tệp dữ liệu | `docker exec CONTAINER ls -ld /data` | Quyền/khả năng nhìn thấy đường dẫn `/data` |
-| Kiểm tra endpoint nội bộ | `docker exec CONTAINER wget -qO- http://127.0.0.1:8080/` | Ứng dụng có phản hồi ở loopback/cổng trong container, khi có `wget` |
-| Xem cgroup | `docker exec CONTAINER cat /proc/self/cgroup` | Vị trí cgroup được nhìn thấy, không phải bản báo cáo toàn bộ giới hạn |
+| Check current user | `docker exec CONTAINER id` | UID/GID of the inspection process; does not prove every process's identity |
+| Process list | `docker exec CONTAINER ps` | PIDs visible from inside the container |
+| Check hostname | `docker exec CONTAINER hostname` | Hostname in the container's UTS namespace |
+| View DNS resolvers | `docker exec CONTAINER cat /etc/resolv.conf` | Resolver config read by container processes |
+| View mount info | `docker exec CONTAINER cat /proc/self/mountinfo` | Mounts seen by the new process |
+| View UID mapping | `docker exec CONTAINER cat /proc/self/uid_map` | Identity mapping of the process |
+| Inspect data directory | `docker exec CONTAINER ls -ld /data` | Permissions/visibility of `/data` |
+| Test internal endpoint | `docker exec CONTAINER wget -qO- http://127.0.0.1:8080/` | Whether the app responds on loopback/port inside the container (if `wget` exists) |
+| View cgroup | `docker exec CONTAINER cat /proc/self/cgroup` | Cgroup path visible, not a full report of all limits |
 
-Kiểm tra mạng cần phân biệt hai chiều:
+Network diagnostics require separating two directions:
 
-- **Bên trong container:** request tới `127.0.0.1` của container xác minh listener nội bộ; truy vấn tên service giúp kiểm tra DNS giữa container trên Docker network thích hợp.
-- **Từ host hoặc bên ngoài:** cần kiểm tra port publish, firewall, route, proxy và load balancer. Có thể dùng `docker port CONTAINER`, `docker inspect` hoặc công cụ mạng ở host; chỉ nhìn `docker exec` chưa đủ.
+- **Inside the container:** requests to container `127.0.0.1` verify internal listeners; querying service names verifies DNS across containers on the right Docker network.
+- **From the host or outside:** inspect published ports, firewalls, routes, proxies, and load balancers. Use `docker port CONTAINER`, `docker inspect`, or host network tools; `docker exec` alone is insufficient.
 
-Kiểm tra volume tương tự: `docker exec ... ls /data` chỉ chứng minh container thấy đường dẫn đó. Để biết nó là **named volume, bind mount hay lớp ghi của container**, cần đối chiếu:
+Volume checks follow the same rule: `docker exec ... ls /data` only proves the container sees that path. To know whether it is a **named volume, bind mount, or container writable layer**, verify:
 
 ```bash
 docker inspect --format '{{json .Mounts}}' CONTAINER
 ```
 
-Các vấn đề permission trong volume có thể phụ thuộc UID/GID, mount option, rootless/user namespace, chính sách LSM và loại filesystem của host.
+Volume permission errors can involve UID/GID, mount options, rootless/user namespaces, LSM policies, and host filesystem types.
 
-## 8. Container tối giản không có shell hoặc công cụ chẩn đoán
+## 8. Minimal Containers Without a Shell or Diagnostic Tools
 
-Một lỗi thường gặp:
+A common error:
 
 ```text
 exec: "bash": executable file not found in $PATH
 ```
 
-Đây có thể đơn giản là image **không cài Bash**. Thử `sh` khi phù hợp:
+This may simply mean the image **does not include Bash**. Try `sh` when appropriate:
 
 ```bash
 docker exec -it CONTAINER sh
 ```
 
-Nhưng một số image production cố tình không chứa shell, package manager hoặc `ps`, `curl`, `wget`. Điều này thường giúp giảm thành phần cần bảo trì và bề mặt tấn công. Không nên sửa image production chỉ để thêm công cụ chẩn đoán nếu quy trình có giải pháp ít tác động hơn.
+However, many production images deliberately omit shells, package managers, and utilities like `ps`, `curl`, or `wget` to reduce maintenance footprint and attack surface. Avoid modifying production images solely to add diagnostic tools when lower-impact options exist.
 
-Các lựa chọn tùy môi trường:
+Alternatives depending on the environment:
 
-1. **Ưu tiên quan sát bên ngoài:** `docker inspect`, `docker logs`, `docker top`, `docker stats`, `docker events`, healthcheck và telemetry.
-2. **Thực thi chương trình đã có trong image:** nếu image không có shell nhưng chứa binary ứng dụng có lệnh status/check riêng, có thể dùng `docker exec CONTAINER /path/to/app healthcheck`.
-3. **Debug bằng công cụ nền tảng hỗ trợ:** một số phiên bản Docker cung cấp `docker debug` hoặc tiện ích debug với bộ công cụ riêng; kiểm tra khả năng hỗ trợ, quyền và chính sách trước khi dùng.
-4. **Tạo môi trường debug tương đương:** dựng một container thử nghiệm từ image phù hợp hoặc môi trường staging có công cụ quan sát, đồng thời tránh truy cập dữ liệu nhạy cảm không cần thiết.
+1. **Prefer external observation:** `docker inspect`, `docker logs`, `docker top`, `docker stats`, `docker events`, healthchecks, and telemetry.
+2. **Execute binaries already in the image:** if the image has no shell but ships an application binary with a status/check subcommand, run `docker exec CONTAINER /path/to/app healthcheck`.
+3. **Debug with platform-supported tooling:** some Docker environments offer `docker debug` or dedicated debug utilities with their own toolset; check support, permissions, and policies before use.
+4. **Reproduce in an equivalent debug environment:** spin up a test container from an appropriate image or staging environment with diagnostic tools, avoiding unnecessary access to sensitive data.
 
-Không thể `docker exec` một chương trình **không tồn tại trong filesystem/container runtime**; Docker CLI không tự tải hay cài binary bên ngoài. `docker exec -it ... bash` thất bại không có nghĩa Docker Engine hoặc namespace bị lỗi.
+You cannot `docker exec` a program that **does not exist in the container filesystem/runtime**; the Docker CLI does not automatically download or install binaries. `docker exec -it ... bash` failing does not mean Docker Engine or namespaces are broken.
 
-## 9. Giới hạn và rủi ro khi dùng `docker exec`
+## 9. Limits and Risks of Using `docker exec`
 
-`docker exec` hữu ích nhưng có tác động thực tế lên ứng dụng đang chạy. Một lệnh tưởng như chỉ kiểm tra có thể tiêu thụ CPU, bộ nhớ, mở file, kết nối database hoặc làm thay đổi trạng thái.
+`docker exec` is powerful, yet it has real operational impact on a running application. A command meant only as a check can consume CPU, memory, file descriptors, or DB connections, or mutate state.
 
-### 9.1. Lệnh kiểm tra cũng dùng tài nguyên của container
+### 9.1. Diagnostic Commands Consume the Container's Resources
 
-Tiến trình bổ sung thường thuộc phạm vi resource control của container. Chạy `find` trên cây dữ liệu rất lớn, `grep` trên file log hàng chục GB hay chương trình kiểm tra tạo nhiều child process có thể làm tăng CPU/memory, gây timeout hoặc ảnh hưởng giới hạn cgroups. Khi điều tra tình trạng OOM, tránh chạy một công cụ debug quá nặng ngay trong container đang thiếu bộ nhớ.
+An additional process typically runs within the container's resource controls. Running `find` across a massive directory tree, `grep` over multi-gigabyte log files, or a tool spawning child processes can spike CPU/memory, cause timeouts, or hit cgroup limits. During an OOM investigation, avoid launching heavy debug tools inside a container already starved for memory.
 
-### 9.2. Không mặc định chạy với quyền cao hơn
+### 9.2. Do Not Escalate Privileges by Default
 
-`docker exec --privileged` có thể thay đổi giới hạn đặc quyền của tiến trình exec khi runtime hỗ trợ; `docker exec -u 0` yêu cầu chạy với UID root bên trong. Đừng sử dụng chúng làm bước kiểm tra đầu tiên. Trước hết, thử lệnh đọc dưới quyền phù hợp với ứng dụng và kiểm tra quyền mà container đã được cấp.
+`docker exec --privileged` can alter privilege boundaries for the exec process when supported by the runtime; `docker exec -u 0` requests running as root UID inside the container. Never use these as your first diagnostic step. Start with read-only commands under the application's own user and verify the permissions granted to the container.
 
-Người có quyền truy cập Docker daemon có thể điều khiển container, đọc mount hoặc tác động đến host khi daemon chạy đặc quyền và cấu hình không hạn chế; vì vậy **quyền gọi `docker exec` phải được quản lý như quyền quản trị nhạy cảm**.
+Users with access to the Docker daemon can control containers, read mounts, or affect the host when the daemon runs privileged without restrictions; therefore, **permission to run `docker exec` must be governed as sensitive administrative access**.
 
-### 9.3. Không xem container như máy chủ để sửa thủ công lâu dài
+### 9.3. Do Not Treat Containers as Servers for Persistent Manual Edits
 
-Thay đổi bằng `docker exec`, ví dụ chỉnh một file cấu hình trong lớp ghi, thường không phản ánh vào Dockerfile, Compose hay image nguồn. Khi container bị xóa/tạo lại, phần sửa đó có thể mất. Đối với bản sửa chính thức, cập nhật mã nguồn hoặc cấu hình quản lý, build lại image khi cần rồi triển khai theo quy trình.
+Changes made via `docker exec`, such as editing a config file in the writable layer, are not reflected in the Dockerfile, Compose file, or source image. When the container is deleted or recreated, manual fixes vanish. For permanent fixes, update source code or managed configuration, rebuild the image when needed, and deploy through your standard pipeline.
 
-Dữ liệu trong volume có vòng đời riêng và có thể bị thay đổi lâu dài khi `exec` ghi vào mount. Đọc/ghi file trong volume production cần tuân theo quy trình backup và quyền truy cập của hệ thống.
+Volume data has an independent lifecycle and can be permanently altered if `exec` writes into a mount. Reading or writing production volumes should follow backup and access-control procedures.
 
-### 9.4. Khi kết quả rỗng chưa chắc dịch vụ khỏe
+### 9.4. An Empty Success Does Not Prove Service Health
 
-`docker exec CONTAINER true` trả mã thoát `0` chỉ cho thấy có thể chạy chương trình `true` trong container đó. Nó không chứng minh API phục vụ request, database ổn định hay service qua load balancer đã sẵn sàng. Hãy kết hợp healthcheck, log ứng dụng, endpoint readiness và metrics.
+`docker exec CONTAINER true` exiting `0` proves only that `/bin/true` can run in that container. It does not prove the API serves requests, the database is healthy, or the service is ready behind a load balancer. Combine healthchecks, application logs, readiness endpoints, and metrics.
 
-## 10. Chẩn đoán lỗi thường gặp
+## 10. Troubleshooting Common Errors
 
-| Hiện tượng / lỗi | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom / Error | Possible Cause | Where to Check |
 | --- | --- | --- |
-| `container ... is not running` | Container đã `exited`, chưa chạy hoặc đang restart | `docker ps -a`, `docker inspect .State`, `docker logs` |
-| `Container ... is paused` | Tiến trình container đang bị đóng băng | Xem trạng thái; `docker unpause` theo quyền quản trị rồi kiểm tra |
-| `executable file not found in $PATH` | Thiếu binary hoặc PATH không chứa lệnh | Kiểm tra image và chương trình có sẵn; dùng đường dẫn tuyệt đối nếu đúng |
-| `bash: not found` hoặc lỗi tương đương | Image tối giản chỉ có `sh` hoặc không có shell | Thử `sh`, dùng lệnh trực tiếp hoặc công cụ debug bên ngoài |
-| `permission denied` khi đọc file | User thực thi không có quyền, mount/read-only/LSM hạn chế | `id`, quyền tệp, `.Mounts`, `--user`, cấu hình bảo mật |
-| `the input device is not a TTY` | Chạy `-t` trong CI/pipeline không có terminal tương thích | Bỏ `-t` khi không cần giao diện tương tác |
-| Lệnh trong `exec` trả lỗi khác 0 | Công cụ trong container thất bại, không nhất thiết Docker Engine hỏng | Đọc stderr, exit code và ý nghĩa của chính công cụ |
-| `docker exec` treo | Lệnh đang đợi input, I/O, network hoặc tài nguyên | Xem `-i`, lệnh chính, `docker stats`, timeout công cụ và log |
-| Lệnh chạy trên container khác mong muốn | Docker context/Engine hoặc tên container sai | `docker context show`, `docker ps`, inspect ID |
-| Chạy lệnh HTTP trong container thành công nhưng không truy cập từ host | Không publish port, firewall, route, proxy hoặc cấu hình listener | Kiểm tra `docker port`, `docker inspect`, network, kết nối từ host |
-| `docker exec` không thấy dữ liệu mong muốn | Sai đường dẫn, volume chưa mount, permission hoặc môi trường khác | Xem `.Mounts`, `pwd`, `ls`, UID/GID, context |
-| Tiến trình chính thoát khi đang `exec` | Vòng đời tiến trình bổ sung phụ thuộc container còn chạy | Điều tra exit code, `docker events` và logs của PID 1 |
+| `container ... is not running` | Container `exited`, never started, or is restarting | `docker ps -a`, `docker inspect .State`, `docker logs` |
+| `Container ... is paused` | Container processes are frozen | Check status; `docker unpause` if authorized, then inspect |
+| `executable file not found in $PATH` | Missing binary or command not in `PATH` | Inspect image contents and available tools; use full path if valid |
+| `bash: not found` or similar | Minimal image only has `sh` or no shell at all | Try `sh`, run binary directly, or use external debug tools |
+| `permission denied` reading a file | Executing user lacks permissions, read-only mount, or LSM restriction | `id`, file permissions, `.Mounts`, `--user`, security profile |
+| `the input device is not a TTY` | Running `-t` in CI/pipeline without a compatible terminal | Omit `-t` when interactive terminal is not needed |
+| Command inside `exec` exits non-zero | In-container tool failed, not necessarily a Docker Engine failure | Read stderr, exit code, and meaning from that tool |
+| `docker exec` hangs | Command waiting on stdin, I/O, network, or resources | Check `-i`, main command, `docker stats`, tool timeouts, logs |
+| Command ran on the wrong container | Wrong Docker context/Engine or container name | `docker context show`, `docker ps`, inspect ID |
+| HTTP check succeeds inside container, fails from host | Port not published, firewall, route, proxy, or listener address | Check `docker port`, `docker inspect`, networking, host test |
+| `docker exec` cannot see expected data | Wrong path, volume unmounted, permissions, or wrong environment | Inspect `.Mounts`, `pwd`, `ls`, UID/GID, context |
+| Main process exits during `exec` | Secondary process lifecycle depends on container staying alive | Inspect exit code, `docker events`, and PID 1 logs |
 
-### Kiểm tra mã thoát của lệnh
+### Checking Command Exit Codes
 
-Lệnh không tương tác có thể trả exit code của chương trình chạy trong container:
+Non-interactive commands return the exit code of the program executed inside the container:
 
 ```bash
 docker exec exec-lab nginx -t
 ```
 
-Trong shell Bash, dùng `echo $?` ngay sau lệnh để xem mã thoát. Trong PowerShell, dùng `$LASTEXITCODE`. Việc lệnh trả khác `0` có thể do lỗi ứng dụng/cú pháp/permission, hoặc không tạo được tiến trình trong container; hãy đọc thông báo lỗi để phân biệt.
+In Bash, check `echo $?` immediately afterward; in PowerShell, check `$LASTEXITCODE`. A non-zero exit code can come from an application/syntax/permission failure or a failure to spawn the process inside the container; read the error message to distinguish them.
 
-Khi dùng `-d`, Docker tách việc chạy tiến trình nên bạn không có cùng luồng stdout/stderr và mã thoát đồng bộ của chương trình như khi gọi bình thường. Đối với kiểm tra sức khỏe và automation cần kết quả rõ ràng, ưu tiên chế độ không tách nền.
+When using `-d`, Docker detaches the process, so you do not get synchronous stdout/stderr or the program's exit code as in normal foreground execution. For health checks and automation requiring clear results, prefer non-detached mode.
 
-## 11. `docker exec` trong Docker Compose
+## 11. `docker exec` in Docker Compose
 
-Compose quản lý các container theo **project** và **service name**. Để chạy lệnh kiểm tra trên một service:
+Compose manages containers by **project** and **service name**. To run an inspection command on a service:
 
 ```bash
 docker compose ps
 docker compose exec web nginx -t
 ```
 
-Ví dụ giả định Compose project đã chạy và có service `web` sử dụng Nginx. Với Compose, bạn tham chiếu **service** thay cho tên container được Compose tự sinh.
+This assumes the Compose project is running and has an Nginx service named `web`. In Compose, you reference the **service** rather than the generated container name.
 
-Điểm khác về giao diện:
+Interface differences:
 
-- `docker exec` gọi trực tiếp một container bằng ID hoặc tên.
-- `docker compose exec` tìm container của service trong project Compose đang chọn.
-- Trong nhiều phiên bản Compose, `docker compose exec` **cấp TTY mặc định**; dùng `-T` để tắt TTY trong script/CI nếu cần.
-- Nếu một service có nhiều replica, có thể cần chỉ định index bằng `--index` để chọn instance cụ thể, tùy phiên bản Compose.
+- `docker exec` targets a specific container by ID or name.
+- `docker compose exec` resolves the container for a service in the active Compose project.
+- In many Compose versions, `docker compose exec` **allocates a TTY by default**; pass `-T` to disable TTY allocation in scripts/CI when needed.
+- If a service has multiple replicas, `--index` selects a specific instance depending on your Compose version.
 
-Ví dụ:
+Examples:
 
 ```bash
 docker compose exec -T web nginx -t
 docker compose exec -T web cat /etc/nginx/nginx.conf
 ```
 
-Chỉ dùng lệnh khi service hiện hữu và đang chạy; lệnh `docker compose exec` không tự tạo hoặc khởi động service đã dừng. Khi thay đổi cấu hình Compose, `exec` không cập nhật các container hiện có; phải sử dụng quy trình `docker compose up` phù hợp để tạo lại service nếu cần.
+Run this only when the service exists and is running; `docker compose exec` does not create or start a stopped service. When Compose config changes, `exec` does not update existing containers; run `docker compose up` as appropriate to recreate the service if needed.
 
-Với Docker context từ xa, cả `docker exec` và Compose exec sẽ làm việc với **Docker Engine được chọn**. Luôn kiểm tra endpoint trước khi thao tác lên môi trường staging/production.
+With a remote Docker context, both `docker exec` and Compose exec operate against the **selected Docker Engine**. Always verify the endpoint before touching staging or production environments.
 
-## 12. Quy trình kiểm tra một container gặp lỗi
+## 12. Diagnostic Workflow for a Failing Container
 
-Giả sử ứng dụng web báo HTTP 502 từ reverse proxy trong khi Docker ghi container là `running`. Một trình tự điều tra giúp thu thập bằng chứng mà ít gây tác động:
+Suppose a web app returns HTTP 502 from a reverse proxy while Docker reports the container as `running`. A low-impact investigation sequence gathers evidence safely:
 
 ```mermaid
 flowchart TD
-    A["Xác định Docker context và container ID"] --> B["docker ps / inspect: trạng thái, image, mount, network"]
-    B --> C["docker logs: lỗi ứng dụng và thời điểm"]
-    C --> D{"Có thể chạy lệnh trong container?"}
-    D -->|Có| E["docker exec: tiến trình, config, listener, DNS, file"]
-    D -->|Không| F["docker top / stats / inspect / telemetry"]
-    E --> G["Thử endpoint nội bộ, đối chiếu host và proxy"]
+    A["Verify Docker context and container ID"] --> B["docker ps / inspect: status, image, mounts, network"]
+    B --> C["docker logs: application errors and timestamps"]
+    C --> D{"Can commands run inside container?"}
+    D -->|Yes| E["docker exec: processes, config, listeners, DNS, files"]
+    D -->|No| F["docker top / stats / inspect / telemetry"]
+    E --> G["Test internal endpoint; cross-check host and proxy"]
     F --> G
-    G --> H["Xác định nguyên nhân, sửa cấu hình nguồn và triển khai"]
+    G --> H["Identify root cause, fix source config, and redeploy"]
 ```
 
-Cách áp dụng:
+How to apply it:
 
-1. **Xác nhận đích:** `docker context show`, `docker ps`, container ID và môi trường.
-2. **Xem trạng thái:** `docker inspect` để biết container `running`, exit code, health, cổng publish, network và mounts.
-3. **Đọc log:** `docker logs --timestamps --tail 100 CONTAINER` nếu logging driver hỗ trợ.
-4. **Kiểm tra từ trong container:** `docker exec CONTAINER ...` chạy các lệnh chỉ đọc như `ps`, `id`, `nginx -t`, `cat /etc/resolv.conf`, hoặc công cụ request đến localhost nếu image có.
-5. **Đối chiếu từ bên ngoài:** thử network, route, port publish, reverse proxy, chứng chỉ hoặc dependency theo kiến trúc.
-6. **Khắc phục có kiểm soát:** sửa Dockerfile, Compose, cấu hình hoặc dependency nguồn; tạo lại container khi cần thay đổi image/runtime thay vì chỉ sửa thủ công bằng `exec`.
-7. **Xác minh sau khắc phục:** healthcheck, log, metrics, request thực tế và tài nguyên.
+1. **Confirm target:** `docker context show`, `docker ps`, container ID, and environment.
+2. **Inspect state:** `docker inspect` to verify `running` status, exit code, health, published ports, networks, and mounts.
+3. **Read logs:** `docker logs --timestamps --tail 100 CONTAINER` if supported by the logging driver.
+4. **Inspect from inside:** `docker exec CONTAINER ...` using read-only commands such as `ps`, `id`, `nginx -t`, `cat /etc/resolv.conf`, or a localhost probe if available.
+5. **Cross-check externally:** check networking, routing, port publishing, reverse proxies, certificates, or dependencies according to the architecture.
+6. **Remediate under change control:** fix the Dockerfile, Compose file, config, or upstream dependency; recreate containers when image/runtime changes are needed instead of patching manually via `exec`.
+7. **Verify after fix:** healthchecks, logs, metrics, real requests, and resource usage.
 
-`docker exec` cung cấp một góc nhìn **ngay bên trong container**, nhưng không thay thế quan sát hệ thống từ Engine, host và người dùng cuối.
+`docker exec` gives you a view **directly inside the container**, but it does not replace observing the system from the Engine, host, and end-user perspectives.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge Check
 
-1. `docker exec` khác `docker run` và `docker attach` ở điểm nào?
-2. Vì sao `docker exec CONTAINER sh` có thể thất bại dù container đang chạy bình thường?
-3. `-i`, `-t` và `-it` có ý nghĩa gì? Vì sao không nên luôn dùng `-it` trong CI?
-4. `docker exec --user 0 CONTAINER id` có làm tiến trình chính của container chuyển sang root không?
-5. Tùy chọn `--workdir` và `--env` tác động đến phạm vi nào của container?
-6. Khi chạy `docker exec CONTAINER ps | grep nginx`, `grep` thực thi trên host hay trong container? Làm sao pipe bên trong?
-7. Kết quả request `http://127.0.0.1:80` thành công từ `docker exec` có chứng minh host ngoài truy cập được Nginx không?
-8. `docker exec CONTAINER ls /data` có đủ chứng minh `/data` đang nằm trong named volume không? Cần xem thêm gì?
-9. Vì sao sửa tệp cấu hình bằng `docker exec` có thể mất tác dụng khi container được tạo lại?
-10. Khi image distroless không có shell, bạn có những cách nào để thu thập thông tin khác?
-11. Tại sao cần kiểm tra context/daemon trước lệnh `docker exec` trong môi trường nhiều máy chủ?
-12. Trong Compose, `docker compose exec -T web ...` khác `docker exec` ở cách chọn đối tượng và hành vi TTY thế nào?
-13. Nếu `docker exec CONTAINER true` trả mã `0`, có thể kết luận ứng dụng hoàn toàn khỏe mạnh không?
-14. Một lệnh kiểm tra nặng có thể khiến container đạt giới hạn CPU/bộ nhớ không? Vì sao?
+1. How does `docker exec` differ from `docker run` and `docker attach`?
+2. Why can `docker exec CONTAINER sh` fail even when the container is running normally?
+3. What do `-i`, `-t`, and `-it` mean? Why shouldn't `-it` always be used in CI?
+4. Does `docker exec --user 0 CONTAINER id` switch the container's main process to root?
+5. What scope of the container do `--workdir` and `--env` affect?
+6. In `docker exec CONTAINER ps | grep nginx`, does `grep` execute on the host or inside the container? How do you run the pipe inside?
+7. Does a successful `http://127.0.0.1:80` request via `docker exec` prove that external hosts can reach Nginx?
+8. Is `docker exec CONTAINER ls /data` enough to prove `/data` is backed by a named volume? What else should you check?
+9. Why can editing a config file via `docker exec` be lost when the container is recreated?
+10. When a distroless image has no shell, what other ways can you gather diagnostic information?
+11. Why should you verify the Docker context/daemon before running `docker exec` in a multi-host environment?
+12. In Compose, how does `docker compose exec -T web ...` differ from `docker exec` in target selection and TTY behavior?
+13. If `docker exec CONTAINER true` returns `0`, can you conclude the application is completely healthy?
+14. Can a heavy diagnostic command push a container past its CPU or memory limits? Why?
 
-**Ghi nhớ:** `docker exec` chạy **một tiến trình bổ sung trong container đang chạy** để kiểm tra filesystem, tiến trình, mạng và cấu hình ứng dụng. Hãy chọn đúng Engine/container, biết khi nào cần `-i`/`-t`, dùng `--user`/`--workdir`/`--env` đúng phạm vi, ưu tiên lệnh ít tác động và đối chiếu với `docker inspect`, `docker logs`, metrics cùng kết quả phục vụ thực tế.
+**Key takeaway:** `docker exec` runs **an additional process inside a running container** to inspect the filesystem, processes, network, and application configuration. Select the right Engine/container, know when `-i`/`-t` are appropriate, scope `--user`/`--workdir`/`--env` accurately, favor low-impact commands, and cross-check findings with `docker inspect`, `docker logs`, metrics, and live service behavior.

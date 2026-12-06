@@ -1,42 +1,42 @@
-# Chuyển lỗi nghiệp vụ thành phản hồi hoặc tín hiệu lỗi phù hợp
+# Turning Business Errors into Appropriate Responses or Error Signals
 
-Trong một ứng dụng RSocket, không phải mọi tình huống không thành công đều nên được biểu diễn theo cùng một cách. Một đơn hàng không tồn tại có thể là kết quả nghiệp vụ mà client cần hiển thị; một lỗi cơ sở dữ liệu khiến server không thể xử lý request lại là lỗi thực thi; một kết nối bị đóng thuộc vòng đời transport. Chọn đúng cách biểu diễn giúp client biết khi nào nên hiển thị thông báo, khi nào cần thử lại và khi nào phải kết thúc stream.
+In an RSocket application, not every unsuccessful outcome should be represented in the same way. A non-existent order may be a business result that the client needs to display; a database error preventing the server from processing a request is an execution failure; a closed connection belongs to the transport lifecycle. Choosing the right representation helps the client know when to display a message, when to retry, and when to terminate the stream.
 
-RSocket cung cấp hai cách truyền đạt kết quả quan trọng ở cấp ứng dụng:
+RSocket provides two key ways to communicate outcomes at the application level:
 
-- **Payload kết quả nghiệp vụ**: responder trả về một payload hợp lệ, trong đó nội dung mô tả thành công hoặc một trạng thái nghiệp vụ như `NOT_FOUND`, `CONFLICT` hay `INSUFFICIENT_BALANCE`.
-- **Tín hiệu lỗi RSocket (`ERROR`)**: responder kết thúc tương tác bằng lỗi. Phía requester nhận được tín hiệu lỗi trong `Mono`/`Flux` và stream không tiếp tục phát dữ liệu bình thường.
+- **Business result payload**: the responder returns a valid payload whose content describes success or a business status such as `NOT_FOUND`, `CONFLICT`, or `INSUFFICIENT_BALANCE`.
+- **RSocket error signal (`ERROR`)**: the responder terminates the interaction with an error. The requester receives an error signal in `Mono`/`Flux` and the stream stops emitting normal data.
 
-Hai cách này có ý nghĩa khác nhau. Payload lỗi vẫn là một phản hồi theo hợp đồng dữ liệu của ứng dụng; `ERROR` là tín hiệu kết thúc tương tác. Bài học này tập trung vào cách lựa chọn giữa chúng, cách ánh xạ exception trong Spring và cách giữ cho client có thể xử lý lỗi nhất quán.
+These two approaches have different meanings. An error payload is still a response conforming to the application's data contract; `ERROR` is a signal that terminates the interaction. This lesson focuses on how to choose between them, how to map exceptions in Spring, and how to ensure clients handle errors consistently.
 
-## 1. Phân biệt các tầng lỗi
+## 1. Distinguishing Error Layers
 
-Trước khi quyết định trả payload hay phát tín hiệu lỗi, hãy xác định lỗi xuất hiện ở tầng nào.
+Before deciding whether to return a payload or emit an error signal, determine which layer the error originates from.
 
-| Tầng | Ví dụ | Phạm vi ảnh hưởng | Hướng xử lý |
+| Layer | Examples | Impact scope | Handling approach |
 |---|---|---|---|
-| Transport | TCP reset, WebSocket đóng, timeout mạng | Có thể ảnh hưởng toàn bộ kết nối và nhiều stream | Theo dõi vòng đời kết nối, reconnect và phục hồi nếu phù hợp |
-| Giao thức/thiết lập | SETUP không hợp lệ, MIME type không hỗ trợ, frame sai | Kết nối hoặc stream tùy loại lỗi | Dùng mã lỗi giao thức phù hợp; không biến thành lỗi nghiệp vụ |
-| Ứng dụng | Handler ném exception, dịch vụ phụ thuộc ngừng hoạt động | Thường ảnh hưởng một tương tác; lỗi nghiêm trọng có thể ảnh hưởng kết nối | Phát tín hiệu lỗi hoặc ánh xạ sang hợp đồng lỗi của ứng dụng |
-| Nghiệp vụ | Không tìm thấy đơn hàng, hết hàng, không đủ số dư | Thường chỉ ảnh hưởng thao tác hiện tại | Trả trạng thái nghiệp vụ có mã ổn định nếu đó là kết quả dự kiến |
+| Transport | TCP reset, WebSocket close, network timeout | May affect the entire connection and multiple streams | Monitor connection lifecycle, reconnect and recover if appropriate |
+| Protocol/setup | Invalid SETUP, unsupported MIME type, malformed frame | Connection or stream depending on error type | Use appropriate protocol error code; do not turn into a business error |
+| Application | Handler throws exception, dependent service down | Usually affects one interaction; severe errors may affect the connection | Emit error signal or map to the application error contract |
+| Business | Order not found, out of stock, insufficient balance | Usually affects only the current operation | Return a business status with a stable code if it is an expected outcome |
 
-Ví dụ, `ORDER_NOT_FOUND` không nhất thiết có nghĩa là giao thức RSocket bị lỗi. Client đã gửi đúng request, server đã xử lý và xác định rằng không có đơn hàng tương ứng. Đây có thể là một kết quả nghiệp vụ hợp lệ. Ngược lại, nếu server không thể đọc cơ sở dữ liệu do lỗi hạ tầng, thao tác chưa tạo ra kết quả nghiệp vụ đáng tin cậy; responder nên báo lỗi tương tác.
+For example, `ORDER_NOT_FOUND` does not necessarily mean the RSocket protocol failed. The client sent a valid request, the server processed it, and determined no matching order exists. This can be a valid business outcome. Conversely, if the server cannot read the database due to an infrastructure failure, the operation did not produce a reliable business outcome; the responder should signal an interaction error.
 
-## 2. Khi nào nên trả payload lỗi nghiệp vụ?
+## 2. When to Return a Business Error Payload?
 
-Trả payload khi tình huống không thành công là một nhánh có thể dự đoán trong hợp đồng nghiệp vụ và client cần tiếp tục xử lý như một kết quả bình thường.
+Return a payload when the unsuccessful case is an expected branch in the business contract and the client needs to continue handling it as a normal result.
 
-Ví dụ:
+Examples:
 
-- Tìm kiếm không có kết quả.
-- Người dùng không đủ điều kiện thực hiện thao tác.
-- Đơn hàng đã ở trạng thái không thể hủy.
-- Sản phẩm hết hàng tại thời điểm kiểm tra.
-- Một lệnh bị từ chối do quy tắc nghiệp vụ.
+- Search yields no results.
+- User is ineligible to perform the action.
+- Order is already in a state that cannot be cancelled.
+- Product is out of stock at check time.
+- A command is rejected due to a business rule.
 
-Trong các trường hợp này, client thường cần đọc mã lỗi, hiển thị thông báo phù hợp hoặc đưa ra lựa chọn khác. Một payload có cấu trúc ổn định giúp client không phải phân tích nội dung exception hoặc phụ thuộc vào tên class Java.
+In these cases, the client usually needs to read the error code, display an appropriate message, or offer another choice. A stably structured payload saves the client from parsing exception text or depending on Java class names.
 
-Ví dụ hợp đồng phản hồi:
+Example response contract:
 
 ```java
 public record ApiError(
@@ -59,7 +59,7 @@ public record OrderLookupResponse(
 }
 ```
 
-Client nhận cùng một kiểu payload cho cả hai nhánh:
+The client receives the same payload type for both branches:
 
 ```java
 Mono<OrderLookupResponse> response = requester
@@ -76,65 +76,65 @@ response.subscribe(result -> {
 });
 ```
 
-Ở đây `ORDER_NOT_FOUND` có thể được biểu diễn trong `ApiError.code`. Mã này là mã nghiệp vụ do ứng dụng định nghĩa, không phải mã lỗi frame của RSocket.
+Here `ORDER_NOT_FOUND` can be represented in `ApiError.code`. This code is an application-defined business code, not an RSocket frame error code.
 
-## 3. Khi nào nên phát tín hiệu lỗi RSocket?
+## 3. When to Emit an RSocket Error Signal?
 
-Dùng tín hiệu lỗi khi responder không thể hoàn thành tương tác theo hợp đồng, hoặc khi requester cần nhận biết rằng stream đã thất bại. Một số ví dụ:
+Use an error signal when the responder cannot complete the interaction according to contract, or when the requester needs to know that the stream failed. Some examples:
 
-- Request có cấu trúc không hợp lệ hoặc không thể giải mã.
-- Handler gặp lỗi ngoài dự kiến.
-- Dịch vụ phụ thuộc tạm thời không khả dụng.
-- Một thao tác stream không thể tiếp tục phát dữ liệu.
-- Chính sách của ứng dụng yêu cầu từ chối tương tác thay vì trả kết quả nghiệp vụ.
+- Request has invalid structure or cannot be decoded.
+- Handler encounters an unexpected failure.
+- Dependent service is temporarily unavailable.
+- A stream operation can no longer continue emitting data.
+- Application policy requires rejecting the interaction instead of returning a business result.
 
-Trong RSocket, `ERROR` là tín hiệu kết thúc. Với `request-response`, requester nhận một lỗi thay cho payload kết quả. Với `request-stream` và `request-channel`, lỗi kết thúc tương tác đang chạy; các phần tử đã nhận trước đó không thể được thu hồi. Phía requester thường quan sát lỗi qua `onError` của Reactor.
+In RSocket, `ERROR` is a terminal signal. With `request-response`, the requester receives an error instead of a result payload. With `request-stream` and `request-channel`, the error terminates the active interaction; items received earlier cannot be retracted. The requester typically observes the error via Reactor's `onError`.
 
-Một số mã lỗi chuẩn của RSocket thường gặp:
+Some common standard RSocket error codes:
 
-| Mã | Ý nghĩa khái quát | Ghi chú |
+| Code | General meaning | Notes |
 |---|---|---|
-| `APPLICATION_ERROR` | Lỗi ở tầng ứng dụng | Dùng cho lỗi xử lý request do ứng dụng phát ra |
-| `REJECTED` | Request bị responder từ chối | Có thể dùng khi chính sách hoặc khả năng tiếp nhận không cho phép xử lý |
-| `CANCELED` | Tương tác bị requester hủy | Không nhất thiết là lỗi nghiệp vụ |
-| `INVALID` | Request không hợp lệ | Dùng cho request vi phạm yêu cầu giao thức/tương tác |
-| `REJECTED_SETUP` | Thiết lập kết nối bị từ chối | Xảy ra ở bước SETUP, không phải phản hồi cho một request nghiệp vụ |
-| `CONNECTION_ERROR` | Lỗi ở cấp kết nối | Có thể ảnh hưởng nhiều stream trên kết nối |
+| `APPLICATION_ERROR` | Application-layer error | Used for request-processing errors emitted by the application |
+| `REJECTED` | Request rejected by responder | Can be used when policy or capacity does not allow processing |
+| `CANCELED` | Interaction cancelled by requester | Not necessarily a business error |
+| `INVALID` | Invalid request | Used for requests violating protocol/interaction requirements |
+| `REJECTED_SETUP` | Connection setup rejected | Occurs at the SETUP step, not as a response to a business request |
+| `CONNECTION_ERROR` | Connection-level error | Can affect multiple streams on the connection |
 
-Các mã này mô tả loại lỗi ở tầng giao thức. Ứng dụng vẫn nên có mã nghiệp vụ riêng như `ORDER_NOT_FOUND`, `PAYMENT_DECLINED` hoặc `INVENTORY_UNAVAILABLE` khi trả payload. Không nên tạo một mã RSocket mới cho từng lỗi nghiệp vụ.
+These codes describe error categories at the protocol layer. The application should still have its own business codes such as `ORDER_NOT_FOUND`, `PAYMENT_DECLINED`, or `INVENTORY_UNAVAILABLE` when returning payloads. Do not invent a new RSocket code for each business error.
 
-## 4. Chọn cách biểu diễn theo interaction model
+## 4. Choosing Representation by Interaction Model
 
-Mỗi kiểu tương tác có cách quan sát lỗi khác nhau. Cần xét việc requester có nhận phản hồi hay không và lỗi có thể kết thúc bao nhiêu dữ liệu.
+Each interaction model observes errors differently. Consider whether the requester receives a response and how much data an error would terminate.
 
-| Kiểu tương tác | Payload nghiệp vụ | Tín hiệu lỗi | Lưu ý |
+| Interaction model | Business payload | Error signal | Notes |
 |---|---|---|---|
-| `request-response` | Trả một kết quả thành công hoặc một DTO lỗi | Thay payload bằng lỗi | Dễ biểu diễn cả hai nhánh trong một kiểu response |
-| `request-stream` | Có thể phát các phần tử kết quả, kể cả phần tử mang trạng thái lỗi | Kết thúc toàn bộ stream | Nếu muốn tiếp tục sau lỗi của một phần tử, hãy mã hóa lỗi thành phần tử dữ liệu |
-| `request-channel` | Có thể gửi/nhận các envelope kết quả cho từng thông điệp | Kết thúc tương tác hai chiều đang hoạt động | Một lỗi terminal có thể làm dừng cả luồng vào và luồng ra |
-| `fire-and-forget` | Không có payload xác nhận nghiệp vụ | Không thể dựa vào thao tác gửi để xác nhận handler đã xử lý | Dùng log/metrics hoặc chọn kiểu tương tác có xác nhận nếu cần biết kết quả xử lý |
+| `request-response` | Return a success result or an error DTO | Replaces payload with error | Easy to represent both branches in one response type |
+| `request-stream` | Can emit result items, including items carrying error status | Terminates the entire stream | If you want to continue after one item fails, encode the error as a data item |
+| `request-channel` | Can send/receive result envelopes for individual messages | Terminates the active bidirectional interaction | A terminal error can stop both inbound and outbound flows |
+| `fire-and-forget` | No business acknowledgment payload | Cannot rely on the send operation to confirm handler processed it | Use logs/metrics or choose an interaction model with acknowledgment if processing result is needed |
 
 ### Request-response
 
-Đây là lựa chọn phù hợp khi client cần biết kết quả của một thao tác. Nếu lỗi là một trạng thái nghiệp vụ dự kiến, trả DTO kết quả. Nếu handler không thể thực thi request, phát lỗi để client đi vào nhánh `onError`.
+This is the right choice when the client needs to know the outcome of an operation. If the error is an expected business state, return a result DTO. If the handler cannot execute the request, emit an error so the client enters the `onError` branch.
 
 ### Request-stream
 
-Nếu một stream phát danh sách đơn hàng và gặp lỗi truy vấn giữa chừng, responder có thể kết thúc stream bằng `ERROR`. Client đã nhận các đơn hàng trước thời điểm lỗi vẫn giữ chúng; stream không phát tiếp.
+If a stream emits a list of orders and hits a query error midway, the responder can terminate the stream with `ERROR`. The client still keeps orders received prior to the error; the stream emits no further items.
 
-Nếu mỗi phần tử có thể thất bại độc lập mà stream vẫn phải tiếp tục, hãy phát một kiểu envelope như `StreamItem<OrderView>` có trường `error` cho từng phần tử. Đừng dùng `Flux.error` cho một lỗi đơn lẻ nếu hợp đồng yêu cầu tiếp tục xử lý các phần tử sau.
+If each item can fail independently while the stream must continue, emit an envelope type such as `StreamItem<OrderView>` with an `error` field per item. Do not use `Flux.error` for a single-item failure if the contract requires continuing to process later items.
 
 ### Request-channel
 
-Trong channel, requester gửi một luồng dữ liệu và responder có thể đồng thời phát luồng kết quả. Nếu một lỗi terminal xảy ra, tương tác channel kết thúc. Nếu lỗi chỉ thuộc về một thông điệp đầu vào, hãy cân nhắc gửi một kết quả lỗi cho thông điệp đó rồi tiếp tục nhận các thông điệp tiếp theo.
+In a channel, the requester sends a stream of data and the responder can simultaneously emit a stream of results. If a terminal error occurs, the channel interaction ends. If an error belongs only to one input message, consider sending an error result for that message and continuing to accept subsequent messages.
 
 ### Fire-and-forget
 
-Fire-and-forget không có phản hồi nghiệp vụ. Việc client hoàn tất thao tác gửi không chứng minh handler đã xử lý thành công. Nếu bên gửi cần xác nhận đã lưu hoặc đã xử lý, hãy dùng `request-response` với acknowledgement, hoặc một cơ chế sự kiện có trạng thái theo dõi riêng.
+Fire-and-forget has no business response. Completing the send operation on the client does not prove the handler processed it successfully. If the sender needs confirmation that it was saved or processed, use `request-response` with an acknowledgment, or an event mechanism with separate status tracking.
 
-## 5. Ánh xạ exception thành payload bằng Spring
+## 5. Mapping Exceptions to Payloads with Spring
 
-Spring RSocket hỗ trợ xử lý exception trong controller bằng `@MessageExceptionHandler`. Nếu handler exception trả về một DTO, DTO đó trở thành payload phản hồi theo hợp đồng của ứng dụng. Đây là cách hữu ích khi muốn biến exception nghiệp vụ thành trạng thái có cấu trúc.
+Spring RSocket supports exception handling in controllers via `@MessageExceptionHandler`. If an exception handler returns a DTO, that DTO becomes the response payload per the application contract. This is useful when you want to turn business exceptions into structured statuses.
 
 ```java
 @Controller
@@ -158,19 +158,19 @@ public class OrderController {
     @MessageExceptionHandler(OrderNotFoundException.class)
     public OrderLookupResponse handleNotFound(OrderNotFoundException ex) {
         return OrderLookupResponse.failure(
-            new ApiError("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng", null)
+            new ApiError("ORDER_NOT_FOUND", "Order not found", null)
         );
     }
 }
 ```
 
-`@MessageExceptionHandler` ở đây biến `OrderNotFoundException` thành một payload `OrderLookupResponse` bình thường. Vì vậy, phía client kiểm tra `result.error()`; nó không nhận `onError` chỉ vì đơn hàng không tồn tại.
+`@MessageExceptionHandler` here turns `OrderNotFoundException` into a normal `OrderLookupResponse` payload. Consequently, the client checks `result.error()`; it does not receive `onError` just because the order does not exist.
 
-Nên giữ mã lỗi ổn định qua các phiên bản API. Nội dung `message` có thể được bản địa hóa hoặc thay đổi cho dễ hiểu, còn client nên dựa vào `code` để quyết định hành vi. `correlationId` có thể dùng để liên kết phản hồi với log, nhưng không nên chứa dữ liệu nhạy cảm.
+Keep error codes stable across API versions. `message` text can be localized or changed for clarity, while clients should rely on `code` to drive behavior. `correlationId` can link responses to logs, but should not contain sensitive data.
 
-## 6. Để exception trở thành tín hiệu lỗi
+## 6. Letting Exceptions Become Error Signals
 
-Nếu handler không chuyển exception thành payload, lỗi có thể được truyền qua reactive pipeline và được adapter RSocket chuyển thành tín hiệu lỗi cho requester. Ví dụ, một lỗi hệ thống khiến thao tác không thể hoàn tất:
+If the handler does not convert an exception into a payload, the error can propagate through the reactive pipeline and be converted by the RSocket adapter into an error signal for the requester. For example, a system failure preventing completion of the operation:
 
 ```java
 @MessageMapping("payments.capture")
@@ -183,7 +183,7 @@ public Mono<PaymentReceipt> capture(CapturePaymentRequest request) {
 }
 ```
 
-Không khai báo `@MessageExceptionHandler` để biến `PaymentServiceUnavailableException` thành payload nếu hợp đồng yêu cầu requester nhận lỗi terminal. Ở phía client, xử lý tín hiệu lỗi bằng Reactor:
+Do not declare an `@MessageExceptionHandler` to turn `PaymentServiceUnavailableException` into a payload if the contract requires the requester to receive a terminal error. On the client side, handle the error signal with Reactor:
 
 ```java
 Mono<PaymentReceipt> receipt = requester
@@ -195,7 +195,7 @@ Mono<PaymentReceipt> receipt = requester
     ));
 ```
 
-`doOnError` chỉ quan sát lỗi; nó không biến lỗi thành kết quả thành công. Nếu cần fallback, có thể dùng `onErrorResume`, nhưng chỉ nên xử lý những loại lỗi đã hiểu rõ:
+`doOnError` only observes the error; it does not convert the error into a successful result. If a fallback is needed, `onErrorResume` can be used, but only for well-understood error types:
 
 ```java
 Mono<PaymentReceipt> safeReceipt = receipt.onErrorResume(
@@ -204,16 +204,16 @@ Mono<PaymentReceipt> safeReceipt = receipt.onErrorResume(
 );
 ```
 
-Ví dụ fallback chỉ hợp lý khi `loadPreviouslyConfirmedReceipt()` thực sự cung cấp một kết quả đã được xác nhận trước đó. Không nên biến mọi exception thành một payload rỗng hoặc một giá trị mặc định vì điều đó che giấu lỗi dữ liệu và lỗi vận hành.
+This fallback example only makes sense when `loadPreviouslyConfirmedReceipt()` genuinely provides a previously confirmed result. Do not turn every exception into an empty payload or default value, as that masks data and operational errors.
 
-## 7. Lỗi theo từng phần tử trong stream
+## 7. Per-Item Errors in a Stream
 
-Một `Flux` có thể phát nhiều phần tử rồi kết thúc. Khi publisher phát `onError`, stream chấm dứt và không thể tiếp tục phát các phần tử tiếp theo. Vì vậy, cần phân biệt:
+A `Flux` can emit multiple items and then finish. When a publisher emits `onError`, the stream terminates and cannot continue emitting subsequent items. Therefore, distinguish:
 
-- **Lỗi terminal**: toàn bộ thao tác không thể tiếp tục; dùng tín hiệu lỗi RSocket.
-- **Lỗi của một phần tử**: phần tử đó không xử lý được nhưng các phần tử khác vẫn có thể xử lý; biểu diễn lỗi thành dữ liệu trong stream.
+- **Terminal error**: the entire operation cannot continue; use an RSocket error signal.
+- **Per-item error**: that item cannot be processed, but other items can still be processed; represent the error as data inside the stream.
 
-Ví dụ envelope cho stream:
+Example envelope for a stream:
 
 ```java
 public record StreamResult<T>(
@@ -230,35 +230,35 @@ public record StreamResult<T>(
 }
 ```
 
-Responder xử lý từng phần tử độc lập:
+Responder processes each item independently:
 
 ```java
 public Flux<StreamResult<OrderView>> exportOrders(Flux<OrderId> ids) {
     return ids.flatMap(id -> orderService.findById(id.value())
         .map(StreamResult::success)
         .switchIfEmpty(Mono.just(StreamResult.failure(
-            new ApiError("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng", null)
+            new ApiError("ORDER_NOT_FOUND", "Order not found", null)
         )))
         .onErrorResume(error -> Mono.just(StreamResult.failure(
-            new ApiError("ORDER_READ_FAILED", "Không thể đọc đơn hàng", null)
+            new ApiError("ORDER_READ_FAILED", "Cannot read order", null)
         )))
     );
 }
 ```
 
-Trong ví dụ này, lỗi truy vấn của một ID được chuyển thành phần tử lỗi để stream vẫn có thể xử lý ID tiếp theo. Nếu chính kết nối cơ sở dữ liệu bị hỏng đến mức không thể tiếp tục bất kỳ phần tử nào, ứng dụng có thể chọn phát lỗi terminal thay vì phát nhiều kết quả lỗi giống nhau.
+In this example, a lookup failure for one ID is converted into an error item so the stream can still process the next ID. If the database connection itself breaks to the point that no items can proceed, the application can choose to emit a terminal error instead of emitting many identical error results.
 
-## 8. Fire-and-forget và yêu cầu xác nhận
+## 8. Fire-and-Forget and Acknowledgment Requirements
 
-Với fire-and-forget, client gửi một payload mà không chờ phản hồi nghiệp vụ. Vì vậy, không thể dùng `onError` của request-response để nhận lỗi xử lý ở phía responder. Những việc sau có thể giúp vận hành an toàn hơn:
+With fire-and-forget, the client sends a payload without waiting for a business response. Therefore, you cannot use `onError` of request-response to receive responder-side processing errors. The following practices make operations safer:
 
-- Gắn event ID duy nhất để truy vết sự kiện.
-- Ghi log và metric ở phía responder khi xử lý thành công hoặc thất bại.
-- Đưa sự kiện vào hàng đợi bền vững trước khi xác nhận theo hợp đồng của hệ thống.
-- Dùng cơ chế retry có giới hạn ở producer nếu tầng gửi có thể phát hiện lỗi truyền tải.
-- Thiết kế consumer idempotent để xử lý an toàn khi một event được gửi lại.
+- Attach a unique event ID to trace the event.
+- Record logs and metrics on the responder side on processing success or failure.
+- Put events into a durable queue before acknowledging per the system contract.
+- Use bounded retries on the producer if the sending layer can detect transport errors.
+- Design idempotent consumers to safely handle redelivered events.
 
-Nếu client cần biết sự kiện đã được chấp nhận hoặc xử lý, hãy dùng `request-response`:
+If the client needs to know the event was accepted or processed, use `request-response`:
 
 ```java
 Mono<EventAck> acknowledgement = requester
@@ -267,33 +267,33 @@ Mono<EventAck> acknowledgement = requester
     .retrieveMono(EventAck.class);
 ```
 
-Một `EventAck` nên nói rõ ý nghĩa xác nhận, ví dụ `ACCEPTED` nghĩa là đã tiếp nhận bền vững hay `PROCESSED` nghĩa là xử lý nghiệp vụ đã hoàn tất. Hai trạng thái này không giống nhau.
+An `EventAck` should make the acknowledgment meaning clear, for instance `ACCEPTED` meaning durably persisted versus `PROCESSED` meaning business processing completed. Those two states are not the same.
 
-## 9. Mã lỗi, thông điệp và thông tin nhạy cảm
+## 9. Error Codes, Messages, and Sensitive Information
 
-Hợp đồng lỗi nên tách ba trường:
+An error contract should separate three fields:
 
-| Trường | Vai trò | Ví dụ |
+| Field | Role | Example |
 |---|---|---|
-| `code` | Mã máy đọc, ổn định qua các phiên bản | `INSUFFICIENT_BALANCE` |
-| `message` | Thông báo dành cho người dùng hoặc log đã làm sạch | `Số dư không đủ để thực hiện giao dịch` |
-| `correlationId` | Liên kết phản hồi với log/tracing | `req-7f2a...` |
+| `code` | Machine-readable code, stable across versions | `INSUFFICIENT_BALANCE` |
+| `message` | Sanitized message for users or logs | `Insufficient balance to execute transaction` |
+| `correlationId` | Links response to logs/tracing | `req-7f2a...` |
 
-Không gửi stack trace, câu lệnh SQL, tên bảng, token, secret hoặc thông tin nội bộ của dịch vụ phụ thuộc cho client. Phía server nên ghi chi tiết exception cùng correlation ID vào log bảo mật; payload hoặc tín hiệu lỗi chỉ chứa thông tin cần thiết cho caller.
+Do not send stack traces, SQL statements, table names, tokens, secrets, or internal details of dependent services to the client. The server should write exception details along with the correlation ID to secured logs; the payload or error signal should contain only information needed by the caller.
 
-Không dùng nội dung exception làm mã lỗi. Câu chữ có thể thay đổi theo thư viện, ngôn ngữ hoặc phiên bản triển khai. Hãy ánh xạ exception nội bộ sang mã ổn định của ứng dụng tại ranh giới API.
+Do not use exception message text as an error code. Wording can change across libraries, languages, or deployment versions. Map internal exceptions to stable application codes at the API boundary.
 
-## 10. Retry, timeout và cancellation
+## 10. Retries, Timeouts, and Cancellation
 
-Không phải lỗi nào cũng nên retry. Một số nguyên tắc:
+Not every error should be retried. Some principles:
 
-- Chỉ retry lỗi tạm thời như timeout hoặc dịch vụ phụ thuộc tạm ngừng, với số lần giới hạn và exponential backoff có jitter.
-- Chỉ retry thao tác không gây tác dụng phụ lặp lại, hoặc thao tác có idempotency key và cơ chế chống xử lý trùng.
-- Không retry lỗi xác thực, phân quyền, validation hoặc quy tắc nghiệp vụ không thay đổi.
-- Với request đã gửi nhưng client bị timeout, kết quả có thể đã được server thực hiện. Trước khi gửi lại lệnh ghi, hãy kiểm tra trạng thái hoặc dùng idempotency key.
-- Cancellation là việc requester không còn cần kết quả hoặc đã hủy subscription; không nên tự động ghi nhận nó như lỗi nghiệp vụ của server.
+- Only retry transient errors such as timeouts or temporary dependency unavailability, with a bounded attempt count and exponential backoff with jitter.
+- Only retry operations without repeated side effects, or operations with an idempotency key and deduplication protection.
+- Do not retry authentication, authorization, validation, or unchanged business rule errors.
+- For requests already sent where the client timed out, the outcome may have already been executed by the server. Before resending a write command, check status or use an idempotency key.
+- Cancellation means the requester no longer needs the result or cancelled the subscription; do not automatically record it as a server business error.
 
-Ví dụ retry có giới hạn cho một thao tác đọc có thể lặp an toàn:
+Example of bounded retry for a safely repeatable read operation:
 
 ```java
 Mono<OrderView> order = requester.route("orders.find")
@@ -303,48 +303,48 @@ Mono<OrderView> order = requester.route("orders.find")
         .filter(this::isTransientTransportFailure));
 ```
 
-`isTransientTransportFailure` cần phân loại lỗi cụ thể theo ứng dụng. Không retry mọi exception và không áp dụng ví dụ này cho thao tác thanh toán hoặc ghi dữ liệu nếu chưa có bảo vệ idempotency.
+`isTransientTransportFailure` needs to classify errors specifically for the application. Do not retry every exception, and do not apply this example to payment or write operations without idempotency protection.
 
-## 11. Cách kiểm tra luồng lỗi
+## 11. How to Inspect Error Flows
 
-Khi debug, hãy theo dõi từ nơi phát sinh lỗi đến nơi quan sát:
+When debugging, trace from where the error originates to where it is observed:
 
-1. Xác định lỗi bắt đầu ở transport, giao thức, handler hay quy tắc nghiệp vụ.
-2. Xác định contract yêu cầu một payload kết quả hay một tín hiệu lỗi terminal.
-3. Kiểm tra exception có bị `@MessageExceptionHandler`, `onErrorResume` hoặc một lớp adapter chuyển thành payload khác hay không.
-4. Kiểm tra requester đang xử lý kết quả bằng callback thành công hay `onError`.
-5. Với stream, xác định lỗi thuộc về một phần tử hay toàn bộ stream.
-6. Dùng correlation ID để ghép log client, server và dịch vụ phụ thuộc.
+1. Identify whether the error started in transport, protocol, handler, or business rules.
+2. Check whether the contract requires a result payload or a terminal error signal.
+3. Check whether the exception is converted into another payload by `@MessageExceptionHandler`, `onErrorResume`, or an adapter layer.
+4. Check whether the requester handles the result via the success callback or `onError`.
+5. For streams, determine whether the error belongs to a single item or the entire stream.
+6. Use the correlation ID to correlate client, server, and dependent service logs.
 
-Một sơ đồ quyết định đơn giản:
+A simple decision diagram:
 
 ```mermaid
 flowchart TD
-    A[Phát sinh tình huống không thành công] --> B{Lỗi thuộc tầng nào?}
-    B -->|Transport / protocol| C[Xử lý lỗi kết nối hoặc giao thức]
-    B -->|Ứng dụng / thực thi| D{Tương tác còn có thể hoàn tất?}
-    B -->|Nghiệp vụ dự kiến| E{Client cần nhận như kết quả bình thường?}
-    E -->|Có| F[Trả payload có mã lỗi nghiệp vụ]
-    E -->|Không| G[Phát tín hiệu lỗi theo contract]
-    D -->|Không| G
-    D -->|Có, lỗi từng phần tử| H[Phát envelope kết quả/lỗi cho phần tử]
-    C --> I[Quan sát, phân loại và phục hồi phù hợp]
-    F --> J[Client xử lý payload]
-    G --> K[Client nhận onError / stream kết thúc]
-    H --> L[Client xử lý từng phần tử]
+    A[Unsuccessful situation occurs] --> B{Which layer does the error belong to?}
+    B -->|Transport / protocol| C[Handle connection or protocol error]
+    B -->|Application / execution| D{Can interaction still complete?}
+    B -->|Expected business outcome| E{Does client need it as a normal result?}
+    E -->|Yes| F[Return payload with business error code]
+    E -->|No| G[Emit error signal per contract]
+    D -->|No| G
+    D -->|Yes, per-item error| H[Emit result/error envelope for the item]
+    C --> I[Observe, classify, and recover appropriately]
+    F --> J[Client processes payload]
+    G --> K[Client receives onError / stream terminates]
+    H --> L[Client processes individual items]
 ```
 
-## 12. Checklist thiết kế lỗi
+## 12. Error Design Checklist
 
-- [ ] Phân biệt lỗi transport, giao thức, ứng dụng và nghiệp vụ.
-- [ ] Mỗi tình huống có quy ước rõ: payload lỗi hay RSocket `ERROR`.
-- [ ] Payload lỗi có mã ổn định, thông điệp an toàn và correlation ID khi cần.
-- [ ] Không để lộ stack trace, secret hoặc chi tiết nội bộ cho client.
-- [ ] `@MessageExceptionHandler` chỉ chuyển exception thành payload khi đó là hợp đồng mong muốn.
-- [ ] Client có xử lý `onError` và không biến mọi lỗi thành thành công giả.
-- [ ] Với stream/channel, phân biệt lỗi terminal và lỗi của từng phần tử.
-- [ ] Với fire-and-forget, không giả định thao tác gửi đồng nghĩa xử lý thành công.
-- [ ] Retry có giới hạn, có phân loại lỗi và bảo vệ idempotency cho thao tác ghi.
-- [ ] Cancellation và lỗi kết nối được quan sát riêng trong log/metrics.
+- [ ] Distinguish transport, protocol, application, and business errors.
+- [ ] Each scenario has a clear convention: error payload or RSocket `ERROR`.
+- [ ] Error payload has a stable code, safe message, and correlation ID when needed.
+- [ ] Do not expose stack traces, secrets, or internal details to clients.
+- [ ] `@MessageExceptionHandler` converts exceptions to payloads only when that is the desired contract.
+- [ ] Client handles `onError` and does not turn every error into a false success.
+- [ ] For stream/channel, distinguish terminal errors from per-item errors.
+- [ ] For fire-and-forget, do not assume sending means processing succeeded.
+- [ ] Retries are bounded, classify errors, and protect write operations with idempotency.
+- [ ] Cancellation and connection errors are observed separately in logs/metrics.
 
-Chọn đúng giữa payload nghiệp vụ và tín hiệu lỗi giúp client hiểu chính xác kết quả của từng tương tác. Payload lỗi phù hợp với nhánh nghiệp vụ dự kiến mà caller cần xử lý như dữ liệu; RSocket `ERROR` phù hợp khi tương tác không thể hoàn tất và phải kết thúc. Với stream và channel, quyết định này còn xác định dữ liệu có thể tiếp tục được phát hay toàn bộ tương tác phải dừng.
+Choosing properly between a business payload and an error signal helps clients understand the exact outcome of each interaction. An error payload fits expected business branches that the caller needs to handle as data; RSocket `ERROR` fits when the interaction cannot complete and must terminate. For streams and channels, this decision also determines whether data can continue flowing or the entire interaction must stop.

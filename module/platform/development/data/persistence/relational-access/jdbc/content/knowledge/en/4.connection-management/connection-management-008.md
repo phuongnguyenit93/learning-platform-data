@@ -1,23 +1,23 @@
-# Quản lý trạng thái phiên khi tái sử dụng kết nối
+# Managing Session State When Reusing Connections
 
-Trong **JDBC (Java Database Connectivity)**, ứng dụng Java kết nối với cơ sở dữ liệu quan hệ thông qua đối tượng `Connection`. Ở ứng dụng nhỏ, mỗi thao tác có thể tự mở rồi đóng kết nối vật lý. Trong dịch vụ web hoặc hệ thống có nhiều yêu cầu đồng thời, việc tạo kết nối liên tục rất tốn chi phí, nên ứng dụng thường dùng **connection pool** để tái sử dụng chúng.
+In **JDBC (Java Database Connectivity)**, a Java application connects to a relational database through a `Connection` object. In small programs, each operation may open and close its own physical connection. In web services or systems with many concurrent requests, repeatedly establishing connections is expensive, so applications typically use a **connection pool** to reuse them.
 
-Tái sử dụng kết nối giúp giảm thời gian tạo phiên DBMS, nhưng đặt ra một yêu cầu quan trọng: **một yêu cầu không được thừa hưởng trạng thái phiên ngoài ý muốn từ yêu cầu trước**. Nếu phiên còn transaction chưa hoàn tất, chế độ `autoCommit=false`, schema cũ, biến phiên xác định tenant, khóa phiên hoặc bảng tạm, thao tác tiếp theo có thể đọc/sửa sai dữ liệu, bị chặn hoặc hành xử khác thường.
+Reusing connections reduces DBMS session-creation overhead, but introduces a critical requirement: **one request must never inherit unintended session state from a previous request**. If a session retains an unfinished transaction, `autoCommit=false`, an old schema, a tenant-identifying session variable, a session lock, or a temporary table, subsequent operations can read or modify the wrong data, block, or behave unexpectedly.
 
-Bài thuộc chương **Quản lý kết nối** này giải thích trạng thái phiên gồm những gì, connection pool xử lý đến đâu, và cách thiết kế ranh giới mượn–trả kết nối an toàn trong JDBC.
+This lesson in the **Connection Management** chapter explains what session state includes, how far a connection pool goes in handling it, and how to design safe borrow–return boundaries in JDBC.
 
-## 1. Phân biệt `Connection`, phiên DBMS và connection pool
+## 1. Distinguishing `Connection`, DBMS Session, and Connection Pool
 
-Một lần gọi `dataSource.getConnection()` thường trả về một đối tượng `Connection` để ứng dụng sử dụng. Với pool, đối tượng nhận được có thể là **proxy kết nối logic** đại diện cho một kết nối vật lý đang có sẵn.
+A call to `dataSource.getConnection()` usually returns a `Connection` object for the application to use. With a pool, the returned object may be a **logical connection proxy** backed by an existing physical connection.
 
-| Thành phần | Ý nghĩa | Vòng đời thường gặp |
+| Component | Meaning | Typical Lifespan |
 | --- | --- | --- |
-| **JDBC `Connection`** | Giao diện Java để thực thi SQL, điều khiển transaction và các thuộc tính của kết nối | Một đơn vị công việc hoặc request |
-| **Kết nối vật lý** | Kênh giao tiếp thực sự giữa driver và DBMS | Tồn tại qua nhiều lượt mượn của pool |
-| **Phiên DBMS (session)** | Ngữ cảnh phía DBMS gắn với kết nối, có thể giữ biến phiên, role, cấu hình và tài nguyên | Thường tồn tại cùng kết nối vật lý, tùy DBMS/kiến trúc |
-| **Connection pool** | Quản lý tập kết nối, cho mượn và thu hồi để tái sử dụng | Suốt vòng đời ứng dụng hoặc `DataSource` |
+| **JDBC `Connection`** | Java interface for executing SQL, controlling transactions, and managing connection properties | One unit of work or request |
+| **Physical connection** | Actual communication channel between driver and DBMS | Spans multiple pool borrows |
+| **DBMS session** | Server-side context tied to a connection; can hold session variables, roles, settings, and resources | Usually lives with the physical connection, depending on DBMS/architecture |
+| **Connection pool** | Manages a collection of connections, lending and reclaiming them for reuse | Lifetime of the application or `DataSource` |
 
-Một pool có thể cho các request sử dụng lần lượt cùng một phiên:
+A pool can let requests sequentially share the same session:
 
 ~~~mermaid
 sequenceDiagram
@@ -26,118 +26,118 @@ sequenceDiagram
     participant DB as DBMS session S1
     participant B as Request B
     A->>Pool: getConnection()
-    Pool-->>A: JDBC Connection logic C1
-    A->>DB: SQL và thay đổi trạng thái phiên
+    Pool-->>A: Logical JDBC Connection C1
+    A->>DB: SQL and session state changes
     A->>Pool: C1.close()
-    Note over Pool,DB: Pool trả lại S1 sau khi xử lý reset theo hợp đồng
+    Note over Pool,DB: Pool returns S1 after reset handling per contract
     B->>Pool: getConnection()
-    Pool-->>B: JDBC Connection logic C2
-    B->>DB: SQL trên session S1 được tái sử dụng
+    Pool-->>B: Logical JDBC Connection C2
+    B->>DB: SQL on reused session S1
 ~~~
 
-Điều này giải thích tại sao gọi `Connection.close()` là bắt buộc ngay cả với pool: thông thường lời gọi ấy **trả kết nối về pool**, không nhất thiết đóng socket vật lý. Nếu không đóng, pool dần hết kết nối để cấp phát; nếu trả về khi trạng thái chưa được xử lý, yêu cầu khác có thể bị ảnh hưởng.
+This explains why calling `Connection.close()` is mandatory even with a pool: normally that call **returns the connection to the pool**, rather than necessarily closing the physical socket. Without closing, the pool gradually runs out of allocatable connections; if returned with unhandled state, other requests can be affected.
 
-> **Nguyên tắc:** hãy xem mỗi lượt mượn `Connection` là một lần sử dụng tạm thời một tài nguyên có trạng thái. Đơn vị công việc phải kết thúc transaction và dọn những thay đổi phiên mà nó tạo ra trước khi kết nối được tái sử dụng.
+> **Rule:** Treat every borrow of a `Connection` as temporary use of a stateful resource. The unit of work must finish its transaction and clean up session changes it made before the connection is reused.
 
-## 2. “Trạng thái phiên” gồm những gì?
+## 2. What Does "Session State" Include?
 
-Không có một API JDBC duy nhất có thể đọc hoặc đặt lại toàn bộ trạng thái của mọi DBMS. Có thể chia các loại trạng thái thành hai nhóm chính.
+There is no single JDBC API capable of reading or resetting every piece of state across all DBMSs. State can be grouped into two main categories.
 
-### 2.1. Thuộc tính có API trên `Connection`
+### 2.1. Properties With APIs on `Connection`
 
-| Trạng thái | API đọc / ghi thường gặp | Tác động nếu bị giữ lại |
+| State | Common Read / Write API | Impact If Retained |
 | --- | --- | --- |
-| **Auto-commit** | `getAutoCommit()` / `setAutoCommit(boolean)` | Thao tác mới có thể vô tình tham gia transaction hoặc không được commit |
-| **Read-only** | `isReadOnly()` / `setReadOnly(boolean)` | Truy vấn ghi có thể bị từ chối hoặc hệ thống định tuyến khác tùy driver/DB |
-| **Transaction isolation** | `getTransactionIsolation()` / `setTransactionIsolation(int)` | Thao tác khác có độ cô lập ngoài dự kiến; có thể ảnh hưởng khóa và tính nhất quán |
-| **Catalog** | `getCatalog()` / `setCatalog(String)` | SQL không ghi rõ catalog có thể trỏ sai ngữ cảnh |
-| **Schema** | `getSchema()` / `setSchema(String)` | Tên bảng không ghi schema có thể ánh xạ sang nơi khác |
-| **Holdability** | `getHoldability()` / `setHoldability(int)` | Hành vi cursor qua commit có thể khác |
-| **Network timeout** | `getNetworkTimeout()` / `setNetworkTimeout(Executor,int)` | Request khác bị timeout quá ngắn hoặc chờ quá lâu |
-| **Client info** | `getClientInfo()` / `setClientInfo(...)` | Thông tin chẩn đoán/ứng dụng cũ có thể còn trong phiên |
+| **Auto-commit** | `getAutoCommit()` / `setAutoCommit(boolean)` | New operations may unintentionally join a transaction or fail to commit |
+| **Read-only** | `isReadOnly()` / `setReadOnly(boolean)` | Write queries may be rejected or routed differently depending on driver/DB |
+| **Transaction isolation** | `getTransactionIsolation()` / `setTransactionIsolation(int)` | Other operations receive unexpected isolation; affects locks and consistency |
+| **Catalog** | `getCatalog()` / `setCatalog(String)` | Catalog-unqualified SQL may target the wrong context |
+| **Schema** | `getSchema()` / `setSchema(String)` | Schema-unqualified table names may resolve elsewhere |
+| **Holdability** | `getHoldability()` / `setHoldability(int)` | Cursor behavior across commits may differ |
+| **Network timeout** | `getNetworkTimeout()` / `setNetworkTimeout(Executor,int)` | Another request gets too short a timeout or waits too long |
+| **Client info** | `getClientInfo()` / `setClientInfo(...)` | Old diagnostic/application metadata remains on the session |
 
-Mức hỗ trợ các thuộc tính phụ thuộc driver, JDBC version và DBMS. Một số phương thức có thể ném `SQLFeatureNotSupportedException`; `setReadOnly(true)` ở nhiều hệ thống chỉ là **gợi ý** tối ưu hoặc cấu hình ở phiên, không phải cơ chế phân quyền đủ mạnh. Không mặc định mọi driver đều reset tất cả các thuộc tính trên.
+Support for these properties depends on the driver, JDBC version, and DBMS. Some methods may throw `SQLFeatureNotSupportedException`; `setReadOnly(true)` on many systems is only an optimization **hint** or session setting, not a strong authorization mechanism. Do not assume every driver resets all of these properties.
 
-### 2.2. Trạng thái do lệnh SQL và DBMS tạo ra
+### 2.2. State Created by SQL Statements and the DBMS
 
-Ngoài API của `Connection`, hệ quản trị có thể duy trì trạng thái qua câu lệnh SQL hoặc hành động khác:
+Beyond `Connection` APIs, the DBMS may maintain state created via SQL statements or other actions:
 
-- **Session variables / session parameters**, chẳng hạn múi giờ, định dạng ngày, timeout hoặc biến ngữ cảnh ứng dụng.
-- **Role / authorization context** được thay đổi trong phiên, nếu DBMS hỗ trợ.
-- **Default schema / search path** được đặt bằng SQL.
-- **Temporary tables**, cursor hoặc đối tượng tạm có vòng đời liên quan đến phiên.
-- **Session-level advisory locks** hoặc loại khóa do ứng dụng giữ tường minh.
-- **Prepared statement phía DBMS** hoặc tài nguyên phiên khác do driver/ứng dụng tạo và quản lý.
-- **Trạng thái transaction đang hoạt động**, bao gồm khóa, thao tác chưa commit và trạng thái transaction bị lỗi.
+- **Session variables / session parameters**, such as time zone, date format, timeouts, or application context variables.
+- **Role / authorization context** changed mid-session, if supported by the DBMS.
+- **Default schema / search path** set via SQL.
+- **Temporary tables**, cursors, or temporary objects with session-scoped lifecycles.
+- **Session-level advisory locks** or explicit application-held locks.
+- **DBMS-side prepared statements** or other session resources created and managed by the driver/application.
+- **Active transaction state**, including locks, uncommitted work, and aborted transaction state.
 
-Một pool có thể biết khi bạn gọi `connection.setReadOnly(true)` và đặt lại thuộc tính đó lúc trả về. Nhưng nếu ứng dụng chạy câu SQL thay đổi biến phiên, pool **không nhất thiết biết** trạng thái mới. Hợp đồng reset phải được xác định theo cả **pool lẫn DBMS**.
+A pool may notice when you call `connection.setReadOnly(true)` and reset it upon return. However, if the application runs an SQL command altering a session variable, the pool **does not necessarily know** about the new state. The reset contract must be defined with both **the pool and the DBMS** in mind.
 
-## 3. Điều gì xảy ra khi phiên bị “rò rỉ” trạng thái?
+## 3. What Happens When Session State "Leaks"?
 
-Giả sử một pool chỉ có một kết nối vật lý đang được hai request mượn lần lượt.
+Suppose a pool has only one physical connection borrowed sequentially by two requests:
 
 ~~~text
 Request A:
-  mượn connection
-  thay đổi schema mặc định thành tenant_a
+  borrows connection
+  changes default schema to tenant_a
   SELECT ... FROM orders
-  trả connection về pool
+  returns connection to pool
 
 Request B:
-  mượn lại chính connection đó
+  borrows the same connection
   SELECT ... FROM orders
-  -> có thể đọc tenant_a nếu schema cũ vẫn còn
+  -> may read tenant_a if old schema remains
 ~~~
 
-Tình huống này đặc biệt nguy hiểm nếu hệ thống đa tenant dùng session state để hỗ trợ cô lập dữ liệu. **Không được xem schema hay biến phiên còn sót là bằng chứng tenant đã được xác thực.** Mỗi request phải được xác thực/phân quyền độc lập và thiết lập ngữ cảnh hợp lệ trước thao tác; hệ thống DB cũng phải có ràng buộc quyền tương ứng.
+This scenario is especially dangerous if a multi-tenant system uses session state to assist data isolation. **Never treat leftover schema or session variables as proof that a tenant was authenticated.** Every request must be independently authenticated/authorized and establish valid context before operations; the DB system must also enforce matching permission boundaries.
 
-Một ví dụ khác về transaction:
+Another example involving transactions:
 
 ~~~text
 Request A:
   setAutoCommit(false)
   UPDATE account SET ...
-  không commit/rollback
-  trả connection
+  neither commits nor rolls back
+  returns connection
 
 Request B:
-  mượn connection cùng phiên
-  SELECT ... hoặc UPDATE ...
-  -> có thể thấy transaction cũ, giữ khóa hoặc hành vi auto-commit sai
+  borrows connection on same session
+  SELECT ... or UPDATE ...
+  -> may see old transaction, held locks, or wrong auto-commit behavior
 ~~~
 
-Pool triển khai tốt thường cố gắng rollback transaction chưa hoàn tất và đặt lại các thuộc tính JDBC đã biết trước khi cho mượn tiếp. Tuy nhiên, **không nên dựa vào việc pool sẽ luôn sửa mọi sai sót**, nhất là khi thay đổi trạng thái bằng SQL riêng của DBMS, khi kết nối không hợp lệ hoặc khi dùng pool/proxy cấu hình đặc biệt.
+Well-implemented pools usually attempt to roll back unfinished transactions and reset known JDBC properties before lending again. However, **do not rely on the pool to fix every mistake**, especially when state was altered via DBMS-specific SQL, when the connection is invalid, or when using custom pool/proxy setups.
 
-## 4. Các ranh giới cần quản lý khi mượn và trả kết nối
+## 4. Boundaries to Manage When Borrowing and Returning Connections
 
-Một cách nghĩ thực tế là chia mỗi lượt sử dụng thành bốn giai đoạn:
+A practical mental model splits each usage into four phases:
 
 ~~~mermaid
 flowchart LR
-    A["Borrow: lấy Connection từ DataSource"] --> B["Setup: áp dụng cấu hình/transaction cần thiết"]
-    B --> C["Work: bind SQL, thực thi, đọc kết quả"]
-    C --> D["Finish: commit hoặc rollback; đóng ResultSet/Statement"]
-    D --> E["Cleanup: reset trạng thái riêng; close() trả pool"]
+    A["Borrow: get Connection from DataSource"] --> B["Setup: apply needed config/transaction"]
+    B --> C["Work: bind SQL, execute, read results"]
+    C --> D["Finish: commit or rollback; close ResultSet/Statement"]
+    D --> E["Cleanup: reset custom state; close() returns to pool"]
 ~~~
 
-Ở ranh giới này, cần thực hiện những việc sau:
+At these boundaries, carry out the following:
 
-1. **Xác lập giả định đầu vào.** Ví dụ, pool được cấu hình `autoCommit=true` và isolation mặc định; hoặc framework quản lý transaction thay ứng dụng. Mỗi mô hình phải có hợp đồng rõ.
-2. **Thay đổi thuộc tính trước khi chạy công việc.** Chẳng hạn cấu hình read-only/isolation nên được thực hiện trước khi transaction bắt đầu nếu driver yêu cầu.
-3. **Kết thúc transaction chủ động.** Commit khi thành công; rollback khi thất bại. Đừng dựa vào `close()` như một thao tác commit/rollback nghiệp vụ.
-4. **Đóng `ResultSet` và `Statement`.** Cursor và statement có thể giữ tài nguyên DBMS dù connection còn tồn tại.
-5. **Khôi phục trạng thái do đơn vị công việc thay đổi.** Gồm thuộc tính JDBC và câu SQL session state nếu pool không đảm bảo việc này.
-6. **Trả hoặc loại bỏ kết nối.** Kết nối hợp lệ được trả về pool; kết nối có trạng thái không xác định hoặc lỗi mạng nghiêm trọng cần được xử lý theo cơ chế hủy/invalidate của pool.
+1. **Establish entry assumptions.** For example, the pool is configured with `autoCommit=true` and default isolation; or a framework manages transactions for the application. Each model needs an explicit contract.
+2. **Modify properties before executing work.** For instance, read-only/isolation settings should be applied before a transaction starts if required by the driver.
+3. **End transactions explicitly.** Commit on success; rollback on failure. Do not rely on `close()` as a business commit/rollback mechanism.
+4. **Close `ResultSet` and `Statement`.** Cursors and statements can hold DBMS resources even while the connection stays alive.
+5. **Restore state modified by the unit of work.** This includes JDBC properties and SQL session state if the pool does not guarantee resetting them.
+6. **Return or discard the connection.** Valid connections return to the pool; connections with indeterminate state or severe network errors must go through the pool's discard/invalidation mechanism.
 
-Không dùng một `Connection` đang mượn đồng thời cho nhiều request/thread trừ khi driver và mô hình đồng bộ có hợp đồng rõ ràng. Connection và transaction thường nên thuộc về một đơn vị công việc tại một thời điểm.
+Never use one borrowed `Connection` concurrently across multiple requests/threads unless the driver and concurrency model have an explicit contract for it. Connections and transactions should normally belong to one unit of work at a time.
 
-## 5. Transaction là trạng thái cần xử lý trước tiên
+## 5. Transactions Are the First State to Handle
 
-`autoCommit=true` thường là trạng thái mặc định của `Connection` mới theo JDBC. Khi `autoCommit=false`, nhiều câu SQL có thể cùng tham gia một transaction cho tới khi ứng dụng gọi `commit()` hoặc `rollback()`. Nếu trả kết nối về pool khi transaction chưa kết thúc, thay đổi chưa commit và khóa có thể ảnh hưởng request sau.
+`autoCommit=true` is normally the default state of a new `Connection` in JDBC. When `autoCommit=false`, multiple SQL statements participate in one transaction until the application calls `commit()` or `rollback()`. Returning a connection to the pool with an unfinished transaction lets uncommitted changes and locks affect subsequent requests.
 
-### Ví dụ an toàn: transaction trong phạm vi mượn kết nối
+### Safe Example: Transaction Within the Connection-Borrow Scope
 
-Đoạn mã dưới đây giả định `DataSource`/pool được cấu hình để cho mượn kết nối ở `autoCommit=true`, đặt lại thuộc tính JDBC khi trả về và loại bỏ kết nối không còn sử dụng an toàn. Ứng dụng chủ động commit/rollback; không dùng `close()` thay cho một trong hai thao tác.
+The snippet below assumes the `DataSource`/pool is configured to lend connections in `autoCommit=true`, resets JDBC properties on return, and discards connections no longer safe to use. The application explicitly calls commit/rollback; it does not use `close()` in place of either.
 
 ~~~java
 import java.math.BigDecimal;
@@ -156,13 +156,13 @@ public class AccountRepository {
     public void deduct(long accountId, BigDecimal amount)
             throws SQLException {
         if (amount == null || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Số tiền phải dương");
+            throw new IllegalArgumentException("Amount must be positive");
         }
 
         try (Connection connection = dataSource.getConnection()) {
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "Pool không cung cấp trạng thái autoCommit mong đợi");
+                        "Pool did not provide expected autoCommit state");
             }
 
             connection.setAutoCommit(false);
@@ -179,7 +179,7 @@ public class AccountRepository {
                     ps.setBigDecimal(3, amount);
                     if (ps.executeUpdate() != 1) {
                         throw new SQLException(
-                                "Không tìm thấy tài khoản hoặc không đủ tiền");
+                                "Account not found or insufficient balance");
                     }
                 }
 
@@ -189,8 +189,8 @@ public class AccountRepository {
                     connection.rollback();
                 } catch (SQLException rollbackFailure) {
                     failure.addSuppressed(rollbackFailure);
-                    // Nếu rollback thất bại, trạng thái kết nối không chắc chắn.
-                    // Cần để pool loại bỏ/invalidate theo cơ chế của nó.
+                    // If rollback fails, connection state is uncertain.
+                    // Let the pool discard/invalidate it via its mechanism.
                 }
                 throw failure;
             }
@@ -199,30 +199,30 @@ public class AccountRepository {
 }
 ~~~
 
-Ví dụ dùng **text block** của Java 15 trở lên. Trong dự án sử dụng transaction manager (ví dụ framework quản lý @Transactional), **không tự tạo transaction JDBC lồng bên trong một kết nối do framework đang quản lý**. Khi framework sở hữu giao dịch, hãy để framework chịu trách nhiệm commit/rollback và ranh giới lấy/trả connection.
+The example uses Java 15+ **text blocks**. In projects using a transaction manager (such as a framework managing `@Transactional`), **do not create nested manual JDBC transactions inside a framework-managed connection**. When the framework owns the transaction, let the framework handle commit/rollback and connection borrow/return boundaries.
 
-Mã ví dụ minh họa ranh giới transaction; ứng dụng thực tế còn phải giải quyết rủi ro khi `commit()` trả lỗi: đôi lúc không biết chắc DBMS đã commit hay chưa. Không tự động lặp lại nghiệp vụ chuyển tiền/trừ tiền khi kết quả commit chưa rõ nếu không có thiết kế idempotency.
+The snippet illustrates transaction boundaries; real applications must also address risks when `commit()` returns an error: sometimes it is uncertain whether the DBMS committed or not. Never automatically retry money-transfer/deduction operations when commit outcome is ambiguous without an idempotency design.
 
-### Vì sao không gọi `setAutoCommit(true)` tùy tiện để reset?
+### Why Not Arbitrarily Call `setAutoCommit(true)` to Reset?
 
-Theo hợp đồng JDBC, **thay đổi chế độ auto-commit trong khi transaction đang hoạt động có thể commit transaction hiện tại**. Vì vậy, đoạn mã sau là một lỗi nghiêm trọng:
+Per the JDBC contract, **changing auto-commit mode while a transaction is active can commit the current transaction**. Therefore, the following code is a serious bug:
 
 ~~~java
 connection.setAutoCommit(false);
 // UPDATE ...
-// Quên rollback khi lỗi:
-connection.setAutoCommit(true); // Có thể commit thay đổi chưa định hủy!
+// Forgot to rollback on error:
+connection.setAutoCommit(true); // Can commit changes meant to be cancelled!
 ~~~
 
-Phải **commit hoặc rollback trước** khi phục hồi auto-commit. Nếu rollback thất bại vì lỗi kết nối/DBMS, trạng thái transaction có thể không xác định; cần xử lý kết nối như không an toàn để tái sử dụng và dùng cơ chế invalidate của pool, không tiếp tục reset bằng các lệnh có thể vô tình commit.
+You must **commit or rollback first** before restoring auto-commit. If rollback fails due to connection/DBMS errors, the transaction state may be indeterminate; treat the connection as unsafe for reuse and use the pool's invalidation mechanism rather than running commands that could accidentally commit.
 
-### `close()` không thay thế commit/rollback
+### `close()` Does Not Replace Commit/Rollback
 
-Gọi `connection.close()` với pool có thể kích hoạt cleanup/rollback do pool cung cấp, nhưng **JDBC không đảm bảo rằng đóng một connection đang còn transaction sẽ luôn tương đương rollback theo mọi driver/DBMS và cấu hình**. Hãy viết logic kết thúc transaction rõ ràng, và coi cơ chế rollback khi trả về pool là lớp bảo vệ bổ sung.
+Calling `connection.close()` with a pool may trigger pool-provided cleanup/rollback, yet **JDBC does not guarantee that closing a connection with an open transaction always equates to rollback across all drivers, DBMSs, and configurations**. Write explicit transaction termination logic, and treat pool-return rollback as an extra safety net.
 
-## 6. Read-only, isolation và schema: thiết lập/khôi phục có chủ đích
+## 6. Read-Only, Isolation, and Schema: Intentional Setup and Restoration
 
-Với `Connection` do ứng dụng toàn quyền quản lý, có thể cần điều chỉnh một số thuộc tính cho công việc cụ thể. Ví dụ một truy vấn báo cáo:
+On a `Connection` fully managed by the application, you may need to adjust certain properties for specific tasks. Example of a reporting query:
 
 ~~~java
 import java.sql.Connection;
@@ -254,57 +254,57 @@ public static long countActiveUsers(DataSource dataSource)
 }
 ~~~
 
-Ví dụ cho thấy **lưu trạng thái ban đầu → thay đổi → sử dụng → khôi phục**. Tuy nhiên, ở hệ thống sử dụng pool thực tế, bạn phải xác nhận khả năng hỗ trợ `setReadOnly`, giai đoạn transaction phù hợp và cơ chế reset của pool; một số pool tự theo dõi thuộc tính JDBC và reset khi trả về. Khi có framework quản lý, thường nên khai báo read-only tại ranh giới transaction của framework để tránh hai nơi cùng điều khiển một kết nối.
+The example shows **save initial state → modify → use → restore**. However, in real pooled systems, verify `setReadOnly` support, appropriate transaction phase, and the pool's reset mechanism; some pools track JDBC properties automatically and reset them on return. When managed by a framework, it is usually better to declare read-only at the framework's transaction boundary to avoid two places controlling one connection.
 
-Với isolation, quy tắc cũng tương tự:
+For isolation, the same rule applies:
 
 ~~~java
 int originalIsolation = connection.getTransactionIsolation();
 try {
     connection.setTransactionIsolation(
             Connection.TRANSACTION_READ_COMMITTED);
-    // Bắt đầu và thực thi công việc theo isolation yêu cầu.
+    // Start and execute work under the requested isolation.
 } finally {
-    // Chỉ khôi phục sau khi transaction đã kết thúc.
+    // Restore only after the transaction has ended.
     connection.setTransactionIsolation(originalIsolation);
 }
 ~~~
 
-Đoạn này là **mẫu minh họa**, không phải một transaction hoàn chỉnh. Một số driver/DBMS không cho đổi isolation trong transaction đang hoạt động, hoặc đổi isolation có hiệu lực theo quy tắc DBMS riêng. Do đó:
+This snippet is an **illustrative pattern**, not a complete transaction. Some drivers/DBMSs disallow changing isolation mid-transaction, or apply isolation changes per DBMS-specific rules. Therefore:
 
-- Cấu hình isolation **trước** khi bắt đầu transaction được quản lý.
-- Kiểm tra DBMS/driver hỗ trợ isolation mong muốn hay không; không giả định `SERIALIZABLE` có cùng hành vi trong mọi hệ quản trị.
-- Khôi phục hoặc để pool/framework reset **sau khi transaction kết thúc**.
+- Configure isolation **before** starting a managed transaction.
+- Verify whether the DBMS/driver supports the desired isolation; do not assume `SERIALIZABLE` behaves identically across every DBMS.
+- Restore it—or let the pool/framework reset it—**after the transaction finishes**.
 
-`setSchema(...)` và `setCatalog(...)` có thể thay đổi cách tên đối tượng SQL không ghi đầy đủ được phân giải. Nếu cần truy cập nhiều schema, thường an toàn hơn khi tổ chức một `DataSource`/quy ước truy cập rõ ràng cho từng phạm vi hoặc dùng tên đối tượng được kiểm soát. Với multi-tenant, việc thay schema không thể thay cho kiểm tra quyền và cô lập tenant.
+`setSchema(...)` and `setCatalog(...)` can alter how unqualified SQL object names resolve. If multiple schemas must be accessed, it is often safer to organize a clear `DataSource`/access convention per scope or use controlled qualified object names. In multi-tenant systems, changing schema cannot replace permission checks and tenant isolation.
 
-## 7. Trạng thái thay đổi bằng SQL không tự biến mất khi trả pool
+## 7. State Altered by SQL Does Not Vanish Automatically on Pool Return
 
-Đây là nhóm rủi ro dễ bị bỏ qua nhất. Ví dụ, một ứng dụng dùng SQL đặc thù của DBMS để đổi search path, timezone hoặc role trong session:
+This is the most easily overlooked risk category. For instance, an application uses DBMS-specific SQL to change search path, time zone, or role in the session:
 
 ~~~sql
--- Ví dụ theo cú pháp PostgreSQL:
+-- PostgreSQL syntax example:
 SET search_path TO tenant_a, public;
 SET TIME ZONE 'Asia/Ho_Chi_Minh';
 ~~~
 
-Những thiết lập phiên dạng này có thể **tồn tại sau khi câu SQL hoàn tất**, và một pool chỉ reset các thuộc tính `Connection` có thể không nhận biết chúng. Request sau mượn cùng kết nối vật lý có thể nhận trạng thái mới.
+Session settings like these can **persist after the SQL statement finishes**, and a pool that only resets `Connection` properties may remain unaware of them. Subsequent requests borrowing the same physical connection can inherit the modified state.
 
-Một số cách kiểm soát:
+Several ways to control this:
 
-1. **Tránh thay đổi session lâu dài nếu không cần thiết.** Ưu tiên cấu hình cố định của datasource/connection initialization theo mục đích.
-2. **Ưu tiên phạm vi transaction** khi DBMS hỗ trợ, ví dụ biến chỉ có hiệu lực trong transaction.
-3. **Có quy trình reset tương ứng** với mọi thay đổi session-level mà ứng dụng chủ động thực hiện.
-4. **Kiểm tra đặc tính DBMS cụ thể**, vì lệnh reset, vòng đời bảng tạm/cursor và cơ chế role khác nhau.
-5. **Đánh dấu kết nối không an toàn** nếu không thể xác nhận reset thành công; pool cần hủy phiên vật lý và tạo mới theo cấu hình của nó.
+1. **Avoid long-lived session changes when unnecessary.** Prefer fixed datasource/connection initialization settings suited to the purpose.
+2. **Prefer transaction scope** when supported by the DBMS, such as variables valid only within a transaction.
+3. **Maintain matching reset procedures** for any session-level changes the application explicitly performs.
+4. **Verify DBMS-specific characteristics**, as reset commands, temporary table/cursor lifecycles, and role mechanics differ.
+5. **Mark connections unsafe** if reset success cannot be confirmed; the pool must destroy the physical session and create a fresh one per its configuration.
 
-### Ví dụ riêng PostgreSQL: biến ngữ cảnh trong phạm vi transaction
+### PostgreSQL-Specific Example: Transaction-Scoped Context Variables
 
-PostgreSQL hỗ trợ hàm `set_config(name, value, is_local)`. Khi `is_local = true` và lệnh được thực thi trong một transaction, giá trị được đặt có phạm vi **transaction hiện tại** và được phục hồi theo quy tắc của PostgreSQL khi transaction kết thúc.
+PostgreSQL supports `set_config(name, value, is_local)`. When `is_local = true` and the command executes inside a transaction, the configured value is scoped to **the current transaction** and restored per PostgreSQL rules when the transaction ends.
 
 ~~~java
-// Cần chạy sau connection.setAutoCommit(false) và trước truy vấn nghiệp vụ.
-// Đây là API riêng của PostgreSQL, không phải SQL/JDBC portable.
+// Must run after connection.setAutoCommit(false) and before business queries.
+// This is a PostgreSQL-specific API, not portable SQL/JDBC.
 String sql = "SELECT set_config('app.tenant_id', ?, true)";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setString(1, Long.toString(authenticatedTenantId));
@@ -314,81 +314,81 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Giá trị `authenticatedTenantId` phải được lấy từ ngữ cảnh **đã xác thực và đã phân quyền**, không tin trực tiếp vào tham số client gửi lên. Nếu dùng row-level security hoặc cơ chế phân quyền theo session variable, chính sách DBMS phải được thiết kế sao cho biến thiếu/sai không mở quyền rộng hơn; việc bind tham số chỉ ngăn SQL injection, **không tự chứng minh quyền truy cập**.
+`authenticatedTenantId` must come from an **authenticated and authorized** context, never trusting raw client-supplied parameters directly. If using row-level security or session-variable-based authorization, DBMS policies must be designed so missing/invalid variables never broaden access; binding parameters prevents SQL injection, **not unauthorized access**.
 
-Không áp dụng ví dụ `set_config` cho MySQL/SQL Server/Oracle mà không đổi thiết kế theo cú pháp và cơ chế phiên của DBMS đó.
+Do not apply the `set_config` example to MySQL/SQL Server/Oracle without redesigning for that DBMS's syntax and session mechanisms.
 
-## 8. Temporary table, cursor và khóa phiên
+## 8. Temporary Tables, Cursors, and Session Locks
 
-Một số trạng thái không thể “reset” chỉ bằng `setAutoCommit(true)`, `setReadOnly(false)` hoặc `rollback()`:
+Some state cannot be "reset" merely by `setAutoCommit(true)`, `setReadOnly(false)`, or `rollback()`:
 
-| Tài nguyên phiên | Rủi ro khi trả kết nối | Điểm cần kiểm tra |
+| Session Resource | Risk Upon Returning Connection | What to Check |
 | --- | --- | --- |
-| **Temporary table** | Bảng hoặc dữ liệu tạm có thể tồn tại qua transaction/lượt mượn theo cách DBMS định nghĩa | Vòng đời `ON COMMIT`, khi nào drop, session reset có xóa không |
-| **Cursor / open result set** | Giữ tài nguyên, gây cản trở truy vấn tiếp theo hoặc pool không thể tái sử dụng đúng | Đóng `ResultSet`, `Statement`, xử lý streaming theo driver |
-| **Session-level advisory lock** | Khóa có thể còn giữ sau commit/rollback tùy DBMS | Mở/giải phóng có cặp; phân biệt session lock và transaction lock |
-| **SQL session variables** | Biến của request trước ảnh hưởng logic, format hoặc phân quyền | Thiết lập scope, cleanup, kiểm thử mượn lại |
-| **Server-side prepared objects** | Chiếm tài nguyên trong phiên; hành vi cache khác theo driver/pool | Đóng statement và hiểu cơ chế cache/prepared statement |
+| **Temporary table** | Temporary tables or data may outlive a transaction/borrow per DBMS rules | `ON COMMIT` lifecycle, when dropped, whether session reset clears it |
+| **Cursor / open result set** | Holds resources, blocks subsequent queries, or prevents proper pool reuse | Close `ResultSet`, `Statement`, handle streaming per driver |
+| **Session-level advisory lock** | Lock can remain held past commit/rollback depending on DBMS | Pair acquire/release; distinguish session locks from transaction locks |
+| **SQL session variables** | Previous request's variables affect logic, formatting, or authorization | Configure scope, cleanup, test re-borrowing |
+| **Server-side prepared objects** | Consumes session resources; caching behavior varies by driver/pool | Close statements and understand prepared-statement caching |
 
-Ví dụ, một số DBMS hỗ trợ **khóa phiên** tồn tại qua commit và chỉ được nhả bằng lệnh riêng hoặc khi kết nối vật lý đóng. Nếu ứng dụng quên nhả rồi trả về pool, lời gọi `close()` trên proxy không đảm bảo đã hủy phiên vật lý, nên khóa có thể kéo dài.
+For example, some DBMSs support **session locks** that persist across commits and are released only via an explicit command or when the physical connection closes. If the application forgets to release one before returning to the pool, calling `close()` on the proxy does not guarantee the physical session was destroyed, so the lock can linger.
 
-Để tránh sự cố, xác định trước **tài nguyên nào gắn với transaction, tài nguyên nào gắn với session**. Đặc biệt thận trọng với câu SQL tự tạo bảng tạm, đổi role, tạo cursor thủ công hoặc dùng advisory lock theo phiên.
+To prevent issues, identify upfront **which resources bind to the transaction and which bind to the session**. Exercise particular caution with SQL creating temporary tables, switching roles, opening manual cursors, or acquiring session-scoped advisory locks.
 
-## 9. Ai chịu trách nhiệm reset: ứng dụng, pool hay framework?
+## 9. Who Is Responsible for Reset: Application, Pool, or Framework?
 
-Trách nhiệm cụ thể phụ thuộc stack. Không nên giả định mọi connection pool đều có cùng tập thuộc tính được reset hoặc cùng thời điểm reset.
+Exact responsibilities depend on the stack. Never assume every connection pool resets the exact same set of properties or at the exact same moment.
 
-| Bên sở hữu | Trách nhiệm cần được xác định |
+| Owner | Responsibility to Define |
 | --- | --- |
-| **Code nghiệp vụ / DAO** | Kết thúc transaction do nó quản lý; đóng `ResultSet`/`Statement`; dọn session state riêng do nó tạo |
-| **Transaction manager** | Điều phối commit/rollback, binding connection theo thread/request và reset trạng thái transaction theo hợp đồng |
-| **Connection pool** | Quản lý mượn–trả, kiểm tra/loại bỏ kết nối hỏng, reset các thuộc tính JDBC mà pool hỗ trợ |
-| **DBMS / driver** | Triển khai chính xác semantics session, transaction, lệnh reset, cursor và các giới hạn |
+| **Business / DAO code** | End transactions it manages; close `ResultSet`/`Statement`; clean up custom session state it created |
+| **Transaction manager** | Coordinate commit/rollback, bind connections to thread/request, and reset transaction state per contract |
+| **Connection pool** | Manage borrow–return, validate/evict broken connections, reset JDBC properties supported by the pool |
+| **DBMS / driver** | Accurately implement session, transaction, reset command, cursor semantics, and limits |
 
-Một số trường hợp cần trao đổi rõ trách nhiệm:
+Clarify responsibilities in key setups:
 
-- Dự án dùng framework transaction: **service** đánh dấu transaction, **framework** giữ connection đến lúc commit/rollback, sau đó trả pool. DAO không đóng connection do framework cấp ngoài hợp đồng.
-- Dự án thuần JDBC: phương thức nghiệp vụ có thể tự `getConnection`, quản lý commit/rollback và `close()` theo `try-with-resources`.
-- Dự án dùng biến SQL/session tạm: kể cả khi framework quản lý transaction, ứng dụng vẫn phải xác định cách đưa trạng thái đó về baseline.
+- Projects using a transaction framework: **service** marks transaction boundaries, **framework** holds the connection until commit/rollback, then returns it to the pool. DAOs must not close framework-provided connections outside the contract.
+- Plain JDBC projects: business methods may call `getConnection` themselves, manage commit/rollback, and `close()` via `try-with-resources`.
+- Projects using SQL/temporary session state: even when a framework manages transactions, the application must still define how that state returns to baseline.
 
-### “Reset về mặc định” cần một baseline cụ thể
+### "Reset to Default" Requires a Concrete Baseline
 
-Baseline là các giá trị mà pool/framework và ứng dụng đã thống nhất cho mỗi lần sử dụng: chẳng hạn `autoCommit=true`, read-only false, isolation được cấu hình, schema/catelog mặc định, không có transaction đang hoạt động và không có session variables do request trước để lại.
+The baseline consists of the values agreed upon by the pool/framework and application for each use: such as `autoCommit=true`, read-only false, configured isolation, default schema/catalog, no active transaction, and no leftover session variables from prior requests.
 
-Không nên suy đoán “mặc định” bằng các giá trị cố định như `READ_COMMITTED` hay schema `public` trong mọi DBMS. Dự án có thể chủ động dùng isolation hoặc schema khác. **Reset đúng là reset về cấu hình đã thỏa thuận**, không nhất thiết về mặc định của một DBMS bất kỳ.
+Do not assume "default" means fixed values like `READ_COMMITTED` or schema `public` across every DBMS. A project may intentionally use a different isolation level or schema. **A proper reset restores the agreed baseline configuration**, not necessarily some arbitrary DBMS default.
 
-## 10. Khi lỗi xảy ra trong lúc cleanup
+## 10. When Errors Happen During Cleanup
 
-Một lỗi SQL có thể khiến transaction trở thành trạng thái **aborted/failed** và không cho chạy câu SQL khác cho tới khi rollback (tùy DBMS). Mạng có thể mất ngay khi đang commit/rollback. Trong những trường hợp này:
+An SQL error can leave a transaction in an **aborted/failed** state that rejects further SQL until rolled back (depending on DBMS). Network drops can also happen right during commit/rollback. In such cases:
 
-1. **Giữ lại lỗi gốc** của nghiệp vụ, đồng thời ghi nhận lỗi rollback/cleanup bằng `addSuppressed` hoặc cơ chế log phù hợp.
-2. Nếu rollback thất bại, **không mặc định kết nối an toàn để trả cho người khác**; sử dụng cơ chế invalidate/evict/close vật lý theo hợp đồng của pool.
-3. Nếu kết quả commit không rõ vì lỗi mạng, **không tự động retry thao tác không idempotent**. Cần xác minh trạng thái nghiệp vụ hoặc có khóa/idempotency key.
-4. Khi câu lệnh SQL thay đổi session state bị lỗi giữa chừng, kiểm tra DBMS xem trạng thái đã áp dụng hay chưa; không giả định lỗi đồng nghĩa mọi thay đổi phiên đều được hoàn tác.
-5. Ghi log có kiểm soát: loại lỗi, SQLState, vendor code, kết nối/pool metrics; không ghi password hoặc dữ liệu nhạy cảm.
+1. **Preserve the original business error**, while recording rollback/cleanup errors using `addSuppressed` or appropriate logging.
+2. If rollback fails, **do not assume the connection is safe to return to others**; use the pool's invalidate/evict/physical-close mechanism per contract.
+3. If commit outcome is unknown due to network error, **do not automatically retry non-idempotent operations**. Verify business state or use idempotency keys.
+4. When an SQL command altering session state fails mid-way, verify on the DBMS whether the state took effect; do not assume an error means all session changes were reverted.
+5. Log safely: error type, SQLState, vendor code, connection/pool metrics; do not log passwords or sensitive data.
 
-Ví dụ bổ sung ngoại lệ rollback mà không che mất nguyên nhân ban đầu:
+Example attaching a rollback exception without losing the original cause:
 
 ~~~java
 try {
-    // Các câu SQL và connection.commit().
+    // SQL statements and connection.commit().
 } catch (SQLException | RuntimeException original) {
     try {
         connection.rollback();
     } catch (SQLException rollbackError) {
         original.addSuppressed(rollbackError);
-        // Pool cần được thông báo để loại kết nối không an toàn,
-        // theo API riêng của thư viện pool đang dùng.
+        // Pool must be notified to evict the unsafe connection,
+        // using the API of the connection pool library in use.
     }
     throw original;
 }
 ~~~
 
-Đoạn mã trên chỉ minh họa cách bảo toàn lỗi; `connection` là biến đã được khai báo bên ngoài. Không có API **pool invalidate** chung cho mọi `DataSource` trong JDBC; cách đánh dấu kết nối hỏng phụ thuộc thư viện pool hoặc framework. `Connection.abort(Executor)` là một API khác nhưng không nên mặc định gọi lên mọi connection proxy mà không hiểu hợp đồng pool.
+This snippet only illustrates error preservation; `connection` is declared outside. There is no single universal **pool invalidate** API across all JDBC `DataSource`s; marking a broken connection depends on the pool library or framework. `Connection.abort(Executor)` is a different API and should not be blindly called on every connection proxy without understanding the pool contract.
 
-## 11. Kiểm tra trạng thái khi nhận kết nối
+## 11. Inspecting State When Acquiring a Connection
 
-Ở giai đoạn phát triển/diagnostics, có thể ghi nhận các thuộc tính JDBC cơ bản trước và sau một đơn vị công việc:
+During development/diagnostics, you can inspect basic JDBC properties before and after a unit of work:
 
 ~~~java
 import java.sql.Connection;
@@ -401,80 +401,80 @@ public static void printJdbcState(Connection connection)
     System.out.println("isolation=" +
             connection.getTransactionIsolation());
     System.out.println("catalog=" + connection.getCatalog());
-    // getSchema() chỉ dùng khi driver/JDBC version có hỗ trợ.
+    // getSchema() only when supported by driver/JDBC version.
     System.out.println("schema=" + connection.getSchema());
 }
 ~~~
 
-Chương trình này không đọc được mọi session variable hay khóa riêng của DBMS, và một số phương thức có thể không được driver hỗ trợ. Khi triển khai đo đạc dài hạn, chỉ log thông tin cần thiết; tên schema, catalog hoặc session context có thể chứa thông tin nhạy cảm.
+This program cannot read every DBMS-specific session variable or lock, and some methods may be unsupported by a given driver. For long-term telemetry, log only necessary info; schema names, catalogs, or session contexts may contain sensitive details.
 
-### Kiểm thử tái sử dụng theo hai lượt mượn
+### Two-Borrow Reuse Testing
 
-Một kiểm thử hữu ích nên chủ động tạo trạng thái trong **lượt mượn A**, trả kết nối, rồi xác minh baseline trong **lượt mượn B**:
+A valuable test intentionally mutates state during **borrow A**, returns the connection, and verifies the baseline during **borrow B**:
 
 ~~~text
-Chuẩn bị:
-  Pool test kích thước 1 (hoặc bảo đảm hai lần mượn cùng kết nối vật lý).
-  Xác định baseline: autoCommit, isolation, readOnly, schema và session state.
+Setup:
+  Test pool size 1 (or ensure two borrows hit the same physical connection).
+  Define baseline: autoCommit, isolation, readOnly, schema, and session state.
 
-Lượt A:
-  Mượn kết nối.
-  Thay đổi thuộc tính JDBC và một biến SQL phiên được phép thử.
-  Thực hiện truy vấn.
-  Kết thúc transaction/cleanup theo thiết kế và close().
+Borrow A:
+  Borrow connection.
+  Modify JDBC properties and a safe-to-test SQL session variable.
+  Execute query.
+  Finish transaction/cleanup per design and close().
 
-Lượt B:
-  Mượn lại kết nối.
-  Đọc các thuộc tính JDBC.
-  Kiểm tra cả biến SQL/session state bằng câu truy vấn theo DBMS.
-  Xác nhận không còn trạng thái của A.
+Borrow B:
+  Borrow connection again.
+  Read JDBC properties.
+  Verify SQL/session state via a DBMS-appropriate query.
+  Confirm none of A's state remains.
 
-Lượt lỗi:
-  Tạo lỗi SQL giữa transaction.
-  Đảm bảo rollback/đánh dấu kết nối hỏng được xử lý.
-  Mượn lại và xác minh hệ thống vẫn hoạt động đúng.
+Failure pass:
+  Trigger an SQL error mid-transaction.
+  Ensure rollback/broken-connection eviction is handled.
+  Borrow again and verify the system still functions properly.
 ~~~
 
-Cỡ pool bằng 1 giúp dễ tái sử dụng một kết nối, nhưng không bảo đảm tuyệt đối nếu pool loại bỏ kết nối hỏng, hết tuổi hoặc chủ động khởi tạo kết nối mới. Nếu cần chứng minh **cùng phiên**, dùng cách định danh phiên an toàn do DBMS cung cấp trong môi trường test.
+A pool size of 1 makes reusing one connection likely, though not guaranteed if the pool evicts broken/aged connections or proactively creates new ones. When proving **the same session** is reused, check a safe DBMS-provided session identifier in tests.
 
-Các tình huống nên thử thêm:
+Additional scenarios to test:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Request A đổi `readOnly` rồi kết thúc | B nhận cấu hình đã quy định |
-| A đổi isolation | B không thừa hưởng isolation trái hợp đồng |
-| A rollback do lỗi SQL | B không thấy thao tác chưa commit, không giữ khóa cũ |
-| A đổi schema/search path bằng SQL | B không còn schema của A nếu thiết kế yêu cầu baseline khác |
-| A dùng biến ngữ cảnh tenant | B không thể đọc dữ liệu tenant của A do state còn sót |
-| A bị lỗi mạng khi commit | Hệ thống không mượn lại kết nối có trạng thái mơ hồ |
-| A để mở cursor/statement | Cleanup hoàn tất hoặc pool có cơ chế phát hiện rò rỉ |
+| Request A changes `readOnly` and finishes | B receives the specified configuration |
+| A changes isolation | B does not inherit non-contract isolation |
+| A rolls back due to SQL error | B sees no uncommitted changes and holds no old locks |
+| A changes schema/search path via SQL | B does not retain A's schema if design requires a different baseline |
+| A sets a tenant context variable | B cannot read A's tenant data via leftover state |
+| A hits network error during commit | System does not re-borrow a connection with ambiguous state |
+| A leaves open cursor/statement | Cleanup finishes or pool leak detection catches it |
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Không gọi `close()` trên kết nối lấy từ pool | Cạn pool, request chờ rồi timeout | Dùng `try-with-resources` hoặc để transaction manager điều phối |
-| Tin rằng `close()` của proxy luôn đóng phiên vật lý | Biến SQL/session lock vẫn tồn tại | Xác định vòng đời phiên và cơ chế reset thực tế |
-| Thay `autoCommit=false` rồi quên commit/rollback | Giao dịch chưa kết thúc, khóa và thay đổi còn treo | Kết thúc transaction rõ ràng trong mọi nhánh |
-| Reset `autoCommit=true` khi rollback chưa chắc thành công | Có thể commit thay đổi lẽ ra phải hủy | Rollback/commit trước; loại bỏ kết nối nếu trạng thái không xác định |
-| Đổi isolation hoặc read-only giữa transaction | Lỗi driver hoặc hành vi ngoài dự kiến | Cấu hình trước transaction, khôi phục sau transaction |
-| Dùng SQL `SET ...` rồi giả định pool tự reset | Request sau nhận cấu hình của request trước | Dùng scope transaction hoặc cleanup DB-specific |
-| Dùng session variable như nguồn xác thực duy nhất | Rủi ro truy cập chéo tenant nếu state còn sót hoặc bị kiểm soát sai | Xác thực/ủy quyền riêng, thiết lập state có kiểm chứng, bảo vệ ở DB |
-| Dùng một `Connection` cho nhiều request đồng thời | Transaction và trạng thái bị đan xen, khó tái hiện lỗi | Mỗi đơn vị công việc mượn kết nối riêng |
-| Dựa vào cỡ pool lớn để che rò rỉ | Lỗi xuất hiện muộn nhưng vẫn tồn tại | Đóng tài nguyên và giám sát active/idle/leak metrics |
+| Failing to call `close()` on pooled connections | Pool exhaustion, requests wait and timeout | Use `try-with-resources` or let transaction manager coordinate |
+| Believing proxy `close()` always closes the physical session | SQL variables/session locks persist | Define session lifecycle and actual reset mechanisms |
+| Setting `autoCommit=false` and forgetting commit/rollback | Unfinished transaction, lingering locks and changes | Finish transactions explicitly in every branch |
+| Resetting `autoCommit=true` when rollback success is uncertain | Can commit changes meant to be cancelled | Rollback/commit first; discard connection if state is indeterminate |
+| Changing isolation or read-only mid-transaction | Driver error or unexpected behavior | Configure before transaction, restore after transaction |
+| Using SQL `SET ...` assuming pool auto-resets it | Next request inherits previous request's settings | Use transaction scope or DB-specific cleanup |
+| Treating session variables as sole authentication source | Cross-tenant access risk if state leaks or is miscontrolled | Authenticate/authorize separately, validate state setup, protect in DB |
+| Sharing one `Connection` across concurrent requests | Interleaved transactions and state, hard-to-reproduce bugs | Each unit of work borrows its own connection |
+| Relying on large pool size to hide leaks | Failures surface later yet still exist | Close resources and monitor active/idle/leak metrics |
 
-## 13. Quy trình thực hành cho một chức năng JDBC
+## 13. Practical Checklist for a JDBC Feature
 
-Khi chuẩn bị đưa chức năng truy cập dữ liệu lên môi trường dùng chung:
+When preparing a data-access feature for a shared environment:
 
-1. **Xác định chủ sở hữu transaction:** mã JDBC thuần hay framework transaction manager?
-2. **Xác định baseline của pool:** auto-commit, isolation, read-only, catalog/schema, timeout và hành vi reset.
-3. **Liệt kê mọi thay đổi trạng thái phiên:** cả lời gọi `setXxx` của `Connection` lẫn câu SQL `SET`, biến tenant, bảng tạm hoặc khóa phiên.
-4. **Thiết kế phạm vi sống ngắn:** chỉ mượn connection lúc cần, không giữ xuyên request hoặc giữa các thread.
-5. **Tạo nhánh kết thúc transaction rõ ràng:** thành công commit, thất bại rollback; xử lý riêng kết nối không chắc chắn.
-6. **Dọn tài nguyên và state phụ:** đóng result set/statement, phục hồi các thay đổi chưa được pool đảm bảo reset.
-7. **Đóng connection logic đúng cách:** trả pool bằng `close()` hoặc giao cho framework đang sở hữu.
-8. **Kiểm thử lượt A → B trên cùng phiên:** gồm cả đường thành công và đường lỗi, với các biến SQL riêng của DBMS.
-9. **Giám sát ở runtime:** kết nối đang mượn, thời gian chờ, transaction kéo dài, lỗi rollback và kết nối bị loại bỏ.
+1. **Identify the transaction owner:** plain JDBC code or framework transaction manager?
+2. **Define the pool baseline:** auto-commit, isolation, read-only, catalog/schema, timeouts, and reset behavior.
+3. **List all session state changes:** both `Connection` `setXxx` calls and SQL `SET` commands, tenant variables, temporary tables, or session locks.
+4. **Design short lifespans:** borrow connections only when needed; never hold across requests or threads.
+5. **Create explicit transaction exit paths:** commit on success, rollback on failure; handle indeterminate connections separately.
+6. **Clean up secondary resources and state:** close result sets/statements, restore changes not guaranteed to be reset by the pool.
+7. **Close logical connections properly:** return to pool via `close()` or delegate to the owning framework.
+8. **Test A → B reuse on the same session:** covering both success and failure paths, including DBMS-specific SQL variables.
+9. **Monitor at runtime:** active connections, wait times, long-running transactions, rollback errors, and evicted connections.
 
-**Điều cần ghi nhớ:** pool tái sử dụng **kết nối và có thể cả phiên DBMS**, vì vậy session state phải được coi là một phần của dữ liệu cần quản lý. Khi ứng dụng hoàn thành transaction, khôi phục trạng thái đã thay đổi và trả kết nối đúng cách, các request tiếp theo có thể sử dụng lại tài nguyên JDBC mà không bị ảnh hưởng bởi công việc trước đó.
+**Key takeaway:** a pool reuses **connections and potentially DBMS sessions**, so session state must be treated as managed state. When applications finish transactions cleanly, restore modified state, and return connections properly, subsequent requests can reuse JDBC resources without being affected by prior work.

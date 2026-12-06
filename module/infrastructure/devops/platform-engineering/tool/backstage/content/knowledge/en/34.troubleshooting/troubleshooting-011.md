@@ -1,100 +1,100 @@
-# Xử lý migration cơ sở dữ liệu, pool kết nối và tác vụ chạy lặp
+# Handling Database Migrations, Connection Pools, and Recurring Tasks
 
-Backstage backend sử dụng cơ sở dữ liệu để lưu trạng thái của các plugin và hỗ trợ nhiều luồng xử lý như Software Catalog, Scaffolder, quyền truy cập và các tích hợp. Khi portal chạy trên nhiều Pod hoặc nhiều instance, một lỗi database có thể biểu hiện thành nhiều triệu chứng khác nhau: backend khởi động chậm, plugin không khởi tạo, API timeout, migration bị khóa, connection pool cạn hoặc scheduled task chạy trùng.
+The Backstage backend relies on a database to persist plugin state and power workflows such as the Software Catalog, Scaffolder, permissions, and integrations. When the portal runs across multiple Pods or instances, a database fault can surface through many symptoms: slow backend startup, plugins failing to initialize, API timeouts, locked migrations, exhausted connection pools, or duplicate scheduled tasks.
 
-Bài học này tập trung vào ba nhóm sự cố thường liên quan chặt chẽ với nhau:
+This lesson focuses on three closely coupled operational incident areas:
 
-- **Database migration:** schema chưa được cập nhật, migration thất bại, chạy đồng thời hoặc bị khóa.
-- **Connection pool:** backend không lấy được connection, giữ connection quá lâu, mở quá nhiều kết nối hoặc làm database quá tải.
-- **Recurring task:** tác vụ định kỳ chạy lặp trên nhiều replica, chạy chồng lấn, timeout hoặc xử lý cùng một dữ liệu nhiều lần.
+- **Database migrations:** unapplied schemas, failed migrations, concurrent execution, or held locks.
+- **Connection pools:** backend failing to acquire connections, holding connections too long, opening too many connections, or overloading the database.
+- **Recurring tasks:** scheduled jobs duplicating across replicas, overlapping runs, timing out, or processing the same records repeatedly.
 
-Mục tiêu là xác định đúng lớp lỗi, thu thập bằng chứng trước khi thay đổi trạng thái database, phục hồi dịch vụ mà không làm mất dữ liệu và thiết kế lại vận hành để sự cố không lặp lại. Các ví dụ dùng PostgreSQL, Kubernetes và Backstage backend; cần đối chiếu cấu hình với phiên bản Backstage, plugin và database driver đang triển khai.
+The goal is to pinpoint the right failure layer, preserve evidence before mutating database state, restore service without data loss, and redesign operations to prevent recurrence. Examples use PostgreSQL, Kubernetes, and the Backstage backend; adjust configurations to match your deployed Backstage, plugin, and database driver versions.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt lỗi kết nối, pool exhaustion, lock contention, migration failure và lỗi truy vấn.
-- Xác định plugin hoặc backend instance đang giữ connection và gây áp lực lên database.
-- Đọc trạng thái migration, lịch sử migration và lock mà không sửa trực tiếp metadata một cách tùy tiện.
-- Lập kế hoạch migration tương thích khi nhiều phiên bản Backstage chạy đồng thời.
-- Tính ngân sách connection theo số replica, pool của plugin và giới hạn database.
-- Chẩn đoán connection leak, idle-in-transaction, query chậm và pool timeout.
-- Phân biệt scheduled task chạy local với task cần chạy duy nhất trên toàn cụm.
-- Thiết kế task idempotent, có timeout, retry budget và cơ chế chống chạy chồng lấn.
-- Phục hồi Backstage trên Kubernetes hoặc cloud theo runbook có kiểm soát.
+- Distinguish connectivity errors, pool exhaustion, lock contention, migration failures, and query bugs.
+- Identify which plugin or backend instance holds connections and pressures the database.
+- Inspect migration status, migration history, and locks without recklessly editing metadata.
+- Plan compatible migrations while multiple Backstage versions run concurrently.
+- Calculate connection budgets across replica counts, plugin pools, and database limits.
+- Diagnose connection leaks, `idle in transaction` states, slow queries, and pool timeouts.
+- Distinguish local recurring tasks from cluster-wide single-execution tasks.
+- Design idempotent tasks with timeouts, retry budgets, and overlap guards.
+- Recover Backstage on Kubernetes or cloud platforms using controlled runbooks.
 
-## 1. Kiến trúc cần hiểu trước khi xử lý sự cố
+## 1. Architecture to Understand Before Troubleshooting
 
-Backstage là một portal gồm frontend và backend; backend có thể được mở rộng bằng các plugin và module. Nhiều plugin cần lưu trữ dữ liệu riêng. Trong triển khai production, database thường là PostgreSQL dùng chung ở cấp hạ tầng nhưng dữ liệu plugin có thể được tách theo database, schema hoặc namespace logic tùy cấu hình và phiên bản.
+Backstage consists of a frontend and a backend extensible via plugins and modules. Many plugins persist their own state. In production deployments, the database is commonly infrastructure-shared PostgreSQL while plugin data may be isolated by database, schema, or logical namespace depending on config and version.
 
-### 1.1. Những thành phần liên quan
+### 1.1. Involved Components
 
-| Thành phần | Vai trò | Dấu hiệu khi gặp sự cố database |
+| Component | Role | Signals During Database Incidents |
 |---|---|---|
-| Backstage backend | Khởi tạo plugin, phục vụ API và điều phối tác vụ | Startup fail, API timeout hoặc readiness fail |
-| Database service/manager | Cấp database client cho plugin | Không tạo được client hoặc kết nối |
-| Plugin database | Lưu trạng thái riêng của plugin | Một plugin lỗi trong khi plugin khác vẫn hoạt động |
-| Knex migration | Quản lý thay đổi schema trong nhiều plugin | Migration pending, lock hoặc lỗi khi áp dụng |
-| PostgreSQL | Lưu dữ liệu và quản lý transaction/connection | Too many connections, lock, slow query |
-| Connection pool | Tái sử dụng connection từ backend tới database | Acquire timeout, pool đầy, connection idle |
-| Scheduler/task runner | Lập lịch công việc định kỳ | Task chạy trùng, timeout hoặc không chạy |
-| Kubernetes/VM platform | Chạy nhiều backend replica và restart/scale | Tăng connection đột ngột hoặc task lặp theo replica |
+| Backstage backend | Initializes plugins, serves APIs, coordinates tasks | Startup failures, API timeouts, or readiness failures |
+| Database service/manager | Supplies database clients to plugins | Fails to create clients or connections |
+| Plugin database | Stores plugin-specific state | One plugin fails while others stay healthy |
+| Knex migrations | Manages schema changes across many plugins | Pending migrations, locks, or apply errors |
+| PostgreSQL | Persists data and manages transactions/connections | Too many connections, locks, slow queries |
+| Connection pool | Reuses connections between backend and database | Acquire timeouts, full pools, idle connections |
+| Scheduler/task runner | Schedules periodic jobs | Duplicate tasks, timeouts, or skipped runs |
+| Kubernetes/VM platform | Runs multiple backend replicas and restarts/scales | Connection spikes or per-replica task duplication |
 
-Không phải mọi plugin đều dùng chung một pool hoặc cùng một schema. Một số cấu hình có thể cấp connection riêng theo plugin. Khi điều tra, cần xác định pool thực tế của từng database client thay vì giả định một pool duy nhất cho toàn backend.
+Not every plugin shares one pool or one schema. Some setups allocate separate connection pools per plugin. During investigation, identify actual pools per database client rather than assuming a single global backend pool.
 
-### 1.2. Migration thường diễn ra khi nào?
+### 1.2. When Do Migrations Run?
 
-Backstage plugin có thể khai báo migration riêng. Trong nhiều backend setup, migration được kiểm tra và áp dụng khi plugin lấy database client hoặc trong quá trình plugin khởi tạo. Chi tiết phụ thuộc vào backend system, plugin và phiên bản Backstage. Vì vậy:
+Backstage plugins can declare their own migrations. In many backend setups, migrations are checked and applied when a plugin requests its database client or during plugin initialization. Exact mechanics depend on the backend system, plugins, and Backstage version. Therefore:
 
-- Xác định plugin nào sở hữu migration.
-- Xác định lifecycle hiện tại: chạy khi startup, khi khởi tạo plugin hay qua một release job riêng.
-- Xác định database/schema và migration table thực tế.
-- Kiểm tra có nhiều backend replica cùng khởi động và cùng yêu cầu migration không.
-- Không tự giả định rằng mọi plugin đều chạy migration theo cùng một cách.
+- Identify which plugin owns the migration.
+- Identify the current lifecycle: at startup, during plugin init, or via a dedicated release job.
+- Identify the actual database/schema and migration table.
+- Check whether multiple backend replicas start together and request migrations concurrently.
+- Never assume all plugins run migrations identically.
 
-### 1.3. Vì sao sự cố thường xuất hiện lúc deploy?
+### 1.3. Why Do Incidents Often Surface During Deployments?
 
-Một lần rollout có thể đồng thời:
+A rollout can trigger several changes simultaneously:
 
-1. Tạo thêm Pod mới và mở thêm pool.
-2. Khởi động plugin và kiểm tra migration.
-3. Tạo kết nối mới trong khi Pod cũ vẫn phục vụ.
-4. Khởi chạy recurring task ở từng replica.
-5. Thay đổi query hoặc schema trong khi version cũ vẫn đang chạy.
-6. Drain Pod cũ nhưng connection hoặc task chưa kết thúc.
+1. Spin up new Pods and open additional pools.
+2. Start plugins and evaluate migrations.
+3. Open new connections while old Pods still serve traffic.
+4. Start recurring tasks on every replica.
+5. Run new queries or schema updates while old code versions remain active.
+6. Drain old Pods while connections or tasks have not finished.
 
-Do đó, một rollout bị kẹt có thể là biểu hiện của database lock, pool saturation hoặc task concurrency chứ không nhất thiết là lỗi scheduler hay readiness probe.
+Therefore, a stalled rollout may reflect database locks, pool saturation, or task concurrency rather than a scheduler or readiness probe bug.
 
-## 2. Phân loại triệu chứng
+## 2. Classifying Symptoms
 
-Hãy bắt đầu bằng triệu chứng quan sát được và khoanh vùng thành phần bị ảnh hưởng.
+Start from observed symptoms and narrow down affected components.
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng ưu tiên |
+| Symptom | Possible Causes | Priority Evidence |
 |---|---|---|
-| Backend startup treo ở bước plugin initialization | Migration chậm, lock hoặc DB không kết nối được | Startup logs, migration table, DB activity |
-| Một plugin API lỗi, plugin khác bình thường | Schema/migration hoặc pool riêng của plugin | Plugin logs, schema, connection application_name |
-| Nhiều API timeout cùng lúc | DB quá tải, pool cạn, network hoặc connection limit | Pool metrics, DB connections, latency |
-| too many clients / connection limit | Tổng pool vượt giới hạn DB | pg_stat_activity, replica count, pool max |
-| Pool acquire timeout | Không có connection rảnh hoặc query giữ connection lâu | Pool pending/used/free, query age |
-| Migration báo lock | Migration khác đang chạy hoặc lần trước dừng bất thường | Migration lock table, active transaction |
-| Task chạy nhiều lần | Mỗi replica đăng ký task local hoặc thiếu coordination | Task execution logs, replica identity |
-| Task bị chạy chồng | Duration lớn hơn frequency hoặc không có overlap guard | Start/end time, task state |
-| Database tăng CPU sau deploy | Query mới, migration hoặc task fan-out | Query stats, explain plan, task logs |
-| Pod restart khi DB chập chờn | Liveness/readiness hoặc retry không phù hợp | Probe events, restart count, logs |
+| Backend startup hangs at plugin init | Slow migration, lock, or DB unreachable | Startup logs, migration table, DB activity |
+| One plugin API fails, others normal | Plugin-specific schema/migration or pool | Plugin logs, schema, connection `application_name` |
+| Multiple APIs time out together | DB overloaded, pool exhausted, network, or connection limit | Pool metrics, DB connections, latency |
+| `too many clients` / connection limit | Total pools exceed DB limit | `pg_stat_activity`, replica count, pool max |
+| Pool acquire timeout | No free connections or queries holding connections too long | Pool pending/used/free, query age |
+| Migration reports lock | Another migration running or prior run crashed | Migration lock table, active transactions |
+| Task runs multiple times | Each replica registers local task or lacks coordination | Task execution logs, replica identity |
+| Tasks overlap | Duration exceeds frequency or lacks overlap guard | Start/end times, task state |
+| DB CPU spikes post-deploy | New query, migration, or task fan-out | Query stats, explain plans, task logs |
+| Pods restart during DB blips | Unsuitable liveness/readiness or retry handling | Probe events, restart counts, logs |
 
-### 2.1. Phân biệt phạm vi ảnh hưởng
+### 2.1. Scope the Impact
 
-- **Một plugin:** ưu tiên kiểm tra database/schema riêng, migration và pool của plugin.
-- **Toàn backend:** kiểm tra database endpoint, credentials, TLS, giới hạn connection và network.
-- **Chỉ Pod mới:** kiểm tra migration/startup, config revision, pool initialization và image.
-- **Chỉ Pod cũ:** kiểm tra version/schema compatibility và connection bị giữ lâu.
-- **Một region/cluster:** kiểm tra network path, DNS, secret, database endpoint hoặc replica routing tại vùng đó.
-- **Tác vụ định kỳ:** kiểm tra scheduler scope, số replica, overlap và idempotency.
+- **Single plugin:** prioritize checking the plugin's dedicated database/schema, migrations, and pool.
+- **Entire backend:** check database endpoint, credentials, TLS, connection limits, and network.
+- **Only new Pods:** check migrations/startup, config revisions, pool initialization, and image.
+- **Only old Pods:** check version/schema compatibility and long-held connections.
+- **Single region/cluster:** check network paths, DNS, secrets, DB endpoints, or replica routing in that region.
+- **Recurring tasks:** check scheduler scope, replica counts, overlap, and idempotency.
 
-## 3. Runbook chẩn đoán ban đầu
+## 3. Initial Diagnostic Runbook
 
-Trước khi sửa, lưu lại thời điểm bắt đầu, release ID, config revision, số replica, plugin bị ảnh hưởng và trạng thái database. Không restart toàn bộ backend hoặc xóa migration lock ngay khi thấy lỗi.
+Before editing, record start time, release ID, config revision, replica count, affected plugins, and database state. Never restart the entire backend or delete migration locks upon first seeing an error.
 
-### 3.1. Kiểm tra backend trên Kubernetes
+### 3.1. Inspect Backend on Kubernetes
 
 ~~~bash
 kubectl get pods -n <namespace> -l app=<backstage-label> -o wide
@@ -103,30 +103,30 @@ kubectl describe deployment <backstage-deployment> -n <namespace>
 kubectl get events -n <namespace> --sort-by=.lastTimestamp
 ~~~
 
-Đọc log từng Pod và lọc theo plugin hoặc thông báo database:
+Inspect individual Pod logs filtered by plugin or database messages:
 
 ~~~bash
 kubectl logs <pod-name> -n <namespace> --since=30m
 kubectl logs <pod-name> -n <namespace> --previous
 ~~~
 
-Nếu backend có nhiều container, chỉ rõ container. Tránh gửi secret hoặc connection string đầy đủ vào ticket/log chia sẻ.
+If Pods have multiple containers, specify the container. Avoid pasting secrets or full connection strings into shared tickets/logs.
 
-### 3.2. Xác định release và replica
+### 3.2. Identify Release and Replicas
 
-Ghi lại:
+Record:
 
-- Image digest và phiên bản Backstage.
-- Danh sách plugin/module được bật.
-- Config revision và secret version reference.
+- Image digest and Backstage version.
+- Enabled plugins/modules list.
+- Config revision and secret version reference.
 - Desired/ready/available replicas.
 - HPA current/desired replicas.
-- Thời điểm Pod mới bắt đầu khởi động.
-- Pod nào đang chạy migration hoặc recurring task.
+- When new Pods started booting.
+- Which Pods are running migrations or recurring tasks.
 
-Nếu Pod mới được tạo đồng thời, pool connection có thể tăng trước khi Pod cũ bị terminate. Đối chiếu timeline rollout với connection count.
+When new Pods spawn concurrently, pool connections surge before old Pods terminate. Correlate rollout timelines with connection counts.
 
-### 3.3. Kiểm tra tài nguyên
+### 3.3. Inspect Resource Utilization
 
 ~~~bash
 kubectl top pods -n <namespace>
@@ -134,43 +134,43 @@ kubectl top nodes
 kubectl get hpa -n <namespace>
 ~~~
 
-CPU thấp không chứng minh database khỏe. Một backend chờ connection hoặc lock có thể dùng ít CPU nhưng vẫn làm API timeout. Cần đọc cả pool metric và database activity.
+Low CPU does not prove the database is healthy. A backend blocked waiting on connections or locks consumes minimal CPU while causing API timeouts. Inspect both pool metrics and database activity.
 
-## 4. Chẩn đoán database migration
+## 4. Diagnosing Database Migrations
 
-Migration thay đổi cấu trúc dữ liệu để phiên bản plugin mới có thể hoạt động. Khi migration thất bại, cần biết migration đã bắt đầu chưa, có transaction đang chạy không, schema đã thay đổi một phần chưa và version cũ có còn sử dụng database đó không.
+Migrations evolve data structures so new plugin versions can run. When a migration fails, verify whether it started, whether transactions remain active, whether the schema changed partially, and whether older versions still use that database.
 
-### 4.1. Kiểm tra migration history
+### 4.1. Inspect Migration History
 
-Knex thường lưu lịch sử migration trong bảng metadata, thường có tên knex_migrations và bảng lock tương ứng knex_migrations_lock; tên/schema có thể thay đổi theo cấu hình. Một database có thể có bảng migration riêng cho từng plugin hoặc client.
+Knex usually tracks migration history in a metadata table commonly named `knex_migrations` with a lock table `knex_migrations_lock`; exact names/schemas vary by config. A database may hold separate migration tables per plugin or client.
 
-Trước tiên xác định:
+Determine first:
 
-- Database và schema đang được plugin sử dụng.
-- Tên migration table thực tế.
-- Migration mới nhất đã được ghi nhận.
-- Migration file nào đang pending.
-- Có migration process đang chạy không.
-- Có log nào cho biết migration đã fail ở bước cụ thể không.
+- Which database and schema the plugin uses.
+- Actual migration table name.
+- Most recent recorded migration.
+- Which migration files are pending.
+- Whether a migration process is actively running.
+- Whether logs identify a specific failing migration step.
 
-Không sửa trực tiếp bảng migration để đánh dấu một migration là đã chạy. Thao tác đó có thể làm code tin rằng schema đã sẵn sàng dù DDL chưa hoàn tất.
+Never manually edit the migration table to mark a migration as applied. Doing so tricks code into assuming the schema is ready even though DDL never completed.
 
-### 4.2. Các nguyên nhân migration thất bại
+### 4.2. Common Causes of Migration Failures
 
-| Nguyên nhân | Triệu chứng | Cách xác minh |
+| Cause | Symptom | How to Verify |
 |---|---|---|
-| DB credential/permission thiếu | Permission denied, authentication failed | Role grants, secret reference, DB logs |
-| Schema/table đã tồn tại | Duplicate relation/column | So sánh schema thực với migration history |
-| Migration lock | Chờ hoặc báo migration đang chạy | Lock table và active transaction |
-| DDL chạy lâu | Startup kéo dài, lock wait | pg_stat_activity, pg_locks, query age |
-| DB connection cạn | Không lấy được connection trước migration | Pool metrics và DB connection count |
-| Migration không tương thích version cũ | API lỗi khi rollout mixed-version | Kiểm tra DDL và query của version cũ/mới |
-| Migration không idempotent | Retry gây lỗi duplicate hoặc dữ liệu sai | Đọc migration code và trạng thái schema |
-| Dung lượng/IO không đủ | Disk full, write failure, DB restart | Storage metrics và database logs |
+| Missing DB credentials/permissions | Permission denied, auth failed | Role grants, secret references, DB logs |
+| Schema/table already exists | Duplicate relation/column | Compare actual schema vs. migration history |
+| Migration lock | Hangs or reports migration running | Lock table and active transactions |
+| Long-running DDL | Prolonged startup, lock waits | `pg_stat_activity`, `pg_locks`, query age |
+| DB connections exhausted | Fails to acquire connection before migrating | Pool metrics and DB connection counts |
+| Incompatible with older version | APIs fail during mixed-version rollout | Inspect DDL and queries of old/new versions |
+| Non-idempotent migration | Retries cause duplicates or corrupted data | Read migration code and schema state |
+| Insufficient disk/IO | Disk full, write failure, DB restarts | Storage metrics and database logs |
 
-### 4.3. Kiểm tra PostgreSQL activity
+### 4.3. Inspect PostgreSQL Activity
 
-Các truy vấn sau là ví dụ đọc trạng thái. Chạy bằng role có quyền xem activity; không dùng truy vấn này để kết thúc session.
+The queries below are read-only inspection examples. Run with a role permitted to view activity; do not use these to terminate sessions.
 
 ~~~sql
 SELECT
@@ -185,7 +185,7 @@ GROUP BY application_name, state, wait_event_type, wait_event
 ORDER BY connections DESC;
 ~~~
 
-Tìm query đang hoạt động lâu:
+Find long-running active queries:
 
 ~~~sql
 SELECT
@@ -204,9 +204,9 @@ ORDER BY query_start
 LIMIT 30;
 ~~~
 
-Query text có thể chứa dữ liệu nhạy cảm. Chỉ lưu phần đã được che hoặc metadata cần thiết.
+Query text may contain sensitive data. Save only masked excerpts or needed metadata.
 
-### 4.4. Kiểm tra lock
+### 4.4. Inspect Locks
 
 ~~~sql
 SELECT
@@ -222,7 +222,7 @@ WHERE a.wait_event_type = 'Lock'
 ORDER BY a.query_start;
 ~~~
 
-Để xem quan hệ blocker/waiter, có thể dùng pg_blocking_pids(pid):
+To inspect blocker/waiter relationships, you can use `pg_blocking_pids(pid)`:
 
 ~~~sql
 SELECT
@@ -235,191 +235,191 @@ FROM pg_stat_activity
 WHERE cardinality(pg_blocking_pids(pid)) > 0;
 ~~~
 
-Nếu phiên bản PostgreSQL cũ không hỗ trợ hàm/biểu thức dùng trong ví dụ, điều chỉnh theo phiên bản đang chạy. Mục tiêu là xác định session chờ và session chặn; chưa đủ bằng chứng thì không terminate session.
+If an older PostgreSQL version lacks functions/expressions used here, adapt to your active version. The goal is identifying waiting vs. blocking sessions; never terminate sessions without sufficient evidence.
 
-### 4.5. Migration lock bị giữ
+### 4.5. Stale Migration Lock Held
 
-Một migration có thể bị gián đoạn khi Pod bị kill, node mất kết nối hoặc process timeout. Lock record có thể còn tồn tại tùy transaction và cơ chế migration.
+A migration can be interrupted when a Pod is killed, a node loses connectivity, or a process times out. Lock records may persist depending on transaction and migration mechanics.
 
-Quy trình:
+Procedure:
 
-1. Xác định Pod/process đã khởi chạy migration.
-2. Kiểm tra process đó còn hoạt động hay không.
-3. Kiểm tra DB transaction và lock đang tồn tại.
-4. Đọc log migration để xác định bước cuối thành công.
-5. Xác minh schema thực tế và migration history.
-6. Chỉ giải phóng lock bằng cơ chế được migration framework hỗ trợ sau khi chắc chắn không còn migration owner đang chạy.
-7. Chạy lại theo quy trình release đã kiểm thử.
+1. Identify which Pod/process started the migration.
+2. Check whether that process is still alive.
+3. Check active DB transactions and locks.
+4. Read migration logs to identify the last completed step.
+5. Verify actual schema vs. migration history.
+6. Release locks only via migration-framework-supported mechanisms once certain no migration owner remains running.
+7. Re-run using a tested release workflow.
 
-Không xóa row trong knex_migrations_lock chỉ để unblock startup. Nếu migration process còn chạy, việc xóa lock có thể cho phép một migration thứ hai chạy đồng thời và làm hỏng schema.
+Never delete rows in `knex_migrations_lock` merely to unblock startup. If a migration process is still running, clearing the lock lets a second migration run concurrently and corrupt the schema.
 
-### 4.6. Migration đã thay đổi schema một phần
+### 4.6. Migration Partially Modified Schema
 
-Một số DDL trong PostgreSQL có thể chạy trong transaction, nhưng không phải mọi thao tác hoặc mọi migration đều có cùng semantics. Migration có thể gồm nhiều bước, gọi external API hoặc thực hiện backfill dài.
+Some PostgreSQL DDL statements run inside transactions, yet not every operation or migration shares identical semantics. Migrations can span multiple steps, call external APIs, or execute long backfills.
 
-Trước khi retry:
+Before retrying:
 
-- So sánh schema thực tế với trạng thái trước/sau từng bước.
-- Xác định thao tác nào đã commit.
-- Xác định migration có thể chạy lại an toàn không.
-- Xác định có cần repair/backfill riêng không.
-- Sao lưu hoặc xác nhận point-in-time recovery trước thay đổi nguy hiểm.
+- Compare actual schema against pre/post states of each step.
+- Identify which operations committed.
+- Verify whether the migration can rerun safely.
+- Check whether manual repair/separate backfills are needed.
+- Take backups or confirm point-in-time recovery before risky edits.
 
-Không tự động chạy lại migration nếu không biết nó có idempotent hay không.
+Never auto-retry a migration without knowing whether it is idempotent.
 
-## 5. Thiết kế migration an toàn khi deploy nhiều replica
+## 5. Designing Safe Migrations for Multi-Replica Deployments
 
-Trong Rolling Update hoặc Blue-Green, version cũ và mới có thể cùng truy cập database. Migration phải bảo đảm cả hai version hoạt động trong khoảng thời gian chuyển tiếp.
+During Rolling Updates or Blue-Green deployments, old and new code versions access the database concurrently. Migrations must keep both versions functional during the transition window.
 
-### 5.1. Expand-and-contract
+### 5.1. Expand-and-Contract
 
-Một quy trình an toàn thường chia thành ba pha:
+A safe pattern typically splits into three phases:
 
 **Expand**
 
-- Thêm bảng/cột/index mới theo cách không phá vỡ version cũ.
-- Giữ nguyên field và contract cũ.
-- Tạo index theo cách phù hợp với tải production.
+- Add new tables/columns/indexes non-destructively so old versions keep working.
+- Keep existing fields and contracts intact.
+- Create indexes using production-safe approaches.
 
 **Migrate/Deploy**
 
-- Deploy code có thể đọc schema cũ và mới.
-- Backfill dữ liệu theo batch, có checkpoint và rate limit.
-- Nếu dual-write, có cơ chế reconcile và phát hiện divergence.
-- Chuyển read path bằng flag sau khi dữ liệu mới đủ tin cậy.
+- Deploy code capable of reading both old and new schemas.
+- Backfill data in bounded batches with checkpoints and rate limits.
+- If dual-writing, add reconciliation and divergence detection.
+- Cut over read paths via feature flag once new data is trusted.
 
 **Contract**
 
-- Xác minh không còn instance/plugin/job dùng field cũ.
-- Dừng dual-write và theo dõi đủ thời gian.
-- Xóa field/index cũ trong release riêng.
+- Verify no active instances/plugins/jobs still reference old fields.
+- Stop dual-writes and observe over a safe soak period.
+- Drop old fields/indexes in a separate subsequent release.
 
-Không gộp expand và destructive contract vào cùng một release nếu version cũ còn chạy.
+Never combine expand and destructive contract in the same release while old versions remain running.
 
-### 5.2. Index và DDL dài
+### 5.2. Indexes and Long-Running DDL
 
-Tạo index trên bảng lớn có thể giữ lock hoặc tiêu tốn IO. Với PostgreSQL, CREATE INDEX CONCURRENTLY có thể giảm blocking so với tạo index thông thường nhưng có các giới hạn riêng, ví dụ không chạy bên trong transaction block và có thể để lại index invalid nếu thất bại. Chỉ dùng khi migration framework và quy trình release hỗ trợ.
+Creating indexes on large tables can acquire locks or saturate IO. In PostgreSQL, `CREATE INDEX CONCURRENTLY` reduces blocking compared to standard index creation, though it carries constraints—such as not running inside a transaction block and potentially leaving invalid indexes on failure. Use it only when your migration framework and release process support it.
 
-Đo:
+Measure:
 
-- Kích thước bảng/index.
-- Thời gian DDL ở staging với dữ liệu tương đương.
-- Lock mode và thời gian lock.
-- WAL, replication lag và disk headroom.
-- Tác động tới query latency.
+- Table/index sizes.
+- DDL duration in staging with production-like data.
+- Lock modes and lock durations.
+- WAL growth, replication lag, and disk headroom.
+- Impact on query latency.
 
-### 5.3. Backfill dữ liệu
+### 5.3. Data Backfills
 
-Backfill cần:
+Backfills require:
 
-- Chạy theo batch giới hạn.
-- Có checkpoint để resume.
-- Có idempotency.
-- Có throttle theo DB load và replication lag.
-- Có metric tiến độ và số bản ghi lỗi.
-- Có cách dừng an toàn.
-- Có reconciliation trước khi chuyển read path.
+- Bounded batch execution.
+- Checkpoints for resumption.
+- Idempotency.
+- Throttling driven by DB load and replication lag.
+- Progress metrics and failed-record counts.
+- Safe pause/stop controls.
+- Reconciliation before switching read paths.
 
-Không chạy backfill toàn bảng trong startup của từng backend replica. Dùng một job được điều phối riêng hoặc cơ chế migration được kiểm soát.
+Never run full-table backfills inside every backend replica's startup sequence. Use a dedicated coordinated job or controlled migration runner.
 
-### 5.4. Migration ownership
+### 5.4. Migration Ownership
 
-Mỗi migration nên có owner/plugin, mục đích, thời gian dự kiến, lock/transaction behavior, compatibility note và recovery plan. Tránh để nhiều service hoặc plugin cùng sửa một bảng mà không có contract và ownership rõ.
+Every migration should specify an owner/plugin, purpose, expected duration, lock/transaction behavior, compatibility notes, and recovery plan. Avoid having multiple services or plugins modify the same table without explicit contracts and ownership.
 
-## 6. Chẩn đoán connection pool
+## 6. Diagnosing Connection Pools
 
-Pool giữ một số connection mở và tái sử dụng chúng thay vì mở kết nối mới cho mọi request. Pool quá nhỏ làm request chờ; pool quá lớn làm database cạn connection hoặc tăng contention.
+A pool keeps connections open for reuse rather than opening a new connection per request. Undersized pools queue requests; oversized pools exhaust DB connections or increase contention.
 
-### 6.1. Triệu chứng pool exhaustion
+### 6.1. Pool Exhaustion Symptoms
 
-- API latency tăng dù CPU backend thấp.
-- Log báo timeout khi acquire connection.
-- Pending acquire tăng và free connection bằng 0.
-- Query duration bình thường nhưng request vẫn chậm trước khi query bắt đầu.
-- Database connection count đạt gần giới hạn.
-- Khi scale backend replica, DB bắt đầu từ chối kết nối.
+- API latency climbs even while backend CPU remains low.
+- Logs report timeouts acquiring connections.
+- Pending acquires grow while free connections drop to 0.
+- Query execution times look normal, yet requests stall before queries start.
+- Database connection counts approach cluster limits.
+- Scaling backend replicas causes the DB to refuse connections.
 
-### 6.2. Tính ngân sách connection
+### 6.2. Calculating the Connection Budget
 
-Ước lượng connection tối đa:
+Estimate maximum connections:
 
 \[
 C_{total}\approx R\times\sum_{p=1}^{P}PoolMax_p+C_{other}
 \]
 
-Trong đó:
+Where:
 
-- \(R\): số backend replica tối đa (kể cả surge trong rollout).
-- \(P\): số pool/database client có thể tồn tại trên mỗi replica.
-- \(PoolMax_p\): max connection của pool \(p\).
-- \(C_{other}\): migration job, scheduled worker, admin, monitoring và service khác.
+- \(R\): maximum backend replicas (including rollout surge).
+- \(P\): number of independent pools/database clients per replica.
+- \(PoolMax_p\): max connections configured for pool \(p\).
+- \(C_{other}\): migration jobs, scheduled workers, admin access, monitoring, and other services.
 
-Đây là upper bound lập kế hoạch; thực tế còn phụ thuộc plugin nào khởi tạo database client và pool sharing. Phải kiểm tra cấu hình thật, không nhân số plugin một cách máy móc nếu chúng dùng chung client.
+This serves as a planning upper bound; actual usage depends on which plugins initialize database clients and whether they share pools. Inspect actual configuration rather than multiplying plugin counts blindly if they share a client.
 
-Ví dụ: 4 replica, mỗi replica có hai pool độc lập với max lần lượt 8 và 5, cộng 12 connection dành cho job/monitoring:
+Example: 4 replicas, each opening two independent pools sized at max 8 and 5, plus 12 connections reserved for jobs/monitoring:
 
 \[
 C_{total}\approx4\times(8+5)+12=64
 \]
 
-Nếu rollout tạo thêm 2 replica surge, mức dự kiến có thể lên:
+If a rollout adds 2 surge replicas, peak demand can reach:
 
 \[
 C_{surge}\approx6\times13+12=90
 \]
 
-Database cần chừa headroom cho quản trị, failover, backup và các workload khác. Không cấu hình pool max bằng toàn bộ max_connections.
+The database must reserve headroom for admin operations, failover, backups, and other workloads. Never set total `pool.max` equal to 100% of `max_connections`.
 
-### 6.3. Pool nhỏ hay pool lớn?
+### 6.3. Smaller Pool or Larger Pool?
 
-| Điều chỉnh | Lợi ích | Rủi ro |
+| Adjustment | Benefit | Risk |
 |---|---|---|
-| Tăng pool max | Giảm thời gian chờ nếu DB còn capacity | Tăng connection, memory và contention ở DB |
-| Giảm pool max | Bảo vệ DB, giảm số connection | Request queue lâu hơn nếu concurrency cao |
-| Tăng backend replicas | Tăng khả năng xử lý request | Nhân số pool và scheduled task |
-| Giảm replicas | Giảm connection tổng | Giảm app capacity và có thể tăng latency |
-| Dùng PgBouncer | Multiplex client connection tùy pooling mode | Session semantics, prepared statement và transaction behavior cần kiểm tra |
+| Increase `pool.max` | Reduces wait time if DB has spare capacity | Increases connections, memory, and DB contention |
+| Decrease `pool.max` | Protects DB, caps open connections | Longer request queueing under high concurrency |
+| Scale up backend replicas | Increases request throughput | Multiplies pools and scheduled tasks |
+| Scale down replicas | Lowers total connections | Reduces app capacity and may raise latency |
+| Add PgBouncer | Multiplexes client connections per pooling mode | Session semantics, prepared statements, and transaction behavior must be verified |
 
-Pool là một phần của capacity end-to-end. Tăng pool không làm database xử lý query nhanh hơn nếu bottleneck là CPU, lock, IO hoặc query plan.
+Pools are only one slice of end-to-end capacity. Enlarging pools will not speed up queries if the real bottleneck is DB CPU, locks, IO, or query plans.
 
-### 6.4. Các metric cần theo dõi
+### 6.4. Metrics to Monitor
 
-Theo dõi ở cả backend và database:
+Track on both backend and database:
 
 - Pool used/free/pending.
-- Acquire wait duration và acquire timeout count.
-- Connection creation/destruction rate.
-- Query duration và transaction duration.
-- Active/idle/idle-in-transaction connections.
-- Database max connection usage.
-- Lock wait, deadlock và slow query.
-- Backend request concurrency và queue.
+- Acquire wait duration and acquire timeout counts.
+- Connection creation/destruction rates.
+- Query duration and transaction duration.
+- Active/idle/`idle in transaction` connections.
+- Database `max_connections` utilization.
+- Lock waits, deadlocks, and slow queries.
+- Backend request concurrency and queues.
 
-Nếu framework không expose pool metrics mặc định, thêm instrumentation tại database client hoặc pool wrapper theo cách tương thích với Backstage version. Không suy luận pool exhaustion chỉ từ số connection trong PostgreSQL.
+If the framework does not expose pool metrics natively, add instrumentation at the database client or pool wrapper compatibly with your Backstage version. Never infer pool exhaustion solely from PostgreSQL connection counts.
 
-## 7. Tìm connection leak và query giữ connection lâu
+## 7. Finding Connection Leaks and Long-Held Connections
 
-Connection leak thường xảy ra khi code lấy connection/transaction nhưng không giải phóng trong mọi nhánh thành công/lỗi. Một số trường hợp không phải leak thật mà là transaction chạy lâu, query chậm hoặc task giữ connection trong lúc gọi external API.
+Connection leaks occur when code acquires a connection/transaction and fails to release it across every success/error path. Other cases are not true leaks, but long transactions, slow queries, or tasks holding connections open while awaiting external APIs.
 
-### 7.1. Dấu hiệu
+### 7.1. Indicators
 
-- Số connection active tăng dần theo thời gian.
-- Pool used không trở về baseline sau khi traffic giảm.
-- idle in transaction tồn tại lâu.
-- Một plugin có nhiều connection hơn các plugin khác.
-- Sự cố xuất hiện sau một code path hoặc scheduled task mới.
+- Active connections climb steadily over time.
+- Pool `used` fails to return to baseline when traffic drops.
+- Long-lived `idle in transaction` sessions persist.
+- One plugin holds far more connections than others.
+- Issue began right after deploying a new code path or scheduled task.
 
-### 7.2. Nguyên nhân thường gặp
+### 7.2. Common Causes
 
-- Không commit/rollback transaction trong finally.
-- Await external API trong khi giữ transaction.
-- Cursor/stream không được đóng.
-- Query không có timeout.
-- Task chạy đồng thời và giữ nhiều connection.
-- Retry tạo nhiều transaction chờ.
-- Backend process bị treo nhưng connection vẫn được DB giữ.
+- Missing commit/rollback inside `finally` blocks.
+- Awaiting external API calls while holding open transactions.
+- Unclosed cursors/streams.
+- Queries missing timeouts.
+- Concurrent tasks holding multiple connections simultaneously.
+- Retries piling up waiting transactions.
+- Hung backend processes holding open DB sockets.
 
-### 7.3. Nguyên tắc xử lý trong code
+### 7.3. Transaction Handling Principle in Code
 
 ~~~typescript
 async function updateCatalogEntity(db, entity) {
@@ -436,9 +436,9 @@ async function updateCatalogEntity(db, entity) {
 }
 ~~~
 
-Đây là ví dụ minh họa lifecycle transaction. Trong code thực tế, ưu tiên helper/transaction API của database client đang dùng và bảo đảm rollback không che mất lỗi gốc. Không thực hiện network call lâu hoặc xử lý file lớn bên trong transaction nếu không cần.
+This illustrates transaction lifecycle hygiene. In real code, prefer the transaction helper/API of your database client and ensure rollback errors never mask the original exception. Avoid slow network calls or large file processing inside database transactions unless strictly required.
 
-### 7.4. Kiểm tra idle transaction
+### 7.4. Inspecting Idle Transactions
 
 ~~~sql
 SELECT
@@ -456,79 +456,79 @@ WHERE datname = current_database()
 ORDER BY xact_start;
 ~~~
 
-Một session idle in transaction có thể giữ lock và ngăn vacuum cleanup. Xác định owner và request/task liên quan trước khi terminate.
+An `idle in transaction` session can hold locks and block vacuum cleanup. Identify the owner and associated request/task before terminating anything.
 
-### 7.5. Khi nào terminate connection?
+### 7.5. When to Terminate Connections
 
-Chỉ xem xét pg_cancel_backend hoặc pg_terminate_backend khi:
+Consider `pg_cancel_backend` or `pg_terminate_backend` only when:
 
-- Đã xác định PID và owner.
-- Đã hiểu transaction có thể rollback hay side effect nào đã xảy ra.
-- Đã đánh giá tác động đến request/task.
-- Có approval theo quy trình incident.
-- Có kế hoạch xác minh sau khi terminate.
+- PID and owner are positively identified.
+- Rollback behavior and committed side effects are understood.
+- Impact on active requests/tasks is assessed.
+- Approval is granted per incident procedure.
+- A post-termination verification plan exists.
 
-Ưu tiên cancel query trước khi terminate session nếu phù hợp. Không terminate tất cả connection idle hoặc tất cả session của một plugin để giải phóng pool; thao tác rộng có thể gây reconnect storm.
+Prefer canceling a query before terminating a session when appropriate. Never terminate all idle connections or all sessions for a plugin blindly to free pool slots; mass termination triggers reconnect storms.
 
-## 8. Điều tra recurring task chạy lặp
+## 8. Investigating Duplicate Recurring Tasks
 
-Backstage backend có thể đăng ký scheduled task để đồng bộ catalog, kiểm tra tích hợp hoặc chạy công việc định kỳ. Khi backend có nhiều replica, cần hiểu task được đăng ký ở scope nào.
+The Backstage backend registers scheduled tasks to sync the catalog, check integrations, or run periodic maintenance. When running multiple backend replicas, understand which scope each task uses.
 
-### 8.1. Local và global scope
+### 8.1. Local vs. Global Scope
 
-Task local thường chạy trên mỗi backend instance đã đăng ký task. Khi có 4 replica, cùng một task local có thể chạy 4 lần theo lịch. Task global được thiết kế để chỉ có một execution trong phạm vi backend cluster theo cơ chế coordination mà scheduler hỗ trợ.
+A `local` task typically runs on every backend instance that registered it. With 4 replicas, the same local task can fire 4 times per interval. A `global` task is designed to run once per schedule across the backend cluster via scheduler coordination.
 
-API và semantics cụ thể của scheduler có thể thay đổi theo phiên bản Backstage và package đang dùng. Kiểm tra phiên bản @backstage/backend-tasks, cấu hình scheduler và tài liệu API tương ứng trước khi thay scope.
+Exact scheduler APIs and semantics vary across Backstage versions and `@backstage/backend-tasks` packages. Verify package version, scheduler config, and API docs before changing scope.
 
-### 8.2. Triệu chứng duplicate task
+### 8.2. Duplicate Task Symptoms
 
-- Log cùng task name xuất hiện gần như cùng thời điểm ở nhiều Pod.
-- Catalog refresh hoặc import chạy nhiều lần.
-- DB query/QPS tăng theo số replica.
-- External API rate limit bị chạm.
-- Nhiều job cùng xử lý một entity hoặc gửi thông báo trùng.
-- Task duration tăng và các lần chạy chồng lấn.
+- Logs for the same task name appear nearly simultaneously across multiple Pods.
+- Catalog refreshes or imports run multiple times.
+- DB queries/QPS scale linearly with replica count.
+- External API rate limits are hit.
+- Multiple jobs process the same entity or emit duplicate notifications.
+- Task duration lengthens and runs overlap.
 
-### 8.3. Kiểm tra task identity
+### 8.3. Track Task Identity
 
-Mỗi lần chạy nên ghi:
+Every execution should log:
 
-- Task name và task execution ID.
+- Task name and unique task execution ID.
 - Backend instance/Pod identity.
 - Scheduler scope.
-- Scheduled time, actual start và end time.
-- Duration, outcome và retry count.
-- Batch/checkpoint hoặc resource range được xử lý.
-- Lock/lease owner nếu dùng distributed coordination.
+- Scheduled time, actual start, and end times.
+- Duration, outcome, and retry count.
+- Processed batch/checkpoint or resource range.
+- Lock/lease owner if using distributed coordination.
 
-Không dùng tên task làm execution ID vì nhiều lần chạy sẽ có cùng tên.
+Never use the task name as the execution ID, because every run shares the same name.
 
-### 8.4. Scheduler global không thay thế idempotency
+### 8.4. Global Scheduler Does Not Replace Idempotency
 
-Global scope giảm khả năng nhiều replica chạy cùng task theo scheduler contract, nhưng không bảo đảm tuyệt đối mọi side effect chỉ xảy ra một lần. Process có thể mất kết nối sau khi gửi request nhưng trước khi ghi nhận hoàn tất; scheduler có thể retry hoặc lease hết hạn.
+Global scope reduces multi-replica concurrency per scheduler contract, yet it cannot guarantee strictly once-only external side effects. A process can disconnect after firing an outbound call before recording completion; schedulers can retry or leases can expire.
 
-Thiết kế task theo hướng **at-least-once safe**:
+Design tasks to be **at-least-once safe**:
 
-- Idempotency key theo task và resource.
-- Upsert hoặc compare-and-set thay vì insert mù.
-- Checkpoint theo batch.
-- Unique constraint cho side effect quan trọng.
-- Outbox/inbox hoặc deduplication cho event.
-- Retry có backoff và giới hạn.
+- Idempotency keys per task and resource.
+- Upserts or compare-and-set instead of blind inserts.
+- Batch-level checkpoints.
+- Unique constraints protecting critical side effects.
+- Outbox/inbox patterns or event deduplication.
+- Bounded retries with backoff.
 
-### 8.5. Task overlap
+### 8.5. Task Overlap
 
-Nếu task chạy 20 phút nhưng frequency là 10 phút, lần kế tiếp có thể bắt đầu trước khi lần trước kết thúc nếu scheduler/task runner không chặn overlap. Chọn một hoặc kết hợp:
+If a task takes 20 minutes while scheduled every 10 minutes, the next run may start before the prior finishes unless the scheduler/runner blocks overlap. Apply one or more safeguards:
 
-- Frequency lớn hơn duration dự kiến có margin.
-- Timeout phù hợp với công việc.
-- Overlap guard/lease.
-- Batch nhỏ có checkpoint.
-- Hủy hoặc bỏ qua lần chạy nếu lần trước vẫn active.
+- Set frequency larger than expected duration with safety margin.
+- Set task-appropriate timeouts.
+- Enforce overlap guards/leases.
+- Process small checkpointed batches.
+- Skip or cancel new triggers while an active run persists.
 
-Không đặt timeout quá ngắn chỉ để ngăn overlap; task bị terminate giữa batch có thể tạo trạng thái dở dang nếu không idempotent.
+Do not set overly short timeouts just to avoid overlap; killing tasks mid-batch leaves partial state unless fully idempotent.
 
-### 8.6. Ví dụ scheduled task
+### 8.6. Scheduled Task Example
 
 ~~~typescript
 const taskRunner = scheduler.createScheduledTaskRunner({
@@ -546,31 +546,31 @@ await taskRunner.run({
 });
 ~~~
 
-Ví dụ minh họa API theo một số phiên bản Backstage; xác minh signature, enum scope và lifecycle registration trong package đang cài. Task function vẫn cần idempotency, checkpoint và metric. Không đặt scope global rồi mặc định rằng side effect bên ngoài đã exactly-once.
+This snippet illustrates the API for certain Backstage versions; check exact signatures, scope enums, and lifecycle registration in your installed packages. Task handlers still require idempotency, checkpoints, and metrics. Never set `scope: "global"` and assume external side effects are automatically exactly-once.
 
-## 9. Scheduled task và Kubernetes CronJob
+## 9. Scheduled Tasks vs. Kubernetes CronJobs
 
-Một số công việc phù hợp với scheduler trong Backstage; công việc độc lập, dài hoặc cần resource riêng có thể phù hợp với Kubernetes CronJob hay hệ thống queue.
+Some jobs belong inside Backstage's scheduler; standalone, long-running, or resource-isolated jobs may fit Kubernetes CronJobs or queue systems better.
 
-### 9.1. Khi dùng Backstage scheduler
+### 9.1. When to Use Backstage Scheduler
 
-Phù hợp khi task:
+Fits tasks that:
 
-- Gắn chặt với plugin/backend lifecycle.
-- Dùng service hoặc database client của plugin.
-- Cần lịch chạy trong cùng runtime.
-- Có thể dùng scheduler coordination đã được cấu hình.
+- Tie closely to plugin/backend lifecycles.
+- Reuse plugin services or database clients.
+- Need execution within the same runtime.
+- Can leverage configured scheduler coordination.
 
-### 9.2. Khi dùng Kubernetes CronJob
+### 9.2. When to Use Kubernetes CronJob
 
-Phù hợp khi task:
+Fits tasks that:
 
-- Có thể đóng gói thành process/job riêng.
-- Cần resource limit và lifecycle độc lập.
-- Cần lịch và retry do Kubernetes điều phối.
-- Có thể truy cập database/API bằng identity riêng.
+- Package cleanly as standalone processes/jobs.
+- Need isolated resource limits and lifecycles.
+- Benefit from Kubernetes scheduling and retries.
+- Access databases/APIs via a dedicated identity.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -602,67 +602,67 @@ spec:
                   memory: 512Mi
 ~~~
 
-Thay image digest và command bằng artifact đã kiểm thử. concurrencyPolicy Forbid ngăn một CronJob tạo Job mới khi Job trước của cùng CronJob vẫn active trong phạm vi controller; nó không chống trùng side effect do Job retry, controller outage hoặc một CronJob khác. Logic vẫn phải idempotent.
+Substitute verified image digests and commands. `concurrencyPolicy: Forbid` prevents a CronJob controller from launching a new Job while a prior Job from that same CronJob remains active; it does not prevent duplicate side effects caused by Job retries, controller outages, or a second CronJob. Logic must remain idempotent.
 
-### 9.3. Không chạy cùng một lịch ở hai nơi
+### 9.3. Never Schedule the Same Job in Two Places
 
-Nếu vừa đăng ký task trong Backstage vừa tạo CronJob cho cùng công việc, có thể có hai scheduler độc lập. Ghi rõ system of record cho lịch chạy và tắt cơ chế còn lại. Trước khi chuyển lịch, xử lý lần chạy đang hoạt động và xác minh checkpoint.
+Registering a task inside Backstage while also deploying a CronJob for the same work creates two independent schedulers. Document one system of record for the schedule and disable the duplicate mechanism. Before migrating schedules, let active runs finish and verify checkpoints.
 
-## 10. Phục hồi theo từng loại sự cố
+## 10. Incident-Specific Recovery Workflows
 
-### 10.1. Database không kết nối được
+### 10.1. Database Unreachable
 
-1. Xác định endpoint, DNS, port, TLS và network path từ backend tới DB.
-2. Kiểm tra secret reference và credential rotation; không in password.
-3. Kiểm tra DB health, failover event, maintenance và connection limit.
-4. Xem backend retry có exponential backoff và jitter không.
-5. Khôi phục network/credential/DB theo runbook hạ tầng.
-6. Chỉ restart backend theo từng batch nếu connection cũ không tự phục hồi.
-7. Xác minh API, pool và plugin health.
+1. Verify endpoint, DNS, port, TLS, and network path from backend to DB.
+2. Check secret references and credential rotation; never print passwords.
+3. Check DB health, failover events, maintenance windows, and connection limits.
+4. Confirm backend retries apply exponential backoff and jitter.
+5. Restore network/credentials/DB per infrastructure runbook.
+6. Restart backends in batches only if stale connections fail to recover automatically.
+7. Verify API, pool, and plugin health.
 
-### 10.2. Too many connections
+### 10.2. Too Many Connections
 
-1. Đo connection theo application_name/user/database.
-2. So sánh với replica count và tổng pool max.
-3. Kiểm tra surge Pod, autoscaler và task worker.
-4. Xác định idle, active và idle-in-transaction.
-5. Giảm concurrency hoặc scale backend theo kế hoạch nếu DB đang quá tải.
-6. Điều chỉnh pool max chỉ sau khi tính lại ngân sách tổng.
-7. Cân nhắc PgBouncer nếu phù hợp driver và transaction semantics.
-8. Theo dõi connection count sau phục hồi.
+1. Measure connections by `application_name`/user/database.
+2. Compare against replica count and sum of `pool.max`.
+3. Check surge Pods, autoscalers, and task workers.
+4. Distinguish idle, active, and `idle in transaction`.
+5. Reduce concurrency or scale backend down deliberately if DB is saturated.
+6. Tune `pool.max` only after recalculating the total connection budget.
+7. Evaluate PgBouncer if compatible with driver and transaction semantics.
+8. Monitor connection counts post-recovery.
 
-### 10.3. Migration bị treo
+### 10.3. Hung Migration
 
-1. Pause rollout nếu Pod mới tiếp tục khởi chạy và tạo thêm migration attempts.
-2. Xác định migration owner và active DB session.
-3. Kiểm tra lock, DDL duration, disk/IO và schema state.
-4. Xác minh Pod/process cũ có còn thực thi migration không.
-5. Đánh giá transaction/partial changes.
-6. Dùng migration framework/runbook để resume hoặc repair.
-7. Xác minh migration history và schema thực tế trước khi resume rollout.
+1. Pause rollouts if new Pods continue booting and firing migration attempts.
+2. Identify migration owner and active DB sessions.
+3. Check locks, DDL duration, disk/IO, and schema state.
+4. Verify whether any old Pod/process is still executing the migration.
+5. Assess transaction state/partial schema changes.
+6. Use migration framework/runbooks to resume or repair.
+7. Verify migration history matches actual schema before resuming rollout.
 
-### 10.4. Recurring task chạy trùng
+### 10.4. Duplicate Recurring Tasks
 
-1. Ghi task ID, Pod identity, scope và timestamps.
-2. Tạm dừng promotion hoặc ngừng registration ở replica dư thừa theo cách có kiểm soát.
-3. Xác định side effect đã xảy ra và resource bị xử lý trùng.
-4. Reconcile dữ liệu bằng idempotency key/checkpoint.
-5. Chuyển sang global coordination hoặc một scheduler duy nhất nếu phù hợp.
-6. Xác minh không còn overlap và metric trở lại bình thường.
+1. Record task ID, Pod identity, scope, and timestamps.
+2. Pause promotions or stop redundant replica registrations in a controlled way.
+3. Identify committed side effects and doubly processed resources.
+4. Reconcile data via idempotency keys/checkpoints.
+5. Switch to global coordination or a single authoritative scheduler where appropriate.
+6. Confirm overlap disappears and metrics normalize.
 
-### 10.5. Task timeout và backlog
+### 10.5. Task Timeouts and Backlogs
 
-1. Đo task duration, frequency và queue/backlog.
-2. Tìm batch hoặc dependency chậm.
-3. Kiểm tra pool wait và DB lock.
-4. Giảm batch size hoặc concurrency.
-5. Thêm checkpoint để resume.
-6. Tăng timeout chỉ khi công việc có giới hạn và đã đo.
-7. Không tăng replica task worker nếu database đang là bottleneck.
+1. Measure task duration, frequency, and queue/backlog depth.
+2. Identify slow batches or slow dependencies.
+3. Check pool waits and DB locks.
+4. Reduce batch sizes or concurrency.
+5. Add checkpoints to support resume.
+6. Increase timeouts only when work is bounded and measured.
+7. Never scale up task worker replicas when the database is the bottleneck.
 
-## 11. Cấu hình và triển khai an toàn
+## 11. Safe Configuration and Deployment
 
-### 11.1. Ví dụ cấu hình PostgreSQL
+### 11.1. Sample PostgreSQL Config
 
 ~~~yaml
 backend:
@@ -681,172 +681,172 @@ backend:
       max: 10
 ~~~
 
-Đây là ví dụ cấu hình khái niệm. Kiểm tra config schema của phiên bản Backstage và database client đang dùng; cách khai báo TLS/SSL và pool có thể khác theo driver hoặc managed database. Dùng secret manager/Secret để cung cấp password, không commit secret vào repository.
+This is a conceptual snippet. Check config schemas for your Backstage version and database client; TLS/SSL and pool options vary by driver or managed database. Provide passwords via secret managers/Secrets and never commit secrets to repositories.
 
-### 11.2. Readiness và startup
+### 11.2. Readiness and Startup
 
-Readiness của backend nên phản ánh khả năng phục vụ các API cần thiết, nhưng không nên làm mọi replica NotReady chỉ vì một tác vụ nền tùy chọn tạm lỗi. Startup probe cần đủ thời gian cho plugin initialization và migration đã được thiết kế chạy trong startup.
+Backend readiness should reflect ability to serve core APIs without marking all replicas `NotReady` merely because a non-critical background task blipped. Startup probes need sufficient headroom for plugin initialization and startup-bound migrations.
 
-Không tăng probe timeout để che giấu migration treo. Nếu migration là bước release riêng, readiness cần phản ánh trạng thái schema compatibility và deployment workflow phải bảo đảm migration hoàn tất trước khi mở traffic tới code cần schema mới.
+Never inflate probe timeouts to hide hung migrations. If migrations run as a dedicated release step, readiness should reflect schema compatibility and deployment workflows must finish migrations before routing traffic to new schema consumers.
 
-### 11.3. Rolling Update và connection surge
+### 11.3. Rolling Updates and Connection Surges
 
-Khi deploy:
+During deploys:
 
-- Tính pool budget theo maxReplicas + maxSurge.
-- Chừa connection cho migration job, task và admin.
-- Giữ Pod cũ đủ lâu để drain request/task.
-- Không để mọi replica cùng reconnect đồng thời sau DB failover.
-- Dùng exponential backoff và jitter.
-- Kiểm tra task global coordination trong mixed-version window.
+- Budget pools for `maxReplicas + maxSurge`.
+- Reserve connections for migration jobs, tasks, and admin access.
+- Allow old Pods enough grace period to drain active requests/tasks.
+- Prevent all replicas from reconnecting simultaneously after DB failovers.
+- Use exponential backoff with jitter.
+- Validate global task coordination across mixed-version windows.
 
-### 11.4. Pre-deploy migration
+### 11.4. Pre-Deploy Migrations
 
-Nếu plugin/framework hỗ trợ chạy migration qua backend initialization, hiểu rõ cách nó xử lý concurrency và lock. Nếu dùng migration job riêng:
+If plugins/frameworks run migrations during backend initialization, understand their locking and concurrency behavior. If using a separate migration job:
 
-1. Job phải dùng cùng artifact/migration bundle đã pin.
-2. Chỉ có một migration owner tại một thời điểm.
-3. Có quyền DB tối thiểu cần thiết.
-4. Có timeout, logs và trạng thái rõ.
-5. Migration tương thích với version đang chạy.
-6. Backend mới chỉ nhận traffic khi schema gate đạt.
+1. Job must run the exact pinned artifact/migration bundle.
+2. Enforce a single migration owner at any time.
+3. Grant minimal required DB permissions.
+4. Enforce clear timeouts, logs, and status reporting.
+5. Ensure migrations remain backward-compatible with running versions.
+6. Route traffic to new backends only after schema gates pass.
 
-Không tạo một migration job riêng nếu Backstage/plugin đã tự chạy cùng migration mà chưa tắt/điều phối cơ chế cũ; điều này có thể gây hai migration owner.
+Never create an external migration job if Backstage/plugins still auto-run the same migrations uncoordinated; doing so introduces dual migration owners.
 
-## 12. Quan sát và cảnh báo
+## 12. Observability and Alerting
 
-Một dashboard tốt cần ghép metric backend, pool, database và task trên cùng timeline.
+Effective dashboards align backend, pool, database, and task metrics on a single timeline.
 
 ### 12.1. Backend
 
-- Request rate, error rate và p95/p99 latency.
-- Startup duration và readiness transition.
-- Pod restart/OOM/CPU throttling.
-- Plugin initialization duration.
-- Release ID, image digest và config revision.
+- Request rate, error rate, and p95/p99 latency.
+- Startup duration and readiness transitions.
+- Pod restarts/OOMs/CPU throttling.
+- Plugin initialization durations.
+- Release ID, image digest, and config revision.
 
-### 12.2. Connection pool
+### 12.2. Connection Pool
 
-- Active/idle/free/pending connection.
+- Active/idle/free/pending connections.
 - Acquire wait p95/p99.
-- Acquire timeout count.
-- Connection create/destroy rate.
-- Transaction duration và query duration.
-- Pool metrics theo plugin/database client nếu có.
+- Acquire timeout counts.
+- Connection create/destroy rates.
+- Transaction duration and query duration.
+- Per-plugin/database-client pool metrics where available.
 
 ### 12.3. Database
 
-- Total connections so với max_connections.
-- Active, idle, idle-in-transaction.
-- Lock wait, deadlock và long-running transaction.
-- CPU, memory, IO, disk free và replication lag.
-- Slow query và query plan thay đổi.
-- Migration history/lock state.
+- Total connections vs. `max_connections`.
+- Active, idle, and `idle in transaction`.
+- Lock waits, deadlocks, and long-running transactions.
+- CPU, memory, IO, free disk, and replication lag.
+- Slow queries and query plan regressions.
+- Migration history/lock states.
 
-### 12.4. Recurring task
+### 12.4. Recurring Tasks
 
-- Task execution count theo task name/scope/instance.
-- Start/end/duration và outcome.
-- Missed schedule, retry, timeout và overlap.
-- Task backlog/checkpoint.
-- Duplicate side effect hoặc dedupe count.
-- Last successful run và age.
+- Task execution count by task name/scope/instance.
+- Start/end/duration and outcome.
+- Missed schedules, retries, timeouts, and overlaps.
+- Task backlog/checkpoints.
+- Duplicate side effects or deduplication counts.
+- Last successful run and staleness age.
 
-### 12.5. Cảnh báo nên dựa trên hành vi
+### 12.5. Behavior-Driven Alerts
 
-Ví dụ:
+Examples:
 
-- Pool pending tăng liên tục và acquire timeout vượt ngưỡng.
-- Database connection usage tiến gần budget đã phân bổ.
-- Idle-in-transaction kéo dài.
-- Migration chưa hoàn tất vượt thời gian dự kiến.
-- Task chạy đồng thời trên nhiều replica khi được thiết kế global.
-- Task chưa có lần thành công trong SLA.
-- Queue/backlog tăng trong khi throughput giảm.
+- Pool `pending` climbs steadily and acquire timeouts exceed thresholds.
+- Database connection utilization nears allocated budget.
+- `idle in transaction` sessions persist past limits.
+- Migrations remain incomplete past expected window.
+- Tasks designed as global run concurrently on multiple replicas.
+- Tasks miss last-success SLA windows.
+- Queues/backlogs grow while throughput drops.
 
-Đặt threshold dựa trên baseline và SLO. Không dùng một ngưỡng connection cố định cho mọi môi trường.
+Base thresholds on measured baselines and SLOs. Never hardcode a single static connection alert across all environments.
 
-## 13. Runbook production: migration, pool và recurring task
+## 13. Production Runbook: Migrations, Pools, and Recurring Tasks
 
 ### 13.1. Containment
 
-1. Mở incident, ghi release ID và thời điểm.
-2. Xác định phạm vi plugin/API/task bị ảnh hưởng.
-3. Pause rollout hoặc ngừng tăng replica nếu điều đó đang làm tăng connection pressure.
-4. Giữ một số backend healthy phục vụ nếu SLO cho phép.
-5. Không xóa migration lock, không drop schema và không terminate hàng loạt session.
-6. Bảo toàn log, task execution ID và DB evidence.
+1. Open an incident, recording release ID and start time.
+2. Identify affected plugins/APIs/tasks.
+3. Pause rollouts or stop scaling up replicas if doing so adds connection pressure.
+4. Keep healthy backend replicas serving if SLO allows.
+5. Never delete migration locks, drop schemas, or mass-terminate sessions.
+6. Preserve logs, task execution IDs, and DB evidence.
 
 ### 13.2. Triage
 
-1. Nếu connection refused: kiểm tra network, TLS, credential và DB availability.
-2. Nếu pool acquire timeout: kiểm tra pool used/pending và DB activity.
-3. Nếu migration lock: xác định migration owner, transaction và schema state.
-4. Nếu task duplicate: so sánh scope, instance ID và execution ID.
-5. Nếu task chậm: kiểm tra overlap, DB query, dependency và batch size.
-6. Nếu chỉ một plugin lỗi: xác minh DB/schema/config của plugin đó.
+1. If connection refused: check network, TLS, credentials, and DB availability.
+2. If pool acquire timeout: inspect pool used/pending and DB activity.
+3. If migration lock: identify migration owner, transactions, and schema state.
+4. If duplicate task: compare scope, instance IDs, and execution IDs.
+5. If slow task: check overlaps, DB queries, dependencies, and batch sizes.
+6. If single plugin fails: inspect that plugin's DB/schema/config.
 
 ### 13.3. Recovery
 
-1. Khôi phục DB/network/credential hoặc giải phóng bottleneck có owner.
-2. Resume/repair migration bằng công cụ và quy trình được hỗ trợ.
-3. Điều chỉnh pool/concurrency theo budget.
-4. Đưa recurring task về một scheduler/coordination model rõ.
-5. Resume rollout từng batch.
-6. Chạy smoke test cho Software Catalog, Scaffolder và các plugin bị ảnh hưởng.
-7. Xác minh task không chạy trùng và last-success timestamp cập nhật.
+1. Restore DB/network/credentials or clear identified bottleneck with its owner.
+2. Resume/repair migrations via supported framework tools and procedures.
+3. Tune pools/concurrency within budget.
+4. Consolidate recurring tasks onto a clear scheduler/coordination model.
+5. Resume rollouts in controlled batches.
+6. Run smoke tests across Software Catalog, Scaffolder, and affected plugins.
+7. Verify tasks no longer duplicate and last-success timestamps advance.
 
 ### 13.4. Verification
 
-- Schema version đúng và migration history khớp schema thực.
-- Không còn migration lock không có owner.
-- Connection usage dưới budget với headroom.
-- Pool pending/acquire timeout trở về baseline.
-- API latency/error đạt SLO.
-- Scheduled task có một execution theo scope dự kiến.
-- Task idempotency/reconciliation không báo duplicate bất thường.
-- Pod mới và cũ tương thích trong thời gian rollout.
-- Backup/PITR và audit evidence được lưu.
+- Schema version matches and migration history aligns with actual schema.
+- Zero ownerless migration locks remain.
+- Connection usage stays under budget with headroom.
+- Pool pending/acquire timeouts return to baseline.
+- API latency/errors meet SLO.
+- Scheduled tasks execute once per intended scope.
+- Task idempotency/reconciliation detects no abnormal duplicates.
+- Old and new Pods remain compatible throughout rollouts.
+- Backup/PITR verification and audit evidence preserved.
 
-## 14. Bài thực hành: mô phỏng sự cố trong Backstage
+## 14. Practice Lab: Simulating Backstage Database Incidents
 
-Thực hiện trên môi trường local/staging có database thử nghiệm. Không chạy migration phá hủy hoặc terminate connection trên production.
+Execute in local/staging environments with disposable test databases. Never run destructive migrations or kill connections in production.
 
-### Phần A — Migration
+### Part A — Migrations
 
-1. Xác định database client, plugin database và migration mechanism của Backstage lab.
-2. Ghi migration history và schema hiện tại.
-3. Tạo một migration additive đơn giản trong plugin thử nghiệm.
-4. Deploy một replica và quan sát log migration.
-5. Tăng backend lên nhiều replica và quan sát việc khởi tạo database client.
-6. Mô phỏng migration chậm hoặc lỗi trong môi trường disposable.
-7. Đọc pg_stat_activity, lock và migration metadata.
-8. Khôi phục schema/migration state theo cách framework hỗ trợ.
+1. Identify the database client, plugin databases, and migration mechanism in the lab Backstage setup.
+2. Record initial migration history and schema.
+3. Add a simple additive migration in a test plugin.
+4. Deploy one replica and observe migration logs.
+5. Scale backend to multiple replicas and observe database client initialization.
+6. Simulate a slow or failing migration in a disposable environment.
+7. Query `pg_stat_activity`, locks, and migration metadata.
+8. Restore schema/migration state using framework-supported steps.
 
-### Phần B — Connection pool
+### Part B — Connection Pools
 
-1. Ghi pool min/max và số backend replica.
-2. Tính connection budget ở trạng thái bình thường và lúc surge.
-3. Tạo tải đọc có kiểm soát trong staging.
-4. Theo dõi pool pending, acquire wait và DB connection.
-5. Mô phỏng query chậm hoặc giữ transaction trong lab.
-6. Phân biệt pool wait với query execution time.
-7. Điều chỉnh concurrency/pool theo capacity và chạy lại.
+1. Record pool `min`/`max` and backend replica count.
+2. Calculate the connection budget for steady state and rollout surge.
+3. Generate controlled read load in staging.
+4. Monitor pool `pending`, acquire wait, and DB connections.
+5. Simulate slow queries or held transactions in the lab.
+6. Distinguish pool wait time from query execution time.
+7. Tune concurrency/pools to fit capacity and re-test.
 
-### Phần C — Recurring task
+### Part C — Recurring Tasks
 
-1. Tạo một task định kỳ chỉ ghi log execution ID và Pod identity.
-2. Chạy backend với hai replica.
-3. Quan sát task scope local và xác nhận số execution dự kiến.
-4. Chuyển sang scope global theo API của phiên bản đang dùng.
-5. Mô phỏng task chạy lâu hơn frequency.
-6. Thêm overlap guard/checkpoint/idempotency cho task.
-7. Restart một replica trong khi task đang chạy và quan sát recovery.
-8. Xác minh task không tạo side effect trùng.
+1. Create a periodic task that simply logs execution ID and Pod identity.
+2. Run the backend with two replicas.
+3. Observe `local` task scope and confirm expected execution count.
+4. Switch to `global` scope per your active version's API.
+5. Simulate a task running longer than its frequency.
+6. Add overlap guards/checkpoints/idempotency to the task.
+7. Restart one replica mid-execution and observe recovery.
+8. Verify the task creates zero duplicate side effects.
 
-### Bảng ghi nhận
+### Recording Table
 
-| Kịch bản | Replica | Migration/task state | Pool/DB metric | Triệu chứng | Quyết định |
+| Scenario | Replicas | Migration/Task State | Pool/DB Metrics | Symptom | Decision |
 |---|---:|---|---|---|---|
 | Baseline | … | … | … | … | … |
 | Startup/migration | … | … | … | … | … |
@@ -855,73 +855,73 @@ Thực hiện trên môi trường local/staging có database thử nghiệm. Kh
 | Global task | … | … | … | … | … |
 | Recovery | … | … | … | … | … |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Xác định được plugin/database sở hữu migration.
-- Phân biệt migration lock với database connection failure.
-- Tính được connection budget khi có surge replica.
-- Chỉ ra được bằng chứng của pool exhaustion hoặc connection leak.
-- Giải thích được vì sao local recurring task có thể chạy trên mỗi replica.
-- Thiết kế task idempotent và chống overlap.
-- Phục hồi migration/task bằng quy trình có kiểm soát.
-- Chứng minh API và task hoạt động ổn định sau recovery.
+- Identify which plugin/database owns a migration.
+- Distinguish migration locks from database connectivity failures.
+- Calculate connection budgets including surge replicas.
+- Present evidence distinguishing pool exhaustion from connection leaks.
+- Explain why `local` recurring tasks run on every replica.
+- Design idempotent tasks with overlap protection.
+- Recover migrations/tasks through controlled procedures.
+- Prove APIs and tasks stabilize post-recovery.
 
-## 15. Những thao tác nguy hiểm cần tránh
+## 15. Dangerous Actions to Avoid
 
-| Thao tác | Vì sao nguy hiểm | Thay thế an toàn |
+| Action | Why It Is Dangerous | Safe Alternative |
 |---|---|---|
-| Xóa migration lock ngay | Có thể còn migration owner đang chạy | Xác minh process/transaction rồi dùng framework recovery |
-| Sửa migration history thủ công | Schema và history có thể lệch | Repair theo migration code và schema evidence |
-| Drop/recreate plugin schema | Có thể mất catalog/task/config data | Backup, restore plan và migration tương thích |
-| Tăng pool max không tính toán | Có thể vượt DB connection limit | Tính tổng pool theo replica/surge/plugin |
-| Restart tất cả backend | Reconnect storm và task/migration chạy lại | Roll theo batch, giới hạn concurrency |
-| Terminate mọi idle session | Có thể cắt transaction hợp lệ hoặc gây reconnect spike | Xác định owner và session cụ thể |
-| Chạy task trên mọi replica | Duplicate side effect và tăng DB load | Global coordination hoặc scheduler duy nhất |
-| Tăng task frequency khi backlog cao | Làm backlog và pool pressure nặng hơn | Giảm batch, throttle và xử lý bottleneck |
-| Retry vô hạn | Khuếch đại tải và làm lỗi kéo dài | Backoff, jitter, retry budget và dead-letter |
+| Deleting migration locks immediately | Active migration owner may still be running | Verify process/transactions, then use framework recovery |
+| Hand-editing migration history | Schema and history diverge | Repair from migration code and schema evidence |
+| Dropping/recreating plugin schemas | Destroys catalog/task/config data | Use backups, restore plans, and compatible migrations |
+| Increasing `pool.max` without math | Exceeds DB connection limits | Calculate total pools across replicas/surge/plugins |
+| Restarting all backends at once | Reconnect storms and mass task/migration retries | Roll in batches, cap concurrency |
+| Terminating all idle sessions | Kills valid transactions or triggers reconnect spikes | Identify specific owners and sessions |
+| Running global tasks on every replica | Duplicate side effects and inflated DB load | Global coordination or single scheduler |
+| Increasing task frequency during backlogs | Worsens backlogs and pool pressure | Shrink batches, throttle, fix bottleneck |
+| Unbounded retries | Amplifies load and prolongs outages | Backoff, jitter, retry budgets, and dead-lettering |
 
-## 16. Checklist vận hành
+## 16. Operations Checklist
 
-### Trước migration
+### Before Migrations
 
-- [ ] Xác định plugin, database/schema và migration owner.
-- [ ] Đọc migration code và đánh giá lock/transaction behavior.
-- [ ] Kiểm tra backup/PITR và khả năng restore.
-- [ ] Kiểm tra tương thích với version cũ còn chạy.
-- [ ] Đo thời gian trên dữ liệu staging tương đương.
-- [ ] Chỉ có một migration owner theo cơ chế đã chọn.
-- [ ] Có plan pause, resume và repair.
+- [ ] Identify plugin, database/schema, and migration owner.
+- [ ] Read migration code and assess lock/transaction behavior.
+- [ ] Verify backups/PITR and restore readiness.
+- [ ] Verify backward compatibility with still-running older versions.
+- [ ] Measure execution time against production-sized staging data.
+- [ ] Enforce a single migration owner per chosen mechanism.
+- [ ] Prepare pause, resume, and repair plans.
 
-### Trước scale hoặc rollout
+### Before Scaling or Rolling Out
 
-- [ ] Tính tổng connection budget gồm surge replicas và job.
-- [ ] Pool max không vượt phần DB capacity đã phân bổ.
-- [ ] Có headroom cho failover/admin/monitoring.
-- [ ] Retry có backoff và jitter.
-- [ ] Startup/readiness không che giấu migration bị treo.
-- [ ] Task scope và replica behavior đã được xác minh.
-- [ ] Pod drain không cắt task/transaction không an toàn.
+- [ ] Calculate total connection budget including surge replicas and jobs.
+- [ ] Ensure `pool.max` fits within allocated DB capacity.
+- [ ] Reserve headroom for failover/admin/monitoring.
+- [ ] Configure retries with backoff and jitter.
+- [ ] Ensure startup/readiness probes do not mask hung migrations.
+- [ ] Verify task scopes and per-replica behaviors.
+- [ ] Ensure Pod drains do not interrupt tasks/transactions unsafely.
 
-### Trước recurring task
+### Before Enabling Recurring Tasks
 
-- [ ] Chọn local/global scope đúng mục tiêu.
-- [ ] Xác định một nguồn điều phối lịch chạy.
-- [ ] Có execution ID, owner và metric.
-- [ ] Task idempotent hoặc có deduplication.
-- [ ] Có checkpoint cho batch dài.
-- [ ] Timeout phù hợp và overlap được kiểm soát.
-- [ ] Retry có giới hạn và backoff.
-- [ ] Side effect có reconciliation/compensation khi cần.
+- [ ] Choose `local` vs. `global` scope intentionally.
+- [ ] Establish one authoritative schedule source.
+- [ ] Include execution IDs, owners, and metrics.
+- [ ] Make tasks idempotent or deduplicated.
+- [ ] Add checkpoints for long batches.
+- [ ] Set sensible timeouts and overlap guards.
+- [ ] Bound retries with backoff.
+- [ ] Implement side-effect reconciliation/compensation where needed.
 
-### Sau phục hồi
+### Post-Recovery
 
-- [ ] Migration history khớp schema thực tế.
-- [ ] Không còn lock hoặc transaction bất thường.
-- [ ] Pool pending/acquire wait trở về baseline.
-- [ ] DB connection usage còn headroom.
-- [ ] Software Catalog và plugin API chính hoạt động.
-- [ ] Recurring task có last-success mới và không duplicate.
-- [ ] SLO ổn định qua bake window.
-- [ ] Incident evidence và follow-up được lưu.
+- [ ] Migration history matches actual schema.
+- [ ] No abnormal locks or transactions remain.
+- [ ] Pool `pending`/acquire waits return to baseline.
+- [ ] DB connection utilization retains headroom.
+- [ ] Software Catalog and core plugin APIs work cleanly.
+- [ ] Recurring tasks report fresh `last-success` with zero duplicates.
+- [ ] SLOs remain stable across a bake window.
+- [ ] Incident evidence and follow-ups are preserved.
 
-**Nguyên tắc vận hành:** migration cần một owner và schema tương thích trong giai đoạn nhiều version cùng chạy; connection pool cần được tính trên toàn bộ replica/plugin/job; recurring task cần scope, idempotency và overlap control rõ ràng. Khi xảy ra sự cố, hãy tìm migration owner, pool pressure và task execution evidence trước khi restart, xóa lock hoặc thay đổi dữ liệu.
+**Operational Principle:** migrations need a single owner and backward-compatible schemas during mixed-version windows; connection pools must be budgeted across all replicas, plugins, and jobs; recurring tasks need clear scope, idempotency, and overlap controls. When incidents occur, gather migration owner, pool pressure, and task execution evidence before restarting, clearing locks, or altering data.

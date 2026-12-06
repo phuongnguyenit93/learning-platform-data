@@ -1,82 +1,82 @@
-# Tiến trình Linux, cây tiến trình và mối liên hệ với container
+# Linux Processes, Process Trees, and Their Relationship to Containers
 
-Trong chương **Cơ chế cô lập bằng Linux namespaces và cgroups**, bài học này giải thích cách Linux tạo, quản lý và liên kết các tiến trình, sau đó kết nối những khái niệm đó với cách container hoạt động. Container không phải một máy tính nhỏ có kernel riêng. Về bản chất, nó là một hoặc nhiều tiến trình Linux chạy trên kernel của host, được cung cấp góc nhìn cô lập bằng namespaces và được quản lý tài nguyên bằng cgroups.
+In the **Isolation Mechanisms Using Linux Namespaces and Cgroups** chapter, this lesson explains how Linux creates, manages, and links processes, and then connects those concepts to how containers operate. A container is not a miniature computer with its own kernel. Fundamentally, it is one or more Linux processes running on the host kernel, given an isolated view via namespaces and having their resources managed via cgroups.
 
-Đây là nền tảng của module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS`: người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành build, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Muốn hiểu container thực sự làm gì, trước hết cần hiểu tiến trình mà kernel đang quản lý.
+This is the foundation of the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module: learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. To understand what a container actually does, one must first understand the processes managed by the kernel.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích tiến trình Linux, PID, PPID, thread và cây tiến trình.
-- Mô tả vòng đời cơ bản của tiến trình từ khi được tạo đến khi kết thúc và được thu hồi trạng thái.
-- Phân biệt tiến trình mồ côi (orphan) với tiến trình zombie.
-- Giải thích PID namespace tạo góc nhìn PID riêng cho container như thế nào.
-- Nhận diện vai trò đặc biệt của tiến trình PID 1 trong container và tác động đến signal, child process.
-- Liên hệ container runtime, namespaces và cgroups với tiến trình ứng dụng thực tế.
-- Dùng các lệnh Linux để quan sát tiến trình trên host và bên trong container.
+- Explain Linux processes, PIDs, PPIDs, threads, and the process tree.
+- Describe the basic process lifecycle from creation to termination and status collection.
+- Distinguish orphan processes from zombie processes.
+- Explain how PID namespaces create a separate PID view for a container.
+- Identify the special role of the PID 1 process inside a container and its impact on signals and child processes.
+- Relate container runtimes, namespaces, and cgroups to actual application processes.
+- Use Linux commands to observe processes on the host and inside containers.
 
-## 1. Tiến trình Linux là gì?
+## 1. What Is a Linux Process?
 
-Tiến trình (process) là một thực thể chương trình đang được kernel quản lý để thực thi. Một tiến trình có không gian địa chỉ ảo, trạng thái thực thi, thông tin định danh, quyền truy cập, các file descriptor đang mở và những tài nguyên liên quan khác. Kernel lập lịch cho các luồng thực thi của tiến trình trên CPU và quản lý việc truy cập bộ nhớ, thiết bị, filesystem cũng như các dịch vụ hệ thống.
+A process is an instance of a program being managed by the kernel for execution. A process has a virtual address space, execution state, identity information, access permissions, open file descriptors, and other associated resources. The kernel schedules the process's execution threads on CPUs and manages access to memory, devices, filesystems, and system services.
 
-Khi một chương trình được khởi chạy, hệ điều hành tạo một tiến trình với PID (Process ID). PID là số định danh tiến trình trong một PID namespace. Trên hệ thống Linux thông thường, người dùng thường quan sát PID trong PID namespace ban đầu của host.
+When a program is launched, the operating system creates a process with a PID (Process ID). A PID is a numeric identifier for a process within a PID namespace. On a typical Linux system, users usually observe PIDs in the host's initial PID namespace.
 
-Một số thuộc tính quan trọng:
+Some important attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| PID | Định danh tiến trình trong PID namespace đang quan sát |
-| PPID | PID của tiến trình cha trong cùng góc nhìn namespace |
-| UID/GID | Danh tính user và group dùng để kiểm soát quyền |
-| State | Trạng thái hiện tại như running, sleeping, stopped hoặc zombie |
-| Command | Chương trình và các đối số được dùng để khởi chạy |
-| File descriptors | Các tham chiếu đến file, socket, pipe và tài nguyên I/O đang mở |
-| Namespaces | Các góc nhìn cô lập về PID, network, mount, user và các tài nguyên khác |
-| Cgroups | Nhóm và kiểm soát việc sử dụng tài nguyên như CPU, memory và I/O |
+| PID | Process identifier within the observed PID namespace |
+| PPID | PID of the parent process within the same namespace view |
+| UID/GID | User and group identities used for permission checks |
+| State | Current state such as running, sleeping, stopped, or zombie |
+| Command | Program and arguments used to launch the process |
+| File descriptors | References to open files, sockets, pipes, and I/O resources |
+| Namespaces | Isolated views of PIDs, networking, mounts, users, and other resources |
+| Cgroups | Grouping and control of resource usage such as CPU, memory, and I/O |
 
-PID không phải định danh toàn cục vĩnh viễn. Sau khi tiến trình kết thúc và được thu hồi, PID có thể được tái sử dụng. Vì vậy, khi điều tra sự cố, cần kết hợp PID với thời điểm, command, parent, container hoặc cgroup liên quan.
+A PID is not a permanent global identifier. After a process terminates and is reaped, its PID can be reused. Therefore, when investigating an incident, you should combine the PID with the timestamp, command, parent, container, or associated cgroup.
 
-## 2. Chương trình, tiến trình và thread
+## 2. Programs, Processes, and Threads
 
-**Chương trình (program)** là mã và dữ liệu được lưu trong filesystem, ví dụ `/usr/bin/nginx`. **Tiến trình** là một lần thực thi chương trình với trạng thái và tài nguyên riêng. Một file thực thi có thể được chạy nhiều lần để tạo nhiều tiến trình khác nhau.
+A **program** is code and data stored on a filesystem, for example `/usr/bin/nginx`. A **process** is a single execution instance of a program with its own state and resources. One executable file can be run multiple times to create multiple distinct processes.
 
-Một tiến trình có thể gồm một hoặc nhiều **thread** (luồng). Các thread trong cùng một tiến trình thường chia sẻ không gian địa chỉ và nhiều tài nguyên tiến trình, nhưng mỗi thread có ngăn xếp, trạng thái CPU và định danh task riêng. Trong Linux, kernel quản lý các thực thể thực thi thông qua task; thread được tạo với các cờ `clone()` để chia sẻ một số tài nguyên với thread khác.
+A process can consist of one or more **threads**. Threads within the same process typically share an address space and many process resources, but each thread has its own stack, CPU state, and task identifier. In Linux, the kernel manages execution entities through tasks; threads are created with `clone()` flags to share certain resources with other threads.
 
-Ví dụ, một web server có thể chạy một tiến trình chính và tạo nhiều thread để xử lý request. Công cụ quan sát có thể hiển thị thread như các dòng riêng, tùy tùy chọn. Vì vậy số dòng trong `ps` không phải lúc nào cũng bằng số ứng dụng hay số container.
+For example, a web server may run a main process and spawn multiple threads to handle requests. Observation tools may display threads as separate lines depending on the flags used. Thus, the number of lines in `ps` does not always equal the number of applications or containers.
 
-Một số lệnh hữu ích:
+Some useful commands:
 
 ```bash
-# Liệt kê tiến trình theo định dạng đầy đủ
+# List processes in full format
 ps -ef
 
-# Hiển thị cây tiến trình
+# Display the process tree
 pstree -p
 
-# Xem PID, PPID, trạng thái và command
+# View PID, PPID, state, and command
 ps -eo pid,ppid,stat,user,comm,args --sort=ppid
 
-# Hiển thị thread của một tiến trình
+# Display threads of a process
 ps -T -p 1234
 
-# Xem thông tin tiến trình từ procfs
+# View process information from procfs
 cat /proc/1234/status
 ```
 
-Trong các ví dụ, thay `1234` bằng PID thực tế. `pstree` có thể cần cài thêm gói tiện ích trên một số bản phân phối.
+In these examples, replace `1234` with an actual PID. `pstree` may require installing an additional utility package on some distributions.
 
-## 3. Cách Linux tạo và kết thúc tiến trình
+## 3. How Linux Creates and Terminates Processes
 
-Trên Unix-like systems, tiến trình mới thường được tạo bằng họ system call như `fork()`, `vfork()` hoặc `clone()`. Tiến trình con ban đầu kế thừa hoặc chia sẻ một số trạng thái với tiến trình cha theo cơ chế được dùng. Sau đó, tiến trình thường gọi `execve()` để thay chương trình đang chạy bằng một executable mới.
+On Unix-like systems, new processes are typically created using system calls such as `fork()`, `vfork()`, or `clone()`. The child process initially inherits or shares certain state with the parent process depending on the mechanism used. Afterward, the process often calls `execve()` to replace the running program with a new executable.
 
-Mô hình phổ biến trong shell:
+Common model in a shell:
 
-1. Shell đang chạy với một PID.
-2. Khi người dùng gõ lệnh, shell tạo tiến trình con.
-3. Tiến trình con gọi `execve()` để chạy chương trình được yêu cầu.
-4. Shell có thể chờ tiến trình con kết thúc bằng `wait()` hoặc `waitpid()`, hoặc trả prompt ngay nếu lệnh chạy nền.
-5. Khi tiến trình con kết thúc, kernel lưu trạng thái kết thúc cho đến khi tiến trình cha thu hồi bằng thao tác wait.
+1. The shell is running with a PID.
+2. When the user types a command, the shell creates a child process.
+3. The child process calls `execve()` to run the requested program.
+4. The shell may wait for the child process to finish using `wait()` or `waitpid()`, or return the prompt immediately if the command runs in the background.
+5. When the child process exits, the kernel retains its exit status until the parent process reaps it via a wait operation.
 
 ```mermaid
 flowchart TD
@@ -87,17 +87,17 @@ flowchart TD
     A -->|wait/waitpid| E
 ```
 
-`fork()` tạo tiến trình con dựa trên tiến trình gọi; `execve()` thay thế image chương trình của tiến trình hiện tại, không tạo PID mới. Đây là điểm quan trọng: khi shell chạy một lệnh, tiến trình con thường giữ PID được tạo lúc fork dù chương trình thực thi đã thay đổi.
+`fork()` creates a child process based on the calling process; `execve()` replaces the program image of the current process without creating a new PID. This is an important point: when a shell runs a command, the child process typically keeps the PID created during the fork even though the executing program has changed.
 
-Tiến trình kết thúc có thể trả về exit status. Giá trị này giúp tiến trình cha hoặc shell biết kết quả thực thi. Theo quy ước shell, exit code `0` thường biểu thị thành công, còn giá trị khác `0` thường biểu thị lỗi hoặc một trạng thái đặc biệt do chương trình định nghĩa.
+A terminating process can return an exit status. This value lets the parent process or shell know the execution result. By shell convention, an exit code of `0` usually indicates success, while a non-zero value indicates an error or a special state defined by the program.
 
-## 4. Cây tiến trình và quan hệ cha-con
+## 4. Process Tree and Parent-Child Relationships
 
-Các tiến trình Linux có quan hệ cha-con. Tiến trình tạo ra tiến trình khác được gọi là parent; tiến trình được tạo là child. Quan hệ này hình thành cây tiến trình, với các tiến trình hệ thống ở gốc và các tiến trình ứng dụng ở các nhánh bên dưới.
+Linux processes have parent-child relationships. A process that creates another process is called the parent; the created process is the child. This relationship forms a process tree, with system processes at the root and application processes on the branches below.
 
-Trên hệ thống Linux, tiến trình khởi tạo userspace thường là PID 1 trong PID namespace ban đầu. Tùy bản phân phối và cách khởi động, PID 1 có thể là `systemd`, `init` hoặc một chương trình init khác. Nó khởi chạy hoặc quản lý các dịch vụ và có vai trò tiếp nhận những tiến trình mồ côi cần được reparent.
+On a Linux system, the userspace initialization process is usually PID 1 in the initial PID namespace. Depending on the distribution and boot setup, PID 1 may be `systemd`, `init`, or another init program. It launches or manages services and is responsible for adopting orphan processes that need reparenting.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 PID 1  systemd
@@ -111,27 +111,27 @@ PID 1  systemd
   └─ PID 1000 cron
 ```
 
-Đây chỉ là ví dụ rút gọn; PID thực tế và cấu trúc tiến trình phụ thuộc hệ thống. Trên máy dùng systemd, có thể xem cây tiến trình bằng `systemd-cgls` để hiểu thêm cách systemd nhóm dịch vụ theo cgroup.
+This is only a simplified example; actual PIDs and process structures depend on the system. On a machine running systemd, you can view the process tree with `systemd-cgls` to better understand how systemd groups services by cgroup.
 
-Quan hệ parent-child có ý nghĩa trong việc quản lý vòng đời. Parent có thể chờ child kết thúc và thu hồi trạng thái. Nếu parent kết thúc trước child, child trở thành orphan và cần được gán cho một tiến trình có trách nhiệm nhận nuôi.
+Parent-child relationships matter for lifecycle management. A parent can wait for a child to exit and collect its status. If the parent exits before the child, the child becomes an orphan and must be assigned to a process responsible for adopting it.
 
-### Tiến trình mồ côi (orphan)
+### Orphan Processes
 
-Orphan là tiến trình còn chạy nhưng tiến trình cha đã kết thúc. Kernel sẽ gán lại tiến trình mồ côi cho một tiến trình phù hợp để nó có thể được quản lý và thu hồi trạng thái khi kết thúc. Thông thường đó là tiến trình init của PID namespace tương ứng; nếu có một child subreaper được đăng ký trong cây tiến trình, tiến trình đó có thể nhận nuôi trước.
+An orphan is a process that is still running after its parent process has terminated. The kernel reassigns the orphan process to an appropriate process so that it can be managed and have its status collected upon exit. Typically this is the init process of the corresponding PID namespace; if a child subreaper is registered in the process tree, that process may adopt it first.
 
-Orphan không nhất thiết là lỗi. Một số chương trình daemon hóa hoặc mô hình supervisor có thể tạo tiến trình con tồn tại lâu hơn parent ban đầu. Điều quan trọng là trong mỗi cây tiến trình phải có tiến trình có trách nhiệm thu hồi trạng thái kết thúc của child.
+An orphan is not necessarily an error. Some daemonizing programs or supervisor models intentionally create child processes that outlive the initial parent. What matters is that every process tree has a process responsible for reaping the exit status of its children.
 
-### Tiến trình zombie
+### Zombie Processes
 
-Zombie là tiến trình đã kết thúc nhưng parent chưa gọi `wait()` hoặc `waitpid()` để thu hồi trạng thái kết thúc. Tiến trình zombie không còn thực thi mã và không tiếp tục tiêu thụ CPU như một tiến trình đang chạy, nhưng vẫn giữ một entry trong bảng tiến trình cùng một ít thông tin để parent đọc exit status.
+A zombie is a process that has terminated, but its parent has not yet called `wait()` or `waitpid()` to collect its exit status. A zombie process no longer executes code and does not continue consuming CPU like a running process, yet it still retains an entry in the process table along with a small amount of information for the parent to read the exit status.
 
-Zombie thường hiển thị trạng thái `Z` trong `ps`. Nếu parent không thu hồi trạng thái, zombie có thể tồn tại lâu và làm cạn PID hoặc giới hạn số process trong trường hợp có nhiều zombie. Cách xử lý đúng thường là sửa parent để gọi wait, gửi tín hiệu phù hợp hoặc khởi động lại supervisor theo quy trình. Gửi `SIGKILL` trực tiếp đến zombie không giải quyết được vì tiến trình đó đã kết thúc; cần xử lý parent đang giữ trạng thái của nó.
+Zombies typically appear with state `Z` in `ps`. If the parent fails to reap exit statuses, zombies can persist for a long time and exhaust available PIDs or process count limits when many zombies accumulate. The proper fix is usually to update the parent to call wait, send an appropriate signal, or restart the supervisor according to procedure. Sending `SIGKILL` directly to a zombie does not resolve the issue because the process has already exited; you must address the parent holding its status.
 
-## 5. PID namespace tạo góc nhìn PID riêng cho container
+## 5. How PID Namespaces Create a Separate PID View for Containers
 
-Linux namespace là cơ chế cô lập góc nhìn của tiến trình đối với một số tài nguyên hệ thống. PID namespace tạo không gian định danh tiến trình riêng. Một tiến trình có thể có PID khác nhau khi được quan sát từ các PID namespace lồng nhau.
+A Linux namespace is a mechanism that isolates a process's view of certain system resources. A PID namespace creates a separate process identifier space. A single process can have different PIDs when observed from nested PID namespaces.
 
-Ví dụ:
+Example:
 
 ```text
 Host PID namespace
@@ -145,23 +145,23 @@ Container PID namespace
   PID 2      worker process
 ```
 
-Tiến trình `app` có thể có PID `2410` khi được quan sát từ host, nhưng có PID `1` bên trong PID namespace của container. Tiến trình worker có thể có PID `2411` trên host và PID `2` bên trong container. Đây là cùng các tiến trình, được nhìn qua hai namespace khác nhau.
+The `app` process may have PID `2410` when observed from the host, while having PID `1` inside the container's PID namespace. The worker process may have PID `2411` on the host and PID `2` inside the container. These are the exact same processes, viewed through two different namespaces.
 
-PID namespace có tính phân cấp. Tiến trình trong namespace con vẫn có thể được quan sát từ namespace cha theo PID mà namespace cha gán. Ngược lại, tiến trình trong namespace con thường không nhìn thấy các tiến trình chỉ tồn tại trong namespace cha hoặc namespace ngang hàng. Namespace cha có thể gửi tín hiệu đến tiến trình trong namespace con theo các quy tắc quyền và signal của Linux.
+PID namespaces are hierarchical. Processes in a child namespace are still visible from the parent namespace under the PIDs assigned by the parent namespace. Conversely, processes in a child namespace generally cannot see processes that exist only in the parent or sibling namespaces. The parent namespace can send signals to processes in the child namespace subject to Linux permission and signal rules.
 
-Một tiến trình có thể thuộc nhiều PID namespace lồng nhau theo một danh tính PID ở mỗi cấp. Trường `NSpid` trong `/proc/PID/status` giúp quan sát dãy PID theo các namespace từ góc nhìn phù hợp. Ví dụ:
+A process can belong to multiple nested PID namespaces, holding one PID identity at each level. The `NSpid` field in `/proc/PID/status` helps observe the sequence of PIDs across namespaces from the appropriate view. For example:
 
 ```bash
 grep -E '^(Name|Pid|PPid|NSpid):' /proc/2410/status
 ```
 
-`NSpid` có thể hiển thị nhiều giá trị, từ PID trong namespace quan sát hiện tại đến PID ở namespace con sâu nhất. Kết quả cụ thể phụ thuộc vị trí namespace mà lệnh đang đọc `/proc`.
+`NSpid` can display multiple values, from the PID in the current observation namespace down to the PID in the innermost child namespace. The specific output depends on which namespace context the command reads `/proc` from.
 
-## 6. PID 1 bên trong container có vai trò đặc biệt
+## 6. The Special Role of PID 1 Inside a Container
 
-Trong PID namespace mới, tiến trình đầu tiên được tạo thường nhận PID 1 và đóng vai trò init của namespace đó. Trong container, tiến trình chính được cấu hình qua `ENTRYPOINT` và `CMD` của image hoặc lệnh override khi chạy container thường trở thành PID 1 trong namespace container.
+In a new PID namespace, the first process created normally receives PID 1 and acts as the init process for that namespace. Inside a container, the main process configured via the image's `ENTRYPOINT` and `CMD`, or an overridden command when running the container, usually becomes PID 1 in the container namespace.
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ```dockerfile
 FROM alpine:3.20
@@ -169,31 +169,31 @@ RUN apk add --no-cache curl
 CMD ["sh", "-c", "while true; do sleep 30; done"]
 ```
 
-Khi chạy image này, shell được khởi chạy có thể là tiến trình PID 1 trong container. Nếu shell sinh `sleep` làm child, shell có trách nhiệm thu hồi trạng thái của child khi nó kết thúc.
+When running this image, the launched shell can become the PID 1 process in the container. If the shell spawns `sleep` as a child, the shell is responsible for reaping the child's status when it exits.
 
-PID 1 có một số hành vi đặc biệt trong Linux:
+PID 1 has several special behaviors in Linux:
 
-- Nó là tiến trình init của PID namespace và có trách nhiệm nhận nuôi orphan trong namespace khi không có subreaper phù hợp khác.
-- Cần xử lý signal một cách có chủ đích. PID 1 không nhất thiết tuân theo hành vi mặc định kết thúc của một số signal giống tiến trình thông thường; ứng dụng nên cài signal handler hoặc dùng init nhỏ làm tiến trình trung gian.
-- Nó cần thu hồi child đã kết thúc bằng `wait()`/`waitpid()` để tránh zombie tích tụ.
-- Khi tiến trình PID 1 của PID namespace kết thúc, kernel sẽ chấm dứt các tiến trình còn lại trong namespace đó; container thường được xem là đã dừng.
+- It is the init process of the PID namespace and is responsible for adopting orphans in the namespace when no other suitable subreaper exists.
+- It must handle signals deliberately. PID 1 does not necessarily follow the default termination behavior for certain signals the way regular processes do; applications should install signal handlers or use a lightweight init as an intermediary process.
+- It needs to reap exited children via `wait()`/`waitpid()` to prevent zombies from accumulating.
+- When the PID 1 process of a PID namespace terminates, the kernel terminates the remaining processes in that namespace; the container is typically considered stopped.
 
-Vì thế, chạy trực tiếp một ứng dụng làm PID 1 có thể phù hợp nếu ứng dụng xử lý signal và child process đúng cách. Nếu ứng dụng không làm việc đó, có thể dùng init nhỏ như `tini` hoặc tùy chọn `--init` của Docker để chuyển tiếp signal và thu hồi zombie.
+Therefore, running an application directly as PID 1 is suitable if the application properly handles signals and child processes. If the application does not do so, you can use a lightweight init such as `tini` or Docker's `--init` option to forward signals and reap zombies.
 
-### Signal và lệnh dừng container
+### Signals and Container Stop Commands
 
-Khi thực hiện `docker stop`, Docker gửi signal dừng (mặc định thường là `SIGTERM`, có thể thay đổi theo cấu hình image hoặc tùy chọn) đến tiến trình chính của container, sau đó chờ khoảng grace period. Nếu tiến trình vẫn chưa dừng, Docker gửi `SIGKILL` để kết thúc. Podman có cơ chế dừng tương tự với tùy chọn signal và thời gian chờ.
+When running `docker stop`, Docker sends a stop signal (by default usually `SIGTERM`, configurable via image settings or options) to the container's main process and then waits for a grace period. If the process has still not stopped, Docker sends `SIGKILL` to terminate it. Podman uses a similar stop mechanism with configurable signal and timeout options.
 
-Ứng dụng chạy ở PID 1 nên bắt signal dừng, hoàn tất công việc cần thiết, đóng kết nối và kết thúc trong thời gian cho phép. Nếu image dùng shell wrapper, shell cần chuyển tiếp signal đến tiến trình ứng dụng. Dùng dạng exec của `ENTRYPOINT`/`CMD` thường giúp tiến trình ứng dụng trở thành tiến trình chính trực tiếp.
+An application running as PID 1 should catch the stop signal, finish necessary work, close connections, and exit within the allowed time. If an image uses a shell wrapper, the shell must forward signals to the application process. Using the exec form of `ENTRYPOINT`/`CMD` usually allows the application process to become the main process directly.
 
-Ví dụ:
+Example:
 
 ```dockerfile
-# Ưu tiên dạng exec để tiến trình ứng dụng nhận signal trực tiếp
+# Prefer the exec form so the application process receives signals directly
 ENTRYPOINT ["/usr/local/bin/server"]
 ```
 
-Nếu cần shell để xử lý logic khởi động, hãy dùng `exec` để thay shell bằng chương trình chính sau khi hoàn tất:
+If you need a shell to handle startup logic, use `exec` to replace the shell with the main program once finished:
 
 ```sh
 #!/bin/sh
@@ -203,78 +203,78 @@ prepare-config
 exec /usr/local/bin/server
 ```
 
-## 7. Runtime biến image thành tiến trình container
+## 7. How a Runtime Turns an Image into Container Processes
 
-Image là mẫu filesystem và metadata bất biến được dùng để tạo container. Container runtime nhận cấu hình chạy, chuẩn bị filesystem, namespace, cgroup, network, mount và các giới hạn bảo mật rồi khởi chạy tiến trình ban đầu.
+An image is an immutable filesystem template and metadata used to create a container. The container runtime receives the run configuration, prepares the filesystem, namespaces, cgroups, networking, mounts, and security constraints, and then launches the initial process.
 
-Một luồng khái quát:
+A high-level flow:
 
 ```mermaid
 flowchart TD
-    A[Container image va config] --> B[Container engine]
-    B --> C[Chuan bi root filesystem]
-    C --> D[Tao namespaces]
-    D --> E[Gan cgroup va gioi han tai nguyen]
-    E --> F[Thiet lap mount, network va security]
-    F --> G[Khoi chay process dau tien]
-    G --> H[PID 1 trong container namespace]
-    H --> I[Child process va thread]
+    A[Container image and config] --> B[Container engine]
+    B --> C[Prepare root filesystem]
+    C --> D[Create namespaces]
+    D --> E[Attach cgroups and resource limits]
+    E --> F[Configure mounts, network, and security]
+    F --> G[Launch first process]
+    G --> H[PID 1 in container namespace]
+    H --> I[Child processes and threads]
 ```
 
-Trên Linux, runtime mức thấp như `runc` thường thực thi cấu hình theo OCI Runtime Specification. Engine hoặc runtime mức cao như containerd quản lý vòng đời, image và phối hợp việc gọi runtime mức thấp. Chi tiết thứ tự và thành phần phụ thuộc engine, runtime và cấu hình hệ thống.
+On Linux, a low-level runtime such as `runc` typically executes the configuration according to the OCI Runtime Specification. A higher-level engine or runtime such as containerd manages the lifecycle, images, and coordinates invoking the low-level runtime. The exact sequence and components depend on the engine, runtime, and system configuration.
 
-Container có thể chứa nhiều tiến trình. Ví dụ, tiến trình chính có thể khởi chạy worker, helper hoặc subprocess. Các tiến trình này chia sẻ một số namespace và cgroup của container theo cấu hình, nhưng vẫn có PID và trạng thái riêng. Một container thường được quản lý như một đơn vị vòng đời; khi tiến trình chính kết thúc, engine thường xem container đã dừng và xử lý các tiến trình còn lại theo cơ chế runtime.
+A container can hold multiple processes. For example, the main process may launch workers, helpers, or subprocesses. These processes share certain container namespaces and cgroups as configured, while still having their own PIDs and states. A container is typically managed as a single lifecycle unit; when the main process exits, the engine generally considers the container stopped and handles any remaining processes according to runtime mechanics.
 
-### Container không phải một tiến trình duy nhất
+### A Container Is Not Necessarily a Single Process
 
-Một số ví dụ đơn giản chỉ chạy một tiến trình trong container, nhưng điều đó không phải giới hạn kỹ thuật. Container có thể chạy nhiều process và thread. Điều quan trọng là thiết kế container nên làm rõ tiến trình chính, cách quản lý child process, signal, log và shutdown.
+Some simple examples run only a single process inside a container, but that is not a technical limit. A container can run multiple processes and threads. What matters is that container design clearly defines the main process and how child processes, signals, logs, and shutdown are managed.
 
-Lệnh `docker exec` tạo thêm một tiến trình bên trong container đang chạy. Tiến trình exec không thay thế tiến trình chính và không trở thành PID 1. Nó thường được tạo trong các namespace và cgroup liên quan đến container, theo cấu hình engine.
+The `docker exec` command creates an additional process inside a running container. The exec process does not replace the main process and does not become PID 1. It is typically created within the namespaces and cgroups associated with the container, according to engine configuration.
 
-## 8. PID namespace và cgroups giải quyết hai bài toán khác nhau
+## 8. PID Namespaces and Cgroups Solve Two Different Problems
 
-PID namespace kiểm soát góc nhìn định danh và khả năng quan sát tiến trình. Cgroups nhóm tiến trình để theo dõi, phân bổ hoặc giới hạn tài nguyên. Hai cơ chế thường được dùng cùng nhau trong container nhưng có mục đích khác nhau.
+A PID namespace controls process identifier visibility and which processes can be seen. Cgroups group processes to account for, allocate, or limit resources. The two mechanisms are typically used together in containers, yet serve distinct purposes.
 
-| Cơ chế | Trả lời câu hỏi | Ví dụ tác động |
+| Mechanism | Question Answered | Example Impact |
 |---|---|---|
-| PID namespace | Tiến trình thấy PID nào và có thể nhìn thấy tiến trình nào? | Ứng dụng nhìn thấy chính nó là PID 1 trong container |
-| Mount namespace | Tiến trình nhìn thấy cây mount nào? | Container có root filesystem và mount point riêng |
-| Network namespace | Tiến trình thấy network interface, route và port nào? | Container có network interface và địa chỉ IP riêng |
-| User namespace | UID/GID được ánh xạ như thế nào? | UID 0 trong container có thể ánh xạ sang UID không đặc quyền trên host |
-| Cgroups | Nhóm tiến trình được dùng bao nhiêu tài nguyên? | Giới hạn CPU và memory của container |
+| PID namespace | Which PIDs does a process see, and which processes can it observe? | The application sees itself as PID 1 inside the container |
+| Mount namespace | Which mount tree does the process see? | The container has its own root filesystem and mount points |
+| Network namespace | Which network interfaces, routes, and ports does the process see? | The container has its own network interfaces and IP address |
+| User namespace | How are UIDs/GIDs mapped? | UID 0 inside the container can map to an unprivileged UID on the host |
+| Cgroups | How many resources can a group of processes consume? | Limiting the container's CPU and memory |
 
-Cgroups không tạo PID riêng và không che giấu tiến trình khỏi `ps`. Ngược lại, PID namespace không tự giới hạn CPU hoặc memory. Một container có thể có PID namespace riêng nhưng vẫn cần cgroup để áp dụng giới hạn tài nguyên.
+Cgroups do not create separate PIDs and do not hide processes from `ps`. Conversely, a PID namespace does not by itself limit CPU or memory. A container can have its own PID namespace and still require cgroups to enforce resource limits.
 
-Linux cgroups v1 và v2 có mô hình tổ chức khác nhau. Cgroups v2 dùng một hierarchy thống nhất và các controller được bật theo cấu hình kernel. Runtime ghi tiến trình container vào cgroup phù hợp để theo dõi hoặc giới hạn CPU, memory, I/O và số lượng process. Cấu hình thực tế phụ thuộc systemd, kernel, runtime và quyền của host.
+Linux cgroups v1 and v2 have different organizational models. Cgroups v2 uses a unified hierarchy with controllers enabled according to kernel configuration. The runtime places container processes into the appropriate cgroup to track or limit CPU, memory, I/O, and process count. The exact configuration depends on systemd, the kernel, the runtime, and host permissions.
 
-## 9. Quan sát tiến trình từ host và bên trong container
+## 9. Observing Processes from the Host and Inside the Container
 
-### Trên host
+### On the Host
 
-Các lệnh sau giúp quan sát tiến trình và quan hệ cha-con:
+The following commands help observe processes and parent-child relationships:
 
 ```bash
-# Cây tiến trình toàn host
+# Host-wide process tree
 pstree -ap
 
-# Tiến trình cùng PID và PPID
+# Processes with PID and PPID
 ps -eo pid,ppid,stat,user,comm,args --forest
 
-# Xem các namespace của một tiến trình
+# View a process's namespaces
 ls -l /proc/2410/ns
 
-# Xem PID theo namespace
+# View PIDs across namespaces
 grep -E '^(Pid|PPid|NSpid):' /proc/2410/status
 
-# Xem cgroup của tiến trình
+# View a process's cgroup
 cat /proc/2410/cgroup
 ```
 
-Thay `2410` bằng PID host của tiến trình cần kiểm tra. Symlink trong `/proc/PID/ns` có thể cho biết namespace ID; hai tiến trình có cùng inode namespace ở một loại namespace thường chia sẻ namespace đó.
+Replace `2410` with the host PID of the process to inspect. The symlinks under `/proc/PID/ns` indicate namespace IDs; two processes with the same namespace inode for a given namespace type typically share that namespace.
 
-### Bên trong container
+### Inside the Container
 
-Có thể chạy shell hoặc lệnh quan sát bên trong container:
+You can run a shell or inspection commands inside the container:
 
 ```bash
 docker exec -it web sh
@@ -282,16 +282,16 @@ ps -ef
 cat /proc/1/status
 ```
 
-Image tối giản có thể không cài `ps`, `pstree` hoặc shell. Trong trường hợp đó, dùng `docker top` từ host hoặc công cụ debug phù hợp:
+Minimal images may not include `ps`, `pstree`, or a shell. In that case, use `docker top` from the host or an appropriate debugging tool:
 
 ```bash
 docker top web
 docker inspect --format '{{.State.Pid}}' web
 ```
 
-`docker inspect` trả về PID của tiến trình chính trong góc nhìn host (trên môi trường Linux phù hợp). Sau đó có thể kiểm tra `/proc/PID/status` hoặc namespace của PID đó trên host.
+`docker inspect` returns the main process's PID from the host perspective (on a suitable Linux environment). You can then inspect `/proc/PID/status` or the namespaces of that PID on the host.
 
-Với Podman, các lệnh tương đương thường là:
+With Podman, the equivalent commands are typically:
 
 ```bash
 podman top web
@@ -299,11 +299,11 @@ podman inspect --format '{{.State.Pid}}' web
 podman exec -it web sh
 ```
 
-Kết quả hiển thị phụ thuộc công cụ, quyền truy cập và môi trường rootless/rootful. Nếu dùng Docker Desktop trên macOS hoặc Windows, PID host của container Linux thuộc môi trường Linux do Desktop quản lý, không nhất thiết là PID có thể tra trực tiếp trong `/proc` của hệ điều hành desktop.
+The displayed output depends on tooling, permissions, and rootless/rootful environments. When using Docker Desktop on macOS or Windows, the host PID of a Linux container belongs to the Linux environment managed by Desktop, not necessarily a PID directly inspectable in the desktop OS's `/proc`.
 
-## 10. Ví dụ: theo dõi cây tiến trình trong container
+## 10. Example: Tracing the Process Tree in a Container
 
-Giả sử ứng dụng web khởi chạy tiến trình server, và server tạo hai worker:
+Suppose a web application launches a server process, and the server spawns two workers:
 
 ```text
 Host view
@@ -319,54 +319,54 @@ PID 1       server
   └─ PID 3 worker-2
 ```
 
-Người vận hành có thể nhìn thấy PID host `3110`, `3111`, `3112`, trong khi ứng dụng trong container thấy `1`, `2`, `3`. Khi chạy:
+An operator sees host PIDs `3110`, `3111`, `3112`, while the application inside the container sees `1`, `2`, `3`. When running:
 
 ```bash
 docker exec web ps -ef
 ```
 
-lệnh `ps` được chạy như một tiến trình mới trong container. Nó có thể xuất hiện với PID khác bên trong namespace, và có parent phù hợp với cách engine tạo exec process. Nó không thay thế server đang là PID 1.
+the `ps` command runs as a new process inside the container. It may appear with another PID inside the namespace and have a parent matching how the engine creates exec processes. It does not replace `server`, which remains PID 1.
 
-Nếu server kết thúc, container thường chuyển sang trạng thái stopped. Nếu server tạo worker nhưng không thu hồi worker đã kết thúc, zombie có thể xuất hiện trong namespace container. Nếu server kết thúc trước worker, worker có thể được nhận nuôi bởi PID 1 của namespace hoặc subreaper phù hợp. Điều này cho thấy thiết kế tiến trình chính ảnh hưởng trực tiếp đến khả năng shutdown sạch của container.
+If `server` exits, the container typically transitions to a stopped state. If `server` spawns workers but fails to reap exited workers, zombies can appear in the container namespace. If `server` exits before the workers, the workers may be adopted by the namespace's PID 1 or an appropriate subreaper. This illustrates how the design of the main process directly impacts a container's ability to shut down cleanly.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-### Container là một máy ảo có PID 1 riêng
+### A container is a virtual machine with its own PID 1
 
-PID 1 riêng chỉ là góc nhìn do PID namespace tạo ra. Container vẫn chia sẻ kernel của host; tiến trình container được kernel host lập lịch và quản lý.
+A separate PID 1 is simply a view created by the PID namespace. Containers still share the host kernel; container processes are scheduled and managed by the host kernel.
 
-### Mỗi container chỉ có đúng một tiến trình
+### Every container has exactly one process
 
-Container thường được tổ chức quanh một tiến trình chính, nhưng tiến trình đó có thể tạo nhiều child process và thread. `docker exec` cũng tạo tiến trình bổ sung trong container đang chạy.
+A container is typically organized around one main process, but that process can spawn multiple child processes and threads. `docker exec` also creates additional processes in a running container.
 
-### PID bên trong container giống PID trên host
+### PIDs inside a container match PIDs on the host
 
-PID namespace cho phép cùng một tiến trình có PID khác nhau ở các namespace lồng nhau. Dùng `/proc/PID/status`, trường `NSpid`, `docker top` hoặc `docker inspect` để đối chiếu.
+PID namespaces allow the same process to have different PIDs across nested namespaces. Use `/proc/PID/status`, the `NSpid` field, `docker top`, or `docker inspect` to correlate them.
 
-### Zombie là tiến trình vẫn chạy và cần gửi SIGKILL
+### A zombie is a running process that needs SIGKILL
 
-Zombie đã kết thúc và không còn thực thi. Parent cần gọi wait để thu hồi trạng thái. Gửi SIGKILL đến zombie không giải quyết nguyên nhân.
+A zombie has already terminated and is no longer executing. The parent must call wait to collect its exit status. Sending SIGKILL to a zombie does not address the root cause.
 
-### Tiến trình mồ côi và zombie là một
+### Orphan processes and zombie processes are the same
 
-Orphan vẫn đang chạy nhưng mất parent ban đầu; zombie đã kết thúc nhưng chưa được parent thu hồi. Hai trạng thái có nguyên nhân và cách xử lý khác nhau.
+An orphan is still running after losing its original parent; a zombie has terminated but has not yet been reaped by its parent. The two states have different causes and remedies.
 
-### PID 1 trong container luôn xử lý signal giống tiến trình thông thường
+### PID 1 in a container always handles signals like a regular process
 
-PID 1 có quy tắc đặc biệt trong Linux. Ứng dụng chính cần xử lý signal và thu hồi child đúng cách; nếu không, nên dùng init nhỏ hoặc wrapper có chuyển tiếp signal.
+PID 1 has special rules in Linux. The main application must handle signals and reap children properly; otherwise, use a lightweight init or a wrapper with signal forwarding.
 
-### PID namespace cũng giới hạn CPU và bộ nhớ
+### PID namespaces also limit CPU and memory
 
-PID namespace cô lập góc nhìn tiến trình. Cgroups mới là cơ chế nhóm, đo lường và giới hạn tài nguyên. Container thường cần cả hai cơ chế.
+A PID namespace isolates the process view. Cgroups are the mechanism that groups, accounts for, and limits resources. Containers usually need both mechanisms.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Khi shell chạy một lệnh bên ngoài, vai trò của `fork()`, `execve()` và `waitpid()` là gì?
-2. Điểm khác nhau giữa orphan và zombie là gì? Thành phần nào có trách nhiệm nhận nuôi hoặc thu hồi trạng thái?
-3. Vì sao một tiến trình có thể là PID 1 trong container nhưng có PID lớn hơn trên host?
-4. Điều gì có thể xảy ra nếu tiến trình PID 1 trong container không chuyển tiếp signal hoặc không thu hồi child process?
-5. `docker exec` tạo tiến trình mới như thế nào và vì sao tiến trình đó không thay thế PID 1?
-6. PID namespace và cgroups giải quyết hai vấn đề khác nhau nào?
-7. Khi một tiến trình container gặp sự cố, cần dùng những công cụ nào để đối chiếu PID, PPID, namespace và cgroup từ host?
+1. When a shell runs an external command, what are the roles of `fork()`, `execve()`, and `waitpid()`?
+2. What is the difference between an orphan and a zombie? Which component is responsible for adopting or reaping their status?
+3. Why can a process be PID 1 inside a container while having a larger PID on the host?
+4. What can happen if the PID 1 process in a container does not forward signals or reap child processes?
+5. How does `docker exec` create a new process, and why does that process not replace PID 1?
+6. What two different problems do PID namespaces and cgroups solve?
+7. When a container process encounters an issue, which tools can you use to correlate PID, PPID, namespaces, and cgroups from the host?
 
-Khi hiểu cây tiến trình, PID namespace và vai trò của PID 1, người học có thể giải thích container đang chạy những tiến trình nào, kernel nhìn nhận chúng ra sao và vì sao runtime cần phối hợp namespaces với cgroups để tạo môi trường thực thi có kiểm soát.
+By understanding the process tree, PID namespaces, and the role of PID 1, learners can explain which processes a container is running, how the kernel views them, and why the runtime must coordinate namespaces with cgroups to provide a controlled execution environment.

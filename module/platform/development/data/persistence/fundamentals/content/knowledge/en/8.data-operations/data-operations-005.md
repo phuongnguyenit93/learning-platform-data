@@ -1,69 +1,69 @@
-# Xóa một bản ghi và ảnh hưởng tới dữ liệu liên quan
+# Deleting a Record and Its Impact on Related Data
 
-> **Chương:** Thao tác dữ liệu  
-> **Học phần:** `DATA_PERSISTENCE_FUNDAMENTALS` — lưu trữ dữ liệu bền vững trong Java, từ mô hình dữ liệu, schema, truy vấn, chỉ mục đến transaction, isolation, kiểm soát đồng thời, lỗi kết nối, thay đổi schema, bảo mật, backup và hiệu năng.
+> **Chapter:** Data Operations  
+> **Module:** `DATA_PERSISTENCE_FUNDAMENTALS` — durable data persistence in Java, from data models, schemas, queries, and indexes to transactions, isolation, concurrency control, connection failures, schema evolution, security, backups, and performance.
 
-Trong một ứng dụng quản lý dự án, người dùng bấm **Xóa dự án**. Dự án có 200 công việc, 10.000 bình luận, 20 tệp đính kèm ở object storage và ba hóa đơn đã phát hành. Nếu ứng dụng chỉ chạy `DELETE FROM project WHERE id = ?` thì điều gì xảy ra?
+In a project management application, a user clicks **Delete Project**. The project has 200 work items, 10,000 comments, 20 attachments in object storage, and three issued invoices. If the application simply runs `DELETE FROM project WHERE id = ?`, what happens?
 
-Câu trả lời phụ thuộc vào **quan hệ khóa ngoại**, chính sách **vòng đời dữ liệu**, cách thực thi **transaction**, dữ liệu còn lưu ở hệ thống khác và quyền của người dùng thực hiện lệnh. Database có thể tự động xóa các hàng con theo `ON DELETE CASCADE`, chặn thao tác bằng `RESTRICT`, đặt khóa ngoại thành `NULL`, hoặc chỉ đánh dấu bản ghi đã xóa. Không phương án nào đúng cho mọi nghiệp vụ.
+The answer depends on **foreign-key relationships**, **data lifecycle policies**, **transaction** execution, data stored in external systems, and the permissions of the user issuing the command. The database might automatically delete child rows via `ON DELETE CASCADE`, block the operation with `RESTRICT`, set foreign keys to `NULL`, or merely mark the record as deleted. No single option fits every business rule.
 
-Bài này hướng dẫn cách dự báo và kiểm soát toàn bộ hậu quả khi xóa một bản ghi. Mục tiêu không chỉ là chạy SQL thành công mà còn là **không để lại dữ liệu mồ côi, không xóa nhầm bằng chứng nghiệp vụ, không lộ dữ liệu sau xóa logic và có thể khôi phục/đối soát khi lỗi**.
+This lesson teaches how to anticipate and control the full consequences of deleting a record. The goal is not merely running SQL successfully, but **leaving no orphaned data, never accidentally destroying business evidence, never exposing logically deleted data, and enabling recovery/reconciliation on failure**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Đọc và giải thích ảnh hưởng của `DELETE` tới bản ghi được tham chiếu qua `FOREIGN KEY`.
-- Phân biệt `RESTRICT`, `NO ACTION`, `CASCADE`, `SET NULL`, `SET DEFAULT` và xóa logic (*soft delete*).
-- Chọn quy tắc xóa theo mức phụ thuộc và yêu cầu lưu giữ của từng thực thể.
-- Viết transaction PostgreSQL/JDBC có kiểm tra quyền, kiểm soát đồng thời, lưu sự kiện audit và outbox để dọn dữ liệu ngoài DB.
-- Dự báo ảnh hưởng của xóa số lượng lớn tới lock, MVCC, WAL, index và thời gian phản hồi.
-- Thiết kế chính sách khôi phục, retention và bài kiểm thử các trường hợp thất bại.
+- Read and explain the impact of `DELETE` on records referenced via `FOREIGN KEY`.
+- Distinguish `RESTRICT`, `NO ACTION`, `CASCADE`, `SET NULL`, `SET DEFAULT`, and logical deletion (*soft delete*).
+- Choose deletion rules based on each entity's dependency level and retention obligations.
+- Write PostgreSQL/JDBC transactions with permission checks, concurrency control, audit records, and outbox entries for cleaning up external data.
+- Forecast how large-scale deletions affect locks, MVCC, WAL, indexes, and response latency.
+- Design recovery policies, retention rules, and failure-case tests.
 
-## 1. Một lệnh DELETE có thể chạm tới những gì?
+## 1. What can a single DELETE command touch?
 
-Một bản ghi có thể được tham chiếu bởi rất nhiều phần khác của hệ thống, không chỉ các bảng ngay cạnh nó.
+A record can be referenced by many parts of a system, not only the tables immediately adjacent to it.
 
 ```mermaid
 flowchart TD
-    P["Dự án P-101"] --> T["Công việc"]
-    T --> C["Bình luận công việc"]
-    P --> A["Metadata tệp đính kèm"]
-    P --> I["Hóa đơn đã phát hành"]
-    P --> L["Liên kết thành viên / nhãn"]
-    P --> U["Audit / lịch sử nghiệp vụ"]
-    A -. "Chứa object_key" .-> O["File tại object storage"]
-    P -. "Đã được lập chỉ mục" .-> S["Search index / cache"]
+    P["Project P-101"] --> T["Work items"]
+    T --> C["Work item comments"]
+    P --> A["Attachment metadata"]
+    P --> I["Issued invoices"]
+    P --> L["Member / tag links"]
+    P --> U["Audit / business history"]
+    A -. "Contains object_key" .-> O["Files in object storage"]
+    P -. "Indexed" .-> S["Search index / cache"]
 ```
 
-Từ góc nhìn nghiệp vụ, những nhánh này có bản chất khác nhau:
+From a business perspective, these branches have fundamentally different natures:
 
-| Dữ liệu liên quan | Ví dụ | Khi xóa dự án, có thể muốn gì? |
+| Related data | Example | When deleting the project, what should happen? |
 | --- | --- | --- |
-| **Thành phần phụ thuộc vòng đời** | Công việc nháp, bình luận gắn riêng với công việc | Xóa cùng dự án nếu không có nghĩa vụ giữ |
-| **Quan hệ nhiều-nhiều** | Link tới nhãn, nhóm người tham gia | Chỉ gỡ *cạnh liên kết*, không xóa nhãn hay người dùng |
-| **Bản ghi độc lập có nghĩa vụ lưu** | Hóa đơn, thanh toán, biên bản phê duyệt | Chặn xóa hoặc lưu trữ/ẩn dự án; không hủy chứng từ |
-| **Lịch sử/audit** | Người xóa, thời điểm và nguyên nhân | Giữ dấu vết theo chính sách; không tự cascade xóa |
-| **Dữ liệu ở hệ ngoài** | File trong object storage, chỉ mục tìm kiếm, cache | Dọn hoặc vô hiệu hóa riêng; SQL transaction không bao trùm trực tiếp |
-| **Bản sao vận hành** | Replica, backup, WAL, export | Cần quản lý vòng đời/retention; không coi là đã biến mất ngay |
+| **Lifecycle-dependent components** | Draft work items, comments bound strictly to work items | Delete with the project if no retention obligation exists |
+| **Many-to-many relationships** | Links to tags, participant groups | Remove only the *link edge*, not the tags or users |
+| **Independent records with retention duties** | Invoices, payments, approval minutes | Block deletion or archive/hide the project; never destroy financial documents |
+| **History / audit** | Who deleted, when, and why | Retain trace per policy; never cascade-delete |
+| **Data in external systems** | Files in object storage, search indexes, caches | Clean up or invalidate separately; SQL transactions do not span them directly |
+| **Operational copies** | Replicas, backups, WAL, exports | Manage via lifecycle/retention; do not treat as immediately vanished |
 
-**Xóa có hiệu lực với ai?** Database xử lý những quan hệ mà schema thực sự quy định. Những liên kết chỉ tồn tại trong code Java, file lưu riêng hoặc dữ liệu phân tích không tự tuân theo khóa ngoại.
+**Who enforces deletion?** The database enforces only the relationships explicitly declared in the schema. Links that exist only in Java code, standalone files, or analytics stores do not automatically follow foreign keys.
 
-## 2. Khóa ngoại quyết định điều gì khi xóa hàng cha?
+## 2. What do foreign keys decide when a parent row is deleted?
 
-Một khóa ngoại (**foreign key**) bảo vệ tính hợp lệ của quan hệ. Khi bản ghi được tham chiếu bị xóa, chính sách `ON DELETE` quyết định cách xử lý các hàng đang tham chiếu.
+A **foreign key** protects referential integrity. When a referenced record is deleted, the `ON DELETE` policy dictates how referencing rows are handled.
 
-| Hành vi | Khi xóa bản ghi cha | Phù hợp khi | Rủi ro nếu chọn sai |
+| Behavior | When parent record is deleted | Appropriate when | Risk if mischosen |
 | --- | --- | --- | --- |
-| `ON DELETE RESTRICT` | Chặn xóa khi còn hàng con tham chiếu | Hóa đơn hoặc dữ liệu độc lập không được mất quan hệ | Người dùng không thể xóa nếu chưa giải quyết phụ thuộc |
-| `ON DELETE NO ACTION` (thường là mặc định) | Kiểm tra ràng buộc và từ chối nếu quan hệ không hợp lệ khi kiểm tra | Cần bảo vệ quan hệ; có thể dùng constraint deferrable ở DBMS hỗ trợ | Nhầm với `RESTRICT` trong các transaction thay đổi thứ tự |
-| `ON DELETE CASCADE` | Xóa các hàng con tham chiếu | Dữ liệu con không có nghĩa độc lập, có cùng vòng đời | Một lệnh xóa nhỏ có thể xóa hàng triệu bản ghi |
-| `ON DELETE SET NULL` | Đặt cột FK của hàng con thành `NULL` | Liên kết là tùy chọn; hàng con vẫn có nghĩa khi không còn cha | Không áp dụng nếu cột `NOT NULL`; mất ngữ cảnh lịch sử |
-| `ON DELETE SET DEFAULT` | Đặt FK thành giá trị mặc định | Có giá trị cha “mặc định” hợp lệ theo nghiệp vụ | Giá trị mặc định vẫn phải thỏa FK; không tự tạo cha hợp lệ |
+| `ON DELETE RESTRICT` | Blocks deletion while child rows still reference it | Invoices or independent data must never lose their link | Users cannot delete until dependencies are resolved |
+| `ON DELETE NO ACTION` (often default) | Checks constraint and rejects if invalid at check time | Relationship must be protected; can use deferrable constraints where supported | Confused with `RESTRICT` inside transactions that reorder operations |
+| `ON DELETE CASCADE` | Deletes referencing child rows | Child data has no independent meaning and shares the same lifecycle | One small delete can wipe millions of records |
+| `ON DELETE SET NULL` | Sets child FK column to `NULL` | Link is optional; child row remains meaningful without parent | Fails if column is `NOT NULL`; loses historical context |
+| `ON DELETE SET DEFAULT` | Sets FK to a default value | A valid business "default" parent exists | Default value must still satisfy FK; does not auto-create a parent |
 
-Trong PostgreSQL, `NO ACTION` có thể được trì hoãn nếu constraint được khai báo `DEFERRABLE`; `RESTRICT` không cho phép trì hoãn thao tác kiểm tra theo cách đó. Với nhiều tình huống thông thường cả hai đều biểu hiện là “không thể xóa cha khi còn con”, nhưng không nên coi chúng hoàn toàn đồng nghĩa khi thiết kế transaction.
+In PostgreSQL, `NO ACTION` can be deferred if the constraint is declared `DEFERRABLE`; `RESTRICT` does not allow deferring the check in that way. In many routine cases both appear as "cannot delete parent while children exist," yet they should not be treated as identical when designing transactions.
 
-**CASCADE chỉ nói tới các hàng con của quan hệ ấy.** Nó không có nghĩa “xóa mọi thứ liên quan trên toàn hệ thống”. Với một chuỗi quan hệ `project → work_item → comment` đều có `CASCADE`, việc xóa project có thể gây xóa theo nhiều cấp; với invoice có `RESTRICT`, toàn bộ câu lệnh có thể bị từ chối.
+**CASCADE applies only to child rows of that relationship.** It does not mean "delete everything related across the entire system." In a chain `project → work_item → comment` where all links use `CASCADE`, deleting a project triggers multi-level deletes; if an invoice has `RESTRICT`, the entire statement can be rejected.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```sql
 CREATE TABLE department (
@@ -77,33 +77,33 @@ CREATE TABLE employee (
         ON DELETE SET NULL
 );
 
--- Xóa department có thể để employee tồn tại với department_id = NULL.
--- Nếu department_id là NOT NULL, schema này cần chính sách khác.
+-- Deleting a department can leave employees existing with department_id = NULL.
+-- If department_id is NOT NULL, this schema needs a different policy.
 ```
 
-Khi không có khóa ngoại, database có thể để lại các giá trị `department_id` trỏ tới bản ghi đã mất. Xóa thành công **không chứng minh** dữ liệu còn nhất quán nếu toàn vẹn quan hệ chỉ được kiểm tra trong Java.
+Without a foreign key, the database can leave dangling `department_id` values pointing to vanished records. A successful delete **does not prove** data remains consistent if referential integrity is checked only in Java.
 
-## 3. Quyết định chính sách xóa theo quan hệ nghiệp vụ
+## 3. Deciding deletion policies by business relationship
 
-Trước khi viết câu SQL, lập bảng “ma trận xóa”:
+Before writing SQL, build a "deletion matrix":
 
-| Đối tượng | Có thể tồn tại độc lập? | Quy tắc đề xuất | Căn cứ nghiệp vụ |
+| Object | Can it exist independently? | Recommended rule | Business rationale |
 | --- | --- | --- | --- |
-| Công việc chưa có nghĩa vụ lưu riêng | Không, phụ thuộc dự án | `CASCADE` khi **hard delete** dự án đã được phép | Cùng vòng đời |
-| Bình luận gắn riêng với công việc | Thường không | `CASCADE` theo công việc hoặc lưu lịch sử nếu cần | Phụ thuộc cách dùng và audit |
-| Link dự án – nhãn | Cạnh liên kết không có nghĩa độc lập | Xóa link; **không** xóa nhãn | Nhãn còn được dự án khác dùng |
-| Hóa đơn đã phát hành | Có, cần giữ theo chính sách | `RESTRICT`, không cho hard delete trực tiếp | Chứng từ phải giữ/đối soát |
-| Ghi chú độc lập tham chiếu dự án | Có thể | `SET NULL` nếu chấp nhận mất liên kết; hoặc lưu snapshot | Không phải quan hệ sở hữu |
-| File đính kèm độc quyền của dự án | Metadata có thể phụ thuộc; object ở hệ ngoài | Xóa metadata trong DB, dọn object qua outbox | Database không quản lý object storage |
-| Audit sự kiện xóa | Có nghĩa độc lập trong thời hạn lưu | Không cascade xóa; lưu snapshot tối thiểu | Có thể điều tra và phục hồi quy trình |
+| Work items without separate retention obligation | No, dependent on project | `CASCADE` when **hard delete** of project is permitted | Shared lifecycle |
+| Comments attached solely to a work item | Usually no | `CASCADE` with work item, or retain history if required | Depends on usage and audit requirements |
+| Project–tag link | Link edge has no independent meaning | Delete link; **never** delete tag | Tag is shared across other projects |
+| Issued invoice | Yes, must be retained per policy | `RESTRICT`; forbid direct hard delete | Accounting records must be kept/reconciled |
+| Independent note referencing project | Possibly | `SET NULL` if losing the link is acceptable; or store snapshot | Not an ownership relationship |
+| Project-exclusive attachment | Metadata may depend; object lives externally | Delete DB metadata; clean object via outbox | Database does not manage object storage |
+| Deletion audit event | Independent meaning within retention window | Never cascade-delete; store minimal snapshot | Needed for investigation and workflow recovery |
 
-Không nên chọn `CASCADE` chỉ vì thao tác đơn giản hơn. **Câu hỏi chính:** nếu bản ghi con biến mất, có mất dữ liệu không thể tái tạo hoặc vi phạm một cam kết nào không? Nếu có, thường phải giữ, chặn xóa hoặc xây quy trình archive riêng.
+Never pick `CASCADE` solely for convenience. **Core question:** if child records vanish, is irrecoverable data lost or is a commitment violated? If yes, retain them, block deletion, or build a dedicated archival workflow.
 
-Đừng tự giả định “mọi bảng tên `project_*` đều thuộc vòng đời project”. Một bảng `project_invoice` có thể chứa hóa đơn đã phát hành và có nghĩa vụ lưu độc lập; một bảng `project_tag_link` chỉ là bảng nối.
+Do not assume "every table named `project_*` belongs to the project lifecycle." A table named `project_invoice` may hold issued invoices with independent retention obligations, whereas `project_tag_link` is merely a join table.
 
-## 4. Lược đồ PostgreSQL minh họa: dự án, công việc, hóa đơn và file
+## 4. Illustrative PostgreSQL schema: projects, work items, invoices, and files
 
-Giả sử mỗi dự án thuộc một `workspace`. Để tránh liên kết giữa các tenant, một số khóa ngoại bao gồm cả `workspace_id`.
+Suppose each project belongs to a `workspace`. To prevent cross-tenant links, several foreign keys include `workspace_id`.
 
 ```sql
 CREATE TABLE workspace (
@@ -158,7 +158,7 @@ CREATE TABLE project_attachment (
         REFERENCES project(id, workspace_id) ON DELETE CASCADE
 );
 
--- Giữ ý định xóa object dù metadata attachment đã cascade.
+-- Preserve intent to delete objects even after attachment metadata cascades.
 CREATE TABLE object_deletion_outbox (
     id UUID PRIMARY KEY,
     workspace_id BIGINT NOT NULL,
@@ -168,7 +168,7 @@ CREATE TABLE object_deletion_outbox (
     processed_at TIMESTAMPTZ
 );
 
--- Audit không phụ thuộc vào FK tới project bị purge.
+-- Audit does not depend on an FK to the purged project.
 CREATE TABLE deletion_audit (
     id UUID PRIMARY KEY,
     workspace_id BIGINT NOT NULL,
@@ -187,20 +187,20 @@ CREATE INDEX idx_pending_object_delete
     WHERE processed_at IS NULL;
 ```
 
-**Ý nghĩa của schema:**
+**Schema semantics:**
 
-1. Xóa `project` mà không có invoice tham chiếu sẽ xóa các hàng `work_item` và `project_attachment` nhờ `CASCADE`.
-2. Nếu có bất kỳ `invoice` tham chiếu, `RESTRICT` ngăn xóa project. Không giải quyết bằng cách tự động xóa hóa đơn.
-3. Trong cùng một hàng con, cặp `(project_id, workspace_id)` phải khớp với cặp khóa unique của project. Điều này bảo vệ ranh giới tenant ngay cả khi service Java gửi nhầm workspace.
-4. Khóa ngoại chỉ xử lý các hàng trong database. Nó **không xóa tệp** có đường dẫn `object_key` ở object storage.
-5. `object_deletion_outbox` giữ lại key để xử lý sau commit. `deletion_audit` giữ dấu vết theo chính sách, không phụ thuộc vào việc project còn tồn tại.
-6. Ví dụ coi `object_key` là đối tượng chỉ thuộc một attachment. Nếu một object được nhiều bản ghi chia sẻ, cần reference counting hoặc quy tắc quyền sở hữu riêng; không thể xóa object chỉ vì một link bị gỡ.
+1. Deleting a `project` with no referencing invoices removes its `work_item` and `project_attachment` rows via `CASCADE`.
+2. If any `invoice` references it, `RESTRICT` blocks deleting the project. Never solve this by auto-deleting invoices.
+3. Within each child row, `(project_id, workspace_id)` must match the project's unique key pair. This guards tenant boundaries even if a Java service passes the wrong workspace.
+4. Foreign keys act only on database rows. They **do not delete files** at `object_key` in object storage.
+5. `object_deletion_outbox` retains keys for post-commit cleanup. `deletion_audit` retains the trail per policy without depending on the project continuing to exist.
+6. The example treats `object_key` as owned by a single attachment. If an object can be shared across multiple records, reference counting or separate ownership rules are needed; an object cannot be deleted just because one link is removed.
 
-Về **xóa logic**, schema cho phép `deleted_at` và `status` để diễn đạt các trạng thái nghiệp vụ. Quy tắc đồng bộ giữa hai trường và các luồng xử lý phải được đặt rõ, không chỉ tạo cột rồi mặc định các truy vấn biết lọc.
+For **logical deletion**, the schema provides `deleted_at` and `status` to model business states. Synchronization rules between those columns and query flows must be defined explicitly—never add the columns and assume every query remembers to filter on them.
 
-## 5. Thử xóa và quan sát tác động của khóa ngoại
+## 5. Testing deletion and observing foreign-key effects
 
-Trước khi xóa thật, đếm phụ thuộc để người vận hành biết dự kiến phạm vi ảnh hưởng:
+Before actually deleting, count dependencies so operators know the expected blast radius:
 
 ```sql
 SELECT 'work_items' AS relation, count(*) AS rows_count
@@ -216,9 +216,9 @@ FROM project_attachment
 WHERE project_id = :project_id;
 ```
 
-`:project_id` ở đây là **ký hiệu tham số minh họa** dùng cho công cụ hỗ trợ named parameters. PostgreSQL SQL thuần không tự hiểu `:project_id` và JDBC `PreparedStatement` mặc định dùng dấu `?`. Không xây lệnh bằng cách nối ID vào chuỗi SQL.
+`:project_id` here is **illustrative parameter notation** for tools supporting named parameters. Plain PostgreSQL SQL does not interpret `:project_id`, and JDBC `PreparedStatement` uses `?` by default. Never construct commands by concatenating IDs into SQL strings.
 
-Trong môi trường thử nghiệm đã tạo dữ liệu phù hợp:
+In a test environment with seeded data:
 
 ```sql
 BEGIN;
@@ -227,29 +227,29 @@ DELETE FROM project
 WHERE id = '00000000-0000-0000-0000-000000000101'
   AND workspace_id = 42;
 
--- Nếu có invoice, lệnh DELETE thất bại do FK RESTRICT.
--- Sau lỗi SQL trong transaction PostgreSQL, cần ROLLBACK;
--- không tiếp tục dùng transaction bị abort.
+-- If an invoice exists, DELETE fails due to FK RESTRICT.
+-- After a SQL error in a PostgreSQL transaction, ROLLBACK is required;
+-- do not continue using an aborted transaction.
 
 ROLLBACK;
 ```
 
-Một câu lệnh `DELETE` đơn lẻ là nguyên tử theo transaction: nếu cascade đang xóa hàng con rồi gặp ràng buộc không thỏa, PostgreSQL rollback hiệu ứng của câu lệnh. Nhưng nếu ứng dụng xóa từng bảng bằng **nhiều transaction tự commit**, thất bại giữa chừng có thể để hệ thống trong trạng thái dở dang.
+A single `DELETE` statement is transactionally atomic: if cascading deletes hit a failing constraint partway through, PostgreSQL rolls back the statement's effects. However, if an application deletes table by table across **multiple auto-committed transactions**, a mid-way failure leaves the system in a half-deleted state.
 
-**Tính toán phạm vi xóa trước chỉ phục vụ xem trước.** Giữa lúc đếm và lúc xóa, một request khác có thể thêm invoice hoặc attachment. Không coi kết quả `SELECT COUNT(*)` là cơ chế bảo đảm duy nhất; hãy dùng transaction, lock phù hợp và ràng buộc FK để phân xử tại thời điểm thực hiện.
+**Pre-counting deletion scope is only a preview.** Between counting and deleting, another request may add an invoice or attachment. Never treat `SELECT COUNT(*)` as the sole safety check; use transactions, appropriate locks, and FK constraints to arbitrate at execution time.
 
-## 6. Xóa vật lý, xóa logic và lưu trữ
+## 6. Hard delete, soft delete, and archival
 
-Không phải mỗi thao tác người dùng gọi là “xóa” đều nên thực thi `DELETE` ngay.
+Not every user action labeled "delete" should execute a `DELETE` immediately.
 
-| Phương án | Thực hiện | Ưu điểm | Rủi ro/chi phí |
+| Option | Execution | Pros | Risks / costs |
 | --- | --- | --- | --- |
-| **Hard delete** | `DELETE` hàng DB | Không còn hàng hiện hành; giải phóng về mặt logic | Khó hoàn tác nếu không có backup; cascade có thể rộng |
-| **Soft delete** | `UPDATE ... SET deleted_at = NOW()` | Có thể khôi phục, hỗ trợ quy trình duyệt/xóa trì hoãn | Dữ liệu vẫn tồn tại; mọi đường đọc phải lọc đúng |
-| **Archive** | Đổi trạng thái hoặc chuyển sang kho lưu trữ | Giảm dữ liệu hoạt động, giữ chứng từ/lịch sử | Cần quy tắc truy cập, truy vấn lịch sử và khôi phục |
-| **Anonymize/retention purge** | Xóa/ẩn danh dữ liệu theo chính sách | Giảm dữ liệu nhạy cảm không cần thiết | Phải xử lý dữ liệu liên quan, bản sao và nghĩa vụ giữ |
+| **Hard delete** | `DELETE` DB rows | Current rows removed; logically freed | Hard to undo without backups; cascades can be wide |
+| **Soft delete** | `UPDATE ... SET deleted_at = NOW()` | Recoverable; supports approval or delayed purge flows | Data stays in DB; every read path must filter properly |
+| **Archive** | Change status or move to archive store | Shrinks active working set; retains evidence/history | Requires access rules, history queries, and restore flow |
+| **Anonymize / retention purge** | Delete/anonymize per policy | Reduces unnecessary sensitive data | Must address related data, copies, and legal holds |
 
-### Soft delete **không** kích hoạt `ON DELETE CASCADE`
+### Soft delete does **not** trigger `ON DELETE CASCADE`
 
 ```sql
 UPDATE project
@@ -261,9 +261,9 @@ WHERE id = ?
   AND deleted_at IS NULL;
 ```
 
-Câu lệnh này **không** xóa work_item, invoice hay attachment; khóa ngoại vẫn nhìn thấy project. Nếu API truy vấn công việc trực tiếp theo ID mà không xét trạng thái project, người dùng vẫn có thể truy cập dữ liệu tưởng đã bị xóa. Phải kiểm soát tất cả đường đọc/ghi qua repository, service và chính sách authorization.
+This statement **does not** delete work items, invoices, or attachments; foreign keys still see the project. If an API queries work items directly by ID without checking project state, users can still reach data they thought was deleted. Enforce visibility across all read/write paths via repositories, services, and authorization policies.
 
-Ví dụ truy vấn chỉ lấy dự án còn hoạt động:
+Query returning only active projects:
 
 ```sql
 SELECT id, name
@@ -274,7 +274,7 @@ WHERE workspace_id = ?
 ORDER BY created_at DESC, id DESC;
 ```
 
-Một chỉ mục partial có thể hỗ trợ truy vấn này và cho phép dùng lại một tên chỉ trong phạm vi bản ghi đang hoạt động nếu nghiệp vụ cho phép:
+A partial index can speed up this query while letting project names be reused among active records if business rules permit:
 
 ```sql
 CREATE UNIQUE INDEX uq_active_project_name
@@ -282,15 +282,15 @@ ON project (workspace_id, lower(name))
 WHERE deleted_at IS NULL;
 ```
 
-Tuy nhiên, **khôi phục một project cũ** có thể bị chặn nếu đã có project khác cùng tên được tạo sau khi xóa logic. Phải quyết định rõ chính sách khôi phục/đổi tên; không tự bỏ constraint để “khôi phục bằng mọi giá”.
+However, **restoring an old project** can be blocked if another active project took the same name after the soft delete. Define an explicit restore/rename policy rather than dropping constraints to "restore at all costs."
 
-Soft delete không đồng nghĩa tuân thủ yêu cầu xóa dữ liệu cá nhân. Dữ liệu vẫn có thể nằm trong database, cache, search index, file, export, WAL, replica và backup. Đánh giá retention, legal hold và quy trình purge theo yêu cầu áp dụng.
+Soft delete does not equate to compliance with personal-data erasure requests. Data may still reside in databases, caches, search indexes, files, exports, WAL, replicas, and backups. Evaluate retention, legal holds, and purge workflows per applicable requirements.
 
-## 7. Transaction Java JDBC: kiểm tra quyền, bảo vệ và xóa
+## 7. Java JDBC transaction: authorize, protect, and delete
 
-Một API xóa phải xác định **ai được phép yêu cầu** và **kết quả** của lệnh. Ví dụ sau minh họa hard delete có điều kiện: chỉ `OWNER` hoặc `ADMIN` trong workspace có quyền; hóa đơn còn tham chiếu thì **từ chối**; các object key được ghi vào outbox **trong cùng transaction** trước khi các hàng attachment bị cascade.
+A delete API must determine **who is allowed to request it** and **what the outcome is**. The following example illustrates a conditional hard delete: only a workspace `OWNER` or `ADMIN` has permission; referencing invoices **reject** the delete; object keys are recorded in the outbox **in the same transaction** before attachment metadata cascades away.
 
-Giả định PostgreSQL phiên bản có hỗ trợ `gen_random_uuid()`, schema ở trên đã được tạo và tầng HTTP đã xác thực `actorUserId`. Cần thêm xử lý exception thành status HTTP phù hợp ở lớp ngoài.
+Assumes a PostgreSQL version supporting `gen_random_uuid()`, the schema above exists, and the HTTP layer has authenticated `actorUserId`. Outer layers must map thrown exceptions to appropriate HTTP statuses.
 
 ```java
 import java.sql.Connection;
@@ -316,7 +316,7 @@ public final class ProjectDeletionService {
         try (Connection conn = dataSource.getConnection()) {
             conn.setAutoCommit(false);
             try {
-                // Khóa project và membership; kiểm tra quyền trong transaction.
+                // Lock project and membership; check permissions inside transaction.
                 String authorization = """
                     SELECT p.name
                     FROM project p
@@ -344,7 +344,7 @@ public final class ProjectDeletionService {
                     }
                 }
 
-                // Hiển thị lỗi nghiệp vụ dễ hiểu; FK vẫn là lớp bảo vệ cuối.
+                // Surface clear business error; FK remains the final safeguard.
                 try (PreparedStatement ps = conn.prepareStatement(
                         "SELECT count(*) FROM invoice " +
                         "WHERE project_id = ? AND workspace_id = ?")) {
@@ -359,7 +359,7 @@ public final class ProjectDeletionService {
                     }
                 }
 
-                // Ghi ý định xóa các object trước khi metadata bị cascade.
+                // Record intent to delete objects before metadata cascades.
                 String insertOutbox = """
                     INSERT INTO object_deletion_outbox
                       (id, workspace_id, project_id, object_key)
@@ -410,21 +410,21 @@ public final class ProjectDeletionService {
 }
 ```
 
-**Tại sao thứ tự này quan trọng?** Sau khi project bị xóa, `ON DELETE CASCADE` sẽ xóa metadata attachment. Nếu ứng dụng đợi đến lúc ấy mới truy vấn `object_key`, nó có thể không còn danh sách object phải dọn. Ghi outbox trước rồi commit cùng lệnh xóa giúp bảo đảm rằng **không có xóa thành công trong DB mà mất danh sách công việc dọn file**.
+**Why does this ordering matter?** Once the project is deleted, `ON DELETE CASCADE` removes attachment metadata. If the application waited until then to query `object_key`, the list of objects needing cleanup would be gone. Writing to the outbox first and committing alongside the delete guarantees **no DB delete commits while losing the file-cleanup work list**.
 
-Các giới hạn cần hiểu:
+Limitations to understand:
 
-- Câu `count(*)` chỉ làm thông báo dễ hiểu hơn; **FK `RESTRICT` là lớp bảo vệ cuối** nếu invoice được thêm đồng thời. Khi bị từ chối, toàn transaction rollback cả outbox và audit.
-- `FOR UPDATE OF p` khóa project; `FOR SHARE OF m` khóa membership vừa dùng kiểm tra quyền trong thời gian transaction. Mô hình quyền phức tạp có thể cần thêm kiểm tra trên đối tượng con và xử lý race khi thu hồi quyền.
-- Đoạn code chỉ thực hiện **một lần xóa thành công**. Nếu HTTP timeout sau commit và client retry, project không còn; phải có idempotency key/record hoặc chính sách phản hồi `already deleted` để phân biệt retry với xóa sai ID. Không nên mặc định mọi `SecurityException` là project thật sự không tồn tại.
-- Trong môi trường nhiều tenant, `workspaceId` phải được ràng buộc với principal đã xác thực. Không tin tham số tenant do client khai báo mà không kiểm tra membership.
-- Không gọi API xóa object storage **bên trong transaction DB** rồi mong rollback có thể phục hồi file. File đã xóa ở hệ khác không tự quay lại khi SQL rollback.
+- `count(*)` only produces a friendlier message; **the `RESTRICT` FK is the final guard** if an invoice is inserted concurrently. When rejected, the entire transaction rolls back both outbox and audit entries.
+- `FOR UPDATE OF p` locks the project; `FOR SHARE OF m` locks the membership row used for authorization during the transaction. Complex permission models may require extra checks on child objects and handling races when permissions are revoked.
+- This snippet executes **one successful deletion**. If HTTP times out after commit and the client retries, the project is gone; you need an idempotency key/record or an `already deleted` policy to distinguish retries from deleting a wrong ID. Never assume every `SecurityException` means the project truly does not exist.
+- In multi-tenant environments, `workspaceId` must be bound to the authenticated principal. Never trust a client-supplied tenant parameter without verifying membership.
+- Never call object storage delete APIs **inside the DB transaction** expecting rollback to restore deleted files. Files deleted in an external system do not come back when SQL rolls back.
 
-Với nhiều triệu work_item/attachment, xóa đồng bộ trong một HTTP request có thể tạo transaction lớn, giữ lock lâu và làm tăng WAL, replication lag. Khi ấy nên dùng quy trình xóa theo trạng thái và theo lô, không ép toàn bộ vào một lệnh thời gian thực.
+With millions of work items or attachments, synchronous deletion inside a single HTTP request creates a massive transaction, holds locks too long, and spikes WAL and replication lag. In such cases, use a stateful, batched deletion workflow instead of forcing everything into one real-time command.
 
-## 8. Outbox: xóa dữ liệu ngoài database sau commit
+## 8. Outbox: deleting external data after commit
 
-Object storage, cache, search engine và message broker không tham gia trực tiếp vào transaction JDBC thông thường. Một thiết kế an toàn thường có hai giai đoạn:
+Object storage, caches, search engines, and message brokers do not participate directly in standard JDBC transactions. A safe design typically splits into two phases:
 
 ```mermaid
 sequenceDiagram
@@ -434,62 +434,62 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant Worker as Cleanup worker
     participant Store as Object storage
-    User->>API: Xóa project
-    API->>DB: BEGIN + kiểm tra quyền/ràng buộc
-    API->>DB: Lưu object_key vào outbox + audit
-    API->>DB: DELETE project (cascade con)
+    User->>API: Delete project
+    API->>DB: BEGIN + check permissions/constraints
+    API->>DB: Save object_key to outbox + audit
+    API->>DB: DELETE project (cascade children)
     API->>DB: COMMIT
-    DB-->>API: Commit thành công
-    API-->>User: Kết quả xóa theo contract
-    Worker->>DB: Lấy outbox chưa xử lý
-    Worker->>Store: Xóa object theo key
-    Store-->>Worker: Đã xóa / object không tồn tại
-    Worker->>DB: Đánh dấu outbox đã xử lý
+    DB-->>API: Commit succeeded
+    API-->>User: Deletion result per contract
+    Worker->>DB: Fetch unprocessed outbox rows
+    Worker->>Store: Delete object by key
+    Store-->>Worker: Deleted / object not found
+    Worker->>DB: Mark outbox row processed
 ```
 
-Cần thiết kế outbox worker theo **at-least-once**: nếu worker xóa object xong nhưng chết trước khi đánh dấu `processed_at`, nó có thể thử xóa lần nữa. Với API xóa object, thường có thể coi “object đã không còn” là kết quả thành công, nhưng phải xác định theo semantics cụ thể của storage provider.
+Design the outbox worker for **at-least-once** delivery: if the worker deletes an object and crashes before setting `processed_at`, it will attempt to delete it again. With object deletion APIs, "object already gone" can usually be treated as success, subject to the storage provider's exact semantics.
 
-Nếu object được chia sẻ giữa nhiều bản ghi, xóa theo `object_key` ngay lập tức có thể phá tài liệu khác. Khi đó cần **bản ghi chủ sở hữu object**, số lượng tham chiếu hoặc garbage collection bảo đảm không còn tham chiếu nào còn hợp lệ trước khi dọn; đừng nhầm metadata `attachment` với quyền sở hữu nội dung.
+If objects are shared across multiple records, deleting by `object_key` immediately can break other documents. You need **object ownership records**, reference counts, or garbage collection verifying no valid references remain before purging; never confuse attachment metadata with content ownership.
 
-Đối với search index và cache, hãy lưu hoặc phát sự kiện `PROJECT_DELETED` cùng transaction hoặc outbox để worker cập nhật. Trong khoảng giữa DB commit và cache invalidation, dữ liệu cũ có thể còn xuất hiện; nếu yêu cầu bảo mật không cho phép, đường đọc phải luôn kiểm tra trạng thái/authorization tại nguồn sự thật hoặc có cơ chế thu hồi ngay phù hợp.
+For search indexes and caches, record or publish a `PROJECT_DELETED` event in the same transaction or outbox so workers can update them. Between DB commit and cache invalidation, stale data may briefly remain visible; if security forbids that, read paths must check status/authorization against the source of truth or use an immediate revocation mechanism.
 
-**Không xóa file trước khi database xác nhận** nếu việc khôi phục file sau rollback là không thể. Nếu nghiệp vụ cần xóa vĩnh viễn nội dung nhạy cảm, phải có trạng thái tiến trình, cơ chế đối soát và cam kết thời gian purge cho hệ ngoài thay vì coi HTTP response là bằng chứng tất cả bản sao đã biến mất.
+**Never delete files before the database commits** if restoring files after rollback is impossible. When business policy requires permanent erasure of sensitive content, track progress states, run reconciliation, and enforce purge SLAs on external systems rather than treating an HTTP response as proof all copies have disappeared.
 
-## 9. Đồng thời: thêm dữ liệu con trong lúc đang xóa
+## 9. Concurrency: adding child data during deletion
 
-Giả sử hai request xảy ra cùng lúc:
+Suppose two requests run concurrently:
 
-- Request A xóa project.
-- Request B thêm một invoice hoặc work_item vào project đó.
+- Request A deletes a project.
+- Request B adds an invoice or work item to that project.
 
-Nếu A chỉ kiểm tra `count(*)` rồi B ghi dữ liệu con, hệ thống có race. Database sẽ dùng khóa và kiểm tra FK tại lúc thay đổi; trong PostgreSQL, quá trình kiểm tra FK và xóa hàng cha điều phối các transaction tương ứng. Kết quả hợp lệ có thể là: thao tác thêm con bị từ chối, hoặc xóa cha bị chặn bởi `RESTRICT`, hoặc transaction chờ cho đến khi điều kiện được xác định.
+If A only checked `count(*)` while B inserted a child row, there is a race. The database uses locks and FK checks at write time; in PostgreSQL, FK validation and parent deletion coordinate concurrent transactions. Valid outcomes include: child insertion is rejected, parent deletion is blocked by `RESTRICT`, or one transaction waits until the condition resolves.
 
-Chính sách nghiệp vụ cần trả lời:
+Business policy must answer:
 
-1. Khi project bắt đầu bị xóa logic, có cho tạo công việc mới không?
-2. Khi project đang trong giai đoạn `DELETING`, những endpoint nào phải từ chối ghi?
-3. Nếu hai admin cùng xóa một project, yêu cầu thứ hai được trả `already deleted` hay lỗi?
-4. Nếu một worker xử lý chậm, phải có lease/idempotency như thế nào để không chạy hai luồng purge chồng nhau?
+1. Once a project enters logical deletion, can new work items still be created?
+2. While a project is in `DELETING` state, which endpoints must reject writes?
+3. If two admins delete the same project concurrently, should the second receive `already deleted` or an error?
+4. If a worker runs slowly, what lease/idempotency controls prevent two purge workers from overlapping?
 
-Ví dụ thêm công việc với khóa trạng thái project:
+Example adding a work item while locking the project's state:
 
 ```sql
--- Trong transaction của thao tác tạo work_item:
+-- Inside the work_item creation transaction:
 SELECT id
 FROM project
 WHERE id = ? AND workspace_id = ?
   AND status = 'ACTIVE' AND deleted_at IS NULL
 FOR SHARE;
 
--- Chỉ khi hàng project còn hợp lệ và được khóa phù hợp:
+-- Only while the project row remains valid and properly locked:
 INSERT INTO work_item (id, workspace_id, project_id, title)
 VALUES (?, ?, ?, ?);
 ```
 
-Lệnh `FOR SHARE` có thể phải chờ một transaction đang xóa/đổi trạng thái; nó bảo vệ điều kiện tồn tại trong lúc thực thi transaction. Việc kiểm tra quyền của người tạo, bắt deadlock/serialization failure và retry an toàn vẫn phải được xử lý. Không dùng `synchronized` trong một JVM làm cơ chế nhất quán cho nhiều instance Java.
+`FOR SHARE` may wait on a concurrent transaction deleting or changing the project's status; it protects the existence condition during the transaction. Creator authorization, deadlock/serialization failure handling, and safe retries must still be implemented. Never use JVM-local `synchronized` blocks as a consistency mechanism across multiple Java instances.
 
-Với xóa logic:
- 
+For logical deletion:
+
 ```sql
 UPDATE project
 SET status = 'DELETING',
@@ -500,11 +500,11 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Chỉ coi thao tác claim thành công nếu affected rows bằng **1**. Sau đó worker thực hiện các bước purge theo một workflow có tiến độ và thông tin idempotency; tránh để một bản ghi ở `DELETING` vô thời hạn khi worker chết.
+Consider the claim successful only when affected rows equal **1**. Then a worker executes the purge steps via a tracked workflow with idempotency; ensure records do not get stuck in `DELETING` indefinitely if a worker dies.
 
-## 10. JPA/Hibernate: cascade của ORM khác cascade của database
+## 10. JPA/Hibernate: ORM cascades differ from database cascades
 
-Trong JPA, các cấu hình như `CascadeType.REMOVE` và `orphanRemoval = true` điều khiển hành vi của **persistence context/ORM** khi thao tác với entity hoặc collection. `ON DELETE CASCADE` là ràng buộc tại **database**. Hai cơ chế có thể cùng tồn tại nhưng không có nghĩa luôn tương đương.
+In JPA, settings such as `CascadeType.REMOVE` and `orphanRemoval = true` control **persistence-context/ORM** behavior when operating on entities or collections. `ON DELETE CASCADE` is a **database** constraint. Both can coexist, but they are not always equivalent.
 
 ```java
 @Entity
@@ -520,85 +520,85 @@ class ProjectEntity {
 }
 ```
 
-Ví dụ trên mô tả quan hệ vòng đời phụ thuộc ở phía ORM nhưng **không đủ** để thay thế schema và kiểm tra xóa ở DB. Khi ORM xóa entity, nó có thể tải dữ liệu liên quan hoặc sinh các lệnh xóa riêng; khi chạy `DELETE` SQL trực tiếp, cascade ở JPA **không tự chạy**. Tương tự, `orphanRemoval` có thể xóa một work item khi nó bị gỡ khỏi collection, dù người dùng chỉ có ý định bỏ liên kết.
+The snippet describes lifecycle dependency at the ORM level, yet is **insufficient** to replace DB schemas and delete checks. When an ORM removes an entity, it may load related rows or emit individual deletes; when executing native/bulk `DELETE` SQL directly, JPA cascades **do not run**. Likewise, `orphanRemoval` can delete a work item simply when removed from the collection, even if the caller only intended to unlink it.
 
-Đặc biệt cẩn thận với `@ManyToMany`: hai phía thường là các thực thể độc lập. Không bật `CascadeType.REMOVE` tới nhãn, người dùng hoặc tài sản dùng chung, nếu gỡ một liên kết không có nghĩa phải hủy đối tượng bên kia.
+Be especially cautious with `@ManyToMany`: both sides are usually independent entities. Never enable `CascadeType.REMOVE` toward tags, users, or shared assets where removing a link must not destroy the other entity.
 
-**Quy tắc triển khai:** quyết định quyền sở hữu và vòng đời trước, rồi ánh xạ `cascade` của ORM và `ON DELETE` của database theo đúng chính sách. Kiểm thử trên DBMS thực tế, đặc biệt khi dùng native SQL, batch delete hoặc xóa đồng thời.
+**Implementation rule:** decide ownership and lifecycles first, then align ORM `cascade` and database `ON DELETE` to match that policy. Test against the real DBMS, especially with native SQL, batch deletes, and concurrent deletions.
 
-## 11. Vận hành: MVCC, WAL, chỉ mục và khối lượng xóa lớn
+## 11. Operations: MVCC, WAL, indexes, and large-volume deletes
 
-Trong PostgreSQL, `DELETE` đánh dấu các phiên bản hàng không còn nhìn thấy đối với snapshot phù hợp; nó thường **không ngay lập tức thu nhỏ file dữ liệu trên đĩa**. VACUUM xử lý dead tuples để tái sử dụng không gian; việc thu hồi dung lượng vật lý về hệ thống file là câu chuyện khác, cần phương án phù hợp và có thể ảnh hưởng vận hành.
+In PostgreSQL, `DELETE` marks row versions as invisible to newer snapshots; it usually **does not immediately shrink data files on disk**. VACUUM reclaims dead tuples for space reuse; returning physical space to the filesystem is a separate operational concern with its own trade-offs.
 
-Một lệnh xóa project có hàng triệu công việc và bình luận có thể gây:
+Deleting a project with millions of work items and comments can cause:
 
-- **Lock kéo dài**, làm các request đọc/ghi phải chờ và tăng thời gian phản hồi.
-- **WAL/redo log lớn**, áp lực replication và backup.
-- **Dead tuples/index bloat**, tăng dung lượng và công việc dọn dẹp.
-- **Thời gian rollback dài**, nếu thao tác lỗi sau khi đã thay đổi lượng lớn dữ liệu.
-- **Lỗi do timeout hoặc pool cạn connection**, ảnh hưởng các API khác.
+- **Prolonged locks**, blocking concurrent reads/writes and spiking response latency.
+- **Massive WAL/redo logs**, pressuring replication and backups.
+- **Dead tuples / index bloat**, inflating storage and cleanup overhead.
+- **Slow rollbacks**, if the operation fails after modifying huge amounts of data.
+- **Timeouts or connection pool exhaustion**, impacting unrelated APIs.
 
-Các chiến lược cần cân nhắc:
+Strategies to consider:
 
-| Khối lượng/đặc điểm | Chiến lược có thể phù hợp | Điều cần chú ý |
+| Volume / characteristics | Suitable strategy | Caveats |
 | --- | --- | --- |
-| Ít hàng con, không có nghĩa vụ giữ | Một transaction hard delete có FK cascade | Quan sát kết quả, xử lý lỗi và audit |
-| Nhiều hàng con có thể xóa theo lô | Mark `DELETING`, ngừng ghi mới, xóa theo batch | Workflow bền vững, không để trạng thái dở dang |
-| Dữ liệu theo thời gian/partition riêng | Drop/detach partition khi toàn bộ phạm vi đủ điều kiện | Không làm khi còn dữ liệu cần giữ hoặc FK ngăn cản |
-| Có hóa đơn/audit bắt buộc lưu | Archive/ẩn thay vì hard delete | Phân quyền, retention, hiển thị lịch sử |
-| Có object ngoài database | Outbox + worker cleanup, đối soát | Idempotency, chia sẻ object, retry và giám sát |
+| Few child rows, no retention duties | Single hard-delete transaction with FK cascade | Observe outcome, handle errors, write audit |
+| Many deletable child rows | Mark `DELETING`, stop new writes, delete in batches | Durable workflow; avoid half-finished states |
+| Time-partitioned / isolated data | Drop/detach partition when the entire partition qualifies | Never do this if retained data or FKs remain |
+| Invoices/audits requiring retention | Archive/hide instead of hard delete | Authorization, retention, history visibility |
+| External objects outside DB | Outbox + cleanup worker, reconciliation | Idempotency, shared objects, retries, monitoring |
 
-Nếu `DELETE` không có `WHERE`:
- 
+If `DELETE` has no `WHERE` clause:
+
 ```sql
 DELETE FROM work_item;
 ```
 
-toàn bộ hàng trong bảng thuộc phạm vi quyền truy cập có thể bị xóa, kèm hậu quả dây chuyền tương ứng. Với job quản trị, chuẩn bị điều kiện lọc, xem số hàng dự kiến, dùng transaction và kiểm tra affected rows/`RETURNING`, kiểm soát quyền thao tác. Không dùng `TRUNCATE ... CASCADE` như lối tắt để xóa một thực thể: lệnh đó có phạm vi và hành vi khóa/xóa dữ liệu khác, có thể tác động tới cả bảng.
+every accessible row in the table can be deleted, along with cascading effects. For admin jobs, prepare filters, preview row counts, wrap in transactions, verify affected rows/`RETURNING`, and restrict operational access. Never use `TRUNCATE ... CASCADE` as a shortcut to delete an entity: that command has table-wide scope and locking/deletion behavior.
 
-## 12. Khôi phục, kiểm toán và dữ liệu đã xóa
+## 12. Recovery, auditing, and deleted data
 
-**Hard delete thường không có nút Undo đơn giản.** Nếu transaction chưa commit, `ROLLBACK` có thể hủy thay đổi trong DB. Sau commit, việc phục hồi thường cần bản sao/backup hoặc dữ liệu lưu để tái dựng, trong khi phải bảo đảm không xóa ngược những thay đổi hợp lệ xảy ra sau đó.
+**Hard deletes rarely have a simple Undo button.** Before commit, `ROLLBACK` cancels DB changes. After commit, recovery usually requires backups or stored reconstruction data, while ensuring valid updates committed afterward are not overwritten.
 
-Một số kịch bản:
+Scenarios:
 
-- **Xóa nhầm đã commit:** xem backup/point-in-time recovery, khôi phục vào môi trường cách ly rồi chọn dữ liệu cần đối soát; không nhất thiết rollback toàn bộ hệ thống production về quá khứ.
-- **Soft delete nhầm:** chuyển trạng thái trở lại sau khi kiểm tra quyền, uniqueness, liên kết và dữ liệu liên quan còn hợp lệ.
-- **Xóa DB nhưng worker chưa dọn file:** outbox còn hàng pending; retry/giám sát cho đến khi hoàn tất.
-- **File đã xóa nhưng DB rollback:** nếu hệ thống làm sai thứ tự, không thể kỳ vọng transaction JDBC phục hồi file; có thể phải dựa vào object versioning/backup nếu được cấu hình.
-- **Dữ liệu cá nhân cần xóa theo yêu cầu:** phải tính retention, backup, log, cache, bản sao phân tích và cơ sở pháp lý; xóa một hàng không chứng minh đã xóa hết mọi bản sao.
+- **Accidental delete already committed:** use backups/point-in-time recovery into an isolated environment and selectively reconcile; avoid blindly rolling back all of production into the past.
+- **Accidental soft delete:** transition status back after verifying permissions, uniqueness, links, and related data remain valid.
+- **DB deleted, worker has not cleaned files yet:** outbox still has pending rows; retry/monitor until finished.
+- **Files deleted, DB rolled back:** if the system ordered operations wrongly, a JDBC transaction cannot restore external files; you must rely on object versioning/backups if configured.
+- **Personal data erasure requests:** account for retention, backups, logs, caches, analytics copies, and legal bases; deleting one row does not prove all copies are gone.
 
-Phục hồi cần phân biệt **RPO** (mức dữ liệu có thể mất trong phạm vi sự cố được xác định) và **RTO** (thời gian phục hồi mục tiêu). Replication không thay thế backup: thao tác xóa nhầm có thể được nhân bản rất nhanh sang replica.
+Recovery planning must distinguish **RPO** (acceptable data loss in a defined incident) and **RTO** (target recovery time). Replication does not replace backups: an accidental delete replicates quickly to replicas.
 
-**Audit tối thiểu** nên mô tả ai yêu cầu xóa, thực thể nào, workspace/tenant, khi nào, quyết định chính sách, kết quả commit, request ID và các bước cleanup. Nếu lưu audit trong cùng DB, phải chọn cấu trúc không làm FK tới bản ghi đã xóa ngăn việc giữ audit; lưu snapshot tối thiểu và bảo vệ thông tin nhạy cảm. Không coi log ứng dụng ngoài DB là bằng chứng giao dịch đã commit.
+**Minimal audit records** should capture who requested the deletion, which entity, workspace/tenant, when, policy decision, commit outcome, request ID, and cleanup steps. If stored in the same DB, structure it so no FK to the deleted row blocks keeping the audit; store a minimal snapshot and protect sensitive data. Never treat out-of-DB application logs as proof a transaction committed.
 
-## 13. Bài tập ứng dụng
+## 13. Applied exercises
 
-**Bài A — chọn ON DELETE.** Một thư viện có `book`, `book_copy`, `borrow_record` và `book_tag_link`. Hãy chọn quy tắc xóa cho từng quan hệ. Vì sao lịch sử mượn có thể cần giữ ngay cả khi bản sách không còn?
+**Exercise A — choose ON DELETE.** A library system has `book`, `book_copy`, `borrow_record`, and `book_tag_link`. Choose deletion rules for each relationship. Why might borrowing history need to be preserved even when a physical copy is retired?
 
-**Bài B — đọc hành vi cascade.** Một project có hai work item, ba attachment và một invoice. Với schema của bài, chạy `DELETE project` sẽ thành công hay thất bại? Các bảng con và outbox thay đổi ra sao nếu transaction thất bại?
+**Exercise B — trace cascade behavior.** A project has two work items, three attachments, and one invoice. Under this lesson's schema, does `DELETE project` succeed or fail? What changes in child tables and the outbox if the transaction fails?
 
-**Bài C — SQL và ngoại lệ.** Thử xóa một project không có invoice nhưng có nhiều attachment. Vì sao phải ghi outbox *trước* khi delete? Điều gì xảy ra nếu worker xóa object thành công rồi chết trước khi cập nhật `processed_at`?
+**Exercise C — SQL and failures.** Delete a project with no invoices and multiple attachments. Why must the outbox be written *before* the delete? What happens if the cleanup worker deletes an object and crashes before updating `processed_at`?
 
-**Bài D — soft delete.** Người dùng xóa logic một project, nhưng endpoint `GET /work-items/{id}` vẫn truy vấn trực tiếp bảng `work_item`. Hãy xác định lỗ hổng truy cập và sửa điều kiện đọc/authorization.
+**Exercise D — soft delete.** A user soft-deletes a project, yet `GET /work-items/{id}` still queries `work_item` directly. Identify the access vulnerability and fix the read conditions and authorization.
 
-**Bài E — cạnh tranh dữ liệu.** Transaction A chuẩn bị xóa project, transaction B thêm invoice vào đó. Vì sao chỉ kiểm tra số invoice bằng `COUNT(*)` trước xóa chưa đủ? Ràng buộc FK và lock giúp đảm bảo điều gì?
+**Exercise E — data contention.** Transaction A prepares to delete a project while Transaction B adds an invoice to it. Why is pre-checking invoice count with `COUNT(*)` insufficient? What do FK constraints and locks guarantee?
 
-**Bài F — vận hành.** Một project có 10 triệu work item. Hãy phác thảo quy trình `DELETING` + worker theo lô, cách dừng tạo item mới, checkpoint, khả năng retry và số liệu cần theo dõi.
+**Exercise F — operations.** A project has 10 million work items. Sketch a `DELETING` + batched-worker pipeline, how to block new item creation, checkpointing, retry handling, and metrics to track.
 
-**Bài G — khôi phục.** Một người quản trị xóa nhầm project đã commit từ hai giờ trước, còn có nhiều cập nhật mới ở các project khác. Tại sao không đơn giản phục hồi toàn bộ production từ snapshot hai giờ trước? Đề xuất cách khôi phục và đối soát có giới hạn phạm vi.
+**Exercise G — recovery.** An administrator accidentally hard-deleted and committed a project two hours ago, while other projects received valid updates since then. Why shouldn't you simply restore all of production from a two-hour-old snapshot? Propose a scoped recovery and reconciliation plan.
 
-## 14. Checklist trước khi thực hiện xóa dữ liệu
+## 14. Pre-implementation checklist for data deletion
 
-- [ ] Đã xác định **đối tượng chủ**, các khóa ngoại trực tiếp/gián tiếp và dữ liệu ngoài DB liên quan.
-- [ ] Phân loại dữ liệu theo vòng đời: thành phần phụ thuộc, liên kết chia sẻ, chứng từ, audit, file và cache.
-- [ ] Chọn `RESTRICT`, `NO ACTION`, `CASCADE`, `SET NULL` hoặc chiến lược khác dựa vào nghiệp vụ, không dựa vào sự tiện lợi.
-- [ ] Biết thao tác là hard delete, soft delete, archive hay purge; API và giao diện dùng từ ngữ phù hợp.
-- [ ] Kiểm tra quyền của actor và workspace/tenant; không tin ID hoặc vai trò do client tự khai báo.
-- [ ] Dùng transaction, FK, lock/version phù hợp; kiểm soát thay đổi liên kết và request đồng thời.
-- [ ] Có audit và outbox/idempotency cho file, cache, search và hệ ngoài; không coi SQL cascade là xóa mọi bản sao.
-- [ ] Có chính sách với invoice, retention, legal hold và việc khôi phục dữ liệu đã xóa.
-- [ ] Đã thử trên DBMS thực, bao gồm xóa bị chặn, xóa thành công, rollback, crash giữa commit/response và worker retry.
-- [ ] Dự báo số hàng bị ảnh hưởng, lock, WAL, index/dead tuples, replica lag và thời gian phục hồi; dùng batch nếu cần.
+- [ ] Identified the **root entity**, all direct/indirect foreign keys, and related external data.
+- [ ] Classified data by lifecycle: dependent children, shared links, legal/financial records, audits, files, and caches.
+- [ ] Selected `RESTRICT`, `NO ACTION`, `CASCADE`, `SET NULL`, or another strategy based on business rules, not convenience.
+- [ ] Clarified whether the operation is hard delete, soft delete, archive, or purge, using matching API and UI terminology.
+- [ ] Verified actor permissions and workspace/tenant scope; never trust client-supplied IDs or roles.
+- [ ] Used proper transactions, FKs, and locks/versions; guarded link changes and concurrent requests.
+- [ ] Implemented audits and outbox/idempotency for files, caches, search, and external systems; never treat SQL cascade as erasing all copies.
+- [ ] Defined policies for invoices, retention, legal holds, and restoring deleted records.
+- [ ] Tested on the real DBMS: blocked deletes, successful deletes, rollbacks, crashes near commit/response, and worker retries.
+- [ ] Forecasted affected row counts, locks, WAL, dead tuples/index bloat, replica lag, and recovery time; batched where needed.
 
-**Nguyên tắc cốt lõi:** xóa một bản ghi là thay đổi **đồ thị quan hệ và vòng đời dữ liệu**, không chỉ loại bỏ một hàng. Hãy xác định quan hệ nào phải bị xóa, quan hệ nào phải được giữ, dữ liệu ở đâu cần dọn sau commit và cách kiểm chứng kết quả. Khi ranh giới này được thể hiện bằng schema, transaction, quyền truy cập và quy trình phục hồi rõ ràng, ứng dụng Java mới có thể xóa dữ liệu an toàn và dự đoán được.
+**Core principle:** deleting a record modifies a **relationship graph and data lifecycle**, not just a single row. Determine which relationships must be deleted, which must be preserved, where external data must be cleaned post-commit, and how to verify results. When these boundaries are codified in schemas, transactions, access controls, and recovery workflows, Java applications can delete data safely and predictably.

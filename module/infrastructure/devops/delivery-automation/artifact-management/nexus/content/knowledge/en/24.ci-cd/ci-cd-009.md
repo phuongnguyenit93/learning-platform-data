@@ -1,56 +1,56 @@
-# Kiểm tra kết quả xuất bản trước khi cho bước triển khai tiếp tục
+# Verifying Publish Results Before Allowing Deployment to Proceed
 
-## 1. Publish thành công chưa đủ để deploy
+## 1. A Successful Publish Is Not Enough to Deploy
 
-Trong CI/CD, bước build thường kết thúc bằng việc upload artifact lên Sonatype Nexus Repository. Nhưng kết quả upload chỉ là một phần của điều kiện phát hành. HTTP response thành công chưa chứng minh artifact đã được lưu đúng repository, đúng version, có đủ assets, metadata phù hợp hoặc consumer có thể tải qua endpoint mà môi trường triển khai sử dụng.
+In CI/CD, build steps often end by uploading artifacts to Sonatype Nexus Repository. However, the upload result is only one part of release readiness. A successful HTTP response does not prove the artifact was stored in the right repository, at the right version, with all required assets, proper metadata, or that consumers can download it via the endpoint used by deployment environments.
 
-Ví dụ, pipeline có thể upload JAR thành công nhưng thiếu POM; npm publish cập nhật metadata nhưng tarball không truy cập được; Docker push hoàn tất layer nhưng chưa xác minh manifest digest; hoặc artifact nằm trong hosted repository nhưng group endpoint dùng cho deployment chưa expose repository đó.
+For example, a pipeline might upload a JAR successfully while missing the POM; `npm publish` might update metadata while the tarball is unreachable; `docker push` might finish uploading layers without verifying the manifest digest; or an artifact might sit in a hosted repository while the group endpoint used for deployment does not yet expose that repository.
 
-Bài học thuộc chương **CI/CD** của module vận hành Sonatype Nexus Repository. Mục tiêu là thiết kế release gate xác minh kết quả xuất bản bằng bằng chứng độc lập trước khi cho phép deploy hoặc promote artifact.
+This lesson belongs to the **CI/CD** chapter of the Sonatype Nexus Repository operations module. Its goal is to design a release gate that verifies publish results with independent evidence before allowing artifact deployment or promotion.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt publish response với trạng thái artifact thực tế.
-2. Xác minh repository, component, asset, version, metadata và checksum.
-3. Kiểm tra artifact bằng direct hosted URL và consumer/group endpoint.
-4. Xử lý khác biệt của Maven, npm, Docker và Raw.
-5. Gắn xác minh với source commit, CI run, tag, digest và build provenance.
-6. Chặn deployment khi thiếu asset, sai digest, sai version hoặc consumer không tải được.
-7. Tích hợp tagging/staging/promotion vào release workflow khi entitlement hỗ trợ.
-8. Thiết kế retry và resume để không publish hoặc deploy trùng khi mất response.
+1. Distinguish a publish response from actual artifact state.
+2. Verify repositories, components, assets, versions, metadata, and checksums.
+3. Check artifacts via both direct hosted URLs and consumer/group endpoints.
+4. Handle differences across Maven, npm, Docker, and Raw.
+5. Bind verification to source commits, CI runs, tags, digests, and build provenance.
+6. Block deployment when assets are missing, digests mismatch, versions are wrong, or consumers cannot download.
+7. Integrate tagging/staging/promotion into release workflows when supported by entitlement.
+8. Design retries and resumes to avoid duplicate publishing or deploying on lost responses.
 
-> **Nguyên tắc:** Chỉ cho deployment tiếp tục khi artifact identity, metadata, integrity và khả năng truy cập của consumer đều khớp với release manifest đã được pipeline phê duyệt.
+> **Principle:** Allow deployment to proceed only when artifact identity, metadata, integrity, and consumer accessibility all match the pipeline-approved release manifest.
 
-## 2. Ba lớp bằng chứng cần có
+## 2. Three Layers of Required Evidence
 
 ~~~mermaid
 flowchart TD
-  A["CI build và test"] --> B["Publish tới Nexus hosted"]
-  B --> C{"Upload response hợp lệ?"}
-  C -->|Không| X["STOP - ghi lỗi publish"]
-  C -->|Có| D["Tìm component/asset trong Nexus"]
-  D --> E{"Identity và metadata đúng?"}
-  E -->|Không| Y["STOP - điều tra trạng thái"]
-  E -->|Có| F["Download qua consumer endpoint"]
-  F --> G["Kiểm tra checksum/digest và nội dung"]
-  G --> H{"Tất cả assertions PASS?"}
-  H -->|Không| Z["STOP - không deploy"]
-  H -->|Có| I["Approve / promote / deploy"]
+  A["CI build and test"] --> B["Publish to Nexus hosted"]
+  B --> C{"Valid upload response?"}
+  C -->|No| X["STOP - log publish error"]
+  C -->|Yes| D["Search component/asset in Nexus"]
+  D --> E{"Identity and metadata valid?"}
+  E -->|No| Y["STOP - investigate state"]
+  E -->|Yes| F["Download via consumer endpoint"]
+  F --> G["Verify checksum/digest and content"]
+  G --> H{"All assertions PASS?"}
+  H -->|No| Z["STOP - do not deploy"]
+  H -->|Yes| I["Approve / promote / deploy"]
 ~~~
 
-| Lớp bằng chứng | Câu hỏi | Ví dụ |
+| Evidence Layer | Question | Example |
 |---|---|---|
-| Publish acknowledgement | Nexus có chấp nhận request upload không? | HTTP 204 từ Components API |
-| Repository verification | Đúng artifact xuất hiện trong repository chưa? | Component/asset search, coordinates, version, checksum |
-| Consumer verification | Consumer thật có tải được đúng artifact không? | Maven resolve, npm pack, Docker pull theo digest, Raw GET |
+| Publish acknowledgement | Did Nexus accept the upload request? | HTTP 204 from Components API |
+| Repository verification | Did the right artifact appear in the repository? | Component/asset search, coordinates, version, checksum |
+| Consumer verification | Can real consumers download the right artifact? | Maven resolve, `npm pack`, Docker pull by digest, Raw GET |
 
-Không gộp ba lớp thành một điều kiện “curl trả exit code 0”. Mỗi lớp có failure mode riêng và phải có log tương ứng.
+Do not collapse these three layers into a single condition of "`curl` returned exit code 0". Each layer has its own failure modes and must produce corresponding logs.
 
-## 3. Xác định release identity trước khi publish
+## 3. Defining Release Identity Before Publishing
 
-Pipeline cần tạo danh tính release ổn định trước khi gọi Nexus. Danh tính này được dùng xuyên suốt từ build tới deployment.
+The pipeline needs to generate a stable release identity before calling Nexus. This identity is used end-to-end from build to deployment.
 
-Một release manifest tối thiểu có thể chứa:
+A minimal release manifest may look like:
 
 ~~~yaml
 release:
@@ -81,27 +81,27 @@ release:
       size: 2841
 ~~~
 
-Đây là schema ví dụ do pipeline sở hữu, không phải schema cố định của Nexus.
+This is a pipeline-owned example schema, not a fixed Nexus schema.
 
-Manifest nên ghi product/component, version, format, repository publish, coordinates hoặc image tag/digest/path, source commit, CI run ID, danh sách asset mong đợi, SHA-256/SHA-512, consumer endpoint và approval/build tag nếu có staging.
+The manifest should record product/component, version, format, publish repository, coordinates or image tag/digest/path, source commit, CI run ID, expected asset list, SHA-256/SHA-512, consumer endpoint, and approval/build tag if staging is used.
 
-Không dùng tên file làm danh tính duy nhất. Maven coordinates, npm package name/version, Docker manifest digest và Raw path có ý nghĩa khác nhau.
+Do not use filename as the sole identifier. Maven coordinates, npm package name/version, Docker manifest digests, and Raw paths have distinct semantics.
 
-## 4. Xác minh response upload
+## 4. Verifying the Upload Response
 
-### 4.1. Không giả định mọi upload trả cùng status
+### 4.1. Do Not Assume Every Upload Returns the Same Status
 
-Components API có endpoint:
+The Components API provides the endpoint:
 
 ~~~text
 POST /service/rest/v1/components?repository={repository-name}
 ~~~
 
-Theo tài liệu Sonatype, upload thành công qua endpoint này có thể trả **HTTP 204 No Content**. Response không có body, vì vậy pipeline không được cố parse JSON hoặc chờ component ID.
+Per Sonatype documentation, a successful upload through this endpoint can return **HTTP 204 No Content**. The response has no body, so pipelines must not attempt to parse JSON or expect a component ID.
 
-Một số thao tác/client khác có thể trả 200/201 hoặc status khác theo endpoint/version. Đọc OpenAPI của đúng Nexus instance và thiết kế assertion theo API đang gọi.
+Other operations/clients may return 200/201 or other statuses depending on endpoint/version. Check the OpenAPI spec of your exact Nexus instance and write assertions matching the API being called.
 
-### 4.2. Ví dụ curl kiểm tra status
+### 4.2. Curl Example Checking Status
 
 ~~~bash
 set -euo pipefail
@@ -135,47 +135,47 @@ case "$STATUS" in
 esac
 ~~~
 
-Allowlist status ở đây là ví dụ cho endpoint/version đã xác minh. Nếu OpenAPI của instance quy định response khác, sửa allowlist theo contract; không chấp nhận mọi 2xx một cách mù quáng.
+The status allowlist here is an example for a verified endpoint/version. If your instance's OpenAPI specifies a different response, adjust the allowlist to match the contract; do not blindly accept any 2xx.
 
-Không in response có thể chứa thông tin nhạy cảm. Giới hạn quyền file response và không lưu secret trong pipeline artifacts.
+Do not print responses that may contain sensitive information. Restrict permissions on response files and do not save secrets into pipeline artifacts.
 
-### 4.3. Upload privilege và repository
+### 4.3. Upload Privileges and Repositories
 
-Tài liệu Sonatype nêu user upload component cần:
-- nx-component-upload.
-- Repository edit privilege phù hợp với format/type/repository.
+Sonatype documentation states that a user uploading components needs:
+- `nx-component-upload`.
+- Repository edit privileges matching the format/type/repository.
 
-Để xem kết quả upload trong Browse/Search, caller còn cần browse/read privilege phù hợp. Component upload áp dụng cho hosted repository và fields phụ thuộc format.
+To view upload results in Browse/Search, the caller also needs appropriate browse/read privileges. Component upload applies to hosted repositories and fields depend on format.
 
-Nếu upload trả 403:
-1. Kiểm tra token/user và realm.
-2. Kiểm tra nx-component-upload.
-3. Kiểm tra repository edit privilege đúng repository.
-4. Kiểm tra repository type có phải hosted.
-5. Kiểm tra deployment policy và yêu cầu format.
+If upload returns 403:
+1. Check token/user and realm.
+2. Check `nx-component-upload`.
+3. Check repository edit privilege on the exact repository.
+4. Check whether the repository type is hosted.
+5. Check deployment policy and format requirements.
 
-Không giải quyết 403 bằng admin credential trong pipeline.
+Do not fix 403 errors with admin credentials in pipelines.
 
-## 5. Xác minh component và asset trong Nexus
+## 5. Verifying Components and Assets in Nexus
 
-### 5.1. Components và Assets khác nhau
+### 5.1. Components and Assets Differ
 
-Một component là đơn vị package ở mức format; một component có thể có nhiều asset. Ví dụ Maven component có JAR, POM, sources JAR và javadoc JAR. Docker image có manifest và layers/blobs. Raw chủ yếu là file theo path.
+A component is a format-level package unit; one component can have multiple assets. For example, a Maven component has a JAR, POM, sources JAR, and javadoc JAR. A Docker image has a manifest and layers/blobs. Raw primarily consists of files by path.
 
-| Mức kiểm tra | Xác minh |
+| Check Level | Verification |
 |---|---|
-| Repository | Đúng hosted repository và trạng thái online |
-| Component | Đúng format, name, version/coordinates |
-| Asset | Đủ file bắt buộc, đúng extension/classifier/path |
-| Integrity | Checksum khớp build output |
-| Metadata | Tags/attributes/source/build references đúng |
-| Visibility | Consumer endpoint tìm và tải được asset |
+| Repository | Exact hosted repository and online status |
+| Component | Right format, name, version/coordinates |
+| Asset | All required files present, correct extension/classifier/path |
+| Integrity | Checksums match build outputs |
+| Metadata | Tags/attributes/source/build references correct |
+| Visibility | Consumer endpoint finds and downloads assets |
 
-Tìm component thành công chưa chứng minh mọi asset đều có mặt. Tìm thấy một asset không đảm bảo component metadata đầy đủ.
+Successfully finding a component does not prove all assets are present. Finding a single asset does not guarantee component metadata is complete.
 
 ### 5.2. Search API
 
-Nexus có Search API cho component/asset:
+Nexus provides Search APIs for components/assets:
 
 ~~~text
 GET /service/rest/v1/search
@@ -183,7 +183,7 @@ GET /service/rest/v1/search/assets
 GET /service/rest/v1/search/assets/download
 ~~~
 
-Query parameters tùy format và endpoint. Ví dụ tìm Maven component theo tọa độ:
+Query parameters vary by format and endpoint. Example searching for a Maven component by coordinates:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -196,11 +196,11 @@ curl --fail --silent --show-error \
   -o search-result.json
 ~~~
 
-Kiểm tra JSON theo schema thực tế; không giả định mọi format trả cùng attributes. Dùng Search/Components/Assets endpoint phù hợp và lấy OpenAPI của đúng version làm contract.
+Validate JSON against the actual schema; do not assume every format returns the same attributes. Use the appropriate Search/Components/Assets endpoint and use your exact version's OpenAPI as the contract.
 
-### 5.3. Kiểm tra danh sách asset mong đợi
+### 5.3. Checking the Expected Asset List
 
-Ví dụ pipeline cần hai asset Maven:
+For example, a pipeline requires two Maven assets:
 
 ~~~json
 {
@@ -217,11 +217,11 @@ Ví dụ pipeline cần hai asset Maven:
 }
 ~~~
 
-Assertion nên kiểm tra repository, groupId, artifactId, version, JAR/POM, checksum và không có tọa độ ngoài release manifest. Không so tổng số asset cứng nhắc nếu format có thể tạo metadata/checksum sidecar bổ sung. So tập asset bắt buộc và asset bị cấm rõ ràng.
+Assertions should check repository, `groupId`, `artifactId`, `version`, JAR/POM, checksums, and absence of coordinates outside the release manifest. Do not rigidly compare total asset counts if the format can generate additional sidecar metadata/checksums. Explicitly compare required assets and forbidden assets.
 
-## 6. Pagination: không dừng ở trang đầu
+## 6. Pagination: Do Not Stop at the First Page
 
-Search, Components và Assets API có thể trả nhiều trang. Khi response có continuationToken, tiếp tục request với token đó cho đến khi token null.
+Search, Components, and Assets APIs can return multiple pages. When a response includes a `continuationToken`, keep requesting with that token until the token is null.
 
 ~~~json
 {
@@ -235,31 +235,31 @@ Search, Components và Assets API có thể trả nhiều trang. Khi response c�
 }
 ~~~
 
-Quy tắc:
-- Giữ nguyên filter giữa các page.
-- Không tự tạo offset nếu API không hỗ trợ.
-- Không giả định page size cố định.
-- Không bỏ continuationToken.
-- Không dùng token của query khác.
-- Có giới hạn thời gian/page count và ghi query đã chạy.
-- Khi resume, lưu token cùng query identity; nếu dữ liệu thay đổi trong lúc paging, chạy lại verification query sau khi publish ổn định.
+Rules:
+- Keep filters identical across pages.
+- Do not invent offsets if the API does not support them.
+- Do not assume a fixed page size.
+- Do not drop `continuationToken`.
+- Do not reuse a token from a different query.
+- Enforce time/page-count bounds and log the executed query.
+- When resuming, store the token alongside the query identity; if data changes mid-paging, re-run the verification query once publishing settles.
 
-Nếu pipeline chỉ đọc trang đầu, artifact có thể bị bỏ sót trong repository lớn. Với release identity duy nhất, query theo tọa độ/tag/version cụ thể để thu hẹp phạm vi.
+If a pipeline reads only the first page, artifacts can be missed in large repositories. With unique release identities, query by specific coordinates/tags/versions to narrow the scope.
 
-## 7. Integrity: so checksum của bytes thực tế
+## 7. Integrity: Comparing Checksums of Actual Bytes
 
-### 7.1. Tính hash tại build
+### 7.1. Compute Hashes at Build Time
 
 ~~~bash
 sha256sum target/payment-api-4.8.1.jar
 sha256sum target/payment-api-4.8.1.pom
 ~~~
 
-Lưu hash vào release manifest cùng size và path. Không ghi hash mẫu; lấy từ file build thật.
+Store hashes in the release manifest along with size and path. Never record sample hashes; capture them from actual build files.
 
-### 7.2. Download lại từ Nexus và so sánh
+### 7.2. Re-Download from Nexus and Compare
 
-Nếu Assets API cung cấp checksum, so với hash local. Để có bằng chứng consumer thực tế, tải asset qua URL consumer sẽ dùng và tính lại:
+If the Assets API provides checksums, compare against local hashes. For real consumer evidence, download the asset via the consumer URL and recompute:
 
 ~~~bash
 curl --fail --show-error --location \
@@ -274,34 +274,34 @@ test -n "$EXPECTED"
 test "$ACTUAL" = "$EXPECTED"
 ~~~
 
-Ví dụ giả định SHA256SUMS được tạo bằng sha256sum với path tương ứng. Trong implementation, đọc manifest có cấu trúc thay vì dựa vào tên file tùy ý.
+The example assumes `SHA256SUMS` was created by `sha256sum` with matching paths. In implementation, parse a structured manifest rather than relying on arbitrary filenames.
 
-Không coi ETag luôn là SHA-256. ETag có thể được tạo theo cách khác; dùng checksum API nếu contract nêu rõ thuật toán hoặc tính hash trực tiếp từ bytes tải về.
+Do not assume `ETag` is always a SHA-256. ETags can be generated differently; use checksum APIs where the contract explicitly specifies the algorithm, or compute the hash directly from downloaded bytes.
 
-### 7.3. Hash khớp chưa chứng minh provenance
+### 7.3. Matching Hashes Do Not Prove Provenance
 
-Checksum chứng minh hai tập bytes giống nhau. Nó không tự chứng minh ai build artifact hoặc source code nào tạo ra nó.
+Checksums prove two byte sequences are identical. They do not prove who built the artifact or which source code produced it.
 
-Bằng chứng mạnh hơn cần liên kết source commit, CI run ID và builder identity, workflow/version, dependency/SBOM scan, signed provenance/attestation nếu có, release approval và immutable artifact digest.
+Stronger evidence needs to bind source commit, CI run ID and builder identity, workflow/version, dependency/SBOM scans, signed provenance/attestations where available, release approvals, and immutable artifact digests.
 
-Nếu attacker thay cả artifact lẫn checksum/manifest không được ký, so sánh hash không phát hiện được nguồn phát hành giả mạo.
+If an attacker alters both the artifact and an unsigned checksum/manifest, hash comparison will not detect the forged release origin.
 
-## 8. Consumer verification: test qua endpoint thực sự dùng
+## 8. Consumer Verification: Testing Through the Actual Endpoint Used
 
-Một lỗi phổ biến là publish vào hosted repository rồi chỉ kiểm tra trực tiếp hosted URL. Trong production, Maven/npm/Docker client thường dùng group hoặc registry endpoint khác.
+A common mistake is publishing to a hosted repository and checking only the direct hosted URL. In production, Maven/npm/Docker clients normally use a group or a different registry endpoint.
 
-Release gate nên chạy bằng consumer identity có quyền tương đương deployment workload.
+Release gates should run with a consumer identity having permissions equivalent to the deployment workload.
 
 ### 8.1. Maven
 
-Hosted repository là nơi publish; group repository có thể là endpoint consumer dùng để resolve.
+Hosted repositories are publish targets; group repositories may be the endpoints consumers use to resolve.
 
 Test:
-1. Query component trên hosted.
-2. Dùng Maven resolve dependency qua group URL.
-3. Xác nhận version được resolve đúng.
-4. Xác minh artifact tải về có SHA-256 khớp manifest.
-5. Thử một dependency không được phép để xác nhận authorization policy vẫn áp dụng.
+1. Query the component on hosted.
+2. Use Maven to resolve the dependency via the group URL.
+3. Confirm the right version resolves.
+4. Verify the downloaded artifact's SHA-256 matches the manifest.
+5. Attempt an unauthorized dependency to confirm authorization policies still apply.
 
 ~~~bash
 mvn -B -U dependency:get \
@@ -309,11 +309,11 @@ mvn -B -U dependency:get \
   -DremoteRepositories=nexus::default::https://nexus.example.org/repository/maven-public/
 ~~~
 
-Lệnh phải chạy với settings.xml/credential của consumer test. Không dùng admin account.
+The command must run with the test consumer's `settings.xml`/credentials. Do not use an admin account.
 
 ### 8.2. npm
 
-Test metadata và tarball từ registry consumer:
+Test metadata and tarball from the consumer registry:
 
 ~~~bash
 npm view @acme/payment-api@4.8.1 version \
@@ -323,17 +323,17 @@ npm pack @acme/payment-api@4.8.1 \
   --registry=https://nexus.example.org/repository/npm-group/
 ~~~
 
-Kiểm tra package name/version trong metadata và hash tarball tải về. Không giả định có thể ghi đè an toàn một version đã publish.
+Verify package name/version in metadata and hash the downloaded tarball. Never assume an already-published version can be safely overwritten.
 
 ### 8.3. Docker/OCI
 
-Với container, tag là tên tham chiếu có thể thay đổi; digest xác định manifest bytes. Release gate nên:
-1. Push image vào hosted registry.
-2. Lấy digest sau push từ output/client/API.
-3. Xác minh manifest/digest trong registry.
-4. Pull qua Docker group/consumer endpoint.
-5. So digest consumer pull với digest đã phát hành.
-6. Deploy bằng digest khi cần pin artifact bất biến.
+For containers, tags are mutable references; digests identify manifest bytes. Release gates should:
+1. Push the image to the hosted registry.
+2. Capture the post-push digest from output/client/API.
+3. Verify the manifest/digest in the registry.
+4. Pull via the Docker group/consumer endpoint.
+5. Compare the consumer-pulled digest against the published digest.
+6. Deploy by digest when immutable artifact pinning is needed.
 
 ~~~bash
 docker push registry.example.org/team-a/payment-api:4.8.1
@@ -341,7 +341,7 @@ docker pull registry.example.org/team-a/payment-api:4.8.1
 docker image inspect registry.example.org/team-a/payment-api:4.8.1
 ~~~
 
-Cấu trúc output inspect tùy Docker version; lấy RepoDigests để đối chiếu, không chỉ kiểm tra tag tồn tại. Với multi-architecture image, xác minh manifest index và platform-specific manifest nếu cần.
+Inspect output structure varies by Docker version; extract `RepoDigests` for comparison rather than merely checking tag existence. For multi-architecture images, verify the manifest index and platform-specific manifests if required.
 
 ### 8.4. Raw
 
@@ -354,22 +354,22 @@ curl --fail --show-error --location \
   "https://nexus.example.org/repository/raw-downloads/releases/payment-api/4.8.1/manifest.json"
 ~~~
 
-Kiểm tra HTTP status, Content-Length nếu có, JSON fields và SHA-256 của từng file tham chiếu trong manifest. Với Raw group, kiểm tra path không bị member khác che bằng cùng tên file và nội dung khác.
+Check HTTP status, `Content-Length` if present, JSON fields, and SHA-256 of every file referenced in the manifest. For Raw groups, verify the path is not shadowed by another member having the same filename with different content.
 
-## 9. Metadata, tag và provenance
+## 9. Metadata, Tags, and Provenance
 
-Nexus tagging có thể gắn descriptive metadata cho component. Tag hỗ trợ nhóm artifact của một build logic, ví dụ pipeline name/run ID, release candidate, scan report hoặc SBOM reference.
+Nexus tagging can attach descriptive metadata to components. Tags help group artifacts of a logical build, such as pipeline name/run ID, release candidate, scan report, or SBOM reference.
 
-Tên tag nên ngắn, theo quy ước ổn định, duy nhất hoặc có namespace, không chứa secret và không dùng free-form text quá lớn.
+Tag names should be short, follow a stable convention, be unique or namespaced, contain no secrets, and avoid oversized free-form text.
 
-Ví dụ:
+Example:
 
 ~~~text
 build-payment-api-84271
 release-payment-api-4.8.1
 ~~~
 
-Metadata attributes có thể chứa:
+Metadata attributes can contain:
 
 ~~~json
 {
@@ -381,11 +381,11 @@ Metadata attributes có thể chứa:
 }
 ~~~
 
-Đây là attributes do tổ chức quy định. Tag không tự chứng minh link/SBOM đáng tin; pipeline phải kiểm tra evidence và giới hạn quyền sửa tag/metadata.
+These are organization-defined attributes. Tags do not inherently prove links/SBOMs are trustworthy; pipelines must verify evidence and restrict permissions to modify tags/metadata.
 
-## 10. Staging và promotion sau khi verify
+## 10. Staging and Promotion After Verification
 
-Với entitlement hỗ trợ Staging, Nexus có thể tổ chức workflow qua hosted repositories như incoming, UAT và production. CI tag các component/assets của build rồi gọi REST endpoint để move/promote qua các repository.
+With entitlements supporting Staging, Nexus can organize workflows across hosted repositories such as incoming, UAT, and production. CI tags the build's components/assets and calls REST endpoints to move/promote them through repositories.
 
 ~~~text
 incoming (hosted)
@@ -402,39 +402,39 @@ releases (hosted)
 production consumer group
 ~~~
 
-Lợi ích:
-- Candidate chưa kiểm tra không xuất hiện trong production endpoint.
-- Build được nhóm bằng tag.
-- CI điều phối promotion bằng API.
-- Staging chuyển component giữa hosted repository; tài liệu Sonatype mô tả artifact không bị duplicate thành bản khác.
-- Có thể discard build không đạt gate và áp dụng cleanup theo lifecycle.
+Benefits:
+- Unverified candidates do not appear in production endpoints.
+- Builds are grouped by tags.
+- CI orchestrates promotion via API.
+- Staging moves components between hosted repositories; Sonatype documentation notes artifacts are not duplicated into separate copies.
+- Builds failing gates can be discarded and cleaned up per lifecycle.
 
-Staging thuộc licensed Nexus entitlements; xác minh edition/license trước khi thiết kế. Không giả định mọi format/repository topology hỗ trợ move giống nhau; kiểm tra API và format cụ thể.
+Staging belongs to licensed Nexus entitlements; verify edition/license before designing. Do not assume all formats/repository topologies support moves identically; check specific APIs and formats.
 
-### 10.1. Điều kiện promotion
+### 10.1. Promotion Conditions
 
-Chỉ promotion khi publish acknowledged, component/assets đủ, checksum/digest khớp, consumer test thành công, security/policy scan đạt hoặc có waiver được duyệt, provenance/SBOM đã lưu và approval hoàn tất.
+Promote only when publishing is acknowledged, components/assets are complete, checksums/digests match, consumer tests succeed, security/policy scans pass or have approved waivers, provenance/SBOM are stored, and approval is complete.
 
-Promotion API timeout không đồng nghĩa thất bại. GET/list kiểm tra artifact ở repository nguồn hay đích; không gọi move lại mù.
+A Promotion API timeout does not imply failure. GET/list to check whether the artifact resides in the source or destination repository; do not blindly retry the move.
 
-## 11. Release gate: quyết định PASS/FAIL rõ ràng
+## 11. Release Gate: Explicit PASS/FAIL Decisions
 
-| Gate | PASS condition | FAIL action |
+| Gate | PASS Condition | FAIL Action |
 |---|---|---|
-| Build | Unit/integration tests đạt | Không publish |
-| Publish | Status đúng endpoint contract | Dừng và lưu response |
-| Repository | Component đúng repository/version | Dừng, điều tra upload |
-| Assets | Tập asset bắt buộc đầy đủ | Không promote |
-| Metadata | Coordinates, tag, commit, pipeline ID đúng | Không promote |
-| Integrity | Download checksum/digest khớp | Incident theo policy |
-| Consumer | Resolve/pull/download qua endpoint thật | Không deploy |
-| Security | Scan/policy gate đạt hoặc approved exception | Giữ candidate |
-| Approval | Có release approval hợp lệ | Không promote |
-| Deployment | Deploy đúng immutable version/digest | Rollback nếu post-deploy verify fail |
+| Build | Unit/integration tests pass | Do not publish |
+| Publish | Status matches endpoint contract | Stop and save response |
+| Repository | Component in exact repository/version | Stop, investigate upload |
+| Assets | Required asset set complete | Do not promote |
+| Metadata | Coordinates, tag, commit, pipeline ID match | Do not promote |
+| Integrity | Downloaded checksum/digest matches | Incident per policy |
+| Consumer | Resolve/pull/download via actual endpoint | Do not deploy |
+| Security | Scan/policy gate passes or approved exception | Hold candidate |
+| Approval | Valid release approval present | Do not promote |
+| Deployment | Deploy exact immutable version/digest | Roll back if post-deploy verify fails |
 
-Gate nên fail closed đối với điều kiện chưa xác định. Nếu Nexus/API không phản hồi, trạng thái là UNKNOWN/RETRYING, không tự đổi thành PASS.
+Gates should fail closed on undetermined conditions. If Nexus/APIs do not respond, the state is `UNKNOWN`/`RETRYING`, never automatically flipped to `PASS`.
 
-### 11.1. Trạng thái pipeline gợi ý
+### 11.1. Suggested Pipeline States
 
 ~~~text
 BUILDING
@@ -456,50 +456,50 @@ Failure states:
   DEPLOYMENT_FAILED
 ~~~
 
-Chỉ VERIFIED và APPROVED mới được chuyển sang PROMOTING/DEPLOYING theo policy. Nếu publish response mất, dùng trạng thái PUBLISHING_UNKNOWN và reconcile trước khi retry.
+Only `VERIFIED` and `APPROVED` may transition to `PROMOTING`/`DEPLOYING` per policy. If the publish response is lost, use `PUBLISHING_UNKNOWN` and reconcile before retrying.
 
-## 12. Retry và reconcile khi response không rõ
+## 12. Retries and Reconciliation on Ambiguous Responses
 
-### 12.1. Publish timeout
+### 12.1. Publish Timeout
 
-1. Lưu CI run ID, repository, coordinates/path và local digest.
-2. Query Nexus theo identity cụ thể.
-3. Nếu artifact tồn tại và đủ assets, tải lại và so hash.
-4. Nếu bytes khớp, đánh dấu PUBLISHED_UNVERIFIED rồi tiếp tục consumer verification.
-5. Nếu không có artifact, xác minh request cũ không còn xử lý trước khi retry.
-6. Nếu cùng identity nhưng digest khác, dừng pipeline và yêu cầu release owner xử lý conflict.
+1. Save CI run ID, repository, coordinates/path, and local digest.
+2. Query Nexus by specific identity.
+3. If the artifact exists with all assets, re-download and compare hashes.
+4. If bytes match, mark `PUBLISHED_UNVERIFIED` and proceed to consumer verification.
+5. If absent, confirm the previous request is no longer in flight before retrying.
+6. If the same identity exists with a different digest, halt the pipeline and require the release owner to resolve the conflict.
 
-### 12.2. Consumer verification timeout
+### 12.2. Consumer Verification Timeout
 
-GET/download là thao tác đọc, có thể retry theo backoff giới hạn. Không chuyển PASS nếu chưa nhận đủ bytes và hash chưa được tính xong.
+GET/download is a read operation and can be retried with bounded backoff. Never transition to `PASS` until all bytes are received and the hash computation finishes.
 
-### 12.3. Promotion timeout
+### 12.3. Promotion Timeout
 
-- List/search build tag hoặc component tại repository nguồn và đích.
-- Đối chiếu component identity và digest.
-- Nếu artifact đã ở đích, tiếp tục verify.
-- Nếu vẫn ở nguồn và không có operation đang chạy, retry theo API contract.
-- Nếu trạng thái không xác định, dừng và yêu cầu operator kiểm tra.
+- List/search the build tag or component at both source and destination repositories.
+- Compare component identity and digest.
+- If the artifact is already at the destination, proceed to verify.
+- If still at source with no running operation, retry per API contract.
+- If state is undetermined, stop and require operator inspection.
 
-Không chỉ dựa vào HTTP 200/204 hoặc log cuối pipeline; reconcile với trạng thái Nexus thực tế.
+Do not rely solely on HTTP 200/204 or the last pipeline log line; reconcile against actual Nexus state.
 
-## 13. Bảo vệ credential và log
+## 13. Protecting Credentials and Logs
 
-- Dùng service account/token dành cho CI publisher và consumer verification.
-- Tách publisher role với deployment puller/read-only role.
-- Không dùng admin credential trong runner.
-- Secret lấy từ CI secret store, không hardcode.
-- Redact Authorization header, npm token, Docker config và query chứa credential.
-- Giới hạn retention response body có metadata nhạy cảm.
-- Ghi Nexus endpoint, repository và identity mà không ghi secret.
-- Rotate/revoke token theo owner và lifecycle.
-- Giữ audit trail cho publish, tag, promote, delete và role change.
+- Use dedicated service accounts/tokens for CI publishers and consumer verification.
+- Separate publisher roles from deployment puller/read-only roles.
+- Never use admin credentials on runners.
+- Pull secrets from the CI secret store; never hardcode them.
+- Redact Authorization headers, npm tokens, Docker configs, and credential-bearing query strings.
+- Limit retention of response bodies containing sensitive metadata.
+- Log Nexus endpoints, repositories, and identities without logging secrets.
+- Rotate/revoke tokens per owner and lifecycle.
+- Maintain audit trails for publish, tag, promote, delete, and role changes.
 
-Publisher identity và deploy consumer identity nên tách biệt. Pipeline nhờ đó test được quyền đọc thật của môi trường đích, đồng thời giảm nguy cơ token publish bị dùng để deploy tùy ý.
+Publisher identities and deploy consumer identities should be separate. This lets the pipeline test the actual read permissions of the target environment while reducing the risk that a publish token is used to deploy arbitrarily.
 
-## 14. Script mẫu: release gate theo trạng thái
+## 14. Sample Script: State-Based Release Gate
 
-Đây là pseudo-shell mô tả logic; các lệnh verify component, asset và checksum cần triển khai theo format cụ thể và OpenAPI đúng Nexus instance.
+This is pseudo-shell illustrating the logic; component, asset, and checksum verification commands must be implemented for your specific format and exact Nexus instance OpenAPI.
 
 ~~~bash
 set -euo pipefail
@@ -522,141 +522,141 @@ echo "5/5 Mark release candidate as verified"
 write_release_state "VERIFIED"
 ~~~
 
-Trong implementation:
-- Mỗi function trả non-zero khi assertion fail.
-- publish_artifact chỉ ghi nhận request acknowledgement.
-- verify_component_identity kiểm tra repository, format, name/version/coordinates.
-- verify_expected_assets so tập asset bắt buộc.
-- verify_sha256 tải bytes từ consumer endpoint.
-- consumer_smoke_test chạy bằng read-only consumer credential.
-- write_release_state lưu bằng chứng và operation ID.
+In implementation:
+- Each function returns non-zero if an assertion fails.
+- `publish_artifact` records only request acknowledgement.
+- `verify_component_identity` checks repository, format, name/version/coordinates.
+- `verify_expected_assets` compares the required asset set.
+- `verify_sha256` downloads bytes from the consumer endpoint.
+- `consumer_smoke_test` runs using read-only consumer credentials.
+- `write_release_state` records evidence and operation IDs.
 
-Không ghi token hoặc response chứa secret. Không cho deploy job chỉ phụ thuộc biến UPLOAD_SUCCESS=true; yêu cầu verification record có digest và endpoint.
+Do not log tokens or responses containing secrets. Do not let deploy jobs depend solely on an `UPLOAD_SUCCESS=true` variable; require a verification record containing digest and endpoint.
 
-## 15. Troubleshooting theo triệu chứng
+## 15. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 |---|---|---|
-| Upload trả 204 nhưng Search không thấy component | Sai repository/filter, visibility delay hoặc query format sai | Query đúng coordinates/repository, kiểm tra API/UI |
-| Upload trả 204 nhưng thiếu POM/sources | Multipart fields/asset list chưa đủ | So expected assets với component response |
-| Upload trả 403 | Thiếu nx-component-upload hoặc repository edit | Kiểm tra role/privilege và hosted type |
-| Upload thành công nhưng consumer 404 | Hosted chưa nằm trong group, sai group endpoint/path | Kiểm tra group members và URL |
-| Maven resolve nhầm version | Metadata/version policy hoặc cache | Query metadata/version và consumer cache |
-| npm view thấy version nhưng npm pack lỗi | Tarball URL, auth hoặc asset thiếu | Kiểm tra metadata tarball URL và tải trực tiếp |
-| Docker push thành công nhưng pull digest khác | Tag thay đổi, multi-arch manifest hoặc endpoint khác | Pin digest và so manifest/index |
-| Raw GET được file nhưng hash sai | File bị thay hoặc group trả member khác | Download direct member và consumer group, so checksum |
-| Search chỉ có một phần kết quả | Không theo continuationToken | Đọc hết pages tới token null |
-| Consumer test 401/403 | Credential/permission chưa đúng | Dùng read-only role thực tế, kiểm tra realm |
-| Promotion API timeout | Server đã move nhưng client mất response | Reconcile nguồn/đích trước retry |
-| Gate PASS dù Nexus không phản hồi | Script coi UNKNOWN là success | Fail closed và yêu cầu evidence |
-| Release dùng lại cùng version | Mutable artifact/redeploy | Enforce immutable version/digest |
-| Log CI lộ token | Verbose hoặc in env/config | Redact, rotate secret và kiểm tra access |
+| Upload returns 204 but Search misses component | Wrong repository/filter, visibility delay, or wrong query format | Query exact coordinates/repository, check API/UI |
+| Upload returns 204 but POM/sources missing | Incomplete multipart fields/asset list | Compare expected assets with component response |
+| Upload returns 403 | Missing `nx-component-upload` or repository edit | Check roles/privileges and hosted type |
+| Upload succeeds but consumer gets 404 | Hosted not in group, wrong group endpoint/path | Check group members and URL |
+| Maven resolves wrong version | Metadata/version policy or cache | Query metadata/versions and consumer cache |
+| `npm view` sees version but `npm pack` fails | Tarball URL, auth, or missing asset | Check metadata tarball URL and download directly |
+| Docker push succeeds but pull digest differs | Tag changed, multi-arch manifest, or different endpoint | Pin digest and compare manifest/index |
+| Raw GET retrieves file with wrong hash | File altered or group serves another member | Download direct member and consumer group; compare checksums |
+| Search returns partial results | Did not follow `continuationToken` | Page through until token is null |
+| Consumer test 401/403 | Wrong credentials/permissions | Use actual read-only role, check realm |
+| Promotion API times out | Server moved it but client lost response | Reconcile source/destination before retrying |
+| Gate PASSES despite Nexus unresponsive | Script treats `UNKNOWN` as success | Fail closed and require evidence |
+| Release reuses same version | Mutable artifact/redeploy | Enforce immutable versions/digests |
+| CI logs leak token | Verbose mode or printed env/config | Redact, rotate secret, and audit access |
 
-### 15.1. Quy trình điều tra
+### 15.1. Investigation Procedure
 
-1. Lấy CI run ID, release manifest, repository và artifact identity.
-2. Lưu status/response upload đã redacted.
-3. Query Search/Components/Assets API theo coordinates cụ thể.
-4. Kiểm tra toàn bộ pagination.
-5. Đối chiếu asset list và checksum.
-6. Test download bằng consumer identity qua endpoint production dự kiến.
-7. Kiểm tra group membership, repository online state và policy/quarantine.
-8. Nếu staging, kiểm tra tag/build và vị trí component trước/sau promotion.
-9. Phân loại lỗi publish, verification, integrity, authorization hoặc routing.
-10. Chỉ retry hoặc promote sau khi trạng thái được reconcile.
+1. Gather CI run ID, release manifest, repository, and artifact identity.
+2. Save redacted upload status/response.
+3. Query Search/Components/Assets APIs by exact coordinates.
+4. Check full pagination.
+5. Cross-check asset list and checksums.
+6. Test download using the consumer identity through the intended production endpoint.
+7. Check group membership, repository online state, and policies/quarantine.
+8. If using staging, check tag/build and component location before/after promotion.
+9. Classify error as publish, verification, integrity, authorization, or routing.
+10. Retry or promote only after state is reconciled.
 
-## 16. Bài thực hành: release gate cho bốn format
+## 16. Lab Exercise: Release Gate for Four Formats
 
-### Bài A — Maven component
+### Exercise A — Maven Component
 
-1. Build JAR và POM.
-2. Tạo manifest có groupId/artifactId/version và SHA-256.
-3. Upload vào Maven hosted.
-4. Xác minh status upload theo endpoint contract.
-5. Search component và kiểm tra JAR/POM.
-6. Download qua Maven group bằng consumer credential.
-7. So SHA-256 và cho gate PASS.
+1. Build JAR and POM.
+2. Create a manifest containing `groupId`/`artifactId`/`version` and SHA-256.
+3. Upload to Maven hosted.
+4. Verify upload status per endpoint contract.
+5. Search the component and check JAR/POM.
+6. Download via Maven group using consumer credentials.
+7. Compare SHA-256 and pass the gate.
 
-### Bài B — npm package
+### Exercise B — npm Package
 
-1. Build package với name/version cố định.
-2. Publish vào npm hosted.
-3. Chạy npm view qua npm group.
-4. Dùng npm pack tải tarball.
-5. Kiểm tra package name/version và integrity.
-6. Chỉ deploy nếu tarball và metadata khớp.
+1. Build package with fixed name/version.
+2. Publish to npm hosted.
+3. Run `npm view` through npm group.
+4. Use `npm pack` to download tarball.
+5. Check package name/version and integrity.
+6. Deploy only if tarball and metadata match.
 
-### Bài C — Docker image
+### Exercise C — Docker Image
 
-1. Build image từ commit cụ thể.
-2. Push tag candidate vào Docker hosted.
-3. Lấy manifest digest.
-4. Pull qua Docker group.
-5. So RepoDigests với manifest.
-6. Gắn release metadata/tag và promote theo workflow hỗ trợ.
-7. Deploy theo digest, không chỉ theo mutable tag.
+1. Build image from a specific commit.
+2. Push candidate tag to Docker hosted.
+3. Capture manifest digest.
+4. Pull via Docker group.
+5. Compare `RepoDigests` with manifest.
+6. Attach release metadata/tag and promote per supported workflow.
+7. Deploy by digest, not solely by mutable tag.
 
-### Bài D — Raw release
+### Exercise D — Raw Release
 
-1. Tạo archive, manifest và SHA256SUMS.
-2. Upload vào Raw hosted.
-3. GET/HEAD qua Raw consumer/group endpoint.
-4. Download archive và manifest.
-5. Xác minh SHA-256, file size và version trong manifest.
-6. Chặn deploy nếu asset bắt buộc thiếu hoặc hash khác.
+1. Create archive, manifest, and `SHA256SUMS`.
+2. Upload to Raw hosted.
+3. GET/HEAD via Raw consumer/group endpoint.
+4. Download archive and manifest.
+5. Verify SHA-256, file size, and version in manifest.
+6. Block deployment if mandatory assets are missing or hashes differ.
 
-### Bài E — Mô phỏng lỗi response
+### Exercise E — Simulating Response Failures
 
-1. Làm client timeout sau khi server nhận upload.
-2. Không upload lại ngay.
-3. Query Nexus theo release identity.
-4. Download artifact và so digest.
-5. Đánh dấu verified nếu khớp; nếu khác, tạo conflict.
-6. Mô phỏng promotion timeout và reconcile source/destination.
+1. Force a client timeout after the server receives the upload.
+2. Do not re-upload immediately.
+3. Query Nexus by release identity.
+4. Download the artifact and compare digests.
+5. Mark verified if matching; if differing, raise a conflict.
+6. Simulate a promotion timeout and reconcile source/destination.
 
-### Tiêu chí PASS
+### PASS Criteria
 
-| Tiêu chí | PASS khi... |
+| Criterion | PASS When... |
 |---|---|
-| Identity | Coordinates/path/tag/version khớp manifest |
-| Publish | Status đúng contract endpoint |
-| Repository | Component nằm trong hosted target |
-| Assets | Tất cả file cần thiết tồn tại |
-| Metadata | Commit, pipeline ID, tag/provenance đúng |
-| Integrity | Download hash/digest khớp |
-| Consumer | Resolve/pull/download qua endpoint thật |
-| Security | Scan/approval đạt |
-| Promotion | Chỉ move sau verified/approved |
-| Recovery | Timeout được reconcile trước retry |
+| Identity | Coordinates/path/tag/version match manifest |
+| Publish | Status matches endpoint contract |
+| Repository | Component resides in target hosted repo |
+| Assets | All required files exist |
+| Metadata | Commit, pipeline ID, tag/provenance match |
+| Integrity | Downloaded hash/digest matches |
+| Consumer | Resolve/pull/download via actual endpoint |
+| Security | Scans/approvals pass |
+| Promotion | Moved only after verified/approved |
+| Recovery | Timeouts reconciled before retrying |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. **HTTP 204 từ Components API nghĩa là gì?** Upload request được chấp nhận và response không có body; cần verify repository state tiếp.
-2. **Vì sao upload thành công chưa đủ cho deployment?** Có thể thiếu asset, sai metadata, sai bytes hoặc consumer không truy cập được.
-3. **Component và asset khác nhau gì?** Component là package identity; asset là file thuộc component.
-4. **Vì sao cần test qua group endpoint?** Consumer thường dùng group/registry URL thay hosted publish URL.
-5. **Vì sao hash phải tính từ bytes tải về?** Để chứng minh đúng bytes consumer nhận.
-6. **Checksum chứng minh provenance không?** Không; cần source/build identity và attestation đáng tin.
-7. **Docker nên pin gì khi deploy?** Manifest digest, đặc biệt với tag có thể thay đổi.
-8. **Nexus pagination kết thúc khi nào?** continuationToken null.
-9. **Nếu upload timeout nhưng component đã có thì làm gì?** Reconcile metadata và digest, không upload lại mù.
-10. **Staging giải quyết điều gì?** Cô lập release candidate và chuyển component giữa hosted stages sau quality gates.
-11. **Có thể promotion mọi format/repository tùy ý không?** Không; kiểm tra entitlement, format và API hỗ trợ.
-12. **Ai nên chạy consumer verification?** Identity read-only tương đương deployment consumer.
-13. **Nếu Search chỉ trả trang đầu thì sao?** Tiếp tục theo continuationToken tới null.
-14. **UNKNOWN verification có được coi là PASS không?** Không; fail closed.
-15. **Điều kiện cuối để deploy là gì?** Identity, assets, metadata, integrity, consumer access, security và approval đều đạt.
+1. **What does HTTP 204 from the Components API mean?** The upload request was accepted and the response has no body; repository state must still be verified.
+2. **Why is a successful upload not enough for deployment?** Assets may be missing, metadata wrong, bytes wrong, or consumers unable to access it.
+3. **How do components and assets differ?** A component is the package identity; assets are files belonging to the component.
+4. **Why test through a group endpoint?** Consumers usually use group/registry URLs rather than hosted publish URLs.
+5. **Why must hashes be computed from downloaded bytes?** To prove the exact bytes received by consumers.
+6. **Do checksums prove provenance?** No; trusted source/build identity and attestation are required.
+7. **What should Docker pin when deploying?** Manifest digest, especially for mutable tags.
+8. **When does Nexus pagination end?** When `continuationToken` is null.
+9. **If an upload times out but the component already exists, what should you do?** Reconcile metadata and digest; do not blindly re-upload.
+10. **What problem does Staging solve?** Isolating release candidates and moving components between hosted stages after quality gates.
+11. **Can any format/repository be promoted arbitrarily?** No; verify entitlement, format, and supported APIs.
+12. **Who should run consumer verification?** A read-only identity equivalent to the deployment consumer.
+13. **What if Search returns only the first page?** Continue following `continuationToken` until null.
+14. **Can an `UNKNOWN` verification be treated as `PASS`?** No; fail closed.
+15. **What is the final condition to deploy?** Identity, assets, metadata, integrity, consumer access, security, and approval all pass.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype – Components API](https://help.sonatype.com/en/components-api.html): upload component, fields theo format, response 204 và endpoints component.
-- [Sonatype – Uploading Components](https://help.sonatype.com/en/uploading-components.html): privilege, hosted-only upload và kiểm tra kết quả.
-- [Sonatype – Assets API](https://help.sonatype.com/en/assets-api.html): tìm asset, metadata và pagination.
-- [Sonatype – Search API](https://help.sonatype.com/en/search-api.html): tìm component/asset và query.
-- [Sonatype – Pagination](https://help.sonatype.com/en/pagination.html): continuationToken.
-- [Sonatype – Staging](https://help.sonatype.com/en/staging.html): build tags và move/promote giữa hosted repositories.
-- [Sonatype – Staging Concepts](https://help.sonatype.com/en/staging-concepts.html): lifecycle, group endpoints và promotion do CI điều phối.
-- [Sonatype – Automation](https://help.sonatype.com/en/automation.html): REST API, Tagging API và workflow CI/CD.
-- [Sonatype – Component Lifecycle Best Practices](https://help.sonatype.com/en/component-lifecycle-best-practices.html): staging, tagging, metadata và cleanup.
+- [Sonatype – Components API](https://help.sonatype.com/en/components-api.html): uploading components, per-format fields, 204 responses, and component endpoints.
+- [Sonatype – Uploading Components](https://help.sonatype.com/en/uploading-components.html): privileges, hosted-only uploads, and verifying results.
+- [Sonatype – Assets API](https://help.sonatype.com/en/assets-api.html): searching assets, metadata, and pagination.
+- [Sonatype – Search API](https://help.sonatype.com/en/search-api.html): searching components/assets and queries.
+- [Sonatype – Pagination](https://help.sonatype.com/en/pagination.html): `continuationToken`.
+- [Sonatype – Staging](https://help.sonatype.com/en/staging.html): build tags and moving/promoting between hosted repositories.
+- [Sonatype – Staging Concepts](https://help.sonatype.com/en/staging-concepts.html): lifecycle, group endpoints, and CI-driven promotion.
+- [Sonatype – Automation](https://help.sonatype.com/en/automation.html): REST APIs, Tagging API, and CI/CD workflows.
+- [Sonatype – Component Lifecycle Best Practices](https://help.sonatype.com/en/component-lifecycle-best-practices.html): staging, tagging, metadata, and cleanup.
 
-*Repository, hostname, coordinates, version, digest và CI run trong ví dụ là minh họa. Endpoint schema, response status, format fields, Staging entitlement và behavior phải được xác minh bằng OpenAPI của đúng Nexus instance. Đây là thiết kế release gate; cần test bằng credential, endpoint và package manager thực tế trước khi áp dụng production.*
+*Repositories, hostnames, coordinates, versions, digests, and CI runs in examples are illustrative. Endpoint schemas, response statuses, format fields, Staging entitlements, and behaviors must be verified using the OpenAPI of your exact Nexus instance. This is a release gate design; test with real credentials, endpoints, and package managers before production rollout.*

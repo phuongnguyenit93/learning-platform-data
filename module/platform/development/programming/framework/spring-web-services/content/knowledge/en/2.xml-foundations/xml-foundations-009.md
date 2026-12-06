@@ -1,42 +1,42 @@
-# XSLT, biến đổi cấu trúc và ranh giới với ánh xạ đối tượng
+# XSLT, Structural Transformations, and the Boundary with Object Mapping
 
-Trong các hệ thống tích hợp doanh nghiệp, hai bên có thể cùng trao đổi XML nhưng dùng **namespace, tên phần tử và cấu trúc tài liệu khác nhau**. Ví dụ, đối tác gửi `<ExternalOrder>` còn dịch vụ nội bộ nhận `<GetOrderRequest>`; cả hai đều biểu đạt yêu cầu truy vấn đơn hàng nhưng không cùng hợp đồng XSD. Khi đó, cần phân biệt ba việc:
+In enterprise integration systems, two parties often exchange XML using **different namespaces, element names, and document structures**. For example, a partner sends `<ExternalOrder>` while an internal service expects `<GetOrderRequest>`; both express an order lookup request yet do not share an XSD contract. In that situation, distinguish three concerns:
 
-1. **Biến đổi cấu trúc XML**: đổi cây phần tử, thuộc tính, namespace, thứ tự và quan hệ cha–con. Đây là bài toán phù hợp với **XSLT**.
-2. **Ánh xạ XML sang đối tượng Java**: đọc/ghi giá trị theo cấu trúc XML đã biết để tạo và sử dụng các POJO. Đây là bài toán của **JAXB** (hoặc một công cụ XML binding khác).
-3. **Chuyển đổi mô hình nghiệp vụ**: kiểm tra quyền, tra cứu dữ liệu, áp dụng quy tắc giá, đổi trạng thái, gọi dịch vụ. Đây thường là việc của **mã ứng dụng Java**, không nên nhét hết vào stylesheet.
+1. **XML structural transformation**: changing the element tree, attributes, namespaces, element order, and parent–child relationships. This is a natural fit for **XSLT**.
+2. **XML-to-Java object mapping**: reading and writing values against a known XML structure to instantiate and work with POJOs. This is the job of **JAXB** (or another XML binding tool).
+3. **Business model translation**: authorization checks, data lookups, pricing rules, state transitions, and service calls. This generally belongs in **Java application code**, not crammed into a stylesheet.
 
-Trong module **SPRING_WEB_SERVICES**, Spring Web Services (Spring-WS) được dùng để phát triển SOAP theo hướng **contract-first** với XSD/WSDL, endpoint, SOAP client, JAXB, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. XSLT là một công cụ có thể dùng tại **ranh giới tích hợp XML** để điều chỉnh cấu trúc thông điệp; nó không thay thế hợp đồng SOAP hay cơ chế dispatch và bảo mật của Spring-WS.
+Within the **SPRING_WEB_SERVICES** module, Spring Web Services (Spring-WS) is used to build **contract-first** SOAP services with XSD/WSDL, endpoints, SOAP clients, JAXB, SOAP Faults, interceptors, XML security, WS-Security, digital certificates, and compatibility testing. XSLT is a tool you can apply at the **XML integration boundary** to adjust message structure; it does not replace SOAP contracts or Spring-WS's dispatching and security mechanisms.
 
-## 1. XSLT là gì và thực sự biến đổi điều gì?
+## 1. What Is XSLT and What Does It Actually Transform?
 
-**XSLT (Extensible Stylesheet Language Transformations)** là ngôn ngữ khai báo để chuyển một cây XML nguồn thành một kết quả khác, thường là một cây XML có cấu trúc mới. Stylesheet XSLT chứa các **template**, điều kiện và biểu thức **XPath** để chọn node, đọc giá trị và sinh node đầu ra.
+**XSLT (Extensible Stylesheet Language Transformations)** is a declarative language for transforming a source XML tree into another output, typically a newly structured XML tree. An XSLT stylesheet contains **templates**, conditions, and **XPath** expressions to select nodes, read values, and emit output nodes.
 
-XSLT có thể:
+XSLT can:
 
-- Đổi tên element/attribute, chuyển element thành attribute hoặc ngược lại.
-- Thay đổi namespace, gom hoặc tách các nhánh, sắp xếp phần tử, chọn hoặc bỏ dữ liệu.
-- Lặp qua danh sách, áp dụng quy tắc theo node và ánh xạ các trường tương ứng.
-- Sinh XML, HTML hoặc văn bản, tùy cách cấu hình đầu ra.
+- Rename elements/attributes, or convert elements into attributes and vice versa.
+- Change namespaces, group or split branches, sort elements, and filter or omit data.
+- Iterate over lists, apply node-level rules, and map corresponding fields.
+- Produce XML, HTML, or plain text depending on output configuration.
 
-XSLT **không tự biết** một XML đã thỏa mãn XSD, không tự sinh lớp JAXB và không hiểu ý nghĩa nghiệp vụ của `orderId`, `amount` hay `currency`. Nó chỉ thực thi các quy tắc được biểu diễn trong stylesheet. Bản thân việc biến đổi thành công chưa chứng minh dữ liệu sau biến đổi hợp lệ với hợp đồng đích.
+XSLT **does not inherently know** whether XML satisfies an XSD, does not generate JAXB classes, and does not understand the business meaning of `orderId`, `amount`, or `currency`. It simply executes the rules written in the stylesheet. A transformation succeeding does not by itself prove that the transformed output is valid against the target contract.
 
-### XSLT, XPath, XSD, WSDL và JAXB khác nhau thế nào?
+### How Do XSLT, XPath, XSD, WSDL, and JAXB Differ?
 
-| Công nghệ | Trả lời câu hỏi | Vai trò trong tích hợp SOAP |
+| Technology | Question It Answers | Role in SOAP Integration |
 | --- | --- | --- |
-| **XML** | Dữ liệu được biểu diễn bằng cây node và namespace nào? | Cú pháp của SOAP Envelope và payload |
-| **XPath** | Chọn node/giá trị nào trong cây XML? | Ngôn ngữ truy vấn được dùng bởi XSLT và công cụ kiểm thử |
-| **XSLT** | Biến đổi cây XML này thành cây nào khác? | Ánh xạ giữa các cấu trúc XML khác nhau |
-| **XSD** | Cây XML hợp lệ phải có cấu trúc và kiểu dữ liệu gì? | Hợp đồng payload request/response |
-| **WSDL** | Dịch vụ có operation, message và binding nào? | Hợp đồng trao đổi SOAP của client và server |
-| **JAXB** | Ánh xạ XML đã biết sang/ra đối tượng Java ra sao? | Marshalling/unmarshalling payload trong endpoint hoặc client |
+| **XML** | Which node tree and namespaces represent the data? | Syntax of SOAP Envelopes and payloads |
+| **XPath** | Which nodes/values should be selected in the XML tree? | Query language used by XSLT and testing tools |
+| **XSLT** | How should this XML tree be transformed into another tree? | Mapping between different XML structures |
+| **XSD** | What structure and data types must a valid XML tree have? | Request/response payload contract |
+| **WSDL** | Which operations, messages, and bindings does the service expose? | SOAP exchange contract between client and server |
+| **JAXB** | How is known XML mapped to/from Java objects? | Payload marshalling/unmarshalling in endpoints or clients |
 
-Vì thế, **XSLT và JAXB có thể kết hợp**. XSLT làm nhiệm vụ chuyển từ XML của đối tác sang XML theo XSD nội bộ; JAXB tiếp tục chuyển XML nội bộ đó thành đối tượng Java phù hợp.
+Consequently, **XSLT and JAXB can work together**. XSLT transforms partner XML into XML matching the internal XSD; JAXB then converts that internal XML into the corresponding Java objects.
 
-## 2. Tình huống: hai hợp đồng XML biểu diễn cùng một yêu cầu
+## 2. Scenario: Two XML Contracts Expressing the Same Request
 
-Một hệ thống đối tác gửi yêu cầu tra cứu đơn hàng:
+A partner system sends an order lookup request:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -46,7 +46,7 @@ Một hệ thống đối tác gửi yêu cầu tra cứu đơn hàng:
 </p:OrderLookup>
 ~~~
 
-Hệ thống nội bộ đã có hợp đồng SOAP với payload mong đợi:
+The internal system already has a SOAP contract expecting this payload:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -56,9 +56,9 @@ Hệ thống nội bộ đã có hợp đồng SOAP với payload mong đợi:
 </c:LookupOrderRequest>
 ~~~
 
-Sự khác biệt không chỉ nằm ở tên trường. **QName** (qualified name) của phần tử gốc đã thay đổi từ `{urn:partner:orders:v1}OrderLookup` thành `{urn:internal:orders:v1}LookupOrderRequest`. Nếu lớp JAXB được sinh cho XSD nội bộ, không nên mặc định nó có thể unmarshal trực tiếp XML của đối tác.
+The differences go beyond field names. The **QName** (qualified name) of the root element changed from `{urn:partner:orders:v1}OrderLookup` to `{urn:internal:orders:v1}LookupOrderRequest`. If JAXB classes were generated from the internal XSD, do not assume they can unmarshal the partner's XML directly.
 
-Một stylesheet **XSLT 1.0** để chuyển đổi dữ liệu ví dụ:
+An **XSLT 1.0** stylesheet to transform the sample data:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -84,38 +84,38 @@ Một stylesheet **XSLT 1.0** để chuyển đổi dữ liệu ví dụ:
 </xsl:stylesheet>
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- `match="/p:OrderLookup"` chọn chính xác phần tử gốc theo **namespace URI + local name**, không phải chỉ nhìn tiền tố `p`.
-- `<c:LookupOrderRequest>` và các phần tử con là **literal result elements**: XSLT tạo ra chúng trong namespace đích.
-- `select="p:ExternalId"` và `select="p:ChannelCode"` dùng XPath để chọn giá trị.
-- `normalize-space(...)` loại khoảng trắng đầu/cuối và thu gọn chuỗi khoảng trắng bên trong. **Chỉ dùng khi hợp đồng nghiệp vụ cho phép**; có những định danh mà khoảng trắng là dữ liệu có nghĩa.
-- `exclude-result-prefixes="p"` tránh đưa namespace nguồn vào kết quả khi không cần thiết.
+- `match="/p:OrderLookup"` matches the root element strictly by **namespace URI + local name**, not by the literal prefix `p`.
+- `<c:LookupOrderRequest>` and its children are **literal result elements**: XSLT creates them in the target namespace.
+- `select="p:ExternalId"` and `select="p:ChannelCode"` use XPath to extract values.
+- `normalize-space(...)` strips leading/trailing whitespace and collapses internal whitespace runs. **Use it only when the business contract permits**; for some identifiers, whitespace is meaningful data.
+- `exclude-result-prefixes="p"` keeps the source namespace declaration out of the output when unneeded.
 
-Tùy bộ xử lý, kết quả có thể khác về khai báo XML, khoảng trắng để thụt dòng hoặc lựa chọn prefix, nhưng **cấu trúc và QName đích** phải đúng. Không so sánh XML chỉ bằng chuỗi ký tự nếu những khác biệt trình bày đó không ảnh hưởng ngữ nghĩa.
+Depending on the processor, output may vary in its XML declaration, indentation whitespace, or prefix choices, yet the **target structure and QNames** must match. Do not compare XML purely as raw character strings when such formatting differences do not alter semantics.
 
-### Vì sao namespace quan trọng?
+### Why Do Namespaces Matter?
 
-Hai tài liệu sau mô tả cùng một QName:
+The two documents below express the exact same QName:
 
 ~~~xml
 <p:OrderLookup xmlns:p="urn:partner:orders:v1"/>
 <q:OrderLookup xmlns:q="urn:partner:orders:v1"/>
 ~~~
 
-Nhưng tài liệu sau **không** có cùng QName vì phần tử thuộc namespace rỗng:
+However, the following document does **not** share the same QName because the element has no namespace:
 
 ~~~xml
 <OrderLookup/>
 ~~~
 
-Trong XPath 1.0, biểu thức `/OrderLookup` chỉ chọn phần tử **không thuộc namespace**. Dù tài liệu nguồn dùng namespace mặc định, trong stylesheet vẫn phải gán URI đó cho **một prefix XPath** và chọn bằng prefix ấy. Lỗi nhầm namespace là nguyên nhân phổ biến khiến template không chạy như mong đợi.
+In XPath 1.0, `/OrderLookup` matches only an element **with no namespace**. Even if the source document uses a default namespace, your stylesheet must still bind that URI to **an XPath prefix** and match using that prefix. Namespace mistakes are a common reason templates fail to match as expected.
 
-## 3. Tư duy theo cây XML thay vì thay thế chuỗi
+## 3. Thinking in XML Trees Rather Than String Replacement
 
-XSLT làm việc với **node**. Một tài liệu XML bao gồm element, attribute, text, comment, processing instruction và namespace. Thay tên phần tử bằng cách tìm/đổi chuỗi dễ phá vỡ những khác biệt này.
+XSLT operates on **nodes**. An XML document consists of elements, attributes, text, comments, processing instructions, and namespaces. Renaming elements via string find-and-replace easily breaks these distinctions.
 
-Ví dụ nguồn:
+Source example:
 
 ~~~xml
 <p:Line xmlns:p="urn:partner:orders:v1" code="A1">
@@ -124,7 +124,7 @@ Ví dụ nguồn:
 </p:Line>
 ~~~
 
-Nếu hợp đồng đích yêu cầu thuộc tính `sku` và một element `quantity`, stylesheet có thể chọn chính xác:
+If the target contract requires a `sku` attribute and a `quantity` element, the stylesheet can select them precisely:
 
 ~~~xml
 <xsl:template match="p:Line">
@@ -136,24 +136,24 @@ Nếu hợp đồng đích yêu cầu thuộc tính `sku` và một element `qua
 </xsl:template>
 ~~~
 
-Biểu thức `sku="{@code}"` là **attribute value template**, lấy giá trị thuộc tính `code` của node nguồn. Ví dụ giả định prefix `p` và `c` đã được khai báo trên stylesheet như ở phần trước.
+The expression `sku="{@code}"` is an **attribute value template**, reading the `code` attribute of the source node. The snippet assumes prefixes `p` and `c` are declared on the stylesheet as in the previous section.
 
-Một số lệnh XSLT 1.0 quan trọng:
+Important XSLT 1.0 instructions:
 
-| Cú pháp | Ý nghĩa | Điểm cần lưu ý |
+| Syntax | Meaning | Things to Watch Out For |
 | --- | --- | --- |
-| `xsl:template match="..."` | Áp dụng quy tắc với node phù hợp | Mẫu so khớp phụ thuộc namespace và ngữ cảnh |
-| `xsl:apply-templates select="..."` | Yêu cầu xử lý các node được chọn theo template | Giúp tách logic mapping từng loại node |
-| `xsl:for-each select="..."` | Lặp qua tập node | Phù hợp cho mapping danh sách ngắn, rõ ràng |
-| `xsl:value-of select="..."` | Lấy giá trị chuỗi của biểu thức | Trong XSLT 1.0, node-set thường được chuyển thành chuỗi từ node đầu tiên theo thứ tự tài liệu |
-| `xsl:copy` | Sao chép node hiện tại (không tự copy mọi con) | Thường kết hợp `xsl:apply-templates` hoặc `xsl:copy-of` |
-| `xsl:copy-of` | Sao chép toàn bộ cây con hoặc giá trị được chọn | Có thể mang theo namespace/chi tiết không mong muốn |
-| `xsl:if` / `xsl:choose` | Rẽ nhánh theo điều kiện | Phù hợp cho lựa chọn cấu trúc, không thay thế validation |
-| `xsl:param` | Nhận giá trị tham số từ bên ngoài | Truyền qua API của transformer, không nối chuỗi vào XSLT |
+| `xsl:template match="..."` | Applies a rule to matching nodes | Pattern matching depends on namespaces and context |
+| `xsl:apply-templates select="..."` | Processes selected nodes via matching templates | Helps modularize mapping logic per node type |
+| `xsl:for-each select="..."` | Loops over a node-set | Suitable for short, straightforward list mappings |
+| `xsl:value-of select="..."` | Extracts the string value of an expression | In XSLT 1.0, a node-set converts to the string value of its first node in document order |
+| `xsl:copy` | Copies the current node (does not automatically copy children) | Commonly paired with `xsl:apply-templates` or `xsl:copy-of` |
+| `xsl:copy-of` | Deep-copies an entire subtree or selected value | Can carry over unwanted namespaces or details |
+| `xsl:if` / `xsl:choose` | Conditional branching | Suitable for structural choices, does not replace validation |
+| `xsl:param` | Accepts an external parameter value | Pass via transformer API, never concatenate strings into XSLT |
 
-### Ánh xạ danh sách và thứ tự phần tử
+### List Mapping and Element Order
 
-Nếu đối tác gửi nhiều dòng hàng, ta có thể biến mỗi `p:Line` thành `c:item`:
+If a partner sends multiple line items, we can convert each `p:Line` into a `c:item`:
 
 ~~~xml
 <xsl:template match="p:Lines">
@@ -168,57 +168,57 @@ Nếu đối tác gửi nhiều dòng hàng, ta có thể biến mỗi `p:Line` 
 </xsl:template>
 ~~~
 
-Với XSD dùng `xs:sequence`, **thứ tự element đầu ra là một phần của hợp đồng**. XSLT có thể sinh XML đúng tên nhưng sai thứ tự, dẫn đến validation thất bại. XSLT không tự động căn chỉnh đầu ra theo XSD.
+With an XSD using `xs:sequence`, **output element order is part of the contract**. XSLT can emit XML with the right tag names in the wrong order, causing validation to fail. XSLT does not automatically align output order to an XSD.
 
-## 4. Ranh giới giữa XSLT và JAXB
+## 4. The Boundary Between XSLT and JAXB
 
-Hãy hình dung pipeline:
+Visualize the pipeline:
 
 ~~~mermaid
 flowchart LR
-    A["XML nguồn<br/>theo XSD đối tác"] --> B["XSLT<br/>đổi cấu trúc và namespace"]
-    B --> C["XML đích<br/>theo XSD nội bộ"]
+    A["Source XML<br/>per partner XSD"] --> B["XSLT<br/>transforms structure and namespace"]
+    B --> C["Target XML<br/>per internal XSD"]
     C --> D["XSD validation"]
     D --> E["JAXB unmarshal"]
-    E --> F["DTO/POJO Java"]
-    F --> G["Dịch vụ nghiệp vụ"]
+    E --> F["Java DTO/POJO"]
+    F --> G["Business service"]
 ~~~
 
-**XSLT chuyển cây XML thành cây XML khác; JAXB chuyển giữa XML và object graph Java.**
+**XSLT converts one XML tree into another XML tree; JAXB converts between XML and a Java object graph.**
 
-| Cần làm gì? | Công cụ nên ưu tiên | Vì sao? |
+| What Needs to Be Done? | Preferred Tool | Why? |
 | --- | --- | --- |
-| Đổi `ExternalId` thành `orderId` và đổi namespace | XSLT | Thay đổi cấu trúc XML |
-| Đưa `Line/@code` thành `Item/sku` | XSLT | Đổi attribute thành element |
-| Chuyển XML đúng XSD thành `GetOrderRequest` Java | JAXB | Dùng XML binding dựa trên kiểu và annotation |
-| Tạo response XML đúng XSD từ object Java | JAXB marshalling | Xuất XML theo lớp binding đã cấu hình |
-| Kiểm tra số tiền đủ hạn mức, quyền truy cập đơn hàng | Java service/domain | Cần ngữ cảnh nghiệp vụ, dữ liệu hệ thống và chính sách |
-| Chuyển `String amount` thành `BigDecimal`, áp dụng quy tắc làm tròn tiền | Java mapping/domain | Cần quy tắc chính xác, kiểm thử theo nghiệp vụ |
-| Xác minh chữ ký của SOAP header | WS-Security trong SOAP stack | Đây là bảo mật thông điệp, không phải biến đổi XML |
+| Rename `ExternalId` to `orderId` and change namespace | XSLT | XML structural change |
+| Turn `Line/@code` into `Item/sku` | XSLT | Attribute-to-element restructuring |
+| Convert XSD-compliant XML into Java `GetOrderRequest` | JAXB | Typed, annotation-driven XML binding |
+| Produce XSD-compliant response XML from Java objects | JAXB marshalling | Emits XML per configured binding classes |
+| Check credit limits or order access permissions | Java service/domain | Requires business context, system data, and policies |
+| Parse `String amount` to `BigDecimal`, apply currency rounding | Java mapping/domain | Needs exact rules and domain unit tests |
+| Verify a SOAP header signature | WS-Security in the SOAP stack | Message security, not an XML transformation |
 
-Ví dụ sau khi XML đã được chuyển sang `LookupOrderRequest` theo XSD nội bộ, JAXB có thể tạo một đối tượng Java với `orderId` và `sourceChannel`. Nhưng **nó không tự biết** `ExternalId` của đối tác có nghĩa là `orderId` nếu hợp đồng và annotation không mô tả điều đó.
+For instance, once XML has been transformed into `LookupOrderRequest` matching the internal XSD, JAXB can populate a Java object with `orderId` and `sourceChannel`. However, **it cannot automatically know** that a partner's `ExternalId` means `orderId` unless the contract and annotations describe it.
 
-### Nếu không có XSLT thì sao?
+### What If You Don't Use XSLT?
 
-Không phải cứ có hai XML khác nhau là cần XSLT. Một lựa chọn phổ biến khác:
+Having two different XML contracts does not always require XSLT. Another common alternative is:
 
 ~~~text
-XML đối tác → JAXB (lớp đối tác) → Java mapper
-            → Java DTO (lớp nội bộ) → JAXB (XML nội bộ)
+Partner XML → JAXB (partner classes) → Java mapper
+            → Java DTO (internal classes) → JAXB (internal XML)
 ~~~
 
-Cách này hợp lý khi việc đổi cấu trúc gắn với nhiều **quy tắc nghiệp vụ, kiểu Java, tra cứu dữ liệu** hoặc mapping đã được quản lý tập trung trong code. Ngược lại, XSLT phù hợp khi khác biệt chủ yếu là **hình dạng XML** và cần một stylesheet độc lập, dễ đối chiếu với hợp đồng của đối tác.
+This makes sense when structural changes are tightly coupled to **business rules, Java types, data lookups**, or when mappings are already centralized in code. Conversely, XSLT shines when differences are primarily **XML shape** and you want a standalone stylesheet easy to cross-check against the partner's contract.
 
-Không nên đặt một quy tắc nghiệp vụ quan trọng ở cả XSLT lẫn Java mapper; hai nguồn sự thật sẽ dễ lệch nhau.
+Avoid placing a critical business rule in both XSLT and a Java mapper; two sources of truth will easily drift out of sync.
 
-## 5. XSLT nằm ở đâu trong Spring Web Services?
+## 5. Where Does XSLT Sit in Spring Web Services?
 
-Trong một dịch vụ Spring-WS, XML payload thường nằm trong **SOAP Body**:
+In a Spring-WS service, the XML payload normally resides inside the **SOAP Body**:
 
 ~~~xml
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
     <soap:Header>
-        <!-- Các header nghiệp vụ hoặc WS-Security khi hợp đồng yêu cầu -->
+        <!-- Business or WS-Security headers when required by the contract -->
     </soap:Header>
     <soap:Body>
         <p:OrderLookup xmlns:p="urn:partner:orders:v1">
@@ -229,32 +229,32 @@ Trong một dịch vụ Spring-WS, XML payload thường nằm trong **SOAP Body
 </soap:Envelope>
 ~~~
 
-Một vị trí hợp lý để biến đổi là **lớp adapter tích hợp**, sau khi SOAP stack nhận/xác thực thông điệp và trước khi service nghiệp vụ sử dụng dữ liệu. Có thể biểu diễn:
+A sensible place for transformation is an **integration adapter layer**, after the SOAP stack receives/verifies the message and before the business service consumes the data. This can be diagrammed as:
 
 ~~~mermaid
 flowchart TD
-    A["SOAP client của đối tác"] --> B["MessageDispatcherServlet"]
-    B --> C["Kiểm tra header, bảo mật,<br/>định tuyến endpoint"]
-    C --> D["Payload XML theo hợp đồng ngoài"]
-    D --> E{"Có cần đổi cấu trúc?"}
-    E -->|Có| F["XSLT → XML hợp đồng nội bộ"]
-    E -->|Không| G["XML theo hợp đồng đã chọn"]
-    F --> H["Kiểm tra XSD đích"]
+    A["Partner SOAP client"] --> B["MessageDispatcherServlet"]
+    B --> C["Header checks, security,<br/>endpoint routing"]
+    C --> D["XML payload per external contract"]
+    D --> E{"Needs structural transform?"}
+    E -->|Yes| F["XSLT → internal contract XML"]
+    E -->|No| G["XML per selected contract"]
+    F --> H["Target XSD validation"]
     G --> H
     H --> I["JAXB / Java mapper"]
-    I --> J["Service nghiệp vụ"]
+    I --> J["Business service"]
 ~~~
 
-Các điểm thiết kế quan trọng:
+Key design points:
 
-- `@PayloadRoot` của Spring-WS thường định tuyến theo **QName của payload đến từ client**. Nếu đối tác gửi `OrderLookup`, endpoint public cần nhận biết QName đó; không nên giả định cấu hình XSLT ở bên trong service tự làm thay đổi định tuyến ban đầu.
-- XSLT trong ví dụ biến đổi **payload**, không mặc định sao chép hoặc thay thế toàn bộ SOAP Envelope. SOAP version, header, attachment và Fault thuộc trách nhiệm của SOAP stack và hợp đồng tích hợp.
-- Nếu hợp đồng **response gửi lại đối tác** khác mô hình nội bộ, cần một mapping ở chiều ngược lại: đối tượng/result nội bộ → XML theo schema phản hồi ngoài. Không được trả ngẫu nhiên một XML namespace nội bộ cho client có WSDL riêng.
-- Khi cấu hình interceptor tùy biến để chuyển đổi trước endpoint, phải kiểm tra rõ thứ tự với **WS-Security, schema validation, endpoint mapping và fault handling**; interceptor không mặc nhiên an toàn hoặc đúng với mọi dạng ký SOAP.
+- Spring-WS `@PayloadRoot` typically routes on the **QName of the incoming client payload**. If the partner sends `OrderLookup`, the public endpoint must recognize that QName; do not assume an internal XSLT step automatically changes initial endpoint routing.
+- XSLT in this example transforms the **payload**, rather than copying or replacing the entire SOAP Envelope by default. SOAP version, headers, attachments, and Faults remain the responsibility of the SOAP stack and integration contract.
+- If the **response contract returned to the partner** differs from the internal model, you need a reverse mapping: internal object/result → XML matching the external response schema. Never return an internal XML namespace to a client expecting its own WSDL.
+- When configuring a custom interceptor to transform before the endpoint, carefully verify ordering with **WS-Security, schema validation, endpoint mapping, and fault handling**; an interceptor is not automatically safe or valid across all SOAP signing schemes.
 
-### Cách nhìn theo contract-first
+### The Contract-First Perspective
 
-Giả sử XSD đích khai báo:
+Suppose the target XSD declares:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -272,13 +272,13 @@ Giả sử XSD đích khai báo:
 </xs:schema>
 ~~~
 
-XSD này quy định rõ phần tử gốc, namespace, hai trường con, thứ tự của chúng và kiểu dữ liệu. **Stylesheet phải sinh payload thỏa hợp đồng**, chứ không phải sửa XSD cho vừa với kết quả của stylesheet. Nếu dùng WSDL ở cổng SOAP, cần xác định rõ XSD nào thuộc giao diện **đối tác nhìn thấy** và XSD nào thuộc phần **thích ứng nội bộ**.
+This XSD specifies the root element, namespace, two child fields, their order, and data types. **The stylesheet must produce a contract-compliant payload**, rather than altering the XSD to fit whatever the stylesheet happens to output. When publishing a WSDL at the SOAP gateway, clearly distinguish which XSD belongs to the **partner-facing interface** and which XSD belongs to **internal adaptation**.
 
-## 6. Thực thi XSLT trong Java với JAXP
+## 6. Executing XSLT in Java with JAXP
 
-Java cung cấp API chuẩn **JAXP** để tạo bộ xử lý XSLT qua `TransformerFactory`, biên dịch stylesheet thành `Templates` và chạy biến đổi qua `Transformer`. Với cấu hình JAXP thông thường trong JDK, nên chuẩn bị stylesheet tương thích **XSLT 1.0**; hỗ trợ XSLT 2.0/3.0 phụ thuộc vào processor khác, ví dụ Saxon, và phải được xác nhận rõ bằng dependency/configuration.
+Java provides the standard **JAXP** API for creating an XSLT processor via `TransformerFactory`, compiling a stylesheet into `Templates`, and running transformations via `Transformer`. With standard JDK JAXP implementations, write stylesheets compatible with **XSLT 1.0**; XSLT 2.0/3.0 support depends on an external processor such as Saxon and must be explicitly configured via dependencies.
 
-Đoạn code sau đọc XML từ đối tác, dùng stylesheet đã kiểm soát, rồi JAXB unmarshal kết quả sang lớp `LookupOrderRequest` **đã được sinh/ánh xạ theo XSD đích**:
+The following snippet parses partner XML, runs a controlled stylesheet, and uses JAXB to unmarshal the result into `LookupOrderRequest` **generated/mapped from the target XSD**:
 
 ~~~java
 import jakarta.xml.bind.JAXBContext;
@@ -297,7 +297,7 @@ import java.nio.file.Path;
 import org.w3c.dom.Document;
 
 public final class XmlContractAdapter {
-    // XSLT được lưu trong file đã được ứng dụng kiểm soát.
+    // XSLT is stored in an application-controlled file.
     public LookupOrderRequest adapt(Path stylesheet, InputStream sourceXml)
             throws Exception {
 
@@ -335,38 +335,38 @@ public final class XmlContractAdapter {
 }
 ~~~
 
-Ví dụ dùng `jakarta.xml.bind` theo các phiên bản Spring/Jakarta hiện đại. Nếu dự án cũ dùng `javax.xml.bind`, phải chọn API, runtime JAXB và mã được sinh cùng hệ phiên bản; **không trộn lẫn javax/jakarta JAXB**. `LookupOrderRequest` là tên lớp minh họa, chưa bao gồm mã sinh từ XSD và dependency cụ thể.
+This example uses `jakarta.xml.bind` per modern Spring/Jakarta versions. If a legacy project uses `javax.xml.bind`, ensure APIs, JAXB runtime, and generated classes share the same version family; **never mix javax/jakarta JAXB**. `LookupOrderRequest` is an illustrative class name, omitting XSD-generated code and project dependencies.
 
-Về cơ chế:
+How it works:
 
-1. XML nguồn được parse thành **DOM** với namespace và cấu hình parser hạn chế DOCTYPE.
-2. `TransformerFactory` tạo `Templates` từ stylesheet, với quyền truy cập tài nguyên ngoài bị hạn chế.
-3. Mỗi lần gọi, một `Transformer` xử lý `DOMSource` và tạo node XML đích qua `DOMResult`.
-4. `Unmarshaller` chuyển node XML đích thành POJO JAXB.
+1. Source XML is parsed into a **DOM** with namespace awareness and DOCTYPE restrictions.
+2. `TransformerFactory` compiles `Templates` from the stylesheet with external resource access restricted.
+3. On each call, a `Transformer` transforms the `DOMSource` into a target XML node tree via `DOMResult`.
+4. `Unmarshaller` binds the target XML node tree into a JAXB POJO.
 
-**Giới hạn của code mẫu:** Đây là minh họa cho ranh giới kỹ thuật, không phải một HTTP/SOAP endpoint hoàn chỉnh. Chưa có schema validation, giới hạn kích thước input, thời gian xử lý, chính sách lỗi, cache `Templates`/`JAXBContext` hay xử lý stream lifecycle bên ngoài; các phần đó cần thêm trước khi chạy production. Nếu XML parser hoặc XSLT provider không hỗ trợ cài đặt bảo mật yêu cầu, nên **báo lỗi cấu hình và không tiếp tục bằng chế độ kém an toàn**.
+**Sample code limitations:** This illustrates the technical boundary, not a production-ready HTTP/SOAP endpoint. It omits schema validation, input size limits, timeouts, error policies, `Templates`/`JAXBContext` caching, and external stream lifecycle management; add those before going to production. If an XML parser or XSLT provider does not support required security settings, **fail with a configuration error instead of falling back to an insecure mode**.
 
-### Cải thiện cho ứng dụng tải cao
+### Improvements for High-Throughput Applications
 
-- **Biên dịch stylesheet một lần** thành `Templates` khi khởi tạo ứng dụng hoặc khi triển khai phiên bản mapping mới. `Templates` có thể dùng lại đồng thời theo hợp đồng JAXP.
-- Tạo **`Transformer` mới cho từng lần biến đổi**; đối tượng này không nên chia sẻ giữa các request đồng thời.
-- Cache `JAXBContext` nếu phù hợp; tạo `Unmarshaller`/`Marshaller` riêng mỗi lần dùng hoặc quản lý vòng đời an toàn vì các đối tượng này không mặc định thread-safe.
-- Với payload lớn, cân nhắc parser/processor hỗ trợ xử lý dòng; `DOMSource` và `DOMResult` dựng cây trong bộ nhớ nên chi phí tăng theo kích thước tài liệu. Không giả định mọi stylesheet XSLT có thể stream.
+- **Compile the stylesheet once** into `Templates` at application startup or when deploying a new mapping version. `Templates` is thread-safe for concurrent reuse under the JAXP contract.
+- Create a **new `Transformer` per transformation**; it must not be shared across concurrent requests.
+- Cache `JAXBContext` where appropriate; create a fresh `Unmarshaller`/`Marshaller` per use or manage lifecycles safely since they are not thread-safe by default.
+- For large payloads, consider streaming-capable processors; `DOMSource` and `DOMResult` build trees in memory, so cost scales with document size. Do not assume every XSLT stylesheet is streamable.
 
-## 7. Thẩm định hợp đồng trước và sau khi biến đổi
+## 7. Validating the Contract Before and After Transformation
 
-Một request có thể **hợp lệ với XSD của đối tác** nhưng không hợp lệ với **XSD nội bộ** sau khi chuyển đổi. Hai kiểm tra giải quyết hai câu hỏi khác nhau:
+A request can be **valid against the partner's XSD** yet invalid against the **internal XSD** after transformation. Both checks answer different questions:
 
 ~~~text
-XML đối tác
-  → validate theo XSD đối tác (nếu áp dụng)
+Partner XML
+  → validate against partner XSD (if applicable)
   → XSLT
-  → validate theo XSD đích
+  → validate against target XSD
   → JAXB
-  → nghiệp vụ
+  → business logic
 ~~~
 
-Ví dụ, XSLT sinh ra:
+For example, suppose XSLT emits:
 
 ~~~xml
 <c:LookupOrderRequest xmlns:c="urn:internal:orders:v1">
@@ -375,98 +375,98 @@ Ví dụ, XSLT sinh ra:
 </c:LookupOrderRequest>
 ~~~
 
-Kết quả vẫn là XML well-formed, nhưng **không hợp lệ với XSD ví dụ** vì thứ tự `orderId` và `sourceChannel` bị đảo trong `xs:sequence`. JAXB có thể đọc được một số dữ liệu thiếu/sai thứ tự tùy binding và cách gọi, nên **unmarshal thành công không thể thay thế schema validation**.
+The output is still well-formed XML, yet **invalid against the sample XSD** because `orderId` and `sourceChannel` are swapped in `xs:sequence`. JAXB can sometimes still read missing or out-of-order elements depending on bindings and call patterns, so **successful unmarshalling cannot replace schema validation**.
 
-Trong Java, có thể tạo `Schema` bằng `SchemaFactory` rồi gọi `schema.newValidator().validate(source)` trên **DOMSource đầu ra** trước khi chuyển sang JAXB. Khi nạp XSD, cũng phải chặn truy cập DTD/schema ngoài không được tin cậy, kiểm soát cơ chế resolve các `xs:include`/`xs:import` nếu schema thực sự cần chúng và không lấy schema tùy ý từ request.
+In Java, you can build a `Schema` with `SchemaFactory` and invoke `schema.newValidator().validate(source)` on the **output `DOMSource`** before passing it to JAXB. When loading XSDs, also block untrusted external DTD/schema access, control resolution of `xs:include`/`xs:import` if the schema legitimately needs them, and never load arbitrary schemas from a request.
 
-Những điểm cần kiểm tra:
+Checklist of items to validate:
 
-| Điều kiện | Ví dụ lỗi | Hậu quả |
+| Condition | Example Error | Consequence |
 | --- | --- | --- |
-| Namespace URI / local name | Đầu ra dùng `urn:internal:orders:v2` thay `v1` | Không khớp phần tử gốc hoặc endpoint |
-| Thứ tự / số lần xuất hiện | Sinh hai `orderId` khi XSD chỉ cho một | Sai `maxOccurs` |
-| Dữ liệu bắt buộc | Bỏ `sourceChannel` | Sai `minOccurs` |
-| Kiểu và định dạng | Gửi chữ vào phần tử `xs:decimal` | Lỗi validation/unmarshal |
-| Giá trị rỗng so với không có node | `<amount/>` thay phần tử `amount` vắng mặt | Có thể thay đổi ngữ nghĩa của trường optional |
-| Namespace của attribute | Tạo attribute có/không có namespace khác XSD | Sai hợp đồng |
-| Ngày, timezone, tiền tệ | Đổi chuỗi nhưng không chuẩn hóa quy tắc | Có thể hợp schema nhưng sai nghiệp vụ |
+| Namespace URI / local name | Output uses `urn:internal:orders:v2` instead of `v1` | Does not match root element or endpoint |
+| Order / occurrence count | Emits two `orderId` elements when XSD allows one | `maxOccurs` violation |
+| Required data | Omits `sourceChannel` | `minOccurs` violation |
+| Types and formats | Sends text into an `xs:decimal` element | Validation/unmarshalling failure |
+| Empty value vs. absent node | `<amount/>` instead of omitting `amount` | May alter semantics of optional fields |
+| Attribute namespaces | Emits attributes with/without namespace differing from XSD | Contract violation |
+| Dates, timezones, currencies | Reformats string without standardizing rules | May pass schema yet fail business rules |
 
-Khi giữ được cả **mẫu XML nguồn, stylesheet và mẫu XML đích**, lỗi mapping thường dễ truy tìm hơn so với chỉ ghi log stack trace từ JAXB.
+Keeping **sample source XML, the stylesheet, and expected target XML** together makes mapping bugs far easier to trace than reading JAXB stack traces alone.
 
-## 8. Bảo mật XML, XSLT và WS-Security
+## 8. XML Security, XSLT, and WS-Security
 
-Các phép biến đổi XML xử lý dữ liệu đầu vào có thể do bên ngoài gửi, vì vậy phải coi payload là **không đáng tin cậy**. Một số nguồn rủi ro:
+XML transformations process externally supplied inputs, so payloads must be treated as **untrusted**. Key risk sources:
 
-**XXE và thực thể XML:** Parser cho phép DTD và entity ngoài có thể đọc tệp hoặc gửi yêu cầu mạng ngoài dự kiến. Cấu hình parser an toàn trước khi đưa XML vào transformer; không chỉ dựa vào cài đặt của `TransformerFactory`.
+**XXE and XML entities:** Parsers allowing DTDs and external entities can read local files or make unintended network requests. Configure the parser safely before passing XML into a transformer; do not rely solely on `TransformerFactory` settings.
 
-**Truy cập tài nguyên của XSLT:** Các cú pháp như `xsl:include`, `xsl:import` hoặc hàm `document()` có thể tham chiếu tài nguyên bên ngoài. Giới hạn `ACCESS_EXTERNAL_STYLESHEET` và `ACCESS_EXTERNAL_DTD` khi provider hỗ trợ; nếu dự án thật sự cần import, dùng stylesheet tin cậy và resolver kiểm soát đích truy cập. Một số bộ xử lý còn cho phép **extension functions** hoặc gọi mã mở rộng; cần tắt hoặc giới hạn tùy provider.
+**XSLT resource access:** Constructs like `xsl:include`, `xsl:import`, or `document()` can reference external resources. Restrict `ACCESS_EXTERNAL_STYLESHEET` and `ACCESS_EXTERNAL_DTD` where supported by the provider; if a project truly needs imports, use trusted stylesheets and a resolver restricting target access. Some processors also enable **extension functions** or external code execution; disable or restrict them per provider.
 
-**Từ chối dịch vụ:** Tài liệu XML rất lớn, lồng node quá sâu hoặc stylesheet có thuật toán tốn tài nguyên có thể làm cạn bộ nhớ/CPU. Giới hạn kích thước payload, thời gian xử lý, độ sâu/độ phức tạp thích hợp và theo dõi chi phí thực tế. `FEATURE_SECURE_PROCESSING` hỗ trợ giới hạn ở một số processor nhưng **không phải cơ chế bảo vệ toàn diện**.
+**Denial of service:** Huge XML documents, deeply nested nodes, or computationally expensive stylesheets can exhaust memory or CPU. Enforce payload size limits, timeouts, depth/complexity caps, and monitor actual resource usage. `FEATURE_SECURE_PROCESSING` helps bound certain processors, yet **it is not a complete defense on its own**.
 
-**Stylesheet không được kiểm soát:** Không chấp nhận stylesheet do client upload rồi thực thi tùy ý. Stylesheet là logic thực thi trong XML processor và phải được quản lý cùng mã nguồn, review và versioning.
+**Untrusted stylesheets:** Never accept user-uploaded stylesheets and execute them arbitrarily. Stylesheets are executable logic inside the XML processor and must be managed alongside source code, code-reviewed, and versioned.
 
-### Ranh giới cực kỳ quan trọng với chữ ký SOAP
+### Crucial Boundary with SOAP Signatures
 
-Một chữ ký số WS-Security có thể bảo vệ chính phần SOAP Body. Nếu **sửa XML của phần đã ký sau khi chữ ký được tính**, chữ ký có thể không còn hợp lệ. Dù nhìn thấy dữ liệu tương đương, phép biến đổi cấu trúc, namespace hoặc canonicalized content có thể thay đổi giá trị chữ ký.
+A WS-Security digital signature may protect the SOAP Body itself. If you **modify the XML of a signed section after the signature was computed**, the signature can become invalid. Even if data looks equivalent to a human, changing structure, namespaces, or canonicalized content changes the signature digest.
 
-Vì vậy:
+Therefore:
 
-1. Đối với thông điệp **đi vào**, xác minh chữ ký, token, timestamp và chính sách WS-Security theo yêu cầu trước khi tin tưởng nội dung; xử lý payload adaptation ở ranh giới được thiết kế rõ ràng.
-2. Với thông điệp **đi ra**, hoàn thiện payload cần gửi rồi áp dụng bước ký/bảo mật cho Envelope cuối cùng theo thứ tự thích hợp.
-3. Không dùng XSLT như một cách tùy tiện sửa `wsse:Security`, signature, certificate hoặc SOAP Header. Những phần này cần SOAP/WS-Security stack chuyên dụng, chẳng hạn interceptor dựa trên WSS4J trong Spring-WS.
+1. For **incoming** messages, verify signatures, tokens, timestamps, and required WS-Security policies before trusting content; run payload adaptation at an explicitly designed boundary.
+2. For **outgoing** messages, finalize the outgoing payload first, then apply signing/security steps to the final Envelope in the proper order.
+3. Never use XSLT to arbitrarily alter `wsse:Security`, signatures, certificates, or SOAP Headers. Those belong to a dedicated SOAP/WS-Security stack, such as WSS4J-based interceptors in Spring-WS.
 
-**TLS/mTLS và WS-Security khác phạm vi**: TLS bảo vệ kênh kết nối, còn chữ ký/mã hóa SOAP có thể bảo vệ nội dung thông điệp qua các bước trung gian theo chính sách tích hợp. XSLT không tự tạo cơ chế xác thực hay chứng thực dữ liệu.
+**TLS/mTLS and WS-Security have different scopes**: TLS protects the transport connection, whereas SOAP signatures/encryption protect message content across intermediaries according to integration policy. XSLT itself provides neither authentication nor data integrity verification.
 
-### Lỗi transform nên thành lỗi giao tiếp có kiểm soát
+### Transform Errors Should Become Controlled Communication Errors
 
-Không để thông điệp lỗi parser hoặc đường dẫn tệp stylesheet nội bộ xuất thẳng về SOAP client. Phân loại:
+Never leak raw parser error messages or internal stylesheet file paths directly back to a SOAP client. Classify failures:
 
-- Input XML không well-formed, sai XSD hoặc thiếu trường bắt buộc: **lỗi dữ liệu yêu cầu**, thường phù hợp nhóm lỗi phía client của SOAP contract.
-- Lỗi do stylesheet bị hỏng, triển khai sai phiên bản hoặc cấu hình bảo mật không hoạt động: **lỗi hệ thống**, cần log nội bộ và theo dõi.
-- Xác minh chữ ký/chứng chỉ thất bại: **lỗi bảo mật**, xử lý theo chính sách WS-Security của dịch vụ, không cố biến đổi dữ liệu để vượt qua kiểm tra.
+- Non-well-formed input XML, XSD mismatch, or missing required fields: **request data error**, typically fitting the client-fault category of the SOAP contract.
+- Broken stylesheet, wrong deployed version, or non-working security configuration: **system error**, requiring internal logging and alerting.
+- Signature/certificate verification failure: **security error**, handled according to the service's WS-Security policy—never transform data to bypass verification.
 
-Trong Spring-WS, nên ánh xạ lỗi theo cách sinh **SOAP Fault phù hợp phiên bản SOAP và hợp đồng**, thay vì chỉ trả exception Java hoặc một JSON body không thuộc giao thức SOAP.
+In Spring-WS, map errors to generate a **SOAP Fault matching the SOAP version and contract**, rather than returning a raw Java exception or a non-SOAP JSON body.
 
-## 9. XSLT 1.0, 2.0 và 3.0: khả năng phụ thuộc processor
+## 9. XSLT 1.0, 2.0, and 3.0: Processor Dependencies
 
-Phiên bản stylesheet và bộ xử lý phải tương thích:
+The stylesheet version and processor must be compatible:
 
-| Phiên bản | Ví dụ khả năng | Lưu ý trong Java |
+| Version | Example Capabilities | Java Notes |
 | --- | --- | --- |
-| **XSLT 1.0** | Template, XPath 1.0, `for-each`, `choose`, `value-of`, `copy-of` | Thường là mức hỗ trợ mặc định có thể dựa vào với processor JDK thông dụng |
-| **XSLT 2.0** | Hỗ trợ kiểu dữ liệu tốt hơn, grouping, hàm và biểu thức phong phú hơn | Cần processor hỗ trợ riêng; không mặc định có trên JDK |
-| **XSLT 3.0** | Package, chức năng nâng cao, hỗ trợ stream trong điều kiện được processor cho phép | Cần processor tương ứng; tính năng và giấy phép có thể phụ thuộc edition |
+| **XSLT 1.0** | Templates, XPath 1.0, `for-each`, `choose`, `value-of`, `copy-of` | Generally the default baseline supported by standard JDK processors |
+| **XSLT 2.0** | Stronger typing, grouping, richer functions and expressions | Requires a dedicated processor; not built into the JDK by default |
+| **XSLT 3.0** | Packages, advanced features, streaming when supported by processor | Requires a compatible processor; features and licensing may depend on edition |
 
-Để giữ ví dụ chạy được ở môi trường Java thông thường, các stylesheet trong bài sử dụng cú pháp **1.0**. Nếu hợp đồng phức tạp đến mức cần grouping hoặc function hiện đại, hãy chọn processor và version trong dependency một cách có chủ đích; không đổi `version="3.0"` rồi kỳ vọng JAXP mặc định hỗ trợ.
+To keep examples runnable in standard Java environments, stylesheets in this lesson use **1.0** syntax. If a contract is complex enough to require modern grouping or functions, deliberately choose the processor and version in your dependencies; do not simply change `version="3.0"` and expect default JAXP to support it.
 
-Trong dự án thực tế, nên kiểm thử stylesheet với **đúng processor và phiên bản dùng khi deploy**, vì các chi tiết liên quan đến định dạng số, timezone, extension function, sắp thứ tự, serialization hoặc xử lý lỗi có thể khác nhau giữa implementation.
+In real projects, test stylesheets with the **exact processor and version used in deployment**, because details around number formatting, timezones, extension functions, sorting, serialization, or error handling can vary across implementations.
 
-## 10. Kiểm thử biến đổi như một hợp đồng
+## 10. Testing Transformations as a Contract
 
-Kiểm thử XSLT chỉ bằng cách xem “transform không ném exception” là chưa đủ. Nên xây dựng bộ mẫu gồm **XML nguồn + XML đích mong đợi + XSD đích**, đồng thời kiểm tra các tình huống lỗi và bảo mật.
+Testing XSLT merely by checking "the transform threw no exception" is insufficient. Maintain a fixture suite with **source XML + expected target XML + target XSD**, plus error and security cases.
 
-| Nhóm kiểm thử | Tình huống | Điều cần xác nhận |
+| Test Category | Scenario | What to Verify |
 | --- | --- | --- |
-| Happy path | OrderLookup hợp lệ có ID và channel | XML đích đúng QName và giá trị |
-| Namespace | Nguồn đổi prefix `p` thành `q` nhưng URI giữ nguyên | Mapping vẫn hoạt động |
-| Sai namespace | URI nguồn bị thay đổi | Từ chối hoặc phát hiện sai schema, không âm thầm trả response rỗng |
-| Danh sách | 0, 1, nhiều `Line` | Số lượng, thứ tự và phần tử optional đúng XSD |
-| Trường trống | Thiếu ID hoặc ID chỉ có khoảng trắng | Validation/logic nghiệp vụ xác định rõ kết quả |
-| XML đặc biệt | `&amp;`, `&lt;`, Unicode tiếng Việt | Không mất hoặc làm hỏng ký tự |
-| Kiểu dữ liệu | Thời gian có timezone, decimal, null | Đúng định dạng XSD và quy tắc domain |
-| Tấn công XML | DOCTYPE, entity ngoài, import stylesheet ngoài | Parser/transformer từ chối theo cấu hình |
-| SOAP thực tế | SOAP 1.1/1.2, Fault, Header, WS-Security | Không phá hợp đồng và bảo mật thông điệp |
-| Tải cao | Payload lớn, nhiều request đồng thời | Không chia sẻ `Transformer` sai cách, không cạn bộ nhớ |
+| Happy path | Valid `OrderLookup` with ID and channel | Target XML has expected QNames and values |
+| Namespaces | Source changes prefix `p` to `q` while keeping URI | Mapping still succeeds |
+| Wrong namespace | Source URI is altered | Rejected or flagged as schema mismatch, never silently returning empty response |
+| Lists | 0, 1, many `Line` elements | Counts, order, and optional elements match XSD |
+| Blank fields | Missing ID or whitespace-only ID | Validation/business logic produces clear outcome |
+| Special XML | `&amp;`, `&lt;`, Vietnamese Unicode | Characters preserved without corruption |
+| Data types | Timestamps with timezones, decimals, null | Matches XSD formatting and domain rules |
+| XML attacks | DOCTYPE, external entities, external stylesheet imports | Parser/transformer rejects per configuration |
+| Real SOAP | SOAP 1.1/1.2, Faults, Headers, WS-Security | Contract and message security preserved |
+| High load | Large payloads, concurrent requests | No unsafe `Transformer` sharing, no memory exhaustion |
 
-Một cách kiểm tra XML đích có ý nghĩa hơn so sánh string:
+A more meaningful way to assert target XML than string comparison:
 
-1. Parse XML đầu ra bằng parser có hỗ trợ namespace và cấu hình an toàn.
-2. Kiểm tra QName của root và các node bằng XPath có khai báo prefix.
-3. Validate theo XSD đích.
-4. JAXB unmarshal để xác nhận lớp Java nhận được đủ dữ liệu.
-5. Nếu dùng ở Spring-WS, kiểm tra request/response SOAP bằng `MockWebServiceClient` và kiểm tra SOAP client bằng `MockWebServiceServer` khi thích hợp.
+1. Parse output XML with a namespace-aware, securely configured parser.
+2. Assert QNames of the root and target nodes via namespace-aware XPath.
+3. Validate against the target XSD.
+4. Run JAXB unmarshalling to confirm Java classes receive complete data.
+5. In Spring-WS, test SOAP requests/responses with `MockWebServiceClient` and SOAP clients with `MockWebServiceServer` where appropriate.
 
-Ví dụ assertion ở mức ý tưởng:
+Conceptual assertion example:
 
 ~~~text
 Given:
@@ -474,49 +474,49 @@ Given:
   ExternalId = " A-0042 ", ChannelCode = "WEB"
 
 When:
-  áp dụng stylesheet phiên bản đã triển khai
+  applying the deployed stylesheet version
 
 Then:
   root QName = {urn:internal:orders:v1}LookupOrderRequest
   /c:LookupOrderRequest/c:orderId = "A-0042"
   /c:LookupOrderRequest/c:sourceChannel = "WEB"
-  validate XSD đích = PASS
+  target XSD validation = PASS
   JAXB unmarshal = PASS
 ~~~
 
-Nếu so sánh hai bản XML, nên cân nhắc so sánh theo cây hoặc canonicalization phù hợp thay vì so byte-by-byte; khác biệt prefix hoặc cách thụt dòng thường không làm đổi nghĩa của XML. Riêng các test về chữ ký số và tính tương thích phải dùng quy tắc canonicalization và chính sách chữ ký thực tế, không tự đơn giản hóa thành so sánh chuỗi.
+When comparing two XML documents, prefer tree-based comparison or appropriate canonicalization over byte-by-byte comparison; differences in prefixes or indentation generally do not change XML meaning. Specifically for digital signature and interoperability tests, follow actual canonicalization rules and signature policies rather than simplifying to plain string comparisons.
 
-## 11. Khi nào dùng XSLT và khi nào dùng ánh xạ đối tượng?
+## 11. When to Use XSLT vs. Object Mapping
 
-Một quy tắc thực hành hữu ích:
+A practical rule of thumb:
 
-| Bối cảnh | Giải pháp gợi ý | Lý do |
+| Context | Suggested Approach | Rationale |
 | --- | --- | --- |
-| Client và server cùng XSD, chỉ cần đối tượng Java | **JAXB** | Giữ cấu trúc theo hợp đồng, không cần lớp biến đổi bổ sung |
-| Hai XSD khác nhau chủ yếu ở tên, namespace, tổ chức node | **XSLT → JAXB** | Tập trung logic thay đổi cấu trúc ở một nơi |
-| Phải tra cứu database, áp dụng nhiều rule domain, tính tiền | **JAXB → Java mapper/service → JAXB** | Business logic cần typed Java, transaction và test nghiệp vụ |
-| Chỉ cần chọn một vài field từ XML không phức tạp | **XPath hoặc JAXB** tùy tình huống | Có thể không cần stylesheet |
-| Cần ký SOAP Body, kiểm tra UsernameToken, chứng chỉ | **WS-Security stack của Spring-WS** | Đây là chức năng bảo mật protocol |
-| Có dịch vụ REST/JSON cần trao đổi với SOAP | **Adapter ở tầng giao tiếp + mapper** | XML/JSON serialization, transport và contract cần xử lý rõ ràng |
+| Client and server share XSD, just need Java objects | **JAXB** | Keeps structure faithful to contract without extra transformation layers |
+| Two XSDs differ mainly in names, namespaces, or node layout | **XSLT → JAXB** | Centralizes structural adaptation in one place |
+| Must query databases, apply domain rules, compute amounts | **JAXB → Java mapper/service → JAXB** | Business logic needs typed Java, transactions, and domain tests |
+| Only extracting a few fields from simple XML | **XPath or JAXB** depending on case | A stylesheet may be unnecessary |
+| Must sign SOAP Body, verify UsernameTokens, certificates | **Spring-WS WS-Security stack** | Protocol security responsibility |
+| REST/JSON service exchanging data with SOAP | **Gateway adapter + mapper** | XML/JSON serialization, transport, and contracts need explicit handling |
 
-### Mẫu kiến trúc rõ trách nhiệm
+### Clear Separation-of-Concerns Architecture
 
 ~~~mermaid
 flowchart TB
-    P["Đối tác SOAP<br/>WSDL/XSD bên ngoài"] --> E["Spring-WS endpoint<br/>định tuyến và WS-Security"]
-    E --> X["XML adapter<br/>XSLT nếu cần"]
-    X --> V["Validate XSD đích"]
+    P["SOAP Partner<br/>external WSDL/XSD"] --> E["Spring-WS endpoint<br/>routing and WS-Security"]
+    E --> X["XML adapter<br/>XSLT if needed"]
+    X --> V["Target XSD validation"]
     V --> B["JAXB binding"]
     B --> S["Application / Domain service"]
-    S --> R["Mapper phản hồi"]
+    S --> R["Response mapper"]
     R --> E
 ~~~
 
-Mỗi lớp có một tiêu chí đúng riêng: **Spring-WS** tuân thủ giao thức SOAP, **XSLT** tuân thủ mapping cấu trúc, **XSD** quy định dữ liệu hợp lệ, **JAXB** tuân thủ XML binding, còn **service** thực thi nghiệp vụ. Việc phân lớp giúp đối tác thay đổi tên field hoặc namespace mà không bắt buộc sửa thuật toán nghiệp vụ.
+Each layer has its own correctness criterion: **Spring-WS** handles SOAP protocol compliance, **XSLT** handles structural mapping, **XSD** defines valid data, **JAXB** handles XML binding, and the **service** executes business rules. Layering allows partners to rename fields or namespaces without forcing rewrites of core business algorithms.
 
-## 12. Bài thực hành tự kiểm tra
+## 12. Self-Check Exercise
 
-Giả sử đối tác đổi payload sang:
+Suppose the partner changes the payload to:
 
 ~~~xml
 <q:OrderLookup xmlns:q="urn:partner:orders:v1">
@@ -525,12 +525,12 @@ Giả sử đối tác đổi payload sang:
 </q:OrderLookup>
 ~~~
 
-Hãy thử:
+Try the following:
 
-1. Dùng lại stylesheet ở phần 2. Giải thích vì sao đổi prefix từ `p` sang `q` không làm mất khả năng match.
-2. Kiểm tra đầu ra đúng `urn:internal:orders:v1` và thứ tự `orderId` trước `sourceChannel`.
-3. Bỏ `ChannelCode` khỏi input rồi quan sát output; so sánh với XSD đích. Tìm hiểu vì sao **XSLT chạy xong** vẫn chưa có nghĩa là yêu cầu hợp lệ về nghiệp vụ.
-4. Thử một đầu vào dùng namespace `urn:partner:orders:v2`; xác định cách ứng dụng nên báo lỗi thay vì âm thầm diễn giải sai hợp đồng.
-5. Giải thích lý do một thao tác ký SOAP Body cần được đặt đúng thời điểm so với phép biến đổi XSLT.
+1. Reuse the stylesheet from Section 2. Explain why changing prefix `p` to `q` does not break template matching.
+2. Verify the output uses `urn:internal:orders:v1` and places `orderId` before `sourceChannel`.
+3. Remove `ChannelCode` from the input and inspect the output; compare against the target XSD. Explain why **XSLT finishing** does not mean the request is business-valid.
+4. Test an input using namespace `urn:partner:orders:v2`; determine how the application should report an error instead of silently misinterpreting the contract.
+5. Explain why signing a SOAP Body must be sequenced properly relative to an XSLT transformation.
 
-**Điểm cốt lõi:** XSLT dùng để thay đổi **hình dạng của XML**; JAXB dùng để chuyển đổi **XML với đối tượng Java**; XSD/WSDL là **hợp đồng tích hợp** cần bảo vệ; Spring-WS quản lý **giao thức SOAP**; còn các quy tắc nghiệp vụ và WS-Security phải ở đúng tầng chuyên trách. Phân định được các ranh giới này giúp hệ thống contract-first tích hợp ổn định, kiểm thử được và dễ thay đổi khi hợp đồng XML của đối tác tiến hóa.
+**Core takeaway:** XSLT changes the **shape of XML**; JAXB converts between **XML and Java objects**; XSD/WSDL is the **integration contract** to enforce; Spring-WS manages the **SOAP protocol**; and business rules along with WS-Security belong in their dedicated layers. Keeping these boundaries clear helps contract-first integrations stay reliable, testable, and adaptable as partner XML contracts evolve.

@@ -1,181 +1,182 @@
-# Đánh giá chạy lại, hủy task và tài nguyên ngoài đã được tạo
+# Evaluating Retries, Task Cancellation, and Already-Created External Resources
 
-> **Chương: Quy trình Scaffolder.** Trong **DEVOPS_BACKSTAGE**, một Software Template có thể tạo repository, cấp project trên cloud, triển khai workload hoặc đăng ký entity vào Catalog. Khi task thất bại, bị hủy hoặc cần chạy lại, trạng thái task và trạng thái hệ thống bên ngoài có thể khác nhau. Bài này hướng dẫn đọc trạng thái, chọn đúng cách retry, thiết kế hủy có kiểm soát và thu hồi tài nguyên do task tạo ra mà không xóa nhầm tài nguyên đã tồn tại hoặc đang được dùng chung.
+> **Chapter: Scaffolder Workflows.** In **DEVOPS_BACKSTAGE**, a Software Template can create repositories, provision cloud projects, deploy workloads, or register entities in the Catalog. When a task fails, is cancelled, or needs to be re-run, the task state and external system state can diverge. This lesson explains how to inspect state, choose the right retry method, design controlled cancellation, and reclaim resources created by a task without accidentally deleting pre-existing or shared resources.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt Retry, Start Over, Cancel và Task Recovery.
-2. Đánh giá task state, step logs, outputs và tài nguyên thực tế trước khi chạy lại.
-3. Giải thích vì sao hủy Scaffolder task không tự động rollback repository, cloud resource hoặc deployment.
-4. Dùng status check functions để cleanup sau lỗi và ghi audit.
-5. Viết custom action có hỗ trợ AbortSignal để phản hồi yêu cầu hủy.
-6. Thiết kế idempotency key, ownership marker và checkpoint để tránh tạo trùng tài nguyên.
-7. Cấu hình task recovery và workspace persistence theo phiên bản Backstage.
-8. Phân quyền đọc, hủy và retry task; kiểm tra task ownership.
-9. Theo dõi audit event và xử lý trường hợp cleanup thất bại.
-10. Xây dựng reconciliation để tìm và xử lý tài nguyên mồ côi.
+1. Distinguish Retry, Start Over, Cancel, and Task Recovery.
+2. Evaluate task state, step logs, outputs, and actual resources before re-running.
+3. Explain why cancelling a Scaffolder task does not automatically roll back repositories, cloud resources, or deployments.
+4. Use status-check functions to perform post-failure cleanup and record audits.
+5. Write custom actions that support `AbortSignal` to respond to cancellation requests.
+6. Design idempotency keys, ownership markers, and checkpoints to prevent duplicate resource creation.
+7. Configure task recovery and workspace persistence per Backstage version.
+8. Enforce permissions for reading, cancelling, and retrying tasks; verify task ownership.
+9. Track audit events and handle cleanup failures.
+10. Build reconciliation to locate and handle orphaned resources.
 
-## 2. Vì sao trạng thái task không đồng nghĩa trạng thái tài nguyên?
+## 2. Why Does Task State Not Equal Resource State?
 
-Scaffolder điều phối một chuỗi action. Mỗi action có thể gọi hệ thống khác qua API, SCM integration, cloud SDK hoặc Kubernetes client. Task status phản ánh tiến trình thực thi của Scaffolder; nó không phải giao dịch phân tán bao trùm mọi hệ thống ngoài.
+Scaffolder orchestrates a sequence of actions. Each action may invoke external systems via APIs, SCM integrations, cloud SDKs, or Kubernetes clients. Task status reflects Scaffolder's execution progress; it is not a distributed transaction spanning every external system.
 
-Ví dụ workflow:
+Example workflow:
 
-1. Tạo repository GitHub.
-2. Tạo project trên cloud.
-3. Deploy workload lên Kubernetes.
-4. Đăng ký Component vào Catalog.
+1. Create a GitHub repository.
+2. Create a cloud project.
+3. Deploy a workload to Kubernetes.
+4. Register the Component in the Catalog.
 
-Nếu bước 3 thất bại, task có thể ở trạng thái failed, trong khi repository và cloud project đã tồn tại. Nếu người dùng hủy trong lúc bước 2 đang gọi API, cloud có thể đã tạo project nhưng response chưa về tới action. Scaffolder không thể tự suy ra và xóa an toàn tài nguyên đó.
+If step 3 fails, the task may enter the `failed` state while the repository and cloud project already exist. If the user cancels while step 2 is calling an API, the cloud may have already created the project before the response reaches the action. Scaffolder cannot infer and safely delete that resource on its own.
 
-### 2.1 Phân biệt các khái niệm
+### 2.1 Distinguishing the Concepts
 
-| Khái niệm | Ý nghĩa | Điều nó không đảm bảo |
+| Concept | Meaning | What It Does Not Guarantee |
 |---|---|---|
-| Task failure | Một step lỗi và task kết thúc thất bại | Không có nghĩa mọi side effect đã được hoàn tác |
-| Task cancellation | Gửi tín hiệu yêu cầu task dừng | Không đảm bảo hệ thống ngoài đã hủy thao tác đang chạy |
-| Retry | Yêu cầu thực thi lại task thất bại theo task broker | Không đảm bảo action tạo tài nguyên an toàn khi chạy nhiều lần |
-| Start Over | Tạo execution mới với input được điền sẵn từ lần trước | Không tự xóa tài nguyên của task cũ |
-| Task recovery | Phục hồi task khi worker/backend restart hoặc crash | Không tự phát hiện mọi tài nguyên mồ côi bên ngoài |
-| Compensation / cleanup | Thực hiện thao tác bù trừ để thu hồi hoặc sửa side effect | Không phải rollback nguyên tử của tất cả hệ thống |
+| Task failure | A step errors and the task ends as failed | Does not mean all side effects were undone |
+| Task cancellation | Sends a signal asking the task to stop | Does not guarantee external systems cancelled in-flight operations |
+| Retry | Requests re-execution of a failed task via the task broker | Does not guarantee resource-creating actions are safe to run multiple times |
+| Start Over | Creates a new execution pre-filled with previous inputs | Does not automatically delete resources from the old task |
+| Task recovery | Recovers tasks when a worker/backend restarts or crashes | Does not automatically detect all external orphaned resources |
+| Compensation / cleanup | Executes compensating actions to reclaim or fix side effects | Not an atomic rollback across all systems |
 
-### 2.2 Mô hình task và tài nguyên
+### 2.2 Task and Resource Model
 
 ```mermaid
 flowchart TD
-  START["Tạo Scaffolder task"] --> REPO["Tạo repository"]
-  REPO --> CLOUD["Tạo cloud project"]
+  START["Create Scaffolder task"] --> REPO["Create repository"]
+  REPO --> CLOUD["Create cloud project"]
   CLOUD --> DEPLOY["Deploy workload"]
-  DEPLOY --> CATALOG["Đăng ký Catalog entity"]
-  DEPLOY -->|Lỗi| FAILED["Task failed"]
-  CLOUD -->|Người dùng hủy| CANCEL["Task cancellation"]
-  FAILED --> REVIEW["Đọc log, outputs và task state"]
+  DEPLOY --> CATALOG["Register Catalog entity"]
+  DEPLOY -->|Error| FAILED["Task failed"]
+  CLOUD -->|User cancels| CANCEL["Task cancellation"]
+  FAILED --> REVIEW["Read logs, outputs, and task state"]
   CANCEL --> REVIEW
-  REVIEW --> CHECK["Kiểm tra trạng thái SCM / Cloud / Kubernetes"]
-  CHECK --> DECIDE{"Chọn hướng xử lý"}
-  DECIDE -->|Có thể chạy lại an toàn| RETRY["Retry hoặc Start Over"]
-  DECIDE -->|Tài nguyên tạm cần thu hồi| CLEAN["Cleanup / compensation"]
-  DECIDE -->|Tài nguyên cần giữ| KEEP["Giữ lại và ghi nhận"]
-  CLEAN --> VERIFY["Xác minh cleanup"]
+  REVIEW --> CHECK["Inspect SCM / Cloud / Kubernetes state"]
+  CHECK --> DECIDE{"Choose action"}
+  DECIDE -->|Safe to re-run| RETRY["Retry or Start Over"]
+  DECIDE -->|Temporary resource to reclaim| CLEAN["Cleanup / compensation"]
+  DECIDE -->|Resource should be kept| KEEP["Keep and record"]
+  CLEAN --> VERIFY["Verify cleanup"]
   RETRY --> VERIFY
   KEEP --> VERIFY
 ```
 
-Trước khi bấm Retry hoặc Start Over, cần biết step nào đã hoàn tất, action nào có thể đã tạo side effect và tài nguyên nào thuộc lần chạy đó.
+Before clicking Retry or Start Over, you must know which steps completed, which actions may have caused side effects, and which resources belong to that execution.
 
-## 3. Phân biệt Cancel, Retry, Start Over và Task Recovery
+## 3. Distinguishing Cancel, Retry, Start Over, and Task Recovery
 
-### 3.1 Cancel — yêu cầu task đang chạy dừng lại
+### 3.1 Cancel — Asking a Running Task to Stop
 
-Khi người dùng bấm Cancel trong giao diện Scaffolder, frontend gửi yêu cầu hủy tới backend. Backend chuyển tín hiệu tới task broker. Tín hiệu abort được chuyển tới step đang thực thi nếu action hỗ trợ cancellation.
+When a user clicks Cancel in the Scaffolder UI, the frontend sends a cancel request to the backend. The backend forwards the signal to the task broker. An abort signal is passed to the currently executing step if the action supports cancellation.
 
-Theo tài liệu Backstage:
+According to Backstage documentation:
 
-- Các step tiếp theo sẽ không được chạy.
-- Step hiện tại chỉ bị hủy nếu action hỗ trợ xử lý tín hiệu hủy.
-- Action không hỗ trợ cancellation có thể tiếp tục tới khi hoàn tất hoặc timeout.
-- Việc hủy task không tự xóa repository, cloud resource, deployment hoặc entity đã được tạo ở các step trước.
+- Subsequent steps will not execute.
+- The current step is cancelled only if the action handles cancellation signals.
+- Actions without cancellation support may continue running until completion or timeout.
+- Cancelling a task does not automatically delete repositories, cloud resources, deployments, or entities created by earlier steps.
 
-Đóng tab trình duyệt hoặc mất kết nối xem log không phải quy trình cleanup. Muốn hủy, phải dùng thao tác Cancel/API và xác minh trạng thái task sau đó.
+Closing a browser tab or losing the log stream connection is not a cancellation/cleanup procedure. To cancel, use the Cancel action/API and verify task status afterward.
 
-### 3.2 Retry — chạy lại task thất bại
+### 3.2 Retry — Re-Running a Failed Task
 
-Scaffolder có API retry cho task đủ điều kiện, thường dùng khi task thất bại và nguyên nhân đã được khắc phục. Retry là thao tác trên task hiện có qua task broker; cần xem task state và quyền trước khi gọi.
+Scaffolder provides a retry API for eligible tasks, typically used when a task fails and the root cause has been fixed. Retry operates on the existing task through the task broker; check task state and permissions before calling it.
 
-Khi Task Recovery được bật, task có thể tiếp tục từ step chưa hoàn tất, còn các step hoàn thành và outputs đã lưu được khôi phục. Khi recovery tắt, hành vi cũ có thể chạy lại toàn bộ steps trong task retry. Vì vậy, action vẫn cần idempotent để an toàn khi bị thực thi lại.
+When Task Recovery is enabled, the task can resume from the incomplete step while completed steps and stored outputs are restored. When recovery is disabled, legacy behavior may re-run all steps in the retried task. Therefore, actions still need idempotency to be safe when re-executed.
 
-Retry không tự sửa lỗi. Trước khi retry, hãy xác minh nguyên nhân lỗi đã được khắc phục, tài nguyên do các step trước tạo ra đang ở trạng thái nào, action có thể nhận diện resource đã tồn tại không, credentials còn hợp lệ không và task có thuộc trạng thái cho phép retry của phiên bản đang dùng không.
+Retry does not fix errors by itself. Before retrying, confirm that the failure cause has been resolved, inspect the current state of resources created by earlier steps, verify actions can recognize already-existing resources, ensure credentials remain valid, and check whether the task is in a retryable state for your version.
 
-Task broker và phiên bản Scaffolder quyết định trạng thái nào đủ điều kiện retry. Hãy xác minh task đã kết thúc và đọc API contract của phiên bản đang dùng; không gửi retry khi task vẫn processing.
+The task broker and Scaffolder version dictate which states are eligible for retry. Confirm the task has reached a terminal state and review the API contract for your version; do not send a retry while the task is still `processing`.
 
-### 3.3 Start Over — tạo một task mới
+### 3.3 Start Over — Creating a New Task
 
-Trong Task List, tùy chọn Start Over tạo một execution mới từ template đã chạy trước đó và điền sẵn các tham số cũ. Người dùng có thể sửa input trước khi chạy.
+In the Task List, the Start Over option creates a new execution from the previously run template and pre-fills the prior parameters. Users can edit inputs before running.
 
-Start Over hữu ích khi muốn đổi repository name, owner, namespace hoặc cloud region; hoặc muốn chạy một execution mới có task ID mới. Nó không tiếp tục task cũ và cũng không dọn tài nguyên mà task cũ đã tạo. Nếu repository đã tồn tại từ lần chạy trước, lần mới có thể gặp lỗi tên trùng hoặc tạo ra tài nguyên khác.
+Start Over is helpful when you want to change the repository name, owner, namespace, or cloud region, or run a fresh execution with a new task ID. It does not resume the old task and does not clean up resources created by the old task. If a repository already exists from the previous run, the new run may hit a naming conflict or provision separate resources.
 
-### 3.4 Task Recovery — phục hồi sau crash/restart
+### 3.4 Task Recovery — Recovering After Crash/Restart
 
-Task Recovery hỗ trợ tự động phục hồi task ở trạng thái processing khi worker/backend restart hoặc crash và heartbeat đã cũ. Đây là cơ chế phục hồi vận hành, không phải nút Retry của người dùng và không phải rollback.
+Task Recovery automatically recovers `processing` tasks when a worker/backend restarts or crashes and the heartbeat becomes stale. This is an operational recovery mechanism, not a user-facing Retry button and not a rollback.
 
-Khi bật recovery, Backstage có thể đưa task processing có heartbeat stale về open, giữ task secrets tới khi task đạt trạng thái kết thúc, bỏ qua các step đã ghi nhận hoàn tất và khôi phục outputs của step. Một action có thể đã thực hiện side effect bên ngoài nhưng chưa được đánh dấu hoàn tất nếu worker dừng giữa lúc action thành công và lúc workspace/state được lưu. Vì vậy action cần idempotent.
+When recovery is enabled, Backstage can transition `processing` tasks with stale heartbeats back to `open`, preserve task secrets until the task reaches a terminal state, skip steps recorded as completed, and restore step outputs. An action may have executed an external side effect without being marked completed if the worker stopped between action success and workspace/state persistence. Hence actions must be idempotent.
 
-### 3.5 Bảng chọn thao tác
+### 3.5 Action Selection Table
 
-| Tình huống | Thao tác phù hợp | Kiểm tra trước |
+| Situation | Appropriate Action | Pre-Checks |
 |---|---|---|
-| Muốn dừng workflow đang chạy | Cancel | Step hiện tại có hỗ trợ abort không; side effect đã tạo |
-| Task failed do lỗi tạm thời | Retry | Task state, permissions, idempotency và outputs |
-| Muốn đổi input hoặc tạo execution độc lập | Start Over | Resource cũ có trùng tên hoặc còn tồn tại không |
-| Backend restart trong lúc task đang chạy | Task Recovery | Recovery config, workspace provider và idempotency |
-| Task kết thúc nhưng cloud resource còn sót | Cleanup / reconciliation | Ownership marker và chính sách thu hồi |
-| Không rõ API bên ngoài đã tạo resource chưa | Reconcile trước | Idempotency key, resource tag và provider state |
+| Want to stop a running workflow | Cancel | Does the current step support abort; check created side effects |
+| Task failed due to transient error | Retry | Task state, permissions, idempotency, and outputs |
+| Want to change inputs or create an independent execution | Start Over | Check if old resources conflict by name or still exist |
+| Backend restarted while task was running | Task Recovery | Recovery config, workspace provider, and idempotency |
+| Task ended but cloud resources remain | Cleanup / reconciliation | Ownership markers and reclamation policies |
+| Unclear whether external API created resource | Reconcile first | Idempotency keys, resource tags, and provider state |
 
-## 4. Đánh giá task trước khi chạy lại
+## 4. Evaluating a Task Before Re-Running
 
-Không nên chạy lại chỉ dựa vào dòng thông báo Task failed. Cần xem lịch sử step và trạng thái tài nguyên trong hệ thống đích.
+Do not re-run based solely on a "Task failed" message. Inspect step history and resource states in target systems.
 
-### 4.1 Đọc task và step logs
+### 4.1 Reading Task and Step Logs
 
-Trong trang Create, mở Task List, chọn task và xem task ID, template ref, người khởi tạo, thời điểm chạy, task status, step đang lỗi, logs trước/sau step lỗi, outputs đã ghi nhận và thông tin lỗi từ SCM/cloud/Kubernetes/Catalog.
+On the Create page, open Task List, select the task, and review the task ID, template ref, initiator, run timestamp, task status, failing step, logs before/after the failing step, recorded outputs, and error messages from SCM/cloud/Kubernetes/Catalog.
 
-Task List giúp xem các execution trước đây. Audit events của Scaffolder cũng có thể ghi nhận create, list, get, cancel, retry, stream logs, events, dry-run, stale-cancel và execute.
+Task List shows past executions. Scaffolder audit events can also record `create`, `list`, `get`, `cancel`, `retry`, `stream logs`, `events`, `dry-run`, `stale-cancel`, and `execute`.
 
-### 4.2 Lập bảng tài nguyên theo từng step
+### 4.2 Mapping Resources by Step
 
-| Step | Side effect | Thông tin cần kiểm tra |
+| Step | Side Effect | Details to Inspect |
 |---|---|---|
-| publishRepo | Tạo Git repository | Repository URL, owner, visibility, commit đầu tiên |
-| createProject | Tạo cloud project | Project ID, account/subscription, labels |
-| deployWorkload | Tạo deployment/service | Cluster, namespace, workload UID, rollout status |
-| registerCatalog | Đăng ký entity | Entity ref, location, processing status |
+| publishRepo | Create Git repository | Repository URL, owner, visibility, initial commit |
+| createProject | Create cloud project | Project ID, account/subscription, labels |
+| deployWorkload | Create deployment/service | Cluster, namespace, workload UID, rollout status |
+| registerCatalog | Register entity | Entity ref, location, processing status |
 
-Không chỉ dựa vào outputs của task. Nếu action gọi provider thành công nhưng bị crash trước khi output được lưu, task output có thể chưa có resource ID dù resource ngoài đã tồn tại. Hãy tra cứu hệ thống đích bằng tên ổn định, idempotency key hoặc ownership marker.
+Do not rely solely on task outputs. If an action succeeded at the provider but crashed before outputs were saved, task outputs may omit the resource ID even though the external resource exists. Query target systems by deterministic name, idempotency key, or ownership marker.
 
-### 4.3 Phân loại tài nguyên
+### 4.3 Classifying Resources
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Category | Example | Handling |
 |---|---|---|
-| Tạo mới bởi task hiện tại | Project có task ID trong label | Có thể tiếp tục hoặc cleanup theo policy |
-| Đã tồn tại trước task | Repository do team tạo từ trước | Không xóa như side effect của task |
-| Tạo bởi task cũ | Repository còn lại sau lần chạy thất bại | Kiểm tra owner và mục đích trước khi reuse/cleanup |
-| Tài nguyên dùng chung | Namespace, cluster, shared database | Không xóa toàn bộ; chỉ thu hồi phần thuộc workflow |
-| Không xác định được chủ sở hữu | Resource không có tag/ledger | Dừng cleanup tự động, chuyển sang điều tra |
+| Created by current task | Project tagged with task ID in labels | Can be resumed or cleaned up per policy |
+| Existed before task | Repository created earlier by a team | Do not delete as a task side effect |
+| Created by an older task | Repository left behind from a prior failed run | Verify owner and intent before reusing/cleaning up |
+| Shared resource | Namespace, cluster, shared database | Do not delete the whole resource; reclaim only workflow-owned parts |
+| Unknown ownership | Resource lacking tags/ledger entry | Halt automated cleanup and escalate for investigation |
 
-### 4.4 Checklist quyết định Retry
+### 4.4 Retry Decision Checklist
 
-- [ ] Đã đọc log của step lỗi và xác định nguyên nhân.
-- [ ] Task đang ở trạng thái kết thúc phù hợp để retry.
-- [ ] Đã kiểm tra repository/project/deployment thực tế.
-- [ ] Đã xác định resource nào được tạo bởi task và resource nào có từ trước.
-- [ ] Các action có thể chạy lại mà không tạo duplicate hoặc ghi đè dữ liệu ngoài ý muốn.
-- [ ] Secrets và credentials vẫn hợp lệ.
-- [ ] Permission policy cho phép người dùng đọc và retry task.
-- [ ] Có kế hoạch cleanup nếu step tiếp theo tiếp tục thất bại.
+- [ ] Read logs of the failing step and identified root cause.
+- [ ] Task is in an appropriate terminal state for retry.
+- [ ] Verified actual repository/project/deployment state.
+- [ ] Identified which resources were created by the task versus pre-existing.
+- [ ] Actions can re-run without creating duplicates or unintended overwrites.
+- [ ] Secrets and credentials remain valid.
+- [ ] Permission policy allows the user to read and retry the task.
+- [ ] Cleanup plan is in place if a subsequent step fails again.
 
-Nếu không xác định được trạng thái tài nguyên, hãy reconcile trước rồi mới retry.
-## 5. Hủy task và xử lý tín hiệu Abort
+If resource state cannot be determined, reconcile first before retrying.
 
-### 5.1 Cancel không phải rollback
+## 5. Cancelling Tasks and Handling Abort Signals
 
-Cancel gửi tín hiệu dừng. Nó không thể đảo ngược một API call đã được provider chấp nhận, một Git commit đã push hoặc một deployment đã rollout.
+### 5.1 Cancel Is Not Rollback
 
-Ví dụ:
+Cancel sends a stop signal. It cannot reverse an API call already accepted by a provider, a Git commit already pushed, or a deployment already rolled out.
 
-1. Action gọi API tạo cloud project.
-2. Cloud provider nhận request và tạo project.
-3. Backend Scaffolder nhận tín hiệu Cancel trước khi action nhận response.
-4. Task dừng, nhưng cloud project vẫn có thể tồn tại.
+Example:
 
-Kết quả là task bị hủy trong khi resource đã được tạo. Vì vậy action cần idempotency key và quy trình tìm resource theo marker, kể cả khi action không nhận được ID trả về.
+1. Action calls API to create a cloud project.
+2. Cloud provider receives the request and creates the project.
+3. Scaffolder backend receives a Cancel signal before the action receives the response.
+4. The task stops, yet the cloud project may still exist.
 
-### 5.2 AbortSignal trong custom action
+As a result, the task is cancelled while the resource has been created. Therefore, actions need idempotency keys and lookup procedures by marker, even when the action never received a returned ID.
 
-ActionContext của Scaffolder có thuộc tính tùy chọn signal kiểu AbortSignal. Custom action phải chủ động truyền signal tới API/client hỗ trợ abort hoặc kiểm tra trạng thái signal trong quá trình chạy.
+### 5.2 AbortSignal in Custom Actions
 
-Ví dụ minh họa một custom action tạo project. cloudProvider là client giả định của hệ thống cloud, không phải API có sẵn của Backstage:
+Scaffolder's `ActionContext` includes an optional `signal` property of type `AbortSignal`. Custom actions must actively pass `signal` to APIs/clients supporting abort, or inspect signal state during execution.
+
+Illustrative example of a custom action creating a project. `cloudProvider` is a hypothetical client for a cloud system, not a built-in Backstage API:
 
 ```ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -211,23 +212,23 @@ export const createProjectAction = createTemplateAction({
 });
 ```
 
-Trong ví dụ, ctx.task.id xác định task đang thực thi, ctx.step?.id phân biệt từng step, idempotency key giúp provider nhận diện yêu cầu lặp, ownerTaskId là marker để tìm resource và signal được chuyển tới SDK nếu SDK hỗ trợ cancellation.
+In this example, `ctx.task.id` identifies the running task, `ctx.step?.id` distinguishes each step, `idempotencyKey` helps the provider recognize duplicate requests, `ownerTaskId` serves as a marker to locate the resource, and `signal` is forwarded to the SDK if it supports cancellation.
 
-Nếu SDK không nhận AbortSignal, action cần tự kiểm tra ctx.signal?.aborted ở các ranh giới an toàn giữa các thao tác. Không giả định mọi thư viện HTTP hoặc cloud client tự động dừng khi task bị hủy.
+If an SDK does not accept `AbortSignal`, the action must check `ctx.signal?.aborted` at safe boundaries between operations. Do not assume every HTTP library or cloud client stops automatically when a task is cancelled.
 
-### 5.3 Xử lý request bị hủy nhưng resource đã được tạo
+### 5.3 Handling Cancelled Requests Where Resources Were Already Created
 
-Một request tạo resource có thể thành công ở provider nhưng client bị ngắt trước khi nhận response. Action không nên coi lỗi network/cancellation là bằng chứng chắc chắn resource chưa tồn tại. Khi kết quả request không rõ, hãy tra cứu theo idempotency key trước khi retry.
+A resource creation request may succeed at the provider while the client disconnects before receiving the response. Actions must not treat network/cancellation errors as proof that the resource does not exist. When a request outcome is unknown, look up by idempotency key before retrying.
 
-Cách xử lý:
+Procedure:
 
-1. Tạo resource với idempotency key hoặc tên xác định.
-2. Gắn ownership marker chứa task ID/operation ID.
-3. Nếu request lỗi hoặc bị abort, tra cứu resource bằng idempotency key.
-4. Nếu tìm thấy resource, xác minh owner marker trước khi reuse hoặc cleanup.
-5. Nếu không thể xác định chắc chắn resource thuộc task, ghi nhận trạng thái unknown và chuyển sang reconciliation.
+1. Create the resource with an idempotency key or deterministic name.
+2. Attach an ownership marker containing task ID/operation ID.
+3. If the request errors or is aborted, look up the resource using the idempotency key.
+4. If found, verify the ownership marker before reusing or cleaning up.
+5. If ownership by the task cannot be confirmed with certainty, record an unknown state and escalate to reconciliation.
 
-Pseudo-code cho nhánh xử lý:
+Pseudo-code for the handler branch:
 
 ```ts
 try {
@@ -254,111 +255,111 @@ try {
 }
 ```
 
-Các phương thức findByIdempotencyKey và deleteProjectIfEmpty là ví dụ của client tích hợp do tổ chức triển khai. Chỉ cleanup khi xác minh được ownership và điều kiện xóa an toàn. Nếu resource đã có dữ liệu hoặc được dùng chung, chuyển sang quy trình xử lý thủ công.
+`findByIdempotencyKey` and `deleteProjectIfEmpty` are example methods on an organization-implemented integration client. Clean up only after verifying ownership and safe deletion criteria. If the resource already holds data or is shared, route to manual handling.
 
-### 5.4 Không phụ thuộc vào cleanup step sau khi Cancel
+### 5.4 Do Not Rely on Cleanup Steps After Cancel
 
-Khi người dùng hủy task, các step tiếp theo sẽ không được chạy. Vì vậy, một step cleanup nằm sau step deploy không thể được xem là cơ chế cleanup đáng tin cậy cho cancellation.
+When a user cancels a task, subsequent steps will not run. Therefore, a cleanup step positioned after a deploy step cannot be relied upon as a cancellation cleanup mechanism.
 
-Để xử lý hủy, action đang chạy phải hỗ trợ abort và giải phóng phần tài nguyên tạm mà nó kiểm soát; resource đã tạo ở step trước phải có ownership marker; cần job reconciliation độc lập để tìm resource mồ côi nếu process bị kill hoặc cleanup không hoàn tất.
+To handle cancellation, the running action itself must support abort and release any temporary resources it controls; resources created in earlier steps must carry ownership markers; and an independent reconciliation job is needed to locate orphaned resources if a process is killed or cleanup is incomplete.
 
-## 6. Cleanup và compensation khi workflow thất bại
+## 6. Cleanup and Compensation When Workflows Fail
 
-### 6.1 failure() và always() khác nhau
+### 6.1 failure() and always() Differ
 
-Theo mặc định, khi một step thất bại, các step tiếp theo bị bỏ qua và task được đánh dấu failed. Status check functions cho phép một số step chạy sau lỗi:
+By default, when a step fails, subsequent steps are skipped and the task is marked failed. Status-check functions let certain steps run after an error:
 
-| Hàm | Khi nào chạy | Dùng cho |
+| Function | When It Runs | Used For |
 |---|---|---|
-| failure() | Khi có step trước đó thất bại | Cleanup/compensation cho workflow lỗi |
-| always() | Dù các step trước thành công hay thất bại | Audit event, ghi kết quả, finalization không phá hủy |
+| `failure()` | When an earlier step has failed | Cleanup/compensation for failed workflows |
+| `always()` | Whether earlier steps succeeded or failed | Audit events, outcome logging, non-destructive finalization |
 
-Sau một step lỗi, Scaffolder chỉ thực thi các step sau có điều kiện gọi status check function. Không dùng điều kiện thông thường chỉ trả về true để mong step chạy sau lỗi.
+After a failed step, Scaffolder runs only subsequent steps whose condition invokes a status-check function. Do not use a regular condition that simply returns `true` expecting a step to run after an error.
 
-failure() xử lý nhánh lỗi step. Không dựa vào nó để cleanup khi người dùng bấm Cancel, vì cancellation dừng các step tiếp theo và cần xử lý qua abort-aware action hoặc reconciliation.
+`failure()` handles the step failure branch. Do not rely on it for cleanup when users click Cancel, because cancellation halts subsequent steps and must be handled via abort-aware actions or reconciliation.
 
-### 6.2 Ví dụ workflow có cleanup và audit
+### 6.2 Workflow Example with Cleanup and Audit
 
-Ví dụ dưới đây tạo một project tạm, deploy thử và cleanup project do task sở hữu nếu một step thất bại:
+The example below creates a temporary project, runs a test deployment, and cleans up the task-owned project if a step fails:
 
 ```yaml
 steps:
   - id: createProject
-    name: Tạo project tạm
+    name: Create temporary project
     action: acme:cloud:createProject
     input:
       name: ${{ parameters.projectName }}
 
   - id: deploy
-    name: Deploy thử nghiệm
+    name: Test deployment
     action: acme:cloud:deploy
     input:
       projectId: ${{ steps.createProject.output.projectId }}
 
   - id: cleanupOnFailure
-    name: Thu hồi project do task tạo
+    name: Reclaim project created by task
     action: acme:cloud:cleanupTaskResources
     if: ${{ failure() }}
 
   - id: audit
-    name: Ghi audit kết quả
+    name: Record audit outcome
     action: debug:log
     if: ${{ always() }}
     input:
-      message: 'Scaffolder workflow đã kết thúc'
+      message: 'Scaffolder workflow finished'
 ```
 
-Custom action acme:cloud:cleanupTaskResources cần dùng task ID hiện tại (ctx.task.id) để tìm resource có ownership marker phù hợp. Action phải kiểm tra resource có phải resource tạm do task tạo không trước khi xóa.
+The custom action `acme:cloud:cleanupTaskResources` should use the current task ID (`ctx.task.id`) to look up resources bearing the matching ownership marker. The action must verify the resource is a temporary resource created by the task before deleting it.
 
-Ví dụ này chỉ cleanup khi workflow đi vào nhánh failure. Nếu workflow bị Cancel, step cleanup không phải bảo đảm. Nếu cleanup step cũng thất bại, task log phải ghi rõ resource nào còn tồn tại và cần xử lý tiếp.
+This example only performs cleanup when the workflow enters the `failure` branch. If the workflow is cancelled, cleanup steps are not guaranteed to run. If the cleanup step itself fails, task logs must clearly record which resources remain and require follow-up.
 
-### 6.3 Cleanup là compensation, không phải transaction rollback
+### 6.3 Cleanup Is Compensation, Not Transaction Rollback
 
-Một workflow có thể gọi nhiều provider với trạng thái commit riêng. Không có transaction chung để rollback GitHub, cloud, Kubernetes và Catalog cùng lúc.
+A workflow may call multiple providers with independent commit states. There is no shared transaction to roll back GitHub, cloud, Kubernetes, and Catalog simultaneously.
 
-| Side effect | Compensation có thể dùng | Điều kiện an toàn |
+| Side Effect | Possible Compensation | Safety Condition |
 |---|---|---|
-| Tạo repository mới | Archive/delete repository | Repository do task tạo, chưa có dữ liệu cần giữ |
-| Tạo cloud project | Delete project hoặc mark for deletion | Không có resource phụ thuộc hoặc dữ liệu cần giữ |
-| Tạo namespace | Xóa workload/namespace tạm | Namespace thuộc riêng task, không chứa workload khác |
-| Deploy workload | Rollback revision hoặc scale về 0 | Biết revision trước và có chính sách rollback |
-| Đăng ký Catalog location | Xóa location do task thêm | Location được task tạo và không dùng chung |
-| Tạo secret | Revoke/delete secret version | Không có consumer đang hoạt động |
+| Create new repository | Archive/delete repository | Repository created by task and has no data to preserve |
+| Create cloud project | Delete project or mark for deletion | No dependent resources or data to preserve |
+| Create namespace | Delete temporary workload/namespace | Namespace belongs solely to task and holds no other workloads |
+| Deploy workload | Roll back revision or scale to 0 | Previous revision is known and rollback policy exists |
+| Register Catalog location | Remove location added by task | Location was created by task and is not shared |
+| Create secret | Revoke/delete secret version | No active consumers exist |
 
-Có trường hợp compensation là cập nhật trạng thái hoặc tạo ticket để operator xử lý, không phải xóa. Ví dụ project đã nhận dữ liệu thật thì delete không còn an toàn.
+In some cases, compensation means updating status or creating a ticket for operator action rather than deleting. For example, once a project contains real data, deleting it is no longer safe.
 
-### 6.4 Không để cleanup che mất lỗi gốc
+### 6.4 Do Not Let Cleanup Hide the Original Error
 
-Cleanup có thể thất bại do API outage, quyền bị thu hồi hoặc resource đã đổi trạng thái. Khi đó giữ lại lỗi gốc, ghi riêng lỗi cleanup/resource ID/bước tiếp theo, không log secrets và không đánh dấu cleanup thành công chỉ vì API delete trả HTTP 202 nếu provider xử lý bất đồng bộ.
+Cleanup can fail due to API outages, revoked permissions, or changed resource states. When that happens, preserve the original error, log the cleanup error/resource ID/next steps separately, do not log secrets, and do not mark cleanup succeeded just because a delete API returned HTTP 202 if the provider processes asynchronously.
 
-## 7. Idempotency: nền tảng cho Retry và Recovery
+## 7. Idempotency: The Foundation for Retry and Recovery
 
-Một action idempotent có thể được gọi nhiều lần mà không tạo side effect trùng lặp. Trong Scaffolder, đây là yêu cầu quan trọng khi người dùng retry, task recovery chạy lại step hoặc worker gặp lỗi ở thời điểm không rõ action đã hoàn tất tới đâu.
+An idempotent action can be called multiple times without producing duplicate side effects. In Scaffolder, this is essential when users retry, task recovery re-runs a step, or a worker fails at a point where it is unclear how far the action progressed.
 
-### 7.1 Các chiến lược idempotency
+### 7.1 Idempotency Strategies
 
-**Idempotency key từ task và step**
+**Idempotency keys derived from task and step**
 
-Dùng cặp task ID/step ID để nhận diện một thao tác tạo resource:
+Use the `(task ID, step ID)` pair to identify a resource-creation operation:
 
 ```text
 scaffolder:<taskId>:<stepId>:<operationVersion>
 ```
 
-Provider cần lưu key hoặc hỗ trợ idempotency key để trả lại cùng kết quả khi request được gửi lại.
+Providers must store the key or natively support idempotency keys to return the same operation/resource when the request is re-sent.
 
-**Tên resource xác định**
+**Deterministic resource names**
 
-Ví dụ tên repository hoặc cloud project được tạo từ tham số chuẩn hóa. Trước khi tạo, tra cứu resource có tên đó:
+For example, repository or cloud project names generated from normalized parameters. Before creating, query for a resource with that name:
 
-- Nếu chưa tồn tại: tạo và gắn owner marker.
-- Nếu tồn tại và marker trùng task/operation: có thể tiếp tục theo policy.
-- Nếu tồn tại nhưng marker thuộc người khác: dừng và báo xung đột.
-- Nếu tồn tại từ trước và được xác nhận là resource dùng chung: chỉ cập nhật phần được phép, không tự xóa.
+- If absent: create it and attach the owner marker.
+- If present and marker matches task/operation: proceed per policy.
+- If present and marker belongs to someone else: stop and report a conflict.
+- If pre-existing and confirmed as a shared resource: update only permitted parts, never auto-delete.
 
-**Ownership marker**
+**Ownership markers**
 
-Gắn metadata/label/tag để biết resource do workflow nào tạo. Ví dụ:
+Attach metadata/labels/tags indicating which workflow created the resource. Example:
 
 ```yaml
 labels:
@@ -367,11 +368,11 @@ labels:
   mycompany.com/managed-by: backstage
 ```
 
-Tên key và giới hạn label phụ thuộc provider. Với Git repository, có thể ghi marker vào repository metadata, file ownership hoặc external resource ledger.
+Key names and label restrictions vary by provider. For Git repositories, markers can be recorded in repository metadata, an ownership file, or an external resource ledger.
 
-**Checkpoint trong custom action**
+**Checkpoints in custom actions**
 
-Backstage cung cấp ctx.checkpoint để ghi nhận kết quả của thao tác thành công. Khi task recovery chạy lại và checkpoint đã hoàn tất, callback có thể được bỏ qua và giá trị đã lưu được trả về:
+Backstage provides `ctx.checkpoint` to persist the result of a successful operation. When task recovery re-runs and a checkpoint is already complete, the callback can be skipped and the stored value returned:
 
 ```ts
 const project = await ctx.checkpoint({
@@ -389,22 +390,23 @@ const project = await ctx.checkpoint({
 ctx.output('projectId', project.id);
 ```
 
-Checkpoint key có phạm vi trong task, vì vậy cần dùng key riêng cho mỗi thao tác/step. Khi thay đổi kiểu dữ liệu trả về, đổi version/key, ví dụ từ v1 sang v2, để không dùng lại checkpoint có schema cũ.
+Checkpoint keys are scoped per task, so use distinct keys for each operation/step. When changing return types or semantics, bump the key version, e.g., from `v1` to `v2`, so stale checkpoint schemas are not reused.
 
-Checkpoint hỗ trợ task recovery. Nó không thay thế idempotency ở hệ thống ngoài: provider vẫn cần nhận diện request lặp, nhất là trường hợp external side effect thành công nhưng worker dừng trước khi checkpoint được lưu.
+Checkpoints support task recovery. They do not replace idempotency at external systems: providers still need to recognize duplicate requests, especially if an external side effect succeeds before the worker crashes prior to checkpoint persistence.
 
-### 7.2 Retry và Start Over có phạm vi idempotency khác nhau
+### 7.2 Retry and Start Over Have Different Idempotency Scopes
 
-- Retry/recovery trong cùng task có thể dùng task ID và checkpoint đã lưu.
-- Start Over tạo task mới, do đó task ID mới và checkpoint scope mới.
-- Nếu cần tránh duplicate giữa hai lần Start Over, dùng business key hoặc idempotency key độc lập với task ID, đồng thời kiểm tra ownership trước khi reuse.
+- Retry/recovery within the same task can rely on the task ID and stored checkpoints.
+- Start Over creates a new task, hence a new task ID and new checkpoint scope.
+- To prevent duplicates across two Start Over runs, use a business key or an idempotency key independent of task ID, and verify ownership before reusing.
 
-Ví dụ hai lần Start Over cùng tạo payments-service phải được xử lý theo chính sách repository: reuse có xác minh, báo conflict hoặc tạo tên khác. Không nên xóa repository lần trước chỉ để lần mới chạy được.
-## 8. Cấu hình Task Recovery
+For instance, two Start Over runs both creating `payments-service` must be governed by repository policy: verified reuse, conflict error, or distinct naming. Do not delete the previous run's repository just so the new run can proceed.
 
-Task Recovery là tính năng ổn định trong các phiên bản Backstage mới; cấu hình hiện hành dùng scaffolder.taskRecovery. Recovery tắt theo mặc định, vì vậy cần bật rõ ràng sau khi rà soát tính idempotent của các action.
+## 8. Configuring Task Recovery
 
-Ví dụ bật recovery và cấu hình timeout:
+Task Recovery is a stable feature in recent Backstage releases; current configuration uses `scaffolder.taskRecovery`. Recovery is disabled by default, so enable it explicitly after auditing action idempotency.
+
+Example enabling recovery and configuring timeout:
 
 ```yaml
 scaffolder:
@@ -414,13 +416,13 @@ scaffolder:
       seconds: 30
 ```
 
-staleTimeout là khoảng thời gian heartbeat được xem là stale; tài liệu hiện hành đặt mặc định 30 giây. Chọn giá trị phù hợp với thời gian heartbeat, tải worker và hạ tầng triển khai.
+`staleTimeout` is the interval after which a heartbeat is considered stale; current docs default to 30 seconds. Choose a value appropriate for heartbeat intervals, worker load, and deployment infrastructure.
 
-### 8.1 Workspace serialization phải cấu hình riêng
+### 8.1 Workspace Serialization Must Be Configured Separately
 
-Bật task recovery không tự động lưu workspace filesystem. Nếu task dùng files và cần tiếp tục sau restart, cần cài và đăng ký workspace provider.
+Enabling task recovery does not automatically persist the workspace filesystem. If tasks rely on files and must resume after restarts, install and register a workspace provider.
 
-Ví dụ dùng GCS:
+Example using GCS:
 
 ```yaml
 scaffolder:
@@ -433,7 +435,7 @@ scaffolder:
       name: ${SCAFFOLDER_WORKSPACE_BUCKET}
 ```
 
-Cài module và đăng ký trong backend:
+Install the module and register it in the backend:
 
 ```bash
 yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-gcp
@@ -445,199 +447,196 @@ backend.add(
 );
 ```
 
-Tài liệu Backstage cũng có workspace provider lưu trong database, phù hợp development với giới hạn 50 MB và không được khuyến nghị cho production. Với production, chọn object storage/provider phù hợp, cấu hình quyền truy cập và kiểm tra khả năng phục hồi workspace.
+Backstage documentation also includes a database workspace provider suited for development with a 50 MB limit and not recommended for production. For production, pick an appropriate object storage/provider, configure access permissions, and test workspace recovery.
 
-### 8.2 Những điểm cần kiểm tra khi bật recovery
+### 8.2 What to Verify When Enabling Recovery
 
-- Tất cả task có thể được recovery; rà soát custom actions có side effect.
-- Action phải idempotent hoặc sử dụng checkpoint phù hợp.
-- Workspace provider phải được cài, đăng ký và cấu hình đúng.
-- Storage phải có backup, retention và quyền truy cập phù hợp.
-- Task secrets được giữ tới trạng thái terminal khi recovery bật; bảo vệ database/storage và log như dữ liệu nhạy cảm.
-- Đừng dùng task workspace làm nơi lưu duy nhất thông tin ownership của external resource. Dùng metadata ở provider hoặc ledger bền vững.
+- Any task can be recovered; audit custom actions with side effects.
+- Actions must be idempotent or use checkpoints properly.
+- Workspace provider must be installed, registered, and configured properly.
+- Storage must have backups, retention, and appropriate access controls.
+- Task secrets are retained until terminal state when recovery is enabled; protect databases/storage and logs as sensitive data.
+- Never use the task workspace as the sole store for external resource ownership. Use provider metadata or a durable ledger.
 
-Các cờ experimental cũ như EXPERIMENTAL_recoverTasks và EXPERIMENTAL_workspaceSerialization được thay bằng taskRecovery config. Hãy theo hướng dẫn migration của phiên bản Backstage đang chạy.
+Legacy experimental flags such as `EXPERIMENTAL_recoverTasks` and `EXPERIMENTAL_workspaceSerialization` have been replaced by `taskRecovery` config. Follow the migration guide for your running Backstage version.
 
-## 9. Phân quyền đọc, hủy và retry task
+## 9. Permissions for Reading, Cancelling, and Retrying Tasks
 
-Scaffolder tích hợp Backstage Permission Framework. Quyền đọc task, hủy task và tạo task là các permission riêng.
+Scaffolder integrates with the Backstage Permission Framework. Reading tasks, cancelling tasks, and creating tasks are separate permissions.
 
-| Hành động | Permission chính | Ý nghĩa |
+| Action | Primary Permission | Meaning |
 |---|---|---|
-| Đọc task và logs/events | scaffolder.task.read | Xem trạng thái và log |
-| Hủy task | scaffolder.task.cancel cùng quyền đọc task | Gửi yêu cầu cancel cho task được phép |
-| Tạo task mới | scaffolder.task.create | Chạy template |
-| Retry task | Quyền đọc task và quyền tạo task | Đọc task cũ và yêu cầu task broker retry |
+| Read tasks and logs/events | `scaffolder.task.read` | View statuses and logs |
+| Cancel task | `scaffolder.task.cancel` alongside task read permission | Send cancel request for permitted tasks |
+| Create new task | `scaffolder.task.create` | Execute templates |
+| Retry task | Task read permission and task create permission | Read existing task and request task broker retry |
 
-Trong implementation hiện hành, cancel yêu cầu cả taskCancelPermission và taskReadPermission. Retry yêu cầu taskCreatePermission và kiểm tra taskReadPermission trên task nguồn. Điều này có nghĩa người dùng nhìn thấy task chưa chắc có quyền hủy hoặc retry task đó.
+In the current implementation, cancel requires both `taskCancelPermission` and `taskReadPermission`. Retry requires `taskCreatePermission` and checks `taskReadPermission` on the source task. This means users who can view a task do not necessarily have permission to cancel or retry it.
 
-### 9.1 Giới hạn quyền theo task owner
+### 9.1 Restricting Permissions by Task Owner
 
-Có thể dùng rule isTaskOwner để chỉ cho phép người tạo task đọc hoặc hủy task của chính họ. Admin có thể được cấp quyền rộng hơn theo policy.
+The `isTaskOwner` rule can allow task creators to read or cancel only their own tasks. Admins can be granted broader permissions via policy.
 
-Lưu ý:
+Notes:
 
-- Rule phải được đăng ký trong permission registry.
-- Đăng ký rule không tự cấp quyền; policy phải trả condition sử dụng rule đó.
-- Quyền đọc và quyền hủy là riêng biệt.
-- Nếu cho phép retry, policy cần đánh giá cả quyền đọc task nguồn và quyền tạo task.
-- Không mặc định mọi Platform Admin đều được xem secrets hoặc logs có dữ liệu nhạy cảm.
+- Rules must be registered in the permission registry.
+- Registering a rule does not automatically grant access; policies must return conditions using that rule.
+- Read permission and cancel permission are separate.
+- If allowing retries, the policy must evaluate both read permission on the source task and create permission.
+- Do not assume every Platform Admin should be able to view secrets or logs with sensitive data.
 
-### 9.2 Kiểm thử authorization
+### 9.2 Testing Authorization
 
-| Principal | Hành động | Task | Kết quả mong đợi |
+| Principal | Action | Task | Expected Result |
 |---|---|---|---|
-| Người tạo task | Read | Task của mình | ALLOW |
-| Người tạo task | Cancel | Task đang chạy của mình | ALLOW nếu policy cấp |
-| Người tạo task | Retry | Task lỗi của mình | ALLOW nếu có read + create |
-| Người dùng khác | Read | Task riêng tư của người khác | DENY |
-| Người dùng khác | Cancel | Task của người khác | DENY |
-| Auditor | Read | Task trong audit scope | ALLOW theo policy |
-| Auditor | Cancel | Task đang chạy | DENY mặc định |
-| Service principal | Retry | Task của user | Chỉ cho phép nếu policy/service scope chỉ rõ |
+| Task creator | Read | Own task | ALLOW |
+| Task creator | Cancel | Own running task | ALLOW if granted by policy |
+| Task creator | Retry | Own failed task | ALLOW if read + create granted |
+| Other user | Read | Another user's private task | DENY |
+| Other user | Cancel | Another user's task | DENY |
+| Auditor | Read | Task within audit scope | ALLOW per policy |
+| Auditor | Cancel | Running task | DENY by default |
+| Service principal | Retry | User's task | Allow only if explicitly stated by policy/service scope |
 
-## 10. Audit, logging và quản lý tài nguyên ngoài
+## 10. Auditing, Logging, and Managing External Resources
 
-Scaffolder backend phát audit events cho các thao tác như create, list, get, cancel, retry, stream logs, events, dry-run, stale-cancel và execute. Đây là nguồn bằng chứng để biết ai đã yêu cầu thao tác nào trên task.
+The Scaffolder backend emits audit events for operations such as `create`, `list`, `get`, `cancel`, `retry`, `stream logs`, `events`, `dry-run`, `stale-cancel`, and `execute`. These provide evidence of who requested which operation on a task.
 
-### 10.1 Ghi nhận task và resource
+### 10.1 Recording Tasks and Resources
 
-Đối với mỗi side effect quan trọng, lưu các thông tin có thể truy vết: Task ID, template entity ref, step ID, initiator, provider/account/project, external resource ID, idempotency key, ownership marker, timestamp và cleanup status.
+For every critical side effect, record traceable metadata: Task ID, template entity ref, step ID, initiator, provider/account/project, external resource ID, idempotency key, ownership marker, timestamp, and cleanup status.
 
-Với workflow quan trọng, lưu một external resource ledger bền vững trong database/service quản lý. Task outputs và workspace có thể không đủ khi task bị cancel, recovery hoặc workspace hết retention.
+For critical workflows, maintain a durable external resource ledger in a managed database/service. Task outputs and workspaces may be insufficient when a task is cancelled, recovered, or exceeds workspace retention.
 
-### 10.2 Log an toàn
+### 10.2 Safe Logging
 
-- Ghi task ID, step ID, action ID, provider, resource ID và kết quả.
-- Không ghi access token, password, private key, cookie hoặc secret.
-- Redact dữ liệu đầu vào nhạy cảm trước khi ghi log.
-- Ghi cleanup attempt và cleanup failure riêng biệt.
-- Ghi audit actor và initiator nếu khác nhau.
-- Giữ log đủ lâu theo yêu cầu vận hành, nhưng không giữ secrets lâu hơn chính sách cho phép.
+- Record task ID, step ID, action ID, provider, resource ID, and outcome.
+- Never log access tokens, passwords, private keys, cookies, or secrets.
+- Redact sensitive input data before logging.
+- Log cleanup attempts and cleanup failures separately.
+- Record both audit actor and initiator if they differ.
+- Retain logs long enough for operational needs, without retaining secrets longer than policy permits.
 
-### 10.3 Quy trình reconciliation
+### 10.3 Reconciliation Procedure
 
-Một job định kỳ có thể tìm resource do Scaffolder tạo nhưng task đã terminal và không có cleanup completion:
+A periodic job can locate resources created by Scaffolder whose tasks are terminal and lack cleanup completion:
 
-1. Đọc ledger hoặc tìm resource theo ownership marker.
-2. Lấy task status và task ID liên quan.
-3. Xác minh resource vẫn thuộc task và không được chuyển giao cho owner khác.
-4. Áp dụng retention policy, ví dụ chỉ cleanup resource preview/test sau một khoảng thời gian.
-5. Cleanup hoặc tạo ticket nếu cần phê duyệt.
-6. Cập nhật ledger và audit kết quả.
+1. Read the ledger or query resources by ownership marker.
+2. Fetch the associated task status and task ID.
+3. Verify the resource still belongs to the task and was not transferred to another owner.
+4. Apply retention policy, e.g., clean up preview/test resources only after a grace period.
+5. Clean up or file a ticket if approval is required.
+6. Update the ledger and audit the result.
 
-Không xóa resource chỉ vì task status là failed hoặc cancelled. Resource có thể đã được người dùng chấp nhận và tiếp tục sử dụng sau lần chạy đó.
+Never delete a resource solely because the task status is `failed` or `cancelled`. The resource may have been accepted by the user and kept in use after that run.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Cancel thành công nhưng repository vẫn tồn tại | Cancel không rollback side effect của step đã hoàn tất | Kiểm tra ownership marker và cleanup policy |
-| Bấm Cancel nhưng action vẫn chạy | Custom/built-in action hiện tại không hỗ trợ AbortSignal | Kiểm tra signal, timeout và SDK cancellation |
-| Task failed nhưng cloud project đã tạo | Provider tạo resource trước khi action lỗi hoặc response bị mất | Tìm bằng idempotency key/task marker |
-| Retry tạo repository/project trùng | Action không idempotent hoặc task recovery tắt khiến steps chạy lại | Dùng ensure/create-if-absent và idempotency key |
-| Start Over báo tên repository đã tồn tại | Start Over tạo execution mới, không dọn task cũ | Xác minh resource cũ, reuse có kiểm soát hoặc đổi tên |
-| Retry bị từ chối | Task chưa terminal hoặc thiếu permission read/create | Kiểm tra task state và policy |
-| Cancel bị 403 | Thiếu cancel/read permission | Kiểm tra permission policy và task ownership |
-| Không thấy log của task người khác | Task read permission bị giới hạn | Kiểm tra isTaskOwner và audit scope |
-| Recovery tiếp tục nhưng thiếu file | Workspace serialization chưa bật hoặc provider chưa đăng ký | Cấu hình workspaceProvider |
-| Recovery chạy action tạo resource lần nữa | Action không idempotent/checkpoint | Sửa action và provider idempotency |
-| Cleanup step không chạy sau lỗi | Điều kiện step không dùng status check function | Kiểm tra failure/always expression |
-| Cleanup không chạy khi user cancel | Cancellation dừng các step tiếp theo | Xử lý trong abort-aware action và reconciliation |
-| Cleanup xóa nhầm tài nguyên cũ | Không kiểm tra ownership marker | Chỉ cleanup resource được chứng minh do task tạo |
-| Task log chứa secret | Action tự log input hoặc exception chưa redact | Dùng logger redacting và loại bỏ secret khỏi log |
-| Audit không có event mong muốn | Auditor service/config chưa được tích hợp hoặc event bị lỗi | Kiểm tra audit backend và event failure |
+| Cancel succeeds but repository still exists | Cancel does not roll back side effects of completed steps | Check ownership markers and cleanup policy |
+| Clicked Cancel but action keeps running | Current custom/built-in action does not support `AbortSignal` | Check signal, timeouts, and SDK cancellation |
+| Task failed yet cloud project was created | Provider created resource before action errored or response was lost | Look up by idempotency key/task marker |
+| Retry creates duplicate repository/project | Action is not idempotent or task recovery off caused steps to re-run | Use ensure/create-if-absent and idempotency keys |
+| Start Over reports repository name already exists | Start Over creates a new execution without cleaning old task | Verify old resource, controlled reuse, or rename |
+| Retry rejected | Task not terminal or missing read/create permissions | Check task state and policy |
+| Cancel returns 403 | Missing cancel/read permissions | Check permission policy and task ownership |
+| Cannot see another user's task logs | Task read permission is restricted | Check `isTaskOwner` and audit scope |
+| Recovery resumes but files are missing | Workspace serialization disabled or provider unregistered | Configure `workspaceProvider` |
+| Recovery runs resource-creation action again | Action lacks idempotency/checkpoints | Fix action and provider idempotency |
+| Cleanup step did not run after error | Step condition omits status-check function | Check `failure`/`always` expression |
+| Cleanup did not run when user cancelled | Cancellation halts subsequent steps | Handle in abort-aware actions and reconciliation |
+| Cleanup deleted wrong pre-existing resource | Did not verify ownership marker | Clean up only resources proven created by the task |
+| Task logs contain secrets | Action logged inputs or unredacted exceptions | Use redacting logger and strip secrets from logs |
+| Audit lacks expected events | Auditor service/config not integrated or event failed | Check audit backend and event errors |
 
-## 12. Bài thực hành: phục hồi workflow tạo service an toàn
+## 12. Hands-On Exercise: Recovering a Service Creation Workflow Safely
 
-### Bối cảnh
+### Context
 
-DEVOPS_BACKSTAGE có template tạo một service mới. Workflow gồm các bước: tạo repository trong GitHub, tạo cloud project, deploy workload lên Kubernetes và đăng ký entity vào Software Catalog. Giả sử repository và cloud project đã được tạo nhưng deployment thất bại.
+DEVOPS_BACKSTAGE has a template creating a new service. The workflow includes steps: create a GitHub repository, create a cloud project, deploy a workload to Kubernetes, and register the entity in the Software Catalog. Suppose the repository and cloud project were created, but deployment failed.
 
-### Phần A — Đánh giá task lỗi
+### Part A — Evaluate the Failed Task
 
-1. Mở Task List và chọn task thất bại.
-2. Ghi lại task ID, template ref, người khởi tạo và step lỗi.
-3. Đọc logs của publishRepo, createProject và deployWorkload.
-4. Truy vấn GitHub để xác minh repository.
-5. Truy vấn cloud provider để xác minh project.
-6. Kiểm tra resource marker và ledger nếu có.
-7. Xác định deployment có tạo workload dở dang hay không.
+1. Open Task List and select the failed task.
+2. Record the task ID, template ref, initiator, and failing step.
+3. Read the logs of `publishRepo`, `createProject`, and `deployWorkload`.
+4. Query GitHub to verify the repository.
+5. Query the cloud provider to verify the project.
+6. Check resource markers and the ledger if present.
+7. Determine whether deployment left a partial workload behind.
 
-### Phần B — Chọn cách chạy lại
+### Part B — Choose How to Re-Run
 
-1. Nếu lỗi do quota/network đã được khắc phục và actions idempotent, dùng Retry khi task đủ điều kiện.
-2. Nếu muốn đổi project name hoặc region, dùng Start Over và xác minh resource cũ trước.
-3. Nếu workflow không nên tiếp tục, cleanup resource tạm do task sở hữu.
-4. Nếu task bị cancel giữa lúc tạo cloud project, tra cứu bằng idempotency key thay vì giả định project chưa tồn tại.
+1. If the error was due to quota/network issues that are now resolved and actions are idempotent, use Retry when the task is eligible.
+2. If you want to change the project name or region, use Start Over and check old resources first.
+3. If the workflow should not proceed, clean up temporary resources owned by the task.
+4. If the task was cancelled mid-creation of the cloud project, look it up via idempotency key rather than assuming the project does not exist.
 
-### Phần C — Bổ sung cleanup và idempotency
+### Part C — Add Cleanup and Idempotency
 
-1. Gắn task ID và step ID vào metadata resource.
-2. Dùng idempotency key cho thao tác create.
-3. Dùng checkpoint cho custom action cần phục hồi.
-4. Tạo cleanup action chỉ xóa resource có marker thuộc task hiện tại và đủ điều kiện xóa.
-5. Dùng status check failure cho cleanup sau lỗi step.
-6. Dùng status check always cho audit/finalization không phá hủy.
-7. Hỗ trợ signal trong action đang chạy để phản hồi Cancel.
-8. Tạo job reconciliation để xử lý resource còn sót sau cancellation hoặc process crash.
+1. Attach task ID and step ID to resource metadata.
+2. Use idempotency keys for create operations.
+3. Use checkpoints for custom actions needing recovery.
+4. Build a cleanup action that deletes only resources bearing markers for the current task and meeting deletion criteria.
+5. Use the `failure` status check for cleanup after step errors.
+6. Use the `always` status check for non-destructive audit/finalization.
+7. Support `signal` in long-running actions to respond to Cancel.
+8. Create a reconciliation job to handle leftover resources after cancellation or process crashes.
 
-### Phần D — Kiểm thử
+### Part D — Testing
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Retry task sau lỗi deployment | Repository/project không bị tạo trùng |
-| Start Over cùng input | Resource cũ được phát hiện; reuse/conflict theo policy |
-| Cancel trước khi tạo resource | Không có resource mới |
-| Cancel sau khi tạo repository | Task dừng; repository được ghi nhận, không tự xóa ngoài policy |
-| Cancel trong lúc cloud create | Action abort nếu SDK hỗ trợ; reconciliation tìm resource theo key |
-| Cleanup sau step failure | Chỉ resource tạm do task tạo được thu hồi |
-| Cleanup gặp provider outage | Task/audit ghi rõ cleanup pending/failed |
-| Backend restart khi task processing | Recovery tiếp tục từ step phù hợp và không tạo duplicate |
-| Người khác hủy task | Permission policy từ chối |
-| Người tạo retry task | Chỉ được phép khi có task read + create permission |
+| Retry task after deployment error | Repository/project are not duplicated |
+| Start Over with same inputs | Old resource detected; reused/conflicted per policy |
+| Cancel before creating resources | No new resources created |
+| Cancel after creating repository | Task stops; repository recorded, not auto-deleted outside policy |
+| Cancel during cloud creation | Action aborts if SDK supports it; reconciliation finds resource by key |
+| Cleanup after step failure | Only temporary task-owned resources are reclaimed |
+| Cleanup hits provider outage | Task/audit clearly logs cleanup pending/failed |
+| Backend restarts while task processing | Recovery resumes from right step without creating duplicates |
+| Another user cancels task | Permission policy denies |
+| Creator retries task | Allowed only with task read + create permissions |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Phân biệt được Cancel, Retry, Start Over và Task Recovery.
-- Biết cách đọc task state, logs, outputs và kiểm tra resource ngoài.
-- Hiểu rằng cancel không tự rollback side effect.
-- Custom action phản hồi AbortSignal khi có thể.
-- Resource được gắn ownership marker và idempotency key.
-- Cleanup step dùng đúng failure; audit/finalization dùng always phù hợp.
-- Retry/recovery không tạo duplicate resource.
-- Permission policy kiểm soát read/cancel/retry riêng biệt.
-- Có ledger hoặc reconciliation cho tài nguyên mồ côi.
-- Audit không chứa secrets.
+- Can distinguish Cancel, Retry, Start Over, and Task Recovery.
+- Knows how to read task state, logs, outputs, and inspect external resources.
+- Understands that cancel does not automatically roll back side effects.
+- Custom actions respond to `AbortSignal` where possible.
+- Resources carry ownership markers and idempotency keys.
+- Cleanup steps properly use `failure`; audit/finalization properly use `always`.
+- Retry/recovery does not produce duplicate resources.
+- Permission policies govern read/cancel/retry independently.
+- A ledger or reconciliation exists for orphaned resources.
+- Audits contain no secrets.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao task cancelled vẫn có thể để lại cloud project?
-2. Khác nhau giữa Retry API và Start Over trong UI là gì?
-3. Khi nào failure hữu ích hơn always?
-4. Vì sao cleanup step sau Cancel không phải bảo đảm?
-5. signal có vai trò gì trong custom action?
-6. Vì sao idempotency key cần gắn với task và step?
-7. Checkpoint giải quyết vấn đề gì khi Task Recovery chạy lại?
-8. Tại sao Start Over cần business key hoặc kiểm tra resource tồn tại?
-9. Cancel và retry task yêu cầu các permission nào?
-10. Khi cleanup thất bại, cần lưu thông tin gì để reconciliation xử lý?
-11. Vì sao không nên tự động xóa resource chỉ dựa trên task status?
-12. Workspace serialization khác task recovery như thế nào?
+1. Why can a `cancelled` task still leave behind a cloud project?
+2. What is the difference between the Retry API and Start Over in the UI?
+3. When is `failure` more appropriate than `always`?
+4. Why is a cleanup step after Cancel not guaranteed?
+5. What role does `signal` play in a custom action?
+6. Why must an idempotency key be tied to the task and step?
+7. What problem does `checkpoint` solve when Task Recovery re-runs?
+8. Why does Start Over need a business key or existence check for existing resources?
+9. Which permissions are required to cancel and retry a task?
+10. When cleanup fails, what details must be stored for reconciliation to process?
+11. Why should resources not be auto-deleted based solely on task status?
+12. How does workspace serialization differ from task recovery?
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/)
-- [Backstage — Software Template Configuration và Task Recovery](https://backstage.io/docs/features/software-templates/configuration/)
+- [Backstage — Software Template Configuration and Task Recovery](https://backstage.io/docs/features/software-templates/configuration/)
 - [Backstage — Writing Templates: Status Check Functions](https://backstage.io/docs/features/software-templates/writing-templates/)
-- [Backstage — Writing Custom Actions và Checkpoints](https://backstage.io/docs/features/software-templates/writing-custom-actions/)
+- [Backstage — Writing Custom Actions and Checkpoints](https://backstage.io/docs/features/software-templates/writing-custom-actions/)
 - [Backstage — Authorizing Scaffolder Tasks](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/)
 - [Backstage — Scaffolder Audit Events](https://backstage.io/docs/features/software-templates/audit-events/)
 - [Backstage — ActionContext API](https://backstage.io/api/next/types/_backstage_plugin-scaffolder-node.index.ActionContext.html)
 - [Backstage — Release v1.55.0](https://backstage.io/docs/releases/v1.55.0/)
 - [Backstage — Release v1.55.0 Changelog](https://backstage.io/docs/releases/v1.55.0-changelog/)
 
-> **Lưu ý phiên bản:** Task Recovery và workspace provider phụ thuộc phiên bản @backstage/plugin-scaffolder-backend và module tương ứng. signal, checkpoint, retry API, permission exports và Task List UI có thể thay đổi theo phiên bản. Các cloud provider methods trong ví dụ là API giả định của custom integration; cần triển khai theo SDK và ownership model của hệ thống đích. Bài này tập trung vào đánh giá retry/cancel và tài nguyên ngoài; chưa thực hiện vòng Content QA chuyên môn.
-
-
-
+> **Version Note:** Task Recovery and workspace providers depend on the `@backstage/plugin-scaffolder-backend` version and corresponding modules. `signal`, `checkpoint`, retry APIs, permission exports, and the Task List UI may change across versions. Cloud provider methods in examples are hypothetical custom integration APIs; implement them according to your target system's SDK and ownership model. This lesson focuses on evaluating retries/cancellations and external resources; a specialized Content QA pass has not yet been performed.

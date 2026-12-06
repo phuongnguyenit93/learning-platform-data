@@ -1,68 +1,68 @@
-# Định tuyến nhiều phiên bản hợp đồng trong cùng ứng dụng
+# Routing Multiple Contract Versions in the Same Application
 
-## 1. Vấn đề: một ứng dụng phải phục vụ nhiều thế hệ SOAP client
+## 1. The problem: one application must serve multiple generations of SOAP clients
 
-Một doanh nghiệp có dịch vụ SOAP tra cứu trạng thái vận đơn. Các đối tác lâu năm vẫn gọi hợp đồng **v1**; đối tác mới yêu cầu thêm thông tin checkpoint và bộ lọc lịch sử ở **v2**. Không thể buộc mọi đối tác nâng cấp cùng thời điểm, nhưng nhóm vận hành cũng không muốn sao chép toàn bộ hệ thống chỉ để duy trì hai định dạng XML.
+An enterprise operates a SOAP service for looking up shipment status. Long-standing partners still call the **v1** contract; newer partners require checkpoint details and history filtering in **v2**. You cannot force every partner to upgrade at the exact same time, yet the operations team also does not want to duplicate the entire system just to maintain two XML formats.
 
-Với **Spring Web Services (Spring-WS)**, một ứng dụng có thể nhận nhiều hợp đồng bằng cách công bố các XSD/WSDL tương ứng và định tuyến SOAP request đến endpoint handler phù hợp. Điểm quan trọng là phải hiểu **tiêu chí định tuyến**: không phải chỉ dựa vào tên operation Java, URL hay phiên bản thư viện, mà thường dựa vào **QName của phần tử gốc trong SOAP Body**.
+With **Spring Web Services (Spring-WS)**, a single application can serve multiple contracts by publishing the corresponding XSD/WSDLs and routing SOAP requests to the appropriate endpoint handler. The critical requirement is understanding the **routing criterion**: not just the Java operation name, URL, or library version, but typically the **QName of the root element inside the SOAP Body**.
 
-Bài học nằm trong chương **Định tuyến thông điệp** của module **SPRING_WEB_SERVICES**, trong bối cảnh phát triển SOAP theo hướng **contract-first**: thiết kế XSD/WSDL, sinh/ánh xạ JAXB, xây dựng endpoint và SOAP client, xử lý Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích doanh nghiệp.
+This lesson belongs to the **Message Routing** chapter of the **SPRING_WEB_SERVICES** module, within the context of **contract-first** SOAP development: designing XSD/WSDL, generating/mapping JAXB, building endpoints and SOAP clients, handling Faults, interceptors, XML security, WS-Security, certificates, and enterprise interoperability testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao cùng một Spring-WS application có thể công bố nhiều WSDL và nhiều endpoint cho các phiên bản hợp đồng.
-2. Dùng `@PayloadRoot` để định tuyến v1/v2 dựa trên **namespace URI và localPart**, không phụ thuộc prefix XML.
-3. Thiết kế XSD/WSDL, JAXB package và mapper riêng cho từng version nhưng dùng chung application service.
-4. Phát hiện trường hợp **trùng QName** khiến routing không phân biệt được phiên bản.
-5. So sánh các chiến lược routing theo QName, SOAPAction, URI và custom header; nhận diện giới hạn/cấu hình cần bổ sung.
-6. Tổ chức Fault, schema validation, security, observability, migration và kiểm thử hợp đồng theo version.
-7. Triển khai quy trình ngừng hỗ trợ phiên bản cũ mà không tạo thay đổi ngầm cho SOAP client.
+1. Explain why a single Spring-WS application can publish multiple WSDLs and multiple endpoints for different contract versions.
+2. Use `@PayloadRoot` to route v1/v2 based on **namespace URI and localPart**, independent of XML prefixes.
+3. Design separate XSD/WSDLs, JAXB packages, and mappers per version while sharing an application service.
+4. Detect **duplicate QName** cases where routing cannot distinguish versions.
+5. Compare routing strategies by QName, `SOAPAction`, URI, and custom headers, identifying limitations and required configurations.
+6. Organize versioned Faults, schema validation, security, observability, migration, and contract testing.
+7. Execute a deprecation process for old versions without introducing silent breaking changes for SOAP clients.
 
-## 2. Trước hết, “phiên bản” nằm ở tầng nào?
+## 2. First, which layer does "version" live in?
 
-Không phải mọi version trong hệ thống SOAP đều giống nhau.
+Not every version in a SOAP system means the same thing.
 
-| Loại phiên bản | Ví dụ | Ý nghĩa |
+| Version Type | Example | Meaning |
 | --- | --- | --- |
-| **Business contract** | `shipment:v1` và `shipment:v2` | Hình dạng XML, mã trạng thái/lỗi và ngữ nghĩa operation đã công bố. |
-| **WSDL contract** | `shipment-v1.wsdl`, `shipment-v2.wsdl` | Input/output, Fault, binding, service và các phần tử XML theo phiên bản. |
-| **XSD/schema** | `shipment-v1.xsd`, `shipment-v2.xsd` | Namespace, kiểu dữ liệu, cardinality và thứ tự các phần tử. |
-| **SOAP protocol** | SOAP 1.1 hoặc SOAP 1.2 | Envelope, Fault format, HTTP media type và SOAP binding; độc lập với version nghiệp vụ. |
-| **Java/JAXB implementation** | Package `contract.v1`, `contract.v2` | Cách Java biểu diễn XML; không phải contract công khai. |
-| **Application release** | Build 3.4.0 | Phiên bản deploy phần mềm, có thể hỗ trợ đồng thời v1 và v2. |
-| **Endpoint transport URL** | `/ws`, `/ws/v1` | Đường đi HTTP; không tự xác định schema nếu Spring-WS đang route theo QName. |
+| **Business contract** | `shipment:v1` and `shipment:v2` | Published XML shape, status/error codes, and operation semantics. |
+| **WSDL contract** | `shipment-v1.wsdl`, `shipment-v2.wsdl` | Inputs/outputs, Faults, bindings, service, and versioned XML elements. |
+| **XSD/schema** | `shipment-v1.xsd`, `shipment-v2.xsd` | Namespaces, data types, cardinality, and element ordering. |
+| **SOAP protocol** | SOAP 1.1 or SOAP 1.2 | Envelope, Fault format, HTTP media type, and SOAP binding; independent of business version. |
+| **Java/JAXB implementation** | Packages `contract.v1`, `contract.v2` | How Java represents XML; not the public contract. |
+| **Application release** | Build 3.4.0 | Deployed software release, capable of supporting v1 and v2 concurrently. |
+| **Endpoint transport URL** | `/ws`, `/ws/v1` | HTTP path; does not determine schema if Spring-WS routes by QName. |
 
-Ví dụ, cùng một bản triển khai ứng dụng có thể nhận:
+For example, the same application deployment can accept:
 
 - SOAP 1.1 + contract v1.
 - SOAP 1.1 + contract v2.
-- Nếu được cấu hình thêm, một SOAP 1.2 binding cho một hoặc cả hai contract.
+- If additionally configured, a SOAP 1.2 binding for one or both contracts.
 
-Việc thêm v2 **không nhất thiết** yêu cầu nâng SOAP 1.1 lên SOAP 1.2, và việc đổi URL **không tự thay QName** trong payload.
+Adding v2 **does not necessarily** require upgrading SOAP 1.1 to SOAP 1.2, and changing the URL **does not alter the QName** inside the payload.
 
-### 2.1. Khi nào cần một phiên bản hợp đồng mới?
+### 2.1. When is a new contract version needed?
 
-Một thay đổi có thể phá client cũ khi:
+A change can break existing clients when:
 
-- Đổi `targetNamespace` hoặc tên global element khiến QName thay đổi.
-- Bổ sung trường bắt buộc trong `xs:sequence`.
-- Đổi thứ tự phần tử, kiểu dữ liệu hoặc ý nghĩa một field.
-- Đổi mã enum thành giá trị mà JAXB/C# client cũ không hiểu.
-- Thay đổi output/Fault hoặc policy security mà đối tác không hỗ trợ.
-- Thay đổi ngữ nghĩa nghiệp vụ của operation dù XML vẫn hợp lệ.
+- Changing `targetNamespace` or global element names alters the QName.
+- Adding a required field inside `xs:sequence`.
+- Changing element order, data types, or a field's meaning.
+- Changing enum codes to values older JAXB/C# clients do not understand.
+- Changing output/Fault structures or security policies unsupported by partners.
+- Changing an operation's business semantics even if the XML stays valid.
 
-Thêm trường `minOccurs="0"` **không mặc nhiên tương thích hai chiều**: schema validator của client cũ có thể từ chối phần tử mới trong response. Một version mới giúp công bố rõ thời điểm hai định dạng được phép tồn tại song song.
+Adding an optional `minOccurs="0"` field **is not automatically bidirectional-compatible**: an older client's schema validator can reject the new element in a response. A new version explicitly declares when two formats are allowed to coexist.
 
-## 3. Cơ sở định tuyến của Spring-WS: QName của payload root
+## 3. Spring-WS routing basis: the payload root QName
 
-Trong cấu hình endpoint annotations thông dụng, Spring-WS hỗ trợ `@Endpoint` và `@PayloadRoot`. Annotation chỉ định hai thành phần:
+In standard endpoint annotation configurations, Spring-WS supports `@Endpoint` and `@PayloadRoot`. The annotation specifies two parts:
 
-- `namespace`: namespace URI của phần tử gốc trong SOAP Body.
-- `localPart`: tên cục bộ của phần tử đó.
+- `namespace`: the namespace URI of the root element inside the SOAP Body.
+- `localPart`: the local name of that element.
 
-Một QName có thể viết dạng `{urn:example:shipment:v1}GetShipmentStatusRequest`.
+A QName can be written as `{urn:example:shipment:v1}GetShipmentStatusRequest`.
 
-Hai thông điệp sau thuộc **hai phiên bản khác nhau** dù có cùng localPart:
+The following two messages belong to **two different versions** even though they share the same `localPart`:
 
 ```xml
 <!-- v1 -->
@@ -81,7 +81,7 @@ Hai thông điệp sau thuộc **hai phiên bản khác nhau** dù có cùng loc
 </s2:GetShipmentStatusRequest>
 ```
 
-Spring-WS có thể định tuyến bằng hai key riêng:
+Spring-WS can route them via two distinct keys:
 
 ```text
 {urn:example:shipment:v1}GetShipmentStatusRequest
@@ -91,11 +91,11 @@ Spring-WS có thể định tuyến bằng hai key riêng:
     -> ShipmentV2Endpoint.getStatus(...)
 ```
 
-Đổi prefix `s1` thành `abc` nhưng giữ URI v1 **không chuyển sang v2**. Cũng vậy, URL `/ws/v2` không biến phần tử `urn:example:shipment:v1` thành v2 nếu adapter vẫn dùng payload QName mapping thông thường.
+Changing prefix `s1` to `abc` while keeping the v1 URI **does not switch to v2**. Likewise, a `/ws/v2` URL does not turn a `urn:example:shipment:v1` element into v2 if the adapter still uses standard payload QName mapping.
 
-### 3.1. `@PayloadRoot` không tự nhìn vào SOAPAction hoặc header version
+### 3.1. `@PayloadRoot` does not inspect SOAPAction or version headers
 
-Giả sử:
+Suppose:
 
 ```java
 @PayloadRoot(
@@ -103,13 +103,13 @@ Giả sử:
     localPart = "GetShipmentStatusRequest")
 ```
 
-Annotation này không có điều kiện riêng cho `SOAPAction`, HTTP path, WSDL filename, header `version` hay `xsi:schemaLocation`. Việc định tuyến theo các tín hiệu khác cần một `EndpointMapping` phù hợp hoặc thiết kế cấu hình riêng.
+This annotation has no built-in condition for `SOAPAction`, HTTP path, WSDL filename, a `version` header, or `xsi:schemaLocation`. Routing by other signals requires a dedicated `EndpointMapping` or custom configuration.
 
-**Không dùng `xsi:schemaLocation` từ request làm version router.** Nó là gợi ý vị trí schema của XML, có thể bị bỏ qua hoặc trỏ đến đường dẫn không đáng tin; version hợp đồng phải được nhận diện bằng cơ chế đã công bố và kiểm chứng.
+**Never use `xsi:schemaLocation` from a request as a version router.** It is an XML schema location hint that may be ignored or point to an untrusted path; contract versions must be identified by a published, verified mechanism.
 
-## 4. Kiến trúc nhiều hợp đồng, một lõi nghiệp vụ
+## 4. Multiple contracts, one business core architecture
 
-Một cách tổ chức thường hiệu quả:
+An often effective structure:
 
 ```mermaid
 flowchart TD
@@ -127,28 +127,28 @@ flowchart TD
     H --> L[JAXB response v2]
 ```
 
-Ở đây:
+Here:
 
-1. **Contract adapter v1** hiểu JAXB classes/namespace v1.
-2. **Contract adapter v2** hiểu JAXB classes/namespace v2.
-3. Cả hai gọi **cùng một application service** khi ngữ nghĩa nghiệp vụ thực sự tương đương.
-4. Domain service không import JAXB v1/v2, `SoapMessage` hay `HttpServletRequest`.
-5. Nếu v2 có logic mới, application service cung cấp một capability rõ ràng; adapter v1 có thể yêu cầu một projection phù hợp phiên bản cũ.
+1. **Contract adapter v1** understands v1 JAXB classes and namespaces.
+2. **Contract adapter v2** understands v2 JAXB classes and namespaces.
+3. Both call the **same application service** when business semantics are genuinely equivalent.
+4. The domain service never imports v1/v2 JAXB classes, `SoapMessage`, or `HttpServletRequest`.
+5. If v2 introduces new logic, the application service exposes an explicit capability; the v1 adapter can request a projection suited to the older version.
 
-Rủi ro lớn nhất là sao chép nguyên cả application service cho v2, khiến chính sách trạng thái, quyền và transaction lệch nhau. Nhưng cũng không nên ép hai version vào cùng một method với vô số `if (version == ...)` nếu semantics khác nhau. Ranh giới chuyển đổi là nơi dành cho điều đó.
+The biggest risk is duplicating the entire application service for v2, causing state policies, permissions, and transactions to drift. Conversely, avoid cramming both versions into one method with endless `if (version == ...)` branches when semantics diverge. The adapter boundary exists precisely for that translation.
 
-## 5. Ví dụ xuyên suốt: cùng operation, hai XSD
+## 5. End-to-end example: same operation, two XSDs
 
-Dịch vụ giả định hỗ trợ:
+Our hypothetical service supports:
 
-- **v1**: client gửi `shipmentId`; server trả `shipmentId` và `status`.
-- **v2**: client gửi `shipmentId` và `includeHistory` (tùy chọn); server trả `status` và có thể trả danh sách checkpoint.
-- Hai version **cùng SOAP operation name** `GetShipmentStatus` nhưng QName payload khác.
-- Domain giữ một `ShipmentSnapshot` có trạng thái và lịch sử checkpoint; mỗi mapper chọn dữ liệu được phép công bố.
+- **v1**: client sends `shipmentId`; server returns `shipmentId` and `status`.
+- **v2**: client sends `shipmentId` and optional `includeHistory`; server returns `status` and optionally a list of checkpoints.
+- Both versions share the **SOAP operation name** `GetShipmentStatus` while differing in payload QName.
+- The domain holds a `ShipmentSnapshot` with status and checkpoint history; each mapper projects only what its version is allowed to expose.
 
 ### 5.1. XSD v1
 
-File minh họa `shipment-v1.xsd`:
+Illustrative file `shipment-v1.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -186,7 +186,7 @@ File minh họa `shipment-v1.xsd`:
 
 ### 5.2. XSD v2
 
-File minh họa `shipment-v2.xsd`:
+Illustrative file `shipment-v2.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -243,14 +243,14 @@ File minh họa `shipment-v2.xsd`:
 </xs:schema>
 ```
 
-**Lưu ý schema và semantics:**
+**Schema and semantic notes:**
 
-- v1 và v2 có cùng local names, nhưng namespace khác nên có thể route độc lập.
-- `includeHistory` là optional. Ứng dụng phải thống nhất “absent” và `false` đều có nghĩa “không yêu cầu lịch sử”. Đừng phụ thuộc vào kiểu Java primitive/nullable mà XJC tình cờ sinh.
-- `xs:dateTime` trong ví dụ cho phép giá trị không có timezone theo XSD 1.0; nên yêu cầu timestamp có offset/UTC trong quy ước tích hợp và test.
-- `checkpoints` có thể vắng mặt hoặc có container rỗng. Cần định nghĩa ý nghĩa: ví dụ “vắng mặt khi không yêu cầu lịch sử”; “rỗng khi có yêu cầu nhưng chưa có checkpoint”.
-- Không dùng `xs:double` cho dữ liệu tiền tệ nếu sau này thêm phí vận chuyển; cân nhắc `xs:decimal` và currency rõ.
-- Hai schema này là **các contract độc lập**. Không tự sửa v1 thành v2 rồi overwrite `shipment-v1.xsd` trong artifact của đối tác.
+- v1 and v2 share local names, yet their namespaces differ so they route independently.
+- `includeHistory` is optional. The application must agree that both "absent" and `false` mean "history not requested." Do not depend on whichever primitive/nullable Java type XJC happens to emit.
+- `xs:dateTime` in this example permits timezone-less values under XSD 1.0; require offset/UTC timestamps in integration guidelines and tests.
+- `checkpoints` can be omitted or present as an empty container. Define exact semantics: e.g., "omitted when history is not requested; empty when requested with no checkpoints yet."
+- Do not use `xs:double` for monetary values if shipping fees are added later; use `xs:decimal` and explicit currency.
+- These two schemas are **independent contracts**. Never edit v1 into v2 and overwrite `shipment-v1.xsd` in partner artifacts.
 
 ### 5.3. SOAP request v1
 
@@ -281,13 +281,13 @@ File minh họa `shipment-v2.xsd`:
 </soapenv:Envelope>
 ```
 
-Cả hai XML trên là SOAP 1.1 và không thể chỉ nhìn HTTP endpoint URL mà kết luận version. Routing phù hợp phải kiểm tra QName của phần tử Body. Không so sánh prefix `s1`/`s2` theo chuỗi.
+Both XMLs use SOAP 1.1, and you cannot determine version from the HTTP endpoint URL alone. Proper routing must inspect the Body element's QName. Never compare prefixes `s1`/`s2` as strings.
 
-## 6. WSDL 1.1: mỗi phiên bản cần được công bố rõ
+## 6. WSDL 1.1: each version must be published clearly
 
-XSD chỉ nói dữ liệu, còn WSDL nói **operation, message, binding, Fault và service endpoint**.
+XSD describes data only; WSDL describes **operations, messages, bindings, Faults, and service endpoints**.
 
-Với v1, portType dùng các global elements của namespace `urn:example:shipment:v1`:
+For v1, `portType` references global elements in namespace `urn:example:shipment:v1`:
 
 ```xml
 <wsdl:message name="GetShipmentStatusInput">
@@ -307,11 +307,11 @@ Với v1, portType dùng các global elements của namespace `urn:example:shipm
 </wsdl:portType>
 ```
 
-Đây là **trích đoạn**, với `tns` giả định ánh xạ đúng target namespace v1, `wsdl` ánh xạ `http://schemas.xmlsoap.org/wsdl/`. Một WSDL hoàn chỉnh còn có `wsdl:definitions`, `wsdl:types` import XSD, `wsdl:binding` document/literal và `wsdl:service`.
+This is an **excerpt**, assuming `tns` maps to the v1 target namespace and `wsdl` maps to `http://schemas.xmlsoap.org/wsdl/`. A complete WSDL also includes `wsdl:definitions`, `wsdl:types` importing the XSD, a document/literal `wsdl:binding`, and `wsdl:service`.
 
-Với v2, cấu trúc tương tự nhưng `tns` phải là `urn:example:shipment:v2` và import `shipment-v2.xsd`. Operation Java/domain có thể cùng ý nghĩa, song client sẽ sinh JAXB/proxy kiểu khác theo WSDL.
+For v2, the structure is similar except `tns` must be `urn:example:shipment:v2` and import `shipment-v2.xsd`. Java/domain operations may share meaning, while clients generate different JAXB/proxy types from the WSDL.
 
-### 6.1. Những artifact cần song hành
+### 6.1. Artifacts to maintain in parallel
 
 | Artifact | v1 | v2 |
 | --- | --- | --- |
@@ -321,29 +321,29 @@ Với v2, cấu trúc tương tự nhưng `tns` phải là `urn:example:shipment
 | Endpoint handler | `ShipmentV1Endpoint` | `ShipmentV2Endpoint` |
 | JAXB package | `com.example.shipment.contract.v1` | `com.example.shipment.contract.v2` |
 | Mapper | `ShipmentV1Mapper` | `ShipmentV2Mapper` |
-| Domain/application | Có thể dùng chung | Có thể dùng chung |
-| Contract tests | Bộ fixture v1 | Bộ fixture v2 |
+| Domain/application | Can be shared | Can be shared |
+| Contract tests | v1 fixture suite | v2 fixture suite |
 
-Một WSDL v1 có thể trỏ tới cùng HTTP service address `/ws` như v2 nếu Spring-WS route theo QName và cả hai binding đều chạy trên cùng transport. Nhưng **WSDL phải công bố đúng các phần tử, Fault, SOAPAction và security policy thực tế**; không giả định việc cùng URL biến hai hợp đồng thành một.
+A v1 WSDL can point to the same HTTP service address `/ws` as v2 if Spring-WS routes by QName and both bindings share the transport. Still, **each WSDL must accurately publish its own elements, Faults, `SOAPAction`, and security policies**; never assume sharing a URL merges two contracts into one.
 
-### 6.2. SOAPAction có cần khác phiên bản không?
+### 6.2. Should `SOAPAction` differ across versions?
 
-Có thể đặt SOAPAction riêng cho từng binding:
+You can assign distinct `SOAPAction` values per binding:
 
 ```text
 urn:example:shipment:v1/GetShipmentStatus
 urn:example:shipment:v2/GetShipmentStatus
 ```
 
-Điều này hữu ích khi client/proxy yêu cầu SOAPAction, khi audit hoặc khi có chính sách routing theo action. Tuy nhiên, **`@PayloadRoot` không dựa trên SOAPAction**. Nếu client gửi SOAPAction v2 nhưng Body QName v1, mapping dựa trên payload root vẫn có thể chọn handler v1, trừ khi một lớp policy khác chặn mismatch.
+This helps when clients/proxies require `SOAPAction`, for auditing, or when an action-routing policy applies. However, **`@PayloadRoot` does not inspect `SOAPAction`**. If a client sends a v2 `SOAPAction` with a v1 Body QName, payload-root mapping can still pick the v1 handler unless another policy layer blocks the mismatch.
 
-Cần có test phát hiện action và body version mâu thuẫn nếu binding và security policy yêu cầu sự nhất quán đó.
+Include tests catching action/body version mismatches whenever bindings and security policies require them to agree.
 
-## 7. Khai báo hai endpoint với `@PayloadRoot`
+## 7. Declaring two endpoints with `@PayloadRoot`
 
 ### 7.1. Endpoint v1
 
-Để tránh trùng tên JAXB classes v1/v2, ví dụ dùng **tên kiểu đầy đủ** ở chữ ký; giả định mã JAXB được sinh bởi XJC từ hai XSD tương ứng.
+To avoid class name collisions between v1/v2 JAXB classes, the example uses **fully qualified type names** in signatures, assuming JAXB code was generated by XJC from the two XSDs.
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -422,23 +422,23 @@ public final class ShipmentV2Endpoint {
 }
 ```
 
-Ở đây `ShipmentStatusQuery`, `ShipmentSnapshot`, `ShipmentStatusOptions`, `ShipmentV1Mapper` và `ShipmentV2Mapper` là **abstraction/domain/adapter giả định**, không phải lớp tích hợp sẵn của Spring-WS. `findAuthorized(...)` minh họa một API application layer phải kiểm tra danh tính/ngữ cảnh truy cập đã được xác thực, không chỉ dựa vào `shipmentId`; cách truyền caller identity thực tế cần được thiết kế phù hợp.
+Here `ShipmentStatusQuery`, `ShipmentSnapshot`, `ShipmentStatusOptions`, `ShipmentV1Mapper`, and `ShipmentV2Mapper` are **hypothetical domain/adapter abstractions**, not built-in Spring-WS classes. `findAuthorized(...)` illustrates an application-layer API that must verify authenticated caller identity/access context rather than trusting `shipmentId` alone; design how caller identity is passed appropriately.
 
-Cả hai endpoint có thể nằm trong cùng Spring application context và cùng được khám phá bởi endpoint mapping cho annotations. Hai annotation không va chạm vì namespace khác nhau.
+Both endpoints can live in the same Spring application context and be discovered by annotation endpoint mapping. Their annotations do not collide because their namespaces differ.
 
-### 7.3. Lựa chọn một endpoint class hay hai class?
+### 7.3. One endpoint class or two classes?
 
-Cũng có thể khai báo **một** class `@Endpoint` chứa hai method với hai `@PayloadRoot` khác namespace: method thứ nhất có chữ ký JAXB v1 và gọi mapper v1, method thứ hai có chữ ký JAXB v2 và gọi mapper v2. Spring-WS chọn method theo QName như ở mục 3; **tên Java method hoặc việc chúng thuộc cùng class không phải version selector**. Trong code production, mỗi method vẫn phải trả đúng generated JAXB response cùng version.
+You can also place both `@PayloadRoot` methods (with different namespaces) inside **one** `@Endpoint` class: the first takes/returns v1 JAXB types and calls the v1 mapper, and the second handles v2. Spring-WS selects the method by QName as in section 3; **Java method names or sharing a class are not version selectors**. In production code, each method must still return the generated JAXB response for its version.
 
-Việc gom vào một class thích hợp khi hai thao tác rất nhỏ và cùng chính sách vận hành. Khi có nhiều operation, WSDL Fault khác nhau hoặc kế hoạch ngừng hỗ trợ độc lập, **tách class theo version** như hai ví dụ ở mục 7.1–7.2 thường dễ review, cấu hình và kiểm thử hơn.
+Grouping into one class fits small operations sharing operational policies. When there are many operations, distinct WSDL Faults, or independent deprecation schedules, **splitting classes per version** like sections 7.1–7.2 is usually easier to review, configure, and test.
 
-## 8. Tổ chức JAXB model và mapper theo version
+## 8. Organizing JAXB models and mappers per version
 
-### 8.1. Không trộn hai bộ model vào cùng package
+### 8.1. Do not mix both models into the same package
 
-Khi hai XSD đều có `GetShipmentStatusRequest` và `GetShipmentStatusResponse`, sinh vào cùng một Java package sẽ dẫn đến **xung đột tên class** hoặc nhầm JAXB context.
+When both XSDs declare `GetShipmentStatusRequest` and `GetShipmentStatusResponse`, generating into one Java package causes **class name collisions** or confused JAXB contexts.
 
-Một bố cục rõ:
+A clean layout:
 
 ```text
 build/generated/...
@@ -460,11 +460,11 @@ src/main/java/com/example/shipment/
     domain/ShipmentSnapshot.java
 ```
 
-Sinh JAXB từ XSD trong Maven/Gradle build và đặt source trong `target/generated-sources` hoặc `build/generated/sources`. Có thể dùng XJC binding file để định nghĩa package theo namespace hoặc các execution/task riêng. Mỗi task cần đầu ra riêng và quản lý imports/binding files.
+Generate JAXB from XSD in your Maven/Gradle build into `target/generated-sources` or `build/generated/sources`. Use an XJC bindings file to map packages by namespace, or separate build executions/tasks. Each task needs its own output directory and managed imports/binding files.
 
-### 8.2. Mapper v1 giữ đúng hợp đồng cũ
+### 8.2. Mapper v1 preserves the old contract
 
-Ví dụ domain:
+Domain model example:
 
 ```java
 public record ShipmentCheckpoint(String code, java.time.Instant at) {}
@@ -477,7 +477,7 @@ public record ShipmentSnapshot(
 public record ShipmentStatusOptions(boolean includeHistory) {}
 ```
 
-Mapper v1 chỉ công bố trường v1:
+Mapper v1 exposes only v1 fields:
 
 ```java
 public final class ShipmentV1Mapper {
@@ -494,9 +494,9 @@ public final class ShipmentV1Mapper {
 }
 ```
 
-Không thêm `checkpoints` vào XML v1 dù domain đã có dữ liệu này. Hợp đồng v1 vẫn chỉ có hai trường đã công bố.
+Never add `checkpoints` to v1 XML even though the domain holds that data. The v1 contract still exposes only its two published fields.
 
-### 8.3. Mapper v2 bổ sung projection mới
+### 8.3. Mapper v2 adds the new projection
 
 ```java
 public final class ShipmentV2Mapper {
@@ -521,27 +521,27 @@ public final class ShipmentV2Mapper {
         response.setStatus(snapshot.status());
 
         if (options.includeHistory()) {
-            // Chuyển checkpoints của domain sang JAXB v2 list.
-            // Triển khai dựa trên JAXB classes sinh từ XSD v2.
+            // Map domain checkpoints into the JAXB v2 list.
+            // Implement against the actual XSD v2-generated JAXB classes.
         }
         return response;
     }
 }
 ```
 
-Đây là **mẫu định hướng mapping**. Getter `isIncludeHistory()` có thể khác giữa các phiên bản/binding XJC (`getIncludeHistory()` hoặc kiểu khác). Cần kiểm tra generated Java thực. Phần map `checkpoints` cố ý để ở mức trách nhiệm, không khẳng định tên Java nested classes của XJC mà chưa sinh mã.
+This is a **mapping blueprint**. The `isIncludeHistory()` getter name may vary across XJC versions/bindings (`getIncludeHistory()` or another type). Inspect the actual generated Java code. The `checkpoints` mapping is intentionally left at responsibility level rather than guessing XJC nested class names without running generation.
 
-Điểm thiết kế: nếu client v2 không yêu cầu lịch sử, mapper có thể bỏ `checkpoints` theo quy ước XSD. Domain query cũng có thể được tối ưu để không đọc lịch sử khi không cần; lúc đó điều chỉnh `ShipmentStatusQuery` nhận `ShipmentStatusOptions` thay vì luôn đọc toàn bộ snapshot.
+Design note: if a v2 client does not request history, the mapper can omit `checkpoints` per XSD rules. The domain query can also be optimized to skip reading history when unneeded by passing `ShipmentStatusOptions` into `ShipmentStatusQuery` instead of always loading the full snapshot.
 
-### 8.4. JAXB root và `JAXBElement`
+### 8.4. JAXB root and `JAXBElement`
 
-Nếu generated class có `@XmlRootElement`, Spring-WS có thể nhận/trả trực tiếp trong cấu hình adapter phù hợp. Nếu XJC tạo named type và `ObjectFactory` có factory method ra `JAXBElement<T>`, endpoint/mapper cần bao root QName đúng.
+If generated classes carry `@XmlRootElement`, Spring-WS can accept/return them directly with a suitable adapter configuration. If XJC creates named types and `ObjectFactory` produces `JAXBElement<T>`, endpoints/mappers must wrap the root QName properly.
 
-Tuyệt đối không lấy JAXB object v1 rồi đổi namespace bằng chuỗi `replace("v1", "v2")`. Các thay đổi schema còn có thứ tự, optionality, kiểu và semantics; phải chuyển qua model/mapper có kiểm chứng.
+Never take a v1 JAXB object and swap namespaces via `replace("v1", "v2")` string manipulation. Schema changes also affect element order, optionality, types, and semantics; convert through verified models and mappers.
 
-## 9. Công bố đồng thời WSDL v1 và v2
+## 9. Publishing WSDL v1 and v2 concurrently
 
-Một Spring-WS application có thể khai báo hai WSDL definition beans. Nếu dùng **WSDL tĩnh**, ví dụ:
+A Spring-WS application can declare two WSDL definition beans. When using **static WSDLs**, for example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -566,35 +566,35 @@ public class VersionedWsdlConfig {
 }
 ```
 
-Trong cấu hình servlet Spring-WS phục vụ WSDL definitions phù hợp, tên bean có thể tương ứng với tài nguyên kiểu `/ws/shipmentV1.wsdl` và `/ws/shipmentV2.wsdl`; URL chính xác phụ thuộc servlet mapping và application context. **Phải kiểm tra thực tế đường dẫn xuất bản**, không suy luận chỉ từ tên bean.
+In a Spring-WS servlet configured to serve WSDL definitions, bean names typically correspond to paths like `/ws/shipmentV1.wsdl` and `/ws/shipmentV2.wsdl`; exact URLs depend on servlet mapping and application context. **Verify the actual published paths**, rather than inferring solely from bean names.
 
-Một WSDL tĩnh cần đi kèm toàn bộ XSD import và phải khớp:
+A static WSDL must be accompanied by all imported XSDs and match:
 
-- Namespace và global elements của đúng version.
-- SOAP 1.1/1.2 binding và SOAPAction.
-- `wsdl:fault` và detail schema nếu hợp đồng có typed fault.
-- Địa chỉ `soap:address` thích hợp với môi trường/cơ chế publish.
-- Security policy cần thiết và các tuyên bố compatibility.
+- The right version's namespace and global elements.
+- SOAP 1.1/1.2 bindings and `SOAPAction`.
+- `wsdl:fault` and detail schemas if the contract declares typed faults.
+- `soap:address` appropriate for the environment and publishing setup.
+- Required security policies and compatibility declarations.
 
-Spring-WS cũng có `DefaultWsdl11Definition` để sinh WSDL dựa trên XSD và convention. Nếu sử dụng cơ chế này cho nhiều version, hãy kiểm tra WSDL được sinh có đúng operation/fault/binding và không vô tình đổi hợp đồng đối tác. Với giao diện đã ký kết hoặc cần Fault/policy tùy biến, công bố WSDL tĩnh đã review thường dễ kiểm soát hơn.
+Spring-WS also provides `DefaultWsdl11Definition` to derive WSDLs from XSDs by convention. If using it across multiple versions, inspect the generated WSDLs to confirm operations, faults, and bindings are accurate and do not accidentally alter partner contracts. For signed interfaces or custom faults/policies, publishing reviewed static WSDLs is usually easier to control.
 
-### 9.1. Một SOAP URI vẫn có thể xử lý hai namespace
+### 9.1. One SOAP URI can still handle both namespaces
 
-Hai WSDL có thể dùng cùng SOAP transport address, ví dụ `https://api.example.invalid/ws`. Trong trường hợp đó, QName bên trong Body quyết định endpoint mà Spring-WS chọn.
+Both WSDLs can share one SOAP transport address, e.g., `https://api.example.invalid/ws`. In that case, the QName inside the Body determines which endpoint Spring-WS picks.
 
-Nếu muốn URL riêng `/ws/v1` và `/ws/v2`, cần cấu hình servlet mapping, application context, endpoint mapping hoặc gateway routing để **thực sự tách và kiểm soát** chúng. Đặt thêm path string trong WSDL mà không thay runtime không tạo isolation.
+If you want separate URLs like `/ws/v1` and `/ws/v2`, configure servlet mappings, application contexts, endpoint mappings, or gateway routing to **genuinely isolate and enforce** them. Putting different path strings in WSDL without changing runtime routing creates no real isolation.
 
-## 10. Khi nào `@PayloadRoot` không đủ?
+## 10. When is `@PayloadRoot` not enough?
 
-### 10.1. Hai version có cùng QName
+### 10.1. Two versions share the same QName
 
-Giả sử đối tác giữ nguyên:
+Suppose partners keep:
 
 ```text
 {urn:example:shipment}GetShipmentStatusRequest
 ```
 
-cho cả v1 và v2, chỉ thêm trường và muốn chọn bằng HTTP path hoặc SOAPAction. Khi đó hai methods sau có **cùng mapping key**:
+for both v1 and v2, only adding fields and wanting selection by HTTP path or `SOAPAction`. Then both methods share the **same mapping key**:
 
 ```java
 @PayloadRoot(
@@ -602,76 +602,76 @@ cho cả v1 và v2, chỉ thêm trường và muốn chọn bằng HTTP path ho�
     localPart = "GetShipmentStatusRequest")
 ```
 
-Không thể chỉ viết hai `@PayloadRoot` giống hệt rồi mong Spring-WS tự chọn theo số phiên bản không tồn tại trong key. Tùy cấu hình/version framework, mapping trùng có thể bị từ chối, mơ hồ hoặc một handler che handler khác; kết quả đó **không phải hợp đồng routing đáng tin cậy**.
+You cannot simply write two identical `@PayloadRoot` annotations expecting Spring-WS to choose based on a version number absent from the key. Depending on framework configuration/version, duplicate mappings may be rejected, ambiguous, or let one handler shadow another; that is **not a reliable routing contract**.
 
-Những lựa chọn cần cân nhắc:
+Options to consider:
 
-1. **Ưu tiên namespace version riêng** cho breaking contract change, ví dụ `urn:example:shipment:v1` và `urn:example:shipment:v2`.
-2. **Đổi global root element name** khi namespace không thể đổi, ví dụ `GetShipmentStatusV1Request`/`GetShipmentStatusV2Request`.
-3. **Tách endpoint qua URL/servlet/application context** với cấu hình routing thực sự tách hai vùng handler.
-4. **Chọn `@SoapAction`** hoặc một `EndpointMapping` khác khi WSDL/binding thỏa thuận action là tín hiệu định tuyến; cần đánh giá thứ tự mapping và các trường hợp action missing/mismatch.
-5. **Custom EndpointMapping** dựa trên Header/metadata đã được định nghĩa và xác thực khi yêu cầu phức tạp, với test xung đột, tính bảo mật và hành vi khi thiếu version.
+1. **Prefer distinct versioned namespaces** for breaking contract changes, e.g., `urn:example:shipment:v1` and `urn:example:shipment:v2`.
+2. **Rename global root elements** if the namespace cannot change, e.g., `GetShipmentStatusV1Request`/`GetShipmentStatusV2Request`.
+3. **Separate endpoints by URL/servlet/application context** with routing configurations that truly isolate both handler sets.
+4. **Choose `@SoapAction`** or another `EndpointMapping` when WSDL/binding agrees action is the routing signal; evaluate mapping order and missing/mismatch action cases.
+5. **Custom `EndpointMapping`** using a defined, validated Header/metadata when requirements are complex, complete with conflict, security, and missing-version tests.
 
-Đừng chọn chiến lược 4–5 nếu mục tiêu có thể đạt được bằng QName rõ ràng: routing dựa trên phần tử Body thường dễ kiểm chứng với XSD/WSDL và JAXB.
+Avoid options 4–5 when clear QNames solve the goal: Body-element routing is much easier to verify against XSD/WSDL and JAXB.
 
-### 10.2. So sánh chiến lược
+### 10.2. Strategy comparison
 
-| Tiêu chí | QName namespace version | SOAPAction | HTTP path | SOAP Header version |
+| Criterion | Versioned QName Namespace | SOAPAction | HTTP Path | SOAP Header Version |
 | --- | --- | --- | --- | --- |
-| Phản ánh trong XSD | Rõ trong QName | Không; thuộc binding/WSDL | Không; thuộc transport | Có thể được công bố trong header/schema/policy |
-| Spring-WS hỗ trợ cơ bản | `@PayloadRoot` | `@SoapAction`/mapping tương ứng | Servlet/gateway/custom mapping | Custom mapping/interceptor |
-| Độ phụ thuộc client/proxy | Thấp nếu XML đúng | Phải gửi/giữ đúng action | Phải gọi URL đúng | Phải tạo/hiểu header đúng |
-| Rủi ro khi QName trùng | Không xảy ra nếu version namespace khác | Action thiếu hoặc trùng | Một servlet có thể vẫn dùng chung mapping | Header không xác thực/dễ bị thiếu |
-| Điểm cần test | QName, namespace, XML | Action–Body nhất quán | Routing thực qua URL | mustUnderstand, WS-Security, header QName |
-| Gợi ý | Mặc định tốt cho breaking schema | Dùng khi contract/binding yêu cầu | Hữu ích để cô lập triển khai/version | Chỉ dùng khi có profile tích hợp rõ |
+| Reflected in XSD | Explicit in QName | No; belongs to binding/WSDL | No; belongs to transport | Can be declared in header/schema/policy |
+| Basic Spring-WS support | `@PayloadRoot` | `@SoapAction` / matching mapping | Servlet/gateway/custom mapping | Custom mapping/interceptor |
+| Client/proxy dependency | Low when XML is right | Must send/preserve action | Must call right URL | Must construct/understand header |
+| Duplicate QName risk | None if version namespaces differ | Action missing or duplicated | Single servlet may still share mappings | Header unauthenticated / easily omitted |
+| What to test | QName, namespace, XML | Action–Body consistency | Actual URL routing | `mustUnderstand`, WS-Security, header QName |
+| Recommendation | Strong default for breaking schemas | Use when contract/binding requires | Useful to isolate deployments/versions | Use only with a clear integration profile |
 
-### 10.3. `@SoapAction` không tự thay `@PayloadRoot`
+### 10.3. `@SoapAction` does not automatically replace `@PayloadRoot`
 
-Spring-WS có hỗ trợ ánh xạ theo SOAPAction trong một số cấu hình, nhưng điều đó không có nghĩa gắn thêm annotation `@SoapAction` lên mọi handler sẽ tự động thực thi kiểm tra “SOAPAction v2 + Body QName v2” như một điều kiện kết hợp.
+Spring-WS supports `SOAPAction`-based mapping in some setups, yet adding `@SoapAction` alongside `@PayloadRoot` on handlers does not automatically enforce "v2 `SOAPAction` + v2 Body QName" as a combined condition.
 
-Tùy cấu hình có thể tồn tại nhiều endpoint mappings với ưu tiên khác nhau. **Phải kiểm tra độ ưu tiên, routing thực tế và hành vi khi thiếu/trùng action**. Nếu policy yêu cầu action và body phiên bản khớp, hãy kiểm tra điều kiện này rõ ràng và trả lỗi có kiểm soát.
+Multiple endpoint mappings may exist with different priorities. **Test actual precedence, routing, and missing/duplicate action behavior.** If policy requires action and body version to match, check that rule explicitly and return a controlled error.
 
-## 11. Schema validation theo version
+## 11. Versioned schema validation
 
-Hai version cần được validate theo schema tương ứng, không tùy tiện dùng XSD v2 để kiểm tra message v1.
+Each version must be validated against its own schema—never blindly use v2 XSD to validate v1 messages.
 
-Một tổ chức triển khai có thể dùng:
+An implementation can use:
 
-- Spring-WS `PayloadValidatingInterceptor` cấu hình XSD phù hợp.
-- Interceptor/EndpointMapping theo namespace để áp dụng schema version đúng nếu cần validation chuyên biệt.
-- Một schema set có nhiều namespace không xung đột nếu bộ validator/cấu hình thực tế hỗ trợ và đã được kiểm thử.
-- Contract tests độc lập cho v1 và v2 ở mức XML payload và SOAP envelope.
+- Spring-WS `PayloadValidatingInterceptor` configured with the appropriate XSD.
+- Namespace-aware interceptors/`EndpointMapping` to apply the right schema version when specialized validation is needed.
+- A combined multi-namespace schema set without conflicts if the validator and config support and test it.
+- Independent contract tests for v1 and v2 at both XML payload and SOAP envelope levels.
 
-### 11.1. Vì sao không chỉ tin JAXB unmarshalling?
+### 11.1. Why not rely solely on JAXB unmarshalling?
 
-Một JAXB object được tạo thành công chưa chắc đã qua mọi ràng buộc XSD. Ví dụ `shipmentId` quá dài hoặc `xs:sequence` sai có thể chỉ bị phát hiện khi schema validation được bật đúng.
+Successfully instantiating a JAXB object does not guarantee all XSD constraints passed. For example, an oversized `shipmentId` or wrong `xs:sequence` order may only be caught when schema validation is properly enabled.
 
-Các tình huống phải test:
+Scenarios to test:
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| V1 request đúng namespace v1 | Route v1, validate theo v1 XSD. |
-| V2 request đúng namespace v2 | Route v2, validate theo v2 XSD. |
-| V1 request có `includeHistory` của v2 | Bị chặn nếu v1 XSD không cho phép trường đó. |
-| V2 request thiếu `shipmentId` | Bị từ chối trước application service. |
-| Root không có namespace | Không route nhầm v1/v2. |
-| V1 prefix đổi từ `s1` thành `x` nhưng URI giữ nguyên | Vẫn route v1. |
-| Unknown namespace `v3` | Không đi vào fallback v2 một cách ngầm định. |
-| Response v2 chứa `checkpoints` sai thứ tự | Contract test phát hiện XSD invalid. |
+| v1 request with v1 namespace | Routes to v1, validates against v1 XSD. |
+| v2 request with v2 namespace | Routes to v2, validates against v2 XSD. |
+| v1 request carrying v2's `includeHistory` | Blocked when v1 XSD disallows that field. |
+| v2 request missing `shipmentId` | Rejected before application service runs. |
+| Root with no namespace | Does not accidentally route to v1 or v2. |
+| v1 prefix changed from `s1` to `x`, URI unchanged | Still routes to v1. |
+| Unknown namespace `v3` | No silent fallback to v2. |
+| v2 response with misordered `checkpoints` | Contract test catches XSD violation. |
 
-Nếu dùng schema validation ở interceptor, hãy xác minh **interceptor nào thực sự chạy** khi endpoint không match. Một request unknown QName có thể bị từ chối ở endpoint mapping trước khi logic validation của một endpoint cụ thể chạy. Việc quan sát lỗi cần phân biệt “không tìm thấy endpoint” với “payload sai XSD”.
+When running schema validation in an interceptor, verify **which interceptors actually execute** when no endpoint matches. An unknown QName may fail at endpoint mapping before a specific endpoint's validation logic runs. Error monitoring should distinguish "no endpoint found" from "schema-invalid payload."
 
-## 12. Version-specific SOAP Fault và mã lỗi
+## 12. Version-specific SOAP Faults and error codes
 
-Khi hợp đồng v1/v2 có typed SOAP Fault, hãy xử lý như các giao diện công khai khác:
+When v1/v2 contracts declare typed SOAP Faults, treat them like any other public interface:
 
-- v1 Fault detail nằm trong namespace v1, theo XSD/WSDL v1.
-- v2 Fault detail nằm trong namespace v2, theo XSD/WSDL v2.
-- Tên/mã lỗi có thể ổn định chung nếu semantics giống nhau, nhưng **XML QName/shape phải đúng version**.
-- Một exception Java nội bộ không nên lộ trực tiếp cho client dưới dạng tên class hoặc stack trace.
-- Một resolver chung không được tạo `v2:FaultDetail` cho mọi request chỉ vì code mới mặc định dùng v2.
+- v1 Fault details live in the v1 namespace per v1 XSD/WSDL.
+- v2 Fault details live in the v2 namespace per v2 XSD/WSDL.
+- Error names/codes can remain stable when semantics match, while the **XML QName/shape must match the version**.
+- Internal Java exceptions must never leak to clients as class names or stack traces.
+- A shared resolver must not emit `v2:FaultDetail` for every request just because new code defaults to v2.
 
-Ví dụ Fault SOAP 1.1 cho v1:
+Example SOAP 1.1 Fault for v1:
 
 ```xml
 <soapenv:Envelope
@@ -692,68 +692,68 @@ Ví dụ Fault SOAP 1.1 cho v1:
 </soapenv:Envelope>
 ```
 
-Đây là **ví dụ cấu trúc Fault**, không phải XML mà hai XSD tối giản ở mục 5 tự động cho phép: để dùng typed detail này, cần bổ sung `ShipmentFaultDetail` và kiểu lỗi vào XSD v1, đồng thời khai báo `wsdl:fault` trong WSDL v1. Tương tự nếu muốn typed Fault v2.
+This is a **Fault structure example**, not XML automatically allowed by the two minimal XSDs in section 5: to use this typed detail, add `ShipmentFaultDetail` and error types to the v1 XSD and declare `wsdl:fault` in the v1 WSDL. Do the same for v2 typed Faults.
 
-### 12.1. Lỗi route là lỗi protocol/contract, không phải mã nghiệp vụ
+### 12.1. Routing errors are protocol/contract errors, not business codes
 
-Một request có QName unknown không nên được ứng dụng tự đoán là v2 rồi xử lý; nó có thể thuộc namespace sai, version chưa hỗ trợ hoặc tấn công. Hãy trả lỗi SOAP/transport theo cấu hình và log metadata an toàn.
+An application should never guess that an unknown QName is v2 and process it; it may be a wrong namespace, unsupported version, or attack. Return the configured SOAP/transport error and log safe metadata.
 
-Đừng trả thông báo tiết lộ các route/operation nội bộ không công bố. Dùng mã lỗi công khai và correlation ID nếu hợp đồng cần, nhưng không lộ class name, SQL hoặc nội dung security credential.
+Never return messages revealing unpublished internal routes or operations. Use public error codes and correlation IDs if specified by the contract, without exposing class names, SQL, or security credentials.
 
-### 12.2. SOAP 1.1 và SOAP 1.2 khi cùng tồn tại
+### 12.2. When SOAP 1.1 and SOAP 1.2 coexist
 
-Nếu phải hỗ trợ cả hai SOAP versions:
+If both SOAP versions must be supported:
 
 - SOAP 1.1 Envelope namespace: `http://schemas.xmlsoap.org/soap/envelope/`.
 - SOAP 1.2 Envelope namespace: `http://www.w3.org/2003/05/soap-envelope`.
-- HTTP media type, SOAPAction/Action và Fault structure khác nhau.
-- Message factory/transport/binding phải xử lý chính xác version.
+- HTTP media types, `SOAPAction`/Action, and Fault structures differ.
+- Message factory, transport, and bindings must handle each version properly.
 
-Đây là chiều tương thích **khác với business contract v1/v2**. Không thay Fault SOAP 1.1 bằng XML SOAP 1.2 chỉ vì domain version chuyển v2.
+This is a compatibility axis **orthogonal to business contract v1/v2**. Never replace a SOAP 1.1 Fault with SOAP 1.2 XML merely because the domain contract moved to v2.
 
-## 13. WS-Security, TLS và routing nhiều version
+## 13. WS-Security, TLS, and multi-version routing
 
-Một ứng dụng hỗ trợ v1/v2 lâu dài thường có chính sách bảo mật tiến hóa:
+An application supporting v1/v2 long-term often has evolving security policies:
 
-| Tầng | Câu hỏi khi hỗ trợ đa version |
+| Layer | Questions When Supporting Multiple Versions |
 | --- | --- |
-| HTTPS/TLS | Hai nhóm client có cùng trust chain, TLS version và cipher policy không? |
-| mTLS | Có certificate/client identity riêng cho từng đối tác không? Rotation thế nào? |
-| SOAP WS-Security | Hai contract có cùng token profile, signature/encryption/timestamp và policy không? |
-| SOAP header | Header v1/v2 có QName khác nhau không? Có `mustUnderstand` không? |
-| Authorization | Domain có kiểm quyền tài khoản/vận đơn trên danh tính đã xác thực không? |
-| XML parser | Có giới hạn DTD/external entities, kích thước và độ sâu XML không? |
-| Logs/tracing | Có nhận diện contract version mà không ghi thông tin nhạy cảm không? |
+| HTTPS/TLS | Do both client groups share the same trust chain, TLS version, and cipher policy? |
+| mTLS | Are client certificates/identities distinct per partner? How does rotation work? |
+| SOAP WS-Security | Do both contracts share token profiles, signature/encryption/timestamp rules, and policies? |
+| SOAP headers | Do v1/v2 headers have different QNames? Is `mustUnderstand` used? |
+| Authorization | Does the domain check account/shipment permissions on the authenticated identity? |
+| XML parser | Are DTD/external entities, payload size, and XML depth bounded? |
+| Logs/tracing | Is contract version recorded without logging sensitive data? |
 
-### 13.1. Đừng route theo header chưa được xác thực nếu header mang ý nghĩa bảo mật
+### 13.1. Do not route by unauthenticated headers if headers carry security impact
 
-Nếu chọn SOAP Header làm version selector, cần xác định:
+If choosing a SOAP Header as a version selector, determine:
 
-1. Header thuộc namespace nào và có được WSDL/policy công bố không.
-2. Trường version có thể bị giả mạo hoặc sửa giữa đường không.
-3. Mối quan hệ với WS-Security signature: header nào được ký, phần nào được kiểm tra trước khi tin cậy.
-4. Cách xử lý khi header thiếu, không hỗ trợ, trùng hoặc mâu thuẫn với Body QName.
-5. Có nguy cơ XML wrapping hoặc một bản XML được ký nhưng ứng dụng xử lý bản khác không.
+1. Which namespace the header belongs to and whether it is published in WSDL/policy.
+2. Whether the version field can be spoofed or altered in transit.
+3. Its relationship with WS-Security signatures: which headers are signed and verified before being trusted.
+4. How missing, unsupported, duplicate, or Body-QName-conflicting headers are handled.
+5. Whether there is any risk of XML wrapping where one XML element is signed while the application processes another.
 
-Tốt nhất, **route dựa trên QName payload đã được mô tả bởi contract**, rồi áp dụng các policy security đúng cho phiên bản/đối tác. Dù vậy, security validation cần diễn ra trước khi use case chấp nhận dữ liệu và phải được thiết kế để chống message tampering.
+Ideally, **route by contract-defined payload QName**, then apply the right security policies for that version/partner. Either way, security validation must run before any use case accepts data and be designed against message tampering.
 
-### 13.2. Một policy không nhất thiết phù hợp mọi version
+### 13.2. One policy may not fit every version
 
-Nếu v1 dùng một profile WS-Security cũ cần ngừng hỗ trợ, không chỉ “tắt kiểm tra chữ ký cho tất cả để v1 chạy được”. Thay vào đó, xem xét policy và cổng giao tiếp riêng, lịch migration, certificate rotation, cho phép song song trong thời gian có kiểm soát, và từ chối client không đạt mức bảo mật tối thiểu.
+If v1 uses a legacy WS-Security profile slated for retirement, never "disable signature checks for everyone so v1 keeps working." Instead, consider separate policies and gateways, migration schedules, certificate rotation, controlled parallel windows, and rejecting clients below minimum security standards.
 
-Để cô lập an ninh/vận hành, đôi khi **hai service deployment hoặc gateway routes riêng** tốt hơn một application context chia sẻ toàn bộ security interceptor. Sự đơn giản của một ứng dụng không được đánh đổi bằng rủi ro phân vùng policy.
+For security/operational isolation, **two separate service deployments or gateway routes** are sometimes better than one application context sharing all security interceptors. Single-app convenience must never be traded for policy-partitioning risks.
 
-## 14. Tổ chức phía SOAP client
+## 14. Organizing the SOAP client side
 
-Client cũng phải biết contract version mà nó gọi:
+Clients must also know which contract version they call:
 
-- Model JAXB và namespace v1 đi kèm WSDL v1.
-- Model JAXB và namespace v2 đi kèm WSDL v2.
-- SOAPAction theo binding tương ứng.
-- Endpoint URI, trust/certificate và security profile theo môi trường/đối tác.
-- Kiểu response và Fault handler đúng version.
+- v1 JAXB models and namespaces paired with v1 WSDL.
+- v2 JAXB models and namespaces paired with v2 WSDL.
+- `SOAPAction` matching each binding.
+- Endpoint URI, truststore/certificates, and security profile per environment/partner.
+- Version-appropriate response types and Fault handlers.
 
-Một adapter rõ ràng có thể định nghĩa các interface riêng:
+Clean adapter boundaries can define dedicated gateways:
 
 ```java
 public interface ShipmentStatusGateway {
@@ -771,13 +771,13 @@ public final class ShipmentV2SoapGateway
 }
 ```
 
-Đây là **phác thảo kiến trúc**, không phải class runnable độc lập. Client không nên dựa vào logic “thử v2, nếu lỗi thì tự động gửi lại v1” cho operation ghi dữ liệu: lỗi có thể do authorization/timeout/partial commit, không phải version.
+This is an **architectural sketch**, not standalone runnable classes. Clients must never rely on "try v2, and on error auto-resend v1" for write operations: failures can stem from authorization, timeout, or partial commit rather than version.
 
-### 14.1. Có nên dùng cùng `WebServiceTemplate`?
+### 14.1. Should you share one `WebServiceTemplate`?
 
-Có thể nếu cấu hình JAXB context, message factory, interceptor và transport thực sự hỗ trợ cả hai model/policy. Nhưng với hai JAXB namespaces khác nhau, việc dùng marshaller riêng cho từng phiên bản thường rõ và dễ kiểm thử hơn.
+You can if the JAXB context, message factory, interceptors, and transport actually support both models and policies. Yet with two distinct JAXB namespaces, separate marshallers per version are usually clearer and easier to test.
 
-Ví dụ cấu hình bean OXM theo version:
+Example versioned OXM bean config:
 
 ```java
 @Bean("shipmentV1Marshaller")
@@ -795,108 +795,108 @@ Jaxb2Marshaller v2Marshaller() {
 }
 ```
 
-Khi có nhiều `Marshaller`/`Unmarshaller` beans, phải chọn đúng qua `@Qualifier` hoặc wiring rõ ràng. Với Spring-WS client, `WebServiceTemplate` có `setMarshaller` và `setUnmarshaller`; phía server cần endpoint method adapter/argument resolver hỗ trợ generated JAXB types theo cấu hình đang dùng.
+When multiple `Marshaller`/`Unmarshaller` beans exist, wire them explicitly with `@Qualifier`. On the Spring-WS client, `WebServiceTemplate` exposes `setMarshaller` and `setUnmarshaller`; on the server, endpoint method adapters/argument resolvers must support the generated JAXB types in your setup.
 
-Không sinh JAXB từ v2 rồi ép nó xử lý XML v1 bằng cách đổi context path tùy tiện.
+Never generate JAXB from v2 and force it to handle v1 XML by arbitrarily changing the context path.
 
-## 15. Vận hành và quan sát theo contract version
+## 15. Operations and observability by contract version
 
-Trong thời gian chạy song song, tỷ lệ sử dụng v1 giảm dần là thông tin quan trọng để quyết định ngừng hỗ trợ.
+During parallel runs, declining v1 usage is critical evidence for deciding end-of-life (EOL).
 
-Nên có metric/tag như:
+Useful metrics and tags:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `soap_requests_total{contract="v1", operation="GetShipmentStatus"}` | Tần suất v1 theo operation. |
-| `soap_requests_total{contract="v2", operation="GetShipmentStatus"}` | Tần suất v2. |
-| `soap_faults_total{contract="v1", code="..."}` | Fault của v1, không đếm chung với v2. |
-| `soap_unmatched_qname_total` | Phát hiện client gửi namespace hoặc operation chưa hỗ trợ. |
-| `soap_validation_failures_total{contract="v2"}` | Client v2 gửi XML sai XSD. |
-| `soap_request_duration_seconds{contract="v2"}` | p95/p99 latency theo version. |
-| `soap_security_rejections_total{policy="..."}` | Lỗi signature/token/certificate trong phạm vi policy phù hợp. |
+| `soap_requests_total{contract="v1", operation="GetShipmentStatus"}` | v1 request rate by operation. |
+| `soap_requests_total{contract="v2", operation="GetShipmentStatus"}` | v2 request rate. |
+| `soap_faults_total{contract="v1", code="..."}` | v1 Faults tracked separately from v2. |
+| `soap_unmatched_qname_total` | Detects clients sending unsupported namespaces or operations. |
+| `soap_validation_failures_total{contract="v2"}` | v2 clients sending schema-invalid XML. |
+| `soap_request_duration_seconds{contract="v2"}` | p95/p99 latency per version. |
+| `soap_security_rejections_total{policy="..."}` | Signature/token/certificate failures within the relevant policy. |
 
-Tên metric chỉ minh họa, không phải mặc định của Spring-WS. Không đưa request ID hoặc shipment ID có cardinality cao vào metric label; lưu correlation ID ở trace/log theo chính sách bảo vệ dữ liệu.
+Metric names are illustrative, not Spring-WS defaults. Never put high-cardinality request IDs or shipment IDs into metric labels; store correlation IDs in traces/logs per data-protection policy.
 
-### 15.1. Không chỉ đếm số request để quyết định EOL
+### 15.1. Do not rely solely on request counts to decide EOL
 
-Một đối tác ít gọi v1 nhưng dùng trong nghiệp vụ quan trọng vẫn có thể bị ảnh hưởng nặng khi cắt hỗ trợ. Cần biết:
+A partner calling v1 infrequently for a critical workflow can still suffer severely if support is cut off. Track:
 
-- Những client/đối tác nào còn dùng v1.
-- Những operation có ảnh hưởng giao dịch hoặc thanh toán.
-- Các contract tests của client cũ có còn chạy không.
-- SLA và thời điểm peak theo tháng/quý.
-- Certificate/security policy và hạn hỗ trợ đã ký.
-- Có phương án rollback khi nâng cấp gateway/endpoint không.
+- Which clients/partners still call v1.
+- Which operations affect transactions or billing.
+- Whether legacy client contract tests still pass.
+- SLAs and monthly/quarterly peak windows.
+- Certificate/security policies and contracted support dates.
+- Rollback plans when upgrading gateways or endpoints.
 
-## 16. Chiến lược migration v1 → v2
+## 16. Migration strategy from v1 to v2
 
-Một lịch nâng cấp an toàn thường qua nhiều giai đoạn:
+A safe upgrade schedule typically spans several stages:
 
 ```mermaid
 flowchart TD
-    A[Đóng băng v1 contract] --> B[Thiết kế + kiểm thử XSD/WSDL v2]
-    B --> C[Deploy v1 và v2 song song]
-    C --> D[Cung cấp WSDL v2 + migration guide]
-    D --> E[Đối tác thử v2 trên sandbox]
-    E --> F[Canary / theo dõi lỗi]
-    F --> G[Di chuyển đối tác theo đợt]
-    G --> H[Đo traffic v1 và xác nhận EOL]
-    H --> I[Ngừng hỗ trợ v1 theo thỏa thuận]
+    A[Freeze v1 contract] --> B[Design + test v2 XSD/WSDL]
+    B --> C[Deploy v1 and v2 in parallel]
+    C --> D[Publish v2 WSDL + migration guide]
+    D --> E[Partners test v2 in sandbox]
+    E --> F[Canary / monitor errors]
+    F --> G[Migrate partners in waves]
+    G --> H[Measure v1 traffic and confirm EOL]
+    H --> I[Retire v1 per agreement]
 ```
 
-### 16.1. Checklist cho từng giai đoạn
+### 16.1. Stage checklists
 
-**Trước khi phát hành v2:**
+**Before releasing v2:**
 
-- Giữ XSD/WSDL v1 bất biến, kèm fixtures.
-- Chốt QName mới, schema mới, operation semantics và Fault mapping.
-- Tách generated JAXB packages và endpoint handlers.
-- Viết tests chứng minh request v1 vẫn route vào v1 và response v1 không thay đổi.
-- Chuẩn bị test SOAP 1.1/1.2, WS-Security, certificate trust và tất cả header nếu được áp dụng.
+- Keep v1 XSD/WSDL immutable, along with golden fixtures.
+- Finalize new QNames, schema, operation semantics, and Fault mappings.
+- Separate generated JAXB packages and endpoint handlers.
+- Write tests proving v1 requests still route to v1 with unchanged v1 responses.
+- Prepare tests for SOAP 1.1/1.2, WS-Security, certificate trust, and all headers if applicable.
 
-**Trong thời gian chạy song song:**
+**During parallel operation:**
 
-- Công bố URL WSDL v1/v2 rõ ràng và versioned artifacts.
-- Thử SOAP client Java và ít nhất một stack đối tác như .NET/ESB nếu có yêu cầu.
-- Giữ lỗi từ v1 ra v1 Fault schema.
-- Quan sát unmatched QName, security failures, latency, tỉ lệ traffic từng version.
-- Cung cấp hướng dẫn mapping trường: v1 `status` → v2 `status`/`checkpoints`, giá trị default, enum mới và cấu trúc Fault.
+- Publish clear v1/v2 WSDL URLs and versioned artifacts.
+- Test Java SOAP clients and at least one partner stack like .NET/ESB if required.
+- Ensure v1 errors serialize using the v1 Fault schema.
+- Monitor unmatched QNames, security failures, latency, and traffic share per version.
+- Provide field mapping guides: v1 `status` → v2 `status`/`checkpoints`, defaults, new enums, and Fault structure.
 
-**Trước khi ngừng v1:**
+**Before retiring v1:**
 
-- Xác nhận đối tác và trách nhiệm hợp đồng, không chỉ thống kê ngắn hạn.
-- Có thời hạn thông báo và migration window.
-- Kiểm thử rollback/security khi cần.
-- Đảm bảo client cũ nhận thông báo version retired theo chính sách đã công bố thay vì âm thầm map sang v2.
+- Confirm partner readiness and contractual obligations rather than short-term traffic dips alone.
+- Provide advance notice and a migration window.
+- Test rollback/security as needed.
+- Ensure legacy clients receive a policy-compliant version-retired error instead of silently routing them into v2.
 
-### 16.2. Không đổi phiên bản đằng sau QName cũ
+### 16.2. Never swap versions behind an old QName
 
-Một anti-pattern là giữ QName `urn:example:shipment:v1` nhưng triển khai v2 với thay đổi bắt buộc, rồi nói “server vẫn cùng đường dẫn nên tương thích”.
+An anti-pattern is keeping QName `urn:example:shipment:v1` while deploying breaking v2 changes and claiming "the server uses the same URL so it's compatible."
 
-Đối tác cũ có thể:
+Legacy partners may:
 
-- Bị lỗi JAXB unmarshal vì response thêm/đổi phần tử.
-- Không hiểu enum hoặc Fault code mới.
-- Vi phạm quy tắc security hoặc schema validation.
-- Gọi operation với ý nghĩa nghiệp vụ đã thay đổi.
+- Fail JAXB unmarshalling due to added or changed elements.
+- Misunderstand new enums or Fault codes.
+- Fail security rules or schema validation.
+- Invoke an operation whose business semantics changed silently.
 
-Nếu v1 không được duy trì, công bố breaking change/version EOL theo thỏa thuận thay vì đổi schema ngầm.
+If v1 cannot be maintained, announce a breaking change / version EOL per agreement instead of mutating the schema silently.
 
-## 17. Kiểm thử routing bằng Spring-WS
+## 17. Testing routing in Spring-WS
 
-### 17.1. Unit test mapper và application service
+### 17.1. Unit tests for mappers and application services
 
-Không cần khởi động SOAP để kiểm tra rằng:
+Without starting SOAP, verify that:
 
-- V1 mapper chỉ tạo `shipmentId` và `status`.
-- V2 mapper xử lý `includeHistory` absent/false/true đúng.
-- V2 mapper tạo `checkpoints` hợp lệ về kiểu và thứ tự XML.
-- Domain service kiểm tra authorization mà không phụ thuộc WSDL version.
-- Exception nội bộ được phân loại thành mã nghiệp vụ theo policy.
+- The v1 mapper populates only `shipmentId` and `status`.
+- The v2 mapper handles absent/`false`/`true` `includeHistory` properly.
+- The v2 mapper produces valid `checkpoints` types and XML order.
+- The domain service enforces authorization independent of WSDL version.
+- Internal exceptions map to business error codes per policy.
 
-### 17.2. Endpoint test với `MockWebServiceClient`
+### 17.2. Endpoint tests with `MockWebServiceClient`
 
-Spring-WS có test support như `MockWebServiceClient` để gửi XML payload vào application context và assert SOAP response mà không mở HTTP server thật. Ví dụ khung:
+Spring-WS provides `MockWebServiceClient` to dispatch XML payloads into the application context and assert SOAP responses without opening an HTTP port. Skeleton example:
 
 ```java
 MockWebServiceClient client =
@@ -915,164 +915,164 @@ client.sendRequest(
         payload(new StringSource(v2ResponseXml)));
 ```
 
-Các biến `v1RequestXml`/`v2RequestXml` và response tương ứng là **XML payload gốc**, không phải toàn bộ Envelope; code test cần static imports phù hợp của Spring-WS test API. Đây là phác thảo, phụ thuộc cấu hình Spring context và JAXB classes thực tế.
+`v1RequestXml`/`v2RequestXml` and corresponding responses are **root XML payloads**, not full Envelopes; real tests need the appropriate Spring-WS Test static imports. This is a sketch depending on your actual Spring context and JAXB classes.
 
-Nên gắn thêm spy/verify để chứng minh route v1 **chỉ gọi** `ShipmentV1Endpoint`, route v2 **chỉ gọi** `ShipmentV2Endpoint`; chỉ so response XML chưa đủ nếu hai handlers tình cờ trả nội dung tương tự.
+Add spies/verifications proving v1 routes **only** to `ShipmentV1Endpoint` and v2 routes **only** to `ShipmentV2Endpoint`; comparing response XML alone is insufficient if both handlers happen to return similar data.
 
 ### 17.3. Contract/interop matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| V1 Body QName + đúng XSD v1 | Handler v1, response/Fault v1. |
-| V2 Body QName + đúng XSD v2 | Handler v2, response/Fault v2. |
-| V1 QName + field `includeHistory` của v2 | Từ chối XSD v1, không xử lý nghiệp vụ. |
-| V2 QName + thiếu `shipmentId` | Validation fail, không gọi domain. |
-| V1 QName + prefix khác | Vẫn route v1. |
-| V2 HTTP URL + V1 QName khi cùng dispatcher | Không tự chuyển thành v2; hành vi phải phù hợp routing policy. |
-| Body QName v1 + SOAPAction v2 | Phát hiện mismatch theo binding/policy, không chạy nhầm v2. |
-| QName `urn:example:shipment:v3` | Không fallback ngầm định; lỗi contract/routing rõ. |
-| Cả hai endpoint khai báo trùng QName | Bị kiểm soát tại startup/test; không cho routing ngẫu nhiên. |
-| JAXB context v1 marshal response v2 | Lỗi được phát hiện; không lẫn model. |
-| SOAP Fault v1/2 | Typed detail QName đúng version khi hợp đồng đã khai báo. |
-| WS-Security signature/timestamp sai | Chặn theo policy; không gọi domain. |
-| Java/JAXB và .NET/ESB client | Cùng hiểu WSDL, namespace, SOAPAction, Fault và optional fields. |
+| v1 Body QName + valid v1 XSD | v1 handler, v1 response/Fault. |
+| v2 Body QName + valid v2 XSD | v2 handler, v2 response/Fault. |
+| v1 QName + v2's `includeHistory` field | Rejected by v1 XSD; no business execution. |
+| v2 QName + missing `shipmentId` | Validation fails; domain never called. |
+| v1 QName + different prefix | Still routes to v1. |
+| v2 HTTP URL + v1 QName on shared dispatcher | Does not auto-upgrade to v2; obeys routing policy. |
+| v1 Body QName + v2 `SOAPAction` | Mismatch caught per binding/policy; never runs v2 by mistake. |
+| QName `urn:example:shipment:v3` | No silent fallback; explicit contract/routing error. |
+| Both endpoints declare duplicate QName | Caught at startup/test; no random routing. |
+| v1 JAXB context marshals v2 response | Caught as error; models stay isolated. |
+| SOAP Fault v1/2 | Version-accurate typed detail QName if declared in contract. |
+| Invalid WS-Security signature/timestamp | Blocked by policy; domain never called. |
+| Java/JAXB and .NET/ESB clients | Both agree on WSDL, namespaces, `SOAPAction`, Faults, and optional fields. |
 
-### 17.4. HTTP integration test vẫn cần thiết
+### 17.4. HTTP integration tests remain necessary
 
-`MockWebServiceClient` hỗ trợ endpoint và payload tests, nhưng kiểm tra servlet path, TLS/mTLS, proxy, SOAPAction HTTP header thực, SOAP 1.1/1.2 media type và công bố các URL WSDL đòi hỏi integration test chạy qua transport tương ứng.
+`MockWebServiceClient` covers endpoint and payload tests, while verifying servlet paths, TLS/mTLS, proxies, real HTTP `SOAPAction` headers, SOAP 1.1/1.2 media types, and WSDL URL publication requires transport-level integration tests.
 
-Với static WSDL, test rằng `shipmentV1.wsdl` và `shipmentV2.wsdl` được truy cập đúng, import XSD resolve được và client codegen thực thành công. Không coi file `shipment-v2.wsdl` có trên disk là bằng chứng đã được servlet publish đúng.
+For static WSDLs, test that `shipmentV1.wsdl` and `shipmentV2.wsdl` are reachable, XSD imports resolve, and real client codegen succeeds. Having `shipment-v2.wsdl` on disk does not prove the servlet published it properly.
 
-## 18. Xử lý tình huống dữ liệu hoặc domain không hỗ trợ v1/v2 giống nhau
+## 18. Handling cases where data or domain differs between v1 and v2
 
-Dùng chung application service là mục tiêu tốt nhưng không bắt buộc tất cả semantics giống nhau.
+Sharing an application service is a good goal, yet not all semantics must be identical.
 
-### 18.1. V2 thêm field nhưng không đổi nghĩa v1
+### 18.1. v2 adds fields without changing v1 semantics
 
-Dễ xử lý bằng mapper: v1 trả projection cũ, v2 bổ sung field. Domain chứa dữ liệu phong phú hơn, mapper cũ bỏ qua field mới.
+Easy to handle in mappers: v1 returns the old projection, v2 adds the new fields. The domain holds richer data and the old mapper ignores new fields.
 
-### 18.2. V2 đổi cách tính hoặc workflow
+### 18.2. v2 changes calculations or workflows
 
-Nếu v2 thay đổi ngữ nghĩa **thực sự**, chẳng hạn `status=DELIVERED` trong v2 yêu cầu xác nhận đối soát mà v1 không có, không được tự dùng một policy mới cho v1 rồi nói đây chỉ là thay đổi serialization.
+If v2 introduces a **true semantic change**—for example, `status=DELIVERED` in v2 requires reconciliation confirmation absent in v1—never silently apply the new policy to v1 and call it a serialization tweak.
 
-Có thể:
+Options:
 
-- Tách use case với policy/strategy version rõ.
-- Chuyển đổi kết quả theo quy tắc tương thích v1 nếu hợp lệ.
-- Tạo operation/domain capability riêng cho v2.
-- Công bố sự khác biệt và test business behavior cho từng version.
+- Separate use cases with explicit versioned policies/strategies.
+- Adapt outputs per v1 compatibility rules when valid.
+- Create a dedicated v2 operation/domain capability.
+- Document the behavioral difference and test business behavior per version.
 
-Lưu ý rằng không nên phân nhánh business bằng HTTP path nếu version thực nằm ở QName mà path không được xác thực: một client có thể gửi path v2 với Body v1.
+Remember never to branch business logic by HTTP path when version lives in QName and the path is unvalidated: a client could send the v2 path with a v1 Body.
 
-### 18.3. Chia sẻ repository và transaction
+### 18.3. Sharing repositories and transactions
 
-Dù hai version có mapper khác nhau, không nhất thiết phải tạo hai cơ sở dữ liệu. Một application service có thể dùng chung repository/transaction với constraints đúng nghiệp vụ. Tuy nhiên, khi v2 bổ sung trạng thái mới, phải kiểm tra client v1 có thể nhận được projection hợp lệ hay không; không để một state mới phá vỡ enum/XSD của v1.
+Even when two versions use separate mappers, you rarely need two databases. One application service can share repositories and transactions with proper business constraints. However, when v2 introduces new statuses, verify v1 clients still receive a valid projection—never let a new state break v1 enums or XSDs.
 
-## 19. Anti-pattern cần tránh
+## 19. Anti-patterns to avoid
 
-### 19.1. Một `@PayloadRoot` cho mọi version và đoán version bằng dữ liệu bên trong
+### 19.1. One `@PayloadRoot` for all versions and guessing version from inner data
 
-Ví dụ đọc XML tự do rồi kiểm tra có `includeHistory` hay không để quyết định v2. Điều này khiến request không đúng schema có thể bị phân loại sai, trộn namespace và tạo lỗ hổng tương thích.
+For instance, inspecting raw XML for `includeHistory` to infer v2. Schema-invalid requests can be misclassified, namespaces get mixed up, and compatibility bugs emerge.
 
-**Cách sửa:** dùng QName versioned hoặc cơ chế version selector được định nghĩa trong WSDL/policy, rồi validate đúng schema.
+**Fix:** use versioned QNames or a version selector defined in WSDL/policy, then validate against the matching schema.
 
-### 19.2. Đổi namespace chỉ khi marshal response
+### 19.2. Swapping namespaces only when marshalling the response
 
-Request v1 được xử lý bởi handler dùng JAXB v2, sau đó code tự `replace("v2","v1")` trên chuỗi XML. Đây là sửa text không có kiểm soát, có thể phá QName, chữ ký WS-Security và thứ tự/kiểu dữ liệu.
+A v1 request is handled with v2 JAXB classes, then code runs `replace("v2","v1")` on the XML string. Uncontrolled text surgery breaks QNames, WS-Security signatures, element ordering, and types.
 
-**Cách sửa:** mapper + JAXB classes riêng theo schema.
+**Fix:** separate mappers and schema-generated JAXB classes.
 
-### 19.3. WSDL v1 trỏ XSD v2
+### 19.3. WSDL v1 pointing to XSD v2
 
-Đổi `schemaLocation` để WSDL v1 import schema v2 mà không đánh giá QName/contract. Client codegen có thể nhận XML model khác với service endpoint.
+Changing `schemaLocation` so v1 WSDL imports the v2 schema without reviewing QNames/contracts. Client codegen builds an XML model incompatible with the service endpoint.
 
-**Cách sửa:** đóng gói artifact theo version, test `xs:import` và QName references.
+**Fix:** package artifacts per version and test `xs:import` and QName references.
 
-### 19.4. Trùng mappings và dựa vào thứ tự bean
+### 19.4. Duplicate mappings relying on bean order
 
-Hai endpoint cùng QName không nên được phân xử bằng may rủi của scan order hoặc endpoint mapping precedence không được kiểm chứng.
+Two endpoints claiming the same QName must never be arbitrated by scan-order luck or unverified endpoint mapping precedence.
 
-**Cách sửa:** một key routing duy nhất cho mỗi contract hoặc isolation có chủ đích.
+**Fix:** one unique routing key per contract or deliberate isolation.
 
-### 19.5. Mọi fault đều trả schema mới nhất
+### 19.5. Returning the latest schema for all Faults
 
-Một resolver chung tạo `ShipmentFaultDetail` namespace v2 cho request v1 có thể phá proxy cũ.
+A shared resolver emitting v2-namespaced `ShipmentFaultDetail` for a v1 request can break legacy proxies.
 
-**Cách sửa:** phân loại lỗi nội bộ thành typed Fault theo đúng contract version và WSDL tương ứng.
+**Fix:** map internal errors to typed Faults matching each contract version and its WSDL.
 
-### 19.6. Không đo traffic phiên bản
+### 19.6. Failing to measure per-version traffic
 
-Nhóm phát triển cho rằng v1 không dùng nữa vì không thấy ticket hỗ trợ, rồi gỡ endpoint.
+Assuming v1 is unused because no support tickets arrived, then deleting the endpoint.
 
-**Cách sửa:** metrics và hợp đồng EOL rõ, theo dõi client/đối tác trước khi loại bỏ.
+**Fix:** collect metrics, establish clear EOL agreements, and track clients/partners before removal.
 
-### 19.7. Cùng một security policy cho mọi version mà không đánh giá
+### 19.7. Applying one security policy across all versions without review
 
-Policy v1 yêu cầu chứng chỉ cũ, v2 dùng thuật toán khác; cấu hình chung quá rộng có thể cho phép thuật toán yếu ở v2 hoặc chặn nhầm v1.
+v1 requires legacy certificates while v2 uses newer algorithms; an overly broad shared configuration can allow weak algorithms on v2 or accidentally block v1.
 
-**Cách sửa:** chính sách hỗ trợ/retirement theo đối tác, version và đường đi thực tế; test end-to-end WS-Security/mTLS.
+**Fix:** manage support/retirement policies per partner, version, and route; run end-to-end WS-Security/mTLS tests.
 
-## 20. Quy trình triển khai đề xuất
+## 20. Recommended rollout workflow
 
-1. **Đọc hợp đồng hiện hành**: ghi lại XSD/WSDL, namespace, operation/QName, SOAP binding, Fault và policy security của v1.
-2. **Đánh giá thay đổi v2**: xác định breaking changes về schema, semantic, Fault, enum và security.
-3. **Chọn version selector**: ưu tiên namespace URI hoặc root element rõ ràng. Nếu bắt buộc dùng SOAPAction/path/header, thiết kế mapping và test xung đột.
-4. **Tạo artifact v2 độc lập**: XSD/WSDL versioned, import resolve được và đủ document/literal binding.
-5. **Sinh JAXB riêng**: package `contract.v1`/`contract.v2`, đầu ra build riêng, không sửa mã sinh.
-6. **Tạo endpoint và mapper v2**: dùng application service chung khi semantics cho phép; domain không phụ thuộc JAXB.
-7. **Cấu hình validation và Fault đúng version**: không dùng schema/Fault v2 cho request v1.
-8. **Cấu hình security**: TLS/mTLS, WS-Security, signature, timestamp, certificate và authorization theo policy đã thỏa thuận.
-9. **Thử routing**: QName v1/v2, prefix thay đổi, missing namespace, action mismatch, unknown v3, duplicate mapping.
-10. **Chạy contract/interop tests**: XML schema, JAXB, SOAPAction, SOAP 1.1/1.2, client khác nền tảng và WSDL publication.
-11. **Deploy song song**: đo traffic và lỗi theo version; hỗ trợ migration từng đối tác.
-12. **Ngừng v1 có kiểm soát**: thông báo, kiểm tra client cũ, xác nhận EOL và có phương án rollback.
+1. **Audit current contract**: document v1 XSD/WSDL, namespaces, operations/QNames, SOAP bindings, Faults, and security policies.
+2. **Assess v2 changes**: identify breaking schema, semantic, Fault, enum, and security changes.
+3. **Choose a version selector**: prefer distinct namespace URIs or root elements. If forced to use `SOAPAction`/path/header, design mappings and conflict tests.
+4. **Create independent v2 artifacts**: versioned XSD/WSDL with resolvable imports and complete document/literal bindings.
+5. **Generate separate JAXB models**: `contract.v1`/`contract.v2` packages, separate build outputs, never edit generated code.
+6. **Build v2 endpoint and mapper**: share application services when semantics permit; keep JAXB out of the domain.
+7. **Configure versioned validation and Faults**: never apply v2 schemas/Faults to v1 requests.
+8. **Configure security**: TLS/mTLS, WS-Security, signatures, timestamps, certificates, and authorization per agreed policy.
+9. **Test routing**: v1/v2 QNames, prefix variations, missing namespaces, action mismatches, unknown v3, duplicate mappings.
+10. **Run contract/interop tests**: XML schema, JAXB, `SOAPAction`, SOAP 1.1/1.2, multi-platform clients, and WSDL publication.
+11. **Deploy in parallel**: monitor traffic and errors per version; support partner-by-partner migration.
+12. **Retire v1 in a controlled manner**: send notices, verify legacy clients, confirm EOL, and keep a rollback plan.
 
-## 21. Bài tập thực hành
+## 21. Practice exercises
 
-### Bài tập 1 — Dispatch bằng QName
+### Exercise 1 — Dispatch by QName
 
-Tạo hai XML SOAP có cùng localPart `GetShipmentStatusRequest` nhưng namespace v1/v2. Viết hai `@Endpoint` handlers và dùng `MockWebServiceClient` xác nhận mỗi thông điệp vào đúng handler. Sau đó đổi prefix XML nhưng giữ namespace và chứng minh routing không đổi.
+Create two SOAP XML messages sharing `localPart` `GetShipmentStatusRequest` with `v1` and `v2` namespaces. Write two `@Endpoint` handlers and use `MockWebServiceClient` to verify each message reaches its respective handler. Then change XML prefixes while keeping namespaces and prove routing stays identical.
 
-### Bài tập 2 — Bắt lỗi trùng mapping
+### Exercise 2 — Catch duplicate mapping errors
 
-Cố ý khai báo hai handler cùng `@PayloadRoot(namespace="urn:example:shipment", localPart="GetShipmentStatusRequest")` trong một dispatcher. Quan sát hành vi startup/test của phiên bản Spring-WS đang dùng. Thiết kế cách sửa không phụ thuộc thứ tự bean scan.
+Intentionally declare two handlers with `@PayloadRoot(namespace="urn:example:shipment", localPart="GetShipmentStatusRequest")` in one dispatcher. Observe startup/test behavior in your Spring-WS version. Design a fix that does not depend on bean scan order.
 
-### Bài tập 3 — Chuyển JAXB qua domain mapper
+### Exercise 3 — Translate JAXB via domain mappers
 
-Sinh JAXB từ hai XSD ví dụ. Tạo `ShipmentSnapshot` chung, mapper v1 trả chỉ `shipmentId/status` và mapper v2 trả thêm `checkpoints` khi `includeHistory=true`. Validate XML đầu ra với schema tương ứng.
+Generate JAXB from both sample XSDs. Create a shared `ShipmentSnapshot`, a v1 mapper returning only `shipmentId/status`, and a v2 mapper adding `checkpoints` when `includeHistory=true`. Validate output XML against each matching schema.
 
-### Bài tập 4 — WSDL và SOAPAction
+### Exercise 4 — WSDL and `SOAPAction`
 
-Công bố hai WSDL có binding SOAPAction khác nhau. Dùng client Java và một client .NET hoặc SOAP tool khác kiểm tra hoạt động. Gửi Body QName v1 với action v2; xác định framework có route bằng key nào và đề xuất chính sách chặn mismatch.
+Publish two WSDLs with distinct `SOAPAction` bindings. Test with a Java client and a .NET or other SOAP tool. Send a v1 Body QName with a v2 action; observe which key the framework routes by and propose a mismatch-blocking policy.
 
-### Bài tập 5 — Fault và bảo mật theo version
+### Exercise 5 — Versioned Faults and security
 
-Bổ sung typed `ShipmentFaultDetail` vào XSD/WSDL v1/v2. Mô phỏng shipment ID không hợp lệ, XML sai schema, chữ ký WS-Security sai và certificate không được tin. Xác minh Fault detail nếu được công bố có đúng namespace version, không ghi tác dụng phụ và không tiết lộ thông tin nhạy cảm.
+Add typed `ShipmentFaultDetail` to v1/v2 XSD/WSDLs. Simulate an invalid shipment ID, schema-invalid XML, invalid WS-Security signature, and untrusted certificate. Verify published Fault details match the version namespace, trigger no side effects, and leak no sensitive data.
 
-### Bài tập 6 — Kế hoạch EOL
+### Exercise 6 — EOL plan
 
-Giả sử v1 còn 15% traffic nhưng một đối tác dùng trong batch cuối tháng. Viết kế hoạch migrate theo đợt với contract tests, metrics, cửa sổ hỗ trợ, thông báo EOL, rollback và xử lý những client gửi unknown QName sau thời hạn ngừng hỗ trợ.
+Suppose v1 still carries 15% of traffic, including one partner using it for month-end batch runs. Draft a phased migration plan covering contract tests, metrics, support windows, EOL notices, rollback, and handling clients sending unknown QNames after retirement.
 
-## 22. Checklist review trước khi phát hành
+## 22. Pre-release review checklist
 
-- [ ] Tất cả version có XSD/WSDL artifact độc lập, namespace/QName đúng và được version hóa.
-- [ ] Mỗi mapping `@PayloadRoot` có key QName duy nhất trong phạm vi dispatcher tương ứng.
-- [ ] Nếu cùng QName nhưng cần route khác, đã cấu hình `EndpointMapping` hoặc isolation thực sự, không dựa vào may rủi.
-- [ ] JAXB v1/v2 sinh vào package rõ ràng, không có class name collision hay stale generated sources.
-- [ ] Domain/application service không import generated JAXB classes hay SOAP transport classes.
-- [ ] Mapper v1 giữ nguyên XML v1; mapper v2 tạo XML v2 theo đúng schema.
-- [ ] Static/dynamic WSDL v1/v2 được publish tại URL đúng, tất cả imports resolve được.
-- [ ] SOAPAction, Envelope version, namespace và Body QName được kiểm tra nhất quán.
-- [ ] Validation chặn sai schema trước khi use case xử lý.
-- [ ] Typed SOAP Fault dùng đúng namespace/WSDL của version nếu được công bố.
-- [ ] WS-Security, TLS/mTLS, trust store, certificate rotation và authorization được đánh giá theo policy.
-- [ ] Không log dữ liệu nhạy cảm hoặc đưa request ID/cardinality cao vào metric label.
-- [ ] Có integration tests khi prefix thay đổi, action mismatch, unknown namespace và duplicate mapping.
-- [ ] Có client interop tests Java/JAXB và stack đối tác thực nếu hợp đồng yêu cầu.
-- [ ] Có số liệu sử dụng từng version, lịch migration và kế hoạch ngừng hỗ trợ v1.
+- [ ] Every version has independent XSD/WSDL artifacts with accurate, versioned namespaces/QNames.
+- [ ] Every `@PayloadRoot` mapping has a unique QName key within its dispatcher scope.
+- [ ] If the same QName must route differently, explicit `EndpointMapping` rules or real isolation are configured—never luck.
+- [ ] v1/v2 JAXB models generate into distinct packages with no class collisions or stale sources.
+- [ ] Domain/application services never import generated JAXB classes or SOAP transport classes.
+- [ ] Mapper v1 preserves v1 XML; mapper v2 emits v2 XML compliant with v2 schema.
+- [ ] Static/dynamic v1/v2 WSDLs are published at the right URLs and all imports resolve.
+- [ ] `SOAPAction`, Envelope version, namespace, and Body QName are checked consistently.
+- [ ] Validation blocks schema-invalid payloads before use cases execute.
+- [ ] Typed SOAP Faults use the version's namespace/WSDL when published.
+- [ ] WS-Security, TLS/mTLS, truststores, certificate rotation, and authorization follow policy.
+- [ ] Logs never contain sensitive data, and high-cardinality IDs stay out of metric labels.
+- [ ] Integration tests cover prefix changes, action mismatches, unknown namespaces, and duplicate mappings.
+- [ ] Interop tests cover Java/JAXB and real partner stacks if required by contract.
+- [ ] Per-version usage metrics, migration schedule, and v1 retirement plan are in place.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Định tuyến nhiều phiên bản hợp đồng trong cùng Spring-WS application** là bài toán thiết kế ranh giới XML và message mapping, không phải chỉ thêm `if (version)` vào logic nghiệp vụ. Với chiến lược thường dùng, mỗi version có **namespace QName rõ ràng**, XSD/WSDL và JAXB model riêng; `@PayloadRoot` đưa request v1/v2 vào các endpoint adapters tương ứng. Các adapters chuyển đổi sang application/domain service dùng chung nếu semantics cho phép.
+**Routing multiple contract versions in a single Spring-WS application** is an XML boundary and message-mapping problem, not a matter of sprinkling `if (version)` into business logic. Under the standard strategy, each version has an **explicit namespace QName**, dedicated XSD/WSDL, and separate JAXB model; `@PayloadRoot` directs v1/v2 requests to their respective endpoint adapters, which translate into a shared application/domain service when semantics allow.
 
-Một hệ thống doanh nghiệp ổn định còn cần WSDL publication chính xác, validation và Fault theo đúng version, quản lý SOAPAction/security policies, thử XML thực trên nhiều client, đo traffic và nâng cấp có kế hoạch. Khi không thể phân biệt bằng QName, hãy chọn rõ routing theo action/path/header hoặc cô lập deployment và kiểm thử toàn bộ các trường hợp xung đột — không dựa vào những giả định ngầm của endpoint mapper.
+A production-ready enterprise system also requires accurate WSDL publication, version-matched validation and Faults, governed `SOAPAction`/security policies, real XML testing across diverse clients, traffic observability, and planned migrations. When QNames cannot distinguish versions, explicitly choose action/path/header routing or deployment isolation and test every conflict case—never rely on implicit endpoint mapper assumptions.

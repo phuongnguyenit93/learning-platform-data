@@ -1,31 +1,31 @@
-# Phản hồi 502, 503 và 504 phát sinh ở các vị trí khác nhau
+# 502, 503, and 504 responses originating at different hops
 
-Bạn gọi `GET https://api.example/orders/42` và nhận `502 Bad Gateway`. Người trực ứng dụng kiểm tra backend nhưng thấy API vừa xử lý một request thành công. Một phút sau, client thấy `503 Service Unavailable` dù backend có nhiều CPU rảnh. Cuối ngày, một `POST /payments` nhận `504 Gateway Timeout` nhưng tài khoản khách hàng đã bị trừ tiền. Ba hiện tượng này **không nhất thiết mâu thuẫn**: trong hành trình HTTP nhiều tầng, CDN, reverse proxy, API gateway, service mesh và origin có thể **tự tạo response**, forward response của tầng khác hoặc mất khả năng trả response sau khi đã gửi một phần dữ liệu.
+You call `GET https://api.example/orders/42` and receive `502 Bad Gateway`. The on-call engineer checks the backend and sees the API just processed another request successfully. A minute later, the client sees `503 Service Unavailable` while backend CPU is mostly idle. At day's end, a `POST /payments` receives `504 Gateway Timeout`, yet the customer's account was debited. These three symptoms **do not necessarily contradict each other**: along a multi-tier HTTP path, a CDN, reverse proxy, API gateway, service mesh, and origin can **generate responses themselves**, forward responses from another layer, or lose the ability to return a status after already transmitting partial data.
 
-Mục tiêu của bài là giúp phân biệt **ngữ nghĩa HTTP của 502/503/504** với **vị trí phát sinh và cách ánh xạ lỗi cụ thể của từng sản phẩm proxy**. Chỉ nhìn status code không đủ để kết luận origin hỏng, kết nối TLS thất bại, pool cạn hay request chưa được thực thi. Cần ghép **request ID, nguồn tạo response, lỗi ở pha nào, dấu vết kết nối, timeout và retry policy** để biết điều gì đã thực sự xảy ra.
+The goal of this lesson is to distinguish **HTTP semantics of 502/503/504** from **where each error originates and how specific proxy products map failures**. Looking solely at the status code is insufficient to conclude the origin crashed, TLS failed, a pool ran dry, or a request never executed. You must correlate **request IDs, response producer, failure phase, connection traces, timeouts, and retry policies** to learn what truly happened.
 
-Đây là một bài độc lập trong chương **Trung gian HTTP**, thuộc mô-đun **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Mô-đun bao quát URL, method, status code, header, body, phiên bản giao thức và kết nối; đồng thời rèn cách đọc thông điệp, phân tích cache, redirect, content negotiation và lỗi truyền tải để client–server giao tiếp đúng ngữ nghĩa. Ở đây, ta tập trung vào **lỗi giữa các hop**, đặc biệt khi client chỉ thấy mã cuối cùng.
+This is a standalone lesson in the **HTTP Intermediaries** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The module spans URL, method, status code, headers, body, protocol version, and connection, while training message inspection, caching, redirects, content negotiation, and transport errors for semantically accurate client–server communication. Here, we focus on **cross-hop failures**, especially when the client sees only the final code.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích đúng ngữ nghĩa `502`, `503`, `504` theo HTTP và phân biệt với `400`, `401`, `403`, `408`, `429`, `431`.
-2. Vẽ được chuỗi **client → CDN/WAF → gateway → service mesh → origin** và chỉ ra mỗi nơi có thể tự phát lỗi hoặc forward lỗi upstream.
-3. Tách lỗi DNS/connect/TLS/ALPN, HTTP parsing/framing, connection pool, unhealthy endpoints, queue saturation, response-header timeout và response-body stall.
-4. Phân biệt **origin trả 503** với **gateway tự tạo 503**; **gateway chờ origin quá hạn** với **CDN chờ gateway quá hạn**.
-5. Đọc H1/H2/H3, `Host`/`:authority`, `Via`, `Forwarded`, correlation IDs và log sao cho không giả định metadata tự khai là bằng chứng đáng tin.
-6. Xử lý HTTP retries, timeouts, response streaming và các request có tác dụng phụ mà không vô tình tạo duplicate transactions.
-7. Thiết kế budget, health probes, admission control và log/metrics để khoanh vùng lỗi theo **hop và phase**.
-8. Phân tích các tình huống bằng ví dụ Java 11 **mô phỏng trong bộ nhớ, không kết nối mạng** và bài tập có lời giải.
+1. Explain the HTTP semantics of `502`, `503`, and `504` accurately and distinguish them from `400`, `401`, `403`, `408`, `429`, and `431`.
+2. Draw the chain **client → CDN/WAF → gateway → service mesh → origin** and show where each tier can generate errors locally or forward upstream errors.
+3. Separate DNS/connect/TLS/ALPN failures, HTTP parsing/framing issues, connection pools, unhealthy endpoints, queue saturation, response-header timeouts, and response-body stalls.
+4. Distinguish **origin returning 503** from **gateway generating 503**, and **gateway timing out on origin** from **CDN timing out on gateway**.
+5. Read H1/H2/H3, `Host`/`:authority`, `Via`, `Forwarded`, correlation IDs, and logs without assuming self-declared metadata is trustworthy proof.
+6. Handle HTTP retries, timeouts, response streaming, and side-effectful requests without accidentally creating duplicate transactions.
+7. Design time budgets, health probes, admission control, and logs/metrics to isolate failures by **hop and phase**.
+8. Analyze scenarios via a Java 11 example **simulated in memory with no networking** and worked exercises.
 
-## 1. Câu hỏi đầu tiên: ai thực sự tạo response?
+## 1. First question: who actually produced the response?
 
-Trong một hành trình minh họa:
+In an illustrative journey:
 
 ~~~mermaid
 flowchart LR
     C["Client"] -->|"H3/HTTPS"| E["CDN + WAF"]
     E -->|"H2/TLS"| G["API gateway"]
-    G -->|"H2 hoặc H1"| M["Service mesh"]
+    G -->|"H2 or H1"| M["Service mesh"]
     M --> O["Origin service"]
     O --> M
     M --> G
@@ -33,65 +33,65 @@ flowchart LR
     E --> C
 ~~~
 
-Một request có thể có **nhiều kết cục hợp lệ về mặt kiến trúc**:
+One request can have **several architecturally valid outcomes**:
 
-- CDN không thể kết nối gateway, nên **CDN tạo final response** mà origin chưa nhận request.
-- Gateway không tìm thấy một upstream healthy, nên **gateway tạo 503**; backend hoàn toàn không nhận request này.
-- Origin chủ động trả `503` do maintenance; gateway **forward response 503 đó** về client mà không phải chính gateway đang overload.
-- Gateway chuyển request tới origin và chờ quá thời hạn, nên **gateway tạo 504**; origin có thể vẫn đang xử lý.
-- Origin trả HTTP headers không hợp lệ, gateway không thể dùng response ấy, nên **gateway có thể tạo 502** tùy tình huống/proxy.
-- CDN có một bản cache hợp lệ hoặc được phép dùng stale response khi origin lỗi, nên client có thể thấy `200` trong lúc origin vừa gặp sự cố.
+- The CDN cannot reach the gateway, so **the CDN creates the final response** and the origin never sees the request.
+- The gateway finds no healthy upstream, so **the gateway creates 503**; the backend never receives this request.
+- The origin deliberately returns `503` for maintenance; the gateway **forwards that 503** to the client even though the gateway itself is not overloaded.
+- The gateway forwards the request to the origin and times out waiting, so **the gateway creates 504**; the origin may still be processing.
+- The origin returns invalid HTTP headers, the gateway cannot use that response, so **the gateway may create 502** depending on situation/proxy.
+- The CDN holds a valid cached entry or is allowed to serve a stale copy during an origin error, so the client can see `200` while the origin is actually failing.
 
-### 1.1. Phân biệt ba vai trò trên mỗi hop
+### 1.1. Distinguishing three roles on each hop
 
-| Thuật ngữ | Nghĩa trong ngữ cảnh điều tra |
+| Term | Meaning during investigation |
 |---|---|
-| **Response producer** | Thành phần thực sự tạo status, headers và content của response đang xét |
-| **Response forwarder** | Thành phần nhận response rồi chuyển tiếp về phía client, có thể biến đổi một số fields theo chính sách |
-| **Upstream dependency** | Server hoặc proxy mà một intermediary đang liên hệ để hoàn thành request |
+| **Response producer** | The component that actually generated the status, headers, and content of the response under inspection |
+| **Response forwarder** | A component that received a response and relayed it toward the client, possibly transforming certain fields per policy |
+| **Upstream dependency** | A server or proxy contacted by an intermediary to fulfill a request |
 
-Một thành phần có thể **vừa là server đối với hop downstream, vừa là client đối với hop upstream**. Ví dụ gateway nhận request từ CDN trong vai trò HTTP server; khi gọi origin, nó là HTTP client. Vì vậy “gateway timeout” chỉ có nghĩa khi bạn biết gateway **nào**, chờ **ai** và đang chờ **điều gì**.
+A component can **act as a server for the downstream hop and as a client for the upstream hop**. For example, a gateway accepts requests from the CDN as an HTTP server; when calling the origin, it is an HTTP client. Thus "gateway timeout" means something only once you know **which** gateway waited on **whom** and for **what**.
 
-### 1.2. Ma trận điểm tạo response
+### 1.2. Response producer matrix
 
-| Response client nhận | Có thể do ai tạo? | Origin có chắc đã thấy request? |
+| Response client receives | Who may have produced it? | Did origin definitely see the request? |
 |---|---|---|
-| `502 Bad Gateway` | CDN, gateway, service proxy hoặc một thành phần gateway khác | **Không** |
-| `503 Service Unavailable` | CDN, gateway, service proxy, hoặc chính origin | **Không** |
-| `504 Gateway Timeout` | CDN, gateway, service proxy hoặc tầng timeout đang làm gateway | **Không** |
-| `200 OK` | Origin hoặc cache/intermediary được phép | **Không** nếu cache hit |
+| `502 Bad Gateway` | CDN, gateway, service proxy, or another gateway component | **No** |
+| `503 Service Unavailable` | CDN, gateway, service proxy, or the origin itself | **No** |
+| `504 Gateway Timeout` | CDN, gateway, service proxy, or a timeout layer acting as gateway | **No** |
+| `200 OK` | Origin or authorized cache/intermediary | **No** if cache hit |
 
-Các dòng là **khả năng**, không phải phép phân loại tuyệt đối. Một response `503` do origin tạo có thể được CDN forward về client; một `502` do gateway tạo có thể mang `Server` header của CDN sau khi response được đóng gói lại. Không coi tên phần mềm trong một header là bằng chứng duy nhất về nguồn.
+Each row lists **possibilities**, not an absolute taxonomy. An origin-generated `503` can be forwarded by the CDN to the client; a gateway-generated `502` might carry the CDN's `Server` header after the response is repackaged. Never rely solely on a software name in a header as proof of origin.
 
-### 1.3. Một status cuối có thể che nhiều attempts
+### 1.3. One final status can mask multiple attempts
 
 ~~~text
-Client request 1 lần
-  └─ CDN gửi tới Gateway lần 1
-       └─ Gateway thử Origin A → lỗi connect
-       └─ Gateway thử Origin B → timeout
-  └─ CDN retry Gateway lần 2 theo policy
-       └─ Gateway không có backend sẵn sàng → 503
-  └─ Client chỉ nhìn final status = 503
+Client makes 1 request
+  └─ CDN sends to Gateway attempt 1
+       └─ Gateway tries Origin A → connect error
+       └─ Gateway tries Origin B → timeout
+  └─ CDN retries Gateway attempt 2 per policy
+       └─ Gateway has no ready backend → 503
+  └─ Client sees only final status = 503
 ~~~
 
-Không thể suy “toàn bộ quá trình chỉ có một lỗi 503” từ status cuối. Ngược lại, một client có thể được nhận response thành công dù có lỗi ở attempt trước. **Attempt logs và correlation IDs** mới giúp khôi phục diễn biến.
+You cannot conclude "the whole flow had just one 503 failure" from the final status. Conversely, a client may receive a successful response even though an earlier attempt failed. **Attempt logs and correlation IDs** reconstruct what actually happened.
 
-## 2. Ba mã 502, 503, 504: ngữ nghĩa HTTP trước khi xét sản phẩm
+## 2. The three codes 502, 503, 504: HTTP semantics before product specifics
 
-Ba status đều thuộc họ **5xx Server Error** nhưng diễn tả vấn đề khác nhau.
+All three statuses belong to the **5xx Server Error** family yet express distinct conditions.
 
-| Status | Tên chuẩn | Ý chính theo HTTP Semantics |
+| Status | Standard name | Core meaning per HTTP Semantics |
 |---|---|---|
-| `502` | **Bad Gateway** | Server đang đóng vai gateway/proxy đã nhận một response **không hợp lệ** từ upstream/inbound server khi cố hoàn thành request |
-| `503` | **Service Unavailable** | Server hiện không thể xử lý request do **quá tải tạm thời hoặc bảo trì** theo ngữ nghĩa trạng thái |
-| `504` | **Gateway Timeout** | Server đang đóng vai gateway/proxy **không nhận được phản hồi đúng hạn** từ upstream mà nó cần để hoàn thành request |
+| `502` | **Bad Gateway** | Server acting as gateway/proxy received an **invalid response** from an upstream/inbound server while attempting to fulfill the request |
+| `503` | **Service Unavailable** | Server is currently unable to handle the request due to **temporary overload or scheduled maintenance** per status semantics |
+| `504` | **Gateway Timeout** | Server acting as gateway/proxy **did not receive a timely response** from an upstream server needed to complete the request |
 
-Các mô tả tóm tắt ngữ nghĩa HTTP theo **RFC 9110**. Trong triển khai, một proxy có thể ánh xạ DNS failure, TCP connection refused, TLS handshake failure, stream reset, upstream connection close hoặc no healthy upstream thành `502`, `503` hoặc lỗi/đóng kết nối khác **theo sản phẩm và chính sách**. Không biến những quy ước phổ biến thành khẳng định RFC bắt buộc mọi sản phẩm trả một status giống nhau.
+These summarize HTTP semantics per **RFC 9110**. In implementations, a proxy may map DNS failures, TCP connection refused, TLS handshake failures, stream resets, upstream connection closes, or no healthy upstreams to `502`, `503`, or other errors/closes **depending on product and policy**. Do not turn common conventions into claims that the RFC mandates every product emit identical status codes.
 
 ### 2.1. `502 Bad Gateway`
 
-Một response:
+A response:
 
 ~~~http
 HTTP/1.1 502 Bad Gateway
@@ -99,7 +99,7 @@ Content-Length: 0
 
 ~~~
 
-có thể xuất hiện khi gateway không sử dụng được upstream response theo chính sách/protocol, ví dụ upstream gửi HTTP status line malformed, field syntax/framing không hợp lệ hoặc một lỗi chuyển đổi giao thức cụ thể. Các sản phẩm cũng thường dùng `502` cho một số lỗi kết nối/TLS upstream. **Cần đọc lý do cụ thể trong gateway log**; status không cho biết chính xác exception.
+can appear when the gateway cannot use the upstream response per policy/protocol—for example, the upstream sent a malformed HTTP status line, invalid field syntax/framing, or hit a specific protocol translation error. Products also commonly emit `502` for certain upstream connection/TLS errors. **Inspect the concrete reason in gateway logs**; the status alone never identifies the exact exception.
 
 ### 2.2. `503 Service Unavailable`
 
@@ -110,7 +110,7 @@ Content-Length: 0
 
 ~~~
 
-`503` có thể do origin đang bảo trì, quá tải, gateway không có endpoint healthy, hàng đợi đầy, hoặc một loại unavailable được chính sách proxy ánh xạ thành `503`. `Retry-After: 30` là **gợi ý chờ 30 giây**, không bảo đảm service sẽ hồi phục hoặc request được phép chạy lại an toàn.
+`503` can stem from origin maintenance or overload, a gateway having no healthy endpoints or a full queue, or another unavailability condition mapped to `503` by proxy policy. `Retry-After: 30` is a **hint to wait 30 seconds**, guaranteeing neither that the service will recover nor that retrying the request is safe.
 
 ### 2.3. `504 Gateway Timeout`
 
@@ -120,98 +120,98 @@ Content-Length: 0
 
 ~~~
 
-`504` nói về việc gateway/proxy không nhận được **timely response** từ upstream cần thiết. Đó có thể là proxy chờ headers upstream quá hạn, hoặc một deadline upstream theo cách triển khai. Nhưng một **client-local timeout** không tự là `504`: nếu client hủy kết nối trước khi server trả status, có thể không có HTTP response nào.
+`504` means a gateway/proxy did not receive a **timely response** from a required upstream. That can be the proxy waiting too long on upstream headers, or another upstream deadline per implementation. A **client-local timeout**, however, is not `504`: if the client aborts before the server replies, there may be no HTTP response at all.
 
-### 2.4. 5xx không nhất thiết đồng nghĩa backend đã trả 5xx
+### 2.4. 5xx does not necessarily mean the backend returned 5xx
 
 ~~~text
 Client GET → CDN → Gateway → Origin
 
-Origin trả 200  → Gateway forward → CDN trả 200
-Origin trả 503  → Gateway forward → CDN trả 503
-Origin không trả response kịp → Gateway tạo 504 → CDN forward 504
-Gateway không kết nối Origin → Gateway tạo 502/503 theo policy
-CDN không kết nối Gateway → CDN tự tạo lỗi, Origin không nhận request
+Origin returns 200  → Gateway forwards → CDN returns 200
+Origin returns 503  → Gateway forwards → CDN returns 503
+Origin does not reply in time → Gateway generates 504 → CDN forwards 504
+Gateway cannot connect to Origin → Gateway generates 502/503 per policy
+CDN cannot connect to Gateway → CDN generates error itself, Origin gets no request
 ~~~
 
-Phải hỏi **“status phát sinh ở đâu?”** trước khi hỏi **“tại sao backend trả 5xx?”**.
+Ask **"where did the status originate?"** before asking **"why did the backend return 5xx?"**.
 
-## 3. Cùng một status nhưng nguyên nhân và vị trí khác nhau
+## 3. Same status, different causes and locations
 
-### 3.1. 502 do CDN, gateway hoặc service mesh
+### 3.1. 502 from CDN, gateway, or service mesh
 
-Ví dụ:
+Examples:
 
 ~~~text
 Scenario A
 Client → CDN ─X─ Gateway
-CDN không dùng được response/kết nối upstream → CDN tạo 502 theo policy.
+CDN cannot use upstream response/connection → CDN creates 502 per policy.
 
 Scenario B
 Client → CDN → Gateway ─X─ Origin
-Gateway không dùng được upstream response → Gateway tạo 502.
+Gateway cannot use upstream response → Gateway creates 502.
 
 Scenario C
 Client → CDN → Gateway → Sidecar ─X─ Origin
-Sidecar phát hiện upstream protocol error → Sidecar tạo lỗi;
-gateway/CDN chuyển tiếp hoặc biến đổi thành response client thấy.
+Sidecar detects upstream protocol error → Sidecar creates error;
+gateway/CDN forwards or converts into what client sees.
 ~~~
 
-Trong A, origin có thể không biết request tồn tại. Trong B/C, origin có thể đã nhận **một phần** request hoặc đã xử lý, tùy thời điểm lỗi.
+In A, the origin never knew the request existed. In B/C, the origin may have received **part** of the request or already processed it, depending on when failure struck.
 
-### 3.2. 503 do origin khác 503 do gateway
+### 3.2. Origin 503 differs from gateway 503
 
 ~~~mermaid
 flowchart TD
     C["Client"] --> G["Gateway"]
-    G --> Q{"Có upstream healthy / slot?"}
-    Q -->|"Không"| X["Gateway tự tạo 503"]
-    Q -->|"Có"| O["Origin"]
-    O --> S{"Origin có sẵn sàng?"}
-    S -->|"Không"| Y["Origin tự trả 503"]
-    S -->|"Có"| Z["Origin trả kết quả"]
+    G --> Q{"Healthy upstream / slot available?"}
+    Q -->|"No"| X["Gateway self-generates 503"]
+    Q -->|"Yes"| O["Origin"]
+    O --> S{"Is origin ready?"}
+    S -->|"No"| Y["Origin self-returns 503"]
+    S -->|"Yes"| Z["Origin returns result"]
     X --> C
     Y --> G
     Z --> G
 ~~~
 
-Hai đường đều có thể dẫn tới client nhìn thấy `503`, nhưng cách sửa khác nhau:
+Both paths let the client see `503`, yet the fixes differ:
 
-- **Gateway-generated 503:** kiểm tra route, service discovery, health check, circuit breaker, upstream pool, queue và admission control.
-- **Origin-generated 503:** kiểm tra maintenance, load, DB/thread pool, readiness của origin, cùng policy bảo vệ khi không thể phục vụ.
+- **Gateway-generated 503:** inspect routes, service discovery, health checks, circuit breakers, upstream pools, queues, and admission control.
+- **Origin-generated 503:** inspect maintenance state, load, DB/thread pools, origin readiness, and protective load-shedding policies.
 
-### 3.3. 504 ở gateway khác 504 ở CDN
+### 3.3. Gateway 504 differs from CDN 504
 
 ~~~text
-Client → CDN (timeout chờ gateway = 6s)
-            → Gateway (timeout chờ origin = 10s)
+Client → CDN (wait-for-gateway timeout = 6s)
+            → Gateway (wait-for-origin timeout = 10s)
                       → Origin
 ~~~
 
-Nếu origin cần 8 giây, **CDN có thể hết hạn 6 giây trước**, ngay cả khi gateway vẫn đang chờ origin trong 10 giây. Client có thể nhận lỗi do CDN tạo; gateway có thể tiếp tục xử lý hoặc hủy upstream theo cancellation policy. **Không kết luận gateway-origin timeout bằng 6 giây** chỉ từ thời gian client thấy lỗi.
+If the origin needs 8 seconds, **the CDN can time out at 6 seconds first**, even while the gateway is still patiently waiting 10 seconds for the origin. The client receives a CDN-generated error; the gateway may keep processing or cancel upstream per cancellation policy. **Never conclude the gateway–origin timeout is 6 seconds** solely from the client's elapsed failure time.
 
-### 3.4. Phản hồi có thể bị thay đổi tại tầng sau
+### 3.4. Responses can be modified at downstream layers
 
-Một gateway có thể chuẩn hóa một số upstream 5xx thành error body JSON, thêm correlation ID hoặc che các chi tiết nội bộ; một CDN có thể có trang lỗi riêng. Khi đó:
+A gateway might normalize upstream 5xx responses into a JSON error envelope, add a correlation ID, or scrub internal details; a CDN might serve a branded error page. Then:
 
 ~~~text
 Origin status = 503
-Gateway downstream status = 503 hoặc status thay đổi theo policy
-CDN public status = 503 hoặc status thay đổi theo policy
-Client final status = thứ thực sự nhận được
+Gateway downstream status = 503 or policy-altered status
+CDN public status = 503 or policy-altered status
+Client final status = what was actually received
 ~~~
 
-Đối với hệ thống cần truy vết, nên ghi **upstream_status, gateway_response_status, downstream_status và source** tách biệt. Không dùng response text hoặc `Server` header làm bằng chứng duy nhất.
+For traceable systems, record **`upstream_status`, `gateway_response_status`, `downstream_status`, and `source`** separately. Never use response body text or the `Server` header as sole proof of source.
 
-### 3.5. Một lỗi có thể xảy ra trước khi request tới origin
+### 3.5. Failures can occur before the request reaches the origin
 
-Các giai đoạn như DNS lookup, mở TCP connection, TLS handshake, chọn upstream pool hay chờ queue đều có thể thất bại **trước khi origin đọc HTTP message**. Ngược lại, timeout trong lúc chờ response body có thể xảy ra **sau khi origin đã hoàn thành tác dụng nghiệp vụ**. Cần đánh dấu thời điểm **upstream request bytes sent** và **response bytes received**, không chỉ status.
+Phases like DNS lookup, TCP connect, TLS handshake, upstream pool selection, or queue waiting can all fail **before the origin reads an HTTP message**. Conversely, timeouts waiting on response bodies can happen **after the origin completed business side effects**. Log timestamps for **`upstream_request_bytes_sent`** and **`response_bytes_received`**, not just status codes.
 
-## 4. Những lỗi thường được proxy ánh xạ thành 502
+## 4. Failures commonly mapped to 502 by proxies
 
-### 4.1. Upstream trả HTTP response malformed
+### 4.1. Upstream returns a malformed HTTP response
 
-Một gateway HTTP/1.1 mong đợi một status-line hợp lệ, chẳng hạn:
+An HTTP/1.1 gateway expects a valid status-line, such as:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -221,52 +221,52 @@ Content-Length: 2
 {}
 ~~~
 
-Nếu upstream thay bằng text không phải HTTP response hợp lệ, ví dụ:
+If the upstream sends text that is not a valid HTTP response, e.g.:
 
 ~~~text
 THIS IS NOT AN HTTP RESPONSE
 ~~~
 
-gateway có thể không parse được response và phát `502`. Không nên cố đưa nội dung text malformed về client như một response đã được xác thực.
+the gateway cannot parse it and emits `502`. Never pass malformed raw text to clients as a validated response.
 
-### 4.2. Framing không hợp lệ hoặc message incomplete
+### 4.2. Invalid framing or incomplete messages
 
-HTTP/1.1 có quy tắc xác định message body bằng `Content-Length`, transfer codings, status/method và connection close phù hợp. Nếu upstream:
+HTTP/1.1 governs message body boundaries via `Content-Length`, transfer codings, status/method rules, and connection close where appropriate. If an upstream:
 
-- Khai `Content-Length` mâu thuẫn hoặc không hợp lệ.
-- Gửi H1 chunked coding không đúng cú pháp.
-- Đóng kết nối khi response body còn thiếu so với độ dài đã công bố.
-- Gửi fields/status không hợp lệ theo HTTP parser của gateway.
+- Declares conflicting or invalid `Content-Length`.
+- Emits syntactically broken H1 chunked coding.
+- Closes the connection before sending the full declared body length.
+- Sends fields or statuses rejected by the gateway's HTTP parser.
 
-thì gateway có thể báo **upstream protocol error**, reset stream hoặc tạo `502` nếu **chưa commit response** về client.
+the gateway may report an **upstream protocol error**, reset the stream, or emit `502` if it **has not committed a response** to the client yet.
 
-### 4.3. DNS/connect/TLS failures: thường thấy với 502 nhưng không phải định luật
+### 4.3. DNS/connect/TLS failures: common with 502, yet not a universal law
 
 ~~~text
 Gateway
   ├─ DNS lookup service.internal: failed
   ├─ TCP connect: connection refused
   ├─ TLS handshake: certificate name mismatch
-  ├─ ALPN / HTTP version: không tương thích
+  ├─ ALPN / HTTP version: incompatible
   └─ Upstream connection reset before valid response
 ~~~
 
-Nhiều proxy ánh xạ một hoặc vài lỗi trên thành `502` hoặc một status gateway khác. **RFC 9110 không quy định bảng “mỗi exception → đúng một status” cho mọi implementation**. Do đó khi debug phải đọc error reason và phase thật, không dừng tại mã 502.
+Many proxies map one or more of these to `502` or another gateway status. **RFC 9110 defines no table forcing "exception X → exact status Y" across all implementations.** Always inspect the real error reason and phase rather than stopping at `502`.
 
-### 4.4. Ví dụ đổi protocol H1 sang H2/H3
+### 4.4. Translating H1 to H2/H3 example
 
-Một gateway nhận H1 rồi forward H2 cần đổi start-line, `Host`, `:authority`, body framing và connection-specific fields đúng chuẩn. Nếu nó copy:
+A gateway receiving H1 and forwarding H2 must convert start-line, `Host`, `:authority`, body framing, and connection-specific fields properly. If it copies:
 
 ~~~http
 Connection: keep-alive
 Transfer-Encoding: chunked
 ~~~
 
-vào H2 field block như thường fields, thông điệp không hợp lệ theo H2. Lỗi protocol chuyển đổi có thể bị middleware/gateway surface dưới dạng 502 hoặc stream error. **Giải pháp là sửa protocol translation**, không chỉ tăng timeout.
+into an H2 field block as regular fields, the message violates H2. Protocol translation errors can surface from middleware/gateways as `502` or stream errors. **The fix is correcting protocol translation**, not raising timeouts.
 
-### 4.5. Khi upstream trả `503` hợp lệ
+### 4.5. When an upstream returns a valid `503`
 
-Một upstream response:
+An upstream response:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -275,19 +275,19 @@ Content-Length: 0
 
 ~~~
 
-là **một HTTP response hợp lệ**. Gateway có thể forward `503` theo chính sách, không nên mặc định biến thành `502` chỉ vì nó là status 5xx. Tương tự, origin trả `404` không đồng nghĩa gateway không kết nối được origin.
+is **a valid HTTP response**. A gateway can forward `503` per policy rather than turning every 5xx into `502`. Likewise, an origin returning `404` does not mean the gateway failed to reach the origin.
 
-### 4.6. Những điều 502 không chứng minh
+### 4.6. What 502 does not prove
 
-- Không chứng minh **origin application code** đã chạy.
-- Không chứng minh **origin bị quá tải**; có thể là TLS/config/protocol.
-- Không chứng minh **mọi gateway đều lỗi**; có thể chỉ một upstream connection.
-- Không chứng minh request an toàn để thử lại; origin có thể đã đọc request trước khi response malformed.
-- Không chứng minh endpoint public TLS có vấn đề; TLS có thể hỏng ở hop **gateway→origin**.
+- Does not prove **origin application code** ran.
+- Does not prove **the origin is overloaded**; it could be TLS, config, or protocol.
+- Does not prove **all gateways are broken**; it could be one upstream connection.
+- Does not prove the request is **safe to retry**; the origin may have read the request before sending a malformed reply.
+- Does not prove **public endpoint TLS** is broken; TLS may have failed on the **gateway→origin** hop.
 
-## 5. Những tình huống 503 từ origin, gateway và edge
+## 5. Scenarios producing 503 from origin, gateway, and edge
 
-### 5.1. Origin chủ động bảo trì
+### 5.1. Origin proactively in maintenance
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -296,11 +296,11 @@ Content-Length: 0
 
 ~~~
 
-`Retry-After` có thể là một **HTTP-date** như trên hoặc một số giây. Đây là hướng dẫn thời điểm thử lại; caller vẫn cần kiểm tra session/authorization, deadlines và idempotency. Giá trị ngày tháng ở đây chỉ là ví dụ cú pháp, không mô tả lịch bảo trì thật.
+`Retry-After` can be an **HTTP-date** like above or a count of seconds. It advises when to retry; callers must still verify sessions/authorization, deadlines, and idempotency. The date here is purely a syntax example, not a real maintenance schedule.
 
-### 5.2. Gateway không thấy healthy endpoints
+### 5.2. Gateway sees no healthy endpoints
 
-Một gateway có route hợp lệ nhưng:
+A gateway has a valid route, yet:
 
 ~~~text
 orders-service:
@@ -309,21 +309,21 @@ orders-service:
   instance C: draining
 ~~~
 
-Gateway có thể từ chối vì không có upstream phù hợp (thường gặp `503` trong một số sản phẩm). **Không phải mọi endpoint đều đã chết**; readiness false, discovery stale hoặc route mapping sai cũng khiến pool được coi là không khả dụng.
+The gateway may reject because no usable upstream exists (commonly `503` in several products). **Not every endpoint is dead**; failing readiness, stale discovery, or wrong route mappings can equally leave a pool unusable.
 
-### 5.3. Saturated queue hoặc connection pool
+### 5.3. Saturated queue or connection pool
 
 ~~~text
 Inbound 500 req/s → Gateway queue → Backend capacity 100 req/s
                            ↑
-                 queue đầy / quá hạn chờ
+                 queue full / wait expired
 ~~~
 
-Khi lưu lượng đến vượt khả năng phục vụ ổn định, gateway có thể thực hiện **load shedding** và trả `503` hoặc status policy khác. Tăng queue vô hạn chỉ dời thời điểm thất bại, làm tăng latency và chiếm RAM.
+When incoming traffic exceeds sustainable capacity, the gateway can perform **load shedding** and return `503` or another policy status. Making queues unbounded only postpones failure, raises latency, and burns RAM.
 
-### 5.4. Circuit breaker và per-service budgets
+### 5.4. Circuit breakers and per-service budgets
 
-Gateway có thể ngừng gửi requests vào upstream khi tỷ lệ lỗi vượt ngưỡng, hoặc khi concurrent calls đang ở mức giới hạn. Một `503` trong trạng thái circuit open **không nhất thiết** cho biết origin đã nhận request hiện tại. Cần log:
+A gateway may stop sending requests to an upstream once error rates cross a threshold or concurrent calls hit a cap. A `503` while the circuit is open **does not mean** the origin received the current request. Log:
 
 ~~~text
 response_source=gateway
@@ -332,56 +332,56 @@ upstream_attempts=0
 downstream_status=503
 ~~~
 
-Các field trong log là **tên minh họa**, không phải định dạng bắt buộc của một proxy.
+These field names are **illustrative**, not a mandatory format of any specific proxy.
 
-### 5.5. `503` không tự chứng minh công suất CPU
+### 5.5. `503` does not prove CPU saturation
 
-CPU origin rảnh nhưng `503` vẫn có thể do:
+Origin CPU can be idle while `503` occurs due to:
 
-- DB connection pool cạn.
-- Worker/thread/stream concurrency limit đầy.
-- Queue wait time vượt policy.
-- Không có healthy endpoints do readiness probe hoặc discovery.
-- Một dependency nội bộ không khả dụng.
-- Mismatch host/route khiến không có upstream.
+- Exhausted DB connection pool.
+- Full worker/thread/stream concurrency limits.
+- Queue wait time exceeding policy.
+- Zero healthy endpoints due to readiness probes or discovery.
+- An unavailable internal dependency.
+- Host/route mismatch leaving no upstream.
 
-Cần đo **active requests, queue, pool, readiness, memory và downstream/upstream metrics**, không chỉ CPU.
+Measure **active requests, queues, pools, readiness, memory, and downstream/upstream metrics**, not CPU alone.
 
-## 6. 504 và câu hỏi quan trọng: gateway đã chờ ở pha nào?
+## 6. 504 and the vital question: which phase did the gateway wait in?
 
-HTTP exchange không phải một thao tác chờ duy nhất. Một gateway có thể:
+An HTTP exchange is not a single monolithic wait. A gateway may go through:
 
 ~~~text
-Nhận request từ client
+Receive request from client
    ↓
-Chọn route / pool
+Select route / pool
    ↓
-Chờ slot trong hàng đợi
+Wait for slot in queue
    ↓
 DNS → TCP/QUIC connect → TLS handshake
    ↓
-Gửi request headers và body
+Send request headers and body
    ↓
-Chờ upstream response headers
+Wait for upstream response headers
    ↓
-Đọc upstream response body / trailers
+Read upstream response body / trailers
    ↓
-Chuyển response về client
+Send response back to client
 ~~~
 
-Mỗi pha có thể có timeout/deadline riêng, và **việc ánh xạ sang 504 phụ thuộc trạng thái HTTP và implementation**. Ví dụ một gateway chờ upstream response headers quá lâu có thể tạo `504` trước khi gửi response cho client. Nếu nó đã chuyển `200` và body một phần xuống client, lỗi body idle về sau thường phải reset/đóng stream thay vì thay status thành `504`.
+Each phase can have its own timeout/deadline, and **whether it maps to 504 depends on HTTP state and implementation**. For instance, waiting too long on upstream response headers can produce `504` before any response goes to the client. Once `200` and partial body have been sent downstream, a subsequent body-idle stall generally requires resetting/closing the stream rather than switching status to `504`.
 
 ### 6.1. Connect timeout
 
-Gateway không mở được kết nối upstream trong khoảng cho phép:
+The gateway cannot open the upstream connection in time:
 
 ~~~text
 gateway.connect(upstream) → timeout
 ~~~
 
-Đây là timeout **thiết lập hop**. Một số proxy thể hiện bằng `502`, `503`, `504` hoặc lỗi khác tùy chính sách và giai đoạn; không suy `504` là bắt buộc cho mọi TCP connect timeout. Điều chắc chắn hơn từ log là `phase=connect` và `upstream_request_sent=false`, nếu các giá trị này được quan sát chính xác.
+This is a **hop establishment** timeout. Depending on product policy and phase, proxies surface `502`, `503`, `504`, or another error; do not assume `504` is mandatory for every TCP connect timeout. Far more reliable in logs are `phase=connect` and `upstream_request_sent=false`, when accurately instrumented.
 
-### 6.2. TLS handshake timeout hoặc certificate failure
+### 6.2. TLS handshake timeout or certificate failure
 
 ~~~text
 Gateway → TLS handshake → Origin
@@ -389,7 +389,7 @@ Gateway → TLS handshake → Origin
              +-- timeout / certificate validation error
 ~~~
 
-Đây có thể xảy ra **trước khi gửi HTTP request upstream**. Certificate error không đơn thuần là backend “xử lý quá chậm”. Cần xem peer identity, certificate SAN, trust store, SNI, ALPN và TLS logs. Không tắt TLS hostname verification chỉ để khiến `502` biến mất.
+This can happen **before any upstream HTTP request is sent**. A certificate error is not simply "backend running slowly." Inspect peer identity, certificate SANs, trust store, SNI, ALPN, and TLS logs. Never disable TLS hostname verification just to make `502` go away.
 
 ### 6.3. Upstream response-header timeout
 
@@ -400,17 +400,17 @@ sequenceDiagram
     participant O as Origin
     C->>G: GET /reports
     G->>O: Request headers
-    Note over O: Tính toán 15 giây
-    Note over G: Header wait timeout 5 giây
+    Note over O: Computes for 15 seconds
+    Note over G: Header wait timeout 5 seconds
     G-->>C: 504 Gateway Timeout
-    O-->>G: 200 OK đến quá muộn
+    O-->>G: 200 OK arrives too late
 ~~~
 
-Đây là tình huống điển hình dễ hiểu cho `504`: gateway không có response upstream đủ sớm để hoàn thành request theo deadline. Nhưng origin có thể vẫn chạy khi gateway đã trả lỗi, trừ khi cancellation được truyền và origin thực sự dừng.
+This is the classic intuitive scenario for `504`: the gateway lacked an upstream response soon enough to finish within its deadline. Yet the origin can keep running after the gateway returned the error unless cancellation propagates and the origin actually aborts.
 
 ### 6.4. Response body idle timeout
 
-Origin trả headers:
+Origin returns headers:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -419,59 +419,59 @@ Transfer-Encoding: chunked
 
 ~~~
 
-Gateway đã forward `200` về client và bắt đầu chuyển các event. Sau đó origin im lặng quá idle timeout. Gateway không thể hợp lệ “đổi” status của **cùng response** thành `504` đã xảy ra sau `200`. Nó có thể đóng/reset stream hoặc phát lỗi theo protocol/application contract. Client có thể báo stream interrupted dù server logs có `upstream_body_timeout`.
+The gateway forwarded `200` to the client and started relaying events. Then the origin goes silent longer than the idle timeout. The gateway cannot validly "change" the status of the **same response** to `504` after `200`. It can close/reset the stream or emit an application/protocol-level error. The client sees an interrupted stream while server logs show `upstream_body_timeout`.
 
-### 6.5. Absolute deadline và idle timeout khác nhau
+### 6.5. Absolute deadlines differ from idle timeouts
 
-| Loại timer | Cách hết hạn | Ví dụ |
+| Timer type | How it expires | Example |
 |---|---|---|
-| **Response-header timeout** | Chưa nhận headers đủ sớm | Origin tính toán lâu trước headers |
-| **Response body idle timeout** | Không có activity được tính trong khoảng quy định | SSE thiếu heartbeat hoặc proxy buffer heartbeat |
-| **Absolute request deadline** | Tổng thời gian đã hết, dù vẫn có dữ liệu | gRPC stream còn event nhưng deadline 60s hết |
-| **Connect timeout** | Không thiết lập được hop transport | TCP/QUIC không kết nối kịp |
-| **Queue wait timeout** | Không nhận được upstream slot trước hạn | Pool/concurrency cạn |
+| **Response-header timeout** | Headers not received soon enough | Origin computes long before emitting headers |
+| **Response body idle timeout** | No counted activity within window | SSE lacks heartbeats or proxy buffers heartbeats |
+| **Absolute request deadline** | Total elapsed time expires even while data flows | gRPC stream still active yet 60s deadline expires |
+| **Connect timeout** | Transport hop not established in time | TCP/QUIC fails to connect promptly |
+| **Queue wait timeout** | No upstream slot acquired before limit | Pool/concurrency saturated |
 
-Một SSE stream có event mỗi 5 giây có thể tránh idle timeout 20 giây **nếu sự kiện thực sự được forward**, nhưng vẫn bị cắt bởi absolute deadline 60 giây. Không sửa bằng cách chỉ tăng response-header timeout nếu stream đã bắt đầu.
+An SSE stream emitting events every 5 seconds avoids a 20-second idle timeout **if events actually forward**, yet is still cut by a 60-second absolute deadline. Raising only the response-header timeout will not fix a failure once streaming has already started.
 
-### 6.6. 504 không chứng minh backend chưa thực thi
+### 6.6. 504 does not prove the backend never executed
 
-Với `POST /payments`, một backend có thể commit transaction rồi gặp lỗi khi gửi response hoặc response tới gateway quá hạn:
+For `POST /payments`, a backend can commit a transaction and then fail writing the response or reply past the gateway's deadline:
 
 ~~~text
-t=0s   Gateway forward POST
-t=1s   Origin commit payment
-t=3s   Gateway chờ response
-t=5s   Gateway phát 504 tới client
-t=7s   Origin response về trễ/không còn người nhận
+t=0s   Gateway forwards POST
+t=1s   Origin commits payment
+t=3s   Gateway waits for response
+t=5s   Gateway emits 504 to client
+t=7s   Origin response arrives late / no receiver left
 ~~~
 
-Caller không được tự chạy lại POST một cách mù quáng. Phải xác minh kết quả bằng transaction ID/idempotency key và hợp đồng API.
+Callers must never blindly re-run the POST. Verify outcome using a transaction ID/idempotency key and API status contract.
 
-## 7. 502, 503, 504 theo từng vị trí trên đường đi
+## 7. 502, 503, and 504 by position along the path
 
-Để phân biệt, hãy lập bảng có **hai chiều**: *nơi phát hiện lỗi* và *giai đoạn*. Cùng một nguyên nhân logic ở các hop khác nhau sẽ tạo logs khác nhau.
+To separate causes, build a **two-dimensional** view: *where the failure was detected* and *which phase*. The same logical fault at different hops produces different logs.
 
-### 7.1. CDN chờ gateway
+### 7.1. CDN waiting on gateway
 
 ~~~text
 Client --HTTPS--> CDN ──upstream──> Gateway ──> Origin
                     ^
-                    CDN chịu trách nhiệm deadline chờ gateway
+                    CDN owns deadline waiting on gateway
 ~~~
 
-Nếu CDN hết hạn chờ gateway trước khi có HTTP response hợp lệ, client có thể thấy lỗi do **CDN** tạo. Logs tại gateway/origin có thể tiếp tục thể hiện request hoàn tất sau đó. Cần lấy **edge request ID** và đối chiếu upstream attempt IDs, không chỉ tìm final 504 trong gateway log.
+If the CDN times out waiting for the gateway before receiving a valid HTTP response, the client sees an error generated by the **CDN**. Gateway/origin logs may show the request completing slightly later. Capture the **edge request ID** and correlate upstream attempt IDs rather than hunting only for a final 504 in gateway logs.
 
-### 7.2. Gateway chờ origin
+### 7.2. Gateway waiting on origin
 
 ~~~text
 Client → CDN → Gateway ──upstream──> Origin
                  ^
-                 Gateway chịu trách nhiệm deadline chờ origin
+                 Gateway owns deadline waiting on origin
 ~~~
 
-Gateway có thể tạo `504` trước khi origin trả response; CDN chỉ forward `504`. Nếu debug chỉ nhìn CDN status mà gọi “CDN timeout”, rất dễ sửa sai tầng.
+The gateway can generate `504` before the origin replies; the CDN merely forwards `504`. Debugging solely from CDN status and calling it a "CDN timeout" fixes the wrong tier.
 
-### 7.3. Service mesh sidecar chờ workload
+### 7.3. Service mesh sidecar waiting on workload
 
 ~~~text
 Gateway → Sidecar A → Service B
@@ -479,9 +479,9 @@ Gateway → Sidecar A → Service B
           Sidecar timeout / circuit breaker
 ~~~
 
-Sidecar/proxy có thể reset một H2 stream, trả local response hoặc phát lỗi lên gateway. Gateway có thể map kết quả này thành final 5xx. Vì vậy cần **sidecar access logs**, local response flags/phase và stream reset reason bên cạnh gateway logs.
+A sidecar/proxy can reset an H2 stream, emit a local reply, or raise an error to the gateway. The gateway may map that outcome to a final 5xx. You need **sidecar access logs**, local-reply flags/phases, and stream reset reasons alongside gateway logs.
 
-### 7.4. Origin chủ động trả 503
+### 7.4. Origin proactively returning 503
 
 ~~~text
 Client → CDN → Gateway → Origin
@@ -490,58 +490,58 @@ Client → CDN → Gateway → Origin
                        Retry-After: 30
 ~~~
 
-Nếu response hợp lệ và được forward nguyên status, client thấy `503` nhưng gateway **không phải nơi ra quyết định bảo trì**. Một log tốt ghi `response_source=origin` và `upstream_status=503`; không dùng tên header `Server` một cách đơn độc để xác nhận.
+If the response is valid and forwarded intact, the client sees `503` even though the gateway **did not decide maintenance**. Good logs record `response_source=origin` and `upstream_status=503`; never rely solely on a `Server` header name to confirm.
 
-### 7.5. Bảng chéo nguồn–lý do
+### 7.5. Source–reason cross matrix
 
-| Thành phần trả lỗi | Ví dụ 502 | Ví dụ 503 | Ví dụ 504 |
+| Error-returning component | Example 502 | Example 503 | Example 504 |
 |---|---|---|---|
-| **CDN/WAF edge** | Gateway trả malformed response; edge–gateway protocol error | Edge không còn capacity hoặc policy unavailable | Edge chờ gateway quá hạn |
-| **API gateway** | Origin response malformed/translation error | No healthy upstream, queue/circuit open | Chờ response origin quá hạn |
-| **Service proxy** | Workload response protocol invalid | Cluster/service không khả dụng | Deadline gọi workload hết |
-| **Origin application** | **Không phải mã điển hình nếu nó không đang đóng vai gateway** | App chủ động báo overload/maintenance | **Không phải mã điển hình nếu app không đang đóng vai gateway** |
-| **Origin trong vai API aggregator** | Dependency downstream trả dữ liệu/protocol không hợp lệ | Chính aggregator đang unavailable | Aggregator chờ dependency quá hạn |
+| **CDN/WAF edge** | Gateway returned malformed response; edge–gateway protocol error | Edge out of capacity or policy unavailable | Edge timed out waiting on gateway |
+| **API gateway** | Origin response malformed/translation error | No healthy upstream, queue/circuit open | Timed out waiting on origin response |
+| **Service proxy** | Workload response protocol invalid | Cluster/service unavailable | Workload call deadline expired |
+| **Origin application** | **Not a typical code unless it is acting as a gateway** | App explicitly signals overload/maintenance | **Not a typical code unless app is acting as a gateway** |
+| **Origin acting as API aggregator** | Downstream dependency returned invalid data/protocol | Aggregator itself unavailable | Aggregator timed out waiting on dependency |
 
-**Ghi chú:** Một origin cũng có thể là HTTP gateway đối với dependency khác; khi ấy `502`/`504` có thể phù hợp về ngữ nghĩa. Bảng mô tả vai trò trong request đang xét, không phân loại vĩnh viễn theo tên service.
+**Note:** An origin can itself act as an HTTP gateway to another dependency, in which case `502`/`504` can fit semantically. The table reflects roles in the current request, not permanent labels by service name.
 
-## 8. Phân biệt HTTP lỗi thật với lỗi trước hoặc sau HTTP
+## 8. Distinguishing real HTTP errors from pre-HTTP or post-commit failures
 
-### 8.1. TLS handshake thất bại trước khi có status
+### 8.1. TLS handshake failure before any status
 
-Nếu client không tin certificate của public CDN:
+If a client rejects the public CDN certificate:
 
 ~~~text
 Client ── TLS certificate validation failed ──> Edge
-        HTTP request chưa được xử lý thành công
+        HTTP request never processed successfully
 ~~~
 
-Client có thể báo **TLS error** mà không có `502`, `503` hay `504` nào. Nếu gateway thất bại TLS với origin **sau khi đã nhận HTTP request từ client**, gateway có thể tạo một HTTP 5xx cho client. Hai trường hợp khác tầng, khác status visibility.
+The client reports a **TLS error** with no `502`, `503`, or `504`. If the gateway fails TLS toward the origin **after receiving the client's HTTP request**, the gateway can return an HTTP 5xx to the client. Both involve TLS, yet occur at different layers with different status visibility.
 
-### 8.2. Client tự hết hạn
+### 8.2. Client times out locally
 
-HTTP client đặt total timeout 2 giây; gateway deadline 10 giây; origin trả sau 3 giây.
+HTTP client sets a 2-second total timeout; gateway deadline is 10 seconds; origin replies in 3 seconds.
 
 ~~~text
-t=0  Client gửi
-t=2  Client timeout và có thể hủy connection/stream
-t=3  Origin response sẵn sàng
+t=0  Client sends
+t=2  Client times out and may abort connection/stream
+t=3  Origin response ready
 ~~~
 
-Client có thể chỉ thấy local `TimeoutException` hoặc connection reset, **không có HTTP status `504`**. Backend có thể ghi 200 thành công dù client đã bỏ đi. Muốn điều tra, so client timeout với server/gateway deadlines và cancellation logs.
+The client may see only a local `TimeoutException` or connection reset, **with no HTTP `504` status**. The backend may log `200` success even though the client walked away. Compare client timeouts against server/gateway deadlines and cancellation logs.
 
-### 8.3. Response đã commit
+### 8.3. Response already committed
 
-Trình tự:
+Sequence:
 
 ~~~text
-Origin → Gateway: HTTP/1.1 200 OK + body phần đầu
-Gateway → Client: đã forward status 200 và phần đầu
-Origin connection reset giữa body
+Origin → Gateway: HTTP/1.1 200 OK + initial body
+Gateway → Client: already forwarded status 200 and initial part
+Origin connection resets mid-body
 ~~~
 
-Gateway không thể gửi **một HTTP response mới** trên cùng exchange với status 502 chỉ để thay cho 200. Tùy protocol, nó đóng connection, reset H2/H3 stream hoặc sử dụng một kênh báo lỗi ứng dụng phù hợp. Client phải phát hiện incomplete body/end-of-stream mismatch và không coi “đã thấy 200” là thành công nếu content quan trọng chưa hoàn tất.
+The gateway cannot emit **a second HTTP response** on the same exchange with status `502` to replace `200`. Depending on protocol, it closes the connection, resets the H2/H3 stream, or signals an app-layer error. Clients must detect incomplete bodies/end-of-stream mismatches rather than assuming "saw 200" guarantees complete critical payloads.
 
-### 8.4. HTTP/1.1 framing không hợp lệ
+### 8.4. Invalid HTTP/1.1 framing
 
 ~~~http
 HTTP/1.1 200 OK
@@ -550,29 +550,29 @@ Content-Length: 100
 hello
 ~~~
 
-Nếu server đóng connection sau 5 byte `hello` trong khi response thực sự cần 100 byte theo framing, message chưa hoàn tất. Nếu gateway **chưa forward status**, nó có thể chọn trả một lỗi gateway theo policy. Nếu đã forward, nó phải xử lý incomplete response thích hợp; không gửi thêm 95 byte giả hoặc đổi status.
+If the server closes the connection after the 5 bytes `hello` when framing requires 100 bytes, the message is incomplete. If the gateway **has not forwarded status yet**, it can emit a gateway error per policy. If already forwarded, it must handle the incomplete response appropriately without padding 95 fake bytes or altering status.
 
-### 8.5. HTTP/2 stream reset khác HTTP status
+### 8.5. HTTP/2 stream resets differ from HTTP status codes
 
-HTTP/2 truyền `:status` trong response headers và dùng stream reset/protocol errors riêng. Một `RST_STREAM` không tự là response `502`. Một gateway có thể map reset từ upstream thành một downstream HTTP error **nếu chưa commit response**, nhưng client H2 có thể cũng chỉ nhận stream error. HTTP/3/QUIC có stream reset/connection close tương ứng; không ép mọi lỗi transport thành 5xx.
+HTTP/2 sends `:status` in response headers and uses dedicated stream resets/protocol errors. An `RST_STREAM` is not itself a `502` response. A gateway may map an upstream reset to a downstream HTTP error **before committing a response**, or an H2 client may simply receive a stream error. HTTP/3/QUIC has equivalent stream resets/connection closes; never force every transport error into a 5xx label.
 
-### 8.6. Redirect và authentication lỗi không thuộc nhóm này
+### 8.6. Redirect and authentication errors do not belong in this group
 
-Nếu client nhận `301`/`302`/`307`/`308`, hãy xem `Location` và follow policy. Nếu `401`/`407`, kiểm tra challenge của origin/proxy; nếu `403`, kiểm tra authorization/WAF policy. Đừng sửa những trường hợp này bằng cách tăng upstream response timeout. Tương tự, `429` về quota/rate không đồng nghĩa `503`, dù overload policy có thể tương tác.
+If the client receives `301`/`302`/`307`/`308`, inspect `Location` and follow policy. For `401`/`407`, inspect origin/proxy auth challenges; for `403`, inspect authorization/WAF rules. Never try fixing those by raising upstream response timeouts. Likewise, `429` for quotas/rates is distinct from `503`, even if overload policies interact.
 
-## 9. HTTP/1.1, HTTP/2 và HTTP/3 làm đường đi phức tạp ra sao?
+## 9. How HTTP/1.1, HTTP/2, and HTTP/3 complicate the path
 
-### 9.1. Mỗi hop có HTTP version riêng
+### 9.1. Each hop can have a different HTTP version
 
 ~~~text
 Browser --H3/QUIC--> CDN --H2/TLS--> Gateway --H1/TCP--> Origin
 ~~~
 
-CDN có thể tạo HTTP/3 response từ một lỗi H2 upstream; gateway có thể tạo H2 5xx từ lỗi H1 upstream. **Status code có ngữ nghĩa chung**, nhưng wire framing, streams, connection errors và timeouts không đồng nhất.
+The CDN can construct an HTTP/3 response from an upstream H2 failure; the gateway can construct an H2 5xx from an upstream H1 failure. **Status codes share common semantics**, whereas wire framing, streams, connection errors, and timeouts differ.
 
 ### 9.2. HTTP/1.1 request/response boundaries
 
-H1 uses start-line, header fields, content framing và TCP connection management. `Content-Length`/`Transfer-Encoding` mâu thuẫn, malformed chunked coding và premature close có thể tạo upstream protocol errors. Một gateway phải parse đúng và không để H1 request smuggling/desynchronization xảy ra khi chuyển qua H2.
+H1 relies on start-lines, header fields, content framing, and TCP connection management. Conflicting `Content-Length`/`Transfer-Encoding`, malformed chunked coding, and premature closes trigger upstream protocol errors. Gateways must parse accurately and prevent H1 request smuggling/desynchronization when translating to H2.
 
 ~~~http
 POST /import HTTP/1.1
@@ -582,9 +582,9 @@ Transfer-Encoding: chunked
 
 ~~~
 
-Sender không được tạo request H1 với cả hai indications nêu trên. Một gateway không được chỉ chọn đại một cách diễn giải khác backend; cần xử lý theo HTTP rules và security policy.
+Senders must never emit an H1 request carrying both indicators above. Gateways must never arbitrarily pick one interpretation different from the backend; handle per HTTP rules and security policy.
 
-### 9.3. HTTP/2 pseudo-headers và 421
+### 9.3. HTTP/2 pseudo-headers and 421
 
 ~~~text
 :method: GET
@@ -593,101 +593,101 @@ Sender không được tạo request H1 với cả hai indications nêu trên. M
 :path: /orders/42
 ~~~
 
-Một server có thể trả `421 Misdirected Request` khi connection/origin routing không phù hợp. Đây **không phải 502/503/504**, dù người dùng nhìn cùng một triệu chứng API thất bại. Nếu host/`:authority` sai, chỉ tăng pool hoặc timeout sẽ không sửa đúng nguyên nhân.
+A server may return `421 Misdirected Request` when connection/origin routing is unsuitable. This **is not 502/503/504**, even though users see a similar API failure symptom. When host/`:authority` is wrong, growing pools or timeouts fixes nothing.
 
-H2 connections có multiplexed streams và flow control. Một stream reset không nhất thiết đóng toàn connection; một connection failure có thể ảnh hưởng đồng thời nhiều streams. Khi nhiều requests cùng fail, hãy kiểm tra shared connection và GOAWAY/drain behavior.
+H2 connections carry multiplexed streams and flow control. One stream reset does not necessarily close the whole connection; one connection failure can kill many streams at once. When many requests fail simultaneously, inspect shared connections and GOAWAY/drain behavior.
 
-### 9.4. HTTP/3 trên QUIC
+### 9.4. HTTP/3 over QUIC
 
-H3 dùng QUIC streams; có handshake/transport/stream error và idle timeout riêng. Một QUIC connection close trước khi HTTP response được tạo có thể khiến client không thấy status. Nếu CDN là H3 endpoint và gọi H2 upstream, một lỗi H2 có thể được chuyển thành HTTP 5xx H3 khi còn có thể tạo response. **Không suy QUIC error code từ số 502/504**, cũng không tự gộp H3 timeout với H2 stream timeout.
+H3 runs over QUIC streams with dedicated handshake, transport, stream errors, and idle timeouts. A QUIC connection close before HTTP response headers leaves the client with no status. When a CDN terminates H3 and calls H2 upstream, an H2 failure can translate into an H3 5xx if a response can still be emitted. **Never infer QUIC error codes from `502`/`504`**, nor conflate H3 timeouts with H2 stream timeouts.
 
-### 9.5. TLS/ALPN trên từng chặng
+### 9.5. TLS/ALPN on each leg
 
-`proto=https` trong `Forwarded` thường mô tả public scheme được proxy khai, **không** nói upstream hop dùng H2/H3 hay mTLS. Muốn biết:
+`proto=https` inside `Forwarded` reports the proxy-declared public scheme, **not** whether upstream hops use H2/H3 or mTLS. To know:
 
-- TLS handshake nào thất bại,
-- certificate của bên nào không hợp lệ,
-- ALPN chọn `h2`/`http/1.1` hay một protocol khác,
-- stream/connection nào bị reset,
+- Which TLS handshake failed,
+- Whose certificate failed validation,
+- Whether ALPN picked `h2`, `http/1.1`, or something else,
+- Which stream/connection reset,
 
-thì cần telemetry transport của **đúng hop**, không chỉ `Forwarded` hoặc `Via`.
+inspect transport telemetry for **that exact hop**, not just `Forwarded` or `Via`.
 
-## 10. Request buffering, response buffering và thời điểm tạo 5xx
+## 10. Request buffering, response buffering, and when 5xx is emitted
 
-### 10.1. Proxy nhận đủ request body trước khi forward
+### 10.1. Proxy reads full request body before forwarding
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant G as Gateway
     participant O as Origin
-    C->>G: POST /uploads + body phần 1
-    C->>G: Body phần 2...end
+    C->>G: POST /uploads + body part 1
+    C->>G: Body part 2...end
     Note over G: Full request buffering / WAF
-    G->>O: Request body sau khi kiểm tra
+    G->>O: Request body after inspection
     O-->>G: Response
     G-->>C: Response
 ~~~
 
-Nếu gateway không có upstream healthy, nó có thể phát `503` **sau khi client đã upload xong**, dù origin chưa nhận byte nào. Thanh upload “100%” của client chỉ có thể xác nhận hop client→gateway theo đo lường cụ thể, không chứng minh origin đã xử lý.
+If the gateway has no healthy upstream, it can return `503` **after the client finished uploading**, even though the origin received zero bytes. A client's "100% uploaded" bar can at most confirm client→gateway transfer per instrumentation, never origin processing.
 
-### 10.2. Streaming request tới origin
+### 10.2. Streaming requests to origin
 
-Khi gateway forward chunks sớm, origin có thể đọc body và làm việc trước khi client gửi xong. Nếu upstream lỗi giữa request body, gateway có thể phát lỗi hoặc đóng connection theo policy, nhưng backend đã có thể nhận một phần content. **Retry một POST với body đã được gửi một phần không tự an toàn**.
+When a gateway forwards chunks early, the origin starts reading and acting before the client finishes sending. If upstream fails mid-body, the gateway may return an error or close the connection per policy, yet the backend already received partial content. **Retrying a POST whose body was partially sent is not automatically safe.**
 
-### 10.3. Response buffering trước khi commit
+### 10.3. Response buffering before commit
 
-Nếu gateway giữ toàn upstream response trước khi gửi cho client, nó có thể phát hiện malformed/incomplete upstream body **trước khi commit final status** và tạo một 5xx phù hợp. Trade-off là tăng TTFB, memory/disk và thời gian chờ.
+If a gateway buffers the full upstream response before replying to the client, it can catch a malformed/incomplete upstream body **before committing final status** and emit an appropriate 5xx. The trade-off is higher TTFB, memory/disk usage, and wait time.
 
-### 10.4. Streaming response sau khi commit
+### 10.4. Streaming responses after commit
 
-Nếu gateway đã gửi headers/body tới client, khi upstream body bị reset nó **không thể phát một final status mới trên cùng response**. Đó là lý do một client có thể báo “incomplete response” hoặc “stream terminated” thay vì `502`, dù gateway log ghi `upstream_reset`.
+Once a gateway sends headers/body to the client, an upstream body reset prevents it from **issuing a new final status on that same response**. That is why clients see "incomplete response" or "stream terminated" instead of `502`, even when gateway logs show `upstream_reset`.
 
-### 10.5. SSE và gRPC: timeout khác unary API
+### 10.5. SSE and gRPC: timeouts differ from unary APIs
 
-SSE `text/event-stream` có thể phát event/heartbeat lâu dài; gRPC streaming trên H2 dùng DATA frames và trailers chứa `grpc-status`. Một timeout đợi **toàn response** phù hợp với JSON unary có thể làm hỏng stream dự kiến tồn tại lâu. Nên phân biệt:
+SSE `text/event-stream` emits events/heartbeats long-term; gRPC streaming on H2 uses DATA frames and trailers holding `grpc-status`. A timeout waiting for the **entire response** suited for unary JSON breaks long-lived streams. Track separately:
 
 - Time to response headers.
 - Time to first body event/message.
 - Inter-event/body idle timeout.
 - Absolute deadline/cancellation.
-- H2/H3 stream flow control và max concurrent streams.
+- H2/H3 stream flow control and max concurrent streams.
 
-Đặc biệt với gRPC, client có thể nhận HTTP status `200` nhưng `grpc-status` báo RPC failure; không coi HTTP 200 là RPC success khi trailers chưa được xử lý.
+With gRPC especially, clients can observe HTTP status `200` while `grpc-status` signals RPC failure; never treat HTTP 200 as RPC success before reading trailers.
 
-### 10.6. WebSocket không phải một HTTP body vô hạn
+### 10.6. WebSocket is not an infinite HTTP body
 
-WebSocket H1 upgrade dùng `101 Switching Protocols`, sau đó trao đổi frames; trên H2/H3 có extended CONNECT khi supported. Proxy phải xử lý tunnel/connection lifecycle và idle timeout tương ứng, không chờ “toàn response body” rồi mới forward. Khi mất kết nối, client có thể thấy WebSocket close/transport error, **không có final HTTP 504 mới**.
+H1 WebSocket upgrades via `101 Switching Protocols` and exchanges frames; H2/H3 uses extended CONNECT when supported. Proxies must manage tunnel/connection lifecycles and idle timeouts rather than waiting for a "complete response body." On drop, clients see WebSocket close/transport errors, **not a new final HTTP 504**.
 
-## 11. Cache tại CDN có thể che hoặc biến đổi cách client thấy 5xx
+## 11. CDN caching can mask or alter how clients observe 5xx
 
-Một CDN không nhất thiết phải gọi origin cho **mỗi** request. Nếu có cache entry hợp lệ, nó có thể trả response ngay và origin không có log cho request hiện tại.
+A CDN does not have to contact the origin on **every** request. With a valid cached entry, it replies directly and the origin logs nothing for that request.
 
 ~~~mermaid
 flowchart TD
     C["Client GET /docs"] --> E["CDN edge"]
-    E --> H{"Có cache entry dùng được?"}
-    H -->|"Fresh hit"| R["Trả cached 200"]
-    H -->|"Miss / cần validation"| G["Gọi Gateway"]
+    E --> H{"Usable cache entry?"}
+    H -->|"Fresh hit"| R["Serve cached 200"]
+    H -->|"Miss / needs validation"| G["Call Gateway"]
     G --> O["Origin"]
     O --> E
     E --> R
     R --> C
 ~~~
 
-### 11.1. Cache hit và trạng thái hệ thống thực
+### 11.1. Cache hits vs real system state
 
-Origin có thể đang trả `503` cho những requests mới, nhưng một số clients vẫn nhận `200` do CDN có representation cacheable còn fresh. Khi debug, không kết luận “origin đã khỏi bệnh” từ việc một client nhận 200. Cần kiểm tra:
+The origin may currently return `503` to fresh requests while some clients still get `200` because the CDN holds a fresh cacheable representation. Never conclude "the origin recovered" just because one client got 200. Check:
 
-- Cache status/hit/miss ở CDN.
-- Target URI và cache key bao gồm authority đúng.
-- `Cache-Control` và freshness.
-- `Age`, `Vary` và các điều kiện sử dụng representation.
+- CDN cache hit/miss status.
+- Target URI and cache key including exact authority.
+- `Cache-Control` and freshness.
+- `Age`, `Vary`, and representation conditions.
 - Authorization/private response constraints.
 
-### 11.2. Stale response khi xảy ra lỗi upstream
+### 11.2. Serving stale responses during upstream errors
 
-Trong những điều kiện được phép theo HTTP caching directives và cache policy, cache có thể sử dụng **stale response** nếu quá trình gọi upstream gặp lỗi. Extension `stale-if-error` (RFC 5861) có thể cho phép tái sử dụng stale response trong một cửa sổ lỗi nhất định. Ví dụ:
+Under conditions permitted by HTTP caching directives and policy, a cache may serve a **stale response** if calling the upstream fails. The `stale-if-error` extension (RFC 5861) can allow serving stale responses within a bounded error window. Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -698,35 +698,35 @@ Content-Length: 5
 hello
 ~~~
 
-Giả sử response từng được lưu hợp lệ, sau 80 giây gateway/origin đang lỗi, cache **có thể** trả bản stale trong khoảng cho phép tùy cache implementation và các điều kiện khác. Điều đó không có nghĩa một request hiện tại đã nhận `200` từ origin. Không mặc định mọi CDN đều triển khai `stale-if-error` hoặc cache được mọi 5xx.
+Suppose a response was validly cached; 80 seconds later, when gateway/origin fail, the cache **may** return the stale copy within the allowed window depending on cache implementation and conditions. That does not mean the current call got `200` from the origin. Do not assume every CDN implements `stale-if-error` or caches around every 5xx.
 
-### 11.3. `Cache-Status` và `Age` có ích nhưng không phải chứng cứ tuyệt đối
+### 11.3. `Cache-Status` and `Age` help, yet are not absolute proof
 
-Một cache có thể phát field `Cache-Status` theo RFC 9211 khi được hỗ trợ. `Age` mô tả tuổi ước lượng của cached response theo RFC 9111. Chúng giúp đặt giả thuyết về cache behavior, nhưng dữ liệu vẫn cần được đối chiếu với **trusted edge logs và policy**. Tên riêng của field do vendor cung cấp cũng không phải ngữ nghĩa HTTP chuẩn nếu chưa xem tài liệu sản phẩm.
+A cache can emit `Cache-Status` per RFC 9211 when supported. `Age` gives an estimated age of a cached response per RFC 9111. They guide caching hypotheses, yet still need cross-checking against **trusted edge logs and policies**. Vendor-specific diagnostic field names also carry no standard HTTP semantics without checking product docs.
 
-### 11.4. Caching 5xx không tự tương đương negative caching đúng
+### 11.4. Caching 5xx is not automatically proper negative caching
 
-Một response `502`/`503`/`504` không mặc nhiên cacheable như một `200` có freshness hợp lệ. Những response khác nhau có quy tắc heuristic cacheability khác nhau; shared cache phải tuân thủ RFC 9111, explicit freshness/directives, auth constraints và tình trạng stale. Không tự lưu một `503` chứa dữ liệu riêng rồi trả cho tenant khác chỉ vì muốn giảm tải origin.
+A `502`/`503`/`504` response is not cacheable by default like a `200` with explicit freshness. Different statuses have different heuristic cacheability rules; shared caches must follow RFC 9111, explicit directives, auth constraints, and stale rules. Never cache a `503` containing private data and serve it to another tenant just to shed load.
 
-### 11.5. `Cache-Control: no-cache` không yêu cầu proxy không đệm response
+### 11.5. `Cache-Control: no-cache` does not tell proxies not to buffer responses
 
-`no-cache` trong HTTP Caching liên quan điều kiện tái sử dụng stored response sau validation, **không phải công tắc universal tắt response buffering**. Một gateway đang buffer body để chuyển đổi content vẫn có thể tạo `502` do upstream response hỏng. Nếu SSE bị gom event, cần kiểm tra response buffering/flush, không cố giải quyết toàn bộ bằng cache headers.
+`no-cache` in HTTP Caching governs revalidating stored entries before reuse, **not a universal switch disabling response buffering**. A gateway buffering bodies for content transforms can still emit `502` on corrupted upstream replies. If SSE events clump, inspect response buffering/flushing rather than tweaking cache headers.
 
-## 12. Retry, failover và vì sao 504 sau POST nguy hiểm
+## 12. Retries, failover, and why 504 after POST is dangerous
 
-### 12.1. Một request của client có thể thành nhiều upstream attempts
+### 12.1. One client request can become multiple upstream attempts
 
 ~~~text
-Client 1 request
+Client makes 1 request
   └─ CDN attempt 1 → Gateway
        ├─ Origin A: connect refused
        └─ Origin B: response header timeout
   └─ CDN attempt 2 → Gateway
        └─ Origin C: 503 overload
-  └─ Final response client = 503
+  └─ Client final response = 503
 ~~~
 
-Một **final status** không mô tả tất cả upstream attempts. Logs nên phân biệt:
+One **final status** hides all upstream attempts. Logs should record separately:
 
 ~~~text
 client_request_id
@@ -739,21 +739,21 @@ attempt_status
 downstream_final_status
 ~~~
 
-Không tự suy có ba attempts chỉ từ ba `Via` entries: `Via` ghi nhận forwarding intermediaries, **không phải bộ đếm retry hay danh sách instance được thử**.
+Never infer three attempts solely from three `Via` entries: `Via` lists forwarding intermediaries, **not a retry counter or list of tried instances**.
 
-### 12.2. Những tình huống retry ít rủi ro hơn
+### 12.2. Lower-risk retry scenarios
 
-Request `GET` đọc dữ liệu là idempotent theo HTTP semantics, nên có thể phù hợp để thử lại sau một số lỗi transient nếu:
+Read-only `GET` requests are idempotent per HTTP semantics, making transient retries reasonable when:
 
-- Còn đủ total deadline.
-- Không vượt rate-limit/retry budget.
-- Cache/authorization đúng.
-- Không tạo quá tải thêm.
-- Không có request body không thể phát lại.
+- Sufficient total deadline remains.
+- Rate-limit/retry budgets are respected.
+- Caching/authorization remain valid.
+- Retries will not deepen overload.
+- There is no non-replayable request body.
 
-“Idempotent” ở đây là tính chất **hiệu ứng mong muốn của method** theo RFC, không phải lời hứa không có logging, metrics hoặc hiệu ứng thứ cấp nào.
+"Idempotent" here describes the **intended effect of the method** per RFC, not a guarantee of zero logging, metrics, or secondary effects.
 
-### 12.3. POST có thể đã commit dù gateway trả 504
+### 12.3. POST may have committed even if the gateway returned 504
 
 ~~~mermaid
 sequenceDiagram
@@ -762,25 +762,25 @@ sequenceDiagram
     participant O as Payment service
     C->>G: POST /payments + Idempotency-Key
     G->>O: POST /payments
-    O->>O: Commit giao dịch
-    Note over G: Upstream wait quá hạn
+    O->>O: Commit transaction
+    Note over G: Upstream wait expires
     G-->>C: 504
-    O-->>G: 201 (đến muộn)
-    C->>G: Tra cứu kết quả theo transaction ID
+    O-->>G: 201 (arrives late)
+    C->>G: Query result by transaction ID
 ~~~
 
-Client không thể biết chắc kết quả chỉ từ `504`. Với payments, nên:
+The client cannot tell the true outcome from `504` alone. For payments:
 
-1. Dùng idempotency key theo hợp đồng API và lưu deduplication ở backend.
-2. Có transaction ID/status endpoint để tra cứu kết quả.
-3. Không replay vô điều kiện vì response mất.
-4. Giới hạn retries/backoff và xử lý tình trạng outcome unknown rõ ràng.
+1. Use an idempotency key per API contract with backend deduplication storage.
+2. Provide a transaction ID/status endpoint to query results.
+3. Never replay unconditionally just because the response vanished.
+4. Cap retries/backoff and handle unknown-outcome states explicitly.
 
-### 12.4. Buffering body không cấp phép replay
+### 12.4. Buffering the body does not authorize replay
 
-Nếu gateway đã lưu toàn request body trong RAM/disk, nó **có khả năng kỹ thuật** gửi lại byte payload. Nhưng nếu upstream A đã đọc request rồi timeout, thử upstream B cho một POST có tác dụng phụ có thể tạo **duplicate charge/order**. Policy retry phải dựa trên **method semantics/idempotency**, không dựa trên việc body còn nằm trong buffer.
+If a gateway buffered the whole request body in RAM/disk, it has the **technical capability** to resend payload bytes. Yet if upstream A read the request and timed out, trying upstream B for a side-effectful POST can cause a **duplicate charge/order**. Retry policies must depend on **method semantics/idempotency**, not whether body bytes still sit in a buffer.
 
-### 12.5. Retry-After không bắt buộc retry
+### 12.5. Retry-After does not mandate retrying
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -789,19 +789,19 @@ Content-Length: 0
 
 ~~~
 
-Đây là gợi ý thời gian chờ; client vẫn cần đánh giá có nên thử lại, credential còn hợp lệ không, deadline đã hết chưa, rate limit thế nào. Một `504` không bắt buộc có `Retry-After` và không có ngữ nghĩa rằng “thử lại ngay luôn an toàn”.
+This advises a wait duration; clients must still check whether retrying is safe, credentials remain valid, deadlines permit, and rate limits allow. A `504` need not carry `Retry-After` and never means "retrying immediately is safe."
 
-### 12.6. Retry storm làm tăng 503
+### 12.6. Retry storms amplify 503
 
-Giả sử client retry 3 lần, CDN retry 2 lần và gateway retry 2 lần cho cùng một request theo cách lồng nhau. **Nếu mọi lớp đều thực hiện tối đa số lần tương ứng**, số attempts cuối tới origin có thể lớn hơn rất nhiều lần một request gốc, tùy chính sách tính số attempts/retries. Không tự nhân số lần mà không biết mỗi giá trị có tính cả attempt đầu hay không. Cần thống nhất **retry ownership**, max attempts, exponential backoff, jitter, circuit breaker và deadline.
+Suppose client retries 3 times, CDN retries 2 times, and gateway retries 2 times in nested fashion for one request. **If every layer executes its maximum attempts**, total attempts hitting the origin can far outnumber the single user request, depending on how attempts vs retries are counted. Never multiply counts blindly without knowing whether figures include the initial attempt. Coordinate **retry ownership**, max attempts, exponential backoff, jitter, circuit breakers, and deadlines.
 
-### 12.7. Failover cần xem trạng thái response đã commit
+### 12.7. Failover depends on whether the response already committed
 
-Khi chưa gửi response về client, gateway có thể thử upstream khác theo policy nếu request retryable. Khi đã gửi `200` và một phần body, không thể đổi origin giữa chừng một cách tùy tiện mà không phá integrity/semantics. Với streamed downloads, ranged requests hoặc resumable protocols cần hợp đồng riêng trước khi tiếp tục dữ liệu từ một nguồn khác.
+Before sending response bytes to the client, a gateway can try another upstream per policy for retryable requests. Once it sends `200` and partial body, it cannot arbitrarily switch origins mid-stream without breaking integrity/semantics. Streamed downloads, range requests, or resumable protocols require explicit contracts before continuing data from another source.
 
-## 13. Budget thời gian xuyên tầng và nguồn của 504
+## 13. Cross-tier time budgets and sources of 504
 
-### 13.1. Ví dụ ba deadline khác nhau
+### 13.1. Example with three different deadlines
 
 ~~~text
 Client total deadline:        8 s
@@ -810,14 +810,14 @@ Gateway wait-for-origin:     10 s
 Origin handler budget:        9 s
 ~~~
 
-Nếu origin cần 8 giây mới phát headers, một CDN chờ gateway tối đa 6 giây có thể hết hạn trước **dù gateway còn chờ origin**. Client nhận lỗi theo policy CDN hoặc local timeout trước/đúng 8 giây, không thể suy từ status cuối rằng origin đã dùng hết 10 giây.
+If the origin takes 8 seconds to emit headers, a CDN waiting at most 6 seconds on the gateway expires first **even while the gateway keeps waiting on the origin**. The client receives a CDN error or local timeout at or before 8 seconds, and cannot deduce from the final status that the origin spent 10 seconds.
 
-### 13.2. Phân chia remaining deadline
+### 13.2. Budgeting remaining deadline
 
-Một kiến trúc thường hiệu quả hơn khi xác định:
+A cleaner architecture tracks:
 
 ~~~text
-end-to-end deadline từ caller
+caller end-to-end deadline
   - ingress validation/queue budget
   - upstream connect + TLS budget
   - per-try response budget
@@ -825,48 +825,48 @@ end-to-end deadline từ caller
   - downstream write budget
 ~~~
 
-Deadline tổng không nên cộng cơ học những timers không đồng nhất: một số pha có thể **chồng lấp**, có streaming body và cancellation. Nhưng nếu mọi hop đặt timeout tùy ý lớn hơn caller, thì người dùng có thể đã bỏ đi khi backend vẫn chiếm tài nguyên thực thi.
+Total deadlines do not always decompose mechanically because phases **overlap**, bodies stream, and cancellations occur. Still, if every hop sets arbitrary timeouts exceeding the caller's deadline, users leave while backends keep burning resources.
 
-### 13.3. Một timeline để phân biệt queue và execution
-
-~~~text
-t=0.0   Edge nhận request
-t=0.4   Gateway nhận request
-t=0.5   Request vào gateway queue
-t=4.5   Có upstream slot, rời queue
-t=4.8   Connect/TLS hoàn tất
-t=5.0   Origin bắt đầu xử lý
-t=6.0   Origin có response
-t=6.2   Client nhận response
-~~~
-
-Nếu client deadline là 5 giây, request có thể thất bại từ phía client **dù origin thực sự xử lý trong 1 giây**. Tăng origin handler timeout không làm queue wait 4 giây biến mất. Cần đo time-in-queue, connection pool và admission control.
-
-### 13.4. Timeout đợi headers khác time-to-first-body
-
-Một origin có thể phát headers `200` sớm rồi chờ rất lâu mới có byte body đầu. Khi ấy:
+### 13.3. A timeline separating queue wait from execution
 
 ~~~text
-header wait = nhanh
-first body/event = chậm
-body complete = rất chậm
+t=0.0   Edge receives request
+t=0.4   Gateway receives request
+t=0.5   Request enters gateway queue
+t=4.5   Upstream slot acquired, leaves queue
+t=4.8   Connect/TLS finishes
+t=5.0   Origin begins processing
+t=6.0   Origin produces response
+t=6.2   Client receives response
 ~~~
 
-Với SSE/gRPC streaming, cần đo **time to first event/message** và **inter-event delay**, không chỉ `time_starttransfer` nếu công cụ tính tới first byte headers. Một body-idle timeout có thể cắt stream dù header wait hợp lệ.
+If the client's deadline is 5 seconds, the request fails on the client **even though the origin processed it in 1 second**. Raising the origin handler timeout will not eliminate a 4-second queue wait. Measure time-in-queue, connection pools, and admission control.
 
-### 13.5. Đồng hồ giữa các hop
+### 13.4. Waiting for headers differs from time-to-first-body
 
-Khi so timestamps giữa CDN, gateway và origin, phải biết clock đồng bộ đến mức nào. Với thời gian **elapsed** trong process, dùng monotonic clock/timer tương ứng khi triển khai; không suy chính xác millisecond tuyệt đối từ wall clocks lệch nhau. Distributed tracing cần correlation theo span/parent và phải cân nhắc sampling/missing spans.
+An origin can emit `200` headers early and pause long before the first body byte. Then:
 
-### 13.6. Bounded queues và load shedding
+~~~text
+header wait = fast
+first body/event = slow
+body complete = very slow
+~~~
 
-Một gateway có 100 upstream slots mà nhận ổn định 500 requests/s cho workload chỉ phục vụ 100 requests/s sẽ nhanh chóng tích backlog. Tăng queue quá lớn có thể làm tăng `504` do request già trong hàng đợi, sau đó retry storm làm tình hình tệ hơn. Cần giới hạn queue depth/wait, reject sớm khi không có capacity, và phân biệt `429` (quota caller) với `503` (service availability/overload) theo policy.
+For SSE/gRPC streaming, measure **time to first event/message** and **inter-event delay**, not just `time_starttransfer` if the tool stops at the first header byte. A body-idle timeout can cut the stream despite a fast header wait.
 
-## 14. Tracing và log: cách chứng minh 5xx do hop nào tạo
+### 13.5. Clocks across hops
 
-### 14.1. Các nhãn nên có trong telemetry
+When comparing timestamps across CDN, gateway, and origin, know how tightly clocks are synchronized. For in-process **elapsed** durations, use monotonic clocks/timers rather than wall clocks vulnerable to NTP jumps. Distributed tracing needs parent/span correlation and must account for sampling or dropped spans.
 
-Một log gateway có ích:
+### 13.6. Bounded queues and load shedding
+
+A gateway with 100 upstream slots receiving a steady 500 requests/s for a 100 requests/s workload quickly builds backlog. Oversized queues trigger `504` as requests age out in the queue, and retry storms worsen it. Cap queue depth/wait, reject early when out of capacity, and separate `429` (caller quota) from `503` (service availability/overload) per policy.
+
+## 14. Tracing and logs: proving which hop produced 5xx
+
+### 14.1. Useful telemetry fields
+
+A helpful gateway log:
 
 ~~~text
 timestamp=2026-11-29T10:00:00Z
@@ -887,9 +887,9 @@ connect_ms=20
 upstream_wait_ms=3000
 ~~~
 
-Đây là **log minh họa**, không phải log từ hệ thống thật. Giá trị `upstream_status=none` có thể có ý nghĩa “gateway chưa nhận HTTP status upstream”; mỗi sản phẩm đặt tên khác nhau. Điều quan trọng là **tách status upstream khỏi status mà gateway trả xuống**.
+This is an **illustrative log**, not real system output. `upstream_status=none` means "the gateway received no upstream HTTP status"; each product names fields differently. What matters is **separating upstream status from the status the gateway returned downstream**.
 
-### 14.2. Ví dụ origin 503 được forward
+### 14.2. Example forwarded origin 503 vs local gateway 503
 
 ~~~text
 hop=gateway-prod
@@ -900,7 +900,7 @@ response_source=origin
 error_phase=none
 ~~~
 
-So với:
+Compare against:
 
 ~~~text
 hop=gateway-prod
@@ -911,17 +911,17 @@ error_phase=no_healthy_upstream
 upstream_attempts=0
 ~~~
 
-**Hai request đều có downstream 503**, nhưng đường xử lý khác nhau. Một dashboard chỉ gom theo final status sẽ bỏ mất khác biệt quan trọng nhất.
+**Both requests have downstream 503**, yet took completely different paths. A dashboard grouping solely by final status hides the single most important distinction.
 
-### 14.3. `Via` hữu ích nhưng không tự xác thực nguồn
+### 14.3. `Via` helps, yet does not authenticate source
 
 ~~~http
 Via: 2 cdn-edge, 1.1 gateway-a
 ~~~
 
-`Via` ghi nhận forwarding intermediaries và **received protocol** theo ngữ nghĩa RFC 9110, không phải nơi tạo response hoặc upstream error phase. Request và response có thể có Via khác thứ tự theo hai chiều. Một attacker cũng có thể tự gửi Via; **không xác thực proxy chỉ vì tên trong Via trông quen**.
+`Via` records forwarding intermediaries and **received protocols** per RFC 9110, not who created an error response or the upstream error phase. Request and response Via can differ in order along the two paths. Attackers can also inject Via; **never authenticate a proxy just because a Via name looks familiar**.
 
-### 14.4. `Forwarded` và X-Forwarded-* khác request ID
+### 14.4. `Forwarded` and X-Forwarded-* differ from request IDs
 
 ~~~http
 Forwarded: for=198.51.100.77;proto=https;host=api.example
@@ -929,15 +929,15 @@ X-Request-ID: req-example-42
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ~~~
 
-- `Forwarded` mô tả một số thuộc tính request trước proxy theo lời khai (source node, scheme, host).
-- `X-Request-ID` thường là custom correlation field, không có ngữ nghĩa chuẩn chung.
-- `traceparent` là W3C Trace Context, hỗ trợ liên kết spans.
+- `Forwarded` describes claimed prior-hop request attributes (source node, scheme, host).
+- `X-Request-ID` is usually a custom correlation field with no universal standard semantics.
+- `traceparent` is W3C Trace Context for linking spans.
 
-**Cả ba đều có thể bị client tự khai nếu không được ingress xử lý.** Gateway có thể sanitize/replace correlation IDs theo policy; không dùng trace ID hay forwarded IP làm authentication token hoặc bằng chứng chắc chắn request đã đi qua CDN.
+**All three can be client-forged if ingress fails to sanitize them.** Gateways can sanitize/replace correlation IDs per policy; never treat a trace ID or forwarded IP as an auth token or proof the request traversed the CDN.
 
-### 14.5. `Server`, response body và header vendor không phải chứng cứ độc lập
+### 14.5. `Server`, response body, and vendor headers are not standalone proof
 
-Một response có:
+A response carrying:
 
 ~~~http
 HTTP/1.1 502 Bad Gateway
@@ -946,9 +946,9 @@ Content-Type: text/html
 
 ~~~
 
-không đủ để khẳng định lỗi được **tạo** ở edge: CDN có thể thay `Server` hoặc trang lỗi khi forward response. Một reverse proxy cũng có thể che/xóa `Via`, thêm request ID hoặc normalize response. Khi có vendor-specific diagnostic fields, hãy xem tài liệu/độ tin cậy của chúng, không gán nghĩa chung cho mọi sản phẩm.
+does not prove the error was **produced** at the edge: a CDN can rewrite `Server` or swap error pages when forwarding responses. A reverse proxy can also mask/strip `Via`, inject request IDs, or normalize responses. For vendor-specific diagnostic headers, verify their documented semantics and trustworthiness rather than generalizing across products.
 
-### 14.6. Những byte counts hữu ích
+### 14.6. Useful byte counters
 
 ~~~text
 request_bytes_received_downstream
@@ -960,47 +960,47 @@ upstream_attempts
 response_started_downstream
 ~~~
 
-Nếu `response_started_downstream=true`, nhưng upstream body reset ở giữa, một final 502 mới có thể không xuất hiện cho client. Nếu `upstream_attempts=0`, xem route/circuit/queue/service-discovery local failure thay vì tìm exception trong origin controller cho request này.
+If `response_started_downstream=true` and the upstream body resets mid-stream, no fresh final `502` will reach the client. If `upstream_attempts=0`, investigate local route/circuit/queue/service-discovery failures rather than hunting for controller exceptions at the origin.
 
-### 14.7. Không log secrets để điều tra 5xx
+### 14.7. Never log secrets while debugging 5xx
 
-Khi bật debug, không ghi raw `Authorization`, `Cookie`, `Proxy-Authorization`, password-reset token, request body chứa PII hoặc API keys. Nên log **sanitized IDs, status source, error phase, byte counts và durations**. Correlation IDs từ client phải kiểm tra độ dài/ký tự để tránh log injection và excessive cardinality.
+When enabling debug logs, never record raw `Authorization`, `Cookie`, `Proxy-Authorization`, password-reset tokens, PII-bearing bodies, or API keys. Log **sanitized IDs, status sources, error phases, byte counts, and durations**. Validate length and character sets on client-supplied correlation IDs to prevent log injection and excessive cardinality.
 
-## 15. Quy trình chẩn đoán 5xx theo thứ tự ít giả định nhất
+## 15. Diagnosing 5xx with the fewest assumptions
 
-### 15.1. Cây quyết định
+### 15.1. Decision tree
 
 ~~~mermaid
 flowchart TD
-    A["Client thấy lỗi"] --> B{"Có HTTP status thật?"}
-    B -->|"Không"| T["DNS / TCP / QUIC / TLS / local timeout"]
-    B -->|"Có 502/503/504"| C["Tìm response producer và request ID"]
-    C --> D{"Upstream HTTP response hợp lệ đã nhận?"}
-    D -->|"Có, upstream 503"| E["Origin/dependency chủ động unavailable"]
-    D -->|"Không có upstream response"| F["Đọc error phase và số attempts"]
-    D -->|"Có nhưng malformed"| G["Protocol/framing/translation issue"]
-    F --> H{"Pha lỗi?"}
+    A["Client sees failure"] --> B{"Real HTTP status present?"}
+    B -->|"No"| T["DNS / TCP / QUIC / TLS / local timeout"]
+    B -->|"Yes: 502/503/504"| C["Find response producer and request ID"]
+    C --> D{"Valid upstream HTTP response received?"}
+    D -->|"Yes, upstream 503"| E["Origin/dependency proactively unavailable"]
+    D -->|"No upstream response"| F["Read error phase and attempt count"]
+    D -->|"Yes, yet malformed"| G["Protocol/framing/translation issue"]
+    F --> H{"Error phase?"}
     H -->|"No healthy / pool / circuit"| I["Capacity, route, readiness"]
     H -->|"Connect / TLS"| J["Network, TLS identity, ALPN"]
-    H -->|"Waiting upstream"| K["Queue, processing, deadlines"]
+    H -->|"Waiting upstream"| K["Queues, processing, deadlines"]
     H -->|"Streaming body"| L["Reset/idle/cancel, committed status"]
 ~~~
 
-### 15.2. Bước 1: xác định client đã thực sự nhận gì
+### 15.2. Step 1: establish what the client actually received
 
-Ghi:
+Record:
 
-- URL (đã che secrets), method và thời điểm.
-- HTTP version của connection client, final status nếu có.
-- Response headers hữu ích như `Retry-After`, `Age`, `Cache-Status` nếu xuất hiện.
-- Lỗi local TCP/TLS/QUIC/stream reset nếu **không có status**.
-- Client total timeout và có follow redirect/retry tự động không.
+- Secret-redacted URL, method, and timestamp.
+- Client connection's HTTP version and final status if any.
+- Helpful response headers such as `Retry-After`, `Age`, and `Cache-Status` if present.
+- Local TCP/TLS/QUIC/stream reset error if **no status exists**.
+- Client total timeout and whether automatic redirects/retries ran.
 
-Không coi message “gateway timeout” của một HTTP client library là bằng chứng server thật sự trả `504` nếu chưa thấy HTTP response.
+Never treat an HTTP client library's "gateway timeout" exception string as proof the server returned HTTP `504` unless an actual HTTP response arrived.
 
-### 15.3. Bước 2: tìm hop tạo status
+### 15.3. Step 2: find the hop emitting the status
 
-Đối chiếu cùng request ID/trace giữa CDN, gateway, sidecar và origin. Tìm các field kiểu:
+Correlate request IDs/traces across CDN, gateway, sidecar, and origin. Look for fields like:
 
 ~~~text
 response_source
@@ -1013,44 +1013,44 @@ cluster
 cache_hit
 ~~~
 
-Trường nào không có thì ghi **unknown**, đừng tự tạo một origin status. Nếu CDN trả cache hit, origin không nhận request hiện tại là điều hợp lý.
+If a field is absent, record **unknown** instead of inventing an origin status. If the CDN served a cache hit, the origin receiving no request is normal.
 
-### 15.4. Bước 3: tìm pha lỗi cụ thể
+### 15.4. Step 3: pinpoint the exact failure phase
 
-Nếu response được gateway tạo:
+If the gateway produced the response:
 
-| Pha được log | Hướng điều tra |
+| Logged phase | Investigation focus |
 |---|---|
-| DNS/service discovery | Tên upstream, TTL, stale endpoints, resolver |
+| DNS/service discovery | Upstream name, TTL, stale endpoints, resolver |
 | Queue/admission | Active requests, pending queue, circuit breaker |
 | TCP/QUIC connect | Network route, firewall, listener, refused/timed out |
 | TLS/ALPN | Trust store, certificate/SAN, SNI, protocol negotiation |
-| Request send/body | Upload buffering, content length, client cancel |
-| Response headers | Handler queue, DB waits, upstream response deadline |
+| Request send/body | Upload buffering, content length, client cancellation |
+| Response headers | Handler queues, DB waits, upstream response deadlines |
 | Response body | Streaming, idle timeout, length mismatch, reset |
 | Response translation | H1/H2/H3 framing, pseudo-headers, invalid fields |
 
-### 15.5. Bước 4: kiểm tra khả năng retry và kết quả nghiệp vụ
+### 15.5. Step 4: assess retry safety and business state
 
-Nếu method có side effects, kiểm tra transaction/idempotency trước khi replay. Một `504` không trả lời câu hỏi “đã ghi database chưa?”. Một `502` sau khi upstream gửi request body cũng có thể là kết quả response bị hỏng **sau khi handler thực thi**.
+If the method has side effects, inspect transaction/idempotency status before replaying. `504` does not answer "was the database updated?". A `502` after sending an upstream request body can equally stem from a broken response **after the handler already ran**.
 
-### 15.6. Bước 5: sửa đúng tầng và xác minh lại
+### 15.6. Step 5: fix the right layer and re-verify
 
-Ví dụ:
+Examples:
 
-- `502` do cert upstream: sửa trust/SNI/hostname, không tăng application timeout.
-- `503` no healthy endpoints: sửa readiness/route/service discovery/health, không chỉ tăng CPU.
-- `503` overloaded: bounded concurrency/queue, capacity và load shedding.
-- `504` response-header wait: xem origin handler/DB queue và per-hop deadlines.
-- Stream reset sau `200`: xem flow control, body idle, chunk flush và client cancellation.
+- `502` from upstream cert: fix trust/SNI/hostname, do not raise app timeouts.
+- `503` no healthy endpoints: fix readiness/route/service discovery/health, not just CPU.
+- `503` overloaded: enforce bounded concurrency/queues, capacity, and load shedding.
+- `504` response-header wait: inspect origin handler/DB queues and per-hop deadlines.
+- Stream reset after `200`: inspect flow control, body idle, chunk flushing, and client cancellations.
 
-Khi xác minh, chạy tests qua **đúng public path** gồm CDN/gateway, không chỉ gọi localhost origin.
+Verify fixes across the **real public path** including CDN/gateway, not just hitting `localhost` origin.
 
-## 16. Java 11: mô phỏng nơi tạo 502/503/504 trong bộ nhớ
+## 16. Java 11: simulating where 502/503/504 originate in memory
 
-Ví dụ dưới đây chỉ mô phỏng **quyết định của một gateway ở một thời điểm**; nó **không tạo HTTP connection, không khởi động server, không thực thi retry, không đo timeout thật và không truy cập mạng**. Các tín hiệu như `INVALID_UPSTREAM_HTTP` hoặc `RESPONSE_HEADER_TIMEOUT` được đưa vào như **kết quả giả định đã quan sát từ proxy**.
+This example simulates **one gateway's decision at a single point in time**; it **opens no HTTP connections, starts no server, runs no retries, measures no real timeouts, and touches no network**. Signals like `INVALID_UPSTREAM_HTTP` or `RESPONSE_HEADER_TIMEOUT` represent **hypothetical observed proxy outcomes**.
 
-Đặc biệt, việc một product cụ thể chọn `502` cho lỗi TLS hoặc upstream connection reset là **chính sách sản phẩm** trong ví dụ, không phải quy tắc mọi HTTP gateway bắt buộc phải tuân theo.
+In particular, a product mapping TLS errors or upstream connection resets to `502` is a **product policy** in the demo, not a universal rule binding every HTTP gateway.
 
 ~~~java
 public final class Gateway5xxAttributionDemo {
@@ -1066,7 +1066,7 @@ public final class Gateway5xxAttributionDemo {
 
     static final class Outcome {
         final String producer;
-        final Integer finalHttpStatus; // null = không phát status mới
+        final Integer finalHttpStatus; // null = no new status emitted
         final String action;
         final String reason;
 
@@ -1094,7 +1094,7 @@ public final class Gateway5xxAttributionDemo {
         Integer upstreamStatus,
         boolean downstreamResponseCommitted
     ) {
-        // Một HTTP response đã bắt đầu thì không được tự thay final status.
+        // Once an HTTP response has begun, final status cannot be replaced.
         if (downstreamResponseCommitted) {
             return new Outcome(
                 hop, null, "RESET_OR_CLOSE_STREAM",
@@ -1103,7 +1103,7 @@ public final class Gateway5xxAttributionDemo {
 
         switch (signal) {
             case VALID_UPSTREAM_RESPONSE:
-                // Giản lược cho final responses trong bài; không xử lý 1xx.
+                // Simplified for final responses in this lesson; ignores 1xx.
                 if (upstreamStatus == null ||
                     upstreamStatus < 200 || upstreamStatus > 599) {
                     throw new IllegalArgumentException(
@@ -1149,42 +1149,42 @@ public final class Gateway5xxAttributionDemo {
     }
 
     public static void main(String[] args) {
-        // Origin trả 503 hợp lệ; gateway không phải nơi tạo status này.
+        // Origin returns valid 503; gateway did not create this status.
         System.out.println(decide(
             "gateway", Signal.VALID_UPSTREAM_RESPONSE, 503, false));
         // upstream => 503 [FORWARD] ...
 
-        // Gateway không có healthy upstream nên TỰ tạo 503.
+        // Gateway has no healthy upstream and generates 503 LOCALLY.
         System.out.println(decide(
             "gateway", Signal.NO_HEALTHY_UPSTREAM, null, false));
         // gateway => 503 [LOCAL_REPLY] ...
 
-        // Gateway đợi origin quá deadline.
+        // Gateway waited past deadline on origin.
         System.out.println(decide(
             "gateway", Signal.RESPONSE_HEADER_TIMEOUT, null, false));
         // gateway => 504 [LOCAL_REPLY] ...
 
-        // CDN đợi gateway quá deadline: cùng 504, khác producer.
+        // CDN waited past deadline on gateway: same 504, different producer.
         System.out.println(decide(
             "cdn", Signal.RESPONSE_HEADER_TIMEOUT, null, false));
         // cdn => 504 [LOCAL_REPLY] ...
 
-        // Origin trả HTTP malformed.
+        // Origin returned malformed HTTP.
         System.out.println(decide(
             "gateway", Signal.INVALID_UPSTREAM_RESPONSE, null, false));
         // gateway => 502 [LOCAL_REPLY] ...
 
-        // Upstream TLS error -> 502 chỉ theo policy ví dụ.
+        // Upstream TLS error -> 502 only by demo policy.
         System.out.println(decide(
             "gateway", Signal.UPSTREAM_TLS_FAILURE, null, false));
         // gateway => 502 [LOCAL_REPLY] ...
 
-        // Gateway đã gửi 200 + body phần đầu về client.
+        // Gateway already sent 200 + initial body to client.
         System.out.println(decide(
             "gateway", Signal.RESPONSE_BODY_RESET, null, true));
         // gateway => NO_NEW_HTTP_STATUS [RESET_OR_CLOSE_STREAM] ...
 
-        // Client timeout cục bộ trước khi nhận HTTP response.
+        // Client local timeout before receiving HTTP response.
         System.out.println(decide(
             "client", Signal.CLIENT_LOCAL_TIMEOUT, null, false));
         // client => NO_NEW_HTTP_STATUS [CLIENT_ABORT] ...
@@ -1192,9 +1192,9 @@ public final class Gateway5xxAttributionDemo {
 }
 ~~~
 
-### 16.1. Hai 503 có cùng số nhưng khác producer
+### 16.1. Two 503s with the same number yet different producers
 
-So sánh hai lần gọi:
+Compare the two calls:
 
 ~~~text
 Signal=VALID_UPSTREAM_RESPONSE, status=503
@@ -1206,37 +1206,37 @@ Signal=NO_HEALTHY_UPSTREAM
   → Gateway action = LOCAL_REPLY
 ~~~
 
-Đây là khác biệt đầu tiên cần tìm trong production logs. Nếu origin tự trả `503`, xem origin readiness/maintenance/dependencies; nếu gateway local-reply `503`, xem route, discovery, pool, circuit và queue.
+That is the first split to look for in production logs. If the origin emitted `503`, check origin readiness/maintenance/dependencies; if the gateway local-replied `503`, check routes, discovery, pools, circuit breakers, and queues.
 
-### 16.2. Hai 504 khác tầng
+### 16.2. Two 504s at different layers
 
-Trong demo, cùng `RESPONSE_HEADER_TIMEOUT` có thể được gán cho `hop="gateway"` hoặc `hop="cdn"`. Số status như nhau nhưng **proxy đang chờ một peer khác**. Lệnh “tăng timeout backend” không có ý nghĩa nếu chưa biết proxy nào hết hạn trước.
+In the demo, the same `RESPONSE_HEADER_TIMEOUT` applies to `hop="gateway"` or `hop="cdn"`. The status number matches while **each proxy waited on a different peer**. Saying "raise the backend timeout" accomplishes nothing until you know which proxy expired first.
 
-### 16.3. Một 502 là policy, không phải luật exception chung
+### 16.3. A 502 mapping is policy, not a universal exception law
 
-`INVALID_UPSTREAM_RESPONSE` là tình huống sát ngữ nghĩa 502 của RFC. Ngược lại `UPSTREAM_TLS_FAILURE` chỉ được demo **ánh xạ** thành `502` để minh họa một proxy có thể làm như vậy. Một proxy thật có thể có status hoặc reset behavior khác; muốn biết phải đọc version/config/log của nó.
+`INVALID_UPSTREAM_RESPONSE` directly reflects RFC 502 semantics. By contrast, `UPSTREAM_TLS_FAILURE` is merely **mapped** to `502` in the demo to illustrate how a proxy may handle it. Real proxies can emit different statuses or resets; read their version, config, and logs.
 
-### 16.4. Response commit là ranh giới không thể đảo ngược tùy tiện
+### 16.4. Response commit is a point of no return
 
-Nếu gateway đã phát final `200`, demo trả `NO_NEW_HTTP_STATUS` khi body reset. Không thể “gửi một final `504` tiếp theo” trên **cùng HTTP response**. H1 có thể close connection; H2/H3 có thể reset stream. Application protocol có thể có cơ chế báo lỗi riêng nhưng không thay HTTP final status đã gửi.
+Once the gateway emits final `200`, the demo returns `NO_NEW_HTTP_STATUS` on a body reset. It cannot "send another final `504`" on the **same HTTP response**. H1 closes the connection; H2/H3 resets the stream. Application protocols may carry their own error signals, yet cannot replace the committed HTTP status.
 
-### 16.5. Những gì ví dụ không mô phỏng
+### 16.5. What the example does not simulate
 
-- Không đo DNS/TCP/TLS/QUIC thật, ALPN hoặc peer certificate.
-- Không phân biệt connection pool errors/health check policies cụ thể của Nginx/Envoy/HAProxy/CDN.
-- Không parse HTTP/1.1 frames, `Content-Length`, `Transfer-Encoding`, H2/H3 pseudo-headers/trailers.
-- Không có caching, stale-if-error, request/response buffering hoặc nhiều retries.
-- Không có cancellation propagation, transaction commit/idempotency, partial writes hoặc concurrency.
-- Không dùng Java `HttpClient` để gọi endpoint; chương trình chỉ thực hành **reasoning dựa trên trạng thái quan sát giả lập**.
-- Không thay thế hệ thống logging hoặc integration tests qua đường ingress thật.
+- Real DNS/TCP/TLS/QUIC, ALPN, or peer certificates.
+- Specific connection-pool errors/health-check policies of Nginx, Envoy, HAProxy, or CDNs.
+- HTTP/1.1 framing, `Content-Length`, `Transfer-Encoding`, or H2/H3 pseudo-headers/trailers.
+- Caching, stale-if-error, request/response buffering, or retries.
+- Cancellation propagation, transaction commits/idempotency, partial writes, or concurrency.
+- Calling endpoints via Java `HttpClient`; the program solely practices **reasoning over simulated observed states**.
+- Real logging infrastructure or integration tests across actual ingress paths.
 
-Trong production, một gateway nên ghi rõ **error phase, upstream status nếu có, local-reply reason, response committed state và attempt identity**. Đó mới là cơ sở phân biệt lỗi, chứ không phải một switch statement đơn giản tự tin suy từ status.
+In production, gateways should record **error phase, upstream status if any, local-reply reason, response committed state, and attempt identity**. That provides the basis for attributing errors—not a switch statement guessing from the final status code.
 
-## 17. Những ranh giới tin cậy và lỗi vận hành làm 5xx khó hiểu
+## 17. Trust boundaries and operational issues that obscure 5xx
 
-### 17.1. Không dùng `Forwarded` hoặc `Via` như chứng cứ đã đi qua một hop
+### 17.1. Do not use `Forwarded` or `Via` as proof a hop was traversed
 
-Client Internet có thể gửi:
+Internet clients can send:
 
 ~~~http
 GET /admin HTTP/1.1
@@ -1246,112 +1246,112 @@ Forwarded: for=127.0.0.1;host=admin.example;proto=https
 
 ~~~
 
-Một field đúng syntax không có chữ ký. Nếu backend tin `Via` để bỏ security policy hoặc tin `Forwarded: for=127.0.0.1` để cấp quyền admin, đó là **trust-boundary vulnerability**. Xác thực socket/mTLS peer; trusted edge phải strip/normalize các forwarded assertions theo contract, và authentication/authorization phải độc lập.
+A syntactically valid field carries no signature. If a backend trusts `Via` to bypass security policies or `Forwarded: for=127.0.0.1` to grant admin privileges, that is a **trust-boundary vulnerability**. Authenticate socket/mTLS peers; trusted edges must strip/normalize forwarded assertions per contract, and authentication/authorization must stay independent.
 
-### 17.2. Host/route mismatch có thể trông như upstream failure
+### 17.2. Host/route mismatch can look like an upstream failure
 
-Gateway có thể định tuyến theo public `Host`/`:authority`, rewrite sang `orders.internal`, rồi chọn backend pool. Nếu metadata host mâu thuẫn hoặc certificate SNI không phù hợp, hậu quả có thể là:
+A gateway routes by public `Host`/`:authority`, rewrites to `orders.internal`, and picks a backend pool. Conflicting host metadata or wrong SNI certificates can cause:
 
-- Route không tồn tại.
-- Chọn sai upstream service.
+- Missing route.
+- Wrong upstream service selected.
 - TLS certificate name mismatch.
 - H2 `421 Misdirected Request`.
-- Một lỗi 5xx theo policy gateway khi không có valid upstream.
+- A gateway 5xx per policy when no valid upstream exists.
 
-Không sửa mọi `502` bằng cách tăng keep-alive timeout. Đọc `Host`/`:authority` đã **validate**, upstream address/SNI và route selection trên **từng hop**.
+Do not "fix" every `502` by raising keep-alive timeouts. Inspect **validated** `Host`/`:authority`, upstream addresses/SNI, and route selection at **each hop**.
 
-### 17.3. Health check thất bại không luôn nghĩa service chết
+### 17.3. Failing health checks do not always mean the service process died
 
-Một readiness endpoint có thể trả lỗi vì dependency chưa sẵn sàng, traffic khác dùng host/path khác, hoặc probe thực hiện HTTP/1.1 trong khi service chỉ chấp nhận TLS/H2 theo cấu hình. Một gateway không có healthy endpoints có thể local-reply `503` **ngay cả khi gọi thẳng service bằng curl cho 200**. Hai đường đi khác nhau về TLS, route, auth và readiness semantics.
+A readiness endpoint may fail because a dependency is unready, traffic uses a different host/path, or the probe speaks HTTP/1.1 while the service mandates TLS/H2. A gateway with zero healthy endpoints can local-reply `503` **even while direct curl calls to the service return 200**. The two paths differ in TLS, routes, auth, and readiness semantics.
 
-### 17.4. DNS và service discovery có stale data
+### 17.4. Stale DNS and service discovery
 
-Gateway có thể đang gọi một IP cũ của origin sau khi deployment đổi instances; client thì gọi một hostname public khác qua CDN. Nếu DNS/service discovery hoặc connection draining không thống nhất, một số requests có thể lỗi `502` hoặc `503` còn một số thành công. Cần đối chiếu **upstream IP/instance thực sự được chọn và thời điểm resolve** trong log có thẩm quyền.
+A gateway might dial an old origin IP after a deployment rotates instances, while clients dial a public hostname through a CDN. If DNS/service discovery or connection draining lags, some requests fail with `502` or `503` while others succeed. Inspect the **exact selected upstream IP/instance and resolution time** in authoritative logs.
 
-### 17.5. Client timeout và gateway timeout có hai ngân sách
+### 17.5. Client timeouts and gateway timeouts have separate budgets
 
-Client có `requestTimeout=2s`, gateway chờ origin 10s, origin xử lý 4s:
+Client sets `requestTimeout=2s`; gateway waits 10s on origin; origin takes 4s:
 
 ~~~text
-Client timeout trước ở t=2s
-Gateway/Origin vẫn có thể đang xử lý
-Client không nhất thiết nhận HTTP 504
+Client times out first at t=2s
+Gateway/Origin may still be processing
+Client does not necessarily receive HTTP 504
 ~~~
 
-Nếu client API chỉ cho exception “timeout” mà người vận hành quy thành 504 trong dashboard, dashboard sẽ cho thấy **mã không thực sự được truyền qua HTTP**. Tách **transport/local errors** khỏi **observed HTTP status**.
+If a client API raises a "timeout" exception and operators bucket it as `504` on dashboards, those dashboards display **a status code never transmitted over HTTP**. Keep **transport/local errors** separate from **observed HTTP statuses**.
 
-### 17.6. 503 overload và 429 quota không hoàn toàn đồng nghĩa
+### 17.6. 503 overload and 429 quota are not identical
 
-Một client vượt API key quota có thể nhận `429`. Khi service không có capacity, `503` có thể phù hợp. Tuy nhiên gateway policy có thể định nghĩa load shedding/quota khác nhau. Không dùng spoofable XFF hoặc header tenant để tạo quota buckets; phải dùng authenticated principal/API key/trusted ingress.
+A client exceeding its API-key quota receives `429`. When the service lacks capacity, `503` fits. Still, gateway policies vary in defining load shedding vs quotas. Never use spoofable XFF or tenant headers to key quota buckets; use authenticated principals/API keys/trusted ingress.
 
-### 17.7. Lộ dữ liệu trong trang lỗi
+### 17.7. Data leakage in error pages
 
-Proxy-generated error page không nên lộ internal hostnames, ports, certificate details, stack traces, full request URLs có token hoặc credential values. Có thể trả một **public correlation ID**, status chuẩn và thông báo ổn định; phần lý do kỹ thuật chỉ ở logs có quyền truy cập. Error body có thể là HTML/JSON theo content negotiation/hợp đồng API, nhưng không tự che mọi trường hợp bằng status 200.
+Proxy-generated error pages must never expose internal hostnames, ports, certificate details, stack traces, full URLs containing tokens, or credential values. Emit a **safe public correlation ID**, standard status, and stable message, keeping technical details in restricted-access logs. Error bodies may be HTML/JSON per content negotiation/API contract, never masked behind `200 OK`.
 
-### 17.8. Không bỏ qua các giới hạn request khi debug 5xx
+### 17.8. Do not ignore request limits when debugging 5xx
 
-Một request body vượt hạn mức CDN có thể trả `413` trước khi gateway kết nối origin. Header section quá lớn có thể trả `431`; request target quá dài có thể trả `414`. Nếu những status này xuất hiện, tăng upstream timeout thường không giải quyết được. Phải biết request **có qua được parsing và admission control hay chưa**.
+A request body exceeding CDN caps returns `413` before the gateway ever dials the origin. Oversized headers return `431`; oversized request targets return `414`. Raising upstream timeouts fixes none of those. Confirm whether the request **even passed parsing and admission control**.
 
-## 18. Ma trận kiểm thử 5xx theo hop, phase và hành vi client
+## 18. 5xx testing matrix by hop, phase, and client behavior
 
-Không chỉ test “backend trả 503” rồi kỳ vọng gateway forward đúng. Cần negative/chaos tests có kiểm soát để chứng minh response producer, cancellation và retry behavior.
+Do not test only "backend returns 503" and expect the gateway to forward cleanly. Run controlled negative/chaos tests verifying response producer, cancellation, and retry behavior.
 
-| Tình huống | Điều muốn quan sát | Không nên kết luận vội |
+| Scenario | What to observe | Do not jump to conclusions |
 |---|---|---|
-| Origin trả `503` hợp lệ | Upstream status 503, response source origin | Gateway cũng đang overload |
-| Gateway không có healthy upstream | Local-reply reason, attempts=0 | Origin đã thực thi request |
-| CDN không gọi được gateway | CDN error phase, gateway không có request log | Backend controller bị lỗi |
-| Origin trả status-line malformed H1 | Gateway protocol error/502 nếu chưa commit | Origin trả một HTTP 502 hợp lệ |
-| Upstream TLS certificate mismatch | TLS validation failure trên đúng hop | Public certificate client–CDN sai |
-| Origin response-header wait vượt hạn | Gateway local 504 theo policy | Origin chưa xử lý |
-| CDN timeout ngắn hơn gateway | Response source CDN hoặc client local timeout | Gateway đã hết hạn cùng lúc |
-| Response body reset sau `200` | Incomplete/reset stream, không có 5xx mới | Client chắc chắn nhận full response |
-| H2 RST_STREAM trước headers | Transport/protocol error hoặc local mapping | RST_STREAM tự là HTTP 502 |
-| H3 QUIC connection close | Transport error, có thể không có status | Client đã nhận 504 |
-| Gateway queue đầy | Local reply/fail-fast, queue metrics | CPU origin chắc chắn 100% |
-| Sidecar circuit open | Attempts=0 hoặc local sidecar reply | Origin hỏng với request hiện tại |
-| CDN cache hit khi origin 503 | Client 200 hợp lệ theo cache policy | Origin vừa trả 200 |
-| Stale-if-error được cho phép | Cache trả stale với metadata phù hợp | Cache luôn được phép bỏ qua mọi 5xx |
-| Retry GET trên transient 502 | Attempt count, deadline, no storm | Mỗi request chỉ có một attempt |
-| POST commit trước gateway 504 | Transaction status/idempotency | Có thể replay tự động |
-| `Retry-After: 30` | Client xét delay theo policy | Request chắc chắn thành công sau 30s |
-| Redirect tới host khác | New request, TLS/route/pool khác | Cùng origin và budget |
-| `401`/`407` auth challenge | Challenge từ origin/proxy | Cần tăng upstream timeout |
-| `429` per-API-key quota | Authenticated quota key và retry policy | Gateway không có backend healthy |
-| Body upload quá lớn | Edge/gateway 413 nếu policy | Cứ tăng max size origin là đủ |
-| Client local timeout | Không có actual HTTP final status | Server đã trả 504 |
-| Gateway đã commit 200 rồi origin lỗi | Reset/close stream | Gateway có thể đổi 200 thành 502 |
-| Cache bị sai authority/tenant | Target URI, cache key, auth, Vary | Status 200 luôn an toàn |
+| Origin returns valid `503` | Upstream status 503, response source origin | Gateway is also overloaded |
+| Gateway has no healthy upstream | Local-reply reason, attempts=0 | Origin executed the request |
+| CDN cannot reach gateway | CDN error phase, gateway has no request log | Backend controller crashed |
+| Origin returns malformed H1 status-line | Gateway protocol error / 502 if uncommitted | Origin returned a valid HTTP 502 |
+| Upstream TLS certificate mismatch | TLS validation failure on exact hop | Public client–CDN certificate is bad |
+| Origin response-header wait expires | Gateway local 504 per policy | Origin never processed request |
+| CDN timeout shorter than gateway | CDN response source or client local timeout | Gateway expired at the same time |
+| Response body reset after `200` | Incomplete/reset stream, no new 5xx | Client definitely received full response |
+| H2 RST_STREAM before headers | Transport/protocol error or local mapping | RST_STREAM itself is HTTP 502 |
+| H3 QUIC connection close | Transport error, possibly no status | Client received 504 |
+| Gateway queue full | Local reply/fail-fast, queue metrics | Origin CPU is definitely 100% |
+| Sidecar circuit open | Attempts=0 or local sidecar reply | Origin is down for this request |
+| CDN cache hit while origin returns 503 | Valid client 200 per cache policy | Origin just returned 200 |
+| Stale-if-error permitted | Cache serves stale with proper metadata | Cache may always ignore all 5xx |
+| Retry GET on transient 502 | Attempt count, deadline, no storm | Every request had one attempt |
+| POST commits before gateway 504 | Transaction status/idempotency | Auto-replay is safe |
+| `Retry-After: 30` | Client considers delay per policy | Request guaranteed to succeed after 30s |
+| Redirect to another host | New request, different TLS/route/pool | Same origin and budget |
+| `401`/`407` auth challenge | Challenge from origin/proxy | Upstream timeout needs raising |
+| `429` per-API-key quota | Verified quota key and retry policy | Gateway lacks healthy backends |
+| Oversized upload body | Edge/gateway 413 per policy | Raising origin max size suffices |
+| Client local timeout | No actual HTTP final status | Server returned 504 |
+| Gateway committed 200 then origin fails | Stream reset/close | Gateway can switch 200 to 502 |
+| Cache wrong authority/tenant | Target URI, cache key, auth, Vary | Status 200 is always safe |
 
-### 18.1. Kiểm thử từng vị trí với đường ingress thật
+### 18.1. Testing every position via the real ingress path
 
-Khi có môi trường test riêng, tạo controlled failures ở đúng tầng: tắt upstream listener, làm readiness fail, giới hạn queue, trì hoãn response headers hoặc reset một stream. **Không làm hỏng production để thử**, không gửi payload tấn công nặng qua Internet public. Ghi lại **response source, status upstream/downstream, elapsed time và attempt count**.
+In dedicated test environments, inject controlled failures at exact layers: shut down an upstream listener, fail readiness, cap queues, delay response headers, or reset a stream. **Never break production to test**, and never fire heavy attack payloads across the public Internet. Record **response source, upstream/downstream statuses, elapsed times, and attempt counts**.
 
-### 18.2. Điều kiện thành công không chỉ là status đúng
+### 18.2. Success criteria go beyond status codes
 
-Với request gây tác dụng phụ, kiểm thử phải xác minh **không có duplicate transaction** khi gateway timeout/retry. Với response streaming, xác minh client thấy incomplete/reset thay vì success giả; với cache, xác minh không lộ dữ liệu private khi stale content được trả. Với mTLS, xác minh không biến TLS verification failure thành kết nối không mã hóa chỉ để tránh 502.
+For side-effectful requests, verify **zero duplicate transactions** during gateway timeouts/retries. For response streaming, verify clients observe incomplete/resets rather than false completion; for caches, verify zero private data leaks when serving stale content. For mTLS, verify TLS validation failures never degrade into unencrypted connections just to silence `502`.
 
-### 18.3. Kiểm thử nhiều phiên bản HTTP
+### 18.3. Testing across multiple HTTP versions
 
-Client H3 → edge H2 upstream → gateway H1 origin là một chuỗi khác client H1 gọi trực tiếp origin. Hãy kiểm tra framing, H2 pseudo-headers/trailers, stream reset, QUIC close, TLS/ALPN và authority theo mỗi hop; không dùng cùng một giá trị `Via` để chứng minh protocol thực của mọi kết nối.
+Client H3 → edge H2 upstream → gateway H1 origin behaves differently from direct client H1 to origin. Verify framing, H2 pseudo-headers/trailers, stream resets, QUIC closes, TLS/ALPN, and per-hop authority; never use `Via` alone to prove actual protocols on every connection.
 
-## 19. Bài tập tình huống có lời giải
+## 19. Worked scenario exercises
 
-### Bài A — Ngữ nghĩa cơ bản của ba status
+### Exercise A — Core semantics of the three statuses
 
-**Hỏi:** Hãy ghép 502, 503, 504 lần lượt với các mô tả: *server chưa sẵn sàng*, *gateway không nhận timely response*, *gateway nhận upstream response không hợp lệ*.
+**Question:** Match 502, 503, and 504 respectively to: *server not ready*, *gateway received no timely response*, *gateway received invalid upstream response*.
 
-**Lời giải:**
+**Solution:**
 
-- `502 Bad Gateway` → gateway/proxy nhận response không hợp lệ từ upstream khi xử lý request.
-- `503 Service Unavailable` → server hiện không thể phục vụ do overload/maintenance theo ngữ nghĩa.
-- `504 Gateway Timeout` → gateway/proxy không nhận timely response upstream cần thiết.
+- `502 Bad Gateway` → gateway/proxy received an invalid upstream response while fulfilling the request.
+- `503 Service Unavailable` → server is currently unable to handle requests due to overload/maintenance per semantics.
+- `504 Gateway Timeout` → gateway/proxy did not receive a timely required upstream response.
 
-Đó là **ngữ nghĩa chuẩn**. Cụ thể exception DNS/TLS/connect được sản phẩm ánh xạ ra status nào cần xem tài liệu/log của chính sản phẩm.
+Those are **standard semantics**. Check your proxy product's docs/logs to see how DNS/TLS/connect exceptions map to specific status codes.
 
-### Bài B — Origin chủ động trả 503
+### Exercise B — Origin proactively returns 503
 
-Origin trả:
+Origin returns:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -1360,77 +1360,77 @@ Content-Length: 0
 
 ~~~
 
-Gateway nhận response hợp lệ rồi chuyển tiếp status 503 về CDN.
+Gateway receives the valid response and forwards status 503 to the CDN.
 
-**Hỏi:** Ai tạo status 503 trong tình huống này?
+**Question:** Who created status 503 here?
 
-**Lời giải:** **Origin** tạo status, gateway là **forwarder**. Kiểm tra origin maintenance/overload/dependency; không được quy ngay cho gateway pool vì gateway đã có upstream response hợp lệ.
+**Solution:** **Origin** produced the status; gateway acted as **forwarder**. Inspect origin maintenance/overload/dependencies; do not immediately blame the gateway pool since the gateway received a valid upstream response.
 
-### Bài C — Gateway không có healthy backend
+### Exercise C — Gateway has no healthy backends
 
-Request tới gateway nhưng discovery cho biết mọi backend của route đang unhealthy. Gateway trả 503 trước khi gửi bất kỳ request upstream nào.
+A request reaches the gateway, yet discovery reports all backends for that route are unhealthy. Gateway returns 503 before sending any request upstream.
 
-**Lời giải:** `503` do **gateway tạo**; origin không nhận request hiện tại. Cần xem readiness, health probes, service discovery, routing, pool/circuit state. Không đi tìm controller exception với request ID chưa từng đến origin.
+**Solution:** **Gateway-generated** `503`; the origin never received this request. Check readiness, health probes, service discovery, routing, and pool/circuit state. Do not hunt for controller exceptions on a request ID that never hit the origin.
 
-### Bài D — CDN tạo 502
+### Exercise D — CDN generates 502
 
-Client gọi CDN; CDN kết nối tới gateway nhưng nhận upstream response malformed. CDN trả 502; origin xử lý request không có log mới.
+Client calls CDN; CDN connects to gateway yet receives a malformed upstream response. CDN returns 502; origin logs show no new request.
 
-**Lời giải:** Có thể CDN là response producer của 502. Hãy kiểm tra **CDN→gateway protocol and framing**, response headers/status, connection reset và gateway logs. Không suy origin gửi 502.
+**Solution:** The CDN is the 502 response producer. Inspect **CDN→gateway protocol and framing**, response headers/status, connection resets, and gateway logs. Do not assume the origin emitted 502.
 
-### Bài E — Gateway tạo 502 vì origin response không hợp lệ
+### Exercise E — Gateway generates 502 due to invalid origin response
 
-Origin H1 gửi một status-line không đúng cú pháp HTTP/1.1. Gateway chưa phát response về client.
+H1 origin sends a malformed HTTP/1.1 status-line. Gateway has not emitted a response to the client yet.
 
-**Lời giải:** Gateway có thể tạo `502 Bad Gateway` phù hợp ngữ nghĩa “invalid upstream response”. Phải sửa upstream HTTP message/protocol conversion, không tăng request body limit.
+**Solution:** Gateway can generate `502 Bad Gateway` matching "invalid upstream response" semantics. Fix upstream HTTP messages/protocol conversion rather than raising request body limits.
 
-### Bài F — TCP connect refused
+### Exercise F — TCP connect refused
 
-Gateway gọi origin, TCP connection bị từ chối. Client thấy 502.
+Gateway dials origin; TCP connection is refused. Client sees 502.
 
-**Hỏi:** Có thể kết luận “RFC bắt buộc mọi gateway trả 502 cho ECONNREFUSED” không?
+**Question:** Can you claim "the RFC requires every gateway to return 502 for ECONNREFUSED"?
 
-**Lời giải:** Không. Lỗi TCP connect diễn ra trước upstream HTTP response, và **ánh xạ sang 502/503/504 hoặc cách báo lỗi khác** tùy proxy/product policy. Cần đọc `phase=connect`, destination, port và listener state.
+**Solution:** No. TCP connect failed before any upstream HTTP response, and **mapping to 502/503/504 or other errors** depends on proxy/product policy. Inspect `phase=connect`, destination, port, and listener status.
 
-### Bài G — TLS upstream hỏng
+### Exercise G — Upstream TLS broken
 
-Gateway nhận HTTPS client request hợp lệ, nhưng khi gọi origin bằng TLS thì chứng thư không khớp hostname và gateway trả 502.
+Gateway receives a valid client HTTPS request, yet upstream TLS hits a hostname mismatch and the gateway returns 502.
 
-**Lời giải:** Lỗi nằm ở **gateway→origin TLS verification**. Public TLS client→gateway có thể hoàn toàn hợp lệ. Kiểm tra SNI, certificate SAN, trust store và upstream endpoint, không tắt verification để né 502.
+**Solution:** The failure lies in **gateway→origin TLS verification**. Public client→gateway TLS may be completely fine. Inspect SNI, certificate SANs, trust store, and upstream endpoint without disabling verification to hide 502.
 
-### Bài H — 503 nhưng CPU rảnh
+### Exercise H — 503 while CPU sits idle
 
-Origin CPU chỉ dùng 15%, nhưng gateway trả 503 cho nhiều request.
+Origin CPU is at 15%, yet gateway returns 503 for many requests.
 
-**Lời giải:** CPU thấp không loại trừ no healthy upstream, DB pool cạn, queue đầy, circuit open, max active requests, readiness false hoặc routing sai. Cần tìm producer 503 và **resource đang cạn** thay vì chỉ tăng CPU.
+**Solution:** Low CPU does not rule out no healthy upstreams, exhausted DB pools, full queues, open circuits, max active requests, failing readiness, or misrouting. Identify the 503 producer and the **exhausted resource** rather than just adding CPU.
 
-### Bài I — Gateway chờ origin 504
+### Exercise I — Gateway 504 waiting on origin
 
-Gateway đã forward GET tới origin; timeout chờ response headers là 3 giây. Origin bắt đầu trả headers sau 5 giây; gateway chưa commit response và trả 504.
+Gateway forwarded GET to origin with a 3-second response-header timeout. Origin starts sending headers after 5 seconds; gateway has not committed and returns 504.
 
-**Lời giải:** Đây là tình huống gateway-generated `504` vì **upstream response-header timeout**. Origin có thể vẫn thực thi. Cần xem handler/DB/queue và deadline budget, không tự kết luận origin không nhận request.
+**Solution:** Classic gateway-generated `504` due to **upstream response-header timeout**. Origin may still be executing. Inspect handlers/DB/queues and deadline budgets rather than assuming the origin never received the request.
 
-### Bài J — CDN timeout trước gateway
+### Exercise J — CDN times out before gateway
 
-CDN chờ gateway tối đa 6 giây; gateway chờ origin tối đa 10 giây. Origin trả response sau 8 giây.
+CDN waits at most 6 seconds on gateway; gateway waits at most 10 seconds on origin. Origin replies after 8 seconds.
 
-**Lời giải:** CDN có thể hết hạn và trả lỗi theo policy trước khi gateway nhận origin response. Một final 504 ở client **có thể do CDN tạo**, không nhất thiết gateway. Đối chiếu edge/gateway timestamps và cancellation.
+**Solution:** CDN can expire and reply with an error per policy before the gateway receives the origin response. A final 504 at the client **can be CDN-generated**, not necessarily gateway-generated. Compare edge/gateway timestamps and cancellation.
 
-### Bài K — Client-local timeout
+### Exercise K — Client-local timeout
 
-HTTP client đặt timeout tổng 2 giây và báo exception; server origin hoàn tất sau 3 giây. Không có HTTP response 504 trên wire.
+An HTTP client sets a 2-second total timeout and throws an exception; origin finishes in 3 seconds. No HTTP 504 travels on the wire.
 
-**Lời giải:** Đây là **client-local timeout**, không được thống kê như một HTTP 504 quan sát được. Cần phân biệt client exception, transport reset và actual HTTP status trong metrics.
+**Solution:** This is a **client-local timeout**, not to be counted in metrics as an observed HTTP 504. Separate client exceptions, transport resets, and actual HTTP statuses.
 
-### Bài L — Response 200 đã commit rồi upstream reset
+### Exercise L — Committed 200 response followed by upstream reset
 
-Gateway đã gửi final `200 OK` và 100 KiB body về client. Origin đóng stream bất ngờ trước khi hoàn tất.
+Gateway sent final `200 OK` and 100 KiB of body to client. Origin abruptly closes the stream before finishing.
 
-**Lời giải:** Gateway không thể “thay `200` bằng final `502`” trên cùng response. Nó có thể reset/close stream; client phải phát hiện body incomplete theo framing/protocol. Kiểm tra `response_started_downstream` và reset phase.
+**Solution:** Gateway cannot "replace `200` with final `502`" on the same response. It resets/closes the stream; clients must detect incomplete bodies via framing/protocol. Check `response_started_downstream` and reset phase.
 
-### Bài M — Một 503 được forward hay local reply?
+### Exercise M — Forwarded 503 or local reply?
 
-Hai log:
+Two logs:
 
 ~~~text
 Case 1:
@@ -1442,240 +1442,235 @@ upstream_status=none downstream_status=503
 response_source=gateway error_phase=no_healthy_upstream
 ~~~
 
-**Lời giải:** Case 1 có HTTP response upstream 503; Case 2 gateway tự phát 503 trước khi có response upstream. Giống status nhưng phải điều tra nguyên nhân khác nhau. Không lấy số 503 làm grouping duy nhất cho triage.
+**Solution:** Case 1 received an upstream HTTP 503 response; Case 2 had the gateway self-emit 503 with no upstream response. Same status code, different root causes to investigate. Never group triage strictly by the number 503.
 
-### Bài N — gRPC stream timeout
+### Exercise N — gRPC stream timeout
 
-Gateway đã forward H2 `:status=200` và vài gRPC messages tới client; origin dừng phát message quá idle timeout.
+Gateway forwarded H2 `:status=200` and several gRPC messages to the client; origin pauses emitting beyond the idle timeout.
 
-**Lời giải:** HTTP status đã commit nên không thể đổi thành 504. Gateway có thể reset stream; client cần kiểm tra gRPC status/trailers và lỗi stream. Cấu hình deadline/idle timeout phải phù hợp streaming, không lấy từ unary API một cách máy móc.
+**Solution:** HTTP status already committed, so it cannot switch to 504. Gateway resets the stream; client inspects gRPC status/trailers and stream errors. Configure deadlines/idle timeouts suited for streaming rather than blindly copying unary API values.
 
-### Bài O — HTTP/2 RST_STREAM
+### Exercise O — HTTP/2 RST_STREAM
 
-Gateway nhận H2 `RST_STREAM` từ upstream **trước** khi nhận response headers.
+Gateway receives an H2 `RST_STREAM` from upstream **before** response headers arrive.
 
-**Hỏi:** `RST_STREAM` có phải một response `502`?
+**Question:** Is `RST_STREAM` itself a `502` response?
 
-**Lời giải:** Không. Đây là tín hiệu HTTP/2 stream/protocol. Gateway có thể map sang một downstream 5xx theo policy nếu chưa commit response, hoặc propagate reset/error. Cần đọc reason và behavior cụ thể.
+**Solution:** No. It is an HTTP/2 stream/protocol signal. The gateway may map it to a downstream 5xx per policy if uncommitted, or propagate a reset/error. Read the specific reason and product behavior.
 
-### Bài P — HTTP/3 không có status
+### Exercise P — HTTP/3 with no status
 
-Client dùng H3 đến CDN, QUIC connection bị đóng trước khi CDN gửi response headers.
+Client uses H3 to CDN; the QUIC connection closes before the CDN emits response headers.
 
-**Lời giải:** Client có thể chỉ nhận QUIC/transport error, **không có HTTP 502/503/504**. Phải phân biệt transport failure với final status thực truyền qua HTTP.
+**Solution:** Client may see only a QUIC/transport error, **with no HTTP 502/503/504**. Distinguish transport failures from final statuses actually transmitted over HTTP.
 
-### Bài Q — `Via` không chứng minh producer
+### Exercise Q — `Via` does not prove producer
 
-Response có:
+Response carries:
 
 ~~~http
 Via: 2 cdn-a, 1.1 gateway-b
 Server: edge-proxy
 ~~~
 
-**Hỏi:** Có thể khẳng định CDN đã tạo 503 chỉ từ hai fields này không?
+**Question:** Can you confirm the CDN generated 503 solely from these two fields?
 
-**Lời giải:** Không. `Via` mô tả forwarding/received protocols theo lời khai, `Server` có thể được proxy thay đổi. Cần trusted logs: local reply reason, upstream/downstream statuses, response source và request ID.
+**Solution:** No. `Via` records claimed forwarding/received protocols, and `Server` can be altered by proxies. Inspect trusted logs: local-reply reasons, upstream/downstream statuses, response sources, and request IDs.
 
-### Bài R — `Forwarded` không phải authentication
+### Exercise R — `Forwarded` is not authentication
 
-Client gửi:
+Client sends:
 
 ~~~http
 Forwarded: for=127.0.0.1;proto=https;host=admin.example
 ~~~
 
-**Hỏi:** Có thể cho qua WAF vì client tự nhận là localhost/HTTPS?
+**Question:** May WAF be bypassed because the client claims localhost/HTTPS?
 
-**Lời giải:** Không. Metadata do client tự khai không chứng minh socket peer, TLS state hoặc identity. Trusted ingress phải strip/normalize; authorization độc lập. Giả mạo này có thể dẫn tới bypass policy và lỗi route/host.
+**Solution:** No. Client-declared metadata proves neither socket peer, TLS state, nor identity. Trusted ingress must strip/normalize; authorization stays independent. Such spoofing can lead to policy bypasses and host/route bugs.
 
-### Bài S — Cache hit khi origin lỗi
+### Exercise S — Cache hit during origin outage
 
-Origin hiện trả 503 nhưng CDN vẫn trả 200 cho một số clients từ fresh cache entry.
+Origin is currently returning 503, yet CDN still returns 200 to some clients from a fresh cache entry.
 
-**Lời giải:** Điều đó có thể hợp lệ theo HTTP caching nếu response cacheable và còn fresh. Origin không nhận request trong cache hit. Kiểm tra `Age`/`Cache-Status` nếu có, `Cache-Control`, `Vary`, target URI và auth restrictions.
+**Solution:** Valid per HTTP caching if the response is cacheable and fresh. Origin receives no request on cache hits. Check `Age`/`Cache-Status` if present, `Cache-Control`, `Vary`, target URI, and auth constraints.
 
-### Bài T — Stale-if-error
+### Exercise T — Stale-if-error
 
-Response cacheable có `max-age=60, stale-if-error=300`; lúc 80 giây sau cache đang gặp lỗi upstream.
+A cacheable response has `max-age=60, stale-if-error=300`; at 80 seconds, upstream fails.
 
-**Lời giải:** Một cache hỗ trợ extension và các điều kiện tương ứng **có thể** dùng stale response trong error window, không bắt buộc mọi implementation đều làm vậy. Client có thể thấy 200 trong khi origin unavailable. Không lưu/trả sai dữ liệu riêng của user.
+**Solution:** A cache supporting the extension and meeting its conditions **may** serve stale during the error window, though not every implementation does so. Clients can see 200 while origin is unavailable. Never mis-store/serve private user data.
 
-### Bài U — Retry-After sau 503
+### Exercise U — Retry-After after 503
 
-Server trả `503` với `Retry-After: 30` cho `POST /payments` đã được forward một phần.
+Server returns `503` with `Retry-After: 30` for a partially forwarded `POST /payments`.
 
-**Hỏi:** Có bắt buộc caller retry đúng sau 30 giây không?
+**Question:** Must the caller automatically retry right after 30 seconds?
 
-**Lời giải:** Không. `Retry-After` là gợi ý về thời gian chờ, không cấp phép replay một POST có side effects. Cần idempotency key, tra cứu transaction và retry budget/contract.
+**Solution:** No. `Retry-After` is a wait hint, not permission to replay a side-effectful POST. Require idempotency keys, transaction lookups, and retry budgets/contracts.
 
-### Bài V — 504 sau payment đã commit
+### Exercise V — 504 after committed payment
 
-Gateway đã forward POST, origin commit thanh toán rồi trả response quá hạn; gateway phát 504.
+Gateway forwarded POST, origin committed the payment and replied late; gateway returned 504.
 
-**Lời giải:** Kết quả nghiệp vụ **không xác định từ 504**. Caller phải tra cứu transaction theo idempotency key hoặc transaction ID. Không tạo yêu cầu thanh toán thứ hai chỉ vì không nhận 2xx.
+**Solution:** Business outcome **cannot be known from 504**. Caller must query transaction state via idempotency key or transaction ID. Never issue a second payment just because no 2xx came back.
 
-### Bài W — Cache và body buffering
+### Exercise W — Caching and body buffering
 
-Gateway nhận hết upstream response trước khi trả; phát hiện response body ngắn hơn `Content-Length`. Nó chưa gửi final status cho client.
+Gateway reads the full upstream response before replying and discovers the body is shorter than `Content-Length`. It has not sent final status to the client yet.
 
-**Lời giải:** Gateway có cơ hội **tạo local error**, trong đó `502` có thể phù hợp do upstream response invalid/incomplete. Đó là **response buffering hiện tại**, không tự đồng nghĩa HTTP caching cho request tương lai.
+**Solution:** Gateway can **emit a local error**, where `502` fits an invalid/incomplete upstream response. That is **current response buffering**, not HTTP caching for future requests.
 
-### Bài X — Tổng hợp ba tầng
+### Exercise X — Three-tier synthesis
 
-Kiến trúc giả định:
+Hypothetical architecture:
 
 ~~~text
 Client → CDN (wait gateway 6 s)
        → Gateway (wait origin 9 s)
-       → Origin (readiness có thể false)
+       → Origin (readiness may be false)
 ~~~
 
-Xét **bốn request độc lập**:
+Consider **four independent requests**:
 
-1. Gateway không có backend healthy, trả local `503` ngay.
-2. Gateway nhận từ origin một HTTP/1.1 response malformed, chưa commit status.
-3. Origin cần 8 giây, gateway còn chờ theo giới hạn 9 giây nhưng CDN hết hạn 6 giây.
-4. Origin chủ động trả HTTP `503` hợp lệ trong 1 giây, gateway forward nguyên status.
+1. Gateway has no healthy backend, returns local `503` immediately.
+2. Gateway receives a malformed HTTP/1.1 response from origin before committing status.
+3. Origin needs 8 seconds; gateway is still waiting under its 9-second cap, yet CDN expires at 6 seconds.
+4. Origin explicitly returns a valid HTTP `503` in 1 second; gateway forwards the status intact.
 
-**Lời giải:**
+**Solution:**
 
-1. **Producer là gateway**, thường biểu diễn `503` do không có upstream sẵn sàng; origin không nhận request.
-2. **Producer có thể là gateway**, `502` phù hợp vì upstream response không hợp lệ, tùy policy cụ thể.
-3. **CDN có thể tạo timeout response** trước gateway; client có thể thấy 504 nếu CDN mapping như vậy, trong khi gateway/origin còn xử lý. Không suy gateway đã chờ đủ 9 giây.
-4. **Producer là origin**, gateway là forwarder; client thấy 503 nhưng không chứng minh gateway overload.
+1. **Producer is gateway**, typically returning `503` for no available upstream; origin receives no request.
+2. **Producer can be gateway**, with `502` fitting an invalid upstream response depending on policy.
+3. **CDN can emit a timeout response** before gateway; client may see 504 if CDN maps it so, while gateway/origin keep running. Do not assume gateway waited the full 9 seconds.
+4. **Producer is origin**, gateway is forwarder; client sees 503 yet that does not prove gateway overload.
 
-**Kết luận của bài tập:** Muốn xử lý 5xx đúng, luôn xác định **hop phát lỗi, phase, upstream response đã tồn tại hay chưa, final response đã commit chưa, và request có thể đã gây tác dụng phụ hay không**.
+**Exercise takeaway:** To handle 5xx properly, always determine **which hop failed, which phase, whether an upstream response existed, whether the final response already committed, and whether the request could have caused side effects**.
 
-## 20. Checklist ứng dụng và tài liệu tham khảo
+## 20. Application checklists and references
 
-### 20.1. Checklist cho HTTP client
+### 20.1. Checklist for HTTP clients
 
-1. **Phân biệt actual HTTP status và local error.** TLS failure, socket reset, deadline exception không tự là `502`/`504`.
-2. Ghi public URL, method, status, elapsed time, response headers hữu ích và correlation ID đã che thông tin nhạy cảm.
-3. Đặt **connect timeout** và **total deadline** riêng, đồng thời cho phép cancellation có kiểm soát.
-4. Với response streaming, xử lý body/trailers/reset đến khi stream hoàn tất; không coi nhận `200` là đã có toàn bộ dữ liệu.
-5. Chỉ retry requests theo **method semantics, idempotency contract, remaining deadline và retry budget**.
-6. Với thanh toán/đơn hàng, dùng idempotency/transaction status lookup khi `502`/`504` khiến outcome chưa rõ.
-7. Tôn trọng `Retry-After` khi có và phù hợp, nhưng không hiểu nó như lệnh bắt buộc replay POST.
-8. Giới hạn redirect count và xem xét host/scheme/port/credentials trên **request mới**.
-9. Không dựa vào `Server` hoặc `Via` từ response như bằng chứng duy nhất về nơi phát lỗi.
+1. **Distinguish real HTTP statuses from local errors.** TLS failures, socket resets, and deadline exceptions are not automatically `502`/`504`.
+2. Log secret-redacted public URL, method, status, elapsed time, helpful response headers, and correlation ID.
+3. Configure **connect timeout** and **total deadline** separately, with controlled cancellation.
+4. For response streaming, process body/trailers/resets until stream completion; never treat receiving `200` as full data arrival.
+5. Retry only per **method semantics, idempotency contract, remaining deadline, and retry budget**.
+6. For payments/orders, use idempotency/transaction status lookups when `502`/`504` leaves outcome unknown.
+7. Respect `Retry-After` when present and appropriate, without treating it as a mandate to replay POSTs.
+8. Cap redirect count and re-check host/scheme/port/credentials on every **new request**.
+9. Never rely solely on response `Server` or `Via` to pinpoint where an error originated.
 
-### 20.2. Checklist cho CDN và public edge
+### 20.2. Checklist for CDN and public edge
 
-1. Log **response_source**: local edge, cache, forwarded gateway response hay error policy.
-2. Ghi **upstream attempt IDs**, trạng thái upstream (nếu có), connect/TLS/response-header/body error phases.
-3. Có giới hạn URI/headers/body, connection/stream quotas và WAF policies trước khi cấp tài nguyên tốn kém.
-4. Cấu hình retry/failover để **không nhân attempts ngoài ý muốn** với gateway retry và client retry.
-5. Thống nhất deadline edge→gateway với ngân sách end-to-end; đừng đặt edge timeout ngắn vô tình cắt streaming hợp lệ.
-6. Phân biệt cache hit/miss, stale-if-error và origin error; tuân thủ freshness, `Vary`, auth và privacy.
-7. Không che hoàn toàn nguồn gốc lỗi trong error page; xuất **safe public request ID** và giữ chi tiết nội bộ trong logs.
-8. Strip/normalize các `Forwarded`/`X-Forwarded-*` từ nguồn không đáng tin và chỉ tin proxy metadata từ peer được xác thực.
-9. Kiểm thử H1/H2/H3, TLS termination, QUIC, HTTP field parsing, framing và stream resets qua public path.
+1. Log **`response_source`**: local edge, cache, forwarded gateway response, or error policy.
+2. Record **upstream attempt IDs**, upstream status (if any), and connect/TLS/response-header/body error phases.
+3. Enforce URI/header/body caps, connection/stream quotas, and WAF policies before allocating costly resources.
+4. Configure retry/failover so you **do not multiply attempts unintentionally** alongside gateway and client retries.
+5. Align edge→gateway deadlines with end-to-end budgets; avoid overly short edge timeouts cutting valid streams.
+6. Distinguish cache hit/miss, stale-if-error, and origin errors; obey freshness, `Vary`, auth, and privacy.
+7. Do not strip all error traceability from error pages; surface a **safe public request ID** while keeping internal details in logs.
+8. Strip/normalize untrusted `Forwarded`/`X-Forwarded-*` and trust proxy metadata only from authenticated peers.
+9. Test H1/H2/H3, TLS termination, QUIC, HTTP field parsing, framing, and stream resets through the public path.
 
-### 20.3. Checklist cho API gateway và service mesh
+### 20.3. Checklist for API gateway and service mesh
 
-1. Tách **upstream status** và **downstream final status**, cùng **response producer** và **local reply reason**.
-2. Phân loại DNS, connect, TLS, ALPN, queue, no healthy upstream, response-header timeout, body reset và malformed response.
-3. Theo dõi current connections, H2/H3 streams, active requests, pending queue, DB/upstream pool saturation và health checks.
-4. Áp deadline per-hop/per-try phù hợp total budget; hỗ trợ cancellation và graceful drain.
-5. Hạn chế retries, backoff/jitter và không tự replay request có side effects không được bảo vệ bằng idempotency.
-6. Khi response đã commit, không thử “thay status 200 bằng 502/504” trên cùng exchange; xử lý stream error đúng protocol.
-7. Không map mọi upstream `503` hợp lệ thành `502` mà không có policy và telemetry rõ.
-8. Bảo đảm `Host`/`:authority`, SNI, mTLS identity, route và protocol conversion nhất quán; không tắt TLS validation để giảm 502.
-9. Giới hạn request/response buffering, decompression, header size và resource quota; chống parser desynchronization.
-10. Đo thời gian theo pha, ghi attempts và correlation identifiers không chứa secrets.
+1. Separate **upstream status** from **downstream final status**, alongside **response producer** and **local reply reason**.
+2. Classify DNS, connect, TLS, ALPN, queue, no healthy upstream, response-header timeout, body reset, and malformed response.
+3. Monitor current connections, H2/H3 streams, active requests, pending queues, DB/upstream pool saturation, and health checks.
+4. Apply per-hop/per-try deadlines within total budgets; support cancellation and graceful draining.
+5. Bound retries with backoff/jitter and never auto-replay side-effectful requests lacking idempotency protection.
+6. Once a response commits, never attempt to "overwrite 200 with 502/504" on the same exchange; handle stream errors per protocol.
+7. Never map every valid upstream `503` into `502` without explicit policy and telemetry.
+8. Keep `Host`/`:authority`, SNI, mTLS identity, routing, and protocol translation aligned; never disable TLS verification to curb 502s.
+9. Cap request/response buffering, decompression, header sizes, and quotas; prevent parser desynchronization.
+10. Measure phase timings, log attempts, and keep secrets out of correlation identifiers.
 
-### 20.4. Checklist cho origin/backend
+### 20.4. Checklist for origin/backend
 
-1. Trả `503` rõ ràng khi overload/maintenance theo hợp đồng; `Retry-After` khi có thông tin đáng tin về khoảng chờ.
-2. Ghi readiness/health riêng với user request success; một readiness probe fail có thể khiến gateway local-reply 503.
-3. Với HTTP/1.1, gửi response có status line, field syntax và message framing hợp lệ.
-4. Với H2/H3, kiểm tra pseudo-headers, content length consistency, DATA/trailers/end-of-stream và không phát fields connection-specific kiểu H1.
-5. Giới hạn worker/DB connection pools và xử lý overload bằng backpressure/admission control thay vì queue vô hạn.
-6. Ghi request ID/transaction ID được sanitize, thời điểm request received, thời điểm commit và thời điểm response emitted.
-7. Xử lý cancellation có chủ đích, nhưng không suy client đã timeout nghĩa transaction phải rollback.
-8. Hỗ trợ idempotency/deduplication cho operations có tác dụng phụ để client có thể phục hồi khi outcome chưa rõ.
-9. Với SSE/gRPC/WebSocket, có timeout và streaming semantics riêng, không áp mặc định deadline của JSON unary endpoint.
+1. Return explicit `503` for overload/maintenance per contract, with `Retry-After` when reliable wait info exists.
+2. Keep readiness/health separate from user request success; failing readiness probes cause gateway local `503`s.
+3. For HTTP/1.1, emit valid status lines, field syntax, and message framing.
+4. For H2/H3, enforce pseudo-headers, content-length consistency, DATA/trailers/end-of-stream, and emit no H1 connection-specific fields.
+5. Bound worker/DB connection pools and handle overload via backpressure/admission control instead of unbounded queues.
+6. Log sanitized request/transaction IDs and separate timestamps for request received, transaction commit, and response emitted.
+7. Handle intentional cancellation without assuming a timed-out client rolled back committed transactions.
+8. Support idempotency/deduplication on side-effectful operations so clients can recover safely from unknown outcomes.
+9. Give SSE/gRPC/WebSocket dedicated timeouts and streaming semantics instead of default JSON unary deadlines.
 
-### 20.5. Bảng quyết định ngắn cho lần trực sự cố
+### 20.5. Quick on-call decision table
 
-| Dấu hiệu đáng tin | Hướng xử lý đầu tiên | Tránh cách sửa sai |
+| Reliable signal | First line of action | Avoid wrong fix |
 |---|---|---|
-| Gateway `upstream_status=503`, đã nhận response hợp lệ | Origin maintenance/load/dependency | Chỉ tăng gateway timeout |
-| Gateway `upstream_attempts=0`, local 503 | Pool/health/route/circuit/admission | Tìm HTTP 503 trong origin logs |
-| Edge local 502 vì gateway malformed response | HTTP parsing/framing edge–gateway | Sửa origin controller chưa thấy request |
-| Gateway upstream TLS certificate invalid | SAN/SNI/trust/peer identity | Tắt TLS verification |
-| Gateway timeout chờ response headers | Queue, origin handler, deadline | Chỉ tăng body upload limit |
-| CDN hết hạn trước gateway | Đối chiếu budgets và cancellation | Quy ngay lỗi cho origin |
-| Client `TimeoutException`, không có status | Client local deadline và transport | Đếm nhầm HTTP 504 |
-| H2 stream reset sau `200` | Body/flow control/trailers, response incomplete | Cố thay final status đã gửi |
-| `503` chỉ lúc deploy | Readiness, draining, discovery, pool | Retry storm không giới hạn |
-| Client 200 khi origin đang 503 | Cache hit/freshness/stale-if-error | Khẳng định origin đã hồi phục |
-| `504` sau POST payment | Transaction lookup/idempotency | Gửi lại POST không kiểm soát |
+| Gateway `upstream_status=503`, valid response received | Origin maintenance/load/dependencies | Raising gateway timeout |
+| Gateway `upstream_attempts=0`, local 503 | Pool/health/route/circuit/admission | Hunting for HTTP 503 in origin logs |
+| Edge local 502 from malformed gateway response | Edge–gateway HTTP parsing/framing | Debugging origin controller that saw nothing |
+| Gateway upstream TLS certificate invalid | SAN/SNI/trust/peer identity | Disabling TLS verification |
+| Gateway timed out waiting on response headers | Queue, origin handler, deadlines | Raising body upload limit |
+| CDN expired before gateway | Align budgets and cancellation | Blaming origin directly |
+| Client `TimeoutException`, no status | Client local deadline and transport | Counting as HTTP 504 |
+| H2 stream reset after `200` | Body/flow control/trailers, incomplete response | Trying to replace committed status |
+| `503` only during deploys | Readiness, draining, discovery, pools | Unbounded retry storms |
+| Client 200 while origin returns 503 | Cache hit/freshness/stale-if-error | Claiming origin recovered |
+| `504` after POST payment | Transaction lookup/idempotency | Uncontrolled POST replay |
 
-### 20.6. Một phương pháp đọc logs từ ngoài vào trong
+### 20.6. Reading logs from outside in
 
 ~~~text
 1. Client:
-   Đã có HTTP status 502/503/504 thật chưa?
+   Did a real HTTP 502/503/504 status arrive?
              ↓
 2. CDN:
-   Cache hit? Local reply hay forwarded status?
+   Cache hit? Local reply or forwarded status?
              ↓
 3. Gateway:
-   Upstream attempt count? Upstream status hợp lệ?
-   Local reply reason? Lỗi pha nào?
+   Upstream attempt count? Valid upstream status?
+   Local reply reason? Which error phase?
              ↓
 4. Service mesh:
    Upstream identity, route, cluster health, resets?
              ↓
 5. Origin:
-   Request đã tới? Body đã nhận đủ?
-   Transaction đã commit? Response đã gửi?
+   Did request arrive? Full body received?
+   Transaction committed? Response sent?
              ↓
-6. Kết luận:
-   Hop phát lỗi, phase, status source,
-   retry safety và root cause có bằng chứng
+6. Conclusion:
+   Failing hop, phase, status source,
+   retry safety, and evidence-backed root cause
 ~~~
 
-Nếu một bước không có log, hãy ghi **thiếu quan sát** và tìm signal thay thế; không điền một upstream status không tồn tại. Nếu nhiều attempts, giữ timeline **theo attempt** thay vì ghép mọi events thành một lần xử lý duy nhất.
+If a step lacks logs, record **missing visibility** and seek alternative signals instead of inventing a nonexistent upstream status. Across multiple attempts, keep timelines **per attempt** rather than merging all events into one execution.
 
-### 20.7. Mười nguyên tắc cần nhớ
+### 20.7. Ten rules to remember
 
-1. **502:** response upstream không hợp lệ theo ngữ nghĩa gateway; một số lỗi kết nối/TLS có thể được sản phẩm map thành 502.
-2. **503:** server tạm chưa sẵn sàng/overload; có thể do origin hoặc intermediary tự tạo.
-3. **504:** gateway không nhận timely response từ upstream; không tự chứng minh origin chưa thực thi.
-4. **Cùng status, khác producer:** CDN, gateway, sidecar và origin đều có thể tham gia tạo hoặc forward response.
-5. **HTTP status ≠ transport exception:** TLS/QUIC/reset/client timeout có thể không có HTTP response.
-6. **Response đã commit không thay status tùy tiện**; stream failure cần xử lý theo protocol.
-7. **Một final status có thể che nhiều attempts**, và retries có thể làm nhân tải.
-8. **POST timeout cần idempotency/transaction lookup**, không replay mù quáng.
-9. **Cache có thể làm client thấy 200 khi origin lỗi**, nhưng phải đúng caching/auth semantics.
-10. **Tìm hop + phase + upstream/downstream status + attempts**, không chỉ nhìn một dashboard 5xx tổng.
+1. **502:** invalid upstream response per gateway semantics; products may map certain connect/TLS errors to 502.
+2. **503:** server temporarily unavailable/overloaded; can come from origin or intermediary.
+3. **504:** gateway missed timely upstream response; does not prove origin never executed.
+4. **Same status, different producer:** CDN, gateway, sidecar, and origin can all create or forward responses.
+5. **HTTP status ≠ transport exception:** TLS/QUIC/resets/client timeouts can occur with no HTTP response.
+6. **Committed responses cannot swap statuses arbitrarily**; handle stream failures per protocol.
+7. **One final status can hide multiple attempts**, and retries amplify load.
+8. **POST timeouts require idempotency/transaction lookup**, never blind replay.
+9. **Caches can let clients see 200 during origin outages**, yet must obey cache/auth semantics.
+10. **Trace hop + phase + upstream/downstream status + attempts**, not just an aggregate 5xx dashboard.
 
-**Kết luận:** `502`, `503` và `504` không phải ba nhãn tùy ý cho “backend lỗi”. Chúng có ngữ nghĩa HTTP khác nhau, và trong hệ thống nhiều intermediary còn phải phân biệt **nơi tạo response**, **nơi phát hiện lỗi**, **giai đoạn kết nối/HTTP**, **response đã bắt đầu hay chưa** và **request có thể đã gây tác dụng phụ hay chưa**. Chẩn đoán đúng bắt đầu từ bằng chứng của từng hop, sau đó mới quyết định sửa route/TLS, health/capacity, deadline/streaming hay retry/idempotency.
+**Conclusion:** `502`, `503`, and `504` are not three interchangeable labels for "backend error." They carry distinct HTTP semantics, and in multi-intermediary systems you must also identify **where the response originated**, **where the error was detected**, **which connection/HTTP phase failed**, **whether the response had started**, and **whether the request could have caused side effects**. Accurate diagnosis starts with per-hop evidence, guiding fixes to routing/TLS, health/capacity, deadlines/streaming, or retries/idempotency.
 
-### 20.8. Nguồn quy phạm và đọc thêm
+### 20.8. Normative sources and further reading
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): định nghĩa HTTP response status, intermediaries, message forwarding, methods, idempotency, `Retry-After` và các lỗi gateway.
-- [RFC 9110 — 502 Bad Gateway](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.3): upstream/inbound server response không hợp lệ khi gateway/proxy cố thực hiện request.
-- [RFC 9110 — 503 Service Unavailable](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.4): server chưa sẵn sàng xử lý do overload hoặc maintenance, có thể sử dụng `Retry-After`.
-- [RFC 9110 — 504 Gateway Timeout](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.5): gateway/proxy không nhận timely response upstream cần thiết.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): response framing, `Content-Length`, `Transfer-Encoding`, keep-alive và request smuggling risks.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): `:status`, streams, resets, GOAWAY, flow control và protocol error semantics.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP over QUIC streams, field sections và reset/error handling.
-- [RFC 9000 — QUIC Transport](https://www.rfc-editor.org/rfc/rfc9000.html): transport connection/stream close, flow control và idle timeout.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): cache freshness, `Age`, `Vary`, shared/private caching và stale response constraints.
-- [RFC 5861 — HTTP Cache-Control Extensions for Stale Content](https://www.rfc-editor.org/rfc/rfc5861.html): `stale-if-error` và `stale-while-revalidate`.
-- [RFC 9211 — Cache-Status HTTP Response Header Field](https://www.rfc-editor.org/rfc/rfc9211.html): structured metadata về cache behavior khi được triển khai.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html): `429 Too Many Requests` và `431 Request Header Fields Too Large`, phân biệt với 503 và các giới hạn.
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): `Forwarded` metadata qua proxies, source scheme/host và trust/privacy.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): TLS handshake, peer identity và giới hạn bảo vệ trên từng kết nối.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`/`tracestate` cho distributed tracing, **không phải cơ chế authentication**.
-- [Java 11 `java.net.http.HttpClient` API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client, version negotiation, timeouts và cách nhận status, tách khỏi ví dụ mô phỏng không mạng.
-
-
-
-
-
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): HTTP response status definitions, intermediaries, message forwarding, methods, idempotency, `Retry-After`, and gateway errors.
+- [RFC 9110 — 502 Bad Gateway](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.3): invalid response from an upstream/inbound server when a gateway/proxy attempts to fulfill a request.
+- [RFC 9110 — 503 Service Unavailable](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.4): server currently unable to handle requests due to overload or maintenance; may use `Retry-After`.
+- [RFC 9110 — 504 Gateway Timeout](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.5): gateway/proxy did not receive a timely required upstream response.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): response framing, `Content-Length`, `Transfer-Encoding`, keep-alive, and request smuggling risks.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): `:status`, streams, resets, GOAWAY, flow control, and protocol error semantics.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP over QUIC streams, field sections, and reset/error handling.
+- [RFC 9000 — QUIC Transport](https://www.rfc-editor.org/rfc/rfc9000.html): transport connection/stream closes, flow control, and idle timeouts.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): cache freshness, `Age`, `Vary`, shared/private caching, and stale response constraints.
+- [RFC 5861 — HTTP Cache-Control Extensions for Stale Content](https://www.rfc-editor.org/rfc/rfc5861.html): `stale-if-error` and `stale-while-revalidate`.
+- [RFC 9211 — Cache-Status HTTP Response Header Field](https://www.rfc-editor.org/rfc/rfc9211.html): structured cache behavior metadata when supported.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html): `429 Too Many Requests` and `431 Request Header Fields Too Large`, distinguished from 503 and limits.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): `Forwarded` metadata across proxies, source scheme/host, and trust/privacy.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): TLS handshakes, peer identity, and per-connection protection limits.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`/`tracestate` for distributed tracing, **not an authentication mechanism**.
+- [Java 11 `java.net.http.HttpClient` API](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client, version negotiation, timeouts, and status handling, distinct from the network-free simulation example.

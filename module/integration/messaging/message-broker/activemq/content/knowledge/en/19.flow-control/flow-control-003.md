@@ -1,77 +1,77 @@
-# Producer flow control với memoryUsage, storeUsage và tempUsage của Classic
+# Classic Producer Flow Control with memoryUsage, storeUsage, and tempUsage
 
-> **Chương:** Điều tiết lưu lượng  
-> **Phạm vi:** **Apache ActiveMQ Classic** và Java/JMS; trọng tâm là các giới hạn tài nguyên của broker, chính sách `producerFlowControl`, thời điểm producer bị chặn hoặc nhận lỗi, cùng cách kiểm chứng bằng cấu hình và chỉ số vận hành. Các ví dụ XML thuộc `activemq.xml` của **Classic**, không phải `broker.xml` của Artemis.
+> **Chapter:** Flow Control  
+> **Scope:** **Apache ActiveMQ Classic** and Java/JMS; focusing on broker resource limits, the `producerFlowControl` policy, when producers block or receive errors, and how to verify via configuration and operational metrics. XML examples belong to **Classic's** `activemq.xml`, not Artemis's `broker.xml`.
 
-Producer có thể gửi hàng chục nghìn message mỗi giây, trong khi consumer chỉ xử lý được vài trăm. Nếu broker cứ tiếp nhận vô hạn, nó sẽ cạn bộ nhớ hoặc dung lượng lưu trữ. **Producer flow control** là cách ActiveMQ Classic tạo *backpressure*: khi tài nguyên hoặc destination bị giới hạn, broker có thể làm chậm/chặn producer hoặc trả lỗi thay vì tiếp tục tích dữ liệu không kiểm soát.
+Producers can send tens of thousands of messages per second while consumers handle only a few hundred. If the broker accepts messages indefinitely, it will exhaust memory or storage. **Producer flow control** is how ActiveMQ Classic applies *backpressure*: when resources or destinations hit their limits, the broker can slow down/block producers or return errors instead of continuing to accumulate data unchecked.
 
-Điểm khó là Classic có **nhiều giới hạn khác nhau**, không phải một “quota queue” duy nhất:
+The tricky part is that Classic has **several distinct limits**, rather than a single "queue quota":
 
-- `memoryUsage`: ngân sách bộ nhớ do broker theo dõi cho message và cơ chế dispatch/cursor; có giới hạn toàn broker và có thể có `memoryLimit` riêng cho destination.
-- `storeUsage`: giới hạn phần lưu trữ **persistent message store**, ví dụ KahaDB.
-- `tempUsage`: giới hạn **temporary message store** dùng trong các tình huống paging/cursor, đặc biệt khi message không persistent phải rời bộ nhớ.
+- `memoryUsage`: broker-tracked memory budget for messages and dispatch/cursor mechanisms; has a broker-wide limit and optional per-destination `memoryLimit`.
+- `storeUsage`: limit for the **persistent message store**, such as KahaDB.
+- `tempUsage`: limit for the **temporary message store** used in paging/cursor scenarios, especially when non-persistent messages must leave memory.
 
-Việc nâng `memoryUsage` không làm tăng dung lượng KahaDB; nâng `storeUsage` không tạo thêm RAM; một volume còn nhiều dung lượng nhưng `tempUsage` chạm quota vẫn có thể gây producer backpressure. Bài này giải thích cách ba giới hạn phối hợp và cách cấu hình an toàn, **không lặp lại toàn bộ lý thuyết producer/consumer hoặc độ bền JMS**.
+Raising `memoryUsage` does not increase KahaDB capacity; raising `storeUsage` does not create more RAM; a volume with plenty of free space can still trigger producer backpressure if `tempUsage` hits its quota. This lesson explains how the three limits interact and how to configure them safely, **without repeating all producer/consumer or JMS durability theory**.
 
-## 1. Mô hình tài nguyên: destination và broker-wide
+## 1. Resource Model: Destination-Level and Broker-Wide
 
 ```mermaid
 flowchart LR
     P["Java producer<br/>send() / commit()"] --> B["ActiveMQ Classic broker"]
     B --> Q["Destination policy<br/>memoryLimit<br/>producerFlowControl"]
-    Q --> C{"Message được giữ ở đâu?"}
+    Q --> C{"Where are messages kept?"}
     C --> M["Memory/cursor<br/>memoryUsage"]
     C --> S["Persistent store<br/>storeUsage"]
     C --> T["Temporary store/cursor<br/>tempUsage"]
     M --> U["Global systemUsage<br/>memory budget"]
     S --> U
     T --> U
-    U --> R{"Đủ ngân sách theo<br/>đường xử lý hiện tại?"}
-    R -->|"Có"| OK["Tiếp nhận / route / dispatch"]
-    R -->|"Không"| BLOCK["Flow control:<br/>chờ hoặc báo lỗi"]
+    U --> R{"Sufficient budget for<br/>current processing path?"}
+    R -->|"Yes"| OK["Accept / route / dispatch"]
+    R -->|"No"| BLOCK["Flow control:<br/>wait or return error"]
     BLOCK -.->|"Backpressure"| P
-    OK --> CON["Consumer nhận và ACK"]
-    CON -.->|"Giải phóng resource phù hợp"| U
+    OK --> CON["Consumer receives and ACKs"]
+    CON -.->|"Frees relevant resources"| U
 ```
 
-Đây là **mô hình logic**, không có nghĩa mỗi message đồng thời chiếm trọn cả ba vùng memory/store/temp. Đường đi thực tế phụ thuộc `PERSISTENT`/`NON_PERSISTENT`, queue/topic, pending cursor, prefetch và phiên bản broker. Một persistent message có thể được lưu trên đĩa nhưng chỉ một phần dữ liệu/metadata nằm trong bộ nhớ. Một non-persistent message có thể được chuyển vào temp store khi cần paging.
+This is a **logical model**; it does not mean every message simultaneously occupies all three regions (memory/store/temp). The actual path depends on `PERSISTENT`/`NON_PERSISTENT`, queue/topic, pending cursor, prefetch, and broker version. A persistent message may be stored on disk with only part of its data/metadata in memory. A non-persistent message may be spooled to the temp store when paging is needed.
 
-| Giới hạn | Phạm vi thông thường | Đơn vị/đối tượng được tính | Khi gần/chạm giới hạn |
+| Limit | Typical Scope | Unit / What Is Counted | When Approaching / Hitting Limit |
 |---|---|---|---|
-| **`memoryUsage`** trong `systemUsage` | Tổng ngân sách memory do broker quản lý. | Bộ nhớ được các destination/cursor ghi nhận; **không phải toàn bộ Java heap**. | Điều tiết producer theo destination/đường dispatch; có thể đẩy pending message xuống store phù hợp. |
-| **`memoryLimit`** của `policyEntry` | Một queue/topic cụ thể hoặc tập destination match pattern. | Ngân sách memory của destination, là phần nằm dưới giới hạn broker-wide. | Với `producerFlowControl=true`, có thể gây chặn producer khi đích thiếu chỗ; phụ thuộc khả năng paging/cursor. |
-| **`storeUsage`** | Tổng persistent store của broker. | Không gian KahaDB/JDBC persistence được adapter báo cáo, thường phản ánh file/physical usage chứ không chỉ tổng byte payload. | Broker có thể chặn hoặc từ chối thêm persistent messages theo policy; consumer ACK/cleanup có thể giúp giải phóng dần. |
-| **`tempUsage`** | Tổng temporary store của broker. | Dữ liệu/đĩa tạm để spool các pending messages/cursor khi cần. | Có thể chặn/từ chối đường gửi cần temp store, kể cả khi persistent store vẫn còn chỗ. |
+| **`memoryUsage`** in `systemUsage` | Total memory budget managed by the broker. | Memory accounted by destinations/cursors; **not the entire Java heap**. | Throttles producers per destination/dispatch path; may push pending messages to an appropriate store. |
+| **`memoryLimit`** on `policyEntry` | A specific queue/topic or destination pattern match. | Destination's memory budget, nested under the broker-wide limit. | With `producerFlowControl=true`, can block producers when destination lacks space; depends on cursor/paging capability. |
+| **`storeUsage`** | Broker's total persistent store. | KahaDB/JDBC persistence space reported by the adapter, usually reflecting physical/file usage rather than raw payload sum. | Broker can block or reject additional persistent messages per policy; consumer ACKs/cleanup help reclaim space gradually. |
+| **`tempUsage`** | Broker's total temporary store. | Temporary data/disk used to spool pending messages/cursors when needed. | Can block/reject send paths requiring temp store, even when persistent store still has room. |
 
-**Hai nguyên tắc:** (1) `memoryUsage` là quota **nội bộ của broker**, không phải `-Xmx`; broker vẫn cần heap cho threads, connections, objects, GC và các phần khác. (2) `storeUsage`/`tempUsage` là quota logic; **chúng không tạo dung lượng đĩa vật lý**, và cũng không thay thế kiểm tra disk free.
+**Two rules:** (1) `memoryUsage` is an **internal broker quota**, not `-Xmx`; the broker still needs heap for threads, connections, objects, GC, and other components. (2) `storeUsage`/`tempUsage` are logical quotas; **they do not create physical disk space**, nor do they replace checking actual free disk space.
 
-### 1.1. Hai tầng memory limit
+### 1.1. Two Tiers of Memory Limits
 
-Ví dụ:
+For example:
 
 ```text
-Broker systemUsage.memoryUsage = 64 MiB (ngân sách tổng)
+Broker systemUsage.memoryUsage = 64 MiB (total budget)
 ├── queue orders.work      memoryLimit = 1 MiB
 ├── queue notifications    memoryLimit = 8 MiB
 └── topic live.events      memoryLimit = 4 MiB
-    ... các destination/cursor khác cũng dùng ngân sách chung
+    ... other destinations/cursors also share the global budget
 ```
 
-Không cộng ba `memoryLimit` rồi kết luận broker sẽ chiếm chính xác 13 MiB. Đây là các **ngưỡng**, mức sử dụng thay đổi theo message được lưu, page in/out, dispatch, prefetch và broker code. Nếu các destination cộng lại vượt `systemUsage.memoryUsage`, quota tổng có thể thành điểm nghẽn ngay cả khi từng destination chưa chạm ngưỡng riêng.
+Do not sum the three `memoryLimit` values and conclude the broker will use exactly 13 MiB. These are **thresholds**; actual usage varies with stored messages, paging in/out, dispatch, prefetch, and broker code. If active destinations collectively exceed `systemUsage.memoryUsage`, the global quota can become the bottleneck even when no individual destination has reached its own threshold.
 
-### 1.2. Một message có thể chuyển tầng lưu trữ
+### 1.2. A Message Can Move Across Storage Tiers
 
-Với queue chứa message persistent, broker có thể để các pending messages trên KahaDB và chỉ giữ một phần trong memory/cursor. Với non-persistent message, khi memory không đủ và policy/cursor cho phép, Classic có thể dùng **temporary file cursor/store** để tránh giữ toàn bộ payload trong RAM.
+For queues holding persistent messages, the broker can keep pending messages in KahaDB and retain only a portion in memory/cursors. For non-persistent messages, when memory runs low and policy/cursor allows, Classic can use a **temporary file cursor/store** to avoid holding all payloads in RAM.
 
-Do đó câu “queue vượt 1 MiB memoryLimit thì message thứ 65 chắc chắn bị block” **không chính xác**. Broker có thể page dữ liệu; khi không còn nguồn tài nguyên phù hợp hoặc flow control kích hoạt theo policy, producer mới chờ/lỗi. Muốn hiểu ngưỡng thật cần quan sát **memory percent, store/temp percent và cursor configuration** cùng lúc.
+Therefore, saying "once a queue exceeds its 1 MiB memoryLimit, the 65th message will definitely block" is **inaccurate**. The broker may page data; only when no appropriate resource remains or flow control triggers per policy will the producer wait or fail. To understand actual thresholds, observe **memory percent, store/temp percent, and cursor configuration** together.
 
-## 2. Cơ chế backpressure: chặn, tiếp tục, hoặc trả lỗi
+## 2. Backpressure Mechanics: Blocking, Resuming, or Failing
 
-### 2.1. `producerFlowControl=true` trên destination
+### 2.1. `producerFlowControl=true` on a Destination
 
-Trong Classic, `producerFlowControl` là một thuộc tính của **destination policy**. Khi bật, broker có thể ngăn producer tiếp tục đẩy message nếu destination không còn ngân sách phù hợp. Một publisher gọi `MessageProducer.send()` **đồng bộ** có thể thấy lời gọi kéo dài trong lúc broker chờ resource được giải phóng.
+In Classic, `producerFlowControl` is an attribute of the **destination policy**. When enabled, the broker can stop a producer from pushing more messages if the destination lacks appropriate budget. A publisher calling **synchronous** `MessageProducer.send()` may observe the call stalling while the broker waits for resources to be freed.
 
-Khi consumer tiếp tục nhận và ack message hoặc broker thực hiện paging/store cleanup, resource có thể được giải phóng, từ đó broker **đánh thức producer đang chờ**. Điều này truyền áp lực trở lại upstream, thay vì để queue tăng vô hạn.
+As consumers continue receiving and acknowledging messages or the broker runs paging/store cleanup, resources can be freed, allowing the broker to **wake the waiting producer**. This propagates pressure back upstream instead of letting the queue grow infinitely.
 
 ```mermaid
 sequenceDiagram
@@ -81,19 +81,19 @@ sequenceDiagram
     participant C as Consumer
     P->>B: send(M1 ... Mn)
     B->>Q: Enqueue / page messages
-    Note over B,Q: Destination/broker đạt giới hạn phù hợp
+    Note over B,Q: Destination/broker reaches relevant limit
     P->>B: send(Mn+1)
-    Note over P,B: Producer có thể chờ phản hồi<br/>nếu flow control đang chặn
-    C->>Q: Receive và ack backlog
-    Q-->>B: Resource được giải phóng
-    B-->>P: Tiếp tục/hoàn tất send
+    Note over P,B: Producer may wait for response<br/>if flow control is blocking
+    C->>Q: Receive and ACK backlog
+    Q-->>B: Resources freed
+    B-->>P: Resume / complete send
 ```
 
-Điểm cần phân biệt: **flow control không phải redelivery**, cũng không phải `DLQ`. Nó diễn ra ở **đường gửi** khi broker thiếu tài nguyên để nhận thêm; DLQ diễn ra khi message đã được nhận/route nhưng xử lý không thành công theo chính sách.
+A key distinction: **flow control is not redelivery**, nor is it a `DLQ`. It occurs on the **send path** when the broker lacks resources to accept more; DLQ occurs when a message has already been accepted/routed but processing fails per policy.
 
-### 2.2. Fail-fast thay vì chờ không giới hạn
+### 2.2. Fail-Fast Instead of Waiting Indefinitely
 
-Ở cấu hình `systemUsage` của Classic có hỗ trợ `sendFailIfNoSpace`, broker có thể **trả lỗi thiếu tài nguyên** thay vì chặn producer vô thời hạn:
+Classic's `systemUsage` configuration supports `sendFailIfNoSpace`, allowing the broker to **return a resource-exhaustion error** instead of blocking producers indefinitely:
 
 ```xml
 <systemUsage sendFailIfNoSpace="true">
@@ -101,59 +101,59 @@ sequenceDiagram
 </systemUsage>
 ```
 
-Đoạn trên chỉ minh họa **thuộc tính**, chưa phải XML có thể chèn độc lập. Khi đặt trong `activemq.xml` phải nằm đúng cấu trúc `<systemUsage>` lồng nhau như mục 5. Với đường gửi JMS đồng bộ, lỗi tài nguyên có thể xuất hiện dưới dạng `ResourceAllocationException` (một dạng `JMSException`). **Không giả định lỗi sẽ xuất hiện ngay trong lời gọi `send()` khi dùng client asynchronous send**.
+The snippet above illustrates only the **attribute**, not standalone XML to insert directly. In `activemq.xml`, it must sit inside the nested `<systemUsage>` structure shown in Section 5. On synchronous JMS send paths, resource errors may surface as `ResourceAllocationException` (a subtype of `JMSException`). **Do not assume the error will appear immediately inside `send()` when using client asynchronous sends.**
 
-So sánh chiến lược:
+Comparing strategies:
 
-| Chính sách thực tế | Producer nhìn thấy | Rủi ro cần quản lý |
+| Effective Policy | What Producer Sees | Risks to Manage |
 |---|---|---|
-| **Block/wait** (đường gửi đồng bộ) | `send()` hoặc `commit()` tăng latency; thread có thể bị chặn. | Cạn thread pool upstream, request timeout, retry storm hoặc deadlock giữa các thành phần. |
-| **Fail-fast** với `sendFailIfNoSpace` khi điều kiện áp dụng | `JMSException`/`ResourceAllocationException` thay vì tiếp tục chờ. | Ứng dụng cần trả 429/503 hay enqueue lại có giới hạn; gửi lặp không được làm side effect trùng. |
-| **Async send** của client | Lời gọi có thể trả nhanh trước khi broker xác nhận; lỗi xuất hiện không giống sync send. | Benchmark “send rất nhanh” không phản ánh backpressure hay mức chấp nhận message tại broker. |
+| **Block/wait** (sync send path) | `send()` or `commit()` latency rises; thread may block. | Exhausting upstream thread pools, request timeouts, retry storms, or cross-component deadlocks. |
+| **Fail-fast** with `sendFailIfNoSpace` when conditions apply | `JMSException`/`ResourceAllocationException` instead of waiting indefinitely. | Application must decide whether to return 429/503 or re-enqueue boundedly; duplicate sends must not cause duplicate side effects. |
+| Client **async send** | Call may return quickly before broker confirms; errors surface differently than sync send. | Benchmarks showing "very fast sends" do not reflect backpressure or broker acceptance rate. |
 
-Một số release Classic có thêm tùy chọn timeout khi không còn space, nhưng tên field, hành vi và default phải được xác minh trên đúng phiên bản đang chạy. Bài lab sử dụng **hai phương án dễ quan sát**: chờ khi `sendFailIfNoSpace=false`, hoặc lỗi tài nguyên khi `sendFailIfNoSpace=true`.
+Some Classic releases add a timeout option when space runs out, but exact field names, behavior, and defaults must be verified on the exact running version. This lab uses **two easily observable options**: waiting when `sendFailIfNoSpace=false`, or failing with a resource error when `sendFailIfNoSpace=true`.
 
-### 2.3. `producerFlowControl=false` không có nghĩa quota biến mất
+### 2.3. `producerFlowControl=false` Does Not Make Quotas Disappear
 
-Nếu đặt `producerFlowControl="false"` trên một destination, bạn tắt một **cơ chế điều tiết trên destination**, **không vô hiệu hóa** `systemUsage.storeUsage`/`tempUsage` và **không tạo RAM hay disk vô hạn**.
+Setting `producerFlowControl="false"` on a destination disables one **destination-level throttling mechanism**, **does not disable** `systemUsage.storeUsage`/`tempUsage`, and **does not create infinite RAM or disk**.
 
-Với pending messages có thể page sang disk/temp, broker có thể cho producer tiếp tục trong lúc backlog tăng ở vùng lưu trữ khác. Khi store/temp cũng đến giới hạn, hoặc hạ tầng thật hết chỗ, producer vẫn có thể bị chặn, trả lỗi hoặc broker gặp sự cố tùy policy. Vì thế **đừng dùng `producerFlowControl=false` như “cách sửa” mặc định cho sender đang treo**.
+If pending messages can page to disk/temp, the broker may let producers continue while the backlog grows in another storage tier. Once store/temp reaches its limit—or physical infrastructure runs out of space—producers can still block, receive errors, or the broker can fail depending on policy. Hence **never use `producerFlowControl=false` as a default "fix" for stalled senders**.
 
-## 3. Memory, persistent store và temp store: ba đường tắc riêng
+## 3. Memory, Persistent Store, and Temp Store: Three Distinct Bottlenecks
 
-### 3.1. Trường hợp memory-bound
+### 3.1. Memory-Bound Scenario
 
-Consumer xử lý chậm, destination tiếp nhận message nhanh hơn khả năng giải phóng pending/in-flight. `memoryLimit` thấp làm destination memory pressure tăng. Nếu broker/cursor có thể page dữ liệu xuống KahaDB hoặc temp store, message có thể tiếp tục đi vào các tầng đó; nếu không hoặc chính sách buộc chờ, producer bị flow control.
+Consumers process slowly, and the destination receives messages faster than pending/in-flight messages are released. A low `memoryLimit` raises destination memory pressure. If the broker/cursor can page data to KahaDB or the temp store, messages may continue into those tiers; otherwise, or if policy requires waiting, producers experience flow control.
 
-**Điều cần đo:** `Destination.MemoryPercentUsage`, `Broker.MemoryPercentUsage`, pending/delivering counts, prefetch và cursor policy. Chỉ nhìn `QueueSize` không cho biết memory threshold đã chạm hay chưa.
+**What to measure:** `Destination.MemoryPercentUsage`, `Broker.MemoryPercentUsage`, pending/delivering counts, prefetch, and cursor policy. Looking at `QueueSize` alone does not tell you whether the memory threshold has been hit.
 
-### 3.2. Trường hợp persistent-store-bound
+### 3.2. Persistent-Store-Bound Scenario
 
-Producer gửi `DeliveryMode.PERSISTENT` vào queue không có consumer; KahaDB journal/store tăng. Khi `storeUsage` chạm giới hạn, broker có thể chặn hoặc từ chối đường ghi thêm **ngay cả khi heap/memory usage đang thấp** vì các message cũ đã được page khỏi RAM.
+Producers send `DeliveryMode.PERSISTENT` messages to a queue with no consumers; KahaDB journal/store grows. When `storeUsage` reaches its limit, the broker can block or reject further writes **even when heap/memory usage is low**, because older messages have already been paged out of RAM.
 
-**Điều cần đo:** `Broker.StorePercentUsage`, file size của KahaDB, giới hạn `storeUsage`, broker log về store-full/producer blocking, cùng tốc độ dequeue/ACK. `storeUsage` tính dựa trên báo cáo của persistence adapter, có thể bị ảnh hưởng bởi journal file/preallocation/cleanup; **không suy rằng N byte payload sẽ tiêu đúng N byte quota**.
+**What to measure:** `Broker.StorePercentUsage`, KahaDB file sizes, the `storeUsage` limit, broker logs for store-full/producer blocking, and dequeue/ACK rate. `storeUsage` is calculated from persistence adapter reports and can be affected by journal files/preallocation/cleanup; **do not assume N payload bytes consume exactly N bytes of quota**.
 
-### 3.3. Trường hợp temporary-store-bound
+### 3.3. Temporary-Store-Bound Scenario
 
-Với message `NON_PERSISTENT` hoặc các cursor cần spool ra file, `tempUsage` có thể tăng. Nếu `tempUsage` đã hết, broker có thể chặn/từ chối đường gửi cần temp store dù KahaDB vẫn còn nhiều chỗ.
+With `NON_PERSISTENT` messages or cursors needing to spool to files, `tempUsage` can rise. If `tempUsage` is exhausted, the broker can block/reject send paths requiring the temp store even when KahaDB still has plenty of room.
 
-**Điều cần đo:** `Broker.TempPercentUsage`, vị trí temporary store (data/temp directory theo cấu hình instance), file cursor policy và backlog message không persistent. Không phải **mọi non-persistent message luôn nằm trong temp store**; với consumer nhanh và đủ memory, message có thể được dispatch mà không cần spool xuống file.
+**What to measure:** `Broker.TempPercentUsage`, temporary store location (data/temp directory per instance config), file cursor policy, and non-persistent backlog. Not **every non-persistent message always goes to the temp store**; with fast consumers and sufficient memory, messages can be dispatched without spooling to disk.
 
-### 3.4. Một bảng tổng hợp triệu chứng
+### 3.4. Symptom Summary Table
 
-| Memory% | Store% | Temp% | Tình huống có thể xảy ra | Hướng kiểm tra |
+| Memory% | Store% | Temp% | Likely Situation | What to Check |
 |---:|---:|---:|---|---|
-| Cao | Thấp | Thấp | Destination/dispatch dùng nhiều broker-managed memory. | `memoryLimit`, cursor và consumer speed. |
-| Thấp/trung bình | Cao | Thấp | Persistent backlog chiếm KahaDB. | `storeUsage`, journal cleanup, persistent send và ACK. |
-| Trung bình | Thấp | Cao | Temporary cursor/store tích non-persistent backlog. | `tempUsage`, `fileQueueCursor`, consumer lag. |
-| Cao | Cao | Cao | Nhiều tài nguyên cùng nghẽn hoặc hệ thống chưa giải phóng đủ. | Dừng tăng tải, bảo vệ disk headroom, đọc log và xác định bottleneck chính. |
-| Thấp | Thấp | Thấp | Producer chậm do nguyên nhân khác. | Network, đồng bộ JMS send, disk flush, transaction, auth/locks. |
+| High | Low | Low | Destination/dispatch using significant broker-managed memory. | `memoryLimit`, cursor, and consumer speed. |
+| Low/Moderate | High | Low | Persistent backlog filling KahaDB. | `storeUsage`, journal cleanup, persistent sends, and ACKs. |
+| Moderate | Low | High | Temporary cursor/store accumulating non-persistent backlog. | `tempUsage`, `fileQueueCursor`, consumer lag. |
+| High | High | High | Multiple resources constrained or system not draining fast enough. | Stop adding load, protect disk headroom, read logs, and isolate primary bottleneck. |
+| Low | Low | Low | Producer slow for another reason. | Network, sync JMS send, disk flush, transactions, auth/locks. |
 
-Các phần trăm là **chỉ báo**, không phải nguyên nhân duy nhất. Một destination chạm `memoryLimit` riêng có thể chặn publisher ngay cả khi broker-wide memory percentage chưa cao. Ngược lại, 100% store quota không có nghĩa filesystem đã thật sự hết dung lượng; vẫn phải kiểm tra cả hai.
+Percentages are **indicators**, not sole causes. A single destination hitting its `memoryLimit` can block publishers even when broker-wide memory percentage is low. Conversely, 100% store quota does not mean the filesystem is actually out of space; always check both.
 
-## 4. `producerFlowControl` và `systemUsage` không thay thế nhau
+## 4. `producerFlowControl` and `systemUsage` Do Not Replace Each Other
 
-Classic sử dụng chính sách destination (`destinationPolicy`) và ngân sách broker (`systemUsage`) để giải quyết hai câu hỏi khác nhau:
+Classic uses destination policies (`destinationPolicy`) and broker budgets (`systemUsage`) to answer two different questions:
 
 **Destination policy:**
 
@@ -163,7 +163,7 @@ Classic sử dụng chính sách destination (`destinationPolicy`) và ngân sá
              memoryLimit="1mb"/>
 ```
 
-Áp dụng đối với **queue `lab.flow.memory`**: điều tiết khi memory usage liên quan đến destination đạt ngưỡng, kết hợp khả năng cursor/paging và trạng thái broker. Cấu hình này không đặt giới hạn KahaDB là 1 MiB.
+Applies to **queue `lab.flow.memory`**: throttles when destination-related memory usage hits the threshold, interacting with cursor/paging capabilities and broker state. This does not cap KahaDB at 1 MiB.
 
 **System usage:**
 
@@ -181,9 +181,9 @@ Classic sử dụng chính sách destination (`destinationPolicy`) và ngân sá
 </systemUsage>
 ```
 
-Đây là cấu hình ngân sách **toàn broker**; cũng không có nghĩa Classic sẽ đặt heap JVM bằng 64 MiB. Các kích thước ở trên chỉ dùng cho broker **lab cô lập**. Trong một triển khai thật phải lựa chọn theo `-Xmx`, kích thước volume, message profile, SLO và dung lượng dự phòng.
+This configures **broker-wide** budgets; nor does it set the JVM heap to 64 MiB. The sizes above are only for an **isolated lab broker**. In real deployments, size them according to `-Xmx`, volume size, message profiles, SLOs, and headroom.
 
-### 4.1. Mỗi giới hạn ảnh hưởng nhóm message nào?
+### 4.1. Which Messages Are Affected by Each Limit?
 
 ```text
 Producer
@@ -194,39 +194,39 @@ Producer
   |
   +-- NON_PERSISTENT --> Destination queue
                        |--> memory/cursor
-                       +--> (khi cần file spool) temp store --> tempUsage
+                       +--> (when file spool needed) temp store --> tempUsage
 ```
 
-Không phải lúc nào broker cũng ghi non-persistent vào temp hoặc giữ mọi persistent message trong memory. Phân phối và cursor quyết định đường đi thực tế. **Cùng một producer** có thể bị chặn do memory hôm nay, nhưng do store sau khi tồn đọng persistent backlog nhiều giờ.
+The broker does not always write non-persistent messages to temp or keep every persistent message in memory. Dispatch and cursors determine the actual path. **The same producer** might block on memory today, yet block on store after accumulating a persistent backlog for hours.
 
-### 4.2. Khi quota tài nguyên và policy xung đột
+### 4.2. When Resource Quotas and Policies Collide
 
-Một destination bật `producerFlowControl=false` vẫn có thể gây nghẽn **global storeUsage** nếu producer gửi persistent. Một destination có memoryLimit lớn vẫn chịu **global memoryUsage** nếu nhiều queue khác sử dụng hết ngân sách. Và một temp store có dung lượng trống nhưng KahaDB đầy không giúp một persistent queue tiếp tục ghi bền vô hạn.
+A destination with `producerFlowControl=false` can still exhaust **global `storeUsage`** if producers send persistent messages. A destination with a large `memoryLimit` is still subject to **global `memoryUsage`** if other queues consume the budget. And free space in the temp store while KahaDB is full will not let a persistent queue continue writing durably forever.
 
-Do vậy, khi thấy producer bị chặn, câu hỏi đầu tiên không phải “tăng `memoryLimit` bao nhiêu?” mà là **quota nào chạm trước và message đang dùng tầng lưu trữ nào?**.
+Hence, when a producer blocks, the first question is not "how much should I raise `memoryLimit`?" but **which quota was hit first and which storage tier are the messages using?**
 
-## 5. Cấu hình đầy đủ từng phần trong `activemq.xml` của Classic
+## 5. Complete Section-by-Section Classic `activemq.xml` Configuration
 
-Mở đúng **file cấu hình runtime** của broker Classic; ở một số instance, `ACTIVEMQ_BASE/conf/activemq.xml` khác với file trong thư mục cài đặt `ACTIVEMQ_HOME`. Nội dung sau là **những đoạn con** để lồng vào các khối hiện hữu bên trong phần tử `<broker>`, **không phải toàn bộ file XML**. Không tạo thêm các phần tử cấu hình trùng lặp với những khối đã có.
+Open the Classic broker's actual **runtime configuration file**; in some instances, `ACTIVEMQ_BASE/conf/activemq.xml` differs from the file in `ACTIVEMQ_HOME`. The snippets below are **sub-fragments** to nest inside existing blocks within `<broker>`, **not a full XML file**. Do not create duplicate configuration elements alongside existing blocks.
 
-### 5.1. `destinationPolicy` cho ba queue lab
+### 5.1. `destinationPolicy` for Three Lab Queues
 
 ```xml
-<!-- Đặt bên trong <broker> của Classic activemq.xml -->
+<!-- Place inside <broker> of Classic activemq.xml -->
 <destinationPolicy>
     <policyMap>
         <policyEntries>
-            <!-- Kiểm tra memory limit ở cấp destination -->
+            <!-- Test destination-level memory limit -->
             <policyEntry queue="lab.flow.memory"
                          producerFlowControl="true"
                          memoryLimit="1mb"/>
 
-            <!-- Persistent backlog sẽ chiếm KahaDB store -->
+            <!-- Persistent backlog will occupy the KahaDB store -->
             <policyEntry queue="lab.flow.store"
                          producerFlowControl="true"
                          memoryLimit="2mb"/>
 
-            <!-- Non-persistent backlog có thể spool ra temp store -->
+            <!-- Non-persistent backlog can spool to the temp store -->
             <policyEntry queue="lab.flow.temp"
                          producerFlowControl="false"
                          memoryLimit="1mb">
@@ -239,16 +239,16 @@ Mở đúng **file cấu hình runtime** của broker Classic; ở một số in
 </destinationPolicy>
 ```
 
-**Tại sao queue temp có `producerFlowControl=false`?** Đây là **thí nghiệm riêng** cho phép broker sử dụng pending file cursor để quan sát temp store khi message non-persistent vượt memory. **Không đề xuất** tắt flow control như một mặc định production: nếu cursor không page được hoặc temp store đầy, broker vẫn có thể nghẽn/thiếu tài nguyên. `fileQueueCursor` là lựa chọn cursor của **ActiveMQ Classic**, không phải cách viết Artemis.
+**Why does the temp queue have `producerFlowControl=false`?** This is a **targeted experiment** allowing the broker to use a pending file cursor to observe the temp store when non-persistent messages exceed memory. **Do not recommend** disabling flow control as a production default: if the cursor cannot page or the temp store fills up, the broker can still stall or run out of resources. `fileQueueCursor` is an **ActiveMQ Classic** cursor option, not Artemis syntax.
 
-Chỉ một vài queue lab được match, để không áp một `memoryLimit` nhỏ lên mọi queue của broker. Nếu `activemq.xml` đã có `destinationPolicy`, hãy **chèn/điều chỉnh policy entry trong khối hiện hữu**, không khai báo hai policy map cạnh nhau rồi dự đoán cơ chế ưu tiên.
+Only a few lab queues are matched so a small `memoryLimit` is not applied to every queue on the broker. If `activemq.xml` already has a `destinationPolicy`, **insert/adjust the policy entries inside the existing block** rather than declaring two side-by-side policy maps and guessing precedence.
 
-### 5.2. `systemUsage` cho bộ nhớ, KahaDB và temp store
+### 5.2. `systemUsage` for Memory, KahaDB, and Temp Store
 
-Classic thường có cấu trúc **hai lớp `<systemUsage>`**: lớp ngoài là phần tử cấu hình broker, lớp trong là bean `SystemUsage` mang các thuộc tính:
+Classic typically uses a **two-layer `<systemUsage>`** structure: the outer element is the broker config property, and the inner element is the `SystemUsage` bean carrying the attributes:
 
 ```xml
-<!-- Đặt bên trong <broker>, thay thế khối systemUsage hiện hữu -->
+<!-- Place inside <broker>, replacing the existing systemUsage block -->
 <systemUsage>
     <systemUsage sendFailIfNoSpace="false">
         <memoryUsage>
@@ -264,35 +264,35 @@ Classic thường có cấu trúc **hai lớp `<systemUsage>`**: lớp ngoài l�
 </systemUsage>
 ```
 
-**Lưu ý triển khai:**
+**Deployment Notes:**
 
-- `64 mb`/`256 mb` là giá trị **lab**, không phải sizing gợi ý cho production. Hãy giữ đủ headroom và đảm bảo KahaDB directory/temp directory còn dung lượng vật lý thực sự.
-- Để quan sát producer **chờ**, giữ `sendFailIfNoSpace="false"`; lời gọi gửi đồng bộ có thể kéo dài khi quota chạm ngưỡng.
-- Để quan sát **fail-fast**, ở **lần thử riêng**, đổi chính xác thuộc tính trên **thành `true`** và restart broker theo quy trình áp dụng config. Khi quota liên quan không còn chỗ, producer đồng bộ có thể nhận `ResourceAllocationException`. Hành vi cụ thể còn phụ thuộc điều kiện quota và phiên bản Classic.
-- Nếu broker đang dùng KahaDB mặc định, giới hạn `storeUsage` phải đủ lớn so với file journal đã tạo/được cấp phát. Một quota vài MiB có thể bị coi đầy **ngay lúc start** vì journal files có kích thước tối thiểu/khả năng preallocation.
-- Không suy rằng ACK một message sẽ làm `StorePercentUsage` giảm tức thì: KahaDB thu hồi file journal theo granularity và quan hệ tham chiếu, có thể phải đợi cleanup.
+- `64 mb`/`256 mb` are **lab** values, not recommended production sizing. Maintain adequate headroom and ensure the KahaDB/temp directories have real physical disk space.
+- To observe producer **waiting**, keep `sendFailIfNoSpace="false"`; synchronous send calls may stall when quotas reach thresholds.
+- To observe **fail-fast**, in a **separate run**, change that exact attribute **to `true`** and restart the broker per your config reload procedure. When the relevant quota has no room, a synchronous producer may receive `ResourceAllocationException`. Exact behavior depends on quota conditions and Classic version.
+- If the broker uses default KahaDB, the `storeUsage` limit must be large enough relative to already created/preallocated journal files. A quota of just a few MiB can appear full **immediately at startup** due to minimum journal file sizes/preallocation.
+- Do not assume acknowledging a single message makes `StorePercentUsage` drop immediately: KahaDB reclaims journal files based on file granularity and reference relationships, which may wait for cleanup cycles.
 
-### 5.3. Kiểm tra chéo với `-Xmx` và ổ đĩa
+### 5.3. Cross-Checking Against `-Xmx` and Disk Space
 
-Ví dụ JVM chạy với `-Xmx512m`, Classic `systemUsage.memoryUsage=64mb` và đang giữ nhiều connections, pending dispatch, indexes, threads; **64 MiB không phải tổng memory RSS của broker**, nên không thể lấy `512 - 64 = 448 MiB` làm số heap chắc chắn còn rảnh. Ngược lại đặt broker memory limit vượt heap một cách thiếu cân nhắc sẽ tăng nguy cơ GC/OOM.
+Suppose the JVM runs with `-Xmx512m`, Classic `systemUsage.memoryUsage=64mb`, and it holds many connections, pending dispatches, indexes, and threads; **64 MiB is not the broker's total RSS memory**, so you cannot subtract `512 - 64 = 448 MiB` as guaranteed free heap. Conversely, setting broker memory limits close to or above heap without care increases GC/OOM risk.
 
-Nếu `storeUsage=256mb` nhưng ổ chứa KahaDB chỉ còn 30 MiB trống, broker có thể gặp **disk-full thực tế trước khi quota logic 100%**. Cần cảnh báo song song cả **StorePercentUsage** và **filesystem free space**. Nếu KahaDB và temp store cùng nằm một filesystem, hai quota độc lập vẫn cạnh tranh một dung lượng vật lý.
+If `storeUsage=256mb` yet the volume holding KahaDB has only 30 MiB free, the broker can hit a **real disk-full failure before the logical quota reaches 100%**. Alert on both **`StorePercentUsage` and filesystem free space** in parallel. If KahaDB and temp store share the same filesystem, two independent quotas still compete for the same physical space.
 
-### 5.4. Cấu hình có hiệu lực sau khi nào?
+### 5.4. When Does Configuration Take Effect?
 
-Quy trình lab:
+Lab procedure:
 
-1. Xác nhận **đúng Classic instance** và file `activemq.xml` được launcher nạp.
-2. Sao lưu file cấu hình và chỉ chỉnh những khối tương ứng trong **broker lab**.
-3. Dừng/khởi động lại broker theo quy trình bình thường; đọc log để xác nhận XML được nạp, policy khớp và persistence/temp store hợp lệ.
-4. Kiểm tra các queue lab thực sự nhận đúng policy; nếu có policy wildcard khác, kiểm tra thứ tự/matching hiệu lực bằng JMX/console và broker logs.
-5. Chạy phép thử từng queue, không chạy đồng thời để tránh gây nhiễu quota toàn broker.
+1. Confirm the **right Classic instance** and the `activemq.xml` loaded by the launcher.
+2. Back up the config file and edit only the corresponding blocks in the **lab broker**.
+3. Stop/restart the broker normally; check logs to confirm the XML loaded, policies matched, and persistence/temp stores are valid.
+4. Verify that the lab queues actually received the right policies; if wildcard policies exist, check effective precedence/matching via JMX/console and broker logs.
+5. Run tests one queue at a time—not concurrently—to avoid cross-contamination of broker-wide quotas.
 
-Đừng coi việc sửa một file XML bất kỳ trên đĩa đồng nghĩa broker đang chạy đã dùng giá trị mới. Hạn mức toàn broker có thể được expose qua JMX, nhưng chính xác thuộc tính writable và hành vi hot-update phụ thuộc version. Bài lab dùng restart để tránh mơ hồ.
+Do not assume editing an XML file on disk means the running broker is already using the new values. Broker-wide limits may be exposed via JMX, though exact writable attributes and hot-update behavior depend on version. This lab uses restarts to avoid ambiguity.
 
-## 6. Đường gửi JMS quyết định producer nhìn thấy backpressure thế nào
+## 6. JMS Send Path Determines How Producers Observe Backpressure
 
-**Flow control nằm ở broker**, nhưng khả năng quan sát của application phụ thuộc client gửi đồng bộ hay bất đồng bộ:
+**Flow control lives on the broker**, but what the application sees depends on whether the client sends synchronously or asynchronously:
 
 ```java
 ActiveMQConnectionFactory factory =
@@ -301,34 +301,34 @@ factory.setUseAsyncSend(false);
 factory.setAlwaysSyncSend(true);  // Classic-specific extension
 ```
 
-Ví dụ dùng đường gửi đồng bộ để **lời gọi `send()` phải chờ phản hồi broker phù hợp** thay vì hoàn tất ngay trong buffer của client. Nếu producer gửi trong **transacted `Session`**, một số sự cố/bảo đảm chỉ rõ ở **`session.commit()`**; phải đo commit riêng và không suy từ thời gian `send()` trong transaction.
+The example uses the synchronous path so **`send()` calls must wait for the appropriate broker response** instead of completing immediately in a client buffer. If the producer sends inside a **transacted `Session`**, some failures/guarantees surface only at **`session.commit()`**; measure commit separately and do not infer from `send()` timing inside a transaction.
 
-**Một chi tiết dễ gây hiểu nhầm:** Khi producer dùng async send, việc `producer.send()` trả nhanh chưa chứng minh broker còn tài nguyên hay đã chấp nhận message. Ngược lại, trong sync send, khi broker áp flow control kiểu chờ, producer thread có thể bị block **trước khi ném exception**; không nên thiết kế toàn bộ HTTP request pool lệ thuộc một call như thế mà không có giới hạn thời gian và cách giảm tải.
+**An easily misunderstood detail:** When a producer uses async send, `producer.send()` returning quickly does not prove the broker still has resources or accepted the message. Conversely, with sync send, when the broker applies wait-style flow control, the producer thread can block **before throwing any exception**; never let an entire HTTP request pool depend on such a call without timeouts and load shedding.
 
-### 6.1. Ba kết quả cần được phân loại
+### 6.1. Three Outcomes to Classify
 
-| Kết quả từ producer | Ý nghĩa đúng | Phản ứng ứng dụng |
+| Producer Outcome | True Meaning | Application Response |
 |---|---|---|
-| `send()` trở về bình thường | Client hoàn tất đường gửi theo semantics đang dùng. | Chỉ tuyên bố đã gửi theo contract đó; chưa có bằng chứng consumer đã xử lý. |
-| `send()` chờ lâu | Có thể broker flow control, nhưng cũng có thể network, store flush hoặc transaction contention. | Đo stage, xem broker resource metrics, áp deadline upstream có kiểm soát. |
-| `ResourceAllocationException` / `JMSException` | Broker/client báo không thể hoàn tất gửi theo điều kiện hiện tại. | Ghi nhận nguyên nhân, áp retry/backoff có giới hạn, dùng idempotency key; không tự xem message chắc chắn chưa được broker chấp nhận nếu lỗi xảy ra ở boundary không rõ. |
+| `send()` returns normally | Client completed the send path per active semantics. | Claim sent only per that contract; there is no proof a consumer processed it. |
+| `send()` waits a long time | Could be broker flow control, or network, store flush, or transaction contention. | Measure stages, inspect broker resource metrics, enforce controlled upstream deadlines. |
+| `ResourceAllocationException` / `JMSException` | Broker/client reports inability to complete send under current conditions. | Record cause, apply bounded retry/backoff, use an idempotency key; do not assume the broker never accepted the message if the error occurred at an ambiguous boundary. |
 
-**Không retry vô hạn tức thì:** nếu hàng nghìn producers cùng nhận fail-fast rồi retry trong mili-giây, bạn vừa tạo **retry storm** lên broker đang đầy. Tốt hơn là circuit breaker/bulkhead và exponential backoff có jitter, giới hạn số tác vụ đang chờ.
+**Do not retry immediately without limits:** if thousands of producers receive fail-fast errors and retry within milliseconds, you have just created a **retry storm** against an already full broker. Use circuit breakers/bulkheads and exponential backoff with jitter, capping pending work.
 
-## 7. Lab Java/JMS: quan sát sender chờ, sender lỗi và consumer giải phóng backlog
+## 7. Java/JMS Lab: Observing Blocked Senders, Failing Senders, and Consumer Drain
 
-Ví dụ sử dụng **ActiveMQ Classic 5.x** với OpenWire `tcp://127.0.0.1:61616`, Java 11 và dependency `activemq-client` chứa API `javax.jms`. Chương trình có hai lệnh:
+The example uses **ActiveMQ Classic 5.x** over OpenWire `tcp://127.0.0.1:61616`, Java 11, and the `activemq-client` dependency containing `javax.jms`. The program supports two commands:
 
 ```text
 send  <memory|store|temp> <messageCount> <payloadKiB>
 drain <memory|store|temp> <maxMessages>
 ```
 
-- `send memory` và `send store` gửi **PERSISTENT** để quan sát destination memory và KahaDB store.
-- `send temp` gửi **NON_PERSISTENT** tới queue đã cấu hình `fileQueueCursor`.
-- `drain` nhận/ack từ đúng queue, giúp quan sát resource giảm và producer đang chờ có cơ hội tiếp tục.
+- `send memory` and `send store` send **PERSISTENT** messages to observe destination memory and KahaDB store.
+- `send temp` sends **NON_PERSISTENT** messages to the queue configured with `fileQueueCursor`.
+- `drain` receives/ACKs from the same queue, letting you watch resources drop and blocked producers resume.
 
-Chương trình giới hạn số message và kích thước payload để tránh vô tình tạo tải vô hạn. **Không dùng code này trên broker dùng chung**: ngay cả một script test có bound vẫn có thể đẩy một queue đến quota.
+The program bounds message count and payload size to avoid accidentally generating unbounded load. **Do not run this code against a shared broker**: even a bounded test script can push a queue to quota.
 
 ### 7.1. `pom.xml`
 
@@ -372,11 +372,11 @@ Chương trình giới hạn số message và kích thước payload để trán
 </project>
 ```
 
-`5.18.4` là **phiên bản minh họa cho API**, không phải khẳng định đây là bản Classic mới nhất hoặc được khuyến nghị cho production. Khi nâng cấp hãy kiểm tra JDK, client/broker compatibility và security patches. Ví dụ **không** dành cho client Artemis `jakarta.jms`.
+`5.18.4` is an **illustrative version for the API**, not a claim that it is the newest or production-recommended Classic release. When upgrading, check JDK, client/broker compatibility, and security patches. This example is **not** for the Artemis `jakarta.jms` client.
 
 ### 7.2. `FlowControlProbe.java`
 
-Tạo `src/main/java/lab/FlowControlProbe.java`:
+Create `src/main/java/lab/FlowControlProbe.java`:
 
 ```java
 package lab;
@@ -420,7 +420,7 @@ public final class FlowControlProbe {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
 
-        // ActiveMQ Classic-specific: đo phản hồi broker thay vì async enqueue.
+        // ActiveMQ Classic-specific: measure broker feedback rather than async enqueue.
         factory.setUseAsyncSend(false);
         factory.setAlwaysSyncSend(true);
 
@@ -433,20 +433,20 @@ public final class FlowControlProbe {
             if ("send".equals(mode)) {
                 if (args.length != 4) {
                     throw new IllegalArgumentException(
-                        "send cần <alias> <count> <KiB>");
+                        "send requires <alias> <count> <KiB>");
                 }
                 int count = Integer.parseInt(args[2]);
                 int kib = Integer.parseInt(args[3]);
                 if (count < 1 || count > 30000 ||
                         kib < 1 || kib > 64) {
                     throw new IllegalArgumentException(
-                        "Giới hạn lab: count=1..30000, KiB=1..64");
+                        "Lab bounds: count=1..30000, KiB=1..64");
                 }
                 send(connection, queueName, alias, count, kib);
             } else if ("drain".equals(mode)) {
                 if (args.length != 3) {
                     throw new IllegalArgumentException(
-                        "drain cần <alias> <maxMessages>");
+                        "drain requires <alias> <maxMessages>");
                 }
                 int max = Integer.parseInt(args[2]);
                 if (max < 1 || max > 30000) {
@@ -455,12 +455,12 @@ public final class FlowControlProbe {
                 }
                 drain(connection, queueName, max);
             } else {
-                throw new IllegalArgumentException("Mode không hợp lệ");
+                throw new IllegalArgumentException("Invalid mode");
             }
         } catch (ResourceAllocationException exhausted) {
             System.err.println(
                 "BROKER_RESOURCE_LIMIT: " + exhausted.getMessage());
-            // Application thật cần retry/backoff có giới hạn.
+            // Real applications need bounded retry/backoff.
             throw exhausted;
         } catch (JMSException otherJmsError) {
             System.err.println(
@@ -477,7 +477,7 @@ public final class FlowControlProbe {
                 !"store".equals(alias) &&
                 !"temp".equals(alias)) {
             throw new IllegalArgumentException(
-                "Chỉ chấp nhận memory, store hoặc temp");
+                "Only memory, store, or temp are accepted");
         }
         return PREFIX + alias;
     }
@@ -505,7 +505,7 @@ public final class FlowControlProbe {
                     message.setIntProperty("seq", seq);
 
                     long start = System.nanoTime();
-                    // TTL=0: không đặt hạn sử dụng qua producer.
+                    // TTL=0: do not set expiration via producer.
                     producer.send(message, deliveryMode, 4, 0L);
                     long elapsed = System.nanoTime() - start;
                     durations[completed++] = elapsed;
@@ -564,8 +564,8 @@ public final class FlowControlProbe {
                     if (message == null) {
                         break;
                     }
-                    // Trong lab: coi nhận thành công là "xử lý".
-                    // Production: ACK sau khi nghiệp vụ thật sự hoàn tất.
+                    // In lab: treat successful receipt as "processed".
+                    // Production: ACK after business work actually succeeds.
                     message.acknowledge();
                     received++;
                     if (received == 1 || received % 100 == 0) {
@@ -585,299 +585,299 @@ public final class FlowControlProbe {
 }
 ```
 
-### 7.3. Ranh giới của chương trình
+### 7.3. Boundaries of the Program
 
-**Chỉ để stress broker lab, không để gửi job thật.** Lệnh `drain` acknowledge và loại message như dữ liệu thử nghiệm, không thực hiện business processing; vì vậy **không dùng nó để “dọn” một queue production**. Cả producer lẫn consumer chỉ thao tác các queue tên `lab.flow.*` đã được whitelist.
+**For stressing a lab broker only, never for sending real jobs.** The `drain` command acknowledges and discards messages as test data without performing business processing; therefore **never use it to "clean up" a production queue**. Both producer and consumer operate strictly on whitelisted `lab.flow.*` queues.
 
-**Nếu `send()` bị chặn do flow control**, thread có thể **chưa đi tới `finally`**, nên không xuất hiện summary latency ngay. Đây là tín hiệu quan sát hợp lệ; đừng hiểu thiếu dòng summary là thành công. Hãy nhìn `SEND_OK` cuối cùng, thread state và broker metrics. Nếu bật fail-fast, chương trình có thể in `BROKER_RESOURCE_LIMIT` và summary cho **các lần send đã hoàn tất**, không phải toàn bộ số lần được yêu cầu.
+**If `send()` blocks due to flow control**, the thread may **not reach `finally` yet**, so no latency summary appears immediately. This is a valid observational signal; do not mistake a missing summary line for success. Look at the last `SEND_OK`, thread state, and broker metrics. If fail-fast is enabled, the program may print `BROKER_RESOURCE_LIMIT` and a summary for **the sends that completed**, not all requested sends.
 
-**Dùng một message body lặp lại** để đo tải gần ổn định; số byte lưu vào KahaDB/temp không nhất thiết bằng `count × payloadKiB` do header, encoding, page/cursor, file allocation và journal metadata. Đặc biệt, `send temp` có thể bị ảnh hưởng bởi file cursor policy; nếu queue không spool vì consumer vẫn đang chạy, `TempPercentUsage` có thể không tăng như mong muốn.
+**It uses a repeated message body** to measure steady load; bytes stored in KahaDB/temp do not necessarily equal `count × payloadKiB` due to headers, encoding, page/cursor overhead, file allocation, and journal metadata. In particular, `send temp` can be affected by file cursor policy; if the queue does not spool because a consumer is running, `TempPercentUsage` may not increase as expected.
 
-**Không đo `SESSION_TRANSACTED` trong code này.** Với transacted sender, cần đo cả `session.commit()` và điểm kết quả unknown khi broker lỗi. Bài lab cố tình dùng non-transacted synchronous send để dễ nhìn thời gian producer chịu backpressure.
+**`SESSION_TRANSACTED` is not measured in this code.** For transacted senders, you must measure `session.commit()` and ambiguous outcomes on broker errors. The lab intentionally uses non-transacted synchronous sends so it is easy to see how long the producer experiences backpressure.
 
-## 8. Chạy ba phép thử độc lập: memory, KahaDB store và temp
+## 8. Running Three Independent Tests: Memory, KahaDB Store, and Temp
 
-**Điều kiện:** Broker Classic **lab riêng**, có KahaDB/persistence hoạt động, đã nạp cấu hình ở mục 5, các queue `lab.flow.*` không có backlog từ lần thử trước và không có consumer ngoài lab. Nếu broker có authentication, đặt `ACTIVEMQ_USER` và `ACTIVEMQ_PASSWORD`; nếu endpoint khác mặc định, đặt `ACTIVEMQ_BROKER_URL`.
+**Prerequisites:** An **isolated lab Classic broker** with active KahaDB/persistence, loaded with the configuration from Section 5, empty `lab.flow.*` queues with no prior backlog, and no external consumers. If the broker requires authentication, set `ACTIVEMQ_USER` and `ACTIVEMQ_PASSWORD`; if the endpoint differs from default, set `ACTIVEMQ_BROKER_URL`.
 
-Trong các lệnh sau, dấu nháy kép quanh `-D` dùng được trên PowerShell và Bash. Khi một sender bị chặn ở quota, hãy chạy `drain` trong **terminal khác**; không dừng cưỡng bức broker hoặc xóa store để “giải phóng chỗ”.
+In the commands below, double quotes around `-D` work in both PowerShell and Bash. When a sender blocks on a quota, run `drain` in **another terminal**; do not forcefully stop the broker or delete store files to "free space."
 
-### 8.1. Baseline: sender và consumer cùng hoạt động
+### 8.1. Baseline: Sender and Consumer Operating Together
 
-**Terminal A** gửi tải nhỏ để xác minh routing, credential và đường gửi:
+**Terminal A** sends a small load to verify routing, credentials, and the send path:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.FlowControlProbe" "-Dexec.args=send memory 100 4"
 ```
 
-**Terminal B** drain dữ liệu thử nghiệm:
+**Terminal B** drains the test data:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.FlowControlProbe" "-Dexec.args=drain memory 100"
 ```
 
-Khi không có quota đầy, `send()` thường hoàn tất với độ trễ thấp hơn stress test; số liệu thực tế phụ thuộc thiết bị, network và KahaDB flush. Nếu baseline đã lỗi, hãy kiểm tra broker readiness, quyền gửi/consume, endpoint và config trước khi điều tra producer flow control.
+When no quota is full, `send()` generally finishes with lower latency than in the stress tests; actual numbers depend on hardware, network, and KahaDB flushes. If the baseline fails, verify broker readiness, send/consume permissions, endpoint, and config before investigating producer flow control.
 
-### 8.2. Destination memory pressure
+### 8.2. Destination Memory Pressure
 
-Đảm bảo source queue `lab.flow.memory` đang rỗng, không có consumer. Dùng:
+Ensure `lab.flow.memory` is empty and has no consumer. Run:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.FlowControlProbe" "-Dexec.args=send memory 10000 16"
 ```
 
-Mỗi message chứa khoảng 16 KiB body text; tổng **payload yêu cầu gửi** là khoảng 160.000 KiB, **không phải dự báo dung lượng KahaDB thực tế**. Queue có `memoryLimit="1mb"` và `producerFlowControl="true"`.
+Each message holds ~16 KiB of body text; total **requested payload** is about 160,000 KiB, **not a forecast of actual KahaDB size**. The queue has `memoryLimit="1mb"` and `producerFlowControl="true"`.
 
-**Cần quan sát:** destination `MemoryPercentUsage`, broker-wide `MemoryPercentUsage`, `StorePercentUsage` và độ trễ những `SEND_OK` liên tiếp. Tùy cursor/paging, broker có thể:
+**What to observe:** destination `MemoryPercentUsage`, broker-wide `MemoryPercentUsage`, `StorePercentUsage`, and latency of consecutive `SEND_OK` entries. Depending on cursor/paging, the broker may:
 
-- Chặn một số `send()` khi memory ở destination không còn chỗ;
-- Page persistent backlog xuống KahaDB, để producer tiếp tục cho đến khi **store** hoặc một giới hạn khác thành bottleneck;
-- Đạt ngưỡng vào những thời điểm không trùng chính xác số byte payload do overhead và dispatch state.
+- Block some `send()` calls when destination memory has no room;
+- Page the persistent backlog to KahaDB, allowing the producer to continue until **store** or another limit becomes the bottleneck;
+- Reach thresholds at points that do not align exactly with payload bytes due to overhead and dispatch state.
 
-**Không mặc định** gửi 1 MiB payload là `send()` tiếp theo chắc chắn bị chặn; một giới hạn **memory** không phải tổng sức chứa của queue persistent. Nếu sender bị chặn, terminal khác có thể chạy:
+**Do not assume** sending 1 MiB of payload means the next `send()` will definitely block; a **memory** limit is not the total capacity of a persistent queue. If the sender blocks, another terminal can run:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.FlowControlProbe" "-Dexec.args=drain memory 5000"
 ```
 
-Đợi broker cập nhật pending/cursor usage, quan sát sender có thể tiến triển tiếp hay không. Nếu không, xem **quota nào còn đầy**; có thể tài nguyên chưa được thu hồi hoặc blocker là store chứ không chỉ memory.
+Wait for the broker to update pending/cursor usage and see whether the sender makes progress again. If not, check **which quota is still full**; resources may not have been reclaimed yet or the blocker may be store rather than memory.
 
-### 8.3. Persistent store pressure: `storeUsage`
+### 8.3. Persistent Store Pressure: `storeUsage`
 
-Dùng queue `lab.flow.store` tách biệt, không có consumer:
+Use the separate `lab.flow.store` queue with no consumers:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.FlowControlProbe" "-Dexec.args=send store 20000 16"
 ```
 
-Khối lượng payload dự kiến khoảng 312,5 MiB, lớn hơn `storeUsage=256 mb` trong cấu hình lab. Nếu persistence adapter đang dùng KahaDB và không có policy loại bỏ/purge, **broker có thể chạm store quota trước khi gửi hết**. Thời điểm cụ thể phụ thuộc journal files, overhead, free space và trạng thái store đã có.
+Expected payload volume is about 312.5 MiB, exceeding `storeUsage=256 mb` in the lab configuration. If the persistence adapter is KahaDB and no eviction/purge policy applies, **the broker can hit the store quota before finishing all sends**. Exact timing depends on journal files, overhead, free space, and existing store state.
 
-Theo dõi **broker StorePercentUsage**. Khi chạm giới hạn, producer đồng bộ có thể bị chặn hoặc nhận lỗi tùy `sendFailIfNoSpace`. Memory% lúc đó **không nhất thiết cao**, vì queue có thể để pending persistent messages trên KahaDB.
+Watch **broker `StorePercentUsage`**. Once at the limit, synchronous producers may block or receive errors depending on `sendFailIfNoSpace`. Memory% at that time **need not be high**, because the queue can keep pending persistent messages in KahaDB.
 
-Để giúp giải phóng:
+To help free space:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.FlowControlProbe" "-Dexec.args=drain store 12000"
 ```
 
-Nếu sender vẫn chờ dù consumer đã ack hàng nghìn message, đừng vội tăng quota. **KahaDB reclaim journal files theo granularity và chu kỳ cleanup**, nên file size/StorePercentUsage không giảm ngay sau mỗi ack. Kiểm tra journal cleanup, log của broker, consumer backlog và giới hạn thiết bị; không xóa journal files thủ công khi broker còn chạy.
+If the sender stays blocked even after consumers ACK thousands of messages, do not rush to raise the quota. **KahaDB reclaims journal files based on file granularity and cleanup cycles**, so file size/`StorePercentUsage` does not drop immediately after each ACK. Check journal cleanup, broker logs, consumer backlog, and device limits; never delete journal files manually while the broker is running.
 
-### 8.4. Temporary store pressure: `tempUsage`
+### 8.4. Temporary Store Pressure: `tempUsage`
 
-Đảm bảo `lab.flow.temp` đang rỗng, không có consumer. Queue này đã được cấu hình `fileQueueCursor` và `producerFlowControl=false` để quan sát hành vi spool khi memory không đủ:
+Ensure `lab.flow.temp` is empty with no consumers. This queue is configured with `fileQueueCursor` and `producerFlowControl=false` to observe spooling when memory is insufficient:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.FlowControlProbe" "-Dexec.args=send temp 10000 16"
 ```
 
-Message trong mode này được gửi `NON_PERSISTENT`. Khi broker bắt đầu dùng file cursor/temporary store cho pending backlog, `TempPercentUsage` có thể tăng đến giới hạn `64 mb` và gây điều tiết ở tầng temp. Đường spool thực tế phụ thuộc cấu hình cursor và broker version; **không được giả định mọi NON_PERSISTENT send đều ngay lập tức ghi temp**.
+Messages in this mode are sent `NON_PERSISTENT`. As the broker starts using the file cursor/temporary store for the pending backlog, `TempPercentUsage` can climb to the `64 mb` limit and trigger throttling at the temp layer. The actual spooling path depends on cursor configuration and broker version; **do not assume every `NON_PERSISTENT` send writes immediately to temp**.
 
-Nếu thấy `TempPercentUsage` không tăng, kiểm tra các điều kiện sau trước khi kết luận `tempUsage` vô tác dụng:
+If `TempPercentUsage` does not increase, check these conditions before concluding `tempUsage` has no effect:
 
-1. `fileQueueCursor` có thực sự được nạp cho `lab.flow.temp` không?
-2. Message đang được giữ trong memory hay dispatch tới consumer khác?
-3. `TempPercentUsage` đang được đọc từ đúng broker và đúng tài nguyên chưa?
-4. Tải đã đủ vượt memory budget/cursor threshold chưa?
+1. Was `fileQueueCursor` actually loaded for `lab.flow.temp`?
+2. Are messages still held in memory or dispatched to another consumer?
+3. Is `TempPercentUsage` being read from the right broker and resource?
+4. Was the load large enough to exceed the memory budget/cursor threshold?
 
-Để drain:
+To drain:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.FlowControlProbe" "-Dexec.args=drain temp 10000"
 ```
 
-Nếu message non-persistent đã bị mất do broker restart, **không** xem đó là hành vi flow control: `NON_PERSISTENT` không có cùng bảo đảm phục hồi như persistent message. Muốn kiểm tra temp pressure, giữ broker đang chạy và tránh restart giữa hai bước.
+If non-persistent messages are lost on a broker restart, **do not** treat that as flow control behavior: `NON_PERSISTENT` lacks the recovery guarantees of persistent messages. To test temp pressure, keep the broker running and avoid restarts between steps.
 
-### 8.5. Đổi từ block sang fail-fast một cách có kiểm soát
+### 8.5. Controlled Switch from Blocking to Fail-Fast
 
-Thực hiện **trong một lần thử mới**, sau khi đã ghi nhận và dọn backlog cũ:
+Perform **in a new test run**, after recording and clearing the old backlog:
 
-1. Trong **systemUsage nội bộ** (mục 5.2), đổi `sendFailIfNoSpace="false"` thành `sendFailIfNoSpace="true"`.
-2. Restart broker lab và xác nhận giá trị hiệu lực.
-3. Dùng một trong những tải đủ lớn để chạm **quota global**; quan sát phản hồi từ `send()`.
-4. Khi đủ điều kiện, `ResourceAllocationException` có thể xuất hiện, producer in `BROKER_RESOURCE_LIMIT` rồi kết thúc thay vì chờ không giới hạn.
-5. So sánh `StorePercentUsage`/`TempPercentUsage`, send failure count và độ trễ với mode block.
+1. In the **inner `systemUsage`** (Section 5.2), change `sendFailIfNoSpace="false"` to `sendFailIfNoSpace="true"`.
+2. Restart the lab broker and verify the effective value.
+3. Run a load large enough to hit a **global quota**; observe responses from `send()`.
+4. When conditions apply, `ResourceAllocationException` may occur, causing the producer to print `BROKER_RESOURCE_LIMIT` and exit instead of waiting indefinitely.
+5. Compare `StorePercentUsage`/`TempPercentUsage`, send failure counts, and latency against block mode.
 
-**Chú ý:** `sendFailIfNoSpace` không có nghĩa mọi lần queue riêng chạm `memoryLimit` đều nhất định ném `ResourceAllocationException`. Thuộc tính này thuộc **SystemUsage** và chỉ có tác dụng khi broker gặp điều kiện thiếu tài nguyên liên quan theo cơ chế hỗ trợ của phiên bản. Cần xem log, metric và nguyên nhân cụ thể.
+**Note:** `sendFailIfNoSpace` does not mean every time an individual queue hits `memoryLimit`, `ResourceAllocationException` is guaranteed to be thrown. This attribute belongs to **`SystemUsage`** and applies when the broker hits relevant resource exhaustion per version-supported mechanics. Check logs, metrics, and specific causes.
 
-### 8.6. Bảng kết quả mong đợi
+### 8.6. Expected Results Table
 
-| Test | Broker setting nổi bật | Chỉ số cần tăng | Producer có thể thấy |
+| Test | Prominent Broker Setting | Metric That Should Rise | What Producer May See |
 |---|---|---|---|
-| Baseline | Không quota nào chạm | Enqueue/Dequeue | `send()` hoàn tất, consumer ACK. |
-| Memory | `memoryLimit=1mb`, `producerFlowControl=true` | Destination MemoryPercentUsage hoặc store do paging. | Latency tăng/chờ **hoặc** tiếp tục nhờ paging. |
-| Store | `storeUsage=256mb`, persistent backlog | Broker StorePercentUsage | Chặn hoặc lỗi khi store quota đầy. |
-| Temp | `tempUsage=64mb`, file cursor, NON_PERSISTENT | Broker TempPercentUsage | Chặn/lỗi khi temp store cần thêm chỗ. |
-| Fail-fast | `sendFailIfNoSpace=true` | Một quota SystemUsage đạt giới hạn | `ResourceAllocationException` trong đường gửi đồng bộ khi điều kiện áp dụng. |
+| Baseline | No quota reached | Enqueue/Dequeue | `send()` completes, consumer ACKs. |
+| Memory | `memoryLimit=1mb`, `producerFlowControl=true` | Destination `MemoryPercentUsage` or store via paging. | Latency rises/waits **or** continues via paging. |
+| Store | `storeUsage=256mb`, persistent backlog | Broker `StorePercentUsage` | Blocks or errors when store quota fills. |
+| Temp | `tempUsage=64mb`, file cursor, `NON_PERSISTENT` | Broker `TempPercentUsage` | Blocks or errors when temp store needs more room. |
+| Fail-fast | `sendFailIfNoSpace=true` | A `SystemUsage` quota reaches its limit | `ResourceAllocationException` on sync send path when conditions apply. |
 
-Không có số throughput/latency **bịa sẵn** trong bảng vì việc đó phụ thuộc phần cứng và cấu hình. Nếu một test không chạm quota như dự kiến, **không tiếp tục tăng tải vô hạn**; kiểm tra policy, cursor, broker version và disk headroom trước.
+No **fabricated** throughput/latency numbers appear in the table because they depend on hardware and configuration. If a test does not hit quota as expected, **do not keep increasing load indefinitely**; check policies, cursors, broker version, and disk headroom first.
 
-## 9. JMX và log: xác định thứ gì đang chặn producer
+## 9. JMX and Logs: Identifying What Is Blocking Producers
 
-ActiveMQ Classic có các MBean về broker/system usage và destination. Các tên attribute hiển thị có thể khác theo bản Classic hoặc công cụ JMX, nhưng những nhóm chỉ số sau đặc biệt hữu ích:
+ActiveMQ Classic exposes MBeans for broker/system usage and destinations. Displayed attribute names can vary by Classic version or JMX tool, though the following metric groups are especially useful:
 
-| Tầng | Nhóm metric | Cách đọc |
+| Tier | Metric Group | How to Read |
 |---|---|---|
-| **Broker/system usage** | `MemoryPercentUsage`, `StorePercentUsage`, `TempPercentUsage` và limit tương ứng nếu được expose. | Chỉ ra áp lực trên quota toàn broker; phải đối chiếu memory/store/temp riêng. |
-| **Destination queue** | `MemoryPercentUsage`, `QueueSize`, `EnqueueCount`, `DequeueCount`. | Queue có backlog, dispatch/ACK có tiến triển hay không; destination memory có đầy không. |
-| **Consumer/in-flight** | `ConsumerCount`, `InFlightCount`, `DispatchCount` nếu có. | Message có thể đã dispatch nhưng chưa ack, dù pending queue count thay đổi. |
-| **Broker resource/flow** | Producer blocked warnings, usage limit warnings, send failure/timeout trong log. | Xác nhận dấu hiệu backpressure và loại quota bị chạm. |
-| **OS/JVM** | Disk free, I/O latency, heap/GC, process threads, socket backlog. | Tách quota logic khỏi disk-full, GC pause, network hoặc hệ thống phụ thuộc nghẽn. |
+| **Broker/system usage** | `MemoryPercentUsage`, `StorePercentUsage`, `TempPercentUsage`, and corresponding limits if exposed. | Indicates pressure on broker-wide quotas; compare memory/store/temp individually. |
+| **Destination queue** | `MemoryPercentUsage`, `QueueSize`, `EnqueueCount`, `DequeueCount`. | Shows whether the queue has a backlog, whether dispatch/ACK is progressing, and whether destination memory is full. |
+| **Consumer/in-flight** | `ConsumerCount`, `InFlightCount`, `DispatchCount` if available. | Messages may be dispatched yet unacknowledged even as pending queue counts change. |
+| **Broker resource/flow** | Producer blocked warnings, usage limit warnings, send failures/timeouts in logs. | Confirms backpressure signals and which quota was hit. |
+| **OS/JVM** | Disk free, I/O latency, heap/GC, process threads, socket backlog. | Separates logical quotas from disk-full, GC pauses, network, or downstream stalls. |
 
-Trong một số bản Classic có **advisory** liên quan producer bị block hoặc destination full; chúng có thể giúp quan sát, nhưng **không dựa duy nhất vào advisory** để ra quyết định nghiệp vụ. JMX/log và trạng thái client đang gọi `send()` là bằng chứng bổ trợ.
+Some Classic versions emit **advisories** for blocked producers or full destinations; they can aid observability, yet **do not rely solely on advisories** for business decisions. JMX/logs and client `send()` state provide corroborating evidence.
 
-### 9.1. Mẫu timeline cần thu thập
+### 9.1. Sample Timeline to Collect
 
 ```text
-T0  Producer SEND_OK seq=1200, p95 còn thấp
-T1  Destination MemoryPercentUsage tiến sát 100%
-T2  Queue backlog tăng, cursor bắt đầu page (nếu hỗ trợ)
-T3  Broker StorePercentUsage tăng; send latency p99 tăng mạnh
-T4  Producer không có SEND_OK mới (send() đang chờ)
-T5  Consumer chạy drain, dequeue/ACK tăng
-T6  Broker giải phóng resource hoặc cleanup hoàn tất
-T7  Producer có SEND_OK mới / send() trở về
+T0  Producer SEND_OK seq=1200, p95 still low
+T1  Destination MemoryPercentUsage approaches 100%
+T2  Queue backlog grows, cursor begins paging (if supported)
+T3  Broker StorePercentUsage rises; send latency p99 spikes
+T4  Producer emits no new SEND_OK (send() is waiting)
+T5  Consumer runs drain, dequeue/ACK increases
+T6  Broker frees resources or cleanup completes
+T7  Producer emits new SEND_OK / send() returns
 ```
 
-Đây là **một chuỗi khả dĩ**, không phải trace bắt buộc của mọi queue. Một broker có thể chạm store quota trước memory; ở queue non-persistent, áp lực có thể đi vào temp. Mục tiêu của logging là liên kết **từng lần sender chờ** với **resource pressure thực tế**.
+This is **one possible sequence**, not a mandatory trace for every queue. A broker may hit store quota before memory; on non-persistent queues, pressure can go to temp. The goal of logging is to correlate **each sender stall** with **actual resource pressure**.
 
-### 9.2. Ba câu hỏi khi gặp `send()` rất chậm
+### 9.2. Three Questions When `send()` Is Very Slow
 
-1. **Client có gửi đồng bộ hay async?** Nếu sync, thời gian chờ có thể bao gồm flow control, network, persistent store sync và transaction. Nếu async, lời gọi nhanh không chứng minh broker đã tiếp nhận.
-2. **Quota nào đang đầy?** So destination memory với broker-wide memory, store và temp. Đừng chỉ xem queue depth.
-3. **Có đường giải phóng resource không?** Consumer ACK, journal cleanup, temp cursor removal hoặc quản trị hạn mức có tiến triển không? Nếu không, backpressure có thể kéo dài vô thời hạn.
+1. **Is the client sending synchronously or asynchronously?** If sync, wait time can include flow control, network, persistent store sync, and transactions. If async, a fast call does not prove the broker accepted the message.
+2. **Which quota is full?** Compare destination memory with broker-wide memory, store, and temp. Do not look only at queue depth.
+3. **Is there a path to free resources?** Are consumer ACKs, journal cleanup, temp cursor removal, or limit adjustments making progress? If not, backpressure can last indefinitely.
 
-Một producer bị chặn trên `send()` không nhất thiết có Java exception ngay lập tức. Thread dump có thể cho thấy thread chờ response/producer flow control hoặc IO; kết hợp với broker metrics để phân biệt nghẽn quota với lỗi mạng.
+A producer blocked on `send()` will not necessarily throw a Java exception right away. A thread dump can reveal threads waiting on response/producer flow control or I/O; combine with broker metrics to distinguish quota throttling from network errors.
 
-## 10. Thiết kế upstream chịu được backpressure
+## 10. Designing Upstream Services to Withstand Backpressure
 
-Producer flow control giúp broker **không phải nhận vô hạn**, nhưng **không tự làm cho ứng dụng upstream an toàn**. Nếu 200 HTTP request threads cùng gọi synchronous `send()` và tất cả bị chặn vì `storeUsage` đầy, web server có thể cạn worker threads trong khi consumer cần tài nguyên từ cùng hệ thống để giải phóng backlog. Vì thế điểm nhận backpressure phải được thiết kế, không chỉ bật trong XML.
+Producer flow control prevents the broker from **accepting infinitely**, yet it **does not automatically make the upstream application safe**. If 200 HTTP request threads call synchronous `send()` and all block because `storeUsage` is full, the web server can exhaust its worker threads while consumers sharing the same system need resources to drain the backlog. Hence backpressure entry points must be engineered, not just switched on in XML.
 
-### 10.1. Tách đường nhận request khỏi đường gửi có giới hạn
+### 10.1. Separating Request Intake from Bounded Sending
 
 ```mermaid
 flowchart LR
     HTTP["HTTP / API request"] --> AD["Admission control<br/>rate limit + bounded queue"]
-    AD -->|"Được nhận"| POOL["Bounded producer pool"]
-    AD -->|"Đã quá tải"| REJ["429/503 hoặc thông điệp retry"]
+    AD -->|"Admitted"| POOL["Bounded producer pool"]
+    AD -->|"Overloaded"| REJ["429/503 or retry response"]
     POOL --> JMS["JMS synchronous send/commit"]
-    JMS -->|"Thành công theo hợp đồng"| OK["Trả trạng thái accepted"]
-    JMS -->|"Quota đầy / lỗi"| BACK["Retry có backoff,<br/>giới hạn số lần"]
-    BACK -->|"Hết ngân sách retry"| REJ
+    JMS -->|"Success per contract"| OK["Return accepted status"]
+    JMS -->|"Quota full / error"| BACK["Retry with backoff,<br/>capped attempts"]
+    BACK -->|"Retry budget exhausted"| REJ
     JMS --> BR["ActiveMQ Classic"]
-    BR --> CON["Consumers xử lý + ACK"]
+    BR --> CON["Consumers process + ACK"]
 ```
 
-**Ba ranh giới cần tường minh:**
+**Three boundaries to make explicit:**
 
-1. **Admission limit:** Số yêu cầu mà upstream được phép giữ in-flight và chờ broker; không biến thread pool thành một “queue thứ hai” không giới hạn.
-2. **Delivery contract:** API trả `202 Accepted` khi nào? Khi ghi vào hàng chờ nội bộ, khi JMS `send/commit` trả thành công, hay khi nghiệp vụ consumer hoàn tất? Không trộn ba thời điểm.
-3. **Retry contract:** Lỗi resource có thể retry, nhưng phải có backoff/jitter và một **business idempotency key**. Khi mất kết nối ở ranh giới gửi, kết quả có thể chưa xác định; producer gửi lại có thể tạo message mới mang cùng yêu cầu nghiệp vụ.
+1. **Admission limit:** how many requests upstream may keep in-flight and waiting on the broker; never let a thread pool turn into an unbounded "second queue."
+2. **Delivery contract:** when does the API return `202 Accepted`? When written to an internal queue, when JMS `send/commit` succeeds, or when consumer business processing completes? Do not conflate these three moments.
+3. **Retry contract:** resource errors can be retried, but require backoff/jitter and a **business idempotency key**. When a connection drops at the send boundary, the outcome can be unknown; retrying can produce a new message carrying the same business request.
 
-Không mặc định mọi `ResourceAllocationException` có thể được “sửa” bằng retry ngay lập tức. Nếu queue đầy do consumer outage kéo dài, retry storm chỉ tăng CPU/network và đẩy thời gian hồi phục xa hơn.
+Do not assume every `ResourceAllocationException` can be "fixed" by an immediate retry. If the queue is full due to an extended consumer outage, a retry storm only increases CPU/network load and delays recovery.
 
-### 10.2. Tránh vòng chờ tài nguyên
+### 10.2. Avoiding Resource Wait Deadlocks
 
-Một lỗi thiết kế dễ gây deadlock ở tầng ứng dụng:
+An application-level design bug that easily causes deadlocks:
 
 ```text
-Thread A: producer.send() bị chặn vì queue đầy.
-Thread A: sau send() mới chạy consumer.receive() để dọn queue.
-Nhưng Thread A không bao giờ tới receive() khi send() còn đang chờ.
+Thread A: producer.send() blocks because the queue is full.
+Thread A: runs consumer.receive() after send() to clear the queue.
+Yet Thread A never reaches receive() while send() is still waiting.
 ```
 
-Luôn có **consumer độc lập** có thể tiếp tục tiến triển khi producer bị chặn. Nếu producer và consumer cùng process, để chúng trên thread/session độc lập và bảo đảm consumer không phải đợi mutex, transaction, DB pool hoặc tài nguyên mà blocked producer đang giữ.
+Always have **independent consumers** able to progress while producers are blocked. If producer and consumer share the same process, keep them on separate threads/sessions and ensure consumers never wait on mutexes, transactions, DB pools, or resources held by blocked producers.
 
-### 10.3. Deadline, cancellation và lỗi chưa xác định
+### 10.3. Deadlines, Cancellation, and Unknown Errors
 
-Ứng dụng thật cần deadline hợp lý cho đường gửi, nhưng deadline ở tầng HTTP **không có nghĩa broker tự hủy send đang chờ**. Một thread bị request timeout ở gateway có thể vẫn đang chờ JMS provider phản hồi. Trước khi dựa vào send timeout/reconnect, cần xác minh **API timeout cụ thể của Classic client version**, cơ chế đóng connection và trạng thái transaction.
+Real applications need sensible deadlines on the send path, but an HTTP-layer deadline **does not mean the broker automatically cancels an in-flight send**. A thread whose gateway request timed out may still be waiting for the JMS provider to respond. Before relying on send timeouts/reconnects, verify the **exact timeout API of your Classic client version**, connection close mechanics, and transaction state.
 
-Phân biệt:
+Distinguish clearly:
 
-- **Broker chủ động từ chối vì đầy:** có cơ sở để phân loại lỗi tài nguyên, retry khi đã có chỗ.
-- **Client hết thời gian chờ hoặc transport đứt:** message có thể đã được broker chấp nhận; cần phân loại **outcome unknown** nếu chưa có bằng chứng.
-- **Producer đang block:** chưa có kết quả; không đồng thời chạy một retry khác cho cùng business request vô hạn.
+- **Broker actively rejected due to full capacity:** grounds to classify as a resource error and retry once space opens.
+- **Client timed out or transport dropped:** the broker may have accepted the message; classify as **outcome unknown** unless proven otherwise.
+- **Producer is currently blocking:** no result yet; do not spawn unbounded parallel retries for the same business request.
 
-### 10.4. Sizing theo tốc độ đến và tiêu thụ
+### 10.4. Sizing by Arrival and Consumption Rates
 
-Nếu producer gửi trung bình `λ_in` message/giây và consumers xử lý `λ_out` message/giây, tốc độ backlog xấp xỉ:
+If producers send an average of `λ_in` messages/second and consumers process `λ_out` messages/second, the approximate backlog growth is:
 
 \[
 \Delta Q \approx \max(0,\lambda_{\mathrm{in}}-\lambda_{\mathrm{out}})\times T
 \]
 
-Tổng dữ liệu payload tích lũy trong một khoảng `T` giây xấp xỉ `ΔQ × S`, với `S` là kích thước message trung bình. **Đây mới chỉ là payload**: store/temp usage còn có headers, journal granularity, index/cursor và cleanup. Với burst, cần tính p95/p99 arrival rate thay vì chỉ average.
+Total payload accumulated over `T` seconds is roughly `ΔQ × S`, where `S` is average message size. **This is payload alone**: store/temp usage also incurs headers, journal granularity, indexes/cursors, and cleanup lag. For bursts, calculate using p95/p99 arrival rates rather than averages alone.
 
-Giới hạn tài nguyên không chữa được bất đẳng thức `λ_in > λ_out` kéo dài: nếu producer nhanh hơn consumer liên tục, queue **sớm muộn cũng đầy** dù tăng store từ vài GB lên hàng trăm GB. Lời giải có thể là tăng năng lực consumer, giảm input rate, điều chỉnh batch/side effect hoặc thay đổi mục tiêu giữ dữ liệu, không chỉ tăng XML limit.
+Resource limits cannot fix a sustained `λ_in > λ_out` inequality: if producers are continuously faster than consumers, the queue **will eventually fill up** even if you grow the store from a few GB to hundreds of GB. Real solutions include increasing consumer capacity, reducing input rate, tuning batching/side effects, or changing data retention goals—not just raising XML limits.
 
-## 11. Runbook khi producer đang bị chặn hoặc liên tục nhận lỗi
+## 11. Runbook When Producers Are Blocked or Repeatedly Receiving Errors
 
-### 11.1. Quy trình chẩn đoán
+### 11.1. Diagnostic Procedure
 
-1. **Xác nhận điểm nghẽn:** `send()`, `Session.commit()` hay chỗ khác? Xem thread dump/client logs và cấu hình sync/async send.
-2. **Kiểm tra quota broker-wide:** `MemoryPercentUsage`, `StorePercentUsage`, `TempPercentUsage`, giới hạn hiệu lực; song song xem free disk/IO latency/heap.
-3. **Kiểm tra destination:** Queue cụ thể có `producerFlowControl`, `memoryLimit` nào? `QueueSize`, `InFlightCount`, consumer count, enqueue/dequeue có tiến triển không?
-4. **Xác định message path:** `PERSISTENT` vào KahaDB hay `NON_PERSISTENT` dùng pending file cursor? Có scheduled/delayed/selector khiến backlog không tiêu được không?
-5. **Tìm nguyên nhân gốc:** Consumer chết, xử lý chậm, DLQ/expiry pipeline lỗi, journal cleanup chưa thu hồi, filesystem đầy, hay quota đặt quá thấp cho workload hợp lệ?
-6. **Khôi phục an toàn:** Giảm/rate-limit producer, phục hồi consumer, bảo đảm hệ thống có free disk, theo dõi giải phóng store/temp; chỉ tăng quota nếu có headroom và sự phê duyệt.
-7. **Ngăn tái phát:** Alert trên độ dốc backlog, resource%, message age, send/commit p99, fail-fast rate và downstream capacity.
+1. **Pinpoint the stall:** `send()`, `Session.commit()`, or elsewhere? Inspect thread dumps/client logs and sync/async send config.
+2. **Check broker-wide quotas:** `MemoryPercentUsage`, `StorePercentUsage`, `TempPercentUsage`, and effective limits; simultaneously inspect free disk/I/O latency/heap.
+3. **Check the destination:** what are `producerFlowControl` and `memoryLimit` on the specific queue? Are `QueueSize`, `InFlightCount`, consumer count, and enqueue/dequeue progressing?
+4. **Identify message path:** `PERSISTENT` into KahaDB or `NON_PERSISTENT` using a pending file cursor? Are scheduled/delayed messages or selectors preventing consumption?
+5. **Find root cause:** dead consumers, slow processing, broken DLQ/expiry pipeline, journal cleanup not reclaiming, full filesystem, or quotas set too low for valid traffic?
+6. **Recover safely:** throttle/rate-limit producers, restore consumers, ensure free disk space, monitor store/temp release; raise quotas only if headroom and approval exist.
+7. **Prevent recurrence:** alert on backlog slope, resource percentages, message age, send/commit p99, fail-fast rates, and downstream capacity.
 
-### 11.2. Ma trận sự cố và cách xử lý
+### 11.2. Incident and Mitigation Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh / hành động |
+| Symptom | Possible Cause | Verification / Action |
 |---|---|---|
-| `send()` treo khi queue không có consumer | Flow control do destination memory hoặc global store/temp pressure. | Xem quota%, queue backlog và thread dump; chạy consumer **lab độc lập** để giải phóng. |
-| `MemoryPercentUsage` toàn broker thấp nhưng queue bị block | Destination `memoryLimit` đã chạm hoặc cursor/dispatch state nghẽn. | Xem `MemoryPercentUsage` của destination và policy match. |
-| `StorePercentUsage` 100% còn JVM heap thấp | Persistent KahaDB store quota đầy. | Xem journal file usage, disk free, cleanup, ACK và persistent queue backlog. |
-| `TempPercentUsage` 100% còn store% thấp | Temporary cursor/store đã đầy. | Xem file cursor, non-persistent backlog, temp directory và policy; tiêu thụ/giảm tải đúng queue. |
-| Sau drain hàng nghìn message Store% vẫn cao | KahaDB chưa thể reclaim journal files ngay, còn references hoặc cleanup chưa chạy. | Kiểm tra KahaDB cleanup/log; không xóa journal thủ công. |
-| `ResourceAllocationException` sau thay config | `sendFailIfNoSpace=true` và một quota liên quan hết chỗ. | Ghi nhận loại quota, dùng bounded retry/backoff; không lập vòng gửi nhanh. |
-| Producer async vẫn in “gửi OK” nhưng broker không tăng enqueue | Async send chưa xác nhận, lỗi transport/resource bất đồng bộ hoặc wrong destination. | Dùng sync send để test, so JMS ID/ACK broker metrics và logs. |
-| Broker chưa đầy quota nhưng gửi chậm | Disk sync, network latency, GC, transaction contention, thread pool. | Xem p99 disk I/O, heap/GC và commit latency, không tăng `memoryUsage` mù quáng. |
-| Broker thiếu chỗ vật lý dù Store% chưa 100% | Volume shared với temp/log/OS files, quota logic lớn hơn free disk. | Kiểm tra filesystem headroom, tách volume/log khi cần. |
-| Sender chờ mãi dù consumer đã bật lại | Consumer không ack/commit, đang in-flight, selector sai, còn quota khác đầy. | Xem dequeue/ACK rate, in-flight, temp/store cùng lúc. |
-| Thay `producerFlowControl=false` thì tạm hết chặn nhưng disk tăng mạnh | Backpressure bị đẩy sang tầng store/temp. | Khôi phục chính sách phù hợp, xem nguyên nhân backlog và capacity downstream. |
+| `send()` hangs when queue has no consumer | Flow control from destination memory or global store/temp pressure. | Check quota percentages, queue backlog, and thread dumps; run an **independent lab** consumer to drain. |
+| Broker-wide `MemoryPercentUsage` low yet queue blocks | Destination `memoryLimit` reached or cursor/dispatch state stalled. | Check destination `MemoryPercentUsage` and policy match. |
+| `StorePercentUsage` 100% while JVM heap is low | Persistent KahaDB store quota full. | Check journal file usage, disk free, cleanup, ACKs, and persistent queue backlog. |
+| `TempPercentUsage` 100% while store% is low | Temporary cursor/store is full. | Check file cursors, non-persistent backlogs, temp directory, and policies; drain/throttle the right queue. |
+| After draining thousands of messages, Store% stays high | KahaDB cannot reclaim journal files immediately; references remain or cleanup hasn't run. | Inspect KahaDB cleanup/logs; never delete journals manually. |
+| `ResourceAllocationException` after config change | `sendFailIfNoSpace=true` and a relevant quota ran out of space. | Identify quota type, use bounded retry/backoff; avoid tight retry loops. |
+| Async producer prints "sent OK" yet broker enqueue doesn't rise | Async send unconfirmed, async transport/resource error, or wrong destination. | Test with sync send, compare JMS IDs/ACKs, broker metrics, and logs. |
+| Broker quotas not full yet sends are slow | Disk sync, network latency, GC, transaction contention, thread pools. | Inspect p99 disk I/O, heap/GC, and commit latency rather than blindly raising `memoryUsage`. |
+| Broker runs out of physical space while Store% < 100% | Volume shared with temp/logs/OS files, or logical quota exceeds free disk. | Check filesystem headroom, isolate volumes/logs if needed. |
+| Sender stays stuck even after consumers restart | Consumers not ACKing/committing, in-flight, wrong selector, or another quota full. | Check dequeue/ACK rates, in-flight, temp/store together. |
+| Setting `producerFlowControl=false` stops blocking temporarily while disk surges | Backpressure shifted to store/temp tiers. | Restore proper policy, investigate backlog cause and downstream capacity. |
 
-### 11.3. Cảnh báo an toàn khi điều chỉnh production
+### 11.3. Safety Warnings for Production Adjustments
 
-**Không** trực tiếp xóa file KahaDB/temp đang được broker sử dụng, không purge queue không thuộc quyền sở hữu và không mở rộng `storeUsage` vượt disk free. Khi disk thực sự đầy, thao tác ghi tiếp có thể làm broker lỗi thêm, ảnh hưởng những queue khác. Cần kế hoạch dừng nhận tải, backup và khôi phục đúng quy trình vận hành.
+**Never** directly delete KahaDB/temp files in use by a running broker, never purge queues you do not own, and never expand `storeUsage` beyond free disk space. When a disk truly fills up, further writes can cause additional broker failures affecting other queues. Have a plan to halt ingress, back up, and recover via standard operational procedures.
 
-Trước khi thay policy production, ghi lại cấu hình hiện tại, broker version, SLO, lượng backlog, consumer throughput, giới hạn heap và dung lượng volume. Nếu tăng quota chỉ để giải phóng chặn tạm thời, phải có ngưỡng cảnh báo mới và kế hoạch xử lý backlog; nếu không, bạn chỉ chuyển ngày gặp sự cố sang một thời điểm khác.
+Before changing production policies, record the current configuration, broker version, SLOs, backlog size, consumer throughput, heap limits, and volume capacity. If raising a quota only temporarily relieves blocking, establish new alert thresholds and a backlog drain plan; otherwise, you merely postpone the outage.
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercises
 
-**1.** Producer gửi persistent messages; broker `MemoryPercentUsage=35%`, `StorePercentUsage=100%` và `TempPercentUsage=2%`. Nên tăng destination `memoryLimit` không?
+**1.** Producers send persistent messages; the broker shows `MemoryPercentUsage=35%`, `StorePercentUsage=100%`, and `TempPercentUsage=2%`. Should you increase destination `memoryLimit`?
 
-**Đáp án:** Không phải cách chữa trực tiếp. Bottleneck nằm ở **persistent store**; kiểm tra KahaDB quota, journal cleanup, queue ACK và disk free. Nâng memory limit không tạo thêm dung lượng KahaDB.
+**Answer:** That is not a direct fix. The bottleneck is the **persistent store**; inspect KahaDB quota, journal cleanup, queue ACKs, and free disk. Raising `memoryLimit` does not create KahaDB space.
 
-**2.** Queue `lab.flow.temp` nhận non-persistent message, dùng `fileQueueCursor`. `TempPercentUsage` tăng nhưng `StorePercentUsage` gần như không đổi. Có hợp lý không?
+**2.** Queue `lab.flow.temp` receives non-persistent messages using `fileQueueCursor`. `TempPercentUsage` rises while `StorePercentUsage` barely changes. Does this make sense?
 
-**Đáp án:** Có. Message non-persistent được spool qua temporary cursor/store theo đường xử lý hiện tại, không nhất thiết vào persistent KahaDB store.
+**Answer:** Yes. Non-persistent messages are spooled via the temporary cursor/store on their current path, without necessarily entering the persistent KahaDB store.
 
-**3.** Đổi `producerFlowControl=false` khiến tốc độ gọi `send()` trở lại bình thường. Có thể kết luận hệ thống đã hết rủi ro OOM/disk-full không?
+**3.** Changing `producerFlowControl=false` makes `send()` return to normal speed. Can we conclude the system is free of OOM/disk-full risk?
 
-**Đáp án:** Không. Bạn có thể chỉ bỏ một chốt backpressure tại destination; global memory, store, temp và dung lượng vật lý vẫn giới hạn. Phải quan sát nơi backlog chuyển sang.
+**Answer:** No. You may only have removed a destination-level backpressure gate; global memory, store, temp, and physical space remain bounded. Observe where the backlog moved.
 
-**4.** `sendFailIfNoSpace=true` và producer đồng bộ nhận `ResourceAllocationException`. Có nên retry liên tục trong vòng lặp không ngủ?
+**4.** `sendFailIfNoSpace=true` and a synchronous producer receives `ResourceAllocationException`. Should it retry continuously in a tight loop without sleeping?
 
-**Đáp án:** Không. Chọn exponential backoff/jitter, giới hạn in-flight và retry count; cho downstream cơ hội giải phóng tài nguyên. Luôn gắn business idempotency key vì những loại lỗi gửi khác có thể cho outcome unknown.
+**Answer:** No. Use exponential backoff with jitter, cap in-flight work and retry count, and give downstream time to free resources. Always attach a business idempotency key because other send failures can yield unknown outcomes.
 
-**5.** Một sender transacted gọi 1.000 lần `send()` rất nhanh rồi `commit()` mất 15 giây. Có thể dùng latency `send()` để kết luận broker không bị flow control không?
+**5.** A transacted sender calls `send()` 1,000 times very quickly, then `commit()` takes 15 seconds. Can `send()` latency be used to conclude the broker is not applying flow control?
 
-**Đáp án:** Không. Với JMS transaction, ranh giới hoàn tất là `commit()`; cần đo và xử lý timeout/error ở đó, cũng như đối chiếu resource metrics của broker.
+**Answer:** No. In JMS transactions, the completion boundary is `commit()`; measure and handle timeouts/errors there, and cross-check broker resource metrics.
 
-**6.** Consumer vừa ACK 10.000 persistent messages nhưng KahaDB file size chưa giảm. Có chắc policy flow control bị lỗi không?
+**6.** Consumers just ACKed 10,000 persistent messages, yet KahaDB file size has not decreased. Is the flow control policy definitely broken?
 
-**Đáp án:** Không. Journal cleanup/compaction và file granularity khiến việc thu hồi không luôn tức thời. Kiểm tra references, cleanup interval/log, file allocation và StorePercentUsage thay vì xóa journal bằng tay.
+**Answer:** No. Journal cleanup/compaction and file granularity mean reclamation is not always instantaneous. Check references, cleanup intervals/logs, file allocation, and `StorePercentUsage` instead of deleting journals by hand.
 
-**7.** Broker có `storeUsage=1gb`, nhưng filesystem chứa cả KahaDB, temp và logs chỉ còn 50 MiB. Có nên đợi StorePercentUsage=100% mới cảnh báo không?
+**7.** A broker has `storeUsage=1gb`, yet the filesystem shared by KahaDB, temp, and logs has only 50 MiB left. Should alerting wait until `StorePercentUsage=100%`?
 
-**Đáp án:** Không. Quota logic độc lập với dung lượng vật lý; filesystem có thể hết chỗ trước. Alert theo disk free, projected backlog growth và store/temp usage cùng lúc.
+**Answer:** No. Logical quotas are independent of physical space; the filesystem can fill up first. Alert on free disk, projected backlog growth, and store/temp usage together.
 
-**8.** Producer chỉ xuất hiện lỗi sau khi gửi bất đồng bộ; `producer.send()` vẫn nhanh. Tại sao?
+**8.** A producer sees errors only after async sending; `producer.send()` itself stays fast. Why?
 
-**Đáp án:** Async send có thể trở về trước khi broker xác nhận resource/acceptance. Muốn kiểm tra backpressure, dùng đường sync send trên đúng Classic client hoặc cơ chế callback/confirmation mà ứng dụng thực sự dựa vào.
+**Answer:** Async sends can return before the broker confirms resource/acceptance. To test backpressure, use the synchronous send path on the right Classic client or the callback/confirmation mechanism the application actually relies on.
 
-## 13. Tổng kết quyết định
+## 13. Decision Summary
 
-Ở **ActiveMQ Classic**, `memoryUsage`, `storeUsage` và `tempUsage` là **ba ngân sách tài nguyên khác nhau** trong `systemUsage`. `memoryLimit` và `producerFlowControl` điều tiết tại destination; `storeUsage` bảo vệ persistent store; `tempUsage` bảo vệ temporary cursor/store. Khi một tầng không còn chỗ, broker có thể **backpressure producer** hoặc trả lỗi theo `sendFailIfNoSpace` và đường JMS client sử dụng.
+In **ActiveMQ Classic**, `memoryUsage`, `storeUsage`, and `tempUsage` are **three distinct resource budgets** inside `systemUsage`. `memoryLimit` and `producerFlowControl` throttle at the destination; `storeUsage` protects the persistent store; `tempUsage` protects the temporary cursor/store. When any tier runs out of room, the broker can **backpressure producers** or return errors depending on `sendFailIfNoSpace` and the JMS client send path.
 
-Muốn giải quyết đúng, cần xác định **tài nguyên nào đầy, vì sao backlog tăng, message đang dùng cursor/store nào và producer nhận kết quả đồng bộ hay bất đồng bộ**. Dùng JMX, log, client send latency và trạng thái tiêu thụ/ACK để quyết định **giảm tốc độ gửi, tăng năng lực consumer, điều chỉnh cursor/quota có headroom hay fail-fast có kiểm soát**. Đừng tắt flow control hoặc tăng giới hạn vô hạn chỉ để một phép thử `send()` hết chờ.
+To resolve issues properly, determine **which resource is full, why the backlog is growing, which cursor/store messages use, and whether the producer receives outcomes synchronously or asynchronously**. Use JMX, logs, client send latency, and consumption/ACK status to decide whether to **slow down ingress, scale consumer capacity, adjust cursors/quotas with headroom, or fail fast under control**. Never disable flow control or raise limits indefinitely just to make a `send()` test stop waiting.

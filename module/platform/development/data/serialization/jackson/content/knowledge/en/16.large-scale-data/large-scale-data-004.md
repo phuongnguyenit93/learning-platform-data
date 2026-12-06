@@ -1,11 +1,11 @@
-# Phân biệt một mảng JSON và chuỗi nhiều giá trị gốc
+# Distinguishing a JSON Array from a Sequence of Root Values
 
-Khi xử lý dữ liệu lớn, một nguồn có thể gửi nhiều bản ghi JSON trong cùng một luồng. Có hai cách tổ chức dễ bị nhầm lẫn:
+When processing large-scale data, a source can send multiple JSON records in the same stream. There are two organizational forms that are easily confused:
 
-1. **Một JSON document có root là array:** toàn bộ bản ghi nằm trong một mảng JSON duy nhất.
-2. **Một chuỗi gồm nhiều JSON value ở root:** mỗi bản ghi là một JSON text riêng, được đặt liên tiếp trong cùng luồng và phân cách theo quy ước của giao thức.
+1. **A JSON document with an array root:** all records reside inside a single JSON array.
+2. **A sequence of multiple root-level JSON values:** each record is a separate JSON text placed consecutively in the same stream and separated according to protocol conventions.
 
-Ví dụ, đây là một JSON document có root array:
+For example, here is a JSON document with a root array:
 
 ```json
 [
@@ -14,18 +14,18 @@ Ví dụ, đây là một JSON document có root array:
 ]
 ```
 
-Còn đây là hai JSON object ở root, được phân cách bằng newline:
+And here are two root-level JSON objects separated by a newline:
 
 ```text
 {"id": 1, "name": "An"}
 {"id": 2, "name": "Binh"}
 ```
 
-Hai dạng có thể chứa cùng bản ghi nhưng khác cấu trúc và cách đóng khung. JSON chuẩn định nghĩa một JSON text là một giá trị ở root; một chuỗi nhiều root value cần quy ước framing riêng. NDJSON/JSON Lines là một quy ước phổ biến: mỗi dòng chứa một JSON text độc lập. Jackson hỗ trợ đọc và ghi cả array lẫn chuỗi nhiều root value bằng các API streaming phù hợp.
+Both forms can contain the same records, yet differ in structure and framing. Standard JSON defines a JSON text as a single root value; a sequence of multiple root values requires its own framing convention. NDJSON/JSON Lines is a common convention: each line contains an independent JSON text. Jackson supports reading and writing both arrays and sequences of multiple root values using appropriate streaming APIs.
 
-## 1. Một JSON document có root là array
+## 1. A JSON Document with an Array Root
 
-Trong cách tổ chức này, file hoặc message là một JSON document duy nhất. Root của document là array, mỗi phần tử đại diện cho một bản ghi.
+In this organization, the file or message is a single JSON document. The document's root is an array, and each element represents one record.
 
 ```json
 [
@@ -35,19 +35,19 @@ Trong cách tổ chức này, file hoặc message là một JSON document duy nh
 ]
 ```
 
-Các đặc điểm:
+Characteristics:
 
-- Có đúng một root value là array.
-- Mảng bắt đầu bằng `[` và kết thúc bằng `]`.
-- Các phần tử được phân cách bằng dấu phẩy.
-- Bản ghi có thể là object, scalar, array hoặc `null`, tùy schema.
-- Toàn bộ nội dung là một JSON document; nếu thiếu dấu `]` do file bị cắt, document chưa hoàn chỉnh.
+- Exactly one root value, which is an array.
+- The array starts with `[` and ends with `]`.
+- Elements are separated by commas.
+- Records can be objects, scalars, arrays, or `null`, depending on the schema.
+- The entire content is a single JSON document; if the closing `]` is missing because the file was truncated, the document is incomplete.
 
-Đây là định dạng phù hợp khi hệ thống muốn trao đổi một danh sách như một đơn vị dữ liệu. Client có thể parse toàn bộ thành `List<Event>` nếu kích thước vừa phải, hoặc xử lý từng phần tử bằng streaming nếu dữ liệu lớn.
+This format is suitable when systems want to exchange a list as a single unit of data. Clients can parse the whole thing into a `List<Event>` if the size is moderate, or process element by element using streaming if the data is large.
 
-## 2. Một chuỗi nhiều JSON value ở root
+## 2. A Sequence of Multiple Root-Level JSON Values
 
-Một luồng có thể chứa nhiều JSON text độc lập nối tiếp nhau, ví dụ:
+A stream can contain multiple consecutive independent JSON texts, for example:
 
 ```text
 {"id": 101, "event": "created"}
@@ -55,21 +55,21 @@ Một luồng có thể chứa nhiều JSON text độc lập nối tiếp nhau,
 {"id": 103, "event": "deleted"}
 ```
 
-Mỗi dòng ở đây là một object hoàn chỉnh. Newline đóng vai trò dấu phân cách theo quy ước của nguồn dữ liệu; parser cũng xem newline là whitespace giữa các JSON value.
+Each line here is a complete object. The newline acts as a separator according to the data source convention; the parser also treats newlines as whitespace between JSON values.
 
-Khác với array:
+Unlike an array:
 
-- Không có `[` ở đầu và `]` ở cuối để bao bọc toàn bộ bản ghi.
-- Mỗi JSON text có root riêng.
-- Không có dấu phẩy phân cách các root value.
-- Luồng cần một quy ước xác định ranh giới record, chẳng hạn whitespace hoặc newline.
-- Đây không phải một JSON document duy nhất theo cú pháp JSON chuẩn.
+- There is no opening `[` and closing `]` wrapping all records.
+- Each JSON text has its own root.
+- There are no commas separating root values.
+- The stream needs a convention to identify record boundaries, such as whitespace or newline.
+- This is not a single JSON document under standard JSON syntax.
 
-Jackson Core có thể đọc nhiều root value tuần tự từ cùng một parser. Với Databind, `ObjectReader.readValues(...)` trả về `MappingIterator<T>` để xử lý từng value mà không cần tạo một collection chứa tất cả kết quả.
+Jackson Core can read multiple root values sequentially from the same parser. With Databind, `ObjectReader.readValues(...)` returns a `MappingIterator<T>` to process each value without creating a collection holding all results.
 
-## 3. NDJSON / JSON Lines là gì?
+## 3. What Is NDJSON / JSON Lines?
 
-NDJSON (Newline Delimited JSON) và JSON Lines là các quy ước lưu/truyền nhiều JSON text, mỗi record nằm trên một dòng. Một file NDJSON có thể trông như sau:
+NDJSON (Newline Delimited JSON) and JSON Lines are conventions for storing/transmitting multiple JSON texts with each record on one line. An NDJSON file might look like this:
 
 ```text
 {"timestamp":"2026-11-12T09:00:00Z","level":"INFO","message":"Started"}
@@ -77,35 +77,35 @@ NDJSON (Newline Delimited JSON) và JSON Lines là các quy ước lưu/truyền
 {"timestamp":"2026-11-12T09:00:02Z","level":"INFO","message":"Completed"}
 ```
 
-Mỗi dòng là một JSON value độc lập. Thông thường record được ghi ở dạng compact, không pretty print nhiều dòng. Newline thực tế trong một string phải được escape thành `\\n`, không được xuất hiện như một line break thô bên trong JSON text của record.
+Each line is an independent JSON value. Usually records are written in compact form without multi-line pretty printing. Actual newlines inside a string must be escaped as `\\n` and must not appear as raw line breaks inside a record's JSON text.
 
-NDJSON hữu ích cho:
+NDJSON is useful for:
 
-- Log ứng dụng hoặc audit event.
-- Export dữ liệu nhiều bản ghi.
-- Pipeline xử lý tuần tự và hệ thống ingest log.
-- Truyền dữ liệu qua stream mà không cần biết trước tổng số record.
-- Khôi phục xử lý theo record khi một dòng lỗi, nếu ứng dụng có chính sách xử lý lỗi phù hợp.
+- Application logs or audit events.
+- Multi-record data exports.
+- Sequential processing pipelines and log ingestion systems.
+- Streaming data without knowing the total record count upfront.
+- Record-level recovery when a line is invalid, if the application has an appropriate error-handling policy.
 
-NDJSON là quy ước framing chứ không phải cách viết một JSON array. Nhiều công cụ hỗ trợ NDJSON, nhưng cần thống nhất encoding, newline, cách xử lý dòng trống và cách báo lỗi giữa bên gửi và bên nhận.
+NDJSON is a framing convention, not a way of writing a JSON array. Many tools support NDJSON, but encoding, newlines, blank-line handling, and error reporting must be agreed upon between sender and receiver.
 
-## 4. So sánh các hình thức dữ liệu
+## 4. Comparing the Data Forms
 
-| Đặc điểm | JSON array | Nhiều root JSON value | NDJSON |
+| Characteristic | JSON array | Multiple root JSON values | NDJSON |
 |---|---|---|---|
-| Cấu trúc | Một document có root array | Nhiều JSON text liên tiếp | Nhiều JSON text, mỗi text trên một dòng |
-| Ký tự bao ngoài | `[` và `]` | Không có wrapper chung | Không có wrapper chung |
-| Dấu phân cách record | Dấu phẩy trong array | Quy ước phân cách, thường là whitespace | Newline (`LF` hoặc `CRLF`) |
-| Tính chuẩn | Một JSON document hợp lệ | Chuỗi nhiều JSON text, cần giao thức quy định | Quy ước dòng cho nhiều JSON text |
-| Pretty print nhiều dòng | Có thể | Có thể nếu parser/giao thức cho phép whitespace | Không phù hợp vì phá ranh giới record theo dòng |
-| Xử lý từng record | Có, bằng streaming array | Có, bằng sequence reader/parser | Có, bằng đọc từng dòng hoặc sequence reader |
-| Dữ liệu bị cắt | Có thể làm hỏng toàn document | Có thể chỉ hỏng record cuối hoặc phần sau | Thường có thể nhận diện record cuối chưa hoàn chỉnh |
+| Structure | One document with an array root | Multiple consecutive JSON texts | Multiple JSON texts, each on one line |
+| Enclosing characters | `[` and `]` | No shared wrapper | No shared wrapper |
+| Record delimiter | Commas inside the array | Delimiter convention, usually whitespace | Newline (`LF` or `CRLF`) |
+| Standard validity | One valid JSON document | Sequence of multiple JSON texts, needs protocol definition | Line convention for multiple JSON texts |
+| Multi-line pretty print | Possible | Possible if parser/protocol allows whitespace | Unsuitable because it breaks line-based record boundaries |
+| Record-by-record processing | Yes, via array streaming | Yes, via sequence reader/parser | Yes, via line-by-line reading or sequence reader |
+| Truncated data | Can corrupt the entire document | May only corrupt the last record or remainder | Usually possible to detect an incomplete final record |
 
-Điểm cần phân biệt: NDJSON cũng là một dạng chuỗi nhiều JSON value ở root, nhưng có quy ước rõ hơn về ranh giới dòng. Không phải mọi chuỗi nhiều root value đều là NDJSON; ví dụ nhiều JSON text được phân cách bằng space hoặc được đóng khung bằng một giao thức khác.
+Key distinction: NDJSON is also a form of consecutive root-level JSON values, but with a stricter line-boundary convention. Not every sequence of root values is NDJSON; for instance, multiple JSON texts separated by spaces or framed by another protocol.
 
-## 5. Đọc JSON array thành `List` khi dữ liệu vừa phải
+## 5. Reading a JSON Array into a `List` When Data Is Moderate
 
-Nếu dữ liệu không quá lớn và ứng dụng cần truy cập toàn bộ danh sách, có thể đọc array thành `List<T>` bằng `TypeReference`:
+If data is not too large and the application needs access to the entire list, you can read the array into a `List<T>` using `TypeReference`:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -121,13 +121,13 @@ List<Event> events = mapper.readValue(
 );
 ```
 
-Jackson tạo một list và deserialize từng phần tử thành `Event`. Cách này đơn giản, nhưng toàn bộ list và các object phần tử được giữ trong bộ nhớ. Với file rất lớn, đây có thể là phần tiêu tốn RAM đáng kể.
+Jackson creates a list and deserializes each element into an `Event`. This approach is simple, but the entire list and element objects are kept in memory. For very large files, this can consume considerable RAM.
 
-Không dùng `List.class` nếu cần giữ kiểu phần tử cụ thể. `List.class` làm mất thông tin generic; các phần tử object có thể trở thành `LinkedHashMap` thay vì `Event`.
+Do not use `List.class` if you need to preserve the concrete element type. `List.class` loses generic type information; object elements may become `LinkedHashMap` instead of `Event`.
 
-## 6. Đọc JSON array theo streaming bằng `MappingIterator`
+## 6. Streaming a JSON Array with `MappingIterator`
 
-Với dữ liệu lớn, `ObjectReader.readValues(...)` cho phép xử lý từng phần tử của array. Không cần dựng toàn bộ `List<Event>`:
+For large datasets, `ObjectReader.readValues(...)` lets you process each element of the array without building the entire `List<Event>`:
 
 ```java
 import com.fasterxml.jackson.databind.MappingIterator;
@@ -149,11 +149,11 @@ public void processArray(InputStream input) throws IOException {
 }
 ```
 
-Khi input bắt đầu bằng một JSON array, `MappingIterator` đọc các phần tử trong array theo thứ tự và chuyển từng phần tử thành `Event`. Iterator không cần giữ toàn bộ danh sách đã đọc. Bộ nhớ chủ yếu dành cho parser, buffer và record hiện tại cùng dữ liệu mà `process()` chủ động lưu lại.
+When the input starts with a JSON array, `MappingIterator` reads elements inside the array in order and converts each element into an `Event`. The iterator does not need to hold the entire list that has been read. Memory is mainly used by the parser, buffers, the current record, and any data that `process()` actively retains.
 
-`MappingIterator` là `Closeable`; đóng iterator kết thúc việc đọc và đóng parser/tài nguyên liên quan theo cấu hình. Dùng `try-with-resources` để bảo đảm tài nguyên được giải phóng.
+`MappingIterator` is `Closeable`; closing the iterator ends reading and closes the parser/associated resources according to configuration. Use `try-with-resources` to ensure resources are released.
 
-### 6.1. Xử lý record ngay khi đọc
+### 6.1. Processing Records Immediately Upon Reading
 
 ```java
 try (MappingIterator<Event> events = mapper.readerFor(Event.class)
@@ -166,11 +166,11 @@ try (MappingIterator<Event> events = mapper.readerFor(Event.class)
 }
 ```
 
-Đoạn code xử lý từng record ngay khi parser cung cấp. Trong hệ thống thực tế, cần cân nhắc transaction theo batch, idempotency và cách xử lý lỗi. Nếu một record lỗi ở giữa array, việc parse thường không thể tiếp tục một cách an toàn nếu lỗi làm mất đồng bộ cấu trúc; cần xác định rõ có rollback toàn batch hay dừng tại record lỗi.
+This snippet processes each record as soon as the parser provides it. In real systems, consider batch transactions, idempotency, and error handling. If a record fails in the middle of an array, parsing generally cannot safely continue if the error desynchronizes the structure; decide clearly whether to roll back the whole batch or stop at the faulty record.
 
-## 7. Đọc nhiều JSON value ở root bằng `MappingIterator`
+## 7. Reading Multiple Root-Level JSON Values with `MappingIterator`
 
-Nếu nguồn gửi nhiều object JSON liên tiếp, không có array wrapper, vẫn có thể dùng `ObjectReader.readValues(...)`:
+If the source sends multiple consecutive JSON objects without an array wrapper, you can still use `ObjectReader.readValues(...)`:
 
 ```text
 {"id":1,"name":"An"}
@@ -178,7 +178,7 @@ Nếu nguồn gửi nhiều object JSON liên tiếp, không có array wrapper, 
 {"id":3,"name":"Chi"}
 ```
 
-Code đọc:
+Reading code:
 
 ```java
 ObjectReader reader = mapper.readerFor(Event.class);
@@ -191,36 +191,36 @@ try (MappingIterator<Event> events = reader.readValues(inputStream)) {
 }
 ```
 
-`readValues()` đọc chuỗi value tuần tự từ parser. Mỗi object root được ánh xạ thành một `Event`; khi hết luồng, iterator kết thúc.
+`readValues()` reads the sequence of values sequentially from the parser. Each root object is mapped to an `Event`; when the stream ends, the iterator finishes.
 
-Đây là điểm khác biệt quan trọng giữa `readValue()` và `readValues()`:
+This is the key difference between `readValue()` and `readValues()`:
 
-- `readValue(input, Event.class)` đọc một JSON value làm kết quả.
-- `readValues(input)` cung cấp một iterator cho chuỗi nhiều value.
+- `readValue(input, Event.class)` reads a single JSON value as the result.
+- `readValues(input)` provides an iterator over a sequence of multiple values.
 
-Nếu gọi `readValue()` cho luồng có nhiều root object, lời gọi đó chỉ nhằm đọc một value; phần còn lại không được xử lý như một collection tự động. Dùng `MappingIterator` khi giao thức thực sự là sequence.
+If you call `readValue()` on a stream with multiple root objects, that call is meant to read only one value; the rest is not automatically handled as a collection. Use `MappingIterator` when the protocol truly is a sequence.
 
-### 7.1. Nhiều root value không phải một JSON document chuẩn
+### 7.1. Multiple Root Values Are Not a Standard JSON Document
 
-Đoạn sau:
+The following snippet:
 
 ```text
 {"id":1} {"id":2}
 ```
 
-là hai JSON object root được đặt trong một luồng. Mỗi object riêng lẻ là một JSON text hợp lệ, nhưng toàn bộ chuỗi không phải một JSON document đơn lẻ theo cú pháp JSON chuẩn. Vì vậy, chỉ dùng dạng này khi giao thức hai phía đã thống nhất rằng parser sẽ đọc một sequence.
+consists of two root JSON objects placed in one stream. Each individual object is a valid JSON text, but the entire sequence is not a single JSON document under standard JSON syntax. Therefore, use this form only when both sides' protocol agrees that the parser will read a sequence.
 
-Không nối nhiều object bằng dấu phẩy mà không có array:
+Do not join multiple objects with commas without an array:
 
 ```text
 {"id":1},{"id":2}
 ```
 
-Đây không phải cách phân cách root value thông thường của Jackson. Nếu muốn một document, dùng array; nếu muốn nhiều root value, dùng separator của giao thức như whitespace/newline hoặc một định dạng sequence được quy định.
+This is not a standard Jackson root-value separation approach. If you want a single document, use an array; if you want multiple root values, use a protocol separator such as whitespace/newline or a defined sequence format.
 
-## 8. Đọc NDJSON từng dòng
+## 8. Reading NDJSON Line by Line
 
-Nếu yêu cầu của giao thức là mỗi dòng chứa đúng một JSON text, cách dễ kiểm soát framing nhất là đọc từng dòng bằng `BufferedReader`, rồi deserialize riêng từng dòng:
+If the protocol requires each line to contain exactly one JSON text, the easiest way to control framing is reading line by line with `BufferedReader`, then deserializing each line individually:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -241,7 +241,7 @@ public void processNdjson(InputStream input, ObjectMapper mapper)
         while ((line = reader.readLine()) != null) {
             lineNumber++;
             if (line.isBlank()) {
-                continue; // Chỉ bỏ dòng trống nếu hợp đồng cho phép.
+                continue; // Only skip blank lines if allowed by the contract.
             }
 
             try {
@@ -255,18 +255,18 @@ public void processNdjson(InputStream input, ObjectMapper mapper)
 }
 ```
 
-Ưu điểm của cách đọc theo dòng:
+Advantages of line-by-line reading:
 
-- Ranh giới record rõ ràng.
-- Có thể báo lỗi theo số dòng.
-- Một dòng lỗi có thể được cách ly hoặc ghi nhận mà không nhất thiết bỏ toàn bộ file.
-- Không cần đọc toàn bộ file vào bộ nhớ.
+- Clear record boundaries.
+- Errors can be reported by line number.
+- A faulty line can be isolated or recorded without necessarily discarding the entire file.
+- No need to read the entire file into memory.
 
-Đoạn code giả định mỗi dòng là một JSON text hoàn chỉnh và record không được pretty print thành nhiều dòng. Cũng cần quyết định chính sách với dòng trống; không nên âm thầm bỏ qua nếu dòng trống là dữ liệu lỗi theo hợp đồng.
+The code assumes each line is a complete JSON text and records are not pretty-printed across multiple lines. You also need a policy for blank lines; do not silently ignore them if blank lines constitute invalid data under the contract.
 
-### 8.1. Vì sao không nên pretty print record NDJSON?
+### 8.1. Why Should NDJSON Records Not Be Pretty-Printed?
 
-NDJSON dùng newline để phân cách record. Nếu một object được pretty print thành nhiều dòng, ví dụ:
+NDJSON uses newlines to separate records. If an object is pretty-printed across multiple lines, for example:
 
 ```text
 {
@@ -275,11 +275,11 @@ NDJSON dùng newline để phân cách record. Nếu một object được prett
 }
 ```
 
-thì một reader coi mỗi dòng là một record sẽ parse sai. Vì vậy, mỗi JSON text trong NDJSON nên được ghi compact trên một dòng. Khoảng trắng bên trong JSON string vẫn được escape theo cú pháp JSON; newline giữa các record mới là dấu phân cách framing.
+then a reader treating each line as one record will fail to parse it. Therefore, each JSON text in NDJSON should be written compactly on one line. Whitespace inside a JSON string is still escaped per JSON syntax; newlines between records serve as the framing delimiter.
 
-## 9. Đọc NDJSON bằng `MappingIterator`
+## 9. Reading NDJSON with `MappingIterator`
 
-Vì newline là whitespace trong JSON, một parser Jackson có thể đọc các root value tuần tự từ NDJSON compact:
+Because a newline is whitespace in JSON, a Jackson parser can read root values sequentially from compact NDJSON:
 
 ```java
 ObjectReader reader = mapper.readerFor(Event.class);
@@ -291,13 +291,13 @@ try (MappingIterator<Event> events = reader.readValues(inputStream)) {
 }
 ```
 
-Cách này hiệu quả và ngắn gọn khi nguồn bảo đảm sequence gồm các JSON text hợp lệ, phân cách bằng whitespace. Tuy nhiên, parser đang đọc một sequence JSON value tổng quát; nó không kiểm tra quy tắc “một record đúng một dòng”. Nếu cần báo lỗi theo dòng, bỏ qua dòng trống hoặc cô lập record lỗi để tiếp tục, đọc từng dòng sẽ phù hợp hơn.
+This approach is efficient and concise when the source guarantees a sequence of valid JSON texts separated by whitespace. However, the parser is reading a general JSON value sequence; it does not enforce the rule "exactly one record per line." If you need line-numbered error reporting, skipping blank lines, or isolating a faulty record to continue, reading line by line is more suitable.
 
-Nếu mỗi JSON record có thể trải qua nhiều dòng, nguồn đó không còn tuân theo NDJSON framing thông thường. Khi cần nhiều JSON text có định dạng nhiều dòng, hãy chọn giao thức sequence có dấu phân cách record rõ ràng.
+If a JSON record can span multiple lines, that source no longer adheres to standard NDJSON framing. When multi-line formatted JSON texts are needed, choose a sequence protocol with an explicit record delimiter.
 
-## 10. Đọc bằng Jackson Core `JsonParser`
+## 10. Reading with Jackson Core `JsonParser`
 
-Khi cần kiểm soát token trực tiếp, có thể dùng `JsonParser` thay vì Databind:
+When direct token control is needed, you can use `JsonParser` instead of Databind:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -308,7 +308,7 @@ try (JsonParser parser = new JsonFactory().createParser(inputStream)) {
     JsonToken token;
     while ((token = parser.nextToken()) != null) {
         if (token == JsonToken.START_OBJECT) {
-            // Bắt đầu một object root hoặc object lồng nhau.
+            // Start of a root object or nested object.
         } else if (token == JsonToken.FIELD_NAME) {
             String fieldName = parser.currentName();
         } else if (token == JsonToken.VALUE_STRING) {
@@ -318,11 +318,11 @@ try (JsonParser parser = new JsonFactory().createParser(inputStream)) {
 }
 ```
 
-Đoạn code trên chỉ minh họa việc duyệt token. Khi xử lý nhiều root object, cần theo dõi depth để phân biệt object root với object lồng nhau. Nếu cần deserialize từng root thành POJO, `MappingIterator` thường ngắn gọn hơn.
+The snippet above only illustrates traversing tokens. When processing multiple root objects, you must track depth to distinguish a root object from a nested object. If you need to deserialize each root into a POJO, `MappingIterator` is usually more concise.
 
-### 10.1. Theo dõi ranh giới root
+### 10.1. Tracking Root Boundaries
 
-Với sequence các object root, có thể đếm depth:
+For a sequence of root objects, you can count depth:
 
 ```java
 int depth = 0;
@@ -334,17 +334,17 @@ while (parser.nextToken() != null) {
     } else if (token == JsonToken.END_OBJECT || token == JsonToken.END_ARRAY) {
         depth--;
         if (depth == 0) {
-            // Một root container vừa kết thúc.
+            // A root container has just ended.
         }
     }
 }
 ```
 
-Nếu root value có thể là scalar, cần xử lý các token scalar ở depth 0 như một record hoàn chỉnh. Với dữ liệu không đồng nhất, phải xác định schema hoặc discriminator trước khi quyết định cách xử lý từng root value.
+If root values can be scalars, scalar tokens at depth 0 must be handled as complete records. For heterogeneous data, the schema or discriminator must be identified before deciding how to process each root value.
 
-## 11. Ghi một JSON array bằng `SequenceWriter`
+## 11. Writing a JSON Array with `SequenceWriter`
 
-Khi muốn xuất một JSON document có root array, `ObjectWriter.writeValuesAsArray(...)` cung cấp `SequenceWriter` để ghi từng object vào cùng array:
+When exporting a JSON document with a root array, `ObjectWriter.writeValuesAsArray(...)` provides a `SequenceWriter` to write each object into the same array:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -361,13 +361,13 @@ try (SequenceWriter sequence = writer.writeValuesAsArray(outputStream)) {
 }
 ```
 
-`SequenceWriter` quản lý dấu phẩy giữa các phần tử và dấu `[`/`]` bao quanh array. Mỗi lần `write(event)` ghi một phần tử. Đóng sequence hoàn tất array và đóng generator/tài nguyên theo cấu hình writer.
+`SequenceWriter` manages commas between elements and `[`/`]` brackets surrounding the array. Each `write(event)` writes one element. Closing the sequence completes the array and closes the generator/resources according to writer configuration.
 
-Đây là cách phù hợp khi nguồn cung cấp từng record nhưng output vẫn phải là một JSON array duy nhất. Không cần tự ghi dấu phẩy hoặc chuyển toàn bộ danh sách thành một object trung gian.
+This is suitable when the source supplies records one by one, yet the output must still be a single JSON array. There is no need to write commas manually or convert the whole list into an intermediate object.
 
-### 11.1. Ghi array bằng `JsonGenerator` trực tiếp
+### 11.1. Writing an Array Directly with `JsonGenerator`
 
-Nếu cần kiểm soát từng token, có thể mở array rồi ghi từng object. Khi muốn Databind serialize POJO, lấy factory từ mapper và gắn mapper làm codec:
+If token-level control is needed, you can open an array and write each object. When you want Databind to serialize POJOs, obtain the factory from the mapper and have the mapper act as codec:
 
 ```java
 JsonFactory factory = mapper.getFactory();
@@ -382,13 +382,13 @@ try (JsonGenerator generator = factory.createGenerator(outputStream, JsonEncodin
 }
 ```
 
-Khi truyền generator do ứng dụng tạo vào `ObjectMapper.writeValue(JsonGenerator, ...)`, mapper ghi value vào generator hiện có. Ứng dụng vẫn chịu trách nhiệm đóng generator và hoàn tất array ngoài cùng.
+When passing an application-created generator to `ObjectMapper.writeValue(JsonGenerator, ...)`, the mapper writes the value into the existing generator. The application remains responsible for closing the generator and finalizing the outer array.
 
-Nếu chỉ cần serialize từng POJO, `SequenceWriter` thường rõ ràng hơn. Dùng generator trực tiếp khi mỗi record cần kết hợp các token thủ công hoặc có cấu trúc phức tạp.
+If you only need to serialize individual POJOs, `SequenceWriter` is usually clearer. Use the generator directly when each record needs manual token combinations or has a complex structure.
 
-## 12. Ghi nhiều root value và NDJSON bằng `SequenceWriter`
+## 12. Writing Multiple Root Values and NDJSON with `SequenceWriter`
 
-Khi muốn ghi nhiều JSON text độc lập, `ObjectWriter.writeValues(...)` tạo một sequence writer không có array wrapper:
+When writing multiple independent JSON texts, `ObjectWriter.writeValues(...)` creates a sequence writer without an array wrapper:
 
 ```java
 ObjectWriter writer = mapper.writerFor(Event.class)
@@ -401,7 +401,7 @@ try (SequenceWriter sequence = writer.writeValues(outputStream)) {
 }
 ```
 
-`withRootValueSeparator("\n")` quy định newline giữa các root value. Kết quả có dạng NDJSON compact nếu writer không bật pretty printer:
+`withRootValueSeparator("\n")` specifies a newline between root values. The output is compact NDJSON if the writer does not have pretty printing enabled:
 
 ```text
 {"id":1,"name":"An"}
@@ -409,15 +409,15 @@ try (SequenceWriter sequence = writer.writeValues(outputStream)) {
 {"id":3,"name":"Chi"}
 ```
 
-Khác với `writeValuesAsArray()`, `writeValues()` không ghi `[` hoặc `]`. Nó ghi từng JSON root value và separator được cấu hình giữa chúng.
+Unlike `writeValuesAsArray()`, `writeValues()` does not write `[` or `]`. It writes each JSON root value and the configured separator between them.
 
-`SequenceWriter` cần được đóng để hoàn tất việc ghi và giải phóng generator. Nếu output stream thuộc framework/caller và phải tiếp tục được sử dụng, cấu hình `AUTO_CLOSE_TARGET` phù hợp trên factory/generator hoặc dùng stream wrapper không đóng target; quyền sở hữu tài nguyên phải được xác định rõ.
+`SequenceWriter` must be closed to finalize writing and release the generator. If the output stream belongs to a framework/caller and must remain usable, configure `AUTO_CLOSE_TARGET` appropriately on the factory/generator or use a non-closing stream wrapper; resource ownership must be clearly defined.
 
-## 13. Ghi array và sequence bằng `JsonGenerator`
+## 13. Writing Arrays and Sequences with `JsonGenerator`
 
-Có thể hình dung hai output như sau:
+You can visualize the two outputs as follows:
 
-**Một JSON array:**
+**A single JSON array:**
 
 ```java
 generator.writeStartArray();
@@ -426,13 +426,13 @@ generator.writeObject(event2);
 generator.writeEndArray();
 ```
 
-Kết quả:
+Result:
 
 ```json
 [{"id":1},{"id":2}]
 ```
 
-**Nhiều root value:**
+**Multiple root values:**
 
 ```java
 import com.fasterxml.jackson.core.io.SerializedString;
@@ -442,48 +442,48 @@ generator.writeObject(event1);
 generator.writeObject(event2);
 ```
 
-Kết quả:
+Result:
 
 ```text
 {"id":1}
 {"id":2}
 ```
 
-Để `writeObject()` serialize POJO, generator cần có `ObjectCodec` phù hợp, thường lấy từ `ObjectMapper.getFactory()` hoặc gắn codec theo cấu hình. Với một `JsonFactory` thuần không có codec, hãy ghi token thủ công hoặc dùng Databind writer.
+For `writeObject()` to serialize a POJO, the generator needs an appropriate `ObjectCodec`, usually obtained from `ObjectMapper.getFactory()` or attached via configuration. With a plain `JsonFactory` without a codec, write tokens manually or use a Databind writer.
 
-Không ghi root value sequence khi phía nhận mong đợi một JSON array. Hai định dạng có framing khác nhau và không thể thay thế cho nhau chỉ bằng cách bỏ dấu ngoặc.
+Do not write a root value sequence when the receiver expects a JSON array. The two formats have different framing and cannot be substituted for each other merely by omitting brackets.
 
-## 14. JSON Text Sequences là một định dạng framing khác
+## 14. JSON Text Sequences Is Another Framing Format
 
-Ngoài array và NDJSON, RFC 7464 định nghĩa JSON Text Sequences. Mỗi JSON text được bắt đầu bằng ký tự Record Separator (RS, byte `0x1E`), thường theo sau bởi JSON text và line feed:
+Besides arrays and NDJSON, RFC 7464 defines JSON Text Sequences. Each JSON text begins with a Record Separator character (RS, byte `0x1E`), usually followed by the JSON text and a line feed:
 
 ```text
 <RS>{"id":1,"event":"created"}\n
 <RS>{"id":2,"event":"updated"}\n
 ```
 
-RS giúp nhận diện ranh giới record ngay cả khi JSON text có nhiều dòng. Đây là định dạng khác NDJSON:
+RS helps identify record boundaries even when a JSON text spans multiple lines. This format differs from NDJSON:
 
-- NDJSON dùng newline làm ranh giới record và mỗi JSON text phải nằm trên một dòng.
-- JSON Text Sequences dùng RS làm dấu bắt đầu record; JSON text có thể có formatting nhiều dòng.
-- Một JSON array dùng dấu ngoặc và dấu phẩy trong một document duy nhất.
+- NDJSON uses newlines as record boundaries, and each JSON text must be on one line.
+- JSON Text Sequences use RS as the record start marker; JSON texts can have multi-line formatting.
+- A JSON array uses brackets and commas within a single document.
 
-Jackson `JsonParser` có thể parse từng JSON text khi ứng dụng đã tách framing RS. `JsonGenerator` không tự động biến một sequence thông thường thành RFC 7464 chỉ bằng việc ghi nhiều root value; ứng dụng cần ghi RS và line feed đúng quy tắc hoặc dùng thư viện/giao thức có hỗ trợ framing đó.
+Jackson `JsonParser` can parse each JSON text once the application strips the RS framing. `JsonGenerator` does not automatically turn a normal sequence into RFC 7464 just by writing multiple root values; the application must write RS and line feeds according to the rules or use a library/protocol supporting that framing.
 
-Chọn JSON Text Sequences khi hệ thống cần framing record rõ ràng và khả năng đồng bộ lại sau lỗi/truncated record. Chỉ dùng khi hai phía đã thống nhất giao thức này.
+Choose JSON Text Sequences when the system needs explicit record framing and resynchronization capability after errors or truncated records. Only use it when both sides agree on this protocol.
 
-## 15. Khả năng phục hồi khi một record bị lỗi
+## 15. Recoverability When One Record Is Faulty
 
-Một lợi ích của định dạng record độc lập là có thể khoanh vùng lỗi. Tuy nhiên, mức độ phục hồi phụ thuộc framing:
+One advantage of independent-record formats is error localization. However, the level of recoverability depends on framing:
 
-| Định dạng | Khi một record lỗi |
+| Format | When a record fails |
 |---|---|
-| JSON array | Lỗi cú pháp hoặc cấu trúc có thể làm parser mất khả năng tiếp tục an toàn; thường cần dừng document hoặc xử lý theo chính sách riêng |
-| Root value sequence phân cách bằng whitespace | Có thể tiếp tục nếu parser vẫn đồng bộ tại ranh giới root, nhưng lỗi cú pháp có thể khiến không xác định được vị trí tiếp theo |
-| NDJSON đọc từng dòng | Có thể cách ly dòng lỗi và tiếp tục dòng sau vì newline xác định ranh giới record |
-| JSON Text Sequences | RS cung cấp dấu bắt đầu record để hỗ trợ đồng bộ lại theo quy tắc của giao thức |
+| JSON array | Syntax or structural errors can prevent the parser from continuing safely; usually requires stopping the document or applying a dedicated policy |
+| Whitespace-separated root value sequence | May continue if the parser stays synchronized at root boundaries, though syntax errors can make the next position indeterminate |
+| Line-by-line NDJSON | Can isolate the faulty line and continue with the next line because newlines define record boundaries |
+| JSON Text Sequences | RS provides a record start marker to aid resynchronization per protocol rules |
 
-Ví dụ xử lý lỗi theo dòng NDJSON:
+Example of line-by-line NDJSON error handling:
 
 ```java
 long lineNumber = 0;
@@ -505,76 +505,76 @@ try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_
 }
 ```
 
-Chỉ tiếp tục sau record lỗi khi hợp đồng cho phép. Nếu record lỗi làm mất tính nhất quán nghiệp vụ, ứng dụng có thể cần dừng toàn bộ import hoặc rollback batch thay vì cách ly riêng dòng đó.
+Only continue after a faulty record when the contract permits. If a faulty record breaks business consistency, the application may need to stop the entire import or roll back the batch rather than isolating just that line.
 
-Không ghi toàn bộ dòng lỗi vào log nếu payload có thể chứa thông tin nhạy cảm. Có thể lưu bản ghi vào vùng quarantine được kiểm soát, gắn line number, mã lỗi và correlation id.
+Do not log the entire faulty line if the payload may contain sensitive information. You can store the record in a controlled quarantine area with the line number, error code, and correlation ID.
 
-## 16. Chọn định dạng theo kích thước và cách tiêu thụ
+## 16. Choosing a Format by Size and Consumption Pattern
 
-### 16.1. Chọn JSON array khi
+### 16.1. Choose JSON Array When
 
-- Consumer mong đợi một JSON document duy nhất.
-- Toàn bộ danh sách là một đơn vị nghiệp vụ hoặc một response API.
-- Cần tương thích với schema JSON có root array.
-- Dữ liệu có thể được đọc toàn bộ hoặc được xử lý bằng streaming array.
+- The consumer expects a single JSON document.
+- The entire list is a single business unit or API response.
+- Compatibility with a JSON schema having a root array is required.
+- Data can be read as a whole or processed via array streaming.
 
-### 16.2. Chọn NDJSON khi
+### 16.2. Choose NDJSON When
 
-- Có nhiều record độc lập được ghi liên tục.
-- Muốn append record mới mà không phải sửa dấu `]` cuối file.
-- Cần đọc, xử lý hoặc cách ly từng dòng.
-- Pipeline ingest và công cụ downstream hỗ trợ newline-delimited records.
-- Mỗi record có thể được serialize compact trên một dòng.
+- Many independent records are written continuously.
+- You want to append new records without modifying a trailing `]` in the file.
+- Line-by-line reading, processing, or isolation is needed.
+- Ingestion pipelines and downstream tools support newline-delimited records.
+- Each record can be serialized compactly on one line.
 
-### 16.3. Chọn root sequence tổng quát khi
+### 16.3. Choose a General Root Sequence When
 
-- Giao thức đã quy định rõ nhiều JSON text ở root và separator giữa chúng.
-- Consumer dùng parser sequence thay vì parser một document đơn.
-- Không cần array wrapper và không nhất thiết yêu cầu line framing.
+- The protocol explicitly defines multiple root JSON texts and the separator between them.
+- The consumer uses a sequence parser instead of a single-document parser.
+- No array wrapper is needed and line framing is not strictly required.
 
-### 16.4. Chọn JSON Text Sequences khi
+### 16.4. Choose JSON Text Sequences When
 
-- Cần dấu framing riêng cho mỗi record.
-- Record có thể nhiều dòng.
-- Giao thức cần khả năng đồng bộ lại dựa trên RS.
-- Các hệ thống tham gia đã hỗ trợ RFC 7464.
+- A dedicated framing marker per record is needed.
+- Records can span multiple lines.
+- The protocol requires resynchronization capability based on RS.
+- Participating systems support RFC 7464.
 
-Không nên chọn định dạng chỉ vì nó dễ ghi hơn. Cần cân nhắc consumer, khả năng phục hồi, hợp đồng API, công cụ xử lý và cách xác định ranh giới record.
+Do not choose a format merely because it is easier to write. Consider the consumer, recoverability, API contract, processing tools, and how record boundaries are determined.
 
-## 17. Bộ nhớ và hiệu năng khi xử lý dữ liệu lớn
+## 17. Memory and Performance When Processing Large Data
 
-Đọc JSON array thành `List<Event>` có chi phí bộ nhớ tỷ lệ với số lượng record và kích thước object. Streaming bằng `MappingIterator` giúp xử lý từng record khi parser đọc đến, nhưng không tự bảo đảm toàn bộ pipeline dùng ít bộ nhớ.
+Reading a JSON array into `List<Event>` has memory cost proportional to record count and object sizes. Streaming with `MappingIterator` enables processing each record as the parser reads it, but does not by itself guarantee the whole pipeline uses low memory.
 
-Ví dụ, nếu `process(event)` thêm mọi event vào một list khác, ứng dụng vẫn giữ toàn bộ dữ liệu. Nếu repository gom tất cả câu lệnh insert vào một batch không giới hạn, bộ nhớ có thể tăng dù parser đang streaming.
+For instance, if `process(event)` adds every event to another list, the application still retains all data. If the repository accumulates all insert statements into an unbounded batch, memory can still grow even though the parser is streaming.
 
-Các nguyên tắc thực tế:
+Practical principles:
 
-- Xử lý và giải phóng record sau khi hoàn tất.
-- Dùng batch có kích thước giới hạn khi ghi database.
-- Tránh tạo một chuỗi JSON khổng lồ chỉ để ghi ra file.
-- Giới hạn kích thước record, độ sâu lồng nhau và tổng số record theo yêu cầu hệ thống.
-- Theo dõi backpressure khi nguồn nhanh hơn consumer.
-- Xác định rõ transaction/batch boundary và cách resume khi lỗi.
+- Process and release each record after completion.
+- Use bounded batches when writing to a database.
+- Avoid building a huge JSON string just to write to a file.
+- Bound record size, nesting depth, and total record count per system requirements.
+- Monitor backpressure when the source is faster than the consumer.
+- Clearly define transaction/batch boundaries and how to resume on error.
 
-Streaming làm giảm nhu cầu giữ toàn bộ tài liệu trong RAM; nó không loại bỏ chi phí parse, buffer, object hiện tại hoặc dữ liệu mà ứng dụng chủ động tích lũy.
+Streaming reduces the need to hold the entire document in RAM; it does not eliminate the cost of parsing, buffers, the current object, or data the application intentionally accumulates.
 
-## 18. Cẩn thận với dấu phân cách và pretty printing
+## 18. Be Careful with Separators and Pretty Printing
 
-Một sequence cần dấu phân cách nhất quán. Với NDJSON, newline là dấu phân cách record. Với sequence tổng quát, có thể dùng whitespace theo giao thức. Với array, dấu phẩy do JSON generator quản lý bên trong array.
+A sequence requires a consistent separator. With NDJSON, newline is the record separator. With a general sequence, whitespace can be used per the protocol. With an array, commas are managed by the JSON generator inside the array.
 
-Không tự nối dấu phẩy giữa nhiều root value:
+Do not manually join multiple root values with commas:
 
 ```text
 {"id":1},{"id":2}
 ```
 
-Nếu muốn array, dùng `writeStartArray()` và `writeEndArray()` hoặc `writeValuesAsArray()`. Nếu muốn NDJSON, dùng root separator là newline hoặc ghi từng dòng compact. Không dùng pretty printer cho record NDJSON vì line break nội bộ phá framing theo dòng.
+If you want an array, use `writeStartArray()` and `writeEndArray()`, or `writeValuesAsArray()`. If you want NDJSON, use newline as the root separator or write compact lines one by one. Do not use a pretty printer for NDJSON records because internal line breaks break line-based framing.
 
-Khi dùng `ObjectWriter.withRootValueSeparator("\n")`, separator được đặt giữa các root value. Hãy kiểm tra yêu cầu về newline cuối file: một số consumer yêu cầu mỗi record kết thúc bằng newline, kể cả record cuối; nếu writer chỉ ghi separator giữa các record, ứng dụng có thể cần chủ động thêm line feed cuối theo hợp đồng.
+When using `ObjectWriter.withRootValueSeparator("\n")`, the separator is placed between root values. Check trailing-newline requirements: some consumers require every record to end with a newline, including the last record; if the writer only writes separators between records, the application may need to explicitly append a final line feed per the contract.
 
-## 19. Ví dụ tổng hợp: đọc sequence và xuất thành một JSON array
+## 19. Combined Example: Reading a Sequence and Exporting as a JSON Array
 
-Giả sử nguồn gửi NDJSON compact:
+Suppose a source sends compact NDJSON:
 
 ```text
 {"id":1,"name":"An"}
@@ -582,7 +582,7 @@ Giả sử nguồn gửi NDJSON compact:
 {"id":3,"name":"Chi"}
 ```
 
-Ứng dụng muốn chuyển thành một JSON array duy nhất để lưu file:
+The application wants to convert this into a single JSON array for file storage:
 
 ```java
 import com.fasterxml.jackson.databind.MappingIterator;
@@ -610,38 +610,38 @@ public void convertSequenceToArray(InputStream input, OutputStream output)
 }
 ```
 
-Ví dụ này dùng parser sequence để đọc từng `Event` và `SequenceWriter` để ghi từng event vào một array. Trong code production, cần xác định quyền sở hữu input/output stream và cấu hình auto-close tương ứng; ví dụ trên giả định các đối tượng reader/writer được phép đóng tài nguyên được truyền vào. Nếu framework quản lý stream, hãy tắt auto-close target hoặc dùng wrapper phù hợp.
+This example uses a sequence parser to read each `Event` and `SequenceWriter` to write each event into an array. In production code, determine input/output stream ownership and configure auto-close accordingly; the example above assumes the reader/writer objects are permitted to close the passed-in resources. If a framework manages the streams, disable auto-close target/source or use appropriate wrappers.
 
-Nếu nguồn là NDJSON và cần tiếp tục sau một dòng lỗi, nên đọc từng dòng, deserialize từng record và chỉ ghi các record hợp lệ theo chính sách nghiệp vụ. `MappingIterator` tiện cho sequence hợp lệ, nhưng không cung cấp ranh giới dòng để cách ly lỗi theo line number.
+If the source is NDJSON and continuing past an invalid line is required, read line by line, deserialize each record, and write only valid records according to business policy. `MappingIterator` is convenient for valid sequences, but does not provide line boundaries to isolate errors by line number.
 
-## 20. Các lỗi thường gặp
+## 20. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Solution |
 |---|---|---|
-| `readValue()` chỉ xử lý một object đầu tiên | API được gọi để đọc một JSON value, trong khi input là sequence | Dùng `readValues()` và `MappingIterator` |
-| Parser báo lỗi khi gặp dấu phẩy giữa hai root object | Đang gửi `object,object` mà không có array wrapper | Dùng JSON array hoặc sequence có separator hợp lệ |
-| `List<Event>` chứa `LinkedHashMap` | Dùng raw `List.class` | Dùng `TypeReference<List<Event>>` hoặc `JavaType` |
-| NDJSON lỗi khi đọc từng dòng | Record đã được pretty print thành nhiều dòng | Ghi mỗi record compact trên một dòng |
-| Không biết record nào bị lỗi | Dùng sequence parser nhưng cần chẩn đoán theo line | Đọc NDJSON theo dòng và ghi line number |
-| File array bị lỗi ở cuối | Quá trình ghi dừng trước `]` hoặc file bị cắt | Ghi file tạm, hoàn tất rồi thay thế file đích |
-| Memory tăng dù dùng `MappingIterator` | Consumer hoặc batch phía sau tích lũy record | Giới hạn batch và xử lý record tuần tự |
-| Stream bị đóng sớm | `SequenceWriter`/generator đóng target theo cấu hình | Xác định quyền sở hữu và cấu hình `AUTO_CLOSE_TARGET` |
-| Consumer không nhận record cuối | Thiếu newline cuối hoặc chưa flush/close output | Hoàn tất writer và tuân thủ quy ước newline của giao thức |
+| `readValue()` only processes the first object | API called to read a single JSON value while input is a sequence | Use `readValues()` and `MappingIterator` |
+| Parser reports error on comma between two root objects | Sending `object,object` without an array wrapper | Use a JSON array or a sequence with a valid separator |
+| `List<Event>` contains `LinkedHashMap` | Used raw `List.class` | Use `TypeReference<List<Event>>` or `JavaType` |
+| NDJSON fails when read line by line | Records were pretty-printed across multiple lines | Write each record compactly on one line |
+| Cannot tell which record failed | Used sequence parser while line-level diagnostics are needed | Read NDJSON line by line and record line numbers |
+| Array file fails at the end | Writing stopped before `]` or file was truncated | Write to a temporary file, complete it, then replace destination |
+| Memory grows despite using `MappingIterator` | Downstream consumer or batch accumulates records | Bound batches and process records sequentially |
+| Stream closed prematurely | `SequenceWriter`/generator closed target per configuration | Clarify ownership and configure `AUTO_CLOSE_TARGET` |
+| Consumer misses the last record | Missing trailing newline or output not flushed/closed | Finalize the writer and follow protocol newline conventions |
 
-## 21. Checklist thiết kế giao thức nhiều record
+## 21. Multi-Record Protocol Design Checklist
 
-Trước khi chọn array hoặc sequence, hãy trả lời:
+Before choosing an array or a sequence, answer:
 
-1. Consumer mong đợi một JSON document hay nhiều JSON text độc lập?
-2. Nếu nhiều record, ranh giới được xác định bằng dấu phẩy trong array, newline, whitespace hay Record Separator?
-3. Record có được phép pretty print nhiều dòng không?
-4. Dữ liệu có cần đọc tuần tự và xử lý từng record để giới hạn bộ nhớ không?
-5. Khi một record lỗi, dừng toàn bộ hay cách ly và tiếp tục?
-6. Có cần xác định record cuối bị truncate hoặc thiếu newline không?
-7. Ai sở hữu và đóng stream ở hai đầu?
-8. Có giới hạn kích thước record, độ sâu và số lượng record không?
-9. Hệ thống downstream có hỗ trợ định dạng đã chọn không?
+1. Does the consumer expect a single JSON document or multiple independent JSON texts?
+2. If multiple records, are boundaries defined by commas in an array, newlines, whitespace, or Record Separators?
+3. Are records allowed to be pretty-printed across multiple lines?
+4. Does the data need to be read sequentially and processed record by record to bound memory?
+5. When one record fails, stop everything or isolate and continue?
+6. Is there a need to detect a truncated last record or missing trailing newline?
+7. Who owns and closes the streams on both ends?
+8. Are there limits on record size, depth, and record count?
+9. Do downstream systems support the chosen format?
 
-## 22. Kết luận
+## 22. Conclusion
 
-Một JSON array là một document duy nhất có root array; chuỗi nhiều root value là nhiều JSON text độc lập được đặt trong cùng luồng theo một quy ước phân cách. NDJSON là dạng sequence phổ biến trong đó mỗi JSON text nằm trên một dòng. Với Jackson, dùng `readValue()` và `TypeReference<List<T>>` cho danh sách vừa phải, `MappingIterator`/`ObjectReader.readValues()` để đọc tuần tự, `SequenceWriter.writeValuesAsArray()` để ghi một array và `writeValues()` với root separator newline để ghi sequence/NDJSON. Hãy chọn framing theo hợp đồng của consumer, kiểm soát bộ nhớ và xác định chính sách lỗi ở cấp record.
+A JSON array is a single document with an array root; a sequence of multiple root values consists of multiple independent JSON texts placed in the same stream under a separation convention. NDJSON is a common sequence form in which each JSON text sits on one line. With Jackson, use `readValue()` and `TypeReference<List<T>>` for moderate lists, `MappingIterator`/`ObjectReader.readValues()` for sequential reading, `SequenceWriter.writeValuesAsArray()` for writing an array, and `writeValues()` with a newline root separator for writing sequences/NDJSON. Choose framing according to the consumer's contract, control memory, and define record-level error policies.

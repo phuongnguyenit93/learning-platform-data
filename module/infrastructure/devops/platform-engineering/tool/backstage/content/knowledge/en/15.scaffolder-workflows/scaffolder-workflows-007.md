@@ -1,31 +1,31 @@
-# Sử dụng điều kiện, vòng lặp và kết quả bước trước
+# Using Conditions, Loops, and Previous Step Outputs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Mô tả cách Scaffolder thực thi các step theo thứ tự và liên kết dữ liệu giữa chúng.
-- Dùng biểu thức template để truyền parameters, secrets và output.
-- Dùng `if` để quyết định step nào được chạy.
-- Dùng `each` để lặp một action trên danh sách và xử lý output dạng mảng.
-- Phân biệt `when` của form parameters với `if` của workflow steps.
-- Dùng `failure()` và `always()` cho cleanup, audit và xử lý sau lỗi.
-- Công bố kết quả có điều kiện qua `spec.output`.
-- Thiết kế workflow có validation, idempotency và khả năng phục hồi.
+- Describe how Scaffolder executes steps sequentially and links data between them.
+- Use template expressions to pass parameters, secrets, and outputs.
+- Use `if` to decide whether a step executes.
+- Use `each` to iterate an action over a list and handle array outputs.
+- Distinguish `when` on form parameters from `if` on workflow steps.
+- Use `failure()` and `always()` for cleanup, auditing, and post-error handling.
+- Conditionally publish results through `spec.output`.
+- Design workflows with validation, idempotency, and recoverability.
 
-## 1. Workflow Scaffolder là chuỗi bước có dữ liệu liên kết
+## 1. A Scaffolder Workflow Is a Sequence of Data-Linked Steps
 
-Một Software Template thường làm nhiều việc để tạo ra kết quả hoàn chỉnh: lấy skeleton, render file, tạo repository, cấu hình webhook, đăng ký entity vào Catalog và có thể triển khai môi trường thử nghiệm. Các bước này có quan hệ phụ thuộc. Ví dụ, bước đăng ký Catalog cần URL repository do bước publish trả về; bước tạo webhook cần repository đã tồn tại.
+A Software Template typically performs multiple tasks to produce a complete outcome: fetching a skeleton, rendering files, creating a repository, configuring webhooks, registering an entity in the Catalog, and optionally deploying a test environment. These steps have dependencies. For instance, the Catalog registration step needs the repository URL returned by the publish step; the webhook creation step requires the repository to exist first.
 
-Scaffolder mô tả chuỗi công việc trong `spec.steps`. Mỗi step gọi một action đã đăng ký ở backend, truyền input vào action và có thể nhận output để dùng ở các step sau.
+Scaffolder defines this sequence of work in `spec.steps`. Each step invokes a backend-registered action, passes inputs to the action, and can produce outputs for subsequent steps.
 
-| Cơ chế | Câu hỏi trả lời | Ví dụ |
+| Mechanism | Question Answered | Example |
 | --- | --- | --- |
-| `if` | Step này có được chạy không? | Chỉ deploy khi người dùng bật tùy chọn |
-| `each` | Cần chạy action này bao nhiêu lần? | Tạo nhiều webhook từ danh sách |
-| `steps.<id>.output` | Step trước đã tạo ra dữ liệu gì? | Lấy repository URL để đăng ký Catalog |
+| `if` | Should this step run? | Deploy only when the user enables the option |
+| `each` | How many times should this action run? | Create multiple webhooks from a list |
+| `steps.<id>.output` | What data did an earlier step produce? | Retrieve repository URL to register in Catalog |
 
-Các cơ chế này được kết hợp bằng biểu thức `${{ ... }}`. Chúng giúp workflow thích ứng với input, tránh lặp cấu hình và truyền kết quả giữa các action.
+These mechanisms combine using `${{ ... }}` expressions. They allow workflows to adapt to inputs, avoid duplicated configuration, and pass results across actions.
 
 ~~~mermaid
 flowchart TD
@@ -43,22 +43,22 @@ flowchart TD
     SKIP --> DONE
 ~~~
 
-Các step trong `spec.steps` được thực thi theo thứ tự khai báo. Một step chỉ có thể dùng output của step đã chạy trước nó. Nếu một step thất bại, các step thông thường phía sau sẽ bị bỏ qua; status-check functions ở phần sau là ngoại lệ có chủ đích.
+Steps in `spec.steps` execute in their declared order. A step can only consume outputs from steps that ran before it. If a step fails, normal subsequent steps are skipped; the status-check functions covered later are an intentional exception.
 
-## 2. Biểu thức template và các context
+## 2. Template Expressions and Contexts
 
-Scaffolder dùng cú pháp `${{ ... }}` để lấy dữ liệu và kết nối các phần của template. Biểu thức được đánh giá khi thực thi workflow; một số biểu thức trong `spec.parameters` được dùng khi frontend dựng form.
+Scaffolder uses `${{ ... }}` syntax to retrieve data and connect parts of a template. Expressions are evaluated during workflow execution; certain expressions in `spec.parameters` are evaluated when the frontend builds the form.
 
-| Context | Nội dung | Ví dụ |
+| Context | Content | Example |
 | --- | --- | --- |
-| `parameters` | Giá trị người dùng nhập trong form | `${{ parameters.name }}` |
-| `steps` | Output từ những step đã thực thi | `${{ steps.publish.output.remoteUrl }}` |
-| `secrets` | Secret được cung cấp cho task | `${{ secrets.registryToken }}` |
-| `environment.parameters` | Giá trị mặc định của môi trường Scaffolder | `${{ environment.parameters.region }}` |
-| `environment.secrets` | Secret cấu hình tập trung ở backend | `${{ environment.secrets.GITHUB_TOKEN }}` |
-| `each` | Giá trị của lượt lặp hiện tại | `${{ each.value }}` |
+| `parameters` | Values entered by the user in the form | `${{ parameters.name }}` |
+| `steps` | Outputs from previously executed steps | `${{ steps.publish.output.remoteUrl }}` |
+| `secrets` | Secrets supplied to the task | `${{ secrets.registryToken }}` |
+| `environment.parameters` | Default values of the Scaffolder environment | `${{ environment.parameters.region }}` |
+| `environment.secrets` | Secrets configured centrally on the backend | `${{ environment.secrets.GITHUB_TOKEN }}` |
+| `each` | Value of the current loop iteration | `${{ each.value }}` |
 
-Ví dụ lấy input và truyền vào action:
+Example reading inputs and passing them into an action:
 
 ~~~yaml
 steps:
@@ -73,11 +73,11 @@ steps:
         description: ${{ parameters.description }}
 ~~~
 
-Các giá trị từ form được tham chiếu qua `parameters`. Action nhận chúng trong `input`; với `fetch:template`, object `values` được đưa vào quá trình render skeleton.
+Form values are referenced via `parameters`. The action receives them in `input`; for `fetch:template`, the `values` object is fed into skeleton rendering.
 
-### 2.1. Giữ nguyên kiểu dữ liệu
+### 2.1. Preserving Data Types
 
-Khi toàn bộ giá trị YAML là một biểu thức `${{ ... }}`, Scaffolder giữ kiểu dữ liệu của kết quả. Boolean vẫn là boolean, array vẫn là array và object vẫn là object:
+When an entire YAML value is a single `${{ ... }}` expression, Scaffolder preserves the result's data type. Booleans remain booleans, arrays remain arrays, and objects remain objects:
 
 ~~~yaml
 input:
@@ -86,31 +86,31 @@ input:
   tags: ${{ parameters.tags }}
 ~~~
 
-Nếu ghép biểu thức với văn bản khác, kết quả sẽ là chuỗi:
+If an expression is concatenated with surrounding text, the result becomes a string:
 
 ~~~yaml
 input:
   imageTag: 'service-v${{ parameters.version }}'
 ~~~
 
-Điểm này quan trọng với action nhận boolean, number, array hoặc object. Nếu action mong boolean nhưng template truyền chuỗi `"true"`, validation có thể thất bại hoặc logic bên trong action có thể hoạt động sai.
+This matters for actions expecting booleans, numbers, arrays, or objects. If an action expects a boolean but the template passes the string `"true"`, validation may fail or internal action logic may behave incorrectly.
 
-### 2.2. Output của action và output của template
+### 2.2. Action Output vs. Template Output
 
-Hai khái niệm có tên gần giống nhau:
+Two similarly named concepts exist:
 
-- `steps.publish.output.remoteUrl` là dữ liệu nội bộ từ action publish, dùng trong những step tiếp theo.
-- `spec.output.links` hoặc `spec.output.text` là thông tin được hiển thị trên trang kết quả sau khi task hoàn tất.
+- `steps.publish.output.remoteUrl` is internal data produced by the publish action for use in later steps.
+- `spec.output.links` or `spec.output.text` is information shown on the results page once the task finishes.
 
-Action output phục vụ việc nối workflow. Template output phục vụ người dùng và là nơi đưa ra link tới repository, entity hoặc nội dung hướng dẫn.
+Action outputs serve to wire the workflow together. Template outputs serve the user by presenting links to repositories, entities, or guidance.
 
-## 3. Lấy kết quả từ step trước
+## 3. Consuming Results from Previous Steps
 
-Mỗi step có `id` duy nhất. Output của action được tham chiếu bằng cấu trúc:
+Each step has a unique `id`. An action's output is referenced using the pattern:
 
 `${{ steps.<stepId>.output.<property> }}`
 
-Ví dụ, action publish trả về `remoteUrl` và `repoContentsUrl`; step register dùng `repoContentsUrl` để đăng ký Catalog entity:
+For example, the publish action returns `remoteUrl` and `repoContentsUrl`; the register step uses `repoContentsUrl` to register the Catalog entity:
 
 ~~~yaml
 steps:
@@ -129,18 +129,18 @@ steps:
       catalogInfoPath: /catalog-info.yaml
 ~~~
 
-Không cần người dùng sao chép URL từ step này sang step khác. Backend nhận output của action publish và chuyển thẳng vào input của action register.
+Users do not need to copy URLs from one step to the next. The backend captures the publish action's output and passes it directly into the register action's input.
 
-### 3.1. Chọn đúng output property
+### 3.1. Choosing the Right Output Property
 
-Output property phụ thuộc vào action cụ thể. Không phải action nào cũng trả về cùng một cấu trúc. Khi viết template:
+Output properties depend on the specific action. Not all actions return the same structure. When authoring a template:
 
-1. Kiểm tra input/output schema của action.
-2. Chọn đúng step ID và property được action công bố.
-3. Kiểm tra giá trị output có thể vắng mặt trong trường hợp nào.
-4. Chỉ tham chiếu output sau khi step tạo ra nó đã chạy.
+1. Check the action's input/output schema.
+2. Pick the exact step ID and property exposed by the action.
+3. Check under what conditions an output value might be absent.
+4. Reference an output only after the step producing it has run.
 
-Ví dụ một action nội bộ có thể trả về:
+For example, an internal action might return:
 
 ~~~yaml
 steps:
@@ -156,11 +156,11 @@ steps:
       namespaceUrl: ${{ steps.reserveNamespace.output.url }}
 ~~~
 
-Ở đây, `createWorkload` phụ thuộc vào kết quả `reserveNamespace`. Nếu bước đặt chỗ thất bại, bước tạo workload sẽ không chạy theo luồng mặc định.
+Here, `createWorkload` depends on the result of `reserveNamespace`. If the reservation step fails, the workload creation step will not run in the default flow.
 
-### 3.2. Đặt tên step để tham chiếu ổn định
+### 3.2. Naming Steps for Stable References
 
-Nên dùng camelCase cho step ID và action ID được tham chiếu trong biểu thức. Tên có dấu gạch ngang có thể bị biểu thức hiểu như phép trừ:
+Use camelCase for step IDs and action IDs referenced in expressions. Names containing hyphens can be parsed as subtraction inside expressions:
 
 ~~~yaml
 steps:
@@ -168,23 +168,23 @@ steps:
     action: publish:github
 ~~~
 
-Tham chiếu thông thường:
+Standard reference:
 
 ~~~yaml
 repoUrl: ${{ steps.publishRepo.output.remoteUrl }}
 ~~~
 
-Nếu phải dùng step ID có dấu gạch ngang, hãy dùng bracket notation:
+If you must use a step ID containing hyphens, use bracket notation:
 
 ~~~yaml
 repoUrl: ${{ steps['publish-repo'].output.remoteUrl }}
 ~~~
 
-### 3.3. Step có điều kiện và output có thể không tồn tại
+### 3.3. Conditional Steps and Missing Outputs
 
-Nếu một step bị bỏ qua bởi `if`, output của step đó không được tạo như khi action thực thi thành công. Những step sau không nên mặc định rằng output luôn tồn tại.
+If a step is skipped by `if`, its outputs are not produced as they would be when the action executes successfully. Subsequent steps must not assume the output always exists.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~yaml
 steps:
@@ -200,7 +200,7 @@ steps:
       url: ${{ steps.deploy.output.url }}
 ~~~
 
-Nếu `enableDeployment` là false, `deploy` bị bỏ qua nhưng `notifyDeployment` vẫn được lên lịch theo điều kiện mặc định. Hãy đặt cùng điều kiện cho step phụ thuộc:
+If `enableDeployment` is `false`, `deploy` is skipped while `notifyDeployment` is still scheduled by default. Apply the same condition to the dependent step:
 
 ~~~yaml
 steps:
@@ -217,13 +217,13 @@ steps:
       url: ${{ steps.deploy.output.url }}
 ~~~
 
-Điều kiện của step phụ thuộc nên phản ánh cùng nhánh logic. Đừng dùng chuỗi rỗng giả làm output hợp lệ nếu action cần URL hoặc resource ID thật.
+The dependent step's condition should mirror the same logical branch. Do not substitute fake empty strings as valid outputs when an action requires a real URL or resource ID.
 
-## 4. Dùng if để điều khiển thực thi step
+## 4. Using if to Control Step Execution
 
-Thuộc tính `if` của một step nhận biểu thức. Nếu biểu thức không truthy, step bị bỏ qua.
+A step's `if` property accepts an expression. If the expression is not truthy, the step is skipped.
 
-Ví dụ chỉ chạy deployment khi người dùng bật tùy chọn:
+Example deploying only when the user enables the option:
 
 ~~~yaml
 spec:
@@ -231,7 +231,7 @@ spec:
     - title: Deployment
       properties:
         enableDeployment:
-          title: Triển khai staging sau khi tạo repository
+          title: Deploy to staging after creating repository
           type: boolean
           default: false
 
@@ -245,11 +245,11 @@ spec:
         environment: staging
 ~~~
 
-Nếu `enableDeployment` là false, step `deployStaging` được đánh dấu skipped và workflow tiếp tục với các step sau. Nếu true, backend gọi action.
+If `enableDeployment` is `false`, `deployStaging` is marked `skipped` and the workflow continues to subsequent steps. If `true`, the backend invokes the action.
 
-### 4.1. Điều kiện dựa trên nhiều giá trị
+### 4.1. Conditions Based on Multiple Values
 
-Có thể dùng biểu thức boolean để kết hợp nhiều tiêu chí:
+Boolean expressions can combine multiple criteria:
 
 ~~~yaml
 steps:
@@ -262,29 +262,29 @@ steps:
       environment: ${{ parameters.environment }}
 ~~~
 
-Ví dụ này chỉ minh họa điều kiện logic. Một giá trị `approved` do người dùng tự nhập không thể thay thế quy trình phê duyệt đáng tin cậy. Với production, trạng thái approval cần đến từ hệ thống hoặc policy có thẩm quyền, và action vẫn phải kiểm tra quyền thực tế trước khi tạo side effect.
+This example only illustrates conditional logic. A user-entered `approved` value cannot replace a trustworthy approval workflow. For production, approval status must come from an authoritative system or policy, and the action itself must verify actual permissions before creating side effects.
 
-### 4.2. if không thay thế validation và authorization
+### 4.2. if Does Not Replace Validation and Authorization
 
-`if` quyết định một step có chạy trong workflow hay không. Nó không xác thực rằng:
+`if` decides whether a step runs in the workflow. It does not validate that:
 
-- Người dùng có quyền gọi action.
-- Tài nguyên đích thuộc đúng tổ chức.
-- Repository chưa tồn tại hoặc user có quyền ghi.
-- Môi trường production đã được phê duyệt.
+- The user has permission to invoke the action.
+- The target resource belongs to the right organization.
+- The repository does not already exist or the user has write access.
+- The production environment has been approved.
 
-Các điều kiện bảo mật cần được kiểm tra ở backend action, Permission Framework và hệ thống đích. Không nên đặt toàn bộ kiểm soát production trong một biểu thức template có thể bị thay đổi bởi người chỉnh sửa template.
+Security conditions must be enforced in backend actions, the Permission Framework, and target systems. Do not place all production controls inside a template expression that could be altered by a template editor.
 
-## 5. Phân biệt when và if
+## 5. Distinguishing when and if
 
-Hai thuộc tính cùng dùng biểu thức nhưng điều khiển hai thời điểm khác nhau:
+Both properties use expressions, yet control two different stages:
 
-| Thuộc tính | Vị trí | Tác động |
+| Property | Location | Effect |
 | --- | --- | --- |
-| `when` | Một phần tử trong `spec.parameters` | Ẩn/hiện toàn bộ bước form dựa trên câu trả lời trước đó |
-| `if` | Một phần tử trong `spec.steps` | Chạy hoặc bỏ qua action step ở backend |
+| `when` | An entry in `spec.parameters` | Shows/hides an entire form step based on previous answers |
+| `if` | An entry in `spec.steps` | Runs or skips an action step on the backend |
 
-Ví dụ, người dùng chọn cloud provider trước, sau đó form mới hiển thị phần cấu hình tương ứng:
+For example, the user selects a cloud provider first, and the form subsequently shows only the corresponding configuration:
 
 ~~~yaml
 spec:
@@ -320,15 +320,15 @@ spec:
         region: ${{ parameters.awsRegion }}
 ~~~
 
-`when` không gọi action. Nó điều khiển wizard và validation của parameter step. `if` không ẩn form; nó điều khiển việc backend thực thi step.
+`when` does not invoke actions. It controls the wizard and parameter step validation. `if` does not hide form fields; it controls backend step execution.
 
-Các trường được dùng trong `when` nên được xác thực ở một parameter step không điều kiện trước đó. Nếu không, người dùng có thể bỏ qua một step chứa trường mà điều kiện phụ thuộc vào nó. Khi `when` false, giá trị của step ẩn được loại khỏi parameters cuối cùng gửi vào `spec.steps`; nếu người dùng đổi lựa chọn trước đó để hiện lại step, các giá trị đã nhập có thể được khôi phục trong form.
+Fields referenced in `when` should be validated in an earlier unconditional parameter step. Otherwise, users could skip a step containing a field that the condition depends on. When `when` is `false`, the hidden step's values are excluded from the final `parameters` sent to `spec.steps`; if the user changes their earlier selection to reveal the step again, previously entered values may be restored in the form.
 
-## 6. Dùng each để lặp một action trên danh sách
+## 6. Using each to Iterate an Action over a List
 
-Khi cùng một action cần thực hiện cho nhiều đối tượng, `each` giúp tránh viết lặp nhiều step. Giá trị `each` phải resolve thành array hoặc object; phần tử hiện tại được truy cập qua `each.value`.
+When the same action must run for multiple items, `each` avoids duplicating steps. The `each` value must resolve to an array or object; the current element is accessed via `each.value`.
 
-Ví dụ người dùng chọn nhiều kênh thông báo:
+Example where a user selects multiple notification channels:
 
 ~~~yaml
 spec:
@@ -338,7 +338,7 @@ spec:
         - channels
       properties:
         channels:
-          title: Kênh cần cấu hình
+          title: Channels to configure
           type: array
           minItems: 1
           items:
@@ -355,11 +355,11 @@ spec:
         channel: ${{ each.value }}
 ~~~
 
-Nếu người dùng chọn `slack`, `email` và `teams`, cùng action `acme:configureNotification` được gọi cho từng phần tử.
+If the user picks `slack`, `email`, and `teams`, the same `acme:configureNotification` action is called for each item.
 
-### 6.1. Lặp trên danh sách object
+### 6.1. Iterating Over a List of Objects
 
-`each` cũng có thể lặp qua array gồm object. Khi đó `each.value` là object hiện tại:
+`each` can also iterate over an array of objects. In that case, `each.value` is the current object:
 
 ~~~yaml
 spec:
@@ -387,17 +387,17 @@ spec:
         url: ${{ each.value.url }}
 ~~~
 
-Mỗi lượt lặp lấy `name` và `url` từ object hiện tại. JSON Schema nên kiểm tra cấu trúc từng phần tử trước khi task chạy.
+Each iteration reads `name` and `url` from the current object. JSON Schema should validate each item's structure before the task executes.
 
-### 6.2. Lặp trên object
+### 6.2. Iterating Over an Object
 
-`each` có thể nhận object; giá trị hiện tại vẫn được cung cấp qua `each.value`. Nếu workflow cần tên khóa để xác định đích, hãy chuyển dữ liệu thành cấu trúc array có trường `name` và `value` rõ ràng trước khi lặp, hoặc dùng custom action nhận toàn bộ object và xử lý theo hợp đồng đã định nghĩa.
+`each` can accept an object; the current value is still provided via `each.value`. If a workflow needs key names to identify targets, convert the data into an array structure with explicit `name` and `value` fields before iterating, or use a custom action that accepts the entire object and handles it per a defined contract.
 
-Đừng dựa vào thứ tự khóa của object để quyết định thứ tự triển khai. Nếu thứ tự có ý nghĩa, dùng array và sắp xếp/validate dữ liệu trước.
+Do not rely on object key ordering to determine deployment order. If order matters, use an array and sort/validate the data beforehand.
 
-### 6.3. Output của step được lặp
+### 6.3. Output of an Iterated Step
 
-Khi dùng `each`, output của step lặp được trả về dưới dạng một array chứa output của từng lượt lặp. Điều này cho phép step sau tổng hợp hoặc sử dụng kết quả:
+When using `each`, the iterated step's output is returned as an array containing the output of each iteration. This allows subsequent steps to aggregate or consume the results:
 
 ~~~yaml
 steps:
@@ -415,32 +415,32 @@ steps:
       results: ${{ steps.createEnvironments.output }}
 ~~~
 
-`results` là mảng output của các lượt lặp. Cấu trúc từng phần tử phụ thuộc output schema của `acme:createEnvironment`. Hãy giữ output gọn và có kiểu rõ ràng để action tổng hợp dễ kiểm tra.
+`results` is an array of iteration outputs. Each item's structure depends on the output schema of `acme:createEnvironment`. Keep outputs concise and well-typed so aggregation actions can inspect them easily.
 
-### 6.4. Giới hạn vòng lặp và side effects
+### 6.4. Loop Bounds and Side Effects
 
-Mỗi phần tử có thể gọi API bên ngoài, tạo tài nguyên hoặc tiêu thụ quota. Trước khi cho phép danh sách lớn:
+Each iteration may call external APIs, provision resources, or consume quota. Before permitting large lists:
 
-- Giới hạn `maxItems` trong JSON Schema.
-- Xác thực từng phần tử trước khi chạy.
-- Xác định cách xử lý khi một lượt lặp thất bại.
-- Thiết kế action idempotent để không tạo duplicate khi retry.
-- Tránh đưa token hoặc dữ liệu nhạy cảm vào phần tử được log.
+- Enforce `maxItems` in JSON Schema.
+- Validate every item before execution.
+- Define how a single iteration failure is handled.
+- Design idempotent actions so retries do not create duplicates.
+- Avoid putting tokens or sensitive data into logged items.
 
-Không nên xem `each` là cơ chế chạy song song. Hãy thiết kế dựa trên thứ tự và hợp đồng của step, không dựa vào giả định các lượt lặp đồng thời.
+Do not treat `each` as a parallel execution mechanism. Design around step ordering and contracts rather than assuming iterations run concurrently.
 
-## 7. Kết hợp if, each và output của step trước
+## 7. Combining if, each, and Previous Step Outputs
 
-Một workflow thực tế có thể:
+A real-world workflow might:
 
-1. Render skeleton một lần.
-2. Publish repository.
-3. Đăng ký Catalog entity bằng URL do publish trả về.
-4. Tạo nhiều webhook bằng danh sách do người dùng cung cấp.
-5. Chỉ deploy nếu người dùng chọn staging.
-6. Đưa link kết quả vào trang output.
+1. Render the skeleton once.
+2. Publish the repository.
+3. Register the Catalog entity using the URL returned by publish.
+4. Create multiple webhooks from a user-supplied list.
+5. Deploy only if the user selects staging.
+6. Surface result links on the output page.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
@@ -520,26 +520,26 @@ spec:
         url: ${{ steps.deployStaging.output.url }}
 ~~~
 
-Ví dụ cần có các action `acme:createWebhook` và `acme:deployService` được đăng ký trong backend. Nếu `webhookTargets` là mảng rỗng, step lặp không tạo webhook. Nếu staging tắt, deploy step bị bỏ qua và link staging cũng không xuất hiện trong output.
+This example requires `acme:createWebhook` and `acme:deployService` actions to be registered in the backend. If `webhookTargets` is an empty array, the iterated step creates no webhooks. If staging is disabled, the deploy step is skipped and the staging link is omitted from the output.
 
-Đối với một template production, các action tạo webhook và deploy cần kiểm tra quyền, xác thực URL/đích đến và áp dụng credential phù hợp. Việc một giá trị được truyền từ form hoặc step trước không khiến nó trở nên đáng tin cậy.
+For a production template, actions creating webhooks and deploying must verify permissions, validate destination URLs, and apply proper credentials. Just because a value came from a form or earlier step does not make it trustworthy.
 
-## 8. Xử lý lỗi bằng failure() và always()
+## 8. Handling Errors with failure() and always()
 
-Theo mặc định, khi một step thất bại, các step thông thường phía sau bị bỏ qua và task kết thúc với trạng thái failed. Điều này có thể để lại tài nguyên bên ngoài đã được tạo ở các bước trước.
+By default, when a step fails, normal subsequent steps are skipped and the task ends in the `failed` state. This can leave behind external resources created by earlier steps.
 
-Scaffolder cung cấp hai status-check functions cho trường `if`:
+Scaffolder provides two status-check functions for the `if` field:
 
-| Hàm | Ý nghĩa |
+| Function | Meaning |
 | --- | --- |
-| `failure()` | Chạy step chỉ khi một step trước đó đã thất bại |
-| `always()` | Chạy step bất kể các step trước thành công hay thất bại |
+| `failure()` | Runs the step only if an earlier step has failed |
+| `always()` | Runs the step regardless of whether earlier steps succeeded or failed |
 
-Chúng phải được gọi bên trong biểu thức, ví dụ `if: ${{ failure() }}`.
+They must be called inside an expression, such as `if: ${{ failure() }}`.
 
-### 8.1. Cleanup khi workflow thất bại
+### 8.1. Cleanup When a Workflow Fails
 
-Ví dụ, workflow tạo một preview environment. Nếu bước kiểm thử hoặc triển khai tiếp theo thất bại, cần xóa preview environment tạm:
+For example, a workflow creates a preview environment. If subsequent testing or deployment fails, the temporary preview environment must be deleted:
 
 ~~~yaml
 steps:
@@ -563,13 +563,13 @@ steps:
       previewId: ${{ steps.createPreview.output.previewId }}
 ~~~
 
-Nếu `runSmokeTests` thất bại, `cleanupPreview` được chạy. Nếu workflow thành công, cleanup step bị bỏ qua và preview environment có thể tiếp tục được sử dụng.
+If `runSmokeTests` fails, `cleanupPreview` runs. If the workflow succeeds, the cleanup step is skipped and the preview environment remains available for use.
 
-Action cleanup cần an toàn khi tài nguyên đã bị xóa hoặc chưa được tạo đầy đủ. Nên dùng resource ID do step tạo tài nguyên trả về; nếu bước tạo tài nguyên có thể thất bại trước khi trả output, action cleanup phải xử lý trường hợp thiếu ID.
+Cleanup actions must be safe when the resource has already been deleted or was never fully created. Prefer using the resource ID returned by the creation step; if the creation step can fail before returning an output, the cleanup action must handle a missing ID gracefully.
 
-### 8.2. Ghi audit hoặc thông báo sau mọi kết quả
+### 8.2. Recording Audits or Notifications for Any Outcome
 
-Có thể dùng `always()` để ghi nhận kết quả bất kể workflow thành công hay thất bại:
+`always()` can be used to record outcomes regardless of whether the workflow succeeded or failed:
 
 ~~~yaml
 steps:
@@ -582,31 +582,31 @@ steps:
       repositoryUrl: ${{ steps.publish.output.remoteUrl }}
 ~~~
 
-Trong thực tế, action audit phải xử lý output có thể vắng mặt, vì publish có thể chưa chạy hoặc đã thất bại. Một cách an toàn là truyền các định danh đầu vào ổn định và để action audit nhận thông tin trạng thái task qua API/context mà nó hỗ trợ, thay vì giả định mọi step output đều tồn tại.
+In practice, an audit action must handle potentially absent outputs, because `publish` may not have run or may have failed. A safe approach is passing stable input identifiers and letting the audit action obtain task status via supported APIs/context rather than assuming every step output exists.
 
-### 8.3. Sau lỗi, step nào còn được chạy?
+### 8.3. After an Error, Which Steps Still Run?
 
-Sau khi một step thất bại, Scaffolder chỉ cố gắng chạy các step phía sau có `if` sử dụng `always()` hoặc `failure()`. Một biểu thức truthy thông thường như `if: ${{ true }}` không đủ để chạy sau lỗi trước đó.
+Once a step fails, Scaffolder only attempts to run subsequent steps whose `if` expression uses `always()` or `failure()`. A regular truthy expression like `if: ${{ true }}` is not sufficient to run after an earlier error.
 
-Điều này giúp workflow có thể khai báo cleanup và audit có chủ đích, đồng thời ngăn các bước tạo tài nguyên mới tiếp tục chạy sau khi luồng đã hỏng.
+This allows workflows to declare cleanup and auditing deliberately while preventing new resource-creation steps from continuing after the flow is broken.
 
-### 8.4. Cleanup không phải rollback giao dịch
+### 8.4. Cleanup Is Not Transactional Rollback
 
-Các action Scaffolder gọi nhiều hệ thống khác nhau, không có một transaction chung bao trùm Git provider, cloud provider và Catalog. Cleanup là một **compensating action** do template author thiết kế:
+Scaffolder actions call diverse systems; there is no single distributed transaction spanning the Git provider, cloud provider, and Catalog. Cleanup is a **compensating action** designed by the template author:
 
-- Chỉ xóa tài nguyên tạm hoặc tài nguyên được tạo trong chính workflow.
-- Không xóa repository hoặc resource có thể đã được người khác sử dụng.
-- Kiểm tra ownership/identifier trước khi xóa.
-- Làm cho cleanup idempotent.
-- Ghi log kết quả cleanup để người vận hành biết có tài nguyên nào cần xử lý thủ công.
+- Delete only temporary resources or resources created within the current workflow.
+- Never delete repositories or resources that may already be in use by others.
+- Verify ownership/identifiers before deleting.
+- Make cleanup idempotent.
+- Log cleanup results so operators know if any resources require manual attention.
 
-Nếu publish repository thành công nhưng Catalog register thất bại, xóa repository có thể không phải lựa chọn đúng. Có thể giữ repository và retry bước register bằng một quy trình riêng. Chọn chiến lược dựa trên giá trị của tài nguyên và khả năng phục hồi.
+If repository publishing succeeds but Catalog registration fails, deleting the repository may not be the right choice. You can keep the repository and retry the register step via a separate process. Choose a strategy based on resource value and recoverability.
 
-## 9. Dùng spec.output để công bố kết quả
+## 9. Using spec.output to Publish Results
 
-Khi task hoàn tất, `spec.output` có thể hiển thị link hoặc nội dung văn bản trên trang kết quả. Nó không phải output nội bộ cho step tiếp theo.
+When a task completes, `spec.output` can display links or text on the results page. It is not internal output for later steps.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 output:
@@ -618,11 +618,11 @@ output:
   text:
     - title: Next steps
       content: |
-        Service đã được tạo. Hãy mở repository để hoàn thiện README
-        và kiểm tra pipeline đầu tiên.
+        The service has been created. Open the repository to finalize the README
+        and inspect the initial pipeline.
 ~~~
 
-Có thể thêm `if` cho từng output item:
+You can add `if` to individual output items:
 
 ~~~yaml
 output:
@@ -641,41 +641,41 @@ output:
       content: Staging environment is ready.
 ~~~
 
-Khi `enableStaging` là false, các item có điều kiện không được đưa vào output. Cách này giúp trang kết quả chỉ hiển thị link tới tài nguyên thực sự được tạo.
+When `enableStaging` is `false`, conditional items are excluded from the output. This ensures the results page only shows links to resources that were actually created.
 
-Không đưa secret, access token hoặc URL có chứa credential vào output. Output hiển thị cho người dùng và có thể được lưu cùng task metadata.
+Never put secrets, access tokens, or URLs containing credentials into outputs. Outputs are displayed to users and may be stored with task metadata.
 
-## 10. Quy tắc thiết kế workflow có thể phục hồi
+## 10. Rules for Designing Recoverable Workflows
 
-Điều kiện, vòng lặp và output giúp workflow linh hoạt; nhưng mỗi nhánh càng có nhiều side effect thì càng cần thiết kế phục hồi.
+Conditions, loops, and outputs make workflows flexible; however, the more side effects each branch creates, the more important recovery design becomes.
 
-### 10.1. Tách bước kiểm tra khỏi bước tạo tài nguyên
+### 10.1. Separate Validation Steps from Resource-Creation Steps
 
-Một workflow nên kiểm tra input và quyền trước khi tạo repository, namespace hoặc deployment. Nếu có thể, dùng các bước validation/read-only trước side effect:
+A workflow should validate inputs and permissions before creating repositories, namespaces, or deployments. Whenever possible, run validation/read-only checks before side effects:
 
-1. Kiểm tra tên và format.
-2. Kiểm tra đích SCM/cloud và quyền credential.
-3. Xác nhận resource chưa tồn tại hoặc đã có quy tắc reconcile.
-4. Tạo resource.
-5. Ghi lại output và tiếp tục.
+1. Validate names and formats.
+2. Check SCM/cloud targets and credential permissions.
+3. Confirm the resource does not already exist or follows reconciliation rules.
+4. Create the resource.
+5. Record outputs and proceed.
 
-Không nên dựa vào `if` để kiểm tra một điều kiện có thể bị thay đổi từ client mà không xác thực lại ở action/backend.
+Do not rely on `if` to check a condition that can be tampered with from a client without re-validating it in the backend/action.
 
-### 10.2. Thiết kế idempotency
+### 10.2. Design for Idempotency
 
-Task có thể được retry hoặc phục hồi sau khi worker restart. Một action có thể đã tạo resource nhưng chưa được ghi nhận là completed. Vì vậy, action có side effect nên:
+Tasks can be retried or recovered after a worker restart. An action may have created a resource before being recorded as `completed`. Therefore, actions with side effects should:
 
-- Dùng ID hoặc idempotency key ổn định.
-- Kiểm tra resource đã tồn tại và thuộc đúng workflow/user.
-- Xử lý create/update theo cách có thể chạy nhiều lần.
-- Trả lại cùng định danh output nếu resource đã được tạo.
-- Không tạo bản sao khi task được resume.
+- Use stable IDs or idempotency keys.
+- Check whether the resource already exists and belongs to the right workflow/user.
+- Handle create/update operations so they can run multiple times safely.
+- Return the same output identifiers if the resource already exists.
+- Avoid creating duplicates when the task resumes.
 
-### 10.3. Task recovery và step output
+### 10.3. Task Recovery and Step Outputs
 
-Khi task recovery được bật, Scaffolder có thể phục hồi task đang ở trạng thái processing sau worker restart/crash. Các step đã hoàn tất được bỏ qua, task tiếp tục từ step chưa hoàn tất và output trước đó được khôi phục để step sau sử dụng.
+When task recovery is enabled, Scaffolder can recover `processing` tasks after a worker restart/crash. Completed steps are skipped, the task resumes from the incomplete step, and previous outputs are restored for later steps.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 scaffolder:
@@ -685,111 +685,111 @@ scaffolder:
       seconds: 30
 ~~~
 
-Nếu cần serialize workspace để tiếp tục dùng file đã fetch/render sau restart, phải cấu hình thêm workspace provider phù hợp. `taskRecovery.enabled` và workspace serialization là hai khả năng liên quan nhưng tách biệt.
+If workspace files must be serialized to remain usable after a restart, an appropriate workspace provider must also be configured. `taskRecovery.enabled` and workspace serialization are related but distinct capabilities.
 
-### 10.4. Lặp nhiều lần và giới hạn tài nguyên
+### 10.4. High Iteration Counts and Resource Limits
 
-Với step dùng `each`, hãy kiểm soát kích thước input và tổng side effect. Ví dụ, một template tạo webhook cho 100 URL không nên chạy chỉ vì form cho phép array không giới hạn.
+For steps using `each`, constrain input size and total side effects. For instance, a template creating webhooks for 100 URLs should not run simply because the form allows an unbounded array.
 
-Đặt `maxItems`, xác thực URL theo allowlist, giới hạn timeout và xử lý rate limit. Nếu một lượt lặp thất bại, task có thể dừng; hãy xác định action có thể chạy lại các phần tử đã hoàn tất hay cần đối soát trước khi retry.
+Set `maxItems`, validate URLs against an allowlist, enforce timeouts, and handle rate limits. If one iteration fails, the task may halt; decide whether the action can safely re-run completed items or needs reconciliation before retrying.
 
-## 11. Các lỗi thường gặp
+## 11. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Output step trước là undefined | Sai step ID/property hoặc step bị skip | Kiểm tra action output schema và điều kiện của step |
-| Biểu thức output trả về `NaN` | Step ID/action ID có dấu gạch ngang nhưng dùng cú pháp dấu chấm | Dùng camelCase hoặc bracket notation |
-| Step deploy luôn bị skip | `if` nhận false/giá trị rỗng hoặc kiểu dữ liệu không đúng | Kiểm tra parameters và kiểu boolean |
-| Form không hiển thị cấu hình cloud | `when` tham chiếu sai field hoặc điều kiện false | Kiểm tra parameter step trước và biểu thức |
-| Field ẩn vẫn xuất hiện trong input action | Dùng sai schema/điều kiện hoặc trường được giữ bởi step hiển thị khác | Kiểm tra `when`, schema và final parameters |
-| Step lặp không chạy | `each` không resolve thành array/object | Kiểm tra dữ liệu và JSON Schema |
-| Step sau không hiểu output lặp | Mong một object đơn nhưng output thực tế là array | Xử lý array hoặc dùng action tổng hợp |
-| Cleanup không chạy sau lỗi | `if` chỉ là biểu thức truthy thông thường | Dùng `failure()` hoặc `always()` |
-| Audit step lỗi khi publish chưa chạy | Tham chiếu output có thể vắng mặt | Làm audit action chịu được dữ liệu thiếu |
-| Retry tạo tài nguyên trùng | Action không idempotent | Kiểm tra resource hiện có và dùng ID ổn định |
-| Output hiển thị link không tồn tại | Link không có điều kiện tương ứng với step tạo resource | Thêm `if` vào output item |
-| Task hoàn tất nhưng file workspace mất sau restart | Chỉ bật recovery, chưa cấu hình workspace provider | Cấu hình provider hỗ trợ workspace serialization |
+| Previous step output is undefined | Wrong step ID/property or step was skipped | Check action output schema and step conditions |
+| Output expression evaluates to `NaN` | Step ID/action ID contains hyphens with dot notation | Use camelCase or bracket notation |
+| Deploy step is always skipped | `if` receives `false`/empty value or wrong data type | Check parameters and boolean types |
+| Form hides cloud configuration | `when` references wrong field or evaluates to `false` | Check earlier parameter step and expression |
+| Hidden field still appears in action input | Invalid schema/condition or field kept by another visible step | Check `when`, schema, and final parameters |
+| Iterated step does not run | `each` does not resolve to an array/object | Inspect data and JSON Schema |
+| Subsequent step fails to read loop output | Expects a single object whereas output is an array | Handle array or use an aggregation action |
+| Cleanup does not run after error | `if` is only a regular truthy expression | Use `failure()` or `always()` |
+| Audit step errors when publish never ran | References potentially absent outputs | Make audit action resilient to missing data |
+| Retry creates duplicate resources | Action is not idempotent | Check existing resources and use stable IDs |
+| Output displays link to nonexistent resource | Link lacks condition matching creation step | Add `if` to the output item |
+| Task completes but workspace files lost after restart | Recovery enabled without workspace provider | Configure a provider supporting workspace serialization |
 
-## 12. Quy trình xây dựng một workflow
+## 12. Process for Building a Workflow
 
-Khi thiết kế template có điều kiện, vòng lặp và output liên kết, hãy làm theo thứ tự:
+When designing a template with conditions, loops, and linked outputs, proceed in order:
 
-1. **Xác định kết quả:** repository, Component, deployment hoặc tài nguyên nào phải được tạo.
-2. **Liệt kê input:** tách dữ liệu bắt buộc, tùy chọn, secret và dữ liệu do hệ thống cấp.
-3. **Vẽ dependency:** xác định step nào cần output của step nào.
-4. **Đặt step ID:** dùng tên ổn định, dễ đọc và dễ tham chiếu.
-5. **Thêm điều kiện:** dùng `if` cho action step và `when` cho parameter wizard.
-6. **Thêm vòng lặp:** dùng `each` khi cùng action xử lý nhiều phần tử cùng schema.
-7. **Thiết kế failure path:** xác định step nào cần cleanup, audit hoặc thông báo.
-8. **Công bố output:** chỉ hiển thị link/nội dung khi tài nguyên tương ứng đã tồn tại.
-9. **Kiểm tra idempotency:** thử retry và task recovery để tránh side effect trùng.
-10. **Kiểm thử nhánh:** chạy với input bật/tắt điều kiện, danh sách rỗng/nhiều phần tử và lỗi ở các step khác nhau.
+1. **Define outcomes:** which repository, Component, deployment, or resources must be created.
+2. **Inventory inputs:** separate required, optional, secret, and system-supplied data.
+3. **Map dependencies:** identify which steps require outputs from which earlier steps.
+4. **Name step IDs:** choose stable, readable, easily referenced names.
+5. **Add conditions:** use `if` for action steps and `when` for parameter wizard steps.
+6. **Add loops:** use `each` when the same action processes multiple items sharing a schema.
+7. **Design failure paths:** identify steps needed for cleanup, auditing, or notifications.
+8. **Publish outputs:** display links/content only when the corresponding resource exists.
+9. **Verify idempotency:** test retries and task recovery to avoid duplicate side effects.
+10. **Test branches:** run with conditions toggled on/off, empty/multi-item lists, and simulated errors at different steps.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập A — Truyền output giữa các step
+### Exercise A — Passing Outputs Between Steps
 
-Một template tạo repository GitHub và đăng ký Component vào Catalog.
+A template creates a GitHub repository and registers a Component in the Catalog.
 
-Yêu cầu:
+Requirements:
 
-1. Viết step `publishRepo` dùng `publish:github`.
-2. Viết step `registerComponent` dùng output `repoContentsUrl`.
-3. Trả link repository và entity reference trong `spec.output`.
-4. Giải thích khác nhau giữa `steps.publishRepo.output` và `spec.output.links`.
+1. Write a `publishRepo` step using `publish:github`.
+2. Write a `registerComponent` step using the `repoContentsUrl` output.
+3. Return the repository link and entity reference in `spec.output`.
+4. Explain the difference between `steps.publishRepo.output` and `spec.output.links`.
 
-### Bài tập B — Điều kiện triển khai
+### Exercise B — Conditional Deployment
 
-Template có parameter boolean `enableStaging`. Khi true, workflow deploy staging; khi false, bỏ qua deploy.
+A template has a boolean parameter `enableStaging`. When `true`, the workflow deploys to staging; when `false`, deployment is skipped.
 
-Yêu cầu:
+Requirements:
 
-1. Viết parameter có default false.
-2. Viết step deploy dùng `if`.
-3. Viết step thông báo chỉ chạy khi staging được bật.
-4. Chỉ hiển thị link staging trong output khi deployment thực sự được yêu cầu.
-5. Giải thích vì sao action vẫn phải kiểm tra authorization ở backend.
+1. Write the parameter with default `false`.
+2. Write the deploy step using `if`.
+3. Write a notification step that runs only when staging is enabled.
+4. Display the staging link in output only when deployment was actually requested.
+5. Explain why the action must still enforce authorization in the backend.
 
-### Bài tập C — Lặp trên danh sách webhook
+### Exercise C — Iterating Over a Webhook List
 
-Người dùng nhập tối đa 5 webhook gồm `name` và `url`.
+Users enter up to 5 webhooks consisting of `name` and `url`.
 
-Yêu cầu:
+Requirements:
 
-1. Viết JSON Schema cho array object.
-2. Dùng `each` để gọi action tạo webhook.
-3. Giải thích cấu trúc output của step lặp.
-4. Đề xuất cách kiểm tra URL và tránh tạo webhook trùng khi retry.
+1. Write the JSON Schema for the array of objects.
+2. Use `each` to invoke the webhook creation action.
+3. Explain the output structure of the iterated step.
+4. Propose how to validate URLs and avoid creating duplicate webhooks on retry.
 
-### Bài tập D — Cleanup khi thất bại
+### Exercise D — Cleanup on Failure
 
-Workflow tạo preview environment, chạy smoke test rồi publish kết quả. Nếu smoke test thất bại, cần xóa preview; dù thành công hay thất bại đều cần ghi audit event.
+A workflow creates a preview environment, runs smoke tests, and then publishes results. If smoke tests fail, delete the preview; whether it succeeds or fails, record an audit event.
 
-Yêu cầu:
+Requirements:
 
-1. Viết step cleanup dùng `failure()`.
-2. Viết step audit dùng `always()`.
-3. Xử lý trường hợp output của bước tạo preview không tồn tại.
-4. Giải thích vì sao cleanup là compensating action, không phải transaction rollback.
+1. Write the cleanup step using `failure()`.
+2. Write the audit step using `always()`.
+3. Handle the case where the preview creation step's output does not exist.
+4. Explain why cleanup is a compensating action rather than a transaction rollback.
 
-### Bài tập E — Debug một workflow có nhánh
+### Exercise E — Debugging a Branched Workflow
 
-Template có hai parameter step theo `when`, ba action step theo `if` và một action lặp theo `each`. Task bị lỗi ở lượt lặp thứ ba.
+A template has two parameter steps using `when`, three action steps using `if`, and one iterated action using `each`. The task errors during the third iteration.
 
-Yêu cầu:
+Requirements:
 
-1. Xác định các step tiếp theo mặc định sẽ bị bỏ qua.
-2. Nêu cách chạy cleanup và audit sau lỗi.
-3. Xác định output của step lặp có thể được dùng thế nào khi chỉ một số lượt đã thành công.
-4. Đề xuất cách thiết kế action để retry không tạo lại side effect đã hoàn thành.
+1. Identify which subsequent steps will be skipped by default.
+2. Explain how to run cleanup and audit steps after the failure.
+3. Explain how the iterated step's output can be handled when only some iterations succeeded.
+4. Propose how to design the action so retrying does not re-create already completed side effects.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-`if` điều khiển việc backend có chạy một action step hay không; `each` áp dụng cùng action cho nhiều phần tử; `steps.<id>.output` nối dữ liệu giữa các bước; `when` điều khiển các bước nhập liệu của wizard. `failure()` và `always()` giúp xử lý các công việc sau lỗi, còn `spec.output` công bố kết quả cho người dùng.
+`if` controls whether the backend executes an action step; `each` applies the same action across multiple items; `steps.<id>.output` wires data between steps; `when` controls wizard input steps. `failure()` and `always()` handle post-error tasks, while `spec.output` publishes results to users.
 
-Workflow tốt thể hiện rõ dependency, kiểm soát dữ liệu đầu vào, giới hạn side effect và có đường xử lý lỗi. Hãy dùng output của action làm hợp đồng giữa các step, kiểm tra điều kiện ở backend, thiết kế cleanup an toàn và bảo đảm action có thể chạy lại mà không tạo tài nguyên trùng. Đó là nền tảng để các Scaffolder workflow của developer portal vận hành ổn định.
+A well-designed workflow makes dependencies explicit, validates input data, bounds side effects, and defines error-handling paths. Use action outputs as contracts between steps, enforce conditions in the backend, design safe cleanup, and ensure actions can be re-run without duplicating resources. That is the foundation for reliable Scaffolder workflows in a developer portal.
 
-## Tài liệu chính thức để đối chiếu
+## Official Documentation References
 
 - [Writing Templates — Steps, Expressions, Conditions and Outputs](https://backstage.io/docs/features/software-templates/writing-templates/)
 - [Writing Templates — Next Documentation](https://backstage.io/docs/next/features/software-templates/writing-templates/)

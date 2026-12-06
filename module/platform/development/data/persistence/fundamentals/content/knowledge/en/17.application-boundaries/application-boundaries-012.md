@@ -1,78 +1,78 @@
-# Kiểm soát tác dụng phụ trước và sau commit
+# Controlling Side Effects Before and After Commit
 
-Trong chương **Ranh giới ứng dụng** của **DATA_PERSISTENCE_FUNDAMENTALS**, một câu hỏi quan trọng khi thiết kế persistence cho Java là: **nếu một nghiệp vụ vừa ghi cơ sở dữ liệu vừa gửi email, gọi API thanh toán hoặc phát message, ta phải thực hiện những tác dụng phụ ấy trước hay sau `COMMIT`?**
+In the **Application Boundaries** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, an important question when designing Java persistence is: **if a business operation writes to a database and also sends an email, calls a payment API, or publishes a message, should those side effects run before or after `COMMIT`?**
 
-Câu trả lời không đơn giản là “cứ đưa vào transaction” hoặc “cứ chạy sau commit”. Giao dịch database có thể bảo đảm tính nguyên tử giữa các thay đổi **cùng thuộc tài nguyên được quản lý**, nhưng không mặc nhiên rollback được email đã gửi, lệnh HTTP đã tới bên thứ ba, file đã ghi, cache đã thay đổi hoặc message đã được broker nhận. Ngay cả hành động thực hiện **sau khi DB commit** cũng có thể bị mất nếu tiến trình dừng ở khoảng thời gian giữa commit và phát sự kiện.
+The answer is not simply "put them inside the transaction" or "run them after commit." A database transaction guarantees atomicity among changes **belonging to the same managed resource**, yet it cannot automatically roll back an already-sent email, an HTTP call received by a third party, a written file, a mutated cache, or a message accepted by a broker. Even actions executed **after DB commit** can be lost if the process crashes in the window between commit and event emission.
 
-Bài này giúp người học đặt **ranh giới giao dịch**, phân biệt tác dụng phụ có thể đảo ngược và không thể đảo ngược, chọn cơ chế `afterCommit`, **transactional outbox**, idempotency hoặc saga đúng bối cảnh, đồng thời thiết kế retry, kiểm thử và quan sát để ứng dụng Java duy trì hành vi có thể giải thích được khi gặp lỗi.
+This lesson helps learners place **transaction boundaries**, distinguish reversible from irreversible side effects, choose `afterCommit`, **transactional outbox**, idempotency, or sagas in the right context, and design retries, tests, and observability so Java applications maintain explainable behavior when failures occur.
 
-## 1. Nhận diện tác dụng phụ và phạm vi ACID
+## 1. Identifying Side Effects and ACID Scope
 
-Một **tác dụng phụ** (*side effect*) là thay đổi trạng thái bên ngoài giá trị trả về của một hàm. Trong nghiệp vụ đặt hàng, có thể có những thao tác sau:
+A **side effect** is any state change outside a function's return value. An ordering workflow might include:
 
-| Thao tác | Hệ thống chịu tác động | Có được rollback cùng transaction DB? |
+| Operation | Affected System | Rolled Back with DB Transaction? |
 | --- | --- | --- |
-| `INSERT orders`, `UPDATE inventory` trên cùng database/transaction | Database | **Có**, nếu được thực hiện trong cùng transaction đúng cách |
-| Ghi một hàng `outbox_events` trên cùng database/transaction | Database | **Có**, cùng transaction với thay đổi nghiệp vụ |
-| Gửi email/SMS | Mail/SMS provider | **Không**, transaction DB không thể thu hồi email đã gửi |
-| Gọi API tính phí thẻ | Payment provider | **Không**, cần hợp đồng idempotency và phương án bù trừ/hoàn tiền |
-| Publish message trực tiếp tới broker | Message broker | **Không mặc nhiên**, ngay cả khi broker có transaction riêng |
-| Ghi file lên object storage | Storage service | **Không**, cần thiết kế cleanup/khôi phục riêng |
-| Xóa/ghi cache phân tán | Cache service | **Không**, cần invalidation, TTL, version hoặc cơ chế đồng bộ |
-| Gửi metric/log | Observability backend | Thường **không cần** rollback, nhưng phải không làm thay đổi quyết định nghiệp vụ |
+| `INSERT orders`, `UPDATE inventory` on same DB/transaction | Database | **Yes**, when executed properly inside the same transaction |
+| Inserting an `outbox_events` row in same DB/transaction | Database | **Yes**, atomic with the business data change |
+| Sending email/SMS | Mail/SMS provider | **No**, DB transaction cannot recall a sent email |
+| Calling card-charge API | Payment provider | **No**, requires idempotency contracts and refund/compensation |
+| Publishing directly to a broker | Message broker | **Not automatically**, even if the broker has its own transactions |
+| Writing a file to object storage | Storage service | **No**, requires separate cleanup/recovery design |
+| Evicting/writing distributed cache | Cache service | **No**, requires invalidation, TTLs, versions, or sync mechanisms |
+| Emitting metrics/logs | Observability backend | Usually **no need** to roll back, provided it never alters business decisions |
 
-> **Phạm vi nguyên tử cần được định nghĩa rõ:** transaction cục bộ trên một database **không** tự bao gồm tài nguyên bên ngoài. Cũng không nên đồng nhất “gọi hai phương thức Java trong một `@Transactional`” với “hai hệ thống bên ngoài commit nguyên tử”.
+> **Atomic scope must be defined explicitly:** a local transaction on one database **does not** automatically encompass external resources. Nor should "calling two Java methods inside one `@Transactional`" be mistaken for "two external systems committing atomically."
 
-Khi thiết kế use case, hãy viết ra **bất biến dữ liệu** và **lời hứa với người dùng**. Ví dụ:
+When designing a use case, write down its **data invariants** and **user promises**. For instance:
 
-- Không tạo đơn hàng `CONFIRMED` nếu chưa có quyền giữ hàng.
-- Với một `order_id`, không thu tiền hai lần cho cùng một ý định thanh toán.
-- Khi đơn đã được commit, sự kiện `OrderCreated` phải **cuối cùng được đưa tới kênh xử lý**, kể cả ứng dụng khởi động lại.
-- Không gửi email “Đặt hàng thành công” cho đơn đã rollback.
+- Never create a `CONFIRMED` order without valid inventory reservation.
+- For a given `order_id`, never charge twice for the same payment intent.
+- Once an order commits, the `OrderCreated` event must **eventually reach processing**, even across application restarts.
+- Never send an "Order Confirmed" email for a rolled-back order.
 
-Những lời hứa trên liên quan tới **nhiều hệ thống**; cần phân biệt phần DB giải quyết được và phần phải dùng cơ chế ứng dụng.
+Those promises span **multiple systems**; separate what the database solves from what application mechanisms must cover.
 
-## 2. Hai cách gọi tác dụng phụ trực tiếp đều có lỗ hổng
+## 2. Both Direct Side-Effect Call Orderings Have Flaws
 
-Giả sử service thực hiện ba bước: lưu đơn, phát `OrderCreated` lên broker, xác nhận giao dịch.
+Suppose a service performs three steps: save the order, publish `OrderCreated` to a broker, and commit the transaction.
 
-### 2.1. Phát thông báo **trước commit**
+### 2.1. Publishing **Before Commit**
 
 ```text
 BEGIN
   INSERT orders ...
-  PUBLISH OrderCreated đến broker → thành công
-  INSERT order_items ... → lỗi
+  PUBLISH OrderCreated to broker → succeeds
+  INSERT order_items ... → fails
 ROLLBACK
 ```
 
-Broker đã nhận message, consumer có thể gửi email hoặc giao hàng, nhưng **đơn hàng chưa từng commit**. Nếu consumer đọc DB, nó có thể không thấy đơn do transaction đang mở hoặc đã rollback. Nếu message chứa dữ liệu đơn, consumer còn có thể dùng nội dung của một đơn không tồn tại.
+The broker received the message, and consumers may send emails or dispatch shipments, yet **the order never committed**. If a consumer reads the DB, it may not see the order due to an open or rolled-back transaction. If the message carries order data, consumers act on details of an order that does not exist.
 
-Việc dùng `flush()` của JPA trước publish không giải quyết vấn đề. **Flush không phải commit**: SQL có thể đã gửi tới DB, nhưng transaction vẫn có thể rollback.
+Calling JPA's `flush()` before publishing does not solve this. **Flush is not commit**: SQL may have reached the DB, yet the transaction can still roll back.
 
-### 2.2. Phát thông báo **sau commit** theo thứ tự thông thường
+### 2.2. Publishing **After Commit** in Ordinary Sequence
 
 ```text
 BEGIN
   INSERT orders ...
-COMMIT → thành công
+COMMIT → succeeds
 
---- Tiến trình Java crash tại đây ---
+--- Java process crashes here ---
 
-PUBLISH OrderCreated → chưa từng xảy ra
+PUBLISH OrderCreated → never happens
 ```
 
-Đơn đã có trong DB, nhưng hệ thống downstream không nhận sự kiện. Nếu ứng dụng chỉ gọi `eventPublisher.publish(...)` trong câu lệnh tiếp theo của service, nó **không có bản ghi bền vững** chứng minh còn một thông báo phải gửi sau khi tiến trình khởi động lại.
+The order exists in the DB, yet downstream systems never receive the event. If the application merely runs `eventPublisher.publish(...)` on the next line in the service, it leaves **no durable record** proving an unsent notification remains after process restart.
 
-### 2.3. Nhìn theo cửa sổ lỗi
+### 2.3. Viewing Through Failure Windows
 
-| Thời điểm sự cố | DB | Hệ thống ngoài | Nguy cơ |
+| Failure Timing | DB | External System | Hazard |
 | --- | --- | --- | --- |
-| External call thành công, sau đó DB rollback | Chưa xác nhận | Đã có tác dụng phụ | **Ghost side effect**: email/charge cho dữ liệu không commit |
-| DB commit xong, trước external call | Đã xác nhận | Chưa có tác dụng phụ | **Missing side effect**: mất sự kiện |
-| External call thành công, phản hồi bị mất | Đã/đang xử lý | Có thể đã thực hiện | **Unknown outcome**: retry có thể gây trùng |
-| External call thất bại tạm thời sau commit | Đã xác nhận | Chưa thành công | Không thể rollback DB đã commit chỉ vì lỗi bên ngoài |
-| Consumer xử lý message rồi crash trước khi ACK | Đã xác nhận | Có thể đã thực hiện | Broker có thể gửi lại, gây duplicate |
+| External call succeeds, then DB rolls back | Uncommitted | Side effect occurred | **Ghost side effect:** email/charge for uncommitted data |
+| DB commits, crash before external call | Committed | No side effect | **Missing side effect:** lost event |
+| External call succeeds, response lost | Committed/processing | Likely executed | **Unknown outcome:** retry risks duplication |
+| External call transiently fails post-commit | Committed | Not yet completed | Cannot roll back already-committed DB over external failure |
+| Consumer processes message then crashes before ACK | Committed | Likely executed | Broker redelivers, risking duplicates |
 
 ```mermaid
 sequenceDiagram
@@ -81,26 +81,26 @@ sequenceDiagram
     participant MQ as Message Broker
     App->>DB: BEGIN + INSERT order
     App->>DB: COMMIT
-    DB-->>App: ACK commit
-    Note over App: Cửa sổ crash / mất mạng
+    DB-->>App: Commit ACK
+    Note over App: Crash / network-drop window
     App->>MQ: Publish OrderCreated
-    MQ-->>App: ACK publish
-    Note over App,MQ: ACK có thể bị mất dù broker đã nhận
+    MQ-->>App: Publish ACK
+    Note over App,MQ: ACK may be lost even though broker received it
 ```
 
-**Kết luận:** Việc sắp thứ tự câu lệnh là cần thiết, nhưng **chỉ đổi thứ tự không thể loại bỏ mọi cửa sổ lỗi** khi hai hệ thống có commit độc lập.
+**Conclusion:** Ordering statements properly is necessary, yet **reordering alone cannot eliminate all failure windows** when two systems commit independently.
 
-## 3. Trước commit nên thực hiện những gì?
+## 3. What Should Happen Before Commit?
 
-Trước khi commit, ưu tiên các thao tác giúp **quyết định tính hợp lệ và ghi trạng thái nghiệp vụ trong cùng transaction**:
+Before commit, prioritize operations that **determine validity and persist business state in the same transaction**:
 
-1. Validate input thuần túy không cần I/O, chẳng hạn `quantity > 0`; có thể làm trước khi mở transaction để giữ transaction ngắn.
-2. Đọc và kiểm tra dữ liệu cần thiết với isolation/locking thích hợp.
-3. Ghi các thay đổi phải thành công hoặc thất bại **cùng nhau** trong một DB transaction.
-4. Ghi **ý định phát sự kiện** vào bảng outbox nếu thông báo phải bền vững sau commit.
-5. Hoàn tất constraint, kiểm tra affected rows/optimistic version và xử lý lỗi trước khi trả kết quả.
+1. Pure I/O-free input validation (e.g., `quantity > 0`); run before opening the transaction to keep it short.
+2. Reading and verifying required data under appropriate isolation/locking.
+3. Writing all changes that must succeed or fail **together** inside one DB transaction.
+4. Recording **event-emission intent** in an outbox table when notifications must survive post-commit crashes.
+5. Enforcing constraints, checking affected rows/optimistic versions, and handling errors before returning.
 
-Ví dụ giữ hàng có điều kiện:
+Conditional stock reservation example:
 
 ```sql
 BEGIN;
@@ -109,37 +109,37 @@ UPDATE inventory
    SET available = available - :quantity
  WHERE product_id = :product_id
    AND available >= :quantity;
--- Yêu cầu đúng 1 hàng được cập nhật.
+-- Require exactly 1 row updated.
 
 INSERT INTO orders(id, status, quantity)
 VALUES (:order_id, 'CONFIRMED', :quantity);
 
--- Ghi ý định phát OrderCreated cùng transaction nếu dùng outbox.
+-- Record intent to emit OrderCreated in the same transaction if using outbox.
 COMMIT;
 ```
 
-Nếu `UPDATE` không cập nhật hàng nào, **không** được tiếp tục tạo đơn rồi coi nghiệp vụ thành công. Nếu bất kỳ câu ghi nào thất bại, transaction phải rollback; không được để một repository tự commit trước khi toàn bộ quy trình hoàn tất.
+If `UPDATE` affects 0 rows, **do not** proceed to insert the order or treat the flow as successful. If any write fails, roll back the transaction; never let a repository commit early before the entire workflow finishes.
 
-### 3.1. Không nhầm kiểm tra với tác dụng phụ không đảo ngược
+### 3.1. Do Not Mistake Checks for Irreversible Side Effects
 
-Gọi một API bên ngoài để **lấy báo giá** có thể là thao tác chỉ đọc theo hợp đồng provider; gọi API để **giữ tiền hoặc gửi email** là thay đổi bên ngoài. Nhưng ngay cả HTTP GET cũng có thể ghi log, đếm quota hoặc bị provider triển khai side effect; cần xác định hợp đồng thực tế.
+Calling an external API to **fetch a price quote** may be read-only per provider contract; calling an API to **hold funds or send email** is an external mutation. Even HTTP `GET` can log audit entries, consume quotas, or hide provider-side mutations; always verify real API contracts.
 
-Nếu dữ liệu từ dịch vụ ngoài cần được dùng để ra quyết định, hãy cân nhắc:
+When external data informs decisions, consider:
 
-- Gọi lấy thông tin **trước khi mở transaction DB** nếu chấp nhận dữ liệu có thể thay đổi theo thời gian và có chính sách kiểm tra lại.
-- Áp dụng timeout, xác thực, version/expiry cho dữ liệu nhận được.
-- Không giữ khóa DB trong lúc đợi lời gọi mạng dài nếu không có lý do và giới hạn chặt.
-- Nếu hệ thống bên ngoài cần thay đổi trạng thái, thiết kế **quy trình nhiều bước** thay vì kỳ vọng rollback DB sẽ đảo ngược nó.
+- Fetching info **before opening the DB transaction** if time-sensitive drift is acceptable and re-validation policies exist.
+- Applying timeouts, authentication, and versions/expiries to received data.
+- Avoiding holding DB locks across long network calls unless strictly justified and tightly bounded.
+- If the external system must change state too, designing a **multi-step workflow** instead of expecting a DB rollback to undo it.
 
-### 3.2. `beforeCommit` không phải nơi gửi tác dụng phụ đáng tin cậy
+### 3.2. `beforeCommit` Is Not a Reliable Place for External Side Effects
 
-Một số framework có callback trước commit. Đây có thể là nơi kiểm tra trạng thái hoặc hoàn thiện công việc **thuộc cùng transaction** theo hợp đồng framework, nhưng **không phải thời điểm an toàn để gửi email/charge**: callback thành công rồi commit vẫn có thể thất bại. Ngoài ra, callback trước commit không thay thế constraint database hoặc `flush` đúng cách.
+Some frameworks expose pre-commit callbacks. These can validate state or finish work **inside the same transaction** per framework contract, yet they are **not safe points to send emails or charge cards**: callbacks can succeed while the final commit fails. Pre-commit callbacks also do not replace database constraints or proper `flush`ing.
 
-Nguyên tắc đơn giản: tác dụng phụ **không thể rollback** không được phát trước khi có quyết định commit cuối cùng mà không có **cơ chế bù trừ/idempotency** được thiết kế có chủ đích.
+Simple rule: **irreversible** side effects must not fire prior to final commit without an intentionally designed **compensation/idempotency mechanism**.
 
-## 4. Ranh giới transaction tại service, không phải tại mỗi repository
+## 4. Transaction Boundary at the Service, Not Inside Each Repository
 
-Trong ứng dụng Java, transaction thường bao quanh **một use case có ý nghĩa nghiệp vụ**. Repository xử lý thao tác lưu trữ, còn service điều phối các bước cần chung quyết định commit:
+In Java applications, transactions typically wrap **one meaningful business use case**. Repositories handle storage operations while services coordinate steps sharing a commit decision:
 
 ```java
 @Service
@@ -178,25 +178,25 @@ public final class OrderService {
 }
 ```
 
-Các repository và `InsufficientStockException` là API/lớp giả định của ứng dụng. Ví dụ dựa trên Spring imperative transaction management cấu hình đúng: cả ba repository phải tham gia **cùng một transaction manager và cùng cơ sở dữ liệu**. Mẫu này **không** gọi broker hay mail provider trong transaction. Khi commit thành công, thông tin đơn và **bản ghi yêu cầu phát event** cùng được lưu bền vững; khi rollback, cả hai cùng bị hủy.
+The repositories and `InsufficientStockException` are hypothetical application APIs. The example relies on properly configured Spring imperative transaction management: all three repositories must participate in **the same transaction manager and database**. This pattern **does not** call brokers or mail providers inside the transaction. On commit, order data and **event-publish intent** persist together; on rollback, both vanish.
 
-Nếu service dùng JDBC thuần, nguyên tắc tương tự: service sở hữu một `Connection`, đặt `autoCommit(false)`, truyền cùng connection cho repository, rồi `commit`/`rollback` một lần. Không để mỗi repository tự mượn connection và tự commit nếu các bước phải nguyên tử.
+With plain JDBC, the same rule applies: the service owns one `Connection`, sets `autoCommit(false)`, passes that connection to repositories, and calls `commit`/`rollback` once. Never let repositories borrow separate connections and commit independently when steps must be atomic.
 
-### 4.1. Tránh transaction mở quá lâu
+### 4.1. Avoid Holding Transactions Open Too Long
 
-Không giữ DB transaction trong thời gian:
+Never hold a DB transaction open while:
 
-- Đợi người dùng xác nhận một màn hình.
-- Đợi một HTTP API thanh toán xử lý hàng chục giây.
-- Upload video lớn hoặc xử lý file lâu.
-- Gửi email hàng loạt hay đợi broker hồi phục.
-- Chờ worker/`CompletableFuture` ở luồng khác mà không có ranh giới rõ ràng.
+- Waiting for user confirmation on a screen.
+- Waiting tens of seconds on an HTTP payment API.
+- Uploading large videos or running slow file processing.
+- Sending bulk emails or waiting for broker recovery.
+- Waiting on workers/`CompletableFuture` across threads without clear boundaries.
 
-Làm vậy giữ connection, khóa và snapshot lâu hơn cần thiết, tăng nguy cơ deadlock và timeout, **nhưng vẫn không tạo tính nguyên tử với hệ thống ngoài**. Hãy tách thành nhiều bước có trạng thái nghiệp vụ bền vững và xử lý bất đồng bộ khi phù hợp.
+Doing so holds connections, locks, and snapshots unnecessarily, raising deadlock and timeout risk **without creating cross-system atomicity**. Split into steps with durable business states and asynchronous processing where appropriate.
 
-## 5. Chạy tác vụ sau commit: hữu ích, nhưng không bền vững
+## 5. Running Tasks After Commit: Useful, Yet Not Durable
 
-Các framework cung cấp **transaction callbacks** để chạy logic ở những pha nhất định. Trong Spring, `TransactionSynchronization` có những callback như `beforeCommit`, `afterCommit` và `afterCompletion`. Dùng chúng cần hiểu chính xác **bảo đảm** của từng pha.
+Frameworks provide **transaction callbacks** to execute logic during specific phases. In Spring, `TransactionSynchronization` offers `beforeCommit`, `afterCommit`, and `afterCompletion`. Using them requires understanding each phase's exact **guarantees**.
 
 ```java
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -212,8 +212,8 @@ public void scheduleBestEffortNotification(UUID orderId) {
         new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                // Chỉ nên dùng cho hoạt động best-effort không cần
-                // bảo đảm giao thông báo khi tiến trình crash.
+                // Use only for best-effort actions where losing the
+                // notification on process crash is acceptable.
                 notificationDispatcher.trySignal(orderId);
             }
         }
@@ -221,26 +221,26 @@ public void scheduleBestEffortNotification(UUID orderId) {
 }
 ```
 
-Đây là ví dụ **best-effort**, không phải phương án bảo đảm gửi sự kiện. `notificationDispatcher` là abstraction giả định và phải có cách xử lý lỗi/timeout rõ ràng. Nếu callback là bắt buộc để hoàn tất nghiệp vụ mà không có bản ghi bền vững, **không thể tránh mất việc** khi tiến trình dừng sau commit trước callback.
+This is a **best-effort** example, not guaranteed event delivery. `notificationDispatcher` is a hypothetical abstraction needing explicit error and timeout handling. If a callback is mandatory to complete business work without a durable record, **losing work cannot be prevented** if the process dies after commit before the callback runs.
 
-### 5.1. `afterCommit` đã ngoài transaction commit, nhưng tài nguyên có thể chưa dọn
+### 5.1. `afterCommit` Runs Outside the Committed Transaction, Yet Resources May Still Be Bound
 
-Trong Spring, `afterCommit()` chạy sau khi giao dịch chính đã commit; tại thời điểm callback, một số tài nguyên transaction có thể **vẫn còn được liên kết với luồng** trước khi cleanup. Vì vậy, nếu callback tiếp tục gọi repository ghi dữ liệu, thao tác đó có thể tham gia vào ngữ cảnh tài nguyên còn tồn tại nhưng **không có lần commit tiếp theo** cho transaction chính.
+In Spring, `afterCommit()` executes after the primary transaction has committed; during the callback, some transaction resources may **still be bound to the thread** prior to cleanup. Consequently, if the callback invokes a repository write, that write can attach to leftover resource bindings with **no subsequent commit** from the primary transaction.
 
-Nếu thật sự cần **ghi DB trong bước sau commit** qua framework, phải mở một **transaction mới** được điều phối rõ ràng, chẳng hạn một phương thức public được gọi qua Spring proxy với propagation `REQUIRES_NEW` hoặc `TransactionTemplate` được cấu hình phù hợp. Tuy nhiên, transaction mới vẫn **không sửa được cửa sổ crash** giữa commit chính và bước này; với yêu cầu bền vững, nên ghi outbox cùng transaction chính.
+If you truly must **write to the DB post-commit** via framework transactions, start an explicitly coordinated **new transaction**—such as a public method invoked via Spring proxy with `REQUIRES_NEW` or a properly configured `TransactionTemplate`. Still, a new transaction **does not eliminate the crash window** between primary commit and this step; for durability guarantees, write an outbox record inside the primary transaction.
 
-### 5.2. Cần xử lý lỗi callback ra sao?
+### 5.2. How Should Callback Errors Be Handled?
 
-- Nếu logic after-commit gửi email rồi lỗi, transaction DB đã commit **không thể rollback lại** chỉ bằng cách ném ngoại lệ từ callback.
-- Có thể framework lan lỗi callback về luồng gọi; caller nhìn thấy exception không có nghĩa đơn hàng chưa được lưu.
-- Nếu callback chậm, thời gian trả kết quả API có thể chậm, gây timeout phía client dù transaction đã commit.
-- `afterCompletion` nhận trạng thái kết thúc; không nên suy từ nó rằng tác dụng phụ bên ngoài đã đạt được “exactly once”.
+- If after-commit logic fails sending an email, throwing from the callback **cannot roll back** the already-committed DB transaction.
+- The framework may propagate callback exceptions to the caller; seeing an exception does not mean the order failed to save.
+- Slow callbacks delay API responses, potentially causing client timeouts despite successful commit.
+- `afterCompletion` receives completion status; never infer from it that an external side effect ran "exactly once."
 
-Chỉ dùng callback cho tác vụ **có thể mất mà không phá hợp đồng nghiệp vụ** hoặc để **đánh thức nhẹ** một worker có cơ chế quét bền vững. Chẳng hạn, sau khi commit outbox, callback có thể gửi tín hiệu “có việc mới” để giảm độ trễ; nếu tín hiệu mất, poller vẫn quét bảng outbox.
+Use callbacks only for tasks **safe to drop without breaking business contracts** or to **nudge** a worker backed by durable polling. For example, after committing an outbox row, a callback can signal "new work available" to cut latency; if that signal drops, the poller still sweeps the outbox table.
 
-## 6. Spring `@TransactionalEventListener` và giới hạn của event nội bộ
+## 6. Spring `@TransactionalEventListener` and Limits of Internal Events
 
-Spring cung cấp `@TransactionalEventListener` để nhận sự kiện ứng dụng ở một pha transaction:
+Spring provides `@TransactionalEventListener` to listen to application events at a specific transaction phase:
 
 ```java
 public record OrderCreatedInApp(UUID orderId) {}
@@ -251,7 +251,7 @@ public class OrderApplicationService {
 
     @Transactional
     public void createOrder(UUID orderId) {
-        // Ghi đơn hàng bằng repository.
+        // Persist order via repository.
         events.publishEvent(new OrderCreatedInApp(orderId));
     }
 }
@@ -262,31 +262,31 @@ public class AuditListener {
         phase = TransactionPhase.AFTER_COMMIT
     )
     public void onOrderCreated(OrderCreatedInApp event) {
-        // Việc best-effort sau khi transaction commit thành công.
+        // Best-effort work after transaction commits successfully.
     }
 }
 ```
 
-`publishEvent(...)` ở đây **không có nghĩa là gửi một message bền vững đến broker**. Nó phát một sự kiện nội bộ đến cơ chế listener của application context. Listener được gắn với giao dịch và chỉ kích hoạt theo pha đã cấu hình. Với `AFTER_COMMIT` là mặc định, nó không được gọi cho một giao dịch rollback; khi không có transaction, listener dạng này thông thường **không chạy** trừ khi bật `fallbackExecution=true`.
+Calling `publishEvent(...)` here **does not send a durable message to a broker**. It dispatches an internal in-process event to the application context's listener mechanism. The listener binds to the transaction and fires at the configured phase. With `AFTER_COMMIT` as default, it does not run on rollback; when no transaction is active, such listeners normally **do not run** unless `fallbackExecution=true` is enabled.
 
-| Phase | Khi nào được gọi? | Có thể dùng để làm gì? |
+| Phase | When Invoked? | Suitable Usage |
 | --- | --- | --- |
-| `BEFORE_COMMIT` | Trước khi transaction chính commit | Kiểm tra hoặc chuẩn bị công việc hợp lệ trong transaction; không gửi side effect không rollback được |
-| `AFTER_COMMIT` | Sau commit thành công | Best-effort notification, tín hiệu kích hoạt poller |
-| `AFTER_ROLLBACK` | Khi transaction rollback | Cleanup/báo cáo thất bại không đòi hỏi tính bền vững liên hệ giao dịch khác |
-| `AFTER_COMPLETION` | Khi transaction kết thúc | Cleanup/telemetry cần biết transaction đã kết thúc |
+| `BEFORE_COMMIT` | Before primary transaction commits | Final validation or valid in-transaction prep; never irreversible external side effects |
+| `AFTER_COMMIT` | After successful commit | Best-effort notifications, nudging a poller |
+| `AFTER_ROLLBACK` | When transaction rolls back | Cleanup/failure logging not requiring durable cross-transaction guarantees |
+| `AFTER_COMPLETION` | When transaction finishes | Cleanup/telemetry needing transaction completion signals |
 
-Không nên mặc định rằng mọi loại transaction manager hay reactive pipeline đều dùng cùng ranh giới luồng. Với Spring imperative transactions, ngữ cảnh thường gắn với luồng thực thi; chuyển qua `@Async` hoặc `CompletableFuture` không tự chuyển đầy đủ context. Với reactive transactions, context có cơ chế lan truyền khác. Cần thử nghiệm đúng cấu hình/framework đang dùng.
+Never assume all transaction managers or reactive pipelines share the same thread boundaries. In Spring imperative transactions, context usually binds to the executing thread; switching to `@Async` or `CompletableFuture` does not automatically transfer full context. Reactive transactions propagate context differently. Test against your exact framework and configuration.
 
-### 6.1. `@Async` không biến event thành hàng đợi bền vững
+### 6.1. `@Async` Does Not Turn an Event Into a Durable Queue
 
-Nếu đặt `@Async` lên listener, callback có thể chạy ở executor khác; nó vẫn có thể **mất khi tiến trình dừng**, bị từ chối do executor đầy hoặc bị chạy sau khi API đã trả thành công. Cách tổ chức asynchronous chỉ thay đổi **lịch thực thi**, không tạo tính bền vững của intent.
+Annotating a listener with `@Async` runs the callback on a different executor; it can still **be lost on process crash**, rejected when the executor queue fills, or finish after the API returned success. Asynchronous execution changes **scheduling**, not durability of intent.
 
-**Lựa chọn theo yêu cầu:** nếu gửi thất bại chỉ ảnh hưởng một thông báo không quan trọng và có thể mất, listener sau commit có thể đủ. Nếu nghiệp vụ yêu cầu **eventual delivery**, ví dụ trừ tiền rồi bắt buộc cập nhật ledger hoặc gửi tới đối tác, cần cơ chế ghi nhận và retry bền vững như outbox.
+**Choose by requirement:** if delivery loss affects only a non-critical notice, post-commit listeners may suffice. When business rules require **eventual delivery**—e.g., updating ledgers or notifying partners after charging—use durable persistence and retries such as an outbox.
 
-## 7. Transactional outbox: lưu ý định phát sự kiện trong cùng commit
+## 7. Transactional Outbox: Persisting Event Intent in the Same Commit
 
-**Transactional outbox** tách việc “quyết định một sự kiện phải được phát” khỏi việc “thực sự gửi nó qua mạng”. Ý định được **ghi bền vững trong cùng DB transaction với dữ liệu nghiệp vụ**. Một worker/poller sau đó đọc outbox và gửi message ra broker hoặc dịch vụ khác.
+A **transactional outbox** separates "deciding an event must be emitted" from "actually sending it over the network." Intent is **durably recorded in the same DB transaction as business data**. A worker/poller later reads the outbox and sends messages to brokers or external services.
 
 ```mermaid
 flowchart TB
@@ -294,24 +294,24 @@ flowchart TB
     B --> C["BEGIN DB transaction"]
     C --> D["UPDATE inventory + INSERT orders"]
     D --> E["INSERT outbox_events"]
-    E --> F["COMMIT cả đơn và outbox"]
+    E --> F["COMMIT order and outbox together"]
     F --> G["Outbox poller/worker"]
-    G --> H["Publish event đến broker"]
-    H --> I["Consumer: inbox/dedup + nghiệp vụ"]
-    H --> J["Worker đánh dấu đã publish"]
-    G --> K["Retry / cảnh báo nếu thất bại"]
+    G --> H["Publish event to broker"]
+    H --> I["Consumer: inbox/dedup + business logic"]
+    H --> J["Worker marks published"]
+    G --> K["Retry / alert on failure"]
 ```
 
-Điểm bảo đảm quan trọng:
+Key guarantees:
 
-1. Nếu transaction rollback, **không có đơn đã commit** và **không có bản ghi outbox đã commit**.
-2. Nếu transaction commit, bản ghi outbox vẫn ở đó dù ứng dụng crash ngay sau commit.
-3. Worker có thể tiếp tục đọc outbox khi hệ thống khởi động lại và retry khi broker tạm mất khả dụng.
-4. Vì publish và đánh dấu đã gửi là **hai hành động ở hai hệ thống**, có thể có **message trùng**. Outbox thông thường hỗ trợ delivery kiểu *at-least-once*, không tự tạo *exactly-once end-to-end*.
+1. If the transaction rolls back, **no committed order** and **no committed outbox row** exist.
+2. If the transaction commits, the outbox row survives even if the application crashes right after commit.
+3. Workers resume reading the outbox after restarts and retry when brokers are temporarily unavailable.
+4. Because publishing and marking sent are **two actions across two systems**, **duplicate messages** can occur. Outbox typically provides *at-least-once* delivery, not automatic *end-to-end exactly-once*.
 
-### 7.1. Một lược đồ tối thiểu cho PostgreSQL
+### 7.1. A Minimal PostgreSQL Schema
 
-Ví dụ dưới đây là lược đồ minh họa, cần điều chỉnh theo yêu cầu thứ tự, throughput, bảo mật payload và retention:
+This schema is illustrative and should be adapted for ordering, throughput, payload security, and retention needs:
 
 ```sql
 CREATE TABLE outbox_events (
@@ -335,9 +335,9 @@ CREATE INDEX outbox_pending_idx
     WHERE status = 'PENDING';
 ```
 
-`id` là **event ID ổn định** dùng để deduplicate; `aggregate_id` xác định đối tượng nghiệp vụ (ví dụ đơn hàng). Payload nên chứa **thông tin tối thiểu cần cho consumer** hoặc tham chiếu tới dữ liệu được phép đọc, không mặc định chứa thông tin cá nhân/bí mật. Nếu cần schema evolution, cân nhắc `event_version` và quy tắc tương thích giữa publisher/consumer.
+`id` is the **stable event ID** for deduplication; `aggregate_id` identifies the business entity (e.g., the order). Payloads should carry **the minimum data needed by consumers** or references to authorized data rather than defaulting to personal/secret details. For schema evolution, consider `event_version` and compatibility rules between publishers and consumers.
 
-Một giao dịch nghiệp vụ điển hình:
+Typical business transaction:
 
 ```sql
 BEGIN;
@@ -346,7 +346,7 @@ UPDATE inventory
    SET available = available - 1
  WHERE product_id = 101
    AND available >= 1;
--- Nếu affected rows khác 1: ROLLBACK; không INSERT đơn.
+-- If affected rows != 1: ROLLBACK; do not INSERT order.
 
 INSERT INTO orders (id, status)
 VALUES ('11111111-1111-1111-1111-111111111111', 'CONFIRMED');
@@ -365,21 +365,21 @@ VALUES (
 COMMIT;
 ```
 
-Các bảng `orders`/`inventory` trong ví dụ là tối giản và giả định đã tồn tại với schema tương ứng; đoạn kiểm tra affected rows phải được **code điều phối transaction thực hiện**, không phải comment SQL tự khiến DB rollback. `aggregate_type`, `event_type` và payload cần một hợp đồng versioned rõ ràng.
+The `orders`/`inventory` tables here are minimal and assumed to exist with matching schemas; checking affected rows must be performed by **transaction-coordinating code**, since SQL comments do not automatically roll back a DB transaction. `aggregate_type`, `event_type`, and payloads need clear versioned contracts.
 
-### 7.2. Tại sao không chỉ ghi event vào một transaction khác?
+### 7.2. Why Not Just Write the Event in a Separate Transaction?
 
-Nếu service `COMMIT` đơn trước rồi mới `INSERT outbox_events` bằng transaction mới, ứng dụng vẫn có thể crash giữa hai commit: outbox sẽ thiếu event. Nếu ghi outbox trước rồi transaction đơn rollback, outbox sẽ chứa event cho đơn không tồn tại. **Cùng một transaction local** là đặc điểm giải quyết atomicity giữa nghiệp vụ và **ý định phát sự kiện**.
+If a service `COMMIT`s the order first and then `INSERT`s into `outbox_events` in a new transaction, the app can crash between commits and lose the event. If it writes outbox first and the order transaction rolls back, the outbox emits an event for a non-existent order. **Sharing one local transaction** is what gives atomicity between business data and **emission intent**.
 
-Điều này đòi hỏi hai bảng có thể cùng tham gia một DB transaction. Nếu đơn nằm ở database A còn outbox nằm ở database B không cùng một transaction coordinator, giả định tính nguyên tử này **không còn đúng**. Cần thiết kế khác như CDC từ log, quy trình điều phối hoặc công cụ transaction phân tán có đánh đổi rõ ràng.
+This requires both tables to join one DB transaction. If orders sit in database A and outbox sits in database B with no shared transaction coordinator, that atomicity assumption **breaks**. Alternative designs such as log-based CDC, orchestration workflows, or distributed transactions with explicit trade-offs would be needed.
 
-## 8. Outbox publisher: claim, publish, ACK và retry
+## 8. Outbox Publisher: Claim, Publish, ACK, and Retry
 
-Một poller thực tế cần giải quyết nhiều worker chạy đồng thời, worker chết khi đang xử lý, broker timeout và việc trả lại message đã gửi. Không nên chỉ dùng “SELECT event, send, DELETE” mà không hiểu các cửa sổ lỗi.
+A production poller must handle concurrent workers, mid-flight worker crashes, broker timeouts, and marking delivered messages. Never rely on naive "SELECT event, send, DELETE" without tracing failure windows.
 
-### 8.1. Claim batch bằng một giao dịch ngắn
+### 8.1. Claiming a Batch in a Short Transaction
 
-Với PostgreSQL, có thể dùng `FOR UPDATE SKIP LOCKED` để **nhiều worker cùng lấy việc mà giảm tranh chấp**. Một ý tưởng minh họa cho một batch:
+In PostgreSQL, `FOR UPDATE SKIP LOCKED` lets **multiple workers claim work with low contention**. Illustrative batch claim:
 
 ```sql
 BEGIN;
@@ -405,7 +405,7 @@ RETURNING e.id, e.event_type, e.payload, e.claim_token;
 COMMIT;
 ```
 
-Sau khi claim được commit, worker gửi event **ngoài transaction DB**, rồi mở một transaction mới để đánh dấu thành công nếu **vẫn sở hữu claim**:
+Once the claim commits, the worker publishes events **outside DB transactions**, then opens a short transaction to mark success if it **still owns the claim**:
 
 ```sql
 UPDATE outbox_events
@@ -418,39 +418,39 @@ UPDATE outbox_events
    AND claim_token = :worker_claim_token;
 ```
 
-Khi lỗi publish, worker có thể đặt lại `status='PENDING'` và `available_at` theo backoff, nhưng phải dùng điều kiện `claim_token` tương tự để tránh một worker cũ ghi đè trạng thái của worker đã claim lại.
+On publish failure, the worker can reset `status='PENDING'` and `available_at` with backoff, using the same `claim_token` predicate so a stale worker never overwrites a newer worker's claim.
 
-Đây **chưa phải toàn bộ thuật toán production**. Cần xử lý các bản ghi `PROCESSING` có `locked_until` quá hạn để retry sau crash, có worker ownership/token đủ duy nhất cho từng lần claim, tránh xung đột race lúc lease hết hạn và có chính sách với event lỗi vĩnh viễn. Nếu publish kéo dài hơn lease, cần gia hạn lease hoặc chấp nhận worker khác có thể publish cùng event; consumer phải idempotent.
+This is **not the entire production algorithm**. You must also reclaim `PROCESSING` rows whose `locked_until` expired after crashes, generate sufficiently unique worker/claim tokens, guard against races around lease expiry, and handle permanently failing events. If publishing takes longer than the lease, either renew leases or accept that another worker may republish the same event; consumers must be idempotent.
 
-### 8.2. Vì sao broker ACK vẫn có thể tạo duplicate?
+### 8.2. Why Broker ACKs Still Permit Duplicates
 
 ```text
-1. Worker publish event E.
-2. Broker đã lưu và trả ACK.
-3. Worker crash trước khi UPDATE outbox_events SET status='SENT'.
-4. Worker khác thấy lease hết hạn, publish lại E.
+1. Worker publishes event E.
+2. Broker persists it and returns ACK.
+3. Worker crashes before UPDATE outbox_events SET status='SENT'.
+4. Another worker sees expired lease and republishes E.
 ```
 
-Consumer có thể nhận **hai message mang cùng event ID**. Không có cách tự động suy ra từ status `PROCESSING` rằng broker đã nhận hay chưa. Ngược lại, nếu đánh dấu `SENT` **trước** khi broker xác nhận, có thể mất event khi publish thất bại.
+Consumers can receive **two messages with the same event ID**. You cannot automatically infer from `PROCESSING` whether the broker received it. Conversely, marking `SENT` **before** broker acknowledgment risks losing events when publishing fails.
 
-Vì thế lựa chọn thường là **ưu tiên không mất event** bằng việc chấp nhận duplicate, rồi dùng cơ chế idempotency/dedup ở nơi nhận. Khẳng định “outbox bảo đảm exactly-once delivery” mà không giải thích phạm vi là sai.
+Therefore, the standard choice is **prioritizing no lost events** by tolerating duplicates and enforcing idempotency/deduplication on receivers. Claiming "outbox guarantees exactly-once delivery" without qualifying scope is inaccurate.
 
-### 8.3. Thứ tự message không tự được bảo đảm
+### 8.3. Message Ordering Is Not Automatically Guaranteed
 
-`ORDER BY created_at` trong lúc claim không đủ bảo đảm consumer quan sát đúng thứ tự giữa các event của cùng đơn khi:
+`ORDER BY created_at` during claiming does not guarantee consumers observe events for the same order in sequence when:
 
-- Nhiều worker publish song song.
-- Một event cũ bị retry trong lúc event mới đã gửi thành công.
-- Broker có nhiều partition.
-- `created_at` không phản ánh thứ tự commit hoặc nhiều event cùng timestamp.
+- Multiple workers publish concurrently.
+- An older event retries while a newer event succeeds first.
+- The broker uses multiple partitions.
+- `created_at` does not reflect commit order or multiple events share timestamps.
 
-Nếu nghiệp vụ cần thứ tự cho từng aggregate, dùng **aggregate sequence/version**, thiết kế phân vùng theo aggregate key, quy tắc consumer xử lý phiên bản và giới hạn đồng thời publish tương ứng. Một số hệ thống có thể chấp nhận out-of-order events và tự hòa giải theo version; **không cần ép thứ tự toàn cục** nếu mục tiêu chỉ là thứ tự trên một đối tượng.
+When per-aggregate ordering matters, include **aggregate sequence/version numbers**, partition by aggregate key, have consumers enforce version ordering, and constrain concurrent publishing accordingly. Some systems tolerate out-of-order events and reconcile by version; **never enforce global ordering** when only per-entity ordering is needed.
 
-## 9. Inbox và idempotency ở consumer
+## 9. Consumer Inbox and Idempotency
 
-Giải pháp outbox giải quyết việc **không mất ý định phát message sau DB commit**, nhưng **không ngăn consumer chạy hai lần**. Hãy giả định rằng broker có thể giao lại message khi ACK từ consumer bị mất, consumer crash hoặc worker publisher gửi lại.
+Outbox prevents **losing emission intent after DB commit**, yet **does not prevent consumers from running twice**. Assume brokers can redeliver messages when consumer ACKs drop, consumers crash, or publishers resend.
 
-Đối với consumer cũng dùng một database, mẫu **inbox/dedup** có thể ghi event ID đã xử lý trong **cùng transaction với thay đổi nghiệp vụ**:
+For consumers backed by a database, the **inbox/dedup** pattern records processed event IDs in **the same transaction as the business update**:
 
 ```sql
 CREATE TABLE processed_messages (
@@ -461,49 +461,49 @@ CREATE TABLE processed_messages (
 );
 ```
 
-Một consumer cập nhật read model:
+A consumer updating a read model:
 
 ```text
-Nhận event E có id ổn định
+Receive event E with stable id
 BEGIN
   INSERT processed_messages (consumer_name, event_id)
   VALUES ('order_projection', E.id)
   ON CONFLICT DO NOTHING
-  → nếu 0 hàng: đã xử lý trước đó; COMMIT/ACK theo hợp đồng
+  → if 0 rows: already processed; COMMIT/ACK per contract
 
-  UPDATE/INSERT bảng projection theo E
+  UPDATE/INSERT projection table for E
 COMMIT
-ACK message sau khi DB commit thành công
+ACK message after DB commit succeeds
 ```
 
-Nếu transaction consumer rollback, cả marker và thay đổi projection được rollback; lần giao lại có thể thử xử lý. Nếu transaction commit nhưng consumer crash trước ACK, broker giao lại E; marker tồn tại nên consumer **không làm lại thay đổi DB**.
+If the consumer's transaction rolls back, both the marker and projection changes roll back, allowing redelivery to try again. If the transaction commits and the consumer crashes before ACK, the broker redelivers E; the marker exists, so the consumer **skips reapplying the DB mutation**.
 
-Để an toàn, logic **phải phân biệt chính xác** kết quả `INSERT ... ON CONFLICT DO NOTHING` có tác động một hàng hay không. Nếu marker insert thất bại do lỗi DB khác, không được coi là duplicate và ACK message. Marker cũng cần phạm vi phù hợp: nếu một event phục vụ nhiều handler, key nên phân biệt `consumer_name`/handler thay vì chỉ mỗi event ID.
+For safety, logic **must explicitly check** whether `INSERT ... ON CONFLICT DO NOTHING` affected one row. If inserting the marker fails due to another DB error, never treat it as a duplicate and ACK the message. Scope markers appropriately: if one event feeds multiple handlers, include `consumer_name`/handler in the key rather than `event_id` alone.
 
-### 9.1. Inbox không bao trùm side effect ngoài DB
+### 9.1. Inbox Does Not Cover Non-DB Side Effects
 
-Nếu consumer ghi marker rồi **gửi email** ngay trong DB transaction, email có thể đã gửi nhưng DB rollback marker; message được giao lại có thể gửi email lần nữa. Nếu ghi marker trước và commit rồi mới gửi, consumer có thể crash trước email, gây **mất** tác dụng phụ. Vấn đề hai hệ thống vẫn tồn tại ở phía consumer.
+If a consumer writes the marker and **sends an email** inside the DB transaction, the email may send while the DB rolls back the marker; redelivery sends the email again. If it commits the marker first and sends afterward, crashing in between **loses** the side effect. The two-system problem persists on the consumer side too.
 
-Các phương án phải tùy loại tác dụng phụ:
+Solutions depend on the side effect:
 
-- Nhà cung cấp hỗ trợ **idempotency key**: dùng event ID hoặc business operation ID làm khóa; bảo đảm khóa giữ ổn định qua mọi lần retry.
-- Email/SMS không có bảo đảm dedup đầy đủ: lưu trạng thái gửi riêng, chấp nhận và công khai giới hạn trùng/lỡ thông báo hoặc dùng provider có API idempotent.
-- Cập nhật read model DB: có thể thực hiện nguyên tử với inbox trong một transaction.
-- Gọi hệ thống ngoài cần bảo đảm lâu dài: consumer có thể tự ghi một **outbox kế tiếp** hoặc vận hành như một workflow có trạng thái.
+- Provider supports **idempotency keys:** use the event ID or business operation ID as the key, kept stable across retries.
+- Email/SMS lacking full dedup guarantees: track send state separately, accept and document duplicate/missed limits, or choose providers with idempotent APIs.
+- Updating a DB read model: execute atomically with the inbox marker inside one transaction.
+- Calling external systems needing durable guarantees: the consumer can write its own **downstream outbox** or run a stateful workflow.
 
-**Idempotent consumer** không đồng nghĩa “message chỉ được giao đúng một lần”; nó có nghĩa **cùng một message lặp lại không làm thay đổi kết quả nghiệp vụ ngoài dự kiến** trong phạm vi được thiết kế.
+**Idempotent consumer** does not mean "messages arrive once"; it means **repeated delivery of the same message produces no unintended business state changes** within the designed scope.
 
-### 9.2. Dedup còn cần kiểm tra nội dung yêu cầu
+### 9.2. Dedup Should Also Validate Request Content
 
-Nếu một client gửi cùng idempotency key nhưng **nội dung khác**, hệ thống không nên trả kết quả cũ mà không kiểm tra. Ví dụ `payment_request_id = P` lần đầu có amount 100; lần sau dùng lại P với amount 500 phải được phát hiện là xung đột sử dụng khóa, không tự động coi là “đã thanh toán 500”.
+If a client reuses an idempotency key with **different content**, never return the prior result blindly. For instance, `payment_request_id = P` initially for amount 100 followed by `P` for amount 500 must be flagged as a key-reuse conflict rather than claiming "500 already paid."
 
-Trong database, lưu thông tin định danh business operation và fingerprint/các trường được phép đối chiếu trong cùng transaction. Cần tránh lưu hoặc log raw payload chứa dữ liệu nhạy cảm chỉ để tính idempotency.
+In the database, store the business operation identifier alongside a fingerprint or comparable fields within the same transaction. Avoid storing or logging raw payloads containing sensitive data solely for idempotency checks.
 
-## 10. Thanh toán và những tác dụng phụ không thể rollback
+## 10. Payments and Irreversible Side Effects
 
-Giả sử đặt hàng cần **thu tiền ở provider bên ngoài**. Transaction DB không thể tự động rollback một charge đã được provider ghi nhận.
+Suppose placing an order requires **charging an external payment provider**. A DB transaction cannot automatically roll back a charge already recorded by the provider.
 
-### 10.1. Vì sao gọi payment provider trong `@Transactional` là nguy hiểm?
+### 10.1. Why Calling a Payment Provider Inside `@Transactional` Is Dangerous
 
 ```java
 @Transactional
@@ -514,69 +514,69 @@ public void chargeAndConfirm(UUID orderId) {
 }
 ```
 
-Đây là mã minh họa **có rủi ro**:
+This snippet is **risky**:
 
-- Provider thu tiền thành công, nhưng `orders.markPaid(...)` hoặc DB commit thất bại: DB vẫn thấy chưa thanh toán.
-- API provider timeout nhưng thực tế charge đã thành công: retry không dùng cùng idempotency key có thể thu hai lần.
-- Kết nối payment chậm khiến transaction DB giữ connection/khóa quá lâu.
-- App crash sau khi charge xong trước khi ghi trạng thái mới: dữ liệu nội bộ và provider bị lệch.
+- Provider charge succeeds, then `orders.markPaid(...)` or DB commit fails: internal DB still shows unpaid.
+- Provider API times out even though charge succeeded: retrying without the same idempotency key double-charges.
+- Slow payment connections hold DB connections/locks far too long.
+- App crashes after charging and before saving status: internal records and provider diverge.
 
-Di chuyển `paymentGateway.charge(...)` xuống dưới `COMMIT` chỉ chuyển loại cửa sổ lỗi: nếu crash sau commit trước charge, đơn có thể ở trạng thái “đang chờ thanh toán” mãi nếu không có worker khôi phục.
+Moving `paymentGateway.charge(...)` right after `COMMIT` only trades one failure window for another: crashing post-commit before charging leaves the order stuck in "awaiting payment" indefinitely unless a recovery worker exists.
 
-### 10.2. Thiết kế theo workflow có trạng thái
+### 10.2. Designing with a Stateful Workflow
 
-Một quy trình thường phù hợp hơn:
+A generally sounder flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_PAYMENT
     PENDING_PAYMENT --> PAYMENT_REQUESTED: Commit order + outbox
-    PAYMENT_REQUESTED --> PAID: Provider xác nhận + DB cập nhật
-    PAYMENT_REQUESTED --> PAYMENT_FAILED: Provider từ chối rõ ràng
-    PAYMENT_REQUESTED --> PAYMENT_UNKNOWN: Timeout / mất phản hồi
-    PAYMENT_UNKNOWN --> PAID: Đối chiếu xác nhận đã thu
-    PAYMENT_UNKNOWN --> PAYMENT_REQUESTED: Đã xác minh chưa thu, retry an toàn
+    PAYMENT_REQUESTED --> PAID: Provider confirms + DB updated
+    PAYMENT_REQUESTED --> PAYMENT_FAILED: Provider explicitly declines
+    PAYMENT_REQUESTED --> PAYMENT_UNKNOWN: Timeout / lost response
+    PAYMENT_UNKNOWN --> PAID: Reconciled as charged
+    PAYMENT_UNKNOWN --> PAYMENT_REQUESTED: Verified uncharged, safe retry
     PAYMENT_FAILED --> CANCELLED: Release reservation
     PAID --> [*]
     CANCELLED --> [*]
 ```
 
-Một thiết kế điển hình:
+Typical design:
 
-1. Trong transaction DB đầu tiên, tạo `PENDING_PAYMENT`, giữ hàng theo chính sách và ghi outbox `PaymentRequested`.
-2. Worker tiêu thụ event, gọi provider bằng **idempotency key ổn định** gắn với payment intent, không tạo key mới sau mỗi retry.
-3. Nếu provider trả kết quả thành công chắc chắn, worker ghi `PAID` cùng event tiếp theo trong DB transaction khác.
-4. Nếu provider trả từ chối chắc chắn, ghi `PAYMENT_FAILED`; việc nhả hàng hoặc thông báo khách phải có trạng thái và retry riêng.
-5. Nếu timeout/đứt mạng không rõ kết quả, ghi hoặc giữ `PAYMENT_UNKNOWN`, **tra cứu trạng thái qua API provider** hoặc webhook đã xác minh, không tự coi là thất bại.
-6. Một tiến trình reconciliation định kỳ phát hiện các payment intent nằm lâu trong trạng thái trung gian.
+1. In the first DB transaction, create `PENDING_PAYMENT`, reserve stock per policy, and write outbox `PaymentRequested`.
+2. A worker consumes the event and calls the provider using a **stable idempotency key** tied to the payment intent—never generating a new key per retry.
+3. On confirmed provider success, the worker writes `PAID` and the next event in a separate DB transaction.
+4. On confirmed provider decline, record `PAYMENT_FAILED`; releasing stock or notifying customers gets its own status and retries.
+5. On timeout/network drop with unknown outcome, record or hold `PAYMENT_UNKNOWN`, **query provider status via API** or verified webhooks rather than assuming failure.
+6. A periodic reconciliation process catches payment intents stuck in intermediate states.
 
-Đây là một dạng **saga/workflow nhiều transaction**. Mỗi bước có cam kết cục bộ; toàn bộ quy trình đạt **tính nhất quán cuối cùng theo mô hình trạng thái**, không có một transaction duy nhất bao trùm DB và provider.
+This is a **multi-transaction saga/workflow**. Each step commits locally; the whole workflow achieves **eventual consistency via explicit states**, without any single transaction spanning both DB and provider.
 
-### 10.3. Compensation không phải là rollback vật lý
+### 10.3. Compensation Is Not a Physical Rollback
 
-Nếu charge đã thành công nhưng đơn không thể hoàn tất, một hành động bù trừ có thể là **refund**. Refund là **tác dụng phụ mới** chứ không phải đảo ngược thời gian:
+If a charge succeeded yet the order cannot finish, a compensating action might be a **refund**. A refund is a **new side effect**, not turning back time:
 
-- Khách có thể đã nhận thông báo charge.
-- Phí giao dịch hoặc thời gian hoàn tiền có thể tồn tại.
-- Refund có thể timeout/thất bại và cần retry/idempotency riêng.
-- Quy tắc nghiệp vụ có thể yêu cầu đối soát thủ công với các trường hợp không chắc chắn.
+- The customer may already have received a charge alert.
+- Transaction fees or settlement delays may apply.
+- The refund itself can time out/fail and require its own retries and idempotency.
+- Business rules may mandate manual reconciliation for ambiguous cases.
 
-Vì vậy không viết “nếu DB commit lỗi thì tự động gọi refund và coi như rollback thành công” mà không có trạng thái bền vững, idempotency và xử lý kết quả refund chưa rõ.
+Never write "if DB commit fails, call refund and treat it as a clean rollback" without durable state, idempotency, and indeterminate-refund handling.
 
-## 11. Khi `COMMIT` không trả kết quả chắc chắn
+## 11. When `COMMIT` Does Not Return a Certain Outcome
 
-Tình huống cần đặc biệt cẩn trọng:
+A situation requiring special care:
 
 ```text
-Service gửi COMMIT
-Database commit và lưu bền vững
-Kết nối đứt trước khi Service nhận ACK
-Service nhận SQLException / timeout
+Service sends COMMIT
+Database commits and persists durably
+Connection drops before Service receives ACK
+Service sees SQLException / timeout
 ```
 
-Phía Java **không thể khẳng định giao dịch chưa commit** chỉ vì `Connection.commit()` ném lỗi. Cũng không thể khẳng định đã commit. Kết quả được gọi là **ambiguous/unknown commit outcome**.
+Java **cannot assume the transaction did not commit** just because `Connection.commit()` threw an error. Nor can it assume it committed. This is an **ambiguous/unknown commit outcome**.
 
-Nếu service tạo order và outbox trong cùng transaction, hai hàng vẫn có thể đã tồn tại dù client nhận lỗi. Gọi lại nghiệp vụ với **order ID mới** có thể tạo hai đơn và hai event. Hãy thiết kế **business request ID** duy nhất:
+If the service inserted an order and outbox in that transaction, both rows may already exist despite the client error. Retrying with a **fresh order ID** can create two orders and two events. Design a unique **business request ID**:
 
 ```sql
 CREATE TABLE order_requests (
@@ -588,191 +588,187 @@ CREATE TABLE order_requests (
 );
 ```
 
-Khi client retry:
+When the client retries:
 
-1. Giữ nguyên `request_id` và thông tin nghiệp vụ của lần đầu.
-2. Tra cứu bản ghi theo ID trên nguồn dữ liệu đủ mới; khi cần kết quả ngay sau lỗi commit, không mặc định một read replica có độ trễ là nguồn chính xác.
-3. Nếu đã xử lý và fingerprint phù hợp, trả **kết quả đã lưu**, không thực hiện lại side effect.
-4. Nếu cùng ID nhưng dữ liệu khác, báo xung đột sử dụng idempotency key.
-5. Nếu chưa thấy bản ghi, **chưa chắc** transaction trước không còn đang hoàn tất hoặc hệ thống đọc đủ mới. Cần quy trình retry có ràng buộc duy nhất, trạng thái nhận yêu cầu và giới hạn thời gian/đối soát.
+1. Reuse the exact `request_id` and business inputs from the first attempt.
+2. Look up the record by ID on a sufficiently fresh data source; immediately after a commit error, never trust a lagging read replica as authoritative.
+3. If already processed with a matching fingerprint, return the **stored outcome** without repeating side effects.
+4. If the same ID arrives with different data, report an idempotency-key conflict.
+5. If no record is seen yet, **it is still uncertain** whether the earlier transaction is finishing or reads are stale. Use a retry flow backed by unique constraints, request-tracking status, and time bounds/reconciliation.
 
-`UNIQUE(request_id)` là tuyến bảo vệ quan trọng nhưng **không tự giải quyết toàn bộ chính sách phản hồi**: ứng dụng phải xử lý trùng khóa, trạng thái đang xử lý và các tình huống transaction chưa rõ.
+`UNIQUE(request_id)` is a crucial defense, yet **does not handle the entire response policy alone**: the application must manage key collisions, in-flight states, and indeterminate transactions.
 
-### 11.1. Retry phải lặp lại đơn vị nghiệp vụ phù hợp
+### 11.1. Retries Must Repeat the Right Business Unit
 
-Với lỗi deadlock/serialization failure, database có thể đã hủy transaction; muốn retry thường phải **tạo transaction mới và chạy lại toàn bộ các bước đọc–kiểm tra–ghi**. Chỉ retry SQL cuối cùng trên transaction đã lỗi hoặc trên entity đang giữ trạng thái cũ có thể không đúng.
+For deadlocks/serialization failures, the database likely aborted the transaction; retrying typically requires **starting a new transaction and re-running the full read–check–write sequence**. Retrying only the final SQL statement inside a failed transaction or against stale in-memory entities is usually wrong.
 
-Với timeout mạng lúc commit hoặc publish, retry nguyên luồng “tạo đơn rồi gửi charge mới” là nguy hiểm. Retry cần dựa trên **mã yêu cầu ổn định**, có thể khôi phục trạng thái trước, và có giới hạn/backoff/jitter.
+For network timeouts on commit or publish, retrying the whole "create order and issue a new charge" flow is dangerous. Retries must anchor on **stable request IDs**, recover prior state first, and apply limits/backoff/jitter.
 
-| Loại sự cố | Xử lý ưu tiên |
+| Failure Type | Preferred Handling |
 | --- | --- |
-| DB rollback vì deadlock hoặc serialization | Retry toàn transaction sau backoff nếu nghiệp vụ cho phép |
-| Broker tạm mất khả dụng | Giữ outbox, retry publish có backoff |
-| Worker crash sau publish trước đánh dấu `SENT` | Cho phép publish lại với cùng event ID; consumer dedup |
-| Client mất ACK của DB commit | Truy vấn trạng thái theo business request ID trước khi làm lại |
-| Provider payment không trả ACK | Đối chiếu payment intent theo idempotency key |
-| Lỗi dữ liệu không thể tự hồi phục | Ghi nhận failed/dead-letter/quarantine và cảnh báo; không retry vô hạn |
+| DB rollback from deadlock or serialization | Retry entire transaction with backoff if business rules permit |
+| Broker temporarily unavailable | Keep in outbox, retry publish with backoff |
+| Worker crashes after publish before marking `SENT` | Allow republish with same event ID; consumer deduplicates |
+| Client loses DB commit ACK | Query state by business request ID before re-executing |
+| Payment provider returns no ACK | Reconcile payment intent by idempotency key |
+| Unrecoverable data error | Record failed/dead-letter/quarantine and alert; never retry infinitely |
 
-## 12. Chọn cơ chế phù hợp với mức bảo đảm cần thiết
+## 12. Matching Mechanisms to Required Guarantees
 
-| Tình huống | Cơ chế thường thích hợp | Bảo đảm/giới hạn |
+| Scenario | Typically Suitable Mechanism | Guarantees / Limits |
 | --- | --- | --- |
-| Cập nhật nhiều bảng cùng một database | Một transaction do service sở hữu | Nguyên tử giữa các thay đổi cùng transaction |
-| Xóa một cache entry có thể được xây lại | Sau commit best-effort, kết hợp TTL/version hoặc cơ chế repair | Có thể mất tín hiệu invalidation; cần kiểm soát stale data |
-| Phát `OrderCreated` không được thất lạc sau DB commit | Transactional outbox + worker + retry | Ý định phát được commit nguyên tử, thường có duplicate |
-| Consumer cập nhật bảng projection | Inbox/dedup marker trong cùng transaction với projection | At-least-once delivery có thể tạo hiệu ứng DB idempotent |
-| Gửi email thông báo không quá quan trọng | Listener `AFTER_COMMIT` best-effort hoặc queue bền vững tùy SLA | Listener đơn thuần không bảo đảm gửi sau crash |
-| Gọi payment/refund bên ngoài | Workflow bền vững + provider idempotency + reconciliation | Không có rollback vật lý giữa DB và provider |
-| Tạo file trên object storage rồi ghi metadata DB | Thiết kế staging/commit marker/cleanup hoặc workflow | Tránh để file “mồ côi”; DB transaction không rollback object storage |
-| Đồng bộ search index | Outbox/CDC + consumer có version + rebuild định kỳ | Index có thể nhất quán cuối cùng, cần repair |
-| Chỉ cần metric hoặc log | Ghi best-effort ngoài đường quyết định nghiệp vụ | Mất metric không nên làm transaction nghiệp vụ rollback |
+| Updating multiple tables in one DB | Single service-owned transaction | Atomic across changes in that transaction |
+| Evicting a rebuildable cache entry | Best-effort post-commit, paired with TTL/version or repair | Invalidation signal may drop; manage staleness |
+| Emitting `OrderCreated` reliably after DB commit | Transactional outbox + worker + retries | Emission intent commits atomically; duplicates possible |
+| Consumer updating projection table | Inbox/dedup marker in same tx as projection | At-least-once delivery achieves idempotent DB effects |
+| Sending non-critical notification email | `AFTER_COMMIT` best-effort listener or durable queue per SLA | Plain listener does not survive post-commit crash |
+| Calling external payment/refund | Durable workflow + provider idempotency + reconciliation | No physical rollback across DB and provider |
+| Uploading object storage file + DB metadata | Staging/commit-marker/cleanup or workflow design | Prevents orphan files; DB tx does not roll back object storage |
+| Syncing search index | Outbox/CDC + versioned consumer + periodic rebuild | Eventually consistent index; repair path needed |
+| Emitting metrics or logs | Best-effort outside business decision path | Metric drops must never roll back business transactions |
 
-### 12.1. CDC thay thế hoặc bổ sung outbox publisher
+### 12.1. CDC Replacing or Complementing an Outbox Publisher
 
-Một số hệ thống dùng **Change Data Capture (CDC)** đọc các thay đổi đã commit từ nhật ký database để chuyển các bản ghi outbox thành sự kiện. Đây là lựa chọn khác với poller thường xuyên truy vấn bảng. Tuy nhiên:
+Some systems use **Change Data Capture (CDC)** reading committed changes from database logs to turn outbox inserts into events. This is an alternative to polling tables repeatedly. However:
 
-- CDC cũng cần cấu hình retention, snapshot, connector, offset và giám sát lag.
-- Event có thể được gửi lại sau connector restart hoặc khi checkpoint offset chưa bền vững.
-- Schema evolution, thứ tự event và backlog vẫn phải được quản lý.
-- Không nên phát trực tiếp mọi thay đổi bảng nghiệp vụ thành sự kiện công khai nếu chưa có hợp đồng domain event/version rõ ràng.
+- CDC still requires configuring retention, snapshots, connectors, offsets, and lag monitoring.
+- Events can redeliver after connector restarts or uncommitted offset checkpoints.
+- Schema evolution, event ordering, and backlogs still require management.
+- Avoid broadcasting raw internal business table changes directly as public events without an explicit versioned domain-event contract.
 
-Kết hợp **outbox + CDC** giúp giữ phần ra quyết định nghiệp vụ trong DB transaction và tách phần vận chuyển sang hạ tầng CDC; nó không làm biến mất yêu cầu consumer idempotent.
+Combining **outbox + CDC** keeps business decisions inside DB transactions and offloads transport to CDC infrastructure; it does not remove the need for idempotent consumers.
 
-### 12.2. Có nên dùng distributed transaction / two-phase commit?
+### 12.2. Should You Use Distributed Transactions / Two-Phase Commit?
 
-Nếu cả hai tài nguyên đều hỗ trợ đúng giao thức giao dịch phân tán và có transaction coordinator, **two-phase commit (2PC)** có thể tạo một số bảo đảm nguyên tử qua nhiều tài nguyên. Nhưng cần cân nhắc chi phí phối hợp, trạng thái prepared bị giữ khi coordinator gặp sự cố, vận hành phức tạp và **không phải HTTP/SMS/payment provider nào cũng tham gia 2PC**.
+If every participating resource natively supports distributed transactions and a transaction coordinator exists, **two-phase commit (2PC)** can offer cross-resource atomicity. Weigh coordination overhead, prepared locks held during coordinator outages, operational complexity, and the fact that **most HTTP/SMS/payment providers do not participate in 2PC**.
 
-Không nên áp dụng 2PC như phương án mặc định cho mọi giao tiếp giữa microservices. Với nhiều dịch vụ HTTP hoặc broker thông dụng, **outbox, idempotency, workflow trạng thái và bù trừ** thường dễ kiểm soát hơn khi các bước không cần đồng thời commit nguyên tử. Nếu chọn 2PC, cần chứng minh cả tài nguyên và hạ tầng thực sự hỗ trợ, đồng thời diễn giải chi phí khi partial failure.
+Never adopt 2PC as the default for general microservice communication. For common HTTP services and brokers, **outbox, idempotency, stateful workflows, and compensation** are usually more manageable when simultaneous atomic commit isn't required. If adopting 2PC, verify real resource and infrastructure support and document partial-failure recovery costs.
 
-## 13. Thực hành kiểm thử các cửa sổ lỗi
+## 13. Practicing Failure-Window Testing
 
-Happy-path test chỉ kiểm tra “đặt hàng → có message” **không đủ**. Cần kiểm tra cả những thời điểm tiến trình có thể chết hoặc mạng có thể ngắt.
+Happy-path tests checking only "place order → message appears" **are insufficient**. Test points where processes can crash or networks can drop.
 
-### 13.1. Ma trận kiểm thử transaction và outbox
+### 13.1. Transaction and Outbox Test Matrix
 
-| Điểm gây lỗi | Điều cần xác nhận trong database | Điều cần xác nhận bên ngoài |
+| Fault Injection Point | What to Verify in Database | What to Verify Externally |
 | --- | --- | --- |
-| Sau `UPDATE inventory`, trước `INSERT orders` | Rollback tồn kho nếu nghiệp vụ thất bại | Không gửi `OrderCreated` |
-| Sau `INSERT orders`, trước `INSERT outbox` | Nếu rollback, không có đơn đã commit | Không có event “mồ côi” |
-| Sau `INSERT outbox`, trước DB commit | Nếu rollback, không có đơn lẫn outbox | Worker không phát event từ dữ liệu chưa commit |
-| Ngay sau commit, trước khi worker được đánh thức | Cả order và outbox tồn tại | Poller khởi động lại vẫn tìm được event |
-| Worker claim xong rồi crash | Outbox còn event và lease hữu hạn | Worker khác có thể claim/retry sau lease timeout |
-| Broker nhận event, worker crash trước đánh dấu `SENT` | Outbox có thể còn `PROCESSING` | Consumer chịu được event được gửi lại |
-| Consumer ghi projection rồi crash trước ACK | Marker inbox/projection đã commit | Broker giao lại không làm tăng đếm hai lần |
-| Payment provider xử lý charge, mất ACK | Trạng thái nội bộ có thể là `UNKNOWN` | Reconciliation theo idempotency key xác định kết quả |
-| DB commit trả lỗi mạng sau khi đã commit | Order/request ID tồn tại hoặc phải được xác minh | Client retry cùng ID không tạo thêm order |
+| After `UPDATE inventory`, before `INSERT orders` | Stock rolls back if operation fails | `OrderCreated` is not sent |
+| After `INSERT orders`, before `INSERT outbox` | On rollback, no committed order remains | No "orphan" event emitted |
+| After `INSERT outbox`, before DB commit | On rollback, neither order nor outbox exists | Worker never emits uncommitted events |
+| Right after commit, before worker wake-up | Both order and outbox exist | Restarted poller still discovers and sends event |
+| Worker crashes right after claiming | Outbox retains event with bounded lease | Another worker claims/retries after lease expiry |
+| Broker receives event, worker crashes before `SENT` | Outbox may stay `PROCESSING` | Consumer tolerates redelivered event |
+| Consumer writes projection then crashes before ACK | Inbox marker/projection committed | Broker redelivery does not double-count |
+| Payment provider charges, ACK lost | Internal state stays `UNKNOWN` | Reconciliation by idempotency key resolves outcome |
+| DB commit returns network error after committing | Order/request ID exists or is verified | Client retry with same ID creates no duplicate order |
 
-Với Java integration test, dùng database và broker hoặc test double có **kiểm soát điểm lỗi**. Không cần dùng dữ liệu production để thử crash. Các bài test có thể dùng latch, fault-injection hook, proxy chặn mạng hoặc môi trường container để tạo lỗi đúng thời điểm; cần có timeout và cleanup để test không treo vô hạn.
+In Java integration tests, use databases and brokers or test doubles with **fault-injection points**. Never inject crashes in production to test correctness. Tests can use latches, fault hooks, network-blocking proxies, or containers to trigger faults precisely; enforce timeouts and cleanup so tests never hang.
 
-### 13.2. Những bất biến nên kiểm tra bằng assertion
+### 13.2. Invariants to Assert
 
-1. **Atomicity:** nếu transaction đặt hàng rollback thì `orders` và `outbox_events` không có hàng mới, tồn kho được hoàn tác.
-2. **Durability of intent:** nếu DB commit xong thì outbox event vẫn tồn tại cho tới khi worker xử lý theo chính sách retention.
-3. **No lost publish:** giả lập crash ở từng bước worker; cuối cùng event hợp lệ có thể được gửi khi hệ thống phục hồi.
-4. **Duplicate tolerance:** gửi cùng event ID hai hoặc nhiều lần, consumer không cộng dồn side effect DB vượt mức cho phép.
-5. **Correct retry key:** cùng request ID và cùng payload không tạo thêm charge/order; cùng ID nhưng payload khác được từ chối an toàn.
-6. **Isolation/ordering:** xử lý event `OrderUpdated(v2)` đến trước `OrderUpdated(v1)` không ghi đè dữ liệu mới bằng dữ liệu cũ nếu nghiệp vụ đòi hỏi version monotonic.
-7. **Failure isolation:** message độc hại hoặc hỏng schema không giữ nghẽn mãi toàn bộ backlog; có retry limit, cảnh báo và quy trình xử lý.
+1. **Atomicity:** if the place-order transaction rolls back, `orders` and `outbox_events` have no new rows and stock is untouched.
+2. **Durability of intent:** once DB commits, the outbox event persists until workers process it per retention policy.
+3. **No lost publish:** simulate crashes at each worker step; valid events eventually deliver upon recovery.
+4. **Duplicate tolerance:** deliver the same event ID two or more times; consumers do not compound DB side effects.
+5. **Correct retry key:** same request ID + payload creates no duplicate charge/order; same ID + different payload is safely rejected.
+6. **Isolation/ordering:** `OrderUpdated(v2)` arriving before `OrderUpdated(v1)` never overwrites newer state with stale state when monotonic versions apply.
+7. **Failure isolation:** poison or schema-broken messages do not block the entire backlog forever; retry limits, alerts, and quarantine handle them.
 
-### 13.3. Kiểm thử Spring transaction events
+### 13.3. Testing Spring Transaction Events
 
-Với `@TransactionalEventListener`, kiểm tra ít nhất:
+For `@TransactionalEventListener`, verify at minimum:
 
-- `AFTER_COMMIT` chạy khi transaction **thực sự commit**.
-- Transaction rollback thì listener `AFTER_COMMIT` không chạy.
-- Không có transaction thì listener mặc định không chạy, trừ khi cấu hình fallback được cho phép.
-- Exception trong listener sau commit **không bị hiểu nhầm là DB đã rollback**.
-- Nếu listener cần ghi DB, giao dịch mới thực sự được tạo và commit, không dựa vào connection còn bound từ transaction vừa kết thúc.
+- `AFTER_COMMIT` fires when the transaction **genuinely commits**.
+- Rolled-back transactions do not trigger `AFTER_COMMIT` listeners.
+- Without an active transaction, listeners skip by default unless fallback execution is explicitly enabled.
+- Exceptions inside after-commit listeners **are not misread as DB rollbacks**.
+- If a listener must write to the DB, a fresh transaction is genuinely created and committed rather than reusing a lingering closed-transaction connection.
 
-Một test dùng `@Transactional` trên chính phương thức test cần chú ý giao dịch của test có thể **rollback tự động**, khiến `AFTER_COMMIT` không chạy nếu không chủ động kết thúc/commit test transaction. Tránh kết luận listener lỗi chỉ vì cơ chế rollback của test framework.
+Note that tests annotated with `@Transactional` often **auto-roll back**, preventing `AFTER_COMMIT` listeners from firing unless the test commits explicitly. Avoid concluding a listener is broken solely due to test-framework rollback behavior.
 
-## 14. Quan sát và vận hành pipeline sau commit
+## 14. Post-Commit Pipeline Observability and Operations
 
-Outbox và workflow trạng thái **không tự vận hành được** nếu không theo dõi backlog, lỗi retry và các bản ghi bị mắc kẹt.
+Outboxes and stateful workflows **do not run unattended** without tracking backlogs, retry failures, and stuck rows.
 
-| Chỉ số | Điều muốn phát hiện | Phản ứng vận hành |
+| Metric | What It Detects | Operational Action |
 | --- | --- | --- |
-| Số event `PENDING` theo thời gian | Worker không theo kịp tốc độ ghi | Kiểm tra broker, worker throughput, DB load |
-| Tuổi của event lâu nhất chưa `SENT` | Độ trễ eventual delivery đang vượt SLA | Ưu tiên xử lý backlog, điều tra head-of-line blocking |
-| Số `PROCESSING` quá `locked_until` | Worker crash hoặc lease quá ngắn | Reclaim có kiểm soát, kiểm tra thời gian publish |
-| Tỷ lệ retry / attempt_count | Mạng không ổn định, broker throttle, schema lỗi | Exponential backoff, cảnh báo, quarantine/dead-letter |
-| Tỷ lệ consumer duplicate | Worker crash/ACK lost/lease expiry | Xác minh dedup hoạt động, tìm nguyên nhân lặp bất thường |
-| Số payment `UNKNOWN` quá ngưỡng | Không xác minh được kết quả provider | Reconciliation, đối soát, can thiệp thủ công khi cần |
-| Độ trễ từ DB commit tới event processed | Thời gian nhất quán cuối cùng | Theo dõi p95/p99 và tác động lên trải nghiệm |
-| Dung lượng bảng outbox và tốc độ tăng | Chính sách dọn `SENT`/retention không phù hợp | Archive/partition/delete theo lô khi đủ điều kiện |
+| Count of `PENDING` events over time | Workers falling behind write rate | Check broker health, worker throughput, DB load |
+| Age of oldest unsent event | Eventual-delivery delay breaching SLA | Prioritize backlog, investigate head-of-line blocking |
+| Count of `PROCESSING` past `locked_until` | Worker crashes or leases too short | Controlled reclaim, check publish latencies |
+| Retry rate / `attempt_count` | Flaky network, broker throttling, bad schemas | Exponential backoff, alerting, quarantine/dead-letter |
+| Consumer duplicate rate | Worker crashes / lost ACKs / lease expirations | Confirm dedup works, hunt abnormal retry causes |
+| Count of `UNKNOWN` payments above threshold | Unverified provider outcomes | Reconciliation, cross-checks, manual intervention |
+| Latency from DB commit to event processed | End-to-end eventual consistency time | Track p95/p99 and UX impact |
+| Outbox table size and growth rate | Inadequate `SENT` cleanup/retention policy | Batch archive/partition/drop once safe |
 
-**Không xóa outbox `PENDING` chỉ vì đã quá cũ** nếu đó là thông báo còn phải gửi. Cần phân biệt event lỗi vĩnh viễn (cần quarantine và quyết định nghiệp vụ), event hết hạn theo hợp đồng và event đã xử lý xong đủ thời gian retention. Việc dọn dữ liệu phải tuân theo yêu cầu audit và khả năng replay.
+**Never delete `PENDING` outbox rows merely because they are old** if they represent unsent required notifications. Distinguish permanently failed events (requiring quarantine and business review), contractually expired events, and processed events past retention. Cleanup must respect audit and replay needs.
 
-### 14.1. Bảo mật payload và dữ liệu vận hành
+### 14.1. Securing Payloads and Operational Data
 
-Outbox và inbox là **dữ liệu bền vững**, có thể chứa thông tin nhạy cảm lâu hơn dự kiến. Thiết kế nên:
+Outboxes and inboxes are **durable storage**, potentially holding sensitive data longer than expected. Designs should:
 
-- Giữ payload tối thiểu; ưu tiên ID/reference không chứa dữ liệu cá nhân khi consumer có quyền tra cứu.
-- Xác định quyền truy cập của worker và consumer theo nguyên tắc tối thiểu.
-- Áp dụng encryption/retention/redaction phù hợp với loại dữ liệu và quy định.
-- Không ghi nguyên payload lên log mỗi lần retry; dùng event ID, event type, aggregate ID đã được phép và correlation ID.
-- Kiểm tra thông điệp từ broker ở ranh giới trust, không coi event nội bộ mặc nhiên hợp lệ khi nhiều service có quyền publish.
-- Tránh payload hoặc header làm lộ secret thanh toán, token xác thực hoặc dữ liệu khách hàng không cần thiết.
+- Minimize payloads; prefer non-PII IDs/references when consumers have authorized lookup access.
+- Scope worker and consumer privileges under least privilege.
+- Apply encryption, retention, and redaction suited to data sensitivity and compliance.
+- Avoid logging full payloads on every retry; log event ID, event type, permitted aggregate ID, and correlation ID.
+- Validate broker messages at trust boundaries rather than blindly trusting internal events when multiple services can publish.
+- Keep payment secrets, auth tokens, and unnecessary customer details out of payloads and headers.
 
-### 14.2. Về khả năng “exactly once”
+### 14.2. On "Exactly Once" Claims
 
-Nhiều công cụ broker/streaming có các tính năng transaction hoặc exactly-once trong một **phạm vi nhất định** như xử lý giữa các topic của cùng hệ sinh thái. Phạm vi đó **không tự mở rộng** tới database, email provider hoặc payment API. Khi nói “exactly once”, phải chỉ rõ **đối với thao tác gì, trên tài nguyên nào, và sau kiểu sự cố nào**.
+Many brokers and streaming engines provide transactional or exactly-once semantics within a **bounded scope**, such as topic-to-topic processing inside one platform. That scope **does not extend automatically** to databases, email providers, or payment APIs. Whenever stating "exactly once," specify **for which operation, across which resources, and under which failure models**.
 
-Trong thực tế, một thiết kế thường chọn: **at-least-once delivery + idempotent business effects + reconciliation**. Điều này có thể đạt đúng hành vi nghiệp vụ mong muốn dù một message vật lý được giao nhiều lần.
+In practice, reliable designs typically combine: **at-least-once delivery + idempotent business effects + reconciliation**. This achieves the exact business outcome desired even when physical messages arrive multiple times.
 
-## 15. Checklist thiết kế trước và sau commit
+## 15. Pre- and Post-Commit Design Checklist
 
-Khi review một use case Java, hãy đặt các câu hỏi theo thứ tự:
+When reviewing a Java use case, ask in order:
 
-1. **Mỗi side effect thuộc hệ thống nào?** Database, cache, broker, email, payment, object storage hay API ngoài?
-2. **Bất biến nào cần commit nguyên tử?** Những thay đổi DB nào phải cùng transaction?
-3. **Ai sở hữu transaction?** Service/application use case, repository hay transaction manager? Có repository nào tự commit/close connection không?
-4. **Tác dụng phụ nào không thể rollback?** Nếu nó xảy ra trước DB commit, hậu quả sẽ ra sao?
-5. **Tác dụng phụ nào bắt buộc cuối cùng phải xảy ra sau commit?** Đã lưu ý định bền vững trong outbox hoặc workflow chưa?
-6. **Nếu crash ở từng điểm giữa commit–publish–ACK–mark sent thì sao?** Có mất event hoặc tạo duplicate không?
-7. **Consumer có idempotent không?** Có event ID ổn định, inbox hoặc cơ chế dedup thuộc cùng transaction với thay đổi không?
-8. **Kết quả từ nhà cung cấp ngoài có thể không rõ không?** Đã có provider idempotency key và reconciliation chưa?
-9. **Retry có giới hạn không?** Có phân biệt rollback chắc chắn và unknown outcome, có backoff/jitter/deadline không?
-10. **Thứ tự event có quan trọng không?** Có aggregate version/sequence và cách xử lý out-of-order chưa?
-11. **Có thể giám sát và repair không?** Backlog, event age, failed messages, payment unknown, timeout và retention đã có metric/chính sách chưa?
-12. **Đã thử các cửa sổ lỗi chưa?** Test crash sau DB commit và sau broker ACK thường quan trọng hơn chỉ happy path.
+1. **Which system owns each side effect?** Database, cache, broker, email, payment, object storage, or external API?
+2. **Which invariants require atomic commit?** Which DB mutations must share a transaction?
+3. **Who owns the transaction?** Service/use case, repository, or transaction manager? Do any repositories commit or close connections prematurely?
+4. **Which side effects are irreversible?** What breaks if they fire before DB commit?
+5. **Which post-commit side effects must eventually run?** Is intent durably persisted in an outbox or workflow?
+6. **What happens on crash at every cut between commit–publish–ACK–mark sent?** Can events be lost or duplicated?
+7. **Are consumers idempotent?** Are stable event IDs, inboxes, or dedup markers written in the same transaction as effects?
+8. **Can external providers return indeterminate outcomes?** Are provider idempotency keys and reconciliation in place?
+9. **Are retries bounded?** Do they separate confirmed rollbacks from unknown outcomes, with backoff/jitter/deadlines?
+10. **Does event ordering matter?** Are aggregate versions/sequences and out-of-order handling defined?
+11. **Is it observable and repairable?** Do metrics/policies track backlogs, event age, dead letters, unknown payments, timeouts, and retention?
+12. **Were failure windows tested?** Crash tests after DB commit and after broker ACK matter more than happy paths alone.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Service gửi email “Đặt hàng thành công” sau khi INSERT đơn nhưng trước `COMMIT`. Nếu transaction rollback thì có vấn đề gì?
+**Question 1.** A service sends an "Order Confirmed" email after `INSERT`ing the order but before `COMMIT`. If the transaction rolls back, what goes wrong?
 
-**Gợi ý:** Email đã được gửi và không thể rollback bằng transaction DB; người nhận có thể tin một đơn không tồn tại. Tránh tác dụng phụ không đảo ngược trước commit, hoặc thiết kế workflow/bù trừ khi thật sự cần.
+**Hint:** The email is already sent and cannot be rolled back by the DB transaction; the recipient believes a non-existent order succeeded. Avoid irreversible side effects pre-commit, or build explicit workflows/compensation if truly necessary.
 
-**Câu 2.** Dùng `@TransactionalEventListener(AFTER_COMMIT)` có bảo đảm event được gửi khi ứng dụng crash ngay sau DB commit không?
+**Question 2.** Does `@TransactionalEventListener(AFTER_COMMIT)` guarantee an event is sent if the app crashes right after DB commit?
 
-**Gợi ý:** Không. Listener phụ thuộc vào tiến trình còn chạy; nếu cần eventual delivery, ghi outbox trong cùng transaction với đơn hàng.
+**Hint:** No. The listener depends on the live process remaining up; for guaranteed eventual delivery, record an outbox row in the same transaction as the order.
 
-**Câu 3.** Vì sao outbox vẫn có thể phát cùng event hai lần?
+**Question 3.** Why can an outbox still publish the same event twice?
 
-**Gợi ý:** Broker có thể nhận event nhưng worker crash trước khi ghi trạng thái `SENT`. Khi retry, cùng event ID có thể được publish lại. Consumer cần dedup/idempotency.
+**Hint:** A broker can accept the event and then the worker crashes before marking `SENT`. On retry, the same event ID can be republished. Consumers need dedup/idempotency.
 
-**Câu 4.** Tại sao đánh dấu outbox `SENT` trước khi broker trả ACK không phải là giải pháp tránh duplicate an toàn?
+**Question 4.** Why isn't marking an outbox row `SENT` before receiving the broker ACK a safe way to avoid duplicates?
 
-**Gợi ý:** Nếu publish thất bại sau khi đã đánh dấu, worker không gửi lại và event có thể bị mất. Thông thường nên chấp nhận khả năng duplicate và bảo vệ hiệu ứng ở consumer.
+**Hint:** If publishing fails after marking `SENT`, the worker won't resend and the event can be lost. Usually it is safer to allow potential duplicates and guard effects in consumers.
 
-**Câu 5.** Consumer ghi marker inbox trước, commit, rồi mới cập nhật projection. Nếu crash giữa hai bước thì sao?
+**Question 5.** A consumer writes its inbox marker, commits, and only then updates the projection. What happens if it crashes between the two steps?
 
-**Gợi ý:** Marker nói đã xử lý dù projection chưa cập nhật; lần giao lại có thể bị bỏ qua. Marker inbox và thay đổi projection cần thuộc **cùng transaction**.
+**Hint:** The marker claims the event was processed even though the projection never updated; redeliveries get skipped. Inbox markers and projection updates must share **the same transaction**.
 
-**Câu 6.** Provider thanh toán trả timeout. Có thể gọi charge lần thứ hai với request ID mới không?
+**Question 6.** A payment provider returns a timeout. Can you safely issue a second charge call with a fresh request ID?
 
-**Gợi ý:** Không nên. Provider có thể đã thu tiền. Dùng idempotency key ổn định, tra cứu trạng thái payment intent và có reconciliation.
+**Hint:** No. The provider may already have captured payment. Use a stable idempotency key, query payment intent status, and reconcile.
 
-**Câu 7.** Sau `Connection.commit()` phát sinh lỗi mạng, service có thể coi DB chắc chắn rollback rồi tạo đơn mới không?
+**Question 7.** After `Connection.commit()` hits a network error, can the service assume the DB definitely rolled back and create a new order?
 
-**Gợi ý:** Không. Kết quả commit có thể chưa rõ. Cần `request_id` ổn định, tra cứu trạng thái bền vững và chính sách idempotent retry.
+**Hint:** No. The commit outcome is indeterminate. Use a stable `request_id`, query durable state, and apply idempotent retry policies.
 
-**Câu 8.** Hệ thống dùng Kafka có tính năng exactly-once. Có thể kết luận email và database update cũng exactly-once không?
+**Question 8.** A system uses Kafka's exactly-once features. Can you conclude that emails and database updates are also exactly-once?
 
-**Gợi ý:** Không. Bảo đảm của broker/streaming có phạm vi cụ thể, không tự bao trùm DB, email hoặc HTTP provider. Cần định nghĩa bất biến và idempotency cho từng side effect.
+**Hint:** No. Broker/streaming guarantees apply within a specific scope and do not cover DBs, email, or HTTP providers. Define invariants and idempotency for each side effect individually.
 
-**Điểm cần ghi nhớ:** **Transaction DB xác nhận dữ liệu và ý định nghiệp vụ có thể ghi nguyên tử; các tác dụng phụ ngoài DB phải được điều phối theo hợp đồng riêng.** Trước commit, ưu tiên kiểm tra và ghi những dữ liệu cần cùng rollback; sau commit, dùng callback chỉ cho việc best-effort, dùng **transactional outbox + retry + idempotent consumer** khi không được mất thông báo, và dùng **workflow/saga + reconciliation** cho tác dụng phụ như thanh toán không thể rollback bằng transaction cục bộ.
-
-
-
-
+**Key takeaway:** **DB transactions confirm data and business intents that commit atomically; external side effects must be coordinated under separate contracts.** Before commit, prioritize validating and writing data that must roll back together; after commit, use callbacks only for best-effort tasks, use **transactional outbox + retries + idempotent consumers** when notifications must not be lost, and use **stateful workflows/sagas + reconciliation** for irreversible side effects like payments that local transactions cannot undo.

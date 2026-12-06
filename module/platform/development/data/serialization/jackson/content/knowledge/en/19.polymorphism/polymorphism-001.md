@@ -1,16 +1,16 @@
-# Khi nào hợp đồng dữ liệu cần nhận diện kiểu con
+# When a Data Contract Needs Subtype Identification
 
-Một hợp đồng JSON cần nhận diện kiểu con khi cùng một vị trí dữ liệu có thể chứa nhiều biến thể object, và consumer phải biết mỗi object thuộc kiểu cụ thể nào để deserialize hoặc xử lý đúng.
+A JSON contract needs subtype identification when the same data position can contain multiple object variants, and the consumer must know which specific type each object belongs to in order to deserialize or process it correctly.
 
-Ví dụ, một hệ thống nhận nhiều loại sự kiện thanh toán: thanh toán bằng thẻ, chuyển khoản hoặc ví điện tử. Các loại sự kiện có thể cùng kế thừa một lớp PaymentEvent, nhưng mỗi loại có các thuộc tính và quy tắc xử lý riêng. Nếu JSON chỉ chứa các field mà không có cách xác định biến thể, consumer có thể không biết phải tạo CardPaymentEvent hay BankTransferEvent.
+For example, a system receives multiple types of payment events: card payment, bank transfer, or digital wallet. The event types may inherit from a common `PaymentEvent` class, but each type has its own properties and processing rules. If the JSON only contains fields with no way to identify the variant, the consumer may not know whether to create a `CardPaymentEvent` or a `BankTransferEvent`.
 
-Jackson hỗ trợ polymorphic deserialization thông qua thông tin kiểu (type information). Hợp đồng JSON thường mang một discriminator như kind hoặc eventType để chỉ rõ kiểu con. Jackson dùng giá trị đó để chọn lớp Java phù hợp.
+Jackson supports polymorphic deserialization through type information. A JSON contract typically carries a discriminator such as `kind` or `eventType` to explicitly indicate the subtype. Jackson uses that value to select the appropriate Java class.
 
-Không phải object nào cũng cần discriminator. Nếu endpoint luôn nhận một kiểu cụ thể, hoặc các biến thể được tách thành endpoint/schema riêng, kiểu con có thể đã được xác định từ ngữ cảnh. Chỉ thêm nhận diện kiểu khi nó giải quyết một nhu cầu thực tế của hợp đồng.
+Not every object needs a discriminator. If an endpoint always receives a specific type, or if variants are separated into distinct endpoints or schemas, the subtype may already be determined from context. Only add type identification when it solves a real requirement of the contract.
 
-## 1. Đa hình trong Java và JSON
+## 1. Polymorphism in Java and JSON
 
-Trong Java, một biến có kiểu cha có thể tham chiếu đến nhiều kiểu con:
+In Java, a variable with a parent type can reference multiple subtypes:
 
 ~~~java
 abstract class PaymentEvent {
@@ -50,15 +50,15 @@ class BankTransferEvent extends PaymentEvent {
 }
 ~~~
 
-Một biến có kiểu PaymentEvent có thể chứa instance CardPaymentEvent hoặc BankTransferEvent:
+A variable of type `PaymentEvent` can hold a `CardPaymentEvent` or `BankTransferEvent` instance:
 
 ~~~java
 PaymentEvent event = new CardPaymentEvent();
 ~~~
 
-Khi làm việc trong Java, runtime object cho biết kiểu thực tế. Nhưng JSON không có khái niệm class Java. JSON chỉ chứa object, array, string, number, boolean và null.
+When working in Java, the runtime object reveals the actual type. However, JSON has no concept of Java classes. JSON only contains objects, arrays, strings, numbers, booleans, and null.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -67,9 +67,9 @@ Ví dụ:
 }
 ~~~
 
-Nếu khai báo kiểu đích là PaymentEvent, Jackson cần biết có phải tạo CardPaymentEvent hay không. Chỉ nhìn các field có thể suy luận được trong một số thiết kế, nhưng cách suy luận đó dễ mơ hồ khi các subtype có field trùng nhau hoặc schema thay đổi.
+If the declared target type is `PaymentEvent`, Jackson needs to know whether to instantiate `CardPaymentEvent`. Looking only at the fields may allow inference in some designs, but that inference is easily ambiguous when subtypes share overlapping fields or when the schema evolves.
 
-Một discriminator làm rõ hợp đồng:
+A discriminator makes the contract explicit:
 
 ~~~json
 {
@@ -79,31 +79,31 @@ Một discriminator làm rõ hợp đồng:
 }
 ~~~
 
-Giá trị eventType xác định biến thể. Consumer không cần đoán từ tên field.
+The `eventType` value identifies the variant. The consumer does not need to guess from field names.
 
-## 2. Khi nào hợp đồng cần nhận diện kiểu con?
+## 2. When Does a Contract Need Subtype Identification?
 
-Nên cân nhắc type discriminator khi có một hoặc nhiều tình huống sau:
+Consider a type discriminator when one or more of the following situations apply:
 
-- Một property hoặc một phần tử collection được khai báo bằng interface hoặc abstract class nhưng payload có nhiều subtype.
-- Một endpoint nhận nhiều loại event dùng chung envelope.
-- Một message queue hoặc webhook có nhiều loại message cùng đi qua một topic/endpoint.
-- Một field có thể chứa nhiều cấu trúc JSON khác nhau và consumer phải chọn DTO tương ứng.
-- Cần giữ hợp đồng ổn định khi thêm subtype mới mà không đổi endpoint hoặc envelope.
-- Consumer cần dispatch tới handler riêng theo loại payload.
+- A property or collection element is declared as an interface or abstract class, but the payload has multiple subtypes.
+- An endpoint receives multiple event types sharing a common envelope.
+- A message queue or webhook carries multiple message types through the same topic/endpoint.
+- A field can hold multiple different JSON structures and the consumer must select the corresponding DTO.
+- The contract needs to remain stable when adding a new subtype without changing the endpoint or envelope.
+- The consumer needs to dispatch to separate handlers based on payload type.
 
-Ví dụ các vị trí thường cần đa hình:
+Examples of positions that commonly need polymorphism:
 
-| Vị trí trong hợp đồng | Các biến thể | Lý do cần nhận diện |
+| Position in Contract | Variants | Reason Identification Is Needed |
 |---|---|---|
-| Event payload | OrderCreated, OrderCancelled, OrderShipped | Mỗi event có dữ liệu và handler riêng |
-| Payment method | Card, BankTransfer, Wallet | Mỗi phương thức có field riêng |
-| Notification content | Email, SMS, Push | Mỗi loại có cấu trúc recipient/content khác nhau |
-| Rule configuration | RangeRule, RegexRule, ThresholdRule | Mỗi rule có tham số riêng |
-| Workflow action | Approve, Reject, Escalate | Mỗi action có dữ liệu và hành vi riêng |
-| Document item | Invoice, Receipt, CreditNote | Cùng một danh sách có nhiều loại tài liệu |
+| Event payload | OrderCreated, OrderCancelled, OrderShipped | Each event has its own data and handler |
+| Payment method | Card, BankTransfer, Wallet | Each method has its own fields |
+| Notification content | Email, SMS, Push | Each type has a different recipient/content structure |
+| Rule configuration | RangeRule, RegexRule, ThresholdRule | Each rule has its own parameters |
+| Workflow action | Approve, Reject, Escalate | Each action has its own data and behavior |
+| Document item | Invoice, Receipt, CreditNote | The same list contains multiple document types |
 
-Ví dụ một danh sách event:
+Example of an event list:
 
 ~~~json
 [
@@ -121,40 +121,40 @@ Ví dụ một danh sách event:
 ]
 ~~~
 
-Một List<OrderEvent> có thể chứa nhiều kiểu con. Discriminator giúp Jackson tạo đúng từng phần tử trong danh sách.
+A `List<OrderEvent>` can contain multiple subtypes. A discriminator helps Jackson instantiate each element in the list correctly.
 
-### 2.1. Khi không cần discriminator
+### 2.1. When a Discriminator Is Not Needed
 
-Không cần polymorphic type metadata nếu kiểu đích đã rõ từ ngữ cảnh:
+Polymorphic type metadata is not needed if the target type is already clear from context:
 
-- Endpoint /orders chỉ nhận CreateOrderRequest.
-- Endpoint /customers chỉ nhận CustomerRequest.
-- Một property luôn có kiểu Address và không có subtype.
-- Các biến thể đã được tách thành các endpoint hoặc message channel riêng.
-- Consumer chỉ cần xử lý một cấu trúc JSON cố định.
+- The `/orders` endpoint only receives `CreateOrderRequest`.
+- The `/customers` endpoint only receives `CustomerRequest`.
+- A property always has type `Address` and has no subtypes.
+- Variants have already been separated into distinct endpoints or message channels.
+- The consumer only needs to handle a single fixed JSON structure.
 
-Nếu mỗi endpoint đã có DTO cụ thể, thêm type discriminator chỉ làm payload phức tạp và tạo thêm quy tắc cần duy trì.
+If each endpoint already has a concrete DTO, adding a type discriminator only complicates the payload and introduces extra rules to maintain.
 
-### 2.2. Khi nên dùng DTO riêng thay vì đa hình
+### 2.2. When to Use Separate DTOs Instead of Polymorphism
 
-Nếu hai payload có ít điểm chung và hành vi độc lập, hai DTO/endpoints có thể dễ hiểu hơn một hierarchy đa hình.
+If two payloads share little in common and have independent behavior, two separate DTOs/endpoints can be easier to understand than a polymorphic hierarchy.
 
-Ví dụ, CreateEmployeeRequest và CreateSupplierRequest có thể cùng có field name nhưng khác hẳn quy tắc validation và authorization. Không nhất thiết phải tạo một PersonRequest có nhiều subtype chỉ để tái sử dụng vài thuộc tính.
+For example, `CreateEmployeeRequest` and `CreateSupplierRequest` might both have a `name` field but completely different validation and authorization rules. It is not necessary to create a `PersonRequest` with multiple subtypes just to reuse a few properties.
 
-Đa hình phù hợp khi các subtype thực sự thuộc cùng một khái niệm trong domain và có thể được xử lý qua một abstraction chung.
+Polymorphism fits when subtypes genuinely belong to the same domain concept and can be processed through a shared abstraction.
 
-## 3. Discriminator là một phần của hợp đồng dữ liệu
+## 3. A Discriminator Is Part of the Data Contract
 
-Discriminator là một property hoặc cấu trúc trong JSON dùng để xác định subtype. Các tên thường gặp:
+A discriminator is a property or structure in JSON used to identify the subtype. Common names include:
 
-- type
-- kind
-- eventType
-- messageType
-- payloadType
-- schemaType
+- `type`
+- `kind`
+- `eventType`
+- `messageType`
+- `payloadType`
+- `schemaType`
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -164,24 +164,24 @@ Ví dụ:
 }
 ~~~
 
-Giá trị discriminator nên là mã logic ổn định, được công bố trong schema hoặc tài liệu API.
+The discriminator value should be a stable logical identifier published in the schema or API documentation.
 
-Nên dùng tên như card-payment hoặc bank-transfer thay vì tên class Java như com.example.payment.CardPaymentEvent. Tên class là chi tiết triển khai; đổi package hoặc refactor class không nên buộc producer phải thay JSON.
+Use names like `card-payment` or `bank-transfer` instead of Java class names like `com.example.payment.CardPaymentEvent`. Class names are implementation details; changing packages or refactoring classes should not force producers to change their JSON.
 
-Một discriminator tốt cần:
+A good discriminator should:
 
-- Duy nhất trong phạm vi hierarchy.
-- Có quy tắc casing rõ ràng.
-- Ổn định qua các lần refactor.
-- Có mô tả ý nghĩa và field bắt buộc của từng subtype.
-- Có chính sách khi consumer nhận mã chưa biết.
-- Có kế hoạch tương thích khi thêm subtype mới.
+- Be unique within the hierarchy.
+- Follow a clear casing convention.
+- Remain stable across refactorings.
+- Have documented semantics and required fields for each subtype.
+- Have a policy when the consumer receives an unknown identifier.
+- Have a compatibility plan when adding new subtypes.
 
-## 4. Khai báo subtype bằng @JsonTypeInfo và @JsonSubTypes
+## 4. Declaring Subtypes with @JsonTypeInfo and @JsonSubTypes
 
-Cách phổ biến trong Jackson là đặt @JsonTypeInfo trên base class hoặc interface, sau đó khai báo các subtype được phép.
+A common approach in Jackson is placing `@JsonTypeInfo` on the base class or interface, then declaring the allowed subtypes.
 
-Ví dụ:
+For example:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -207,7 +207,7 @@ public abstract class OrderEvent {
 }
 ~~~
 
-Các kiểu con:
+Subtypes:
 
 ~~~java
 public class OrderCreatedEvent extends OrderEvent {
@@ -220,7 +220,7 @@ public class OrderCancelledEvent extends OrderEvent {
 }
 ~~~
 
-JSON cho subtype thứ nhất:
+JSON for the first subtype:
 
 ~~~json
 {
@@ -230,7 +230,7 @@ JSON cho subtype thứ nhất:
 }
 ~~~
 
-JSON cho subtype thứ hai:
+JSON for the second subtype:
 
 ~~~json
 {
@@ -241,29 +241,29 @@ JSON cho subtype thứ hai:
 }
 ~~~
 
-Đọc JSON:
+Reading the JSON:
 
 ~~~java
 OrderEvent event = mapper.readValue(json, OrderEvent.class);
 ~~~
 
-Jackson đọc eventType, tra subtype đã đăng ký và tạo class tương ứng.
+Jackson reads `eventType`, looks up the registered subtype, and instantiates the corresponding class.
 
-### 4.1. Vai trò của từng annotation
+### 4.1. Role of Each Annotation
 
-| Annotation | Vai trò |
+| Annotation | Role |
 |---|---|
-| @JsonTypeInfo | Bật xử lý thông tin kiểu và quy định cách tìm/đặt type id |
-| @JsonSubTypes | Liệt kê các subtype và tên logic tương ứng |
-| @JsonTypeName | Đặt tên logic cho một subtype |
-| @JsonCreator | Chỉ định constructor/factory để tạo subtype nếu cần |
-| @JsonProperty | Đặt tên hoặc metadata cho property thông thường |
+| `@JsonTypeInfo` | Enables type information handling and specifies how to locate/include the type id |
+| `@JsonSubTypes` | Lists the subtypes and their corresponding logical names |
+| `@JsonTypeName` | Assigns a logical name to a subtype |
+| `@JsonCreator` | Specifies the constructor/factory to instantiate a subtype if needed |
+| `@JsonProperty` | Sets the name or metadata for a regular property |
 
-@JsonSubTypes chỉ khai báo subtype; nó thường đi cùng @JsonTypeInfo để Jackson biết phải dùng type id trong quá trình deserialize.
+`@JsonSubTypes` only declares subtypes; it is typically paired with `@JsonTypeInfo` so Jackson knows to use the type id during deserialization.
 
-### 4.2. Dùng @JsonTypeName trên subtype
+### 4.2. Using @JsonTypeName on a Subtype
 
-Có thể chuyển tên subtype vào chính class con:
+The subtype name can be moved into the subclass itself:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonTypeName;
@@ -291,27 +291,27 @@ public abstract class OrderEvent {
 }
 ~~~
 
-Tên @JsonTypeName giúp class tự công bố logical name của mình. Nếu không đặt tên rõ, Jackson có thể dùng tên đơn giản của class trong một số cách đăng ký; với hợp đồng công khai, nên khai báo mã rõ ràng và ổn định.
+`@JsonTypeName` lets the class declare its own logical name. If no explicit name is given, Jackson may use the simple class name in certain registration styles; for public contracts, declare a clear and stable identifier.
 
-Có thể khai báo tên tại @JsonSubTypes.Type hoặc @JsonTypeName. Hãy thống nhất một nơi làm nguồn định nghĩa để tránh hai tên bị lệch nhau.
+You can declare the name in `@JsonSubTypes.Type` or `@JsonTypeName`. Standardize on one place as the source of truth to prevent the two names from drifting apart.
 
-## 5. Chọn cách biểu diễn type id bằng @JsonTypeInfo.As
+## 5. Choosing How to Represent the Type Id with @JsonTypeInfo.As
 
-@JsonTypeInfo có thuộc tính include để xác định type id xuất hiện ở đâu trong JSON.
+`@JsonTypeInfo` has an `include` attribute to specify where the type id appears in JSON.
 
-Các cách thường dùng:
+Common options:
 
-| Include mode | Cấu trúc JSON | Khi phù hợp |
+| Include mode | JSON Structure | When Appropriate |
 |---|---|---|
-| PROPERTY | Discriminator là một property trong object | API/event envelope thông thường |
-| EXISTING_PROPERTY | Dùng property thật của subtype làm type id | DTO đã có field type/kind |
-| WRAPPER_OBJECT | Tên type id là key bao quanh object | Format cần wrapper object |
-| WRAPPER_ARRAY | Type id và payload nằm trong array | Format compact hoặc giao thức đã quy định |
-| EXTERNAL_PROPERTY | Type id nằm bên cạnh payload property | Một field cần subtype do sibling field quyết định |
+| `PROPERTY` | Discriminator is a property inside the object | Standard API/event envelopes |
+| `EXISTING_PROPERTY` | Uses a real property of the subtype as the type id | DTO already has a `type`/`kind` field |
+| `WRAPPER_OBJECT` | Type id name is the key wrapping the object | Formats requiring a wrapper object |
+| `WRAPPER_ARRAY` | Type id and payload are placed in an array | Compact formats or specified protocols |
+| `EXTERNAL_PROPERTY` | Type id sits alongside the payload property | A field whose subtype is determined by a sibling field |
 
-### 5.1. PROPERTY: discriminator nằm trong object
+### 5.1. PROPERTY: Discriminator Inside the Object
 
-Đây là lựa chọn thường dễ đọc nhất:
+This is usually the most readable option:
 
 ~~~java
 @JsonTypeInfo(
@@ -330,13 +330,13 @@ JSON:
 }
 ~~~
 
-Consumer có thể nhìn payload và biết ngay object thuộc biến thể nào.
+Consumers can inspect the payload and immediately tell which variant the object belongs to.
 
-Với PROPERTY, type id thường được Jackson dùng như metadata và không tự động bind thành property Java thông thường. Nếu cần giữ giá trị discriminator trong field của subtype, xem tùy chọn visible ở phần sau.
+With `PROPERTY`, the type id is normally used by Jackson as metadata and is not automatically bound as a regular Java property. If you need to retain the discriminator value in a subtype field, see the `visible` option later.
 
-### 5.2. EXISTING_PROPERTY: dùng property có sẵn trong DTO
+### 5.2. EXISTING_PROPERTY: Using an Existing Property in the DTO
 
-Nếu subtype đã có property kind là dữ liệu nghiệp vụ, có thể dùng EXISTING_PROPERTY:
+If the subtype already has a `kind` property as business data, you can use `EXISTING_PROPERTY`:
 
 ~~~java
 @JsonTypeInfo(
@@ -359,7 +359,7 @@ public class EmailNotification extends Notification {
 }
 ~~~
 
-Object cần cung cấp giá trị kind đúng với subtype, ví dụ:
+The object needs to provide the `kind` value matching the subtype, for example:
 
 ~~~java
 EmailNotification email = new EmailNotification();
@@ -378,13 +378,13 @@ JSON:
 }
 ~~~
 
-EXISTING_PROPERTY hữu ích khi discriminator là một field thực sự của mô hình dữ liệu và được serialize như property thông thường. Cần bảo đảm giá trị field khớp subtype; nếu field kind có thể bị đặt sai, output có thể tự mâu thuẫn.
+`EXISTING_PROPERTY` is useful when the discriminator is a real field of the data model and is serialized as a regular property. Ensure the field value matches the subtype; if the `kind` field can be set incorrectly, the output can become self-contradictory.
 
-Tùy cách dùng, visible=true giúp type id tiếp tục được đưa vào quá trình bind property thay vì chỉ được tiêu thụ như metadata. Nếu subtype cần giữ field kind, hãy kiểm tra cả chiều đọc và ghi bằng test.
+Depending on usage, `visible=true` allows the type id to continue into property binding instead of being consumed purely as metadata. If the subtype needs to keep the `kind` field, test both reading and writing.
 
 ### 5.3. WRAPPER_OBJECT
 
-Với WRAPPER_OBJECT, type id trở thành tên property bao quanh payload:
+With `WRAPPER_OBJECT`, the type id becomes the property name wrapping the payload:
 
 ~~~java
 @JsonTypeInfo(
@@ -403,13 +403,13 @@ JSON:
 }
 ~~~
 
-Tên key card xác định subtype. Bên trong là object của subtype.
+The key name `card` identifies the subtype. Inside is the subtype object.
 
-Cách này phù hợp với một số giao thức đã quy định wrapper, nhưng thường ít trực quan hơn PROPERTY khi cần nhìn các field chung như eventId cùng cấp với discriminator.
+This approach fits some protocols that mandate a wrapper, but it is usually less intuitive than `PROPERTY` when shared fields like `eventId` need to sit alongside the discriminator.
 
 ### 5.4. WRAPPER_ARRAY
 
-WRAPPER_ARRAY đặt type id và payload trong một array:
+`WRAPPER_ARRAY` places the type id and payload inside an array:
 
 ~~~java
 @JsonTypeInfo(
@@ -418,7 +418,7 @@ WRAPPER_ARRAY đặt type id và payload trong một array:
 )
 ~~~
 
-JSON có dạng:
+The JSON looks like:
 
 ~~~json
 [
@@ -429,11 +429,11 @@ JSON có dạng:
 ]
 ~~~
 
-Consumer cần biết phần tử đầu là type id, phần tử thứ hai là object. Đây là cấu trúc có thứ tự nên phải tuân thủ đúng hợp đồng.
+The consumer must know that the first element is the type id and the second element is the object. This is a positional structure, so the contract must be strictly followed.
 
 ### 5.5. EXTERNAL_PROPERTY
 
-EXTERNAL_PROPERTY đặt type id ở bên ngoài object payload, thường là sibling property:
+`EXTERNAL_PROPERTY` places the type id outside the payload object, typically as a sibling property:
 
 ~~~java
 public class MessageEnvelope {
@@ -466,25 +466,25 @@ JSON:
 }
 ~~~
 
-EXTERNAL_PROPERTY phù hợp khi discriminator là metadata của envelope chứ không thuộc nội dung payload. Cách này được dùng ở ngữ cảnh property; không nên kỳ vọng nó hoạt động như PROPERTY khi đặt trên base class ở mọi vị trí.
+`EXTERNAL_PROPERTY` fits when the discriminator is metadata of the envelope rather than part of the payload content. This mode is used in a property context; do not expect it to behave like `PROPERTY` when placed on a base class in every position.
 
-Nếu payload bị thiếu hoặc payloadType không khớp, deserialization cần được kiểm thử để xác định lỗi và chính sách fallback.
+If `payload` is missing or `payloadType` does not match, deserialization should be tested to determine the error and fallback policy.
 
-## 6. Chọn loại type id bằng JsonTypeInfo.Id
+## 6. Choosing the Type Id Mechanism with JsonTypeInfo.Id
 
-@JsonTypeInfo.use quyết định cách Jackson xác định subtype từ type id.
+`@JsonTypeInfo.use` determines how Jackson resolves the subtype from the type id.
 
-| Id | Cách xác định | Đánh giá khi thiết kế hợp đồng |
+| Id | Resolution Mechanism | Contract Design Assessment |
 |---|---|---|
-| NAME | Tên logic được đăng ký | Thường phù hợp cho API/event |
-| CLASS | Tên đầy đủ của class Java | Gắn chặt hợp đồng với triển khai, có rủi ro bảo mật |
-| MINIMAL_CLASS | Tên class rút gọn theo package cơ sở | Vẫn phụ thuộc tên class/package |
-| DEDUCTION | Suy luận từ tập property | Chỉ phù hợp khi các subtype có cấu trúc đủ khác biệt |
-| CUSTOM | Bộ resolver do ứng dụng định nghĩa | Dùng khi cần quy tắc ánh xạ đặc biệt |
+| `NAME` | Registered logical name | Usually well-suited for APIs/events |
+| `CLASS` | Fully qualified Java class name | Tightly couples contract to implementation, carries security risk |
+| `MINIMAL_CLASS` | Shortened class name relative to base package | Still depends on class/package names |
+| `DEDUCTION` | Deduced from property set | Only suitable when subtypes have sufficiently distinct structures |
+| `CUSTOM` | Application-defined resolver | Used when special mapping rules are required |
 
-### 6.1. NAME: logical type id
+### 6.1. NAME: Logical Type Id
 
-Đây thường là lựa chọn tốt nhất cho hợp đồng công khai:
+This is usually the best choice for public contracts:
 
 ~~~java
 @JsonTypeInfo(
@@ -503,21 +503,21 @@ JSON:
 }
 ~~~
 
-Tên bank-transfer không tiết lộ package hay tên class. Ứng dụng có thể đổi class BankTransferPayload thành BankTransferCommand mà không cần đổi hợp đồng nếu logical name được giữ nguyên.
+The name `bank-transfer` does not expose packages or class names. The application can rename `BankTransferPayload` to `BankTransferCommand` without changing the contract as long as the logical name stays the same.
 
-### 6.2. CLASS và MINIMAL_CLASS
+### 6.2. CLASS and MINIMAL_CLASS
 
-CLASS dùng tên class đầy đủ, ví dụ com.example.payment.CardPayment. MINIMAL_CLASS dùng dạng rút gọn dựa trên package context.
+`CLASS` uses the fully qualified class name, such as `com.example.payment.CardPayment`. `MINIMAL_CLASS` uses a shortened form relative to the package context.
 
-Hai cách này tạo sự phụ thuộc trực tiếp giữa JSON và cấu trúc class Java. Refactor package, đổi tên class hoặc di chuyển module có thể phá vỡ payload đã lưu hoặc client cũ.
+Both approaches create a direct dependency between JSON and the Java class structure. Refactoring packages, renaming classes, or moving modules can break stored payloads or older clients.
 
-Đặc biệt, không nên nhận class name tùy ý từ dữ liệu không tin cậy rồi để Jackson khởi tạo kiểu theo tên đó. Đây là ranh giới deserialization nhạy cảm và có thể mở ra nguy cơ khởi tạo kiểu ngoài dự kiến.
+In particular, never accept arbitrary class names from untrusted data and let Jackson instantiate types by those names. This is a sensitive deserialization boundary and can open up unintended type instantiation risks.
 
-Với API, webhook, message broker và file upload, ưu tiên logical NAME với danh sách subtype được phép.
+For APIs, webhooks, message brokers, and file uploads, prefer logical `NAME` with an explicit list of allowed subtypes.
 
-### 6.3. DEDUCTION: suy luận subtype từ property
+### 6.3. DEDUCTION: Inferring Subtype from Properties
 
-Từ Jackson 2.12, có thể dùng Id.DEDUCTION trong một số trường hợp:
+Since Jackson 2.12, `Id.DEDUCTION` can be used in some cases:
 
 ~~~java
 @JsonTypeInfo(use = JsonTypeInfo.Id.DEDUCTION)
@@ -528,19 +528,19 @@ Từ Jackson 2.12, có thể dùng Id.DEDUCTION trong một số trường hợp
 public interface PaymentPayload {}
 ~~~
 
-Ví dụ CardPayload có field cardLastFour, còn BankPayload có field bankReference. Jackson có thể suy luận subtype dựa trên tập tên property xuất hiện trong JSON.
+For example, `CardPayload` has field `cardLastFour`, while `BankPayload` has field `bankReference`. Jackson can deduce the subtype based on the set of property names appearing in the JSON.
 
-Cách này không cần discriminator riêng, nhưng chỉ hoạt động khi các subtype có tập property đủ khác biệt để nhận diện.
+This approach requires no separate discriminator, but only works when subtypes have sufficiently distinct property sets to identify them.
 
-Nếu hai subtype cùng có field amount và reference, hoặc một payload chỉ chứa các field chung, Jackson có thể không xác định được subtype duy nhất. Unknown property, field tùy chọn và schema evolution cũng có thể làm suy luận khó ổn định.
+If two subtypes both have `amount` and `reference` fields, or a payload contains only common fields, Jackson may fail to identify a unique subtype. Unknown properties, optional fields, and schema evolution can also make deduction fragile.
 
-DEDUCTION không dựa trên giá trị field như "method": "card" theo cách discriminator tường minh; nó dựa vào dấu hiệu cấu trúc property. Vì vậy, chỉ dùng khi cấu trúc subtype thật sự phân biệt và được kiểm thử.
+`DEDUCTION` does not inspect field values like `"method": "card"` the way an explicit discriminator does; it relies on the structural signature of property names. Therefore, only use it when subtype structures are genuinely distinct and thoroughly tested.
 
-## 7. Nhận diện subtype trong List và Map
+## 7. Identifying Subtypes in List and Map
 
-Polymorphic metadata đặc biệt hữu ích khi collection chứa nhiều subtype của cùng base type.
+Polymorphic metadata is especially useful when collections contain multiple subtypes of the same base type.
 
-Ví dụ:
+For example:
 
 ~~~java
 List<OrderEvent> events = mapper.readValue(
@@ -567,9 +567,9 @@ JSON:
 ]
 ~~~
 
-Jackson xử lý từng phần tử theo base type OrderEvent, đọc discriminator và tạo subtype phù hợp.
+Jackson processes each element against the base type `OrderEvent`, reads the discriminator, and instantiates the appropriate subtype.
 
-Map cũng có thể chứa giá trị đa hình:
+A `Map` can also contain polymorphic values:
 
 ~~~java
 Map<String, PaymentEvent> eventsById =
@@ -579,13 +579,13 @@ Map<String, PaymentEvent> eventsById =
     );
 ~~~
 
-Mỗi value cần có type metadata tương ứng. Nếu collection được khai báo bằng Object hoặc Map<String, Object>, Jackson không nhất thiết biết cần áp dụng hierarchy nào; hãy khai báo base type rõ ràng trong DTO hoặc TypeReference/JavaType.
+Each value needs the corresponding type metadata. If the collection is declared with `Object` or `Map<String, Object>`, Jackson will not necessarily know which hierarchy to apply; declare the base type explicitly in the DTO or `TypeReference`/`JavaType`.
 
-## 8. Giữ discriminator trong property Java bằng visible
+## 8. Retaining the Discriminator in a Java Property with visible
 
-Mặc định, type id được Jackson dùng như metadata để chọn subtype. Sau khi chọn xong, nó thường không được bind như một property thông thường.
+By default, Jackson consumes the type id as metadata to select the subtype. Once selected, it is normally not bound as a regular property.
 
-Nếu ứng dụng cần giữ eventType trong object:
+If the application needs to retain `eventType` in the object:
 
 ~~~java
 @JsonTypeInfo(
@@ -604,24 +604,24 @@ public abstract class OrderEvent {
 }
 ~~~
 
-visible=true cho phép type id tiếp tục đi vào quá trình deserialization của subtype. Khi đó property eventType có thể nhận giá trị order-created.
+`visible=true` allows the type id to continue into subtype deserialization. The `eventType` property can then receive the value `order-created`.
 
-Chỉ bật visible khi ứng dụng thực sự cần field đó trong object. Nếu type id chỉ dùng để chọn subtype, để mặc định false sẽ tránh việc lưu trùng metadata trong mô hình Java.
+Only enable `visible` when the application actually needs that field on the object. If the type id is only used to choose the subtype, leaving it at the default `false` avoids storing duplicate metadata in the Java model.
 
-Cần kiểm tra rằng property eventType không bị thay đổi thành giá trị mâu thuẫn với subtype khi serialize. Nếu cần một getter cố định cho từng subtype, có thể triển khai rõ ở class con.
+Verify that the `eventType` property cannot be mutated to a value contradicting the subtype during serialization. If a fixed getter is needed for each subtype, implement it explicitly on the subclass.
 
-## 9. Xử lý subtype không biết hoặc type id bị thiếu
+## 9. Handling Unknown Subtypes or Missing Type Ids
 
-Hợp đồng đa hình cần quy định điều gì xảy ra khi consumer nhận:
+A polymorphic contract must define what happens when the consumer receives:
 
-- Discriminator không xuất hiện.
-- Discriminator có mặt nhưng giá trị null.
-- Discriminator có giá trị chưa đăng ký.
-- Discriminator có kiểu JSON sai.
-- Discriminator hợp lệ nhưng payload thiếu field bắt buộc của subtype.
-- Discriminator hợp lệ nhưng payload có field không phù hợp.
+- A missing discriminator.
+- A discriminator present with value `null`.
+- A discriminator with an unregistered value.
+- A discriminator with the wrong JSON type.
+- A valid discriminator, but payload missing required subtype fields.
+- A valid discriminator, but payload containing inappropriate fields.
 
-Ví dụ type id mới:
+Example of a new type id:
 
 ~~~json
 {
@@ -631,11 +631,11 @@ Ví dụ type id mới:
 }
 ~~~
 
-Nếu consumer chưa đăng ký OrderReturnedEvent, Jackson thường báo lỗi không tìm thấy subtype/type id. Đây là hành vi strict giúp phát hiện schema mới.
+If the consumer has not registered `OrderReturnedEvent`, Jackson normally throws an error indicating the subtype/type id was not found. This strict behavior helps detect new schemas.
 
 ### 9.1. defaultImpl
 
-@JsonTypeInfo có thuộc tính defaultImpl để chỉ định class fallback trong một số trường hợp type id không có hoặc không giải quyết được:
+`@JsonTypeInfo` has a `defaultImpl` attribute to specify a fallback class in certain cases where the type id is absent or cannot be resolved:
 
 ~~~java
 @JsonTypeInfo(
@@ -646,35 +646,35 @@ Nếu consumer chưa đăng ký OrderReturnedEvent, Jackson thường báo lỗi
 )
 ~~~
 
-Default implementation phải có khả năng nhận payload theo cách Jackson có thể deserialize. Có thể dùng một DTO giữ các field chung hoặc JsonNode nếu cần giữ payload động.
+The default implementation must be capable of receiving the payload in a way Jackson can deserialize. You can use a DTO holding common fields or `JsonNode` if dynamic payloads must be preserved.
 
-Tuy nhiên, fallback không tự động bảo toàn raw type id trong mọi cấu hình. Nếu cần lưu chính xác mã chưa biết, hãy thiết kế field riêng hoặc giữ raw JSON. Cũng cần kiểm tra hành vi khi discriminator missing và khi discriminator unknown theo phiên bản Jackson và feature đang dùng.
+However, a fallback does not automatically preserve the raw type id in every configuration. If you need to store the exact unknown identifier, design a dedicated field or preserve the raw JSON. Also verify the behavior for missing vs. unknown discriminators according to your Jackson version and enabled features.
 
-Không nên dùng defaultImpl để biến mọi payload sai thành một object rỗng rồi tiếp tục nghiệp vụ. Unknown subtype có thể cần được cách ly hoặc báo lỗi.
+Do not use `defaultImpl` to turn every invalid payload into an empty object and proceed with business logic. Unknown subtypes may need to be quarantined or rejected with an error.
 
 ### 9.2. FAIL_ON_INVALID_SUBTYPE
 
-DeserializationFeature.FAIL_ON_INVALID_SUBTYPE điều khiển một số trường hợp subtype không thể giải quyết. Tắt feature có thể dẫn đến null cho trường hợp không xác định thay vì lỗi, tùy ngữ cảnh và cấu hình.
+`DeserializationFeature.FAIL_ON_INVALID_SUBTYPE` controls certain cases where a subtype cannot be resolved. Disabling this feature can yield `null` for unresolved cases instead of an error, depending on context and configuration.
 
-Không nên tắt feature toàn cục chỉ để bỏ qua một subtype mới. Nếu null fallback là hợp đồng, cần thể hiện rõ ở DTO/service và test rằng null không làm sai nghiệp vụ.
+Do not disable the feature globally just to ignore one new subtype. If a `null` fallback is part of the contract, reflect it clearly in the DTO/service and test that `null` does not corrupt business logic.
 
-### 9.3. Chính sách khuyến nghị theo loại dữ liệu
+### 9.3. Recommended Policies by Data Type
 
-| Dữ liệu | Hướng xử lý thường phù hợp |
+| Data | Typically Appropriate Handling |
 |---|---|
-| Lệnh thanh toán hoặc giao dịch | Strict, từ chối subtype không biết |
-| Event có thể forward mà không xử lý | Giữ raw payload/type id hoặc quarantine |
-| Metadata phụ cho giao diện | Có thể fallback nếu an toàn |
-| Cấu hình workflow | Strict để tránh chạy sai hành động |
-| Event versioned | Logical type id, schema version và rollout tương thích |
+| Payment orders or transactions | Strict, reject unknown subtypes |
+| Events that can be forwarded without processing | Preserve raw payload/type id or quarantine |
+| Auxiliary UI metadata | Can fall back if safe |
+| Workflow configuration | Strict to avoid executing wrong actions |
+| Versioned events | Logical type id, schema version, and compatible rollout |
 
-## 10. An toàn khi deserialize đa hình
+## 10. Security in Polymorphic Deserialization
 
-Polymorphic deserialization làm Jackson tạo class dựa trên dữ liệu đầu vào. Vì vậy, danh sách kiểu được phép là một phần quan trọng của ranh giới tin cậy.
+Polymorphic deserialization causes Jackson to instantiate classes based on input data. Therefore, the list of allowed types is a critical part of the trust boundary.
 
-### 10.1. Ưu tiên logical NAME và allowlist subtype
+### 10.1. Prefer Logical NAME and Subtype Allowlists
 
-Ví dụ:
+For example:
 
 ~~~java
 @JsonTypeInfo(
@@ -689,31 +689,31 @@ Ví dụ:
 public interface PaymentPayload {}
 ~~~
 
-Consumer chỉ chấp nhận những subtype được công bố trong hierarchy. Producer không thể tùy ý yêu cầu Jackson khởi tạo bất kỳ class nào chỉ bằng cách gửi tên package.
+The consumer only accepts subtypes published in the hierarchy. The producer cannot arbitrarily instruct Jackson to instantiate any class simply by sending a package name.
 
-Đăng ký subtype nên tập trung tại module cấu hình rõ ràng và được review như một thay đổi hợp đồng.
+Subtype registration should be centralized in a clear configuration module and reviewed as a contract change.
 
-### 10.2. Tránh bật default typing rộng cho input không tin cậy
+### 10.2. Avoid Broad Default Typing for Untrusted Input
 
-Jackson có default typing để thêm type metadata cho một số kiểu khai báo tổng quát. Không bật default typing rộng cho JSON đến từ HTTP, webhook, message broker, file upload hoặc nguồn không tin cậy.
+Jackson has default typing to add type metadata for certain broadly declared types. Do not enable broad default typing for JSON arriving from HTTP, webhooks, message brokers, file uploads, or untrusted sources.
 
-Các cấu hình dùng CLASS/MINIMAL_CLASS hoặc default typing có thể làm dữ liệu đầu vào điều khiển kiểu Java được khởi tạo. Đây là rủi ro đáng kể nếu classpath có các kiểu có hành vi nguy hiểm khi được tạo hoặc deserialize.
+Configurations using `CLASS`/`MINIMAL_CLASS` or default typing can allow input data to control which Java types are instantiated. This poses a significant risk if the classpath contains types with dangerous behavior when instantiated or deserialized.
 
-Nếu một ứng dụng thật sự cần default typing trong một ranh giới được kiểm soát, cần dùng PolymorphicTypeValidator với allowlist hẹp và hiểu rõ phạm vi. Với hợp đồng API thông thường, logical type name cùng subtype được đăng ký rõ ràng thường đơn giản và an toàn hơn.
+If an application genuinely needs default typing within a controlled boundary, use a `PolymorphicTypeValidator` with a narrow allowlist and understand its scope thoroughly. For typical API contracts, logical type names paired with explicitly registered subtypes are simpler and safer.
 
-### 10.3. Không dùng Object làm base type quá rộng
+### 10.3. Do Not Use Object as an Overly Broad Base Type
 
-Nếu một property khai báo Object, nhiều kiểu giá trị khác nhau có thể được chấp nhận. Điều đó làm giảm khả năng kiểm soát schema và tăng độ phức tạp của polymorphic binding.
+If a property is declared as `Object`, many different value types can be accepted. This reduces schema control and increases the complexity of polymorphic binding.
 
-Hãy tạo base interface/abstract class chỉ chứa các biến thể thực sự cùng domain. Một hierarchy nhỏ và có mục đích giúp allowlist dễ review và test hơn.
+Create a base interface/abstract class containing only variants that truly belong to the same domain. A small, purposeful hierarchy makes the allowlist easier to review and test.
 
-## 11. Phân biệt discriminator với schema version
+## 11. Distinguishing Discriminator from Schema Version
 
-Discriminator trả lời câu hỏi: object thuộc biến thể nào?
+A discriminator answers the question: which variant does the object belong to?
 
-Schema version trả lời câu hỏi: payload tuân theo phiên bản cấu trúc nào?
+A schema version answers the question: which structural version does the payload follow?
 
-Hai khái niệm có thể cùng xuất hiện:
+Both concepts can appear together:
 
 ~~~json
 {
@@ -725,30 +725,30 @@ Hai khái niệm có thể cùng xuất hiện:
 }
 ~~~
 
-eventType chọn subtype OrderCreatedEvent. schemaVersion cho biết phiên bản của hợp đồng event đó.
+`eventType` selects the `OrderCreatedEvent` subtype. `schemaVersion` indicates the contract version of that event.
 
-Không nên nhồi version vào tên subtype nếu hai chiều có thể thay đổi độc lập. Ví dụ order-created-v2 vừa trộn loại event vừa trộn version. Có thể dùng khi version thực sự tạo ra một subtype khác, nhưng phải công bố rõ quy ước.
+Avoid stuffing the version into the subtype name if both dimensions can change independently. For example, `order-created-v2` mixes event type and version. It can be used when a version genuinely creates a distinct subtype, but the convention must be clearly published.
 
-Một consumer có thể cần cả hai bước:
+A consumer may need both steps:
 
-1. Chọn loại event từ eventType.
-2. Chọn cách đọc hoặc migrate dữ liệu theo schemaVersion.
+1. Select the event type from `eventType`.
+2. Choose how to read or migrate data according to `schemaVersion`.
 
-Nếu chỉ thêm field mới mà subtype cũ vẫn tương thích, không nhất thiết tạo class con mới. Nếu cấu trúc và semantics thay đổi đáng kể, có thể cần versioned DTO hoặc adapter.
+If only new fields are added while the old subtype remains compatible, creating a new subclass is not necessarily required. If structure and semantics change significantly, a versioned DTO or adapter may be needed.
 
-## 12. Khi nào dùng custom type resolver?
+## 12. When to Use a Custom Type Resolver?
 
-Các annotation tiêu chuẩn đủ cho phần lớn hợp đồng. Custom resolver có thể phù hợp khi:
+Standard annotations suffice for most contracts. A custom resolver may fit when:
 
-- Type id được mã hóa theo quy tắc đặc thù.
-- Nhiều alias cùng ánh xạ đến một subtype.
-- Type id được tra từ registry nội bộ có allowlist.
-- Có quy tắc tương thích giữa mã cũ và mã mới.
-- Việc chọn subtype phụ thuộc metadata đã được chuẩn hóa.
+- Type ids are encoded with specialized rules.
+- Multiple aliases map to the same subtype.
+- Type ids are looked up from an internal allowlisted registry.
+- Compatibility rules exist between old and new codes.
+- Subtype selection depends on normalized metadata.
 
-Custom resolver cần được giới hạn và kiểm thử cẩn thận. Không dùng resolver để tải class tùy ý theo tên do payload gửi. Hãy ánh xạ qua danh sách subtype được phép.
+A custom resolver must be constrained and carefully tested. Do not use a resolver to load arbitrary classes by names sent in the payload. Map strictly through a list of allowed subtypes.
 
-Ví dụ đơn giản hơn là static registry trong code:
+A simpler alternative is a static registry in code:
 
 ~~~java
 Map<String, Class<? extends PaymentPayload>> TYPES = Map.of(
@@ -757,20 +757,20 @@ Map<String, Class<? extends PaymentPayload>> TYPES = Map.of(
 );
 ~~~
 
-Một adapter có thể kiểm tra type id trong JsonNode rồi chọn class từ registry. Cách này hữu ích khi cần logic dispatch trước khi gọi databind. Tuy nhiên, nếu @JsonTypeInfo đã giải quyết được hợp đồng, không cần viết custom resolver chỉ để thay vài dòng annotation.
+An adapter can inspect the type id in a `JsonNode` and select the class from the registry. This is useful when dispatch logic is needed before invoking databinding. However, if `@JsonTypeInfo` already satisfies the contract, do not write a custom resolver just to replace a few lines of annotations.
 
-## 13. Thiết kế subtype sao cho hợp đồng dễ hiểu
+## 13. Designing Subtypes for a Clear Contract
 
-Một hierarchy tốt nên có:
+A well-designed hierarchy should have:
 
-- Base type chứa field và semantics chung.
-- Subtype chứa field riêng của biến thể.
-- Discriminator có tên rõ và giá trị ổn định.
-- Danh sách subtype được phép có chủ sở hữu.
-- Validation riêng cho từng subtype.
-- Quy tắc unknown subtype và version được công bố.
+- A base type holding shared fields and semantics.
+- Subtypes holding variant-specific fields.
+- A discriminator with a clear name and stable values.
+- An owner for the list of allowed subtypes.
+- Dedicated validation for each subtype.
+- Documented rules for unknown subtypes and versioning.
 
-Ví dụ:
+For example:
 
 ~~~text
 PaymentEvent
@@ -788,7 +788,7 @@ PaymentEvent
            - walletTransactionId
 ~~~
 
-JSON tương ứng:
+Corresponding JSON:
 
 ~~~json
 {
@@ -816,13 +816,13 @@ JSON tương ứng:
 }
 ~~~
 
-Không nên đưa field riêng của subtype lên base class chỉ để tránh polymorphic binding. Điều đó tạo nhiều field nullable và khiến một object có thể mang tổ hợp field không hợp lệ.
+Do not push subtype-specific fields up into the base class just to avoid polymorphic binding. Doing so creates many nullable fields and allows an object to carry invalid combinations of fields.
 
-## 14. Kết hợp đa hình với validation
+## 14. Combining Polymorphism with Validation
 
-Jackson chọn subtype và bind field. Việc đó không tự chứng minh payload hợp lệ về nghiệp vụ.
+Jackson selects the subtype and binds fields. That alone does not prove the payload is valid for business rules.
 
-Ví dụ:
+For example:
 
 ~~~java
 public class CardPaymentEvent extends PaymentEvent {
@@ -834,9 +834,9 @@ public class CardPaymentEvent extends PaymentEvent {
 }
 ~~~
 
-Sau khi deserialize, ứng dụng vẫn cần chạy Bean Validation hoặc validation domain cho subtype tương ứng.
+After deserialization, the application still needs to run Bean Validation or domain validation for the corresponding subtype.
 
-Có thể tổ chức handler theo subtype:
+Handlers can be organized by subtype:
 
 ~~~java
 public void handle(PaymentEvent event) {
@@ -848,15 +848,15 @@ public void handle(PaymentEvent event) {
 }
 ~~~
 
-Pattern matching for switch phụ thuộc phiên bản Java. Với Java cũ hơn, dùng instanceof hoặc visitor pattern.
+Pattern matching for `switch` depends on the Java version. For older Java versions, use `instanceof` or the visitor pattern.
 
-Điểm quan trọng là validation và xử lý nghiệp vụ nên nhận kiểu con đã được xác định. Đừng chỉ kiểm tra event.getClass().getSimpleName() hoặc tự suy đoán loại từ một field tùy ý.
+The key point is that validation and business processing should receive the resolved subtype. Do not just check `event.getClass().getSimpleName()` or guess the type from an arbitrary field.
 
-## 15. Kiểm thử hợp đồng đa hình
+## 15. Testing a Polymorphic Contract
 
-Một bộ test nên xác nhận cả việc chọn subtype lẫn hình dạng JSON.
+A test suite should verify both subtype selection and JSON shape.
 
-Ví dụ base type:
+Example base type:
 
 ~~~java
 @JsonTypeInfo(
@@ -873,7 +873,7 @@ public abstract class OrderEvent {
 }
 ~~~
 
-### 15.1. Test deserialize subtype đúng
+### 15.1. Testing Deserialization of the Right Subtype
 
 ~~~java
 @Test
@@ -893,7 +893,7 @@ void readsOrderCreatedSubtype() throws Exception {
 }
 ~~~
 
-### 15.2. Test subtype khác
+### 15.2. Testing Another Subtype
 
 ~~~java
 @Test
@@ -913,9 +913,9 @@ void readsOrderCancelledSubtype() throws Exception {
 }
 ~~~
 
-### 15.3. Test serialization giữ discriminator
+### 15.3. Testing Serialization Preserves the Discriminator
 
-Khi serialize qua base type, dùng writer có khai báo kiểu gốc để làm rõ ngữ cảnh:
+When serializing via the base type, use a writer declaring the root type to make the context explicit:
 
 ~~~java
 @Test
@@ -933,67 +933,66 @@ void writesTypeIdForBaseType() throws Exception {
 }
 ~~~
 
-### 15.4. Test unknown và missing discriminator
+### 15.4. Testing Unknown and Missing Discriminators
 
-Nên kiểm tra:
+Verify:
 
-- eventType có giá trị đã đăng ký.
-- eventType chưa biết.
-- eventType bị thiếu.
-- eventType là null.
-- eventType có kiểu number hoặc object.
-- Payload thiếu field bắt buộc của subtype.
-- Payload có field sai kiểu.
-- Collection chứa nhiều subtype.
-- Serialization và deserialization round-trip.
-- Type id cũ vẫn được hỗ trợ khi đổi tên class hoặc nâng version.
+- `eventType` has a registered value.
+- `eventType` is unknown.
+- `eventType` is missing.
+- `eventType` is `null`.
+- `eventType` has a number or object type.
+- Payload is missing required fields of the subtype.
+- Payload has fields with invalid types.
+- Collection contains multiple subtypes.
+- Serialization and deserialization round-trip.
+- Old type ids remain supported when renaming classes or bumping versions.
 
-Test JSON literal quan trọng hơn việc chỉ kiểm tra round-trip. Serializer và deserializer có thể cùng thay đổi theo một cách khiến round-trip vẫn thành công nhưng phá vỡ hợp đồng bên ngoài.
+Testing literal JSON is more important than testing only round-trip behavior. Serializer and deserializer could both change in the same way so round-trip still passes while breaking external contracts.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Base type là abstract/interface nhưng không có type metadata | Jackson không biết tạo subtype nào | Thêm discriminator hoặc dùng DTO cụ thể |
-| Chỉ khai báo @JsonSubTypes | Có danh sách subtype nhưng thiếu cơ chế chọn type id | Kết hợp @JsonTypeInfo hoặc cơ chế resolver phù hợp |
-| Dùng tên class làm type id công khai | Refactor package/class phá hợp đồng | Dùng Id.NAME với mã ổn định |
-| Dùng DEDUCTION khi subtype có field trùng | Không suy luận được hoặc chọn không ổn định | Thêm discriminator tường minh |
-| Bật default typing rộng | Input có thể điều khiển class được tạo | Dùng allowlist subtype và logical name |
-| Không quy định unknown type | Consumer có thể lỗi hoặc bỏ dữ liệu không kiểm soát | Chọn strict, fallback hoặc raw payload |
-| Dùng defaultImpl để nuốt mọi lỗi | Payload sai vẫn đi vào nghiệp vụ | Chỉ fallback khi có semantics rõ |
-| Discriminator không khớp subtype field | Object serialize ra tự mâu thuẫn | Test type id và property hiện có |
-| Khai báo base type quá rộng | Nhiều kiểu không liên quan lọt vào hierarchy | Dùng interface/abstract class theo domain |
-| Không test collection polymorphic | Phần tử có thể bị deserialize sai kiểu | Test List<BaseType> và Map value |
+| Base type is abstract/interface without type metadata | Jackson does not know which subtype to instantiate | Add a discriminator or use a concrete DTO |
+| Declaring only `@JsonSubTypes` | Subtype list exists, but no mechanism to select type id | Combine with `@JsonTypeInfo` or an appropriate resolver |
+| Using class names as public type ids | Package/class refactoring breaks the contract | Use `Id.NAME` with stable identifiers |
+| Using `DEDUCTION` when subtypes share fields | Cannot deduce or selection is unstable | Add an explicit discriminator |
+| Enabling broad default typing | Input can control instantiated classes | Use subtype allowlists and logical names |
+| Not specifying unknown type behavior | Consumer may crash or silently drop data | Choose strict, fallback, or raw payload handling |
+| Using `defaultImpl` to swallow all errors | Invalid payloads still enter business logic | Only fall back when semantics are clear |
+| Discriminator mismatches subtype field | Serialized object contradicts itself | Test type id and existing properties |
+| Overly broad base type declaration | Unrelated types leak into the hierarchy | Use domain-specific interfaces/abstract classes |
+| Not testing polymorphic collections | Elements may be deserialized to the wrong type | Test `List<BaseType>` and `Map` values |
 
-## 17. Quy trình quyết định có cần nhận diện kiểu con
+## 17. Decision Flow for Subtype Identification
 
-1. Xác định vị trí JSON có thể chứa nhiều biến thể hay không.
-2. Xác định các biến thể có thực sự cùng một abstraction trong domain không.
-3. Nếu kiểu đích luôn cố định theo endpoint, dùng DTO cụ thể.
-4. Nếu cùng một base type có nhiều subtype, quyết định discriminator.
-5. Chọn logical type id ổn định bằng JsonTypeInfo.Id.NAME cho hợp đồng bên ngoài.
-6. Chọn cách đặt type id: PROPERTY thường là mặc định dễ hiểu; chọn mode khác khi schema yêu cầu.
-7. Đăng ký allowlist subtype và định nghĩa unknown type policy.
-8. Tách discriminator khỏi schema version nếu hai khái niệm độc lập.
-9. Validate field riêng của từng subtype sau khi binding.
-10. Test subtype đã biết, subtype mới, discriminator missing/null/sai kiểu và collection đa hình.
-11. Kiểm tra tương thích khi thêm subtype hoặc đổi tên class.
-12. Không bật default typing rộng cho input không tin cậy.
+1. Determine whether the JSON position can hold multiple variants.
+2. Determine whether the variants genuinely share the same domain abstraction.
+3. If the target type is always fixed per endpoint, use a concrete DTO.
+4. If one base type has multiple subtypes, decide on a discriminator.
+5. Choose stable logical type ids using `JsonTypeInfo.Id.NAME` for external contracts.
+6. Choose where to place the type id: `PROPERTY` is usually the clearest default; pick other modes when the schema requires them.
+7. Register the subtype allowlist and define an unknown type policy.
+8. Separate the discriminator from the schema version if the two concepts evolve independently.
+9. Validate subtype-specific fields after binding.
+10. Test known subtypes, new subtypes, missing/null/wrong-type discriminators, and polymorphic collections.
+11. Verify compatibility when adding subtypes or renaming classes.
+12. Do not enable broad default typing for untrusted input.
 
-## 18. Nguyên tắc nên giữ
+## 18. Principles to Follow
 
-- Chỉ dùng polymorphic type metadata khi một vị trí JSON thực sự chứa nhiều subtype.
-- Kiểu đích cụ thể theo endpoint thường không cần discriminator.
-- Dùng discriminator logic như eventType hoặc kind, không gắn hợp đồng với package Java.
-- @JsonTypeInfo bật cơ chế nhận diện; @JsonSubTypes hoặc registry định nghĩa subtype được phép.
-- PROPERTY là lựa chọn dễ đọc cho phần lớn API/event.
-- EXISTING_PROPERTY phù hợp khi discriminator đã là field của DTO.
-- EXTERNAL_PROPERTY phù hợp khi type id nằm ở envelope bên ngoài payload property.
-- DEDUCTION chỉ phù hợp khi các subtype có tập property đủ khác biệt.
-- Quy định rõ hành vi với type id thiếu hoặc chưa biết.
-- Ưu tiên allowlist và tránh default typing rộng với dữ liệu không tin cậy.
-- Tách discriminator khỏi schema version khi chúng có vòng đời khác nhau.
-- Test cả deserialize, serialize, collection, unknown subtype và backward compatibility.
+- Only use polymorphic type metadata when a JSON position genuinely holds multiple subtypes.
+- Fixed endpoint target types generally do not need a discriminator.
+- Use logical discriminators like `eventType` or `kind`, without coupling the contract to Java packages.
+- `@JsonTypeInfo` enables type identification; `@JsonSubTypes` or a registry defines allowed subtypes.
+- `PROPERTY` is the readable choice for most APIs/events.
+- `EXISTING_PROPERTY` fits when the discriminator is already a DTO field.
+- `EXTERNAL_PROPERTY` fits when the type id sits in the envelope outside the payload property.
+- `DEDUCTION` only fits when subtypes have sufficiently distinct property sets.
+- Define clear behavior for missing or unknown type ids.
+- Prefer allowlists and avoid broad default typing on untrusted data.
+- Separate discriminators from schema versions when they have different lifecycles.
+- Test deserialization, serialization, collections, unknown subtypes, and backward compatibility.
 
-Một hợp đồng cần nhận diện kiểu con khi consumer nhận nhiều biến thể object tại cùng một vị trí và phải tạo đúng class để xử lý. Discriminator tường minh giúp producer và consumer thống nhất loại payload, còn Jackson dùng @JsonTypeInfo cùng danh sách subtype để thực hiện binding. Hãy chọn logical type id ổn định, chỉ đăng ký các subtype được phép, quy định unknown type và kiểm thử thay đổi schema trước khi phát hành.
-
+A contract needs subtype identification when a consumer receives multiple object variants at the same position and must instantiate the right class to handle each one. An explicit discriminator lets producer and consumer agree on the payload type, while Jackson uses `@JsonTypeInfo` together with a subtype list to perform binding. Choose stable logical type ids, register only allowed subtypes, define unknown type handling, and test schema changes before release.

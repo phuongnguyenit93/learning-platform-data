@@ -1,13 +1,13 @@
-# Ánh xạ khóa ghép bằng EmbeddedId
+# Mapping Composite Keys with EmbeddedId
 
-> **Chủ đề:** Data Persistence – Relational Access, ORM, JPA  
-> **Nhóm kiến thức:** Khóa ghép
+> **Topic:** Data Persistence – Relational Access, ORM, JPA  
+> **Knowledge Area:** Composite Keys
 
-Trong cơ sở dữ liệu quan hệ, một hàng không nhất thiết được xác định bằng một cột ID duy nhất. Với dữ liệu đơn hàng, một dòng hàng có thể được nhận diện bằng **mã đơn hàng + số thứ tự dòng**; với đăng ký khóa học, một lượt đăng ký có thể được nhận diện bằng **mã học viên + mã khóa học**. Khi nhiều cột kết hợp tạo nên định danh duy nhất, ta có **khóa chính ghép** (*composite primary key*).
+In a relational database, a row does not necessarily have to be identified by a single ID column. For order data, an order line may be identified by **order ID + line sequence number**; for course registration, an enrollment may be identified by **student ID + course ID**. When multiple columns combine to form a unique identifier, you have a **composite primary key**.
 
-JPA cung cấp **@EmbeddedId** để biểu diễn toàn bộ khóa ghép bằng một **kiểu giá trị Java** được đánh dấu **@Embeddable**. Entity vẫn có một định danh ở mức JPA, nhưng định danh đó là một object chứa nhiều thành phần. Cách biểu diễn này phù hợp khi các thành phần khóa có ý nghĩa nghiệp vụ, thường được dùng cùng nhau và phải giữ ổn định trong suốt vòng đời một entity.
+JPA provides **@EmbeddedId** to represent the entire composite key as a **Java value type** annotated with **@Embeddable**. At the JPA level, the entity still has a single identifier, but that identifier is an object containing multiple components. This representation fits well when key components carry business meaning, are typically used together, and must remain stable throughout an entity's lifecycle.
 
-Ví dụ:
+Example:
 
 ~~~text
 Java                                         SQL
@@ -21,13 +21,13 @@ OrderLine                                   order_lines
                                                PRIMARY KEY (order_id, line_no)
 ~~~
 
-Bài học giải thích cách tạo khóa ghép đúng yêu cầu JPA, cách ánh xạ entity bằng **@EmbeddedId**, truy vấn qua các thành phần của khóa, sử dụng **@MapsId** khi khóa chứa foreign key, cùng những lưu ý về equality, transaction, constraints, hiệu năng và migration.
+This lesson explains how to create a composite key that meets JPA requirements, how to map an entity using **@EmbeddedId**, query through key components, use **@MapsId** when a key contains a foreign key, as well as considerations around equality, transactions, constraints, performance, and migrations.
 
-## 1. Hiểu khóa ghép ở lớp cơ sở dữ liệu
+## 1. Understanding Composite Keys at the Database Layer
 
-Một **primary key** phải xác định duy nhất một hàng. Với khóa ghép, tính duy nhất được xét trên **tổ hợp giá trị** của các cột.
+A **primary key** must uniquely identify a single row. With a composite key, uniqueness is evaluated over the **combination of values** across its columns.
 
-Ví dụ bảng:
+Table example:
 
 ~~~sql
 CREATE TABLE order_lines (
@@ -40,7 +40,7 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-Dữ liệu minh họa:
+Sample data:
 
 | order_id | line_no | sku | quantity |
 |---:|---:|---|---:|
@@ -48,40 +48,40 @@ Dữ liệu minh họa:
 | 101 | 2 | BOOK-42 | 3 |
 | 102 | 1 | BOOK-42 | 1 |
 
-**order_id = 101** xuất hiện hai lần; **line_no = 1** cũng xuất hiện hai lần. Điều được đảm bảo là **cặp (order_id, line_no)** không xuất hiện trùng. Vì vậy:
+**order_id = 101** appears twice; **line_no = 1** also appears twice. What is guaranteed is that **the pair (order_id, line_no)** never repeats. Therefore:
 
-- **(101, 1)** và **(101, 2)** là hai khóa khác nhau.
-- **(101, 1)** và **(102, 1)** là hai khóa khác nhau.
-- Thêm một hàng khác có **(101, 2)** phải bị database từ chối.
-- Mỗi thành phần khóa chính phải có giá trị xác định; primary key không chấp nhận null.
+- **(101, 1)** and **(101, 2)** are two distinct keys.
+- **(101, 1)** and **(102, 1)** are two distinct keys.
+- Inserting another row with **(101, 2)** must be rejected by the database.
+- Each primary key component must have a defined value; primary keys do not accept null.
 
-Đây là yêu cầu của **schema database**, độc lập với việc dùng JPA hay JDBC. JPA chỉ cần phản ánh định danh này đúng ở lớp object.
+This is a **database schema** requirement, independent of whether JPA or JDBC is used. JPA simply needs to reflect this identity accurately at the object layer.
 
-### 1.1. Khi nào chọn khóa ghép?
+### 1.1. When to Choose a Composite Key?
 
-Các tình huống thường gặp:
+Common scenarios:
 
-| Mô hình dữ liệu | Các thành phần khóa | Vì sao có ý nghĩa |
+| Data Model | Key Components | Why It Makes Sense |
 |---|---|---|
-| Dòng hàng trong đơn | order_id, line_no | Số dòng chỉ duy nhất trong phạm vi một đơn |
-| Ghi danh khóa học | student_id, course_id | Một học viên chỉ có một bản ghi ghi danh cho một khóa |
-| Số dư tồn kho | warehouse_id, sku | Mỗi kho có một số dư cho mỗi mặt hàng |
-| Cấu hình theo tenant | tenant_id, setting_key | Tên cài đặt duy nhất trong từng tenant |
-| Bản dịch nội dung | article_id, locale | Một bài có một phiên bản cho mỗi locale |
+| Order line items | order_id, line_no | Line numbers are only unique within a single order |
+| Course enrollments | student_id, course_id | One student has one enrollment record per course |
+| Inventory balances | warehouse_id, sku | Each warehouse tracks one balance per item |
+| Per-tenant configuration | tenant_id, setting_key | Setting names are unique within each tenant |
+| Content translations | article_id, locale | One article has one version per locale |
 
-**Khóa ghép không phải lựa chọn bắt buộc** mỗi khi có nhiều cột cần duy nhất. Có thể dùng khóa chính thay thế (*surrogate key*) như **id BIGINT** và đặt thêm **UNIQUE(order_id, line_no)**. Cần chọn theo identity của thực thể, tính ổn định của thành phần khóa, cách tham chiếu từ bảng khác và nhu cầu API.
+**A composite key is not mandatory** whenever multiple columns require uniqueness. You can use a *surrogate key* such as **id BIGINT** and add **UNIQUE(order_id, line_no)**. Choose based on entity identity, stability of key components, how other tables reference it, and API requirements.
 
-### 1.2. Primary key ghép khác unique constraint ghép
+### 1.2. Composite Primary Key vs. Composite Unique Constraint
 
 ~~~sql
--- Phương án A: dùng cặp cột làm primary key.
+-- Option A: use the column pair as the primary key.
 CREATE TABLE order_lines_a (
     order_id BIGINT NOT NULL,
     line_no INTEGER NOT NULL,
     PRIMARY KEY (order_id, line_no)
 );
 
--- Phương án B: dùng ID kỹ thuật, vẫn giữ ràng buộc cặp cột.
+-- Option B: use a technical ID while keeping the pair constraint.
 CREATE TABLE order_lines_b (
     id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     order_id BIGINT NOT NULL,
@@ -90,11 +90,11 @@ CREATE TABLE order_lines_b (
 );
 ~~~
 
-Phương án A thường ánh xạ bằng **@EmbeddedId** hoặc **@IdClass**. Phương án B thường ánh xạ **@Id Long id** và giữ uniqueness bằng constraint trong schema. Nếu các thành phần khóa tự nhiên có thể thay đổi (như email hoặc mã do người dùng sửa), phương án B đôi khi giúp identity ổn định và các foreign key đơn giản hơn.
+Option A is typically mapped with **@EmbeddedId** or **@IdClass**. Option B typically maps **@Id Long id** and enforces uniqueness with a schema constraint. If natural key components can change (such as email or user-editable codes), Option B can keep identity stable and foreign keys simpler.
 
-## 2. Vai trò của @Embeddable và @EmbeddedId
+## 2. Roles of @Embeddable and @EmbeddedId
 
-Trong JPA, **@Embeddable** định nghĩa kiểu được nhúng, còn **@EmbeddedId** đặt trên một field hoặc property của entity để nói rằng giá trị được nhúng ấy chính là **khóa chính**.
+In JPA, **@Embeddable** defines an embeddable type, while **@EmbeddedId** is placed on an entity field or property to declare that the embedded value is the **primary key**.
 
 ~~~mermaid
 flowchart TD
@@ -106,22 +106,22 @@ flowchart TD
     E --> G[("order_lines.line_no")]
 ~~~
 
-Phân biệt:
+Distinctions:
 
-| Annotation | Mục đích | Có tự tạo khóa chính không? |
+| Annotation | Purpose | Creates a Primary Key by Itself? |
 |---|---|---|
-| **@Embeddable** | Khai báo một kiểu giá trị có thể nhúng | Không |
-| **@Embedded** | Nhúng một kiểu giá trị bình thường vào entity hoặc embeddable khác | Không |
-| **@EmbeddedId** | Nhúng một kiểu giá trị làm định danh của entity | Có, dùng các thuộc tính được mapping của kiểu đó |
-| **@Id** | Khai báo thuộc tính khóa chính thông thường | Có |
-| **@IdClass** | Khai báo lớp biểu diễn khóa ghép khi các thành phần khóa được khai báo trên entity | Có, theo một kiểu khai báo khác |
-| **@MapsId** | Gắn association vào toàn bộ hoặc một phần định danh | Không tự thay thế @EmbeddedId; dùng kết hợp khi phù hợp |
+| **@Embeddable** | Declares an embeddable value type | No |
+| **@Embedded** | Embeds a regular value type into an entity or another embeddable | No |
+| **@EmbeddedId** | Embeds a value type as the entity's identifier | Yes, using the mapped attributes of that type |
+| **@Id** | Declares a standard primary key attribute | Yes |
+| **@IdClass** | Declares a composite key representation class when key parts are declared on the entity | Yes, in an alternative declaration style |
+| **@MapsId** | Binds an association to all or part of the identifier | Does not replace @EmbeddedId on its own; used alongside it when appropriate |
 
-Trong một entity dùng **@EmbeddedId**, ta không khai báo thêm một **@Id** độc lập để tạo “hai khóa chính”. Các thành phần nằm trong embedded key đã cùng nhau tạo định danh của entity.
+In an entity using **@EmbeddedId**, you do not declare another independent **@Id** to create "two primary keys." The components inside the embedded key together form the entity's identity.
 
-## 3. Xây dựng lớp khóa ghép OrderLineId
+## 3. Building the Composite Key Class OrderLineId
 
-Trước tiên tạo **OrderLineId.java**:
+First, create **OrderLineId.java**:
 
 ~~~java
 package com.example.orders;
@@ -141,7 +141,7 @@ public class OrderLineId implements Serializable {
     @Column(name = "line_no", nullable = false)
     private Integer lineNo;
 
-    // Public no-arg constructor để tương thích yêu cầu lớp PK của JPA.
+    // Public no-arg constructor for compatibility with JPA PK class requirements.
     public OrderLineId() {
     }
 
@@ -149,7 +149,7 @@ public class OrderLineId implements Serializable {
         this.orderId = Objects.requireNonNull(orderId, "orderId");
         this.lineNo = Objects.requireNonNull(lineNo, "lineNo");
         if (lineNo <= 0) {
-            throw new IllegalArgumentException("lineNo phải lớn hơn 0");
+            throw new IllegalArgumentException("lineNo must be greater than 0");
         }
     }
 
@@ -180,32 +180,32 @@ public class OrderLineId implements Serializable {
 }
 ~~~
 
-Lớp khóa này có một số đặc điểm chủ ý:
+This key class has several intentional characteristics:
 
-1. **@Embeddable** nói rằng JPA cần ánh xạ các field thành phần của object.
-2. **implements Serializable** đáp ứng quy tắc đối với primary key class và giúp định danh có thể được truyền/ghi lại khi framework cần.
-3. **Constructor không tham số public** giúp provider khởi tạo key khi đọc dữ liệu.
-4. Hai field **orderId** và **lineNo** là các giá trị cơ bản có kiểu tương ứng với cột SQL.
-5. **equals() và hashCode()** xét đúng **cả hai thành phần khóa**, không xét các field nghiệp vụ của entity.
-6. Constructor nghiệp vụ ngăn thiếu key part, còn database **PRIMARY KEY** là hàng rào cuối cùng bảo vệ dữ liệu.
-7. Không cung cấp setter nghiệp vụ để tránh thay định danh sau khi entity đã được quản lý.
+1. **@Embeddable** tells JPA to map the object's component fields.
+2. **implements Serializable** satisfies the primary key class rule and allows the identifier to be passed or serialized when the framework needs it.
+3. **Public no-arg constructor** lets the provider instantiate the key when loading data.
+4. Both **orderId** and **lineNo** fields are basic values whose types match the SQL columns.
+5. **equals() and hashCode()** evaluate **both key components**, not the entity's business fields.
+6. The business constructor prevents missing key parts, while the database **PRIMARY KEY** acts as the final safeguard for data integrity.
+7. No business setters are exposed, preventing identity mutation after the entity becomes managed.
 
-Không nên tự động đưa **quantity**, **sku**, timestamp hay các quan hệ entity vào **equals/hashCode** của lớp khóa. Hai entity có cùng primary key phải có cùng identity dù những thuộc tính khác đã thay đổi.
+Avoid including **quantity**, **sku**, timestamps, or entity associations in **equals/hashCode** of the key class. Two entities with the same primary key must share the same identity even when other attributes change.
 
-### 3.1. Những yêu cầu quan trọng đối với primary key class
+### 3.1. Important Requirements for a Primary Key Class
 
-Đối với kiểu khóa ghép truyền thống, cần ghi nhớ các quy tắc tương thích rộng với JPA:
+For traditional composite keys, keep these rules in mind for broad JPA compatibility:
 
-- Là kiểu class phù hợp để provider truy cập, thông thường khai báo **public**.
-- Có constructor không tham số được JPA sử dụng; dùng **public** để tương thích yêu cầu lớp PK.
-- Triển khai **Serializable**.
-- Định nghĩa **equals** và **hashCode** nhất quán với sự bằng nhau của các cột primary key trong database.
-- Các thành phần khóa được mapping bằng những kiểu được JPA hỗ trợ cho định danh.
-- Không dùng một object key có các giá trị thành phần thay đổi tùy ý trong khi entity đang persistent.
+- Must be a class accessible to the provider, normally declared **public**.
+- Must have a no-arg constructor usable by JPA; use **public** for compatibility with PK class requirements.
+- Must implement **Serializable**.
+- Must define **equals** and **hashCode** consistent with equality of the primary key columns in the database.
+- Key components must be mapped using types supported by JPA for identifiers.
+- Do not use a key object whose component values are arbitrarily mutated while the entity is persistent.
 
-Tùy phiên bản Jakarta Persistence và provider, có thể có cách ánh xạ hiện đại hoặc extension riêng, nhưng class bình thường như ví dụ là lựa chọn rõ ràng, dễ di chuyển giữa các môi trường.
+Depending on the Jakarta Persistence version and provider, modern alternatives or vendor extensions may exist, but a plain class as shown is clear and portable across environments.
 
-### 3.2. Equality trong Java phải phù hợp identity của database
+### 3.2. Java Equality Must Match Database Identity
 
 ~~~java
 OrderLineId a = new OrderLineId(101L, 2);
@@ -217,13 +217,13 @@ System.out.println(a.equals(c)); // false
 System.out.println(a.hashCode() == b.hashCode()); // true
 ~~~
 
-Với khóa String, cần chú ý cách database so sánh chữ hoa/chữ thường, khoảng trắng và collation. Nếu database coi **abc** bằng **ABC** trong unique/primary key nhưng Java dùng **String.equals** phân biệt hai giá trị, identity trong Java và quy tắc uniqueness ở database có thể không hoàn toàn tương ứng. Nên chuẩn hóa key ở điểm tạo và lưu một biểu diễn ổn định, hoặc thiết kế schema/collation phù hợp.
+For String keys, watch how the database compares casing, whitespace, and collation. If the database treats **abc** and **ABC** as equal in a unique/primary key while Java's **String.equals** distinguishes them, Java identity and database uniqueness rules may not align completely. Normalize keys at creation time and store a canonical representation, or configure schema/collation appropriately.
 
-Các kiểu có ngữ nghĩa equality khó ổn định như **BigDecimal** khác scale, timestamp với mức chính xác không đồng nhất, hoặc giá trị có thể bị làm tròn khi ghi DB thường không phải thành phần khóa lý tưởng nếu không có chính sách chuẩn hóa.
+Types with tricky equality semantics—such as **BigDecimal** with differing scales, timestamps with inconsistent precision, or values subject to rounding on DB write—are generally poor key components without a canonicalization policy.
 
-## 4. Gắn khóa ghép vào entity bằng @EmbeddedId
+## 4. Attaching the Composite Key to the Entity with @EmbeddedId
 
-Tiếp theo tạo **OrderLine.java**:
+Next, create **OrderLine.java**:
 
 ~~~java
 package com.example.orders;
@@ -259,12 +259,12 @@ public class OrderLine {
         this.id = Objects.requireNonNull(id, "id");
         this.sku = Objects.requireNonNull(sku, "sku");
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải lớn hơn 0");
+            throw new IllegalArgumentException("quantity must be greater than 0");
         }
         this.quantity = quantity;
         this.unitPrice = Objects.requireNonNull(unitPrice, "unitPrice");
         if (unitPrice.signum() < 0) {
-            throw new IllegalArgumentException("unitPrice không được âm");
+            throw new IllegalArgumentException("unitPrice must not be negative");
         }
     }
 
@@ -286,16 +286,16 @@ public class OrderLine {
 
     public void changeQuantity(int newQuantity) {
         if (newQuantity <= 0) {
-            throw new IllegalArgumentException("quantity phải lớn hơn 0");
+            throw new IllegalArgumentException("quantity must be greater than 0");
         }
         this.quantity = newQuantity;
     }
 }
 ~~~
 
-**@EmbeddedId** cho JPA biết rằng toàn bộ object **OrderLineId** là định danh của **OrderLine**. Các cột **order_id** và **line_no** lấy từ annotation trên các field của key class; các field **sku**, **quantity** và **unit_price** là dữ liệu nghiệp vụ còn lại.
+**@EmbeddedId** tells JPA that the entire **OrderLineId** object is the identifier of **OrderLine**. The **order_id** and **line_no** columns come from annotations on the key class fields; **sku**, **quantity**, and **unit_price** are the remaining business data.
 
-Một schema phù hợp với ví dụ:
+A matching schema for the example:
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -315,11 +315,11 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-Ví dụ SQL sử dụng cú pháp PostgreSQL cho bảng parent có ID sinh tự động; phần key của **order_lines** được cấp từ ứng dụng. Các constraint như **CHECK**, **FOREIGN KEY** và **NOT NULL** cần được tạo thật ở database bằng migration/schema. Annotation JPA chỉ mô tả mapping và có thể được provider dùng trong DDL generation nếu được bật.
+The SQL example uses PostgreSQL syntax for a parent table with an auto-generated ID; the key of **order_lines** is application-assigned. Constraints such as **CHECK**, **FOREIGN KEY**, and **NOT NULL** should be actually created in the database via migrations/schema scripts. JPA annotations describe the mapping and may be used by the provider for DDL generation if enabled.
 
-### 4.1. Persist entity có khóa ghép
+### 4.1. Persisting an Entity with a Composite Key
 
-Giả sử đơn hàng **101** đã tồn tại, thao tác trong một transaction hợp lệ:
+Assuming order **101** already exists, operating inside a valid transaction:
 
 ~~~java
 OrderLineId key = new OrderLineId(101L, 2);
@@ -330,20 +330,20 @@ em.persist(line);
 em.flush();
 ~~~
 
-Provider có thể sinh SQL về mặt ý nghĩa:
+Conceptually, the provider can generate SQL like:
 
 ~~~sql
 INSERT INTO order_lines (order_id, line_no, sku, quantity, unit_price)
 VALUES (101, 2, 'BOOK-42', 3, 125000.00);
 ~~~
 
-Ở đây không có câu lệnh INSERT riêng vào bảng **OrderLineId**, vì key class là embeddable, không phải entity. Các cột của key nằm ngay trong bảng **order_lines**.
+There is no separate INSERT statement into an **OrderLineId** table, because the key class is an embeddable, not an entity. The key columns live directly in the **order_lines** table.
 
-Nếu order_id **101** không tồn tại ở bảng **purchase_orders** thì database phải từ chối INSERT vì foreign key. Nếu đã có hàng **(101, 2)** thì database phải từ chối vì primary key trùng. Các lỗi này có thể xuất hiện lúc SQL được thực thi, khi **flush()** hoặc **commit()** tùy thời điểm ORM gửi SQL và loại constraint.
+If order_id **101** does not exist in **purchase_orders**, the database must reject the INSERT due to the foreign key. If row **(101, 2)** already exists, the database must reject it due to a duplicate primary key. These errors may surface when SQL executes, during **flush()**, or on **commit()** depending on when the ORM flushes SQL and the constraint type.
 
-### 4.2. Tìm theo khóa ghép
+### 4.2. Finding by Composite Key
 
-Không dùng một Long duy nhất để tìm OrderLine:
+Do not use a single Long to look up an OrderLine:
 
 ~~~java
 OrderLineId key = new OrderLineId(101L, 2);
@@ -354,7 +354,7 @@ if (line != null) {
 }
 ~~~
 
-JPA nhận **object OrderLineId** làm tham số khóa, tương ứng điều kiện SQL:
+JPA accepts an **OrderLineId object** as the key parameter, corresponding to the SQL condition:
 
 ~~~sql
 SELECT order_id, line_no, sku, quantity, unit_price
@@ -363,18 +363,18 @@ WHERE order_id = 101
   AND line_no = 2;
 ~~~
 
-Tương tự, có thể dùng **em.getReference(OrderLine.class, key)** nếu cần một tham chiếu managed mà chưa nhất thiết phải tải hàng ngay; hành vi truy cập khi hàng không tồn tại phụ thuộc thời điểm provider kiểm tra và có thể dẫn tới **EntityNotFoundException** khi truy cập reference.
+Similarly, you can use **em.getReference(OrderLine.class, key)** if you need a managed reference without necessarily loading the row immediately; behavior when the row does not exist depends on when the provider checks and may throw **EntityNotFoundException** when accessing the reference.
 
-### 4.3. Cập nhật thuộc tính thường
+### 4.3. Updating Regular Attributes
 
 ~~~java
 OrderLine line = em.find(
     OrderLine.class, new OrderLineId(101L, 2));
 line.changeQuantity(4);
-// Dirty checking có thể sinh UPDATE trong lần flush thích hợp.
+// Dirty checking may generate an UPDATE at the appropriate flush.
 ~~~
 
-SQL có thể tương đương:
+The equivalent SQL may look like:
 
 ~~~sql
 UPDATE order_lines
@@ -382,35 +382,35 @@ SET quantity = 4
 WHERE order_id = 101 AND line_no = 2;
 ~~~
 
-Trong database, mọi thao tác xác định một OrderLine đều cần đủ hai thành phần khóa. Hibernate/JPA provider có thể đưa thêm điều kiện/cột vào SQL tùy mapping và optimistic locking; ví dụ chỉ minh họa quan hệ giữa ID object và khóa SQL.
+In the database, any operation targeting a single OrderLine requires both key components. The Hibernate/JPA provider may include extra conditions or columns in SQL depending on mapping and optimistic locking; this example simply illustrates the relationship between the ID object and the SQL key.
 
-## 5. Vì sao không nên sửa các thành phần @EmbeddedId sau khi lưu?
+## 5. Why Should @EmbeddedId Components Not Be Modified After Saving?
 
-Một primary key định nghĩa **danh tính của hàng**. Trong JPA, identity của entity được persistence context theo dõi dựa trên entity type và primary key. Nếu tự sửa **orderId** hoặc **lineNo** bên trong ID của entity đang managed, ứng dụng có thể phá vỡ giả định của identity map, gây trạng thái không xác định hoặc lỗi khi flush.
+A primary key defines **the identity of the row**. In JPA, entity identity is tracked by the persistence context using the entity type and primary key. Mutating **orderId** or **lineNo** inside the ID of a managed entity can break the identity map's assumptions, causing undefined state or flush errors.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
 OrderLine line = em.find(
     OrderLine.class, new OrderLineId(101L, 2));
 
-// Không nên làm điều này trên managed entity:
+// Never do this on a managed entity:
 // line.getId().setLineNo(3);
 ~~~
 
-Ngay cả khi database có thể chạy một SQL UPDATE đổi cột primary key, việc thay định danh của entity đang persistent không được xem là thao tác sửa thuộc tính thông thường. Khi nghiệp vụ thực sự cần chuyển một dòng từ vị trí 2 sang vị trí 3, một lựa chọn rõ ràng là **tạo một entity mới với khóa mới và loại bỏ entity cũ** theo quy tắc transaction/foreign key, thay vì sửa ID ngay trên object managed.
+Even if the database can execute a SQL UPDATE modifying primary key columns, changing the identity of a persistent entity is not treated as a standard attribute update. When the business genuinely needs to move a line from position 2 to position 3, a clear option is to **create a new entity with the new key and remove the old entity** following transaction/foreign key rules, rather than mutating the ID directly on the managed object.
 
-Các nguyên tắc thực tế:
+Practical principles:
 
-- Xây dựng đầy đủ thành phần khóa trước khi persist, trừ phần được suy ra có chủ đích bằng cơ chế derived identity như **@MapsId**.
-- Hạn chế setter cho field khóa và không expose các component như dữ liệu tự do sửa từ API.
-- Không dùng thuộc tính dễ đổi như trạng thái, tên hiển thị hoặc email người dùng làm thành phần PK nếu vòng đời nghiệp vụ yêu cầu sửa chúng.
-- Không đưa key chưa hoàn chỉnh vào **HashSet** hay dùng làm key **HashMap** rồi thay field khiến **hashCode()** đổi.
-- Nếu phải đổi logic identity, thiết kế migration và chuyển tham chiếu giữa các bảng thay vì coi đó chỉ là một Java setter.
+- Construct all key components before persisting, except parts intentionally derived via a derived-identity mechanism like **@MapsId**.
+- Restrict setters on key fields and avoid exposing components as freely editable fields in APIs.
+- Do not use volatile attributes like status, display name, or user email as PK components if the business lifecycle requires editing them.
+- Do not place an incomplete key into a **HashSet** or use it as a **HashMap** key and then alter fields that change **hashCode()**.
+- If identity logic must change, design a migration and transfer references across tables instead of treating it as just a Java setter.
 
-## 6. Truy vấn bằng JPQL với đường dẫn id.*
+## 6. Querying with JPQL Using the id.* Path
 
-Khi dùng **@EmbeddedId**, các thành phần của khóa nằm bên dưới thuộc tính **id**. Trong JPQL, truy cập chúng bằng **đường dẫn thuộc tính Java**, không phải tên cột SQL:
+When using **@EmbeddedId**, key components reside under the **id** attribute. In JPQL, access them via **Java property paths**, not SQL column names:
 
 ~~~java
 List<OrderLine> lines = em.createQuery(
@@ -425,15 +425,15 @@ List<OrderLine> lines = em.createQuery(
     .getResultList();
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **l** là alias của entity **OrderLine**.
-- **l.id** trỏ tới object embedded key.
-- **l.id.orderId** trỏ tới field Long trong **OrderLineId**.
-- **l.id.lineNo** trỏ tới field Integer trong **OrderLineId**.
-- SQL provider dùng các cột vật lý **order_id** và **line_no**.
+- **l** is the alias for the **OrderLine** entity.
+- **l.id** points to the embedded key object.
+- **l.id.orderId** points to the Long field inside **OrderLineId**.
+- **l.id.lineNo** points to the Integer field inside **OrderLineId**.
+- The provider's SQL uses the physical columns **order_id** and **line_no**.
 
-Có thể so sánh cả key object:
+You can also compare the entire key object:
 
 ~~~java
 OrderLineId key = new OrderLineId(101L, 2);
@@ -445,9 +445,9 @@ OrderLine result = em.createQuery(
     .getSingleResult();
 ~~~
 
-Với các tình huống đơn giản, **em.find()** trực tiếp bằng ID sẽ rõ và thường phù hợp hơn JPQL. Với truy vấn danh sách, lọc hoặc join, đường dẫn **id.field** giúp diễn đạt điều kiện.
+For simple lookups, calling **em.find()** directly by ID is clearer and usually more appropriate than JPQL. For list queries, filtering, or joins, the **id.field** path expresses predicates cleanly.
 
-### 6.1. Truy vấn theo hai hoặc nhiều thành phần
+### 6.1. Querying by Two or More Components
 
 ~~~java
 List<OrderLine> lines = em.createQuery(
@@ -466,7 +466,7 @@ List<OrderLine> lines = em.createQuery(
     .getResultList();
 ~~~
 
-Không đặt tên attribute trong JPQL theo SQL snake_case như **l.order_id** nếu entity không khai báo property đó; JPA query dựa trên object model và metadata mapping.
+Do not use SQL snake_case attribute names like **l.order_id** in JPQL if the entity does not declare that property; JPA queries operate on the object model and mapping metadata.
 
 ### 6.2. Criteria API
 
@@ -488,17 +488,17 @@ query.select(line).where(
 List<OrderLine> result = em.createQuery(query).getResultList();
 ~~~
 
-Các kiểu **CriteriaBuilder**, **CriteriaQuery**, **Root** và **Path** thuộc **jakarta.persistence.criteria**. Ví dụ dùng tên thuộc tính dạng chuỗi để thể hiện đường đi; static metamodel có thể giúp tăng mức kiểm tra kiểu khi xây dựng query phức tạp.
+**CriteriaBuilder**, **CriteriaQuery**, **Root**, and **Path** belong to **jakarta.persistence.criteria**. The example uses string attribute names to express paths; the static metamodel can improve type safety when building complex queries.
 
-### 6.3. Projection không bắt buộc trả entity
+### 6.3. Projections Without Returning Entities
 
-Một màn hình chỉ cần SKU và số lượng có thể truy vấn DTO/record projection:
+A screen that only needs SKU and quantity can query a DTO/record projection:
 
 ~~~java
 record OrderLineView(long orderId, int lineNo, String sku, int quantity) {}
 ~~~
 
-JPQL constructor expression cần một DTO class có constructor phù hợp và tên class đầy đủ theo môi trường thực thi:
+A JPQL constructor expression requires a DTO class with a matching constructor and its fully qualified class name in the runtime environment:
 
 ~~~java
 List<OrderLineView> views = em.createQuery(
@@ -513,11 +513,11 @@ List<OrderLineView> views = em.createQuery(
 ).setParameter("id", 101L).getResultList();
 ~~~
 
-Ví dụ dự kiến **OrderLineView** được khai báo ở package **com.example.orders** như kiểu public/package-access phù hợp để JPA provider gọi constructor. Projection phù hợp khi chỉ đọc một tập field, tránh truyền entity và toàn bộ graph object ra API.
+The example assumes **OrderLineView** is declared in package **com.example.orders** with appropriate public/package visibility so the JPA provider can invoke its constructor. Projections are ideal when reading only a subset of fields, avoiding exposing entities and entire object graphs to APIs.
 
-## 7. Spring Data JPA: repository có ID kiểu object
+## 7. Spring Data JPA: Repositories with Object-Typed IDs
 
-Với **OrderLine** có **@EmbeddedId OrderLineId**, kiểu ID của repository phải là **OrderLineId**, không phải **Long**:
+For an **OrderLine** with **@EmbeddedId OrderLineId**, the repository's ID type must be **OrderLineId**, not **Long**:
 
 ~~~java
 package com.example.orders;
@@ -540,7 +540,7 @@ public interface OrderLineRepository
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 OrderLineId key = new OrderLineId(101L, 2);
@@ -550,24 +550,24 @@ boolean exists = repository.existsById(key);
 repository.deleteById(key);
 ~~~
 
-**Optional** thuộc **java.util.Optional**. Tên method query theo convention cũng có thể truy cập nested property, ví dụ **findByIdOrderId(Long orderId)** khi Spring Data hiểu đường dẫn; với cấu trúc tên phức tạp hoặc có ambiguity, **@Query** rõ ràng hơn và dễ xem xét SQL.
+**Optional** belongs to **java.util.Optional**. Derived query method names by convention can also traverse nested properties, such as **findByIdOrderId(Long orderId)** when Spring Data resolves the path; for complex names or potential ambiguity, **@Query** is clearer and easier to inspect SQL for.
 
-Khi tạo mới, repository **save()** có thể dùng cơ chế **persist** hoặc **merge** tùy cách Spring Data xác định trạng thái new/existing của entity. Với khóa tự gán có giá trị ngay trước INSERT, một số chiến lược mặc định có thể đánh giá entity là existing và gọi merge; cần hiểu **isNew detection**, version field hoặc **Persistable** nếu ứng dụng yêu cầu kiểm soát chính xác hành vi insert. Không coi **save()** luôn tương đương **persist()**, và không thay đổi ID để “ép insert”.
+When creating a new record, repository **save()** may invoke either **persist** or **merge** depending on how Spring Data determines whether an entity is new or existing. With assigned keys that already hold values before INSERT, some default strategies evaluate the entity as existing and call merge; understand **isNew detection**, version fields, or **Persistable** if your application requires exact control over insert behavior. Do not assume **save()** always equals **persist()**, and do not alter the ID to "force an insert."
 
-## 8. Khóa ghép có foreign key: @MapsId giải quyết vấn đề gì?
+## 8. Composite Keys with Foreign Keys: What Problem Does @MapsId Solve?
 
-Đến đây, **OrderLineId.orderId** chỉ là một Long. Nhưng **order_id** còn là foreign key tới entity **PurchaseOrder**. Nếu ứng dụng cần quan hệ hướng đối tượng:
+So far, **OrderLineId.orderId** has been just a Long. However, **order_id** is also a foreign key to the **PurchaseOrder** entity. If the application needs an object-oriented association:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
 private PurchaseOrder order;
 ~~~
 
-ta phải giải quyết cách **association** và **thành phần khóa** cùng dùng một cột **order_id**. JPA có **@MapsId** để diễn đạt **derived identity**: một phần primary key của entity con được lấy từ primary key của entity cha qua association.
+we must resolve how the **association** and the **key component** share the same **order_id** column. JPA provides **@MapsId** to express **derived identity**: part of the child entity's primary key is derived from the parent entity's primary key through the association.
 
-Đây là ý nghĩa thiết kế mạnh hơn việc chỉ cấu hình hai mapping cùng trỏ vào một cột và đặt một mapping read-only.
+This carries stronger design semantics than simply pointing two mappings at the same column and marking one read-only.
 
-### 8.1. Entity cha PurchaseOrder
+### 8.1. Parent Entity PurchaseOrder
 
 ~~~java
 package com.example.orders;
@@ -602,9 +602,9 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 8.2. Entity con với @EmbeddedId và @MapsId
+### 8.2. Child Entity with @EmbeddedId and @MapsId
 
-Đây là **biến thể thay thế** cho class OrderLine ở phần 4, dùng cùng bảng **order_lines**:
+This is an **alternative variant** of the OrderLine class from section 4, using the same **order_lines** table:
 
 ~~~java
 package com.example.orders;
@@ -644,10 +644,10 @@ public class OrderLine {
     ) {
         this.order = Objects.requireNonNull(order);
         if (lineNo <= 0 || quantity <= 0) {
-            throw new IllegalArgumentException("lineNo và quantity phải dương");
+            throw new IllegalArgumentException("lineNo and quantity must be positive");
         }
         Long persistedOrderId = Objects.requireNonNull(
-            order.getId(), "Đơn hàng phải có ID trước khi thêm dòng");
+            order.getId(), "Order must have an ID before adding lines");
         this.id = new OrderLineId(persistedOrderId, lineNo);
         this.sku = Objects.requireNonNull(sku);
         this.quantity = quantity;
@@ -658,40 +658,40 @@ public class OrderLine {
 }
 ~~~
 
-Mục đích của **@MapsId("orderId")**: giá trị **orderId** trong embedded ID được gắn với ID của **order**. Tên **"orderId"** phải đúng tên property trong **OrderLineId**. Foreign key vật lý vẫn là **order_lines.order_id**. Biến thể này chọn yêu cầu **PurchaseOrder đã có ID** trước khi tạo OrderLine để tạo object key đầy đủ và ổn định.
+Purpose of **@MapsId("orderId")**: the **orderId** value inside the embedded ID is bound to the ID of **order**. The name **"orderId"** must exactly match the property name in **OrderLineId**. The physical foreign key remains **order_lines.order_id**. This variant chooses to require **PurchaseOrder to already have an ID** before constructing OrderLine so that a complete, stable key object is built immediately.
 
-### 8.3. Lưu parent mới và child trong cùng transaction
+### 8.3. Saving a New Parent and Child in the Same Transaction
 
-Với parent có ID sinh bởi database, service có thể persist parent trước, lấy ID rồi tạo line:
+When the parent has a database-generated ID, the service can persist the parent first, obtain its ID, and then create the line:
 
 ~~~java
-// Đoạn mã chạy trong một resource-local transaction đang active.
+// Code runs inside an active resource-local transaction.
 PurchaseOrder order = new PurchaseOrder("ORD-2026-101");
 em.persist(order);
-em.flush(); // Với ví dụ IDENTITY, bảo đảm INSERT để có ID.
+em.flush(); // For this IDENTITY example, ensures INSERT runs to obtain the ID.
 
 OrderLine line = new OrderLine(order, 1, "BOOK-42", 3);
 em.persist(line);
 
-// Commit transaction theo lớp quản lý transaction của ứng dụng.
+// Commit the transaction according to the application's transaction layer.
 ~~~
 
-**flush không phải commit**; cả order và line vẫn cần thuộc cùng transaction để cùng commit hoặc rollback. Với **@MapsId**, một số provider cũng hỗ trợ tạo khóa con còn thiếu phần ID của parent rồi tự đồng bộ khi persist/flush; nếu dùng biến thể đó, cần hiểu thời điểm ID được tạo, quy tắc lifecycle và hành vi của provider thực tế. Trong ví dụ trên, cách xây dựng key đầy đủ giúp logic Java dễ theo dõi.
+**flush is not commit**; both order and line still belong to the same transaction to commit or roll back together. With **@MapsId**, some providers also support creating the child key with a missing parent ID part and automatically syncing it on persist/flush; if using that variant, you must understand when IDs are generated, lifecycle rules, and actual provider behavior. In the example above, building the complete key makes the Java logic easy to follow.
 
-### 8.4. Tại sao @MapsId tốt hơn “hai field cùng ghi FK”?
+### 8.4. Why Is @MapsId Better Than "Two Fields Writing the Same FK"?
 
-Một mapping dễ gặp lỗi:
+An error-prone mapping:
 
 ~~~java
 @EmbeddedId
-private OrderLineId id; // Có cột order_id
+private OrderLineId id; // Contains the order_id column
 
 @ManyToOne
 @JoinColumn(name = "order_id")
-private PurchaseOrder order; // Cũng cố ghi order_id
+private PurchaseOrder order; // Also tries to write order_id
 ~~~
 
-Nếu không mô tả sự gắn kết, hai mapping có thể cố quản lý cùng một physical column; Hibernate có thể báo **repeated column mapping** hoặc vấn đề đồng bộ. Một cách tránh ghi trùng ở trường hợp chỉ cần reference đọc là:
+Without declaring their linkage, both mappings try to manage the same physical column; Hibernate may report a **repeated column mapping** or synchronization issues. One way to avoid duplicate writes when you only need a read reference is:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -699,19 +699,19 @@ Nếu không mô tả sự gắn kết, hai mapping có thể cố quản lý c�
 private PurchaseOrder order;
 ~~~
 
-Cách này biến **association thành mapping không ghi cột**; việc thay **order** ở Java không tự đổi foreign key/PK. Trong khi đó **@MapsId** diễn đạt rằng **ID của order được dùng làm thành phần khóa con**, thích hợp khi association chính là nguồn của derived identity.
+This turns the **association into a non-writing mapping**; changing **order** in Java will not automatically update the foreign key/PK. By contrast, **@MapsId** states that **the ID of order is used as the child key component**, making it appropriate when the association is truly the source of derived identity.
 
-| Thiết kế | Nguồn ghi cột order_id | Ý nghĩa |
+| Design | Write Source for order_id Column | Meaning |
 |---|---|---|
-| @EmbeddedId + association read-only | EmbeddedId | Association chỉ phục vụ đọc/navigate, không quyết định ID |
-| @EmbeddedId + @MapsId("orderId") | Association và derived identity liên kết theo mapping | Thể hiện order là nguồn của thành phần orderId |
-| @EmbeddedId chỉ chứa orderId | EmbeddedId | Không có object relationship, thao tác chủ yếu theo ID |
+| @EmbeddedId + read-only association | EmbeddedId | Association is only for reading/navigation, does not determine ID |
+| @EmbeddedId + @MapsId("orderId") | Association and derived identity linked by mapping | Expresses that order is the source of the orderId component |
+| @EmbeddedId containing only orderId | EmbeddedId | No object relationship; operations work primarily by ID |
 
-Không dùng **@MapsId** như mẹo xóa lỗi duplicate column nếu hai field không thực sự biểu diễn cùng một identity.
+Do not use **@MapsId** as a trick to silence a duplicate-column error if the two fields do not actually represent the same identity.
 
-## 9. Ví dụ quan hệ nhiều–nhiều có thuộc tính: Enrollment
+## 9. Many-to-Many Relationship with Attributes: Enrollment
 
-Một trường hợp phổ biến khác là **Enrollment**: một học viên đăng ký một khóa học, bản ghi còn có ngày đăng ký, trạng thái và kết quả. Vì bản ghi nối mang dữ liệu riêng, thường thiết kế **Enrollment thành entity**, thay vì một **@ManyToMany** trực tiếp.
+Another common case is **Enrollment**: a student enrolls in a course, and the record also carries enrollment date, status, and outcome. Because the join record carries its own data, **Enrollment is usually modeled as an entity** rather than a direct **@ManyToMany**.
 
 ~~~text
 students             enrollments              courses
@@ -724,7 +724,7 @@ id (PK) <----------- student_id  (PK, FK)
 PRIMARY KEY (student_id, course_id)
 ~~~
 
-### 9.1. Lớp EnrollmentId
+### 9.1. The EnrollmentId Class
 
 ~~~java
 @Embeddable
@@ -762,7 +762,7 @@ public class EnrollmentId implements java.io.Serializable {
 }
 ~~~
 
-### 9.2. Enrollment với hai @MapsId
+### 9.2. Enrollment with Two @MapsId Annotations
 
 ~~~java
 @Entity
@@ -806,7 +806,7 @@ public class Enrollment {
 enum EnrollmentStatus { ACTIVE, COMPLETED, CANCELLED }
 ~~~
 
-Ví dụ giả định **Student** và **Course** là entity đã có **Long id** và phương thức **getId()**; hai entity đã tồn tại hoặc đã được persist để có ID trước khi tạo Enrollment. Các import **jakarta.persistence** và **java.util.Objects** cần được bổ sung vào project. Nếu yêu cầu ghi danh nhiều lần cùng một khóa sau khi hủy, cặp **(student_id, course_id)** có thể **không còn đủ** làm identity nghiệp vụ; lúc đó cân nhắc thêm thành phần lần đăng ký hoặc dùng surrogate ID + quy tắc uniqueness theo trạng thái.
+The example assumes **Student** and **Course** are entities with **Long id** and **getId()**, and both already exist or have been persisted so they have IDs before constructing Enrollment. Imports for **jakarta.persistence** and **java.util.Objects** must be added in the project. If requirements allow re-enrolling in the same course multiple times after cancellation, **(student_id, course_id)** may **no longer suffice** as the business identity; at that point, consider adding an attempt component or using a surrogate ID plus status-based uniqueness rules.
 
 SQL schema:
 
@@ -820,13 +820,13 @@ CREATE TABLE enrollments (
 );
 ~~~
 
-Giờ đây **Enrollment** là entity có vòng đời riêng, còn **EnrollmentId** chỉ là value object cho identity. Các association tới Student/Course nằm ở **Enrollment**, không phải bên trong embedded primary key, nên mô hình có tính di động cao hơn giữa các JPA provider.
+Now **Enrollment** is an entity with its own lifecycle, while **EnrollmentId** is purely a value object for identity. The associations to Student/Course live on **Enrollment** rather than inside the embedded primary key, giving the model higher portability across JPA providers.
 
-## 10. @EmbeddedId và @IdClass khác nhau thế nào?
+## 10. How Do @EmbeddedId and @IdClass Differ?
 
-JPA có hai cách thông dụng để biểu diễn composite primary key.
+JPA offers two common ways to represent a composite primary key.
 
-### 10.1. Với @EmbeddedId
+### 10.1. With @EmbeddedId
 
 ~~~java
 @Entity
@@ -834,17 +834,17 @@ class OrderLine {
     @EmbeddedId
     private OrderLineId id;
 
-    // Các thuộc tính thường...
+    // Regular attributes...
 }
 ~~~
 
-Đường dẫn JPQL:
+JPQL path:
 
 ~~~java
 where l.id.orderId = :orderId
 ~~~
 
-### 10.2. Với @IdClass
+### 10.2. With @IdClass
 
 ~~~java
 @Entity
@@ -858,32 +858,32 @@ class OrderLine {
     @Column(name = "line_no")
     private Integer lineNo;
 
-    // Các thuộc tính thường...
+    // Regular attributes...
 }
 ~~~
 
-Trong phương án **@IdClass**, **OrderLineId** cần có các property/field tương ứng theo **tên và kiểu** với các thành phần **@Id** của entity; class ID vẫn phải có equality/serialization đúng. Đường dẫn JPQL:
+In the **@IdClass** approach, **OrderLineId** needs properties/fields matching the **names and types** of the entity's **@Id** components; the ID class must still implement equality and serialization properly. JPQL path:
 
 ~~~java
 where l.orderId = :orderId
 ~~~
 
-So sánh:
+Comparison:
 
-| Tiêu chí | @EmbeddedId | @IdClass |
+| Criterion | @EmbeddedId | @IdClass |
 |---|---|---|
-| Cách khai báo field khóa ở entity | Một field ID kiểu value object | Nhiều field được gắn @Id trực tiếp |
-| Tên thuộc tính trong JPQL | **entity.id.orderId** | **entity.orderId** |
-| Đóng gói các thành phần ID | Rõ trong một object | Các thành phần trải trên entity |
-| Truyền ID cho em.find | Object ID | Object ID |
-| Association dùng derived identity | Kết hợp @MapsId | Có thể dùng quy tắc derived identity tương ứng |
-| Tính rõ ràng khi nhiều thành phần đi cùng nhau | Thường thuận lợi | Có thể thuận lợi với domain thích property phẳng |
+| How key fields are declared on the entity | A single ID field of a value-object type | Multiple fields annotated directly with @Id |
+| Property path in JPQL | **entity.id.orderId** | **entity.orderId** |
+| Encapsulation of ID components | Clear inside one object | Components spread directly on the entity |
+| Key passed to em.find | ID object | ID object |
+| Associations using derived identity | Combined with @MapsId | Uses corresponding derived identity rules |
+| Clarity when multiple components travel together | Usually convenient | Can be convenient for domains preferring flat properties |
 
-Không có lựa chọn luôn tốt hơn cho mọi hệ thống. **@EmbeddedId** phù hợp khi muốn coi định danh như một value object thật sự, tái sử dụng ở API/repository và diễn đạt rõ nhóm cột khóa. **@IdClass** có thể dễ đọc hơn khi code cần truy cập từng thành phần khóa ngay trên entity. Đừng chuyển đổi giữa hai mô hình chỉ để rút ngắn vài ký tự JPQL; xem độ rõ ràng và tính nhất quán của domain.
+Neither choice is universally better for every system. **@EmbeddedId** fits when you want to treat the identifier as a true value object, reuse it across APIs/repositories, and clearly group key columns. **@IdClass** can be easier to read when code needs to access each key component directly on the entity. Do not switch between the two models merely to shave a few characters in JPQL; evaluate domain clarity and consistency.
 
-## 11. Ghi đè tên cột của khóa bằng @AttributeOverride
+## 11. Overriding Key Column Names with @AttributeOverride
 
-Một key class có thể được dùng trong những bảng có tên cột vật lý khác nhau. JPA cho phép override mapping tại vị trí **@EmbeddedId**:
+A key class may be reused across tables that have different physical column names. JPA allows overriding the mapping at the **@EmbeddedId** site:
 
 ~~~java
 @EmbeddedId
@@ -900,31 +900,31 @@ Một key class có thể được dùng trong những bảng có tên cột v�
 private OrderLineId id;
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-| Property trong key | Cột gốc trong @Embeddable | Cột sau override |
+| Property in Key | Original Column in @Embeddable | Overridden Column |
 |---|---|---|
 | id.orderId | order_id | purchase_order_id |
 | id.lineNo | line_no | sequence_number |
 
-**name** trong **@AttributeOverride** được viết theo tên **thuộc tính Java của embedded key**, không phải tên cột SQL. Vì annotation nằm trực tiếp trên field **id**, sử dụng **name="orderId"**, không viết **name="id.orderId"** ở vị trí này.
+**name** in **@AttributeOverride** is written using the **Java property name of the embedded key**, not the SQL column name. Because the annotation sits directly on the **id** field, use **name="orderId"**, not **name="id.orderId"** at this location.
 
-Nếu khóa được lồng qua những embeddable hợp lệ khác, đường dẫn thuộc tính theo dấu chấm có thể xuất hiện; cần đọc chuẩn JPA và giới hạn provider đối với loại ID cụ thể trước khi dùng thiết kế quá phức tạp.
+If the key is nested through other valid embeddables, dot-separated property paths may appear; consult the JPA specification and provider limits for specific ID types before adopting overly nested designs.
 
-Khi một **@MapsId** association cũng dùng cột được override, tên **@JoinColumn** và cột vật lý của thành phần khóa phải được giữ đồng nhất theo mapping cuối cùng. Cách đặt tên cột không chỉ là sở thích Java: schema, foreign key, query và migration phải thống nhất.
+When a **@MapsId** association also uses an overridden column, the **@JoinColumn** name and the key component's physical column must stay aligned with the final mapping. Column naming is not just a Java preference: schema, foreign keys, queries, and migrations must all agree.
 
-### 11.1. Không trộn @Column và tên property SQL
+### 11.1. Do Not Mix @Column and SQL Property Names
 
-Sai về mặt ý tưởng:
+Conceptually wrong:
 
 ~~~java
 @AttributeOverride(
-    name = "order_id", // Tên cột, không phải property trong OrderLineId.
+    name = "order_id", // Column name, not the property in OrderLineId.
     column = @Column(name = "purchase_order_id")
 )
 ~~~
 
-Đúng:
+Correct:
 
 ~~~java
 @AttributeOverride(
@@ -933,13 +933,13 @@ Sai về mặt ý tưởng:
 )
 ~~~
 
-Lỗi kiểu này có thể được phát hiện lúc provider bootstrap metadata, trước khi ứng dụng chạy query.
+Mistakes like this are typically caught when the provider bootstraps metadata, before the application runs any queries.
 
-## 12. Primary key, foreign key và ràng buộc thực tế ở database
+## 12. Primary Keys, Foreign Keys, and Real Database Constraints
 
-**@EmbeddedId** mô tả một ID trong JPA. Nếu database không có **PRIMARY KEY** tương ứng, dữ liệu có thể bị trùng khi được ghi qua con đường khác. Ngược lại, nếu schema có primary key hai cột nhưng entity chỉ ánh xạ một cột bằng **@Id**, JPA có thể nhận sai identity và xử lý không đúng nhiều hàng trùng trên một phần khóa.
+**@EmbeddedId** describes an ID in JPA. If the database lacks a corresponding **PRIMARY KEY**, duplicate data can still be inserted through other write paths. Conversely, if the schema has a two-column primary key but the entity maps only one column with **@Id**, JPA can misidentify rows and mishandle multiple rows sharing that partial key.
 
-Phải đồng bộ:
+Everything must stay synchronized:
 
 ~~~text
 JPA OrderLineId(orderId, lineNo)
@@ -950,22 +950,22 @@ JPA OrderLineId(orderId, lineNo)
                             └── PRIMARY KEY (order_id, line_no)
 ~~~
 
-Các lớp bảo vệ khác nhau:
+Different layers of protection:
 
-| Quy tắc | Nơi nên áp dụng | Ví dụ |
+| Rule | Where to Enforce | Example |
 |---|---|---|
-| Không trùng identity | Database PRIMARY KEY | (order_id, line_no) duy nhất |
-| Không thiếu thành phần khóa | PRIMARY KEY/NOT NULL + constructor validation | order_id và line_no không null |
-| lineNo dương | CHECK + validation Java | CHECK (line_no > 0) |
-| orderId phải tồn tại | FOREIGN KEY | REFERENCES purchase_orders(id) |
-| Tránh thay identity của entity managed | Thiết kế domain/JPA lifecycle | Không có setter cập nhật ID |
-| Tránh bán quá tồn kho | Transaction/locking/conditional UPDATE | Không giải quyết chỉ bằng composite PK |
+| No duplicate identity | Database PRIMARY KEY | (order_id, line_no) unique |
+| No missing key components | PRIMARY KEY/NOT NULL + constructor validation | order_id and line_no non-null |
+| Positive lineNo | CHECK + Java validation | CHECK (line_no > 0) |
+| orderId must exist | FOREIGN KEY | REFERENCES purchase_orders(id) |
+| Avoid changing managed entity identity | Domain/JPA lifecycle design | No setter updating the ID |
+| Prevent overselling inventory | Transactions/locking/conditional UPDATE | Not solved by composite PK alone |
 
-Không xem **@Column(nullable=false)** là bằng chứng schema production đang có NOT NULL. Với schema do migration quản lý, cần kiểm tra DDL thực tế. Tương tự, một constraint unique tạo sai thứ tự/tập cột có thể không bảo vệ đúng identity mà ORM đang biểu diễn.
+Do not treat **@Column(nullable=false)** as proof that the production schema has NOT NULL. With migration-managed schemas, verify the actual DDL. Similarly, a unique constraint created with the wrong column order or column subset may fail to protect the identity represented by the ORM.
 
-## 13. Khóa ghép trong ứng dụng nhiều tenant
+## 13. Composite Keys in Multi-Tenant Applications
 
-Một use case đặc biệt quan trọng là định danh duy nhất **trong phạm vi tenant**:
+A particularly important use case is unique identification **within a tenant's scope**:
 
 ~~~sql
 CREATE TABLE tenant_documents (
@@ -976,7 +976,7 @@ CREATE TABLE tenant_documents (
 );
 ~~~
 
-Một tài liệu số **INV-001** có thể tồn tại ở tenant 10 và tenant 20; hai hàng khác nhau vì tenant_id là một phần identity.
+A document numbered **INV-001** can exist in both tenant 10 and tenant 20; they are two distinct rows because tenant_id is part of the identity.
 
 ~~~java
 @Embeddable
@@ -991,7 +991,7 @@ public class TenantDocumentId implements Serializable {
         this.documentNo = Objects.requireNonNull(documentNo);
     }
 
-    // Getter, equals, hashCode theo cả hai field.
+    // Getters, equals, hashCode using both fields.
 }
 
 @Entity
@@ -1014,14 +1014,14 @@ public class TenantDocument {
 }
 ~~~
 
-Với kiểu ID này, việc truyền một **documentNo** đơn lẻ vào API là không đủ để định danh hàng; cần biết tenant tương ứng. Ví dụ REST route:
+With this ID type, passing a lone **documentNo** to an API is insufficient to identify a row; the corresponding tenant must be known. Example REST routes:
 
 ~~~text
 GET /tenants/10/documents/INV-001
 GET /tenants/20/documents/INV-001
 ~~~
 
-**Đưa tenantId vào primary key không tự triển khai bảo mật multitenancy.** Ứng dụng vẫn phải lấy tenant context đáng tin cậy, kiểm tra phân quyền và đưa điều kiện tenant vào truy vấn. Nếu dùng FK từ bảng con sang bảng tenant_documents, có thể cần **composite foreign key** để không tham chiếu sang tenant khác.
+**Putting tenantId into the primary key does not by itself implement multi-tenancy security.** The application must still obtain a trustworthy tenant context, check authorization, and include tenant predicates in queries. When adding an FK from a child table to tenant_documents, a **composite foreign key** may be needed to prevent cross-tenant references.
 
 ~~~sql
 CREATE TABLE document_comments (
@@ -1034,11 +1034,11 @@ CREATE TABLE document_comments (
 );
 ~~~
 
-Composite FK buộc cặp tenant/document của comment tham chiếu đúng cặp tồn tại trong bảng cha. Cơ chế này hỗ trợ toàn vẹn dữ liệu; việc có cho một user đọc/comment tài liệu của tenant khác hay không vẫn cần xử lý qua authorization và chính sách truy cập.
+The composite FK ensures a comment's tenant/document pair references an existing pair in the parent table. This mechanism supports data integrity; whether a user is allowed to read or comment on another tenant's document still requires authorization and access policies.
 
-## 14. Composite key và quan hệ cha–con
+## 14. Composite Keys and Parent–Child Relationships
 
-Trong mô hình PurchaseOrder–OrderLine:
+In the PurchaseOrder–OrderLine model:
 
 ~~~java
 @Entity
@@ -1052,7 +1052,7 @@ class PurchaseOrder {
 }
 ~~~
 
-Nếu **OrderLine** dùng **@MapsId("orderId")** và **@ManyToOne PurchaseOrder order**, collection **lines** phía PurchaseOrder là **inverse side**; owning association được khai báo ở **OrderLine.order**. Khi thêm con, cần giữ hai phía nhất quán:
+If **OrderLine** uses **@MapsId("orderId")** and **@ManyToOne PurchaseOrder order**, the **lines** collection on PurchaseOrder is the **inverse side**; the owning association is declared on **OrderLine.order**. When adding a child, keep both sides consistent:
 
 ~~~java
 public void addLine(OrderLine line) {
@@ -1061,13 +1061,13 @@ public void addLine(OrderLine line) {
 }
 ~~~
 
-Đây là method minh họa, phải định nghĩa **assignOrder** trong OrderLine theo quy tắc identity thực tế. Nếu OrderLineId được tạo từ orderId, parent phải có ID hợp lệ hoặc dùng một chiến lược sinh derived identity được provider hỗ trợ. Chỉ gọi **lines.add(line)** mà bỏ qua owner reference có thể dẫn đến foreign key/ID sai.
+This is an illustrative method; **assignOrder** must be defined in OrderLine according to actual identity rules. If OrderLineId is built from orderId, the parent must already have a valid ID or use a provider-supported derived identity generation strategy. Calling only **lines.add(line)** while omitting the owner reference can lead to wrong foreign keys/IDs.
 
-Với **orphanRemoval=true**, việc loại một phần tử khỏi collection có thể đánh dấu xóa entity con theo semantics JPA. Điều đó phù hợp nếu OrderLine thuộc vòng đời của PurchaseOrder, nhưng cần thận trọng khi nghiệp vụ có lịch sử hoặc không cho phép xóa dòng đã thanh toán.
+With **orphanRemoval=true**, removing an element from the collection can mark the child entity for deletion under JPA semantics. That fits when OrderLine belongs strictly to PurchaseOrder's lifecycle, though caution is needed if the business retains history or forbids deleting paid lines.
 
-### 14.1. Nhiều parent cùng tham chiếu một khóa ghép
+### 14.1. Multiple Parents Referencing a Composite Key
 
-Khi một khóa ghép cũng xuất hiện ở bảng khác, foreign key của bảng tham chiếu thường cần đủ các thành phần. Ví dụ bảng **line_adjustments** tham chiếu một OrderLine:
+When a composite key also appears in another table, the referencing table's foreign key generally needs all components. For example, **line_adjustments** referencing an OrderLine:
 
 ~~~sql
 CREATE TABLE line_adjustments (
@@ -1080,7 +1080,7 @@ CREATE TABLE line_adjustments (
 );
 ~~~
 
-JPA mapping association tới OrderLine có thể dùng **@JoinColumns**:
+JPA maps the association to OrderLine using **@JoinColumns**:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -1091,11 +1091,11 @@ JPA mapping association tới OrderLine có thể dùng **@JoinColumns**:
 private OrderLine orderLine;
 ~~~
 
-Tại đây bảng chứa adjustment có hai FK columns, đúng thứ tự tên và cột tham chiếu của composite PK. Nếu còn scalar fields **orderId, lineNo** cùng mapping, phải quyết định nguồn ghi cột để tránh duplicate mapping; association read-only hoặc cơ chế derived identity thích hợp khi bảng adjustment có khóa phụ thuộc vào orderLine.
+Here the adjustments table has two FK columns matching the names and referenced columns of the composite PK. If scalar fields **orderId, lineNo** are also mapped, you must decide the write source to avoid duplicate mapping; read-only associations or derived identity work well when the adjustment table's own key depends on orderLine.
 
-## 15. Khóa ghép và hiệu năng SQL
+## 15. Composite Keys and SQL Performance
 
-Database thường tạo index để hỗ trợ PRIMARY KEY. Với khóa ghép **(order_id, line_no)**, index theo thứ tự cột có thể hữu ích cho truy vấn:
+Databases typically create an index to back a PRIMARY KEY. With the composite key **(order_id, line_no)**, an index in that column order can help queries such as:
 
 ~~~sql
 SELECT *
@@ -1104,30 +1104,30 @@ WHERE order_id = 101
 ORDER BY line_no;
 ~~~
 
-Nhưng truy vấn chỉ lọc **line_no = 2** thường không hưởng lợi tương tự từ index có tiền tố **order_id** đứng trước; hiệu quả phụ thuộc RDBMS, thống kê, cardinality và optimizer. Nếu đây là use case quan trọng, có thể cân nhắc thêm index:
+However, a query filtering only on **line_no = 2** typically does not benefit in the same way from an index prefixed by **order_id**; actual effectiveness depends on the RDBMS, statistics, cardinality, and optimizer. If that is an important use case, consider adding an index:
 
 ~~~sql
 CREATE INDEX idx_order_lines_line_no
 ON order_lines(line_no);
 ~~~
 
-Không thêm index chỉ vì thấy composite PK. Hãy xem query plan, số lượng hàng, tần suất ghi và lợi ích thực tế. Mỗi index đều có chi phí lưu trữ/cập nhật.
+Do not add indexes just because a composite PK exists. Inspect query plans, row counts, write frequency, and actual benefit. Every index incurs storage and write-maintenance overhead.
 
-### 15.1. Composite PK làm các foreign key rộng hơn
+### 15.1. Composite PKs Make Foreign Keys Wider
 
-Một bảng con tham chiếu OrderLine cần lưu **order_id** và **line_no**, thay vì một cột **order_line_id**. Với 3–4 thành phần khóa dài, các foreign key và index ở nhiều bảng có thể trở nên rộng, tăng chi phí join, lưu trữ và thay đổi schema.
+A child table referencing OrderLine must store both **order_id** and **line_no**, instead of a single **order_line_id** column. With 3–4 wide key components, foreign keys and indexes across many tables can grow wide, increasing join, storage, and schema-evolution costs.
 
-Đây là một lý do để cân nhắc **surrogate key + UNIQUE tự nhiên** khi khóa nghiệp vụ quá dài, không ổn định hoặc được tham chiếu bởi nhiều quan hệ. Composite PK vẫn hữu ích khi khóa ngắn, ổn định và đúng với mô hình tự nhiên của dữ liệu.
+This is one reason to consider a **surrogate key + natural UNIQUE** when the business key is overly wide, unstable, or referenced by many relationships. Composite PKs remain useful when keys are compact, stable, and match the natural data model.
 
-### 15.2. Batch operations và lazy loading
+### 15.2. Batch Operations and Lazy Loading
 
-**@EmbeddedId** tự nó không gây N+1 query. N+1 thường phát sinh do cách tải **association**. Với **OrderLine.order** là @ManyToOne lazy, nếu lặp qua nhiều line rồi truy cập thông tin parent, provider có thể phát nhiều query; hãy dùng **join fetch**, projection hoặc batch fetching theo use case, không chuyển mọi quan hệ thành EAGER.
+**@EmbeddedId** by itself does not cause N+1 queries. N+1 usually arises from how **associations** are loaded. When **OrderLine.order** is a lazy @ManyToOne, iterating over many lines and accessing parent info can trigger extra queries; use **join fetch**, projections, or batch fetching suited to the use case rather than switching every relationship to EAGER.
 
-Các câu SQL do ORM sinh cần được quan sát bằng log, thống kê Hibernate, EXPLAIN hoặc profiler phù hợp. Phân biệt chi phí đọc composite key từ chi phí join hoặc fetch graph.
+SQL generated by the ORM should be observed using logs, Hibernate statistics, EXPLAIN, or an appropriate profiler. Distinguish the cost of reading a composite key from the cost of joins or graph fetching.
 
-## 16. @Version và giao dịch với entity có composite ID
+## 16. @Version and Transactions with Composite-ID Entities
 
-Khóa ghép trả lời câu hỏi **“đây là hàng nào?”**; nó không tự ngăn hai transaction cập nhật cùng hàng gây **lost update**.
+A composite key answers **"which row is this?"**; it does not by itself prevent two transactions from updating the same row and causing a **lost update**.
 
 ~~~java
 @EmbeddedId
@@ -1140,7 +1140,7 @@ private Long version;
 private int quantity;
 ~~~
 
-Một UPDATE có optimistic locking có thể trông như:
+An UPDATE using optimistic locking may look like:
 
 ~~~sql
 UPDATE order_lines
@@ -1150,34 +1150,34 @@ WHERE order_id = ?
   AND version = ?;
 ~~~
 
-Nếu version trong DB đã đổi, provider có thể phát hiện xung đột và báo **OptimisticLockException** hoặc exception phù hợp tại tầng framework. Trường hợp này cần retry **toàn bộ nghiệp vụ trong transaction mới** nếu phù hợp, với dữ liệu đọc lại và kiểm tra điều kiện kinh doanh.
+If the version in the DB has changed, the provider detects the conflict and throws **OptimisticLockException** or the framework's equivalent exception. In that case, retry **the entire business operation in a new transaction** if appropriate, re-reading fresh data and re-checking business preconditions.
 
-Không đưa version vào OrderLineId; version là trạng thái phục vụ concurrency, không phải một phần identity. Tương tự, status và quantity không thuộc primary key chỉ để phát hiện thay đổi.
+Do not put version inside OrderLineId; version is concurrency state, not part of identity. Likewise, status and quantity do not belong in the primary key merely to detect changes.
 
-### 16.1. Unique constraint và race condition
+### 16.1. Unique Constraints and Race Conditions
 
-Hai request có thể cùng kiểm tra chưa tồn tại OrderLine(101, 2), rồi cùng insert. Chỉ một INSERT được database cho phép nếu PRIMARY KEY thật sự tồn tại.
+Two requests can simultaneously check that OrderLine(101, 2) does not exist and both attempt to insert. Only one INSERT is permitted by the database if the PRIMARY KEY truly exists.
 
 ~~~text
-T1: SELECT (101,2) -> không thấy
-T2: SELECT (101,2) -> không thấy
-T1: INSERT (101,2) -> thành công
-T2: INSERT (101,2) -> trùng primary key, transaction lỗi
+T1: SELECT (101,2) -> not found
+T2: SELECT (101,2) -> not found
+T1: INSERT (101,2) -> succeeds
+T2: INSERT (101,2) -> duplicate primary key, transaction fails
 ~~~
 
-Kiểm tra **repository.existsById(key)** trước khi INSERT có ích cho thông báo sớm, nhưng không thay thế constraint. Cần xử lý lỗi từ database trong transaction đúng phạm vi và tránh giả định exception có một loại tên cố định ở mọi provider.
+Checking **repository.existsById(key)** before INSERT is helpful for early feedback, but does not replace the constraint. Handle database errors within the appropriate transaction boundary and avoid assuming a single fixed exception class across all providers.
 
-## 17. Tự sinh khóa: @GeneratedValue có áp dụng được không?
+## 17. Key Generation: Does @GeneratedValue Apply?
 
-Với entity có **@Id Long id**, JPA hỗ trợ những chiến lược sinh khóa như IDENTITY và SEQUENCE. Nhưng với **@EmbeddedId** chứa nhiều thành phần, không nên giả định có thể đặt **@GeneratedValue** tùy ý lên từng field của embedded key và nhận được cơ chế chuẩn giống một ID đơn.
+For entities with **@Id Long id**, JPA supports generation strategies like IDENTITY and SEQUENCE. With **@EmbeddedId** containing multiple components, do not assume you can freely place **@GeneratedValue** on individual fields of the embedded key and get standard single-ID generation behavior.
 
-Thực tế thường dùng một trong ba cách:
+In practice, one of three approaches is used:
 
-1. **Ứng dụng tạo đủ key trước persist**, ví dụ OrderLineId(orderId, lineNo) hoặc TenantDocumentId(tenantId, documentNo).
-2. **Derived identity qua @MapsId**: một hoặc nhiều thành phần khóa được lấy từ association tới entity khác; ứng dụng vẫn phải cấp các phần khóa còn lại.
-3. **Chuyển sang surrogate ID** do database sinh nếu nghiệp vụ cần ID mới độc lập, dễ tham chiếu, đồng thời đặt UNIQUE trên các thành phần tự nhiên.
+1. **The application constructs the full key before persist**, such as OrderLineId(orderId, lineNo) or TenantDocumentId(tenantId, documentNo).
+2. **Derived identity via @MapsId**: one or more key components come from an association to another entity; the application still supplies the remaining components.
+3. **Switch to a database-generated surrogate ID** if the business needs an independent, easily referenceable new ID, while placing UNIQUE on the natural components.
 
-Với **lineNo** tự tăng trong phạm vi một order, không nên chỉ chạy:
+For an auto-incrementing **lineNo** within an order, do not merely run:
 
 ~~~sql
 SELECT MAX(line_no) + 1
@@ -1185,13 +1185,13 @@ FROM order_lines
 WHERE order_id = 101;
 ~~~
 
-rồi INSERT mà không xử lý concurrent requests. Hai transaction có thể nhận cùng giá trị. Có thể cấp số dưới khóa phù hợp ở database, dùng counter của aggregate được lock, hoặc thử INSERT và xử lý retry khi đụng PRIMARY KEY, tùy tải và yêu cầu nghiệp vụ. Cơ chế này tách biệt với chức năng của @EmbeddedId.
+and INSERT without handling concurrent requests. Two transactions can read the same value. Assign numbers under an appropriate database lock, use a locked aggregate counter, or attempt INSERT and retry on PRIMARY KEY conflicts, depending on load and business requirements. This mechanism is separate from what @EmbeddedId provides.
 
-## 18. Định danh API và DTO
+## 18. API Identifiers and DTOs
 
-Một entity có composite ID cần đầy đủ thành phần khi được tham chiếu ngoài JPA.
+An entity with a composite ID requires all components when referenced outside JPA.
 
-Ví dụ REST route:
+Example REST routes:
 
 ~~~text
 GET    /orders/101/lines/2
@@ -1199,13 +1199,13 @@ PATCH  /orders/101/lines/2
 DELETE /orders/101/lines/2
 ~~~
 
-Service tạo OrderLineId từ hai path variable:
+The service constructs OrderLineId from the two path variables:
 
 ~~~java
 public OrderLineDto getLine(long orderId, int lineNo) {
     OrderLineId key = new OrderLineId(orderId, lineNo);
     OrderLine line = repository.findById(key)
-        .orElseThrow(() -> new NotFoundException("Không có dòng hàng"));
+        .orElseThrow(() -> new NotFoundException("Order line not found"));
     return new OrderLineDto(
         line.getId().getOrderId(),
         line.getId().getLineNo(),
@@ -1214,9 +1214,9 @@ public OrderLineDto getLine(long orderId, int lineNo) {
 }
 ~~~
 
-Ví dụ giả định đã có class **OrderLineDto**, **NotFoundException** và repository; không phải một controller hoàn chỉnh. Việc dùng hai thành phần trong URL rõ ràng hơn việc ghép thành chuỗi tùy tiện như **"101-2"** rồi tự parse, nhất là khi một thành phần có thể chứa dấu phân cách.
+The example assumes **OrderLineDto**, **NotFoundException**, and the repository exist; it is not a complete controller. Keeping the two components explicit in the URL is clearer than arbitrarily concatenating them into a string like **"101-2"** and parsing it back, especially when a component might contain the delimiter.
 
-Nếu dùng **@EmbeddedId** trong JSON, serializer có thể hiển thị nested object:
+If **@EmbeddedId** is serialized directly to JSON, the serializer may output a nested object:
 
 ~~~json
 {
@@ -1229,15 +1229,15 @@ Nếu dùng **@EmbeddedId** trong JSON, serializer có thể hiển thị nested
 }
 ~~~
 
-DTO có thể flatten thành **orderId**, **lineNo** để dễ dùng ở client. Không nên expose entity JPA trực tiếp chỉ để tránh viết DTO, nhất là khi entity có lazy associations, dữ liệu nội bộ hoặc vòng tham chiếu hai chiều.
+A DTO can flatten this into **orderId** and **lineNo** for easier client consumption. Avoid exposing JPA entities directly just to skip writing DTOs, especially when entities have lazy associations, internal data, or bidirectional cycles.
 
-## 19. Migration và thay đổi mô hình khóa
+## 19. Migrations and Changing the Key Model
 
-Primary key là phần nền tảng của schema, nên thay đổi nó thường kéo theo foreign key, indexes, dữ liệu và contract của application.
+Because the primary key is foundational to the schema, changing it typically ripples through foreign keys, indexes, data, and application contracts.
 
-### 19.1. Chuyển từ ID đơn sang composite PK
+### 19.1. Migrating from a Single ID to a Composite PK
 
-Giả sử schema cũ:
+Suppose the legacy schema is:
 
 ~~~sql
 CREATE TABLE order_lines (
@@ -1248,15 +1248,15 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-Nếu muốn thay **id** bằng **PRIMARY KEY(order_id, line_no)**, cần xem:
+If you want to replace **id** with **PRIMARY KEY(order_id, line_no)**, check:
 
-- Dữ liệu cũ có cặp **(order_id, line_no)** trùng hoặc null không?
-- Bảng khác có foreign key tới **order_lines.id** không?
-- Code, API, cache và event có lưu/truyền **id** cũ không?
-- Có cần backfill lineNo, xử lý thứ tự/đánh số lại không?
-- Migration có thể làm khóa bảng và gây downtime không?
+- Does existing data contain duplicate or null **(order_id, line_no)** pairs?
+- Do other tables have foreign keys referencing **order_lines.id**?
+- Do code, APIs, caches, and events store or pass the old **id**?
+- Is there a need to backfill lineNo, resolve ordering, or renumber rows?
+- Could the migration lock the table and cause downtime?
 
-Một cách kiểm tra trùng trước migration:
+A pre-migration duplicate check:
 
 ~~~sql
 SELECT order_id, line_no, COUNT(*) AS rows_count
@@ -1265,20 +1265,20 @@ GROUP BY order_id, line_no
 HAVING COUNT(*) > 1;
 ~~~
 
-Không thay **@Id** bằng **@EmbeddedId** trong Java rồi kỳ vọng database tự điều chỉnh tất cả foreign key. Phải có kế hoạch migration từng bước và xác nhận dữ liệu tương thích.
+Do not replace **@Id** with **@EmbeddedId** in Java and expect the database to automatically adjust all foreign keys. Plan a phased migration and verify data compatibility.
 
-### 19.2. Thêm hoặc bỏ thành phần khóa
+### 19.2. Adding or Removing Key Components
 
-Nếu cần thêm **tenant_id** vào khóa, không chỉ thay:
+If **tenant_id** must be added to the key, you do not just change:
 
 ~~~java
 @EmbeddedId
 private OrderLineId id;
 ~~~
 
-mà còn cần đổi key class, bảng order_lines, foreign key của các bảng tham chiếu, indexes, query, repository/API và cách tạo key ở code.
+you also have to update the key class, the order_lines table, foreign keys in referencing tables, indexes, queries, repositories/APIs, and key construction in code.
 
-Nếu muốn thay đổi **lineNo** để người dùng kéo thả sắp xếp, không nên dùng lineNo làm PK nếu nó sẽ đổi thường xuyên. Một thiết kế khác là:
+If **lineNo** needs to change for drag-and-drop reordering, do not use lineNo as the PK when it will change frequently. An alternative design is:
 
 ~~~sql
 CREATE TABLE order_lines (
@@ -1289,47 +1289,47 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-Trong thiết kế này, **id** ổn định; thay đổi thứ tự là update display_position. Unique constraint vẫn cần xử lý phù hợp khi đổi nhiều vị trí trong một transaction.
+In this design, **id** stays stable; reordering updates display_position. The unique constraint still needs proper handling when swapping multiple positions in a single transaction.
 
-## 20. Những lỗi thường gặp khi dùng @EmbeddedId
+## 20. Common Mistakes When Using @EmbeddedId
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| JPA báo key class không phù hợp | Thiếu @Embeddable, constructor, Serializable hoặc equals/hashCode | Hoàn thiện lớp key theo yêu cầu JPA |
-| em.find(OrderLine.class, 101L) không dùng được | ID thật là OrderLineId gồm hai thành phần | Dùng new OrderLineId(101L, lineNo) |
-| Spring Data repository không nhận đúng ID | Khai báo JpaRepository<OrderLine, Long> | Dùng JpaRepository<OrderLine, OrderLineId> |
-| JPQL không thấy orderId | Dùng l.orderId trong khi trường nằm trong embedded key | Dùng l.id.orderId |
-| Hai key có cùng dữ liệu nhưng không bằng nhau | Thiếu hoặc sai equals/hashCode | So sánh theo đầy đủ thành phần khóa |
-| Entity dường như bị trùng/đọc nhầm | Chỉ ánh xạ một phần primary key hoặc schema không có PK đúng | Đồng bộ composite ID với database PRIMARY KEY |
-| INSERT trùng khóa | Hai hàng cùng cặp (order_id, line_no) | Thiết kế cấp lineNo và xử lý duplicate key/concurrency |
-| FK tới order không hợp lệ | orderId không tồn tại hoặc parent chưa được persisted | Persist parent đúng lifecycle, kiểm tra FK |
-| Hibernate báo repeated column | EmbeddedId và @ManyToOne cùng ghi order_id | Dùng @MapsId hoặc chọn association chỉ đọc có chủ đích |
-| @MapsId không tìm thấy attribute | Dùng sai tên trong @MapsId("orderId") | Tên phải khớp property của embedded ID |
-| Đọc ID sau persist thấy một phần null | Derived identity/parent ID chưa đồng bộ ở thời điểm đọc | Hiểu @MapsId và thời điểm sinh ID/flush |
-| Entity managed gặp lỗi sau sửa khóa | Thay đổi thành phần primary key | Giữ khóa ổn định; thực hiện thao tác chuyển identity rõ ràng |
-| Khi dùng String key xảy ra mâu thuẫn unique | Java equality khác collation/canonicalization của DB | Chuẩn hóa key và thống nhất schema |
-| N+1 khi đọc nhiều dòng hàng | Quan hệ @ManyToOne lazy truy cập trong vòng lặp | Query theo use case, projection/join fetch/batching |
-| API chỉ nhận một thành phần key | Contract không phản ánh identity đầy đủ | Dùng route/DTO chứa tất cả key parts |
-| Đổi schema nhưng mapping vẫn dùng tên cột cũ | Thiếu @AttributeOverride/migration tương ứng | Đồng bộ cột key, FK, query và migration |
+| JPA reports invalid key class | Missing @Embeddable, constructor, Serializable, or equals/hashCode | Complete the key class per JPA requirements |
+| em.find(OrderLine.class, 101L) does not work | True ID is OrderLineId with two components | Use new OrderLineId(101L, lineNo) |
+| Spring Data repository rejects ID type | Declared JpaRepository<OrderLine, Long> | Use JpaRepository<OrderLine, OrderLineId> |
+| JPQL cannot resolve orderId | Used l.orderId when field lives in embedded key | Use l.id.orderId |
+| Two keys with identical data are not equal | Missing or broken equals/hashCode | Compare all key components |
+| Entity appears duplicated or misread | Only part of primary key mapped, or schema lacks proper PK | Align composite ID with database PRIMARY KEY |
+| Duplicate key on INSERT | Two rows share the same (order_id, line_no) | Design lineNo allocation and handle duplicate key/concurrency |
+| Invalid FK to order | orderId does not exist or parent not yet persisted | Persist parent in proper lifecycle, verify FK |
+| Hibernate reports repeated column | EmbeddedId and @ManyToOne both write order_id | Use @MapsId or intentionally choose read-only association |
+| @MapsId cannot find attribute | Wrong name in @MapsId("orderId") | Name must match property in embedded ID |
+| Reading ID after persist shows a null part | Derived identity/parent ID not yet synced at read time | Understand @MapsId and ID generation/flush timing |
+| Managed entity errors after key edit | Mutated primary key component | Keep keys stable; perform explicit identity transition |
+| Unique mismatch with String keys | Java equality differs from DB collation/canonicalization | Normalize keys and align schema |
+| N+1 when reading many order lines | Lazy @ManyToOne accessed in a loop | Query per use case using projection/join fetch/batching |
+| API accepts only one key component | Contract does not reflect full identity | Use routes/DTOs carrying all key parts |
+| Schema changed but mapping uses old column names | Missing @AttributeOverride or migration alignment | Sync key columns, FKs, queries, and migrations |
 
-### 20.1. Lỗi thay khóa sau khi put vào HashMap
+### 20.1. Mistake: Mutating a Key After Putting It in a HashMap
 
-Giả sử một key mutable có setter:
+Suppose a mutable key has a setter:
 
 ~~~java
 OrderLineId key = new OrderLineId(101L, 2);
 Map<OrderLineId, String> cache = new HashMap<>();
 cache.put(key, "line-2");
 
-// key.setLineNo(3); // Nếu cho phép, hashCode có thể đổi.
-// cache.get(key) có thể không tìm thấy phần tử đúng như mong đợi.
+// key.setLineNo(3); // If allowed, hashCode may change.
+// cache.get(key) may fail to find the entry as expected.
 ~~~
 
-Đây là vấn đề nguyên tắc của hash-based collection trong Java, không chỉ JPA. Vì vậy thiết kế key như value object ổn định có lợi cho cả Java và ORM.
+This is a fundamental issue with hash-based collections in Java, not just JPA. Designing the key as a stable value object benefits both Java and the ORM.
 
-### 20.2. Không dùng entity association trực tiếp trong embedded key tùy tiện
+### 20.2. Avoid Putting Entity Associations Directly Inside an Embedded Key Arbitrarily
 
-Một số triển khai ORM có extension cho phép đặt association bên trong key class. Tuy nhiên với ứng dụng cần tuân thủ JPA portable, hãy ưu tiên **các giá trị khóa cơ bản trong @Embeddable**, rồi khai báo **@ManyToOne + @MapsId** ở entity chứa embedded key.
+Some ORM implementations have extensions allowing associations inside a key class. However, for portable JPA applications, prefer **basic key values inside @Embeddable**, and declare **@ManyToOne + @MapsId** on the entity holding the embedded key.
 
 ~~~text
 OrderLineId:
@@ -1341,15 +1341,15 @@ OrderLine:
     @MapsId("orderId") @ManyToOne PurchaseOrder order
 ~~~
 
-Với cách này, key không phụ thuộc trực tiếp object/proxy entity để so sánh equality, serialization hoặc hashCode. Không đưa toàn bộ PurchaseOrder vào equals/hashCode của OrderLineId.
+With this approach, the key does not depend directly on entity objects or proxies for equality, serialization, or hashCode. Do not put the entire PurchaseOrder into OrderLineId's equals/hashCode.
 
-## 21. Kiểm thử tích hợp ánh xạ @EmbeddedId
+## 21. Integration Testing @EmbeddedId Mappings
 
-Đối với khóa ghép, cần kiểm tra **round trip** qua database, không chỉ so sánh object mới tạo trong bộ nhớ.
+For composite keys, test the **round trip** through the database, not just newly constructed in-memory objects.
 
-### 21.1. Persist, flush, clear và find
+### 21.1. Persist, Flush, Clear, and Find
 
-Ví dụ JUnit trong transaction tích hợp có EntityManager:
+JUnit example inside an integration transaction with an EntityManager:
 
 ~~~java
 @Test
@@ -1371,9 +1371,9 @@ void shouldPersistAndFindByCompositeKey() {
 }
 ~~~
 
-Test giả định parent order **101** đã được chuẩn bị trong fixture, và transaction + schema đang hoạt động. **flush()** gửi SQL; **clear()** loại managed entities khỏi context, buộc **find()** sau đó đọc database thay vì chỉ trả cùng object đang managed.
+The test assumes parent order **101** has been prepared in the fixture, and the transaction and schema are active. **flush()** sends SQL; **clear()** detaches managed entities from the context, forcing the subsequent **find()** to read from the database rather than returning the same managed object.
 
-### 21.2. Hai hàng có một thành phần khóa giống nhau
+### 21.2. Two Rows Sharing One Key Component
 
 ~~~java
 OrderLine first = new OrderLine(
@@ -1390,26 +1390,26 @@ assertNotNull(em.find(OrderLine.class, new OrderLineId(101L, 1)));
 assertNotNull(em.find(OrderLine.class, new OrderLineId(101L, 2)));
 ~~~
 
-Kiểm thử này xác nhận entity identity dựa trên **cả hai thành phần**, không chỉ orderId. Đối với cùng **lineNo** ở hai order khác nhau, nên có ca tương tự.
+This test verifies that entity identity depends on **both components**, not just orderId. You should write a similar case for the same **lineNo** across two different orders.
 
-### 21.3. Kiểm thử duplicate key và @MapsId
+### 21.3. Testing Duplicate Keys and @MapsId
 
-Các ca cần cân nhắc:
+Cases to consider:
 
-- Cố INSERT hai OrderLine có cùng **(order_id, line_no)** trong hai transaction khác nhau; database phải chặn một bên.
-- Lưu OrderLine tham chiếu order không tồn tại; foreign key phải chặn.
-- Khi dùng **@MapsId**, tạo line với PurchaseOrder đã có ID; xác nhận **id.orderId** và **order_id** trong DB bằng nhau.
-- Query bằng **l.id.orderId**; đảm bảo trả đúng các line của đơn.
-- Kiểm thử insert parent mới và line con trong cùng transaction theo cascade/ID strategy của ứng dụng nếu use case yêu cầu.
-- Kiểm thử optimistic locking với **@Version** nếu cùng dòng bị cập nhật cạnh tranh.
+- Attempt to INSERT two OrderLines with the same **(order_id, line_no)** in two separate transactions; the database must reject one.
+- Save an OrderLine referencing a non-existent order; the foreign key must reject it.
+- When using **@MapsId**, create a line with a PurchaseOrder that already has an ID; verify **id.orderId** matches **order_id** in the DB.
+- Query by **l.id.orderId**; verify all lines of the order are returned accurately.
+- Test inserting a new parent and child line in the same transaction according to the app's cascade/ID strategy if required by the use case.
+- Test optimistic locking with **@Version** if the same line is updated concurrently.
 
-Không nhất thiết viết unit test giả lập EntityManager cho từng getter. Integration test với database được cấu hình gần môi trường thật có giá trị hơn khi cần xác nhận primary key, foreign key, timestamp, dirty checking và hành vi flush.
+You do not need unit tests mocking EntityManager for every getter. Integration tests against a database configured closely to production are far more valuable for verifying primary keys, foreign keys, timestamps, dirty checking, and flush behavior.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài 1: Thiết kế EmbeddedId cho ProductPrice
+### Exercise 1: Designing EmbeddedId for ProductPrice
 
-Yêu cầu: bảng **product_prices** chứa một giá cho từng cặp **(product_id, currency_code)**.
+Requirement: the **product_prices** table holds one price per **(product_id, currency_code)** pair.
 
 ~~~sql
 CREATE TABLE product_prices (
@@ -1420,37 +1420,37 @@ CREATE TABLE product_prices (
 );
 ~~~
 
-Hãy tạo:
+Create:
 
-1. **ProductPriceId** đánh dấu **@Embeddable**, chứa **Long productId** và **String currencyCode**, triển khai Serializable, constructor, equals/hashCode.
-2. **ProductPrice** đánh dấu **@Entity**, có **@EmbeddedId ProductPriceId id**, và **BigDecimal amount**.
-3. JPQL lấy tất cả giá của một product theo **p.id.productId**.
+1. **ProductPriceId** annotated with **@Embeddable**, containing **Long productId** and **String currencyCode**, implementing Serializable, constructors, and equals/hashCode.
+2. **ProductPrice** annotated with **@Entity**, containing **@EmbeddedId ProductPriceId id** and **BigDecimal amount**.
+3. JPQL retrieving all prices for a product via **p.id.productId**.
 
-**Gợi ý:** DB columns có tên snake_case, property Java có tên camelCase; dùng **@Column(name=...)** trong ID class. Constructor key có thể chuẩn hóa mã tiền tệ thành uppercase và kiểm tra độ dài 3 trước khi lưu.
+**Hint:** DB columns use snake_case while Java properties use camelCase; use **@Column(name=...)** in the ID class. The key constructor can normalize currency codes to uppercase and validate length 3 before storing.
 
-### Bài 2: Lựa chọn @EmbeddedId hay surrogate key
+### Exercise 2: Choosing Between @EmbeddedId and a Surrogate Key
 
-Một hệ thống quản lý vị trí dòng hàng theo thao tác kéo thả. **lineNo** có thể thay đổi nhiều lần mỗi ngày. Có nên đặt **(order_id, line_no)** làm primary key?
+A system manages line positions via drag-and-drop. **lineNo** can change multiple times a day. Should **(order_id, line_no)** be the primary key?
 
-Hãy so sánh hai phương án:
+Compare the two options:
 
 ~~~text
 A. PRIMARY KEY (order_id, line_no)
 B. PRIMARY KEY (id), UNIQUE (order_id, line_no)
 ~~~
 
-**Đáp án định hướng:** Nếu lineNo là identity ổn định của dòng hàng, A có thể phù hợp. Nếu lineNo chỉ là vị trí hiển thị và thay đổi thường xuyên, B thường dễ giữ identity và FK ổn định hơn. Unique của B vẫn cần thiết nếu không cho hai dòng có cùng vị trí trong một đơn.
+**Guided answer:** If lineNo is the stable identity of the line item, A can fit. If lineNo is merely a display position that changes frequently, B makes keeping identity and FKs stable much easier. The UNIQUE constraint in B is still necessary if two lines cannot share the same position in one order.
 
-### Bài 3: Viết JPQL và repository
+### Exercise 3: Writing JPQL and a Repository
 
-Cho:
+Given:
 
 ~~~java
 @Embeddable
 class StockKey implements Serializable {
     Long warehouseId;
     String sku;
-    // Constructor, equals, hashCode...
+    // Constructors, equals, hashCode...
 }
 
 @Entity
@@ -1460,19 +1460,19 @@ class StockBalance {
 }
 ~~~
 
-Hãy viết:
+Write:
 
 - **JpaRepository<StockBalance, StockKey>**.
-- JPQL lấy các balance theo warehouseId.
-- Truy vấn tìm một balance bằng **em.find(StockBalance.class, new StockKey(10L, "BOOK-42"))**.
+- JPQL fetching balances by warehouseId.
+- A lookup finding one balance via **em.find(StockBalance.class, new StockKey(10L, "BOOK-42"))**.
 
-**Gợi ý JPQL:**
+**JPQL hint:**
 
 ~~~java
 select s from StockBalance s where s.id.warehouseId = :warehouseId
 ~~~
 
-### Bài 4: Tìm lỗi trong class khóa
+### Exercise 4: Spotting Bugs in a Key Class
 
 ~~~java
 @Embeddable
@@ -1482,12 +1482,12 @@ class IncorrectKey {
 }
 ~~~
 
-Hãy liệt kê những điều cần bổ sung để dùng làm composite primary key JPA bền vững.  
-**Đáp án:** public class hoặc class phù hợp visibility, Serializable, constructor không tham số, equals/hashCode theo cả tenantId và documentNo, các kiểu/column mapping đúng và chiến lược không sửa key khi entity persistent.
+List everything needed to turn this into a robust JPA composite primary key.  
+**Answer:** `public` class or appropriate visibility, Serializable, no-arg constructor, equals/hashCode using both tenantId and documentNo, proper types/column mappings, and a policy not to mutate the key while the entity is persistent.
 
-### Bài 5: @MapsId với khóa gồm hai foreign key
+### Exercise 5: @MapsId with a Key Containing Two Foreign Keys
 
-Một entity **Membership** nối **Member** với **Group** và chứa **joinedAt**. Schema có PRIMARY KEY(member_id, group_id). Hãy thiết kế:
+A **Membership** entity joins **Member** with **Group** and holds **joinedAt**. The schema has PRIMARY KEY(member_id, group_id). Design:
 
 ~~~text
 MembershipId(memberId, groupId)
@@ -1498,12 +1498,12 @@ Membership
   joinedAt
 ~~~
 
-Giải thích vì sao associations nên được khai báo trên Membership thay vì nhét trực tiếp Member/Group entities vào equals/hashCode của MembershipId.  
-**Đáp án định hướng:** PK object nên chứa các giá trị identity ổn định, dễ so sánh và serialization; @MapsId liên hệ các ID đó với entity references.
+Explain why associations should be declared on Membership rather than putting Member/Group entities directly into MembershipId's equals/hashCode.  
+**Guided answer:** The PK object should contain stable, easily comparable and serializable identity values; @MapsId links those IDs to the entity references.
 
-### Bài 6: Composite foreign key theo tenant
+### Exercise 6: Tenant-Scoped Composite Foreign Key
 
-Cho **departments(tenant_id, department_no)** có primary key hai cột. Một bảng **employees** phải lưu department thuộc cùng tenant. Hãy viết DDL với composite FK:
+Given **departments(tenant_id, department_no)** with a two-column primary key. An **employees** table must store a department belonging to the same tenant. Write the DDL with a composite FK:
 
 ~~~sql
 CREATE TABLE departments (
@@ -1521,11 +1521,11 @@ CREATE TABLE employees (
 );
 ~~~
 
-Hãy giải thích vì sao chỉ foreign key theo **department_no** có thể không đủ khi department_no chỉ duy nhất trong từng tenant.
+Explain why a foreign key on **department_no** alone is insufficient when department_no is only unique per tenant.
 
-### Bài 7: Dự đoán kết quả hai transaction
+### Exercise 7: Predicting the Outcome of Two Transactions
 
-Hai request cùng muốn thêm **OrderLineId(101, 3)**:
+Two requests simultaneously try to insert **OrderLineId(101, 3)**:
 
 ~~~text
 T1: existsById((101,3)) -> false
@@ -1534,44 +1534,44 @@ T1: INSERT
 T2: INSERT
 ~~~
 
-Giả sử database có **PRIMARY KEY(order_id, line_no)**, có thể có bao nhiêu dòng cuối cùng mang khóa này? Cần xử lý lỗi nào?
+Assuming the database has **PRIMARY KEY(order_id, line_no)**, how many rows can end up with this key? Which error must be handled?
 
-**Đáp án:** tối đa một dòng mang cặp khóa đó. Ít nhất một INSERT phải bị từ chối hoặc transaction bị abort theo cơ chế constraint/locking; ứng dụng cần xử lý unique/primary key violation phù hợp. Kiểm tra exists trong Java không tự ngăn race condition.
+**Answer:** at most one row with that key pair. At least one INSERT must be rejected or one transaction aborted by constraint/locking mechanisms; the application must handle unique/primary key violations appropriately. Checking exists in Java does not prevent race conditions.
 
-### Bài 8: Refactor sai đường dẫn JPQL
+### Exercise 8: Refactoring a Broken JPQL Path
 
-Trước đây entity dùng:
+Previously the entity used:
 
 ~~~java
 @Id
 private Long orderId;
 ~~~
 
-Sau refactor thành:
+After refactoring to:
 
 ~~~java
 @EmbeddedId
 private OrderLineId id;
 ~~~
 
-Một query cũ vẫn viết **l.orderId = :id**. Hãy sửa thành **l.id.orderId = :id** và liệt kê những nơi khác có thể cần đổi: repository ID generic, service lookup, JSON/DTO, route, cache keys và integration test.
+An old query still writes **l.orderId = :id**. Fix it to **l.id.orderId = :id** and list other places that may need updating: repository generic ID type, service lookups, JSON/DTOs, routes, cache keys, and integration tests.
 
-## 23. Quy trình thiết kế một composite key bằng @EmbeddedId
+## 23. Workflow for Designing a Composite Key with @EmbeddedId
 
-Khi gặp yêu cầu một hàng được định danh bởi nhiều cột, hãy thực hiện theo thứ tự:
+When facing a requirement where a row is identified by multiple columns, follow this sequence:
 
-1. **Xác định identity nghiệp vụ.** Các thành phần khóa có cùng nhau duy nhất và ổn định suốt vòng đời entity không?
-2. **Chọn composite PK hay surrogate ID.** Nếu key thay đổi thường xuyên hoặc được tham chiếu quá rộng, cân nhắc ID riêng và unique constraint.
-3. **Thiết kế schema trước.** Tạo PRIMARY KEY đúng tổ hợp cột, NOT NULL, FOREIGN KEY, CHECK và index dựa trên truy vấn.
-4. **Tạo @Embeddable key class.** Dùng kiểu được hỗ trợ, constructor không tham số, Serializable, equals/hashCode theo đầy đủ thành phần.
-5. **Đặt @EmbeddedId trên entity.** Đảm bảo property paths và tên cột trùng schema; không gắn thêm @Id không phù hợp.
-6. **Nếu key chứa FK, quyết định quan hệ.** Giữ ID scalar đơn thuần, association read-only, hoặc derived identity với **@MapsId** khi đó thật sự là phần khóa từ parent.
-7. **Không cho thay primary key tùy tiện.** Chỉ sửa state nghiệp vụ bình thường; nếu identity đổi, xử lý như chuyển bản ghi theo quy tắc dữ liệu.
-8. **Dùng ID object ở repository và EntityManager.** JPQL/Criteria truy cập qua **id.field**, API/DTO chứa các thành phần cần thiết.
-9. **Kiểm tra concurrency.** PRIMARY KEY chặn trùng; **@Version** hoặc transaction/locking giải quyết cập nhật cạnh tranh.
-10. **Kiểm thử round trip và migration.** Flush, clear, load, duplicate key, foreign key, association @MapsId và truy vấn trên đúng database/provider.
+1. **Determine the business identity.** Are the key components together unique and stable throughout the entity's lifecycle?
+2. **Choose between composite PK and surrogate ID.** If the key changes frequently or is referenced too widely, consider a dedicated ID plus a unique constraint.
+3. **Design the schema first.** Create the PRIMARY KEY over the exact column combination, plus NOT NULL, FOREIGN KEY, CHECK, and query-driven indexes.
+4. **Create the @Embeddable key class.** Use supported types, a no-arg constructor, Serializable, and equals/hashCode over all components.
+5. **Place @EmbeddedId on the entity.** Ensure property paths and column names match the schema; do not attach extraneous @Id fields.
+6. **If the key contains FKs, decide the association style.** Keep simple scalar IDs, a read-only association, or derived identity with **@MapsId** when it truly comes from the parent's key.
+7. **Disallow arbitrary primary key mutation.** Only mutate normal business state; if identity changes, treat it as a record transition according to data rules.
+8. **Use the ID object in repositories and EntityManager.** JPQL/Criteria access fields via **id.field**, and APIs/DTOs carry all necessary components.
+9. **Verify concurrency.** PRIMARY KEY blocks duplicates; **@Version** or transactions/locking resolve concurrent updates.
+10. **Test round trips and migrations.** Verify flush, clear, load, duplicate keys, foreign keys, @MapsId associations, and queries against the real database/provider.
 
-Ghi nhớ bằng mô hình:
+Mental model to remember:
 
 ~~~text
 @Embeddable OrderLineId
@@ -1583,7 +1583,7 @@ Ghi nhớ bằng mô hình:
           ▼
 PRIMARY KEY (order_id, line_no)
 
-Nếu orderId lấy từ PurchaseOrder:
+If orderId comes from PurchaseOrder:
     @ManyToOne PurchaseOrder order
     @MapsId("orderId")
           │
@@ -1591,4 +1591,4 @@ Nếu orderId lấy từ PurchaseOrder:
     order.id ↔ OrderLine.id.orderId ↔ order_lines.order_id
 ~~~
 
-**Kết luận:** **@EmbeddedId** giúp biểu diễn khóa chính ghép thành một value object rõ nghĩa trong Java. Việc dùng đúng đòi hỏi **lớp khóa có equality ổn định**, **mapping khớp toàn bộ cột primary key thực tế**, **ID không bị thay đổi tùy tiện**, và **quan hệ phụ thuộc được mô hình hóa đúng bằng @MapsId khi cần**. Khi kết hợp với constraint database, transaction và API dùng đầy đủ các thành phần định danh, khóa ghép trở thành một phần có thể kiểm soát của mô hình domain và persistence thay vì nguồn gây lỗi ngầm.
+**Conclusion:** **@EmbeddedId** lets you represent a composite primary key as a meaningful value object in Java. Using it correctly requires **a key class with stable equality**, **mappings matching all actual primary key columns**, **immutable IDs**, and **dependent associations modeled cleanly with @MapsId when needed**. Combined with database constraints, transactions, and APIs carrying full identifiers, composite keys become a controllable part of the domain and persistence model rather than a source of subtle bugs.

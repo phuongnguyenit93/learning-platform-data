@@ -1,142 +1,142 @@
-# Kiểm tra giới hạn sử dụng và điều kiện giấy phép của edition
+# Checking Edition Usage Limits and License Terms
 
-> **Chương:** Sản phẩm và phiên bản  
-> **Phạm vi:** Sonatype Nexus Repository 3, các edition Community (CE), Pro, Pro+ và Enterprise; triển khai self-hosted và những khác biệt thiết yếu của Cloud.  
-> **Mốc đối chiếu:** 30/11/2026. Sonatype có thể cập nhật tính năng, giá và điều khoản theo phiên bản/hợp đồng; khi quyết định mua hoặc thay đổi kiến trúc, phải kiểm tra lại tài liệu chính thức và entitlement trên hệ thống thực tế.
+> **Chapter:** Products and Versions  
+> **Scope:** Sonatype Nexus Repository 3 across Community (CE), Pro, Pro+, and Enterprise editions; self-hosted deployments and essential Cloud differences.  
+> **Reference date:** November 30, 2026. Sonatype may update features, pricing, and terms by version or contract; when making purchasing or architectural decisions, re-verify official documentation and entitlements on the actual system.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong chuỗi **DevOps delivery automation**, Sonatype Nexus Repository lưu trữ và phân phối artifact cho Maven, npm, Docker/OCI và nhiều định dạng khác. Hệ thống CI/CD có thể cần Nexus để tải dependency từ **proxy**, xuất bản bản build vào **hosted**, và tiêu thụ qua **group repository**. Khi số lượng artifact và lượt truy cập tăng, lựa chọn edition ảnh hưởng trực tiếp đến khả năng publish, khôi phục dịch vụ, mở rộng và bảo vệ nguồn cung phần mềm.
+In **DevOps delivery automation**, Sonatype Nexus Repository stores and distributes artifacts for Maven, npm, Docker/OCI, and many other formats. CI/CD systems may rely on Nexus to pull dependencies through a **proxy**, publish build outputs to a **hosted** repository, and consume packages through a **group repository**. As artifact counts and request volume grow, edition selection directly impacts publishing reliability, service recovery, scaling, and software supply chain protection.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **hạn mức kỹ thuật của Community Edition**, **quyền tính năng theo edition** và **điều khoản của giấy phép thương mại**.
-2. Đọc đúng số liệu `components`, `requests per day`, `peak components` và `monthly requests`, tránh suy đoán từ dung lượng ổ đĩa hoặc số job CI.
-3. Kiểm tra edition, trạng thái license, ngày hết hạn và quyền sử dụng bằng giao diện hoặc API.
-4. Nhận diện rủi ro vượt giới hạn, lập kế hoạch tăng trưởng và chọn biện pháp phù hợp mà không làm mất các artifact cần bảo toàn.
+1. Distinguish **Community Edition technical limits**, **edition feature entitlements**, and **commercial license terms**.
+2. Read `components`, `requests per day`, `peak components`, and `monthly requests` accurately without guessing from disk usage or CI job counts.
+3. Inspect edition, license status, expiration date, and entitlements via the UI or API.
+4. Identify limit-overrun risks, plan for growth, and select appropriate mitigations without losing artifacts that must be preserved.
 
-**Nguyên tắc vận hành:** câu hỏi “Nexus đang chạy được tính năng này không?” khác câu hỏi “tổ chức đã được cấp quyền dùng tính năng này trong phạm vi hợp đồng chưa?”. Phải trả lời cả hai.
+**Operational principle:** The question "does running Nexus support this feature?" differs from "is our organization entitled to use this feature under our contract?". Both must be answered.
 
-## 2. Phân biệt edition, license và entitlement
+## 2. Distinguishing Edition, License, and Entitlement
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts that are often conflated:
 
-| Khái niệm | Cần kiểm tra | Ví dụ |
+| Concept | What to Check | Examples |
 |---|---|---|
-| **Edition** | Gói khả năng sản phẩm ở phiên bản đang chạy | CE, Pro, Pro+, Enterprise |
-| **Usage limit / meter** | Các chỉ số đo mức sử dụng và ngưỡng áp dụng | Tổng component, HTTP request 24 giờ, request/tháng, peak component/tháng |
-| **License / entitlement** | Quyền sử dụng, tính năng, hiệu lực và quy mô được cấp | File `.lic` còn hạn; Pro+ có quyền Repository Firewall; giới hạn usage trong hợp đồng |
+| **Edition** | Product capability tier in the running version | CE, Pro, Pro+, Enterprise |
+| **Usage limit / meter** | Usage metrics and enforced thresholds | Total components, 24-hour HTTP requests, monthly requests, monthly peak components |
+| **License / entitlement** | Granted usage rights, features, validity, and capacity scope | Valid `.lic` file; Pro+ includes Repository Firewall; contracted usage limits |
 
-### 2.1. So sánh theo nhu cầu thực tế
+### 2.1. Practical Comparison by Need
 
-| Khía cạnh | Community Edition | Pro | Pro+ | Enterprise |
+| Aspect | Community Edition | Pro | Pro+ | Enterprise |
 |---|---|---|---|---|
-| Phù hợp với | Cá nhân, nhóm nhỏ | CI/CD sản xuất cần độ sẵn sàng và quản trị cao | Cần kiểm soát rủi ro dependency ngay khi đi vào repository | Phân phối artifact trên quy mô nhiều khu vực/toàn doanh nghiệp |
-| Mô hình | Self-hosted miễn phí | Self-hosted hoặc các mô hình dịch vụ được Sonatype hỗ trợ | Như Pro | Theo gói Enterprise |
-| Ngưỡng vận hành CE | **40.000 components** và **100.000 requests/ngày** | Không áp ngưỡng chặn thêm component kiểu CE; kiểm tra định mức usage trong gói thương mại | Tương tự Pro và quyền bổ sung | Theo hợp đồng/entitlement |
-| HA, clustering, SSO/SAML/OIDC, cloud blob storage | Không thuộc CE | Có | Có | Có |
-| Quarantine mã độc / policy gates qua Repository Firewall | Không thuộc CE | Cần entitlement Firewall riêng nếu muốn sử dụng | Được bao gồm theo điều kiện phiên bản và cấu hình | Được bao gồm theo điều kiện gói |
-| CDN phân phối artifact | Không | Không | Không | Có |
-| Hỗ trợ thương mại | Kênh cộng đồng | Theo gói | Theo gói | Theo gói |
+| Best suited for | Individuals, small teams | Production CI/CD needing high availability and governance | Organizations needing dependency risk control upon repository intake | Multi-region/enterprise-wide artifact distribution |
+| Model | Free self-hosted | Self-hosted or Sonatype-supported service models | Same as Pro | Per Enterprise agreement |
+| CE operational thresholds | **40,000 components** and **100,000 requests/day** | No CE-style block on adding components; check commercial usage quotas | Same as Pro plus added entitlement | Per contract/entitlement |
+| HA, clustering, SSO/SAML/OIDC, cloud blob storage | Not in CE | Yes | Yes | Yes |
+| Malware quarantine / policy gates via Repository Firewall | Not in CE | Requires separate Firewall entitlement if used | Included per version and configuration requirements | Included per tier terms |
+| Artifact distribution CDN | No | No | No | Yes |
+| Commercial support | Community channels | Per tier | Per tier | Per tier |
 
-Sonatype giới thiệu **Pro+ từ Nexus Repository 3.97.0** và **Enterprise từ 3.98.0**. Một số tính năng Enterprise vẫn được ghi là *coming soon*; không được suy diễn rằng chỉ cần có edition Enterprise là mọi chức năng trên roadmap đã triển khai. Xác thực khả năng cụ thể bằng [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html) và [Feature Matrix](https://help.sonatype.com/en/nexus-repository-feature-matrix.html).
+Sonatype introduced **Pro+ starting in Nexus Repository 3.97.0** and **Enterprise starting in 3.98.0**. Some Enterprise features remain marked *coming soon*; do not assume that merely having the Enterprise edition means every roadmap capability is implemented. Verify specific capabilities via [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html) and [Feature Matrix](https://help.sonatype.com/en/nexus-repository-feature-matrix.html).
 
-**Lưu ý về Pro:** “không có hard limit 40k/100k của CE” **không đồng nghĩa** “được sử dụng vô hạn theo hợp đồng”. Gói Pro định giá theo usage có thể quy định **requests/tháng** và **total/peak components** được cấp; xem trang Licensing và hợp đồng để biết số của chính tổ chức mình. Không thay một hạn mức CE bằng con số mẫu trên trang giá.
+**Note on Pro:** "Lacks CE's 40k/100k hard limits" **does not mean** "unlimited usage under contract." Usage-based Pro tiers can define allotted **requests/month** and **total/peak components**; inspect the Licensing page and your contract for your organization's exact allowances. Do not substitute sample numbers from a pricing page for a contract limit.
 
-### 2.2. Edition khác với phiên bản phần mềm
+### 2.2. Edition vs. Software Version
 
-- **Version** (ví dụ `3.96.x`, `3.97.x`, `3.98.x`) quyết định một chức năng đã xuất hiện và được hỗ trợ trong binary hay chưa.
-- **Edition** quyết định tính năng nào được phép sử dụng trong phiên bản đó.
-- **License** kích hoạt entitlement thương mại trên self-hosted. Cài binary mới hơn không tự cấp Pro/Pro+.
-- Trên bản self-hosted không có license hợp lệ để kích hoạt quyền thương mại, hệ thống vận hành theo CE; tuy nhiên **license thương mại đã cài nhưng hết hạn** là tình huống khác, có rủi ro ngừng hoạt động (xem mục 6).
+- **Version** (e.g., `3.96.x`, `3.97.x`, `3.98.x`) determines whether a feature exists and is supported in the binary.
+- **Edition** determines which features are permitted within that version.
+- **License** activates commercial entitlements on self-hosted deployments. Installing a newer binary does not grant Pro/Pro+.
+- On a self-hosted instance with no valid commercial license activating paid rights, the system runs as CE; however, an **installed commercial license that has expired** is a different scenario carrying service-interruption risk (see Section 6).
 
-Trong môi trường self-hosted, Sonatype dùng file `.lic` cho Pro/Pro+/Enterprise. Trên Nexus Repository Cloud, Sonatype cấp quyền theo subscription và không yêu cầu quản trị viên upload `.lic` qua giao diện như self-hosted. Không áp cơ học cách tính dung lượng/egress của Cloud sang CE tự triển khai.
+In self-hosted environments, Sonatype uses a `.lic` file for Pro/Pro+/Enterprise. On Nexus Repository Cloud, Sonatype provisions entitlements by subscription and does not require admins to upload a `.lic` file via the UI as in self-hosted. Do not mechanically apply Cloud storage/egress billing models to self-operated CE.
 
-## 3. Giới hạn sử dụng của Community Edition
+## 3. Community Edition Usage Limits
 
-Theo tài liệu Sonatype hiện hành, CE dành cho đội nhỏ có hai ngưỡng:
+Per current Sonatype documentation, CE for small teams has two thresholds:
 
-- **Tối đa 40.000 components** trên instance.
-- **Tối đa 100.000 HTTP requests/ngày** tới các endpoint repository. Chỉ số *Requests Per Day* của CE biểu diễn các yêu cầu trong **24 giờ gần nhất**, tính lại theo giờ.
+- **Maximum 40,000 components** on the instance.
+- **Maximum 100,000 HTTP requests/day** to repository endpoints. CE's *Requests Per Day* metric represents requests over the **trailing 24 hours**, recalculated hourly.
 
-Khi instance **vượt một trong hai ngưỡng**, Nexus Repository CE **ngăn thêm component mới** cho đến khi mức sử dụng **xuống dưới cả hai ngưỡng**. Không được mô tả sai thành “Nexus xóa artifact” hay “mọi request đều bị chặn”: tài liệu chỉ xác nhận hành vi chặn việc thêm component mới. Điều này có thể khiến pipeline **publish** không hoàn tất và việc nạp component mới từ proxy bị ảnh hưởng. Cần xác minh hành vi thực tế trên môi trường đang chạy.
+When an instance **exceeds either threshold**, Nexus Repository CE **prevents adding new components** until usage **drops below both thresholds**. Never misdescribe this as "Nexus deletes artifacts" or "all requests are blocked": documentation specifically confirms blocking the addition of new components. This can prevent **publish** pipelines from completing and disrupt fetching new uncached components through proxies. Verify actual behavior in your running environment.
 
-Số liệu có độ trễ: các metric thông thường có thể mất **tới khoảng một giờ** để cập nhật; chỉ số requests/tháng cập nhật **một lần/ngày**. Sau cleanup, không nên thử publish liên tục trong khi metric chưa cập nhật.
+Metrics carry latency: typical metrics can take **up to roughly an hour** to refresh; monthly request totals refresh **once per day**. After cleanup, avoid repeatedly retrying publishes before metrics update.
 
-### 3.1. “Component” không phải “file” hay “GB”
+### 3.1. A "Component" Is Not a "File" or "GB"
 
-Nexus đếm **bản ghi component trong repository**, có quan hệ với *asset* (file) theo từng định dạng:
+Nexus counts **component records in repositories**, which map to *assets* (files) per format:
 
-| Định dạng | Cách hiểu component | Lỗi đếm phổ biến |
+| Format | How Components Are Counted | Common Counting Mistakes |
 |---|---|---|
-| **Maven** | Một tọa độ `groupId:artifactId:version` | Một version chứa `.pom`, `.jar`, sources và checksum, không mặc nhiên là từng file một component |
-| **npm** | Một package + version, thường là một gói `.tgz` | Nhiều lần tải cùng version không tự tạo thêm version mới trong cùng nơi lưu |
-| **Docker/OCI** | Một manifest được lưu thành component; tag tham chiếu manifest, layer là asset | Đếm mọi tag hoặc layer thành một component sẽ sai; hai tag trỏ chung một manifest có thể chỉ là một component |
-| **Raw** | Mỗi file là một component | Khác Maven vì không nhóm nhiều asset theo GAV |
-| **PyPI** | Phụ thuộc tên, version, qualifier/extension | Cùng tên và version nhưng bản phân phối/extension khác có thể cần xét riêng |
+| **Maven** | One `groupId:artifactId:version` coordinate | One version holds `.pom`, `.jar`, sources, and checksums; each file is not automatically a separate component |
+| **npm** | One package + version, typically one `.tgz` archive | Multiple downloads of the same version do not create new components in the same repository |
+| **Docker/OCI** | One stored manifest counts as a component; tags reference manifests, layers are assets | Counting every tag or layer as a component is wrong; two tags pointing to the same manifest may be one component |
+| **Raw** | Each file is one component | Unlike Maven, multiple assets are not grouped by GAV |
+| **PyPI** | Depends on name, version, and qualifier/extension | Same name and version with different distribution/extension files may require separate consideration |
 
-Ví dụ: ứng dụng Java xuất bản `com.acme:billing-api:1.4.0` cùng JAR, POM và sources; đó là **một Maven component** theo tọa độ GAV. Nếu Docker image có ba tag trỏ đến ba manifest khác nhau, Nexus tính **ba components**, dù các image chia sẻ nhiều layer. Không lấy `du -sh` blob store để suy ra số component.
+Example: a Java application publishes `com.acme:billing-api:1.4.0` with a JAR, POM, and sources; that is **one Maven component** by GAV coordinates. If a Docker image has three tags pointing to three distinct manifests, Nexus counts **three components**, even if those images share many layers. Never run `du -sh` on a blob store to infer component count.
 
-Phải tính lượng component **thực sự hiện diện** trong các repository của instance, bao gồm nội dung proxy được cache. Group repository là lớp tập hợp các repository thành viên; tránh cộng trùng số bản ghi chỉ vì artifact được truy cập qua nhiều URL nhóm.
+Count components **actually stored** across the instance's repositories, including cached proxy contents. Group repositories aggregate member repositories; avoid double-counting records simply because artifacts are accessed via multiple group URLs.
 
-### 3.2. “Request” không phải “một lần build”
+### 3.2. A "Request" Is Not "One Build"
 
-Nexus đo các HTTP request tới đường dẫn dạng `/repository/*`. Các thao tác có thể làm tăng số request:
+Nexus counts HTTP requests to `/repository/*` paths. Operations that increase request count include:
 
-- Maven resolve metadata, POM, JAR, checksum, SNAPSHOT.
-- npm tải metadata, tarball, kiểm tra version, cài dependency qua proxy.
-- Docker pull truy vấn manifest và nhiều layer với `GET`/`HEAD`; một lệnh `docker pull` có thể tạo hàng chục HTTP request.
-- CI/CD publish package, đồng bộ metadata hoặc truy xuất từ các repository endpoint.
+- Maven resolving metadata, POMs, JARs, checksums, and SNAPSHOTs.
+- npm fetching metadata, tarballs, version checks, and installing dependencies through proxy.
+- Docker pulls querying manifests and multiple layers with `GET`/`HEAD`; a single `docker pull` can generate dozens of HTTP requests.
+- CI/CD publishing packages, syncing metadata, or accessing repository endpoints.
 
-Không lấy “150 pipeline chạy mỗi ngày” nhân với một request rồi kết luận còn nhiều quota. Đo **số request thực tế** của Nexus bằng Usage Center hoặc metrics. Phân biệt số request 24 giờ của CE và tổng request **theo tháng UTC** dùng khi tính hợp đồng usage-based.
+Do not multiply "150 daily pipelines" by one request and assume ample headroom remains. Measure **actual Nexus request counts** via Usage Center or metrics. Distinguish CE's rolling 24-hour count from **UTC monthly** totals used in usage-based contracts.
 
-### 3.3. Ví dụ phân loại trạng thái
+### 3.3. Status Classification Examples
 
-| Tình huống giả định | Total components | Requests/24 giờ | Kết luận |
+| Hypothetical Scenario | Total Components | Requests / 24h | Conclusion |
 |---|---:|---:|---|
-| A: nhóm nhỏ | 24.000 | 45.000 | Còn dư địa so với hai ngưỡng CE |
-| B: nhiều phiên bản build cũ | 42.000 | 70.000 | Vượt ngưỡng components → không thêm component mới khi chưa trở lại dưới ngưỡng |
-| C: đợt build Docker dồn dập | 29.000 | 112.000 | Vượt ngưỡng request → không thêm component mới khi chưa trở lại dưới ngưỡng |
-| D: gần giới hạn | 38.000 | 94.000 | Chưa vượt, nhưng rủi ro khi release nhiều pipeline cùng lúc |
+| A: Small team | 24,000 | 45,000 | Headroom remains under both CE caps |
+| B: Many old build versions | 42,000 | 70,000 | Exceeds component cap → cannot add new components until back below limits |
+| C: Burst of Docker builds | 29,000 | 112,000 | Exceeds request cap → cannot add new components until back below limits |
+| D: Near limits | 38,000 | 94,000 | Under caps, but high risk when multiple pipelines release concurrently |
 
-Các con số trên chỉ để luyện đọc metric, không phải ảnh chụp một instance có thật.
+These numbers are for practicing metric interpretation only, not a snapshot of an actual instance.
 
-## 4. Kiểm tra trực tiếp trong giao diện quản trị
+## 4. Inspecting Directly in the Admin UI
 
-Áp dụng cho người có quyền quản trị/quan sát tương ứng. Tên mục có thể khác giữa giao diện cổ điển và **Nexus One UI**.
+Applies to users with appropriate admin/monitoring permissions. Menu names may vary between the classic UI and **Nexus One UI**.
 
-**Bước 1 — Xác nhận phiên bản và mô hình triển khai.** Ghi lại phiên bản Nexus Repository, self-hosted hay Cloud, topology một node/HA, database và yêu cầu về HA, SSO, blob storage, replication, Firewall. Đối chiếu Feature Matrix theo phiên bản.
+**Step 1 — Confirm version and deployment model.** Record the Nexus Repository version, self-hosted vs. Cloud, single-node/HA topology, database, and requirements for HA, SSO, blob storage, replication, and Firewall. Cross-check the version-specific Feature Matrix.
 
-**Bước 2 — Xem edition và license.** Trong self-hosted, mở **Settings → Licensing** (một số màn hình đặt trong **Settings → System → Licensing**). Ghi nhận:
+**Step 2 — Inspect edition and license.** In self-hosted, open **Settings → Licensing** (on some screens under **Settings → System → Licensing**). Record:
 
-- Edition/license type và những tính năng được cấp.
-- Ngày hiệu lực, ngày hết hạn, tình trạng còn hợp lệ.
-- Chỉ số/request và component entitlement nếu license usage-based hiển thị.
-- Chủ thể/đơn vị nhận license; kiểm tra với hợp đồng, không gửi nội dung nhạy cảm của file license vào ticket công khai.
+- Edition/license type and entitled features.
+- Effective date, expiration date, and validity status.
+- Request and component entitlements if a usage-based license displays them.
+- Licensee entity/organization; verify against your contract, and never paste sensitive license file contents into public tickets.
 
-**Bước 3 — Xem Usage Center/Usage Metrics.** Đăng nhập quản trị, vào **Usage Center** và lấy **Total Components**, **Requests Per Day** trên CE. Với license thương mại có sử dụng định mức, mở tab **Historical Usage/Usage** của trang Licensing để kiểm tra **Total Requests theo tháng** và **Peak Components**. Tài liệu Sonatype ghi nhận thống kê lịch sử từ nhánh **3.80.x trở đi**; dữ liệu lịch sử chỉ bắt đầu được thu thập sau khi nâng cấp và dần tích lũy, không tự truy hồi đủ 12 tháng trước nâng cấp.
+**Step 3 — Check Usage Center / Usage Metrics.** Log in as an administrator, open **Usage Center**, and capture **Total Components** and **Requests Per Day** on CE. With metered commercial licenses, open the **Historical Usage/Usage** tab on the Licensing page to check **Monthly Total Requests** and **Peak Components**. Sonatype documentation notes historical metrics starting from **3.80.x onward**; historical data starts collecting only after upgrading and accumulates over time rather than retroactively filling 12 months prior to the upgrade.
 
-**Bước 4 — So sánh với ngưỡng phù hợp.** CE: đối chiếu số component hiện tại và request 24 giờ với 40.000/100.000. Pro/Pro+/Enterprise: đối chiếu các số liệu tiêu thụ với entitlement/điều khoản thương mại của chính instance/subscription. Với Cloud: sử dụng số liệu và đơn vị đo được quy định trong gói Cloud.
+**Step 4 — Compare against the relevant thresholds.** CE: compare current components and 24-hour requests against 40,000 / 100,000. Pro/Pro+/Enterprise: compare consumption metrics against the instance/subscription's commercial entitlements and terms. Cloud: use the metrics and units defined in the Cloud tier.
 
-**Bước 5 — Lưu bằng chứng.** Ghi ngày giờ và múi giờ, edition, phiên bản, loại số đo, thời điểm lấy số liệu, ngưỡng áp dụng, mức dự phòng, người đánh giá và quyết định hành động. Không đánh đồng metric *last 24 hours* với “ngày lịch UTC”.
+**Step 5 — Archive evidence.** Record date/time and timezone, edition, version, metric type, measurement timestamp, applicable thresholds, headroom, reviewer, and action decision. Never equate a *last 24 hours* metric with a "UTC calendar day."
 
-## 5. Kiểm tra bằng REST API và metrics
+## 5. Checking via REST API and Metrics
 
-Trong vận hành tự động, các API giúp đưa thông tin license và sử dụng vào báo cáo, cảnh báo hoặc bước kiểm tra trước một đợt phát hành. Các lệnh dưới đây **chỉ đọc** và giả định máy thực thi có `curl`, `jq`, HTTPS hợp lệ cùng tài khoản được phân quyền. Biến môi trường nên được cấp từ secret store; không ghi mật khẩu trong script hoặc log CI.
+In automated operations, APIs feed license and usage data into reports, alerts, or pre-release gates. The commands below are **read-only** and assume the runner has `curl`, `jq`, valid HTTPS, and an appropriately authorized account. Environment variables should be injected from a secret store; never write passwords in scripts or CI logs.
 
-### 5.1. Đọc thông tin giấy phép self-hosted
+### 5.1. Reading Self-Hosted License Info
 
-API chính thức:
+Official API:
 
 ```http
 GET /service/rest/v1/system/license
 Accept: application/json
 ```
 
-Ví dụ shell:
+Shell example:
 
 ```bash
-# Các biến NEXUS_URL, NEXUS_USER, NEXUS_PASSWORD được cấp sẵn.
+# NEXUS_URL, NEXUS_USER, and NEXUS_PASSWORD are provided via environment.
 curl --fail --silent --show-error \
   --user "$NEXUS_USER:$NEXUS_PASSWORD" \
   --header 'Accept: application/json' \
@@ -151,19 +151,19 @@ jq '{
 }'
 ```
 
-Các field như `expirationDate`, `licenseType`, `maxRepoComponents` và `maxRepoRequests` là thông tin **license được cấp**, không thay thế cho số đo tiêu thụ hiện tại. Không mặc định giá trị `0`, `null` hoặc field thiếu trong response có nghĩa “vô hạn”: cần kiểm tra tài liệu API của bản đang chạy và entitlement thực tế. Nếu API không trả kết quả, kiểm tra URL, quyền truy cập, HTTP status và edition trước khi kết luận không có license.
+Fields like `expirationDate`, `licenseType`, `maxRepoComponents`, and `maxRepoRequests` represent **licensed entitlements**, not current consumption metrics. Do not assume `0`, `null`, or missing fields mean "unlimited": check the API documentation for your running release and your actual entitlement. If the API returns no data, check URL, access permissions, HTTP status, and edition before concluding no license is installed.
 
-**Không tự động gọi** `POST /service/rest/v1/system/license` hoặc `DELETE /service/rest/v1/system/license` như một “bước kiểm tra”: chúng thay đổi giấy phép đang chạy.
+**Never automatically invoke** `POST /service/rest/v1/system/license` or `DELETE /service/rest/v1/system/license` as a "check": they modify the active license.
 
-### 5.2. Đọc snapshot sử dụng
+### 5.2. Reading Usage Snapshots
 
-Theo hướng dẫn Sonatype, API metric:
+Per Sonatype guidance, the metrics API is:
 
 ```http
 GET /service/metrics/data
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl --fail --silent --show-error \
@@ -177,150 +177,150 @@ jq '{
 }'
 ```
 
-Endpoint này yêu cầu quyền `nexus:metrics:read`. Dùng `total_components_now` để quan sát tổng component tại thời điểm lấy mẫu. `requests_today_utc` trong ví dụ là **bộ đếm ngày UTC** theo endpoint, không mặc nhiên trùng với **rolling 24-hour** được hiển thị cho CE. Nếu cần xác nhận chính xác tình trạng vượt quota CE, ưu tiên metric **Requests Per Day** trên Usage Center của bản đang chạy.
+This endpoint requires the `nexus:metrics:read` privilege. Use `total_components_now` to observe total components at the sampling instant. `requests_today_utc` in this example is a **UTC daily counter** per the endpoint and does not automatically match CE's **rolling 24-hour** display. To accurately verify CE quota status, prefer the **Requests Per Day** metric in the running instance's Usage Center.
 
-Đối với license usage-based, lưu **peak components theo từng tháng** và **total requests theo từng tháng UTC**; trang Historical Usage của các phiên bản mới thuận tiện hơn việc tự cộng log. Khi tự thu thập số liệu, cần lưu mẫu đều đặn, kiểm tra không trùng lặp/mất ngày và xác nhận timezone.
+For usage-based licenses, track **monthly peak components** and **monthly UTC total requests**; the Historical Usage tab in newer versions is much more reliable than summing logs manually. When collecting metrics yourself, sample consistently, check for duplicates or missing days, and verify timezone handling.
 
-### 5.3. Gợi ý kiểm tra định kỳ trong CI/CD
+### 5.3. Suggested Periodic Check in CI/CD
 
-Một công việc kiểm tra độc lập trước release có thể chạy theo luồng:
+An independent pre-release check job can follow this flow:
 
 ```mermaid
 flowchart TD
-    A[Thu thập edition, version, license] --> B[Đọc Usage Center / API]
-    B --> C{Đúng đơn vị đo và ngưỡng?}
-    C -->|Không| D[Đối chiếu tài liệu, hợp đồng và API]
-    C -->|Có| E{Gần hoặc vượt ngưỡng?}
-    E -->|Có| F[Đánh giá tăng trưởng, cleanup hoặc nâng gói]
-    E -->|Không| G[Tiếp tục theo dõi định kỳ]
-    F --> H[Kiểm tra lại sau hành động]
+    A[Collect edition, version, license] --> B[Read Usage Center / API]
+    B --> C{Correct measurement units and thresholds?}
+    C -->|No| D[Cross-check docs, contract, and API]
+    C -->|Yes| E{Near or over threshold?}
+    E -->|Yes| F[Evaluate growth, cleanup, or tier upgrade]
+    E -->|No| G[Continue periodic monitoring]
+    F --> H[Re-verify after action]
 ```
 
-Không nên tự động xóa artifact trên production chỉ vì cảnh báo quota: một version cũ có thể là bản đang chạy hoặc điểm khôi phục sự cố.
+Never auto-delete production artifacts solely due to a quota alert: an older version may be actively running or serve as an incident rollback point.
 
-## 6. Kiểm tra điều kiện giấy phép và quyền tính năng
+## 6. Verifying License Terms and Feature Entitlements
 
-### 6.1. Các câu hỏi bắt buộc khi dùng edition thương mại
+### 6.1. Mandatory Questions for Commercial Editions
 
-Đọc license hiển thị trong Nexus cùng **EULA**, đơn đặt hàng/subscription và tài liệu entitlement liên quan:
+Review the license shown in Nexus alongside the **EULA**, order/subscription forms, and related entitlement documentation:
 
-1. License có hiệu lực **trên môi trường triển khai nào**, cho tổ chức nào và đến ngày nào?
-2. Gói đã mua là **Pro, Pro+ hay Enterprise**, và các tính năng như HA, SSO, content replication, cloud blob storage hoặc Firewall có nằm trong entitlement không?
-3. Hợp đồng đo/báo cáo usage theo **request/tháng**, **peak/total components** hay các đơn vị khác? Định mức cụ thể là bao nhiêu, quy trình mua thêm năng lực ra sao?
-4. Có cần kiểm tra riêng license, version hoặc thành phần bổ sung không? Ví dụ **Pro+ self-hosted từ 3.97.0** muốn dùng Repository Firewall cần **Nexus Repository 3.97+**, **IQ Server 208+**, file license phù hợp được cài trên **cả Nexus và IQ Server**, cùng kết nối/chính sách đã cấu hình.
-5. Lịch gia hạn, người phụ trách, kênh nhận cảnh báo hết hạn và quy trình thay thế license đã được thống nhất chưa?
+1. Which **deployment environment**, organization, and expiration date is the license valid for?
+2. Is the purchased tier **Pro, Pro+, or Enterprise**, and are features like HA, SSO, content replication, cloud blob storage, or Firewall included in the entitlement?
+3. Does the contract meter/report usage by **requests/month**, **peak/total components**, or other units? What are the exact limits and the process for purchasing additional capacity?
+4. Are separate licenses, versions, or add-on components required? For example, **self-hosted Pro+ from 3.97.0** using Repository Firewall requires **Nexus Repository 3.97+**, **IQ Server 208+**, matching license files installed on **both Nexus and IQ Server**, plus configured integration/policies.
+5. Have renewal schedules, owners, expiry alert channels, and license replacement procedures been agreed upon?
 
-**Phân biệt “license compliance” của package với license Nexus.** Tính năng policy về giấy phép dependency (ví dụ ngăn package có giấy phép OSS không phù hợp) thuộc bộ kiểm soát chuỗi cung ứng của Pro+/Firewall. Nó không thay việc tổ chức phải tuân thủ EULA và entitlement của sản phẩm Nexus Repository.
+**Distinguish package "license compliance" from the Nexus license.** Dependency license policy features (such as blocking packages with disallowed OSS licenses) belong to Pro+/Firewall supply chain controls. They do not substitute for complying with the Nexus Repository product's EULA and entitlements.
 
-Kho mã nguồn công khai `sonatype/nexus-public` công bố giấy phép **Eclipse Public License 1.0** cho phần mã đó. Đây không phải căn cứ để suy ra mọi binary, plugin thương mại, entitlement hoặc dịch vụ Sonatype đều cùng điều khoản. Khi cần xác định nghĩa vụ pháp lý, kiểm tra license của **đúng bản phân phối và thành phần** đang sử dụng, cùng EULA/hợp đồng thương mại.
+The public `sonatype/nexus-public` repository declares the **Eclipse Public License 1.0** for that source code. This does not mean every binary, commercial plugin, entitlement, or Sonatype service falls under the same terms. To determine legal obligations, verify the license of the **exact distribution and components** in use along with your EULA/commercial agreement.
 
-### 6.2. Điều gì xảy ra khi license thương mại hết hạn?
+### 6.2. What Happens When a Commercial License Expires?
 
-Tài liệu Sonatype về **Expired Licenses** nêu rằng khi license hết hạn, Nexus Repository bị vô hiệu hóa ngoại trừ chức năng **cài license mới** hoặc **tạo support zip**. Vì vậy:
+Sonatype's **Expired Licenses** documentation states that when a license expires, Nexus Repository is disabled except for **installing a new license** or **generating a support zip**. Therefore:
 
-- Kiểm tra ngày hết hạn trước những kỳ phát hành quan trọng.
-- Cấu hình **License Expiry Notification** và danh sách người nhận; theo dõi Status Check.
-- Thử trước quy trình gia hạn trên môi trường phù hợp, lưu file `.lic` an toàn và có bản sao phục hồi.
-- Nếu chạy **cluster**, bảo đảm tất cả node có license hợp lệ; thực hiện cập nhật theo hướng dẫn HA cho phiên bản đang dùng.
-- Với container/Kubernetes, bảo vệ tính bền vững của dữ liệu license và cấu hình khi pod khởi động lại; không để license chỉ tồn tại ở tầng filesystem tạm.
+- Check expiration dates ahead of major release cycles.
+- Configure **License Expiry Notification** and recipient lists; monitor Status Checks.
+- Rehearse the renewal workflow in an appropriate environment, store `.lic` files securely, and keep recovery copies.
+- When running a **cluster**, ensure every node has a valid license; apply updates per the HA guide for your version.
+- With containers/Kubernetes, persist license data and configuration across pod restarts; never leave the license solely on ephemeral container filesystems.
 
-Không giả định license hết hạn sẽ tự chuyển về CE và pipeline vẫn hoạt động bình thường.
+Do not assume an expired license automatically downgrades to CE and lets pipelines continue running normally.
 
-### 6.3. Nâng edition và kiểm chứng sau thay đổi
+### 6.3. Upgrading Editions and Verifying Post-Change
 
-Với self-hosted, cài license hợp lệ có thể kích hoạt quyền edition trên binary hiện có mà **không cần cài lại binary**, nhưng tính năng yêu cầu phiên bản mới vẫn cần nâng cấp đúng lộ trình. Sau khi cài license qua giao diện Sonatype hướng dẫn **khởi động lại** để license có hiệu lực; sau đó đọc lại trang Licensing, trạng thái service và kiểm thử quyền tính năng cần dùng.
+For self-hosted deployments, installing a valid license activates edition entitlements on the existing binary **without reinstalling the binary**, though features requiring a newer release still require following the supported upgrade path. After installing a license via the UI, Sonatype instructs **restarting** for the license to take effect; afterward, re-check the Licensing page, service status, and test required feature permissions.
 
-Với Pro+ trên bản Nexus **trước 3.97.0**, entitlement Pro+ không tự làm Repository Firewall hoạt động; cần nâng phiên bản hỗ trợ và cài IQ Server phù hợp. Không chạy upgrade/provision quyền truy cập sản xuất khi chưa có phương án sao lưu, kiểm thử và lịch thay đổi.
+With Pro+ on Nexus **prior to 3.97.0**, a Pro+ entitlement does not automatically enable Repository Firewall; you must upgrade to a supported version and install a compatible IQ Server. Never perform production upgrades or permission provisioning without a backup plan, testing, and a change window.
 
-## 7. Tình huống thực hành: đánh giá một Nexus cho ba đội CI/CD
+## 7. Practical Scenario: Evaluating One Nexus Instance for Three CI/CD Teams
 
-Giả sử tổ chức có:
+Suppose an organization has:
 
-- 9 dự án Maven deploy bản `SNAPSHOT` liên tục.
-- 5 dịch vụ Node.js xuất bản package npm nội bộ.
-- 18 microservice Docker xây lại image khi có merge hoặc release.
-- Một số `proxy` Maven/npm/Docker cache dependency ngoài; `group repository` là điểm truy cập chung của developer.
+- 9 Maven projects deploying `SNAPSHOT` builds continuously.
+- 5 Node.js services publishing internal npm packages.
+- 18 Docker microservices rebuilding images on merges or releases.
+- Maven/npm/Docker `proxy` repos caching external dependencies; `group repositories` serve as shared developer access points.
 
-Báo cáo thu được (giả định):
+Hypothetical metrics report:
 
-| Chỉ số | Tuần 1 | Tuần 4 | Ý nghĩa |
+| Metric | Week 1 | Week 4 | Meaning |
 |---|---:|---:|---|
-| Total components | 27.500 | 37.600 | Tăng 10.100 component; CE đã đạt 94% ngưỡng component |
-| Requests Per Day cao nhất | 63.000 | 96.500 | Đạt 96,5% ngưỡng request của CE |
-| Những thay đổi sắp tới | — | Tăng số build Docker trước release | Nguy cơ vượt ngưỡng request trong các đợt build đồng thời |
+| Total components | 27,500 | 37,600 | +10,100 components; CE is at 94% of component cap |
+| Peak Requests Per Day | 63,000 | 96,500 | Reached 96.5% of CE request cap |
+| Upcoming changes | — | More Docker builds ahead of release | Risk of breaching request cap during concurrent build bursts |
 
-**Cách đánh giá:**
+**How to evaluate:**
 
-1. **Xác minh metric:** dữ liệu thực sự từ instance hay chỉ là số ước tính trong pipeline? Request là rolling 24 giờ hay ngày UTC? Component có bị cộng trùng các group repository không?
-2. **Xác định nguồn tăng:** snapshot Maven cũ, image Docker không còn được tham chiếu, npm prerelease hay proxy cache nở nhanh; phân tích theo loại repository và chiến lược retention.
-3. **Đặt yêu cầu giữ lại:** version đang chạy, release để rollback, artifact có nghĩa vụ kiểm toán và các image còn cần deploy phải được bảo toàn.
-4. **Giảm mức sử dụng nếu phù hợp:** giảm build trùng lặp, dùng cache build hiệu quả, xem xét xóa thành phần không còn cần thiết theo quy trình có backup. Khả năng dùng cleanup policy và tiêu chí cụ thể phải kiểm tra theo **edition + version**; một số lựa chọn cleanup nâng cao cần Pro/PostgreSQL.
-5. **Đánh giá nâng edition:** nếu số lượng component/traffic tiếp tục tăng, có nhu cầu HA, SSO hoặc Firewall, thu thập 30–90 ngày số liệu để chọn gói thương mại và quy mô entitlement. Đừng chờ đến lúc publish bị chặn mới khởi động quy trình mua/gia hạn.
+1. **Verify metrics:** Are numbers directly from the instance or pipeline estimates? Are requests rolling 24-hour or UTC daily? Are components double-counted across group repositories?
+2. **Identify growth drivers:** old Maven snapshots, unreferenced Docker images, npm prereleases, or fast-growing proxy caches; analyze by repository type and retention strategy.
+3. **Define retention requirements:** running versions, rollback releases, audit-mandated artifacts, and actively deployed images must be protected.
+4. **Reduce usage safely if appropriate:** curb duplicate builds, optimize build caching, and consider removing unneeded items under a backup-protected process. Available cleanup policies and criteria must be checked by **edition + version**; certain advanced cleanup options require Pro/PostgreSQL.
+5. **Evaluate edition upgrade:** if components/traffic keep rising or HA, SSO, or Firewall are needed, collect 30–90 days of metrics to select the right commercial tier and entitlement capacity. Do not wait until publishing is blocked to start procurement or renewal.
 
-Đối với CE, một ngưỡng **cảnh báo nội bộ** như 75–85% có thể giúp chuẩn bị trước, nhưng đó là lựa chọn vận hành của đội, **không phải** hard limit mới do Sonatype quy định.
+For CE, an **internal warning threshold** such as 75–85% helps teams prepare early, but that is a team operational choice—**not** a new hard limit set by Sonatype.
 
-## 8. Xử lý sự cố theo dấu hiệu
+## 8. Symptom-Based Troubleshooting
 
-| Dấu hiệu | Kiểm tra trước | Hành động hợp lý |
+| Symptom | Check First | Reasonable Action |
 |---|---|---|
-| Publish Maven/npm hoặc push Docker không thêm được component mới | CE có vượt 40k component hoặc 100k request/24 giờ không? Log trả lỗi gì? | Xác minh cả hai metric; giảm usage an toàn hoặc nâng entitlement; đo lại sau khi metric cập nhật |
-| Usage còn cao sau khi xóa một vài artifact | Đã giảm số bản ghi component thực tế chưa? Màn hình có độ trễ không? | Chờ chu kỳ cập nhật; xác minh đúng repository/asset; phân biệt giảm component với thu hồi dung lượng blob |
-| Docker pull một image tạo quá nhiều requests | Manifest, metadata và layer có bị tải kiểm tra nhiều lần không? | Quan sát request log/metrics, đo bằng traffic thực tế, tối ưu tần suất CI và cache |
-| Tab sử dụng lịch sử trống | Bản Nexus bao nhiêu? Đã nâng lên 3.80+ từ khi nào? | Xác minh giai đoạn thu thập; dùng số liệu hiện có và bổ sung monitoring, không tự tạo lịch sử giả |
-| Tính năng SAML, HA, cloud blob storage không xuất hiện | Edition, phiên bản, entitlement và license hợp lệ? | Đối chiếu Feature Matrix và license đã cài; thực hiện nâng cấp/cấp quyền hợp lệ |
-| Pro+ chưa dùng được Firewall | Nexus ≥ 3.97? IQ Server ≥ 208? License cả hai nơi? Repository đã cấu hình bảo vệ? | Hoàn thành đủ điều kiện tích hợp và thử ở repository kiểm thử |
-| License sắp hoặc đã hết hạn | `expirationDate`, notification, EULA và hợp đồng gia hạn | Gia hạn, cài license đúng quy trình, xác minh sau khởi động; nếu hết hạn ưu tiên phục hồi dịch vụ |
+| Maven/npm publish or Docker push fails to add new components | Is CE over 40k components or 100k requests/24h? What error is in the logs? | Check both metrics; safely reduce usage or upgrade entitlement; re-check after metric refresh |
+| Usage stays high after deleting a few artifacts | Did actual component records decrease? Is there UI lag? | Wait for refresh cycle; verify right repository/asset; distinguish component reduction from blob space reclamation |
+| Pulling one Docker image generates excessive requests | Are manifests, metadata, and layers re-checked repeatedly? | Inspect request logs/metrics, measure with real traffic, optimize CI frequency and caching |
+| Historical Usage tab is empty | What Nexus version is running? When was 3.80+ upgraded to? | Confirm collection start period; use current metrics and external monitoring without fabricating history |
+| SAML, HA, or cloud blob storage missing | Edition, version, entitlement, and valid license? | Cross-check Feature Matrix and installed license; perform valid upgrade/licensing |
+| Pro+ cannot use Firewall yet | Nexus ≥ 3.97? IQ Server ≥ 208? License on both? Protected repos configured? | Complete all integration prerequisites and test in a sandbox repo |
+| License expiring or expired | `expirationDate`, notifications, EULA, and renewal contract | Renew, install license properly, verify after restart; if expired, prioritize service recovery |
 
-**Một khác biệt quan trọng:** cleanup có thể giảm số component đang hiển thị nhưng blob đã bị đánh dấu xóa có thể vẫn chiếm ổ đĩa cho tới bước compact. Mặt khác, compact nhằm thu hồi storage **không phải** cách “reset quota request”. Với artifact phục vụ rollback hoặc tuân thủ lưu giữ, chỉ xóa sau khi đã kiểm tra phụ thuộc và chính sách retention.
+**An important distinction:** cleanup can reduce visible component counts, yet blobs marked for deletion remain on disk until compaction runs. Conversely, compaction reclaims storage—it is **not** a way to "reset request quotas." For rollback or compliance-retained artifacts, delete only after checking dependencies and retention policies.
 
-## 9. Mẫu biên bản kiểm tra edition dùng trong vận hành
+## 9. Operational Edition Audit Record Template
 
-Có thể sao chép mẫu sau vào ticket thay đổi hoặc runbook:
+Copy this template into change tickets or runbooks:
 
 ```text
-Hệ thống/URL (nội bộ): ______________________________
-Ngày kiểm tra, múi giờ: _____________________________
-Người xác nhận: ____________________________________
+System/URL (internal): ______________________________
+Audit date, timezone: _______________________________
+Verifier: ___________________________________________
 Nexus version / deployment: _________________________
-Edition hiện tại: ___________________________________
-License type / expiry / entitlement: _________________
-Total components (điểm thời gian): __________________
-Requests Per Day (24h, CE nếu áp dụng): ______________
-Peak components / Total requests tháng (nếu áp dụng): _
-Ngưỡng CE hoặc giới hạn thương mại tương ứng: ________
-Yêu cầu tính năng (HA, SSO, Firewall...): _____________
-Đối chiếu Feature Matrix / EULA / hợp đồng: __________
-Rủi ro cho lịch release/rollback: ____________________
-Quyết định, owner, hạn xử lý: ________________________
-Ngày giờ kiểm tra lại: ______________________________
+Current edition: ____________________________________
+License type / expiry / entitlement: ________________
+Total components (point in time): ___________________
+Requests Per Day (24h, CE if applicable): ___________
+Monthly Peak components / Total requests (if appl.):_
+Applicable CE cap or commercial limit: ______________
+Required features (HA, SSO, Firewall...): ___________
+Feature Matrix / EULA / contract check: _____________
+Risks to release/rollback schedule: _________________
+Decision, owner, due date: __________________________
+Next review date/time: ______________________________
 ```
 
-**Tiêu chí đạt:** đã xác định đúng edition/version, đo đúng usage theo đơn vị, xác minh entitlement và thời hạn license, hiểu ảnh hưởng nếu vượt ngưỡng và có người chịu trách nhiệm theo dõi. Không thể tuyên bố “tuân thủ giấy phép” chỉ từ việc service đang chạy và trả HTTP 200.
+**Passing criteria:** edition/version verified, usage measured in exact units, entitlements and expiration validated, limit-overrun impact understood, and monitoring owner assigned. You cannot claim "license compliance" merely because the service is running and returning HTTP 200.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. CE có 31.000 components nhưng 110.000 requests trong 24 giờ gần nhất. Tại sao publish có thể gặp vấn đề dù số component chưa đến 40.000?
-2. Một Maven component có POM, JAR và sources JAR. Vì sao không nên đếm đó là ba components?
-3. Hai Docker tag cùng trỏ một manifest khác với hai tag trỏ hai manifest như thế nào về component count?
-4. Vì sao con số `requests_today_utc` của Metrics API không đủ để thay thế chỉ số `Requests Per Day` của CE?
-5. Một instance Pro có giấy phép còn hạn nhưng chỉ được cấp quy mô usage theo hợp đồng. Có thể kết luận “không bị giới hạn gì” không?
-6. Pro+ được cài trên Nexus 3.96 và chưa có IQ Server; vì sao không thể dùng ngay Repository Firewall?
-7. Khi license thương mại hết hạn, vì sao không được xây dựng kế hoạch khôi phục dựa trên giả định tự chuyển sang CE?
-8. Có nên xóa toàn bộ Docker image cũ ngay khi đạt 90% quota không? Cần những bằng chứng gì trước khi ra quyết định?
+1. CE has 31,000 components but 110,000 requests in the last 24 hours. Why can publishing fail even though components are under 40,000?
+2. One Maven component contains a POM, JAR, and sources JAR. Why should it not be counted as three components?
+3. How do two Docker tags pointing to the same manifest differ in component count from two tags pointing to two distinct manifests?
+4. Why is `requests_today_utc` from the Metrics API insufficient as a direct substitute for CE's `Requests Per Day`?
+5. A Pro instance has an active license but contracted usage allowances. Can you conclude there are "no limits at all"?
+6. Pro+ is installed on Nexus 3.96 with no IQ Server; why can Repository Firewall not be used immediately?
+7. When a commercial license expires, why must you not build a recovery plan assuming automatic fallback to CE?
+8. Should all old Docker images be deleted immediately upon reaching 90% quota? What evidence is required before deciding?
 
-## 11. Tài liệu chính thức để đối chiếu
+## 11. Official Documentation References
 
-Các đường dẫn sau là nguồn để **kiểm tra tại thời điểm triển khai**, đặc biệt khi edition hoặc chính sách licensing thay đổi:
+These links are the sources to **check at implementation time**, especially when editions or licensing policies change:
 
-1. [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html) — edition, tính năng, ngưỡng CE, điều kiện Pro+ và Enterprise.
-2. [Nexus Repository Feature Matrix](https://help.sonatype.com/en/nexus-repository-feature-matrix.html) — quyền theo tính năng.
-3. [Usage Center](https://help.sonatype.com/en/usage-center.html) — CE: 40.000 components, 100.000 requests/ngày, tác động khi vượt ngưỡng, độ trễ cập nhật.
-4. [Usage Metrics](https://help.sonatype.com/en/usage-metrics.html) — định nghĩa request, thời gian và metric theo edition.
-5. [How Components are Defined within Nexus Repository](https://help.sonatype.com/en/nexus-repository-component-definitions.html) — Maven/npm/Docker/Raw và các định dạng khác.
-6. [Usage-Based Consumption Guide for Self-Hosted Deployments](https://help.sonatype.com/en/usage-based-consumption-guide-for-self-hosted.html) — monthly requests, peak components, giao diện lịch sử và Metrics API.
-7. [License Management](https://help.sonatype.com/en/license-management.html) và [Licensing API](https://help.sonatype.com/en/licensing-api.html) — đọc, cài và gia hạn license; tình trạng hết hạn.
-8. [Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) — chính sách dọn dẹp và giới hạn tính năng/phiên bản.
-9. [2026 Self-Hosted Nexus Repository Release Notes](https://help.sonatype.com/en/nexus-repository-2026-release-notes.html) — xác minh khi nâng phiên bản.
-10. [Sonatype Nexus Repository source license (EPL-1.0)](https://github.com/sonatype/nexus-public/blob/main/LICENSE.txt) — giấy phép của kho mã nguồn công khai, cần phân biệt với entitlement thương mại.
+1. [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html) — editions, features, CE caps, Pro+ and Enterprise conditions.
+2. [Nexus Repository Feature Matrix](https://help.sonatype.com/en/nexus-repository-feature-matrix.html) — feature entitlements.
+3. [Usage Center](https://help.sonatype.com/en/usage-center.html) — CE: 40,000 components, 100,000 requests/day, overrun impact, update latency.
+4. [Usage Metrics](https://help.sonatype.com/en/usage-metrics.html) — request definitions, time windows, and metrics by edition.
+5. [How Components are Defined within Nexus Repository](https://help.sonatype.com/en/nexus-repository-component-definitions.html) — Maven/npm/Docker/Raw and other formats.
+6. [Usage-Based Consumption Guide for Self-Hosted Deployments](https://help.sonatype.com/en/usage-based-consumption-guide-for-self-hosted.html) — monthly requests, peak components, historical views, and Metrics API.
+7. [License Management](https://help.sonatype.com/en/license-management.html) and [Licensing API](https://help.sonatype.com/en/licensing-api.html) — reading, installing, and renewing licenses; expired state.
+8. [Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html) — cleanup rules and feature/version limits.
+9. [2026 Self-Hosted Nexus Repository Release Notes](https://help.sonatype.com/en/nexus-repository-2026-release-notes.html) — verify before upgrading versions.
+10. [Sonatype Nexus Repository source license (EPL-1.0)](https://github.com/sonatype/nexus-public/blob/main/LICENSE.txt) — license of the public source repo, distinct from commercial entitlements.
 
-> **Ghi nhớ khi áp dụng:** đo usage bằng nguồn dữ liệu thực tế của instance, xác nhận edition và license theo entitlement, rồi mới quyết định giữ CE, tối ưu retention hoặc nâng lên Pro/Pro+/Enterprise.
+> **Practical takeaway:** measure usage from the instance's actual data sources, verify edition and license against entitlements, and only then decide whether to stay on CE, optimize retention, or upgrade to Pro/Pro+/Enterprise.

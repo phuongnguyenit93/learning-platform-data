@@ -1,25 +1,25 @@
-# Giảm phụ thuộc quá rộng và tra cứu dữ liệu lặp lại
+# Reducing overly broad dependencies and duplicate data lookups
 
-Terraform lập kế hoạch dựa trên đồ thị phụ thuộc giữa các resource, data source và module. Đồ thị càng phản ánh chính xác quan hệ thực tế, Terraform càng có thể tính toán nhiều nhánh độc lập song song và xác định sớm những giá trị có thể biết ngay ở giai đoạn plan. Ngược lại, một phụ thuộc được khai báo quá rộng có thể buộc Terraform chờ cả một nhóm tài nguyên, trì hoãn việc đọc data source hoặc đánh dấu nhiều giá trị là chưa xác định. Những data source trùng lặp còn làm tăng số lần gọi API, thời gian chờ và nguy cơ chạm giới hạn của nhà cung cấp.
+Terraform plans changes using a dependency graph across resources, data sources, and modules. The more accurately the graph reflects true relationships, the more independent branches Terraform can compute concurrently and the earlier values become known during plan. Conversely, an overly broad dependency can force Terraform to wait on an entire group of resources, defer data source reads, or mark many values as unknown. Duplicate data sources also multiply API calls, wait times, and the risk of hitting provider limits.
 
-Trong module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`, nội dung này thuộc chương **Hiệu năng và quy mô**. Tối ưu ở đây bắt đầu từ cách mô tả quan hệ dữ liệu và thứ tự thực thi: giữ các cạnh phụ thuộc cần thiết, loại bỏ cạnh dư thừa, tra cứu dữ liệu bên ngoài đúng một lần trong phạm vi cần thiết rồi tái sử dụng kết quả.
+Within the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module, this topic belongs to the **Performance and Scale** chapter. Optimization here starts with how data relationships and execution order are expressed: keep necessary dependency edges, eliminate redundant edges, look up external data once within the appropriate scope, and reuse the result.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cách tham chiếu thuộc tính tạo phụ thuộc ngầm trong đồ thị Terraform.
-- Nhận diện `depends_on` ở phạm vi resource hoặc module có thể làm đồ thị rộng hơn nhu cầu thực tế.
-- Tổ chức data source để tránh truy vấn lặp lại cùng một đối tượng.
-- Truyền kết quả tra cứu qua output và input của module mà vẫn giữ ranh giới module rõ ràng.
-- Đánh giá tác động tới thời gian plan/apply, số lần gọi API và khả năng song song hóa.
-- Chọn cách đo và điều chỉnh có căn cứ thay vì dựa vào các mẹo như tăng song song hoặc dùng `-target` thường xuyên.
+- Explain how attribute references create implicit dependencies in the Terraform graph.
+- Identify resource-level or module-level `depends_on` declarations that broaden the graph beyond actual requirements.
+- Structure data sources to prevent repeated queries for the same object.
+- Pass lookup results across module inputs and outputs while keeping module boundaries clear.
+- Evaluate impacts on plan/apply duration, API call volume, and parallelization potential.
+- Choose evidence-based measurement and tuning over shortcuts like blindly raising concurrency or routinely using `-target`.
 
-## 1. Terraform sử dụng đồ thị phụ thuộc như thế nào?
+## 1. How does Terraform use the dependency graph?
 
-Terraform phân tích cấu hình để xây dựng đồ thị các thao tác cần thực hiện. Một node có thể đại diện cho resource, data source hoặc module. Các cạnh thể hiện rằng một thao tác cần thông tin hoặc kết quả từ thao tác khác.
+Terraform analyzes configuration to construct a graph of operations to execute. Nodes can represent resources, data sources, or modules. Edges express that one operation needs information or results from another.
 
-Khi một resource tham chiếu thuộc tính của resource khác, Terraform tạo phụ thuộc ngầm. Ví dụ:
+When one resource references an attribute of another resource, Terraform creates an implicit dependency. Example:
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -33,26 +33,26 @@ resource "aws_subnet" "private" {
 }
 ```
 
-Terraform biết subnet cần VPC tồn tại trước vì thuộc tính `vpc_id` tham chiếu trực tiếp `aws_vpc.main.id`. Không cần khai báo thêm `depends_on` cho quan hệ này.
+Terraform knows the subnet requires the VPC to exist first because `vpc_id` directly references `aws_vpc.main.id`. There is no need to add `depends_on` for this relationship.
 
-Các nhánh không có quan hệ phụ thuộc có thể được xử lý song song, trong giới hạn song song và các ràng buộc của provider. Vì vậy, đồ thị chính xác vừa giúp bảo đảm thứ tự đúng vừa mở ra cơ hội thực thi đồng thời.
+Branches without dependencies can be processed concurrently, subject to parallelism limits and provider constraints. Accurate graphs therefore both enforce correct ordering and unlock concurrent execution.
 
-### Phụ thuộc ngầm và phụ thuộc tường minh
+### Implicit and explicit dependencies
 
-Có hai cách biểu diễn quan hệ:
+There are two ways to express relationships:
 
-- **Phụ thuộc ngầm:** Terraform suy ra từ biểu thức tham chiếu như `aws_vpc.main.id`, `module.network.subnet_ids` hoặc một output.
-- **Phụ thuộc tường minh:** cấu hình `depends_on` để mô tả quan hệ mà biểu thức đầu vào không thể hiện được.
+- **Implicit dependencies:** inferred by Terraform from reference expressions such as `aws_vpc.main.id`, `module.network.subnet_ids`, or an output.
+- **Explicit dependencies:** `depends_on` configurations describing ordering relationships that input expressions do not convey.
 
-Chỉ dùng phụ thuộc tường minh khi có lý do về thứ tự thực thi mà Terraform không thể suy ra từ dữ liệu. Nếu đã có tham chiếu tạo đúng cạnh, khai báo thêm cùng một phụ thuộc thường không đem lại thông tin mới.
+Use explicit dependencies only when an execution-order constraint cannot be inferred from data flow. If a reference already establishes the right edge, adding the same dependency explicitly adds no new information.
 
-## 2. Vì sao phụ thuộc quá rộng làm chậm plan và apply?
+## 2. Why do overly broad dependencies slow down plan and apply?
 
-### `depends_on` ở cấp resource
+### Resource-level `depends_on`
 
-`depends_on` yêu cầu Terraform hoàn tất thao tác trên các đối tượng được liệt kê trước khi xử lý đối tượng hiện tại. Khi danh sách chứa nhiều đối tượng hơn yêu cầu thực tế, Terraform phải tuân theo các cạnh bổ sung đó.
+`depends_on` instructs Terraform to complete operations on all listed objects before handling the current object. When the list contains more objects than actually required, Terraform must honor those extra edges.
 
-Ví dụ, nếu một instance chỉ cần đợi chính sách IAM gắn vào role của nó, hãy thể hiện đúng quan hệ này:
+For example, if an instance only needs to wait for an IAM policy to attach to its role, express that exact relationship:
 
 ```hcl
 data "aws_iam_policy" "read_only" {
@@ -86,18 +86,18 @@ resource "aws_instance" "app" {
   instance_type        = var.instance_type
   iam_instance_profile = aws_iam_instance_profile.app.name
 
-  # Đây là quan hệ hành vi cần thiết: policy phải được gắn trước khi máy khởi động.
+  # Required behavioral constraint: the policy must be attached before the instance boots.
   depends_on = [aws_iam_role_policy_attachment.app_read]
 }
 ```
 
-Instance đã tham chiếu instance profile nên Terraform tự biết profile cần được tạo trước. Tuy nhiên, việc instance dùng role thông qua profile không tự thể hiện rằng policy attachment phải hoàn tất trước. Trong ví dụ này, phụ thuộc tường minh trỏ tới đúng attachment cần thiết.
+The instance already references the instance profile, so Terraform knows the profile must be created first. However, referencing the profile does not convey that the policy attachment must finish beforehand. Here, the explicit dependency targets the exact attachment needed.
 
-### `depends_on` ở cấp module
+### Module-level `depends_on`
 
-Một module có thể khai báo `depends_on` tới resource hoặc module khác. Khi đặt ở cấp module, Terraform áp dụng quan hệ đó cho các resource và data source bên trong module được phụ thuộc. Phạm vi rộng này có thể khiến các thao tác độc lập phải chờ nhau.
+A module call can declare `depends_on` pointing to another resource or module. Placed at the module level, Terraform applies that dependency to resources and data sources inside the dependent module. This wide scope can force otherwise independent operations to wait on each other.
 
-Ví dụ dưới đây tạo một phụ thuộc toàn module:
+The example below introduces a whole-module dependency:
 
 ```hcl
 module "application" {
@@ -107,7 +107,7 @@ module "application" {
 }
 ```
 
-Nếu ứng dụng chỉ cần VPC ID và danh sách subnet từ module nền tảng, hãy truyền các giá trị đó qua input:
+If the application only needs the VPC ID and subnet list from the foundation module, pass those values via inputs instead:
 
 ```hcl
 module "application" {
@@ -118,35 +118,35 @@ module "application" {
 }
 ```
 
-Các tham chiếu output tạo cạnh phụ thuộc cụ thể tới những giá trị cần thiết. Terraform vẫn biết ứng dụng phải đợi các giá trị đó sẵn sàng, nhưng không bị buộc phải chờ mọi thao tác trong module nền tảng nếu chúng không liên quan.
+Output references establish specific dependency edges to only the required values. Terraform still knows the application must wait for those values, without forcing it to wait for unrelated operations inside the foundation module.
 
-Một module-level `depends_on` vẫn có thể cần thiết khi toàn bộ module thật sự phụ thuộc vào một hành vi bên ngoài không được biểu diễn bằng dữ liệu đầu vào. Hãy giữ nó trong trường hợp có căn cứ, ghi rõ lý do và kiểm tra tác động tới các data source bên trong module.
+A module-level `depends_on` may still be warranted when the entire module truly relies on external behavior not captured by input data. Keep it only when justified, document the reason, and inspect its impact on data sources inside the module.
 
-### Tác động tới data source và giá trị chưa xác định
+### Impact on data sources and unknown values
 
-Data source thường được đọc trong giai đoạn plan nếu các đối số cần thiết đã biết và không có phụ thuộc buộc nó phải chờ. Nếu Terraform không thể biết đầu vào cho tới apply, hoặc data source có `depends_on` tới một resource đang thay đổi, việc đọc có thể bị trì hoãn tới apply.
+Data sources are normally read during plan if their required arguments are known and no dependency forces them to wait. If Terraform cannot resolve inputs until apply, or a data source uses `depends_on` targeting a changing resource, reading can be deferred until apply.
 
-Khi một data source bị trì hoãn, các thuộc tính của nó có thể trở thành giá trị chưa xác định trong plan. Các resource sử dụng những thuộc tính đó cũng có thể hiển thị nhiều giá trị `known after apply` hơn. Kết quả là plan kém cụ thể, việc xem xét thay đổi khó hơn và một số thao tác phải chờ thêm.
+When a data source read is deferred, its attributes become unknown during plan. Resources consuming those attributes then show more `known after apply` values. Plans become less concrete, reviews get harder, and downstream operations wait longer.
 
-Một phụ thuộc rộng ở cấp module có thể tạo hiệu ứng này cho nhiều data source không thực sự cần chờ. Do đó, hãy xem các dòng `Reading...`, thời điểm đọc data source và những giá trị bị đánh dấu chưa biết khi phân tích plan.
+A broad module-level dependency can trigger this effect across multiple data sources that do not genuinely need to wait. When analyzing plans, watch for `Reading...` lines, data source read timing, and values marked unknown.
 
-## 3. Nhận diện tra cứu dữ liệu lặp lại
+## 3. Identifying duplicate data lookups
 
-Data source cho phép Terraform đọc thông tin về đối tượng do hệ thống bên ngoài quản lý, chẳng hạn AMI, VPC có sẵn, subnet, policy hoặc danh tính tài khoản. Mỗi khối data source có địa chỉ riêng trong cấu hình và có thể dẫn tới một lần đọc qua provider trong quá trình plan/apply.
+Data sources let Terraform read information about externally managed objects such as AMIs, existing VPCs, subnets, policies, or account identities. Each data source block has its own address in configuration and can trigger a provider read during plan/apply.
 
-Một số dấu hiệu truy vấn lặp:
+Signs of duplicate queries:
 
-- Nhiều module con cùng khai báo data source để tìm một VPC, AMI hoặc policy giống nhau.
-- Root module và module con cùng truy vấn một thông tin mà root đã có.
-- Cấu hình đọc danh sách lớn từ API rồi lọc ở phía Terraform, trong khi provider hỗ trợ bộ lọc cụ thể.
-- Cùng một data source được khai báo nhiều lần với cùng điều kiện chỉ vì nhiều resource cần kết quả đó.
-- Một resource do chính cấu hình hiện tại quản lý lại được tra cứu qua data source thay vì tham chiếu trực tiếp.
+- Multiple child modules declare data sources looking up the exact same VPC, AMI, or policy.
+- Root and child modules query data the root module already holds.
+- Configuration fetches large lists from an API and filters in Terraform when the provider supports specific filters.
+- The same data source is declared repeatedly with identical criteria simply because multiple resources consume its result.
+- A resource managed within the current configuration is queried again via a data source instead of referenced directly.
 
-Không phải mọi data source đều tương ứng với đúng một request HTTP đơn lẻ. Provider có thể thực hiện nhiều request để hoàn tất một lần đọc, và hành vi phụ thuộc vào API. Mục tiêu là giảm các lần tra cứu logic không cần thiết và tránh gọi lặp cùng một thông tin.
+Not every data source maps to a single HTTP request. Providers may issue multiple requests to complete one read depending on the API. The goal is to cut unnecessary logical lookups and avoid repeatedly querying the same data.
 
-### Một data source, nhiều nơi sử dụng
+### One data source, multiple consumers
 
-Ví dụ, nếu nhiều module cần cùng một AMI đã được chọn theo bộ lọc, khai báo một lần ở root:
+For instance, if multiple modules need the same filtered AMI, declare it once in the root:
 
 ```hcl
 data "aws_ami" "application" {
@@ -175,11 +175,11 @@ module "worker" {
 }
 ```
 
-Cả hai module dùng cùng kết quả tra cứu. Terraform không cần một data source khác chỉ vì có thêm một consumer. Nếu module API và worker có yêu cầu AMI khác nhau, chúng nên dùng các data source hoặc input riêng với điều kiện rõ ràng thay vì dùng chung một kết quả sai ngữ nghĩa.
+Both modules share the same lookup result. Terraform does not need a second data source just for a second consumer. If the API and worker modules have different AMI requirements, they should use separate data sources or inputs with distinct criteria rather than sharing an incorrect result.
 
-### Truyền dữ liệu qua ranh giới module
+### Passing data across module boundaries
 
-Nếu root module đã tra cứu VPC và subnet, có thể truyền ID cần thiết cho module con:
+If the root module already looks up the VPC and subnets, pass the required IDs down to child modules:
 
 ```hcl
 data "aws_vpc" "shared" {
@@ -214,9 +214,9 @@ module "application" {
 }
 ```
 
-Module con nhận những giá trị cần để tạo tài nguyên. Nó không phải tự tìm lại cùng VPC và subnet nếu không có nhu cầu tra cứu độc lập.
+The child module receives the values it needs to create resources. It does not need to re-query the same VPC and subnets unless it has an independent lookup requirement.
 
-Trong module con, khai báo input tương ứng:
+In the child module, declare matching inputs:
 
 ```hcl
 variable "vpc_id" {
@@ -228,15 +228,15 @@ variable "subnet_ids" {
 }
 ```
 
-Thiết kế này làm rõ trách nhiệm: module gọi quyết định đối tượng hạ tầng nào sẽ được dùng; module con triển khai thành phần của nó trên các đầu vào đã nhận.
+This design clarifies responsibilities: the caller selects which infrastructure objects to use; the child module deploys its components using those inputs.
 
-Không nên truyền cả một object lớn nếu module con chỉ cần hai ID. Đầu vào hẹp giúp giao diện module dễ hiểu, dễ kiểm thử và ít phụ thuộc vào cấu trúc nội bộ của data source.
+Avoid passing large objects when the child module only needs two IDs. Narrow inputs make module interfaces easier to understand, test, and decouple from internal data source schemas.
 
-### Tham chiếu resource đang được quản lý
+### Referencing managed resources directly
 
-Nếu một resource được khai báo và quản lý trong cùng cấu hình, hãy tham chiếu trực tiếp thuộc tính của nó thay vì tra cứu lại bằng data source.
+If a resource is declared and managed in the same configuration, reference its attributes directly instead of looking it up with a data source.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -257,15 +257,15 @@ resource "aws_s3_bucket_lifecycle_configuration" "logs" {
 }
 ```
 
-Tham chiếu `aws_s3_bucket.logs.id` thể hiện cả giá trị cần dùng lẫn phụ thuộc. Nếu tạo thêm data source để tìm bucket vừa tạo, cấu hình sẽ phải tra cứu một đối tượng đã có địa chỉ resource trong state và có thể thêm một lần gọi API không cần thiết.
+Referencing `aws_s3_bucket.logs.id` expresses both the value and the dependency. Adding a data source to look up the newly created bucket queries an object already tracked in state and adds an unnecessary API call.
 
-Data source phù hợp khi đối tượng được quản lý bên ngoài phạm vi cấu hình hiện tại, hoặc khi cần đọc thông tin do hệ thống khác sở hữu.
+Data sources fit objects managed outside the current configuration's scope, or information owned by another system.
 
-## 4. Tái sử dụng kết quả mà vẫn giữ cấu hình dễ hiểu
+## 4. Reusing results while keeping configuration readable
 
-### Dùng local values cho biểu thức được lặp lại
+### Using local values for repeated expressions
 
-Local value giúp đặt tên cho một biểu thức hoặc kết quả đã có để nhiều phần cấu hình sử dụng nhất quán:
+Local values name an expression or existing result so multiple places in configuration use it consistently:
 
 ```hcl
 data "aws_caller_identity" "current" {}
@@ -296,45 +296,45 @@ resource "aws_s3_bucket" "backups" {
 }
 ```
 
-Ở đây, hai data source được khai báo một lần và local values đặt tên cho thuộc tính được tái sử dụng. `locals` không phải cache bền vững giữa các lần chạy Terraform và không biến một truy vấn lặp thành dữ liệu được lưu vĩnh viễn. Nếu khai báo hai data source giống nhau ở hai địa chỉ khác nhau, việc gán kết quả vào local sau đó không xóa bỏ hai lần tra cứu đó.
+Here, two data sources are declared once and locals name the reused attributes. `locals` are not a persistent cache across Terraform runs and do not turn duplicate queries into stored data. Declaring two identical data sources at separate addresses and assigning them to locals later will not eliminate the extra lookup.
 
-### Dùng output để công bố dữ liệu module sở hữu
+### Using outputs to expose module-owned data
 
-Module nên công bố những giá trị mà consumer cần thông qua output:
+Modules should publish values consumers need through outputs:
 
 ```hcl
 # modules/network/outputs.tf
 output "vpc_id" {
-  description = "ID của VPC do module quản lý"
+  description = "ID of the VPC managed by this module"
   value       = aws_vpc.main.id
 }
 
 output "private_subnet_ids" {
-  description = "Danh sách subnet riêng"
+  description = "List of private subnets"
   value       = aws_subnet.private[*].id
 }
 ```
 
-Root module có thể dùng các output này làm input cho module khác. Cách này giúp consumer không cần biết resource nội bộ có tên gì và không phải tra cứu lại các tài nguyên mà module sở hữu.
+The root module can feed these outputs as inputs to other modules. Consumers do not need to know internal resource names or re-query resources owned by the module.
 
-Output không nên công bố dữ liệu nhạy cảm nếu consumer không cần. Hãy thiết kế giao diện module với các giá trị tối thiểu cần thiết.
+Outputs should not expose sensitive data unless consumers require it. Design module interfaces around the minimal set of necessary values.
 
-### Chọn nơi thực hiện data lookup
+### Choosing where to place data lookups
 
-Có hai lựa chọn thường gặp:
+Two common options:
 
-| Vị trí tra cứu | Phù hợp khi | Cần lưu ý |
+| Lookup location | Suitable when | Considerations |
 |---|---|---|
-| Root module | Nhiều module con dùng chung một đối tượng hoặc cùng một kết quả tra cứu | Root chịu trách nhiệm chọn đối tượng và truyền đầu vào |
-| Module con | Module tự chịu trách nhiệm tìm một đối tượng bên ngoài theo hợp đồng riêng | Nhiều instance của module có thể lặp lại cùng truy vấn nếu không thiết kế đầu vào phù hợp |
+| Root module | Multiple child modules share the same object or lookup result | Root is responsible for selecting the object and passing inputs |
+| Child module | Module independently locates an external object under its own contract | Multiple module instances may repeat identical queries without proper input design |
 
-Không có quy tắc rằng mọi data source đều phải đặt ở root. Nếu module là một đơn vị độc lập và tự xác định đối tượng tích hợp bên ngoài, tra cứu bên trong có thể làm giao diện module đơn giản hơn. Nhưng nếu nhiều module cùng tìm một đối tượng giống nhau, hãy cân nhắc đưa kết quả lên tầng gọi và truyền xuống.
+There is no rule forcing every data source into the root. If a module is a standalone unit that resolves its own external integration target, an internal lookup can simplify its interface. However, when multiple modules look up the exact same object, consider lifting the query to the caller and passing results down.
 
-## 5. Thu hẹp truy vấn ngay tại provider
+## 5. Narrowing queries at the provider
 
-Một data source có thể trả về nhiều kết quả. Nếu chỉ cần một đối tượng, hãy dùng bộ lọc cụ thể mà provider hỗ trợ để giảm lượng dữ liệu trả về và công việc lọc ở phía Terraform.
+A data source can return multiple objects. When you only need one object, use provider-supported filters to shrink returned payloads and eliminate Terraform-side filtering.
 
-Ví dụ, thay vì lấy danh sách instance rộng rồi lọc theo tag trong local, hãy dùng filter ở data source:
+For example, rather than fetching a broad list of instances and filtering by tag in locals, filter directly in the data source:
 
 ```hcl
 data "aws_instances" "web" {
@@ -351,71 +351,71 @@ locals {
 }
 ```
 
-Ví dụ này giới hạn tập instance theo tag và trạng thái ngay tại truy vấn. Cú pháp filter cụ thể phụ thuộc data source và phiên bản provider; hãy chọn những thuộc tính được tài liệu của provider hỗ trợ.
+This example narrows the instance set by tags and state right in the query. Exact filter syntax varies by data source and provider version; use attributes supported by your provider's documentation.
 
-Các nguyên tắc hữu ích:
+Helpful guidelines:
 
-- Lọc theo ID, tag, trạng thái, vùng hoặc thuộc tính định danh ngay trong data source nếu API/provider hỗ trợ.
-- Tránh đọc tất cả đối tượng rồi lọc cục bộ khi có thể truy vấn chính xác hơn.
-- Chỉ yêu cầu các trường cần thiết nếu API/provider có khả năng chọn trường.
-- Không thực hiện một lookup cho mỗi phần tử nếu một truy vấn có thể trả về tập kết quả cần dùng.
-- Không dùng một kết quả tra cứu chung cho các môi trường, vùng hoặc tài khoản khác nhau nếu điều kiện lựa chọn không giống nhau.
+- Filter by ID, tags, state, region, or identifying attributes directly in the data source when supported.
+- Avoid fetching all objects and filtering locally when a more precise query exists.
+- Request only needed fields if the API/provider supports field selection.
+- Avoid issuing one lookup per element when a single query can return the needed set.
+- Never share one lookup across different environments, regions, or accounts if selection criteria differ.
 
-## 6. Những trường hợp phụ thuộc và tra cứu cần được giữ lại
+## 6. Dependencies and lookups that should be kept
 
-Tối ưu đồ thị không có nghĩa là loại bỏ mọi phụ thuộc hoặc gom mọi lookup thành một. Cạnh và data source cần được giữ khi chúng biểu diễn điều kiện thật.
+Graph optimization does not mean stripping all dependencies or merging every lookup into one. Keep edges and data sources when they represent genuine conditions.
 
-### Phụ thuộc hành vi không thể biểu diễn bằng giá trị
+### Behavioral dependencies not expressible as values
 
-Có những trường hợp một thao tác cần chờ một thao tác khác dù không đọc trực tiếp thuộc tính của nó. Ví dụ instance phải đợi policy attachment hoàn tất trước khi khởi động để có quyền cần thiết. Đây là lý do hợp lệ cho một `depends_on` hẹp.
+Some operations must wait for another even without reading an attribute directly. For instance, an instance waiting for a policy attachment before starting so it has required permissions is a valid reason for a narrow `depends_on`.
 
-Hãy đặt comment giải thích hành vi cần bảo đảm. Người đọc sau này sẽ biết tại sao cạnh này tồn tại và có thể đánh giá lại khi kiến trúc thay đổi.
+Add a comment explaining the behavior being protected. Future readers will understand why the edge exists and can re-evaluate it if the architecture changes.
 
-### Lookup phụ thuộc vào tài nguyên vừa được tạo
+### Lookups depending on newly created resources
 
-Một data source có thể cần đọc đối tượng được tạo hoặc cập nhật trong cùng lần apply. Khi đó, phụ thuộc và việc trì hoãn đọc có thể là cần thiết để nhận dữ liệu mới nhất. Đừng cố ép data source đọc ở plan nếu đầu vào chưa tồn tại hoặc chưa ổn định.
+A data source may need to read an object created or updated in the same apply. In that case, the dependency and deferred read are necessary to fetch up-to-date data. Do not try to force a data source to evaluate during plan if its inputs do not yet exist or are unstable.
 
-### Lookup có điều kiện khác nhau
+### Lookups with different criteria
 
-Hai data source cùng loại nhưng dùng region, account, environment hoặc filter khác nhau không phải truy vấn trùng. Chúng đại diện cho các đối tượng khác nhau và cần được giữ riêng.
+Two data sources of the same type targeting different regions, accounts, environments, or filters are not duplicates. They represent distinct objects and should remain separate.
 
-### Ranh giới sở hữu khác nhau
+### Different ownership boundaries
 
-Nếu module khác hoặc một nhóm khác sở hữu resource, data source có thể là giao diện đọc phù hợp. Không nên thay data source bằng một tham chiếu resource không tồn tại trong state của cấu hình hiện tại.
+If another module or team owns a resource, a data source can be the right read interface. Do not replace a data source with a direct resource reference that does not exist in the current configuration's state.
 
-## 7. Đo hiệu quả sau khi chỉnh sửa
+## 7. Measuring results after edits
 
-Đừng đánh giá thành công chỉ bằng số dòng HCL ít hơn. Hãy so sánh hành vi trước và sau với cùng workspace, cùng phiên bản Terraform/provider và cùng đầu vào.
+Never judge success solely by fewer lines of HCL. Compare before-and-after behavior using the same workspace, Terraform/provider versions, and inputs.
 
-Có thể ghi nhận:
+Track:
 
-| Chỉ số | Cách quan sát | Điều cần tìm |
+| Metric | How to observe | What to look for |
 |---|---|---|
-| Thời gian plan | Đo thời gian lệnh plan | Có giảm sau khi loại bỏ phụ thuộc dư thừa không? |
-| Thời gian apply | Đo thời gian hoàn thành apply | Các nhánh độc lập có được chạy song song hơn không? |
-| Số lần đọc data source | Quan sát log Terraform/provider và dấu vết API | Cùng đối tượng còn bị tra cứu nhiều lần không? |
-| Giá trị chưa xác định | So sánh plan trước và sau | Có ít giá trị `known after apply` do lookup bị trì hoãn hơn không? |
-| Lỗi throttling hoặc retry | Đọc lỗi provider và log API | Số request lặp hoặc áp lực API có giảm không? |
-| Độ rõ của plan | Review plan | Thay đổi có dễ hiểu và dự đoán hơn không? |
+| Plan duration | Time the plan command | Did it drop after removing redundant dependencies? |
+| Apply duration | Time apply completion | Are independent branches running more concurrently? |
+| Data source read count | Inspect Terraform/provider logs and API traces | Is the same object still queried multiple times? |
+| Unknown values | Compare before/after plans | Are there fewer `known after apply` values from deferred lookups? |
+| Throttling or retry errors | Check provider errors and API logs | Have repeated requests or API pressure dropped? |
+| Plan clarity | Review plan output | Are changes easier to read and predict? |
 
-Một quy trình đo có thể thực hiện như sau:
+Measurement steps:
 
-1. Lưu lại thời gian plan/apply, các dòng đọc data source và các giá trị chưa xác định ở bản hiện tại.
-2. Chọn một cụm phụ thuộc hoặc lookup có dấu hiệu dư thừa.
-3. Thay đổi một nhóm nhỏ: bỏ cạnh trùng, thu hẹp `depends_on`, hoặc dùng chung một data source.
-4. Chạy `terraform validate` và tạo plan mới trong cùng điều kiện.
-5. So sánh số thao tác, thứ tự, giá trị plan và thời gian.
-6. Xác nhận các điều kiện thứ tự cần thiết vẫn được giữ và thay đổi không làm mất đối tượng cần quản lý.
+1. Record current plan/apply times, data source read lines, and unknown values.
+2. Pick one cluster of dependencies or lookups showing redundancy.
+3. Make a small, focused change: remove duplicate edges, narrow `depends_on`, or consolidate a data source.
+4. Run `terraform validate` and generate a new plan under identical conditions.
+5. Compare operation counts, ordering, plan values, and durations.
+6. Verify required ordering constraints remain intact and no managed objects are dropped.
 
-Không dùng `-target` như cách tối ưu thường xuyên để né một đồ thị phụ thuộc rộng. Targeted operation chỉ tác động tới một phần đồ thị và có thể để lại thay đổi chưa được xử lý ở nơi khác. Nó hữu ích trong một số tình huống khôi phục hoặc thao tác có chủ đích, nhưng không thay thế việc sửa quan hệ phụ thuộc trong cấu hình.
+Do not use `-target` as a routine optimization to bypass a broad dependency graph. Targeted operations touch only part of the graph and can leave related changes unapplied elsewhere. It helps in specific recovery or intentional scenarios, not as a substitute for fixing configuration dependencies.
 
-Tương tự, giảm `-parallelism` có thể giúp hạn chế áp lực lên API hoặc xử lý throttling trong môi trường cụ thể, nhưng không làm giảm số lookup trùng lặp. Tăng `-parallelism` cũng không thể vượt qua một cạnh phụ thuộc bắt buộc. Hãy xử lý nguyên nhân trước khi điều chỉnh tham số thực thi.
+Similarly, lowering `-parallelism` can ease API pressure or handle throttling in specific environments, but does not reduce duplicate lookups. Raising `-parallelism` cannot bypass a mandatory dependency edge either. Address root causes before tuning execution flags.
 
-Không tắt refresh hoặc bỏ qua dữ liệu mới nhất chỉ để rút ngắn thời gian plan mà chưa hiểu rủi ro. Plan cần thông tin đủ mới để đánh giá thay đổi. Nếu provider hoặc API chậm, hãy đo riêng thời gian đọc và xác định lookup nào thực sự cần thiết.
+Do not disable refresh or skip fresh data just to shorten plan time without understanding the risks. Plans need sufficiently fresh data to evaluate changes. If providers or APIs are slow, measure read times separately and determine which lookups are genuinely required.
 
-## 8. Ví dụ tổng hợp: dùng chung thông tin mạng cho nhiều module
+## 8. End-to-end example: sharing network data across modules
 
-Giả sử một hệ thống có module mạng, API và worker. Root module tra cứu một VPC hiện hữu, sau đó dùng output hoặc input để chia sẻ ID và subnet:
+Suppose a system has network, API, and worker modules. The root module looks up an existing VPC and passes its ID and subnets via outputs or inputs:
 
 ```hcl
 data "aws_vpc" "selected" {
@@ -457,27 +457,27 @@ module "worker" {
 }
 ```
 
-Trong cấu trúc này, root module thực hiện lookup VPC và subnet một lần trong cấu hình. Cả API và worker nhận cùng dữ liệu đầu vào. Các tham chiếu tạo phụ thuộc ngầm tới kết quả tra cứu, do đó không cần thêm `depends_on = [data.aws_vpc.selected, data.aws_subnets.private]` cho từng module.
+In this layout, the root module performs the VPC and subnet lookups once. Both API and worker receive the same input data. Attribute references create implicit dependencies on those lookup results, eliminating any need for `depends_on = [data.aws_vpc.selected, data.aws_subnets.private]` on each module.
 
-Nếu worker cần một subnet riêng với tiêu chí khác, hãy bổ sung lookup phù hợp hoặc truyền một danh sách đã chọn theo hợp đồng rõ ràng. Không ép hai module dùng cùng tập subnet chỉ để giảm số data source nếu điều đó làm sai yêu cầu kiến trúc.
+If the worker needs separate subnets matching different criteria, add an appropriate lookup or pass a selected list under a clear contract. Never force two modules onto the same subnet set just to cut a data source if it violates architectural requirements.
 
-## 9. Lỗi thường gặp khi tối ưu
+## 9. Common optimization pitfalls
 
-- **Xóa mọi `depends_on`:** có thể làm mất quan hệ hành vi mà Terraform không suy ra được. Chỉ loại bỏ cạnh dư thừa sau khi xác định lý do tồn tại của nó.
-- **Thay mọi data source bằng local:** local chỉ đặt tên và tái sử dụng biểu thức; nó không đọc tài nguyên bên ngoài và không cache API qua các lần chạy.
-- **Đưa tất cả lookup lên root:** có thể khiến module con phụ thuộc vào quá nhiều chi tiết của root. Chỉ chia sẻ kết quả khi có nhiều consumer hoặc cần kiểm soát lựa chọn ở tầng gọi.
-- **Dùng data source để tìm resource do chính cấu hình quản lý:** làm mất lợi ích của tham chiếu trực tiếp và có thể thêm một lần đọc API.
-- **Tra cứu tập dữ liệu quá rộng:** gây tải API và xử lý thừa. Hãy thu hẹp filter tại provider.
-- **Thêm `depends_on` ở cấp module để chữa lỗi thứ tự:** có thể trì hoãn nhiều data source và làm plan kém cụ thể. Xác định đúng hành vi cần chờ rồi thu hẹp cạnh.
-- **Chạy targeted plan/apply như thói quen:** có thể bỏ sót thay đổi liên quan trong đồ thị. Hãy sửa cấu hình và xem toàn bộ plan trong quy trình bình thường.
-- **Chỉ đo tổng thời gian:** không chỉ ra nút thắt nằm ở provider, data source, dependency hay API. Hãy quan sát từng nhóm thao tác.
+- **Deleting all `depends_on`:** can break behavioral ordering Terraform cannot infer. Remove edges only after confirming why they exist.
+- **Replacing data sources with locals:** locals only name and reuse expressions; they do not read external resources or cache API calls across runs.
+- **Lifting every lookup to root:** can couple child modules too tightly to root details. Share results only when multiple consumers use them or callers govern selection.
+- **Using data sources to look up resources managed by the same configuration:** loses direct-reference benefits and may add an extra API read.
+- **Querying overly broad datasets:** adds API load and unnecessary local processing. Tighten provider filters.
+- **Adding module-level `depends_on` to fix ordering errors:** can defer many data sources and obscure plans. Pinpoint the exact behavior requiring waiting and narrow the edge.
+- **Running targeted plan/apply out of habit:** risks missing related changes in the graph. Fix configuration and review full plans in normal workflows.
+- **Measuring only total duration:** hides whether the bottleneck is the provider, data sources, dependencies, or API. Observe each operation group.
 
-## Tự kiểm tra
+## Self-check
 
-1. Vì sao tham chiếu `module.network.private_subnet_ids` thường tốt hơn khai báo `depends_on = [module.network]` nếu ứng dụng chỉ cần danh sách subnet?
-2. Một root module và ba module con cùng tra cứu một VPC theo cùng tag. Bạn sẽ tổ chức lookup và input như thế nào?
-3. Vì sao local value không phải bộ nhớ cache cho data source?
-4. Khi nào một data source bị trì hoãn tới apply, và điều đó ảnh hưởng thế nào tới giá trị trong plan?
-5. Một nhóm đã giảm số data source nhưng thời gian apply không thay đổi. Bạn cần đo thêm điều gì trước khi kết luận tối ưu không hiệu quả?
+1. Why is referencing `module.network.private_subnet_ids` usually better than declaring `depends_on = [module.network]` when an application only needs the subnet list?
+2. A root module and three child modules all look up the same VPC by identical tags. How would you structure lookups and inputs?
+3. Why is a local value not a cache for a data source?
+4. When is a data source deferred until apply, and how does that affect plan values?
+5. A team reduced its data source count, yet apply duration stayed unchanged. What else should you measure before concluding the optimization had no effect?
 
-Một câu trả lời tốt cần nêu rõ quan hệ dữ liệu thực tế, cạnh phụ thuộc nào cần giữ, lookup nào có thể tái sử dụng và bằng chứng dùng để so sánh hiệu năng.
+A strong answer identifies actual data relationships, which dependency edges must remain, which lookups can be reused, and the evidence used to compare performance.

@@ -1,15 +1,15 @@
-# Quan hệ tùy chọn và sự khác nhau giữa optional với nullable
+# Optional relationships and the difference between optional and nullable
 
-## 1. Quan hệ đơn trị có thể tồn tại hoặc vắng mặt
+## 1. A single-valued association can be present or absent
 
-Trong Hibernate ORM, **quan hệ đơn trị** (*to-one association*) là thuộc tính entity tham chiếu tới tối đa một entity khác. Hai kiểu phổ biến là:
+In Hibernate ORM, a **single-valued association** (*to-one association*) is an entity property referencing at most one other entity. Two common types are:
 
-- **`@ManyToOne`:** nhiều entity nguồn có thể trỏ tới cùng một entity đích. Ví dụ nhiều đơn hàng cùng thuộc một khách hàng.
-- **`@OneToOne`:** mỗi entity nguồn liên kết tối đa một entity đích và ngược lại, tùy vai trò sở hữu của hai phía. Ví dụ một nhân viên có tối đa một thẻ ra vào.
+- **`@ManyToOne`:** many source entities can point to the same target entity. For example, many orders belong to one customer.
+- **`@OneToOne`:** each source entity links to at most one target entity and vice versa, depending on the ownership roles of the two sides. For example, an employee has at most one access card.
 
-Không phải quan hệ nào cũng bắt buộc. Một đơn hàng **phải** có khách hàng, nhưng **có thể** không dùng mã giảm giá. Một nhân viên mới **có thể** chưa có thẻ ra vào. Sự khác biệt này ảnh hưởng cách khai báo mapping ở Java, cách Hibernate xử lý trạng thái entity và cách thiết kế khóa ngoại trong database.
+Not every relationship is mandatory. An order **must** have a customer, but **may** not use a coupon. A new employee **may** not have an access card yet. This distinction affects how mappings are declared in Java, how Hibernate handles entity state, and how foreign keys are designed in the database.
 
-Hai thuộc tính hay xuất hiện gần nhau là:
+Two attributes that frequently appear together are:
 
 ```java
 @ManyToOne(optional = false)
@@ -17,33 +17,33 @@ Hai thuộc tính hay xuất hiện gần nhau là:
 private Customer customer;
 ```
 
-Thoạt nhìn, `optional = false` và `nullable = false` có vẻ nói cùng một điều: “không được trống”. Thực tế, chúng có **trọng tâm khác nhau**:
+At first glance, `optional = false` and `nullable = false` seem to say the same thing: "cannot be empty." In reality, they have **different focuses**:
 
-> **`optional` diễn đạt tính bắt buộc của mối liên kết ở mô hình đối tượng/persistence; `nullable` mô tả khả năng nhận `NULL` của cột liên kết khi ánh xạ ra schema quan hệ.**
+> **`optional` expresses whether the link is required in the object/persistence model; `nullable` describes whether the link column allows `NULL` when mapped to the relational schema.**
 
-Để thiết kế đúng, cần hiểu **ràng buộc ở tầng mapping**, **giá trị của khóa ngoại trong bảng**, và **constraint thật sự có trong database**. Ba thứ này phải nhất quán với quy tắc nghiệp vụ.
+To design properly, you need to understand **mapping-level rules**, **foreign key values in the table**, and **actual constraints in the database**. All three must align with business rules.
 
-## 2. Nhìn một quan hệ qua mô hình Java và database
+## 2. Viewing a relationship through Java and database models
 
-Giả sử entity `PurchaseOrder` có hai liên kết:
+Suppose the `PurchaseOrder` entity has two links:
 
 ```java
-private Customer customer; // Bắt buộc.
-private Coupon coupon;     // Tùy chọn.
+private Customer customer; // Required.
+private Coupon coupon;     // Optional.
 ```
 
-Trong Java, `customer` và `coupon` đều là **tham chiếu object**; mỗi tham chiếu có thể mang `null` về mặt cú pháp của ngôn ngữ. Hibernate/JPA cần metadata để biết quan hệ nào về mặt mô hình **được phép thiếu**, và ở database cần lưu trạng thái đó như thế nào.
+In Java, both `customer` and `coupon` are **object references**; syntactically in the language, either reference can hold `null`. Hibernate/JPA needs metadata to know which relationship **may be absent** in the model, and how to store that state in the database.
 
 ```mermaid
 flowchart LR
     O["PurchaseOrder<br/>customer: Customer<br/>coupon: Coupon?"]
     C["Customer<br/>id = 17"]
     P["Coupon<br/>id = 8"]
-    O -->|"bắt buộc"| C
-    O -.->|"tùy chọn"| P
+    O -->|"required"| C
+    O -.->|"optional"| P
 ```
 
-Trong schema:
+In the schema:
 
 ```sql
 CREATE TABLE customers (
@@ -67,25 +67,25 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Ví dụ dữ liệu:
+Sample data:
 
-| purchase_orders.id | customer_id | coupon_id | Ý nghĩa |
+| purchase_orders.id | customer_id | coupon_id | Meaning |
 |---|---|---|---|
-| 101 | 17 | `NULL` | Đơn hàng có khách, không dùng mã giảm giá |
-| 102 | 17 | 8 | Đơn hàng có khách và mã giảm giá số 8 |
+| 101 | 17 | `NULL` | Order with a customer, no coupon used |
+| 102 | 17 | 8 | Order with a customer and coupon number 8 |
 
-Ở đây:
+Here:
 
-- Cột `customer_id NOT NULL` thể hiện đơn hàng **luôn phải lưu một khóa khách hàng**.
-- Cột `coupon_id NULL` cho phép **không có khóa mã giảm giá**.
-- Các **foreign key constraint** kiểm tra rằng ID khác `NULL` phải tham chiếu đến bản ghi đích hợp lệ.
-- Dấu `NULL` trong `coupon_id` là **sự vắng mặt của liên kết**, khác với việc lưu ID không tồn tại.
+- The `customer_id NOT NULL` column indicates an order **must always store a customer key**.
+- The `coupon_id NULL` column allows **having no coupon key**.
+- The **foreign key constraints** check that any non-`NULL` ID references a valid target record.
+- A `NULL` in `coupon_id` means **absence of a link**, unlike storing a non-existent ID.
 
-Với foreign key thông thường, `NULL` được cho phép khi cột nullable; còn giá trị không-null bị kiểm tra tồn tại ở bảng được tham chiếu. Nếu cột không có FK constraint thật sự, database có thể chứa một ID “mồ côi”, điều này **không phải** ý nghĩa của quan hệ tùy chọn.
+With a standard foreign key, `NULL` is allowed when the column is nullable; non-null values are verified against the referenced table. If the column lacks a real FK constraint, the database could store an "orphan" ID, which is **not** the meaning of an optional relationship.
 
-## 3. @ManyToOne(optional = ...): quan hệ bắt buộc hay tùy chọn
+## 3. @ManyToOne(optional = ...): required or optional relationship
 
-Khai báo ví dụ:
+Example declaration:
 
 ```java
 import jakarta.persistence.FetchType;
@@ -101,45 +101,45 @@ private Customer customer;
 private Coupon coupon;
 ```
 
-`@ManyToOne(optional = true)` cho phép association không có entity đích. `@ManyToOne(optional = false)` tuyên bố association là **bắt buộc** trong mô hình persistence.
+`@ManyToOne(optional = true)` allows the association to have no target entity. `@ManyToOne(optional = false)` declares the association as **required** in the persistence model.
 
-Giá trị mặc định của `optional` đối với `@ManyToOne` là **`true`**. Nghĩa là nếu chỉ viết:
+The default value of `optional` for `@ManyToOne` is **`true`**. That means writing only:
 
 ```java
 @ManyToOne
 private Coupon coupon;
 ```
 
-thì về mặt annotation, liên kết được xem là tùy chọn trừ khi các yếu tố mapping/cấu hình khác quy định ngược lại. Tuy nhiên, trong code thực tế, **khai báo tường minh** thường rõ nghĩa hơn, nhất là với association bắt buộc.
+treats the link as optional at the annotation level unless other mapping/configuration factors dictate otherwise. In real-world code, however, **explicit declarations** are clearer, especially for required associations.
 
-### Tác động của optional=false
+### Impact of optional=false
 
-Khi đánh dấu quan hệ bắt buộc:
+When marking a relationship as required:
 
-1. **Mô hình:** entity hợp lệ được kỳ vọng phải có tham chiếu tới entity đích.
-2. **Hibernate ORM:** provider có thể sử dụng thông tin này trong xử lý mapping, flush và một số quyết định tối ưu association/fetch.
-3. **Schema generation:** provider có thể suy ra nullability không cho phép `NULL` khi sinh schema, ngay cả khi các thuộc tính khác trên cột chưa được khai báo đầy đủ.
-4. **Dữ liệu thực tế:** để bảo vệ ngay cả những lệnh SQL chạy ngoài ORM, schema phải thực sự có `NOT NULL` và FK phù hợp.
+1. **Model:** a valid entity is expected to have a reference to the target entity.
+2. **Hibernate ORM:** the provider can use this information in mapping processing, flushing, and certain association/fetch optimizations.
+3. **Schema generation:** the provider may infer non-nullability (disallowing `NULL`) when generating schema, even if other column attributes are not fully declared.
+4. **Actual data:** to guard against SQL statements executed outside the ORM, the schema must actually have `NOT NULL` and the appropriate FK.
 
-**`optional = false` không biến Java thành ngôn ngữ không-null.** Vẫn có thể viết `order.setCustomer(null)` nếu setter cho phép; lỗi có thể chỉ xuất hiện khi validation/flush/database kiểm tra.
+**`optional = false` does not turn Java into a non-null language.** You can still write `order.setCustomer(null)` if a setter permits it; errors may only appear when validation/flush/database checks run.
 
-### Tác động của optional=true
+### Impact of optional=true
 
-Quan hệ được khai báo tùy chọn có thể hợp lệ ở trạng thái:
+A relationship declared optional can validly be in the state:
 
 ```java
 order.setCoupon(null);
 ```
 
-Nếu `coupon_id` được phép `NULL` trong schema và entity đang managed, Hibernate có thể cập nhật FK thành `NULL` khi flush/commit. Điều này **không xóa entity `Coupon`**; nó chỉ gỡ liên kết của đơn hàng.
+If `coupon_id` is allowed to be `NULL` in the schema and the entity is managed, Hibernate can update the FK to `NULL` on flush/commit. This **does not delete the `Coupon` entity**; it only detaches the link from the order.
 
-Với quan hệ tùy chọn, hãy xác định rõ ý nghĩa nghiệp vụ của `null`. Chẳng hạn “không có coupon” khác “coupon đã hết hạn” hoặc “coupon có ID nhưng đã bị xóa khỏi database”. Các trạng thái đó không nên bị trộn lẫn.
+For optional relationships, define the business meaning of `null` clearly. For instance, "no coupon" differs from "expired coupon" or "coupon with an ID that was deleted from the database." Those states must not be conflated.
 
-## 4. @OneToOne(optional = ...): thêm ràng buộc tính duy nhất
+## 4. @OneToOne(optional = ...): adding uniqueness constraints
 
-`@OneToOne` cũng có thuộc tính `optional`, mặc định **`true`**.
+`@OneToOne` also has an `optional` attribute, defaulting to **`true`**.
 
-Ví dụ một nhân viên có thể chưa được cấp thẻ ra vào:
+For example, an employee might not yet have an access card issued:
 
 ```java
 import jakarta.persistence.Entity;
@@ -162,24 +162,24 @@ public class Employee {
 }
 ```
 
-Về mô hình quan hệ, bảng `employee` (hoặc tên bảng thực tế theo naming strategy) có thể chứa:
+In the relational model, the `employee` table (or actual table name per naming strategy) can contain:
 
 ```sql
 access_card_id BIGINT NULL UNIQUE
 ```
 
-và khóa ngoại `access_card_id` tham chiếu `access_cards(id)`.
+and a foreign key `access_card_id` referencing `access_cards(id)`.
 
-Ở đây có **hai ràng buộc độc lập**:
+Here there are **two independent constraints**:
 
-- **Optionality:** `access_card_id` có thể `NULL` vì nhân viên chưa có thẻ.
-- **Uniqueness:** nếu có thẻ, một thẻ không được gắn cho nhiều nhân viên trong quan hệ one-to-one.
+- **Optionality:** `access_card_id` can be `NULL` because the employee does not have a card yet.
+- **Uniqueness:** if a card is assigned, one card cannot be attached to multiple employees in a one-to-one relationship.
 
-Hành vi của unique constraint đối với nhiều giá trị `NULL` có thể khác giữa các hệ quản trị. Chẳng hạn, PostgreSQL mặc định cho phép nhiều giá trị `NULL` trong một unique constraint thông thường; một số hệ thống cần cú pháp/index thích hợp để hiện thực quy tắc mong muốn. Vì vậy cần kiểm tra **DDL thực tế của database**, thay vì suy luận từ `unique = true`.
+The behavior of a unique constraint with multiple `NULL` values can differ across DBMSs. For example, PostgreSQL by default allows multiple `NULL` values in a standard unique constraint; some systems need specific syntax/indexes to implement the desired rule. Thus you must check the **actual database DDL**, rather than inferring behavior from `unique = true`.
 
-### optional=false trong @OneToOne
+### optional=false in @OneToOne
 
-Nếu mỗi nhân viên bắt buộc có thẻ:
+If every employee is required to have a card:
 
 ```java
 @OneToOne(optional = false)
@@ -187,15 +187,15 @@ Nếu mỗi nhân viên bắt buộc có thẻ:
 private AccessCard accessCard;
 ```
 
-Mô hình yêu cầu mỗi nhân viên có liên kết đến một thẻ và mỗi thẻ chỉ gắn với tối đa một nhân viên. Tuy nhiên, **quan hệ một-một không tự động yêu cầu mọi thẻ đều phải có nhân viên**; đó là quy tắc chiều ngược lại cần thiết kế riêng.
+The model requires every employee to link to a card, and each card to be assigned to at most one employee. However, **a one-to-one relationship does not automatically require every card to have an employee**; that is a reverse-direction rule requiring separate design.
 
-### @OneToOne và @ManyToOne khác nhau ở đâu?
+### How do @OneToOne and @ManyToOne differ?
 
-Một `@ManyToOne` cho phép nhiều đơn hàng dùng chung coupon. Một `@OneToOne` gắn với một cột FK có uniqueness để ngăn nhiều owner trỏ cùng entity đích. **`optional` hoạt động tương tự về ý nghĩa thiếu liên kết, còn one-to-one bổ sung ràng buộc về tính đơn nhất**.
+A `@ManyToOne` allows multiple orders to share a coupon. A `@OneToOne` pairs with a unique FK column to prevent multiple owners from pointing to the same target entity. **`optional` works similarly in expressing an absent link, while one-to-one adds the uniqueness constraint**.
 
-## 5. @JoinColumn(nullable = ...): mô tả nullability của khóa ngoại
+## 5. @JoinColumn(nullable = ...): describing foreign key nullability
 
-`@JoinColumn` ánh xạ cột dùng để liên kết hai bảng. Đối với quan hệ đơn trị mà entity nguồn sở hữu FK:
+`@JoinColumn` maps the column used to join two tables. For a single-valued association where the source entity owns the FK:
 
 ```java
 @ManyToOne
@@ -203,26 +203,26 @@ Một `@ManyToOne` cho phép nhiều đơn hàng dùng chung coupon. Một `@One
 private Customer customer;
 ```
 
-`nullable = false` biểu thị cột `customer_id` không được `NULL` khi Hibernate sử dụng thông tin đó để sinh schema. Giá trị mặc định của `JoinColumn.nullable` là **`true`**.
+`nullable = false` indicates that the `customer_id` column cannot be `NULL` when Hibernate uses that metadata to generate the schema. The default value of `JoinColumn.nullable` is **`true`**.
 
-**Điều cần phân biệt:**
+**What to distinguish:**
 
-- `@JoinColumn(nullable = false)` nói về **đặc tính cột nối ở database/DDL**.
-- `@ManyToOne(optional = false)` hoặc `@OneToOne(optional = false)` nói về **tính bắt buộc của association trong mô hình**.
-- Cột chỉ có constraint `NOT NULL` mà không có **FOREIGN KEY** vẫn có thể chứa số ID không tồn tại ở bảng đích.
+- `@JoinColumn(nullable = false)` speaks to **the join column's characteristic in the database/DDL**.
+- `@ManyToOne(optional = false)` or `@OneToOne(optional = false)` speaks to **whether the association is required in the model**.
+- A column with only `NOT NULL` and no **FOREIGN KEY** can still hold an ID number that does not exist in the target table.
 
-Trong JPA, `@JoinColumn` còn có `name`, `referencedColumnName`, `unique`, `foreignKey` và các thuộc tính khác để diễn đạt cấu trúc quan hệ. Hãy đặt `nullable` ở đúng **phía sở hữu cột FK**, không đặt nhầm ở một phía chỉ có `mappedBy`.
+In JPA, `@JoinColumn` also has `name`, `referencedColumnName`, `unique`, `foreignKey`, and other attributes to express the relationship structure. Place `nullable` on the **side owning the FK column**, not mistakenly on a side with only `mappedBy`.
 
-### Khác @Column(nullable) như thế nào?
+### How does it differ from @Column(nullable)?
 
-`@Column(nullable = false)` thông thường áp dụng cho **cột chứa giá trị cơ bản**:
+`@Column(nullable = false)` normally applies to **columns holding basic values**:
 
 ```java
 @Column(name = "order_number", nullable = false)
 private String orderNumber;
 ```
 
-`@JoinColumn(nullable = false)` áp dụng cho **cột FK nối tới entity khác**:
+`@JoinColumn(nullable = false)` applies to **FK columns linking to another entity**:
 
 ```java
 @ManyToOne(optional = false)
@@ -230,24 +230,24 @@ private String orderNumber;
 private Customer customer;
 ```
 
-Đừng dùng `@Column` thay cho `@JoinColumn` để diễn tả association entity. Hai annotation ánh xạ những loại dữ liệu khác nhau.
+Do not use `@Column` instead of `@JoinColumn` to describe an entity association. The two annotations map different kinds of data.
 
-## 6. Ma trận optional và nullable
+## 6. Matrix of optional and nullable
 
-Về khái niệm, ta có thể hình dung bốn trường hợp:
+Conceptually, we can picture four cases:
 
-| `optional` trên association | `nullable` trên join column | Ý nghĩa mong muốn | Đánh giá |
+| `optional` on association | `nullable` on join column | Intended meaning | Assessment |
 |---|---|---|---|
-| `true` | `true` | Có thể vắng liên kết; FK có thể `NULL` | **Nhất quán** cho quan hệ tùy chọn |
-| `false` | `false` | Phải có liên kết; FK không được `NULL` | **Nhất quán** cho quan hệ bắt buộc |
-| `true` | `false` | Java mapping cho phép thiếu liên kết nhưng DB yêu cầu FK | **Mâu thuẫn**, có thể thất bại khi lưu `null` |
-| `false` | `true` | Mapping yêu cầu liên kết nhưng mô tả cột cho phép `NULL` | **Mâu thuẫn**, dễ tạo dữ liệu sai nếu DB thiếu constraint |
+| `true` | `true` | Link may be absent; FK can be `NULL` | **Consistent** for optional relationships |
+| `false` | `false` | Link must exist; FK cannot be `NULL` | **Consistent** for required relationships |
+| `true` | `false` | Java mapping allows missing link, but DB requires FK | **Contradictory**, may fail when saving `null` |
+| `false` | `true` | Mapping requires link, yet column metadata allows `NULL` | **Contradictory**, risks bad data if DB lacks constraint |
 
-Đây là **ma trận khái niệm để nhận ra yêu cầu nghiệp vụ**. Kết quả DDL thực tế khi khai báo hai giá trị mâu thuẫn **không được bảo đảm là phép kết hợp máy móc**: Hibernate có thể suy ra non-nullability từ `optional = false` hoặc những ràng buộc mapping khác, tùy version và cấu trúc association. Vì vậy không nên kỳ vọng cấu hình `optional = false, nullable = true` chắc chắn sinh cột nullable.
+This is a **conceptual matrix for recognizing business requirements**. Actual DDL output when declaring contradictory values **is not guaranteed to be a mechanical combination**: Hibernate may infer non-nullability from `optional = false` or other mapping constraints, depending on version and association structure. Therefore, do not expect `optional = false, nullable = true` to reliably generate a nullable column.
 
-### Trường hợp mâu thuẫn 1: optional=true nhưng DB NOT NULL
+### Contradiction case 1: optional=true but DB NOT NULL
 
-Giả sử mapping:
+Suppose the mapping is:
 
 ```java
 @ManyToOne(optional = true)
@@ -255,11 +255,11 @@ Giả sử mapping:
 private Customer customer;
 ```
 
-và database có `customer_id NOT NULL`. Ứng dụng vẫn có thể gán `customer = null` trong Java, nhưng khi insert/update Hibernate/database có thể từ chối vì cột FK bắt buộc. Mã Java nói “có thể không có customer”, trong khi schema nói “luôn phải có ID”. Kết quả là hợp đồng dữ liệu không nhất quán.
+and the database has `customer_id NOT NULL`. The application can still assign `customer = null` in Java, yet on insert/update Hibernate/the database may reject it because the FK column is required. Java code says "may have no customer," while the schema says "must always have an ID." The result is an inconsistent data contract.
 
-### Trường hợp mâu thuẫn 2: optional=false nhưng schema thực tế nullable
+### Contradiction case 2: optional=false but actual schema is nullable
 
-Giả sử:
+Suppose:
 
 ```java
 @ManyToOne(optional = false)
@@ -267,13 +267,13 @@ Giả sử:
 private Customer customer;
 ```
 
-Ngay cả khi annotation chứa `nullable = true`, Hibernate vẫn có thể quyết định cột cần `NOT NULL` khi sinh DDL, vì `optional = false` thể hiện association bắt buộc. Nếu schema được tạo **bên ngoài Hibernate** và vẫn cho phép `NULL`, có nguy cơ những công cụ SQL khác ghi ra hàng dữ liệu không hợp lệ theo mô hình ORM.
+Even if the annotation includes `nullable = true`, Hibernate may still decide the column needs `NOT NULL` when generating DDL, because `optional = false` expresses a required association. If the schema is created **outside Hibernate** and still allows `NULL`, there is a risk that other SQL tools will write rows that are invalid under the ORM model.
 
-Giải pháp không phải đoán xem annotation nào “thắng”, mà là **thống nhất ý nghĩa nghiệp vụ**, chỉnh mapping và đưa **schema thực tế** về cùng quy tắc bằng migration.
+The solution is not guessing which annotation "wins", but **aligning the business meaning**, updating the mapping, and bringing the **actual schema** into agreement using migrations.
 
-### Vì sao thường khai báo cả hai?
+### Why declare both?
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne(optional = false, fetch = FetchType.LAZY)
@@ -281,16 +281,16 @@ Ví dụ:
 private Customer customer;
 ```
 
-Khai báo song song giúp người đọc code hiểu cả hai mục đích:
+Declaring both helps readers of the code understand both intents:
 
-1. Association phải có entity đích trong mô hình persistence.
-2. Cột FK phải có giá trị trên database.
+1. The association must have a target entity in the persistence model.
+2. The FK column must have a value in the database.
 
-Trong ứng dụng có migration, thông tin này cũng là **tài liệu sống** để đối chiếu với `NOT NULL` và FK constraint thực tế.
+In applications with migrations, this also acts as **living documentation** to cross-check against actual `NOT NULL` and FK constraints.
 
-## 7. Ví dụ hoàn chỉnh: đơn hàng có khách hàng bắt buộc và coupon tùy chọn
+## 7. Complete example: an order with a required customer and an optional coupon
 
-Ví dụ sau dùng Hibernate ORM với annotation Jakarta Persistence. Mã tập trung vào association; constructor, getter và setter được thêm ở mức cần thiết để thực hành.
+The following example uses Hibernate ORM with Jakarta Persistence annotations. The code focuses on the associations; constructors, getters, and setters are included to the extent needed for practice.
 
 ### 7.1. Customer
 
@@ -401,7 +401,7 @@ public class PurchaseOrder {
     }
 
     public void applyCoupon(Coupon coupon) {
-        this.coupon = coupon; // null nghĩa là bỏ coupon.
+        this.coupon = coupon; // null means removing the coupon.
     }
 
     public Long getId() {
@@ -418,16 +418,16 @@ public class PurchaseOrder {
 }
 ```
 
-Ý nghĩa mapping:
+Mapping meaning:
 
-- `PurchaseOrder.customer` là `@ManyToOne` **bắt buộc**; Hibernate ánh xạ vào `customer_id` không-null.
-- `PurchaseOrder.coupon` là `@ManyToOne` **tùy chọn**; khóa ngoại `coupon_id` được phép null.
-- `fetch = FetchType.LAZY` điều khiển chiến lược nạp tham chiếu, **không quyết định tính tùy chọn**.
-- Không khai báo `cascade = CascadeType.ALL` cho các liên kết này. `Customer` và `Coupon` thường là entity có vòng đời riêng, có thể được nhiều đơn hàng tham chiếu.
+- `PurchaseOrder.customer` is a **required** `@ManyToOne`; Hibernate maps it to non-null `customer_id`.
+- `PurchaseOrder.coupon` is an **optional** `@ManyToOne`; the `coupon_id` foreign key is allowed to be null.
+- `fetch = FetchType.LAZY` controls the reference loading strategy, **not optionality**.
+- `cascade = CascadeType.ALL` is not declared on these links. `Customer` and `Coupon` are usually entities with independent lifecycles that can be referenced by many orders.
 
-### 7.4. Persist một đơn hàng không có coupon
+### 7.4. Persisting an order without a coupon
 
-Giả sử `Customer` có ID 17 đã được lưu:
+Assume a `Customer` with ID 17 is already saved:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -436,7 +436,7 @@ try (Session session = sessionFactory.openSession()) {
         Customer customer = session.getReference(Customer.class, 17L);
 
         PurchaseOrder order = new PurchaseOrder(customer);
-        // order.getCoupon() == null là hợp lệ.
+        // order.getCoupon() == null is valid.
         session.persist(order);
 
         tx.commit();
@@ -449,18 +449,18 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-`getReference(...)` có thể tạo proxy/tham chiếu chưa thực sự truy vấn bản ghi; ví dụ giả định customer ID 17 **có tồn tại**. Nếu không tồn tại, việc tham chiếu có thể gây lỗi khi truy cập proxy hoặc lúc database kiểm tra FK. `getReference` không phải phương thức bảo đảm ID hợp lệ.
+`getReference(...)` can create a proxy/reference without immediately querying the record; the example assumes customer ID 17 **exists**. If it does not exist, referencing it can cause an error when accessing the proxy or when the database checks the FK. `getReference` is not a method for guaranteeing ID validity.
 
-Kết quả mong đợi trong bảng `purchase_orders`:
+Expected result in `purchase_orders`:
 
 ```text
 id    customer_id    coupon_id
 ...   17             NULL
 ```
 
-### 7.5. Gắn rồi gỡ coupon
+### 7.5. Attaching and then detaching a coupon
 
-Giả sử đơn hàng và coupon đều đã tồn tại:
+Assume both the order and the coupon already exist:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -487,33 +487,33 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Để gỡ coupon ở một transaction khác:
+To detach the coupon in another transaction:
 
 ```java
 PurchaseOrder order =
     session.find(PurchaseOrder.class, orderId);
 order.applyCoupon(null);
-// Commit transaction đang bao quanh thao tác này.
+// Commit the transaction surrounding this operation.
 ```
 
-Vì `coupon_id` nullable, Hibernate có thể cập nhật FK thành `NULL`. **Bản ghi Coupon không bị xóa**: những đơn hàng khác vẫn có thể dùng nó.
+Because `coupon_id` is nullable, Hibernate can update the FK to `NULL`. **The Coupon record is not deleted**: other orders can still use it.
 
-## 8. @NotNull, @Basic(optional=false) và nullable có giống nhau không?
+## 8. Are @NotNull, @Basic(optional=false), and nullable the same?
 
-Có nhiều annotation “không cho phép null”, nhưng chúng thuộc những tầng khác nhau:
+There are multiple annotations that "disallow null," yet they belong to different layers:
 
-| Khai báo | Dùng cho | Tác dụng chính |
+| Declaration | Used for | Main effect |
 |---|---|---|
-| `@ManyToOne(optional = false)` | To-one association | Quan hệ tới entity đích là bắt buộc trong mapping |
-| `@OneToOne(optional = false)` | To-one association | Liên kết một-một là bắt buộc ở phía thuộc tính |
-| `@JoinColumn(nullable = false)` | FK column | Mô tả nullability cột liên kết cho mapping/schema |
-| `@Basic(optional = false)` | Basic attribute | Thuộc tính basic là bắt buộc theo mapping JPA |
-| `@Column(nullable = false)` | Basic column | Mô tả nullability cột dữ liệu cho schema |
-| `@NotNull` | Bean/field/property được validation | Kiểm tra đối tượng khi Jakarta Validation được kích hoạt |
-| SQL `NOT NULL` | Cột ở database | Ràng buộc database từ chối `NULL` khi insert/update |
-| SQL `FOREIGN KEY` | Cột FK | Kiểm tra giá trị không-null trỏ tới bản ghi đích hợp lệ |
+| `@ManyToOne(optional = false)` | To-one association | Link to target entity is required in the mapping |
+| `@OneToOne(optional = false)` | To-one association | One-to-one link is required on the property side |
+| `@JoinColumn(nullable = false)` | FK column | Describes link column nullability for mapping/schema |
+| `@Basic(optional = false)` | Basic attribute | Basic property is required per JPA mapping |
+| `@Column(nullable = false)` | Basic column | Describes data column nullability for schema |
+| `@NotNull` | Validated bean/field/property | Validates the object when Jakarta Validation is enabled |
+| SQL `NOT NULL` | Database column | Database constraint rejecting `NULL` on insert/update |
+| SQL `FOREIGN KEY` | FK column | Checks that non-null values point to a valid target record |
 
-Ví dụ basic attribute:
+Basic attribute example:
 
 ```java
 @Basic(optional = false)
@@ -521,7 +521,7 @@ Ví dụ basic attribute:
 private String orderNumber;
 ```
 
-Ví dụ entity association:
+Entity association example:
 
 ```java
 @ManyToOne(optional = false)
@@ -529,11 +529,11 @@ Ví dụ entity association:
 private Customer customer;
 ```
 
-Hai đoạn có hình thức giống nhau nhưng khác đối tượng được ánh xạ: **giá trị cơ bản** và **tham chiếu entity**.
+The two snippets look similar in form, but differ in the kind of data mapped: **a basic value** versus **an entity reference**.
 
-### @NotNull của Jakarta Validation
+### Jakarta Validation's @NotNull
 
-Có thể thêm:
+You can add:
 
 ```java
 import jakarta.validation.constraints.NotNull;
@@ -544,20 +544,20 @@ import jakarta.validation.constraints.NotNull;
 private Customer customer;
 ```
 
-Khi validation được gọi, `@NotNull` báo vi phạm nếu `customer` là `null`. Trong những cấu hình có tích hợp Hibernate Validator, validation có thể được kích hoạt trước các sự kiện persist/update.
+When validation is invoked, `@NotNull` reports a violation if `customer` is `null`. In configurations integrated with Hibernate Validator, validation can be triggered before persist/update events.
 
-Tuy nhiên:
+However:
 
-- Chỉ thêm `@NotNull` **không chứng minh** database đã có `NOT NULL`.
-- `@NotNull` kiểm tra tham chiếu có null hay không; nó **không thay thế FK** để bảo đảm customer ID tồn tại trong database.
-- Cấu hình tích hợp validation, nhóm validation và thời điểm chạy có thể khác nhau.
-- Database constraint vẫn là lớp bảo vệ cuối cùng khi dữ liệu được ghi qua SQL hoặc ứng dụng khác.
+- Adding `@NotNull` alone **does not prove** the database already has `NOT NULL`.
+- `@NotNull` checks whether the reference is null; it **does not replace an FK** to guarantee the customer ID exists in the database.
+- Validation integration, validation groups, and execution timing can vary.
+- Database constraints remain the final line of defense when data is written via SQL or other applications.
 
-Đối với quan hệ bắt buộc, có thể kết hợp kiểm tra ngay ở constructor/service, mapping `optional=false` và constraint database. Mỗi tầng giải quyết một nhiệm vụ khác nhau.
+For required relationships, you can combine checks in constructors/services, `optional=false` mappings, and database constraints. Each layer handles a different responsibility.
 
-## 9. Optional không đồng nghĩa với FetchType.LAZY
+## 9. Optional does not mean FetchType.LAZY
 
-Hai khai báo sau nói về hai chiều hoàn toàn khác nhau:
+The following two declarations describe two completely different dimensions:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -567,26 +567,26 @@ private Customer customer;
 private Coupon coupon;
 ```
 
-- `optional`: **Có thể vắng entity đích hay không?**
-- `fetch`: **Hibernate dự định nạp dữ liệu liên kết khi nào?**
+- `optional`: **May the target entity be absent?**
+- `fetch`: **When does Hibernate intend to load the linked data?**
 
-Một quan hệ bắt buộc vẫn có thể lazy, và một quan hệ tùy chọn vẫn có thể eager.
+A required relationship can still be lazy, and an optional relationship can still be eager.
 
-Khi truy cập một association lazy ngoài Session đã đóng, bạn có thể gặp `LazyInitializationException` nếu proxy/collection cần truy vấn. Việc `optional=false` không bảo đảm association đã được tải. Ngược lại, `optional=true` không bắt Hibernate luôn phát một `LEFT JOIN` trong mọi truy vấn.
+When accessing a lazy association outside a closed Session, you can encounter a `LazyInitializationException` if the proxy/collection needs a query. Setting `optional=false` does not guarantee the association has already been loaded. Conversely, `optional=true` does not force Hibernate to always emit a `LEFT JOIN` in every query.
 
-### One-to-one optional và lazy loading
+### Optional one-to-one and lazy loading
 
-`@OneToOne` có những trường hợp lazy loading phức tạp hơn `@ManyToOne`, nhất là ở phía **không sở hữu FK** (`mappedBy`). Nếu Hibernate chưa biết phía kia có bản ghi liên kết hay không, nó có thể cần truy vấn để xác định “có entity đích” hay “null”, hoặc cần hỗ trợ bytecode enhancement/proxy thích hợp.
+`@OneToOne` has more complex lazy loading edge cases than `@ManyToOne`, especially on the **non-FK-owning side** (`mappedBy`). If Hibernate does not yet know whether the other side has a linked record, it may need a query to determine "target entity exists" vs. "null," or require appropriate bytecode enhancement/proxy support.
 
-Trong một số cấu hình và phiên bản, `optional=false` cho phép Hibernate dựa trên bảo đảm tồn tại để tối ưu cách tạo proxy. Điều này **không có nghĩa** chỉ đổi `optional=false` là mọi `@OneToOne(fetch=LAZY)` đều tự động lazy theo đúng kỳ vọng. Cần kiểm tra SQL, fetch plan và hành vi thật theo phiên bản Hibernate đang dùng.
+In some configurations and versions, `optional=false` lets Hibernate rely on guaranteed existence to optimize proxy creation. This **does not mean** merely setting `optional=false` makes every `@OneToOne(fetch=LAZY)` automatically lazy as expected. Verify actual SQL, fetch plans, and behavior on your Hibernate version.
 
-Quan trọng hơn, không khai báo `optional=false` chỉ để tối ưu lazy loading khi nghiệp vụ **thực sự cho phép vắng quan hệ**. Làm vậy sẽ khiến metadata không còn diễn đạt đúng domain.
+More importantly, do not declare `optional=false` just to optimize lazy loading when business logic **actually allows the relationship to be absent**. Doing so causes metadata to misrepresent the domain.
 
-## 10. Phía sở hữu và phía inverse trong quan hệ hai chiều
+## 10. Owning side and inverse side in bidirectional relationships
 
-Với `@OneToOne` hai chiều, **phía sở hữu** thường là phía có cột FK và khai báo `@JoinColumn`; phía còn lại dùng `mappedBy`.
+In a bidirectional `@OneToOne`, the **owning side** is usually the side with the FK column declaring `@JoinColumn`; the other side uses `mappedBy`.
 
-Ví dụ `Employee` là owner của FK `access_card_id`:
+For example, `Employee` owns the `access_card_id` FK:
 
 ```java
 @Entity
@@ -600,7 +600,7 @@ public class Employee {
 }
 ```
 
-Phía inverse:
+Inverse side:
 
 ```java
 @Entity
@@ -613,21 +613,21 @@ public class AccessCard {
 }
 ```
 
-Đây là đoạn mapping rút gọn tập trung vào quan hệ. Trong một ứng dụng thực tế cần constructor và lifecycle hợp lệ.
+This is a condensed mapping snippet focusing on the relationship. A real application requires proper constructors and lifecycle handling.
 
-**Phía nào quyết định FK?** Trong ví dụ, `Employee.accessCard` quyết định giá trị `employee.access_card_id`. Chỉ sửa `accessCard.setEmployee(employee)` trên phía inverse, nếu không cập nhật phía sở hữu, chưa bảo đảm Hibernate cập nhật FK như mong muốn.
+**Which side determines the FK?** In this example, `Employee.accessCard` determines `employee.access_card_id`. Modifying only `accessCard.setEmployee(employee)` on the inverse side without updating the owning side does not guarantee Hibernate updates the FK as intended.
 
-### Optional ở phía inverse có ý nghĩa gì?
+### What does optional mean on the inverse side?
 
-Giả sử một thẻ có thể chưa được cấp cho nhân viên. Trên `AccessCard.employee`, `optional=true` diễn đạt “thẻ này có thể chưa có employee”. Nó **không tự tạo ra cột `employee_id` trong bảng `access_cards`**, vì cột FK đang nằm ở bảng `employee`.
+Suppose an access card may not yet be issued to an employee. On `AccessCard.employee`, `optional=true` expresses "this card may not have an employee yet." It **does not create an `employee_id` column in the `access_cards` table**, because the FK column lives in the `employee` table.
 
-Khi cần đảm bảo một thẻ **bắt buộc được cấp cho một nhân viên**, không thể chỉ chỉnh `optional=false` ở phía inverse rồi kỳ vọng database tự tạo đủ ràng buộc. Đây là một invariant giữa hai bảng; cần xem lại **vị trí FK, uniqueness, NOT NULL và cách tạo dữ liệu**. Một FK `employee.access_card_id NOT NULL` bảo đảm mỗi employee có thẻ, nhưng **không bảo đảm mỗi access card có employee**.
+When you need to ensure a card **must be assigned to an employee**, you cannot simply set `optional=false` on the inverse side and expect the database to automatically generate all constraints. That is a cross-table invariant; you must review **FK placement, uniqueness, NOT NULL, and data creation workflows**. A `NOT NULL` FK `employee.access_card_id` ensures every employee has a card, yet **does not ensure every access card has an employee**.
 
-Quy tắc cần nhớ: **`optional` diễn đạt quan hệ trên thuộc tính; nullability của FK phụ thuộc cột thực tế và phía sở hữu.**
+Rule to remember: **`optional` describes the relationship on the property; FK nullability depends on the actual column and the owning side.**
 
-## 11. @OneToOne với khóa chính chia sẻ (@MapsId)
+## 11. @OneToOne with a shared primary key (@MapsId)
 
-Một kiểu ánh xạ một-một khác là dùng khóa chính của entity con đồng thời làm khóa ngoại tới entity cha. Ví dụ `UserProfile` không có ID độc lập: `user_profiles.user_id` vừa là PK vừa là FK đến `users.id`.
+Another one-to-one mapping pattern uses the child entity's primary key simultaneously as the foreign key to the parent entity. For example, `UserProfile` has no independent ID: `user_profiles.user_id` is both the PK and the FK to `users.id`.
 
 ```java
 @Entity
@@ -649,7 +649,7 @@ public class UserProfile {
 }
 ```
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE user_profiles (
@@ -659,25 +659,25 @@ CREATE TABLE user_profiles (
 );
 ```
 
-Trong thiết kế này, `user_id` là **primary key** nên đương nhiên không được `NULL`. `@MapsId` cho biết identity của profile phụ thuộc user được tham chiếu. Quan hệ từ **profile tới user** là bắt buộc.
+In this design, `user_id` is a **primary key**, so it naturally cannot be `NULL`. `@MapsId` indicates that the profile's identity depends on the referenced user. The relationship from **profile to user** is required.
 
-Nhưng **chiều ngược lại** lại có thể tùy chọn: không phải user nào cũng đã tạo profile.
+However, the **reverse direction** can still be optional: not every user has created a profile yet.
 
 ```java
-// Bên trong entity User:
+// Inside the User entity:
 @OneToOne(mappedBy = "user", fetch = FetchType.LAZY, optional = true)
 private UserProfile profile;
 ```
 
-Việc một `UserProfile` bắt buộc có `User` **không suy ra** mỗi `User` bắt buộc có `UserProfile`. Khi đọc optionality, hãy hỏi rõ “đang xét thuộc tính ở **chiều nào**?”.
+That a `UserProfile` must have a `User` **does not imply** every `User` must have a `UserProfile`. When reading optionality, always ask clearly: "**which direction's** property are we evaluating?"
 
-**Ghi chú:** Ví dụ giả định `User` là entity có khóa chính `Long id` và đã được khai báo trong dự án; các import annotation JPA tương ứng được lược bớt ở phần code này để tập trung vào mapping.
+**Note:** The example assumes `User` is an entity with a `Long id` primary key declared in the project; corresponding JPA annotation imports are omitted in this snippet to focus on the mapping.
 
-## 12. Optional, JOIN và các truy vấn SQL
+## 12. Optional, JOINs, and SQL queries
 
-Một quan hệ tùy chọn khiến việc chọn loại JOIN có ý nghĩa rõ rệt. Giả sử query tìm đơn hàng và coupon.
+An optional relationship makes the choice of JOIN type noticeably significant. Suppose a query fetches orders and coupons.
 
-### INNER JOIN loại bỏ đơn hàng không có coupon
+### INNER JOIN filters out orders without a coupon
 
 ```java
 List<PurchaseOrder> ordersWithCoupon =
@@ -687,9 +687,9 @@ List<PurchaseOrder> ordersWithCoupon =
     ).getResultList();
 ```
 
-Về ngữ nghĩa quan hệ, `join o.coupon` là **inner join**. Những đơn hàng có `coupon_id = NULL` sẽ không có hàng coupon khớp và không nằm trong kết quả.
+In relational semantics, `join o.coupon` is an **inner join**. Orders with `coupon_id = NULL` have no matching coupon row and are excluded from the results.
 
-### LEFT JOIN giữ cả đơn hàng không có coupon
+### LEFT JOIN retains orders without a coupon
 
 ```java
 List<PurchaseOrder> allOrders =
@@ -700,9 +700,9 @@ List<PurchaseOrder> allOrders =
     ).getResultList();
 ```
 
-`left join` giữ những đơn hàng không có coupon. `distinct` trong ví dụ là không bắt buộc vì association đơn trị không nhân số dòng theo cùng cách một collection join có thể làm; nó được dùng để minh họa một cú pháp truy vấn hợp lệ.
+`left join` retains orders without a coupon. `distinct` in the example is not strictly necessary because a single-valued association does not multiply rows the way a collection join can; it is shown as valid query syntax.
 
-### Truy vấn đơn hàng không có coupon
+### Querying orders without a coupon
 
 ```java
 List<PurchaseOrder> withoutCoupon =
@@ -712,137 +712,137 @@ List<PurchaseOrder> withoutCoupon =
     ).getResultList();
 ```
 
-Khi association dùng FK đơn giản như ví dụ, biểu thức `is null` giúp tìm các hàng có liên kết vắng mặt. Hibernate chuyển biểu thức này thành SQL thích hợp theo mapping và dialect.
+When an association uses a simple FK as shown, `is null` finds rows with an absent link. Hibernate translates this expression into appropriate SQL based on the mapping and dialect.
 
-### optional=false có khiến mọi truy vấn dùng INNER JOIN?
+### Does optional=false make every query use INNER JOIN?
 
-Không có bảo đảm đơn giản như vậy. `optional` là metadata của association; loại join thực tế do **câu query, fetch plan, đường truy cập dữ liệu và chiến lược tối ưu của Hibernate** quyết định. Chọn `JOIN` hay `LEFT JOIN` trong truy vấn theo mục tiêu dữ liệu, không dựa hoàn toàn vào annotation.
+There is no such simple guarantee. `optional` is association metadata; the actual join type is determined by **the query, fetch plan, data access path, and Hibernate's optimization strategy**. Choose `JOIN` or `LEFT JOIN` in queries based on your data goals rather than relying entirely on annotations.
 
-## 13. Gán null, xóa entity đích và xóa owner là ba việc khác nhau
+## 13. Setting null, deleting the target entity, and deleting the owner are three different actions
 
-Xét `PurchaseOrder.coupon`:
+Consider `PurchaseOrder.coupon`:
 
-### Gán null cho association
+### Setting the association to null
 
 ```java
 order.applyCoupon(null);
 ```
 
-Ý nghĩa là **gỡ liên kết**. Khi Hibernate đồng bộ và FK nullable, `coupon_id` được cập nhật thành `NULL`. Bản ghi `Coupon` vẫn tồn tại.
+This means **detaching the link**. When Hibernate synchronizes and the FK is nullable, `coupon_id` is updated to `NULL`. The `Coupon` record remains intact.
 
-### Xóa Coupon
+### Deleting the Coupon
 
 ```java
 session.remove(coupon);
 ```
 
-Đây là yêu cầu **xóa entity Coupon**. Nếu còn đơn hàng tham chiếu tới nó và database có FK, thao tác có thể thất bại. Việc cột `coupon_id` nullable **không có nghĩa** database tự đặt tất cả FK thành `NULL` khi xóa coupon.
+This requests **deleting the Coupon entity**. If orders still reference it and the database has an FK, the operation may fail. Having a nullable `coupon_id` column **does not mean** the database automatically sets all FKs to `NULL` when deleting a coupon.
 
-Muốn database tự gỡ liên kết khi xóa entity đích, schema phải có cơ chế phù hợp, ví dụ `ON DELETE SET NULL` trên FK mà database hỗ trợ, hoặc ứng dụng phải chủ động cập nhật các bản ghi tham chiếu. Mọi chính sách này cần được thiết kế nhất quán với ORM.
+To have the database automatically clear links when the target entity is deleted, the schema must configure an appropriate mechanism—such as `ON DELETE SET NULL` on the FK if supported—or the application must explicitly update referencing records. Any such policy must be designed consistently with the ORM.
 
-### Xóa PurchaseOrder
+### Deleting the PurchaseOrder
 
 ```java
 session.remove(order);
 ```
 
-Xóa owner không mặc nhiên xóa `Customer` hoặc `Coupon` mà nó tham chiếu. Với `@ManyToOne`, **đặc biệt tránh `CascadeType.REMOVE` bừa bãi**: một customer hoặc coupon có thể đang được nhiều đơn hàng sử dụng.
+Deleting the owner does not implicitly delete the `Customer` or `Coupon` it references. With `@ManyToOne`, **especially avoid indiscriminate `CascadeType.REMOVE`**: a customer or coupon may be used by many other orders.
 
-### @OneToOne và orphanRemoval
+### @OneToOne and orphanRemoval
 
-`@OneToOne` hỗ trợ `orphanRemoval = true` khi entity đích thực sự là **thành phần phụ thuộc vòng đời của owner**, ví dụ một profile không được phép tồn tại độc lập. Nhưng `orphanRemoval` không có nghĩa giống `optional`:
+`@OneToOne` supports `orphanRemoval = true` when the target entity is truly a **lifecycle-dependent component of the owner**, such as a profile not permitted to exist independently. Yet `orphanRemoval` does not mean the same thing as `optional`:
 
-- `optional` mô tả **liên kết có thể vắng mặt hay không**.
-- `orphanRemoval` mô tả **có xóa entity con khi bị gỡ khỏi association hay không**.
+- `optional` describes **whether the link can be absent**.
+- `orphanRemoval` describes **whether to delete the child entity when detached from the association**.
 
-Không bật `orphanRemoval` cho một entity được chia sẻ hoặc cần tồn tại độc lập.
+Do not enable `orphanRemoval` for an entity that is shared or needs to exist independently.
 
-## 14. Trường hợp database có dữ liệu lỗi hoặc cấu hình cũ
+## 14. Databases with bad data or legacy configurations
 
-Một association nullable không có nghĩa chấp nhận FK không hợp lệ:
+A nullable association does not mean invalid FKs are acceptable:
 
 ```text
 purchase_orders:
   id = 103, coupon_id = 9999
 
 coupons:
-  không có coupon id = 9999
+  no coupon with id = 9999
 ```
 
-Nếu database có foreign key constraint thực sự, trạng thái trên sẽ bị ngăn chặn. Nếu constraint bị thiếu hoặc vô hiệu, Hibernate có thể gặp lỗi khi tải liên kết, tùy cách fetch và dữ liệu.
+If the database has an actual foreign key constraint, that state will be prevented. If the constraint is missing or disabled, Hibernate may error when loading the link, depending on fetch mode and data.
 
-Một số cấu hình Hibernate-specific, chẳng hạn `@NotFound(action = NotFoundAction.IGNORE)`, có thể hướng provider diễn giải broken reference thành `null` trong một vài trường hợp. Đây là cơ chế xử lý dữ liệu không toàn vẹn với những tác động tới fetch/SQL, **không phải cách thông thường để thể hiện optional association**. Dữ liệu có FK “mồ côi” nên được xử lý tại nguyên nhân: schema constraint, migration và quy trình ghi dữ liệu.
+Certain Hibernate-specific configurations, such as `@NotFound(action = NotFoundAction.IGNORE)`, can instruct the provider to treat a broken reference as `null` in certain cases. That is a workaround for corrupted data with consequences for fetching/SQL, **not the standard way to model an optional association**. Data with "orphan" FKs should be fixed at the root cause: schema constraints, migrations, and write workflows.
 
-### Trường hợp soft delete
+### Soft delete cases
 
-Đôi khi quan hệ `customer_id` vẫn khác `NULL` nhưng entity `Customer` đã được đánh dấu `deleted = true` và bị filter khỏi truy vấn. Đây là vấn đề **khả năng hiển thị của entity theo quy tắc nghiệp vụ**, không tự chuyển association thành optional. Khi thiết kế soft delete, cần quy định rõ liệu dữ liệu lịch sử vẫn được tham chiếu và cách filter tác động đến việc tải association.
+Sometimes `customer_id` is non-`NULL`, yet the `Customer` entity is marked `deleted = true` and filtered out of queries. That is an **entity visibility concern under business rules**, which does not automatically turn the association into an optional one. When designing soft deletes, specify clearly whether historical data remains referenced and how filters affect association loading.
 
-## 15. Các lỗi thường gặp khi thiết kế quan hệ tùy chọn
+## 15. Common mistakes when designing optional relationships
 
-### Lỗi 1: Chỉ khai báo optional=false và bỏ quên schema
+### Mistake 1: Declaring optional=false and forgetting the schema
 
 ```java
 @ManyToOne(optional = false)
 private Customer customer;
 ```
 
-Mapping diễn đạt đúng ý định, nhưng nếu schema tồn tại từ trước và cho phép `NULL`, một ứng dụng khác vẫn có thể ghi hàng thiếu customer. Cần đối chiếu migration và ràng buộc trong database thật.
+The mapping expresses the right intent, but if the pre-existing schema allows `NULL`, another application can still insert rows missing a customer. Cross-check migrations and real database constraints.
 
-### Lỗi 2: Dùng @Column(nullable=false) trên association
+### Mistake 2: Using @Column(nullable=false) on an association
 
 ```java
-// Không phải cách khai báo cột FK của @ManyToOne:
+// Not the way to declare an FK column for @ManyToOne:
 @ManyToOne
 @Column(nullable = false)
 private Customer customer;
 ```
 
-Sử dụng `@JoinColumn(nullable = false)` để mô tả FK của to-one association.
+Use `@JoinColumn(nullable = false)` to describe the FK of a to-one association.
 
-### Lỗi 3: optional=true nhưng code giả định luôn khác null
+### Mistake 3: optional=true while code assumes it is always non-null
 
 ```java
 String couponCode = order.getCoupon().getCode();
 ```
 
-Nếu order không dùng coupon, `getCoupon()` có thể trả `null` và đoạn code ném `NullPointerException`. Cần xử lý nhánh không có coupon:
+If the order has no coupon, `getCoupon()` can return `null` and throw a `NullPointerException`. Handle the no-coupon branch:
 
 ```java
 Coupon coupon = order.getCoupon();
 String couponCode = coupon == null ? null : coupon.getCode();
 ```
 
-`optional=true` không tự biến thuộc tính thành `java.util.Optional<Coupon>`; association thường vẫn là tham chiếu `Coupon`, có thể `null`.
+`optional=true` does not automatically change the property into `java.util.Optional<Coupon>`; the association usually remains a `Coupon` reference that may be `null`.
 
-### Lỗi 4: Hiểu nullable=true là cho phép FK trỏ tới bản ghi không tồn tại
+### Mistake 4: Thinking nullable=true allows FKs pointing to non-existent records
 
-`nullable=true` chỉ cho phép giá trị `NULL` trong cột. FK không-null phải hợp lệ nếu database đang thực thi ràng buộc tham chiếu.
+`nullable=true` only permits `NULL` in the column. Non-null FKs must be valid if the database enforces referential integrity.
 
-### Lỗi 5: Gỡ association nhưng lại xóa entity dùng chung
+### Mistake 5: Detaching an association by deleting the shared entity
 
-Nếu muốn bỏ coupon khỏi đơn hàng, cập nhật `coupon_id` thành `NULL`; đừng `remove(coupon)` trừ khi nghiệp vụ thực sự muốn xóa coupon khỏi hệ thống và đã xử lý mọi tham chiếu.
+If you want to remove a coupon from an order, update `coupon_id` to `NULL`; do not call `remove(coupon)` unless business logic genuinely intends to delete the coupon from the system and all references are handled.
 
-### Lỗi 6: Đánh đồng optional với cascade
+### Mistake 6: Equating optional with cascade
 
-Một association bắt buộc **không có nghĩa** persist owner sẽ tự persist entity đích mới. Ví dụ tạo `PurchaseOrder` trỏ tới `Customer` transient mà không persist customer trước hoặc không cấu hình cascade phù hợp vẫn có thể gây lỗi. Optionality và cascade giải quyết hai câu hỏi khác nhau.
+A required association **does not mean** persisting the owner automatically persists a new target entity. For instance, creating a `PurchaseOrder` pointing to a transient `Customer` without persisting the customer first or configuring proper cascade will still error. Optionality and cascade answer two different questions.
 
-### Lỗi 7: Nghĩ @OneToOne với unique FK là hai chiều đều bắt buộc
+### Mistake 7: Thinking @OneToOne with a unique FK is required in both directions
 
-Unique FK + `NOT NULL` bảo đảm **owner** có liên kết tới đúng một đối tượng đích và mỗi đích được tối đa một owner tham chiếu. Nó chưa bảo đảm **mọi đối tượng đích** đều có owner.
+A unique FK + `NOT NULL` guarantees the **owner** links to a valid target and each target is referenced by at most one owner. It does not guarantee **every target** has an owner.
 
-### Lỗi 8: Dùng optional=false để ép lazy loading
+### Mistake 8: Using optional=false to force lazy loading
 
-Nếu association thực sự có thể vắng mặt, khai báo `false` tạo metadata sai và có thể gây lỗi dữ liệu. Hãy tối ưu fetch bằng lựa chọn mapping/query/enhancement đúng phiên bản, không sửa ý nghĩa nghiệp vụ để có được một chiến lược nạp dữ liệu.
+If an association can genuinely be absent, declaring `false` creates false metadata and can cause data errors. Optimize fetching using version-appropriate mapping/query/enhancement choices rather than altering business semantics just to get a loading strategy.
 
-## 16. Thay đổi từ quan hệ tùy chọn sang bắt buộc bằng migration
+## 16. Migrating from an optional to a required relationship
 
-Ban đầu, mỗi đơn hàng có thể chưa được phân cho nhân viên phụ trách:
+Originally, an order might not yet be assigned to an employee in charge:
 
 ```sql
 assignee_id BIGINT NULL
 ```
 
-Sau thay đổi nghiệp vụ, mọi đơn hàng mới và dữ liệu hiện tại cần có nhân viên. Chỉ đổi annotation thành:
+Following a business change, all new orders and existing data require an employee. Simply changing the annotation to:
 
 ```java
 @ManyToOne(optional = false)
@@ -850,51 +850,51 @@ Sau thay đổi nghiệp vụ, mọi đơn hàng mới và dữ liệu hiện t�
 private Employee assignee;
 ```
 
-**chưa đủ** nếu database cũ đã chứa `NULL`. Thường cần quy trình chuyển đổi:
+**is not enough** if the existing database already contains `NULL`. A transition process is normally needed:
 
-1. **Xác định dữ liệu cũ:** có bao nhiêu hàng `assignee_id IS NULL`, liệu có FK không hợp lệ không.
-2. **Lập quy tắc gán lại:** chọn nhân viên hợp lệ cho từng bản ghi hoặc quy tắc xử lý những bản ghi không thể gán.
-3. **Cập nhật luồng ghi:** API/service từ chối đơn hàng mới thiếu assignee.
-4. **Backfill dữ liệu:** cập nhật các hàng cũ để không còn thiếu liên kết.
-5. **Áp constraint:** thêm `NOT NULL` trên FK, xác nhận foreign key constraint và chỉ số cần thiết.
-6. **Đồng bộ mapping:** đổi `optional=false`, `nullable=false`, validation và dữ liệu thử nghiệm phù hợp.
-7. **Triển khai theo trình tự:** với hệ thống có nhiều instance/service cùng ghi, bảo đảm không có luồng cũ tiếp tục tạo hàng `NULL` trong lúc migration chạy.
+1. **Assess existing data:** how many rows have `assignee_id IS NULL`, and are there any invalid FKs?
+2. **Establish reassignment rules:** pick a valid employee per record or define how to handle unassignable records.
+3. **Update write paths:** reject new orders missing an assignee at the API/service layer.
+4. **Backfill data:** update old rows so none are missing the link.
+5. **Apply constraints:** add `NOT NULL` on the FK, verify the foreign key constraint and required indexes.
+6. **Sync mappings:** switch to `optional=false`, `nullable=false`, validation, and matching test data.
+7. **Roll out in sequence:** in multi-instance/multi-service systems, ensure old writers do not keep inserting `NULL` rows while the migration runs.
 
-Ví dụ PostgreSQL **sau khi** đã backfill đầy đủ:
+PostgreSQL example **after** full backfill:
 
 ```sql
 ALTER TABLE purchase_orders
     ALTER COLUMN assignee_id SET NOT NULL;
 ```
 
-Lệnh trên minh họa thay đổi nullability, giả định cột `assignee_id` đã tồn tại. Nếu dữ liệu cũ còn `NULL`, database sẽ không cho áp ràng buộc `NOT NULL`.
+This command illustrates changing nullability, assuming `assignee_id` already exists. If any `NULL` values remain in existing rows, the database will reject applying `NOT NULL`.
 
-### Đổi từ bắt buộc sang tùy chọn
+### Changing from required to optional
 
-Ngược lại, nếu nghiệp vụ cho phép thiếu assignee, quy trình có thể gồm:
+Conversely, if business rules allow omitting the assignee, the steps may include:
 
-1. Đổi domain/service để chấp nhận trạng thái chưa phân công.
-2. Đổi mapping thành `optional=true` và `nullable=true`.
-3. Migration bỏ ràng buộc `NOT NULL` trên cột.
-4. Điều chỉnh query, xử lý null và báo cáo: inner join có thể loại bản ghi chưa phân công.
+1. Update domain/service logic to accept an unassigned state.
+2. Change mapping to `optional=true` and `nullable=true`.
+3. Migrate to drop the `NOT NULL` constraint on the column.
+4. Adjust queries, null handling, and reports: inner joins may exclude unassigned records.
 
-Khi nới constraint, cần kiểm tra logic cũ vốn giả định mọi order luôn có assignee để tránh `NullPointerException` hoặc sai số liệu.
+When relaxing constraints, audit existing logic that assumed every order always had an assignee to avoid `NullPointerException` or inaccurate metrics.
 
-## 17. Truy vấn, hiệu năng và tính nhất quán
+## 17. Queries, performance, and consistency
 
-### 17.1. Nullable FK và query plan
+### 17.1. Nullable FKs and query plans
 
-Database vẫn có thể dùng index trên FK nullable. Có nên tạo index riêng cho `coupon_id` hay `customer_id` phụ thuộc workload:
+Databases can still use indexes on nullable FKs. Whether to create a separate index on `coupon_id` or `customer_id` depends on the workload:
 
-- Thường truy vấn `WHERE customer_id = ?`: index trên `customer_id` có thể hữu ích.
-- Thường join vào `coupons`: index FK giúp một số kiểu truy vấn.
-- `WHERE coupon_id IS NULL`: hiệu quả index phụ thuộc hệ quản trị, phân bố dữ liệu và thống kê.
+- Frequently querying `WHERE customer_id = ?`: an index on `customer_id` can help.
+- Frequently joining to `coupons`: an FK index helps certain query patterns.
+- `WHERE coupon_id IS NULL`: index effectiveness depends on the DBMS, data distribution, and statistics.
 
-`nullable=true` không tự định nghĩa index. `unique=true` trong one-to-one lại có thể ảnh hưởng cấu trúc index/constraint, cần đọc schema thật.
+`nullable=true` does not define an index by itself. `unique=true` in one-to-one can affect index/constraint structures; inspect the actual schema.
 
-### 17.2. Validation sớm và constraint muộn
+### 17.2. Early validation vs. late constraints
 
-Việc một constructor kiểm tra `customer != null` giúp báo lỗi gần nguồn dữ liệu:
+Having a constructor check `customer != null` reports errors close to the data source:
 
 ```java
 public PurchaseOrder(Customer customer) {
@@ -904,42 +904,42 @@ public PurchaseOrder(Customer customer) {
 }
 ```
 
-Nhưng giá trị có thể bị thay đổi qua những đường cập nhật khác, reflection hoặc dữ liệu từ bên ngoài. Schema `NOT NULL` + FK vẫn là lớp bảo vệ bắt buộc để duy trì tính toàn vẹn khi có nhiều tác nhân ghi dữ liệu.
+However, values can still be altered via other update paths, reflection, or external data. Schema `NOT NULL` + FK remain mandatory safeguards to preserve integrity across multiple writers.
 
-### 17.3. Trạng thái persistence context và flush
+### 17.3. Persistence context state and flush
 
-Trong Session đang quản lý `PurchaseOrder`:
+In a Session managing `PurchaseOrder`:
 
 ```java
 PurchaseOrder order = session.find(PurchaseOrder.class, orderId);
 order.applyCoupon(null);
 ```
 
-Hibernate có thể phát SQL `UPDATE purchase_orders SET coupon_id = NULL ...` tại thời điểm flush. `flush()` **không phải commit**; nếu transaction rollback, thay đổi chưa được xác nhận sẽ bị hủy ở database.
+Hibernate may emit `UPDATE purchase_orders SET coupon_id = NULL ...` at flush time. `flush()` **is not commit**; if the transaction rolls back, uncommitted changes are discarded in the database.
 
-Với quan hệ bắt buộc, việc tạm thời để association null trong đối tượng có thể không lỗi ngay ở dòng gán nhưng thất bại khi ORM/validation/database kiểm tra ở thời điểm thích hợp. Không dựa vào “chưa có exception” để kết luận trạng thái đã hợp lệ.
+For required relationships, temporarily leaving the association null on an object may not throw immediately on assignment, yet fail when the ORM/validation/database checks at the appropriate point. Do not rely on "no exception yet" to conclude the state is valid.
 
-### 17.4. Optionality không bảo đảm entity đích được eager load
+### 17.4. Optionality does not guarantee the target entity is eagerly loaded
 
-Nếu service cần trả thông tin khách hàng hoặc coupon trong JSON response, hãy chủ động dùng fetch plan, join fetch hoặc DTO projection thích hợp. Đóng Session rồi truy cập proxy lazy có thể dẫn tới lỗi khởi tạo. Việc mapping bắt buộc hay tùy chọn chỉ giải quyết sự tồn tại liên kết, không quyết định dữ liệu đã được nạp chưa.
+If a service needs to return customer or coupon details in a JSON response, proactively use an appropriate fetch plan, join fetch, or DTO projection. Closing the Session and then accessing a lazy proxy can cause initialization errors. Mapping a relationship as required or optional only addresses link existence, not whether the data is already loaded.
 
-## 18. Bài thực hành: quan hệ bắt buộc và tùy chọn trong một hệ thống
+## 18. Practice exercise: required and optional relationships in a system
 
-Thiết kế ứng dụng hỗ trợ khách hàng có ba entity:
+Design a customer support application with three entities:
 
-- `SupportTicket`: một ticket **bắt buộc** thuộc một `Customer`.
-- `SupportTicket`: một ticket **có thể chưa được phân công** cho `Agent`.
-- `Agent`: mỗi agent **có thể** có một `Workstation` riêng, và mỗi workstation chỉ được gắn tối đa một agent.
+- `SupportTicket`: a ticket **must** belong to a `Customer`.
+- `SupportTicket`: a ticket **may not yet be assigned** to an `Agent`.
+- `Agent`: each agent **may** have a dedicated `Workstation`, and each workstation can be assigned to at most one agent.
 
-### Yêu cầu về mapping
+### Mapping requirements
 
-1. `SupportTicket.customer` là `@ManyToOne(optional=false)`, khóa ngoại `customer_id NOT NULL`.
-2. `SupportTicket.assignee` là `@ManyToOne(optional=true)`, khóa ngoại `assignee_id NULL`.
-3. `Agent.workstation` là `@OneToOne(optional=true)`, khóa ngoại nullable và unique.
-4. Database có FK constraint, kể cả trên cột nullable.
-5. Query lấy ticket chưa phân công cần tìm được cả bản ghi có `assignee_id NULL`.
+1. `SupportTicket.customer` is `@ManyToOne(optional=false)`, foreign key `customer_id NOT NULL`.
+2. `SupportTicket.assignee` is `@ManyToOne(optional=true)`, foreign key `assignee_id NULL`.
+3. `Agent.workstation` is `@OneToOne(optional=true)`, nullable and unique foreign key.
+4. The database has FK constraints, including on nullable columns.
+5. Queries fetching unassigned tickets must also find records with `assignee_id NULL`.
 
-### Gợi ý mapping
+### Suggested mappings
 
 ```java
 @Entity
@@ -975,9 +975,9 @@ public class Agent {
 }
 ```
 
-Hai đoạn trên rút gọn constructor/getter để tập trung vào annotation; các class `Customer` và `Workstation` được giả định là entity đã ánh xạ khóa chính phù hợp.
+The two snippets omit constructors and getters to focus on the annotations; `Customer` and `Workstation` are assumed to be entities with appropriately mapped primary keys.
 
-Truy vấn ticket chưa phân công:
+Querying unassigned tickets:
 
 ```java
 List<SupportTicket> unassigned =
@@ -987,7 +987,7 @@ List<SupportTicket> unassigned =
     ).getResultList();
 ```
 
-Khi muốn lấy cả ticket chưa phân công lẫn thông tin agent đã phân công:
+When wanting both unassigned tickets and assigned agent details:
 
 ```java
 List<SupportTicket> tickets =
@@ -998,33 +998,33 @@ List<SupportTicket> tickets =
     ).getResultList();
 ```
 
-Ở đây `left join fetch` cho phép giữ ticket không có agent và chủ động nạp association cho các ticket đã phân công. Kế hoạch fetch thực tế vẫn cần được thiết kế phù hợp khi dữ liệu lớn hoặc còn nhiều association khác.
+Here `left join fetch` preserves tickets without an agent and eagerly loads the association for assigned tickets. Actual fetch plans should still be tailored carefully when data is large or many other associations exist.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Nếu đặt `@ManyToOne(optional=true)` cho `customer` nhưng `customer_id NOT NULL` thì hai tầng có thống nhất không?
-2. Nếu gỡ `assignee` khỏi một ticket, entity `Agent` có bị xóa không?
-3. Nếu thêm `@NotNull` trên `customer`, điều đó có thay thế FK constraint không?
-4. Nếu `workstation_id` nullable và unique, mỗi agent có thể thiếu workstation không? Một workstation có thể gắn với hai agent không?
-5. Vì sao query dùng inner join với `assignee` có thể làm mất các ticket chưa phân công?
+1. If you set `@ManyToOne(optional=true)` for `customer` while `customer_id` is `NOT NULL`, are the two layers aligned?
+2. If you detach `assignee` from a ticket, is the `Agent` entity deleted?
+3. If you add `@NotNull` on `customer`, does that replace the FK constraint?
+4. If `workstation_id` is nullable and unique, can an agent lack a workstation? Can one workstation be assigned to two agents?
+5. Why can a query using an inner join with `assignee` drop unassigned tickets?
 
-**Đáp án định hướng:** (1) Không; (2) không, chỉ FK của ticket thay đổi; (3) không; (4) có thể thiếu, nhưng workstation không được cấp đồng thời cho hai agent nếu uniqueness được áp dụng; (5) inner join loại các hàng không có bản ghi đích tương ứng.
+**Guided answers:** (1) No; (2) no, only the ticket's FK changes; (3) no; (4) yes, an agent can lack one, but a workstation cannot be assigned simultaneously to two agents if uniqueness is enforced; (5) an inner join excludes rows without a matching target record.
 
-## 19. Nguyên tắc thiết kế cần ghi nhớ
+## 19. Design principles to remember
 
-1. **`@ManyToOne(optional = false)` và `@OneToOne(optional = false)`** nói association là bắt buộc theo mô hình persistence.
-2. **`@JoinColumn(nullable = false)`** nói cột FK không được `NULL` trong schema, khi ràng buộc được áp dụng thật sự.
-3. **Khớp thông tin mapping với schema:** quan hệ bắt buộc thường cần cả `optional=false` và FK `NOT NULL`; quan hệ tùy chọn thường dùng `optional=true` và FK nullable.
-4. **FK nullable vẫn cần foreign key constraint:** `NULL` là không có liên kết; ID không tồn tại là dữ liệu tham chiếu sai.
-5. **One-to-one thêm uniqueness, không tự đồng nghĩa bắt buộc hai chiều.** Hãy phân biệt phía sở hữu FK và phía `mappedBy`.
-6. **Optionality không quyết định cascade, orphan removal hay lazy/eager fetching.** Đây là các cơ chế độc lập.
-7. **Gỡ tham chiếu không phải xóa entity đích.** `setCoupon(null)` và `remove(coupon)` là hai hành động có tác động khác nhau.
-8. **Validation bổ sung, schema bảo vệ:** constructor, `@NotNull`, `optional=false`, `NOT NULL` và `FOREIGN KEY` cùng góp phần giữ dữ liệu hợp lệ ở các tầng.
-9. **Khi đổi quy tắc nghiệp vụ, phải migration dữ liệu và schema.** Annotation Java không tự sửa dữ liệu lịch sử.
+1. **`@ManyToOne(optional = false)` and `@OneToOne(optional = false)`** state that the association is required in the persistence model.
+2. **`@JoinColumn(nullable = false)`** states that the FK column cannot be `NULL` in the schema when the constraint is actually applied.
+3. **Align mapping metadata with the schema:** required relationships normally need both `optional=false` and a `NOT NULL` FK; optional relationships normally use `optional=true` and a nullable FK.
+4. **A nullable FK still needs a foreign key constraint:** `NULL` means no link; a non-existent ID is corrupt reference data.
+5. **One-to-one adds uniqueness, which does not imply bidirectional requirement.** Distinguish the FK-owning side from the `mappedBy` side.
+6. **Optionality does not determine cascade, orphan removal, or lazy/eager fetching.** These are independent mechanisms.
+7. **Clearing a reference is not deleting the target entity.** `setCoupon(null)` and `remove(coupon)` have very different effects.
+8. **Validation supplements, schema protects:** constructors, `@NotNull`, `optional=false`, `NOT NULL`, and `FOREIGN KEY` all contribute to keeping data valid across layers.
+9. **When changing business rules, migrate both data and schema.** Java annotations do not fix historical data on their own.
 
-Khi nhìn một association đơn trị, hãy đặt hai câu hỏi theo thứ tự: **“Về nghiệp vụ, thuộc tính này có được phép không có entity đích không?”** để chọn `optional`; sau đó **“Trong bảng, khóa ngoại có được phép NULL không và constraint đã bảo vệ đúng chưa?”** để chọn `nullable`, FK và migration. Trả lời riêng hai câu hỏi giúp mô hình Java và database luôn cùng thể hiện một quy tắc.
+When examining a single-valued association, ask two questions in order: **"In business terms, is this property allowed to have no target entity?"** to choose `optional`; then **"In the table, is the foreign key allowed to be NULL and do constraints properly protect it?"** to choose `nullable`, FKs, and migrations. Answering those two questions separately ensures the Java model and the database always express the same rule.
 
-### Tài liệu tham khảo
+### References
 
 - [Hibernate ORM User Guide — Associations](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#associations)
 - [Hibernate ORM User Guide — Many-to-one](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#associations-many-to-one)

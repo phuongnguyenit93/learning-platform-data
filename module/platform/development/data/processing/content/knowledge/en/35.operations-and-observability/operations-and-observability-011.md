@@ -1,110 +1,110 @@
-# Lập hướng dẫn chạy bù, đối soát và xử lý bản ghi lỗi
+# Writing Runbooks for Backfill, Reconciliation, and Failed Record Handling
 
-> **Chương: Quan sát và vận hành — module `DATA_PROCESSING`.** Sau khi triển khai một pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections hoặc Stream API, công việc vẫn chưa kết thúc. Hệ thống còn phải xử lý dữ liệu đến muộn, sự cố đọc/ghi, checkpoint không nhất quán, lỗi quy tắc và bản ghi sai cấu trúc. Bài này xây dựng **runbook**: hướng dẫn có thể thực thi và kiểm chứng để chạy bù (*backfill/replay*), đối soát (*reconciliation*) và xử lý bản ghi lỗi. Các nguyên tắc áp dụng cho batch, streaming và xử lý phân tán, có lưu ý riêng về state, window, backpressure, retry và độ tin cậy của kết quả.
+> **Chapter: Operations and Observability — module `DATA_PROCESSING`.** Once a pipeline normalizing, filtering, transforming, grouping, joining, and aggregating via Java Collections or the Stream API is deployed, the work is not over. Systems must still handle late-arriving data, read/write failures, inconsistent checkpoints, rule bugs, and malformed records. This lesson builds **runbooks**: executable, verifiable operational guides for **backfill/replay**, **reconciliation**, and **failed record handling**. Principles apply across batch, streaming, and distributed processing, noting state, windows, backpressure, retries, and result reliability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt chạy bù dữ liệu thiếu, phát lại sự kiện, tính lại toàn bộ và sửa kết quả đã công bố.
-2. Viết hướng dẫn vận hành gồm **điều kiện bắt đầu, người chịu trách nhiệm, phạm vi, lệnh thực hiện, điểm dừng, bằng chứng và tiêu chí hoàn tất**.
-3. Chốt cùng mốc dữ liệu, cùng quy tắc và cùng ngữ nghĩa nghiệp vụ để đối soát full recomputation với incremental processing.
-4. Phân loại lỗi tạm thời với bản ghi hỏng (*poison record*), chuyển vào vùng cách ly/DLQ, sửa nguyên nhân rồi phát lại an toàn.
-5. Thiết kế dashboard, alert và diễn tập cho backlog, thời gian phục hồi, đối soát, dữ liệu bị loại, checkpoint và sink.
+1. Distinguish missing-data backfills, event replays, full recomputations, and corrections to published outputs.
+2. Write runbooks specifying **entry criteria, owners, scope, execution commands, stop points, evidence, and completion criteria**.
+3. Lock identical data cuts, rules, and business semantics to reconcile full recomputation against incremental processing.
+4. Separate transient errors from corrupt records (*poison records*), route them to quarantine/DLQ, fix root causes, and replay safely.
+5. Design dashboards, alerts, and drills for backlogs, recovery times, reconciliation, rejected records, checkpoints, and sinks.
 
-## 2. Ba hoạt động liên quan nhưng khác mục tiêu
+## 2. Three Related Activities with Distinct Goals
 
-| Hoạt động | Khi nào thực hiện | Mục tiêu đạt được | Rủi ro lớn nhất |
+| Activity | When executed | Target outcome | Biggest risk |
 | --- | --- | --- | --- |
-| **Chạy bù** (*backfill*) | Thiếu một khoảng dữ liệu; sửa rule lịch sử; luồng tạm ngưng | Tạo kết quả đúng cho phạm vi cần bù | Ghi trùng, ghi đè, thiếu state, quá tải sink |
-| **Đối soát** (*reconciliation*) | Sau chạy bù, triển khai rule, sự cố hoặc theo lịch | Chứng minh đầu ra phù hợp nguồn và hợp đồng | So hai mốc khác nhau, bỏ qua sai lệch theo khóa |
-| **Xử lý bản ghi lỗi** (*error handling*) | Parser/schema/validation/lookup hoặc sink báo lỗi | Cách ly dữ liệu lỗi, giữ khả năng truy vết và xử lý lại | Mất dữ liệu, retry vô hạn, lộ dữ liệu nhạy cảm |
+| **Backfill** | Missing data range; historical rule fix; stream outage | Produce accurate results for the missing/affected scope | Duplicate writes, overwrites, missing state, sink overload |
+| **Reconciliation** | Post-backfill, rule rollout, incident, or scheduled audit | Prove outputs align with sources and contracts | Comparing misaligned cuts, ignoring per-key discrepancies |
+| **Error handling** | Parser/schema/validation/lookup or sink failure | Isolate bad data, retain traceability, enable reprocessing | Data loss, infinite retries, leaking sensitive payloads |
 
-**Chạy bù** không phải chỉ là “chạy lại job”. Trước khi làm phải xác định điều gì bị thiếu hoặc sai, mốc input cần dùng, state có cần xây lại hay không, kết quả phải ghi ở đâu và người dùng sẽ nhìn thấy phiên bản nào. **Đối soát** không chỉ là so tổng số dòng; cần kiểm tra theo khóa, cửa sổ và phiên bản. **Bản ghi lỗi** không tự biến mất khi chuyển sang DLQ: nó vẫn là một khoản nợ dữ liệu cần người chịu trách nhiệm và tiêu chí đóng xử lý.
+**Backfilling** is not simply "rerunning the job." Before acting, determine what is missing or wrong, which input cut to use, whether state must be rebuilt, where outputs go, and which version readers will see. **Reconciliation** is not merely comparing total row counts; verify by key, window, and version. **Failed records** do not vanish when routed to a DLQ: they remain data debt requiring an owner and closure criteria.
 
-## 3. Tình huống thực hành: doanh thu theo khách hàng và ngày
+## 3. Practice Scenario: Revenue by Customer and Day
 
-Một pipeline nhận sự kiện thanh toán với các trường:
+A pipeline ingests payment events with fields:
 
 ```text
 eventId, customerId, eventTime, amountCents, status, schemaVersion
 ```
 
-Luồng logic: đọc dữ liệu → kiểm tra schema → chuẩn hóa `customerId` → lọc `status=PAID` và tiền hợp lệ → chống trùng theo `eventId` → nhóm theo `(customerId, UTC-day)` → tổng hợp `amountCents` → ghi kết quả có version vào sink.
+Logical flow: read data → validate schema → normalize `customerId` → filter `status=PAID` and valid amounts → deduplicate by `eventId` → group by `(customerId, UTC-day)` → sum `amountCents` → write versioned output to sink.
 
 ```mermaid
 flowchart LR
     A[(Source / event log)] --> B[Parse + validate]
-    B -->|Hợp lệ| C[Normalize / deduplicate]
-    B -->|Dữ liệu lỗi| Q[(Quarantine / DLQ)]
+    B -->|Valid| C[Normalize / deduplicate]
+    B -->|Invalid data| Q[(Quarantine / DLQ)]
     C --> D[Group + window + aggregate]
     D --> S[(Candidate sink)]
-    S --> R[Reconcile theo mốc]
+    S --> R[Reconcile at cut]
     R -->|PASS| P[Publish version]
-    R -->|FAIL| I[Điều tra / chạy lại]
-    Q --> T[Phân loại + sửa dữ liệu]
-    T -->|Được duyệt replay| A
+    R -->|FAIL| I[Investigate / rerun]
+    Q --> T[Triage + fix data]
+    T -->|Approved for replay| A
 ```
 
-Ví dụ đầu vào của một batch (các bản ghi thuộc cùng ngày UTC):
+Sample input batch (records belonging to the same UTC day):
 
-| Dòng | `eventId` | `customerId` | `amountCents` | `status` | Xử lý dự kiến |
+| Row | `eventId` | `customerId` | `amountCents` | `status` | Expected handling |
 | --- | --- | --- | ---: | --- | --- |
-| 1 | `e-01` | ` a ` | 1.200 | PAID | Chuẩn hóa khóa thành A, cộng 1.200 |
-| 2 | `e-02` | `A` | 300 | PAID | Cộng 300 |
-| 3 | `e-02` | `A` | 300 | PAID | Phát lại đúng nội dung, bỏ tác dụng trùng |
-| 4 | `e-03` | `b` | 800 | PAID | Cộng 800 cho B |
-| 5 | `e-04` | `A` | 500 | PENDING | Hợp lệ nhưng không cộng doanh thu |
-| 6 | `e-05` | `B` | `abc` | PAID | Sai định dạng tiền, đưa vào vùng cách ly |
+| 1 | `e-01` | ` a ` | 1,200 | PAID | Normalize key to A, add 1,200 |
+| 2 | `e-02` | `A` | 300 | PAID | Add 300 |
+| 3 | `e-02` | `A` | 300 | PAID | Identical replay, ignore duplicate effect |
+| 4 | `e-03` | `b` | 800 | PAID | Add 800 to B |
+| 5 | `e-04` | `A` | 500 | PENDING | Valid yet excluded from revenue |
+| 6 | `e-05` | `B` | `abc` | PAID | Invalid amount format, route to quarantine |
 
-Với dữ liệu hợp lệ và **chưa xử lý lại dòng 6**, kết quả tính tay: `A = 1.500 cent`, `B = 800 cent`. Batch có **6 dòng đọc**, **5 dòng parse hợp lệ**, **4 eventId hợp lệ duy nhất**, **1 bản ghi phát lại** và **1 bản ghi lỗi dữ liệu**. Trong bốn event hợp lệ duy nhất, ba event `PAID` đóng góp vào tổng, một event `PENDING` không đóng góp. Phải ghi rõ mẫu số của từng metric, nếu không những con số “đã xử lý” dễ gây hiểu nhầm.
+Using valid records and **before reprocessing row 6**, manual calculation gives: `A = 1,500 cents`, `B = 800 cents`. The batch has **6 rows read**, **5 validly parsed**, **4 unique valid eventIds**, **1 replayed record**, and **1 data-error record**. Among the four unique valid events, three `PAID` events contribute to totals and one `PENDING` event does not. Always state the denominator for each metric; otherwise "processed" numbers mislead.
 
-Nếu sau đó sửa dòng 6 thành số tiền hợp lệ nhưng dùng lại `eventId=e-05`, kết quả mới phụ thuộc quy tắc sửa dữ liệu và phiên bản đầu vào; phải **đối soát trên cùng tập dữ liệu đã được phê duyệt**, không tự đổi kết quả mong đợi mà không ghi lý do.
+If row 6 is later corrected to a valid amount while keeping `eventId=e-05`, the new result depends on data-correction rules and input version; **reconcile against the approved dataset**, never silently changing expected numbers without documenting why.
 
-## 4. Cấu trúc runbook nên có
+## 4. Recommended Runbook Structure
 
-Một runbook hữu dụng phải cho người trực vận hành biết **khi nào làm, làm gì, vì sao và dừng ở đâu**. Nên dùng mẫu cố định:
+A useful runbook tells the on-call operator **when to act, what to do, why, and where to stop**. Use a consistent template:
 
-| Trường | Nội dung cần điền |
+| Field | Required content |
 | --- | --- |
-| Mã runbook / version | Ví dụ `DP-OPS-BACKFILL-01`, người sở hữu, ngày cập nhật |
-| Triệu chứng / trigger | Khoảng dữ liệu thiếu, mismatch, lag cao, lỗi schema, alert cụ thể |
-| Tác động | Tenant/dataset, bảng/consumer, thời gian sự kiện, số record dự kiến |
-| Quyền và phê duyệt | Ai được chạy, ai duyệt, ai đối soát, ai công bố kết quả |
-| Phạm vi nguồn | Snapshot ID, manifest/checksum hoặc vector offset theo partition |
-| Quy tắc và state | Phiên bản schema/rule/code, watermark/late policy, checkpoint/state tương ứng |
-| Đích ghi | Candidate path/table/version, idempotency key, publish pointer hiện tại |
-| Điều kiện bắt đầu | Nguồn còn dữ liệu, quota đủ, backup/rollback sẵn, người liên quan được thông báo |
-| Các bước thực hiện | Dry-run, chạy từng lô, monitor, đối soát, phê duyệt, publish |
-| Điểm dừng / rollback | Khi nào pause/cancel; bản cũ nào có thể khôi phục |
-| Tiêu chí hoàn tất | Mốc xử lý, sai lệch cho phép, DLQ, số liệu và audit đã xác nhận |
-| Bằng chứng | `operationId`, log, manifest, checkpoint, report đối soát, approval |
+| Runbook ID / version | e.g., `DP-OPS-BACKFILL-01`, owner, last updated date |
+| Symptom / trigger | Missing data gap, mismatch, high lag, schema errors, specific alert |
+| Impact | Tenant/dataset, tables/consumers, event-time span, estimated record count |
+| Permissions and approvals | Who may run, who approves, who reconciles, who publishes |
+| Source scope | Snapshot ID, manifest/checksum, or per-partition offset vectors |
+| Rules and state | Schema/rule/code versions, watermark/late policies, matching checkpoints/state |
+| Write target | Candidate path/table/version, idempotency keys, current active pointer |
+| Entry criteria | Source retains data, sufficient quota, backup/rollback ready, stakeholders notified |
+| Execution steps | Dry-run, chunked execution, monitoring, reconciliation, approval, publish |
+| Stop points / rollback | When to pause/cancel; which prior version can be restored |
+| Completion criteria | Processed milestone, allowed discrepancy, DLQ status, verified counts and audit |
+| Evidence | `operationId`, logs, manifests, checkpoints, reconciliation report, approvals |
 
-Các lệnh và tên tool trong tài liệu vận hành phải tương ứng với hệ thống **đang chạy thật**. Không nên viết lệnh xóa checkpoint hoặc truncate sink như một bước mặc định. Nếu môi trường chưa có công cụ chạy bù, mô tả **hợp đồng API/CLI dự kiến** rồi xác minh cách triển khai trước khi đưa vào runbook production.
+Commands and tool names in operational docs must match the **actually running** system. Never prescribe wiping checkpoints or truncating sinks as default steps. If backfill tooling does not yet exist in an environment, document the **expected API/CLI contract** and verify implementation before promoting the runbook to production.
 
-## 5. Runbook chạy bù: từ phát hiện đến kết quả ứng viên
+## 5. Backfill Runbook: From Detection to Candidate Output
 
-### 5.1. Bước 0 — Khoanh vùng sự cố và chọn chiến lược
+### 5.1. Step 0 — Isolate the Incident and Choose a Strategy
 
-Trước khi thao tác, xác nhận:
+Before taking action, confirm:
 
-- Mất sự kiện đầu vào, bỏ sót khi filter, xử lý sai quy tắc, lỗi join, sai cửa sổ hay chỉ **sink chưa hiển thị** kết quả đã có?
-- Nguồn còn khả năng replay đến đâu (retention), có snapshot nhất quán, CDC log hay file đầu vào bất biến không?
-- Cần **catch-up** phần dữ liệu chưa xử lý, **replay** một đoạn log, **rebuild** toàn bộ state hay **recompute** output từ dữ liệu chuẩn?
-- Pipeline hiện tại vẫn đang chạy hay sẽ tạm dừng? Có nguy cơ hai job cùng ghi vào một state/sink không?
-- Đang sửa dữ liệu thô, quy tắc xử lý, hay cả hai? Những consumer nào bị ảnh hưởng?
+- Were inputs lost, dropped by filters, processed by buggy rules, misjoined, miswindowed, or is **the sink simply not displaying** existing results?
+- How far back can the source replay (retention), and are consistent snapshots, CDC logs, or immutable input files available?
+- Do you need to **catch up** unprocessed data, **replay** a log segment, **rebuild** all state, or **recompute** outputs from clean inputs?
+- Is the live pipeline still running or will it pause? Could two jobs write concurrently to the same state/sink?
+- Are we fixing raw data, processing rules, or both? Which consumers are affected?
 
-| Triệu chứng | Cách ưu tiên xem xét | Vì sao |
+| Symptom | Preferred approach to evaluate | Why |
 | --- | --- | --- |
-| Job dừng trước khi commit, checkpoint nhất quán, rule không đổi | Resume từ checkpoint hợp lệ | Tránh tính lại dữ liệu đã hoàn tất |
-| Source lưu đủ log, sink có idempotency, state bị mất | Restore state/checkpoint hoặc dựng lại từ mốc nguồn đáng tin cậy | Bảo đảm offset và state tương ứng |
-| Rule tổng hợp hoặc join đã thay đổi ý nghĩa | Rebuild/recompute theo rule version mới vào candidate mới | State cũ có thể không tương thích |
-| Chỉ một số partition/ngày bị thiếu | Backfill phạm vi hẹp sau xác minh dependency | Giảm tải, giảm vùng có nguy cơ ghi sai |
-| Output đã publish sai nhưng nguồn vẫn đúng | Tạo candidate sửa và đổi version có điều kiện | Giữ người đọc trên bản hoàn chỉnh, có thể rollback |
+| Job stopped before commit, consistent checkpoint, unchanged rules | Resume from valid checkpoint | Avoids recomputing completed work |
+| Source retains full logs, sink idempotent, state lost | Restore state/checkpoint or rebuild from trusted source cut | Keeps offsets and state aligned |
+| Aggregation or join rules changed semantics | Rebuild/recompute under new rule version into new candidate | Old state may be incompatible |
+| Only specific partitions/days missing | Narrow-scope backfill after verifying dependencies | Cuts load and limits blast radius |
+| Published output wrong while source intact | Build corrected candidate and conditionally swap version | Keeps readers on intact data and supports rollback |
 
-### 5.2. Bước 1 — Chốt phạm vi và mốc nguồn
+### 5.2. Step 1 — Lock Scope and Source Cut
 
-Một bản kế hoạch có thể biểu diễn như sau (các giá trị chỉ để minh họa, không phải cấu hình hệ thống đang tồn tại):
+A plan can be expressed like this (values illustrative only, not an existing environment config):
 
 ```yaml
 operationId: dp-backfill-20261129-01
@@ -125,27 +125,27 @@ maxParallelism: 4
 approvalId: change-review-241
 ```
 
-**Phân biệt `eventTimeRange` và `sourceOffsets`:** Một sự kiện có event time thuộc ngày cũ vẫn có thể đến ở offset mới. Mốc cắt theo offset phải đảm bảo tập dữ liệu cần đối soát đã đầy đủ theo chính sách late event. Với log nhiều partition, offset phải được ghi **cho từng partition** và quy ước inclusive/exclusive phải thống nhất; không tùy ý dùng một offset toàn cục. Với file batch, ghi danh sách file và checksum; với DB, dùng snapshot hoặc transaction isolation phù hợp.
+**Distinguish `eventTimeRange` from `sourceOffsets`:** an event with an older event time can still arrive at a newer offset. Offset cuts must ensure the reconciled dataset covers late-event policies. For multi-partition logs, specify offsets **per partition** with consistent inclusive/exclusive conventions; never invent one global offset. For file batches, record file lists and checksums; for DBs, use snapshots or appropriate transaction isolation.
 
-Chốt thêm digest của rule, schema, mapping, phiên bản bảng lookup, timezone và chính sách cửa sổ. Một câu lệnh “chạy bù ngày hôm qua” là chưa đủ chính xác nếu event-time và processing-time khác nhau.
+Also pin rule digests, schemas, mappings, lookup table versions, timezones, and window policies. A command like "backfill yesterday" is too ambiguous when event time and processing time differ.
 
-### 5.3. Bước 2 — Đánh giá tác động và quyền thực hiện
+### 5.3. Step 2 — Assess Impact and Authorization
 
-1. Đếm số record, số partition, khóa nhóm, cửa sổ, kích thước state và thời lượng ước lượng.
-2. Kiểm tra nguồn còn dữ liệu; giữ lại bản gốc hoặc manifest trong suốt thời gian chạy bù và đối soát.
-3. Kiểm tra sức chứa CPU, heap, disk, network, DB connection, tốc độ sink và quota của tenant; không để backfill làm nghẽn luồng online.
-4. Xác nhận quyền đọc đúng nguồn, ghi **candidate** đúng namespace, thay đổi checkpoint trong phạm vi job; operator chạy bù không mặc nhiên có quyền publish.
-5. Lưu kế hoạch, phê duyệt, danh tính người chạy và thời hạn; nếu điều kiện thay đổi, cần đánh giá lại trước khi chạy.
+1. Estimate record counts, partition counts, group keys, windows, state size, and runtime.
+2. Verify source retention; preserve raw sources or manifests throughout backfill and reconciliation.
+3. Check CPU, heap, disk, network, DB connections, sink throughput, and tenant quotas; never let backfills starve live traffic.
+4. Confirm read access to sources, write access only to **candidate** namespaces, and job-scoped checkpoint privileges; backfill operators should not implicitly hold publish authority.
+5. Record the plan, approvals, operator identity, and deadline; if conditions shift, re-evaluate before running.
 
-### 5.4. Bước 3 — Dry-run và chuẩn bị rollback
+### 5.4. Step 3 — Dry-Run and Prepare Rollback
 
-Chạy một mẫu nhỏ hoặc mô phỏng kế hoạch để xác định phạm vi đọc, số lượng record, rule version, đường dẫn đích và tài nguyên. Dry-run phải tránh tác động vào sink đang được phục vụ. Ghi nhận **phiên bản đang active**, checkpoint hiện tại, health của source/sink, bản sao state/snapshot cần dùng và cách quay lại phiên bản trước.
+Run a small sample or plan simulation to verify read scope, record counts, rule version, target path, and resources. Dry-runs must never affect live serving sinks. Record the **currently active version**, current checkpoints, source/sink health, required state/snapshot backups, and how to revert.
 
-Khi state dùng cho rule mới khác rule cũ, ưu tiên state namespace mới hoặc rebuild có version. Không dùng cùng một checkpoint của rule cũ mà mặc định nó tương thích với rule mới. Cần kiểm tra test phục hồi và logic chống trùng sau replay.
+When state for the new rule differs from the old rule, prefer a fresh state namespace or versioned rebuild. Never assume an old-rule checkpoint is compatible with new rules. Test recovery and post-replay deduplication beforehand.
 
-### 5.5. Bước 4 — Thực thi có điều tiết và theo dõi
+### 5.5. Step 4 — Execute with Throttling and Monitoring
 
-Một CLI lý tưởng nên buộc khai báo tường minh tham số quan trọng. Đây là **pseudocommand để mô tả hợp đồng**, không phải lệnh có sẵn trong repository:
+An ideal CLI forces explicit declaration of key parameters. This is a **pseudocommand illustrating the contract**, not an existing binary in the repository:
 
 ```text
 dpctl backfill plan --operation-id dp-backfill-20261129-01
@@ -155,69 +155,69 @@ dpctl backfill status --operation-id dp-backfill-20261129-01
 dpctl backfill pause --operation-id dp-backfill-20261129-01
 ```
 
-Trong khi chạy, theo dõi `input_records`, `valid_records`, `duplicate_records`, `error_records`, `output_records`, `source_lag`, `sink_latency`, `retry_count`, `backpressure`, `checkpoint_duration` và các chỉ số JVM. Nếu sink quá tải hoặc backlog tăng ngoài dự kiến, **giảm concurrency/rate** hoặc pause tại điểm an toàn. Chạy lại cùng `operationId` phải dựa trên trạng thái job và idempotency, không tạo một đợt ghi song song trùng đích.
+During execution, monitor `input_records`, `valid_records`, `duplicate_records`, `error_records`, `output_records`, `source_lag`, `sink_latency`, `retry_count`, `backpressure`, `checkpoint_duration`, and JVM metrics. If the sink saturates or backlog grows unexpectedly, **throttle concurrency/rate** or pause at a safe point. Rerunning with the same `operationId` must rely on job state and idempotency rather than launching duplicate parallel writes.
 
-**Điểm dừng bắt buộc:** nguồn hoặc rule khác với kế hoạch đã duyệt; namespace tenant sai; không đủ retention để replay; checkpoint/state không thể khôi phục nhất quán; lỗi sink không có chiến lược retry an toàn; DLQ vượt ngưỡng đã thỏa thuận; hoặc output candidate không thể đối soát. Khi dừng, lưu progress và lý do; không tự tuyên bố thành công chỉ vì process đã kết thúc.
+**Mandatory stop points:** source or rules differ from approved plan; wrong tenant namespace; insufficient replay retention; state/checkpoints fail consistent recovery; sink errors lack safe retry strategies; DLQ exceeds agreed thresholds; or candidate output fails reconciliation. On stop, preserve progress and reason; never declare success simply because the process exited.
 
-### 5.6. Bước 5 — Đối soát, phê duyệt và công bố
+### 5.6. Step 5 — Reconcile, Approve, and Publish
 
-1. Đợi tất cả partition hoàn thành mốc cắt, sink ghi xong và candidate được đóng/publish ở trạng thái có thể đọc nhất quán.
-2. Kiểm tra số record đầu vào/hợp lệ/bị loại, uniqueness, trạng thái của DLQ và các bất biến nghiệp vụ.
-3. Đối soát candidate với baseline trên **cùng dữ liệu, cùng rule, cùng timezone/watermark, cùng cách xử lý lỗi**.
-4. Nếu có lệch, giữ candidate ở trạng thái chưa công bố, điều tra theo khóa/cửa sổ; không âm thầm bỏ qua mismatch chỉ vì tổng toàn hệ thống khớp.
-5. Sau khi đạt các cổng kiểm soát và approval, người có quyền publish đổi **con trỏ phiên bản** bằng transaction/CAS hoặc manifest atomic phù hợp với sink. Worker chạy bù chỉ ghi candidate.
-6. Theo dõi truy vấn downstream; lưu report, rule digest, input cut, `operationId`, thời điểm và version trước/sau. Nếu cần rollback, đổi con trỏ về bản đã kiểm chứng theo quy trình được ủy quyền.
+1. Wait until all partitions reach the cut, sink writes finish, and the candidate closes/publishes cleanly for consistent reading.
+2. Verify input/valid/rejected counts, uniqueness, DLQ status, and business invariants.
+3. Reconcile the candidate against baseline on **identical data, rules, timezone/watermarks, and error handling**.
+4. On any discrepancy, hold the candidate unpublished and investigate by key/window; never dismiss mismatches just because global totals match.
+5. After passing gates and approvals, an authorized publisher switches the **version pointer** via transaction/CAS or atomic manifest matching the sink. Backfill workers write only candidates.
+6. Monitor downstream queries; archive reports, rule digests, input cuts, `operationId`, timestamps, and before/after versions. To roll back, revert the pointer to the verified prior version per authorized workflow.
 
-## 6. Đối soát: chọn một chuẩn so sánh đáng tin cậy
+## 6. Reconciliation: Choosing a Trustworthy Comparison Standard
 
-### 6.1. Cùng ngữ nghĩa và cùng điểm quan sát
+### 6.1. Matching Semantics and Observation Points
 
-So sánh chỉ có ý nghĩa khi **full recomputation** và **incremental processing** cùng nhìn thấy tập bản ghi tương đương:
+Comparison is meaningful only when **full recomputation** and **incremental processing** observe equivalent record sets:
 
-- **Nguồn:** cùng snapshot hoặc vector offset, có quy ước về sự kiện đến muộn.
-- **Quy tắc:** cùng normalize/filter/join/group/window, cùng schema, timezone, rounding và version bảng tham chiếu.
-- **Dữ liệu lỗi:** cùng chính sách loại/cách ly/sửa, cùng tập record đã xử lý lại.
-- **Trạng thái kết quả:** cả hai đã commit và hoàn tất đến mốc; tránh so output tạm với output cuối.
-- **Kiểu toán:** doanh thu dùng `long` cent hoặc `BigDecimal` với scale/rounding đã chốt; không dùng so sánh `double` tuyệt đối cho tiền.
+- **Source:** same snapshot or offset vector, with agreed late-event cutoff.
+- **Rules:** same normalization/filter/join/group/window logic, schemas, timezones, rounding, and lookup versions.
+- **Error data:** same drop/quarantine/fix policies and identical reprocessed records.
+- **Result state:** both committed and finalized through the cut; avoid comparing provisional against final outputs.
+- **Arithmetic:** monetary totals use integer `long` cents or `BigDecimal` with fixed scale/rounding; never use exact `double` equality for money.
 
 ```mermaid
 flowchart LR
     A[Source cut + rule version] --> B[Full recompute / oracle]
-    A --> C[Incremental tới cùng cut]
-    B --> D[Canonicalize theo key/window]
-    C --> E[Canonicalize theo key/window]
+    A --> C[Incremental up to same cut]
+    B --> D[Canonicalize by key/window]
+    C --> E[Canonicalize by key/window]
     D --> F[Diff keys + values + counts]
     E --> F
-    F -->|0 sai lệch theo policy| G[PASS + report]
-    F -->|Có sai lệch| H[FAIL / điều tra]
+    F -->|0 discrepancies per policy| G[PASS + report]
+    F -->|Discrepancies found| H[FAIL / investigate]
 ```
 
-Với CDC/upsert, full recomputation phải dựng **trạng thái mới nhất** của từng bản ghi, không cộng mọi thông điệp thay đổi. Với event append-only, phải tránh tính hai lần event cùng định danh. Với join, có thể đổi cardinality; với window, cần hiểu output provisional/final và allowed lateness.
+For CDC/upserts, full recomputation must reconstruct the **latest state** per record rather than summing every change message. For append-only events, avoid double-counting identical IDs. Joins can shift cardinality; windows require understanding provisional vs. final emissions and allowed lateness.
 
-### 6.2. Đối soát nhiều lớp
+### 6.2. Multi-Layer Reconciliation
 
-| Lớp | Kiểm tra | Có thể phát hiện |
+| Layer | Checks | Catches |
 | --- | --- | --- |
-| Thông tin mốc | Input cut, rule digest, schema version, watermark | Hai nhánh không so cùng tập dữ liệu |
-| Số lượng | Read, parsed, valid, filtered, duplicate, rejected, emitted | Thiếu record, filter quá tay, lỗi parse |
-| Định danh | Unique key/event ID, missing/extra key, tombstone | Ghi trùng, bỏ sót, hồi sinh bản xóa |
-| Giá trị | Sum/count theo `(customerId, windowStart)` | Sai tổng, sai khóa, sai cửa sổ |
-| Toàn vẹn | Manifest/checksum và trạng thái commit/publish | File/batch thiếu, dữ liệu đổi sau khi kiểm tra |
-| Nghiệp vụ | Tổng theo ngày, đơn đã hoàn, refund, đối chiếu nguồn | Sai quy tắc dù hai thuật toán cùng mắc lỗi |
+| Cut metadata | Input cut, rule digest, schema version, watermark | Two runs not comparing the same dataset |
+| Counts | Read, parsed, valid, filtered, duplicate, rejected, emitted | Dropped records, over-filtering, parse bugs |
+| Identity | Unique keys/event IDs, missing/extra keys, tombstones | Double writes, omissions, resurrected deletes |
+| Values | Sums/counts per `(customerId, windowStart)` | Wrong totals, wrong keys, wrong windows |
+| Integrity | Manifests/checksums and commit/publish status | Missing files/batches, data mutated after checks |
+| Business | Daily totals, completed orders, refunds, source cross-checks | Rule bugs shared by both algorithms |
 
-Ví dụ báo cáo (mọi số liệu minh họa, đơn vị cent):
+Sample report (all numbers illustrative, in cents):
 
-| Key `(customerId, UTC-day)` | Baseline | Candidate | Delta | Kết quả |
+| Key `(customerId, UTC-day)` | Baseline | Candidate | Delta | Result |
 | --- | ---: | ---: | ---: | --- |
-| `(A, 2026-11-20)` | 1.500 | 1.500 | 0 | PASS |
-| `(B, 2026-11-20)` | 800 | 1.100 | +300 | FAIL, nghi duplicate hoặc sai source cut |
+| `(A, 2026-11-20)` | 1,500 | 1,500 | 0 | PASS |
+| `(B, 2026-11-20)` | 800 | 1,100 | +300 | FAIL, suspect duplicate or wrong source cut |
 | `(C, 2026-11-20)` | 0 | 0 | 0 | PASS |
 
-Nếu không có bản ghi hợp lệ cho một key thì **không cần lưu nhóm 0**; nhưng khi so sánh phải định nghĩa rõ `missing key` và `zero value` có tương đương theo hợp đồng hay không. Với báo cáo chứa giá trị âm/credit, không được bỏ nhóm âm như thể lỗi.
+If a key has zero valid records, you **need not store a zero row**, though comparisons must explicitly define whether `missing key` and `zero value` are contractually equivalent. In reports allowing negative amounts/credits, never filter out negative groups as errors.
 
-### 6.3. Ví dụ Java 17: đối soát map theo khóa
+### 6.3. Java 17 Example: Per-Key Map Reconciliation
 
-Đoạn dưới nhận hai map **đã được chuẩn hóa về cùng khóa**. Nó dùng `BigInteger` khi tính delta để tránh tràn số nếu hiệu hai giá trị `long` vượt miền biểu diễn của `long`.
+The snippet below compares two maps **already normalized to matching keys**. It uses `BigInteger` for deltas to prevent overflow when subtracting two `long` values exceeds `long` range.
 
 ```java
 package example.processing.ops;
@@ -235,8 +235,8 @@ public final class ReconcileTotals {
     public record Difference(String key, Long expected, Long actual,
                              BigInteger delta) {}
 
-    // Mỗi map là snapshot bất biến ở cùng cut và cùng rule version.
-    // Missing key khác với tổng thực sự bằng 0.
+    // Each map is an immutable snapshot at the same cut and rule version.
+    // A missing key differs from an actual total of 0.
     public static Map<String, Difference> compare(
             Map<String, Long> expected, Map<String, Long> actual) {
         Objects.requireNonNull(expected, "expected");
@@ -261,7 +261,7 @@ public final class ReconcileTotals {
 }
 ```
 
-Ví dụ kiểm tra với JUnit 5:
+Example JUnit 5 test:
 
 ```java
 package example.processing.ops;
@@ -281,8 +281,8 @@ class ReconcileTotalsTest {
         assertEquals(3, diff.size());
         assertFalse(diff.containsKey("A"));
         assertEquals(BigInteger.valueOf(300), diff.get("B").delta());
-        assertNull(diff.get("C").actual()); // key bị thiếu
-        assertNull(diff.get("D").expected()); // key thừa
+        assertNull(diff.get("C").actual()); // missing key
+        assertNull(diff.get("D").expected()); // extra key
     }
 
     @Test
@@ -293,32 +293,32 @@ class ReconcileTotalsTest {
 }
 ```
 
-**Phạm vi code:** Đây là bước so map trong bộ nhớ để minh họa, không tự đảm bảo source cut, transaction hoặc sink consistency. Với bảng lớn, không tải mọi key vào RAM; nên đối soát theo partition/bucket, dùng truy vấn tổng hợp hoặc streaming merge join của hai tập đã sắp xếp. Khi dùng checksum để khoanh vùng, cần canonical serialization, thứ tự ổn định và quy tắc biểu diễn `null` nhất quán.
+**Code scope:** this is an in-memory map diff for illustration; it does not enforce source cuts, transactions, or sink consistency. For large tables, never load every key into RAM; reconcile by partition/bucket using aggregate queries or streaming merge joins over sorted sets. When using checksums to localize differences, apply canonical serialization, deterministic ordering, and consistent `null` encoding.
 
-### 6.4. Ngưỡng chấp nhận và quyết định PASS/FAIL
+### 6.4. Acceptance Thresholds and PASS/FAIL Decisions
 
-Với tiền nguyên cent và yêu cầu chính xác, **không tự áp dụng tolerance** để bỏ qua một vài cent khác biệt; thông thường mismatch theo khóa phải bằng 0 hoặc có waiver/ngoại lệ nghiệp vụ được phê duyệt rõ ràng. Với metric gần đúng (ví dụ approximate distinct count), chấp nhận sai số chỉ khi thuật toán có hợp đồng error bound và kiểm thử áp dụng cùng giả định. Báo cáo phải hiển thị cả `missing_keys`, `extra_keys`, `mismatched_keys`, `absolute_delta` và các kiểm tra tính đầy đủ, không chỉ một cờ `success`.
+For exact integer cents and strict accounting, **never apply arbitrary tolerances** to ignore a few cents difference; per-key mismatch must normally be 0 or backed by an explicitly approved business waiver. For approximate metrics (such as approximate distinct counts), accept error only within the algorithm's contractual error bound and matching test assumptions. Reports must display `missing_keys`, `extra_keys`, `mismatched_keys`, `absolute_delta`, and completeness checks rather than a bare `success` flag.
 
-## 7. Bản ghi lỗi: phân loại trước khi retry
+## 7. Failed Records: Classify Before Retrying
 
-Không phải lỗi nào cũng có thể tự khắc phục khi thử lại. Phân loại theo **nguồn gốc, khả năng phục hồi và tác động**:
+Not all failures recover on retry. Classify by **origin, recoverability, and impact**:
 
-| Nhóm lỗi | Ví dụ | Hành động ưu tiên |
+| Error class | Example | Priority action |
 | --- | --- | --- |
-| **Transient dependency** | Timeout DB, broker tạm mất kết nối, HTTP 503 | Retry có giới hạn, backoff + jitter, giữ idempotency key |
-| **Throttling / capacity** | Sink trả 429, queue đầy, disk gần hết | Giảm rate/concurrency, backpressure, cảnh báo; không retry vô hạn |
-| **Data validation** | Thiếu ID, số tiền `abc`, status không hợp đồng | Cách ly record cùng lý do; không retry y nguyên vô hạn |
-| **Schema incompatibility** | Trường mới không được parser hiểu | Kiểm tra schema registry/version, nâng parser hoặc migration, rồi replay |
-| **Reference / join missing** | Thiếu khóa ở bảng lookup | Chờ dữ liệu tham chiếu theo SLA hoặc cách ly có thời hạn; xác định inner/left join |
-| **Poison record** | Nội dung khiến transform luôn ném exception | Cách ly để luồng còn lại tiến lên theo chính sách; điều tra bug/dữ liệu |
-| **State/checkpoint corruption** | Restore không giải mã được snapshot | Dừng phạm vi liên quan; restore checkpoint hợp lệ hoặc rebuild từ nguồn |
-| **Business conflict** | Cùng `eventId` nhưng payload khác | Không tự chọn một bản; điều tra nguồn hoặc cách xử lý phiên bản |
+| **Transient dependency** | DB timeout, temporary broker disconnect, HTTP 503 | Bounded retry, backoff + jitter, preserve idempotency key |
+| **Throttling / capacity** | Sink returns 429, queue full, disk nearly full | Reduce rate/concurrency, backpressure, alert; never retry infinitely |
+| **Data validation** | Missing ID, amount `abc`, invalid status | Quarantine record with reason; never retry unchanged forever |
+| **Schema incompatibility** | New field unreadable by parser | Check schema registry/version, upgrade parser or migrate, then replay |
+| **Reference / join missing** | Missing key in lookup table | Wait for reference data per SLA or quarantine with expiry; confirm inner/left join |
+| **Poison record** | Payload consistently crashes transform | Quarantine so healthy stream proceeds per policy; investigate bug/data |
+| **State/checkpoint corruption** | Restore fails decoding snapshot | Halt affected scope; restore valid checkpoint or rebuild from source |
+| **Business conflict** | Same `eventId` with differing payload | Never pick one blindly; investigate source or versioning rules |
 
-Chính sách “bỏ qua lỗi để pipeline tiếp tục” có thể khiến báo cáo thiếu mà không có cảnh báo. Ngược lại, một bản ghi lỗi giữ toàn bộ partition đứng yên có thể làm trễ dữ liệu hợp lệ. Cần hợp đồng rõ **fail-fast**, **quarantine**, **retry** hoặc **chờ dữ liệu phụ thuộc** cho từng loại lỗi.
+A "skip errors so the pipeline keeps going" policy can quietly drop revenue with zero alerts. Conversely, one bad record stalling an entire partition delays valid data. Establish explicit **fail-fast**, **quarantine**, **retry**, or **wait-for-dependency** contracts per error class.
 
-### 7.1. Những thông tin cần có trong record cách ly
+### 7.1. Required Fields in Quarantine Records
 
-Một entry DLQ/quarantine nên lưu **metadata đủ để tái hiện**, không nhất thiết sao chép nguyên dữ liệu nhạy cảm vào log:
+A DLQ/quarantine entry should retain **enough metadata to reproduce/investigate**, without necessarily copying sensitive payloads into logs:
 
 ```json
 {
@@ -339,173 +339,173 @@ Một entry DLQ/quarantine nên lưu **metadata đủ để tái hiện**, khôn
 }
 ```
 
-`payloadRef` trỏ tới kho cách ly có **ACL, mã hóa và retention** riêng; chuỗi URI/digest chỉ minh họa. Không đưa token, mật khẩu, PII hoặc payload thô vào metric labels và log công khai. Kèm `operationId`/trace ID, exception class, thời điểm phát hiện, phiên bản code và worker nếu cần điều tra. Tránh dùng thông báo exception không cấu trúc làm `errorCode` vì khó tổng hợp và có thể chứa dữ liệu nhạy cảm.
+`payloadRef` points to a quarantine store with separate **ACLs, encryption, and retention**; the URI/digest strings above are illustrative. Never put tokens, passwords, PII, or raw payloads into metric labels or public logs. Include `operationId`/trace ID, exception class, detection time, code version, and worker when needed for debugging. Avoid unstructured exception messages as `errorCode` since they aggregate poorly and can leak sensitive data.
 
-### 7.2. Vòng đời một bản ghi lỗi
+### 7.2. Lifecycle of a Failed Record
 
 ```mermaid
 stateDiagram-v2
     [*] --> DETECTED
-    DETECTED --> RETRYING: Lỗi tạm thời
-    RETRYING --> RESOLVED: Xử lý thành công
-    RETRYING --> QUARANTINED: Hết retry budget
-    DETECTED --> QUARANTINED: Lỗi dữ liệu / poison
-    QUARANTINED --> TRIAGED: Người sở hữu phân loại
-    TRIAGED --> READY_TO_REPLAY: Đã sửa dữ liệu/rule và duyệt
-    TRIAGED --> ACCEPTED_EXCLUSION: Có phê duyệt loại vĩnh viễn
-    READY_TO_REPLAY --> REPLAYED: Replay với key/phiên bản xác định
-    REPLAYED --> VERIFIED: Đối soát PASS
-    REPLAYED --> QUARANTINED: Lại thất bại
+    DETECTED --> RETRYING: Transient error
+    RETRYING --> RESOLVED: Succeeded
+    RETRYING --> QUARANTINED: Retry budget exhausted
+    DETECTED --> QUARANTINED: Data / poison error
+    QUARANTINED --> TRIAGED: Owner classifies
+    TRIAGED --> READY_TO_REPLAY: Data/rule fixed and approved
+    TRIAGED --> ACCEPTED_EXCLUSION: Approved permanent exclusion
+    READY_TO_REPLAY --> REPLAYED: Replayed with defined key/version
+    REPLAYED --> VERIFIED: Reconciliation PASS
+    REPLAYED --> QUARANTINED: Failed again
     VERIFIED --> RESOLVED
     ACCEPTED_EXCLUSION --> CLOSED_WITH_REASON
     RESOLVED --> [*]
     CLOSED_WITH_REASON --> [*]
 ```
 
-Quarantine là **trạng thái đang xử lý**, không có nghĩa dữ liệu đã được tính vào kết quả. Việc loại vĩnh viễn phải có người/nhóm có thẩm quyền, lý do và ảnh hưởng nghiệp vụ; báo cáo đối soát cần nêu số record bị loại. Không xóa metadata DLQ ngay sau khi replay thành công nếu còn cần lưu lineage/audit.
+Quarantine is a **work-in-progress state**, not data counted in outputs. Permanent exclusions require an authorized owner, documented reason, and business impact; reconciliation reports must list excluded record counts. Never delete DLQ metadata right after a successful replay if audit/lineage requires it.
 
-### 7.3. Retry với giới hạn rõ ràng
+### 7.3. Retries with Explicit Bounds
 
-Một chính sách ví dụ cho lỗi mạng: tối đa 5 lần thử, exponential backoff bắt đầu 200 ms, giới hạn delay 10 giây, thêm jitter, tổng thời gian nằm trong SLA của batch/job. Các con số này là **ví dụ**, phải điều chỉnh theo timeout của sink, retention nguồn, tải và SLO thực tế. Retry phải giữ cùng idempotency key và nhận biết kết quả commit có thể không rõ khi timeout; không cộng tổng thêm một lần chỉ vì client không nhận được phản hồi.
+An example policy for network errors: maximum 5 attempts, exponential backoff starting at 200 ms, capped at 10 seconds, with jitter, total retry duration bounded inside the batch/job SLA. These numbers are **examples**—tune to sink timeouts, source retention, load, and real SLOs. Retries must preserve the same idempotency key and recognize commit ambiguity on timeout; never double-add totals merely because the client missed a response.
 
-Với stream, cần quyết định khi gặp poison record: tạm dừng partition, ghi quarantine có bảo đảm bền vững rồi tiến offset, hay fail cả job. **Không được commit offset trước khi record được xử lý thành công hoặc lưu cách ly bền vững theo hợp đồng**, vì crash giữa chừng có thể làm mất bằng chứng. Với nhiều consumer, chọn cơ chế ghi/commit nhất quán hoặc xử lý phát lại idempotent. Cần kiểm tra hệ thống không lặp vô hạn cùng một record gây log storm và backlog mất kiểm soát.
+In streams, decide what happens on poison records: pause the partition, durably write quarantine then advance offset, or fail the job. **Never commit offsets before a record succeeds or is durably quarantined per contract**, as mid-flight crashes erase evidence. With multiple consumers, use consistent write/commit protocols or idempotent replays. Ensure the system cannot spin indefinitely on one record causing log storms and runaway backlogs.
 
-## 8. Xử lý lại từ DLQ an toàn
+## 8. Safely Reprocessing from the DLQ
 
-Runbook replay DLQ nên có các bước:
+A DLQ replay runbook should include:
 
-1. **Triage:** xác định nhóm lỗi, phạm vi tenant/partition/offset, số lượng và tác động số liệu; tìm nguyên nhân chính.
-2. **Sửa nguyên nhân:** sửa bản ghi ở nguồn có version, nâng schema/parser, bổ sung dữ liệu lookup hoặc sửa rule. Không tự sửa payload rồi giữ nguyên metadata giả rằng nó là bản gốc.
-3. **Xác định identity:** quy tắc giữ `eventId` gốc hay tạo correction event mới phải được công bố; tránh dùng cùng ID với payload khác mà bộ dedup xử lý sai.
-4. **Kiểm tra phạm vi:** xác minh phép replay không vượt quyền tenant, ngày, dataset; chốt input/cut/rule và target.
-5. **Replay vào candidate hoặc pipeline đã hỗ trợ cập nhật idempotent:** điều tiết batch size/rate, không đẩy toàn bộ DLQ một lần vào sink đang quá tải.
-6. **Đối soát:** xác minh event đã được áp dụng đúng một lần theo hợp đồng; kiểm tra window cũ nếu eventTime đã nằm ngoài watermark.
-7. **Đóng record:** ghi kết quả, version, người duyệt, trạng thái final và checksum; chỉ đóng khi đã có bằng chứng xử lý hoặc quyết định loại có phê duyệt.
+1. **Triage:** group error types, affected tenants/partitions/offsets, counts, and numerical impact; find root cause.
+2. **Fix root cause:** fix source records with versioning, upgrade schemas/parsers, populate missing lookup data, or patch rules. Never silently alter payloads while keeping metadata pretending it was the original.
+3. **Define identity:** publish rules on whether to keep original `eventId` or emit a new correction event; prevent dedup logic from mis-handling differing payloads under an old ID.
+4. **Verify scope:** confirm replay respects tenant, date, and dataset boundaries; lock input/cut/rules and target.
+5. **Replay into candidate or idempotent-update pipeline:** throttle batch size/rate rather than dumping the entire DLQ into an overloaded sink.
+6. **Reconcile:** verify the event applied once per contract; inspect old windows if eventTime already passed the watermark.
+7. **Close record:** record result, version, approver, final status, and checksum; close only after verified processing or approved exclusion.
 
-Với dữ liệu append-only, một correction event cần có ngữ nghĩa delta hoặc supersede rõ ràng. Với CDC/upsert, update/delete phải **thu hồi đóng góp cũ rồi áp dụng mới**; phép cộng lại toàn bộ có thể làm tăng doanh thu sai. Với window đã chốt, cần chính sách sửa output đã công bố (revision/version), không âm thầm ghi lại kết quả mà downstream không biết.
+For append-only streams, correction events need explicit delta or supersede semantics. For CDC/upserts, updates/deletes must **retract the old contribution before applying the new one**; re-adding the entire amount inflates revenue. For closed windows, follow explicit published-output revision/version policies rather than silently rewriting outputs unbeknownst to downstream.
 
-## 9. Quan sát và cảnh báo trong quá trình vận hành
+## 9. Observability and Alerting During Operations
 
-### 9.1. Các metric cần thu thập
+### 9.1. Metrics to Collect
 
-| Tín hiệu | Metric minh họa | Cách diễn giải / yêu cầu |
+| Signal | Illustrative metric | Interpretation / requirements |
 | --- | --- | --- |
-| Dữ liệu vào | `records_received_total` | Tổng theo source/job, không gắn `eventId` thành label |
-| Đầu ra | `records_emitted_total` | Phân biệt record cuối, update/changelog và event bị filter |
-| Dữ liệu lỗi | `records_rejected_total{reason}` | Tách schema/validation/lookup/business; reason có tập giá trị hữu hạn |
-| Retry | `retry_attempts_total{cause}` | Tăng đột biến là tín hiệu sự cố phụ thuộc |
-| DLQ | `dlq_open_records`, `dlq_oldest_age_seconds` | Cần cảnh báo theo tuổi và tác động dữ liệu, không chỉ số lượng |
-| Đối soát | `reconcile_mismatched_keys`, `reconcile_delta_cents` | Kèm cut ID, rule version ở log/report, tránh label quá nhiều giá trị |
-| Chạy bù | `backfill_records_processed`, `backfill_remaining_records` | Theo dõi tiến độ và ETA ước lượng theo throughput ổn định |
-| Streaming | `source_lag`, `watermark_lag_seconds` | Tách backlog đọc và độ muộn của event time |
-| State | `state_bytes`, `open_windows`, `checkpoint_duration_seconds` | Quan sát retention, slow checkpoint và nguy cơ hết bộ nhớ |
-| Sink | `sink_errors_total`, `sink_latency_seconds`, `sink_backpressure` | Gắn với lỗi commit, batch và retries |
-| JVM/worker | CPU, heap, GC pause, RSS, OOM count | Kiểm tra tác động tài nguyên của backfill và queue |
+| Input data | `records_received_total` | Total by source/job, never attach `eventId` as label |
+| Output data | `records_emitted_total` | Separate final records, changelog updates, and filtered events |
+| Error data | `records_rejected_total{reason}` | Separate schema/validation/lookup/business; bounded reason values |
+| Retries | `retry_attempts_total{cause}` | Spikes indicate dependency outages |
+| DLQ | `dlq_open_records`, `dlq_oldest_age_seconds` | Alert by age and data impact, not raw count alone |
+| Reconciliation | `reconcile_mismatched_keys`, `reconcile_delta_cents` | Pair with cut ID and rule version in logs/reports, avoid high-cardinality labels |
+| Backfill | `backfill_records_processed`, `backfill_remaining_records` | Track progress and estimated ETA at steady throughput |
+| Streaming | `source_lag`, `watermark_lag_seconds` | Separate read backlog from event-time lateness |
+| State | `state_bytes`, `open_windows`, `checkpoint_duration_seconds` | Watch retention, slow checkpoints, and OOM risk |
+| Sink | `sink_errors_total`, `sink_latency_seconds`, `sink_backpressure` | Tied to commit errors, batches, and retries |
+| JVM/worker | CPU, heap, GC pauses, RSS, OOM counts | Track resource pressure from backfills and queues |
 
-Tránh cardinality cao trong metric labels: `eventId`, `operationId`, `customerId`, stack trace và URL động nên ở **log/tracing/audit** có bảo vệ, không phải dimension của metric toàn cục. Có thể dùng tập label hữu hạn như `environment`, `pipeline`, `stage`, `errorCode`, `tenantTier` nếu chính sách quan sát cho phép.
+Avoid high-cardinality metric labels: `eventId`, `operationId`, `customerId`, stack traces, and dynamic URLs belong in protected **logs/traces/audits**, not global metric dimensions. Finite labels like `environment`, `pipeline`, `stage`, `errorCode`, and `tenantTier` are acceptable if observability policy allows.
 
-### 9.2. Cảnh báo phải dẫn tới hành động
+### 9.2. Alerts Must Drive Action
 
-| Trigger minh họa | Điều kiện kiểm tra trước | Hành động đầu tiên |
+| Illustrative trigger | Pre-check | First action |
 | --- | --- | --- |
-| DLQ oldest age vượt SLA | Phân biệt record mới và tồn đọng cũ | Giao người sở hữu, mở nhóm lỗi và tác động |
-| Reconciliation mismatch sau cut đã hoàn tất | Source cut/rule/schema có thật sự giống nhau? | Chặn publish, xuất diff theo khóa |
-| Backfill sink lỗi hoặc latency tăng | DB connection, quota, batch size, retry storm | Giảm rate/pause tại checkpoint an toàn |
-| Checkpoint thất bại liên tiếp | Storage, size, timeout, state version | Dừng rủi ro commit không nhất quán; khôi phục hợp lệ |
-| Watermark đứng yên nhưng input tiếp tục tăng | Late events, partition idle, nguồn lệch thời gian | Kiểm tra từng partition, window/state và chính sách lateness |
-| Throughput giảm, GC pause/RSS tăng | Tải/record size, state cardinality, backpressure | Điều tra phân bố tải và memory trước khi tăng worker |
+| DLQ oldest age exceeds SLA | Distinguish fresh records from old backlog | Assign owner, inspect error groups and impact |
+| Reconciliation mismatch after completed cut | Are source cut/rules/schemas truly identical? | Block publish, export per-key diff |
+| Backfill sink errors or latency spike | DB connections, quotas, batch size, retry storm | Throttle rate / pause at safe checkpoint |
+| Consecutive checkpoint failures | Storage, size, timeout, state version | Stop inconsistent commit risk; restore cleanly |
+| Stalled watermark while input rises | Late events, idle partitions, skewed sources | Inspect per-partition progress, window/state, lateness policy |
+| Throughput drops, GC pauses/RSS climb | Payload/record size, state cardinality, backpressure | Investigate load distribution and memory before adding workers |
 
-Ngưỡng cụ thể phải lấy từ **SLO, năng lực hệ thống và thời gian phục hồi thực tế**. Không cảnh báo trên mọi DLQ record nếu dữ liệu đầu vào vốn có tỷ lệ lỗi được chấp nhận; thay vào đó dùng tỷ lệ, tuổi, loại lỗi và ảnh hưởng nghiệp vụ. Mọi cảnh báo nên dẫn tới runbook, dashboard, người trực và cách escalation khi vượt thẩm quyền.
+Concrete thresholds must come from **SLOs, system capacity, and real recovery times**. Never page on every DLQ record if normal inputs have an accepted error rate; use ratios, ages, error categories, and business impact. Link every alert to its runbook, dashboard, owner, and escalation path.
 
-## 10. Xử lý các tình huống khó
+## 10. Handling Tricky Scenarios
 
-| Tình huống | Rủi ro | Cách hành động |
+| Scenario | Risk | Action |
 | --- | --- | --- |
-| Bù lại một ngày đã publish | Người đọc thấy bản cũ và mới trộn lẫn | Ghi candidate bất biến, đối soát, đổi pointer nguyên tử |
-| Timeout sau khi sink đã commit | Retry khiến ghi hai lần | Idempotency key/transaction, truy vấn trạng thái commit khi không chắc |
-| Checkpoint cũ nhưng rule mới | State không hợp đồng, tổng sai | Rebuild state hoặc migration có kiểm chứng từ nguồn |
-| Input cut không chốt, nguồn tiếp tục cập nhật | Full và incremental so hai tập khác nhau | Chốt snapshot/vector offset, đợi cùng cut |
-| Tombstone/delete đến muộn | Bản ghi đã xóa xuất hiện trở lại | Giữ version xóa/dedup đủ lâu, kiểm tra replay |
-| Poison event giữ partition đứng yên | Lag tăng, ảnh hưởng mọi event sau | Quarantine bền vững hoặc dừng theo policy rồi mới commit offset |
-| TTL dedup ngắn hơn cửa sổ replay | Event cũ bị tính lại | Đặt retention theo chính sách replay hoặc idempotency tại sink |
-| Bản ghi sửa sau khi đã đối soát | Approval không còn đúng với dữ liệu được publish | Kiểm tra digest/manifest, tạo candidate và phê duyệt lại |
-| DB kết quả đối soát lệch do timezone | Cùng event rơi vào ngày khác nhau | Chuẩn hóa `eventTime`, timezone, ranh giới window |
-| Chạy bù nhiều partition đồng thời | Hot key, tranh chấp state/sink, mất thứ tự | Giới hạn concurrency, partition theo key, fencing/lease và transaction |
+| Backfilling an already-published day | Readers see mixed old and new rows | Write immutable candidate, reconcile, swap pointer atomically |
+| Timeout after sink committed | Retry writes twice | Idempotency keys/transactions, query commit state when uncertain |
+| Old checkpoint yet new rules | State violates contract, totals wrong | Rebuild state or run verified migration from source |
+| Unfrozen input cut while source updates | Full and incremental compare different sets | Lock snapshot/offset vector, wait for matching cut |
+| Late tombstone/delete | Deleted record resurrects | Retain deletion/dedup versions long enough, test replays |
+| Poison event stalls partition | Lag spikes, blocks subsequent healthy events | Durable quarantine or halt per policy before committing offset |
+| Dedup TTL shorter than replay window | Old events re-counted | Align retention to replay policy or enforce sink idempotency |
+| Records fixed after reconciliation | Approval no longer matches published data | Verify digests/manifests, build new candidate, re-approve |
+| DB reconciliation mismatches on timezone | Same event lands in different days | Standardize `eventTime`, timezones, window boundaries |
+| Backfilling many partitions concurrently | Hot keys, state/sink contention, lost order | Cap concurrency, partition by key, use fencing/leases and transactions |
 
-### 10.1. Khi nào nên rollback?
+### 10.1. When Should You Roll Back?
 
-Rollback cần được cân nhắc khi phiên bản vừa công bố gây sai lệch vượt ngưỡng, phá hợp đồng dữ liệu hoặc tạo tác động lớn cho downstream. Việc quay lại `active_version` trước đó thường an toàn hơn sửa từng dòng thủ công khi output được version hóa. Tuy nhiên, rollback ở sink **không thu hồi** những bản export, email hay giao dịch ngoài hệ thống đã dùng bản sai. Runbook phải liệt kê consumer bị tác động, bản sửa/bù cần gửi và cách kiểm chứng sau khắc phục.
+Consider rolling back when a newly published version causes discrepancies exceeding tolerance, breaks data contracts, or severely impacts downstream. Reverting `active_version` is usually safer than hand-patching rows when outputs are versioned. However, sink rollback **cannot recall** external exports, emails, or third-party transactions already triggered from bad data. Runbooks must list impacted consumers, compensating/correction notices, and post-remediation verification.
 
-### 10.2. Khi nào không được tự động bỏ qua lỗi?
+### 10.2. When Must Errors Never Be Auto-Skipped?
 
-Không tự động bỏ qua khi: thiếu khóa định danh, sai phân quyền tenant, lỗi tính tiền, conflict cùng `eventId` nhưng payload khác, lỗi state/checkpoint hoặc không thể chứng minh data cut. Một tỉ lệ `success` cao không bù được cho những record lỗi làm thay đổi kết quả tài chính hoặc quyền truy cập. Phải có quy tắc phân loại, người có quyền quyết định và dấu vết kiểm toán.
+Never auto-skip missing identifier keys, tenant authorization errors, monetary calculation bugs, conflicting payloads under the same `eventId`, state/checkpoint corruption, or unverifiable data cuts. A high `success` percentage does not excuse errors skewing financial totals or access controls. Require explicit classification rules, authorized decision-makers, and audit trails.
 
-## 11. Báo cáo hoàn tất sau chạy bù và đối soát
+## 11. Completion Report After Backfill and Reconciliation
 
-Mỗi operation nên tạo một **gói bằng chứng** để người không trực tiếp chạy vẫn xác minh được:
+Every operation should emit an **evidence bundle** so someone who did not run it can still verify it:
 
 ```text
 Operation:       dp-backfill-20261129-01
-Status:          VERIFIED (hoặc FAILED / PARTIAL / CANCELLED)
+Status:          VERIFIED (or FAILED / PARTIAL / CANCELLED)
 Tenant/Dataset:  tenant-a / daily-revenue
-Input Cut:       source-snapshot-187 + offsets theo partition
-Rule Version:    revenue-rule-v7 (kèm digest)
+Input Cut:       source-snapshot-187 + per-partition offsets
+Rule Version:    revenue-rule-v7 (with digest)
 Output Version:  candidate dp-backfill-20261129-01
 Source Counts:   received / parsed / valid / duplicate / quarantined
 Sink Counts:     emitted / committed / rejected
 Reconciliation:  mismatched_keys / missing_keys / extra_keys / delta
-DLQ:             open count, reason, owner, SLA
+DLQ:             open count, reasons, owner, SLA
 Execution:       started_at / completed_at / retry_count / checkpoints
 Resources:       max CPU / heap / sink latency / backlog
 Approval:        request ID, reviewer, publish decision
-Publication:     old_version -> new_version (nếu đã publish)
-Rollback:        phiên bản và điều kiện quay lại
-Evidence:        manifest, checksum, audit, logs, trace, report URI
+Publication:     old_version -> new_version (if published)
+Rollback:        version and conditions to revert
+Evidence:        manifests, checksums, audits, logs, traces, report URI
 ```
 
-Trạng thái cần có nghĩa rõ ràng: `COMPLETED` ở mức job chỉ có nghĩa worker kết thúc theo giao thức; `VERIFIED` yêu cầu các kiểm tra đối soát đã đạt; `PUBLISHED` yêu cầu phiên bản được đưa vào phục vụ sau phê duyệt. Một job xử lý xong nhưng còn hàng nghìn DLQ record chưa có quyết định phải được ghi rõ **kết quả có loại trừ**, không đánh đồng với dữ liệu đầy đủ.
+Statuses must carry precise semantics: job-level `COMPLETED` means only that workers exited per protocol; `VERIFIED` requires reconciliation checks to pass; `PUBLISHED` requires the version to be served post-approval. A job finishing while thousands of DLQ records remain unresolved must be marked **partial/with exclusions**, never equated to complete data.
 
-## 12. Diễn tập runbook và kiểm thử khả năng khôi phục
+## 12. Runbook Drills and Recovery Testing
 
-Trước khi đưa runbook vào vận hành, nên diễn tập trên dữ liệu mô phỏng có oracle tính tay:
+Before trusting a runbook in operations, rehearse on simulated data with a hand-computed oracle:
 
-1. **Happy path:** backfill một batch nhỏ và đối soát từng khóa, kết quả đúng, không có DLQ.
-2. **Replay trùng:** phát lại `e-02` nhiều lần; sink không cộng doanh thu nhiều lần.
-3. **Poison record:** bản ghi có `amountCents=abc` được cách ly bền vững, những record tốt tiếp tục theo policy, report phản ánh đúng số thiếu.
-4. **Sửa bản ghi lỗi:** bổ sung payload hợp lệ/phiên bản sửa, replay đúng phạm vi và xác nhận output mới; lịch sử lỗi vẫn truy vết được.
-5. **Crash trước commit:** restart từ checkpoint/offset tương ứng rồi kiểm tra không mất dữ liệu.
-6. **Crash sau sink commit:** replay an toàn với idempotency; không tăng tổng lần hai.
-7. **Rule thay đổi:** state cũ bị từ chối hoặc migrate/rebuild đúng, đối soát với full recomputation.
-8. **Sự kiện muộn:** window cũ được điều chỉnh hoặc record bị loại theo chính sách đã ghi nhận.
-9. **Sink chậm:** rate limiter/backpressure giữ queue và tài nguyên trong giới hạn, operation có thể pause/resume.
-10. **Publish/rollback:** chỉ candidate đã đối soát mới được publish, rollback có audit và consumer thấy một version hoàn chỉnh.
+1. **Happy path:** backfill a small batch and reconcile per key; accurate outputs, zero DLQ.
+2. **Duplicate replay:** replay `e-02` multiple times; sink never double-adds revenue.
+3. **Poison record:** record with `amountCents=abc` is durably quarantined, valid records continue per policy, reports reflect exclusions accurately.
+4. **Fix failed record:** supply corrected payload/version, replay exact scope, verify new output; error history remains traceable.
+5. **Crash before commit:** restart from matching checkpoint/offset and verify zero lost data.
+6. **Crash after sink commit:** replay safely with idempotency; totals do not double.
+7. **Rule change:** old state rejected or migrated/rebuilt accurately, reconciled against full recomputation.
+8. **Late events:** old windows adjust or records drop per documented policy.
+9. **Slow sink:** rate limiters/backpressure keep queues and resources bounded; operation pauses/resumes cleanly.
+10. **Publish/rollback:** only reconciled candidates publish, rollbacks carry audits, and consumers see consistent versions.
 
-Sau diễn tập, đo **RTO** (thời gian phục hồi mong muốn/tối đa theo mục tiêu đã công bố) và **RPO** (mức mất dữ liệu có thể chấp nhận), cùng thời gian bắt kịp backlog, độ chính xác của số liệu và mức ảnh hưởng downstream. Không ghi RPO bằng 0 nếu nguồn không còn giữ dữ liệu hoặc đường commit có thể mất sự kiện. Những con số phải xuất phát từ phép đo và hợp đồng dịch vụ.
+After drills, measure **RTO** (target/maximum recovery time per published goal) and **RPO** (acceptable data loss), plus backlog catch-up duration, numeric accuracy, and downstream impact. Never claim RPO = 0 if sources lack retention or commit paths can drop events. Numbers must derive from measurements and service contracts.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1 — Viết runbook backfill.** Pipeline báo thiếu doanh thu ngày 20/11 cho tenant A, dữ liệu nguồn còn đủ nhưng sink ghi dở. Viết kế hoạch có mốc nguồn, state strategy, candidate, quota, phê duyệt, metric, điểm dừng, đối soát và publish.
+**Exercise 1 — Draft a backfill runbook.** A pipeline reports missing November 20 revenue for tenant A; source data remains intact yet the sink wrote partially. Draft a plan covering source cut, state strategy, candidate target, quotas, approvals, metrics, stop points, reconciliation, and publication.
 
-**Bài 2 — Đối soát theo khóa.** Baseline có `A=1500`, `B=800`, candidate có `A=1500`, `B=1100`, `C=0`. Hãy tính mismatch, extra key và delta; giải thích vì sao tổng số key hoặc tổng tiền của tất cả khách hàng không đủ để kết luận đúng.
+**Exercise 2 — Per-key reconciliation.** Baseline has `A=1500`, `B=800`; candidate has `A=1500`, `B=1100`, `C=0`. Compute mismatches, extra keys, and deltas; explain why comparing total key counts or grand totals across all customers is insufficient to prove correctness.
 
-**Bài 3 — Phân loại lỗi.** Với năm tình huống timeout DB, `amountCents=abc`, thiếu khách hàng trong join, xung đột `eventId` và checkpoint không đọc được, hãy chọn `retry`, `quarantine`, `fail` hoặc `wait`, nêu điều kiện để replay.
+**Exercise 3 — Error classification.** For five cases—DB timeout, `amountCents=abc`, missing customer in join, `eventId` conflict, and unreadable checkpoint—choose `retry`, `quarantine`, `fail`, or `wait`, and state replay prerequisites.
 
-**Bài 4 — Phục hồi sau crash.** Source phát lại batch sau khi sink đã commit nhưng offset chưa được ghi. Thiết kế idempotency key, state/offset, và bài kiểm thử chứng minh không cộng doanh thu hai lần.
+**Exercise 4 — Post-crash recovery.** Source replays a batch after sink committed yet before offset persisted. Design idempotency keys, state/offsets, and a test proving revenue is never added twice.
 
-**Bài 5 — Dữ liệu đến muộn.** Sự kiện lúc `10:04:59.999` đến sau khi cửa sổ `[10:00, 10:05)` đã được công bố. Soạn hướng dẫn xử lý dựa trên watermark/allowed lateness và quy tắc phát hành phiên bản sửa.
+**Exercise 5 — Late-arriving data.** An event timestamped `10:04:59.999` arrives after window `[10:00, 10:05)` published. Write handling steps grounded in watermarks/allowed lateness and versioned output updates.
 
-## 14. Checklist trước khi đóng một sự cố dữ liệu
+## 14. Checklist Before Closing a Data Incident
 
-- [ ] Xác định nguồn gốc, phạm vi thiếu/sai và người chịu trách nhiệm nghiệp vụ.
-- [ ] Nguồn replay, snapshot/vector offset và rule/schema/join version đã được chốt, có thể tái hiện.
-- [ ] Runbook có quyền/phê duyệt, quota, dry-run, idempotency, điểm dừng và rollback.
-- [ ] State, checkpoint, dedup và late-event/window policy tương thích với backfill.
-- [ ] Job ghi vào candidate có version, không để lộ kết quả ghi dở cho người đọc.
-- [ ] Đã kiểm tra completeness, duplicate, rejected và đối soát theo từng khóa/cửa sổ.
-- [ ] Bản ghi lỗi có error code, owner, thời hạn, trạng thái, đường replay và audit.
-- [ ] Retry/backpressure được giới hạn; không có vòng lặp retry vô hạn hoặc queue tăng không kiểm soát.
-- [ ] Publish chỉ sau khi đủ điều kiện đối soát/phê duyệt, có bản cũ để rollback khi cần.
-- [ ] Dashboard, alert, bằng chứng vận hành và kết quả kiểm tra downstream đã được cập nhật.
-- [ ] Đã diễn tập các điểm lỗi chính và đo lại thời gian phục hồi/mức mất dữ liệu thực tế.
+- [ ] Identified root cause, missing/incorrect scope, and business owner.
+- [ ] Source replay cut, snapshot/offset vector, and rule/schema/join versions locked and reproducible.
+- [ ] Runbook covers permissions/approvals, quotas, dry-run, idempotency, stop points, and rollback.
+- [ ] State, checkpoints, dedup, and late-event/window policies are compatible with backfill.
+- [ ] Job writes to versioned candidate without exposing partial writes to readers.
+- [ ] Verified completeness, duplicates, rejections, and per-key/window reconciliation.
+- [ ] Failed records carry error codes, owners, deadlines, statuses, replay paths, and audits.
+- [ ] Retries/backpressure are bounded; zero infinite retry loops or runaway queues.
+- [ ] Publication occurred only after reconciliation/approval, retaining prior version for rollback.
+- [ ] Dashboards, alerts, operational evidence, and downstream checks updated.
+- [ ] Rehearsed primary failure points and measured real recovery times and data-loss exposure.
 
-**Ghi nhớ:** Runbook tốt cho pipeline dữ liệu kết nối ba việc **chạy bù có kiểm soát → đối soát trên cùng mốc dữ liệu → xử lý dứt điểm bản ghi lỗi**. Thành công phải được chứng minh bằng kết quả theo khóa/cửa sổ, trạng thái source–state–sink nhất quán và dấu vết đủ để một người vận hành khác có thể khôi phục hoặc điều tra lại.
+**Takeaway:** effective data pipeline runbooks connect three practices: **controlled backfill → reconciliation on identical cuts → end-to-end resolution of failed records**. Success must be proven by per-key/window outputs, consistent source–state–sink alignment, and an audit trail clear enough for another operator to recover or re-investigate independently.

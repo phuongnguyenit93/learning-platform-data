@@ -1,343 +1,343 @@
-# Đánh giá rollback so với sửa tiếp trên phiên bản đang chạy
+# Evaluating Rollback vs. Fixing Forward on the Running Version
 
-Một bản phát hành mới của hệ thống thanh toán được đưa lên production. Mười phút sau, tỷ lệ giao dịch không hoàn tất tăng mạnh. Technical lead đề nghị **rollback** về phiên bản trước vì đó là con đường đã thực hiện nhiều lần. Kỹ sư phụ trách bản phát hành cho rằng chỉ cần đổi một nhánh xử lý và phát hành **hotfix**; bản cũ hiện không đọc được một loại dữ liệu vừa xuất hiện. Trong khi hai bên tranh luận, khách hàng tiếp tục gặp lỗi và một số giao dịch có trạng thái chưa rõ.
+A new release of the payment system is deployed to production. Ten minutes later, the incomplete transaction rate surges. The technical lead proposes **rolling back** to the previous version because that path has been executed many times before. The release engineer argues that only one processing branch needs adjusting via a **hotfix**; the old version currently cannot read a newly introduced data type. While the two sides debate, customers continue encountering errors and some transactions remain in an unknown state.
 
-Quyết định tốt không thể dựa vào khẩu hiệu “luôn rollback” hoặc “cứ sửa tiếp cho nhanh”. **Rollback** có thể là biện pháp giảm thiểu nhanh, ít rủi ro nhất nếu trạng thái cũ vẫn tương thích. Nhưng rollback cũng có thể làm mất dữ liệu, khởi động lại tác vụ gây side effect hoặc khiến ứng dụng không đọc được schema mới. Ngược lại, **sửa tiếp trên phiên bản đang chạy** có thể bảo vệ được trạng thái dữ liệu hiện tại, nhưng việc viết và triển khai bản vá chưa đủ kiểm thử giữa incident có thể mở ra một chuỗi lỗi mới.
+A good decision cannot rest on slogans like “always roll back” or “just fix forward faster.” **Rollback** may be the fastest, lowest-risk mitigation if the old state remains compatible. Yet rollback can also lose data, restart tasks with side effects, or leave the application unable to read a new schema. Conversely, **fixing forward on the running version** can preserve current data state, but writing and deploying an under-tested patch mid-incident can trigger a new chain of failures.
 
-Trong chương **Ứng phó thay đổi** của module **DEVOPS_INCIDENT_MANAGEMENT**, bài này xây dựng phương pháp đánh giá hai hướng hành động theo tác động thực với người dùng, tính khả thi kỹ thuật, khả năng đảo ngược, bảo vệ dữ liệu, bằng chứng có sẵn và thời hạn giảm hại. Cách quyết định gắn với phát hiện, phân cấp SEV, Incident Command, điều tra, mitigation, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập.
+In the **Change Response** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, this lesson builds a method to evaluate both courses of action against real user impact, technical feasibility, reversibility, data protection, available evidence, and time-to-harm-reduction. Decision-making connects to detection, SEV classification, Incident Command, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvements, and drills.
 
-> **Nguyên tắc:** Chọn con đường **giảm tác động nhanh nhất trong số các phương án đủ an toàn và có thể kiểm chứng**, chứ không chọn phương án nghe quen thuộc nhất. Đừng dùng uptime để đánh đổi tính đúng đắn của dữ liệu, cũng đừng đợi root cause hoàn chỉnh nếu đã có mitigation an toàn.
+> **Principle:** Choose the path that **reduces impact fastest among sufficiently safe and verifiable options**, not the option that merely sounds most familiar. Never trade data correctness for uptime, and never wait for a complete root cause when a safe mitigation already exists.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa chính xác rollback, revert, fix-forward, roll-forward, hotfix, configuration mitigation, feature flag và in-place patch.
-2. Giải thích sự khác biệt giữa **khôi phục trạng thái phục vụ** với **quay lại một artifact cũ**, đặc biệt khi dữ liệu và phụ thuộc đã thay đổi.
-3. Đặt câu hỏi đúng về **schema, dữ liệu đã ghi, API contracts, queue, cache, session, provider, IAM, hạ tầng và tác vụ nền** trước rollback.
-4. So sánh các phương án theo **thời gian đạt hiệu quả, rủi ro hành động, phạm vi ảnh hưởng, tính đảo ngược, nguồn lực, độ tin cậy và mức tác động tiếp diễn nếu chờ**.
-5. Thiết kế phương án sửa tiếp trên phiên bản hiện tại mà không biến production thành môi trường thử nghiệm không kiểm soát.
-6. Phân vai IC, technical lead, release engineer, data owner, subject matter expert và communications lead; ghi quyết định và điều kiện dừng.
-7. Xác minh khôi phục ở mức **người dùng và dữ liệu**, không chỉ pipeline hoặc Pod Ready.
-8. Vận dụng decision tree, runbook, các tình huống và bài diễn tập để ra quyết định khi thông tin chưa đầy đủ.
+1. Precisely define rollback, revert, fix-forward, roll-forward, hotfix, configuration mitigation, feature flag, and in-place patch.
+2. Explain the difference between **restoring service behavior** and **returning to an older artifact**, especially when data and dependencies have evolved.
+3. Ask the right questions about **schemas, written data, API contracts, queues, caches, sessions, providers, IAM, infrastructure, and background jobs** before rolling back.
+4. Compare options across **time to effective outcome, action risk, impact scope, reversibility, staffing, confidence, and ongoing cost of waiting**.
+5. Design a fix-forward approach on the current version without turning production into an uncontrolled test bench.
+6. Divide roles across IC, technical lead, release engineer, data owner, subject matter expert, and communications lead; record decisions and stop conditions.
+7. Verify recovery at the **user and data level**, not just pipeline or Pod Ready status.
+8. Apply decision trees, runbooks, scenarios, and drills to decide under incomplete information.
 
-## 2. Thuật ngữ và bản chất của các chiến lược
+## 2. Terminology and Nature of the Strategies
 
-| Khái niệm | Định nghĩa vận hành | Ví dụ | Hiểu nhầm cần tránh |
+| Concept | Operational Definition | Example | Misconception to Avoid |
 |---|---|---|---|
-| **Rollback application** | Triển khai lại artifact/phiên bản ứng dụng trước đó được chọn | Từ checkout v2.8 về v2.7 | Không có nghĩa dữ liệu tự quay về trạng thái v2.7 |
-| **Revert code** | Hoàn tác thay đổi trong mã nguồn, thường bằng commit mới, rồi build/deploy lại | Revert commit đổi timeout | Chưa chắc là rollback artifact đang chạy |
-| **Revert configuration** | Áp lại revision cấu hình trước, theo cơ chế và quyền của hệ thống | Timeout 1s trở lại 5s | Cache và cấu hình runtime có thể chưa đổi ngay |
-| **Fix-forward / roll-forward** | Giữ hướng tiến hóa hiện tại, sửa lỗi bằng một bản thay đổi mới và triển khai tiếp | Checkout v2.8.1 sửa lỗi trong v2.8 | Không mặc nhiên an toàn vì “chỉ đổi một dòng” |
-| **Hotfix** | Bản sửa được ưu tiên triển khai khẩn, vẫn cần kiểm tra và truy vết | Patch điều kiện xác nhận giao dịch | Không đồng nghĩa sửa trực tiếp production không có audit |
-| **In-place patch** | Sửa trực tiếp tiến trình, host hoặc dữ liệu đang chạy thay vì phát hành artifact được quản lý | Sửa tay file config trong container | Có thể tạo drift, bị controller ghi đè và khó tái tạo |
-| **Feature flag mitigation** | Tắt/bật một nhánh hành vi để giới hạn lỗi, không nhất thiết đổi artifact | Tắt flow xác nhận mới | Side effect trước lúc tắt vẫn còn |
-| **Traffic shift / degrade** | Chuyển lưu lượng hoặc tạm hạ chức năng để bảo vệ luồng quan trọng | Chỉ đọc, rate limit, chuyển sang pool khỏe | Có thể đổi traffic mix, capacity và nghĩa vụ với người dùng |
-| **Permanent fix** | Sửa lâu dài cơ chế/điều kiện góp phần, có test và phòng vệ | Kiểm thử tính đúng transaction state, thêm guardrail rollout | Không bắt buộc hoàn thành trước khi incident được mitigated |
+| **Rollback application** | Redeploy a selected prior application artifact/version | Checkout v2.8 back to v2.7 | Does not mean data automatically returns to v2.7 state |
+| **Revert code** | Undo changes in source code, typically via a new commit, then build/deploy | Revert commit changing timeout | Not necessarily rolling back the running artifact immediately |
+| **Revert configuration** | Reapply a prior config revision per system mechanisms and authority | Timeout 1s back to 5s | Caches and runtime configs may not switch immediately |
+| **Fix-forward / roll-forward** | Keep moving forward, fixing the bug with a new change and deploying | Checkout v2.8.1 fixes bug in v2.8 | Not automatically safe just because it is “a one-line change” |
+| **Hotfix** | Prioritized urgent patch deployment, still requiring checks and traceability | Patch transaction confirmation condition | Does not mean editing production directly without audit |
+| **In-place patch** | Directly modifying running processes, hosts, or data instead of shipping a managed artifact | Manually editing a config file inside a container | Creates drift, gets overwritten by controllers, hard to reproduce |
+| **Feature flag mitigation** | Disable/enable a behavior branch to contain errors without necessarily changing artifacts | Disable new confirmation flow | Side effects created before toggling remain |
+| **Traffic shift / degrade** | Reroute traffic or temporarily reduce features to protect critical flows | Read-only, rate limit, switch to healthy pool | Shifts traffic mix, capacity, and user obligations |
+| **Permanent fix** | Long-term repair of the failure mechanism and contributing conditions with tests and defenses | Transaction state correctness tests, rollout guardrails | Not required before incident mitigation |
 
-“**Sửa tiếp trên phiên bản đang chạy**” trong bài này chủ yếu nghĩa là **phát hành một sửa đổi có kiểm soát trên nền phiên bản hiện tại** (*fix-forward*), có mã nguồn, artifact, kiểm thử, quyền và đường hoàn tác rõ. Đó **không phải** khuyến nghị SSH vào production sửa file hoặc dữ liệu trực tiếp. Trong một số hạ tầng đặc biệt có quy trình live patch an toàn, cần áp dụng chính sách và kiểm chứng riêng.
+“**Fixing forward on the running version**” in this lesson primarily means **releasing a controlled modification on top of the current version** (*fix-forward*), with source control, artifact, testing, authorization, and a clear revert path. It is **not** a recommendation to SSH into production and edit files or data directly. In specialized infrastructures with safe live-patching workflows, apply separate policies and verification.
 
-### 2.1. Rollback không phải cỗ máy quay ngược thời gian
+### 2.1. Rollback Is Not a Time Machine
 
-Một bản release v2 có thể đã:
+A release v2 may already have:
 
-- Ghi bản ghi theo schema mới.
-- Tạo message mà consumer v1 không hiểu.
-- Gửi email, webhook, SMS hoặc lệnh thanh toán ra bên ngoài.
-- Ghi một định dạng cache/session mới.
-- Bật flag ở control plane và cập nhật policy.
-- Chạy migration hoặc backfill không thể đảo ngược thông tin.
+- Written records under a new schema.
+- Produced messages that consumer v1 cannot parse.
+- Sent emails, webhooks, SMS, or external payment commands.
+- Written a new cache/session format.
+- Enabled control-plane flags and updated policies.
+- Executed irreversible migrations or backfills.
 
-Triển khai v1 **không thể tự xóa các side effect đó**. Rollback phần mềm chỉ đổi mã chạy; xử lý hậu quả dữ liệu có thể cần bước khác, do người có thẩm quyền sở hữu.
+Deploying v1 **cannot erase those side effects**. Software rollback only swaps running code; handling data aftermath may require separate steps led by authorized owners.
 
-### 2.2. Fix-forward không phải luôn nhanh hơn
+### 2.2. Fix-Forward Is Not Always Faster
 
-Một bản vá tưởng như nhỏ có thể phải trải qua:
+A seemingly small patch may have to go through:
 
-1. Tái hiện lỗi trên nhánh code hiện tại.
-2. Sửa và review.
-3. Chạy các bài test quan trọng và build artifact.
-4. Kiểm tra tương thích dữ liệu, bảo mật và dependency.
-5. Canary và theo dõi SLI.
-6. Promotion vào các vùng, cùng điều kiện dừng.
-7. Xác minh lại backlog và trạng thái giao dịch.
+1. Reproducing the bug on the current code branch.
+2. Fixing and reviewing.
+3. Running critical tests and building an artifact.
+4. Checking data, security, and dependency compatibility.
+5. Canarying and observing SLIs.
+6. Promoting across regions with stop conditions.
+7. Re-verifying backlogs and transaction states.
 
-Nếu rollback đã diễn tập tốt, quãng thời gian để đạt phục hồi có thể ngắn hơn nhiều. Ngược lại, nếu rollback sẽ phá tương thích dữ liệu, **thời gian nhanh trên giấy không còn là phương án chấp nhận được**.
+If rollback has been well drilled, time to recovery may be much shorter. Conversely, if rollback breaks data compatibility, **faster on paper is no longer an acceptable option**.
 
-## 3. Mục tiêu chính: mitigation, restoration và permanent repair
+## 3. Core Objectives: Mitigation, Restoration, and Permanent Repair
 
-Cần phân biệt ba kết quả:
+Distinguish three outcomes:
 
-| Kết quả | Câu hỏi cần trả lời | Bằng chứng điển hình |
+| Outcome | Question to Answer | Typical Evidence |
 |---|---|---|
-| **Mitigation** | Người dùng đã bớt chịu tác động hoặc nguy cơ được giới hạn đáng kể? | Lỗi giảm, tắt một flow nguy hiểm, dừng rollout, hạn chế ghi |
-| **Restoration** | Hành trình quan trọng có hoạt động đúng, đủ ổn định trong phạm vi công bố? | SLI, synthetic/end-to-end, data integrity, lượng traffic và backlog |
-| **Permanent repair** | Cơ chế lỗi và điều kiện góp phần đã được sửa, có kiểm chứng chống tái diễn? | Test, guardrail, code fix, rollout an toàn, action item validated |
+| **Mitigation** | Are users suffering less impact or is risk meaningfully contained? | Errors drop, risky flow disabled, rollout stopped, writes constrained |
+| **Restoration** | Do critical journeys work properly and steadily enough within the declared scope? | SLIs, synthetic/end-to-end checks, data integrity, traffic volume, and backlog |
+| **Permanent repair** | Have the failure mechanism and contributing conditions been fixed and verified against recurrence? | Tests, guardrails, code fix, safe rollout, validated action items |
 
-Rollback có thể giúp đạt *mitigation/restoration* mà **không** giải quyết nguyên nhân gốc. Fix-forward cũng có thể chỉ là mitigation tạm, ví dụ tắt một tính năng rủi ro rồi bổ sung sửa lâu dài sau. Không nên dùng từ “đã sửa xong” nếu còn dữ liệu chưa đối soát, nhóm người dùng chưa được kiểm tra hoặc bản vá chỉ khắc phục một triệu chứng.
+Rollback can achieve *mitigation/restoration* without **solving root cause**. Fix-forward can likewise be temporary mitigation—for instance disabling a risky feature and shipping a durable fix later. Avoid saying “fixed” if unreconciled data remains, segments went unchecked, or the patch only masks a symptom.
 
-**Thứ tự ưu tiên trong incident:** bảo vệ người dùng và tính đúng dữ liệu → giảm tác động → xác minh khôi phục → xử lý hậu quả tồn → nghiên cứu root cause và sửa lâu dài. Một số bước có thể chạy song song; không cần đợi toàn bộ postmortem mới khôi phục.
+**Incident priority order:** protect users and data correctness → reduce impact → verify recovery → handle remaining aftermath → investigate root cause and permanent repair. Some steps can run in parallel; you need not wait for a full postmortem to recover.
 
-## 4. Đầu vào quyết định: tác động, SEV và chi phí chờ đợi
+## 4. Decision Inputs: Impact, SEV, and Cost of Waiting
 
-Trước khi tranh luận rollback hay fix-forward, technical lead và IC phải thống nhất **dịch vụ đang hỏng thế nào**.
+Before debating rollback vs. fix-forward, technical lead and IC must align on **how the service is failing**.
 
-| Đầu vào | Câu hỏi thực tế |
+| Input | Practical Question |
 |---|---|
-| **Hành trình người dùng** | Đăng nhập, thanh toán, tạo đơn, tra cứu hay xử lý batch nào thất bại? |
-| **Phạm vi** | Vùng, tenant, cohort, phiên bản, loại thiết bị hay nhà cung cấp nào bị ảnh hưởng? |
-| **Tác động định lượng** | Tỷ lệ good/bad, lượng giao dịch, độ trễ, số ticket, giá trị nghiệp vụ và xu hướng? |
-| **Tác động định tính** | Dữ liệu sai, giao dịch trùng, vi phạm nghĩa vụ, mất niềm tin, an toàn hay bảo mật? |
-| **Thời điểm** | Impact start, detected, declared và tốc độ lan rộng? |
-| **SEV** | Mức điều phối và huy động nào theo quy trình tổ chức? Có cần leo thang? |
-| **SLI/SLO** | Chỉ số nào gần trải nghiệm người dùng? Burn rate có ý nghĩa với cửa sổ đo và traffic này không? |
-| **Workaround hiện có** | Dừng flow nguy hiểm, chỉ đọc, tắt flag hoặc degrade có giữ được chức năng cốt lõi không? |
+| **User journey** | Which login, payment, order creation, lookup, or batch flow is failing? |
+| **Scope** | Which regions, tenants, cohorts, versions, device types, or providers are affected? |
+| **Quantitative impact** | Good/bad rates, transaction volume, latency, ticket count, business value, and trend? |
+| **Qualitative impact** | Bad data, duplicate transactions, compliance breaches, trust loss, safety, or security? |
+| **Timing** | Impact start, detected, declared, and rate of spread? |
+| **SEV** | Which mobilization and coordination tier per org policy? Need escalation? |
+| **SLI/SLO** | Which metric tracks user experience closely? Is burn rate meaningful for this window and traffic? |
+| **Available workarounds** | Can stopping risky flows, read-only mode, flag-off, or degrading preserve core functions? |
 
-**Không chờ xác định root cause mới khai báo incident hoặc dừng promotion có nguy cơ lan rộng.** Phân cấp SEV ban đầu dựa trên tác động/rủi ro và có thể thay đổi khi thông tin tốt hơn.
+**Do not wait for root cause to declare an incident or halt a spreading promotion.** Initial SEV rests on impact/risk and can adjust as better data arrives.
 
-### 4.1. Ví dụ tính chi phí của việc chờ
+### 4.1. Example: Calculating the Cost of Waiting
 
-Giả sử hệ thống nhận 2.000 giao dịch **hợp lệ** mỗi phút, tỷ lệ lỗi hiện tại 12%, mức bình thường 0,2%. Nếu điều kiện tải và tỷ lệ giữ nguyên trong 10 phút, số giao dịch lỗi **vượt nền bình thường** xấp xỉ:
+Suppose a system receives 2,000 **eligible** transactions per minute, current failure rate is 12%, and baseline is 0.2%. If load and failure rate hold steady for 10 minutes, failed transactions **above normal baseline** are approximately:
 
 \[
-2\,000\ \text{giao dịch/phút}\times(12\%-0{,}2\%)\times10\ \text{phút}
-=2\,360\ \text{giao dịch}.
+2\,000\ \text{transactions/min}\times(12\%-0.2\%)\times10\ \text{min}
+=2\,360\ \text{transactions}.
 \]
 
-Đây chỉ là **ước lượng để nhìn chi phí chờ**, không phải dự báo chính xác hay bằng chứng có 2.360 khách hàng khác nhau: cùng khách hàng có thể retry nhiều lần, traffic và mức lỗi thay đổi, và cần kiểm tra cách đo eligible transaction. Nếu lỗi có nguy cơ ghi trùng tiền, mức thiệt hại không thể chỉ tính bằng số response thất bại.
+This is only an **estimate to visualize waiting cost**, not a precise forecast or proof of 2,360 distinct customers: the same customer may retry repeatedly, traffic and rates shift, and eligible-transaction definitions must be checked. If the bug risks double-charging, harm cannot be measured merely by failed response counts.
 
-**Câu hỏi của IC:** “Thông tin nào nếu có trong vài phút sẽ thay đổi quyết định? Nếu không có, chúng ta có thể bắt đầu một mitigation an toàn nào ngay không?”
+**IC’s question:** “What information obtainable in a few minutes would change our decision? If none, can we start a safe mitigation right now?”
 
-## 5. Phân biệt bốn loại bằng chứng
+## 5. Distinguishing Four Types of Evidence
 
-Đội trực thường nói “chưa đủ bằng chứng”, nhưng cần phân biệt bằng chứng cho mục đích nào:
+On-call teams often say “not enough evidence,” yet you must clarify evidence for what purpose:
 
-1. **Bằng chứng tác động:** SLI giao dịch, synthetic checks, phản hồi support hoặc dữ liệu nghiệp vụ đủ để triage/SEV.
-2. **Bằng chứng chẩn đoán:** trace, change marker, diff, config revision và provider status giúp hình thành giả thuyết.
-3. **Bằng chứng an toàn hành động:** backward compatibility, phạm vi ảnh hưởng, đường hoàn tác, nguồn ghi dữ liệu, quyền và điểm dừng.
-4. **Bằng chứng khôi phục:** hành trình end-to-end, SLI theo cohort, traffic, kiểm tra dữ liệu và khoảng quan sát thích hợp.
+1. **Impact evidence:** transaction SLIs, synthetic checks, support feedback, or business data sufficient for triage/SEV.
+2. **Diagnostic evidence:** traces, change markers, diffs, config revisions, and provider statuses for forming hypotheses.
+3. **Action-safety evidence:** backward compatibility, blast radius, revert paths, write sources, authority, and stop points.
+4. **Recovery evidence:** end-to-end journeys, cohort SLIs, traffic, data checks, and an appropriate observation window.
 
-Tình huống lỗi ngay sau deployment là **gợi ý về nguyên nhân**, không tự động chứng minh rollback an toàn. Một rollback thành công trên pipeline là **bằng chứng thao tác hoàn tất**, không tự động chứng minh người dùng đã phục hồi.
+Errors immediately after deployment are **a causal clue**, not automatic proof that rollback is safe. A successful pipeline rollback is **proof the action completed**, not automatic proof users recovered.
 
-### 5.1. Ngưỡng bằng chứng thay đổi theo rủi ro hành động
+### 5.1. Evidence Thresholds Vary by Action Risk
 
-| Phương án | Có thể bắt đầu với | Bắt buộc kiểm chứng thêm |
+| Option | Can Start With | Must Additionally Verify |
 |---|---|---|
-| Dừng mở rộng rollout | Impact/canary guardrail đáng tin và quyền phù hợp | Promotion thực sự dừng, cohort hiện tại còn chịu lỗi không |
-| Tắt feature flag không có side effect | Triệu chứng gắn cohort, flag có đường tắt an toàn | Scope, config effective, hành trình sau flag-off |
-| Rollback bản ứng dụng tương thích | Có dấu hiệu release gây suy giảm, artifact cũ sẵn sàng | Schema/API/event/cache compatibility, capacity và test thực |
-| Hotfix sửa một lỗi rõ | Có cơ chế được chứng cứ hỗ trợ, test đại diện | Review, test, canary, rủi ro regression và fallback |
-| Failover/restore có ghi dữ liệu | Tác động lớn, vùng chính không đáp ứng | Fencing, replication, nguồn ghi, RPO, tính toàn vẹn, quyền |
-| Replay giao dịch pending | Không được chỉ dựa vào timeout | Trạng thái có thẩm quyền, idempotency, chống tác dụng phụ trùng |
+| Stop rollout expansion | Reliable impact/canary guardrail and proper authority | Promotion truly halted; whether current cohort still fails |
+| Disable side-effect-free feature flag | Symptoms tied to cohort; flag has safe off path | Scope, effective config, post-flag-off journey |
+| Roll back compatible app release | Signs release degrades service; old artifact ready | Schema/API/event/cache compatibility, capacity, real tests |
+| Hotfix targeting a clear bug | Evidence-backed mechanism, representative tests | Review, tests, canary, regression risk, and fallback |
+| Data-writing failover/restore | Major impact; primary region unresponsive | Fencing, replication, write source, RPO, integrity, authority |
+| Replay pending transactions | Never based on timeout alone | Authoritative status, idempotency, duplicate side-effect prevention |
 
-Ngưỡng không nhất thiết đo bằng số lượng log. Một phép kiểm tra tương thích schema đáng tin có thể quan trọng hơn hàng nghìn dòng log khi lựa chọn rollback.
+Thresholds are not measured by log line count. One trustworthy schema compatibility check can outweigh thousands of log lines when weighing a rollback.
 
-## 6. Cây quyết định rollback so với fix-forward
+## 6. Rollback vs. Fix-Forward Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện suy giảm và đánh giá SEV/tác động"] --> B["Dừng mở rộng thay đổi rủi ro, phân vai IC/technical"]
-    B --> C{"Có mitigation an toàn không cần đổi artifact?"}
-    C -- "Có" --> D["Flag-off, hạn chế tải, read-only hoặc routing có kiểm soát"]
-    C -- "Không / chưa đủ" --> E["Đánh giá rollback và fix-forward song song"]
+    A["Detect degradation and assess SEV/impact"] --> B["Stop risky change expansion; assign IC/technical roles"]
+    B --> C{"Safe mitigation without changing artifacts?"}
+    C -- "Yes" --> D["Flag-off, load shedding, read-only, or controlled routing"]
+    C -- "No / insufficient" --> E["Evaluate rollback and fix-forward in parallel"]
     D --> E
-    E --> F{"Phiên bản trước tương thích dữ liệu, API, state và phụ thuộc?"}
-    F -- "Có" --> G{"Rollback đạt mục tiêu sớm với rủi ro chấp nhận được?"}
-    G -- "Có" --> H["Rollback có kiểm soát; giữ artifact và bằng chứng"]
-    G -- "Không" --> I["So sánh hotfix/roll-forward hoặc phương án degrade"]
-    F -- "Không / chưa đủ" --> I
-    I --> J{"Bản vá có cơ chế rõ, test đủ, rollout/stop an toàn?"}
-    J -- "Có" --> K["Fix-forward canary; kiểm tra theo cohort"]
-    J -- "Không" --> L["Bảo vệ dữ liệu, suy giảm có kiểm soát; leo thang SME"]
-    H --> M["Xác minh runtime, SLI, traffic, hành trình và dữ liệu"]
+    E --> F{"Prior version compatible with data, API, state, and dependencies?"}
+    F -- "Yes" --> G{"Does rollback achieve goal sooner with acceptable risk?"}
+    G -- "Yes" --> H["Controlled rollback; preserve artifacts and evidence"]
+    G -- "No" --> I["Compare hotfix/roll-forward or degrade options"]
+    F -- "No / insufficient" --> I
+    I --> J{"Does patch have clear mechanism, sufficient tests, safe rollout/stop?"}
+    J -- "Yes" --> K["Canary fix-forward; check by cohort"]
+    J -- "No" --> L["Protect data, controlled degradation; escalate SME"]
+    H --> M["Verify runtime, SLIs, traffic, journeys, and data"]
     K --> M
     L --> M
-    M --> N{"Tác động đã giảm và phục vụ an toàn?"}
-    N -- "Không" --> E
-    N -- "Có" --> O["Công bố restored đúng phạm vi, bàn giao tồn đọng"]
-    O --> P["Postmortem, fix lâu dài, guardrail và diễn tập"]
+    M --> N{"Impact reduced and serving safely?"}
+    N -- "No" --> E
+    N -- "Yes" --> O["Declare restored within scope; hand off backlog"]
+    O --> P["Postmortem, permanent fix, guardrails, and drills"]
 ~~~
 
-Sơ đồ nhấn mạnh **quyết định có thể quay lại khi xuất hiện bằng chứng mới**. Nó không buộc chọn duy nhất một phương án: đội có thể tắt flag để giảm hại ngay, sau đó rollback code cho phần còn lại, hoặc fix-forward trong một subsystem trong khi giữ hệ thống khác ở phiên bản ổn định.
+The diagram emphasizes that **decisions can revisit as new evidence emerges**. It does not force a single mutually exclusive choice: teams can toggle a flag to cut harm immediately, roll back code for another piece, or fix forward in one subsystem while holding others on a stable version.
 
-### 6.1. Hai câu hỏi quyết định đầu tiên
+### 6.1. First Two Decision Questions
 
-**Có phương án giảm hại ít rủi ro hơn cả rollback và hotfix không?** Ví dụ dừng promotion, tắt tính năng phụ, cô lập một tenant, chuyển sang chỉ đọc hoặc hạ tải có kiểm soát. Những phương án này thường giảm áp lực thời gian và tạo khoảng trống để đánh giá dữ liệu.
+**Is there a lower-risk harm-reduction option than both rollback and hotfix?** For example, pausing promotion, disabling secondary features, isolating a tenant, switching to read-only, or shedding load safely. These often relieve time pressure and create breathing room to inspect data.
 
-**Trạng thái cũ có còn “đúng” không?** Nếu schema đã đổi, event format đã mới, dữ liệu đã chuyển trạng thái hoặc đối tác đã nâng protocol, việc chạy lại binary cũ có thể gây lỗi mới. Đây là rào chắn bắt buộc trước khi coi rollback là lựa chọn mặc định.
+**Is the old state still “valid”?** If schemas changed, event formats updated, data transitioned states, or partners upgraded protocols, running the old binary can trigger new bugs. This is a mandatory check before treating rollback as the default choice.
 
-## 7. Bảng so sánh đa chiều giữa hai lựa chọn
+## 7. Multi-Dimensional Comparison of the Two Options
 
-| Tiêu chí | Rollback | Fix-forward |
+| Criterion | Rollback | Fix-Forward |
 |---|---|---|
-| **Thời gian bắt đầu** | Thường nhanh nếu artifact cũ sẵn, runbook được thử | Có thể chậm hơn vì phải sửa/build/test/review |
-| **Độ tin cậy mã** | Bản cũ từng chạy tốt trong một số điều kiện | Bản vá mới chưa có nhiều dữ liệu sản xuất |
-| **Tính tương thích state** | Có rủi ro nếu dữ liệu, schema hoặc API đã tiến hóa | Có thể giữ định dạng hiện hành, nhưng bản vá vẫn có rủi ro |
-| **Phạm vi thay đổi** | Hoàn tác cả release, có thể mất những cải tiến khác | Có thể chỉ sửa logic lỗi; nhưng diff nhỏ không bảo đảm blast radius nhỏ |
-| **Tác dụng phụ đã xảy ra** | Không tự hoàn tác dữ liệu, giao dịch và thông điệp đã gửi | Cũng không tự sửa dữ liệu cũ; cần reconciliation |
-| **Rollback path từ phương án** | Có thể rollback tiếp tới bản ổn định, nếu vẫn tương thích | Cần đường đảo ngược hotfix, flag hoặc cách suy giảm |
-| **Năng lực nhân sự** | Đòi người biết pipeline, version và data compatibility | Đòi SME code, reviewer, test và người vận hành |
-| **Khả năng chứng minh hiệu quả** | So sánh SLI trước/sau và cohort cũ/mới | Kiểm chứng bằng test, canary và quan sát cùng SLI |
-| **Nguy cơ đổi nguyên nhân** | Rollback có thể ảnh hưởng phụ thuộc/version khác | Fix có thể tạo bug mới trong lúc production chịu áp lực |
-| **Mục tiêu cuối** | Khôi phục phục vụ mà không phá dữ liệu | Khôi phục phục vụ và có thể đồng thời sửa một cơ chế |
+| **Time to start** | Usually fast if old artifact is ready and runbook drilled | Often slower due to edit/build/test/review |
+| **Code confidence** | Old version ran well under prior conditions | New patch lacks broad production data |
+| **State compatibility** | Risky if data, schemas, or APIs evolved | Keeps current formats, though patch still carries risk |
+| **Change scope** | Undoes entire release, potentially losing other fixes/features | Can target just the bug; small diff does not guarantee small blast radius |
+| **Already-occurred side effects** | Does not auto-undo data, transactions, or sent messages | Also does not auto-fix old data; needs reconciliation |
+| **Option’s own revert path** | Can roll back further to stable release if compatible | Needs hotfix revert path, flag, or degradation plan |
+| **Staffing needs** | Requires pipeline, version, and data-compatibility knowledge | Requires code SME, reviewers, tests, and operators |
+| **Ability to prove effect** | Compare before/after SLIs and old/new cohorts | Verify via tests, canary, and same SLIs |
+| **Risk of shifting cause** | Rollback may affect other dependencies/versions | Fix may introduce a new bug under production pressure |
+| **End goal** | Restore service without breaking data | Restore service and potentially fix one mechanism simultaneously |
 
-Không có cột nào luôn thắng. Phương án được chọn phụ thuộc **bằng chứng, rủi ro và thời gian** của đúng hệ thống, đúng thời điểm.
+Neither column always wins. The chosen option depends on **evidence, risk, and timing** for that exact system at that exact moment.
 
-### 7.1. Khung so sánh có điều kiện
+### 7.1. Conditional Comparison Framework
 
-Có thể ghi:
+You can document:
 
-| Câu hỏi | Rollback về vN-1 | Fix-forward lên vN+1 |
+| Question | Rollback to vN-1 | Fix-Forward to vN+1 |
 |---|---|---|
-| ETA đạt mức phục vụ có thể kiểm chứng? | Có căn cứ từ runbook/test hay chỉ phỏng đoán? | Có test/build/review/canary trong khoảng thời gian nào? |
-| Rủi ro dữ liệu xấu nhất? | Schema/read compatibility, pending transactions, events | Bản vá ghi dữ liệu ra sao, có tạo side effects mới không? |
-| Nếu không hiệu quả? | Phương án khác, có giữ trạng thái ổn định được không? | Dừng canary, flag-off, artifact cũ còn dùng được không? |
-| Phạm vi thay đổi? | Toàn release hay chỉ một component? | Bao nhiêu service/vùng/cohort phải thay? |
-| Tín hiệu quyết định? | SLI người dùng, traffic, cache, queue, data integrity | Những tín hiệu trên và regression test tập trung |
-| Quyền và nguồn lực? | Release owner, Data Owner, technical lead | Code SME, reviewer, release authority, on-call |
+| ETA to verifiable service? | Grounded in runbooks/tests or just a guess? | Test/build/review/canary duration within what bounds? |
+| Worst-case data risk? | Schema/read compatibility, pending transactions, events | How does the patch write data; any new side effects? |
+| If ineffective? | Fallback option; can stable state hold? | Stop canary, flag-off, is prior artifact still usable? |
+| Scope of change? | Full release or one component? | How many services/regions/cohorts must change? |
+| Decision signals? | User SLIs, traffic, cache, queue, data integrity | Above signals plus focused regression tests |
+| Authority and resources? | Release owner, Data Owner, technical lead | Code SME, reviewer, release authority, on-call |
 
-Các giá trị “ETA 10 phút” phải tách **thời gian chạy pipeline** khỏi **thời gian để chức năng thật phục vụ và được kiểm chứng**.
+Estimates like “10-minute ETA” must separate **pipeline execution time** from **time until the real function serves users and is verified**.
 
-## 8. Dữ liệu và schema: điểm có thể làm rollback không an toàn
+## 8. Data and Schema: What Can Make Rollback Unsafe
 
-Một trong những câu hỏi quan trọng nhất là: **“Phiên bản cũ còn hiểu dữ liệu đã được phiên bản mới tạo ra không?”**
+One of the most important questions is: **“Does the old version still understand data created by the new version?”**
 
-### 8.1. Các mẫu không tương thích
+### 8.1. Incompatibility Patterns
 
-| Thay đổi ở vN | Rủi ro khi rollback về vN-1 |
+| Change in vN | Risk When Rolling Back to vN-1 |
 |---|---|
-| Thêm enum value mới | Code cũ có thể từ chối hoặc xử lý sai giá trị mới |
-| Chuyển từ string sang object lồng nhau | Reader cũ parse sai hoặc bỏ trường quan trọng |
-| Xóa/đổi tên cột | Query cũ lỗi hoặc truy cập dữ liệu thiếu |
-| Backfill dữ liệu chưa hoàn tất | Cả hai phiên bản có thể thấy tập dữ liệu không nhất quán |
-| Chuyển khóa định danh hoặc phân vùng | Code cũ không tìm đúng record |
-| Consumer mới ack message theo quy tắc khác | Consumer cũ có thể replay/ghi trùng |
-| Thay đổi quy tắc tính tiền | Đơn phát sinh ở vN có thể sai nếu vN-1 xử lý tiếp |
-| Secret hoặc token rotation | Version cũ có thể dùng reference/quyền đã hết hiệu lực |
+| Added new enum value | Old code may reject or misprocess new values |
+| String converted to nested object | Old reader parses wrong or drops key fields |
+| Dropped/renamed column | Old queries fail or read missing data |
+| Incomplete data backfill | Both versions may see an inconsistent dataset |
+| Changed identifier key or partitioning | Old code fails to locate records |
+| New consumer acks messages under new rules | Old consumer may replay/double-write |
+| Changed billing calculation rule | Orders created in vN may go wrong if vN-1 handles them next |
+| Secret or token rotation | Old version may hold expired references/permissions |
 
-**Không mặc định một migration thành công nghĩa là rollback được.** Ngay cả khi SQL downgrade tồn tại, nó có thể làm mất thông tin không thể tái tạo.
+**Never assume a successful migration means it can roll back.** Even when a SQL downgrade exists, it may discard unrecoverable information.
 
-### 8.2. Expand–migrate–contract
+### 8.2. Expand–Migrate–Contract
 
-Đối với thay đổi schema dài hạn, một cách thiết kế hỗ trợ rollback là:
+For long-lived schema changes, one rollback-friendly design pattern is:
 
-1. **Expand:** mở rộng schema theo hướng tương thích ngược.
-2. **Dual compatibility:** code mới và cũ có thể đọc/ghi dữ liệu trong cửa sổ chuyển tiếp theo thiết kế.
-3. **Migrate/backfill:** chuyển dần dữ liệu, đo tình trạng và xử lý ngoại lệ.
-4. **Switch behavior:** chuyển luồng đọc/ghi với feature flag hoặc version gate.
-5. **Contract:** chỉ xóa cấu trúc cũ sau khi chắc không còn dependency.
+1. **Expand:** extend the schema in a backward-compatible way.
+2. **Dual compatibility:** new and old code read/write data within the designed transition window.
+3. **Migrate/backfill:** gradually move data, measure progress, handle exceptions.
+4. **Switch behavior:** shift read/write paths via feature flag or version gate.
+5. **Contract:** remove old structures only once zero dependencies remain.
 
-Không phải hệ thống nào cũng có thể áp dụng đúng mô hình này, nhưng tư tưởng là **chừa đường an toàn để chạy mixed versions** và kiểm thử đường đảo ngược trước production.
+Not every system can apply this exact model, yet the idea is to **leave a safe runway for mixed versions** and test the reverse path before production.
 
-### 8.3. Mẫu câu hỏi compatibility trước thao tác
+### 8.3. Pre-Action Compatibility Question Template
 
 ~~~text
 Rollback safety check — application vN -> vN-1
 
-1. Runtime: vN-1 artifact còn sẵn và được xác minh digest?
-2. Schema: migrations kể từ vN-1 có tương thích đọc/ghi không?
-3. Data: có giá trị mới, format mới, state mới được ghi không?
-4. API: mobile/client/producer mới có gọi những endpoint không còn ở vN-1?
-5. Events: message vN có được consumer vN-1 đọc an toàn không?
-6. Cache/session: format, TTL, invalidation và user sessions có tương thích?
-7. Secrets/IAM: identity, key, token và credential reference còn hợp lệ?
-8. Infra: DNS/routing, database, queue, deployment manifest còn phù hợp?
-9. Side effects: pending transaction, email/webhook, external payments?
-10. Validation: end-to-end test và số liệu nào chứng minh restored?
-11. Failure plan: nếu rollback lỗi, có thể dừng và chuyển phương án nào?
-12. Authority: ai phê duyệt những bước dữ liệu/production rủi ro?
+1. Runtime: Is vN-1 artifact still available with verified digest?
+2. Schema: Are migrations since vN-1 read/write compatible?
+3. Data: Have new values, formats, or states been written?
+4. API: Do new mobile/client/producers call endpoints absent in vN-1?
+5. Events: Can consumer vN-1 safely read vN messages?
+6. Cache/session: Are formats, TTLs, invalidation, and user sessions compatible?
+7. Secrets/IAM: Are identities, keys, tokens, and credential references still valid?
+8. Infra: Are DNS/routing, database, queues, and deploy manifests still suitable?
+9. Side effects: Pending transactions, emails/webhooks, external payments?
+10. Validation: Which end-to-end tests and metrics prove restored?
+11. Failure plan: If rollback fails, how can we stop and switch options?
+12. Authority: Who approves risky data/production steps?
 ~~~
 
-Nếu một điều kiện **có thể phá dữ liệu** chưa được làm rõ, không biến sự thiếu chắc chắn thành “chắc là không sao”. Có thể thu thông tin ngắn, chọn phương án suy giảm an toàn hoặc yêu cầu Data Owner tham gia.
+If a **potentially data-destroying** condition remains unclear, never turn uncertainty into “probably fine.” Gather brief facts, choose a safe degraded option, or bring in the Data Owner.
 
-## 9. API, phiên bản client và các phụ thuộc liên dịch vụ
+## 9. APIs, Client Versions, and Cross-Service Dependencies
 
-Rollback một backend không tự rollback những client đang được dùng:
+Rolling back a backend does not roll back clients already in the field:
 
-- Mobile app đã phát hành có thể gọi endpoint chỉ có trong bản mới.
-- Producer của queue có thể tạo message mà consumer cũ không hiểu.
-- Một microservice khác đã chuyển sang API mới và không tương thích với bản cũ.
-- Proxy/ingress/mesh policy đã đổi và vẫn áp dụng cho backend cũ.
-- JWT claims, service identity hoặc secret rotation có thể khiến bản cũ từ chối.
-- Có thể vẫn có session/cache được tạo bằng định dạng mới.
+- Released mobile apps may call endpoints introduced only in the new version.
+- Queue producers may emit messages old consumers cannot parse.
+- Another microservice may have switched to the new API and become incompatible with the old one.
+- Proxy/ingress/mesh policies may have changed and still apply to the old backend.
+- JWT claims, service identities, or rotated secrets may cause the old version to reject requests.
+- Sessions/caches written in the new format may still linger.
 
-### 9.1. Compatibility matrix minh họa
+### 9.1. Illustrative Compatibility Matrix
 
-| Thành phần | Trạng thái hiện tại | Quay checkout về v2.7 | Cần làm trước |
+| Component | Current State | Roll Checkout Back to v2.7 | Required Prerequisite |
 |---|---|---|---|
-| Web client | v4.1 | Tương thích nếu API cũ vẫn hỗ trợ field tùy chọn | Smoke test hành trình |
-| Mobile client | v5.0 đã phát hành rộng | Có thể dùng endpoint v2.8-only | Kiểm tra hoặc bật fallback |
-| Order DB | Schema 21, có enum mới | v2.7 chưa hỗ trợ enum | Không rollback nếu chưa bảo đảm đọc/ghi đúng |
-| Payment adapter | v3.3 | Giao diện cơ bản tương thích | Kiểm tra pending/idempotency |
-| Queue | Message format 4 | Consumer v2.7 chỉ hiểu format 3 | Cần adapter hoặc giữ consumer mới |
-| Feature flags | Có nhánh checkout mới | Có thể tắt nhánh nếu không phá trạng thái | Xác nhận flag effective |
+| Web client | v4.1 | Compatible if old API still supports optional fields | Journey smoke test |
+| Mobile client | v5.0 broadly released | May call v2.8-only endpoint | Verify or enable fallback |
+| Order DB | Schema 21 with new enum | v2.7 does not support enum | Do not roll back without ensuring safe read/write |
+| Payment adapter | v3.3 | Basic interface compatible | Check pending/idempotency |
+| Queue | Message format 4 | Consumer v2.7 understands format 3 only | Need adapter or keep new consumer |
+| Feature flags | Has new checkout branch | Can toggle branch off if state stays intact | Confirm flag effective |
 
-Bảng chỉ là ví dụ. **Chỉ một incompatibility quan trọng cũng có thể khiến rollback toàn bộ không phù hợp**, dù các thành phần còn lại đều ổn.
+This table is illustrative only. **A single critical incompatibility can invalidate a full rollback**, even if every other component passes.
 
-### 9.2. Rollback từng service có thể tạo phiên bản hỗn hợp mới
+### 9.2. Rolling Back Individual Services Can Create New Mixed Versions
 
-Trong microservices, một incident có thể nặng thêm khi nhóm đồng loạt rollback nhiều service. Để tránh điều này, cần có:
+In microservices, an incident can worsen if teams roll back multiple services simultaneously. To prevent this, maintain:
 
-- Ma trận dependency và contract.
-- Thứ tự deploy/rollback theo producer–consumer hoặc server–client.
-- Bài kiểm thử với **mixed versions**, không chỉ từng service đơn lẻ.
-- Điều kiện fallback khi một phiên bản không tương thích.
-- Theo dõi SLI và dữ liệu theo phiên bản để đánh giá mỗi bước.
+- Dependency and contract matrices.
+- Producer–consumer or server–client deploy/rollback ordering.
+- Tests covering **mixed versions**, not just isolated single services.
+- Fallback behavior when one version is incompatible.
+- Version-segmented SLIs and data monitoring to evaluate each step.
 
-Thao tác “quay tất cả về hôm qua” nghe đơn giản nhưng thường không xác định được trạng thái dữ liệu và phụ thuộc đã tiến hóa.
+“Revert everything to yesterday” sounds simple but usually fails to account for evolved data and dependencies.
 
-## 10. Giao dịch và hệ thống bất đồng bộ: không replay mù quáng
+## 10. Transactions and Asynchronous Systems: Never Replay Blindly
 
-Ví dụ checkout gọi payment provider. Client timeout sau 2 giây; provider có thể đã xử lý giao dịch ở giây thứ ba. Sau rollback, hàng đợi nội bộ có 500 giao dịch ở trạng thái chưa rõ.
+Suppose checkout calls a payment provider. The client times out at 2 seconds; the provider may have processed the charge at second 3. After rollback, an internal queue holds 500 transactions in an unknown state.
 
-**Không suy ra “timeout = thanh toán thất bại”.** Replay tất cả có thể trừ tiền hai lần hoặc tạo đơn trùng.
+**Never infer “timeout = payment failed.”** Replaying all of them can double-charge customers or create duplicate orders.
 
-Quy trình bảo vệ cần:
+Protection requires:
 
-1. Nhận diện giao dịch bằng **business transaction ID/idempotency key**, không dựa vào mỗi request ID.
-2. Xác định **nguồn trạng thái có thẩm quyền**: provider ledger, payment record hoặc hệ thống được chính sách chỉ định.
-3. Phân loại success, failed, pending, unknown và trạng thái mâu thuẫn.
-4. Chỉ retry/replay những trường hợp được quy tắc idempotency và workflow cho phép.
-5. Giữ audit cho mọi đối soát, sửa dữ liệu và thông báo khách hàng.
-6. Không xóa DLQ hoặc purge message để làm dashboard “sạch”.
+1. Identifying transactions by **business transaction ID / idempotency key**, not request ID alone.
+2. Establishing the **authoritative source of state**: provider ledger, payment record, or policy-designated system.
+3. Classifying success, failed, pending, unknown, and conflicting states.
+4. Retrying/replaying only cases allowed by idempotency rules and workflows.
+5. Auditing all reconciliations, data repairs, and customer notifications.
+6. Never deleting DLQs or purging messages to make dashboards look “clean.”
 
-### 10.1. Rollback có thể làm backlog tăng
+### 10.1. Rollback Can Grow Backlogs
 
-Nếu consumer mới đã tạo message format 4 mà consumer cũ chỉ hiểu format 3, rollback consumer về v2.7 có thể khiến toàn bộ queue dồn lại. Có thể phải:
+If a new producer generated format-4 messages while an old consumer only handles format 3, rolling back the consumer to v2.7 can back up the entire queue. You may need to:
 
-- Giữ consumer mới nhưng tắt nhánh gây hại.
-- Roll-forward adapter tương thích cả hai format.
-- Tạm dừng intake hoặc drain tới checkpoint.
-- Cô lập DLQ và xử lý dần dưới kiểm soát.
+- Keep the new consumer while disabling the harmful branch.
+- Roll forward an adapter compatible with both formats.
+- Pause intake or drain to a checkpoint.
+- Quarantine the DLQ and process gradually under control.
 
-Chọn phương án phụ thuộc tính đúng dữ liệu, thứ tự message, thời hạn nghiệp vụ và năng lực xử lý backlog.
+Option choice depends on data correctness, message ordering, business deadlines, and backlog capacity.
 
-## 11. Cấu hình, feature flag và rollback không đổi artifact
+## 11. Configuration, Feature Flags, and Zero-Artifact-Change Rollbacks
 
-Một lựa chọn thứ ba thường hữu ích là **giảm thiểu ở lớp cấu hình/hành vi**, không cần chọn ngay giữa hai version code.
+A useful third option is **mitigating at the configuration/behavior layer**, avoiding an immediate binary choice between two code versions.
 
-| Phương án | Lợi ích | Giới hạn |
+| Option | Benefit | Limitation |
 |---|---|---|
-| **Flag-off** | Có thể cô lập nhánh lỗi nhanh, không build lại | Side effect đã ghi không bị xóa; targeting/TTL có thể trễ |
-| **Revert config** | Trở về tham số đã từng chạy ổn định | Thứ tự ưu tiên config, cache/reload, giá trị cũ có thể không phù hợp tải hiện tại |
-| **Rate limit/load shedding** | Bảo vệ phụ thuộc đang bão hòa | Từ chối yêu cầu hợp lệ; cần ưu tiên luồng quan trọng |
-| **Read-only mode** | Hạn chế ghi sai dữ liệu trong lúc điều tra | Gián đoạn chức năng ghi, cần hướng dẫn người dùng |
-| **Traffic shift** | Tránh một vùng/instance hỏng | Năng lực vùng đích, dữ liệu/replication và DNS/TTL |
-| **Pause rollout** | Ngăn ảnh hưởng lan thêm | Không loại bỏ bản lỗi đã chạy và lưu lượng hiện tại |
+| **Flag-off** | Quickly isolates faulty branch without rebuilding | Written side effects remain; targeting/TTL may delay |
+| **Revert config** | Returns to parameters that previously ran well | Config precedence, cache/reload, old values may not fit current load |
+| **Rate limit/load shedding** | Protects saturated dependencies | Rejects valid requests; must prioritize critical flows |
+| **Read-only mode** | Stops corrupt writes during investigation | Disrupts write functions; requires user guidance |
+| **Traffic shift** | Bypasses a broken region/instance | Target capacity, data/replication, and DNS/TTL |
+| **Pause rollout** | Stops further expansion | Leaves faulty version and current traffic active |
 
-### 11.1. Vì sao phải đo thời điểm có hiệu lực?
+### 11.1. Why Effective Time Must Be Measured
 
-Một người tắt flag lúc 10:05 nhưng SDK client cache trong 10 phút. Nếu lỗi chưa giảm lúc 10:07, không thể tự kết luận flag-off vô ích. Kiểm tra **effective revision theo instance/cohort, TTL, exposure và SLI** trước khi làm bước khác.
+Someone disables a flag at 10:05 while client SDKs cache for 10 minutes. If errors have not dropped by 10:07, do not automatically conclude flag-off failed. Verify **effective revision per instance/cohort, TTL, exposure, and SLI** before changing course.
 
-Ngược lại, nếu flag-off áp dụng ngay mà lỗi vẫn cao, cần xem lại giả thuyết hoặc có cơ chế lỗi khác. Không nhấn bật/tắt liên tục chỉ để thấy chỉ số đổi.
+Conversely, if flag-off applies immediately and errors remain high, revisit the hypothesis or look for another failure mechanism. Do not toggle repeatedly just to watch metrics move.
 
-### 11.2. Mitigation nhanh không có nghĩa được bỏ qua kiểm soát
+### 11.2. Fast Mitigation Does Not Bypass Controls
 
-Một flag có thể tác động tới việc tính tiền, cấp quyền hoặc commit dữ liệu. Tắt flag có thể bỏ qua kiểm soát quan trọng hoặc làm sai trạng thái. Cần biết chức năng và side effects thực sự, không mặc định “feature flag là an toàn”.
+A flag may govern billing, authorization, or data commits. Turning it off could bypass key controls or corrupt state. Understand actual behavior and side effects rather than assuming “feature flags are always safe.”
 
-## 12. Hạ tầng và IaC: rollback trạng thái mong muốn khác khôi phục trạng thái thực
+## 12. Infrastructure and IaC: Reverting Desired State Differs from Restoring Observed State
 
-Khi sự cố liên quan network, IAM, routing, cluster hoặc database resource, “rollback” không nhất thiết là deploy binary cũ:
+When an incident involves networking, IAM, routing, clusters, or database resources, “rollback” does not necessarily mean deploying an old binary:
 
 ~~~text
 IaC commit/plan -> Apply request -> Cloud/provider state
@@ -348,93 +348,93 @@ IaC commit/plan -> Apply request -> Cloud/provider state
         +------------- user traffic -------+
 ~~~
 
-- **Revert IaC commit** thay đổi trạng thái mong muốn; controller/apply phải hội tụ tới trạng thái thực.
-- **Hủy apply** có thể chỉ ngừng bước tiếp theo, để lại resource đã thay đổi từng phần.
-- **Restore state file** không tự phục hồi tài nguyên hay dữ liệu ngoài đời.
-- **Rollback IAM policy** có thể xóa quyền cần thiết hoặc mở lại quyền quá rộng.
-- **Chuyển route/region** có thể làm thay đổi nguồn ghi dữ liệu và trạng thái session.
+- **Reverting an IaC commit** updates desired state; controllers/applies still must converge actual state.
+- **Canceling an apply** may only stop future steps, leaving resources half-changed.
+- **Restoring a state file** does not restore real-world resources or data.
+- **Rolling back an IAM policy** can strip needed permissions or reopen overly broad access.
+- **Switching routes/regions** can shift the data write source and session state.
 
-Khi khôi phục hạ tầng, phải kiểm tra cloud audit, resource state, dependency health, traffic, data integrity và các thay đổi phát sinh sau thời điểm muốn quay về.
+When recovering infrastructure, inspect cloud audits, resource state, dependency health, traffic, data integrity, and changes made after the target rollback point.
 
-### 12.1. Khi fix-forward hạ tầng hợp lý hơn rollback
+### 12.1. When Infrastructure Fix-Forward Makes More Sense Than Rollback
 
-Ví dụ database instance class đã được thay đổi; quay lại class cũ có thể mất nhiều thời gian và không đủ capacity cho traffic hiện tại. Một thay đổi mới tăng connection pool guardrail hoặc định tuyến tải sang cluster đã sẵn sàng có thể an toàn hơn, nếu chứng minh được khả năng chịu tải và dữ liệu. Đây là **so sánh theo tình huống**, không phải gợi ý áp dụng cho mọi sự cố database.
+For instance, a database instance class was upgraded; downsizing back to the old class may take significant time and lack capacity for current traffic. A fresh change adding connection pool guardrails or shifting load to a ready cluster may be safer, provided capacity and data safety are proven. This is **situational comparison**, not blanket advice for every database incident.
 
-## 13. Rủi ro của hotfix trong khi incident vẫn đang diễn ra
+## 13. Hotfix Risks While an Incident Is Active
 
-Fix-forward có lợi nếu giữ được trạng thái dữ liệu và bản vá rất có mục tiêu. Tuy nhiên, rủi ro dễ bị xem nhẹ vì áp lực “chỉ sửa một dòng”.
+Fix-forward pays off when it preserves data state and the patch is sharply targeted. However, risks are easily underestimated under pressure to “just change one line.”
 
-### 13.1. Các nguồn rủi ro phổ biến
+### 13.1. Common Risk Sources
 
-- **Thiếu môi trường tái hiện:** lỗi chỉ có ở traffic/tenant/phụ thuộc production.
-- **Mã đang thay đổi bởi nhiều nhóm:** cherry-pick nhầm commit, build không đúng branch, thiếu version pin.
-- **Kiểm thử hạn chế:** chỉ test happy path, bỏ transaction state, retry và lỗi liên vùng.
-- **Bản vá thay đổi logic stateful:** sửa một câu điều kiện nhưng làm dữ liệu đã ghi theo hai cách khác nhau.
-- **Rollout quá nhanh:** canary thiếu sample hoặc nhãn version, promotion tự động bỏ qua lỗi của một tenant.
-- **Thiếu đường hoàn tác:** không thể quay lại vì fix đã đổi schema/data.
-- **Không ghi bằng chứng:** thay đổi trực tiếp trên host không có artifact/review/audit.
-- **Mệt mỏi và quá tải:** người vừa incident response vừa code/review/deploy khó đảm bảo tập trung.
+- **Lack of reproduction environment:** failure occurs only with production traffic/tenants/dependencies.
+- **Multiple teams changing code:** wrong commit cherry-picked, wrong branch built, missing version pins.
+- **Limited testing:** testing only happy paths while skipping transaction state, retries, and cross-region errors.
+- **Patch alters stateful logic:** changing one conditional causes data to be written two different ways.
+- **Overly fast rollout:** canary lacks samples or version labels; auto-promotion misses errors in one tenant.
+- **No revert path:** unable to go back because the fix altered schemas/data.
+- **Missing evidence:** direct host edits without artifacts/reviews/audits.
+- **Fatigue and overload:** individuals juggling incident response, coding, reviewing, and deploying struggle to focus.
 
-### 13.2. Quy trình hotfix tối thiểu có kiểm soát
+### 13.2. Minimum Controlled Hotfix Workflow
 
-1. Chỉ rõ **cơ chế lỗi** bản vá định thay đổi và bằng chứng hỗ trợ.
-2. Chọn **diff nhỏ nhất có ích**, tránh gộp refactor hoặc dependency upgrade không cần.
-3. Xác nhận branch, dependency, build inputs và artifact digest.
-4. Review bởi người hiểu domain và rủi ro dữ liệu quan trọng.
-5. Chạy test ưu tiên: regression liên quan, backward compatibility, failure mode, idempotency, end-to-end.
-6. Deploy canary/phạm vi nhỏ đủ đại diện, có guardrail và điều kiện dừng.
-7. Quan sát **tín hiệu người dùng và trạng thái dữ liệu**, không chỉ health check.
-8. Promotion từng bước và chỉ công bố restored sau khi xác minh.
-9. Giữ rollback/fallback path và định danh chính xác mọi release.
+1. Specify the exact **failure mechanism** the patch addresses and supporting evidence.
+2. Keep the **minimal useful diff**, avoiding bundled refactors or unnecessary dependency upgrades.
+3. Confirm branch, dependencies, build inputs, and artifact digest.
+4. Have someone knowledgeable in the domain and critical data risks review it.
+5. Run priority tests: relevant regressions, backward compatibility, failure modes, idempotency, end-to-end.
+6. Deploy to a small, representative canary with guardrails and stop conditions.
+7. Watch **user signals and data state**, not just health checks.
+8. Promote stepwise and declare restored only after verification.
+9. Preserve rollback/fallback paths and accurately identify every release.
 
-Nếu không thể thực hiện các bước an toàn tối thiểu do công cụ/năng lực thiếu, cần cân nhắc mitigation khác trong lúc khắc phục những giới hạn ấy.
+If minimum safety steps cannot be met due to tool/staffing gaps, consider alternative mitigations while addressing those gaps.
 
-## 14. Đừng sửa trực tiếp production mà không quản lý drift
+## 14. Do Not Edit Production Directly Without Managing Drift
 
-Ở một số môi trường, người trực có thể SSH vào host hoặc sửa thủ công biến môi trường để “nhanh hơn build”. Những thao tác này có nhiều rủi ro:
+In some environments, on-call engineers can SSH to hosts or manually tweak environment variables because it feels “faster than building.” These actions carry major risks:
 
-| Rủi ro | Hậu quả |
+| Risk | Consequence |
 |---|---|
-| **Không có artifact bất biến** | Khó biết chính xác phiên bản đang chạy và tái tạo |
-| **GitOps/IaC tự reconcile** | Thay đổi tay bị ghi đè hoặc đối chọi control plane |
-| **Không được test đồng nhất** | Một instance khác hành vi nhưng load balancer vẫn phân phối |
-| **Không có audit rõ** | Incident timeline và postmortem thiếu bằng chứng |
-| **Không triển khai đồng đều** | Một số Pod/host vẫn chứa bản cũ; lỗi khó tái hiện |
-| **Không có rollback path** | Muốn hoàn tác phải nhớ lệnh hoặc trạng thái thủ công |
-| **Nguy cơ secret và quyền** | Sao chép dữ liệu nhạy cảm, dùng break-glass ngoài chính sách |
+| **No immutable artifact** | Hard to know exact running version or reproduce |
+| **GitOps/IaC auto-reconciles** | Manual edits get overwritten or fight the control plane |
+| **Unevenly tested** | One instance behaves differently while load balancers distribute traffic |
+| **No clear audit** | Incident timeline and postmortem lack evidence |
+| **Inconsistent rollout** | Some Pods/hosts keep old code; bugs become flaky |
+| **No rollback path** | Reverting requires remembering manual commands or states |
+| **Secret and access risk** | Copying sensitive data, out-of-policy break-glass usage |
 
-Ưu tiên **sửa mã/cấu hình tại nguồn quản lý, build artifact xác định, triển khai có kiểm soát**. Nếu tổ chức thật sự cho phép emergency in-place change trong tình huống đặc biệt, phải theo runbook có thẩm quyền, ghi đầy đủ diff/effective state và lập kế hoạch đưa trạng thái về nguồn quản lý sau đó.
+Prefer **fixing code/config in the managed source, building a deterministic artifact, and deploying with control**. If an organization truly allows emergency in-place changes under exceptional circumstances, follow an authorized runbook, record full diffs/effective state, and plan reconciliation back to the managed source afterward.
 
-## 15. Vai trò và quyền quyết định trong Incident Command
+## 15. Roles and Decision Authority in Incident Command
 
-| Vai trò | Đóng góp khi chọn rollback hay fix-forward |
+| Role | Contribution When Choosing Rollback vs. Fix-Forward |
 |---|---|
-| **Incident Commander (IC)** | Bảo vệ mục tiêu khôi phục, phân vai, theo dõi chi phí chờ, quyết định checkpoint và thông điệp thống nhất |
-| **Technical/Operations Lead** | So sánh phương án, đánh giá kỹ thuật, xác định expected signals và điều kiện dừng |
-| **Release/Deployment Owner** | Xác minh artifact cũ/mới, pipeline, canary, khả năng dừng promotion, rollback path |
-| **Code/Domain SME** | Giải thích cơ chế lỗi, phạm vi của hotfix, test và ảnh hưởng contract |
-| **Data Owner** | Xác nhận schema, transactional correctness, queue, idempotency, replication và những bước không thể đảo ngược |
-| **Platform/Infra Owner** | Kiểm tra GitOps, IaC, runtime, capacity, routing và trạng thái hạ tầng quan sát được |
-| **Security/Change Authority** | Thẩm quyền thao tác khẩn khi có quyền/bảo mật/dữ liệu nhạy cảm theo chính sách |
-| **Communications Lead** | Cập nhật tác động và tiến độ có chứng cứ, không hứa thời gian phục hồi chưa chắc chắn |
-| **Support/Business Liaison** | Xác nhận hậu quả người dùng, ảnh hưởng tới đơn/ticket và việc đối soát |
-| **Scribe** | Ghi timeline, quyết định, giả thuyết, người thao tác, bằng chứng trước/sau và điểm đánh giá lại |
+| **Incident Commander (IC)** | Protects recovery goal, assigns roles, tracks cost of waiting, sets checkpoints and unified messaging |
+| **Technical/Operations Lead** | Compares options, evaluates technical feasibility, defines expected signals and stop conditions |
+| **Release/Deployment Owner** | Verifies old/new artifacts, pipelines, canaries, ability to halt promotion, rollback paths |
+| **Code/Domain SME** | Explains failure mechanism, hotfix scope, tests, and contract impact |
+| **Data Owner** | Confirms schema, transactional correctness, queues, idempotency, replication, and irreversible steps |
+| **Platform/Infra Owner** | Checks GitOps, IaC, runtime, capacity, routing, and observed infrastructure state |
+| **Security/Change Authority** | Exercises emergency authority for privileged/security/sensitive-data actions per policy |
+| **Communications Lead** | Updates impact and progress with evidence; avoids promising uncertain recovery times |
+| **Support/Business Liaison** | Confirms user consequences, order/ticket impact, and reconciliation |
+| **Scribe** | Logs timeline, decisions, hypotheses, operators, before/after evidence, and reassessment points |
 
-Một tổ chức nhỏ có thể kiêm vai, nhưng **phải rõ ai điều phối, ai có quyền và ai thực hiện**, đặc biệt với rollback có thay đổi dữ liệu. IC không mặc nhiên được phép bỏ qua data/security authority.
+Smaller organizations may combine roles, yet **it must be clear who coordinates, who holds authority, and who executes**, especially for data-impacting rollbacks. The IC does not automatically hold power to override data or security authorities.
 
-### 15.1. Chống thao tác chồng chéo
+### 15.1. Preventing Overlapping Actions
 
-Trong incident, nhiều người có thể:
-- Một nhóm rollback code.
-- Một nhóm revert config timeout.
-- Một nhóm tắt flag.
-- Một nhóm sửa policy gateway.
+During an incident, multiple people might simultaneously:
+- One team rolls back code.
+- One team reverts timeout configs.
+- One team disables a flag.
+- One team edits gateway policies.
 
-Nếu thực hiện đồng thời không điều phối, khó đo tác dụng và có thể gây tương tác ngoài dự kiến. IC nên yêu cầu **một nguồn decision log và danh sách thay đổi đang thực hiện**. Trong tình huống tác động rất nghiêm trọng, các hành động song song vẫn có thể cần thiết; khi đó phải ghi rõ phạm vi, owner, phụ thuộc và rủi ro.
+Without coordination, isolating effects becomes difficult and unintended interactions arise. The IC should enforce **a single decision log and active-change list**. Under severe impact, parallel actions may still be necessary; when so, explicitly document each scope, owner, dependencies, and risks.
 
-## 16. Mẫu decision record cho hai phương án
+## 16. Sample Decision Record for Both Options
 
-Dữ liệu dưới đây minh họa cách ghi quyết định, **không phải schema bắt buộc** của công cụ ITSM.
+The data below illustrates how to record decisions; it is **not a mandatory schema** for an ITSM tool.
 
 ~~~yaml
 incident:
@@ -485,38 +485,38 @@ decision:
   next_review: "at completion of flag change and defined observation window"
 ~~~
 
-Điểm quan trọng là trạng thái **blocked_pending_compatibility** không biến một giả thuyết thành sự thật vĩnh viễn: nếu Data Owner và test chứng minh rollback an toàn, lựa chọn có thể mở lại. Tương tự, “candidate” không có nghĩa fix-forward đã được phê duyệt.
+Critically, **blocked_pending_compatibility** does not turn a hypothesis into permanent truth: if the Data Owner and tests prove rollback is safe, the option can reopen. Likewise, “candidate” does not mean fix-forward is already approved.
 
-## 17. Một thang quyết định sử dụng được trong incident
+## 17. A Practical Decision Scale During Incidents
 
-Không dùng một điểm số tính ra rồi cho phép bỏ qua ràng buộc dữ liệu. Thay vào đó dùng **hai tầng**:
+Never compute a numeric score that lets you override a data constraint. Instead, use **two tiers**:
 
-### Tầng A — Safety gate (bắt buộc)
+### Tier A — Safety Gate (Mandatory)
 
-Phương án chỉ được xét tiếp nếu:
+An option advances only if:
 
-- Không có rủi ro không thể chấp nhận về dữ liệu, an ninh hoặc nghĩa vụ kinh doanh.
-- Phạm vi và side effects đã được mô tả đủ rõ.
-- Có người có thẩm quyền và năng lực thực hiện.
-- Có tín hiệu kiểm chứng và cách dừng/leo thang khi kết quả khác dự kiến.
-- Những điểm chưa biết có tính quyết định đã được kiểm chứng hoặc có biện pháp bảo vệ thích hợp.
+- It poses no unacceptable data, security, or business-obligation risk.
+- Scope and side effects are described clearly enough.
+- Authorized and capable personnel are available to execute.
+- Verification signals and stop/escalation paths exist if outcomes diverge.
+- Critical unknowns are verified or adequately safeguarded.
 
-### Tầng B — So sánh các phương án còn hợp lệ
+### Tier B — Comparing Remaining Valid Options
 
-| Yếu tố | Điểm cần đánh giá |
+| Factor | Point to Evaluate |
 |---|---|
-| **Thời gian hiệu quả thực** | Đến lúc người dùng phục hồi, bao gồm propagation và validation |
-| **Mức giảm hại** | Bao nhiêu người dùng/giao dịch được bảo vệ và giới hạn dữ liệu ra sao |
-| **Khả năng đảo ngược** | Có dừng hoặc hoàn tác nếu sai không, side effects nào tồn tại |
-| **Độ chắc chắn kỹ thuật** | Đã có runbook/test/diễn tập hay chỉ là phỏng đoán |
-| **Blast radius** | Có thể thử ở canary nhỏ đại diện không |
-| **Nguồn lực** | Có người thực hiện, review, quan sát và hỗ trợ trực không |
-| **Rủi ro thứ cấp** | Backend khác, cache, queue, retries, provider, vùng dự phòng |
-| **Chi phí trì hoãn** | Tác động đang tiếp diễn thế nào nếu phải chờ build/test |
+| **Actual time to effect** | Until users recover, including propagation and validation |
+| **Harm reduction** | How many users/transactions are protected and how data is bounded |
+| **Reversibility** | Can it stop or revert if wrong; what side effects persist? |
+| **Technical confidence** | Backed by runbooks/tests/drills or merely guesswork? |
+| **Blast radius** | Can it be trialed on a small representative canary? |
+| **Resources** | Are execution, review, observation, and on-call support available? |
+| **Secondary risk** | Other backends, caches, queues, retries, providers, standby regions |
+| **Cost of delay** | How much ongoing impact accrues while waiting for build/test? |
 
-Ví dụ: phương án rollback nhanh hơn 15 phút nhưng không vượt qua safety gate về dữ liệu thì **không được chọn chỉ vì nhanh**. Nếu cả hai đều an toàn và rollback được diễn tập, có thể ưu tiên rollback trước rồi fix-forward sau.
+Example: a rollback 15 minutes faster that fails the data safety gate **cannot be chosen solely for speed**. If both are safe and rollback is well drilled, rollback first and fix forward later may be preferable.
 
-### 17.1. Thời gian tới khi có kết quả khác thời gian thực hiện lệnh
+### 17.1. Time to Outcome Differs from Command Execution Time
 
 ~~~text
 Rollback:
@@ -530,143 +530,143 @@ Interim mitigation:
   T_safety_check + T_flag/config/routing + T_effective + T_validate
 ~~~
 
-Các số hạng có thể **chồng lấn thời gian** khi phân vai song song. Không lấy “job rollback chỉ mất 3 phút” làm ETA phục hồi nếu client SDK cache trong 10 phút hoặc queue cần 20 phút để catch up.
+Terms can **overlap in time** when roles work in parallel. Never cite “a rollback job takes only 3 minutes” as a recovery ETA if client SDKs cache for 10 minutes or queues need 20 minutes to catch up.
 
-## 18. Case study chính: lỗi thanh toán sau phát hành có schema mới
+## 18. Primary Case Study: Payment Failure After Release with New Schema
 
-**Giả định để học:** hệ thống checkout v2.8 đã tạo dữ liệu với trạng thái thanh toán mới. Bản v2.7 không hiểu trạng thái này; v2.8 có lỗi xử lý timeout dưới tải cao. Không có khẳng định về một hệ thống production thật.
+**Hypothetical learning premise:** checkout v2.8 created data with a new payment state. v2.7 does not understand this state; v2.8 has a timeout handling bug under high load. No claims are made about any real production system.
 
-### 18.1. Bối cảnh và tiêu chí
+### 18.1. Context and Criteria
 
-- Dịch vụ checkout có SLI giao dịch hợp lệ hoàn tất đúng.
-- SLO minh họa là 99,9% trên cửa sổ 30 ngày, nhưng **SEV căn cứ tác động hiện tại**.
-- v2.8 có thay đổi schema và đường xử lý trạng thái pending.
-- Một số giao dịch timeout ở client nhưng provider có thể đã ghi nhận.
-- Feature flag có khả năng tạm ngắt một phần đường retry mới.
-- Rollback v2.7 đã từng nhanh, nhưng chưa được test với enum/data mới.
+- Checkout service tracks an SLI of eligible transactions completing accurately.
+- Illustrative SLO is 99.9% over a 30-day window, though **SEV depends on current impact**.
+- v2.8 includes schema changes and pending-state handling paths.
+- Some transactions time out on the client while the provider may already have recorded them.
+- A feature flag can temporarily disable part of the new retry path.
+- Rollback to v2.7 used to be fast, but has not been tested against the new enum/data.
 
-### 18.2. Timeline minh họa
+### 18.2. Illustrative Timeline
 
-| Mốc (UTC+7) | Sự kiện và dữ kiện | Quyết định / ý nghĩa |
+| Milestone (UTC+7) | Events and Facts | Decision / Meaning |
 |---|---|---|
-| **09:00** | v2.8 bắt đầu rollout 10% | Đánh dấu artifact và cohort |
-| **09:05** | Checkout failure tại cohort mới tăng từ nền 0,2% lên 14% | Xác nhận impact, không chờ root cause |
-| **09:07** | On-call nhận alert; support xác nhận khách hàng không rõ trạng thái | Kiểm tra SLI và nguy cơ dữ liệu |
-| **09:10** | IC khai báo incident theo tiêu chí SEV, chỉ định roles | Một nguồn điều phối |
-| **09:12** | Pause promotion, 10% canary vẫn nhận traffic | Giới hạn blast radius, chưa phải restored |
-| **09:15** | Release owner đề xuất rollback v2.7 trong vài phút | Technical lead yêu cầu compatibility check |
-| **09:18** | Data Owner phát hiện v2.7 không hiểu enum đã ghi bởi v2.8 | Rollback bị chặn vì rủi ro dữ liệu |
-| **09:20** | Nhánh retry mới được tắt theo runbook sau safety check | Mitigation tạm và giảm side effects |
-| **09:27** | Lỗi canary giảm nhưng vẫn còn 4% giao dịch sai | Cần fix hoặc phương án phục vụ khác |
-| **09:30** | SME tái hiện lỗi timeout; đề xuất hotfix không đổi schema | Fix-forward candidate |
-| **09:40** | Review, test idempotency và hợp đồng API hoàn tất trong ví dụ | Phê duyệt canary theo quyền |
-| **09:45** | v2.8.1 deploy tới canary đại diện, giám sát SLI/dữ liệu | Không mở 100% ngay |
-| **09:53** | SLI canary ổn định, giao dịch thử an toàn thành công | Chuẩn bị promotion có guardrail |
-| **10:05** | Promotion theo từng bước; SLI vùng kiểm tra đạt tiêu chí | Đánh giá phạm vi restored |
-| **10:15** | IC xác nhận luồng checkout mới restored, 73 giao dịch cũ cần đối soát | Giao owner và truyền thông hậu quả |
-| **Sau đó** | Postmortem và action items về compatibility/canary | Khắc phục điều kiện hệ thống |
+| **09:00** | v2.8 starts 10% rollout | Tag artifact and cohort |
+| **09:05** | Checkout failures in new cohort jump from 0.2% baseline to 14% | Confirm impact; do not wait for root cause |
+| **09:07** | On-call gets alerted; support confirms customers see unknown states | Check SLIs and data risks |
+| **09:10** | IC declares incident per SEV criteria, assigns roles | Single coordination hub |
+| **09:12** | Promotion paused; 10% canary still receives traffic | Limit blast radius; not yet restored |
+| **09:15** | Release owner proposes rolling back to v2.7 in minutes | Technical lead requests compatibility check |
+| **09:18** | Data Owner finds v2.7 cannot understand enum already written by v2.8 | Rollback blocked over data risk |
+| **09:20** | New retry branch disabled per runbook after safety check | Interim mitigation reducing side effects |
+| **09:27** | Canary errors drop, yet 4% of transactions still fail | Need a fix or alternative serving option |
+| **09:30** | SME reproduces timeout bug; proposes schema-preserving hotfix | Fix-forward candidate |
+| **09:40** | Review, idempotency tests, and API contract checks finish in example | Canary approved per authority |
+| **09:45** | v2.8.1 deployed to representative canary; monitoring SLIs/data | Do not jump straight to 100% |
+| **09:53** | Canary SLIs stabilize; safe test transactions succeed | Prepare guarded promotion |
+| **10:05** | Stepwise promotion; monitored regional SLIs pass criteria | Assess restored scope |
+| **10:15** | IC confirms new checkout flows restored; 73 older transactions need reconciliation | Assign owners and communicate aftermath |
+| **Afterward** | Postmortem and action items on compatibility/canarying | Fix systemic conditions |
 
-Mốc thời gian và kết quả hoàn toàn giả định, dùng để thực hành phân tích.
+Timestamps and outcomes are wholly hypothetical for analytical practice.
 
-### 18.3. Tại sao không chọn rollback ở 09:18?
+### 18.3. Why Was Rollback Rejected at 09:18?
 
-Điều kiện an toàn **không đạt**: v2.7 thiếu hiểu biết về trạng thái mới, có khả năng xử lý sai hoặc làm rơi giao dịch. Nếu rollback, hạ tầng có thể xanh nhưng kết quả người dùng sẽ không đáng tin. Điều này làm bản cũ không phù hợp cho phục hồi ngay trong trạng thái hiện tại, dù có thể là phương án tốt trong một kịch bản khác.
+The safety gate **failed**: v2.7 lacked awareness of the new state and risked misprocessing or dropping transactions. Had we rolled back, infrastructure might look green while user results became untrustworthy. This made the old version unfit for immediate recovery in the current state, even though it might be right in a different scenario.
 
-### 18.4. Tại sao chưa fix-forward ngay ở 09:20?
+### 18.4. Why Not Fix Forward Immediately at 09:20?
 
-Chưa có bằng chứng đủ rõ về cơ chế, bản vá, tính đúng idempotency và regression. Lúc đó, tắt nhánh retry rủi ro theo runbook đã kiểm chứng có thể giảm hại trước. **Mitigation tạm** tạo thời gian để review và test fix-forward; không buộc phải chọn một phương án đơn lẻ từ phút đầu.
+Evidence around the mechanism, patch, idempotency correctness, and regressions was not clear enough yet. At that moment, turning off the risky retry branch per a verified runbook could cut harm first. **Interim mitigation** bought time to review and test the fix-forward; you need not pick a single path from minute one.
 
-### 18.5. Tại sao 09:53 chưa tuyên bố restored toàn bộ?
+### 18.5. Why Was Full Restoration Not Declared at 09:53?
 
-Canary khỏe là tín hiệu mạnh nhưng chưa chứng minh toàn bộ người dùng và vùng đã phục hồi; có thể còn phân đoạn không được kiểm thử, traffic khác hoặc pending transaction. Chỉ sau promotion và đánh giá các hành trình mới, IC mới công bố phục hồi **đúng phạm vi**. 73 giao dịch cũ cần đối soát có chủ sở hữu và mốc kiểm tra.
+A healthy canary is a strong signal, yet it does not prove all users and regions recovered; untested segments, different traffic patterns, or pending transactions may remain. Only after promotion and evaluating new journeys did the IC declare recovery **within scope**. The 73 older transactions needed reconciliation with an owner and check milestone.
 
-## 19. Case study đối chiếu: rollback là lựa chọn tốt hơn hotfix
+## 19. Contrasting Case Study: Rollback Is Better Than Hotfix
 
-**Giả định thứ hai:** một thay đổi cấu hình timeout của API search làm 25% truy vấn bị lỗi. Không có migration hay side effect dữ liệu; config revision trước còn sẵn, đường revert đã diễn tập, request idempotent và rollback có guardrail.
+**Second hypothetical:** a timeout config change on a search API breaks 25% of queries. There is no migration or data side effect; the prior config revision exists, the revert path is drilled, requests are idempotent, and rollback has guardrails.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | Revert config | Viết hotfix code |
+| Criterion | Revert Config | Write Code Hotfix |
 |---|---|---|
-| Độ sẵn sàng | Revision cũ và runbook có sẵn | Cần xác định chỗ sửa, code review, test |
-| An toàn dữ liệu | Không thay đổi định dạng/ghi dữ liệu trong giả định | Bản mới thêm regression risk |
-| Thời gian dự kiến tới hiệu quả | Ngắn, có phương pháp đo effective revision | Không chắc vì quá trình build/test |
-| Rủi ro chính | TTL/propagation và điều kiện tải khác | Code mới trong tình trạng khẩn |
-| Quyết định hợp lý | Ưu tiên revert khi đã xác minh các điều kiện trên | Nghiên cứu fix lâu dài sau mitigation |
+| Readiness | Prior revision and runbook ready | Must locate fix, code review, test |
+| Data safety | No data format/write changes assumed | New code adds regression risk |
+| Expected time to effect | Short, with method to verify effective revision | Uncertain due to build/test |
+| Main risk | TTL/propagation and changed load conditions | New code under emergency pressure |
+| Sound decision | Prioritize revert once conditions verified | Work on long-term fix post-mitigation |
 
-Ở đây, **revert cấu hình** hợp lý hơn. Không nên viết hotfix chỉ để không “mang tiếng rollback”. Việc rollback/revert là năng lực vận hành tích cực khi được thiết kế an toàn.
+Here, **reverting config** makes more sense. Never write a hotfix just to avoid the stigma of rolling back. Rollback/revert is a positive operational capability when safely engineered.
 
-### 19.1. Nếu revert không giảm lỗi?
+### 19.1. What If Revert Does Not Reduce Errors?
 
-Kiểm tra:
+Check:
 
-- Runtime đã đọc revision cũ chưa?
-- Traffic và cohort có thật sự giống trước không?
-- Còn một cấu hình khác ghi đè không?
-- Có deployment/infra/provider change đồng thời?
-- Metric có độ trễ hoặc bị mất request không?
+- Has runtime actually loaded the old revision?
+- Are traffic and cohorts genuinely the same as before?
+- Is another config overriding it?
+- Were there concurrent deployment/infra/provider changes?
+- Are metrics lagging or dropping requests?
 
-Nếu không đạt expected signal trong cửa sổ phù hợp, dừng giả định “vì revert nên phải tốt” và quay lại vòng triage với dữ kiện mới. Đừng lặp thao tác đảo cấu hình vô hạn.
+If expected signals do not appear within the appropriate window, stop assuming “because we reverted, it must be fixed” and return to triage with new facts. Do not repeatedly flip config back and forth indefinitely.
 
-## 20. Case study bổ sung: rollback infrastructure gây rủi ro cao
+## 20. Additional Case Study: High-Risk Infrastructure Rollback
 
-**Kịch bản giả định:** đội đã nâng cấp network routing và IAM policy cho vùng dự phòng. Sau thay đổi, một phần request trả 403 và timeout. Đề xuất đầu tiên là “revert toàn bộ IaC commit”.
+**Hypothetical scenario:** a team upgraded network routing and IAM policies for a standby region. Afterward, a portion of requests return 403 and timeouts. The initial proposal is “revert the entire IaC commit.”
 
-Rủi ro cần đánh giá:
+Risks to assess:
 
-- IaC apply có thể chỉ hoàn tất một phần, state cần đối chiếu observed state.
-- Revert policy có thể mở quyền quá rộng hoặc xóa quyền mới cần thiết.
-- DNS/TTL và routing có propagation; rollback lúc này có thể tạo traffic shift không dự đoán.
-- Vùng dự phòng đang phục vụ dữ liệu mới; thay route ngược có nguy cơ split-brain nếu có ghi dữ liệu.
-- Có thể sửa một rule quyền cụ thể theo least privilege, giữ những phần khác ổn định.
+- The IaC apply may only have partially completed; state must be reconciled with observed state.
+- Policy revert might reopen overly broad permissions or remove newly required access.
+- DNS/TTL and routing have propagation delays; rolling back now could cause unpredictable traffic shifts.
+- The standby region is serving new data; flipping routes back risks split-brain if writes occur.
+- Fixing one specific permission rule per least privilege while keeping stable parts intact may be safer.
 
-**Quyết định hợp lý không nhất thiết là rollback hạ tầng toàn bộ**; technical lead, platform owner, data/security authority cần so sánh fix-forward mục tiêu với revert có kiểm chứng, theo tình trạng resource và dữ liệu thực.
+**A sound decision is not necessarily a full infrastructure rollback**; technical lead, platform owner, and data/security authorities must weigh targeted fix-forward against verified revert based on actual resource and data state.
 
-## 21. Kịch bản “rollback rồi sửa tiếp”: kết hợp hai hướng
+## 21. “Rollback Then Fix Forward” Scenario: Combining Both Paths
 
-Rollback và fix-forward không phải hai phe đối lập. Chiến lược thực tế có thể là:
+Rollback and fix-forward are not opposing camps. A practical strategy can be:
 
-1. Dừng promotion để không mở rộng tác động.
-2. Tắt feature flag hoặc chọn degraded mode bảo vệ dữ liệu.
-3. Rollback code/config nếu tương thích và có runbook an toàn.
-4. Xác minh luồng hiện tại đã phục hồi và hậu quả tồn đọng có owner.
-5. Điều tra nguyên nhân và phát triển bản sửa lâu dài trên nhánh mới.
-6. Triển khai fix-forward bằng canary/guardrail với thử nghiệm phù hợp.
-7. Đánh giá resume rollout sau khi chứng minh rủi ro đã giảm.
+1. Pause promotion to halt blast-radius growth.
+2. Disable a feature flag or enter a data-protecting degraded mode.
+3. Roll back code/config if compatible and backed by a safe runbook.
+4. Verify current flows recovered and aftermath has owners.
+5. Investigate root cause and develop a durable fix on a new branch.
+6. Deploy fix-forward via canary/guardrails with appropriate tests.
+7. Evaluate resuming rollout after proving risk decreased.
 
-Một số hệ thống cần **không rollback** ở bước 3 mà giữ vN ở chế độ an toàn và fix-forward. Điều cốt lõi là **hành động được xếp theo mức giảm tác hại và ràng buộc dữ liệu**, không theo danh xưng kỹ thuật.
+Some systems require **not rolling back** at step 3, instead holding vN in a safe mode and fixing forward. The key is **ordering actions by harm reduction and data constraints**, not technical labels.
 
-### 21.1. Không bao giờ chọn rollback chỉ để dọn lịch sử sự cố
+### 21.1. Never Roll Back Just to Clean Up Incident History
 
-Lịch sử Git, dashboard hoặc báo cáo change failure có thể khiến nhóm muốn “xóa vN khỏi production” càng nhanh càng tốt. Nhưng rollback không làm biến mất:
-- Giao dịch pending.
-- Các job đã gửi tới bên ngoài.
-- Dữ liệu không tương thích.
-- Các nhóm khách hàng vẫn gặp tác động.
-- Cơ chế lỗi và guardrail yếu.
+Git history, dashboards, or change-failure reports may tempt teams to “erase vN from production” as fast as possible. Yet rollback does not erase:
+- Pending transactions.
+- Externally dispatched jobs.
+- Incompatible data.
+- Affected customer cohorts.
+- Underlying failure mechanisms and weak guardrails.
 
-Thành công đo bằng **trạng thái người dùng và tính đúng dữ liệu**, không phải trạng thái ticket hoặc bảng deployment.
+Success is measured by **user state and data correctness**, not ticket status or deployment boards.
 
-## 22. Tiêu chí xác minh restored sau rollback hay fix-forward
+## 22. Criteria to Verify Restored After Rollback or Fix-Forward
 
-| Lớp | Kiểm tra | Sai lầm cần tránh |
+| Layer | Check | Mistake to Avoid |
 |---|---|---|
-| **Runtime revision** | Artifact/digest, config revision, flag effective, instance thực | Pipeline “success” nhưng một số instance vẫn bản lỗi |
-| **Traffic** | Lưu lượng theo vùng, tenant, phiên bản, ingress/client | SLI 100% vì request không vào backend |
-| **Business journey** | Đăng nhập, đặt hàng, thanh toán, tra cứu theo ca test an toàn | Chỉ nhìn HTTP 200 hoặc CPU bình thường |
-| **SLI và SLO** | Good/bad events, latency, error rate theo phân đoạn và độ mới số đo | Rolling SLO 30 ngày thay cho sức khỏe hiện tại |
-| **Data integrity** | Giao dịch duplicate, missing, unknown, đối soát provider | Timeout được coi như giao dịch thất bại tuyệt đối |
-| **Asynchronous work** | Queue age, consumer lag, DLQ, scheduled job, event compatibility | API khỏe nhưng hàng đợi không xử lý được |
-| **Capacity và phụ thuộc** | Connections, saturation, quota, DNS, provider latency, region health | Canary 1% khỏe nhưng production full load không chịu được |
-| **Stability window** | Thời gian đủ nhìn cache/TTL/retry/batch và luồng chậm | Công bố restored ngay sau một request thành công |
-| **Outstanding impact** | Ticket, pending, backlog, hạn chế degraded mode | Đóng incident rồi không ai xử lý hậu quả |
-| **Communication** | Trạng thái, phạm vi, thời điểm và hướng dẫn được xác nhận | Hứa “mọi dữ liệu an toàn” khi chưa đối soát |
+| **Runtime revision** | Artifact/digest, config revision, effective flag, actual instances | Pipeline says “success” while some instances run faulty code |
+| **Traffic** | Volume by region, tenant, version, ingress/client | 100% SLI because requests never reach backend |
+| **Business journey** | Login, ordering, payment, lookup via safe test cases | Watching only HTTP 200 or normal CPU |
+| **SLIs and SLOs** | Good/bad events, latency, error rate by segment and freshness | Using 30-day rolling SLO for current health |
+| **Data integrity** | Duplicate, missing, unknown transactions; provider reconciliation | Treating timeouts as absolute failed transactions |
+| **Asynchronous work** | Queue age, consumer lag, DLQ, scheduled jobs, event compatibility | Healthy API while queues stall |
+| **Capacity and dependencies** | Connections, saturation, quotas, DNS, provider latency, region health | 1% canary healthy while full production load breaks |
+| **Stability window** | Enough time covering cache/TTL/retry/batch and slow paths | Declaring restored right after one test request passes |
+| **Outstanding impact** | Tickets, pending items, backlog, degraded-mode limits | Closing incident leaving aftermath unowned |
+| **Communication** | Verified status, scope, timestamps, and user guidance | Promising “no data lost” before reconciling |
 
-**Restored không nhất thiết đồng nghĩa permanent fix đã hoàn thành**. Nếu rollback phục hồi chức năng nhưng phiên bản lỗi vẫn chưa được sửa, incident có thể chuyển sang follow-up theo chính sách; cần giữ guardrail để tránh phát hành lại lỗi.
+**Restored does not necessarily mean permanent repair is complete.** If rollback restores functionality while the buggy version remains unpatched, the incident may transition to follow-up per policy; keep guardrails active so the bug is not re-shipped.
 
-## 23. Decision log và bảng điều phối trong Incident Command
+## 23. Decision Log and Coordination Board in Incident Command
 
-Một câu quyết định tốt phải trả lời: *tại sao, ai, làm gì, rủi ro, đo hiệu quả và khi nào đánh giá lại*.
+A strong decision entry answers: *why, who, what, risk, how to measure effect, and when to reassess*.
 
 ~~~text
 INCIDENT DECISION — 09:18 UTC+7
@@ -708,37 +708,37 @@ Reassessment:
   appropriate to request/queue latency.
 ~~~
 
-**Một decision log không phải giấy phép để làm mọi điều được ghi trong mục “options”.** Nó phải chỉ rõ phương án nào được chọn, phương án nào đang bị chặn, ai có quyền ra quyết định và điều kiện nào cho phép thay đổi kế hoạch.
+**A decision log is not permission to execute every item listed under “options.”** It must clearly mark which option is chosen, which is blocked, who holds decision authority, and what conditions allow changing course.
 
-### 23.1. Mẫu cập nhật ngắn cho IC
+### 23.1. Sample Short Update for the IC
 
-> **09:23 (UTC+7)** — Tỷ lệ checkout lỗi tại canary v2.8 còn cao; chúng tôi đã tạm dừng mở rộng rollout. Rollback về v2.7 chưa được thực hiện vì chưa xác minh tương thích với trạng thái thanh toán mới. Technical lead đang áp dụng mitigation ở nhánh retry theo phạm vi đã kiểm tra; Data Owner đánh giá giao dịch chưa rõ trạng thái. Chúng tôi sẽ cập nhật SLI và dữ liệu sau bước thay đổi.
+> **09:23 (UTC+7)** — Checkout failure rate in the v2.8 canary remains elevated; we paused rollout expansion. Rollback to v2.7 has not been executed because compatibility with new payment states is unverified. The technical lead is applying a verified mitigation on the retry path; the Data Owner is evaluating unknown-state transactions. We will update SLIs and data status after the change takes effect.
 
-Nội dung không quy lỗi người deploy, không nói “đã rollback” khi chỉ pause rollout, không giả định lỗi đã khắc phục.
+The text avoids blaming deployers, avoids claiming “rolled back” when only paused, and avoids assuming the bug is solved.
 
-## 24. Truyền thông khách hàng khi chưa quyết định phương án
+## 24. Customer Communications Before an Option Is Finalized
 
-Người dùng không cần biết tất cả tranh luận rollback/hotfix, nhưng cần thông tin kịp thời, chính xác:
+Users do not need every rollback/hotfix debate, yet they need timely, accurate updates:
 
-- **Phạm vi và chức năng bị ảnh hưởng**, với mức tin cậy phù hợp.
-- **Hành động đã thực hiện để giảm hại**, không nói quá khả năng khôi phục.
-- **Hướng dẫn an toàn** nếu thao tác có trạng thái chưa rõ, tránh tạo side effect.
-- **Thời điểm cập nhật tiếp theo** thay cho ETA chắc chắn khi chưa có căn cứ.
-- **Phần việc còn tồn** sau restored, như đối soát giao dịch, khi đã xác minh.
+- **Affected scope and functionality**, with calibrated confidence.
+- **Actions taken to reduce harm**, without overstating recovery.
+- **Safety guidance** when operations have unclear status, avoiding duplicate side effects.
+- **Next update timestamp** rather than an ungrounded recovery ETA.
+- **Remaining follow-up** post-restoration, such as transaction reconciliation, once verified.
 
-### 24.1. Thông điệp đang xử lý
+### 24.1. In-Progress Update
 
-> **09:25 (UTC+7) — Đang xử lý sự cố thanh toán.** Chúng tôi đã xác nhận một số người dùng gặp lỗi hoàn tất giao dịch từ khoảng 09:05. Đội kỹ thuật đã giới hạn phạm vi thay đổi đang triển khai và đang kiểm tra một phương án phục hồi an toàn. Với giao dịch hiển thị trạng thái chưa rõ, vui lòng kiểm tra trong tài khoản hoặc liên hệ hỗ trợ trước khi tạo lại cùng yêu cầu. Chúng tôi sẽ cập nhật tiếp lúc **09:40 (UTC+7)**.
+> **09:25 (UTC+7) — Investigating payment issue.** We confirmed some users are experiencing errors completing transactions since approximately 09:05. Engineering has limited the scope of active changes and is validating a safe recovery option. For transactions showing unclear status, please check your account or contact support before resubmitting the same request. Next update at **09:40 (UTC+7)**.
 
-Hướng dẫn kiểm tra/thử lại phải được chủ nghiệp vụ xác nhận đúng với sản phẩm thực, nhất là giao dịch có thể đã được provider xử lý.
+Checking/retry instructions must be confirmed by business owners against the real product, especially when providers may already have processed transactions.
 
-### 24.2. Thông điệp sau khi xác minh
+### 24.2. Post-Verification Update
 
-> **10:15 (UTC+7) — Các giao dịch mới đã được khôi phục.** Chúng tôi đã xác minh chức năng thanh toán đối với các luồng đang mở lại và tiếp tục theo dõi độ ổn định. Một số giao dịch phát sinh trong khoảng gián đoạn cần đối soát kết quả; chúng tôi đang xử lý và sẽ liên hệ những trường hợp bị ảnh hưởng theo kênh phù hợp.
+> **10:15 (UTC+7) — New transactions restored.** We verified payment functionality for reopened flows and continue monitoring stability. A number of transactions created during the disruption require outcome reconciliation; we are processing them and will follow up with affected cases through appropriate channels.
 
-Không khẳng định “không có dữ liệu mất” hoặc “mọi giao dịch đã được xử lý” nếu chưa có bằng chứng.
+Do not declare “zero data loss” or “all transactions processed” before evidence exists.
 
-## 25. Runbook: đánh giá rollback so với fix-forward trong incident
+## 25. Runbook: Evaluating Rollback vs. Fix-Forward During an Incident
 
 ~~~text
 RUNBOOK: Choose safe rollback vs fix-forward
@@ -803,227 +803,227 @@ TRIGGER:
    - Drill rollback and hotfix paths and verify action effectiveness.
 ~~~
 
-Runbook là khung quy trình, không chứa lệnh production. Các thao tác trên hệ thống thanh toán, dữ liệu hoặc hạ tầng thật phải theo runbook đã thử nghiệm và thẩm quyền tổ chức.
+The runbook is a procedural framework, not production commands. Actions on real payment, data, or infrastructure systems must follow tested runbooks and organizational authority.
 
-## 26. Diễn tập tabletop: chọn phương án khi thông tin đổi liên tục
+## 26. Tabletop Drill: Choosing Options as Information Evolves
 
-### 26.1. Kịch bản sáu lượt
+### 26.1. Six-Turn Scenario
 
-**Lượt 1 — Canary lỗi:** checkout v2.8 được rollout 10%; SLI nhóm mới giảm. Người học phải triage impact, đánh giá SEV, dừng promotion và không vội nói deployment là nguyên nhân cuối cùng.
+**Turn 1 — Canary fails:** checkout v2.8 rolls out to 10%; new-cohort SLI drops. Learners triage impact, assess SEV, pause promotion, and avoid prematurely blaming the deployment as final cause.
 
-**Lượt 2 — Rollback có vẻ nhanh:** v2.7 sẵn sàng, pipeline có bước rollback ba phút. Người học hỏi về schema/API/event compatibility, không nhầm tốc độ pipeline với restoration.
+**Turn 2 — Rollback looks fast:** v2.7 is ready; pipeline has a three-minute rollback step. Learners ask about schema/API/event compatibility, not confusing pipeline speed with restoration.
 
-**Lượt 3 — Dữ liệu mới xuất hiện:** v2.8 ghi trạng thái pending mới mà v2.7 chưa hiểu. Người học chặn rollback thiếu an toàn, gọi Data Owner và đề xuất mitigation ít rủi ro hơn.
+**Turn 3 — New data found:** v2.8 wrote a new pending state that v2.7 does not understand. Learners block unsafe rollback, engage Data Owner, and propose lower-risk mitigation.
 
-**Lượt 4 — Hotfix được đề xuất:** developer cho biết chỉ đổi một nhánh xử lý timeout. Người học yêu cầu test idempotency, contract, review, canary và stop condition.
+**Turn 4 — Hotfix proposed:** developer reports changing just one timeout branch. Learners require idempotency tests, contract checks, review, canary, and stop conditions.
 
-**Lượt 5 — Metric gây nhiễu:** sau flag-off tỷ lệ lỗi backend bằng 0% nhưng traffic tới backend giảm 90%. Người học kiểm tra client/ingress, synthetic checks và mẫu số trước khi tuyên bố restored.
+**Turn 5 — Misleading metric:** after flag-off backend error rate hits 0%, yet backend traffic drops 90%. Learners check client/ingress, synthetic checks, and denominators before declaring restored.
 
-**Lượt 6 — Luồng mới phục hồi, giao dịch cũ chưa rõ:** người học bàn giao đối soát, viết thông điệp khách hàng và đề xuất action items tăng năng lực rollback/fix-forward.
+**Turn 6 — New flows recover, older transactions unclear:** learners hand off reconciliation, draft customer updates, and propose action items strengthening rollback/fix-forward capabilities.
 
-### 26.2. Tiêu chí đánh giá
+### 26.2. Evaluation Criteria
 
-| Năng lực | Dấu hiệu đạt |
+| Capability | Passing Indicator |
 |---|---|
-| **Tác động và SEV** | Tóm tắt người dùng/rủi ro, không đợi root cause để ứng phó |
-| **Safety gate** | Nêu schema/data/API/queue/side effect trước rollback |
-| **Hotfix quality** | Có test, review, artifact, canary và fallback |
-| **Giảm tác động** | Có mitigation tạm phù hợp, không chỉ đợi code |
-| **Điều phối** | IC, action owner, Data Owner, decision log và checkpoint rõ |
-| **Bằng chứng** | Phân biệt fact, hypothesis, safety và restored evidence |
-| **Truyền thông** | Không hứa ETA vô căn cứ hoặc giấu hậu quả pending |
-| **Khôi phục** | Kiểm tra SLI, traffic, end-to-end, backlog và dữ liệu |
-| **Học hỏi** | Hành động cải tiến có owner, hạn và phép thử |
+| **Impact and SEV** | Summarizes user/risk impact without waiting for root cause to respond |
+| **Safety gate** | Checks schema/data/API/queue/side effects before rollback |
+| **Hotfix quality** | Requires tests, review, artifact, canary, and fallback |
+| **Harm reduction** | Applies suitable interim mitigation rather than just waiting for code |
+| **Coordination** | Clear IC, action owner, Data Owner, decision log, and checkpoints |
+| **Evidence** | Separates facts, hypotheses, safety evidence, and recovery evidence |
+| **Communication** | Avoids baseless ETAs or hiding pending aftermath |
+| **Recovery** | Verifies SLIs, traffic, end-to-end, backlog, and data |
+| **Learning** | Produces improvement actions with owners, deadlines, and tests |
 
-Có thể diễn tập các nhánh kết quả khác nhau: trong một lượt schema tương thích để rollback là phương án tốt; lượt khác không tương thích nên fix-forward tốt hơn. Mục tiêu là **lập luận và kiểm chứng**, không đoán đáp án cố định.
+Drills can branch differently: in one run, schema is compatible making rollback best; in another, incompatible making fix-forward better. The goal is **reasoning and verification**, not guessing a fixed answer.
 
-## 27. Postmortem không đổ lỗi: vì sao lựa chọn khi đó có vẻ hợp lý?
+## 27. Blameless Postmortem: Why Did the Decision Make Sense at the Time?
 
-Sau sự cố, mọi người đã biết v2.8 lỗi và bản hotfix hoạt động. Nhưng cần tránh **hindsight bias**: người quyết định lúc 09:15 chưa chắc biết mọi thông tin có sau.
+After an incident, everyone knows v2.8 was buggy and the hotfix worked. Yet avoid **hindsight bias**: decision-makers at 09:15 did not know everything discovered later.
 
-Postmortem nên tái dựng:
-- Tín hiệu người dùng, SEV và timeline có đáng tin không?
-- Vì sao rollback tưởng là nhanh; có thông tin về schema mới ở đâu?
-- Vì sao test compatibility không có sẵn để trả lời trong vài phút?
-- Bản hotfix dựa vào bằng chứng nào, review/test bị hạn chế ra sao?
-- Rào chắn canary và feature flag có giúp giới hạn blast radius không?
-- Những trạng thái pending nào cần đối soát và vì sao runbook chưa rõ?
-- Nếu người trực khác ở cùng vị trí, với cùng thông tin/công cụ, họ có thể ra quyết định tương tự không?
-- Phải đổi điều kiện hệ thống nào để lần sau cả rollback và fix-forward đều an toàn, nhanh, kiểm chứng được?
+The postmortem should reconstruct:
+- Were user signals, SEV, and timelines trustworthy?
+- Why did rollback seem fast; where was information about the new schema stored?
+- Why were compatibility tests unavailable to answer within minutes?
+- What evidence backed the hotfix, and how were reviews/tests constrained?
+- Did canary and feature flag guardrails help contain blast radius?
+- Which pending states needed reconciliation and why were runbooks unclear?
+- Would another on-call engineer in the same seat, with the same info and tools, have reached a similar decision?
+- Which system conditions must change so next time both rollback and fix-forward are safe, fast, and verifiable?
 
-### 27.1. Mẫu action items
+### 27.1. Sample Action Items
 
-| Điều kiện góp phần | Hành động | Owner theo vai trò | Bằng chứng hoàn thành |
+| Contributing Condition | Action | Role-Based Owner | Completion Evidence |
 |---|---|---|---|
-| Không biết vN-1 đọc được dữ liệu vN | Tự động test backward-compatibility schema/event trong CI | Data/Release owner | Kịch bản enum mới khiến rollback test fail trước production |
-| Canary không bắt lỗi nghiệp vụ | SLI thanh toán và alert theo cohort/version | Checkout/SRE | Diễn tập lỗi làm promotion bị dừng trước mở rộng |
-| Không có fallback khi rollback bị chặn | Thiết kế flag-off/read-only an toàn cho flow cốt lõi | Service owner | Game day xử lý lỗi mà không tạo side effect |
-| Hotfix build/review không ổn định | Nhánh emergency release và guardrail kiểm thử tập trung | Platform/Release | Bài diễn tập phát hành artifact truy vết được, test phù hợp |
-| Pending payments không có trạng thái rõ | Dashboard/reconciliation theo transaction ID | Payment operations | Test timeout/provider response không tạo thanh toán trùng |
-| Quyền emergency change không rõ | Ma trận thẩm quyền và người dự phòng, tích hợp runbook | Incident process owner | Tabletop chứng minh thao tác được duyệt kịp nhưng đúng quyền |
-| Rollback xong không đo client traffic | Bổ sung synthetic/client/ingress signals | Observability | Tình huống backend metric xanh giả bị phát hiện |
+| Unknown if vN-1 reads vN data | Automate schema/event backward-compatibility tests in CI | Data/Release owner | New enum scenario fails rollback test pre-production |
+| Canary missed business errors | Payment SLIs and alerts segmented by cohort/version | Checkout/SRE | Simulated error drill stops promotion before expansion |
+| No fallback when rollback blocked | Design safe flag-off/read-only for core flows | Service owner | Game day handles failure without side effects |
+| Hotfix build/review unstable | Emergency release branch and focused test guardrails | Platform/Release | Drill ships traceable artifact with proper tests |
+| Pending payments lack clear state | Transaction-ID dashboard and reconciliation | Payment operations | Timeout/provider tests create zero duplicate payments |
+| Emergency authority unclear | Authority matrix with backups integrated into runbooks | Incident process owner | Tabletop proves timely yet authorized approvals |
+| Post-rollback client traffic unmeasured | Add synthetic/client/ingress signals | Observability | False-green backend metric scenario caught |
 
-Một action item không được coi là hoàn thành chỉ vì có ticket “Done”; cần **bằng chứng kiểm chứng rủi ro giảm hoặc tốc độ phục hồi tăng**.
+An action item is not complete simply because a ticket says “Done”; it requires **evidence verifying reduced risk or faster recovery**.
 
-## 28. Những lỗi lập luận phổ biến
+## 28. Common Reasoning Errors
 
-| Kết luận hấp tấp | Vì sao thiếu | Cách xử lý |
+| Hasty Conclusion | What Is Missing | Better Approach |
 |---|---|---|
-| “Deployment mới lỗi nên rollback ngay” | Chưa kiểm tra dữ liệu và các thay đổi đồng thời | Chứng minh rollback đủ an toàn, xét flag/degrade |
-| “Version cũ đã từng chạy khỏe nên chắc an toàn” | State, schema, clients và provider đã thay đổi | Test compatibility với trạng thái hiện tại |
-| “Fix chỉ một dòng nên triển khai nhanh không cần test” | Side effect và regression không phụ thuộc số dòng | Review, test mục tiêu, canary |
-| “Rollback mất 3 phút, hotfix mất 15 phút” | Bỏ propagation, warm-up, end-to-end validation | So sánh time-to-user-recovery |
-| “Có log xác nhận deploy trước lỗi nên đó là nguyên nhân” | Tương quan thời gian không chứng minh nhân quả | Kiểm tra cơ chế, phân đoạn, giả thuyết thay thế |
-| “Pause rollout rồi nghĩa là sự cố dừng” | Cohort đã nhận bản lỗi vẫn có tác động | Kiểm tra runtime và mitigation riêng |
-| “HTTP 200 trở lại nghĩa là phục hồi xong” | Có thể dữ liệu sai hoặc request không tới backend | SLI theo người dùng, traffic, đối soát |
-| “Rollback là thất bại của developer” | Quy lỗi cá nhân che điều kiện hệ thống | Blameless review, guardrail, action items |
-| “Fix-forward tốt hơn vì không phải quay lại” | Có thể thêm code chưa kiểm thử trong incident | Đánh giá rủi ro và lợi ích, không theo danh tiếng |
-| “Replay mọi giao dịch lỗi sau rollback” | Timeout có thể đã xử lý thành công ở provider | Idempotency, authoritative status, reconciliation |
-| “Có ETA nên phải hứa với khách hàng” | Estimate phụ thuộc validation và rủi ro dữ liệu | Cập nhật trạng thái và thời điểm cập nhật tiếp |
-| “Khi restored là mở lại rollout cũ” | Bản lỗi chưa được sửa/kiểm chứng guardrail | Resume có điều kiện và canary mới |
+| “New deploy failed, roll back immediately” | Did not check data or concurrent changes | Prove rollback safety; consider flag/degrade |
+| “Old version ran fine before so it must be safe” | State, schemas, clients, and providers evolved | Test compatibility against current state |
+| “One-line fix, ship fast without tests” | Side effects and regressions do not scale with line count | Review, targeted tests, canary |
+| “Rollback takes 3 min, hotfix takes 15 min” | Ignores propagation, warm-up, end-to-end validation | Compare time-to-user-recovery |
+| “Logs confirm deploy preceded error so it caused it” | Time correlation does not prove causation | Check mechanism, segments, alternative hypotheses |
+| “Rollout paused means incident stopped” | Exposed cohort still feels impact | Inspect runtime and apply separate mitigation |
+| “HTTP 200 returned means recovery finished” | Data may be wrong or requests miss backend | User SLIs, traffic, reconciliation |
+| “Rollback is a developer failure” | Personal blame hides system conditions | Blameless review, guardrails, action items |
+| “Fix-forward is better than going backward” | Risks shipping untested code mid-incident | Weigh risk and benefit, not reputation |
+| “Replay all failed transactions post-rollback” | Timeouts may have succeeded at provider | Idempotency, authoritative status, reconciliation |
+| “Have an ETA so promise it to customers” | Estimates depend on validation and data risk | Share current state and next update time |
+| “Restored means reopen the old rollout” | Faulty version still unpatched/unguarded | Conditional resume with fresh canary |
 
-## 29. Bài tập ứng dụng có lời giải
+## 29. Applied Exercises with Solutions
 
-### Bài A — Rollback cấu hình không đổi dữ liệu
+### Exercise A — Config Rollback Without Data Mutation
 
-Một API tra cứu chỉ đọc bị lỗi sau khi timeout bị giảm từ 5 giây xuống 1 giây. Revision trước sẵn có, đã kiểm thử revert, không thay schema và không gây side effect dữ liệu.
+A read-only lookup API fails after its timeout was lowered from 5 seconds to 1 second. The prior revision is available, revert is tested, no schema changed, and no data side effects occur.
 
-**Câu hỏi:** Ưu tiên rollback/revert hay viết hotfix?
+**Question:** Prioritize rollback/revert or write a hotfix?
 
-**Gợi ý:** Revert config có thể tốt hơn vì an toàn trong giả định, nhanh và đã có phép kiểm chứng. Đo runtime revision, SLI, traffic và độ trễ sau khi áp dụng; tiếp tục điều tra nguyên nhân dài hạn.
+**Guidance:** Config revert is likely better here because it is safe under the assumptions, fast, and verifiable. Verify runtime revision, SLIs, traffic, and latency after applying; continue long-term root-cause analysis.
 
-### Bài B — Enum mới chặn rollback
+### Exercise B — New Enum Blocks Rollback
 
-Bản v3 ghi enum PAYMENT_PENDING_REVIEW; bản v2 chỉ hiểu PAID và FAILED. Incident xảy ra khi v3 xử lý timeout.
+v3 writes enum PAYMENT_PENDING_REVIEW; v2 only knows PAID and FAILED. An incident occurs when v3 handles timeouts.
 
-**Câu hỏi:** Có nên redeploy v2 ngay?
+**Question:** Redeploy v2 immediately?
 
-**Gợi ý:** Không, trừ khi test và Data Owner xác nhận phương án dữ liệu tương thích. Cân nhắc flag-off/degrade hoặc fix-forward an toàn, giữ dữ liệu mới và đối soát giao dịch.
+**Guidance:** No, unless tests and Data Owner confirm a compatible data path. Consider safe flag-off/degrade or fix-forward, preserving new data and reconciling transactions.
 
-### Bài C — Fix-forward chưa có test
+### Exercise C — Untested Fix-Forward
 
-Developer đề xuất sửa một dòng rồi deploy thẳng 100% traffic vì SEV1.
+A developer proposes a one-line fix straight to 100% traffic because it is SEV1.
 
-**Câu hỏi:** Cần tối thiểu điều gì?
+**Question:** What is the minimum required?
 
-**Gợi ý:** Hiểu cơ chế, review, test regression/idempotency/compatibility tương ứng, artifact xác định, canary/guardrail, owner và stop condition. SEV1 tăng tốc điều phối chứ không miễn kiểm soát an toàn.
+**Guidance:** Clear mechanism, review, relevant regression/idempotency/compatibility tests, deterministic artifact, canary/guardrails, owner, and stop conditions. SEV1 accelerates coordination; it does not waive safety controls.
 
-### Bài D — Pause nhưng canary vẫn lỗi
+### Exercise D — Paused Yet Canary Still Fails
 
-Rollout đang 10%; pause promotion không đổi tỷ lệ lỗi trong nhóm canary.
+Rollout sits at 10%; pausing promotion does not change error rates in the canary group.
 
-**Câu hỏi:** Vì sao và cần gì tiếp?
+**Question:** Why, and what next?
 
-**Gợi ý:** Pause chỉ ngăn mở rộng; 10% phiên bản mới vẫn phục vụ. Kiểm tra scope, traffic, flag-off/rollback và side effects; xác minh bằng số đo theo cohort.
+**Guidance:** Pausing only blocks expansion; 10% still serves the new version. Verify scope, traffic, flag-off/rollback, and side effects; verify via cohort measurements.
 
-### Bài E — Response timeout và thanh toán chưa rõ trạng thái
+### Exercise E — Timeout Responses and Unclear Payments
 
-Có 200 request timeout phía client, nhà cung cấp không trả lời kịp. Technical lead muốn replay toàn bộ sau rollback.
+200 client requests timed out when the provider responded slowly. The technical lead wants to replay them all after rollback.
 
-**Câu hỏi:** Rủi ro gì?
+**Question:** What is the risk?
 
-**Gợi ý:** Timeout không đồng nghĩa provider chưa xử lý; replay có thể trừ tiền trùng. Cần transaction ID, authoritative status, idempotency và data owner.
+**Guidance:** Timeout does not mean the provider failed to process; replaying risks double charges. Require transaction IDs, authoritative status, idempotency, and Data Owner involvement.
 
-### Bài F — Khả năng phục hồi bị che bởi metric
+### Exercise F — Recovery Masked by Metrics
 
-Backend SLI báo 100% sau hotfix nhưng traffic tới ứng dụng giảm 85%; khách hàng vẫn không thể đăng nhập.
+Backend SLI shows 100% after a hotfix, yet app traffic dropped 85%; customers still cannot log in.
 
-**Câu hỏi:** Có thể đóng incident chưa?
+**Question:** Can the incident close?
 
-**Gợi ý:** Không. Kiểm tra ingress/DNS/client, lượng request, synthetic check và hành trình end-to-end. SLI mẫu số nhỏ hoặc thiếu có thể đánh lừa.
+**Guidance:** No. Check ingress/DNS/clients, request volume, synthetic checks, and end-to-end journeys. Small-denominator or missing-sample SLIs mislead.
 
-### Bài G — Hotfix nhanh hơn rollback theo ước lượng thô
+### Exercise G — Hotfix Faster Than Rollback by Rough Estimate
 
-Rollback mất 4 phút deploy + 12 phút propagation + 7 phút kiểm chứng; hotfix mất 8 phút code/test + 5 phút deploy/canary + 10 phút promotion/kiểm chứng, bỏ qua thời gian chồng lấn.
+Rollback takes 4 min deploy + 12 min propagation + 7 min verification; hotfix takes 8 min code/test + 5 min deploy/canary + 10 min promotion/verification, ignoring overlap.
 
-**Câu hỏi:** So sánh thời gian như thế nào?
+**Question:** How do the timings compare?
 
-**Gợi ý:** Cả hai đều xấp xỉ **23 phút** trong giả định cộng tuần tự, không phải rollback “chỉ mất 4 phút”. Sau đó còn phải so sánh rủi ro dữ liệu, tin cậy test, phạm vi ảnh hưởng và khả năng đảo ngược. Đây không phải ETA chắc chắn.
+**Guidance:** Both total roughly **23 minutes** under sequential addition—rollback does not “take just 4 minutes.” You must still compare data risk, test confidence, scope, and reversibility. Neither is a guaranteed ETA.
 
-### Bài H — Một fix-forward có thể chồng lấn với migration
+### Exercise H — Fix-Forward Overlapping a Migration
 
-V3 triển khai schema mới, job backfill còn 40%. Hotfix dự định đọc trường mới cho mọi record.
+v3 deploys a new schema with backfill at 40%. A hotfix plans to read the new field for all records.
 
-**Câu hỏi:** Điều kiện gì cần kiểm tra?
+**Question:** What conditions need checking?
 
-**Gợi ý:** Dữ liệu chưa backfill, quyền ghi/đọc, checkpoint, fallback cho record cũ, mixed-version và tác động tải. Có thể chưa được phép rollout fix cho toàn bộ traffic.
+**Guidance:** Un-backfilled records, read/write permissions, checkpoints, fallback for older records, mixed-version behavior, and load impact. Rolling the fix to 100% traffic may not yet be permissible.
 
-### Bài I — Rollback hạ tầng toàn bộ
+### Exercise I — Full Infrastructure Rollback
 
-Một IAM policy mới làm một service bị 403. Đội muốn revert toàn bộ thay đổi hạ tầng cùng ngày, gồm cả routing region dự phòng.
+A new IAM policy causes 403s for one service. The team wants to revert all same-day infra changes, including standby region routing.
 
-**Câu hỏi:** Điều gì chưa an toàn?
+**Question:** What is unsafe?
 
-**Gợi ý:** Revert rộng có thể phá routing, dữ liệu và các quyền đúng khác. Cần xác định effective policy, đổi đúng phạm vi, kiểm tra least privilege và observed state.
+**Guidance:** Broad revert can break routing, data, and other valid permissions. Identify effective policy, change only the necessary scope, verify least privilege and observed state.
 
-### Bài J — Khôi phục nhưng còn 73 giao dịch pending
+### Exercise J — Recovered Yet 73 Pending Transactions Remain
 
-Luồng tạo giao dịch mới đã ổn định sau fix-forward; 73 giao dịch trước đó chưa xác định kết quả.
+New transaction creation stabilizes after fix-forward; 73 prior transactions lack confirmed outcomes.
 
-**Câu hỏi:** Có được nói restored không?
+**Question:** Can you declare restored?
 
-**Gợi ý:** Có thể công bố **restored cho luồng mới** nếu bằng chứng và chính sách đáp ứng, đồng thời nói rõ pending chưa giải quyết. Chúng phải có owner, kế hoạch đối soát và cập nhật khách hàng. Không nói “mọi giao dịch hoàn tất”.
+**Guidance:** You can declare **restored for new flows** if evidence and policy allow, while explicitly stating unresolved pending items. They need owners, a reconciliation plan, and customer updates. Never say “all transactions completed.”
 
-### Bài K — Chờ root cause hay mitigation?
+### Exercise K — Wait for Root Cause or Mitigate?
 
-Một feature flag tắt luồng mới đã được kiểm chứng an toàn, nhưng nhóm muốn chờ thêm 40 phút để tái tạo lỗi sâu trước khi tắt. Tác động người dùng vẫn tăng.
+A feature flag disabling a new flow is verified safe, yet the team wants to wait 40 more minutes to reproduce the bug deeply before toggling. User impact keeps rising.
 
-**Câu hỏi:** Điều gì cần cân nhắc?
+**Question:** What should be weighed?
 
-**Gợi ý:** Bằng chứng cần cho thao tác an toàn đã đủ chưa, có chi phí chờ và giả thuyết khác không? Nếu flag-off thật sự an toàn và có tín hiệu kiểm chứng, có thể mitigation trước và điều tra root cause song song.
+**Guidance:** Is action-safety evidence already sufficient, what is the cost of waiting, and are there alternative hypotheses? If flag-off is truly safe with verifiable signals, mitigate first and investigate root cause in parallel.
 
-### Bài L — Hai nhóm thay đổi đồng thời
+### Exercise L — Two Teams Changing Simultaneously
 
-Nhóm A rollback code, nhóm B đang đổi retry policy và nhóm C tăng database pool. Không ai ghi timeline.
+Team A rolls back code, Team B alters retry policy, and Team C enlarges the DB pool. Nobody logs a timeline.
 
-**Câu hỏi:** Rủi ro điều phối?
+**Question:** What are the coordination risks?
 
-**Gợi ý:** Các thao tác có thể tương tác hoặc che kết quả; khó biết cái gì giảm lỗi. IC cần phân vai, một change/decision log, owner, expected signal, điều kiện dừng và checkpoint. Khi bắt buộc làm song song, ghi rõ lý do.
+**Guidance:** Actions may interact or mask outcomes; impossible to tell what cut errors. IC must assign roles, keep one change/decision log, owners, expected signals, stop conditions, and checkpoints. When parallel actions are mandatory, log the rationale.
 
-### Bài M — Bản cũ còn được client mới dùng không?
+### Exercise M — Can New Clients Still Use the Old Version?
 
-Một mobile app đã phát hành tuần trước gọi endpoint mới; backend rollback về bản trước không có endpoint đó.
+A mobile app released last week calls a new endpoint; backend rollback returns to a version lacking that endpoint.
 
-**Câu hỏi:** Điều cần chứng minh?
+**Question:** What must be verified?
 
-**Gợi ý:** API contract và version compatibility, phạm vi client thực, fallback/adapter, synthetic/mobile journey trước rollback. Không suy từ backend readiness.
+**Guidance:** API contract and version compatibility, actual client share, fallback/adapter, and synthetic/mobile journeys before rolling back. Never infer from backend readiness alone.
 
-### Bài N — Hậu kiểm theo dữ kiện thời điểm quyết định
+### Exercise N — Postmortem Evaluation Using Decision-Time Facts
 
-Postmortem nhận xét “đáng ra không mất 5 phút kiểm tra schema, vì rollback cuối cùng không thực hiện”.
+A postmortem remarks: “We shouldn’t have wasted 5 minutes checking schema since we didn’t roll back anyway.”
 
-**Câu hỏi:** Cách đánh giá tốt hơn?
+**Question:** What is a better evaluation?
 
-**Gợi ý:** Đánh giá quyết định trong bối cảnh: nếu rollback sai có thể hỏng dữ liệu thì kiểm tra schema là bước có giá trị. Có thể cải tiến bằng tự động hóa compatibility test và ghi sẵn trạng thái an toàn, không quy lỗi cho người đặt câu hỏi.
+**Guidance:** Judge decisions in context: if a bad rollback risked data corruption, checking schema was valuable. Improve via automated compatibility tests and pre-recorded safety status so manual checks aren’t needed under stress, rather than blaming whoever asked.
 
-## 30. Checklist quyết định dùng trong ca trực
+## 30. On-Call Decision Checklist
 
-Trước khi chọn rollback hay fix-forward:
+Before choosing rollback or fix-forward:
 
-- [ ] **Impact:** Chức năng, người dùng, vùng/cohort, traffic và dữ liệu có rủi ro đã được xác minh?
-- [ ] **SEV/Command:** IC, technical lead, release owner, Data Owner và communications lead đã có người nhận vai khi cần?
-- [ ] **Change:** Biết chính xác artifact/config/runtime revision, thời điểm có hiệu lực và các thay đổi đồng thời?
-- [ ] **Containment:** Đã dừng mở rộng rollout rủi ro, đánh giá flag-off hoặc degrade bảo vệ người dùng?
-- [ ] **Rollback artifact:** Bản cũ có sẵn, đáng tin, có phương án triển khai và nguồn dữ liệu để kiểm chứng?
-- [ ] **Compatibility:** Schema, dữ liệu mới, API/client, queue/event, cache/session, IAM/secret và infra còn phù hợp?
-- [ ] **Side effects:** Payment, webhook, email, job và transaction pending đã được phân loại?
-- [ ] **Fix-forward candidate:** Có cơ chế lỗi đủ rõ, diff giới hạn, review, test, artifact và canary?
-- [ ] **Safety gate:** Không có rủi ro dữ liệu/an ninh không chấp nhận; người quyết định đúng thẩm quyền?
-- [ ] **Time:** Ước lượng từ lúc quyết định tới khi người dùng phục hồi, kể cả propagation và validation, không chỉ deploy?
-- [ ] **Blast radius:** Có thể thử ở cohort nhỏ đại diện hoặc chuyển sang đường suy giảm an toàn?
-- [ ] **Evidence:** Phân biệt impact, diagnostic, action-safety và recovery evidence?
-- [ ] **Execution:** Mỗi thao tác có owner, thời điểm, expected signal, stop condition và đường fallback?
-- [ ] **No conflicting changes:** Có nguồn trạng thái chung và kế hoạch phối hợp nếu nhiều nhóm làm?
-- [ ] **Verify:** SLI theo phân đoạn, lượng traffic, end-to-end, queue/DLQ, dữ liệu và độ ổn định đã đạt?
-- [ ] **Communicate:** Không hứa ETA không có căn cứ, không quy lỗi người deploy, có hướng dẫn an toàn?
-- [ ] **Handoff:** Giao dịch pending, dữ liệu/batch/ticket còn tồn có chủ sở hữu và mốc theo dõi?
-- [ ] **Learning:** Postmortem blameless, test compatibility, rollout guardrail, runbook và diễn tập có action items kiểm chứng?
+- [ ] **Impact:** Function, users, region/cohort, traffic, and data risk verified?
+- [ ] **SEV/Command:** IC, technical lead, release owner, Data Owner, and communications lead assigned as needed?
+- [ ] **Change:** Exact artifact/config/runtime revision, effective time, and concurrent changes known?
+- [ ] **Containment:** Risky rollout expansion stopped; flag-off or user-protecting degrade assessed?
+- [ ] **Rollback artifact:** Prior version available, trustworthy, deployable, with verifiable data path?
+- [ ] **Compatibility:** Schema, new data, API/clients, queue/events, cache/sessions, IAM/secrets, and infra compatible?
+- [ ] **Side effects:** Payments, webhooks, emails, jobs, and pending transactions classified?
+- [ ] **Fix-forward candidate:** Clear bug mechanism, bounded diff, review, tests, artifact, and canary?
+- [ ] **Safety gate:** No unacceptable data/security risk; decision-maker holds proper authority?
+- [ ] **Time:** Estimated from decision to user recovery—including propagation and validation, not just deploy?
+- [ ] **Blast radius:** Can it be tested on a small representative cohort or safe degrade path?
+- [ ] **Evidence:** Separated impact, diagnostic, action-safety, and recovery evidence?
+- [ ] **Execution:** Every action has owner, timestamp, expected signal, stop condition, and fallback?
+- [ ] **No conflicting changes:** Shared status board and multi-team coordination plan active?
+- [ ] **Verify:** Segmented SLIs, traffic volume, end-to-end journeys, queue/DLQ, data, and stability met?
+- [ ] **Communicate:** No unsubstantiated ETAs, no deployer blame, clear safety guidance?
+- [ ] **Handoff:** Pending transactions, data/batches/tickets have owners and tracking milestones?
+- [ ] **Learning:** Blameless postmortem, compatibility tests, rollout guardrails, runbooks, and drills have verifiable action items?
 
-Hãy giữ bốn câu hỏi cốt lõi trên incident bridge:
+Keep four core questions on the incident bridge:
 
-> **Nếu quay về bản cũ, liệu bản cũ có còn xử lý đúng dữ liệu, phụ thuộc và giao dịch đã phát sinh?**  
-> **Nếu sửa tiếp, chúng ta có đủ bằng chứng, kiểm thử và khả năng dừng để không tạo sự cố thứ hai?**  
-> **Trong khi so sánh hai hướng, biện pháp an toàn nào có thể giảm tác hại cho người dùng ngay?**  
-> **Bằng chứng nào chứng minh dịch vụ đã phục hồi, và hậu quả nào vẫn cần được theo dõi?**
+> **If we return to the old version, will it still handle evolved data, dependencies, and transactions properly?**  
+> **If we fix forward, do we have enough evidence, testing, and stop capability to avoid a second incident?**  
+> **While comparing both paths, what safe mitigation can reduce user harm right away?**  
+> **What evidence proves service recovered, and what aftermath still requires tracking?**
 
-**Rollback và fix-forward là các công cụ, không phải mục tiêu.** Tổ chức phản ứng sự cố trưởng thành sẽ thiết kế cả hai con đường đủ truy vết, có kiểm soát dữ liệu, có phép thử và có người chịu trách nhiệm. Khi Incident Command dẫn dắt lựa chọn bằng bằng chứng thay vì cảm tính, đội DevOps có thể phục hồi nhanh mà không đánh đổi tính đúng của giao dịch, đồng thời học hỏi để những lần phát hành sau ít tạo ra sự cố hơn.
+**Rollback and fix-forward are tools, not goals.** A mature incident-response organization builds both paths with traceability, data controls, testing, and clear ownership. When Incident Command drives choices with evidence instead of gut instinct, DevOps teams recover faster without compromising transaction correctness while learning how to make future releases fail less often.

@@ -1,78 +1,78 @@
-# Xác định bề mặt tấn công và ranh giới tin cậy của API
+# Identifying the API Attack Surface and Trust Boundaries
 
-## 1. API là hợp đồng giao tiếp, đồng thời là một cửa nhận dữ liệu không tin cậy
+## 1. An API Is Both a Communication Contract and an Entry Point for Untrusted Data
 
-Giả sử nền tảng bán hàng cung cấp API để đối tác vận chuyển tạo kiện hàng, tra cứu trạng thái và nhận thông báo. API mô tả rất rõ `POST /v1/shipments`, schema JSON, mã HTTP và cách phân trang. Tuy nhiên, chỉ cần một endpoint cho phép đọc kiện hàng của đối tác khác, một trường URL khiến server kết nối tới địa chỉ nội bộ, hoặc một webhook không kiểm tra chữ ký là dữ liệu và hệ thống có thể bị ảnh hưởng nghiêm trọng.
+Suppose a sales platform exposes an API for shipping partners to create shipments, look up statuses, and receive notifications. The API clearly documents `POST /v1/shipments`, the JSON schema, HTTP status codes, and pagination. However, a single endpoint that allows reading another partner's shipment, a URL field that causes the server to connect to an internal address, or a webhook that does not verify its signature can severely compromise data and the system.
 
-Để thiết kế API an toàn, trước hết phải trả lời:
+To design a secure API, you must first answer:
 
-1. **Tài sản nào cần bảo vệ?** Dữ liệu khách hàng, đơn hàng, secret, khả năng ghi trạng thái, dung lượng xử lý, độ sẵn sàng và tính toàn vẹn thông điệp.
-2. **Những đầu vào và điểm tương tác nào có thể bị lợi dụng?** URL, query, body, header, file, token, webhook, hàng đợi, kết nối ra ngoài và cả cổng quản trị.
-3. **Dữ liệu đi qua những thành phần nào?** Client, CDN, gateway, service, database, cache, message broker và bên thứ ba.
-4. **Ở đâu thông tin đi từ miền ít được tin cậy sang miền có quyền lớn hơn?** Đó là các **ranh giới tin cậy** (*trust boundaries*) cần kiểm tra và kiểm soát.
-5. **Ai chịu trách nhiệm xác minh điều gì tại mỗi ranh giới?** Không để một lớp xác thực tạo cảm giác mọi dữ liệu phía sau tự động an toàn.
+1. **Which assets need protection?** Customer data, orders, secrets, state-mutation capabilities, processing capacity, availability, and message integrity.
+2. **Which inputs and interaction points can be abused?** URLs, query parameters, bodies, headers, files, tokens, webhooks, queues, outbound connections, and even administrative ports.
+3. **Which components does data flow through?** Clients, CDNs, gateways, services, databases, caches, message brokers, and third parties.
+4. **Where does information cross from a less trusted domain into a higher-privilege domain?** Those are the **trust boundaries** that must be verified and controlled.
+5. **Who is responsible for verifying what at each boundary?** Do not let a single authentication layer create the illusion that all downstream data is automatically safe.
 
-Trong chương **Bảo vệ API trước đầu vào và lưu lượng không tin cậy** thuộc mô-đun `INTEGRATION_API_FUNDAMENTALS`, bài học tập trung vào tư duy xác định phạm vi bảo vệ. Các kỹ thuật như xác thực, phân quyền, validation, giới hạn lưu lượng, bảo mật HTTP và kiểm thử chỉ thực sự có hiệu quả khi được đặt **đúng điểm dữ liệu vượt qua ranh giới tin cậy**.
+In the chapter **Protecting APIs Against Untrusted Input and Traffic** of the `INTEGRATION_API_FUNDAMENTALS` module, this lesson focuses on scoping protection. Techniques such as authentication, authorization, validation, rate limiting, HTTP security, and testing are only truly effective when placed **at the exact point where data crosses a trust boundary**.
 
-> **Nguyên tắc nền tảng:** Một request có thể đến từ client đã đăng nhập, đi qua HTTPS và mang JSON đúng schema, nhưng dữ liệu hoặc hành động bên trong vẫn **không được mặc nhiên tin cậy**.
+> **Foundational Principle:** A request may come from a logged-in client, travel over HTTPS, and carry schema-valid JSON, yet the data or action inside must still **never be implicitly trusted**.
 
-## 2. Phân biệt bề mặt tấn công, điểm vào và ranh giới tin cậy
+## 2. Distinguishing Attack Surface, Entry Points, and Trust Boundaries
 
-### 2.1. Bề mặt tấn công là gì?
+### 2.1. What Is the Attack Surface?
 
-**Bề mặt tấn công** (*attack surface*) là tập các điểm giao tiếp, thành phần và hành vi mà một tác nhân có thể tương tác để tác động tới tính **bí mật, toàn vẹn hoặc sẵn sàng** của hệ thống. Nó rộng hơn danh sách URL public.
+The **attack surface** is the set of communication points, components, and behaviors with which an actor can interact to affect the **confidentiality, integrity, or availability** of a system. It is broader than a list of public URLs.
 
-Ví dụ bề mặt tấn công của một API gồm:
+Examples of an API's attack surface include:
 
-- Endpoint nghiệp vụ như `GET /v1/orders/{id}`, `POST /v1/shipments` và `PATCH /v1/shipments/{id}`.
-- Cấu trúc request: path parameter, query, header, cookie, JSON body, multipart upload và thông điệp lớn.
-- Cơ chế xác thực: API key, bearer token, TLS/mTLS, cookie phiên, chữ ký webhook và bước cấp lại token.
-- Tài nguyên gián tiếp: file tải xuống, signed URL, object storage, callback URL và tài liệu nhúng.
-- Kênh bất đồng bộ: webhook, message queue, event stream, batch import, lịch chạy job.
-- Giao diện vận hành: dashboard quản trị, endpoint debug/metrics, cấu hình gateway, CI/CD và secret manager.
-- Các kết nối **đi ra từ server** tới dịch vụ nội bộ hoặc hệ thống đối tác.
+- Business endpoints such as `GET /v1/orders/{id}`, `POST /v1/shipments`, and `PATCH /v1/shipments/{id}`.
+- Request structure: path parameters, queries, headers, cookies, JSON bodies, multipart uploads, and large messages.
+- Authentication mechanisms: API keys, bearer tokens, TLS/mTLS, session cookies, webhook signatures, and token re-issuance steps.
+- Indirect resources: downloadable files, signed URLs, object storage, callback URLs, and embedded documents.
+- Asynchronous channels: webhooks, message queues, event streams, batch imports, and scheduled jobs.
+- Operational interfaces: admin dashboards, debug/metrics endpoints, gateway configurations, CI/CD, and secret managers.
+- **Outbound connections from the server** to internal services or partner systems.
 
-Một endpoint chỉ truy cập được trong mạng nội bộ vẫn có bề mặt tấn công nếu workload khác, đối tác qua VPN, người vận hành hoặc một thành phần đã bị chiếm quyền có thể gửi dữ liệu tới nó.
+An endpoint accessible only within an internal network still has an attack surface if other workloads, partners over VPN, operators, or a compromised component can send data to it.
 
-### 2.2. Ranh giới tin cậy là gì?
+### 2.2. What Is a Trust Boundary?
 
-**Ranh giới tin cậy** là điểm mà dữ liệu, danh tính hoặc yêu cầu hành động đi giữa hai vùng có **mức quyền, nguồn gốc hay mức bảo đảm khác nhau**. Khi vượt ranh giới, các giả định ở phía nguồn phải được **xác minh lại theo yêu cầu của phía nhận**.
+A **trust boundary** is the point where data, identity, or an action request passes between two zones with **different privilege levels, origins, or assurance levels**. When crossing a boundary, assumptions on the source side must be **re-verified according to the receiving side's requirements**.
 
-Ví dụ:
+Examples:
 
-| Bước giao tiếp | Điểm vượt ranh giới | Vì sao cần kiểm soát |
+| Communication Step | Boundary Crossing Point | Why Control Is Needed |
 | --- | --- | --- |
-| Ứng dụng đối tác → API Gateway | Internet/đối tác → hạ tầng công khai | Client kiểm soát nhiều phần của HTTP request |
-| Gateway → dịch vụ nghiệp vụ | Vùng edge → vùng service | Header nhận diện có thể bị giả mạo nếu không được gateway chuẩn hóa |
-| Shipments Service → Orders Service | Một service identity → service khác | Danh tính service không tự chứng minh quyền trên đơn khách hàng |
-| Service → database | Input được diễn giải → quyền đọc/ghi dữ liệu | Tránh injection, truy vấn ngoài tenant và ghi trái nghiệp vụ |
-| Service → message broker | Dữ liệu yêu cầu → event bất đồng bộ | Cần hợp đồng event, quyền publish và tính chống trùng |
-| Worker → URL callback đối tác | Hạ tầng server → đích do bên khác ảnh hưởng | Cần ngăn kết nối tới nơi không được phép và kiểm soát dữ liệu gửi đi |
-| Admin/operator → cấu hình production | Người vận hành → quyền quản trị cao | Cần MFA, phân quyền, phê duyệt, nhật ký và quản lý thay đổi |
+| Partner application → API Gateway | Internet/partner → public infrastructure | Clients control many parts of the HTTP request |
+| Gateway → business service | Edge zone → service zone | Identity headers can be spoofed if not normalized by the gateway |
+| Shipments Service → Orders Service | One service identity → another service | A service identity does not by itself prove authorization over a customer's order |
+| Service → database | Interpreted input → data read/write privileges | Prevent injection, cross-tenant queries, and unauthorized business writes |
+| Service → message broker | Request data → asynchronous event | Requires event contracts, publish permissions, and deduplication |
+| Worker → partner callback URL | Server infrastructure → externally influenced destination | Must prevent connections to disallowed targets and control outbound data |
+| Admin/operator → production configuration | Operator → high administrative privilege | Requires MFA, authorization, approval, audit logs, and change management |
 
-**Ranh giới không nhất thiết trùng subnet, container, namespace Kubernetes hay hostname.** Hai service cùng cluster có thể có quyền khác nhau; một gateway công khai có thể được phép xác thực token nhưng không được phép trực tiếp sửa tồn kho.
+**Boundaries do not necessarily align with subnets, containers, Kubernetes namespaces, or hostnames.** Two services in the same cluster may hold different privileges; a public gateway may be permitted to validate tokens but must not directly modify inventory.
 
-### 2.3. Bốn khái niệm dễ bị trộn lẫn
+### 2.3. Four Concepts Often Confused
 
-| Khái niệm | Trả lời câu hỏi | Không đồng nghĩa với |
+| Concept | Answers the Question | Not Synonymous With |
 | --- | --- | --- |
-| **Nguồn dữ liệu (provenance)** | Thông tin đến từ đâu? | Nội dung chắc chắn đúng hoặc an toàn |
-| **Danh tính (identity)** | Chủ thể đã được xác minh là ai? | Chủ thể có quyền thực hiện mọi hành động |
-| **Phân quyền (authorization)** | Chủ thể được làm gì với đối tượng này? | Dữ liệu của họ không chứa nội dung độc hại |
-| **Validation** | Dữ liệu có thỏa định dạng và ràng buộc hợp đồng? | Hành động được phép hoặc dịch vụ còn đủ tài nguyên |
+| **Data provenance** | Where did the information come from? | The content is guaranteed accurate or safe |
+| **Identity** | Who has the subject been verified to be? | The subject is authorized to perform every action |
+| **Authorization** | What is the subject allowed to do with this object? | Their data contains no malicious content |
+| **Validation** | Does the data satisfy the contract's format and constraints? | The action is permitted or the service still has sufficient resources |
 
-Một đối tác có quyền tạo kiện hàng có thể cố ý hoặc vô tình gửi một chuỗi rất dài, một URL sai hoặc ID đơn thuộc bên khác. API phải kiểm tra **đúng cả nguồn, quyền, dữ liệu và mức sử dụng tài nguyên**.
+A partner authorized to create shipments may intentionally or accidentally send a very long string, a malformed URL, or an order ID belonging to another party. The API must verify **provenance, permissions, data, and resource usage**.
 
-## 3. Xây dựng ví dụ hệ thống xuyên suốt
+## 3. Building an End-to-End Example System
 
-Giả sử có bốn luồng:
+Assume there are four flows:
 
-1. Đối tác gọi `POST /v1/shipments` để tạo kiện cho một đơn.
-2. Đối tác gọi `GET /v1/shipments/{shipmentId}` để xem trạng thái.
-3. Carrier gửi `POST /v1/webhooks/carrier-events` để thông báo đã nhận/giao kiện.
-4. Nền tảng gửi thông báo tới callback URL mà đối tác đăng ký trước.
+1. A partner calls `POST /v1/shipments` to create a shipment for an order.
+2. A partner calls `GET /v1/shipments/{shipmentId}` to view its status.
+3. A carrier sends `POST /v1/webhooks/carrier-events` to report pickup or delivery.
+4. The platform sends notifications to a callback URL pre-registered by the partner.
 
-Một request tạo kiện minh họa:
+An illustrative shipment creation request:
 
 ```http
 POST /v1/shipments HTTP/1.1
@@ -93,63 +93,63 @@ Accept: application/json
 }
 ```
 
-Các chuỗi, URL, ID và quy tắc trong ví dụ chỉ nhằm giảng dạy; chúng không phải credential hoặc dữ liệu của một hệ thống thật.
+The strings, URLs, IDs, and rules in this example are for instructional purposes only; they are not credentials or data from a real system.
 
-### 3.1. Sơ đồ luồng dữ liệu và ranh giới
+### 3.1. Data-Flow and Boundary Diagram
 
 ```mermaid
 flowchart LR
-    subgraph EXT["Miền bên ngoài / không tin mặc định"]
-        C["Consumer / đối tác"]
+    subgraph EXT["External / untrusted-by-default domain"]
+        C["Consumer / partner"]
         P["Carrier webhook sender"]
-        R["Callback endpoint đối tác"]
+        R["Partner callback endpoint"]
     end
-    subgraph EDGE["Ranh giới ingress: Edge"]
-        G["API Gateway, TLS, auth và giới hạn tải"]
+    subgraph EDGE["Ingress boundary: Edge"]
+        G["API Gateway, TLS, auth, and load limits"]
     end
-    subgraph APP["Miền nghiệp vụ"]
+    subgraph APP["Business domain"]
         S["Shipments Service"]
         O["Orders Service"]
         W["Event Worker"]
     end
-    subgraph DATA["Miền dữ liệu và tác vụ"]
+    subgraph DATA["Data and task domain"]
         D[("Database")]
         Q[("Message Broker")]
         F[("Object Storage")]
     end
     C -->|"HTTPS API request"| G
     P -->|"HTTPS webhook"| G
-    G -->|"Identity đã xác minh + request"| S
-    S <-->|"Internal API, identity riêng"| O
-    S -->|"Query/transaction có quyền"| D
-    S -->|"Event đã kiểm tra"| Q
-    S -->|"File metadata đã kiểm soát"| F
-    Q -->|"Event có hợp đồng"| W
-    W -->|"HTTPS callback kiểm soát egress"| R
+    G -->|"Verified identity + request"| S
+    S <-->|"Internal API, separate identity"| O
+    S -->|"Authorized query/transaction"| D
+    S -->|"Validated event"| Q
+    S -->|"Controlled file metadata"| F
+    Q -->|"Contracted event"| W
+    W -->|"Egress-controlled HTTPS callback"| R
 ```
 
-Sơ đồ không ngụ ý mọi thành phần nằm cùng một miền tin cậy. **Mỗi mũi tên là một chỗ cần hỏi:** bên nhận biết nguồn gửi bằng gì, trường nào được tin, có quyền hành động nào, dữ liệu được xác minh đến đâu và nếu thông điệp bị lặp hoặc thất lạc thì sao?
+The diagram does not imply that all components reside in the same trust domain. **Every arrow is a place to ask:** how does the receiver know the sender, which fields are trusted, what action permissions apply, to what extent is the data verified, and what happens if a message is duplicated or lost?
 
-### 3.2. Các tài sản cần bảo vệ trong ví dụ
+### 3.2. Assets to Protect in the Example
 
-| Tài sản | Bí mật (confidentiality) | Toàn vẹn (integrity) | Sẵn sàng (availability) |
+| Asset | Confidentiality | Integrity | Availability |
 | --- | --- | --- | --- |
-| Đơn và địa chỉ khách hàng | Không lộ cho carrier/tenant khác | Không cho sửa owner/địa chỉ trái quyền | Truy cập hợp lệ không bị gián đoạn |
-| Trạng thái kiện | Không lộ metadata nhạy cảm | Chỉ carrier được giao cập nhật hợp lệ | Truy vấn theo SLA |
-| Access token và API key | Không xuất vào log/URL | Không bị giả, thay hoặc dùng sai audience | Có quy trình cấp lại khi cần |
-| Hàng đợi sự kiện | Không lộ thông điệp đa tenant | Không nhận sự kiện giả hoặc xử lý trùng sai | Không bị backlog vô hạn |
-| Object storage | Không lộ file qua ID hoặc signed URL | Không cho ghi đè file tùy ý | Chống upload/download quá tải |
-| Hệ thống callback | Không gửi dữ liệu tới URL sai | Đảm bảo sự kiện và đích chính xác | Giới hạn retry và kết nối ra ngoài |
+| Customer orders and addresses | Not leaked to other carriers/tenants | Unauthorized owner/address modifications blocked | Legitimate access uninterrupted |
+| Shipment status | Sensitive metadata not exposed | Only the assigned carrier performs valid updates | Queries meet SLA |
+| Access tokens and API keys | Never appear in logs/URLs | Not forged, altered, or used with wrong audience | Re-issuance process available when needed |
+| Event queue | Multi-tenant messages not leaked | No spoofed events or erroneous duplicate processing | No unbounded backlog |
+| Object storage | Files not exposed via ID or signed URL | Arbitrary file overwrites prevented | Protection against upload/download overload |
+| Callback system | Data not sent to wrong URLs | Correct events and destinations ensured | Retries and outbound connections bounded |
 
-Ba trục trên giúp tránh tư duy “bảo mật chỉ là ngăn người lạ đọc dữ liệu”. Một API có thể giữ bí mật tốt nhưng bị spam request tới mức không phục vụ được; hoặc luôn sẵn sàng nhưng chấp nhận cập nhật sai trạng thái.
+These three axes prevent the mindset that "security is only about stopping strangers from reading data." An API can maintain confidentiality well yet still be spammed until it cannot serve traffic; or it can stay highly available while accepting invalid state updates.
 
-## 4. Lập bản đồ đầu vào: dữ liệu có thể đến từ đâu?
+## 4. Mapping Inputs: Where Can Data Come From?
 
-Chỉ quan sát JSON body là không đủ. Một request HTTP có nhiều phần do phía gọi tác động được.
+Inspecting only the JSON body is insufficient. An HTTP request has many parts that the caller can influence.
 
-### 4.1. HTTP path và query parameters
+### 4.1. HTTP Path and Query Parameters
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/shipments/SHP-9027?expand=documents&limit=20 HTTP/1.1
@@ -157,153 +157,153 @@ Host: logistics.example.test
 Authorization: Bearer <access-token>
 ```
 
-Cần xác định:
+You must determine:
 
-- `shipmentId` đúng cấu trúc chưa, nhưng quan trọng hơn **caller có quyền trên kiện này không**?
-- `expand=documents` có khiến service trả những file nhạy cảm vốn không nằm trong quyền xem shipment thông thường?
-- `limit` có giới hạn từ 1 tới một mức tối đa để tránh quét hàng triệu đối tượng không?
-- Query lặp như `limit=20&limit=100000` được parser xử lý thế nào, và gateway/backend có hiểu giống nhau không?
-- Có cho caller chỉ định `tenantId`, `ownerId`, tên trường sort hoặc biểu thức query tùy ý không?
+- Is `shipmentId` structurally valid, and more importantly, **is the caller authorized for this shipment**?
+- Does `expand=documents` cause the service to return sensitive files that are outside normal shipment-viewing permissions?
+- Is `limit` bounded between 1 and a maximum value to prevent scanning millions of objects?
+- How does the parser handle repeated query parameters like `limit=20&limit=100000`, and do the gateway and backend interpret them identically?
+- Can the caller arbitrarily specify `tenantId`, `ownerId`, sort field names, or query expressions?
 
-**ID không phải credential**. Dù ID là UUID khó đoán, quyền vẫn phải kiểm tra ở cấp đối tượng. Tương tự, một filter từ client không được biến thành ranh giới phân quyền.
+**An ID is not a credential.** Even if an ID is a hard-to-guess UUID, permissions must still be checked at the object level. Likewise, a client-supplied filter must never become an authorization boundary.
 
-### 4.2. HTTP headers và cookie
+### 4.2. HTTP Headers and Cookies
 
-Những trường như `Authorization`, `Content-Type`, `Host`, `Origin`, `Forwarded`, `X-Forwarded-For`, `X-Tenant-Id` và `X-Request-Id` có ý nghĩa khác nhau. Một số được client gửi, một số đáng lẽ do proxy đáng tin tạo ra.
+Fields such as `Authorization`, `Content-Type`, `Host`, `Origin`, `Forwarded`, `X-Forwarded-For`, `X-Tenant-Id`, and `X-Request-Id` carry different meanings. Some are sent by the client, while others are supposed to be generated by a trusted proxy.
 
-| Header/nguồn | Có thể tin trực tiếp? | Cần làm gì? |
+| Header / Source | Directly Trustworthy? | What Needs to Be Done? |
 | --- | --- | --- |
-| `Authorization: Bearer ...` | Không tin chỉ vì có header | Xác minh issuer, audience, thời hạn, scope và policy |
-| `Content-Type` | Không | Chỉ parse các media type được hỗ trợ, giới hạn body |
-| `Host`/authority | Không tự dùng làm nguồn sinh URL nhạy cảm | Dùng cấu hình host/canonical origin đáng tin, kiểm tra host cho phép |
-| `X-Forwarded-For` | Không nếu đến từ client trực tiếp | Chỉ dùng chain proxy được tin, chuẩn hóa tại ingress |
-| `X-Tenant-Id` | Không nếu caller tự đặt | Ánh xạ tenant bằng identity/policy đã xác minh |
-| `Origin` | Không thay thế auth | Dùng phù hợp với CORS/CSRF và origin policy |
-| `Idempotency-Key` | Không phải credential | Scope theo principal/operation và kiểm tra payload |
-| Cookie phiên | Là credential nếu hệ thống dùng session | Bảo vệ session, CSRF và cookie attributes theo ngữ cảnh |
+| `Authorization: Bearer ...` | Do not trust merely because the header is present | Verify issuer, audience, expiration, scopes, and policy |
+| `Content-Type` | No | Parse only supported media types and limit body size |
+| `Host` / authority | Do not blindly use as source for sensitive URL generation | Use configured trusted host / canonical origin and validate allowed hosts |
+| `X-Forwarded-For` | No if coming directly from a client | Use only from a trusted proxy chain, normalized at ingress |
+| `X-Tenant-Id` | No if self-asserted by caller | Map tenant from verified identity/policy |
+| `Origin` | Does not replace auth | Use appropriately with CORS/CSRF and origin policy |
+| `Idempotency-Key` | Not a credential | Scope by principal/operation and validate payload |
+| Session cookie | Is a credential if the system uses sessions | Protect session, CSRF, and cookie attributes according to context |
 
-Một mẫu lỗi là backend tin header `X-Authenticated-User` do caller đặt vì nghĩ gateway đã xác thực sẵn. **Chỉ header do gateway đã loại bỏ/ghi đè và truyền qua kênh tin cậy mới có thể là ngữ cảnh đáng tin**, đồng thời backend vẫn phải kiểm tra quyền nghiệp vụ.
+A common bug pattern is a backend trusting an `X-Authenticated-User` header set by the caller because it assumes the gateway already authenticated it. **Only headers stripped/overwritten by the gateway and transmitted over a trusted channel can serve as trusted context**, and the backend must still enforce business authorization.
 
-### 4.3. JSON body, multipart và file
+### 4.3. JSON Body, Multipart, and Files
 
-Ở body mẫu `POST /shipments`, các trường `orderId`, `carrierId` và `pickupAddressId` đều là **tham chiếu đến tài nguyên khác**. Ngoài đúng kiểu dữ liệu, server phải kiểm tra quan hệ:
+In the sample `POST /shipments` body, `orderId`, `carrierId`, and `pickupAddressId` are all **references to other resources**. Beyond data-type checks, the server must verify relationships:
 
-- Đơn có thuộc phạm vi được phép tạo kiện không?
-- Carrier có được phân công/hỗ trợ tuyến này không?
-- Địa chỉ có được sử dụng cho đơn và tenant đó không?
-- Tổng `weightGrams` có hợp lệ không; số phần tử có vượt giới hạn không?
-- Có field không được phép ghi như `tenantId`, `ownerId` hoặc `internalStatus` không?
+- Does the order belong to a scope permitted to create shipments?
+- Is the carrier assigned to or permitted to service this route?
+- May that address be used for that order and tenant?
+- Is total `weightGrams` valid, and does the item count stay within limits?
+- Are there non-writable fields such as `tenantId`, `ownerId`, or `internalStatus`?
 
-Với file upload, ranh giới còn bao gồm content type khai báo, nội dung thực, kích thước nén/giải nén, metadata, tên tệp và cách lưu/tải. **Không cho người gọi dùng tên tệp hoặc path để chọn tùy ý vị trí trên filesystem hay object storage**, và không tin đuôi file là chứng cứ nội dung an toàn.
+For file uploads, the boundary also covers the declared content type, actual content, compressed/uncompressed sizes, metadata, filename, and storage/download handling. **Never let callers use filenames or paths to arbitrarily choose locations on the filesystem or object storage**, and do not trust file extensions as proof of safe content.
 
-### 4.4. Các nguồn không xuất hiện trực tiếp trong request
+### 4.4. Sources Not Directly Visible in the Request
 
-Một event trong queue, kết quả từ API đối tác, record trong database hoặc dòng log cũng có thể chứa **dữ liệu bắt nguồn từ bên không tin cậy**. Dữ liệu đã được lưu không tự biến thành an toàn khi đọc lại. Ví dụ tên người nhận do client nhập hôm qua vẫn cần encode đúng ngữ cảnh khi hiển thị trong trang quản trị hôm nay.
+An event in a queue, a result from a partner API, a database record, or a log line can also contain **data originating from an untrusted party**. Stored data does not automatically become safe when read back. For example, a recipient name entered by a client yesterday still requires context-appropriate encoding when displayed in an admin UI today.
 
-Đó là nguy cơ **second-order**: dữ liệu đầu vào được chấp nhận/lưu ở bước một nhưng gây lỗi khi được dùng trong SQL, template, báo cáo hoặc lệnh xử lý ở bước sau. Sơ đồ dòng dữ liệu phải theo được nguồn dữ liệu tới **điểm sử dụng có quyền**.
+This is a **second-order** risk: input is accepted and stored in step one, then triggers a vulnerability when used in SQL, templates, reports, or execution commands in a later step. Data-flow diagrams must trace data provenance all the way to **privileged points of use**.
 
-## 5. Nhận diện các điểm có quyền mạnh hơn đầu vào
+## 5. Identifying Points with Higher Privilege Than the Input
 
-Không phải điểm tiếp nhận nào cũng nguy hiểm như nhau. Rủi ro tăng khi dữ liệu ít tin cậy ảnh hưởng tới:
+Not every ingestion point carries equal risk. Risk rises when low-trust data influences:
 
-1. **Chọn đối tượng nhạy cảm:** ID đơn, ID tài liệu, tenant, account hoặc danh sách recipients.
-2. **Chọn hành động có tác dụng phụ:** tạo, xóa, hoàn tiền, đổi trạng thái, cấp quyền hay gửi thông báo.
-3. **Chọn nơi chạy/tải:** URL callback, địa chỉ proxy, đường dẫn file, tên bucket hoặc truy vấn database.
-4. **Chọn tài nguyên tính toán:** kích thước phân trang, độ sâu JSON, thời gian truy vấn, số job, số kết nối.
-5. **Thay đổi ngữ cảnh tin cậy:** xác thực nhầm token, tin header giả, chuyển tiếp credential sai audience, sử dụng service account quá rộng.
+1. **Sensitive object selection:** order IDs, document IDs, tenants, accounts, or recipient lists.
+2. **Side-effecting actions:** creation, deletion, refunds, state transitions, privilege grants, or sending notifications.
+3. **Execution/fetch targets:** callback URLs, proxy addresses, file paths, bucket names, or database queries.
+4. **Compute resources:** pagination sizes, JSON nesting depth, query duration, job counts, or connection counts.
+5. **Trust context changes:** misvalidating tokens, trusting spoofed headers, forwarding credentials to the wrong audience, or using overly broad service accounts.
 
-Một cách lập bản đồ thực tế là đặt cạnh mỗi trường đầu vào câu hỏi **“Trường này có thể ảnh hưởng tới quyền gì ở bước tiếp theo?”**. `callbackUrl` dù chỉ là chuỗi trong JSON có thể khiến server gửi HTTP tới một đích do client chọn; đây là bề mặt khác về bản chất so với `recipient.note` chỉ được lưu và hiển thị.
+A practical mapping exercise is to ask beside every input field: **"What privilege can this field influence in the next step?"** Even though `callbackUrl` is just a JSON string, it can cause the server to send HTTP requests to a client-chosen target; that is fundamentally a different surface from `recipient.note`, which is merely stored and displayed.
 
-## 6. Ranh giới 1: Internet → TLS, edge và API gateway
+## 6. Boundary 1: Internet → TLS, Edge, and API Gateway
 
-### 6.1. TLS bảo vệ kênh, không xác nhận ý định nghiệp vụ
+### 6.1. TLS Protects the Channel, Not Business Intent
 
-HTTPS giúp bảo vệ tính bí mật và toàn vẹn HTTP **trên chặng TLS**, đồng thời cho client xác minh máy chủ theo chứng thư và quy tắc hostname. Nếu TLS kết thúc tại gateway, luồng gateway → service phía sau là một **chặng mới** cần chính sách bảo vệ riêng.
+HTTPS protects HTTP confidentiality and integrity **across the TLS leg** and lets clients verify the server via certificates and hostname rules. If TLS terminates at the gateway, the gateway → backend service hop is a **new leg** requiring its own protection policy.
 
-HTTPS **không chứng minh** client có quyền sửa đơn hàng, JSON đúng schema hoặc file không độc hại. Với mTLS, xác thực peer ở lớp kết nối vẫn không thay thế phân quyền trên đối tượng.
+HTTPS **does not prove** that the client has permission to modify an order, that JSON matches the schema, or that a file is benign. Even with mTLS, peer authentication at the connection layer does not replace object-level authorization.
 
-### 6.2. Gateway nên làm gì?
+### 6.2. What Should the Gateway Do?
 
-Một ingress phù hợp có thể thực hiện:
+An appropriate ingress can perform:
 
-- Chỉ hỗ trợ các phiên bản giao thức, phương thức và kích thước request theo chính sách.
-- Thiết lập TLS, kiểm soát host/route và chuẩn hóa request trước khi chuyển tiếp.
-- Kiểm tra token/API key hoặc chuyển request tới cơ chế xác thực được thiết kế.
-- Giới hạn tốc độ, burst, số request đồng thời và kích thước body trước khi tiêu thụ tài nguyên đắt đỏ.
-- Chuẩn hóa/loại bỏ header danh tính nội bộ do client tự khai; chuyển tiếp ngữ cảnh đã xác minh qua đường tin cậy.
-- Gán correlation ID không chứa bí mật; thu thập log tối thiểu và chuyển tiếp status/`Retry-After` phù hợp.
+- Support only protocol versions, HTTP methods, and request sizes allowed by policy.
+- Terminate TLS, enforce host/route controls, and normalize requests before forwarding.
+- Validate tokens/API keys or route requests to the designated authentication mechanism.
+- Enforce rate limits, burst limits, concurrency caps, and body-size limits before expensive resources are consumed.
+- Normalize/strip self-declared internal identity headers; forward verified context over a trusted channel.
+- Attach a secret-free correlation ID; collect minimal logs and propagate appropriate status/`Retry-After` headers.
 
-**Gateway không tự hiểu đầy đủ nghiệp vụ.** Nó có thể biết `token có scope shipments:write`, nhưng khó biết `SHP-9027` hiện được carrier nào phụ trách hoặc đơn đã bị hủy chưa. Service sở hữu đối tượng phải tiếp tục kiểm tra quyền và bất biến.
+**The gateway does not fully understand business domain rules.** It may know that `token has scope shipments:write`, but it can rarely know which carrier is currently assigned to `SHP-9027` or whether the order has been cancelled. The service owning the object must continue enforcing permissions and invariants.
 
-### 6.3. Các parser/phần mềm trung gian phải thống nhất
+### 6.3. Parsers and Intermediaries Must Agree
 
-Nếu CDN, reverse proxy và backend **diễn giải khác nhau** về ranh giới request, header trùng lặp, cách mã hóa URL hoặc độ dài body, có thể xuất hiện lỗi định tuyến, cache hoặc lẫn request giữa người dùng. Đây là lý do cần:
+If a CDN, reverse proxy, and backend **interpret request boundaries, duplicate headers, URL encoding, or body lengths differently**, routing flaws, cache poisoning, or cross-user request smuggling can occur. This requires:
 
-- Cấu hình đồng nhất và cập nhật thành phần HTTP parser/gateway.
-- Loại bỏ cú pháp request mơ hồ và header không được hỗ trợ.
-- Đặt giới hạn rõ cho số lượng/kích thước header, body và thời gian đọc.
-- Có kiểm thử giao tiếp qua từng tầng proxy, không chỉ gọi thẳng backend.
+- Consistent configuration and timely updates across HTTP parsers and gateways.
+- Rejecting ambiguous request syntax and unsupported headers.
+- Enforcing explicit limits on header count/size, body size, and read timeouts.
+- Testing communication across every proxy hop, not only by calling the backend directly.
 
-Không nên tự phát minh một cách parse HTTP riêng ở mỗi service khi có thư viện/gateway được kiểm chứng. Về bảo mật API, **mơ hồ giao thức là một dạng ranh giới tin cậy bị xử lý không nhất quán**.
+Do not invent a custom HTTP parser in each service when battle-tested libraries and gateways exist. In API security, **protocol ambiguity is a form of inconsistently handled trust boundary**.
 
-## 7. Ranh giới 2: credential → danh tính và phân quyền
+## 7. Boundary 2: Credentials → Identity and Authorization
 
-### 7.1. Xác thực không đồng nghĩa phân quyền đối tượng
+### 7.1. Authentication Does Not Equal Object Authorization
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/shipments/SHP-9027 HTTP/1.1
 Host: logistics.example.test
-Authorization: Bearer <token-cua-tenant-B>
+Authorization: Bearer <token-of-tenant-B>
 ```
 
-Giả sử shipment thuộc `TENANT-A`, còn token hợp lệ của `TENANT-B` có scope `shipments:read`. Nếu service chỉ kiểm tra token và scope rồi `findById("SHP-9027")` thì có thể lộ dữ liệu. Đây là **BOLA/IDOR**, ngay cả khi ID không thể đoán dễ dàng.
+Suppose the shipment belongs to `TENANT-A`, while `TENANT-B` holds a valid token with scope `shipments:read`. If the service checks only the token and scope and then runs `findById("SHP-9027")`, data can be leaked. This is **BOLA/IDOR**, even when IDs are not easily guessable.
 
-Một mô hình quyết định:
+A decision model:
 
 ```text
-allow = token hợp lệ cho API này
-    AND principal có action "shipments:read"
-    AND shipment thuộc phạm vi tenant/quan hệ được phép
-    AND chính sách đối tượng và trường dữ liệu cho phép
+allow = token is valid for this API
+    AND principal has action "shipments:read"
+    AND shipment falls within permitted tenant/relationship scope
+    AND object and field-level policies permit access
 ```
 
-Tùy hệ thống còn có thuộc tính thời gian, địa điểm, phân công carrier, trạng thái đơn hoặc ủy quyền tạm thời. **Deny-by-default** khi không có đủ bằng chứng cho phép.
+Depending on the system, time, location, carrier assignment, order state, or temporary delegation attributes may also apply. **Deny-by-default** whenever sufficient affirmative evidence is absent.
 
-### 7.2. Dữ liệu từ token cũng cần đúng ngữ cảnh
+### 7.2. Claims from Tokens Also Require Proper Context
 
-Với access token, phải kiểm tra issuer, audience, chữ ký/trạng thái token, thời gian hiệu lực và chính sách sử dụng theo loại token. Không dùng ID token hoặc refresh token thay access token chỉ vì nó cũng có vẻ là JWT. Không dùng token cấp cho API A để gọi API B nếu audience/ủy quyền không cho phép.
+For access tokens, verify issuer, audience, signature/token status, validity period, and usage policy per token type. Do not accept an ID token or refresh token in place of an access token merely because it also looks like a JWT. Do not use a token issued for API A to call API B unless audience and delegation rules permit it.
 
-Một API key có thể đại diện cho **ứng dụng**, không nhất thiết biết người dùng cuối. Nếu nghiệp vụ cần quyết định theo người dùng, phải có luồng danh tính/ủy quyền thích hợp; không tin `userId` trong body tự khai.
+An API key may represent an **application**, not necessarily an end user. If business logic requires per-user decisions, use an appropriate identity/authorization flow; never trust a self-asserted `userId` in the request body.
 
-### 7.3. Chọn phản hồi từ chối có chủ đích
+### 7.3. Choosing Intentional Denial Responses
 
-| Tình huống | HTTP response thường phù hợp |
+| Situation | Usually Appropriate HTTP Response |
 | --- | --- |
-| Thiếu hoặc credential HTTP không hợp lệ | `401 Unauthorized` cùng `WWW-Authenticate` phù hợp |
-| Caller được xác thực nhưng không có quyền action | `403 Forbidden` |
-| API cố ý che giấu việc tài nguyên tồn tại | `404 Not Found` theo chính sách |
-| Body sai schema | `400` hoặc `422` theo hợp đồng |
-| Trạng thái tài nguyên xung đột với thao tác hợp lệ | `409 Conflict` có thể phù hợp |
+| Missing or invalid HTTP credentials | `401 Unauthorized` with appropriate `WWW-Authenticate` |
+| Authenticated caller lacks action permission | `403 Forbidden` |
+| API intentionally conceals resource existence | `404 Not Found` per policy |
+| Body fails schema validation | `400` or `422` per contract |
+| Resource state conflicts with a valid operation | `409 Conflict` may be appropriate |
 
-Không trả body kiểu “`SHP-9027 thuộc TENANT-A còn bạn thuộc TENANT-B`” nếu mục tiêu là che giấu tài nguyên. Kiểm tra quyền cũng phải áp dụng với `HEAD`, `If-None-Match`/`304`, dữ liệu cache, link download và kết quả tìm kiếm, không riêng `GET` chi tiết.
+Do not return bodies like "`SHP-9027 belongs to TENANT-A and you belong to TENANT-B`" if the goal is to conceal resources. Authorization checks must also apply to `HEAD`, `If-None-Match`/`304`, cached data, download links, and search results, not only detail `GET` endpoints.
 
-## 8. Ranh giới 3: dữ liệu HTTP → mô hình nghiệp vụ và database
+## 8. Boundary 3: HTTP Data → Business Model and Database
 
-### 8.1. Kiểm tra định dạng trước khi sử dụng
+### 8.1. Validate Format Before Use
 
-Với `POST /shipments`, hợp đồng có thể yêu cầu:
+For `POST /shipments`, the contract may require:
 
-| Field | Kiểm tra tĩnh | Kiểm tra ngữ nghĩa và quyền |
+| Field | Static Validation | Semantic and Permission Checks |
 | --- | --- | --- |
-| `orderId` | Chuỗi đúng pattern, độ dài giới hạn | Đơn tồn tại, caller có quyền, trạng thái đơn cho phép |
-| `carrierId` | Định danh hợp lệ | Carrier được phép tiếp nhận đơn này |
-| `pickupAddressId` | ID đúng hình dạng | Địa chỉ thuộc phạm vi phù hợp |
-| `packages` | Mảng 1–10 phần tử | Các loại hàng/kiện phù hợp đơn |
-| `weightGrams` | Integer từ 1 đến 30.000 | Tổng khối lượng và giới hạn thực tế thỏa |
+| `orderId` | String matching pattern, bounded length | Order exists, caller is authorized, order state permits shipment |
+| `carrierId` | Valid identifier | Carrier is permitted to accept this order |
+| `pickupAddressId` | Well-formed ID | Address belongs to the appropriate scope |
+| `packages` | Array of 1–10 items | Item/package types match the order |
+| `weightGrams` | Integer from 1 to 30,000 | Total weight and physical limits are satisfied |
 
-Ví dụ schema rút gọn:
+Abbreviated schema example:
 
 ```json
 {
@@ -345,64 +345,64 @@ Ví dụ schema rút gọn:
 }
 ```
 
-**Schema chỉ bảo vệ một phần.** Nó không tự kiểm tra quyền trên `orderId` hay `carrierId`. Một payload đúng schema vẫn có thể là yêu cầu thao tác trên tài nguyên của người khác hoặc gây tác dụng phụ sai do trạng thái nghiệp vụ.
+**Schema validation provides only partial protection.** It does not verify authorization on `orderId` or `carrierId`. A schema-valid payload can still request an operation on someone else's resource or cause an invalid side effect due to business state.
 
-### 8.2. Ngăn injection tại điểm sử dụng dữ liệu
+### 8.2. Preventing Injection at Data Points of Use
 
-Một chuỗi JSON có thể được dùng trong SQL, truy vấn tìm kiếm, HTML, shell hoặc template. Mỗi ngữ cảnh có cơ chế xử lý khác nhau:
+A JSON string may be used in SQL, search queries, HTML, shell commands, or templates. Each context requires a different handling mechanism:
 
-- **Database:** dùng truy vấn parameterized hoặc thư viện query builder an toàn; không nối trực tiếp input vào SQL.
-- **Sort/filter:** chỉ chấp nhận tên trường, phép toán hoặc biểu thức từ allowlist; parameterization của giá trị không tự an toàn hóa tên cột do client quyết định.
-- **HTML:** encode/escape đúng ngữ cảnh đầu ra; dữ liệu được lưu vẫn có thể là dữ liệu không tin cậy.
-- **Lệnh hệ điều hành:** tránh shell khi có API thao tác trực tiếp; nếu phải gọi công cụ bên ngoài, tách tham số và giới hạn input/chức năng được phép.
-- **Template/tài liệu:** không đưa dữ liệu khách hàng vào vị trí có thể trở thành mã/lệnh mà không có sandbox và xử lý phù hợp.
+- **Database:** use parameterized queries or safe query builders; never concatenate input into SQL.
+- **Sort/filter:** accept only field names, operators, or expressions from an allowlist; value parameterization does not make client-chosen column names safe.
+- **HTML:** apply context-appropriate output encoding/escaping; stored data can still be untrusted data.
+- **OS commands:** avoid invoking a shell when direct APIs exist; if external tools must run, separate arguments and restrict allowed inputs/capabilities.
+- **Templates/documents:** never place customer data where it can become code/directives without proper sandboxing and handling.
 
-Không có một regex “loại ký tự nguy hiểm” áp dụng đúng cho mọi trường hợp. **Validation schema, parameterization, output encoding và phân quyền giải quyết các lớp rủi ro khác nhau.**
+There is no single regex that "strips dangerous characters" for every case. **Schema validation, parameterization, output encoding, and authorization solve distinct classes of risk.**
 
-### 8.3. Không mass-assign field có quyền cao
+### 8.3. Do Not Mass-Assign Privileged Fields
 
-Nếu model có `tenantId`, `ownerId`, `isAdmin`, `internalStatus` nhưng API cho phép bind mọi JSON field vào model, caller có thể cố thay các trường quyền sở hữu. Cần dùng DTO/allowlist cho từng operation và gán các field có quyền từ **server-side policy**, không từ body do caller tự khai.
+If a model contains `tenantId`, `ownerId`, `isAdmin`, or `internalStatus`, and the API binds every JSON field directly into the model, a caller can attempt to alter ownership fields. Use per-operation DTOs/allowlists and assign privileged fields from **server-side policy**, never from a caller-supplied body.
 
-Ngay cả khi field xuất hiện trong response, không có nghĩa client được gửi lại để ghi. `PUT`, `PATCH` và lệnh chuyển quyền phải có **schema và field-level authorization riêng**.
+Even when a field appears in a response, that does not mean clients may send it back for writes. `PUT`, `PATCH`, and privilege-transfer commands must have **dedicated schemas and field-level authorization**.
 
-### 8.4. Kiểm tra quyền khi ghi để chống race
+### 8.4. Check Permissions at Write Time to Prevent Races
 
-Nếu quyền phân công carrier hoặc trạng thái đơn thay đổi giữa lúc đọc và lúc ghi, kiểm tra quyền một lần ở đầu request có thể không đủ. Một transaction hoặc điều kiện cập nhật nguyên tử phải bảo vệ những bất biến cần thiết tại điểm ghi.
+If carrier assignment or order state changes between read and write, checking permissions once at the start of the request may be insufficient. A transaction or atomic conditional update must protect required invariants at the point of write.
 
-Ví dụ `If-Match` và ETag có thể giúp phát hiện phiên bản tài nguyên đã thay đổi, nhưng **ETag không phải chứng cứ phân quyền**. Backend vẫn phải kiểm tra người gọi có quyền thực hiện hành động trên đối tượng ở trạng thái hiện tại.
+For example, `If-Match` and ETags help detect that a resource version has changed, but **an ETag is not proof of authorization**. The backend must still verify that the caller has permission to perform the action on the object in its current state.
 
-## 9. Ranh giới 4: service này → service khác
+## 9. Boundary 4: Service to Service
 
-### 9.1. Mạng nội bộ không mặc định đáng tin
+### 9.1. Internal Networks Are Not Trusted by Default
 
-Một service đã vượt qua gateway có thể gọi `Orders Service` hoặc `Documents Service`. Không nên mặc định “request đến từ pod nội bộ” là được phép đọc mọi dữ liệu. Workload có thể bị cấu hình sai, bị chiếm quyền hoặc chỉ có quyền với một tập tác vụ hẹp.
+A service that has passed the gateway may call `Orders Service` or `Documents Service`. Never assume that "requests coming from an internal pod" are allowed to read all data. A workload may be misconfigured, compromised, or authorized only for a narrow set of tasks.
 
-Một API nội bộ cần xác định:
+An internal API must determine:
 
-- **Service identity:** ai đang gọi, được chứng minh bằng gì (workload identity, mTLS, token phù hợp...)?
-- **Audience:** credential có được cấp cho service này không?
-- **Hành động:** service có quyền gọi method/route này không?
-- **Ngữ cảnh người dùng gốc:** nếu gọi thay mặt một người, quyền của người đó có được bảo toàn không?
-- **Đối tượng:** đơn/tài liệu đang được truy cập có thuộc scope hợp lệ không?
-- **Giới hạn tải:** backend có chống request fan-out quá mức không?
+- **Service identity:** who is calling, and how is it proven (workload identity, mTLS, appropriate token, etc.)?
+- **Audience:** was the credential issued for this specific service?
+- **Action:** is the calling service authorized to invoke this method/route?
+- **Original user context:** if acting on behalf of a person, are that person's permissions preserved?
+- **Object:** does the accessed order/document belong to a valid scope?
+- **Load limits:** does the backend protect against excessive request fan-out?
 
-### 9.2. Tránh tình huống “confused deputy”
+### 9.2. Avoiding the "Confused Deputy" Problem
 
-Giả sử `Shipments Service` có service token đọc mọi tài liệu, còn người dùng chỉ được xem shipment thuộc tenant của họ. Nếu service nhận `documentId` từ caller rồi dùng quyền quản trị để tải tài liệu bất kỳ, nó có thể trở thành **confused deputy**: một thành phần có quyền rộng bị lợi dụng để thực hiện hành động mà caller không được phép.
+Suppose `Shipments Service` holds a service token able to read all documents, while users may only view shipments in their own tenant. If the service takes `documentId` from a caller and uses its administrative privilege to fetch any document, it can become a **confused deputy**: a broad-privilege component tricked into performing an action the caller is not permitted to do.
 
-Các biện pháp gồm giới hạn service account, chuyển context ủy quyền đáng tin, kiểm tra quyền ở service sở hữu tài nguyên và tránh lạm dụng một token có quyền quá rộng cho mọi luồng.
+Mitigations include scoping down service accounts, passing trusted delegation context, enforcing authorization in the resource-owning service, and avoiding one overly broad token across all flows.
 
-### 9.3. Tách ranh giới dữ liệu và ranh giới quản trị
+### 9.3. Separating Data Plane and Control Plane Boundaries
 
-Một account vận hành có quyền triển khai, đổi cấu hình hoặc xem log production là **control plane**, khác với quyền đọc/ghi nghiệp vụ thường ngày ở **data plane**. Không nên để một access token chỉ được đọc shipment có thể gọi endpoint debug, đổi routing, tăng quota hoặc truy cập secret.
+An operations account permitted to deploy, change configuration, or view production logs belongs to the **control plane**, distinct from everyday business reads/writes in the **data plane**. An access token scoped only to read shipments must never be able to call debug endpoints, alter routing, raise quotas, or access secrets.
 
-Admin API phải có chính sách danh tính mạnh, phạm vi mạng hợp lý, MFA/phê duyệt khi phù hợp và audit. “Chỉ có trong VPN” có thể là một lớp bảo vệ, **không thay thế xác thực và phân quyền**.
+Admin APIs require strong identity policies, reasonable network scoping, MFA/approvals where appropriate, and auditing. "Only accessible over VPN" can be a defense layer, **not a replacement for authentication and authorization**.
 
-## 10. Ranh giới 5: request đồng bộ → queue, event và webhook
+## 10. Boundary 5: Synchronous Requests → Queues, Events, and Webhooks
 
-### 10.1. Dữ liệu đã vào queue không tự trở thành đáng tin
+### 10.1. Data in a Queue Does Not Become Automatically Trusted
 
-Sau khi tạo shipment, service phát event:
+After creating a shipment, the service emits an event:
 
 ```json
 {
@@ -414,19 +414,19 @@ Sau khi tạo shipment, service phát event:
 }
 ```
 
-Worker nhận event cần kiểm tra **producer đáng tin**, schema/version, quyền subscribe, mức độ tin cậy của các trường và khả năng event bị gửi trùng, trễ hoặc sai thứ tự. Không mặc định mọi event hợp lệ chỉ vì nó đến từ một queue “nội bộ”.
+A consuming worker must verify **trusted producer**, schema/version, subscription permissions, field trustworthiness, and the possibility of duplicate, delayed, or out-of-order delivery. Do not assume every event is valid merely because it came from an "internal" queue.
 
-Các điểm cần xác định:
+Key questions to specify:
 
-- Ai được **publish** và **subscribe** topic chứa dữ liệu tenant?
-- Event có nội dung cá nhân nào không thực sự cần thiết?
-- Có event ID hoặc khóa nghiệp vụ để chống xử lý trùng không?
-- Khi không xử lý được, retry, backoff, dead-letter queue và retention được quy định ra sao?
-- Event cũ có được phép ghi đè trạng thái mới hơn không?
+- Who may **publish** to and **subscribe** from topics containing tenant data?
+- Does the event carry personal data that is not strictly necessary?
+- Is there an event ID or business key to prevent duplicate processing?
+- On failure, how are retries, backoff, dead-letter queues, and retention specified?
+- May an older event overwrite newer state?
 
-### 10.2. Webhook đến từ đối tác
+### 10.2. Inbound Webhooks from Partners
 
-Đối tác có thể gửi:
+A partner may send:
 
 ```http
 POST /v1/webhooks/carrier-events HTTP/1.1
@@ -442,87 +442,87 @@ X-Webhook-Signature: <signature-placeholder>
 }
 ```
 
-**Không tin chỉ vì request đến đúng webhook URL**. Nếu hợp đồng dùng chữ ký HMAC/chữ ký số, server cần xác minh chữ ký trên **đúng thông điệp và canonicalization/raw body theo quy tắc ký**, sử dụng secret/public key tương ứng của đúng đối tác, kiểm tra cửa sổ thời gian và chống replay theo event ID nếu được thiết kế.
+**Do not trust a request just because it hits the webhook URL.** If the contract uses HMAC or digital signatures, the server must verify the signature over the **exact message and canonicalization/raw body per signing rules**, using the right secret/public key for that partner, check the timestamp window, and defend against replay by event ID if designed.
 
-Một HTTP request có chữ ký hợp lệ vẫn phải kiểm tra **quan hệ carrier–shipment và chuyển trạng thái có được phép không**. Ví dụ carrier chưa từng được giao kiện không được báo “đã giao” chỉ vì nó có credential hợp lệ của chính nó.
+An HTTP request with a valid signature must still be checked for **carrier–shipment relationship and whether the state transition is permitted**. For example, a carrier never assigned to a shipment must not mark it "delivered" merely because it holds valid credentials of its own.
 
-### 10.3. Webhook gửi đi từ server
+### 10.3. Outbound Webhooks from the Server
 
-Ngược chiều, nền tảng có thể gửi sự kiện tới callback URL của đối tác. Đây là một **ranh giới egress**: server chủ động kết nối tới địa chỉ chịu ảnh hưởng của dữ liệu/cấu hình từ bên ngoài.
+In the reverse direction, the platform may send events to a partner's callback URL. This is an **egress boundary**: the server actively connects to an address influenced by external data or configuration.
 
-Nếu cho đối tác đăng ký URL tùy ý, phải ngăn nguy cơ **SSRF** (*Server-Side Request Forgery*) và rò rỉ dữ liệu: chỉ chấp nhận đích theo chính sách, kiểm tra scheme/host/địa chỉ mạng, kiểm soát DNS và redirect, hạn chế cổng/phương thức, áp dụng outbound network policy, timeout và giới hạn kích thước response.
+If partners can register arbitrary URLs, you must prevent **SSRF** (*Server-Side Request Forgery*) and data leaks: accept only policy-approved destinations, validate scheme/host/network addresses, control DNS and redirects, restrict ports/methods, and apply outbound network policies, timeouts, and response-size limits.
 
-Không chuyển tiếp `Authorization` của request inbound sang một callback URL do đối tác chỉ định. Credential dành cho API nguồn không mặc nhiên được gửi tới API đích.
+Never forward inbound `Authorization` headers to a partner-specified callback URL. Credentials meant for the source API must not be sent by default to target APIs.
 
-**Chặn ở lớp validation URL là chưa đủ** nếu DNS có thể đổi, redirect tới một địa chỉ không được phép hoặc đường mạng vẫn cho kết nối tới metadata service/nội bộ. Cần **bảo vệ theo nhiều lớp tại thời điểm kết nối thực tế**.
+**URL-layer validation alone is insufficient** if DNS can change, redirects can point to disallowed addresses, or the network path still permits connections to metadata services or internal endpoints. **Multi-layer enforcement at actual connection time** is required.
 
-## 11. Ranh giới 6: file, storage, cache và dữ liệu được tái sử dụng
+## 11. Boundary 6: Files, Storage, Caches, and Reused Data
 
-### 11.1. File upload và xử lý hậu kỳ
+### 11.1. File Uploads and Post-Processing
 
-Upload ảnh chứng từ, PDF hoặc CSV tạo ra nhiều điểm sử dụng sau khi request kết thúc:
+Uploading proof images, PDFs, or CSVs creates multiple points of use after the HTTP request finishes:
 
-1. HTTP gateway tiếp nhận upload và kiểm tra giới hạn kích thước.
-2. Service kiểm tra quyền tạo/đính kèm tài liệu cho shipment.
-3. Backend xác minh loại nội dung thực tế theo các kiểm soát phù hợp, không chỉ tin `Content-Type`/đuôi tên.
-4. File được lưu ở vị trí do server chọn, với quyền truy cập tối thiểu.
-5. Worker có thể tạo thumbnail, trích xuất metadata hoặc đọc bảng tính; từng parser cũng là bề mặt tấn công.
-6. Endpoint download phải kiểm tra quyền với **file và shipment liên quan**, hoặc dùng capability URL có phạm vi/thời hạn được quản lý.
+1. The HTTP gateway receives the upload and enforces size limits.
+2. The service verifies permission to create/attach documents to the shipment.
+3. The backend verifies actual content type via appropriate controls rather than trusting `Content-Type` or filename extensions.
+4. The file is stored at a server-chosen location with least-privilege permissions.
+5. Workers may generate thumbnails, extract metadata, or parse spreadsheets; each parser is also an attack surface.
+6. The download endpoint must verify permissions on the **file and related shipment**, or use scoped, time-limited capability URLs.
 
-Không cho người dùng gửi tên file có ý nghĩa đường dẫn hệ thống để chọn nơi ghi tùy ý. Một file được scan/validate ở lúc upload cũng cần được xử lý an toàn khi render, index hoặc tải ở bước sau.
+Never let users supply filenames with filesystem path semantics to pick arbitrary write locations. A file scanned/validated on upload must also be handled safely when rendered, indexed, or downloaded later.
 
-### 11.2. Cache có thể vượt qua ranh giới principal
+### 11.2. Caches Can Cross Principal Boundaries
 
-Nếu cache key chỉ là `/v1/shipments/SHP-9027` nhưng response chứa dữ liệu riêng của tenant A, cache dùng chung có nguy cơ trả lại bản của A cho B. Cần chính sách cache theo danh tính/quyền, `Cache-Control` phù hợp và chỉ lưu public content khi thật sự được phép.
+If a cache key is only `/v1/shipments/SHP-9027` while the response holds private data for tenant A, a shared cache risks serving A's copy to B. Identity/permission-aware caching policies, appropriate `Cache-Control` directives, and caching public content only when truly allowed are essential.
 
-**`304 Not Modified` không có nghĩa bỏ qua authorization**. Khi quyền bị thu hồi, server không nên trả `304` để client tiếp tục dùng một biểu diễn nhạy cảm đã cache như thể vẫn còn quyền.
+**`304 Not Modified` does not mean bypassing authorization.** When permissions are revoked, the server must not return `304` and let a client keep using a cached sensitive representation as if access were still granted.
 
-### 11.3. Log, trace và công cụ giám sát là nơi dữ liệu có thể bị lộ
+### 11.3. Logs, Traces, and Monitoring Tools Can Leak Data
 
-Log cần đủ dữ liệu để điều tra nhưng không nên chứa:
+Logs need enough data for investigation, but should never contain:
 
-- Bearer token, API key, refresh token, private key hoặc mật khẩu.
-- Số thẻ, địa chỉ nhận hàng đầy đủ, tài liệu cá nhân nếu không có nhu cầu/quyền cụ thể.
-- Toàn bộ query string hoặc callback URL có chữ ký nếu chứa bearer credential.
-- Toàn bộ request/response body chỉ để “debug dễ hơn”.
+- Bearer tokens, API keys, refresh tokens, private keys, or passwords.
+- Card numbers, full delivery addresses, or personal documents unless specifically required and authorized.
+- Full query strings or signed callback URLs when they carry bearer credentials.
+- Complete request/response bodies merely for "easier debugging."
 
-Các công cụ logging và APM cũng là **một miền tin cậy riêng**: ai có quyền đọc log, thời gian lưu bao lâu, có chia sẻ sang bên xử lý dữ liệu thứ ba không? Cần redaction, retention và access control tương ứng.
+Logging and APM tools also form a **separate trust domain**: who can read logs, how long are they retained, and are they shared with third-party data processors? Redaction, retention limits, and access controls are required accordingly.
 
-## 12. Ranh giới 7: browser, cross-origin và phiên người dùng
+## 12. Boundary 7: Browsers, Cross-Origin, and User Sessions
 
-Không phải API nào cũng được gọi từ browser, nhưng khi có SPA hoặc giao diện quản trị:
+Not all APIs are called from browsers, but when an SPA or admin portal exists:
 
-- **CORS** là cơ chế do browser thực thi để kiểm soát cách một origin đọc response cross-origin; **không phải xác thực API và không thay thế phân quyền**. Server-to-server client không bị ràng buộc giống browser.
-- Với cookie phiên được browser tự động gửi, API thay đổi trạng thái có thể cần bảo vệ **CSRF** bằng SameSite, anti-CSRF token và kiểm tra Origin/Referer phù hợp theo mô hình. CORS cấu hình đúng **không tự giải quyết mọi CSRF**.
-- Dữ liệu hiển thị trên trang cần chống XSS bằng escaping/encoding, cơ chế template an toàn và chính sách phù hợp. XSS có thể làm lộ dữ liệu/phiên hoặc kích hoạt thao tác bằng quyền của người dùng.
-- Không đặt secret của server vào mã JavaScript tải xuống cho người dùng rồi kỳ vọng giữ kín.
+- **CORS** is a browser-enforced mechanism controlling how one origin reads cross-origin responses; **it is not API authentication and does not replace authorization**. Server-to-server clients are not constrained the way browsers are.
+- With session cookies automatically attached by browsers, state-changing APIs may need **CSRF** protection using SameSite, anti-CSRF tokens, and appropriate Origin/Referer checks for the model. Correctly configured CORS **does not automatically solve all CSRF**.
+- Data rendered on pages needs XSS defenses via escaping/encoding, safe templating, and appropriate policies. XSS can expose data/sessions or trigger actions under the user's privileges.
+- Never place server secrets inside JavaScript downloaded to users and expect them to remain secret.
 
-Một access token có thể đúng khi dùng trong backend nhưng không phù hợp để nhúng cố định vào frontend công khai. **Mô hình client quyết định cách lưu và chứng minh credential**, chứ không chỉ tên endpoint.
+An access token safe for backend use may be unsuitable for embedding in a public frontend. **The client model dictates how credentials are stored and proven**, not just the endpoint name.
 
-## 13. Bảo vệ tính sẵn sàng: lưu lượng cũng là đầu vào không tin cậy
+## 13. Protecting Availability: Traffic Is Also Untrusted Input
 
-Lưu lượng lạm dụng không nhất thiết chứa payload độc hại. Một triệu request `GET` hợp lệ về schema hoặc nhiều yêu cầu tìm kiếm quá tốn tài nguyên vẫn có thể làm hệ thống không còn khả năng phục vụ.
+Abusive traffic does not need to carry malicious payloads. A million schema-valid `GET` requests or overly expensive search queries can still render a system unable to serve traffic.
 
-### 13.1. Những loại chi phí cần quản lý
+### 13.1. Cost Sources to Manage
 
-| Nguồn chi phí | Ví dụ | Kiểm soát thường phù hợp |
+| Cost Source | Example | Typical Appropriate Control |
 | --- | --- | --- |
-| Request rate/burst | Một key gửi 10.000 request trong vài giây | Rate limit/quota theo phạm vi thích hợp |
-| Đồng thời | Hàng nghìn truy vấn chờ kết nối DB | Concurrency limit, pool và queue giới hạn |
-| Body lớn | JSON/file quá nhiều byte | Giới hạn kích thước sớm, `413` |
-| JSON lồng sâu | Parse/validation dùng nhiều CPU/stack | Giới hạn chiều sâu và số phần tử |
-| Query đắt | Sort/filter không index, tìm wildcard rộng | Query budget, timeout, allowlist, pagination |
-| Fan-out | Một request gọi hàng trăm service khác | Giới hạn số call, timeout, circuit breaker |
-| Retry storm | Các client gửi lại cùng lúc sau `503` | `Retry-After`, backoff+jitter, retry budget |
-| Queue backlog | Producer nhanh hơn consumer | Backpressure, quota, retention và DLQ |
+| Request rate / burst | One key sends 10,000 requests in seconds | Rate limits/quotas at appropriate scopes |
+| Concurrency | Thousands of queries waiting on DB connections | Concurrency limits, bounded pools, and bounded queues |
+| Large bodies | Oversized JSON or files | Early size limits, `413` |
+| Deeply nested JSON | Parsing/validation consumes excessive CPU/stack | Depth and element-count limits |
+| Expensive queries | Unindexed sort/filter, broad wildcard search | Query budgets, timeouts, allowlists, pagination |
+| Fan-out | One request calls hundreds of downstream services | Call limits, timeouts, circuit breakers |
+| Retry storm | Clients retry simultaneously after `503` | `Retry-After`, backoff + jitter, retry budgets |
+| Queue backlog | Producer outpaces consumer | Backpressure, quotas, retention, and DLQs |
 
-**Rate limit không phải authorization.** Để một tenant đọc chậm dữ liệu của tenant khác vẫn là lỗ hổng dù mỗi phút chỉ cho 10 request. Ngược lại, phân quyền đúng không ngăn request hợp lệ làm quá tải hạ tầng.
+**Rate limiting is not authorization.** Allowing one tenant to slowly read another tenant's data is still a vulnerability even at 10 requests per minute. Conversely, proper authorization does not stop valid requests from overloading infrastructure.
 
-### 13.2. `429` và `503` diễn đạt điều gì?
+### 13.2. What Do `429` and `503` Communicate?
 
-Khi một client vượt chính sách kiểm soát lượng request, `429 Too Many Requests` thường phù hợp. Khi service tạm không thể phục vụ vì quá tải/bảo trì, `503 Service Unavailable` có thể phù hợp. Cả hai có thể đi với `Retry-After`, nhưng **header này chỉ hướng dẫn thời gian chờ, không chứng minh request ghi trước đó chưa xảy ra**.
+When a client exceeds traffic-control policies, `429 Too Many Requests` is generally appropriate. When a service is temporarily unable to serve traffic due to overload or maintenance, `503 Service Unavailable` may be appropriate. Both can include `Retry-After`, but **this header only advises how long to wait—it does not prove that a previous write request did not happen**.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -533,178 +533,178 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/rate-limit",
   "title": "Too many requests",
   "status": 429,
-  "detail": "Giảm tốc độ gửi yêu cầu trước khi thử lại"
+  "detail": "Reduce request rate before retrying"
 }
 ```
 
-Client cần giữ **deadline, retry budget và backoff có jitter**. Với `POST` có tác dụng phụ, phải dùng cơ chế idempotency/đối chiếu được API cam kết khi kết quả trước đó không rõ, không tự retry mù chỉ vì nhận `5xx`.
+Clients must maintain **deadlines, retry budgets, and jittered backoff**. For side-effecting `POST` requests, use API-promised idempotency/reconciliation mechanisms when previous outcomes are unknown rather than blindly retrying on `5xx`.
 
-## 14. Từ bề mặt tấn công tới biện pháp kiểm soát
+## 14. From Attack Surface to Controls
 
-Một bảng **threat modeling** ngắn giúp đội dự án nối đầu vào, điều gì có thể sai và kiểm soát tương ứng:
+A concise **threat modeling** table helps teams link inputs, what can go wrong, and corresponding controls:
 
-| Điểm tương tác | Tình huống rủi ro | Thuộc tính bị ảnh hưởng | Kiểm soát chính |
+| Interaction Point | Risk Scenario | Affected Property | Primary Controls |
 | --- | --- | --- | --- |
-| `GET /shipments/{id}` | Token tenant B đọc ID của A | Bí mật | Object-level authorization, tenant scoping |
-| `PATCH /shipments/{id}` | Carrier sửa field owner/status ngoài quyền | Toàn vẹn | Action + field-level authorization; kiểm tra tại điểm ghi |
-| JSON body | Giá trị sai kiểu/siêu lớn hoặc chứa nội dung chèn lệnh | Toàn vẹn/sẵn sàng | Schema, giới hạn, parameterization và output encoding |
-| Query sort/filter | Input được ghép thành biểu thức truy vấn tùy ý | Bí mật/sẵn sàng | Allowlist, giới hạn chi phí, truy vấn an toàn |
-| Header danh tính | Client giả `X-User-Id` | Bí mật/toàn vẹn | Gateway chuẩn hóa và backend tin nguồn đã xác minh |
-| Access token | Token lộ, sai audience hoặc hết hạn | Bí mật/toàn vẹn | Bảo vệ secret, validation token, scope/tenant policy |
-| Callback URL | Server gửi request tới đích nội bộ hoặc không hợp lệ | Bí mật/toàn vẹn | Egress policy, xác minh đích, giới hạn redirect/DNS |
-| Webhook inbound | Event giả hoặc gửi lại nhiều lần | Toàn vẹn | Chữ ký, replay defense, event id, business auth |
-| File upload | Tài liệu bất thường làm lỗi parser hoặc ghi sai nơi | Sẵn sàng/toàn vẹn | Loại file, kích thước, sandbox, storage policy |
-| Cache/CDN | Response riêng tư bị dùng chung giữa caller | Bí mật | Cache key, `Cache-Control`, re-check authorization |
-| Queue | Worker xử lý trùng event hoặc sai thứ tự | Toàn vẹn/sẵn sàng | Idempotent consumer, state transition, DLQ |
-| Admin/debug endpoint | Credential nghiệp vụ gọi chức năng vận hành | Bí mật/toàn vẹn | Phân tách control plane, quyền tối thiểu, audit |
+| `GET /shipments/{id}` | Tenant B token reads A's ID | Confidentiality | Object-level authorization, tenant scoping |
+| `PATCH /shipments/{id}` | Carrier alters owner/status outside permissions | Integrity | Action + field-level authorization; write-time checks |
+| JSON body | Wrong type/oversized values or command-injection payloads | Integrity/Availability | Schema, bounds, parameterization, and output encoding |
+| Query sort/filter | Input concatenated into arbitrary query expressions | Confidentiality/Availability | Allowlist, cost limits, safe query construction |
+| Identity header | Client spoofs `X-User-Id` | Confidentiality/Integrity | Gateway normalization and backend trusting verified source |
+| Access token | Leaked, wrong audience, or expired token | Confidentiality/Integrity | Secret protection, token validation, scope/tenant policy |
+| Callback URL | Server sends requests to internal or invalid targets | Confidentiality/Integrity | Egress policy, destination verification, redirect/DNS limits |
+| Inbound webhook | Spoofed or replayed events | Integrity | Signatures, replay defense, event ID, business auth |
+| File upload | Malformed document crashes parser or writes to wrong location | Availability/Integrity | File type, size, sandbox, storage policy |
+| Cache / CDN | Private response shared across callers | Confidentiality | Cache key, `Cache-Control`, authorization re-checks |
+| Queue | Worker processes duplicate or out-of-order events | Integrity/Availability | Idempotent consumer, state transitions, DLQ |
+| Admin/debug endpoint | Business credential invokes operational function | Confidentiality/Integrity | Control-plane separation, least privilege, auditing |
 
-### 14.1. STRIDE như bộ câu hỏi, không phải checklist máy móc
+### 14.1. STRIDE as a Question Framework, Not a Mechanical Checklist
 
-STRIDE là một cách gợi ý nhóm mối đe dọa:
+STRIDE suggests categories of threats:
 
-- **Spoofing:** có ai giả được principal, gateway hoặc nhà phát hành token?
-- **Tampering:** có ai thay request, event, trạng thái hoặc tham số vượt quyền?
-- **Repudiation:** hệ thống có đủ audit để đối chiếu một hành động nhưng không log secret?
-- **Information Disclosure:** có lộ dữ liệu qua body, mã lỗi, search count, log hoặc cache?
-- **Denial of Service:** có input hoặc lưu lượng nào làm cạn tài nguyên?
-- **Elevation of Privilege:** có bước nào biến user thường thành admin hoặc dùng service quyền rộng thay caller?
+- **Spoofing:** can anyone impersonate a principal, gateway, or token issuer?
+- **Tampering:** can anyone alter requests, events, state, or parameters beyond their authority?
+- **Repudiation:** does the system have sufficient audit trails to reconcile actions without logging secrets?
+- **Information Disclosure:** can data leak through bodies, error codes, search counts, logs, or caches?
+- **Denial of Service:** can any input or traffic pattern exhaust resources?
+- **Elevation of Privilege:** can any step turn a regular user into an admin or abuse a broad-privilege service on a caller's behalf?
 
-Cách làm có ích là **đặt từng câu hỏi lên từng mũi tên của data-flow diagram**, sau đó xác định bằng chứng kiểm soát và bộ kiểm thử. Không cần cho rằng mỗi endpoint phải có đúng sáu lỗ hổng; STRIDE là phương tiện đặt câu hỏi có hệ thống.
+A useful practice is to **apply each question to every arrow of the data-flow diagram**, then define control evidence and test cases. You do not need to force every endpoint to have six vulnerabilities; STRIDE is a systematic questioning tool.
 
-### 14.2. Dạng bảng kiểm kê có thể dùng trong buổi thiết kế
+### 14.2. Inventory Table Format for Design Reviews
 
-| Trường cần ghi | Câu hỏi mẫu |
+| Field to Record | Sample Question |
 | --- | --- |
-| Asset | Dữ liệu/quyền/tài nguyên nào cần bảo vệ? |
-| Entry point | Ai gọi được endpoint, webhook, queue hoặc job này? |
-| Trust boundary | Dữ liệu vừa chuyển từ miền nào sang miền nào? |
-| Principal | Danh tính có được xác minh; user/service/tenant nào? |
-| Authorization | Action và đối tượng có được phép không? |
+| Asset | What data, privilege, or resource needs protection? |
+| Entry point | Who can invoke this endpoint, webhook, queue, or job? |
+| Trust boundary | From which domain to which domain did the data just cross? |
+| Principal | Is identity verified; which user/service/tenant? |
+| Authorization | Are the action and target object permitted? |
 | Input constraints | Schema, max size, range, enum, file type, query cost? |
-| Side effects | Request có thể tạo/sửa/xóa/gửi dữ liệu gì? |
-| Egress | Server có gọi URL/host do bên ngoài kiểm soát không? |
-| Failure behavior | Khi auth fail, timeout, partial failure và retry thì sao? |
-| Observability | Có request ID, audit và redaction phù hợp không? |
-| Test evidence | Test âm tính nào chứng minh kiểm soát này hoạt động? |
+| Side effects | What data can this request create, modify, delete, or send? |
+| Egress | Does the server call externally controlled URLs/hosts? |
+| Failure behavior | What happens on auth failure, timeout, partial failure, and retry? |
+| Observability | Are request IDs, audits, and appropriate redaction in place? |
+| Test evidence | Which negative tests prove this control works? |
 
-## 15. Trình tự thực hành xác định bề mặt và ranh giới cho API mới
+## 15. Step-by-Step Practice for Identifying Surface and Boundaries in a New API
 
-### Bước 1 — Khoanh phạm vi và tài sản
+### Step 1 — Scope Assets
 
-Liệt kê dữ liệu nhạy cảm, tài nguyên nghiệp vụ, credential, khả năng quản trị và các yêu cầu độ sẵn sàng. Với API shipment, tài sản quan trọng gồm đơn, địa chỉ, quyền carrier và hệ thống callback.
+List sensitive data, business resources, credentials, administrative capabilities, and availability requirements. For the shipment API, key assets include orders, addresses, carrier permissions, and the callback system.
 
-### Bước 2 — Vẽ luồng dữ liệu, không chỉ vẽ box service
+### Step 2 — Draw Data Flows, Not Just Service Boxes
 
-Ghi rõ request đến từ browser/server/carrier, cách qua gateway, service nào đọc database, event đi tới broker và callback được gửi tới đâu. Gắn từng luồng với **chủ thể và quyền dự kiến**.
+Specify whether requests arrive from browsers, servers, or carriers, how they pass through the gateway, which services read the database, which events go to the broker, and where callbacks are sent. Annotate each flow with the **expected principal and permissions**.
 
-### Bước 3 — Đánh dấu mọi điểm vượt ranh giới
+### Step 3 — Mark Every Boundary Crossing
 
-Phân biệt Internet → edge, edge → service, service → database, service → service, sync → async, server → bên thứ ba và user → admin. Đánh dấu cả chỗ file/event/log được tái sử dụng sau đó.
+Distinguish Internet → edge, edge → service, service → database, service → service, sync → async, server → third party, and user → admin. Also mark where files, events, and logs are later reused.
 
-### Bước 4 — Xác định điều gì là dữ liệu, điều gì là quyết định quyền
+### Step 4 — Separate Data from Authorization Decisions
 
-`orderId`, `carrierId` và `tenantId` do caller gửi chỉ là **giá trị đầu vào**. Principal và danh sách tenant được phép phải lấy từ một nguồn đã xác minh, có quyền trên từng tài nguyên theo chính sách server.
+Caller-supplied `orderId`, `carrierId`, and `tenantId` are **input values only**. The principal and permitted tenants must come from a verified source with per-resource authorization under server policy.
 
-### Bước 5 — Đặt kiểm soát đúng lớp
+### Step 5 — Place Controls at the Right Layers
 
-Gateway kiểm soát ingress, TLS, identity nền và tải; service bảo vệ đối tượng, trường và bất biến nghiệp vụ; database bảo vệ truy vấn/transaction; worker bảo vệ event và kết nối ra ngoài. Mỗi kiểm soát cần có **owner** và cách xác minh hoạt động.
+The gateway controls ingress, TLS, foundational identity, and load; services protect objects, fields, and business invariants; databases protect queries/transactions; workers protect events and outbound connections. Every control needs an **owner** and verification method.
 
-### Bước 6 — Xác định hành vi lỗi và retry
+### Step 6 — Define Error and Retry Behavior
 
-Ví dụ `401` cho credential thiếu/sai, `403` hoặc `404` theo chính sách quyền, `400`/`422` cho dữ liệu sai, `413` cho body quá lớn, `429` cho rate limit và `503` cho tạm không khả dụng. Phải mô tả khi nào request có thể đã gây tác dụng phụ, và cơ chế idempotency/truy vấn kết quả khi response bị mất.
+For instance, `401` for missing/invalid credentials, `403` or `404` per access policy, `400`/`422` for invalid data, `413` for oversized bodies, `429` for rate limits, and `503` for temporary unavailability. Document when a request may already have caused side effects and provide idempotency/result-lookup mechanisms when responses are lost.
 
-### Bước 7 — Kiểm thử cả phía bị từ chối
+### Step 7 — Test the Denial Paths Too
 
-Với mỗi thành công mong đợi, tạo ít nhất một ca **caller khác, tenant khác, action khác, dữ liệu biên và điều kiện quá tải**. Đọc response, log và side effect; một status 403 đúng nhưng database đã bị sửa vẫn là thất bại.
+For every expected success case, create at least one case with a **different caller, different tenant, different action, boundary data, and overload condition**. Inspect responses, logs, and side effects; returning a `403` status while the database was still modified is a failure.
 
-### Bước 8 — Cập nhật bản đồ khi kiến trúc đổi
+### Step 8 — Update the Map When Architecture Changes
 
-Thêm một webhook, cho upload file, chuyển TLS termination hoặc dùng search index mới là **thay đổi bề mặt tấn công**. Cần đánh giá ranh giới tin cậy lại, không chờ đến khi có sự cố bảo mật mới vẽ lại sơ đồ.
+Adding a webhook, enabling file uploads, moving TLS termination, or introducing a new search index **changes the attack surface**. Re-evaluate trust boundaries right away rather than waiting for a security incident to redraw diagrams.
 
-## 16. Ma trận kiểm thử bảo mật API và ranh giới tin cậy
+## 16. API Security and Trust Boundary Test Matrix
 
-Ma trận sau là bộ kiểm thử minh họa cho Logistics API, ưu tiên các hành vi quan sát được thay vì chi tiết công nghệ nội bộ.
+The following matrix illustrates test cases for the Logistics API, prioritizing observable behavior over internal implementation details.
 
-| Mã test | Trường hợp | Kết quả cần khẳng định |
+| Test ID | Scenario | Expected Outcome to Assert |
 | --- | --- | --- |
-| I01 | Không gửi token trên route yêu cầu auth | `401`/challenge phù hợp, không thực hiện nghiệp vụ |
-| I02 | Token hết hạn hoặc sai audience | Bị từ chối, không dùng token sai cho API |
-| I03 | Token hợp lệ của tenant B đọc `SHP-9027` thuộc A | `403`/`404` theo hợp đồng, không lộ dữ liệu |
-| I04 | Client tự gửi `X-Tenant-Id: TENANT-A` | Không được cấp quyền dựa vào header tự khai |
-| I05 | Client tự gửi `ownerId`/`internalStatus` trong body | Không mass-assign, không sửa field cấm |
-| I06 | Carrier chưa được giao cố sửa trạng thái kiện | Bị từ chối; trạng thái không đổi |
-| I07 | ID con không thuộc ID cha trong nested URI | Không truy cập được bằng cách thay ID con |
-| I08 | Query collection/search với ID tenant khác | Không lộ record, count, facets hoặc cursor ngoài quyền |
-| I09 | `HEAD`/`304` sau khi quyền bị thu hồi | Không lộ metadata/cache đã cũ trái quyền |
-| V01 | JSON sai cú pháp hoặc media type | `400`/`415` theo hợp đồng; không tạo tài nguyên |
-| V02 | `weightGrams=0`, mảng quá giới hạn | Lỗi validation đúng trường/giới hạn |
-| V03 | Body quá lớn | Bị từ chối sớm, không tiêu thụ tài nguyên không giới hạn |
-| V04 | Filter/sort chứa tên trường không hỗ trợ | Không biến input thành truy vấn DB tùy ý |
-| V05 | Chuỗi từ client được hiển thị lại trên dashboard | Được encode đúng ngữ cảnh, không thực thi như HTML/script |
-| W01 | Webhook không có/không đúng chữ ký | Không cập nhật shipment |
-| W02 | Webhook hợp lệ nhưng event bị gửi lại | Không tạo tác dụng phụ nghiệp vụ trùng |
-| W03 | Webhook ký hợp lệ của carrier khác | Không cập nhật kiện ngoài phân công |
-| E01 | Callback URL dẫn tới vùng mạng bị cấm | Server không kết nối tới đích không được phép |
-| E02 | Callback redirect sang đích không được phép | Chính sách egress vẫn được thực thi |
-| E03 | Callback lỗi/timeout nhiều lần | Backoff, giới hạn retry và queue không vô hạn |
-| F01 | Người không có quyền dùng `documentId` tải file | Không đọc được tài liệu |
-| F02 | Upload sai kiểu/kích thước hoặc file bất thường | Bị từ chối/xử lý cô lập theo chính sách |
-| C01 | Cache có bản A, B gọi cùng URI | Không trả dữ liệu A cho B |
-| R01 | Quá quota ứng dụng | `429`/`Retry-After` theo hợp đồng, không làm quá tải |
-| R02 | Search/backend tạm không khả dụng | Trả lỗi vận hành phù hợp, không biến thành “không có dữ liệu” |
-| R03 | `POST` có thể đã thực hiện rồi mất response | Retry/đối chiếu không tạo hai shipment ngoài ý định |
-| S01 | Service nội bộ dùng quyền rộng đọc tài liệu theo ID client | Không vượt quyền caller do confused deputy |
-| S02 | Token nghiệp vụ gọi route admin/debug | Bị từ chối theo phân tách control plane |
-| L01 | Log request có bearer token hoặc signed URL | Secret được redaction, log không phát tán dữ liệu |
+| I01 | No token sent on route requiring auth | `401`/appropriate challenge, no business logic executed |
+| I02 | Expired token or wrong audience | Rejected; wrong-audience token unusable for API |
+| I03 | Valid token from tenant B reads `SHP-9027` owned by A | `403`/`404` per contract, no data leaked |
+| I04 | Client sends self-asserted `X-Tenant-Id: TENANT-A` | No privileges granted based on self-asserted header |
+| I05 | Client sends `ownerId`/`internalStatus` in body | No mass assignment, restricted fields unmodified |
+| I06 | Unassigned carrier attempts to update shipment status | Rejected; status unchanged |
+| I07 | Child ID does not belong to parent ID in nested URI | Inaccessible by swapping child ID |
+| I08 | Collection/search query with another tenant's ID | No leaked records, counts, facets, or cursors outside scope |
+| I09 | `HEAD`/`304` after permissions are revoked | No unauthorized exposure of stale metadata/cache |
+| V01 | Malformed JSON or unsupported media type | `400`/`415` per contract; no resource created |
+| V02 | `weightGrams=0`, array exceeding limit | Validation error naming appropriate field/constraint |
+| V03 | Oversized body | Rejected early without unbounded resource consumption |
+| V04 | Filter/sort contains unsupported field name | Input not turned into arbitrary DB query |
+| V05 | Client-supplied string rendered back on dashboard | Contextually encoded, not executed as HTML/script |
+| W01 | Webhook missing or invalid signature | Shipment not updated |
+| W02 | Valid webhook event delivered again | No duplicate business side effects |
+| W03 | Validly signed webhook from another carrier | Does not update unassigned shipments |
+| E01 | Callback URL points to disallowed network range | Server does not connect to disallowed target |
+| E02 | Callback redirects to disallowed target | Egress policy remains enforced |
+| E03 | Callback repeatedly fails/times out | Backoff, retry caps, and bounded queue |
+| F01 | Unauthorized user downloads file using `documentId` | Cannot read document |
+| F02 | Upload has wrong type/size or anomalous file | Rejected/isolated per policy |
+| C01 | Cache holds A's entry, B requests same URI | A's data never served to B |
+| R01 | Application quota exceeded | `429`/`Retry-After` per contract, backend not overloaded |
+| R02 | Search/backend temporarily unavailable | Appropriate operational error returned, not disguised as "no data" |
+| R03 | `POST` may have executed before response was lost | Retry/reconciliation does not create two unintended shipments |
+| S01 | Internal service uses broad privilege to read doc by client ID | No caller privilege escalation via confused deputy |
+| S02 | Business token calls admin/debug route | Rejected via control-plane separation |
+| L01 | Request log contains bearer token or signed URL | Secrets redacted; logs do not leak credentials |
 
-### 16.1. Một số kịch bản kiểm thử bằng Gherkin
+### 16.1. Sample Test Scenarios in Gherkin
 
 ```gherkin
-Feature: Ranh giới tin cậy của Logistics API
+Feature: Logistics API Trust Boundaries
 
-  Scenario: Token hợp lệ không cho đọc kiện của tenant khác
-    Given shipment SHP-9027 thuộc TENANT-A
-    And caller tenant B có access token hợp lệ với scope shipments:read
-    When caller gọi GET /v1/shipments/SHP-9027
-    Then API từ chối theo chính sách 403 hoặc 404 được công bố
-    And response không lộ dữ liệu TENANT-A
-    And cache không trả bản ghi từng cấp cho TENANT-A
+  Scenario: Valid token cannot read another tenant's shipment
+    Given shipment SHP-9027 belongs to TENANT-A
+    And caller tenant B has a valid access token with scope shipments:read
+    When caller sends GET /v1/shipments/SHP-9027
+    Then the API rejects per published 403 or 404 policy
+    And the response does not leak TENANT-A data
+    And cache does not serve a record previously issued for TENANT-A
 
-  Scenario: Header tenant tự khai không vượt được phân quyền
-    Given caller đã xác thực thuộc TENANT-B
-    When caller gửi X-Tenant-Id là TENANT-A
-    And gọi GET /v1/shipments
-    Then danh sách chỉ nằm trong phạm vi mà caller được phép
+  Scenario: Self-asserted tenant header cannot bypass authorization
+    Given caller is authenticated as TENANT-B
+    When caller sends X-Tenant-Id as TENANT-A
+    And calls GET /v1/shipments
+    Then the list contains only resources permitted for the caller
 
-  Scenario: Carrier gửi lặp sự kiện đã giao hàng
-    Given webhook được xác minh đúng đối tác và đúng chữ ký
-    And event EVT-0192 đã được xử lý
-    When cùng event được giao lại
-    Then hệ thống không phát sinh tác dụng phụ nghiệp vụ sai do lặp
+  Scenario: Carrier replays delivery event
+    Given the webhook is verified for the right partner and signature
+    And event EVT-0192 has already been processed
+    When the same event is delivered again
+    Then the system does not trigger erroneous duplicate business side effects
 
-  Scenario: Endpoint callback không được truy cập mạng nội bộ
-    Given đối tác đăng ký URL callback không nằm trong chính sách egress
-    When hệ thống chuẩn bị gửi webhook
-    Then URL bị từ chối hoặc kết nối bị chặn theo chính sách
-    And không có credential nội bộ nào bị gửi tới đích đó
+  Scenario: Callback endpoint cannot access internal network
+    Given a partner registers a callback URL outside egress policy
+    When the system prepares to send the webhook
+    Then the URL is rejected or the connection is blocked by policy
+    And no internal credentials are sent to that destination
 ```
 
-### 16.2. Đo đúng hậu điều kiện
+### 16.2. Measuring Postconditions Properly
 
-Không chỉ kiểm tra mã HTTP. Với request không có quyền phải xác nhận **không có bản ghi bị đọc/lộ**, **không có thay đổi trạng thái**, **không có event được phát trái phép**, **không có file được tải** và **không có callback được gửi** ngoài chính sách.
+Do not check HTTP status codes alone. For unauthorized requests, confirm that **no records were read/leaked**, **no state changed**, **no unauthorized events were emitted**, **no files were downloaded**, and **no disallowed callbacks were sent**.
 
-Với rate limit và quá tải, kiểm tra số request được chuyển tới backend, backoff và số job còn tồn tại. Với auth, kiểm tra cả trường hợp token có chữ ký đúng nhưng **sai audience, sai tenant hoặc sai quan hệ đối tượng**.
+For rate limits and overload, verify backend request counts, backoff behavior, and remaining queued jobs. For auth, also test tokens with valid signatures but **wrong audience, wrong tenant, or wrong object relationship**.
 
-## 17. Bài tập tình huống: mở thêm tính năng thông báo giao hàng
+## 17. Case Study: Adding Delivery Notifications
 
-Nền tảng triển khai hai endpoint mới:
+The platform introduces two new endpoints:
 
 ```text
 POST /v1/notification-subscriptions
 GET  /v1/shipments/{shipmentId}/documents/{documentId}
 ```
 
-Request đăng ký thông báo:
+Subscription request:
 
 ```json
 {
@@ -714,62 +714,62 @@ Request đăng ký thông báo:
 }
 ```
 
-Hệ thống sẽ lưu callback, gửi webhook khi trạng thái đổi, cho tải tài liệu giao hàng và ghi log sự kiện.
+The system stores the callback, sends webhooks when status changes, serves delivery documents, and logs events.
 
-**Yêu cầu:** tự vẽ một data-flow diagram và ghi ít nhất sáu ranh giới cần kiểm tra. Trả lời những câu hỏi:
+**Assignment:** Draw your own data-flow diagram and mark at least six boundaries that must be verified. Answer these questions:
 
-1. Nếu tenant B biết `SHP-9027` của tenant A, có được tạo subscription cho kiện của A không? Phải kiểm tra ở bước nào?
-2. `callbackUrl` là chuỗi hợp lệ theo định dạng URL đã đủ an toàn để server thực hiện HTTP request chưa?
-3. Nếu URL ban đầu hợp lệ nhưng redirect sang một đích nội bộ, lớp nào phải chặn?
-4. Nếu đối tác chuyển tiếp một signed URL tài liệu, vì sao phải coi URL đầy đủ như credential và giới hạn thời hạn/phạm vi?
-5. Nếu webhook được gửi hai lần do retry, consumer dựa vào đâu để không xử lý trùng?
-6. Nếu một worker bị chiếm quyền và có quyền gọi `Documents Service`, cần gì để nó không đọc tài liệu của mọi tenant?
-7. `X-Tenant-Id` từ request có phải nguồn tin cậy để xác định tenant không?
-8. Những dữ liệu nào tuyệt đối không nên đưa nguyên vào log request hoặc error response?
-9. Khi tenant A thu hồi quyền của một carrier, cursor, cache và token đang còn hiệu lực cần được xử lý thế nào?
-10. Khi callback thất bại hoặc service quá tải, retry nên giới hạn ra sao để tránh làm sự cố lớn hơn?
+1. If tenant B knows `SHP-9027` belonging to tenant A, may it create a subscription for A's shipment? At which step must this be checked?
+2. Is `callbackUrl` being a format-valid URL string enough to make server-side HTTP requests safe?
+3. If the initial URL is valid but redirects to an internal target, which layer must block it?
+4. If a partner forwards a signed document URL, why must the full URL be treated like a credential with bounded lifetime and scope?
+5. If a webhook is sent twice due to retries, what does the consumer rely on to avoid duplicate processing?
+6. If a worker is compromised and has permission to call `Documents Service`, what prevents it from reading documents across all tenants?
+7. Is `X-Tenant-Id` from the request a trustworthy source for identifying the tenant?
+8. Which data items must never appear verbatim in request logs or error responses?
+9. When tenant A revokes a carrier's access, how should active cursors, caches, and still-valid tokens be handled?
+10. When callbacks fail or a service is overloaded, how should retries be bounded to avoid amplifying an incident?
 
-**Gợi ý phân tích:** phân quyền phải gắn với principal–action–shipment, không chỉ token có chữ ký; egress cần validation và network policy; signed URL là capability cần quản lý; webhook cần xác thực nguồn và chống replay/lặp; service downstream không được dùng quyền rộng để bỏ qua caller; cache và cursor phải theo quyền hiện tại; callback và retry là bề mặt tấn công **về cả dữ liệu lẫn độ sẵn sàng**.
+**Analysis Hints:** Authorization must bind principal–action–shipment rather than relying on a signed token alone; egress requires both validation and network policy; signed URLs are capabilities that must be managed; webhooks need source authentication and replay/duplicate protection; downstream services must not use broad privileges to bypass caller permissions; caches and cursors must reflect current permissions; callbacks and retries are attack surfaces for **both data confidentiality and availability**.
 
-## 18. Những nhầm lẫn dễ gây thiết kế thiếu an toàn
+## 18. Misconceptions That Lead to Insecure Designs
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “API chạy qua HTTPS nên input đã tin được.” | TLS bảo vệ kênh, không xác minh quyền/ngữ nghĩa nội dung |
-| “Đã xác thực ở gateway thì backend không cần kiểm tra gì.” | Gateway có thể xác minh principal; backend vẫn cần object/action policy |
-| “ID là UUID ngẫu nhiên nên không cần phân quyền.” | ID có thể bị tiết lộ; biết ID không cấp quyền |
-| “Header `X-Tenant-Id` tới từ gateway thì chắc chắn đáng tin.” | Cần chứng minh gateway đã ghi đè header tự khai và kết nối backend được bảo vệ |
-| “Tài nguyên trong private subnet đều an toàn.” | Dịch vụ nội bộ có quyền khác nhau và có thể bị cấu hình sai/chiếm quyền |
-| “JSON đúng schema thì không thể gây lỗi.” | Còn quyền, trạng thái, injection ở sink và chi phí xử lý |
-| “Dữ liệu trong database đã được kiểm tra một lần nên an toàn để hiển thị.” | Dữ liệu vẫn cần encode và phân quyền tại điểm sử dụng |
-| “Chữ ký webhook đúng tức carrier được sửa mọi kiện.” | Chữ ký chứng minh nguồn theo hợp đồng; vẫn cần quyền trên đối tượng |
-| “URL callback bắt đầu bằng https là chắc chắn an toàn.” | Cần egress allowlist/policy, kiểm tra đích thực tế và redirect |
-| “CORS chặn mọi client không được phép gọi API.” | CORS là kiểm soát browser, không thay thế auth/API policy |
-| “Đã rate limit thì không cần object authorization.” | Hai loại kiểm soát bảo vệ hai mục tiêu khác nhau |
-| “`503` cho biết chắc chắn thao tác ghi chưa chạy.” | Gateway có thể trả lỗi sau khi backend đã xử lý; phải đối chiếu |
-| “Log càng nhiều raw payload càng tốt.” | Secret và dữ liệu cá nhân có thể bị phát tán qua hệ thống giám sát |
-| “Bảo vệ endpoint GET chi tiết là đủ.” | Collection, search, batch, file, export, cache và webhook cũng có thể rò rỉ |
+| "The API runs over HTTPS, so inputs are trustworthy." | TLS protects the channel; it does not verify authorization or content semantics |
+| "Authenticated at the gateway means the backend needs no checks." | The gateway can verify the principal; the backend still needs object/action policies |
+| "IDs are random UUIDs, so authorization isn't needed." | IDs can leak; knowing an ID does not grant permission |
+| "An `X-Tenant-Id` header from the gateway is definitely trustworthy." | You must prove the gateway overwrites self-asserted headers and backend connections are protected |
+| "Resources in a private subnet are all safe." | Internal services have differing privileges and can be misconfigured or compromised |
+| "Schema-valid JSON cannot cause vulnerabilities." | Permissions, state, sink injection, and processing costs still apply |
+| "Data in the database was checked once, so it's safe to display." | Data still requires encoding and authorization at points of use |
+| "A valid webhook signature means the carrier can update any shipment." | The signature proves contracted origin; object-level permission is still required |
+| "A callback URL starting with https is definitely safe." | Egress allowlists/policies, actual destination checks, and redirect controls are required |
+| "CORS blocks all unauthorized clients from calling the API." | CORS is a browser control and does not replace auth/API policies |
+| "We have rate limiting, so object authorization isn't needed." | Those two controls protect completely different goals |
+| "`503` guarantees a write operation didn't run." | The gateway may return an error after the backend already processed it; reconciliation is required |
+| "Log as much raw payload as possible." | Secrets and personal data can spread through monitoring systems |
+| "Protecting the detail GET endpoint is enough." | Collections, search, batch, files, exports, caches, and webhooks can also leak |
 
-## 19. Checklist trước khi bàn giao một API tích hợp
+## 19. Pre-Handoff Checklist for an Integration API
 
-1. **Có bản đồ thành phần và luồng dữ liệu:** Internet, gateway, service, database, queue, storage, log và kết nối ra ngoài.
-2. **Đã liệt kê asset:** bí mật, dữ liệu khách hàng, quyền thao tác, tính toàn vẹn sự kiện và năng lực phục vụ.
-3. **Đã chỉ ra mọi trust boundary:** không dùng “nội bộ” làm lời bảo đảm duy nhất.
-4. **Đã phân loại đầu vào không tin cậy:** path/query/header/body/file/event/callback/config và dữ liệu được đọc lại.
-5. **Đã xác định danh tính thực:** token/API key/mTLS, issuer/audience, nguồn header tin cậy và quyền delegated.
-6. **Đã kiểm tra quyền object và field:** tenant, owner, quan hệ, action và trạng thái hiện tại, kể cả nested/batch/list.
-7. **Đã kiểm soát parsing và validation:** schema, kích thước, thời gian, số phần tử, media type và input mơ hồ qua proxy.
-8. **Đã bảo vệ dữ liệu tại điểm sử dụng:** parameterized query, output encoding, allowlist field và kiểm soát nội dung file.
-9. **Đã bảo vệ async và egress:** producer/consumer identity, webhook signature/replay, callback destination, timeout và network policy.
-10. **Đã quản lý cache và dữ liệu phụ:** ETag, signed URL, cursor, facets, count, export và log theo quyền hiện tại.
-11. **Đã giới hạn chi phí:** quota, concurrent calls, fan-out, queue, retry budget và `Retry-After` phù hợp.
-12. **Đã quy định lỗi an toàn:** `401`/`403`/`404`, `400`/`422`/`413`, `429`/`503`; không làm lộ chi tiết nhạy cảm.
-13. **Đã bảo vệ thay đổi trạng thái:** điều kiện ở điểm ghi, transaction, idempotency và kiểm tra race.
-14. **Đã kiểm thử âm tính và hậu điều kiện:** caller khác/tenant khác, ID tham chiếu, file, webhook, callback, cache và service trung gian.
-15. **Đã phân công owner và quản lý thay đổi:** thêm endpoint, proxy, plugin, service hoặc kho dữ liệu phải đánh giá lại bản đồ bề mặt tấn công.
+1. **Component and data-flow map exists:** Internet, gateway, services, databases, queues, storage, logs, and outbound connections.
+2. **Assets listed:** secrets, customer data, action privileges, event integrity, and serving capacity.
+3. **All trust boundaries identified:** never use "internal" as the sole guarantee.
+4. **Untrusted inputs classified:** path/query/header/body/file/event/callback/config and data read back from storage.
+5. **True identity established:** token/API key/mTLS, issuer/audience, trusted header origin, and delegated permissions.
+6. **Object and field permissions verified:** tenant, owner, relationships, action, and current state, including nested/batch/list operations.
+7. **Parsing and validation controlled:** schemas, size, time, element counts, media types, and ambiguous inputs across proxies.
+8. **Data protected at point of use:** parameterized queries, output encoding, field allowlists, and file content controls.
+9. **Async and egress protected:** producer/consumer identity, webhook signatures/replay defense, callback destinations, timeouts, and network policies.
+10. **Caches and auxiliary data governed:** ETags, signed URLs, cursors, facets, counts, exports, and logs aligned with current permissions.
+11. **Costs bounded:** quotas, concurrent calls, fan-out, queues, retry budgets, and appropriate `Retry-After`.
+12. **Safe errors specified:** `401`/`403`/`404`, `400`/`422`/`413`, `429`/`503`; no sensitive details leaked.
+13. **State mutations protected:** write-time conditions, transactions, idempotency, and race checks.
+14. **Negative and postcondition tests written:** other callers/tenants, referenced IDs, files, webhooks, callbacks, caches, and intermediary services.
+15. **Owners assigned and change management defined:** adding endpoints, proxies, plugins, services, or data stores triggers attack-surface re-evaluation.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Bề mặt tấn công của API** không chỉ là tập endpoint public; nó bao gồm mọi nơi dữ liệu hoặc yêu cầu có thể đi vào, được lưu, biến đổi, phát lại hay khiến hệ thống kết nối ra ngoài. **Ranh giới tin cậy** là nơi cần chứng minh rằng dữ liệu, danh tính, hành động và mức quyền được sử dụng ở phía nhận thực sự phù hợp với hợp đồng.
+An **API's attack surface** is more than its set of public endpoints; it encompasses everywhere data or requests can enter, be stored, transformed, replayed, or cause the system to connect outward. A **trust boundary** is where you must prove that the data, identity, action, and privilege level used on the receiving side truly comply with the contract.
 
-Thiết kế an toàn bắt đầu từ **bản đồ asset và luồng dữ liệu**, tiếp tục bằng phân loại input, xác thực nguồn, phân quyền đối tượng, validation, bảo vệ dữ liệu tại sink, kiểm soát egress, chống lạm dụng tài nguyên và kiểm thử âm tính. Một API có thể sử dụng HTTP và schema rất đúng nhưng vẫn không an toàn nếu bỏ sót bất kỳ đường truy cập phụ nào. Nhận diện đúng bề mặt và ranh giới giúp các hệ thống tích hợp bảo vệ dữ liệu, giữ đúng trạng thái nghiệp vụ và vận hành tin cậy khi mở rộng.
+Secure design starts with an **asset and data-flow map**, followed by input classification, source authentication, object authorization, validation, sink-level data protection, egress controls, resource-abuse prevention, and negative testing. An API can follow HTTP and schemas impeccably yet remain insecure if any secondary access path is overlooked. Accurately identifying the surface and boundaries helps integration systems protect data, preserve business state integrity, and operate reliably at scale.

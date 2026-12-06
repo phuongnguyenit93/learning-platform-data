@@ -1,24 +1,24 @@
-# Trình tự REQUEST_STREAM, PAYLOAD và REQUEST_N
+# Sequence of REQUEST_STREAM, PAYLOAD, and REQUEST_N
 
-RSocket dùng tương tác **request-stream** khi bên gọi gửi một request và mong đợi nhận về một chuỗi gồm không hoặc nhiều kết quả. Trên wire, bên gọi mở tương tác bằng frame `REQUEST_STREAM`. Frame này mang payload request và lượng dữ liệu ban đầu mà bên gọi sẵn sàng nhận. Responder gửi từng phần tử bằng frame `PAYLOAD`; khi cần nhận thêm, requester gửi frame `REQUEST_N` để cấp thêm demand.
+RSocket uses the **request-stream** interaction when a caller sends a single request and expects a sequence of zero or more results. On the wire, the caller opens the interaction with a `REQUEST_STREAM` frame. This frame carries the request payload and the initial amount of data the caller is ready to receive. The responder sends each item using a `PAYLOAD` frame; when more data is needed, the requester sends a `REQUEST_N` frame to grant additional demand.
 
-Đây là cơ chế backpressure ở cấp giao thức. Nó giúp bên nhận điều tiết tốc độ phát dữ liệu của bên gửi theo khả năng tiêu thụ hiện tại. Trong Java, request-stream thường được biểu diễn bằng `Flux<T>` của Reactor: subscriber yêu cầu dữ liệu, xử lý từng phần tử và có thể hủy subscription khi không còn cần luồng.
+This is a protocol-level backpressure mechanism. It lets the receiver regulate the sender's emission rate according to current consumption capacity. In Java, request-stream is typically represented by Reactor's `Flux<T>`: the subscriber requests data, processes each item, and can cancel the subscription when the stream is no longer needed.
 
-## 1. Ba frame chính trong request-stream
+## 1. Three Main Frames in Request-Stream
 
-| Frame | Vai trò | Hướng truyền trong request-stream thông thường |
+| Frame | Role | Transmission Direction in Typical Request-Stream |
 |---|---|---|
-| `REQUEST_STREAM` | Mở một stream mới, mang request payload và initial request N. | Requester → Responder |
-| `PAYLOAD` | Mang một phần tử response; cờ `NEXT` cho biết có phần tử mới, cờ `COMPLETE` cho biết stream đã kết thúc. | Responder → Requester |
-| `REQUEST_N` | Yêu cầu responder phát thêm một số lượng payload. | Requester → Responder |
+| `REQUEST_STREAM` | Opens a new stream, carrying the request payload and initial request N. | Requester → Responder |
+| `PAYLOAD` | Carries a response item; the `NEXT` flag indicates a new item, and the `COMPLETE` flag indicates the stream has ended. | Responder → Requester |
+| `REQUEST_N` | Requests the responder to emit an additional number of payloads. | Requester → Responder |
 
-Mỗi tương tác có một stream ID khác `0`. `REQUEST_STREAM`, các frame `PAYLOAD` và các frame `REQUEST_N` của tương tác đó đều dùng cùng stream ID. Responder không cấp ID mới cho từng phần tử trả về.
+Each interaction has a non-zero stream ID. The `REQUEST_STREAM`, `PAYLOAD`, and `REQUEST_N` frames for that interaction all use the same stream ID. The responder does not allocate a new ID for each returned item.
 
-`REQUEST_N` không mang dữ liệu nghiệp vụ. Nó chỉ cập nhật lượng demand còn được phép phát. Ngược lại, `PAYLOAD` mang nội dung thực tế của response. Việc tách frame dữ liệu khỏi frame điều khiển giúp hai phía quản lý luồng độc lập với nội dung ứng dụng.
+`REQUEST_N` carries no business data. It only updates the remaining allowed demand to emit. Conversely, `PAYLOAD` carries the actual response content. Separating data frames from control frames allows both sides to manage flow independently of application content.
 
-## 2. Trình tự tổng thể: REQUEST_STREAM → PAYLOAD → REQUEST_N
+## 2. Overall Sequence: REQUEST_STREAM → PAYLOAD → REQUEST_N
 
-Giả sử client yêu cầu server gửi các báo giá của mã `ACME`. Ban đầu, client sẵn sàng nhận hai phần tử:
+Suppose the client asks the server to send price quotes for symbol `ACME`. Initially, the client is ready to receive two items:
 
 ```text
 Requester (Client)                         Responder (Server)
@@ -27,7 +27,7 @@ Requester (Client)                         Responder (Server)
        | data={"symbol":"ACME"}                  |
        |------------------------------------------>|
        |                                           |
-       |                         xử lý request    |
+       |                         process request   |
        |                                           |
        | PAYLOAD, streamId=1, NEXT=1               |
        |<------------------------------------------|
@@ -44,23 +44,23 @@ Requester (Client)                         Responder (Server)
        | PAYLOAD, streamId=1, NEXT=1, COMPLETE=1   |
        |<------------------------------------------|
        |                                           |
-       | stream kết thúc                           |
+       | stream ends                               |
 ```
 
-Trình tự có thể diễn giải thành các bước:
+The sequence can be broken down into steps:
 
-1. Requester tạo stream mới, cấp stream ID và gửi `REQUEST_STREAM` cùng request payload.
-2. `REQUEST_STREAM` chứa trường **initial request N**, cho biết số payload ban đầu mà requester cho phép responder gửi.
-3. Responder bắt đầu xử lý request và phát các phần tử bằng `PAYLOAD`. Mỗi payload có cờ `NEXT` tiêu thụ một đơn vị demand.
-4. Khi requester cần nhận thêm dữ liệu, nó gửi `REQUEST_N` với số lượng bổ sung `n`.
-5. Responder có thể phát thêm tối đa số payload được cấp bởi demand mới, đồng thời tuân thủ demand còn lại từ trước.
-6. Khi hết dữ liệu, responder đánh dấu hoàn tất bằng cờ `COMPLETE` trong frame `PAYLOAD`. Stream cũng có thể kết thúc bằng `ERROR` nếu xử lý thất bại.
+1. The requester creates a new stream, assigns a stream ID, and sends `REQUEST_STREAM` along with the request payload.
+2. `REQUEST_STREAM` contains the **initial request N** field, indicating the initial number of payloads the requester allows the responder to send.
+3. The responder begins processing the request and emits items using `PAYLOAD`. Each payload with the `NEXT` flag consumes one unit of demand.
+4. When the requester needs more data, it sends `REQUEST_N` with an additional count `n`.
+5. The responder can emit up to the number of payloads granted by the new demand while respecting any remaining prior demand.
+6. When data is exhausted, the responder marks completion with the `COMPLETE` flag in a `PAYLOAD` frame. The stream may also end with `ERROR` if processing fails.
 
-Trong ví dụ, initial request N là `2`, nên responder được phép gửi hai payload đầu tiên. Sau khi requester gửi `REQUEST_N(n=3)`, responder có thêm quyền gửi ba payload. Payload cuối cùng vừa mang một phần tử (`NEXT=1`) vừa kết thúc stream (`COMPLETE=1`).
+In the example, initial request N is `2`, so the responder is permitted to send the first two payloads. After the requester sends `REQUEST_N(n=3)`, the responder gains permission to send three more payloads. The final payload both carries an item (`NEXT=1`) and ends the stream (`COMPLETE=1`).
 
-## 3. Initial request N trong REQUEST_STREAM
+## 3. Initial Request N in REQUEST_STREAM
 
-Khác với `REQUEST_RESPONSE`, frame `REQUEST_STREAM` có trường số lượng phần tử ban đầu. Trường này thường được gọi là `initialRequestN` hoặc `initialN` trong API và tài liệu triển khai.
+Unlike `REQUEST_RESPONSE`, the `REQUEST_STREAM` frame includes an initial item count field. This field is commonly called `initialRequestN` or `initialN` in APIs and implementation documentation.
 
 ```text
 REQUEST_STREAM frame
@@ -71,15 +71,15 @@ REQUEST_STREAM frame
 +----------------------+--------------------------+
 ```
 
-Initial request N là lượng demand ban đầu, tính theo **số payload response**, không phải số byte, số packet TCP hay thời gian chờ. Giá trị này phải lớn hơn `0` theo quy tắc của request-stream. Sau khi dùng hết demand ban đầu, requester gửi `REQUEST_N` để cấp thêm.
+Initial request N is the initial demand, counted in **number of response payloads**, not bytes, TCP packets, or wait time. This value must be greater than `0` per request-stream rules. After exhausting initial demand, the requester sends `REQUEST_N` to grant more.
 
-Ví dụ, nếu initial N bằng `5`, responder có thể phát tối đa năm payload có `NEXT` trước khi cần thêm demand. Nếu requester chỉ cần ba kết quả, nó có thể hủy stream sau phần tử thứ ba; responder không cần chờ gửi hết năm phần tử.
+For example, if initial N is `5`, the responder can emit up to five payloads with `NEXT` before needing more demand. If the requester only needs three results, it can cancel the stream after the third item; the responder does not need to wait until all five items are sent.
 
-Initial N và các lần `REQUEST_N` tiếp theo cùng tạo thành lượng demand tích lũy của stream. Mỗi lần requester gửi `REQUEST_N(n)`, nó cấp thêm `n` payload; đây không phải là giá trị demand tổng mới thay thế lượng demand cũ.
+Initial N and subsequent `REQUEST_N` frames together form the stream's cumulative demand. Each time the requester sends `REQUEST_N(n)`, it grants `n` additional payloads; this is not a new total demand value that replaces prior demand.
 
-## 4. REQUEST_N cấp thêm demand như thế nào?
+## 4. How Does REQUEST_N Grant Additional Demand?
 
-`REQUEST_N` là frame điều khiển flow control. Nó chứa số lượng payload bổ sung mà requester cho phép responder gửi trên stream tương ứng.
+`REQUEST_N` is a flow-control frame. It contains the number of additional payloads the requester allows the responder to send on the corresponding stream.
 
 ```text
 REQUEST_N frame
@@ -90,73 +90,73 @@ REQUEST_N frame
 +----------------------+--------------------------+
 ```
 
-Các quy tắc cần nhớ:
+Rules to remember:
 
-- `n` phải là số dương. `REQUEST_N(n=0)` không phải cách báo tạm dừng stream.
-- Mỗi `PAYLOAD` có cờ `NEXT` tiêu thụ một đơn vị demand.
-- Nhiều lần `REQUEST_N` cộng dồn vào demand còn lại; chúng cấp thêm quyền phát, không đặt lại bộ đếm về một giá trị tuyệt đối.
-- `REQUEST_N` dùng stream ID của request-stream đã mở. Nó không tạo stream mới.
-- Demand áp dụng cho từng stream. Một requester có thể cấp demand khác nhau cho nhiều stream đồng thời.
+- `n` must be a positive number. `REQUEST_N(n=0)` is not a way to signal pausing a stream.
+- Each `PAYLOAD` with the `NEXT` flag consumes one unit of demand.
+- Multiple `REQUEST_N` frames add to the remaining demand; they grant additional emission allowance rather than resetting a counter to an absolute value.
+- `REQUEST_N` uses the stream ID of the opened request-stream. It does not create a new stream.
+- Demand applies per stream. One requester can grant different demand to multiple concurrent streams.
 
-Ví dụ với initial N bằng `2`:
+Example with initial N equal to `2`:
 
-| Sự kiện | Demand được cấp thêm | Payload đã phát | Demand còn lại |
+| Event | Additional Demand Granted | Payloads Emitted | Remaining Demand |
 |---|---:|---:|---:|
-| Gửi `REQUEST_STREAM(initialN=2)` | 2 | 0 | 2 |
-| Responder gửi payload thứ nhất | 0 | 1 | 1 |
-| Responder gửi payload thứ hai | 0 | 1 | 0 |
-| Gửi `REQUEST_N(n=3)` | 3 | 0 | 3 |
-| Responder gửi thêm hai payload | 0 | 2 | 1 |
-| Responder gửi payload cuối và COMPLETE | 0 | 1 | 0, stream kết thúc |
+| Send `REQUEST_STREAM(initialN=2)` | 2 | 0 | 2 |
+| Responder sends first payload | 0 | 1 | 1 |
+| Responder sends second payload | 0 | 1 | 0 |
+| Send `REQUEST_N(n=3)` | 3 | 0 | 3 |
+| Responder sends two more payloads | 0 | 2 | 1 |
+| Responder sends final payload and COMPLETE | 0 | 1 | 0, stream ends |
 
-Đây là cách nhìn theo demand của ứng dụng. Một implementation có thể có buffer hoặc prefetch nội bộ, nhưng trên giao thức responder vẫn phải tuân thủ lượng payload được requester cho phép.
+This is the application-level view of demand. An implementation may maintain internal buffers or prefetching, but on the protocol wire the responder must still adhere to the payload count allowed by the requester.
 
-## 5. PAYLOAD, NEXT và COMPLETE
+## 5. PAYLOAD, NEXT, and COMPLETE
 
-Frame `PAYLOAD` mang data, metadata hoặc cả hai. Hai cờ `NEXT` và `COMPLETE` xác định ý nghĩa của frame trong vòng đời stream:
+A `PAYLOAD` frame carries data, metadata, or both. The two flags `NEXT` and `COMPLETE` determine the frame's meaning in the stream lifecycle:
 
-| NEXT | COMPLETE | Ý nghĩa |
+| NEXT | COMPLETE | Meaning |
 |---:|---:|---|
-| `1` | `0` | Có một phần tử mới; stream tiếp tục. |
-| `1` | `1` | Có một phần tử mới và stream kết thúc ngay sau phần tử đó. |
-| `0` | `1` | Stream hoàn tất mà không phát thêm phần tử. |
-| `0` | `0` | Không có phần tử mới và cũng chưa kết thúc; không phải tín hiệu dữ liệu hữu ích thông thường. |
+| `1` | `0` | There is a new item; the stream continues. |
+| `1` | `1` | There is a new item and the stream ends immediately after it. |
+| `0` | `1` | The stream completes without emitting another item. |
+| `0` | `0` | No new item and not yet ended; not a normal useful data signal. |
 
-Với stream có nhiều phần tử, các frame giữa luồng thường dùng `NEXT=1, COMPLETE=0`. Phần tử cuối có thể dùng `NEXT=1, COMPLETE=1`. Một cách biểu diễn khác là gửi phần tử cuối với `NEXT=1, COMPLETE=0`, rồi gửi frame hoàn tất riêng với `NEXT=0, COMPLETE=1`.
+For a stream with multiple items, mid-stream frames typically use `NEXT=1, COMPLETE=0`. The final item can use `NEXT=1, COMPLETE=1`. Another representation sends the final item with `NEXT=1, COMPLETE=0`, followed by a separate completion frame with `NEXT=0, COMPLETE=1`.
 
-Nếu publisher hoàn tất mà không phát phần tử nào, responder có thể gửi tín hiệu hoàn tất mà không có `NEXT`. Khi đó requester nhận một `Flux` hoàn tất rỗng. `COMPLETE` là cờ trong frame `PAYLOAD`, không phải một frame type độc lập.
+If the publisher completes without emitting any items, the responder can send a completion signal without `NEXT`. The requester then receives an empty completed `Flux`. `COMPLETE` is a flag on the `PAYLOAD` frame, not an independent frame type.
 
-`ERROR` là tín hiệu terminal khác với `COMPLETE`. Khi stream kết thúc bằng lỗi, responder gửi frame `ERROR` trên stream ID đó; requester nhận `onError` thay vì `onComplete`.
+`ERROR` is a terminal signal distinct from `COMPLETE`. When a stream ends with an error, the responder sends an `ERROR` frame on that stream ID; the requester receives `onError` instead of `onComplete`.
 
-## 6. Backpressure trong Reactive Streams và RSocket
+## 6. Backpressure in Reactive Streams and RSocket
 
-Reactive Streams mô tả nhu cầu dữ liệu bằng `Subscription.request(n)`. RSocket ánh xạ nhu cầu đó sang cơ chế flow control của giao thức:
+Reactive Streams describes data demand using `Subscription.request(n)`. RSocket maps that demand to the protocol's flow control mechanism:
 
 ```text
-Subscriber của ứng dụng
+Application Subscriber
         |
         | request(n)
         v
-Reactor Flux / các operator
+Reactor Flux / operators
         |
-        | demand được runtime chuyển thành initialN / REQUEST_N
+        | runtime translates demand into initialN / REQUEST_N
         v
 RSocket requester  ====================>  RSocket responder
                                                |
-                                               | phát PAYLOAD theo demand
+                                               | emits PAYLOAD per demand
                                                v
-                                         Flux phía server
+                                         Server-side Flux
 ```
 
-Ở phía client, subscriber quyết định lượng dữ liệu nó sẵn sàng xử lý. Reactor truyền demand ngược qua các operator. RSocket runtime dùng demand đó để tạo initial N hoặc `REQUEST_N`. Ở phía server, demand được chuyển tới publisher trả về từ handler để publisher phát dữ liệu phù hợp.
+On the client side, the subscriber decides how much data it is ready to process. Reactor propagates demand backward through operators. The RSocket runtime uses that demand to produce initial N or `REQUEST_N`. On the server side, demand is passed to the publisher returned from the handler so the publisher emits data accordingly.
 
-Backpressure giúp tránh việc responder đẩy vô hạn dữ liệu đến một requester đang xử lý chậm. Nó không phải cam kết về tốc độ theo giây; nó là giới hạn số phần tử được phép phát tại một thời điểm. Ngoài ra, flow control của RSocket hoạt động theo từng stream, trong khi TCP có cơ chế cửa sổ và điều tiết byte riêng ở tầng transport.
+Backpressure helps prevent a responder from pushing unbounded data to a slow requester. It is not a per-second rate guarantee; it is a limit on the number of items permitted to be emitted at a time. In addition, RSocket flow control operates per stream, whereas TCP has its own windowing and byte-level throttling at the transport layer.
 
-Không nên đồng nhất `request(n)` ở một operator với đúng một frame `REQUEST_N(n)` trên wire. Các operator có thể yêu cầu theo lô hoặc prefetch, và runtime có thể gộp hoặc chuyển demand theo cách phù hợp. Điều cần đảm bảo là tổng payload có `NEXT` được phát không vượt quá demand hợp lệ.
+Do not equate a single operator's `request(n)` with an exact single `REQUEST_N(n)` frame on the wire. Operators may request in batches or prefetch, and the runtime may coalesce or translate demand as appropriate. What must hold is that total emitted payloads with `NEXT` never exceed valid granted demand.
 
-## 7. Triển khai request-stream với Spring RSocket
+## 7. Implementing Request-Stream with Spring RSocket
 
-Ở phía server, handler thường trả về `Flux<T>`. Spring gắn publisher này với request-stream đến và quản lý subscription theo vòng đời tương tác:
+On the server side, a handler typically returns `Flux<T>`. Spring binds this publisher to the incoming request-stream and manages the subscription over the interaction's lifecycle:
 
 ```java
 @Controller
@@ -175,9 +175,9 @@ public class QuoteController {
 }
 ```
 
-Handler trả về `Flux<Quote>` để Spring chuyển từng phần tử thành response payload. Không gọi `subscribe()` bên trong handler; framework cần sở hữu subscription để điều phối demand, lỗi và cancellation từ client.
+The handler returns `Flux<Quote>` so Spring turns each item into a response payload. Do not call `subscribe()` inside the handler; the framework needs to own the subscription to coordinate demand, errors, and client cancellation.
 
-Ở phía client, `RSocketRequester` tạo publisher request-stream:
+On the client side, `RSocketRequester` creates the request-stream publisher:
 
 ```java
 public Flux<Quote> streamQuotes(String symbol) {
@@ -188,11 +188,11 @@ public Flux<Quote> streamQuotes(String symbol) {
 }
 ```
 
-`retrieveFlux(Quote.class)` biểu diễn một chuỗi kết quả. Khi subscriber đăng ký và yêu cầu dữ liệu, RSocket runtime mở tương tác và quản lý initial request N cùng các lần cấp thêm demand. Ứng dụng làm việc với `Flux` mà không cần tự tạo frame `REQUEST_STREAM` hoặc `REQUEST_N`.
+`retrieveFlux(Quote.class)` represents a sequence of results. When a subscriber subscribes and requests data, the RSocket runtime opens the interaction and manages initial request N and subsequent demand grants. The application works with `Flux` without manually constructing `REQUEST_STREAM` or `REQUEST_N` frames.
 
-## 8. Điều khiển demand từ subscriber
+## 8. Controlling Demand from the Subscriber
 
-Các overload `subscribe()` tiện dụng thường yêu cầu dữ liệu không giới hạn. Nếu cần quan sát rõ backpressure, có thể dùng `BaseSubscriber` để yêu cầu từng phần tử:
+Convenience `subscribe()` overloads usually request unbounded data. When you need explicit visibility into backpressure, `BaseSubscriber` can be used to request one item at a time:
 
 ```java
 BaseSubscriber<Quote> subscriber = new BaseSubscriber<>() {
@@ -220,23 +220,23 @@ BaseSubscriber<Quote> subscriber = new BaseSubscriber<>() {
 
 streamQuotes("ACME").subscribe(subscriber);
 
-// Khi người dùng rời màn hình hoặc không còn cần dữ liệu:
+// When the user leaves the screen or no longer needs data:
 subscriber.dispose();
 ```
 
-Subscriber yêu cầu một phần tử khi bắt đầu. Sau khi xử lý xong phần tử hiện tại, nó yêu cầu thêm một phần tử. Demand đi qua Reactor và RSocket runtime để điều tiết responder. Khi gọi `dispose()`, subscription bị hủy và runtime có thể gửi `CANCEL` cho stream đang hoạt động.
+The subscriber requests one item at startup. After finishing processing the current item, it requests one more item. Demand flows through Reactor and the RSocket runtime to throttle the responder. Calling `dispose()` cancels the subscription and allows the runtime to send `CANCEL` for the active stream.
 
-Nếu muốn xử lý theo lô, subscriber có thể yêu cầu nhiều phần tử sau mỗi lần xử lý:
+To process in batches, the subscriber can request multiple items after each processing cycle:
 
 ```java
 request(32);
 ```
 
-Điều này cấp thêm demand cho 32 payload. Hãy chọn kích thước lô theo thời gian xử lý, bộ nhớ và độ trễ mà ứng dụng chấp nhận.
+This grants additional demand for 32 payloads. Choose the batch size based on processing time, memory, and latency acceptable to the application.
 
-## 9. Giới hạn tốc độ, buffer và nguồn hot
+## 9. Rate Limiting, Buffering, and Hot Sources
 
-Trong một pipeline reactive, các operator có thể thay đổi cách demand được truyền lên upstream:
+In a reactive pipeline, operators can alter how demand is propagated upstream:
 
 ```java
 Flux<Quote> quotes = quoteService.stream("ACME")
@@ -244,32 +244,32 @@ Flux<Quote> quotes = quoteService.stream("ACME")
     .map(this::enrichQuote);
 ```
 
-`limitRate(64)` điều chỉnh cách Reactor chia nhỏ demand thành các đợt yêu cầu upstream. Đây là công cụ điều tiết hữu ích khi xử lý luồng lớn; con số `64` không nên được hiểu là cam kết mỗi frame wire sẽ có đúng `REQUEST_N(n=64)`.
+`limitRate(64)` adjusts how Reactor splits demand into upstream request batches. It is a useful throttling tool when processing large streams; the number `64` should not be interpreted as a guarantee that every wire frame will carry exactly `REQUEST_N(n=64)`.
 
-Một số nguồn hot có thể phát độc lập với demand của subscriber. Khi kết nối một nguồn như vậy vào pipeline, cần chọn chính sách khi bên nhận xử lý chậm:
+Some hot sources emit independently of subscriber demand. When connecting such a source to a pipeline, choose a policy for when the receiver processes slowly:
 
 ```java
-// Giữ tối đa 100 phần tử đang chờ; khi đầy, overflow theo chính sách đã chọn.
+// Hold up to 100 pending items; when full, overflow according to chosen policy.
 Flux<Event> buffered = hotEvents.onBackpressureBuffer(100);
 
-// Bỏ các phần tử mới khi downstream không theo kịp.
+// Drop new items when downstream cannot keep up.
 Flux<Event> dropping = hotEvents.onBackpressureDrop();
 
-// Chỉ giữ giá trị mới nhất trong khi downstream đang bận.
+// Keep only the latest value while downstream is busy.
 Flux<Event> latest = hotEvents.onBackpressureLatest();
 ```
 
-Các chính sách buffer/drop/latest có ngữ nghĩa nghiệp vụ khác nhau. Buffer cần giới hạn dung lượng và cách xử lý overflow; drop có thể làm mất sự kiện; latest bỏ qua các giá trị trung gian. Với dữ liệu tài chính, giao dịch hoặc sự kiện không được mất, cần thiết kế lưu trữ/đọc lại hoặc cơ chế xác nhận riêng thay vì âm thầm bỏ phần tử.
+Buffer/drop/latest policies have different business semantics. Buffering requires a capacity limit and overflow handling; dropping can lose events; latest discards intermediate values. For financial data, transactions, or events that must not be lost, design dedicated persistence/replay or acknowledgment mechanisms rather than silently discarding items.
 
-## 10. Hoàn tất, lỗi và hủy stream
+## 10. Completion, Errors, and Stream Cancellation
 
-Một request-stream có thể kết thúc theo ba cách chính:
+A request-stream can end in three main ways:
 
-- **Hoàn tất bình thường:** responder gửi `PAYLOAD` có cờ `COMPLETE`, có thể kèm phần tử cuối (`NEXT=1`) hoặc không (`NEXT=0`). Client nhận `onComplete`.
-- **Lỗi:** responder gửi `ERROR` trên stream ID tương ứng. Client nhận `onError`; các stream độc lập khác trên cùng kết nối có thể tiếp tục nếu đây chỉ là lỗi stream.
-- **Hủy:** requester không còn cần dữ liệu và hủy subscription. Runtime có thể gửi frame `CANCEL` để responder dừng việc phát dữ liệu hoặc giải phóng tài nguyên.
+- **Normal completion:** the responder sends a `PAYLOAD` with the `COMPLETE` flag, either with a final item (`NEXT=1`) or without (`NEXT=0`). The client receives `onComplete`.
+- **Error:** the responder sends `ERROR` on the corresponding stream ID. The client receives `onError`; other independent streams on the same connection can continue if this is only a stream-level error.
+- **Cancellation:** the requester no longer needs data and cancels the subscription. The runtime can send a `CANCEL` frame so the responder stops emitting data or releases resources.
 
-Ví dụ giới hạn stream ở client:
+Example of bounding a stream on the client:
 
 ```java
 Flux<Quote> firstTen = requester
@@ -279,15 +279,15 @@ Flux<Quote> firstTen = requester
     .take(10);
 ```
 
-`take(10)` hoàn tất downstream sau tối đa mười phần tử và hủy upstream. Điều này giúp dừng stream khi caller chỉ cần một phần dữ liệu đầu tiên. Responder nên xử lý cancellation để ngừng truy vấn, đóng tài nguyên hoặc dừng công việc nền khi có thể.
+`take(10)` completes downstream after at most ten items and cancels upstream. This helps stop the stream when the caller only needs an initial slice of data. The responder should handle cancellation to stop queries, close resources, or halt background work when possible.
 
-Không nên giả định cancellation luôn ngăn được side effect đã bắt đầu. Nếu publisher đã thực hiện ghi dữ liệu hoặc gửi lệnh đến hệ thống khác, hủy subscription không tự động hoàn tác nghiệp vụ đó.
+Do not assume cancellation always prevents side effects that have already begun. If the publisher has already written data or sent a command to another system, canceling the subscription does not automatically undo that business action.
 
-## 11. Stream ID và nhiều request-stream đồng thời
+## 11. Stream IDs and Multiple Concurrent Request-Streams
 
-Mỗi request-stream có stream ID riêng trên kết nối. Endpoint khởi tạo stream cấp ID theo dãy của mình; với kết nối được thiết lập bởi client, client thường dùng ID lẻ và server dùng ID chẵn khi chủ động mở tương tác. Các frame `PAYLOAD`, `REQUEST_N`, `CANCEL` hoặc `ERROR` của một stream giữ nguyên ID đó.
+Each request-stream has its own stream ID on the connection. The endpoint initiating the stream assigns IDs from its own sequence; for a client-initiated connection, the client typically uses odd IDs and the server uses even IDs when proactively opening interactions. The `PAYLOAD`, `REQUEST_N`, `CANCEL`, or `ERROR` frames of a stream retain that same ID.
 
-Nhiều stream có thể chạy đồng thời và frame của chúng xen kẽ nhau trên cùng kết nối:
+Multiple streams can run concurrently with their frames interleaved on the same connection:
 
 ```text
 Client                                  Server
@@ -302,11 +302,11 @@ Client                                  Server
   | REQUEST_N (id=3, n=4) --------------->|
 ```
 
-Demand của stream `1` không cấp quyền phát cho stream `3`. Mỗi stream có bộ đếm demand và vòng đời độc lập. Vì vậy, khi phân tích log, luôn ghép `REQUEST_N` với stream ID tương ứng thay vì cộng demand của cả kết nối.
+Demand for stream `1` does not grant emission permission for stream `3`. Each stream has an independent demand counter and lifecycle. Therefore, when analyzing logs, always match `REQUEST_N` to its corresponding stream ID instead of summing demand across the whole connection.
 
-## 12. Kiểm thử backpressure và vòng đời stream
+## 12. Testing Backpressure and Stream Lifecycle
 
-Ở tầng Reactor, `StepVerifier` có thể kiểm tra thứ tự phần tử và việc subscriber yêu cầu theo từng đợt:
+At the Reactor layer, `StepVerifier` can verify item ordering and incremental subscriber requests:
 
 ```java
 Flux<Integer> source = Flux.range(1, 5);
@@ -319,45 +319,45 @@ StepVerifier.create(source, 0)
     .verifyComplete();
 ```
 
-Ví dụ này xác minh publisher tuân thủ demand ở tầng Reactive Streams. Nó không tự chứng minh chính xác frame `REQUEST_N` nào đã đi qua mạng; để kiểm tra wire protocol, cần kiểm thử tích hợp requester-responder hoặc quan sát frame bằng công cụ logging/packet capture phù hợp.
+This example verifies that the publisher honors demand at the Reactive Streams layer. It does not by itself prove which exact `REQUEST_N` frames crossed the network; to inspect the wire protocol, run requester-responder integration tests or observe frames with appropriate logging/packet-capture tools.
 
-Nên có các trường hợp kiểm thử sau:
+The following test cases should be included:
 
-1. Subscriber yêu cầu một phần tử mỗi lần và nhận dữ liệu theo đúng thứ tự.
-2. Subscriber yêu cầu theo lô; publisher không phát vượt quá demand.
-3. Publisher hoàn tất sau một số phần tử và client nhận `onComplete`.
-4. Publisher phát lỗi và client nhận `onError` trên đúng stream.
-5. Client hủy subscription; server dừng publisher hoặc giải phóng tài nguyên liên quan.
-6. Hai hoặc nhiều stream chạy đồng thời; demand và cancellation của stream này không ảnh hưởng stream khác.
-7. Nguồn hot vượt quá khả năng tiêu thụ; chính sách buffer/drop/latest hoạt động đúng giới hạn đã cấu hình.
+1. Subscriber requests one item at a time and receives data in the correct order.
+2. Subscriber requests in batches; publisher does not emit beyond demand.
+3. Publisher completes after several items and the client receives `onComplete`.
+4. Publisher emits an error and the client receives `onError` on the right stream.
+5. Client cancels the subscription; server stops the publisher or releases related resources.
+6. Two or more streams run concurrently; demand and cancellation on one stream do not affect others.
+7. A hot source exceeds consumption capacity; buffer/drop/latest policies behave within configured limits.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Cách hiểu hoặc cách làm sai | Hệ quả | Cách xử lý |
+| Misconception or Mistake | Consequence | Solution |
 |---|---|---|
-| Nhầm initial request N với số byte cần nhận. | Cấp demand sai và hiểu sai kích thước dữ liệu. | Initial N đếm số payload response, không đếm byte. |
-| Nghĩ `REQUEST_N(n)` đặt tổng demand thành `n`. | Có thể đánh giá thấp hoặc cao lượng dữ liệu còn được phép gửi. | `REQUEST_N` cấp thêm `n` đơn vị demand. |
-| Gửi `REQUEST_N` với `n=0`. | Không tạo ra một yêu cầu dữ liệu hợp lệ. | Dùng số dương; hủy stream nếu muốn dừng nhận. |
-| Nghĩ `REQUEST_N` mở một stream mới. | Ghép sai frame và stream ID. | Dùng stream ID của `REQUEST_STREAM` ban đầu. |
-| Coi `COMPLETE` là frame riêng. | Đọc sai wire sequence. | `COMPLETE` là cờ của `PAYLOAD`. |
-| Nghĩ `Flux` tự động tạo backpressure đúng cho mọi nguồn. | Nguồn hot hoặc operator buffer có thể tích lũy dữ liệu, tràn bộ nhớ hoặc bỏ sự kiện. | Chọn chính sách demand, buffer và overflow có giới hạn. |
-| Gọi `subscribe()` bên trong handler. | Framework mất quyền kiểm soát demand, lỗi và cancellation của stream. | Trả `Flux` cho Spring quản lý. |
-| Không xử lý cancellation ở publisher dài hạn. | Tác vụ nền, subscription hoặc tài nguyên có thể tiếp tục chạy. | Dùng operator cleanup và kiểm tra tín hiệu cancel. |
-| Cộng demand giữa nhiều stream. | Một stream có thể phát vượt quá giới hạn riêng. | Theo dõi demand theo từng stream ID. |
+| Confusing initial request N with number of bytes to receive. | Incorrect demand granted and misread data size. | Initial N counts response payloads, not bytes. |
+| Thinking `REQUEST_N(n)` sets total demand to `n`. | Underestimating or overestimating remaining allowed items. | `REQUEST_N` adds `n` units of demand. |
+| Sending `REQUEST_N` with `n=0`. | Does not produce a valid data request. | Use a positive number; cancel the stream to stop receiving. |
+| Thinking `REQUEST_N` opens a new stream. | Mismatched frames and stream IDs. | Use the stream ID of the initial `REQUEST_STREAM`. |
+| Treating `COMPLETE` as a separate frame. | Misreading the wire sequence. | `COMPLETE` is a flag on `PAYLOAD`. |
+| Assuming `Flux` automatically provides proper backpressure for all sources. | Hot sources or buffer operators may accumulate data, exhaust memory, or drop events. | Choose bounded demand, buffer, and overflow policies. |
+| Calling `subscribe()` inside a handler. | The framework loses control over stream demand, errors, and cancellation. | Return `Flux` for Spring to manage. |
+| Ignoring cancellation in long-lived publishers. | Background tasks, subscriptions, or resources may keep running. | Use cleanup operators and verify cancel signals. |
+| Summing demand across multiple streams. | One stream could exceed its individual limit. | Track demand per stream ID. |
 
-## 14. Cách đọc log REQUEST_STREAM
+## 14. How to Read REQUEST_STREAM Logs
 
-Khi một stream bị treo, phát thiếu phần tử hoặc phát quá nhanh, hãy kiểm tra lần lượt:
+When a stream stalls, emits too few items, or emits too fast, check step by step:
 
-1. Tìm `REQUEST_STREAM`, ghi lại stream ID, request payload và initial N.
-2. Đếm các frame `PAYLOAD` có `NEXT=1` để theo dõi số demand đã tiêu thụ.
-3. Tìm các frame `REQUEST_N` cùng stream ID và cộng lượng demand bổ sung.
-4. So sánh tổng demand với số payload responder đã phát; kiểm tra có frame nào vượt quá demand hay không.
-5. Kiểm tra frame terminal: `PAYLOAD` có `COMPLETE`, `ERROR` hoặc `CANCEL`.
-6. Nếu stream không tiến triển, kiểm tra subscriber có yêu cầu thêm dữ liệu hay đang giữ demand ở một operator downstream.
-7. Nếu stream tiêu thụ bộ nhớ tăng dần, kiểm tra prefetch, buffer, nguồn hot và chính sách overflow.
+1. Locate `REQUEST_STREAM` and record the stream ID, request payload, and initial N.
+2. Count `PAYLOAD` frames with `NEXT=1` to track consumed demand.
+3. Find `REQUEST_N` frames with the same stream ID and add the additional demand.
+4. Compare total demand against the payloads emitted by the responder; check whether any frame exceeded demand.
+5. Inspect terminal frames: `PAYLOAD` with `COMPLETE`, `ERROR`, or `CANCEL`.
+6. If the stream is not progressing, check whether the subscriber is requesting more data or holding demand in a downstream operator.
+7. If the stream's memory usage keeps growing, check prefetch, buffers, hot sources, and overflow policies.
 
-Ví dụ log rút gọn:
+Example condensed log:
 
 ```text
 C -> S  REQUEST_STREAM  stream=1 initialN=2
@@ -369,8 +369,8 @@ S -> C  PAYLOAD         stream=1 NEXT=true COMPLETE=false
 S -> C  PAYLOAD         stream=1 NEXT=true COMPLETE=true
 ```
 
-Requester đã cấp tổng cộng năm payload: hai từ initial N và ba từ `REQUEST_N`. Responder phát đúng năm payload, trong đó payload cuối kết thúc stream. Đây là trình tự hợp lệ về demand.
+The requester granted a total of five payloads: two from initial N and three from `REQUEST_N`. The responder emitted exactly five payloads, with the last payload terminating the stream. This is a valid demand sequence.
 
-## Kết luận
+## Conclusion
 
-Trong request-stream, `REQUEST_STREAM` mở tương tác và mang initial request N; `PAYLOAD` truyền từng phần tử; `REQUEST_N` cấp thêm demand khi requester muốn nhận tiếp. Mỗi payload có `NEXT` tiêu thụ một đơn vị demand, còn `COMPLETE` đánh dấu kết thúc stream. Cơ chế này kết nối backpressure của Reactive Streams với flow control của RSocket. Khi triển khai bằng Spring, hãy trả `Flux` từ handler, để framework quản lý subscription, chọn chính sách buffer có giới hạn cho nguồn không thể điều tiết và xử lý cancellation để giải phóng tài nguyên. Hiểu đúng demand theo từng stream giúp hệ thống truyền realtime ổn định khi số lượng dữ liệu và tốc độ tiêu thụ thay đổi.
+In request-stream, `REQUEST_STREAM` opens the interaction and carries initial request N; `PAYLOAD` delivers each item; `REQUEST_N` grants additional demand when the requester wants more items. Each payload with `NEXT` consumes one unit of demand, while `COMPLETE` marks stream termination. This mechanism connects Reactive Streams backpressure with RSocket flow control. When implementing with Spring, return `Flux` from handlers, let the framework manage subscriptions, choose bounded buffer policies for non-throttlable sources, and handle cancellation to release resources. Understanding demand per stream keeps real-time delivery stable as data volume and consumption speed vary.

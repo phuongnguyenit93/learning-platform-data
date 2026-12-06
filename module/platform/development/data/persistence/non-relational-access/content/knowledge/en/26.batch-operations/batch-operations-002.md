@@ -1,105 +1,105 @@
-# Chọn kích thước lô theo số bản ghi, số byte và giới hạn dịch vụ
+# Choosing Batch Size by Record Count, Byte Size, and Service Limits
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **batch size theo số operation**, **kích thước payload đã serialize theo byte**, **giới hạn của từng dịch vụ/SDK** và **số request đang chạy đồng thời**.
-- Xây dựng một bộ chia lô chỉ phát ra batch thỏa cả giới hạn `maxOperations`, `maxRequestBytes`, `maxItemBytes`, thời gian chờ gom lô và ngân sách bộ nhớ.
-- Phân biệt **giới hạn cứng**, **ngưỡng cảnh báo cấu hình được** và **kích thước tối ưu theo benchmark**; không nhầm mức tối đa API với mức nên dùng hằng ngày.
-- So sánh batching và các nguy cơ riêng của MongoDB, Redis pipelining, Cassandra CQL `BATCH`, Neo4j `UNWIND`, DynamoDB `BatchWriteItem`/`BatchGetItem`, Elasticsearch/OpenSearch Bulk API.
-- Viết Java 17 và AWS SDK for Java 2.x để tạo batch, đo byte UTF-8, gửi request, xử lý partial success và retry **đúng subset**.
-- Tính toán độ trễ, throughput, memory pressure, retry amplification, chi phí và mức độ phân phối theo partition/shard.
-- Thiết kế bounded queue, concurrency cap, backpressure, adaptive batch sizing, idempotency, checkpoint và DLQ cho workload có lỗi.
-- Kiểm thử giới hạn sát biên, Unicode, một item quá lớn, mạng timeout, 429, response thiếu và kết quả ghi chưa rõ.
+- Distinguish **batch size by operation count**, **serialized payload size in bytes**, **per-service/SDK limits**, and **concurrent in-flight requests**.
+- Build a batcher that only emits batches satisfying `maxOperations`, `maxRequestBytes`, `maxItemBytes`, batch wait deadline, and memory budget.
+- Distinguish **hard limits**, **configurable warning thresholds**, and **benchmark-derived operational targets**; never confuse API maximums with everyday target sizes.
+- Compare batching and specific risks across MongoDB, Redis pipelining, Cassandra CQL `BATCH`, Neo4j `UNWIND`, DynamoDB `BatchWriteItem`/`BatchGetItem`, and Elasticsearch/OpenSearch Bulk API.
+- Write Java 17 and AWS SDK for Java 2.x code to build batches, measure UTF-8 bytes, send requests, handle partial success, and retry **the exact subset**.
+- Calculate latency, throughput, memory pressure, retry amplification, cost, and partition/shard distribution.
+- Design bounded queues, concurrency caps, backpressure, adaptive batch sizing, idempotency, checkpoints, and DLQs for failure-prone workloads.
+- Test boundary conditions, Unicode, oversized single items, network timeouts, 429s, missing responses, and unknown write outcomes.
 
-## 1. Một lô 1.000 bản ghi có thể nhỏ, hoặc quá lớn
+## 1. A 1,000-Record Batch May Be Too Small, or Too Large
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, Java truy cập các mô hình NoSQL như MongoDB (document), Redis (key-value), Cassandra (wide-column), Neo4j (graph), đồng thời cần hiểu chỉ mục, nhất quán, giao dịch, khả năng mở rộng và xử lý lỗi. Chương **Thao tác hàng loạt** giải quyết một câu hỏi cốt lõi: **gửi bao nhiêu thao tác trong một lần gọi SDK là vừa?**
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java accesses NoSQL models such as MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph), while requiring an understanding of indexes, consistency, transactions, scalability, and error handling. The **Batch Operations** chapter addresses a core question: **how many operations is the right amount to send in a single SDK call?**
 
-Xét ba workload:
+Consider three workloads:
 
 ~~~text
-Workload A: 1.000 key-value nhỏ, mỗi value 120 byte.
-Workload B: 1.000 JSON documents, mỗi document 64 KiB.
-Workload C: 10 JSON documents, mỗi document khoảng 1.5 MiB.
+Workload A: 1,000 small key-values, 120 bytes per value.
+Workload B: 1,000 JSON documents, 64 KiB per document.
+Workload C: 10 JSON documents, approximately 1.5 MiB per document.
 ~~~
 
-Số bản ghi tương tự nhau không đồng nghĩa số byte, memory, thời gian xử lý, số shard/partition hay read/write capacity tương đương.
+Similar record counts do not equate to similar byte sizes, memory usage, processing times, shard/partition counts, or read/write capacities.
 
-| Workload | Số bản ghi | Payload dữ liệu ước tính (chưa gồm giao thức) | Rủi ro |
+| Workload | Record count | Estimated data payload (excluding protocol) | Risk |
 | --- | ---: | ---: | --- |
-| A | 1.000 | Khoảng 117 KiB | Nhiều round trips nếu quá nhỏ |
-| B | 1.000 | Khoảng 62,5 MiB | Bulk/HTTP payload lớn, RAM, timeout |
-| C | 10 | Khoảng 15 MiB | Ít bản ghi nhưng request vẫn lớn |
+| A | 1,000 | About 117 KiB | Too many round trips if too small |
+| B | 1,000 | About 62.5 MiB | Large bulk/HTTP payload, RAM, timeouts |
+| C | 10 | About 15 MiB | Few records yet still a large request |
 
-Ví dụ tính với `1 KiB = 1.024 byte`, `1 MiB = 1.048.576 byte`; đây là **kích thước phần dữ liệu minh họa**, không phải kích thước thực trên wire. Còn phải tính action metadata, JSON/BSON encoding, headers, escape, base64, compression, object allocations và response.
+Example computed using `1 KiB = 1,024 bytes`, `1 MiB = 1,048,576 bytes`; these are **illustrative data-only sizes**, not actual wire sizes. You must also account for action metadata, JSON/BSON encoding, headers, escaping, base64, compression, object allocations, and responses.
 
-Nếu chỉ đặt `maxRecords=1000`, workload B có thể gửi request rất lớn; nếu chỉ đặt `maxBytes=5MiB`, DynamoDB `BatchWriteItem` vẫn có thể bị từ chối vì **vượt số operations**. Vì vậy batch phải thỏa **nhiều điều kiện cùng lúc**.
+If you only configure `maxRecords=1000`, workload B may send a huge request; if you only configure `maxBytes=5MiB`, DynamoDB `BatchWriteItem` can still reject the call for **exceeding operation count**. Therefore a batch must satisfy **multiple conditions simultaneously**.
 
-### 1.1. Câu trả lời ngắn
+### 1.1. Short Answer
 
-Một batch hợp lệ và đáng dùng phải thỏa:
+A valid and practical batch must satisfy:
 
-1. **Không vượt giới hạn số operations/keys của API.**
-2. **Không vượt giới hạn byte của request** theo cách provider tính, kể cả overhead.
-3. **Không chứa một item vượt giới hạn riêng của item/document.**
-4. **Không vượt giới hạn memory/concurrency của tiến trình Java.**
-5. **Không khiến latency, throughput hoặc mức độ throttling vượt SLO.**
-6. **Không vi phạm thứ tự, transaction, partition hoặc idempotency của nghiệp vụ.**
+1. **Does not exceed the API's operation/key count limit.**
+2. **Does not exceed the request byte limit** as measured by the provider, including overhead.
+3. **Contains no single item exceeding the per-item/document limit.**
+4. **Does not exceed the Java process's memory/concurrency limits.**
+5. **Does not push latency, throughput, or throttling past SLOs.**
+6. **Does not violate business ordering, transactions, partitions, or idempotency.**
 
-Một batch có thể **hợp lệ theo API** mà vẫn **quá lớn theo hiệu năng**. Một batch nhỏ có thể **nhanh hơn tổng thể** vì giảm contention, GC, chi phí retry và tail latency.
+A batch can be **API-valid** yet **too large for performance**. A smaller batch can be **faster overall** by reducing contention, GC, retry cost, and tail latency.
 
-### 1.2. Sơ đồ quyết định
+### 1.2. Decision Flowchart
 
 ~~~mermaid
 flowchart TB
-    A[Nhận operation kế tiếp] --> B{Item hợp lệ và không quá maxItemBytes?}
-    B -->|Không| Q[Quarantine / reject item, không chặn vô hạn]
-    B -->|Có| C[Đo bytes sau serialize]
-    C --> D{Thêm item có vượt count hoặc bytes?}
-    D -->|Có| E[Flush batch hiện tại, rồi bắt đầu batch mới]
-    D -->|Không| F[Thêm item]
+    A[Receive next operation] --> B{Item valid and within maxItemBytes?}
+    B -->|No| Q[Quarantine / reject item, do not block indefinitely]
+    B -->|Yes| C[Measure serialized bytes]
+    C --> D{Adding item exceeds count or bytes?}
+    D -->|Yes| E[Flush current batch, then start new batch]
+    D -->|No| F[Add item]
     E --> F
-    F --> G{Đủ count/bytes hoặc đến maxWait?}
-    G -->|Có| H[Flush qua bounded in-flight queue]
-    G -->|Không| I[Đợi item tiếp theo]
-    H --> J[Kiểm từng operation outcome và checkpoint]
+    F --> G{Reached count/bytes or maxWait?}
+    G -->|Yes| H[Flush through bounded in-flight queue]
+    G -->|No| I[Wait for next item]
+    H --> J[Check per-operation outcomes and checkpoint]
 ~~~
 
-Trước khi chạy batcher, phải có **backpressure** để không phát ra hàng trăm batch cùng lúc khi downstream không theo kịp.
+Before running the batcher, **backpressure** must exist so it does not emit hundreds of batches concurrently when downstream cannot keep up.
 
-## 2. Ngôn ngữ đo lường: bản ghi, byte, request, transaction
+## 2. Measurement Language: Records, Bytes, Requests, Transactions
 
-### 2.1. Một “record” không nhất thiết là một server operation
+### 2.1. A "Record" Is Not Necessarily One Server Operation
 
-| Công việc | Một đơn vị đếm hợp lý |
+| Workload | Reasonable counting unit |
 | --- | --- |
-| MongoDB `insertMany` | Một document insert |
-| MongoDB `bulkWrite` | Một `WriteModel`, có thể `UpdateOneModel`... |
-| Redis pipeline | Một command + reply dự kiến |
-| Cassandra `BatchStatement` | Một CQL mutation statement trong batch |
-| Neo4j `UNWIND $rows` | Một row input; một query có thể tạo nhiều mutation |
-| DynamoDB `BatchWriteItem` | Một `PutRequest` hoặc `DeleteRequest` |
-| DynamoDB `BatchGetItem` | Một primary-key lookup |
-| Search Bulk | Một `index/create/update/delete` action; không phải một dòng NDJSON |
+| MongoDB `insertMany` | One document insert |
+| MongoDB `bulkWrite` | One `WriteModel`, possibly `UpdateOneModel`... |
+| Redis pipeline | One command + expected reply |
+| Cassandra `BatchStatement` | One CQL mutation statement in the batch |
+| Neo4j `UNWIND $rows` | One input row; one query may create multiple mutations |
+| DynamoDB `BatchWriteItem` | One `PutRequest` or `DeleteRequest` |
+| DynamoDB `BatchGetItem` | One primary-key lookup |
+| Search Bulk | One `index/create/update/delete` action; not one NDJSON line |
 
-**Đếm operations theo semantics API**, không đếm số `\n` trong NDJSON hoặc số đối tượng Java lồng nhau.
+**Count operations according to API semantics**, not by counting `\n` in NDJSON or nested Java objects.
 
-### 2.2. Các loại kích thước phải phân biệt
+### 2.2. Size Types That Must Be Distinguished
 
-| Kích thước | Ví dụ | Dùng vào việc gì? |
+| Size type | Example | Used for |
 | --- | --- | --- |
-| Logical source | Số ký tự trong JSON gốc | Ước tính thô, **không đủ** để kiểm limit |
-| Encoded item | BSON/document/AttributeValue/JSON của một item | Kiểm `maxItemBytes` |
-| Encoded request | Action metadata + item + separator/protocol | Kiểm `maxRequestBytes` |
-| Network wire | Encoded body + protocol framing + compression | Đo bandwidth thực |
-| Server decoded size | Sau giải nén/parse/index overhead | Có thể chịu giới hạn server riêng |
-| Memory footprint | DTO + serializer buffers + request + response | Kiểm heap/buffers và in-flight |
+| Logical source | Character count in original JSON | Rough estimate, **insufficient** for limit checks |
+| Encoded item | BSON/document/AttributeValue/JSON of one item | Checking `maxItemBytes` |
+| Encoded request | Action metadata + item + separator/protocol | Checking `maxRequestBytes` |
+| Network wire | Encoded body + protocol framing + compression | Measuring actual bandwidth |
+| Server decoded size | After decompression/parsing/index overhead | May face separate server limits |
+| Memory footprint | DTO + serializer buffers + request + response | Checking heap/buffers and in-flight usage |
 
-Không có một phép tính byte chung cho mọi SDK. Ví dụ DynamoDB item lưu trữ và request ở dạng **DynamoDB JSON** có kích thước khác nhau; MongoDB gửi BSON, search Bulk dùng NDJSON; Redis dùng RESP.
+There is no single byte calculation shared across all SDKs. For instance, a stored DynamoDB item and a **DynamoDB JSON** request have different sizes; MongoDB sends BSON; Search Bulk uses NDJSON; Redis uses RESP.
 
-### 2.3. Java `String.length()` không đo UTF-8 bytes
+### 2.3. Java `String.length()` Does Not Measure UTF-8 Bytes
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -109,31 +109,31 @@ int javaCodeUnits = value.length();
 int wireBytes = value.getBytes(StandardCharsets.UTF_8).length;
 ~~~
 
-Hai con số có thể khác nhau. Với emoji, ký tự tiếng Việt và Unicode đa byte, **số UTF-16 code units** không bằng số byte UTF-8; với BSON hoặc giao thức có metadata khác, `getBytes(UTF_8)` của một field vẫn chưa đủ để suy ra toàn bộ request.
+The two numbers can differ. For emojis, Vietnamese characters, and multi-byte Unicode, **the count of UTF-16 code units** does not equal the count of UTF-8 bytes; for BSON or protocols with additional metadata, `getBytes(UTF_8)` of a single field is still not enough to deduce the full request size.
 
-### 2.4. Giới hạn cứng, cấu hình và khuyến nghị benchmark
+### 2.4. Hard Limits, Config Thresholds, and Benchmark Recommendations
 
-Ba loại giá trị:
+Three categories of values:
 
-- **Hard service limit:** API sẽ từ chối request vượt ngưỡng; ví dụ `BatchWriteItem` có giới hạn số `PutRequest/DeleteRequest`.
-- **Configurable warning/failure threshold:** hành vi phụ thuộc cấu hình server; ví dụ Cassandra cảnh báo batch nhiều phân vùng khi quá ngưỡng cấu hình.
-- **Operational tuning target:** kích cỡ do **nhóm ứng dụng benchmark** chọn để đạt throughput/latency/error budget. Có thể thấp hơn giới hạn hard hàng chục lần.
+- **Hard service limit:** the API will reject requests exceeding the threshold; for example, `BatchWriteItem` caps the number of `PutRequest`/`DeleteRequest` items.
+- **Configurable warning/failure threshold:** behavior depends on server configuration; for example, Cassandra warns on multi-partition batches exceeding a configured threshold.
+- **Operational tuning target:** size chosen by **the application team's benchmarks** to meet throughput/latency/error budgets. Can be dozens of times lower than the hard limit.
 
-Một cấu hình `maxBatch=500` tự chọn **không phải quota của provider**. Ngược lại, `maxWriteBatchSize=100000` do MongoDB công bố **không phải lời khuyên nên luôn gửi 100.000 writes**.
+A self-chosen `maxBatch=500` config **is not a provider quota**. Conversely, `maxWriteBatchSize=100000` published by MongoDB **is not advice to always send 100,000 writes**.
 
-## 3. Công thức ra quyết định và các ràng buộc đồng thời
+## 3. Decision Formulas and Concurrent Constraints
 
-### 3.1. Số phần tử tối đa chỉ là điều kiện cần
+### 3.1. Maximum Item Count Is Only a Necessary Condition
 
-Giả sử một operation `i` sau encode có kích thước `b_i` byte, còn phần khung request có kích thước `H`.
+Suppose an encoded operation `i` has size `b_i` bytes, and request framing has size `H`.
 
-Với batch gồm `n` operations:
+For a batch of `n` operations:
 
 \[
 B_{\text{request}} = H + \sum_{i=1}^{n} b_i
 \]
 
-Điều kiện để gửi:
+Conditions to send:
 
 \[
 n \leq N_{\max}, \quad
@@ -141,18 +141,18 @@ B_{\text{request}} \leq B_{\max}, \quad
 b_i \leq b_{\max} \ \forall i
 \]
 
-Ngoài ra có **ngân sách in-flight**:
+Additionally, there is an **in-flight budget**:
 
 \[
 K \times M_{\text{perBatch}} + M_{\text{queues}} + M_{\text{runtime}}
 \leq M_{\text{safeBudget}}
 \]
 
-Trong đó `K` là số batch đang gửi đồng thời và `M_perBatch` thường **lớn hơn** `B_request`, vì Java có buffers/objects và còn giữ response.
+Here `K` is the number of batches sent concurrently, and `M_perBatch` is usually **larger** than `B_request`, because Java holds buffers/objects and retains responses.
 
-### 3.2. Không dùng một hằng số “max records” độc lập
+### 3.2. Do Not Use a Standalone "Max Records" Constant
 
-Nếu các items có kích thước gần bằng `\(\bar b\)`, ước tính:
+If items have roughly size `\(\bar b\)`, estimate:
 
 \[
 N_{\text{safe}} \leq
@@ -162,9 +162,9 @@ N_{\max},
 \right)
 \]
 
-**Nhưng** đây là ước tính sơ bộ, không thay bộ đo byte thực khi dữ liệu có phân phối lệch. Một outlier có thể gấp hàng trăm lần p50.
+**However,** this is a rough estimate and does not replace real byte measurement when data is skewed. An outlier can be hundreds of times larger than p50.
 
-Ví dụ:
+Example:
 
 ~~~text
 maxRecords = 500
@@ -172,112 +172,112 @@ maxRequestBytes = 5 MiB
 overhead reserve = 64 KiB
 estimated average operation = 40 KiB
 
-Ước lượng:
+Estimate:
   floor((5 MiB - 64 KiB) / 40 KiB) = 126 operations
 
-Quyết định:
+Decision:
   min(500, 126) = 126
 ~~~
 
-Số 126 chỉ đúng nếu `40 KiB` là kích thước byte trên wire dự kiến phù hợp. Batcher production phải **đo từng operation** trước khi thêm vào lô, hoặc có bộ ước lượng bảo thủ được kiểm chứng.
+126 is only accurate if `40 KiB` is the expected wire byte size. A production batcher must **measure each operation** before adding it to the batch, or use a verified conservative estimator.
 
-### 3.3. Thêm deadline gom lô
+### 3.3. Add a Batch Collection Deadline
 
-Nếu nguồn chỉ gửi 1 event/giây và `maxRecords=500`, đợi đủ 500 events có thể khiến event đầu **đợi khoảng 500 giây**. Không phù hợp một SLO ingestion 10 giây.
+If the source emits only 1 event/second and `maxRecords=500`, waiting for 500 events could make the first event **wait around 500 seconds**. That violates a 10-second ingestion SLO.
 
-Do đó flush khi xảy ra **bất kỳ** điều kiện:
+Therefore, flush when **any** of these conditions occur:
 
 ~~~text
 count >= maxRecords
-OR encodedBytes >= maxRequestBytes (có headroom)
+OR encodedBytes >= maxRequestBytes (with headroom)
 OR elapsedSinceFirstItem >= maxWait
 OR source boundary / shutdown / checkpoint barrier
 ~~~
 
-Một `maxWait=500 ms` chỉ là ví dụ, phải đo từ **thời điểm phần tử đầu được thêm vào batch**; nếu dùng timer không reset đúng, một batch có thể được giữ quá lâu.
+A `maxWait=500 ms` is only an example and must be measured from **when the first item is added to the batch**; using an improperly reset timer can hold a batch too long.
 
-### 3.4. Công thức throughput và latency cơ bản
+### 3.4. Basic Throughput and Latency Formula
 
-Gọi:
+Let:
 
-- `N`: số operations trong batch.
-- `T(N)`: thời gian xử lý và nhận phản hồi một batch.
-- `K`: số batch in-flight.
+- `N`: number of operations in a batch.
+- `T(N)`: time to process and receive a response for one batch.
+- `K`: number of in-flight batches.
 
-Một gần đúng khi có pipeline ổn định:
+A steady-state pipeline approximation:
 
 \[
 \text{throughput} \approx \frac{N \cdot K}{T(N)}
 \]
 
-Nhưng `T(N)` tăng theo kích thước batch, contention, index/partition load và retries; `K` không thể tăng mãi. Với một nguồn phát chậm, thời gian **chờ gom đủ batch** còn làm tăng end-to-end latency.
+However, `T(N)` grows with batch size, contention, index/partition load, and retries; `K` cannot grow indefinitely. For a slow producer, the time spent **waiting to fill a batch** also increases end-to-end latency.
 
-### 3.5. Độ trễ đầu hàng (head-of-line blocking)
+### 3.5. Head-of-Line Blocking
 
-Một batch chứa 199 records nhỏ và một record 3 MiB. Record lớn có thể:
+A batch contains 199 small records and one 3 MiB record. The large record can:
 
-- Làm serialize/request lâu hơn.
-- Bị validation lỗi, yêu cầu split/retry.
-- Kéo dài thời gian ACK của 199 records tốt.
-- Tiêu tốn response buffer khi gửi đồng thời với batch khác.
+- Make serialization/the request take longer.
+- Fail validation and require splitting/retrying.
+- Prolong ACK latency for the 199 good records.
+- Consume response buffers when sent concurrently with other batches.
 
-Hãy đặt **maxItemBytes** và chính sách oversize riêng, không để một record có vấn đề chặn mãi toàn luồng.
+Set **`maxItemBytes`** and a separate oversize policy rather than letting one problematic record stall the entire stream.
 
-## 4. Giới hạn phải áp cho chính xác loại API
+## 4. Limits Must Match the Exact API Type
 
-### 4.1. Ma trận đối chiếu
+### 4.1. Comparison Matrix
 
-| Nền tảng / API | Giới hạn/tính chất cần nhớ | Không suy diễn thành |
+| Platform / API | Limits/properties to remember | Do not infer as |
 | --- | --- | --- |
-| **DynamoDB `BatchWriteItem`** | Tối đa **25 put/delete**, body tối đa **16 MB**, item tối đa **400 KB khi lưu**; không hỗ trợ update | 25 items là batch tối ưu trong mọi workload; một batch atomic |
-| **DynamoDB `BatchGetItem`** | Tối đa **100 keys**, response tối đa **16 MB**; có `UnprocessedKeys` | Luôn nhận 100 items trong một response |
-| **MongoDB bulk writes** | Server/driver có `maxWriteBatchSize`, mặc định **100.000** trong tài liệu được đối chiếu; driver có thể tự chia | Nên gom 100.000 writes làm một đơn vị vận hành hoặc một transaction |
-| **MongoDB BSON document** | Mỗi document tối đa **16 MiB** | Toàn bulk request mặc nhiên chỉ được 16 MiB |
-| **Redis pipelining** | Không có quota count chung nên dùng cố định; server buffer replies, tài liệu lấy **10.000 commands** làm ví dụ chia lô | 10.000 là giới hạn hard hay pipeline atomic |
-| **Cassandra `BATCH`** | Không dùng như tối ưu bulk throughput đa phân vùng; ngưỡng warn/fail đa phân vùng có cấu hình | `BATCH` tương đương transaction SQL hoặc batch càng lớn càng nhanh |
-| **Neo4j `UNWIND`** | Batch rows qua parameter và transaction, chọn theo memory/locks/query cost | Có quota 1.000 rows cố định cho mọi Cypher |
-| **Elasticsearch Bulk** | NDJSON, HTTP request max theo cấu hình; Elasticsearch mặc định `http.max_content_length=100mb` trong tài liệu | Nên gửi các bulk 100 MB |
+| **DynamoDB `BatchWriteItem`** | Max **25 puts/deletes**, max **16 MB** body, max **400 KB per stored item**; updates not supported | 25 items is optimal for every workload; an atomic batch |
+| **DynamoDB `BatchGetItem`** | Max **100 keys**, max **16 MB** response; has `UnprocessedKeys` | Always receiving 100 items in one response |
+| **MongoDB bulk writes** | Server/driver has `maxWriteBatchSize`, default **100,000** in referenced docs; driver may auto-split | Should pack 100,000 writes as one operational unit or transaction |
+| **MongoDB BSON document** | Max **16 MiB** per document | Entire bulk request is limited to 16 MiB |
+| **Redis pipelining** | No fixed universal count quota; server buffers replies; docs use **10,000 commands** as a batching example | 10,000 is a hard limit or pipeline is atomic |
+| **Cassandra `BATCH`** | Not for optimizing multi-partition bulk throughput; configurable multi-partition warn/fail thresholds | `BATCH` equals an SQL transaction or bigger batch is always faster |
+| **Neo4j `UNWIND`** | Batches rows via parameter and transaction, sized by memory/locks/query cost | Fixed 1,000-row quota for all Cypher |
+| **Elasticsearch Bulk** | NDJSON, HTTP request max configurable; Elasticsearch defaults `http.max_content_length=100mb` in docs | Should send 100 MB bulk requests |
 
-Nguồn chính thức: [DynamoDB BatchWriteItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchWriteItem.html), [BatchGetItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html), [MongoDB limits](https://www.mongodb.com/docs/manual/reference/limits/), [MongoDB BSON](https://www.mongodb.com/docs/manual/core/document/), [Redis pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/), [Cassandra config](https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html), [Elasticsearch networking settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/networking-settings).
+Official sources: [DynamoDB BatchWriteItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchWriteItem.html), [BatchGetItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html), [MongoDB limits](https://www.mongodb.com/docs/manual/reference/limits/), [MongoDB BSON](https://www.mongodb.com/docs/manual/core/document/), [Redis pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/), [Cassandra config](https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html), [Elasticsearch networking settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/networking-settings).
 
-**Giới hạn phụ thuộc phiên bản, deployment, proxy/gateway và cấu hình.** Bảng là điểm xuất phát để kiểm tra, không thay thế contract hiện hành trong môi trường production.
+**Limits depend on version, deployment, proxy/gateway, and configuration.** The table is a starting point for verification, not a substitute for the active production contract.
 
-### 4.2. Giới hạn của SDK có thể thấp hơn hoặc khác server
+### 4.2. SDK Limits May Be Lower Than or Different from Server Limits
 
-Một SDK có thể:
+An SDK may:
 
-- Tự chia 250.000 MongoDB operations thành nhiều server batches.
-- Giới hạn số thao tác/byte ở helper `BulkIngester`.
-- Có retry tự động khiến một call ứng dụng tạo nhiều network attempts.
-- Có connection pool và pending request queue riêng.
-- Serialize payload thành kiểu JSON/RESP/BSON khác cách ứng dụng đo.
+- Automatically split 250,000 MongoDB operations into multiple server batches.
+- Limit operation/byte counts in a `BulkIngester` helper.
+- Perform automatic retries causing one app call to make multiple network attempts.
+- Have its own connection pool and pending request queue.
+- Serialize payloads to JSON/RESP/BSON differently from how the app measures them.
 
-**Client-side max count** là một guardrail; **server hard limit** là lớp khác. Không nên đưa mọi limit về một cấu hình `batch.size=1000`.
+A **client-side max count** is a guardrail; a **server hard limit** is a separate layer. Do not collapse all limits into a single `batch.size=1000` setting.
 
-### 4.3. Giới hạn riêng của item không biến mất khi chia lô
+### 4.3. Per-Item Limits Do Not Disappear When Splitting Batches
 
-Ví dụ một document MongoDB lớn hơn giới hạn BSON; chia 1.000 documents thành 10 batches **không chữa được** document quá lớn. Tương tự, một item DynamoDB vượt giới hạn kích thước item thì gửi đơn lẻ vẫn có thể bị từ chối.
+For example, a MongoDB document exceeds the BSON limit; splitting 1,000 documents into 10 batches **cannot fix** an oversized document. Similarly, a DynamoDB item exceeding the item-size limit will still be rejected when sent alone.
 
-Cần có đường:
+You need this path:
 
 ~~~text
 one item > provider item limit
   -> reject / quarantine with reason
-  -> sửa schema, object storage reference hoặc mô hình dữ liệu
-  -> không retry vô hạn trong batch nhỏ hơn
+  -> fix schema, object storage reference, or data model
+  -> do not retry indefinitely in smaller batches
 ~~~
 
-### 4.4. Compression không phải cửa thoát mọi giới hạn
+### 4.4. Compression Does Not Escape Every Limit
 
-Một payload HTTP 120 MiB có thể nén còn 10 MiB, nhưng server có thể kiểm `max_content_length` **sau giải nén**. MongoDB/DynamoDB cũng có quy tắc tính kích thước không nhất thiết theo `Content-Length` nén.
+A 120 MiB HTTP payload can compress down to 10 MiB, yet the server may check `max_content_length` **after decompression**. MongoDB/DynamoDB also have size rules that do not necessarily match compressed `Content-Length`.
 
-Phải xác định limit tính theo **uncompressed request body, serialized item, decoded document** hay buffer riêng; không lấy `gzipBytes` thay cho limit bất kỳ.
+Determine whether the limit applies to **uncompressed request body, serialized item, decoded document**, or a separate buffer; never substitute `gzipBytes` for an arbitrary limit.
 
-## 5. Chiến lược chọn kích thước: ít item, nhiều byte và dữ liệu lệch
+## 5. Sizing Strategy: Few Items, Many Bytes, and Skewed Data
 
-### 5.1. Chọn `maxCount` từ API và use case
+### 5.1. Choosing `maxCount` from API and Use Case
 
-Ví dụ:
+Example:
 
 ~~~text
 DynamoDB BatchWriteItem:
@@ -285,11 +285,11 @@ DynamoDB BatchWriteItem:
   operationalTarget = 20
 ~~~
 
-Một target 20 có thể để dư biên và thuận tiện monitoring; nó **không** phải khuyến nghị AWS. Nếu mỗi item chỉ vài trăm bytes và throughput đều, có thể benchmark target gần hard limit; nếu các items lớn hoặc WCU/hot key cao, có thể giảm.
+A target of 20 leaves margin and aids monitoring; it is **not** an AWS recommendation. If each item is only a few hundred bytes and throughput is steady, you can benchmark a target near the hard limit; if items are large or WCU/hot-key pressure is high, you can lower it.
 
-### 5.2. Chọn `maxBytes` từ body thực
+### 5.2. Choosing `maxBytes` from the Actual Body
 
-Ví dụ search Bulk:
+Search Bulk example:
 
 ~~~text
 maxRequestBytes = 5 MiB
@@ -298,29 +298,29 @@ maxSingleOperationBytes = 1 MiB
 maxWait = 1 second
 ~~~
 
-Đây là **cấu hình khởi điểm để benchmark**, không phải giới hạn chính thức của Elasticsearch/OpenSearch. Tài liệu Elastic khuyến nghị benchmark bằng cách tăng dần số documents và tránh request quá lớn gây memory pressure; ngay cả khi HTTP cho phép 100 MB, request thực tế thường nên **nhỏ hơn đáng kể**, tùy dữ liệu và cluster.
+These are **starting settings for benchmarking**, not official Elasticsearch/OpenSearch limits. Elastic's indexing optimization docs recommend benchmarking by gradually increasing document count and avoiding huge requests that cause memory pressure; even when HTTP allows 100 MB, real-world requests should usually be **significantly smaller**, depending on data and cluster.
 
-### 5.3. Lượng overhead không cố định
+### 5.3. Overhead Is Not Constant
 
-Ví dụ Bulk NDJSON:
+Bulk NDJSON example:
 
 ~~~text
 {"index":{"_index":"products-v3","_id":"shop-a|p-01"}}
 {"tenantId":"shop-a","name":"Bơm công nghiệp"}
 ~~~
 
-Một `index` action có:
+An `index` action has:
 
-1. Action metadata line.
-2. Source JSON line.
-3. Hai newline bắt buộc.
-4. Có thể thêm routing/version/conditional metadata.
+1. An action metadata line.
+2. A source JSON line.
+3. Two mandatory newlines.
+4. Possibly routing/version/conditional metadata.
 
-Một `delete` chỉ có metadata line. Do đó **trung bình bytes/operation thay đổi theo action mix**, không chỉ kích thước document.
+A `delete` has only the metadata line. Thus **average bytes/operation varies with the action mix**, not just document size.
 
-### 5.4. P50 không thể bảo vệ P99
+### 5.4. P50 Cannot Protect P99
 
-Giả sử:
+Suppose:
 
 ~~~text
 p50 item = 2 KiB
@@ -329,51 +329,51 @@ p99 item = 350 KiB
 max item = 1.2 MiB
 ~~~
 
-Nếu lấy `maxCount = 5MiB / 2KiB`, được khoảng 2.560 items; nhưng một batch chứa nhiều outliers sẽ vượt max request bytes.
+If you pick `maxCount = 5MiB / 2KiB`, you get roughly 2,560 items; yet a batch containing several outliers will exceed max request bytes.
 
-Hướng đúng:
+The right approach:
 
-- Dùng percentile để **dự đoán/đặt batch khởi điểm**.
-- Dùng actual serialized bytes để **kiểm cứng khi thêm từng operation**.
-- Có `maxItemBytes` và dòng lỗi oversize.
-- Theo dõi `batchPayloadBytes` và `batchOperations` để điều chỉnh.
+- Use percentiles to **estimate/set initial batch parameters**.
+- Use actual serialized bytes for **strict checks as each operation is added**.
+- Enforce `maxItemBytes` and an oversize error path.
+- Monitor `batchPayloadBytes` and `batchOperations` to tune.
 
-### 5.5. Kích thước tối ưu phụ thuộc cả chi phí retry
+### 5.5. Optimal Size Also Depends on Retry Cost
 
-Một batch lớn:
+A large batch:
 
-- Giảm round trips.
-- Tăng bytes/ack latency.
-- Tăng memory in-flight.
-- Khi whole-request outcome unknown, phạm vi cần đối soát lớn hơn.
-- Có thể tạo **retry subset lớn** khi provider quá tải.
+- Reduces round trips.
+- Increases bytes/ACK latency.
+- Increases in-flight memory.
+- Widens the scope needing reconciliation when whole-request outcome is unknown.
+- Can create a **large retry subset** when the provider is overloaded.
 
-Một batch nhỏ:
+A small batch:
 
-- Tăng overhead request.
-- Dễ cô lập lỗi và giới hạn latency.
-- Có thể làm throughput thấp nếu network RTT chiếm chủ đạo.
+- Increases per-request overhead.
+- Isolates failures easily and caps latency.
+- Can reduce throughput if network RTT dominates.
 
-Tìm **điểm cân bằng** qua benchmark và đo p95/p99, không lấy lớn nhất làm mặc định.
+Find the **balance point** via benchmarks and measuring p95/p99, rather than defaulting to the largest possible size.
 
-## 6. Benchmark có phương pháp, không đo một giá trị duy nhất
+## 6. Methodical Benchmarking, Not Measuring a Single Value
 
-### 6.1. Bộ dữ liệu phải đại diện
+### 6.1. The Dataset Must Be Representative
 
-Tạo workload có:
+Build a workload with:
 
-- Phân phối item sizes (p50/p95/p99/outliers).
-- Tỷ lệ insert/update/delete/lookup giống production.
-- Phân phối khóa giữa partitions/shards, có **hot key**.
-- JSON fields, nested arrays, embeddings và Unicode như thật.
-- Tỷ lệ lỗi mapping, duplicate, delete-missing và concurrency thực tế.
-- Source rate đều, rate burst và giai đoạn idle.
+- Item size distribution (p50/p95/p99/outliers).
+- Production-like mix of inserts/updates/deletes/lookups.
+- Key distribution across partitions/shards, including **hot keys**.
+- Realistic JSON fields, nested arrays, embeddings, and Unicode.
+- Realistic rates of mapping errors, duplicates, delete-missing, and concurrency.
+- Steady source rate, burst rate, and idle periods.
 
-Nếu chỉ thử 1.000 items đều 1 KB trên một key nóng, kết quả không ngoại suy được sang 10 triệu documents 20 KB phân tán hoặc Graph traversal.
+Testing only 1,000 uniform 1 KB items on one hot key cannot extrapolate to 10 million distributed 20 KB documents or graph traversals.
 
-### 6.2. Chạy ma trận theo count và bytes
+### 6.2. Run a Matrix by Count and Bytes
 
-Ví dụ hai trục:
+Example across two axes:
 
 | `maxOperations` | `maxRequestBytes` | In-flight |
 | ---: | ---: | ---: |
@@ -383,48 +383,48 @@ Ví dụ hai trục:
 | 400 | 8 MiB | 2 |
 | 800 | 8 MiB | 4 |
 
-Những hàng trên là **trường hợp thử nghiệm**, chỉ chọn nếu không vượt **hard limits của API cụ thể**. Tuyệt đối không dùng hàng `maxOperations=800` cho `BatchWriteItem` DynamoDB, vốn có hard limit 25 operations.
+These rows are **test cases**, chosen only when they do not exceed **the specific API's hard limits**. Never use `maxOperations=800` for DynamoDB `BatchWriteItem`, which has a hard limit of 25 operations.
 
-### 6.3. Đo chỉ số nào?
+### 6.3. Which Metrics to Measure?
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `ops_per_second` | Throughput thành công thực, không chỉ đã gửi |
-| `bytes_per_second` | Bandwidth payload/broker/store |
-| p50/p95/p99 end-to-end latency | Bao gồm thời gian chờ gom lô và retry |
-| p50/p95/p99 request latency | Thời gian riêng của SDK/network |
-| `batch_size_count/bytes` | Phân phối count/bytes thực mỗi batch |
+| `ops_per_second` | True successful throughput, not merely submitted |
+| `bytes_per_second` | Payload/broker/store bandwidth |
+| p50/p95/p99 end-to-end latency | Includes batch wait time and retries |
+| p50/p95/p99 request latency | SDK/network call duration alone |
+| `batch_size_count/bytes` | Actual per-batch count/byte distribution |
 | `flush_reason` | Count/bytes/maxWait/shutdown/checkpoint |
-| `inflight_batches` | Áp lực đồng thời |
-| Memory/heap/GC time | Memory amplification của encode/response |
-| 429/5xx/timeout rate | Quá tải và lỗi tạm thời |
-| `partial_failure_ratio` | Tỷ lệ lỗi từng item |
-| retries and DLQ | Lượng work bị phát lại và phải sửa |
-| source backlog / freshness lag | Độ trễ pipeline |
-| cost per million successful operations | Hiệu quả kinh tế |
+| `inflight_batches` | Concurrency pressure |
+| Memory/heap/GC time | Encoding/response memory amplification |
+| 429/5xx/timeout rate | Overload and transient errors |
+| `partial_failure_ratio` | Per-item failure ratio |
+| retries and DLQ | Amount of replayed work and items needing repair |
+| source backlog / freshness lag | Pipeline lag |
+| cost per million successful operations | Economic efficiency |
 
-Không lấy số operations **được submit** chia thời gian rồi báo throughput thành công nếu một phần batch trả lỗi hoặc retry sau đó.
+Do not divide **submitted** operations by elapsed time and report it as successful throughput if part of the batch returned errors or required retries.
 
-### 6.4. Tìm plateau và giới hạn vận hành
+### 6.4. Finding the Plateau and Operational Limit
 
-Với search indexing, một cách thử:
+For search indexing, one test progression:
 
 ~~~text
 50 ops -> 100 -> 200 -> 400 -> ...
-Giữ bytes cap và concurrency có cận.
+Keep bytes cap and concurrency bounded.
 ~~~
 
-Khi throughput tăng không đáng kể, nhưng p99 latency/heap/429 tăng, nên **dừng tăng batch size**. Nếu hai cấu hình gần nhau về throughput, ưu tiên cấu hình nhỏ hơn nếu nó giảm memory, tail latency và rủi ro retry.
+When throughput gains flatten out while p99 latency/heap/429s rise, **stop increasing batch size**. When two configurations yield similar throughput, prefer the smaller one if it reduces memory, tail latency, and retry risk.
 
-### 6.5. Không benchmark bằng cách phá tải production
+### 6.5. Do Not Benchmark by Overloading Production
 
-Chạy ở môi trường được cấp phép, có quota/budget rõ và workload đại diện. Nếu phải chạy canary production, cần rate limit/kill switch và đo ảnh hưởng đến traffic chính. Không Scan/reindex toàn bộ dữ liệu nguồn hay delete collections để reset test khi chưa có quyền.
+Run in an authorized environment with clear quotas/budgets and representative workloads. If a production canary is required, use rate limits/kill switches and measure impact on primary traffic. Do not scan/reindex all source data or delete collections to reset tests without authorization.
 
-## 7. Lựa chọn batch theo memory và concurrency
+## 7. Choosing Batch Parameters by Memory and Concurrency
 
-### 7.1. Tính upper bound sơ bộ
+### 7.1. Computing a Rough Upper Bound
 
-Một giới hạn vận hành:
+An operational limit calculation:
 
 ~~~text
 Safe Java memory for in-flight batch buffers = 256 MiB
@@ -435,9 +435,9 @@ Estimated in-flight memory per batch = 24 MiB
 Safe concurrent batches by buffer budget = floor(256/24) = 10
 ~~~
 
-Nhưng 10 chỉ là **upper bound lý thuyết**, chưa trừ buffers của SDK, threads, responses, retry queue, GC và phần heap khác. Hãy chọn thấp hơn và đo với profiling; **memory multiplier 3x** là giả định thử nghiệm, không phải hằng số Java.
+However, 10 is only a **theoretical upper bound**, before subtracting SDK buffers, threads, responses, retry queues, GC, and the rest of the heap. Choose lower and verify with profiling; **a 3x memory multiplier** is a test assumption, not a Java constant.
 
-### 7.2. Chỗ chiếm bộ nhớ không chỉ ở request body
+### 7.2. Memory Is Consumed Beyond the Request Body
 
 ~~~text
 Queue<DTO> in application
@@ -448,9 +448,9 @@ Queue<DTO> in application
   -> retry envelopes
 ~~~
 
-Nếu giữ cả năm bản copy của một batch 8 MiB, mức dùng heap và direct memory có thể lớn hơn 8 MiB nhiều lần.
+Holding five copies of an 8 MiB batch can consume several times more heap and direct memory than 8 MiB.
 
-### 7.3. Bounded queue + backpressure
+### 7.3. Bounded Queue + Backpressure
 
 ~~~mermaid
 flowchart LR
@@ -464,30 +464,30 @@ flowchart LR
     O --> C[Source checkpoint]
 ~~~
 
-Khi hết slots hoặc queue đầy, **tạm giảm nhận nguồn** hay áp flow control, không spawn futures vô hạn. Với dữ liệu đã durable trong Kafka/outbox, nên dùng source retention/replay thay vì giữ mọi payload trong RAM.
+When slots run out or the queue fills, **slow down source intake** or apply flow control instead of spawning unbounded futures. When data is already durable in Kafka/outbox, rely on source retention/replay rather than keeping every payload in RAM.
 
-### 7.4. Adaptive batch size: thay đổi có kiểm soát
+### 7.4. Adaptive Batch Size: Controlled Changes
 
-Một policy gợi ý:
+A suggested policy:
 
 ~~~text
-Nếu p95 latency thấp, 429≈0, backlog đang cao:
-  tăng maxOperations một bước nhỏ (không vượt hard limit)
+If p95 latency is low, 429≈0, and backlog is high:
+  increase maxOperations by a small step (never past hard limit)
 
-Nếu 429/timeout/memory pressure tăng:
-  giảm in-flight và/hoặc maxBytes, tăng backoff
+If 429/timeout/memory pressure rises:
+  reduce in-flight and/or maxBytes, increase backoff
 
-Nếu low traffic:
-  flush sớm theo maxWait để đạt freshness SLO
+If low traffic:
+  flush early via maxWait to meet freshness SLO
 ~~~
 
-Tránh thay cả `maxOps`, `maxBytes`, concurrency và timeout cùng lúc rồi không biết nguyên nhân. Chọn một controller ổn định, có min/max/hysteresis, theo dõi metric, rollback nhanh; không tăng batch chỉ vì p50 tốt trong khi p99 xấu.
+Avoid changing `maxOps`, `maxBytes`, concurrency, and timeout all at once and losing track of cause and effect. Pick a stable controller with min/max/hysteresis, monitor metrics, and roll back quickly; do not enlarge batches just because p50 looks good while p99 degrades.
 
-## 8. MongoDB: bulkWrite, ordered/unordered và driver splitting
+## 8. MongoDB: `bulkWrite`, Ordered/Unordered, and Driver Splitting
 
-### 8.1. `bulkWrite` không đồng nghĩa transaction toàn lô
+### 8.1. `bulkWrite` Does Not Equal a Whole-Batch Transaction
 
-MongoDB Java Sync Driver có:
+The MongoDB Java Sync Driver provides:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -514,22 +514,22 @@ void writeBatch(MongoCollection<Document> collection) {
 }
 ~~~
 
-`bulkWrite` gộp nhiều write operations; mặc định **không** biến toàn batch thành một ACID transaction. `ordered(true)` (mặc định) có thể dừng xử lý operations sau lỗi; `ordered(false)` cho phép hệ tiếp tục operations khác, có thể thực thi/reorder tùy khả năng driver/server/sharding.
+`bulkWrite` combines multiple write operations; by default it **does not** turn the batch into an ACID transaction. `ordered(true)` (default) may stop processing operations after an error; `ordered(false)` allows continuing other operations, which may be executed/reordered depending on driver/server/sharding capabilities.
 
-Nếu yêu cầu transaction đa document, phải dùng **MongoDB session/transaction** với giới hạn tài nguyên/lifecycle riêng; đừng chọn ordered bulk và gọi nó là transaction.
+If a multi-document transaction is required, you must use a **MongoDB session/transaction** with its own resource/lifecycle limits; do not pick ordered bulk and call it a transaction.
 
-### 8.2. Tài liệu công bố trần `maxWriteBatchSize`, không phải target
+### 8.2. Documentation Publishes the `maxWriteBatchSize` Ceiling, Not a Target
 
-MongoDB hiện tài liệu hóa `maxWriteBatchSize` mặc định **100.000** và driver có thể chia một danh sách lớn thành các server batches. Nhưng:
+MongoDB documents a default `maxWriteBatchSize` of **100,000**, and the driver can split a large list into server batches. However:
 
-- Giới hạn 16 MiB của **một BSON document** là một ràng buộc khác.
-- Driver/server còn có giới hạn message và encoded protocol.
-- Một `bulkWrite` gồm 50.000 writes có thể gây heap, locks, retry recovery và tail latency lớn dù được tự chia thành nhiều sub-batches.
-- Ordered/unordered ảnh hưởng kết quả khi có lỗi; cần đọc các write errors và indexes phù hợp.
+- The 16 MiB limit of **a single BSON document** is a separate constraint.
+- The driver/server also have message and encoded protocol limits.
+- A `bulkWrite` of 50,000 writes can still cause high heap, locks, retry recovery, and tail latency even when auto-split into sub-batches.
+- Ordered/unordered affects error behavior; you must inspect write errors and use proper indexes.
 
-**Ứng dụng vẫn nên chia một batch vận hành vừa phải** theo encoded bytes, operations và deadline, không ủy hết quản lý backlog cho driver.
+**The application should still size operational batches moderately** by encoded bytes, operation count, and deadline, rather than delegating all backlog management to the driver.
 
-### 8.3. Chú ý `MongoBulkWriteException`
+### 8.3. Mind `MongoBulkWriteException`
 
 ~~~java
 import com.mongodb.MongoBulkWriteException;
@@ -540,32 +540,32 @@ try {
 } catch (MongoBulkWriteException ex) {
     ex.getWriteErrors().forEach(error -> {
         int operationIndex = error.getIndex();
-        // Map operationIndex về original WriteModel/eventId.
-        // Không coi cả batch thất bại.
+        // Map operationIndex back to original WriteModel/eventId.
+        // Do not treat the whole batch as failed.
     });
-    // Còn cần xem write concern error và các thao tác
-    // chưa thực hiện/không rõ kết quả theo contract.
+    // Also inspect write concern errors and operations
+    // not executed/with unknown outcome per contract.
 }
 ~~~
 
-Không chỉ dùng `getWriteErrors().size()` rồi suy tất cả operations khác đã durable. `writeConcern`/network failure và retries có contract riêng. Nếu ordered bulk dừng khi lỗi đầu, operations phía sau có thể **chưa chạy**; không tự coi chúng là success.
+Do not just check `getWriteErrors().size()` and assume all other operations are durable. `writeConcern`/network failures and retries have their own contracts. If an ordered bulk stops at the first error, subsequent operations may **not have executed**; do not treat them as succeeded.
 
-### 8.4. Batch theo khóa nóng, shard và transaction duration
+### 8.4. Batching Under Hot Keys, Shards, and Transaction Duration
 
-Nếu nhiều writes cùng `_id` hoặc một shard key nóng, batch lớn có thể gây contention. Nếu batch gồm nhiều aggregate có thứ tự, `ordered(false)` có thể làm mất yêu cầu business ordering; cần per-key version guard/partitioned worker thay vì hy vọng thứ tự list Java được giữ.
+If many writes target the same `_id` or a hot shard key, large batches can cause contention. If a batch contains ordered operations for multiple aggregates, `ordered(false)` can break business ordering; use per-key version guards/partitioned workers rather than hoping Java list order is preserved.
 
-### 8.5. Mẫu xử lý oversize
+### 8.5. Oversize Handling Pattern
 
-Document vượt BSON document limit phải được sửa schema, tách blob ra GridFS/object storage hoặc lưu metadata/reference phù hợp. **Không** khắc phục bằng việc chỉ hạ số documents mỗi batch còn 1.
+A document exceeding the BSON document limit must have its schema fixed, blobs moved to GridFS/object storage, or metadata/references stored appropriately. **Do not** try to fix it merely by lowering the batch count to 1 document.
 
-## 9. Redis: pipeline giảm round trips nhưng phải giới hạn reply buffers
+## 9. Redis: Pipelining Reduces Round Trips Yet Reply Buffers Must Be Bounded
 
-### 9.1. Pipeline là tối ưu giao tiếp, không tự thành transaction
+### 9.1. Pipelining Is a Transport Optimization, Not Automatically a Transaction
 
-Redis pipelining gửi nhiều commands mà không chờ reply từng command, sau đó nhận kết quả:
+Redis pipelining sends multiple commands without waiting for each command's reply, then reads results:
 
 ~~~text
-Không pipeline:
+Without pipeline:
   SET key1 -> wait ACK
   SET key2 -> wait ACK
   SET key3 -> wait ACK
@@ -577,17 +577,17 @@ Pipeline:
   <- read replies
 ~~~
 
-Điều này giúp giảm tác động của network round-trip latency. Nhưng **pipelining không tự atomic**: command khác có thể được xen vào theo semantics của server/connection, và có thể có command thành công, command khác lỗi. Cần kiểm từng reply.
+This reduces the impact of network round-trip latency. However, **pipelining is not automatically atomic**: other commands can interleave per server/connection semantics, and one command can succeed while another fails. Inspect every reply.
 
-Muốn một nhóm thao tác Redis có semantics `MULTI/EXEC` hoặc Lua script, phải dùng cơ chế tương ứng; **đừng xem pipeline tự động tương đương `MULTI`**.
+To give a group of Redis operations `MULTI/EXEC` or Lua script semantics, use the corresponding mechanism; **never treat a pipeline as automatically equivalent to `MULTI`**.
 
-### 9.2. Vì sao pipeline quá dài gây tăng RAM?
+### 9.2. Why Does an Overly Long Pipeline Spike RAM?
 
-Redis cần buffer replies đang chờ client đọc. Với hàng trăm nghìn GET returning large values, không chỉ commands mà cả responses có thể chiếm memory đáng kể.
+Redis has to buffer replies waiting for the client to read them. With hundreds of thousands of `GET`s returning large values, not only commands but also responses can consume substantial memory.
 
-Tài liệu Redis lấy ví dụ **chia lô khoảng 10.000 commands**, đọc replies rồi gửi lô tiếp theo để hạn chế response buffer. Con số này là **ví dụ hướng dẫn**, không phải hard limit áp dụng cho mọi workload; GET value 1 MiB và SET key nhỏ không tương đương nhau.
+Redis documentation uses **batching around 10,000 commands**, reading replies, and sending the next batch as an example to bound response buffers. This number is an **illustrative guideline**, not a hard limit for every workload; `GET` on 1 MiB values and `SET` on tiny keys are not comparable.
 
-### 9.3. Lettuce async pipeline minh họa
+### 9.3. Illustrative Lettuce Async Pipeline
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -605,7 +605,7 @@ void sendCommands(
     RedisAsyncCommands<String, String> async = connection.async();
     List<RedisFuture<String>> replies = new ArrayList<>();
 
-    // Chỉ làm với connection dành riêng cho batch này.
+    // Only do this on a connection dedicated to this batch.
     connection.setAutoFlushCommands(false);
     try {
         for (String key : keys) {
@@ -613,7 +613,7 @@ void sendCommands(
         }
         connection.flushCommands();
 
-        // Phải kiểm tra từng reply và xử lý timeout.
+        // Must check every reply and handle timeouts.
         for (RedisFuture<String> reply : replies) {
             String status = reply.get(2, TimeUnit.SECONDS);
             if (!"OK".equals(status)) {
@@ -622,41 +622,41 @@ void sendCommands(
             }
         }
     } finally {
-        // Khôi phục chế độ flush, không để connection bị kẹt.
+        // Restore flush mode so the connection does not get stuck.
         connection.setAutoFlushCommands(true);
     }
 }
 ~~~
 
-Ví dụ dùng API Lettuce 6.x kiểu synchronous Java và **giả định `keys` đã được batcher giới hạn** theo count/bytes, có connection riêng không bị dùng đồng thời từ thread khác. `setAutoFlushCommands(false)` tác động ở cấp connection; đừng chỉnh nó trên connection dùng chung các request không liên quan rồi gây “mất” flush.
+This example uses the synchronous-style Lettuce 6.x Java API and **assumes `keys` has already been bounded by a batcher** in count/bytes, with a dedicated connection not shared concurrently across threads. `setAutoFlushCommands(false)` affects the connection level; do not toggle it on a connection shared with unrelated requests and cause "lost" flushes.
 
-Nếu timeout sau khi gửi, một số SET có thể đã thực hiện. Dùng deterministic SET cho cache khác với `INCR`/`LPUSH` có thể tạo hiệu ứng lặp; retry cần xét semantics từng command.
+If a timeout occurs after sending, some `SET`s may have already executed. Using a deterministic `SET` for cache differs from `INCR`/`LPUSH` which can create duplicate effects; retries must consider each command's semantics.
 
-### 9.4. Redis Cluster và khóa phân tán
+### 9.4. Redis Cluster and Distributed Keys
 
-Với Redis Cluster, keys có thể thuộc các hash slots/nodes khác nhau. Client có thể định tuyến/pipeline theo node tùy API, nhưng:
+With Redis Cluster, keys can belong to different hash slots/nodes. The client may route/pipeline per node depending on the API, but:
 
-- Không mặc định mọi command trong pipeline nằm cùng một atomic boundary.
-- Các thao tác đa key `MGET`, `MSET`, `EVAL` hoặc `MULTI` có ràng buộc slot/cross-slot theo hệ đang dùng.
-- Không dùng key hash tag tùy tiện để dồn mọi tenant vào một hot slot.
-- Phải đo response bytes và memory riêng cho GET lớn.
+- Do not assume all commands in a pipeline share a single atomic boundary.
+- Multi-key operations like `MGET`, `MSET`, `EVAL`, or `MULTI` have slot/cross-slot constraints depending on the setup.
+- Do not abuse hash tags to cram every tenant into one hot slot.
+- Measure response bytes and memory separately for large `GET`s.
 
-### 9.5. Giới hạn theo reply bytes, không chỉ command count
+### 9.5. Bound by Reply Bytes, Not Just Command Count
 
-Một pipeline 500 `GET` có thể tạo phản hồi lớn hơn pipeline 5.000 `SET`:
+A pipeline of 500 `GET`s can generate a much larger response than a pipeline of 5,000 `SET`s:
 
 ~~~text
 500 GET x 128 KiB value ~ 62.5 MiB data replies.
-5.000 SET x "OK" reply ~ rất nhỏ so với trường hợp trên.
+5,000 SET x "OK" reply ~ tiny compared to the above.
 ~~~
 
-Giữ đồng thời ba ngưỡng: **maxCommands, maxExpectedReplyBytes, maxInFlight/timeout**. Với cache read, cân nhắc `MGET` khi phù hợp key distribution và giới hạn payload; không gom tất cả keys toàn hệ vào một request.
+Enforce all three thresholds simultaneously: **maxCommands, maxExpectedReplyBytes, maxInFlight/timeout**. For cache reads, consider `MGET` when key distribution and payload limits suit it; do not shove every key in the system into one request.
 
-## 10. Cassandra: `BATCH` có ý nghĩa về mutation, không phải bulk throughput mặc định
+## 10. Cassandra: `BATCH` Has Mutation Semantics, Not Default Bulk Throughput
 
-### 10.1. BATCH nhiều phân vùng có thể tệ hơn các writes thường
+### 10.1. Multi-Partition `BATCH` Can Perform Worse Than Individual Writes
 
-Ví dụ không nên làm chỉ vì “ít network calls hơn”:
+An anti-pattern to avoid doing merely for "fewer network calls":
 
 ~~~cql
 BEGIN BATCH
@@ -672,33 +672,33 @@ BEGIN BATCH
 APPLY BATCH;
 ~~~
 
-Đây là ví dụ schema/giá trị CQL minh họa; kiểu `day`, `ts` cần khớp table thật. Ba rows thuộc nhiều partition keys, nên logged batch có thể tạo thêm **batchlog/coordinator work**. Cassandra BATCH không được thiết kế làm công cụ tăng throughput đa partition như JDBC batch.
+This is an illustrative CQL schema/values example; the types of `day` and `ts` must match the actual table. The three rows span multiple partition keys, so a logged batch can add extra **batchlog/coordinator work**. Cassandra `BATCH` was not designed as a multi-partition throughput booster like JDBC batching.
 
-### 10.2. Single-partition và multi-partition khác nhau
+### 10.2. Single-Partition and Multi-Partition Differ
 
-| Cách viết | Khi phù hợp | Rủi ro |
+| Approach | When appropriate | Risk |
 | --- | --- | --- |
-| Nhiều mutations cùng partition | Có thể cần atomicity trong partition/use case | Partition rộng, payload/locks/tombstones |
-| Logged batch nhiều partitions | Khi cần cùng nhóm mutation được batchlog bảo vệ theo semantics | Coordinator/batchlog overhead; không phải full isolation SQL |
-| Unlogged batch nhiều partitions | Rất thận trọng; không bảo đảm cùng kiểu atomicity | Partial application sau failure |
-| Counter batch | Chỉ cho use case counter theo contract | Counter updates không idempotent, retry có thể cộng lại |
-| Nhiều async prepared statements | Workload độc lập nhiều partition | Cần in-flight cap, backpressure và error handling |
+| Multiple mutations in same partition | When atomicity within a partition/use case is needed | Wide partitions, payload/locks/tombstones |
+| Multi-partition logged batch | When the mutation group needs batchlog protection per semantics | Coordinator/batchlog overhead; not full SQL isolation |
+| Multi-partition unlogged batch | Very cautiously; does not provide the same atomicity guarantee | Partial application after failure |
+| Counter batch | Only for counter use cases per contract | Counter updates are not idempotent; retries can double-count |
+| Multiple async prepared statements | Independent multi-partition workloads | Needs in-flight cap, backpressure, and error handling |
 
-Đừng lấy chữ **BATCH** trong Cassandra để suy “all-or-nothing SQL transaction cho nhiều query đọc/ghi tùy ý”. Cassandra CQL BATCH chỉ hỗ trợ các mutation statement theo quy tắc, có isolation giới hạn và có đặc tính thứ tự/timestamp khác SQL.
+Do not read the word **BATCH** in Cassandra and assume "an all-or-nothing SQL transaction for arbitrary read/write queries." Cassandra CQL `BATCH` supports only mutation statements per rules, has limited isolation, and has ordering/timestamp characteristics different from SQL.
 
-### 10.3. Ngưỡng warning không phải batch size mục tiêu
+### 10.3. Warning Thresholds Are Not Target Batch Sizes
 
-Theo cấu hình Cassandra được tài liệu hóa, `batch_size_warn_threshold` mặc định **5 KiB** và `batch_size_fail_threshold` mặc định **50 KiB** cho **multi-partition batch** ở bản cấu hình tương ứng. Ngưỡng này có thể thay đổi theo version/deployment; còn có cảnh báo unlogged batch trải qua nhiều partitions.
+Per documented Cassandra configuration, `batch_size_warn_threshold` defaults to **5 KiB** and `batch_size_fail_threshold` defaults to **50 KiB** for **multi-partition batches** in the corresponding configuration version. These thresholds may vary by version/deployment; there is also a warning for unlogged batches spanning multiple partitions.
 
-Không suy:
+Do not infer:
 
 ~~~text
-50 KiB là hard quota chung cho mọi Cassandra batch.
+50 KiB is a universal hard quota for every Cassandra batch.
 ~~~
 
-Hãy kiểm cấu hình cluster thực và hiểu ngưỡng phụ thuộc loại batch. Một logged batch lớn nhiều partitions vẫn có thể gây vấn đề dù bạn tăng fail threshold lên; tăng ngưỡng chỉ dời điểm cảnh báo/từ chối, **không làm giảm coordinator cost**.
+Check the actual cluster configuration and understand that thresholds depend on batch type. A large multi-partition logged batch can still cause issues even if you raise the fail threshold; raising the threshold only moves the warning/rejection point, **it does not reduce coordinator cost**.
 
-### 10.4. Java Driver 4 — batch cùng partition
+### 10.4. Java Driver 4 — Same-Partition Batch
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -735,21 +735,21 @@ void insertSamePartition(
 }
 ~~~
 
-Ví dụ minh họa một batch đã được giới hạn trước, **mọi row phải thuộc cùng partition** theo schema `(tenant_id, device_id, day)` giả định; kiểm data model thực và Java Driver/codec `LocalDate` tương ứng. Không coi `UNLOGGED` là lựa chọn tốt mặc định cho nhiều partition hoặc mọi invariant. Với lượng telemetry lớn, cân nhắc nhiều prepared asynchronous writes với bounded concurrency.
+This example illustrates a pre-bounded batch where **every row must belong to the same partition** under the assumed `(tenant_id, device_id, day)` schema; verify the actual data model and corresponding Java Driver/`LocalDate` codec. Do not treat `UNLOGGED` as the default choice across multiple partitions or for every invariant. For high telemetry volumes, consider multiple prepared asynchronous writes with bounded concurrency.
 
-### 10.5. Đặc tính timestamp và thứ tự
+### 10.5. Timestamp and Ordering Characteristics
 
-Cassandra có conflict resolution theo timestamp. Nếu hai mutations cùng column có timestamp bằng nhau, **thứ tự viết statements trong CQL BATCH không tự quy định thứ tự trạng thái cuối** theo trực giác “dòng dưới thắng”. Nếu workflow cần bảo đảm version/order, chọn timestamp/idempotency semantics và mô hình khóa phù hợp, không nhồi mutations vào một BATCH.
+Cassandra resolves conflicts by timestamp. If two mutations to the same column share the same timestamp, **the order statements appear in a CQL `BATCH` does not dictate final state order** under a "last line wins" intuition. If a workflow needs version/order guarantees, choose appropriate timestamp/idempotency semantics and key modeling rather than stuffing mutations into a `BATCH`.
 
-### 10.6. Batch đúng partition nhưng quá lớn vẫn nguy hiểm
+### 10.6. Even a Same-Partition Batch Can Be Dangerous If Too Large
 
-Ngay cả khi cùng một partition, một batch gồm 100.000 telemetry rows có thể tạo payload, coordinator/replica pressure và p99 latency lớn. Batching không phải lý do để xây **wide partition** vô hạn; time bucketing, clustering key, compaction, TTL và query patterns vẫn là quyết định nền.
+Even within one partition, a batch of 100,000 telemetry rows can create large payloads, coordinator/replica pressure, and high p99 latency. Batching is no excuse to build an unbounded **wide partition**; time bucketing, clustering keys, compaction, TTLs, and query patterns remain foundational decisions.
 
-## 11. Neo4j: `UNWIND` và transaction theo batches
+## 11. Neo4j: `UNWIND` and Batched Transactions
 
-### 11.1. `UNWIND` gom rows vào một query
+### 11.1. `UNWIND` Packs Rows into One Query
 
-Ví dụ tạo/cập nhật một số device:
+Example creating/updating a set of devices:
 
 ~~~cypher
 UNWIND $rows AS row
@@ -759,15 +759,15 @@ SET d.status = row.status,
 RETURN count(d) AS processed
 ~~~
 
-Một query với `UNWIND $rows` giúp tránh một HTTP/Bolt round trip trên mỗi row, nhưng:
+A single query with `UNWIND $rows` avoids one HTTP/Bolt round trip per row, yet:
 
-- `rows` lớn tốn bộ nhớ client/server, query planner/execution state.
-- Một transaction lớn giữ locks và transaction state dài.
-- `MERGE` cần unique constraint ở khóa business để tránh duplicates dưới concurrent writes.
-- Không tự bảo vệ stale events nếu chỉ `SET sourceVersion` bằng giá trị bất kỳ.
-- Một callback managed transaction có thể được **gọi lại** khi lỗi retryable; không đặt email/HTTP side effect trong callback.
+- Large `$rows` consumes client/server memory and query planner/execution state.
+- A large transaction holds locks and transaction state longer.
+- `MERGE` needs a unique constraint on the business key to prevent duplicates under concurrent writes.
+- Simply `SET`ting `sourceVersion` with an arbitrary value does not automatically guard against stale events.
+- A managed transaction callback can be **invoked again** on retryable errors; do not put email/HTTP side effects inside the callback.
 
-### 11.2. Java Driver managed write
+### 11.2. Java Driver Managed Write
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -804,11 +804,11 @@ long upsertDeviceChunk(
 }
 ~~~
 
-Ví dụ **không** bao gồm version guard; chỉ dùng làm mẫu truyền danh sách rows. Khi có concurrent updates cùng device, cần conditional/version-safe flow được kiểm chứng với Neo4j concurrency semantics, và không đưa cùng device v7/v8 vào nhiều in-flight batches không có ordering.
+This example **does not** include a version guard; it only demonstrates passing a list of rows. When concurrent updates hit the same device, a conditional/version-safe flow verified against Neo4j concurrency semantics is required, and do not put the same device's v7 and v8 into multiple unordered in-flight batches.
 
-### 11.3. `CALL { ... } IN TRANSACTIONS`: commit từng nhóm
+### 11.3. `CALL { ... } IN TRANSACTIONS`: Committing Per Group
 
-Neo4j có thể chia một lượng lớn input rows thành các **inner transactions**:
+Neo4j can split a large number of input rows into **inner transactions**:
 
 ~~~cypher
 UNWIND $rows AS row
@@ -818,42 +818,42 @@ CALL (row) {
 } IN TRANSACTIONS OF 500 ROWS
 ~~~
 
-Lưu ý quan trọng:
+Important notes:
 
-- Theo Neo4j Cypher hiện đại, `CALL {...} IN TRANSACTIONS` phải chạy trong **implicit/auto-commit transaction**, ví dụ `Session.run(...)`, **không** đặt trong `session.executeWrite(tx -> ...)`.
-- Mỗi inner transaction có thể commit riêng. Nếu batch sau lỗi, **các batch đã commit trước không tự rollback**.
-- `500 ROWS` là **batch size do ứng dụng chọn**, không phải limit hard; mặc định hiện hành trong tài liệu được đối chiếu có thể là 1.000 rows nếu không chỉ định.
-- Khi chạy nhiều inner transactions đồng thời theo khả năng của phiên bản, thứ tự và deadlocks cần kiểm chứng riêng.
-- Đừng trả cursor chưa tiêu thụ rồi đóng session; `.consume()`/result lifecycle phải đúng.
+- In modern Neo4j Cypher, `CALL {...} IN TRANSACTIONS` must run in an **implicit/auto-commit transaction**, such as `Session.run(...)`, **not** inside `session.executeWrite(tx -> ...)`.
+- Each inner transaction can commit separately. If a later batch fails, **previously committed batches do not automatically roll back**.
+- `500 ROWS` is an **application-chosen batch size**, not a hard limit; the current default in referenced documentation can be 1,000 rows if unspecified.
+- When running multiple inner transactions concurrently where supported by the version, ordering and deadlocks must be verified separately.
+- Never return an unconsumed cursor and close the session; `.consume()`/result lifecycle must be handled properly.
 
-Tài liệu: [Neo4j CALL subqueries in transactions](https://neo4j.com/docs/cypher-manual/current/subqueries/subqueries-in-transactions/) và [Java Driver implicit transactions](https://neo4j.com/docs/java-manual/current/query-advanced/).
+References: [Neo4j CALL subqueries in transactions](https://neo4j.com/docs/cypher-manual/current/subqueries/subqueries-in-transactions/) and [Java Driver implicit transactions](https://neo4j.com/docs/java-manual/current/query-advanced/).
 
-### 11.4. Chọn giữa transaction dài và batches có partial commit
+### 11.4. Choosing Between Long Transactions and Partial-Commit Batches
 
-| Thiết kế | Lợi ích | Giới hạn |
+| Design | Benefit | Limitation |
 | --- | --- | --- |
-| Một managed transaction `UNWIND` 200 rows | Một transaction boundary ngắn, code rõ | Retry callback có thể chạy lại toàn khối |
-| `CALL ... IN TRANSACTIONS OF 500 ROWS` cho import lớn | Commit từng khối, giảm long-running transaction | Partial commits và cần checkpoint/repair |
-| Mỗi row một managed transaction | Dễ cô lập lỗi | Round trips và overhead cao |
+| One managed transaction `UNWIND` 200 rows | Short single transaction boundary, clear code | Callback retry may rerun the entire block |
+| `CALL ... IN TRANSACTIONS OF 500 ROWS` for large imports | Commits per chunk, reduces long-running transactions | Partial commits, requires checkpoints/repair |
+| One managed transaction per row | Easy error isolation | High round trips and overhead |
 
-Không chọn size chỉ theo “số row”; một row tạo 1 node khác với một row tạo 1.000 relationships hoặc traverse nhiều hops.
+Do not pick size purely by "row count"; a row creating 1 node differs greatly from a row creating 1,000 relationships or traversing many hops.
 
-## 12. DynamoDB: hai loại Batch API có quota khác nhau
+## 12. DynamoDB: Two Batch APIs with Different Quotas
 
-### 12.1. `BatchWriteItem`: count và request bytes
+### 12.1. `BatchWriteItem`: Count and Request Bytes
 
-Theo AWS DynamoDB API Reference:
+Per the AWS DynamoDB API Reference:
 
-- **Tối đa 25** `PutRequest`/`DeleteRequest` trong một call.
-- Tối đa **16 MB request**; representation của item trong DynamoDB JSON có thể lớn hơn kích thước item khi lưu.
-- **400 KB mỗi item khi lưu**.
-- Không hỗ trợ `UpdateItem` hoặc condition expressions theo từng put/delete.
-- Không atomic cho **toàn bộ 25 operations**, dù mỗi put/delete là một thao tác riêng có atomicity.
-- Có thể trả `UnprocessedItems`, cần retry **chỉ subset chưa được xử lý**.
+- **Maximum 25** `PutRequest`/`DeleteRequest` items per call.
+- Maximum **16 MB request**; the DynamoDB JSON representation of an item can be larger than its stored item size.
+- **400 KB per stored item**.
+- Does not support `UpdateItem` or per-put/delete condition expressions.
+- Not atomic across **all 25 operations**, even though each put/delete has individual atomicity.
+- Can return `UnprocessedItems`, requiring retry of **only the unprocessed subset**.
 
-Một request chứa nhiều operation đối với **cùng primary key của cùng table** có thể không hợp lệ; đừng ném hai update liên tiếp của cùng item vào cùng BatchWriteItem rồi trông chờ thứ tự ổn định.
+A request containing multiple operations targeting **the same primary key in the same table** can be invalid; never throw two consecutive updates for the same item into the same `BatchWriteItem` hoping for deterministic order.
 
-### 12.2. AWS SDK for Java 2.x — tạo request
+### 12.2. AWS SDK for Java 2.x — Creating a Request
 
 ~~~java
 import java.util.List;
@@ -888,47 +888,47 @@ void putTwoOrders(DynamoDbClient dynamo) {
             dynamo.batchWriteItem(request);
 
     if (!response.unprocessedItems().isEmpty()) {
-        // Durable handoff, bounded backoff và retry đúng
-        // response.unprocessedItems(), không retry toàn batch.
+        // Durable handoff, bounded backoff, and retry only
+        // response.unprocessedItems(), not the entire batch.
     }
 }
 ~~~
 
-Đoạn này chưa triển khai retry/queue; nó cố ý nêu đúng cơ chế `UnprocessedItems`. Một response HTTP thành công **không chứng minh mọi item đã xử lý**. Phải xét throttling, quota và policy retry của AWS SDK trước khi tạo vòng retry bên ngoài.
+This snippet omits retry/queue implementation to deliberately highlight the `UnprocessedItems` mechanism. A successful HTTP response **does not prove every item was processed**. Account for throttling, quotas, and AWS SDK retry policies before wrapping an outer retry loop.
 
-### 12.3. `BatchGetItem` không đảm bảo trả đủ 100 keys
+### 12.3. `BatchGetItem` Does Not Guarantee Returning All 100 Keys
 
-Một call có thể yêu cầu tối đa **100 primary keys** và trả tối đa **16 MB**; có thể trả `UnprocessedKeys` vì capacity, response size hoặc giới hạn đọc từng partition, và response items không bảo đảm đúng thứ tự keys đầu vào.
+A call can request up to **100 primary keys** and return up to **16 MB**; it can return `UnprocessedKeys` due to capacity, response size, or per-partition read limits, and returned items are not guaranteed to match input key order.
 
-Một ứng dụng phải:
+An application must:
 
-1. Map items theo primary key, không theo vị trí.
-2. Phân biệt **không có item** với **key chưa xử lý**.
-3. Retry chỉ `UnprocessedKeys` với backoff.
-4. Giới hạn overall deadline, page/round count.
-5. Chọn consistency mode theo table/index API thực.
+1. Map items by primary key, not position.
+2. Distinguish **item does not exist** from **unprocessed key**.
+3. Retry only `UnprocessedKeys` with backoff.
+4. Bound overall deadline and page/round counts.
+5. Select consistency mode per the actual table/index API.
 
-Nếu cần `ConditionExpression` cho write hoặc transaction nhiều items theo invariant, `BatchWriteItem` không thay được `TransactWriteItems`/`UpdateItem`. Mỗi API có quota và semantics riêng.
+If a write needs a `ConditionExpression` or a multi-item invariant transaction, `BatchWriteItem` cannot replace `TransactWriteItems`/`UpdateItem`. Each API has its own quotas and semantics.
 
-### 12.4. Vì sao 25 items có thể vẫn quá nhiều?
+### 12.4. Why Can 25 Items Still Be Too Many?
 
-Ví dụ 25 items mỗi item 300 KB khi lưu:
+For example, 25 items at 300 KB stored size each:
 
 ~~~text
-25 * 300 KB ~ 7.5 MB dữ liệu item
+25 * 300 KB ~ 7.5 MB item data
 + DynamoDB JSON request overhead
-+ WCU cho những item write và index updates
++ WCU for those item writes and index updates
 ~~~
 
-Đây có thể là request hợp lệ theo count, nhưng tiêu thụ capacity cao và có thể gây `UnprocessedItems`. Nếu tất cả cùng partition key nóng, cũng có thể tạo bottleneck. Giảm batch count không làm đổi business hot key, nhưng giúp điều tiết load và giới hạn retry amplification.
+This may be valid by count, yet consume high capacity and trigger `UnprocessedItems`. If all target the same hot partition key, it can also create a bottleneck. Lowering batch count does not change a business hot key, but it throttles load and limits retry amplification.
 
-### 12.5. Lập kế hoạch theo đúng serializer
+### 12.5. Plan Using the Right Serializer
 
-Với DynamoDB, `Map<String, AttributeValue>` và body DynamoDB JSON có overhead về tên attributes/types. **Không lấy `String.length()` của giá trị item rồi so với 16 MB request limit**. Dùng API/protocol marshaller phù hợp hoặc estimator được kiểm thử; giữ headroom, và bảo vệ `maxItemBytes` theo **cách tính kích thước item của DynamoDB**.
+With DynamoDB, `Map<String, AttributeValue>` and DynamoDB JSON bodies carry overhead for attribute names/types. **Do not compare `String.length()` of item values against the 16 MB request limit.** Use the appropriate API/protocol marshaller or a tested estimator; maintain headroom and enforce `maxItemBytes` according to **DynamoDB's item size calculation rules**.
 
-## 13. Elasticsearch và OpenSearch: Bulk theo NDJSON, bytes và partial errors
+## 13. Elasticsearch and OpenSearch: Bulk via NDJSON, Bytes, and Partial Errors
 
-### 13.1. Mỗi action đóng góp số dòng khác nhau
+### 13.1. Different Actions Contribute Different Line Counts
 
 ~~~text
 {"index":{"_index":"products-v3","_id":"shop-a|p-01"}}
@@ -936,7 +936,7 @@ Với DynamoDB, `Map<String, AttributeValue>` và body DynamoDB JSON có overhea
 {"delete":{"_index":"products-v3","_id":"shop-a|p-02"}}
 ~~~
 
-Đoạn trên có **hai operations và ba dòng NDJSON**, với **newline cuối**. Do đó:
+The snippet has **two operations and three NDJSON lines**, with a **trailing newline**. Therefore:
 
 ~~~text
 maxOperations = number of actions
@@ -944,15 +944,15 @@ maxBytes = UTF-8 bytes of all action/source lines
            + newlines (and applicable transport overhead)
 ~~~
 
-Không đếm số JSON lines như số actions. Một batch gồm 500 deletes thường nhỏ hơn batch 500 index documents lớn.
+Do not count JSON lines as actions. A batch of 500 deletes is usually much smaller than a batch of 500 large indexed documents.
 
-### 13.2. Giới hạn request vs mục tiêu benchmark
+### 13.2. Request Limits vs. Benchmark Targets
 
-Elasticsearch có cấu hình `http.max_content_length` mặc định `100mb` trong tài liệu networking (với giới hạn xét body trước nén), nhưng **100 MB không phải kích thước được khuyên dùng**.
+Elasticsearch defaults `http.max_content_length` to `100mb` in its networking documentation (measuring the uncompressed body), yet **100 MB is not a recommended size**.
 
-Hướng dẫn Elastic về tối ưu indexing khuyến nghị thử tăng số docs/size cho đến khi throughput đạt plateau và tránh bulk quá lớn gây memory pressure; không có một số `maxOperations` cố định tốt cho mọi cluster.
+Elastic's indexing performance guidance recommends gradually increasing doc count/size until throughput plateaus while avoiding oversized bulk requests that cause memory pressure; there is no single fixed `maxOperations` optimal for every cluster.
 
-Ví dụ operational limits để thử:
+Example operational limits to test:
 
 ~~~text
 maxOperations = 500
@@ -962,9 +962,9 @@ maxWait = 1 second
 maxInFlightBulks = 2
 ~~~
 
-Các số này là **cấu hình mẫu, không phải quota sản phẩm**.
+These numbers are **sample settings, not product quotas**.
 
-### 13.3. `errors=true` và status từng item
+### 13.3. `errors=true` and Per-Item Status
 
 ~~~json
 {
@@ -979,27 +979,27 @@ Các số này là **cấu hình mẫu, không phải quota sản phẩm**.
 }
 ~~~
 
-Kết quả có thể là:
+Possible interpretation:
 
-- `p-01`: thành công, không retry.
-- `p-02`: lỗi mapping, cần sửa payload/schema/DLQ.
-- `p-03`: có thể retry subset sau backoff, giảm áp lực.
+- `p-01`: succeeded, do not retry.
+- `p-02`: mapping error, fix payload/schema/DLQ.
+- `p-03`: retryable subset after backoff, reduce pressure.
 
-Một bulk HTTP 200 có thể có `errors=true`. Khi response mất, có thể không biết tài liệu nào đã áp; cần deterministic `_id`, source version, idempotency/reconciliation.
+An HTTP 200 bulk response can still have `errors=true`. When a response is lost, it may be unclear which documents were applied; use deterministic `_id`, source versions, and idempotency/reconciliation.
 
-### 13.4. Điều chỉnh count và concurrent workers cùng nhau
+### 13.4. Tuning Count and Concurrent Workers Together
 
-Nếu nâng batch từ 500 lên 2.000 operations và đồng thời nâng in-flight từ 2 lên 16, tải có thể tăng **nhiều lần**, 429/GC và indexing pressure cao hơn dù throughput cuối không tăng.
+Raising batch size from 500 to 2,000 operations while simultaneously raising in-flight from 2 to 16 can multiply load **many times over**, spiking 429s/GC and indexing pressure even though final throughput does not improve.
 
-Benchmark **từng trục**, theo dõi response bytes, per-item errors, p99 latency, merge pressure và source-to-search lag. Không retry toàn bulk khi chỉ một phần item lỗi.
+Benchmark **one axis at a time**, watching response bytes, per-item errors, p99 latency, merge pressure, and source-to-search lag. Do not retry the entire bulk when only part of the items failed.
 
-### 13.5. `refresh` không thay batch size
+### 13.5. `refresh` Does Not Replace Batch Sizing
 
-Bulk thành công có thể chưa search-visible cho đến refresh. `refresh=true` mỗi batch có thể tạo segment pressure và làm throughput xấu đi; `refresh=wait_for` tăng độ trễ ACK theo điều kiện refresh. Quyết định refresh theo freshness SLO, không dùng nó như cách “sửa” vấn đề chọn lô.
+A succeeded bulk request may not be search-visible until refresh. `refresh=true` per batch can create segment pressure and degrade throughput; `refresh=wait_for` increases ACK latency waiting on refresh conditions. Choose refresh behavior per freshness SLO, not as a "fix" for batch sizing.
 
-## 14. Một bảng cấu hình thống nhất chỉ có thể chứa những giới hạn chung
+## 14. A Unified Configuration Table Can Only Hold Common Bounds
 
-### 14.1. Config ở tầng batcher
+### 14.1. Batcher-Level Config
 
 ~~~yaml
 batching:
@@ -1012,9 +1012,9 @@ batching:
   maxAttempts: 6
 ~~~
 
-Đây là cấu hình **ví dụ cho một search Bulk worker**, không áp thẳng cho DynamoDB BatchWriteItem hay Cassandra. Khi chạy DynamoDB, cấu hình phải được **validate/clip theo hard API limits**. Khi chạy Redis, thêm `maxExpectedReplyBytes`; khi chạy time-series, cần `maxPoints`, time bucket và duplicate semantics.
+This is an **example config for a search Bulk worker**, not directly applicable to DynamoDB `BatchWriteItem` or Cassandra. When targeting DynamoDB, the config must be **validated/clamped to hard API limits**. For Redis, add `maxExpectedReplyBytes`; for time-series, add `maxPoints`, time buckets, and duplicate semantics.
 
-### 14.2. Capability/limit adapter phải trả rõ
+### 14.2. Capability/Limit Adapter Must Declare Limits Explicitly
 
 ~~~java
 record BatchServiceLimits(
@@ -1026,23 +1026,23 @@ record BatchServiceLimits(
         String semanticsVersion) {}
 ~~~
 
-`maxOperations` trong record chỉ nên được điền bằng **verified hard cap hoặc internal policy** với tên/nguồn rõ. Nếu provider không có hard count cap đã xác minh, đừng lấy 500 tự chọn làm “giới hạn cứng của SDK”; giữ `ServiceCapabilities` và `OperationalPolicy` tách biệt.
+`maxOperations` in this record should only be populated with a **verified hard cap or internal policy** with clear naming/source. If a provider has no verified hard count cap, do not treat a self-chosen 500 as an "SDK hard limit"; keep `ServiceCapabilities` and `OperationalPolicy` separate.
 
-### 14.3. Ma trận quyết định theo yêu cầu
+### 14.3. Decision Matrix by Requirement
 
-| Tình huống | Giới hạn chi phối | Hướng giải |
+| Scenario | Governing limit | Resolution |
 | --- | --- | --- |
-| DynamoDB 26 puts nhỏ | Hard count 25 | Chia 25 + 1 |
-| DynamoDB 12 items rất lớn | Request bytes/item size/WCU | Đo đúng API representation; có thể chia nhỏ |
-| MongoDB 10.000 docs 5 KB | Driver, serialized bytes, latency | Chia operational batches nhỏ rồi benchmark |
-| Redis 1.000 GET values 1 MiB | Reply bytes/memory | Chia nhỏ, streaming/scan pattern phù hợp |
-| Cassandra 200 writes nhiều partitions | Coordinator/batchlog/partition semantics | Tránh một CQL logged batch to; async writes bounded |
-| Neo4j 1 triệu nodes | Transaction memory/locks | Batches có checkpoint, `CALL ... IN TRANSACTIONS` khi phù hợp |
-| Search 500 docs p99 1 MiB | NDJSON bytes/heap/429 | Byte cap và per-item oversize path |
+| DynamoDB 26 small puts | Hard count 25 | Split 25 + 1 |
+| DynamoDB 12 very large items | Request bytes/item size/WCU | Measure actual API representation; may split smaller |
+| MongoDB 10,000 5 KB docs | Driver, serialized bytes, latency | Split into moderate operational batches and benchmark |
+| Redis 1,000 1 MiB `GET` values | Reply bytes/memory | Split smaller, use appropriate streaming/scan pattern |
+| Cassandra 200 multi-partition writes | Coordinator/batchlog/partition semantics | Avoid one large CQL logged batch; bounded async writes |
+| Neo4j 1 million nodes | Transaction memory/locks | Checkpointed batches, `CALL ... IN TRANSACTIONS` when appropriate |
+| Search 500 docs p99 1 MiB | NDJSON bytes/heap/429 | Byte cap and per-item oversize path |
 
-### 14.4. Điều chỉnh theo từng tenant/index
+### 14.4. Per-Tenant/Index Adjustment
 
-Một tenant tạo 80% traffic có thể dùng hết batcher capacity. Cân nhắc fair queue hoặc token bucket **theo tenant/index/partition workload**:
+One tenant generating 80% of traffic can monopolize batcher capacity. Consider fair queues or token buckets **per tenant/index/partition workload**:
 
 ~~~text
 Queue tenant A -> quota/concurrency group A
@@ -1050,74 +1050,74 @@ Queue tenant B -> quota/concurrency group B
 Shared max in-flight -> provider global budget
 ~~~
 
-Không giữ mutex toàn hệ lâu đến mức một tenant hot làm mọi tenant chờ. Nhưng tách queue không tự sửa hot shard/partition key; data modeling vẫn cần thiết.
+Do not hold a system-wide mutex long enough for one hot tenant to stall everyone else. However, separate queues do not fix a hot shard/partition key; data modeling is still required.
 
-## 15. Kiểm toán chi phí và các hệ quả theo partition
+## 15. Cost Auditing and Partition Consequences
 
-### 15.1. Số requests ít hơn không tự là chi phí thấp hơn
+### 15.1. Fewer Requests Does Not Automatically Mean Lower Cost
 
-Một batch lớn có thể giảm network overhead nhưng:
+A large batch can reduce network overhead, yet:
 
-- DynamoDB vẫn tính WCU/RCU theo item/mode/index.
-- MongoDB vẫn ghi journal và cập nhật indexes theo data.
-- Cassandra có coordinator/batchlog/compaction/replica costs.
-- Redis server vẫn thực thi từng command và buffer replies.
-- Neo4j vẫn giữ locks/query execution state.
-- Elasticsearch vẫn cần index segments, refresh/merge và replicas.
+- DynamoDB still bills WCU/RCU per item/mode/index.
+- MongoDB still writes the journal and updates indexes per document.
+- Cassandra still pays coordinator/batchlog/compaction/replica costs.
+- Redis still executes every command and buffers replies.
+- Neo4j still maintains locks/query execution state.
+- Elasticsearch still indexes segments, refreshes/merges, and replicates.
 
-Do đó bài toán tối ưu là **giá trên operation thành công với latency/reliability SLO**, không chỉ giá per HTTP request.
+Therefore the optimization target is **cost per successful operation within latency/reliability SLOs**, not just cost per HTTP request.
 
-### 15.2. Chunking không sửa một partition key nóng
+### 15.2. Chunking Does Not Fix a Hot Partition Key
 
 ~~~text
-1.000.000 writes -> cùng DynamoDB partition key / Redis hot key
+1,000,000 writes -> same DynamoDB partition key / Redis hot key
 ~~~
 
-Chia thành 2.000 requests x 500 vẫn đưa tổng tải tới **cùng hot key**, thậm chí API hard limit có thể thấp hơn 500. Cần xét key distribution, bucket/shard, throughput allocation, batching theo partition và data access patterns.
+Splitting into 2,000 requests × 500 still funnels all load onto the **same hot key**, and the API's hard limit may even be below 500. Evaluate key distribution, bucketing/sharding, throughput allocation, per-partition batching, and data access patterns.
 
-### 15.3. Cùng byte budget, độ phức tạp thao tác khác nhau
+### 15.3. Equal Byte Budgets, Different Operation Complexity
 
-Một Neo4j row tạo một node nhỏ khác với một row traverse hàng trăm relationships rồi tạo nhiều cạnh. Một Cassandra write vào partition nhỏ khác với update trên partition quá rộng. Một document Elasticsearch có nested fields và ingest pipeline script đắt hơn document thuần.
+A Neo4j row creating one small node differs widely from a row traversing hundreds of relationships and creating many edges. A Cassandra write to a small partition differs from updating an overly wide partition. An Elasticsearch document with nested fields and an expensive ingest pipeline script costs more than a flat document.
 
-**Byte cap là bảo vệ resource, không phải bộ dự báo CPU chính xác.** Với workload phức tạp, bổ sung heuristic `costUnits` hoặc phân loại operations, không chỉ ấn định byte size.
+**A byte cap is a resource guardrail, not an accurate CPU predictor.** For complex workloads, add heuristic `costUnits` or classify operations rather than relying solely on byte size.
 
-### 15.4. Quan sát chi phí retry
+### 15.4. Observing Retry Cost
 
-Ví dụ:
+Example:
 
 ~~~text
 Original batch 500 items:
   470 success
   30 throttled
 
-Nếu retry toàn batch:
+If retrying whole batch:
   500 additional operations issued
 
-Nếu retry đúng subset:
+If retrying exact subset:
   30 additional operations issued
 ~~~
 
-Retry cả batch tạo **470 operations thừa**, có thể gây write amplification, conflict và stale overwrite. Khi SDK không cung cấp per-item outcome tin cậy, phải dựa vào idempotency và đối soát, chứ không mặc định “retry cả batch luôn vô hại”.
+Retrying the entire batch issues **470 redundant operations**, potentially causing write amplification, conflicts, and stale overwrites. When an SDK does not provide reliable per-item outcomes, rely on idempotency and reconciliation rather than assuming "retrying the whole batch is always harmless."
 
-## 16. Java 17: bộ chia lô theo cả count và UTF-8 bytes
+## 16. Java 17: A Batcher Bounded by Both Count and UTF-8 Bytes
 
-### 16.1. Yêu cầu của bộ chia lô
+### 16.1. Requirements for the Batcher
 
-Ví dụ sau là **NDJSON batcher cho search Bulk**, không phải một batcher chung có thể bê nguyên sang DynamoDB/BSON/RESP.
+This example is an **NDJSON batcher for search Bulk**, not a generic batcher to copy-paste unchanged to DynamoDB/BSON/RESP.
 
 Contract:
 
-- Input là một operation `index` với event ID, document ID và source object.
-- **Mỗi operation được serialize trước khi cộng bytes**.
-- Dữ liệu encode gồm metadata line, source line và newline.
-- `maxOperations` và `maxRequestBytes` đều phải thỏa.
-- Một operation quá `maxEncodedOperationBytes` được **reject riêng**, không tự gửi request oversize.
-- Khi thêm operation mới mà batch hiện tại sẽ vượt một giới hạn, **flush batch cũ trước**, rồi thêm operation mới.
-- Có method `flush()` cho `maxWait`, shutdown và checkpoint barrier do caller quyết định.
-- Sink chỉ được xác nhận xử lý khi có contract success/per-item outcome/durable handoff rõ.
-- Không tích lũy danh sách toàn bộ source events trong RAM.
+- Input is an `index` operation with event ID, document ID, and source object.
+- **Each operation is serialized before adding its bytes.**
+- Encoded data includes the metadata line, source line, and newlines.
+- Both `maxOperations` and `maxRequestBytes` must be satisfied.
+- An operation exceeding `maxEncodedOperationBytes` is **rejected individually**, never sent in an oversized request.
+- When adding a new operation would cause the current batch to exceed a limit, **flush the old batch first**, then add the new operation.
+- Exposes `flush()` for `maxWait`, shutdown, and caller-driven checkpoint barriers.
+- Sink is only considered processed when a clear success/per-item outcome/durable handoff contract is met.
+- Does not accumulate a list of all source events in RAM.
 
-### 16.2. Kiểu dữ liệu và ngưỡng
+### 16.2. Data Types and Thresholds
 
 ~~~java
 import java.util.List;
@@ -1155,9 +1155,9 @@ interface BatchSink {
 }
 ~~~
 
-`trustedIndex` phải xuất phát từ cấu hình/allowlist của server; không nhận một index bất kỳ từ HTTP client. `OutboundBatch` chỉ là payload ở tầng transport, **không xác định transaction semantics của Elasticsearch/OpenSearch**.
+`trustedIndex` must come from server configuration/allowlists; never accept an arbitrary index from an HTTP client. `OutboundBatch` is only a transport-layer payload and **does not define Elasticsearch/OpenSearch transaction semantics**.
 
-### 16.3. Encoder: đo bytes chính xác cho NDJSON body
+### 16.3. Encoder: Measuring Exact Bytes for the NDJSON Body
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1197,11 +1197,11 @@ final class NdjsonOperationEncoder {
 }
 ~~~
 
-`ObjectMapper.writeValueAsBytes` tạo JSON dưới dạng UTF-8 và xử lý escape nội dung; `ByteArrayOutputStream.writeBytes` có trong JDK 11+. **Không** cộng `source.toString().length()` để thay `encode`.
+`ObjectMapper.writeValueAsBytes` produces UTF-8 JSON and handles content escaping; `ByteArrayOutputStream.writeBytes` is available in JDK 11+. **Do not** add `source.toString().length()` as a substitute for `encode`.
 
-Trong hệ thống thực, nếu sink dùng một serializer khác, byte limit phải được đo theo **serializer thực sự dùng để gửi**. Nếu SDK thêm metadata/routing/version fields, chúng cũng phải được đưa vào phép tính.
+In real systems, if the sink uses a different serializer, the byte limit must be measured using **the actual serializer used for transmission**. If the SDK injects metadata/routing/version fields, those must also be included in the calculation.
 
-### 16.4. Batcher với state nhỏ có cận
+### 16.4. Batcher with Small Bounded State
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -1266,8 +1266,8 @@ final class NdjsonBatcher {
                 List.copyOf(eventIds),
                 body.toByteArray());
 
-        // Nếu sink ném exception, dữ liệu trong batcher vẫn còn
-        // để caller có thể xử lý unknown outcome.
+        // If sink throws, data remains in the batcher so the
+        // caller can handle the unknown outcome.
         sink.send(batch);
         body.reset();
         eventIds.clear();
@@ -1275,19 +1275,19 @@ final class NdjsonBatcher {
 }
 ~~~
 
-**Giới hạn có chủ đích của ví dụ:**
+**Intentional limitations of this example:**
 
-1. `synchronized` bảo đảm state không bị truy cập đồng thời, nhưng `sink.send(...)` **blocking trong lock**. Trong pipeline throughput cao, tách bounded producer queue, batcher thread và async in-flight semaphore; không áp mẫu này trực tiếp trên request threads.
-2. `flush()` thành công chỉ có nghĩa **sink đã trả bình thường**. Sink production phải chịu trách nhiệm parse per-item results và durable handoff; nếu chỉ gọi HTTP 200 rồi trả, nó **chưa đạt contract**.
-3. Nếu sink timeout sau khi server đã nhận batch, giữ payload rồi gửi lại có thể **phát lại operations**. Phải có stable event IDs, deterministic document IDs và source versions/ordering.
-4. Đo NDJSON body chưa tính HTTP headers/TLS/frame. Với Elasticsearch `http.max_content_length`, cần xác định đúng giới hạn body uncompressed; với API khác phải thay encoder.
-5. `ByteArrayOutputStream` tăng capacity nội bộ khi append; memory peak có thể lớn hơn body bytes. Cần đặt giới hạn byte đủ an toàn với heap và thử bằng profiler.
-6. Đối với maxWait, caller phải gọi `flush()` từ scheduler có kiểm soát; snippet không tự chạy timer.
-7. Một event quá lớn bị reject; caller phải chuyển quarantine/DLQ có log an toàn, không bỏ event một cách im lặng.
+1. `synchronized` prevents concurrent state access, yet `sink.send(...)` **blocks under the lock**. In a high-throughput pipeline, separate a bounded producer queue, a batcher thread, and an async in-flight semaphore; do not apply this pattern directly on request threads.
+2. A successful `flush()` only means **the sink returned normally**. A production sink must parse per-item results and ensure durable handoff; simply getting HTTP 200 and returning **does not meet the contract**.
+3. If the sink times out after the server received the batch, keeping the payload and resending can **replay operations**. You need stable event IDs, deterministic document IDs, and source versions/ordering.
+4. Measuring the NDJSON body excludes HTTP headers/TLS/framing. For Elasticsearch `http.max_content_length`, verify the uncompressed body limit; for other APIs, swap the encoder.
+5. `ByteArrayOutputStream` grows its internal capacity on append; peak memory can exceed body bytes. Set byte limits safely within heap and test with a profiler.
+6. For `maxWait`, the caller must invoke `flush()` from a controlled scheduler; the snippet does not run its own timer.
+7. An oversized event is rejected; the caller must route it to quarantine/DLQ with safe logging, never silently dropping the event.
 
-### 16.5. Điều kiện biên phải chính xác
+### 16.5. Boundary Conditions Must Be Exact
 
-Ví dụ:
+Example:
 
 ~~~text
 maxOperations = 3
@@ -1305,11 +1305,11 @@ add D: batch [C,D] 65
 shutdown -> flush [C,D]
 ~~~
 
-Hai batches thỏa count và byte limit; không gửi batch `[A,B,C]` dù count đúng 3, vì vượt bytes.
+Both batches satisfy the count and byte limits; `[A,B,C]` is not sent even though count equals 3, because it exceeds bytes.
 
-### 16.6. Vì sao phải có `maxEncodedOperationBytes`?
+### 16.6. Why Must `maxEncodedOperationBytes` Exist?
 
-Một event quá lớn:
+An oversized event:
 
 ~~~text
 maxRequestBytes = 5 MiB
@@ -1317,11 +1317,11 @@ maxEncodedOperationBytes = 1 MiB
 actual encoded single operation = 9 MiB
 ~~~
 
-Không có cách chia nào giúp một operation 9 MiB vừa vào request 5 MiB. Đường hợp lệ phải là reject/quarantine hoặc đổi schema/split document ở cấp nghiệp vụ, **không** thử gửi lại một operation y nguyên cho đến khi hết retry budget.
+No amount of splitting can fit a 9 MiB single operation into a 5 MiB request. The valid path must be reject/quarantine or changing the schema/splitting the entity at the business level—**not** retrying the exact same operation until the retry budget runs out.
 
-## 17. Java: đo byte theo đúng giao thức, không dùng một encoder cho mọi kho
+## 17. Java: Measure Bytes by Exact Protocol, Never Reuse One Encoder for Every Store
 
-### 17.1. Interface estimator có phân biệt schema
+### 17.1. Schema-Aware Estimator Interface
 
 ~~~java
 interface SerializedOperationSizer<T> {
@@ -1329,22 +1329,22 @@ interface SerializedOperationSizer<T> {
 }
 ~~~
 
-Đây là interface tiện ích, nhưng chỉ đúng nếu implementation hiểu **wire/request format**. Những trường hợp cần adapter riêng:
+This is a useful interface, yet only valid if its implementation understands **the wire/request format**. Cases needing separate adapters:
 
-| Adapter | Cách tính cần xem |
+| Adapter | What measurement must consider |
 | --- | --- |
-| Search Bulk | NDJSON action + source lines + newline, metadata |
+| Search Bulk | NDJSON action + source lines + newlines, metadata |
 | MongoDB | BSON document/write command envelope/driver splitting |
-| DynamoDB | DynamoDB JSON representation và stored item size riêng |
+| DynamoDB | DynamoDB JSON representation and separate stored item size |
 | Redis | RESP command bytes, expected reply bytes |
 | Cassandra | Encoded CQL values/protocol/partition distribution |
 | Neo4j | Bolt parameter values, query rows/transaction work |
 
-Không thể lấy `ObjectMapper.writeValueAsBytes(dto)` làm ước lượng đáng tin cho một DynamoDB item có `AttributeValue` nested hoặc BSON document có binary subtype khác.
+You cannot use `ObjectMapper.writeValueAsBytes(dto)` as a reliable estimate for a DynamoDB item with nested `AttributeValue`s or a BSON document with binary subtypes.
 
-### 17.2. Đo actual bytes và estimated bytes riêng
+### 17.2. Track Actual Bytes and Estimated Bytes Separately
 
-Một pipeline trưởng thành có thể có:
+A mature pipeline can track:
 
 ~~~text
 estimatedBytesBeforeEnqueue
@@ -1354,11 +1354,11 @@ responseBytes
 memoryBytesInFlight
 ~~~
 
-Nếu estimatedBytes luôn thấp hơn actual 30%, cần điều chỉnh estimator/headroom. **Server limit phải kiểm bằng đúng byte domain**. Những request encoding có compression/protocol framing có thể tạo nhiều metric khác nhau, không ép chúng bằng nhau.
+If `estimatedBytes` consistently underestimates actuals by 30%, adjust the estimator/headroom. **Server limits must be checked in the exact byte domain.** Request encodings with compression/protocol framing can yield multiple distinct metrics—do not conflate them.
 
-### 17.3. Không giữ hai bản full dataset để đếm bytes
+### 17.3. Do Not Hold Two Full Copies of the Dataset Just to Count Bytes
 
-Sai:
+Wrong:
 
 ~~~java
 List<LargeDocument> all = loadAllMillions();
@@ -1368,7 +1368,7 @@ long totalBytes = all.stream()
 sendAllInOneBatch(all);
 ~~~
 
-Cách này có thể tốn RAM khổng lồ và không cho phép backpressure. Thay bằng:
+This consumes massive RAM and prevents backpressure. Replace it with:
 
 ~~~text
 Stream/page source records
@@ -1378,23 +1378,23 @@ Stream/page source records
   -> backpressure if no in-flight slot
 ~~~
 
-Khi dùng `Iterable`, JDBC cursor, MongoDB change stream hay Kafka poll, quản lý lifecycle và checkpoint sao cho dữ liệu chưa xử lý không mất khi batcher crash.
+When using an `Iterable`, JDBC cursor, MongoDB change stream, or Kafka poll, manage lifecycle and checkpoints so unprocessed data is not lost if the batcher crashes.
 
-### 17.4. Size cap nên có headroom
+### 17.4. Size Caps Should Have Headroom
 
-Ví dụ server max HTTP body 100 MB không có nghĩa đặt `maxRequestBytes=100MB` rồi gửi đến ranh giới. Network client, proxy/gateway, server version và các metadata khác có thể có limits riêng; chọn target thấp hơn được benchmark. Với protocol limit theo **raw request bytes**, headroom phải là chênh lệch có ý nghĩa so với cách tính thực, không phải một `-1024` ngẫu nhiên khi document sizes biến động rất lớn.
+For example, a server max HTTP body of 100 MB does not mean setting `maxRequestBytes=100MB` and sending right up to the edge. Network clients, proxies/gateways, server versions, and extra metadata may impose their own limits; pick a lower benchmarked target. For protocol limits based on **raw request bytes**, headroom must be a meaningful margin relative to the actual calculation, not a random `-1024` when document sizes vary wildly.
 
-## 18. Partial failures, retries và idempotency theo từng lô
+## 18. Partial Failures, Retries, and Idempotency Per Batch
 
-### 18.1. Trạng thái ở cấp batch khác cấp item
+### 18.1. Batch-Level Status Differs from Item-Level Status
 
 ~~~mermaid
 flowchart TB
     A[Batch submitted] --> B{Transport response usable?}
-    B -->|Không| U[Whole-batch outcome UNKNOWN]
-    B -->|Có| C{Có per-item result?}
-    C -->|Có| D[Map exact event IDs to outcomes]
-    C -->|Không| E[Inspect API-level success contract]
+    B -->|No| U[Whole-batch outcome UNKNOWN]
+    B -->|Yes| C{Per-item results present?}
+    C -->|Yes| D[Map exact event IDs to outcomes]
+    C -->|No| E[Inspect API-level success contract]
     D --> S[Success -> mark processed]
     D --> R[Retryable -> durable delayed retry subset]
     D --> P[Permanent -> DLQ/quarantine]
@@ -1402,34 +1402,34 @@ flowchart TB
     U --> I[Idempotent replay / check source and sink]
 ~~~
 
-Không coi `request success=true` là đồng nghĩa `n` business operations thành công nếu API có partial response semantics. Cũng không gọi mọi item là failed khi ACK biến mất; một phần có thể đã được áp.
+Do not assume `request success=true` equals `n` succeeded business operations if the API has partial response semantics. Nor should you call every item failed when an ACK disappears; part of them may have been applied.
 
-### 18.2. Các trường hợp phân loại
+### 18.2. Classification Cases
 
-| Outcome | Ví dụ | Hành động |
+| Outcome | Example | Action |
 | --- | --- | --- |
-| Đã áp dụng | MongoDB write success, DynamoDB item absent from Unprocessed, search item 2xx | Ghi durable success |
-| Chưa xử lý do capacity | DynamoDB `UnprocessedItems`/`UnprocessedKeys` | Retry đúng subset |
-| Lỗi dữ liệu | Search 400 mapper parsing, MongoDB invalid document | DLQ/sửa schema/source |
-| Xung đột | Duplicate ID, version/CAS conflict | Đối soát, không retry vô điều kiện |
-| Tạm thời quá tải | 429/503/throttling | Backoff + jitter, giảm concurrency |
-| Không có response đáng tin | Transport timeout sau khi gửi | Unknown outcome và replay-safe reconciliation |
-| Per-item result không correlate được | Thiếu item/ID mismatch | Fail closed, không checkpoint success |
+| Applied | MongoDB write success, DynamoDB item absent from Unprocessed, search item 2xx | Record durable success |
+| Unprocessed due to capacity | DynamoDB `UnprocessedItems`/`UnprocessedKeys` | Retry exact subset |
+| Data error | Search 400 mapper parsing, MongoDB invalid document | DLQ/fix schema/source |
+| Conflict | Duplicate ID, version/CAS conflict | Reconcile, do not retry unconditionally |
+| Transient overload | 429/503/throttling | Backoff + jitter, reduce concurrency |
+| No reliable response | Transport timeout after send | Unknown outcome and replay-safe reconciliation |
+| Uncorrelatable per-item result | Missing item/ID mismatch | Fail closed, do not checkpoint success |
 
-### 18.3. Gửi lại toàn batch có thể đổi thứ tự kết quả
+### 18.3. Resending the Entire Batch Can Reorder Outcomes
 
 ~~~text
 Batch A: entity e-1 version=7
 Batch B: entity e-1 version=8
 
-A timeout, B success, rồi A retry.
+A times out, B succeeds, then A retries.
 ~~~
 
-Nếu sink chỉ upsert `_id=e-1`, version 7 có thể ghi đè version 8. **Batching không bảo vệ event order** khi worker có nhiều in-flight requests. Dùng native version guard/conditional write nếu có, per-key ordering và reconciliation.
+If the sink merely upserts `_id=e-1`, version 7 can overwrite version 8. **Batching does not protect event order** when a worker has multiple in-flight requests. Use native version guards/conditional writes where available, per-key ordering, and reconciliation.
 
-### 18.4. SDK retries + outer retries
+### 18.4. SDK Retries + Outer Retries
 
-Ví dụ:
+Example:
 
 ~~~text
 SDK retries 3 attempts
@@ -1437,52 +1437,52 @@ worker retries 4 attempts
 queue redelivery 2 times
 ~~~
 
-Tổng network attempts có thể nhân lớn nếu không có budget thống nhất. Lập sơ đồ **ai retry ở đâu**, log attempts/elapsed time, áp jitter, max age, deadline và pause nguồn khi overload. Không tách SDK retry khỏi application retry mà không quan sát hậu quả.
+Total network attempts can multiply sharply without a unified budget. Map out **who retries where**, log attempts/elapsed time, apply jitter, max age, deadlines, and pause the source during overload. Do not decouple SDK retries from application retries without observing the combined effect.
 
-### 18.5. `status=404` không phải lúc nào cũng giống nhau
+### 18.5. `status=404` Does Not Always Mean the Same Thing
 
-Trong một bulk search:
+In a bulk search:
 
-- `delete` trả 404 có thể được coi desired-state success khi mục tiêu “document không tồn tại”.
-- `update` trả 404 có thể chỉ ra event đến trước create hoặc document bị mất.
+- A `delete` returning 404 may be treated as desired-state success when the goal is "document does not exist."
+- An `update` returning 404 may indicate the event arrived before creation or the document is missing.
 
-Trong batch get, key không trả item có thể là **not found**; nhưng `UnprocessedKeys` là **chưa đọc được**, không được cộng vào số `notFound`.
+In a batch get, a key returning no item may be **not found**; however, `UnprocessedKeys` means **not yet read**, and must not be added to `notFound`.
 
-### 18.6. Không dùng retry để chữa oversized item
+### 18.6. Do Not Use Retries to Fix an Oversized Item
 
-Nếu kích thước một operation vượt hard limit: retry 100 lần vẫn không làm nhỏ document. Reject/DLQ với safe metadata; sửa schema, split entity, externalize blob hoặc giảm data phù hợp. Với request 413 do **tổng batch** quá lớn, có thể split thành batches nhỏ hơn, nhưng nếu từng item đã quá lớn thì phải xử lý riêng.
+If a single operation exceeds the hard limit, retrying 100 times will never shrink the document. Reject/DLQ with safe metadata; fix the schema, split the entity, externalize blobs, or trim data appropriately. For a 413 caused by **total batch size**, you can split into smaller batches, but if a single item is already too large, it must be handled separately.
 
-## 19. Checkpoint và durable handoff trong luồng batch
+## 19. Checkpointing and Durable Handoff in Batch Flows
 
-### 19.1. Offset chưa được giải quyết không thể bị “nhảy qua”
+### 19.1. Unresolved Offsets Cannot Be "Skipped Over"
 
-Ví dụ Kafka partition:
+Kafka partition example:
 
 ~~~text
 offset 100: success
 offset 101: permanent mapping error -> DLQ durable OK
-offset 102: retryable 429 -> chưa enqueue retry thành công
+offset 102: retryable 429 -> not yet durably enqueued for retry
 offset 103: success
 ~~~
 
-Không commit Kafka offset 104 nếu 102 chưa được xử lý hoặc chưa có **durable handoff** đảm bảo trách nhiệm retry sau crash. Kafka offset commit là mốc **liên tục**, không đánh dấu mỗi offset riêng để broker tự redeliver một lỗ hổng ở giữa.
+Do not commit Kafka offset 104 if 102 has not been processed or handed off via a **durable handoff** guaranteeing retry responsibility after a crash. A Kafka offset commit is a **contiguous** watermark, not a per-offset mark that lets the broker automatically redeliver a hole in the middle.
 
-### 19.2. Đảm bảo một sự kiện không mất khi process chết
+### 19.2. Ensuring No Event Is Lost When a Process Dies
 
-Một thứ tự:
+A clean sequence:
 
-1. Nhận event ở nguồn có khả năng replay.
-2. Xác định `eventId` và payload hash/version.
-3. Tạo batch từ một lượng events có cận.
-4. Gửi batch, nhận/đối soát kết quả từng item.
-5. Persist success/retry/DLQ state theo policy.
-6. **Chỉ sau** durable handling mới advance source checkpoint.
+1. Receive event from a replayable source.
+2. Identify `eventId` and payload hash/version.
+3. Build a batch from a bounded set of events.
+4. Send the batch, receive/reconcile per-item results.
+5. Persist success/retry/DLQ state per policy.
+6. **Only after** durable handling, advance the source checkpoint.
 
-Nếu crash giữa bước 4 và 5, event có thể được giao lại; idempotency là bắt buộc. Nếu crash giữa bước 5 và 6, cũng có thể replay; cần dedup theo event ID/operation ID.
+If a crash occurs between steps 4 and 5, the event may be redelivered; idempotency is mandatory. If a crash occurs between steps 5 and 6, it may also replay; deduplicate by event ID/operation ID.
 
-### 19.3. Không chia lô cắt ngang một invariant có transaction
+### 19.3. Do Not Split Across a Transactional Invariant
 
-Một business operation có ba writes phải commit cùng nhau ở một database có transaction:
+A business operation has three writes that must commit together in a transactional database:
 
 ~~~text
 Create order header
@@ -1490,26 +1490,26 @@ Reserve inventory
 Create audit record
 ~~~
 
-Nếu tách ba writes thành các batches khác nhau và checkpoint từng phần, có thể phá invariant. Chọn **transaction boundary** theo business trước, rồi tối ưu batching **bên trong** phạm vi được phép. Khi cần nhiều stores, dùng saga/outbox/compensation, không hứa all-or-nothing xuyên MongoDB/Redis/Cassandra/Neo4j.
+Splitting the three writes into separate batches and checkpointing partway can break the invariant. Define **transaction boundaries** by business rules first, then optimize batching **within** allowed bounds. Across multiple stores, use sagas/outbox/compensation rather than promising all-or-nothing across MongoDB/Redis/Cassandra/Neo4j.
 
-### 19.4. Backfill vs realtime
+### 19.4. Backfill vs. Realtime
 
-Backfill hàng triệu records nên có:
+Backfilling millions of records should have:
 
-- Checkpoint theo partition/range/segment.
+- Checkpoints per partition/range/segment.
 - `maxBatchBytes`, `maxBatchOperations`, concurrency cap.
-- Resume không tái ghi stale version.
-- Phân luồng/priority để không chiếm hết resource của realtime traffic.
-- Sampling/checksum/source version đối soát.
-- Đo source-to-sink lag và remaining work.
+- Resume without rewriting stale versions.
+- Lanes/priorities so backfill does not starve realtime traffic.
+- Sampling/checksum/source-version reconciliation.
+- Tracking of source-to-sink lag and remaining work.
 
-Không giữ một transaction hoặc một HTTP request mở suốt quá trình backfill; chia chunks nhưng công bố **partial progress** và repair path.
+Do not hold one transaction or HTTP request open for the entire backfill; split into chunks while reporting **partial progress** and a repair path.
 
-## 20. Mở rộng: chọn batch theo thời gian, khóa và tenant
+## 20. Scaling: Choosing Batches by Time, Key, and Tenant
 
-### 20.1. Kết hợp ba trigger flush
+### 20.1. Combining Three Flush Triggers
 
-Một batcher thường cần:
+A batcher typically needs:
 
 ~~~text
 count threshold: max 500 operations
@@ -1517,56 +1517,56 @@ byte threshold: max 5 MiB actual encoded bytes
 time threshold: max 1 second since first operation
 ~~~
 
-Các giá trị là ví dụ. Ở lưu lượng cao, count/bytes thường chạm trước; khi lưu lượng thấp, maxWait tránh chờ quá lâu. Nếu yêu cầu business latency p99 200 ms, `maxWait=1 second` đã sai ngay cả trước khi xét network.
+These values are examples. Under high traffic, count/bytes usually trigger first; under low traffic, `maxWait` prevents waiting too long. If the business p99 latency requirement is 200 ms, `maxWait=1 second` is already wrong before even considering network time.
 
-### 20.2. Grouping theo partition/shard có đánh đổi
+### 20.2. Trade-offs of Grouping by Partition/Shard
 
-Gom theo shard/partition:
+Grouping by shard/partition:
 
-- Có thể tăng locality và giúp giảm cross-partition coordinator work.
-- Có thể giảm latency khi operation cùng phân vùng phù hợp.
-- Nhưng có thể làm một shard/key nóng tắc nghẽn và giảm fairness.
-- Việc shuffle/group có thể làm sai thứ tự sự kiện nếu không theo aggregate key.
+- Can improve locality and reduce cross-partition coordinator work.
+- Can reduce latency when operations belong together in a valid partition.
+- Yet can congest a hot shard/key and degrade fairness.
+- Shuffling/grouping can break event ordering if not keyed by aggregate.
 
-Không gom theo `tenant` nếu hệ có một tenant rất lớn khiến những tenant nhỏ luôn phải chờ; dùng fairness/quotas và giới hạn từng lane.
+Do not group strictly by `tenant` if one giant tenant causes small tenants to starve; use fairness/quotas and per-lane caps.
 
-### 20.3. Không giữ batch đang mở vì một tenant không đủ lưu lượng
+### 20.3. Do Not Hold Open Batches for Low-Traffic Tenants
 
-Nếu batcher có một buffer riêng cho mỗi tenant và 10.000 tenants ít traffic, 10.000 buffers/timers có thể tốn memory rất lớn. Cần expiry/eviction, flush sau maxWait, bound số active batches, hoặc batching nhiều tenant khi provider cho phép và security contract không cấm.
+If the batcher keeps a separate buffer per tenant and there are 10,000 low-traffic tenants, 10,000 buffers/timers can consume excessive memory. Use expiry/eviction, flush after `maxWait`, cap active batches, or batch across tenants when the provider allows and security contracts do not forbid it.
 
-### 20.4. Record count và bytes không thay transaction cost
+### 20.4. Record Count and Bytes Do Not Replace Transaction Cost
 
-Với Neo4j, batch 100 rows mỗi row tạo 100 relationships khác rất xa batch 100 simple property sets. Với Cassandra, cùng 100 statements nhưng span 100 partitions khác single partition. Với Redis, cùng 100 commands nhưng MGET replies 200 MiB khác SET replies vài bytes.
+In Neo4j, a batch of 100 rows where each creates 100 relationships is vastly different from 100 simple property sets. In Cassandra, the same 100 statements spanning 100 partitions differ from a single partition. In Redis, 100 `MGET`s returning 200 MiB differ from 100 `SET` replies of a few bytes.
 
-Có thể thêm `estimatedCostUnits` và routing key để scheduler chọn batch, nhưng luôn giữ **hard byte/count limits** như lớp bảo vệ độc lập.
+You can add `estimatedCostUnits` and routing keys so the scheduler picks batches smartly, while always keeping **hard byte/count limits** as an independent safety layer.
 
-### 20.5. Batch sớm và batch trễ theo SLO
+### 20.5. Early Batching vs. Late Batching by SLO
 
-Nếu API tương tác cần response trong 300 ms, có thể:
+If an interactive API needs a response within 300 ms, you can:
 
-- Ghi nguồn authoritative bằng transaction nhanh.
-- Durable enqueue sự kiện.
-- Trả `202 Accepted` hoặc trạng thái nguồn đã commit theo contract.
-- Worker gom events sau, với maxWait/throughput riêng.
+- Write to the authoritative source via a fast transaction.
+- Durably enqueue the event.
+- Return `202 Accepted` or the committed source state per contract.
+- Have a worker batch events later, with its own `maxWait`/throughput budget.
 
-Không giữ HTTP request chờ batch đạt 500 items chỉ vì muốn tối ưu chi phí network; tác vụ nền có SLO khác với đường người dùng.
+Do not hold an HTTP request waiting for a batch to reach 500 items just to save network cost; background jobs have different SLOs from user-facing paths.
 
-## 21. Kiểm thử bộ chia lô: byte sát biên, Unicode và kết quả thiếu
+## 21. Testing the Batcher: Boundary Bytes, Unicode, and Missing Results
 
-### 21.1. Tầng kiểm thử
+### 21.1. Testing Layers
 
-| Tầng | Có thể chứng minh | Không chứng minh được |
+| Layer | Can prove | Cannot prove |
 | --- | --- | --- |
-| Unit test Java | Không vượt count/byte, newline, order, oversize, flush | Server quotas/transport/performance |
-| Adapter contract test | Mapping response, subset retry, error categories | Replica/shard pressure thực |
-| Provider integration | API limits, SDK serialization, partial error semantics | Throughput ở cluster lớn |
-| Load/fault test | p99 latency, memory, 429, retries, source lag, restart | Tất cả failure modes chỉ từ một lần chạy |
+| Java unit test | Count/byte bounds, newlines, order, oversize, flush | Server quotas/transport/performance |
+| Adapter contract test | Response mapping, subset retry, error categories | Real replica/shard pressure |
+| Provider integration | API limits, SDK serialization, partial error semantics | Throughput at large cluster scale |
+| Load/fault test | p99 latency, memory, 429s, retries, source lag, restarts | Every failure mode from a single run |
 
-Đừng tuyên bố `BatchWriteItem` đã an toàn chỉ vì mock SDK trả `200`. Cần kiểm `UnprocessedItems` thực, 400/429, item limit và các trường hợp nguồn phát lại.
+Do not declare `BatchWriteItem` safe just because a mock SDK returned `200`. Test real `UnprocessedItems`, 400/429, item limits, and source replay scenarios.
 
-### 21.2. Unit test count threshold
+### 21.2. Count Threshold Unit Test
 
-Ví dụ JUnit 5 dùng `IndexCommand`, `NdjsonOperationEncoder`, `NdjsonBatcher` đã định nghĩa ở mục 16:
+JUnit 5 example using `IndexCommand`, `NdjsonOperationEncoder`, and `NdjsonBatcher` defined in Section 16:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1606,9 +1606,9 @@ class NdjsonBatcherTest {
 }
 ~~~
 
-Trong ví dụ này `BatchSink` giả `sent::add` chỉ thu batch vào memory để test; nó **không đại diện ACK của nhà cung cấp**. Production phải kiểm per-item results và durable handoff trước khi ghi checkpoint.
+In this example, the fake `BatchSink` `sent::add` merely collects batches in memory for testing; it **does not represent provider ACKs**. Production must check per-item results and durable handoff before writing checkpoints.
 
-### 21.3. Unit test byte threshold
+### 21.3. Byte Threshold Unit Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1643,9 +1643,9 @@ void flushesBeforeExceedingByteLimit() throws Exception {
 }
 ~~~
 
-Test này tập trung vào **ràng buộc byte chính xác**: `aBytes + bBytes - 1` là mức vừa đủ cho từng operation đơn lẻ nhưng không cho phép gộp cả hai. Nếu JSON serializer có thay đổi, test vẫn kiểm logic chia lô theo byte thật của encoder.
+This test focuses on **the exact byte constraint**: `aBytes + bBytes - 1` fits each single operation yet forbids combining both. If the JSON serializer changes, the test still validates batch splitting using the encoder's real byte output.
 
-### 21.4. Unit test oversize operation
+### 21.4. Oversize Operation Unit Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1669,9 +1669,9 @@ void rejectsOversizeSingleOperation() throws Exception {
 }
 ~~~
 
-Caller phải ghi một **rejection outcome** bền vững sau exception. Nếu chỉ catch lỗi rồi bỏ qua item, batcher không giúp chống mất dữ liệu.
+The caller must record a durable **rejection outcome** after the exception. Simply catching the error and skipping the item fails to prevent data loss.
 
-### 21.5. Unit test lỗi sink và tính an toàn khi retry
+### 21.5. Sink Failure and Retry Safety Unit Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1693,28 +1693,28 @@ void keepsPayloadWhenSinkFails() throws Exception {
     batcher.add(cmd("event-117", "Bơm"));
     assertThrows(IllegalStateException.class, batcher::flush);
 
-    // Lần flush sau sẽ thử gửi cùng eventId.
+    // Subsequent flush retries sending the same eventId.
     batcher.flush();
     assertEquals(2, calls.get());
 }
 ~~~
 
-Test chứng minh payload chưa bị mất trong **bộ nhớ của batcher** khi sink ném exception. Nó **không** chứng minh process crash an toàn hoặc provider chưa áp ghi lần đầu. Trong production phải có durable queue/source replay và **stable event ID + version-aware write**.
+This test proves the payload was not lost in the **batcher's memory** when the sink threw an exception. It **does not** prove process crash safety or that the provider did not apply the first write. Production requires a durable queue/source replay and **stable event ID + version-aware writes**.
 
-### 21.6. Property-based / fuzz tests nên bổ sung
+### 21.6. Property-Based / Fuzz Tests to Add
 
-Sinh ngẫu nhiên:
+Generate randomly:
 
 - 0, 1, N, N+1 operations.
-- UTF-8 nhiều byte, emoji, newline, dấu quote và JSON nested.
-- Item sát `maxEncodedOperationBytes`, ngay trên threshold.
-- Tổng bytes bằng, thấp hơn 1 và cao hơn 1 byte so với `maxRequestBytes`.
-- Nhiều deletes (một dòng) xen inserts (hai dòng).
-- Sink fail ở batch thứ hai hoặc sau một per-item partial failure.
-- Các command cùng `_id` nhưng khác event ID/version.
-- Các threads gọi `add`/`flush` gần nhau nếu bản production hỗ trợ concurrency.
+- Multi-byte UTF-8, emojis, newlines, quotes, and nested JSON.
+- Items right at `maxEncodedOperationBytes` and just above the threshold.
+- Total bytes equal to, 1 byte under, and 1 byte over `maxRequestBytes`.
+- Multiple deletes (one line) mixed with inserts (two lines).
+- Sink failing on the second batch or after a per-item partial failure.
+- Commands sharing `_id` but with different event IDs/versions.
+- Threads calling `add`/`flush` concurrently if the production batcher supports concurrency.
 
-Invariant chính:
+Core invariants:
 
 ~~~text
 For every emitted batch:
@@ -1731,49 +1731,49 @@ For every oversized input:
     rejected with a durable error path
 ~~~
 
-Không khẳng định “exactly once effect trong database” chỉ vì mỗi event được xếp vào một emitted batch một lần; transport retry và crash windows cần kiểm riêng.
+Do not claim "exactly-once effect in the database" just because each event entered an emitted batch once; transport retries and crash windows must be tested separately.
 
-### 21.7. Integration test hard limits thực tế
+### 21.7. Integration Testing Real Hard Limits
 
-Một ma trận ví dụ:
+Example matrix:
 
-| Hệ | Test |
+| System | Test |
 | --- | --- |
-| DynamoDB | 25 vs 26 put requests; response `UnprocessedItems`; 400 KB item boundary; request bytes |
-| DynamoDB BatchGet | 100 vs 101 keys; response partial và `UnprocessedKeys` |
-| MongoDB | Ordered vs unordered lỗi duplicate; bulk error indexes; driver splitting |
-| Redis | Pipeline many SET/GET, reply memory, timeout và autoFlush restoration |
-| Cassandra | Cùng partition vs nhiều partitions; warning/failure theo cấu hình; driver timeouts |
-| Neo4j | `UNWIND` 100/1.000 rows, locks, managed retry, inner transactions partial commits |
-| Elasticsearch | Bulk count/bytes, mapping 400, 429 partial error, timeout và refresh |
+| DynamoDB | 25 vs 26 put requests; `UnprocessedItems` response; 400 KB item boundary; request bytes |
+| DynamoDB BatchGet | 100 vs 101 keys; partial response and `UnprocessedKeys` |
+| MongoDB | Ordered vs unordered duplicate errors; bulk error indexes; driver splitting |
+| Redis | Pipelining many `SET`/`GET`, reply memory, timeouts, and `autoFlush` restoration |
+| Cassandra | Same-partition vs multi-partition; configured warnings/failures; driver timeouts |
+| Neo4j | `UNWIND` 100/1,000 rows, locks, managed retries, inner-transaction partial commits |
+| Elasticsearch | Bulk count/bytes, 400 mapping, 429 partial error, timeouts, and refresh |
 
-Không cố tạo 100 MB request để “test giới hạn” trên production; dùng môi trường cô lập và an toàn, có khả năng dừng workload.
+Do not try to build a 100 MB request to "test the limit" in production; use an isolated, safe environment with a kill switch.
 
-## 22. Bài toán tính kích thước lô với số liệu thực hành
+## 22. Batch Sizing Problems with Practice Numbers
 
-### 22.1. Bài toán A: chọn lô theo count và bytes
+### 22.1. Problem A: Choosing Batch by Count and Bytes
 
-Giả sử một search indexer có:
+Suppose a search indexer has:
 
 ~~~text
 maxOperations = 400
-maxRequestBytes = 4 MiB = 4.194.304 B
-estimated encoded operation size = 12 KiB = 12.288 B
+maxRequestBytes = 4 MiB = 4,194,304 B
+estimated encoded operation size = 12 KiB = 12,288 B
 assume request framing already included in 12 KiB/op
 ~~~
 
-Nếu kích thước đồng đều:
+If sizes are uniform:
 
 \[
 N_{\text{byte bound}} =
 \left\lfloor \frac{4194304}{12288} \right\rfloor = 341
 \]
 
-Batch nên có **tối đa 341 operations theo ước tính** dù count policy cho 400. Nếu data thực có size skew, batcher cần đo bytes từng operation và có thể flush sớm hơn.
+The batch should contain **at most 341 operations by estimate** even though the count policy allows 400. If real data has size skew, the batcher must measure each operation's bytes and may flush earlier.
 
-Nếu source chỉ tạo 10 events/giây và `maxWait=1 second`, thông thường batch sẽ được flush khoảng 10 operations (phụ thuộc timing/scheduler), không đợi đủ 341.
+If the source only generates 10 events/second and `maxWait=1 second`, the batch will typically flush around 10 operations (depending on timing/scheduler), without waiting for 341.
 
-### 22.2. Bài toán B: một outlier làm đổi batch
+### 22.2. Problem B: An Outlier Changes the Batch
 
 ~~~text
 maxBytes=1 MiB
@@ -1783,50 +1783,50 @@ Operation C=500 KiB
 Operation D=100 KiB
 ~~~
 
-Theo thứ tự:
+In order:
 
 ~~~text
 Batch 1: A+B = 600 KiB
-Thêm C -> 1.100 KiB > 1.024 KiB, flush Batch 1.
+Add C -> 1,100 KiB > 1,024 KiB, flush Batch 1.
 Batch 2: C+D = 600 KiB
 ~~~
 
-Nếu `maxCount=2`, vẫn là hai batches như trên; nếu `maxCount=1`, thành bốn batches. Với byte cap **đúng** theo encoded operation, không được âm thầm cộng dữ liệu chưa serialize và bỏ qua metadata.
+If `maxCount=2`, there are still two batches as above; if `maxCount=1`, it becomes four batches. With an **accurate** byte cap on encoded operations, never silently sum unserialized data and ignore metadata.
 
-### 22.3. Bài toán C: DynamoDB 51 items nhỏ
+### 22.3. Problem C: DynamoDB 51 Small Items
 
-Nếu tất cả items hợp lệ, không trùng key và body từng nhóm không vượt 16 MB:
+If all items are valid, have no duplicate keys, and each group's body stays under 16 MB:
 
 ~~~text
 51 put requests / max 25 = 3 API calls.
 Grouping count: 25 + 25 + 1.
 ~~~
 
-Nhưng response có thể trả `UnprocessedItems`; số network calls thực tế có thể **nhiều hơn 3**. Bài toán số lô ban đầu khác với bài toán **số attempts để xử lý thành công**.
+However, responses may return `UnprocessedItems`; actual network calls can be **more than 3**. The initial batch count problem differs from **the number of attempts to succeed**.
 
-### 22.4. Bài toán D: Cassandra 1.000 writes ở 1.000 partitions
+### 22.4. Problem D: Cassandra 1,000 Writes Across 1,000 Partitions
 
-Một developer muốn:
+A developer wants:
 
 ~~~cql
 BEGIN BATCH
-   -- 1.000 INSERT ở 1.000 partition keys
+   -- 1,000 INSERTs across 1,000 partition keys
 APPLY BATCH;
 ~~~
 
-Câu hỏi: có nên làm vì giảm 999 round trips? **Không thể kết luận có lợi.** Cassandra logged batch nhiều partitions có coordinator/batchlog overhead và ngưỡng cảnh báo/fail; không phải công cụ throughput mặc định. Lựa chọn thường cần đánh giá **async prepared writes với bounded concurrency**, phân phối partition và error semantics, thay vì một batch khổng lồ.
+Question: should they do this to save 999 round trips? **Cannot be concluded beneficial.** A multi-partition Cassandra logged batch incurs coordinator/batchlog overhead and warn/fail thresholds; it is not a default throughput tool. The better choice usually evaluates **async prepared writes with bounded concurrency**, partition distribution, and error semantics instead of one giant batch.
 
-### 22.5. Bài toán E: Redis 2.000 GET, mỗi value 100 KiB
+### 22.5. Problem E: Redis 2,000 `GET`s, Each Value 100 KiB
 
 ~~~text
-Potential reply data ~= 200.000 KiB ~= 195.3 MiB
+Potential reply data ~= 200,000 KiB ~= 195.3 MiB
 ~~~
 
-Một pipeline 2.000 commands không nhỏ chỉ vì command count 2.000. Cần chia theo **expected reply bytes** và memory budget; nếu value sizes không chắc, đo telemetry/hard cap output, chứ không chỉ `maxCommands=10000`.
+A 2,000-command pipeline is not small just because the command count is 2,000. Split by **expected reply bytes** and memory budget; if value sizes are uncertain, track telemetry/hard-cap output rather than just setting `maxCommands=10000`.
 
-### 22.6. Bài toán F: chọn concurrency an toàn
+### 22.6. Problem F: Choosing Safe Concurrency
 
-Giả sử:
+Suppose:
 
 ~~~text
 Max encoded batch = 6 MiB
@@ -1834,15 +1834,15 @@ Measured p99 memory amplification = 3.5x
 Available safe budget for in-flight = 168 MiB
 ~~~
 
-Một ước lượng:
+An estimate:
 
 \[
 \left\lfloor\frac{168}{6 \times 3.5}\right\rfloor = 8
 \]
 
-Đây là **upper bound về memory**, không phải bảo đảm provider chấp nhận 8 in-flight bulks. Nếu cluster chỉ chịu được 2 requests concurrent trước khi 429 tăng, chọn `maxInFlight=2` và điều chỉnh theo benchmark.
+This is a **memory upper bound**, not a guarantee that the provider will accept 8 concurrent bulks. If the cluster only sustains 2 concurrent requests before 429s rise, choose `maxInFlight=2` and tune via benchmarks.
 
-### 22.7. Bài toán G: khi không đủ dữ liệu để quyết định
+### 22.7. Problem G: When Data Is Insufficient to Decide
 
 Input:
 
@@ -1853,28 +1853,28 @@ write error behavior unknown
 SDK retry attempts unknown
 ~~~
 
-Không có cơ sở để chọn “500 records là tốt nhất”. Việc đúng cần làm:
+There is no basis to conclude "500 records is best." The right steps:
 
-1. Xác định service/version và API exact.
-2. Đọc limits/capabilities và kiểm config.
-3. Đo encoded operation sizes và phân phối thực.
-4. Chạy benchmark từng trục với hard caps đã kiểm.
-5. Xây per-item/whole-request error handling.
-6. Theo dõi p99/backlog/throttling và điều chỉnh.
+1. Identify the exact service/version and API.
+2. Read limits/capabilities and verify configuration.
+3. Measure actual encoded operation sizes and distribution.
+4. Benchmark one axis at a time within verified hard caps.
+5. Implement per-item/whole-request error handling.
+6. Monitor p99/backlog/throttling and adjust.
 
-## 23. Tình huống tổng hợp: đồng bộ thiết bị vào ba kho
+## 23. Capstone Scenario: Syncing Devices Across Multiple Stores
 
-### 23.1. Nguồn dữ liệu và yêu cầu
+### 23.1. Data Source and Requirements
 
-Một hệ thống nhà máy lưu:
+A factory system stores:
 
-- **MongoDB:** hồ sơ thiết bị và trạng thái authoritative.
-- **Redis:** cache trạng thái mới nhất.
-- **Cassandra:** telemetry time-series.
-- **Neo4j:** quan hệ device–site.
+- **MongoDB:** device profiles and authoritative state.
+- **Redis:** latest-status cache.
+- **Cassandra:** time-series telemetry.
+- **Neo4j:** device–site relationships.
 - **Elasticsearch/OpenSearch:** search projection.
 
-Java worker nhận 200.000 sự kiện/ngày, có các đợt burst 5.000 events/giây. Mỗi sự kiện có:
+The Java worker receives 200,000 events/day, with bursts of 5,000 events/second. Each event has:
 
 ~~~json
 {
@@ -1887,19 +1887,19 @@ Java worker nhận 200.000 sự kiện/ngày, có các đợt burst 5.000 events
 }
 ~~~
 
-### 23.2. Vì sao không có một batch size áp cho mọi kho?
+### 23.2. Why Doesn't One Batch Size Fit Every Store?
 
-| Destination | Đề xuất kỹ thuật | Điều phải giữ |
+| Destination | Technical recommendation | Must preserve |
 | --- | --- | --- |
-| MongoDB | `bulkWrite` theo count/encoded bytes, shard key và partial error | Source version, ordered/unordered semantics |
-| Redis | Pipeline từng cụm commands, giới hạn reply bytes | Không retry INCR mù, TTL/cache freshness |
-| Cassandra | Prepared async writes theo partition, CQL batch khi thực sự cần semantics | Partition locality, idempotent event IDs |
-| Neo4j | `UNWIND` chunks/inner transactions có checkpoint | Lock/version, transaction boundary |
-| Search | NDJSON Bulk theo actions+bytes, kiểm từng status | 409 stale, 429 retry subset, refresh visibility |
+| MongoDB | `bulkWrite` sized by count/encoded bytes, shard key, and partial errors | Source version, ordered/unordered semantics |
+| Redis | Pipeline command chunks, bound reply bytes | Do not blindly retry `INCR`, TTL/cache freshness |
+| Cassandra | Prepared async writes by partition; CQL batch only when semantics truly require | Partition locality, idempotent event IDs |
+| Neo4j | `UNWIND` chunks/inner transactions with checkpoints | Locks/versions, transaction boundaries |
+| Search | NDJSON Bulk by actions+bytes, inspect every status | 409 stale, 429 retry subset, refresh visibility |
 
-Một Java DTO có thể được biến đổi thành nhiều shapes khác nhau; **serialized size và năng lực phục vụ khác nhau** ở từng adapter.
+A single Java DTO can transform into very different shapes; **serialized size and serving capacity differ** in every adapter.
 
-### 23.3. Đường xử lý khuyến nghị
+### 23.3. Recommended Processing Flow
 
 ~~~mermaid
 flowchart LR
@@ -1917,14 +1917,14 @@ flowchart LR
     D --> K[Checkpoint per destination]
 ~~~
 
-Sơ đồ thể hiện **nhiều projections có progress độc lập**, không hứa cross-store atomic commit. Nếu nghiệp vụ buộc tất cả hệ “cùng thành công”, cần workflow/saga và trạng thái điều phối, không thay bằng một giant batch.
+The diagram depicts **multiple projections with independent progress**, promising no cross-store atomic commit. If the business requires all systems to "succeed together," use a workflow/saga with orchestration state, not a giant batch.
 
-### 23.4. Một bài toán vận hành
+### 23.4. An Operational Problem
 
-Search worker đang dùng:
+The search worker is currently configured with:
 
 ~~~text
-maxOperations=2.000
+maxOperations=2,000
 maxBytes=20MiB
 maxInFlight=16
 observed p99 request latency=5.2s
@@ -1932,20 +1932,20 @@ observed p99 request latency=5.2s
 heap busy after GC=84%
 ~~~
 
-Một bản cải thiện cần thử:
+An improvement to test:
 
-1. Giảm `maxInFlight` (ví dụ còn 2–4 ở canary), không tăng workers khi bị 429.
-2. Giảm max bytes và operations, ví dụ `5MiB / 500`, **nếu benchmark ủng hộ**.
-3. Bật bounded retry subset với jitter.
-4. Đo throughput **của items thành công**, p95/p99, GC, lag và 429.
-5. Kiểm hot shards, ingest pipeline/mapping và chi phí index refresh.
-6. Giữ event ID/source version để stale retries không overwrite state mới.
+1. Reduce `maxInFlight` (e.g., to 2–4 in canary), instead of adding workers during 429s.
+2. Reduce max bytes and operations, e.g., `5MiB / 500`, **if benchmarks support it**.
+3. Enable bounded subset retries with jitter.
+4. Measure throughput **of succeeded items**, p95/p99, GC, lag, and 429s.
+5. Check hot shards, ingest pipeline/mapping, and index refresh cost.
+6. Preserve event ID/source version so stale retries do not overwrite newer state.
 
-Đây là **hướng thí nghiệm**, không phải khẳng định một cấu hình sẽ luôn nhanh hơn. Cần dữ liệu canary trước khi áp vào production.
+This is an **experimental direction**, not a claim that one config is always faster. Canary data is required before rolling out to production.
 
-### 23.5. Thước đo hoàn thành
+### 23.5. Completion Criteria
 
-Một pipeline tốt cần:
+A solid pipeline ensures:
 
 ~~~text
 No batch exceeds documented hard limits.
@@ -1957,121 +1957,121 @@ No stale event overwrites a newer authoritative version
 SLO for p99 latency, memory, throughput and projection lag met.
 ~~~
 
-Chỉ giảm số HTTP calls **không đủ** chứng minh hệ thống tốt hơn.
+Merely reducing HTTP calls **is not enough** to prove the system is better.
 
-## 24. Câu hỏi ôn tập và đáp án
+## 24. Review Questions and Answers
 
-### 24.1. Bộ câu hỏi
+### 24.1. Questions
 
-1. Tại sao `maxBatchRecords=1000` có thể đúng với Redis SET nhưng quá lớn với DynamoDB `BatchWriteItem`?
-2. Nếu một JSON source `String.length()==300`, có suy ra đúng 300 bytes trên wire không?
-3. Tại sao `16 MiB BSON document` của MongoDB không có nghĩa toàn `bulkWrite` chỉ được 16 MiB?
-4. Một SDK có thể tự chia một danh sách thành server batches; tại sao ứng dụng vẫn nên giới hạn count/bytes?
-5. `maxOperations=400`, `maxBytes=5MiB`; nếu operation mới làm vượt bytes nhưng count chưa tới 400, làm gì?
-6. Một operation đơn lẻ lớn hơn maxRequestBytes, chia batch có giúp không?
-7. Tại sao Redis pipeline 1.000 GET lớn có thể nguy hiểm hơn 10.000 SET nhỏ?
-8. Pipelining Redis có tương đương `MULTI/EXEC` không?
-9. Tại sao Cassandra BATCH nhiều partitions không tự giúp throughput?
-10. `UNWIND` 500 rows trong Neo4j có nghĩa một row chỉ tạo một node không?
-11. Tại sao không chạy `CALL {...} IN TRANSACTIONS` trong managed transaction callback?
-12. `BatchWriteItem` hỗ trợ update có điều kiện không?
-13. Tại sao `BatchGetItem` có `UnprocessedKeys` mà response vẫn thành công?
-14. HTTP 200 của Elasticsearch Bulk có thể có lỗi item không?
-15. `refresh=true` có phải cách tăng indexing throughput không?
-16. Tại sao tăng in-flight từ 2 lên 16 cùng lúc với tăng size dễ gây 429?
-17. `Count` item failures tăng nghĩa là hard limit sai hay có thể do overload/schema?
-18. Nếu batch timeout, có chắc tất cả items chưa ghi không?
-19. Tại sao phải gắn `eventId/sourceVersion` với mỗi operation?
-20. Có thể commit Kafka offset vượt một event retryable chưa được xử lý không?
-21. Khi chọn batch theo SLO p99, tại sao `maxWait` quan trọng dù count/bytes nhỏ?
-22. Cách đo throughput thành công khác throughput đã submit ra sao?
-23. Có nên đặt `maxBatchSize=100000` vì MongoDB hỗ trợ tối đa từng đó writes?
-24. Nếu hai cấu hình cùng throughput nhưng một cái tốn heap gấp đôi, chọn cái nào?
-25. Vì sao chia nhỏ lô không tự sửa lỗi hot partition key?
+1. Why might `maxBatchRecords=1000` work for Redis `SET` yet be too large for DynamoDB `BatchWriteItem`?
+2. If a JSON source has `String.length()==300`, does that imply 300 bytes on the wire?
+3. Why does MongoDB's `16 MiB BSON document` limit not mean the entire `bulkWrite` is capped at 16 MiB?
+4. An SDK can auto-split a list into server batches; why should the application still bound count/bytes?
+5. `maxOperations=400`, `maxBytes=5MiB`; if a new operation exceeds bytes before count reaches 400, what should happen?
+6. If a single operation exceeds `maxRequestBytes`, will splitting batches help?
+7. Why can a Redis pipeline of 1,000 large `GET`s be more dangerous than 10,000 small `SET`s?
+8. Is Redis pipelining equivalent to `MULTI/EXEC`?
+9. Why does a multi-partition Cassandra `BATCH` not automatically boost throughput?
+10. Does `UNWIND` 500 rows in Neo4j mean one row only creates one node?
+11. Why not run `CALL {...} IN TRANSACTIONS` inside a managed transaction callback?
+12. Does `BatchWriteItem` support conditional updates?
+13. Why can `BatchGetItem` return `UnprocessedKeys` on a successful response?
+14. Can an HTTP 200 response from Elasticsearch Bulk contain item errors?
+15. Is `refresh=true` a way to increase indexing throughput?
+16. Why does raising in-flight from 2 to 16 simultaneously with size often trigger 429s?
+17. Does an increasing count of item failures mean the hard limit is wrong, or could it be overload/schema?
+18. If a batch times out, is it guaranteed that none of the items were written?
+19. Why must `eventId/sourceVersion` be attached to every operation?
+20. Can a Kafka offset be committed past an unhandled retryable event?
+21. When tuning a batch for a p99 SLO, why does `maxWait` matter even when count/bytes are small?
+22. How does measuring succeeded throughput differ from submitted throughput?
+23. Should you set `maxBatchSize=100000` just because MongoDB supports up to that many writes?
+24. If two configs yield the same throughput but one uses twice the heap, which do you choose?
+25. Why does shrinking batch size not automatically fix a hot partition key?
 
-### 24.2. Đáp án gợi ý
+### 24.2. Suggested Answers
 
-1. DynamoDB `BatchWriteItem` có hard limit **25** put/delete; Redis pipeline không có cùng hard count limit đó.
-2. Không; `String.length()` là UTF-16 code units, phải xét UTF-8/protocol encoding.
-3. `16 MiB` là giới hạn mỗi BSON document; bulk command/driver splitting có giới hạn riêng.
-4. Để kiểm memory, latency, retries, backpressure, partial errors và checkpoint.
-5. Flush batch hiện tại trước, rồi thêm operation mới nếu nó hợp lệ độc lập.
-6. Không; phải reject/quarantine hoặc thay mô hình dữ liệu.
-7. GET trả reply values lớn, Redis phải buffer replies trong khi client chưa đọc.
-8. Không. Pipeline tối ưu round trips; transaction semantics khác.
-9. Logged multi-partition batch làm tăng batchlog/coordinator cost và không phải SQL transaction.
-10. Không. Một row có thể khiến query traverse/create rất nhiều nodes/edges, nên cost khác nhau.
-11. Vì `CALL {...} IN TRANSACTIONS` theo Neo4j chỉ hỗ trợ implicit/auto-commit transaction và có inner commits riêng.
-12. Không. Nó chỉ hỗ trợ put/delete; dùng API khác khi cần conditions/update.
-13. API có thể trả partial result vì throughput/size/partition handling, trả `UnprocessedKeys` để caller retry.
-14. Có. Cần đọc `errors` và từng `items[i].status/error`.
-15. Không. Refresh mỗi batch thường gây thêm chi phí indexing/segments; chỉ dùng khi freshness contract cần.
-16. Tăng tổng in-flight bytes/workload quá nhanh, gây queue pressure, GC và throttling.
-17. Có thể do mapping validation, data conflicts, pressure hoặc lỗi transport; phải phân loại.
-18. Không. Write may have applied trước khi ACK mất.
-19. Để correlate outcomes, dedup, version guard và replay/reconciliation.
-20. Chỉ sau khi event đó có kết quả được chấp nhận hoặc đã durable handoff sang nơi xử lý khác.
-21. Traffic thấp có thể không chạm count/bytes trong thời gian đáp ứng SLO.
-22. Chỉ đếm những operations đã được xử lý hợp lệ, không cộng all submits khi có partial failures.
-23. Không; hard cap không đồng nghĩa operational optimum.
-24. Thường chọn cấu hình dùng ít memory hơn nếu còn đáp ứng latency/SLO và các chỉ số khác.
-25. Phân phối khóa vẫn dồn cùng logical partition/shard; cần data model/load distribution và capacity planning.
+1. DynamoDB `BatchWriteItem` has a hard limit of **25** puts/deletes; Redis pipelining does not share that hard count limit.
+2. No; `String.length()` counts UTF-16 code units, so UTF-8/protocol encoding must be measured.
+3. `16 MiB` is the per-BSON-document limit; bulk commands/driver splitting have separate limits.
+4. To control memory, latency, retries, backpressure, partial errors, and checkpoints.
+5. Flush the current batch first, then add the new operation if it is independently valid.
+6. No; reject/quarantine or change the data model.
+7. `GET` returns large reply values that Redis must buffer while waiting for the client to read.
+8. No. Pipelining optimizes round trips; transaction semantics differ.
+9. Multi-partition logged batches add batchlog/coordinator cost and are not SQL transactions.
+10. No. A single row can cause the query to traverse/create many nodes/edges, so cost varies.
+11. Because `CALL {...} IN TRANSACTIONS` in Neo4j requires an implicit/auto-commit transaction and has its own inner commits.
+12. No. It only supports put/delete; use other APIs when conditions/updates are needed.
+13. The API can return partial results due to throughput/size/partition handling, returning `UnprocessedKeys` for the caller to retry.
+14. Yes. Inspect `errors` and each `items[i].status/error`.
+15. No. Refreshing on every batch usually adds indexing/segment cost; use only when the freshness contract requires it.
+16. It multiplies total in-flight bytes/workload too abruptly, causing queue pressure, GC, and throttling.
+17. It can stem from mapping validation, data conflicts, load pressure, or transport errors; classify them.
+18. No. Writes may have applied before the ACK was lost.
+19. To correlate outcomes, deduplicate, guard versions, and support replay/reconciliation.
+20. Only after that event reaches an accepted outcome or has a durable handoff to another processor.
+21. Low traffic may not hit count/byte thresholds within the SLO window.
+22. Count only validly processed operations, rather than summing all submissions when partial failures occur.
+23. No; a hard cap is not an operational optimum.
+24. Generally pick the config using less memory provided latency/SLO and other metrics are met.
+25. Key distribution still hits the same logical partition/shard; data modeling/load distribution and capacity planning are needed.
 
-## 25. Checklist review thiết kế lô
+## 25. Batch Design Review Checklist
 
-1. **Xác định đúng API** và loại operations/keys được phép.
-2. **Phân biệt hard limit, config threshold và operational target**.
-3. **Đếm đúng operation**, không đếm NDJSON lines hay số command Java giả định.
-4. **Đo encoded item bytes** theo protocol/provider.
-5. **Đo encoded request body bytes** và tính framing/metadata.
-6. **Có `maxItemBytes`** để reject outlier không thể chia.
-7. **Có `maxOperations`** không vượt service API limit.
-8. **Có `maxRequestBytes` với headroom** được xác minh.
-9. **Có `maxWait`** theo end-to-end freshness/latency SLO.
-10. **Có cap số in-flight batches**, không tăng vô hạn.
-11. **Có bounded queue/backpressure** khi provider chậm.
-12. **Không giữ toàn dataset trong RAM** chỉ để đo size.
-13. **Không coi compression làm biến mất uncompressed hard limit**.
-14. **Không coi pipeline, bulk hay batch là transaction mặc định**.
-15. **Hiểu `ordered`/`unordered` của MongoDB** và xử lý write errors.
-16. **Không dùng Cassandra multi-partition BATCH như performance hack**.
-17. **Không dùng Neo4j inner transactions rồi giả all-or-nothing**.
-18. **Xử lý DynamoDB `UnprocessedItems`/`UnprocessedKeys`** đúng subset.
-19. **Kiểm per-item statuses của search Bulk** kể cả HTTP success.
-20. **Không retry successful items mù quáng** khi có partial failure.
-21. **Có stable event ID, source version và idempotency** khi timeout/replay.
-22. **Không checkpoint nguồn vượt unresolved events** nếu không có durable handoff.
-23. **Không che oversize item bằng retry vô hạn**.
-24. **Đo p95/p99 request và end-to-end latency riêng**.
-25. **Đo memory/GC, queue depth, 429, retry backlog và DLQ**.
-26. **Benchmark trên size distribution và partition skew đại diện**.
-27. **Không thay đồng thời nhiều tuning knobs mà không có kiểm chứng**.
-28. **Kiểm tenant quotas/fairness và hot partitions/shards**.
-29. **Công bố data consistency/durability theo từng API**, không theo chữ batch.
-30. **Có integration/fault tests** cho chính provider/version.
+1. **Identify the exact API** and allowed operation/key types.
+2. **Distinguish hard limit, config threshold, and operational target.**
+3. **Count operations accurately**, not NDJSON lines or assumed Java commands.
+4. **Measure encoded item bytes** per protocol/provider.
+5. **Measure encoded request body bytes** including framing/metadata.
+6. **Enforce `maxItemBytes`** to reject un-splittable outliers.
+7. **Enforce `maxOperations`** within the service API limit.
+8. **Enforce `maxRequestBytes` with verified headroom.**
+9. **Enforce `maxWait`** aligned with end-to-end freshness/latency SLOs.
+10. **Cap in-flight batch count**, never growing unbounded.
+11. **Implement bounded queues/backpressure** when the provider slows down.
+12. **Never hold the whole dataset in RAM** just to measure sizes.
+13. **Never assume compression eliminates uncompressed hard limits.**
+14. **Never treat pipelining, bulk, or batching as a transaction by default.**
+15. **Understand MongoDB `ordered`/`unordered`** and handle write errors.
+16. **Never use Cassandra multi-partition `BATCH` as a performance hack.**
+17. **Never use Neo4j inner transactions expecting all-or-nothing.**
+18. **Handle DynamoDB `UnprocessedItems`/`UnprocessedKeys`** for the exact subset.
+19. **Inspect search Bulk per-item statuses** even on HTTP success.
+20. **Never blindly retry succeeded items** on partial failure.
+21. **Preserve stable event ID, source version, and idempotency** across timeouts/replays.
+22. **Never advance source checkpoints past unresolved events** without a durable handoff.
+23. **Never mask an oversized item with infinite retries.**
+24. **Measure p95/p99 request and end-to-end latency separately.**
+25. **Measure memory/GC, queue depth, 429s, retry backlog, and DLQ.**
+26. **Benchmark on representative size distributions and partition skew.**
+27. **Never tweak multiple tuning knobs simultaneously without verification.**
+28. **Check tenant quotas/fairness and hot partitions/shards.**
+29. **State data consistency/durability guarantees per API**, not by the word batch.
+30. **Maintain integration/fault tests** for the exact provider/version.
 
-## Kết luận
+## Conclusion
 
-**Kích thước lô tốt không được chọn bằng một con số bản ghi duy nhất.** Một thiết kế batch vững chắc phải kiểm soát đồng thời **số operations**, **số byte sau serialization**, **giới hạn cứng của dịch vụ**, **kích thước từng item**, **thời gian chờ gom lô** và **ngân sách in-flight memory/concurrency**. Khi các điều kiện không còn thỏa, hệ thống phải flush batch, từ chối đúng operation quá lớn hoặc điều tiết nguồn; không chờ backend từ chối rồi retry mù.
+**A good batch size is not chosen by a single record-count number.** A solid batch design simultaneously controls **operation count**, **serialized byte count**, **service hard limits**, **per-item size**, **batch wait time**, and **in-flight memory/concurrency budgets**. When constraints cease to hold, the system must flush the batch, properly reject oversized operations, or throttle the source—not wait for the backend to reject and blindly retry.
 
-Các hệ NoSQL khác nhau có semantics riêng: MongoDB driver có thể chia `bulkWrite`, Redis pipeline buffer replies nhưng không tự atomic, Cassandra `BATCH` không phải công cụ tăng tốc writes đa phân vùng, Neo4j chia transaction theo rows có thể partial commit, DynamoDB có quota số thao tác/byte và partial unprocessed items, Elasticsearch/OpenSearch Bulk dùng NDJSON và có **lỗi riêng từng tài liệu**. Vì vậy, batcher phải dùng **capability/serializer/error mapper của đúng adapter**, còn application giữ **event ID, source version, checkpoint, retry và DLQ** để bảo vệ dữ liệu khi request timeout hoặc thành công một phần.
+Different NoSQL systems have distinct semantics: the MongoDB driver may split `bulkWrite`, Redis pipelines buffer replies without automatic atomicity, Cassandra `BATCH` is not a multi-partition write accelerator, Neo4j row-chunked transactions can partially commit, DynamoDB enforces operation/byte quotas with partial unprocessed items, and Elasticsearch/OpenSearch Bulk uses NDJSON with **per-document errors**. Therefore, the batcher must use the **exact adapter's capability/serializer/error mapper**, while the application retains **event IDs, source versions, checkpoints, retries, and DLQs** to protect data when requests time out or partially succeed.
 
-Cuối cùng, hãy đo **throughput của operations đã thành công, p95/p99 latency, heap/GC, throttling, chi phí và freshness lag** trên dữ liệu thật, tăng batch đến vùng lợi ích bắt đầu bão hòa rồi chọn cấu hình an toàn với SLO. **Tối đa hóa kích thước request không phải tối đa hóa hiệu quả của hệ thống.**
+Finally, measure **succeeded operation throughput, p95/p99 latency, heap/GC, throttling, cost, and freshness lag** on realistic data, increase batch size until gains begin to saturate, and choose a configuration with safe SLO headroom. **Maximizing request size is not maximizing system efficiency.**
 
-## Tài liệu chính thức để kiểm tra giới hạn theo phiên bản
+## Official Docs for Checking Version-Specific Limits
 
-- [DynamoDB BatchWriteItem API Reference](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchWriteItem.html) — 25 put/delete, 16 MB request, item size, `UnprocessedItems` và atomicity.
+- [DynamoDB BatchWriteItem API Reference](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchWriteItem.html) — 25 put/delete, 16 MB request, item size, `UnprocessedItems`, and atomicity.
 - [DynamoDB BatchGetItem API Reference](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html) — 100 keys, 16 MB response, `UnprocessedKeys`.
 - [MongoDB Limits and Thresholds](https://www.mongodb.com/docs/manual/reference/limits/) — `maxWriteBatchSize`, server limits.
-- [MongoDB BSON document size](https://www.mongodb.com/docs/manual/core/document/) — giới hạn BSON document.
-- [MongoDB bulkWrite](https://www.mongodb.com/docs/manual/reference/method/db.collection.bulkwrite/) — ordered/unordered và batching.
-- [Redis pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/) — giảm round trips, buffer replies và ví dụ chia lô.
-- [Apache Cassandra configuration: batch thresholds](https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html) — warning/failure thresholds cho batch đa phân vùng.
+- [MongoDB BSON document size](https://www.mongodb.com/docs/manual/core/document/) — BSON document limit.
+- [MongoDB bulkWrite](https://www.mongodb.com/docs/manual/reference/method/db.collection.bulkwrite/) — ordered/unordered and batching.
+- [Redis pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/) — reducing round trips, reply buffering, and batching example.
+- [Apache Cassandra configuration: batch thresholds](https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html) — warning/failure thresholds for multi-partition batches.
 - [Apache Cassandra CQL DML: BATCH](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/dml.html) — logged/unlogged, atomicity/ordering.
-- [Neo4j CALL subqueries in transactions](https://neo4j.com/docs/cypher-manual/current/subqueries/subqueries-in-transactions/) — row chunks và inner commits.
-- [Neo4j Java Driver implicit transactions](https://neo4j.com/docs/java-manual/current/query-advanced/) — chạy `CALL ... IN TRANSACTIONS` đúng transaction mode.
-- [Elasticsearch indexing speed guidance](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/indexing-speed) — benchmark batch sizes, concurrency và 429.
+- [Neo4j CALL subqueries in transactions](https://neo4j.com/docs/cypher-manual/current/subqueries/subqueries-in-transactions/) — row chunks and inner commits.
+- [Neo4j Java Driver implicit transactions](https://neo4j.com/docs/java-manual/current/query-advanced/) — running `CALL ... IN TRANSACTIONS` in the proper transaction mode.
+- [Elasticsearch indexing speed guidance](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/indexing-speed) — benchmarking batch sizes, concurrency, and 429s.
 - [Elasticsearch HTTP request size](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/networking-settings) — `http.max_content_length`.
-- [Elasticsearch Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk) — NDJSON và per-item errors.
+- [Elasticsearch Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk) — NDJSON and per-item errors.
 
-**Cảnh báo về giới hạn:** Tất cả con số service-specific trong bài là thông tin được dùng để **định hướng và kiểm tra**. Trước khi triển khai, phải đối chiếu **phiên bản dịch vụ, SDK, cấu hình node/cluster, vùng triển khai, proxy/gateway và chính sách của tổ chức**. Những giá trị được gọi là operational target hoặc benchmark example **không được trình bày như quota mặc định của nhà cung cấp**.
+**Limits disclaimer:** All service-specific numbers in this lesson are provided for **orientation and verification**. Before deploying, verify against your **service version, SDK, node/cluster configuration, deployment region, proxy/gateway, and organizational policies**. Values described as operational targets or benchmark examples **must not be treated as default provider quotas**.

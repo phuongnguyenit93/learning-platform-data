@@ -1,52 +1,52 @@
-# HEAD và quan hệ metadata với GET
+# HEAD and its metadata relationship with GET
 
-> Chương: Phương thức HTTP · Module: INTEGRATION_API_REST
+> Chapter: HTTP Methods · Module: INTEGRATION_API_REST
 
-Trong một REST API, URI xác định resource, còn phương thức HTTP diễn đạt cách tương tác với resource đó. `GET /documents/d-42/content` tải một biểu diễn của tài liệu; `HEAD` trên cùng URI giúp client tìm hiểu biểu diễn ấy qua status và header mà không tải nội dung.
+In a REST API, the URI identifies the resource, while the HTTP method expresses how to interact with it. `GET /documents/d-42/content` downloads a representation of the document; `HEAD` on the same URI lets the client inspect that representation via status and headers without downloading the body.
 
-Bài học sử dụng tình huống tải tài liệu để kết nối HEAD với thiết kế resource, hợp đồng HTTP, cache, xác thực, phân quyền và cách triển khai bằng Java/Spring.
+This lesson uses a document-download scenario to connect HEAD with resource design, HTTP contracts, caching, authentication, authorization, and implementation in Java/Spring.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích HEAD liên hệ với GET như thế nào trên cùng resource và cùng biến thể dữ liệu.
-- Đọc đúng `Content-Type`, `Content-Length`, `ETag`, `Last-Modified` và các header cache.
-- Phân biệt HEAD, GET có điều kiện và phản hồi `304 Not Modified`.
-- Thiết kế HEAD có cùng quy tắc truy cập với GET, đồng thời tránh công việc tạo nội dung không cần thiết.
-- Mô tả hợp đồng HEAD và xây dựng các tình huống kiểm thử phù hợp.
+- Explain how HEAD relates to GET for the same resource and same data variant.
+- Correctly read `Content-Type`, `Content-Length`, `ETag`, `Last-Modified`, and cache headers.
+- Distinguish HEAD, conditional GET, and `304 Not Modified` responses.
+- Design HEAD with the same access rules as GET while avoiding unnecessary content generation work.
+- Document a HEAD contract and build appropriate test scenarios.
 
-## 2. Ngữ nghĩa cốt lõi
+## 2. Core semantics
 
-HEAD có ngữ nghĩa tương ứng GET nhưng server không được gửi nội dung phản hồi. Header nên tương ứng với GET; server có thể bỏ những field chỉ xác định được khi tạo nội dung. HEAD thuộc nhóm safe và idempotent. Không thiết kế request body cho HEAD trong hợp đồng API thông thường. Các quy tắc này được mô tả trong [RFC 9110, mục 9.2 và 9.3.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2).
+HEAD has semantics corresponding to GET, except the server must not send a response body. Headers should correspond to GET; the server may omit fields that can only be determined while generating content. HEAD belongs to the safe and idempotent group. Do not design a request body for HEAD in standard API contracts. These rules are described in [RFC 9110, Sections 9.2 and 9.3.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2).
 
-Điều đó dẫn đến ba nguyên tắc thiết kế:
+This leads to three design principles:
 
-1. Dùng cùng URI resource cho GET và HEAD. Không cần tạo `/documents/d-42/head` hoặc `/check-document` chỉ để đổi phương thức.
-2. Giữ cùng quyết định nghiệp vụ về resource tồn tại, quyền truy cập và biểu diễn được chọn.
-3. Kết thúc phản hồi HEAD sau phần header, kể cả khi kết quả là lỗi.
+1. Use the same resource URI for GET and HEAD. There is no need to create `/documents/d-42/head` or `/check-document` just to change the method.
+2. Keep the same business decisions regarding resource existence, access permissions, and selected representation.
+3. End the HEAD response after the header section, even when the result is an error.
 
-Safe nghĩa là client không yêu cầu thay đổi trạng thái nghiệp vụ. Một lần HEAD không được đánh dấu tài liệu là đã đọc, tăng số lượt tải tính phí hoặc kích hoạt tạo báo cáo. Log truy cập và số liệu vận hành có thể vẫn được ghi.
+Safe means the client does not request a business state change. A HEAD call must not mark a document as read, increment billed download counts, or trigger report generation. Access logs and operational metrics may still be recorded.
 
-Idempotent không có nghĩa mọi lần gọi nhận cùng status hoặc cùng header. Nếu tài liệu bị xóa giữa hai lần gọi, lần đầu có thể trả `200`, lần sau trả `404`; HEAD vẫn không yêu cầu thay đổi tài liệu.
+Idempotent does not mean every call receives the same status or headers. If a document is deleted between two calls, the first may return `200` and the next `404`; HEAD still does not request changing the document.
 
-### 2.1. HEAD không đồng nghĩa với `204`
+### 2.1. HEAD does not mean `204`
 
-Trong tình huống một tài liệu có thể tải bình thường, HEAD thường trả `200 OK` và không có body. Không đổi thành `204 No Content` chỉ vì phương thức này không gửi body.
+When a document can be downloaded normally, HEAD typically returns `200 OK` with no body. Do not change it to `204 No Content` simply because this method sends no body.
 
-Ngược lại, một GET có thể không có body vì status riêng của nó, chẳng hạn `304`. Vì vậy, chỉ quan sát body rỗng chưa đủ để xác định ý nghĩa phản hồi.
+Conversely, a GET can lack a body because of its own status, such as `304`. Therefore, observing an empty body alone is not enough to determine a response's meaning.
 
-### 2.2. Metadata của biểu diễn, không chỉ của bản ghi
+### 2.2. Representation metadata, not just record metadata
 
-Một resource có thể được biểu diễn dưới dạng PDF hoặc JSON, bằng ngôn ngữ khác nhau, hoặc với cách mã hóa nội dung khác nhau. Khi đối chiếu GET và HEAD, cần giữ cùng URI, query, thông tin xác thực và các header chọn biểu diễn.
+A resource can be represented as PDF or JSON, in different languages, or with different content encodings. When comparing GET and HEAD, keep the same URI, query, credentials, and representation-selecting headers.
 
-Ví dụ, HEAD với `Accept: application/json` không phải phép đo kích thước cho một GET với `Accept: application/pdf`. Tương tự, metadata của bản nén gzip không thể tùy ý dùng cho bản identity.
+For example, HEAD with `Accept: application/json` is not a size measurement for a GET with `Accept: application/pdf`. Likewise, metadata for a gzip-compressed copy cannot arbitrarily be used for the identity representation.
 
-## 3. Một cặp GET và HEAD cụ thể
+## 3. A concrete GET and HEAD pair
 
-Giả sử `/documents/d-42/content` cung cấp một tệp PDF có độ dài 1.048.576 byte. Metadata tài liệu ở dạng JSON, nếu có, thuộc hợp đồng riêng, chẳng hạn `GET /documents/d-42`.
+Suppose `/documents/d-42/content` serves a PDF file of 1,048,576 bytes. JSON document metadata, if any, belongs to a separate contract, such as `GET /documents/d-42`.
 
-### 3.1. GET tải nội dung
+### 3.1. GET downloads the content
 
 ```http
 GET /documents/d-42/content HTTP/1.1
@@ -56,7 +56,7 @@ Accept-Encoding: identity
 Authorization: Bearer <access-token>
 ```
 
-Phần header của phản hồi:
+Header section of the response:
 
 ```http
 HTTP/1.1 200 OK
@@ -68,9 +68,9 @@ Cache-Control: private, max-age=60
 
 ```
 
-Sau dòng trống, GET gửi đúng nội dung PDF. Dữ liệu nhị phân không được in trong ví dụ.
+After the blank line, GET sends the actual PDF content. Binary data is omitted in the example.
 
-### 3.2. HEAD chỉ lấy thông tin phản hồi
+### 3.2. HEAD retrieves response information only
 
 ```http
 HEAD /documents/d-42/content HTTP/1.1
@@ -90,73 +90,73 @@ Cache-Control: private, max-age=60
 
 ```
 
-Phản hồi HEAD kết thúc tại đây. Client không chờ đọc thêm 1.048.576 byte. Giá trị `Content-Length` mô tả nội dung của GET tương ứng, không phải số byte body đã nhận trong HEAD.
+The HEAD response ends here. The client does not wait to read 1,048,576 more bytes. The `Content-Length` value describes the content of the corresponding GET, not the number of body bytes received in HEAD.
 
-Từ kết quả này, ứng dụng có thể hiển thị loại tệp và dung lượng dự kiến trước khi người dùng quyết định tải. Nếu ứng dụng chắc chắn cần tệp ngay, gọi GET trực tiếp có thể hợp lý hơn việc thêm một lượt HEAD.
+From this result, the application can display the file type and expected size before the user decides to download. If the application definitely needs the file immediately, calling GET directly may make more sense than adding an extra HEAD round-trip.
 
-## 4. Đọc đúng các header
+## 4. Reading headers accurately
 
-| Header | Cách dùng trong tình huống tải tài liệu | Điều cần tránh |
+| Header | Usage in document download scenario | What to avoid |
 | --- | --- | --- |
-| `Content-Type` | Chọn cách xử lý biểu diễn, ví dụ `application/pdf`. | Cho rằng HEAD phải trả `application/json` vì API thường dùng JSON. |
-| `Content-Length` | Dung lượng nội dung mà GET tương ứng sẽ gửi, nếu server biết và cung cấp. | Gán `0` chỉ vì HEAD không có body. |
-| `Content-Encoding` | Nhận biết nội dung GET được mã hóa như gzip. | Dùng độ dài bản gốc làm độ dài bản đã nén. |
-| `ETag` | Lưu validator để gửi lại trong request có điều kiện. | Tự diễn giải ETag thành checksum hoặc số phiên bản có định dạng cố định. |
-| `Last-Modified` | Lưu thời điểm sửa đổi mà server công bố. | Coi timestamp có độ phân giải giây là cơ chế phát hiện mọi thay đổi liên tiếp. |
-| `Cache-Control` | Quy định cách lưu và tái sử dụng phản hồi. | Cho phép cache công khai chỉ vì HEAD không chứa body. |
-| `Vary` | Phân biệt những biến thể phụ thuộc header request. | Ghép metadata của các biến thể khác nhau chỉ dựa vào URI. |
-| `Location` | Theo dõi đích chuyển hướng khi status yêu cầu. | Hiểu một phản hồi chuyển hướng là resource đã được tải thành công. |
+| `Content-Type` | Choose how to handle the representation, e.g., `application/pdf`. | Assuming HEAD must return `application/json` because the API usually uses JSON. |
+| `Content-Length` | Content size that the corresponding GET will send, if known and provided by the server. | Setting `0` just because HEAD has no body. |
+| `Content-Encoding` | Identify whether GET content is encoded, such as gzip. | Using the uncompressed length as the compressed length. |
+| `ETag` | Store validator to resend in conditional requests. | Interpreting ETag as a checksum or fixed-format version number. |
+| `Last-Modified` | Store modification time published by the server. | Treating a one-second-resolution timestamp as a detector for every rapid consecutive change. |
+| `Cache-Control` | Specifies how to store and reuse the response. | Allowing public caching just because HEAD contains no body. |
+| `Vary` | Distinguishes variants that depend on request headers. | Merging metadata of different variants based solely on URI. |
+| `Location` | Follow redirect target when status requires it. | Treating a redirect response as the resource having been downloaded successfully. |
 
-### 4.1. `Content-Length` có thể vắng mặt
+### 4.1. `Content-Length` may be absent
 
-HEAD được phép thiếu `Content-Length`; nếu có, giá trị phải bằng số byte của nội dung GET tương ứng. Quy tắc về độ dài nằm trong [RFC 9110, mục 8.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6).
+HEAD is permitted to omit `Content-Length`; if present, its value must equal the byte length of the corresponding GET content. Length rules are in [RFC 9110, Section 8.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6).
 
-Trong giao diện tải tệp, nên biểu diễn dung lượng chưa biết bằng trạng thái như “chưa xác định”. Không tự đổi header vắng mặt thành dung lượng bằng 0.
+In a file download UI, unknown size should be displayed with a status like "unknown." Do not silently convert an absent header into size 0.
 
-Đối với JSON động, số ký tự Java không phải số byte UTF-8. Với dữ liệu tiếng Việt, gọi `json.length()` để tạo `Content-Length` dễ dẫn tới giá trị sai. Nếu muốn công bố độ dài, phải biết chính xác byte của biểu diễn được gửi, kể cả biến đổi nội dung áp dụng sau đó.
+For dynamic JSON, Java character count is not UTF-8 byte count. With Vietnamese text, calling `json.length()` to produce `Content-Length` easily yields a wrong value. If advertising length, you must know the exact bytes of the transmitted representation, including any subsequent content transformations.
 
-Không nên tạo toàn bộ một báo cáo lớn chỉ để đếm byte cho HEAD. Với resource chưa có nội dung vật chất hóa, hợp đồng có thể không cam kết cung cấp dung lượng.
+Avoid generating an entire large report just to count bytes for HEAD. For resources whose content is not yet materialized, the contract may avoid committing to supply size.
 
-### 4.2. ETag không phải hợp đồng định dạng nội bộ
+### 4.2. ETag is not an internal format contract
 
-Ứng dụng nên giữ nguyên ETag nhận được, bao gồm dấu nháy và tiền tố `W/` nếu có, để dùng cho request có điều kiện.
+Applications should preserve the received ETag verbatim, including quotation marks and the `W/` prefix if present, for use in conditional requests.
 
-Trong ví dụ, `"d42-pdf-v7"` là giá trị minh họa do server phát hành. Client không nên tách `v7` rồi tự tạo `v8`. Server cũng không nên dùng một phiên bản bản ghi làm strong ETag nếu nội dung PDF có thể thay đổi mà phiên bản ấy không đổi.
+In the example, `"d42-pdf-v7"` is an illustrative server-issued value. Clients should not parse out `v7` and construct `v8`. Servers should also not use a record version as a strong ETag if PDF content can change without that version changing.
 
-Hai tệp khác nội dung có thể cùng dung lượng. So sánh riêng `Content-Length` không xác nhận rằng bản local còn đúng.
+Two files with different content can have the same size. Comparing `Content-Length` alone does not verify that a local copy is still current.
 
-### 4.3. Không so sánh mọi header bằng tuyệt đối
+### 4.3. Do not compare every header rigidly
 
-Ngay cả khi resource không đổi, `Date`, mã theo dõi request hoặc `Age` tại cache có thể khác giữa hai lần gọi. Việc kiểm tra GET và HEAD cần tập trung vào status và metadata có ý nghĩa với hợp đồng.
+Even when a resource has not changed, `Date`, request trace IDs, or cache `Age` can differ between two calls. Checking GET against HEAD should focus on status and contractually meaningful metadata.
 
-Với một số nội dung động, field chỉ có thể xác định trong lúc tạo nội dung có thể không xuất hiện ở HEAD. Đừng xây dựng một phép kiểm bắt buộc mọi header của hai response giống nhau từng byte.
+For some dynamic content, fields determinable only during content generation might not appear on HEAD. Do not build an assertion requiring every header of the two responses to match byte-for-byte.
 
-## 5. Status, lỗi và quyền truy cập
+## 5. Statuses, errors, and access rights
 
-| Tình huống | Kết quả HEAD có thể gặp | Ý nghĩa với client |
+| Scenario | Possible HEAD result | Meaning to client |
 | --- | --- | --- |
-| Tệp tồn tại, người gọi được phép đọc | `200 OK` | Có thể đọc metadata hiện có; chưa tải nội dung. |
-| Resource chuyển sang URI khác | `301`, `302`, `307` hoặc `308`, theo hợp đồng | Xem `Location` và chính sách đi theo redirect của client. |
-| Validator trong request xác nhận bản lưu còn dùng được | `304 Not Modified` | Kết quả của request có điều kiện, không phải mặc định của HEAD. |
-| Thiếu hoặc sai thông tin xác thực | `401 Unauthorized` | Thực hiện quy trình xác thực; xem header challenge khi áp dụng. |
-| Đã xác thực nhưng không được phép đọc | `403 Forbidden` hoặc `404` theo chính sách che giấu resource | Không suy ra quyền đọc từ việc endpoint GET tồn tại. |
-| Không tìm thấy resource | `404 Not Found` | Không có biểu diễn để tải theo yêu cầu hiện tại. |
-| Máy chủ biết HEAD nhưng resource không hỗ trợ | `405 Method Not Allowed` | Kiểm tra `Allow` và hợp đồng API. |
-| Server hoặc dịch vụ phụ thuộc gặp lỗi | `5xx` | Xử lý theo chính sách lỗi và retry phù hợp. |
+| File exists, caller authorized to read | `200 OK` | Can read available metadata; content not downloaded. |
+| Resource moved to another URI | `301`, `302`, `307`, or `308`, per contract | Inspect `Location` and client redirect-following policy. |
+| Validator in request confirms stored copy is usable | `304 Not Modified` | Result of conditional request, not HEAD's default. |
+| Missing or invalid credentials | `401 Unauthorized` | Run authentication flow; inspect challenge header when applicable. |
+| Authenticated but forbidden to read | `403 Forbidden` or `404` per resource-hiding policy | Do not infer read permission from the GET endpoint existing. |
+| Resource not found | `404 Not Found` | No representation available to download for current request. |
+| Server knows HEAD but resource does not support it | `405 Method Not Allowed` | Check `Allow` and API contract. |
+| Server or dependent service fails | `5xx` | Handle per error and retry policy. |
 
-Tất cả phản hồi cho HEAD đều không có body, bao gồm `404` và `500`. Nếu GET trả lỗi bằng `application/problem+json`, HEAD không được gửi đối tượng lỗi đó trong body. Client dùng status và những header thích hợp, chẳng hạn mã theo dõi request, để chẩn đoán.
+All HEAD responses have no body, including `404` and `500`. If GET returns errors as `application/problem+json`, HEAD must not send that error object in the body. Clients use status and appropriate headers, such as a request trace ID, for diagnosis.
 
-Thiết kế an toàn cần dùng cùng cơ chế xác thực và phân quyền theo đối tượng cho GET và HEAD. Ví dụ, chỉ bảo vệ matcher `GET /documents/**` trong security filter có thể bỏ sót HEAD nếu các phương thức khác được cho phép mặc định.
+A secure design must apply the same authentication and object-level authorization to GET and HEAD. For instance, protecting only a `GET /documents/**` matcher in a security filter can leave HEAD exposed if other methods are allowed by default.
 
-Ngay cả metadata cũng có thể nhạy cảm: sự tồn tại của hồ sơ, thời điểm sửa hoặc dung lượng tệp đều tiết lộ thông tin. Với tài liệu riêng tư, quyết định trả `403` hay che giấu bằng `404` phải nhất quán giữa hai phương thức.
+Even metadata can be sensitive: a record's existence, modification time, or file size all reveal information. For private documents, the choice between returning `403` and hiding via `404` must be consistent between both methods.
 
-HEAD không thay thế `OPTIONS` hoặc request preflight CORS. Khi JavaScript chạy khác origin cần đọc một header không được trình duyệt cho phép truy cập mặc định, cấu hình CORS phải cho phép công khai header ấy, ví dụ ETag, theo nhu cầu của ứng dụng.
+HEAD does not replace `OPTIONS` or CORS preflight requests. When cross-origin JavaScript needs to read a header not exposed by default by the browser, CORS configuration must expose that header, such as ETag, per the application's needs.
 
-## 6. HEAD và request có điều kiện
+## 6. HEAD and conditional requests
 
-HEAD quyết định việc không truyền body bằng **phương thức**. Còn `If-None-Match` giúp server đánh giá phiên bản đã lưu của client.
+HEAD controls omitting the body via the **method**. `If-None-Match` lets the server evaluate the client's stored version.
 
-Giả sử client đã lưu ETag `"d42-pdf-v7"`. Nó có thể gửi:
+Suppose the client stored ETag `"d42-pdf-v7"`. It can send:
 
 ```http
 HEAD /documents/d-42/content HTTP/1.1
@@ -167,7 +167,7 @@ If-None-Match: "d42-pdf-v7"
 Authorization: Bearer <access-token>
 ```
 
-Nếu validator vẫn phù hợp với biểu diễn được chọn, phản hồi có thể là:
+If the validator still matches the selected representation, the response may be:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -176,60 +176,60 @@ Cache-Control: private, max-age=60
 
 ```
 
-Nếu tài liệu đã đổi sang phiên bản mới, HEAD có thể trả `200 OK` cùng ETag mới, nhưng vẫn không gửi PDF. Đây là điểm dễ nhầm: HEAD `200` và HEAD `304` đều không có body, song thông tin về phiên bản khác nhau.
+If the document changed to a new version, HEAD may return `200 OK` with the new ETag, while still sending no PDF. This is an easy point of confusion: HEAD `200` and HEAD `304` both lack a body, yet they convey different version information.
 
-### 6.1. Chọn HEAD hay conditional GET
+### 6.1. Choosing HEAD or conditional GET
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Appropriate choice |
 | --- | --- |
-| Chỉ xem loại tệp hoặc dung lượng đã biết | HEAD. |
-| Kiểm tra metadata, chưa muốn nhận tệp dù tệp đã thay đổi | HEAD, có thể kèm validator. |
-| Đã có bản local và muốn lấy bản mới nếu dữ liệu đổi | GET với `If-None-Match`. |
-| Chắc chắn cần tải nội dung ngay | GET trực tiếp. |
+| Only inspect file type or known size | HEAD. |
+| Check metadata without wanting the file even if it changed | HEAD, optionally with a validator. |
+| Already have local copy and want the new version if data changed | GET with `If-None-Match`. |
+| Definitely need to download content immediately | Direct GET. |
 
-Ví dụ, dùng conditional GET cho màn hình cần nội dung sẽ cho hai nhánh hữu ích trong một lượt: `304` nếu bản lưu còn dùng được, hoặc `200` kèm bản mới. Nếu dùng HEAD trước rồi GET sau khi phát hiện thay đổi, ứng dụng cần thêm lượt trao đổi.
+For example, using conditional GET for a screen that needs content yields two useful branches in one round-trip: `304` if the stored copy is still valid, or `200` with the new copy. Using HEAD first and then GET upon detecting changes costs an extra round-trip.
 
-`If-Modified-Since` có thể được dùng khi hợp đồng cung cấp `Last-Modified`. Khi gửi cả `If-None-Match` và `If-Modified-Since`, việc đánh giá cần ưu tiên validator ETag theo ngữ nghĩa HTTP; không tự ghép điều kiện theo một phép AND tùy ý.
+`If-Modified-Since` can be used when the contract provides `Last-Modified`. When both `If-None-Match` and `If-Modified-Since` are sent, evaluation should prioritize the ETag validator per HTTP semantics; do not invent an arbitrary AND combination.
 
-### 6.2. HEAD không khóa kết quả cho GET kế tiếp
+### 6.2. HEAD does not lock the outcome for a subsequent GET
 
-Giữa hai request, tài liệu có thể thay đổi hoặc quyền truy cập có thể bị thu hồi:
+Between two requests, the document can change or access permissions can be revoked:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as REST API
     C->>A: HEAD /documents/d-42/content
-    A-->>C: 200, ETag phiên bản 7, không body
-    Note over A: Tài liệu chuyển sang phiên bản 8
+    A-->>C: 200, ETag version 7, no body
+    Note over A: Document moves to version 8
     C->>A: GET /documents/d-42/content
-    A-->>C: 200, ETag phiên bản 8, nội dung mới
+    A-->>C: 200, ETag version 8, new content
 ```
 
-Vì vậy, dung lượng lấy từ HEAD chỉ là thông tin ở thời điểm phản hồi. Nếu nghiệp vụ cần tải đúng một phiên bản, hãy thiết kế URI phiên bản bất biến hoặc dùng điều kiện như `If-Match` với strong ETag và xử lý `412 Precondition Failed` khi phiên bản không còn khớp.
+Therefore, size obtained from HEAD is only accurate as of response time. If business logic requires downloading one exact version, design immutable versioned URIs or use conditions like `If-Match` with a strong ETag and handle `412 Precondition Failed` when the version no longer matches.
 
-## 7. Quan hệ với cache
+## 7. Relationship with caching
 
-HEAD có thể được cache theo các quy tắc HTTP, nhưng thiếu body để tự đáp ứng một GET cần nội dung. Một cache đã giữ GET có thể dùng metadata ấy cho HEAD khi phù hợp.
+HEAD can be cached under HTTP rules, though it lacks a body to satisfy a GET that needs content directly. A cache already holding a GET response can use its metadata for HEAD when applicable.
 
-Khi nhận HEAD `200`, cache có thể cập nhật metadata của GET đã lưu nếu biến thể phù hợp, các validator nhận được khớp và `Content-Length`, nếu được cung cấp, cũng khớp. Khi điều kiện không đạt, cache nên xem bản GET đã lưu là stale. Cơ chế này được mô tả tại [RFC 9111, mục 4.3.5](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.3.5).
+Upon receiving HEAD `200`, a cache may update the metadata of a stored GET entry if the variant matches, received validators match, and `Content-Length`, if provided, also matches. When conditions are not met, the cache should mark the stored GET entry as stale. This mechanism is described in [RFC 9111, Section 4.3.5](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.3.5).
 
-Trong ứng dụng tải tài liệu, điều này có hai hệ quả:
+In a document download application, this has two implications:
 
-- Không thay body PDF đã lưu bằng một mảng byte rỗng chỉ vì vừa nhận HEAD.
-- Không coi status `200` từ HEAD là đủ để tiếp tục dùng PDF cũ mà bỏ qua validator và biến thể.
+- Never overwrite a stored PDF body with an empty byte array just because HEAD was received.
+- Do not treat status `200` from HEAD as sufficient to keep using an old PDF while ignoring validators and variants.
 
-`Cache-Control: private, max-age=60` trong ví dụ cho phép cache riêng tư sử dụng phản hồi trong khoảng freshness được quy định; nó không cấp quyền lưu ở shared cache. Nếu chính sách yêu cầu không lưu tài liệu hoặc metadata, hãy chọn `no-store` cho hợp đồng phù hợp.
+`Cache-Control: private, max-age=60` in the example permits private caches to use the response within the specified freshness window; it does not grant permission to store in shared caches. If policy requires storing neither document nor metadata, choose `no-store` for the relevant contract.
 
-Đừng tự triển khai một HTTP cache đầy đủ chỉ bằng bản đồ `URI -> ETag`. Cache còn phải xét phương thức, biến thể, tuổi phản hồi, các chỉ thị cache và điều kiện xác thực.
+Do not hand-roll a full HTTP cache using only a `URI -> ETag` map. Caches must also consider method, variants, response age, cache directives, and authentication conditions.
 
-## 8. Triển khai với Java/Spring MVC
+## 8. Implementation with Java/Spring MVC
 
-### 8.1. Bắt đầu từ hỗ trợ HEAD của GET
+### 8.1. Starting from Spring's GET support for HEAD
 
-Trong Spring MVC, `@GetMapping` hỗ trợ ánh xạ HEAD tự động. Lớp xử lý HTTP loại bỏ nội dung khỏi phản hồi HEAD; vì vậy controller GET thông thường có thể phục vụ HEAD mà không cần một handler riêng. Xem [Spring Framework: HTTP HEAD, OPTIONS](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html#page-title).
+In Spring MVC, `@GetMapping` automatically supports HEAD mapping. The HTTP handling layer strips content from HEAD responses, so a standard GET controller can serve HEAD without a separate handler. See [Spring Framework: HTTP HEAD, OPTIONS](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html#page-title).
 
-Ví dụ khai báo handler đọc metadata tài liệu:
+Example declaring a handler to read document metadata:
 
 ```java
 @GetMapping("/documents/{id}")
@@ -238,13 +238,13 @@ public DocumentView getDocument(@PathVariable("id") String id) {
 }
 ```
 
-`DocumentView` và `documentService` là DTO và service của ứng dụng trong ví dụ. HEAD `/documents/d-42` có thể đi qua handler này; nó mô tả biểu diễn JSON của metadata tài liệu, không phải PDF tại `/documents/d-42/content`.
+`DocumentView` and `documentService` are the application's DTO and service in the example. HEAD `/documents/d-42` can go through this handler; it describes the JSON representation of document metadata, not the PDF at `/documents/d-42/content`.
 
-Điểm cần đo là công việc phía server: không gửi body qua mạng chưa chắc tránh được truy vấn, dựng DTO hoặc serialize. Với nội dung lớn, nên lấy metadata từ bản lưu đáng tin cậy thay vì tạo rồi bỏ toàn bộ nội dung.
+What must be measured is server-side work: omitting the network body does not necessarily avoid queries, DTO construction, or serialization. For large content, fetch metadata from a reliable store rather than generating and discarding the entire payload.
 
-### 8.2. Tách việc đọc metadata khỏi mở nội dung
+### 8.2. Separating metadata reading from opening content
 
-Đoạn controller sau minh họa một resource PDF đã được lưu thành phiên bản bất biến. Ví dụ dùng Java có `record` và Spring MVC với `jakarta.servlet`; service được ứng dụng cung cấp qua dependency injection.
+The controller below illustrates a PDF resource stored as immutable versions. The example uses Java records and Spring MVC with `jakarta.servlet`; the service is injected by the application.
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -308,38 +308,38 @@ public class DocumentContentController {
 }
 ```
 
-Hợp đồng của service trong ví dụ:
+Service contract in the example:
 
-- `findReadableSnapshot` kiểm tra quyền đọc của người gọi và trả metadata của đúng phiên bản PDF; lỗi không tìm thấy hoặc không có quyền đi qua cơ chế lỗi chung.
-- `length` là độ dài byte chính xác của PDF sẽ gửi, không phải kích thước một đối tượng Java.
-- `etag` là validator hợp lệ cho biểu diễn, ví dụ `"d42-pdf-v7"`, và thay đổi khi biểu diễn cần thay đổi validator.
-- `contentResource` trả resource đọc đúng `storageVersion`, không âm thầm chuyển sang phiên bản mới nhất.
-- Việc tạo `Resource` chưa mở stream hoặc tải toàn bộ tệp; nội dung chỉ được đọc khi thực sự cần ghi response.
+- `findReadableSnapshot` checks the caller's read permission and returns metadata for the exact PDF version; not-found or forbidden errors go through the common error mechanism.
+- `length` is the exact byte length of the PDF to be sent, not the size of a Java object.
+- `etag` is a valid validator for the representation, e.g., `"d42-pdf-v7"`, and changes whenever the representation needs a new validator.
+- `contentResource` returns a resource reading the exact `storageVersion`, without silently switching to the latest version.
+- Creating the `Resource` does not yet open a stream or load the entire file; content is read only when actually writing the response.
 
-Ở nhánh HEAD, controller không gọi `contentResource`. Nhờ đó, hệ thống có thể đọc metadata từ cơ sở dữ liệu hoặc object storage mà không tải PDF.
+In the HEAD branch, the controller does not call `contentResource`. As a result, the system can read metadata from the database or object storage without downloading the PDF.
 
-Với `ResponseEntity` có ETag hoặc Last-Modified, Spring MVC có cơ chế xét conditional GET/HEAD và có thể chuyển kết quả sang `304` khi điều kiện phù hợp. Xem [Spring Framework: HTTP Caching](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html#page-title). Nếu cần tránh cả bước xây dựng resource cho một GET không thay đổi, có thể xét điều kiện sớm trong controller bằng API `WebRequest`, sau khi kiểm tra quyền.
+For a `ResponseEntity` with ETag or Last-Modified, Spring MVC has mechanisms to evaluate conditional GET/HEAD and convert the result to `304` when conditions match. See [Spring Framework: HTTP Caching](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html#page-title). To skip even building the resource on an unchanged GET, conditions can be checked early in the controller via `WebRequest` APIs after permission checks.
 
-Ví dụ giả định biểu diễn PDF không bị middleware đổi encoding hoặc biến đổi byte sau khi tính metadata. Nếu bật nén động, cần bảo đảm `Content-Length`, ETag và cấu hình biến thể tiếp tục mô tả đúng biểu diễn cuối cùng. Đây là lý do không sao chép độ dài tệp lưu trữ vào mọi phản hồi một cách máy móc.
+The example assumes middleware does not alter the PDF representation's encoding or bytes after metadata is computed. If dynamic compression is enabled, ensure `Content-Length`, ETag, and variant configuration continue to describe the final transmitted representation accurately. This is why stored file length should not be blindly copied onto every response.
 
-### 8.3. Những phần phải đồng bộ ở các lớp khác
+### 8.3. Parts that must stay aligned in other layers
 
-Handler chỉ là một phần của đường đi request. Gateway, security filter, exception handler và cơ chế cache đều cần xử lý HEAD phù hợp.
+The handler is only part of the request path. Gateways, security filters, exception handlers, and caching mechanisms must all handle HEAD properly.
 
-Đặc biệt, đừng để error handler ghi JSON trực tiếp ra socket cho HEAD. Cũng không miễn kiểm tra quyền cho nhánh HEAD chỉ vì nhánh đó không mở tệp. Đối chiếu hành vi ở cả ứng dụng và đường truy cập thực tế qua gateway.
+In particular, do not let an error handler write JSON directly to the socket for HEAD. Also do not bypass permission checks for the HEAD branch just because it does not open the file. Verify behavior both in the application and along the actual path through the gateway.
 
-## 9. Mô tả hợp đồng trong OpenAPI
+## 9. Describing the contract in OpenAPI
 
-Không nên dựa hoàn toàn vào việc framework tự hỗ trợ HEAD để suy ra tài liệu API đã mô tả HEAD. Với client cần chức năng này, khai báo operation và response headers một cách rõ ràng.
+Do not rely entirely on framework auto-support for HEAD to assume the API documentation describes HEAD. For clients needing this capability, declare the operation and response headers explicitly.
 
-Đây là đoạn `paths` minh họa cho HEAD; security dùng cấu hình chung của tài liệu OpenAPI hoặc được bổ sung theo hợp đồng thực tế:
+Here is an illustrative `paths` snippet for HEAD; security uses the OpenAPI document's global configuration or is added per the actual contract:
 
 ```yaml
 paths:
   /documents/{id}/content:
     head:
       operationId: headDocumentContent
-      summary: Đọc metadata của biểu diễn PDF có thể tải
+      summary: Read metadata of the downloadable PDF representation
       parameters:
         - name: id
           in: path
@@ -353,85 +353,85 @@ paths:
             type: string
       responses:
         '200':
-          description: Metadata hiện tại; phản hồi không có body
+          description: Current metadata; response has no body
           headers:
             Content-Length:
-              description: Số byte của GET tương ứng, nếu xác định được
+              description: Byte count of corresponding GET, if determinable
               schema:
                 type: integer
                 format: int64
                 minimum: 0
             ETag:
-              description: Validator của biểu diễn được chọn
+              description: Validator of selected representation
               schema:
                 type: string
             Last-Modified:
-              description: HTTP-date của lần sửa đổi được công bố
+              description: HTTP-date of published modification time
               schema:
                 type: string
             Cache-Control:
               schema:
                 type: string
         '304':
-          description: Validator phù hợp; không có body
+          description: Validator matches; no body
         '401':
-          description: Chưa xác thực; không có body
+          description: Unauthenticated; no body
         '403':
-          description: Không có quyền đọc; không có body
+          description: Not authorized to read; no body
         '404':
-          description: Không tìm thấy tài liệu; không có body
+          description: Document not found; no body
 ```
 
-Không thêm schema PDF hoặc JSON vào `responses.*.content` của operation HEAD. `Last-Modified` dùng định dạng HTTP-date, không phải chuỗi ISO 8601 của schema `date-time`.
+Do not add PDF or JSON schemas to `responses.*.content` of a HEAD operation. `Last-Modified` uses HTTP-date format, not an ISO 8601 `date-time` string schema.
 
-`Content-Type` trong phản hồi thực tế vẫn có thể mô tả PDF như ở ví dụ HTTP. OpenAPI không dùng một response header khai báo tên `Content-Type` để thay thế quy tắc media type của nó; ghi rõ ý nghĩa này trong mô tả operation khi cần, đồng thời giữ HEAD không có response content.
+`Content-Type` in the actual response can still describe PDF as in the HTTP example. OpenAPI does not use a response header named `Content-Type` to replace its media-type rules; clarify this meaning in the operation description when needed while keeping HEAD without response content.
 
-## 10. Thực hành quan sát và thiết kế kiểm thử
+## 10. Observing behavior and designing tests
 
-Các lệnh sau dành cho môi trường local có API tương ứng. Trên PowerShell, gọi `curl.exe` để dùng đúng chương trình curl; thêm thông tin xác thực phù hợp nếu endpoint được bảo vệ.
+The following commands are for a local environment running a matching API. On PowerShell, invoke `curl.exe` to use the actual curl executable; add appropriate credentials if the endpoint is protected.
 
-Xem status và header của HEAD:
+Inspect HEAD status and headers:
 
 ```powershell
 curl.exe -sS -I -H "Accept: application/pdf" -H "Accept-Encoding: identity" http://localhost:8080/documents/d-42/content
 ```
 
-So sánh với header của GET; nội dung GET vẫn được truyền, nhưng bị bỏ ở phía client:
+Compare with GET headers; GET content is still transmitted, though discarded on the client side:
 
 ```powershell
 curl.exe -sS -D - -o NUL -H "Accept: application/pdf" -H "Accept-Encoding: identity" http://localhost:8080/documents/d-42/content
 ```
 
-`-I` yêu cầu HEAD. `-i` chỉ thêm header vào đầu kết quả của request thông thường, không tự chuyển GET thành HEAD. Cách GET rồi bỏ nội dung bằng `-o NUL` cũng không mang lại mức tiết kiệm băng thông của HEAD.
+`-I` requests HEAD. `-i` only prepends headers to a normal request's output and does not turn GET into HEAD. Calling GET and discarding output with `-o NUL` also does not yield HEAD's bandwidth savings.
 
-### 10.1. Các tình huống kiểm thử có ý nghĩa
+### 10.1. Meaningful test scenarios
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Resource ổn định, cùng người gọi và cùng lựa chọn biểu diễn | GET và HEAD có status phù hợp, metadata của cùng phiên bản nhất quán. |
-| HEAD thành công | Body nhận được có 0 byte; không ép `Content-Length` phải bằng 0. |
-| HEAD với resource không tồn tại | Status lỗi đúng hợp đồng, không có body JSON lỗi. |
-| HEAD thiếu token hoặc không có quyền | Quyết định truy cập nhất quán với GET. |
-| HEAD có `If-None-Match` khớp | `304`, không body, validator/cache headers phù hợp. |
-| HEAD có `If-None-Match` cũ | `200`, metadata mới, không body. |
-| Hai tệp khác nội dung nhưng cùng độ dài | Validator thay đổi phù hợp; không coi cùng độ dài là cùng phiên bản. |
-| Nội dung động không công bố dung lượng | Client vẫn xử lý được HEAD thiếu `Content-Length`. |
-| HEAD đi qua gateway và nén nội dung | Không có body; metadata không bị thay sai bởi các lớp trung gian. |
-| Nhánh HEAD được tối ưu bằng metadata | Không gọi thao tác mở/đọc nội dung; vẫn gọi kiểm tra quyền. |
+| Stable resource, same caller, same representation selection | GET and HEAD have matching statuses; metadata of the same version is consistent. |
+| Successful HEAD | Received body is 0 bytes; do not force `Content-Length` to be 0. |
+| HEAD for nonexistent resource | Error status matches contract, no JSON error body. |
+| HEAD missing token or unauthorized | Access decision is consistent with GET. |
+| HEAD with matching `If-None-Match` | `304`, no body, appropriate validator/cache headers. |
+| HEAD with stale `If-None-Match` | `200`, new metadata, no body. |
+| Two files with different content but identical length | Validator changes accordingly; same length is not treated as same version. |
+| Dynamic content without advertised length | Client still handles HEAD without `Content-Length`. |
+| HEAD passing through gateway and compression | No body; metadata is not erroneously altered by intermediate layers. |
+| HEAD branch optimized with metadata | Does not call content-open/read operations; still runs permission checks. |
 
-Dùng client có thể quan sát byte phản hồi hoặc kiểm thử HTTP qua server thực để kiểm chứng việc không gửi body. Một mock chỉ kiểm tra controller trả `null` không đủ chứng minh container, filter và gateway đã xử lý đúng.
+Use a client capable of observing response bytes or run HTTP tests against a real server to verify no body is sent. A mock asserting only that the controller returns `null` does not prove the container, filters, and gateway behaved properly.
 
-Khi framework chặn body ở lớp servlet, test controller trong bộ mock không nhất thiết mô phỏng đầy đủ đường đi đó. Chọn tầng kiểm thử theo điều cần xác nhận: quyết định nghiệp vụ ở service, tối ưu mở nội dung ở controller/service, và ngữ nghĩa trên mạng ở kiểm thử tích hợp.
+When the framework suppresses the body at the servlet layer, mock-based controller tests do not necessarily simulate that entire path. Choose the test layer based on what you need to verify: business decisions in the service, content-opening optimization in the controller/service, and wire semantics in integration tests.
 
-### 10.2. Bài thực hành áp dụng
+### 10.2. Practical exercise
 
-Với resource tài liệu của bạn:
+For your own document resource:
 
-1. Định nghĩa URI tải nội dung và xác định biểu diễn GET cung cấp.
-2. Chọn nguồn metadata đáng tin cậy cho loại tệp, độ dài, phiên bản và thời điểm sửa.
-3. Hỗ trợ HEAD với cùng chính sách đọc tài liệu.
-4. Quan sát HEAD thường, HEAD có validator khớp và HEAD không có quyền.
-5. Thay nội dung bằng một phiên bản khác có cùng độ dài rồi kiểm tra validator.
-6. Đo riêng số byte truyền, số truy vấn và số lần mở stream để biết tối ưu thực sự nằm ở đâu.
+1. Define the content download URI and specify the representation GET provides.
+2. Choose a reliable metadata source for file type, length, version, and modification time.
+3. Support HEAD under the same document read policy.
+4. Observe plain HEAD, HEAD with matching validator, and unauthorized HEAD.
+5. Replace content with a different version of the same byte length and verify the validator.
+6. Measure bytes transferred, queries executed, and stream opens separately to see where real optimization occurs.
 
-Điểm cần giữ xuyên suốt hợp đồng là: metadata HEAD phải nói về biểu diễn GET tương ứng; client không nhận body từ HEAD và không được suy ra rằng dữ liệu đã tải hoặc phiên bản được giữ cố định cho lần gọi tiếp theo.
+The principle to uphold throughout the contract is: HEAD metadata must describe the corresponding GET representation; clients receive no body from HEAD and must not infer that data was downloaded or that the version is locked for the next call.

@@ -1,28 +1,28 @@
-# Tạo compose.yaml cho một dịch vụ đơn giản
+# Create `compose.yaml` for a Simple Service
 
-Một dự án có thể bắt đầu chỉ bằng một container, nhưng khi tự chạy `docker run`, chúng ta phải nhớ image, cổng, mount, môi trường và các tùy chọn mỗi lần khởi động. **Docker Compose** gom những khai báo đó vào tệp `compose.yaml` để nhóm phát triển có thể dùng chung, kiểm tra và dựng lại ứng dụng bằng một lệnh.
+A project can start with just a single container, but when running `docker run` manually, we have to remember the image, ports, mounts, environment, and options every time we start it. **Docker Compose** groups those declarations into a `compose.yaml` file so the development team can share, validate, and rebuild the application with a single command.
 
-Bài học thuộc phần **Ứng dụng Compose đầu tiên** của module **DEVOPS_DOCKER_COMPOSE**. Ta sẽ tạo một dịch vụ web Nginx, mở nó trong trình duyệt, quan sát container, thay trang mặc định bằng file của mình và thực hành vòng đời cấu hình. Mặc dù Compose được thiết kế để vận hành ứng dụng nhiều container, bắt đầu với **một service** giúp nhìn rõ vai trò của tệp khai báo trước khi thêm database, network riêng, volume bền vững, phụ thuộc, secrets hay kiểm thử tích hợp.
+This lesson belongs to the **First Compose App** section of the **DEVOPS_DOCKER_COMPOSE** module. We will create an Nginx web service, open it in a browser, inspect the container, replace the default page with our own file, and practice the configuration lifecycle. Although Compose is designed to run multi-container applications, starting with **one service** makes the role of the declaration file clear before adding databases, custom networks, persistent volumes, dependencies, secrets, or integration tests.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Tạo đúng tệp `compose.yaml` với cấu trúc `services` và một service.
-2. Giải thích `image` và `ports`, phân biệt cổng của máy host với cổng bên trong container.
-3. Dùng `docker compose config` để kiểm tra khai báo; dùng `up`, `ps`, `logs` và `down` để vận hành.
-4. Tùy chỉnh trang web bằng bind mount mà không phải build image.
-5. Nhận biết sự khác nhau giữa biến để Compose nội suy cấu hình và biến truyền vào container.
-6. Xử lý các lỗi cơ bản khi chạy một stack có thể tái tạo.
+1. Properly create a `compose.yaml` file with a `services` structure and a single service.
+2. Explain `image` and `ports`, distinguishing host machine ports from ports inside the container.
+3. Use `docker compose config` to validate declarations; use `up`, `ps`, `logs`, and `down` to operate the stack.
+4. Customize a web page using a bind mount without building an image.
+5. Recognize the difference between variables for Compose configuration interpolation and variables passed into the container.
+6. Troubleshoot basic errors when running a reproducible stack.
 
-### Điều kiện tiên quyết
+### Prerequisites
 
-- Đã cài Docker Engine kèm Docker Compose plugin hoặc Docker Desktop có Compose, và Docker daemon đang chạy.
-- Terminal chạy được `docker compose version`; có thể dùng PowerShell, Terminal, Bash hoặc shell tương đương.
-- Máy host còn trống cổng TCP `8080` (hoặc bạn có thể chọn cổng khác).
-- Có quyền tạo tệp văn bản trong thư mục thực hành. Ví dụ cần kết nối mạng ở lần đầu để tải image Nginx nếu máy chưa có sẵn.
+- Docker Engine with the Docker Compose plugin or Docker Desktop with Compose installed, and the Docker daemon running.
+- A terminal that can run `docker compose version`; you can use PowerShell, Terminal, Bash, or an equivalent shell.
+- TCP port `8080` is free on the host machine (or you can choose another port).
+- Permission to create text files in the practice directory. The example requires an internet connection on the first run to pull the Nginx image if it is not already present locally.
 
-Kiểm tra trước:
+Check beforehand:
 
 ```bash
 docker --version
@@ -30,20 +30,20 @@ docker compose version
 docker info
 ```
 
-Nếu `docker info` báo không kết nối được daemon, hãy khởi động Docker Desktop hoặc dịch vụ Docker trước khi tiếp tục. Các lệnh `docker compose` ở phần sau đều chạy **trong thư mục chứa `compose.yaml`**.
+If `docker info` reports that it cannot connect to the daemon, start Docker Desktop or the Docker service before continuing. All subsequent `docker compose` commands are run **inside the directory containing `compose.yaml`**.
 
-## 2. Tạo cấu trúc thư mục đầu tiên
+## 2. Create the First Directory Structure
 
-Tạo thư mục thực hành tùy ý, ví dụ:
+Create any practice directory, for example:
 
 ```text
 hello-compose/
 └── compose.yaml
 ```
 
-Tệp `compose.yaml` là tên mặc định được Compose nhận diện trong thư mục làm việc. Có thể dùng `compose.yml` hoặc chỉ định đường dẫn bằng `-f`; ở bài này chúng ta thống nhất sử dụng `compose.yaml` để các lệnh ngắn gọn.
+The file `compose.yaml` is the default name recognized by Compose in the working directory. You can use `compose.yml` or specify a path with `-f`; in this lesson, we consistently use `compose.yaml` to keep commands concise.
 
-Dán nội dung sau vào **`hello-compose/compose.yaml`**:
+Paste the following content into **`hello-compose/compose.yaml`**:
 
 ```yaml
 name: hello-compose
@@ -55,74 +55,74 @@ services:
       - "127.0.0.1:8080:80"
 ```
 
-Chỉ với **một tệp và một service**, Compose đã đủ thông tin để khởi chạy trang chào mặc định của Nginx. Không cần tạo Dockerfile hay viết mã ứng dụng riêng.
+With just **one file and one service**, Compose has enough information to launch Nginx's default welcome page. There is no need to create a Dockerfile or write separate application code.
 
-### Từng dòng có nghĩa gì?
+### What Does Each Line Mean?
 
-| Dòng/khóa | Ý nghĩa | Nếu thay đổi |
+| Line/Key | Meaning | If Changed |
 | --- | --- | --- |
-| `name: hello-compose` | Đặt tên **Compose project** để nhóm tài nguyên và tránh nhầm với project khác | Đổi tên project thường làm thay đổi tên container/network do Compose sinh |
-| `services:` | Danh sách các **service** của ứng dụng; mỗi tên service có một bản khai báo | Có thể thêm `db`, `api` ở bài sau |
-| `web:` | Tên service; Compose mặc định tạo một container cho service này | Có thể đặt `frontend` hoặc tên ngắn dễ hiểu |
-| `image: nginx:stable-alpine` | Dùng image Nginx trên Alpine Linux để tạo container | Có thể chọn tag hoặc image khác tương thích |
-| `ports:` | Khai báo ánh xạ cổng từ host đến container | Bỏ đi thì trình duyệt trên host không truy cập qua ánh xạ này |
-| `"127.0.0.1:8080:80"` | Host lắng nghe **127.0.0.1:8080**, chuyển đến cổng **80** trong container | Đổi `8080` để chọn cổng ngoài mà không cần đổi cổng Nginx |
+| `name: hello-compose` | Sets the **Compose project** name to group resources and avoid confusion with other projects | Renaming the project usually changes container/network names generated by Compose |
+| `services:` | List of the application's **services**; each service name has its own declaration | Can add `db`, `api` in later lessons |
+| `web:` | Service name; Compose creates one container for this service by default | Can name it `frontend` or another short, clear name |
+| `image: nginx:stable-alpine` | Uses the Nginx image on Alpine Linux to create the container | Can choose another compatible tag or image |
+| `ports:` | Declares port mapping from the host to the container | Removing it prevents the browser on the host from accessing it via this mapping |
+| `"127.0.0.1:8080:80"` | Host listens on **127.0.0.1:8080**, forwarding to port **80** inside the container | Change `8080` to pick a different external port without changing Nginx's port |
 
-**Vì sao dùng `127.0.0.1`?** Ta muốn trang thực hành chỉ được công bố qua giao diện loopback của máy host, tránh vô tình mở cổng trên mọi địa chỉ mạng. Nếu viết `"8080:80"`, cấu hình thường công bố cổng trên tất cả các interface của host, tùy cài đặt môi trường. Với Docker chạy trên máy chủ từ xa, `localhost` trong URL đề cập máy chạy Docker, không nhất thiết là máy cá nhân của bạn.
+**Why use `127.0.0.1`?** We want the practice page to be published only on the host machine's loopback interface, avoiding accidentally exposing the port on all network addresses. Writing `"8080:80"` typically publishes the port on all host interfaces, depending on environment settings. When Docker runs on a remote server, `localhost` in the URL refers to the machine running Docker, not necessarily your personal computer.
 
-Sơ đồ lưu lượng:
+Traffic diagram:
 
 ```mermaid
 flowchart LR
-    B["Trình duyệt trên Docker host"] -->|"http://localhost:8080"| H["Host 127.0.0.1:8080"]
-    H -->|"ports"| C["Container của service web"]
-    I["Image nginx:stable-alpine"] -->|"tạo từ"| C
-    C -->|"Nginx lắng nghe"| P["Container port 80"]
-    C --- N["Network mặc định của project"]
+    B["Browser on Docker host"] -->|"http://localhost:8080"| H["Host 127.0.0.1:8080"]
+    H -->|"ports"| C["Container of service web"]
+    I["Image nginx:stable-alpine"] -->|"creates"| C
+    C -->|"Nginx listens"| P["Container port 80"]
+    C --- N["Default project network"]
 ```
 
-Một số điểm về cú pháp YAML cần nhớ:
+A few YAML syntax points to remember:
 
-- Thụt đầu dòng bằng **dấu cách**, thống nhất hai dấu cách mỗi cấp. Không dùng tab.
-- `services` là một **mapping**, tên service `web` là một khóa nằm bên dưới.
-- `ports` là **danh sách**; dấu `-` bắt đầu một phần tử.
-- Đặt chuỗi ánh xạ cổng trong dấu nháy kép để YAML không diễn giải nhầm giá trị.
-- Với Docker Compose hiện đại, không cần viết khóa `version:` ở đầu tệp; Compose dựa trên Compose Specification.
+- Indent using **spaces**, consistently two spaces per level. Do not use tabs.
+- `services` is a **mapping**, and the service name `web` is a key nested underneath it.
+- `ports` is a **list**; a `-` starts each element.
+- Enclose port mapping strings in double quotes so YAML does not misinterpret the values.
+- With modern Docker Compose, there is no need to write a `version:` key at the top of the file; Compose follows the Compose Specification.
 
-### Phân biệt project, service, image và container
+### Distinguishing Project, Service, Image, and Container
 
-Trong ví dụ:
+In the example:
 
 - **Project**: `hello-compose`.
-- **Service**: `web` (khai báo cách chạy).
-- **Image**: `nginx:stable-alpine` (mẫu phần mềm).
-- **Container**: thực thể được tạo khi chạy `up`, thường mang tên dạng `hello-compose-web-1`.
-- **Network**: Compose tự tạo mạng `default` của project, thường tên `hello-compose_default`.
+- **Service**: `web` (declaration of how to run).
+- **Image**: `nginx:stable-alpine` (software template).
+- **Container**: the instance created when running `up`, typically named something like `hello-compose-web-1`.
+- **Network**: Compose automatically creates a `default` network for the project, typically named `hello-compose_default`.
 
-Container chưa tồn tại chỉ vì tệp đã được lưu. Nó được tạo khi Compose triển khai cấu hình. Bài này **chưa cần named volume** vì Nginx mặc định chỉ phục vụ trang demo và chưa có dữ liệu nghiệp vụ phải lưu lâu dài.
+A container does not exist merely because the file has been saved. It is created when Compose deploys the configuration. This lesson **does not need a named volume yet** because default Nginx only serves a demo page and there is no business data requiring long-term storage.
 
-## 3. Kiểm tra cấu hình trước khi chạy
+## 3. Validate the Configuration Before Running
 
-Từ thư mục `hello-compose`:
+From the `hello-compose` directory:
 
 ```bash
 docker compose config
 ```
 
-Compose sẽ phân tích tệp, chuẩn hóa một số giá trị và in cấu hình thực tế sau khi xử lý. Hãy tìm `services.web.image` và ánh xạ `ports` trong kết quả.
+Compose will parse the file, normalize certain values, and print the effective configuration after processing. Look for `services.web.image` and the `ports` mapping in the output.
 
-Nếu chỉ muốn kiểm tra hợp lệ mà không in toàn bộ cấu hình, dùng:
+If you only want to check validity without printing the full configuration, use:
 
 ```bash
 docker compose config --quiet
 ```
 
-Khi hợp lệ, lệnh thường không in gì và kết thúc thành công. Nếu lỗi cú pháp, Compose sẽ trả lỗi liên quan đến vị trí hoặc kiểu dữ liệu. **Lệnh `config` không dựng container**; nó giúp phát hiện nhiều lỗi khai báo trước khi khởi chạy.
+When valid, the command usually prints nothing and exits successfully. If there is a syntax error, Compose returns an error indicating the location or data type. **The `config` command does not build or start containers**; it helps catch many declaration errors before launching.
 
-Ví dụ lỗi thụt đầu dòng:
+Example indentation error:
 
 ```yaml
-# SAI: image và ports không nằm trong service web
+# WRONG: image and ports are not inside service web
 services:
   web:
   image: nginx:stable-alpine
@@ -130,73 +130,73 @@ services:
     - "127.0.0.1:8080:80"
 ```
 
-Sửa bằng cách đặt `image` và `ports` sâu hơn `web:` đúng hai khoảng trắng như ví dụ đầy đủ. Khi gặp lỗi YAML, sửa cấu trúc khai báo trước, sau đó chạy lại `docker compose config --quiet`.
+Fix it by indenting `image` and `ports` two spaces deeper than `web:`, as shown in the complete example. When encountering a YAML error, fix the declaration structure first, then rerun `docker compose config --quiet`.
 
-## 4. Khởi chạy dịch vụ web
+## 4. Launch the Web Service
 
-Chạy:
+Run:
 
 ```bash
 docker compose up -d
 ```
 
-Các bước Compose thực hiện về nguyên tắc:
+In principle, the steps Compose performs are:
 
-1. Đọc và xử lý `compose.yaml`.
-2. Dùng image Nginx có sẵn hoặc tải nó về nếu cần.
-3. Tạo network mặc định cho project nếu chưa có.
-4. Tạo container theo cấu hình service `web`.
-5. Khởi chạy Nginx, ánh xạ `127.0.0.1:8080` của host đến cổng `80` trong container.
+1. Read and process `compose.yaml`.
+2. Use the existing Nginx image or pull it if needed.
+3. Create the project's default network if it does not exist yet.
+4. Create the container according to the `web` service configuration.
+5. Start Nginx, mapping host `127.0.0.1:8080` to port `80` inside the container.
 
-Tùy chọn `-d` (*detached*) để container chạy ở nền, terminal trả về cho bạn sau khi thực hiện lệnh. Không có `-d`, `docker compose up` gắn trực tiếp terminal với output của các container cho đến khi dừng.
+The `-d` (*detached*) option runs containers in the background and returns the terminal prompt to you after the command executes. Without `-d`, `docker compose up` attaches the terminal directly to the containers' output until stopped.
 
-Kiểm tra trạng thái:
+Check status:
 
 ```bash
 docker compose ps
 ```
 
-Bạn cần thấy container của service `web` đang ở trạng thái chạy, với ánh xạ cổng ngoài `8080` đến cổng trong `80`. Có thể xem log của chính service:
+You should see the container for service `web` in a running state, with external port `8080` mapped to internal port `80`. You can view the logs of that specific service:
 
 ```bash
 docker compose logs --tail=30 web
 ```
 
-Giải thích: `web` là **tên service** được khai báo trong tệp, nên Compose tự tìm container liên quan. Khi cần theo dõi log liên tục, dùng `docker compose logs -f web` và dừng việc theo dõi bằng Ctrl+C; Ctrl+C khi theo dõi logs không đồng nghĩa với xóa container đang chạy nền.
+Explanation: `web` is the **service name** declared in the file, so Compose automatically finds the corresponding container. When you need to follow logs continuously, use `docker compose logs -f web` and stop following with Ctrl+C; pressing Ctrl+C while following logs does not remove or stop the container running in the background.
 
-### Xác minh bằng trình duyệt
+### Verify with a Browser
 
-Trên máy chạy Docker, mở:
+On the machine running Docker, open:
 
 ```text
 http://localhost:8080
 ```
 
-Nếu cấu hình đúng, bạn sẽ thấy trang chào mặc định của Nginx. Khi đó có thể khẳng định image đã chạy thành container, Nginx trong container nhận kết nối cổng `80` và ánh xạ host `8080` hoạt động.
+If configured correctly, you will see Nginx's default welcome page. That confirms the image is running as a container, Nginx inside the container is accepting connections on port `80`, and the host port `8080` mapping is working.
 
-Có thể dùng lệnh HTTP trên các máy có `curl`:
+You can use an HTTP command on machines with `curl`:
 
 ```bash
 curl -I http://localhost:8080
 ```
 
-Trên Windows PowerShell cũ, `curl` có thể là alias của lệnh khác; muốn dùng chương trình cURL cụ thể hãy thử `curl.exe -I http://localhost:8080`. Kết quả HTTP `200 OK` cho trang mặc định là dấu hiệu mong đợi.
+In older Windows PowerShell, `curl` may be an alias for another command; to use the actual cURL program, try `curl.exe -I http://localhost:8080`. An HTTP `200 OK` result for the default page is the expected sign.
 
-## 5. Quan sát và vận hành vòng đời dịch vụ
+## 5. Observe and Operate the Service Lifecycle
 
-Bộ lệnh dưới đây đủ dùng cho vòng thực hành đầu tiên:
+The command set below is sufficient for your first practice cycle:
 
-| Lệnh | Kết quả chính | Dữ liệu / tài nguyên |
+| Command | Main Result | Data / Resources |
 | --- | --- | --- |
-| `docker compose up -d` | Tạo hoặc cập nhật và chạy service theo khai báo | Có thể tạo lại container nếu cấu hình/image thay đổi |
-| `docker compose ps` | Xem container thuộc project | Không thay đổi tài nguyên |
-| `docker compose logs web` | Xem log của service `web` | Không thay đổi tài nguyên |
-| `docker compose stop` | Dừng container nhưng giữ lại | Có thể khởi động lại bằng `start` |
-| `docker compose start` | Chạy lại container đã được tạo trước đó | Không tạo mới service chưa có container |
-| `docker compose restart web` | Khởi động lại container hiện hữu của service | **Không áp dụng** các thay đổi cấu hình mới cần tạo lại container |
-| `docker compose down` | Dừng, xóa container và network do Compose tạo | Mặc định không xóa image và named volume; ví dụ này không có named volume |
+| `docker compose up -d` | Creates or updates and runs services as declared | May recreate containers if configuration/image changes |
+| `docker compose ps` | Lists containers belonging to the project | Does not modify resources |
+| `docker compose logs web` | Views logs of the `web` service | Does not modify resources |
+| `docker compose stop` | Stops containers while keeping them | Can be started again with `start` |
+| `docker compose start` | Starts previously created containers again | Does not create new containers for services without one |
+| `docker compose restart web` | Restarts the existing container of the service | **Does not apply** new configuration changes that require container recreation |
+| `docker compose down` | Stops and removes containers and networks created by Compose | Does not remove images or named volumes by default; this example has no named volume |
 
-Thử theo thứ tự:
+Try them in sequence:
 
 ```bash
 docker compose stop
@@ -205,23 +205,23 @@ docker compose start
 docker compose ps
 ```
 
-Sau khi `start`, trang `http://localhost:8080` hoạt động trở lại.
+After `start`, `http://localhost:8080` works again.
 
-**Thay đổi khai báo:** Chẳng hạn sửa cổng host từ `8080` thành `8081`. Để Compose áp dụng cấu hình mới, chạy `docker compose up -d` rồi mở `http://localhost:8081`. Chỉ dùng `docker compose restart` sẽ không thay ánh xạ cổng của container đã được tạo.
+**Changing declarations:** For example, change the host port from `8080` to `8081`. To make Compose apply the new configuration, run `docker compose up -d` and then open `http://localhost:8081`. Running `docker compose restart` alone will not update the port mapping of an already created container.
 
-**Dọn tài nguyên thực hành:** Khi muốn gỡ project, chạy:
+**Cleaning up practice resources:** When you want to tear down the project, run:
 
 ```bash
 docker compose down
 ```
 
-Lệnh này thường xóa container và network mặc định của project nhưng giữ image đã tải. Lần sau chạy `docker compose up -d`, Compose tạo container và network cần thiết trở lại. Tránh thêm `-v` vào lệnh `down` nếu trong project tương lai có volume chứa dữ liệu muốn giữ.
+This command typically removes the containers and the project's default network while keeping pulled images. The next time you run `docker compose up -d`, Compose recreates the required containers and network. Avoid adding `-v` to `down` if future projects have volumes containing data you want to keep.
 
-## 6. Tùy chỉnh trang mà không cần build image
+## 6. Customize the Page Without Building an Image
 
-Trang Nginx mặc định cho biết container chạy được, nhưng một ứng dụng thực tế cần file nội dung của mình. Để thực hành cách Compose đưa file từ host vào container, hãy dùng **bind mount**.
+The default Nginx page shows that the container works, but a real application needs its own content files. To practice how Compose brings files from the host into a container, use a **bind mount**.
 
-Sau khi chạy `docker compose down` (hoặc dừng stack), tạo thư mục `site` cùng cấp với `compose.yaml` và một tệp `index.html`:
+After running `docker compose down` (or stopping the stack), create a `site` directory at the same level as `compose.yaml` and an `index.html` file inside it:
 
 ```text
 hello-compose/
@@ -230,23 +230,23 @@ hello-compose/
     └── index.html
 ```
 
-Nội dung `site/index.html`:
+Content of `site/index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Compose đầu tiên</title>
+  <title>First Compose</title>
 </head>
 <body>
-  <h1>Xin chào từ Docker Compose!</h1>
-  <p>Trang này nằm trên máy host và được Nginx trong container phục vụ.</p>
+  <h1>Hello from Docker Compose!</h1>
+  <p>This page resides on the host machine and is served by Nginx inside the container.</p>
 </body>
 </html>
 ```
 
-Thêm `volumes` cho service `web`:
+Add `volumes` to the `web` service:
 
 ```yaml
 name: hello-compose
@@ -260,44 +260,44 @@ services:
       - ./site:/usr/share/nginx/html:ro
 ```
 
-Giải thích:
+Explanation:
 
-- `./site` là thư mục **trên máy host**, tính tương đối từ nơi chứa tệp Compose trong ví dụ một tệp.
-- `/usr/share/nginx/html` là nơi Nginx trong image phục vụ các file tĩnh mặc định.
-- `:ro` mount ở chế độ **read-only** bên trong container, vì Nginx chỉ cần đọc nội dung.
-- Bind mount che các file có sẵn tại đích mount của image trong thời gian mount tồn tại; vì vậy hãy tạo `site/index.html` trước khi chạy để không gặp trang trống hoặc `403 Forbidden`.
+- `./site` is the directory **on the host machine**, resolved relative to the location of the Compose file in this single-file example.
+- `/usr/share/nginx/html` is where Nginx inside the image serves static files by default.
+- `:ro` mounts it in **read-only** mode inside the container, because Nginx only needs to read the content.
+- A bind mount shadows any pre-existing files at the mount target in the image for as long as the mount is active; therefore, create `site/index.html` before starting so you do not get an empty page or `403 Forbidden`.
 
-Áp dụng:
+Apply the changes:
 
 ```bash
 docker compose config --quiet
 docker compose up -d
 ```
 
-Tải lại trang `http://localhost:8080`; bạn sẽ thấy tiêu đề **“Xin chào từ Docker Compose!”**. Thử sửa nội dung `site/index.html` và tải lại: thường không cần build image hay tạo container mới vì file được đọc trực tiếp qua bind mount. Trình duyệt có thể cache trang; hãy làm mới trang nếu chưa thấy thay đổi.
+Reload `http://localhost:8080`; you should see the heading **"Hello from Docker Compose!"**. Try editing `site/index.html` and reloading: you typically do not need to build an image or recreate the container because the file is read directly through the bind mount. The browser may cache the page; refresh if you do not see the change yet.
 
-**Vì sao bài này dùng bind mount thay vì named volume?** Bind mount phù hợp khi muốn chỉnh sửa file nguồn HTML trên máy host. Với dữ liệu bền vững của database trong stack nhiều service, named volume thường được dùng để lưu dữ liệu độc lập với container. Đây là hai cách mount khác nhau; cả hai đều không làm “ghi đè” image gốc.
+**Why does this lesson use a bind mount instead of a named volume?** A bind mount is suitable when you want to edit HTML source files on the host machine. For persistent database data in a multi-service stack, a named volume is typically used to store data independently of containers. These are two different mount types; neither modifies or "overwrites" the original image.
 
-## 7. Dùng biến để đổi cổng mà không sửa cấu hình nhiều lần
+## 7. Use Variables to Change Ports Without Repeatedly Editing Configuration
 
-Khi hai người dùng chung một `compose.yaml`, người này có thể cần cổng `8080`, người kia chọn `8081`. Compose hỗ trợ **nội suy biến** vào khai báo.
+When two people share a `compose.yaml`, one might need port `8080` while the other chooses `8081`. Compose supports **variable interpolation** in declarations.
 
-Thay dòng `ports` bằng:
+Replace the `ports` lines with:
 
 ```yaml
 ports:
   - "127.0.0.1:${WEB_PORT:-8080}:80"
 ```
 
-Tạo tệp `.env` cùng cấp với `compose.yaml`:
+Create a `.env` file alongside `compose.yaml`:
 
 ```dotenv
 WEB_PORT=8081
 ```
 
-Tại thời điểm xử lý cấu hình, Compose dùng `WEB_PORT` từ môi trường hoặc tệp `.env` phù hợp và thay vào chuỗi cổng. Cú pháp `${WEB_PORT:-8080}` có nghĩa: nếu biến không được đặt hoặc rỗng, lấy giá trị mặc định `8080`.
+When processing the configuration, Compose reads `WEB_PORT` from the environment or the appropriate `.env` file and substitutes it into the port string. The `${WEB_PORT:-8080}` syntax means: if the variable is unset or empty, fall back to the default value `8080`.
 
-Kiểm tra kết quả:
+Verify the result:
 
 ```bash
 docker compose config
@@ -305,26 +305,26 @@ docker compose up -d
 docker compose ps
 ```
 
-Bây giờ truy cập `http://localhost:8081` nếu `WEB_PORT=8081` được áp dụng. Nếu thay biến rồi chỉ chạy `restart`, ánh xạ cổng không nhất thiết đổi vì phải tạo lại container; dùng `up -d`.
+Now visit `http://localhost:8081` if `WEB_PORT=8081` was applied. If you change the variable and only run `restart`, the port mapping will not necessarily change because the container must be recreated; use `up -d`.
 
-### Phân biệt nội suy Compose và biến môi trường container
+### Distinguishing Compose Interpolation from Container Environment Variables
 
-| Cách dùng | Ai đọc biến? | Tác dụng |
+| Usage | Who Reads the Variable? | Effect |
 | --- | --- | --- |
-| `${WEB_PORT:-8080}` trong `ports` | Compose, **trước khi tạo container** | Chọn cổng host |
-| Tệp `.env` bên cạnh Compose | Compose dùng làm một nguồn giá trị nội suy theo quy tắc ưu tiên | Không mặc định đưa mọi biến trong `.env` vào container |
-| Khóa `environment:` trong service | Compose chuyển các giá trị đã xác định vào môi trường của container | Chỉ có tác dụng với phần mềm thực sự đọc biến đó |
-| Khóa `env_file:` | Compose đọc tệp môi trường và truyền giá trị vào container | Phục vụ cấu hình tiến trình bên trong container |
+| `${WEB_PORT:-8080}` in `ports` | Compose, **before creating the container** | Selects the host port |
+| `.env` file next to Compose | Compose uses it as a source for interpolation values according to precedence rules | Does not automatically inject all variables from `.env` into the container |
+| `environment:` key in a service | Compose passes resolved values into the container's environment | Only affects software that actually reads those variables |
+| `env_file:` key | Compose reads an environment file and passes values into the container | Used to configure processes inside the container |
 
-**Nginx không tự đổi cổng đang lắng nghe chỉ vì có biến `WEB_PORT`.** Ở ví dụ này biến chỉ được Compose dùng để đổi cổng **host**; Nginx vẫn lắng nghe cổng `80` trong container.
+**Nginx does not automatically change its listening port just because `WEB_PORT` exists.** In this example, the variable is only used by Compose to change the **host** port; Nginx still listens on port `80` inside the container.
 
-Tệp `.env` không phải kho secrets an toàn: không lưu và commit mật khẩu thật, token hay khóa truy cập vào ví dụ thực tế. Bài học hiện tại không cần secrets; trong stack nhiều service hãy dùng cơ chế cấp secrets và quản lý quyền truy cập phù hợp. Khi kiểm tra cấu hình bằng `docker compose config`, cẩn thận với dữ liệu có thể được in ra sau khi nội suy.
+The `.env` file is not a secure secrets store: do not store and commit real passwords, tokens, or access keys in real-world examples. This lesson does not require secrets; in multi-service stacks, use proper secret-provisioning mechanisms and access-control management. When inspecting configuration with `docker compose config`, be careful about sensitive data that may be printed after interpolation.
 
-## 8. Tùy chọn: thêm healthcheck đơn giản
+## 8. Optional: Add a Simple Healthcheck
 
-Một container ở trạng thái **running** chỉ cho biết tiến trình chính còn chạy; nó chưa khẳng định trang web phản hồi HTTP. Compose có thể khai báo **healthcheck** để Docker kiểm tra tình trạng ứng dụng.
+A container in the **running** state only indicates that its main process is still alive; it does not confirm that the web page is responding to HTTP requests. Compose lets you declare a **healthcheck** so Docker can check the application's status.
 
-Nếu dùng image `nginx:stable-alpine`, có thể thêm dưới service `web`:
+If using the `nginx:stable-alpine` image, you can add the following under the `web` service:
 
 ```yaml
     healthcheck:
@@ -335,21 +335,21 @@ Nếu dùng image `nginx:stable-alpine`, có thể thêm dưới service `web`:
       start_period: 5s
 ```
 
-Đây là đoạn **bổ sung bên trong service `web`**, đặt cùng cấp thụt dòng với `image`, `ports` và `volumes`. Nó dùng tiện ích `wget` của image nền Alpine để thử HTTP từ **bên trong container**, nên truy cập `127.0.0.1:80` tại đó, không phải cổng host `8080` hoặc `8081`.
+This is an **addition inside the `web` service**, at the same indentation level as `image`, `ports`, and `volumes`. It uses the `wget` utility from the Alpine base image to test HTTP from **inside the container**, so it hits `127.0.0.1:80` there, not the host port `8080` or `8081`.
 
-Các trường:
+Fields:
 
-- `test`: lệnh kiểm tra; trả mã thoát `0` khi thành công, khác `0` khi lỗi.
-- `interval`: khoảng cách thông thường giữa các lần kiểm tra.
-- `timeout`: giới hạn thời gian mỗi lần kiểm tra.
-- `retries`: số lần kiểm tra lỗi liên tiếp trước khi đánh dấu unhealthy.
-- `start_period`: khoảng thời gian ưu tiên để dịch vụ khởi động, chưa tính các lần thất bại vào ngưỡng unhealthy theo cách thông thường.
+- `test`: check command; returns exit code `0` on success, non-zero on failure.
+- `interval`: regular interval between checks.
+- `timeout`: time limit for each check.
+- `retries`: number of consecutive failed checks before marking as unhealthy.
+- `start_period`: grace period for the service to start up, during which failures generally do not count toward the unhealthy threshold.
 
-Chạy lại `docker compose up -d` rồi xem `docker compose ps` để quan sát trạng thái health. Nếu thay sang image tối giản không có `wget`, phép kiểm tra trên sẽ lỗi ngay cả khi Nginx vẫn hoạt động; hãy chọn lệnh healthcheck phù hợp công cụ có trong image. **Healthcheck không tự khởi động lại ứng dụng** và cũng không thay thế theo dõi lỗi ở tầng HTTP từ bên ngoài.
+Run `docker compose up -d` again and check `docker compose ps` to observe the health status. If you switch to a minimal image without `wget`, the check above will fail even while Nginx is running; choose a healthcheck command suited to the tools available in the image. **Healthchecks do not automatically restart the application**, nor do they replace external HTTP-level error monitoring.
 
-## 9. Mẫu compose.yaml sau các bước mở rộng
+## 9. Final `compose.yaml` After Extensions
 
-Nếu đã thực hiện cả phần bind mount, nội suy cổng và healthcheck, tệp cuối cùng sẽ là:
+If you completed the bind mount, port interpolation, and healthcheck steps, the final file will look like this:
 
 ```yaml
 name: hello-compose
@@ -369,25 +369,25 @@ services:
       start_period: 5s
 ```
 
-Kèm hai tệp: `site/index.html` và `.env` (nếu muốn chọn cổng khác mặc định). Đây vẫn là **một project, một service, một container** ở mức triển khai mặc định. Compose tự cung cấp network mặc định; chưa cần khai báo `networks:` hoặc `volumes:` cấp cao nhất cho bài tập này.
+Accompanied by two files: `site/index.html` and `.env` (if you want to pick a port other than the default). This is still **one project, one service, one container** at the default deployment level. Compose automatically provides a default network; top-level `networks:` or `volumes:` declarations are not needed yet for this exercise.
 
-Với nhu cầu **kiểm thử tích hợp có thể tái tạo**, hãy hiểu giới hạn của image tag: `nginx:stable-alpine` có thể trỏ đến bản image mới trong tương lai. Trong môi trường CI hoặc production cần lặp lại chính xác, có thể khóa image bằng digest hoặc phiên bản phù hợp, lưu cấu hình trên hệ thống quản lý mã nguồn và tránh phụ thuộc vào file không được theo dõi. Bind mount nội dung trang từ host cũng khiến kết quả phụ thuộc vào thư mục `site`; đảm bảo chia sẻ đầy đủ thư mục này.
+For **reproducible integration testing**, understand the limitation of image tags: `nginx:stable-alpine` may point to a newer image build in the future. In CI or production environments requiring exact repeatability, you can pin the image by digest or an appropriate version, store the configuration in version control, and avoid depending on untracked files. Bind-mounting page content from the host also makes results depend on the `site` directory; ensure this directory is shared completely.
 
-## 10. Xử lý sự cố thường gặp
+## 10. Common Troubleshooting
 
-| Triệu chứng | Khả năng nguyên nhân | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `no configuration file provided` | Đang chạy lệnh ngoài thư mục có `compose.yaml` | Chuyển vào đúng thư mục hoặc dùng `docker compose -f path/to/compose.yaml ...` |
-| `services must be a mapping` hoặc lỗi YAML | Sai thụt dòng, cấu trúc `services` không phải mapping | Đối chiếu mẫu đúng và chạy `docker compose config --quiet` |
-| Không kết nối được Docker daemon | Docker chưa khởi động hoặc tài khoản không có quyền truy cập | Mở Docker Desktop / kiểm tra daemon và cấu hình quyền |
-| `bind: address already in use` | Cổng `8080` trên host bị tiến trình khác sử dụng | Dừng tiến trình chiếm cổng hoặc đổi cổng host sang `8081` |
-| Không tải được image | Mạng, registry, proxy hoặc tên image/tag không hợp lệ | Kiểm tra kết nối mạng, tag, quyền truy cập registry rồi thử lại |
-| Trình duyệt không mở được trang | Container chưa chạy hoặc sai cổng được công bố | Xem `docker compose ps`, `logs web` và cấu hình `ports` sau nội suy |
-| Trang trả `403` hoặc không thấy HTML tùy chỉnh | Bind mount vào thư mục `site` rỗng, thiếu `index.html` hoặc file bị chặn quyền đọc | Kiểm tra đường dẫn, file thực tế và quyền truy cập |
-| Thay `ports` rồi `restart` nhưng cổng cũ vẫn hiện | `restart` không tạo container từ cấu hình mới | Chạy `docker compose up -d` |
-| Container báo `unhealthy` dù tiến trình đang chạy | Lệnh healthcheck lỗi, HTTP chưa sẵn sàng hoặc thiếu `wget` trong image | Kiểm tra lệnh healthcheck, log container và công cụ bên trong image |
+| `no configuration file provided` | Running the command outside the directory containing `compose.yaml` | Change into the correct directory or use `docker compose -f path/to/compose.yaml ...` |
+| `services must be a mapping` or YAML error | Incorrect indentation, `services` structure is not a mapping | Compare against the valid example and run `docker compose config --quiet` |
+| Cannot connect to Docker daemon | Docker is not started or user account lacks access permissions | Open Docker Desktop / check the daemon and permission settings |
+| `bind: address already in use` | Port `8080` on the host is being used by another process | Stop the process occupying the port or change the host port to `8081` |
+| Failed to pull image | Network, registry, proxy, or invalid image/tag name | Check network connectivity, tag, registry access permissions, and retry |
+| Browser cannot open the page | Container is not running or wrong port is published | Check `docker compose ps`, `logs web`, and the `ports` config after interpolation |
+| Page returns `403` or custom HTML does not appear | Bind mount points to an empty `site` directory, missing `index.html`, or file read permission blocked | Check the path, actual files, and access permissions |
+| Changed `ports` then ran `restart`, but old port still shows | `restart` does not recreate the container from the new configuration | Run `docker compose up -d` |
+| Container reports `unhealthy` even though the process is running | Healthcheck command fails, HTTP is not ready, or `wget` is missing in the image | Check the healthcheck command, container logs, and tools inside the image |
 
-Khi gặp lỗi, hãy kiểm tra theo trình tự sau thay vì đoán:
+When encountering an error, inspect in the following order instead of guessing:
 
 ```bash
 docker compose config
@@ -396,59 +396,59 @@ docker compose logs --tail=50 web
 docker compose images
 ```
 
-- Nếu `config` lỗi: sửa tệp YAML hoặc biến nội suy.
-- Nếu `ps` không có container: chạy `up -d` và xem thông báo lỗi.
-- Nếu container thoát hoặc web trả lỗi: đọc `logs web`.
-- Nếu container chạy nhưng không truy cập được: kiểm tra ánh xạ cổng thực tế trong `ps`, URL, cổng host và firewall/môi trường mạng.
+- If `config` fails: fix the YAML file or interpolation variables.
+- If `ps` shows no container: run `up -d` and read the error message.
+- If the container exited or the web server returns errors: read `logs web`.
+- If the container is running but unreachable: check the actual port mapping in `ps`, the URL, host port, and firewall/network environment.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Self-Check Knowledge Quiz
 
-**Câu 1.** Trong cấu hình `"127.0.0.1:8080:80"`, số `8080` và `80` ứng với đâu?
-
-<details>
-<summary>Đáp án</summary>
-
-`8080` là cổng trên loopback của máy host; `80` là cổng Nginx đang lắng nghe bên trong container. Thay cổng host không nhất thiết thay cổng container.
-</details>
-
-**Câu 2.** Chỉ lưu `compose.yaml` có làm container tự khởi chạy không?
+**Question 1.** In the configuration `"127.0.0.1:8080:80"`, what do `8080` and `80` correspond to?
 
 <details>
-<summary>Đáp án</summary>
+<summary>Answer</summary>
 
-Không. Tệp chỉ là bản khai báo. Chạy `docker compose up -d` để Compose tạo hoặc cập nhật tài nguyên và chạy service.
+`8080` is the port on the host machine's loopback interface; `80` is the port Nginx listens on inside the container. Changing the host port does not necessarily change the container port.
 </details>
 
-**Câu 3.** Thay `ports` rồi chạy `docker compose restart web` đã đủ chưa?
+**Question 2.** Does simply saving `compose.yaml` automatically start the container?
 
 <details>
-<summary>Đáp án</summary>
+<summary>Answer</summary>
 
-Chưa. `restart` chỉ khởi động lại container hiện có. Hãy chạy `docker compose up -d` để áp dụng cấu hình cần tạo lại container.
+No. The file is only a declaration. Run `docker compose up -d` for Compose to create or update resources and start the service.
 </details>
 
-**Câu 4.** Vì sao sửa `site/index.html` có thể thấy kết quả sau khi tải lại trang mà không cần build image?
+**Question 3.** Is changing `ports` and running `docker compose restart web` enough?
 
 <details>
-<summary>Đáp án</summary>
+<summary>Answer</summary>
 
-Vì `./site` được bind mount vào thư mục Nginx phục vụ file tĩnh. Container đọc file từ thư mục host thông qua mount; bản image gốc không bị sửa.
+No. `restart` only restarts the existing container. Run `docker compose up -d` to apply configuration changes that require recreating the container.
 </details>
 
-**Câu 5.** Tệp `.env` có tự đưa mọi biến của nó vào môi trường container không?
+**Question 4.** Why can edits to `site/index.html` be seen upon reloading the page without rebuilding the image?
 
 <details>
-<summary>Đáp án</summary>
+<summary>Answer</summary>
 
-Không. `.env` là một nguồn cho Compose nội suy biểu thức trong cấu hình. Nếu muốn truyền biến vào container, cần khai báo `environment` hoặc `env_file` phù hợp.
+Because `./site` is bind-mounted into the directory where Nginx serves static files. The container reads files from the host directory through the mount; the original image is not modified.
 </details>
 
-## 12. Ghi nhớ và bước tiếp theo
+**Question 5.** Does the `.env` file automatically put all its variables into the container environment?
 
-1. **`compose.yaml` là nguồn khai báo**: có thể lưu, so sánh phiên bản và dùng chung giữa các thành viên.
-2. **`services.web` mô tả cách chạy**; image là mẫu, container là thực thể được tạo khi chạy `up`.
-3. **`ports` nối host với container**; ánh xạ cổng host không đồng nghĩa với cổng Nginx lắng nghe bên trong.
-4. **`config → up → ps/logs → down`** là chu trình ngắn nhất để xác minh và vận hành bài Compose đầu tiên.
-5. **Bind mount, nội suy biến và healthcheck** là những bước mở rộng độc lập, giúp thực hành sát với nhu cầu phát triển và kiểm thử.
+<details>
+<summary>Answer</summary>
 
-Khi đã hiểu một service, bạn có thể thêm service thứ hai (ví dụ API hoặc PostgreSQL), dùng tên service trên network chung để kết nối, khai báo named volume cho dữ liệu bền vững, xác định `depends_on` kết hợp healthcheck và đưa secrets ra khỏi các giá trị hard-code. Những phần đó mở rộng cùng mô hình cấu hình bạn vừa tạo, thay vì thay đổi cách Compose hoạt động.
+No. `.env` is a source for Compose to interpolate expressions in the configuration. If you want to pass variables into the container, you need to declare `environment` or `env_file` appropriately.
+</details>
+
+## 12. Key Takeaways and Next Steps
+
+1. **`compose.yaml` is the source of declaration**: it can be saved, diffed across versions, and shared among team members.
+2. **`services.web` describes how to run**; the image is the template, and the container is the instance created when running `up`.
+3. **`ports` connects the host to the container**; mapping a host port is not the same as the port Nginx listens on internally.
+4. **`config → up → ps/logs → down`** is the shortest cycle to validate and operate your first Compose exercise.
+5. **Bind mounts, variable interpolation, and healthchecks** are independent extensions that bring practice closer to real development and testing needs.
+
+Once you understand a single service, you can add a second service (such as an API or PostgreSQL), use service names on a shared network to connect, declare named volumes for persistent data, define `depends_on` combined with healthchecks, and move secrets out of hardcoded values. Those pieces extend the same configuration model you just built, rather than changing how Compose works.

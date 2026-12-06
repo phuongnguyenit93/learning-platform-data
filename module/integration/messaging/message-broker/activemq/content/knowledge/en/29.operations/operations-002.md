@@ -1,49 +1,50 @@
-# Quản lý volume, quyền truy cập và yêu cầu của bộ lưu trữ
+# Managing Volumes, Access Permissions, and Storage Requirements
 
-> **Chương:** Vận hành  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ với queue, topic, routing và JMS; vận hành producer/consumer, persistence, acknowledgment, transaction, redelivery, DLQ và bảo mật.  
-> **Phạm vi:** Thiết kế dung lượng/I/O, bố trí volume, quyền filesystem của broker process, giới hạn dung lượng và backup/restore. Ví dụ gồm **ActiveMQ Classic/KahaDB** và **ActiveMQ Artemis/file journal**.
+> **Chapter:** Operations  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic and Artemis in asynchronous communication with queues, topics, routing, and JMS; operating producers/consumers, persistence, acknowledgment, transactions, redelivery, DLQ, and security.  
+> **Scope:** Capacity/I/O design, volume layout, filesystem permissions for the broker process, storage limits, and backup/restore. Examples cover **ActiveMQ Classic/KahaDB** and **ActiveMQ Artemis/file journal**.
 
-## 1. Storage quyết định độ tin cậy của message
+## 1. Storage Determines Message Reliability
 
-Khi persistence bật, broker phải ghi message và trạng thái liên quan vào storage. Với message persistent, transaction commit và acknowledgment, chất lượng đường ghi bền vững ảnh hưởng trực tiếp đến khả năng phục hồi sau crash. Broker có thể nhận kết nối bình thường nhưng vẫn ngừng phục vụ khi volume đầy, filesystem chuyển read-only hoặc process mất quyền ghi journal.
+When persistence is enabled, the broker must write messages and related state to storage. For persistent messages, transaction commits, and acknowledgments, the quality of the durable write path directly affects crash recovery. A broker may still accept connections normally yet stop serving when a volume fills up, a filesystem switches to read-only, or the process loses write permissions to the journal.
 
-Ba nhóm yêu cầu phải được quản lý cùng nhau:
+Three requirement groups must be managed together:
 
-1. **Capacity:** đủ dung lượng cho backlog, message lớn, paging, DLQ, transaction/recovery, log và phần dự phòng.
-2. **Storage behavior:** độ trễ ghi/flush, IOPS, filesystem, write cache, mount và khả năng phục hồi sau lỗi.
-3. **Access control:** đúng service account có quyền cần thiết lên data directories; process/người dùng khác không thể tùy ý sửa hoặc xóa journal.
+1. **Capacity:** enough space for backlog, large messages, paging, DLQ, transaction/recovery, logs, and operational headroom.
+2. **Storage behavior:** write/flush latency, IOPS, filesystem, write cache, mounts, and failure recovery capability.
+3. **Access control:** the proper service account has required permissions on data directories; other processes/users cannot arbitrarily modify or delete the journal.
 
 ~~~mermaid
 flowchart TD
-    P["Producer gửi persistent message"] --> B["Broker nhận và kiểm tra policy"]
+    P["Producer sends persistent message"] --> B["Broker receives and checks policy"]
     B --> J["Persistence journal / message store"]
-    J --> C["Commit được xác nhận"]
-    C --> W["Consumer nhận và xử lý"]
-    W --> A["Broker ghi ACK / reclaim"]
-    V["Volume: dung lượng, quyền, I/O, mount"] -.-> J
+    J --> C["Commit confirmed"]
+    C --> W["Consumer receives and processes"]
+    W --> A["Broker records ACK / reclaim"]
+    V["Volume: capacity, permissions, I/O, mount"] -.-> J
     X["Paging / large messages / temp / logs"] -.-> V
     R["Backup + restore"] -.-> V
 ~~~
 
-Storage không chỉ chứa body. Broker còn cần index/bindings, metadata, transaction state, acknowledgment records, duplicate-detection state, page files và large-message payload. Chỉ cộng kích thước JSON trong queue browser sẽ đánh giá thiếu dung lượng.
-## 2. Những vùng dữ liệu của Classic và Artemis
+Storage does not hold only message bodies. The broker also needs index/bindings, metadata, transaction state, acknowledgment records, duplicate-detection state, page files, and large-message payloads. Simply summing JSON sizes in a queue browser will underestimate capacity.
+
+## 2. Data Areas of Classic and Artemis
 
 ### 2.1. ActiveMQ Classic: KahaDB
 
-KahaDB là persistence adapter dạng file và là lựa chọn mặc định của ActiveMQ Classic hiện đại. Thư mục KahaDB chứa message journal/store và index. Đường dẫn mặc định có thể phụ thuộc biến cấu hình `activemq.data`; vận hành production cần biết **đường dẫn tuyệt đối thực tế** mà broker mở.
+KahaDB is a file-based persistence adapter and the default choice for modern ActiveMQ Classic. The KahaDB directory holds the message journal/store and index. The default path may depend on the `activemq.data` configuration variable; production operations need to know the **actual absolute path** the broker opens.
 
-Ví dụ bố trí:
+Example layout:
 
 ~~~text
-/etc/activemq/                  cấu hình, root quản lý
-/var/log/activemq/              log broker
+/etc/activemq/                  configuration, root-managed
+/var/log/activemq/              broker logs
 /srv/activemq/kahadb/           KahaDB persistence
-/srv/activemq/tmp/              temporary data nếu được cấu hình
-/srv/activemq/archive/          journal archive nếu bật
+/srv/activemq/tmp/              temporary data if configured
+/srv/activemq/archive/          journal archive if enabled
 ~~~
 
-Mảnh cấu hình Classic 5.x trong `conf/activemq.xml`:
+Classic 5.x configuration fragment in `conf/activemq.xml`:
 
 ~~~xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -57,26 +58,26 @@ Mảnh cấu hình Classic 5.x trong `conf/activemq.xml`:
 </broker>
 ~~~
 
-- `directory` là nơi KahaDB tạo journal/index; service account cần quyền đọc, ghi và truy cập thư mục.
-- `journalMaxFileLength` điều khiển kích thước từng journal data log; không phải quota tổng và không thay `storeUsage.limit`.
-- `schedulePeriodForDiskUsageCheck="60000"` yêu cầu Classic kiểm tra lại store/temp disk limits mỗi 60 giây. Tính năng periodic check có từ Classic 5.12; mặc định không chạy nếu không cấu hình.
-- Không đặt `persistent="false"` trên broker có yêu cầu durability.
-- Các tùy chọn như `indexDirectory`, `directoryArchive` và compaction chỉ nên tách/điều chỉnh sau khi hiểu cách backup và recovery. Không di chuyển riêng một vài file journal/index khi broker đang chạy.
+- `directory` is where KahaDB creates the journal/index; the service account needs read, write, and execute/traverse permissions on the directory.
+- `journalMaxFileLength` controls the size of each journal data log; it is not a total quota and does not replace `storeUsage.limit`.
+- `schedulePeriodForDiskUsageCheck="60000"` instructs Classic to re-check store/temp disk limits every 60 seconds. Periodic checking was added in Classic 5.12; it does not run by default unless configured.
+- Do not set `persistent="false"` on a broker with durability requirements.
+- Options such as `indexDirectory`, `directoryArchive`, and compaction should only be separated or tuned after understanding backup and recovery. Do not move individual journal/index files while the broker is running.
 
-### 2.2. Artemis: bindings, journal, paging và large messages
+### 2.2. Artemis: Bindings, Journal, Paging, and Large Messages
 
-Artemis file journal thường sử dụng bốn thư mục dữ liệu:
+Artemis file journal typically uses four data directories:
 
-| Thư mục | Chứa gì? | Khi nào tăng? |
+| Directory | Contents | When Does It Grow? |
 |---|---|---|
-| `bindings-directory` | Queue/address bindings, destination attributes, ID counters | Tạo/xóa queue, thay đổi binding |
-| `journal-directory` | Message journal, ACK, transaction và record persistence | Persistent sends, ACK/commit, transaction |
-| `paging-directory` | Page files khi address chuyển message ra disk | Backlog lớn hoặc paging được kích hoạt |
-| `large-messages-directory` | Payload large message lưu ngoài journal | Message vượt ngưỡng large-message |
+| `bindings-directory` | Queue/address bindings, destination attributes, ID counters | Creating/deleting queues, changing bindings |
+| `journal-directory` | Message journal, ACKs, transactions, and persistence records | Persistent sends, ACKs/commits, transactions |
+| `paging-directory` | Page files when an address offloads messages to disk | Large backlog or paging triggered |
+| `large-messages-directory` | Large message payloads stored outside the journal | Messages exceeding the large-message threshold |
 
-Đường dẫn mặc định thường tương đối dưới instance `data/`. Trong production cần biết volume nào đang chứa từng thư mục. Body lớn có thể nằm ngoài journal, trong khi page files lưu message theo address; vì thế chỉ giám sát journal là chưa đủ.
+Default paths are usually relative under the instance `data/` directory. In production, you must know which volume hosts each directory. Large bodies may live outside the journal, while page files store messages per address; therefore monitoring only the journal is insufficient.
 
-Mảnh cấu hình Artemis 2.x trong `ARTEMIS_INSTANCE/etc/broker.xml`:
+Artemis 2.x configuration fragment in `ARTEMIS_INSTANCE/etc/broker.xml`:
 
 ~~~xml
 <configuration xmlns="urn:activemq">
@@ -95,61 +96,62 @@ Mảnh cấu hình Artemis 2.x trong `ARTEMIS_INSTANCE/etc/broker.xml`:
 </configuration>
 ~~~
 
-Đây là fragment bên trong cấu hình hiện có. Không thay nguyên file `broker.xml` hoặc tạo thêm phần tử `<core>`. Nếu đổi đường dẫn sau khi broker đã có dữ liệu, hãy dừng broker sạch và migration/restore toàn bộ data set; start với một journal directory trống có thể khiến broker nhìn như không còn queue/message cũ.
+This is a fragment inside an existing configuration. Do not replace the entire `broker.xml` file or create a second `<core>` element. If changing paths after the broker already holds data, perform a clean broker stop and migrate/restore the entire data set; starting with an empty journal directory can make the broker appear to have lost old queues/messages.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `journal-type=NIO` là baseline portable dùng Java NIO. Artemis cũng hỗ trợ `ASYNCIO` trên Linux khi có libaio phù hợp và `MAPPED` trong các phiên bản hỗ trợ. Nếu ASYNCIO không khả dụng, broker có thể fallback sang NIO; xem log startup để biết loại thực tế.
-- `journal-sync-transactional=true` và `journal-sync-non-transactional=true` giữ flush theo các ranh giới tương ứng. Không tắt hai setting này để tăng benchmark nếu yêu cầu nghiệp vụ vẫn cần durability.
-- `journal-file-size` là kích thước từng journal file, không phải giới hạn tổng dung lượng.
-- `journal-min-files` điều khiển số file được tạo sẵn; tăng quá mức sẽ tiêu thụ dung lượng ngay khi khởi động.
-- Mỗi Artemis node trong cluster phải có bindings/journal/paging/large-messages data riêng. Không copy journal của node này sang node khác để “tạo cluster”.
+- `journal-type=NIO` is the portable baseline using Java NIO. Artemis also supports `ASYNCIO` on Linux when compatible `libaio` is present, and `MAPPED` in supported versions. If ASYNCIO is unavailable, the broker may fall back to NIO; check startup logs to confirm the active type.
+- `journal-sync-transactional=true` and `journal-sync-non-transactional=true` preserve flushes at their respective boundaries. Do not disable these two settings for faster benchmarks if business requirements still demand durability.
+- `journal-file-size` is the size of each individual journal file, not a total capacity limit.
+- `journal-min-files` controls the number of pre-allocated files; increasing it excessively consumes space immediately upon startup.
+- Each Artemis node in a cluster must have its own bindings/journal/paging/large-messages data. Do not copy one node's journal to another to "form a cluster."
 
-### 2.3. Khi dùng JDBC persistence
+### 2.3. When Using JDBC Persistence
 
-Nếu Classic hoặc Artemis dùng JDBC store, message data nằm trong database thay vì local file journal. Vận hành storage cần tính thêm data tables, indexes, large-message/BLOB tables, transaction log/WAL/redo log, temporary space, vacuum/compaction, quyền DB user, backup/PITR, connection pool, lock waits và replication lag.
+If Classic or Artemis uses a JDBC store, message data resides in a database instead of a local file journal. Storage operations must additionally account for data tables, indexes, large-message/BLOB tables, transaction logs/WAL/redo logs, temporary space, vacuum/compaction, DB user permissions, backup/PITR, connection pools, lock waits, and replication lag.
 
-JDBC không xóa nhu cầu storage local: broker vẫn có log, cấu hình, temporary files và các thành phần phụ trợ. “Broker host còn đĩa” không đồng nghĩa “database message store còn đủ dung lượng”.
-## 3. Bố trí volume và yêu cầu I/O
+JDBC does not eliminate local storage needs: the broker still has logs, configuration, temporary files, and auxiliary components. "The broker host has free disk" does not mean "the database message store has enough space."
 
-### 3.1. Tách các workload có đặc tính khác nhau
+## 3. Volume Layout and I/O Requirements
 
-Journal là đường ghi quan trọng, thường có nhiều append/flush. Paging và large-message có thể tạo luồng đọc/ghi lớn; log hệ điều hành và log ứng dụng có thể tăng đột biến. Nếu tất cả cùng volume, chúng tranh IOPS và băng thông.
+### 3.1. Separating Workloads with Different Characteristics
 
-Một bố trí tham khảo:
+The journal is a critical write path, typically involving frequent appends/flushes. Paging and large messages can generate heavy read/write streams; OS and application logs can spike abruptly. If all share one volume, they contend for IOPS and bandwidth.
+
+Reference layout:
 
 ~~~text
-/etc/activemq/              cấu hình, read-only với broker
-/var/log/activemq/          log và log rotation
+/etc/activemq/              configuration, read-only to broker
+/var/log/activemq/          logs and log rotation
 /mnt/mq-journal/            journal/KahaDB persistence
 /mnt/mq-paging/             Artemis paging
-/mnt/mq-large/              large-message payload
-/mnt/mq-backup/             backup export nếu phù hợp
+/mnt/mq-large/              large-message payloads
+/mnt/mq-backup/             backup exports if appropriate
 ~~~
 
-Với Artemis, tài liệu khuyến nghị đặt message journal trên physical volume riêng để giảm tranh chấp I/O; large-message directory cũng nên tách khỏi journal hoặc paging khi tải large message đáng kể. Tách volume chỉ hữu ích khi chúng thực sự là storage performance domain độc lập. Nhiều mount trên cùng một disk vật lý không tự tạo thêm IOPS.
+For Artemis, documentation recommends placing the message journal on a dedicated physical volume to reduce I/O contention; the large-message directory should also be separated from journal or paging when large-message traffic is significant. Separating volumes only helps when they are genuinely independent storage performance domains. Multiple mounts on the same physical disk do not create additional IOPS.
 
-Với Classic KahaDB, volume riêng cho store giúp giới hạn dung lượng và tách khỏi log/temp. Nếu dùng archive, tránh để archive tăng không giới hạn trên cùng volume live journal.
+For Classic KahaDB, a dedicated volume for the store helps isolate capacity and separate it from logs/temp. If using archiving, avoid letting the archive grow unbounded on the same volume as the live journal.
 
-### 3.2. Chất lượng thiết bị và filesystem
+### 3.2. Device Quality and Filesystem
 
-Đường persistence nên có độ trễ ghi bền vững thấp và ổn định, IOPS/throughput phù hợp send/ACK/compaction/paging, write cache có bảo vệ mất điện hoặc được cấu hình theo khuyến nghị nhà cung cấp, filesystem/driver hỗ trợ locking/fsync/recovery, đủ block space và inode, cùng giám sát device errors, latency, queue depth, filesystem read-only và mount state.
+The persistence path should have low and consistent durable write latency, IOPS/throughput suited for send/ACK/compaction/paging, a write cache with power-loss protection or configured per vendor recommendations, a filesystem/driver supporting locking/fsync/recovery, sufficient block space and inodes, plus monitoring for device errors, latency, queue depth, read-only filesystem transitions, and mount state.
 
-SSD/NVMe hoặc block storage hiệu năng cao thường phù hợp journal hơn volume chậm với workload ngẫu nhiên. Nhưng tên loại thiết bị không bảo đảm durability; cần kiểm tra write cache, flush semantics, provisioned IOPS và giới hạn cloud volume.
+SSDs/NVMe or high-performance block storage usually suit journals better than slow volumes under random workloads. However, device category names do not guarantee durability; check write cache, flush semantics, provisioned IOPS, and cloud volume limits.
 
-**Không đặt journal vào thư mục tạm, container writable layer hoặc filesystem bị xóa khi pod/container thay thế.** Persistent volume phải mount đúng vào mọi data directory và tồn tại qua vòng đời process.
+**Do not place the journal in a temporary directory, container writable layer, or filesystem wiped on pod/container replacement.** Persistent volumes must be mounted accurately onto all data directories and persist across process lifecycles.
 
-### 3.3. Network filesystem và shared storage
+### 3.3. Network Filesystems and Shared Storage
 
-Network filesystem không tự động an toàn cho mọi journal. Shared-store HA có thể yêu cầu filesystem và locking semantics được hỗ trợ cụ thể; đó là thiết kế riêng với fencing/lock, không phải lý do để mount cùng journal vào nhiều broker độc lập.
+Network filesystems are not automatically safe for every journal. Shared-store HA may require specific supported filesystem and locking semantics; that is a dedicated design with fencing/locking, not a reason to mount the same journal into multiple independent brokers.
 
-Nếu dùng SAN/NFS/cloud file service, thử trên đúng storage class và mount options: hai process tranh file lock có tạo đúng một owner không; lock có được giải phóng khi host crash/mất mạng không; fsync/flush có bảo đảm dữ liệu commit được ghi bền vững không; broker dừng/fence thế nào khi storage mất kết nối; snapshot/restore có tạo tập journal/index nhất quán không.
+If using SAN/NFS/cloud file services, test on the exact storage class and mount options: do two processes contending for a file lock yield exactly one owner; is the lock released when a host crashes or loses network; does fsync/flush ensure committed data is durably written; how does the broker stop/fence when storage loses connectivity; do snapshots/restores produce a consistent set of journal/index files.
 
-Không dùng NFS/SMB/object storage như “thư mục chung” cho journal nếu tài liệu phiên bản và nhà cung cấp không xác nhận semantics phù hợp.
+Do not use NFS/SMB/object storage as a "shared folder" for journals unless version documentation and the provider confirm proper semantics.
 
-## 4. Ước lượng dung lượng theo backlog và outage
+## 4. Estimating Capacity Based on Backlog and Outage
 
-### 4.1. Công thức ban đầu
+### 4.1. Initial Formula
 
 ~~~text
 backlogBytes ≈ max(0, ingressRate - ackDrainRate)
@@ -157,11 +159,11 @@ backlogBytes ≈ max(0, ingressRate - ackDrainRate)
                × avgStoredBytesPerMessage
 ~~~
 
-Trong đó ingressRate là số message persistent broker nhận mỗi giây; ackDrainRate là số message được xử lý/ACK và giải phóng persistence mỗi giây; outageSeconds là thời gian consumer/downstream ngừng xử lý; avgStoredBytesPerMessage là dung lượng trung bình đo trong store cho một message, gồm body/header/metadata overhead chứ không chỉ kích thước JSON.
+Where `ingressRate` is the number of persistent messages the broker receives per second; `ackDrainRate` is the number of messages processed/ACKed and freed from persistence per second; `outageSeconds` is the duration consumers/downstream stop processing; `avgStoredBytesPerMessage` is the average measured storage footprint per message, including body/header/metadata overhead rather than just raw JSON size.
 
-Nếu toàn bộ consumer ngừng, ackDrainRate bằng 0. Nếu chỉ một nhóm consumer chậm, tính backlog theo destination và retention cần thiết.
+If all consumers stop, `ackDrainRate` is 0. If only a subset of consumers is slow, calculate backlog per destination and required retention.
 
-Cộng thêm:
+Add:
 
 ~~~text
 requiredCapacity =
@@ -174,51 +176,52 @@ requiredCapacity =
   + operationalReserve
 ~~~
 
-Không dùng một tỷ lệ overhead duy nhất cho mọi broker. Đo dung lượng thực tế trước/sau một lô message đại diện, theo dõi journal/page/large-message directories và xác nhận sau ACK/compaction.
+Do not apply a single overhead ratio across all brokers. Measure actual disk usage before and after a representative batch of messages, inspect journal/page/large-message directories, and verify after ACK/compaction.
 
-### 4.2. Ví dụ outage một giờ
+### 4.2. One-Hour Outage Example
 
-Giả sử ingress 2.000 message/giây, consumer ngừng hoàn toàn trong một giờ, dung lượng lưu trữ đo được trung bình là 4 KiB/message:
-
-~~~text
-2.000 × 4.096 bytes = 8.192.000 bytes/s
-8.192.000 × 3.600 s = 29.491.200.000 bytes
-                           ≈ 27,47 GiB
-~~~
-
-Đây là estimate ban đầu. Nếu cộng 35% headroom cho metadata/index, journal cleanup/compaction và dao động kích thước:
+Assume ingress is 2,000 messages/second, consumers stop completely for one hour, and measured average stored size is 4 KiB/message:
 
 ~~~text
-27,47 GiB × 1,35 ≈ 37,08 GiB
+2,000 × 4,096 bytes = 8,192,000 bytes/s
+8,192,000 × 3,600 s = 29,491,200,000 bytes
+                    ≈ 27.47 GiB
 ~~~
 
-Cần cộng thêm steady-state backlog, DLQ, large messages, paging, logs/temp và phần reserve không được phép sử dụng. Vì vậy không kết luận volume 40 GiB là đủ chỉ từ phép tính này. Payload nặng, durable topic subscriptions chậm hoặc DLQ retention dài có thể làm dung lượng tăng đáng kể.
+This is an initial estimate. Adding 35% headroom for metadata/index, journal cleanup/compaction, and size variance:
 
-### 4.3. Các thành phần thường bị bỏ quên
+~~~text
+27.47 GiB × 1.35 ≈ 37.08 GiB
+~~~
 
-Message chưa ACK/in-flight; durable topic subscription chậm; DLQ/expiry queues; large messages; Artemis page files; journal files pre-created; index/bindings; transaction/ACK records; compaction headroom; temporary/scheduled messages; broker/audit logs; crash/heap dumps; filesystem metadata/inodes; reserved blocks/quota; backup/snapshot nếu đặt cùng filesystem với live store.
+You must also add steady-state backlog, DLQ, large messages, paging, logs/temp, and the unusable operational reserve. Therefore, do not conclude a 40 GiB volume is sufficient from this calculation alone. Heavy payloads, slow durable topic subscriptions, or long DLQ retention can significantly increase capacity requirements.
 
-**Queue depth không phải phép đo dung lượng chính xác.** Cùng 100.000 message nhưng 1 KiB/message và 1 MiB/message tạo yêu cầu storage rất khác nhau.
-## 5. Quyền filesystem: broker ghi bằng service account
+### 4.3. Commonly Overlooked Components
 
-### 5.1. Tách quyền cấu hình và quyền dữ liệu
+Unacknowledged/in-flight messages; slow durable topic subscriptions; DLQ/expiry queues; large messages; Artemis page files; pre-created journal files; index/bindings; transaction/ACK records; compaction headroom; temporary/scheduled messages; broker/audit logs; crash/heap dumps; filesystem metadata/inodes; reserved blocks/quotas; backups/snapshots if placed on the same filesystem as the live store.
 
-Một triển khai Linux điển hình dùng user riêng, ví dụ `activemq`:
+**Queue depth is not an accurate storage measurement.** The same 100,000 messages at 1 KiB/message versus 1 MiB/message create vastly different storage demands.
 
-| Đường dẫn | Owner/group gợi ý | Quyền gợi ý | Mục đích |
+## 5. Filesystem Permissions: Broker Writes Under a Service Account
+
+### 5.1. Separating Configuration Permissions and Data Permissions
+
+A typical Linux deployment uses a dedicated user, such as `activemq`:
+
+| Path | Suggested Owner/Group | Suggested Permissions | Purpose |
 |---|---|---:|---|
-| `/etc/activemq/` | `root:activemq` | Directory 0750, file 0640 | Broker đọc cấu hình, operator quản lý |
-| `/srv/activemq/kahadb/` | `activemq:activemq` | Directory 0750 | Broker ghi KahaDB |
-| `/var/log/activemq/` | `activemq:activemq` | Directory 0750 | Broker ghi log |
+| `/etc/activemq/` | `root:activemq` | Directory 0750, file 0640 | Broker reads config, operator manages |
+| `/srv/activemq/kahadb/` | `activemq:activemq` | Directory 0750 | Broker writes KahaDB |
+| `/var/log/activemq/` | `activemq:activemq` | Directory 0750 | Broker writes logs |
 | `/mnt/mq-journal/` | `artemis:artemis` | Directory 0750 | Artemis journal |
 | `/mnt/mq-paging/` | `artemis:artemis` | Directory 0750 | Artemis paging |
 | `/mnt/mq-large/` | `artemis:artemis` | Directory 0750 | Artemis large messages |
 
-Chỉ broker process và nhóm quản trị được cấp quyền cần thiết lên persistence data. User chạy broker không cần quyền root. Broker cần read/write trên file dữ liệu và read/write/execute trên thư mục để tạo, đổi tên, xóa và duyệt file. Mọi thư mục cha trên đường dẫn phải có execute permission. File cấu hình thường không cần broker ghi; để root/operator quản lý giúp giảm nguy cơ broker/plugin sửa config ngoài ý muốn.
+Only the broker process and administrative group should have required permissions on persistence data. The user running the broker does not need root privileges. The broker needs read/write on data files and read/write/execute on directories to create, rename, delete, and traverse files. Every parent directory in the path must have execute permission. Configuration files generally do not need to be writable by the broker; keeping them managed by root/operator reduces the risk of the broker/plugin inadvertently modifying config.
 
-Không dùng `chmod -R 777` cho data directory để chữa lỗi permission.
+Do not use `chmod -R 777` on a data directory to fix permission errors.
 
-### 5.2. Tạo thư mục và cấp quyền
+### 5.2. Creating Directories and Granting Permissions
 
 ~~~bash
 sudo install -d -o activemq -g activemq -m 0750 /srv/activemq/kahadb
@@ -227,7 +230,7 @@ sudo -u activemq test -w /srv/activemq/kahadb
 sudo -u activemq test -x /srv/activemq/kahadb
 ~~~
 
-Tạo các thư mục Artemis:
+Creating Artemis directories:
 
 ~~~bash
 sudo install -d -o artemis -g artemis -m 0750 /srv/artemis/bindings
@@ -236,9 +239,9 @@ sudo install -d -o artemis -g artemis -m 0750 /mnt/mq-paging/pages
 sudo install -d -o artemis -g artemis -m 0750 /mnt/mq-large/large-messages
 ~~~
 
-Nếu broker đã có dữ liệu, dừng broker sạch trước khi thay ownership trên cây dữ liệu. Chỉ chạy `chown -R` trên đúng data directory đã xác minh; không đổi owner cả thư mục cài đặt, binary, script quản trị hoặc file cấu hình một cách tùy tiện.
+If the broker already has data, cleanly stop the broker before changing ownership on the data tree. Only run `chown -R` on verified data directories; do not arbitrarily change ownership of the entire installation directory, binaries, management scripts, or config files.
 
-Kiểm tra quyền thư mục cha:
+Check parent directory permissions:
 
 ~~~bash
 namei -l /mnt/mq-journal/journal
@@ -248,11 +251,11 @@ sudo -u artemis test -w /mnt/mq-journal/journal
 sudo -u artemis test -x /mnt/mq-journal/journal
 ~~~
 
-Quyền ghi trên thư mục không bảo đảm mọi file con hiện có đều writable. Kiểm tra owner/mode của file cũ và mount read-only nếu broker vẫn báo permission denied.
+Write permission on a directory does not guarantee all existing child files are writable. Check owner/mode on old files and read-only mounts if the broker still reports permission denied.
 
-### 5.3. umask và systemd
+### 5.3. umask and systemd
 
-Nếu broker chạy bằng systemd, service unit cần chỉ định đúng user/group và umask. Ví dụ drop-in tham khảo:
+If the broker runs under systemd, the service unit should specify the right user/group and umask. Reference drop-in example:
 
 ~~~ini
 [Service]
@@ -262,41 +265,41 @@ UMask=0027
 ReadWritePaths=/srv/artemis /mnt/mq-journal /mnt/mq-paging /mnt/mq-large
 ~~~
 
-- `User`/`Group` bảo đảm broker không chạy bằng root.
-- `UMask=0027` thường tạo file không cho người ngoài group truy cập; quyền thực tế còn phụ thuộc mode ứng dụng yêu cầu.
-- `ReadWritePaths` chỉ cần khi unit dùng systemd sandbox như `ProtectSystem=...`; không phải cấu hình bắt buộc cho mọi service.
-- Nếu dùng `StateDirectory=` hoặc cơ chế quản lý directory của systemd, hiểu rõ đường dẫn được tạo và owner mà systemd gán.
+- `User`/`Group` ensures the broker does not run as root.
+- `UMask=0027` typically creates files inaccessible outside the group; actual permissions also depend on the mode requested by the application.
+- `ReadWritePaths` is only needed when the unit uses systemd sandboxing like `ProtectSystem=...`; it is not mandatory for every service.
+- If using `StateDirectory=` or systemd's directory management, understand the path created and the ownership systemd assigns.
 
-Sau khi thay drop-in, operator cần reload systemd và restart broker theo change procedure. Không sửa unit vendor file nếu hệ thống dùng drop-in override.
+After changing a drop-in, operators must reload systemd and restart the broker per the change procedure. Do not edit vendor unit files directly if the system supports drop-in overrides.
 
-### 5.4. SELinux và AppArmor
+### 5.4. SELinux and AppArmor
 
-Một thư mục có Unix mode đúng vẫn có thể bị SELinux/AppArmor từ chối. Khi log báo permission denied:
+A directory with correct Unix modes can still be denied by SELinux/AppArmor. When logs report permission denied:
 
-- Kiểm tra audit log/AVC hoặc kernel log để xác định policy block.
-- Xác minh label của mount/path và policy dành cho service.
-- Dùng quy trình policy của distribution để gán label đúng; sau đó kiểm tra lại bằng service account.
-- Không tắt SELinux/AppArmor toàn hệ thống hoặc chuyển sang permissive chỉ để broker khởi động.
+- Check audit/AVC logs or kernel logs to identify policy blocks.
+- Verify the mount/path label and policy assigned to the service.
+- Use the distribution's policy procedure to assign the proper label; then re-test as the service account.
+- Do not disable SELinux/AppArmor system-wide or switch to permissive mode just to get the broker to start.
 
 ~~~bash
 sudo ausearch -m AVC -ts recent
 sudo journalctl -k --since "15 minutes ago"
 ~~~
 
-`restorecon` chỉ khôi phục label đã được policy định nghĩa; nếu custom path chưa có file-context rule, cần tạo rule theo policy đúng của distribution thay vì đoán type.
+`restorecon` only restores labels already defined in policy; if a custom path has no file-context rule yet, create a rule following the distribution's policy mechanism rather than guessing types.
 
-### 5.5. Container/Kubernetes
+### 5.5. Containers/Kubernetes
 
-Khi chạy broker trong container:
+When running the broker in a container:
 
-- Mount persistent volume vào **tất cả data directories**; không chỉ mount journal mà quên paging/large messages.
-- `runAsUser`/`runAsGroup` phải khớp owner hoặc group của volume.
-- `fsGroup` có thể hỗ trợ group access tùy CSI driver/filesystem; không giả định driver nào cũng đổi ownership đệ quy.
-- Nếu cần init container chuẩn bị quyền, chỉ thay quyền trên volume của broker; tránh chạy broker chính bằng root.
-- Broker data không nên rơi vào ephemeral storage nếu cần tồn tại qua pod replacement.
-- Pod reschedule không được tạo broker mới trỏ vào volume của node khác với journal cũ chưa detach/fence.
+- Mount persistent volumes onto **all data directories**; do not mount only the journal and forget paging/large messages.
+- `runAsUser`/`runAsGroup` must match the volume owner or group.
+- `fsGroup` can assist with group access depending on the CSI driver/filesystem; do not assume every driver recursively changes ownership.
+- If an init container is needed to prepare permissions, only adjust permissions on the broker's volume; avoid running the main broker as root.
+- Broker data must not land in ephemeral storage if it needs to survive pod replacement.
+- Pod rescheduling must not launch a new broker pointing to another node's volume with an un-detached/un-fenced old journal.
 
-Ví dụ security context:
+Example security context:
 
 ~~~yaml
 securityContext:
@@ -306,21 +309,22 @@ securityContext:
   fsGroup: 10001
 ~~~
 
-UID/GID là giá trị ví dụ; phải khớp image và storage class triển khai.
+UID/GID are example values; they must match the deployed image and storage class.
 
-## 6. Quyền filesystem khác với quyền JMS/broker
+## 6. Filesystem Permissions Are Distinct from JMS/Broker Permissions
 
-| Lớp | Kiểm soát gì? | Ví dụ |
+| Layer | What Does It Control? | Example |
 |---|---|---|
-| **OS filesystem permission** | Process nào có thể đọc/ghi/xóa journal, page files, logs | User `artemis` được ghi `/mnt/mq-journal` |
-| **Broker authentication/authorization** | JMS client nào được connect/send/consume/create destination | Role `orders-producer` chỉ send vào address orders |
+| **OS filesystem permission** | Which processes can read/write/delete journals, page files, logs | User `artemis` can write `/mnt/mq-journal` |
+| **Broker authentication/authorization** | Which JMS clients can connect/send/consume/create destinations | Role `orders-producer` can only send to the orders address |
 
-Một JMS user được phép consume queue **không** cần quyền đọc file journal trực tiếp. Ngược lại, user OS có quyền đọc persistence files có thể đọc dữ liệu nhạy cảm ngoài cơ chế JMS authorization.
+A JMS user permitted to consume a queue does **not** need permission to read journal files directly. Conversely, an OS user with read access to persistence files can read sensitive data outside JMS authorization controls.
 
-Không cấp quyền filesystem của broker data cho application developers/client runtime. Bảo vệ backup/snapshot vì chúng chứa message body, properties và metadata. Dùng encryption-at-rest ở tầng volume/database/backup nếu cần; TLS bảo vệ đường truyền nhưng không tự mã hóa journal trên disk. Không dùng chung OS account giữa broker và ứng dụng producer/consumer.
-## 7. Giới hạn dung lượng và phản ứng khi disk gần đầy
+Do not grant filesystem permissions for broker data to application developers or client runtimes. Protect backups/snapshots because they contain message bodies, properties, and metadata. Use encryption-at-rest at the volume/database/backup layer if required; TLS protects data in transit but does not automatically encrypt the journal on disk. Do not share OS accounts between the broker and producer/consumer applications.
 
-### 7.1. Classic: storeUsage, tempUsage và producer flow control
+## 7. Capacity Limits and Behavior When Disk Approaches Full
+
+### 7.1. Classic: storeUsage, tempUsage, and Producer Flow Control
 
 ~~~xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -348,19 +352,19 @@ Không cấp quyền filesystem của broker data cho application developers/cli
 </broker>
 ~~~
 
-- `memoryUsage` kiểm soát bộ nhớ broker dành cho message cursors/cache.
-- `storeUsage` giới hạn dung lượng persistence store trước khi flow control làm chậm/block producer.
-- `tempUsage` giới hạn vùng temporary store.
+- `memoryUsage` controls broker memory allocated for message cursors/cache.
+- `storeUsage` limits persistence store capacity before flow control slows/blocks producers.
+- `tempUsage` limits temporary store space.
 
-`80 gb` và `20 gb` là ví dụ; phải nhỏ hơn dung lượng volume thực sự dành cho broker và chừa headroom cho metadata, log, recovery/compaction cùng process khác. Nếu KahaDB nằm trên volume 100 GiB nhưng storeUsage cho phép 100 GiB, broker có thể hết filesystem trước khi policy bảo vệ có hiệu lực.
+`80 gb` and `20 gb` are examples; they must be smaller than the actual volume capacity dedicated to the broker, leaving headroom for metadata, logs, recovery/compaction, and other processes. If KahaDB is on a 100 GiB volume but `storeUsage` allows 100 GiB, the broker may exhaust the filesystem before protective policies take effect.
 
-Classic producer flow control thường làm producer `send()` chờ khi usage chạm ngưỡng và có thể tiếp tục khi consumer giải phóng storage. Đây là **backpressure**, không phải tự động xóa message. Không tắt producer flow control để broker ghi cho tới khi volume hết sạch.
+Classic producer flow control typically causes producer `send()` to wait when usage hits the threshold and resume when consumers free storage. This is **backpressure**, not automatic message deletion. Do not disable producer flow control just to let the broker write until the volume is completely full.
 
-Từ Classic 5.12, `schedulePeriodForDiskUsageCheck` cho phép broker kiểm tra lại giới hạn store/temp theo dung lượng còn trống. Điều này hữu ích nếu log hoặc process khác cùng filesystem tăng dung lượng sau khi broker khởi động.
+Since Classic 5.12, `schedulePeriodForDiskUsageCheck` allows the broker to re-evaluate store/temp limits against free disk space. This helps if logs or other processes sharing the same filesystem consume space after the broker starts.
 
-### 7.2. Artemis: global disk guard
+### 7.2. Artemis: Global Disk Guard
 
-Mảnh cấu hình trong `<core>`:
+Configuration fragment inside `<core>`:
 
 ~~~xml
 <max-disk-usage>85</max-disk-usage>
@@ -369,15 +373,15 @@ Mảnh cấu hình trong `<core>`:
 <disk-full-policy>BLOCK</disk-full-policy>
 ~~~
 
-- `max-disk-usage` là ngưỡng phần trăm disk đã dùng.
-- `min-disk-free` là ngưỡng dung lượng còn trống tuyệt đối.
-- Nếu cả hai được đặt, `min-disk-free` ưu tiên/override `max-disk-usage` theo tài liệu Artemis.
-- `disk-scan-period` là khoảng kiểm tra disk.
-- `disk-full-policy` xác định phản ứng khi chạm ngưỡng: `BLOCK`, `FAIL` hoặc `DROP` theo phiên bản. Mặc định thông dụng là BLOCK.
+- `max-disk-usage` is the percentage of disk used threshold.
+- `min-disk-free` is the absolute minimum free disk space threshold.
+- If both are set, `min-disk-free` takes precedence/overrides `max-disk-usage` per Artemis documentation.
+- `disk-scan-period` is the disk check interval.
+- `disk-full-policy` determines behavior when the threshold is hit: `BLOCK`, `FAIL`, or `DROP` depending on version. The common default is BLOCK.
 
-Với protocol không hỗ trợ flow control theo cách broker cần, client có thể nhận exception hoặc bị ngắt kết nối khi disk guard kích hoạt. Producer phải xử lý lỗi/timeout và backpressure; không retry vô hạn không giới hạn tốc độ.
+For protocols that do not support flow control in the way the broker expects, clients may receive an exception or be disconnected when the disk guard activates. Producers must handle errors/timeouts and backpressure; do not retry infinitely without rate limiting.
 
-### 7.3. Address full policy khác disk full policy
+### 7.3. Address Full Policy vs. Disk Full Policy
 
 ~~~xml
 <address-settings>
@@ -389,12 +393,12 @@ Với protocol không hỗ trợ flow control theo cách broker cần, client c�
 </address-settings>
 ~~~
 
-- `max-size-bytes` là ngưỡng memory/address size cho address match.
-- `address-full-policy=PAGE` yêu cầu broker page message ra disk khi address vượt ngưỡng.
-- `BLOCK` chặn producer theo flow control; `FAIL` trả lỗi; `DROP` loại message theo policy.
-- PAGE chuyển áp lực từ memory sang disk, không làm message biến mất và không tạo thêm dung lượng volume.
+- `max-size-bytes` is the memory/address size threshold for matching addresses.
+- `address-full-policy=PAGE` instructs the broker to page messages to disk when the address exceeds the threshold.
+- `BLOCK` blocks producers via flow control; `FAIL` returns an error; `DROP` discards messages per policy.
+- PAGE shifts pressure from memory to disk—it does not make messages disappear or create extra volume capacity.
 
-Artemis từ 2.28 hỗ trợ giới hạn lượng paging bằng `page-limit-bytes` hoặc `page-limit-messages` cùng `page-full-policy`:
+Artemis 2.28+ supports limiting paging volume via `page-limit-bytes` or `page-limit-messages` alongside `page-full-policy`:
 
 ~~~xml
 <address-setting match="orders.#">
@@ -406,39 +410,40 @@ Artemis từ 2.28 hỗ trợ giới hạn lượng paging bằng `page-limit-byt
 </address-setting>
 ~~~
 
-`page-limit-bytes` phải ít nhất bằng `page-size-bytes`; giới hạn paging không thay global disk guard. Chọn `FAIL` khi producer phải biết message không thể được lưu thêm; `DROP` có thể loại message mà producer không nhận được exception trong một số page-limit paths, vì vậy không dùng DROP cho command/event bắt buộc nếu không có business-level audit.
+`page-limit-bytes` must be at least equal to `page-size-bytes`; paging limits do not replace the global disk guard. Choose `FAIL` when producers must know no further messages can be stored; `DROP` may discard messages without throwing an exception to the producer in some page-limit paths, so do not use DROP for mandatory commands/events without business-level auditing.
 
-### 7.4. Chọn policy theo contract
+### 7.4. Choosing a Policy Based on Contract
 
-| Policy | Hành vi | Phù hợp khi |
+| Policy | Behavior | Best Suited When |
 |---|---|---|
-| **BLOCK** | Làm chậm/chặn producer để đợi dung lượng | Ưu tiên giữ message, producer có timeout/backpressure |
-| **FAIL** | Từ chối thao tác gửi khi đạt giới hạn | Producer cần nhận lỗi tường minh và xử lý retry/outbox |
-| **DROP** | Bỏ message theo policy | Chỉ với dữ liệu có thể mất và đã được nghiệp vụ cho phép |
-| **PAGE** | Ghi message ra paging store khi address memory vượt ngưỡng | Backlog lớn cần giữ message và volume còn đủ capacity |
+| **BLOCK** | Slows/blocks producers waiting for capacity | Message retention is prioritized and producers have timeouts/backpressure |
+| **FAIL** | Rejects send operations when limit is reached | Producers need explicit errors to handle retries/outbox |
+| **DROP** | Discards messages per policy | Only for data that can be lost and is approved by business requirements |
+| **PAGE** | Writes messages to paging store when address memory exceeds limit | Large backlogs need retention and the volume has enough capacity |
 
-Artemis `PAGE` thuộc `address-full-policy`; `disk-full-policy` là guard toàn disk và có tập giá trị riêng. Đọc đúng tầng config trước khi quyết định.
+Artemis `PAGE` belongs to `address-full-policy`; `disk-full-policy` is a broker-wide disk guard with its own set of values. Read the exact configuration layer before deciding.
 
-## 8. Yêu cầu I/O và durability: không tối ưu bằng cách bỏ flush
+## 8. I/O and Durability Requirements: Do Not Optimize by Dropping Flushes
 
-Artemis file journal là append-oriented. Khi transaction commit hoặc message/ACK được ghi, broker có thể phải flush dữ liệu theo setting và protocol. Các setting `journal-sync-transactional=true` và `journal-sync-non-transactional=true` mặc định phản ánh yêu cầu durability.
+The Artemis file journal is append-oriented. When a transaction commits or a message/ACK is written, the broker may need to flush data per settings and protocol. The defaults `journal-sync-transactional=true` and `journal-sync-non-transactional=true` reflect durability requirements.
 
-ActiveMQ Classic KahaDB cũng có journal disk-sync behavior. Một số option cũ như `enableJournalDiskSyncs` đã deprecated ở các phiên bản Classic mới; dùng tài liệu đúng version để hiểu setting thay thế.
+ActiveMQ Classic KahaDB also has journal disk-sync behavior. Some older options like `enableJournalDiskSyncs` are deprecated in newer Classic versions; consult version-specific documentation for replacement settings.
 
-**Không đặt sync=false chỉ để benchmark nhanh hơn** khi workload yêu cầu message đã commit phải tồn tại sau mất điện. Nếu giảm durability, đó là thay đổi hợp đồng dữ liệu và RPO, cần phê duyệt nghiệp vụ và kiểm thử crash/power-loss tương ứng.
+**Do not set sync=false just to benchmark faster** when the workload requires committed messages to survive power loss. Reducing durability changes the data contract and RPO, requiring business approval and corresponding crash/power-loss testing.
 
-| Artemis journal type | Điều kiện | Ghi chú |
+| Artemis Journal Type | Requirements | Notes |
 |---|---|---|
-| `NIO` | Java NIO, portable | Baseline tốt để kiểm tra cấu hình |
-| `ASYNCIO` | Linux và libaio phù hợp | Có thể giảm overhead I/O; thiếu dependency có thể fallback NIO |
-| `MAPPED` | Java memory-mapped file, tùy version | Cần benchmark/kiểm tra OS và workload |
+| `NIO` | Java NIO, portable | Good baseline to verify configuration |
+| `ASYNCIO` | Linux and compatible `libaio` | Can reduce I/O overhead; missing dependencies may fall back to NIO |
+| `MAPPED` | Java memory-mapped file, version-dependent | Requires benchmarking/testing against OS and workload |
 
-Large-message volume cần dung lượng cho payload đang chờ ACK; paging volume cần dung lượng cho backlog trong outage/consumer lag; journal volume cần headroom cho append, reclaim/compaction và recovery. Một durable topic subscriber chậm có thể giữ reference khiến page files chưa được giải phóng dù subscriber khác đã xử lý xong.
-## 9. Kiểm tra quyền, mount và capacity
+The large-message volume needs space for payloads awaiting ACK; the paging volume needs space for backlogs during outages/consumer lag; the journal volume needs headroom for appends, reclaim/compaction, and recovery. A single slow durable topic subscriber can hold references preventing page files from being reclaimed even after other subscribers have finished processing.
 
-### 9.1. Xác minh mount trước khi start broker
+## 9. Verifying Permissions, Mounts, and Capacity
 
-Ví dụ với KahaDB:
+### 9.1. Verify Mounts Before Starting the Broker
+
+Example for KahaDB:
 
 ~~~bash
 findmnt -T /srv/activemq/kahadb
@@ -451,7 +456,7 @@ sudo -u activemq test -w /srv/activemq/kahadb
 sudo -u activemq test -x /srv/activemq/kahadb
 ~~~
 
-Với Artemis, kiểm tra riêng journal, paging và large-message:
+For Artemis, check journal, paging, and large-message separately:
 
 ~~~bash
 findmnt -T /mnt/mq-journal/journal
@@ -465,83 +470,84 @@ df -i /mnt/mq-paging/pages
 df -i /mnt/mq-large/large-messages
 ~~~
 
-`df -h` cho biết block space; `df -i` cho biết inode. Broker có thể báo lỗi tạo file dù còn nhiều GiB nếu filesystem hết inode hoặc quota. `findmnt` giúp phát hiện mount bị thiếu và path đang rơi vào root filesystem ngoài dự kiến.
+`df -h` shows block space; `df -i` shows inodes. A broker can fail to create files even with many GiB free if the filesystem runs out of inodes or quota. `findmnt` detects missing mounts where paths unexpectedly fall onto the root filesystem.
 
-### 9.2. Kiểm tra broker có dùng đúng volume
+### 9.2. Verify the Broker Uses the Right Volume
 
-1. Đối chiếu đường dẫn tuyệt đối trong XML với mount thực tế.
-2. Xác minh systemd/container chạy bằng UID/GID nào.
-3. Kiểm tra log startup cho biết broker mở đúng journal/store directory.
-4. Kiểm tra file mới nhất trong data directory có owner/mode đúng.
-5. Trong lab, gửi persistent message, commit, restart broker sạch và xác nhận message còn tồn tại.
-6. Nếu mount không có, broker không được âm thầm ghi vào directory local khác trên root filesystem. Thiết kế startup dependency/volume check để fail fast khi mount bắt buộc bị thiếu.
+1. Cross-check absolute paths in XML against actual mounts.
+2. Verify which UID/GID systemd or the container runs under.
+3. Check startup logs confirming the broker opened the expected journal/store directories.
+4. Verify the newest files in the data directory have the expected owner/mode.
+5. In lab, send persistent messages, commit, cleanly restart the broker, and confirm messages persist.
+6. If a mount is missing, the broker must not silently write to a local directory on the root filesystem. Design startup dependencies/volume checks to fail fast if a required mount is missing.
 
-Có thể dùng `lsof` để tìm file đã bị unlink nhưng process vẫn mở:
+You can use `lsof` to find unlinked files still held open by a process:
 
 ~~~bash
 sudo lsof +L1
 ~~~
 
-Nếu log/journal file bị xóa khi process vẫn giữ file descriptor, `df` có thể cho thấy disk chưa được giải phóng dù `du` không còn thấy file. Khởi động lại service theo runbook để đóng descriptor; không xóa thêm file đang mở.
+If log/journal files are deleted while a process still holds file descriptors, `df` may show disk space not yet freed even though `du` no longer sees the files. Restart the service per the runbook to close descriptors; do not delete more open files.
 
-### 9.3. Đo I/O
+### 9.3. Measuring I/O
 
-Theo dõi p50/p95/p99 write/fsync latency của journal; IOPS, throughput, queue depth; paging read/write throughput; broker commit latency; send blocking time; queue oldest age; disk free/inode free và growth rate.
+Monitor p50/p95/p99 journal write/fsync latency; IOPS, throughput, queue depth; paging read/write throughput; broker commit latency; send blocking time; oldest queue age; free disk/inodes and growth rate.
 
-`iostat -xz 1` hỗ trợ quan sát Linux block devices. Nếu cần chạy fio, dùng volume thử nghiệm riêng và cấu hình đúng workload; không chạy bài ghi ngẫu nhiên/destructive lên live KahaDB/journal.
+`iostat -xz 1` helps observe Linux block devices. If running `fio`, use a separate test volume and configure the matching workload; do not run random/destructive write tests on a live KahaDB/journal.
 
-## 10. Backup, restore và migration data directory
+## 10. Backup, Restore, and Data Directory Migration
 
-Journal có quan hệ giữa file journal, index/bindings, page files và large-message files. Copy riêng một thư mục khi broker đang hoạt động có thể tạo backup không nhất quán.
+Journals have dependencies across journal files, index/bindings, page files, and large-message files. Copying a single directory while the broker is running can produce an inconsistent backup.
 
-Quy trình cơ bản:
+Basic procedure:
 
-1. Ghi nhận broker version, đường dẫn data, cấu hình persistence và volume mapping.
-2. Chọn cơ chế backup/snapshot được hỗ trợ cho phiên bản và storage.
-3. Nếu file-level copy không có snapshot nhất quán, **dừng broker sạch** trước khi copy.
-4. Backup toàn bộ tập dữ liệu cần thiết: KahaDB store hoặc Artemis bindings/journal/paging/large-messages theo cấu hình.
-5. Giữ owner, mode, ACL/SELinux labels và encryption keys cần thiết.
-6. Khôi phục vào instance có broker/version compatibility; bảo đảm service account có quyền.
-7. Start, kiểm tra queue/durable subscriptions/message counts, consume tập test và đối chiếu business event IDs.
+1. Record the broker version, data paths, persistence configuration, and volume mapping.
+2. Select a backup/snapshot mechanism supported for the version and storage.
+3. If file-level copying lacks consistent snapshots, **cleanly stop the broker** before copying.
+4. Back up the entire required dataset: KahaDB store or Artemis bindings/journal/paging/large-messages per configuration.
+5. Preserve ownership, modes, ACL/SELinux labels, and necessary encryption keys.
+6. Restore to an instance with broker/version compatibility; ensure the service account has permissions.
+7. Start, verify queues/durable subscriptions/message counts, consume a test set, and reconcile business event IDs.
 
-Không copy data directory của Artemis node A sang node B để “clone node” trong cluster. Cần quy trình tạo node mới và replication/HA phù hợp; journal chứa identity và trạng thái riêng.
+Do not copy the data directory of Artemis node A to node B to "clone a node" in a cluster. Use proper node provisioning and replication/HA procedures; the journal contains node-specific identity and state.
 
-Backup không thay DLQ/expiry/retention. Nếu queue giữ backlog quá lâu, volume vẫn có thể đầy trước backup schedule. Purge DLQ để giải phóng disk có thể xóa bằng chứng và dữ liệu cần replay; cần runbook nghiệp vụ phê duyệt ai được replay/purge và cách ghi audit.
+Backups do not replace DLQ/expiry/retention policies. If queues hold backlog too long, volumes can still fill up before the backup schedule runs. Purging DLQ to free disk can destroy evidence and replay data; a business runbook is needed to authorize who can replay/purge and how auditing is recorded.
 
-Khi đổi volume, dừng producer/consumer hoặc chuyển traffic theo maintenance plan; dừng broker sạch; đồng bộ đầy đủ data set và quyền/owner; cập nhật XML/systemd/container mount; kiểm tra mount; start, kiểm tra recovery; gửi/nhận test message persistent; chỉ mở traffic đầy đủ sau khi xác minh. Không khởi động broker đồng thời trên cả đường dẫn cũ và mới với cùng một bộ dữ liệu.
+When migrating volumes, stop producers/consumers or drain/shift traffic per the maintenance plan; cleanly stop the broker; sync the full dataset and permissions/ownership; update XML/systemd/container mounts; verify mounts; start and verify recovery; send/receive persistent test messages; only reopen full traffic after verification. Never start the broker simultaneously on both old and new paths pointing to the same dataset.
 
-## 11. Triệu chứng thường gặp và hướng điều tra
+## 11. Common Symptoms and Investigation Paths
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra đầu tiên |
+| Symptom | Possible Cause | First Check |
 |---|---|---|
-| Broker start lỗi `Permission denied` | Owner/mode/ACL/SELinux sai | `namei -l`, `stat`, service UID, audit logs |
-| `No space left on device` dù `df -h` còn trống | Hết inode, quota, reserved blocks hoặc mount khác | `df -i`, quota, `findmnt`, log filesystem |
-| Artemis báo disk full và producer bị block | `max-disk-usage`/`min-disk-free` chạm ngưỡng | Broker disk scan, volume free, disk-full-policy |
-| Classic producer send block lâu | `storeUsage`/`tempUsage` chạm limit và flow control hoạt động | JMX SystemUsage, store/temp usage, consumer drain |
-| Queue depth thấp nhưng disk vẫn tăng | Large messages, paging, DLQ, durable subscriber hoặc log | Kiểm tra từng data directory và subscription |
-| Broker restart mà queue trống | Sai path/volume, persistence tắt, data không được mount | XML effective path, startup logs, `findmnt` |
-| Journal open/read/write error | Filesystem read-only, I/O error, disk/controller issue | Kernel logs, `iostat`, mount state |
-| Artemis paging không giảm | Consumer chậm, queue refs còn, durable subscriber giữ page | Queue/address counts, subscription backlog |
-| Disk `df` không giảm sau khi xóa file log | Process còn giữ deleted file descriptor | `lsof +L1`, restart service theo runbook |
-| Permission đúng nhưng broker vẫn bị từ chối | SELinux/AppArmor policy | AVC/kernel audit log |
-| Khôi phục snapshot nhưng broker không start | Snapshot không nhất quán hoặc thiếu thư mục đi kèm | Restore toàn bộ data set, version và owner |
-| Chỉ một node trong cluster có dữ liệu lạ | Data directory bị copy/chia sẻ sai | Kiểm tra unique journal/node identity và HA config |
+| Broker startup fails with `Permission denied` | Wrong owner/mode/ACL/SELinux | `namei -l`, `stat`, service UID, audit logs |
+| `No space left on device` even though `df -h` shows free space | Out of inodes, quota, reserved blocks, or wrong mount | `df -i`, quota, `findmnt`, log filesystem |
+| Artemis reports disk full and blocks producers | `max-disk-usage`/`min-disk-free` hit | Broker disk scan, volume free space, `disk-full-policy` |
+| Classic producer send blocks for a long time | `storeUsage`/`tempUsage` hit limit and flow control active | JMX SystemUsage, store/temp usage, consumer drain |
+| Queue depth is low but disk keeps growing | Large messages, paging, DLQ, durable subscribers, or logs | Inspect each data directory and subscriptions |
+| Broker restarts and queues are empty | Wrong path/volume, persistence off, data not mounted | Effective XML paths, startup logs, `findmnt` |
+| Journal open/read/write error | Read-only filesystem, I/O error, disk/controller issue | Kernel logs, `iostat`, mount state |
+| Artemis paging does not shrink | Slow consumers, lingering queue refs, durable subscriber holding pages | Queue/address counts, subscription backlog |
+| `df` usage does not drop after deleting log files | Process still holds deleted file descriptors | `lsof +L1`, restart service per runbook |
+| Permissions look right but broker is still denied | SELinux/AppArmor policy | AVC/kernel audit log |
+| Snapshot restored but broker fails to start | Inconsistent snapshot or missing companion directories | Restore full dataset, version, and ownership |
+| Only one cluster node has unexpected data | Data directory copied/shared improperly | Check unique journal/node identity and HA config |
 
-### 11.1. Disk gần đầy: phản ứng theo thứ tự
+### 11.1. Disk Approaching Full: Ordered Response
 
-1. **Ngăn tăng thêm:** kiểm tra producer flow control, disk-full policy và traffic; nếu cần rate-limit producer theo runbook.
-2. **Xác định mount đầy:** journal, paging, large-message, KahaDB, temp hay logs.
-3. **Tìm nguồn tăng:** backlog/consumer lag, DLQ, large messages, page files, log rotation, backup cùng volume.
-4. **Giải phóng có kiểm soát:** chỉ xử lý dữ liệu đã được nghiệp vụ cho phép; không xóa journal/index/page files thủ công.
-5. **Khôi phục headroom:** mở rộng volume hoặc giảm ingress/khôi phục consumers; xác nhận broker resume đúng.
-6. **Điều tra nguyên nhân:** capacity forecast, alert thresholds, retention, flow control và disk growth rate.
+1. **Stop further growth:** check producer flow control, disk-full policy, and traffic; rate-limit producers per runbook if needed.
+2. **Identify the full mount:** journal, paging, large-message, KahaDB, temp, or logs.
+3. **Find the source of growth:** backlog/consumer lag, DLQ, large messages, page files, log rotation, backups sharing the volume.
+4. **Controlled cleanup:** process only data approved by business owners; do not manually delete journal/index/page files.
+5. **Restore headroom:** expand the volume or reduce ingress/recover consumers; confirm the broker resumes properly.
+6. **Investigate root cause:** capacity forecast, alert thresholds, retention, flow control, and disk growth rate.
 
-**Không xóa trực tiếp file trong KahaDB journal hoặc Artemis journal/paging để lấy chỗ trống.** Những file đó có thể chứa message chưa ACK, index/transaction state hoặc page data còn được tham chiếu. Thao tác thủ công có thể làm broker mất message hoặc không khởi động được.
-## 12. Thực hành lab: cấp quyền, chạm ngưỡng và phục hồi
+**Do not directly delete files in KahaDB journal or Artemis journal/paging to free space.** Those files may contain unacknowledged messages, index/transaction state, or referenced page data. Manual deletion can cause message loss or prevent the broker from starting.
 
-### 12.1. Chuẩn bị lab Classic
+## 12. Lab Exercises: Permissions, Thresholds, and Recovery
 
-Dùng instance thử riêng, service account `activemq` và volume thử có thể xóa. Tạo directory:
+### 12.1. Classic Lab Setup
+
+Use a dedicated test instance, service account `activemq`, and a disposable test volume. Create the directory:
 
 ~~~bash
 sudo install -d -o activemq -g activemq -m 0750 /srv/activemq-lab/kahadb
@@ -550,7 +556,7 @@ sudo -u activemq test -w /srv/activemq-lab/kahadb
 sudo -u activemq test -x /srv/activemq-lab/kahadb
 ~~~
 
-Trong `activemq.xml` của lab, đặt KahaDB directory vào path trên và storeUsage nhỏ:
+In the lab's `activemq.xml`, set the KahaDB directory to the path above and small `storeUsage`:
 
 ~~~xml
 <persistenceAdapter>
@@ -569,11 +575,11 @@ Trong `activemq.xml` của lab, đặt KahaDB directory vào path trên và stor
 </systemUsage>
 ~~~
 
-Chỉ chạy trên queue lab. Gửi persistent messages có body kích thước đã biết, không chạy tới khi filesystem thật hết dung lượng. Quan sát producer bị chậm/block khi storeUsage chạm ngưỡng; sau khi consumer ACK và store reclaim, quan sát producer tiếp tục. Đừng dùng DROP hoặc tắt flow control để hoàn thành test nhanh.
+Run only on a lab queue. Send persistent messages with known body sizes; do not run until the real filesystem runs out of space. Observe the producer slowing/blocking when `storeUsage` hits the threshold; after consumers ACK and the store reclaims space, observe the producer resuming. Do not use DROP or disable flow control just to finish the test faster.
 
-### 12.2. Chuẩn bị lab Artemis
+### 12.2. Artemis Lab Setup
 
-Tạo bốn thư mục riêng, cấp owner cho user broker:
+Create four separate directories and grant ownership to the broker user:
 
 ~~~bash
 sudo install -d -o artemis -g artemis -m 0750 /srv/artemis-lab/bindings
@@ -582,7 +588,7 @@ sudo install -d -o artemis -g artemis -m 0750 /srv/artemis-lab/paging
 sudo install -d -o artemis -g artemis -m 0750 /srv/artemis-lab/large-messages
 ~~~
 
-Đặt các đường dẫn trong `broker.xml` của instance lab; cấu hình disk guard:
+Configure these paths in the lab instance's `broker.xml`; configure the disk guard:
 
 ~~~xml
 <max-disk-usage>80</max-disk-usage>
@@ -591,77 +597,77 @@ sudo install -d -o artemis -g artemis -m 0750 /srv/artemis-lab/large-messages
 <disk-full-policy>BLOCK</disk-full-policy>
 ~~~
 
-Trong `address-settings` cho queue lab, cấu hình PAGE khi address memory đầy. Tạo tải có kiểm soát, dừng consumer và theo dõi page directory tăng; start consumer lại để kiểm tra page files được reclaim khi message đã ACK. Thử ngưỡng disk nhỏ trên **volume test** để quan sát producer bị block; không cố tình lấp đầy root/system volume.
+In `address-settings` for the lab queue, configure PAGE when address memory is full. Generate controlled load, stop consumers, and watch the page directory grow; restart consumers to verify page files are reclaimed once messages are ACKed. Test a low disk threshold on a **test volume** to observe producers being blocked; do not deliberately fill the root/system volume.
 
-### 12.3. Tiêu chí PASS của lab
+### 12.3. Lab PASS Criteria
 
-- Broker chạy bằng service account riêng, không phải root.
-- Process có quyền read/write/execute đúng data directories; config directory không writable bởi broker nếu không cần.
-- Classic KahaDB hoặc Artemis journal được tạo đúng mount/path.
-- Message persistent đã commit vẫn còn sau restart sạch.
-- Khi chạm giới hạn store/address/disk, broker phản ứng đúng policy; producer không được âm thầm coi send là thành công nếu broker đã FAIL.
-- Sau khi consumer ACK/drain backlog, usage giảm theo cơ chế reclaim/compaction; không xóa file persistence thủ công.
-- Backup/restore lab thành công trên data directory độc lập.
-- Metrics cảnh báo trước khi hết disk và có headroom cho outage dự kiến.
+- Broker runs under a dedicated service account, not root.
+- Process has proper read/write/execute permissions on data directories; config directory is not writable by the broker unless needed.
+- Classic KahaDB or Artemis journal is created on the expected mount/path.
+- Committed persistent messages survive a clean restart.
+- When hitting store/address/disk limits, the broker responds per policy; producers must not silently treat a send as successful if the broker FAILed.
+- After consumers ACK/drain backlog, usage decreases via reclaim/compaction; no manual deletion of persistence files.
+- Lab backup/restore succeeds on an independent data directory.
+- Metrics alert before disk exhaustion with headroom for expected outages.
 
-## 13. Checklist vận hành production
+## 13. Production Operations Checklist
 
-### Volume và capacity
+### Volumes and Capacity
 
-- [ ] Mỗi broker có danh sách tuyệt đối các data directories và mount tương ứng.
-- [ ] Journal/store dùng volume có latency/fsync/IOPS đã benchmark.
-- [ ] Paging, large-message, temp, log và backup được tính vào capacity plan.
-- [ ] Có dự báo backlog theo ingress, ACK drain rate và thời gian outage.
-- [ ] Có headroom cho compaction/recovery, DLQ, durable subscriptions và disk reserve.
-- [ ] Theo dõi cả block space lẫn inode/quota.
+- [ ] Each broker has an absolute list of data directories and corresponding mounts.
+- [ ] Journal/store uses volumes with benchmarked latency/fsync/IOPS.
+- [ ] Paging, large-message, temp, logs, and backups are included in the capacity plan.
+- [ ] Backlog forecast exists based on ingress, ACK drain rate, and outage duration.
+- [ ] Headroom exists for compaction/recovery, DLQ, durable subscriptions, and disk reserve.
+- [ ] Both block space and inodes/quotas are monitored.
 
-### Quyền truy cập
+### Access Permissions
 
-- [ ] Broker chạy bằng non-root service account.
-- [ ] Owner/group/mode đúng trên data dirs và mọi parent directories.
-- [ ] Config được operator quản lý, broker chỉ đọc nếu không cần ghi.
-- [ ] umask/systemd/container UID/GID được xác minh.
-- [ ] SELinux/AppArmor policy đúng, không bị tắt để né lỗi.
-- [ ] OS filesystem permission được tách khỏi JMS role/authorization.
-- [ ] Backup và volume encryption được bảo vệ như dữ liệu message.
+- [ ] Broker runs under a non-root service account.
+- [ ] Correct owner/group/mode on data dirs and all parent directories.
+- [ ] Config is operator-managed and read-only to the broker unless write access is needed.
+- [ ] umask/systemd/container UID/GID verified.
+- [ ] SELinux/AppArmor policies are properly configured, not disabled to bypass errors.
+- [ ] OS filesystem permissions are separated from JMS roles/authorization.
+- [ ] Backups and volume encryption are protected on par with message data.
 
-### Durability và recovery
+### Durability and Recovery
 
-- [ ] Persistence bật; journal sync không bị tắt trái với yêu cầu RPO.
-- [ ] Disk guard/producer flow control có policy rõ ràng.
-- [ ] Artemis address paging policy không bị nhầm với global disk policy.
-- [ ] Không xóa journal/page/index file thủ công khi broker đang chạy.
-- [ ] Backup nhất quán và restore drill được thực hiện định kỳ.
-- [ ] Với HA/cluster, mỗi node có đúng storage topology và fencing; không chia sẻ/copy data directories tùy tiện.
-- [ ] Có runbook cho disk full, read-only filesystem, I/O error và permission denied.
+- [ ] Persistence enabled; journal sync not disabled contrary to RPO requirements.
+- [ ] Disk guard/producer flow control policies are explicitly defined.
+- [ ] Artemis address paging policy is not confused with global disk policy.
+- [ ] No manual deletion of journal/page/index files while the broker is running.
+- [ ] Consistent backups taken and restore drills performed regularly.
+- [ ] For HA/cluster, each node has proper storage topology and fencing; no arbitrary data directory sharing/copying.
+- [ ] Runbooks exist for disk full, read-only filesystem, I/O errors, and permission denied.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Tại sao `journal-directory` và `paging-directory` cần được theo dõi riêng?
-2. Vì sao KahaDB directory và hai thư mục cùng tên trên hai local disks không phải shared store?
-3. Broker process cần quyền nào trên thư mục dữ liệu để tạo và xóa file?
-4. `df -h` còn dung lượng nhưng broker không tạo được file; cần kiểm tra gì tiếp?
-5. `storeUsage.limit` của Classic có tương đương `max-disk-usage` của Artemis không? **Không**: một cái là broker store usage/flow control, một cái là disk-level threshold.
-6. Artemis `address-full-policy=PAGE` có nghĩa dữ liệu không còn tiêu thụ disk không? **Không**, message được page ra disk.
-7. Nếu cả `max-disk-usage` và `min-disk-free` được cấu hình, setting nào ưu tiên? **min-disk-free**.
-8. Vì sao không nên tắt `journal-sync-transactional` chỉ để tăng throughput?
-9. Vì sao backup bằng cách copy một vài file journal trong lúc broker đang chạy có thể không nhất quán?
-10. Vì sao một JMS role có quyền consume không nên được cấp OS read permission trên persistence directories?
-11. Một durable subscription chậm có thể làm paging files tồn tại dù các subscriber khác đã xử lý xong không? **Có**, message references chưa được giải phóng hết.
-12. Tại sao không được copy nguyên thư mục `journal` từ node Artemis này sang node khác để tạo cluster node mới?
+1. Why do `journal-directory` and `paging-directory` need to be monitored separately?
+2. Why are a KahaDB directory and two identically named directories on two local disks not a shared store?
+3. What permissions does the broker process need on data directories to create and delete files?
+4. `df -h` shows free space, yet the broker cannot create files; what should be checked next?
+5. Is Classic's `storeUsage.limit` equivalent to Artemis's `max-disk-usage`? **No**: one is a broker store usage/flow control limit, and the other is a disk-level threshold.
+6. Does Artemis `address-full-policy=PAGE` mean data stops consuming disk? **No**, messages are paged to disk.
+7. If both `max-disk-usage` and `min-disk-free` are configured, which setting takes precedence? **min-disk-free**.
+8. Why shouldn't `journal-sync-transactional` be disabled just to increase throughput?
+9. Why can backing up by copying a few journal files while the broker is running be inconsistent?
+10. Why shouldn't a JMS role with consume permission be granted OS read permission on persistence directories?
+11. Can a slow durable subscription keep paging files around even after other subscribers have finished processing? **Yes**, message references have not all been released yet.
+12. Why must you not copy the entire `journal` directory from one Artemis node to another to create a new cluster node?
 
-**Định hướng trả lời:** (1) journal và page có workload/retention khác; (2) không có cùng backing storage/lock; (3) read/write/execute; (4) inode/quota/mount/ACL/SELinux; (5) khác tầng giới hạn; (6) PAGE chuyển memory pressure thành disk use; (7) min-disk-free; (8) thay durability/RPO; (9) thiếu consistency giữa journal/index/bindings/pages; (10) OS permission bypasses broker authorization; (11) có; (12) journal chứa identity và state riêng của node.
+**Answer Key:** (1) journal and page have different workloads/retention; (2) no common backing storage/locking; (3) read/write/execute; (4) inodes/quota/mount/ACL/SELinux; (5) different limit layers; (6) PAGE converts memory pressure into disk usage; (7) min-disk-free; (8) alters durability/RPO; (9) lacks consistency across journal/index/bindings/pages; (10) OS permission bypasses broker authorization; (11) yes; (12) journal holds node-specific identity and state.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-- [ActiveMQ Classic — KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): KahaDB directory, journal/index, archive và compaction.
-- [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): `systemUsage`, `storeUsage`, `tempUsage` và backpressure.
-- [ActiveMQ Classic — Periodically Checking Disk Limits](https://activemq.apache.org/components/classic/documentation/periodically-checking-disk-limits): `schedulePeriodForDiskUsageCheck` từ 5.12.
-- [ActiveMQ Classic — XML Configuration](https://activemq.apache.org/components/classic/documentation/xml-configuration): XBean broker config và persistence adapter.
-- [Apache ActiveMQ Artemis 2.57 — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence): journal files, journal type, sync và dung lượng file.
-- [Apache ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging): page files, disk usage, min-disk-free, max-disk-usage và page limits.
-- [Apache ActiveMQ Artemis — Large Messages](https://artemis.apache.org/components/artemis/documentation/latest/large-messages): large-message directory, sync và tách volume.
-- [Apache ActiveMQ Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): bindings/journal/paging/large-message paths, disk settings và defaults.
-- [Apache ActiveMQ Artemis — Clusters](https://artemis.apache.org/components/artemis/documentation/latest/clusters.html): dữ liệu journal/bindings/paging/large-messages riêng của từng node.
+- [ActiveMQ Classic — KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): KahaDB directory, journal/index, archive, and compaction.
+- [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): `systemUsage`, `storeUsage`, `tempUsage`, and backpressure.
+- [ActiveMQ Classic — Periodically Checking Disk Limits](https://activemq.apache.org/components/classic/documentation/periodically-checking-disk-limits): `schedulePeriodForDiskUsageCheck` since 5.12.
+- [ActiveMQ Classic — XML Configuration](https://activemq.apache.org/components/classic/documentation/xml-configuration): XBean broker config and persistence adapter.
+- [Apache ActiveMQ Artemis 2.57 — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence): journal files, journal type, sync, and file size.
+- [Apache ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging): page files, disk usage, min-disk-free, max-disk-usage, and page limits.
+- [Apache ActiveMQ Artemis — Large Messages](https://artemis.apache.org/components/artemis/documentation/latest/large-messages): large-message directory, sync, and volume separation.
+- [Apache ActiveMQ Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): bindings/journal/paging/large-message paths, disk settings, and defaults.
+- [Apache ActiveMQ Artemis — Clusters](https://artemis.apache.org/components/artemis/documentation/latest/clusters.html): per-node journal/bindings/paging/large-messages data.
 
-**Kết luận:** Storage của broker phải được thiết kế như một phần của durability contract. Xác định đúng **đường dẫn persistence, volume, I/O, dung lượng và owner**; giữ journal sync theo yêu cầu; tách rõ **Classic storeUsage** với **Artemis disk guard/address paging policy**; cấp quyền cho service account tối thiểu; và kiểm chứng backup/restore bằng dữ liệu thực. Khi volume đầy hoặc permission sai, backpressure và cảnh báo phải xuất hiện trước khi broker mất khả năng ghi an toàn.
+**Conclusion:** Broker storage must be designed as part of the durability contract. Explicitly determine **persistence paths, volumes, I/O, capacity, and ownership**; keep journal sync enabled per requirements; distinguish **Classic storeUsage** from **Artemis disk guard/address paging policy**; grant least-privilege permissions to the service account; and verify backup/restore with real data. When a volume fills up or permissions are wrong, backpressure and alerts must trigger before the broker loses the ability to write safely.

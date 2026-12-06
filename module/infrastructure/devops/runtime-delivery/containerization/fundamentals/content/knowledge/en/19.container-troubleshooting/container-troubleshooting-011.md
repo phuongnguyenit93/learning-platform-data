@@ -1,44 +1,44 @@
-# Lỗi quyền volume do UID, GID hoặc chính sách truy cập của host
+# Volume Permission Errors Due to UID, GID, or Host Access Policies
 
-Container có thể khởi chạy bình thường nhưng ứng dụng vẫn gặp lỗi Permission denied khi đọc hoặc ghi volume. Nguyên nhân thường nằm ở sự khác nhau giữa UID/GID của tiến trình trong container và owner/group của file trên host. Ngoài quyền Unix truyền thống, truy cập còn có thể bị giới hạn bởi ACL, SELinux, AppArmor, user namespace, NFS hoặc cơ chế chia sẻ file của Docker Desktop. Muốn xử lý đúng, cần xác định loại mount, danh tính số của tiến trình, quyền trên từng thành phần đường dẫn và lớp chính sách nào đang từ chối thao tác.
+A container may start cleanly yet fail with `Permission denied` when reading or writing a volume. The cause usually lies in a mismatch between the container process's UID/GID and the file's owner/group on the host. Beyond traditional Unix permissions, access can also be restricted by ACLs, SELinux, AppArmor, user namespaces, NFS, or Docker Desktop file sharing. Fixing it properly requires identifying the mount type, the process's numeric identity, permissions on every path segment, and which policy layer is denying the operation.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này trình bày quy trình chẩn đoán lỗi quyền volume theo UID, GID và chính sách host, cách phân biệt bind mount với named volume, cách sửa ownership có phạm vi và cách giữ nguyên nguyên tắc quyền tối thiểu.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. This lesson presents a workflow for diagnosing volume permission errors across UID, GID, and host policies, distinguishing bind mounts from named volumes, scoping ownership fixes safely, and upholding least privilege.
 
-## 1. Nhận diện triệu chứng trước khi sửa
+## 1. Identifying Symptoms Before Making Changes
 
-Các thông báo sau có thể trông giống nhau nhưng nguyên nhân khác nhau:
+These messages can look similar yet stem from different causes:
 
-| Thông báo hoặc triệu chứng | Hướng kiểm tra ban đầu |
+| Message or Symptom | Initial Inspection Direction |
 |---|---|
-| Permission denied / EACCES | UID/GID, mode bits, ACL, SELinux/AppArmor hoặc quyền truy cập thiết bị |
-| Operation not permitted / EPERM | Capability, LSM, user namespace, filesystem hoặc thao tác bị policy chặn |
-| Read-only file system / EROFS | Mount read-only, root filesystem read-only hoặc filesystem host ở chế độ chỉ đọc |
-| No such file or directory / ENOENT | Sai source/target path, file bị che bởi mount hoặc file chưa được tạo |
-| File được tạo nhưng owner là root | Process chạy bằng UID 0 hoặc volume được khởi tạo với ownership khác mong muốn |
-| Đọc được nhưng không ghi được | Quyền write, ACL, read-only mount, quota hoặc policy ghi |
-| Chỉ một số thư mục con bị lỗi | Quyền trên thành phần đường dẫn, ACL kế thừa hoặc ownership không đồng nhất |
+| `Permission denied` / `EACCES` | UID/GID, mode bits, ACLs, SELinux/AppArmor, or device permissions |
+| `Operation not permitted` / `EPERM` | Capabilities, LSM, user namespace, filesystem, or policy-blocked action |
+| `Read-only file system` / `EROFS` | Read-only mount, read-only rootfs, or host filesystem mounted read-only |
+| `No such file or directory` / `ENOENT` | Wrong source/target path, file shadowed by mount, or file not yet created |
+| File created owned by `root` | Process runs as UID `0` or volume initialized with unexpected ownership |
+| Readable yet not writable | Write permission, ACL, read-only mount, quota, or write policy |
+| Only specific subdirectories fail | Permissions along path components, inherited ACLs, or inconsistent ownership |
 
-Ghi lại đầy đủ:
+Record completely:
 
-- Lệnh docker run hoặc cấu hình Compose.
-- Đường dẫn host và đường dẫn mount trong container.
-- Container ID, image digest và trạng thái.
-- UID/GID của process thực tế.
-- User/group owner dưới dạng số của file host.
-- Thông báo lỗi, thời điểm và thao tác gây lỗi.
+- The `docker run` command or Compose configuration.
+- Host path and container mount target.
+- Container ID, image digest, and status.
+- Effective numeric UID/GID of the running process.
+- Numeric user/group owner of host files.
+- Error message, timestamp, and failing operation.
 
-Không bắt đầu bằng chmod 777 hoặc privileged. Những thay đổi đó có thể che triệu chứng nhưng không xác định được lớp quyền đang gây lỗi.
+Never start with `chmod 777` or `privileged`. Those changes mask symptoms without identifying which permission layer rejected the access.
 
-## 2. UID và GID là danh tính số
+## 2. UID and GID Are Numeric Identities
 
-Linux lưu owner và group của file dưới dạng số:
+Linux stores file ownership and process identity numerically:
 
-- **UID (User ID):** định danh người dùng sở hữu file và tiến trình.
-- **GID (Group ID):** định danh nhóm sở hữu file và nhóm mà tiến trình tham gia.
+- **UID (User ID):** numeric user identifier owning a file or process.
+- **GID (Group ID):** numeric group identifier owning a file or associated with a process.
 
-Tên như app, www-data hoặc node chỉ là nhãn được tra cứu qua cơ sở dữ liệu user/group, thường là /etc/passwd và /etc/group. Kernel kiểm tra UID/GID số, không so sánh tên người dùng giữa host và container.
+Names like `app`, `www-data`, or `node` are merely labels looked up in user/group databases—typically `/etc/passwd` and `/etc/group`. The kernel checks numeric UIDs and GIDs, not usernames across host and container.
 
-Ví dụ:
+Example:
 
 ~~~text
 Host:
@@ -50,13 +50,13 @@ Container:
   app       GID=10001
 ~~~
 
-Hai tài khoản có tên gần giống nhau nhưng UID/GID khác nhau vẫn là hai danh tính khác nhau đối với kiểm tra permission. Ngược lại, hai tài khoản có tên khác nhau nhưng cùng UID có thể được kernel xem là cùng user identity trong các phép kiểm tra DAC.
+Two accounts with similar names yet different UID/GIDs are completely distinct identities for permission checks. Conversely, differently named accounts sharing the same numeric UID are treated as the same user identity by the kernel for DAC checks.
 
-Đây là lý do một thư mục trên host thuộc UID 1001 có thể không ghi được bởi process chạy UID 10001 trong container, dù trong container process hiển thị tên app.
+This explains why a host directory owned by UID `1001` cannot be written by a container process running as UID `10001`, even if both environments display a friendly username.
 
-## 3. Container user không tự động khớp với host user
+## 3. Container Users Do Not Automatically Match Host Users
 
-Dockerfile có thể đặt user:
+A Dockerfile may configure a user:
 
 ~~~dockerfile
 RUN groupadd --gid 10001 app \
@@ -64,45 +64,45 @@ RUN groupadd --gid 10001 app \
 USER 10001:10001
 ~~~
 
-Hoặc image có thể chạy dưới user được chỉ định khi tạo container:
+Or the user may be supplied at container creation:
 
 ~~~bash
 docker run --user 10001:10001 example/api:1.0
 ~~~
 
-Khi bind mount một thư mục host, owner/group trên host vẫn được giữ nguyên về mặt metadata. Docker không tự đổi owner để khớp với username trong container.
+When bind-mounting a host directory, host owner/group metadata remains unchanged. Docker does not automatically rewrite ownership to match the container's username.
 
-Kiểm tra user trong image:
+Check the image user:
 
 ~~~bash
 docker image inspect --format '{{.Config.User}}' example/api:1.0
 ~~~
 
-Kiểm tra user của container:
+Check the container user:
 
 ~~~bash
 docker inspect --format '{{.Config.User}}' api
 docker exec api id
 ~~~
 
-Nếu process chính không phản ánh đúng user mà lệnh exec đang dùng, kiểm tra process:
+If the main process does not match the user returned by `exec`, inspect processes:
 
 ~~~bash
 docker top api
 ~~~
 
-Lệnh docker exec mặc định tạo process theo user được cấu hình của container, trừ khi chỉ định --user. Một số image có entrypoint khởi đầu bằng root rồi tự drop privilege; khi đó cần xác minh UID/GID của process ứng dụng sau khi khởi tạo.
+`docker exec` defaults to the container's configured user unless `--user` is passed. Some entrypoints start as `root` and drop privileges before launching the app; in those cases, verify the application process's UID/GID after startup.
 
-## 4. Kiểm tra UID/GID và quyền trên host
+## 4. Checking UID/GID and Permissions on the Host
 
-Trên Linux host, xem owner/group dưới dạng số:
+On a Linux host, view numeric owner and group:
 
 ~~~bash
 ls -ln /srv/app/data
 stat -c 'uid=%u gid=%g mode=%a path=%n' /srv/app/data
 ~~~
 
-Xem danh tính của user hiện tại:
+Check the current user's identity:
 
 ~~~bash
 id
@@ -111,53 +111,53 @@ getent passwd appuser
 getent group appgroup
 ~~~
 
-Trong container:
+Inside the container:
 
 ~~~bash
 docker exec api id
 docker exec api sh -c 'stat -c "uid=%u gid=%g mode=%a path=%n" /data'
 ~~~
 
-So sánh số UID/GID giữa hai phía. Không chỉ so sánh tên hiển thị bằng ls -l vì tên user/group trong container có thể khác hoặc không tồn tại.
+Compare numeric UIDs/GIDs on both sides. Do not rely solely on names printed by `ls -l`, as user/group names inside the container may differ or be absent.
 
-Nếu image không có shell hoặc stat, dùng công cụ debug phù hợp hoặc xem metadata từ host. Không cần cài package vào image production chỉ để chẩn đoán một lần.
+If the image lacks a shell or `stat`, use appropriate debug tooling or read metadata from the host. Never install packages into production images just for one-off diagnostics.
 
-## 5. Quyền Unix: owner, group và other
+## 5. Unix Permissions: Owner, Group, and Other
 
-Mode bits của file/thư mục gồm ba nhóm quyền:
+File/directory mode bits consist of three classes:
 
-- **Owner:** quyền của UID sở hữu.
-- **Group:** quyền của các tiến trình thuộc GID hoặc supplementary group phù hợp.
-- **Other:** quyền của mọi danh tính còn lại.
+- **Owner:** permissions for the owning UID.
+- **Group:** permissions for processes matching the GID or a supplementary group.
+- **Other:** permissions for everyone else.
 
-Ba quyền cơ bản:
+Three basic permissions:
 
-- **r:** đọc nội dung file; với thư mục, liệt kê tên entry.
-- **w:** sửa nội dung file; với thư mục, tạo/xóa/đổi tên entry khi các điều kiện khác cho phép.
-- **x:** thực thi file; với thư mục, traverse/search để truy cập entry bên trong.
+- **r:** read file contents; on directories, list entry names.
+- **w:** modify file contents; on directories, create/delete/rename entries when other checks allow.
+- **x:** execute files; on directories, traverse/search to reach entries inside.
 
-Ví dụ:
+Example:
 
 ~~~text
 drwxrwx---  app  data  /srv/app/data
       770
 ~~~
 
-UID owner có rwx; group có rwx; other không có quyền. Một process có GID hoặc supplementary group là data có thể truy cập theo quyền group.
+The owner UID has `rwx`; the group has `rwx`; others have none. A process whose primary GID or supplementary group matches `data` accesses the directory under group permissions.
 
-Đối với thư mục, quyền x rất quan trọng. Process có thể biết tên file nhưng không traverse được thư mục cha nếu thiếu execute permission. Để tạo hoặc xóa file trong thư mục, thông thường cần cả write và execute trên thư mục.
+For directories, the `x` bit is crucial. Even if a process knows a filename, it cannot traverse a parent directory lacking execute permission. Creating or deleting files inside a directory typically requires both `w` and `x` on that directory.
 
-Kiểm tra cả đường dẫn:
+Inspect the entire path:
 
 ~~~bash
 namei -l /srv/app/data/report.db
 ~~~
 
-Một thư mục con có quyền phù hợp vẫn không truy cập được nếu một thư mục cha thiếu x cho process.
+A subdirectory with proper permissions remains unreachable if any parent directory denies `x` to the process.
 
-## 6. Supplementary groups và quyền group
+## 6. Supplementary Groups and Group Permissions
 
-Một process có primary GID và có thể có nhiều supplementary groups. Nếu volume thuộc group 2001, process có thể được cấp thêm group đó mà không cần đổi UID:
+A process has one primary GID and can hold multiple supplementary groups. If a volume belongs to group `2001`, the process can be granted that group without changing its UID:
 
 ~~~bash
 docker run --rm \
@@ -167,7 +167,7 @@ docker run --rm \
   example/api:1.0
 ~~~
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 services:
@@ -180,21 +180,21 @@ services:
       - /srv/app/data:/data
 ~~~
 
-Xác minh group thực tế:
+Verify effective groups:
 
 ~~~bash
 docker exec api id
 ~~~
 
-Group bổ sung chỉ giúp khi file hoặc thư mục có group phù hợp và group mode cho phép thao tác. Nếu group owner của volume khác 2001, việc thêm group này không giải quyết được.
+Supplementary groups only help if the file or directory actually belongs to group `2001` and group mode bits allow the operation. If the volume's group owner is not `2001`, adding that group has no effect.
 
-Không thêm một danh sách group lớn tùy tiện. Chỉ cấp group cần cho dữ liệu mà ứng dụng phải truy cập.
+Do not add broad lists of groups indiscriminately. Grant only the groups required for data the application must access.
 
-## 7. Bind mount và named volume khác nhau ở đâu?
+## 7. How Bind Mounts and Named Volumes Differ
 
-### Bind mount
+### Bind Mounts
 
-Bind mount ánh xạ một đường dẫn cụ thể trên host vào container:
+A bind mount maps an explicit host path into the container:
 
 ~~~bash
 docker run --mount \
@@ -202,11 +202,11 @@ docker run --mount \
   example/api:1.0
 ~~~
 
-Quyền owner, group, mode và ACL của source path trên host trực tiếp ảnh hưởng process trong container. Sửa quyền thường cần thực hiện trên source path hoặc điều chỉnh UID/GID/group của process.
+Owner, group, mode, and ACLs of the host source path directly govern container process access. Fixing permissions generally means adjusting the host source path or the process's UID/GID/groups.
 
-### Named volume
+### Named Volumes
 
-Named volume do Docker quản lý:
+Named volumes are managed by Docker:
 
 ~~~bash
 docker volume create app-data
@@ -215,36 +215,36 @@ docker run -d --name api \
   example/api:1.0
 ~~~
 
-Kiểm tra metadata volume:
+Inspect volume metadata:
 
 ~~~bash
 docker volume inspect app-data
 ~~~
 
-Named volume local vẫn được lưu trên filesystem của host, nhưng Docker quản lý vòng đời và vị trí mount. Volume driver bên ngoài có thể có quy tắc ownership/permission riêng.
+Local named volumes still reside on the host filesystem, yet Docker manages their lifecycle and mountpoint. External volume drivers may impose their own ownership and permission semantics.
 
-Không mặc định named volume luôn thuộc root hoặc bind mount luôn thuộc user host. Kiểm tra owner/group thực tế và cách volume được khởi tạo.
+Never assume named volumes are always owned by `root` or bind mounts always belong to the host user. Inspect actual owner/group and how the volume was initialized.
 
-## 8. Mount che nội dung và ownership được tạo trong image
+## 8. Mounts Shadow Content and Ownership Created in the Image
 
-Dockerfile có thể tạo thư mục dữ liệu với owner đúng:
+A Dockerfile can create a data directory with the right owner:
 
 ~~~dockerfile
 RUN install -d -o 10001 -g 10001 -m 0750 /var/lib/app
 USER 10001:10001
 ~~~
 
-Nhưng khi mount một volume vào /var/lib/app, nội dung tại đường dẫn mount sẽ che nội dung ở image layer. Quyền truy cập lúc runtime phụ thuộc vào filesystem được mount, không chỉ metadata của thư mục trong image.
+However, mounting a volume onto `/var/lib/app` hides the image layer's contents at that path. Runtime permissions then depend on the mounted filesystem rather than the directory metadata baked into the image.
 
-Điều này thường gây nhầm lẫn: image inspect cho thấy thư mục thuộc UID 10001, nhưng bind mount vào đó lại là thư mục host thuộc UID 1000 và mode 0750. Process UID 10001 có thể không ghi được.
+This often causes confusion: `image inspect` or Dockerfile shows UID `10001`, yet the bind mount points to a host directory owned by UID `1000` with mode `0750`. Process UID `10001` cannot write there.
 
-Với named volume mới, Docker thường khởi tạo volume bằng cách copy dữ liệu sẵn có từ thư mục trong image vào volume, giữ metadata phù hợp, trừ khi dùng tùy chọn không copy. Hành vi khởi tạo này không áp dụng giống nhau cho bind mount hoặc volume đã có dữ liệu.
+For a brand-new named volume, Docker typically seeds the empty volume by copying existing contents from the image directory while preserving metadata, unless disabled. This initialization behavior does not apply identically to bind mounts or pre-populated volumes.
 
-Không coi Dockerfile chown là giải pháp đủ cho mọi loại mount. Phải kiểm tra filesystem thực tế sau khi container được tạo.
+Never assume a Dockerfile `chown` solves permissions across all mount types. Always inspect the live filesystem after creating the container.
 
-## 9. Thiết kế ownership trong Dockerfile
+## 9. Designing Ownership in Dockerfiles
 
-Nên tạo user và thư mục dữ liệu với UID/GID rõ ràng:
+Create explicit user and data directory ownership with numeric UID/GID:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -260,25 +260,25 @@ USER 10001:10001
 CMD ["./server"]
 ~~~
 
-COPY --chown đặt ownership cho file được copy vào image. USER xác định user mặc định của process. Hai thiết lập này giúp filesystem bên trong image nhất quán, nhưng không thay quyền của bind mount host.
+`COPY --chown` sets ownership on copied files; `USER` sets the default process user. These keep the internal image filesystem consistent, though they do not alter host bind-mount permissions.
 
-Tránh chạy toàn bộ ứng dụng bằng root chỉ để có thể ghi volume. Nếu chỉ một tác vụ khởi tạo cần quyền cao, tách bước init có phạm vi hẹp rồi chạy process chính bằng user không đặc quyền.
+Avoid running the entire app as `root` just to write to a volume. If only a brief initialization step needs elevated privileges, isolate a tightly scoped init step and run the main process unprivileged.
 
-## 10. Chọn cách khớp UID/GID
+## 10. Choosing a Strategy to Align UID/GID
 
-Có nhiều chiến lược, tùy cách tổ chức host và workload:
+Several strategies exist depending on host organization and workload:
 
-| Cách làm | Khi phù hợp | Điểm cần lưu ý |
+| Approach | When Appropriate | Caveats |
 |---|---|---|
-| Chạy container bằng UID/GID host | Workload cá nhân hoặc host Linux kiểm soát được user | UID/GID có thể khác giữa các máy |
-| Chuẩn hóa UID/GID ứng dụng | Hệ thống triển khai có quy ước user cố định | Cần chuẩn hóa owner của volume |
-| Dùng supplementary group | Cần chia sẻ dữ liệu qua group | Phải quản lý group ID và quyền group |
-| Named volume được khởi tạo có chủ đích | Docker quản lý dữ liệu và lifecycle | Cần kiểm tra ownership lúc tạo volume |
-| User namespace remapping/rootless | Cần giảm quyền host của root trong container | UID/GID được ánh xạ, có thể cần điều chỉnh ownership |
+| Run container with host UID/GID | Personal dev workloads or controlled single-user Linux hosts | UID/GID may vary across machines |
+| Standardize app UID/GID | Deployment environments with fixed service-user conventions | Requires standardizing volume ownership |
+| Use supplementary groups | Sharing data via group access | Must manage group IDs and group mode bits |
+| Deliberately initialized named volumes | Docker manages data and lifecycle | Verify ownership when the volume is created |
+| User namespace remapping / rootless | Minimizing host privileges of container root | UID/GIDs are mapped; ownership may need adjustment |
 
-### Chạy bằng UID/GID của user hiện tại
+### Running with Current Host User's UID/GID
 
-Trên Linux shell:
+On a Linux shell:
 
 ~~~bash
 docker run --rm \
@@ -287,13 +287,13 @@ docker run --rm \
   example/tool:1.0
 ~~~
 
-Cách này hữu ích khi container cần thao tác file trong workspace của user đang chạy lệnh. Process trong container có UID/GID số khớp với user host đó, trong môi trường không có user namespace remapping làm thay đổi mapping.
+This works well when a container manipulates files inside the invoking user's workspace. The container process shares the host user's numeric UID/GID when user namespace remapping is not shifting IDs.
 
-Trên PowerShell hoặc môi trường không có id command, lấy UID/GID từ hệ thống tương ứng và truyền số cụ thể. Không giả định cú pháp POSIX command substitution chạy trên mọi shell.
+In PowerShell or environments lacking `id`, obtain the target numeric UID/GID from the relevant system and pass explicit integers. Never assume POSIX command substitution works everywhere.
 
-### Dùng UID/GID cố định
+### Using Fixed UID/GID
 
-Với service triển khai lặp lại, có thể chuẩn hóa:
+For repeatable service deployments, standardize:
 
 ~~~bash
 install -d -o 10001 -g 10001 -m 0750 /srv/app/data
@@ -303,11 +303,11 @@ docker run -d --name api \
   example/api:1.0
 ~~~
 
-Chỉ thực hiện chown/chmod trên đường dẫn dữ liệu đã xác định. Không đổi ownership toàn bộ thư mục cha hoặc filesystem nếu không cần.
+Apply `chown`/`chmod` strictly to the designated data path. Never change ownership across parent directories or entire filesystems unnecessarily.
 
-## 11. Chẩn đoán bằng stat, ls, namei và getfacl
+## 11. Diagnosing with `stat`, `ls`, `namei`, and `getfacl`
 
-Bộ lệnh hữu ích trên Linux host:
+Useful commands on a Linux host:
 
 ~~~bash
 id
@@ -318,65 +318,65 @@ getfacl -p /srv/app/data
 findmnt -T /srv/app/data
 ~~~
 
-Ý nghĩa:
+Purpose:
 
-- id: UID, primary GID và supplementary groups của user hiện tại.
-- ls -ldn: owner/group dạng số và mode của các thư mục.
-- stat: metadata chính xác của path.
-- namei -l: quyền traverse trên từng thành phần đường dẫn.
-- getfacl: ACL mở rộng và default ACL.
-- findmnt: filesystem và mount options chứa đường dẫn.
+- `id`: current user's UID, primary GID, and supplementary groups.
+- `ls -ldn`: numeric owner/group and modes of directories.
+- `stat`: exact path metadata.
+- `namei -l`: traverse permissions across every path component.
+- `getfacl`: extended ACLs and default ACLs.
+- `findmnt`: underlying filesystem and mount options.
 
-Trong container:
+Inside the container:
 
 ~~~bash
 docker exec api sh -c 'id; ls -ldn /data; stat -c "%A %a %u:%g %n" /data'
 ~~~
 
-Nếu container không có shell hoặc công cụ, chạy container debug với cùng user, cùng mount và cùng security context khi có thể. Việc debug phải tái tạo được chính sách truy cập của workload đang lỗi.
+If the container lacks a shell or tools, run a debug container with the same user, mounts, and security context where possible. Testing must replicate the failing workload's access policy.
 
-## 12. Sửa quyền bằng chown và chmod có phạm vi
+## 12. Fixing Permissions Safely with Scoped `chown` and `chmod`
 
-Nếu source path thuộc sai UID/GID và ứng dụng cần sở hữu dữ liệu, có thể đổi owner:
+If the source path has the wrong UID/GID and the app owns that data, update ownership:
 
 ~~~bash
 sudo chown -R 10001:10001 /srv/app/data
 ~~~
 
-Chỉ chạy sau khi xác nhận:
+Run this only after confirming:
 
-- Đúng source path được mount.
-- Dữ liệu thuộc ứng dụng này.
-- UID/GID đích là danh tính mong muốn trên host.
-- Việc đổi owner không phá vỡ quyền của user/service khác.
+- Exact mounted source path.
+- Data belongs solely to this application.
+- Target UID/GID matches the desired identity on the host.
+- Changing ownership will not break other users or services.
 
-Đặt mode thư mục theo nhu cầu:
+Set directory mode as needed:
 
 ~~~bash
 sudo chmod 0750 /srv/app/data
 ~~~
 
-Đặt mode file riêng nếu cần:
+Set directory and file modes separately if required:
 
 ~~~bash
 sudo find /srv/app/data -type d -exec chmod 0750 {} +
 sudo find /srv/app/data -type f -exec chmod 0640 {} +
 ~~~
 
-Không áp một mode duy nhất cho mọi loại file nếu ứng dụng có executable, socket hoặc file cần quyền đặc biệt. Không dùng chmod -R 777 để vượt qua lỗi.
+Never apply one uniform mode across all files if the app relies on executables, sockets, or special-permission files. Never run `chmod -R 777` to bypass errors.
 
-## 13. Dùng setgid directory để chia sẻ group
+## 13. Using `setgid` Directories for Group Sharing
 
-Khi nhiều container hoặc process cần ghi cùng một thư mục qua group, có thể dùng setgid bit trên thư mục:
+When multiple containers or processes write to one directory via group sharing, set the `setgid` bit on the directory:
 
 ~~~bash
 sudo chgrp -R appdata /srv/app/shared
 sudo chmod 2770 /srv/app/shared
 ~~~
 
-Thư mục có setgid thường khiến file/subdirectory mới kế thừa group của thư mục cha trên filesystem hỗ trợ. Tuy nhiên, mode tạo file còn phụ thuộc umask và ứng dụng.
+On supporting filesystems, new files and subdirectories inherit the parent directory's group. Final file modes still depend on `umask` and the creating application.
 
-Ví dụ process chạy với group appdata:
+Example running a writer container with group `appdata`:
 
 ~~~bash
 docker run -d --name writer \
@@ -386,45 +386,45 @@ docker run -d --name writer \
   example/writer:1.0
 ~~~
 
-Trong ví dụ, GID 2001 phải là group appdata trên host và container process phải có group bổ sung tương ứng. Xác minh bằng id và stat sau khi tạo file.
+Here, GID `2001` must correspond to `appdata` on the host and the container process must carry that supplementary group. Verify with `id` and `stat` after creating a file.
 
-## 14. ACL khi mode bits không đủ linh hoạt
+## 14. ACLs When Mode Bits Are Insufficient
 
-POSIX ACL cho phép cấp quyền cho user/group cụ thể ngoài owner/group/other truyền thống.
+POSIX ACLs grant permissions to specific users or groups beyond traditional owner/group/other bits.
 
-Xem ACL:
+View ACLs:
 
 ~~~bash
 getfacl -p /srv/app/data
 ~~~
 
-Cấp quyền đọc/ghi/traverse cho UID 10001:
+Grant read/write/traverse to UID `10001`:
 
 ~~~bash
 sudo setfacl -m u:10001:rwx /srv/app/data
 ~~~
 
-Để các file/thư mục mới bên trong kế thừa ACL mặc định:
+Ensure new files/subdirectories inherit default ACLs:
 
 ~~~bash
 sudo setfacl -m d:u:10001:rwx /srv/app/data
 ~~~
 
-ACL mask có thể giới hạn quyền hiệu lực của các entry named user/group. Nếu getfacl hiển thị dấu cộng hoặc mask thấp hơn quyền entry, cần đọc effective permissions thay vì chỉ nhìn một dòng ACL.
+The ACL mask caps effective permissions for named user/group entries. If `getfacl` shows a `+` or a mask lower than an entry's permissions, read the effective permissions rather than trusting one entry line.
 
-Xóa ACL cụ thể khi không còn cần:
+Remove a specific ACL when no longer needed:
 
 ~~~bash
 sudo setfacl -x u:10001 /srv/app/data
 ~~~
 
-ACL hỗ trợ chia sẻ quyền có chọn lọc nhưng cần quản lý và audit. Không thêm ACL rộng trên thư mục cha nếu ứng dụng chỉ cần một thư mục con.
+ACLs allow selective sharing yet require management and auditing. Avoid placing broad ACLs on parent directories when only one subdirectory needs access.
 
-## 15. SELinux có thể chặn dù UID/GID và mode đã đúng
+## 15. SELinux Can Deny Access Even When UID/GID and Modes Match
 
-Trên host bật SELinux ở chế độ enforcing, truy cập file còn chịu label và policy. Một bind mount có owner đúng và mode 0770 vẫn có thể bị từ chối nếu container domain không được phép truy cập label của host path.
+On hosts running SELinux in `enforcing` mode, file access also depends on labels and policies. A bind mount with matching ownership and mode `0770` can still be denied if the container domain lacks policy permission for the host path's label.
 
-Kiểm tra trạng thái:
+Check status:
 
 ~~~bash
 getenforce
@@ -432,13 +432,13 @@ ls -Zd /srv/app/data
 ps -eZ
 ~~~
 
-Xem denial nếu hệ thống có audit tools:
+Inspect denials if audit tools are installed:
 
 ~~~bash
 sudo ausearch -m AVC -ts recent
 ~~~
 
-Với Docker trên Linux có SELinux, có thể dùng volume label option:
+With Docker on SELinux-enabled Linux, apply volume label options:
 
 ~~~bash
 docker run -d --name api \
@@ -446,49 +446,49 @@ docker run -d --name api \
   example/api:1.0
 ~~~
 
-Hai tùy chọn thường gặp:
+Two common options:
 
-- **z:** gắn nhãn chia sẻ cho nội dung được nhiều container cùng truy cập.
-- **Z:** gắn nhãn riêng cho một container, nhằm cô lập nội dung mount.
+- **`z`:** applies a shared label for content accessed by multiple containers.
+- **`Z`:** applies a private, unshared label isolating the mount to a single container.
 
-Việc relabel có thể thay đổi SELinux label trên source path host. Không dùng Z cho thư mục cần được nhiều container hoặc service host cùng truy cập nếu policy yêu cầu label dùng chung. Chọn z hay Z dựa trên mô hình chia sẻ dữ liệu.
+Relabeling modifies SELinux labels on the host source path. Never apply `Z` to directories shared across multiple containers or host services requiring shared labels. Choose `z` or `Z` based on your data-sharing model.
 
-Không tắt SELinux hoặc chuyển sang permissive như cách sửa lâu dài. Kiểm tra AVC denial, xác nhận đúng path và chọn label/policy phù hợp. Một số filesystem từ xa không hỗ trợ relabel theo cách Docker mong đợi.
+Do not disable SELinux or switch to `permissive` as a permanent fix. Check AVC denials, verify the path, and choose the right label or policy. Note that some remote filesystems do not support Docker-style relabeling.
 
-## 16. AppArmor và các chính sách truy cập khác
+## 16. AppArmor and Other Access Policies
 
-AppArmor áp dụng policy theo profile của process. Dù mode bits và UID/GID cho phép, profile vẫn có thể chặn thao tác trên một path hoặc loại tài nguyên.
+AppArmor enforces per-process profiles. Even when mode bits and UID/GID permit access, a profile can deny access to a path or resource class.
 
-Kiểm tra profile:
+Inspect profiles:
 
 ~~~bash
 docker inspect --format '{{json .HostConfig.SecurityOpt}}' api
 ~~~
 
-Trên host Ubuntu/Debian có AppArmor:
+On AppArmor-enabled Ubuntu/Debian hosts:
 
 ~~~bash
 sudo aa-status
 sudo journalctl -k --since "10 minutes ago"
 ~~~
 
-Tìm log denial liên quan profile và path. Không chuyển profile sang unconfined chỉ để bỏ qua lỗi. Nếu cần ngoại lệ, giới hạn vào đúng đường dẫn và thao tác.
+Look for denial logs referencing the profile and path. Never set a profile to `unconfined` merely to silence errors. If an exception is warranted, scope it to the exact path and operation.
 
-Ngoài AppArmor/SELinux, còn có thể có:
+Beyond AppArmor/SELinux, denials can come from:
 
-- Seccomp chặn system call cần thiết.
-- Device cgroup hạn chế thiết bị.
-- Mount read-only.
-- Filesystem export option hoặc policy của storage server.
-- Chính sách bảo mật của nền tảng orchestration.
+- Seccomp blocking a required syscall.
+- Device cgroups restricting device nodes.
+- Read-only mounts.
+- Storage server export options or policies.
+- Orchestrator security policies.
 
-Phải phân biệt lỗi filesystem DAC với lỗi policy kernel/host.
+Distinguish filesystem DAC errors from kernel/host policy denials.
 
-## 17. User namespace remapping thay đổi UID/GID nhìn từ host
+## 17. User Namespace Remapping Shifts UID/GID as Seen by the Host
 
-Với user namespace, UID/GID bên trong container có thể được ánh xạ sang dải ID khác trên host. Root trong container vì vậy không nhất thiết là UID 0 trên host.
+With user namespaces, container UID/GIDs map to a different range on the host. Container `root` is therefore not necessarily host UID `0`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Container UID range: 0-65535
@@ -498,103 +498,103 @@ Container UID 0     -> Host UID 231072
 Container UID 10001 -> Host UID 241073
 ~~~
 
-Các giá trị trên chỉ minh họa phép ánh xạ tuyến tính; mapping thực tế phụ thuộc cấu hình daemon và subordinate ID của host.
+These numbers illustrate linear mapping; real mappings depend on daemon configuration and host subordinate IDs.
 
-Kiểm tra mapping của process container trên Linux:
+Inspect a container process's mapping on Linux:
 
 ~~~bash
 cat /proc/CONTAINER_PID/uid_map
 cat /proc/CONTAINER_PID/gid_map
 ~~~
 
-Thay CONTAINER_PID bằng PID của process container trên host. Có thể xem cấu hình Docker:
+Replace `CONTAINER_PID` with the container process's host PID. Check Docker settings:
 
 ~~~bash
 docker info
 ~~~
 
-Tìm thông tin user namespace remapping hoặc rootless mode trong cấu hình daemon và trạng thái runtime. Không giả định chown từ container root sẽ tạo owner là root host khi user namespace remapping đang bật.
+Look for user-namespace remapping or rootless mode in daemon config and runtime state. Never assume `chown` run by container `root` produces host `root` ownership when user namespace remapping is active.
 
-## 18. Rootless Docker và quyền volume
+## 18. Rootless Docker and Volume Permissions
 
-Rootless Docker chạy daemon và container trong user namespace không đặc quyền của user host. Điều này giảm quyền quản trị trực tiếp của daemon trên host, nhưng ảnh hưởng tới cách UID/GID được ánh xạ và truy cập filesystem.
+Rootless Docker runs the daemon and containers inside an unprivileged host user's namespace. This reduces daemon host privileges while changing how UID/GIDs map and access filesystems.
 
-Các điểm cần kiểm tra:
+Check:
 
-- User host đang chạy rootless daemon.
-- Dải subordinate UID/GID được cấp.
-- Bind mount source có cho phép user host truy cập không.
-- Process UID/GID trong container được ánh xạ ra sao.
-- Volume driver có hỗ trợ rootless mode không.
-- File được tạo có owner nào khi nhìn từ host.
+- Which host user runs the rootless daemon.
+- Assigned subordinate UID/GID ranges.
+- Whether the host user can access the bind-mount source.
+- How container UID/GIDs map outward.
+- Whether the volume driver supports rootless mode.
+- Which owner appears on created files from the host's perspective.
 
-Nếu một container rootless không ghi được bind mount, hãy kiểm tra quyền của user host chạy daemon trước, sau đó mới xét UID/GID bên trong container. Chạy container với UID 0 không tự cấp quyền root trên host.
+If a rootless container cannot write a bind mount, check the daemon-running host user's permissions first, then check internal container UID/GID mapping. Running the container as UID `0` does not grant host root privileges.
 
-Không chuyển sang rootful daemon chỉ để tránh sửa ownership. Cần đánh giá yêu cầu và rủi ro trước khi thay đổi mô hình runtime.
+Never switch back to a rootful daemon merely to skip fixing ownership. Evaluate security requirements and risks before changing runtime models.
 
-## 19. NFS root_squash và UID/GID trên storage server
+## 19. NFS `root_squash` and UID/GID on Storage Servers
 
-Với NFS, server thường kiểm tra UID/GID số do client gửi. Tùy export, **root_squash** ánh xạ request từ UID 0 của client thành anonymous UID/GID trên server. Vì vậy, root trong container hoặc host có thể không chown được file trên NFS.
+With NFS, the server normally checks numeric UID/GIDs sent by the client. Depending on exports, **`root_squash`** maps client UID `0` requests to an anonymous UID/GID on the server. Thus, `root` inside a container or host may be unable to `chown` files on NFS.
 
-Kiểm tra mount và export policy:
+Check mounts and export behavior:
 
 ~~~bash
 findmnt -T /mnt/nfs/app
 nfsstat -m
 ~~~
 
-Trên máy chủ NFS, quản trị viên cần kiểm tra export options và owner/group thực tế của thư mục export.
+On the NFS server, administrators must review export options and directory ownership.
 
-Hướng xử lý thường an toàn hơn:
+Safer solutions:
 
-- Tạo UID/GID ứng dụng thống nhất giữa client và NFS server.
-- Cấp group hoặc ACL trên server cho workload.
-- Chạy container bằng UID/GID phù hợp.
-- Để quản trị viên storage thay đổi ownership tại server nếu cần.
+- Align numeric app UID/GIDs across client and NFS server.
+- Grant group or ACL permissions on the server for the workload.
+- Run the container with that aligned UID/GID.
+- Have storage administrators adjust server-side ownership when needed.
 
-Không tắt root_squash bằng no_root_squash chỉ để một container chown được dữ liệu. Điều đó có thể trao quyền root client rộng lên filesystem export và ảnh hưởng các client khác.
+Never disable `root_squash` via `no_root_squash` just so one container can `chown` data. Doing so can grant broad client root power over the exported filesystem and affect other clients.
 
-## 20. CIFS/SMB và filesystem từ xa
+## 20. CIFS/SMB and Remote Filesystems
 
-Với CIFS/SMB, UID/GID và mode nhìn thấy ở Linux có thể được tổng hợp từ mount options như uid, gid, file_mode, dir_mode hoặc ACL do server quản lý.
+With CIFS/SMB, Linux UID/GIDs and modes may be synthesized from mount options such as `uid`, `gid`, `file_mode`, `dir_mode`, or server-managed ACLs.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 findmnt -T /mnt/share
 mount | grep cifs
 ~~~
 
-Một số mount có thể trình bày mọi file với cùng UID/GID hoặc mode tổng hợp. Khi đó chown bên trong container có thể không có tác dụng hoặc bị server từ chối.
+Some mounts present every file under uniform synthesized UID/GIDs or modes. Running `chown` inside the container then does nothing or is rejected by the server.
 
-Quyền cuối cùng có thể phụ thuộc tài khoản SMB, share permission và NTFS/ACL trên máy chủ. Sửa ở đúng lớp server hoặc mount configuration; không cố khắc phục bằng chmod/chown lặp đi lặp lại trong container.
+Effective access may depend on the SMB account, share permissions, and server NTFS/ACLs. Fix permissions at the server or mount configuration rather than running repeated `chmod`/`chown` commands inside the container.
 
-## 21. Docker Desktop, Windows và macOS
+## 21. Docker Desktop, Windows, and macOS
 
-Trên Docker Desktop, Docker Engine thường chạy trong Linux VM hoặc môi trường Linux được quản lý. Bind mount từ Windows/macOS đi qua lớp chia sẻ file giữa host và Linux environment.
+On Docker Desktop, Docker Engine normally runs inside a Linux VM or managed Linux environment. Bind mounts from Windows/macOS cross a file-sharing layer between host and Linux.
 
-Vì vậy:
+Consequently:
 
-- UID/GID trong container có thể không ánh xạ trực tiếp như Linux native.
-- chmod/chown có thể bị giới hạn hoặc mô phỏng theo cơ chế file sharing.
-- Hiệu năng và semantics permission có thể khác giữa thư mục Windows host, macOS host và filesystem Linux trong WSL2.
-- Đường dẫn source phải nằm trong vùng được Docker Desktop chia sẻ.
+- Container UID/GIDs may not map identically to native Linux.
+- `chmod`/`chown` may be constrained or emulated by file sharing.
+- Performance and permission semantics differ between Windows/macOS host paths and Linux filesystems inside WSL2.
+- Source paths must be shared with Docker Desktop.
 
-Trên Windows với WSL2, thao tác file trong filesystem Linux của distribution thường có semantics Linux đầy đủ hơn so với thao tác trên đường dẫn mount từ Windows, tùy cấu hình metadata của DrvFS.
+On Windows with WSL2, file operations inside a distribution's native Linux filesystem generally follow full Linux semantics better than Windows-mounted paths, depending on DrvFS metadata settings.
 
-Kiểm tra:
+Check:
 
-- Source path có được chia sẻ với Docker Desktop không.
-- Docker context đang trỏ tới Docker Desktop hay daemon khác.
-- File nằm trong filesystem Linux của WSL hay Windows-mounted path.
-- Cấu hình WSL metadata và ACL của Windows.
-- Container có đang chạy dưới user phù hợp không.
+- Is the source path shared with Docker Desktop?
+- Is Docker context targeting Docker Desktop or another daemon?
+- Does the file sit on the WSL Linux filesystem or a Windows-mounted path?
+- Are WSL metadata settings and Windows ACLs aligned?
+- Is the container running as an appropriate user?
 
-Không áp dụng máy móc lệnh chown của Linux native lên volume được chia sẻ từ Windows/macOS. Xác định filesystem backing và cơ chế file sharing trước khi thay đổi.
+Never blindly apply native Linux `chown` commands to Windows/macOS shared mounts. Identify the backing filesystem and file-sharing mechanism first.
 
-## 22. Mount read-only và root filesystem read-only
+## 22. Read-Only Mounts and Read-Only Root Filesystems
 
-Lỗi ghi có thể do mount được khai báo read-only:
+Write failures can simply come from a read-only mount:
 
 ~~~bash
 docker run --rm \
@@ -602,25 +602,25 @@ docker run --rm \
   example/api:1.0
 ~~~
 
-Trong trường hợp này, kể cả UID/GID và mode bits cho phép ghi, container vẫn không thể ghi qua mount đó.
+Even if UID/GID and mode bits allow writes, the container cannot write through a read-only mount.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api
 ~~~
 
-Đồng thời kiểm tra root filesystem:
+Also check root filesystem mode:
 
 ~~~bash
 docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' api
 ~~~
 
-Nếu ứng dụng cần ghi dữ liệu, mount một thư mục hoặc volume riêng với quyền ghi cần thiết. Giữ config, binary và phần còn lại của root filesystem ở chế độ read-only khi phù hợp.
+If the app needs to write data, mount a dedicated writable directory or volume for that path while keeping configs, binaries, and the rest of the root filesystem read-only where appropriate.
 
-## 23. Khởi tạo quyền cho named volume
+## 23. Initializing Named Volume Permissions
 
-Có thể tạo ownership mong muốn ngay trong image:
+You can define desired ownership directly in the image:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -633,11 +633,11 @@ VOLUME ["/var/lib/app"]
 USER 10001:10001
 ~~~
 
-Khi Docker tạo named volume mới tại đường dẫn có dữ liệu trong image, Docker thường copy dữ liệu ban đầu vào volume và giữ metadata. Khi volume đã tồn tại, dữ liệu/ownership cũ tiếp tục được sử dụng; thay đổi Dockerfile không tự sửa volume hiện có.
+When Docker initializes a new named volume at a path containing image data, it normally copies initial content and preserves metadata. Once the volume already exists, existing data and ownership persist; updating the Dockerfile does not retroactively fix an existing volume.
 
-Nếu cần bỏ bước copy dữ liệu ban đầu, Docker hỗ trợ volume-nocopy trong các cú pháp mount phù hợp. Khi dùng tùy chọn này, phải tự chuẩn bị nội dung và ownership.
+To skip initial copying, Docker supports `volume-nocopy` in compatible mount syntax, in which case you must provision contents and ownership yourself.
 
-Kiểm tra volume:
+Inspect a volume:
 
 ~~~bash
 docker volume inspect app-data
@@ -645,36 +645,36 @@ docker run --rm --mount source=app-data,target=/data alpine:3.20 \
   stat -c '%u:%g %a %n' /data
 ~~~
 
-Lệnh kiểm tra dùng image Alpine có stat và chỉ đọc metadata. Với volume quan trọng, không mount vào container tùy tiện nếu chưa hiểu ứng dụng có thể sửa dữ liệu khi khởi động.
+This check uses an Alpine image with `stat` and reads metadata only. Never attach critical volumes casually to arbitrary containers without knowing whether startup scripts alter data.
 
-## 24. Quy trình khoanh vùng lỗi volume từng bước
+## 24. Step-by-Step Volume Permission Isolation Workflow
 
-Thực hiện theo thứ tự:
+Execute in order:
 
-1. Xác nhận lỗi xảy ra khi đọc, ghi, tạo file, xóa file hay traverse thư mục.
-2. Xác định mount type: bind, named volume, tmpfs hay volume driver.
-3. Dùng docker inspect xem source, destination và read/write mode.
-4. Xác định UID/GID thực tế của process ứng dụng.
-5. Xem owner/group/mode dạng số của path trên host.
-6. Kiểm tra mọi thành phần đường dẫn bằng namei.
-7. Kiểm tra ACL bằng getfacl.
-8. Kiểm tra SELinux/AppArmor và log denial.
-9. Kiểm tra user namespace mapping, rootless mode hoặc storage server policy.
-10. Kiểm tra mount read-only và filesystem state.
-11. Thay đổi đúng một lớp quyền cần thiết.
-12. Thử lại thao tác bằng đúng user, mount và security context của ứng dụng.
+1. Confirm whether the error happens on read, write, file creation, deletion, or directory traversal.
+2. Identify the mount type: bind, named volume, `tmpfs`, or volume driver.
+3. Run `docker inspect` to verify source, destination, and read/write mode.
+4. Determine the app process's actual numeric UID/GID.
+5. Check numeric owner, group, and mode of the host path.
+6. Check every path component with `namei`.
+7. Check ACLs with `getfacl`.
+8. Check SELinux/AppArmor and denial logs.
+9. Check user namespace mapping, rootless mode, or storage server policies.
+10. Check read-only mounts and filesystem state.
+11. Adjust only the specific permission layer needed.
+12. Re-test using the application's exact user, mounts, and security context.
 
-Không dùng một container debug chạy root với quyền rộng rồi kết luận ứng dụng sẽ truy cập được. Bài kiểm tra phải dùng UID/GID và policy tương đương process thật.
+Never test with a `root` debug container and assume the app will succeed. Tests must match the real process's UID/GID and policies.
 
-## 25. Ví dụ: bind mount không ghi được vì UID khác nhau
+## 25. Example: Bind Mount Unwritable Due to UID Mismatch
 
-Giả sử host có thư mục:
+Suppose the host has:
 
 ~~~bash
 sudo install -d -o 1000 -g 1000 -m 0750 /srv/api/data
 ~~~
 
-Container chạy UID/GID 10001:
+Container runs as UID/GID `10001`:
 
 ~~~bash
 docker run --rm \
@@ -684,9 +684,9 @@ docker run --rm \
   sh -c 'touch /data/test.txt'
 ~~~
 
-Process không phải owner, không thuộc group 1000 và other không có quyền ghi. Kết quả có thể là Permission denied.
+The process is neither owner nor in group `1000`, and `other` lacks write permission. Result: `Permission denied`.
 
-Nếu ứng dụng có thể chạy bằng UID/GID 1000, chọn:
+If the app can run as UID/GID `1000`:
 
 ~~~bash
 docker run --rm \
@@ -696,25 +696,25 @@ docker run --rm \
   sh -c 'touch /data/test.txt'
 ~~~
 
-Hoặc giữ UID 10001 và cấp group/ACL phù hợp. Ví dụ đổi owner nếu dữ liệu thuộc riêng ứng dụng:
+Or keep UID `10001` and grant appropriate group/ACL permissions, or change ownership if the data belongs exclusively to this app:
 
 ~~~bash
 sudo chown 10001:10001 /srv/api/data
 sudo chmod 0750 /srv/api/data
 ~~~
 
-Chọn phương án theo mô hình sở hữu dữ liệu và các process khác đang dùng thư mục.
+Choose based on data ownership and other processes accessing the directory.
 
-## 26. Ví dụ: supplementary group cho thư mục dùng chung
+## 26. Example: Supplementary Group for a Shared Directory
 
-Giả sử thư mục host thuộc group GID 2001 và mode 2770:
+Suppose a host directory belongs to GID `2001` with mode `2770`:
 
 ~~~bash
 sudo chgrp -R 2001 /srv/shared
 sudo chmod 2770 /srv/shared
 ~~~
 
-Chạy container bằng UID 10001 và thêm GID 2001:
+Run the container as UID `10001` with supplementary GID `2001`:
 
 ~~~bash
 docker run --rm \
@@ -725,24 +725,24 @@ docker run --rm \
   sh -c 'id; touch /shared/from-container.txt'
 ~~~
 
-Kiểm tra file trên host:
+Inspect the file on the host:
 
 ~~~bash
 stat -c '%u:%g %a %n' /srv/shared/from-container.txt
 ~~~
 
-File mới thường kế thừa group của thư mục setgid nếu filesystem hỗ trợ. Mode cuối cùng còn phụ thuộc umask và ứng dụng tạo file.
+New files normally inherit the `setgid` directory's group on supporting filesystems; final modes still depend on `umask` and the creating application.
 
-## 27. Ví dụ: quyền đúng nhưng SELinux từ chối
+## 27. Example: Permissions Match Yet SELinux Denies
 
-Triệu chứng:
+Symptoms:
 
-- UID/GID của container khớp owner host.
-- Mode bits cho phép ghi.
-- Process vẫn nhận Permission denied.
-- Host bật SELinux enforcing và có AVC denial tương ứng.
+- Container UID/GID matches host owner.
+- Mode bits allow writes.
+- Process still receives `Permission denied`.
+- Host runs SELinux `enforcing` with matching AVC denials.
 
-Thử xác minh bằng cách kiểm tra label:
+Verify labels:
 
 ~~~bash
 getenforce
@@ -750,7 +750,7 @@ ls -Zd /srv/api/data
 sudo ausearch -m AVC -ts recent
 ~~~
 
-Nếu đây là thư mục chỉ dành riêng cho container, có thể cấu hình bind mount với private label:
+If this directory is dedicated exclusively to one container, configure a private label:
 
 ~~~bash
 docker run -d --name api \
@@ -758,52 +758,52 @@ docker run -d --name api \
   example/api:1.0
 ~~~
 
-Nếu nhiều container cần chia sẻ cùng dữ liệu, đánh giá shared label phù hợp thay vì dùng private label cho từng container. Sau khi đổi label, xác minh cả truy cập của container lẫn các service host khác cần dùng thư mục.
+If multiple containers share the data, evaluate a shared label rather than per-container private labels. After relabeling, verify access for both containers and any host services using the directory.
 
-## 28. Ví dụ: root trong container không chown được NFS volume
+## 28. Example: Container Root Cannot `chown` an NFS Volume
 
-Một container chạy UID 0 nhưng lệnh chown trên NFS trả Operation not permitted. Nguyên nhân có thể là root_squash trên NFS server, không phải Docker thiếu privileged.
+A container running as UID `0` receives `Operation not permitted` on `chown` against NFS. The cause may be `root_squash` on the NFS server, not missing Docker privileges.
 
-Quy trình:
+Workflow:
 
-1. Xác nhận mount là NFS bằng findmnt.
-2. Kiểm tra export options trên NFS server.
-3. Xác nhận UID/GID và ownership trên server.
-4. Tạo user/group thống nhất hoặc ACL trên server.
-5. Chạy container với UID/GID được cấp.
-6. Thử đọc/ghi trên thư mục dữ liệu thử nghiệm.
+1. Confirm the mount is NFS using `findmnt`.
+2. Check export options on the NFS server.
+3. Verify UID/GID and ownership on the server.
+4. Establish consistent user/group or ACLs on the server.
+5. Run the container with that assigned UID/GID.
+6. Test reads/writes in a test data directory.
 
-Không bật no_root_squash như giải pháp mặc định. Nếu thay đổi export policy, cần đánh giá toàn bộ client có quyền truy cập export.
+Never enable `no_root_squash` as a default workaround. Changing export policy affects every client allowed to mount that export.
 
-## 29. Những cách sửa quyền cần tránh
+## 29. Permission Fixes to Avoid
 
-- chmod -R 777 trên thư mục dữ liệu hoặc filesystem host.
-- Chạy ứng dụng bằng root chỉ để vượt qua permission.
-- Bật privileged để xử lý lỗi ghi volume.
-- Tắt SELinux/AppArmor hoặc dùng unconfined làm cấu hình lâu dài.
-- Tắt root_squash trên NFS mà không đánh giá ảnh hưởng.
-- Chown -R toàn bộ thư mục cha hoặc volume chứa dữ liệu của nhiều service.
-- Sửa trực tiếp đường dẫn nội bộ trong Docker data root khi volume do Docker quản lý.
-- Giả định container UID 0 luôn là root host.
-- Giả định username giống nhau đồng nghĩa UID/GID giống nhau.
-- Cấp supplementary groups rộng hơn nhu cầu.
+- `chmod -R 777` on data directories or host filesystems.
+- Running applications as `root` just to bypass permission checks.
+- Enabling `privileged` to solve volume write errors.
+- Disabling SELinux/AppArmor or setting `unconfined` permanently.
+- Disabling `root_squash` on NFS without impact evaluation.
+- Running `chown -R` over parent directories or volumes shared by multiple services.
+- Modifying internal paths inside Docker data-root for Docker-managed volumes.
+- Assuming container UID `0` is always host `root`.
+- Assuming identical usernames imply identical numeric UID/GIDs.
+- Granting broader supplementary groups than required.
 
-Các thao tác trên có thể mở rộng quyền ngoài phạm vi ứng dụng, phá ownership của workload khác hoặc làm suy yếu ranh giới bảo mật.
+These shortcuts expand access beyond application boundaries, break ownership for other workloads, and weaken security isolation.
 
-## 30. Ghi nhận và xác minh thay đổi
+## 30. Documenting and Verifying Changes
 
-Sau khi sửa, lưu lại:
+After fixing permissions, record:
 
-- Source path và mount target.
-- Mount type và read/write mode.
-- UID/GID process.
-- UID/GID owner cùng mode của thư mục/file.
-- ACL hoặc SELinux label đã thay đổi.
-- User namespace/rootless mapping nếu có.
-- Lệnh hoặc cấu hình triển khai mới.
-- Kết quả thử đọc, ghi, tạo, đổi tên và xóa file bằng đúng process user.
+- Source path and mount target.
+- Mount type and read/write mode.
+- Process UID/GID.
+- Directory/file owner UID/GID and mode.
+- Any ACL or SELinux label changes.
+- User namespace/rootless mapping if applicable.
+- Updated deployment command or configuration.
+- Verification results for read, write, create, rename, and delete using the exact process user.
 
-Kiểm tra sau triển khai:
+Post-deployment verification:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api
@@ -811,28 +811,28 @@ docker exec api id
 docker exec api sh -c 'stat -c "%u:%g %a %n" /data; touch /data/permission-check'
 ~~~
 
-Sau khi kiểm tra, xóa file thử nếu không cần giữ. Với dữ liệu production, thử trên thư mục kiểm tra riêng hoặc thao tác không phá hủy trước.
+Clean up test files afterward if unneeded. For production data, test in a separate test directory or with non-destructive checks first.
 
-## 31. Checklist xử lý lỗi quyền volume
+## 31. Volume Permission Troubleshooting Checklist
 
-Trước khi đóng sự cố, xác nhận:
+Before closing an incident, confirm:
 
-- Đã xác định chính xác thao tác và path gây lỗi.
-- Đã phân biệt bind mount, named volume, tmpfs và volume driver.
-- Đã xác minh mount source/target và chế độ read-only/read-write.
-- Đã kiểm tra UID/GID số của process, owner và group trên host.
-- Đã kiểm tra primary và supplementary groups.
-- Đã kiểm tra mode bits trên mọi thành phần đường dẫn.
-- Đã đọc ACL và ACL mask nếu filesystem hỗ trợ.
-- Đã kiểm tra SELinux/AppArmor denial khi host bật policy.
-- Đã xác minh user namespace mapping hoặc rootless mode.
-- Đã kiểm tra NFS/CIFS/server-side permission nếu dùng storage từ xa.
-- Đã xác định ownership của named volume và trạng thái khởi tạo.
-- Đã sửa đúng phạm vi, không mở quyền rộng không cần thiết.
-- Đã kiểm thử bằng đúng UID/GID và security context của ứng dụng.
-- Đã xác nhận ứng dụng đọc/ghi được và workload khác không bị ảnh hưởng.
-- Đã ghi lại thay đổi và cách rollback.
+- Identified the exact failing operation and path.
+- Distinguished bind mount, named volume, `tmpfs`, and volume driver.
+- Verified mount source/target and read-only/read-write mode.
+- Checked numeric UID/GID of the process and host owner/group.
+- Checked primary and supplementary groups.
+- Checked mode bits along every path component.
+- Read ACLs and ACL masks where supported.
+- Checked SELinux/AppArmor denials if policies are active.
+- Verified user namespace mappings or rootless mode.
+- Checked NFS/CIFS/server-side permissions for remote storage.
+- Verified named volume ownership and initialization state.
+- Applied minimal scoped changes without unnecessary over-permissioning.
+- Tested under the application's exact UID/GID and security context.
+- Confirmed app reads/writes succeed and peer workloads remain unaffected.
+- Documented the change and rollback plan.
 
-## Kết luận
+## Conclusion
 
-Lỗi quyền volume thường xuất phát từ việc UID/GID số của process trong container không khớp với owner/group của dữ liệu trên host, nhưng mode bits chỉ là một lớp trong quyết định truy cập. Bind mount kế thừa quyền của source path; named volume có lifecycle và cơ chế khởi tạo riêng; user namespace/rootless có thể ánh xạ ID sang dải khác; ACL, SELinux, AppArmor, NFS root_squash, CIFS và mount read-only cũng có thể từ chối thao tác. Quy trình đáng tin cậy là kiểm tra đúng mount, danh tính process, owner/group, đường dẫn, ACL và policy host, rồi cấp đúng UID/GID hoặc quyền cần thiết trong phạm vi nhỏ nhất.
+Volume permission errors usually stem from a mismatch between the container process's numeric UID/GID and host data ownership, yet Unix mode bits are only one layer in access decisions. Bind mounts inherit host source permissions; named volumes have their own lifecycle and initialization; user namespaces/rootless mode remap IDs; and ACLs, SELinux, AppArmor, NFS `root_squash`, CIFS, and read-only mounts can all deny operations. A reliable workflow inspects the exact mount, process identity, owner/group, full path, ACLs, and host policies, then grants the exact required UID/GID or permissions with minimal scope.

@@ -1,46 +1,46 @@
-# Kiểm tra inventory bằng `ansible-inventory --list`, `--graph` và `--host`
+# Inspecting Inventory with `ansible-inventory --list`, `--graph`, and `--host`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `ansible-inventory` dùng để kiểm tra **inventory mà Ansible đã nạp và xử lý**, trước khi chạy tác vụ trên máy được quản lý.
-- Chọn đúng lệnh `--list`, `--graph` hoặc `--host` để giải đáp một câu hỏi về nhóm, host hay biến kết nối.
-- Đọc đầu ra JSON/YAML, nhận diện `_meta.hostvars`, nhóm `all`/`ungrouped`, quan hệ cha–con và giá trị biến đã gộp cho từng host.
-- Chẩn đoán inventory sai đường dẫn, host biến mất, nhóm được gộp không như mong muốn hoặc biến `ansible_host`/`ansible_user`/`ansible_port` sai.
-- Đưa kiểm tra inventory vào quy trình quản lý nhiều máy an toàn, nhất quán cùng playbook, roles, collections và CI/CD.
+- Explain how `ansible-inventory` inspects **the inventory Ansible has loaded and processed** before running tasks on managed machines.
+- Choose the right `--list`, `--graph`, or `--host` option to answer a question about groups, hosts, or connection variables.
+- Read JSON/YAML output, recognizing `_meta.hostvars`, `all`/`ungrouped` groups, parent–child relationships, and merged variable values for each host.
+- Diagnose wrong inventory paths, missing hosts, unexpected group merges, or incorrect `ansible_host`/`ansible_user`/`ansible_port` variables.
+- Integrate inventory checks into safe, consistent multi-machine management workflows alongside playbooks, roles, collections, and CI/CD.
 
-## 1. Vì sao cần kiểm tra inventory trước khi chạy playbook?
+## 1. Why Inspect Inventory Before Running a Playbook?
 
-Trong Ansible, **inventory** mô tả các máy sẽ được quản lý (*hosts*), cách chia chúng thành nhóm (*groups*) và một phần dữ liệu cần thiết để kết nối hoặc cấu hình. Inventory có thể nằm trong một file INI/YAML, nhiều file ghép lại hoặc đến từ một plugin động truy vấn hạ tầng cloud, CMDB hay hệ thống quản lý tài sản.
+In Ansible, the **inventory** describes the machines to be managed (*hosts*), how they are divided into *groups*, and part of the data needed to connect or configure them. An inventory can reside in a single INI/YAML file, multiple combined files, or come from a dynamic plugin querying cloud infrastructure, a CMDB, or an asset management system.
 
-Một lỗi inventory có thể làm playbook nhắm nhầm nhóm máy, bỏ sót server hoặc đăng nhập sai tài khoản/cổng. Ví dụ, dự án có ba máy:
+An inventory mistake can cause a playbook to target the wrong machine group, miss servers, or log in with the wrong account/port. For example, a project has three machines:
 
-- `web01` và `web02` thuộc nhóm `web`.
-- `db01` thuộc nhóm `db`.
-- Cả ba thuộc nhóm cha `production`, nhưng riêng `web01` dùng SSH cổng `2222` thay vì `22`.
+- `web01` and `web02` belong to the `web` group.
+- `db01` belongs to the `db` group.
+- All three belong to the parent group `production`, while `web01` specifically uses SSH port `2222` instead of `22`.
 
-Trước khi chạy:
+Before running:
 
 ```bash
 ansible-playbook -i inventory.yml deploy.yml
 ```
 
-Người vận hành nên biết **Ansible thực sự đang nhìn thấy những host nào, thuộc những nhóm nào và đã gộp biến ra sao**. Lệnh `ansible-inventory` trả lời các câu hỏi đó mà không cần SSH tới các máy đích.
+Operators should know **which hosts Ansible actually sees, which groups they belong to, and how variables were merged**. The `ansible-inventory` command answers those questions without SSHing to target machines.
 
-Ba góc nhìn thường dùng:
+Three common views:
 
-| Câu hỏi cần giải đáp | Lệnh phù hợp | Điều quan sát được |
+| Question to answer | Appropriate command | What is observed |
 | --- | --- | --- |
-| Có những nhóm/host nào? Giá trị biến inventory đã gộp là gì? | `ansible-inventory -i inventory.yml --list` | Cấu trúc inventory dạng JSON, gồm nhóm và thông tin host |
-| Nhóm cha–con được sắp xếp thế nào? Host có nằm đúng nhóm không? | `ansible-inventory -i inventory.yml --graph` | Cây nhóm và các host thành viên |
-| Riêng máy `web01` đang nhận những biến nào? | `ansible-inventory -i inventory.yml --host web01` | Tập biến inventory hiệu lực của một host |
+| Which groups/hosts exist? What are the merged inventory variable values? | `ansible-inventory -i inventory.yml --list` | JSON-formatted inventory structure, including groups and host info |
+| How are parent–child groups arranged? Are hosts in the right groups? | `ansible-inventory -i inventory.yml --graph` | Group tree and member hosts |
+| Which variables is machine `web01` specifically receiving? | `ansible-inventory -i inventory.yml --host web01` | Effective inventory variable set for a single host |
 
-**Phạm vi của công cụ:** `ansible-inventory` nạp và xử lý nguồn inventory theo cấu hình hiện tại. Nó **không xác nhận SSH hoạt động**, không chạy module trên máy đích, cũng không thay cho kiểm tra cú pháp/nội dung playbook. Với inventory động, việc nạp inventory có thể gọi API của nhà cung cấp và có thể yêu cầu thông tin xác thực.
+**Tool scope:** `ansible-inventory` loads and processes inventory sources according to current configuration. It **does not confirm SSH works**, does not execute modules on target machines, and does not replace playbook syntax/content checks. With dynamic inventories, loading the inventory may call provider APIs and may require authentication credentials.
 
-## 2. Chuẩn bị inventory mẫu để thử cả ba lệnh
+## 2. Preparing a Sample Inventory to Test All Three Commands
 
-Tạo file `inventory.yml` với nội dung:
+Create `inventory.yml` with the following contents:
 
 ```yaml
 ---
@@ -71,40 +71,40 @@ all:
               ansible_user: dba
 ```
 
-Ba địa chỉ thuộc dải `192.0.2.0/24` dành cho tài liệu minh họa, **không phải IP thật để SSH**. Các lệnh `ansible-inventory` bên dưới vẫn dùng được vì chúng chỉ đọc inventory tĩnh và không yêu cầu máy đích đang hoạt động.
+The three addresses in `192.0.2.0/24` are for documentation illustration, **not real IPs to SSH into**. The `ansible-inventory` commands below still work because they only read the static inventory and do not require live target machines.
 
-Diễn giải:
+Explanation:
 
-- `all.vars` đặt kết nối SSH, tài khoản mặc định `deploy` và cổng mặc định `22` cho các host.
-- `production.vars.environment` gán nhãn môi trường cho cả nhóm con `web` và `db`.
-- `web01` có `ansible_port: 2222` riêng, nên ghi đè cổng 22 thừa hưởng từ `all`.
-- `db01` có `ansible_user: dba` riêng, nên ghi đè tài khoản `deploy` thừa hưởng từ `all`.
-- `web02` nhận cả tài khoản `deploy` và cổng `22` qua kế thừa nhóm.
+- `all.vars` sets SSH connection, default account `deploy`, and default port `22` for all hosts.
+- `production.vars.environment` assigns the environment label to both child groups `web` and `db`.
+- `web01` has its own `ansible_port: 2222`, overriding port 22 inherited from `all`.
+- `db01` has its own `ansible_user: dba`, overriding the `deploy` account inherited from `all`.
+- `web02` inherits both account `deploy` and port `22` through group inheritance.
 
-Trong ví dụ này, `web01` là **tên logic trong inventory** còn `192.0.2.11` là địa chỉ kết nối thực tế được khai báo bằng `ansible_host`.
+In this example, `web01` is the **logical name in the inventory**, while `192.0.2.11` is the actual connection address declared via `ansible_host`.
 
-### Bước kiểm tra đầu tiên
+### First Verification Step
 
-Nếu chưa có môi trường Ansible:
+If you do not have an Ansible environment yet:
 
 ```bash
 python3 -m pip install ansible-core
 ansible-inventory --version
 ```
 
-Nên thực hiện cài đặt trong Python virtual environment của dự án. Gói `ansible-core` đã có CLI `ansible-inventory`; không cần cài cả gói cộng đồng `ansible` để thử các lệnh này.
+Install inside your project's Python virtual environment. The `ansible-core` package already includes the `ansible-inventory` CLI; you do not need the full community `ansible` package to try these commands.
 
-Luôn truyền `-i inventory.yml` trong bài thực hành để biết chính xác nguồn inventory được sử dụng. Nếu bỏ `-i`, Ansible có thể đọc đường dẫn mặc định hoặc đường dẫn đã cấu hình trong `ansible.cfg`/biến môi trường.
+Always pass `-i inventory.yml` in this exercise so you know the exact inventory source being used. If `-i` is omitted, Ansible may read a default path or a path configured in `ansible.cfg`/environment variables.
 
-## 3. `--list`: xem toàn bộ inventory sau khi được Ansible nạp
+## 3. `--list`: Viewing the Full Inventory After Ansible Loads It
 
-Chạy:
+Run:
 
 ```bash
 ansible-inventory -i inventory.yml --list
 ```
 
-Mặc định, kết quả được biểu diễn theo định dạng JSON dùng cho inventory. Với dữ liệu mẫu, đầu ra có cấu trúc **gần như sau** (đã rút gọn và có thể khác về thứ tự khóa/nhóm giữa các phiên bản):
+By default, output is formatted as inventory JSON. With the sample data, output looks **roughly like the following** (condensed, and key/group order may vary across versions):
 
 ```json
 {
@@ -148,48 +148,48 @@ Mặc định, kết quả được biểu diễn theo định dạng JSON dùng
 }
 ```
 
-Lưu ý: ví dụ trên chỉ thể hiện phần quan trọng để phân tích, không cam kết tất cả các khóa hay thứ tự được in ra đúng như vậy trong mọi bản `ansible-core`.
+Note: the example above only shows the important parts for analysis and does not guarantee every key or ordering prints identically across all `ansible-core` versions.
 
-### Cách đọc `_meta.hostvars`
+### How to Read `_meta.hostvars`
 
-`_meta` là khóa đặc biệt của định dạng inventory JSON; `hostvars` chứa các biến host mà Ansible đã tổng hợp từ nguồn inventory và các biến được nạp liên quan.
+`_meta` is a special key in the inventory JSON format; `hostvars` holds the host variables Ansible has compiled from inventory sources and related loaded variable files.
 
-Trong ví dụ:
+In the example:
 
-- `_meta.hostvars.web01.ansible_port` bằng `2222` vì host ghi đè biến ở nhóm `all`.
-- `_meta.hostvars.db01.ansible_user` bằng `dba` vì host ghi đè giá trị `deploy`.
-- Cả ba host đều có `environment: production` do kế thừa biến của nhóm `production`.
+- `_meta.hostvars.web01.ansible_port` equals `2222` because the host overrides the `all` group variable.
+- `_meta.hostvars.db01.ansible_user` equals `dba` because the host overrides `deploy`.
+- All three hosts have `environment: production` by inheriting variables from the `production` group.
 
-Các khóa `all.children`, `production.children` và `web.hosts` mô tả **thành viên nhóm và quan hệ nhóm**, trong khi `_meta.hostvars` cho biết **cấu hình gắn với từng host**.
+Keys `all.children`, `production.children`, and `web.hosts` describe **group membership and group relationships**, while `_meta.hostvars` shows **configuration attached to each host**.
 
-Có hai giới hạn cần nhớ:
+Keep two limitations in mind:
 
-1. Đầu ra `--list` phản ánh các biến inventory mà lệnh này biết ở thời điểm chạy. Nó không tự thu thập *facts* từ máy đích, không đưa mọi play vars/task vars vào kết quả và không chứng minh một kết nối sẽ thành công.
-2. Đầu ra có thể chứa dữ liệu nhạy cảm từ inventory hoặc các biến được nạp. Tránh xuất toàn bộ JSON vào log công khai hay dán kết quả chưa kiểm tra vào ticket.
+1. `--list` output reflects inventory variables known to this command at runtime. It does not gather *facts* from target machines, does not include all play/task vars, and does not prove a connection will succeed.
+2. Output can contain sensitive data from the inventory or loaded variables. Avoid printing full JSON into public logs or pasting unreviewed output into tickets.
 
-### Dùng YAML để dễ đọc hơn
+### Using YAML for Better Readability
 
-Nếu thích YAML:
+If you prefer YAML:
 
 ```bash
 ansible-inventory -i inventory.yml --list --yaml
 ```
 
-Tùy chọn `--yaml` chỉ đổi **định dạng hiển thị đầu ra**, không chuyển đổi file nguồn và không cập nhật inventory. JSON mặc định hữu ích cho công cụ xử lý dữ liệu, còn YAML thường dễ xem khi đọc thủ công.
+The `--yaml` flag only changes the **output display format**; it does not convert the source file or modify the inventory. Default JSON is helpful for data-processing tools, while YAML is often easier for human reading.
 
-### Khi nào ưu tiên `--list`?
+### When to Prefer `--list`?
 
-Dùng `--list` khi cần đối chiếu toàn bộ host được phát hiện sau khi gộp inventory, xem tập biến host trong một lần xuất, hoặc xác nhận inventory động trả về đúng tài sản. Với hàng nghìn host, đầu ra có thể rất dài; khi chỉ cần một máy, `--host` sẽ gọn hơn.
+Use `--list` when you need to cross-check all discovered hosts after merging inventories, inspect host variables in one export, or confirm a dynamic inventory returns the expected assets. With thousands of hosts, output can be very long; when you only need one machine, `--host` is much more concise.
 
-## 4. `--graph`: quan sát cây nhóm và thành viên
+## 4. `--graph`: Inspecting the Group and Member Tree
 
-Chạy:
+Run:
 
 ```bash
 ansible-inventory -i inventory.yml --graph
 ```
 
-Đầu ra có cấu trúc dạng cây như:
+Output has a tree structure like:
 
 ```text
 @all:
@@ -202,50 +202,50 @@ ansible-inventory -i inventory.yml --graph
   |  |  |--db01
 ```
 
-Diễn giải:
+Explanation:
 
-- Tên bắt đầu bằng `@` biểu thị **group**; ví dụ `@production` và `@web`.
-- Các tên như `web01`, `web02` và `db01` là **host**.
-- `@all` là nhóm bao trùm; `@ungrouped` là nhóm mặc định chứa host không thuộc nhóm inventory tùy chỉnh nào.
-- Host trong nhóm `web` cũng là thành viên gián tiếp của nhóm cha `production`; vì thế playbook `hosts: production` có thể chọn cả `web01`, `web02` và `db01`.
+- Names starting with `@` denote **groups**, such as `@production` and `@web`.
+- Names like `web01`, `web02`, and `db01` are **hosts**.
+- `@all` is the overarching group; `@ungrouped` is the default group for hosts not in any custom inventory group.
+- Hosts in the `web` group are also indirect members of the parent group `production`; hence a playbook with `hosts: production` can select `web01`, `web02`, and `db01`.
 
-Ký tự biểu diễn nhánh có thể thay đổi đôi chút theo cách hiển thị, nhưng ý nghĩa cây phân cấp giữ nguyên.
+Branch-drawing characters may vary slightly depending on display formatting, but the hierarchy meaning stays the same.
 
-### Chỉ xem một nhóm
+### Viewing Just One Group
 
-Có thể truyền một tên nhóm sau `--graph`:
+You can pass a group name after `--graph`:
 
 ```bash
 ansible-inventory -i inventory.yml --graph production
 ```
 
-Lệnh này tập trung vào cây dưới nhóm `production`. Đối số phải là **tên nhóm hợp lệ**, không phải một host pattern bất kỳ. Khi cần xem toàn bộ cấu trúc, dùng `--graph` không kèm tên nhóm.
+This focuses on the subtree under `production`. The argument must be a **valid group name**, not an arbitrary host pattern. To see the entire structure, run `--graph` without a group name.
 
-### Hiển thị thêm biến trong sơ đồ
+### Showing Variables in the Tree
 
-`--graph` mặc định tập trung vào cấu trúc nhóm. Nếu muốn xem biến được khai báo theo các nút, thêm `--vars`:
+By default `--graph` focuses on group structure. To display variables declared at each node, add `--vars`:
 
 ```bash
 ansible-inventory -i inventory.yml --graph --vars
 ```
 
-Cách này có ích khi muốn biết biến như `ansible_user`, `ansible_port` hoặc `environment` được gắn ở đâu trong cây. Nhưng để xem **kết quả gộp biến cuối cùng của riêng `web01`**, dùng `--host web01` rõ ràng hơn.
+This helps when checking where variables such as `ansible_user`, `ansible_port`, or `environment` are attached in the tree. However, to see the **final merged variables specifically for `web01`**, `--host web01` is clearer.
 
-**Chú ý:** `--vars` có thể làm lộ thông tin nhạy cảm nếu inventory có secrets. `--graph`/`--graph --vars` chỉ là lệnh đọc, không thiết lập phiên SSH đến host.
+**Note:** `--vars` can expose sensitive information if the inventory contains secrets. `--graph`/`--graph --vars` are read-only commands and do not establish SSH sessions to hosts.
 
-### Vì sao `--graph` quan trọng khi quản lý nhiều máy?
+### Why Is `--graph` Important When Managing Many Machines?
 
-Một host có thể thuộc nhiều nhóm, chẳng hạn vừa thuộc nhóm vai trò `web` vừa thuộc nhóm vùng địa lý `asia`. Sơ đồ giúp kiểm tra tất cả quan hệ thành viên. Tuy nhiên, việc host xuất hiện trong nhiều nhánh **không có nghĩa Ansible chạy cùng một task nhiều lần trên host đó chỉ vì trùng nhóm**; Ansible chọn các host theo inventory và host pattern của play, rồi xử lý mỗi host được chọn như một host logic.
+A host can belong to multiple groups, such as both the `web` role group and the `asia` region group. The graph helps verify all membership relationships. However, a host appearing in multiple branches **does not mean Ansible runs the same task multiple times on that host solely due to overlapping groups**; Ansible selects hosts based on the inventory and the play's host pattern, then processes each selected host as a single logical host.
 
-## 5. `--host`: xem biến inventory của một máy cụ thể
+## 5. `--host`: Viewing Inventory Variables for a Specific Machine
 
-Chạy:
+Run:
 
 ```bash
 ansible-inventory -i inventory.yml --host web01
 ```
 
-Đầu ra JSON cho ví dụ:
+JSON output for the example:
 
 ```json
 {
@@ -257,59 +257,59 @@ ansible-inventory -i inventory.yml --host web01
 }
 ```
 
-Tương tự:
+Similarly:
 
 ```bash
 ansible-inventory -i inventory.yml --host web02
 ansible-inventory -i inventory.yml --host db01
 ```
 
-Bảng kết quả cần đối chiếu:
+Result table to verify against:
 
-| Tên host | `ansible_host` | `ansible_user` | `ansible_port` | `environment` |
+| Host name | `ansible_host` | `ansible_user` | `ansible_port` | `environment` |
 | --- | --- | --- | --- | --- |
 | `web01` | `192.0.2.11` | `deploy` | `2222` | `production` |
 | `web02` | `192.0.2.12` | `deploy` | `22` | `production` |
 | `db01` | `192.0.2.21` | `dba` | `22` | `production` |
 
-Lệnh `--host` nhận **tên host trong inventory** (ở đây `web01`), không mặc nhiên lấy địa chỉ IP trong `ansible_host` làm định danh. Nếu đặt alias khác địa chỉ DNS/IP, cần dùng alias đó.
+`--host` accepts the **inventory host name** (here `web01`); it does not automatically treat the IP address in `ansible_host` as the identifier. If you set an alias different from the DNS/IP address, use that alias.
 
-`--host` cho biết giá trị các biến Ansible tổng hợp tại ngữ cảnh inventory. Nó đặc biệt hữu ích khi biến được khai báo nhiều nơi:
+`--host` shows the variable values Ansible resolves in the inventory context. It is especially helpful when variables are declared in multiple places:
 
 ```text
 all.vars                    ansible_port = 22
       |
       +-- production.vars   environment = production
                |
-               +-- web.vars (neu co)
+               +-- web.vars (if present)
                         |
                         +-- web01         ansible_port = 2222
-                                      -> ket qua cua --host: 2222
+                                      -> --host result: 2222
 ```
 
-Các biến host có mức ưu tiên cao hơn biến nhóm trong inventory. Ngoài ra, khi một host thuộc nhiều nhóm có giá trị trùng tên, thứ tự gộp phụ thuộc quan hệ cha–con và các quy tắc ưu tiên inventory. Nếu không thấy giá trị mong đợi, hãy xem cả `--graph --vars` và `--host`.
+Host variables have higher precedence than group variables within the inventory. Furthermore, when a host belongs to multiple groups with colliding variable names, merge order depends on parent–child relationships and inventory precedence rules. If you do not see the expected value, check both `--graph --vars` and `--host`.
 
-### Giá trị chưa xuất hiện có nghĩa là gì?
+### What Does an Omitted Value Mean?
 
-Nếu `--host web01` không in `ansible_host`, Ansible thường dùng tên inventory `web01` để kết nối theo cấu hình plugin; biến không nhất thiết phải được đặt tường minh. Tương tự, nếu không thấy `ansible_port` thì SSH thường dùng cổng 22; nếu không thấy `ansible_user`, tài khoản phụ thuộc cấu hình/connection plugin.
+If `--host web01` does not print `ansible_host`, Ansible typically uses the inventory name `web01` to connect according to plugin configuration; the variable does not have to be explicitly set. Likewise, if `ansible_port` is absent, SSH typically defaults to port 22; if `ansible_user` is absent, the account depends on configuration/connection plugin defaults.
 
-Không nên kết luận tài khoản hoặc cổng sẽ là một giá trị cố định cho **mọi** connection plugin. Máy Windows qua WinRM hoặc thiết bị mạng có quy tắc và phụ thuộc khác với Linux qua SSH.
+Do not conclude that the account or port will be one fixed value across **all** connection plugins. Windows hosts via WinRM or network devices follow different rules and dependencies than Linux over SSH.
 
-### `--host` không giống `hostvars` trong một play đang chạy
+### `--host` Is Not Identical to `hostvars` Inside a Running Play
 
-Trong playbook, `hostvars` có thể chứa các biến từ play, các facts đã thu thập và thông tin phát sinh trong quá trình thực thi. `ansible-inventory --host` không có toàn bộ ngữ cảnh đó: nó chỉ trình bày những gì quá trình nạp inventory có thể xác định. Dùng nó để rà soát **đích và biến inventory**, sau đó dùng các công cụ của playbook khi cần kiểm tra logic thực thi.
+Inside a playbook, `hostvars` can contain variables from plays, gathered facts, and information generated during execution. `ansible-inventory --host` lacks that full runtime context: it only displays what inventory loading can determine. Use it to audit **targets and inventory variables**, then use playbook tools when you need to inspect execution logic.
 
-## 6. Kết hợp ba lệnh để kiểm tra trước khi triển khai
+## 6. Combining All Three Commands to Check Before Deployment
 
-Một quy trình đơn giản nhưng có ích trước khi thay đổi cấu hình hàng loạt:
+A simple yet effective workflow before bulk configuration changes:
 
-1. **Xác nhận nguồn inventory** đang trỏ tới dev, staging hay production theo dự định.
-2. **Kiểm tra cấu trúc** bằng `--graph` để biết các host nằm trong đúng nhóm.
-3. **Kiểm tra toàn bộ dữ liệu đã gộp** bằng `--list`, nhất là khi inventory được sinh động.
-4. **Kiểm tra vài host tiêu biểu** bằng `--host` để đối chiếu IP/DNS, user, port và biến môi trường.
-5. **Kiểm tra phạm vi tác động thực tế** bằng `ansible-playbook --list-hosts` trước khi bắt đầu một playbook quan trọng.
+1. **Confirm the inventory source** points to dev, staging, or production as intended.
+2. **Verify structure** with `--graph` to ensure hosts sit in the right groups.
+3. **Verify all merged data** with `--list`, especially when the inventory is generated dynamically.
+4. **Verify representative hosts** with `--host` to check IP/DNS, user, port, and environment variables.
+5. **Verify actual execution scope** with `ansible-playbook --list-hosts` before starting a critical playbook.
 
-Ví dụ các lệnh:
+Example commands:
 
 ```bash
 ansible-inventory -i inventory.yml --graph
@@ -321,19 +321,19 @@ ansible-inventory -i inventory.yml --host web01
 ansible-playbook -i inventory.yml deploy.yml --list-hosts
 ```
 
-Lệnh `ansible-playbook ... --list-hosts` xác định những host **được chọn bởi playbook cụ thể** (và các điều kiện giới hạn liên quan), trong khi `ansible-inventory --graph` cho biết nhóm và host trong inventory nói chung. Hai góc nhìn bổ sung cho nhau.
+`ansible-playbook ... --list-hosts` identifies hosts **selected by a specific playbook** (and associated limiting criteria), whereas `ansible-inventory --graph` shows groups and hosts in the inventory overall. The two views complement each other.
 
-Sau khi xác nhận cấu hình inventory, nếu muốn kiểm tra kết nối thực sự với host Linux đang tồn tại:
+After confirming inventory configuration, if you want to test real connectivity against an existing Linux host:
 
 ```bash
 ansible -i inventory.yml web01 -m ansible.builtin.ping
 ```
 
-Chỉ thực hiện thử kết nối khi đang dùng IP/DNS thật và có quyền truy cập. Module `ansible.builtin.ping` thực thi qua kết nối của Ansible; nó khác với ICMP ping. Tiếp theo có thể dùng `ansible-playbook --syntax-check` và `--check --diff` cho các bước kiểm tra playbook phù hợp, nhưng những bước này không thay thế việc xác nhận inventory.
+Only test connectivity when using real IPs/DNS names with authorized access. The `ansible.builtin.ping` module runs over Ansible's connection mechanism; it is not an ICMP ping. Next you can use `ansible-playbook --syntax-check` and `--check --diff` for appropriate playbook checks, though these steps do not replace verifying the inventory.
 
-## 7. Khi inventory nằm ở thư mục hoặc được sinh động
+## 7. When Inventory Lives in Directories or Is Generated Dynamically
 
-Ở dự án lớn, inventory thường được tổ chức như sau:
+In larger projects, inventories are often structured like this:
 
 ```text
 inventory/
@@ -350,7 +350,7 @@ inventory/
       all.yml
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 ansible-inventory -i inventory/production/hosts.yml --graph
@@ -358,7 +358,7 @@ ansible-inventory -i inventory/production/hosts.yml --graph
 ansible-inventory -i inventory/production/hosts.yml --host web01
 ```
 
-Biến trong `group_vars/` và `host_vars/` nằm cạnh inventory được Ansible nạp thông qua vars plugin phù hợp. Tên file biến nhóm phải khớp tên nhóm; tên file biến host phải khớp alias trong inventory. Khi thực thi một playbook, Ansible còn có thể tìm các file biến tương ứng ở vị trí liên quan đến playbook. Nếu lệnh `ansible-inventory` chạy ngoài thư mục dự án và bạn cần ngữ cảnh đường dẫn của playbook, có thể truyền `--playbook-dir`:
+Variables in `group_vars/` and `host_vars/` placed alongside the inventory are loaded by Ansible via the appropriate vars plugin. Group variable file names must match group names; host variable file names must match inventory aliases. When running a playbook, Ansible can also look for matching variable files relative to the playbook location. If `ansible-inventory` runs outside the project directory and needs playbook path context, pass `--playbook-dir`:
 
 ```bash
 ansible-inventory \
@@ -367,11 +367,11 @@ ansible-inventory \
   --host web01
 ```
 
-Giá trị `./automation` chỉ là ví dụ cho thư mục playbook thực tế; không phải lúc nào cũng cần tùy chọn này.
+`./automation` is just an example of a real playbook directory; this option is not always needed.
 
-### Nhiều inventory sources
+### Multiple Inventory Sources
 
-Ansible cho phép truyền `-i` nhiều lần:
+Ansible allows passing `-i` multiple times:
 
 ```bash
 ansible-inventory \
@@ -380,55 +380,55 @@ ansible-inventory \
   --list
 ```
 
-Ansible nạp các nguồn theo thứ tự được chỉ định. Cùng một tên host ở hai nguồn là **một host logic** với dữ liệu có thể được gộp/ghi đè, không nhất thiết là hai máy tách biệt. Vì vậy, khi giá trị kết nối khác với dự kiến, cần kiểm tra cả danh sách nguồn và thứ tự nạp.
+Ansible loads sources in the specified order. The same host name in two sources is **one logical host** whose data can be merged/overridden, not necessarily two separate machines. Therefore, when connection values differ from expectations, check both the source list and load order.
 
-Bạn có thể chuyển cả thư mục chứa nhiều nguồn làm đối số `-i`, nhưng cần biết quy tắc plugin, định dạng file và cách Ansible lựa chọn/đọc nguồn. Hãy dùng `--graph` và `--host` sau mỗi thay đổi cấu trúc inventory để kiểm tra kết quả.
+You can pass an entire directory containing multiple sources as `-i`, provided you understand plugin rules, file formats, and how Ansible selects/reads sources. Run `--graph` and `--host` after every inventory structure change to verify the outcome.
 
-### Inventory động và cache
+### Dynamic Inventory and Caching
 
-Inventory động có thể lấy host từ API cloud, hệ thống quản lý máy ảo hoặc CMDB. Ba lệnh `--list`, `--graph` và `--host` vẫn là công cụ quan sát nội dung Ansible đã nạp, nhưng việc nạp inventory động có thể phụ thuộc:
+Dynamic inventory can pull hosts from cloud APIs, VM management platforms, or CMDBs. The three commands `--list`, `--graph`, and `--host` remain your inspection tools for what Ansible loaded, though dynamic loading may depend on:
 
-- Credential và quyền gọi API.
-- Collection/inventory plugin đã cài trong runtime.
-- Cấu hình bộ lọc tài nguyên, vùng, tag hoặc nhóm.
-- Cơ chế cache và thời điểm dữ liệu được làm mới.
+- Credentials and API call permissions.
+- Collections/inventory plugins installed in the runtime.
+- Resource, region, tag, or group filter configuration.
+- Cache mechanisms and data refresh timing.
 
-Nếu host mới trên cloud chưa xuất hiện, kiểm tra cấu hình plugin và cache trước khi kết luận server không tồn tại. Tùy chọn `--flush-cache` có thể yêu cầu làm sạch cache liên quan, nhưng cách cache hoạt động còn phụ thuộc plugin và cấu hình; không nên chạy bừa trong hệ thống dùng chung nếu chưa hiểu ảnh hưởng.
+If a newly created cloud host has not appeared yet, inspect plugin and cache settings before assuming the server does not exist. The `--flush-cache` option can request clearing relevant caches, though cache behavior depends on the plugin and configuration in use; do not run it indiscriminately in shared systems without understanding its impact.
 
-## 8. Xử lý lỗi thường gặp
+## 8. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `--graph` chỉ thấy `all`/`ungrouped`, không thấy nhóm mong đợi | Sai file ở `-i`, file inventory không được parse hoặc plugin chưa được nạp | Xác nhận đường dẫn, kiểm tra cảnh báo và chạy `ansible-inventory -i ... --graph -vvv` |
-| Có nhóm `web` nhưng thiếu `web02` | Host chưa được khai báo, nằm ở source khác hoặc bộ lọc dynamic inventory bỏ sót | Dùng `--list`, kiểm tra `web.hosts` và nguồn dữ liệu gốc |
-| `--host web01` trả giá trị IP/cổng không mong đợi | Trùng khai báo ở host/group, nhiều inventory sources, `host_vars` hoặc plugin gán giá trị khác | Đối chiếu `--graph --vars`, `--host`, thứ tự nguồn và thư mục biến |
-| `--host` không thấy biến từ `group_vars` | Sai tên file nhóm, đặt sai thư mục hoặc khác ngữ cảnh đường dẫn playbook | Kiểm tra đường dẫn của inventory, tên nhóm, và cân nhắc `--playbook-dir` |
-| `--list` xuất JSON dài, khó đọc | Inventory lớn hoặc nhiều hostvars | Dùng `--host` với host tiêu biểu, `--graph` để xem cấu trúc; dùng `--yaml` nếu cần đọc thủ công |
-| `--graph --vars` làm xuất hiện mật khẩu/token trong log | Đang in các biến nhạy cảm từ inventory | Dừng chia sẻ log; bảo vệ nội dung qua Vault/credential store; tránh dump công khai |
-| Inventory đúng nhưng SSH báo `UNREACHABLE` | Lỗi DNS, mạng, firewall, user, key hoặc SSH port | Dùng `--host` để kiểm tra thông số, sau đó kiểm tra SSH và `ansible.builtin.ping` |
-| Inventory động có host cũ hoặc thiếu host mới | Cache, filter hoặc credential/API không phù hợp | Kiểm tra plugin, làm mới dữ liệu đúng quy trình và đọc lại `--list` |
+| `--graph` shows only `all`/`ungrouped`, missing expected groups | Wrong file in `-i`, inventory file failed to parse, or plugin not loaded | Confirm path, check warnings, and run `ansible-inventory -i ... --graph -vvv` |
+| `web` group exists yet `web02` is missing | Host not declared, in a different source, or excluded by dynamic inventory filter | Use `--list`, inspect `web.hosts` and the upstream data source |
+| `--host web01` returns unexpected IP/port | Duplicate declaration in host/group, multiple inventory sources, `host_vars`, or plugin assigning a different value | Compare `--graph --vars`, `--host`, source order, and variable directories |
+| `--host` misses variables from `group_vars` | Wrong group file name, wrong directory, or different playbook path context | Check inventory path, group name, and consider `--playbook-dir` |
+| `--list` outputs huge, hard-to-read JSON | Large inventory or many hostvars | Use `--host` for representative hosts, `--graph` for structure; use `--yaml` for manual reading |
+| `--graph --vars` prints passwords/tokens into logs | Printing sensitive variables from inventory | Stop sharing logs; protect content via Vault/credential store; avoid public dumps |
+| Inventory looks right yet SSH reports `UNREACHABLE` | DNS, network, firewall, user, key, or SSH port issue | Use `--host` to verify parameters, then test SSH and `ansible.builtin.ping` |
+| Dynamic inventory has stale hosts or misses new ones | Stale cache, filter, or mismatched API credentials | Check plugin, refresh data properly, and re-read `--list` |
 
-**Một lỗi đặc biệt cần chú ý:** nếu không nạp được file, Ansible có thể hiển thị cảnh báo và quay về inventory trống/localhost ngầm định trong một số trường hợp. Vì thế, không chỉ nhìn mã thoát của lệnh; hãy **đọc cảnh báo, kiểm tra tên nhóm/host cụ thể và xác nhận số lượng host đúng kỳ vọng**.
+**One special pitfall to watch for:** if a file cannot be loaded, Ansible may display a warning and fall back to an empty/implicit localhost inventory in some cases. Therefore, do not check only the command exit code; **read warnings, check specific group/host names, and confirm the host count matches expectations**.
 
-### Ưu tiên kiểm tra theo câu hỏi
+### Prioritizing Checks by Question
 
-- “Ansible có nhận đúng ba máy production?” → `--graph` rồi `--list`.
-- “Vì sao `web01` dùng SSH cổng 22 thay vì 2222?” → `--host web01`, tiếp theo `--graph --vars` và các file biến.
-- “Có đúng mọi server DB nằm trong nhóm `db`?” → `--graph db`.
-- “Inventory cloud có trả đủ host sau khi đổi tag?” → `--list`, kiểm tra cấu hình plugin và dữ liệu nguồn.
-- “Playbook này sẽ tác động máy nào?” → kiểm tra inventory bằng `--graph` và dùng thêm `ansible-playbook --list-hosts`.
+- “Does Ansible recognize the exact three production machines?” → `--graph` then `--list`.
+- “Why is `web01` using SSH port 22 instead of 2222?” → `--host web01`, followed by `--graph --vars` and variable files.
+- “Are all DB servers in the `db` group?” → `--graph db`.
+- “Did cloud inventory return all hosts after a tag change?” → `--list`, check plugin config and source data.
+- “Which machines will this playbook affect?” → inspect inventory with `--graph` and also run `ansible-playbook --list-hosts`.
 
-## 9. Thực hành và câu hỏi tự kiểm tra
+## 9. Practice and Self-Check Questions
 
-### Bài tập 1: đọc cấu trúc nhóm
+### Exercise 1: Reading Group Structure
 
-Từ file `inventory.yml` ở mục 2, không chạy lệnh, hãy dự đoán:
+From the `inventory.yml` file in section 2, without running commands, predict:
 
-1. Nhóm `production` có những host nào?
-2. Nhóm `web` có những host nào?
-3. `web01` và `db01` dùng tài khoản/cổng kết nối nào?
+1. Which hosts are in the `production` group?
+2. Which hosts are in the `web` group?
+3. Which connection accounts/ports do `web01` and `db01` use?
 
-Sau đó chạy:
+Then run:
 
 ```bash
 ansible-inventory -i inventory.yml --graph
@@ -436,52 +436,52 @@ ansible-inventory -i inventory.yml --host web01
 ansible-inventory -i inventory.yml --host db01
 ```
 
-**Đối chiếu:** `production` gồm ba host; `web` gồm `web01` và `web02`; `web01` là `deploy:2222`; `db01` là `dba:22`.
+**Verify:** `production` contains three hosts; `web` contains `web01` and `web02`; `web01` is `deploy:2222`; `db01` is `dba:22`.
 
-### Bài tập 2: thay đổi nhóm và quan sát biến kế thừa
+### Exercise 2: Modifying Groups and Observing Inherited Variables
 
-Thêm `web03` vào nhóm `web`:
+Add `web03` to the `web` group:
 
 ```yaml
 web03:
   ansible_host: 192.0.2.13
 ```
 
-Đoạn trên phải đặt dưới khóa `hosts` của nhóm `web` trong inventory mẫu. Dùng `--graph` để xác minh host mới xuất hiện, rồi dùng `--host web03` để xác nhận nó kế thừa `ansible_user: deploy`, `ansible_port: 22`, `ansible_connection: ssh` và `environment: production`.
+Place the snippet above under the `hosts` key of the `web` group in the sample inventory. Use `--graph` to verify the new host appears, then use `--host web03` to confirm it inherits `ansible_user: deploy`, `ansible_port: 22`, `ansible_connection: ssh`, and `environment: production`.
 
-Nếu sau đó thêm `ansible_port: 2200` vào `web03`, kiểm tra lại bằng `--host web03`. Giá trị host 2200 sẽ ghi đè giá trị cổng từ `all.vars`.
+If you then add `ansible_port: 2200` to `web03`, check again with `--host web03`. The host value `2200` will override the port value from `all.vars`.
 
-### Bài tập 3: chọn công cụ phù hợp
+### Exercise 3: Choosing the Right Tool
 
-| Yêu cầu | Công cụ nên dùng |
+| Requirement | Tool to use |
 | --- | --- |
-| Xuất toàn bộ nhóm, hosts và biến host ra JSON | `--list` |
-| Xem cấu trúc nhóm và quan hệ cha–con | `--graph` |
-| Chỉ xem biến hiệu lực của `db01` | `--host db01` |
-| Xem biến hiển thị cùng cây nhóm | `--graph --vars` |
-| Xác nhận host được chọn bởi một playbook | `ansible-playbook --list-hosts` |
+| Export all groups, hosts, and host vars to JSON | `--list` |
+| View group structure and parent–child relationships | `--graph` |
+| View only effective variables for `db01` | `--host db01` |
+| View variables alongside the group tree | `--graph --vars` |
+| Confirm hosts selected by a playbook | `ansible-playbook --list-hosts` |
 
-### Câu hỏi suy luận
+### Reasoning Questions
 
-**1. `ansible-inventory --list` thành công có đồng nghĩa mọi máy truy cập SSH được không?**  
-Không. Lệnh chỉ đọc inventory. Kiểm tra SSH hoặc `ansible.builtin.ping` là bước riêng khi có hạ tầng thực.
+**1. Does `ansible-inventory --list` succeeding mean all machines are reachable over SSH?**  
+No. The command only reads the inventory. Checking SSH or `ansible.builtin.ping` is a separate step when real infrastructure is present.
 
-**2. Vì sao `db01` nhận `environment: production` dù không khai báo trực tiếp ở host?**  
-Vì host thuộc nhóm con `db`, mà `db` thuộc nhóm cha `production` có biến `environment`.
+**2. Why does `db01` receive `environment: production` even though it is not declared directly on the host?**  
+Because the host belongs to child group `db`, and `db` belongs to parent group `production` which defines `environment`.
 
-**3. Vì sao cần dùng `--host` sau khi sửa `group_vars` hoặc `host_vars`?**  
-Để xác minh các biến sau khi Ansible gộp theo thứ tự ưu tiên, tránh giả định rằng khai báo mới đã có hiệu lực.
+**3. Why should `--host` be run after editing `group_vars` or `host_vars`?**  
+To verify variables after Ansible merges them according to precedence rules, avoiding assuming a new declaration took effect.
 
-**4. Nếu `--graph` hiển thị `web01` ở hai nhóm thì playbook luôn chạy hai lần trên `web01`?**  
-Không. Một host logic có thể thuộc nhiều nhóm; số lần thực thi còn phụ thuộc các play và task cụ thể, không đơn thuần theo số nhánh xuất hiện.
+**4. If `--graph` shows `web01` under two groups, does a playbook always run twice on `web01`?**  
+No. A logical host can belong to multiple groups; execution count depends on the specific plays and tasks, not merely the number of displayed branches.
 
-**5. Khi có ba inventory sources, vì sao nên luôn chỉ định `-i` rõ ràng?**  
-Để biết chính xác tập host và thứ tự nguồn được nạp, từ đó tránh gộp biến nhầm môi trường.
+**5. With three inventory sources, why should `-i` always be specified explicitly?**  
+To know the exact host set and load order of sources, preventing variables from being merged across the wrong environments.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [CLI `ansible-inventory` — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): tham số `--list`, `--host`, `--graph`, `--vars`, `--yaml`, `--playbook-dir`.
-- [How to build your inventory — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): nhóm, host, nguồn inventory, thứ tự nạp và biến.
-- [Working with dynamic inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_dynamic_inventory.html): inventory plugins và nguồn động.
-- [Controlling how Ansible behaves: precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): thứ tự ưu tiên config, command-line options và variables.
-- [How to build your inventory: organizing host and group variables](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html#organizing-host-and-group-variables): cách dùng `group_vars` và `host_vars`.
+- [CLI `ansible-inventory` — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): `--list`, `--host`, `--graph`, `--vars`, `--yaml`, `--playbook-dir` options.
+- [How to build your inventory — Ansible Community Documentation](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): groups, hosts, inventory sources, load order, and variables.
+- [Working with dynamic inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_dynamic_inventory.html): inventory plugins and dynamic sources.
+- [Controlling how Ansible behaves: precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): precedence order of config, command-line options, and variables.
+- [How to build your inventory: organizing host and group variables](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html#organizing-host-and-group-variables): using `group_vars` and `host_vars`.

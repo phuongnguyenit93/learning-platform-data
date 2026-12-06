@@ -1,132 +1,132 @@
-# Hiểu phạm vi biến ở play, host và role trong Ansible
+# Understanding Variable Scope Across Play, Host, and Role in Ansible
 
-## 1. Vì sao phạm vi biến quyết định kết quả playbook?
+## 1. Why Does Variable Scope Determine Playbook Outcomes?
 
-Ansible dùng biến để cấu hình máy đích một cách linh hoạt: cùng một playbook có thể cài gói, dựng template Jinja2, lựa chọn cổng ứng dụng và thay đổi chính sách triển khai cho nhiều nhóm máy. Khi dự án lớn dần, một tên biến như `app_port` có thể xuất hiện trong inventory, `group_vars`, `host_vars`, một play, role hoặc một task. Muốn biết giá trị cuối cùng, cần trả lời **hai câu hỏi khác nhau**:
+Ansible uses variables to configure target machines flexibly: the same playbook can install packages, render Jinja2 templates, choose application ports, and adjust deployment policies across multiple host groups. As a project grows, a variable name such as `app_port` may appear in inventory, `group_vars`, `host_vars`, a play, a role, or a task. To determine the final value, you must answer **two distinct questions**:
 
-1. **Phạm vi (scope):** Biến có thể được dùng ở đâu, dành cho host hoặc play nào, và tồn tại đến lúc nào?
-2. **Mức ưu tiên (precedence):** Nếu nhiều nguồn định nghĩa cùng một tên biến trong ngữ cảnh đang xét, giá trị của nguồn nào thắng?
+1. **Scope:** Where can the variable be used, which host or play does it belong to, and how long does it remain available?
+2. **Precedence:** If multiple sources define the same variable name in the active context, which source's value wins?
 
-Nhầm lẫn giữa hai khái niệm gây ra những lỗi khó phát hiện: giá trị đã đặt ở play trước không còn ở play sau; một host lấy nhầm cổng của group; biến nội bộ của role vô tình thay thế cấu hình người dùng; hoặc task đọc biến từ host khác trước khi host đó tạo ra dữ liệu.
+Confusing these two concepts causes hard-to-spot bugs: a value set in an earlier play disappears in a later play; a host inherits the wrong group port; a role's internal variable unexpectedly overrides user configuration; or a task reads a variable from another host before that host has created the data.
 
-Bài học tập trung vào **phạm vi biến ở play, host và role**, trong bối cảnh quản lý cấu hình Ansible bằng inventory, playbook, roles và template Jinja2. Sau bài này, người học có thể:
+This lesson focuses on **variable scope across play, host, and role** in the context of managing Ansible configuration with inventory, playbooks, roles, and Jinja2 templates. After this lesson, you will be able to:
 
-- Phân biệt **play scope**, **host scope** và phạm vi dữ liệu bên trong role.
-- Đặt biến tại `vars`, `vars_files`, `group_vars`, `host_vars`, `defaults/main.yml` và `vars/main.yml` đúng mục đích.
-- Hiểu giá trị của `register`, `set_fact`, `include_vars` và cách truy cập `hostvars` giữa các play.
-- Đọc kết quả ghi đè biến theo từng host và giải thích vì sao role defaults khác role vars.
-- Thiết kế giao diện biến cho role rõ ràng, tránh dựa vào việc lộ biến nội bộ, đồng thời hạn chế tiết lộ secrets.
+- Distinguish **play scope**, **host scope**, and variable visibility inside a role.
+- Place variables in `vars`, `vars_files`, `group_vars`, `host_vars`, `defaults/main.yml`, and `vars/main.yml` for their proper purposes.
+- Understand the lifecycle of `register`, `set_fact`, `include_vars`, and accessing `hostvars` across plays.
+- Trace per-host variable overrides and explain why role defaults differ from role vars.
+- Design clear variable interfaces for roles, avoid relying on leaked internal variables, and limit exposure of secrets.
 
-## 2. Bản đồ các phạm vi biến
+## 2. Map of Variable Scopes
 
-Trong mô hình Ansible, các nhóm phạm vi hữu ích nhất là **global**, **play** và **host**. Role là một **đơn vị tái sử dụng có cơ chế nạp và công bố biến riêng**, nên cần xem cả cách role được gọi.
+In Ansible's model, the most useful scope categories are **global**, **play**, and **host**. A role is a **reusable unit with its own variable loading and exposure mechanisms**, so you must also consider how the role is invoked.
 
-| Phạm vi / nguồn | Ví dụ | Có hiệu lực ở đâu? | Sau khi chuyển play? |
+| Scope / Source | Examples | Where Is It Active? | Across Play Boundaries? |
 | --- | --- | --- | --- |
-| **Global / đầu vào chung** | `--extra-vars`, tùy chọn CLI, cấu hình Ansible | Liên quan đến toàn bộ lần chạy theo quy tắc của từng loại đầu vào | `--extra-vars` có thể dùng trong các play; tùy chọn CLI và config không phải lúc nào cũng là biến Jinja2 |
-| **Play scope** | `vars`, `vars_files`, `vars_prompt` của một play | Các task và role nằm trong **play đó** | Không nên coi là biến tồn tại trong play kế tiếp |
-| **Block/task scope** | `vars` của block hoặc task | Các task thuộc block hoặc riêng task | Hết hiệu lực khi ra khỏi phạm vi tương ứng |
-| **Host scope** | Inventory host/group vars, facts, `set_fact`, `register`, `include_vars` | Dữ liệu gắn với **từng inventory host**; tra cứu qua `hostvars` khi thích hợp | Có thể được dùng ở các play sau **trong cùng lần chạy**, nếu đã được tạo/nạp |
-| **Role defaults** | `roles/my_role/defaults/main.yml` | Giá trị mặc định của role, chịu cơ chế công bố biến của cách nạp role | Không nên dựa vào việc role default tự động xuất hiện ở mọi play |
-| **Role vars** | `roles/my_role/vars/main.yml` | Biến thuộc role, thường có độ ưu tiên cao và chịu cơ chế công bố biến | Không phải API chung ổn định cho play khác |
-| **Role parameters** | Biến truyền khi gọi role hoặc `include_role` | Giá trị cấu hình cho lần gọi role; có ưu tiên riêng | Không mặc nhiên là biến của các play sau |
+| **Global / shared input** | `--extra-vars`, CLI options, Ansible config | Applies across the run according to each input type's rules | `--extra-vars` is available across plays; CLI options and config are not always Jinja2 variables |
+| **Play scope** | `vars`, `vars_files`, `vars_prompt` on a play | Tasks and roles inside **that play** | Should not be assumed to exist in the next play |
+| **Block/task scope** | `vars` on a block or task | Tasks within the block or that single task | Ends upon leaving the corresponding scope |
+| **Host scope** | Inventory host/group vars, facts, `set_fact`, `register`, `include_vars` | Data bound to **each inventory host**; looked up via `hostvars` when appropriate | Usable in subsequent plays **within the same run**, once created/loaded |
+| **Role defaults** | `roles/my_role/defaults/main.yml` | Role default values, subject to role invocation exposure rules | Do not rely on role defaults automatically appearing in every play |
+| **Role vars** | `roles/my_role/vars/main.yml` | Role variables, typically high precedence and subject to exposure rules | Not a stable public API for other plays |
+| **Role parameters** | Variables passed when calling a role or `include_role` | Configuration values for that role invocation; have dedicated precedence | Do not automatically carry over to subsequent plays |
 
-Sơ đồ bên dưới biểu diễn một play có hai host và một role. Mỗi host có dữ liệu riêng, trong khi biến đặt ở play được dùng chung trong ngữ cảnh các task/role của play đó:
+The diagram below depicts one play with two hosts and one role. Each host keeps its own data, while play-level variables are shared in the context of that play's tasks and roles:
 
 ```mermaid
 flowchart TD
-    G["Playbook: nhiều play"]
+    G["Playbook: multiple plays"]
     P1["Play 1: vars / vars_files"]
-    P2["Play 2: vars khác, nếu có"]
+    P2["Play 2: separate vars, if any"]
     H1["Host web01: inventory + facts + set_fact"]
     H2["Host web02: inventory + facts + set_fact"]
     R["Role: defaults + vars + tasks"]
-    T["Task / Jinja2: giải quyết biến theo host và task"]
+    T["Task / Jinja2: resolves variables per host and task"]
     G --> P1
     G --> P2
     P1 --> T
     H1 --> T
     H2 --> T
     R --> T
-    T --> O["Giá trị cuối cùng theo quy tắc precedence"]
+    T --> O["Final value per precedence rules"]
 ```
 
-Sơ đồ thể hiện nguồn và phạm vi, **không phải đồ thị thứ tự ưu tiên**. Một giá trị trong host scope có thể bị biến play hoặc biến role ghi đè nếu các nguồn này có ưu tiên cao hơn.
+This diagram shows sources and scopes, **not a precedence hierarchy**. A value in host scope can be overridden by play vars or role vars if those sources have higher precedence.
 
-## 3. Play scope: dữ liệu của một play
+## 3. Play Scope: Data for a Single Play
 
-### 3.1. Khai báo bằng `vars` và `vars_files`
+### 3.1. Declaring with `vars` and `vars_files`
 
-Ví dụ hai play hoạt động trên cùng nhóm host:
+Example with two plays operating on the same host group:
 
 ```yaml
 ---
-- name: Play cấu hình web
+- name: Web configuration play
   hosts: web
   gather_facts: false
   vars:
     release_channel: stable
     maintenance_mode: false
   tasks:
-    - name: Hiển thị biến của play thứ nhất
+    - name: Display first play variable
       ansible.builtin.debug:
-        msg: "{{ inventory_hostname }} chạy nhánh {{ release_channel }}"
+        msg: "{{ inventory_hostname }} running {{ release_channel }} channel"
 
-- name: Play kiểm tra trạng thái sau cấu hình
+- name: Post-configuration status check play
   hosts: web
   gather_facts: false
   tasks:
-    - name: Kiểm tra không phụ thuộc ngầm vào vars của play trước
+    - name: Avoid implicitly relying on previous play vars
       ansible.builtin.debug:
-        msg: "release_channel={{ release_channel | default('chưa khai báo ở play này') }}"
+        msg: "release_channel={{ release_channel | default('not declared in this play') }}"
 ```
 
-Ở play đầu, các task và role được gọi trong play có thể dùng `release_channel` và `maintenance_mode`. Khi chuyển sang play thứ hai, **không được mặc định rằng các giá trị từ `vars` của play đầu vẫn còn**. Giá trị thực tế ở play hai có thể đến từ nguồn khác, chẳng hạn inventory hoặc `--extra-vars`, nên ví dụ sử dụng filter `default` để xử lý trường hợp không có biến.
+In the first play, tasks and roles called within that play can access `release_channel` and `maintenance_mode`. When moving to the second play, **do not assume variables from the first play's `vars` still exist**. Actual values in the second play may come from other sources such as inventory or `--extra-vars`, so the example uses `default` to handle an absent variable.
 
-Nếu dữ liệu cấu hình của một play dài, có thể dùng:
+If a play's configuration data is lengthy, you can use:
 
 ```yaml
-- name: Triển khai ứng dụng
+- name: Deploy application
   hosts: web
   vars_files:
     - vars/release.yml
   tasks:
-    - name: Hiển thị kênh phát hành
+    - name: Display release channel
       ansible.builtin.debug:
         var: release_channel
 ```
 
-Tệp `vars/release.yml` chứa dữ liệu YAML như `release_channel: stable`. **`vars_files` được khai báo cho play**; đường dẫn là tệp dữ liệu ở control node. Chỉ việc đặt tệp này trong dự án không khiến nó tự nạp thành host vars của mọi play.
+`vars/release.yml` contains YAML data such as `release_channel: stable`. **`vars_files` is declared per play**; paths refer to data files on the control node. Simply placing that file in the project does not automatically load it as host vars for all plays.
 
-### 3.2. Biến ở block và task có phạm vi hẹp hơn
+### 3.2. Block and Task Variables Have Narrower Scope
 
 ```yaml
-- name: Minh họa biến cục bộ của task
+- name: Illustrate task-local variables
   hosts: web
   gather_facts: false
   vars:
-    greeting: "xin chào từ play"
+    greeting: "hello from play"
   tasks:
-    - name: Task ghi đè biến greeting
+    - name: Task overriding greeting variable
       ansible.builtin.debug:
         msg: "{{ greeting }}"
       vars:
-        greeting: "xin chào từ task"
+        greeting: "hello from task"
 
-    - name: Task kế tiếp dùng giá trị ở play
+    - name: Next task uses play value
       ansible.builtin.debug:
         msg: "{{ greeting }}"
 ```
 
-Task đầu dùng `greeting` của task nên in “xin chào từ task”; task sau dùng `greeting` của play nên in “xin chào từ play”. Biến khai báo bằng `vars` trong một block cũng được dùng bởi các task bên trong block theo quy tắc ưu tiên, nhưng không nên coi là một giá trị host tồn tại vĩnh viễn.
+The first task uses the task's `greeting` and prints "hello from task"; the next task uses the play's `greeting` and prints "hello from play". Variables declared with `vars` on a block also apply to tasks inside that block according to precedence rules, and should not be treated as persistent host values.
 
-**Khi dùng:** đặt thông tin điều phối của một play, phiên bản phát hành cho một đợt triển khai hoặc cờ kiểm soát giai đoạn vào play scope. Nếu cùng một dữ liệu cần dùng xuyên nhiều play và có ý nghĩa theo từng host, cân nhắc inventory host vars hoặc tạo host-scoped variable bằng một task phù hợp.
+**When to use:** put coordination data for a single play, a deployment release version, or phase control flags in play scope. If the same data is needed across multiple plays and belongs to individual hosts, consider inventory host vars or creating a host-scoped variable via an appropriate task.
 
-## 4. Host scope: dữ liệu gắn với từng máy
+## 4. Host Scope: Data Attached to Individual Machines
 
-### 4.1. Inventory, `group_vars` và `host_vars`
+### 4.1. Inventory, `group_vars`, and `host_vars`
 
-Ví dụ inventory:
+Example inventory:
 
 ```ini
 [web]
@@ -134,7 +134,7 @@ web01 ansible_host=192.0.2.11
 web02 ansible_host=192.0.2.12
 ```
 
-`192.0.2.x` là địa chỉ tài liệu, chưa phải máy thực tế. Thư mục biến đặt cạnh tệp inventory:
+`192.0.2.x` are documentation addresses, not real servers. Variable directories sit alongside the inventory file:
 
 ```text
 inventory.ini
@@ -144,7 +144,7 @@ host_vars/
   web02.yml
 ```
 
-Nội dung:
+Contents:
 
 ```yaml
 # group_vars/web.yml
@@ -157,62 +157,62 @@ app_environment: staging
 app_port: 9090
 ```
 
-Vì cả hai host đều thuộc group `web`, `web01` nhận `app_port=8081`. `web02` có giá trị riêng ở `host_vars`, nên `app_port=9090` khi chỉ xét các biến inventory và không có nguồn ưu tiên cao hơn. Đây là dữ liệu **host-scoped**: cùng một task dùng `{{ app_port }}` nhưng kết quả khác nhau trên hai host.
+Because both hosts belong to group `web`, `web01` receives `app_port=8081`. `web02` has its own value in `host_vars`, so it gets `app_port=9090` when considering only inventory variables with no higher-precedence source. This is **host-scoped** data: the same task evaluates `{{ app_port }}` and gets different values on the two hosts.
 
-Các biến ở `group_vars/all.yml` cũng được chuyển thành ngữ cảnh của **mỗi host**, chứ không phải một object toàn cục bất biến dùng chung. Khi một host thuộc nhiều group, Ansible hợp nhất group vars theo quy tắc về group cha/con, thứ tự group và `ansible_group_priority`; có thể cần kiểm tra nguồn xung đột.
+Variables in `group_vars/all.yml` are also resolved into **each host's** context, rather than acting as one immutable shared global object. When a host belongs to multiple groups, Ansible merges group vars according to parent/child relationships, group ordering, and `ansible_group_priority`; you may need to inspect conflicting sources.
 
-### 4.2. `register` và `set_fact` tạo dữ liệu theo host
+### 4.2. `register` and `set_fact` Create Per-Host Data
 
-Kết quả task có thể được lưu bằng `register`:
+Task results can be saved with `register`:
 
 ```yaml
-- name: Đọc user thực thi trên mỗi máy
+- name: Read execution user on each host
   ansible.builtin.command: id -un
   register: whoami_result
   changed_when: false
 
-- name: Hiển thị user của máy đang xử lý
+- name: Display user of current host
   ansible.builtin.debug:
     msg: "{{ inventory_hostname }}: {{ whoami_result.stdout }}"
 ```
 
-`whoami_result` là kết quả **riêng của từng host**, không phải kết quả dùng chung giữa các host. Nó chỉ có nội dung mong đợi sau khi task đã chạy thành công; nếu task bị bỏ qua, thất bại hoặc host không truy cập được thì phải kiểm tra trạng thái kết quả trước khi đọc các field như `stdout`.
+`whoami_result` is **specific to each host**, not shared across hosts. It contains the expected fields only after the task runs successfully; if the task is skipped, fails, or the host is unreachable, check the result status before reading fields like `stdout`.
 
-`set_fact` tạo biến host trong lúc chạy:
+`set_fact` creates host variables at runtime:
 
 ```yaml
-- name: Tạo endpoint theo cổng của từng host
+- name: Build endpoint from each host's port
   ansible.builtin.set_fact:
     app_endpoint: >-
       http://{{ ansible_host | default(inventory_hostname) }}:{{ app_port }}/health
 
-- name: Kiểm tra endpoint vừa tạo
+- name: Inspect created endpoint
   ansible.builtin.debug:
     var: app_endpoint
 ```
 
-Khi task đã chạy, `app_endpoint` được gắn vào host tương ứng và có thể được dùng ở **play sau trong cùng lần chạy**. Khác với `vars` của play, việc tạo bằng `set_fact` làm thay đổi dữ liệu gắn với host. Nó **không tự lưu qua những lần chạy `ansible-playbook` độc lập**, trừ khi bạn cấu hình fact caching và sử dụng khả năng cache tương ứng.
+Once the task runs, `app_endpoint` is attached to that host and remains available in **subsequent plays within the same run**. Unlike play `vars`, `set_fact` mutates host-attached data. It **does not persist across separate `ansible-playbook` invocations** unless you configure fact caching and use the corresponding caching option.
 
-`include_vars` cũng có thể nạp biến từ tệp vào ngữ cảnh của host trong runtime. Đừng nhầm nó với `vars_files`: hai cơ chế có thời điểm nạp và quy tắc scope/precedence khác nhau.
+`include_vars` can also load variables from files into host context at runtime. Do not confuse it with `vars_files`: the two mechanisms differ in loading time, scope, and precedence rules.
 
-### 4.3. `hostvars`: truy cập biến của host khác
+### 4.3. `hostvars`: Accessing Another Host's Variables
 
-Ansible cung cấp magic variable `hostvars` như một bảng tra cứu các host và biến mà Ansible biết:
+Ansible provides the `hostvars` magic variable as a lookup table of hosts and the variables Ansible knows about them:
 
 ```yaml
-- name: In cổng của web02 từ task trên web01
+- name: Print web02 port from a task running on web01
   ansible.builtin.debug:
     msg: "web02 port={{ hostvars['web02']['app_port'] }}"
   when: inventory_hostname == 'web01'
 ```
 
-Ở ví dụ inventory phía trên, `hostvars['web02']['app_port']` là `9090` nếu không có biến ưu tiên cao hơn. Tuy nhiên, truy cập **biến động** do `register` hoặc `set_fact` của host khác chỉ an toàn sau khi host đó đã thực hiện task tạo ra biến; không được mặc định mọi host đều đã chạy xong trong môi trường song song hoặc khi `serial` chia batch.
+In the inventory example above, `hostvars['web02']['app_port']` is `9090` if no higher-precedence variable applies. However, reading **dynamic variables** created by `register` or `set_fact` on another host is safe only after that host has executed the task creating the variable; do not assume all hosts have finished in parallel execution or when `serial` batches hosts.
 
-Facts của host khác cũng chỉ sẵn sàng khi chúng đã được thu thập, nạp từ fact cache hoặc nguồn tương ứng. Với biến có thể thiếu, kiểm tra sự tồn tại hoặc dùng `default` thích hợp trước khi dựng template. Tránh xuất toàn bộ `hostvars` vào log, vì có thể chứa biến nhạy cảm.
+Another host's facts are likewise available only after they have been gathered, loaded from a fact cache, or provided by a corresponding source. For variables that might be missing, check existence or use `default` before rendering templates. Avoid dumping all of `hostvars` into logs, as it may contain sensitive variables.
 
-## 5. Role scope: giao diện cấu hình và biến nội bộ của role
+## 5. Role Scope: Configuration Interface and Internal Role Variables
 
-Role tổ chức nhiều task, handler, template và biến thành một đơn vị tái sử dụng. Hai vị trí khai báo quan trọng:
+Roles organize tasks, handlers, templates, and variables into a reusable unit. Two key variable declaration locations are:
 
 ```text
 roles/
@@ -227,7 +227,7 @@ roles/
       ...
 ```
 
-### 5.1. Role defaults: giá trị mặc định để người gọi tùy chỉnh
+### 5.1. Role Defaults: Defaults for Callers to Customize
 
 `roles/web_app/defaults/main.yml`:
 
@@ -237,11 +237,11 @@ app_port: 8080
 app_health_path: /health
 ```
 
-Biến trong `defaults/main.yml` có **độ ưu tiên rất thấp**. Vì vậy role có thể cung cấp giá trị mặc định cho người dùng, nhưng inventory, play hoặc tham số được truyền khi gọi role thường có thể ghi đè. Đây là lựa chọn tốt cho các tùy chọn public như cổng dịch vụ, đường dẫn cấu hình hay cờ bật/tắt tính năng.
+Variables in `defaults/main.yml` have **very low precedence**. Thus, a role can supply sensible defaults while allowing inventory, plays, or parameters passed to the role call to override them easily. This is the right place for public options such as service ports, configuration paths, or feature flags.
 
-Ví dụ một host có `app_port: 9090` trong `host_vars` thì role sẽ dùng `9090` thay cho mặc định `8080`, trừ khi nguồn khác ưu tiên cao hơn lại thay đổi nó.
+For example, if a host sets `app_port: 9090` in `host_vars`, the role uses `9090` instead of the `8080` default, unless an even higher-precedence source changes it.
 
-### 5.2. Role vars: cấu hình nội bộ ít nên bị ghi đè
+### 5.2. Role Vars: Internal Configuration Rarely Overridden
 
 `roles/web_app/vars/main.yml`:
 
@@ -250,50 +250,50 @@ Ví dụ một host có `app_port: 9090` trong `host_vars` thì role sẽ dùng 
 web_service_package: nginx
 ```
 
-`vars/main.yml` có **độ ưu tiên cao hơn play vars và đa số inventory vars**. Do đó, dùng nó cho các hằng số hoặc chi tiết triển khai tương đối cố định của role. Nếu đặt `app_port` vào `vars/main.yml` thì người dùng có thể bất ngờ không ghi đè được cổng bằng `host_vars` hay `vars` của play. Không dùng role vars để chứa tất cả các tùy chọn mà người gọi cần cấu hình.
+`vars/main.yml` has **higher precedence than play vars and most inventory vars**. Therefore, use it for constants or relatively fixed implementation details of the role. If you place `app_port` in `vars/main.yml`, callers may be surprised to find they cannot override the port via `host_vars` or play `vars`. Do not put options intended for caller customization into role vars.
 
-Không phải biến trong role tuyệt đối “private” hay không thể ghi đè. Cơ chế công bố biến ra ngoài role phụ thuộc **cách nạp role và cấu hình phiên bản Ansible**. Đồng thời, một số nguồn ưu tiên cao hơn role vars vẫn có thể ghi đè giá trị của chúng. Hãy phân biệt “biến bên trong role” theo thiết kế API với mức ưu tiên biến theo cơ chế Ansible.
+Role variables are not strictly "private" or un-overridable. Whether variables leak outside a role depends on **how the role is invoked and Ansible version settings**. Furthermore, higher-precedence sources can still override role vars. Distinguish "internal role variables" as an API design boundary from Ansible's variable precedence rules.
 
-### 5.3. Role nhận biến từ play và host
+### 5.3. Roles Receive Variables from Play and Host
 
-Một role được gọi cho nhiều host có thể tham chiếu đồng thời:
+A role invoked across multiple hosts can reference simultaneously:
 
-- `app_port` từ role defaults hoặc từ inventory host/group vars.
-- `release_channel` từ `vars` trong play hiện tại.
-- `inventory_hostname` để nhận biết host đang xử lý.
-- `web_service_package` từ `vars/main.yml` của chính role.
+- `app_port` from role defaults or inventory host/group vars.
+- `release_channel` from `vars` in the current play.
+- `inventory_hostname` to identify the host being processed.
+- `web_service_package` from the role's own `vars/main.yml`.
 
-Khi Jinja2 render `{{ app_port }}`, Ansible giải quyết biến trong **ngữ cảnh của host và task đang thực hiện**. Vì vậy cùng một role có thể tạo cấu hình khác nhau trên `web01` và `web02` dù định nghĩa role chỉ có một bản.
+When Jinja2 renders `{{ app_port }}`, Ansible resolves the variable in the **context of the active host and task**. Thus, a single role definition can produce different configurations on `web01` and `web02`.
 
-### 5.4. `include_role`, `import_role` và việc công bố biến
+### 5.4. `include_role`, `import_role`, and Variable Exposure
 
-Đối với role được gọi động:
+For dynamically included roles:
 
 ```yaml
-- name: Chạy role mà không công bố defaults/vars ra ngoài
+- name: Run role without exposing defaults/vars externally
   ansible.builtin.include_role:
     name: web_app
     public: false
 ```
 
-Với `ansible.builtin.include_role`, `public: false` là mặc định: các giá trị từ `defaults` và `vars` của role **không tự trở thành biến công khai cho các task phía sau**. Nếu chủ ý muốn các giá trị này hiện diện cho task sau khi include hoàn tất, có thể sử dụng `public: true`:
+With `ansible.builtin.include_role`, `public: false` is the default: values from the role's `defaults` and `vars` **do not automatically become public variables for subsequent tasks**. If you intentionally want those values visible to tasks after the include completes, you can set `public: true`:
 
 ```yaml
-- name: Chạy role và cho phép task sau đọc defaults/vars
+- name: Run role and allow subsequent tasks to read defaults/vars
   ansible.builtin.include_role:
     name: web_app
     public: true
 ```
 
-Trong một số cách dùng role tĩnh, như khóa `roles` hoặc `ansible.builtin.import_role`, hành vi công bố biến có thể khác, và các mặc định liên quan còn thay đổi theo phiên bản `ansible-core`/cấu hình `DEFAULT_PRIVATE_ROLE_VARS`. Tránh xây dựng playbook phụ thuộc vào việc biến “rò rỉ” giữa role và play. Nếu task khác cần dữ liệu đầu ra của role, thiết kế một biến kết quả rõ ràng, chẳng hạn qua `set_fact`, hoặc cung cấp interface bằng những biến public được tài liệu hóa.
+In static role invocations—such as the `roles` keyword or `ansible.builtin.import_role`—variable exposure behavior can differ, and related defaults also vary by `ansible-core` version and the `DEFAULT_PRIVATE_ROLE_VARS` setting. Avoid building playbooks that depend on variables "leaking" between a role and a play. If another task needs output produced by a role, design an explicit result variable—such as via `set_fact`—or expose a documented public variable interface.
 
-**Vai trò của `public`:** điều khiển việc công bố **role defaults/role vars** từ lời gọi role; nó không ngăn một task bên trong role chủ động tạo host-scoped data bằng `set_fact`.
+**Role of `public`:** it controls exposure of **role defaults/role vars** from the role invocation; it does not prevent a task inside the role from explicitly creating host-scoped data with `set_fact`.
 
-## 6. Ví dụ xuyên suốt: cùng một role, hai host, hai play
+## 6. End-to-End Example: One Role, Two Hosts, Two Plays
 
-Ví dụ này dùng task `debug` và `set_fact` để giải thích phạm vi biến trước khi thực hiện thay đổi hạ tầng thật. Các IP chỉ là địa chỉ mẫu dùng trong tài liệu.
+This example uses `debug` and `set_fact` tasks to demonstrate variable scope before making real infrastructure changes. IP addresses are sample documentation addresses only.
 
-### 6.1. Cấu trúc dự án
+### 6.1. Project Layout
 
 ```text
 ansible-demo/
@@ -354,7 +354,7 @@ web_service_package: nginx
 
 ```yaml
 ---
-- name: Hiển thị biến role nhận được trong ngữ cảnh host
+- name: Display variables received by role in host context
   ansible.builtin.debug:
     msg: >-
       host={{ inventory_hostname }},
@@ -362,7 +362,7 @@ web_service_package: nginx
       release_channel={{ release_channel }},
       package={{ web_service_package }}
 
-- name: Tạo dữ liệu đầu ra gắn với host hiện tại
+- name: Create output data bound to current host
   ansible.builtin.set_fact:
     generated_endpoint: >-
       http://{{ ansible_host | default(inventory_hostname) }}:{{ app_port }}{{ app_health_path }}
@@ -372,161 +372,161 @@ web_service_package: nginx
 
 ```yaml
 ---
-- name: Play 1 - Đưa thông tin triển khai vào role
+- name: Play 1 - Pass deployment info into role
   hosts: web
   gather_facts: false
   vars:
     release_channel: stable
   tasks:
-    - name: Xem cổng của host trước khi gọi role
+    - name: Check host port before calling role
       ansible.builtin.debug:
-        msg: "{{ inventory_hostname }} có app_port={{ app_port }}"
+        msg: "{{ inventory_hostname }} has app_port={{ app_port }}"
 
-    - name: Chạy role web_app
+    - name: Run web_app role
       ansible.builtin.include_role:
         name: web_app
         public: false
 
-    - name: Đọc kết quả host-scoped do role vừa tạo
+    - name: Read host-scoped result just created by role
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }} endpoint={{ generated_endpoint }}"
 
-- name: Play 2 - Đọc lại dữ liệu host-scoped
+- name: Play 2 - Read host-scoped data again
   hosts: web
   gather_facts: false
   tasks:
-    - name: Xác nhận dữ liệu đã được tạo trong Play 1
+    - name: Confirm data was created in Play 1
       ansible.builtin.assert:
         that:
           - generated_endpoint is defined
 
-    - name: So sánh dữ liệu host với biến chỉ khai báo ở Play 1
+    - name: Compare host data with variable declared only in Play 1
       ansible.builtin.debug:
         msg: >-
           {{ inventory_hostname }}:
           endpoint={{ generated_endpoint }},
-          release_channel={{ release_channel | default('không có trong Play 2') }}
+          release_channel={{ release_channel | default('not present in Play 2') }}
 ```
 
-### 6.2. Dự đoán kết quả
+### 6.2. Predicting the Output
 
-Giả định không có nguồn biến ưu tiên cao hơn từ môi trường chạy:
+Assuming no higher-precedence variable sources from the runtime environment:
 
-| Nơi đọc biến | `web01` | `web02` | Vì sao? |
+| Where Variable Is Read | `web01` | `web02` | Why? |
 | --- | --- | --- | --- |
-| `app_port` trong role | `8081` | `9090` | Group/host vars ghi đè role default `8080`; host var riêng của `web02` thắng group var |
-| `release_channel` trong Play 1 và role | `stable` | `stable` | Được khai báo ở play scope của Play 1 |
-| `web_service_package` trong role | `nginx` | `nginx` | Role vars khai báo chi tiết nội bộ |
-| `generated_endpoint` sau `set_fact` | `http://192.0.2.11:8081/health` | `http://192.0.2.12:9090/health` | Được tạo theo ngữ cảnh từng host |
-| `generated_endpoint` trong Play 2 | Vẫn có | Vẫn có | Host-scoped data được tạo trong cùng lần chạy |
-| `release_channel` trong Play 2 | Không được kế thừa từ Play 1 | Không được kế thừa từ Play 1 | Biến play không có vòng đời xuyên play |
+| `app_port` inside role | `8081` | `9090` | Group/host vars override role default `8080`; `web02`'s host var beats group var |
+| `release_channel` in Play 1 and role | `stable` | `stable` | Declared in Play 1's play scope |
+| `web_service_package` inside role | `nginx` | `nginx` | Role vars define internal detail |
+| `generated_endpoint` after `set_fact` | `http://192.0.2.11:8081/health` | `http://192.0.2.12:9090/health` | Created in each host's context |
+| `generated_endpoint` in Play 2 | Still present | Still present | Host-scoped data created during the same run |
+| `release_channel` in Play 2 | Not inherited from Play 1 | Not inherited from Play 1 | Play variables do not span across plays |
 
-Do role được gọi với `public: false`, không nên đọc `web_service_package` như một biến công khai ở task sau lời gọi role. Ngược lại, `generated_endpoint` vẫn được dùng ở task sau và Play 2 vì role đã **chủ động tạo biến host** qua `set_fact`.
+Because the role was invoked with `public: false`, do not expect to read `web_service_package` as a public variable in tasks after the role call. By contrast, `generated_endpoint` remains usable in subsequent tasks and Play 2 because the role **explicitly created a host variable** via `set_fact`.
 
-Với ví dụ này, các task chủ yếu hoạt động qua action plugin và không cần thay đổi cấu hình máy đích. Việc dùng địa chỉ mẫu để minh họa URL không tạo ra HTTP endpoint thật; không nên suy ra ứng dụng đã chạy chỉ từ giá trị `generated_endpoint`.
+In this example, tasks operate primarily through action plugins and do not alter target host configuration. Constructing a sample URL with documentation IP addresses does not create a real HTTP endpoint; never infer that an application is running solely from `generated_endpoint`.
 
-### 6.3. Cách chạy và quan sát
+### 6.3. How to Run and Observe
 
 ```bash
-# Kiểm tra danh sách host/biến inventory, không cần SSH
+# Inspect host list and inventory variables, no SSH required
 ansible-inventory -i inventory.ini --graph
 ansible-inventory -i inventory.ini --host web02
 
-# Kiểm tra cấu trúc playbook
+# Validate playbook structure
 ansible-playbook -i inventory.ini site.yml --syntax-check
 ansible-playbook -i inventory.ini site.yml --list-hosts
 
-# Chạy ví dụ để thấy biến và đầu ra theo host
+# Run example to observe variables and per-host output
 ansible-playbook -i inventory.ini site.yml
 ```
 
-Nếu muốn quan sát cách role và task đang đọc biến ở một host, giới hạn bằng `--limit web01` hoặc `--limit web02`. Khi dùng `--limit`, các task tạo `generated_endpoint` chỉ chạy cho host được chọn; không nên đọc biến tạo ở host bị loại khỏi play.
+To observe how the role and tasks resolve variables on a single host, restrict execution with `--limit web01` or `--limit web02`. When using `--limit`, tasks creating `generated_endpoint` run only on selected hosts; do not read variables created on hosts excluded from the play.
 
-## 7. Precedence: có phạm vi phù hợp vẫn chưa chắc thắng
+## 7. Precedence: Having the Right Scope Does Not Guarantee Winning
 
-Trong trường hợp **cùng một tên** được khai báo ở nhiều nguồn, Ansible dùng quy tắc độ ưu tiên. Bảng sau chỉ nêu một **chuỗi điển hình rút gọn từ thấp đến cao**, không thay thế toàn bộ tài liệu precedence:
+When the **same name** is declared in multiple sources, Ansible applies precedence rules. The table below outlines a **simplified typical chain from lowest to highest**, not a replacement for the full precedence reference:
 
-| Nguồn | Mức độ tương đối | Ý nghĩa khi cùng định nghĩa `app_port` |
+| Source | Relative Level | Meaning When All Define `app_port` |
 | --- | --- | --- |
-| Role defaults | Thấp | Đưa ra giá trị mặc định để nguồn khác dễ ghi đè |
-| Inventory group vars | Cao hơn role defaults | Dùng giá trị chung theo group |
-| Inventory host vars | Cao hơn group vars cùng lớp | Host đặc thù có thể ghi đè group |
-| Play vars / `vars_files` | Cao hơn nhiều inventory vars | Giá trị tại play có thể ghi đè inventory của host |
-| Role vars | Cao hơn play vars thông thường | Giá trị nội bộ của role có thể ghi đè cấu hình mà caller tưởng được tùy chỉnh |
-| Block/task vars, `include_vars`, `set_fact` và role/include params | Các mức cao hơn, có thứ tự riêng | Cần kiểm tra loại biến và lúc được nạp |
-| `--extra-vars` / `-e` | Rất cao | Ghi đè nhiều nguồn khác trong lần chạy |
+| Role defaults | Low | Supplies default value easily overridden by other sources |
+| Inventory group vars | Higher than role defaults | Supplies shared group values |
+| Inventory host vars | Higher than group vars at same layer | Specific host overrides group |
+| Play vars / `vars_files` | Higher than many inventory vars | Play-level value can override host inventory |
+| Role vars | Higher than regular play vars | Role internal value can override settings the caller thought were customizable |
+| Block/task vars, `include_vars`, `set_fact`, and role/include params | Higher levels with specific ordering | Must check variable type and loading time |
+| `--extra-vars` / `-e` | Very high | Overrides most other sources for the run |
 
-Ví dụ nếu thêm `vars: {app_port: 7070}` vào Play 1 thì giá trị từ play thường được dùng thay cho `group_vars/web.yml` và `host_vars/web02.yml`, **nhưng vẫn có thể bị role vars với cùng tên ghi đè**. Nếu truyền `-e app_port=6060` trong lệnh chạy, giá trị extra var thường thắng tất cả các khai báo trên.
+For instance, if you add `vars: {app_port: 7070}` to Play 1, the play value normally takes effect over `group_vars/web.yml` and `host_vars/web02.yml`, **but can still be overridden by a same-named role var**. Passing `-e app_port=6060` on the command line normally beats all of the above.
 
-Lưu ý biến trong inventory có tính **host scope** không có nghĩa luôn cao ưu tiên hơn biến của play hay role; ngược lại, biến `vars` ở play không tự biến thành dữ liệu host persist ở các play sau chỉ vì nó thắng tại thời điểm thực thi.
+Note that inventory variables being **host-scoped** does not mean they always outrank play or role variables; conversely, play `vars` do not turn into persistent host data for subsequent plays simply because they won at execution time.
 
-Đối với cấu hình kết nối, các biến như `ansible_user`, `ansible_host` và `ansible_become` vẫn chịu quy tắc ưu tiên **variables**; chúng có thể ghi đè từ khóa playbook hoặc tùy chọn CLI trong những trường hợp được tài liệu Ansible quy định. Cần kiểm tra cả [general precedence](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html) thay vì suy theo “khai báo sau cùng”.
+For connection settings, variables such as `ansible_user`, `ansible_host`, and `ansible_become` are still governed by **variable** precedence; they can override playbook keywords or CLI flags in the cases defined by Ansible documentation. Check [general precedence](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html) rather than assuming "last declared wins."
 
-## 8. Những tình huống cần phân biệt kỹ
+## 8. Edge Cases to Distinguish Carefully
 
-### 8.1. `set_fact cacheable: true` không đơn giản là một biến persist vĩnh viễn
+### 8.1. `set_fact cacheable: true` Is Not a Simple Forever-Persistent Variable
 
 ```yaml
-- name: Tạo dữ liệu có thể lưu qua fact cache nếu được cấu hình
+- name: Create data eligible for fact cache if configured
   ansible.builtin.set_fact:
     app_revision: "2026.12"
     cacheable: true
 ```
 
-Trong lần chạy hiện tại, `set_fact` tạo host-level variable với độ ưu tiên cao. Với `cacheable: true` và **fact cache backend được bật**, Ansible còn có thể lưu một bản dạng `ansible_fact` có độ ưu tiên thấp hơn để đọc lại ở lần chạy sau. Hai bản này có hành vi ưu tiên và xóa facts khác nhau. `meta: clear_facts` có thể xóa bản `ansible_fact` mà không xóa host variable có độ ưu tiên cao đã tạo trong cùng lần chạy. Không dựa vào `cacheable: true` như một cơ sở dữ liệu trạng thái bền vững nếu chưa cấu hình backend, thời hạn và cách xử lý xung đột.
+In the current run, `set_fact` creates a high-precedence host-level variable. With `cacheable: true` and an **enabled fact cache backend**, Ansible can also store a lower-precedence `ansible_fact` copy to reload in future runs. These two copies behave differently for precedence and fact clearing. `meta: clear_facts` can clear the `ansible_fact` copy without deleting the high-precedence host variable created in the same run. Do not treat `cacheable: true` as a durable state database without configuring the backend, expiration, and conflict resolution.
 
-### 8.2. Một host chưa thực thi task thì chưa có biến runtime
+### 8.2. A Host That Has Not Executed a Task Does Not Yet Have Its Runtime Variable
 
-Giả sử Play 1 dùng `serial: 1` và có task:
+Suppose Play 1 uses `serial: 1` and contains:
 
 ```yaml
-- name: Tạo token tham chiếu để điều phối trên từng host
+- name: Create reference marker for host coordination
   ansible.builtin.set_fact:
     deployment_marker: "{{ inventory_hostname }}-ready"
 ```
 
-Trong batch đầu, `web01` có thể đã có `deployment_marker` trong khi `web02` chưa chạy task. Task trên `web01` đọc `hostvars['web02']['deployment_marker']` lúc này có thể gặp undefined. Tránh sử dụng hostvars để đồng bộ ngầm giữa các host trong cùng play; hãy thiết kế điểm tổng hợp sau khi dữ liệu của tất cả host cần thiết đã được tạo hoặc điều phối qua các play riêng.
+During the first batch, `web01` may have `deployment_marker` while `web02` has not run the task yet. A task on `web01` reading `hostvars['web02']['deployment_marker']` at that point can hit undefined. Avoid using `hostvars` for implicit cross-host synchronization inside the same play; instead, place aggregation points after all required hosts have created their data or coordinate across separate plays.
 
-### 8.3. Biến được đặt tên giống magic variable
+### 8.3. Naming Variables After Magic Variables
 
-`inventory_hostname`, `hostvars`, `groups`, `group_names`, `ansible_play_hosts` và các magic variables khác được Ansible cung cấp sẵn. Không đặt lại các tên này trong `vars`, `group_vars` hay role vars. Khi muốn truyền thông tin ứng dụng, dùng tiền tố rõ nghĩa như `app_port`, `app_environment`, `web_service_package` để tránh xung đột và giúp người đọc phân biệt biến của ứng dụng với ngữ cảnh vận hành.
+`inventory_hostname`, `hostvars`, `groups`, `group_names`, `ansible_play_hosts`, and other magic variables are built into Ansible. Never redefine these names in `vars`, `group_vars`, or role vars. To pass application data, use clear prefixes such as `app_port`, `app_environment`, and `web_service_package` to prevent collisions and help readers distinguish application settings from operational context.
 
-### 8.4. Secrets đi theo scope nhưng vẫn cần bảo vệ
+### 8.4. Secrets Follow Scope, Yet Still Require Protection
 
-Ví dụ `database_password` có thể là host variable, group variable hoặc play variable; phạm vi chỉ giải thích **ai có thể truy cập khi chạy**, không tự mã hóa hay che nội dung đó. Sử dụng Ansible Vault hoặc secret manager để quản lý dữ liệu nhạy cảm, hạn chế quyền đọc inventory/role vars và dùng `no_log: true` cho task có thể làm lộ bí mật. Không in `hostvars` hoặc các object kết quả chứa token vào log; kết quả `ansible-inventory --host`/`--list` cũng có thể chứa biến nhạy cảm.
+For example, `database_password` may be a host variable, group variable, or play variable; scope only explains **where it is accessible at runtime**, not encryption or masking. Use Ansible Vault or a secret manager to protect sensitive data, restrict read permissions on inventory/role vars, and apply `no_log: true` to tasks that could expose secrets. Never print `hostvars` or result objects containing tokens to logs; `ansible-inventory --host`/`--list` output can also contain sensitive variables.
 
-## 9. Chẩn đoán lỗi theo phạm vi và độ ưu tiên
+## 9. Troubleshooting by Scope and Precedence
 
-| Dấu hiệu | Giải thích có thể | Cách xác minh |
+| Symptom | Possible Explanation | Verification |
 | --- | --- | --- |
-| `'release_channel' is undefined` ở Play 2 | Chỉ khai báo ở `vars` của Play 1 | Chuyển dữ liệu cần chia sẻ sang nguồn phù hợp; dùng `default` hoặc `assert` |
-| Hai host cùng dùng cổng dù muốn khác nhau | `host_vars` chưa nạp hoặc play/role có biến ưu tiên cao hơn | `ansible-inventory --host` và kiểm tra vars ở play/role |
-| Role không nhận giá trị người dùng đưa trong inventory | Biến nằm ở `vars/main.yml` của role nên ghi đè inventory | Đổi biến tùy chỉnh sang role defaults nếu đó là public option |
-| Task sau `include_role` không thấy role var | Role được include với `public: false` | Công bố interface đúng cách hoặc dùng dữ liệu do role tạo ra |
-| `generated_endpoint` chưa có trên host khác | Host đó chưa thực thi `set_fact`, đã bị skip hoặc bị `--limit` loại | Kiểm tra thứ tự play, batch, điều kiện và tập host |
-| Tưởng giá trị `set_fact` vẫn còn trong lần chạy mới | Không bật fact cache hoặc không đặt `cacheable` phù hợp | Kiểm tra cấu hình fact cache; không giả định biến tồn tại |
-| Kết quả `register` không có `stdout` | Task bị skip/fail hoặc không dùng module trả về stdout | Kiểm tra `is defined`, trạng thái result, `default` |
-| `-u deployer` không có hiệu lực như dự kiến | Biến kết nối ưu tiên cao hơn tùy chọn CLI | Kiểm tra `ansible_user` và quy tắc precedence |
+| `'release_channel' is undefined` in Play 2 | Declared only in Play 1 `vars` | Move shared data to an appropriate source; use `default` or `assert` |
+| Two hosts use the same port despite wanting different ones | `host_vars` not loaded, or play/role has a higher-precedence variable | Run `ansible-inventory --host` and inspect play/role vars |
+| Role ignores user-supplied inventory value | Variable is in role's `vars/main.yml`, overriding inventory | Move customizable options to role defaults if intended as public |
+| Task after `include_role` cannot see role var | Role was included with `public: false` | Expose a proper interface or use data explicitly produced by the role |
+| `generated_endpoint` missing on another host | That host has not run `set_fact`, was skipped, or was excluded by `--limit` | Check play order, batching, conditions, and host targeting |
+| Expected `set_fact` value to survive a new run | Fact caching is off or `cacheable` was not configured | Check fact cache settings; do not assume persistence |
+| `register` result lacks `stdout` | Task was skipped/failed or module does not return stdout | Check `is defined`, result status, and `default` |
+| `-u deployer` has no effect as expected | Connection variable outranks CLI flag | Check `ansible_user` and general precedence rules |
 
-Khi gỡ lỗi, kiểm tra theo trình tự: **biến được khai báo ở đâu → thuộc host/play/role nào → đã được nạp/tạo vào thời điểm task chạy chưa → nguồn nào có ưu tiên cao nhất → giá trị cuối cùng sử dụng ở task**. Chỉ tăng verbosity khi cần và phải bảo vệ output chứa secrets.
+When debugging, trace in order: **where was the variable declared → which host/play/role does it belong to → was it loaded/created by the time the task ran → which source has the highest precedence → what final value reached the task**. Increase verbosity only when needed, and safeguard outputs containing secrets.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Câu 1.** Role `web_app` có `defaults/main.yml` đặt `app_port: 8080`. `group_vars/web.yml` đặt `app_port: 8081`, còn `host_vars/web02.yml` đặt `app_port: 9090`. Khi Play 1 chạy trên `web01` và `web02`, cổng của từng host là bao nhiêu, nếu không có nguồn khác?
+**Question 1.** Role `web_app` sets `app_port: 8080` in `defaults/main.yml`. `group_vars/web.yml` sets `app_port: 8081`, and `host_vars/web02.yml` sets `app_port: 9090`. When Play 1 runs on `web01` and `web02` with no other sources, what port does each host receive?
 
-**Câu 2.** Play 1 có `vars: {release_channel: stable}`, Play 2 trên cùng host không khai báo biến đó. Có thể coi `release_channel` được truyền tự động sang Play 2 không? Nên làm gì nếu cả hai play cần cùng thông tin?
+**Question 2.** Play 1 defines `vars: {release_channel: stable}`, while Play 2 on the same hosts does not declare it. Can you assume `release_channel` carries over automatically to Play 2? What should you do if both plays need the same information?
 
-**Câu 3.** Role có `vars/main.yml` đặt `app_port: 7070`, trong khi host có `app_port: 9090`. Vì sao kết quả trong role có thể là `7070`, và nên thay đổi thiết kế role như thế nào nếu người dùng được quyền chọn cổng?
+**Question 3.** A role sets `app_port: 7070` in `vars/main.yml`, while a host defines `app_port: 9090`. Why does the role end up using `7070`, and how should the role design be changed if users are supposed to choose the port?
 
-**Câu 4.** Một task trong role chạy `set_fact: {generated_endpoint: "..."}`. Biến đó có thể được dùng ở play sau không? Tại sao câu trả lời khác với biến chỉ nằm trong `vars` của play?
+**Question 4.** A task inside a role runs `set_fact: {generated_endpoint: "..."}`. Can that variable be used in a later play? Why does the answer differ from a variable declared only in play `vars`?
 
-**Câu 5.** Một role được gọi qua `include_role` với `public: false`. Task sau role muốn đọc `web_service_package` trong `vars/main.yml` của role. Điều gì cần lưu ý? Có cách nào thiết kế interface rõ hơn?
+**Question 5.** A role is invoked via `include_role` with `public: false`. A task after the role wants to read `web_service_package` from the role's `vars/main.yml`. What should be noted, and how can the interface be designed more cleanly?
 
-**Câu 6.** Host `web01` đã chạy `set_fact` nhưng `web02` chưa chạy vì `serial: 1`. Task trên `web01` đọc `hostvars['web02']['deployment_marker']` có chắc thành công không?
+**Question 6.** Host `web01` has run `set_fact`, while `web02` has not because `serial: 1` is active. Is a task on `web01` reading `hostvars['web02']['deployment_marker']` guaranteed to succeed?
 
-**Gợi ý đáp án:** (1) `web01=8081`, `web02=9090`. (2) Không; đặt ở nguồn phù hợp dùng cho cả hai play, chẳng hạn inventory host/group vars, `--extra-vars` khi cần hoặc biến host chủ động tạo trong runtime. (3) Role vars có ưu tiên cao hơn host vars; chuyển tùy chọn public sang `defaults/main.yml` và tài liệu hóa giao diện. (4) Có trong cùng lần chạy nếu host đã tạo thành công, vì `set_fact` tạo host-scoped variable. (5) Role vars/defaults không được công bố ra ngoài theo cách include này; nên dùng output được tài liệu hóa hoặc công bố có chủ đích. (6) Không; biến của host thứ hai chưa chắc tồn tại.
+**Answer hints:** (1) `web01=8081`, `web02=9090`. (2) No; place shared data in an appropriate source for both plays, such as inventory host/group vars, `--extra-vars` when appropriate, or runtime host variables created intentionally. (3) Role vars outrank host vars; move public options to `defaults/main.yml` and document the interface. (4) Yes, within the same run if the host created it successfully, because `set_fact` creates a host-scoped variable. (5) Role vars/defaults are not exposed externally under this include mode; use documented outputs or intentional exposure. (6) No; the second host's variable may not exist yet.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html)
 - [Ansible — Variable precedence and scope](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html)

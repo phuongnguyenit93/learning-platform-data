@@ -1,29 +1,29 @@
-# API hướng tài nguyên và API hướng thao tác
+# Resource-Oriented APIs and Operation-Oriented APIs
 
-## 1. Hai cách đặt câu hỏi khi thiết kế giao diện API
+## 1. Two Ways to Frame an API Design
 
-Giả sử một hệ thống bán hàng muốn cho ứng dụng đối tác thực hiện ba việc: xem đơn hàng, cập nhật địa chỉ giao hàng và yêu cầu xác nhận đơn. Có ít nhất hai cách tổ chức API:
+Suppose a sales system wants partner applications to perform three tasks: view an order, update a shipping address, and request order confirmation. There are at least two ways to organize the API:
 
-- **Hướng tài nguyên** (*resource-oriented API*): mô hình hóa những đối tượng có danh tính, trạng thái và vòng đời như `orders`, `shipments`, `reservations`; các thao tác giao tiếp xoay quanh chúng.
-- **Hướng thao tác** (*operation-oriented API*): mô hình hóa những **hành động hoặc năng lực nghiệp vụ** mà hệ thống cung cấp, chẳng hạn `calculateShippingFee`, `confirmOrder` hoặc `reserveInventory`; bên gọi yêu cầu hệ thống thực hiện một hành động có tên rõ ràng.
+- **Resource-oriented API:** models entities with identity, state, and lifecycle such as `orders`, `shipments`, and `reservations`; interactions revolve around them.
+- **Operation-oriented API:** models **business actions or capabilities** the system provides, such as `calculateShippingFee`, `confirmOrder`, or `reserveInventory`; callers invoke a clearly named action.
 
-Hai kiểu này giúp diễn đạt **hợp đồng giao tiếp giữa các hệ thống**, nhưng đặt trọng tâm vào những điều khác nhau. Chúng cũng không phải hai giao thức truyền thông riêng biệt: cả hai đều có thể dùng HTTP và JSON. Một API thực tế có thể kết hợp hai kiểu nếu quy tắc đặt tên, hành vi và lỗi được nhất quán.
+Both styles express **the communication contract between systems**, emphasizing different aspects. They are also not separate transport protocols: both can use HTTP and JSON. A real API may combine both styles as long as naming, behavior, and error conventions remain consistent.
 
-| Câu hỏi thiết kế | Hướng tài nguyên | Hướng thao tác |
+| Design Question | Resource-Oriented | Operation-Oriented |
 | --- | --- | --- |
-| Đơn vị trung tâm là gì? | Tài nguyên có danh tính và trạng thái | Lệnh hoặc hành động nghiệp vụ |
-| Bên gọi nghĩ theo cách nào? | “Tôi cần đọc/tạo/sửa/xóa tài nguyên nào?” | “Tôi muốn hệ thống làm việc gì?” |
-| Hình thức HTTP thường gặp | `GET /orders/{id}`, `PATCH /orders/{id}`, `POST /orders` | `POST /orders/{id}:confirm`, `POST /operations/calculate-shipping` |
-| Điểm cần mô tả rõ | Định danh, biểu diễn, quan hệ, vòng đời | Điều kiện thực hiện, tham số, hiệu ứng, kết quả |
-| Rủi ro thiết kế | Ép quy trình nghiệp vụ phức tạp thành sửa một trường | Tạo quá nhiều endpoint hành động, khó thống nhất quy ước |
+| What is the central unit? | A resource with identity and state | A business command or action |
+| How does the caller think? | "Which resource do I need to read/create/update/delete?" | "What task do I want the system to perform?" |
+| Common HTTP shape | `GET /orders/{id}`, `PATCH /orders/{id}`, `POST /orders` | `POST /orders/{id}:confirm`, `POST /operations/calculate-shipping` |
+| What needs explicit definition? | Identity, representations, relationships, lifecycle | Preconditions, parameters, effects, outcomes |
+| Design risk | Forcing complex workflows into a single-field update | Creating too many ad-hoc action endpoints with inconsistent conventions |
 
-Không nên kết luận “hướng tài nguyên luôn tốt hơn” hoặc “hướng thao tác là API sai”. **Mô hình phù hợp phụ thuộc vào bản chất nghiệp vụ, cách bên tiêu thụ dùng hệ thống và những bảo đảm cần đưa vào hợp đồng.**
+Never conclude "resource-oriented is always better" or "operation-oriented is wrong." **The right model depends on the business domain, how consumers use the system, and the guarantees the contract must uphold.**
 
-## 2. API hướng tài nguyên: biểu diễn những đối tượng ổn định
+## 2. Resource-Oriented APIs: Representing Stable Entities
 
-**Tài nguyên** là một khái niệm được API định danh để người dùng có thể tham chiếu và tương tác. Ví dụ: đơn hàng, mặt hàng, kiện giao, hồ sơ khách hàng hoặc yêu cầu hoàn tiền. Tài nguyên không nhất thiết tương ứng với một hàng trong cơ sở dữ liệu. Một tài nguyên có thể là kết quả tổng hợp từ nhiều bảng, nhiều dịch vụ hoặc một phép tính theo thời điểm.
+A **resource** is a concept identified by the API so consumers can reference and interact with it. Examples include an order, line item, shipment, customer profile, or refund request. A resource does not have to correspond one-to-one with a database row. It can be an aggregation across tables, multiple services, or a point-in-time computation.
 
-Chẳng hạn, dịch vụ bán hàng công bố:
+For example, the sales service exposes:
 
 ```http
 GET /v1/orders/ORD-5831 HTTP/1.1
@@ -32,7 +32,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Một phản hồi minh họa:
+An illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -54,39 +54,39 @@ ETag: "order-5831-rev-7"
 }
 ```
 
-Tài nguyên `/v1/orders/ORD-5831` có danh tính `ORD-5831`; biểu diễn JSON cho biết trạng thái hiện tại và dữ liệu mà bên gọi được phép thấy. Trong thực tế, API phải công bố rõ tiền tệ, đơn vị tiền, cách tính giá, trạng thái và quy tắc phân quyền. Những giá trị và đường dẫn ở đây chỉ nhằm minh họa.
+The resource `/v1/orders/ORD-5831` has identity `ORD-5831`; the JSON representation shows its current state and the fields the caller is permitted to view. In production, the API must explicitly specify currency, monetary units, pricing rules, statuses, and authorization rules. These values and paths are purely illustrative.
 
-### 2.1. Danh từ trong URI, ý nghĩa trong phương thức HTTP
+### 2.1. Nouns in the URI, Semantics in the HTTP Method
 
-Với API tài nguyên trên HTTP, cách tổ chức quen thuộc là URI đặt tên tài nguyên, còn **HTTP method thể hiện thao tác chung**:
+In resource-oriented HTTP APIs, a familiar convention is naming resources in the URI while using **HTTP methods to express generic operations**:
 
-| Phương thức | Ví dụ | Ý nghĩa thường dùng | Thuộc tính HTTP |
+| Method | Example | Typical Meaning | HTTP Properties |
 | --- | --- | --- | --- |
-| `GET` | `GET /v1/orders/ORD-5831` | Đọc biểu diễn đơn hàng | Safe và idempotent |
-| `POST` | `POST /v1/orders` | Gửi dữ liệu để tập hợp tài nguyên xử lý, thường dùng tạo đơn | Không mặc nhiên safe hoặc idempotent |
-| `PUT` | `PUT /v1/orders/ORD-5831` | Tạo/thay thế trạng thái biểu diễn của tài nguyên đích theo hợp đồng | Idempotent về hiệu ứng dự kiến |
-| `PATCH` | `PATCH /v1/orders/ORD-5831` | Áp dụng một tập thay đổi lên tài nguyên | Không mặc nhiên idempotent; phụ thuộc phép sửa |
-| `DELETE` | `DELETE /v1/orders/ORD-5831` | Yêu cầu loại bỏ liên kết tài nguyên đích theo ngữ nghĩa dịch vụ | Idempotent về hiệu ứng dự kiến |
+| `GET` | `GET /v1/orders/ORD-5831` | Retrieve a representation of the order | Safe and idempotent |
+| `POST` | `POST /v1/orders` | Submit data for the collection resource to process, often creating an order | Not safe or idempotent by default |
+| `PUT` | `PUT /v1/orders/ORD-5831` | Create or replace the target resource's representation per contract | Idempotent in intended effect |
+| `PATCH` | `PATCH /v1/orders/ORD-5831` | Apply a set of partial modifications to a resource | Not idempotent by default; depends on the patch operation |
+| `DELETE` | `DELETE /v1/orders/ORD-5831` | Request removal of the target resource's association per service semantics | Idempotent in intended effect |
 
-**Safe** nghĩa là bên gọi không yêu cầu một thay đổi trạng thái như hiệu ứng chủ đích của thao tác; server vẫn có thể ghi log hoặc thống kê. **Idempotent** nghĩa là tác động dự kiến của nhiều yêu cầu giống hệt nhau tương đương một yêu cầu, không có nghĩa HTTP status hoặc response luôn giống nhau. Ví dụ gọi `DELETE` lần đầu có thể trả `204` và lần sau `404`, trong khi tài nguyên vẫn đã bị loại bỏ như mong muốn.
+**Safe** means the caller is not requesting a state change as the intended effect of the operation; the server may still write logs or analytics. **Idempotent** means the intended effect of multiple identical requests is equivalent to one request—not that the HTTP status code or response body must always be identical. For instance, the first `DELETE` may return `204` and a subsequent one `404`, while the resource remains removed as intended.
 
-Không nên dùng `GET /orders/ORD-5831/delete` để xóa đơn hoặc `GET /orders/ORD-5831/confirm` để xác nhận đơn. Các thao tác `GET` có thể được gọi lại bởi trình duyệt, cache hay hệ thống kiểm tra liên kết; dùng chúng để gây tác dụng phụ nghiệp vụ sẽ vi phạm ngữ nghĩa HTTP và tạo rủi ro.
+Do not use `GET /orders/ORD-5831/delete` to delete an order or `GET /orders/ORD-5831/confirm` to confirm one. `GET` requests can be re-invoked by browsers, caches, or link checkers; using them to trigger business side effects violates HTTP semantics and introduces risk.
 
-### 2.2. Tập hợp, tài nguyên đơn và tài nguyên con
+### 2.2. Collections, Singleton Resources, and Sub-Resources
 
-Một mô hình minh họa:
+An illustrative hierarchy:
 
 ```text
-/v1/orders                     - tập hợp đơn hàng
-/v1/orders/ORD-5831            - một đơn hàng
-/v1/orders/ORD-5831/items      - các dòng hàng của đơn
-/v1/orders/ORD-5831/shipments  - các kiện giao liên quan
-/v1/shipments/SHP-9027         - một kiện giao có danh tính riêng
+/v1/orders                     - order collection
+/v1/orders/ORD-5831            - a single order
+/v1/orders/ORD-5831/items      - line items of the order
+/v1/orders/ORD-5831/shipments  - related shipments
+/v1/shipments/SHP-9027         - a shipment with its own identity
 ```
 
-Khi quan hệ sở hữu hữu ích cho bên gọi, URI lồng nhau có thể dễ hiểu. Tuy vậy, không nên lồng vô hạn kiểu `/customers/{id}/orders/{id}/items/{id}/...` nếu tài nguyên con đã có danh tính độc lập và có thể truy cập qua URI ngắn hơn. **URI mô tả cách bên ngoài tham chiếu dữ liệu**, không buộc phải phản chiếu cấu trúc bảng hoặc toàn bộ cây đối tượng bên trong.
+When ownership relationships help callers, nested URIs can be intuitive. However, avoid unbounded nesting such as `/customers/{id}/orders/{id}/items/{id}/...` when child resources already have independent identities and can be reached via shorter URIs. **URIs describe how external callers reference data**—they do not have to mirror internal tables or the entire object graph.
 
-Với `GET /v1/orders`, hợp đồng cần nêu cách lọc, sắp xếp, phân trang, giới hạn dữ liệu và quyền xem danh sách. Ví dụ:
+For `GET /v1/orders`, the contract must specify filtering, sorting, pagination, page limits, and list permissions. For example:
 
 ```http
 GET /v1/orders?status=DRAFT&limit=20&cursor=eyJpZCI6... HTTP/1.1
@@ -94,11 +94,11 @@ Host: orders.example.test
 Authorization: Bearer <access-token>
 ```
 
-`cursor` là một giá trị opaque do server tạo; client không nên tự suy diễn cấu trúc hay thay đổi nội dung. Không được mặc định tất cả người có quyền đọc một đơn cũng có quyền liệt kê mọi đơn hàng.
+`cursor` is an opaque server-generated token; clients should not parse its structure or modify it. Never assume every caller allowed to read one order is also allowed to list all orders.
 
-### 2.3. Tạo và cập nhật tài nguyên
+### 2.3. Creating and Updating Resources
 
-Ví dụ tạo đơn hàng:
+Order-creation example:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -111,7 +111,7 @@ Idempotency-Key: create-ORD-5831
 }
 ```
 
-Một phản hồi phù hợp khi tạo thành công:
+An appropriate success response:
 
 ```http
 HTTP/1.1 201 Created
@@ -124,9 +124,9 @@ Content-Type: application/json
 }
 ```
 
-`201 Created` cùng `Location` giúp bên gọi nhận diện tài nguyên mới. Header `Idempotency-Key` trong ví dụ là **cơ chế ứng dụng tự quy định**, không phải thuộc tính tự động của mọi request `POST`. Cần công bố phạm vi, thời hạn lưu khóa, xử lý payload khác nhau và cách trả lại kết quả khi retry.
+`201 Created` paired with `Location` helps callers identify the newly created resource. The `Idempotency-Key` header in this example is an **application-defined mechanism**, not an automatic property of every `POST` request. Document its scope, key retention window, handling of mismatched payloads, and how retry responses are returned.
 
-Ví dụ thay đổi địa chỉ của đơn còn ở `DRAFT`:
+Example of updating the shipping address while an order is still in `DRAFT`:
 
 ```http
 PATCH /v1/orders/ORD-5831 HTTP/1.1
@@ -141,15 +141,15 @@ If-Match: "order-5831-rev-7"
 }
 ```
 
-Ở đây `application/merge-patch+json` diễn tả JSON Merge Patch theo RFC 7396. Với Merge Patch, **các thuộc tính không xuất hiện trong patch được giữ nguyên**; giá trị `null` trong patch yêu cầu xóa thuộc tính tương ứng. Trong ví dụ, `city` được đổi thành `Da Nang` và `country` được đặt thành `VN`, còn các trường khác của `shippingAddress` (nếu có) vẫn giữ nguyên. Thiết kế thực tế cần công bố trường nào có thể sửa hoặc xóa và cách kiểm tra các trường bắt buộc để tránh thay đổi dữ liệu ngoài ý muốn.
+Here `application/merge-patch+json` expresses JSON Merge Patch per RFC 7396. With Merge Patch, **properties omitted from the patch remain unchanged**, while a `null` value deletes the corresponding property. In the example, `city` changes to `Da Nang` and `country` is set to `VN`, while any other fields in `shippingAddress` remain intact. Real designs must document which fields are editable or deletable and validate required fields to prevent unintended data changes.
 
-`If-Match` buộc server chỉ áp dụng thay đổi nếu phiên bản tài nguyên còn khớp với ETag mà client đã đọc; nếu không khớp, server thông thường trả `412 Precondition Failed`. Đây là cách giảm nguy cơ một ứng dụng ghi đè thay đổi của ứng dụng khác. Để cơ chế này hữu ích, server phải thực thi điều kiện một cách nguyên tử tại điểm thay đổi trạng thái.
+`If-Match` instructs the server to apply the update only if the resource version still matches the ETag the client read; otherwise, the server typically returns `412 Precondition Failed`. This reduces the risk of one application overwriting another's update. For this check to work reliably, the server must enforce the precondition atomically at the point of state change.
 
-## 3. API hướng thao tác: diễn đạt trực tiếp năng lực nghiệp vụ
+## 3. Operation-Oriented APIs: Expressing Business Capabilities Directly
 
-**API hướng thao tác** tổ chức giao diện quanh các hành động có tên như `confirmOrder`, `calculateShippingFee`, `issueRefund`, `reserveStock`. Cách mô hình này gần với ý tưởng **RPC (Remote Procedure Call)**: client gọi một thao tác có tham số và nhận kết quả, dù cách truyền tải có thể khác nhau. API hướng thao tác có thể dùng HTTP/JSON, gRPC hoặc giao thức khác; RPC là khái niệm về cách gọi, không đồng nghĩa với riêng một thư viện hay một đường dẫn.
+**Operation-oriented APIs** organize the interface around named actions such as `confirmOrder`, `calculateShippingFee`, `issueRefund`, and `reserveStock`. This modeling resembles **RPC (Remote Procedure Call)**: the client invokes a parameterized operation and receives a result, regardless of transport. Operation-oriented APIs can run over HTTP/JSON, gRPC, or other protocols; RPC is a calling style, not a single library or URL format.
 
-Ví dụ một thao tác xác nhận đơn:
+Example of an order-confirmation operation:
 
 ```http
 POST /v1/order-operations/confirm HTTP/1.1
@@ -164,7 +164,7 @@ Idempotency-Key: confirm-ORD-5831-once
 }
 ```
 
-Phản hồi thành công minh họa:
+Illustrative success response:
 
 ```http
 HTTP/1.1 200 OK
@@ -178,64 +178,64 @@ Content-Type: application/json
 }
 ```
 
-Thay vì nói “hãy sửa trường `status` thành `CONFIRMED`”, bên tiêu thụ nói rõ “hãy **xác nhận đơn**”. Phía cung cấp có thể kiểm tra quyền, địa chỉ, tình trạng hàng, hạn thanh toán và các bất biến nghiệp vụ trước khi thay đổi trạng thái. Hợp đồng cần làm rõ kết quả khi đơn đã xác nhận, bị hủy, không đủ hàng hoặc có request xác nhận đến đồng thời.
+Instead of saying "set the `status` field to `CONFIRMED`," the consumer explicitly says "**confirm this order**." The provider can verify permissions, address validity, stock availability, payment deadlines, and business invariants before transitioning state. The contract must clarify what happens if the order is already confirmed, cancelled, out of stock, or receives concurrent confirmation requests.
 
-### 3.1. Đặt tên thao tác rõ mục đích
+### 3.1. Naming Operations with Clear Intent
 
-Một số cách biểu diễn thường gặp:
+Common forms include:
 
-| Hình thức | Ví dụ | Ghi chú |
+| Form | Example | Notes |
 | --- | --- | --- |
-| Thao tác đặt trong đường dẫn | `POST /v1/orders/ORD-5831:confirm` | Nhấn mạnh hành động trên đơn cụ thể; `:confirm` chỉ là quy ước URI của API, không phải cú pháp đặc biệt được HTTP định nghĩa |
-| Endpoint hành động độc lập | `POST /v1/order-operations/confirm` | Tham số `orderId` nằm trong body; phù hợp giao diện RPC qua HTTP |
-| Tài nguyên thể hiện yêu cầu thực hiện | `POST /v1/order-confirmations` | Một lựa chọn hướng tài nguyên nếu “lượt xác nhận” có danh tính, trạng thái hoặc cần theo dõi riêng |
+| Action appended to resource path | `POST /v1/orders/ORD-5831:confirm` | Emphasizes an action on a specific order; `:confirm` is an API URI convention, not special HTTP syntax |
+| Standalone action endpoint | `POST /v1/order-operations/confirm` | `orderId` is passed in the body; fits RPC-over-HTTP interfaces |
+| Resource representing the action request | `POST /v1/order-confirmations` | A resource-oriented option when a "confirmation attempt" has its own identity, status, or tracking needs |
 
-Ba cách có thể phục vụ cùng một nhu cầu nhưng làm nổi bật những đối tượng khác nhau. Tránh tạo nhiều cách tương đương mà không có lý do, vì bên tiêu thụ khó biết phương thức nào là hợp đồng chính thức.
+All three can satisfy the same requirement while highlighting different entities. Avoid exposing multiple equivalent styles without reason, as consumers will struggle to tell which one is the canonical contract.
 
-### 3.2. Hợp đồng của một hành động cần gì?
+### 3.2. What Does an Action Contract Need?
 
-Đối với `confirmOrder`, một hợp đồng đủ dùng cần mô tả:
+For `confirmOrder`, a solid contract must describe:
 
-- **Đầu vào:** mã đơn, kỳ vọng phiên bản, thông tin xác thực và khóa chống trùng nếu có.
-- **Tiền điều kiện:** đơn tồn tại và thuộc phạm vi quyền gọi; trạng thái cho phép xác nhận; dữ liệu đơn đầy đủ; những điều kiện thanh toán/tồn kho được đáp ứng.
-- **Hiệu ứng khi thành công:** đơn chuyển sang trạng thái đã xác nhận, thời điểm và revision được ghi nhận; việc gửi sự kiện hay kích hoạt nghiệp vụ phụ thuộc phải có quy tắc rõ.
-- **Khi thất bại:** hệ thống có tạo một phần tác dụng phụ hay không, mã lỗi và khả năng thử lại; nếu cần bù trừ, cơ chế nào được công bố.
-- **Khi gọi lặp:** thao tác có idempotent về nghiệp vụ không; khóa chống trùng được dùng thế nào, trong bao lâu; phản hồi khi đơn đã xác nhận là gì.
-- **Hiệu năng và độ tin cậy:** timeout, giới hạn tần suất, xử lý đồng bộ hay bất đồng bộ, cách quan sát tiến độ.
+- **Inputs:** order ID, expected revision, authentication credentials, and duplicate-prevention key if applicable.
+- **Preconditions:** order exists and is within the caller's scope; current state permits confirmation; order data is complete; payment/inventory requirements are met.
+- **Success effects:** order transitions to confirmed, timestamp and revision are recorded; any emitted events or downstream triggers must follow explicit rules.
+- **Failure behavior:** whether partial side effects can occur, error codes, and retryability; if compensation is needed, what mechanism is exposed.
+- **Repeated calls:** whether the operation is business-idempotent; how duplicate-prevention keys work and for how long; what is returned if the order is already confirmed.
+- **Performance and reliability:** timeouts, rate limits, synchronous vs. asynchronous execution, and how progress is observed.
 
-Các điểm này là **hợp đồng hành vi**. Một endpoint hành động mang tên rõ nhưng thiếu quy tắc về kết quả và retry vẫn rất khó tích hợp an toàn.
+These items form the **behavioral contract**. A clearly named action endpoint without explicit outcome and retry rules is still difficult to integrate safely.
 
-### 3.3. Thao tác chỉ tính toán và thao tác làm thay đổi trạng thái
+### 3.3. Pure Computation Operations vs. State-Changing Operations
 
-Không phải mọi hành động đều tạo tác dụng phụ. Ví dụ `calculateShippingFee` có thể chỉ tính báo giá vận chuyển mà không đặt dịch vụ hay phát sinh thanh toán. Vì đầu vào phức tạp, một API có thể biểu diễn thao tác tính toán bằng `POST /v1/shipping-operations/calculate-fee`, body chứa địa chỉ và danh sách kiện.
+Not every action produces side effects. For example, `calculateShippingFee` may compute a shipping quote without booking a carrier or initiating payment. Because inputs can be complex, an API might expose `POST /v1/shipping-operations/calculate-fee` with a body containing destination address and parcel list.
 
-Tuy nhiên, **HTTP `POST` không mặc nhiên có tính safe hay idempotent**, kể cả khi một thao tác nghiệp vụ được thiết kế để chỉ tính toán. Nếu hợp đồng cam kết không làm thay đổi trạng thái nghiệp vụ và trả kết quả có thể tính lại an toàn, cần ghi rõ. Dùng `POST` cho truy vấn cũng có hệ quả về cách dùng cache HTTP và công cụ trung gian; không nên giả định nó được cache tự động như `GET`.
+However, **HTTP `POST` is not safe or idempotent by default**, even when a business operation is designed to compute without side effects. If the contract promises zero state change and safe recomputation, state it explicitly. Using `POST` for queries also affects HTTP caching and intermediaries; do not assume it is cached automatically like `GET`.
 
-Nếu kết quả tính toán có thể tham chiếu và được sử dụng về sau, có thể xem báo giá như một tài nguyên `/v1/shipping-quotes/{id}`. Việc chuyển từ thao tác thuần sang tài nguyên có danh tính nên dựa trên nhu cầu nghiệp vụ, không chỉ để tuân theo một kiểu đặt URL.
+If calculation results must be referenced and used later, you can model a quote as a resource `/v1/shipping-quotes/{id}`. Moving from a pure operation to an identified resource should be driven by business needs, not merely to satisfy a URL naming preference.
 
-## 4. Cùng một nghiệp vụ dưới hai góc nhìn
+## 4. The Same Business Flow from Two Perspectives
 
-Xét chuỗi “tạo đơn → xác nhận đơn → theo dõi giao hàng”.
+Consider the flow "create order → confirm order → track shipment."
 
 ```mermaid
 flowchart LR
-    subgraph R["Cách hướng tài nguyên"]
+    subgraph R["Resource-oriented approach"]
         R1["POST /orders"] --> R2["GET /orders/{id}"]
         R2 --> R3["POST /order-confirmations"]
         R3 --> R4["GET /shipments/{id}"]
     end
-    subgraph O["Cách hướng thao tác"]
+    subgraph O["Operation-oriented approach"]
         O1["POST /operations/create-order"] --> O2["POST /operations/get-order"]
         O2 --> O3["POST /operations/confirm-order"]
         O3 --> O4["POST /operations/track-shipment"]
     end
 ```
 
-Hai luồng là **sơ đồ đối chiếu hình thức**, không hàm ý mọi RPC HTTP bắt buộc dùng `POST` cho thao tác đọc, hoặc mọi API tài nguyên phải tạo thêm tài nguyên xác nhận. Một thiết kế thực tế có thể đọc đơn bằng `GET`, nhưng dùng hành động `POST /orders/{id}:confirm` khi xác nhận cần kiểm tra nhiều điều kiện nghiệp vụ.
+These two flows are **illustrative structural comparisons**; they do not imply that every HTTP RPC API must use `POST` for reads, or that every resource API must introduce a separate confirmation resource. A practical design can read orders with `GET` while using `POST /orders/{id}:confirm` when confirmation checks rich business rules.
 
-### 4.1. Khi nào “cập nhật trạng thái” chưa đủ?
+### 4.1. When "Updating Status" Is Not Enough
 
-Giả sử một ứng dụng gửi:
+Suppose an application sends:
 
 ```http
 PATCH /v1/orders/ORD-5831 HTTP/1.1
@@ -244,18 +244,18 @@ Content-Type: application/merge-patch+json
 {"status": "CONFIRMED"}
 ```
 
-Hình thức này **có thể hợp lệ** nếu hợp đồng cho phép client yêu cầu chuyển trạng thái và server kiểm tra đầy đủ điều kiện nghiệp vụ. Nhưng nó dễ gợi nhầm rằng `status` chỉ là một trường có thể sửa tự do. Khi xác nhận đơn làm phát sinh hàng loạt cam kết (giữ tồn, tính phí, kích hoạt giao hàng), một hành động có tên thường giúp diễn tả **ý định** tốt hơn.
+This form **can be valid** if the contract lets clients request state transitions and the server enforces all business rules. Yet it easily invites the misconception that `status` is an ordinary field anyone can edit freely. When confirming an order triggers multiple commitments (reserving stock, charging fees, initiating fulfillment), a named action expresses **intent** much more clearly.
 
-Vì vậy, lựa chọn không chỉ nằm ở “URI có danh từ hay động từ”, mà ở **client được phép yêu cầu trạng thái đích hay yêu cầu một năng lực nghiệp vụ có điều kiện**. Bên cung cấp vẫn phải bảo vệ bất biến trong cả hai cách.
+Thus the choice is not merely "noun vs. verb in the URI," but **whether the caller asks for a target state or invokes a conditional business capability**. Either way, the provider must enforce invariants.
 
-### 4.2. Nếu xác nhận kéo dài, mô hình hóa kết quả ra sao?
+### 4.2. Modeling Long-Running Confirmations
 
-Giả sử việc xác nhận đòi hỏi liên lạc với hệ thống thanh toán và kho, có thể mất nhiều thời gian. Có hai lựa chọn hợp đồng thường gặp:
+Suppose confirmation must contact payment and inventory systems and can take significant time. Two contract options are common:
 
-1. **Đồng bộ:** API chỉ trả thành công sau khi kết quả xác nhận đã rõ. Bên gọi phải có timeout phù hợp; timeout không chứng minh giao dịch chưa xảy ra.
-2. **Bất đồng bộ:** API tiếp nhận một yêu cầu và trả `202 Accepted`, kèm URI tài nguyên tiến độ để client tra cứu. `202` chỉ khẳng định đã tiếp nhận xử lý, **chưa cam kết nghiệp vụ đã hoàn tất**.
+1. **Synchronous:** the API returns success only after confirmation is definitively resolved. Callers must enforce suitable timeouts; a timeout does not prove the transaction never happened.
+2. **Asynchronous:** the API accepts the request and returns `202 Accepted` with an operation/progress resource URI for tracking. `202` only confirms receipt for processing—**not that the business operation finished**.
 
-Ví dụ cho mô hình bất đồng bộ:
+Example of the asynchronous model:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -268,140 +268,140 @@ Content-Type: application/json
 }
 ```
 
-Sau đó client có thể gọi `GET /v1/operations/OP-7781`. Endpoint yêu cầu hành động và endpoint đọc tiến độ là hai khái niệm khác nhau; **hoàn toàn có thể kết hợp hướng thao tác để khởi chạy công việc và hướng tài nguyên để theo dõi nó**. Cần công bố quy tắc hết hạn, trạng thái lỗi, retry, phân quyền, thời hạn lưu kết quả và liệu công việc có thể hủy hay không.
+The client can then query `GET /v1/operations/OP-7781`. The action-submission endpoint and the progress-reading endpoint are distinct concepts; **it is entirely valid to use an operation-oriented call to start work and a resource-oriented endpoint to track it**. Publish expiration rules, error states, retries, authorization, result retention, and whether the operation can be cancelled.
 
-## 5. So sánh cách xử lý HTTP, lỗi và khả năng tương thích
+## 5. Comparing HTTP Handling, Errors, and Compatibility
 
-### 5.1. Sự khác biệt về HTTP method có tác động thật
+### 5.1. HTTP Method Differences Have Real Consequences
 
-| Nhu cầu | Hướng tài nguyên phổ biến | Hướng thao tác phổ biến | Điều cần kiểm tra |
+| Need | Common Resource-Oriented Form | Common Operation-Oriented Form | What to Verify |
 | --- | --- | --- | --- |
-| Đọc dữ liệu | `GET /products/{id}` | `POST /operations/get-product` hoặc RPC read | `GET` có ngữ nghĩa safe/idempotent và cách hỗ trợ cache chuẩn hơn |
-| Tạo đối tượng | `POST /orders` | `POST /operations/create-order` | Thông báo ID và cách đối chiếu khi mất phản hồi |
-| Thay đổi một phần | `PATCH /orders/{id}` | `POST /operations/update-shipping-address` | Kiểu patch, tiền điều kiện, xung đột đồng thời |
-| Kích hoạt nghiệp vụ | `POST /order-confirmations` | `POST /orders/{id}:confirm` | Kết quả nghiệp vụ, idempotency, tác dụng phụ |
-| Công việc chạy lâu | `POST /jobs` rồi `GET /jobs/{id}` | `POST /operations/rebuild-index` rồi tra cứu operation | Phân biệt đã nhận yêu cầu với đã hoàn tất |
-| Thao tác hàng loạt | `POST /batch-jobs` hoặc tài nguyên lô | `POST /operations/approve-orders` | Kết quả một phần, giới hạn lô, retry, idempotency |
+| Read data | `GET /products/{id}` | `POST /operations/get-product` or RPC read | `GET` provides safe/idempotent semantics and standard caching support |
+| Create entity | `POST /orders` | `POST /operations/create-order` | ID return and reconciliation when response is lost |
+| Partial update | `PATCH /orders/{id}` | `POST /operations/update-shipping-address` | Patch format, preconditions, concurrency conflicts |
+| Trigger business transition | `POST /order-confirmations` | `POST /orders/{id}:confirm` | Business outcome, idempotency, side effects |
+| Long-running job | `POST /jobs` then `GET /jobs/{id}` | `POST /operations/rebuild-index` then query operation | Distinguish request acceptance from task completion |
+| Batch processing | `POST /batch-jobs` or batch resource | `POST /operations/approve-orders` | Partial results, batch limits, retries, idempotency |
 
-Khi dùng HTTP, **đừng bỏ qua ngữ nghĩa HTTP chỉ vì API hướng thao tác**. Một endpoint lệnh có thể dùng `POST`, nhưng vẫn nên dùng mã trạng thái có ý nghĩa, `Content-Type`, kiểm soát xác thực và quy tắc về tính nhất quán.
+When using HTTP, **do not ignore HTTP semantics just because an API is operation-oriented**. A command endpoint may use `POST`, yet should still use meaningful status codes, `Content-Type`, authentication controls, and consistency rules.
 
-### 5.2. Phân biệt lỗi hình dạng với lỗi nghiệp vụ
+### 5.2. Distinguishing Shape Errors from Business Errors
 
-Một hợp đồng ví dụ cho `confirmOrder`:
+Example contract for `confirmOrder`:
 
-| Tình huống | HTTP gợi ý | Ý nghĩa |
+| Scenario | Suggested HTTP Status | Meaning |
 | --- | --- | --- |
-| JSON sai, trường bắt buộc thiếu | `400 Bad Request` | Yêu cầu không hợp lệ |
-| Thiếu hoặc sai credential | `401 Unauthorized` | Chưa có xác thực hợp lệ |
-| Client không có quyền xác nhận đơn này | `403 Forbidden` | Không được thực hiện thao tác |
-| Đơn không tồn tại theo chính sách truy cập | `404 Not Found` | Không tìm thấy hoặc cố ý không tiết lộ tài nguyên |
-| Đơn đã bị hủy, không thể xác nhận | `409 Conflict` | Trạng thái hiện tại mâu thuẫn với lệnh |
-| `If-Match` không khớp ETag | `412 Precondition Failed` | Dữ liệu đã thay đổi kể từ lúc đọc |
-| Quá giới hạn yêu cầu | `429 Too Many Requests` | Phải tuân thủ chính sách chờ/thử lại |
-| Dịch vụ phụ thuộc tạm không khả dụng | `503 Service Unavailable` | Có thể cân nhắc thử lại an toàn |
+| Malformed JSON, missing required field | `400 Bad Request` | Invalid request |
+| Missing or invalid credentials | `401 Unauthorized` | Lacks valid authentication |
+| Client lacks permission to confirm this order | `403 Forbidden` | Not authorized to perform action |
+| Order does not exist under access policy | `404 Not Found` | Not found or intentionally concealed |
+| Order already cancelled, cannot confirm | `409 Conflict` | Current state conflicts with the command |
+| `If-Match` does not match ETag | `412 Precondition Failed` | Resource changed since it was read |
+| Request quota exceeded | `429 Too Many Requests` | Must respect wait/retry policy |
+| Downstream dependency temporarily unavailable | `503 Service Unavailable` | May consider safe retry |
 
-Mã lỗi có cấu trúc nên giúp consumer phân biệt trường hợp, ví dụ `ORDER_CANCELLED` và `INSUFFICIENT_STOCK` có thể cùng thuộc nhóm lỗi trạng thái nhưng dẫn tới xử lý khác nhau. Không nên gắn tất cả lỗi nghiệp vụ vào `200` rồi yêu cầu phía gọi tự đoán từ một chuỗi `message`; nếu thiết kế như vậy, hợp đồng phải cực kỳ rõ ràng và chấp nhận những hệ quả về giám sát và trung gian HTTP.
+Structured error codes should let consumers distinguish causes—for instance, `ORDER_CANCELLED` and `INSUFFICIENT_STOCK` are both state-related errors yet require different handling. Avoid returning HTTP `200` for every business failure and expecting callers to parse a human-readable `message` string; if you do, the contract must be exceptionally explicit and accept the monitoring and HTTP-intermediary consequences.
 
-### 5.3. Sự thay đổi được xem là phá vỡ hợp đồng ở cả hai kiểu
+### 5.3. Breaking Changes in Both Styles
 
-API hướng tài nguyên có thể bị phá vỡ khi xóa trường bắt buộc, đổi đơn vị tiền, thay cấu trúc URI, đổi ý nghĩa `PATCH` hoặc thay quy tắc cache. API hướng thao tác có thể bị phá vỡ khi đổi tên operation, thêm tham số bắt buộc, đổi ý nghĩa “thành công”, loại bỏ trạng thái hoặc thay quy tắc retry.
+A resource-oriented API breaks when required fields are removed, currency units change, URI structures shift, `PATCH` semantics alter, or cache policies break assumptions. An operation-oriented API breaks when an operation is renamed, required parameters are added, the meaning of "success" changes, statuses are removed, or retry rules shift.
 
-Hai bên cần thống nhất khả năng bỏ qua trường response chưa biết, cách mở rộng enum, quy tắc versioning và lịch ngừng phiên bản cũ. **Thêm `/v2` hoặc tên operation mới không tự bảo đảm tương thích**; phải xác định consumer nào bị ảnh hưởng và cách di trú.
+Both sides must agree on ignoring unknown response fields, enum extension behavior, versioning rules, and deprecation schedules. **Adding `/v2` or a new operation name does not automatically guarantee compatibility**; identify which consumers are affected and how they will migrate.
 
-## 6. Cách lựa chọn kiểu API theo nhu cầu tích hợp
+## 6. Choosing an API Style Based on Integration Needs
 
-Thay vì tranh luận chung “REST hay RPC”, hãy khảo sát cách hệ thống được sử dụng. Các câu hỏi sau đưa đến những quyết định có thể kiểm chứng:
+Rather than debating "REST vs. RPC" in the abstract, examine how the system is used. These signals point toward verifiable choices:
 
-| Dấu hiệu nhu cầu | Nghiêng về | Lý do |
+| Requirement Signal | Leans Toward | Rationale |
 | --- | --- | --- |
-| Có đối tượng có danh tính, vòng đời và nhiều client cần đọc/cập nhật | Hướng tài nguyên | URI, biểu diễn, tìm kiếm, liên kết và HTTP method dễ chuẩn hóa |
-| Client cần duyệt danh sách, lọc, phân trang hoặc cache kết quả | Hướng tài nguyên | Thích hợp thiết kế các collection và đọc bằng `GET` |
-| Nghiệp vụ là một lệnh nhiều bước có điều kiện và tác dụng phụ đặc thù | Hướng thao tác hoặc tài nguyên yêu cầu lệnh | Nêu ý định và tiền/hậu điều kiện rõ hơn |
-| Kết quả là một thực thể cần tra cứu, kiểm toán hoặc có trạng thái lâu dài | Tài nguyên, kể cả khi được tạo bằng lệnh | ID và trạng thái độc lập giúp quản lý vòng đời |
-| Giao tiếp chủ yếu là các phép tính/gọi hàm với tham số rõ | Hướng thao tác | Đơn giản nếu không có thực thể cần quản lý |
-| Có nhiều hệ thống sử dụng API lâu dài | Chọn kiểu nào cũng cần chuẩn hợp đồng | Versioning, schema, lỗi, bảo mật và giám sát quan trọng hơn hình dạng URL |
+| Entities with identity and lifecycle that multiple clients read/update | Resource-oriented | URIs, representations, filtering, linking, and HTTP methods standardize cleanly |
+| Clients need to browse lists, filter, paginate, or cache responses | Resource-oriented | Suits collection design and `GET` reads |
+| Business capability is a multi-step command with special preconditions and side effects | Operation-oriented or command resource | Expresses intent and pre/postconditions more clearly |
+| Outcome is an entity requiring lookup, audit, or long-lived state | Resource, even if triggered by a command | Independent ID and state simplify lifecycle management |
+| Communication consists mainly of parameterized computations/calls | Operation-oriented | Simpler when there are no managed domain entities |
+| Many systems rely on the API long-term | Either style still needs a rigorous contract | Versioning, schemas, errors, security, and observability matter more than URL style |
 
-### 6.1. Chọn theo một chuỗi quyết định
+### 6.1. Following a Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Nhu cầu tích hợp mới"] --> B{"Có đối tượng có ID và vòng đời mà client cần tham chiếu?"}
-    B -->|Có| C["Thiết kế tài nguyên và biểu diễn của nó"]
-    B -->|Không| D["Mô tả thao tác và đầu vào/đầu ra"]
-    C --> E{"Thao tác có nghiệp vụ phức tạp hoặc chạy lâu?"}
-    E -->|Không| F["Dùng các method HTTP phù hợp và kiểm tra bất biến"]
-    E -->|Có| G["Cân nhắc hành động có tên hoặc tài nguyên job/command"]
+    A["New integration requirement"] --> B{"Are there entities with IDs and lifecycles<br/>that clients reference?"}
+    B -->|Yes| C["Design resources and their representations"]
+    B -->|No| D["Describe operations and inputs/outputs"]
+    C --> E{"Does the operation have complex logic<br/>or long execution?"}
+    E -->|No| F["Use standard HTTP methods and enforce invariants"]
+    E -->|Yes| G["Consider a named action or job/command resource"]
     D --> G
-    F --> H["Công bố hợp đồng lỗi, quyền, retry và phiên bản"]
+    F --> H["Publish error, authorization, retry, and version contracts"]
     G --> H
 ```
 
-Sơ đồ là công cụ định hướng, không phải thuật toán bắt buộc. Một đơn hàng là tài nguyên, nhưng nghiệp vụ “xác nhận đơn” vẫn có thể được mô tả như một lệnh; một phép tính báo giá có thể thành tài nguyên báo giá nếu cần lưu vết.
+This diagram is a guide, not a rigid algorithm. An order is a resource, yet "confirm order" may still be modeled as an action; a shipping quote calculation can become a quote resource if an audit trail is needed.
 
-### 6.2. Ba phương án cho một tình huống thực tế
+### 6.2. Three Options for One Practical Scenario
 
-Nhu cầu: người mua yêu cầu hoàn tiền.
+Requirement: a buyer requests a refund.
 
-**Phương án A – thay trạng thái đơn**: `PATCH /orders/{id}` với `status: REFUNDED`. Cách này dễ dẫn tới hiểu nhầm rằng client được quyền tuyên bố hoàn tiền hoàn tất, trong khi thanh toán có thể mất thời gian hoặc bị từ chối. Cần kiểm soát nghiêm ngặt nếu vẫn sử dụng.
+**Option A – mutate order status:** `PATCH /orders/{id}` with `status: REFUNDED`. This easily implies the client has authority to declare a refund completed, whereas payment processing may take time or be declined. Requires strict controls if used.
 
-**Phương án B – gọi hành động**: `POST /orders/{id}:request-refund`, body có số tiền, lý do, khóa chống trùng. Cách này nói rõ client chỉ **yêu cầu** xử lý, nhưng phải công bố cách biết tiến độ và kết quả.
+**Option B – invoke an action:** `POST /orders/{id}:request-refund` with amount, reason, and a duplicate-prevention key. This clearly states the client is only **requesting** processing, though progress and outcome lookup must be documented.
 
-**Phương án C – tạo tài nguyên yêu cầu hoàn tiền**: `POST /refund-requests`, response `201` hoặc `202` tùy hợp đồng, trả về `refundRequestId` để tra cứu trạng thái. Cách này đặc biệt hữu ích nếu quy trình hoàn tiền nhiều bước, cần audit, khiếu nại hoặc xử lý bất đồng bộ.
+**Option C – create a refund-request resource:** `POST /refund-requests`, returning `201` or `202` per contract along with a `refundRequestId` to track status. Especially helpful when refunds involve multi-step workflows, auditing, disputes, or asynchronous execution.
 
-Lựa chọn dựa trên việc bên gọi cần **đổi trạng thái của một đối tượng đã có**, **kích hoạt một năng lực**, hay **theo dõi một yêu cầu mới có vòng đời riêng**. Trong hệ thống lớn, phương án B và C cũng có thể kết hợp: lệnh tạo tài nguyên yêu cầu xử lý và phản hồi bằng ID.
+The choice hinges on whether the caller is **updating an existing entity's state**, **invoking a capability**, or **tracking a new request with its own lifecycle**. In larger systems, options B and C can even combine: a command creates a tracked request resource and returns its ID.
 
-## 7. Những điểm chung bắt buộc để API đáng tin cậy
+## 7. Shared Requirements for Any Reliable API
 
-### 7.1. Bảo mật và quyền truy cập
+### 7.1. Security and Access Control
 
-Với API đọc tài nguyên, biết `orderId` không đồng nghĩa có quyền xem đơn; cần kiểm tra quyền **trên chính tài nguyên**. Với API hành động, có quyền đọc đơn không có nghĩa được xác nhận, hủy hoặc hoàn tiền. Server phải kiểm tra cả **danh tính, quyền đối với tài nguyên và quyền thực hiện hành động**.
+For resource read APIs, knowing an `orderId` does not grant permission to view the order; enforce authorization **on the resource itself**. For action APIs, permission to read an order does not grant permission to confirm, cancel, or refund it. The server must verify **identity, resource-level permission, and action-level permission**.
 
-Ví dụ một token có scope `orders:read` chỉ đủ xem những đơn được phép. Thao tác xác nhận có thể cần `orders:confirm` và điều kiện đơn thuộc đơn vị của người gọi. Dù API theo kiểu nào, cần hạn chế dữ liệu nhạy cảm trong response, dùng TLS cho đường truyền, tránh đưa token vào log và thông báo lỗi.
+For instance, a token with scope `orders:read` only allows viewing authorized orders. Confirming may require `orders:confirm` plus verification that the order belongs to the caller's unit. Regardless of style, limit sensitive data in responses, enforce TLS in transit, and keep tokens out of logs and error messages.
 
-### 7.2. Retry, concurrency và tính nhất quán
+### 7.2. Retries, Concurrency, and Consistency
 
-Một request `POST` tạo đơn hoặc thực hiện lệnh có thể đã được server xử lý dù client không nhận phản hồi. Hợp đồng cần quy định **idempotency key** hoặc cơ chế tra cứu/đối chiếu kết quả trước khi retry để tránh tạo đơn hoặc hoàn tiền trùng.
+A `POST` request creating an order or executing a command may have been processed by the server even if the client never receives a response. Contracts must define an **idempotency key** or a lookup/reconciliation mechanism before retrying so orders or refunds are not duplicated.
 
-Với tài nguyên bị nhiều bên chỉnh sửa, ETag/`If-Match` hoặc một cơ chế optimistic concurrency khác giúp tránh cập nhật chồng nhau. Với thao tác nghiệp vụ nhiều bước, cần nêu rõ trạng thái trung gian, khi nào được xem hoàn tất và cách xử lý sai lệch. Không nên hiểu HTTP `200` tự động bảo đảm mọi dịch vụ phụ thuộc đều đã hoàn thành nếu hợp đồng có mô hình xử lý bất đồng bộ.
+For resources edited by multiple actors, ETag/`If-Match` or another optimistic concurrency mechanism prevents lost updates. For multi-step business operations, document intermediate states, completion criteria, and how discrepancies are resolved. Never assume HTTP `200` guarantees every downstream service succeeded if the contract allows asynchronous processing.
 
-### 7.3. Hiệu năng và khả năng vận hành
+### 7.3. Performance and Operability
 
-API đọc tài nguyên có thể tận dụng cache và phân trang khi dữ liệu phù hợp. API thao tác thường yêu cầu giới hạn thời gian xử lý, quota và cách theo dõi việc chạy lâu. Hai loại đều cần kiểm soát payload, độ trễ, rate limit, tracing và mã lỗi ổn định. Một giao diện URL đẹp không tự giải quyết vấn đề hiệu năng nếu backend phải gọi nhiều dịch vụ và có thể thất bại một phần.
+Resource read APIs can leverage caching and pagination where data permits. Operation APIs often require execution timeouts, quotas, and long-running tracking. Both styles require payload limits, latency monitoring, rate limits, tracing, and stable error codes. A clean URL structure does not solve performance problems if the backend fans out to many services and can fail partially.
 
-## 8. Lỗi thiết kế dễ gặp
+## 8. Common Design Pitfalls
 
-| Lỗi | Vì sao gây khó tích hợp | Hướng cải thiện |
+| Pitfall | Why It Hurts Integration | Improvement |
 | --- | --- | --- |
-| `GET /orders/{id}/cancel` có tác dụng hủy đơn | Vi phạm ngữ nghĩa safe của `GET`, dễ xảy ra tác dụng phụ ngoài ý muốn | Dùng thao tác làm thay đổi trạng thái bằng method phù hợp và công bố kết quả |
-| Mọi endpoint đều có dạng `POST /execute` với body `{"action":"..."}` | Khó biết thao tác nào được hỗ trợ, quyền và schema không rõ | Đặt tên operation/tài nguyên rõ ràng, công bố riêng hợp đồng |
-| Dùng `PATCH` thay mọi hành động nghiệp vụ | Client có thể tưởng được sửa tùy ý các trạng thái có điều kiện | Phân biệt thuộc tính có thể sửa với lệnh nghiệp vụ cần kiểm tra |
-| Dùng tên tài nguyên trùng một bảng cơ sở dữ liệu nội bộ | Client vô tình phụ thuộc chi tiết triển khai | Mô hình hóa tài nguyên theo nhu cầu ngoài hệ thống |
-| Lệnh tạo đơn/hoàn tiền không có cơ chế retry an toàn | Timeout dễ tạo thao tác trùng | Thiết kế idempotency, tra cứu kết quả và ghi rõ thời hạn |
-| Lệnh chạy lâu chỉ trả `200` với “đang xử lý” mơ hồ | Không rõ đã xong hay chưa, khó điều tra lỗi | Trả mã phù hợp, ID operation/job và mô hình trạng thái |
-| Không kiểm tra quyền theo order/operation | Bên gọi có thể truy cập đơn của người khác hoặc thực hiện hành động vượt quyền | Kiểm tra quyền theo đối tượng và loại hành động |
+| `GET /orders/{id}/cancel` cancels an order | Violates `GET` safe semantics; risks unintended side effects | Use a state-changing operation with an appropriate HTTP method and explicit result |
+| Every endpoint is `POST /execute` with `{"action":"..."}` | Obscures supported operations, permissions, and schemas | Name operations/resources explicitly and document separate contracts |
+| Using `PATCH` for every business action | Clients may assume conditional state fields can be edited arbitrarily | Separate editable attributes from guarded business commands |
+| Naming resources after internal database tables | Couples clients to internal implementation details | Model resources around external consumer needs |
+| Order/refund creation commands lack safe retry support | Timeouts easily cause duplicate transactions | Design idempotency, result lookup, and explicit retention windows |
+| Long-running actions return `200` with vague "processing" text | Unclear when work finishes; hard to debug failures | Return an appropriate status code, operation/job ID, and state model |
+| Missing per-order or per-operation authorization | Callers can access others' orders or perform unauthorized actions | Enforce object-level and action-level authorization |
 
-## 9. Bài tập thiết kế
+## 9. Design Exercise
 
-Một nền tảng đặt phòng có các nhu cầu: xem phòng trống, đặt phòng, đổi ngày nhận phòng trước hạn quy định và yêu cầu hoàn tiền khi hủy.
+A hotel-booking platform supports four needs: checking room availability, creating a booking, changing check-in dates before a cutoff, and requesting a refund on cancellation.
 
-**Yêu cầu 1: Xem phòng trống theo ngày.** Hãy thử thiết kế `GET /rooms/availability?from=...&to=...` hoặc một endpoint truy vấn báo giá. Cần làm rõ khoảng thời gian, múi giờ, số lượng khách, tính tươi dữ liệu và liệu thông tin còn trống có tạo ra một cam kết giữ chỗ hay không.
+**Requirement 1: Check room availability by date.** Try designing `GET /rooms/availability?from=...&to=...` or a quote query endpoint. Clarify date ranges, time zones, guest count, data freshness, and whether checking availability creates any hold commitment.
 
-**Yêu cầu 2: Tạo đặt phòng.** Có thể thiết kế `POST /reservations` trả ID mới. Hợp đồng phải có ngữ nghĩa giá, điều kiện tạo thành công, lỗi hết phòng và xử lý khi bên gọi timeout.
+**Requirement 2: Create a booking.** You might design `POST /reservations` returning a new ID. The contract must specify pricing semantics, creation preconditions, no-availability errors, and timeout handling.
 
-**Yêu cầu 3: Đổi ngày nhận phòng.** Có thể dùng `PATCH /reservations/{id}` nếu chỉ thay dữ liệu theo quy tắc; hoặc `POST /reservations/{id}:reschedule` nếu cần kiểm tra lại tồn phòng, giá và điều kiện đổi. Cả hai phải công bố tiền điều kiện, kết quả và xử lý đồng thời.
+**Requirement 3: Change check-in date.** You could use `PATCH /reservations/{id}` if merely updating fields under simple rules, or `POST /reservations/{id}:reschedule` if room availability, pricing, and change policies must be re-evaluated. Both must publish preconditions, outcomes, and concurrency handling.
 
-**Yêu cầu 4: Hoàn tiền.** Có thể chọn `POST /refund-requests` để tạo yêu cầu có trạng thái theo dõi, hoặc lệnh yêu cầu hoàn tiền với endpoint tra cứu kết quả. Không nên trực tiếp cho client ghi `paymentStatus: REFUNDED` khi phía thanh toán chưa xác nhận.
+**Requirement 4: Refund.** You could use `POST /refund-requests` to create a tracked request resource, or a refund command with a status-lookup endpoint. Never let clients directly set `paymentStatus: REFUNDED` before payment confirmation.
 
-Tự kiểm tra thiết kế của mình bằng bốn câu hỏi: **bên gọi đang tham chiếu tài nguyên hay kích hoạt nghiệp vụ; kết quả được xem là hoàn tất khi nào; thử lại có an toàn không; danh tính này có quyền trên đúng đối tượng và hành động không?**
+Verify your design with four questions: **Is the caller referencing a resource or invoking a business capability; when is the result considered complete; is retrying safe; and does this identity hold permission for both the target entity and the specific action?**
 
-## 10. Danh sách kiểm tra trước khi công bố
+## 10. Pre-Publication Checklist
 
-1. **Ranh giới nghiệp vụ:** đặt tên được đối tượng hoặc hành động mà API thực sự cung cấp; không để bên gọi phụ thuộc cấu trúc cơ sở dữ liệu nội bộ.
-2. **Giao diện:** URI, method, schema, HTTP status, định dạng lỗi và những ví dụ thành công/thất bại thống nhất với kiểu đã chọn.
-3. **Ngữ nghĩa:** ý nghĩa trường, trạng thái, đơn vị đo, quy tắc tính và điều kiện thành công được mô tả rõ.
-4. **Hành vi:** nêu tác dụng phụ, đồng bộ/bất đồng bộ, retry, idempotency và điều kiện xử lý request trùng hoặc đồng thời.
-5. **Bảo mật:** xác thực, quyền trên tài nguyên, quyền thao tác và phạm vi dữ liệu trao đổi được kiểm tra ở phía server.
-6. **Độ tin cậy và hiệu năng:** timeout, giới hạn tải, phân trang/cache nếu phù hợp, quan sát sự cố và cách đối chiếu trạng thái.
-7. **Phiên bản và tương thích:** quy tắc mở rộng schema, thay đổi ý nghĩa hành vi và kế hoạch chuyển đổi được công bố cho bên tiêu thụ.
+1. **Business boundaries:** clearly name the entities or capabilities the API provides without exposing internal database layouts as part of the contract.
+2. **Interface:** URIs, methods, schemas, HTTP statuses, error format, and success/failure examples align consistently with the chosen style.
+3. **Semantics:** field meanings, states, units, calculation rules, and success criteria are clearly documented.
+4. **Behavior:** side effects, synchronous/asynchronous execution, retries, idempotency, and duplicate/concurrent request rules are stated.
+5. **Security:** authentication, resource-level permissions, action-level permissions, and payload scopes are enforced server-side.
+6. **Reliability and performance:** timeouts, rate limits, pagination/caching where suitable, failure observability, and status reconciliation are addressed.
+7. **Versioning and compatibility:** schema extension rules, behavioral changes, and migration plans are published to consumers.
 
-**API hướng tài nguyên** đặc biệt hữu ích khi hệ thống muốn công bố các đối tượng có danh tính, biểu diễn và vòng đời để nhiều bên sử dụng. **API hướng thao tác** hữu ích khi bên gọi cần yêu cầu một năng lực nghiệp vụ có ý nghĩa và điều kiện riêng. Một thiết kế tích hợp tốt có thể kết hợp cả hai, miễn là phía gọi biết chính xác **cần gửi gì, điều gì sẽ xảy ra, kết quả có ý nghĩa gì và điều kiện nào mình được phép dựa vào**.
+**Resource-oriented APIs** excel when exposing entities with identity, representations, and lifecycles for multiple consumers. **Operation-oriented APIs** excel when callers need to request a specific business capability with its own preconditions. A strong integration design can combine both, provided callers know precisely **what to send, what will happen, what the outcome means, and which guarantees they can rely on**.

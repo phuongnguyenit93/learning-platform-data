@@ -1,61 +1,61 @@
-# Phân biệt broker còn sống, broker sẵn sàng và luồng nghiệp vụ còn hoạt động
+# Distinguishing Broker Liveness, Broker Readiness, and Active Business Flows
 
-> **Chương:** Giám sát  
-> **Phạm vi:** Apache ActiveMQ Classic và ActiveMQ Artemis trong hệ thống Java/JMS; áp dụng cho broker chạy trực tiếp, container hoặc Kubernetes. Trọng tâm là phân biệt **liveness**, **readiness** và **business-flow progress** để đặt probe, alert và hành động phục hồi đúng. Các endpoint/metrics ứng dụng tự định nghĩa trong bài **không phải tính năng mặc định** của mọi bản ActiveMQ.
+> **Chapter:** Monitoring  
+> **Scope:** Apache ActiveMQ Classic and ActiveMQ Artemis in Java/JMS systems; applies to bare-metal, containerized, or Kubernetes brokers. Focuses on separating **liveness**, **readiness**, and **business-flow progress** to configure probes, alerts, and recovery actions properly. Custom application endpoints/metrics described here **are not built-in defaults** of every ActiveMQ distribution.
 
-Một broker có process Java đang chạy, cổng **61616** mở và console hiển thị **UP**, nhưng các lệnh thanh toán vẫn có thể không được xử lý. Ngược lại, một broker đang bảo trì và không cho **kết nối mới** có thể vẫn có process khỏe; việc lập tức kill/restart nó chỉ làm trầm trọng thêm tình trạng phục hồi journal. Khi một worker chưa nhận message vì không có đơn hàng mới, việc thấy **processed rate = 0** cũng không chứng minh dòng nghiệp vụ bị nghẽn.
+A broker can have a running Java process, port **61616** open, and a console showing **UP**, while payment commands go completely unprocessed. Conversely, a broker in maintenance refusing **new connections** may still have a healthy process; immediately killing/restarting it only worsens journal recovery. When a worker receives zero messages because no new orders arrived, observing **processed rate = 0** does not prove the business flow is stalled.
 
-Ba câu hỏi cần được trả lời bằng **ba nhóm tín hiệu khác nhau**:
+Three questions must be answered using **three distinct signal groups**:
 
-1. **Broker còn sống (liveness):** tiến trình và phần cốt lõi của broker có còn hoạt động đến mức cần tiếp tục chạy, thay vì phải khởi động lại hay không?
-2. **Broker sẵn sàng (readiness):** tại thời điểm này, broker có thể phục vụ **loại traffic đã định nghĩa** từ đúng client, qua đúng listener, credential, destination và giới hạn tài nguyên hay không?
-3. **Luồng nghiệp vụ còn hoạt động (business progress):** các message cần xử lý có thực sự đi từ đầu vào đến **kết quả nghiệp vụ đã commit**, trong khoảng trễ được chấp nhận, hay chỉ đang chờ, retry, DLQ hoặc “ACK giả”?
+1. **Broker liveness:** are the broker process and core runtime still functioning well enough to keep running rather than requiring a restart?
+2. **Broker readiness:** right now, can the broker serve a **defined traffic path** from authorized clients, through the right listener, credentials, destination, and resource limits?
+3. **Business-flow progress:** are incoming messages actually progressing to **committed business outcomes** within acceptable latency, rather than sitting idle, retrying, hitting DLQs, or “false ACKing”?
 
-**Đừng biến ba tín hiệu thành một cờ UP duy nhất.** Mỗi loại trả lời một câu hỏi vận hành và thường dẫn đến hành động khác nhau.
+**Never collapse all three signals into a single UP flag.** Each answers a different operational question and leads to different actions.
 
-## 1. Bảng định nghĩa: đo cái gì và ai chịu trách nhiệm?
+## 1. Definitions table: what to measure and who owns it?
 
-| Cấp | Đối tượng chính | Bằng chứng cần có | Khi thất bại nên làm gì? |
+| Level | Primary target | Evidence required | What to do on failure? |
 |---|---|---|---|
-| **Liveness** | Broker JVM/process | Process sống, thành phần runtime thiết yếu không mắc lỗi không hồi phục; optional local heartbeat có hạn thời gian | Điều tra/crash recovery; restart **chỉ khi** lỗi thuộc loại không tự hồi phục |
-| **Readiness** | Broker service đối với một đường dùng xác định | Kết nối đúng endpoint, TLS/auth hợp lệ, broker ở vai trò phục vụ, destination được phép, resource/admission policy cho phép thao tác yêu cầu | Ngừng route kết nối **mới**, xử lý quyền/TLS/disk/role; tránh restart mù quáng |
-| **Business progress** | Producer → broker → consumer → DB/API/outcome | Có work cần xử lý; có kết quả thực đã commit; lag/age, retry, DLQ và kết quả đối soát nằm trong SLO | Tìm tầng nghẽn; khôi phục consumer/downstream, replay/đối soát có kiểm soát |
+| **Liveness** | Broker JVM/process | Process alive, essential runtime components free of unrecoverable faults; optional bounded local heartbeat | Investigate/crash recovery; restart **only if** fault is unrecoverable |
+| **Readiness** | Broker service for a specific usage path | Connects to right endpoint, valid TLS/auth, broker in serving role, destination permitted, resource/admission limits allow requested action | Stop routing **new** connections; fix permissions/TLS/disk/role; avoid blind restarts |
+| **Business progress** | Producer → broker → consumer → DB/API/outcome | Work exists to process; real outcomes committed; lag/age, retries, DLQs, and reconciliation stay within SLO | Locate bottleneck layer; recover consumer/downstream, replay/reconcile safely |
 
-**Chủ thể sở hữu tín hiệu cũng khác nhau.** Liveness là trách nhiệm runtime/broker operator. Readiness có thể khác theo **producer, consumer, protocol hoặc queue**. Business progress cần instrumentation tại **ứng dụng và nguồn dữ liệu nghiệp vụ**, không thể suy ra từ broker socket đơn thuần.
+**Signal ownership differs too.** Liveness belongs to the runtime/broker operator. Readiness can vary by **producer, consumer, protocol, or queue**. Business progress requires instrumentation in **applications and business data stores**, and cannot be inferred from a broker socket alone.
 
-### 1.1. Ba tín hiệu không có quan hệ bao hàm tuyệt đối
+### 1.1. The three signals are not strictly nested
 
 ~~~mermaid
 flowchart TD
     JVM["Broker process / JVM"] --> LIVE{"Liveness?"}
-    LIVE -->|Không| RESTART["Điều tra restart / crash recovery"]
-    LIVE -->|Có| READY{"Ready cho workload?"}
-    READY -->|Không| DRAIN["Không nhận kết nối mới / điều tra dependency"]
-    READY -->|Có| PATH["Đường JMS có thể nhận traffic"]
-    PATH --> FLOW{"Business outcome có tiến triển?"}
-    FLOW -->|Có| OK["Luồng đạt mục tiêu"]
-    FLOW -->|Không| INVEST["Điều tra consumer, downstream, DB, retry, DLQ"]
+    LIVE -->|No| RESTART["Investigate restart / crash recovery"]
+    LIVE -->|Yes| READY{"Ready for workload?"}
+    READY -->|No| DRAIN["Stop new connections / check dependencies"]
+    READY -->|Yes| PATH["JMS path can accept traffic"]
+    PATH --> FLOW{"Business outcome progressing?"}
+    FLOW -->|Yes| OK["Flow meets target"]
+    FLOW -->|No| INVEST["Investigate consumers, downstream, DB, retries, DLQ"]
 ~~~
 
-Sơ đồ là **quy trình ra quyết định thường dùng**, không phải định luật rằng readiness luôn kéo theo business progress. Một broker có thể **sẵn sàng** nhưng không hề có work để xử lý; broker có thể **readiness=false** vì chặn client mới trong lúc một số consumer đang kết nối vẫn hoàn tất message cũ. Business flow có thể fail dù cả broker và connection healthy.
+This diagram shows a **common decision flow**, not an invariant that readiness automatically implies business progress. A broker can be **ready** with zero incoming work; a broker can report **readiness=false** while blocking new clients as existing consumers drain older messages. A business flow can fail even when both broker and connections are healthy.
 
-### 1.2. Ma trận triệu chứng thực tế
+### 1.2. Real-world symptom matrix
 
-| Tình huống | Broker sống? | Broker ready? | Business flow? | Diễn giải |
+| Scenario | Broker alive? | Broker ready? | Business flow? | Interpretation |
 |---|---|---|---|---|
-| JVM đã dừng | **Không** | Không | Thường gián đoạn nếu không có HA | Sự cố process/node |
-| TCP 61616 mở nhưng login JMS lỗi | Có thể **có** | **Không** đối với principal đó | Có thể ngừng | TCP accept chưa chứng minh authentication |
-| Broker A live nhưng đang là passive/backup không phục vụ workload này | **Có** | **Không** cho đường dữ liệu chính | Có thể chạy qua active khác | Không tự restart backup vì “not ready” |
-| Broker nhận send nhưng persistent store tới hạn | Có | **Có thể không** cho producer write | Có thể stall | Read/write readiness cần xét resource và transaction |
-| Broker healthy, consumer đã dừng | Có | Có thể **có** | **Không**, nếu pending work quá SLO | Lỗi tầng xử lý, không phải broker process |
-| Consumer ACK nhưng DB transaction thất bại bị nuốt lỗi | Có | Có | **Không đúng** | ACK không chứng minh kết quả nghiệp vụ |
-| Queue trống vì không có đơn mới | Có | Có | **Bình thường** | Processed rate = 0 không phải stalled |
-| DLQ tăng trong khi send vẫn thành công | Có | Có cho ingress | **Suy giảm** | Cần điều tra poison messages / retry |
-| Producer gửi vào sai broker/queue | Có | Có tại endpoint đã kiểm | Luồng mục tiêu **không hoạt động** | Phải test đúng destination và business correlation |
+| JVM stopped | **No** | No | Disrupted unless HA active | Process/node outage |
+| TCP 61616 open yet JMS login fails | Likely **yes** | **No** for that principal | Likely stalled | TCP accept does not prove authentication |
+| Broker A alive yet acting as passive/backup not serving this workload | **Yes** | **No** for primary data path | May run via active peer | Never restart a backup just for “not ready” |
+| Broker accepts sends yet persistent store hits limit | Yes | **Likely no** for producer writes | May stall | Read/write readiness must weigh resources and transactions |
+| Broker healthy, consumers stopped | Yes | Likely **yes** | **No**, if pending work breaches SLO | Processing-layer failure, not broker process |
+| Consumer ACKs yet swallowed failed DB transaction | Yes | Yes | **Broken** | ACK does not prove business outcome |
+| Queue empty because no new orders arrived | Yes | Yes | **Normal** | Processed rate = 0 is not stalled |
+| DLQ climbing while sends still succeed | Yes | Yes for ingress | **Degraded** | Investigate poison messages / retries |
+| Producer sending to wrong broker/queue | Yes | Yes on checked endpoint | Target flow **inactive** | Test the exact destination and business correlation |
 
-### 1.3. Liveness và readiness có thể khác cho cùng broker
+### 1.3. Liveness and readiness can diverge on the same broker
 
-Một Artemis broker có nhiều **acceptors**: Core/JMS listener có thể hoạt động trong khi AMQP acceptor lỗi. Một Classic broker có OpenWire còn hoạt động nhưng web console/Jolokia bị chặn. Vì thế tuyên bố **broker ready** phải luôn ghi rõ **ready cho workload nào**, ví dụ:
+An Artemis broker can run multiple **acceptors**: the Core/JMS listener may work while the AMQP acceptor fails. A Classic broker may have OpenWire running while Web Console/Jolokia is blocked. Always declare **broker ready** specifically for **which workload**, e.g.:
 
 ~~~text
 orders-core-producer-readiness:
@@ -66,183 +66,183 @@ orders-core-producer-readiness:
   max latency = 3 s
 ~~~
 
-Readiness của producer **không thay thế** readiness của consumer; readiness của web console **không phải** readiness của JMS data plane.
+Producer readiness **does not substitute** for consumer readiness; Web Console readiness **is not** JMS data-plane readiness.
 
-## 2. Liveness: cẩn thận với cơ chế restart tự động
+## 2. Liveness: beware of automated restart loops
 
-Liveness nên phát hiện lỗi **không thể tự phục hồi** của tiến trình broker hoặc runtime. Nếu liveness phụ thuộc DNS, DB, service bên ngoài hoặc kết nối tới broker khác, mất một dependency ngắn có thể khiến bộ điều phối restart hàng loạt broker đang khỏe.
+Liveness should detect **unrecoverable** failures of the broker process or runtime. If liveness depends on DNS, a DB, an external service, or another broker, a brief dependency blip can trigger orchestrators to restart healthy brokers en masse.
 
-### 2.1. Các phép đo liveness thường dùng
+### 2.1. Common liveness checks
 
-- **Process status:** container/JVM có còn chạy không? Container runtime đã tự phát hiện PID chính chết, nên probe không cần mô phỏng lại vô nghĩa.
-- **Local progress/heartbeat** được một thành phần runtime bên trong broker hoặc sidecar thiết kế đúng phát ra: có cập nhật trong thời hạn không, thread/loop có bị kẹt hoàn toàn không?
-- **JVM GC, heap, deadlock/unresponsiveness:** log, thread dump, GC pause và memory có cho thấy runtime không tiến triển không?
-- **Listener TCP:** có thể dùng như tín hiệu bổ sung, nhưng **socket open chỉ kiểm tra chặng mạng/accept**, chưa đủ chứng minh broker xử lý JMS khỏe.
+- **Process status:** is the container/JVM still running? Container runtimes already detect main PID death, so probes need not needlessly mimic that.
+- **Local progress/heartbeat** emitted by an internal broker component or properly designed sidecar: updating within deadline, threads/loops not deadlocked?
+- **JVM GC, heap, deadlock/unresponsiveness:** do logs, thread dumps, GC pauses, and memory indicate the runtime stopped making progress?
+- **TCP listener:** useful as a supplementary signal, though **an open socket checks only network/accept**, not healthy JMS processing.
 
-**Anti-pattern:** đặt liveness là “gửi message sang broker thứ hai và đợi DB cập nhật”. Một DB outage sẽ khiến broker A bị restart dù process A hoàn toàn khỏe, tạo restart loop và kéo dài recovery journal.
+**Anti-pattern:** defining liveness as “send a message to a second broker and wait for a DB update.” A DB outage would force broker A to restart even though process A is completely healthy, creating restart loops and prolonging journal recovery.
 
-### 2.2. Vì sao TCP port open chưa đủ?
+### 2.2. Why is an open TCP port insufficient?
 
 ~~~text
-TCP connection tới :61616 = success
+TCP connection to :61616 = success
        |
-       +-- JVM acceptor mở, nhưng auth reject
-       +-- Broker chưa hoàn tất recovery/activation
-       +-- Store hết chỗ, persistent send bị block
-       +-- Queue đích không tồn tại, role không có send
-       +-- Consumer/DB downstream đã chết
+       +-- JVM acceptor open, yet auth rejects
+       +-- Broker still finishing recovery/activation
+       +-- Store full, persistent sends blocked
+       +-- Target queue missing, role lacks send
+       +-- Consumer/downstream DB down
 ~~~
 
-TCP probe đặc biệt có ích làm **lớp kiểm tra nông**, nhưng không được báo cáo là “readiness nghiệp vụ” nếu chưa qua JMS handshake và route. Tương tự, **curl /console** thành công chỉ nói web plane có phản hồi, không chứng minh Core/OpenWire acceptor có thể commit message.
+TCP probes are useful as a **shallow check**, never as “business readiness” without JMS handshakes and routing checks. Likewise, a successful **curl /console** proves only that the web plane responds, not that Core/OpenWire acceptors can commit messages.
 
-### 2.3. Restart không phải biện pháp đầu tiên cho mọi failure
+### 2.3. Restart is not the first remedy for every failure
 
-Không tự restart broker chỉ vì:
+Never auto-restart a broker solely because:
 
-- Queue backlog tăng do consumer chậm.
-- DLQ tăng do message sai schema.
-- Broker chưa thành live do đang standby HA.
-- Disk tới watermark gây producer backpressure.
-- DNS/network tạm mất với downstream.
-- Monitoring endpoint JMX/Jolokia đang lỗi nhưng messaging bình thường.
+- Queue backlog grew due to slow consumers.
+- DLQ grew due to malformed schemas.
+- A broker is not live because it is the HA standby.
+- Disk reached a watermark triggering producer backpressure.
+- Temporary DNS/network loss hit a downstream service.
+- JMX/Jolokia monitoring endpoint failed while messaging works normally.
 
-Trong các trường hợp đó, restart có thể phá thời gian phục hồi, tăng redelivery và tạo duplicate. **Liveness failure phải phản ánh lỗi tiến trình đáng restart**, không phải một sự kiện cần điều tra nghiệp vụ.
+In those cases, restarting hurts recovery time, triggers redeliveries, and risks duplicates. **Liveness failures must reflect restart-worthy process faults**, not events requiring business/operational investigation.
 
-## 3. Readiness: định nghĩa một hợp đồng phục vụ cụ thể
+## 3. Readiness: define a concrete serving contract
 
-Readiness trả lời câu hỏi: **có nên gửi workload mới tới endpoint này tại thời điểm hiện tại không?** Với broker, nó nên gắn với một đường dữ liệu cụ thể, ví dụ **producer persistent Core send tới orders.commands.v1**.
+Readiness answers: **should new workload be routed to this endpoint right now?** On a broker, bind it to a concrete data path, such as **producer persistent Core sends to `orders.commands.v1`**.
 
-### 3.1. Những lớp readiness có mức tin cậy khác nhau
+### 3.1. Readiness layers with different levels of confidence
 
-| Kiểm tra | Chứng minh | Chưa chứng minh |
+| Check | What it proves | What it does NOT prove |
 |---|---|---|
-| **TCP connect** | Port/socket có thể tiếp nhận kết nối ở tầng transport | JMS authentication, TLS identity, queue send |
-| **TLS handshake + broker authentication** | Đường protocol và principal hợp lệ | Quyền trên destination; commit persistent send |
-| **JMS connection/session + browse destination test** | Broker xử lý một số thao tác JMS và quyền browse tương ứng | Quyền send/consume trên queue thật, storage còn chỗ, business outcome |
-| **Persistent send/commit vào queue probe riêng** | Ingress và transaction gửi được broker chấp nhận | Consumer nghiệp vụ chạy; queue thật có đúng routing/ACL |
-| **Send + receive/commit trên queue probe riêng** | Một đường JMS nội bộ có thể nhận và trả message | Luồng nghiệp vụ thật đã xử lý |
-| **End-to-end synthetic command qua business handler** | Luồng test tới kết quả đã được quan sát | Toàn bộ loại dữ liệu/ngữ cảnh thật đều không lỗi |
+| **TCP connect** | Port/socket accepts connections at transport layer | JMS auth, TLS identity, queue send |
+| **TLS handshake + broker authentication** | Protocol path and principal are valid | Destination permissions; persistent send commit |
+| **JMS connection/session + browse test destination** | Broker executes basic JMS ops and matching browse permission | Send/consume rights on real queues, storage headroom, business outcome |
+| **Persistent send/commit to dedicated probe queue** | Ingress and send transactions succeed on broker | Business consumers running; real queues properly routed/ACL'd |
+| **Send + receive/commit on dedicated probe queue** | Internal JMS path can ingest and deliver messages | Real business flow processed |
+| **End-to-end synthetic command via business handler** | Test flow reached observed outcome | Every real data type/context is error-free |
 
-**Chọn probe đủ mạnh để trả lời mục đích**, không mặc định chạy end-to-end synthetic ở tần suất 5 giây. Active probe tạo message và tải; dùng queue chuyên dụng, TTL, giới hạn tần suất và audit.
+**Pick a probe strong enough for the goal** without blindly running full end-to-end synthetics every 5 seconds. Active probes generate messages and load; use dedicated queues, TTLs, rate limits, and auditing.
 
-### 3.2. HA active/backup: ready theo vai trò
+### 3.2. HA active/backup: ready by role
 
-Với Artemis hoặc Classic ở topology HA, một broker đang làm **backup/passive** có thể có process sống và lưu trạng thái phục hồi, nhưng **chưa phải endpoint tiếp nhận workload mới** như live/active. Khi xây readiness:
+In Artemis or Classic HA topologies, a **backup/passive** broker can have a live process maintaining replication/recovery state while **not serving new workload** like the live/active node. When designing readiness:
 
-- Phân biệt **role/activation state** của node với tình trạng JVM.
-- Một node backup **không được restart liên tục** chỉ vì data-plane readiness=false.
-- Kiểm tra **service endpoint/client HA URI** và routing của load balancer có đưa traffic tới node đang live hay không.
-- Không tự coi mọi node ở cùng một cluster đều tương đương cho mọi queue/address.
+- Separate node **role/activation state** from JVM health.
+- A backup node **must not be restarted continuously** simply because data-plane readiness=false.
+- Verify **service endpoints/client HA URIs** and load balancer routing direct traffic to the current live node.
+- Do not assume all nodes in a cluster are interchangeable for every queue/address.
 
-**Kết luận:** readiness là hợp đồng giữa **workload và điểm nhận traffic**, không phải một nhãn tuyệt đối trên mọi node của hệ HA.
+**Conclusion:** readiness is a contract between **a workload and a traffic endpoint**, not an absolute label across every node in an HA cluster.
 
-### 3.3. Readiness với storage và flow control
+### 3.3. Readiness under storage and flow control
 
-Một broker có thể xác thực JMS connection và browse queue thành công, nhưng **persistent send** đang block do storeUsage, disk full, journal pressure hoặc address-full policy. Nếu workload quan trọng là producer persistent, readiness chỉ ở mức **connect+browse** phải được ghi là **shallow readiness**; bổ sung storage/admission metrics hoặc một send transaction trên queue probe để đánh giá sâu hơn.
+A broker may authenticate JMS connections and browse queues fine while **persistent sends** block due to `storeUsage`, disk full, journal pressure, or `address-full-policy`. If the critical workload is persistent producers, connect+browse readiness must be labeled **shallow readiness**; pair it with storage/admission metrics or a send transaction on a probe queue for deeper checks.
 
-Ngược lại, nếu broker tạm áp backpressure nhưng consumer vẫn đang **drain backlog**, hành động đúng có thể là **giảm ingress** thay vì kill broker. Cần phân biệt:
+Conversely, if a broker applies temporary backpressure while consumers continue **draining the backlog**, the right response may be **throttling ingress** rather than killing the broker. Distinguish:
 
-- **Ready to read/drain**: consumer có thể nhận/ACK.
-- **Ready to accept new persistent writes**: producer có thể commit send đúng SLO.
-- **Ready for management**: operator đọc JMX/Jolokia.
+- **Ready to read/drain:** consumers can receive/ACK.
+- **Ready to accept new persistent writes:** producers can commit sends within SLO.
+- **Ready for management:** operators can read JMX/Jolokia.
 
-Đừng gộp ba nhóm vào một điều kiện restart.
+Never lump all three into a restart trigger.
 
-## 4. Classic và Artemis: nơi lấy dữ kiện thực tế
+## 4. Classic and Artemis: where to gather real facts
 
-Cả hai sản phẩm đều có **JMX management**, nhưng tên MBean/attributes và semantics có thể khác. Không copy một ObjectName Classic sang Artemis rồi kết luận broker mất metrics.
+Both products provide **JMX management**, though MBean/attribute names and semantics differ. Never copy a Classic ObjectName to Artemis and conclude metrics vanished.
 
-### 4.1. ActiveMQ Classic qua JMX/console
+### 4.1. ActiveMQ Classic via JMX/console
 
-Một số attributes thường có ở destination MBean Classic:
+Common Classic destination MBean attributes:
 
-| Chỉ số/MBean kiểu Classic | Ý nghĩa vận hành |
+| Classic-style metric/MBean | Operational meaning |
 |---|---|
-| **QueueSize** | Số message còn được queue quản lý ở thời điểm đo, theo semantics version |
-| **EnqueueCount** | Tổng số vào queue theo counters |
-| **DequeueCount** | Tổng số rời queue/được hoàn tất theo counters |
-| **InFlightCount** | Message đã dispatch nhưng chưa ACK |
-| **ConsumerCount** | Số consumers hiện gắn queue |
-| **MemoryPercentUsage** | Áp lực usage của destination, không phải số byte toàn backlog |
-| **Broker MemoryPercentUsage, StorePercentUsage, TempPercentUsage** | Memory/store/temp gần giới hạn policy chưa |
-| **Network bridge/connector state** | Broker-to-broker link có kết nối/forward theo topology không |
+| **QueueSize** | Messages currently managed by the queue at read time per version semantics |
+| **EnqueueCount** | Cumulative queue entries per counters |
+| **DequeueCount** | Cumulative queue exits/completions per counters |
+| **InFlightCount** | Dispatched messages not yet ACKed |
+| **ConsumerCount** | Consumers currently attached to the queue |
+| **MemoryPercentUsage** | Destination memory usage pressure, not total backlog bytes |
+| **Broker MemoryPercentUsage, StorePercentUsage, TempPercentUsage** | Whether memory/store/temp are nearing policy limits |
+| **Network bridge/connector state** | Whether broker-to-broker links are connected/forwarding per topology |
 
-Ví dụ pattern ObjectName, phải thay broker name và escape destination nếu cần:
+Example ObjectName pattern (substitute broker name and escape destination if needed):
 
 ~~~text
 org.apache.activemq:type=Broker,brokerName=<name>,
   destinationType=Queue,destinationName=<queue-name>
 ~~~
 
-**QueueSize = 0 không chứng minh tất cả nghiệp vụ đã thành công.** Message có thể đã expired, DLQ, chuyển sang broker khác hoặc bị ACK nhầm trước DB commit. EnqueueCount và DequeueCount là counters, không phải giao dịch nghiệp vụ bất biến xuyên restart hoặc thay đổi queue; phải hiểu reset và window của phiên bản.
+**`QueueSize = 0` does not prove all business work succeeded.** Messages may have expired, moved to DLQ, forwarded to another broker, or been ACKed prematurely before DB commit. `EnqueueCount` and `DequeueCount` are counters, not immutable business transactions across restarts or queue changes; understand resets and measurement windows for your version.
 
-### 4.2. ActiveMQ Artemis qua management
+### 4.2. ActiveMQ Artemis via management
 
-Artemis cung cấp queue/address/broker management qua **JMX**, console/Hawtio/Jolokia hoặc management APIs theo cấu hình. Các dữ kiện hữu ích:
+Artemis exposes queue/address/broker management through **JMX**, console/Hawtio/Jolokia, or management APIs depending on configuration. Useful signals:
 
-| Dữ kiện Artemis | Cách diễn giải |
+| Artemis signal | Interpretation |
 |---|---|
-| **Queue message count** | Backlog theo queue |
-| **Delivering count** | Message đang được giao cho consumer, chưa hoàn tất theo broker |
-| **Consumer count** | Có consumer kết nối queue không |
-| **Messages added / acknowledged** | Counters động thái vào/ra, có thể khác tên/semantics theo version |
-| **Scheduled/redelivery/DLQ counts** | Pending vì delay/retry hay lỗi, không phải business success |
-| **Address paging / disk usage / journal status** | Backpressure, nguy cơ storage hoặc recovery |
-| **Broker activation/HA role** | Node hiện có phục vụ traffic phù hợp không |
-| **Connection count / acceptor state** | Data plane connectivity, không chứng minh business outcome |
+| **Queue message count** | Per-queue backlog |
+| **Delivering count** | Messages currently delivering to consumers, not yet finalized by broker |
+| **Consumer count** | Whether consumers are connected to the queue |
+| **Messages added / acknowledged** | Ingress/egress counters; names/semantics may vary by version |
+| **Scheduled/redelivery/DLQ counts** | Pending due to delay/retries or failures, not business success |
+| **Address paging / disk usage / journal status** | Backpressure, storage risk, or recovery |
+| **Broker activation/HA role** | Whether this node currently serves matching traffic |
+| **Connection count / acceptor state** | Data-plane connectivity, does not prove business outcome |
 
-Artemis có cơ chế **address/queue routing**: một address có thể gắn nhiều queues. Đo **address tổng thể** không thay việc chọn **queue/subscription đích**; đặc biệt với MULTICAST, một subscription chậm có thể giữ backlog dù subscription khác đã hoàn tất.
+Artemis uses **address/queue routing**: one address can bind multiple queues. Measuring an **overall address** does not replace checking the **target queue/subscription**; especially with `MULTICAST`, one slow subscription can hold a backlog while sibling subscriptions stay caught up.
 
-### 4.3. Web console và Jolokia không phải health endpoint mặc định
+### 4.3. Web Console and Jolokia are not default health endpoints
 
-Một số bản phân phối Classic/Artemis đưa Jolokia dưới web console; URL path, authentication và quyền phụ thuộc phiên bản. **Không giả định mọi broker có sẵn HTTP /health/live hoặc /health/ready** trên port 8161. Đây là endpoint có thể được **tự triển khai** bằng sidecar/exporter/agent, nhưng phải phân biệt với web console quản trị.
+Some Classic/Artemis distributions bundle Jolokia under the web console; URL paths, authentication, and permissions vary by version. **Do not assume every broker exposes `/health/live` or `/health/ready` over HTTP on port 8161.** Such endpoints can be **custom-built** via sidecars/exporters/agents, distinct from the admin Web Console.
 
-JMX/Jolokia nên nằm trong management network, có TLS và quyền hẹp. Để scrape chỉ số, ưu tiên read-only identity; không mở quyền purge/move message chỉ để giám sát. Lỗi scrape/credential của Jolokia có thể báo **observability degraded** trong khi data plane vẫn đang phục vụ.
+Keep JMX/Jolokia inside management networks with TLS and narrow permissions. For metric scraping, use read-only identities; never grant purge/move permissions just for monitoring. Jolokia scrape/credential errors signal **observability degraded** while the data plane may remain healthy.
 
-## 5. Thiết kế ma trận health cho một luồng Java/JMS
+## 5. Designing a health matrix for a Java/JMS flow
 
-Giả sử **orders-api** gửi command vào Artemis **orders.commands.v1**, worker xử lý và ghi **payment_results** trong PostgreSQL; khi lỗi vượt retry, message đi DLQ. Một bảng health đúng nên phân loại:
+Suppose **orders-api** sends commands to Artemis **orders.commands.v1**, a worker processes them and writes **payment_results** in PostgreSQL; on exhausted retries, messages go to the DLQ. A proper health matrix classifies:
 
-| Thành phần | Liveness | Readiness | Business progress |
+| Component | Liveness | Readiness | Business progress |
 |---|---|---|---|
-| **Broker Orders** | JVM/process và service threads | Core auth, queue, persistent send, storage headroom | Không thể tự chứng minh payment_results đã commit |
-| **Orders API producer** | App process | Có thể nhận request/commit outbox hoặc gửi JMS theo hợp đồng | Tỷ lệ yêu cầu được publish/accepted và kết quả đơn hàng |
-| **Payment worker** | Worker process/threads | Có thể consume queue, DB/API dependency phù hợp | paymentAttemptId chuyển sang SUCCEEDED/FAILED có kiểm chứng |
-| **PostgreSQL** | DB process | Connect/transactions phù hợp | Bản ghi/payment state đạt mục tiêu nghiệp vụ |
-| **DLQ** | Không phải process | Queue quản trị có sẵn theo topology | DLQ count/age là **tín hiệu thất bại**, không phải throughput tốt |
+| **Orders Broker** | JVM/process and service threads | Core auth, queue, persistent send, storage headroom | Cannot itself prove `payment_results` committed |
+| **Orders API producer** | App process | Accepts requests/commits outbox or sends JMS per contract | Publish/acceptance rate and order outcomes |
+| **Payment worker** | Worker process/threads | Consumes queue, healthy DB/API dependencies | `paymentAttemptId` reaching verified `SUCCEEDED`/`FAILED` |
+| **PostgreSQL** | DB process | Connections/transactions healthy | Records/payment states reaching business goals |
+| **DLQ** | Not a process | Admin queue present per topology | DLQ count/age is a **failure signal**, not healthy throughput |
 
-### 5.1. Vì sao consumerCount > 0 chưa đủ?
+### 5.1. Why is `consumerCount > 0` insufficient?
 
-Consumer vẫn kết nối broker nhưng có thể:
+A consumer can remain connected to the broker while:
 
-- Đang bị kẹt ở một HTTP API không có timeout.
-- Thử lại cùng poison message rồi rollback vô hạn.
-- Nhận message và ACK trước khi DB commit.
-- Bị deadlock, thread pool cạn hoặc rate limit.
-- Có consumerCount=1 nhưng xử lý được 0 message/phút khi backlog tăng.
+- Blocked indefinitely on an HTTP API with no timeout.
+- Retrying the same poison message in an endless rollback loop.
+- Receiving and ACKing messages before committing to the DB.
+- Deadlocked, thread-pool exhausted, or rate-limited.
+- Reporting `consumerCount=1` yet processing 0 messages/minute while backlog climbs.
 
-Cần đo **completion rate, duration, oldest unfinished age, retries/DLQ và trạng thái side effect**, không chỉ số kết nối.
+Measure **completion rate, duration, oldest unfinished age, retries/DLQ, and side-effect state**, not just connection counts.
 
-### 5.2. Broker ready nhưng business stalled
+### 5.2. Broker ready yet business stalled
 
 ~~~mermaid
 flowchart LR
     P["Orders API<br/>send success"] --> B["Broker<br/>JMS ready"]
     B --> Q["Queue pending ↑"]
     Q --> C["Worker connected<br/>ConsumerCount=1"]
-    C --> D["DB/API downstream<br/>timeout"]
-    D -. "Không có business commit" .-> O["Outcome stalled"]
+    C --> D["Downstream DB/API<br/>timeout"]
+    D -. "No business commit" .-> O["Outcome stalled"]
 ~~~
 
-Giải pháp đúng là kiểm tra **worker/downstream** và cơ chế retry/backoff, không restart broker khỏe chỉ vì dashboard “payment processed” về 0.
+The right fix is investigating the **worker/downstream** and retry/backoff logic—not restarting a healthy broker simply because the “payment processed” panel dropped to 0.
 
-## 6. Java/JMS readiness probe: đọc không phá hủy
+## 6. Java/JMS readiness probe: non-destructive read
 
-Ví dụ dưới đây dùng **Artemis JMS client thuộc thế hệ javax.jms (JMS 2.x)**. Với Spring Boot 3/Jakarta Messaging, đổi đồng bộ dependency/import sang **jakarta.jms** và Artemis Jakarta client. Với Classic, dùng **ActiveMQ Classic JMS client** tương ứng; không dùng constructor Artemis client như thể nó luôn kết nối được Classic OpenWire.
+The example below uses the **`javax.jms` (JMS 2.x) generation Artemis JMS client**. For Spring Boot 3/Jakarta Messaging, switch dependencies/imports consistently to **`jakarta.jms`** and the Artemis Jakarta client. For Classic, use the matching **ActiveMQ Classic JMS client**; never assume the Artemis client constructor connects to Classic OpenWire.
 
-**Mục tiêu:** kiểm tra broker chấp nhận **JMS connection được xác thực** và một thao tác **QueueBrowser** trên queue probe riêng **ops.readiness**. Đây là **shallow JMS readiness**, không gửi/consume message nghiệp vụ.
+**Goal:** verify the broker accepts an **authenticated JMS connection** and a **`QueueBrowser`** creation on a dedicated probe queue **`ops.readiness`**. This is **shallow JMS readiness** and neither sends nor consumes business messages.
 
-### 6.1. BrokerReadiness.java
+### 6.1. `BrokerReadiness.java`
 
 ~~~java
 package com.example.monitoring;
@@ -268,13 +268,13 @@ public final class BrokerReadiness {
 
                 Queue queue = ctx.createQueue(queueName);
 
-                // Browser không remove/ACK message trong queue.
-                // Có quyền browse mà không có quyền send là khả dĩ.
+                // Browser does not remove/ACK messages in the queue.
+                // Having browse rights without send rights is possible.
                 QueueBrowser browser = ctx.createBrowser(queue);
                 try {
-                    // Không gọi receive(), không iterate body.
-                    // Việc tạo browser kiểm tra một đường JMS
-                    // và quyền theo provider/broker policy.
+                    // Do not call receive(), do not iterate bodies.
+                    // Creating the browser tests a JMS path
+                    // and permissions per provider/broker policy.
                     System.out.println("JMS_READINESS_OK");
                 } finally {
                     browser.close();
@@ -299,55 +299,55 @@ public final class BrokerReadiness {
 }
 ~~~
 
-**Điều kiện để kết quả có ý nghĩa:**
+**Conditions for meaningful results:**
 
-- **ops.readiness** là queue đã provision sẵn, thuộc đúng broker và routing mà probe được phép xem. Nếu broker có auto-create queue, việc gọi **createQueue/createBrowser** có thể tương tác với tính năng auto-create tùy cấu hình, làm che lỗi queue thiếu. Dùng cơ chế kiểm tra provisioning qua management riêng hoặc tắt auto-create phù hợp trong lab.
-- Tài khoản probe có quyền **browse đúng queue test**, không cần quyền quản trị toàn bộ broker và không cần đọc body nhạy cảm.
-- **JMSContext** được đóng khi kết thúc; không giữ connection/session trong kube exec probe.
-- Cấu hình **connect/call timeout của Artemis client theo đúng version** và timeout ngoài của probe. Một lời gọi treo vô hạn không được biến readiness probe thành process tích lũy tài nguyên.
-- **Pass không chứng minh persistent send**, không chứng minh consumer nghiệp vụ và cũng không biết DB/API downstream khỏe.
-- Trong Java 11+, **String.isBlank()** dùng được; nếu môi trường Java 8 phải đổi thành **trim().isEmpty()**.
+- **`ops.readiness`** must be pre-provisioned on the target broker with the routing the probe is allowed to inspect. If auto-creation is enabled, calling **`createQueue/createBrowser`** may interact with auto-create depending on config, hiding missing-queue issues. Verify provisioning separately via management or disable auto-create in labs.
+- The probe account needs **browse permission only on the test queue**, not broker-wide admin rights and not access to sensitive payloads.
+- **`JMSContext`** closes on exit; never leak connections/sessions from `kube exec` probes.
+- Configure **Artemis client connect/call timeouts per version** along with an external probe timeout. A hanging call must never let readiness probes pile up processes.
+- **Passing does not prove persistent send**, business consumers, or downstream DB/API health.
+- On Java 11+, **`String.isBlank()`** works; on Java 8, use **`trim().isEmpty()`**.
 
-**Kết quả mong đợi:** chương trình exit **0** khi tạo được JMS context và browse trên queue probe; exit **2** khi lỗi được bắt. Việc không iterate body cố ý giữ probe nhẹ và không đụng dữ liệu đang chờ.
+**Expected outcome:** exit **0** when creating the JMS context and browser on the probe queue succeeds; exit **2** on caught failures. Skipping body iteration intentionally keeps the probe lightweight and avoids touching queued payloads.
 
-### 6.2. Readiness không được dùng credentials của administrator
+### 6.2. Readiness must never use administrator credentials
 
-Probe chạy thường xuyên và có thể bị thu thập log. Cấp một principal hẹp cho **ops.readiness**. Nếu cần test producer **send capability** thay vì browse, dùng một **probe queue khác** với quyền send/browse/consume được thiết kế riêng, không nâng quyền admin cho probe đang chạy.
+Probes execute frequently and logs may be collected centrally. Assign a narrow principal for **`ops.readiness`**. If you need to test producer **send capability** instead of browse, use a **separate probe queue** with dedicated send/browse/consume rights rather than granting admin privileges to the running probe.
 
-**Tuyệt đối không sử dụng AUTO_ACKNOWLEDGE consumer trên queue nghiệp vụ chỉ để kiểm tra readiness.** Một lần receive thành công có thể lấy mất message production.
+**Never attach an `AUTO_ACKNOWLEDGE` consumer to a business queue just to check readiness.** A single successful receive will steal a production message.
 
-### 6.3. Không nhầm broker readiness với trạng thái TCP
+### 6.3. Do not confuse broker readiness with TCP status
 
-Ví dụ:
+Example:
 
 ~~~text
 tcp://broker:61616   → connect success
-JMS auth             → fail vì credential hết hạn
-QueueBrowser         → không chạy được
+JMS auth             → fails due to expired credential
+QueueBrowser         → cannot run
 
-Kết luận:
+Conclusion:
   TCP reachable = TRUE
-  JMS readiness cho principal/queue cụ thể = FALSE
-  Broker JVM có thể vẫn live
+  JMS readiness for specific principal/queue = FALSE
+  Broker JVM may still be alive
 ~~~
 
-Khi dashboard chỉ có **tcpSocket UP**, phải ghi nhãn **transport reachability**, không quảng bá nó là **broker fully ready**.
+When a dashboard only checks **tcpSocket UP**, label it **transport reachability**, not **broker fully ready**.
 
-## 7. K8s probes: đúng tín hiệu, đúng hậu quả tự động
+## 7. K8s probes: right signal, right automated consequence
 
-Kubernetes có **startupProbe**, **livenessProbe** và **readinessProbe**, nhưng hành động của chúng khác nhau:
+Kubernetes provides **`startupProbe`**, **`livenessProbe`**, and **`readinessProbe`**, with different consequences:
 
-- **startupProbe** cho tiến trình thời gian khởi động/recovery journal trước khi kích hoạt các probe còn lại.
-- **livenessProbe** thất bại liên tục có thể khiến kubelet **restart container**.
-- **readinessProbe** thất bại sẽ đánh dấu Pod **NotReady**, khiến Service ngừng chọn Pod đó làm endpoint mới khi phù hợp với cơ chế routing; **không tự kill broker**.
+- **`startupProbe`** grants the process time for startup/journal recovery before enabling the other probes.
+- Repeated **`livenessProbe`** failures cause kubelet to **restart the container**.
+- **`readinessProbe`** failures mark the Pod **NotReady**, stopping Services from routing new connections to that Pod when applicable; it **does not kill the broker**.
 
-Readiness=false **không luôn cắt các kết nối TCP/JMS đã tồn tại**. Client có long-lived connection, prefetch và failover URI riêng; kiểm tra chúng khi Pod bị đánh dấu NotReady. Với StatefulSet/HA, readiness của standby có thể khác live node, phải cấu hình theo vai trò.
+`Readiness=false` **does not always sever existing TCP/JMS connections**. Clients use long-lived connections, prefetch, and failover URIs; test how they behave when a Pod turns NotReady. In StatefulSets/HA, standby readiness differs from live nodes and must reflect role.
 
-### 7.1. Ví dụ Kubernetes Pod/container fragment
+### 7.1. Kubernetes Pod/container fragment example
 
 ~~~yaml
-# Đây là fragment của container spec, KHÔNG phải Deployment đầy đủ.
-# Container image phải có JRE, probe JAR/dependencies và env MQ_*.
+# Container spec fragment only, NOT a complete Deployment.
+# Container image must include JRE, probe JAR/dependencies, and MQ_* env vars.
 ports:
   - name: core
     containerPort: 61616
@@ -378,31 +378,31 @@ readinessProbe:
   successThreshold: 2
 ~~~
 
-Đây là một **lab baseline có giới hạn**. Liveness bằng TCP **chỉ phát hiện port không thể kết nối**, không phát hiện mọi thread deadlock; nó cũng có thể restart broker khi listener tạm đóng trong quá trình phục hồi. Trong production, thay bằng **local broker progress signal** được triển khai/kiểm chứng riêng nếu có, tránh restart do một dependency ngoài. Không giả định ActiveMQ có sẵn **/live** hoặc **/ready** theo HTTP.
+This is a **bounded lab baseline**. TCP liveness **detects only an unreachable port**, missing certain thread deadlocks; it can also restart a broker if a listener closes briefly during recovery. In production, substitute a verified **local broker progress signal** if available, avoiding restarts driven by external dependencies. Never assume ActiveMQ provides built-in HTTP **`/live`** or **`/ready`** endpoints.
 
-**Readiness exec cần có lớp Java thực sự được đóng gói** trong image, cùng JMS client libraries; không có file đó thì kubelet sẽ báo lỗi exec, không phải broker bị lỗi. Đặt timeout probe lớn hơn thời gian JVM khởi động thông thường và JMS timeout nội bộ nhưng không quá dài; tránh tạo JVM mới quá dày khi hàng trăm Pods cùng probe. Nếu cần quy mô lớn, cân nhắc long-running local health endpoint/sidecar với rate limit rõ ràng.
+**Exec readiness requires the Java class and JMS client libraries to be packaged** inside the image; missing files cause kubelet exec errors, not broker faults. Set probe timeouts longer than typical JVM startup plus internal JMS timeouts, yet keep them bounded; avoid spawning fresh JVMs too frequently across hundreds of Pods. At scale, prefer a long-running local health endpoint/sidecar with explicit rate limiting.
 
-### 7.2. Không dùng chính synthetic business test làm liveness
+### 7.2. Never use a synthetic business test as liveness
 
-Nếu readiness dùng việc **gửi và nhận message qua một queue đặc biệt**, sự cố storage có thể đánh NotReady là hợp lý cho producer. Nhưng dùng phép thử đó làm **liveness** có thể tạo restart storm đúng lúc broker đang recover hoặc store pressure. Còn synthetic business end-to-end có database/API thật **không được** là lý do tự động kill broker.
+If readiness **sends and receives a message on a dedicated queue**, marking NotReady under storage failures makes sense for producers. Using that same check for **liveness**, however, can trigger restart storms right when the broker is recovering or under store pressure. An end-to-end synthetic hitting a real database/API **must never** trigger automated broker kills.
 
-### 7.3. NetworkPolicy và management endpoint
+### 7.3. NetworkPolicy and management endpoints
 
-JMS health probe nên dùng đường nội bộ tới broker, credential tối thiểu. **Không expose console/JMX/Jolokia public** chỉ để kubelet hoặc load balancer thực hiện health check. Nếu dùng custom exporter/HTTP endpoint, bind management/private interface, bảo vệ authentication và tạo NetworkPolicy cho các sources được duyệt.
+JMS health probes should use internal broker paths with least-privilege credentials. **Never expose console/JMX/Jolokia publicly** just so kubelet or load balancers can run health checks. For custom exporters/HTTP endpoints, bind private/management interfaces, require authentication, and enforce NetworkPolicies restricting approved callers.
 
-## 8. Synthetic JMS: phân biệt data-plane smoke test với business-flow test
+## 8. Synthetic JMS: separating data-plane smoke tests from business-flow tests
 
-Khi cần chứng minh cả **send+receive+ACK/commit** của broker hoạt động, có thể dùng một queue **ops.synthetic.loopback** dành riêng cho probe. Đây là bài test **data plane**, mạnh hơn browse, nhưng **vẫn chưa chứng minh payment/order business handler đang hoạt động**.
+To prove broker **send+receive+ACK/commit** end-to-end, use a dedicated **`ops.synthetic.loopback`** queue. This is a **data-plane** test—stronger than browse, yet **still not proving payment/order business handlers are running**.
 
-### 8.1. Vì sao probe phải cô lập?
+### 8.1. Why must probes be isolated?
 
-- Mỗi lần test tạo một message thật. Nếu dùng queue nghiệp vụ, có thể kích hoạt side effect ngoài ý muốn.
-- Nhiều probes song song phải có **probeId riêng** để không tiêu thụ message của nhau.
-- TTL/cadence nên hạn chế backlog, DLQ và storage overhead.
-- Message test nên nhỏ, không chứa dữ liệu cá nhân hay credential.
-- Probe dùng transaction gửi và nhận để không báo thành công khi send chưa commit.
+- Every check creates a real message. Using a business queue risks unintended side effects.
+- Concurrent probes need distinct **`probeId`** values so they do not consume each other's messages.
+- TTL/cadence must bound backlog, DLQ accumulation, and storage overhead.
+- Probe payloads should be tiny and free of PII or credentials.
+- Probes use transactions for both send and receive so uncommitted sends never report success.
 
-### 8.2. ArtemisSyntheticLoopback.java
+### 8.2. `ArtemisSyntheticLoopback.java`
 
 ~~~java
 package com.example.monitoring;
@@ -443,7 +443,7 @@ public final class ArtemisSyntheticLoopback {
                    .setTimeToLive(30000L)
                    .send(queue, testMessage);
 
-                // Send transaction phải commit trước khi receive.
+                // Send transaction must commit before receive.
                 ctx.commit();
 
                 Message received = consumer.receive(5000L);
@@ -478,22 +478,22 @@ public final class ArtemisSyntheticLoopback {
 }
 ~~~
 
-**Kết quả PASS** chứng minh một round-trip trên **ops.synthetic.loopback** thành công trong thời hạn; nó **không có worker nghiệp vụ**, không đi qua mọi queue/address, không kiểm tra DB và không đảm bảo độ trễ của tất cả JMS clients.
+**A PASS result** proves one round-trip on **`ops.synthetic.loopback`** succeeded within the timeout; it **involves no business workers**, skips real queues/addresses, does not check the DB, and does not guarantee latency for all JMS clients.
 
-**Lưu ý vận hành:**
+**Operational notes:**
 
-- Provision queue test trên đúng broker, quyền sender/consumer theo principal dành riêng, tránh auto-create vô tình.
-- Tài khoản test không có quyền gửi sang queue thanh toán hoặc DLQ.
-- TTL 30 giây là ví dụ để giới hạn tồn đọng khi consumer/probe lỗi; kiểm tra expiry policy để không biến expiry của probe thành DLQ nghiệp vụ.
-- **JMS transaction đã commit send** mà receive fail không tự xóa message khỏi queue; selector riêng và TTL hạn chế tác động, nhưng vẫn cần cleanup/metrics.
-- Một probe fail ngay sau send commit có thể để lại message test; không tái sử dụng probeId như một business ID.
-- Đừng chạy mỗi giây trên hàng nghìn Pod. Đây nên là **synthetic riêng theo broker/route**, với cadence và chi phí được tính toán.
-- Khi commit receive thất bại với kết quả không chắc chắn, báo probe inconclusive/fail, điều tra queue; không khẳng định message đã được ACK.
+- Pre-provision the test queue on the right broker with dedicated sender/consumer rights; avoid accidental auto-creation.
+- The test account must lack permission to send to payment queues or DLQs.
+- The 30-second TTL limits buildup if consumers/probes fail; verify expiry policies so expired probe messages do not pollute business DLQs.
+- A **committed JMS send** followed by a failed receive does not remove the message from the queue; selectors and TTL contain impact, though cleanup/metrics still matter.
+- A probe failing right after send commit leaves a test message behind; never reuse `probeId` as a business ID.
+- Do not run this every second across thousands of Pods. Run it as a **scoped synthetic per broker/route** with budgeted cadence and cost.
+- When receive commit fails with an uncertain result, report probe inconclusive/fail and inspect the queue; never claim the message was ACKed.
 
 
-## 9. Business progress: đo kết quả nghiệp vụ, không đo mỗi JMS ACK
+## 9. Business progress: measure business outcomes, not just JMS ACKs
 
-Tín hiệu sâu nhất không nằm trong broker mà ở **state chuyển đổi nghiệp vụ**. Ví dụ một luồng đặt hàng và thanh toán:
+The deepest signal lives not inside the broker, but in **business state transitions**. Example order-and-payment flow:
 
 ~~~mermaid
 flowchart LR
@@ -503,31 +503,31 @@ flowchart LR
     W --> DB["Payment result committed"]
     DB --> DONE["Order marked terminal"]
     W --> RETRY["Retry / DLQ / reconcile"]
-    RETRY -. "Chưa là success" .-> DONE
+    RETRY -. "Not yet success" .-> DONE
 ~~~
 
-Một lần producer send OK xác nhận **ingress** vào broker theo điều kiện gửi; một lần consumer ACK xác nhận message đã được xử lý về phía broker. Nhưng business SLO thường muốn biết **order/payment reached terminal state**. Vì vậy cần điểm đo được định nghĩa bằng **business ID** và **trạng thái cuối có thẩm quyền**.
+A successful producer send confirms **ingress** into the broker under send rules; a consumer ACK confirms broker-level message completion. Yet business SLOs care whether the **order/payment reached a terminal state**. Measure at checkpoints keyed by **business ID** and **authoritative terminal states**.
 
-### 9.1. Bộ metric tối thiểu cho từng flow
+### 9.1. Minimal metric set per flow
 
-Đề xuất bốn nhóm, ví dụ cho flow **order-to-payment**. Tên dưới đây là **custom application metrics**, không phải tên MBean hoặc Prometheus metrics mặc định của Classic/Artemis.
+Four recommended metric groups, illustrated for **`order-to-payment`**. These names are **custom application metrics**, not built-in MBean or Prometheus metrics from Classic/Artemis.
 
-| Metric đề xuất | Kiểu | Quy tắc ghi | Ý nghĩa |
+| Proposed metric | Type | Recording rule | Meaning |
 |---|---|---|---|
-| **business_flow_accepted_total** | Counter | Sau khi nguồn chấp nhận tác vụ bền vững, ví dụ DB outbox commit | Có bao nhiêu tác vụ logic đã vào pipeline |
-| **business_flow_terminal_total** | Counter, label outcome | Sau khi trạng thái cuối SUCCEEDED/DECLINED/CANCELED được ghi bền vững | Có bao nhiêu tác vụ thực sự hoàn tất |
-| **business_flow_oldest_unfinished_age_seconds** | Gauge | Tuổi lớn nhất của tác vụ đã accepted nhưng chưa có terminal outcome | Có work thực sự bị tồn quá lâu hay không |
-| **business_flow_inflight_count** | Gauge | Số business IDs đã accepted nhưng chưa terminal, theo nguồn bền vững | Phạm vi backlog ở tầng domain |
-| **business_flow_completion_latency_seconds** | Histogram | Từ accepted_at tới terminal_at của mỗi business ID | p95/p99 end-to-end theo SLO |
-| **business_flow_duplicate_suppressed_total** | Counter | Consumer bỏ qua bản giao trùng nhờ inbox/unique constraint | Dấu hiệu retry/redelivery |
-| **business_flow_reconciliation_pending_count** | Gauge | Side effect ngoài hệ thống chưa xác định kết quả | Phát hiện “unknown” không được che bằng ACK |
-| **business_flow_dlq_total** | Counter | Khi message đi DLQ hoặc case được ghi nhận từ broker management | Error path đang xuất hiện |
+| **`business_flow_accepted_total`** | Counter | After durable acceptance of work, e.g., DB outbox commit | Logical work items entered the pipeline |
+| **`business_flow_terminal_total`** | Counter, labeled `outcome` | After durable write of terminal state `SUCCEEDED`/`DECLINED`/`CANCELED` | Work items that actually finished |
+| **`business_flow_oldest_unfinished_age_seconds`** | Gauge | Maximum age of accepted items lacking a terminal outcome | Whether real work is stuck too long |
+| **`business_flow_inflight_count`** | Gauge | Business IDs accepted yet non-terminal per durable store | Domain-level backlog size |
+| **`business_flow_completion_latency_seconds`** | Histogram | From `accepted_at` to `terminal_at` per business ID | End-to-end p95/p99 for SLOs |
+| **`business_flow_duplicate_suppressed_total`** | Counter | Consumer skipped duplicate delivery via inbox/unique constraint | Retry/redelivery indicator |
+| **`business_flow_reconciliation_pending_count`** | Gauge | External side effects with unresolved outcomes | Catches “unknown” states masked by ACKs |
+| **`business_flow_dlq_total`** | Counter | When messages hit DLQ or cases appear in broker management | Error paths occurring |
 
-**Quy tắc đếm:** cùng một **paymentAttemptId** bị deliver ba lần nhưng chỉ commit một terminal outcome thì **business_flow_terminal_total** chỉ tăng **một** cho logic operation đó. Counter **messages_received_total** có thể tăng ba; hai metrics phải có tên/semantics khác nhau.
+**Counting rule:** if the same **`paymentAttemptId`** is delivered three times yet commits one terminal outcome, **`business_flow_terminal_total`** increments **once** for that logical operation. **`messages_received_total`** may increment three times; the two metrics must have distinct names and semantics.
 
-### 9.2. Nguồn sự thật là dữ liệu đã commit
+### 9.2. Source of truth is committed data
 
-Ví dụ dùng bảng domain:
+Example using a domain table:
 
 ~~~sql
 CREATE TABLE payment_attempts (
@@ -546,7 +546,7 @@ CREATE INDEX payment_attempts_unfinished
     WHERE terminal_at IS NULL;
 ~~~
 
-Một truy vấn quan sát backlog nghiệp vụ (PostgreSQL):
+Query to inspect business backlog (PostgreSQL):
 
 ~~~sql
 SELECT
@@ -559,47 +559,47 @@ FROM payment_attempts
 WHERE terminal_at IS NULL;
 ~~~
 
-Đây là ví dụ bảng/truy vấn theo **domain contract**: phải điều chỉnh khi **UNKNOWN** hoặc **CANCELED** có semantics khác trong hệ thống thật. Không tự gán terminal_at cho UNKNOWN nếu payment provider vẫn cần reconciliation. Với bảng lớn, truy vấn liên tục mỗi vài giây có thể tăng DB load; ưu tiên aggregate/index/cache/exporter có kiểm soát và chọn scrape interval phù hợp.
+This table/query reflects a **domain contract**: adapt if **`UNKNOWN`** or **`CANCELED`** carry different semantics in your system. Do not assign `terminal_at` to `UNKNOWN` if a payment provider still needs reconciliation. On large tables, querying every few seconds adds DB load; prefer controlled aggregates/indexes/caches/exporters and sensible scrape intervals.
 
-### 9.3. Điểm tăng counter phải nằm sau kết quả bền vững
+### 9.3. Increment completion counters after durable commits
 
 ~~~text
-Consumer nhận commandId=pay-105
-  → kiểm tra inbox/idempotency
-  → thực hiện xử lý được phép
-  → DB transaction ghi terminal result
-  → DB COMMIT thành công
-  → ghi nhận business terminal metric
+Consumer receives commandId=pay-105
+  → check inbox/idempotency
+  → execute authorized processing
+  → DB transaction writes terminal result
+  → DB COMMIT succeeds
+  → record business terminal metric
   → JMS receive transaction COMMIT/ACK
 ~~~
 
-Có một failure window giữa **DB commit** và **JMS ACK**. Nếu crash ngay sau DB commit, broker có thể redeliver. Consumer dùng **inbox/unique key** sẽ tránh effect trùng. Counter trong RAM có thể bị mất khi process crash; vì thế **dashboard metric không được thay database trong reconciliation**. Nếu SLO cần số chính xác, xây tổng hợp từ terminal rows/events có ID ổn định hoặc cơ chế xuất metrics chống trùng phù hợp.
+A failure window exists between **DB commit** and **JMS ACK**. Crashing right after DB commit triggers redelivery. Consumers using **inboxes/unique keys** prevent duplicate effects. In-memory counters can be lost on process crashes; therefore, **dashboard metrics must never replace the database in reconciliation**. When SLOs need exact counts, aggregate from terminal rows/events with stable IDs or duplicate-safe metric pipelines.
 
-### 9.4. Không có work thì throughput 0 là bình thường
+### 9.4. Zero throughput with no work is normal
 
-Một worker không xử lý message trong 20 phút có thể đang khỏe nếu **accepted_total không tăng**, **inflight_count=0** và **oldest_unfinished_age_seconds=0**. Không dùng điều kiện đơn độc:
+A worker processing zero messages for 20 minutes can be completely healthy when **`accepted_total` is flat**, **`inflight_count=0`**, and **`oldest_unfinished_age_seconds=0`**. Never write a standalone rule:
 
 ~~~text
-processed_per_second == 0  ⇒  lỗi
+processed_per_second == 0  ⇒  error
 ~~~
 
-Thay bằng:
+Use instead:
 
 ~~~text
-Có work đang chờ quá SLO
+Pending work exceeds SLO
 AND
-không có terminal outcome tiến triển trong cửa sổ hợp lý
+no terminal outcome progress over a reasonable window
 ⇒
-nghi ngờ business flow stalled
+suspect business flow stalled
 ~~~
 
-Với workflow theo lịch, yêu cầu tiến triển có thể đến từ **expected schedule** chứ không chỉ pending queue. Ví dụ “mỗi đêm phải gửi báo cáo trước 07:00” cần deadline metric và job completion state; không giả định cứ có broker queue là đủ xác định có work.
+For scheduled workflows, expected progress may stem from an **expected schedule** rather than a pending queue. For instance, “nightly report sent before 07:00” requires a deadline metric and job completion state; do not assume a broker queue alone tells you work is due.
 
-## 10. Prometheus/SLO: alert có điều kiện, tránh báo động giả
+## 10. Prometheus/SLO: conditional alerts to avoid false alarms
 
-Bộ metrics ở mục 9 là **metrics tùy chỉnh** do ứng dụng/exporter định nghĩa, đã có label **flow** ổn định. Các biểu thức dưới đây là mẫu **PromQL để gắn vào hệ thống metrics thực tế**, không chạy được nếu bạn chưa phát đúng metric names/labels.
+Metrics in section 9 are **custom metrics** defined by your app/exporter with a stable **`flow`** label. The PromQL expressions below are **templates to adapt to your actual metrics system**, and will not work until those exact metric names and labels are emitted.
 
-### 10.1. Cảnh báo business flow bị dừng thật
+### 10.1. Alerting when a business flow truly stalls
 
 ~~~yaml
 groups:
@@ -623,100 +623,100 @@ groups:
           severity: critical
           service: payments
         annotations:
-          summary: "Payment flow có work quá 5 phút và không tiến triển"
-          description: "Kiểm tra consumer, DB/API, retry, DLQ và commit."
+          summary: "Payment flow has work older than 5 minutes with no progress"
+          description: "Check consumers, DB/API, retries, DLQ, and commits."
 ~~~
 
-**Giải thích chính xác:**
+**Exact explanation:**
 
-- **oldest_unfinished_age_seconds > 300** đảm bảo có work cũ hơn 5 phút; queue/process idle không tự kích hoạt.
-- **increase(terminal_total[10m]) == 0** nói chưa có terminal outcomes phù hợp trong 10 phút.
-- **for: 5m** yêu cầu điều kiện tồn tại ổn định, hạn chế nhiễu tạm thời.
-- **on(flow)** ghép hai chuỗi theo nhãn flow; nếu có nhiều tenants/regions, phải đưa thêm các dimensions có nghĩa hoặc aggregate tường minh, tránh ghép nhầm.
-- Label **outcome="committed"** chỉ là một quy ước; production phải định nghĩa terminal outcomes nào được coi là progress. Nếu **DECLINED** là kết quả hợp lệ của thanh toán, nó cũng là một terminal outcome, không được bỏ khỏi metric tiến triển.
+- **`oldest_unfinished_age_seconds > 300`** ensures work older than 5 minutes exists; idle queues/processes do not trigger it.
+- **`increase(terminal_total[10m]) == 0`** confirms zero matching terminal outcomes over 10 minutes.
+- **`for: 5m`** requires persistence to suppress brief jitter.
+- **`on(flow)`** joins both series by `flow`; with multiple tenants/regions, include meaningful dimensions or aggregate explicitly to avoid mismatches.
+- Label **`outcome="committed"`** is an example convention; production must specify which terminal outcomes count as progress. If **`DECLINED`** is a valid payment result, include it as a terminal outcome rather than dropping it from progress metrics.
 
-**Quan trọng:** các counters cần được xuất **ngay cả khi bằng 0** để PromQL không im lặng do series chưa tồn tại. Nếu metric bị missing, hãy có alert riêng về **telemetry missing/exporter down**; không diễn giải “không có series” thành success.
+**Important:** export counters **even when zero** so PromQL does not stay silent on missing series. If metrics go missing, maintain a dedicated alert for **telemetry missing/exporter down**; never interpret “no series” as success.
 
-Nếu metric thực sự là **business_flow_terminal_total** không có nhãn outcome mà chỉ đếm mọi trạng thái cuối, hãy bỏ filter outcome. Nếu có nhiều outcome, sử dụng **sum by(flow)** trên tập outcomes hợp lệ trước khi so increase; không copy rule y nguyên khi data model khác.
+If your **`business_flow_terminal_total`** has no `outcome` label and counts all terminal states, drop the outcome filter. If multiple outcomes exist, **`sum by(flow)`** over valid outcomes before checking `increase`; never copy the rule blindly onto a different data model.
 
-### 10.2. Theo dõi ingress, terminal throughput và tuổi backlog
+### 10.2. Tracking ingress, terminal throughput, and backlog age
 
 ~~~promql
-# Tốc độ nhận tác vụ logic (không phải JMS delivery attempts).
+# Logical work acceptance rate (not JMS delivery attempts).
 sum by (flow) (
   rate(business_flow_accepted_total[5m])
 )
 
-# Tốc độ hoàn tất tác vụ logic.
+# Logical work completion rate.
 sum by (flow) (
   rate(business_flow_terminal_total[5m])
 )
 
-# Tác vụ cũ nhất chưa hoàn tất.
+# Oldest unfinished work item.
 max by (flow) (
   business_flow_oldest_unfinished_age_seconds
 )
 
-# Số tác vụ đang chờ kết quả cuối.
+# Work items awaiting terminal result.
 sum by (flow) (
   business_flow_inflight_count
 )
 ~~~
 
-**Không trừ hai counters rồi mặc định ra chính xác số đang chờ**, nếu counters reset khi process restart, có duplicate deliveries, các nhánh hủy/expiry hoặc metrics chưa được scrape đúng. Gauge inflight nên tính từ **domain state** đã được thống nhất, không chỉ từ raw JMS queue depth.
+**Never subtract two counters assuming the result equals exact pending items**, because counters reset on process restarts, deliveries duplicate, cancellations/expirations occur, or scrapes drop. Compute the inflight gauge from an agreed **domain state**, not merely raw JMS queue depth.
 
-### 10.3. Broker readiness và telemetry health là alerts khác nhau
+### 10.3. Broker readiness and telemetry health are separate alerts
 
-Một số tín hiệu Prometheus thường dùng nhưng phải đặt tên đúng:
+Common Prometheus signals that must be named properly:
 
-- **up == 0** của một scrape target chỉ nói **Prometheus không scrape được target**. Nếu exporter/Jolokia lỗi còn data plane healthy, đây là lỗi telemetry, không trực tiếp là broker liveness.
-- Một **readiness gauge** nên thể hiện contract cụ thể: **broker_ready_for_orders_persistent_send** thay vì tên mơ hồ **broker_up**.
-- **queue pending age** và **DLQ ingress rate** là tín hiệu broker/domain, không phải lý do liveness restart.
-- **business_flow_oldest_unfinished_age_seconds** vượt SLO là dấu hiệu cần mở incident luồng nghiệp vụ, dù broker_ready vẫn bằng 1.
+- **`up == 0`** for a scrape target means only that **Prometheus failed to scrape the target**. If the exporter/Jolokia breaks while the data plane is healthy, that is a telemetry outage, not broker liveness.
+- A **readiness gauge** should reflect a specific contract: **`broker_ready_for_orders_persistent_send`** instead of vague **`broker_up`**.
+- **Queue pending age** and **DLQ ingress rate** are broker/domain signals, not triggers for liveness restarts.
+- **`business_flow_oldest_unfinished_age_seconds`** exceeding SLO requires opening a business-flow incident even while `broker_ready` stays 1.
 
-Ví dụ một bộ alerts phân tầng:
+Example tiered alert suite:
 
-| Alert | Nguyên nhân dự kiến | Hành động ban đầu |
+| Alert | Expected cause | Initial action |
 |---|---|---|
-| **BrokerProcessDead** | JVM/container chết | Kiểm tra restart/crash recovery và HA |
-| **BrokerJmsNotReady** | Auth/TLS/queue, role, admission hoặc storage | Ngừng route traffic mới và điều tra |
-| **BrokerStoreNearFull** | Backlog hoặc disk growth | Giảm ingress, phục hồi consumer, capacity plan |
-| **BusinessFlowStalled** | Có work quá SLO nhưng outcome không tăng | Điều tra end-to-end worker/DB/API |
-| **BusinessDLQGrowing** | Retry lỗi kéo dài, poison message | Phân tích root cause, không bulk replay |
-| **MonitoringScrapeMissing** | Exporter/Jolokia/ACL/network scrape lỗi | Khôi phục observability riêng |
-| **SyntheticLoopbackFailed** | Một đường probe JMS send/receive lỗi | Kiểm tra queue probe và broker data plane |
+| **BrokerProcessDead** | JVM/container dead | Check restart/crash recovery and HA |
+| **BrokerJmsNotReady** | Auth/TLS/queue, role, admission, or storage | Stop routing new traffic and investigate |
+| **BrokerStoreNearFull** | Backlog or disk growth | Throttle ingress, recover consumers, capacity plan |
+| **BusinessFlowStalled** | Work past SLO with zero outcome progress | Investigate end-to-end worker/DB/API |
+| **BusinessDLQGrowing** | Prolonged retry failures, poison messages | Analyze root cause; avoid bulk replay |
+| **MonitoringScrapeMissing** | Exporter/Jolokia/ACL/network scrape error | Restore observability separately |
+| **SyntheticLoopbackFailed** | JMS send/receive probe failed | Check probe queue and broker data plane |
 
-Không cho tất cả alert severity=critical giống nhau. Một lỗi scrape có thể là warning, trong khi **business side effect không tiến triển** với backlog già hơn SLO là critical.
+Do not mark every alert `severity=critical`. A scrape outage can be a warning, whereas **stalled business side effects** with backlog older than SLO are critical.
 
-### 10.4. SLO chọn theo nghiệp vụ, không theo số tròn của broker
+### 10.4. Pick SLOs from business needs, not arbitrary round broker numbers
 
-Ví dụ định nghĩa:
+Example definition:
 
 ~~~text
-SLI: thời gian từ accepted_at của paymentAttemptId
-     đến terminal_at của một kết quả nghiệp vụ bền vững.
+SLI: elapsed time from paymentAttemptId accepted_at
+     to terminal_at of a durable business outcome.
 
-SLO: 99% payment attempts hoàn tất trong 120 giây
-     trên rolling 7 ngày, trừ những trạng thái
-     cần điều tra mà domain contract định nghĩa rõ.
+SLO: 99% of payment attempts complete within 120 seconds
+     over a rolling 7 days, excluding states explicitly
+     requiring investigation per domain contract.
 
-Tín hiệu sự cố tức thời:
-     oldest unfinished > 300 giây
-     và không có completion trong 10 phút.
+Immediate incident signal:
+     oldest unfinished > 300 seconds
+     with zero completions over 10 minutes.
 
-Tín hiệu xu hướng:
-     p95/p99 end-to-end latency tăng,
-     ingress > terminal throughput kéo dài,
-     DLQ/reconciliation pending tăng.
+Trend signals:
+     rising p95/p99 end-to-end latency,
+     sustained ingress > terminal throughput,
+     rising DLQ/reconciliation pending.
 ~~~
 
-**SLI/SLO và alert** là hai công cụ khác nhau. Một SLO có thể cho phép một tỷ lệ nhỏ các yêu cầu chậm, trong khi alert trên oldest age giúp vận hành can thiệp sớm. Chọn các cửa sổ **theo business deadline và traffic pattern**; không dùng cứng “5 phút” cho mọi hệ thống giao hàng, thông báo hay thanh toán.
+**SLI/SLO and alerts** serve different roles. An SLO may tolerate a small tail of slow requests, while an alert on oldest age lets ops intervene early. Choose windows **matched to business deadlines and traffic patterns**; never hardcode “5 minutes” across deliveries, notifications, and payments alike.
 
-## 11. Synthetic business flow: đo xuyên producer, broker và consumer
+## 11. Synthetic business flow: measuring across producer, broker, and consumer
 
-**JMS loopback** trong mục 8 chỉ kiểm tra queue probe. Nếu mục tiêu là “đơn hàng thử nghiệm đi qua hệ thống và nhận kết quả”, cần một **synthetic business transaction** chạy cùng đường xử lý thật nhưng **không gây side effect ngoài ý muốn**.
+The **JMS loopback** in section 8 checks only a probe queue. If your goal is “a test order traverses the system and records an outcome,” you need a **synthetic business transaction** running along the real processing path **without causing real-world side effects**.
 
-### 11.1. Mô hình an toàn
+### 11.1. Safe model
 
 ~~~mermaid
 sequenceDiagram
@@ -727,41 +727,41 @@ sequenceDiagram
     participant D as Isolated test datastore
     S->>P: TestOrder(syntheticId)
     P->>M: Publish command synthetic=true
-    M->>W: Deliver theo route thật
-    W->>D: Ghi test outcome, không charge tiền thật
+    M->>W: Deliver via real route
+    W->>D: Write test outcome, no real charge
     D-->>S: Terminal outcome by syntheticId
-    S->>S: PASS nếu đúng ID, trạng thái và deadline
+    S->>S: PASS if matching ID, status, and deadline
 ~~~
 
-**Điều kiện quan trọng:** chỉ gắn **synthetic=true** trong payload **không tự an toàn** nếu một phần consumer vẫn gọi external API. Phải có test account/sandbox provider, idempotency và guard ở những đoạn có side effect. Không để synthetic command tạo email thật, charge tiền thật hoặc cấp hàng thật.
+**Critical condition:** merely setting **`synthetic=true`** in a payload **does not make it safe** if downstream consumers still call external APIs. You need test accounts/sandbox providers, idempotency, and guards around every external side effect. Never let a synthetic command send real emails, charge real money, or ship real inventory.
 
-### 11.2. Định nghĩa pass/fail
+### 11.2. Defining pass/fail
 
-Synthetic chỉ PASS khi:
+A synthetic passes only when:
 
-1. Runner ghi **syntheticId** và thời điểm bắt đầu, rồi submit tác vụ test qua đường ingress thật.
-2. Producer/outbox publish commit thành công hoặc nguồn bền vững nhận tác vụ.
-3. Consumer nghiệp vụ đúng nhận/validate/handle message.
-4. Kết quả test được **commit vào nguồn quan sát có thẩm quyền** và có cùng syntheticId.
-5. Outcome thỏa **deadline**, ví dụ 20 giây ở sandbox hoặc một mức đã chọn phù hợp production-safe synthetic.
-6. Không có duplicate side effect, DLQ hoặc kết quả sai được bỏ qua để báo PASS.
+1. Runner records **`syntheticId`** and start timestamp, submitting the test item via the real ingress path.
+2. Producer/outbox publish commits or the durable source accepts the job.
+3. The real business consumer receives/validates/handles the message.
+4. The test outcome **commits to the authoritative observable store** with the matching `syntheticId`.
+5. The outcome meets the **deadline**, e.g., 20 seconds in sandbox or a safe production-synthetic threshold.
+6. No duplicate side effects, DLQ routing, or invalid results were ignored to force a PASS.
 
-Khi FAIL, lưu **stage cuối đã thành công**, correlation ID, broker/queue name, timeouts, retry attempts; không gửi lại vô hạn với **syntheticId mới** khiến dashboard báo ảo rằng lúc nào cũng có progress.
+On FAIL, record the **last successful stage**, correlation ID, broker/queue name, timeouts, and retry attempts; never endlessly retry with a **new `syntheticId`** so dashboards falsely report continuous progress.
 
-### 11.3. Test command không thay thế business instrumentation
+### 11.3. Test commands do not replace business instrumentation
 
-Một synthetic mỗi 5 phút có thể vẫn PASS khi một phiên bản schema production khác thất bại toàn bộ. Vì vậy cần kết hợp:
+A synthetic running every 5 minutes can still PASS while another production schema version fails 100% of real messages. Combine:
 
-- **Synthetic** để chứng minh một đường E2E chuẩn còn hoạt động.
-- **Real traffic metrics** để phát hiện segment/tenant/schema cụ thể bị stall.
-- **DLQ/expiry/reconciliation** để nhìn nhánh lỗi.
-- **Business state** để xác minh outcome chứ không chỉ JMS ACK.
+- **Synthetics** to prove one canonical E2E path works.
+- **Real traffic metrics** to catch stalled segments/tenants/schemas.
+- **DLQ/expiry/reconciliation** to watch error branches.
+- **Business state** to verify outcomes rather than just JMS ACKs.
 
-Synthetic là **bằng chứng bổ sung**, không phải giấy chứng nhận mọi message thật đều đã xử lý đúng.
+Synthetics are **supplementary evidence**, not certification that every real message succeeded.
 
-## 12. Hai broker, nhiều queue hoặc nhiều tenant: health theo đường đi
+## 12. Multiple brokers, queues, or tenants: per-path health
 
-Một hệ thống nhiều broker có thể như sau:
+A multi-broker topology might look like:
 
 ~~~text
 Orders Classic A
@@ -775,180 +775,180 @@ Payments Artemis
     → Payment provider
 ~~~
 
-Đừng có một biểu tượng **ALL BROKERS UP** rồi kết luận cả hai luồng order/payment khỏe.
+Never put up a single **ALL BROKERS UP** badge and assume both order and payment flows are healthy.
 
-### 12.1. Health graph theo dependency
+### 12.1. Dependency-based health graph
 
-| Thành phần | Tín hiệu hợp lý | Khi fail |
+| Component | Reasonable signal | When failing |
 |---|---|---|
-| **Classic A liveness** | JVM process/heartbeat | Có thể cần broker restart/recovery |
-| **Classic A readiness** | OpenWire auth + send route + store headroom | Producer mới cần giảm tốc/đổi route |
-| **Classic A→B bridge health** | Bridge connected, demand hiện diện, forward rate | Cần kiểm tra connector, remote consumer, TTL |
-| **Classic B readiness** | JMS consume path cho worker | Chỉ phản ánh đường B, chưa có DB outcome |
-| **Orders business progress** | orderId terminal outcome, backlog age | Điều tra bridge/consumer/DB theo stage |
-| **Artemis Payments readiness** | Core/TLS/auth, address/queue, persistent send | Lỗi ingress payments |
-| **Payments business progress** | paymentAttemptId terminal outcome và reconciliations | Lỗi worker/API/DB hoặc idempotency |
+| **Classic A liveness** | JVM process/heartbeat | May need broker restart/recovery |
+| **Classic A readiness** | OpenWire auth + send route + store headroom | New producers must throttle/reroute |
+| **Classic A→B bridge health** | Bridge connected, demand present, forward rate | Check connectors, remote consumers, TTLs |
+| **Classic B readiness** | JMS consume path for workers | Reflects only path B, not DB outcomes |
+| **Orders business progress** | `orderId` terminal outcome, backlog age | Investigate bridge/consumer/DB by stage |
+| **Artemis Payments readiness** | Core/TLS/auth, address/queue, persistent send | Payments ingress failure |
+| **Payments business progress** | `paymentAttemptId` terminal outcome and reconciliations | Worker/API/DB or idempotency failure |
 
-**Network bridge connected không chứng minh có demand.** Classic demand forwarding có thể giữ pending messages ở A khi B không có consumer; đây có thể là chính sách đúng hoặc là sự cố tiến triển nghiệp vụ, tùy mong đợi.
+**A connected network bridge does not prove demand exists.** Classic demand forwarding holds pending messages on A when B has no consumers; that may be intended policy or a business-progress outage depending on expectations.
 
-### 12.2. Readiness toàn ứng dụng có thể khác từng broker
+### 12.2. App-wide readiness can differ by broker
 
-Một ứng dụng Java dùng **ordersConnectionFactory** và **billingConnectionFactory** có thể phục vụ API chỉ đọc Orders khi Billing down. Nếu gộp readiness = “cả Orders và Billing phải UP”, scheduler có thể loại toàn bộ instance khỏi Service, khiến cả chức năng Orders không lỗi cũng bị ảnh hưởng.
+A Java app using both **`ordersConnectionFactory`** and **`billingConnectionFactory`** might still serve read-only Orders APIs while Billing is down. Making app readiness = “both Orders and Billing must be UP” causes orchestrators to pull healthy instances out of Services, taking down unaffected Orders features.
 
-Thiết kế readiness theo **critical path của mỗi endpoint/workload**, hoặc tách Deployment/Service khi dependency khác nhau. Với broker StatefulSet một node, readiness=false có thể khiến Service không có endpoint nào, nên phải có hành vi client/retry/HA được tính trước; không “remove traffic” mà quên toàn hệ không còn đích.
+Design readiness around each **endpoint/workload's critical path**, or split Deployments/Services when dependencies differ. On a single-node StatefulSet broker, `readiness=false` leaves the Service with zero endpoints, so client retries/HA behavior must be planned ahead rather than “removing traffic” blindly.
 
-## 13. Runbook chẩn đoán: đi từ dấu hiệu đến lớp lỗi
+## 13. Diagnostic runbook: from symptom to fault layer
 
-### 13.1. Trường hợp A — Process sống, JMS readiness fail
+### 13.1. Case A — Process alive, JMS readiness failing
 
-1. Xác minh **JVM/process liveness** và broker role (live/backup/recovery).
-2. Kiểm tra **đúng listener/port/protocol**, DNS, TLS handshake và credential.
-3. Xác minh probe dùng queue và principal nào; browse permission có bị đổi không?
-4. Xem broker **journal/paging/store/temp usage**, disk free và flow control.
-5. Nếu broker đang recovery, xem thời gian khởi động và startup probe grace period.
-6. Kiểm tra queue topology/auto-create; không “fix” bằng quyền admin wildcard.
-7. Chỉ restart nếu chứng cứ cho thấy tiến trình không hồi phục; nếu issue là TLS/ACL/disk, xử lý đúng lớp.
+1. Verify **JVM/process liveness** and broker role (live/backup/recovery).
+2. Check the **exact listener/port/protocol**, DNS, TLS handshakes, and credentials.
+3. Verify which queue and principal the probe uses; did browse permissions change?
+4. Check broker **journal/paging/store/temp usage**, free disk, and flow control.
+5. If recovering, check startup duration and `startupProbe` grace period.
+6. Verify queue topology/auto-create; never “fix” by granting admin wildcards.
+7. Restart only with evidence that the process cannot recover; if the fault is TLS/ACL/disk, fix that layer directly.
 
-**Không** cho một probe đổi password sai làm tất cả broker Pods restart.
+**Never** let a probe with a misconfigured password restart every broker Pod.
 
-### 13.2. Trường hợp B — Readiness PASS nhưng business progress FAIL
+### 13.2. Case B — Readiness PASSES yet business progress FAILS
 
-1. Có work thật không? Kiểm tra **accepted_total**, **inflight_count** và **oldest_unfinished_age**.
-2. Xác minh destination/queue/subscription đúng tên và đúng broker.
-3. Đọc **pending, delivering/inflight, consumerCount, enqueue/dequeue**.
-4. Kiểm tra worker thread pool, processing latency, timeouts, DB locks và external API.
-5. Phân biệt consumer **ACK trước** hay **sau khi business commit**.
-6. Đọc retry/redelivery và DLQ, phân loại poison message/schema.
-7. Đối soát theo business ID và xác nhận terminal outcome trước khi gọi là recovered.
-8. Giữ broker chạy nếu nó vẫn hoạt động đúng; sửa consumer/downstream hoặc flow control.
+1. Does real work exist? Check **`accepted_total`**, **`inflight_count`**, and **`oldest_unfinished_age`**.
+2. Verify exact destination/queue/subscription names on the right broker.
+3. Read **pending, delivering/inflight, `consumerCount`, enqueue/dequeue**.
+4. Inspect worker thread pools, processing latency, timeouts, DB locks, and external APIs.
+5. Determine whether consumers **ACK before** or **after business commit**.
+6. Inspect retries/redeliveries and DLQs; classify poison messages/schemas.
+7. Reconcile by business ID and confirm terminal outcomes before declaring recovery.
+8. Leave the broker running if it operates normally; fix consumers/downstream or flow control.
 
-**Điển hình:** broker UP, QueueSize=50.000, consumerCount=2 nhưng **terminal_total không tăng** và oldest age vượt deadline. Khả năng cao luồng xử lý bị nghẽn, không phải mạng tới broker mất.
+**Classic pattern:** broker UP, `QueueSize=50,000`, `consumerCount=2`, yet **`terminal_total` flat** and oldest age past deadline. The bottleneck is almost certainly the processing pipeline, not the network to the broker.
 
-### 13.3. Trường hợp C — Business metrics “không có dữ liệu”
+### 13.3. Case C — Business metrics show “no data”
 
-Phân biệt ba trạng thái:
+Distinguish three states:
 
-- **No traffic expected:** không có accepted tasks, inflight=0; processed rate=0 hợp lệ.
-- **Telemetry missing:** Prometheus không scrape exporter, metrics series biến mất; không được coi là business khỏe.
-- **Flow stalled:** có work chưa hoàn tất, age tăng và terminal outcomes không tăng.
+- **No traffic expected:** zero accepted tasks, `inflight=0`; processed rate=0 is valid.
+- **Telemetry missing:** Prometheus stopped scraping the exporter or metric series vanished; never assume business is healthy.
+- **Flow stalled:** unfinished work exists, age is rising, and terminal outcomes stay flat.
 
-Đặt alert riêng cho **metric availability**; không lấp missing metrics bằng số 0 tùy tiện trong dashboard rồi kết luận business stalled hay healthy.
+Alert separately on **metric availability**; never backfill missing metrics with 0 on dashboards and declare the flow either stalled or healthy.
 
-### 13.4. Trường hợp D — Broker NotReady nhưng consumer đang drain
+### 13.4. Case D — Broker NotReady while consumers are draining
 
-Một broker đang chặn writes vì storage pressure, nhưng consumer còn ACK được backlog. Nếu Kubernetes readiness=false làm các producer ngừng gửi mới, đây **có thể là hành vi bảo vệ phù hợp**. Restart broker ngay có thể mất cơ hội drain và khiến redelivery tăng.
+A broker blocking writes due to storage pressure while consumers keep ACKing backlog can make Kubernetes `readiness=false` stop new producer writes—which **can be healthy protective behavior**. Restarting the broker immediately wastes the drain window and triggers redeliveries.
 
-Kiểm tra:
+Check:
 
-- Readiness failure thuộc **producer write path** hay cả read path?
-- Consumer đang giảm QueueSize/oldest age không?
-- Storage headroom có phục hồi theo ACK không?
-- Client có tuyến HA khác an toàn không?
-- Có cần rate-limit producer hoặc mở rộng disk không?
+- Is the readiness failure scoped to the **producer write path** or the read path too?
+- Are consumers reducing `QueueSize`/oldest age?
+- Is storage headroom recovering as ACKs advance?
+- Do clients have a safe alternate HA path?
+- Do producers need rate limits or does disk need expansion?
 
-Hành động đúng có thể là **giảm ingress, tiếp tục drain, theo dõi recovery**.
+The right call may be **throttle ingress, let consumers drain, and monitor recovery**.
 
-## 14. Bài thực hành có tiêu chí nghiệm thu
+## 14. Lab exercises with acceptance criteria
 
-### Lab A — TCP port UP, JMS auth thất bại
+### Lab A — TCP port UP, JMS auth failing
 
-1. Chạy Artemis hoặc Classic sandbox; xác nhận protocol TCP listener mở.
-2. Dùng TCP probe kiểm tra có thể connect.
-3. Đưa credential probe sai vào **BrokerReadiness**.
-4. Quan sát TCP vẫn UP nhưng Java readiness FAIL.
-5. Khôi phục credential tối thiểu và kiểm tra PASS.
+1. Start an Artemis or Classic sandbox; confirm the TCP protocol listener is open.
+2. Verify connectivity with a TCP probe.
+3. Supply bad probe credentials to **`BrokerReadiness`**.
+4. Observe TCP still UP while Java readiness FAILS.
+5. Restore minimal valid credentials and verify PASS.
 
-**Đạt:** giải thích được transport reachability khác authenticated JMS readiness, và broker không nên bị restart vì sai secret.
+**Pass:** explain why transport reachability differs from authenticated JMS readiness, and why brokers must not restart on bad secrets.
 
-### Lab B — Broker process sống, consumer dừng
+### Lab B — Broker process alive, consumers stopped
 
-1. Producer gửi các command test có **business ID** ổn định.
-2. Dừng consumer nhưng giữ broker chạy.
-3. Quan sát JMS probe PASS, queue pending/oldest age tăng.
-4. Đo **business terminal outcomes** không tăng.
-5. Start consumer lại, đối chiếu số terminal outcomes và backlog age.
+1. Producer sends test commands with stable **business IDs**.
+2. Stop consumers while keeping the broker running.
+3. Observe JMS probe PASS while queue pending/oldest age grow.
+4. Observe **business terminal outcomes** stay flat.
+5. Restart consumers and reconcile terminal outcomes and backlog age.
 
-**Đạt:** chỉ ra lỗi business progress dù broker liveness và readiness vẫn đạt.
+**Pass:** demonstrate business progress failure despite healthy broker liveness and readiness.
 
-### Lab C — Không có traffic trong 30 phút
+### Lab C — Zero traffic for 30 minutes
 
-1. Dừng producer test, drain hết backlog.
-2. Xác minh **unfinished_count=0**.
-3. Giữ consumer đang chạy nhưng processed rate=0.
-4. Kiểm tra rule **PaymentFlowStalled** không firing.
-5. Tạo một tác vụ quá deadline có chủ đích, quan sát rule chỉ firing khi cả old work và no progress đồng thời đúng.
+1. Stop the test producer and drain all backlog.
+2. Verify **`unfinished_count=0`**.
+3. Keep consumers running with processed rate=0.
+4. Verify **`PaymentFlowStalled`** does not fire.
+5. Intentionally create an overdue work item and confirm the rule fires only when both old work and zero progress hold simultaneously.
 
-**Đạt:** phân biệt idle bình thường với stall có work.
+**Pass:** distinguish normal idle time from stalled work.
 
-### Lab D — Synthetic loopback không đi qua business worker
+### Lab D — Synthetic loopback bypasses business workers
 
-1. Provision queue **ops.synthetic.loopback**.
-2. Chạy **ArtemisSyntheticLoopback**, quan sát PASS.
-3. Dừng payment worker thật.
-4. Chạy lại loopback, nó có thể vẫn PASS.
-5. Đọc business_flow metrics, thấy backlog/domain outcomes không tiến triển.
+1. Provision **`ops.synthetic.loopback`**.
+2. Run **`ArtemisSyntheticLoopback`** and observe PASS.
+3. Stop the real payment worker.
+4. Re-run loopback; it still PASSES.
+5. Read `business_flow` metrics and verify backlog/domain outcomes are stalled.
 
-**Đạt:** hiểu synthetic JMS data-plane PASS **không** chứng minh business E2E PASS.
+**Pass:** demonstrate synthetic JMS data-plane PASS **does not** prove business E2E PASS.
 
-### Lab E — Transaction chưa commit và ACK giả
+### Lab E — Uncommitted transactions and false ACKs
 
-1. Trong sandbox, viết consumer test nhận message nhưng để DB transaction cố ý rollback.
-2. So sánh hai phiên bản: (a) consumer ACK/return trước DB commit; (b) xử lý đúng transaction/idempotency rồi mới JMS ACK.
-3. Quan sát trường hợp (a) queue giảm nhưng không có terminal result.
-4. Quan sát trường hợp (b) retry/redelivery và terminal result đúng business ID.
-5. Ghi failure windows và nguồn sự thật cho outcome.
+1. In sandbox, write a test consumer that receives messages while its DB transaction intentionally rolls back.
+2. Compare two versions: (a) consumer ACKs/returns before DB commit; (b) executes transaction/idempotency properly before JMS ACK.
+3. Observe in (a) that the queue shrinks with zero terminal results.
+4. Observe in (b) retries/redeliveries and one accurate terminal result per business ID.
+5. Document failure windows and authoritative outcome sources.
 
-**Đạt:** không lấy DequeueCount làm thước đo duy nhất cho business success.
+**Pass:** never treat `DequeueCount` as the sole metric of business success.
 
-### Lab F — HA standby không phải broker chết
+### Lab F — HA standby is not a dead broker
 
-1. Trong topology HA sandbox được hỗ trợ, khởi động một node ở vai trò backup.
-2. Xác nhận JVM/process alive nhưng chưa phục vụ data plane live theo hợp đồng.
-3. Kiểm tra readiness theo role; không để liveness restart vòng lặp trên backup.
-4. Thực hiện failover có kiểm soát, quan sát node được kích hoạt bắt đầu ready.
-5. Đọc redelivery và pending messages sau failover.
+1. In a supported HA sandbox topology, start a backup-role node.
+2. Confirm JVM/process is alive while not serving the live data plane per contract.
+3. Check role-aware readiness; ensure liveness does not loop-restart the backup.
+4. Perform a controlled failover and watch the activated node become ready.
+5. Inspect redeliveries and pending messages after failover.
 
-**Đạt:** phân biệt liveness của process với readiness của **vai trò phục vụ**.
+**Pass:** separate process liveness from **serving-role** readiness.
 
-### Lab G — Store pressure gây producer backpressure
+### Lab G — Store pressure triggers producer backpressure
 
-1. Dùng broker sandbox và quota nhỏ có chủ đích, nhưng **không lấp đầy disk thật của host**.
-2. Gửi persistent messages với rate limit, giảm consumer throughput.
-3. Quan sát store/page usage, send latency hoặc policy block.
-4. Giữ consumer drain, đọc QueueSize/oldest age giảm.
-5. Giảm ingress hoặc khôi phục quota, không dùng restart/purge như giải pháp đầu tiên.
+1. Use a sandbox broker with an intentionally small quota, **without filling real host disk**.
+2. Send persistent messages under rate limits while throttling consumer throughput.
+3. Observe store/page usage, send latency, or policy blocking.
+4. Keep consumers draining and watch `QueueSize`/oldest age drop.
+5. Throttle ingress or restore quota rather than restarting/purging first.
 
-**Đạt:** readiness producer có thể suy giảm vì storage trong khi liveness bình thường.
+**Pass:** producer readiness can degrade from storage pressure while liveness stays healthy.
 
-### Lab H — Exporter lỗi, broker vẫn phục vụ
+### Lab H — Exporter down while broker keeps serving
 
-1. Cho Classic/Artemis broker chạy và JMS producer/consumer vẫn giao dịch.
-2. Tạm ngừng exporter/Jolokia scrape hoặc đổi read-only monitoring credentials trong sandbox.
-3. Quan sát **Prometheus up=0** nhưng JMS data path có thể PASS.
-4. Khôi phục exporter; bảo đảm alert được phân loại **monitoring degraded**, không tự gắn business down.
-5. Xác minh management endpoint không bị mở public để “sửa scrape”.
+1. Run a Classic/Artemis broker with active JMS producer/consumer traffic.
+2. Stop the exporter/Jolokia scrape or rotate read-only monitoring credentials in sandbox.
+3. Observe **Prometheus `up=0`** while the JMS data path still PASSES.
+4. Restore the exporter; ensure the alert classifies as **monitoring degraded**, not business down.
+5. Confirm management endpoints were not exposed publicly to “fix scraping.”
 
-**Đạt:** phân biệt observability failure với liveness, readiness và business outcome.
+**Pass:** separate observability failures from liveness, readiness, and business outcomes.
 
-## 15. Checklist trước khi đưa health checks vào production
+## 15. Pre-production health check readiness checklist
 
-- [ ] Có định nghĩa **liveness**, **readiness theo workload** và **business progress** tách biệt.
-- [ ] Liveness không phụ thuộc DB/API/broker thứ hai để tránh restart cascade.
-- [ ] TCP listener check được ghi nhãn reachability, không gọi là end-to-end success.
-- [ ] Readiness kiểm tra đúng protocol, credential, role, destination và, khi cần, persistent write capability.
-- [ ] Passive/backup HA không bị restart vô hạn chỉ vì không ở vai trò live.
-- [ ] Không mặc nhiên coi console/Jolokia HTTP response là JMS data-plane readiness.
-- [ ] Probe credential có quyền hẹp, không có admin wildcard, không consume queue nghiệp vụ.
-- [ ] Synthetic JMS dùng queue riêng, probe ID riêng, TTL/cadence và cleanup được quản lý.
-- [ ] Synthetic business đi qua handler thật nhưng hoàn toàn an toàn với side effects.
-- [ ] Có metrics theo **business ID**, terminal outcome sau commit và oldest unfinished age.
-- [ ] Processed rate = 0 chỉ cảnh báo nếu có work theo hợp đồng và vượt SLO.
-- [ ] Có alert **telemetry missing/exporter down** riêng, không im lặng hoặc suy luận khỏe.
-- [ ] Broker queue metrics, DLQ, retries, consumerCount, inflight, storage và business metrics được đối chiếu.
-- [ ] K8s readiness=false không bị nhầm là kill; liveness failure có restart budget và startup grace.
-- [ ] Long-lived JMS connections, routing/HA và Service endpoint changes đã được fault-test.
-- [ ] Có runbook riêng cho process chết, data-plane not ready, stalled business và scrape failure.
-- [ ] SLO được định nghĩa từ **accepted_at đến terminal_at** theo nghiệp vụ, không chỉ từ JMS ACK.
-- [ ] Đã thử idle, backlog, bad credentials, storage pressure, consumer down và failover trong sandbox.
+- [ ] Separate definitions exist for **liveness**, **workload-scoped readiness**, and **business progress**.
+- [ ] Liveness does not depend on DB/API/peer brokers to prevent restart cascades.
+- [ ] TCP listener checks are labeled reachability, never end-to-end success.
+- [ ] Readiness verifies protocol, credentials, role, destination, and persistent write capability where needed.
+- [ ] Passive/backup HA nodes do not restart endlessly just for not holding the live role.
+- [ ] Console/Jolokia HTTP responses are never assumed to prove JMS data-plane readiness.
+- [ ] Probe credentials hold least-privilege rights, no admin wildcards, and never consume business queues.
+- [ ] Synthetic JMS uses dedicated queues, unique probe IDs, and controlled TTLs/cadences/cleanup.
+- [ ] Synthetic business probes traverse real handlers safely without real side effects.
+- [ ] Business-ID metrics exist for post-commit terminal outcomes and oldest unfinished age.
+- [ ] Processed rate = 0 alerts only when work exists per contract and breaches SLO.
+- [ ] Separate **telemetry missing/exporter down** alert exists instead of silently failing or assuming health.
+- [ ] Broker queue metrics, DLQs, retries, `consumerCount`, inflight, storage, and business metrics are correlated.
+- [ ] K8s `readiness=false` is not confused with killing Pods; liveness includes restart budgets and startup grace.
+- [ ] Long-lived JMS connections, routing/HA, and Service endpoint changes have been fault-tested.
+- [ ] Dedicated runbooks cover dead processes, data-plane not ready, stalled business flows, and scrape failures.
+- [ ] SLOs measure business **`accepted_at` to `terminal_at`**, not just JMS ACKs.
+- [ ] Tested idle, backlog, bad credentials, storage pressure, consumer down, and failover scenarios in sandbox.
 
-**Kết luận:** Một broker **còn sống** nghĩa là tiến trình chưa gặp lỗi khiến nó phải khởi động lại; broker **sẵn sàng** nghĩa là một đường JMS cụ thể có thể phục vụ client đúng vai trò và điều kiện tài nguyên; **luồng nghiệp vụ còn hoạt động** chỉ được chứng minh khi các business IDs có kết quả cuối **được ghi bền vững trong SLO**. Với ActiveMQ Classic và Artemis, phải kết hợp **JVM/process signal, JMS probes, broker management metrics và outcome metrics từ ứng dụng**, nhưng tuyệt đối không dùng một kiểm tra TCP/JMX hoặc ACK count để thay thế tất cả. Phân biệt đúng ba cấp này giúp phản ứng chính xác: **restart khi runtime không hồi phục, điều tiết traffic khi broker không ready và điều tra consumer/downstream khi business stalled**.
+**Conclusion:** An **alive** broker means the process has not hit a fault requiring a restart; a **ready** broker means a specific JMS path can serve clients under its active role and resource limits; an **active business flow** is proven only when business IDs reach **durably recorded terminal outcomes within SLO**. On ActiveMQ Classic and Artemis, combine **JVM/process signals, JMS probes, broker management metrics, and application outcome metrics**, and never let a single TCP/JMX check or ACK count stand in for all three. Separating these three levels ensures the right response: **restart when the runtime cannot recover, shed/reroute traffic when the broker is not ready, and investigate consumers/downstream systems when business work stalls**.

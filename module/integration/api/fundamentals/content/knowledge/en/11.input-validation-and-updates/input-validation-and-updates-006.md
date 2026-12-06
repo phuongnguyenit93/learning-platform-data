@@ -1,28 +1,28 @@
-# Giá trị mặc định và tác động khi phía gọi bỏ qua tham số
+# Default Values and the Impact When Callers Omit Parameters
 
-> **Chương:** Tiếp nhận đầu vào, kiểm tra hợp lệ và cập nhật  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Input Handling, Validation, and Updates  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một client gửi yêu cầu tạo đơn giao hàng nhưng **không truyền** `serviceLevel`. Dịch vụ có thể tự chọn gói `STANDARD`, áp dụng gói theo hợp đồng của đối tác, hoặc từ chối vì khách hàng phải chọn rõ. Một client khác gửi `"serviceLevel": null`; liệu điều đó có nghĩa “không có dịch vụ”, “dùng mặc định” hay “xóa lựa chọn hiện tại”? Nếu API không quy định, những hệ thống tích hợp sẽ hiểu khác nhau dù JSON hoàn toàn hợp lệ.
+A client sends a shipment creation request without **passing** `serviceLevel`. The service might automatically choose `STANDARD`, apply the partner's contracted tier, or reject the request because the customer must choose explicitly. Another client sends `"serviceLevel": null`; does that mean “no service”, “use default”, or “clear the current selection”? If the API does not specify, integrating systems will interpret it differently even though the JSON is completely valid.
 
-Tương tự, một yêu cầu cập nhật chỉ chứa `"deliveryNote": "Giao tại quầy"` có thể mang nghĩa **chỉ sửa ghi chú** nếu dùng `PATCH`, nhưng với `PUT` lại có thể là một representation không đủ để thay thế tài nguyên. Sự thiếu vắng một trường không phải lúc nào cũng là lỗi: đôi khi nó là một **chỉ dẫn nghiệp vụ quan trọng**.
+Similarly, an update request containing only `"deliveryNote": "Leave at reception"` may mean **edit only the note** if sent via `PATCH`, yet with `PUT` it may be an incomplete representation for replacing the resource. The absence of a field is not always an error: sometimes it is an **important business instruction**.
 
-Trong học phần `INTEGRATION_API_FUNDAMENTALS`, API là **hợp đồng giao tiếp giữa các hệ thống**, từ request–response, HTTP, dữ liệu và metadata đến lỗi, phiên bản và khả năng tương thích. Quy tắc giá trị mặc định phải được coi là một phần của hợp đồng: **trường nào có thể bỏ qua, bên nào quyết định giá trị thay thế, khi nào giá trị đó được chốt, response thể hiện ra sao, và thay đổi mặc định ảnh hưởng thế nào đến consumer cũ**.
+In `INTEGRATION_API_FUNDAMENTALS`, an API is a **communication contract between systems**, spanning request–response, HTTP, data and metadata, errors, versioning, and compatibility. Default-value rules must be treated as part of the contract: **which fields can be omitted, who decides the fallback value, when that value is locked in, how the response reflects it, and how changing defaults affects older consumers**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **không có trường** (*absent/omitted*) với `null`, chuỗi rỗng, số `0`, Boolean `false`, mảng rỗng và đối tượng rỗng.
-2. Xác định ý nghĩa của giá trị mặc định cho **query parameter, header và JSON body**, không nhầm với việc client không truyền một giá trị.
-3. So sánh quy tắc bỏ qua trường khi **tạo tài nguyên**, **thay thế bằng PUT**, **cập nhật bằng PATCH** và **truy vấn bằng GET**.
-4. Thiết kế default có nguồn, phạm vi, thời điểm áp dụng, khả năng quan sát và khả năng truy vết rõ ràng.
-5. Phòng tránh lỗi bảo mật, mất dữ liệu, không nhất quán, retry tạo kết quả khác và thay đổi hợp đồng không tương thích.
-6. Viết schema, request/response, lỗi validation và tiêu chí Given–When–Then cho các trường hợp biên.
+1. Distinguish an **absent/omitted field** from `null`, empty string, number `0`, Boolean `false`, empty array, and empty object.
+2. Define the meaning of default values for **query parameters, headers, and JSON bodies**, without confusing them with a client not sending a value.
+3. Compare omitted-field rules across **resource creation**, **PUT replacement**, **PATCH updates**, and **GET queries**.
+4. Design defaults with clear source, scope, resolution time, observability, and traceability.
+5. Prevent security flaws, data loss, inconsistencies, retries producing different outcomes, and incompatible contract changes.
+6. Write schemas, request/response examples, validation errors, and Given–When–Then criteria for boundary cases.
 
-## 1. “Không gửi” cũng mang thông tin
+## 1. “Not Sending” Also Carries Information
 
-Xét endpoint minh họa:
+Consider the illustrative endpoint:
 
 ```http
 POST /v1/shipment-requests HTTP/1.1
@@ -36,32 +36,32 @@ Content-Type: application/json
 }
 ```
 
-Provider hỗ trợ ba cấp dịch vụ: `STANDARD`, `EXPRESS`, `SAME_DAY`. Request **không chứa** `serviceLevel`. Có ít nhất ba chính sách khả thi:
+The provider supports three service tiers: `STANDARD`, `EXPRESS`, `SAME_DAY`. The request **does not contain** `serviceLevel`. At least three policies are possible:
 
-| Chính sách | Khi `serviceLevel` vắng mặt | Đánh đổi |
+| Policy | When `serviceLevel` is absent | Trade-off |
 | --- | --- | --- |
-| **Từ chối vì bắt buộc** | Trả lỗi validation: client phải cung cấp cấp dịch vụ. | Tường minh, nhưng client phải biết và chọn. |
-| **Dùng hằng số mặc định** | Chọn `STANDARD` theo phiên bản hợp đồng. | Dễ tích hợp, nhưng cần quản trị khi business muốn đổi mặc định. |
-| **Dùng giá trị từ ngữ cảnh** | Chọn theo hợp đồng đối tác hoặc cấu hình tenant đã xác thực. | Phù hợp chính sách từng khách hàng, nhưng cần lưu lại giá trị hiệu lực để đối soát. |
+| **Reject as required** | Return validation error: client must supply service level. | Explicit, but clients must know and choose. |
+| **Use static default** | Select `STANDARD` per contract version. | Easy to integrate, yet requires governance if business wants to change the default. |
+| **Use contextual value** | Select from partner contract or authenticated tenant config. | Fits per-customer policy, yet effective value must be stored for reconciliation. |
 
-Cả ba có thể đúng tùy nghiệp vụ. **Không có một quy tắc HTTP hoặc JSON mặc định** tự quyết định hộ ứng dụng phải chọn chính sách nào.
+All three can be right depending on business needs. **No default HTTP or JSON rule** decides on the application's behalf which policy to pick.
 
-### 1.1. Quy tắc mặc định là một quyết định có chủ sở hữu
+### 1.1. A Default Rule Has an Owner
 
-Đối với mỗi trường có thể bỏ qua, API nên nêu:
+For every omissible field, an API should state:
 
-1. Ai được quyền quyết định default: provider, tenant admin, người dùng hay giá trị ghi trong hợp đồng?
-2. Default là **hằng số**, **phụ thuộc ngữ cảnh**, **phụ thuộc thời gian** hay **được tính từ các trường khác**?
-3. Áp dụng khi **trường vắng mặt**, khi `null`, khi chuỗi rỗng, hay nhiều trường hợp?
-4. Giá trị được **chốt lúc nhận request**, lúc bắt đầu xử lý, lúc phát hành báo giá hay lúc hoàn tất nghiệp vụ?
-5. Client có nhận được **giá trị đã áp dụng** và lý do/chính sách áp dụng hay không?
-6. Thay đổi default có cần version, thông báo hoặc thời gian chuyển tiếp không?
+1. Who owns the default decision: provider, tenant admin, user, or a value written into the contract?
+2. Is the default **constant**, **context-dependent**, **time-dependent**, or **derived from other fields**?
+3. Does it apply when the **field is absent**, when `null`, when empty string, or in multiple cases?
+4. Is the value **locked in on request receipt**, when processing starts, at quote issuance, or at business completion?
+5. Does the client receive the **effective applied value** and the reason/policy applied?
+6. Does changing the default require versioning, notice, or a transition period?
 
-Việc ghi chỉ “optional: true” chưa trả lời các câu hỏi đó.
+Writing merely “optional: true” leaves those questions unanswered.
 
-## 2. Bảy trạng thái đầu vào rất dễ bị đánh đồng
+## 2. Seven Easily Conflated Input States
 
-Trong JSON, trường có thể **không hiện diện** hoặc hiện diện với những giá trị có kiểu khác nhau:
+In JSON, a field may be **absent** or present with typed values:
 
 ```json
 {}
@@ -91,96 +91,96 @@ Trong JSON, trường có thể **không hiện diện** hoặc hiện diện v�
 { "address": {} }
 ```
 
-| Trạng thái | Có khóa trong JSON? | Ý nghĩa có thể được quy định | Điều tuyệt đối không nên mặc định suy ra |
+| State | Key present in JSON? | Meaning that may be specified | What must never be assumed by default |
 | --- | --- | --- | --- |
-| **Vắng mặt** | Không | Không cung cấp giá trị; dùng default khi tạo hoặc không sửa khi PATCH, tùy hợp đồng. | Tự đồng nhất với `null` hoặc `false`. |
-| **`null`** | Có | “Không có giá trị”, “xóa” trong JSON Merge Patch, hoặc không hợp lệ. | Luôn dùng default. |
-| **Chuỗi rỗng `""`** | Có | Cố ý xóa nội dung văn bản, hoặc lỗi vì bắt buộc phải có nội dung. | Luôn tương đương không gửi. |
-| **Số `0`** | Có | Giá trị bằng không có ý nghĩa, chẳng hạn số lượng bằng 0 hoặc phí 0. | Luôn mang nghĩa “chưa khai báo”. |
-| **Boolean `false`** | Có | Người gọi chủ động không bật tùy chọn. | “Không có giá trị nên dùng true mặc định”. |
-| **Mảng rỗng `[]`** | Có | Danh sách được cung cấp nhưng không có phần tử; đôi khi có nghĩa xóa hết. | Tương đương bỏ qua trường. |
-| **Đối tượng rỗng `{}`** | Có | Có đối tượng nhưng không chứa thuộc tính; hợp lệ hay không tùy schema. | Tự tạo đầy đủ các trường con theo một default không được công bố. |
+| **Absent** | No | No value provided; apply default on create or leave unchanged on PATCH, per contract. | Equating automatically with `null` or `false`. |
+| **`null`** | Yes | “No value”, “delete” in JSON Merge Patch, or invalid. | Always applying the default. |
+| **Empty string `""`** | Yes | Intentionally clearing text, or invalid because text is required. | Always equivalent to omitting. |
+| **Number `0`** | Yes | Meaningful zero value, such as quantity 0 or zero fee. | Always meaning “not set”. |
+| **Boolean `false`** | Yes | Caller actively disables the option. | “No value so default to true”. |
+| **Empty array `[]`** | Yes | List provided with zero elements; sometimes means clear all. | Equivalent to omitting the field. |
+| **Empty object `{}`** | Yes | Object present without properties; valid or not depends on schema. | Auto-populating child fields with unpublished defaults. |
 
-**Kết luận quan trọng:** “Không gửi” được xác định bằng **sự hiện diện của trường**, không phải bằng kiểm tra giá trị có truthy/falsy hay không.
+**Key conclusion:** “Not sent” is determined by **field presence**, not by truthy/falsy checks on the value.
 
-### 2.1. Lỗi thường gặp khi dùng toán tử fallback
+### 2.1. Common Bug When Using Fallback Operators
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ```js
 const request = { notifyRecipient: false, maxResults: 0, note: "" };
 
-// Sai nếu false, 0 và "" là các giá trị hợp lệ:
+// Wrong if false, 0, and "" are valid values:
 const notifyA = request.notifyRecipient || true; // true
 const limitA = request.maxResults || 20;          // 20
 const noteA = request.note || "Ghi chú mặc định";
 
-// Nullish coalescing giữ false, 0, "":
+// Nullish coalescing preserves false, 0, "":
 const notifyB = request.notifyRecipient ?? true; // false
 const limitB = request.maxResults ?? 20;         // 0
 const noteB = request.note ?? "Ghi chú mặc định"; // ""
 
-// Nếu chỉ được dùng default lúc khóa thực sự vắng mặt:
+// If defaults apply only when the key is truly absent:
 const notifyC = Object.hasOwn(request, "notifyRecipient")
   ? request.notifyRecipient
   : true;
 ```
 
-`??` vẫn coi **`null` và `undefined`** như trường hợp cần fallback. Vì vậy, nếu hợp đồng quy định **`null` phải bị từ chối** hoặc mang ý nghĩa riêng, `??` một mình vẫn chưa chính xác. Khi đó cần **kiểm tra presence trước, rồi kiểm tra kiểu và giá trị**. Trong JSON chuẩn không có literal `undefined`; một số object JavaScript có thuộc tính `undefined` có thể bị lược bỏ khi serialize, làm xuất hiện một request khác với object trong bộ nhớ.
+`??` still treats **`null` and `undefined`** as fallback cases. Therefore, if the contract dictates **`null` must be rejected** or carries distinct meaning, `??` alone is still inaccurate. Instead, **check presence first, then check type and value**. Standard JSON has no `undefined` literal; some JavaScript objects with `undefined` properties strip them upon serialization, yielding a different wire request than the in-memory object.
 
-### 2.2. Nhận diện giá trị hiệu lực theo từng trường
+### 2.2. Identifying the Effective Value Per Field
 
-Với default `notifyRecipient = false`:
+With default `notifyRecipient = false`:
 
-| Input | Giá trị hiệu lực nếu hợp đồng quy định “default chỉ khi vắng mặt” |
+| Input | Effective value if contract says “default only when absent” |
 | --- | --- |
-| Không gửi `notifyRecipient` | `false`. |
+| `notifyRecipient` omitted | `false`. |
 | `"notifyRecipient": true` | `true`. |
-| `"notifyRecipient": false` | `false`, giá trị được cung cấp có chủ đích. |
-| `"notifyRecipient": null` | **Lỗi validation**, nếu trường không cho phép null. |
-| `"notifyRecipient": ""` | **Lỗi kiểu dữ liệu**. |
-| `"notifyRecipient": 0` | **Lỗi kiểu dữ liệu**, trừ khi API công bố quy tắc chuyển kiểu riêng. |
+| `"notifyRecipient": false` | `false`, an intentionally provided value. |
+| `"notifyRecipient": null` | **Validation error**, if the field forbids null. |
+| `"notifyRecipient": ""` | **Type error**. |
+| `"notifyRecipient": 0` | **Type error**, unless the API publishes custom coercion rules. |
 
-Một API có thể hỗ trợ quy tắc khác, nhưng phải **tài liệu hóa và kiểm thử**; tránh tự chuyển `"false"` thành Boolean hoặc `""` thành `false` dựa vào hành vi ngầm của framework.
+An API may support other rules, yet must **document and test** them; avoid converting `"false"` to Boolean or `""` to `false` based on implicit framework behavior.
 
-## 3. Required, optional, nullable và default không phải một
+## 3. Required, Optional, Nullable, and Default Are Not the Same
 
-Bốn thuộc tính thường bị trộn:
+Four properties are often mixed up:
 
-- **Required:** phía gọi có phải cung cấp khóa đó trong representation không?
-- **Optional:** khóa có thể vắng mặt mà request vẫn hợp lệ theo ngữ cảnh đó.
-- **Nullable:** giá trị `null` có được phép khi khóa hiện diện không?
-- **Default:** hệ thống dùng giá trị nào **trong điều kiện cụ thể đã định nghĩa**?
+- **Required:** must the caller supply the key in the representation?
+- **Optional:** the key may be omitted while the request remains valid in that context.
+- **Nullable:** is `null` allowed when the key is present?
+- **Default:** what value does the system use **under defined specific conditions**?
 
-Các thuộc tính này **không thay thế nhau**.
+These properties **do not replace one another**.
 
-| Trường | Có thể bỏ qua? | Có thể gửi null? | Quy tắc ví dụ |
+| Field | Can omit? | Can send null? | Example rule |
 | --- | --- | --- | --- |
-| `orderId` | Không | Không | Bắt buộc định danh đơn hàng. |
-| `serviceLevel` | Có | Không | Vắng mặt → `STANDARD`. |
-| `notifyRecipient` | Có | Không | Vắng mặt → `false`. |
-| `deliveryNote` khi tạo | Có | Có | Vắng mặt → không có ghi chú; `null` → không có ghi chú theo hợp đồng này. |
-| `deliveryNote` khi Merge Patch | Có | Có theo cú pháp, nhưng **null mang nghĩa xóa thành viên** | Vắng mặt → giữ nguyên; `null` → xóa trường. |
-| `pageSize` khi liệt kê | Có | Không áp dụng như JSON null thông thường trong query string | Vắng mặt → 20; có giá trị → kiểm tra 1–100. |
+| `orderId` | No | No | Required order identifier. |
+| `serviceLevel` | Yes | No | Absent → `STANDARD`. |
+| `notifyRecipient` | Yes | No | Absent → `false`. |
+| `deliveryNote` on create | Yes | Yes | Absent → no note; `null` → no note per this contract. |
+| `deliveryNote` on Merge Patch | Yes | Syntactically yes, yet **null means delete member** | Absent → keep unchanged; `null` → delete field. |
+| `pageSize` on list | Yes | JSON null does not apply normally in query string | Absent → 20; present → check 1–100. |
 
-**Cùng tên trường có thể mang ngữ nghĩa khác ở thao tác tạo và thao tác cập nhật**, nhưng càng khác nhiều, client càng dễ nhầm. Nếu có thể, hãy thiết kế quy tắc nhất quán hoặc phân biệt rõ các request schema.
+**The same field name can carry different semantics in create vs. update operations**, yet the more they diverge, the more easily clients make mistakes. Whenever possible, design consistent rules or separate request schemas explicitly.
 
-### 3.1. Default không có nghĩa giá trị được gửi từ client
+### 3.1. A Default Does Not Mean a Value Sent by the Client
 
-Nếu client bỏ qua `serviceLevel` và server tự chọn `STANDARD`, cần phân biệt:
+If a client omits `serviceLevel` and the server picks `STANDARD`, distinguish:
 
-- **Requested value:** client không truyền giá trị.
-- **Effective value:** server đã chốt `STANDARD`.
-- **Source:** chính sách default của phiên bản API hoặc tenant.
-- **Time:** default được áp dụng lúc nào.
+- **Requested value:** client supplied no value.
+- **Effective value:** server resolved `STANDARD`.
+- **Source:** API version default policy or tenant policy.
+- **Time:** when the default was applied.
 
-Đối soát và khiếu nại thường quan tâm **effective value** hơn là việc client đã gửi trường gì.
+Reconciliation and disputes usually care about the **effective value** rather than what the client originally sent.
 
-## 4. Giá trị mặc định trong query parameter
+## 4. Default Values in Query Parameters
 
-Query parameter thường có default cho **phân trang, sắp xếp, lọc hoặc tùy chọn biểu diễn**.
+Query parameters often have defaults for **pagination, sorting, filtering, or representation options**.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/orders HTTP/1.1
@@ -189,14 +189,14 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Hợp đồng minh họa:
+Illustrative contract:
 
-- `pageSize`: nếu **vắng mặt**, mặc định `20`.
-- `sort`: nếu **vắng mặt**, mặc định `createdAt:desc`, kèm quy tắc xử lý khi các bản ghi cùng thời điểm.
-- `status`: nếu **vắng mặt**, chỉ trả những trạng thái mà người gọi có quyền xem; có thể là **tất cả trạng thái trong phạm vi quyền**, nếu hợp đồng quy định.
-- `cursor`: nếu **vắng mặt**, truy vấn trang đầu tiên theo quy ước phân trang đã công bố.
+- `pageSize`: if **absent**, defaults to `20`.
+- `sort`: if **absent**, defaults to `createdAt:desc`, with tie-breaking rules for equal timestamps.
+- `status`: if **absent**, returns only statuses the caller is authorized to view; possibly **all statuses within permitted scope**, if specified by the contract.
+- `cursor`: if **absent**, queries the first page per published pagination rules.
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -214,9 +214,9 @@ Content-Type: application/json
 }
 ```
 
-### 4.1. Query param vắng mặt khác query param có chuỗi rỗng
+### 4.1. Absent Query Param Differs from Empty-String Query Param
 
-Xét:
+Consider:
 
 ```text
 GET /v1/orders
@@ -227,56 +227,56 @@ GET /v1/orders?status=
 GET /v1/orders?status
 ```
 
-HTTP không tự quyết định những chuỗi truy vấn này phải cùng nghĩa. Server và framework có thể parse `?status` và `?status=` giống nhau; hợp đồng API cần định nghĩa **hành vi quan sát được**. Một lựa chọn rõ:
+HTTP does not dictate that these query strings mean the same thing. Servers and frameworks may parse `?status` and `?status=` identically; the API contract must define **observable behavior**. One clear option:
 
-| Input | Quy tắc ví dụ |
+| Input | Example rule |
 | --- | --- |
-| Không có `pageSize` | Dùng `20`. |
-| `pageSize=20` | Dùng giá trị 20. |
-| `pageSize=0` | Trả lỗi vì ngoài khoảng 1–100; **không** âm thầm dùng default. |
-| `pageSize=` | Trả lỗi vì không phải số nguyên hợp lệ. |
-| Không có `status` | Không áp bộ lọc trạng thái ngoài giới hạn quyền. |
-| `status=` | Trả lỗi enum rỗng; không mặc nhiên bỏ qua bộ lọc. |
+| No `pageSize` | Use `20`. |
+| `pageSize=20` | Use value 20. |
+| `pageSize=0` | Return error as outside 1–100; **do not** silently fall back to default. |
+| `pageSize=` | Return error as not a valid integer. |
+| No `status` | Apply no status filter beyond permission limits. |
+| `status=` | Return empty-enum error; do not ignore filter by default. |
 
-Nếu `sort` dùng ngày tạo mới nhất, vẫn cần xử lý **sắp xếp xác định** khi nhiều đơn có cùng `createdAt`, chẳng hạn thêm khóa ổn định. Default sắp xếp thay đổi có thể làm phân trang không ổn định và ảnh hưởng consumer, ngay cả khi schema response giữ nguyên.
+If `sort` uses newest creation time, you still need **deterministic sorting** when orders share `createdAt`, e.g., adding a stable tie-breaker key. Changing the default sort can destabilize pagination and break consumers even if the response schema stays identical.
 
-### 4.2. Tham số lặp lại
+### 4.2. Repeated Parameters
 
 ```text
 GET /v1/orders?pageSize=20&pageSize=100
 ```
 
-Một số framework chọn giá trị đầu, chọn giá trị cuối hoặc trả danh sách. API nên **từ chối dạng lặp không hợp lệ** hoặc công bố rõ đây là tham số nhiều giá trị. Đừng để kẻ gọi lợi dụng chênh lệch cách parse giữa gateway và service để vượt giới hạn hay cache policy.
+Some frameworks pick the first value, pick the last, or return a list. APIs should **reject invalid repetition** or explicitly publish multi-valued parameters. Never let callers exploit parsing differences between gateway and service to bypass limits or cache policies.
 
-### 4.3. Không coi bỏ qua bộ lọc là bỏ qua phân quyền
+### 4.3. Do Not Treat Omitting a Filter as Bypassing Authorization
 
-Nếu người dùng không gửi `tenantId`, server không được tự hiểu “mọi tenant”. Một thiết kế an toàn có thể xác định tenant từ token/đối tượng đã xác thực, rồi áp bộ lọc dữ liệu bên trong. Nếu API hỗ trợ admin xem nhiều tenant, đó phải là **quyền riêng được kiểm tra**, không phải hậu quả của query param vắng mặt.
+If a user omits `tenantId`, the server must never assume “all tenants”. A safe design derives the tenant from the authenticated token/principal and enforces internal data filtering. If an API lets admins view multiple tenants, that must be an **explicitly checked permission**, not a side effect of an omitted query parameter.
 
-## 5. Giá trị mặc định trong header và content negotiation
+## 5. Default Values in Headers and Content Negotiation
 
-Không chỉ body/query, **header không có mặt** cũng có ngữ nghĩa riêng. Ví dụ:
+Not just bodies/queries—**missing headers** also carry semantics. For example:
 
-- Nếu request **không gửi `Accept`**, theo ngữ nghĩa HTTP, client chấp nhận các media type; server chọn representation theo khả năng và hợp đồng, không có nghĩa bắt buộc JSON chỉ vì API hiện thường trả JSON.
-- Nếu request có body nhưng **không gửi `Content-Type`**, server cần quyết định có chấp nhận loại dữ liệu không xác định hay trả lỗi; không mặc nhiên parse JSON khi hợp đồng yêu cầu `application/json`.
-- Nếu API tự đặt `X-Client-Locale` hoặc header tùy chọn khác, phải mô tả chuỗi nào là hợp lệ, default nào được áp dụng nếu không gửi và trường hợp header có giá trị rỗng.
-- Nếu API hỗ trợ `If-Match` để cập nhật có điều kiện, **không gửi `If-Match`** không đồng nghĩa gửi một phiên bản mặc định. Nếu provider yêu cầu điều kiện cập nhật, có thể trả `428 Precondition Required` khi thiếu precondition theo chính sách.
+- If a request **omits `Accept`**, per HTTP semantics the client accepts available media types; the server picks a representation per its capabilities and contract, rather than assuming JSON is mandatory solely because the API usually returns JSON.
+- If a request has a body yet **omits `Content-Type`**, the server must decide whether to accept unknown media types or return an error; do not silently parse JSON when the contract requires `application/json`.
+- If an API defines `X-Client-Locale` or another optional header, document valid strings, which default applies when absent, and how an empty header value is handled.
+- If an API supports `If-Match` for conditional updates, **omitting `If-Match`** does not equate to sending a default version. If the provider mandates conditional updates, it may return `428 Precondition Required` when the precondition is missing per policy.
 
-### 5.1. Ví dụ locale có fallback theo thứ tự rõ
+### 5.1. Example Locale with Explicit Fallback Order
 
-Giả sử API cần tạo thông báo:
+Suppose an API needs to generate a notification:
 
-1. Nếu request gửi locale hợp lệ và được phép dùng, ưu tiên giá trị đó.
-2. Nếu không gửi, dùng locale đã lưu của người dùng trong phạm vi tài khoản xác thực.
-3. Nếu người dùng chưa có cấu hình, dùng locale mặc định được hợp đồng công bố, ví dụ `vi-VN`.
-4. Trả `effectiveLocale` trong kết quả hoặc metadata phù hợp.
+1. If the request sends a valid, permitted locale, prefer that value.
+2. If omitted, use the user's saved locale within the authenticated account scope.
+3. If the user has no saved setting, use the contract-published default locale, e.g., `vi-VN`.
+4. Return `effectiveLocale` in the result or appropriate metadata.
 
-Không nên coi header rỗng `X-Client-Locale:` tương đương không gửi nếu hợp đồng không nêu; và **không được dựa vào locale để mặc định đơn vị tiền, múi giờ hoặc thuế** nếu nghiệp vụ cần các giá trị đó độc lập.
+An empty header `X-Client-Locale:` should not be treated as absent unless stated in the contract; and **never infer currency, timezone, or tax rules from locale** when business logic needs those values independently.
 
-## 6. Default trong POST tạo tài nguyên
+## 6. Defaults in Resource-Creating POSTs
 
-Với `POST` tạo tài nguyên, việc bỏ qua một trường thường có thể dẫn tới **giá trị khởi tạo** do provider quyết định.
+In a resource-creating `POST`, omitting a field often yields a **provider-selected initial value**.
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/shipment-requests HTTP/1.1
@@ -292,13 +292,13 @@ Idempotency-Key: shipment-ord_8245-attempt-1
 }
 ```
 
-Hợp đồng giả định:
-- `serviceLevel` thiếu → `STANDARD`, vì API v1 chủ động định nghĩa vậy.
-- `notifyRecipient` thiếu → `false`, tránh tự gửi thông báo.
-- `pickupInstruction` thiếu → không có ghi chú nhận hàng.
-- `destinationAddress` là trường bắt buộc trong phiên bản thực tế; ví dụ rút gọn giả định địa chỉ đã được lấy từ đơn hàng và **hệ thống có quyền lấy**, không được tự lấy địa chỉ ngẫu nhiên.
-- `shipmentRequestId` là ID ý định do client cung cấp; có cơ chế idempotency theo hợp đồng.
-- `tenantId` không lấy từ default “public”, mà từ ngữ cảnh xác thực đáng tin cậy.
+Assumed contract:
+- `serviceLevel` omitted → `STANDARD`, as API v1 explicitly defines.
+- `notifyRecipient` omitted → `false`, avoiding unsolicited notifications.
+- `pickupInstruction` omitted → no pickup notes.
+- `destinationAddress` is required in real deployments; this abbreviated example assumes the address is pulled from the order and **the system is authorized to retrieve it**, never pulling an arbitrary address.
+- `shipmentRequestId` is a client-supplied intent ID; idempotency applies per contract.
+- `tenantId` never defaults to “public”, instead coming from trusted authentication context.
 
 Response:
 
@@ -323,19 +323,19 @@ Location: /v1/shipment-requests/srq_8245_1
 }
 ```
 
-`appliedDefaults` và `policyVersion` là trường **ứng dụng minh họa**, không phải trường HTTP chuẩn. Chúng hữu ích khi cần giải thích vì sao yêu cầu không gửi `serviceLevel` nhưng vận đơn cuối cùng vẫn dùng `STANDARD`.
+`appliedDefaults` and `policyVersion` are **illustrative application fields**, not standard HTTP fields. They are useful when explaining why a request omitting `serviceLevel` produced a shipment using `STANDARD`.
 
-**`202 Accepted` chỉ có nghĩa yêu cầu đã được chấp nhận xử lý theo hợp đồng; không có nghĩa vận đơn đã được tạo.** Khi xử lý bất đồng bộ, default nên được chốt/ghi nhận tại mốc được công bố để việc xử lý sau đó không bất ngờ đổi dịch vụ vì cấu hình vừa thay.
+**`202 Accepted` only means the request was accepted for processing per contract; it does not mean the shipment has been created.** During async processing, defaults should be locked/recorded at a published point so subsequent processing does not unexpectedly switch service tiers because a setting changed.
 
-### 6.1. Giá trị khởi tạo khác giá trị của các lần cập nhật
+### 6.1. Initial Values Differ from Update Values
 
-Khi tạo tài nguyên, “không gửi” có thể nghĩa **provider chọn giá trị khởi tạo**. Khi sửa một tài nguyên đang có, “không gửi” thường có mục đích **không động đến trường đó**, nhất là với PATCH. Áp dụng default của POST vào PATCH có thể vô tình xóa cấu hình của người dùng.
+When creating a resource, “not sending” may mean **the provider chooses an initial value**. When editing an existing resource, “not sending” usually means **leave that field untouched**, especially with PATCH. Applying POST defaults to PATCH can accidentally wipe user configurations.
 
-## 7. PUT: thay thế representation không giống PATCH
+## 7. PUT: Replacing a Representation Differs from PATCH
 
-`PUT` có ngữ nghĩa yêu cầu **tạo hoặc thay thế trạng thái tài nguyên đích bằng representation được gửi**, theo hợp đồng của resource. Vì vậy, nếu client dùng PUT mà bỏ qua một trường đang tồn tại, phải hiểu rõ **quy tắc thay thế và representation đầy đủ**.
+`PUT` requests **creating or replacing the state of the target resource with the submitted representation**, per the resource's contract. Thus, if a client uses PUT while omitting an existing field, **replacement and full-representation rules** must be clear.
 
-Giả sử tài nguyên hiện tại:
+Suppose the current resource is:
 
 ```json
 {
@@ -346,7 +346,7 @@ Giả sử tài nguyên hiện tại:
 }
 ```
 
-Client gửi:
+Client sends:
 
 ```http
 PUT /v1/shipments/shp_501/preferences HTTP/1.1
@@ -358,40 +358,40 @@ If-Match: "prefs-v7"
 }
 ```
 
-Có nhiều cách server có thể được thiết kế, nhưng **chỉ một cách được phép là hợp đồng đang công bố**:
+There are multiple ways a server can be designed, yet **only one may be the published contract**:
 
-- Nếu PUT yêu cầu **representation đầy đủ**, request thiếu `serviceLevel` và `deliveryNote` phải bị **từ chối**.
-- Nếu representation cho phép bỏ qua trường tùy chọn khi **thay thế**, server phải định nghĩa trường cũ sẽ bị loại bỏ, về giá trị mặc định khởi tạo hay theo một trạng thái có chủ đích khác.
-- Nếu server âm thầm **giữ nguyên mọi trường bị bỏ qua**, API đang có hành vi tương tự cập nhật từng phần, cần thiết kế lại để tránh gây hiểu nhầm về PUT.
+- If PUT requires a **full representation**, a request missing `serviceLevel` and `deliveryNote` must be **rejected**.
+- If the representation allows omitting optional fields upon **replacement**, the server must define whether old fields are removed, reset to initial defaults, or transitioned to another intentional state.
+- If the server silently **preserves every omitted field**, the API is behaving like a partial update and should be redesigned to avoid misleading PUT semantics.
 
-**Không có quy tắc chung “PUT thiếu trường nào thì tự gán null”** áp dụng cho mọi API. Nhưng giả định “bỏ qua nghĩa giữ nguyên” khi dùng PUT rất nguy hiểm đối với consumer kỳ vọng thay thế toàn bộ.
+**There is no universal rule that “omitted fields in PUT auto-become null”** across all APIs. Yet assuming “omitted means keep” in PUT is dangerous for consumers expecting full replacement.
 
-### 7.1. Vì sao PUT có thể làm mất dữ liệu?
+### 7.1. Why Can PUT Cause Data Loss?
 
-Client cũ chỉ biết các trường `serviceLevel` và `notifyRecipient`. Sau này provider thêm `deliveryNote`, một client mới đặt ghi chú rồi client cũ gửi PUT với representation không có `deliveryNote`. Nếu PUT thay thế toàn bộ, ghi chú có thể biến mất hoặc trở về default. Đây là một dạng **lost update do client cũ không hiểu trường mới**.
+An older client knows only `serviceLevel` and `notifyRecipient`. Later the provider adds `deliveryNote`, a newer client sets a note, and then the older client sends PUT with a representation lacking `deliveryNote`. If PUT replaces everything, the note disappears or resets to default. This is a form of **lost update caused by older clients unaware of new fields**.
 
-Các biện pháp:
+Mitigations:
 
-- Dùng `PATCH` cho cập nhật từng phần khi phù hợp.
-- Yêu cầu `PUT` đầy đủ, trả lỗi khi thiếu trường cần thiết.
-- Dùng `ETag`/`If-Match` để tránh ghi đè bản mới không chủ ý.
-- Version hóa schema và xây chiến lược chuyển đổi cho consumer cũ.
-- Với tài nguyên có trường server-managed, tách rõ trường nào client được thay thế và trường nào do server quản lý.
+- Use `PATCH` for partial updates when appropriate.
+- Require full `PUT`, returning errors when necessary fields are missing.
+- Use `ETag`/`If-Match` to prevent unintentional overwrites of newer versions.
+- Version schemas and establish migration strategies for older consumers.
+- For resources with server-managed fields, clearly separate client-replaceable fields from server-managed ones.
 
-## 8. PATCH: bỏ qua trường thường có nghĩa không thay đổi
+## 8. PATCH: Omitting a Field Usually Means Unchanged
 
-`PATCH` diễn đạt **một tập thay đổi**, khác với thay thế representation toàn bộ. Nhưng ý nghĩa của `null` và giá trị rỗng phụ thuộc **định dạng tài liệu PATCH**.
+`PATCH` expresses **a set of changes**, unlike full representation replacement. Yet the meaning of `null` and empty values depends on the **PATCH document format**.
 
-Hai định dạng phổ biến cần phân biệt:
+Distinguish two common formats:
 
-1. `application/merge-patch+json` — JSON Merge Patch, theo RFC 7396.
-2. `application/json-patch+json` — JSON Patch, theo RFC 6902.
+1. `application/merge-patch+json` — JSON Merge Patch, per RFC 7396.
+2. `application/json-patch+json` — JSON Patch, per RFC 6902.
 
-Chúng không thể được xem là một chỉ vì đều dùng method PATCH.
+They cannot be treated as identical merely because both use the PATCH method.
 
-### 8.1. JSON Merge Patch: vắng mặt giữ nguyên, null loại bỏ thành viên
+### 8.1. JSON Merge Patch: Absent Keeps Unchanged, Null Removes Member
 
-Trạng thái hiện tại:
+Current state:
 
 ```json
 {
@@ -401,7 +401,7 @@ Trạng thái hiện tại:
 }
 ```
 
-Request Merge Patch:
+Merge Patch request:
 
 ```http
 PATCH /v1/shipments/shp_501/preferences HTTP/1.1
@@ -413,7 +413,7 @@ If-Match: "prefs-v7"
 }
 ```
 
-Kết quả mong muốn của tài liệu patch theo ví dụ:
+Intended result of the patch document in the example:
 
 ```json
 {
@@ -423,21 +423,21 @@ Kết quả mong muốn của tài liệu patch theo ví dụ:
 }
 ```
 
-`serviceLevel` và `deliveryNote` **không xuất hiện trong patch**, nên không bị sửa. `false` **là giá trị được chủ động yêu cầu**, không được chuyển thành default `true`.
+`serviceLevel` and `deliveryNote` **do not appear in the patch**, so they are unchanged. `false` **is an explicitly requested value**, never converted to default `true`.
 
-Nếu gửi:
+If sending:
 
 ```json
 { "deliveryNote": null }
 ```
 
-theo ngữ nghĩa JSON Merge Patch, `null` dùng để **loại bỏ thành viên `deliveryNote`** khỏi đối tượng đích (trong trường hợp điển hình). Điều này **khác** việc đặt một thuộc tính thành giá trị JSON null nếu API cần giữ null như dữ liệu. Nếu muốn mô tả “đặt null thật” cho một trường hoặc có cấu trúc phức tạp, cần cân nhắc `JSON Patch` hay cơ chế khác được công bố.
+under JSON Merge Patch semantics, `null` serves to **remove the `deliveryNote` member** from the target object (in the typical case). This **differs** from setting a property to a JSON null value if the API needs to preserve null as data. To express “set a literal null” on a field or handle complex structures, consider `JSON Patch` or another published mechanism.
 
-### 8.2. JSON Patch: thao tác được liệt kê tường minh
+### 8.2. JSON Patch: Operations Are Listed Explicitly
 
-Với `application/json-patch+json`, client cung cấp các thao tác như `add`, `replace`, `remove`, `test` trên đường dẫn JSON Pointer.
+With `application/json-patch+json`, the client supplies operations such as `add`, `replace`, `remove`, and `test` on JSON Pointer paths.
 
-Ví dụ đặt Boolean về false và xóa ghi chú:
+Example setting Boolean to false and removing a note:
 
 ```http
 PATCH /v1/shipments/shp_501/preferences HTTP/1.1
@@ -450,122 +450,122 @@ If-Match: "prefs-v7"
 ]
 ```
 
-Ở đây không có sự nhập nhằng “`null` có nghĩa xóa hay đặt null”: hành động được xác định bằng `op`. Nếu muốn đặt một giá trị null và hợp đồng cho phép, có thể dùng thao tác như `replace` với `"value": null`, sau khi validation phù hợp.
+Here there is no ambiguity over whether “`null` means delete or set null”: the action is determined by `op`. To set an explicit null value when allowed by contract, use an operation like `replace` with `"value": null`, after proper validation.
 
-JSON Patch có điều kiện về sự tồn tại của path, thứ tự thao tác và xử lý lỗi; các bên cần tuân theo tiêu chuẩn và chính sách atomicity của API. Không tự suy rằng mọi path không tồn tại đều được tạo.
+JSON Patch imposes rules on path existence, operation ordering, and error handling; both sides must obey the standard and the API's atomicity policy. Do not assume non-existent paths are created automatically.
 
-### 8.3. Bảng so sánh nhanh
+### 8.3. Quick Comparison Table
 
-| Đầu vào | POST tạo | PUT thay thế | JSON Merge Patch | JSON Patch |
+| Input | POST create | PUT replace | JSON Merge Patch | JSON Patch |
 | --- | --- | --- | --- | --- |
-| Trường không gửi | Có thể dùng default khởi tạo hoặc lỗi nếu required. | Phụ thuộc quy tắc representation thay thế; có nguy cơ xóa/reset. | Thường **giữ nguyên trường** không nhắc tới. | Không có thao tác thì không sửa. |
-| Gửi `null` | Null hợp lệ, lỗi hoặc cách hiểu riêng theo schema tạo. | Null là một phần representation được gửi nếu schema cho phép. | **Loại bỏ thành viên** theo ngữ nghĩa merge patch. | Chỉ đổi nếu có thao tác xác định; có thể đặt null thật bằng `replace`. |
-| Gửi `false`, `0`, `""` | Giá trị cụ thể phải được kiểm tra. | Là giá trị thay thế cụ thể nếu hợp lệ. | Là giá trị cập nhật cụ thể; **không** đồng nghĩa vắng mặt. | Giá trị cụ thể trong thao tác. |
-| Mục đích điển hình | Khởi tạo/thực hiện thao tác. | Thay thế tài nguyên. | Cập nhật phần thay đổi bằng object. | Cập nhật bằng danh sách thao tác rõ ràng. |
+| Field omitted | May use initial default or error if required. | Depends on replacement representation rules; risks clearing/resetting. | Usually **keeps unmentioned fields**. | No operation means no change. |
+| Send `null` | Valid null, error, or custom rule per creation schema. | Null is part of submitted representation if schema allows. | **Removes member** per merge patch semantics. | Changes only if specified by op; can set real null via `replace`. |
+| Send `false`, `0`, `""` | Specific value must be validated. | Specific replacement value if valid. | Specific update value; **never** means absent. | Specific value inside operation. |
+| Typical purpose | Initialize/execute operation. | Replace resource. | Update changed parts via object. | Update via explicit list of operations. |
 
-**Lưu ý:** bảng này là định hướng theo ngữ nghĩa. Với `PATCH`, server có thể từ chối một thao tác xóa trường bắt buộc; “định dạng hỗ trợ remove” không có nghĩa nghiệp vụ cho xóa mọi trường.
+**Note:** this table is a semantic guide. On `PATCH`, the server can still reject deleting a required field; “the format supports remove” does not mean business rules allow deleting every field.
 
-## 9. Default trong API cập nhật cần xét trạng thái hiện tại
+## 9. Defaults in Update APIs Must Account for Current State
 
-Giả sử một địa chỉ giao hàng có trường `countryCode = "VN"`. Khi client gửi PATCH chỉ đổi số nhà, không được áp default `countryCode = "VN"` **lần nữa** nếu điều đó có thể ghi đè giá trị đã có khác. Một quy tắc đáng tin cậy:
+Suppose a shipping address has `countryCode = "VN"`. When a client sends a PATCH updating only the street number, do not **re-apply** default `countryCode = "VN"` if that could overwrite another existing value. A reliable rule:
 
-1. **Tìm tài nguyên hiện tại** theo ID và quyền.
-2. **Giải mã và validate tài liệu cập nhật** theo loại PATCH.
-3. **Áp các thay đổi được yêu cầu**, giữ nguyên các trường không thay đổi theo hợp đồng.
-4. **Kiểm tra trạng thái kết quả** với bất biến nghiệp vụ.
-5. **Ghi có điều kiện** để tránh mất cập nhật do cạnh tranh.
-6. **Trả representation mới hoặc metadata** cho client, kèm ETag/version khi hỗ trợ.
+1. **Fetch the current resource** by ID and permissions.
+2. **Decode and validate the update document** per PATCH format.
+3. **Apply requested changes**, keeping unchanged fields per contract.
+4. **Validate the resulting state** against business invariants.
+5. **Write conditionally** to avoid lost updates under concurrency.
+6. **Return the new representation or metadata** to the client, with ETag/version when supported.
 
-### 9.1. Không thể dùng một câu “field optional” cho mọi operation
+### 9.1. One “Field Optional” Label Cannot Cover Every Operation
 
-Một trường có thể:
-- Bắt buộc khi tạo.
-- Không cho sửa sau khi tạo.
-- Tự sinh khi lưu dữ liệu.
-- Có thể cập nhật khi chưa chốt đơn.
-- Bị xóa bằng một thao tác riêng.
-- Trả về trong response nhưng không được client gửi lên.
+A field may be:
+- Required on creation.
+- Immutable after creation.
+- Auto-generated on save.
+- Updatable before the order locks.
+- Removable via a separate operation.
+- Returned in responses yet forbidden in client requests.
 
-Nên có **schema cho create/update/response** hoặc ràng buộc tương đương, thay vì một model duy nhất làm tất cả. Đừng giả định “vì field tồn tại trong GET nên POST/PATCH phải nhận nó”.
+Provide **separate schemas for create/update/response** or equivalent constraints, rather than one model doing everything. Do not assume “because a field appears in GET, POST/PATCH must accept it”.
 
-## 10. Default tĩnh, phụ thuộc ngữ cảnh và phụ thuộc thời gian
+## 10. Static, Context-Dependent, and Time-Dependent Defaults
 
-| Kiểu default | Ví dụ | Cần lưu ý |
+| Default type | Example | Points to watch |
 | --- | --- | --- |
-| **Tĩnh theo phiên bản** | `pageSize = 20` cho API v1. | Thay đổi thành 50 là thay đổi hành vi quan sát được. |
-| **Theo người dùng** | Locale lấy từ hồ sơ tài khoản. | Cần biết user nào được dùng và giá trị tại mốc nào. |
-| **Theo tenant/đối tác** | `serviceLevel` lấy từ hợp đồng doanh nghiệp. | Kiểm tra quyền và version chính sách, không tin tenantId do client tùy ý gửi. |
-| **Theo môi trường** | Kích thước batch mặc định khác môi trường dev. | Nếu ảnh hưởng hợp đồng production, phải công bố rõ và kiểm thử nhất quán. |
-| **Theo thời gian** | `requestedAt` không gửi → thời điểm provider nhận/ghi. | Đồng hồ và điểm ghi nhận; lưu kết quả đã chốt. |
-| **Suy ra từ trường khác** | `countryCode` dựa trên địa chỉ đã được xác minh. | Chỉ suy ra khi đủ dữ liệu; nếu mơ hồ thì yêu cầu người gọi làm rõ. |
-| **Theo chính sách nghiệp vụ** | `priority` theo SLA đã đăng ký. | Cần audit/version và khả năng giải thích. |
+| **Version-static** | `pageSize = 20` for API v1. | Changing to 50 is an observable behavioral change. |
+| **Per-user** | Locale taken from account profile. | Must know which user applies and at what point in time. |
+| **Per-tenant/partner** | `serviceLevel` taken from enterprise agreement. | Verify permissions and policy version; never trust arbitrary client-sent tenantId. |
+| **Per-environment** | Default batch size differs in dev. | If affecting production contracts, publish clearly and test consistently. |
+| **Time-dependent** | `requestedAt` omitted → provider receipt/write timestamp. | Clock and capture point; persist the resolved value. |
+| **Derived from other fields** | `countryCode` from verified address. | Derive only when unambiguous; if ambiguous, ask caller to clarify. |
+| **Business policy** | `priority` per registered SLA. | Requires audit/versioning and explainability. |
 
-### 10.1. Default động không thể coi là hằng số bất biến
+### 10.1. Dynamic Defaults Cannot Be Treated as Immutable Constants
 
-Nếu `pickupDate` được chốt là “ngày làm việc tiếp theo” khi request được **tiếp nhận**, retry vào ngày khác có thể chọn một ngày mới nếu hệ thống áp dụng lại default. Điều đó làm hai lần gửi **cùng ý định** có kết quả khác nhau.
+If `pickupDate` resolves to “the next business day” when a request is **accepted**, retrying on another day might pick a new day if the system re-applies the default. That makes two submissions of **the same intent** yield different outcomes.
 
-Giải pháp thường là:
-- Định nghĩa **điểm chốt default** rõ: khi nhận request hợp lệ hoặc khi nghiệp vụ được chấp nhận.
-- **Lưu giá trị đã chốt cùng ý định** (effective request) trước khi xử lý bất đồng bộ.
-- Khi retry cùng idempotency key trong thời hạn hỗ trợ, trả lại kết quả/tiến trình tương ứng, **không tính lại default thành một ý định khác**.
-- Cho phép tra cứu theo ID để phục hồi nếu HTTP response bị mất.
+Typical solutions:
+- Define an explicit **default resolution point**: on valid request receipt or business acceptance.
+- **Persist resolved values alongside the intent** (effective request) before async processing.
+- On retry with the same idempotency key within the supported TTL, return the existing status/result **without recomputing defaults into a new intent**.
+- Support lookup by ID for recovery if the HTTP response is lost.
 
-Không phải mọi default đều phải được snapshot như nhau; mức độ chốt và khả năng thay đổi cần theo **tác động nghiệp vụ** của trường.
+Not every default needs identical snapshotting; the degree of locking and mutability depends on the field's **business impact**.
 
-### 10.2. Múi giờ là ví dụ dễ gây lỗi
+### 10.2. Timezones Are an Easy Source of Bugs
 
-Giả sử người dùng yêu cầu “đặt lịch giao lúc 09:00 ngày mai” nhưng không gửi timezone. Nếu backend lấy múi giờ máy chủ làm default, người dùng ở vùng khác có thể nhận lịch sai. Với **thời gian tuyệt đối quan trọng**, cần gửi timestamp có offset/UTC hoặc timezone theo IANA cộng quy tắc quy đổi/ambiguity; không tùy tiện đoán từ locale.
+Suppose a user requests “schedule pickup at 09:00 tomorrow” without sending a timezone. If the backend defaults to the server's timezone, users in other regions can get the wrong schedule. For **critical absolute times**, require timestamps with offset/UTC or an IANA timezone plus conversion/ambiguity rules; do not guess from locale.
 
-Đối với thời điểm do server ghi như `createdAt`, có thể chọn UTC theo hợp đồng. Nhưng **mặc định UTC cho một chuỗi giờ địa phương không có múi giờ** là một quyết định khác, có thể sai về nghiệp vụ.
+For server-recorded timestamps such as `createdAt`, choosing UTC per contract is fine. Yet **defaulting a local-time string with no timezone to UTC** is a different decision and can be wrong for business logic.
 
-## 11. Mặc định không được mở rộng quyền hoặc làm rò dữ liệu
+## 11. Defaults Must Never Expand Permissions or Leak Data
 
-Default có thể biến một API tưởng vô hại thành lỗi bảo mật:
+Defaults can turn a seemingly harmless API into a security flaw:
 
-| Thiết kế thiếu an toàn | Rủi ro | Phương án phù hợp |
+| Insecure design | Risk | Appropriate approach |
 | --- | --- | --- |
-| Không có `tenantId` → truy mọi tenant. | Rò dữ liệu đa tenant. | Tenant scope lấy từ danh tính được xác thực, kiểm tra ở tầng dữ liệu. |
-| Không có `includeSensitive` → `true`. | Trả PII ngoài nhu cầu. | Mặc định tối thiểu, kiểm tra scope riêng khi yêu cầu dữ liệu nhạy cảm. |
-| Không có `notifyRecipient` → `true`. | Gửi thông báo ngoài dự kiến, lộ thông tin người nhận. | Mặc định `false` hoặc áp policy rõ và quyền phù hợp. |
-| Không có `visibility` → `public`. | Tài nguyên mới lộ ra ngoài. | Mặc định quyền riêng tư theo yêu cầu nghiệp vụ và nguyên tắc ít quyền. |
-| Không có `role` → `admin`. | Leo thang đặc quyền. | Từ chối hoặc chọn role tối thiểu có chủ đích. |
-| Không có `pageSize` → không giới hạn. | DoS, chi phí lớn, vô tình trả quá nhiều dữ liệu. | Default có giới hạn và hard maximum. |
-| Không có `currency` → tiền tệ dựa theo IP. | Thu tiền sai hoặc phụ thuộc dữ liệu suy đoán không đáng tin. | Yêu cầu chỉ định hoặc dùng giá trị nguồn có thẩm quyền. |
-| Không có `status` filter → trả toàn bộ bản ghi kể cả bị ẩn. | Vượt quyền dữ liệu. | Bộ lọc bảo mật độc lập với filter người dùng. |
+| Omitted `tenantId` → query all tenants. | Multi-tenant data leak. | Derive tenant scope from authenticated identity; enforce at data layer. |
+| Omitted `includeSensitive` → `true`. | Returns unnecessary PII. | Minimal default; require explicit scope check for sensitive data. |
+| Omitted `notifyRecipient` → `true`. | Sends unintended alerts, leaks recipient data. | Default `false` or enforce clear policy and permissions. |
+| Omitted `visibility` → `public`. | Newly created resources exposed publicly. | Default privacy per business need and least privilege. |
+| Omitted `role` → `admin`. | Privilege escalation. | Reject or assign intentional minimal role. |
+| Omitted `pageSize` → unbounded. | DoS, high cost, accidental bulk data dump. | Bounded default and hard maximum. |
+| Omitted `currency` → currency guessed by IP. | Wrong charges or unreliable inferred data. | Require explicit specification or authoritative source value. |
+| Omitted `status` filter → return all records including hidden. | Data authorization bypass. | Security filter independent of user filters. |
 
-Đặc biệt, **giá trị mặc định về quyền** phải được thiết kế để tránh vô tình tăng phạm vi truy cập. Không tin `Origin`, header tự khai, client-supplied tenant ID hoặc việc không gửi field làm căn cứ cấp quyền.
+In particular, **permission-related defaults** must prevent accidental scope expansion. Never trust `Origin`, self-declared headers, client-supplied tenant IDs, or omitted fields as grounds for granting permissions.
 
-### 11.1. Default và nguyên tắc least privilege
+### 11.1. Defaults and the Least Privilege Principle
 
-Nếu người gọi không yêu cầu một khả năng nhạy cảm, hệ thống nên có **cơ chế chấp thuận/quyền riêng** thay vì tự bật khả năng đó. Mặc định “an toàn” phụ thuộc nghiệp vụ cụ thể, nhưng một nguyên tắc ổn định là **không suy ra quyền cao hơn khi thiếu dữ liệu xác thực hoặc ủy quyền**.
+If a caller does not ask for a sensitive capability, the system should require **explicit opt-in/separate permission** rather than enabling it automatically. What constitutes a “safe” default depends on the specific domain, yet a steady rule is **never infer higher privileges when authentication or authorization data is missing**.
 
-## 12. Validation phải diễn ra trước hoặc sau default đúng chỗ
+## 12. Validation Must Run Before or After Defaults at the Right Points
 
-Không có một thứ tự pipeline duy nhất cho mọi API, nhưng nên tách:
-1. **Parse cú pháp:** JSON hợp lệ, kiểu cơ bản và định dạng request.
-2. **Kiểm tra sự hiện diện:** field required có mặt? Nullable hay không?
-3. **Kiểm tra giá trị đã gửi:** kiểu, enum, range, độ dài, định dạng, quyền sử dụng.
-4. **Áp default cho trường vắng mặt được phép**, theo policy và ngữ cảnh tin cậy.
-5. **Kiểm tra bất biến trên trạng thái hiệu lực**: ví dụ dịch vụ đã chọn có hỗ trợ địa chỉ/khối lượng không?
-6. **Ghi nhận effective request và policy** nếu cần bền vững, idempotency và audit.
+No single pipeline order fits every API, yet separate:
+1. **Syntax parsing:** valid JSON, basic types, and request formatting.
+2. **Presence check:** are required fields present? Are nulls allowed?
+3. **Validate submitted values:** types, enums, ranges, lengths, formats, usage rights.
+4. **Apply defaults for permitted absent fields**, per policy and trusted context.
+5. **Check invariants on effective state:** e.g., does the chosen service support the weight/address?
+6. **Persist effective request and policy** if needed for durability, idempotency, and audit.
 
-Một số default có thể cần kiểm tra quyền/ngữ cảnh từ đầu; không nên coi các bước này là thứ tự cứng bất biến. Điểm cốt lõi là **không “chữa” một giá trị không hợp lệ bằng default nếu hợp đồng chỉ cho default khi vắng mặt**.
+Some defaults may require checking permissions/context upfront; do not treat these steps as an immutable rigid sequence. The core point is **never “fix” an invalid value with a default when the contract only defaults on absence**.
 
-### 12.1. Ví dụ lỗi cần phân biệt
+### 12.1. Error Cases to Distinguish
 
-| Request | Hành vi theo hợp đồng `pageSize` mặc định 20, khoảng 1–100 |
+| Request | Behavior under contract `pageSize` default 20, range 1–100 |
 | --- | --- |
-| Không gửi `pageSize` | Chấp nhận, `effectivePageSize = 20`. |
-| `pageSize=50` | Chấp nhận, `effectivePageSize = 50`. |
-| `pageSize=0` | Lỗi range, không dùng mặc định. |
-| `pageSize=500` | Lỗi range hoặc cap nếu **hợp đồng minh thị** cap; không được tự cắt ngầm. |
-| `pageSize=abc` | Lỗi kiểu/dạng số nguyên. |
-| `pageSize=` | Lỗi giá trị rỗng. |
-| `pageSize=20&pageSize=30` | Lỗi tham số lặp nếu API không cho phép nhiều giá trị. |
+| `pageSize` omitted | Accepted, `effectivePageSize = 20`. |
+| `pageSize=50` | Accepted, `effectivePageSize = 50`. |
+| `pageSize=0` | Range error; do not use default. |
+| `pageSize=500` | Range error, or cap only if the **contract explicitly states** capping; never silently truncate. |
+| `pageSize=abc` | Integer type/format error. |
+| `pageSize=` | Empty-value error. |
+| `pageSize=20&pageSize=30` | Repeated-parameter error if API forbids multiple values. |
 
-Một default “tiện” không nên biến dữ liệu hỏng thành yêu cầu có kết quả bất ngờ.
+A “convenient” default should never turn broken inputs into surprising results.
 
-### 12.2. HTTP response khi validation thất bại
+### 12.2. HTTP Response When Validation Fails
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -585,13 +585,13 @@ Content-Type: application/problem+json
 }
 ```
 
-Đây là **schema lỗi minh họa**, sử dụng Problem Details và các trường mở rộng do API tự định nghĩa. Với JSON sai cú pháp, `400 Bad Request` thường phù hợp; với content type không được hỗ trợ, `415 Unsupported Media Type` có thể thích hợp. Không có ánh xạ duy nhất cho mọi lỗi validation; mã HTTP, mã lỗi ứng dụng và cách sửa phải được công bố nhất quán.
+This is an **illustrative error schema**, using Problem Details and API-defined extension fields. For malformed JSON, `400 Bad Request` usually fits; for unsupported content types, `415 Unsupported Media Type` may be appropriate. No single mapping fits every validation error; HTTP codes, application error codes, and remediation must be published consistently.
 
-Không trả stack trace, chi tiết DB hoặc thông tin tenant khác trong body lỗi.
+Never return stack traces, DB details, or other tenants' data in error bodies.
 
-## 13. Ghi default vào schema OpenAPI/JSON Schema đúng ý nghĩa
+## 13. Documenting Defaults in OpenAPI/JSON Schema Accurately
 
-Trong OpenAPI 3.1, có thể mô tả một request schema:
+In OpenAPI 3.1, a request schema can be described as:
 
 ```yaml
 openapi: 3.1.0
@@ -601,7 +601,7 @@ info:
 paths:
   /v1/shipment-requests:
     post:
-      summary: Tiếp nhận yêu cầu tạo vận đơn
+      summary: Accept a shipment creation request
       requestBody:
         required: true
         content:
@@ -625,43 +625,43 @@ paths:
                   enum: [STANDARD, EXPRESS, SAME_DAY]
                   default: STANDARD
                   description: >-
-                    Nếu trường vắng mặt khi tạo, áp STANDARD theo policy
-                    của API v1. Giá trị null và chuỗi rỗng không hợp lệ.
+                    If absent on creation, STANDARD applies per API v1
+                    policy. Null and empty strings are invalid.
                 notifyRecipient:
                   type: boolean
                   default: false
                   description: >-
-                    Nếu trường vắng mặt khi tạo, áp false.
+                    If absent on creation, false applies.
               additionalProperties: false
       responses:
         "202":
-          description: Yêu cầu đã được tiếp nhận để xử lý
+          description: Request accepted for processing
         "422":
-          description: Dữ liệu không hợp lệ theo hợp đồng
+          description: Input invalid per contract
 ```
 
-**Điểm quan trọng:** từ khóa `default` trong JSON Schema là **annotation** mô tả giá trị dự kiến; nó **không buộc validator tự thêm giá trị vào request**. Một số framework/generator có cơ chế áp default riêng, nhưng không được giả định mọi ngôn ngữ và thư viện đều hành xử giống nhau. Server vẫn phải **triển khai và kiểm thử** quy tắc default theo contract.
+**Important point:** the `default` keyword in JSON Schema is an **annotation** describing the expected value; it **does not force validators to inject values into requests**. Some frameworks/generators apply defaults on their own, yet never assume every language and library behaves identically. The server must still **implement and test** default rules per contract.
 
-### 13.1. Schema required không tự liên quan đến null
+### 13.1. Schema `required` Does Not Automatically Govern Null
 
-`required` xác định **sự hiện diện** của khóa; `type` quyết định kiểu hợp lệ. Với ví dụ trên, `serviceLevel` không nằm trong `required` nên có thể vắng mặt; khi có mặt, giá trị phải là string thuộc enum, vì `null` không phải string trong schema. Nếu API muốn chấp nhận null, phải mô tả schema/logic rõ (ví dụ OpenAPI 3.1 dùng `type: [string, "null"]` khi phù hợp).
+`required` governs **key presence**; `type` governs valid types. In the example above, `serviceLevel` is not in `required`, so it can be absent; when present, its value must be a string in the enum, because `null` is not a string in the schema. If an API wants to accept null, declare it explicitly in schema/logic (e.g., OpenAPI 3.1 `type: [string, "null"]` when appropriate).
 
-### 13.2. Không dùng một schema cho mọi ngữ cảnh cập nhật
+### 13.2. Do Not Reuse One Schema for All Update Contexts
 
-Schema POST có `default: STANDARD` **không đồng nghĩa** schema Merge Patch cũng phải điền STANDARD khi trường vắng mặt. Nếu generator tự điền default vào object PATCH trước khi server xử lý, một patch chỉ sửa `deliveryNote` có thể vô tình chuyển một vận đơn EXPRESS thành STANDARD. Nên mô tả **request schema riêng cho POST, PUT và từng media type PATCH**, kèm chú thích về sự hiện diện và nullable.
+A POST schema having `default: STANDARD` **does not mean** a Merge Patch schema should also fill in STANDARD when the field is absent. If a generator auto-populates defaults onto a PATCH object before the server sees it, a patch updating only `deliveryNote` might accidentally turn an EXPRESS shipment into STANDARD. Publish **distinct request schemas for POST, PUT, and each PATCH media type**, noting presence and nullability rules.
 
-### 13.3. Khi documentation ghi default nhưng implementation khác
+### 13.3. When Documentation States a Default Yet Implementation Differs
 
-Nếu OpenAPI ghi `pageSize default = 20` nhưng server thực tế dùng 100, consumer được codegen hoặc tài liệu hỗ trợ sẽ dựa vào thông tin sai. Contract test cần gửi request **không có tham số** và kiểm tra effective value. Chỉ xem schema không đủ để chứng minh hành vi đã triển khai.
+If OpenAPI says `pageSize default = 20` while the server actually uses 100, consumers built with codegen or docs will rely on wrong assumptions. Contract tests must send requests **without the parameter** and check the effective value. Inspecting schemas alone never proves runtime behavior.
 
-## 14. Client-side default và server-side default khác trách nhiệm
+## 14. Client-Side Defaults vs. Server-Side Defaults Have Different Responsibilities
 
-Có hai nơi có thể gán giá trị:
+Two places can assign values:
 
-- **Client-side default:** SDK hoặc giao diện tự thêm `serviceLevel: "STANDARD"` vào request trước khi gửi.
-- **Server-side default:** client **không gửi**, server tự chọn giá trị theo hợp đồng.
+- **Client-side default:** an SDK or UI injects `serviceLevel: "STANDARD"` into the request before sending.
+- **Server-side default:** the client **omits it**, and the server chooses the value per contract.
 
-Từ phía server, hai request không nhất thiết giống nhau khi chính sách tenant có thể khác:
+From the server's viewpoint, two requests are not necessarily equivalent when tenant policies can differ:
 
 ```json
 { "orderId": "ord_8245" }
@@ -671,50 +671,50 @@ Từ phía server, hai request không nhất thiết giống nhau khi chính sá
 { "orderId": "ord_8245", "serviceLevel": "STANDARD" }
 ```
 
-Nếu hợp đồng tenant hiện áp mặc định EXPRESS, request đầu có thể chọn EXPRESS; request thứ hai buộc STANDARD. Việc SDK tự điền STANDARD sẽ **ngăn server áp chính sách tenant**. Vì thế SDK chỉ nên tự thêm default khi **hợp đồng thực sự muốn client quyết định**, và consumer cần hiểu khác biệt giữa “để server chọn” với “chọn explicit”.
+If the tenant contract currently defaults to EXPRESS, the first request may pick EXPRESS while the second forces STANDARD. Having an SDK auto-fill STANDARD **prevents the server from applying tenant policy**. Therefore, SDKs should only inject defaults when **the contract genuinely intends for the client to decide**, and consumers must grasp the difference between “let the server decide” and “explicitly choose”.
 
-### 14.1. Cùng một request qua nhiều client phải có ngữ nghĩa ổn định
+### 14.1. Identical Intent Across Clients Must Yield Stable Semantics
 
-Một hệ thống Java gửi chuỗi rỗng khi người dùng bỏ trống; một ứng dụng web dùng `undefined` khiến JSON bỏ hẳn trường; một SDK khác gửi `null`. Nếu provider không chốt nghĩa, các client sẽ có kết quả khác nhau.
+A Java system sends empty strings when fields are left blank; a web app uses `undefined` causing JSON to drop the field; another SDK sends `null`. If the provider does not lock down meanings, different clients get different results.
 
-Cần bộ ví dụ về **wire-level request** cho từng trường hợp và thử nghiệm xuyên SDK/ngôn ngữ. Không nên chỉ kiểm thử object trong bộ nhớ trước khi serialize.
+Provide **wire-level request** examples for each case and test across SDKs/languages. Do not test only in-memory objects before serialization.
 
-## 15. Dynamic default, idempotency và retry khi response bị mất
+## 15. Dynamic Defaults, Idempotency, and Retries When Responses Are Lost
 
-Giả sử API tạo yêu cầu giao hàng cho phép bỏ qua `pickupWindow`. Provider chọn “khung lấy hàng sớm nhất còn trống” **tại thời điểm tiếp nhận**.
+Suppose a shipment creation API lets callers omit `pickupWindow`. The provider picks “the earliest available pickup window” **at acceptance time**.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Client
     participant A as Shipping API
-    participant D as Kho trạng thái yêu cầu
-    C->>A: POST với Idempotency-Key K, không có pickupWindow
-    A->>A: Xác thực, validate, chọn cửa sổ hiệu lực
-    A->>D: Ghi intent K + effectivePickupWindow + policyVersion
-    D-->>A: Commit thành công
-    A--xC: Response bị mất do đứt mạng
-    C->>A: POST retry cùng ý định và K
-    A->>D: Tra yêu cầu K đã ghi
-    D-->>A: Trả intent/effective values đã chốt
-    A-->>C: Trạng thái yêu cầu với cùng pickupWindow
+    participant D as Request State Store
+    C->>A: POST with Idempotency-Key K, no pickupWindow
+    A->>A: Auth, validate, select effective window
+    A->>D: Persist intent K + effectivePickupWindow + policyVersion
+    D-->>A: Commit succeeds
+    A--xC: Response lost due to network drop
+    C->>A: POST retry same intent and K
+    A->>D: Look up recorded request K
+    D-->>A: Return locked intent/effective values
+    A-->>C: Request status with same pickupWindow
 ```
 
-Nếu server tính lại default khi retry, `pickupWindow` có thể đổi chỉ vì thời gian đã trôi. Điều này phá kỳ vọng **cùng ý định** của idempotency.
+If the server recomputed the default on retry, `pickupWindow` could change simply because time elapsed. That breaks idempotency's **same-intent** expectation.
 
-Một hợp đồng phù hợp có thể cam kết:
+An appropriate contract can promise:
 
-1. Default động được chọn và ghi **một lần** khi ý định nghiệp vụ được chấp nhận.
-2. Cùng idempotency key, cùng chủ thể/phạm vi và cùng payload theo cách so sánh đã công bố sẽ trả trạng thái/kết quả đã có.
-3. Khi cùng khóa nhưng payload khác, trả lỗi xung đột phù hợp.
-4. Khóa có thời hạn lưu rõ ràng; sau thời hạn không đảm bảo tự nhận diện ý định cũ.
-5. Có endpoint tra cứu theo ID bền vững để đối soát khi kết quả chưa rõ.
+1. Dynamic defaults are chosen and recorded **once** when the business intent is accepted.
+2. Same idempotency key, same principal/scope, and matching payload per published comparison rules return the existing status/result.
+3. Same key with a different payload returns an appropriate conflict error.
+4. Keys have an explicit retention TTL; past TTL, recognition of the old intent is not guaranteed.
+5. A lookup endpoint by durable ID exists for reconciliation when outcomes are uncertain.
 
-**Không có HTTP status 500/502/504 nào chứng minh thao tác chưa xảy ra.** Vì vậy client không nên tạo khóa idempotency mới mỗi lần retry POST có tác dụng phụ.
+**No HTTP 500/502/504 proves an operation did not occur.** Therefore clients must not mint a new idempotency key on every retry of a POST with side effects.
 
-### 15.1. Omitted và explicit default có được coi là cùng payload?
+### 15.1. Are Omitted and Explicit Default Considered the Same Payload?
 
-Hai request:
+Two requests:
 
 ```json
 { "orderId": "ord_8245" }
@@ -724,108 +724,108 @@ Hai request:
 { "orderId": "ord_8245", "serviceLevel": "STANDARD" }
 ```
 
-có thể cho **cùng giá trị hiệu lực** dưới một chính sách tĩnh, nhưng chưa chắc giống nhau về ý định: request đầu nhường quyền chọn cho server, request thứ hai chọn explicit. Provider phải quy định idempotency so sánh **raw request**, **normalized request** hay **effective request**. Không tự coi chúng tương đương trong mọi phiên bản hoặc tenant.
+may produce **the same effective value** under a static policy, yet may not share the same intent: the first defers choice to the server, while the second chooses explicitly. The provider must specify whether idempotency compares **raw request**, **normalized request**, or **effective request**. Never assume they are equivalent across all versions or tenants.
 
-## 16. Default làm thay đổi phiên bản và tính tương thích
+## 16. Defaults Affect Versioning and Compatibility
 
-Đây là một điểm dễ bị bỏ qua: **giữ nguyên schema nhưng đổi default vẫn có thể là breaking change về hành vi**.
+This point is easily missed: **keeping the schema unchanged while changing a default can still be a behavioral breaking change**.
 
-Ví dụ API v1 có:
-- `serviceLevel` vắng mặt → `STANDARD`.
-- Trong v2, phía cung cấp đổi thành `EXPRESS` để tăng chất lượng dịch vụ.
+For example, API v1 has:
+- `serviceLevel` absent → `STANDARD`.
+- In v2, the provider switches it to `EXPRESS` to upgrade service quality.
 
-Consumer cũ đang bỏ qua trường này và dự toán phí STANDARD có thể bất ngờ phải trả phí EXPRESS. JSON request vẫn giống nhau, nhưng **hợp đồng nghiệp vụ đã đổi**.
+Older consumers omitting the field and budgeting for STANDARD rates might suddenly be charged EXPRESS rates. The JSON request stayed identical, yet **the business contract changed**.
 
-### 16.1. Bảng đánh giá thay đổi
+### 16.1. Change Impact Assessment Table
 
-| Thay đổi | Tác động có thể xảy ra | Định hướng |
+| Change | Potential impact | Guidance |
 | --- | --- | --- |
-| `pageSize` mặc định từ 20 thành 100 | Consumer tải nhiều dữ liệu hơn, tăng latency/bandwidth. | Version hóa hoặc thông báo và đánh giá tải/compatibility. |
-| Sort mặc định từ mới nhất sang cũ nhất | Cursor/pagination và báo cáo đổi thứ tự. | Chốt sort ổn định, đánh giá tác động đến client. |
-| `notifyRecipient` mặc định từ false sang true | Có thể phát thông báo ngoài ý muốn. | Cần chính sách opt-in/consent, migration thận trọng. |
-| `serviceLevel` mặc định từ STANDARD sang EXPRESS | Chi phí và SLA thay đổi. | Phát hành version/policy rõ, không đổi âm thầm. |
-| Thêm trường mới có default an toàn | Client cũ có thể tiếp tục hoạt động, nhưng phải kiểm thử. | Bảo đảm default không phá bất biến hoặc bảo mật. |
-| Chuyển từ lỗi thiếu trường sang tự điền default | Trước đây client bị buộc khai báo; nay có thể tạo giá trị ngoài dự kiến. | Đánh giá thay đổi nghiệp vụ và thông báo. |
-| `null` trước đây bị từ chối, nay nghĩa là xóa | Client cũ gửi null do lỗi có thể vô tình xóa. | Thay đổi contract có kiểm soát; kiểm thử consumer. |
-| Framework tự thêm default vào PATCH | Trường không liên quan bị ghi đè. | Tách schema và pipeline create/update. |
+| Default `pageSize` from 20 to 100 | Consumers download more data, higher latency/bandwidth. | Version or announce and assess load/compatibility. |
+| Default sort from newest-first to oldest-first | Cursor/pagination and reports change order. | Keep sort stable; assess client impact. |
+| Default `notifyRecipient` from false to true | May send unsolicited alerts. | Require opt-in/consent policy, cautious migration. |
+| Default `serviceLevel` from STANDARD to EXPRESS | Cost and SLA change. | Release explicit version/policy; never change silently. |
+| Add new field with safe default | Older clients can keep working, yet must test. | Ensure default does not violate invariants or security. |
+| Switch from missing-field error to auto-default | Previously clients had to declare; now unexpected values may appear. | Evaluate business impact and announce. |
+| `null` previously rejected, now means delete | Older clients sending null by bug might delete data accidentally. | Controlled contract change; test consumers. |
+| Framework auto-injects defaults on PATCH | Unrelated fields get overwritten. | Separate create and update schemas/pipelines. |
 
-### 16.2. Cách quản trị thay đổi
+### 16.2. Governing Changes
 
-- Công bố **default policy** theo version API hoặc mã chính sách khi có ý nghĩa đối soát.
-- Kiểm kê consumer đang bỏ qua trường nào và phụ thuộc hành vi hiện tại ra sao.
-- Cân nhắc giữ default cũ ở phiên bản cũ, cho consumer **opt-in** vào policy mới.
-- Lưu effective values của giao dịch lịch sử, không tái tính theo chính sách mới khi điều tra.
-- Cập nhật tài liệu OpenAPI, SDK, ví dụ request/response và test.
-- Quan sát tỷ lệ client bỏ qua trường để ước lượng tác động.
+- Publish **default policies** per API version or policy code when relevant to reconciliation.
+- Inventory which consumers omit which fields and depend on current behavior.
+- Consider preserving old defaults in older versions while letting consumers **opt in** to new policies.
+- Persist effective values on historical transactions; never recompute under new policies during audits.
+- Update OpenAPI docs, SDKs, request/response examples, and tests.
+- Monitor the rate of clients omitting fields to estimate impact.
 
-**Không phải mọi thay đổi default đều cần tăng phiên bản URL**, nhưng cần quyết định theo mức độ tương thích và cam kết đã công bố, không chỉ dựa vào cấu trúc schema có đổi hay không.
+**Not every default change requires bumping the URL version**, yet the decision must reflect compatibility impact and published commitments, not merely whether the structural schema changed.
 
-## 17. Quan sát và audit: làm sao biết default nào đã được dùng?
+## 17. Observability and Audit: Knowing Which Default Was Used
 
-Nếu API chỉ lưu body gốc, đến lúc điều tra có thể không biết một giá trị do client chọn, do user profile, do tenant policy hay được tính từ môi trường.
+If an API stores only the raw request body, investigations may not reveal whether a value was chosen by the client, user profile, tenant policy, or environment.
 
-Một hồ sơ có thể chứa:
+A record may include:
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 | --- | --- |
-| `requestId` | Truy vết từng cuộc trao đổi HTTP. |
-| `businessRequestId` hoặc `shipmentRequestId` | Ghép các lần retry của cùng ý định. |
-| **Danh sách trường vắng mặt** | Biết client đã không cung cấp trường nào (chỉ khi cần audit). |
-| **Effective values** | Biết hệ thống thực sự chốt và dùng giá trị gì. |
-| `defaultSource` | Hằng theo API, tenant policy, user preference hay suy từ trạng thái khác. |
-| `policyVersion` | Giải thích khác biệt giữa hai thời điểm triển khai. |
-| `resolvedAt` | Thời điểm default được chọn, nhất là giá trị động. |
-| **Validation errors** | Biết giá trị nào bị từ chối thay vì tự đổi. |
+| `requestId` | Trace individual HTTP exchanges. |
+| `businessRequestId` or `shipmentRequestId` | Correlate retries of the same intent. |
+| **List of absent fields** | Know which fields the client omitted (only when needed for audit). |
+| **Effective values** | Know what the system actually locked in and used. |
+| `defaultSource` | API constant, tenant policy, user preference, or derived state. |
+| `policyVersion` | Explain differences between two deployment periods. |
+| `resolvedAt` | Timestamp when default was chosen, especially dynamic values. |
+| **Validation errors** | Know which values were rejected instead of auto-changed. |
 
-Không phải tất cả metadata phải công khai trong response. Có thể giữ chi tiết bảo mật trong log/audit có quyền, trả những effective values và policy ID **cần cho consumer**. Tránh ghi access token, địa chỉ riêng tư hoặc đầy đủ dữ liệu nhạy cảm chỉ vì muốn có lịch sử default.
+Not all metadata must be exposed publicly in responses. Sensitive details can stay in access-controlled logs/audits, returning only the effective values and policy IDs **needed by consumers**. Avoid logging access tokens, private addresses, or full sensitive payloads merely to record default history.
 
-### 17.1. Metric hữu ích
+### 17.1. Useful Metrics
 
-- Tỷ lệ request **bỏ qua** từng trường quan trọng theo API version.
-- Tỷ lệ áp default theo nguồn/chính sách.
-- Lỗi validation do `null`, enum rỗng, query param rỗng hoặc sai kiểu.
-- Tỷ lệ sử dụng lựa chọn mặc định sau khi đổi policy.
-- Tác động tới latency, chi phí, retry và kết quả nghiệp vụ khi default thay đổi.
+- Rate of requests **omitting** each key field by API version.
+- Rate of default application by source/policy.
+- Validation error rate for `null`, empty enums, empty query params, or wrong types.
+- Adoption rate of default choices after policy changes.
+- Impact on latency, cost, retries, and business outcomes when defaults change.
 
-Metrics nên được tổng hợp theo chiều không làm tăng cardinality vô hạn hoặc rò rỉ dữ liệu người dùng.
+Metrics should be aggregated along dimensions that do not create unbounded cardinality or leak user data.
 
-## 18. Tình huống tích hợp: đặt lịch lấy hàng
+## 18. Integration Scenario: Scheduling Pickup
 
-**Bối cảnh:** Một nền tảng thương mại gửi yêu cầu lấy hàng cho đơn `ord_8245`. API có các trường:
+**Context:** An e-commerce platform submits a pickup request for order `ord_8245`. The API fields are:
 
-| Trường | Trường hợp không gửi | Khi client gửi giá trị cụ thể |
+| Field | When omitted | When client sends a specific value |
 | --- | --- | --- |
-| `orderId` | **Lỗi** vì bắt buộc. | Phải là đơn tồn tại và có quyền sử dụng. |
-| `serviceLevel` | Chọn `STANDARD` theo chính sách v1. | Chỉ nhận `STANDARD`, `EXPRESS`, `SAME_DAY`. |
-| `notifyRecipient` | `false`. | `true`/`false` đều là chỉ dẫn có ý nghĩa. |
-| `pickupWindow` | Chọn khung sớm nhất theo khả năng vận hành và snapshot tại mốc chấp nhận. | Phải là một khung hợp lệ theo ngày, khu vực và quyền. |
-| `customerNote` | Không có ghi chú. | `""` có thể nghĩa xóa/không có ghi chú; `null` xử lý theo schema đã công bố. |
-| `tenantId` | Lấy từ danh tính được xác thực, **không** cho dùng để mở rộng quyền. | Nếu API hỗ trợ chọn tenant, phải kiểm tra quyền riêng. |
+| `orderId` | **Error** because required. | Must be an existing order with access rights. |
+| `serviceLevel` | Pick `STANDARD` per v1 policy. | Accepts only `STANDARD`, `EXPRESS`, `SAME_DAY`. |
+| `notifyRecipient` | `false`. | Both `true` and `false` are meaningful instructions. |
+| `pickupWindow` | Pick earliest operationally available window and snapshot at acceptance. | Must be a valid window by date, region, and permissions. |
+| `customerNote` | No note. | `""` may mean clear/no note; `null` handled per published schema. |
+| `tenantId` | Derived from authenticated identity; **cannot** expand access. | If API supports tenant selection, enforce separate permission check. |
 
-### 18.1. Hành trình thành công
+### 18.1. Happy Path
 
 ```mermaid
 flowchart TD
-    A[Client gửi request] --> B[Parse JSON và xác thực]
-    B --> C{Trường required đã có?}
-    C -- Không --> E[Lỗi validation theo schema]
-    C -- Có --> D[Kiểm tra kiểu, quyền và phạm vi]
-    D --> F{Giá trị đã gửi hợp lệ?}
-    F -- Không --> E
-    F -- Có --> G[Áp default cho trường vắng mặt được phép]
-    G --> H[Kiểm tra bất biến trên effective request]
-    H --> I{Đủ điều kiện xử lý?}
-    I -- Không --> E
-    I -- Có --> J[Ghi intent + effective values + policy version]
-    J --> K[Trả 202 + ID tra cứu]
-    K --> L[Worker xử lý theo effective values đã chốt]
+    A[Client sends request] --> B[Parse JSON and authenticate]
+    B --> C{Required fields present?}
+    C -- No --> E[Schema validation error]
+    C -- Yes --> D[Check types, permissions, and bounds]
+    D --> F{Submitted values valid?}
+    F -- No --> E
+    F -- Yes --> G[Apply defaults for permitted absent fields]
+    G --> H[Check invariants on effective request]
+    H --> I{Eligible for processing?}
+    I -- No --> E
+    I -- Yes --> J[Persist intent + effective values + policy version]
+    J --> K[Return 202 + lookup ID]
+    K --> L[Worker processes locked effective values]
 ```
 
-Khi request bị timeout trước response, client cần dùng cùng ý định và khóa idempotency/đường tra cứu theo hợp đồng. Không làm lại default động cho cùng ý định chỉ vì client không nhận được 202.
+If a request times out before receiving a response, the client must reuse the same intent and idempotency key/lookup path per contract. Never recompute dynamic defaults for the same intent solely because the client missed the 202.
 
-### 18.2. Cập nhật sau khi tạo
+### 18.2. Updating After Creation
 
-Sau khi yêu cầu đã được ghi nhận, người dùng muốn đổi **chỉ** ghi chú và tắt thông báo. Nếu API hỗ trợ Merge Patch:
+After the request is recorded, the user wants to change **only** the note and disable notifications. If the API supports Merge Patch:
 
 ```http
 PATCH /v1/shipment-requests/srq_8245_1 HTTP/1.1
@@ -839,145 +839,145 @@ If-Match: "request-v3"
 }
 ```
 
-Theo ngữ nghĩa Merge Patch, `serviceLevel` và `pickupWindow` **không được tự áp default lại** vì chúng vắng mặt trong tài liệu cập nhật. Nếu việc sửa bị cấm sau khi vận đơn đã được xử lý, server phải trả lỗi trạng thái phù hợp; patch hợp lệ về JSON chưa bảo đảm hợp lệ nghiệp vụ.
+Under Merge Patch semantics, `serviceLevel` and `pickupWindow` **must not be re-defaulted** just because they are absent from the update document. If edits are forbidden once the shipment is dispatched, the server must return an appropriate state error; a JSON-valid patch does not guarantee business validity.
 
-## 19. Tiêu chí chấp nhận Given–When–Then
+## 19. Given–When–Then Acceptance Criteria
 
-Những tiêu chí dưới đây diễn đạt **hành vi có thể quan sát** của API ví dụ, không áp đặt framework hay DB cụ thể.
+The criteria below express **observable behavior** of the example API without imposing a specific framework or DB.
 
-### AC-01 — Trường vắng mặt dùng đúng default khi tạo
-
-```gherkin
-Given API v1 quy định serviceLevel mặc định STANDARD khi vắng mặt
-And orderId và các trường bắt buộc được gửi hợp lệ
-When client gửi POST tạo shipment request không có khóa serviceLevel
-Then provider áp serviceLevel hiệu lực bằng STANDARD
-And response hoặc API trạng thái cho phép consumer xác định giá trị đã chốt
-And provider không hiểu việc vắng mặt là null hoặc lỗi bất ngờ
-```
-
-### AC-02 — Explicit false không bị đổi thành true
+### AC-01 — Absent Field Uses Right Default on Create
 
 ```gherkin
-Given notifyRecipient mặc định false khi không gửi
-When client gửi notifyRecipient bằng false
-Then effective notifyRecipient vẫn là false
-And hệ thống không dùng fallback truthy/falsy để thay false bằng một giá trị khác
+Given API v1 specifies serviceLevel defaults to STANDARD when absent
+And orderId and required fields are validly supplied
+When client sends POST creating a shipment request without the serviceLevel key
+Then provider applies effective serviceLevel equal to STANDARD
+And response or status API lets consumer inspect the locked value
+And provider does not interpret absence as null or an unexpected error
 ```
 
-### AC-03 — Explicit null bị từ chối nếu schema không cho phép
+### AC-02 — Explicit False Is Not Flipped to True
 
 ```gherkin
-Given serviceLevel là string enum và không chấp nhận null
-When client gửi serviceLevel bằng null
-Then API trả lỗi validation theo contract
-And không tự coi null là vắng mặt để áp STANDARD
-And không ghi nhận ý định nghiệp vụ không hợp lệ
+Given notifyRecipient defaults to false when omitted
+When client sends notifyRecipient equal to false
+Then effective notifyRecipient remains false
+And system does not use truthy/falsy fallbacks to replace false with another value
 ```
 
-### AC-04 — Query param bằng zero không bị hiểu là vắng mặt
+### AC-03 — Explicit Null Rejected If Schema Disallows It
 
 ```gherkin
-Given pageSize mặc định 20 nếu không gửi và hợp lệ trong khoảng 1 đến 100
-When client gửi GET /v1/orders?pageSize=0
-Then API trả lỗi range theo hợp đồng
-And không tự thay bằng pageSize 20
+Given serviceLevel is a string enum and does not accept null
+When client sends serviceLevel equal to null
+Then API returns a validation error per contract
+And does not treat null as absent to apply STANDARD
+And records no invalid business intent
 ```
 
-### AC-05 — Merge Patch vắng mặt giữ nguyên trường khác
+### AC-04 — Query Param Zero Not Treated as Absent
 
 ```gherkin
-Given shipment preferences có serviceLevel EXPRESS và notifyRecipient true
-When client gửi Merge Patch chỉ có notifyRecipient false
-Then notifyRecipient trở thành false
-And serviceLevel vẫn là EXPRESS
-And provider không áp default STANDARD cho trường không có trong patch
+Given pageSize defaults to 20 when omitted and is valid from 1 to 100
+When client sends GET /v1/orders?pageSize=0
+Then API returns a range error per contract
+And does not silently substitute pageSize 20
 ```
 
-### AC-06 — Merge Patch null loại bỏ thành viên theo định dạng
+### AC-05 — Merge Patch Absence Keeps Other Fields Unchanged
 
 ```gherkin
-Given shipment preferences có deliveryNote là một chuỗi
-And hợp đồng cho phép xóa deliveryNote
-When client gửi JSON Merge Patch với deliveryNote bằng null
-Then thành viên deliveryNote được loại bỏ theo ngữ nghĩa merge patch
-And API không ngầm hiểu đây là chuỗi rỗng
+Given shipment preferences have serviceLevel EXPRESS and notifyRecipient true
+When client sends Merge Patch with only notifyRecipient false
+Then notifyRecipient becomes false
+And serviceLevel remains EXPRESS
+And provider does not apply default STANDARD to fields omitted from the patch
 ```
 
-### AC-07 — PUT không âm thầm giữ trường thiếu ngoài hợp đồng
+### AC-06 — Merge Patch Null Removes Member per Format
 
 ```gherkin
-Given PUT /v1/shipments/{id}/preferences yêu cầu representation đầy đủ
-When client gửi PUT chỉ có notifyRecipient mà thiếu serviceLevel bắt buộc
-Then API từ chối request không đủ representation
-And không ghi đè hoặc reset những trường khác
+Given shipment preferences have deliveryNote as a string
+And contract permits removing deliveryNote
+When client sends JSON Merge Patch with deliveryNote equal to null
+Then the deliveryNote member is removed per merge patch semantics
+And API does not silently interpret this as an empty string
 ```
 
-### AC-08 — Default động ổn định qua retry cùng ý định
+### AC-07 — PUT Does Not Silently Keep Missing Fields Outside Contract
 
 ```gherkin
-Given API đã tiếp nhận ý định K và chọn pickupWindow hiệu lực W1
-And response HTTP đầu tiên bị mất trên mạng
-When client gửi lại cùng payload và idempotency key K trong thời hạn hỗ trợ
-Then hệ thống trả trạng thái của cùng ý định K
-And pickupWindow vẫn là W1
-And không chọn lại một cửa sổ W2 chỉ vì thời gian đã trôi
+Given PUT /v1/shipments/{id}/preferences requires a full representation
+When client sends PUT with only notifyRecipient and omits required serviceLevel
+Then API rejects the incomplete representation
+And does not overwrite or reset other fields
 ```
 
-### AC-09 — Thiếu tenant không mở quyền truy cập
+### AC-08 — Dynamic Default Stable Across Same-Intent Retries
 
 ```gherkin
-Given consumer được xác thực trong tenant A
-When client gọi GET /v1/orders mà không có tenantId
-Then API chỉ đọc tài nguyên trong phạm vi tenant A được cấp quyền
-And không tự hiểu tenantId thiếu là tất cả tenant
+Given API accepted intent K and selected effective pickupWindow W1
+And the first HTTP response was lost on the network
+When client resends the same payload and idempotency key K within the supported TTL
+Then system returns the status of the same intent K
+And pickupWindow remains W1
+And does not pick a new window W2 merely because time passed
 ```
 
-### AC-10 — Đổi default được quản lý theo hợp đồng
+### AC-09 — Missing Tenant Does Not Expand Access Scope
 
 ```gherkin
-Given consumer cũ sử dụng API v1 với default serviceLevel STANDARD
-And provider phát hành một chính sách mới chọn EXPRESS cho consumer opt-in
-When consumer cũ vẫn gửi request v1 không có serviceLevel
-Then consumer cũ nhận hành vi STANDARD theo thời hạn tương thích đã cam kết
-And consumer opt-in áp chính sách mới theo phiên bản đã công bố
+Given consumer is authenticated in tenant A
+When client calls GET /v1/orders without tenantId
+Then API reads only resources within authorized tenant A scope
+And does not treat missing tenantId as all tenants
 ```
 
-### AC-11 — SDK không vô tình đổi ý định “để server chọn”
+### AC-10 — Default Changes Governed by Contract
 
 ```gherkin
-Given tenant có policy default serviceLevel EXPRESS
-And consumer không chọn một serviceLevel tường minh
-When SDK serialize yêu cầu tạo vận đơn
-Then SDK giữ trường serviceLevel vắng mặt nếu hợp đồng giao quyền chọn cho server
-And provider áp EXPRESS theo policy tenant
+Given legacy consumer uses API v1 with default serviceLevel STANDARD
+And provider releases a new policy choosing EXPRESS for opt-in consumers
+When legacy consumer still sends v1 requests without serviceLevel
+Then legacy consumer receives STANDARD behavior through the committed compatibility window
+And opt-in consumers apply the new policy per published version
 ```
 
-## 20. Bài thực hành: API hồ sơ học viên và cấp chứng chỉ
+### AC-11 — SDK Does Not Accidentally Override “Let Server Decide”
 
-**Bối cảnh:** Một nền tảng học tập có `POST /v1/certificate-requests` để yêu cầu cấp chứng chỉ và `PATCH /v1/learners/{id}` để cập nhật hồ sơ. Dịch vụ cấp chứng chỉ xử lý bất đồng bộ. Một số trường có thể bỏ qua:
+```gherkin
+Given tenant has policy default serviceLevel EXPRESS
+And consumer did not choose an explicit serviceLevel
+When SDK serializes the shipment creation request
+Then SDK leaves serviceLevel absent if contract delegates selection to the server
+And provider applies EXPRESS per tenant policy
+```
 
-- `certificateLanguage`: nếu thiếu, dùng ngôn ngữ đã được học viên chọn và còn hợp lệ; nếu không có thì dùng `vi-VN`.
-- `sendEmail`: nếu thiếu, mặc định `false` để tránh gửi email ngoài mong đợi.
-- `completionAttemptId`: bắt buộc, định danh một lần hoàn thành hợp lệ.
-- `displayName` trên hồ sơ: nếu PATCH không gửi, không đổi; nếu cần xóa phải theo media type và hợp đồng.
-- `issuedAt`: do server ghi tại mốc cấp chứng chỉ thành công, không cho client tự ghi.
-- `certificateTemplate`: nếu thiếu, chọn template theo khóa học/chính sách đã xác thực và ghi lại template version.
+## 20. Practice Exercise: Learner Profile and Certificate Issuance API
 
-**Nhiệm vụ:**
+**Context:** A learning platform has `POST /v1/certificate-requests` to request certificate issuance and `PATCH /v1/learners/{id}` to update profiles. Certificate issuance runs asynchronously. Several fields can be omitted:
 
-1. Lập bảng presence matrix cho `certificateLanguage`, `sendEmail`, `completionAttemptId`, `displayName` khi vắng mặt, null, rỗng, `false` và giá trị hợp lệ.
-2. Đề xuất JSON request và response có **effective language**, **effective template**, `policyVersion` và `issuanceRequestId`.
-3. Viết sự khác nhau giữa POST tạo yêu cầu, PUT thay hồ sơ (nếu được hỗ trợ), JSON Merge Patch và JSON Patch.
-4. Khi response `202` bị mất rồi client retry với cùng idempotency key, làm cách nào giữ được default language/template đã chốt?
-5. Khi người dùng đổi ngôn ngữ hồ sơ sau lúc yêu cầu đã được tiếp nhận nhưng trước lúc sinh PDF, chứng chỉ lấy ngôn ngữ tại **thời điểm nào**? Đề xuất một quy tắc và lý do.
-6. Khi client cũ không biết trường `sendEmail`, làm sao đảm bảo nâng phiên bản không vô tình bật gửi email?
-7. Viết tiêu chí kiểm thử cho một case client gửi `sendEmail: false`, một case `certificateLanguage: null` và một case Merge Patch không chạm trường còn lại.
-8. Chỉ rõ nguồn có thẩm quyền của tenant, ngôn ngữ hồ sơ, thời điểm phát hành và các quyền thao tác.
+- `certificateLanguage`: if missing, use the learner's chosen valid language; otherwise use `vi-VN`.
+- `sendEmail`: if missing, default to `false` to prevent unexpected emails.
+- `completionAttemptId`: required, identifying a valid completion attempt.
+- `displayName` on profile: if omitted in PATCH, unchanged; if removal is needed, follow media type and contract.
+- `issuedAt`: recorded by the server upon successful issuance; clients cannot set it.
+- `certificateTemplate`: if missing, select template based on the verified course/policy and record template version.
 
-### 20.1. Gợi ý cách giải
+**Tasks:**
 
-Một request tối thiểu:
+1. Build a presence matrix for `certificateLanguage`, `sendEmail`, `completionAttemptId`, and `displayName` across absent, null, empty, `false`, and valid values.
+2. Propose JSON request and response containing **effective language**, **effective template**, `policyVersion`, and `issuanceRequestId`.
+3. Write the differences among POST create request, PUT replace profile (if supported), JSON Merge Patch, and JSON Patch.
+4. When a `202` response is lost and the client retries with the same idempotency key, how do you preserve the locked default language/template?
+5. If a user changes profile language after the request was accepted yet before PDF generation, **at which time** is the language taken? Propose a rule and rationale.
+6. When older clients do not know about `sendEmail`, how do you ensure upgrading versions does not accidentally trigger emails?
+7. Write test criteria for a client sending `sendEmail: false`, a case `certificateLanguage: null`, and a Merge Patch leaving other fields untouched.
+8. Identify the authoritative sources of tenant, profile language, issuance timestamp, and action permissions.
+
+### 20.1. Suggested Solution
+
+A minimal request:
 
 ```http
 POST /v1/certificate-requests HTTP/1.1
@@ -990,7 +990,7 @@ Idempotency-Key: cert-completion-cmp_123
 }
 ```
 
-Provider có thể chốt và trả:
+The provider can lock and return:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -1009,53 +1009,53 @@ Location: /v1/certificate-requests/cerq_123
 }
 ```
 
-Nếu học viên đổi ngôn ngữ sau khi provider đã tiếp nhận, một chính sách hợp lý là **giữ ngôn ngữ đã chốt tại lúc tiếp nhận**, để retry và worker cho kết quả ổn định. Nhưng nếu nghiệp vụ muốn phản ánh thay đổi mới nhất **tại lúc phát hành**, điều đó cũng có thể là một policy khác; phải được chốt công khai, lưu dấu vết và kiểm thử.
+If a learner changes language after the provider accepted the request, a reasonable policy is **keeping the language locked at acceptance time**, so retries and workers yield stable outputs. Yet if business rules prefer reflecting the latest setting **at issuance time**, that can also be a valid policy; it must be publicly locked down, audited, and tested.
 
-Không dùng `clientRequestId`, `idempotencyKey` hay `traceId` thay thế ID chứng chỉ đã cấp. Mỗi loại định danh có trách nhiệm riêng.
+Never use `clientRequestId`, `idempotencyKey`, or `traceId` in place of the issued certificate ID. Each identifier has a distinct responsibility.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Coi mọi field optional đều có default. | Client không biết trường nào sẽ được tự điền. | Ghi cụ thể “vắng mặt → ...” hoặc “vắng mặt → không có giá trị”. |
-| Coi `null` là “không gửi”. | Xóa/đặt null/từ chối bị hiểu sai. | Tách presence và giá trị, xét đúng media type. |
-| Dùng `x || default` cho Boolean, số và chuỗi. | `false`, `0`, `""` bị ghi đè. | Kiểm tra presence và giá trị hợp lệ rõ ràng. |
-| Dùng `??` dù null có ý nghĩa riêng. | Null bị đổi thành default không mong muốn. | Phân biệt null với omitted bằng kiểm tra khóa. |
-| Dùng default POST cho PATCH. | Cập nhật một trường làm reset trường khác. | Tách schema/mapping create và partial update. |
-| Hiểu PUT thiếu trường luôn giữ nguyên. | Ghi đè mất dữ liệu khi thay thế representation. | Chốt hợp đồng PUT đầy đủ và dùng PATCH cho thay đổi từng phần. |
-| Hiểu JSON Merge Patch null là “đặt null” trong mọi trường hợp. | Vô tình xóa thành viên. | Theo RFC 7396; dùng JSON Patch nếu cần đặt null thật. |
-| Query param `pageSize=0` được lặng lẽ đổi thành 20. | Client khó phát hiện lỗi input. | Chỉ dùng default khi thực sự thiếu; invalid → validation error. |
-| Không gửi tenant ID → xem mọi tenant. | Rò dữ liệu đa tenant. | Tenant từ ngữ cảnh xác thực, kiểm soát quyền độc lập. |
-| Locale dùng làm mặc định currency/timezone. | Sai lịch giao hoặc số tiền. | Mỗi đại lượng có nguồn dữ liệu và quy tắc riêng. |
-| SDK tự điền default dù server chịu trách nhiệm. | Tenant policy bị bỏ qua, client mất khả năng “để server chọn”. | Tài liệu hóa bên quyết định default. |
-| Đổi default mà không đổi schema rồi coi là tương thích. | Chi phí, kết quả, phân trang và UI thay đổi bất ngờ. | Đánh giá breaking behavior, version/policy phù hợp. |
-| Tính lại default động ở mỗi lần retry. | Cùng ý định nhưng kết quả khác, khó đối soát. | Snapshot effective values khi tiếp nhận. |
-| OpenAPI ghi `default` rồi cho rằng validator tự điền. | Tài liệu và hành vi runtime không khớp. | Triển khai default có chủ đích và test end-to-end. |
-| Đã có ETag thì không cần quy tắc omitted. | Tránh được một số lost update nhưng vẫn có thể reset trường sai. | Dùng ETag kết hợp semantics của PUT/PATCH. |
-| Không trả effective values khi default ảnh hưởng tiền/quyền/dịch vụ. | Consumer không biết thực tế hệ thống đã chọn gì. | Trả giá trị hiệu lực hoặc đường tra cứu/audit thích hợp. |
+| Assuming every optional field has a default. | Clients do not know which fields are auto-filled. | Explicitly document “absent → ...” or “absent → no value”. |
+| Treating `null` as “not sent”. | Delete/set-null/reject get confused. | Separate presence and value; check media type. |
+| Using `x || default` for Booleans, numbers, and strings. | `false`, `0`, `""` get overwritten. | Explicitly check presence and valid values. |
+| Using `??` when null has distinct meaning. | Null turns into an unintended default. | Distinguish null from omitted via key check. |
+| Applying POST defaults to PATCH. | Updating one field resets others. | Separate create and partial-update schemas/mappings. |
+| Assuming PUT missing fields always keep old values. | Overwrites lose data on replacement. | Enforce full PUT contract; use PATCH for partial changes. |
+| Assuming JSON Merge Patch null always means “set null”. | Accidentally deletes members. | Follow RFC 7396; use JSON Patch if literal null is needed. |
+| Silently turning query `pageSize=0` into 20. | Clients struggle to catch input errors. | Default only when truly absent; invalid → validation error. |
+| Omitted tenant ID → view all tenants. | Multi-tenant data leak. | Derive tenant from auth context; enforce permissions independently. |
+| Using locale to default currency/timezone. | Wrong schedules or amounts. | Each quantity has its own data source and rules. |
+| SDK auto-fills defaults when server owns them. | Tenant policy bypassed; client loses “let server choose”. | Document which side decides defaults. |
+| Changing defaults without changing schema and calling it compatible. | Costs, results, pagination, and UI shift unexpectedly. | Assess behavioral breaking changes; version/policy appropriately. |
+| Recomputing dynamic defaults on every retry. | Same intent yields different outcomes; hard to reconcile. | Snapshot effective values on acceptance. |
+| Writing `default` in OpenAPI and assuming validators fill it in. | Documentation diverges from runtime behavior. | Implement defaults intentionally and test end-to-end. |
+| Assuming ETag removes the need for omitted-field rules. | Prevents some lost updates yet can still reset fields wrongly. | Combine ETag with PUT/PATCH semantics. |
+| Omitting effective values when defaults affect money/permissions/service. | Consumers do not know what the system actually selected. | Return effective values or appropriate lookup/audit paths. |
 
-## 22. Checklist trước khi công bố default của API
+## 22. Pre-Release Checklist for API Defaults
 
-- [ ] Mỗi trường có mô tả **bắt buộc hay tùy chọn theo từng operation**.
-- [ ] Phân biệt absent, null, empty string, zero, false, empty array/object và giá trị hợp lệ.
-- [ ] Có quy tắc default rõ **điều kiện kích hoạt**, không chỉ ghi một giá trị mẫu.
-- [ ] Đã chỉ rõ bên áp default: server, SDK, tenant policy hay user preference.
-- [ ] Biết default là tĩnh, động, theo ngữ cảnh hay suy ra từ dữ liệu khác.
-- [ ] Default quan trọng có **mốc chốt** và được ghi cùng trạng thái nghiệp vụ.
-- [ ] Với GET/query, xử lý query param rỗng, 0, sai kiểu, trùng lặp và phân trang có giới hạn.
-- [ ] Với header, không nhầm thiếu `Accept`, `Content-Type` hoặc `If-Match` với một giá trị mặc định tùy tiện.
-- [ ] Với POST, phân biệt trường được tự khởi tạo, trường bắt buộc và trường do server quản lý.
-- [ ] Với PUT, xác định quy tắc representation đầy đủ/thay thế và rủi ro mất trường.
-- [ ] Với PATCH, chốt đúng media type và ý nghĩa omitted/null; không áp default tạo mới vào patch.
-- [ ] Default không nâng quyền, không mở dữ liệu nhạy cảm hoặc phạm vi tenant.
-- [ ] Validation phân biệt missing với invalid; không âm thầm thay dữ liệu hỏng bằng default.
-- [ ] OpenAPI/schema và runtime khớp; không giả định annotation `default` tự thực thi.
-- [ ] SDK và backend thống nhất ý nghĩa **để server chọn** với **client chọn explicit**.
-- [ ] Idempotency/retry không làm default động đổi khi cùng ý định đã được ghi nhận.
-- [ ] Response hoặc API trạng thái cho biết effective values quan trọng và policy/version khi cần.
-- [ ] Đã kiểm thử false/0/""/null/omitted, các giá trị biên và cập nhật cạnh tranh.
-- [ ] Thay đổi default được đánh giá như **thay đổi hợp đồng**, kể cả khi JSON schema không đổi.
-- [ ] Có metric/audit phù hợp để điều tra default sai mà không ghi lộ dữ liệu cá nhân.
-- [ ] Có Given–When–Then cho tạo, truy vấn, PUT, PATCH, bảo mật, retry và tương thích consumer cũ.
+- [ ] Every field documents **required vs. optional per operation**.
+- [ ] Absent, null, empty string, zero, false, empty array/object, and valid values are distinguished.
+- [ ] Default rules explicitly state **trigger conditions**, not just a sample value.
+- [ ] Ownership of default application is clear: server, SDK, tenant policy, or user preference.
+- [ ] Defaults are classified as static, dynamic, contextual, or derived.
+- [ ] Critical defaults have a **resolution point** and are persisted with business state.
+- [ ] For GET/query, empty params, 0, wrong types, duplicates, and bounded pagination are handled.
+- [ ] For headers, missing `Accept`, `Content-Type`, or `If-Match` is not confused with an arbitrary default.
+- [ ] For POST, auto-initialized, required, and server-managed fields are distinguished.
+- [ ] For PUT, full-representation/replacement rules and dropped-field risks are defined.
+- [ ] For PATCH, media type and omitted/null semantics are locked; creation defaults are never applied to patches.
+- [ ] Defaults never escalate privileges, expose sensitive data, or widen tenant scope.
+- [ ] Validation separates missing from invalid; corrupted input is never silently replaced with a default.
+- [ ] OpenAPI/schemas match runtime; `default` annotations are not assumed self-executing.
+- [ ] SDKs and backend agree on **let server choose** vs. **explicit client selection**.
+- [ ] Idempotency/retries do not alter dynamic defaults once an intent is recorded.
+- [ ] Responses or status APIs expose important effective values and policy/version when needed.
+- [ ] `false`/`0`/`""`/`null`/omitted, boundary values, and concurrent updates are tested.
+- [ ] Default changes are evaluated as **contract changes**, even when JSON schemas stay identical.
+- [ ] Appropriate metrics/audits exist to investigate wrong defaults without logging personal data.
+- [ ] Given–When–Then criteria cover create, query, PUT, PATCH, security, retry, and legacy consumer compatibility.
 
-**Ghi nhớ:** trong thiết kế API, **không gửi một tham số** không đồng nghĩa **gửi giá trị rỗng**, và cũng không đồng nghĩa “server luôn dùng một giá trị mặc định”. Ý nghĩa của sự vắng mặt phụ thuộc **loại thao tác, vị trí tham số, media type, trạng thái tài nguyên và hợp đồng nghiệp vụ**. Một API đáng tin cậy phải quy định **khi nào dùng default, ai quyết định, giá trị hiệu lực được chốt và kiểm chứng ra sao**; đồng thời tránh ghi đè ngoài ý muốn, mở rộng quyền, retry ra kết quả khác và thay đổi hành vi không tương thích giữa các hệ thống tích hợp.
+**Key takeaway:** in API design, **omitting a parameter** does not mean **sending an empty value**, nor does it mean “the server always uses one fixed default”. The meaning of absence depends on **the operation type, parameter location, media type, resource state, and business contract**. A reliable API must define **when defaults apply, who decides, and how effective values are locked and verified**, while preventing unintended overwrites, privilege escalation, inconsistent retries, and incompatible behavioral changes across integrated systems.

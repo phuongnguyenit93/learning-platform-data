@@ -1,84 +1,84 @@
-# Nghẽn đầu hàng (head-of-line blocking) ở cấp HTTP và cấp truyền tải
+# Head-of-Line Blocking at the HTTP Layer and Transport Layer
 
-Một trang thương mại điện tử cần đồng thời tải danh sách sản phẩm, ảnh minh họa và thông báo. Endpoint `GET /v1/recommendations` mất khoảng 800 ms để truy vấn dữ liệu; `GET /v1/notifications/count` chỉ cần khoảng 20 ms. Nếu request nhanh **đã sẵn sàng nhưng vẫn phải đợi request chậm đứng trước**, người ta thường nói đến **nghẽn đầu hàng — head-of-line blocking (HOL)**.
+An e-commerce page needs to load a product list, thumbnail images, and notifications simultaneously. The endpoint `GET /v1/recommendations` takes around 800 ms to query data; `GET /v1/notifications/count` needs only around 20 ms. If the fast request **is ready yet still forced to wait for the slow request ahead of it**, people commonly refer to **head-of-line blocking (HOL)**.
 
-Tuy nhiên, cụm từ này chỉ đúng và hữu ích khi nói rõ **đang có hàng đợi nào, thứ tự nào phải được giữ và tài nguyên nào bị chia sẻ**. HTTP/1.1 pipelining có vấn đề HOL do **thứ tự final responses ở tầng HTTP**. HTTP/2 cho phép multiplexing nên gỡ ràng buộc đó giữa các streams, nhưng tất cả HTTP/2 streams lại đi qua **một TCP byte stream có thứ tự**; mất dữ liệu TCP có thể trì hoãn nhiều streams. HTTP/3 dùng QUIC với **tái dựng dữ liệu riêng theo từng stream**, làm giảm loại HOL liên stream do TCP byte ordering, nhưng **không xóa** các dạng chờ do congestion, flow control, QPACK, connection pool hoặc backend.
+However, that phrase is only accurate and useful when specifying **which queue exists, which ordering must be preserved, and which resource is shared**. HTTP/1.1 pipelining suffers HOL due to **final response ordering at the HTTP layer**. HTTP/2 allows multiplexing and removes that inter-stream constraint, yet all HTTP/2 streams travel over **one ordered TCP byte stream**; losing TCP data can delay multiple streams. HTTP/3 uses QUIC with **independent per-stream data reassembly**, reducing cross-stream HOL caused by TCP byte ordering, yet **does not eliminate** waiting due to congestion, flow control, QPACK, connection pools, or backends.
 
-Bài học thuộc chương **Kết nối và phiên bản** của module **HTTP request–response fundamentals**. Ta sẽ phân tích hành trình client → proxy → origin, kết nối với URL, method, status code, header, body, caching, redirect, content negotiation và lỗi truyền tải để phân biệt **lỗi giao thức**, **phản hồi chậm**, **mất gói**, **timeout** và **tác dụng phụ của nghiệp vụ**.
+This lesson belongs to the **Connections and Versions** chapter of the **HTTP request–response fundamentals** module. We will trace the client → proxy → origin journey, connecting URLs, methods, status codes, headers, bodies, caching, redirects, content negotiation, and transport errors to distinguish **protocol errors**, **slow responses**, **packet loss**, **timeouts**, and **business side effects**.
 
-> **Câu hỏi dẫn đường:** “Response B chậm vì **không được phép vượt A**, vì **bytes của nó chưa được transport giao lên**, hay vì **backend chưa xử lý xong B**?” Ba câu trả lời dẫn đến ba phương án xử lý rất khác nhau.
+> **Guiding Question:** "Is response B slow because it **is not allowed to overtake A**, because **its bytes have not yet been delivered up by transport**, or because **the backend has not finished processing B**?" Three answers lead to three very different fixes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you can:
 
-1. Định nghĩa HOL với các yếu tố **hàng đợi**, **phần tử đứng đầu**, **thứ tự/phụ thuộc** và **tác động tới phần tử phía sau**.
-2. Phân biệt **HTTP/1.1 sequential reuse**, **HTTP/1.1 pipelining** và **nhiều HTTP/1.1 connections song song**.
-3. Giải thích vì sao HTTP/1.1 pipelining yêu cầu **final responses theo thứ tự request** trên cùng connection.
-4. Phân biệt HTTP/2 **stream multiplexing** với **TCP in-order byte delivery**; mô tả tình huống packet loss làm nhiều streams bị chờ.
-5. Giải thích cách QUIC/HTTP/3 **tránh chặn giữa các stream do TCP byte order**, nhưng vẫn chịu các giới hạn chia sẻ.
-6. Nhận diện **QPACK blocked-stream dependency**, **HTTP/2/QUIC flow control**, congestion và queueing trong ứng dụng.
-7. Phân tích timeout, reset, retry và idempotency theo **phạm vi stream, connection và transaction**.
-8. Đánh giá ảnh hưởng của **CDN, proxy, gateway, origin, cache HIT/MISS, redirect và content negotiation**.
-9. Thực hành tạo hai endpoint chậm/nhanh bằng Java 17, so sánh gọi tuần tự và đồng thời mà không ngộ nhận `sendAsync` là pipelining.
-10. Đọc DevTools, `curl` và log/trace để chẩn đoán bằng **bằng chứng thời gian/thứ tự**, không quy mọi hiện tượng chậm thành HOL.
+1. Define HOL with the elements **queue**, **head element**, **ordering/dependency**, and **impact on trailing elements**.
+2. Distinguish **HTTP/1.1 sequential reuse**, **HTTP/1.1 pipelining**, and **multiple parallel HTTP/1.1 connections**.
+3. Explain why HTTP/1.1 pipelining requires **final responses in request order** on the same connection.
+4. Distinguish HTTP/2 **stream multiplexing** from **TCP in-order byte delivery**; describe how packet loss stalls multiple streams.
+5. Explain how QUIC/HTTP/3 **avoids inter-stream blocking due to TCP byte order**, while remaining subject to shared limits.
+6. Recognize **QPACK blocked-stream dependencies**, **HTTP/2/QUIC flow control**, congestion, and application queueing.
+7. Analyze timeouts, resets, retries, and idempotency across **stream, connection, and transaction scopes**.
+8. Evaluate the effects of **CDN, proxy, gateway, origin, cache HIT/MISS, redirects, and content negotiation**.
+9. Build slow/fast endpoints in Java 17 to compare sequential vs concurrent calls without mistaking `sendAsync` for pipelining.
+10. Read DevTools, `curl`, and logs/traces to diagnose using **timing/ordering evidence**, rather than blaming every slowdown on HOL.
 
-## 2. HOL là gì? Phải chỉ ra cấp xảy ra
+## 2. What Is HOL? You Must Pinpoint the Layer
 
-Hình dung một hàng người chờ đi qua cửa hẹp. Người đầu bị kiểm tra lâu; người phía sau đã chuẩn bị đầy đủ nhưng **không được vượt**, dù phần xử lý của họ ngắn hơn. Đó là ví dụ trực quan của HOL.
+Picture a line of people waiting to pass through a narrow gate. The first person undergoes a long check; the people behind are completely ready yet **cannot pass**, even though their check would be quick. That is the intuitive illustration of HOL.
 
-Trong mạng máy tính, “hàng người” có thể là:
+In computer networking, the "line" can be:
 
-- **Các HTTP responses** trên cùng HTTP/1.1 pipelined connection: final response phải theo thứ tự requests.
-- **Các bytes** trong TCP receive stream: không thể cung cấp bytes phía sau lỗ hổng thứ tự theo cách một TCP stream thông thường cung cấp cho ứng dụng.
-- **Các HTTP/2 streams** cùng dùng một TCP connection: dữ liệu HTTP frame của stream B có thể nằm sau bytes TCP còn thiếu thuộc stream A.
-- **Các HTTP/3 field sections** phụ thuộc **QPACK dynamic entry** chưa được decoder nhận.
-- **Các tasks của ứng dụng** đang xếp hàng trong thread pool, database connection pool, API gateway queue hoặc rate-limiter.
-- **Các requests** phải chờ một business transaction trước để có dữ liệu đầu vào hợp lệ.
+- **HTTP responses** on the same HTTP/1.1 pipelined connection: final responses must match request order.
+- **Bytes** in a TCP receive stream: bytes behind an ordering gap typically cannot be delivered up to the application on a normal TCP byte stream.
+- **HTTP/2 streams** sharing one TCP connection: HTTP frame data of stream B may sit behind missing TCP bytes belonging to stream A.
+- **HTTP/3 field sections** depending on a **QPACK dynamic entry** not yet received by the decoder.
+- **Application tasks** queued in a thread pool, database connection pool, API gateway queue, or rate limiter.
+- **Requests** waiting on an earlier business transaction to obtain valid input data.
 
-### 2.1. Định nghĩa thao tác
+### 2.1. Operational Definition
 
-Có thể gọi một hiện tượng là HOL khi:
+A phenomenon can be called HOL when:
 
-1. Tồn tại **các tác vụ/thông điệp/phần dữ liệu cùng chia sẻ một hàng đợi hoặc quy tắc thứ tự**.
-2. Phần tử **ở trước** bị chậm, mất dữ liệu, chưa được xử lý hoặc chưa được giải mã.
-3. Phần tử **phía sau** đáng lẽ có thể tiến triển nếu không bị ràng buộc thứ tự/tài nguyên đó.
-4. Hệ thống buộc phần tử phía sau **chờ sự kiện ở đầu**.
+1. There exist **tasks/messages/data chunks sharing a queue or ordering rule**.
+2. An element **ahead** is slow, lost data, unprocessed, or undecoded.
+3. Trailing elements **could otherwise progress** without that ordering/resource constraint.
+4. The system forces trailing elements **to wait for the head event**.
 
-**Không phải mọi request chậm đều là HOL.** Nếu `GET /slow` tự chạy SQL mất 800 ms nhưng `GET /fast` hoàn tất trong 20 ms trên một stream khác, request chậm chỉ chậm **ở chính nó**; chưa có bằng chứng request nhanh bị chặn.
+**Not every slow request is HOL.** If `GET /slow` runs an 800 ms SQL query while `GET /fast` finishes in 20 ms on another stream, the slow request is simply slow **on its own**; there is no evidence the fast request was blocked.
 
-### 2.2. Phân biệt ba lời nhận xét
+### 2.2. Distinguishing Three Observations
 
-| Lời nhận xét | Đã đủ để gọi HOL? | Cần bằng chứng nào? |
+| Observation | Enough to Call It HOL? | What Evidence Is Needed? |
 | --- | --- | --- |
-| “Request A mất 800 ms.” | **Chưa** | Có request nào bị buộc chờ A không? |
-| “Request B chỉ xử lý 20 ms nhưng client đợi A xong mới thấy B.” | **Có thể** | B chờ theo HTTP FIFO, TCP bytes, pool hay ứng dụng? |
-| “Một TCP segment bị mất; các HTTP/2 streams cùng chậm.” | **Khả năng cao ở transport**, chưa đủ để kết luận tuyệt đối | Retransmission, missing offset, timing và stalls |
-| “Browser tải trang nhiều URL nhưng có một file lớn.” | **Chưa** | Waterfall, version, connection/stream IDs và scheduling |
-| “HTTP/3 cũng có 504.” | **Không** | `504` do gateway tạo; phải tìm timeout ở chặng nào |
+| "Request A took 800 ms." | **Not yet** | Was any request forced to wait on A? |
+| "Request B only processed 20 ms, yet the client waited for A to finish before seeing B." | **Possibly** | Did B wait due to HTTP FIFO, TCP bytes, pools, or app logic? |
+| "A TCP segment was lost; multiple HTTP/2 streams slowed together." | **Likely at transport**, not conclusive alone | Retransmissions, missing offsets, timings, and stalls |
+| "Browser loaded many URLs, one file was huge." | **Not yet** | Waterfall, version, connection/stream IDs, and scheduling |
+| "HTTP/3 also had a 504." | **No** | `504` comes from gateway; find which hop timed out |
 
-### 2.3. Cùng là “đợi” nhưng cách sửa khác nhau
+### 2.3. Same "Waiting", Different Fixes
 
 ```mermaid
 flowchart TD
-    A["Response nhanh bị chậm"] --> B{"Phần nào đang chờ?"}
-    B -->|"HTTP/1.1 final response order"| C["FIFO ở HTTP/1.1 pipeline"]
-    B -->|"TCP thiếu bytes theo thứ tự"| D["Transport HOL ở HTTP/2/TCP"]
-    B -->|"QPACK dynamic entry chưa tới"| E["Header-decompression blocking ở HTTP/3"]
+    A["Fast response appears slow"] --> B{"What is waiting?"}
+    B -->|"HTTP/1.1 final response order"| C["FIFO in HTTP/1.1 pipeline"]
+    B -->|"TCP missing ordered bytes"| D["Transport HOL in HTTP/2/TCP"]
+    B -->|"QPACK dynamic entry missing"| E["Header-decompression blocking in HTTP/3"]
     B -->|"Connection/thread/DB pool"| F["Application / resource queueing"]
-    B -->|"Chờ dependency nghiệp vụ"| G["Business dependency"]
-    C --> H["Cân nhắc h2/h3, thêm h1 connections, tránh pipeline"]
-    D --> I["Đánh giá loss, RTT, h3/QUIC, network"]
-    E --> J["Quan sát QPACK settings, encoder-stream tiến triển"]
-    F --> K["Đo queue/pool, sửa capacity và workload"]
-    G --> L["Thiết kế luồng nghiệp vụ và timeout/retry đúng"]
+    B -->|"Waiting on business dependency"| G["Business dependency"]
+    C --> H["Consider h2/h3, extra h1 connections, avoid pipelining"]
+    D --> I["Assess loss, RTT, h3/QUIC, network"]
+    E --> J["Inspect QPACK settings, encoder-stream progress"]
+    F --> K["Measure queue/pool, fix capacity and workload"]
+    G --> L["Design business flow and proper timeout/retry"]
 ```
 
-Sơ đồ là **bản đồ giả thuyết**, không phải chẩn đoán tự động chỉ dựa trên một triệu chứng.
+This diagram is a **hypothesis map**, not an automatic diagnosis from a single symptom.
 
-## 3. Một ví dụ cố định để so sánh các phiên bản
+## 3. A Fixed Example to Compare Versions
 
-Ta dùng hai request **độc lập**, giả định server có đủ worker để xử lý đồng thời:
+We use two **independent** requests, assuming the server has enough workers to process concurrently:
 
 ```http
 GET /slow HTTP/1.1
@@ -92,28 +92,28 @@ Host: api.example.test
 
 ```
 
-Giả sử trong một bài lab:
+Suppose in a lab:
 
-- `/slow` cần **800 ms** để tính toán response.
-- `/fast` cần **20 ms**.
-- Body của mỗi response đủ nhỏ, chi phí truyền body trong ví dụ được xem là không đáng kể.
-- Hai request có thể chạy độc lập, không có dependency về authentication/transaction.
-- Mọi thời gian trong bài là **số liệu minh họa**, không phải benchmark công bố.
+- `/slow` takes **800 ms** to compute its response.
+- `/fast` takes **20 ms**.
+- Both response bodies are small enough that body transmission time in the example is negligible.
+- Both requests can run independently, with no auth or transaction dependencies.
+- All timings in this lesson are **illustrative numbers**, not published benchmarks.
 
-Nếu cả hai được server bắt đầu xử lý gần như đồng thời, `/fast` có thể sẵn sàng sớm hơn `/slow`. **Nhưng client có nhìn thấy `/fast` sớm không?** Câu trả lời phụ thuộc cách tổ chức connection, HTTP version, framing, transport và các trung gian.
+If both start processing on the server nearly simultaneously, `/fast` becomes ready earlier than `/slow`. **Yet does the client see `/fast` early?** The answer depends on connection layout, HTTP version, framing, transport, and intermediaries.
 
-### 3.1. Hai khái niệm thời gian quan trọng
+### 3.1. Two Important Timing Concepts
 
-- **Server processing completion:** lúc handler/upstream có thể tạo final response.
-- **Client response completion:** lúc client nhận đủ response headers/body theo framing và coi request hoàn tất.
+- **Server processing completion:** when the handler/upstream can produce the final response.
+- **Client response completion:** when the client has received complete response headers/body per framing and considers the request finished.
 
-Hai mốc không luôn gần nhau: response có thể bị **buffer ở proxy**, **chờ thông điệp trước**, **kẹt TCP retransmission**, **kẹt flow control** hoặc **streaming chậm**.
+These two milestones are not always close together: a response can be **buffered at a proxy**, **stuck behind a prior message**, **stalled by TCP retransmission**, **stalled by flow control**, or **streaming slowly**.
 
-Để biết HOL nằm ở đâu, **phải đo cả hai** thay vì chỉ đo duration từ client.
+To locate HOL, **measure both** instead of measuring only client-side duration.
 
-## 4. HTTP/1.1 sequential reuse: có chờ nhưng chưa phải pipelining
+## 4. HTTP/1.1 Sequential Reuse: Waiting Exists, Yet Not Pipelining
 
-Trong HTTP/1.1, một TCP connection có thể **tái sử dụng** cho nhiều request–response sau khi hoàn tất thông điệp trước (persistent connection).
+In HTTP/1.1, one TCP connection can be **reused** across multiple request–responses after the previous message finishes (persistent connection).
 
 ```mermaid
 sequenceDiagram
@@ -121,21 +121,21 @@ sequenceDiagram
     participant C as HTTP/1.1 Client
     participant S as HTTP/1.1 Server
 
-    Note over C,S: Một TCP connection A
+    Note over C,S: One TCP connection A
     C->>S: GET /slow
-    Note over S: Xử lý /slow trong 800 ms
-    S-->>C: 200 + body /slow hoàn chỉnh
-    Note over C: Chỉ bây giờ mới gửi request tiếp
+    Note over S: Process /slow for 800 ms
+    S-->>C: 200 + complete /slow body
+    Note over C: Only now sends next request
     C->>S: GET /fast
-    Note over S: Xử lý /fast trong 20 ms
-    S-->>C: 200 + body /fast hoàn chỉnh
+    Note over S: Process /fast for 20 ms
+    S-->>C: 200 + complete /fast body
 ```
 
-Đây là **sequential reuse**: request B **chưa được gửi** khi request A đang chờ response. Client tạo ra sự tuần tự, có thể vì code dùng `send()` theo vòng lặp hoặc HTTP client chỉ cho một outstanding request trên connection.
+This is **sequential reuse**: request B **has not been sent yet** while request A awaits its response. The client creates the serialization, perhaps because code invokes blocking `send()` in sequence or the HTTP client allows only one outstanding request per connection.
 
-**Không gọi nhầm đây là HTTP/1.1 pipelining.** Pipelining là trường hợp client gửi request thứ hai **trước khi nhận final response thứ nhất** trên cùng connection.
+**Do not mislabel this as HTTP/1.1 pipelining.** Pipelining is when the client sends the second request **before receiving the first final response** on the same connection.
 
-### 4.1. Keep-alive khác pipelining
+### 4.1. Keep-Alive Differs from Pipelining
 
 ```http
 GET /slow HTTP/1.1
@@ -143,32 +143,32 @@ Host: api.example.test
 
 ```
 
-Mặc định HTTP/1.1 có thể giữ connection mở sau một response đủ framing hợp lệ. Việc socket được reuse **không chứng minh pipelining**.
+By default HTTP/1.1 can keep a connection open after a properly framed response. Reusing a socket **does not prove pipelining**.
 
-- **Persistent connection:** một connection phục vụ nhiều lượt request–response.
-- **Sequential reuse:** lượt sau đợi lượt trước hoàn thành.
-- **Pipelining:** có **nhiều requests outstanding** trên một HTTP/1.1 connection.
-- **Multiplexing:** các streams riêng có thể tiến triển/xen kẽ độc lập hơn ở tầng HTTP/2/HTTP/3.
+- **Persistent connection:** one connection serves multiple request–response exchanges.
+- **Sequential reuse:** the next exchange waits for the previous one to complete.
+- **Pipelining:** **multiple requests are outstanding** on a single HTTP/1.1 connection.
+- **Multiplexing:** separate streams progress and interleave more independently at the HTTP/2/HTTP/3 layer.
 
-### 4.2. Client code tự tạo queue cũng gây chậm
+### 4.2. Client Code Queuing Itself Also Causes Delays
 
-Giả sử:
+Suppose:
 
 ```java
 fetch("/slow");
 fetch("/fast");
 ```
 
-Nếu `fetch` là hàm **đồng bộ chờ toàn bộ response**, người viết chương trình đã chủ động đẩy `/fast` ra sau. Chuyển HTTP version có thể không giúp gì nếu application vẫn bắt buộc gọi nối tiếp.
+If `fetch` is a **synchronous function waiting for the full response**, the programmer explicitly pushed `/fast` behind `/slow`. Changing HTTP versions may help nothing if the application still insists on sequential calls.
 
-Vì vậy bước đầu tiên khi phân tích HOL là hỏi: **request B đã thực sự được gửi sớm chưa?**
+Therefore, the first question when analyzing HOL is: **was request B actually sent early?**
 
-## 5. HTTP/1.1 pipelining: HOL ở cấp HTTP
+## 5. HTTP/1.1 Pipelining: HOL at the HTTP Layer
 
-**Pipelining** cho phép client gửi nhiều HTTP/1.1 requests trên cùng persistent connection **mà không đợi final response cho request trước**.
+**Pipelining** allows a client to send multiple HTTP/1.1 requests on the same persistent connection **without waiting for the previous request's final response**.
 
 ```text
-Một TCP connection từ client đến server:
+One TCP connection from client to server:
 
 GET /slow HTTP/1.1\r\n
 Host: api.example.test\r\n
@@ -177,12 +177,12 @@ GET /fast HTTP/1.1\r\n
 Host: api.example.test\r\n
 \r\n
 
-Client gửi cả hai requests trước khi đọc final response đầu.
+Client sends both requests before reading the first final response.
 ```
 
-Ký hiệu `\r\n` là CRLF của HTTP/1.1. Đây là **một dòng byte trên một connection**, không phải hai TCP connections.
+`\r\n` represents HTTP/1.1 CRLF. This is **one byte stream on one connection**, not two TCP connections.
 
-### 5.1. Quy tắc cốt lõi: final responses đúng thứ tự
+### 5.1. Core Rule: Final Responses in Order
 
 ```mermaid
 sequenceDiagram
@@ -193,76 +193,76 @@ sequenceDiagram
 
     C->>S: GET /slow (request 1)
     C->>S: GET /fast (request 2)
-    S->>A: Xử lý /slow
-    S->>B: Xử lý /fast
-    B-->>S: /fast sẵn sàng sau 20 ms
-    Note over S: Chưa được gửi final response /fast trước /slow
-    A-->>S: /slow sẵn sàng sau 800 ms
+    S->>A: Process /slow
+    S->>B: Process /fast
+    B-->>S: /fast ready after 20 ms
+    Note over S: Not allowed to send /fast final response before /slow
+    A-->>S: /slow ready after 800 ms
     S-->>C: Final response /slow
     S-->>C: Final response /fast
 ```
 
-Server **có thể** xử lý hai handlers theo cách song song nếu implementation cho phép, nhưng các **final responses trên cùng pipelined HTTP/1.1 connection phải được phát theo thứ tự requests tương ứng**. Server không thể xen một phần body response B vào giữa body A rồi hy vọng client tự đoán.
+The server **may** execute both handlers in parallel if implementation permits, yet **final responses on the same pipelined HTTP/1.1 connection must be sent in the corresponding request order**. The server cannot insert part of response B's body inside A's body and hope the client guesses.
 
-Đây là **application-protocol-level HOL**: request B đã có kết quả nhưng **final response B bị chặn bởi final response A ở vị trí đầu**.
+This is **application-protocol-level HOL**: request B already has its result, yet **final response B is blocked by final response A at the head**.
 
-### 5.2. Vì sao FIFO bắt buộc?
+### 5.2. Why Is FIFO Mandatory?
 
-HTTP/1.1 không có **stream ID** độc lập được gắn với mỗi final response. Client ghép request ↔ response theo **thứ tự thông điệp** trên connection.
+HTTP/1.1 lacks independent **stream IDs** attached to each final response. The client matches request ↔ response by **message ordering** on the connection.
 
 ```text
 Request order:
   1. GET /slow
   2. GET /fast
 
-Hợp lệ trên connection:
-  Response #1 cho /slow
-  Response #2 cho /fast
+Valid on connection:
+  Response #1 for /slow
+  Response #2 for /fast
 
-Không hợp lệ:
-  Response #2 cho /fast
-  Response #1 cho /slow
+Invalid:
+  Response #2 for /fast
+  Response #1 for /slow
 ```
 
-Nếu server đảo thứ tự, client sẽ gán response sai request. Vấn đề không phải do `Content-Length` không đọc được, mà do **không có cơ chế stream ID để ghép response khác thứ tự**.
+If the server inverted order, the client would assign responses to the wrong requests. The limitation is not because `Content-Length` cannot be parsed, but because **there is no stream ID mechanism to pair out-of-order responses**.
 
-### 5.3. Một timeline minh họa
+### 5.3. An Illustrative Timeline
 
-| Mốc tương đối (giả định) | `/slow` | `/fast` |
+| Relative Milestone (Hypothetical) | `/slow` | `/fast` |
 | --- | --- | --- |
-| 0 ms | Request đã tới server | Request đã tới server |
-| 20 ms | Vẫn xử lý | Handler xử lý xong |
-| 800 ms | Handler xử lý xong | Vẫn chờ quyền gửi final response |
-| Sau 800 ms | Final response A được gửi hoàn chỉnh | Response B mới có thể phát tiếp |
+| 0 ms | Request reached server | Request reached server |
+| 20 ms | Still processing | Handler finished processing |
+| 800 ms | Handler finished processing | Still waiting for permission to send final response |
+| After 800 ms | Complete final response A sent | Response B can finally be sent next |
 
-Giả định bỏ qua RTT, scheduling và thời gian truyền body. Thời gian thực tế có thể lớn hơn nếu response A còn **streaming lớn**.
+This ignores RTT, scheduling, and body transfer time. Actual wait can be much longer if response A also **streams large data**.
 
-### 5.4. Response lớn cũng chặn response phía sau
+### 5.4. Large Responses Also Block Trailing Responses
 
-Ngay cả khi handler A không tốn nhiều CPU, nhưng trả file rất lớn:
+Even when handler A is CPU-cheap, if it returns a huge file:
 
 ```text
-/large: final response headers rồi body 100 MB
-/small: response JSON 30 bytes đã sẵn sàng
+/large: final response headers then 100 MB body
+/small: 30-byte JSON response already ready
 
-Trên một HTTP/1.1 pipelined connection:
-  Phải hoàn tất việc gửi response /large theo framing
-  trước khi bắt đầu final response /small.
+On one HTTP/1.1 pipelined connection:
+  Must complete sending /large response per framing
+  before starting /small final response.
 ```
 
-Do đó, **HOL không chỉ xảy ra với handler chậm**; một response dài/streaming hoặc khách hàng đọc chậm cũng có thể chiếm đường phát response.
+Hence, **HOL does not happen only with slow handlers**; a long/streaming response or slow-reading client can also occupy the response path.
 
-### 5.5. Informational responses và no-body responses
+### 5.5. Informational Responses and No-Body Responses
 
-Pipelining parser phải hiểu:
+A pipelining parser must understand:
 
-- `100 Continue`, `103 Early Hints` là **informational responses**, không phải final response.
-- Response cho `HEAD` không có body, dù metadata có thể chứa `Content-Length`.
-- `204 No Content` và `304 Not Modified` không có body.
-- Body có `Content-Length` phải đọc đúng số **byte**.
-- HTTP/1.1 `Transfer-Encoding: chunked` phải được parse đến chunk cuối/trailers đúng quy tắc.
+- `100 Continue` and `103 Early Hints` are **informational responses**, not final responses.
+- `HEAD` responses have no body, even if metadata includes `Content-Length`.
+- `204 No Content` and `304 Not Modified` have no body.
+- Bodies with `Content-Length` must read the exact **byte** count.
+- HTTP/1.1 `Transfer-Encoding: chunked` must be parsed through the final chunk and trailers per rules.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -272,17 +272,17 @@ Content-Length: 11
 {"ok":true}
 ```
 
-Body ASCII `{"ok":true}` có 11 byte. Sau khi đọc đủ 11 byte, parser mới nhận bytes tiếp theo là response mới. **Framing đúng giúp biết ranh giới**, nhưng **không bỏ yêu cầu response order**.
+The ASCII body `{"ok":true}` is 11 bytes. Only after reading all 11 bytes can the parser treat subsequent bytes as the next response. **Proper framing identifies boundaries**, yet **does not remove the response-order requirement**.
 
-### 5.6. Close-delimited body và pipelining
+### 5.6. Close-Delimited Bodies and Pipelining
 
-Một HTTP/1.x response được phân định kết thúc body **bằng việc đóng connection** thì connection đó **không còn cơ hội mang final responses tiếp theo**. Các pipelined requests chưa được trả lời có thể rơi vào trạng thái không chắc chắn.
+An HTTP/1.x response whose body end is delimited **by closing the connection** leaves that connection **with no chance to carry subsequent final responses**. Unanswered pipelined requests can fall into an uncertain state.
 
-Đây là một nguyên nhân làm pipelining khó triển khai vững chắc khi gặp server/proxy hỗn hợp và connection closure.
+This is one reason pipelining is hard to implement robustly across mixed servers/proxies and connection closures.
 
-## 6. Nhiều HTTP/1.1 connections song song: cách tránh FIFO cục bộ
+## 6. Multiple Parallel HTTP/1.1 Connections: Avoiding Local FIFO
 
-HTTP/1.1 có thể dùng **nhiều TCP connections** tới cùng endpoint để xử lý các requests đồng thời. Quy tắc response order trên một pipelined connection **không tạo ra một thứ tự bắt buộc toàn cục giữa các connections khác nhau**.
+HTTP/1.1 can open **multiple TCP connections** to the same endpoint to handle concurrent requests. Response ordering on one pipelined connection **creates no global ordering requirement across separate connections**.
 
 ```mermaid
 sequenceDiagram
@@ -293,45 +293,45 @@ sequenceDiagram
     C->>S: A: GET /slow
     Note over C,S: TCP connection B
     C->>S: B: GET /fast
-    S-->>C: B: /fast 200 hoàn tất trước
-    S-->>C: A: /slow 200 hoàn tất sau
+    S-->>C: B: /fast 200 finishes first
+    S-->>C: A: /slow 200 finishes later
 ```
 
-Đây **không phải pipelining**. Mỗi connection có request–response sequence riêng; response B có thể vượt A vì B nằm trên **connection khác**.
+This **is not pipelining**. Each connection has its own request–response sequence; response B can overtake A because B sits on **a different connection**.
 
-### 6.1. Đánh đổi của nhiều TCP connections
+### 6.1. Trade-offs of Multiple TCP Connections
 
-- Tăng chi phí socket/file descriptors, buffers, TLS handshakes nếu cần.
-- Có thể tăng tổng congestion/connection overhead và tải lên server.
-- Load balancer có thể phân phối từng connection tới backend khác nhau.
-- Browser/HTTP client có chính sách giới hạn số connections theo origin/endpoint.
-- Nếu backend có một queue chung, nhiều connections **vẫn có thể chờ ở application**.
-- Quá nhiều connections gây contention và khiến latency p95/p99 tăng.
+- Increases socket/file descriptor, buffer, and TLS handshake costs when needed.
+- Can increase overall congestion/connection overhead and server load.
+- Load balancers may send each connection to a different backend.
+- Browsers/HTTP clients enforce per-origin/endpoint connection limits.
+- If the backend shares one queue, multiple connections **can still wait inside the application**.
+- Excessive connections cause contention and drive up p95/p99 latency.
 
-**Không dùng số connection càng cao càng tốt** như quy tắc tối ưu. Tối ưu cần đo hiệu quả trên workload thực và giới hạn tài nguyên.
+**Do not treat "more connections is always better" as an optimization rule.** Tuning requires measuring real workloads and resource limits.
 
-### 6.2. Ba cách gửi GET nhanh/chậm
+### 6.2. Three Ways to Send Fast and Slow GETs
 
-| Cách | Request B có thể gửi trước khi A xong? | Final response B có thể hoàn tất trước A? | Điểm nghẽn |
+| Approach | Can Request B Be Sent Before A Finishes? | Can Final Response B Finish Before A? | Bottleneck |
 | --- | --- | --- | --- |
-| H1 sequential reuse, 1 connection | Không | Không trong code tuần tự đó | Client/app serialization |
-| H1 pipelining, 1 connection | Có | **Không** theo HTTP/1.1 FIFO | HTTP-level HOL |
-| H1 với 2 connections | Có | **Có** | Chi phí nhiều TCP connections và backend |
+| H1 sequential reuse, 1 connection | No | No in that sequential code | Client/app serialization |
+| H1 pipelining, 1 connection | Yes | **No** per HTTP/1.1 FIFO | HTTP-level HOL |
+| H1 with 2 connections | Yes | **Yes** | Cost of multiple TCP connections and backend |
 
-Đây là phân biệt bắt buộc trước khi bàn về HTTP/2 và HTTP/3.
+This distinction is essential before discussing HTTP/2 and HTTP/3.
 
-## 7. HTTP/2: streams, frames và multiplexing gỡ FIFO ở cấp HTTP
+## 7. HTTP/2: Streams, Frames, and Multiplexing Remove HTTP-Layer FIFO
 
-HTTP/2 truyền request/response trên các **streams có ID riêng**, với **binary HEADERS/DATA frames**. Các frames của nhiều streams có thể xen kẽ theo quy tắc, nên final response stream B **không cần đợi** final response stream A.
+HTTP/2 carries requests/responses on **streams with distinct IDs**, using **binary HEADERS/DATA frames**. Frames from multiple streams can interleave per rules, so stream B's final response **does not have to wait** for stream A's final response.
 
-### 7.1. Một connection, nhiều streams
+### 7.1. One Connection, Multiple Streams
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/2 Client
     participant S as HTTP/2 Server
 
-    Note over C,S: Một TCP/TLS connection
+    Note over C,S: One TCP/TLS connection
     C->>S: Stream 1: HEADERS GET /slow
     C->>S: Stream 3: HEADERS GET /fast
     S-->>C: Stream 3: HEADERS :status=200
@@ -340,11 +340,11 @@ sequenceDiagram
     S-->>C: Stream 1: DATA JSON + END_STREAM
 ```
 
-Trên cùng connection, `/fast` ở stream 3 có thể **hoàn tất trước** `/slow` ở stream 1 mà không vi phạm giao thức.
+On the same connection, `/fast` on stream 3 can **complete before** `/slow` on stream 1 without violating the protocol.
 
-### 7.2. HTTP/2 frame header và stream ID
+### 7.2. HTTP/2 Frame Header and Stream ID
 
-HTTP/2 frames có **frame header 9 byte** bao gồm length, type, flags và stream identifier. Một HTTP message có thể dùng nhiều frames:
+HTTP/2 frames carry a **9-byte frame header** containing length, type, flags, and stream identifier. One HTTP message can span multiple frames:
 
 ```text
 TCP connection A:
@@ -356,53 +356,53 @@ TCP connection A:
   DATA(stream 1, JSON, END_STREAM)
 ```
 
-Stream IDs giúp client ghép response vào request đúng, **không dựa vào thứ tự các final responses** như HTTP/1.1.
+Stream IDs let the client match responses to the right requests **without relying on final-response order** like HTTP/1.1.
 
-### 7.3. Điều multiplexing làm được và không làm được
+### 7.3. What Multiplexing Can and Cannot Do
 
-Làm được:
+Can do:
 
-- Gửi nhiều requests trên **một HTTP/2 connection**.
-- Xen kẽ frames các streams theo quy tắc.
-- Response ngắn có thể hoàn tất trước response dài dù request tới sau.
-- Dùng **HPACK** giảm overhead của header field sections.
+- Send multiple requests over **one HTTP/2 connection**.
+- Interleave frames across streams per rules.
+- Allow a short response to finish before a long response even if requested later.
+- Use **HPACK** to shrink header field section overhead.
 
-Không tự làm được:
+Cannot automatically do:
 
-- Đảm bảo mọi request có backend nhanh.
-- Ngăn TCP packet loss ảnh hưởng nhiều streams.
-- Tạo thêm bandwidth vượt giới hạn mạng.
-- Bỏ qua connection/stream flow control.
-- Biến `POST` thành safe/idempotent.
-- Tự biết HTTP cache response nào của người dùng nào được phép share.
+- Guarantee every request has a fast backend.
+- Prevent TCP packet loss from affecting multiple streams.
+- Create bandwidth beyond network limits.
+- Bypass connection/stream flow control.
+- Turn `POST` into safe/idempotent.
+- Automatically tell an HTTP cache which user responses may be shared.
 
-### 7.4. Không nhầm END_HEADERS với END_STREAM
+### 7.4. Do Not Confuse END_HEADERS with END_STREAM
 
-- `END_HEADERS`: header block HTTP/2 đã hoàn chỉnh.
-- `END_STREAM`: chiều gửi trên stream đã kết thúc theo framing.
-- Một response có thể có `:status=200` trong HEADERS nhưng vẫn **đang truyền body**.
-- Response body có thể bị reset/truncated trước `END_STREAM`.
+- `END_HEADERS`: the HTTP/2 header block is complete.
+- `END_STREAM`: the sending direction on the stream ended per framing.
+- A response can carry `:status=200` in HEADERS while still **streaming its body**.
+- A response body can still be reset/truncated before `END_STREAM`.
 
-Một HTTP/2 stream hoạt động độc lập ở **tầng HTTP** không chứng minh transport luôn giao đủ bytes để stream đó tiến triển.
+An HTTP/2 stream operating independently at the **HTTP layer** does not prove transport always delivers bytes promptly for that stream to advance.
 
-## 8. TCP head-of-line blocking: điểm hạn chế của HTTP/2
+## 8. TCP Head-of-Line Blocking: HTTP/2's Limitation
 
-HTTP/2 thường chạy trên **một TCP byte stream** (thường qua TLS với HTTPS). TCP cung cấp **một chuỗi bytes có thứ tự** cho ứng dụng.
+HTTP/2 normally runs over **one TCP byte stream** (usually through TLS for HTTPS). TCP delivers **one ordered byte sequence** to the application.
 
-Giả sử một HTTP/2 connection có frames:
+Suppose an HTTP/2 connection carries frames:
 
 ```text
-Dòng bytes logic trên TCP:
+Logical byte stream over TCP:
   [HEADERS stream 1]
-  [DATA stream 1 phần A]
-  [DATA stream 3 phần A]
-  [DATA stream 1 phần B]
-  [DATA stream 3 phần B]
+  [DATA stream 1 part A]
+  [DATA stream 3 part A]
+  [DATA stream 1 part B]
+  [DATA stream 3 part B]
 ```
 
-Nếu một TCP segment chứa byte ở vị trí trước bị mất, TCP vẫn có thể nhận những segments có bytes ở vị trí sau và buffer chúng, nhưng **thông thường chưa giao phần bytes phía sau lỗ hổng đó theo thứ tự cho TLS/HTTP/2**. Bởi vậy DATA của stream 3, dù đã tới mạng, **có thể bị chặn** đến khi dữ liệu TCP còn thiếu được retransmit/khôi phục.
+If a TCP segment containing earlier bytes is lost, TCP can still receive and buffer segments with later bytes, yet **normally will not pass bytes behind that gap in order to TLS/HTTP/2**. Thus stream 3's DATA, even though already arrived at the network stack, **can be blocked** until the missing TCP data is retransmitted and recovered.
 
-### 8.1. Minh họa packet loss làm nhiều streams chờ
+### 8.1. Illustrating Packet Loss Stalling Multiple Streams
 
 ```mermaid
 sequenceDiagram
@@ -410,87 +410,87 @@ sequenceDiagram
     participant N as Network / TCP
     participant R as HTTP/2 Receiver
 
-    C->>N: TCP segment S1 chứa bytes của stream 1
-    Note over N: S1 bị mất
-    C->>N: TCP segment S2 chứa bytes của stream 3
-    N-->>R: S2 tới TCP receiver nhưng có lỗ hổng trước nó
-    Note over R: TCP chưa giao liên tục các bytes S2 tới HTTP/2 parser
-    C->>N: Retransmission dữ liệu của S1
-    N-->>R: S1 được khôi phục
-    Note over R: TCP giao chuỗi bytes đầy đủ theo thứ tự
-    R-->>R: HTTP/2 xử lý stream 1 và stream 3 theo frames đã nhận
+    C->>N: TCP segment S1 carrying stream 1 bytes
+    Note over N: S1 is lost
+    C->>N: TCP segment S2 carrying stream 3 bytes
+    N-->>R: S2 arrives at TCP receiver with an earlier gap
+    Note over R: TCP withholds S2 bytes from HTTP/2 parser until contiguous
+    C->>N: Retransmission of S1 data
+    N-->>R: S1 recovered
+    Note over R: TCP delivers contiguous ordered byte stream
+    R-->>R: HTTP/2 processes stream 1 and stream 3 per received frames
 ```
 
-Đây là sơ đồ khái niệm, bỏ qua ACK/SACK, TLS records và khác biệt chi tiết của TCP stack. Không khẳng định mọi packet loss đều tạo độ trễ dài như nhau; tùy loss detection, RTT, congestion và trạng thái buffer.
+This is a conceptual diagram omitting ACK/SACK, TLS records, and TCP stack nuances. Not every packet loss causes identical delay; it depends on loss detection, RTT, congestion, and buffer state.
 
-### 8.2. Tại sao stream ID không giải quyết chuyện này?
+### 8.2. Why Doesn't Stream ID Solve This?
 
-HTTP/2 stream ID có trong **HTTP/2 frame**, nhưng TCP receiver phải cung cấp **dòng byte liên tục** cho tầng phía trên. Khi các bytes cần thiết chưa được giao, HTTP/2 parser có thể **chưa thấy** frame header/stream ID của phần dữ liệu phía sau.
+HTTP/2 stream IDs live inside **HTTP/2 frames**, whereas the TCP receiver must provide a **contiguous byte stream** to the upper layer. Until the missing bytes are delivered, the HTTP/2 parser might **not even see** the frame headers/stream IDs of trailing data.
 
-Vấn đề nằm ở **transport in-order delivery**, không phải HTTP/2 yêu cầu response FIFO.
+The root lies in **transport in-order delivery**, not HTTP/2 demanding response FIFO.
 
-### 8.3. Phân biệt transport HOL với backend chậm
+### 8.3. Distinguishing Transport HOL from Slow Backends
 
-| Quan sát | Gợi ý transport HOL | Gợi ý backend chậm |
+| Observation | Suggests Transport HOL | Suggests Slow Backend |
 | --- | --- | --- |
-| TCP retransmission/loss tăng cùng thời điểm stalls | Có | Không đủ |
-| Nhiều HTTP/2 streams đứng gần như đồng thời | Có thể | Cũng có thể do shared backend/pool |
-| Server handler log đã hoàn tất sớm nhưng client nhận muộn | Có thể | Có thể là proxy buffer/flow control |
-| Server SQL query vẫn chưa xong | Không phải bằng chứng transport HOL | Có |
-| Chuyển h2 sang h3 cùng workload làm stalls giảm trong mạng loss cao | Hỗ trợ giả thuyết | Cần kiểm soát điều kiện so sánh |
-| Cache HIT không gọi origin nhưng response vẫn chậm | Cần xem edge/client/network | Origin handler không liên quan lượt đó |
+| TCP retransmissions/loss spike alongside stalls | Yes | Insufficient |
+| Multiple HTTP/2 streams stall nearly simultaneously | Possibly | Also possible from shared backend/pool |
+| Server handler logs finished early yet client receives late | Possibly | Could also be proxy buffer/flow control |
+| Server SQL query still running | Not evidence of transport HOL | Yes |
+| Switching h2 to h3 on same workload cuts stalls under high loss | Supports hypothesis | Must control comparison variables |
+| Cache HIT skips origin yet response is still slow | Check edge/client/network | Origin handler uninvolved this turn |
 
-**Nhiều streams cùng chậm chưa đủ để khẳng định TCP HOL.** Cần kết hợp timestamps, retransmission/RTT metrics và trace từng chặng.
+**Multiple streams slowing together is not enough to prove TCP HOL.** Combine timestamps, retransmission/RTT metrics, and per-hop traces.
 
-### 8.4. TCP cấp dữ liệu đáng tin cậy nhưng phải giữ thứ tự
+### 8.4. TCP Delivers Reliable Data Yet Enforces Ordering
 
-Một suy luận sai là “TCP retransmit nên HTTP/2 sẽ mất request hoặc nhận JSON sai”. TCP thường khôi phục dữ liệu và cung cấp bytes **đúng thứ tự** nếu connection duy trì được. Chính việc **bảo đảm thứ tự** đó có thể khiến streams khác phải chờ.
+A wrong inference is "TCP retransmits so HTTP/2 will lose requests or corrupt JSON". TCP usually recovers data and delivers bytes **in order** while the connection survives. It is precisely **enforcing that order** that makes other streams wait.
 
-Nếu connection thật sự bị reset hoặc hết deadline, hậu quả khác: có thể **không có HTTP final response hoàn chỉnh**, phải xử lý transport error và cân nhắc retry/idempotency.
+If the connection actually resets or hits a deadline, the outcome differs: there may be **no complete HTTP final response**, requiring transport error handling and considering retry/idempotency.
 
-## 9. TCP HOL khác HTTP/1.1 pipeline HOL thế nào?
+## 9. How Does TCP HOL Differ from HTTP/1.1 Pipeline HOL?
 
-| Tiêu chí | HTTP/1.1 pipelining HOL | HTTP/2 over TCP HOL |
+| Criterion | HTTP/1.1 Pipelining HOL | HTTP/2 over TCP HOL |
 | --- | --- | --- |
-| Tầng gây chờ | **HTTP message ordering** | **TCP byte ordering** |
-| Client có thể gửi nhiều requests trước response? | Có (pipelining) | Có (multiplexing) |
-| Responses có thể hoàn tất khác thứ tự request trên cùng connection? | **Không** | **Có**, nếu dữ liệu được giao tới HTTP/2 stack |
-| Có cần mất gói để tạo HOL? | **Không** | Tình huống điển hình liên quan packet loss/missing bytes; còn các kiểu delay transport khác |
-| Bị chặn bởi response đầu chậm/lớn? | Có, do FIFO on wire | Không do FIFO HTTP; có thể do tài nguyên/transport chung |
-| Cách giảm chính | Tránh pipeline, dùng nhiều connections hoặc h2/h3 | Tối ưu network/RTT, cân nhắc h3/QUIC và hạn chế shared stalls |
-| Lỗi có tự tạo HTTP status? | Không | Không |
-| Thứ tự dựa trên | Request ordinal trên connection | TCP sequence/byte position |
+| Layer causing wait | **HTTP message ordering** | **TCP byte ordering** |
+| Can client send multiple requests before response? | Yes (pipelining) | Yes (multiplexing) |
+| Can responses finish out of request order on same connection? | **No** | **Yes**, once data reaches HTTP/2 stack |
+| Is packet loss required to trigger HOL? | **No** | Typical case involves packet loss/missing bytes; other transport delays exist |
+| Blocked by slow/large first response? | Yes, due to FIFO on wire | Not due to HTTP FIFO; possibly due to shared resources/transport |
+| Primary mitigation | Avoid pipelining, use multiple connections or h2/h3 | Optimize network/RTT, consider h3/QUIC, limit shared stalls |
+| Does the fault automatically generate an HTTP status? | No | No |
+| Ordering based on | Request ordinal on connection | TCP sequence/byte position |
 
-**Thông điệp:** HTTP/2 đã giải quyết **một dạng HOL**; nói “HTTP/2 không còn HOL” là không chính xác, và nói “HTTP/2 vẫn bắt buộc trả responses theo FIFO” cũng sai.
+**Message:** HTTP/2 resolved **one kind of HOL**; saying "HTTP/2 has no HOL left" is inaccurate, and saying "HTTP/2 must still return responses FIFO" is also wrong.
 
-## 10. HTTP/3 và QUIC: loại bỏ ràng buộc byte-order chung giữa streams
+## 10. HTTP/3 and QUIC: Removing Shared Byte-Order Constraints Across Streams
 
-HTTP/3 dùng **QUIC trên UDP**, với **các QUIC streams có offset và reassembly riêng**. Một HTTP/3 request–response thông thường đi trên **client-initiated bidirectional QUIC stream**; server trả response ở chiều ngược của cùng stream.
+HTTP/3 uses **QUIC over UDP**, with **QUIC streams having independent offsets and reassembly**. An ordinary HTTP/3 request–response travels on a **client-initiated bidirectional QUIC stream**; the server returns the response in the reverse direction of the same stream.
 
-### 10.1. QUIC stream IDs khác HTTP/2
+### 10.1. QUIC Stream IDs Differ from HTTP/2
 
 ```text
-HTTP/2 client-initiated streams trên một TCP connection:
+HTTP/2 client-initiated streams on one TCP connection:
   1, 3, 5, 7, ...
 
-QUIC client-initiated bidirectional streams trên một connection:
+QUIC client-initiated bidirectional streams on one connection:
   0, 4, 8, 12, ...
 
 HTTP/3 request:
-  request headers/body trên chiều client→server của một QUIC bidi stream
-  response headers/body trên chiều server→client của cùng bidi stream
+  request headers/body on client→server direction of one QUIC bidi stream
+  response headers/body on server→client direction of same bidi stream
 ```
 
-Không xem stream ID là user ID, trace ID hoặc bằng chứng request đã commit.
+Never treat stream IDs as user IDs, trace IDs, or proof a request committed.
 
-### 10.2. QUIC retransmit stream data theo offset
+### 10.2. QUIC Retransmits Stream Data by Offset
 
-Giả sử:
+Suppose:
 
-- Một QUIC packet chứa một đoạn STREAM data của stream 0 bị mất.
-- Một packet khác chứa đủ STREAM data để stream 4 hoàn chỉnh lại đến được.
+- One QUIC packet carrying a slice of stream 0's STREAM data is lost.
+- Another packet carrying enough STREAM data to complete stream 4 arrives safely.
 
-Receiver QUIC có thể **giao bytes đã nhận đủ của stream 4** cho HTTP/3 decoder, ngay cả khi stream 0 vẫn thiếu dữ liệu ở offset khác.
+The QUIC receiver can **deliver stream 4's complete bytes** to the HTTP/3 decoder, even while stream 0 is still missing data at another offset.
 
 ```mermaid
 sequenceDiagram
@@ -498,39 +498,39 @@ sequenceDiagram
     participant N as Network
     participant R as QUIC Receiver
 
-    S->>N: Packet P1: STREAM stream 0, offset đầu
-    N-->>R: P1 được nhận
-    S->>N: Packet P2: STREAM stream 0, offset tiếp
-    Note over N: P2 bị mất
-    S->>N: Packet P3: STREAM stream 4, bytes đủ cho HEADERS/DATA
-    N-->>R: P3 được nhận
-    Note over R: Stream 4 có thể tiến triển độc lập với lỗ hổng stream 0
-    R-->>R: Giao bytes stream 4 cho HTTP/3
-    S->>N: Packet mới truyền lại bytes stream 0 cần khôi phục
-    N-->>R: Stream 0 hoàn chỉnh về sau
+    S->>N: Packet P1: STREAM stream 0, initial offset
+    N-->>R: P1 received
+    S->>N: Packet P2: STREAM stream 0, next offset
+    Note over N: P2 lost
+    S->>N: Packet P3: STREAM stream 4, complete bytes for HEADERS/DATA
+    N-->>R: P3 received
+    Note over R: Stream 4 can progress independently of stream 0's gap
+    R-->>R: Deliver stream 4 bytes to HTTP/3
+    S->>N: New packet retransmitting missing stream 0 bytes
+    N-->>R: Stream 0 completes later
 ```
 
-Đây là **khác biệt transport quan trọng giữa HTTP/2/TCP và HTTP/3/QUIC**.
+This is a **major transport difference between HTTP/2/TCP and HTTP/3/QUIC**.
 
-### 10.3. QUIC không có nghĩa “packet loss không ảnh hưởng stream khác”
+### 10.3. QUIC Does Not Mean "Packet Loss Cannot Affect Other Streams"
 
-- Một QUIC packet **có thể chứa STREAM data của nhiều streams**; mất packet ấy có thể làm **cả hai streams thiếu dữ liệu của chính chúng**.
-- Các streams chia sẻ **connection-level congestion control**; loss có thể giảm tổng tốc độ gửi.
-- Các streams có thể chia sẻ **connection flow-control limit**.
-- Tầng HTTP/3/QPACK có thể có phụ thuộc header decode.
-- Server có thể có một queue chung, DB pool chung hoặc CPU bị bão hòa.
+- One QUIC packet **can carry STREAM data from multiple streams**; losing that packet leaves **both streams missing their own data**.
+- Streams share **connection-level congestion control**; loss can reduce total send rate.
+- Streams can share the **connection flow-control limit**.
+- The HTTP/3/QPACK layer can have header-decode dependencies.
+- The server may have a shared queue, shared DB pool, or saturated CPU.
 
-Vì thế nói chính xác: **QUIC tránh một dạng cross-stream HOL do buộc tái dựng một dòng byte chung của TCP**, không phải “stream HTTP/3 không bao giờ ảnh hưởng nhau”.
+So state accurately: **QUIC avoids cross-stream HOL caused by forcing TCP's single shared byte stream reconstruction**, not "HTTP/3 streams never affect one another".
 
-### 10.4. HTTP/3 không dùng HTTP/2 END_STREAM bit
+### 10.4. HTTP/3 Does Not Use HTTP/2's END_STREAM Bit
 
-Ở HTTP/3, body gửi trong HTTP/3 `DATA` frames trên QUIC stream; khi phía gửi kết thúc chiều stream, QUIC dùng **FIN** theo transport framing. Không đọc HTTP/3 bằng cách tìm `END_STREAM` bit của HTTP/2.
+In HTTP/3, bodies travel in HTTP/3 `DATA` frames on a QUIC stream; when a sender finishes its stream direction, QUIC uses **FIN** per transport framing. Never analyze HTTP/3 by searching for HTTP/2's `END_STREAM` bit.
 
-HTTP/3 dùng **QPACK** cho header field sections, không phải **HPACK**. Các chi tiết này quan trọng khi tìm xem chậm xảy ra tại **header decode** hay **transport reassembly**.
+HTTP/3 uses **QPACK** for header field sections, not **HPACK**. These details matter when locating whether a slowdown is in **header decoding** or **transport reassembly**.
 
-## 11. QPACK tạo một dạng chờ mới ở tầng giải mã header
+## 11. QPACK Introduces a New Wait at the Header Decoding Layer
 
-Trong HTTP/3, **QPACK** nén header fields bằng static/dynamic tables. Vì dữ liệu của các QUIC streams có thể đến không cùng thứ tự, field section trên request stream có thể **tham chiếu dynamic table entry chưa đến decoder**.
+In HTTP/3, **QPACK** compresses header fields via static/dynamic tables. Because data across QUIC streams can arrive out of order, a field section on a request stream can **reference a dynamic table entry not yet received by the decoder on the encoder stream**.
 
 ```mermaid
 sequenceDiagram
@@ -540,129 +540,129 @@ sequenceDiagram
     participant D as QPACK Decoder
 
     E->>ES: INSERT entry A
-    E->>RS: HEADERS tham chiếu A
-    RS->>D: HEADERS tới trước instruction INSERT A
-    Note over D: Field section chưa giải mã được → blocked
-    ES->>D: INSERT A tới sau
-    Note over D: Có entry A → tiếp tục giải mã HEADERS
+    E->>RS: HEADERS referencing A
+    RS->>D: HEADERS arrives before INSERT A instruction
+    Note over D: Cannot decode field section yet → blocked
+    ES->>D: INSERT A arrives later
+    Note over D: Has entry A → continues decoding HEADERS
 ```
 
-Ở đây **độ trễ do phụ thuộc giải mã**, không phải TCP byte-order HOL (HTTP/3 không dùng TCP) và không nhất thiết do database.
+Here **the delay stems from decoding dependency**, not TCP byte-order HOL (HTTP/3 uses no TCP) and not necessarily the database.
 
 ### 11.1. SETTINGS_QPACK_BLOCKED_STREAMS
 
-QPACK có `SETTINGS_QPACK_BLOCKED_STREAMS` để giới hạn số streams có thể bị blocked bởi các tham chiếu dynamic table chưa được decoder biết.
+QPACK defines `SETTINGS_QPACK_BLOCKED_STREAMS` to limit how many streams may block waiting on dynamic table references unknown to the decoder.
 
-- Encoder có thể chọn static references hoặc literals để giảm nguy cơ blocked.
-- Decoder có thể cần đợi encoder-stream instructions hợp lệ.
-- Blocked-stream limit và dynamic-table capacity phải được tuân thủ theo SETTINGS.
-- **Một field section bị blocked tạm thời không tự động là HTTP `504`**.
+- Encoders can choose static references or literals to reduce blocking risk.
+- Decoders may need to wait for valid encoder-stream instructions.
+- Blocked-stream limits and dynamic-table capacity per SETTINGS must be respected.
+- **A temporarily blocked field section is not automatically HTTP `504`.**
 
-### 11.2. Static/literal encoding là đánh đổi hợp lý
+### 11.2. Static/Literal Encoding Is a Reasonable Trade-off
 
-Dùng fewer dynamic references chưa được xác nhận có thể tốn thêm header bytes, nhưng giúp giảm latency tail do chờ dynamic entries trên những đường mạng đặc biệt.
+Using fewer unacknowledged dynamic references costs extra header bytes, yet trims tail latency from waiting for dynamic entries on certain network paths.
 
-Đó là ví dụ điển hình của đánh đổi **compression ratio ↔ khả năng tiến triển**. Bật HTTP/3 không có nghĩa QPACK luôn compress tối đa.
+That is a classic **compression ratio ↔ forward progress** trade-off. Enabling HTTP/3 does not mean QPACK always maximizes compression.
 
-### 11.3. Đừng nhầm QPACK với HTTP cache
+### 11.3. Do Not Confuse QPACK with HTTP Cache
 
-| QPACK table | HTTP cache |
+| QPACK Table | HTTP Cache |
 | --- | --- |
-| Lưu field entries để **nén metadata** | Lưu response representation |
-| Sống trong context nén theo connection/hướng | Sống theo cache policy, key, TTL/validator |
-| Có thể khiến HEADERS chờ dynamic insert | Cache HIT có thể **bỏ hẳn request tới origin** |
-| Không quyết định `304` | `ETag`/`If-None-Match` giúp revalidation |
-| Không xác thực user | Cache private/public và authorization cần policy riêng |
+| Stores field entries to **compress metadata** | Stores response representations |
+| Lives in per-connection/direction compression context | Lives by cache policy, key, TTL/validators |
+| Can make HEADERS wait for dynamic inserts | Cache HIT can **skip the origin request altogether** |
+| Does not decide `304` | `ETag`/`If-None-Match` handles revalidation |
+| Does not authenticate users | Private/public caching and auth need separate policies |
 
-## 12. Flow control và congestion control: một dạng chia sẻ khác
+## 12. Flow Control and Congestion Control: Another Form of Sharing
 
-Dù HTTP/2 đã có streams và HTTP/3 có QUIC streams, chúng **vẫn chia sẻ tài nguyên của một connection**.
+Even though HTTP/2 has streams and HTTP/3 has QUIC streams, they **still share connection resources**.
 
-### 12.1. HTTP/2 stream và connection windows
+### 12.1. HTTP/2 Stream and Connection Windows
 
-HTTP/2 dùng:
+HTTP/2 uses:
 
-- **Stream-level flow control** cho DATA của từng stream.
-- **Connection-level flow control** cho tổng DATA của connection.
-- **`WINDOW_UPDATE`** để tăng window.
-- **`SETTINGS_INITIAL_WINDOW_SIZE`** để cấu hình stream window ban đầu theo protocol.
+- **Stream-level flow control** for each stream's DATA.
+- **Connection-level flow control** for the connection's total DATA.
+- **`WINDOW_UPDATE`** to increase windows.
+- **`SETTINGS_INITIAL_WINDOW_SIZE`** to configure initial stream windows per protocol.
 
-Nếu client **không đọc body** của stream A, stream window của A có thể cạn; nếu connection window cũng không được tăng phù hợp, **stream B có thể bị ảnh hưởng**.
+If a client **fails to read the body** of stream A, stream A's window can exhaust; if the connection window is not replenished either, **stream B can be impacted**.
 
 ```mermaid
 flowchart TD
     C["HTTP/2 connection window"] --> A["Stream 1 window\n/large-download"]
     C --> B["Stream 3 window\n/fast"]
     C --> D["Stream 5 window\n/notifications"]
-    A --> X["Ứng dụng đọc body chậm"]
-    X --> Y["Nếu window không tăng,\nDATA có thể bị chặn"]
+    A --> X["Application reads body slowly"]
+    X --> Y["If window does not advance,\nDATA may be blocked"]
 ```
 
-**Không gọi mọi flow-control stall là TCP HOL**. Đây là giới hạn do phía nhận quy định ở HTTP/2, khác với TCP in-order byte delivery khi packet loss.
+**Never call every flow-control stall TCP HOL.** This is a receiver-enforced limit in HTTP/2, distinct from TCP in-order byte delivery during packet loss.
 
-### 12.2. QUIC stream và connection flow control
+### 12.2. QUIC Stream and Connection Flow Control
 
-QUIC dùng các tín hiệu như:
+QUIC uses signals such as:
 
-- `MAX_STREAM_DATA`: hạn mức data của một stream.
-- `MAX_DATA`: hạn mức data toàn connection.
-- `MAX_STREAMS`: giới hạn số streams được mở.
-- `DATA_BLOCKED`/`STREAM_DATA_BLOCKED`: các chỉ báo tình trạng bị chặn bởi flow-control limit theo quy tắc.
+- `MAX_STREAM_DATA`: per-stream data limit.
+- `MAX_DATA`: connection-wide data limit.
+- `MAX_STREAMS`: limit on openable streams.
+- `DATA_BLOCKED`/`STREAM_DATA_BLOCKED`: indicators of being blocked by flow-control limits per rules.
 
-Độc lập giữa các stream về **reassembly** không có nghĩa các stream có hạn mức connection vô tận.
+Independence across streams in **reassembly** does not mean streams have unlimited connection quotas.
 
-### 12.3. Congestion control
+### 12.3. Congestion Control
 
-HTTP/2/TCP và HTTP/3/QUIC đều cần **congestion control**. Khi packet loss/RTT cho thấy nghẽn, transport giảm hoặc điều chỉnh lượng dữ liệu được gửi trong mạng.
+Both HTTP/2/TCP and HTTP/3/QUIC require **congestion control**. When packet loss/RTT signals congestion, transport throttles or adapts the amount of data in flight across the network.
 
-Một connection QUIC có nhiều streams nhưng vẫn có **congestion budget chung** theo thiết kế triển khai. Stream nhỏ có thể bị chậm do shared congestion, dù không bị chặn bởi missing bytes của stream lớn.
+One QUIC connection carries many streams yet still shares a **single congestion budget** per implementation design. A small stream can be slowed by shared congestion, even without being blocked by a large stream's missing bytes.
 
-### 12.4. Khi nào “hội chứng một connection” thực sự là vấn đề?
+### 12.4. When Is "One Connection Syndrome" Actually a Problem?
 
-| Hạn chế | H2/TCP | H3/QUIC | Dấu hiệu |
+| Constraint | H2/TCP | H3/QUIC | Clue |
 | --- | --- | --- | --- |
-| Thiếu bytes trước trong một ordered byte stream chung | Có | Tránh dạng cross-stream HOL này | TCP retransmissions cùng stalls |
-| Stream flow control | Có | Có | Window cạn, receiver không tiêu thụ |
-| Connection flow control | Có | Có | Nhiều streams đồng thời không phát DATA |
-| Connection congestion | TCP | QUIC | RTT/loss và bytes-in-flight giới hạn |
-| HTTP-layer response FIFO | Không giữa h2 streams | Không giữa h3 request streams | Không nên xuất hiện chỉ do request order |
-| Header compression dependency | HPACK ordered header context | QPACK dynamic entry blocked có giới hạn | HEADERS decode chờ |
-| Shared backend queue | Có thể | Có thể | Handler chưa bắt đầu, DB/thread pool đầy |
+| Missing earlier bytes in shared ordered byte stream | Yes | Avoids this cross-stream HOL form | TCP retransmissions matching stalls |
+| Stream flow control | Yes | Yes | Window exhausted, receiver not consuming |
+| Connection flow control | Yes | Yes | Multiple streams simultaneously stop sending DATA |
+| Connection congestion | TCP | QUIC | RTT/loss and bytes-in-flight limits |
+| HTTP-layer response FIFO | No across h2 streams | No across h3 request streams | Should not happen from request order alone |
+| Header compression dependency | HPACK ordered header context | Bounded QPACK blocked dynamic entries | HEADERS decoding waits |
+| Shared backend queue | Possible | Possible | Handler hasn't started; DB/thread pool full |
 
-**Cùng một triệu chứng có nhiều tầng nguyên nhân**; cần metric đúng tầng.
+**The same symptom can have causes at multiple layers**; layer-accurate metrics are needed.
 
-## 13. Prioritization và scheduling: ai được gửi trước?
+## 13. Prioritization and Scheduling: Who Gets Sent First?
 
-HTTP/2/HTTP/3 có các cơ chế biểu đạt ưu tiên/tổ chức truyền tải; tùy protocol version và implementation, ứng dụng có thể dùng **Priority** thông tin để gợi ý độ khẩn cấp. Nhưng priority **không phải cam kết** mọi frame của request ưu tiên sẽ luôn được gửi trước.
+HTTP/2 and HTTP/3 have mechanisms to express priority/transmission scheduling; depending on version and implementation, applications can use **Priority** hints to signal urgency. Yet priority **is not a guarantee** that every frame of a higher-priority request always goes out first.
 
-### 13.1. Ưu tiên không xóa ràng buộc thứ tự bên dưới
+### 13.1. Priority Does Not Erase Underlying Ordering Constraints
 
-- **HTTP/1.1 pipelining:** server không được đảo final responses trên connection chỉ vì B ưu tiên hơn A.
-- **HTTP/2:** có thể lên lịch frames từ streams khác nhau, nhưng TCP packet loss vẫn có thể làm stall phần bytes sau.
-- **HTTP/3:** có thể ưu tiên streams, nhưng shared congestion/flow limits và QPACK dependencies vẫn áp dụng.
-- **Gateway/application:** priority chỉ có ích nếu scheduler/rate limiter/pool thực sự tôn trọng theo chính sách.
+- **HTTP/1.1 pipelining:** the server must not reorder final responses on the connection simply because B has higher priority than A.
+- **HTTP/2:** can schedule frames across streams, yet TCP packet loss can still stall trailing bytes.
+- **HTTP/3:** can prioritize streams, yet shared congestion/flow limits and QPACK dependencies still apply.
+- **Gateway/application:** priority only helps if schedulers/rate limiters/pools actually honor it per policy.
 
-### 13.2. Ví dụ nhóm tài nguyên
+### 13.2. Example Resource Grouping
 
-Một trang có thể muốn:
+A page may want:
 
-- HTML/CSS quan trọng hiển thị trước.
-- Ảnh ngoài viewport tải sau.
-- Video streaming không chiếm hết shared bandwidth.
-- API tương tác người dùng có deadline phù hợp.
-- Telemetry gửi với ưu tiên thấp.
+- Critical HTML/CSS rendered first.
+- Off-screen images loaded later.
+- Video streaming not starving shared bandwidth.
+- Interactive user APIs meeting tight deadlines.
+- Telemetry sent at low priority.
 
-Trước khi điều chỉnh priority, thường cần tránh **tải quá nhiều nội dung không cần thiết**, dùng cache và giới hạn concurrency. Một priority field không sửa được SQL N+1 hay slow dependency.
+Before tuning priorities, usually focus on avoiding **loading unnecessary payloads**, using caching, and bounding concurrency. A priority field will not fix N+1 SQL queries or slow dependencies.
 
-### 13.3. Cẩn thận với “HTTP/2 priority tree”
+### 13.3. Be Careful with "HTTP/2 Priority Trees"
 
-HTTP/2 có mô hình ưu tiên ban đầu, nhưng hệ sinh thái đã có cơ chế **extensible priorities** trong tiêu chuẩn bổ sung. Không khẳng định mọi browser/server hiện tại dùng đúng một priority tree cũ hoặc đảm bảo thực hiện scheduling giống nhau.
+HTTP/2 had an original priority model, yet the ecosystem moved toward **extensible priorities** in newer specifications. Never assert every modern browser/server uses the old priority tree or schedules identically.
 
-Khi đo, nên xác minh **implementation/client/gateway thực tế** có sử dụng và tôn trọng tín hiệu ưu tiên nào.
+When measuring, verify which priority signals **actual clients/gateways** emit and honor.
 
-## 14. Queueing ở application: HOL dù HTTP/3 vẫn khỏe
+## 14. Application Queueing: HOL Even When HTTP/3 Is Healthy
 
-Một HTTP/3 connection có thể hoàn toàn khỏe nhưng tất cả requests được forward tới **một backend worker hoặc DB connection** đang xử lý một truy vấn lâu.
+An HTTP/3 connection can be completely healthy while all requests get forwarded to **a single backend worker or DB connection** busy running a long query.
 
 ```mermaid
 sequenceDiagram
@@ -676,55 +676,55 @@ sequenceDiagram
     G->>P: Dispatch /slow
     G->>P: Queue /fast
     P->>D: SQL query /slow
-    Note over P: Slot duy nhất đang bận
+    Note over P: Only slot is busy
     D-->>P: /slow complete
     P-->>G: /slow response
     P->>D: Query /fast
     D-->>P: /fast complete
     P-->>G: /fast response
-    G-->>C: Responses theo tiến triển ứng dụng
+    G-->>C: Responses per application progress
 ```
 
-Ở đây delay của `/fast` đến từ **worker pool**. Chuyển HTTP/2 sang HTTP/3 **không giải quyết** nếu pool vẫn chỉ có một slot.
+Here `/fast`'s delay comes from the **worker pool**. Switching HTTP/2 to HTTP/3 **solves nothing** if the pool still has only one slot.
 
-### 14.1. Những queue nên đo riêng
+### 14.1. Queues That Should Be Measured Separately
 
-1. **Client-side queue:** request chờ connection/stream slot trong client pool.
-2. **CDN/gateway queue:** chờ upstream connection, route limit, rate limit hoặc circuit breaker.
-3. **Server accept/worker queue:** chờ thread/event loop/worker capacity.
-4. **DB connection pool:** chờ một connection tới database.
-5. **DB lock/query queue:** chờ transaction lock hoặc query execution.
-6. **External API queue:** chờ downstream service bị rate limited.
-7. **Application dependency:** phải nhận kết quả A rồi mới biết cách tạo request B.
+1. **Client-side queue:** request waiting for a connection/stream slot in client pool.
+2. **CDN/gateway queue:** waiting for upstream connection, route limit, rate limit, or circuit breaker.
+3. **Server accept/worker queue:** waiting for thread/event loop/worker capacity.
+4. **DB connection pool:** waiting for a database connection.
+5. **DB lock/query queue:** waiting for a transaction lock or query execution.
+6. **External API queue:** waiting on a rate-limited downstream service.
+7. **Application dependency:** needing result A before knowing how to construct request B.
 
-Nếu gộp tất cả vào “network latency”, phương án tối ưu sẽ lệch hướng.
+Lumping all of these into "network latency" points optimization in the wrong direction.
 
-### 14.2. Amdahl và bottleneck chuyển chỗ
+### 14.2. Amdahl and Shifting Bottlenecks
 
-Khi giảm chi phí transport hoặc header compression, bottleneck có thể **chuyển sang backend**. Ví dụ tốc độ mạng cải thiện nhưng DB connection pool vẫn có 10 slots; tăng concurrency của client có thể làm queue lớn hơn và p99 chậm hơn.
+When transport or header compression overhead drops, the bottleneck can **shift to the backend**. For example, network speed improves while the DB connection pool still has 10 slots; raising client concurrency can enlarge queues and worsen p99.
 
-Không tối ưu riêng HTTP version mà bỏ qua end-to-end service capacity.
+Do not optimize HTTP version in isolation while ignoring end-to-end service capacity.
 
-## 15. Proxy, CDN và load balancer: HOL có thể xuất hiện ở từng chặng
+## 15. Proxies, CDNs, and Load Balancers: HOL Can Appear on Each Hop
 
-Trong thực tế, client không nhất thiết nói trực tiếp với origin. Một hệ thống có thể:
+In practice, clients rarely talk directly to origins. A system may look like:
 
 ```mermaid
 flowchart LR
-    B["Browser"] -->|"HTTP/3 trên QUIC"| E["CDN Edge"]
-    E -->|"HTTP/2 trên TCP"| G["API Gateway"]
+    B["Browser"] -->|"HTTP/3 over QUIC"| E["CDN Edge"]
+    E -->|"HTTP/2 over TCP"| G["API Gateway"]
     G -->|"HTTP/1.1 pool"| O["Java Origin"]
     O --> DB["Database"]
 ```
 
-Một browser thấy `h3` **không có nghĩa origin dùng h3**. Ở ví dụ này:
+A browser seeing `h3` **does not mean the origin uses h3**. In this example:
 
-- **B → E:** không có TCP HOL; có thể gặp QUIC congestion/QPACK/application delay.
-- **E → G:** HTTP/2 multiplexing có thể bị TCP HOL khi packet loss trên chặng đó.
-- **G → O:** nếu gateway dùng HTTP/1.1 connections với request ordering hoặc giới hạn pool, có thể xuất hiện tuần tự/queue.
-- **O → DB:** lock/query/pool bottleneck hoàn toàn độc lập HTTP version.
+- **B → E:** no TCP HOL; may still see QUIC congestion/QPACK/application delays.
+- **E → G:** HTTP/2 multiplexing can hit TCP HOL on packet loss on that hop.
+- **G → O:** if the gateway uses HTTP/1.1 connections with request ordering or pool caps, serialization/queueing can happen.
+- **O → DB:** lock/query/pool bottlenecks are completely independent of HTTP version.
 
-### 15.1. Bị chặn ở một hop nhưng không ở hop khác
+### 15.1. Blocked on One Hop, Not Another
 
 ```mermaid
 sequenceDiagram
@@ -737,54 +737,54 @@ sequenceDiagram
     B->>E: Stream 4: GET /fast
     E->>G: HTTP/2 stream 1: GET /slow
     E->>G: HTTP/2 stream 3: GET /fast
-    Note over E,G: TCP mất đoạn dữ liệu upstream
-    G-->>E: Data bị chậm do TCP retransmission
-    Note over E: Browser không có TCP nhưng vẫn chờ CDN upstream
-    E-->>B: Responses khi có đủ dữ liệu upstream
+    Note over E,G: Upstream TCP loses data segment
+    G-->>E: Data delayed by TCP retransmission
+    Note over E: Browser uses no TCP yet still waits on CDN upstream
+    E-->>B: Responses once upstream data is complete
 ```
 
-Đây là lời giải thích vì sao **HTTP/3 ở browser không bảo đảm end-to-end không có TCP HOL**: chặng nội bộ của CDN/gateway vẫn có thể dùng TCP.
+This explains why **HTTP/3 at the browser does not guarantee zero TCP HOL end-to-end**: internal hops of CDNs/gateways may still run over TCP.
 
-### 15.2. L4 và L7 load balancing
+### 15.2. L4 and L7 Load Balancing
 
-- **L4 load balancer:** định tuyến theo flow/socket/transport, không nhất thiết hiểu URL, method hay HTTP stream ID.
-- **L7 proxy/gateway:** hiểu HTTP requests, có thể route khác nhau theo method/authority/path, tạo cache response hoặc limit từng request.
-- Một upstream HTTP/1.1 connection có thể được reuse cho requests của nhiều người dùng; không nên gắn một connection với một user session.
-- Nếu L7 gateway chọn cùng một backend nghẽn cho nhiều requests, hiệu năng vẫn có thể bị HOL ở backend dù frontend dùng multiplexing.
+- **L4 load balancer:** routes by flow/socket/transport without necessarily inspecting URL, method, or HTTP stream IDs.
+- **L7 proxy/gateway:** understands HTTP requests, can route individually by method/authority/path, serve cached responses, or limit per request.
+- An upstream HTTP/1.1 connection can be reused across multiple users' requests; never bind one connection to one user session.
+- If an L7 gateway sends many requests to the same overloaded backend, performance can still suffer backend HOL despite frontend multiplexing.
 
-### 15.3. Đổi HTTP version tại proxy phải giữ semantics
+### 15.3. Translating HTTP Version at Proxies Must Preserve Semantics
 
-Khi proxy đổi h3 ↔ h2 ↔ h1:
+When a proxy converts h3 ↔ h2 ↔ h1:
 
-| Thông tin | Phải giữ/biến đổi đúng |
+| Information | Must Preserve/Transform Properly |
 | --- | --- |
 | Method/URI/authority | `:method`, `:scheme`, `:authority`, `:path` ↔ request line/Host |
 | Response status | `:status` ↔ HTTP/1.1 status line |
 | Body | H3 DATA/QUIC stream ↔ H2 DATA/END_STREAM ↔ h1 Content-Length/chunked |
-| Headers | QPACK/HPACK decode và encode theo chặng |
-| Hop-by-hop fields | Không copy `Connection`/`Transfer-Encoding: chunked` vào h2/h3 |
-| Cache/redirect | Theo HTTP semantics, không đổi vì wire framing |
-| Retry/errors | Không giả định stream reset = HTTP 500; áp policy và idempotency |
+| Headers | QPACK/HPACK decode and encode per hop |
+| Hop-by-hop fields | Do not copy `Connection`/`Transfer-Encoding: chunked` into h2/h3 |
+| Caching/redirects | Follow HTTP semantics; unchanged by wire framing |
+| Retries/errors | Never assume stream reset = HTTP 500; apply policy and idempotency |
 
-**Không có một stream ID hay compression table end-to-end chung** qua các proxies. Dùng `traceparent`/request ID nếu cần correlation.
+**There is no shared end-to-end stream ID or compression table** across proxies. Use `traceparent`/request IDs when correlation is needed.
 
-## 16. Caching: cache HIT có thể loại bỏ hoàn toàn hàng đợi upstream
+## 16. Caching: Cache HITs Can Eliminate Upstream Queues Completely
 
-HOL của một connection chỉ ảnh hưởng **những requests thực sự đi qua connection/chặng đó**. Cache có thể làm một số requests không cần đi qua upstream.
+Connection HOL affects only **requests that actually traverse that connection/hop**. Caching can eliminate requests from reaching upstream altogether.
 
-### 16.1. Browser, CDN và application cache
+### 16.1. Browser, CDN, and Application Caches
 
-| Cache | Nằm ở đâu? | Lợi ích liên quan HOL |
+| Cache | Where It Lives | HOL-Related Benefit |
 | --- | --- | --- |
-| Browser HTTP cache | Client | Fresh HIT có thể bỏ request mạng |
-| Service Worker Cache Storage | Client theo logic ứng dụng | Có thể trả response không chờ network, nhưng phải quản lý freshness riêng |
-| CDN/reverse proxy shared HTTP cache | Edge | HIT giảm requests tới gateway/origin |
-| Application/Redis data cache | Origin hoặc backend | Giảm DB/processing time nếu hit |
-| HPACK/QPACK table | Protocol encoder/decoder | **Không cache response**; chỉ nén header fields |
+| Browser HTTP cache | Client | Fresh HIT can skip network requests |
+| Service Worker Cache Storage | Client per app logic | Can return responses without waiting on network, though freshness must be managed |
+| CDN/reverse proxy shared HTTP cache | Edge | HIT reduces requests to gateway/origin |
+| Application/Redis data cache | Origin or backend | Cuts DB/processing time on hit |
+| HPACK/QPACK table | Protocol encoder/decoder | **Does not cache responses**; compresses header fields only |
 
-Nếu `GET /fast` là CDN HIT, nó có thể hoàn tất sớm không phụ thuộc một origin query `/slow`. Nhưng nếu edge cũng bão hòa CPU/connection hoặc gặp network congestion ở chặng browser, **HIT cũng có thể bị chậm**.
+If `GET /fast` is a CDN HIT, it can finish early independently of an origin `/slow` query. Yet if the edge itself hits CPU/connection saturation or browser-hop congestion, **even a HIT can be slow**.
 
-### 16.2. ETag/304 và body không cần truyền lại
+### 16.2. ETag/304 and Avoiding Body Retransmission
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -793,7 +793,7 @@ If-None-Match: "v7"
 
 ```
 
-Nếu representation chưa thay đổi, origin có thể trả:
+If the representation has not changed, the origin can return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -802,11 +802,11 @@ Cache-Control: public, max-age=60
 
 ```
 
-`304` **không có body**. Cache có thể dùng representation đã lưu để phục vụ request. Điều này giảm bytes body phải truyền và có thể giảm cạnh tranh trên đường mạng, nhưng **không biến HTTP/1.1 pipelining thành multiplexing**.
+`304` **has no body**. The cache can serve its stored representation. This reduces body bytes transmitted and network contention, though **it does not turn HTTP/1.1 pipelining into multiplexing**.
 
-### 16.3. Cache key và content negotiation
+### 16.3. Cache Keys and Content Negotiation
 
-Một API có thể trả tiếng Việt hay tiếng Anh tùy `Accept-Language`:
+An API may return Vietnamese or English depending on `Accept-Language`:
 
 ```http
 GET /v1/help HTTP/1.1
@@ -815,13 +815,13 @@ Accept-Language: vi
 
 ```
 
-Nếu response có `Vary: Accept-Language`, cache cần phân biệt những variants liên quan. Cache key sai có thể trả dữ liệu ngôn ngữ khác và bị nhầm là “sự cố HTTP/3”.
+If the response carries `Vary: Accept-Language`, caches must distinguish relevant variants. A wrong cache key can serve another language and get misdiagnosed as an "HTTP/3 bug".
 
-**Đừng dùng `Cache-Control: public` cho response riêng tư chỉ để giảm HOL.** Đúng semantics và an toàn dữ liệu quan trọng hơn vài mili giây.
+**Never use `Cache-Control: public` on private responses just to reduce HOL.** Semantic correctness and data safety outweigh a few milliseconds.
 
-## 17. Redirect: tạo request mới và có thể đổi connection
+## 17. Redirects: Creating New Requests and Potentially Switching Connections
 
-Redirect là một **HTTP response `3xx` với `Location`**, không phải transport packet retry.
+A redirect is an **HTTP `3xx` response with `Location`**, not transport packet retransmission.
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -830,32 +830,32 @@ Content-Length: 0
 
 ```
 
-Nếu client theo redirect:
+If the client follows the redirect:
 
-1. Kết thúc xử lý response redirect hiện tại.
-2. Tạo **request HTTP mới** tới `Location`.
-3. Đánh giá method/body semantics của status redirect.
-4. Kiểm tra origin/credential scope và lựa chọn connection/version phù hợp.
-5. Có thể dùng một connection khác vì authority/endpoint thay đổi.
+1. Finish handling the current redirect response.
+2. Create a **new HTTP request** to `Location`.
+3. Evaluate method/body semantics of the redirect status.
+4. Check origin/credential scope and pick an eligible connection/version.
+5. May use a different connection because authority/endpoint changed.
 
-### 17.1. Redirect khác HOL
+### 17.1. Redirects Differ from HOL
 
-Nếu request B chờ redirect A vì **B chỉ được tạo khi biết Location của A**, đó là **dependency của ứng dụng/protocol flow**, không nhất thiết là HOL của TCP hoặc HTTP pipeline.
+If request B waits on redirect A because **B can only be created after learning A's Location**, that is an **application/protocol-flow dependency**, not necessarily TCP or HTTP pipeline HOL.
 
-Một waterfall có nhiều requests tuần tự sau `301`/`302` không tự chứng minh HTTP/1.1 FIFO HOL.
+A waterfall showing sequential requests after `301`/`302` does not by itself prove HTTP/1.1 FIFO HOL.
 
-### 17.2. Method retention
+### 17.2. Method Retention
 
-- `307`/`308`: khi tự theo redirect, giữ method/body.
-- `303`: thường chuyển thành GET trừ HEAD.
-- `301`/`302`: có hành vi tương thích lịch sử với một số POST.
-- Khi chuyển sang authority khác, tránh chuyển bearer token/cookie không phù hợp.
+- `307`/`308`: when auto-following, keep method and body.
+- `303`: usually converts to GET except HEAD.
+- `301`/`302`: historical compatibility behaviors with some POSTs.
+- When moving to a different authority, avoid leaking inappropriate bearer tokens/cookies.
 
-HTTP/2/3 stream multiplexing không cho phép bỏ qua logic method/credential này.
+HTTP/2/3 stream multiplexing does not allow skipping these method/credential rules.
 
-## 18. Content negotiation: nhiều representations, nhiều kích thước body
+## 18. Content Negotiation: Multiple Representations, Different Body Sizes
 
-Hai requests cùng URL có thể chọn representations khác nhau:
+Two requests to the same URL can choose different representations:
 
 ```text
 Request A:
@@ -869,66 +869,66 @@ Request B:
   Accept-Language: en
 ```
 
-Response A có thể là PDF lớn, response B có thể là JSON rất nhỏ. Trong HTTP/1.1 **pipelining trên cùng connection**, nếu A đi trước và body PDF cần truyền lâu, response JSON của B phải đợi. Với HTTP/2/3 streams riêng, **scheduler có thể xen kẽ/ưu tiên** bytes của B, dù transport và pool vẫn có giới hạn.
+Response A might be a huge PDF, while response B is a tiny JSON payload. In HTTP/1.1 **pipelining on one connection**, if A goes first and the PDF body takes long to transmit, B's JSON response must wait. With separate HTTP/2/3 streams, **schedulers can interleave/prioritize** B's bytes, subject to transport and pool limits.
 
-### 18.1. Content coding khác HTTP version
+### 18.1. Content Coding Differs from HTTP Version
 
-`Accept-Encoding: gzip, br`/`Content-Encoding: gzip` hoặc `br` liên quan **nén representation body**. Nó có thể giảm bytes truyền, gián tiếp làm ngắn một response lớn và giảm contention.
+`Accept-Encoding: gzip, br`/`Content-Encoding: gzip` or `br` deals with **compressing representation bodies**. It shrinks transmitted bytes, indirectly shortening large responses and reducing contention.
 
-- **HTTP/2 HPACK:** nén header field sections.
-- **HTTP/3 QPACK:** nén header field sections.
-- **gzip/br:** nén body.
-- **HTTP cache:** lưu representation.
-- **Flow control:** giới hạn bytes được gửi/nhận.
+- **HTTP/2 HPACK:** compresses header field sections.
+- **HTTP/3 QPACK:** compresses header field sections.
+- **gzip/br:** compresses bodies.
+- **HTTP cache:** stores representations.
+- **Flow control:** caps sent/received bytes.
 
-Chúng không phải cùng một tính năng.
+They are not the same feature.
 
-### 18.2. Chọn media type đúng
+### 18.2. Selecting the Right Media Type
 
-`Accept: application/pdf` không làm endpoint trở thành HTTP/2 hay HTTP/3. `Content-Type: application/pdf` nói về representation; `406 Not Acceptable`, `415 Unsupported Media Type` là HTTP statuses theo semantics.
+`Accept: application/pdf` does not make an endpoint HTTP/2 or HTTP/3. `Content-Type: application/pdf` describes the representation; `406 Not Acceptable` and `415 Unsupported Media Type` are HTTP semantic statuses.
 
-Nếu API trả response quá lớn/chậm, việc dùng pagination, fields projection, streaming, cache hoặc nén phù hợp có thể quan trọng hơn việc đổi transport.
+If an API returns overly large/slow responses, pagination, field projection, streaming, caching, or proper compression often matter far more than changing transport.
 
-## 19. Transport timeout và HTTP status: phân biệt trước khi chẩn đoán
+## 19. Transport Timeouts and HTTP Statuses: Distinguish Before Diagnosing
 
-Đôi khi client nói “request timeout”, nhưng **chưa chắc có HTTP response**.
+Sometimes clients say "request timeout", yet **there may be no HTTP response at all**.
 
-| Tín hiệu quan sát | Có nhất thiết HTTP response không? | Ý nghĩa |
+| Observed Signal | Necessarily an HTTP Response? | Meaning |
 | --- | --- | --- |
-| `200 OK`/`:status=200` và body hoàn chỉnh | Có | Request thành công theo response |
-| `408 Request Timeout` | Có, nếu server đã gửi | Server timeout theo HTTP semantics |
-| `425 Too Early` | Có | Liên quan xử lý early data có nguy cơ replay |
-| `429 Too Many Requests` | Có | Quota/rate limiting |
-| `502 Bad Gateway` | Có nếu gateway gửi | Gateway gặp upstream response không hợp lệ |
-| `503 Service Unavailable` | Có nếu server/gateway gửi | Tạm không phục vụ theo policy |
-| `504 Gateway Timeout` | Có nếu gateway gửi | Gateway không nhận upstream response kịp |
-| TCP retransmission | **Không** | Transport khôi phục bytes |
-| TCP RST/EOF trước khi đủ response | **Không bắt buộc** | Connection bị cắt/chấm dứt |
-| HTTP/2 `RST_STREAM` | **Không bắt buộc** | Stream bị hủy/lỗi theo protocol |
-| HTTP/2 `GOAWAY` | **Không** | Connection drain/lifecycle signal |
-| HTTP/3 QUIC `RESET_STREAM` | **Không bắt buộc** | Một QUIC stream bị reset |
-| HTTP/3 `GOAWAY` | **Không** | Graceful drain ở HTTP/3 |
-| QUIC `CONNECTION_CLOSE` | **Không bắt buộc** | Đóng transport connection |
-| QPACK blocked field section | **Chưa thể kết luận** | HEADERS chờ dynamic insert |
-| TLS handshake failure | **Không** | Thất bại trước HTTP response |
+| `200 OK`/`:status=200` and complete body | Yes | Response succeeded |
+| `408 Request Timeout` | Yes, if server sent it | Server timeout per HTTP semantics |
+| `425 Too Early` | Yes | Handling early data exposed to replay risk |
+| `429 Too Many Requests` | Yes | Quota/rate limiting |
+| `502 Bad Gateway` | Yes if gateway sent it | Gateway hit invalid upstream response |
+| `503 Service Unavailable` | Yes if server/gateway sent it | Temporarily unavailable per policy |
+| `504 Gateway Timeout` | Yes if gateway sent it | Gateway did not get upstream response in time |
+| TCP retransmission | **No** | Transport recovering bytes |
+| TCP RST/EOF before complete response | **Not necessarily** | Connection cut/terminated |
+| HTTP/2 `RST_STREAM` | **Not necessarily** | Stream canceled/errored per protocol |
+| HTTP/2 `GOAWAY` | **No** | Connection drain/lifecycle signal |
+| HTTP/3 QUIC `RESET_STREAM` | **Not necessarily** | One QUIC stream reset |
+| HTTP/3 `GOAWAY` | **No** | Graceful drain in HTTP/3 |
+| QUIC `CONNECTION_CLOSE` | **Not necessarily** | Transport connection closed |
+| QPACK blocked field section | **Indeterminate yet** | HEADERS waiting on dynamic insert |
+| TLS handshake failure | **No** | Failed before HTTP response |
 
-**Một response có status `200` nhưng body chưa đầy đủ** vẫn có thể bị lỗi nếu stream bị reset giữa chừng. HTTP success phải được đánh giá theo **response hoàn chỉnh** và yêu cầu integrity của ứng dụng.
+**A response with status `200` yet incomplete body** can still fail if the stream resets mid-way. HTTP success must be evaluated by **complete response** and application integrity requirements.
 
-### 19.1. “HTTP status 0” không phải chuẩn
+### 19.1. "HTTP Status 0" Is Not Standard
 
-Một số SDK dùng `status=0` để biểu diễn network failure. Đó là quy ước nội bộ; **HTTP không định nghĩa status code 0**. Khi phân tích HOL hoặc timeout, cần phân loại **no response** khác **`504` thật**.
+Some SDKs use `status=0` to represent a network failure. That is an internal convention; **HTTP defines no status code 0**. When analyzing HOL or timeouts, separate **no response** from an actual **`504`**.
 
-### 19.2. Lỗi transport không nhất thiết là HOL
+### 19.2. A Transport Error Is Not Necessarily HOL
 
-Một TCP reset có thể chấm dứt tất cả HTTP/2 streams trên connection. Đây là **connection failure**, không đồng nghĩa có một phần tử đứng đầu hàng đang làm các phần tử khác chờ. Một TCP segment mất nhưng được khôi phục thành công có thể gây **transport HOL tạm thời** mà không làm request fail.
+A TCP reset can terminate all HTTP/2 streams on a connection. That is a **connection failure**, not a head item making trailing items wait. Conversely, a lost TCP segment recovered successfully can cause **temporary transport HOL** without failing requests.
 
-Tách hai loại sự kiện: **stall có phục hồi** và **failure không có response hoàn chỉnh**.
+Separate two event types: **recoverable stalls** and **failures lacking complete responses**.
 
-## 20. Retry, idempotency và side effect khi response bị mất
+## 20. Retries, Idempotency, and Side Effects When Responses Are Lost
 
-HOL có thể khiến request đến hạn timeout. Nhưng retry khi không biết server đã xử lý đến đâu có thể gây vấn đề nghiệp vụ nghiêm trọng.
+HOL can push requests past timeout deadlines. Yet retrying without knowing how far the server processed can cause serious business bugs.
 
-### 20.1. Một POST commit rồi connection bị lỗi
+### 20.1. A POST Commits, Then the Connection Fails
 
 ```mermaid
 sequenceDiagram
@@ -940,25 +940,25 @@ sequenceDiagram
     C->>G: POST /v1/orders
     G->>O: Forward POST
     O->>D: COMMIT order #123
-    D-->>O: Đã commit
-    Note over C,G: TCP/QUIC connection lỗi hoặc deadline hết
+    D-->>O: Committed
+    Note over C,G: TCP/QUIC connection fails or deadline expires
     O-->>G: 201 Created + Location
-    Note over C: Chưa biết kết quả transaction
+    Note over C: Transaction outcome uncertain
 ```
 
-Client **không nhận `201`** không chứng minh đơn **chưa** được tạo. Dù connection lỗi là do HOL, packet loss hay proxy timeout, logic retry vẫn phải đúng.
+The client **not receiving `201`** does not prove the order was **not** created. Whether the connection failed from HOL, packet loss, or proxy timeout, retry logic must stay sound.
 
-### 20.2. Method semantics
+### 20.2. Method Semantics
 
-| Method | Thuộc tính HTTP cơ bản | Cân nhắc retry |
+| Method | Core HTTP Property | Retry Considerations |
 | --- | --- | --- |
-| `GET`/`HEAD` | Safe, idempotent | Thường retry có kiểm soát nếu lỗi tạm thời và app triển khai đúng |
-| `PUT` | Idempotent về intended effect | Cần xét preconditions, version tài nguyên và side effects |
-| `DELETE` | Idempotent về intended effect | Retry có thể nhận status khác, không nhất thiết sai |
-| `POST` | Không idempotent mặc định | Cần idempotency key được server hỗ trợ hoặc đối soát |
-| `PATCH` | Không idempotent mặc định | Tùy patch semantics và hợp đồng |
+| `GET`/`HEAD` | Safe, idempotent | Usually safe to retry in controlled way on transient errors if app obeys semantics |
+| `PUT` | Idempotent in intended effect | Weigh preconditions, resource version, and side effects |
+| `DELETE` | Idempotent in intended effect | Retries may yield different status, not necessarily wrong |
+| `POST` | Not idempotent by default | Needs server-supported idempotency key or reconciliation |
+| `PATCH` | Not idempotent by default | Depends on patch semantics and contract |
 
-Đừng nghĩ HTTP/2/3 tự biến `POST` thành safe chỉ vì stream có ID riêng hoặc QUIC hỗ trợ loss recovery.
+Do not think HTTP/2/3 makes `POST` safe just because streams have IDs or QUIC supports loss recovery.
 
 ### 20.3. Idempotency-Key
 
@@ -971,64 +971,64 @@ Idempotency-Key: order-req-abc123
 {"productId":42,"quantity":1}
 ```
 
-HTTP/2/3 cũng có thể mang field này trong header field section tương ứng. Tuy nhiên:
+HTTP/2/3 can carry this field in their header field sections too. However:
 
-- `Idempotency-Key` chỉ hiệu quả khi **server thực sự triển khai** hợp đồng.
-- Server cần ràng buộc key với payload/operation, lưu outcome và xử lý concurrent duplicate.
-- Client vẫn phải xét timeout/retry budget/backoff.
-- Một `504` do gateway tạo có thể xảy ra **sau khi origin commit**.
+- `Idempotency-Key` works only when **the server actually implements** the contract.
+- The server must bind the key to payload/operation, store the outcome, and handle concurrent duplicates.
+- The client must still enforce timeouts, retry budgets, and backoff.
+- A gateway-generated `504` can happen **after the origin committed**.
 
-### 20.4. Retry amplification
+### 20.4. Retry Amplification
 
-Nếu client retry 3 lần, gateway retry 3 lần và backend adapter retry 3 lần, một lỗi có thể khuếch đại tải rất nhanh, khiến queue/latency tệ hơn. Cần chọn layer retry, tổng deadline, jitter và giới hạn attempts.
+If the client retries 3 times, the gateway retries 3 times, and the backend adapter retries 3 times, one failure can multiply load rapidly, worsening queues and latency. Pick one retry layer, total deadline, jitter, and attempt caps.
 
-**Giảm HOL không thay yêu cầu transaction safety.**
+**Reducing HOL does not replace transaction safety requirements.**
 
-## 21. Khi nào HTTP/3 cải thiện so với HTTP/2?
+## 21. When Does HTTP/3 Improve on HTTP/2?
 
-HTTP/3 thường đáng xem xét khi:
+HTTP/3 is typically worth evaluating when:
 
-- Client có nhiều concurrent HTTP requests trên cùng origin.
-- Mạng có packet loss/jitter khiến **TCP transport HOL** đáng kể.
-- Hạ tầng/CDN hỗ trợ QUIC tốt, UDP path ổn định.
-- Connection được tái sử dụng đủ lâu để lợi ích bù chi phí setup.
-- Server/edge có đủ capacity, không bị DB/worker queue thống trị.
-- QPACK/flow-control settings hợp lý, không tạo stalls mới.
+- Clients issue many concurrent HTTP requests to the same origin.
+- Networks suffer packet loss/jitter making **TCP transport HOL** significant.
+- Infrastructure/CDNs support QUIC well with stable UDP paths.
+- Connections are reused long enough for gains to outweigh setup cost.
+- Servers/edges have sufficient capacity, not dominated by DB/worker queues.
+- QPACK and flow-control settings are tuned cleanly without creating new stalls.
 
-Nhưng HTTP/3 **không mặc nhiên tốt hơn** khi:
+Conversely, HTTP/3 **is not automatically better** when:
 
-- Network loss thấp và HTTP/2/TCP đã ổn định.
-- Backend là bottleneck chiếm phần lớn latency.
-- UDP 443 bị chặn hoặc middlebox gây fallback.
-- Connection mới, handshake/resumption chưa có lợi thế.
-- Workload chỉ một request nhỏ, ít concurrency.
-- Header fields có nhiều QPACK blocked references.
-- H3 implementation/config chưa được tune hoặc quan sát đủ.
-- Cache/route/auth gây chi phí cao bất kể protocol.
+- Network loss is low and HTTP/2/TCP is already healthy.
+- Backend processing dominates latency.
+- UDP 443 is blocked or middleboxes trigger fallback.
+- Connections are short-lived, lacking handshake/resumption advantage.
+- Workloads issue single small requests with little concurrency.
+- Header fields trigger frequent QPACK blocked references.
+- H3 implementation/config is untuned or lacks observability.
+- Caching, routing, or auth dominates cost regardless of protocol.
 
-### 21.1. So sánh phải kiểm soát biến
+### 21.1. Controlled Comparisons Must Hold Variables Constant
 
-Để kết luận h3 tốt hơn h2 về HOL, so sánh cần cùng:
+To conclude h3 outperforms h2 on HOL, comparisons must hold equal:
 
-1. URL/method/request body và response size.
-2. Cache state (HIT/MISS, warm/cold), content negotiation và compression.
+1. URL/method/request body and response sizes.
+2. Cache state (HIT/MISS, warm/cold), content negotiation, and compression.
 3. Network RTT/loss/bandwidth.
-4. Backend workload, DB/query state và worker pool.
-5. Keep-alive/warm connection vs cold handshake.
-6. Number of concurrent requests và deadlines.
-7. Percentiles (p50/p95/p99), không chỉ trung bình.
-8. Actual protocol per hop; h3 ở browser không chứng minh upstream không có TCP.
-9. Retry/fallback attempts và các request không hoàn tất.
+4. Backend workload, DB/query state, and worker pools.
+5. Keep-alive/warm connections vs cold handshakes.
+6. Number of concurrent requests and deadlines.
+7. Percentiles (p50/p95/p99), not averages alone.
+8. Actual protocol per hop; browser h3 does not prove upstream uses no TCP.
+9. Retry/fallback attempts and incomplete requests.
 
-Nếu không kiểm soát, một `/fast` nhanh hơn trong thử nghiệm có thể do **cache HIT**, không phải QUIC.
+Without controls, a faster `/fast` in testing could simply be a **cache HIT**, not QUIC.
 
-## 22. Java 17 thực hành: tạo server chậm/nhanh để quan sát queueing
+## 22. Java 17 Practice: Building Slow/Fast Servers to Observe Queueing
 
-Bài lab dùng **JDK 17** và module `jdk.httpserver` để tạo hai endpoint HTTP/1.1 local. Nó giúp phân biệt **gọi tuần tự ở client** với **gọi đồng thời qua nhiều connection**. Nó **không tự là server HTTP/2/HTTP/3** và **không chứng minh pipelining**.
+This lab uses **JDK 17** and the `jdk.httpserver` module to run two local HTTP/1.1 endpoints. It helps distinguish **sequential client calls** from **concurrent calls across multiple connections**. It **is not itself an HTTP/2/HTTP/3 server** and **does not demonstrate pipelining**.
 
-**Không cần chạy bất kỳ code nào trong bước soạn tài liệu này.** Người học có thể tự chạy trong môi trường Java 17 sau khi đọc và hiểu các giới hạn.
+**No code needs to be executed while authoring this material.** Learners can run it locally in a Java 17 environment after reading and understanding its scope.
 
-### 22.1. HTTP/1.1 local server với hai handlers
+### 22.1. Local HTTP/1.1 Server with Two Handlers
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -1043,7 +1043,7 @@ import java.util.concurrent.Executors;
 public final class LocalHolLabServer {
     static void handle(HttpExchange exchange, long millis) throws IOException {
         try {
-            // Giới hạn lab ở GET, không có auth/transaction thật.
+            // Lab restricted to GET, no real auth/transactions.
             if (!"GET".equals(exchange.getRequestMethod())) {
                 exchange.getResponseHeaders().set("Allow", "GET");
                 exchange.sendResponseHeaders(405, -1);
@@ -1086,7 +1086,7 @@ public final class LocalHolLabServer {
         server.createContext("/fast",
             exchange -> handle(exchange, 20));
 
-        // Nhiều workers để hai handlers có thể chạy đồng thời.
+        // Multiple workers so both handlers can execute concurrently.
         server.setExecutor(Executors.newFixedThreadPool(8));
         server.start();
         System.out.println("Lab: http://127.0.0.1:8080");
@@ -1094,26 +1094,26 @@ public final class LocalHolLabServer {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `/slow` và `/fast` **giả lập** thời gian xử lý bằng `Thread.sleep`.
-- Server có thread pool để không cố ý đặt toàn bộ handlers vào một worker duy nhất.
-- `Cache-Control: no-store` giúp tránh nhầm browser/client HTTP cache HIT với thời gian xử lý.
-- `Content-Length` được server quản lý dựa trên `body.length`, **không phải String.length()**.
-- Chỉ bind `127.0.0.1`, không mở endpoint lab ra mạng công cộng.
-- `HttpServer` của JDK minh họa HTTP/1.x local; không dùng nó để đo HTTP/2/TCP HOL hoặc QUIC.
+- `/slow` and `/fast` **simulate** processing time via `Thread.sleep`.
+- The server uses a thread pool so all handlers are not forced onto a single worker.
+- `Cache-Control: no-store` prevents confusing browser/client HTTP cache HITs with server processing times.
+- `Content-Length` is set by the server from `body.length`, **not `String.length()`**.
+- Bind only `127.0.0.1`; never expose lab endpoints to public networks.
+- JDK's `HttpServer` illustrates local HTTP/1.x; do not use it to measure HTTP/2/TCP HOL or QUIC.
 
-### 22.2. Biên dịch và chạy trong thư mục lab
+### 22.2. Compiling and Running in a Lab Directory
 
 ```bash
-# Tại thư mục chỉ chứa LocalHolLabServer.java của bài lab:
+# In a directory containing only the lab's LocalHolLabServer.java:
 javac --add-modules jdk.httpserver LocalHolLabServer.java
 java --add-modules jdk.httpserver LocalHolLabServer
 ```
 
-Nếu port 8080 đã bị ứng dụng khác chiếm, đổi port một cách nhất quán trong server và client. Đây là ví dụ **dành cho môi trường người học**, không phải lệnh worker cần thực thi trong repository.
+If port 8080 is taken by another application, change the port consistently in server and client. This is an example **for learners' environments**, not commands to execute in the repository.
 
-### 22.3. Client gọi tuần tự bằng Java HttpClient
+### 22.3. Sequential Calls with Java HttpClient
 
 ```java
 import java.net.URI;
@@ -1152,9 +1152,9 @@ public final class SequentialHolDemo {
 }
 ```
 
-Khi chạy, thời gian **tổng** của hai requests có thể gần mức `800 + 20 ms` cộng overhead. Điều này minh họa **client serialization**; chưa chứng minh server xử lý pipeline hay có transport HOL.
+When run, the **combined** duration of both requests is around `800 + 20 ms` plus overhead. This demonstrates **client serialization**; it does not show server pipelining or transport HOL.
 
-### 22.4. Client gọi đồng thời bằng sendAsync
+### 22.4. Concurrent Calls with sendAsync
 
 ```java
 import java.net.URI;
@@ -1202,88 +1202,88 @@ public final class ConcurrentHolDemo {
 }
 ```
 
-Điều cần quan sát:
+Observations to make:
 
-1. Cả hai `sendAsync` được gọi trước khi chờ `allOf`.
-2. `fast` **có thể hoàn tất trước** `slow` khi server đủ workers.
-3. Với HTTP/1.1, client **có thể dùng hai TCP connections** cho requests đồng thời.
-4. **`sendAsync` không tự chứng minh HTTP/1.1 pipelining** hoặc HTTP/2 multiplexing.
-5. Thời gian đo có overhead của Java scheduling, connection setup và local runtime.
-6. `allOf` đợi cả hai; việc in kết quả sau `allOf` theo thứ tự lập trình **không phải thứ tự wire**.
-7. `whenComplete` minh họa hoàn tất tương đối, nhưng in từ threads khác có thể không có thứ tự chính xác tới từng nanosecond.
+1. Both `sendAsync` calls launch before awaiting `allOf`.
+2. `fast` **can finish before** `slow` when the server has enough workers.
+3. With HTTP/1.1, the client **can open two TCP connections** for concurrent requests.
+4. **`sendAsync` does not prove HTTP/1.1 pipelining** or HTTP/2 multiplexing.
+5. Measured times include Java scheduling, connection setup, and local runtime overhead.
+6. `allOf` awaits both; printing results after `allOf` in code order **is not wire order**.
+7. `whenComplete` shows relative completion, though printing from different threads does not guarantee nanosecond-precise print ordering.
 
-### 22.5. Muốn kiểm chứng pipelining thật thì sao?
+### 22.5. How Would You Actually Prove Real Pipelining?
 
-Bạn cần chứng minh trên **một HTTP/1.1 TCP connection** rằng:
+You must prove on **one HTTP/1.1 TCP connection** that:
 
 ```text
-t0: GET /slow được gửi
-t1: GET /fast được gửi
-t2: Final response /slow bắt đầu/hoàn tất
-t3: Final response /fast bắt đầu/hoàn tất
+t0: GET /slow sent
+t1: GET /fast sent
+t2: Final response /slow starts/completes
+t3: Final response /fast starts/completes
 
-Điều kiện pipeline:
-  t1 < thời điểm nhận final response /slow.
+Pipeline condition:
+  t1 < time final response /slow is received.
 ```
 
-Một raw-socket client có thể gửi hai GET trước khi đọc response, nhưng server/proxy phải hỗ trợ tình huống đó đúng cách. Không dùng kết quả của `sendAsync`, “connection reused” hoặc hai `CompletableFuture` làm bằng chứng pipeline.
+A raw-socket client can write two GETs before reading responses, provided the server/proxy handles that case properly. Never use `sendAsync` output, "connection reused", or two `CompletableFuture`s as proof of pipelining.
 
-**Trong lab production-like, đo theo HTTP/2 server hoặc HTTP/3 server có hỗ trợ thực**, không “ép” JDK local `HttpServer` thành h2/h3 bằng việc thêm header.
+**In production-like labs, measure against a real HTTP/2 or HTTP/3 server**, never trying to "trick" the JDK local `HttpServer` into h2/h3 by adding headers.
 
-## 23. curl: quan sát version và thời gian, không coi cờ là kết quả
+## 23. curl: Observing Version and Timing, Not Treating Flags as Outcomes
 
-### 23.1. Kiểm tra công cụ
+### 23.1. Check Tool Capabilities
 
 ```bash
 curl --version
 ```
 
-Các bản `curl` có thể được build khác nhau về hỗ trợ HTTP2/HTTP3. Nếu binary thiếu HTTP/3/QUIC, `--http3` hoặc `--http3-only` không phải lệnh hợp lệ để kết luận endpoint không hỗ trợ.
+`curl` builds vary in HTTP2/HTTP3 support. If the binary lacks HTTP/3/QUIC, `--http3` or `--http3-only` errors cannot conclude the endpoint lacks support.
 
-### 23.2. Đo endpoint lab HTTP/1.1
+### 23.2. Measuring the HTTP/1.1 Lab Endpoint
 
 ```bash
-# Local server của bài lab:
+# Local server from the lab:
 curl --verbose --http1.1 \
   http://127.0.0.1:8080/slow
 
 curl --verbose --http1.1 \
   http://127.0.0.1:8080/fast
 
-# Hai URLs trong cùng phiên curl có thể được request tuần tự
-# và có thể reuse TCP connection; KHÔNG tự chứng minh pipelining.
+# Two URLs in one curl session may execute sequentially
+# and reuse the TCP connection; DOES NOT prove pipelining.
 curl --verbose --http1.1 \
   http://127.0.0.1:8080/slow \
   http://127.0.0.1:8080/fast
 ```
 
-Nếu muốn đo chính xác gửi request B trước hay sau nhận response A, phải nhìn **thời điểm request bytes được gửi trên cùng socket**. Verbose log về reuse chỉ nói về **connection reuse**, không đủ chứng minh pipelining.
+To determine accurately whether request B was sent before or after receiving response A, examine **when request bytes were written on the same socket**. Verbose logs about reuse show **connection reuse**, insufficient to prove pipelining.
 
-### 23.3. Quan sát HTTP/2/3 ở endpoint hỗ trợ
+### 23.3. Observing HTTP/2/3 on Supporting Endpoints
 
 ```bash
-# Host ví dụ: thay bằng HTTPS endpoint thật được phép kiểm thử.
+# Example host: replace with a real HTTPS endpoint you are permitted to test.
 curl --verbose --http1.1 \
   'https://api.example.test/v1/products/42'
 
 curl --verbose --http2 \
   'https://api.example.test/v1/products/42'
 
-# Chỉ nếu curl build hỗ trợ HTTP/3/QUIC:
+# Only if curl build supports HTTP/3/QUIC:
 curl --verbose --http3 \
   'https://api.example.test/v1/products/42'
 
-# Cần HTTP/3, không fallback theo chế độ công cụ:
+# Require HTTP/3, no fallback per tool option:
 curl --verbose --http3-only \
   'https://api.example.test/v1/products/42'
 ```
 
-- `--http2` có thể thương lượng h2 qua ALPN với HTTPS nhưng không đảm bảo server chọn h2.
-- `--http3` có thể dùng cơ chế fallback phù hợp của curl; `--http3-only` là chế độ nghiêm ngặt hơn.
-- **Cần nhìn version thực tế**, không chỉ nhìn cờ dòng lệnh.
-- Một request đơn lẻ không chứng minh việc giảm HOL giữa nhiều concurrent streams.
+- `--http2` may negotiate h2 via ALPN over HTTPS yet does not guarantee the server selects h2.
+- `--http3` can use curl's fallback mechanics; `--http3-only` is stricter.
+- **Inspect the actual negotiated version**, not just command-line flags.
+- One isolated request does not prove reduced HOL across concurrent streams.
 
-### 23.4. Tách thời gian trong curl
+### 23.4. Splitting Timings in curl
 
 ```bash
 curl --silent --show-error --output /dev/null \
@@ -1291,55 +1291,55 @@ curl --silent --show-error --output /dev/null \
   --http2 'https://api.example.test/v1/products/42'
 ```
 
-Dòng lệnh trên có các dấu xuống dòng chỉ để dễ đọc. Những mốc như `time_starttransfer` là **thời gian theo góc nhìn curl**, không tách được hoàn toàn queueing/backend/TCP HOL chỉ bằng một request. Với concurrent requests, cần kết hợp timestamps và connection/stream metadata.
+The line above is wrapped for readability. Metrics like `time_starttransfer` reflect **curl's perspective**, unable on a single request to separate queueing, backend time, and TCP HOL. For concurrent requests, pair timestamps with connection/stream metadata.
 
-**Không tạo “benchmark” dựa vào một lần curl trên mạng ngẫu nhiên.** Cần nhiều lần, cùng điều kiện, percentiles và phân tích cache.
+**Never build a "benchmark" from one ad-hoc curl run.** Multiple runs, identical conditions, percentiles, and cache controls are needed.
 
-### 23.5. `--compressed` không phải bật HPACK
+### 23.5. `--compressed` Does Not Enable HPACK
 
 ```bash
 curl --include --compressed --http2 \
   'https://api.example.test/v1/products/42'
 ```
 
-`--compressed` đề cập **content encoding** của response. HPACK đi cùng HTTP/2 framing; QPACK đi cùng HTTP/3. Việc giảm body size bằng gzip/br có thể ảnh hưởng latency, nhưng không chứng minh loại HOL nào đang tồn tại.
+`--compressed` controls response **content encoding**. HPACK comes with HTTP/2 framing; QPACK comes with HTTP/3. Shrinking body size with gzip/br can improve latency, yet proves nothing about which type of HOL exists.
 
-## 24. Browser Network waterfall: cách đọc tránh kết luận sai
+## 24. Browser Network Waterfall: How to Read Without Wrong Conclusions
 
-Một waterfall có thể cho thấy requests chờ trong các giai đoạn khác nhau. Tên cột/giai đoạn phụ thuộc trình duyệt và phiên bản; không nên suy một chẩn đoán duy nhất chỉ từ màu sắc thanh.
+A waterfall can show requests waiting across different stages. Column/phase names depend on browser and version; never deduce a single diagnosis from bar colors alone.
 
-### 24.1. Những thứ nên mở trong DevTools
+### 24.1. What to Inspect in DevTools
 
-- **Protocol:** `http/1.1`, `h2`, `h3` nếu UI có hiển thị.
-- **Initiator / dependency:** request được JavaScript tạo sau response trước hay tạo đồng thời?
+- **Protocol:** `http/1.1`, `h2`, `h3` if shown in the UI.
+- **Initiator / dependency:** was the request triggered by JavaScript after an earlier response or created concurrently?
 - **Queued/Stalled:** client-side scheduler/pool/priority.
-- **DNS/Connect/SSL:** chi phí thiết lập kết nối nếu có.
-- **Waiting (TTFB):** thời gian chờ byte đầu; gồm nhiều yếu tố.
-- **Content download:** thời gian tải body.
-- **Transferred / cache / Service Worker:** request có thực sự đi qua network hay không.
-- **Size, Content-Length, Content-Encoding:** response có lớn hoặc streaming không.
-- **Waterfall timestamps:** request start/end, thời gian chồng lấn.
+- **DNS/Connect/SSL:** connection establishment overhead if any.
+- **Waiting (TTFB):** waiting for first byte; encompasses multiple factors.
+- **Content download:** reading the body.
+- **Transferred / cache / Service Worker:** whether the request actually hit the network.
+- **Size, Content-Length, Content-Encoding:** whether the response is large or streaming.
+- **Waterfall timestamps:** request start/end and overlapping intervals.
 
-### 24.2. Vì sao “Stalled” không đồng nghĩa TCP HOL?
+### 24.2. Why "Stalled" Does Not Equal TCP HOL
 
-Một trình duyệt có thể hiển thị “Stalled/Queued” khi:
+A browser can display "Stalled/Queued" when:
 
-- Đang chờ connection slot HTTP/1.1.
-- Đang chờ scheduling/priority.
-- Đang chờ HTTP/2 max concurrent streams.
-- Resource bị cache/Service Worker/extension ảnh hưởng.
-- Client app chưa thật sự gửi request.
-- Network stack đang chờ một điều kiện khác.
+- Waiting for an HTTP/1.1 connection slot.
+- Waiting on scheduling/priority.
+- Waiting on HTTP/2 max concurrent streams.
+- Resource affected by cache/Service Worker/extensions.
+- Client app has not really dispatched the request yet.
+- Network stack awaits another condition.
 
-**TCP HOL là giả thuyết cụ thể**; muốn khẳng định cần dấu hiệu missing TCP bytes/retransmission cùng thời điểm, không chỉ một nhãn UI.
+**TCP HOL is a specific hypothesis**; confirming it requires signs of missing TCP bytes/retransmissions at the same timestamp, not merely a UI label.
 
-### 24.3. HTTP/3 ở browser chỉ nói về chặng browser
+### 24.3. HTTP/3 in Browser Applies Only to the Browser Hop
 
-Một request được hiển thị `h3` có thể nhận response từ CDN, còn CDN dùng `h2`/TCP tới origin. Nếu origin chậm do TCP packet loss ở upstream, browser vẫn thấy response muộn dù **không dùng TCP ở chặng đầu**.
+A request labeled `h3` may be served via a CDN using `h2`/TCP to the origin. If the origin stalls due to upstream TCP packet loss, the browser still experiences a delayed response even though **it used no TCP on the first hop**.
 
-## 25. Distributed tracing: tách “đến server”, “xử lý” và “trả về”
+## 25. Distributed Tracing: Separating "Reaching Server", "Processing", and "Returning"
 
-Một trace hữu ích nên thể hiện các chặng:
+A useful trace should capture stages:
 
 ```text
 Client:
@@ -1366,26 +1366,26 @@ Origin:
   response_body_complete
 ```
 
-Không nhất thiết mọi hạ tầng đều hỗ trợ tất cả timestamps. Nhưng nếu **handler /fast kết thúc sau 20 ms, gateway đã nhận response nhưng client chờ 800 ms**, hãy tìm **outbound queue/framing/TCP/flow-control**. Nếu handler /fast **chưa được khởi động** cho tới khi /slow xong, hãy tìm **worker/pool/application queue**.
+Not every infrastructure captures all timestamps. Yet if **the `/fast` handler finished in 20 ms and the gateway received the response while the client waited 800 ms**, inspect **outbound queues/framing/TCP/flow-control**. If `/fast` **never started executing** until `/slow` finished, inspect **workers/pools/application queues**.
 
-### 25.1. Ghi connection ID và stream ID đúng phạm vi
+### 25.1. Record Connection IDs and Stream IDs Within Scope
 
-- **TCP connection ID**: chỉ có ý nghĩa trên một chặng/implementation.
-- **HTTP/2 stream ID**: chỉ có ý nghĩa trên một HTTP/2 connection.
-- **QUIC stream ID**: chỉ có ý nghĩa trên QUIC connection tương ứng.
-- **QUIC connection ID**: transport identifier, không phải identity của user.
-- **Request trace ID**: dùng để correlation nhiều chặng, với chính sách trust và privacy phù hợp.
+- **TCP connection ID**: meaningful only on one hop/implementation.
+- **HTTP/2 stream ID**: meaningful only on one HTTP/2 connection.
+- **QUIC stream ID**: meaningful only on that QUIC connection.
+- **QUIC connection ID**: transport identifier, not user identity.
+- **Request trace ID**: used for cross-hop correlation under appropriate trust and privacy policies.
 
-Một proxy đổi h3 → h2 → h1 làm stream IDs thay đổi; đừng cố match chúng như một ID end-to-end.
+A proxy converting h3 → h2 → h1 changes stream IDs; never try matching them as one end-to-end ID.
 
-### 25.2. Ví dụ điều tra hai requests
+### 25.2. Example Investigation of Two Requests
 
 ```text
 Client:
-  t=0 ms    /slow request được gửi
-  t=1 ms    /fast request được gửi
-  t=850 ms  /slow response hoàn chỉnh
-  t=860 ms  /fast response hoàn chỉnh
+  t=0 ms    /slow request sent
+  t=1 ms    /fast request sent
+  t=850 ms  /slow response complete
+  t=860 ms  /fast response complete
 
 Server:
   t=0 ms    /slow handler start
@@ -1394,244 +1394,244 @@ Server:
   t=800 ms  /slow handler done
 ```
 
-Dữ liệu giả định này **phù hợp với một ràng buộc sau khi handler hoàn tất**, nhưng **chưa đủ để kết luận do HTTP/1.1 pipeline FIFO** nếu chưa biết version, connection mapping, gateway buffering và transport state.
+This hypothetical data **is consistent with a post-handler constraint**, yet **insufficient to prove HTTP/1.1 pipeline FIFO** without knowing version, connection mapping, gateway buffering, and transport state.
 
-Một chẩn đoán tốt là **nêu giả thuyết + dữ liệu cần thêm**, không tự nhảy từ hai timestamps tới một kết luận duy nhất.
+Good diagnostics **propose hypotheses + needed evidence**, rather than leaping from two timestamps to a single conclusion.
 
-## 26. Các tình huống thường bị nhầm với HOL
+## 26. Situations Often Confused with HOL
 
-| Tình huống | Có phải HOL theo nghĩa cụ thể nào? | Cách phân biệt |
+| Situation | Is It HOL in Any Specific Sense? | How to Distinguish |
 | --- | --- | --- |
-| Một GET chạy SQL 5 giây, không ảnh hưởng GET khác | Không nhất thiết | Kiểm tra request khác có bị buộc chờ không |
-| GET B bị gửi sau khi JS await GET A | App sequencing/dependency | Xem request creation time |
-| HTTP/1.1 pipelining A trước B, B sẵn sàng nhưng không được gửi | **HTTP protocol-level HOL** | Cùng TCP connection, request B gửi sớm, final response B chờ A |
-| H1 A/B đi qua hai TCP connections | Không có FIFO chung ở HTTP | Connection IDs |
-| HTTP/2 B chậm đúng lúc TCP retransmission | Có thể **transport HOL** | TCP loss/sequence, frame timing |
-| H2 DATA đứng vì WINDOW_UPDATE thiếu | Flow-control blocking | Flow-control counters |
-| H3 B chờ QPACK insert | Header-decompression dependency | Encoder stream và blocked counters |
-| H3 nhiều streams chậm cùng RTT tăng | Shared congestion hoặc backend | Loss/RTT, queue metrics |
-| Gateway upstream pool hết slot | Pool queueing/HOL tài nguyên | Wait time, active connections |
-| CDN trả cache HIT nhanh | Không cần origin queue | HIT/MISS logs |
-| 308 → request mới tới host khác | Redirect dependency | Location và request chain |
-| 504 từ gateway | HTTP timeout response | Upstream logs, deadline, không tự suy transport HOL |
-| 200 headers nhưng body bị reset | Transfer failure | Content framing, stream reset |
-| POST retry tạo hai đơn | Idempotency/business issue | Transaction and idempotency logs |
+| One GET runs a 5s SQL query, others unaffected | Not necessarily | Check whether another request was forced to wait |
+| GET B sent after JS awaits GET A | App sequencing/dependency | Inspect request creation time |
+| HTTP/1.1 pipelining A before B; B ready yet withheld | **HTTP protocol-level HOL** | Same TCP connection, B sent early, final response B waits for A |
+| H1 A/B travel on two TCP connections | No shared HTTP FIFO | Connection IDs |
+| HTTP/2 B slows during TCP retransmission | Possible **transport HOL** | TCP loss/sequence, frame timing |
+| H2 DATA stalls due to exhausted WINDOW_UPDATE | Flow-control blocking | Flow-control counters |
+| H3 B waits on QPACK insert | Header-decompression dependency | Encoder stream and blocked counters |
+| H3 many streams slow as RTT rises | Shared congestion or backend | Loss/RTT, queue metrics |
+| Gateway upstream pool out of slots | Resource queueing/pool HOL | Wait time, active connections |
+| CDN returns fast cache HIT | No origin queue needed | HIT/MISS logs |
+| 308 → new request to another host | Redirect dependency | Location and request chain |
+| 504 from gateway | HTTP timeout response | Upstream logs, deadlines; do not assume transport HOL |
+| 200 headers yet body reset | Transfer failure | Content framing, stream reset |
+| POST retry creates two orders | Idempotency/business bug | Transaction and idempotency logs |
 
-## 27. Cách cải thiện theo nguyên nhân
+## 27. Improving Based on Root Cause
 
-### 27.1. Nếu là HTTP/1.1 pipelining FIFO
+### 27.1. If HTTP/1.1 Pipelining FIFO
 
-- Tránh pipelining sâu khi responses có latency/body size rất khác nhau.
-- Nếu client vẫn dùng HTTP/1.1, cân nhắc concurrency bằng **một lượng connection hợp lý** thay vì phụ thuộc pipeline.
-- Khi được hỗ trợ, ưu tiên HTTP/2/HTTP/3 để có **multiplexing**.
-- Tránh response streaming cực dài chung pipeline với request tương tác cần latency thấp.
-- Giới hạn outstanding requests và xử lý close/retry an toàn.
+- Avoid deep pipelines when response latencies/sizes vary widely.
+- If clients still use HTTP/1.1, consider concurrency via a **reasonable number of connections** instead of relying on pipelining.
+- When supported, prefer HTTP/2/HTTP/3 for **multiplexing**.
+- Avoid sharing pipelines between long streaming responses and latency-sensitive interactive requests.
+- Bound outstanding requests and handle close/retries safely.
 
-### 27.2. Nếu là HTTP/2 TCP loss HOL
+### 27.2. If HTTP/2 TCP Loss HOL
 
-- Kiểm tra packet loss/retransmissions, RTT, MTU, middleboxes và connection health.
-- Cân nhắc HTTP/3/QUIC khi client/edge/network hỗ trợ ổn định.
-- Đo lại p95/p99 trong môi trường loss và concurrency thực.
-- Xem congestion/bandwidth cùng với CPU/flow-control metrics.
-- Không tăng số TCP connections vô điều kiện; điều đó có thể tạo tải mới.
+- Inspect packet loss/retransmissions, RTT, MTU, middleboxes, and connection health.
+- Evaluate HTTP/3/QUIC when clients/edges/networks support it reliably.
+- Re-measure p95/p99 under real loss and concurrency.
+- Review congestion/bandwidth alongside CPU/flow-control metrics.
+- Avoid raising TCP connection counts blindly; that can create new load.
 
-### 27.3. Nếu là QPACK blocking trong HTTP/3
+### 27.3. If QPACK Blocking in HTTP/3
 
-- Theo dõi QPACK encoder/decoder stream health và blocked-stream budget.
-- Cân nhắc static/literal encoding hoặc tránh dynamic refs chưa được decoder xác nhận khi phù hợp.
-- Giới hạn dynamic table size/field list size theo nhu cầu và tài nguyên.
-- Đừng đưa secret vào shared compression state tùy tiện.
-- Phân biệt HEADERS decoder wait với request đã tới business handler.
+- Monitor QPACK encoder/decoder stream health and blocked-stream budget.
+- Consider static/literal encoding or avoiding unacknowledged dynamic refs where appropriate.
+- Bound dynamic table size/field list size per needs and resources.
+- Never put secrets into shared compression state carelessly.
+- Separate HEADERS decoder waiting from requests that reached business handlers.
 
-### 27.4. Nếu là connection/stream flow control
+### 27.4. If Connection/Stream Flow Control
 
-- Đảm bảo ứng dụng **tiêu thụ/đóng response bodies** đúng cách.
-- Xem stream/connection windows và hành vi WINDOW_UPDATE/MAX_DATA phù hợp.
-- Giới hạn số streaming responses đồng thời.
-- Áp backpressure, bounded buffers và cancellation.
-- Không cho một client giữ vô hạn requests/body trong memory.
+- Ensure applications **consume/close response bodies** properly.
+- Inspect stream/connection windows and WINDOW_UPDATE/MAX_DATA behavior.
+- Cap concurrent streaming responses.
+- Enforce backpressure, bounded buffers, and cancellation.
+- Never allow one client to hold unbounded in-memory requests/bodies.
 
-### 27.5. Nếu là backend queueing
+### 27.5. If Backend Queueing
 
-- Tối ưu query/index/N+1 và giao dịch giữ lock lâu.
-- Đo worker/thread pool, DB pool, upstream pool **wait time**.
-- Đặt concurrency limits/admission control hợp lý.
-- Cache đúng semantics, batch hoặc paginate nếu hợp đồng cho phép.
-- Thêm request budgets và graceful degradation, không retry ồ ạt.
-- Tách workload lớn/nhỏ theo service hoặc scheduling policy nếu có bằng chứng.
+- Optimize queries, indices, N+1 calls, and long lock holds.
+- Measure worker/thread pool, DB pool, and upstream pool **wait times**.
+- Enforce sensible concurrency limits and admission control.
+- Cache per semantics, batch, or paginate when contract allows.
+- Add request budgets and graceful degradation; avoid retry floods.
+- Isolate large vs small workloads into separate services/schedules when backed by evidence.
 
-### 27.6. Không “tối ưu” bằng cách vi phạm correctness
+### 27.6. Never "Optimize" by Violating Correctness
 
-- Không chuyển `POST` sang GET để dễ cache/0-RTT.
-- Không công khai cache response của tài khoản riêng.
-- Không bỏ TLS certificate validation để giảm handshake.
-- Không loại bỏ auth/rate limit vì chúng có thời gian xử lý.
-- Không tắt TCP/QUIC congestion control.
-- Không dùng connection/stream ID làm bằng chứng user đã được xác thực.
+- Never change `POST` to GET to gain caching or 0-RTT.
+- Never publicly cache private account responses.
+- Never disable TLS certificate validation to shave handshake time.
+- Never strip auth or rate limits because they take processing time.
+- Never disable TCP/QUIC congestion control.
+- Never treat connection/stream IDs as proof a user is authenticated.
 
-**Mục tiêu là giảm chờ không cần thiết nhưng giữ nguyên ngữ nghĩa và an toàn hệ thống.**
+**The goal is cutting unnecessary waiting while keeping semantics and system safety intact.**
 
-## 28. Một kế hoạch đo kiểm có thể lặp lại
+## 28. A Repeatable Measurement Plan
 
-**Giả thuyết:** trên mạng có packet loss, HTTP/2/TCP gây cross-stream HOL khiến request nhỏ chậm; HTTP/3/QUIC có thể giảm tail latency.
+**Hypothesis:** on lossy networks, HTTP/2/TCP introduces cross-stream HOL delaying small requests; HTTP/3/QUIC can reduce tail latency.
 
-### 28.1. Chuẩn bị
+### 28.1. Setup
 
-- Hai HTTP endpoints độc lập: `/slow` và `/fast`.
-- Server/proxy hỗ trợ h2 và h3 thực sự (không dùng JDK local HttpServer giả làm h3).
-- Một môi trường mạng lab được phép điều khiển **RTT/loss/bandwidth**.
-- Khả năng đọc actual negotiated version, connection/stream IDs, loss/retransmission metrics.
-- Cache bypass/fix cache state; cùng representation size và server workload.
+- Two independent HTTP endpoints: `/slow` and `/fast`.
+- Server/proxy genuinely supporting h2 and h3 (never use JDK local HttpServer pretending to be h3).
+- A lab network environment where **RTT/loss/bandwidth** can be controlled safely.
+- Ability to read actual negotiated versions, connection/stream IDs, and loss/retransmission metrics.
+- Bypass/fix cache state; identical representation sizes and server workloads.
 
-### 28.2. Chạy các kịch bản
+### 28.2. Scenarios to Run
 
-| Kịch bản | Mục đích |
+| Scenario | Purpose |
 | --- | --- |
-| H1 tuần tự | Baseline của client serialization |
-| H1 hai connections | Minh họa h1 concurrency không có global FIFO |
-| H1 pipeline thực sự nếu stack hỗ trợ | Quan sát HTTP-level FIFO HOL |
-| H2 concurrent streams trên một connection, loss thấp | Baseline h2 multiplexing |
-| H2 concurrent streams, loss giả lập có kiểm soát | Quan sát TCP loss và stalls |
-| H3 concurrent streams, cùng điều kiện loss | Quan sát QUIC stream reassembly và shared congestion |
-| H3 với QPACK dynamic references/blocked scenario nếu có tooling | Tách QPACK delay khỏi transport |
-| Các kịch bản backend pool 1 vs pool đủ worker | Tách app queueing khỏi protocol |
+| Sequential H1 | Baseline for client serialization |
+| Two H1 connections | Illustrate H1 concurrency without global FIFO |
+| True H1 pipelining if stack supports | Observe HTTP-level FIFO HOL |
+| H2 concurrent streams on one connection, low loss | Baseline h2 multiplexing |
+| H2 concurrent streams, controlled synthetic loss | Observe TCP loss and stalls |
+| H3 concurrent streams, identical loss conditions | Observe QUIC stream reassembly and shared congestion |
+| H3 with QPACK dynamic refs/blocked case if tooling exists | Separate QPACK delay from transport |
+| Backend pool 1 vs ample workers | Separate app queueing from protocol |
 
-### 28.3. Các số đo cần thu thập
+### 28.3. Metrics to Collect
 
 - Client request start, headers received, body complete.
-- Handler queued/start/complete tại origin.
-- Cache HIT/MISS và đường đi qua proxy.
+- Handler queued/start/complete at origin.
+- Cache HIT/MISS and proxy path.
 - Actual version per hop.
-- TCP retransmissions/RTT hoặc QUIC packet loss/RTT.
+- TCP retransmissions/RTT or QUIC packet loss/RTT.
 - Connection/stream flow-control stalls.
 - QPACK blocked stream metrics.
-- Số HTTP responses hoàn chỉnh, resets/timeouts.
-- p50/p95/p99 latency của `/fast` dưới các mức concurrency.
-- Retry attempts và duplicate business operations (phải bằng 0 khi test thiết kế đúng).
+- Completed HTTP response counts, resets/timeouts.
+- p50/p95/p99 latency of `/fast` across concurrency levels.
+- Retry attempts and duplicate business operations (must be 0 in properly designed tests).
 
-### 28.4. Diễn giải
+### 28.4. Interpretation
 
-Nếu h3 có p99 thấp hơn h2 **đặc biệt khi loss tăng**, và metrics h2 xác nhận TCP retransmission + cross-stream stalls, giả thuyết transport HOL được củng cố. Nhưng nếu h3 và h2 đều chậm khi DB pool chỉ có 1 connection, **tối ưu pool/query** mới là ưu tiên.
+If h3 shows lower p99 than h2 **specifically as loss increases**, and h2 metrics confirm TCP retransmissions + cross-stream stalls, the transport HOL hypothesis gains support. Yet if both h3 and h2 stall when the DB pool has 1 connection, **fixing pools/queries** takes priority.
 
-**Không dùng một lần đo làm căn cứ thay đổi kiến trúc production.** Phải tách warm/cold connections và đo trên nhiều điều kiện mạng.
+**Never make production architecture shifts from a single run.** Separate warm/cold connections and test across varied network conditions.
 
-## 29. Các lỗi tư duy thường gặp
+## 29. Common Conceptual Mistakes
 
-- **“HOL đơn giản là request nào đó chậm.”** Sai. HOL cần một ràng buộc khiến phần tử sau phải chờ phần tử trước.
-- **“HTTP/1.1 keep-alive chính là pipelining.”** Sai. Sequential reuse có thể chỉ gửi request B sau khi response A xong.
-- **“H1 pipelining trả response theo thời điểm handler hoàn tất.”** Sai. Final responses phải theo request order trên cùng connection.
-- **“H1 có hai TCP connections vẫn bị một FIFO chung bắt buộc.”** Sai. Mỗi connection độc lập về response ordering.
-- **“HTTP/2 không thể trả response B trước A.”** Sai. HTTP/2 có stream IDs và multiplexing.
-- **“HTTP/2 đã gỡ mọi HOL.”** Sai. TCP byte-order HOL và shared queues vẫn tồn tại.
-- **“TCP packet loss nghĩa là HTTP/2 response sẽ sai thứ tự.”** Sai. TCP bảo đảm ordered bytes khi phục hồi, nhưng gây chờ.
-- **“Mỗi HTTP/2 stream là một TCP connection.”** Sai. Nhiều streams có thể dùng chung một connection.
-- **“H2 HEADERS có END_HEADERS thì body đã xong.”** Sai. END_STREAM mới đóng chiều stream.
-- **“HTTP/3 dùng TCP nên cũng chờ cùng TCP byte stream.”** Sai. H3 dùng QUIC trên UDP.
-- **“HTTP/3 không reliable vì UDP.”** Sai. QUIC cung cấp stream reliability/loss recovery.
-- **“QUIC packet loss không ảnh hưởng bất kỳ stream khác.”** Sai. Shared congestion/flow control, packet có thể mang data nhiều streams.
-- **“HTTP/3 không thể có HOL.”** Sai. QPACK dependency, application queue và các shared limits có thể gây chờ.
-- **“QPACK blocked stream là HTTP 504.”** Sai. Một là header decode wait, một là HTTP response status khi gateway timeout.
-- **“HPACK là gzip cho body.”** Sai. HPACK nén HTTP/2 header fields, gzip/br nén body.
-- **“QPACK table là cache của ETag.”** Sai. QPACK table là metadata compression state.
-- **“Dùng HTTP/3 khiến database query 800 ms biến thành 20 ms.”** Sai. Transport không sửa business logic.
-- **“Tăng số connections vô hạn sẽ giảm latency.”** Sai. Có thể làm contention nặng hơn.
-- **“DevTools ghi Stalled tức có TCP HOL.”** Không đủ bằng chứng. Có thể là client queue/pool/priority.
-- **“Thấy h3 trong browser thì origin cũng dùng h3.”** Sai. CDN/gateway có thể dùng h2/h1 upstream.
-- **“Chậm vì redirect là chậm vì transport HOL.”** Không nhất thiết. Redirect tạo request mới và dependency.
-- **“Có Cache-Control max-age thì mọi response được share giữa users.”** Sai. Cacheability còn phụ thuộc policy/private/auth.
-- **“ETag là stream ID.”** Sai. ETag là validator của representation.
-- **“200 OK trong headers chứng minh response body đã đủ.”** Sai. Body có thể truncated/reset.
-- **“TCP RST luôn trả status 500.”** Sai. Transport error có thể không có HTTP status.
-- **“504 nghĩa là QUIC có lỗi.”** Sai. Gateway timeout có nhiều nguyên nhân.
-- **“Java sendAsync với HTTP_1_1 chứng minh pipelining.”** Sai. Có thể dùng nhiều TCP connections.
-- **“AllOf in theo thứ tự nào thì wire cũng hoàn tất theo thứ tự đó.”** Sai. Code in output không chứng minh wire ordering.
-- **“HTTP/3 luôn nhanh hơn h2 ở mọi mạng.”** Sai. Cần benchmark theo network/workload/fallback.
-- **“Một stream reset buộc hủy mọi stream khác.”** Không nhất thiết. Phạm vi reset/connection error khác nhau.
-- **“Nếu không nhận POST response thì chắc chắn server chưa commit.”** Sai. Cần idempotency và đối soát.
+- **"HOL simply means a request is slow."** False. HOL requires a constraint forcing a trailing item to wait for a head item.
+- **"HTTP/1.1 keep-alive is pipelining."** False. Sequential reuse may only send request B after response A finishes.
+- **"H1 pipelining returns responses when handlers finish."** False. Final responses must follow request order on the same connection.
+- **"Two H1 TCP connections still share a mandatory global FIFO."** False. Each connection orders responses independently.
+- **"HTTP/2 cannot return response B before A."** False. HTTP/2 has stream IDs and multiplexing.
+- **"HTTP/2 eliminated all HOL."** False. TCP byte-order HOL and shared queues remain.
+- **"TCP packet loss means HTTP/2 responses arrive out of order."** False. TCP preserves ordered bytes upon recovery, causing waits.
+- **"Every HTTP/2 stream is a TCP connection."** False. Many streams share one connection.
+- **"H2 HEADERS with END_HEADERS means the body is done."** False. END_STREAM closes the stream direction.
+- **"HTTP/3 uses TCP so it waits on the same TCP byte stream."** False. H3 uses QUIC over UDP.
+- **"HTTP/3 is unreliable because of UDP."** False. QUIC provides stream reliability and loss recovery.
+- **"QUIC packet loss never affects any other stream."** False. Shared congestion/flow control and multi-stream packets still interact.
+- **"HTTP/3 cannot have HOL."** False. QPACK dependencies, application queues, and shared limits can still cause waiting.
+- **"A QPACK blocked stream is HTTP 504."** False. One is header decode waiting; the other is an HTTP gateway timeout status.
+- **"HPACK is gzip for bodies."** False. HPACK compresses HTTP/2 header fields; gzip/br compresses bodies.
+- **"The QPACK table is an ETag cache."** False. The QPACK table is metadata compression state.
+- **"Using HTTP/3 turns an 800 ms database query into 20 ms."** False. Transport does not change business logic.
+- **"Increasing connections indefinitely reduces latency."** False. It can worsen contention.
+- **"DevTools showing Stalled means TCP HOL exists."** Insufficient evidence. Could be client queue/pool/priority.
+- **"Browser h3 means the origin also uses h3."** False. CDNs/gateways can use h2/h1 upstream.
+- **"Slowness from a redirect is transport HOL."** Not necessarily. Redirects create new requests and dependencies.
+- **"With Cache-Control max-age, every response is shared across users."** False. Cacheability depends on policy/private/auth.
+- **"ETag is a stream ID."** False. ETag is a representation validator.
+- **"200 OK in headers proves the response body is complete."** False. Bodies can be truncated/reset.
+- **"TCP RST always returns status 500."** False. Transport errors may lack any HTTP status.
+- **"504 means QUIC broke."** False. Gateway timeouts have many causes.
+- **"Java sendAsync with HTTP_1_1 proves pipelining."** False. It may use multiple TCP connections.
+- **"Whatever order allOf prints in is wire completion order."** False. Code print loops do not prove wire order.
+- **"HTTP/3 is always faster than h2 on every network."** False. Benchmark across network, workload, and fallbacks.
+- **"One stream reset forces canceling all other streams."** Not necessarily. Stream reset and connection error scopes differ.
+- **"If no POST response arrived, the server definitely didn't commit."** False. Idempotency and reconciliation are needed.
 
-## 30. Bài tập tự kiểm tra
+## 30. Self-Check Exercises
 
-**Tình huống A.** Client gửi `GET /slow` và đợi response hoàn chỉnh rồi mới gửi `GET /fast` trên cùng TCP connection. Đây là pipelining hay sequential reuse? Có thể kết luận server có HTTP-level HOL không?
+**Scenario A.** A client sends `GET /slow`, waits for its complete response, and only then sends `GET /fast` on the same TCP connection. Is this pipelining or sequential reuse? Can we conclude the server has HTTP-level HOL?
 
-**Tình huống B.** Hai GET được gửi liên tiếp trên **cùng HTTP/1.1 connection trước khi nhận response đầu**. Handler B xong trước A. Final response B có thể phát trước response A không?
+**Scenario B.** Two GETs are sent consecutively on **the same HTTP/1.1 connection before receiving the first response**. Handler B finishes before A. Can final response B be emitted before response A?
 
-**Tình huống C.** Hai HTTP/1.1 GET gửi trên **hai TCP connections**. Response B tới trước A. Có vi phạm quy tắc FIFO pipelining không?
+**Scenario C.** Two HTTP/1.1 GETs are sent over **two TCP connections**. Response B arrives before A. Does this violate pipelining FIFO rules?
 
-**Tình huống D.** HTTP/2 dùng streams 1 và 3. Stream 3 nhận `200` và body hoàn chỉnh trước stream 1. Có vi phạm HTTP/2 không?
+**Scenario D.** HTTP/2 uses streams 1 and 3. Stream 3 receives `200` and complete body before stream 1. Does this violate HTTP/2?
 
-**Tình huống E.** Một HTTP/2 frame của stream 3 nằm trong TCP bytes sau một segment bị mất chứa data stream 1. Vì sao stream 3 có thể phải chờ dù HTTP/2 cho multiplexing?
+**Scenario E.** An HTTP/2 frame of stream 3 sits in TCP bytes after a lost segment containing stream 1 data. Why might stream 3 wait even though HTTP/2 supports multiplexing?
 
-**Tình huống F.** Server xử lý xong cả hai HTTP/2 requests, nhưng client chờ trong lúc retransmissions tăng mạnh. Có thể nghi transport HOL không? Cần thêm bằng chứng gì?
+**Scenario F.** The server finished processing both HTTP/2 requests, yet the client waited while retransmissions spiked. Can we suspect transport HOL? What additional evidence is needed?
 
-**Tình huống G.** HTTP/3 stream 0 mất STREAM bytes ở offset 1000, còn stream 4 có đủ bytes hợp lệ. Stream 4 có bắt buộc chờ stream 0 khôi phục không?
+**Scenario G.** HTTP/3 stream 0 loses STREAM bytes at offset 1000, while stream 4 has all valid bytes. Must stream 4 wait for stream 0 recovery?
 
-**Tình huống H.** Một QUIC packet chứa data của cả stream 0 và 4 bị mất. Có thể nói stream 4 hoàn toàn không ảnh hưởng không?
+**Scenario H.** A QUIC packet carrying data for both stream 0 and stream 4 is lost. Can one say stream 4 is completely unaffected?
 
-**Tình huống I.** HTTP/3 HEADERS của stream 4 tham chiếu QPACK dynamic entry chưa đến decoder. Đây là TCP HOL hay QPACK dependency blocking?
+**Scenario I.** HTTP/3 HEADERS of stream 4 reference a QPACK dynamic entry not yet received by the decoder. Is this TCP HOL or QPACK dependency blocking?
 
-**Tình huống J.** H2 DATA không được gửi tiếp vì connection-level flow-control window đã cạn. Đây có phải TCP byte-order HOL do packet loss không?
+**Scenario J.** H2 DATA stops sending because the connection-level flow-control window is empty. Is this TCP byte-order HOL from packet loss?
 
-**Tình huống K.** Browser dùng h3 đến CDN; CDN dùng h2 qua TCP đến gateway. Browser thấy một số responses chậm khi upstream có packet loss. Điều này có mâu thuẫn với ưu điểm QUIC không?
+**Scenario K.** A browser uses h3 to a CDN; the CDN uses h2 over TCP to a gateway. The browser sees several responses slow down during upstream packet loss. Does this contradict QUIC's advantages?
 
-**Tình huống L.** Một Java app dùng `HttpClient.Version.HTTP_1_1` và `sendAsync` để gửi hai requests đồng thời. Có thể kết luận app dùng pipelining trên một connection không?
+**Scenario L.** A Java app uses `HttpClient.Version.HTTP_1_1` and `sendAsync` to send two concurrent requests. Can we conclude the app used pipelining on one connection?
 
-**Tình huống M.** Một HTTP/1.1 response A trả PDF 100 MB, response B trả JSON 30 bytes và pipeline B sau A. B có thể hoàn tất trước khi body A kết thúc trên cùng connection không?
+**Scenario M.** An HTTP/1.1 response A returns a 100 MB PDF, response B returns 30-byte JSON, and B is pipelined after A. Can B complete before A's body finishes on the same connection?
 
-**Tình huống N.** Client thấy response header `:status=200` rồi nhận một phần body trước khi stream bị reset. Request có thành công hoàn chỉnh không?
+**Scenario N.** A client sees response header `:status=200` and receives part of the body before the stream resets. Did the request succeed completely?
 
-**Tình huống O.** Client gặp TCP RST trước final response. Đây có nhất thiết là HTTP status `500` hoặc `504` không?
+**Scenario O.** A client encounters TCP RST before a final response. Is this necessarily HTTP status `500` or `504`?
 
-**Tình huống P.** Một `GET /v1/products/42` được CDN cache HIT. Có bắt buộc request đi qua origin connection đang nghẽn không?
+**Scenario P.** A `GET /v1/products/42` hits the CDN cache. Must the request travel over a congested origin connection?
 
-**Tình huống Q.** Origin trả `304 Not Modified` cho revalidation. Nó có JSON body không? Caching có thể giảm lượng truyền như thế nào?
+**Scenario Q.** An origin returns `304 Not Modified` on revalidation. Does it carry a JSON body? How does caching reduce transmission volume?
 
-**Tình huống R.** Client nhận `308 Location: /v2/items/42` rồi thực hiện GET URL mới. Bước gọi mới có phải do TCP retransmission không?
+**Scenario R.** A client receives `308 Location: /v2/items/42` and performs a GET on the new URL. Is that new call caused by TCP retransmission?
 
-**Tình huống S.** Hai requests cùng URL nhưng `Accept-Language` là `vi` và `en`. Cần dùng field nào để shared cache chọn representation đúng?
+**Scenario S.** Two requests hit the same URL with `Accept-Language` `vi` and `en`. Which field should a shared cache use to pick the right representation?
 
-**Tình huống T.** `/fast` handler chỉ mất 20 ms, nhưng chờ DB connection pool 800 ms trước khi handler thực hiện query. Đó là HOL ở tầng nào?
+**Scenario T.** `/fast` handler takes only 20 ms, yet waited 800 ms in the DB connection pool before running its query. Which layer is that HOL at?
 
-**Tình huống U.** Một HTTP/3 connection bị shared congestion nghiêm trọng; mọi streams đều chậm dù không có TCP byte stream chung. Đây có mâu thuẫn với QUIC không?
+**Scenario U.** An HTTP/3 connection suffers severe shared congestion; all streams slow despite having no shared TCP byte stream. Does this contradict QUIC?
 
-**Tình huống V.** Gateway trả HTTP `504` cho browser dùng h3. Vì sao chưa thể khẳng định QUIC có transport HOL?
+**Scenario V.** A gateway returns HTTP `504` to a browser using h3. Why can't we claim QUIC had transport HOL?
 
-**Tình huống W.** API POST tạo đơn commit thành công, nhưng client timeout trước khi nhận `201`. Retry ngay có nguy cơ gì?
+**Scenario W.** An order-creation POST API commits successfully, yet the client times out before receiving `201`. What risk does an immediate retry create?
 
-**Tình huống X.** Một nhóm HTTP/2 responses có p99 tăng khi loss cao. HTTP/3 có thể giúp nhưng backend vẫn có pool 1 worker. Nên đo những gì để tách nguyên nhân?
+**Scenario X.** A set of HTTP/2 responses shows rising p99 under high loss. HTTP/3 might help, yet the backend still has a 1-worker pool. What should be measured to separate causes?
 
-**Tình huống Y.** Client gặp HTTP/3 `GOAWAY`. Có phải mọi request đã nhận status `503` không?
+**Scenario Y.** A client encounters HTTP/3 `GOAWAY`. Have all requests received status `503`?
 
-**Tình huống Z.** Một developer giải thích “HTTP/2 vẫn có HOL nên nó cũng phải trả responses theo đúng thứ tự request”. Câu nào đúng, câu nào sai?
+**Scenario Z.** A developer explains: "HTTP/2 still has HOL, so it must still return responses strictly in request order." Which part is right and which is wrong?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **A:** Sequential reuse, không phải pipelining. Code chờ A trước khi gửi B; chưa chứng minh có HTTP pipeline FIFO HOL ở server.
-2. **B:** Không. HTTP/1.1 pipelining yêu cầu final responses theo thứ tự requests trên cùng connection.
-3. **C:** Không. Hai connections có thứ tự response riêng; không có ràng buộc FIFO toàn cục.
-4. **D:** Không. HTTP/2 streams được ghép bằng stream IDs, có thể hoàn tất khác thứ tự.
-5. **E:** TCP cung cấp ordered bytes; bytes phía sau lỗ hổng chưa được giao lên TLS/HTTP/2 để parse frames, nên nhiều streams có thể chờ.
-6. **F:** Có thể; cần TCP sequence/retransmissions cùng timestamps, connection mapping, client/server spans và loại trừ flow-control/proxy buffering.
-7. **G:** Không bắt buộc. QUIC reassembly theo từng stream, nên stream 4 có thể tiến triển khi có đủ dữ liệu riêng.
-8. **H:** Không. Nếu packet mang data của cả hai streams bị mất, mỗi stream có thể thiếu bytes của chính nó; còn shared congestion nữa.
-9. **I:** QPACK header-decompression dependency blocking, không phải TCP HOL.
-10. **J:** Không. Đây là HTTP/2 flow-control stall; nguyên nhân có thể receiver không tiêu thụ/cấp window, không cần packet loss.
-11. **K:** Không. HTTP/3 chỉ có ở browser → CDN; CDN → gateway vẫn là h2/TCP và có thể chịu TCP HOL.
-12. **L:** Không. `sendAsync` thể hiện concurrency phía client; HTTP/1.1 stack có thể dùng nhiều sockets.
-13. **M:** Không. Response A phải hoàn chỉnh theo framing trước khi final response B trên cùng pipelined connection được gửi.
-14. **N:** Không. Có status chưa chứng minh body đủ; cần stream completion và integrity.
-15. **O:** Không. TCP RST là transport error, có thể xảy ra trước bất kỳ HTTP status nào.
-16. **P:** Không. CDN cache HIT có thể trả response mà không cần gửi request upstream tới origin.
-17. **Q:** `304` không có response body; cache có thể dùng representation cũ sau revalidation, giảm bytes truyền.
-18. **R:** Không. Redirect là HTTP semantics; client tạo request mới tới Location.
-19. **S:** `Vary: Accept-Language` nếu nội dung khác theo ngôn ngữ.
-20. **T:** Application/backend resource queueing, cụ thể DB connection pool wait.
-21. **U:** Không. QUIC tránh TCP byte-order cross-stream HOL, nhưng streams chia sẻ congestion/connection flow limits.
-22. **V:** `504` là HTTP response gateway timeout; cần upstream trace để xác định DB/queue/network/transport.
-23. **W:** Có thể tạo đơn trùng; cần idempotency key/đối soát transaction và retry policy an toàn.
-24. **X:** Đo h2 retransmissions, h3 loss/RTT, worker queue time, handler duration, DB pool, protocol thực tế per hop, client p95/p99 và cache state.
-25. **Y:** Không. `GOAWAY` báo trạng thái drain, không tự tạo HTTP `503` cho tất cả requests.
-26. **Z:** Đúng là HTTP/2 có thể chịu transport-level HOL do TCP; sai khi nói HTTP/2 bắt buộc giữ final response FIFO giữa các streams. Multiplexing cho phép response B hoàn tất trước A.
+1. **A:** Sequential reuse, not pipelining. The code waited for A before sending B; no server HTTP pipeline FIFO HOL is proven.
+2. **B:** No. HTTP/1.1 pipelining requires final responses in request order on the same connection.
+3. **C:** No. Two connections have independent response ordering; there is no global FIFO constraint.
+4. **D:** No. HTTP/2 streams are paired via stream IDs and can complete out of order.
+5. **E:** TCP delivers ordered bytes; bytes after the gap are withheld from TLS/HTTP/2 frame parsing, so multiple streams can wait.
+6. **F:** Possibly; TCP sequence/retransmissions aligned with timestamps, connection mapping, client/server spans, and ruling out flow-control/proxy buffering are needed.
+7. **G:** Not necessarily. QUIC reassembles per stream, so stream 4 can progress once it has its own complete data.
+8. **H:** No. If a packet carrying data for both streams is lost, each stream can lack its own bytes; plus shared congestion applies.
+9. **I:** QPACK header-decompression dependency blocking, not TCP HOL.
+10. **J:** No. This is an HTTP/2 flow-control stall; causes may be the receiver not consuming/granting window, requiring no packet loss.
+11. **K:** No. HTTP/3 covers only browser → CDN; CDN → gateway still runs h2/TCP and can experience TCP HOL.
+12. **L:** No. `sendAsync` expresses client-side concurrency; the HTTP/1.1 stack may use multiple sockets.
+13. **M:** No. Response A must finish per framing before final response B can be sent on the same pipelined connection.
+14. **N:** No. Having a status does not prove a complete body; stream completion and integrity checks are needed.
+15. **O:** No. TCP RST is a transport error that can occur prior to any HTTP status.
+16. **P:** No. A CDN cache HIT can return the response without sending an upstream request to the origin.
+17. **Q:** `304` has no response body; the cache can reuse its stored representation after revalidation, cutting transmitted bytes.
+18. **R:** No. Redirect is HTTP semantics; the client creates a new request to Location.
+19. **S:** `Vary: Accept-Language` when content differs by language.
+20. **T:** Application/backend resource queueing, specifically DB connection pool wait.
+21. **U:** No. QUIC avoids TCP byte-order cross-stream HOL, yet streams still share congestion and connection flow limits.
+22. **V:** `504` is an HTTP gateway timeout response; upstream traces are needed to pinpoint DB/queue/network/transport.
+23. **W:** Can create duplicate orders; requires idempotency keys/transaction reconciliation and a safe retry policy.
+24. **X:** Measure h2 retransmissions, h3 loss/RTT, worker queue time, handler duration, DB pool wait, actual protocol per hop, client p95/p99, and cache state.
+25. **Y:** No. `GOAWAY` signals draining state rather than generating HTTP `503` for all requests.
+26. **Z:** True that HTTP/2 can experience TCP transport-level HOL; false that HTTP/2 must maintain final-response FIFO across streams. Multiplexing lets response B finish before A.
 
 ---
 
-**Ghi nhớ:** **Head-of-line blocking không phải tên khác của “request chậm”**. Ở **HTTP/1.1 pipelining**, final response sau phải **chờ final response trước vì quy tắc FIFO của HTTP**, dù handler có thể hoàn tất sớm. **HTTP/2** dùng stream IDs/multiplexing để gỡ FIFO **giữa các HTTP streams**, nhưng chạy trên **một TCP byte stream có thứ tự**, nên packet loss có thể tạo **transport-level HOL** giữa nhiều streams. **HTTP/3/QUIC** tái dựng dữ liệu theo từng stream, giảm loại HOL do thiếu bytes của stream khác, nhưng không xóa **QPACK header blocking, shared congestion/flow control, connection/pool queueing hoặc backend dependencies**. Khi điều tra, hãy xác minh **request có được gửi sớm không, connection/protocol nào, response nào đã hoàn chỉnh, bytes nào đang chờ ở tầng nào, và trạng thái nghiệp vụ có thể đã commit chưa** trước khi đổi HTTP version, tăng concurrency hoặc retry.
+**Remember:** **Head-of-line blocking is not a synonym for "a slow request"**. In **HTTP/1.1 pipelining**, a later final response must **wait for an earlier final response due to HTTP FIFO rules**, even if its handler finished early. **HTTP/2** uses stream IDs/multiplexing to remove FIFO **across HTTP streams**, yet runs on **one ordered TCP byte stream**, so packet loss can induce **transport-level HOL** across multiple streams. **HTTP/3/QUIC** reassembles data per stream, reducing HOL from missing bytes of another stream, yet does not eliminate **QPACK header blocking, shared congestion/flow control, connection/pool queueing, or backend dependencies**. When investigating, verify **whether requests were sent early, which connection/protocol was used, which responses completed, which bytes are waiting at which layer, and whether business state may have committed** before changing HTTP version, raising concurrency, or retrying.

@@ -1,41 +1,41 @@
-# Nguồn phát theo từng đăng ký và nguồn phát dùng chung (cold/hot)
+# Per-Subscription and Shared Publishers (Cold/Hot)
 
-Trong lập trình reactive, một nguồn dữ liệu có thể tạo ra một luồng riêng cho từng người đăng ký, hoặc phát cùng một luồng sự kiện cho nhiều người đăng ký. Hai cách tổ chức này thường được gọi là **cold publisher** và **hot publisher**. Chọn đúng kiểu nguồn phát ảnh hưởng trực tiếp đến số request được gửi qua RSocket, thời điểm người dùng nhận sự kiện, cách hủy kết nối và cách hệ thống xử lý backpressure.
+In reactive programming, a data source can create a dedicated stream for each subscriber, or emit the same event stream to multiple subscribers. These two patterns are commonly called a **cold publisher** and a **hot publisher**. Choosing the right publisher model directly affects how many requests are sent over RSocket, when users receive events, how connections are canceled, and how the system handles backpressure.
 
-Trong bài này, ta dùng Reactor để làm rõ vòng đời của publisher, sau đó áp dụng vào các tương tác RSocket như request-response và request-stream. Các ví dụ tập trung vào Java và Spring RSocket.
+In this lesson, we use Reactor to clarify publisher lifecycles and then apply them to RSocket interactions such as request-response and request-stream. Examples focus on Java and Spring RSocket.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa cold và hot publisher dựa trên vòng đời subscription.
-- Nhận biết những đoạn code tạo publisher cold, publisher hot và publisher dùng chung.
-- Chọn giữa **share**, **publish**, **replay** và **cache** theo yêu cầu của luồng dữ liệu.
-- Dự đoán ảnh hưởng của nhiều subscriber đến request RSocket, backpressure và việc hủy stream.
-- Tạo nguồn sự kiện hot bằng **Sinks.Many** và xử lý kết quả phát sự kiện.
+- Explain the difference between cold and hot publishers based on subscription lifecycle.
+- Identify code that creates cold publishers, hot publishers, and shared publishers.
+- Choose among **share**, **publish**, **replay**, and **cache** according to stream requirements.
+- Predict the impact of multiple subscribers on RSocket requests, backpressure, and stream cancellation.
+- Build a hot event source using **Sinks.Many** and handle emission results.
 
-## 1. Publisher và subscription
+## 1. Publishers and Subscriptions
 
-Reactive Streams mô hình hóa dữ liệu bất đồng bộ bằng ba vai trò chính:
+Reactive Streams models asynchronous data using three primary roles:
 
-- **Publisher** phát ra các tín hiệu **onNext**, **onError** hoặc **onComplete**.
-- **Subscriber** đăng ký nhận tín hiệu và yêu cầu số phần tử mà nó có thể xử lý thông qua **request(n)**.
-- **Subscription** nối hai phía, cho phép subscriber yêu cầu thêm dữ liệu hoặc hủy việc nhận dữ liệu bằng **cancel()**.
+- **Publisher** emits **onNext**, **onError**, or **onComplete** signals.
+- **Subscriber** subscribes to receive signals and requests how many elements it can process via **request(n)**.
+- **Subscription** links both sides, allowing the subscriber to request more data or stop receiving data with **cancel()**.
 
-Trong Reactor, **Mono<T>** biểu diễn tối đa một phần tử và **Flux<T>** biểu diễn không, một hoặc nhiều phần tử. Cả hai đều là publisher. Bản thân kiểu **Mono** hay **Flux** không quyết định nguồn là cold hay hot; điều đó phụ thuộc vào cách publisher tạo và phân phối tín hiệu.
+In Reactor, **Mono<T>** represents at most one element and **Flux<T>** represents zero, one, or many elements. Both are publishers. The **Mono** or **Flux** type itself does not determine whether a source is cold or hot; that depends on how the publisher creates and distributes signals.
 
-Một pipeline reactive thường trải qua hai thời điểm:
+A reactive pipeline typically goes through two moments:
 
-1. **Assembly time**: chương trình khai báo publisher và nối các operator thành pipeline.
-2. **Subscription time**: một subscriber gọi **subscribe**; publisher bắt đầu thực thi hoặc kết nối với nguồn dữ liệu theo semantics của nó.
+1. **Assembly time**: the program declares the publisher and wires operators into a pipeline.
+2. **Subscription time**: a subscriber calls **subscribe**; the publisher starts executing or connecting to the data source according to its semantics.
 
-Sự khác biệt giữa cold và hot thể hiện rõ ở thời điểm subscription: subscriber mới nhận một lần thực thi độc lập, hay tham gia vào một nguồn sự kiện đang được chia sẻ.
+The difference between cold and hot becomes clear at subscription time: whether a new subscriber receives an independent execution or joins an already shared event source.
 
-## 2. Cold publisher: mỗi subscriber có một lần thực thi riêng
+## 2. Cold Publishers: Each Subscriber Gets Its Own Execution
 
-Cold publisher thường chỉ bắt đầu tạo dữ liệu khi có subscriber. Mỗi lần đăng ký tạo một lần thực thi độc lập. Subscriber thứ hai không tiếp tục từ vị trí mà subscriber thứ nhất đã đọc; nó bắt đầu một lượt mới.
+A cold publisher generally starts generating data only when there is a subscriber. Each subscription creates an independent execution. A second subscriber does not resume from where the first subscriber read; it starts a fresh run.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 Flux<Integer> numbers = Flux.range(1, 3);
@@ -44,13 +44,13 @@ numbers.subscribe(value -> System.out.println("A: " + value));
 numbers.subscribe(value -> System.out.println("B: " + value));
 ~~~
 
-Cả A và B đều nhận **1, 2, 3**. Mỗi subscription chạy qua nguồn **Flux.range** của riêng nó.
+Both A and B receive **1, 2, 3**. Each subscription runs through its own **Flux.range** source.
 
-Một ví dụ thể hiện rõ hơn việc thực thi lại:
+An example that makes re-execution clearer:
 
 ~~~java
 Mono<String> quote = Mono.fromCallable(() -> {
-    System.out.println("Đang gọi dịch vụ báo giá");
+    System.out.println("Calling quote service");
     return pricingService.fetchQuote("ACME");
 });
 
@@ -58,24 +58,24 @@ quote.subscribe(value -> System.out.println("A: " + value));
 quote.subscribe(value -> System.out.println("B: " + value));
 ~~~
 
-Hàm lấy báo giá được gọi một lần cho mỗi subscription. Vì vậy, hai subscriber có thể nhận kết quả khác nhau nếu dữ liệu ở dịch vụ thay đổi giữa hai lần gọi.
+The quote-fetching function is called once per subscription. Thus, two subscribers may receive different results if data in the service changes between calls.
 
-### 2.1. Phân biệt tạo giá trị sớm và tạo giá trị khi subscribe
+### 2.1. Distinguishing Eager Value Creation from Creation at Subscribe Time
 
-Không phải mọi biểu thức tạo **Mono** đều trì hoãn công việc đến subscription:
+Not every expression creating a **Mono** defers work until subscription:
 
 ~~~java
-// fetchQuote được gọi ngay khi dòng này được thực thi.
+// fetchQuote is called immediately when this line executes.
 Mono<Quote> eager = Mono.just(pricingService.fetchQuote("ACME"));
 
-// fetchQuote được gọi cho mỗi subscription.
+// fetchQuote is called for each subscription.
 Mono<Quote> deferred =
         Mono.fromCallable(() -> pricingService.fetchQuote("ACME"));
 ~~~
 
-**Mono.just(value)** nhận một giá trị đã được tính trước. Nếu lời gọi dịch vụ nằm bên trong đối số của **just**, lời gọi đó diễn ra ở assembly time. **fromCallable** trì hoãn việc gọi hàm đến subscription và gọi lại cho subscription tiếp theo.
+**Mono.just(value)** takes a value that has already been computed. If the service call sits inside the argument of **just**, that call happens at assembly time. **fromCallable** defers invoking the function until subscription and invokes it again for subsequent subscriptions.
 
-Với một publisher khác cần được tạo mới cho mỗi subscriber, dùng **defer**:
+For another publisher that must be created fresh per subscriber, use **defer**:
 
 ~~~java
 Mono<Quote> quote = Mono.defer(() ->
@@ -83,11 +83,11 @@ Mono<Quote> quote = Mono.defer(() ->
 );
 ~~~
 
-**defer** gọi supplier khi có subscription và lấy publisher do supplier trả về. Đây là cách hữu ích khi cần tạo request, đọc cấu hình hiện tại hoặc khởi tạo tài nguyên theo từng subscriber.
+**defer** invokes the supplier on subscription and uses the publisher returned by that supplier. This is useful when you need to build a request, read current configuration, or initialize resources per subscriber.
 
-### 2.2. Cold publisher trong RSocket
+### 2.2. Cold Publishers in RSocket
 
-Với một request-response, ứng dụng thường muốn mỗi subscriber thực hiện một request độc lập. Có thể biểu diễn rõ ý định đó bằng **defer**:
+For a request-response interaction, applications usually want each subscriber to execute an independent request. That intent can be expressed clearly with **defer**:
 
 ~~~java
 Mono<Quote> quote = Mono.defer(() ->
@@ -98,9 +98,9 @@ Mono<Quote> quote = Mono.defer(() ->
 );
 ~~~
 
-Mỗi subscription vào **quote** tạo một lần thực thi request. Điều này phù hợp khi mỗi người gọi cần một kết quả riêng, hoặc khi request có dữ liệu đầu vào và quyền truy cập riêng.
+Each subscription to **quote** creates a separate request execution. This fits when each caller needs its own result, or when requests have distinct input data and access permissions.
 
-Tương tự, một request-stream có thể được tạo theo từng subscriber:
+Similarly, a request-stream can be created per subscriber:
 
 ~~~java
 Flux<PriceTick> prices = Flux.defer(() ->
@@ -110,15 +110,15 @@ Flux<PriceTick> prices = Flux.defer(() ->
 );
 ~~~
 
-Hai subscriber của **prices** có thể tạo hai request-stream RSocket riêng. Mỗi stream có subscription, nhu cầu dữ liệu và vòng đời hủy riêng. Đây là hành vi phù hợp khi từng client cần một phiên stream độc lập.
+Two subscribers to **prices** can create two separate RSocket request-streams. Each stream has its own subscription, data demand, and cancellation lifecycle. This is appropriate when each client needs an independent stream session.
 
-## 3. Hot publisher: nhiều subscriber quan sát cùng nguồn sự kiện
+## 3. Hot Publishers: Multiple Subscribers Observe the Same Event Source
 
-Hot publisher phân phối tín hiệu từ một nguồn đang hoạt động. Các subscriber cùng quan sát nguồn đó thay vì mỗi subscriber tạo một lần thực thi độc lập. Nguồn có thể nhận sự kiện từ cảm biến, message broker, callback, bộ thu thập giá hoặc một luồng RSocket khác.
+A hot publisher distributes signals from an active source. Subscribers observe that shared source instead of each subscriber triggering an independent execution. The source may receive events from sensors, message brokers, callbacks, price aggregators, or another RSocket stream.
 
-Một subscriber đến muộn thường chỉ nhận các tín hiệu được phát sau thời điểm nó đăng ký. Những tín hiệu đã phát trước đó không tự động được gửi lại, trừ khi publisher có cơ chế lưu và phát lại.
+A late-arriving subscriber normally receives only signals emitted after the moment it subscribes. Previously emitted signals are not automatically replayed unless the publisher has a storage and replay mechanism.
 
-Ví dụ, một sink phát sự kiện giá:
+For example, a sink emitting price events:
 
 ~~~java
 Sinks.Many<PriceTick> priceSink =
@@ -132,28 +132,28 @@ livePrices.subscribe(tick -> System.out.println("B: " + tick));
 priceSink.tryEmitNext(new PriceTick("ACME", 101.25));
 ~~~
 
-A và B cùng nhận sự kiện được phát sau khi cả hai đã đăng ký. Sink chỉ có một nguồn sự kiện; nó không gọi lại logic tạo giá cho từng subscriber.
+Both A and B receive events emitted after both have subscribed. The sink has only one event source; it does not re-invoke price-generation logic per subscriber.
 
-**Sinks.Many** là API để đẩy tín hiệu vào một publisher. **asFlux()** cung cấp view dạng **Flux** cho subscriber. Với sink multicast, các subscriber hiện tại nhận cùng các sự kiện mới. Subscriber đăng ký sau không mặc nhiên nhận toàn bộ lịch sử.
+**Sinks.Many** is the API for pushing signals into a publisher. **asFlux()** provides a **Flux** view for subscribers. With a multicast sink, current subscribers receive the same new events. Subscribers joining later do not automatically receive full history.
 
-### 3.1. Kiểm tra kết quả phát sự kiện
+### 3.1. Checking Emission Results
 
-Không nên bỏ qua kết quả của **tryEmitNext**. Việc phát có thể thất bại, chẳng hạn khi sink đã kết thúc, buffer đầy hoặc có xung đột phát đồng thời:
+Do not ignore the result of **tryEmitNext**. Emission can fail, such as when the sink has already terminated, its buffer is full, or concurrent emission conflicts occur:
 
 ~~~java
 Sinks.EmitResult result =
         priceSink.tryEmitNext(new PriceTick("ACME", 101.25));
 
 if (result.isFailure()) {
-    log.warn("Không thể phát PriceTick: {}", result);
+    log.warn("Could not emit PriceTick: {}", result);
 }
 ~~~
 
-Nếu nhiều thread cùng phát, cần chọn cách xử lý xung đột phù hợp với nguồn dữ liệu. Có thể tuần tự hóa thao tác phát, kiểm tra **EmitResult**, hoặc dùng **emitNext** với failure handler được thiết kế rõ ràng. Không nên coi việc gọi sink là một thao tác luôn thành công.
+If multiple threads emit concurrently, choose a conflict-handling approach suited to the data source. You can serialize emission operations, inspect **EmitResult**, or use **emitNext** with a well-designed failure handler. Do not treat calling a sink as an operation that always succeeds.
 
-### 3.2. Subscriber đến muộn và replay
+### 3.2. Late Subscribers and Replay
 
-Hot publisher không đồng nghĩa với việc lưu lịch sử. Nếu dashboard mở sau khi nguồn đã phát nhiều sự kiện, dashboard có thể chỉ thấy dữ liệu mới. Khi nghiệp vụ cần một phần lịch sử gần nhất, có thể dùng replay:
+A hot publisher does not imply history storage. If a dashboard opens after the source has already emitted many events, the dashboard may see only new data. When business requirements call for a portion of the most recent history, replay can be used:
 
 ~~~java
 Sinks.Many<PriceTick> recentPriceSink =
@@ -162,15 +162,15 @@ Sinks.Many<PriceTick> recentPriceSink =
 Flux<PriceTick> recentPrices = recentPriceSink.asFlux();
 ~~~
 
-Sink replay giữ lại tối đa 20 tín hiệu gần nhất để subscriber mới có thể nhận lại. Cần chọn giới hạn dựa trên dung lượng, tần suất phát và nhu cầu nghiệp vụ. Lưu toàn bộ lịch sử của một stream không giới hạn có thể làm bộ nhớ tăng liên tục.
+A replay sink retains at most the 20 most recent signals so new subscribers can receive them. Choose the limit based on memory capacity, emission frequency, and business needs. Retaining the entire history of an unbounded stream can cause memory to grow continuously.
 
-## 4. Chuyển một nguồn cold thành nguồn dùng chung trong Reactor
+## 4. Turning a Cold Source into a Shared Source in Reactor
 
-Một publisher cold có thể được chia sẻ bằng các operator multicast. Khi đó nhiều subscriber tham gia cùng một lần subscription đến nguồn upstream.
+A cold publisher can be shared using multicast operators. Multiple subscribers then share a single subscription to the upstream source.
 
 ### 4.1. **share()**
 
-**share()** là lựa chọn ngắn gọn để chia sẻ một nguồn giữa các subscriber đang hoạt động. Nguồn upstream được kết nối khi subscriber đầu tiên đến; khi subscriber cuối cùng hủy, kết nối upstream được hủy. Với một stream RSocket dài hạn, điều này có nghĩa là nhiều thành phần trong cùng ứng dụng có thể cùng dùng một request-stream.
+**share()** is a concise option for sharing a source among active subscribers. The upstream source is connected when the first subscriber arrives; when the last subscriber cancels, the upstream connection is canceled. For a long-lived RSocket stream, this means multiple components in the same application can share one request-stream.
 
 ~~~java
 Flux<PriceTick> sharedPrices = prices.share();
@@ -179,13 +179,13 @@ Disposable dashboard = sharedPrices.subscribe(this::updateDashboard);
 Disposable alerting = sharedPrices.subscribe(this::checkAlert);
 ~~~
 
-Khi dashboard và alerting cùng đăng ký trong lúc stream đang chạy, chúng nhận các tín hiệu từ cùng một subscription upstream. Nếu cả hai cùng hủy và không còn subscriber nào, **share()** hủy upstream. Một nhóm subscriber mới có thể làm nguồn được đăng ký lại.
+When dashboard and alerting are both subscribed while the stream is active, they receive signals from the same upstream subscription. If both cancel and no subscribers remain, **share()** cancels upstream. A new group of subscribers can cause the source to be subscribed to again.
 
-**share()** không replay dữ liệu đã phát trước khi subscriber tham gia. Nếu dashboard đăng ký sau alerting, dashboard chỉ nhận các tín hiệu tiếp theo kể từ lúc nó tham gia.
+**share()** does not replay data emitted before a subscriber joined. If dashboard subscribes after alerting, dashboard receives only subsequent signals emitted after it joins.
 
-### 4.2. **publish()** và **ConnectableFlux**
+### 4.2. **publish()** and **ConnectableFlux**
 
-**publish()** tạo một **ConnectableFlux**. Publisher này cho phép ứng dụng quyết định thời điểm kết nối đến nguồn:
+**publish()** creates a **ConnectableFlux**. This publisher lets the application decide when to connect to the source:
 
 ~~~java
 ConnectableFlux<PriceTick> connectable = prices.publish();
@@ -193,51 +193,51 @@ ConnectableFlux<PriceTick> connectable = prices.publish();
 connectable.subscribe(this::updateDashboard);
 connectable.subscribe(this::checkAlert);
 
-// Bắt đầu subscription đến nguồn upstream sau khi đã đăng ký các consumer.
+// Start the subscription to the upstream source after registering consumers.
 connectable.connect();
 ~~~
 
-Cách này hữu ích khi cần đăng ký một nhóm consumer trước khi bắt đầu nhận dữ liệu. Nếu quên gọi **connect()**, nguồn upstream sẽ chưa được kết nối.
+This approach is useful when you need to register a group of consumers before starting to receive data. If you forget to call **connect()**, the upstream source will not be connected.
 
-Có thể tự động kết nối sau một số subscriber nhất định:
+You can connect automatically after a specified number of subscribers:
 
 ~~~java
 Flux<PriceTick> sharedAfterTwoSubscribers =
         prices.publish().autoConnect(2);
 ~~~
 
-**autoConnect(2)** bắt đầu kết nối sau khi có đủ hai subscriber. Kết nối được duy trì theo chính sách của **autoConnect**; nó không tự ngắt chỉ vì số subscriber giảm về không.
+**autoConnect(2)** connects once two subscribers are present. The connection stays active according to **autoConnect** policy; it does not automatically disconnect simply because the subscriber count drops back to zero.
 
 ### 4.3. **refCount()**
 
-**refCount(n)** kết nối sau khi có ít nhất **n** subscriber và hủy kết nối khi số subscriber giảm xuống dưới ngưỡng. Ví dụ:
+**refCount(n)** connects once at least **n** subscribers are present and cancels the connection when the subscriber count drops below the threshold. For example:
 
 ~~~java
 Flux<PriceTick> sharedWhenObserved =
         prices.publish().refCount(1);
 ~~~
 
-Với ngưỡng một, hành vi thường dùng tương đương **share()**: bắt đầu khi có subscriber đầu tiên và ngắt khi subscriber cuối cùng rời đi. Một số overload của **refCount** cho phép đặt khoảng chờ trước khi ngắt, hữu ích khi subscriber có thể rời và quay lại trong thời gian ngắn.
+With a threshold of one, common behavior matches **share()**: start when the first subscriber arrives and disconnect when the last subscriber leaves. Some overloads of **refCount** allow specifying a grace period before disconnecting, useful when subscribers may leave and return briefly.
 
-### 4.4. So sánh các lựa chọn phổ biến
+### 4.4. Comparing Common Options
 
-| Cơ chế | Khi nào kết nối nguồn | Dữ liệu cho subscriber đến muộn | Vòng đời kết nối |
+| Mechanism | When It Connects to Source | Data for Late Subscribers | Connection Lifecycle |
 |---|---|---|---|
-| Cold publisher | Mỗi lần subscribe | Bắt đầu một lượt riêng | Mỗi subscription độc lập |
-| **share()** | Subscriber đầu tiên | Chỉ tín hiệu từ lúc tham gia | Ngắt khi subscriber cuối cùng hủy |
-| **publish().connect()** | Khi gọi connect() | Chỉ tín hiệu từ lúc tham gia | Ứng dụng chủ động quản lý |
-| **publish().autoConnect(n)** | Khi đủ n subscriber | Chỉ tín hiệu từ lúc tham gia | Tự kết nối, không tự ngắt theo số subscriber |
-| **publish().refCount(n)** | Khi đủ n subscriber | Chỉ tín hiệu từ lúc tham gia | Ngắt khi số subscriber thấp hơn ngưỡng |
-| **replay(n)** | Khi được kết nối theo chính sách đã chọn | Có thể nhận lại tối đa n tín hiệu gần nhất | Phụ thuộc cách kết nối và quản lý |
-| **cache()** | Khi subscriber đầu tiên đăng ký | Phát lại tín hiệu đã cache | Cache giữ dữ liệu theo cấu hình; cần cân nhắc với stream vô hạn |
+| Cold publisher | On every subscribe | Starts a fresh run | Each subscription is independent |
+| **share()** | First subscriber | Signals only from time of joining | Disconnects when last subscriber cancels |
+| **publish().connect()** | When connect() is called | Signals only from time of joining | Actively managed by application |
+| **publish().autoConnect(n)** | When n subscribers arrive | Signals only from time of joining | Auto-connects; does not auto-disconnect based on subscriber count |
+| **publish().refCount(n)** | When n subscribers arrive | Signals only from time of joining | Disconnects when subscriber count drops below threshold |
+| **replay(n)** | When connected per chosen policy | Can replay up to the n most recent signals | Depends on connection and management |
+| **cache()** | When first subscriber subscribes | Replays cached signals | Cache retains data per config; use caution with unbounded streams |
 
-**cache()** thường phù hợp với kết quả hữu hạn cần tái sử dụng. Với một stream sự kiện vô hạn, cache không giới hạn có thể giữ quá nhiều dữ liệu và khiến nguồn tiếp tục hoạt động lâu hơn mong muốn. Hãy chọn giới hạn lịch sử hoặc cơ chế replay có vòng đời rõ ràng.
+**cache()** typically fits finite results that need reuse. With an unbounded event stream, an unbounded cache can hold too much data and keep the source active longer than intended. Choose history limits or a replay mechanism with an explicit lifecycle.
 
-## 5. Áp dụng vào một luồng giá realtime qua RSocket
+## 5. Applying This to a Realtime Price Stream over RSocket
 
-Giả sử một dịch vụ cung cấp giá thị trường qua route **market.prices**. Dashboard, bộ cảnh báo và bộ ghi nhận dữ liệu đều cần đọc giá.
+Suppose a service provides market prices via the **market.prices** route. A dashboard, an alerting component, and a data recorder all need to read prices.
 
-### 5.1. Mỗi consumer tạo một request-stream riêng
+### 5.1. Each Consumer Creates Its Own Request-Stream
 
 ~~~java
 Flux<PriceTick> pricesPerSubscriber = Flux.defer(() ->
@@ -253,11 +253,11 @@ Disposable alerting =
         pricesPerSubscriber.subscribe(this::checkAlert);
 ~~~
 
-Mỗi subscriber tạo một request-stream riêng. Cách này hữu ích khi consumer có bộ lọc, metadata, quyền truy cập hoặc nhu cầu backpressure riêng. Đổi lại, server có thể phải phục vụ nhiều stream và nhiều công việc upstream hơn.
+Each subscriber creates its own request-stream. This works well when consumers have separate filters, metadata, access permissions, or backpressure demands. On the other hand, the server may have to serve more streams and perform more upstream work.
 
-### 5.2. Chia sẻ một request-stream trong cùng ứng dụng
+### 5.2. Sharing One Request-Stream Within the Same Application
 
-Nếu các consumer cần cùng một tập dữ liệu và cùng chính sách truy cập, có thể chia sẻ stream:
+If consumers need the same dataset and share the same access policy, the stream can be shared:
 
 ~~~java
 Flux<PriceTick> upstreamPrices = Flux.defer(() ->
@@ -275,13 +275,13 @@ Disposable alerting =
         sharedPrices.subscribe(this::checkAlert);
 ~~~
 
-Khi hai consumer cùng hoạt động, chúng quan sát cùng một request-stream upstream. Điều này có thể giảm số request đến RSocket server và tránh tạo nhiều nguồn đọc giống nhau. Khi consumer cuối cùng hủy subscription, **share()** hủy upstream; nếu sau đó có consumer mới, publisher có thể tạo một request-stream mới.
+While both consumers are active, they observe the same upstream request-stream. This can reduce requests to the RSocket server and avoid creating duplicate read sources. When the last consumer cancels its subscription, **share()** cancels upstream; if a new consumer arrives later, the publisher can open a new request-stream.
 
-Chỉ chia sẻ khi các consumer thực sự có thể dùng chung một nguồn. Nếu mỗi người dùng cần dữ liệu đã lọc theo tài khoản, tenant hoặc quyền truy cập, hãy tạo nguồn riêng hoặc áp dụng bộ lọc và kiểm tra quyền trước khi phân phối. Một hot stream dùng chung sai phạm vi có thể làm lộ dữ liệu giữa các người dùng.
+Share only when consumers can genuinely share one source. If each user needs data filtered by account, tenant, or permissions, create separate sources or apply filtering and authorization checks before distribution. A hot stream shared across the wrong scope can leak data between users.
 
-### 5.3. Phát một nguồn hot từ RSocket endpoint
+### 5.3. Emitting a Hot Source from an RSocket Endpoint
 
-Ở phía server, một nguồn sự kiện nội bộ có thể được cung cấp cho nhiều client thông qua endpoint request-stream:
+On the server side, an internal event source can be exposed to multiple clients through a request-stream endpoint:
 
 ~~~java
 @Controller
@@ -298,79 +298,79 @@ public class MarketController {
     public void publish(PriceTick tick) {
         Sinks.EmitResult result = priceSink.tryEmitNext(tick);
         if (result.isFailure()) {
-            log.warn("Không phát được tick: {}", result);
+            log.warn("Failed to emit tick: {}", result);
         }
     }
 }
 ~~~
 
-Mỗi client đăng ký route **market.prices** sẽ trở thành subscriber của cùng sink. Các client đang đăng ký nhận những tick mới từ nguồn đó. Client kết nối muộn không tự nhận lại toàn bộ tick cũ vì đây là multicast sink không có replay.
+Each client subscribing to the **market.prices** route becomes a subscriber to the same sink. Currently subscribed clients receive new ticks from that source. Clients connecting late do not automatically receive all older ticks because this is a multicast sink without replay.
 
-Đây chỉ là ví dụ về cách nối một nguồn hot với endpoint. Trong ứng dụng thực tế, cần xác định rõ ai được phép đăng ký, dữ liệu nào được phép phát cho từng client, cách đóng sink khi ứng dụng dừng và cách xử lý khi consumer không theo kịp tốc độ phát.
+This is only an example of wiring a hot source to an endpoint. In real applications, clearly define who is allowed to subscribe, what data may be emitted to each client, how the sink is closed when the application shuts down, and how to handle consumers that cannot keep up with the emission rate.
 
-## 6. Backpressure khi chia sẻ nguồn
+## 6. Backpressure When Sharing a Source
 
-Reactive Streams cho phép subscriber yêu cầu số phần tử mà nó sẵn sàng xử lý. Với một cold publisher, mỗi subscription có luồng demand riêng. Với một nguồn hot được chia sẻ, nguồn phát có thể tiếp tục nhận sự kiện trong khi một hoặc nhiều subscriber xử lý chậm.
+Reactive Streams allows a subscriber to request the number of elements it is ready to process. With a cold publisher, each subscription has its own demand flow. With a shared hot source, the emitter may keep receiving events while one or more subscribers process slowly.
 
-Khi đưa dữ liệu hot vào RSocket request-stream, hãy quyết định rõ chính sách khi consumer không theo kịp:
+When feeding hot data into an RSocket request-stream, decide the policy explicitly when a consumer falls behind:
 
-- **Giữ mọi sự kiện**: dùng buffer có giới hạn và xác định hành vi khi đầy. Cách này phù hợp khi mỗi sự kiện đều quan trọng, nhưng cần tính dung lượng và chính sách overflow.
-- **Chỉ cần trạng thái mới nhất**: có thể dùng chiến lược latest để bỏ qua giá trị cũ khi consumer chậm. Phù hợp với màn hình hiển thị trạng thái hiện tại.
-- **Cho phép bỏ sự kiện**: dùng drop khi sự kiện mất đi không ảnh hưởng đến tính đúng đắn của nghiệp vụ, chẳng hạn một số mẫu telemetry.
-- **Tách consumer**: nếu dashboard và bộ ghi nhận có yêu cầu khác nhau, cân nhắc các subscription hoặc pipeline riêng để một consumer không làm ảnh hưởng consumer còn lại.
+- **Keep every event**: use a bounded buffer and define behavior when full. This fits when every event matters, but capacity and overflow policy must be calculated.
+- **Need only the latest state**: use a latest strategy to skip stale values when a consumer is slow. Fits UI screens showing current status.
+- **Allow dropping events**: use drop when losing events does not affect business correctness, such as certain telemetry samples.
+- **Isolate consumers**: if a dashboard and a recorder have different requirements, consider separate subscriptions or pipelines so one consumer does not affect the other.
 
-Không nên dùng buffer không giới hạn như giải pháp mặc định. Nếu tốc độ phát luôn cao hơn tốc độ xử lý, hàng đợi sẽ tăng liên tục và cuối cùng gây áp lực bộ nhớ. Hãy đo tốc độ phát, tốc độ tiêu thụ, độ trễ và số lần overflow trong môi trường gần với thực tế.
+Do not use an unbounded buffer as a default solution. If the emission rate stays higher than the processing rate, the queue grows continuously and eventually causes memory pressure. Measure emission rate, consumption rate, latency, and overflow counts in an environment close to production.
 
-RSocket có cơ chế flow control cho các tương tác dạng stream. Khi ứng dụng chuyển một publisher thành request-stream, demand ở phía nhận ảnh hưởng đến lượng dữ liệu được yêu cầu qua stream. Khi nhiều subscriber cùng chia sẻ một upstream, cần hiểu operator multicast đang phối hợp demand và buffer như thế nào; không giả định mỗi subscriber luôn có một bản sao upstream độc lập.
+RSocket has flow control for stream-based interactions. When an application exposes a publisher as a request-stream, receiver-side demand affects how much data is requested over the stream. When multiple subscribers share one upstream, understand how the multicast operator coordinates demand and buffers; never assume each subscriber always gets an independent upstream copy.
 
-## 7. Chọn cold hay hot theo yêu cầu
+## 7. Choosing Cold or Hot Based on Requirements
 
-| Nhu cầu | Hướng lựa chọn | Lý do |
+| Requirement | Recommended Choice | Reason |
 |---|---|---|
-| Mỗi lần đọc cần gọi dịch vụ và nhận kết quả mới | Cold (**defer**, **fromCallable**, publisher request) | Mỗi subscription có lần thực thi riêng |
-| Mỗi client cần một RSocket stream độc lập | Cold | Mỗi client có vòng đời và demand riêng |
-| Nhiều consumer trong một tiến trình cần cùng một stream | **share()** hoặc **publish().refCount(...)** | Chia sẻ một subscription upstream |
-| Cần đăng ký consumer xong mới bắt đầu nguồn | **publish()** rồi **connect()** | Chủ động chọn thời điểm kết nối |
-| Cần đủ một số consumer mới bắt đầu nguồn | **autoConnect(n)** hoặc **refCount(n)** | Chờ đủ subscriber theo ngưỡng |
-| Subscriber mới cần xem lại một phần sự kiện gần nhất | Replay có giới hạn | Phát lại lịch sử đã lưu |
-| Kết quả hữu hạn cần dùng lại | **cache()** có cân nhắc | Lưu tín hiệu để subscriber sau nhận lại |
-| Mỗi tenant hoặc người dùng có dữ liệu riêng | Nguồn riêng hoặc pipeline được phân quyền | Tránh chia sẻ nhầm dữ liệu giữa các phạm vi bảo mật |
+| Every read must call a service and get fresh results | Cold (**defer**, **fromCallable**, request publisher) | Each subscription gets its own execution |
+| Each client needs an independent RSocket stream | Cold | Each client has its own lifecycle and demand |
+| Multiple consumers in one process need the same stream | **share()** or **publish().refCount(...)** | Shares a single upstream subscription |
+| Need to register consumers before starting the source | **publish()** then **connect()** | Actively controls connection timing |
+| Need a minimum number of consumers before starting the source | **autoConnect(n)** or **refCount(n)** | Waits for subscriber threshold |
+| New subscribers need to see recent events | Bounded replay | Replays stored history |
+| Finite results need to be reused | **cache()** with care | Caches signals for subsequent subscribers |
+| Each tenant or user has isolated data | Dedicated source or authorized pipeline | Prevents accidentally sharing data across security boundaries |
 
-Trước khi chọn operator, hãy trả lời bốn câu hỏi:
+Before choosing an operator, answer four questions:
 
-1. Subscriber mới có cần tạo một request mới không?
-2. Subscriber đến muộn có cần nhận lại dữ liệu cũ không?
-3. Khi subscriber cuối cùng rời đi, nguồn upstream có cần dừng không?
-4. Khi một consumer xử lý chậm, hệ thống phải giữ, bỏ hay tách dữ liệu?
+1. Does a new subscriber need to trigger a new request?
+2. Does a late subscriber need to receive old data?
+3. When the last subscriber leaves, should the upstream source stop?
+4. When a consumer processes slowly, must the system keep, drop, or isolate data?
 
-Các câu trả lời này xác định phần lớn thiết kế cold/hot và chính sách backpressure.
+These answers determine most of the cold/hot design and backpressure policy.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-### Gọi dịch vụ ngay trong **Mono.just**
+### Calling a Service Directly Inside **Mono.just**
 
-Đặt một lời gọi có side effect bên trong **Mono.just** khiến lời gọi chạy ở assembly time. Dùng **fromCallable** hoặc **defer** nếu công việc phải chạy khi subscribe.
+Placing a call with side effects inside **Mono.just** executes that call at assembly time. Use **fromCallable** or **defer** if the work must run at subscription time.
 
-### Nghĩ rằng **Flux** luôn là cold
+### Assuming **Flux** Is Always Cold
 
-**Flux** chỉ là kiểu publisher nhiều phần tử. Nó có thể cold, hot, hoặc là một view được multicast từ publisher khác. Cần kiểm tra cách nguồn được tạo và các operator được áp dụng.
+**Flux** is only a multi-element publisher type. It can be cold, hot, or a multicast view from another publisher. Inspect how the source is created and which operators are applied.
 
-### Dùng **share()** nhưng mong subscriber đến muộn nhận lịch sử
+### Using **share()** Expecting Late Subscribers to Receive History
 
-**share()** phân phối tín hiệu trong thời gian các subscriber cùng tham gia. Nó không phải kho lưu lịch sử. Nếu cần dữ liệu cũ, hãy chọn replay có giới hạn hoặc truy vấn lịch sử từ nơi lưu trữ phù hợp.
+**share()** distributes signals while subscribers are concurrently subscribed. It is not a history store. If old data is needed, choose bounded replay or query history from an appropriate store.
 
-### Cache một stream vô hạn
+### Caching an Unbounded Stream
 
-Cache toàn bộ tín hiệu của một stream không kết thúc có thể làm bộ nhớ tăng không giới hạn và giữ nguồn hoạt động lâu hơn dự kiến. Hãy dùng giới hạn lịch sử, TTL hoặc một cơ chế lưu trữ có kiểm soát.
+Caching all signals of a non-terminating stream can grow memory without bound and keep the source active longer than expected. Use history limits, TTL, or a controlled storage mechanism.
 
-### Chia sẻ stream trước khi xác định phạm vi quyền
+### Sharing a Stream Before Defining Authorization Scope
 
-Một publisher hot dùng chung cho nhiều client có thể phát cùng dữ liệu cho tất cả subscriber. Xác thực và lọc theo người dùng hoặc tenant phải được thiết kế trước điểm multicast.
+A hot publisher shared across multiple clients can emit the same data to all subscribers. Authentication and per-user or per-tenant filtering must be designed before the multicast point.
 
-### Không quản lý subscription
+### Failing to Manage Subscriptions
 
-Các subscription dài hạn cần được giữ và hủy đúng vòng đời. Khi một component dừng, hãy hủy **Disposable** tương ứng hoặc để framework quản lý lifecycle. Nếu không, consumer đã rời màn hình vẫn có thể tiếp tục nhận dữ liệu và giữ tài nguyên.
+Long-lived subscriptions must be retained and canceled along the proper lifecycle. When a component stops, cancel the corresponding **Disposable** or let the framework manage the lifecycle. Otherwise, a consumer that left the screen may continue receiving data and holding resources.
 
-## 9. Tóm tắt
+## 9. Summary
 
-Cold publisher tạo một lần thực thi độc lập cho mỗi subscription. Đây thường là lựa chọn phù hợp cho request-response và request-stream mà từng client cần vòng đời riêng. Hot publisher phân phối tín hiệu từ một nguồn chung; nó phù hợp với sự kiện realtime và các consumer cần cùng dữ liệu. Reactor cung cấp **share**, **publish**, **autoConnect**, **refCount**, **replay** và **cache** để điều khiển cách kết nối và phát lại. Khi dùng chúng với RSocket, hãy thiết kế đồng thời số lượng stream, vòng đời hủy, backpressure, replay và phạm vi bảo mật của dữ liệu.
+A cold publisher creates an independent execution for each subscription. It is usually the right choice for request-response and request-stream interactions where each client needs its own lifecycle. A hot publisher distributes signals from a shared source; it fits realtime events and consumers needing the same data. Reactor provides **share**, **publish**, **autoConnect**, **refCount**, **replay**, and **cache** to control connection and replay behavior. When using them with RSocket, design stream count, cancellation lifecycle, backpressure, replay, and data security scope together.

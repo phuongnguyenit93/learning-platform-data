@@ -1,65 +1,65 @@
-# Thiết kế lỗi nghiệp vụ thành hợp đồng có cấu trúc
+# Designing Business Errors as a Structured Contract
 
-## 1. Vì sao lỗi nghiệp vụ phải là một phần của hợp đồng?
+## 1. Why Must Business Errors Be Part of the Contract?
 
-Trong tích hợp SOAP với Spring Web Services (Spring-WS), **contract-first** có nghĩa là thiết kế XSD/WSDL và quy tắc trao đổi thông điệp trước khi viết endpoint hoặc SOAP client. Cách làm này không chỉ áp dụng cho yêu cầu và dữ liệu thành công: **lỗi nghiệp vụ cũng là dữ liệu mà bên gọi cần hiểu và xử lý một cách ổn định**.
+In SOAP integration with Spring Web Services (Spring-WS), **contract-first** means designing XSD/WSDL and message-exchange rules before writing endpoints or SOAP clients. This approach applies not only to requests and success payloads: **business errors are also data that callers must understand and handle reliably**.
 
-Giả sử hệ thống A gửi yêu cầu tạo giao dịch thanh toán đến hệ thống B. Hệ thống B có thể trả về một trong các kết quả:
+Suppose System A sends a payment creation request to System B. System B may return one of these outcomes:
 
-- Giao dịch được chấp nhận.
-- Yêu cầu hợp lệ về XML nhưng bị từ chối vì vượt hạn mức hoặc tài khoản bị khóa.
-- Dữ liệu gửi lên không tuân theo hợp đồng.
-- Bên gọi không vượt qua xác thực hoặc không có quyền thực hiện.
-- Hạ tầng gặp sự cố hoặc phản hồi bị timeout.
+- The transaction is accepted.
+- The XML request is valid, yet rejected because a limit was exceeded or the account is blocked.
+- The submitted data violates the contract.
+- The caller failed authentication or lacks permission.
+- Infrastructure failed or the response timed out.
 
-Nếu tất cả trường hợp đều chỉ trả chuỗi `"Operation failed"`, client khó biết nên sửa dữ liệu, hiển thị thông báo, thử lại hay kiểm tra trạng thái giao dịch. Nếu lỗi được biểu diễn bằng **mã ổn định, phân loại rõ, các trường có kiểu và chính sách xử lý đã thỏa thuận**, hai bên có thể viết client tương thích, kiểm thử tự động, giám sát và xử lý sự cố đáng tin cậy hơn.
+If every case simply returns the string `"Operation failed"`, the client cannot tell whether to fix input data, display a user message, retry, or check transaction status. When errors are modeled with **stable codes, clear categories, typed fields, and agreed handling policies**, both sides can build compatible clients, automated tests, monitoring, and much more reliable troubleshooting.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Phân biệt lỗi nghiệp vụ, lỗi hợp đồng SOAP/XML, lỗi xác thực và lỗi hạ tầng.
-2. Quyết định khi nào biểu diễn lỗi bằng **response có cấu trúc**, khi nào dùng **SOAP Fault có `detail` được khai báo trong hợp đồng**.
-3. Thiết kế kiểu lỗi bằng XSD và, khi cần, khai báo `wsdl:fault` trong WSDL 1.1.
-4. Ánh xạ lỗi qua JAXB, endpoint, exception resolver và SOAP client của Spring-WS.
-5. Quản lý mã lỗi, phiên bản, khả năng retry, tính idempotent, bảo mật và kiểm thử tương thích.
+1. Distinguish business errors, SOAP/XML contract errors, security errors, and infrastructure errors.
+2. Decide when to represent an error via a **structured response** vs. a **SOAP Fault with contract-declared `detail`**.
+3. Design error types in XSD and, when needed, declare `wsdl:fault` in WSDL 1.1.
+4. Map errors across JAXB, endpoints, exception resolvers, and Spring-WS SOAP clients.
+5. Govern error codes, versioning, retryability, idempotency, security, and compatibility testing.
 
-## 2. Phân loại lỗi trước khi chọn cách biểu diễn
+## 2. Classify Errors Before Choosing a Representation
 
-Hợp đồng lỗi tốt bắt đầu từ ý nghĩa của sự kiện, không bắt đầu từ exception Java.
+A good error contract starts from the meaning of the event, not from Java exceptions.
 
-| Nhóm | Ví dụ | Điều client cần biết | Biểu diễn thường phù hợp |
+| Category | Example | What the Client Needs to Know | Usually Appropriate Representation |
 | --- | --- | --- | --- |
-| **Kết quả nghiệp vụ dự kiến** | Vượt hạn mức, hồ sơ không đạt điều kiện, tài khoản bị khóa | Quyết định nghiệp vụ, lý do và hành động tiếp theo | Response nghiệp vụ có nhánh `accepted`/`rejected`; cũng có thể dùng typed SOAP Fault nếu hợp đồng quy định |
-| **Yêu cầu không hợp lệ** | Thiếu trường bắt buộc, namespace sai, giá trị không hợp lệ, ràng buộc liên trường bị vi phạm | Sửa dữ liệu hoặc điều chỉnh cách gọi | SOAP Fault dạng Client/Sender hoặc response lỗi validation đã được chuẩn hóa |
-| **Lỗi an ninh** | Chữ ký XML sai, chứng chỉ không được tin cậy, không có quyền truy cập | Không nên tự retry khi chưa khắc phục quyền/chứng chỉ | Cơ chế lỗi của security stack, SOAP Fault và/hoặc HTTP tùy chính sách |
-| **Lỗi xử lý tạm thời** | Phụ thuộc downstream hỏng, hết tài nguyên xử lý | Có thể cần retry/backoff, chuyển dự phòng hoặc cảnh báo | SOAP Fault dạng Server/Receiver hoặc lỗi kết nối; không giả làm từ chối nghiệp vụ |
-| **Không rõ kết quả** | Client timeout sau khi gửi lệnh tạo giao dịch | Giao dịch có thể đã được thực hiện; cần tra cứu theo request ID | Quy trình tra cứu trạng thái/idempotency, không tự suy luận từ timeout |
+| **Expected business outcome** | Limit exceeded, ineligible profile, account blocked | Business decision, reason, and next action | Business response with `accepted`/`rejected` branch; may also use typed SOAP Fault if specified by contract |
+| **Invalid request** | Missing required field, wrong namespace, invalid value, cross-field rule violation | Fix data or adjust invocation | Client/Sender SOAP Fault or standardized validation error response |
+| **Security error** | Invalid XML signature, untrusted certificate, unauthorized | Do not blindly retry before fixing credentials/permissions | Security stack error mechanism, SOAP Fault, and/or HTTP status per policy |
+| **Transient processing error** | Downstream dependency outage, exhausted processing capacity | May require retry/backoff, fallback, or alerting | Server/Receiver SOAP Fault or connection failure; do not disguise as business rejection |
+| **Unknown outcome** | Client times out after sending a creation command | Transaction may already have executed; look up by request ID | Status lookup / idempotency workflow, never infer outcome from timeout |
 
-**Điểm phân biệt quan trọng:** “Bị từ chối theo quy tắc nghiệp vụ” thường là **một kết quả hoàn tất thành công về mặt xử lý yêu cầu**, dù mục tiêu kinh doanh không đạt được. Trái lại, XML không thể parse, chữ ký không hợp lệ hoặc server không thể xử lý là sự cố trong quá trình nhận/thi hành thông điệp.
+**Key distinction:** "Rejected by business rules" is typically a **successfully completed request processing outcome**, even though the business goal was not met. By contrast, unparseable XML, invalid signatures, or server inability to process are failures in receiving or executing the message.
 
-Vì vậy, không nên dùng một exception Java chung và tự động chuyển tất cả thành SOAP Fault giống nhau.
+Therefore, do not use one generic Java exception and automatically turn everything into identical SOAP Faults.
 
-### 2.1. Đừng lấy HTTP status làm mã lỗi nghiệp vụ
+### 2.1. Do Not Treat HTTP Status Codes as Business Error Codes
 
-Ở một binding SOAP/HTTP, mã trạng thái HTTP thuộc tầng vận chuyển, còn SOAP Fault và payload nghiệp vụ thuộc tầng thông điệp. Trong SOAP 1.1, SOAP Fault qua HTTP thường được trả với HTTP 500 theo quy tắc binding; không nên ánh xạ tùy tiện `ACCOUNT_BLOCKED` thành HTTP 403 hoặc `LIMIT_EXCEEDED` thành HTTP 429 nếu WSDL/SOAP client không quy định cách hiểu đó.
+In a SOAP/HTTP binding, HTTP status codes belong to the transport layer, while SOAP Faults and business payloads belong to the message layer. In SOAP 1.1, a SOAP Fault over HTTP is normally returned with HTTP 500 per binding rules; avoid arbitrarily mapping `ACCOUNT_BLOCKED` to HTTP 403 or `LIMIT_EXCEEDED` to HTTP 429 unless WSDL/SOAP clients explicitly specify that convention.
 
-Client phải phân tích **đúng hợp đồng SOAP**: response có nhánh từ chối, hoặc Fault với mã và `detail`. Trường hợp timeout/mất kết nối lại là một kết quả khác, vì có thể chưa nhận được bất cứ thông điệp SOAP nào.
+Clients must inspect the **actual SOAP contract**: a response with a rejection branch, or a Fault with code and `detail`. Timeouts and dropped connections are a different case altogether because no SOAP message may have been received at all.
 
-### 2.2. Tách lỗi kỹ thuật nội bộ khỏi mã hợp đồng công khai
+### 2.2. Separate Internal Technical Exceptions from Public Contract Codes
 
-Ví dụ, server có thể gặp `DuplicateKeyException` trong database, `ConnectTimeoutException` khi gọi đối tác hoặc `InvalidSignatureException` trong bộ xử lý bảo mật. Những tên exception này không nên trở thành `error.code` công khai.
+For example, the server might hit a `DuplicateKeyException` in the database, a `ConnectTimeoutException` calling a partner, or an `InvalidSignatureException` in the security handler. Those exception names must never become public `error.code` values.
 
-Hợp đồng nên công bố mã có ý nghĩa với client, chẳng hạn `DUPLICATE_REQUEST_CONFLICT`, `DEPENDENCY_UNAVAILABLE` hoặc `SECURITY_VALIDATION_FAILED`, kèm quy tắc hành vi cụ thể. Một lỗi database có thể ánh xạ thành mã khác nhau tùy ngữ cảnh và không nên làm lộ cấu trúc hạ tầng.
+The contract should publish codes meaningful to clients, such as `DUPLICATE_REQUEST_CONFLICT`, `DEPENDENCY_UNAVAILABLE`, or `SECURITY_VALIDATION_FAILED`, paired with concrete behavioral rules. A single database exception can map to different codes depending on context and must never leak infrastructure internals.
 
-## 3. Hai cách thiết kế lỗi có cấu trúc trong SOAP
+## 3. Two Structured Error Design Patterns in SOAP
 
-### 3.1. Phương án A: lỗi là một nhánh của response nghiệp vụ
+### 3.1. Option A: Error as a Branch of the Business Response
 
-Dùng khi kết quả từ chối là trạng thái bình thường, có dự kiến trong quy trình nghiệp vụ:
+Use this when rejection is a normal, anticipated outcome in the business workflow:
 
 ```text
 SubmitPaymentResponse
 ├── requestId
-└── lựa chọn duy nhất
+└── single choice
     ├── accepted
     │   ├── paymentId
     │   └── state
@@ -68,64 +68,64 @@ SubmitPaymentResponse
         ├── category
         ├── message
         ├── retryDirective
-        └── correlationId / violations (nếu có)
+        └── correlationId / violations (if any)
 ```
 
-Trong XSD, có thể dùng `xs:choice` để đảm bảo response chỉ chứa **một trong hai** nhánh `accepted` hoặc `rejected`.
+In XSD, `xs:choice` guarantees the response contains **exactly one** of `accepted` or `rejected`.
 
-**Ưu điểm:** operation có một kiểu phản hồi dự kiến; client kiểm tra kết quả nghiệp vụ qua JAXB object; có thể biểu diễn từ chối nghiệp vụ mà không cần biến thành exception. **Đánh đổi:** client bắt buộc kiểm tra nhánh từ chối; ứng dụng cần thống nhất rằng HTTP/SOAP response hợp lệ không đồng nghĩa nghiệp vụ được chấp thuận.
+**Pros:** the operation has one expected response type; clients inspect business outcomes via JAXB objects; business rejections need not be turned into exceptions. **Trade-off:** clients must explicitly check the rejection branch; applications must agree that an HTTP 200/valid SOAP response does not imply business approval.
 
-### 3.2. Phương án B: typed SOAP Fault với `detail` theo XSD/WSDL
+### 3.2. Option B: Typed SOAP Fault with `detail` Defined in XSD/WSDL
 
-Dùng khi hợp đồng quy định một nhóm sự kiện là failure của operation và bên gọi xử lý qua nhánh fault/exception. SOAP Fault có các phần xác định loại lỗi ở cấp giao thức; phần `detail` chứa dữ liệu có cấu trúc của ứng dụng.
+Use this when the contract treats a class of events as an operation failure and callers handle it via fault/exception paths. A SOAP Fault carries protocol-level fault fields, while `detail` carries structured application data.
 
-**Ưu điểm:** tách nhánh thông thường và nhánh lỗi ở mức thông điệp SOAP, nhiều công cụ client có cơ chế bắt Fault. **Đánh đổi:** phải kiểm tra độ tương thích codegen, WSDL `fault`, SOAP version và cách client đọc `detail`; các client khác nhau có thể sinh/ánh xạ exception khác nhau.
+**Pros:** cleanly separates normal responses from failure paths at the SOAP message level, and many client tools provide built-in Fault catching. **Trade-off:** requires testing codegen compatibility, WSDL `fault` declarations, SOAP versions, and `detail` parsing; different client stacks generate and map exceptions differently.
 
-**Không có quy tắc “mọi lỗi nghiệp vụ phải là SOAP Fault”.** Cả hai phương án đều có thể hợp lệ nếu hợp đồng công bố và các client tuân thủ nhất quán. Điều quan trọng là không trộn chúng tùy hứng cho cùng một loại lỗi.
+**There is no rule that "every business error must be a SOAP Fault."** Both options are valid when published in the contract and followed consistently by clients. What matters is not mixing them arbitrarily for the same error type.
 
-| Tiêu chí | Response `rejected` | Typed SOAP Fault |
+| Criterion | `rejected` Response | Typed SOAP Fault |
 | --- | --- | --- |
-| Ý nghĩa chính | Một quyết định nghiệp vụ đã xử lý | Thất bại khi xử lý operation theo quy ước hợp đồng |
-| Khai báo XSD | Kiểu response với `xs:choice` | Global element làm nội dung `detail` |
-| Khai báo WSDL | `wsdl:output` chứa kiểu response | `wsdl:fault` cùng message và binding fault |
-| Hành vi client | Unmarshal response, kiểm tra nhánh | Đọc Fault và typed detail/exception |
-| Tương thích tooling | Thường đơn giản để ánh xạ model | Cần test từng SOAP stack/codegen |
-| Trường hợp mẫu | Vượt hạn mức là từ chối dự kiến | Request vi phạm ràng buộc mà operation không thể thực hiện |
+| Primary meaning | A processed business decision | Operation processing failure per contract convention |
+| XSD declaration | Response type with `xs:choice` | Global element serving as `detail` content |
+| WSDL declaration | `wsdl:output` referencing response type | `wsdl:fault` with fault message and binding fault |
+| Client behavior | Unmarshal response, inspect branch | Read Fault and typed detail/exception |
+| Tooling compatibility | Usually straightforward model mapping | Must test across each SOAP stack/codegen |
+| Typical case | Limit exceeded as expected rejection | Request violates constraint preventing operation execution |
 
-Trong các hệ thống cũ, có thể gặp quy ước khác. Khi tích hợp với đối tác, **WSDL và tài liệu đối tác là nguồn quyết định**, không tự thay đổi cách biểu diễn chỉ theo sở thích của service mới.
+In legacy systems, other conventions may appear. When integrating with partners, **the partner's WSDL and documentation govern**, rather than changing representations merely to suit a new service's preference.
 
-## 4. Những trường hợp phải được chuẩn hóa thành trường dữ liệu
+## 4. Fields That Should Be Standardized in Error Data
 
-Một kiểu lỗi nghiệp vụ nên trả lời được các câu hỏi sau:
+A structured business error type should answer these questions:
 
-| Trường | Ý nghĩa | Quy tắc thiết kế |
+| Field | Meaning | Design Rule |
 | --- | --- | --- |
-| `code` | Mã máy đọc, ổn định theo thời gian | Ví dụ `LIMIT_EXCEEDED`; không dùng nội dung `message` để điều khiển logic |
-| `category` | Nhóm tổng quát để client dự phòng | Ví dụ `RULE_VIOLATION`, `VALIDATION`, `CONFLICT`; công bố tập nhóm rõ ràng |
-| `message` | Diễn giải ngắn cho người vận hành/người dùng | Không chứa thông tin bí mật; có thể đổi theo ngôn ngữ nên không được dùng để so khớp |
-| `retryDirective` | Hành động an toàn được hợp đồng gợi ý | Phân biệt sửa request, đợi rồi thử lại và tra cứu trạng thái trước |
-| `correlationId` | Liên kết log và yêu cầu hỗ trợ | Chỉ là định danh tra cứu, không là thông tin xác thực |
-| `violations[]` | Lỗi trên trường cụ thể | Mỗi phần tử có tên trường và mã lỗi; giúp UI/đối tác sửa dữ liệu |
-| `requestId` | Định danh duy nhất của thao tác mà client gửi | Hỗ trợ idempotency và tra cứu trạng thái khi hai bên triển khai cơ chế tương ứng |
+| `code` | Machine-readable, stable over time | E.g., `LIMIT_EXCEEDED`; never branch logic on `message` text |
+| `category` | Broad group for client fallback handling | E.g., `RULE_VIOLATION`, `VALIDATION`, `CONFLICT`; publish a clear category set |
+| `message` | Short explanation for operators/users | Contains no secrets; may be localized, so never match against it |
+| `retryDirective` | Contract-recommended safe next action | Distinguishes fixing request, waiting to retry, and querying status first |
+| `correlationId` | Links logs and support requests | Lookup identifier only, not an authentication credential |
+| `violations[]` | Field-specific errors | Each entry carries field name and error code; helps UI/partners fix input |
+| `requestId` | Client-sent unique operation identifier | Supports idempotency and status lookup when both sides implement it |
 
-**Không phải mọi trường đều bắt buộc trong mọi hệ thống.** XSD nên phản ánh đúng nhu cầu; một mô hình quá nhiều trường hiếm sử dụng sẽ tăng chi phí tương thích và xử lý.
+**Not every field is mandatory in every system.** XSD should reflect actual needs; bloated models full of rarely used fields increase compatibility and maintenance costs.
 
-Với retry, boolean `retryable=true` thường chưa đủ để đảm bảo an toàn. Ví dụ, retry một lệnh chuyển tiền sau timeout có thể tạo giao dịch thứ hai. Một mã chỉ dẫn chi tiết hơn thường dễ hiểu:
+For retries, a boolean `retryable=true` is often unsafe. For example, retrying a transfer command after a timeout could create a second transaction. A richer directive code is usually clearer:
 
-- `NO_RETRY`: dừng hoặc báo người dùng; không gọi lại cùng yêu cầu.
-- `FIX_REQUEST`: thay đổi dữ liệu đầu vào rồi tạo yêu cầu mới theo quy tắc nghiệp vụ.
-- `RETRY_LATER`: có thể gọi lại sau thời gian chờ **khi operation và client hỗ trợ retry an toàn**.
-- `QUERY_STATUS_FIRST`: tra cứu kết quả bằng request ID trước khi quyết định gửi lại.
+- `NO_RETRY`: stop or notify the user; do not resend the same request.
+- `FIX_REQUEST`: fix input data and submit a new request per business rules.
+- `RETRY_LATER`: safe to retry after a delay **when both the operation and client support safe retries**.
+- `QUERY_STATUS_FIRST`: look up the outcome by request ID before deciding whether to resend.
 
-Các mã này chỉ là hợp đồng ví dụ; khi triển khai cần thống nhất rõ retry có giữ nguyên request ID không, sau bao lâu, giới hạn tối đa và cách xử lý việc kết quả đã được ghi nhận.
+These codes are illustrative contract values; when implementing, clearly agree whether retries preserve the same request ID, backoff intervals, retry caps, and handling when an outcome was already recorded.
 
-## 5. Thiết kế XSD contract-first
+## 5. Contract-First XSD Design
 
-Giả sử dịch vụ thanh toán nội bộ sử dụng namespace `urn:example:payments:v1`. Operation `SubmitPayment` nhận `requestId`, `accountId`, `amount`. Response có thể chấp nhận hoặc từ chối yêu cầu.
+Suppose an internal payment service uses namespace `urn:example:payments:v1`. The `SubmitPayment` operation accepts `requestId`, `accountId`, and `amount`. The response may accept or reject the request.
 
-### 5.1. XSD mẫu
+### 5.1. Sample XSD
 
-Dưới đây là schema minh họa đầy đủ cho các phần tử được dùng trong bài:
+Below is a complete illustrative schema for the elements used in this lesson:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -202,24 +202,24 @@ Dưới đây là schema minh họa đầy đủ cho các phần tử được d
     </xs:complexType>
   </xs:element>
 
-  <!-- Dùng nếu hợp đồng quy định typed SOAP Fault. -->
+  <!-- Used if the contract specifies a typed SOAP Fault. -->
   <xs:element name="PaymentFaultDetail" type="pay:BusinessErrorType"/>
 </xs:schema>
 ```
 
-Những lựa chọn thiết kế đáng chú ý:
+Notable design choices:
 
-1. `elementFormDefault="qualified"` yêu cầu các phần tử con thuộc đúng target namespace. Client phải tạo đúng QName, không chỉ đúng tên chữ.
-2. `xs:choice` đảm bảo chỉ có một kết quả `accepted` hoặc `rejected`. Nếu bỏ `choice` và cho phép hai trường `minOccurs="0"` độc lập, server có thể trả về cả hai hoặc không trường nào.
-3. `code` và `category` dùng `xs:string` có chủ đích để có thể thêm mã lỗi mà không bắt buộc cập nhật enum JAXB ở client cũ. Giá trị hợp lệ vẫn phải được quản lý trong **danh mục mã lỗi**.
-4. `RetryDirectiveType` là enum có tập nhỏ và được coi là ổn định. Thêm giá trị enum trong tương lai vẫn có thể phá vỡ client được sinh sẵn; phải cân nhắc version hoặc cơ chế giá trị dự phòng.
-5. `correlationId` và `violations` là tùy chọn vì không phải lỗi nào cũng có dữ liệu này. Nếu cần phân biệt “không có” và “có nhưng rỗng”, phải quy định bằng hợp đồng, không suy ra từ Java `null`.
-6. Kiểu `xs:decimal` phù hợp hơn số thực dấu phẩy động cho số tiền trong ví dụ. Hệ thống thật còn phải quy định đơn vị tiền tệ, scale, precision, quy tắc làm tròn và mức giá trị hợp lệ.
-7. Schema chỉ kiểm tra **cấu trúc và kiểu**; các điều kiện như “tài khoản đang bị khóa” hoặc “số tiền vượt hạn mức hiện tại” thuộc logic nghiệp vụ.
+1. `elementFormDefault="qualified"` requires child elements to carry the target namespace. Clients must produce exact QNames, not just local text names.
+2. `xs:choice` guarantees only one of `accepted` or `rejected` appears. Dropping `choice` for two independent `minOccurs="0"` elements would allow a server to return both or neither.
+3. `code` and `category` intentionally use `xs:string` so new error codes can be added without forcing enum regeneration on older JAXB clients. Valid values must still be governed in an **error code registry**.
+4. `RetryDirectiveType` is a small, stable enum. Adding enum values in the future can still break generated clients; consider versioning or fallback handling.
+5. `correlationId` and `violations` are optional because not every error carries them. If distinguishing "absent" from "present but empty" matters, specify it in the contract rather than inferring from Java `null`.
+6. `xs:decimal` is far more suitable than floating-point numbers for money in this example. Production systems must also specify currency units, scale, precision, rounding rules, and valid ranges.
+7. Schema checks only **structure and types**; conditions like "account is blocked" or "amount exceeds current limit" belong to business logic.
 
-### 5.2. Response bị từ chối nhưng XML vẫn hợp lệ
+### 5.2. Rejected Response That Is Still Valid XML
 
-Một request vượt hạn mức có thể trả response:
+A request exceeding the limit can return:
 
 ```xml
 <soap:Envelope
@@ -231,7 +231,7 @@ Một request vượt hạn mức có thể trả response:
       <pay:rejected>
         <pay:code>LIMIT_EXCEEDED</pay:code>
         <pay:category>RULE_VIOLATION</pay:category>
-        <pay:message>So tien vuot han muc cho phep</pay:message>
+        <pay:message>Amount exceeds allowed limit</pay:message>
         <pay:retryDirective>FIX_REQUEST</pay:retryDirective>
         <pay:correlationId>CORR-83e6b2</pay:correlationId>
       </pay:rejected>
@@ -240,11 +240,11 @@ Một request vượt hạn mức có thể trả response:
 </soap:Envelope>
 ```
 
-Đây **không phải SOAP Fault**. Server xử lý được request và đưa ra quyết định từ chối. Bên gọi phải nhận biết `rejected` từ response, không tự kết luận thành công chỉ vì nhận HTTP 200.
+This is **not a SOAP Fault**. The server processed the request and made a rejection decision. The caller must inspect `rejected` from the response rather than assuming success merely from HTTP 200.
 
-Ví dụ ở đây dùng thông báo dạng ASCII để minh họa dữ liệu XML; trong triển khai thực tế, các message Unicode tiếng Việt UTF-8 đều có thể được sử dụng, đồng thời không nên cố định nội dung message làm khóa logic.
+The example uses an ASCII message for XML illustration; in real deployments, UTF-8 localized messages can be used, and message prose must never be treated as a logic key.
 
-### 5.3. Response được chấp nhận
+### 5.3. Accepted Response
 
 ```xml
 <soap:Envelope
@@ -262,13 +262,13 @@ Ví dụ ở đây dùng thông báo dạng ASCII để minh họa dữ liệu X
 </soap:Envelope>
 ```
 
-Trạng thái `PROCESSING` nghĩa là tác vụ đã được chấp nhận để xử lý, chưa nhất thiết hoàn tất tài chính. Hợp đồng phải định nghĩa trạng thái cuối và operation tra cứu nếu có xử lý bất đồng bộ.
+The `PROCESSING` state means the task was accepted for processing, not necessarily financially settled. The contract must define terminal states and a lookup operation when processing is asynchronous.
 
-## 6. Thiết kế SOAP Fault có `detail` được định kiểu
+## 6. Designing a SOAP Fault with Typed `detail`
 
-Với lỗi operation theo chính sách dịch vụ, có thể sử dụng SOAP Fault. Ví dụ: XML parse được và đúng schema nhưng vi phạm một điều kiện kiểm tra hợp lệ bổ sung của operation, nên server không chấp nhận xử lý.
+For operation errors under service policy, a SOAP Fault can be used. For example, the XML parses and matches the schema, yet violates an additional operation validation rule so the server refuses to execute it.
 
-### 6.1. Cấu trúc SOAP 1.1 Fault
+### 6.1. SOAP 1.1 Fault Structure
 
 ```xml
 <soap:Envelope
@@ -282,14 +282,14 @@ Với lỗi operation theo chính sách dịch vụ, có thể sử dụng SOAP 
         <pay:PaymentFaultDetail>
           <pay:code>REQUEST_VALIDATION_FAILED</pay:code>
           <pay:category>VALIDATION</pay:category>
-          <pay:message>Yeu cau khong hop le</pay:message>
+          <pay:message>Invalid request</pay:message>
           <pay:retryDirective>FIX_REQUEST</pay:retryDirective>
           <pay:correlationId>CORR-a1642f</pay:correlationId>
           <pay:violations>
             <pay:violation>
               <pay:field>amount</pay:field>
               <pay:code>MIN_VALUE</pay:code>
-              <pay:message>Gia tri phai lon hon 0</pay:message>
+              <pay:message>Value must be greater than 0</pay:message>
             </pay:violation>
           </pay:violations>
         </pay:PaymentFaultDetail>
@@ -299,15 +299,15 @@ Với lỗi operation theo chính sách dịch vụ, có thể sử dụng SOAP 
 </soap:Envelope>
 ```
 
-Trong SOAP 1.1, `faultcode` thường dùng `Client` khi thông điệp cần được sửa trước khi gửi lại và `Server` khi bên nhận không xử lý được dù thông điệp có thể hợp lệ. Không nên mặc định mọi từ chối nghiệp vụ là `Client`; ý nghĩa phải dựa trên chính sách cụ thể. Chuỗi `faultstring` phục vụ con người; client nên phân nhánh theo mã cấu trúc trong `detail` khi hợp đồng đã định nghĩa.
+In SOAP 1.1, `faultcode` typically uses `Client` when the message must be fixed before resending, and `Server` when the receiver failed to process an otherwise valid message. Never assume every business rejection is `Client`; base the choice on explicit policy. `faultstring` is for human readers; clients should branch on structured codes in `detail` when defined by the contract.
 
-SOAP 1.2 dùng namespace Envelope `http://www.w3.org/2003/05/soap-envelope`, cấu trúc Fault khác (`Code`, `Reason`, `Detail`) và các mã cơ bản `Sender`/`Receiver` tương ứng về mục đích với `Client`/`Server`. Không được dùng nguyên XML Fault SOAP 1.1 cho binding SOAP 1.2.
+SOAP 1.2 uses Envelope namespace `http://www.w3.org/2003/05/soap-envelope`, a different Fault structure (`Code`, `Reason`, `Detail`), and base codes `Sender`/`Receiver` serving the roles of `Client`/`Server`. Never send raw SOAP 1.1 Fault XML under a SOAP 1.2 binding.
 
-### 6.2. Công bố `wsdl:fault` để client có thể hiểu hợp đồng
+### 6.2. Publishing `wsdl:fault` So Clients Understand the Contract
 
-XSD ở mục 5 đã công bố global element `PaymentFaultDetail`. Nếu quyết định đây là typed fault của operation, WSDL 1.1 cần khai báo message fault và ràng buộc binding phù hợp.
+The XSD in Section 5 declared the global element `PaymentFaultDetail`. If you decide this is a typed fault of the operation, WSDL 1.1 must declare the fault message and matching binding fault.
 
-Đoạn sau là **trích đoạn WSDL 1.1** cho kiểu document/literal; một file WSDL hoàn chỉnh phải có `definitions`, namespace, phần khai báo/import XSD, service và địa chỉ endpoint tương ứng:
+The snippet below is a **WSDL 1.1 excerpt** for document/literal style; a complete WSDL file requires `definitions`, namespaces, schema declaration/import, `service`, and endpoint address:
 
 ```xml
 <wsdl:message name="SubmitPaymentInput">
@@ -351,17 +351,17 @@ XSD ở mục 5 đã công bố global element `PaymentFaultDetail`. Nếu quy�
 </wsdl:binding>
 ```
 
-Trong trích đoạn này, tiền tố `wsdl` phải ánh xạ đến `http://schemas.xmlsoap.org/wsdl/`, `soap` đến `http://schemas.xmlsoap.org/wsdl/soap/` và `tns` đến namespace `urn:example:payments:v1` trong file WSDL đầy đủ.
+In this excerpt, the prefix `wsdl` must map to `http://schemas.xmlsoap.org/wsdl/`, `soap` to `http://schemas.xmlsoap.org/wsdl/soap/`, and `tns` to `urn:example:payments:v1` in the full WSDL file.
 
-Một typed fault thường được tooling sinh thành lớp hoặc exception đặc thù, nhưng hành vi thực tế tùy SOAP client stack. **Khai báo `wsdl:fault` không tự động khiến server tạo đúng `detail`.** Phía Spring-WS vẫn cần resolver tương ứng để tạo Fault theo contract; client phải được kiểm thử với XML Fault thật.
+A typed fault is often turned by tooling into a dedicated class or exception, though actual behavior varies by SOAP client stack. **Declaring `wsdl:fault` does not automatically cause the server to emit the right `detail`.** Spring-WS still requires a matching resolver to construct the Fault per contract; clients must be tested against real Fault XML.
 
-Nếu lỗi đã được biểu diễn bằng nhánh `rejected` trong response thông thường, **không cần** khai báo riêng một `wsdl:fault` cho cùng loại lỗi đó. Một operation có thể vừa có response bị từ chối theo nghiệp vụ, vừa có typed Fault cho lỗi request không hợp lệ hoặc lỗi xử lý đặc biệt.
+If an error is already represented by the `rejected` branch in a normal response, **do not** declare a separate `wsdl:fault` for that exact same error. One operation can have both business rejections in its response and a typed Fault for invalid requests or special processing errors.
 
-## 7. Ánh xạ vào endpoint Spring-WS và JAXB
+## 7. Mapping into Spring-WS Endpoints and JAXB
 
-### 7.1. Giữ mã lỗi ở domain, không phụ thuộc exception công nghệ
+### 7.1. Keep Error Codes in the Domain, Independent of Transport Exceptions
 
-Nên định nghĩa một mô hình domain độc lập với XML và Spring-WS. Chẳng hạn:
+Define a domain model decoupled from XML and Spring-WS. For example:
 
 ```java
 public record BusinessRejection(
@@ -378,11 +378,11 @@ public sealed interface PaymentDecision {
 }
 ```
 
-Ví dụ trên dùng các tính năng Java hiện đại; ở project sử dụng Java cũ hơn có thể thay bằng class/interface thông thường. `RetryDirective` ở tầng domain là enum hoặc value type riêng, không nhất thiết trùng trực tiếp với enum JAXB được sinh từ XSD.
+The example uses modern Java features; projects on older Java versions can substitute standard classes/interfaces. `RetryDirective` in the domain is an independent enum or value type, not necessarily identical to the JAXB enum generated from XSD.
 
-Lợi ích: tầng nghiệp vụ không cần biết phần tử `xs:choice`, namespace hoặc class exception của Spring-WS. Tầng mapping chịu trách nhiệm chuyển từ `PaymentDecision` sang response XML theo hợp đồng.
+Benefit: the business layer knows nothing about `xs:choice`, namespaces, or Spring-WS exception classes. The mapping layer translates `PaymentDecision` into the contract response XML.
 
-### 7.2. Endpoint trả về response dự kiến
+### 7.2. Endpoint Returning the Expected Response
 
 ```java
 @Endpoint
@@ -415,21 +415,21 @@ public class SubmitPaymentEndpoint {
 }
 ```
 
-Ví dụ này minh họa ranh giới trách nhiệm. Các lớp `SubmitPaymentRequest`/`SubmitPaymentResponse` và cách khởi tạo nhánh `accepted`/`rejected` phụ thuộc vào lớp JAXB được sinh từ XSD. Với một số cách sinh code, Spring-WS endpoint có thể sử dụng `JAXBElement<T>` thay vì trực tiếp `T`; phải kiểm tra ObjectFactory và cấu hình marshaller thực tế.
+This example illustrates the boundary of responsibilities. `SubmitPaymentRequest`/`SubmitPaymentResponse` and how `accepted`/`rejected` are constructed depend on JAXB classes generated from XSD. Under some codegen styles, Spring-WS endpoints may use `JAXBElement<T>` rather than `T` directly; check `ObjectFactory` and actual marshaller settings.
 
-`PaymentContractMapper` phải đảm bảo:
+`PaymentContractMapper` must ensure:
 
-- Với `Accepted`: tạo đúng một nhánh `accepted`.
-- Với `Rejected`: tạo đúng một nhánh `rejected`, ánh xạ `code`, `category`, `retryDirective` và trường tùy chọn.
-- Không đặt hai nhánh cùng lúc hoặc bỏ cả hai.
-- Không tự tạo lỗi dữ liệu dựa trên nội dung `message`.
-- Có kiểm thử marshalling/unmarshalling và schema validation trên XML kết quả.
+- For `Accepted`: populate only the `accepted` branch.
+- For `Rejected`: populate only the `rejected` branch, mapping `code`, `category`, `retryDirective`, and optional fields.
+- Never populate both branches or omit both.
+- Never synthesize error codes by inspecting `message` text.
+- Marshalling/unmarshalling and schema validation are tested on the resulting XML.
 
-Đừng ném exception chỉ để biểu diễn từ chối nghiệp vụ thường gặp rồi để một resolver chung biến nó thành `Server` Fault.
+Do not throw an exception just to represent an expected business rejection and let a generic resolver turn it into a `Server` Fault.
 
-### 7.3. Chuyển exception thành SOAP Fault một cách có chủ đích
+### 7.3. Translating Exceptions to SOAP Faults Deliberately
 
-Spring-WS có các cơ chế như `SoapFaultAnnotationExceptionResolver` và `SoapFaultMappingExceptionResolver` để chuyển exception thành SOAP Fault. Có thể dùng annotation để định nghĩa dạng Fault cơ bản:
+Spring-WS provides mechanisms such as `SoapFaultAnnotationExceptionResolver` and `SoapFaultMappingExceptionResolver` to map exceptions to SOAP Faults. Annotations can define basic Fault shapes:
 
 ```java
 @SoapFault(
@@ -443,34 +443,34 @@ public final class RequestValidationSoapException
 }
 ```
 
-Đoạn này chỉ khai báo fault code và reason cho resolver có hỗ trợ annotation; nó **chưa tự sinh** `PaymentFaultDetail`. Nếu WSDL yêu cầu typed fault, cần một custom `EndpointExceptionResolver` hoặc triển khai `SoapFaultMappingExceptionResolver` tùy biến để tạo `SoapFaultDetail` và marshal payload lỗi đúng QName/namespace/XSD.
+This only declares the fault code and reason for an annotation-aware resolver; it **does not automatically generate** `PaymentFaultDetail`. When the WSDL specifies a typed fault, use a custom `EndpointExceptionResolver` or a customized `SoapFaultMappingExceptionResolver` to build `SoapFaultDetail` and marshal the error payload with the exact QName/namespace/XSD.
 
-Luồng khuyến nghị:
+Recommended flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận SOAP request] --> B[Parse và XSD validation]
-    B -->|Sai hợp đồng| C[SOAP Fault: request invalid]
-    B -->|Hợp lệ| D[Xác thực và phân quyền]
-    D -->|Thất bại| E[Security Fault theo policy]
-    D -->|Được phép| F[Xử lý nghiệp vụ]
-    F -->|Được chấp nhận| G[Response accepted]
-    F -->|Từ chối dự kiến| H[Response rejected]
-    F -->|Vi phạm operation phải báo fault| I[Typed SOAP Fault]
-    F -->|Lỗi backend| J[Server Fault / lỗi kết nối]
+    A[Receive SOAP request] --> B[Parse and XSD validation]
+    B -->|Contract violation| C[SOAP Fault: request invalid]
+    B -->|Valid| D[Authentication and authorization]
+    D -->|Failed| E[Security Fault per policy]
+    D -->|Authorized| F[Business processing]
+    F -->|Accepted| G[Accepted response]
+    F -->|Expected rejection| H[Rejected response]
+    F -->|Operation violation requiring fault| I[Typed SOAP Fault]
+    F -->|Backend failure| J[Server Fault / connection error]
 ```
 
-Đối với lỗi do Spring-WS hoặc interceptor sinh ra trước khi endpoint chạy, custom resolver cũng cần xem xét thứ tự xử lý và cơ chế lỗi của framework. Không phải mọi lỗi XML/security đều đi qua chính exception resolver của ứng dụng.
+For errors raised by Spring-WS or interceptors before the endpoint runs, custom resolvers must also consider ordering and framework error hooks. Not every XML or security failure passes through the application's exception resolver.
 
-### 7.4. Client xử lý cả response lẫn Fault
+### 7.4. Clients Handle Both Responses and Faults
 
-Client dùng `WebServiceTemplate` với JAXB marshaller/unmarshaller cần phân biệt:
+A client using `WebServiceTemplate` with a JAXB marshaller/unmarshaller must distinguish:
 
 ```java
 try {
     Object payload = webServiceTemplate.marshalSendAndReceive(request);
 
-    // Tùy XSD/JAXB, payload có thể là JAXBElement<...>.
+    // Depending on XSD/JAXB, payload may be a JAXBElement<...>.
     SubmitPaymentResponse response =
             contractMapper.unwrapSubmitPaymentResponse(payload);
 
@@ -480,43 +480,43 @@ try {
         handleAccepted(response.getAccepted());
     }
 } catch (SoapFaultClientException ex) {
-    // Lỗi SOAP; đọc fault code và typed detail khi hợp đồng có.
+    // SOAP Fault; read fault code and typed detail when defined in contract.
     handleSoapFault(ex);
 }
 ```
 
-Đây là ví dụ thiết kế luồng, trong đó các hàm `contractMapper.unwrapSubmitPaymentResponse`, `handleBusinessRejection`, `handleAccepted` và `handleSoapFault` là hàm ứng dụng cần triển khai. Cách nhận Fault thực tế còn phụ thuộc `FaultMessageResolver` đã cấu hình trong `WebServiceTemplate`; mặc định không bảo đảm mọi typed detail tự chuyển thành một exception JAXB cụ thể.
+This is a flow design example where `contractMapper.unwrapSubmitPaymentResponse`, `handleBusinessRejection`, `handleAccepted`, and `handleSoapFault` are application methods to implement. Actual Fault handling also depends on the `FaultMessageResolver` configured on `WebServiceTemplate`; by default, typed details are not guaranteed to convert automatically into a specific JAXB exception.
 
-Tách rõ ba luồng: **response nghiệp vụ**, **SOAP Fault**, **lỗi kết nối không có SOAP response**. Trường hợp thứ ba phải có chính sách timeout, tra cứu trạng thái và retry độc lập.
+Keep three paths clearly separated: **business response**, **SOAP Fault**, and **connection failure with no SOAP response**. The third case needs independent timeout, status-lookup, and retry policies.
 
-## 8. Thiết kế danh mục mã lỗi ổn định
+## 8. Designing a Stable Error Code Catalogue
 
-Không nên để mỗi endpoint phát minh mã lỗi khác nhau. Một registry mã lỗi có thể là tài liệu được version hoặc dữ liệu cấu hình được kiểm soát. Ví dụ:
+Do not let each endpoint invent ad-hoc error codes. An error code registry can be a versioned document or controlled configuration artifact. For example:
 
-| Mã | Nhóm | Ý nghĩa ổn định | Hành động đề xuất |
+| Code | Category | Stable Meaning | Recommended Action |
 | --- | --- | --- | --- |
-| `LIMIT_EXCEEDED` | `RULE_VIOLATION` | Giá trị yêu cầu vượt hạn mức áp dụng | `FIX_REQUEST` |
-| `ACCOUNT_BLOCKED` | `RULE_VIOLATION` | Tài khoản hiện không được thực hiện operation | `NO_RETRY` |
-| `INVALID_AMOUNT` | `VALIDATION` | Số tiền không đáp ứng ràng buộc nghiệp vụ | `FIX_REQUEST` |
-| `DUPLICATE_REQUEST_CONFLICT` | `CONFLICT` | Request ID đã dùng với nội dung khác | `NO_RETRY`, kiểm tra request ID |
-| `DEPENDENCY_UNAVAILABLE` | `TECHNICAL` | Hệ thống phụ thuộc chưa đáp ứng | `RETRY_LATER`, với điều kiện retry an toàn |
-| `PROCESSING_OUTCOME_UNKNOWN` | `TECHNICAL` | Server đã nhận yêu cầu nhưng chưa xác định trạng thái cuối | `QUERY_STATUS_FIRST` |
+| `LIMIT_EXCEEDED` | `RULE_VIOLATION` | Requested amount exceeds applicable limit | `FIX_REQUEST` |
+| `ACCOUNT_BLOCKED` | `RULE_VIOLATION` | Account is currently barred from this operation | `NO_RETRY` |
+| `INVALID_AMOUNT` | `VALIDATION` | Amount violates business constraints | `FIX_REQUEST` |
+| `DUPLICATE_REQUEST_CONFLICT` | `CONFLICT` | Request ID already used with different content | `NO_RETRY`, check request ID |
+| `DEPENDENCY_UNAVAILABLE` | `TECHNICAL` | Downstream dependency unavailable | `RETRY_LATER`, subject to safe retry rules |
+| `PROCESSING_OUTCOME_UNKNOWN` | `TECHNICAL` | Server accepted request, final state still unknown | `QUERY_STATUS_FIRST` |
 
-Cần quản lý từng mã với ít nhất: tên, mô tả, operation áp dụng, điều kiện phát sinh, trạng thái hiện tại, hành động client, cách chuyển phiên bản và ví dụ XML.
+Track at least the following for every code: name, description, applicable operations, trigger conditions, lifecycle status, client action, versioning notes, and sample XML.
 
-**Không dùng mã lỗi để mã hóa dữ liệu biến đổi liên tục**. Chẳng hạn, thay vì `LIMIT_EXCEEDED_5000000`, dùng `LIMIT_EXCEEDED` và trường số liệu được định kiểu nếu nghiệp vụ cần công bố hạn mức. Không đưa dữ liệu nhạy cảm vào code hoặc message.
+**Never encode variable data inside error codes.** For instance, instead of `LIMIT_EXCEEDED_5000000`, use `LIMIT_EXCEEDED` plus a typed numeric field if the business wants to disclose the limit. Never put sensitive data in codes or messages.
 
-### 8.1. Message có thể thay đổi; code phải ổn định
+### 8.1. Messages Can Change; Codes Must Stay Stable
 
-Client không nên viết:
+Clients must never write:
 
 ```java
-if (error.getMessage().contains("vượt hạn mức")) {
+if (error.getMessage().contains("limit exceeded")) {
     // ...
 }
 ```
 
-Lý do: message có thể thay đổi theo bản dịch, cách diễn đạt hoặc chính sách bảo mật. Đúng hơn:
+Reason: messages can change for translations, phrasing, or security policy. Prefer:
 
 ```java
 switch (error.getCode()) {
@@ -526,136 +526,136 @@ switch (error.getCode()) {
 }
 ```
 
-Ví dụ `switch` minh họa xử lý dự phòng cho mã chưa biết. Hành vi phải tương thích với phiên bản Java được sử dụng trong project và hợp đồng của dịch vụ.
+This `switch` illustrates safe fallback handling for unknown codes. Behavior must match the project's Java version and the service contract.
 
-### 8.2. Thêm mã lỗi mới cũng là thay đổi hợp đồng
+### 8.2. Adding New Error Codes Is Also a Contract Change
 
-Nếu `code` là `xs:enumeration`, nhiều công cụ JAXB sinh enum Java cố định. Khi server trả một giá trị mới, client cũ có thể không unmarshal được hoặc ném lỗi. Vì vậy, có thể chọn `xs:string` cho danh sách mã mở rộng và yêu cầu client xử lý unknown code theo `category` hoặc hành vi mặc định an toàn.
+If `code` is an `xs:enumeration`, many JAXB tools generate a closed Java enum. When the server returns a new value, older clients may fail unmarshalling or throw errors. Therefore, you can choose `xs:string` for extensible code lists and require clients to fall back via `category` or safe default behavior.
 
-Khi thêm trường mới vào XML, cần kiểm tra client cũ và schema validation của họ có chấp nhận phần tử mới hay không. **`minOccurs="0"` không tự đảm bảo tương thích hai chiều**. Các thay đổi như đổi namespace, đổi thứ tự trong `xs:sequence`, đổi kiểu dữ liệu hoặc đổi nghĩa của code có thể phá vỡ hợp đồng.
+When adding new XML fields, verify whether existing clients and their schema validators accept the new element. **`minOccurs="0"` alone does not guarantee two-way compatibility.** Changes such as altering namespaces, reordering elements in `xs:sequence`, changing data types, or redefining code semantics can break the contract.
 
-## 9. Quy tắc an toàn khi xử lý lỗi
+## 9. Safety Rules for Error Handling
 
-### 9.1. Retry, timeout và idempotency
+### 9.1. Retries, Timeouts, and Idempotency
 
-Với operation thay đổi dữ liệu, ví dụ tạo thanh toán, timeout không cho biết server đã xử lý hay chưa. Quy trình an toàn thường gồm:
+For state-changing operations such as creating a payment, a timeout does not tell you whether the server processed it. A safe flow normally includes:
 
-1. Client tạo `requestId` ổn định cho một ý định nghiệp vụ.
-2. Server lưu trạng thái xử lý theo request ID và kiểm tra dữ liệu của các lần gọi lặp.
-3. Nếu request ID được gửi lại với cùng dữ liệu, server trả kết quả nhất quán theo chính sách idempotency.
-4. Nếu request ID được gửi lại với dữ liệu khác, server trả một mã conflict có cấu trúc.
-5. Khi không nhận được response, client ưu tiên gọi operation tra cứu trạng thái hoặc làm theo chính sách được thỏa thuận, thay vì tự giả định lần đầu thất bại.
+1. The client generates a stable `requestId` for one business intent.
+2. The server persists processing state keyed by request ID and checks payloads on repeated calls.
+3. If the same request ID arrives with identical data, the server returns a consistent outcome per idempotency policy.
+4. If the same request ID arrives with different data, the server returns a structured conflict code.
+5. When no response arrives, the client prefers calling a status-lookup operation or following agreed reconciliation rules, rather than assuming the first attempt failed.
 
-Chỉ dẫn `RETRY_LATER` không thay thế cơ chế idempotency. Tính an toàn của retry phụ thuộc operation, dấu vết xử lý, thời gian lưu khóa idempotency và giới hạn retry đã được hai phía thống nhất.
+The `RETRY_LATER` directive does not replace idempotency. Retry safety depends on the operation, execution tracking, idempotency key retention window, and retry limits agreed by both sides.
 
-### 9.2. Security và quyền truy cập
+### 9.2. Security and Access Control
 
-Một request đúng XSD và hợp lệ về chữ ký WS-Security vẫn có thể không có quyền thao tác trên tài khoản được chỉ định. Cần kiểm tra quyền ở lớp nghiệp vụ.
+A request that passes XSD validation and carries a valid WS-Security signature may still lack permission to act on the target account. Enforce authorization at the business layer.
 
-Trong thông điệp lỗi công khai:
+In public error messages:
 
-- Không trả stack trace, câu SQL, tên bảng, cấu trúc mạng, token hoặc private key.
-- Không đưa dữ liệu khách hàng, số định danh nhạy cảm hoặc thông tin xác thực vào `faultstring`/`message`.
-- Đối với lỗi xác thực/ủy quyền, hạn chế chi tiết có thể giúp dò tìm tài khoản hoặc chính sách nội bộ.
-- Chỉ dùng `correlationId` để tra cứu nội bộ; hệ thống log cần mask thông tin nhạy cảm và có chính sách lưu giữ.
-- Với XML đầu vào, cấu hình parser chống external entity và entity expansion, có giới hạn kích thước/depth thích hợp.
-- Nếu dùng WS-Security, kiểm thử chữ ký, timestamp, bảo vệ replay và chứng chỉ theo profile đối tác.
+- Never return stack traces, SQL statements, table names, network topology, tokens, or private keys.
+- Never place customer data, sensitive identifiers, or credentials inside `faultstring`/`message`.
+- For authentication/authorization errors, limit detail that could aid account enumeration or probing internal policy.
+- Use `correlationId` strictly for internal lookups; logging systems must mask sensitive data and enforce retention policies.
+- For inbound XML, configure parsers against external entities and entity expansion, with appropriate size and depth limits.
+- When using WS-Security, test signatures, timestamps, replay protection, and certificates against the partner profile.
 
-Một hợp đồng lỗi rõ ràng giúp phân tích lỗi tốt hơn, nhưng **không thể tự cung cấp bảo mật** nếu các cơ chế xử lý XML/WS-Security và phân quyền chưa được cấu hình đúng.
+A clear error contract improves diagnostics, yet **cannot provide security on its own** if XML/WS-Security processing and authorization are misconfigured.
 
-### 9.3. Không trả thông tin không ổn định thành hợp đồng
+### 9.3. Do Not Make Unstable Details Part of the Contract
 
-Ví dụ không nên để `detail` chứa `ExceptionClass`, `stackTrace` hoặc đường dẫn filesystem. Các thông tin này thay đổi theo mã nguồn và thư viện, khiến client phụ thuộc vào nội bộ và tăng rủi ro lộ dữ liệu.
+For instance, never include `ExceptionClass`, `stackTrace`, or filesystem paths in `detail`. Those change with source code and libraries, coupling clients to internals and increasing data-leak risk.
 
-Hợp đồng chỉ nên gồm các thuộc tính mà đội phát triển cam kết duy trì và giải thích được cho đối tác.
+The contract should include only attributes the engineering team commits to maintaining and explaining to partners.
 
-## 10. SOAP Fault, transport failure và khả năng quan sát
+## 10. SOAP Faults, Transport Failures, and Observability
 
-Để vận hành ổn định, nên ghi nhận ít nhất các chiều sau:
+For stable operations, track at least these dimensions:
 
-| Loại quan sát | Dữ liệu nên thống kê |
+| Observation Type | Metrics to Collect |
 | --- | --- |
-| Kết quả nghiệp vụ | Số lượng `accepted`, `rejected` và phân bố `code` |
-| SOAP Fault | Số lượng, loại Client/Sender hoặc Server/Receiver, typed detail code (nếu có) |
-| Lỗi kết nối | Timeout, DNS, TLS handshake, connection reset, không nhận được response |
-| Độ trễ | p50/p95/p99 cho từng operation và nhóm kết quả |
-| Tương thích | Sai schema, SOAP version, namespace, SOAPAction, chữ ký XML |
-| Truy vết | Correlation ID, request ID, thời điểm và service liên quan, với dữ liệu nhạy cảm đã được bảo vệ |
+| Business outcomes | Counts of `accepted`, `rejected`, and distribution of `code` |
+| SOAP Faults | Counts, Client/Sender vs. Server/Receiver breakdown, typed detail codes (if any) |
+| Connection errors | Timeouts, DNS, TLS handshakes, connection resets, missing responses |
+| Latency | p50/p95/p99 per operation and outcome group |
+| Compatibility | Schema errors, SOAP version, namespace, `SOAPAction`, XML signature mismatches |
+| Traceability | Correlation ID, request ID, timestamp, and involved services, with sensitive data protected |
 
-Không nên đếm mọi `rejected` như lỗi hệ thống làm hỏng SLO hạ tầng. Chẳng hạn, nhiều giao dịch vượt hạn mức có thể là kết quả nghiệp vụ đúng. Tuy vậy, tỉ lệ bị từ chối bất thường vẫn là tín hiệu quan trọng của hoạt động kinh doanh và chất lượng đầu vào.
+Do not count every `rejected` response as a system failure distorting infrastructure SLOs. Many over-limit transactions may be completely accurate business outcomes. Even so, an unusual spike in rejection rates remains an important signal about business activity and input quality.
 
-## 11. Kiểm thử hợp đồng lỗi với nhiều loại client
+## 11. Testing Error Contracts Across Multiple Client Types
 
-Một bộ test tốt cần xác minh XML và hành vi client, không chỉ kiểm tra hàm Java trả về đúng object.
+A solid test suite must verify wire XML and client behavior, not merely that a Java method returns a Java object.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expected Behavior |
 | --- | --- |
-| Request hợp lệ, xử lý thành công | Response có `accepted`, không có `rejected`, XML đúng XSD |
-| Request hợp lệ, vượt hạn mức | Response có `rejected/code=LIMIT_EXCEEDED`, không có `accepted` |
-| Request không hợp lệ về ràng buộc operation | SOAP Fault Client/Sender hoặc response validation theo quy ước đã công bố |
-| Sai namespace, thiếu phần tử bắt buộc | Bị từ chối tại validation hoặc handler; không rơi vào xử lý nghiệp vụ |
-| Lỗi Fault có `detail` | QName `PaymentFaultDetail` và cấu trúc theo XSD; client đọc được |
-| Sai SOAP version hoặc SOAPAction | Hành vi lỗi đúng binding, không trộn SOAP 1.1 và 1.2 |
-| Thêm một mã lỗi mà client chưa biết | Client dùng nhánh mặc định an toàn, không crash/unmarshal sai |
-| Response có cả `accepted` và `rejected` | XML không hợp lệ với `xs:choice` |
-| Request lặp cùng ID và cùng nội dung | Hành vi idempotent đúng thỏa thuận, không tạo giao dịch thứ hai |
-| Request lặp cùng ID nhưng khác nội dung | Trả conflict có mã rõ ràng |
-| Timeout sau khi server đã ghi nhận yêu cầu | Client tra cứu trạng thái hoặc phục hồi theo hợp đồng, không tự nhân đôi |
-| Chữ ký/timestamp/chứng chỉ sai | Bị từ chối theo chính sách WS-Security, không lộ thông tin bí mật |
+| Valid request, processed successfully | Response has `accepted`, no `rejected`, XML matches XSD |
+| Valid request, limit exceeded | Response has `rejected/code=LIMIT_EXCEEDED`, no `accepted` |
+| Request violating operation constraints | Client/Sender SOAP Fault or validation error per published rules |
+| Wrong namespace, missing required element | Rejected at validation or handler; never enters business logic |
+| Fault with `detail` | QName `PaymentFaultDetail` and XSD-compliant structure; client parses it |
+| Wrong SOAP version or `SOAPAction` | Fault behavior matches binding; never mixes SOAP 1.1 and 1.2 |
+| Server adds an error code unknown to client | Client executes safe default fallback without crashing/failing unmarshal |
+| Response with both `accepted` and `rejected` | Invalid XML under `xs:choice` |
+| Duplicate request with same ID and same content | Idempotent behavior per agreement, no second transaction |
+| Duplicate request with same ID and different content | Returns clear conflict code |
+| Timeout after server recorded request | Client looks up status or recovers per contract without duplicating |
+| Invalid signature/timestamp/certificate | Rejected per WS-Security policy without leaking secrets |
 
-Cần thử bằng ít nhất một client được sinh từ WSDL trên stack của đối tác nếu đây là yêu cầu tích hợp thực tế. JAXB round-trip trong cùng một ứng dụng chưa chứng minh được tương thích liên nền tảng.
+Test with at least one client generated from the WSDL on the partner's stack when real integration requires it. A JAXB round-trip inside the same application does not prove cross-platform interoperability.
 
-### 11.1. Phân tầng kiểm thử trong Spring-WS
+### 11.1. Layered Testing in Spring-WS
 
-- **Schema test:** validate request/response/Fault detail theo XSD, kiểm tra QName, namespace, thứ tự và kiểu dữ liệu.
-- **Endpoint test:** gửi SOAP XML thật vào endpoint, kiểm tra nhánh accepted/rejected, logic ánh xạ và SOAP Fault.
-- **Exception resolver test:** giả lập lỗi có kiểm soát, kiểm tra SOAP Fault code, reason và payload `detail` được công bố.
-- **Client contract test:** đọc cả response nghiệp vụ và Fault; thử mã mới, trường tùy chọn, message không cố định và timeout.
-- **Security/interceptor test:** xác thực, phân quyền, WS-Security, chứng chỉ, schema validation và việc không rò rỉ dữ liệu trong Fault/log.
-- **Interoperability test:** dùng client/tool của đối tác trên môi trường tích hợp, xác minh SOAP version, binding và các chuẩn WS-* thực sự được hai bên hỗ trợ.
+- **Schema tests:** validate requests, responses, and Fault details against XSD, checking QNames, namespaces, element order, and data types.
+- **Endpoint tests:** send real SOAP XML to endpoints, asserting `accepted`/`rejected` branches, mapping logic, and SOAP Faults.
+- **Exception resolver tests:** trigger controlled exceptions and verify SOAP Fault codes, reasons, and published `detail` payloads.
+- **Client contract tests:** handle both business responses and Faults; test new codes, optional fields, varying message prose, and timeouts.
+- **Security/interceptor tests:** verify authentication, authorization, WS-Security, certificates, schema validation, and zero data leaks in Faults/logs.
+- **Interoperability tests:** use partner clients/tools in the integration environment, confirming SOAP version, binding, and WS-* standards actually supported by both sides.
 
-Spring-WS có thể dùng các interceptor để validate schema; nhưng validation bằng XSD không kiểm tra được toàn bộ luật nghiệp vụ. Các lỗi do validation interceptor sinh ra cũng phải được quan sát và kiểm thử theo chính sách Fault của dịch vụ.
+Spring-WS can use interceptors for schema validation, yet XSD validation cannot verify all business rules. Errors raised by validation interceptors must also be observed and tested against the service's Fault policy.
 
-## 12. Tình huống tích hợp: từ thông báo lỗi chuỗi sang hợp đồng rõ ràng
+## 12. Integration Case Study: From Plain String Errors to a Clear Contract
 
-Một dịch vụ doanh nghiệp ban đầu trả:
+An enterprise service initially returned:
 
 ```xml
 <SubmitPaymentResponse>
   <result>FAILED</result>
-  <errorMessage>Giao dich that bai</errorMessage>
+  <errorMessage>Transaction failed</errorMessage>
 </SubmitPaymentResponse>
 ```
 
-Cách này tạo ra ba vấn đề: không biết nguyên nhân, không phân biệt lỗi tạm thời và lỗi vĩnh viễn, và các client khác nhau có thể diễn giải cùng thông báo theo những cách khác nhau.
+This caused three problems: unknown root cause, no distinction between transient and permanent failures, and different clients interpreting the same string differently.
 
-Khi thiết kế lại, nhóm thống nhất:
+During redesign, the team agreed on:
 
-1. **Từ chối nghiệp vụ dự kiến** như `LIMIT_EXCEEDED` và `ACCOUNT_BLOCKED` là nhánh `rejected`, có mã ổn định và hướng xử lý.
-2. **Vi phạm hợp đồng hoặc lỗi xử lý operation** được biểu diễn bằng SOAP Fault; lỗi nào cần typed detail thì phải có phần tử XSD và WSDL Fault tương ứng.
-3. **Timeout không có response** không tạo ra “lỗi nghiệp vụ giả”; client dựa vào request ID và operation tra cứu để biết kết quả.
-4. **Client cũ** không nhận biết mã mới phải có fallback an toàn; những thay đổi phá vỡ schema sẽ được xử lý bằng version mới.
-5. **Các nhóm vận hành** đo riêng tỉ lệ từ chối nghiệp vụ, SOAP Fault và sự cố hạ tầng.
+1. **Expected business rejections** such as `LIMIT_EXCEEDED` and `ACCOUNT_BLOCKED` use the `rejected` branch with stable codes and directives.
+2. **Contract violations or operation processing failures** use SOAP Faults; faults needing typed details declare matching XSD elements and WSDL Faults.
+3. **Timeouts without a response** never fabricate "fake business errors"; clients use request IDs and lookup operations to determine outcomes.
+4. **Legacy clients** unfamiliar with new codes apply safe fallbacks; schema-breaking changes move to a new version.
+5. **Operations teams** monitor business rejection rates separately from SOAP Faults and infrastructure incidents.
 
-Kết quả mong muốn là client có thể hành động chính xác: yêu cầu người dùng sửa số tiền, hướng dẫn liên hệ hỗ trợ, tra cứu trạng thái, hoặc thử lại có điều kiện. Chính sách xử lý được kiểm chứng bằng XML và test tự động, thay vì suy diễn từ một chuỗi lỗi.
+The intended outcome is accurate client behavior: prompting users to adjust amounts, directing them to support, querying status, or retrying conditionally. Handling policies are verified with XML and automated tests instead of guessing from a prose error string.
 
-## 13. Checklist trước khi chốt hợp đồng
+## 13. Pre-Freeze Contract Checklist
 
-Dùng các câu hỏi sau khi review XSD/WSDL và implementation:
+Use these questions when reviewing XSD/WSDL and implementation:
 
-- [ ] Đã phân biệt kết quả nghiệp vụ bị từ chối, lỗi validation, lỗi security, lỗi hạ tầng và trạng thái không rõ kết quả.
-- [ ] Đã chọn nhất quán response `rejected` hoặc typed SOAP Fault cho từng nhóm lỗi.
-- [ ] Các trường bắt buộc và tùy chọn có kiểu, namespace, cardinality và ý nghĩa rõ trong XSD.
-- [ ] Nếu dùng typed SOAP Fault, có global element ở XSD và `wsdl:fault` đúng binding; server thực sự sinh đúng `detail`.
-- [ ] Mã lỗi ổn định, có danh mục, có fallback cho unknown code; client không parse message.
-- [ ] Quy tắc retry, timeout, request ID và idempotency đủ để tránh thao tác lặp nguy hiểm.
-- [ ] Không có stack trace, thông tin bảo mật hoặc dữ liệu khách hàng nhạy cảm trong Fault và log.
-- [ ] Có test XML thực, test client từ WSDL, test schema, test bảo mật và tương thích SOAP version.
-- [ ] Có chiến lược cập nhật version khi bổ sung/thay đổi phần tử, enum hoặc ý nghĩa mã lỗi.
-- [ ] Có quan sát riêng cho lỗi nghiệp vụ và lỗi hệ thống.
+- [ ] Distinguished business rejections, validation errors, security errors, infrastructure failures, and unknown-outcome states.
+- [ ] Consistently chose `rejected` response vs. typed SOAP Fault for each error group.
+- [ ] Required and optional fields have clear types, namespaces, cardinalities, and semantics in XSD.
+- [ ] If using typed SOAP Faults, XSD global elements and binding-matched `wsdl:fault` exist; server actually emits matching `detail`.
+- [ ] Error codes are stable, catalogued, and have unknown-code fallbacks; clients never parse `message` text.
+- [ ] Retry, timeout, request ID, and idempotency rules prevent dangerous duplicate actions.
+- [ ] No stack traces, security details, or sensitive customer data appear in Faults or logs.
+- [ ] Tests cover real XML, WSDL-generated clients, schemas, security, and SOAP version compatibility.
+- [ ] A versioning strategy covers adding/changing elements, enums, or error code semantics.
+- [ ] Observability separates business rejections from system errors.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Thiết kế lỗi nghiệp vụ có cấu trúc là một phần cốt lõi của **thiết kế hợp đồng contract-first với Spring Web Services**. XSD mô tả dữ liệu lỗi mà client có thể đọc bằng máy; WSDL cho biết khi nào operation có typed Fault; JAXB và Spring-WS đảm nhiệm ánh xạ thông điệp, endpoint, SOAP client và xử lý Fault tại runtime.
+Designing structured business errors is a core pillar of **contract-first design with Spring Web Services**. XSD describes machine-readable error data; WSDL declares when an operation raises a typed Fault; JAXB and Spring-WS handle message mapping, endpoints, SOAP clients, and runtime Fault translation.
 
-Một hợp đồng tốt phân biệt được **quyết định từ chối nghiệp vụ**, **lỗi xử lý SOAP** và **trường hợp chưa biết kết quả sau mất kết nối**. Nó cam kết mã lỗi ổn định, hành động khôi phục rõ ràng, chính sách versioning và kiểm thử tương thích bằng thông điệp thực. Nhờ vậy, việc tích hợp liên hệ thống có thể duy trì đáng tin cậy ngay cả khi backend, client, chứng chỉ và quy tắc nghiệp vụ thay đổi theo thời gian.
+A well-designed contract distinguishes **business rejection decisions**, **SOAP processing faults**, and **uncertain outcomes after connection loss**. It commits to stable error codes, clear recovery directives, versioning policies, and compatibility tests using real wire messages. As a result, cross-system integrations stay reliable even as backends, clients, certificates, and business rules evolve over time.

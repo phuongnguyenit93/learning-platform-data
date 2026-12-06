@@ -1,16 +1,16 @@
-# Quản lý giá trị mặc định, biến bắt buộc và dữ liệu chưa được định nghĩa trong Ansible
+# Managing Default Values, Required Variables, and Undefined Data in Ansible
 
-## 1. Vì sao cần phân biệt ba kiểu giá trị?
+## 1. Why Must We Distinguish These Three Value Categories?
 
-Trong Ansible, cùng một playbook hoặc role có thể chạy trên hàng chục máy qua inventory, kết nối SSH, module và template Jinja2. Các biến giúp tái sử dụng một cấu hình cho nhiều host, nhóm và môi trường. Tuy nhiên, việc sử dụng biến cũng dẫn đến ba câu hỏi phải trả lời rõ trước khi triển khai:
+In Ansible, the same playbook or role can run across dozens of machines using inventory, SSH connections, modules, and Jinja2 templates. Variables enable reusing one configuration across many hosts, groups, and environments. However, using variables raises three questions that must be answered clearly before deployment:
 
-1. **Có giá trị mặc định hợp lý không?** Ví dụ ứng dụng lắng nghe cổng `8080` nếu không có cấu hình khác.
-2. **Biến có bắt buộc phải được khai báo không?** Ví dụ tên miền production hoặc thông tin định danh của cơ sở dữ liệu không thể tự suy đoán.
-3. **Nếu một biến chưa tồn tại, hệ thống phải làm gì?** Có thể chọn giá trị dự phòng, bỏ qua một tham số tùy chọn, không chạy tác vụ hoặc dừng với thông báo lỗi rõ ràng.
+1. **Is there a sensible default value?** For example, the application listens on port `8080` if no other setting is given.
+2. **Must the variable be explicitly declared?** For example, a production domain name or database identifier cannot be guessed automatically.
+3. **If a variable does not exist, what should the system do?** It might choose a fallback value, omit an optional parameter, skip a task, or halt with a clear error message.
 
-Đây là nội dung thuộc phần **Biến** của module Ansible. Việc xử lý đúng biến góp phần giữ cấu hình nhất quán khi tổ chức inventory, roles, collections và môi trường dev/staging/production. Với biến nhạy cảm, người vận hành còn phải kết hợp cơ chế như Ansible Vault hoặc secret manager, thay vì tạo ra một giá trị bí mật mặc định không an toàn.
+This material belongs to the **Variables** section of the Ansible module. Handling variables properly keeps configuration consistent across inventories, roles, collections, and `dev`/`staging`/`production` environments. For sensitive variables, operators must also combine mechanisms such as Ansible Vault or a secret manager rather than creating insecure default secrets.
 
-Xét ví dụ:
+Consider an example:
 
 ~~~yaml
 app_port: 8080
@@ -18,25 +18,25 @@ app_debug: false
 app_domain: app.example.internal
 ~~~
 
-`app_port` có thể có mặc định dùng chung; `app_debug` cần giữ giá trị `false` khi đã được chỉ định; còn `app_domain` trong production thường cần khai báo chính xác. Nếu lẫn lộn ba trường hợp này, playbook có thể chạy thành công nhưng tạo cấu hình sai mà người vận hành khó nhận ra.
+`app_port` can have a shared default; `app_debug` must retain `false` when explicitly specified; and `app_domain` in production normally requires an exact declaration. Confusing these three cases can let a playbook succeed while producing a misconfiguration that operators struggle to spot.
 
-## 2. Khái niệm cần nắm: undefined, null, rỗng và false
+## 2. Core Concepts: Undefined, Null, Empty, and False
 
-Jinja2/Ansible phân biệt **biến chưa được định nghĩa** với biến đã định nghĩa nhưng mang một giá trị cụ thể. Cần phân biệt ít nhất:
+Jinja2 and Ansible distinguish an **undefined variable** from a variable that is defined yet holds a specific value. Distinguish at least the following:
 
-| Tình trạng | Ví dụ YAML/biểu thức | Ý nghĩa |
+| State | YAML / Expression Example | Meaning |
 |---|---|---|
-| Chưa được định nghĩa (*undefined*) | Không có khai báo `app_port` trong ngữ cảnh đang sử dụng | Không thể đọc giá trị hợp lệ nếu không xử lý |
-| Đã định nghĩa với `null`/`None` | `app_port: null` | Tên biến tồn tại nhưng giá trị là null |
-| Chuỗi rỗng | `app_domain: ""` | Giá trị tồn tại, độ dài chuỗi bằng 0 |
-| Boolean false | `app_debug: false` | Cờ được đặt tường minh thành false |
-| Số 0 | `retry_count: 0` | Một số hợp lệ; đôi khi mang nghĩa “không thử lại” |
-| Danh sách rỗng | `allowed_ips: []` | Danh sách tồn tại nhưng không có phần tử |
-| Dictionary rỗng | `labels: {}` | Mapping tồn tại nhưng không có khóa |
+| Undefined | No declaration of `app_port` in the active context | Cannot read a valid value without handling it |
+| Defined as `null`/`None` | `app_port: null` | Variable name exists, with a null value |
+| Empty string | `app_domain: ""` | Value exists, with string length 0 |
+| Boolean false | `app_debug: false` | Flag explicitly set to false |
+| Number 0 | `retry_count: 0` | A valid integer; sometimes means "do not retry" |
+| Empty list | `allowed_ips: []` | List exists, with zero elements |
+| Empty dictionary | `labels: {}` | Mapping exists, with zero keys |
 
-**Undefined không đồng nghĩa với false, null hay rỗng.** Đây là nguồn gốc của rất nhiều lỗi khi dùng bộ lọc `default`.
+**Undefined is not synonymous with false, null, or empty.** This is the root cause of many bugs when using the `default` filter.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 vars:
@@ -45,99 +45,99 @@ vars:
   aliases: []
   description: ""
   optional_value: null
-  # unknown_value hoàn toàn không được khai báo
+  # unknown_value is not declared at all
 ~~~
 
-`enabled`, `retries`, `aliases`, `description` và `optional_value` đều **đã được định nghĩa**. Chỉ có `unknown_value` là chưa được định nghĩa trong ví dụ. Giá trị tường minh có thể có ý nghĩa nghiệp vụ quan trọng và không nên bị tự động thay thế.
+`enabled`, `retries`, `aliases`, `description`, and `optional_value` are all **defined**. Only `unknown_value` is undefined in this example. Explicit values can carry important business meaning and should not be silently replaced.
 
-Lưu ý kiểu dữ liệu YAML: `enabled: false` là boolean; `enabled: "false"` là chuỗi. Khi dùng điều kiện, kiểm tra đúng **kiểu** và **ý nghĩa** của dữ liệu thay vì giả định chuỗi `"false"` sẽ ứng xử như boolean `false`. Trong ví dụ thực hành, người học nên khai báo số, boolean, danh sách và mapping bằng đúng kiểu.
+YAML data type note: `enabled: false` is a boolean; `enabled: "false"` is a string. In conditionals, verify both the **type** and **intent** of data rather than assuming the string `"false"` behaves like boolean `false`. In practice exercises, declare numbers, booleans, lists, and mappings using their native types.
 
-## 3. Bộ lọc Jinja2 `default`: cung cấp giá trị dự phòng
+## 3. The Jinja2 `default` Filter: Supplying Fallback Values
 
-### 3.1. Dùng mặc định khi biến chưa được định nghĩa
+### 3.1. Supplying a Default When a Variable Is Undefined
 
-Cú pháp:
+Syntax:
 
 ~~~jinja2
 {{ variable_name | default(fallback_value) }}
 ~~~
 
-Ví dụ trong task:
+Task example:
 
 ~~~yaml
-- name: Hiển thị cổng ứng dụng
+- name: Display application port
   ansible.builtin.debug:
-    msg: "Cổng ứng dụng: {{ app_port | default(8080) }}"
+    msg: "Application port: {{ app_port | default(8080) }}"
 ~~~
 
-Nếu `app_port` chưa được định nghĩa, `default(8080)` trả về `8080`. Nếu `app_port: 9090`, kết quả là `9090`.
+If `app_port` is undefined, `default(8080)` returns `8080`. If `app_port: 9090`, the result is `9090`.
 
-Trong playbook có nhiều môi trường:
+In a multi-environment playbook:
 
 ~~~yaml
 ---
-- name: Minh họa mặc định cho ứng dụng
+- name: Illustrate application defaults
   hosts: web
   gather_facts: false
   tasks:
-    - name: Hiển thị các lựa chọn
+    - name: Display options
       ansible.builtin.debug:
         msg:
-          - "Cổng: {{ app_port | default(8080) }}"
-          - "Tên ứng dụng: {{ app_name | default('catalog') }}"
-          - "Số lần thử lại: {{ retry_count | default(3) }}"
+          - "Port: {{ app_port | default(8080) }}"
+          - "App name: {{ app_name | default('catalog') }}"
+          - "Retry count: {{ retry_count | default(3) }}"
 ~~~
 
-Kỹ thuật này hữu ích cho các lựa chọn **tùy chọn và có giá trị dự phòng hợp lệ**. Không nên dùng một domain hay thông tin xác thực giả làm mặc định nếu thiếu chúng phải khiến quá trình triển khai dừng.
+This technique works well for parameters that are **optional and have a valid fallback**. Do not supply a dummy domain or fake credentials as defaults when omitting them ought to halt deployment.
 
-### 3.2. Tham số thứ hai: thay cả giá trị “falsy”
+### 3.2. Second Parameter: Replacing "Falsy" Values Too
 
-`default(value)` thông thường chỉ thay thế biến **undefined**. Có thể bật tham số thứ hai để thay cả những giá trị có tính “falsy”:
+`default(value)` normally replaces only **undefined** variables. You can enable the second parameter to replace "falsy" values as well:
 
 ~~~jinja2
 {{ app_domain | default('app.example.internal', true) }}
 ~~~
 
-Ở đây, nếu `app_domain` là chuỗi rỗng, kết quả sẽ chuyển sang tên miền dự phòng. Tuy nhiên, cách này cũng thay cả `false`, `0` hoặc danh sách rỗng khi chúng xuất hiện trong ngữ cảnh tương ứng.
+Here, if `app_domain` is an empty string, it falls back to the backup domain. However, this also replaces `false`, `0`, or an empty list when they appear in that context.
 
-| Giá trị của `retry_count` | `retry_count \| default(3)` | `retry_count \| default(3, true)` |
+| Value of `retry_count` | `retry_count \| default(3)` | `retry_count \| default(3, true)` |
 |---|---|---|
-| Không được định nghĩa | `3` | `3` |
+| Undefined | `3` | `3` |
 | `0` | `0` | `3` |
 | `2` | `2` | `2` |
 | `null` | `null` | `3` |
 
-Nếu `retry_count: 0` nghĩa là “không thử lại”, dùng `default(3, true)` sẽ **thay đổi ý định của người cấu hình**. Tương tự, khi `feature_enabled: false` là chủ đích, `default(true, true)` có thể bật tính năng ngoài ý muốn.
+If `retry_count: 0` means "do not retry," using `default(3, true)` **alters the operator's intent**. Likewise, when `feature_enabled: false` is deliberate, `default(true, true)` can enable a feature unintentionally.
 
-**Quy tắc:** ưu tiên `default(value)` cho trường hợp *chưa được định nghĩa*. Chỉ dùng `default(value, true)` khi yêu cầu nghiệp vụ nêu rõ những giá trị rỗng/falsy cũng phải được xem như thiếu.
+**Rule:** prefer `default(value)` for *undefined* cases. Use `default(value, true)` only when requirements explicitly state that empty/falsy values must also be treated as missing.
 
-### 3.3. Khi null cần xử lý khác undefined
+### 3.3. When Null Must Be Handled Differently from Undefined
 
-Giả sử:
+Suppose:
 
 ~~~yaml
 vars:
   app_port: null
 ~~~
 
-Biểu thức `app_port | default(8080)` sẽ không tự biến `null` thành `8080` theo cách xử lý mặc định. Nếu null bị cấm, cách đúng thường là **báo lỗi rõ ràng** thay vì biến nó thành một giá trị khác âm thầm:
+The expression `app_port | default(8080)` does not automatically turn `null` into `8080` under default behavior. If null is forbidden, the right response is usually to **fail explicitly** rather than silently substituting another value:
 
 ~~~yaml
-- name: Kiểm tra app_port khi đã được khai báo
+- name: Validate app_port when declared
   ansible.builtin.assert:
     that:
       - app_port is defined
       - app_port is not none
-    fail_msg: "app_port phải được khai báo với một giá trị khác null"
+    fail_msg: "app_port must be declared with a non-null value"
 ~~~
 
-Đối với biến thật sự tùy chọn, có thể chọn hành vi bỏ qua tham số bằng `default(omit)` như mục 6. Tuy nhiên, nếu người vận hành cố tình đặt `null` thì cần quyết định cụ thể null có nghĩa là “không cấu hình” hay dữ liệu không hợp lệ.
+For genuinely optional variables, you can omit the parameter via `default(omit)` as shown in Section 6. However, if an operator intentionally sets `null`, decide explicitly whether null means "unconfigured" or invalid input.
 
-## 4. Đặt mặc định đúng chỗ: role defaults, vars và inventory
+## 4. Putting Defaults in the Right Place: Role Defaults, Vars, and Inventory
 
-### 4.1. Mặc định của role
+### 4.1. Role Defaults
 
-Khi xây dựng role tái sử dụng, thường đặt các **giá trị cho phép ghi đè** trong `roles/<role_name>/defaults/main.yml`:
+When building reusable roles, place **overridable values** in `roles/<role_name>/defaults/main.yml`:
 
 ~~~text
 roles/
@@ -150,7 +150,7 @@ roles/
       app.conf.j2
 ~~~
 
-Ví dụ nội dung `roles/web_app/defaults/main.yml`:
+Example `roles/web_app/defaults/main.yml`:
 
 ~~~yaml
 ---
@@ -160,7 +160,7 @@ web_app_debug: false
 web_app_log_level: info
 ~~~
 
-Các role defaults có mức ưu tiên thấp trong hệ thống variable precedence của Ansible, phù hợp để inventory hoặc biến ở cấp triển khai ghi đè theo môi trường. Ví dụ môi trường staging:
+Role defaults have low precedence in Ansible's variable precedence system, making them ideal for inventory or deployment-level variables to override per environment. For staging:
 
 ~~~yaml
 # group_vars/staging.yml
@@ -168,7 +168,7 @@ web_app_port: 8081
 web_app_log_level: debug
 ~~~
 
-Và môi trường production:
+And production:
 
 ~~~yaml
 # group_vars/production.yml
@@ -176,23 +176,23 @@ web_app_port: 80
 web_app_debug: false
 ~~~
 
-Ví dụ yêu cầu inventory thực sự có các nhóm `staging` và `production` tương ứng, và người học cần xác minh biến được nạp từ đúng nguồn. Đặt role defaults giúp người sử dụng role có thể xem các lựa chọn hỗ trợ mà không phải suy đoán. Các tên biến có tiền tố `web_app_` cũng giảm nguy cơ va chạm với biến của role khác.
+This example assumes the inventory actually defines `staging` and `production` groups and that you verify variables load from the expected sources. Defining role defaults lets role consumers see supported options without guessing. Prefixing variable names with `web_app_` also reduces name collisions with other roles.
 
-### 4.2. Biến tùy chỉnh và precedence
+### 4.2. Custom Variables and Precedence
 
-Khi một tên biến xuất hiện tại nhiều nơi, giá trị cuối cùng phụ thuộc **variable precedence**. Một số nguồn thông dụng:
+When a variable name appears in multiple places, the final value depends on **variable precedence**. Common sources include:
 
-| Nguồn | Mục đích thường gặp | Lưu ý |
+| Source | Typical Purpose | Notes |
 |---|---|---|
-| `roles/web_app/defaults/main.yml` | Giá trị dự phòng mà người dùng role có thể thay đổi | Thường ở mức ưu tiên thấp |
-| `group_vars/...` | Cấu hình chung cho nhóm host | Các nhóm giao nhau cần được quản lý cẩn thận |
-| `host_vars/...` | Giá trị riêng cho một host | Thường ghi đè giá trị được cung cấp qua group vars |
-| `vars:` trong play, `vars_files`, role vars | Biến theo phạm vi play/role | Có thứ tự ưu tiên riêng, cần đối chiếu tài liệu cho tình huống cụ thể |
-| `--extra-vars` / `-e` | Ghi đè ở thời điểm gọi Ansible | Có độ ưu tiên rất cao đối với biến |
+| `roles/web_app/defaults/main.yml` | Fallback values callers can customize | Generally at low precedence |
+| `group_vars/...` | Shared settings for a host group | Overlapping groups must be managed carefully |
+| `host_vars/...` | Values specific to one host | Usually overrides values from group vars |
+| Play `vars:`, `vars_files`, role vars | Play/role-scoped variables | Have distinct precedence; consult docs for exact cases |
+| `--extra-vars` / `-e` | Overrides at Ansible invocation time | Very high variable precedence |
 
-Đây là bản mô tả **các nguồn**, không phải toàn bộ bảng thứ tự precedence của Ansible. Chẳng hạn `role vars` có mức ưu tiên khác `role defaults` và nhìn chung phù hợp với những giá trị không được thiết kế để dễ ghi đè. Ngoài ra, có nhiều trường hợp phụ thuộc vào phạm vi và thời điểm đánh giá biến.
+This summarizes **common sources**, not the complete Ansible precedence table. For instance, `role vars` has different precedence from `role defaults` and is generally intended for values not meant to be overridden easily. Additionally, several cases depend on scope and evaluation timing.
 
-Ví dụ chạy:
+Example run:
 
 ~~~bash
 ansible-playbook -i inventory.ini deploy.yml \
@@ -200,109 +200,109 @@ ansible-playbook -i inventory.ini deploy.yml \
   -e 'web_app_port=9090'
 ~~~
 
-Giá trị `9090` từ extra vars có thể ghi đè `8080` trong role defaults và giá trị trùng tên ở inventory. Vì thế cần ghi nhận các `-e` được sử dụng khi vận hành, đặc biệt với production.
+The `9090` value from extra vars can override `8080` in role defaults and any same-named inventory value. Therefore, record any `-e` flags used in operations, especially against production.
 
-**Không dùng `-e 'password=...'` để truyền bí mật nếu làm lộ nó trong shell history, log hoặc danh sách tiến trình.** Nên dùng cơ chế cung cấp bí mật được quản trị phù hợp, kết hợp Vault hoặc secret manager và giới hạn đầu ra.
+**Do not use `-e 'password=...'` to pass secrets if doing so exposes them in shell history, logs, or process lists.** Use a governed secret delivery mechanism combined with Vault or a secret manager and limit output.
 
-### 4.3. Mặc định trong role và `default` trong template khác nhau thế nào?
+### 4.3. How Do Role Defaults Differ from `default` in Templates?
 
-Giả sử role đã khai báo `web_app_port: 8080` trong `defaults/main.yml`. Khi đọc `{{ web_app_port }}` trong template, Ansible đã có giá trị hợp lệ. Bộ lọc `default(8080)` không còn cần thiết chỉ để bù cho biến chưa khai báo.
+Suppose a role already declares `web_app_port: 8080` in `defaults/main.yml`. When reading `{{ web_app_port }}` in a template, Ansible already has a valid value. The `default(8080)` filter is no longer needed just to compensate for an undeclared variable.
 
-Hai cơ chế có vai trò khác nhau:
+The two mechanisms serve distinct roles:
 
-- **Role defaults:** công bố các tùy chọn mặc định dùng chung, dễ tìm và dễ ghi đè.
-- **Bộ lọc `default`:** xử lý một giá trị cụ thể tại **điểm sử dụng**, đặc biệt khi đầu vào thực sự tùy chọn.
+- **Role defaults:** publish shared default options that are easy to locate and override.
+- **`default` filter:** handles a specific value at the **point of use**, particularly when an input is genuinely optional.
 
-Nếu mọi nơi trong template đều viết `| default(8080)`, người bảo trì sẽ khó tìm được nguồn giá trị chính và khó biết role kỳ vọng đầu vào nào. Với biến cần thiết, hãy yêu cầu đầu vào và xác minh rõ ràng.
+If `| default(8080)` is sprinkled everywhere in templates, maintainers struggle to find the authoritative value and see which inputs the role requires. For required variables, demand the input and validate explicitly.
 
-## 5. Biến bắt buộc: `mandatory` và `assert`
+## 5. Required Variables: `mandatory` and `assert`
 
-### 5.1. Dùng bộ lọc `mandatory`
+### 5.1. Using the `mandatory` Filter
 
-Khi một biến **phải được cung cấp** và không có mặc định hợp lý:
+When a variable **must be supplied** and has no sensible default:
 
 ~~~jinja2
 {{ deployment_domain | mandatory }}
 ~~~
 
-Nếu `deployment_domain` chưa được định nghĩa, bộ lọc `mandatory` của Ansible gây lỗi thay vì cho phép dùng một giá trị dự phòng. Ví dụ một tác vụ dùng biến đó:
+If `deployment_domain` is undefined, Ansible's `mandatory` filter raises an error instead of allowing a fallback. Example task using it:
 
 ~~~yaml
-- name: Hiển thị domain được chọn
+- name: Display selected domain
   ansible.builtin.debug:
     msg: "Domain: {{ deployment_domain | mandatory }}"
 ~~~
 
-Điểm cần nhớ: `mandatory` nhằm **bắt lỗi undefined**, không thay thế hoàn toàn việc kiểm tra chuỗi rỗng, null, kiểu dữ liệu hoặc giá trị hợp lệ. Một biến có thể “đã được định nghĩa” nhưng vẫn chứa giá trị sai yêu cầu.
+Remember: `mandatory` **catches undefined variables**; it does not replace checking empty strings, null, data types, or valid values. A variable can be "defined" yet still hold an invalid value.
 
-Với các dữ liệu bí mật, không in giá trị trong `debug` như ví dụ domain ở trên. Hãy kiểm tra điều kiện tồn tại/định dạng mà không tiết lộ nội dung.
+For secret data, do not print values in `debug` like the domain example above. Validate existence and format without exposing content.
 
-### 5.2. Dùng `ansible.builtin.assert` để kiểm tra điều kiện nghiệp vụ
+### 5.2. Using `ansible.builtin.assert` for Business Validation
 
-Giả sử một ứng dụng production cần:
+Suppose a production application requires:
 
-- `deployment_domain` phải là chuỗi không rỗng.
-- `web_app_port` phải là một số nguyên trong phạm vi cổng hợp lệ.
+- `deployment_domain` must be a non-empty string.
+- `web_app_port` must be an integer within the valid port range.
 
-Ví dụ playbook:
+Example playbook:
 
 ~~~yaml
 ---
-- name: Xác minh đầu vào trước khi cấu hình
+- name: Validate inputs before configuring
   hosts: web
   gather_facts: false
   tasks:
-    - name: Bảo đảm các biến quan trọng đã được khai báo
+    - name: Ensure critical variables are declared
       ansible.builtin.assert:
         that:
           - deployment_domain is defined
           - web_app_port is defined
-        fail_msg: "Cần khai báo deployment_domain và web_app_port"
+        fail_msg: "deployment_domain and web_app_port must be declared"
 
-    - name: Xác minh domain có nội dung
+    - name: Verify domain is non-empty
       ansible.builtin.assert:
         that:
           - deployment_domain is string
           - deployment_domain | length > 0
-        fail_msg: "deployment_domain phải là chuỗi không rỗng"
+        fail_msg: "deployment_domain must be a non-empty string"
 
-    - name: Xác minh cổng là số nguyên hợp lệ
+    - name: Verify port is a valid integer
       ansible.builtin.assert:
         that:
           - web_app_port is integer
           - web_app_port >= 1
           - web_app_port <= 65535
-        fail_msg: "web_app_port phải là số nguyên từ 1 đến 65535"
+        fail_msg: "web_app_port must be an integer from 1 to 65535"
 ~~~
 
-Ví dụ dùng **biến YAML được khai báo đúng kiểu**, như `web_app_port: 8080`. Nếu đầu vào đến từ CLI `-e 'web_app_port=8080'` hoặc hệ thống bên ngoài, biến có thể được cung cấp dưới dạng chuỗi; lúc ấy cần quy định rõ cách ép kiểu và cách xử lý dữ liệu sai. Với Ansible, `-e '{"web_app_port": 8080}'` thường giúp giữ kiểu số trong extra vars dạng JSON.
+This example uses **properly typed YAML variables**, such as `web_app_port: 8080`. If inputs arrive from CLI `-e 'web_app_port=8080'` or external systems, the variable may be supplied as a string; in that case, define explicit casting rules and error handling. In Ansible, `-e '{"web_app_port": 8080}'` helps preserve numeric types in JSON extra vars.
 
-Nhờ kiểm tra đầu vào sớm, playbook báo lỗi dễ hiểu trước khi chạy các task sửa package, file hoặc service. Về mặt vận hành, đây là một phần của quy trình kiểm tra thay đổi trước khi áp dụng diện rộng.
+Validating inputs early makes the playbook fail with clear messages before running tasks that alter packages, files, or services. Operationally, this is part of pre-change validation before broad rollout.
 
-### 5.3. Kiểm tra biến bí mật mà không hiển thị giá trị
+### 5.3. Validating Secret Variables Without Exposing Values
 
-Giả sử ứng dụng yêu cầu `app_api_token` phải được cung cấp qua Vault hoặc secret manager:
+Suppose an application requires `app_api_token` from Vault or a secret manager:
 
 ~~~yaml
-- name: Bảo đảm token đã được cung cấp
+- name: Ensure token has been provided
   ansible.builtin.assert:
     that:
       - app_api_token is defined
       - app_api_token is string
       - app_api_token | length > 0
-    fail_msg: "Thiếu app_api_token hoặc giá trị không hợp lệ"
+    fail_msg: "Missing or invalid app_api_token"
     quiet: true
   no_log: true
 ~~~
 
-Ví dụ giả định token là chuỗi. `no_log: true` giúp hạn chế lộ dữ liệu trong output của task; nó không thay thế kiểm soát quyền, bảo vệ các nguồn biến hoặc xử lý log ở thành phần bên ngoài Ansible. Không tạo token mặc định như `changeme` cho môi trường thật và không dùng `default('placeholder')` khiến thiếu cấu hình bí mật bị che giấu.
+This example assumes the token is a string. `no_log: true` helps limit exposure in task output; it does not replace access controls, variable source protection, or log handling outside Ansible. Never create a placeholder token like `changeme` for real environments, and never use `default('placeholder')` to mask missing secret configuration.
 
-## 6. `default(omit)`: bỏ qua tham số tùy chọn
+## 6. `default(omit)`: Omitting Optional Parameters
 
-Một số module có tham số **không bắt buộc**. Khi biến tương ứng chưa được khai báo, có thể để module tự xử lý giá trị mặc định bằng cách bỏ hẳn tham số:
+Some modules have **optional parameters**. When the corresponding variable is undeclared, you can let the module apply its own default behavior by omitting the parameter completely:
 
 ~~~yaml
-- name: Tạo tài khoản ứng dụng
+- name: Create application account
   ansible.builtin.user:
     name: "{{ app_user | mandatory }}"
     state: present
@@ -310,87 +310,87 @@ Một số module có tham số **không bắt buộc**. Khi biến tương ứn
   become: true
 ~~~
 
-Nếu `app_shell` chưa được định nghĩa, biểu thức `default(omit)` báo Ansible **không truyền đối số `shell` vào module**. Khi đó module/hệ điều hành áp dụng hành vi tương ứng với việc bỏ qua tham số. Nếu `app_shell` có giá trị, module nhận giá trị đó.
+If `app_shell` is undefined, `default(omit)` instructs Ansible **not to pass the `shell` argument to the module**. The module or OS then applies its default behavior for an omitted parameter. If `app_shell` has a value, the module receives that value.
 
-Sự khác biệt:
+Comparison:
 
-| Cách viết | Khi `app_shell` chưa được định nghĩa |
+| Expression | When `app_shell` Is Undefined |
 |---|---|
-| `app_shell \| default('/bin/bash')` | Truyền `/bin/bash` vào tham số `shell` |
-| `app_shell \| default(omit)` | **Không truyền** tham số `shell` |
-| `app_shell \| mandatory` | Dừng với lỗi do thiếu biến |
+| `app_shell \| default('/bin/bash')` | Passes `/bin/bash` to the `shell` parameter |
+| `app_shell \| default(omit)` | **Does not pass** the `shell` parameter |
+| `app_shell \| mandatory` | Fails with an error due to missing variable |
 
-`omit` có ý nghĩa đặc biệt ở **tham số module**. Không nên dùng nó như một chuỗi hiển thị trong template cấu hình hoặc coi nó là một giá trị thông thường để ghi ra file.
+`omit` has special semantics on **module parameters**. Do not use it as a display string in configuration templates or treat it as a regular value to write to files.
 
-Một bẫy nữa là kết hợp `omit` với các filter chạy sau, ví dụ `{{ app_shell | default(omit) | lower }}`. Filter tiếp theo có thể xử lý giá trị sentinel theo cách không mong muốn. Khi cần nhiều bước biến đổi, nên tách điều kiện hoặc dùng biểu thức với phương án fallback thích hợp thay vì áp filter tùy ý lên `omit`.
+Another pitfall is chaining additional filters after `omit`, such as `{{ app_shell | default(omit) | lower }}`. Subsequent filters can process the sentinel value unexpectedly. When multiple transformations are needed, split the condition or use expressions with an explicit fallback instead of applying arbitrary filters on top of `omit`.
 
-## 7. Dùng `is defined`, `is undefined` và `when`
+## 7. Using `is defined`, `is undefined`, and `when`
 
-Trong task có điều kiện, có thể kiểm tra biến tồn tại trước khi sử dụng:
+In conditional tasks, you can verify a variable exists before using it:
 
 ~~~yaml
-- name: Chỉ bật tính năng nếu đã yêu cầu
+- name: Enable feature only if requested
   ansible.builtin.debug:
-    msg: "Đã bật chức năng báo cáo"
+    msg: "Reporting feature enabled"
   when:
     - reporting_enabled is defined
     - reporting_enabled | bool
 ~~~
 
-`when` dùng biểu thức điều kiện, **không cần** bọc toàn bộ bằng `{{ ... }}`. Trong ví dụ này, Ansible chỉ chạy task khi `reporting_enabled` được xác định và chuyển thành true.
+`when` takes conditional expressions and **does not need** wrapping in `{{ ... }}`. Here, Ansible runs the task only when `reporting_enabled` is defined and evaluates to true.
 
-Hai phép kiểm tra cơ bản:
+Two fundamental tests:
 
 ~~~jinja2
 variable_name is defined
 variable_name is undefined
 ~~~
 
-Ví dụ chỉ cấu hình URL khi biến được khai báo và không rỗng:
+Example configuring a webhook only when declared and non-empty:
 
 ~~~yaml
-- name: Hiển thị webhook khi có cấu hình
+- name: Print webhook when configured
   ansible.builtin.debug:
-    msg: "Webhook đã được cấu hình"
+    msg: "Webhook is configured"
   when: webhook_url is defined and (webhook_url | length > 0)
 ~~~
 
-Đây là ví dụ dùng chuỗi, không nên đưa trực tiếp URL nhạy cảm vào `debug`. Điều kiện có thể cần kiểm tra kiểu nếu dữ liệu được cấp từ nhiều nguồn.
+This string example should not print sensitive URLs directly in `debug`. Conditions may also require type checks when data comes from multiple sources.
 
-### Một lỗi logic thường gặp
+### A Common Logic Mistake
 
-Sai ý định:
+Unintended logic:
 
 ~~~yaml
-- name: Lệnh kiểm tra tính năng
+- name: Feature check task
   ansible.builtin.debug:
-    msg: "Đã cấu hình"
+    msg: "Configured"
   when: feature_enabled is defined
 ~~~
 
-Task vẫn chạy khi `feature_enabled: false` vì biến **có tồn tại**. Nếu mục tiêu là chỉ chạy khi bật tính năng, dùng:
+This task still runs when `feature_enabled: false` because the variable **is defined**. If the goal is to run only when the feature is enabled, use:
 
 ~~~yaml
-- name: Lệnh kiểm tra tính năng
+- name: Feature check task
   ansible.builtin.debug:
-    msg: "Đã bật"
+    msg: "Enabled"
   when: feature_enabled | default(false) | bool
 ~~~
 
-Ở đây, chưa khai báo thì xem như không bật; nếu đã khai báo boolean `false`, kết quả vẫn là không bật. Cần tránh các chuỗi không rõ kiểu để cơ chế ép boolean không gây bất ngờ.
+Here, undeclared means disabled; if boolean `false` is declared, the result remains disabled. Avoid untyped strings so boolean coercion causes no surprises.
 
-### Undefined trong kết quả `register` và task bị bỏ qua
+### Undefined in `register` Results and Skipped Tasks
 
-Sau một task có `register`, có thể có kết quả bị bỏ qua do `when`. Đừng suy luận “biến được định nghĩa” đồng nghĩa “tác vụ đã thật sự chạy thành công”:
+After a task with `register`, the result may come from a task skipped by `when`. Do not infer "variable is defined" means "the task actually ran and succeeded":
 
 ~~~yaml
-- name: Kiểm tra dịch vụ khi được yêu cầu
+- name: Probe service when requested
   ansible.builtin.command: systemctl is-active nginx
   register: nginx_probe
   changed_when: false
   when: run_nginx_probe | default(false) | bool
 
-- name: Hiển thị kết quả khi đã chạy kiểm tra
+- name: Display result when probe ran
   ansible.builtin.debug:
     msg: "Nginx: {{ nginx_probe.stdout }}"
   when:
@@ -399,11 +399,11 @@ Sau một task có `register`, có thể có kết quả bị bỏ qua do `when`
     - nginx_probe is succeeded
 ~~~
 
-Khi task bị skipped, `register` có thể chứa một đối tượng kết quả với `skipped: true` thay vì đầu ra `stdout` như khi lệnh chạy. Cần kiểm tra cả trạng thái `is skipped`/`is succeeded` và các trường thực sự có trong kết quả. Ví dụ này giả định host có systemd và lệnh `systemctl`; một host không có systemd cần cách kiểm tra dịch vụ khác.
+When a task is skipped, `register` can hold a result object with `skipped: true` rather than `stdout` from command execution. Check both `is skipped`/`is succeeded` and whether fields actually exist in the result. This example assumes the host uses systemd and `systemctl`; hosts without systemd require a different service check.
 
-## 8. Truy cập dữ liệu lồng nhau mà không làm hỏng template
+## 8. Accessing Nested Data Without Breaking Templates
 
-Inventory hoặc vars có thể chứa dictionary:
+Inventories or vars can contain dictionaries:
 
 ~~~yaml
 app_config:
@@ -413,24 +413,24 @@ app_config:
     tls: false
 ~~~
 
-Biểu thức `app_config.http.port` truy cập đến cổng nếu các cấp dữ liệu thực sự tồn tại. Nếu `app_config` hoặc `http` không có, việc truy cập sâu có thể tạo lỗi undefined tùy ngữ cảnh phiên bản và cấu hình template. Đừng dựa vào việc thêm một `default` ở cuối chuỗi mà không hiểu dữ liệu đầu vào.
+The expression `app_config.http.port` reaches the port when all levels actually exist. If `app_config` or `http` is missing, deep access can raise an undefined error depending on version and template context. Do not rely on tacking a single `default` onto the end of the chain without understanding the input structure.
 
-Một cách an toàn với **dictionary tùy chọn** là chuẩn hóa các cấp trước khi dùng:
+A safer pattern for **optional dictionaries** normalizes each level before accessing:
 
 ~~~yaml
-- name: Chọn cổng từ cấu hình tùy chọn
+- name: Select port from optional configuration
   ansible.builtin.debug:
     msg: >-
-      Cổng HTTP:
+      HTTP port:
       {{
         ((app_config | default({})).get('http', {}) | default({}, true))
         .get('port', 8080)
       }}
 ~~~
 
-Ví dụ trên **giả định** `app_config` và `http` (nếu tồn tại) đều là mappings/dictionaries. Nếu có người cấu hình `app_config: "invalid"` hoặc `http: 123`, thao tác `.get` vẫn không phù hợp. Đối với đầu vào quan trọng, ưu tiên kiểm tra cấu trúc bằng `assert` thay vì che mọi giá trị sai bằng mặc định.
+The example above **assumes** `app_config` and `http` (if present) are mappings/dictionaries. If someone sets `app_config: "invalid"` or `http: 123`, calling `.get` will still fail. For critical inputs, prefer validating structure with `assert` rather than hiding malformed data under defaults.
 
-Với YAML có nested structures phức tạp, có thể khai báo giá trị mặc định tập trung:
+For YAML with complex nested structures, you can declare centralized default mappings:
 
 ~~~yaml
 app_config_defaults:
@@ -439,10 +439,10 @@ app_config_defaults:
     tls: false
 ~~~
 
-Sau đó sử dụng filter `combine(recursive=True)` để hợp nhất với cấu hình override là dictionary nếu yêu cầu cho phép:
+Then use `combine(recursive=True)` to merge an override dictionary when requirements allow:
 
 ~~~yaml
-- name: Kết hợp cấu hình mặc định và override
+- name: Combine default configuration and overrides
   ansible.builtin.set_fact:
     effective_config: >-
       {{
@@ -451,18 +451,18 @@ Sau đó sử dụng filter `combine(recursive=True)` để hợp nhất với c
       }}
 ~~~
 
-`combine(recursive=True)` hợp nhất các dictionary lồng nhau. Nó **không phải bộ xác thực schema** và không kiểm tra tự động xem cổng HTTP có hợp lệ, TLS có đúng kiểu hay thông tin bắt buộc có mặt hay chưa. Nếu cần hợp nhất danh sách, còn phải hiểu chính sách kết hợp danh sách tương ứng với phiên bản/module, tránh giả định mọi list sẽ tự nối.
+`combine(recursive=True)` merges nested dictionaries. It is **not a schema validator** and does not automatically check whether the HTTP port is valid, TLS has the right type, or required fields exist. When merging lists, you must also understand list-merge policies for your version/module rather than assuming lists automatically append.
 
-## 9. Trình tự thực tế: chọn mặc định, xác minh bắt buộc, thực thi
+## 9. Practical Sequence: Defaults, Required Validation, Execution
 
-Giả sử nhóm triển khai một ứng dụng lên nhiều máy web. Họ muốn:
+Suppose a team deploys an application across multiple web servers. They require:
 
-- `web_app_port` có mặc định hợp lý, có thể ghi đè cho mỗi môi trường.
-- `web_app_debug` mặc định tắt và phải giữ `false` khi được đặt rõ.
-- `deployment_domain` là biến bắt buộc.
-- `app_shell` không bắt buộc; thiếu thì không đặt shell của tài khoản.
+- `web_app_port` has a sensible default, overridable per environment.
+- `web_app_debug` defaults to off and must remain `false` when explicitly set.
+- `deployment_domain` is required.
+- `app_shell` is optional; if omitted, do not set the account's shell.
 
-Có thể tổ chức đầu vào:
+You can structure the inputs as:
 
 ~~~yaml
 # roles/web_app/defaults/main.yml
@@ -476,88 +476,88 @@ web_app_port: 80
 deployment_domain: shop.example.com
 ~~~
 
-Playbook mẫu xác minh trước khi dùng:
+Sample playbook validating before use:
 
 ~~~yaml
 ---
-- name: Xác minh biến trước khi cấu hình
+- name: Validate variables before configuration
   hosts: web
   gather_facts: false
   roles:
     - web_app
   pre_tasks:
-    - name: Yêu cầu tên miền được cấu hình
+    - name: Require deployment domain to be configured
       ansible.builtin.assert:
         that:
           - deployment_domain is defined
           - deployment_domain is string
           - deployment_domain | length > 0
-        fail_msg: "Thiếu deployment_domain hợp lệ"
+        fail_msg: "Missing valid deployment_domain"
 
-    - name: Kiểm tra cổng hợp lệ
+    - name: Validate port range
       ansible.builtin.assert:
         that:
           - web_app_port is integer
           - web_app_port >= 1
           - web_app_port <= 65535
-        fail_msg: "web_app_port phải là số nguyên trong khoảng 1..65535"
+        fail_msg: "web_app_port must be an integer between 1 and 65535"
 ~~~
 
-Trong ví dụ, playbook cần role `web_app` thực sự tồn tại và inventory phải định nghĩa nhóm `web`; cấu hình thực tế của role nằm ngoài phạm vi ví dụ. Với cấu trúc playbook như trên, `pre_tasks` chạy trước các task của role (với các cấu hình thực thi thông thường), nên giúp phát hiện đầu vào thiếu trước khi role thay đổi hệ thống.
+In this example, the playbook requires an actual `web_app` role and an inventory defining the `web` group; the role's implementation tasks are outside the example's scope. With this playbook structure, `pre_tasks` execute before role tasks (under standard execution settings), catching missing inputs before the role alters systems.
 
-**Lưu ý quan trọng về nơi đặt giá trị mặc định:** Vì role defaults là biến thuộc role, Ansible nạp chúng theo cơ chế xử lý role. Trước khi áp dụng pattern này rộng rãi, cần bảo đảm biến mặc định của role có mặt trong ngữ cảnh các `pre_tasks` ở phiên bản/cách khai báo role đang dùng. Nếu muốn tách rời hoàn toàn khỏi thời điểm nạp role, có thể đưa bước kiểm tra đầu vào vào chính `tasks/main.yml` của role hoặc đặt giá trị mặc định ở nơi được tải rõ ràng trước bước kiểm tra.
+**Important note on where defaults live:** Because role defaults belong to the role, Ansible loads them according to role processing rules. Before adopting this pattern broadly, confirm role defaults are present in `pre_tasks` context for your Ansible version and role declaration style. To decouple completely from role load timing, place input checks at the start of the role's `tasks/main.yml` or keep defaults in a source loaded explicitly prior to validation.
 
-Một quy trình kiểm tra trước chạy:
+Pre-run verification workflow:
 
 ~~~bash
-# Kiểm tra cấu trúc và cú pháp có thể đánh giá trước thực thi
+# Check structure and syntax evaluable before execution
 ansible-playbook -i inventory.ini deploy.yml --syntax-check
 
-# Xem host được chọn
+# Inspect targeted hosts
 ansible-playbook -i inventory.ini deploy.yml \
   --limit 'web01.example.internal' --list-hosts
 
-# Ước lượng thay đổi, hiểu rằng check mode không mô phỏng mọi module
+# Preview changes, noting check mode does not simulate all modules
 ansible-playbook -i inventory.ini deploy.yml \
   --limit 'web01.example.internal' --check --diff
 ~~~
 
-`--syntax-check` không chứng minh mọi biến sẽ được định nghĩa tại runtime. `--check` không thay thế kiểm tra đầu vào; một số task có thể bị skipped hoặc không thể đánh giá chính xác trong chế độ này. Khi triển khai thật, kiểm tra đúng inventory, điều kiện đầu vào và hậu kiểm trạng thái ứng dụng sau khi playbook chạy.
+`--syntax-check` does not prove every variable will be defined at runtime. `--check` does not replace input validation; some tasks may be skipped or inaccurately evaluated in check mode. During real deployments, verify the inventory, input conditions, and post-run application state.
 
-## 10. Chẩn đoán lỗi về biến
+## 10. Troubleshooting Variable Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `'variable_name' is undefined` | Đánh sai tên biến, không nạp group_vars/host_vars, thiếu `vars_files` hoặc không đúng phạm vi | Kiểm tra đúng tên, nguồn khai báo và host đang chạy; dùng `mandatory`/`assert` cho biến bắt buộc |
-| Template xuất ra giá trị mặc định ngoài ý muốn | `default(value, true)` đã thay `false`, `0` hoặc chuỗi rỗng | Dùng `default(value)` khi chỉ muốn xử lý undefined |
-| Điều kiện chạy dù cờ là false | Dùng `when: flag is defined` | Dùng `when: flag \| default(false) \| bool` nếu ý định là kiểm tra cờ bật |
-| `default(omit)` không hoạt động như mong đợi | Áp filter tiếp theo lên sentinel `omit` hoặc dùng nó trong text | Chỉ dùng `omit` phù hợp với tham số module, tách bước biến đổi |
-| Biến nested dictionary bị lỗi | Đường dẫn như `config.http.port` thiếu một cấp hoặc sai kiểu | Kiểm tra schema, dùng mapping defaults và `combine` khi phù hợp |
-| Kiểu boolean/số không đúng | Biến được đưa vào dưới dạng chuỗi từ YAML/CLI/API | Chuẩn hóa kiểu, kiểm tra bằng `assert` và dùng định dạng extra vars có kiểu rõ |
-| Role dùng giá trị không phải mong muốn | Biến trùng tên ở nguồn có precedence cao hơn | Kiểm tra host_vars, group_vars, role vars, extra vars và chính sách biến |
-| Task sau register báo thiếu trường `stdout` | Task có thể bị skipped hoặc result không cùng schema | Kiểm tra `is defined`, `is skipped`, `is succeeded` và trường có sẵn |
-| Secret hiện trong log | Debug biến nhạy cảm, in tham số/lệnh shell hoặc không kiểm soát output | Không in secret; dùng Vault/secret manager, `no_log` và quyền truy cập phù hợp |
-| Check mode không thấy lỗi biến nhưng run thật lỗi | Task chỉ được đánh giá khi chạy thật hoặc bị skipped trong check mode | Đặt kiểm tra bắt buộc sớm bằng `assert`; thử trên phạm vi nhỏ và hậu kiểm |
+| `'variable_name' is undefined` | Misspelled variable, `group_vars`/`host_vars` not loaded, missing `vars_files`, or wrong scope | Verify exact name, source, and active host; use `mandatory`/`assert` for required variables |
+| Template outputs unexpected default value | `default(value, true)` replaced `false`, `0`, or an empty string | Use `default(value)` when handling only undefined |
+| Conditional runs even though flag is false | Used `when: flag is defined` | Use `when: flag \| default(false) \| bool` when checking an enabled flag |
+| `default(omit)` does not behave as expected | Applied another filter after sentinel `omit` or used it in text | Use `omit` only directly on module parameters and separate transformations |
+| Nested dictionary variable fails | Path like `config.http.port` is missing a level or has the wrong type | Validate schema, use mapping defaults and `combine` where suitable |
+| Wrong boolean/number type | Variable supplied as a string from YAML/CLI/API | Normalize types, validate with `assert`, and pass typed extra vars |
+| Role uses unexpected value | Same variable overridden by a higher-precedence source | Check `host_vars`, `group_vars`, role vars, extra vars, and variable policy |
+| Task after `register` reports missing `stdout` | Task was skipped or result schema differs | Check `is defined`, `is skipped`, `is succeeded`, and available fields |
+| Secret appears in logs | Debugged sensitive variable, printed shell commands/args, or lacked output controls | Do not print secrets; use Vault/secret manager, `no_log`, and proper permissions |
+| Check mode passes variable checks but real run fails | Task evaluated only on live run or skipped in check mode | Place required checks early with `assert`; test on a small scope and verify afterward |
 
-Trong Ansible, `ansible-inventory -i inventory.ini --host web01.example.internal` có thể giúp quan sát biến inventory hiệu lực cho host, nhưng nó không mô tả toàn bộ biến được tạo trong thời điểm thực thi playbook. Đầu ra inventory có thể mang thông tin nhạy cảm; chỉ xem và chia sẻ trong phạm vi được phép.
+In Ansible, `ansible-inventory -i inventory.ini --host web01.example.internal` helps inspect effective inventory variables for a host, though it does not show all variables created during playbook execution. Inventory output may contain sensitive info; view and share it only within authorized boundaries.
 
-## 11. Checklist trước khi dùng biến trong production
+## 11. Checklist Before Using Variables in Production
 
-- [ ] **Phân loại rõ:** biến tùy chọn có mặc định hợp lệ, biến bắt buộc, biến bí mật, biến được tính từ runtime.
-- [ ] **Khai báo mặc định một chỗ:** dùng role defaults hoặc nguồn cấu hình chung phù hợp; đặt tên có tiền tố để tránh trùng.
-- [ ] **Giữ nguyên giá trị tường minh:** không dùng `default(..., true)` khi `false`, `0` hoặc danh sách rỗng là giá trị được phép.
-- [ ] **Báo lỗi sớm:** dùng `mandatory` để bắt undefined và `assert` để kiểm tra loại dữ liệu/phạm vi/độ dài.
-- [ ] **Bỏ qua tham số khi hợp lý:** dùng `default(omit)` cho tham số module thật sự tùy chọn.
-- [ ] **Kiểm tra nguồn override:** biết nhóm, host, role và extra vars nào đang quyết định giá trị cuối cùng.
-- [ ] **Không làm lộ bí mật:** tránh debug/echo secret và lựa chọn cơ chế lưu trữ, phân quyền, mã hóa phù hợp.
-- [ ] **Kiểm tra đúng host:** chạy `--list-hosts`, đánh giá `--check --diff` có hiểu giới hạn, thử trước trên môi trường nhỏ.
-- [ ] **Xác minh kết quả:** kiểm tra cấu hình được sinh ra và hành vi ứng dụng, không chỉ nhìn recap có `failed=0`.
+- [ ] **Classify clearly:** optional with valid default, required, secret, or runtime-computed.
+- [ ] **Declare defaults in one place:** use role defaults or an appropriate shared config source; prefix names to prevent collisions.
+- [ ] **Preserve explicit values:** never use `default(..., true)` when `false`, `0`, or empty lists are valid values.
+- [ ] **Fail fast:** use `mandatory` to catch undefined and `assert` to check types, ranges, and lengths.
+- [ ] **Omit parameters properly:** use `default(omit)` for genuinely optional module parameters.
+- [ ] **Check override sources:** know which group, host, role, and extra vars determine the final value.
+- [ ] **Protect secrets:** avoid debugging/echoing secrets and choose proper storage, permissions, and encryption.
+- [ ] **Target the right hosts:** run `--list-hosts`, evaluate `--check --diff` with awareness of its limits, and test on a small environment first.
+- [ ] **Verify results:** inspect generated config and application behavior, not just `failed=0` in the recap.
 
-## 12. Câu hỏi và bài tập thực hành
+## 12. Questions and Practice Exercises
 
-### Bài tập A — Xác định kết quả của `default`
+### Exercise A — Determine the Result of `default`
 
-Cho dữ liệu:
+Given:
 
 ~~~yaml
 vars:
@@ -566,10 +566,10 @@ vars:
   tags: []
   label: ""
   optional_endpoint: null
-  # timeout chưa được khai báo
+  # timeout is not declared
 ~~~
 
-Hãy xác định kết quả:
+Determine the output of:
 
 1. `{{ retries | default(3) }}`
 2. `{{ retries | default(3, true) }}`
@@ -578,43 +578,43 @@ Hãy xác định kết quả:
 5. `{{ timeout | default(30) }}`
 6. `{{ optional_endpoint | default('https://example.com') }}`
 
-**Gợi ý:** lần lượt là `0`, `3`, `false`, `unnamed`, `30` và `null`. Câu 2 nhắc rằng số 0 có thể bị thay khi bật tham số thứ hai; câu 6 nhắc rằng null đã được định nghĩa.
+**Hints:** respectively `0`, `3`, `false`, `unnamed`, `30`, and `null`. Item 2 highlights that `0` gets replaced when the second argument is true; item 6 highlights that `null` is already defined.
 
-### Bài tập B — Chọn cách xử lý biến
+### Exercise B — Choose the Right Handling Mechanism
 
-Đối với từng yêu cầu, chọn `default`, `mandatory`, `assert`, `default(omit)` hoặc `when`:
+For each requirement, choose `default`, `mandatory`, `assert`, `default(omit)`, or `when`:
 
-1. Ứng dụng có cổng mặc định 8080 nhưng mỗi môi trường được đổi.
-2. Production bắt buộc khai báo tên miền khác chuỗi rỗng.
-3. Tạo user: thiếu lựa chọn shell thì để module dùng hành vi mặc định của hệ thống.
-4. Chỉ bật cấu hình debug khi cờ `debug_enabled` là true; không khai báo thì xem như false.
-5. Danh sách IP được phép có thể rỗng; không được tự ý thay bằng một giá trị cho phép truy cập rộng.
-6. Token ứng dụng được cung cấp từ Vault, phải tồn tại và không được hiển thị trong log.
+1. Application has default port 8080, overridable per environment.
+2. Production requires a non-empty domain string.
+3. User creation: when shell is omitted, let the module use the OS default behavior.
+4. Enable debug config only when `debug_enabled` is true; treat undeclared as false.
+5. Allowed IP list may be empty; must never be replaced automatically with a permissive value.
+6. Application token comes from Vault, must exist, and must never appear in logs.
 
-**Gợi ý:** (1) role defaults/`default(8080)`; (2) `assert` kiểm tra `is defined`, kiểu chuỗi và độ dài; (3) `default(omit)`; (4) `when: debug_enabled | default(false) | bool`; (5) giữ nguyên danh sách rỗng, tránh `default(..., true)`; (6) kiểm tra bằng `assert`, dùng `no_log` và quản lý bí mật phù hợp.
+**Hints:** (1) role defaults/`default(8080)`; (2) `assert` checking `is defined`, string type, and length; (3) `default(omit)`; (4) `when: debug_enabled | default(false) | bool`; (5) preserve empty list, avoid `default(..., true)`; (6) validate with `assert`, apply `no_log`, and manage secrets properly.
 
-### Bài tập C — Tìm lỗi trong playbook
+### Exercise C — Spot the Bug in the Playbook
 
-Đoạn sau có nguy cơ ghi đè giá trị đã đặt tường minh:
+The snippet below risks overriding explicit settings:
 
 ~~~yaml
-- name: In giá trị cấu hình
+- name: Print configuration values
   ansible.builtin.debug:
     msg:
       - "Debug: {{ web_app_debug | default(true, true) }}"
       - "Retries: {{ retry_count | default(5, true) }}"
 ~~~
 
-Nếu inventory có `web_app_debug: false` và `retry_count: 0`, hai giá trị sẽ biến thành `true` và `5` khi dựng thông báo. Sửa thành:
+If inventory sets `web_app_debug: false` and `retry_count: 0`, both values turn into `true` and `5` when formatting the message. Fix it to:
 
 ~~~yaml
-- name: In giá trị cấu hình
+- name: Print configuration values
   ansible.builtin.debug:
     msg:
       - "Debug: {{ web_app_debug | default(false) }}"
       - "Retries: {{ retry_count | default(5) }}"
 ~~~
 
-Trong thực tế, nên ưu tiên kiểm tra kiểu và tính hợp lệ của các biến ở đầu play/role nếu chúng ảnh hưởng đến hệ thống. `debug` phù hợp với dữ liệu không nhạy cảm; không sử dụng để in token hoặc mật khẩu.
+In practice, prioritize validating types and validity at the start of a play/role if they affect system state. `debug` is for non-sensitive data; never use it to print tokens or passwords.
 
-**Kết luận vận hành:** Giá trị mặc định giúp tái sử dụng cấu hình; `mandatory` và `assert` giúp thất bại sớm khi thiếu đầu vào quan trọng; `is defined`/`when` và `default(omit)` giúp xử lý dữ liệu tùy chọn rõ ràng. Điều cốt lõi là xác định ý nghĩa nghiệp vụ của **undefined**, **null**, **false**, **0** và **rỗng** trước khi viết biểu thức Jinja2, từ đó bảo đảm playbook cấu hình đúng host và đúng trạng thái mong muốn.
+**Operational conclusion:** Defaults support configuration reuse; `mandatory` and `assert` fail early when critical inputs are missing; `is defined`/`when` and `default(omit)` handle optional data cleanly. The core principle is defining the business semantics of **undefined**, **null**, **false**, **0**, and **empty** before writing Jinja2 expressions, ensuring the playbook configures the right hosts into the exact intended state.

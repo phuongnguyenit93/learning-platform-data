@@ -1,221 +1,221 @@
-# Kiểm tra khả năng hỗ trợ SAML hoặc OIDC theo edition
+# Checking SAML or OIDC Support by Edition
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sonatype Nexus Repository hỗ trợ đăng nhập một lần (Single Sign-On — SSO) thông qua các hệ thống quản lý danh tính bên ngoài. Hai giao thức thường gặp là **SAML 2.0** và **OpenID Connect (OIDC)**. Tuy nhiên, việc một Identity Provider (IdP) hỗ trợ giao thức không có nghĩa mọi edition Nexus đều được phép tích hợp.
+Sonatype Nexus Repository supports Single Sign-On (SSO) through external identity management systems. Two common protocols are **SAML 2.0** and **OpenID Connect (OIDC)**. However, just because an Identity Provider (IdP) supports a protocol does not mean every Nexus edition is entitled to integrate it.
 
-Bài học thuộc chương **Xác thực**, tập trung **kiểm tra khả năng hỗ trợ SAML hoặc OIDC theo edition** trước khi thiết kế hoặc thay đổi hệ thống. Người vận hành cần kiểm tra edition/license, deployment model, phiên bản Nexus, tính năng giao thức, cấu hình IdP, ánh xạ claim/group sang role và phương thức xác thực cho CLI/format clients.
+This lesson belongs to the **Authentication** chapter and focuses on **verifying SAML or OIDC support by edition** before designing or modifying a system. Operators need to check edition/license, deployment model, Nexus version, protocol features, IdP configuration, claim/group-to-role mapping, and authentication methods for CLI/format clients.
 
-Sau bài học, bạn có thể tra ma trận edition; phân biệt mốc OIDC 3.86, custom SSL truststore 3.92 và OIDC Security Management API 3.93; hiểu SAML/OIDC browser flow; xác định khác biệt self-hosted và Cloud; kiểm tra HTTPS, callback/ACS, certificate, claim và external role mapping; chẩn đoán login/authorization; lập kế hoạch thử nghiệm, migration và rollback.
+After this lesson, you will be able to consult the edition matrix; distinguish the OIDC 3.86, custom SSL truststore 3.92, and OIDC Security Management API 3.93 milestones; understand SAML/OIDC browser flows; distinguish self-hosted from Cloud; verify HTTPS, callback/ACS, certificates, claims, and external role mapping; diagnose login/authorization issues; and plan testing, migration, and rollback.
 
-> **Ngày đối chiếu tài liệu:** 30/11/2026. Bài sử dụng ma trận edition và tài liệu SAML/OIDC chính thức của Sonatype tại thời điểm này. Tính khả dụng cuối cùng phụ thuộc subscription/entitlement, deployment, build và cấu hình tenant cụ thể. Nếu instance có hợp đồng riêng hoặc feature flag, xác nhận với quản trị license/Sonatype trước cutover.
+> **Documentation reference date:** 30/11/2026. This lesson uses Sonatype's official edition matrix and SAML/OIDC documentation as of this date. Final availability depends on your subscription/entitlement, deployment, build, and specific tenant configuration. If an instance has a custom contract or feature flag, confirm with license administration/Sonatype before cutover.
 
-## 2. Ma trận hỗ trợ SAML/OIDC theo edition
+## 2. SAML/OIDC Support Matrix by Edition
 
-Theo **Nexus Repository Editions and Feature Availability**, tính năng **SAML 2.0 / OIDC and Single Sign-On** có trong Pro, Pro+ và Enterprise; Community được đánh dấu N/A.
+Per **Nexus Repository Editions and Feature Availability**, the **SAML 2.0 / OIDC and Single Sign-On** feature is included in Pro, Pro+, and Enterprise; Community is marked N/A.
 
-| Edition hiện hành | Self-hosted | Cloud/SaaS | SAML 2.0 SSO | OIDC SSO |
+| Current Edition | Self-hosted | Cloud/SaaS | SAML 2.0 SSO | OIDC SSO |
 |---|---|---|---|---|
-| **Community** | Có | Không | **Không** theo feature matrix | **Không** theo feature matrix |
-| **Pro** | Có | Có | Có | Có; OIDC từ 3.86+ |
-| **Pro+** | Có | Có | Có | Có; OIDC từ 3.86+ |
-| **Enterprise** | Có | Có | Có | Có; kiểm tra tier/tenant |
+| **Community** | Yes | No | **No** per feature matrix | **No** per feature matrix |
+| **Pro** | Yes | Yes | Yes | Yes; OIDC since 3.86+ |
+| **Pro+** | Yes | Yes | Yes | Yes; OIDC since 3.86+ |
+| **Enterprise** | Yes | Yes | Yes | Yes; check tier/tenant |
 
-Nguồn: [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html).
+Source: [Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html).
 
-### 2.1. Cách kết luận cho từng môi trường
+### 2.1. How to Conclude for Each Environment
 
-- **Community self-hosted:** không thiết kế SAML/OIDC như tính năng có sẵn. Đánh giá nâng cấp entitlement lên edition phù hợp hoặc dùng phương thức xác thực khác được hỗ trợ, chẳng hạn local authentication/LDAP theo khả năng của bản.
-- **Pro self-hosted:** SAML/OIDC có thể được cấu hình khi version và license đáp ứng.
-- **Pro+ hoặc Enterprise:** ma trận hiện tại liệt kê SAML/OIDC; vẫn kiểm tra feature của build và cách quản lý Identity Provider phù hợp deployment.
-- **Cloud:** không thực hiện thao tác quản trị Realm self-hosted. Sonatype quản lý service và tenant kết nối IdP qua portal/quy trình Cloud.
+- **Community self-hosted:** do not design SAML/OIDC as a built-in feature. Evaluate upgrading entitlement to an eligible edition or use other supported authentication methods such as local authentication/LDAP per the version's capabilities.
+- **Pro self-hosted:** SAML/OIDC can be configured when version and license qualify.
+- **Pro+ or Enterprise:** the current matrix lists SAML/OIDC; still verify build features and how Identity Providers are managed for your deployment.
+- **Cloud:** do not perform self-hosted Realm administration. Sonatype manages the service and tenants connect IdPs through the Cloud portal/process.
 
-Không suy edition chỉ từ giao diện Nexus hoặc từ việc tài khoản có thể login bằng local password. Đọc license/tenant subscription thực tế và xác nhận deployment model.
+Do not infer edition solely from the Nexus UI or from the fact that accounts can log in with local passwords. Read the actual license/tenant subscription and confirm the deployment model.
 
-### 2.2. Ba khái niệm không được gộp chung
+### 2.2. Three Concepts Not to Conflate
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **Protocol support** | Nexus có SAML/OIDC realm | Sản phẩm hiểu luồng xác thực giao thức |
-| **Edition entitlement** | Pro/Pro+/Enterprise | Subscription cho phép dùng tính năng |
-| **Version/build support** | OIDC mới từ 3.86 | Build chứa implementation và fix cần thiết |
+| **Protocol support** | Nexus has a SAML/OIDC realm | Product understands the protocol authentication flow |
+| **Edition entitlement** | Pro/Pro+/Enterprise | Subscription permits using the feature |
+| **Version/build support** | OIDC new in 3.86 | Build contains the implementation and required fixes |
 
-Có đúng protocol nhưng sai edition vẫn không được hỗ trợ; có đúng edition nhưng version quá cũ vẫn không có chức năng hoặc API mới.
+Having the right protocol on the wrong edition is still unsupported; having the right edition on too old a version still lacks newer features or APIs.
 
-## 3. Các mốc phiên bản cần phân biệt
+## 3. Version Milestones to Distinguish
 
-| Mốc Nexus | Tính năng | Cách hiểu |
+| Nexus Milestone | Feature | How to Interpret |
 |---|---|---|
-| Trước 3.86 | Chưa có OIDC theo release feature mới | Kiểm tra các phương thức SSO/realm khác đã được edition cấp phép |
-| **3.86.0** | **OIDC authentication** được giới thiệu | Tài liệu nêu Nexus Repository Cloud và Nexus Repository Pro từ 3.86 trở lên |
-| **3.92.0** | Custom certificate được import vào SSL Certificates để Nexus gọi HTTPS tới OpenID Provider qua truststore | Có trong Cloud và Pro; truststore option cho self-hosted từ 3.92 |
-| **3.93.0** | OIDC Configuration REST API cho self-hosted Nexus Pro | Mốc API GET/PUT/DELETE cấu hình OAuth2; **không phải** mốc bắt đầu hỗ trợ OIDC login |
-| **3.89.0-09** | SAML login yêu cầu cookie SAML2_AUTH_REQUEST | Reverse proxy/browser flow cần giữ cookie |
+| Prior to 3.86 | Lacks OIDC per new release feature | Check other SSO/realm methods licensed by your edition |
+| **3.86.0** | **OIDC authentication** introduced | Documentation states Nexus Repository Cloud and Nexus Repository Pro 3.86 and newer |
+| **3.92.0** | Custom certificates imported into SSL Certificates for Nexus outbound HTTPS calls to OpenID Provider via truststore | Available in Cloud and Pro; truststore option for self-hosted since 3.92 |
+| **3.93.0** | OIDC Configuration REST API for self-hosted Nexus Pro | Milestone for GET/PUT/DELETE OAuth2 configuration API; **not** the start of OIDC login support |
+| **3.89.0-09** | SAML login requires the SAML2_AUTH_REQUEST cookie | Reverse proxy/browser flows must preserve the cookie |
 
-Nguồn: [OpenID Connect](https://help.sonatype.com/en/openid-connect.html), [SAML](https://help.sonatype.com/en/saml.html), [Security Management API](https://help.sonatype.com/en/security-management-api.html).
+Sources: [OpenID Connect](https://help.sonatype.com/en/openid-connect.html), [SAML](https://help.sonatype.com/en/saml.html), [Security Management API](https://help.sonatype.com/en/security-management-api.html).
 
-### 3.1. OIDC UI và OIDC API có mốc khác nhau
+### 3.1. OIDC UI and OIDC API Have Different Milestones
 
-OIDC được công bố **New in 3.86.0**. Trang Security Management API ghi OIDC endpoints cho self-hosted **New in 3.93.0**:
+OIDC was announced as **New in 3.86.0**. The Security Management API page lists OIDC endpoints for self-hosted as **New in 3.93.0**:
 
 ~~~text
-GET    /service/rest/v1/security/oauth2   # đọc OIDC configuration
-PUT    /service/rest/v1/security/oauth2   # tạo/cập nhật configuration
-DELETE /service/rest/v1/security/oauth2   # xóa configuration
+GET    /service/rest/v1/security/oauth2   # read OIDC configuration
+PUT    /service/rest/v1/security/oauth2   # create/update configuration
+DELETE /service/rest/v1/security/oauth2   # delete configuration
 ~~~
 
-Do vậy, instance có OIDC UI/realm chưa chắc có đúng REST management endpoints như tài liệu API mới. Mở System → API trên instance để kiểm tra OpenAPI spec thực tế.
+Therefore, an instance with OIDC UI/realm may not yet have the exact REST management endpoints shown in newer API documentation. Open System → API on your instance to inspect the actual OpenAPI spec.
 
-## 4. SAML 2.0 và OIDC giải quyết việc gì?
+## 4. What Do SAML 2.0 and OIDC Solve?
 
-| Thuộc tính | SAML 2.0 | OpenID Connect |
+| Attribute | SAML 2.0 | OpenID Connect |
 |---|---|---|
-| Nền tảng | XML-based federation protocol | Identity layer trên OAuth 2.0 |
-| Token/Assertion | SAML Assertion | ID Token (JWT), có thể kèm Access Token |
-| Mục đích phổ biến | Enterprise browser SSO | Web/mobile/API-oriented identity ecosystem, browser SSO |
-| Thành phần IdP | SAML Identity Provider | OpenID Provider |
-| Thành phần phía Nexus | Service Provider | Relying Party / OIDC client |
-| Thông tin mapping | SAML attributes/groups | ID Token claims, groups/roles |
-| Client registry tooling | Không trực tiếp dùng SAML browser SSO; cần User Token | Không trực tiếp dùng OIDC browser SSO; cần credential/token client phù hợp |
+| Foundation | XML-based federation protocol | Identity layer on top of OAuth 2.0 |
+| Token/Assertion | SAML Assertion | ID Token (JWT), optionally accompanied by Access Token |
+| Common purpose | Enterprise browser SSO | Web/mobile/API-oriented identity ecosystem, browser SSO |
+| IdP component | SAML Identity Provider | OpenID Provider |
+| Nexus-side component | Service Provider | Relying Party / OIDC client |
+| Mapping data | SAML attributes/groups | ID Token claims, groups/roles |
+| Client registry tooling | Does not use SAML browser SSO directly; needs User Token | Does not use OIDC browser SSO directly; needs compatible client credential/token |
 
-Hai giao thức đều có thể tạo SSO cho Nexus UI và gắn identity/group với role nội bộ. Sự khác biệt về protocol không thay đổi nguyên tắc **Authentication vs Authorization**: IdP xác minh danh tính; Nexus vẫn phải cấp role/privilege để user truy cập repository.
+Both protocols can provide SSO for the Nexus UI and bind identities/groups to internal roles. Protocol differences do not alter the **Authentication vs Authorization** rule: the IdP verifies identity; Nexus must still grant roles/privileges for users to access repositories.
 
-## 5. SAML: phạm vi hỗ trợ và luồng đăng nhập
+## 5. SAML: Support Scope and Login Flow
 
-Trang SAML của Sonatype ghi tính năng chỉ có trong **licensed Nexus Repository entitlements**. Feature matrix hiện tại đánh dấu SAML SSO là N/A ở Community, Available ở Pro, Pro+ và Enterprise.
+Sonatype's SAML page notes the feature is available only in **licensed Nexus Repository entitlements**. The current feature matrix marks SAML SSO as N/A in Community and Available in Pro, Pro+, and Enterprise.
 
-Nexus triển khai **SAML 2.0 Web Browser SSO Profile**. Tài liệu ghi:
+Nexus implements the **SAML 2.0 Web Browser SSO Profile**. Documentation notes:
 
-- HTTP-POST là binding mặc định cho sign-on.
-- HTTP-Redirect được hỗ trợ cho request tới IdP.
-- HTTP-POST được hỗ trợ cho response từ IdP.
-- Basic Attribute Profile dùng để lấy thông tin subject/attributes.
+- HTTP-POST is the default binding for sign-on.
+- HTTP-Redirect is supported for requests to the IdP.
+- HTTP-POST is supported for responses from the IdP.
+- Basic Attribute Profile is used to retrieve subject/attributes information.
 
-### 5.1. Luồng SAML
+### 5.1. SAML Flow
 
 ~~~mermaid
 sequenceDiagram
     participant U as User Browser
     participant N as Nexus (SP)
     participant I as SAML Identity Provider
-    U->>N: Truy cập Nexus UI
-    N-->>U: Chuyển hướng tới IdP
-    U->>I: Gửi yêu cầu đăng nhập
-    I-->>U: Trang xác thực / MFA
-    U->>I: Xác thực thành công
+    U->>N: Access Nexus UI
+    N-->>U: Redirect to IdP
+    U->>I: Submit login request
+    I-->>U: Authentication / MFA page
+    U->>I: Authenticate successfully
     I-->>U: SAML Response / Assertion
     U->>N: POST ACS response
-    N->>N: Xác minh assertion và tạo session
-    N-->>U: Nexus UI đã đăng nhập
+    N->>N: Verify assertion and create session
+    N-->>U: Nexus UI logged in
 ~~~
 
-Nexus sử dụng assertion để xác định người dùng và thông tin attribute. Role có thể được quản trị viên gán hoặc ánh xạ từ group theo cấu hình. SAML login thành công không tự cấp quyền upload/delete repository.
+Nexus uses the assertion to identify the user and attribute data. Roles can be assigned by an administrator or mapped from groups per configuration. Successful SAML login does not automatically grant repository upload/delete permissions.
 
-### 5.2. Edition và điều kiện trước khi cấu hình
+### 5.2. Edition and Pre-Configuration Prerequisites
 
-1. Xác nhận license thuộc entitlement có SAML.
-2. Xác nhận self-hosted/Cloud và cách quản trị IdP tương ứng.
-3. Đọc version/build và SAML release notes, đặc biệt nếu từ 3.89.0-09 trở lên.
-4. Đảm bảo Nexus truy cập bằng HTTPS với URL công khai ổn định.
-5. Lấy metadata/certificate/SSO URL của IdP.
-6. Xác định username, email, display name và group attributes.
-7. Chuẩn bị external role mapping và tài khoản break-glass/admin theo runbook.
+1. Confirm your license belongs to an entitlement that includes SAML.
+2. Confirm self-hosted/Cloud and the corresponding IdP administration workflow.
+3. Read version/build and SAML release notes, especially for 3.89.0-09 and later.
+4. Ensure Nexus is accessed via HTTPS with a stable public URL.
+5. Obtain the IdP metadata/certificate/SSO URL.
+6. Identify username, email, display name, and group attributes.
+7. Prepare external role mappings and break-glass/admin accounts per runbook.
 
-### 5.3. Những điểm cấu hình IdP/Nexus phải khớp
+### 5.3. IdP/Nexus Configuration Values That Must Match
 
-| Giá trị | Bên IdP | Bên Nexus |
+| Value | IdP Side | Nexus Side |
 |---|---|---|
-| Entity ID / Audience | Đăng ký SP entity ID được Nexus cung cấp | SP Entity ID tương ứng |
-| ACS URL | Địa chỉ IdP gửi SAML response | Callback URL Nexus expose |
-| IdP SSO URL | Endpoint login IdP | Cấu hình IdP connection |
-| IdP signing certificate | Dùng để ký response/assertion | Import/cấu hình certificate trust |
-| NameID / username attribute | Xác định user duy nhất | Mapping user identity |
-| Email/name/group attributes | Attribute IdP gửi | Attribute/role mapping |
+| Entity ID / Audience | Register SP entity ID provided by Nexus | Matching SP Entity ID |
+| ACS URL | Address where IdP sends SAML response | Callback URL exposed by Nexus |
+| IdP SSO URL | IdP login endpoint | IdP connection configuration |
+| IdP signing certificate | Used to sign responses/assertions | Import/configure trusted certificate |
+| NameID / username attribute | Uniquely identifies user | User identity mapping |
+| Email/name/group attributes | Attributes sent by IdP | Attribute/role mapping |
 
-Giá trị chính xác phụ thuộc UI và version. Không đoán ACS URL, Entity ID hoặc attribute từ ví dụ của tenant khác; xuất metadata và lấy giá trị từ đúng instance.
+Exact values depend on UI and version. Do not guess ACS URLs, Entity IDs, or attributes from another tenant's example; export metadata and take values from the exact instance.
 
-### 5.4. SAML và client tooling
+### 5.4. SAML and Client Tooling
 
-SAML cung cấp đăng nhập cho **Nexus UI**. Maven, Docker và npm format clients không thực hiện browser SSO theo SAML. Sonatype hướng dẫn dùng **User Tokens** để các client này xác thực với Nexus.
+SAML provides login for the **Nexus UI**. Maven, Docker, and npm format clients do not perform browser SSO via SAML. Sonatype instructs using **User Tokens** for these clients to authenticate with Nexus.
 
-Do đó SAML UI login pass không chứng minh Maven deploy pass; Docker login không dùng SAML browser cookie; user token cần entitlement phù hợp và phải được cấu hình riêng trong client; revoke IdP access không tự động thu hồi token đã tạo tại Nexus.
+Thus, passing SAML UI login does not prove Maven deploy will pass; Docker login does not use SAML browser cookies; user tokens require an eligible entitlement and must be configured separately in clients; and revoking IdP access does not automatically revoke tokens already created in Nexus.
 
-### 5.5. SAML cookie từ 3.89.0-09
+### 5.5. SAML Cookie Since 3.89.0-09
 
-Từ **3.89.0-09**, SAML authentication yêu cầu cookie SAML2_AUTH_REQUEST để hoàn tất login flow. Nếu reverse proxy, WAF hoặc browser policy làm mất cookie, login có thể thất bại sau khi đã chuyển qua IdP.
+Starting in **3.89.0-09**, SAML authentication requires the SAML2_AUTH_REQUEST cookie to complete the login flow. If a reverse proxy, WAF, or browser policy strips the cookie, login can fail after redirecting back from the IdP.
 
-Khi debug:
+When debugging:
 
-- Xác minh cookie được browser gửi lại ở callback.
-- Không cache hoặc strip cookie tại reverse proxy.
-- Kiểm tra SameSite/Secure/Path/Domain policy theo HTTPS và host công khai.
-- Đối chiếu SAML request/response correlation trong logs mà không ghi assertion/token nhạy cảm.
+- Verify the cookie is sent back by the browser on the callback.
+- Do not cache or strip cookies at the reverse proxy.
+- Check SameSite/Secure/Path/Domain policies for HTTPS and public hosts.
+- Cross-reference SAML request/response correlation in logs without logging sensitive assertions/tokens.
 
-## 6. OIDC: phạm vi hỗ trợ và luồng đăng nhập
+## 6. OIDC: Support Scope and Login Flow
 
-OpenID Connect là lớp xác thực danh tính trên OAuth 2.0. Nexus hoạt động như **Relying Party (RP)**, còn hệ thống danh tính tổ chức (Okta, Keycloak, Microsoft Entra ID/Azure AD hoặc IdP tương thích) là **OpenID Provider (OP)**.
+OpenID Connect is an identity authentication layer on OAuth 2.0. Nexus acts as the **Relying Party (RP)**, while the organization's identity system (Okta, Keycloak, Microsoft Entra ID/Azure AD, or a compatible IdP) is the **OpenID Provider (OP)**.
 
-Theo tài liệu Sonatype:
+Per Sonatype documentation:
 
-- OIDC được giới thiệu trong Nexus Repository **3.86.0**.
-- Hỗ trợ **Nexus Repository Cloud** và **Nexus Repository Pro từ 3.86 trở lên**.
-- Feature matrix edition hiện tại đánh dấu SAML/OIDC có trong Pro, Pro+ và Enterprise; Community không có.
-- Custom certificate import vào SSL để Nexus gọi HTTPS tới OP được hỗ trợ từ **3.92**; self-hosted truststore option cũng từ 3.92.
+- OIDC was introduced in Nexus Repository **3.86.0**.
+- Supports **Nexus Repository Cloud** and **Nexus Repository Pro 3.86 and newer**.
+- The current edition feature matrix marks SAML/OIDC as available in Pro, Pro+, and Enterprise; Community does not have it.
+- Custom certificate import into SSL for Nexus outbound HTTPS calls to the OP is supported since **3.92**; the self-hosted truststore option is also since 3.92.
 
-### 6.1. Luồng OIDC
+### 6.1. OIDC Flow
 
 ~~~mermaid
 sequenceDiagram
     participant U as User Browser
     participant N as Nexus RP
     participant O as OpenID Provider
-    U->>N: Truy cập tài nguyên bảo vệ
-    N-->>U: Redirect authorization endpoint
-    U->>O: Đăng nhập / MFA / consent
+    U->>N: Access protected resource
+    N-->>U: Redirect to authorization endpoint
+    U->>O: Login / MFA / consent
     O-->>U: Authorization response
-    U->>N: Redirect callback với authorization code
-    N->>O: Đổi code tại token endpoint
+    U->>N: Redirect to callback with authorization code
+    N->>O: Exchange code at token endpoint
     O-->>N: ID Token + Access Token
-    N->>N: Verify token và map claims/groups
-    N-->>U: Session Nexus
+    N->>N: Verify token and map claims/groups
+    N-->>U: Nexus session
 ~~~
 
-Tài liệu Sonatype mô tả Nexus xác minh token, provision local user và map groups/roles từ token sang Nexus Repository roles.
+Sonatype documentation describes Nexus verifying the token, provisioning local user records, and mapping groups/roles from the token to Nexus Repository roles.
 
-### 6.2. Điều kiện trước khi cấu hình
+### 6.2. Pre-Configuration Prerequisites
 
-- Nexus Repository Cloud hoặc self-hosted Nexus Repository Pro/edition entitlement phù hợp.
-- OpenID Provider hoạt động và tuân thủ OIDC.
-- Administrator access vào cả Nexus và OP.
-- Nexus được truy cập qua HTTPS với certificate hợp lệ, được tin cậy.
-- Nếu OP dùng CA private/self-signed, import certificate vào SSL Certificates khi build/deployment hỗ trợ truststore option (self-hosted từ 3.92).
-- Đối với self-hosted Nexus Pro, cấu hình property OIDC theo tài liệu release.
+- Nexus Repository Cloud or self-hosted Nexus Repository Pro/eligible edition entitlement.
+- Operational, OIDC-compliant OpenID Provider.
+- Administrator access to both Nexus and the OP.
+- Nexus accessed over HTTPS with a valid, trusted certificate.
+- If the OP uses a private/self-signed CA, import the certificate into SSL Certificates when your build/deployment supports the truststore option (self-hosted since 3.92).
+- For self-hosted Nexus Pro, configure OIDC properties per release documentation.
 
-Ví dụ nexus.properties:
+Example nexus.properties:
 
 ~~~properties
 nexus.security.oauth2.enabled=true
 nexus.jwt.enabled=true
 ~~~
 
-Không áp dụng property này vào Community rồi coi đó là cách mở tính năng bị giới hạn theo edition. Cấu hình JVM/property cần restart theo quy trình vận hành và phải được kiểm tra release-specific.
+Do not apply these properties to Community as a way to unlock edition-restricted features. JVM/property configurations require restarts per operational procedures and must be checked against release-specific docs.
 
-### 6.3. Đăng ký client ở OpenID Provider
+### 6.3. Registering the Client at the OpenID Provider
 
-Tạo client application dành riêng cho Nexus trong IdP. Các giá trị cần ghi:
+Create a dedicated client application for Nexus in the IdP. Values to record:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Client ID | Định danh client Nexus tại OP |
-| Client Secret | Secret giữa Nexus client và OP; bảo vệ trong secret manager |
-| Redirect URI | Callback Nexus; tài liệu nêu dạng https://<nexus-host>/oidc/callback |
-| Grant Type | Authorization Code được khuyến nghị; tài liệu cũng nêu Implicit |
-| Scopes | openid bắt buộc; profile, email, groups thường dùng cho user/role mapping |
-| Issuer URL | Base URL của OpenID Provider |
-| Authorization/Token endpoints | Lấy từ OIDC discovery document |
-| JWKS URL | Endpoint public signing keys để verify JWT |
+| Client ID | Nexus client identifier at the OP |
+| Client Secret | Secret between Nexus client and OP; protect in secret manager |
+| Redirect URI | Nexus callback; docs state form https://<nexus-host>/oidc/callback |
+| Grant Type | Authorization Code recommended; docs also note Implicit |
+| Scopes | openid required; profile, email, groups commonly used for user/role mapping |
+| Issuer URL | OpenID Provider base URL |
+| Authorization/Token endpoints | Obtained from OIDC discovery document |
+| JWKS URL | Public signing keys endpoint for JWT verification |
 
-Nhiều OP có discovery document tại /.well-known/openid-configuration. Dùng endpoint từ đúng issuer, kiểm tra TLS và không copy endpoint của realm/tenant khác.
+Many OPs expose a discovery document at /.well-known/openid-configuration. Use endpoints from the exact issuer, verify TLS, and never copy endpoints from another realm/tenant.
 
 ### 6.4. Configure Nexus
 
@@ -223,93 +223,93 @@ Nhiều OP có discovery document tại /.well-known/openid-configuration. Dùng
 
 **Classic UI:** Settings → Security → OAuth 2.0.
 
-Các trường quan trọng:
+Key fields:
 
-- Client ID và Client Secret.
+- Client ID and Client Secret.
 - Authorization URL, Token URL, Logout URL.
 - JSON Web Key URL.
-- Tùy chọn dùng Nexus Repository Truststore nếu OP certificate đã được import.
-- Claim Mappings: Username, First Name, Last Name, Email và Groups claim.
-- JWT Signature Algorithm, ví dụ RS256 nếu OP ký bằng RSA.
+- Option to use Nexus Repository Truststore if the OP certificate has been imported.
+- Claim Mappings: Username, First Name, Last Name, Email, and Groups claim.
+- JWT Signature Algorithm, e.g., RS256 if the OP signs with RSA.
 
-Sau đó đưa **OAuth2 Realm** vào Active Realms. Tài liệu hướng dẫn đặt OAuth2 Realm phía trên Local Authenticating Realm để external authentication được thử trước. Trước khi Save, bảo đảm còn realm/admin path có thể dùng để khắc phục nếu IdP không hoạt động.
+Next, add the **OAuth2 Realm** to Active Realms. Documentation guides placing the OAuth2 Realm above the Local Authenticating Realm so external authentication is tried first. Before saving, ensure a realm/admin path remains usable for recovery if the IdP fails.
 
-## 7. External Role Mapping: SSO không tự sinh quyền
+## 7. External Role Mapping: SSO Does Not Auto-Generate Permissions
 
-SAML assertion hoặc OIDC ID Token có thể mang group/role claims. Nexus cần map tên group bên IdP sang Nexus role và privileges.
+SAML assertions or OIDC ID Tokens can carry group/role claims. Nexus must map IdP group names to Nexus roles and privileges.
 
-| IdP claim/group | Nexus role | Privilege ví dụ |
+| IdP Claim/Group | Nexus Role | Example Privileges |
 |---|---|---|
-| nexus-readers | artifact-readers | Read/browse các Group được phép |
-| nexus-maven-publishers | maven-publisher | Add/edit Maven Hosted cụ thể |
-| nexus-admins | repository-operators | Chỉ quyền quản trị được duyệt |
+| nexus-readers | artifact-readers | Read/browse permitted Groups |
+| nexus-maven-publishers | maven-publisher | Add/edit specific Maven Hosted |
+| nexus-admins | repository-operators | Approved administrative permissions only |
 
-Tên mapping phải khớp claim/group thực tế, kể cả phân biệt hoa thường nếu cấu hình yêu cầu. Không gán group admin mặc định cho mọi user authenticated.
+Mapping names must match actual claims/groups, including case sensitivity if required by configuration. Do not assign an admin group by default to all authenticated users.
 
-### 7.1. SAML role mapping
+### 7.1. SAML Role Mapping
 
-1. Xác định attribute chứa group từ SAML assertion.
-2. Kiểm tra giá trị được Nexus đọc trong user/identity details theo release.
-3. Tạo external role mapping hoặc gán role theo khả năng cấu hình.
-4. Gắn privilege read/publish/admin tối thiểu.
-5. Thử user thuộc group và user ngoài group.
+1. Identify the attribute containing groups from the SAML assertion.
+2. Verify the values read by Nexus in user/identity details per release.
+3. Create external role mappings or assign roles per configuration capabilities.
+4. Attach minimal read/publish/admin privileges.
+5. Test with a user in the group and a user outside the group.
 
-### 7.2. OIDC external role mapping
+### 7.2. OIDC External Role Mapping
 
-Theo tài liệu OIDC:
+Per OIDC documentation:
 
-1. Mở Settings → Roles.
-2. Chọn Create Role.
-3. Chọn Type là **External Role Mapping**.
-4. Chọn External Source là **OAuth2**.
-5. Điền Mapped Role đúng tên group claim từ OP.
-6. Chọn Role Name, Applied Privileges và Applied Roles.
-7. Save và lặp lại với từng group cần cấp quyền.
+1. Open Settings → Roles.
+2. Select Create Role.
+3. Choose Type **External Role Mapping**.
+4. Choose External Source **OAuth2**.
+5. Fill in Mapped Role with the exact group claim name from the OP.
+6. Select Role Name, Applied Privileges, and Applied Roles.
+7. Save and repeat for each group needing permissions.
 
-OIDC Groups Claim phải được map đúng tên claim OP thực sự gửi. Nếu token chỉ có groups nhưng Nexus cấu hình claim roles, user có thể login thành công mà thiếu quyền.
+The OIDC Groups Claim must be mapped to the exact claim name the OP actually sends. If the token only has groups while Nexus is configured with claim roles, users can log in successfully yet lack permissions.
 
-## 8. Self-hosted và Cloud: trách nhiệm cấu hình khác nhau
+## 8. Self-Hosted and Cloud: Different Configuration Responsibilities
 
-| Hạng mục | Self-hosted | Nexus Repository Cloud |
+| Item | Self-hosted | Nexus Repository Cloud |
 |---|---|---|
-| Edition | License/entitlement cài tại instance | Tenant subscription do Sonatype quản lý |
-| Realm | Admin vào Settings → Realms để activate/deactivate | Sonatype quản lý realm/service; tenant cấu hình IdP qua portal |
-| OIDC configuration | UI hoặc API trên Pro theo version | Cấu hình IdP qua my.sonatype.com theo hướng dẫn Cloud |
-| SAML | Cấu hình SP/IdP trong Nexus theo entitlement | Theo Cloud Identity Provider configuration |
-| SSL/truststore | Admin quản lý SSL Certificates và Nexus truststore theo version | Quản trị theo khả năng Cloud/portal |
-| Upgrade/restart | Do khách hàng vận hành | Sonatype vận hành service |
-| Backup/rollback | Admin tổ chức chịu trách nhiệm | Theo mô hình vận hành Cloud |
+| Edition | License/entitlement installed on instance | Tenant subscription managed by Sonatype |
+| Realms | Admin goes to Settings → Realms to activate/deactivate | Sonatype manages realms/service; tenant configures IdP via portal |
+| OIDC configuration | UI or API on Pro per version | Configure IdP via my.sonatype.com per Cloud guides |
+| SAML | Configure SP/IdP in Nexus per entitlement | Per Cloud Identity Provider configuration |
+| SSL/truststore | Admin manages SSL Certificates and Nexus truststore per version | Managed per Cloud/portal capabilities |
+| Upgrade/restart | Operated by customer | Sonatype operates service |
+| Backup/rollback | Organization admins responsible | Per Cloud operational model |
 
-Không đưa nexus.properties self-hosted vào Cloud runbook. Không yêu cầu Cloud user tự activate Realm nếu Sonatype quản lý phần đó.
+Do not include self-hosted nexus.properties in Cloud runbooks. Do not ask Cloud users to manually activate Realms when Sonatype manages that layer.
 
-## 9. OIDC Configuration REST API và cách kiểm tra edition
+## 9. OIDC Configuration REST API and Checking Editions
 
-Security Management API ghi OIDC endpoints **New in 3.93.0** cho self-hosted Nexus Repository Pro:
+The Security Management API lists OIDC endpoints as **New in 3.93.0** for self-hosted Nexus Repository Pro:
 
-| Method | Endpoint | Mục đích |
+| Method | Endpoint | Purpose |
 |---|---|---|
-| GET | /service/rest/v1/security/oauth2 | Đọc OIDC configuration |
-| PUT | /service/rest/v1/security/oauth2 | Tạo/cập nhật configuration |
-| DELETE | /service/rest/v1/security/oauth2 | Xóa configuration |
+| GET | /service/rest/v1/security/oauth2 | Read OIDC configuration |
+| PUT | /service/rest/v1/security/oauth2 | Create/update configuration |
+| DELETE | /service/rest/v1/security/oauth2 | Delete configuration |
 
-Đây là endpoint có tác động bảo mật. Không gửi PUT/DELETE trong production chỉ bằng payload ví dụ; xem OpenAPI của instance, bảo vệ client secret và có change approval.
+These endpoints carry security impact. Do not send PUT/DELETE in production using only sample payloads; check your instance's OpenAPI spec, protect client secrets, and obtain change approval.
 
-### 9.1. Kiểm tra feature trước khi thay đổi
+### 9.1. Pre-Change Feature Verification
 
-1. Ghi **full Nexus version/build** từ About/System Information.
-2. Xác định edition/license: Community, Pro, Pro+ hay Enterprise.
-3. Xác định deployment: self-hosted, SAGE hay Cloud.
-4. Đối chiếu bảng edition và giao thức yêu cầu.
-5. Với OIDC, xác nhận version tối thiểu 3.86; custom truststore option tối thiểu 3.92; OIDC management API tối thiểu 3.93.
-6. Xem UI: OIDC/OAuth 2.0 hoặc SAML có xuất hiện ở khu vực được tài liệu mô tả không.
-7. Xem Active Realms/Cloud IdP configuration theo deployment.
-8. Nếu edition/entitlement không rõ, xác nhận với Sonatype account/contract owner.
+1. Record the **full Nexus version/build** from About/System Information.
+2. Identify the edition/license: Community, Pro, Pro+, or Enterprise.
+3. Identify the deployment: self-hosted, SAGE, or Cloud.
+4. Cross-check against the edition matrix and required protocol.
+5. For OIDC, confirm version at least 3.86; custom truststore option at least 3.92; OIDC management API at least 3.93.
+6. Inspect the UI: do OIDC/OAuth 2.0 or SAML appear in the documented locations?
+7. Inspect Active Realms/Cloud IdP configuration per deployment.
+8. If edition/entitlement is unclear, confirm with your Sonatype account/contract owner.
 
-Menu không hiển thị có thể do edition, quyền quản trị, phiên bản hoặc giao diện. Không suy một nguyên nhân duy nhất chỉ từ ảnh chụp UI.
+A missing menu item can be caused by edition, admin permissions, version, or UI layout. Do not infer a single cause solely from a UI screenshot.
 
-## 10. REST API và quản lý thông tin nhạy cảm
+## 10. REST API and Managing Sensitive Information
 
-API chỉ nên được gọi bằng account quản trị có scope cần thiết. Ví dụ đọc OIDC config nếu build hỗ trợ:
+APIs should only be called using an administrative account with the necessary scope. Example reading OIDC config if supported by the build:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -318,164 +318,164 @@ curl --fail --silent --show-error \
   "https://nexus.example.internal/service/rest/v1/security/oauth2"
 ~~~
 
-Tùy endpoint/version, response có thể ẩn hoặc không trả lại secret. Không giả định GET là nơi có thể lấy lại Client Secret đã lưu. Lưu secret ban đầu trong secret manager; API output và audit log không được phát tán.
+Depending on endpoint/version, responses may mask or omit secrets. Do not assume GET can retrieve the stored Client Secret. Save the initial secret in a secret manager; API output and audit logs must not expose it.
 
-Đối với SAML/OIDC:
+For SAML/OIDC:
 
-- Không ghi SAML assertion, OIDC ID Token, Access Token hoặc Refresh Token vào ticket/log.
-- Không paste Client Secret vào shell history hay command line.
-- Bảo vệ metadata signing certificate/private key và IdP application secrets.
-- Dùng HTTPS và certificate chain đáng tin cậy.
-- Giới hạn redirect URI chính xác theo host; không dùng wildcard rộng ngoài yêu cầu tài liệu.
-- Tách environment dev/staging/production bằng client registration/secret phù hợp.
+- Never record SAML assertions, OIDC ID Tokens, Access Tokens, or Refresh Tokens in tickets/logs.
+- Never paste Client Secrets into shell history or command lines.
+- Protect metadata signing certificates/private keys and IdP application secrets.
+- Use HTTPS and trusted certificate chains.
+- Restrict redirect URIs strictly by host; do not use broad wildcards beyond documentation requirements.
+- Separate dev/staging/production environments with distinct client registrations/secrets.
 
-## 11. CLI và format clients: SSO chỉ cho browser flow
+## 11. CLI and Format Clients: SSO Is for Browser Flows Only
 
-SAML/OIDC giải quyết đăng nhập tương tác cho Nexus UI. Các format clients như Maven, Docker và npm không dùng SSO browser flow để upload/download trực tiếp.
+SAML/OIDC solves interactive login for the Nexus UI. Format clients such as Maven, Docker, and npm do not use browser SSO flows to upload/download directly.
 
-| Client | Cách xác thực nên kiểm tra |
+| Client | Authentication Method to Check |
 |---|---|
-| Maven/Gradle | User Token hoặc credential method phù hợp trong settings/build secret |
-| Docker | Docker Bearer Token flow / user token theo hướng dẫn Docker repository |
-| npm | Registry auth token/user token theo client/Nexus config |
-| REST automation | User token hoặc service credential được cấp quyền tối thiểu |
-| Browser UI | SAML hoặc OIDC SSO tùy edition/version |
+| Maven/Gradle | User Token or compatible credential method in settings/build secrets |
+| Docker | Docker Bearer Token flow / user token per Docker repository guide |
+| npm | Registry auth token/user token per client/Nexus config |
+| REST automation | User token or least-privilege service credential |
+| Browser UI | SAML or OIDC SSO depending on edition/version |
 
-User login UI bằng IdP nhưng CI trả 401 không phải bằng chứng SAML/OIDC bị lỗi. Kiểm tra credential dành cho client, User Token entitlement, token realm và role/privilege.
+A user logging into the UI via IdP while CI returns 401 is not proof that SAML/OIDC is broken. Check client-specific credentials, User Token entitlement, token realms, and roles/privileges.
 
-## 12. SSO không tự giải quyết user lifecycle
+## 12. SSO Does Not Solve the User Lifecycle by Itself
 
-Sonatype hiện ghi **SCIM không được hỗ trợ trực tiếp** trong Nexus Repository. SSO xác thực user nhưng provisioning/deprovisioning và group membership từ IdP không được tự đồng bộ toàn diện sang Nexus.
+Sonatype currently notes that **SCIM is not directly supported** in Nexus Repository. SSO authenticates users, but provisioning/deprovisioning and group memberships from the IdP are not fully auto-synchronized into Nexus.
 
-Điều này có hệ quả:
+Consequences:
 
-- User record OIDC được tạo sau lần xác thực thành công; identity có thể được tạo/liên kết theo flow của realm.
-- Group claim mapping có thể điều khiển role, nhưng thay đổi group phải được kiểm chứng với token/session mới.
-- Disable account ở IdP không tự đảm bảo thu hồi mọi Nexus User Token đã phát hành.
-- External role mapping vẫn cần được cấu hình, duy trì và audit.
-- User lifecycle cần manual management hoặc custom API integration được quản trị.
+- An OIDC user record is created after the first successful authentication; identities may be created/linked per realm flow.
+- Group claim mapping can drive roles, but group changes must be verified against new tokens/sessions.
+- Disabling an account at the IdP does not guarantee revoking all already-issued Nexus User Tokens.
+- External role mappings still need to be configured, maintained, and audited.
+- User lifecycle requires manual management or governed custom API integration.
 
-### 12.1. OIDC không dùng LDAP-to-SAML token migration task
+### 12.1. OIDC Does Not Use the LDAP-to-SAML Token Migration Task
 
-Sonatype ghi existing LDAP user accounts không tự động migrate thành OIDC identities. User record OIDC được tạo sau khi xác thực thành công qua OP. **LDAP-to-SAML user token migration task/script không hỗ trợ chuyển User Tokens sang OIDC.**
+Sonatype notes that existing LDAP user accounts do not automatically migrate into OIDC identities. OIDC user records are created after successful authentication via the OP. **The LDAP-to-SAML user token migration task/script does not support migrating User Tokens to OIDC.**
 
-Nếu chuyển LDAP sang OIDC:
+When migrating LDAP to OIDC:
 
-1. Backup database trước khi thay đổi authentication.
-2. Cấu hình OIDC trong khi giữ LDAP hoạt động.
-3. Thêm OAuth2 Realm và đặt thứ tự đúng theo hướng dẫn.
-4. Test một nhóm nhỏ user.
-5. Tạo external role mapping cho OIDC groups.
-6. Xác minh user record, role và truy cập repository.
-7. Người dùng cần token phải login OIDC trước, sau đó tạo token mới hoặc admin tạo qua User Token API.
-8. Chỉ remove LDAP Realm sau khi auth và authorization được xác minh.
+1. Back up the database before changing authentication.
+2. Configure OIDC while keeping LDAP active.
+3. Add the OAuth2 Realm and set the exact order per documentation.
+4. Test with a small group of users.
+5. Create external role mappings for OIDC groups.
+6. Verify user records, roles, and repository access.
+7. Users needing tokens must log in via OIDC first, then generate new tokens or have an admin create them via the User Token API.
+8. Remove the LDAP Realm only after authentication and authorization are verified.
 
-Không xóa LDAP Realm trước khi có user/admin path OIDC đã thử và backup.
+Do not remove the LDAP Realm before a tested OIDC user/admin path and backup exist.
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | Investigation Steps |
 |---|---|---|
-| Không thấy SAML/OIDC option | Community edition, thiếu entitlement, quyền admin hoặc version | Kiểm tra license, edition matrix, version/build và deployment |
-| OIDC option có nhưng login không hoạt động | Chưa đủ 3.86, chưa bật property self-hosted hoặc realm chưa active | Kiểm tra build, nexus.properties, OAuth2 Realm |
-| SAML login redirect loop | ACS/Entity ID, metadata/certificate, cookie hoặc reverse proxy | So IdP metadata, callback URL, SAML2_AUTH_REQUEST cookie và externally visible host |
-| OIDC redirect URI mismatch | OP đăng ký sai callback URL | Kiểm tra chính xác /oidc/callback, scheme/host/path |
-| OIDC invalid token | Client Secret, issuer, JWKS URL, JWT algorithm, time skew | So discovery document, signing key, token claims và đồng hồ |
-| PKIX Path Building Failed | Nexus không trust certificate của OP | Import CA/cert vào SSL Certificates; bật truststore option khi version hỗ trợ |
-| User login được nhưng thiếu role | Group claim mapping/external role mapping sai | Kiểm tra claim name/value, case, mapped role và privilege |
-| OIDC API 404 | Build trước 3.93 hoặc endpoint chưa có | Phân biệt OIDC UI capability 3.86 với management API 3.93 |
-| SAML login lỗi sau upgrade | Cookie yêu cầu từ 3.89.0-09 hoặc reverse proxy strip cookie | Kiểm tra SAML2_AUTH_REQUEST và browser callback |
-| CLI vẫn 401 sau SSO | Client không hỗ trợ SAML/OIDC browser SSO | Dùng User Token/credential dành cho format client |
-| IdP disabled user nhưng token vẫn dùng | User Token tồn tại độc lập session SSO | Revoke/expire token ở Nexus và rotate CI secret |
-| Cloud không có menu Realms/anonymous | Cloud operational model khác self-hosted | Dùng IdP configuration qua my.sonatype.com/support flow |
-| SAML/OIDC có ở staging nhưng không có production | Edition/license hoặc build khác nhau | So full build, license, deployment và feature matrix |
+| SAML/OIDC option missing | Community edition, missing entitlement, admin permission, or version | Check license, edition matrix, version/build, and deployment |
+| OIDC option present but login fails | Below 3.86, self-hosted properties disabled, or realm inactive | Check build, nexus.properties, OAuth2 Realm |
+| SAML login redirect loop | ACS/Entity ID, metadata/certificate, cookie, or reverse proxy | Compare IdP metadata, callback URL, SAML2_AUTH_REQUEST cookie, and externally visible host |
+| OIDC redirect URI mismatch | OP registered wrong callback URL | Check exact /oidc/callback, scheme/host/path |
+| OIDC invalid token | Client Secret, issuer, JWKS URL, JWT algorithm, clock skew | Compare discovery document, signing keys, token claims, and clock |
+| PKIX Path Building Failed | Nexus does not trust OP certificate | Import CA/cert into SSL Certificates; enable truststore option when supported |
+| User logs in but lacks roles | Wrong group claim mapping/external role mapping | Check claim name/value, case, mapped role, and privileges |
+| OIDC API returns 404 | Build before 3.93 or endpoint unavailable | Distinguish 3.86 OIDC UI capability from 3.93 management API |
+| SAML login breaks after upgrade | Cookie required since 3.89.0-09 or reverse proxy strips cookies | Check SAML2_AUTH_REQUEST and browser callbacks |
+| CLI still returns 401 after SSO | Client does not support SAML/OIDC browser SSO | Use User Token/format-compatible credential |
+| IdP disabled user yet token still works | User Token exists independently of SSO session | Revoke/expire token in Nexus and rotate CI secret |
+| Cloud lacks Realms/anonymous menus | Cloud operational model differs from self-hosted | Use IdP configuration via my.sonatype.com/support flow |
+| SAML/OIDC works in staging but missing in production | Different edition/license or build | Compare full build, license, deployment, and feature matrix |
 
-### 13.1. Phân loại lỗi theo bước
+### 13.1. Categorizing Failures by Step
 
-- **Edition/entitlement:** tính năng không được cấp phép.
-- **Version:** build chưa chứa OIDC hoặc API/SSL enhancement cần thiết.
-- **Network/TLS:** Nexus không gọi được OP hoặc không tin certificate.
+- **Edition/entitlement:** feature is not licensed.
+- **Version:** build lacks OIDC or required API/SSL enhancements.
+- **Network/TLS:** Nexus cannot reach OP or does not trust its certificate.
 - **Protocol configuration:** metadata, callback, Entity ID, issuer, JWKS, signing algorithm.
-- **Claim mapping:** username/email/groups không khớp.
-- **Authorization:** external role mapping hoặc Nexus privileges thiếu.
-- **Client credential:** Maven/Docker/npm chưa dùng User Token/credential tương thích.
-- **Lifecycle:** user/token/group mapping chưa được revoke/sync.
+- **Claim mapping:** username/email/groups do not match.
+- **Authorization:** missing external role mapping or Nexus privileges.
+- **Client credential:** Maven/Docker/npm not yet using compatible User Tokens/credentials.
+- **Lifecycle:** user/token/group mapping not yet revoked/synced.
 
-Không giải quyết lỗi auth bằng cách cấp nx-admin cho mọi user hoặc tắt TLS/signature verification.
+Never fix auth failures by granting nx-admin to all users or disabling TLS/signature verification.
 
-## 14. Bài thực hành: chọn SAML hay OIDC theo edition
+## 14. Practice Lab: Choosing SAML or OIDC by Edition
 
-**Bối cảnh:** công ty có hai Nexus instance: Community 3.98 self-hosted cho team thử nghiệm và Pro 3.91 self-hosted cho production. IdP hỗ trợ cả SAML và OIDC. Security muốn dùng SSO và đồng bộ group tới Nexus.
+**Context:** A company has two Nexus instances: Community 3.98 self-hosted for team testing and Pro 3.91 self-hosted for production. The IdP supports both SAML and OIDC. Security wants to use SSO and sync groups to Nexus.
 
-### Nhiệm vụ A — đánh giá khả năng
+### Task A — Assess Capabilities
 
-1. Community 3.98 có được feature matrix cấp SAML/OIDC SSO không?
-2. Pro 3.91 có OIDC không?
-3. Pro 3.91 có custom certificate truststore option cho outbound OP HTTPS không?
-4. Pro 3.91 có OIDC Security Management API không?
-5. SAML có dùng được với Pro entitlement không?
+1. Does Community 3.98 receive SAML/OIDC SSO under the feature matrix?
+2. Does Pro 3.91 have OIDC?
+3. Does Pro 3.91 have the custom certificate truststore option for outbound OP HTTPS?
+4. Does Pro 3.91 have the OIDC Security Management API?
+5. Can SAML be used with the Pro entitlement?
 
-### Nhiệm vụ B — đề xuất triển khai
+### Task B — Propose Implementation
 
-1. Xác nhận production license/edition và quyền Pro.
-2. Chọn SAML hoặc OIDC theo IdP, claim/group và yêu cầu vận hành.
-3. Nếu chọn OIDC, lên kế hoạch upgrade tới version đáp ứng yêu cầu (OIDC từ 3.86; custom truststore từ 3.92 nếu cần).
-4. Đăng ký client/Service Provider ở IdP, bảo vệ secret/certificate.
-5. Cấu hình Nexus và Active Realm theo bản self-hosted.
-6. Map IdP groups sang Nexus roles/privileges.
-7. Kiểm tra UI login, repository read/write và CLI user tokens.
-8. Giữ break-glass administrator path, backup và rollback.
+1. Confirm production license/edition and Pro entitlement.
+2. Choose SAML or OIDC based on IdP, claims/groups, and operational requirements.
+3. If choosing OIDC, plan an upgrade to a version meeting requirements (OIDC since 3.86; custom truststore since 3.92 if needed).
+4. Register the client/Service Provider at the IdP and protect secrets/certificates.
+5. Configure Nexus and Active Realms per self-hosted procedures.
+6. Map IdP groups to Nexus roles/privileges.
+7. Test UI login, repository read/write, and CLI user tokens.
+8. Keep a break-glass administrator path, backup, and rollback.
 
-### Nhiệm vụ C — phân tích kết quả mẫu
+### Task C — Analyze Sample Outcomes
 
-| Kết quả | Diễn giải |
+| Outcome | Interpretation |
 |---|---|
-| Community 3.98 không có SAML/OIDC SSO | Phù hợp feature matrix hiện hành: Community N/A |
-| Pro 3.91 cấu hình OIDC login bằng UI thành công | Phù hợp OIDC support từ 3.86 |
-| Pro 3.91 cần custom private CA truststore | Option custom cert cho outbound OP HTTPS chỉ từ 3.92; cần nâng version nếu use case cần option đó |
-| OIDC REST GET/PUT chưa có ở Pro 3.91 | API config có từ 3.93; không phủ nhận OIDC UI support 3.86 |
-| User login nhưng không thấy Maven Hosted | Kiểm tra external role mapping/privilege |
-| Maven CLI 401 dù UI SSO thành công | CLI cần User Token/credential tương thích |
+| Community 3.98 lacks SAML/OIDC SSO | Matches current feature matrix: Community N/A |
+| Pro 3.91 configures OIDC login via UI successfully | Matches OIDC support since 3.86 |
+| Pro 3.91 needs custom private CA truststore | Custom cert option for outbound OP HTTPS is only since 3.92; upgrade required if needed |
+| OIDC REST GET/PUT absent on Pro 3.91 | Config API starts in 3.93; does not contradict 3.86 OIDC UI support |
+| User logs in but cannot see Maven Hosted | Check external role mapping/privileges |
+| Maven CLI gets 401 despite UI SSO success | CLI requires a compatible User Token/credential |
 
-### Đáp án định hướng
+### Guided Answers
 
-- Community không có SAML/OIDC SSO trong feature matrix hiện hành.
-- Pro 3.91 có thể hỗ trợ OIDC vì OIDC xuất hiện từ 3.86.
-- Custom certificate truststore option cho kết nối outbound tới OP có từ 3.92, nên 3.91 chưa đạt yêu cầu đó.
-- OIDC management REST API có từ 3.93; đây không phải điều kiện bắt buộc để UI OIDC tồn tại.
-- SAML được cấp trong licensed Nexus Repository entitlements và ma trận hiện đánh dấu Pro/Pro+/Enterprise.
+- Community does not have SAML/OIDC SSO in the current feature matrix.
+- Pro 3.91 can support OIDC because OIDC appeared in 3.86.
+- The custom certificate truststore option for outbound connections to OP starts in 3.92, so 3.91 does not yet meet that requirement.
+- The OIDC management REST API starts in 3.93; it is not a prerequisite for OIDC UI support to exist.
+- SAML is provided in licensed Nexus Repository entitlements, and the current matrix marks Pro/Pro+/Enterprise.
 
-**Tiêu chí đạt:** người học chọn edition/build đúng, phân biệt ba mốc OIDC, cấu hình SSO test, map group sang role, kiểm tra CLI token và lập kế hoạch rollback không khóa administrator.
+**Pass criteria:** learner selects the right edition/build, distinguishes the three OIDC milestones, configures test SSO, maps groups to roles, verifies CLI tokens, and plans rollback without locking out administrators.
 
-## 15. Checklist trước khi bật SAML/OIDC production
+## 15. Checklist Before Enabling Production SAML/OIDC
 
-- [ ] Edition/license có SAML/OIDC entitlement theo feature matrix.
-- [ ] Đã ghi full Nexus version/build và deployment model.
-- [ ] Đã phân biệt OIDC login 3.86, custom truststore 3.92 và REST API 3.93.
-- [ ] Đã xác định IdP, owner, client/Service Provider registration và callback.
-- [ ] HTTPS certificate của Nexus hợp lệ; Nexus trust OP certificate.
-- [ ] SAML Entity ID, ACS, metadata, signing certificate và attributes khớp.
-- [ ] OIDC issuer, authorization/token/JWKS endpoints, client ID/secret và redirect URI khớp.
-- [ ] Scopes/claims username, email, groups được trả đúng.
-- [ ] External role mapping cấp đúng least-privilege roles.
-- [ ] Active Realms được sắp thứ tự có chủ đích; vẫn giữ admin break-glass.
-- [ ] Reverse proxy không làm mất SAML/OIDC cookies hoặc sai host/scheme.
-- [ ] UI login và quyền repository read/write được kiểm thử riêng.
-- [ ] Maven/Docker/npm/REST clients đã có credential/token phù hợp.
-- [ ] User token lifecycle, offboarding, revoke và SCIM limitation có runbook.
-- [ ] LDAP-to-OIDC migration không dùng nhầm LDAP-to-SAML token task.
-- [ ] Có database/config backup, staging test, rollback và owner phê duyệt.
-- [ ] Log/ticket không chứa SAML assertion, ID token, access token, client secret hoặc private key.
+- [ ] Edition/license includes SAML/OIDC entitlement per feature matrix.
+- [ ] Full Nexus version/build and deployment model recorded.
+- [ ] Distinguished OIDC login (3.86), custom truststore (3.92), and REST API (3.93).
+- [ ] Identified IdP, owner, client/Service Provider registration, and callback.
+- [ ] Nexus HTTPS certificate valid; Nexus trusts OP certificate.
+- [ ] SAML Entity ID, ACS, metadata, signing certificate, and attributes match.
+- [ ] OIDC issuer, authorization/token/JWKS endpoints, client ID/secret, and redirect URI match.
+- [ ] Scopes/claims for username, email, and groups returned properly.
+- [ ] External role mappings grant least-privilege roles.
+- [ ] Active Realms intentionally ordered; admin break-glass preserved.
+- [ ] Reverse proxy does not drop SAML/OIDC cookies or alter host/scheme.
+- [ ] UI login and repository read/write permissions tested separately.
+- [ ] Maven/Docker/npm/REST clients have appropriate credentials/tokens.
+- [ ] Runbooks exist for user token lifecycle, offboarding, revocation, and SCIM limitations.
+- [ ] LDAP-to-OIDC migration does not mistakenly use the LDAP-to-SAML token task.
+- [ ] Database/config backup, staging test, rollback, and owner approval ready.
+- [ ] Logs/tickets contain no SAML assertions, ID tokens, access tokens, client secrets, or private keys.
 
-## 16. Nguồn tham khảo chính thức
+## 16. Official References
 
-1. [Sonatype — Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html): ma trận SAML/OIDC theo Community, Pro, Pro+ và Enterprise.
-2. [Sonatype — SAML](https://help.sonatype.com/en/saml.html): licensed entitlements, SAML 2.0 Web Browser SSO, binding, cookie 3.89.0-09 và user token cho clients.
-3. [Sonatype — OpenID Connect](https://help.sonatype.com/en/openid-connect.html): OIDC 3.86, edition/deployment, custom SSL truststore 3.92, prerequisites, claims và realm configuration.
-4. [Sonatype — Security Management API](https://help.sonatype.com/en/security-management-api.html): OIDC configuration REST API từ 3.93 cho self-hosted Pro.
-5. [Sonatype — Authentication](https://help.sonatype.com/en/authentication.html): realms, authentication sources và SCIM limitation.
-6. [Sonatype — Configure Identity Provider](https://help.sonatype.com/en/configure-identity-provider-idp.html): cấu hình IdP cho Cloud.
-7. [Sonatype — Migrating from LDAP to OpenID Connect](https://help.sonatype.com/en/migrating-from-ldap-to-openid-connect.html): migration user records, group mapping và giới hạn user-token migration.
-8. [Sonatype — 3.86.0–3.86.5 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-86-0-release-notes.html): OIDC được giới thiệu ở 3.86.
+1. [Sonatype — Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html): SAML/OIDC matrix across Community, Pro, Pro+, and Enterprise.
+2. [Sonatype — SAML](https://help.sonatype.com/en/saml.html): licensed entitlements, SAML 2.0 Web Browser SSO, bindings, 3.89.0-09 cookie, and user tokens for clients.
+3. [Sonatype — OpenID Connect](https://help.sonatype.com/en/openid-connect.html): OIDC 3.86, editions/deployments, custom SSL truststore 3.92, prerequisites, claims, and realm configuration.
+4. [Sonatype — Security Management API](https://help.sonatype.com/en/security-management-api.html): OIDC configuration REST API since 3.93 for self-hosted Pro.
+5. [Sonatype — Authentication](https://help.sonatype.com/en/authentication.html): realms, authentication sources, and SCIM limitation.
+6. [Sonatype — Configure Identity Provider](https://help.sonatype.com/en/configure-identity-provider-idp.html): IdP configuration for Cloud.
+7. [Sonatype — Migrating from LDAP to OpenID Connect](https://help.sonatype.com/en/migrating-from-ldap-to-openid-connect.html): migrating user records, group mapping, and user-token migration limitations.
+8. [Sonatype — 3.86.0–3.86.5 Release Notes](https://help.sonatype.com/en/sonatype-nexus-repository-3-86-0-release-notes.html): OIDC introduced in 3.86.
 
-**Ghi nhớ:** Ma trận hiện hành đánh dấu Community **không có** SAML/OIDC SSO; Pro, Pro+ và Enterprise **có**. OIDC login bắt đầu từ **3.86** cho Cloud và Pro trở lên; custom truststore cho certificate riêng của OP từ **3.92**; OIDC configuration REST API cho self-hosted Pro từ **3.93**. SAML chỉ có trong licensed entitlements. Sau khi xác nhận edition/version, vẫn phải kiểm tra HTTPS, callback/ACS, claims, external role mapping, quyền repository và credential riêng cho CLI clients.
+**Takeaway:** The current matrix marks Community as **lacking** SAML/OIDC SSO; Pro, Pro+, and Enterprise **include** it. OIDC login starts in **3.86** for Cloud and Pro and above; custom truststore for private OP certificates starts in **3.92**; and the OIDC configuration REST API for self-hosted Pro starts in **3.93**. SAML is available only in licensed entitlements. Even after confirming edition/version, you must still verify HTTPS, callbacks/ACS, claims, external role mappings, repository permissions, and separate credentials for CLI clients.

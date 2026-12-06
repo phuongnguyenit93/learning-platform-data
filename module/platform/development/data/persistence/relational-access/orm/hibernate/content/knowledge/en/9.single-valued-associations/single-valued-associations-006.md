@@ -1,12 +1,12 @@
-# Khóa ngoại thiếu, dữ liệu không nhất quán và cách xử lý lỗi trong quan hệ đơn trị Hibernate
+# Missing foreign keys, inconsistent data, and error handling in Hibernate single-valued associations
 
-Trong Hibernate ORM, quan hệ đơn trị (*to-one association*) gồm **`@ManyToOne`** và **`@OneToOne`**. Mỗi thuộc tính Java tham chiếu đến nhiều nhất một entity khác, nhưng ở cơ sở dữ liệu (DBMS), tham chiếu ấy thường được biểu diễn bằng **một giá trị khóa ngoại (foreign key – FK)**. Khi dữ liệu sạch và ràng buộc được thực thi, Hibernate có thể dựa vào giá trị đó để định vị bản ghi liên quan. Khi khóa ngoại bị thiếu, trỏ sai hoặc chỉ được kiểm soát bằng mã ứng dụng, hành vi sẽ khác nhau giữa thời điểm ghi, tải entity, khởi tạo proxy và flush transaction.
+In Hibernate ORM, single-valued associations (*to-one associations*) consist of **`@ManyToOne`** and **`@OneToOne`**. Each Java property references at most one other entity, while in the database (DBMS), that reference is typically represented by **a foreign key (FK) value**. When data is clean and constraints are enforced, Hibernate can rely on that value to locate the related record. When a foreign key is missing, points to a non-existent row, or is enforced only in application code, behavior differs across write time, entity loading, proxy initialization, and transaction flush.
 
-Bài này dùng Jakarta Persistence cùng Hibernate ORM 6.x, minh họa chủ yếu theo Hibernate 6.6. Tên exception chính xác và thời điểm phát sinh còn phụ thuộc phiên bản, cách fetch, cấu hình proxy/bytecode enhancement, JDBC driver và DBMS. Trọng tâm là phân biệt **dữ liệu được phép không có quan hệ** với **dữ liệu vi phạm tính toàn vẹn tham chiếu**, từ đó chọn cách phòng ngừa, phát hiện và sửa lỗi.
+This lesson uses Jakarta Persistence with Hibernate ORM 6.x, primarily illustrating with Hibernate 6.6. Exact exception names and when they are thrown also depend on version, fetch mode, proxy/bytecode enhancement configuration, JDBC driver, and DBMS. The focus is on distinguishing **data legitimately having no relationship** from **data violating referential integrity**, and choosing how to prevent, detect, and remediate errors.
 
-## 1. Phân biệt bốn trạng thái của một khóa ngoại
+## 1. Distinguishing four states of a foreign key
 
-Giả sử bảng đơn hàng lưu `customer_id` tham chiếu bảng khách hàng:
+Suppose an orders table stores `customer_id` referencing a customers table:
 
 ~~~sql
 create table customers (
@@ -21,16 +21,16 @@ create table purchase_orders (
 );
 ~~~
 
-Dữ liệu có thể có các trạng thái sau:
+Data can exist in the following states:
 
-| Dữ liệu ở `purchase_orders` | Dữ liệu ở `customers` | Ý nghĩa | Có phải vi phạm FK? |
+| Data in `purchase_orders` | Data in `customers` | Meaning | Is it an FK violation? |
 | --- | --- | --- | --- |
-| `customer_id = 10` | Có `customers.id = 10` | Tham chiếu hợp lệ | Không |
-| `customer_id IS NULL` | Bất kỳ | Không gắn khách hàng | Không, nếu quan hệ/cột cho phép null |
-| `customer_id = 999` | Không có `customers.id = 999` | **Dangling/broken foreign key**: FK trỏ tới bản ghi không tồn tại | Có, nếu DB thực thi ràng buộc FK |
-| `customer_id = 10` | Có hàng 10 nhưng bị lọc do tenant, soft delete hoặc quyền truy cập | Bản ghi tồn tại vật lý nhưng không nhìn thấy theo ngữ cảnh truy vấn | **Không nhất thiết** là broken FK vật lý |
+| `customer_id = 10` | `customers.id = 10` exists | Valid reference | No |
+| `customer_id IS NULL` | Any | No customer attached | No, if relationship/column allows null |
+| `customer_id = 999` | No `customers.id = 999` | **Dangling/broken foreign key**: FK points to non-existent record | Yes, if DB enforces FK constraint |
+| `customer_id = 10` | Row 10 exists but is filtered out by tenant, soft delete, or access rights | Record exists physically but is invisible in query context | **Not necessarily** a physical broken FK |
 
-Trong ví dụ SQL trên chưa có ràng buộc FK. Vì vậy, DBMS có thể cho phép lưu `customer_id = 999`. Nếu thêm:
+The SQL example above does not yet have an FK constraint. Thus, the DBMS can permit storing `customer_id = 999`. If we add:
 
 ~~~sql
 alter table purchase_orders
@@ -38,13 +38,13 @@ add constraint fk_order_customer
 foreign key (customer_id) references customers(id);
 ~~~
 
-thì DBMS sẽ từ chối ghi tham chiếu tới khách hàng không tồn tại, giả sử constraint đang được thực thi bình thường. **Ràng buộc FK không yêu cầu cột NOT NULL**: cột nullable có FK vẫn có thể chứa null; khi có giá trị khác null thì giá trị đó phải tham chiếu hợp lệ. Nếu nghiệp vụ bắt buộc đơn hàng phải có khách hàng, cần cả **NOT NULL** và **FOREIGN KEY**.
+then the DBMS will reject writing references to non-existent customers, assuming the constraint is actively enforced. **An FK constraint does not require a `NOT NULL` column**: a nullable column with an FK can still hold null; when a non-null value is present, it must reference a valid record. If business rules require an order to have a customer, both **NOT NULL** and **FOREIGN KEY** are needed.
 
-Một lỗi diễn đạt thường gặp là gọi `customer_id IS NULL` là “khóa ngoại bị hỏng”. Null có thể là trạng thái hoàn toàn hợp lệ của quan hệ tùy chọn. Chỉ khi quy tắc nghiệp vụ yêu cầu customer, nó mới là dữ liệu thiếu bắt buộc.
+A common phrasing error is calling `customer_id IS NULL` a "broken foreign key." Null can be a completely valid state for an optional relationship. Only when business rules require a customer is it missing required data.
 
-## 2. Mapping `@ManyToOne`, `@OneToOne` và bên sở hữu khóa ngoại
+## 2. Mapping `@ManyToOne`, `@OneToOne`, and the FK-owning side
 
-### 2.1. Quan hệ nhiều-một bắt buộc
+### 2.1. Required many-to-one relationship
 
 ~~~java
 import jakarta.persistence.*;
@@ -86,17 +86,17 @@ public class Customer {
 }
 ~~~
 
-Các khai báo khác nhau mang trách nhiệm riêng:
+Different declarations carry distinct responsibilities:
 
-- **`@ManyToOne`** mô tả liên kết nhiều đơn hàng tới một khách hàng; mỗi đơn hàng chỉ chứa một tham chiếu `customer`.
-- **`fetch = LAZY`** yêu cầu trì hoãn tải entity khách hàng khi có thể; đây là chiến lược fetch, không phải ràng buộc toàn vẹn.
-- **`optional = false`** khai báo quan hệ bắt buộc về mặt mô hình đối tượng; Hibernate có thể dùng thông tin này cho nullability và tối ưu hóa. Nó không thay thế constraint trong DBMS.
-- **`@JoinColumn(nullable = false)`** mô tả cột join không cho null trong DDL mà ORM tạo và trong metadata ánh xạ. Schema đã triển khai chỉ thực thi điều này khi có constraint thực tế.
-- **`@ForeignKey(name = ...)`** mô tả tên constraint khi Hibernate tham gia tạo DDL. Nó không tự thay đổi database đã tồn tại nếu ứng dụng chỉ dùng migration do công cụ khác quản lý.
+- **`@ManyToOne`** describes an association from many orders to one customer; each order holds only one `customer` reference.
+- **`fetch = LAZY`** requests deferring loading of the customer entity when possible; this is a fetch strategy, not an integrity constraint.
+- **`optional = false`** declares a required relationship in the object model; Hibernate can use this info for nullability and optimizations. It does not replace constraints in the DBMS.
+- **`@JoinColumn(nullable = false)`** describes a non-nullable join column in ORM-generated DDL and mapping metadata. A deployed schema only enforces this if an actual constraint exists.
+- **`@ForeignKey(name = ...)`** supplies a constraint name when Hibernate participates in DDL generation. It does not alter an existing database if the application relies on migrations managed by another tool.
 
-Nếu bảng hiện tại có `customer_id` không ràng buộc, thêm `@JoinColumn(nullable = false)` trong mã mà không chạy migration **không biến cột đã tồn tại thành NOT NULL**. Tương tự, một annotation nói FK tồn tại không đồng nghĩa DB đang thực thi nó.
+If an existing table has an unconstrained `customer_id`, adding `@JoinColumn(nullable = false)` in code without running a migration **does not convert the existing column into NOT NULL**. Likewise, an annotation declaring an FK name does not mean the DB enforces it.
 
-### 2.2. Quan hệ một-một cần thêm tính duy nhất
+### 2.2. One-to-one requires additional uniqueness
 
 ~~~java
 @Entity
@@ -118,16 +118,16 @@ public class UserProfile {
 }
 ~~~
 
-Với cách ánh xạ một-một dùng FK ở bảng `user_profiles`, cần đồng thời xem xét:
+With a one-to-one mapping placing the FK in `user_profiles`, evaluate four points together:
 
-1. **FK:** `user_id` phải tham chiếu người dùng tồn tại.
-2. **UNIQUE:** một người dùng không có nhiều profile cùng loại.
-3. **NOT NULL:** chỉ thêm khi profile bắt buộc gắn với người dùng.
-4. **Quy tắc xóa:** khi xóa người dùng, profile sẽ bị chặn xóa, xóa theo hoặc phải xử lý riêng tùy constraint và chính sách nghiệp vụ.
+1. **FK:** `user_id` must reference an existing user.
+2. **UNIQUE:** one user cannot have multiple profiles of the same kind.
+3. **NOT NULL:** add only when a profile must be attached to a user.
+4. **Deletion rules:** when deleting a user, the profile will be blocked from deletion, cascade-deleted, or handled separately depending on constraints and business policy.
 
-Chỉ có FK mà không có UNIQUE vẫn có thể tồn tại nhiều hàng profile cùng trỏ một user. Hibernate không thể bảo đảm ý nghĩa một-một nếu database và các đường ghi khác không thực thi ràng buộc tương ứng.
+Having an FK without UNIQUE still allows multiple profile rows to point to the same user. Hibernate cannot guarantee one-to-one semantics if the database and other write paths do not enforce the corresponding constraints.
 
-Một dạng một-một khác là **shared primary key** qua `@MapsId`:
+Another one-to-one form is a **shared primary key** via `@MapsId`:
 
 ~~~java
 @Entity
@@ -145,56 +145,56 @@ public class UserProfile {
 }
 ~~~
 
-Ở mô hình này, `user_profiles.id` vừa là primary key của profile vừa là foreign key đến `users.id`. Nó tránh cần một cột FK riêng và thường phù hợp với thực thể phụ có định danh phụ thuộc vào thực thể chính. Nhưng **schema hiện hữu phải được thiết kế/migration đúng**: việc thêm `@MapsId` vào entity không tự sửa dữ liệu cũ.
+In this model, `user_profiles.id` is both the profile's primary key and its foreign key to `users.id`. It avoids a separate FK column and suits dependent entities whose identity derives from the primary entity. Still, **the existing schema must be properly designed/migrated**: adding `@MapsId` to an entity does not fix legacy data automatically.
 
-### 2.3. Bên sở hữu và `mappedBy`
+### 2.3. Owning side and `mappedBy`
 
-Với quan hệ hai chiều, **bên sở hữu (owning side)** là phía ánh xạ FK hoặc join table và điều khiển việc cập nhật quan hệ ở database. Phía còn lại dùng `mappedBy` để chỉ ra thuộc tính sở hữu:
+In a bidirectional relationship, the **owning side** is the side mapping the FK or join table and controlling database relationship updates. The opposite side uses `mappedBy` to point to the owning property:
 
 ~~~java
-// Trong Customer:
+// In Customer:
 @OneToMany(mappedBy = "customer")
 private List<PurchaseOrder> orders = new ArrayList<>();
 ~~~
 
-Đối với một-một hai chiều, một phía sở hữu `@JoinColumn`; phía kia khai báo `@OneToOne(mappedBy = "...")`. **Sửa riêng field ở phía không sở hữu** mà không đồng bộ phía sở hữu có thể khiến trạng thái Java và FK ghi xuống database lệch nhau. Các helper method cập nhật cả hai phía trong bộ nhớ giúp tránh lỗi này.
+For a bidirectional one-to-one, one side owns `@JoinColumn`; the other declares `@OneToOne(mappedBy = "...")`. **Modifying only the non-owning field** without synchronizing the owning side can leave Java state and the FK written to the database out of sync. Helper methods updating both sides in memory help avoid this bug.
 
-## 3. Vì sao dữ liệu “mồ côi” có thể xuất hiện?
+## 3. Why can "orphan" data appear?
 
-Một giá trị FK khác null nhưng không có bản ghi đích thường xuất hiện khi:
+A non-null FK value without a matching target record typically arises when:
 
-- **Cơ sở dữ liệu không có constraint FK**: schema được tạo thủ công, schema legacy, hoặc DDL từng bị cấu hình bỏ constraint.
-- **Import/ETL hoặc script ghi dữ liệu theo thứ tự sai**: đơn hàng vào trước khách hàng và không có cơ chế hoãn constraint phù hợp.
-- **Xóa dữ liệu bằng SQL trực tiếp** khi FK không tồn tại hoặc bị tắt: xóa customer nhưng để lại đơn hàng tham chiếu.
-- **Migration hoặc đồng bộ giữa hệ thống không hoàn chỉnh**: ID bị ánh xạ sai, thiếu bản ghi cha, thay định danh mà không cập nhật con.
-- **Cố ý dùng tham chiếu mềm** sang dữ liệu nằm ở dịch vụ hoặc database khác; FK vật lý không thể thực thi xuyên ranh giới đó.
-- **Đường ghi bỏ qua ORM**: trigger, batch SQL, integration hoặc công cụ quản trị tạo dữ liệu không tuân thủ giả định trong entity.
-- **Ràng buộc tenant không đầy đủ**: tham chiếu tới một khách hàng của tenant khác dù ID vật lý tồn tại, nếu chỉ kiểm tra ID đơn lẻ.
+- **The database lacks an FK constraint**: manually created schemas, legacy schemas, or DDL previously configured without constraints.
+- **Imports/ETL or scripts load data out of order**: orders inserted before customers without appropriate constraint deferral.
+- **Direct SQL deletes** when FKs are absent or disabled: deleting a customer while leaving referencing orders behind.
+- **Incomplete migrations or cross-system syncs**: mis-mapped IDs, missing parent records, or changed identifiers without updating children.
+- **Intentional soft references** to data in another service or database; a physical FK cannot be enforced across those boundaries.
+- **Write paths bypassing the ORM**: triggers, batch SQL, integrations, or admin tools inserting data that violates entity assumptions.
+- **Incomplete tenant constraints**: referencing a customer belonging to another tenant whose physical ID happens to exist, if only single-column ID checks are used.
 
-Ngoài broken FK vật lý còn có **bản ghi “không nhìn thấy”** vì `@Filter`, soft-delete restriction, tenant predicate hay quy tắc phân quyền. Không nên tự động sửa `customer_id` thành null chỉ vì truy vấn ORM không nhìn thấy customer; phải phân biệt **không tồn tại vật lý** với **không thuộc phạm vi được phép truy cập**.
+Beyond physical broken FKs, there are **"invisible" records** caused by `@Filter`, soft-delete restrictions, tenant predicates, or authorization rules. Do not automatically null out `customer_id` merely because an ORM query cannot see the customer; distinguish **physically non-existent** from **outside the permitted access scope**.
 
-## 4. Những kiểu lỗi có thể xuất hiện ở các giai đoạn khác nhau
+## 4. Errors that can appear at different stages
 
-| Giai đoạn | Ví dụ tình huống | Nhóm lỗi hoặc biểu hiện cần xem xét |
+| Stage | Example situation | Error category or symptom to examine |
 | --- | --- | --- |
-| Khởi động `SessionFactory` | Mapping quan hệ sai, cột join không hợp lệ, thiếu entity đích | `MappingException`/`AnnotationException` hoặc lỗi boot tương ứng |
-| `persist`/`flush` entity mới | Quan hệ bắt buộc null hoặc trỏ tới đối tượng transient chưa được lưu | `PropertyValueException`, `TransientPropertyValueException` hoặc lỗi tương ứng |
-| Thực thi SQL ghi | FK/NOT NULL/UNIQUE/CHECK vi phạm trong DBMS | Lỗi JDBC được Hibernate chuyển thành `org.hibernate.exception.ConstraintViolationException`, hoặc wrapper `PersistenceException`/framework |
-| `find`/lazy initialization | FK có giá trị nhưng hàng đích không tồn tại | Có thể gặp `EntityNotFoundException` khi khởi tạo reference/proxy; phụ thuộc cơ chế tải |
-| Nạp quan hệ gắn `@NotFound(EXCEPTION)` | FK trỏ tới hàng đích không tồn tại | Theo Hibernate 6.x User Guide, có thể gặp `FetchNotFoundException` ngay trong lúc nạp association |
-| Nạp quan hệ gắn `@NotFound(IGNORE)` | FK trỏ tới hàng đích không tồn tại | Hibernate trình bày association là `null`, có thể che khuất lỗi dữ liệu |
-| Nạp quan hệ một-một | Nhiều hàng tương ứng một giá trị phải duy nhất | Hibernate có thể báo lỗi cardinality hoặc ứng dụng có kết quả khó dự đoán nếu schema thiếu UNIQUE |
-| Query có filter/soft delete | Khóa đích tồn tại nhưng bị loại khỏi kết quả hợp lệ | Association không giải quyết được theo ngữ cảnh; không đồng nghĩa dữ liệu FK vật lý sai |
+| `SessionFactory` startup | Wrong relationship mapping, invalid join column, missing target entity | `MappingException`/`AnnotationException` or equivalent bootstrap error |
+| `persist`/`flush` of new entity | Required relationship is null or points to unsaved transient object | `PropertyValueException`, `TransientPropertyValueException`, or equivalent |
+| SQL write execution | FK/NOT NULL/UNIQUE/CHECK violated in DBMS | JDBC error translated by Hibernate to `org.hibernate.exception.ConstraintViolationException`, or `PersistenceException`/framework wrapper |
+| `find`/lazy initialization | FK has a value, yet target row does not exist | May hit `EntityNotFoundException` when initializing reference/proxy; depends on fetch mechanism |
+| Loading relation with `@NotFound(EXCEPTION)` | FK points to non-existent target row | Per Hibernate 6.x User Guide, may hit `FetchNotFoundException` directly when loading the association |
+| Loading relation with `@NotFound(IGNORE)` | FK points to non-existent target row | Hibernate presents association as `null`, potentially masking data corruption |
+| Loading one-to-one relation | Multiple rows match a value expected to be unique | Hibernate may report a cardinality error or produce unpredictable results if schema lacks UNIQUE |
+| Query with filter/soft delete | Target key exists but is excluded from valid results | Association cannot be resolved in context; does not mean physical FK data is broken |
 
-**Thời điểm báo lỗi quan trọng.** `entityManager.persist()` có thể chỉ thay đổi persistence context. SQL `INSERT`/`UPDATE` có thể phát khi `flush()` hoặc `commit()`; với `GenerationType.IDENTITY` hay một số thao tác khác có thể phát sớm hơn. Vì vậy bắt exception chỉ quanh `persist()` nhưng để commit ngoài phạm vi xử lý **không bảo đảm bắt được lỗi FK**.
+**Error timing matters.** `entityManager.persist()` may only modify the persistence context. SQL `INSERT`/`UPDATE` statements may fire on `flush()` or `commit()`; with `GenerationType.IDENTITY` or certain other operations they may run earlier. Therefore, catching exceptions solely around `persist()` while leaving commit outside the handler **does not guarantee catching FK errors**.
 
-Ngoài ra, `jakarta.validation.ConstraintViolationException` (lỗi Bean Validation) **khác** `org.hibernate.exception.ConstraintViolationException` (lỗi constraint SQL/JDBC). Chúng có nguyên nhân và điểm xử lý khác nhau mặc dù tên đơn giản giống nhau.
+Additionally, `jakarta.validation.ConstraintViolationException` (Bean Validation error) **differs from** `org.hibernate.exception.ConstraintViolationException` (SQL/JDBC constraint error). They have different causes and handling points despite sharing the same simple class name.
 
-## 5. Ba cơ chế khác nhau: constraint DB, `@ForeignKey(NO_CONSTRAINT)` và `@NotFound`
+## 5. Three distinct mechanisms: DB constraints, `@ForeignKey(NO_CONSTRAINT)`, and `@NotFound`
 
-Đây là điểm dễ nhầm nhất của quan hệ đơn trị khi dữ liệu legacy không sạch.
+This is the most frequently misunderstood area of single-valued associations when legacy data is dirty.
 
-### 5.1. Có FK vật lý: lựa chọn mặc định nên ưu tiên
+### 5.1. Physical FK: the default preference
 
 ~~~sql
 create table purchase_orders (
@@ -205,11 +205,11 @@ create table purchase_orders (
 );
 ~~~
 
-Với DBMS đang thực thi constraint, một `INSERT` hoặc `UPDATE` gán ID khách hàng không tồn tại sẽ bị từ chối. Khi xóa khách hàng còn đơn hàng tham chiếu, DBMS cũng áp dụng quy tắc FK: mặc định thường là chặn xóa, trừ khi schema quy định hành vi `ON DELETE` phù hợp.
+With the DBMS enforcing the constraint, an `INSERT` or `UPDATE` assigning a non-existent customer ID is rejected. When deleting a customer still referenced by orders, the DBMS also applies the FK rule: by default usually blocking the delete, unless the schema specifies an appropriate `ON DELETE` behavior.
 
-Ưu điểm lớn là **tất cả các đường ghi cùng chịu một invariant**, kể cả JDBC thuần, công cụ migration, batch job hay dịch vụ không dùng Hibernate. Hibernate validation và annotation chỉ là lớp bổ sung; integrity thật sự thuộc DBMS.
+The major benefit is that **all write paths share the same invariant**, including plain JDBC, migration tools, batch jobs, and services not using Hibernate. Hibernate validation and annotations are supplementary layers; real integrity belongs to the DBMS.
 
-### 5.2. `@ForeignKey(NO_CONSTRAINT)`: chỉ bỏ DDL FK
+### 5.2. `@ForeignKey(NO_CONSTRAINT)`: skips DDL FK only
 
 ~~~java
 import jakarta.persistence.ConstraintMode;
@@ -226,11 +226,11 @@ import jakarta.persistence.FetchType;
 private Customer customer;
 ~~~
 
-Khai báo này nói với công cụ tạo DDL của ORM **đừng tạo constraint FK** cho join column đó. Nó **không** có nghĩa “nếu không tìm thấy bản ghi customer thì trả null”, cũng không bảo đảm dữ liệu luôn hợp lệ. Nếu ứng dụng tự quản lý integrity và muốn giữ hành vi lazy mặc định, đây là một cơ chế khác `@NotFound`. Tuy nhiên, bỏ FK khiến trách nhiệm kiểm tra mọi đường ghi chuyển sang thiết kế ứng dụng và vận hành dữ liệu.
+This declaration tells ORM DDL generation tools **not to generate an FK constraint** for that join column. It **does not** mean "if the customer record is not found, return null," nor does it guarantee data validity. If the application manages integrity itself and wants to keep standard lazy behavior, this is a mechanism distinct from `@NotFound`. However, omitting the FK shifts validation responsibility across all write paths onto application design and data operations.
 
-Một DB có constraint FK thật sự đã tồn tại sẽ không bị xóa chỉ vì source Java thêm `NO_CONSTRAINT`; cần migration nếu muốn thay đổi schema.
+An already existing DB FK constraint will not be dropped simply because Java source adds `NO_CONSTRAINT`; a migration is needed to alter the schema.
 
-### 5.3. `@NotFound(EXCEPTION)`: chấp nhận schema không có FK nhưng báo lỗi tham chiếu hỏng
+### 5.3. `@NotFound(EXCEPTION)`: accepts a schema without FK, but errors on broken references
 
 ~~~java
 import org.hibernate.annotations.NotFound;
@@ -242,16 +242,16 @@ import org.hibernate.annotations.NotFoundAction;
 private Customer customer;
 ~~~
 
-Theo Hibernate 6.x, `@NotFound` được thiết kế cho quan hệ mà database **không thực thi physical FK** và có thể có tham chiếu sai. Với `EXCEPTION` (giá trị mặc định), Hibernate kiểm tra xem target có tồn tại khi nạp association; nếu không, Hibernate ORM 6.x User Guide mô tả lỗi `FetchNotFoundException`.
+In Hibernate 6.x, `@NotFound` is designed for relationships where the database **does not enforce a physical FK** and invalid references may exist. With `EXCEPTION` (the default value), Hibernate checks whether the target exists when loading the association; if missing, the Hibernate ORM 6.x User Guide describes a `FetchNotFoundException`.
 
-Hai hệ quả cần cân nhắc:
+Two consequences to consider:
 
-1. **`@NotFound` ngầm hiểu không có FK constraint cho mục đích DDL**.
-2. **Quan hệ đơn trị gắn `@NotFound` được xử lý eager**, ngay cả khi khai báo `fetch = LAZY`. Hibernate cần xác định target có thật để quyết định ném lỗi hay trả null.
+1. **`@NotFound` implies no FK constraint for DDL generation purposes**.
+2. **Single-valued associations annotated with `@NotFound` are treated as eager**, even when declared `fetch = LAZY`. Hibernate must check whether the target actually exists to decide between throwing or returning null.
 
-Điều này làm thay đổi fetch plan, có thể tăng SQL hoặc kích thước kết quả khi truy vấn nhiều bản ghi. Nếu mục tiêu chính là phát hiện sai lệch dữ liệu một cách sớm và rõ ràng, `EXCEPTION` có giá trị; nhưng vẫn không thay thế constraint DB.
+This changes the fetch plan and can increase SQL count or result sizes when querying many records. If the primary goal is detecting data discrepancies early and clearly, `EXCEPTION` has value; yet it still does not replace DB constraints.
 
-### 5.4. `@NotFound(IGNORE)`: biểu diễn target thiếu thành null
+### 5.4. `@NotFound(IGNORE)`: represents a missing target as null
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -260,72 +260,72 @@ Hai hệ quả cần cân nhắc:
 private Customer customer;
 ~~~
 
-Với dữ liệu `purchase_orders.customer_id = 999` mà không có customer ID 999, Hibernate trình bày `order.getCustomer() == null`. Cơ chế này hữu ích như **biện pháp tương thích tạm thời** khi phải đọc dữ liệu legacy chưa thể sửa ngay.
+With `purchase_orders.customer_id = 999` and no customer ID 999, Hibernate presents `order.getCustomer() == null`. This mechanism is useful as a **temporary compatibility measure** when forced to read legacy data that cannot be fixed right away.
 
-Nhưng có ba đánh đổi nghiêm trọng:
+Yet there are three serious trade-offs:
 
-- **Mất phân biệt thông tin:** Java trả null cho cả cột FK thật sự null lẫn FK khác null nhưng không tìm thấy target. Muốn biết giá trị gốc phải có phương án quan sát dữ liệu độc lập.
-- **Chi phí tải:** to-one relation có `@NotFound` không còn lazy theo yêu cầu thông thường; nó có thể gây truy vấn bổ sung/khác fetch plan.
-- **Nguy cơ thay đổi dữ liệu:** trong một số tình huống flush/update, trạng thái association null có thể dẫn tới ghi đè giá trị FK hỏng ban đầu, nhất là khi update tĩnh bao gồm cột FK. Không nên xem `IGNORE` là chế độ chỉ đọc, an toàn tuyệt đối cho mọi thao tác ghi.
+- **Loss of distinction:** Java returns null for both genuinely null FK columns and non-null FKs whose target cannot be found. Knowing the raw value requires an independent inspection path.
+- **Loading cost:** a to-one relation with `@NotFound` is no longer lazy as normally requested; it can trigger extra queries or alter the fetch plan.
+- **Risk of altering data:** in certain flush/update situations, a null association state can overwrite the original broken FK value, especially when static updates include the FK column. Do not treat `IGNORE` as a guaranteed read-only, completely safe mode for all write operations.
 
-Nếu quan hệ bắt buộc về nghiệp vụ, `IGNORE` không “sửa” được đơn hàng thiếu khách hàng; nó chỉ giúp một đường đọc đi tiếp và có thể khiến logic nghiệp vụ xử lý sai. Cần quan sát, cảnh báo, kế hoạch sửa dữ liệu và xác định quyền đọc/ghi khi áp dụng.
+If the relationship is required by business rules, `IGNORE` does not "fix" an order missing a customer; it merely lets a read path continue and can mislead business logic. Monitoring, alerting, a data cleanup plan, and clear read/write permissions are necessary when applying it.
 
-### 5.5. Bảng quyết định nhanh
+### 5.5. Quick decision table
 
-| Cách khai báo/thiết kế | Có FK vật lý? | Gặp target không tồn tại | Lazy to-one |
+| Declaration / design | Physical FK? | When target does not exist | Lazy to-one |
 | --- | --- | --- | --- |
-| Mapping JPA bình thường + FK trong DB | Có, nên là mặc định | DB ngăn phát sinh qua đường ghi hợp lệ; dữ liệu cũ cần xử lý trước khi thêm FK | Theo mapping và khả năng Hibernate |
-| Mapping JPA + `NO_CONSTRAINT` | Không sinh FK qua Hibernate DDL | Hành vi runtime thông thường; lỗi có thể xuất hiện lúc dereference/proxy initialization | Không bị `NO_CONSTRAINT` buộc eager |
-| `@NotFound(EXCEPTION)` | Ngầm không tạo FK | Báo lỗi khi nạp association; Hibernate 6.x mô tả `FetchNotFoundException` | **Eager** |
-| `@NotFound(IGNORE)` | Ngầm không tạo FK | Coi association như null | **Eager** |
+| Normal JPA mapping + DB FK | Yes, should be default | DB prevents creation on valid writes; legacy data needs cleanup before adding FK | Per mapping and Hibernate capabilities |
+| JPA mapping + `NO_CONSTRAINT` | No FK generated by Hibernate DDL | Standard runtime behavior; errors may appear at dereference/proxy initialization | Not forced eager by `NO_CONSTRAINT` |
+| `@NotFound(EXCEPTION)` | Implicitly skips creating FK | Errors when loading association; Hibernate 6.x describes `FetchNotFoundException` | **Eager** |
+| `@NotFound(IGNORE)` | Implicitly skips creating FK | Treats association as null | **Eager** |
 
-Nếu DB đã có ràng buộc ngoại lai và dữ liệu tuân thủ nó, **không cần `@NotFound`**. Khi muốn dữ liệu không nhất quán được phản ánh rõ thành lỗi, thường nên sửa dữ liệu rồi thêm constraint thay vì duy trì vĩnh viễn logic bỏ qua.
+If the DB already enforces foreign key constraints and data adheres to them, **`@NotFound` is unnecessary**. When you want inconsistent data surfaced clearly as errors, it is usually better to clean up the data and add constraints rather than leaving ignore logic in place permanently.
 
-## 6. Tình huống đọc: phân biệt target ID không tồn tại và proxy chưa được khởi tạo
+## 6. Read scenarios: distinguishing a non-existent target ID from an uninitialized proxy
 
-Giả sử mapping thường có `fetch = FetchType.LAZY` và FK khác null trỏ đến ID không tồn tại. Một code path có thể trông như sau:
+Suppose a standard mapping has `fetch = FetchType.LAZY` and a non-null FK pointing to a non-existent ID. A code path might look like:
 
 ~~~java
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, 101L);
 Customer customer = order.getCustomer();
 
-// Tùy proxy / fetching, thao tác này có thể kích hoạt truy vấn tải Customer:
+// Depending on proxy / fetching, this may trigger a query to load Customer:
 String name = customer.getFullName();
 ~~~
 
-Không thể cam kết lỗi nhất thiết phát sinh tại `find()`, `getCustomer()` hay `getFullName()` trong mọi configuration. Khi Hibernate sử dụng proxy cho một association, đối tượng đại diện có thể tồn tại trước khi target được tải. Việc khởi tạo proxy mới phát hiện target thiếu và có thể ném `jakarta.persistence.EntityNotFoundException` hoặc một ngoại lệ Hibernate liên quan.
+You cannot assume the error will always throw at `find()`, `getCustomer()`, or `getFullName()` across all configurations. When Hibernate uses a proxy for an association, the stand-in object can exist before the target is loaded. Initializing the proxy discovers the missing target and may throw `jakarta.persistence.EntityNotFoundException` or a related Hibernate exception.
 
-Ngược lại, gọi:
+By contrast, calling:
 
 ~~~java
 Customer customer = entityManager.find(Customer.class, 999L);
 ~~~
 
-khi không có khách hàng ID 999 thường trả `null` (nếu không có ngoại lệ khác). Còn:
+when no customer ID 999 exists typically returns `null` (assuming no other exceptions). Meanwhile:
 
 ~~~java
 Customer reference = entityManager.getReference(Customer.class, 999L);
 ~~~
 
-có thể trả về reference chưa được xác thực ngay; khi truy cập để tải dữ liệu thực sự mới có thể ném `EntityNotFoundException`. `getReference()` không phải một thao tác “kiểm tra tồn tại” đáng tin cậy trước khi tạo liên kết.
+can return an unverified reference immediately; accessing it to load actual data may later throw `EntityNotFoundException`. `getReference()` is not a reliable "existence check" before creating a link.
 
-Vì thế **API trả 404 cho một đơn hàng không tồn tại** khác với **đơn hàng tồn tại nhưng quan hệ customer bị hỏng**. Trường hợp sau là sự cố integrity nội bộ, không nên bị biến nhầm thành thông báo “khách hàng không tồn tại” cho phía người dùng nếu nó che mất vấn đề dữ liệu.
+Therefore, **an API returning 404 for a non-existent order** differs from **an order existing while its customer relationship is broken**. The latter is an internal integrity defect and should not be misreported to users as "customer not found" if doing so obscures data corruption.
 
-## 7. Tình huống ghi: tham chiếu transient, null, FK sai và thời điểm flush
+## 7. Write scenarios: transient references, nulls, invalid FKs, and flush timing
 
-### 7.1. Gán một entity chưa được lưu
+### 7.1. Assigning an unsaved entity
 
 ~~~java
 PurchaseOrder order = new PurchaseOrder();
-order.setCustomer(new Customer()); // Customer chưa có ID hợp lệ/chưa được lưu.
+order.setCustomer(new Customer()); // Customer lacks a valid ID / is unsaved.
 entityManager.persist(order);
 ~~~
 
-Nếu quan hệ không có cascade persist thích hợp và customer là đối tượng transient, Hibernate có thể ném `TransientPropertyValueException`, `TransientObjectException` hoặc lỗi tương ứng. Điều này **khác** trường hợp khóa ngoại đã có giá trị nhưng target bị xóa khỏi DB. Hibernate nhận thấy đối tượng tham chiếu chưa có trạng thái persistent được chấp nhận để ghi FK.
+If the relationship lacks appropriate cascade persist and `customer` is a transient object, Hibernate can throw `TransientPropertyValueException`, `TransientObjectException`, or an equivalent error. This **differs from** the case where the foreign key already has a value whose target was deleted from the DB. Hibernate recognizes that the referenced object does not yet have an acceptable persistent state for writing an FK.
 
-Giải pháp đúng thường là tải customer managed đã tồn tại hoặc lưu customer mới **có chủ đích** trong cùng transaction nếu nghiệp vụ cho phép. Không bật `cascade = CascadeType.ALL` chỉ để tránh lỗi khi một đơn hàng tham chiếu khách hàng độc lập: cascade persist/remove có thể làm thay đổi vòng đời entity không mong muốn.
+The right fix is normally loading an existing managed customer or **intentionally** persisting the new customer within the same transaction if business rules allow. Do not enable `cascade = CascadeType.ALL` just to avoid errors when an order references an independent customer: cascade persist/remove can cause unwanted entity lifecycle side effects.
 
-### 7.2. Gán target theo ID nhưng bản ghi không tồn tại
+### 7.2. Assigning a target by ID when the record does not exist
 
 ~~~java
 Customer customerRef = entityManager.getReference(Customer.class, customerId);
@@ -333,11 +333,11 @@ order.setCustomer(customerRef);
 entityManager.persist(order);
 ~~~
 
-`getReference` không nhất thiết kiểm tra ngay bản ghi ID đó có thật. Nếu ID không tồn tại và DB có FK constraint, `INSERT` thường bị từ chối khi SQL được thực thi. Nếu schema không có FK, có thể ghi thành công **tham chiếu mồ côi** rồi lỗi mới xuất hiện ở lượt đọc sau.
+`getReference` does not necessarily check immediately whether that ID record exists. If the ID does not exist and the DB has an FK constraint, the `INSERT` is typically rejected when SQL executes. If the schema lacks an FK, an **orphan reference** may be written successfully and fail only on later reads.
 
-Nếu API cần trả lỗi thân thiện khi khách hàng không tồn tại, có thể gọi `find` và kiểm tra, nhưng **kiểm tra trước không thay thế FK**: sau khi `find` thành công, transaction khác vẫn có thể xóa hàng đích trước khi transaction này ghi, tùy isolation và locking. DB constraint là lớp bảo vệ cuối cùng.
+If an API needs to return a friendly error when a customer does not exist, it can call `find` and check, yet **pre-checking does not replace the FK**: after `find` succeeds, another transaction can still delete the target row before this transaction writes, depending on isolation and locking. DB constraints are the final safeguard.
 
-### 7.3. Mapping bắt buộc nhưng FK null
+### 7.3. Required mapping with a null FK
 
 ~~~java
 @ManyToOne(optional = false)
@@ -345,9 +345,9 @@ Nếu API cần trả lỗi thân thiện khi khách hàng không tồn tại, c
 private Customer customer;
 ~~~
 
-Nếu `customer` null khi ghi, Hibernate có thể phát hiện không hợp lệ trước khi gửi SQL, hoặc DB từ chối ở thời điểm SQL thực thi tùy cấu hình. Vì vậy cả hai mức đều cần được thiết kế: **validate đầu vào/case nghiệp vụ** và **NOT NULL/FK constraint thực tế**.
+If `customer` is null on write, Hibernate may detect the invalid state before sending SQL, or the DB may reject it when SQL executes depending on configuration. Both levels should therefore be designed: **input/business-case validation** and **actual NOT NULL/FK constraints**.
 
-### 7.4. Lỗi có thể chỉ phát khi commit
+### 7.4. Errors may surface only at commit
 
 ~~~java
 import org.hibernate.Session;
@@ -359,7 +359,7 @@ public void createOrder(SessionFactory sessionFactory, PurchaseOrder order) {
         Transaction tx = session.beginTransaction();
         try {
             session.persist(order);
-            tx.commit(); // SQL/constraint error có thể xuất hiện ở đây.
+            tx.commit(); // SQL/constraint error may appear here.
         } catch (RuntimeException ex) {
             if (tx.isActive()) {
                 tx.rollback();
@@ -370,13 +370,13 @@ public void createOrder(SessionFactory sessionFactory, PurchaseOrder order) {
 }
 ~~~
 
-Sau lỗi Hibernate/JDBC khi flush hoặc ghi transaction, **rollback và bỏ session/persistence context hiện tại**. Đừng tiếp tục sửa entity rồi gọi commit lại trên cùng session với giả định mọi action queue và snapshot vẫn hợp lệ.
+After a Hibernate/JDBC error during flush or transaction write, **roll back and discard the current session/persistence context**. Do not keep editing entities and retrying commit on the same session assuming action queues and snapshots remain valid.
 
-Trong Spring/JPA, việc commit có thể do transaction interceptor thực hiện **sau khi phương thức `@Transactional` trả về**. Một `try/catch` chỉ bao quanh `persist()` trong service có thể không bắt được lỗi DB xảy ra lúc interceptor commit. Hãy xử lý ở **ranh giới transaction** và lớp exception translation phù hợp, ví dụ `DataIntegrityViolationException` trong hệ sinh thái Spring, với cách unwrap cause có kiểm soát.
+In Spring/JPA, commit may be executed by a transaction interceptor **after the `@Transactional` method returns**. A `try/catch` wrapping only `persist()` inside the service might miss DB errors occurring when the interceptor commits. Handle these at **transaction boundaries** and an appropriate exception translation layer, such as `DataIntegrityViolationException` in the Spring ecosystem, with controlled cause unwrapping.
 
-## 8. Phát hiện khóa ngoại mồ côi bằng SQL
+## 8. Detecting orphan foreign keys with SQL
 
-Khi nghi ngờ data integrity, cách đáng tin cậy nhất là **kiểm tra schema và dữ liệu vật lý**. Với ví dụ đơn hàng–khách hàng:
+When data integrity is suspect, the most reliable check is **inspecting the schema and physical data**. Using the order–customer example:
 
 ~~~sql
 select
@@ -389,7 +389,7 @@ where o.customer_id is not null
 order by o.id;
 ~~~
 
-Câu này liệt kê các đơn hàng có giá trị `customer_id` khác null nhưng không có hàng khách hàng tương ứng. Một cách viết khác với `NOT EXISTS`:
+This query lists orders with a non-null `customer_id` that have no matching customer row. An alternative formulation with `NOT EXISTS`:
 
 ~~~sql
 select o.id, o.customer_id
@@ -402,10 +402,10 @@ where o.customer_id is not null
   );
 ~~~
 
-SQL trên dùng tên bảng/cột minh họa; áp dụng cho schema thực phải thay đúng identifier/tenant key. Nếu dữ liệu có tenant, việc join chỉ theo `id` có thể bỏ sót sai lệch logic:
+The SQL above uses illustrative table/column names; adapt identifiers and tenant keys for real schemas. If data is multi-tenant, joining on `id` alone can miss logical mismatches:
 
 ~~~sql
--- Ví dụ chỉ phù hợp nếu cả hai bảng đều có tenant_id.
+-- Example valid only if both tables contain tenant_id.
 select o.id, o.tenant_id, o.customer_id
 from purchase_orders o
 left join customers c
@@ -415,9 +415,9 @@ where o.customer_id is not null
   and c.id is null;
 ~~~
 
-Ở đây một hàng có thể trỏ tới customer ID tồn tại nhưng của tenant khác. FK đơn cột trên `customer_id` có thể không ngăn lỗi này; cần xem xét unique key/foreign key ghép hoặc cơ chế bảo đảm tenant tại DB/app tùy mô hình.
+Here a row might point to an existing customer ID belonging to a different tenant. A single-column FK on `customer_id` will not catch that bug; consider composite unique/foreign keys or tenant enforcement in DB/app depending on your model.
 
-### 8.1. Kiểm tra null ở quan hệ bắt buộc
+### 8.1. Checking nulls in required relationships
 
 ~~~sql
 select id
@@ -425,11 +425,11 @@ from purchase_orders
 where customer_id is null;
 ~~~
 
-Nếu yêu cầu nghiệp vụ là tất cả đơn hàng phải có customer, đây là danh sách cần sửa trước khi áp dụng `NOT NULL`. Cột null và FK sai là hai nhóm xử lý khác nhau: hàng null có thể cần gắn lại customer; hàng trỏ sai cần xác định ID gốc đúng hay xóa tham chiếu tùy nghiệp vụ.
+If business rules require all orders to have a customer, this list must be remediated before applying `NOT NULL`. Null columns and broken FKs are two distinct remediation groups: null rows may need a customer attached, while broken references require identifying the original valid ID or clearing the link per business rules.
 
-### 8.2. Kiểm tra quan hệ một-một bị trùng
+### 8.2. Checking duplicate one-to-one relationships
 
-Giả sử `user_profiles.user_id` lẽ ra duy nhất:
+Suppose `user_profiles.user_id` is meant to be unique:
 
 ~~~sql
 select user_id, count(*) as duplicate_count
@@ -439,35 +439,35 @@ group by user_id
 having count(*) > 1;
 ~~~
 
-Nếu truy vấn trả nhiều hàng, schema không thực thi uniqueness như mô hình một-một mong muốn. Đừng thêm `UNIQUE` trước khi xử lý dữ liệu trùng, và đừng chọn một profile ngẫu nhiên để giữ mà không dựa trên quy tắc nghiệp vụ/audit.
+If the query returns rows, the schema is not enforcing the intended one-to-one uniqueness. Do not add `UNIQUE` before resolving duplicates, and do not arbitrarily pick one profile to keep without business/audit rules.
 
-### 8.3. Phân biệt broken FK với soft delete và filter
+### 8.3. Distinguishing broken FKs from soft deletes and filters
 
-Nếu bảng customer có cột `deleted_at`, việc Hibernate loại những hàng đã soft-delete khỏi association **không có nghĩa** SQL anti-join vật lý trên sẽ tìm thấy chúng là broken FK. Hãy kiểm tra đồng thời hai phạm vi:
+If the customers table has a `deleted_at` column, Hibernate excluding soft-deleted rows from associations **does not mean** the physical anti-join SQL above will flag them as broken FKs. Check both scopes simultaneously:
 
-- **Toàn vẹn vật lý:** hàng customer có còn tồn tại theo PK/FK không?
-- **Toàn vẹn logic:** customer có thuộc tenant hiện tại, đang hoạt động và được phép tham chiếu theo nghiệp vụ không?
+- **Physical integrity:** does the customer row still exist by PK/FK?
+- **Logical integrity:** does the customer belong to the current tenant, remain active, and qualify to be referenced under business rules?
 
-Hai câu hỏi có thể cho hai câu trả lời khác nhau. Không nên dựa duy nhất vào việc `order.getCustomer() == null` để quyết định chạy script sửa dữ liệu.
+These two questions can yield different answers. Do not rely solely on `order.getCustomer() == null` to decide whether to run a data repair script.
 
-## 9. Sửa dữ liệu sai: phải chọn đúng ngữ nghĩa
+## 9. Fixing bad data: choose the right semantics
 
-Khi đã có danh sách FK mồ côi, không tồn tại một lệnh sửa phù hợp cho tất cả trường hợp. Một số hướng xử lý:
+Once you have a list of orphan FKs, no single repair script fits every case. Common strategies include:
 
-| Tình huống | Chiến lược | Điều kiện phải xác minh |
+| Situation | Strategy | Conditions to verify |
 | --- | --- | --- |
-| Đơn hàng phải có khách hàng, ID sai do import | Khôi phục/đối chiếu đúng customer rồi cập nhật `customer_id` | Có căn cứ mapping ID; tránh gắn nhầm khách hàng và vi phạm bảo mật |
-| Quan hệ thực sự tùy chọn | Đặt FK về null cho các bản ghi không còn target, có audit | Ứng dụng hiểu nghĩa null; không làm mất thông tin cần truy vết |
-| Bản ghi cha bị xóa nhầm | Khôi phục bản ghi cha từ nguồn tin cậy | Phù hợp lịch sử, ràng buộc và quy tắc pháp lý/lưu trữ |
-| Bản ghi con không còn giá trị | Xóa hoặc archive có kiểm soát | Được nghiệp vụ cho phép; xử lý mọi quan hệ phụ thuộc |
-| Dữ liệu từ hệ thống ngoài | Chuyển FK cứng sang external identifier và cơ chế reconciliation | Đây thật sự là tham chiếu liên hệ ngoài, không phải association cùng DB |
-| Parent soft-deleted | Xử lý visibility/retention rule thay vì xóa FK vật lý tùy tiện | Đánh giá nghiệp vụ khi parent bị ẩn |
-| One-to-one có dữ liệu trùng | Dedupe, merge hoặc chuyển sang model 1-n có chủ đích | Có tiêu chí chọn bản ghi chuẩn và bảo toàn lịch sử |
+| Order must have a customer; wrong ID from import | Restore/reconcile the right customer and update `customer_id` | Reliable ID mapping basis; avoid attaching the wrong customer and leaking data |
+| Relationship is genuinely optional | Set FK to null on records lacking a target, with audit logging | App understands null semantics; no required audit trail lost |
+| Parent record deleted by mistake | Restore parent record from a trusted source | Consistent with history, constraints, and legal/retention rules |
+| Child record no longer valid | Controlled delete or archive | Permitted by business rules; all dependent relations handled |
+| Data from an external system | Convert hard FK to an external identifier and reconciliation mechanism | Truly an external system reference, not a same-DB association |
+| Soft-deleted parent | Apply visibility/retention rules rather than deleting physical FK arbitrarily | Business assessment of hidden parents |
+| Duplicate one-to-one rows | Deduplicate, merge, or intentionally migrate to a 1-n model | Clear criteria for choosing canonical record and preserving history |
 
-Ví dụ sửa **chỉ khi** quan hệ được phép null và đã được nghiệp vụ phê duyệt:
+Example fix **only when** the relationship is permitted to be null and approved by the business:
 
 ~~~sql
--- Minh họa SQL tương đối phổ biến; nên xem số hàng ảnh hưởng trước.
+-- Fairly portable SQL illustration; inspect affected row count first.
 update purchase_orders o
 set customer_id = null
 where o.customer_id is not null
@@ -478,60 +478,60 @@ where o.customer_id is not null
   );
 ~~~
 
-Lệnh này có thể phá vỡ nghiệp vụ nếu đơn hàng bắt buộc có customer. Trong triển khai thật, cần xác định phạm vi, lưu danh sách bản ghi bị sửa, chạy trong transaction có kế hoạch rollback/khôi phục và khóa/điều phối nguồn ghi để tránh phát sinh inconsistency mới trong lúc sửa.
+This statement can break business invariants if orders must have a customer. In real deployments, scope the impact, record modified rows, run inside a transaction with a rollback/recovery plan, and lock/coordinate writers to prevent new inconsistencies while repairing.
 
-Khi dùng `@NotFound(IGNORE)`, một số bản ghi hỏng có thể vẫn xuất hiện như null trong object graph. Việc sửa từ ORM mà không phân biệt FK gốc là **rủi ro**; SQL kiểm kê dữ liệu vật lý đáng tin cậy hơn cho công tác reconciliation.
+When using `@NotFound(IGNORE)`, broken records may still appear as null in the object graph. Running repairs through the ORM without distinguishing raw FK values is **risky**; physical SQL inventory queries are far more reliable for reconciliation.
 
-## 10. Đưa constraint trở lại sau khi sửa dữ liệu
+## 10. Reintroducing constraints after fixing data
 
-Nếu nghiệp vụ cho phép FK vật lý, tiến trình bền vững thường là:
+When business rules allow physical FKs, a sustainable process usually follows:
 
-1. **Đo lường** số lượng null, orphan FK và duplicate của quan hệ một-một.
-2. **Phân loại** theo nguồn sinh dữ liệu, tenant, ngày tạo, quy tắc xóa/soft delete.
-3. **Sửa nguyên nhân ghi sai**: batch import, migration, mapper, code cập nhật quan hệ, dịch vụ ngoài.
-4. **Sửa dữ liệu hiện có** bằng script có audit và chạy trên bản sao môi trường trước.
-5. **Thêm hoặc xác thực constraint** tại DB: FK, NOT NULL, UNIQUE theo đúng cardinality và nghiệp vụ.
-6. **Giám sát** để phát hiện lại ngay khi hệ thống có đường ghi mới.
+1. **Measure** counts of nulls, orphan FKs, and one-to-one duplicates.
+2. **Classify** by ingestion source, tenant, creation date, and delete/soft-delete rules.
+3. **Fix the broken writers**: batch imports, migrations, mappers, relationship-update code, external integrations.
+4. **Clean up existing data** with audited scripts tested first on a staging copy.
+5. **Add or validate constraints** in the DB: FK, NOT NULL, UNIQUE matching cardinality and business rules.
+6. **Monitor** to catch regressions immediately if new write paths appear.
 
-Với bảng lớn, thêm FK có thể khóa hoặc quét bảng tùy DBMS. PostgreSQL có một lựa chọn riêng cho việc thêm constraint mà chưa xác thực toàn bộ bản ghi cũ:
+For large tables, adding an FK may lock or scan the table depending on the DBMS. PostgreSQL provides an option to add a constraint without validating all pre-existing rows right away:
 
 ~~~sql
--- PostgreSQL-specific: kiểm tra phiên bản, lock và kế hoạch migration.
+-- PostgreSQL-specific: verify version, locks, and migration plan.
 alter table purchase_orders
 add constraint fk_order_customer
 foreign key (customer_id) references customers(id)
 not valid;
 
--- Sau khi đã sửa dữ liệu cũ:
+-- After existing data is repaired:
 alter table purchase_orders
 validate constraint fk_order_customer;
 ~~~
 
-Trong PostgreSQL, constraint `NOT VALID` đối với FK vẫn thực thi trên các thay đổi mới phù hợp, còn dữ liệu tồn tại trước đó được xác thực khi chạy `VALIDATE CONSTRAINT`. Đây **không phải SQL portable**; ở DBMS khác, chiến lược online migration, mức khóa và cú pháp khác. Không được xem `NOT VALID` là cách bỏ qua việc sửa dữ liệu cũ mãi mãi.
+In PostgreSQL, a `NOT VALID` FK constraint still enforces checks on subsequent writes, while pre-existing data is verified when `VALIDATE CONSTRAINT` runs. This **is not portable SQL**; other DBMSs have different online migration strategies, lock levels, and syntax. Never treat `NOT VALID` as a way to skip repairing old data indefinitely.
 
-Với quan hệ một-một, nếu cần thêm `UNIQUE(user_id)`, phải giải quyết duplicate trước. Với quan hệ bắt buộc, thêm `NOT NULL` sau khi xử lý mọi giá trị null; ngoại lệ và kiểu DDL cụ thể tùy DBMS.
+For one-to-one relationships, resolve duplicates before adding `UNIQUE(user_id)`. For required relationships, add `NOT NULL` after clearing all null values; exact behavior and DDL syntax depend on the DBMS.
 
-## 11. Thiết kế ứng dụng xử lý lỗi cho người dùng và vận hành
+## 11. Designing application error handling for users and operations
 
-Một API thường cần tách ba lớp lỗi:
+An API typically needs to separate three error classes:
 
-1. **Sai đầu vào/ngữ nghĩa nghiệp vụ:** người dùng gửi ID customer không tồn tại hoặc không thuộc quyền; application service có thể trả phản hồi xác định, ví dụ 400/404/422 theo hợp đồng API.
-2. **Xung đột thao tác đồng thời:** customer vừa bị xóa/đổi trạng thái, thao tác ghi vi phạm FK/lock/version; trả phản hồi phù hợp, đôi khi 409 Conflict nếu là xung đột có thể xử lý từ client.
-3. **Bất nhất dữ liệu đã lưu:** DB chứa đơn hàng với FK trỏ sai hoặc one-to-one trùng; đây thường là lỗi integrity phía server cần log, cảnh báo và sửa dữ liệu, không nên giả là lỗi đầu vào bình thường của request.
+1. **Invalid input / business semantics:** the user submits a non-existent or unauthorized customer ID; the application service returns a deterministic response such as 400/404/422 per the API contract.
+2. **Concurrent operation conflict:** the customer was just deleted/updated, and the write hits an FK/lock/version violation; return an appropriate response, sometimes 409 Conflict if client-resolvable.
+3. **Stored data inconsistency:** the DB contains an order with a dangling FK or duplicate one-to-one; this is normally a server-side integrity defect requiring logging, alerting, and data remediation—not disguised as normal request input error.
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu gắn Customer vào Order] --> B[Kiểm tra ID và quyền truy cập]
-    B --> C{Customer hợp lệ theo nghiệp vụ?}
-    C -- Không --> D[Trả lỗi đầu vào/không thấy theo API]
-    C -- Có --> E[Thực hiện transaction và ghi FK]
-    E --> F{DB chấp nhận commit?}
-    F -- Có --> G[Trả kết quả]
-    F -- Không --> H[Rollback, phân loại constraint/concurrency]
-    H --> I[Log có cấu trúc và phản hồi an toàn]
+    A[Request to attach Customer to Order] --> B[Validate ID and access permissions]
+    B --> C{Customer valid per business rules?}
+    C -- No --> D[Return input / not-found error per API]
+    C -- Yes --> E[Run transaction and write FK]
+    E --> F{DB accepts commit?}
+    F -- Yes --> G[Return result]
+    F -- No --> H[Rollback, classify constraint/concurrency]
+    H --> I[Structured log and safe response]
 ~~~
 
-### 11.1. Ví dụ service đọc DTO với ranh giới dữ liệu rõ ràng
+### 11.1. Example service returning a DTO with clear data boundaries
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -555,7 +555,7 @@ public class OrderQueryService {
         Customer customer = order.getCustomer();
 
         if (customer == null) {
-            // Chỉ đúng nếu liên kết customer bắt buộc theo nghiệp vụ.
+            // Only reached if business requires customer and e.g. @NotFound(IGNORE) or null FK occurs.
             throw new IllegalStateException(
                     "Order has no valid customer: " + orderId
             );
@@ -568,88 +568,88 @@ public class OrderQueryService {
 public record OrderView(Long orderId, Long customerId) {}
 ~~~
 
-`OrderNotFoundException` là exception nghiệp vụ giả định. Mã này mô tả rõ **order không tồn tại** và **order tồn tại nhưng không có valid customer** là hai tình huống khác nhau. Khi có broken FK và mapping lazy thông thường, Hibernate có thể ném exception **trước khi** vào nhánh kiểm tra `customer == null`; vì thế handler ở ranh giới service/transaction còn phải phân loại lỗi ORM.
+`OrderNotFoundException` is a hypothetical business exception. This code illustrates that **an order not existing** and **an order existing without a valid customer** are two distinct situations. With a broken FK and a standard lazy mapping, Hibernate may throw an exception **before** reaching the `customer == null` check; therefore, handlers at service/transaction boundaries must also classify ORM exceptions.
 
-Nếu dùng `@NotFound(IGNORE)`, `customer == null` có thể bao gồm trường hợp cột `customer_id` khác null nhưng target biến mất. Service không có đủ thông tin để tự quyết định lỗi là “không có customer” hay “tham chiếu hỏng” chỉ từ field này. Muốn audit phải có một nguồn kiểm kê FK gốc hoặc truy vấn thích hợp.
+When using `@NotFound(IGNORE)`, `customer == null` can cover cases where `customer_id` is non-null yet the target vanished. The service lacks sufficient info from that field alone to distinguish "no customer" from "broken reference." Auditing requires a raw FK inspection source or an appropriate query.
 
-### 11.2. Không biến mọi integrity error thành “không tìm thấy”
+### 11.2. Do not turn every integrity error into "not found"
 
-Trong ứng dụng Spring, framework có thể translate lỗi ghi constraint thành `DataIntegrityViolationException`; trong JPA thuần, có thể thấy `PersistenceException` cùng các cause Hibernate/JDBC. Cách chuyển đổi này phụ thuộc integration, phiên bản và vị trí transaction kết thúc.
+In Spring applications, the framework can translate write constraint failures into `DataIntegrityViolationException`; in plain JPA, you may see `PersistenceException` wrapping Hibernate/JDBC causes. Translation depends on integration, version, and where the transaction ends.
 
-Phân loại nên dựa trên **constraint name**, SQLState/vendor error code hoặc loại nguyên nhân có thể xác nhận; không so khớp toàn bộ exception message như hợp đồng ổn định. Một `ConstraintViolationException` cũng có thể do UNIQUE, NOT NULL hoặc CHECK, không riêng FK. Không nên trả nguyên SQL, tên bảng nhạy cảm hay dữ liệu nội bộ cho client.
+Classification should rely on the **constraint name**, SQLState/vendor error code, or verifiable cause type; do not match full exception message strings as a stable contract. A `ConstraintViolationException` can also stem from UNIQUE, NOT NULL, or CHECK constraints, not solely FKs. Never expose raw SQL, sensitive table names, or internal data to clients.
 
-Trong khi log để điều tra, nên ghi business correlation ID, loại thao tác, entity ID, constraint name/SQLState nếu được phép, transaction outcome và số lượng bản ghi liên quan. Tránh đưa thông tin cá nhân hoặc toàn bộ payload vào log.
+When logging for investigation, record business correlation ID, operation type, entity ID, constraint name/SQLState if permitted, transaction outcome, and affected record count. Avoid logging personal data or full payloads.
 
-### 11.3. Chọn chính sách retry hợp lý
+### 11.3. Choosing a sensible retry policy
 
-- **FK sai do customer ID không tồn tại:** retry nguyên request không làm dữ liệu đúng lên; cần sửa đầu vào hoặc đồng bộ bản ghi cha.
-- **Xung đột optimistic locking/deadlock tạm thời:** có thể retry một unit of work mới theo policy và giới hạn lần thử, với thao tác có tính idempotent.
-- **Data integrity đã hỏng trong DB:** retry chỉ lặp lỗi; nên cảnh báo, cách ly công việc hoặc sửa dữ liệu.
-- **Tham chiếu tới hệ thống ngoài chưa đồng bộ:** có thể đặt cơ chế eventual consistency/reconciliation và retry theo thời hạn nghiệp vụ, thay vì cố ánh xạ thành FK cứng không thể thực thi.
+- **Invalid FK due to non-existent customer ID:** retrying the exact same request will not fix the data; fix input or sync the parent record.
+- **Optimistic locking conflict / transient deadlock:** can retry in a new unit of work under a bounded retry policy for idempotent operations.
+- **Already corrupted data integrity in DB:** retrying only repeats the error; alert, quarantine the job, or repair data.
+- **Reference to an unsynchronized external system:** use eventual consistency/reconciliation mechanisms and bounded business-time retries instead of forcing an unenforceable hard FK.
 
-Sau một lỗi transaction, rollback rồi mở transaction/session **mới** trước khi retry. Không retry trên một persistence context đã gặp lỗi flush.
+After a transaction error, roll back and open a **fresh** transaction/session before retrying. Never retry on a persistence context that failed during flush.
 
-## 12. Xóa entity cha: `cascade`, `orphanRemoval` và `ON DELETE`
+## 12. Deleting the parent entity: `cascade`, `orphanRemoval`, and `ON DELETE`
 
-Một lỗi FK thường xuất hiện khi xóa khách hàng trong lúc còn nhiều đơn hàng:
+A common FK error occurs when deleting a customer who still has many orders:
 
 ~~~sql
 delete from customers where id = 10;
 ~~~
 
-Nếu bảng `purchase_orders` có FK `customer_id` tham chiếu `customers.id` và không có hành vi xóa liên đới, DB có thể từ chối. Không nên mặc định rằng Hibernate có thể tự xóa mọi tham chiếu chỉ vì mapping có `@ManyToOne`.
+If `purchase_orders` has an FK `customer_id` referencing `customers.id` with no cascading delete rule, the DB will reject it. Do not assume Hibernate will automatically delete all references simply because `@ManyToOne` is mapped.
 
-Cần phân biệt:
+Distinguish:
 
-| Cơ chế | Ai điều phối | Ý nghĩa thực tế |
+| Mechanism | Who coordinates | Practical meaning |
 | --- | --- | --- |
-| `CascadeType.REMOVE` | JPA/Hibernate | Lan truyền thao tác xóa entity theo hướng association đã mapping; phải xét ownership và vòng đời đối tượng. |
-| `orphanRemoval = true` | JPA/Hibernate trên association hỗ trợ | Xóa entity con khi bị tách khỏi quan hệ sở hữu có semantics phù hợp; **không** phải công cụ sửa FK trỏ sai nói chung. |
-| FK `ON DELETE RESTRICT/NO ACTION` | DBMS | Ngăn xóa parent khi còn child tham chiếu (theo thời điểm constraint được kiểm tra). |
-| FK `ON DELETE CASCADE` | DBMS | Khi parent bị xóa, DB tự xóa child tương ứng, theo schema thực. |
-| FK `ON DELETE SET NULL` | DBMS | Khi parent bị xóa, DB đặt FK của child thành null; chỉ có ý nghĩa khi cột/quan hệ cho phép null. |
-| Soft delete | Ứng dụng/mapping | Giữ hàng vật lý, thay trạng thái hiển thị. FK vẫn có thể hợp lệ về vật lý nhưng association có thể bị filter. |
+| `CascadeType.REMOVE` | JPA/Hibernate | Propagates entity deletion along the mapped association direction; requires reviewing ownership and object lifecycles. |
+| `orphanRemoval = true` | JPA/Hibernate on supported associations | Deletes child entities detached from an owning relationship with matching semantics; **not** a general fix for broken FKs. |
+| FK `ON DELETE RESTRICT/NO ACTION` | DBMS | Blocks parent deletion while referencing children remain (per constraint check timing). |
+| FK `ON DELETE CASCADE` | DBMS | When parent is deleted, DB automatically deletes matching children per actual schema. |
+| FK `ON DELETE SET NULL` | DBMS | When parent is deleted, DB sets child FK to null; only valid if column/relationship is nullable. |
+| Soft delete | Application/mapping | Keeps physical rows, changes visibility state. FK may remain physically valid while association is filtered. |
 
-`CascadeType.REMOVE` trên một quan hệ `@ManyToOne` trỏ tới entity dùng chung như `Customer` thường là **rủi ro**: xóa một order không được vô tình xóa customer đang được nhiều order khác tham chiếu. Khi vòng đời con phụ thuộc cha trong one-to-one, cascade/orphan removal có thể phù hợp hơn nhưng vẫn phải thiết kế cụ thể.
+`CascadeType.REMOVE` on a `@ManyToOne` pointing to a shared entity like `Customer` is usually **dangerous**: deleting one order must never accidentally delete a customer referenced by other orders. When a child's lifecycle depends on the parent in a one-to-one relationship, cascade/orphan removal may fit better, though it still needs deliberate design.
 
-Nếu DB dùng `ON DELETE CASCADE` mà Hibernate còn giữ entity bị ảnh hưởng trong persistence context, cần hiểu phạm vi đồng bộ và tình trạng stale state. Tùy mapping và thao tác, không nên giả định mọi object managed được cập nhật lập tức sau một lệnh xóa cascade do DB tự thực hiện.
+If the DB uses `ON DELETE CASCADE` while Hibernate still holds affected entities in the persistence context, understand synchronization scope and stale-state risks. Depending on mapping and operations, do not assume every managed object updates immediately after a DB-executed cascade delete.
 
-## 13. Quan hệ một-một có những lỗi riêng
+## 13. One-to-one relationships have specific failure modes
 
-### 13.1. Thiếu UNIQUE
+### 13.1. Missing UNIQUE
 
-`@OneToOne` biểu diễn mỗi owner có nhiều nhất một target. Nếu FK lưu ở bảng con và không có unique constraint, hai hàng con có thể cùng trỏ một owner. Query inverse one-to-one có thể tìm thấy nhiều target cho cùng ID và Hibernate có thể ném exception khi tải. Sửa mapping Java mà bỏ qua dữ liệu trùng không khắc phục được vấn đề.
+`@OneToOne` expresses that each owner has at most one target. If the FK is stored on the child table without a unique constraint, two child rows can point to the same owner. An inverse one-to-one query can find multiple targets for the same ID and Hibernate may throw an exception on load. Editing Java mappings while ignoring duplicate data will not fix the problem.
 
-### 13.2. Phía inverse không biết association null hay có dữ liệu
+### 13.2. Inverse side does not know whether the association is null or populated
 
-Ở quan hệ một-một hai chiều mà FK nằm ở bảng con, khi chỉ tải bảng cha, Hibernate có thể cần truy vấn phụ để biết một target có tồn tại không. `fetch = LAZY` ở phía inverse không phải lúc nào được tôn trọng theo kỳ vọng nếu không có bytecode enhancement/cấu hình phù hợp. Nếu hàng con bị thiếu hoặc trùng, hành vi tải càng nhạy cảm. Không nên dùng “đổi hết sang LAZY” như một biện pháp sửa dữ liệu inconsistent.
+In a bidirectional one-to-one where the FK resides in the child table, when loading only the parent table, Hibernate may need an extra query to determine whether a target exists. `fetch = LAZY` on the inverse side is not always honored as expected without suitable bytecode enhancement/configuration. If child rows are missing or duplicated, loading behavior becomes even more sensitive. Do not treat "switch everything to LAZY" as a remedy for inconsistent data.
 
-### 13.3. `@MapsId` và tính toàn vẹn
+### 13.3. `@MapsId` and integrity
 
-Với shared primary key one-to-one, ID của con đồng thời tham chiếu parent. Nếu con tồn tại mà parent không còn, đây là broken FK. Nếu parent tồn tại nhưng con chưa được tạo, bản thân điều đó **không nhất thiết** vi phạm FK của bảng con; nó có thể là trạng thái thiếu cấu phần theo quy tắc nghiệp vụ. DB constraint một chiều không bảo đảm “mỗi parent phải có đúng một child”; yêu cầu này có thể cần quy trình tạo đồng thời, kiểm tra nghiệp vụ hoặc cấu trúc schema phù hợp.
+With a shared primary key one-to-one, the child's ID simultaneously references the parent. If the child exists without a parent, that is a broken FK. If the parent exists while the child has not been created yet, that by itself **does not necessarily** violate the child table's FK; it may simply reflect a missing optional component under business rules. A unidirectional DB constraint does not guarantee "every parent must have exactly one child"; that requirement may need simultaneous creation workflows, business checks, or appropriate schema structure.
 
-## 14. Concurrency, isolation và ràng buộc nhiều tenant
+## 14. Concurrency, isolation, and multi-tenant constraints
 
-Ngay cả khi ứng dụng gọi `find(Customer.class, id)` rồi mới ghi order, vẫn có thể có race:
+Even if the application calls `find(Customer.class, id)` before writing an order, a race condition can still occur:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Transaction A
     participant B as Transaction B
     participant DB as Database
-    A->>DB: SELECT customer id=10 (có hàng)
+    A->>DB: SELECT customer id=10 (row exists)
     B->>DB: DELETE customer id=10
     B->>DB: COMMIT
     A->>DB: INSERT order customer_id=10
-    DB-->>A: FK violation nếu constraint đang thực thi
+    DB-->>A: FK violation if constraint is enforced
 ~~~
 
-Nếu không có DB FK, transaction A có thể ghi orphan FK. Đây là ví dụ vì sao kiểm tra ở application là cần thiết cho thông báo nghiệp vụ nhưng không thay thế constraint. Các mức isolation và chiến lược khóa có thể thay đổi trình tự/khả năng các thao tác; kế hoạch cụ thể cần dựa trên DBMS.
+Without a DB FK, transaction A could write an orphan FK. This illustrates why application-level checks are necessary for business error messages, yet cannot replace constraints. Isolation levels and locking strategies can change operation ordering and feasibility; concrete plans should be based on the DBMS.
 
-Trong hệ thống multi-tenant dùng một schema chung, chỉ có `customer_id` có thể không đủ để bảo đảm customer cùng tenant. Ví dụ:
+In single-schema multi-tenant systems, `customer_id` alone may not suffice to ensure the customer belongs to the same tenant. Example:
 
 ~~~sql
--- Mô hình minh họa: mỗi customer có (tenant_id, id) duy nhất.
+-- Illustrative model: each customer has a unique (tenant_id, id).
 alter table customers
 add constraint uq_customers_tenant_id_id unique (tenant_id, id);
 
@@ -659,48 +659,48 @@ foreign key (tenant_id, customer_id)
 references customers (tenant_id, id);
 ~~~
 
-Khóa ngoại ghép này chỉ phù hợp nếu các cột, nullability và unique/primary key đã được thiết kế tương thích. Cần đánh giá ngữ nghĩa null của composite FK và chính sách tenant cho mọi bảng. Nếu dữ liệu được bảo vệ bằng row-level security, filter hoặc `@TenantId`, cũng phải xác định cách integrity vật lý được thực thi. **Filter nhìn thấy ít hàng hơn không đồng nghĩa FK vật lý có thể dùng cùng điều kiện filter.**
+This composite foreign key is only valid if columns, nullability, and unique/primary keys are compatibly designed. Evaluate composite FK null semantics and tenant policies across all tables. If data is protected via row-level security, filters, or `@TenantId`, determine how physical integrity is enforced as well. **Filters showing fewer rows do not mean physical FKs apply the same filter conditions.**
 
-## 15. Thiết kế theo tình huống: chọn giải pháp nào?
+## 15. Designing by scenario: which solution to choose?
 
-### Tình huống A — Đơn hàng luôn phải có khách hàng
+### Scenario A — An order must always have a customer
 
-**Chọn:** `@ManyToOne(optional=false)`, `@JoinColumn(nullable=false)`, cột NOT NULL và FK constraint tại DB. Application service kiểm tra ID và quyền truy cập trước, DB là tuyến bảo vệ cuối. Không dùng `@NotFound(IGNORE)` để che lỗi, vì một order không có valid customer là dữ liệu không thỏa invariant nghiệp vụ.
+**Choose:** `@ManyToOne(optional=false)`, `@JoinColumn(nullable=false)`, `NOT NULL` column, and DB FK constraint. The application service checks ID and access rights first; the DB is the final safeguard. Do not use `@NotFound(IGNORE)` to hide errors, because an order without a valid customer violates a core business invariant.
 
-### Tình huống B — Hệ thống legacy có hàng nghìn FK mồ côi nhưng cần đọc tiếp
+### Scenario B — Legacy system with thousands of orphan FKs that must remain readable
 
-**Chọn theo giai đoạn:** kiểm kê anti-join, sửa đường ghi, phân loại dữ liệu, migration từng phần. Trong thời gian chuyển tiếp, `@NotFound(EXCEPTION)` hữu ích nếu muốn lỗi xuất hiện sớm; `@NotFound(IGNORE)` chỉ khi ứng dụng có thể hợp lệ hóa association null và có cơ chế audit FK hỏng riêng. Theo dõi số lượng dữ liệu bị che và chi phí eager fetch, sau đó loại bỏ giải pháp tạm nếu DB có thể được ràng buộc.
+**Choose a phased approach:** run anti-join inventories, fix broken write paths, classify data, and migrate in stages. During transition, `@NotFound(EXCEPTION)` is useful if you want errors surfaced early; use `@NotFound(IGNORE)` only if the application can safely validate null associations and has a separate broken-FK audit mechanism. Monitor how much data is masked and the eager-fetch cost, then remove the temporary workaround once the DB can be constrained.
 
-### Tình huống C — Profile thực sự tùy chọn
+### Scenario C — Profile is genuinely optional
 
-**Chọn:** một-một có uniqueness tương ứng, nhưng không tạo profile khi user chưa hoàn tất onboarding. Một user không có profile là trạng thái hợp lệ, khác với profile có FK user không tồn tại. Nếu profile dùng shared primary key và lưu ở bảng con, việc user không có child không vi phạm FK chiều child → user.
+**Choose:** a one-to-one with matching uniqueness, without creating a profile until the user completes onboarding. A user without a profile is a valid state, distinct from a profile having an FK to a non-existent user. If the profile uses a shared primary key stored in the child table, a user lacking a child does not violate the child → user FK.
 
-### Tình huống D — Dịch vụ A lưu ID của tài nguyên thuộc dịch vụ B
+### Scenario D — Service A stores IDs of resources owned by Service B
 
-**Chọn:** xem đó là **external reference** thay vì tự động mô hình hóa thành `@ManyToOne` tới một entity không có cùng database/transaction. Sử dụng identifier bất biến, trạng thái xác nhận, retry/reconciliation và quy tắc eventual consistency; FK vật lý không thể áp dụng xuyên database/service boundary theo cách thông thường. Không lạm dụng `@NotFound(IGNORE)` để biến một hợp đồng tích hợp không đáng tin cậy thành quan hệ ORM giả.
+**Choose:** treat it as an **external reference** rather than forcing `@ManyToOne` onto an entity outside the same database/transaction. Use immutable identifiers, confirmation states, retries/reconciliation, and eventual consistency rules; physical FKs cannot normally span database/service boundaries. Do not abuse `@NotFound(IGNORE)` to turn an unreliable integration contract into a pseudo ORM relationship.
 
-### Tình huống E — Xóa người dùng nhưng vẫn cần giữ lịch sử đơn hàng
+### Scenario E — Deleting a user while preserving order history
 
-**Chọn:** xác định chính sách lưu trữ, anonymization hoặc soft delete. Tránh xóa cứng parent làm order mất tham chiếu nếu nghiệp vụ yêu cầu truy vết. FK có thể đặt RESTRICT, còn ứng dụng xử lý trạng thái người dùng không hoạt động. Không gắn `CascadeType.REMOVE` từ order sang user.
+**Choose:** define archiving, anonymization, or soft-delete policies. Avoid hard-deleting parents that leave orders dangling if traceability is required. Set the FK to RESTRICT and have the application handle inactive user states. Never put `CascadeType.REMOVE` from order to user.
 
-## 16. Những nguyên tắc để tránh lỗi tái phát
+## 16. Principles to prevent recurring errors
 
-1. **Định nghĩa rõ association bắt buộc hay tùy chọn.** Null có thể hợp lệ; FK trỏ target không tồn tại là một trạng thái khác.
-2. **Đặt ràng buộc thực thi tại DB nếu có thể.** FK, NOT NULL và UNIQUE bảo vệ cả các đường ghi ngoài Hibernate.
-3. **Đừng nhầm DDL annotation với schema thật.** `@JoinColumn(nullable=false)` và `@ForeignKey` không tự sửa bảng đã triển khai.
-4. **Dùng `@NotFound` có chủ đích.** `IGNORE` che broken FK thành null; cả `IGNORE` và `EXCEPTION` khiến to-one association eager và ngầm không tạo FK qua Hibernate DDL.
-5. **Phân biệt thời điểm phát lỗi.** Lỗi có thể xuất hiện khi hydrate/proxy initialize, flush, commit hoặc khi DB từ chối DELETE.
-6. **Sau lỗi SQL/flush phải rollback transaction và bỏ session.** Retry bằng transaction mới nếu lỗi có thể retry.
-7. **Không bật cascade xóa mù quáng.** Vòng đời parent/child và quy tắc ON DELETE phải phản ánh nghiệp vụ.
-8. **Phân biệt broken FK vật lý với target bị filter/soft-delete/tenant ẩn.** Sửa dữ liệu chỉ sau khi xác nhận đúng nguyên nhân.
-9. **Kiểm kê và migration trước khi thêm constraint.** Dữ liệu hiện có phải được khôi phục/dedupe theo quy tắc, rồi mới validate ràng buộc.
-10. **Ghi log và giám sát ở ranh giới transaction.** Dùng constraint name, SQLState/cause, correlation ID và metric số bản ghi hỏng; không để lỗi integrity bị diễn giải thành lỗi input bình thường.
+1. **Clearly define whether an association is required or optional.** Null can be valid; an FK pointing to a non-existent target is a different state.
+2. **Enforce constraints in the DB whenever possible.** FK, NOT NULL, and UNIQUE protect write paths outside Hibernate too.
+3. **Do not confuse DDL annotations with the real schema.** `@JoinColumn(nullable=false)` and `@ForeignKey` do not alter already deployed tables on their own.
+4. **Use `@NotFound` intentionally.** `IGNORE` masks broken FKs as null; both `IGNORE` and `EXCEPTION` make to-one associations eager and implicitly omit FK creation in Hibernate DDL.
+5. **Distinguish when errors fire.** Errors can surface during hydration/proxy initialization, flush, commit, or when the DB blocks a DELETE.
+6. **After SQL/flush errors, roll back the transaction and discard the session.** Retry in a new transaction if the error is retryable.
+7. **Do not enable delete cascades blindly.** Parent/child lifecycles and ON DELETE rules must reflect business semantics.
+8. **Distinguish physical broken FKs from targets hidden by filters/soft-delete/tenancy.** Repair data only after confirming the true cause.
+9. **Audit and migrate before adding constraints.** Existing data must be restored/deduplicated per rules before validating constraints.
+10. **Log and monitor at transaction boundaries.** Use constraint names, SQLState/causes, correlation IDs, and broken-record metrics; never treat integrity errors as ordinary input errors.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Hibernate ORM 6.6 User Guide – Associations / `@NotFound`](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): mô tả `NotFoundAction.EXCEPTION`, `IGNORE`, hệ quả eager fetch và quan hệ không có physical foreign key.
-- [Hibernate ORM 6.6 `PropertyValueException` Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/PropertyValueException.html): những trường hợp null không hợp lệ và tham chiếu entity transient chưa được lưu.
-- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): chọn đúng user guide và migration guide của phiên bản đang dùng.
-- [Jakarta Persistence API](https://jakarta.ee/specifications/persistence/): đặc tả chuẩn của `@ManyToOne`, `@OneToOne`, `@JoinColumn`, `@ForeignKey`, `EntityManager`, `EntityNotFoundException` và transaction behavior.
+- [Hibernate ORM 6.6 User Guide – Associations / `@NotFound`](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): describes `NotFoundAction.EXCEPTION`, `IGNORE`, eager fetch implications, and relationships without physical foreign keys.
+- [Hibernate ORM 6.6 `PropertyValueException` Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/PropertyValueException.html): invalid null properties and references to unsaved transient entities.
+- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): select the user guide and migration guide matching your version.
+- [Jakarta Persistence API](https://jakarta.ee/specifications/persistence/): standard specification for `@ManyToOne`, `@OneToOne`, `@JoinColumn`, `@ForeignKey`, `EntityManager`, `EntityNotFoundException`, and transaction behavior.
 
-Đối với quan hệ đơn trị, câu hỏi quan trọng nhất là **“DB có thực sự bảo đảm bản ghi tham chiếu tồn tại và có đúng một bản ghi đích theo quy tắc hay không?”**. Mapping Hibernate mô tả quan hệ và quyết định cách nạp entity; constraint DB bảo vệ dữ liệu; logic application quyết định phản hồi nghiệp vụ; công cụ migration và audit sửa sai lệch lịch sử. Giữ rõ bốn vai trò này giúp vừa xử lý an toàn những FK đã hỏng, vừa ngăn dữ liệu tương tự tiếp tục phát sinh.
+For single-valued associations, the most important question is **"Does the DB truly guarantee that the referenced record exists and that there is the right number of target records per business rules?"** Hibernate mappings describe relationships and govern entity loading; DB constraints protect data; application logic determines business responses; migration and audit tools clean up historical drift. Keeping those four roles clear helps you safely handle already broken FKs while preventing new ones from arising.

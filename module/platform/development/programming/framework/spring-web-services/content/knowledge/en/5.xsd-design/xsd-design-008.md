@@ -1,62 +1,62 @@
-# Kiểu số, decimal, ngày giờ, múi giờ và ánh xạ phù hợp
+# Numeric, Decimal, Date/Time, Timezone Types, and Proper Mapping
 
-## 1. Tại sao chọn kiểu dữ liệu XSD là một quyết định hợp đồng?
+## 1. Why Is Choosing an XSD Data Type a Contract Decision?
 
-Giả sử đối tác gửi yêu cầu ghi nhận thanh toán đến một dịch vụ SOAP. Thông điệp có số tiền `149.50`, số lượng `2` và thời điểm `2026-11-27T09:00:00+07:00`. Nếu máy chủ đọc tiền bằng `double`, ứng dụng có thể tích lũy sai số khi tính toán. Nếu một bên hiểu thời điểm là giờ UTC còn bên kia hiểu là giờ địa phương, hai hệ thống có thể ghi nhận giao dịch vào ngày khác nhau. Nếu schema giới hạn số lượng trong kiểu `xs:int` nhưng business code lại cho giá trị âm, hợp đồng và nghiệp vụ không thống nhất.
+Suppose a partner sends a payment-recording request to a SOAP service. The message contains amount `149.50`, quantity `2`, and timestamp `2026-11-27T09:00:00+07:00`. If the server reads money as `double`, the application can accumulate rounding drift in calculations. If one party treats the timestamp as UTC while the other treats it as local time, the two systems may record the transaction on different dates. If the schema bounds quantity with `xs:int` while business code permits negative values, the contract and business rules are out of sync.
 
-Trong **Spring Web Services (Spring-WS)**, hai hệ thống không trao đổi trực tiếp `BigDecimal` hay `Instant` của Java. Chúng trao đổi XML theo **hợp đồng XSD/WSDL**. Vì vậy việc chọn kiểu cho mỗi phần tử XML phải dựa trên **ý nghĩa nghiệp vụ, phạm vi giá trị, độ chính xác, đơn vị và quy tắc thời gian**, rồi mới ánh xạ sang Java qua JAXB.
+In **Spring Web Services (Spring-WS)**, two systems do not exchange Java `BigDecimal` or `Instant` objects directly. They exchange XML governed by an **XSD/WSDL contract**. Therefore, choosing each XML element's type must be driven by **business semantics, value range, precision, units, and time rules**, and only then mapped to Java via JAXB.
 
-Phạm vi bài học thuộc chương **Thiết kế XSD** của module **SPRING_WEB_SERVICES**: thiết kế dịch vụ SOAP theo hướng contract-first, viết XSD/WSDL ổn định, dùng JAXB tại endpoint và SOAP client, xử lý dữ liệu đúng nghĩa khi validation, SOAP Fault, security và kiểm thử liên thông với đối tác.
+This lesson sits in the **XSD Design** chapter of the **SPRING_WEB_SERVICES** module: designing contract-first SOAP services, writing stable XSD/WSDL, using JAXB in endpoints and SOAP clients, and handling data accurately across validation, SOAP Faults, security, and partner interoperability testing.
 
-**Mục tiêu học tập:**
+**Learning goals:**
 
-- Chọn đúng kiểu nguyên, số thập phân và số thực trong XSD; dùng facets để ràng buộc miền giá trị.
-- Giải thích vì sao tiền tệ cần `xs:decimal`/`BigDecimal` và chính sách làm tròn riêng.
-- Phân biệt `xs:date`, `xs:time`, `xs:dateTime`, mốc thời gian tuyệt đối, giờ địa phương và múi giờ.
-- Thiết kế hợp đồng thời gian có offset rõ ràng, ánh xạ JAXB sang `java.time` mà không tự suy đoán timezone.
-- Đánh giá tác động tương thích khi sửa kiểu dữ liệu, precision, range hoặc quy tắc timestamp.
+- Choose the right integer, decimal, and floating-point types in XSD; use facets to constrain value ranges.
+- Explain why money requires `xs:decimal`/`BigDecimal` and explicit rounding policies.
+- Distinguish `xs:date`, `xs:time`, `xs:dateTime`, absolute instants, local times, and timezones.
+- Design time contracts with explicit offsets and map JAXB to `java.time` without guessing timezones.
+- Assess compatibility impacts when changing data types, precision, ranges, or timestamp rules.
 
-## 2. Bắt đầu từ ý nghĩa nghiệp vụ, không bắt đầu từ kiểu Java
+## 2. Start from Business Semantics, Not Java Types
 
-Trước khi viết schema, với mỗi dữ liệu hãy trả lời:
+Before writing the schema, answer these questions for each field:
 
-| Câu hỏi | Ví dụ | Ảnh hưởng tới XSD |
+| Question | Example | Impact on XSD |
 |---|---|---|
-| Đây là **số lượng**, **tiền**, **tỷ lệ**, **phép đo** hay **mã định danh**? | `quantity=2`, `amount=149.50`, `orderId=000123` | Số lượng dùng kiểu nguyên; tiền dùng decimal; mã định danh thường nên là string để giữ số 0 đầu. |
-| Có thể âm, bằng 0 hay chỉ dương? | Số lượng mua phải lớn hơn 0 | `xs:positiveInteger` hoặc `minInclusive` phù hợp. |
-| Giá trị lớn tối đa bao nhiêu? | Tổng số bản ghi có thể vượt 2 tỷ | Xem phạm vi `xs:int`/`xs:long`/`xs:integer`. |
-| Cần chính xác tới bao nhiêu chữ số? | Số tiền có hai chữ số thập phân | `xs:decimal` và quy tắc precision/scale nghiệp vụ. |
-| Thời gian biểu diễn **một ngày** hay **một khoảnh khắc**? | Ngày kế toán khác thời điểm thanh toán | `xs:date` khác `xs:dateTime`. |
-| Offset/múi giờ có ý nghĩa gì? | Giờ thực hiện ở Hà Nội, lịch giao hàng theo địa phương | Xác định yêu cầu về `Z`/`+07:00` và có cần zone ID như `Asia/Ho_Chi_Minh` không. |
-| Thiếu trường khác gì giá trị 0 hoặc rỗng? | Chưa có số tiền quyết toán | Xem `minOccurs`, `nillable` và quy tắc trạng thái. |
+| Is this a **quantity**, **money**, **rate**, **measurement**, or **identifier**? | `quantity=2`, `amount=149.50`, `orderId=000123` | Quantities use integer types; money uses decimal; identifiers usually stay strings to preserve leading zeros. |
+| Can it be negative, zero, or strictly positive? | Purchase quantity must be greater than 0 | `xs:positiveInteger` or appropriate `minInclusive`. |
+| What is the maximum value? | Total records may exceed 2 billion | Check `xs:int`/`xs:long`/`xs:integer` bounds. |
+| How many digits of precision are required? | Currency amount has two decimal places | `xs:decimal` and business precision/scale rules. |
+| Does time represent a **calendar date** or an **instant**? | Accounting date differs from payment timestamp | `xs:date` vs. `xs:dateTime`. |
+| What do offsets/timezones mean? | Event occurred in Hanoi; delivery schedule is local time | Decide whether `Z`/`+07:00` is required and whether a zone ID like `Asia/Ho_Chi_Minh` is needed. |
+| Does an omitted field differ from zero or empty? | Settlement amount not yet determined | Check `minOccurs`, `nillable`, and state rules. |
 
-**Sai lầm điển hình:** khai báo mọi giá trị là `xs:string` rồi parse tùy ý trong ứng dụng. Cách này bỏ mất nhiều cơ hội kiểm tra tự động của XSD, làm hợp đồng kém rõ ràng và tăng khả năng hai hệ thống hiểu khác nhau.
+**Typical mistake:** declaring every field as `xs:string` and parsing ad hoc in application code. That sacrifices automatic XSD checks, makes contracts vague, and increases the chance of mismatched interpretations across systems.
 
-## 3. Kiểu số nguyên trong XML Schema
+## 3. Integer Types in XML Schema
 
-### 3.1. Các kiểu thường gặp
+### 3.1. Common Types
 
-XML Schema hỗ trợ kiểu số nguyên với độ rộng và dấu khác nhau:
+XML Schema supports integer types of different widths and signedness:
 
-| Kiểu XSD | Miền giá trị / đặc tính | Ví dụ sử dụng | Ánh xạ JAXB/Java thường gặp |
+| XSD Type | Value Range / Properties | Example Usage | Typical JAXB/Java Mapping |
 |---|---|---|---|
-| `xs:byte` | −128 đến 127 | Mã cấp độ nhỏ nếu thực sự là số | `byte`/`Byte` |
-| `xs:short` | −32.768 đến 32.767 | Một số bộ đếm có giới hạn | `short`/`Short` |
-| `xs:int` | −2.147.483.648 đến 2.147.483.647 | Số thứ tự, số lượng trong phạm vi rõ | `int`/`Integer` |
-| `xs:long` | −2⁶³ đến 2⁶³−1 | Bộ đếm lớn, một số ID dạng số thật | `long`/`Long` |
-| `xs:integer` | Số nguyên chính xác, không cố định giới hạn 32/64 bit | Giá trị có thể vượt `long` | `BigInteger` |
-| `xs:nonNegativeInteger` | Số nguyên ≥ 0 | Số hàng lỗi, số lượng đã xử lý | Thường `BigInteger` |
-| `xs:positiveInteger` | Số nguyên > 0 | Số lượng đặt hàng | Thường `BigInteger` |
-| `xs:unsignedInt` | 0 đến 4.294.967.295 | Số nguyên không âm có giới hạn 32 bit unsigned | Thường `long`/`Long` |
-| `xs:unsignedLong` | 0 đến 2⁶⁴−1 | Bộ đếm unsigned rất lớn | Thường `BigInteger` |
+| `xs:byte` | −128 to 127 | Small numeric level code if truly numeric | `byte`/`Byte` |
+| `xs:short` | −32,768 to 32,767 | Bounded small counters | `short`/`Short` |
+| `xs:int` | −2,147,483,648 to 2,147,483,647 | Sequence numbers, bounded quantities | `int`/`Integer` |
+| `xs:long` | −2⁶³ to 2⁶³−1 | Large counters, truly numeric IDs | `long`/`Long` |
+| `xs:integer` | Exact arbitrary-precision integer (not fixed 32/64-bit) | Values that may exceed `long` | `BigInteger` |
+| `xs:nonNegativeInteger` | Integer ≥ 0 | Failed row count, processed count | Usually `BigInteger` |
+| `xs:positiveInteger` | Integer > 0 | Order quantity | Usually `BigInteger` |
+| `xs:unsignedInt` | 0 to 4,294,967,295 | 32-bit unsigned non-negative integer | Usually `long`/`Long` |
+| `xs:unsignedLong` | 0 to 2⁶⁴−1 | Very large unsigned counter | Usually `BigInteger` |
 
-Các kiểu Java là ánh xạ **thông dụng**, không phải cam kết áp dụng nguyên xi cho mọi XJC/JAXB generator. Tùy cấu hình binding, `minOccurs`, `nillable`, `JAXBElement` và công cụ sinh mã, property có thể là primitive, wrapper hoặc kiểu khác.
+These Java types are **common** mappings, not guarantees for every XJC/JAXB generator. Depending on binding customization, `minOccurs`, `nillable`, `JAXBElement`, and the generator tool, a property may be a primitive, wrapper, or other type.
 
-Nếu một `orderId` có dạng `"000123"` thì đây là **mã**, không phải số để cộng/trừ. Dùng `xs:string` với quy tắc pattern/length thích hợp, vì chuyển thành số nguyên có thể làm mất số 0 ở đầu.
+If an `orderId` looks like `"000123"`, it is an **identifier**, not a number for arithmetic. Use `xs:string` with suitable pattern/length rules, because parsing it as an integer strips leading zeros.
 
-### 3.2. Ràng buộc bằng facets
+### 3.2. Constraining with Facets
 
-Thay vì để mọi giá trị từ 1 đến một số nguyên không giới hạn, hãy biểu diễn giới hạn đã được nghiệp vụ chấp nhận:
+Instead of leaving values unbounded from 1 to infinity, express business-approved limits:
 
 ```xml
 <xs:simpleType name="OrderQuantity">
@@ -66,24 +66,24 @@ Thay vì để mọi giá trị từ 1 đến một số nguyên không giới h
 </xs:simpleType>
 ```
 
-Kiểu này cho phép các giá trị nguyên từ 1 đến 1.000.000, nhưng không cho phép 0, −1 hoặc phần thập phân.
+This type allows integers from 1 through 1,000,000, while rejecting 0, −1, or fractional numbers.
 
-Một số facet cơ bản:
+Key facets:
 
-| Facet | Ý nghĩa |
+| Facet | Meaning |
 |---|---|
-| `minInclusive` / `maxInclusive` | Cận có bao gồm giá trị biên |
-| `minExclusive` / `maxExclusive` | Cận không bao gồm giá trị biên |
-| `totalDigits` | Giới hạn số chữ số của giá trị decimal/kiểu số nguyên liên quan |
-| `fractionDigits` | Giới hạn số chữ số phần thập phân theo **giá trị số**, không phải quy tắc trình bày cố định |
-| `enumeration` | Chỉ cho một tập giá trị được liệt kê |
-| `pattern` | Ràng buộc biểu diễn dạng chuỗi theo cú pháp regex của XSD |
+| `minInclusive` / `maxInclusive` | Bounds including endpoints |
+| `minExclusive` / `maxExclusive` | Bounds excluding endpoints |
+| `totalDigits` | Caps total significant digits for decimal/integer derivatives |
+| `fractionDigits` | Caps fractional digits by **numeric value**, not fixed display formatting |
+| `enumeration` | Restricts to an explicit set of allowed values |
+| `pattern` | Restricts lexical string representation using XSD regex syntax |
 
-Giới hạn schema không thay thế mọi bất biến nghiệp vụ. Ví dụ `OrderQuantity` nằm trong khoảng cho phép nhưng chưa chắc tồn kho đáp ứng được. Ngoài ra, cần thống nhất liệu việc tăng `maxInclusive` có ảnh hưởng đến client cũ hay không, nhất là khi client sinh kiểu Java nhỏ hơn hoặc có validation riêng.
+Schema bounds do not replace every business invariant. For instance, `OrderQuantity` may be within range yet exceed current stock. Also check whether raising `maxInclusive` impacts existing clients, especially if clients bind to smaller Java types or run their own validation.
 
-### 3.3. Chọn `BigInteger` hay `int` trong Java
+### 3.3. Choosing `BigInteger` vs. `int` in Java
 
-Nếu XJC sinh `BigInteger` cho `xs:positiveInteger`, không nên ép về `int` bằng cách cắt giá trị:
+If XJC generates `BigInteger` for `xs:positiveInteger`, never truncate it blindly to `int`:
 
 ```java
 import java.math.BigInteger;
@@ -93,47 +93,47 @@ if (quantity == null) {
     throw new IllegalArgumentException("quantity is required");
 }
 
-// Ném ArithmeticException nếu giá trị vượt phạm vi int.
+// Throws ArithmeticException if value exceeds int range.
 int quantityForDomain = quantity.intValueExact();
 ```
 
-Đây là ví dụ sau khi JAXB đã unmarshal request và hệ thống đã xác định kiểu miền Java mong muốn. Khi chuyển từ kiểu số lớn sang kiểu nhỏ, dùng phép kiểm tra range tường minh; không bỏ mất phần dữ liệu cao một cách âm thầm.
+This example occurs after JAXB has unmarshaled the request and the application knows its target domain type. When narrowing from a larger numeric type to a smaller one, use explicit range checks rather than silently discarding high bits.
 
-## 4. `xs:decimal`, `xs:float` và `xs:double` khác nhau thế nào?
+## 4. How Do `xs:decimal`, `xs:float`, and `xs:double` Differ?
 
-### 4.1. `xs:decimal` biểu diễn số thập phân chính xác
+### 4.1. `xs:decimal` Represents Exact Decimal Numbers
 
-`xs:decimal` mô tả các giá trị dạng thập phân, ví dụ `149.50`, `0.125`, `-12.75`. Nó **không cần phép biểu diễn nhị phân xấp xỉ** như IEEE 754. Trong JAXB, kiểu này thường ánh xạ sang `java.math.BigDecimal`.
+`xs:decimal` models base-10 decimal numbers like `149.50`, `0.125`, and `-12.75`. It **avoids binary floating-point approximation** such as IEEE 754. In JAXB, it normally maps to `java.math.BigDecimal`.
 
-Chú ý cú pháp XML Schema 1.0: `149.50`, `-0.25` là các ví dụ hợp lệ; notation khoa học như `1.2E3` **không phải lexical form hợp lệ của `xs:decimal`**. Nếu hợp đồng cần truyền các giá trị khoa học có exponent hoặc `NaN`/`INF`, hãy cân nhắc kiểu khác và nói rõ ý nghĩa của chúng.
+Note XML Schema 1.0 syntax: `149.50` and `-0.25` are valid; scientific notation like `1.2E3` is **not a valid lexical form of `xs:decimal`**. If a contract must transmit scientific exponents or `NaN`/`INF`, choose another type and document its semantics.
 
-### 4.2. `xs:float`/`xs:double` biểu diễn số thực dấu phẩy động
+### 4.2. `xs:float`/`xs:double` Represent Binary Floating-Point Numbers
 
-`xs:float` và `xs:double` theo mô hình IEEE 754, phù hợp với nhiều phép đo khoa học, thống kê hoặc dữ liệu mà sai số xấp xỉ được chấp nhận. Chúng hỗ trợ các giá trị đặc biệt như `INF`, `-INF`, `NaN` theo quy tắc XML Schema.
+`xs:float` and `xs:double` follow IEEE 754, suiting scientific measurements, statistics, or data where approximation error is acceptable. They support special values `INF`, `-INF`, and `NaN` per XML Schema rules.
 
-Tuy nhiên, các số thập phân như `0.1` thường không được biểu diễn chính xác dưới dạng dấu phẩy động nhị phân. Ví dụ trong Java:
+However, decimals like `0.1` usually cannot be represented exactly in binary floating point. In Java:
 
 ```java
-System.out.println(0.1 + 0.2); // Có thể in 0.30000000000000004
+System.out.println(0.1 + 0.2); // May print 0.30000000000000004
 ```
 
-Vì thế:
+Therefore:
 
-| Dữ liệu | Kiểu XSD nên xem xét | Kiểu domain Java |
+| Data | XSD Type to Consider | Java Domain Type |
 |---|---|---|
-| Giá bán, số tiền đã thanh toán | `xs:decimal` | `BigDecimal` |
-| Thuế suất cần lưu chính xác theo hệ thập phân | `xs:decimal` | `BigDecimal` |
-| Khối lượng/sai số đo khoa học cần floating-point | `xs:float` hoặc `xs:double` | `float`/`double` |
-| Số lượng nguyên | `xs:positiveInteger`, `xs:int`, ... | `BigInteger`/`int`/`long` tùy range |
-| Mã hóa đơn có số 0 đầu | `xs:string` | `String` |
+| Price, paid monetary amount | `xs:decimal` | `BigDecimal` |
+| Tax rate needing exact decimal representation | `xs:decimal` | `BigDecimal` |
+| Scientific weight/tolerance allowing floating point | `xs:float` or `xs:double` | `float`/`double` |
+| Whole-number quantity | `xs:positiveInteger`, `xs:int`, etc. | `BigInteger`/`int`/`long` per range |
+| Invoice code with leading zeros | `xs:string` | `String` |
 
-Đừng chọn `xs:double` cho tiền chỉ vì nó dễ dùng để tính toán. Ngay cả khi XSD dùng `xs:decimal`, code Java vẫn có thể làm mất chính xác nếu chuyển qua `double` ở giữa.
+Never pick `xs:double` for money just because arithmetic operators are convenient. Even when the XSD uses `xs:decimal`, Java code can still lose precision if converted through `double` mid-pipeline.
 
-## 5. Thiết kế decimal cho tiền: precision, scale và chính sách làm tròn
+## 5. Designing Decimal for Money: Precision, Scale, and Rounding Policies
 
-### 5.1. Ví dụ XSD cho một hợp đồng thanh toán hai chữ số thập phân
+### 5.1. Example XSD for a Two-Decimal Payment Contract
 
-Giả sử hợp đồng minh họa **chỉ hỗ trợ USD và EUR** và lưu số tiền theo quy tắc tối đa hai chữ số sau dấu chấm:
+Suppose an illustrative contract **supports only USD and EUR** and stores amounts to at most two decimal places:
 
 ```xml
 <xs:simpleType name="MoneyAmount">
@@ -152,18 +152,18 @@ Giả sử hợp đồng minh họa **chỉ hỗ trợ USD và EUR** và lưu s�
 </xs:simpleType>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `totalDigits=16` giới hạn tổng số chữ số có nghĩa của giá trị; nó không có nghĩa chuỗi XML phải dài đúng 16 ký tự.
-- `fractionDigits=2` giới hạn **độ chính xác phần thập phân của giá trị**. Không nên dựa vào facet này để buộc XML luôn trình bày đúng hai ký tự sau dấu chấm: `149.5` và `149.50` có cùng giá trị thập phân và đều biểu diễn được chính xác tới hai chữ số.
-- `minInclusive=0` không cho phép số âm. Nếu hệ thống có khoản hoàn tiền hoặc điều chỉnh âm, hãy mô hình hóa nghiệp vụ riêng hoặc thiết kế kiểu cho phép giá trị âm theo chủ đích.
-- `CurrencyCode` giới hạn hai đồng tiền cho ví dụ; khi muốn mở rộng đồng tiền, phải quản lý tương thích với các client sử dụng enum sinh từ schema.
+- `totalDigits=16` limits total significant digits in the value; it does not mean the XML string must be 16 characters long.
+- `fractionDigits=2` caps the **value's fractional precision**. Do not rely on this facet to force XML to always print two digits after the decimal point: `149.5` and `149.50` share the same decimal value and both are exact to two decimal places.
+- `minInclusive=0` forbids negative numbers. If the system handles refunds or negative adjustments, model them explicitly or intentionally permit negative values.
+- `CurrencyCode` limits this example to two currencies; adding more currencies later requires managing compatibility with clients using schema-generated enums.
 
-**Không nên dùng mặc định `fractionDigits=2` cho mọi loại tiền.** Các đồng tiền và phép tính tài chính có quy tắc đơn vị nhỏ nhất, precision nội bộ và rounding khác nhau. Một số phép tính phí/tỷ giá còn cần nhiều chữ số hơn số tiền quyết toán. Nếu hợp đồng hỗ trợ nhiều đồng tiền, cần ghi rõ chính sách scale **theo currency và từng loại amount**, đồng thời quyết định kiểm soát ở XSD hay tầng nghiệp vụ.
+**Do not default to `fractionDigits=2` for every currency.** Currencies and financial calculations vary in minor units, internal precision, and rounding rules. Fee or FX rate calculations often require more fractional digits than settlement amounts. If a contract supports multiple currencies, document scale policies **by currency and amount role**, and decide whether to enforce them in XSD or business logic.
 
-### 5.2. `BigDecimal` dùng thế nào cho an toàn?
+### 5.2. How to Use `BigDecimal` Safely
 
-`BigDecimal` lưu số thập phân với phần unscaled value và scale; không sử dụng biểu diễn floating-point nhị phân cho giá trị được tạo từ chuỗi decimal.
+`BigDecimal` stores an exact unscaled integer and scale, avoiding binary floating-point representation for values constructed from decimal strings.
 
 ```java
 import java.math.BigDecimal;
@@ -172,72 +172,72 @@ import java.math.RoundingMode;
 BigDecimal correct = new BigDecimal("149.50");
 BigDecimal alsoCorrect = BigDecimal.valueOf(149.50);
 
-// Tránh dùng BigDecimal(double) trực tiếp khi nguồn là giá trị tiền:
+// Avoid BigDecimal(double) directly when handling monetary values:
 BigDecimal risky = new BigDecimal(0.1);
 
-// Chỉ chấp nhận giá trị biểu diễn được chính xác với 2 chữ số thập phân.
+// Accept only values exactly representable with 2 decimal places.
 BigDecimal amountForSettlement =
         correct.setScale(2, RoundingMode.UNNECESSARY);
 
-// Ví dụ chính sách làm tròn minh họa, phải được business phê duyệt:
+// Illustrative rounding policy; must be approved by business rules:
 BigDecimal tax = correct.multiply(new BigDecimal("0.075"))
         .setScale(2, RoundingMode.HALF_EVEN);
 ```
 
-`BigDecimal.valueOf(double)` thường an toàn hơn `new BigDecimal(double)` khi giá trị double đã có sẵn vì nó dùng cách biểu diễn chuỗi tương ứng, nhưng **không khôi phục được độ chính xác đã mất trước đó**. Với dữ liệu tiền từ bên ngoài, ưu tiên parse trực tiếp chuỗi decimal hoặc giữ `BigDecimal` do JAXB sinh.
+`BigDecimal.valueOf(double)` is generally safer than `new BigDecimal(double)` when you already have a `double` because it uses its canonical string form, yet **it cannot recover precision already lost earlier**. For incoming money data, parse decimal strings directly or preserve the `BigDecimal` produced by JAXB.
 
-Hai lưu ý khi làm việc với `BigDecimal`:
+Two pitfalls when working with `BigDecimal`:
 
-1. `new BigDecimal("1.0").equals(new BigDecimal("1.00"))` trả `false` vì scale khác nhau; `compareTo(...) == 0` so sánh giá trị số. Hợp đồng phải quyết định có yêu cầu canonical format hay không.
-2. Phép chia có thể cho kết quả thập phân vô hạn. Dùng `divide(..., scale, roundingMode)` hoặc `MathContext` theo chính sách nghiệp vụ; không dựa vào rounding mặc định mơ hồ.
+1. `new BigDecimal("1.0").equals(new BigDecimal("1.00"))` returns `false` because their scales differ; `compareTo(...) == 0` compares numeric values. Contracts must decide whether canonical scale formatting is required.
+2. Division can yield non-terminating decimals. Use `divide(..., scale, roundingMode)` or `MathContext` per business policy; never rely on vague defaults.
 
-### 5.3. Kiểm tra các tình huống biên
+### 5.3. Checking Edge Cases
 
-| Giá trị XML | `xs:decimal` + `fractionDigits=2` | Lưu ý |
+| XML Value | `xs:decimal` + `fractionDigits=2` | Notes |
 |---|---|---|
-| `149.50` | Hợp lệ | Biểu diễn giá trị tiền ví dụ. |
-| `149.5` | Hợp lệ | Không có yêu cầu trình bày hai chữ số cố định. |
-| `149.5000` | Có thể hợp lệ vì phần số 0 cuối không tăng độ chính xác giá trị | Kiểm tra facet trên **giá trị**, đừng coi nó là regex kiểm tra số ký tự. |
-| `149.501` | Không hợp lệ | Có chữ số phần thập phân có nghĩa vượt giới hạn 2. |
-| `-1.00` | Không hợp lệ | Vi phạm `minInclusive=0`. |
-| `1E2` | Không hợp lệ đối với `xs:decimal` | Exponent không thuộc lexical space của decimal. |
-| `NaN` | Không hợp lệ đối với `xs:decimal` | Giá trị đặc biệt thuộc float/double, không phải money decimal. |
+| `149.50` | Valid | Sample money representation. |
+| `149.5` | Valid | No fixed two-digit display rule. |
+| `149.5000` | Can be valid because trailing zeros do not increase value precision | Facet checks **numeric value**, not raw character count like regex. |
+| `149.501` | Invalid | Significant fractional digits exceed 2. |
+| `-1.00` | Invalid | Violates `minInclusive=0`. |
+| `1E2` | Invalid for `xs:decimal` | Exponents are outside decimal's lexical space. |
+| `NaN` | Invalid for `xs:decimal` | Special float/double literal, not a money decimal. |
 
-Nếu đối tác yêu cầu **đúng hai chữ số sau dấu chấm trong XML**, đó là yêu cầu về biểu diễn chuỗi; nên mô tả rõ ràng và kiểm tra pattern/canonical serialization riêng. Đừng nhầm giữa giá trị số học và cách trình bày.
+If a partner mandates **exactly two digits after the decimal point in XML**, that is a lexical formatting rule; specify it explicitly and enforce it via pattern or canonical serialization. Never conflate arithmetic value with string presentation.
 
-## 6. Kiểu dữ liệu ngày và thời gian trong XSD
+## 6. Date and Time Types in XSD
 
-XML Schema cung cấp nhiều kiểu thời gian, mỗi kiểu có mục đích riêng:
+XML Schema provides several temporal types, each serving a distinct purpose:
 
-| Kiểu XSD | Biểu diễn | Dùng khi |
+| XSD Type | Representation | When to Use |
 |---|---|---|
-| `xs:date` | Ngày lịch, ví dụ `2026-11-27` | Ngày hạch toán, ngày giao hàng theo quy tắc địa phương. |
-| `xs:time` | Thời gian trong ngày, ví dụ `09:30:00` | Giờ mở cửa hoặc khung giờ hàng ngày, khi đã quy định timezone riêng. |
-| `xs:dateTime` | Ngày + giờ, ví dụ `2026-11-27T09:30:00+07:00` | Thời điểm xử lý/ghi nhận sự kiện có offset. |
-| `xs:gYearMonth` | Tháng/năm, ví dụ `2026-11` | Kỳ kế toán, chu kỳ tổng hợp. |
-| `xs:duration` | Khoảng thời gian, ví dụ `P1M` hoặc `PT30M` | Thời hạn; cần phân biệt “một tháng” với “30 ngày”. |
+| `xs:date` | Calendar date, e.g., `2026-11-27` | Accounting date, delivery date by local calendar rules. |
+| `xs:time` | Time of day, e.g., `09:30:00` | Opening hours or daily window, with timezone defined separately. |
+| `xs:dateTime` | Date + time, e.g., `2026-11-27T09:30:00+07:00` | Event processing/recording timestamp with offset. |
+| `xs:gYearMonth` | Month/year, e.g., `2026-11` | Accounting period, billing cycle. |
+| `xs:duration` | Time span, e.g., `P1M` or `PT30M` | Duration; distinguish "one calendar month" from "30 days." |
 
-`xs:dateTime` trong XML Schema 1.0 **cho phép không ghi timezone**. Ví dụ `2026-11-27T09:30:00` vẫn có thể đúng kiểu XSD nhưng **không xác định được một instant tuyệt đối** nếu thiếu quy ước về timezone.
+`xs:dateTime` in XML Schema 1.0 **allows omitting the timezone**. For example, `2026-11-27T09:30:00` is valid against bare `xs:dateTime` yet **cannot identify an absolute instant** without a timezone convention.
 
-### 6.1. Ngày lịch khác mốc thời gian tuyệt đối
+### 6.1. Calendar Dates vs. Absolute Instants
 
-Hãy phân biệt:
+Distinguish these carefully:
 
-**Ngày nghiệp vụ:** “Đơn hàng thuộc kỳ kế toán ngày 27/11/2026”. Đây là khái niệm lịch, thường biểu diễn bằng `xs:date`/`LocalDate`. Việc chuyển nó thành midnight UTC có thể làm lệch ngày nghiệp vụ.
+**Business date:** "Order belongs to accounting date 2026-11-27." This is a calendar concept, typically modeled with `xs:date`/`LocalDate`. Converting it to midnight UTC can shift the business date.
 
-**Thời điểm sự kiện:** “Thanh toán được ghi nhận vào lúc 09:00 ngày 27/11/2026 theo UTC+07:00”. Đây là một khoảnh khắc xác định được trên trục thời gian, nên dùng `xs:dateTime` **có offset hoặc Z**.
+**Event instant:** "Payment recorded at 09:00 on 2026-11-27 in UTC+07:00." This is a definite point on the timeline, so use `xs:dateTime` **with an offset or Z**.
 
-**Giờ theo lịch địa phương:** “Kho mở cửa lúc 09:00 mỗi ngày ở một khu vực”. `09:00` chưa đủ xác định một instant nếu không biết ngày và timezone khu vực. Đây thường là `LocalTime` + `ZoneId` + ngày áp dụng, không nên ép thành `Instant`.
+**Local wall-clock schedule:** "Warehouse opens at 09:00 daily in a region." `09:00` alone cannot identify an instant without a date and regional timezone. This is typically `LocalTime` + `ZoneId` + effective date—do not force it into `Instant`.
 
-Ba kiểu domain Java tương ứng:
+Three corresponding Java domain types:
 
-- `LocalDate`: ngày lịch không mang giờ và offset.
-- `Instant`: khoảnh khắc trên trục UTC, thích hợp cho audit, correlation và so thứ tự sự kiện.
-- `LocalTime` cùng `ZoneId` (và ngày khi cần): lịch hoạt động gắn với vùng địa lý.
+- `LocalDate`: calendar date without time or offset.
+- `Instant`: point on the UTC timeline, suited for auditing, correlation, and event ordering.
+- `LocalTime` with `ZoneId` (and date when needed): operating schedules tied to a geographic region.
 
-## 7. Offset không đồng nghĩa múi giờ khu vực
+## 7. An Offset Is Not a Regional Timezone
 
-Xét ba timestamp:
+Compare three timestamps:
 
 ```text
 2026-11-27T09:00:00+07:00
@@ -245,22 +245,22 @@ Xét ba timestamp:
 2026-11-27T09:00:00
 ```
 
-Hai dòng đầu cùng biểu diễn **một instant**. Dòng thứ ba không có offset; không được tự kết luận nó là giờ Hà Nội, UTC hay giờ của JVM.
+The first two represent the **exact same instant**. The third lacks an offset; never assume it means Hanoi time, UTC, or the JVM's local timezone.
 
-Với `xs:dateTime`, phần `Z` hoặc `+07:00` cho biết **độ lệch so với UTC tại thời điểm đó**. Nó **không cho biết đầy đủ timezone khu vực** như `Asia/Ho_Chi_Minh` hoặc `Europe/Paris`. Một zone ID chứa các quy tắc lịch sử và thay đổi giờ mùa hè mà một offset đơn lẻ không thể thể hiện.
+In `xs:dateTime`, `Z` or `+07:00` specifies **the offset from UTC at that instant**. It **does not identify a full regional timezone** such as `Asia/Ho_Chi_Minh` or `Europe/Paris`. A zone ID encodes historical transitions and daylight saving rules that a single numeric offset cannot express.
 
-| Dữ liệu cần trao đổi | Biểu diễn khuyến nghị | Vì sao |
+| Data Exchanged | Recommended Representation | Why |
 |---|---|---|
-| Thời điểm phát hành hóa đơn | `xs:dateTime` yêu cầu offset/`Z` | Client/server có thể chuyển về cùng một `Instant`. |
-| Ngày lập sổ theo lịch Việt Nam | `xs:date` + quy tắc vùng nghiệp vụ trong tài liệu | Tránh bị lệch ngày do chuẩn hóa timezone. |
-| Lịch hẹn “09:00 ngày 15/04 tại Paris” | Ngày địa phương + giờ địa phương + IANA zone ID | Có thể xác định offset theo quy tắc của khu vực tại ngày đó. |
-| Thời lượng 45 phút | `xs:duration` dạng `PT45M` hoặc giá trị giây rõ đơn vị | Không phải timestamp và không cần offset. |
+| Invoice issuance timestamp | `xs:dateTime` requiring offset/`Z` | Client and server normalize unambiguously to one `Instant`. |
+| Vietnam accounting book date | `xs:date` + business region rule in docs | Prevents date shifts caused by timezone conversion. |
+| Appointment "09:00 on Apr 15 in Paris" | Local date + local time + IANA zone ID | Lets systems resolve the proper regional offset on that date. |
+| 45-minute duration | `xs:duration` (`PT45M`) or explicit seconds | Not a timestamp and requires no offset. |
 
-**Đặc biệt với lịch tương lai:** không thay `Europe/Paris` bằng một offset cố định như `+01:00` nếu hệ thống cần áp dụng quy tắc mùa hè tại thời điểm diễn ra. Với một instant đã xảy ra, offset thường đủ để xác định mốc thời gian; với lịch theo vùng, cần giữ zone ID.
+**Especially for future schedules:** never replace `Europe/Paris` with a fixed offset like `+01:00` if daylight saving rules apply on the target date. For a past instant, an offset suffices to pinpoint the moment; for regional schedules, retain the zone ID.
 
-### 7.1. Làm thế nào yêu cầu timezone trong hợp đồng?
+### 7.1. How to Require a Timezone in the Contract
 
-Với `xs:dateTime` của XSD 1.0, timezone là tùy chọn. Có thể tạo kiểu dẫn xuất có pattern yêu cầu hậu tố offset hoặc `Z`:
+In XSD 1.0 `xs:dateTime`, the timezone is optional. You can derive a type with a pattern requiring an offset or `Z` suffix:
 
 ```xml
 <xs:simpleType name="OffsetDateTime">
@@ -270,27 +270,27 @@ Với `xs:dateTime` của XSD 1.0, timezone là tùy chọn. Có thể tạo ki�
 </xs:simpleType>
 ```
 
-Ở đây base `xs:dateTime` vẫn kiểm tra cú pháp và giới hạn thời gian, còn pattern yêu cầu có hậu tố timezone. Đây là một ràng buộc ví dụ cho stack XSD 1.0; hãy kiểm chứng với validator thực tế của cả hai bên, đồng thời thống nhất quy tắc UTC hay chấp nhận các offset khác nhau.
+Here base `xs:dateTime` still validates syntax and calendar bounds, while the pattern requires a timezone suffix. This is an example constraint for XSD 1.0 stacks; verify it with real validators on both sides and agree whether UTC or arbitrary offsets are accepted.
 
-Trong XSD 1.1 có khái niệm `explicitTimezone` và `xs:dateTimeStamp` yêu cầu timezone, nhưng **không nên mặc định Spring-WS, XJC/JAXB và mọi client SOAP hỗ trợ XSD 1.1**. Với hệ sinh thái chỉ hỗ trợ XSD 1.0, dùng restriction phù hợp và kiểm tra ở application boundary.
+XSD 1.1 introduces `explicitTimezone` and `xs:dateTimeStamp` requiring timezones, yet **never assume Spring-WS, XJC/JAXB, and all SOAP clients support XSD 1.1**. On XSD 1.0 ecosystems, use an appropriate restriction and enforce checks at the application boundary.
 
-Đối với hệ thống có yêu cầu chuẩn hóa, có thể quy ước:
+For systems requiring normalization, adopt a clear policy:
 
-> Mỗi thời điểm sự kiện phải mang offset hợp lệ; server chuyển về UTC để lưu/so sánh, nhưng không tự diễn giải timestamp thiếu offset bằng timezone mặc định của máy.
+> Every event timestamp must carry a valid offset; the server converts it to UTC for storage/comparison, and never guesses a timezone from the host machine for timestamps missing an offset.
 
-Nếu chỉ chấp nhận biểu diễn `Z`, cần công bố yêu cầu lexical đó và kiểm tra khi unmarshalling/validation. Có offset rõ ràng **không đồng nghĩa** bắt buộc mọi producer gửi cùng một dạng chuỗi.
+If only `Z` is permitted, publish that lexical requirement explicitly and enforce it during unmarshaling/validation. Requiring an explicit offset **does not automatically mean** every producer must format with `Z` unless specified.
 
-## 8. Thiết kế XSD đầy đủ cho request thanh toán
+## 8. Complete XSD Design for a Payment Request
 
-Giả sử hợp đồng `RecordPayment` ghi nhận một khoản thanh toán bằng USD hoặc EUR, có số lượng tham chiếu, ngày nghiệp vụ và thời điểm phát sinh. Ta thống nhất:
+Suppose `RecordPayment` records a payment in USD or EUR, with reference quantity, business date, and occurrence timestamp. We agree:
 
-1. `quantity` là số nguyên dương, tối đa một triệu.
-2. `amount` là số decimal không âm, tối đa 16 chữ số có nghĩa và tối đa hai chữ số thập phân.
-3. `currency` chỉ nhận `USD` hoặc `EUR` trong phiên bản hợp đồng này.
-4. `occurredAt` phải có timezone để ánh xạ thành một instant.
-5. `businessDate` là **ngày lịch**, không tự thay bằng thời điểm 00:00 UTC.
+1. `quantity` is a positive integer up to one million.
+2. `amount` is a non-negative decimal with up to 16 significant digits and up to 2 fractional digits.
+3. `currency` accepts only `USD` or `EUR` in this contract version.
+4. `occurredAt` must include a timezone to map unambiguously to an instant.
+5. `businessDate` is a **calendar date**, never converted to `00:00 UTC`.
 
-File `payment.xsd` minh họa:
+Illustrative `payment.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -350,9 +350,9 @@ File `payment.xsd` minh họa:
 </xs:schema>
 ```
 
-Các kiểu simpleType và phần tử toàn cục giúp schema có thể dùng để tạo WSDL hoặc quản lý WSDL tĩnh. Với Spring-WS, một cấu hình `DefaultWsdl11Definition` có thể suy ra operation `RecordPayment` theo convention hậu tố `Request` và `Response`; nếu hợp đồng doanh nghiệp quy định binding, SOAPAction hoặc fault đặc thù, cần review WSDL thực tế hoặc công bố WSDL tĩnh đã thống nhất.
+Named `simpleType`s and global elements allow generating WSDLs or maintaining static WSDLs. In Spring-WS, `DefaultWsdl11Definition` can infer a `RecordPayment` operation from the `Request` and `Response` suffixes; if enterprise contracts mandate custom bindings, `SOAPAction`, or custom faults, review the generated WSDL or publish an agreed static WSDL.
 
-### 8.1. Request SOAP mẫu
+### 8.1. Sample SOAP Request
 
 ```xml
 <soap:Envelope
@@ -372,7 +372,7 @@ Các kiểu simpleType và phần tử toàn cục giúp schema có thể dùng 
 </soap:Envelope>
 ```
 
-Ví dụ phản hồi:
+Sample response:
 
 ```xml
 <soap:Envelope
@@ -387,31 +387,31 @@ Ví dụ phản hồi:
 </soap:Envelope>
 ```
 
-Ở đây `occurredAt` là thời điểm nghiệp vụ do bên gửi công bố, còn `acceptedAt` là thời điểm server ghi nhận chấp nhận yêu cầu. Hai khái niệm khác nhau dù đều có kiểu `xs:dateTime`.
+Here `occurredAt` is the business event time declared by the sender, while `acceptedAt` is the timestamp when the server accepted the request. They are distinct concepts despite sharing `xs:dateTime`.
 
-**Ranh giới của XSD:** schema này chưa chứng minh người gọi có quyền ghi nhận thanh toán, `clientRequestId` có bị dùng trùng hay không, ngày nghiệp vụ có đang mở sổ, tỷ giá có hợp lệ hoặc số tiền có khớp chứng từ. Những điều đó thuộc application service, interceptor và logic nghiệp vụ.
+**XSD boundaries:** this schema does not verify whether the caller is authorized to record payments, whether `clientRequestId` is duplicated, whether the accounting period is open, whether exchange rates are valid, or whether the amount matches supporting documents. Those belong in the application service, interceptors, and business logic.
 
-## 9. Ánh xạ JAXB: từ XML Schema sang Java
+## 9. JAXB Mapping: From XML Schema to Java
 
-Trong triển khai Spring Web Services theo hướng contract-first, XSD được đưa vào công cụ sinh lớp JAXB/XJC. Kết quả chịu ảnh hưởng của phiên bản JAXB và binding customization, nhưng các ánh xạ thường gặp là:
+In contract-first Spring Web Services, the XSD feeds JAXB/XJC class generation. Output depends on the JAXB version and binding customizations, but common mappings are:
 
-| XSD | JAXB mặc định thường gặp | Kiểu domain Java nên cân nhắc |
+| XSD | Common Default JAXB | Java Domain Type to Consider |
 |---|---|---|
-| `xs:string` | `String` | `String` hoặc value object định danh |
-| `xs:int`, `xs:long` | `int`/`long` hoặc wrapper | `int`/`long` phù hợp giới hạn nghiệp vụ |
-| `xs:integer`, `xs:positiveInteger` | `BigInteger` | `BigInteger` hoặc số nguyên nhỏ hơn có kiểm tra range |
-| `xs:decimal` | `BigDecimal` | `BigDecimal`, value object `Money`/`Amount` |
-| `xs:float`/`xs:double` | `float`/`double` | Chỉ dùng khi chấp nhận sai số nhị phân |
-| `xs:date` | `XMLGregorianCalendar` | `LocalDate` cho ngày lịch |
-| `xs:time` | `XMLGregorianCalendar` | `LocalTime`/`OffsetTime` tùy semantics |
-| `xs:dateTime` | `XMLGregorianCalendar` | `Instant` nếu offset bắt buộc; `OffsetDateTime` nếu cần giữ offset |
-| `xs:duration` | Kiểu `javax.xml.datatype.Duration` trong nhiều binding | `Duration` cho lượng thời gian cố định, `Period` cho kỳ lịch nếu phù hợp |
+| `xs:string` | `String` | `String` or identifier value object |
+| `xs:int`, `xs:long` | `int`/`long` or wrappers | `int`/`long` matching business bounds |
+| `xs:integer`, `xs:positiveInteger` | `BigInteger` | `BigInteger` or smaller integer with range checks |
+| `xs:decimal` | `BigDecimal` | `BigDecimal`, `Money`/`Amount` value object |
+| `xs:float`/`xs:double` | `float`/`double` | Only when binary approximation is acceptable |
+| `xs:date` | `XMLGregorianCalendar` | `LocalDate` for calendar dates |
+| `xs:time` | `XMLGregorianCalendar` | `LocalTime`/`OffsetTime` per semantics |
+| `xs:dateTime` | `XMLGregorianCalendar` | `Instant` if offset required; `OffsetDateTime` if offset must be retained |
+| `xs:duration` | `javax.xml.datatype.Duration` in many bindings | `Duration` for fixed time amounts, `Period` for calendar periods if appropriate |
 
-**Lưu ý về package:** các stack Jakarta JAXB mới dùng `jakarta.xml.bind.*`, trong khi `XMLGregorianCalendar` và `DatatypeFactory` vẫn thuộc `javax.xml.datatype.*` của JDK. Điều này không phải dấu hiệu dùng JAXB đời cũ. Khi dùng Spring Boot 3+/Spring-WS tương ứng, cần tránh lẫn các JAXB dependency `javax.xml.bind.*` cũ với Jakarta runtime mới.
+**Package note:** modern Jakarta JAXB stacks use `jakarta.xml.bind.*`, while `XMLGregorianCalendar` and `DatatypeFactory` remain in the JDK's `javax.xml.datatype.*` package. This does not indicate legacy JAXB. When using Spring Boot 3+/Spring-WS, avoid mixing legacy `javax.xml.bind.*` dependencies into a Jakarta runtime.
 
-### 9.1. Sinh mã không thay thế domain model
+### 9.1. Code Generation Does Not Replace the Domain Model
 
-Một lớp JAXB `RecordPaymentRequest` có nhiệm vụ phản ánh XML đã công bố. Business service có thể sử dụng command riêng:
+A JAXB `RecordPaymentRequest` class exists to reflect the published XML contract. Business services can use a dedicated command:
 
 ```java
 import java.math.BigDecimal;
@@ -428,16 +428,16 @@ public record RecordPaymentCommand(
 }
 ```
 
-Tách **JAXB contract object** và **domain/application command** giúp:
+Separating **JAXB contract objects** from **domain/application commands** helps:
 
-- Giữ ổn định XSD/WSDL dù domain được cải tiến.
-- Kiểm tra thêm nghĩa vụ nghiệp vụ sau schema validation.
-- Áp dụng kiểu Java thích hợp: `Instant` cho event, `LocalDate` cho ngày hạch toán.
-- Hạn chế tác động khi công cụ sinh mã JAXB thay đổi property type hoặc package.
+- Keep XSD/WSDL stable as the domain model evolves.
+- Enforce additional business invariants after schema validation.
+- Use idiomatic Java types: `Instant` for events, `LocalDate` for accounting dates.
+- Limit blast radius if JAXB codegen changes property types or packages.
 
-## 10. Chuyển `XMLGregorianCalendar` sang `java.time` an toàn
+## 10. Safely Converting `XMLGregorianCalendar` to `java.time`
 
-Giả sử JAXB đã sinh các getter `getOccurredAt()`, `getBusinessDate()`, `getAmount()` và `getQuantity()`. Ví dụ mapper dưới đây thể hiện điểm cần kiểm tra khi chuyển đổi. Nó **không** tự thay thế toàn bộ validation hay authorization:
+Suppose JAXB generated `getOccurredAt()`, `getBusinessDate()`, `getAmount()`, and `getQuantity()`. The mapper below highlights key checks during conversion. It does **not** replace full validation or authorization:
 
 ```java
 import java.math.BigDecimal;
@@ -465,7 +465,7 @@ public final class XmlValueMapper {
         if (source == null || source.signum() < 0) {
             throw new IllegalArgumentException("amount must be non-negative");
         }
-        // Không tự làm tròn dữ liệu bên gửi nếu hợp đồng yêu cầu chính xác.
+        // Do not silently round sender data if the contract requires exact precision.
         return source.setScale(2, RoundingMode.UNNECESSARY);
     }
 
@@ -475,8 +475,8 @@ public final class XmlValueMapper {
             throw new IllegalArgumentException("occurredAt needs a timezone");
         }
 
-        // Ví dụ cho timestamp nghiệp vụ thông thường, năm dương và
-        // độ chính xác tối đa nanosecond mà java.time hỗ trợ.
+        // Example for standard business timestamps, positive years, and
+        // up to nanosecond precision supported by java.time.
         return OffsetDateTime.parse(source.toXMLFormat()).toInstant();
     }
 
@@ -484,46 +484,46 @@ public final class XmlValueMapper {
         if (source == null) {
             throw new IllegalArgumentException("businessDate is required");
         }
-        // Đọc ngày lịch trực tiếp; không chuyển sang UTC.
+        // Read calendar date directly; never convert to UTC.
         return LocalDate.of(
                 source.getYear(), source.getMonth(), source.getDay());
     }
 
     public static XMLGregorianCalendar fromInstant(Instant value)
             throws DatatypeConfigurationException {
-        // Instant.toString() có Z, không phụ thuộc timezone của máy.
+        // Instant.toString() uses Z, independent of machine timezone.
         return DatatypeFactory.newInstance()
                 .newXMLGregorianCalendar(value.toString());
     }
 }
 ```
 
-Phân tích:
+Analysis:
 
-1. `toQuantity` dùng `intValueExact()` để phát hiện tràn số nếu domain giới hạn `int`; `intValue()` thông thường có thể làm mất dữ liệu.
-2. `toSettlementAmount` dùng `UNNECESSARY` để từ chối phần thập phân không biểu diễn được chính xác với scale 2. Quy tắc business này minh họa cho hợp đồng USD/EUR ở trên, chưa phải chính sách cho mọi currency.
-3. `toInstant` **không suy đoán timezone** khi XML thiếu offset. Nó chuyển một `OffsetDateTime` thành mốc thời gian UTC.
-4. `toBusinessDate` giữ nguyên năm/tháng/ngày; lấy `xs:date` rồi ép về một instant có thể làm lệch ngày theo timezone.
-5. `fromInstant` biểu diễn một instant bằng chuỗi UTC có `Z` khi trả response.
+1. `toQuantity` uses `intValueExact()` to detect overflow when the domain restricts to `int`; plain `intValue()` silently truncates.
+2. `toSettlementAmount` uses `UNNECESSARY` to reject fractional digits that cannot be represented exactly at scale 2. This business rule illustrates the USD/EUR contract above, not a universal policy for all currencies.
+3. `toInstant` **refuses to guess a timezone** when XML lacks an offset. It converts an `OffsetDateTime` into a UTC instant.
+4. `toBusinessDate` preserves year/month/day directly; turning an `xs:date` into an instant can shift dates across timezones.
+5. `fromInstant` serializes an instant as a UTC string ending in `Z` on responses.
 
-**Giới hạn quan trọng:** phạm vi và phép biểu diễn ngày giờ của XML Schema và `java.time` không trùng hoàn toàn ở mọi trường hợp biên (ví dụ năm ngoài phạm vi ứng dụng, leap second hoặc độ chính xác phần giây vượt nanosecond). Với hệ thống nghiệp vụ thông thường, nên quy định rõ miền năm, độ chính xác timestamp và kiểm thử các giá trị biên. Không mặc định mọi lexical form hợp lệ của XML Schema đều chuyển được sang mọi kiểu `java.time`.
+**Important limitation:** XML Schema and `java.time` date/time domains and lexical rules do not match identically at every extreme edge case (e.g., extreme out-of-range years, leap seconds, or sub-nanosecond fractions). For typical business systems, specify acceptable year ranges and timestamp precision explicitly and test boundary values. Never assume every XSD-valid lexical form maps cleanly to every `java.time` type.
 
-### 10.1. Vì sao không chuyển thời gian bằng timezone mặc định của JVM?
+### 10.1. Why Not Convert Times Using the JVM Default Timezone?
 
-Những cách chuyển đổi kiểu sau dễ gây sai:
+The following pattern is prone to bugs:
 
 ```java
-// Sai về mặt hợp đồng nếu source thiếu timezone:
-// giả định mặc định hệ thống là timezone nghiệp vụ.
+// Contract-invalid if source lacks a timezone:
+// assumes the host machine default is the business timezone.
 // LocalDateTime.parse("2026-11-27T09:00:00")
 //              .atZone(ZoneId.systemDefault()).toInstant();
 ```
 
-Khi triển khai cùng phần mềm trên máy chạy UTC, máy chạy UTC+07 và máy chạy ở một timezone có daylight saving, kết quả có thể khác nhau. **Timezone phải đến từ hợp đồng hoặc quy tắc nghiệp vụ được khai báo**, không phải trạng thái ngẫu nhiên của máy chủ.
+Deploying the exact same code on a UTC server, a UTC+07 server, and a server in a daylight-saving timezone produces different results. **Timezones must come from the contract or documented business rules**, not accidental server configuration.
 
-### 10.2. Khi nào nên giữ `OffsetDateTime`?
+### 10.2. When Should You Preserve `OffsetDateTime`?
 
-Nếu consumer cần hiển thị lại chính offset mà đối tác đã gửi, value object có thể chứa `OffsetDateTime` hoặc lưu thêm metadata offset. Nếu chỉ cần so thứ tự/thời gian tuyệt đối, `Instant` thường đủ. Hai timestamp có offset khác nhau vẫn có thể cùng một instant:
+If consumers need to display the exact offset sent by the partner, the value object can hold `OffsetDateTime` or store offset metadata separately. If you only need timeline ordering and absolute instants, `Instant` is usually enough. Two timestamps with different offsets can still represent the same instant:
 
 ```java
 import java.time.OffsetDateTime;
@@ -535,32 +535,32 @@ System.out.println(a.toInstant().equals(b.toInstant())); // true
 System.out.println(a.equals(b));                         // false
 ```
 
-`OffsetDateTime.equals` xét cả local date-time và offset. Để so **cùng thời điểm**, hãy chuyển sang `Instant` hoặc dùng phép so theo timeline phù hợp.
+`OffsetDateTime.equals` compares both local date-time and offset. To compare **the same instant in time**, convert to `Instant` or use timeline-aware comparisons.
 
-### 10.3. Nếu muốn dùng `java.time` trực tiếp trong JAXB?
+### 10.3. What If You Want `java.time` Directly in JAXB?
 
-Có thể cấu hình binding customization hoặc `XmlAdapter` để ánh xạ kiểu generated JAXB sang Java time type. Tuy nhiên:
+You can configure binding customizations or an `XmlAdapter` to map generated JAXB fields directly to `java.time` types. However:
 
-- XSD là nguồn chân lý; đừng để binding mới âm thầm đổi `xs:dateTime` thành `xs:string` trong hợp đồng.
-- Adapter phải quy định rõ timezone khi unmarshal và định dạng khi marshal.
-- Không áp dụng cùng một adapter `Instant` cho `xs:date` và `xs:dateTime` vì semantics khác nhau.
-- Trước khi áp dụng, kiểm tra khả năng hỗ trợ của JAXB provider và generated code thực tế.
+- The XSD remains the source of truth; never let a binding quietly turn `xs:dateTime` into `xs:string` in the contract.
+- Adapters must explicitly define timezone behavior when unmarshaling and formatting when marshaling.
+- Never share a single `Instant` adapter across both `xs:date` and `xs:dateTime` because their semantics differ.
+- Before adopting adapters, verify support in your JAXB provider and inspect the actual generated code.
 
-Ở giai đoạn học contract-first, cách đơn giản và dễ kiểm soát là giữ generated classes theo XSD, dùng mapper chuyển chúng thành domain objects.
+While learning contract-first design, keeping generated classes aligned with XSD and converting them via an explicit mapper is simpler and easier to control.
 
-## 11. Dữ liệu thiếu, `nil` và giá trị 0 không giống nhau
+## 11. Absent Data, `nil`, and Zero Are Not the Same
 
-Giả sử hóa đơn chưa được quyết toán, `settledAmount` có thể chưa có giá trị.
+Suppose an invoice is not yet settled, so `settledAmount` does not yet have a value.
 
-Ba trạng thái cần phân biệt:
+Three states to distinguish:
 
-| Trạng thái XML | Ý nghĩa khả dĩ |
+| XML State | Possible Meaning |
 |---|---|
-| Không có phần tử `settledAmount` | Trường tùy chọn chưa được cung cấp (`minOccurs=0`). |
-| `<settledAmount xsi:nil="true"/>` | Phần tử hiện diện nhưng được đánh dấu nil; cần `nillable="true"` và quy tắc nghiệp vụ rõ ràng. |
-| `<settledAmount>0.00</settledAmount>` | Giá trị đã biết là số 0. |
+| `settledAmount` element omitted | Optional field not provided (`minOccurs=0`). |
+| `<settledAmount xsi:nil="true"/>` | Element present and explicitly marked nil; requires `nillable="true"` and clear business rules. |
+| `<settledAmount>0.00</settledAmount>` | Known value of zero. |
 
-Ví dụ:
+Example:
 
 ```xml
 <xs:element name="settledAmount"
@@ -569,85 +569,85 @@ Ví dụ:
             nillable="true"/>
 ```
 
-Việc cho cả “vắng mặt” và “nil” có thể làm contract phức tạp. Chỉ dùng khi hai trạng thái thực sự có ý nghĩa khác nhau. JAXB có thể sinh `JAXBElement`, wrapper hoặc `null` tùy cấu hình và binding; cần kiểm thử cách phân biệt trạng thái đầu vào. Đừng coi field không xuất hiện là `0.00` trừ khi đó là quy tắc nghiệp vụ công khai.
+Allowing both "absent" and "nil" complicates contracts. Only enable both when the two states truly carry distinct business meanings. JAXB may generate `JAXBElement`, wrappers, or `null` depending on bindings; test how incoming states are distinguished. Never treat an omitted field as `0.00` unless that is an explicit, published business rule.
 
-Tương tự, `xs:dateTime` không xuất hiện khác với một timestamp mơ hồ “hiện tại”. Server không nên tự điền `Instant.now()` cho dữ liệu thiếu nếu hợp đồng nói client phải gửi thời điểm phát sinh; có thể đặt một trường khác như `receivedAt` do server tạo.
+Likewise, an omitted `xs:dateTime` differs from an ambiguous "current time" fallback. The server should not quietly substitute `Instant.now()` for a missing client-originated timestamp if the contract requires the sender's event time; use a separate server-assigned field such as `receivedAt`.
 
-## 12. Validation: XSD, ứng dụng và SOAP Fault
+## 12. Validation: XSD, Application Logic, and SOAP Faults
 
-Thiết kế hợp đồng nên phân tách ba lớp kiểm tra:
+Contract design should separate three validation layers:
 
-| Lớp | Ví dụ kiểm tra | Điểm triển khai |
+| Layer | Validation Examples | Where Enforced |
 |---|---|---|
-| **XML/XSD** | `quantity > 0`, `amount` đúng decimal, `currency` nằm trong enum, `occurredAt` có offset | XML parser/schema validator, interceptor hoặc JAXB validator được cấu hình |
-| **Ánh xạ Java** | `BigInteger` chuyển sang `int` không tràn; timestamp chuyển thành `Instant`; domain giữ đúng scale | Mapper giữa JAXB và application service |
-| **Nghiệp vụ/bảo mật** | Client có quyền ghi thanh toán; request ID không trùng; ngày nghiệp vụ còn mở; amount khớp chứng từ | Application service, authorization và security policy |
+| **XML/XSD** | `quantity > 0`, valid decimal `amount`, `currency` in enum, `occurredAt` has offset | XML parser/schema validator, interceptor, or configured JAXB validator |
+| **Java Mapping** | `BigInteger` fits `int` without overflow; timestamp converts to `Instant`; domain preserves scale | Mapper between JAXB and application service |
+| **Business/Security** | Caller authorized to record payments; non-duplicate request ID; open business date; amount matches records | Application service, authorization, and security policy |
 
-Một ví dụ lỗi của SOAP contract:
+Example SOAP contract errors:
 
-- `<amount>1E3</amount>`: sai lexical form của `xs:decimal`.
-- `<amount>1.234</amount>`: vượt `fractionDigits=2`.
-- `<occurredAt>2026-11-27T09:00:00</occurredAt>`: base `xs:dateTime` chấp nhận thời gian không timezone, nhưng kiểu dẫn xuất `OffsetDateTime` ở ví dụ sẽ từ chối.
-- `<businessDate>2026-02-30</businessDate>`: không phải ngày lịch hợp lệ.
-- `<currency>JPY</currency>`: không được hợp đồng minh họa phiên bản này hỗ trợ.
-- XML đúng XSD nhưng người gọi không có quyền: lỗi nghiệp vụ/authorization, không phải lỗi schema.
+- `<amount>1E3</amount>`: invalid lexical form for `xs:decimal`.
+- `<amount>1.234</amount>`: exceeds `fractionDigits=2`.
+- `<occurredAt>2026-11-27T09:00:00</occurredAt>`: base `xs:dateTime` allows missing timezone, but the example's `OffsetDateTime` type rejects it.
+- `<businessDate>2026-02-30</businessDate>`: not a valid calendar date.
+- `<currency>JPY</currency>`: unsupported in this illustrative contract version.
+- Schema-valid XML from an unauthorized caller: business/authorization failure, not a schema error.
 
-Trong Spring-WS, `PayloadValidatingInterceptor` hỗ trợ kiểm tra payload theo XSD; các ngoại lệ có thể được ánh xạ thành SOAP Fault bằng cơ chế như `SoapFaultMappingExceptionResolver` hoặc exception resolver riêng. **Không mặc định JAXB tự validate XSD chỉ vì có lớp được sinh từ schema**: cần cấu hình validator/`Schema` thực tế trong pipeline.
+In Spring-WS, `PayloadValidatingInterceptor` validates payloads against XSD; exceptions can be mapped to SOAP Faults using mechanisms such as `SoapFaultMappingExceptionResolver` or a custom exception resolver. **Never assume JAXB automatically validates XSD just because classes were generated from the schema**: configure an explicit validator/`Schema` in the pipeline.
 
-SOAP Fault cần công bố mã và thông điệp ổn định, tránh đẩy stack trace/chi tiết nội bộ ra ngoài. Với SOAP 1.1 và SOAP 1.2, cú pháp và mã fault khác nhau; client phải nhận đúng phiên bản mà WSDL/binding đã thống nhất.
+SOAP Faults must expose stable fault codes and messages without leaking stack traces or internal details. SOAP 1.1 and SOAP 1.2 use different fault syntax and codes; clients must receive the exact version agreed in WSDL/bindings.
 
-## 13. An toàn XML và WS-Security khi có dữ liệu số/thời gian
+## 13. XML Security and WS-Security with Numeric/Temporal Data
 
-Các XML parser và JAXB marshaller cần cấu hình giới hạn **external entity, DTD, nguồn schema**, kích thước và độ sâu tài liệu phù hợp. XML chỉ chứa số và timestamp vẫn có thể mang payload tấn công dưới dạng DTD hoặc entity expansion; quy tắc `fractionDigits` không thay thế XML security.
+XML parsers and JAXB marshalers must be configured to restrict **external entities, DTDs, schema sources**, document size, and nesting depth. XML carrying only numbers and timestamps can still embed DTD or entity expansion attack payloads; `fractionDigits` does not substitute for XML security.
 
-Đối với doanh nghiệp cần WS-Security, phải tách:
+For enterprise systems requiring WS-Security, keep these distinct:
 
-- **Timestamp nghiệp vụ:** ví dụ `occurredAt` do đối tác khai báo trong SOAP Body; phục vụ tính toán và đối soát.
-- **WS-Security Timestamp:** thường nằm trong SOAP Header, dùng để giới hạn hiệu lực và kiểm soát replay theo policy.
-- **Thời điểm nhận tại server:** `acceptedAt`/audit timestamp do server ghi nhận.
+- **Business timestamp:** e.g., `occurredAt` declared by the partner in the SOAP Body, used for calculations and reconciliation.
+- **WS-Security Timestamp:** normally inside the SOAP Header, used for message validity windows and replay protection per security policy.
+- **Server receipt time:** `acceptedAt`/audit timestamp recorded by the server.
 
-Ba giá trị không tự đồng nghĩa. Một SOAP Body có `occurredAt` hợp lệ nhưng WS-Security signature/timestamp không hợp lệ vẫn phải bị từ chối theo policy. Ngược lại, chữ ký XML hợp lệ không bảo đảm amount, quantity hay ngày nghiệp vụ hợp lệ.
+These three are not interchangeable. A SOAP Body with a valid `occurredAt` but an invalid WS-Security signature or timestamp must still be rejected per security policy. Conversely, a valid XML signature does not guarantee valid amounts, quantities, or business dates.
 
-Khi dùng `Wss4jSecurityInterceptor`, TLS/mTLS, chữ ký XML hoặc chứng chỉ X.509, các bên cần thống nhất policy về vùng cần ký, chứng chỉ tin cậy, clock skew và vòng quay chứng chỉ. Không nên lấy timestamp từ body rồi sử dụng thay cho xác minh WS-Security timestamp mà không có thiết kế bảo mật tương ứng.
+When using `Wss4jSecurityInterceptor`, TLS/mTLS, XML signatures, or X.509 certificates, agree on signed parts, trusted certificates, clock skew tolerance, and certificate rotation policies. Never pull a business timestamp from the Body to replace WS-Security timestamp verification without an explicit security design.
 
-## 14. Tương thích XSD/WSDL khi thay đổi kiểu số hoặc thời gian
+## 14. XSD/WSDL Compatibility When Changing Numeric or Time Types
 
-Các thay đổi kiểu dữ liệu có thể phá vỡ client đã sinh mã từ schema cũ, kể cả khi thông điệp mới vẫn “nhìn giống XML”.
+Data type changes can break clients compiled against an older schema, even when new messages still "look like XML."
 
-| Thay đổi | Nguy cơ | Cách quản lý |
+| Change | Risk | How to Manage |
 |---|---|---|
-| `xs:int` → `xs:long` | Client sinh `int` cũ có thể không đọc được giá trị vượt 32 bit | Đánh giá range thực tế, consumer cũ và kế hoạch version |
-| `xs:decimal` → `xs:double` | Thay đổi độ chính xác, lexical form và mapping Java | Tránh đổi kiểu chỉ để tiện lập trình |
-| `fractionDigits=2` → `fractionDigits=4` | Client cũ có thể từ chối giá trị có hơn hai chữ số lẻ | Versioning hoặc kiểm thử compatibility trước rollout |
-| `minInclusive=0` → cho phép số âm | Mở rộng miền giá trị nhưng có thể làm hỏng logic client cũ | Tài liệu hóa ngữ nghĩa hoàn tiền/điều chỉnh |
-| `xs:date` → `xs:dateTime` | Thay đổi ngày lịch thành timestamp, có thể lệch ngày | Tạo field/operation mới nếu semantics khác |
-| `xs:dateTime` không offset → bắt buộc offset | Request cũ thiếu timezone bị từ chối | Thỏa thuận deprecation, hợp đồng mới hoặc lộ trình chuyển đổi |
-| Trả thêm trạng thái `nil` | Consumer xử lý primitive hoặc null có thể lỗi | Kiểm tra binding và golden XML |
-| Đổi namespace hoặc QName phần tử | Endpoint Spring-WS/JAXB không còn tìm đúng payload | Quản lý version XSD/WSDL, không đổi âm thầm |
+| `xs:int` → `xs:long` | Old clients generated with `int` cannot handle >32-bit values | Assess real ranges, legacy consumers, and versioning plans |
+| `xs:decimal` → `xs:double` | Changes precision, lexical forms, and Java mapping | Avoid changing types merely for coding convenience |
+| `fractionDigits=2` → `fractionDigits=4` | Older clients may reject values with >2 decimal digits | Version or test compatibility before rollout |
+| `minInclusive=0` → allow negatives | Widens domain, yet may break legacy client assumptions | Document refund/adjustment semantics explicitly |
+| `xs:date` → `xs:dateTime` | Changes calendar date to timestamp, risking date shifts | Introduce a new field/operation if semantics differ |
+| Optional offset `xs:dateTime` → required offset | Old requests missing timezone get rejected | Agree on deprecation, new contract, or migration timeline |
+| Start returning `nil` | Consumers using primitives or non-null logic may crash | Verify bindings and golden XML fixtures |
+| Change namespace or element QName | Spring-WS/JAXB endpoints no longer route payloads | Version XSD/WSDL properly; never change silently |
 
-**Đánh giá tương thích theo chiều dữ liệu thật:** khi nới range `amount` hay `quantity`, không chỉ hỏi server mới có nhận được request cũ không mà còn hỏi **client cũ có đọc được response mới không**. Nên giữ bộ golden request/response của từng đối tác để kiểm thử cả hai chiều.
+**Evaluate compatibility along actual data paths:** when widening `amount` or `quantity` ranges, ask not only whether the new server accepts old requests, but also whether **old clients can read new responses**. Keep golden request/response fixtures per partner to test both directions.
 
-## 15. Kiểm thử hợp đồng với các ca dữ liệu đặc biệt
+## 15. Contract Testing with Edge-Case Data
 
-Một bộ kiểm thử hữu ích cho `RecordPayment` gồm:
+A useful test suite for `RecordPayment` includes:
 
-| Nhóm | Input hoặc kịch bản | Kỳ vọng |
+| Category | Input or Scenario | Expectation |
 |---|---|---|
-| Happy path | `149.50 USD`, `2026-11-27T09:00:00+07:00` | XSD hợp lệ; Java nhận `BigDecimal` và `Instant` đúng. |
-| Decimal lexical | `1E2` | Không hợp lệ cho `xs:decimal`. |
-| Decimal precision | `149.501` | Không hợp lệ với `fractionDigits=2`. |
-| Decimal scale | `149.5` và `149.50` | Đều hợp lệ; mapper biểu diễn giá trị quyết toán theo scale thống nhất. |
-| Boundary | `quantity=1`, `quantity=1000000` | Hợp lệ nếu thỏa những ràng buộc khác. |
-| Out of range | `quantity=0`, `quantity=1000001` | Bị validation từ chối. |
-| Timezone equivalence | `09:00+07:00` và `02:00Z` cùng ngày tương ứng | Chuyển thành cùng một `Instant`. |
-| Missing timezone | `2026-11-27T09:00:00` | Bị loại bởi kiểu `OffsetDateTime` hoặc application rule. |
-| Business date | `2026-11-27` | Giữ `LocalDate`, không ép về giờ UTC. |
-| Invalid date | `2026-02-30` | XSD validation thất bại. |
-| Unsupported currency | `JPY` | Không hợp lệ ở phiên bản minh họa này. |
-| SOAP integration | Request sai namespace hoặc sai thứ tự phần tử | Endpoint/validator từ chối theo hợp đồng. |
-| Security | XML cố dùng external entity hoặc WS-Security timestamp sai | Bị xử lý an toàn, không tạo side effect. |
+| Happy path | `149.50 USD`, `2026-11-27T09:00:00+07:00` | XSD valid; Java receives exact `BigDecimal` and `Instant`. |
+| Decimal lexical | `1E2` | Invalid for `xs:decimal`. |
+| Decimal precision | `149.501` | Invalid against `fractionDigits=2`. |
+| Decimal scale | `149.5` and `149.50` | Both valid; mapper standardizes settlement scale. |
+| Boundary | `quantity=1`, `quantity=1000000` | Valid if other constraints pass. |
+| Out of range | `quantity=0`, `quantity=1000001` | Rejected by validation. |
+| Timezone equivalence | `09:00+07:00` and `02:00Z` on the same day | Resolve to the exact same `Instant`. |
+| Missing timezone | `2026-11-27T09:00:00` | Rejected by `OffsetDateTime` type or application rule. |
+| Business date | `2026-11-27` | Preserved as `LocalDate`, never converted to UTC. |
+| Invalid date | `2026-02-30` | XSD validation fails. |
+| Unsupported currency | `JPY` | Invalid in this illustrative version. |
+| SOAP integration | Request with wrong namespace or wrong element order | Rejected by endpoint/validator per contract. |
+| Security | XML attempting external entity or invalid WS-Security timestamp | Handled safely with no side effects. |
 
-### 15.1. Ví dụ xác minh hai timestamp là cùng một instant
+### 15.1. Example Verifying Two Timestamps Equal the Same Instant
 
 ```java
 import java.time.Instant;
@@ -663,68 +663,68 @@ if (!first.equals(second)) {
 }
 ```
 
-### 15.2. Tổ chức test trong Spring-WS
+### 15.2. Organizing Tests in Spring-WS
 
-Với server, `MockWebServiceClient` của `spring-ws-test` cho phép gửi XML SOAP/payload qua endpoint và kiểm tra kết quả hoặc SOAP Fault. Với phía client, `MockWebServiceServer` giúp kiểm tra XML được gửi và response được đọc. Kết hợp thêm:
+On the server side, `MockWebServiceClient` from `spring-ws-test` sends SOAP/payload XML to endpoints and verifies responses or SOAP Faults. On the client side, `MockWebServiceServer` verifies emitted XML and response parsing. Combine with:
 
-1. Test **XSD validation** độc lập để kiểm chứng facets và lexical form.
-2. Test **mapper** để xác nhận `BigDecimal` không mất độ chính xác, thời gian có offset chuyển đúng `Instant`.
-3. Test **SOAP end-to-end** với namespace, SOAP version, WSDL, Fault và authentication.
-4. Test **interoperability** bằng client khác công nghệ (ví dụ .NET hoặc một SOAP tool độc lập).
+1. Standalone **XSD validation** tests verifying facets and lexical forms.
+2. **Mapper** tests confirming `BigDecimal` preserves precision and offset timestamps convert cleanly to `Instant`.
+3. **End-to-end SOAP** tests checking namespaces, SOAP version, WSDL, Faults, and authentication.
+4. **Interoperability** tests using a different technology client (e.g., .NET or a standalone SOAP tool).
 
-So sánh XML nên xét QName, giá trị và schema; không mặc định prefix `p` khác `ns2` là sai. Với decimal cần phân biệt phép so giá trị và phép so biểu diễn: `149.5` và `149.50` có thể cùng giá trị nhưng cách format khác nhau.
+Compare XML by QNames, values, and schema—never fail a test simply because prefix `p` differs from `ns2`. For decimals, separate numeric equality from presentation formatting: `149.5` and `149.50` share the same numeric value despite different formatting.
 
-## 16. Các lỗi thiết kế thường gặp và cách sửa
+## 16. Common Design Mistakes and Fixes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common Cause | Fix |
 |---|---|---|
-| Tổng tiền lệch vài đơn vị nhỏ sau nhiều phép cộng | Dùng `double` cho tiền hoặc làm tròn ở nhiều nơi khác nhau | Dùng `xs:decimal`/`BigDecimal`; thống nhất rounding policy. |
-| JAXB chuyển `quantity` sang Java rồi bị số âm/nhỏ sai | Ép `BigInteger` sang `int` không kiểm tra range | Dùng `intValueExact()` và XSD facets. |
-| XML có `149.50` nhưng client sinh code không giữ hai số lẻ | Hiểu sai `fractionDigits` như định dạng hiển thị | Phân biệt giá trị decimal và canonical formatting. |
-| Dịch vụ ghi sự kiện sai giờ sau deploy | Dùng `ZoneId.systemDefault()` cho timestamp thiếu offset | Yêu cầu offset/`Z`, chuyển qua `Instant` rõ ràng. |
-| Báo cáo “ngày 27” bị hiển thị thành “ngày 26” | Chuyển ngày lịch sang instant UTC rồi hiển thị theo múi giờ khác | Giữ `xs:date`/`LocalDate` theo business calendar. |
-| Đặt lịch tương lai bị lệch giờ mùa hè | Chỉ lưu offset thay cho zone ID | Lưu ngày + giờ địa phương + IANA zone ID. |
-| XSD pass nhưng `BigDecimal` vượt giới hạn hệ thống thanh toán | Schema chưa phản ánh giới hạn cụ thể hoặc không validate nghiệp vụ | Ràng buộc giới hạn đã thống nhất và thêm domain validation. |
-| Thay kiểu `xs:int` thành `xs:long` khiến client cũ lỗi | Bỏ qua ảnh hưởng generated stub/binding | Version contract và kiểm thử với consumer cũ. |
-| Request có số đúng nhưng sai schema | Sai namespace hoặc thứ tự trong `xs:sequence` | Kiểm tra QName, element form và XSD. |
-| Tích hợp SOAP có chữ ký hợp lệ nhưng thanh toán sai | Đồng nhất kiểm tra WS-Security với business validation | Tách security, schema và kiểm tra nghiệp vụ. |
+| Total drifts by a few cents after multiple additions | Using `double` for money or rounding in scattered places | Use `xs:decimal`/`BigDecimal`; centralize rounding policy. |
+| JAXB converts `quantity` to Java and produces a wrong negative/small number | Truncating `BigInteger` to `int` without range checks | Use `intValueExact()` and XSD facets. |
+| XML sends `149.50` but generated client drops trailing zero | Confusing `fractionDigits` with display formatting | Separate numeric decimal value from canonical formatting. |
+| Service logs events at wrong hours after deployment | Using `ZoneId.systemDefault()` on timestamps missing offsets | Require offset/`Z` and convert explicitly to `Instant`. |
+| "27th" report displays as "26th" | Converting calendar date to UTC instant and rendering in another timezone | Keep `xs:date`/`LocalDate` in the business calendar. |
+| Future schedule shifts during daylight saving transitions | Storing offset instead of zone ID | Store local date + local time + IANA zone ID. |
+| XSD passes yet `BigDecimal` exceeds payment system limits | Schema omits specific bounds or lacks business checks | Enforce agreed bounds and add domain validation. |
+| Changing `xs:int` to `xs:long` breaks legacy clients | Overlooking generated stub/binding impact | Version the contract and test legacy consumers. |
+| Numbers are valid yet schema rejects request | Wrong namespace or wrong `xs:sequence` order | Check QNames, element form, and XSD. |
+| SOAP request has valid signature yet invalid payment | Equating WS-Security verification with business validation | Separate security, schema, and business checks. |
 
-## 17. Quy trình ra quyết định khi thiết kế một trường số hoặc thời gian
+## 17. Decision Flow When Designing Numeric or Temporal Fields
 
 ```mermaid
 flowchart TD
-    A["Trường dữ liệu cần đưa vào XSD"] --> B{"Giá trị số hay thời gian?"}
-    B -->|Số| C{"Đây có phải mã định danh?"}
-    C -->|Có| D["xs:string + length/pattern khi cần"]
-    C -->|Không| E{"Cần phép tính thập phân chính xác?"}
-    E -->|Có| F["xs:decimal + range/precision + BigDecimal"]
-    E -->|Không| G{"Giá trị nguyên?"}
-    G -->|Có| H["xs:int/long/integer + facets + range check"]
-    G -->|Không| I["xs:float/double nếu chấp nhận IEEE 754"]
-    B -->|Thời gian| J{"Ngày lịch hay một instant?"}
-    J -->|Ngày lịch| K["xs:date → LocalDate"]
-    J -->|Instant| L["xs:dateTime có offset/Z → Instant"]
-    J -->|Lịch theo địa phương| M["Ngày + giờ địa phương + IANA ZoneId"]
+    A["Field to add to XSD"] --> B{"Numeric or temporal?"}
+    B -->|Numeric| C{"Is it an identifier code?"}
+    C -->|Yes| D["xs:string + length/pattern as needed"]
+    C -->|No| E{"Needs exact base-10 arithmetic?"}
+    E -->|Yes| F["xs:decimal + range/precision + BigDecimal"]
+    E -->|No| G{"Whole integer?"}
+    G -->|Yes| H["xs:int/long/integer + facets + range check"]
+    G -->|No| I["xs:float/double if IEEE 754 is acceptable"]
+    B -->|Temporal| J{"Calendar date or instant?"}
+    J -->|Calendar date| K["xs:date → LocalDate"]
+    J -->|Instant| L["xs:dateTime with offset/Z → Instant"]
+    J -->|Regional wall-clock schedule| M["Local date + local time + IANA ZoneId"]
 ```
 
-Sau khi chọn kiểu, áp dụng thêm ba bước chung: (1) xác định absence/nil/default, (2) ghi semantics và timezone/rounding policy, (3) kiểm thử JAXB, XSD, SOAP và client liên thông.
+After picking the type, apply three common steps: (1) define absent/nil/default behavior, (2) document semantics and timezone/rounding policies, and (3) test JAXB, XSD, SOAP, and cross-platform clients.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài tập 1 — Thiết kế số đo và tiền
+### Exercise 1 — Designing Measurements and Money
 
-Một dịch vụ SOAP nhận phí vận chuyển, khối lượng kiện hàng và số kiện. Hãy chọn kiểu XSD cho:
+A SOAP service accepts shipping fees, parcel weights, and package counts. Choose XSD types for:
 
-- `shippingFee`: số tiền USD chính xác hai chữ số thập phân, không âm.
-- `weightKg`: dữ liệu cân cần ba chữ số thập phân chính xác để phục vụ tính phí.
-- `packageCount`: số nguyên dương tối đa 10.000.
-- `shipmentCode`: mã `"00001234"` phải giữ số 0 đầu.
+- `shippingFee`: USD amount exact to two decimal places, non-negative.
+- `weightKg`: scale weight needing three exact decimal digits for pricing calculation.
+- `packageCount`: positive integer up to 10,000.
+- `shipmentCode`: code `"00001234"` that must preserve leading zeros.
 
-Giải thích vì sao một số trường nên dùng `xs:decimal` chứ không phải `xs:double`, và field nào nên dùng `xs:string`.
+Explain why certain fields should use `xs:decimal` rather than `xs:double`, and which field belongs in `xs:string`.
 
-### Bài tập 2 — Múi giờ và ngày nghiệp vụ
+### Exercise 2 — Timezones and Business Dates
 
-Cho các giá trị:
+Given the values:
 
 ```text
 A = 2026-11-27T09:00:00+07:00
@@ -733,36 +733,36 @@ C = 2026-11-27T09:00:00
 D = 2026-11-27
 ```
 
-Hãy cho biết A và B có phải cùng instant hay không; tại sao C chưa đủ để xác định instant; và vì sao D không nên tự chuyển sang midnight UTC trong một hợp đồng ngày kế toán.
+State whether A and B represent the same instant; why C is insufficient to determine an instant; and why D must not be converted automatically to midnight UTC in an accounting-date contract.
 
-### Bài tập 3 — Viết schema và mapper
+### Exercise 3 — Writing Schema and Mapper
 
-Từ `payment.xsd` trong bài:
+Starting from `payment.xsd` in this lesson:
 
-1. Sinh JAXB classes theo phiên bản Jakarta/JAXB của ứng dụng.
-2. Viết mapper đổi `MoneyAmount`, `Quantity`, `OffsetDateTime` và `xs:date` sang Java domain types.
-3. Dùng `BigDecimal` để tính phí, ghi rõ `RoundingMode` và nơi áp dụng rounding.
-4. Tạo test cho decimal `149.501`, quantity bằng 0 và occurredAt thiếu offset.
-5. Test hai timestamp cùng instant và business date không đổi khi deploy trên JVM timezone khác.
+1. Generate JAXB classes matching your application's Jakarta/JAXB version.
+2. Write a mapper converting `MoneyAmount`, `Quantity`, `OffsetDateTime`, and `xs:date` into Java domain types.
+3. Use `BigDecimal` to compute a fee, documenting `RoundingMode` and where rounding occurs.
+4. Write tests for decimal `149.501`, quantity `0`, and `occurredAt` missing an offset.
+5. Test that two equivalent-instant timestamps match and that `businessDate` stays unchanged across different JVM default timezones.
 
-### Bài tập 4 — Đánh giá thay đổi hợp đồng
+### Exercise 4 — Assessing a Contract Change
 
-Đối tác muốn hỗ trợ thêm JPY và số lượng `quantity` vượt giới hạn một triệu. Hãy xác định:
+A partner wants to add support for `JPY` and `quantity` values above one million. Determine:
 
-- Facet và enum nào cần sửa trong XSD.
-- Có cần thay đổi chính sách scale/rounding theo currency hay không.
-- Các client cũ có thể bị ảnh hưởng thế nào khi nhận giá trị mới.
-- Có nên tăng version namespace/WSDL, cho phép chuyển tiếp hay tạo operation mới.
-- Những integration test và golden XML nào phải bổ sung.
+- Which facets and enums need updates in the XSD.
+- Whether scale/rounding policies must vary by currency.
+- How legacy clients could break when receiving the new values.
+- Whether to bump namespace/WSDL versions, allow gradual migration, or introduce a new operation.
+- Which integration tests and golden XML fixtures must be added.
 
-## 19. Ghi nhớ các nguyên tắc cốt lõi
+## 19. Core Principles to Remember
 
-Thiết kế XSD tốt thể hiện **nghĩa vụ dữ liệu mà hai bên đã thống nhất**, chứ không chỉ chọn kiểu dễ lập trình:
+Good XSD design expresses **agreed data obligations between both parties**, rather than picking whatever type is easiest to code:
 
-1. **Số nguyên** chọn theo miền giá trị và dùng facets; mã định danh có số 0 đầu thường vẫn là string.
-2. **Tiền tệ** dùng `xs:decimal` và `BigDecimal`; precision, scale, currency và rounding phải có quy tắc nghiệp vụ rõ.
-3. **Ngày lịch** dùng `xs:date`/`LocalDate`; **mốc thời gian tuyệt đối** dùng `xs:dateTime` có offset hoặc `Z` rồi chuyển thành `Instant`.
-4. **Offset không phải zone ID**. Lịch tương lai theo khu vực cần quy tắc múi giờ địa lý, đặc biệt ở nơi có daylight saving.
-5. **JAXB là lớp ánh xạ hợp đồng**, không thay thế domain validation, security, XSD validation hay kiểm thử với client đối tác.
+1. **Integers:** choose by value range and apply facets; numeric-looking IDs with leading zeros normally stay strings.
+2. **Money:** use `xs:decimal` and `BigDecimal`; precision, scale, currency, and rounding need explicit business rules.
+3. **Calendar dates:** use `xs:date`/`LocalDate`; **absolute instants:** use `xs:dateTime` with offset or `Z`, mapping to `Instant`.
+4. **An offset is not a zone ID.** Future regional schedules need geographic timezone rules, especially where daylight saving applies.
+5. **JAXB is a contract-mapping layer**, not a substitute for domain validation, security, XSD validation, or partner interoperability testing.
 
-Với Spring Web Services, những quyết định này tác động trực tiếp đến các lớp JAXB, SOAP endpoint/client, Fault handling, interceptor, XML/WS-Security và khả năng tương thích lâu dài của WSDL. Hãy kiểm tra các giá trị biên, timezone và precision ngay từ lúc review XSD để tránh những sai lệch âm thầm khi hệ thống đã chạy production.
+In Spring Web Services, these choices directly impact JAXB classes, SOAP endpoints/clients, Fault handling, interceptors, XML/WS-Security, and long-term WSDL compatibility. Verify boundary values, timezones, and precision during XSD review to avoid silent production bugs.

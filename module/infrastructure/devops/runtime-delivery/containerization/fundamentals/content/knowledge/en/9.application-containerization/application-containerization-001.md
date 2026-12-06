@@ -1,60 +1,60 @@
-# Xác định runtime, thư viện hệ thống và artifact cần đóng gói
+# Identifying Runtime, System Libraries, and Artifacts to Package
 
-Một ứng dụng chạy được trên máy phát triển chưa chắc chạy được trong container. Image có thể thiếu runtime, dynamic linker, thư viện hệ thống, chứng chỉ CA, dữ liệu múi giờ hoặc chính artifact mà ứng dụng cần thực thi. Để chuẩn bị image đúng, cần xác định rõ **chương trình nào sẽ chạy**, **nó cần môi trường thực thi nào**, **các thư viện nào phải có ở runtime** và **những file nào cần được đưa vào image**.
+An application that runs on a development machine is not guaranteed to run in a container. The image might be missing the runtime, dynamic linker, system libraries, CA certificates, timezone data, or the very artifact that the application needs to execute. To prepare an image properly, you must clearly identify **which program will run**, **which execution environment it needs**, **which libraries must be present at runtime**, and **which files need to be included in the image**.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói ứng dụng và cô lập tiến trình bằng image, layers, runtime, namespaces và cgroups. Bài học này tập trung vào bước chuẩn bị ứng dụng: lập danh sách runtime và dependency thực sự cần khi chạy, phân biệt chúng với công cụ chỉ cần lúc build, rồi tổ chức Dockerfile để image cuối đủ thành phần nhưng không mang theo những thứ không cần thiết.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package applications and isolate processes using images, layers, runtimes, namespaces, and cgroups. This lesson focuses on the application preparation step: listing the runtime and dependencies actually needed at run time, distinguishing them from tools only needed at build time, and organizing the Dockerfile so the final image contains the required components without carrying unnecessary ones.
 
-## 1. Bốn câu hỏi trước khi viết Dockerfile
+## 1. Four Questions Before Writing a Dockerfile
 
-Trước khi chọn base image, hãy trả lời bốn câu hỏi:
+Before choosing a base image, answer four questions:
 
-1. **Ứng dụng được khởi chạy bằng gì?** Ví dụ: file thực thi native, JAR, script Python, ứng dụng Node.js hoặc ứng dụng .NET.
-2. **Runtime nào thực thi artifact?** Ví dụ: JVM, Node.js, Python interpreter, .NET runtime hoặc không cần runtime ngôn ngữ riêng nếu binary đã tự chứa phần cần thiết.
-3. **Những dependency nào cần tồn tại lúc chạy?** Có thể gồm thư viện C/C++, dynamic loader, thư viện TLS, database client library, CA certificates, timezone data, font hoặc native extension.
-4. **Artifact và dữ liệu nào cần đưa vào image?** Ví dụ: binary, JAR, thư mục `dist`, production dependencies, file static, template và cấu hình mặc định.
+1. **How is the application launched?** For example: a native executable, a JAR, a Python script, a Node.js application, or a .NET application.
+2. **Which runtime executes the artifact?** For example: JVM, Node.js, Python interpreter, .NET runtime, or no separate language runtime if the binary already self-contains what it needs.
+3. **Which dependencies need to exist at run time?** These may include C/C++ libraries, dynamic loaders, TLS libraries, database client libraries, CA certificates, timezone data, fonts, or native extensions.
+4. **Which artifacts and data need to be included in the image?** For example: binaries, JARs, the `dist` directory, production dependencies, static files, templates, and default configurations.
 
-Không nên chọn image chỉ dựa vào tên ngôn ngữ hoặc kích thước. Một ứng dụng Java vẫn có thể cần thư viện native qua JNI; một binary Go có thể cần thư viện hệ thống nếu được build với cgo; một ứng dụng Python có thể cần thư viện C mà package Python sử dụng. Hãy xác định dependency từ artifact và cách ứng dụng vận hành thực tế.
+Do not choose an image solely based on language name or size. A Java application can still require native libraries via JNI; a Go binary can require system libraries if built with cgo; a Python application can require C libraries used by a Python package. Identify dependencies from the artifact and how the application operates in practice.
 
 ```mermaid
 flowchart TD
-    A[Source code và cấu hình build] --> B[Xác định artifact đầu ra]
-    B --> C[Xác định runtime thực thi]
-    C --> D[Phân tích dependency runtime]
-    D --> E[Chọn base image và thư viện hệ thống]
-    E --> F[Đóng gói artifact và file cần thiết]
-    F --> G[Kiểm thử trong image runtime sạch]
-    G --> H[Image sẵn sàng triển khai]
+    A[Source code and build configuration] --> B[Identify output artifact]
+    B --> C[Identify execution runtime]
+    C --> D[Analyze runtime dependencies]
+    D --> E[Choose base image and system libraries]
+    E --> F[Package artifact and required files]
+    F --> G[Test in a clean runtime image]
+    G --> H[Deployment-ready image]
 ```
 
-## 2. Phân biệt source code, artifact và runtime
+## 2. Distinguishing Source Code, Artifacts, and Runtime
 
-Ba khái niệm này có liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Examples |
 |---|---|---|
-| Source code | Nội dung được con người viết và dùng làm đầu vào build | `.java`, `.py`, `.js`, `.go`, `.c`, `.cpp` |
-| Artifact | Kết quả build hoặc tập file được triển khai | JAR, binary ELF, thư mục `dist`, wheel, package đã biên dịch |
-| Runtime | Môi trường hoặc chương trình thực thi artifact | JVM, Node.js, Python, .NET runtime, dynamic loader và thư viện liên quan |
+| Source code | Human-written content used as build input | `.java`, `.py`, `.js`, `.go`, `.c`, `.cpp` |
+| Artifact | Build output or set of files to be deployed | JAR, ELF binary, `dist` directory, wheel, compiled package |
+| Runtime | Environment or program that executes the artifact | JVM, Node.js, Python, .NET runtime, dynamic loader and related libraries |
 
-Với một ứng dụng Java, artifact có thể là `app.jar`; runtime là JVM tương thích với bytecode và các module ứng dụng cần. Với ứng dụng C++, artifact là binary ELF; runtime có thể gồm dynamic loader, `libstdc++`, `libgcc_s`, OpenSSL hoặc thư viện native khác. Với ứng dụng frontend đã build thành static assets, runtime có thể chỉ là web server phục vụ file thay vì Node.js.
+For a Java application, the artifact might be `app.jar`; the runtime is a JVM compatible with the bytecode and the modules the application requires. For a C++ application, the artifact is an ELF binary; the runtime may include the dynamic loader, `libstdc++`, `libgcc_s`, OpenSSL, or other native libraries. For a frontend application built into static assets, the runtime might just be a web server serving files instead of Node.js.
 
-Điều quan trọng là đóng gói thứ cần thiết để **chạy artifact**, không mặc định đóng gói toàn bộ môi trường đã dùng để **tạo artifact**.
+The key is to package what is needed to **run the artifact**, not by default to package the entire environment used to **create the artifact**.
 
-## 3. Xác định loại runtime theo ứng dụng
+## 3. Identifying the Runtime Type by Application
 
-Hãy bắt đầu từ cách ứng dụng được khởi chạy và đầu ra build. Một dự án có thể chứa nhiều runtime, vì vậy cần xác định tiến trình thực sự sẽ chạy trong container.
+Start from how the application is launched and the build output. A project may contain multiple runtimes, so you must identify the process that will actually run inside the container.
 
-### 3.1. Java và JVM
+### 3.1. Java and JVM
 
-Ứng dụng Java thường được đóng gói thành JAR hoặc WAR. Nếu ứng dụng là executable JAR, lệnh khởi chạy thường có dạng:
+Java applications are typically packaged as JAR or WAR files. If the application is an executable JAR, the launch command usually looks like:
 
 ```bash
 java -jar app.jar
 ```
 
-Image runtime cần có JRE hoặc một JDK có thể chạy ứng dụng, với phiên bản Java tương thích với bytecode và framework. JDK chứa công cụ phát triển như compiler và debugger; nếu container chỉ chạy JAR thì thường chỉ cần runtime Java.
+The runtime image needs a JRE or a JDK capable of running the application, with a Java version compatible with the bytecode and framework. A JDK contains development tools such as a compiler and debugger; if the container only runs a JAR, usually only the Java runtime is needed.
 
-Ví dụ Dockerfile đơn giản:
+Simple Dockerfile example:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -63,113 +63,113 @@ COPY build/libs/app.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Nếu ứng dụng dùng JNI, driver hoặc thư viện native, cần kiểm tra thêm kiến trúc CPU, libc và các thư viện `.so` mà native component yêu cầu. Có JRE không đồng nghĩa mọi dependency native đều đã có.
+If the application uses JNI, drivers, or native libraries, also check the CPU architecture, libc, and `.so` libraries required by the native component. Having a JRE does not mean all native dependencies are already present.
 
 ### 3.2. Node.js
 
-Ứng dụng Node.js server thường cần:
+A Node.js server application usually needs:
 
-- Node.js runtime tương thích với cú pháp và API mà ứng dụng dùng.
-- Artifact JavaScript hoặc thư mục build như `dist/`.
-- Production dependencies được khai báo trong package manifest và lockfile.
-- Native addon đã build đúng kiến trúc và ABI của Node.js/runtime nền.
+- A Node.js runtime compatible with the syntax and APIs the application uses.
+- JavaScript artifacts or a build directory such as `dist/`.
+- Production dependencies declared in the package manifest and lockfile.
+- Native addons built for the right architecture and ABI of Node.js/the underlying runtime.
 
-Ví dụ khởi chạy server:
+Example of starting the server:
 
 ```bash
 node dist/server.js
 ```
 
-Nếu build frontend thành HTML, CSS và JavaScript tĩnh, Node.js có thể chỉ cần trong build stage. Image cuối có thể chỉ cần Nginx hoặc web server tương đương để phục vụ `dist/`.
+If building a frontend into static HTML, CSS, and JavaScript, Node.js may only be needed in the build stage. The final image may only need Nginx or an equivalent web server to serve `dist/`.
 
 ### 3.3. Python
 
-Ứng dụng Python thường cần Python interpreter, package runtime và các thư viện native mà package phụ thuộc. Artifact triển khai có thể là source package, wheel, virtual environment hoặc một thư mục ứng dụng đã chuẩn bị.
+A Python application typically needs the Python interpreter, runtime packages, and native libraries on which the packages depend. The deployment artifact can be a source package, wheel, virtual environment, or a prepared application directory.
 
-Ví dụ:
+Example:
 
 ```bash
 python -m app
 ```
 
-Nếu dùng package có native extension, cần kiểm tra wheel tương thích với phiên bản Python, kiến trúc và libc của image. Wheel được build trên glibc không mặc nhiên chạy trên Alpine dùng musl. Các package như thư viện xử lý ảnh, mật mã hoặc database driver có thể cần thêm thư viện hệ thống.
+If using packages with native extensions, check that the wheels are compatible with the Python version, architecture, and libc of the image. Wheels built on glibc do not automatically run on Alpine using musl. Packages such as image processing, cryptography, or database driver libraries may require additional system libraries.
 
 ### 3.4. .NET
 
-Ứng dụng .NET có thể được publish theo kiểu framework-dependent hoặc self-contained:
+.NET applications can be published as framework-dependent or self-contained:
 
-- **Framework-dependent:** image runtime phải cung cấp .NET runtime tương thích.
-- **Self-contained:** artifact bao gồm runtime .NET cần thiết cho ứng dụng, nhưng vẫn có thể phụ thuộc thư viện hệ thống và ABI của nền tảng.
+- **Framework-dependent:** the runtime image must provide a compatible .NET runtime.
+- **Self-contained:** the artifact includes the .NET runtime needed for the application, but may still depend on system libraries and the platform ABI.
 
-Với framework-dependent deployment, base image thường dùng ASP.NET runtime hoặc .NET runtime tùy ứng dụng web hay worker. SDK thường chỉ cần trong build stage.
+With framework-dependent deployment, the base image usually uses the ASP.NET runtime or .NET runtime depending on whether it is a web app or worker. The SDK is usually only needed in the build stage.
 
-### 3.5. Go, Rust, C và C++
+### 3.5. Go, Rust, C, and C++
 
-Các ngôn ngữ biên dịch có thể tạo binary chạy trực tiếp, nhưng không phải binary nào cũng độc lập với hệ điều hành:
+Compiled languages can produce directly executable binaries, but not every binary is independent of the operating system:
 
-- Go build không dùng cgo thường có thể tạo binary ít phụ thuộc thư viện native hơn; khi bật cgo, binary có thể phụ thuộc libc hoặc thư viện C.
-- Rust có thể liên kết static hoặc dynamic tùy target và cấu hình build; crate sử dụng native library có thể tạo thêm dependency.
-- C/C++ thường liên kết với dynamic library như `libstdc++`, `libgcc_s`, OpenSSL hoặc thư viện của ứng dụng.
-- Binary có thể phụ thuộc dynamic loader và phiên bản glibc/musl cụ thể.
+- Go builds without cgo can usually produce binaries with fewer native library dependencies; when cgo is enabled, the binary may depend on libc or C libraries.
+- Rust can link statically or dynamically depending on target and build configuration; crates using native libraries can add dependencies.
+- C/C++ usually link against dynamic libraries such as `libstdc++`, `libgcc_s`, OpenSSL, or application libraries.
+- Binaries may depend on a specific dynamic loader and glibc/musl version.
 
-Không nên kết luận binary là static chỉ vì nó được tạo từ Go hoặc Rust. Hãy kiểm tra artifact thực tế.
+Do not conclude a binary is static just because it was built with Go or Rust. Inspect the actual artifact.
 
-## 4. Xác định artifact cần đóng gói
+## 4. Identifying Artifacts to Package
 
-Artifact là đầu ra cần có để khởi chạy ứng dụng. Danh sách artifact thay đổi theo kiểu ứng dụng:
+An artifact is the output required to launch the application. The artifact list varies by application type:
 
-| Loại ứng dụng | Artifact thường cần trong image runtime | File có thể chỉ cần ở build stage |
+| Application Type | Artifacts Typically Needed in Runtime Image | Files Often Needed Only in Build Stage |
 |---|---|---|
-| Java service | Executable JAR/WAR, runtime Java | Source `.java`, compiler, test report, build cache |
-| Node.js API | File JavaScript, production dependencies, package metadata cần cho runtime | Dev dependencies, source build tool, test fixtures |
-| Frontend static | Thư mục `dist` hoặc `build` | Node.js, package manager, source và bundler |
-| Python service | Source/package ứng dụng, runtime dependencies, Python interpreter | Compiler, header, test tools, build backend |
-| .NET service | Thư mục publish và runtime tương ứng nếu framework-dependent | SDK, source code, test assemblies |
-| C/C++ service | Binary, file cấu hình không nhạy cảm và thư viện runtime | Compiler, linker, header, static analysis tool |
-| Go/Rust service | Binary và dependency runtime thực tế | Toolchain, source, module cache, test binary |
+| Java service | Executable JAR/WAR, Java runtime | `.java` source, compiler, test reports, build cache |
+| Node.js API | JavaScript files, production dependencies, package metadata needed at runtime | Dev dependencies, source build tools, test fixtures |
+| Static frontend | `dist` or `build` directory | Node.js, package manager, source, and bundler |
+| Python service | Application source/package, runtime dependencies, Python interpreter | Compiler, headers, test tools, build backend |
+| .NET service | Publish directory and corresponding runtime if framework-dependent | SDK, source code, test assemblies |
+| C/C++ service | Binary, non-sensitive config files, and runtime libraries | Compiler, linker, headers, static analysis tools |
+| Go/Rust service | Binary and actual runtime dependencies | Toolchain, source, module cache, test binaries |
 
-Ngoài artifact chính, hãy kiểm tra ứng dụng có cần các thành phần sau không:
+In addition to the main artifact, check whether the application needs the following components:
 
-- File static, template, migration hoặc schema được đọc khi khởi chạy.
-- File cấu hình mặc định; cấu hình theo môi trường thường nên truyền qua environment, config mount hoặc secret mount.
-- CA certificates khi kết nối HTTPS hoặc dịch vụ có TLS.
-- Timezone data nếu ứng dụng cần múi giờ ngoài UTC hoặc dùng cơ sở dữ liệu timezone.
-- Locale data, font hoặc dữ liệu NLP nếu ứng dụng có xử lý tương ứng.
-- Native plugin, codec, database client library hoặc module được nạp động.
-- Script khởi tạo, entrypoint hoặc health check nếu thiết kế triển khai yêu cầu.
+- Static files, templates, migrations, or schemas read at startup.
+- Default configuration files; environment-specific configuration should usually be passed via environment variables, config mounts, or secret mounts.
+- CA certificates when connecting over HTTPS or to TLS-enabled services.
+- Timezone data if the application requires timezones other than UTC or uses a timezone database.
+- Locale data, fonts, or NLP data if the application performs corresponding processing.
+- Native plugins, codecs, database client libraries, or dynamically loaded modules.
+- Initialization scripts, entrypoints, or health checks if required by the deployment design.
 
-Không đưa secret, private key, file `.env` có credential hoặc dữ liệu môi trường phát triển vào image. Những dữ liệu đó nên được cung cấp lúc triển khai qua cơ chế quản lý cấu hình và secret phù hợp.
+Do not put secrets, private keys, `.env` files containing credentials, or development environment data into the image. That data should be supplied at deployment time through appropriate configuration and secret management mechanisms.
 
-## 5. Phân tích dependency của binary native
+## 5. Analyzing Dependencies of Native Binaries
 
-Với binary Linux, cần biết nó là ELF nào, kiến trúc gì, dùng dynamic loader nào và phụ thuộc những shared library nào.
+For Linux binaries, you need to know what ELF type it is, what architecture it targets, which dynamic loader it uses, and which shared libraries it depends on.
 
-### 5.1. Kiểm tra định dạng và kiến trúc bằng `file`
+### 5.1. Checking Format and Architecture with `file`
 
-Chạy trên môi trường có công cụ `file`:
+Run in an environment with the `file` utility:
 
 ```bash
 file ./app
 ```
 
-Ví dụ đầu ra:
+Example output:
 
 ```text
 app: ELF 64-bit LSB pie executable, x86-64, dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2
 ```
 
-Thông tin này cho biết binary là ELF 64-bit, kiến trúc x86-64, liên kết động và yêu cầu dynamic loader ở đường dẫn đã nêu. Nếu image runtime không có loader tương ứng, binary có thể báo lỗi dạng `No such file or directory` dù file executable vẫn tồn tại.
+This information indicates that the binary is a 64-bit ELF, x86-64 architecture, dynamically linked, and requires the dynamic loader at the stated path. If the runtime image lacks that loader, the binary can fail with an error like `No such file or directory` even though the executable file exists.
 
-### 5.2. Kiểm tra dynamic loader và thư viện cần thiết
+### 5.2. Checking Dynamic Loader and Required Libraries
 
-`readelf` có thể đọc metadata ELF:
+`readelf` can read ELF metadata:
 
 ```bash
 readelf -l ./app | grep -i interpreter
 readelf -d ./app | grep NEEDED
 ```
 
-`INTERP` cho biết dynamic loader; các mục `NEEDED` liệt kê shared library mà binary yêu cầu trực tiếp. Ví dụ:
+`INTERP` indicates the dynamic loader; `NEEDED` entries list the shared libraries directly required by the binary. Example:
 
 ```text
 INTERP  /lib64/ld-linux-x86-64.so.2
@@ -178,17 +178,17 @@ NEEDED  libgcc_s.so.1
 NEEDED  libc.so.6
 ```
 
-Đây là dependency trực tiếp. Mỗi thư viện có thể lại phụ thuộc thư viện khác, vì vậy cần phân tích cả cây dependency chứ không chỉ các mục `NEEDED` đầu tiên.
+These are direct dependencies. Each library may itself depend on other libraries, so you must analyze the entire dependency tree rather than only the initial `NEEDED` entries.
 
-### 5.3. Dùng `ldd` với binary đáng tin cậy
+### 5.3. Using `ldd` on Trusted Binaries
 
-Trên Linux, `ldd` hiển thị thư viện động được loader phân giải cho binary:
+On Linux, `ldd` displays the dynamic libraries resolved by the loader for a binary:
 
 ```bash
 ldd ./app
 ```
 
-Ví dụ:
+Example:
 
 ```text
 linux-vdso.so.1
@@ -197,120 +197,120 @@ libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1
 libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6
 ```
 
-Nếu thấy `not found`, image hoặc môi trường kiểm tra thiếu thư viện cần thiết hoặc loader không tìm thấy thư viện ở đường dẫn cấu hình. Chỉ chạy `ldd` với binary đáng tin cậy: trong một số trường hợp triển khai, việc kiểm tra có thể tương tác với dynamic loader của binary. Với file không tin cậy, ưu tiên công cụ phân tích tĩnh như `readelf` hoặc `objdump` trong môi trường an toàn.
+If `not found` appears, the image or test environment is missing a required library or the loader cannot find the library in configured paths. Only run `ldd` on trusted binaries: in some implementations, inspection may interact with the binary's dynamic loader. For untrusted files, prefer static analysis tools such as `readelf` or `objdump` in a safe environment.
 
-### 5.4. Từ tên shared library đến package hệ điều hành
+### 5.4. From Shared Library Name to Operating System Package
 
-Tên `.so` mà binary yêu cầu không nhất thiết giống tên package cài đặt. Ví dụ, `libstdc++.so.6` có thể được cung cấp bởi package `libstdc++6` trên Debian/Ubuntu hoặc package tương ứng trên distro khác.
+The `.so` name required by a binary is not necessarily the same as the installable package name. For example, `libstdc++.so.6` may be provided by the `libstdc++6` package on Debian/Ubuntu or the corresponding package on another distro.
 
-Trên Debian/Ubuntu, có thể tra package sở hữu một file đã được cài:
+On Debian/Ubuntu, you can query which package owns an installed file:
 
 ```bash
 dpkg -S /usr/lib/x86_64-linux-gnu/libstdc++.so.6
 ```
 
-Trên Alpine, dùng cơ sở dữ liệu package tương ứng, chẳng hạn `apk info --who-owns` nếu file đã được cài. Tên package và đường dẫn thay đổi theo distro, phiên bản và kiến trúc.
+On Alpine, use the corresponding package database, such as `apk info --who-owns` if the file is installed. Package names and paths vary by distro, version, and architecture.
 
-Sau khi xác định package, hãy cài package runtime vào image cuối. Không sao chép tùy tiện một vài file `.so` từ host hoặc builder vì chúng có thể cần symlink, loader, cấu hình hoặc dependency khác.
+After identifying the package, install the runtime package into the final image. Do not arbitrarily copy a few `.so` files from the host or builder because they may require symlinks, loaders, configuration, or other dependencies.
 
-## 6. ABI, libc và kiến trúc phải tương thích
+## 6. ABI, libc, and Architecture Must Be Compatible
 
-Một binary có thể tồn tại đầy đủ trong image nhưng vẫn không chạy nếu nền tảng runtime không tương thích.
+A binary can be completely present in the image and still fail to run if the runtime platform is incompatible.
 
-### 6.1. glibc và musl
+### 6.1. glibc and musl
 
-glibc và musl là hai triển khai libc phổ biến trên Linux. Debian và Ubuntu thường dùng glibc; Alpine Linux dùng musl. Binary được build để dùng glibc không mặc nhiên chạy trên musl, vì dynamic loader, symbol và ABI có thể khác nhau.
+glibc and musl are two common libc implementations on Linux. Debian and Ubuntu typically use glibc; Alpine Linux uses musl. A binary built for glibc does not automatically run on musl, because the dynamic loader, symbols, and ABI can differ.
 
-Ví dụ, binary yêu cầu:
+For example, the binary requires:
 
 ```text
 /lib64/ld-linux-x86-64.so.2
 ```
 
-nhưng image Alpine không cung cấp loader glibc ở đường dẫn đó. Lỗi có thể trông giống như file executable không tồn tại. Cần kiểm tra interpreter trong ELF trước khi thay đổi quyền file hoặc đường dẫn.
+but an Alpine image does not provide the glibc loader at that path. The error may look like the executable file does not exist. Check the interpreter in the ELF before changing file permissions or paths.
 
-Giải pháp thường là build trên nền tương thích với image runtime, chọn base image dùng cùng libc, hoặc dùng giải pháp tương thích đã được hỗ trợ và kiểm thử. Không nên thêm một loader ngẫu nhiên vào image để che lỗi ABI.
+Solutions usually involve building on a platform compatible with the runtime image, choosing a base image using the same libc, or using a supported and tested compatibility solution. Do not add a random loader to the image to mask an ABI error.
 
-### 6.2. Phiên bản symbol của thư viện
+### 6.2. Library Symbol Versions
 
-Binary build trên một bản phân phối mới có thể yêu cầu symbol glibc hoặc `libstdc++` mới hơn bản có trong image runtime. Thông báo lỗi có thể dạng:
+A binary built on a newer distribution may require newer glibc or `libstdc++` symbols than those present in the runtime image. The error message may look like:
 
 ```text
 version `GLIBC_2.xx' not found
 ```
 
-Điều này cho biết runtime library hiện tại không cung cấp symbol version mà binary yêu cầu. Có thể xử lý bằng cách build trên nền cũ hơn tương thích với runtime mục tiêu, hoặc cập nhật runtime image lên phiên bản thư viện phù hợp. Hãy chọn cách đáp ứng chính sách hỗ trợ và cập nhật bảo mật của ứng dụng.
+This indicates that the current runtime library does not provide the symbol version required by the binary. This can be addressed by building on an older platform compatible with the target runtime, or updating the runtime image to an appropriate library version. Choose the approach that meets the application's support and security update policies.
 
-### 6.3. Kiến trúc CPU
+### 6.3. CPU Architecture
 
-Artifact phải phù hợp kiến trúc của runtime host hoặc có lớp emulation được cấu hình. Ví dụ `linux/amd64` và `linux/arm64` không thể hoán đổi binary native một cách trực tiếp.
+The artifact must match the architecture of the runtime host or have a configured emulation layer. For example, `linux/amd64` and `linux/arm64` native binaries cannot be directly interchanged.
 
-Kiểm tra nền tảng image:
+Inspect the image platform:
 
 ```bash
 docker image inspect --format '{{.Os}}/{{.Architecture}}' my-app:1.0
 ```
 
-Với Buildx, chỉ định nền tảng build:
+With Buildx, specify build platforms:
 
 ```bash
 docker buildx build --platform linux/amd64,linux/arm64 -t my-app:1.0 --push .
 ```
 
-Đảm bảo binary được build cho đúng target của từng biến thể. Không copy binary AMD64 vào image ARM64 chỉ vì các file có cùng tên.
+Ensure the binary is built for the right target of each variant. Do not copy an AMD64 binary into an ARM64 image just because the files have the same name.
 
-## 7. Thư viện hệ thống thường bị bỏ sót
+## 7. Frequently Overlooked System Libraries
 
-Không phải dependency nào cũng xuất hiện trong file manifest của ngôn ngữ. Một số thành phần thường cần được xác minh:
+Not every dependency appears in a language manifest file. Several components often need verification:
 
-| Thành phần | Khi nào cần | Ví dụ package hoặc dữ liệu |
+| Component | When Needed | Example Package or Data |
 |---|---|---|
-| Dynamic loader và libc | Binary liên kết động | glibc hoặc musl và loader tương ứng |
-| C/C++ runtime | Binary dùng C++ hoặc runtime support | `libstdc++`, `libgcc` |
-| TLS/crypto | Kết nối TLS hoặc native crypto | OpenSSL runtime library, CA certificates |
-| CA certificates | Xác thực chứng chỉ máy chủ | `ca-certificates` |
-| Timezone database | Chuyển đổi timezone hoặc dùng zone ID | `tzdata` |
-| Database client library | Driver native cần thư viện client | Ví dụ thư viện PostgreSQL, Oracle hoặc ODBC theo driver |
-| Font và fontconfig | Render PDF, ảnh hoặc văn bản cần font | Font package và fontconfig |
-| Image/media codec | Xử lý ảnh, âm thanh hoặc video | Codec và thư viện native phù hợp |
-| Locale data | Ứng dụng cần locale ngoài cấu hình tối giản | Locale package hoặc dữ liệu locale của distro |
+| Dynamic loader and libc | Dynamically linked binaries | glibc or musl and corresponding loader |
+| C/C++ runtime | Binaries using C++ or runtime support | `libstdc++`, `libgcc` |
+| TLS/crypto | TLS connections or native crypto | OpenSSL runtime library, CA certificates |
+| CA certificates | Verifying server certificates | `ca-certificates` |
+| Timezone database | Timezone conversion or using zone IDs | `tzdata` |
+| Database client library | Native drivers requiring client libraries | For example PostgreSQL, Oracle, or ODBC libraries depending on the driver |
+| Fonts and fontconfig | Rendering PDFs, images, or text needing fonts | Font packages and fontconfig |
+| Image/media codecs | Image, audio, or video processing | Appropriate codecs and native libraries |
+| Locale data | Applications needing locales beyond minimal config | Locale package or distro locale data |
 
-Không cài tất cả package trong bảng theo thói quen. Hãy xác định ứng dụng thực sự dùng chức năng nào, thư viện nào được load và package nào cung cấp chúng. Cài dependency tối thiểu cần thiết giúp giảm kích thước image và bề mặt tấn công.
+Do not install every package in the table out of habit. Identify which features the application actually uses, which libraries are loaded, and which packages provide them. Installing the minimum necessary dependencies reduces image size and attack surface.
 
-## 8. Phân biệt dependency lúc build và lúc runtime
+## 8. Distinguishing Build-Time vs. Runtime Dependencies
 
-Một dependency có thể cần trong quá trình compile nhưng không cần khi chạy. Ví dụ compiler, linker, header, package manager, test runner và build tool thường chỉ thuộc build stage.
+A dependency may be needed during compilation but not when running. For example, compilers, linkers, headers, package managers, test runners, and build tools generally belong only to the build stage.
 
-| Dependency | Build stage | Runtime image |
+| Dependency | Build Stage | Runtime Image |
 |---|---|---|
-| Compiler như GCC/Clang | Thường cần | Thường không cần nếu chỉ chạy binary |
-| Header `.h` và development package | Cần khi compile native code | Thường không cần |
-| Linker và build tool | Cần khi tạo artifact | Chỉ cần nếu ứng dụng thực sự gọi chúng lúc chạy |
-| Runtime library như `libstdc++` | Có thể cần khi link/test | Cần nếu binary liên kết động với nó |
-| JVM/Node/Python/.NET runtime | Có thể dùng trong build/test | Cần nếu artifact cần runtime đó |
-| Production package của ứng dụng | Có thể được chuẩn bị trong build stage | Cần theo mô hình đóng gói của ứng dụng |
-| Test framework và test data | Cần khi kiểm thử | Thường không cần trong image production |
-| CA certificates và timezone data | Có thể dùng khi test | Cần nếu ứng dụng sử dụng TLS hoặc timezone tương ứng |
+| Compilers like GCC/Clang | Usually needed | Usually not needed if only running a binary |
+| `.h` headers and development packages | Needed when compiling native code | Usually not needed |
+| Linkers and build tools | Needed when producing artifacts | Only needed if the application actually invokes them at runtime |
+| Runtime libraries like `libstdc++` | May be needed for linking/testing | Needed if the binary dynamically links against them |
+| JVM/Node/Python/.NET runtime | May be used in build/test | Needed if the artifact requires that runtime |
+| Application production packages | Can be prepared in the build stage | Needed according to the application packaging model |
+| Test frameworks and test data | Needed during testing | Usually not needed in the production image |
+| CA certificates and timezone data | May be used in tests | Needed if the application uses TLS or corresponding timezones |
 
-Multi-stage build cho phép cài compiler và build dependency trong stage đầu, sau đó chỉ copy artifact và cài runtime dependency vào stage cuối.
+Multi-stage builds allow installing compilers and build dependencies in the first stage, then copying only the artifact and installing runtime dependencies in the final stage.
 
 ```mermaid
 flowchart LR
     subgraph Build stage
-        A[Source code] --> B[Compiler và build tools]
+        A[Source code] --> B[Compiler and build tools]
         B --> C[Artifact]
     end
     subgraph Runtime stage
-        D[Base image runtime] --> E[Thư viện hệ thống cần thiết]
+        D[Runtime base image] --> E[Required system libraries]
         C --> F[Copy artifact]
-        E --> G[Image cuối]
+        E --> G[Final image]
         F --> G
     end
 ```
 
-## 9. Ví dụ multi-stage build cho ứng dụng C++
+## 9. Multi-Stage Build Example for a C++ Application
 
-Giả sử ứng dụng C++ được build trên Debian và liên kết động với `libstdc++`:
+Suppose a C++ application is built on Debian and dynamically links against `libstdc++`:
 
 ```dockerfile
 FROM debian:bookworm AS build
@@ -333,21 +333,21 @@ USER 10001:10001
 ENTRYPOINT ["/app/server"]
 ```
 
-Build stage có compiler và header để tạo binary. Runtime stage chỉ cài thư viện cần để binary chạy, chứng chỉ CA nếu ứng dụng gọi dịch vụ TLS và copy executable. Hai stage dùng cùng họ Debian để giảm rủi ro không tương thích libc.
+The build stage contains the compiler and headers to produce the binary. The runtime stage only installs the library needed for the binary to run, CA certificates if the application calls TLS services, and copies the executable. Both stages use the same Debian family to reduce the risk of libc incompatibility.
 
-Danh sách package trong ví dụ chỉ minh họa. Cần phân tích binary thật để xác định có cần thêm `libgcc-s1`, OpenSSL hoặc dependency khác hay không. Nếu binary được link static, danh sách thư viện có thể khác, nhưng vẫn cần kiểm tra các file dữ liệu và thành phần hệ thống mà ứng dụng sử dụng.
+The package list in this example is illustrative only. Analyze the actual binary to determine whether `libgcc-s1`, OpenSSL, or other dependencies are also required. If the binary is statically linked, the library list may differ, though you still need to check data files and system components used by the application.
 
-Sau build, có thể kiểm tra artifact trong build stage:
+After building, you can inspect the artifact in the build stage:
 
 ```bash
 readelf -d ./bin/server | grep NEEDED
 ```
 
-Và kiểm thử trong image runtime cuối để phát hiện dependency bị thiếu. Không lấy kết quả phân tích trên máy phát triển làm bằng chứng duy nhất rằng image runtime đã đầy đủ.
+And test in the final runtime image to catch missing dependencies. Do not treat analysis results on a development machine as sole proof that the runtime image is complete.
 
-## 10. Ví dụ đóng gói ứng dụng Java
+## 10. Example Packaging a Java Application
 
-Với ứng dụng Java, build stage dùng JDK và build tool; runtime stage chỉ cần JRE phù hợp cùng JAR:
+For a Java application, the build stage uses a JDK and build tool; the runtime stage only needs a compatible JRE and the JAR:
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -363,111 +363,111 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-JDK và Maven chỉ có trong build stage. Image cuối cung cấp JVM để chạy JAR. Nếu ứng dụng dùng native library, font hoặc timezone data bổ sung, cần đưa các thành phần đó vào runtime stage theo yêu cầu thực tế.
+The JDK and Maven exist only in the build stage. The final image provides the JVM to run the JAR. If the application uses native libraries, fonts, or additional timezone data, include those components in the runtime stage according to actual requirements.
 
-Không nên copy toàn bộ thư mục `target` nếu trong đó có test report, file tạm hoặc artifact không cần cho runtime. Chỉ copy đúng file đầu ra và tài nguyên mà ứng dụng cần.
+Do not copy the entire `target` directory if it contains test reports, temporary files, or artifacts not needed at runtime. Copy only the exact output files and resources the application requires.
 
-## 11. Kiểm tra image runtime sau khi đóng gói
+## 11. Verifying the Runtime Image After Packaging
 
-Một image build thành công chưa chứng minh ứng dụng có thể chạy trong môi trường production. Hãy kiểm tra bằng image runtime cuối, không chỉ trong build stage.
+A successful image build does not prove the application can run in production. Test using the final runtime image, not just inside the build stage.
 
-### 11.1. Kiểm tra metadata và entrypoint
+### 11.1. Inspecting Metadata and Entrypoint
 
 ```bash
 docker image inspect my-app:1.0
 docker image inspect --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}}' my-app:1.0
 ```
 
-Xác nhận image có đúng entrypoint, command, user, working directory, environment mặc định và port metadata theo thiết kế. `EXPOSE` chỉ mô tả cổng dự kiến; nó không tự publish port.
+Confirm that the image has the intended entrypoint, command, user, working directory, default environment, and port metadata by design. `EXPOSE` only documents the intended port; it does not publish the port itself.
 
-### 11.2. Chạy thử trong container mới
+### 11.2. Test Running in a New Container
 
 ```bash
 docker run --rm --name app-smoke-test my-app:1.0
 ```
 
-Nếu ứng dụng cần cấu hình hoặc dịch vụ bên ngoài, cung cấp cấu hình thử nghiệm tương ứng. Kiểm tra log và exit code, đồng thời xác nhận tiến trình chạy foreground và có thể dừng có kiểm soát.
+If the application requires external configuration or services, provide corresponding test configuration. Check logs and exit code, and verify that the process runs in the foreground and can stop cleanly.
 
-### 11.3. Kiểm tra thư viện trong runtime image
+### 11.3. Inspecting Libraries in the Runtime Image
 
-Nếu image có shell và công cụ chẩn đoán, có thể mở shell:
+If the image has a shell and diagnostic tools, you can open a shell:
 
 ```bash
 docker run --rm -it --entrypoint sh my-app:1.0 -i
 ```
 
-Trong container, kiểm tra executable và dependency bằng các công cụ có sẵn. Image tối giản hoặc distroless thường không có shell, `ldd`, `file` hoặc package manager. Khi đó, hãy thực hiện phân tích trong build/debug stage hoặc dùng image chẩn đoán tương thích; không thêm công cụ debug vào production image chỉ để thuận tiện nhất thời.
+Inside the container, inspect the executable and dependencies using available tools. Minimal or distroless images typically lack a shell, `ldd`, `file`, or a package manager. In that case, perform analysis in the build/debug stage or use a compatible diagnostic image; do not add debug tools to the production image merely for temporary convenience.
 
-### 11.4. Kiểm tra hành vi thực tế
+### 11.4. Testing Real Behavior
 
-Một dependency có thể chỉ được load khi một tính năng cụ thể được sử dụng. Ví dụ, thư viện codec chỉ được nạp khi xử lý một loại media; driver database chỉ kết nối khi có request đầu tiên. Vì vậy, smoke test nên bao phủ các đường chạy quan trọng:
+A dependency may only be loaded when a specific feature is used. For example, a codec library is loaded only when processing a certain media type; a database driver connects only on the first request. Therefore, smoke tests should cover critical execution paths:
 
-- Khởi động ứng dụng và kiểm tra health endpoint.
-- Kết nối database, message broker hoặc dịch vụ phụ thuộc nếu ứng dụng cần.
-- Thực hiện một thao tác TLS outbound để xác nhận CA certificates.
-- Render file, xử lý ảnh hoặc thực hiện tác vụ native nếu đây là chức năng sản phẩm.
-- Kiểm tra timezone, locale hoặc font khi ứng dụng dựa vào các dữ liệu này.
+- Start the application and check the health endpoint.
+- Connect to the database, message broker, or dependent services if needed by the application.
+- Perform an outbound TLS operation to verify CA certificates.
+- Render files, process images, or execute native tasks if those are product features.
+- Verify timezone, locale, or fonts when the application relies on such data.
 
-## 12. Các lỗi thường gặp khi thiếu runtime hoặc dependency
+## 12. Common Errors When Runtime or Dependencies Are Missing
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 |---|---|---|
-| `exec format error` | Binary sai kiến trúc hoặc định dạng không phù hợp | Dùng `file`, kiểm tra `--platform` và kiến trúc host |
-| `No such file or directory` dù binary tồn tại | Thiếu dynamic loader hoặc interpreter được ghi trong ELF | Dùng `readelf -l` kiểm tra `INTERP` |
-| `error while loading shared libraries` | Thiếu `.so` hoặc loader không tìm thấy thư viện | Dùng `readelf -d`, `ldd` với binary tin cậy và kiểm tra package runtime |
-| `GLIBC_x.y not found` | Binary yêu cầu symbol glibc mới hơn runtime image | So sánh môi trường build và runtime; build trên nền tương thích hoặc cập nhật runtime |
-| `libstdc++.so.6: cannot open shared object file` | Thiếu C++ runtime library | Xác định package cung cấp `libstdc++.so.6` trên distro runtime |
-| HTTPS báo lỗi xác thực chứng chỉ | Thiếu hoặc cũ CA certificate bundle | Kiểm tra package `ca-certificates` và cấu hình trust store |
-| Hiển thị thời gian sai | Thiếu timezone data hoặc cấu hình timezone không đúng | Kiểm tra `tzdata`, biến `TZ` và yêu cầu ứng dụng |
-| Java báo không hỗ trợ class version | JVM runtime cũ hơn bytecode được build | Đối chiếu target Java và phiên bản JRE |
-| Node native addon không load | Sai Node ABI, kiến trúc hoặc thư viện native | Kiểm tra phiên bản Node, addon và shared library |
-| Python import native module thất bại | Wheel không tương thích hoặc thiếu shared library | Kiểm tra ABI Python, libc, kiến trúc và dependency native |
+| `exec format error` | Binary has wrong architecture or incompatible format | Use `file`, check `--platform` and host architecture |
+| `No such file or directory` even though binary exists | Missing dynamic loader or interpreter recorded in ELF | Use `readelf -l` to check `INTERP` |
+| `error while loading shared libraries` | Missing `.so` or loader cannot find library | Use `readelf -d`, `ldd` on trusted binaries, and check runtime packages |
+| `GLIBC_x.y not found` | Binary requires newer glibc symbols than runtime image | Compare build and runtime environments; build on compatible base or update runtime |
+| `libstdc++.so.6: cannot open shared object file` | Missing C++ runtime library | Identify the package providing `libstdc++.so.6` on the runtime distro |
+| HTTPS reports certificate validation error | Missing or outdated CA certificate bundle | Check the `ca-certificates` package and trust store configuration |
+| Incorrect time display | Missing timezone data or wrong timezone config | Check `tzdata`, `TZ` variable, and application requirements |
+| Java reports unsupported class version | JVM runtime is older than compiled bytecode | Cross-check Java target and JRE version |
+| Node native addon fails to load | Wrong Node ABI, architecture, or native library | Check Node version, addon, and shared libraries |
+| Python native module import fails | Incompatible wheel or missing shared library | Check Python ABI, libc, architecture, and native dependencies |
 
-Khi xử lý lỗi, hãy xác định lớp gây lỗi trước: artifact không đúng, runtime không có, loader không tương thích, thư viện thiếu hay dữ liệu hệ thống chưa được đóng gói. Tránh cài thêm package ngẫu nhiên cho đến khi có bằng chứng về dependency cần thiết.
+When troubleshooting, identify the failing layer first: wrong artifact, missing runtime, incompatible loader, missing library, or unpackaged system data. Avoid randomly installing extra packages until there is evidence of the required dependency.
 
-## 13. Nguyên tắc chọn base image và tối thiểu hóa runtime
+## 13. Principles for Choosing a Base Image and Minimizing Runtime
 
-Base image phải phù hợp với runtime và dependency của ứng dụng. Hãy cân nhắc:
+The base image must fit the application's runtime and dependencies. Consider:
 
-- Phiên bản runtime được hỗ trợ và tương thích với artifact.
-- Hệ điều hành nền, libc, dynamic loader và kiến trúc CPU.
-- Khả năng cài đặt hoặc cung cấp các thư viện hệ thống cần thiết.
-- Chu kỳ cập nhật bảo mật và nguồn phát hành đáng tin cậy.
-- Mức độ dễ kiểm thử, quan sát và khắc phục sự cố.
-- Kích thước image và số package không cần thiết.
+- Supported runtime version compatible with the artifact.
+- Base OS, libc, dynamic loader, and CPU architecture.
+- Ability to install or supply required system libraries.
+- Security update cadence and trusted publishing source.
+- Ease of testing, observability, and troubleshooting.
+- Image size and number of unnecessary packages.
 
-Image nhỏ không phải lúc nào cũng là image phù hợp. Nếu chọn Alpine nhưng binary yêu cầu glibc, chi phí xử lý tương thích có thể lớn hơn lợi ích kích thước. Nếu dùng distroless, cần có quy trình phân tích dependency và debug riêng vì image cuối thường không có shell hoặc package manager.
+The smallest image is not always the right image. If you choose Alpine while the binary requires glibc, the compatibility overhead can outweigh the size benefit. If using distroless, you need a separate dependency analysis and debugging workflow because the final image usually has no shell or package manager.
 
-Hãy cài package từ repository của distro trong runtime stage và cố định phiên bản theo chính sách build phù hợp. Tránh sao chép thư viện tùy tiện từ máy host, vì đường dẫn, symlink và dependency bắc cầu có thể không đầy đủ.
+Install packages from the distro's repository in the runtime stage and pin versions according to an appropriate build policy. Avoid arbitrarily copying libraries from the host machine, as paths, symlinks, and transitive dependencies may be incomplete.
 
-## 14. Quy trình thực hiện có thể lặp lại
+## 14. A Repeatable Process
 
-Có thể dùng quy trình sau cho mỗi ứng dụng trước khi đưa vào container:
+You can use the following process for each application before containerizing it:
 
-1. Xác định command khởi chạy và loại artifact đầu ra.
-2. Xác định runtime và phiên bản tối thiểu tương thích.
-3. Kiểm tra kiến trúc, định dạng executable, dynamic loader và ABI.
-4. Liệt kê shared library, runtime package và dữ liệu hệ thống cần thiết.
-5. Phân loại dependency thành build-time và runtime.
-6. Chọn base image tương thích với artifact và chính sách bảo mật.
-7. Dùng multi-stage build để giữ compiler, SDK và build tool ngoài image cuối.
-8. Copy đúng artifact, file static, template và cấu hình mặc định cần thiết.
-9. Chạy smoke test trong image cuối trên nền tảng mục tiêu.
-10. Ghi nhận dependency, phiên bản runtime và digest image để hỗ trợ tái lập và truy vết.
+1. Identify the launch command and output artifact type.
+2. Identify the runtime and minimum compatible version.
+3. Check architecture, executable format, dynamic loader, and ABI.
+4. List required shared libraries, runtime packages, and system data.
+5. Classify dependencies into build-time and runtime.
+6. Choose a base image compatible with the artifact and security policy.
+7. Use multi-stage builds to keep compilers, SDKs, and build tools out of the final image.
+8. Copy the exact artifact, static files, templates, and required default configurations.
+9. Run smoke tests in the final image on the target platform.
+10. Record dependencies, runtime versions, and image digests to support reproducibility and traceability.
 
-Kết quả của quy trình nên là một danh sách rõ ràng gồm runtime, phiên bản, package hệ thống, artifact, file dữ liệu và command khởi chạy. Danh sách đó giúp Dockerfile dễ đọc và giúp nhóm vận hành biết image phụ thuộc vào những gì.
+The outcome of the process should be a clear list of runtime, version, system packages, artifacts, data files, and launch command. That list makes the Dockerfile readable and helps operations teams know what the image depends on.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Xác định artifact và command khởi chạy trước khi chọn base image.
-- Runtime ngôn ngữ và thư viện hệ thống là hai lớp dependency khác nhau; ứng dụng có thể cần cả hai.
-- Binary native phụ thuộc kiến trúc, dynamic loader, libc, ABI và shared library.
-- `file`, `readelf` và `objdump` giúp phân tích định dạng, interpreter và dependency; `ldd` nên dùng với binary đáng tin cậy.
-- Tên shared library và tên package hệ điều hành có thể khác nhau; cài package runtime từ repository phù hợp.
-- Phân biệt compiler, SDK, header và test tool với runtime library thực sự cần khi chạy.
-- Multi-stage build giữ build tool ở stage đầu và chỉ đưa artifact cùng runtime dependency vào image cuối.
-- CA certificates, timezone data, font và locale có thể là dependency runtime dù không xuất hiện trong manifest ngôn ngữ.
-- Kiểm thử image cuối trên đúng kiến trúc và với các chức năng thực tế; build thành công chưa đủ chứng minh runtime đầy đủ.
-- Chọn image tối giản sau khi đã xác định và kiểm chứng dependency, không chỉ dựa vào kích thước.
+- Identify the artifact and launch command before choosing a base image.
+- Language runtime and system libraries are two distinct dependency layers; an application may need both.
+- Native binaries depend on architecture, dynamic loader, libc, ABI, and shared libraries.
+- `file`, `readelf`, and `objdump` help analyze format, interpreter, and dependencies; `ldd` should be used on trusted binaries.
+- Shared library names and OS package names may differ; install runtime packages from the appropriate repository.
+- Distinguish compilers, SDKs, headers, and test tools from runtime libraries actually needed when running.
+- Multi-stage builds keep build tools in early stages and put only artifacts and runtime dependencies into the final image.
+- CA certificates, timezone data, fonts, and locales can be runtime dependencies even when not listed in language manifests.
+- Test the final image on the right architecture and with real features; a successful build alone does not prove the runtime is complete.
+- Choose a minimal image after identifying and verifying dependencies, not based on size alone.
 
-Khi xác định đúng runtime, thư viện hệ thống và artifact, image có thể chứa đủ thành phần để ứng dụng chạy ổn định, đồng thời loại bỏ compiler, công cụ phát triển và dữ liệu không cần thiết khỏi môi trường triển khai.
+When runtime, system libraries, and artifacts are properly identified, the image can contain everything needed for the application to run reliably while removing compilers, development tools, and unnecessary data from the deployment environment.

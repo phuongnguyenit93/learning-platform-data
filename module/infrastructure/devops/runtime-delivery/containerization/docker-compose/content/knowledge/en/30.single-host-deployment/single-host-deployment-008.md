@@ -1,271 +1,271 @@
-# Tổ chức backup, giám sát, luân chuyển log và kiểm tra dung lượng
+# Organizing Backups, Monitoring, Log Rotation, and Disk Capacity Checks
 
-## 1. Một host vẫn là một hệ thống cần được vận hành
+## 1. A Single Host Is Still a System That Must Be Operated
 
-Docker Compose có thể dựng API, database, network, volume, biến môi trường và healthcheck trên **một máy chủ** bằng một bộ file YAML. Nhưng lệnh `docker compose up -d` thành công chỉ chứng minh các thao tác tạo/khởi động ban đầu đã được thực hiện; nó không chứng minh stack sẽ giữ được dữ liệu sau sự cố, đủ dung lượng sau một tháng hoặc có người nhận cảnh báo khi database ngừng phục vụ.
+Docker Compose can stand up an API, database, network, volumes, environment variables, and healthchecks on a **single server** using one set of YAML files. Yet a succeeding `docker compose up -d` only proves initial creation/startup completed; it does not prove the stack will preserve data after an incident, keep enough disk space after a month, or alert someone when the database stops serving.
 
-Hãy xem một tình huống vận hành thường gặp:
+Consider a common operational failure:
 
-1. API và PostgreSQL chạy trên một host với Compose; PostgreSQL dùng named volume `db_data`.
-2. Log stdout/stderr của các container tăng đều. Ứng dụng còn ghi file log riêng vào một bind mount.
-3. Một job backup tạo các file dump lớn **ngay trên cùng ổ đĩa** với database, nhưng không có chính sách giữ/xóa.
-4. Disk bắt đầu đầy. PostgreSQL khó ghi WAL, API lỗi kết nối, healthcheck chuyển `unhealthy`.
-5. Người trực vận hành chạy `docker compose restart` hoặc `down --volumes` theo thói quen, có thể làm tình trạng tệ hơn.
-6. Khi cần phục hồi, nhóm mới phát hiện file dump bị thiếu, không thể đọc hoặc chưa từng được thử restore.
+1. API and PostgreSQL run on one host with Compose; PostgreSQL uses named volume `db_data`.
+2. Container stdout/stderr logs grow steadily. The app also writes its own log files to a bind mount.
+3. A backup job generates large dump files **on the exact same disk** as the database, with no retention/cleanup policy.
+4. Disk fills up. PostgreSQL struggles to write WAL, the API hits connection errors, and healthchecks turn `unhealthy`.
+5. The on-call operator runs `docker compose restart` or `down --volumes` out of habit, potentially making things worse.
+6. When recovery is needed, the team discovers dump files are missing, unreadable, or were never restore-tested.
 
-Vấn đề ở đây không chỉ là Compose syntax. Đây là **bài toán quản lý vòng đời dữ liệu và trạng thái của một triển khai trên một host**.
+The problem here is not just Compose syntax. It is the **lifecycle management of data and state in a single-host deployment**.
 
-Bài **“Tổ chức backup, giám sát, luân chuyển log và kiểm tra dung lượng”** thuộc chương **Triển khai trên một host** của module **DEVOPS_DOCKER_COMPOSE**. Module tập trung sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck; dựng stack phát triển/kiểm thử tích hợp có thể tái tạo và xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy. Trong phạm vi này, bạn sẽ thiết kế bốn năng lực vận hành gắn với nhau:
+The lesson **"Organizing Backups, Monitoring, Log Rotation, and Disk Capacity Checks"** belongs to the **Single-Host Deployment** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module focuses on using Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; creating reproducible dev/integration test stacks; and handling dependencies, secrets, persistent data, and runtime incidents. Within this scope, you will design four interconnected operational capabilities:
 
-| Năng lực | Câu hỏi cần trả lời | Bằng chứng tối thiểu |
+| Capability | Question to Answer | Minimum Evidence |
 | --- | --- | --- |
-| **Backup và restore** | Mất host/volume thì dữ liệu nào khôi phục được, tới mốc nào? | Bản sao độc lập, lịch chạy, checksum/kiểm chứng, restore drill |
-| **Giám sát và cảnh báo** | Khi container chạy nhưng ứng dụng lỗi, ai phát hiện và làm gì? | Health, logs, metrics, alerts, runbook và người chịu trách nhiệm |
-| **Luân chuyển log** | Log tăng có làm đầy disk? Có còn chứng cứ phục vụ điều tra không? | Logging driver, giới hạn dung lượng/retention, nơi lưu log dài hạn |
-| **Kiểm tra dung lượng** | Ổ đĩa, inode, volume, build cache, dump còn bao nhiêu chỗ? | `df`/`du`/`docker system df`, dự báo tăng trưởng, ngưỡng hành động |
+| **Backups and restore** | If host/volume is lost, what data recovers, and to what point in time? | Independent copy, schedule, checksum/verification, restore drill |
+| **Monitoring and alerting** | When containers run yet the app fails, who detects it and what do they do? | Health, logs, metrics, alerts, runbooks, designated owners |
+| **Log rotation** | Will growing logs fill the disk? Is diagnostic evidence still preserved? | Logging driver, size/retention caps, long-term log store |
+| **Capacity checks** | How much room remains across disks, inodes, volumes, build cache, and dumps? | `df`/`du`/`docker system df`, growth forecast, action thresholds |
 
-**Kết quả học tập:**
+**Learning outcomes:**
 
-1. Phân loại dữ liệu nằm ở image, container writable layer, named volume, bind mount, Docker logs và nơi lưu backup.
-2. Chọn đúng chiến lược backup PostgreSQL, phân biệt logical dump, physical backup/snapshot và WAL/PITR.
-3. Thực hiện một bản `pg_dump -Fc` và **restore thật vào project Compose khác**, xác minh bằng SQL.
-4. Giải thích RPO, RTO, nhất quán dữ liệu, retention, encryption, off-host copy và kiểm tra restore định kỳ.
-5. Quan sát `docker compose ps -a`, `logs`, `stats`, health state và events; hiểu giới hạn của restart policy.
-6. Khai báo `logging.driver: local` với `max-size`/`max-file` để giới hạn log stdout/stderr của từng container.
-7. Điều tra disk bytes/inodes, Docker Root Dir, volumes, log files, images/build cache và backup artifacts mà không xóa dữ liệu bừa bãi.
-8. Thiết kế lịch backup, cảnh báo, cảnh báo backup thất bại và runbook khi host gần đầy hoặc service unhealthy.
-9. Xây một checklist vận hành Compose trên **một host**, phân biệt yêu cầu production với thực hành disposable lab.
+1. Classify data living in images, container writable layers, named volumes, bind mounts, Docker logs, and backup destinations.
+2. Select an appropriate PostgreSQL backup strategy, distinguishing logical dumps, physical backups/snapshots, and WAL/PITR.
+3. Perform a `pg_dump -Fc` and **actually restore it into another Compose project**, verifying with SQL.
+4. Explain RPO, RTO, data consistency, retention, encryption, off-host copies, and periodic restore testing.
+5. Inspect `docker compose ps -a`, `logs`, `stats`, health state, and events; understand limits of restart policies.
+6. Configure `logging.driver: local` with `max-size`/`max-file` to cap per-container stdout/stderr logs.
+7. Investigate disk bytes/inodes, Docker Root Dir, volumes, log files, images/build cache, and backup artifacts without deleting data indiscriminately.
+8. Design backup schedules, alerts, failed-backup alerts, and runbooks for nearly full disks or unhealthy services.
+9. Build a single-host Compose operational checklist distinguishing production standards from disposable lab practices.
 
-> **Lưu ý an toàn:** Lab sẽ tạo hai Compose projects thử nghiệm, một project nguồn và một project phục hồi. Không chạy trên database production, không dùng mật khẩu thật, không dùng `down --volumes` hoặc `docker volume prune` để “giải phóng chỗ” khi chưa xác minh nguồn dữ liệu và quyền sở hữu.
+> **Safety note:** The lab creates two experimental Compose projects—one source project and one restore project. Never run against production databases, never use real passwords, and never run `down --volumes` or `docker volume prune` to "free space" before verifying data ownership and provenance.
 
-## 2. Bốn trụ cột vận hành phải hỗ trợ nhau
+## 2. Four Operational Pillars Must Support One Another
 
 ```mermaid
 flowchart TD
-    A["Stack Docker Compose trên một host"] --> B["Dữ liệu bền vững"]
-    A --> C["Container + health + logs"]
-    A --> D["Image + writable layers + volumes"]
-    B --> E["Backup nhất quán"]
-    E --> F["Bản sao off-host có kiểm soát"]
-    F --> G["Restore drill + RPO/RTO"]
+    A["Single-host Docker Compose stack"] --> B["Persistent data"]
+    A --> C["Containers + health + logs"]
+    A --> D["Images + writable layers + volumes"]
+    B --> E["Consistent backups"]
+    E --> F["Controlled off-host copies"]
+    F --> G["Restore drills + RPO/RTO"]
     C --> H["Metrics + alerts"]
     C --> I["Log rotation + retention"]
     D --> J["Disk/inode capacity"]
     I --> J
     E --> J
-    H --> K["Runbook và phản ứng sự cố"]
+    H --> K["Runbooks and incident response"]
     J --> K
     G --> K
 ```
 
-Không nên triển khai từng trụ cột tách biệt:
+Never implement each pillar in isolation:
 
-- Backup tạo dữ liệu mới trên disk; nếu không tính dung lượng **cả file tạm và bản cuối**, backup có thể làm database cạn chỗ.
-- Log rotation giảm tăng trưởng một loại file, nhưng **không** dọn named volume, PostgreSQL WAL hay backup files.
-- Một container `healthy` không chứng minh bản backup còn dùng được.
-- Một file dump “có tồn tại” không chứng minh restore đạt hoặc đáp ứng RTO.
-- Restart policy có thể giúp process khởi động lại sau khi thoát, nhưng **không thay hệ thống alert** và không tự khắc phục disk full.
-- Nếu backup chỉ nằm trên host bị hỏng, nó có thể mất **cùng lúc** với dữ liệu gốc.
+- Backups create new data on disk; failing to budget **both temporary files and final archives** can starve the database of disk space.
+- Log rotation caps one file category, yet **does not** clean named volumes, PostgreSQL WAL, or backup dumps.
+- A `healthy` container does not prove backups remain usable.
+- A dump file "existing" does not prove restore succeeds or meets RTO.
+- Restart policies can revive processes after exits, yet **cannot replace alerts** or cure full disks.
+- If backups live solely on the failing host, they can be lost **together** with the original data.
 
-### 2.1. “Một host” có những điểm lỗi chung
+### 2.1. "Single-Host" Shares Common Failure Points
 
-| Rủi ro một host | Ảnh hưởng tiềm tàng | Biện pháp phù hợp |
+| Single-Host Risk | Potential Impact | Appropriate Mitigation |
 | --- | --- | --- |
-| Hỏng ổ đĩa/VM | Mất database, image cache, local backup và logs | Off-host backup, restore drill, kế hoạch dựng lại host |
-| Disk/inode đầy | DB không ghi được, container/log/build lỗi | Capacity monitoring, retention, headroom, xử lý theo runbook |
-| Mất điện/reboot | Tất cả service cùng gián đoạn | Restart policy phù hợp, kiểm tra thứ tự/health, recovery test |
-| Database corruption | Volume vẫn tồn tại nhưng dữ liệu không hợp lệ | Backup có kiểm tra, PITR khi cần, test restore |
-| Lỗi cấu hình/secret | Service chạy sai môi trường hoặc DB không xác thực | Preflight `config`, secret lifecycle, smoke tests |
-| Dữ liệu bị xóa nhầm | Mất bảng/rows/volume | Least privilege, backup ngoài host, xác minh trước cleanup |
-| Log bùng nổ | Host thiếu dung lượng và mất tín hiệu vận hành | Rotation + aggregation + alert về log rate/disk |
-| Host bị xâm nhập | Data và local backup có thể bị xóa/sửa cùng lúc | Bản sao off-host có quyền và retention độc lập, encryption |
+| Disk/VM failure | Loss of database, image cache, local backups, and logs | Off-host backups, restore drills, host rebuild plan |
+| Disk/inodes full | DB fails writes; container/log/build errors | Capacity monitoring, retention, headroom, runbook response |
+| Power loss / reboot | All services interrupt together | Appropriate restart policies, ordering/health checks, recovery tests |
+| Database corruption | Volume survives yet data is invalid | Verified backups, PITR where needed, restore tests |
+| Config/secret errors | Services run in wrong environment or fail DB auth | `config` preflight, secret lifecycle, smoke tests |
+| Accidental deletion | Lost tables/rows/volumes | Least privilege, off-host backups, verify before cleanup |
+| Log explosion | Host runs out of space and loses telemetry | Rotation + aggregation + log-rate/disk alerts |
+| Host compromise | Data and local backups wiped/altered together | Off-host copies with independent permissions/retention, encryption |
 
-Compose không phải hệ thống high-availability nhiều node. Một host vẫn là **single point of failure**; backup/monitoring giúp phục hồi và phản ứng nhưng không bảo đảm zero downtime.
+Compose is not a multi-node high-availability system. One host remains a **single point of failure**; backups and monitoring enable recovery and response rather than guaranteeing zero downtime.
 
-## 3. Trước khi backup: biết dữ liệu đang ở đâu
+## 3. Before Backing Up: Know Where Data Lives
 
-### 3.1. Bảng phân loại state
+### 3.1. State Classification Table
 
-| Vị trí | Ví dụ | Tồn tại qua `up --force-recreate`? | Có cần backup? |
+| Location | Example | Survives `up --force-recreate`? | Needs Backup? |
 | --- | --- | --- | --- |
-| Image layer | Code, binary, default config | Image vẫn có thể pull lại nếu registry/artifact còn | Giữ Git, Dockerfile, image digest/artifact |
-| Container writable layer | File bị ghi vào `/app`, `/tmp` nếu không mount | **Không** đáng tin qua recreate; thường mất | Không dùng làm nơi chứa state cần backup |
-| Named volume | `db_data:/var/lib/postgresql/data` | Thường còn nếu không xóa volume | **Có** nếu chứa database/state quan trọng |
-| Bind mount | `./uploads:/srv/uploads` | File host còn theo vòng đời host | Có nếu chứa dữ liệu người dùng |
-| Tmpfs | `type: tmpfs` tại `/run/app` | Không; dữ liệu tạm | Không nếu được thiết kế là scratch |
-| Docker stdout/stderr logs | Do logging driver lưu/đẩy | Phụ thuộc driver, container lifecycle và retention | Đưa sang log store nếu cần lịch sử lâu dài |
-| Backup file trên host | `/srv/backups/appdb-....dump` | Có thể còn nhưng cùng failure domain với host | Cần chuyển bản sao off-host |
-| Secrets/config | File secret, nguồn env, config tại host/secret manager | Phụ thuộc nguồn và cấp phát | Cần quy trình tái cấp và version; không tự công khai secrets |
+| Image layers | Code, binaries, default configs | Images stay pullable if registry/artifact exists | Keep Git, Dockerfiles, image digests/artifacts |
+| Container writable layer | Files written to `/app`, `/tmp` unmounted | **Unreliable** across recreations; normally lost | Never use for state requiring backups |
+| Named volume | `db_data:/var/lib/postgresql/data` | Usually kept unless volume is deleted | **Yes**, when holding critical DB/state |
+| Bind mount | `./uploads:/srv/uploads` | Host files follow host lifecycle | Yes, when holding user data |
+| Tmpfs | `type: tmpfs` at `/run/app` | No; ephemeral data | No, if designed as scratch |
+| Docker stdout/stderr logs | Stored/shipped by logging driver | Depends on driver, container lifecycle, retention | Ship to log store if long history is required |
+| Host backup file | `/srv/backups/appdb-....dump` | May stay, yet shares host failure domain | Transfer copies off-host |
+| Secrets/configs | Secret files, env sources, host/secret-manager configs | Depends on source and provisioning | Need re-provisioning and versioning; never expose secrets |
 
-**Không** coi named volume là backup. Volume là **bản dữ liệu đang vận hành**, có thể bị lỗi, bị xóa theo `down --volumes`, hỏng file hoặc chứa thay đổi sai. Backup phải là bản sao độc lập và có khả năng restore.
+**Never** treat named volumes as backups. Volumes are **live operational storage** subject to bugs, `down --volumes`, filesystem corruption, or bad mutations. Backups must be independent copies capable of restoration.
 
-### 3.2. Một số lệnh chỉ đọc để tìm dữ liệu trên Docker host
+### 3.2. Read-Only Commands to Locate Data on the Docker Host
 
 ```bash
-# Chỉ xem danh sách volume thuộc đúng project
+# List only volumes belonging to a specific project
 docker volume ls --filter label=com.docker.compose.project=ops-demo-lab
 
-# Xem một container đang mount source nào
+# Inspect actual mount sources of a container
 cid="$(docker compose -p ops-demo-lab ps -q db)"
 docker inspect --format '{{json .Mounts}}' "$cid"
 
-# Xem cấu hình Compose cuối cùng, không tạo container
+# View final Compose model without creating containers
 docker compose -p ops-demo-lab -f compose.yaml config
 ```
 
-`ops-demo-lab` là tên project sẽ dùng **trong lab**, không phải tên production. Với hệ thống thật, thay bằng project chính xác và tránh in `config` nguyên vẹn nếu có environment/secrets nhạy cảm.
+`ops-demo-lab` is the project name used **in the lab**, not a production name. In real environments, substitute the exact project name and avoid printing raw `config` if it holds sensitive environments or secrets.
 
-Hãy đọc `.Mounts` gồm `Type`, `Source`, `Destination` và `RW`. Một volume có thể mang tên khác khi thay `-p`. Không suy từ tên target trong container rằng đó là đúng volume production.
+Read `.Mounts` carefully, including `Type`, `Source`, `Destination`, and `RW`. Volume names change when `-p` changes. Never assume from a container mount target path alone that it maps to the true production volume.
 
-### 3.3. Những thứ bắt buộc cần thể hiện trong runbook
+### 3.3. What Every Runbook Must Document
 
-Với mỗi ứng dụng Compose trên host:
+For each Compose app on a host:
 
-- Repository/commit/Compose files và thứ tự `-f`, `--env-file`, profiles, `-p`, Docker context.
-- Docker images/digests, schema migration version.
-- Named volumes, bind mounts, host paths, filesystem/disk chứa chúng.
-- Nơi lưu secrets và **cách cấp lại** khi dựng một host mới (không chép password vào tài liệu công khai).
-- Thành phần nào có trạng thái: DB, object uploads, queue, message broker, certificates, custom app files.
-- Backup jobs, lịch chạy, nơi giữ bản backup, retention, người nhận cảnh báo và restore procedure.
+- Repository/commit/Compose files and exact `-f` order, `--env-file`, profiles, `-p`, and Docker context.
+- Docker images/digests and schema migration versions.
+- Named volumes, bind mounts, host paths, and underlying filesystems/disks.
+- Where secrets live and **how to re-provision them** when building a new host (never paste passwords into public docs).
+- Every stateful component: DBs, object uploads, queues, brokers, certificates, custom app files.
+- Backup jobs, schedules, backup locations, retention, alert recipients, and restore procedures.
 
-Nếu chỉ backup PostgreSQL nhưng bỏ quên file upload, media hoặc encryption key cần để đọc dữ liệu, quá trình restore có thể **không tạo lại được hệ thống có ý nghĩa**.
+Backing up PostgreSQL while forgetting uploaded files, media, or encryption keys needed to read records can make restoration **fail to rebuild a usable system**.
 
-## 4. Chọn chiến lược backup theo RPO và RTO
+## 4. Choosing a Backup Strategy Based on RPO and RTO
 
-### 4.1. Hai mục tiêu bắt buộc định nghĩa
+### 4.1. Two Mandatory Targets to Define
 
-**RPO (Recovery Point Objective)** là khoảng mất dữ liệu tối đa có thể chấp nhận khi phục hồi: ví dụ RPO 1 giờ nghĩa là tổ chức không muốn khôi phục về điểm cũ hơn quá 1 giờ trong phạm vi kịch bản đã định.
+**RPO (Recovery Point Objective)** is the maximum acceptable data loss window on recovery: e.g., an RPO of 1 hour means the organization cannot tolerate recovering to a point older than 1 hour within the defined scenario.
 
-**RTO (Recovery Time Objective)** là thời gian mục tiêu để đưa dịch vụ trở lại mức chấp nhận được sau sự cố.
+**RTO (Recovery Time Objective)** is the target time to restore service to an acceptable level after an incident.
 
-Ví dụ chỉ để học:
+Illustrative study examples:
 
-| Workload | RPO mục tiêu minh họa | RTO mục tiêu minh họa | Cách tiếp cận cần cân nhắc |
+| Workload | Illustrative Target RPO | Illustrative Target RTO | Approach to Consider |
 | --- | --- | --- | --- |
-| Dev database giả | 24 giờ | 4 giờ | Daily logical dump + restore test định kỳ |
-| Internal app ít cập nhật | 4 giờ | 2 giờ | Dump nhiều lần/ngày, off-host, luyện restore |
-| Đơn hàng cần ít mất giao dịch | 5 phút hoặc thấp hơn | 30 phút | Physical backup + WAL archiving/PITR, HA/DR riêng |
-| File upload quan trọng | Theo chính sách sản phẩm | Theo khối lượng dữ liệu | Object storage backup/versioning, consistency với DB |
+| Fake dev database | 24 hours | 4 hours | Daily logical dump + periodic restore test |
+| Low-churn internal app | 4 hours | 2 hours | Multiple dumps/day, off-host, rehearsed restore |
+| Orders needing minimal lost transactions | 5 minutes or less | 30 minutes | Physical backup + WAL archiving/PITR, separate HA/DR |
+| Critical file uploads | Per product policy | Per data volume | Object storage backup/versioning aligned with DB consistency |
 
-Các số trên **không** phải chuẩn chung. Nếu workload thực tế không chấp nhận mất dữ liệu/downtime như vậy, một host Compose có thể chưa đáp ứng yêu cầu và phải đánh giá thêm HA/replication/offsite recovery.
+These numbers are **not** universal standards. If real workloads cannot accept such loss/downtime, single-host Compose may be insufficient and require HA, replication, and offsite recovery.
 
-### 4.2. Các kiểu backup PostgreSQL không tương đương
+### 4.2. PostgreSQL Backup Methods Are Not Equivalent
 
-| Cách | Bảo vệ gì? | Tính nhất quán và khôi phục | Lưu ý |
+| Method | What It Protects | Consistency and Recovery | Notes |
 | --- | --- | --- | --- |
-| `pg_dump` logic một database | Schema và dữ liệu DB được chọn | Snapshot logic nhất quán của DB tại thời điểm dump; restore SQL/`pg_restore` | Không tự bao gồm globals/roles/tất cả DB; cần extension/role/config |
-| `pg_dumpall` | Toàn cluster ở dạng logic, gồm globals khi dùng đúng option | Có thể phục hồi nhiều DB và roles; yêu cầu quy trình thích hợp | Không có cùng semantics như physical continuous backup/PITR |
-| Physical base backup (`pg_basebackup`/công cụ tương thích) | Cluster files theo quy trình PostgreSQL hỗ trợ | Dùng với WAL và restore procedure đã kiểm chứng | Phải cấu hình WAL/recovery, storage và version tương thích |
-| Filesystem snapshot an toàn | Files tại volume/filesystem | Chỉ nhất quán khi dùng cơ chế DB-aware/quiesce/WAL thích hợp | Copy sống `PGDATA` bằng `cp -r` thường **không** là backup đáng tin |
-| WAL archiving/PITR | Các thay đổi sau base backup | Có thể phục hồi đến một thời điểm khi cấu hình/chuỗi WAL đủ | Nhiều thành phần, giám sát archive lag, diễn tập restore |
+| Logical `pg_dump` of one DB | Schema and data of selected DB | Transactionally consistent snapshot of that DB at dump time; SQL/`pg_restore` | Omits cluster globals/roles/other DBs; needs extensions/roles/configs |
+| `pg_dumpall` | Entire cluster logically, including globals with right flags | Can restore multiple DBs and roles; needs matching procedure | Lacks continuous physical backup / PITR semantics |
+| Physical base backup (`pg_basebackup` / compatible tool) | Cluster files per supported PostgreSQL method | Combined with WAL and verified restore steps | Requires WAL/recovery setup, storage, and version compatibility |
+| Safe filesystem snapshot | Files on volume/filesystem | Consistent only with DB-aware quiescing/WAL procedures | Live `cp -r` of `PGDATA` is normally **not** a reliable backup |
+| WAL archiving / PITR | Changes after base backup | Can recover to a specific timestamp given intact WAL chain | Many moving parts; monitor archive lag and rehearse restores |
 
-**Lab chọn `pg_dump -Fc`** vì dễ quan sát và có thể restore sang một PostgreSQL cluster **khác project và khác named volume**. Nó phù hợp diễn tập logic, không thay thế kế hoạch PITR của hệ thống cần RPO rất thấp.
+**This lab chooses `pg_dump -Fc`** because it is easy to inspect and restores cleanly into a PostgreSQL cluster **with a different project and named volume**. It suits logical drills, not replacing PITR for systems demanding very low RPO.
 
-### 4.3. Vì sao không copy thư mục database đang chạy?
+### 4.3. Why Never Copy a Live Database Directory?
 
-PostgreSQL quản lý shared buffers, transaction log/WAL, checkpoints và nhiều file thay đổi đồng thời. Một lệnh tùy tiện:
+PostgreSQL coordinates shared buffers, transaction logs/WAL, checkpoints, and concurrently mutating files. An arbitrary copy:
 
 ```bash
 cp -r /var/lib/docker/volumes/... /somewhere
 ```
 
-trong khi DB đang ghi có thể tạo bản sao không nhất quán hoặc bị thiếu WAL cần thiết. Ngoài ra đường Docker Root Dir và quyền host có thể khác giữa Linux, rootless Docker, Docker Desktop và remote daemon.
+while the DB writes can yield inconsistent files or miss required WAL segments. Furthermore, Docker Root Dir paths and host permissions vary across native Linux, rootless Docker, Docker Desktop, and remote daemons.
 
-**Không dùng thao tác copy file thô làm phương án backup production** nếu chưa có quy trình physical backup/snapshot đúng tài liệu PostgreSQL và đã thử recovery.
+**Never use raw file copies as a production backup strategy** without following PostgreSQL-documented physical backup/snapshot workflows and testing recovery.
 
-### 4.4. Backup phải nằm ngoài cùng failure domain
+### 4.4. Backups Must Live Outside the Same Failure Domain
 
-Nếu source volume và `/srv/backups` cùng nằm trên một ổ đĩa/VM, bản backup **không chống được** kịch bản mất cả host. Thiết kế production cần:
+If the source volume and `/srv/backups` share the same disk/VM, backups **do not survive** losing the host. Production designs need:
 
-- Tạo snapshot/dump nhất quán ở nơi có quyền và dung lượng phù hợp.
-- Chuyển bản sao sang storage ngoài host hoặc vùng lỗi độc lập.
-- Mã hóa khi truyền/lưu và quản lý keys/permissions.
-- Retention/versioning và khi phù hợp, immutable/offline copies chống xóa nhầm/ransomware.
-- Kiểm tra file không rỗng/checksum **và** diễn tập restore.
-- Theo dõi backup **age**, success/failure, kích thước bất thường và lag so với RPO.
+- Consistent snapshots/dumps created where permissions and capacity exist.
+- Off-host replication/transfer to an independent storage/failure domain.
+- Encryption in transit/at rest and controlled key/permission management.
+- Retention/versioning and, where appropriate, immutable/offline copies against accidental deletion or ransomware.
+- Non-empty/checksum validation **plus** restore drills.
+- Monitoring of backup **age**, success/failure, abnormal size drops, and RPO lag.
 
-Quy tắc “3-2-1” (nhiều bản sao, nhiều loại phương tiện, ít nhất một bản off-site) là một định hướng tham khảo; chính sách thực tế phải bám RPO/RTO, phân loại dữ liệu, yêu cầu bảo mật và chi phí. Chỉ có checksum không đồng nghĩa dữ liệu sẽ restore được.
+The "3-2-1" rule (multiple copies, multiple media types, at least one offsite) is a helpful reference; real policies must align with RPO/RTO, data classification, security, and budget. Checksums alone do not guarantee data restores cleanly.
 
-## 5. Backup không kết thúc khi lệnh trả exit 0
+## 5. Backups Do Not End When the Command Exits 0
 
-### 5.1. Sự khác biệt giữa “dump tạo được” và “khôi phục được”
+### 5.1. "Dump Created" Differs from "Recoverable"
 
-Một job backup có thể trả exit 0 nhưng:
+A backup job can exit 0 yet still fail you:
 
-- Chỉ dump nhầm database rỗng vì `-p` hoặc DB name sai.
-- Bỏ sót roles, privileges, extensions hoặc cấu hình cần để app truy cập.
-- File dump bị cắt/hỏng khi sao chép hoặc ổ đĩa đầy sau khi tạo.
-- Có file nhưng retention/off-host transfer chưa hoàn thành.
-- Bản backup quá cũ so với RPO.
-- Restore cần image/PostgreSQL client version không tương thích hoặc dung lượng gấp nhiều lần file dump.
-- Khôi phục schema thành công nhưng thiếu các dữ liệu liên quan ở object storage.
+- Dumped an empty database due to wrong `-p` or DB name.
+- Omitted roles, privileges, extensions, or configs needed by the app.
+- Archive truncated/corrupted during transfer or disk filled afterward.
+- Local file exists, yet retention or off-host transfer failed.
+- Backup is stale relative to RPO.
+- Restore needs an incompatible PostgreSQL/client version or several times the archive's disk space.
+- Schema restores cleanly, yet corresponding object storage files are missing.
 
-Vì vậy quy trình phải gồm **restore drill vào môi trường riêng**, kiểm tra schema, row counts, tính toàn vẹn và ứng dụng smoke test.
+Therefore, workflows must include **restore drills into an isolated environment**, checking schemas, row counts, integrity, and application smoke tests.
 
-### 5.2. Checklist tối thiểu cho một bản backup
+### 5.2. Minimum Verification Checklist per Backup
 
-| Kiểm tra | Vì sao cần? |
+| Check | Why Needed? |
 | --- | --- |
-| Database/project/source đúng | Tránh dump nhầm DB hoặc volume |
-| Lệnh exit 0 | Biết công cụ không phát hiện lỗi ở bước tạo |
-| File có size hợp lý | Phát hiện file rỗng/bất thường, nhưng không chứng minh tính hợp lệ |
-| Archive đọc được (`pg_restore -l`) | Kiểm tra format/header và listing, chưa đủ chứng minh đầy đủ |
-| Checksum | Phát hiện thay đổi/corruption trên một bản sao được so đúng checksum nguồn |
-| Off-host copy thành công | Chống host/disk failure domain |
-| Retention đúng | Có các mốc phục hồi phù hợp RPO và quy định |
-| Restore drill thành công | Chứng minh có thể đọc archive/tạo schema/data |
-| SQL/application checks | Chứng minh dữ liệu có ý nghĩa sau restore |
-| Thời gian phục hồi đo được | Kiểm tra tính khả thi của RTO |
+| Right database/project/source | Avoids dumping the wrong DB or volume |
+| Command exit 0 | Confirms tool saw no error during creation |
+| Reasonable file size | Catches empty/abnormal files, though insufficient alone |
+| Archive readable (`pg_restore -l`) | Validates archive header and catalog, still insufficient alone |
+| Checksum | Detects corruption/alteration relative to source checksum |
+| Off-host copy succeeded | Protects against host/disk failure domain |
+| Retention applied properly | Maintains recovery points aligned with RPO and compliance |
+| Restore drill succeeded | Proves archive restores schemas and data cleanly |
+| SQL/application checks | Proves restored data is meaningful |
+| Measured recovery duration | Tests feasibility against RTO |
 
-**Điểm giới hạn:** `pg_dump` cung cấp snapshot logic cho **một database** trong lúc backup; nó không tự tạo snapshot atomic cùng lúc với file uploads hoặc dữ liệu ngoài PostgreSQL. Nếu hệ thống lưu DB metadata và file binary riêng, phải thiết kế consistency boundary của toàn ứng dụng.
+**Limitation:** `pg_dump` takes a consistent logical snapshot of **one database**; it does not atomically snapshot file uploads or external state outside PostgreSQL. When systems split metadata in DB and binary files outside, design an application-wide consistency boundary.
 
-### 5.3. Security và least privilege
+### 5.3. Security and Least Privilege
 
-- Backup chứa dữ liệu thực, có thể gồm personal data, API keys lưu trong DB hoặc hash nhạy cảm.
-- File backup cần quyền đọc hạn chế, encryption/retention, audit và kênh chuyển off-host an toàn.
-- Người chạy backup cần quyền tối thiểu phù hợp với dữ liệu cần đọc; không mặc định dùng superuser ở production chỉ vì lab dùng.
-- Người/automation có quyền Docker daemon thường có quyền rất rộng; không chia sẻ socket/credential tùy tiện.
-- Restore nên chạy trong môi trường cách ly, tránh gửi email/webhook hoặc gây side effect thật từ dữ liệu phục hồi.
+- Backups hold real data, potentially including personal data, stored API keys, or sensitive hashes.
+- Backup files require strict read permissions, encryption/retention, auditing, and secure off-host transfer.
+- Backup accounts need least privilege for reading required data; do not default to superuser in production just because the lab uses it.
+- Users/automation with Docker daemon access hold very broad rights; never share sockets/credentials carelessly.
+- Restores must run in isolated environments to avoid sending real emails, webhooks, or side effects from restored records.
 
-**Lab dùng user database có quyền rộng vì official PostgreSQL init đơn giản; production cần thiết kế backup role/restore role riêng và kiểm soát quyền theo nhu cầu.**
+**The lab uses a broad-privilege database user for simplicity with the official PostgreSQL init; production must create scoped backup/restore roles and enforce least privilege.**
 
-## 6. Giám sát Compose theo tầng, không chỉ đếm container đang chạy
+## 6. Monitoring Compose by Layers, Not Just Counting Running Containers
 
-### 6.1. Container state, health state và business state
+### 6.1. Container State, Health State, and Business State
 
-| Tầng | Tín hiệu thường dùng | Điều được chứng minh | Điều chưa được chứng minh |
+| Layer | Common Signals | What It Proves | What It Does Not Prove |
 | --- | --- | --- | --- |
-| Docker Engine | Daemon/API reachable | Có thể quản lý container | Ứng dụng đang phục vụ |
-| Container state | `running`/`exited`/`restarting` | Trạng thái process/container | Database hoặc API đã ready |
-| Healthcheck | `starting`/`healthy`/`unhealthy` | Điều kiện probe đạt/thất bại | Tất cả luồng nghiệp vụ đúng |
-| Resource metrics | CPU, memory, I/O, disk, inode | Mức dùng tài nguyên, xu hướng | Dữ liệu đã backup được |
-| Application metrics | Error rate, latency, queue, connection pool | Chất lượng dịch vụ | Dữ liệu phục hồi đúng RPO |
-| Backup metrics | Last success, file age, restore validation | Tiến độ backup/recovery test | Host sẽ không bị hỏng |
+| Docker Engine | Daemon/API reachable | Can manage containers | Application is serving traffic |
+| Container state | `running`/`exited`/`restarting` | Process/container lifecycle state | Database or API is ready |
+| Healthcheck | `starting`/`healthy`/`unhealthy` | Probe passed/failed | All business flows work |
+| Resource metrics | CPU, memory, I/O, disk, inodes | Current usage and trends | Data is safely backed up |
+| Application metrics | Error rate, latency, queues, pools | Service quality | Recovery meets RPO |
+| Backup metrics | Last success, file age, restore checks | Backup/recovery test status | Host will never fail |
 
-**Một container `running` nhưng `unhealthy` là tình huống hợp lệ.** `healthcheck` không phải một restart manager; Docker Compose/Docker Engine **không tự restart container chỉ vì trạng thái chuyển `unhealthy`** theo cách một số orchestrator chuyên dụng có thể làm.
+**A `running` yet `unhealthy` container is a completely valid state.** `healthcheck` is not a restart manager; Docker Compose/Docker Engine **does not automatically restart containers solely because health transitions to `unhealthy`** the way specialized orchestrators might.
 
-### 6.2. Nhóm lệnh quan sát tại host
+### 6.2. Host Observation Commands
 
 ```bash
-# Trạng thái, gồm container đã dừng
+# Status including stopped containers
 docker compose -p ops-demo-lab ps -a
 
-# Log ngắn, có timestamp
+# Recent logs with timestamps
 docker compose -p ops-demo-lab logs --timestamps --tail=100 db web
 
-# Theo dõi log trực tiếp khi đang điều tra
+# Live log stream during investigation
 docker compose -p ops-demo-lab logs --follow --tail=50 db web
 
-# Tài nguyên sử dụng tức thời, nếu phiên bản Compose hỗ trợ
+# Point-in-time resource usage, if Compose version supports it
 docker compose -p ops-demo-lab stats --no-stream
 
-# Một số Docker/Compose version hỗ trợ phát sự kiện theo project
+# Project events stream on supporting Docker/Compose versions
 docker compose -p ops-demo-lab events
 ```
 
-`logs --follow` và `events` là stream có thể chạy liên tục; kết thúc bằng Ctrl+C sau khi đủ dữ liệu. Chúng **không** thay một hệ thống lịch sử/alert nếu terminal giám sát bị đóng.
+`logs --follow` and `events` stream continuously until stopped with Ctrl+C. They do **not** replace persistent history/alerting once the terminal closes.
 
-### 6.3. Healthcheck metadata
+### 6.3. Healthcheck Metadata
 
 Bash/zsh:
 
@@ -282,49 +282,49 @@ docker inspect --format \
 docker inspect --format '{{.RestartCount}}' "$cid"
 ```
 
-Trong `.State.Health.Log`, các lần probe gần đây thường có `Start`, `End`, `ExitCode` và `Output`. Lịch sử này **ngắn và gắn với container ID**; khi recreate, lịch sử cũ không còn trong container mới. Muốn điều tra nhiều tuần, thu health events/log/metrics vào hệ thống lưu trữ ngoài container.
+`.State.Health.Log` records recent probes with `Start`, `End`, `ExitCode`, and `Output`. This history is **short and tied to the container ID**; recreation erases it for the new container. For multi-week investigations, ship health events/logs/metrics outside the container.
 
-### 6.4. Cảnh báo nên dựa vào cả thời gian và tác động
+### 6.4. Alerts Should Factor in Both Duration and Impact
 
-Các ví dụ:
+Examples:
 
-- `db` unhealthy **liên tục** hơn một khoảng thời gian xác định, kèm tỷ lệ kết nối lỗi.
-- `web` restart count tăng liên tiếp hoặc container thoát ngoài maintenance window.
-- Disk free xuống thấp và tốc độ tăng trưởng cho thấy sắp đầy trước lịch xử lý.
-- Không có backup thành công trong khoảng lâu hơn RPO cho phép.
-- File dump mới nhỏ bất thường, checksum/restore check thất bại.
-- API error rate/latency vượt SLO dù container vẫn healthy.
+- `db` remains `unhealthy` **continuously** past a threshold alongside connection error rates.
+- `web` restart count climbs repeatedly or containers exit outside maintenance windows.
+- Free disk drops low and growth trends indicate exhaustion before the next maintenance cycle.
+- No successful backup occurred within the RPO-aligned threshold.
+- Latest dump is abnormally small, or checksum/restore checks failed.
+- API error rate/latency breaches SLO even while containers stay healthy.
 
-Một alert tốt có **mức độ**, **người nhận**, **runbook**, **điều kiện kết thúc** và cơ chế chống spam. Các threshold cụ thể không nên copy từ ví dụ sang production mà chưa đo workload.
+Good alerts define **severity**, **recipients**, **runbook link**, **resolution criteria**, and noise suppression. Never copy example thresholds directly into production without measuring real workloads.
 
-### 6.5. Restart policy không phải monitoring
+### 6.5. Restart Policies Are Not Monitoring
 
-`restart: unless-stopped` thường hữu ích để container được khởi động lại sau process exit hoặc một số tình huống daemon/host restart theo chính sách. Nhưng:
+`restart: unless-stopped` is useful for restarting containers after process exits or certain daemon/host restarts per policy. However:
 
-- Nó không thay thế healthcheck, không tự khôi phục dữ liệu hỏng.
-- Nó không tự sửa lỗi disk full, credential sai hoặc schema không tương thích.
-- Nó không bảo đảm thứ tự startup tương đương lần `docker compose up` có phụ thuộc healthy sau host reboot; app vẫn cần reconnect/retry phù hợp.
-- Một crash loop có thể tăng log, khiến disk càng đầy nếu không có rotation.
+- It does not replace healthchecks or repair corrupted data.
+- It cannot fix full disks, bad credentials, or incompatible schemas.
+- It does not guarantee post-reboot startup order matches `docker compose up` health dependencies; apps still need reconnect/retry logic.
+- Crash loops generate logs that can fill disks even faster without rotation.
 
-Giám sát phải phát hiện **sự cố thật** và có kịch bản xử lý, không chỉ bật restart rồi quên.
+Monitoring must detect **real failures** and drive clear runbooks rather than enabling restart policies and forgetting about the stack.
 
-## 7. Luân chuyển log: đừng để stdout của một container chiếm toàn host
+## 7. Log Rotation: Don't Let One Container's Stdout Consume the Host
 
-### 7.1. Docker logs, file logs và database WAL là ba loại khác nhau
+### 7.1. Docker Logs, App File Logs, and Database WAL Are Three Different Things
 
-| Loại | Nằm đâu? | `logging.max-size` có quản lý không? |
+| Type | Where Does It Live? | Does `logging.max-size` Manage It? |
 | --- | --- | --- |
-| stdout/stderr container | Docker logging driver giữ/đẩy log | **Có**, với driver hỗ trợ và options tương ứng |
-| File `/var/log/app.log` trong container/volume | Writable layer hoặc mount của app | **Không**; app/file rotation riêng |
-| PostgreSQL WAL | Trong PGDATA/volume hoặc vị trí cấu hình | **Không**; do DB/WAL archive/retention quản lý |
-| Dump files `/srv/backups/*.dump` | Host, backup volume hoặc remote storage | **Không**; retention/backup policy riêng |
-| Host journal/system logs | journald/syslog hoặc log agent | Theo cấu hình host, không phải Compose service logging options |
+| Container stdout/stderr | Held/shipped by Docker logging driver | **Yes**, with supporting drivers and options |
+| `/var/log/app.log` inside container/volume | Writable layer or app mount | **No**; needs separate app/logrotate handling |
+| PostgreSQL WAL | Inside PGDATA/volume or configured path | **No**; managed by DB/WAL archive/retention |
+| Dump files `/srv/backups/*.dump` | Host, backup volume, or remote storage | **No**; needs separate backup retention policy |
+| Host journal/system logs | journald/syslog or log agent | Governed by host config, not Compose service logging options |
 
-Một cấu hình `logging` tốt không phải giấy phép bỏ kiểm tra disk. Nó chỉ giới hạn **một dòng dữ liệu vào filesystem**.
+Good `logging` configuration is not a license to skip disk checks. It bounds only **one data stream into the filesystem**.
 
-### 7.2. Khai báo logging driver trong Compose
+### 7.2. Declaring a Logging Driver in Compose
 
-Một cấu hình phổ biến với Docker Engine hỗ trợ `local` driver:
+Common configuration on Docker Engines supporting the `local` driver:
 
 ```yaml
 services:
@@ -337,18 +337,18 @@ services:
         max-file: "3"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `driver: "local"` dùng Docker local logging driver được thiết kế có khả năng rotation.
-- `max-size: "10m"` đặt ngưỡng kích thước log file cho mỗi container theo driver.
-- `max-file: "3"` đặt số log files tối đa được giữ theo chính sách rotation của driver.
-- Giá trị options phải dùng dạng chuỗi khi khai báo YAML để tránh lỗi kiểu.
+- `driver: "local"` uses Docker's local logging driver built with rotation support.
+- `max-size: "10m"` caps log file size per file for that container per driver behavior.
+- `max-file: "3"` caps the maximum number of rotated files retained.
+- Option values must be YAML strings to prevent type-parsing errors.
 
-Đây là **giới hạn xấp xỉ cho log của từng container**, không phải quota 30 MiB cho toàn Compose project. Khi có hàng chục container và nhiều loại logs/file khác, tổng dung lượng vẫn có thể lớn hơn rất nhiều. Driver có thể nén/ghi metadata, nên không lấy phép nhân đơn giản làm số byte chính xác trên disk.
+This is an **approximate cap per container**, not a strict 30 MiB quota for the whole Compose project. With dozens of containers and other log/file categories, total disk usage can be much higher. Drivers may compress or add metadata, so never treat simple multiplication as exact disk bytes.
 
-### 7.3. Driver `json-file` và những khác biệt vận hành
+### 7.3. The `json-file` Driver and Operational Differences
 
-Một cấu hình khác thường gặp:
+Another common setup:
 
 ```yaml
 logging:
@@ -358,72 +358,72 @@ logging:
     max-file: "3"
 ```
 
-`json-file` hỗ trợ rotation khi cấu hình các options thích hợp; `local` thường được khuyến nghị cho tình huống giữ logs cục bộ với quản lý dung lượng thuận tiện. Nếu tổ chức dùng `journald`, `syslog`, `fluentd` hoặc logging agent tập trung, cơ chế retention/rotation phải theo **driver và hệ thống đích tương ứng**.
+`json-file` supports rotation when configured with appropriate options; `local` is generally recommended for local retention with predictable disk bounds. When organizations use `journald`, `syslog`, `fluentd`, or central logging agents, retention/rotation belongs to **those respective drivers and backends**.
 
-Đừng lấy `max-size`/`max-file` trong ví dụ rồi áp cho mọi driver mà không kiểm tra tài liệu/khả năng hỗ trợ. Và đừng giả định mọi driver đều cho phép `docker compose logs` đọc lại đầy đủ lịch sử theo cách giống nhau.
+Never blindly copy `max-size`/`max-file` to every driver without verifying driver support. Also do not assume all drivers support reading full history identically via `docker compose logs`.
 
-### 7.4. Đổi logging options chỉ có hiệu lực với container được tạo lại
+### 7.4. Editing Logging Options Takes Effect Only on Recreated Containers
 
-Khi bạn sửa `logging` trong Compose YAML:
+After editing `logging` in Compose YAML:
 
 ```bash
 docker compose -p ops-demo-lab -f compose.yaml config
 ```
 
-là bước kiểm tra model. Container đang chạy **có thể vẫn dùng logging driver/options cũ** cho đến khi được recreate theo quy trình Compose.
+validates the model. Running containers **keep using the old logging driver/options** until recreated via Compose.
 
-Kiểm tra runtime:
+Verify at runtime:
 
 ```bash
 cid="$(docker compose -p ops-demo-lab ps -q web)"
 docker inspect --format '{{json .HostConfig.LogConfig}}' "$cid"
 ```
 
-`docker compose restart web` không được xem là cách áp một log driver/option mới cho container cũ. Phải dùng `up` theo đúng file/env/project để recreate khi cần và giám sát tác động/ngắt kết nối.
+`docker compose restart web` does not apply new log drivers or options to an existing container. Run `up` with the exact files/env/project to recreate when needed, accounting for brief interruption.
 
-### 7.5. Luân chuyển là giữ chỗ, không phải lưu trữ logs dài hạn
+### 7.5. Rotation Saves Space, Not Long-Term Log History
 
-Rotation xóa/ghi đè logs cũ khi đạt giới hạn. Với incident investigation hoặc audit, cần lưu event có cấu trúc vào log store/collector tập trung với retention, quyền truy cập và alert phù hợp.
+Rotation overwrites/deletes old logs at the cap. For incident forensics or compliance audits, ship structured events to a central log store/collector with proper retention, access control, and alerts.
 
-Một chiến lược thực tế:
+Practical pattern:
 
-1. App ghi **stdout/stderr**; không viết file log lớn vô hạn trong container.
-2. Docker local driver giữ một lượng log ngắn để chẩn đoán tại host.
-3. Log collector chuyển dữ liệu cần thiết tới storage ngoài host, có buffer/retry và chính sách nhạy cảm.
-4. Dùng metrics/alerts nếu log volume tăng bất thường hoặc collector ngừng gửi dữ liệu.
-5. Không ghi secrets, SQL chứa PII hoặc dumps vào stdout.
+1. Apps write to **stdout/stderr**; never write unbounded local files inside containers.
+2. Docker `local` driver keeps a short local buffer for host diagnostics.
+3. A log collector ships needed logs off-host with buffering, retries, and redaction policies.
+4. Alert if log volume spikes abnormally or the collector stops shipping.
+5. Never print secrets, SQL containing PII, or data dumps to stdout.
 
-Nếu container bị xóa sau `docker compose down`, log files của container cũ có thể không còn trên Engine. Với yêu cầu điều tra, **thu logs trước cleanup** hoặc có hệ thống lưu logs tập trung.
+When `docker compose down` deletes containers, their old Engine-managed logs can disappear too. For investigations, **collect logs before cleanup** or rely on central log shipping.
 
-### 7.6. Không sửa trực tiếp file log do Docker driver quản lý
+### 7.6. Never Manually Alter Log Files Managed by the Docker Driver
 
-Tránh kiểu “chữa cháy”:
+Avoid "quick fixes" like:
 
 ```text
 sudo rm /var/lib/docker/containers/<id>/*-json.log
 sudo truncate -s 0 /var/lib/docker/containers/<id>/*-json.log
 ```
 
-Đây là **anti-pattern, không chạy**. Docker Root Dir có thể khác; xóa/truncate file đang do daemon quản lý có thể gây mất chứng cứ và hành vi không mong đợi. Hãy dùng driver rotation, log collector, phương án giảm log rate và quy trình bảo trì được phép.
+This is an **anti-pattern—never run it**. Docker Root Dir may differ; deleting/truncating open daemon-managed files destroys evidence and causes unpredictable behavior. Use driver rotation, central shipping, log-rate reduction, and approved maintenance procedures.
 
-## 8. Dung lượng: disk bytes, inodes và tài nguyên Docker
+## 8. Capacity: Disk Bytes, Inodes, and Docker Resources
 
-### 8.1. Kiểm tra host filesystem trước
+### 8.1. Check the Host Filesystem First
 
-Trên Linux host thực sự chạy Docker Engine:
+On the actual Linux host running Docker Engine:
 
 ```bash
 df -h
 df -i
 ```
 
-- `df -h`: dung lượng bytes đã dùng/còn lại theo filesystem.
-- `df -i`: tình trạng inode; rất nhiều file nhỏ có thể khiến không tạo được file mới **dù còn bytes**.
-- Các đường mount khác nhau có thể nằm trên các filesystem khác nhau; không chỉ nhìn `/` rồi suy rằng volume ở `/var/lib/docker` còn chỗ.
+- `df -h`: bytes used/available per filesystem.
+- `df -i`: inode availability; millions of tiny files can prevent creating new files **even with free bytes remaining**.
+- Different mount paths can sit on separate filesystems; never check only `/` and assume `/var/lib/docker` has space.
 
-Với Docker Desktop hoặc remote Docker Engine, chạy `df` trên laptop **không nhất thiết phản ánh** filesystem/VM đang lưu Docker volumes. Cần kiểm tra trên đúng host/VM hoặc thông qua công cụ quản trị của Docker Engine.
+With Docker Desktop or remote Docker Engines, running `df` on your laptop **does not necessarily inspect** the VM/host filesystem holding Docker volumes. Check inside the actual host/VM or via Docker Engine tools.
 
-### 8.2. Docker sử dụng bao nhiêu dung lượng?
+### 8.2. How Much Space Is Docker Consuming?
 
 ```bash
 docker system df
@@ -431,112 +431,112 @@ docker system df -v
 docker info --format '{{.DockerRootDir}}'
 ```
 
-`docker system df` phân nhóm image, containers, local volumes và build cache theo cách Engine tính toán. Dòng “reclaimable” chỉ là gợi ý kỹ thuật về resource Docker có thể dọn; nó **không phải phê duyệt xóa dữ liệu**.
+`docker system df` breaks down images, containers, local volumes, and build cache per Engine accounting. The "reclaimable" column is only a technical estimate of potentially cleanable Docker objects; it is **not permission to delete data**.
 
-`DockerRootDir` chỉ vị trí dữ liệu Engine nhìn thấy. Không truy cập/chỉnh sửa thô các file nội bộ dưới đó để “dọn nhanh”, đặc biệt với production DB volume.
+`DockerRootDir` shows where the Engine stores its files. Never poke around or manually delete internal directories there to "free space quickly," especially around production DB volumes.
 
-### 8.3. Kiểm tra riêng source volume và backup directory
+### 8.3. Inspect Specific Source Volumes and Backup Directories
 
 ```bash
-# Chỉ chọn volume của project cụ thể
+# Select only volumes belonging to the specific project
 docker volume ls --filter label=com.docker.compose.project=ops-demo-lab
 
-# Sau khi biết tên volume thực, xem metadata của nó
+# Once actual volume name is confirmed, inspect its metadata
 docker volume inspect ops-demo-lab_db_data
 
-# Nếu backup files nằm dưới thư mục lab trên Linux host
+# If backup files live under the lab directory on Linux host
 du -sh ./backups
 ```
 
-`ops-demo-lab_db_data` là tên dự kiến theo project name trong lab; không dùng như một tên volume luôn đúng trên mọi stack. Hãy đọc danh sách trả về từ Engine trước khi gọi `inspect`.
+`ops-demo-lab_db_data` is the expected project-prefixed name in this lab; never hard-code it across unrelated stacks. Read the volume list returned by the Engine before calling `inspect`.
 
-Với nhiều storage drivers, `docker volume inspect` cung cấp thông tin về mountpoint/driver, **không tự in ra chính xác tổng bytes dữ liệu ứng dụng**. Khi cần đo chi tiết, dùng công cụ filesystem/volume có quyền, tránh đọc hoặc ghi trực tiếp vào PGDATA mà không có quy trình.
+With many storage drivers, `docker volume inspect` reports mountpoint/driver details without computing exact application byte usage. When exact measurements are needed, use authorized filesystem/volume tools without reading/writing directly into live PGDATA improperly.
 
-### 8.4. Bảng nguồn tăng trưởng dung lượng
+### 8.4. Sources of Storage Growth
 
-| Nguồn tăng trưởng | Ví dụ | Biện pháp kiểm soát |
+| Growth Source | Examples | Controls |
 | --- | --- | --- |
-| PostgreSQL tables/indexes | Data/indices tăng theo transactions | Capacity planning, partition/retention đúng nghiệp vụ |
-| PostgreSQL WAL/archive | WAL tăng do write workload, replication slot, archive fail | DB metrics, WAL/archive lag, policy đúng; **không xóa WAL thủ công** |
-| Docker stdout logs | Request log, trace, crash loop | Logging driver rotation, sampling, collector |
-| App file logs | Log ra bind mount/named volume | App logrotate/retention riêng hoặc chuyển stdout |
-| Backup dumps | Daily/hourly backup nhiều mốc | Off-host transfer, retention, đo size, tránh duplicate |
-| Images/layers | Nhiều release tags, pull/build | Inventory, chỉ prune có phê duyệt và hiểu reference |
-| Build cache | CI builds trên chính host | Cache policy, scheduled maintenance sau khi đo |
-| Container writable layers | Temp/downloads được ghi nhầm trong container | Dùng tmpfs/volume phù hợp, kiểm tra runtime |
-| Inodes | Rất nhiều file cache/log nhỏ | Kiểm tra `df -i`, xử lý nguồn tạo file |
+| PostgreSQL tables/indexes | Data/indexes growing with transactions | Capacity planning, partitioning/retention aligned with business rules |
+| PostgreSQL WAL/archives | WAL growth from heavy writes, replication slots, failed archiving | DB metrics, WAL/archive lag alerts, proper policies; **never delete WAL manually** |
+| Docker stdout logs | Request logs, stack traces, crash loops | Driver rotation, sampling, central collector |
+| App file logs | Writes to bind mounts / named volumes | App logrotate/retention or switch to stdout |
+| Backup dumps | Multiple daily/hourly snapshots | Off-host transfer, retention, size checks, deduplication |
+| Images/layers | Accumulated release tags, pulls/builds | Inventory, prune only approved unreferenced objects |
+| Build cache | CI builds on the same host | Cache policies, scheduled maintenance after measurement |
+| Container writable layers | Temp/downloads accidentally written inside containers | Use tmpfs/volumes appropriately, audit runtime writes |
+| Inodes | Millions of small cache/log files | Monitor `df -i`, fix source generating small files |
 
-### 8.5. Đặt ngưỡng cảnh báo gắn với tốc độ tăng trưởng
+### 8.5. Set Alert Thresholds Tied to Growth Rate
 
-Một ví dụ minh họa, **không phải giá trị chuẩn áp dụng cho mọi host**:
+Illustrative example, **not universal thresholds for every host**:
 
-| Mức | Điều kiện tham khảo | Hành động |
+| Level | Reference Condition | Action |
 | --- | --- | --- |
-| Theo dõi | Disk 70% và tăng đều | Xác định nguồn growth, dự báo 7 ngày |
-| Cảnh báo | Disk 80% hoặc còn ít hơn mức headroom vận hành | Kiểm tra backup/log/DB capacity, chuẩn bị mở rộng |
-| Khẩn cấp | Disk 90% hoặc còn dưới dung lượng cần cho WAL/backup một chu kỳ | On-call, giảm nguy cơ ghi thêm, mở rộng/giải phóng đúng nguồn |
-| Sự cố | Disk/inode 100%, DB write fail hoặc backup không hoàn thành | Incident response, bảo vệ dữ liệu trước cleanup |
+| Watch | Disk 70% and steadily rising | Identify growth source, forecast 7 days ahead |
+| Warning | Disk 80% or below operational headroom | Check backup/log/DB capacity, prepare expansion |
+| Critical | Disk 90% or below space needed for one WAL/backup cycle | Page on-call, slow non-essential writes, expand/clean approved sources |
+| Incident | Disk/inodes 100%, DB write failures or failed backups | Incident response, protect data before any cleanup |
 
-Nếu một disk chỉ có 10 GiB, 10% free có thể không đủ cho backup hoặc PostgreSQL WAL burst; với disk nhiều TiB, phần trăm có thể che xu hướng. Nên cảnh báo cả **bytes free**, **inodes free**, **growth rate** và **thời gian dự báo đến ngưỡng**.
+On a 10 GiB disk, 10% free may not even hold one backup or PostgreSQL WAL burst; on multi-TiB disks, percentages can hide steep absolute growth. Alert on **free bytes**, **free inodes**, **growth rate**, and **projected time to exhaustion**.
 
-## 9. Runbook ngắn khi disk gần đầy: thu bằng chứng trước cleanup
+## 9. Short Runbook for Nearly Full Disks: Gather Evidence Before Cleaning
 
-**Không** bắt đầu bằng `docker system prune --volumes` hay `docker compose down --volumes`. Những lệnh này có thể xóa dữ liệu hoặc tài nguyên đang cần.
+**Never** start with `docker system prune --volumes` or `docker compose down --volumes`. Those commands can wipe critical data or needed rollback artifacts.
 
-Quy trình an toàn hơn:
+Safer workflow:
 
-1. Xác nhận đúng Docker context/host và mức độ ảnh hưởng: application errors, DB WAL/IO, backup đang chạy, disk/inode free.
-2. Ghi snapshot thông tin read-only: `df -h`, `df -i`, `docker system df -v`, `docker compose ps -a`, `logs --tail`, `docker volume ls`.
-3. Xác định filesystem nào đầy và **loại dữ liệu** đang tăng: DB volume, backup dump, app file logs, stdout driver logs, build cache, image hay temp.
-4. Với database, kiểm tra cơ chế backup/WAL/replication slot; **không** tự xóa PostgreSQL `pg_wal` hoặc thay ownership PGDATA.
-5. Với backup, ưu tiên xác minh off-host copies và retention trước khi xóa bản local cũ; không xóa bản phục hồi duy nhất.
-6. Với logs, giảm mức logging không cần thiết hoặc áp rotation/collector theo quy trình; không sửa file nội bộ của logging driver.
-7. Với cache/images không còn dùng, xác định ownership và chính sách; chỉ dọn những resource đã được phê duyệt.
-8. Nếu headroom không đủ hoặc workload tăng nhanh, mở rộng storage hoặc thay đổi workload theo playbook trước khi hết chỗ; theo dõi sau can thiệp.
-9. Sau sự cố, cập nhật alerts, retention, forecast và restore readiness để tránh tái diễn.
+1. Confirm the exact Docker context/host and blast radius: app errors, DB WAL/IO errors, active backups, free bytes/inodes.
+2. Capture read-only snapshots: `df -h`, `df -i`, `docker system df -v`, `docker compose ps -a`, `logs --tail`, `docker volume ls`.
+3. Identify which filesystem is full and **which data category** grew: DB volume, backup dumps, app file logs, stdout driver logs, build cache, images, or temp files.
+4. For databases, check backup/WAL/replication slots; **never** manually delete PostgreSQL `pg_wal` or alter PGDATA ownership indiscriminately.
+5. For backups, verify off-host copies and retention before removing older local files; never delete the sole remaining recoverable copy.
+6. For logs, dial down noisy logging or enforce rotation/collectors properly; never delete open driver-managed log files directly.
+7. For unused cache/images, verify ownership and policy; clean only explicitly approved resources.
+8. If headroom is insufficient or workload grows fast, expand storage or throttle workloads per playbook before exhaustion; monitor afterward.
+9. Post-incident, refine alerts, retention, forecasts, and restore readiness to prevent recurrence.
 
-**Nguyên tắc bất biến:** Giải phóng disk phải có bằng chứng resource nào có thể xóa. Không dùng một lệnh dọn chung để xử lý một volume PostgreSQL hoặc dữ liệu app mà chưa xác minh.
+**Invariable principle:** Freeing disk space requires evidence of which resource is safe to remove. Never run a blanket cleanup command against a PostgreSQL volume or app data without verification.
 
-## 10. Lab end-to-end: web + PostgreSQL trên một Docker host
+## 10. End-to-End Lab: Web + PostgreSQL on a Single Docker Host
 
-Lab có hai mục tiêu: **vận hành** một stack Compose có log rotation và healthcheck; **khôi phục** dữ liệu PostgreSQL bằng bản dump sang một stack thứ hai hoàn toàn độc lập. Các file nhỏ, không có dữ liệu thật và không cần dịch vụ cloud.
+This lab has two goals: **operate** a Compose stack with log rotation and healthchecks; and **restore** PostgreSQL data from a dump into a completely independent second stack. Files are minimal, contain no real data, and require no cloud services.
 
-### 10.1. Những gì lab sẽ tạo
+### 10.1. What the Lab Will Create
 
 ```text
-Docker Engine thử nghiệm
+Test Docker Engine
 │
 ├── Compose project: ops-demo-lab
 │   ├── web: Python HTTP port 8000
 │   │   ├── host 127.0.0.1:18087 -> container 8000
 │   │   └── logging driver local, 10m x 3
 │   ├── db: PostgreSQL 16
-│   │   ├── volume ops-demo-lab_db_data (thường)
+│   │   ├── volume ops-demo-lab_db_data (standard)
 │   │   ├── db_password Compose secret
 │   │   └── healthcheck pg_isready
-│   └── network ops-demo-lab_default (thường)
+│   └── network ops-demo-lab_default (standard)
 │
 └── Compose project: ops-restore-lab
-    ├── db: PostgreSQL 16, không publish host port
-    ├── volume ops-restore-lab_db_data (thường)
-    └── dữ liệu khôi phục từ backup của ops-demo-lab
+    ├── db: PostgreSQL 16, no host port published
+    ├── volume ops-restore-lab_db_data (standard)
+    └── data restored from ops-demo-lab's backup
 ```
 
-Project `ops-restore-lab` là **restore test**, không phải bản sao đang nhận giao dịch. Việc dùng khác `-p` tạo volume/network mới với naming mặc định của Compose. Chúng ta không dùng `container_name`, `volumes.name` global hoặc external volume.
+Project `ops-restore-lab` is a **restore test**, not a live replica receiving transactions. Using a different `-p` creates distinct default-named volumes and networks. We omit global `container_name`, `volumes.name`, and external volumes.
 
-### 10.2. Điều kiện an toàn trước khi chạy
+### 10.2. Safety Prerequisites Before Running
 
-- Docker Engine hoạt động; Docker Compose V2 hỗ trợ `up --wait`, `exec -T` và `cp`.
-- Máy có thể pull `python:3.12-alpine` và `postgres:16-alpine`.
-- Có quyền tạo container, volume và dùng loopback host port `18087` trên **Docker host thử nghiệm**.
-- `docker context show` trỏ đúng Engine thử nghiệm; nếu trỏ production/remote host không được phép, **không** chạy lab.
-- Hai project names `ops-demo-lab` và `ops-restore-lab` chưa thuộc tài nguyên quan trọng. Nếu đã có, chọn tên lab khác và thay **nhất quán trong mọi lệnh**.
-- Có đủ dung lượng cho 2 PostgreSQL clusters nhỏ, image, file dump và temporary copy.
-- Không chạy `down --volumes` với bất kỳ project nào trước khi xác minh không có dữ liệu cần giữ.
+- Working Docker Engine; Docker Compose V2 supporting `up --wait`, `exec -T`, and `cp`.
+- Ability to pull `python:3.12-alpine` and `postgres:16-alpine`.
+- Permission to create containers, volumes, and bind loopback port `18087` on the **test Docker host**.
+- `docker context show` points to the test Engine; if pointing to production or an unauthorized remote host, **do not** run the lab.
+- Project names `ops-demo-lab` and `ops-restore-lab` do not collide with any critical resources. If they exist, pick different lab names and replace them **consistently in every command**.
+- Sufficient disk space for two small PostgreSQL clusters, images, dump files, and temporary copies.
+- Never run `down --volumes` on any project without confirming no data must be kept.
 
-### 10.3. Cấu trúc tệp
+### 10.3. File Structure
 
-Trong một thư mục mới `compose-backup-ops-lab/`:
+In a new directory `compose-backup-ops-lab/`:
 
 ```text
 compose-backup-ops-lab/
@@ -545,19 +545,19 @@ compose-backup-ops-lab/
 ├── env/
 │   └── lab.env
 ├── secrets/
-│   └── db-password.txt            # Không commit
-└── backups/                       # File dump tạo khi thực hành
+│   └── db-password.txt            # Do not commit
+└── backups/                       # Dumps created during lab
 ```
 
-Với bash/zsh:
+In bash/zsh:
 
 ```bash
 mkdir -p env secrets backups
 ```
 
-Trên PowerShell có thể tạo thư mục qua File Explorer hoặc `New-Item -ItemType Directory`. Các code blocks dùng dấu `\` để nối dòng phía sau là cú pháp bash/zsh, **không** phải PowerShell 5.1; với PowerShell hãy viết lệnh trên một dòng.
+In PowerShell, create directories via File Explorer or `New-Item -ItemType Directory`. Code blocks using trailing `\` for line continuation use bash/zsh syntax, **not** PowerShell 5.1; in PowerShell, place commands on a single line.
 
-File `.gitignore`:
+`.gitignore` file:
 
 ```gitignore
 secrets/
@@ -566,28 +566,28 @@ backups/
 *.sha256
 ```
 
-`.gitignore` không mã hóa dữ liệu. Nếu lỡ commit file dump/secret rồi, cần quy trình loại bỏ khỏi lịch sử theo chính sách và cân nhắc rotation/kiểm tra truy cập; chỉ thêm `.gitignore` không tự thu hồi bản đã bị lộ.
+`.gitignore` does not encrypt data. If secrets or dumps are accidentally committed, scrub Git history per policy and consider credential rotation/access audits; adding `.gitignore` later does not purge exposed history.
 
-### 10.4. Env file chỉ dùng để chọn secret source
+### 10.4. Env File Used Only to Select the Secret Source
 
-Tạo `env/lab.env`:
+Create `env/lab.env`:
 
 ```dotenv
 DB_PASSWORD_FILE=./secrets/db-password.txt
 ```
 
-Lệnh `--env-file env/lab.env` cung cấp `DB_PASSWORD_FILE` **cho Compose nội suy đường dẫn**. Nó không tự đưa toàn bộ file này vào môi trường của mọi container. Vì vậy cần phân biệt nó với `services.db.environment` và Compose `secrets` bên dưới.
+`--env-file env/lab.env` passes `DB_PASSWORD_FILE` **for Compose path interpolation**. It does not automatically inject the entire file into every container's environment. Distinguish it from `services.db.environment` and Compose `secrets` below.
 
-Tạo một mật khẩu giả chỉ dùng cho lab local:
+Create a fake password used strictly for the local lab:
 
 ```bash
 printf '%s\n' 'lab-only-password-change-me' > secrets/db-password.txt
 chmod 600 secrets/db-password.txt
 ```
 
-Trên Windows dùng text editor lưu file UTF-8 một dòng và cấp ACL phù hợp. Trong hệ thống thực, credential phải được cấp bởi secret store/runner theo quyền cần thiết, không hard-code giá trị ví dụ vào production.
+On Windows, save a single-line UTF-8 file in a text editor and set appropriate ACLs. In real systems, credentials must come from a secret store/runner with appropriate permissions rather than hard-coding sample values into production.
 
-## 11. File `compose.yaml` hoàn chỉnh cho lab
+## 11. Complete `compose.yaml` File for the Lab
 
 ```yaml
 services:
@@ -692,28 +692,28 @@ secrets:
     file: "${DB_PASSWORD_FILE:?DB_PASSWORD_FILE is required}"
 ```
 
-**Mô hình này phục vụ đúng bốn chủ đề của bài:**
+**This model directly covers the lesson's four operational topics:**
 
-| Thành phần | Thiết kế | Cần quan sát |
+| Component | Design | What to Observe |
 | --- | --- | --- |
-| `db` | PostgreSQL 16, named volume bền vững | SQL dữ liệu, disk của volume, backup/restore |
-| `web` | Python HTTP có access logs stdout | `docker compose logs`, healthcheck |
-| `logging` | `local`, `max-size=10m`, `max-file=3` cho cả hai service | Runtime LogConfig, giới hạn log giữ tại host |
-| `restart` | `unless-stopped` | Phân biệt restart policy và unhealthy |
-| `depends_on` | Web chờ DB healthy khi Compose dựng | Không thay logic reconnect sau host reboot |
-| `secrets` | PostgreSQL đọc password file ở `/run/secrets` | Đường source, quyền và vòng đời secret |
-| `read_only`/`tmpfs` | Web rootfs RO, `/tmp` chỉ dùng scratch | Không ghi file nghiệp vụ lên container layer |
-| `ports` | Chỉ `127.0.0.1:18087` trên host | Không vô ý expose database hoặc web ra mọi interface |
+| `db` | PostgreSQL 16, persistent named volume | SQL data, volume disk usage, backup/restore |
+| `web` | Python HTTP with stdout access logs | `docker compose logs`, healthcheck |
+| `logging` | `local`, `max-size=10m`, `max-file=3` on both services | Runtime LogConfig, host log cap |
+| `restart` | `unless-stopped` | Distinguish restart policy from unhealthy |
+| `depends_on` | Web waits for DB health during Compose startup | Does not replace post-reboot reconnect logic |
+| `secrets` | PostgreSQL reads password file at `/run/secrets` | Source path, permissions, secret lifecycle |
+| `read_only`/`tmpfs` | Web RO rootfs, `/tmp` scratch only | Prevents business file writes to container layer |
+| `ports` | Only `127.0.0.1:18087` on host | Prevents exposing database or web across all interfaces |
 
-**Giới hạn có chủ đích:**
+**Intentional limitations:**
 
-- API chỉ thử kết nối TCP tới DB, không thực hiện SQL nghiệp vụ. PostgreSQL vẫn cần test SQL riêng.
-- `postgres:16-alpine` và `python:3.12-alpine` là tags tiện cho lab; production nên pin digest/version được phê duyệt và cập nhật theo chính sách.
-- `read_only: true` của `web` không ảnh hưởng named volume của `db`; DB phải ghi được vào storage của mình.
-- `logging` chỉ điều khiển logs Docker thu từ stdout/stderr, không tự xoay vòng `pg_wal` hoặc dump files.
-- `restart: unless-stopped` không khiến một container bị đánh dấu `unhealthy` tự được Docker restart chỉ vì healthcheck.
+- API only opens a TCP check to DB, not business SQL queries. PostgreSQL still requires SQL-level verification.
+- `postgres:16-alpine` and `python:3.12-alpine` are convenient lab tags; production should pin approved digests/versions and update per policy.
+- `web`'s `read_only: true` does not affect `db`'s named volume; DB must be able to write to its storage.
+- `logging` governs only Docker-captured stdout/stderr logs; it does not rotate `pg_wal` or dump files.
+- `restart: unless-stopped` does not cause Docker to restart a container marked `unhealthy` solely due to healthchecks.
 
-### 11.1. Kiểm tra model trước khi start
+### 11.1. Validate the Model Before Starting
 
 ```bash
 docker context show
@@ -728,31 +728,31 @@ docker compose -p ops-demo-lab \
   -f compose.yaml config
 ```
 
-Kỳ vọng:
+Expected:
 
-1. Có chính xác service `db` và `web`, với `db` không publish port 5432 lên host.
-2. `db.volumes` trỏ tới named volume `db_data` ở `/var/lib/postgresql/data`.
-3. `web.ports` chỉ publish host `127.0.0.1:18087`.
-4. Hai service đều có `logging.driver=local`, `max-size=10m` và `max-file=3`.
-5. `db` có secret `db_password` và đường file host trỏ tới `secrets/db-password.txt`.
-6. Không có external/global volume name, `container_name` hay bind mount dữ liệu host không được kiểm soát.
+1. Exactly `db` and `web` services, with `db` not publishing port 5432 to the host.
+2. `db.volumes` mounts named volume `db_data` at `/var/lib/postgresql/data`.
+3. `web.ports` publishes only host `127.0.0.1:18087`.
+4. Both services have `logging.driver=local`, `max-size=10m`, and `max-file=3`.
+5. `db` gets secret `db_password` pointing to host file `secrets/db-password.txt`.
+6. No external/global volume names, `container_name`, or uncontrolled host data bind mounts.
 
-Nếu `DB_PASSWORD_FILE` đang được export trong shell, nó có thể có ưu tiên hơn `env/lab.env`. Kiểm tra model cuối nhưng **không in toàn bộ secrets hoặc giá trị nhạy cảm** ra log công khai.
+If `DB_PASSWORD_FILE` is exported in your shell, it can override `env/lab.env`. Inspect the final model while **never printing secrets or sensitive values** to public logs.
 
-## 12. Lab A — khởi động, tạo dữ liệu và quan sát trạng thái
+## 12. Lab A — Start, Create Data, and Observe State
 
-### 12.1. Chỉ chạy sau preflight
+### 12.1. Run Only After Preflight
 
-Chắc chắn đang ở Docker host thử nghiệm và project name chưa có tài nguyên thật:
+Confirm you target the test Docker host and the project name holds no real resources:
 
 ```bash
 docker ps -a --filter label=com.docker.compose.project=ops-demo-lab
 docker volume ls --filter label=com.docker.compose.project=ops-demo-lab
 ```
 
-Nếu một project cùng tên đã tồn tại và không nhận diện được chủ sở hữu, **không tiếp tục** và không xóa nó. Chọn project name mới riêng cho lab.
+If a project with this name already exists with unknown ownership, **stop** and do not delete it. Pick a fresh lab project name instead.
 
-Khởi động:
+Start:
 
 ```bash
 docker compose -p ops-demo-lab \
@@ -765,9 +765,9 @@ docker compose -p ops-demo-lab \
   -f compose.yaml ps -a
 ```
 
-Compose tạo network, named volume và containers. `--wait` chờ running/healthy theo healthcheck, không thay SQL/integration test. Nếu image pull thất bại, disk đầy hoặc secret không đọc được, đọc thông báo lỗi và `logs` trước khi chỉnh model.
+Compose creates the network, named volume, and containers. `--wait` waits for running/healthy per healthcheck, not replacing SQL/integration tests. If image pull fails, disk is full, or secrets cannot be read, inspect error messages and `logs` before editing the model.
 
-### 12.2. Kiểm tra HTTP và log
+### 12.2. Check HTTP and Logs
 
 ```bash
 curl -fsS http://127.0.0.1:18087/healthz
@@ -779,20 +779,20 @@ docker compose -p ops-demo-lab \
   -f compose.yaml logs --timestamps --tail=30 web
 ```
 
-Kết quả HTTP dự kiến:
+Expected HTTP output:
 
 ```text
 healthy
 lab=backup-ops-lab
 ```
 
-Trong web logs bạn sẽ thấy những dòng request dạng `web-access ...` do Python in ra stdout. Logging driver của Docker tiếp nhận chúng; file `/var/log/web.log` không được tạo bên trong rootfs của `web`.
+In web logs, you will see `web-access ...` lines printed by Python to stdout. Docker's logging driver captures them; no `/var/log/web.log` file is created inside `web`'s rootfs.
 
-Với PowerShell, `curl` có thể là alias; dùng `curl.exe -fsS http://127.0.0.1:18087/`. Nếu Docker context trỏ VM remote, `127.0.0.1` thuộc Docker host, không nhất thiết thuộc máy đang mở CLI.
+In PowerShell, `curl` may be an alias; use `curl.exe -fsS http://127.0.0.1:18087/`. If Docker context targets a remote VM, `127.0.0.1` belongs to the Docker host, not necessarily the CLI laptop.
 
-### 12.3. Tạo một bảng và marker dữ liệu
+### 12.3. Create a Table and Data Marker
 
-Chạy **chỉ trên DB thuộc project lab**:
+Run **only against the lab project's DB**:
 
 ```bash
 docker compose -p ops-demo-lab \
@@ -817,9 +817,9 @@ docker compose -p ops-demo-lab \
   -c "TABLE lab_note;"
 ```
 
-Mong đợi thấy một dòng `id=1, note=before-backup`. `ON CONFLICT` giúp cập nhật marker nếu lab đã có bảng, nhưng **không reset dữ liệu khác trên volume**. Muốn một bài diễn tập từ đầu, cần project/volume disposable mới thay vì xóa bừa cluster.
+Expect one row `id=1, note=before-backup`. `ON CONFLICT` updates the marker if the table already existed in the lab, without **resetting other volume data**. For a clean drill from scratch, use a new disposable project/volume instead of wiping clusters carelessly.
 
-### 12.4. Kiểm tra nguồn dữ liệu thực
+### 12.4. Inspect the Actual Data Source
 
 ```bash
 cid="$(docker compose -p ops-demo-lab \
@@ -830,49 +830,49 @@ docker inspect --format '{{json .Mounts}}' "$cid"
 docker volume ls --filter label=com.docker.compose.project=ops-demo-lab
 ```
 
-Tìm mount có `Destination=/var/lib/postgresql/data` và `Type=volume`; source/volume phải thuộc project `ops-demo-lab`. Đây là nguồn dữ liệu **đang chạy**, không phải backup.
+Locate the mount with `Destination=/var/lib/postgresql/data` and `Type=volume`; source/volume must belong to project `ops-demo-lab`. This is the **live running** data source, not a backup.
 
-## 13. Lab B — tạo logical backup và xác minh bản dump
+## 13. Lab B — Create a Logical Backup and Verify the Dump
 
-### 13.1. Vì sao dùng archive `-Fc`?
+### 13.1. Why Use `-Fc` Archive Format?
 
-`pg_dump -Fc` tạo bản logical backup ở **custom archive format**, đọc bằng `pg_restore`. Nó có thể chứa schema/data của database được chọn với một snapshot nhất quán cho database đó. Archive hỗ trợ liệt kê đối tượng và chọn cách restore linh hoạt hơn plain SQL.
+`pg_dump -Fc` creates a logical backup in **custom archive format**, read via `pg_restore`. It captures schema and data of the selected database as a single consistent snapshot. Custom archives allow listing objects and flexible restore options compared to plain SQL.
 
-Nó **không** tự backup server-level roles/globals, các database khác, hệ thống file uploads, secret store hay WAL/PITR. Những thành phần đó phải có chiến lược riêng.
+It does **not** automatically include server-level roles/globals, other databases, uploaded files, secret stores, or WAL/PITR. Those components require separate strategies.
 
-### 13.2. Cách làm hỗ trợ Windows PowerShell 5.1: dump trong container, rồi copy
+### 13.2. Windows PowerShell 5.1-Safe Method: Dump Inside Container, Then Copy
 
-Đối với bản lab rất nhỏ, cách sau tránh redirect **binary stdout qua PowerShell 5.1**, nơi có nguy cơ làm hỏng byte stream:
+For a very small lab database, this avoids **binary stdout redirection in PowerShell 5.1**, which can corrupt byte streams:
 
 ```bash
-# 1. Tạo archive nhỏ bên trong container DB thử nghiệm
+# 1. Create small archive inside the test DB container
 docker compose -p ops-demo-lab \
   --env-file env/lab.env \
   -f compose.yaml \
   exec -T -u postgres db \
   pg_dump -U demo -d demoapp -Fc -f /tmp/demoapp-lab.dump
 
-# 2. Copy archive về thư mục backups trên máy có CLI
+# 2. Copy archive to backups directory on the CLI machine
 docker compose -p ops-demo-lab \
   --env-file env/lab.env \
   -f compose.yaml \
   cp db:/tmp/demoapp-lab.dump ./backups/demoapp-lab.dump
 
-# 3. Chỉ xóa file TẠM trong /tmp của container lab sau khi đã copy thành công
+# 3. Delete the TEMPORARY file in the lab container /tmp ONLY after copy succeeds
 docker compose -p ops-demo-lab \
   --env-file env/lab.env \
   -f compose.yaml \
   exec -T -u postgres db rm -f /tmp/demoapp-lab.dump
 ```
 
-**Quy tắc quan trọng:**
+**Important rules:**
 
-- Sau bước (1), phải xác nhận lệnh `pg_dump` trả exit 0; sau bước (2), xác nhận `cp` thành công và file host thực sự tồn tại/không rỗng. **Đừng chạy bước (3) nếu copy thất bại**, để còn cơ hội điều tra.
-- `/tmp/demoapp-lab.dump` nằm trong writable layer của container DB và dùng disk của Engine; cách này phù hợp **chỉ với dump nhỏ của lab**. Với production và backup lớn, không tạo archive trong writable container layer vì có thể làm đầy Docker Root Dir.
-- `./backups/demoapp-lab.dump` trên host có CLI chỉ là bản **local**, chưa là off-host disaster recovery.
-- File dump có thể chứa dữ liệu nhạy cảm; sau khi tạo, giới hạn quyền và không commit.
+- After step (1), verify `pg_dump` exited 0; after step (2), confirm `cp` succeeded and the host file actually exists and is non-empty. **Do not run step (3) if copying failed**, preserving diagnostic access.
+- `/tmp/demoapp-lab.dump` sits inside the DB container's writable layer using Engine disk; this method is appropriate **only for tiny lab dumps**. In production with large backups, never write archives into container writable layers where they can fill Docker Root Dir.
+- `./backups/demoapp-lab.dump` on the CLI host is still only a **local** copy, not off-host disaster recovery.
+- Dump files can contain sensitive data; restrict permissions and never commit them.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 test -s backups/demoapp-lab.dump
@@ -880,18 +880,18 @@ chmod 600 backups/demoapp-lab.dump
 sha256sum backups/demoapp-lab.dump
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-Item .\backups\demoapp-lab.dump
 Get-FileHash .\backups\demoapp-lab.dump -Algorithm SHA256
 ```
 
-PowerShell 5.1 cần có ACL phù hợp cho file; `Get-FileHash` chỉ cho checksum, **không chứng minh restore thành công**. Khi chuyển archive tới storage khác, kiểm tra checksum **của bản đích** so với checksum nguồn.
+PowerShell 5.1 needs proper file ACLs; `Get-FileHash` computes only a checksum and **does not prove restore succeeds**. When transferring archives to another storage target, compare the **destination checksum** against the source checksum.
 
-### 13.3. Cách thay thế cho Linux/macOS: stream archive trực tiếp ra host
+### 13.3. Alternative for Linux/macOS: Stream Archive Directly to Host
 
-Với bash/zsh và một host path có đủ chỗ:
+With bash/zsh and sufficient host disk space:
 
 ```bash
 umask 077
@@ -906,13 +906,13 @@ docker compose -p ops-demo-lab \
 test -s backups/demoapp-stream.dump
 ```
 
-`-T` tắt TTY để tránh thêm ký tự terminal vào binary dump. Đây là cách tránh lưu một bản dump lớn tạm thời trong writable layer của DB container. Nhưng **nó vẫn ghi vào filesystem của máy chạy shell**, cần đủ disk headroom, kiểm tra exit code, kiểm tra checksum và sao chép off-host.
+`-T` disables TTY allocation so terminal control bytes do not corrupt the binary dump. This avoids storing a large temporary dump in the DB container's writable layer. However, **it still writes to the filesystem of the machine running the shell**, requiring disk headroom, exit-code checks, checksum verification, and off-host copying.
 
-Không dùng cú pháp redirect này trong **Windows PowerShell 5.1** cho archive binary; PowerShell 5.1 có thể mã hóa lại output khi redirect native command, làm bản dump không còn đúng bytes. Dùng cách `pg_dump -f` trong container rồi `docker compose cp` cho lab hoặc một backup tool hỗ trợ binary streaming đúng cách.
+Never use this redirection syntax in **Windows PowerShell 5.1** for binary archives; PowerShell 5.1 can re-encode native command stdout, corrupting the dump. Use in-container `pg_dump -f` + `docker compose cp` for the lab, or a properly binary-safe backup tool.
 
-### 13.4. Đối chiếu nội dung nguồn trước restore
+### 13.4. Compare Source Contents Before Restoring
 
-Sau khi backup đã tạo thành công, chèn một dòng **mới** vào source database:
+After creating the backup, insert a **new** row into the source database:
 
 ```bash
 docker compose -p ops-demo-lab \
@@ -930,26 +930,26 @@ docker compose -p ops-demo-lab \
   -c "TABLE lab_note;"
 ```
 
-Source database bây giờ có `id=1` và `id=2`, nhưng archive **đã được tạo trước khi thêm `id=2`**. Khi restore archive vào một cluster mới, bạn mong đợi chỉ thấy `id=1` — một minh họa trực quan cho **recovery point**.
+The source database now holds `id=1` and `id=2`, whereas the archive **was taken before `id=2` existed**. When restoring the archive into a fresh cluster, you expect only `id=1`—a clear demonstration of a **recovery point**.
 
-## 14. Lab C — restore sang một Compose project hoàn toàn khác
+## 14. Lab C — Restore into a Completely Separate Compose Project
 
-### 14.1. Không restore đè lên source
+### 14.1. Do Not Overwrite the Source
 
-**Không** gọi `pg_restore` vào `ops-demo-lab` trong bài này. Project nguồn là nơi đang chứa dữ liệu lab hiện tại, còn project `ops-restore-lab` là môi trường phục hồi mới.
+**Do not** run `pg_restore` against `ops-demo-lab` in this lesson. The source project holds live lab data, while `ops-restore-lab` is the clean recovery target.
 
-Trước tiên kiểm tra project name đích chưa có tài nguyên thật:
+First verify the target project name holds no existing resources:
 
 ```bash
 docker ps -a --filter label=com.docker.compose.project=ops-restore-lab
 docker volume ls --filter label=com.docker.compose.project=ops-restore-lab
 ```
 
-Nếu project/volume đã tồn tại mà chưa rõ nguồn gốc, **không chạy**. Chọn một project name restore khác, cập nhật tất cả lệnh bên dưới và xác minh lại; không dùng `down --volumes` để lấy chỗ.
+If projects/volumes already exist with unclear origin, **stop**. Pick another restore project name, update all commands below, and verify again; never run `down --volumes` to clear room.
 
-### 14.2. Tạo cluster đích chỉ gồm PostgreSQL
+### 14.2. Create the Target Cluster Running Only PostgreSQL
 
-Sử dụng **cùng file Compose nhưng khác project name**:
+Use the **same Compose file with a different project name**:
 
 ```bash
 docker compose -p ops-restore-lab \
@@ -962,9 +962,9 @@ docker compose -p ops-restore-lab \
   up -d --wait --wait-timeout 120 db
 ```
 
-Lệnh `up ... db` chỉ tạo service `db` và dependency của nó; service `web` không được chọn để start. PostgreSQL đích dùng named volume mới, thường là `ops-restore-lab_db_data`. Không publish host port 5432 nên có thể chạy song song với nguồn trên Docker Engine thử nghiệm.
+`up ... db` creates only `db` and its dependencies; `web` is not started. The target PostgreSQL uses a new named volume, normally `ops-restore-lab_db_data`. Because port 5432 is not published to the host, both projects run side by side cleanly on the test Docker Engine.
 
-### 14.3. Copy archive vào container restore
+### 14.3. Copy Archive into the Restore Container
 
 ```bash
 docker compose -p ops-restore-lab \
@@ -972,8 +972,8 @@ docker compose -p ops-restore-lab \
   -f compose.yaml \
   cp ./backups/demoapp-lab.dump db:/tmp/demoapp-lab.dump
 
-# Docker cp có thể tạo file trong container với owner/root và mode khác.
-# Chỉ sửa quyền của file dump TẠM trong container restore LAB.
+# docker cp may create container files owned by root with different permissions.
+# Fix permissions ONLY on the TEMPORARY dump file inside the LAB restore container.
 docker compose -p ops-restore-lab \
   --env-file env/lab.env \
   -f compose.yaml \
@@ -981,9 +981,9 @@ docker compose -p ops-restore-lab \
   sh -c 'chown postgres:postgres /tmp/demoapp-lab.dump && chmod 600 /tmp/demoapp-lab.dump'
 ```
 
-Đừng `chmod 777` file backup. File dump chứa dữ liệu nhạy cảm trong hệ thống thật; user PostgreSQL trong container restore cần đọc được archive nhưng user khác không cần quyền truy cập.
+Never `chmod 777` a backup file. In real systems, dumps contain sensitive data; the PostgreSQL user inside the restore container must read the archive, while no other users need access.
 
-### 14.4. Kiểm tra archive catalog
+### 14.4. Inspect the Archive Catalog
 
 ```bash
 docker compose -p ops-restore-lab \
@@ -993,11 +993,11 @@ docker compose -p ops-restore-lab \
   pg_restore -l /tmp/demoapp-lab.dump
 ```
 
-Lệnh `pg_restore -l` liệt kê archive objects; nó có thể giúp phát hiện file không đúng định dạng/bị hỏng, nhưng **vẫn không thay thử restore đầy đủ**.
+`pg_restore -l` lists archive objects; it detects corrupted/invalid archives, yet **still does not replace a full restore test**.
 
-### 14.5. Restore vào database rỗng và kiểm tra dữ liệu
+### 14.5. Restore into the Empty Database and Verify Data
 
-Database `demoapp` của project restore mới được official PostgreSQL image tạo khi khởi tạo cluster. Nó đang rỗng về **application schema**; không dùng một DB đã có bảng/data không rõ trạng thái.
+The `demoapp` database in the new restore project was created fresh by the official PostgreSQL image during cluster init. It is empty of **application schemas**; never restore blindly into a database holding unknown existing tables/data.
 
 ```bash
 docker compose -p ops-restore-lab \
@@ -1016,7 +1016,7 @@ docker compose -p ops-restore-lab \
   -c "TABLE lab_note;"
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
  id |     note
@@ -1024,9 +1024,9 @@ Kết quả dự kiến:
   1 | before-backup
 ```
 
-Lúc này project nguồn có thêm `id=2, after-backup` nhưng project restore **không** có dòng đó. Đây là một minh họa **mất dữ liệu sau recovery point**, không phải lỗi phục hồi.
+At this moment, the source project also has `id=2, after-backup`, while the restore project **lacks** that row. This illustrates **data loss after the recovery point**, not a restore bug.
 
-Để xác minh rõ:
+Verify explicitly:
 
 ```bash
 docker compose -p ops-restore-lab \
@@ -1037,30 +1037,30 @@ docker compose -p ops-restore-lab \
   -c "SELECT COUNT(*) AS restored_rows FROM lab_note;"
 ```
 
-Mong đợi `restored_rows=1`. Với database thật, nên kiểm tra nhiều bảng, constraints, extensions, roles, migrations, consistency với file uploads và ứng dụng smoke tests thay vì một dòng demo.
+Expect `restored_rows=1`. For real databases, check multiple tables, constraints, extensions, roles, migrations, consistency with uploaded files, and application smoke tests rather than a single demo row.
 
-### 14.6. Điều gì lab đã chứng minh?
+### 14.6. What Did the Lab Prove?
 
-- Một bản custom archive có thể được copy, đọc và restore vào một PostgreSQL cluster mới.
-- Project name tách biệt giúp nguồn và đích có named volume khác nhau **nếu không dùng global/external volume**.
-- Bản backup phản ánh một điểm thời gian: dữ liệu được thêm sau backup không có trong restore.
-- Bản dump/restore thử nghiệm **không** chứng minh đầy đủ năng lực phục hồi production: cluster globals, external file storage, network, auth, backup encryption, off-host transport, PITR và RTO còn phải đánh giá riêng.
+- A custom archive can be copied, catalog-verified, and restored into a fresh PostgreSQL cluster.
+- Separating project names gives source and target distinct named volumes **when no global/external volume names are used**.
+- Backups represent a point in time: writes occurring after the backup are absent on restore.
+- This logical dump/restore test **does not** validate full production recovery: cluster globals, external file storage, networking, auth, backup encryption, off-host transport, PITR, and RTO must all be tested separately.
 
-### 14.7. Đừng để restore drill có tác dụng phụ thật
+### 14.7. Never Let Restore Drills Cause Real Side Effects
 
-Với application thực, restore project nên:
+For real applications, a restore project should:
 
-- Dùng network riêng và không publish cổng hoặc mở egress không cần.
-- Không kết nối tới payment gateway, email/SMS, queue production hay webhook thật.
-- Mask/anonymize dữ liệu nhạy cảm theo chính sách khi cần.
-- Không dùng cùng secrets production nếu không có sự phê duyệt.
-- Bị cô lập và xóa theo retention sau khi thu bằng chứng.
+- Run on an isolated network without published ports or unnecessary egress.
+- Never connect to production payment gateways, email/SMS providers, queues, or real webhooks.
+- Mask/anonymize sensitive data per policy where required.
+- Never reuse production secrets without explicit approval.
+- Stay isolated and be cleaned up per retention once evidence is captured.
 
-**Restore không phải chỉ là chạy SQL; đó là kiểm chứng một hệ thống có thể sống lại trong phạm vi an toàn.**
+**Restoring is not just running SQL; it is proving a system can come back to life safely within controlled boundaries.**
 
-## 15. Lab D — kiểm tra log rotation đang áp dụng ở runtime
+## 15. Lab D — Verify Active Runtime Log Rotation
 
-### 15.1. Đọc cấu hình logger từ container đang chạy
+### 15.1. Read Logger Configuration from Running Containers
 
 Bash/zsh:
 
@@ -1086,9 +1086,9 @@ docker inspect --format '{{json .HostConfig.LogConfig}}' $webId
 docker inspect --format '{{json .HostConfig.LogConfig}}' $dbId
 ```
 
-Đối chiếu `Type=local` và options `max-size`/`max-file` với model Compose. Nếu runtime vẫn khác YAML, có thể container chưa recreate hoặc lệnh `up` dùng bộ file khác.
+Compare `Type=local` and `max-size`/`max-file` options against the Compose model. If runtime still differs from YAML, containers may not have been recreated or `up` used a different file set.
 
-### 15.2. Quan sát dòng log, không cố làm đầy log
+### 15.2. Observe Log Lines Without Intentionally Filling Logs
 
 ```bash
 curl -fsS http://127.0.0.1:18087/
@@ -1100,15 +1100,15 @@ docker compose -p ops-demo-lab \
   logs --timestamps --tail=30 web
 ```
 
-Không cần tạo hàng trăm MB log để kiểm tra giới hạn rotation; bạn đã xác minh model và runtime logger options. Nếu thật sự cần performance/load test, chạy trên host thử nghiệm cô lập, có disk/memory quotas và theo dõi; không cố kích hoạt disk full trên host đang phục vụ ứng dụng.
+You do not need to generate hundreds of MB of logs to test rotation bounds; you have verified both the model and runtime logger options. If load/performance testing is truly needed, run on an isolated test host with disk/memory quotas and monitoring—never try to trigger disk full on an active host.
 
-### 15.3. Các trường hợp `logging` không giải quyết
+### 15.3. What `logging` Does Not Solve
 
-Nếu app viết một file riêng `/var/log/app.log`, hay PostgreSQL WAL phát triển nhanh, chúng **không bị cắt theo `local.max-size`**. Khi disk tăng nhanh dù logger có rotation, hãy tìm loại dữ liệu đang tăng thay vì tăng `max-file` rồi coi như đã chữa.
+If an app writes its own `/var/log/app.log`, or PostgreSQL WAL grows rapidly, they are **not truncated by `local.max-size`**. When disk fills despite configured log rotation, find the true growing category rather than bumping `max-file` assuming the issue is solved.
 
-## 16. Lab E — nhìn dung lượng mà không xóa tài nguyên
+## 16. Lab E — Inspect Capacity Without Deleting Resources
 
-### 16.1. Tại Docker Engine thử nghiệm
+### 16.1. On the Test Docker Engine
 
 ```bash
 docker system df
@@ -1117,17 +1117,17 @@ docker volume ls --filter label=com.docker.compose.project=ops-demo-lab
 docker volume ls --filter label=com.docker.compose.project=ops-restore-lab
 ```
 
-Kỳ vọng:
+Expected:
 
-- Có hai project với volume DB độc lập.
-- Images `python:3.12-alpine`/`postgres:16-alpine` được dùng trên host.
-- Docker Root Dir có thể chứa images, containers, volume data và build cache theo layout của Engine.
+- Two projects with independent DB volumes.
+- `python:3.12-alpine`/`postgres:16-alpine` images in use on the host.
+- Docker Root Dir holds images, containers, volume data, and build cache per Engine layout.
 
-Đừng kết luận số “reclaimable” có thể xóa vô hại. Với lab, những resources do hai projects tạo vẫn đang cần phục vụ thử nghiệm/restore.
+Never assume "reclaimable" bytes are harmless to wipe. In the lab, resources created by both projects are still needed for testing/restore verification.
 
-### 16.2. Kiểm tra backup files
+### 16.2. Inspect Backup Files
 
-Trên bash/Linux/macOS:
+In bash/Linux/macOS:
 
 ```bash
 du -sh backups
@@ -1136,61 +1136,61 @@ df -h .
 df -i .
 ```
 
-Trên PowerShell có thể xem kích thước file bằng:
+In PowerShell, inspect file sizes with:
 
 ```powershell
 Get-ChildItem .\backups | Select-Object Name, Length
 ```
 
-Các lệnh host filesystem cho biết chỗ chứa **file dump trên máy chạy CLI**, chưa chắc là chỗ chứa Docker volume nếu daemon là remote. Với backup production, phân biệt **dung lượng nơi tạo dump**, **dung lượng staging**, **storage off-host** và **disk chứa database**.
+Host filesystem commands measure **the machine running the CLI**, which may not be where Docker volumes live if the daemon is remote. For production backups, track **dump creation space**, **staging space**, **off-host storage**, and **database disk** separately.
 
-### 16.3. Ước lượng headroom cho một vòng backup
+### 16.3. Estimating Headroom for a Backup Cycle
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Thành phần | Dung lượng dự kiến |
+| Component | Expected Space |
 | --- | ---: |
-| Database + WAL hiện tại | 25 GiB |
-| Dump custom format ước tính | 6 GiB |
-| Bản dump tạm và bản cuối cùng nếu copy trên cùng host | Có thể thêm 12 GiB tại thời điểm cao nhất |
-| Logs/cache khác | 2 GiB |
-| Headroom cho tăng trưởng/maintenance | Phải dự toán thêm |
+| Current database + WAL | 25 GiB |
+| Estimated custom-format dump | 6 GiB |
+| Temp + final dump if copied on the same host | Potentially +12 GiB at peak |
+| Other logs/caches | 2 GiB |
+| Growth/maintenance headroom | Must budget additionally |
 
-Không lấy số `pg_dump` từ một database khác để dự báo chắc chắn dung lượng, vì nén, dữ liệu, indexes và workload khác nhau. Nếu backup streaming trực tiếp ra storage off-host hoặc filesystem riêng, peak local disk có thể giảm; nhưng cần kiểm tra throughput, network interruptions và tính nhất quán khi hoàn thành.
+Never take `pg_dump` sizes from a different database as exact predictions, since compression ratios, data types, indexes, and workloads vary. Streaming backups directly to off-host storage or a separate filesystem lowers peak local usage, though it requires verifying network throughput, interruption handling, and completion integrity.
 
-### 16.4. Đừng kiểm chứng “disk full” bằng cách tự tạo file lớn
+### 16.4. Never Verify "Disk Full" by Creating Giant Files
 
-Bài học về dung lượng yêu cầu **quan sát và dự báo**, không yêu cầu bạn `dd` tạo file khổng lồ để làm đầy disk. Trong môi trường có nhiều containers, một thao tác cố tình làm đầy filesystem có thể làm toàn bộ stack và database ngừng ghi.
+Capacity lessons require **observation and forecasting**, not running `dd` to fill a disk with dummy files. On multi-container hosts, intentionally filling a filesystem can halt writes across the entire stack and database.
 
-Nếu muốn diễn tập sự cố ENOSPC, chỉ làm trong một VM/volume sandbox có quota và phương án reset được duyệt, không trên Docker Root Dir chung của hệ thống làm việc.
+If you ever rehearse ENOSPC incidents, run exclusively inside an isolated VM/volume sandbox with quotas and an approved reset plan—never on a shared Docker Root Dir.
 
-## 17. Tổ chức lịch backup và retention trong thực tế
+## 17. Organizing Backup Schedules and Retention in Practice
 
-### 17.1. Một job backup phải chạy ngoài vòng đời request
+### 17.1. Backup Jobs Must Run Outside the Request Lifecycle
 
-Không nên để API mỗi lần nhận request tự chạy `pg_dump`. Với một host, lịch backup thường được kích hoạt từ **host scheduler** (cron/systemd timer/CI orchestrator) hoặc backup service chuyên dụng, không cần sửa entrypoint database thành một vòng lặp backup thủ công.
+Never make an API run `pg_dump` inside an HTTP request handler. On a single host, backup schedules are typically triggered by a **host scheduler** (cron, systemd timer, or CI orchestrator) or a dedicated backup service, without hacking database entrypoints into manual backup loops.
 
-Một job tối thiểu cần:
+A minimal job must:
 
-1. Chọn project/Compose files/context đúng.
-2. Đảm bảo không có một backup khác đang ghi cùng đích.
-3. Xác minh database healthy/backup user có quyền.
-4. Tạo archive vào file tạm có quyền hạn chế.
-5. Kiểm tra exit status, dung lượng, format và checksum.
-6. Chuyển off-host, xác minh bản đích.
-7. Chỉ đánh dấu **backup thành công** khi hoàn tất các bước chính sách yêu cầu.
-8. Ghi metrics/alert; áp retention sau khi có bản sao đủ điều kiện.
+1. Target the exact project, Compose files, and context.
+2. Ensure no concurrent backup is writing to the same destination.
+3. Verify database health and backup user permissions.
+4. Write the archive to a restricted-permission temporary file.
+5. Verify exit status, size, format, and checksum.
+6. Transfer off-host and verify the destination copy.
+7. Mark **backup successful** only once all policy-required steps pass.
+8. Emit metrics/alerts; enforce retention only after eligible copies exist.
 
-### 17.2. Mẫu script Linux host tạo một bản dump an toàn hơn
+### 17.2. Linux Host Script Template for Safer Local Dumps
 
-Đoạn dưới là **khung dành cho Linux host có bash, `flock` và `sha256sum`**. Nó chỉ tạo **local archive**, chưa thực hiện off-host transfer hay restore check. Không đưa vào cron production trước khi thay tất cả đường dẫn/owner, bổ sung quyền, mã hóa, monitoring và retention.
+The snippet below is a **skeleton for Linux hosts with bash, `flock`, and `sha256sum`**. It creates only a **local archive** without off-host transfer or restore verification. Never install in production cron until adapting all paths/owners and adding proper permissions, encryption, monitoring, and retention.
 
 ```bash
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 077
 
-# Ví dụ đường dẫn, BẮT BUỘC chỉnh đúng workspace/host được phép.
+# Example paths; MUST be adjusted to authorized workspace/host paths.
 stack_dir=/srv/compose-backup-ops-lab
 backup_dir=/srv/backup-staging
 project=ops-demo-lab
@@ -1198,7 +1198,7 @@ project=ops-demo-lab
 cd "$stack_dir"
 mkdir -p "$backup_dir"
 
-# Tránh hai lượt backup ghi đè nhau.
+# Prevent two backup runs from overwriting each other.
 exec 9>"$backup_dir/.backup.lock"
 if ! flock -n 9; then
   echo "BACKUP_SKIPPED: another backup is running" >&2
@@ -1234,170 +1234,170 @@ echo "LOCAL_BACKUP_CREATED: $archive"
 echo "OFFHOST_TRANSFER_AND_RESTORE_VERIFICATION_STILL_REQUIRED"
 ```
 
-**Cách đọc script:**
+**Reading the script:**
 
-- `set -Eeuo pipefail` dừng khi lệnh lỗi; redirect binary của `pg_dump` trực tiếp từ container với `-T` tới một file host ở `backup_dir`.
-- `umask 077` hạn chế quyền file mới. Backup vẫn cần security controls ở filesystem và nơi truyền.
-- `flock -n 9` giúp tránh chạy trùng; cần alert khi job bị skip vì lock, không xem skip như backup thành công.
-- `mktemp` tạo file tạm không dùng tên dự đoán dễ va chạm; `mv` đổi sang archive name cuối sau khi dump xong và kiểm tra file không rỗng.
-- `trap` xóa file tạm nếu lỗi; **không** xóa archive đã hoàn thành hoặc named volume DB.
-- `sha256sum` ghi checksum cho archive. Khi truyền bản đích, phải so checksum với bản nguồn; checksum tự nó không xác nhận logic restore.
-- Script **không** xóa old dumps, không tự giải mã/đổi mật khẩu và không chép file off-host. Các bước này cần tool/policy riêng được thử nghiệm.
-- `/srv/compose-backup-ops-lab` và `/srv/backup-staging` là đường dẫn giả định; không phải filesystem mà worker đã tạo hoặc xác minh.
+- `set -Eeuo pipefail` halts on errors; redirects binary `pg_dump` output directly from the container via `-T` into a host file in `backup_dir`.
+- `umask 077` restricts permissions on new files. Backups still need filesystem and transport security controls.
+- `flock -n 9` prevents overlapping runs; alert when a run is skipped due to locking rather than counting skipped runs as successful backups.
+- `mktemp` creates an unpredictable temp file; `mv` promotes it to the final archive name only after dumping finishes and size is non-empty.
+- `trap` cleans up temp files on failure; it **never** deletes finished archives or the DB named volume.
+- `sha256sum` writes the archive checksum. After off-host transfer, compare destination checksum against source; checksums alone do not verify logical restore.
+- The script **does not** prune old dumps, decrypt/rotate passwords, or push files off-host. Those steps need dedicated tested tooling/policies.
+- `/srv/compose-backup-ops-lab` and `/srv/backup-staging` are hypothetical paths, not pre-created or verified paths on your host.
 
-**Đặc biệt về host:** Lệnh này phải được chạy tại máy có Docker CLI và được phép truy cập Engine, đồng thời backup file được tạo trên filesystem của **máy chạy script**. Với remote Docker context, khối lượng backup đi qua kết nối tới daemon/container; cần đánh giá hiệu năng, tính an toàn của kết nối và quyền Docker daemon.
+**Host caveat:** This script must run on a machine with Docker CLI access to the Engine, writing the backup onto **the script runner's filesystem**. With a remote Docker context, backup traffic crosses the daemon/container connection; evaluate throughput, transport security, and daemon access rights.
 
-### 17.3. Cron/systemd timer và monitoring của job
+### 17.3. Cron/systemd Timers and Job Monitoring
 
-Một dòng cron minh họa nếu đã đặt script tại host:
+Illustrative cron line once the script is placed on a host:
 
 ```cron
 15 2 * * * /usr/local/sbin/backup-demoapp.sh >> /var/log/backup-demoapp-job.log 2>&1
 ```
 
-Nó có nghĩa job **được gọi** mỗi ngày lúc 02:15 theo timezone của scheduler, **không** có nghĩa backup đã thành công. Cần:
+This means the job **is invoked** daily at 02:15 in the scheduler's timezone, **not** that the backup succeeded. Ensure:
 
-- PATH, Docker context, quyền truy cập Engine và working directory được xác định.
-- Cơ chế alert theo exit status, last success timestamp, archive age và off-host transfer.
-- Log rotation/retention **cho chính file log của job backup** nếu redirect vào `/var/log`.
-- Giải pháp xử lý job chạy dài/đang giữ lock khi lần tiếp theo đến.
-- Kiểm tra timezone, DST và khoảng chạy so với RPO.
+- PATH, Docker context, Engine access, and working directory are explicitly configured.
+- Alerts fire on non-zero exit status, stale last-success timestamp, archive age, or failed off-host transfer.
+- Log rotation/retention exists **for the backup job's own log** if redirected to `/var/log`.
+- Long-running jobs holding locks are handled cleanly when the next schedule arrives.
+- Timezone, DST, and cadence match RPO.
 
-Systemd timer có thể tích hợp journal/exit status và restart/OnFailure logic theo chính sách host. Không chạy đồng thời cron và systemd timer cho **cùng một backup** nếu không có cơ chế lock và ownership rõ.
+Systemd timers integrate natively with journald, exit codes, and `OnFailure` units per host policy. Never run both cron and a systemd timer for **the exact same backup** without locking and clear ownership.
 
-### 17.4. Retention không phải “xóa tất cả file cũ hơn N ngày” một cách mù quáng
+### 17.4. Retention Is Not Blindly "Delete Everything Older Than N Days"
 
-Ví dụ một chính sách có thể giữ:
+An example retention policy might keep:
 
-- Bản gần nhất mỗi ngày trong 7 ngày.
-- Bản hàng tuần trong 4 tuần.
-- Bản hàng tháng trong 3–12 tháng.
-- Bản off-host có quyền/retention độc lập, phù hợp pháp lý và phân loại dữ liệu.
+- Most recent daily backup for 7 days.
+- Weekly backups for 4 weeks.
+- Monthly backups for 3–12 months.
+- Off-host copies with independent permissions/retention aligned with legal and data-classification rules.
 
-Các số chỉ là ví dụ. Đừng tự động `find ... -delete` khi chưa xác minh filesystem đích, file naming, bản off-host đã đủ, backup gần nhất thực sự dùng được và lệnh không chạm tới thư mục khác.
+These numbers are examples only. Never run automated `find ... -delete` without verifying the target filesystem, filename patterns, confirmed off-host copies, confirmed usability of the latest backup, and protection against touching unrelated directories.
 
-Đặc biệt lưu ý **bản backup cuối cùng còn restore được**: không xóa chỉ vì timestamp cũ nếu các job gần đây đều bị lỗi.
+Pay special attention to the **last known-restorable backup**: never delete it solely because its timestamp aged out if all newer jobs failed.
 
-## 18. Khung giám sát và cảnh báo cho một host
+## 18. Single-Host Monitoring and Alerting Framework
 
-### 18.1. Đừng để terminal `logs -f` trở thành hệ thống monitoring
+### 18.1. Never Turn a `logs -f` Terminal into Your Monitoring System
 
-Một terminal được mở để xem `docker compose logs --follow` có thể giúp xử lý sự cố trực tiếp, nhưng sẽ bị đóng, mất kết nối hoặc không có người theo dõi. Production cần collector/metrics backend/alerting phù hợp.
+Leaving a terminal open on `docker compose logs --follow` helps live debugging, yet disconnects, closes, or goes unwatched. Production needs proper collectors, metrics backends, and alerting.
 
-Một thiết kế tối thiểu theo bốn lớp:
+A minimal four-layer design:
 
-| Lớp | Metric/event | Cảnh báo cần có |
+| Layer | Metrics/Events | Required Alerts |
 | --- | --- | --- |
-| Host | Disk free, inode free, CPU, RAM, I/O, Docker daemon | Disk forecast, filesystem read-only, daemon unavailable |
-| Containers | Up/running, restarts, health, memory/CPU | Exited/restart loop/unhealthy kéo dài |
-| Application/DB | HTTP error/latency, DB connections, WAL/archive, query errors | SLO breach, DB unavailable, WAL accumulation |
-| Backup/restore | Last success time, RPO lag, off-host transfer, last restore drill | Backup failed/stale, archive unusual size, restore check failed |
+| Host | Free disk, free inodes, CPU, RAM, I/O, Docker daemon | Disk forecast, read-only filesystem, daemon unreachable |
+| Containers | Up/running, restarts, health, memory/CPU | Prolonged exited/restart-loop/unhealthy states |
+| App/DB | HTTP errors/latency, DB connections, WAL/archive, query errors | SLO breach, DB unavailable, WAL buildup |
+| Backup/restore | Last success time, RPO lag, off-host transfer, last restore drill | Backup failed/stale, abnormal archive size, restore check failed |
 
-Các dashboard có thể được triển khai bằng hệ thống metrics/log hiện có của tổ chức hoặc công cụ phù hợp (Prometheus/exporters, Grafana, log collector, cloud monitoring…). Compose chỉ quản lý container; **nó không tự cấu hình alerting end-to-end**.
+Dashboards can use your organization's existing metrics/logging stack (Prometheus/exporters, Grafana, log collectors, cloud monitoring, etc.). Compose manages containers; **it does not configure end-to-end alerting automatically**.
 
-### 18.2. Định nghĩa alert có người chịu trách nhiệm
+### 18.2. Define Alerts with Clear Owners
 
-Ví dụ:
+Example:
 
 ```text
 ALERT: Database backup stale
-  Điều kiện: Không có local+offhost backup thành công trong > 26 giờ
-  Phạm vi: stack demoapp, một host
-  Người nhận: on-call chính + dự phòng
-  Bước đầu: xác minh scheduler/job exit status, disk, secret, DB health
-  Cấm: xóa volume hoặc bản backup duy nhất để giải phóng chỗ
-  Kết thúc: một backup mới có checksum/off-host và restore check được ghi nhận
+  Condition: No successful local+offhost backup in > 26 hours
+  Scope: demoapp stack, single host
+  Recipients: primary + backup on-call
+  First steps: check scheduler/job exit status, disk, secrets, DB health
+  Forbidden: deleting volumes or the sole remaining backup to free space
+  Resolution: verified new backup with checksum/off-host copy and restore check
 ```
 
-Điều kiện “26 giờ” chỉ phù hợp ví dụ backup daily với độ trễ cho phép; nếu RPO là 1 giờ, alert như vậy quá chậm. Tùy mục tiêu, alert phải tới trước khi backup age vượt RPO hoặc trước khi disk cạn headroom.
+"26 hours" fits only a daily backup example with grace slack; if RPO is 1 hour, that alert is far too slow. Tune alerts to fire before backup age breaches RPO or before disk headroom runs out.
 
-### 18.3. Các metric riêng của PostgreSQL nên xem thêm
+### 18.3. PostgreSQL-Specific Metrics Worth Watching
 
-Với database bền vững:
+For persistent databases:
 
-- Dung lượng DB và tốc độ tăng tables/indexes.
-- Disk free ở filesystem lưu `PGDATA`, WAL và backup staging.
-- Số lượng connections, long-running transactions, locks.
-- WAL generation/archiving failure và tình trạng replication slots (nếu dùng).
-- Checkpoint hoạt động, error logs, timeouts.
-- Backup age, backup duration và restore rehearsal kết quả.
+- Database size and table/index growth rates.
+- Free disk on filesystems holding `PGDATA`, WAL, and backup staging.
+- Active connections, long-running transactions, locks.
+- WAL generation/archiving failures and replication slot lag (if used).
+- Checkpoint activity, error logs, timeouts.
+- Backup age, backup duration, and restore rehearsal outcomes.
 
-Không dựa hoàn toàn vào `pg_isready`: nó có thể báo DB chấp nhận kết nối trong khi ứng dụng vẫn không thể query bảng hoặc dữ liệu thiếu.
+Never rely solely on `pg_isready`: it can report accepting connections while the app still fails querying missing tables or corrupted data.
 
-### 18.4. Cảnh báo phải có kế hoạch giới hạn tác động
+### 18.4. Alerts Must Have Blast-Radius Containment Plans
 
-Khi disk pressure hoặc DB lỗi, câu hỏi đầu tiên không phải “restart thử được không?” mà là:
+Under disk pressure or DB errors, the first question is not "should we try restarting?" but:
 
-1. Ghi dữ liệu có đang lỗi và có nguy cơ corruption không?
-2. Dữ liệu nào có thể giữ nguyên/khôi phục được?
-3. Có cần dừng một workload không thiết yếu để giảm tốc độ tăng?
-4. Mở rộng storage hay dọn artifact nào **được phép** là bước ít rủi ro nhất?
-5. Sau sửa, dữ liệu và ứng dụng phải kiểm chứng bằng gì?
+1. Are writes failing and risking corruption?
+2. Which data can still be preserved/recovered?
+3. Should non-essential workloads pause to slow disk growth?
+4. Is expanding storage or cleaning **approved** artifacts the lowest-risk step?
+5. After fixing, how are data integrity and application behavior verified?
 
-Runbook tốt có bước **không được làm** cũng quan trọng như bước “chạy lệnh”.
+A good runbook's **"do not do"** list is just as important as its commands.
 
-## 19. Lập kế hoạch capacity cho database, logs và backup cùng một host
+## 19. Capacity Planning for Databases, Logs, and Backups on One Host
 
-### 19.1. Dung lượng cần dự toán không chỉ là kích thước database hiện tại
+### 19.1. Required Space Is More Than Current Database Size
 
-Một phép tính capacity thô nên xét:
+A rough capacity budget should include:
 
 ```text
-Tổng dữ liệu cần trên host
+Total host space required
   = database (tables + indexes)
   + WAL / temporary DB operations
-  + app data và volumes khác
-  + container logs và file logs
+  + app data and other volumes
+  + container logs and file logs
   + images / build cache / writable layers
-  + backup staging và file tạm
-  + headroom cho growth, restore/migration và sự cố
+  + backup staging and temp files
+  + headroom for growth, restore/migrations, and incidents
 ```
 
-Không cộng máy móc hai volume trên hai filesystem khác nhau; thay vào đó tính **headroom cho từng filesystem** và đường dữ liệu. Nếu PostgreSQL PGDATA và backup staging cùng ở `/var`, cả hai cạnh tranh dung lượng trên một phân vùng. Nếu backup được streaming ra một mount khác, nơi nhận backup vẫn cần đủ chỗ.
+Never sum two volumes on separate filesystems blindly; calculate **headroom per filesystem** and data path. If PostgreSQL `PGDATA` and backup staging share `/var`, both compete for the same partition. If backups stream to another mount, that destination still needs adequate space.
 
-### 19.2. Công thức dự báo đơn giản
+### 19.2. Simple Forecasting Formula
 
-Nếu filesystem có dung lượng khả dụng hiện tại \(F\) GiB, tăng trưởng trung bình \(g\) GiB/ngày và cần giữ headroom an toàn \(H\) GiB:
+If a filesystem currently has $F$ GiB available, grows on average $g$ GiB/day, and requires safety headroom $H$ GiB:
 
-\[
+$$
 T_{\text{days}} \approx \frac{F-H}{g}
-\]
+$$
 
-Đây là một **ước lượng tuyến tính**, chỉ có nghĩa khi `g > 0` và tăng trưởng gần tuyến tính. Ví dụ minh họa: còn 60 GiB, muốn dự phòng 20 GiB, tăng 4 GiB/ngày thì khoảng **10 ngày** tới ngưỡng dự phòng. Nhưng batch jobs, backup full và WAL spikes có thể đột ngột dùng nhiều GiB; do đó phải kết hợp baseline/growth với peak headroom.
+This is a **linear estimate**, valid only when `g > 0` and growth is roughly linear. Illustrative example: 60 GiB free, 20 GiB reserved headroom, growing at 4 GiB/day leaves roughly **10 days** before hitting headroom. However, batch jobs, full backups, and WAL spikes can suddenly consume many GiB; combine baseline growth with peak headroom.
 
-Không đợi forecast còn 1 ngày mới báo động nếu mở rộng disk, xác nhận backup hoặc bảo trì DB cần nhiều ngày.
+Do not wait until forecasts show 1 day left to alert if expanding disks, verifying backups, or scheduling DB maintenance takes multiple days.
 
-### 19.3. Disk free không phải resource duy nhất
+### 19.3. Free Disk Bytes Are Not the Only Resource
 
-- **Inodes:** hàng triệu file nhỏ có thể cạn inode trước khi hết bytes.
-- **RAM:** tmpfs và page cache có thể tạo memory pressure; đừng chuyển mọi file log sang tmpfs để “giải phóng disk”.
-- **I/O throughput:** Backup đọc nhiều data có thể cạnh tranh I/O với database; chạy ngoài giờ cao điểm nếu RPO cho phép.
-- **Network throughput:** Off-host transfers cần bandwidth ổn định, retry và khả năng resume/verify.
-- **CPU:** Nén backup, TLS và log collectors tiêu thụ CPU.
-- **Restore target:** Khôi phục có thể cần **nhiều disk hơn** dung lượng custom dump vì indexes/database files được tái tạo.
+- **Inodes:** millions of tiny files can exhaust inodes before bytes run out.
+- **RAM:** tmpfs and page cache create memory pressure; never move every log file into tmpfs just to "save disk."
+- **I/O throughput:** heavy backup reads compete with database I/O; schedule off-peak if RPO permits.
+- **Network throughput:** off-host transfers need reliable bandwidth, retries, and resume/verify logic.
+- **CPU:** backup compression, TLS, and log collectors consume CPU.
+- **Restore targets:** restoring can need **more disk space** than a compressed custom dump because indexes and database files expand.
 
-Một dashboard “Disk 50% used” không chứng minh RTO khả thi nếu restore cần 3 giờ nhưng mục tiêu là 30 phút.
+A dashboard showing "Disk 50% used" does not prove RTO is achievable if a restore takes 3 hours against a 30-minute target.
 
-### 19.4. Chính sách tăng trưởng và retention nên có owner
+### 19.4. Growth and Retention Policies Need Owners
 
-| Dữ liệu | Chủ sở hữu chính | Quy tắc cần định nghĩa |
+| Data | Primary Owner | Rules to Define |
 | --- | --- | --- |
-| PostgreSQL DB/WAL | DBA hoặc application owner | Growth, partition, vacuum, WAL monitoring, backups |
+| PostgreSQL DB/WAL | DBA or application owner | Growth, partitioning, vacuuming, WAL monitoring, backups |
 | Docker stdout logs | Platform/DevOps | Driver, max-size/max-file, central log retention |
-| App logs trong volume | Application owner | Rotation ở app/host, nơi lưu, truy cập, thời gian giữ |
-| Backup dumps | Backup/operations owner | Off-host, encryption, retention, restore cadence |
-| Images/build cache | Platform/CI owner | Cleanup với allowlist/age/policy, không đụng data volume |
-| Host storage | Host/infra owner | Capacity planning, alerts, disk upgrades, incident action |
+| App logs in volumes | Application owner | App/host rotation, storage path, access, retention |
+| Backup dumps | Backup/operations owner | Off-host storage, encryption, retention, restore cadence |
+| Images/build cache | Platform/CI owner | Allowlist/age/policy cleanup without touching data volumes |
+| Host storage | Host/infra owner | Capacity planning, alerts, disk upgrades, incident actions |
 
-Không áp một job cleanup có quyền root lên mọi category chỉ vì tất cả “chiếm disk”.
+Never run a single root-privileged cleanup job across every category merely because they all "use disk."
 
-## 20. Runbook sự cố cho bốn tình huống
+## 20. Incident Runbooks for Four Scenarios
 
-### 20.1. Tình huống A: PostgreSQL `unhealthy`
+### 20.1. Scenario A: PostgreSQL `unhealthy`
 
-**Tín hiệu:** `docker compose ps -a` hiển thị DB running/unhealthy; API có thể trả 503.
+**Signals:** `docker compose ps -a` shows DB running/unhealthy; API may return 503.
 
-**Điều tra ban đầu:**
+**Initial investigation:**
 
 ```bash
 docker compose -p ops-demo-lab \
@@ -1413,19 +1413,19 @@ cid="$(docker compose -p ops-demo-lab \
 docker inspect --format '{{json .State.Health}}' "$cid"
 ```
 
-**Câu hỏi phân loại:**
+**Triage questions:**
 
-- Process DB còn chạy hay đã exit? `ExitCode` là gì?
-- Healthcheck `pg_isready` lỗi vì DB chưa start, connection refused, credential hay network?
-- Logs có `No space left on device`, data directory permission, WAL/checkpoint hoặc incompatible database files không?
-- Filesystem chứa PGDATA/inodes có hết không?
-- Volume mount source có đúng project không?
+- Is the DB process running or exited? What is `ExitCode`?
+- Is `pg_isready` failing because DB is still starting, connection refused, wrong credentials, or wrong network?
+- Do logs show `No space left on device`, data directory permission errors, WAL/checkpoint issues, or incompatible database files?
+- Is the filesystem holding PGDATA or its inodes exhausted?
+- Does the volume mount source match the right project?
 
-**Không làm:** xóa `pg_wal`, chown đệ quy PGDATA bừa bãi, xóa volume, đổi image major ngẫu nhiên, hoặc chỉ tăng retries để che sự cố. Nếu nghi lỗi data corruption, bảo vệ hiện trạng và dùng quy trình DB recovery/backup chuyên biệt.
+**Do not do:** delete `pg_wal`, recursively `chown` PGDATA carelessly, delete the volume, change major image tags randomly, or increase retries to mask failures. If data corruption is suspected, preserve the current state and follow specialized DB recovery/backup procedures.
 
-### 20.2. Tình huống B: `web` restart liên tục
+### 20.2. Scenario B: `web` Restarting Continuously
 
-**Tín hiệu:** Restart count tăng, logs lặp lại, API trả lỗi gián đoạn.
+**Signals:** Restart count climbs, logs repeat startup entries, API returns intermittent errors.
 
 ```bash
 docker compose -p ops-demo-lab \
@@ -1439,273 +1439,273 @@ docker inspect --format '{{.RestartCount}}' "$cid"
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$cid"
 ```
 
-Phân biệt lỗi code/config/secret, DB chưa ready sau reboot, OOM, disk và healthcheck. Trong Compose, `restart: unless-stopped` không có nghĩa “restart do unhealthy”; nếu restart count tăng, cần xem process exit/daemon events.
+Distinguish code/config/secret bugs, post-reboot unready DB, OOM, disk exhaustion, and healthchecks. In Compose, `restart: unless-stopped` does not mean "restart on unhealthy"; if restart count increases, check process exits and daemon events.
 
-Nếu container bị recreate thường xuyên, lịch sử logs/health cũ có thể biến mất khỏi host; phải dựa vào hệ thống lưu trữ dài hạn và deployment records nếu có.
+When containers recreate frequently, local log/health history vanishes with old IDs; rely on external long-term telemetry and deployment records.
 
-### 20.3. Tình huống C: Backup quá hạn
+### 20.3. Scenario C: Stale Backup
 
-**Tín hiệu:** Last successful backup vượt ngưỡng phù hợp RPO.
+**Signals:** Last successful backup exceeded the RPO-aligned threshold.
 
-**Thứ tự xử lý:**
+**Action order:**
 
-1. Kiểm tra cron/timer/CI job có thực sự chạy không và exit status.
-2. Kiểm tra Docker context/project/database name/backup user.
-3. Kiểm tra host disk/inodes, backup directory, dung lượng tmp và quota remote storage.
-4. Kiểm tra kết nối off-host/encryption keys và permission/credentials đã hết hạn chưa.
-5. Nếu file dump có nhưng transfer thất bại, **chưa** đánh dấu successful theo chính sách off-host.
-6. Nếu dump size bất thường, xác minh archive/restore; không tự xóa bản trước đó.
-7. Sau khi có bản mới hợp lệ, cập nhật last success metric và nguyên nhân gốc.
+1. Verify whether cron/timer/CI actually executed and check its exit status.
+2. Verify Docker context, project, database name, and backup user.
+3. Check host disk/inodes, backup directory, temp space, and remote storage quotas.
+4. Check off-host connectivity, encryption keys, and expired permissions/credentials.
+5. If local dump succeeded yet transfer failed, **do not** mark the backup successful under an off-host policy.
+6. If dump size looks abnormal, verify archive/restore; never auto-delete the previous valid backup.
+7. Once a valid new backup exists, update last-success metrics and address root cause.
 
-**Không làm:** tự động xóa bản backup cũ **duy nhất** vì một job mới failed hoặc file mới có timestamp gần hơn.
+**Do not do:** automatically delete the **sole** remaining valid old backup just because newer jobs failed or newer empty files exist.
 
-### 20.4. Tình huống D: Disk/inodes gần đầy
+### 20.4. Scenario D: Disk/Inodes Nearly Full
 
-**Tín hiệu:** Disk 90%, DB WAL tăng mạnh, Docker system df cho biết nhiều images/volumes.
+**Signals:** Disk at 90%, DB WAL growing rapidly, `docker system df` shows large image/volume usage.
 
 ```bash
-# Trên Linux Docker host, không phải laptop khác
+# On the Linux Docker host, not another laptop
 df -h
 df -i
 docker system df -v
 docker volume ls --filter label=com.docker.compose.project=ops-demo-lab
 ```
 
-**Thứ tự phân loại:**
+**Triage order:**
 
-- Nếu PGDATA/WAL chiếm chính: điều tra database growth, replication/archive, transactions; không thao tác thô.
-- Nếu backup dumps chiếm chính: xác minh off-host/retention, chuyển storage hoặc dọn **những bản đã được phép**.
-- Nếu stdout logs chiếm chính: kiểm tra `LogConfig`, log rate và rotation; không xóa file driver đang mở.
-- Nếu build cache/images chiếm chính: kiểm kê, xác minh resource không dùng rồi dọn có phê duyệt.
-- Nếu inode hết: tìm loại file nhỏ tăng nhanh, không cố chỉ tăng dung lượng bằng cách khác.
+- If PGDATA/WAL dominates: investigate DB growth, replication/archiving, long transactions; never alter raw files manually.
+- If backup dumps dominate: verify off-host copies/retention, offload storage, or clean **only explicitly approved** old archives.
+- If stdout logs dominate: inspect `LogConfig`, log rate, and rotation; never delete open driver-managed files.
+- If build cache/images dominate: inventory, verify unused resources, then run approved cleanups.
+- If inodes are exhausted: locate which directory generates millions of tiny files rather than trying to fix it with raw byte expansion.
 
-Sau khi khôi phục headroom, xem lại alerts và capacity plan. Không chỉ giải phóng 1 GiB tạm thời khi workload dự kiến tăng 5 GiB/ngày.
+After restoring headroom, review alerts and capacity plans. Never free just 1 GiB temporarily when the workload grows 5 GiB/day.
 
-## 21. Bảng troubleshooting theo triệu chứng
+## 21. Symptom-Based Troubleshooting Table
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra và xử lý |
+| Symptom | Likely Cause | Checks and Actions |
 | --- | --- | --- |
-| `docker compose up` pass nhưng API lỗi | Container running nhưng app/DB chưa ready | `ps`, health, `logs`, SQL/HTTP smoke tests |
-| DB healthy nhưng SQL thiếu bảng | `pg_isready` không đo schema | Migration/seed/schema test, volume source |
-| Backup dump có 0 bytes | `pg_dump` fail, redirection tạo file rỗng | Exit code, stderr, DB auth, disk, không publish file |
-| `pg_restore` báo invalid archive | File bị hỏng, copy/redirect binary không đúng | Checksum, `pg_restore -l`, kiểm tra cách xuất/copy |
-| Dump binary hỏng trên PowerShell 5.1 | Native stdout redirect bị re-encode | Dump ra file qua `-f` rồi `docker compose cp` hoặc công cụ binary-safe |
-| Restore báo relation already exists | Database đích đã có schema | Dùng DB/project restore hoàn toàn mới; không xóa source |
-| Restore xong thiếu role/privilege | `pg_dump` một DB không gồm globals | Backup/restore roles/grants/extensions theo kế hoạch |
-| Restore xong thiếu file upload | Upload nằm ngoài PostgreSQL | Backup object storage/bind volume và consistency boundary |
-| Restore đúng nhưng dữ liệu mới hơn thiếu | Backup được tạo trước giao dịch sau đó | So recovery point/RPO, cân nhắc PITR nếu cần |
-| Backup lớn làm disk đầy | Tạm ghi backup vào container writable layer/local disk | Dùng streaming/đích storage phù hợp, reserve headroom |
-| `docker compose logs` không có lịch sử cũ | Rotation/container removed/driver khác | Central logs/retention, capture trước cleanup |
-| Container logs tăng vô hạn | `json-file` chưa có rotation hoặc log rate quá cao | Config driver/options, recreate an toàn, giảm log |
-| `logging.max-size` có mà DB disk vẫn đầy | PostgreSQL WAL/volume không thuộc stdout logging | Inspect volume/DB metrics, không xóa WAL |
-| `local` driver options không áp dụng | Container chưa recreate sau sửa Compose | `config`, `inspect HostConfig.LogConfig`, `up` đúng model |
-| `restart` không giải quyết unhealthy | Healthcheck không kích hoạt restart mặc định | Chẩn đoán app/DB, alerts, runbook |
-| `RestartCount` tăng mạnh | Process crash/daemon events | Logs, `ExitCode`, OOM, disk, config |
-| `df -h` còn chỗ mà không tạo được file | Inode cạn hoặc filesystem permission | `df -i`, loại file nhiều, quota/ACL |
-| `docker system df` báo reclaimable lớn | Image/build cache/volume đang được tính | Kiểm kê owner, tránh prune dữ liệu chưa xác nhận |
-| Source/restore dùng chung DB | `-p` trùng hoặc volume có global `name` | `config`/`inspect .Mounts`, tách project/volume |
-| Backup ở host nhưng host hỏng mất cả | Bản sao cùng failure domain | Off-host encrypted copy, restore drill |
-| Secret file đổi nhưng DB password cũ | PostgreSQL cluster đã khởi tạo | SQL password rotation riêng, không reset volume |
-| Job cron chạy nhưng không có file mới | PATH/context, lock, working dir, permissions | Job log/exit status, lock state và environment |
-| Logger file trên host quá lớn | App file logging không qua Docker driver | App log rotation/central logging; không nhầm `LogConfig` |
-| Image hết dung lượng lúc pull/build | Docker Root Dir / cache/storage pressure | `docker system df -v`, capacity, cache maintenance có kiểm soát |
-| Backup có checksum đúng nhưng restore fail | Checksum chỉ xác nhận bytes không thay đổi | Restore drill SQL/app, kiểm tra versions/roles |
+| `docker compose up` passes yet API errors | Container running while app/DB not ready | `ps`, health, `logs`, SQL/HTTP smoke tests |
+| DB healthy yet SQL reports missing tables | `pg_isready` does not check schemas | Migration/seed/schema tests, volume source |
+| Backup dump is 0 bytes | `pg_dump` failed, redirection created empty file | Exit code, stderr, DB auth, disk; never publish empty file |
+| `pg_restore` says invalid archive | File corrupted, wrong binary copy/redirection | Checksum, `pg_restore -l`, inspect export/copy method |
+| Binary dump corrupted in PowerShell 5.1 | Native stdout redirection re-encoded bytes | Dump via `-f` inside container then `docker compose cp`, or binary-safe tool |
+| Restore reports relation already exists | Target DB already holds schema | Use a fresh restore DB/project; never delete source |
+| Restored DB lacks roles/privileges | Single-DB `pg_dump` excludes globals | Back up/restore roles/grants/extensions per plan |
+| Restored app lacks uploaded files | Uploads live outside PostgreSQL | Back up object storage/bind volumes aligned with consistency boundary |
+| Restore succeeds yet newer records missing | Backup predates later transactions | Compare against recovery point/RPO; evaluate PITR if needed |
+| Large backup fills disk | Temp archive written to container layer / local disk | Stream or target dedicated storage with reserved headroom |
+| `docker compose logs` lacks old history | Rotation, removed container, or non-local driver | Central log store/retention; capture logs before cleanup |
+| Container logs grow unbounded | `json-file` missing rotation or extreme log rate | Configure driver/options, recreate safely, reduce log noise |
+| `logging.max-size` set yet DB disk fills | PostgreSQL WAL/volume outside stdout logging | Inspect volume/DB metrics; never delete WAL |
+| `local` driver options did not apply | Container not recreated after YAML edit | `config`, `inspect HostConfig.LogConfig`, `up` with exact model |
+| `restart` fails to clear `unhealthy` | Healthcheck does not auto-trigger restart | Diagnose app/DB, alerts, runbook |
+| `RestartCount` climbs sharply | Process crashes / daemon events | Logs, `ExitCode`, OOM, disk, configs |
+| `df -h` shows space yet file creation fails | Inodes exhausted or permissions | `df -i`, source of small files, quotas/ACLs |
+| `docker system df` reports large reclaimable | Unreferenced images/cache/volumes counted | Inventory owners; avoid pruning unverified data |
+| Source and restore share the same DB | Matching `-p` or global volume `name` | `config`/`inspect .Mounts`, isolate projects/volumes |
+| Host backup lost with host failure | Copy shared host failure domain | Encrypted off-host copies and restore drills |
+| Secret file changed yet DB keeps old password | PostgreSQL cluster already initialized | Run SQL password rotation separately; never reset volume |
+| Cron job runs yet creates no new files | PATH/context, lock, working dir, permissions | Job logs/exit status, lock state, and environment |
+| Host log file too huge | App file logging bypasses Docker driver | App log rotation / central shipping; don't confuse with `LogConfig` |
+| Out of space pulling/building images | Docker Root Dir / cache / storage pressure | `docker system df -v`, capacity, controlled cache cleanup |
+| Checksum matches yet restore fails | Checksum only checks bytes didn't drift | SQL/app restore drills; verify versions/roles |
 
-### 21.1. Đọc đúng tầng cần điều tra
+### 21.1. Investigate the Exact Failing Layer
 
 ```text
-Stack không create được -> Compose config/Engine/port/mount/secret
-Container exited       -> process exit code/logs/restart/OOM
-Container unhealthy     -> health probe + service readiness
-App trả lỗi nghiệp vụ   -> application metrics, SQL/schema, dependencies
-Backup stale/failed     -> scheduler, storage, tool exit, off-host status
-Disk full               -> filesystem bytes + inode + source growth
-Restore fail            -> archive integrity + target schema/roles/version
+Stack fails to create  -> Compose config/Engine/ports/mounts/secrets
+Container exited       -> process exit code/logs/restarts/OOM
+Container unhealthy    -> health probe + service readiness
+App returns biz error  -> application metrics, SQL/schema, dependencies
+Backup stale/failed    -> scheduler, storage, tool exit, off-host status
+Disk full              -> filesystem bytes + inodes + growth source
+Restore fails          -> archive integrity + target schema/roles/version
 ```
 
-Không trộn các tầng bằng cách “sửa healthcheck cho xanh” trong khi DB đang không ghi WAL được.
+Never mix layers by "tweaking healthcheck to turn green" while the DB cannot write WAL.
 
-## 22. Bài tập tư duy và câu hỏi ôn tập
+## 22. Thought Exercises and Review Questions
 
-### Câu 1. Named volume có phải backup không?
+### Question 1. Is a Named Volume a Backup?
 
-DB chạy với `volumes: ["db_data:/var/lib/postgresql/data"]`. Nhóm cho rằng đã an toàn vì data tồn tại qua container recreate. Nhận định đúng hay sai?
+A DB runs with `volumes: ["db_data:/var/lib/postgresql/data"]`. The team assumes data is safe because it persists across container recreations. True or false?
 
-**Đáp án gợi ý:** Sai. Volume là storage đang vận hành, không chống host/disk loss, logical corruption hoặc xóa nhầm. Cần bản sao độc lập, off-host và restore drill.
+**Suggested answer:** False. A volume is live operational storage; it does not protect against host/disk loss, logical corruption, or accidental deletion. Independent off-host copies and restore drills are required.
 
-### Câu 2. Hai bản backup ở cùng một ổ
+### Question 2. Two Backups on One Drive
 
-Nhóm giữ 30 dump trên `/srv/backups`, cùng disk với PostgreSQL. Host mất ổ đĩa. Cần thay đổi chiến lược nào?
+A team keeps 30 dumps in `/srv/backups`, on the same disk as PostgreSQL. The host loses that disk. What strategy change is required?
 
-**Đáp án:** Off-host backup trên failure domain độc lập, encryption, retention và kiểm thử restore; hai thư mục khác nhau trên cùng disk không phải disaster recovery.
+**Answer:** Off-host backups in an independent failure domain with encryption, retention, and restore tests; two directories on one disk are not disaster recovery.
 
-### Câu 3. Backup thành công nhưng không đáp ứng RPO
+### Question 3. Backup Succeeds Yet Misses RPO
 
-Job chạy mỗi 24 giờ, hệ thống yêu cầu tối đa mất 1 giờ dữ liệu. Có thể chỉ tăng retention từ 7 lên 30 ngày để đáp ứng không?
+The job runs every 24 hours while the system allows at most 1 hour of data loss. Can increasing retention from 7 to 30 days meet the goal?
 
-**Đáp án:** Không. Retention không thay khoảng cách giữa các recovery points. Cần thay tần suất/loại backup, cân nhắc WAL/PITR và giám sát phù hợp RPO.
+**Answer:** No. Retention does not shrink the gap between recovery points. Change backup cadence/method, consider WAL/PITR, and alert in alignment with RPO.
 
-### Câu 4. Restore drill trả đúng một dòng, source có hai dòng
+### Question 4. Restore Drill Shows 1 Row While Source Has 2
 
-Sau dump, source thêm `id=2`. Restore vào project mới chỉ có `id=1`. Đó có phải mất dữ liệu do backup bị hỏng?
+After taking a dump, the source inserts `id=2`. Restoring into a new project yields only `id=1`. Is this data loss from a corrupted backup?
 
-**Đáp án:** Không nhất thiết. Bản backup phản ánh thời điểm tạo; giao dịch sau backup không có trong dump. Đây là giới hạn recovery point mà RPO phải xét.
+**Answer:** Not necessarily. The backup reflects the moment it was created; transactions committed afterward are absent from that dump. That is the recovery-point boundary RPO must account for.
 
-### Câu 5. Vì sao không `cp -r` PGDATA khi DB đang ghi?
+### Question 5. Why Not `cp -r` PGDATA While DB Writes?
 
-Người trực muốn copy nhanh named volume đang active mà không dùng `pg_dump` hoặc physical backup tool. Nguy cơ gì?
+An on-call engineer wants to quickly copy an active named volume without `pg_dump` or a physical backup tool. What is the risk?
 
-**Đáp án:** Copy files thay đổi đồng thời có thể không nhất quán hoặc thiếu WAL, không bảo đảm recovery. Cần logical dump hoặc quy trình physical backup/snapshot database-aware được kiểm chứng.
+**Answer:** Copying concurrently mutating files yields inconsistent snapshots or missing WAL, breaking recovery guarantees. Use logical dumps or verified database-aware physical backup/snapshot tools.
 
-### Câu 6. `pg_dump` có đủ để phục hồi toàn hệ thống không?
+### Question 6. Is `pg_dump` Enough to Restore a Whole System?
 
-Archive của `demoapp` restore thành công nhưng API không login được vì role và external object storage chưa được cấp.
+Restoring `demoapp`'s archive succeeds, yet the API fails login because roles and external object storage are missing.
 
-**Đáp án:** Không. Một database dump không mặc định chứa cluster globals/roles hay uploads/secrets/config ngoài DB. Runbook phải liệt kê toàn bộ phụ thuộc và kiểm tra ứng dụng sau restore.
+**Answer:** No. A single-database dump omits cluster globals/roles and external uploads/secrets/configs. Runbooks must inventory all dependencies and test the application post-restore.
 
-### Câu 7. `healthy` có nghĩa backup đang mới không?
+### Question 7. Does `healthy` Mean Backups Are Fresh?
 
-PostgreSQL healthy suốt một tháng nhưng không có job backup nào thành công. Có được coi hệ thống được bảo vệ không?
+PostgreSQL stayed healthy for a month while zero backup jobs succeeded. Can the system be considered protected?
 
-**Đáp án:** Không. Healthcheck đo readiness hiện tại; backup freshness/off-host/restore là các tín hiệu độc lập cần theo dõi.
+**Answer:** No. Healthchecks measure current readiness; backup freshness, off-host copies, and restore checks are separate signals requiring dedicated monitoring.
 
-### Câu 8. Healthcheck có restart container không?
+### Question 8. Does a Healthcheck Restart Containers?
 
-Service `web` chuyển unhealthy nhưng process vẫn chạy. `restart: unless-stopped` có tự restart theo health state không?
+Service `web` turns unhealthy while its process stays alive. Does `restart: unless-stopped` auto-restart based on health state?
 
-**Đáp án:** Không theo cơ chế mặc định của Docker Engine/Compose. Restart policy xử lý lifecycle/exit theo chính sách, còn healthcheck cho trạng thái. Cần alert và remediation phù hợp.
+**Answer:** Not under default Docker Engine/Compose behavior. Restart policies handle lifecycle/exit policies, while healthchecks report status. Alerts and explicit remediation are required.
 
-### Câu 9. `logging.max-size` có giới hạn PostgreSQL WAL không?
+### Question 9. Does `logging.max-size` Cap PostgreSQL WAL?
 
-DB có `logging.driver: local`, `max-size: "10m"` nhưng disk chứa `pg_wal` tăng. Có lỗi Compose logging không?
+DB sets `logging.driver: local` and `max-size: "10m"`, yet the disk holding `pg_wal` keeps growing. Is Compose logging broken?
 
-**Đáp án:** Không. WAL là dữ liệu PostgreSQL trong volume, không phải stdout/stderr logs do Docker logging driver xoay vòng. Phải điều tra database WAL/archive/replication slots.
+**Answer:** No. WAL is PostgreSQL data inside a volume, not stdout/stderr logs rotated by Docker's logging driver. Investigate DB WAL, archiving, and replication slots.
 
-### Câu 10. Log rotation có phải log archival không?
+### Question 10. Is Log Rotation Log Archival?
 
-Nhóm giữ `max-file: "3"` và xóa container mỗi deploy; cần điều tra incident tuần trước. Có chắc còn log không?
+A team keeps `max-file: "3"` and replaces containers every deploy; now they need to investigate last week's incident. Are the logs guaranteed to exist?
 
-**Đáp án:** Không. Rotation và container lifecycle giới hạn lịch sử local; cần central log store/retention và capture trước cleanup.
+**Answer:** No. Rotation and container lifecycles cap local history; central log stores/retention and pre-cleanup capture are needed.
 
-### Câu 11. Disk còn bytes nhưng app không tạo file
+### Question 11. Bytes Available Yet App Cannot Write Files
 
-`df -h` hiển thị 20 GiB free, nhưng DB báo không thể tạo file. Bạn phải kiểm tra gì thêm?
+`df -h` shows 20 GiB free, yet the DB reports it cannot create files. What else must you check?
 
-**Đáp án:** `df -i` cho inodes, quota, filesystem read-only, permissions, đúng mount/daemon host, và logs. Free bytes một mình không đủ.
+**Answer:** `df -i` for inodes, quotas, read-only mounts, permissions, whether you checked the right mount/daemon host, and logs. Free bytes alone are insufficient.
 
-### Câu 12. Có thể chạy `docker system prune --volumes` cho nhanh?
+### Question 12. Can We Run `docker system prune --volumes` Quickly?
 
-`docker system df` báo nhiều bytes “reclaimable”, host gần đầy. Có nên xóa mọi unused volume không?
+`docker system df` reports many "reclaimable" bytes and the host is nearly full. Should you delete all unused volumes?
 
-**Đáp án:** Không. Volume “không gắn container đang chạy” vẫn có thể chứa backup/data cần giữ hoặc chờ restore. Phải kiểm kê ownership và retention, chỉ dọn đúng resource được phép.
+**Answer:** No. Volumes "not attached to running containers" may hold valuable backups or data awaiting restore. Inventory ownership and retention, deleting only explicitly approved resources.
 
-### Câu 13. Hai restore projects dùng chung volume?
+### Question 13. Two Restore Projects Sharing a Volume?
 
-Bạn dùng `-p ops-restore-lab` nhưng YAML có `volumes.db_data.name: global_postgres_data`. Có còn cách ly với source không?
+You run `-p ops-restore-lab`, yet YAML sets `volumes.db_data.name: global_postgres_data`. Is it still isolated from the source?
 
-**Đáp án:** Không bảo đảm. Global volume name bỏ prefix project; cả hai có thể trỏ cùng nguồn. Kiểm tra effective config và inspect mount trước khi restore.
+**Answer:** Not guaranteed. Global volume names override project prefixes; both projects could point to the same volume. Check effective config and inspect mounts before restoring.
 
-### Câu 14. Vì sao PowerShell 5.1 redirect binary không phù hợp?
+### Question 14. Why Does PowerShell 5.1 Binary Redirection Fail?
 
-Bạn dùng `docker compose exec -T db pg_dump -Fc > db.dump` trong Windows PowerShell 5.1, rồi `pg_restore` báo archive lỗi. Có thể do đâu?
+You ran `docker compose exec -T db pg_dump -Fc > db.dump` in Windows PowerShell 5.1, and `pg_restore` rejects the archive. Why?
 
-**Đáp án:** Native stdout redirect của PowerShell 5.1 có thể encode lại byte stream. Dùng `pg_dump -f` trong container rồi `docker compose cp` cho lab, hoặc công cụ pipeline/backup hỗ trợ binary bytes đúng.
+**Answer:** PowerShell 5.1 native stdout redirection can re-encode binary byte streams. Use in-container `pg_dump -f` + `docker compose cp` for labs, or binary-safe pipeline/backup tools.
 
-### Câu 15. Mỗi backup đòi hỏi chỗ trống bao nhiêu?
+### Question 15. How Much Free Space Does Each Backup Require?
 
-Một dump 6 GiB được tạo tạm trên cùng filesystem, sau đó copy thành file cuối trên filesystem đó trước khi xóa file tạm. Chỉ cần 6 GiB free là đủ không?
+A 6 GiB dump is written to a temp file on the same filesystem, then copied into the final file on that same filesystem before deleting the temp file. Is 6 GiB free enough?
 
-**Đáp án:** Không chắc; ở peak có thể cần chỗ cho cả temporary và final copy (xấp xỉ 12 GiB chưa tính overhead), cộng database WAL/ứng dụng headroom. Thiết kế streaming/atomic rename có thể giảm peak nếu phù hợp.
+**Answer:** Unlikely; at peak you may need space for both temp and final copies (around 12 GiB excluding overhead) plus DB WAL/app headroom. Streaming or atomic renames on the same filesystem reduce peak usage where suitable.
 
-### Câu 16. File backup tồn tại nhưng transfer off-host lỗi
+### Question 16. Backup File Exists Yet Off-Host Transfer Failed
 
-Local dump trả exit 0, file có checksum, nhưng upload tới remote storage thất bại. Dashboard nên đánh dấu backup complete không?
+The local dump exited 0 with a valid checksum, yet remote upload failed. Should the dashboard mark the backup complete?
 
-**Đáp án:** Nếu chính sách yêu cầu bản off-host, **không**. Phải theo dõi riêng local dump và off-host validated backup; đánh dấu success theo điều kiện đầy đủ của chiến lược.
+**Answer:** If policy requires an off-host copy, **no**. Track local dumps and off-host validated backups separately; mark success only when the full strategy completes.
 
-### Câu 17. Trước khi dọn backup cũ
+### Question 17. Before Pruning Old Backups
 
-Backup gần nhất đã thất bại ba lần, còn bản 5 ngày trước đã restore được. Retention job muốn xóa tất cả file trên 3 ngày. Có nên chạy không?
+The last three backups failed, while a 5-day-old backup restored cleanly. A retention job wants to purge all files older than 3 days. Should it run?
 
-**Đáp án:** Không. Đó có thể là bản cuối có thể phục hồi. Retention phải có guard theo trạng thái backup, off-host và số bản phục hồi tối thiểu, không chỉ tuổi file.
+**Answer:** No. That may be the sole remaining recoverable copy. Retention must guard against backup failures, missing off-host copies, and minimum recoverable count—not just file age.
 
-### Câu 18. Vì sao cần monitoring trước khi disk thật sự đầy?
+### Question 18. Why Monitor Before Disk Actually Fills?
 
-Disk 70% used nhưng tăng 5 GiB/ngày, mất 3 ngày để cấp thêm storage. Bạn nên làm gì?
+Disk is 70% full, growing 5 GiB/day, and provisioning extra storage takes 3 days. What should you do?
 
-**Đáp án:** Dự báo thời gian tới ngưỡng, đặt alert/headroom đủ sớm cho lead time, tìm nguồn growth và chuẩn bị capacity change. Không chờ 100% rồi bắt đầu incident.
+**Answer:** Forecast days to threshold, configure alerts/headroom earlier than lead time, find the growth source, and initiate capacity changes. Never wait for 100% full to start an incident.
 
-### Câu 19. Container mới nhưng log options cũ?
+### Question 19. New Container Still Has Old Log Options?
 
-Bạn sửa YAML logger, chạy `docker compose restart web`, inspect vẫn thấy driver/config cũ. Vì sao?
+You edited YAML logger settings and ran `docker compose restart web`, yet `inspect` still shows old driver/options. Why?
 
-**Đáp án:** Restart không recreate container để áp HostConfig logging mới. Cần `up` đúng config/project/file và kiểm tra runtime; làm trong maintenance plan nếu có tác động.
+**Answer:** Restart does not recreate the container to apply updated `HostConfig` logging. Run `up` with the right config/project/files and verify runtime within an approved maintenance plan.
 
-### Câu 20. Backup và restore drills nên ở cùng project?
+### Question 20. Should Backups and Restore Drills Share One Project?
 
-Một người muốn `pg_restore` trực tiếp vào DB source để “thử nhanh”. Tại sao cách này nguy hiểm?
+Someone wants to run `pg_restore` straight into the source DB for a "quick test." Why is this dangerous?
 
-**Đáp án:** Có thể ghi đè/conflict schema/data đang chạy. Restore drill nên dùng cluster/volume/project khác, cô lập network/secrets và không có side effects production.
+**Answer:** It can overwrite/conflict with live schemas and data. Restore drills require a separate cluster/volume/project, isolated networks/secrets, and zero production side effects.
 
-## 23. Checklist vận hành Compose trên một host
+## 23. Single-Host Compose Operations Checklist
 
-### 23.1. Dữ liệu và backup
+### 23.1. Data and Backups
 
-- [ ] Tôi biết service nào chứa dữ liệu bền vững: named volumes, bind mounts, external storage.
-- [ ] Tôi đã xác định Docker context, project name, exact volume source/target và owner dữ liệu.
-- [ ] Database data/WAL được đặt ở storage phù hợp, không nằm trong tmpfs hoặc writable layer thiếu kiểm soát.
-- [ ] RPO/RTO của workload đã được xác định và đối chiếu với backup cadence/restore time.
-- [ ] Tôi phân biệt logical dump một DB với physical backup, toàn cluster globals và WAL/PITR.
-- [ ] Backup job kiểm tra exit code, file size, integrity/catalog/checksum và time.
-- [ ] Có ít nhất một bản sao đủ điều kiện nằm **ngoài failure domain của host**.
-- [ ] File backup có encryption/permissions, rotation/retention và chính sách truy cập riêng.
-- [ ] Có restore drill định kỳ vào môi trường cô lập, với SQL và application assertions.
-- [ ] Roles, extensions, migrations, secrets và file uploads ngoài DB có kế hoạch khôi phục.
-- [ ] Backup success metrics phản ánh cả off-host transfer/restore verification theo policy.
-- [ ] Khi backup fail, retention không được xóa bản phục hồi cuối cùng.
+- [ ] I know which services hold persistent data: named volumes, bind mounts, external storage.
+- [ ] I verified Docker context, project name, exact volume sources/targets, and data owners.
+- [ ] Database data/WAL live on proper storage, never inside tmpfs or uncontrolled writable layers.
+- [ ] Workload RPO/RTO are defined and matched against backup cadence and restore times.
+- [ ] I distinguish single-DB logical dumps from physical backups, cluster globals, and WAL/PITR.
+- [ ] Backup jobs verify exit codes, file sizes, integrity/catalog/checksums, and timestamps.
+- [ ] At least one eligible backup copy resides **outside the host's failure domain**.
+- [ ] Backup files have encryption/permissions, rotation/retention, and separate access controls.
+- [ ] Periodic restore drills run in isolated environments with SQL and app assertions.
+- [ ] Roles, extensions, migrations, secrets, and non-DB file uploads have recovery plans.
+- [ ] Backup success metrics track both off-host transfer and restore verification per policy.
+- [ ] When backups fail, retention never deletes the last known-recoverable copy.
 
-### 23.2. Logs và quan sát
+### 23.2. Logs and Observability
 
-- [ ] App ghi logs theo structured stdout/stderr hoặc file logging có policy riêng.
-- [ ] Compose `logging.driver`/`max-size`/`max-file` phù hợp và được xác minh qua runtime inspect.
-- [ ] Log rotation không bị nhầm với retention dài hạn, DB WAL hoặc backup files.
-- [ ] Có central logs/metrics theo yêu cầu điều tra, không chỉ terminal `logs -f`.
-- [ ] Có healthchecks có ý nghĩa, thời gian chờ và test nghiệp vụ bổ sung.
-- [ ] Tôi không coi `running` đồng nghĩa `healthy`, hoặc `healthy` đồng nghĩa backup mới.
-- [ ] Có alert cho container down/restart loop/unhealthy kéo dài và API/DB SLO.
-- [ ] Có alert cho last backup success, off-host transfer và kết quả restore rehearsal.
-- [ ] Mỗi alert có owner, mức độ, runbook, thời gian phản ứng và điều kiện giải quyết.
-- [ ] Restart policy được hiểu đúng; không trông chờ `unhealthy` tự kích hoạt restart.
+- [ ] Apps write structured logs to stdout/stderr or manage file logging under explicit policies.
+- [ ] Compose `logging.driver`/`max-size`/`max-file` are tuned and verified via runtime inspect.
+- [ ] Log rotation is never confused with long-term retention, DB WAL, or backup files.
+- [ ] Central logs/metrics exist for investigations, not just interactive `logs -f`.
+- [ ] Meaningful healthchecks, timeouts, and business-level probes are in place.
+- [ ] I never equate `running` with `healthy`, or `healthy` with fresh backups.
+- [ ] Alerts exist for down containers, restart loops, prolonged unhealthy states, and API/DB SLOs.
+- [ ] Alerts exist for last backup success, off-host transfers, and restore rehearsal results.
+- [ ] Every alert defines an owner, severity, runbook, response time, and resolution criteria.
+- [ ] Restart policies are properly understood; never expect `unhealthy` to trigger auto-restart.
 
-### 23.3. Dung lượng và an toàn dọn dẹp
+### 23.3. Capacity and Safe Cleanup
 
-- [ ] Tôi đo disk free **trên đúng Docker Engine host**, không nhầm CLI laptop.
-- [ ] Tôi theo dõi cả bytes và inodes, tăng trưởng, mức sử dụng volume và WAL.
-- [ ] Tôi biết Docker Root Dir, volume mounts, filesystem của backup staging và off-host storage.
-- [ ] Tôi dự toán peak disk khi tạo dump, chuyển bản sao và restore/migration.
-- [ ] Images/build cache được inventory và dọn theo policy, không prune vô điều kiện.
-- [ ] Tôi không xóa trực tiếp files do Docker logging driver quản lý.
-- [ ] Tôi không tự xóa PostgreSQL WAL, raw PGDATA hoặc thay ownership DB volume bừa bãi.
-- [ ] Tôi hiểu `down` khác `down --volumes`; chỉ xóa volumes disposable khi được phép.
-- [ ] Tôi đã thu logs, inspect, checksum và recovery evidence trước khi cleanup.
-- [ ] Có capacity forecasts và ngưỡng alert đủ sớm cho thời gian mở rộng storage.
+- [ ] I measure free disk **on the true Docker Engine host**, never mistaking the CLI laptop.
+- [ ] I monitor both bytes and inodes, growth rates, volume usage, and WAL.
+- [ ] I know the filesystems behind Docker Root Dir, volume mounts, backup staging, and off-host storage.
+- [ ] I budget peak disk usage across dump creation, copying, and restores/migrations.
+- [ ] Images/build cache are inventoried and pruned per policy, never unconditionally.
+- [ ] I never directly delete files managed by Docker logging drivers.
+- [ ] I never manually delete PostgreSQL WAL, raw PGDATA, or arbitrarily alter DB volume ownership.
+- [ ] I understand `down` vs. `down --volumes`; delete disposable volumes only when authorized.
+- [ ] I capture logs, inspects, checksums, and recovery evidence before cleanup.
+- [ ] Capacity forecasts and alert thresholds provide enough lead time to expand storage.
 
-### 23.4. Triển khai và phục hồi
+### 23.4. Deployment and Recovery
 
-- [ ] `docker compose config --quiet` đạt với đúng `-f`, `-p`, `--env-file`, context.
-- [ ] Secrets, database/image version, network/port/volumes được xác minh trước rollout.
-- [ ] Có kế hoạch boot/host reboot, DB readiness, API reconnect và rollback.
-- [ ] Tôi không dùng `restart` để kỳ vọng áp config/image/logging mới.
-- [ ] Khi restore, dùng cluster/project/volume riêng, không đè production database.
-- [ ] Restore test được cô lập khỏi email/payment/webhook/queue production.
-- [ ] Tôi có thể giải thích recovery point đã chọn và dữ liệu nào sẽ bị mất sau nó.
-- [ ] Team đã diễn tập sự cố disk full và backup stale theo runbook mà không phá data.
+- [ ] `docker compose config --quiet` passes with the exact `-f`, `-p`, `--env-file`, and context.
+- [ ] Secrets, DB/image versions, networks/ports/volumes are verified before rollouts.
+- [ ] Boot/host-reboot, DB readiness, API reconnect, and rollback plans exist.
+- [ ] I never run `restart` expecting to apply new config/image/logging settings.
+- [ ] Restores target a separate cluster/project/volume without overwriting production databases.
+- [ ] Restore tests are isolated from production email/payments/webhooks/queues.
+- [ ] I can explain the chosen recovery point and which data after it is lost.
+- [ ] The team has rehearsed disk-full and stale-backup runbooks without destroying data.
 
-## 24. Dọn lab đúng phạm vi, vẫn giữ khả năng điều tra
+## 24. Scoped Lab Cleanup While Preserving Investigation Evidence
 
-### 24.1. Thu bằng chứng trước khi dừng
+### 24.1. Capture Evidence Before Stopping
 
-Trong thư mục `compose-backup-ops-lab`:
+From `compose-backup-ops-lab`:
 
 ```bash
 docker compose -p ops-demo-lab \
@@ -1724,11 +1724,11 @@ docker volume ls --filter label=com.docker.compose.project=ops-demo-lab
 docker volume ls --filter label=com.docker.compose.project=ops-restore-lab
 ```
 
-Nếu cần chứng minh restore, lưu kết quả SQL test/exit status và checksum/archive catalog trong nơi lưu học tập an toàn. Không lưu secret file vào artifact hoặc upload dump chứa dữ liệu thật lên hệ thống công khai.
+To document the restore, archive SQL test results, exit codes, and checksums/catalogs in a secure study location. Never store secret files in artifacts or upload dumps containing real data to public systems.
 
-### 24.2. Dừng source và restore project, không tự xóa named volumes
+### 24.2. Stop Source and Restore Projects Without Auto-Deleting Named Volumes
 
-Chỉ khi đã xác minh chính xác hai project là **lab thuộc quyền sở hữu của bạn**:
+Only after confirming both projects are **lab projects you own**:
 
 ```bash
 docker compose -p ops-demo-lab \
@@ -1740,38 +1740,38 @@ docker compose -p ops-restore-lab \
   -f compose.yaml down
 ```
 
-Theo mặc định, `down` gỡ container/network nhưng **giữ named volumes**. File dump trong thư mục `backups/` cũng không bị `down` xóa, vì nó nằm trên filesystem của bạn.
+By default, `down` removes containers and networks while **preserving named volumes**. Dump files in `backups/` on your filesystem are also untouched by `down`.
 
-Nếu bạn muốn xóa dữ liệu disposable sau bài:
+If you want to purge disposable lab data afterward:
 
-1. Xác minh từng volume có project label đúng và không được dùng/chia sẻ với stack khác.
-2. Xác nhận backup/restore evidence không còn cần giữ theo chính sách.
-3. Chỉ dùng quy trình xóa scoped resource được phép, với approval tương ứng.
+1. Verify each volume's project label and confirm it is not shared with another stack.
+2. Confirm backup/restore evidence is no longer required by policy.
+3. Run only approved scoped deletions with proper authorization.
 
-Không đưa một câu lệnh `down --volumes` vào tài liệu dọn dẹp mặc định khi chưa xác nhận sở hữu dữ liệu. Đây là chủ đích an toàn của bài.
+Never include a bare `down --volumes` cleanup command in default cleanup instructions before verifying data ownership. That safety constraint is intentional in this lesson.
 
-### 24.3. Những điều lab đã chứng minh
+### 24.3. What the Lab Proved
 
-| Bằng chứng | Kết luận |
+| Evidence | Conclusion |
 | --- | --- |
-| `docker compose config` có named volume, secret, health và logger | Model triển khai có bốn cấu phần vận hành cần thiết |
-| `up --wait` và `/healthz` đạt | API có thể mở TCP tới DB tại thời điểm kiểm tra |
-| `pg_dump -Fc` tạo archive và `pg_restore -l` đọc được | Archive có định dạng phù hợp và catalog có thể đọc |
-| Restore sang project `ops-restore-lab` thành công | Có một phục hồi logic thực tế vào volume riêng |
-| Restore chỉ thấy dòng trước backup | Có thể quan sát recovery point và dữ liệu sau backup không xuất hiện |
-| `inspect HostConfig.LogConfig` có `local` và options | Runtime áp logging rotation settings |
-| `docker system df`/`df`/`du` cung cấp các lớp capacity | Có thể phân biệt Docker-managed resources và host backup space |
-| `down` giữ named volume | Cleanup container không đồng nghĩa xóa database |
+| `docker compose config` shows named volume, secret, health, logger | Deployment model includes four vital operational constructs |
+| `up --wait` and `/healthz` pass | API can open TCP to DB at probe time |
+| `pg_dump -Fc` creates archive and `pg_restore -l` reads it | Archive has valid format and readable catalog |
+| Restore into `ops-restore-lab` succeeds | Real logical recovery into an isolated volume works |
+| Restore contains only pre-backup rows | Demonstrates recovery point and absence of post-backup writes |
+| `inspect HostConfig.LogConfig` shows `local` and options | Runtime enforces log rotation settings |
+| `docker system df`/`df`/`du` show separate capacity layers | Distinguishes Docker-managed resources from host backup space |
+| `down` preserves named volumes | Container cleanup does not mean wiping databases |
 
-Lab **chưa chứng minh** khả năng khôi phục cả host khi disk/VM hỏng, độ bền của off-host storage, RPO/RTO của workload thực hoặc năng lực PITR. Đó là các phần phải xây và thử riêng trong môi trường phù hợp.
+The lab **did not prove** full host recovery after disk/VM loss, off-host storage durability, real-workload RPO/RTO, or PITR capability. Those must be built and verified separately in appropriate environments.
 
-## 25. Tổng kết: backup, monitoring, logs và capacity là một vòng vận hành
+## 25. Summary: Backups, Monitoring, Logs, and Capacity Form One Operational Loop
 
-Một triển khai Compose trên một host chỉ có thể coi là vận hành có kiểm soát khi nhóm trả lời được bốn câu hỏi:
+A single-host Compose deployment can only be considered operated under control when the team can answer four questions:
 
-1. **Nếu hôm nay mất dữ liệu, chúng ta phục hồi từ bản nào, tới điểm thời gian nào và đã thử restore chưa?**
-2. **Nếu container không phục vụ hoặc backup thất bại, ai sẽ biết trước khi người dùng báo lỗi?**
-3. **Nếu log bùng nổ, có chính sách giới hạn cục bộ và nơi lưu lịch sử cần thiết hay không?**
-4. **Nếu disk/inode tiếp tục tăng, chúng ta còn bao lâu để mở rộng hoặc dọn đúng resource mà không làm mất dữ liệu?**
+1. **If data is lost today, which backup do we restore from, to what point in time, and have we tested restoring it?**
+2. **If a container stops serving or a backup fails, who finds out before users report errors?**
+3. **If logs surge, do we have local caps and an archival store for history?**
+4. **If disk/inodes keep climbing, how long do we have to expand or safely clean the right resource without losing data?**
 
-**Ghi nhớ:** Named volume giữ state qua container recreate nhưng **không phải backup**. `pg_dump` tạo recovery point logic nhưng cần **restore drill, off-host copy, RPO/RTO và kiểm soát secrets**. `healthcheck` và `restart` giúp quan sát/lifecycle nhưng không thay monitoring và alerting. `logging.driver: local` cùng `max-size`/`max-file` giúp khống chế stdout/stderr logs, **không** xoay vòng PostgreSQL WAL, app file logs hay dump files. `docker system df`, `df -h`, `df -i` và volume inspection giúp tìm đúng nguồn tiêu thụ dung lượng; **không dùng prune hoặc `down --volumes` như thao tác debug phản xạ**. Một host là failure domain duy nhất, nên hệ thống thực cần kết hợp backup off-host, monitoring, log retention, capacity forecasts và runbook đã diễn tập để có thể phục hồi khi máy chủ hoặc dữ liệu gặp sự cố.
+**Remember:** Named volumes preserve state across container recreations, **not as backups**. `pg_dump` creates logical recovery points, yet requires **restore drills, off-host copies, RPO/RTO alignment, and secret controls**. `healthcheck` and `restart` assist observation and lifecycles, not replacing monitoring and alerting. `logging.driver: local` with `max-size`/`max-file` caps stdout/stderr logs—it does **not** rotate PostgreSQL WAL, app file logs, or dump archives. `docker system df`, `df -h`, `df -i`, and volume inspection pinpoint true disk consumers; **never use prune or `down --volumes` as a knee-jerk debugging reflex**. Because a single host is a single failure domain, real systems combine off-host backups, monitoring, log retention, capacity forecasts, and rehearsed runbooks so they can recover when machines or data fail.

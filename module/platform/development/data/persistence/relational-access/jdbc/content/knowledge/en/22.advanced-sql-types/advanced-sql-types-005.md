@@ -1,10 +1,10 @@
-# Ánh xạ kiểu tùy chỉnh qua type map của Connection
+# Custom Type Mapping via Connection's Type Map
 
-## 1. Khi một cột SQL không phải kiểu vô hướng thông thường
+## 1. When a SQL Column Is Not an Ordinary Scalar Type
 
-Trong **JDBC**, việc đọc các cột `INTEGER`, `VARCHAR` hoặc `DECIMAL` thường khá trực tiếp: `ResultSet.getInt`, `getString` hoặc `getBigDecimal` trả về kiểu dữ liệu Java tương ứng. Tuy nhiên, một số hệ quản trị cơ sở dữ liệu cho phép định nghĩa **kiểu dữ liệu có tên do người dùng tạo** (*user-defined type*, UDT), chẳng hạn kiểu `ADDRESS_T` gồm hai thuộc tính đường và mã bưu chính.
+In **JDBC**, reading `INTEGER`, `VARCHAR`, or `DECIMAL` columns is fairly direct: `ResultSet.getInt`, `getString`, or `getBigDecimal` returns the corresponding Java data type. However, some database management systems allow defining **named user-defined types** (UDTs), such as `ADDRESS_T` consisting of street and postal code attributes.
 
-Giả sử cột `address` chứa một giá trị SQL kiểu `APP.ADDRESS_T`:
+Suppose the `address` column holds a SQL value of type `APP.ADDRESS_T`:
 
 ```text
 SQL: APP.ADDRESS_T
@@ -16,9 +16,9 @@ Java: AddressData
     └── postalCode   String
 ```
 
-Một câu hỏi thực tế là: khi gọi `rs.getObject("address")`, JDBC nên trả về một `java.sql.Struct` tổng quát hay một đối tượng `AddressData` do ứng dụng tự định nghĩa?
+A practical question arises: when calling `rs.getObject("address")`, should JDBC return a generic `java.sql.Struct` or an application-defined `AddressData` object?
 
-**Type map của `Connection`** chính là cơ chế chuẩn JDBC dùng để liên kết **tên kiểu SQL có tên** với **lớp Java tùy chỉnh**, thường là lớp triển khai `java.sql.SQLData`. Cơ chế này không tự động áp dụng cho mọi kiểu đặc biệt như JSON, UUID, enum hoặc kiểu của từng DBMS.
+**`Connection`'s type map** is the standard JDBC mechanism for associating a **named SQL type** with a **custom Java class**, typically a class implementing `java.sql.SQLData`. This mechanism does not automatically apply to every special type such as JSON, UUID, enum, or DBMS-specific types.
 
 ```mermaid
 flowchart LR
@@ -29,44 +29,44 @@ flowchart LR
     E --> F["readSQL / SQLInput"]
 ```
 
-Bài này tập trung vào **ánh xạ kiểu tùy chỉnh** bằng các API chuẩn `Connection.getTypeMap()`, `setTypeMap(...)`, `SQLData`, `SQLInput` và `SQLOutput`, đồng thời chỉ ra giới hạn tương thích giữa driver và DBMS.
+This lesson focuses on **custom type mapping** using the standard APIs `Connection.getTypeMap()`, `setTypeMap(...)`, `SQLData`, `SQLInput`, and `SQLOutput`, while highlighting compatibility limits across drivers and DBMSs.
 
-## 2. Kiểu SQL có tên và đối tượng Java không phải một thứ
+## 2. Named SQL Types and Java Objects Are Not the Same Thing
 
-Cần phân biệt ba lớp khái niệm:
+Distinguish three conceptual layers:
 
-| Tầng | Thành phần | Vai trò |
+| Layer | Component | Role |
 | --- | --- | --- |
-| **Cơ sở dữ liệu** | `CREATE TYPE ... AS OBJECT` (Oracle), SQL `STRUCTURED TYPE` hoặc `DISTINCT TYPE` theo DBMS | Định nghĩa kiểu có tên và tập thuộc tính/quy tắc dữ liệu |
-| **JDBC chuẩn** | `Struct`, `SQLData`, `SQLInput`, `SQLOutput` và type map | Giao tiếp giữa giá trị SQL và đối tượng Java |
-| **Ứng dụng** | `AddressData`, `CustomerProfile`, repository, service | Đưa dữ liệu vào mô hình Java theo nghiệp vụ |
+| **Database** | `CREATE TYPE ... AS OBJECT` (Oracle), SQL `STRUCTURED TYPE`, or `DISTINCT TYPE` per DBMS | Defines the named type and its set of attributes/data rules |
+| **Standard JDBC** | `Struct`, `SQLData`, `SQLInput`, `SQLOutput`, and type map | Bridges between SQL values and Java objects |
+| **Application** | `AddressData`, `CustomerProfile`, repository, service | Brings data into the business Java model |
 
-Hai cách xử lý giá trị SQL structured thường gặp:
+Two common ways to handle structured SQL values:
 
-1. **Không ánh xạ tùy chỉnh:** driver trả đối tượng `Struct`; ứng dụng đọc tên kiểu bằng `getSQLTypeName()` và mảng thuộc tính bằng `getAttributes()`.
-2. **Có ánh xạ tùy chỉnh:** map liên kết tên SQL với một lớp `SQLData`; khi driver hỗ trợ, JDBC khởi tạo lớp đó và gọi `readSQL(...)` để điền dữ liệu.
+1. **Without custom mapping:** the driver returns a `Struct` object; the application reads the type name with `getSQLTypeName()` and the attribute array with `getAttributes()`.
+2. **With custom mapping:** a map links the SQL name to a `SQLData` class; when supported by the driver, JDBC instantiates that class and calls `readSQL(...)` to populate fields.
 
-Vì vậy, `Struct` là **biểu diễn tổng quát** của giá trị SQL structured type, còn `SQLData` là hợp đồng để **ánh xạ nó sang lớp Java do ứng dụng định nghĩa**.
+Thus, `Struct` is the **generic representation** of a SQL structured-type value, whereas `SQLData` is the contract for **mapping it to an application-defined Java class**.
 
-Type map **không** thay đổi định nghĩa cột, không tự sinh bảng hay type trong DBMS, và cũng không phải một cơ chế ORM quản lý entity. Nó chỉ điều khiển việc chuyển đổi dữ liệu ở ranh giới JDBC khi driver hỗ trợ mapping tương ứng.
+A type map **does not** alter column definitions, does not generate tables or types in the DBMS, and is not an ORM entity-management mechanism. It only governs data conversion at the JDBC boundary when the driver supports that mapping.
 
-## 3. Các API cốt lõi của type map
+## 3. Core Type Map APIs
 
-`Connection` định nghĩa:
+`Connection` defines:
 
 ```java
 Map<String, Class<?>> getTypeMap() throws SQLException;
 void setTypeMap(Map<String, Class<?>> map) throws SQLException;
 ```
 
-Ý nghĩa:
+Semantics:
 
-- **Key** là **tên kiểu SQL có tên**, thường ở dạng được DBMS/driver xác định như `APP.ADDRESS_T`.
-- **Value** là một lớp Java, ví dụ `AddressData.class`, có khả năng nhận giá trị của kiểu SQL đó theo hợp đồng driver; với cách ánh xạ chuẩn, lớp triển khai `SQLData`.
-- `getTypeMap()` lấy bản đồ kiểu của kết nối hiện tại; `setTypeMap(...)` đặt bản đồ dùng cho các phép ánh xạ tiếp theo trên chính kết nối đó.
-- Mỗi `Connection` có trạng thái type map riêng. Việc cấu hình map cho kết nối A **không** tự cấu hình cho kết nối B trong connection pool.
+- **Key** is the **named SQL type name**, typically formatted as determined by the DBMS/driver, such as `APP.ADDRESS_T`.
+- **Value** is a Java class, such as `AddressData.class`, capable of receiving values of that SQL type per the driver contract; under standard mapping, the class implements `SQLData`.
+- `getTypeMap()` retrieves the current connection's type map; `setTypeMap(...)` installs the map used for subsequent mappings on that same connection.
+- Each `Connection` holds its own type map state. Configuring a map on connection A **does not** automatically configure connection B in a connection pool.
 
-Ví dụ:
+Example:
 
 ```java
 import java.sql.Connection;
@@ -74,7 +74,7 @@ import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 
-// Giả định đang có Connection connection.
+// Assumes an existing Connection connection.
 Map<String, Class<?>> original =
         new HashMap<>(connection.getTypeMap());
 
@@ -83,42 +83,42 @@ updated.put("APP.ADDRESS_T", AddressData.class);
 
 connection.setTypeMap(updated);
 
-// Những phép getObject phù hợp trên Connection này có thể dùng map mới.
-// Phải khôi phục cấu hình trước khi trả connection về pool.
+// Compatible getObject calls on this Connection can use the new map.
+// Must restore the configuration before returning the connection to the pool.
 try {
-    // Đọc dữ liệu, xử lý trong phạm vi ngắn ...
+    // Read data and process within a short scope ...
 } finally {
     connection.setTypeMap(original);
 }
 ```
 
-Đoạn trên minh họa API; phần ví dụ hoàn chỉnh phía dưới còn sử dụng một cách **không làm thay đổi trạng thái connection**, bằng overload `ResultSet.getObject(column, map)`.
+The snippet above demonstrates the API; the complete example later also uses a pattern that **does not mutate connection state**, via the `ResultSet.getObject(column, map)` overload.
 
-**Không sửa trực tiếp map trả về từ `getTypeMap()` rồi mặc định việc sửa đó đã có hiệu lực.** Hãy tạo bản sao và gọi `setTypeMap` theo hợp đồng JDBC. Đồng thời tránh thay thế toàn bộ map cũ bằng một map chỉ có một phần tử: như vậy có thể vô tình loại bỏ những ánh xạ đã được cấu hình khác.
+**Do not mutate the map returned by `getTypeMap()` directly and assume the change takes effect.** Always create a copy and call `setTypeMap` per the JDBC contract. Also avoid replacing the entire previous map with a single-entry map, which could inadvertently drop other configured mappings.
 
-## 4. `SQLData`: khai báo cách đọc và ghi kiểu tùy chỉnh
+## 4. `SQLData`: Declaring How to Read and Write a Custom Type
 
-Giao diện `java.sql.SQLData` cung cấp ba phương thức:
+The `java.sql.SQLData` interface provides three methods:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 | --- | --- |
-| `getSQLTypeName()` | Cho JDBC biết lớp Java tương ứng với tên kiểu SQL nào |
-| `readSQL(SQLInput stream, String typeName)` | Đọc các thuộc tính của giá trị SQL theo thứ tự định nghĩa |
-| `writeSQL(SQLOutput stream)` | Ghi các thuộc tính Java theo thứ tự SQL khi driver cần chuyển giá trị về DBMS |
+| `getSQLTypeName()` | Tells JDBC which SQL type name the Java class corresponds to |
+| `readSQL(SQLInput stream, String typeName)` | Reads the SQL value's attributes in definition order |
+| `writeSQL(SQLOutput stream)` | Writes Java attributes in SQL order when the driver needs to send the value back to the DBMS |
 
-`SQLInput` có các hàm như `readString`, `readInt`, `readBigDecimal` và `readObject`. `SQLOutput` có các hàm đối ứng `writeString`, `writeInt`, `writeBigDecimal`, `writeObject`...
+`SQLInput` has methods such as `readString`, `readInt`, `readBigDecimal`, and `readObject`. `SQLOutput` has the corresponding `writeString`, `writeInt`, `writeBigDecimal`, `writeObject`, etc.
 
-**Thứ tự thuộc tính là hợp đồng bắt buộc.** Nếu type SQL định nghĩa `(street, postal_code)` nhưng `readSQL` lại đọc `postal_code` trước `street`, hai trường cùng kiểu `String` có thể bị tráo mà JDBC không báo lỗi.
+**Attribute order is a mandatory contract.** If the SQL type defines `(street, postal_code)` yet `readSQL` reads `postal_code` before `street`, two `String` fields can silently swap without JDBC raising an error.
 
-Một lớp ánh xạ chuẩn thường cần **public no-argument constructor** để driver có thể khởi tạo qua reflection. Các thành phần không thể thay đổi như Java `record` với thành phần final không phải lựa chọn thuận tiện để JDBC gọi `readSQL` và điền lần lượt từng trường. Có thể đọc qua lớp `SQLData` mutable rồi chuyển sang record bất biến ở tầng ứng dụng.
+A standard mapping class typically needs a **public no-argument constructor** so the driver can instantiate it via reflection. Immutable types like a Java `record` with final components are not convenient for JDBC to invoke `readSQL` and populate fields sequentially. You can read into a mutable `SQLData` class and convert it to an immutable record in the application layer.
 
-## 5. Ví dụ end-to-end trên Oracle Database
+## 5. End-to-End Example on Oracle Database
 
-Phần này chọn **Oracle Database** để minh họa loại SQL object có tên. Cần dùng driver Oracle JDBC hỗ trợ ánh xạ SQL object type qua `SQLData`; **không** giả định cùng mã SQL và mapping chạy nguyên xi trên PostgreSQL, MySQL hoặc SQL Server.
+This section uses **Oracle Database** to illustrate named SQL object types. It requires an Oracle JDBC driver supporting SQL object type mapping via `SQLData`; **do not** assume the same SQL and mapping run verbatim on PostgreSQL, MySQL, or SQL Server.
 
-### 5.1. Khai báo SQL object type và bảng
+### 5.1. Declaring the SQL Object Type and Table
 
-Giả sử kết nối bằng schema `APP`, hai câu DDL sau được thực thi riêng:
+Assuming a connection under schema `APP`, run these two DDL statements separately:
 
 ```sql
 CREATE TYPE address_t AS OBJECT (
@@ -141,13 +141,13 @@ INSERT INTO customer_profiles (customer_id, address)
 VALUES (102, NULL);
 ```
 
-Khi nằm trong schema `APP`, tên kiểu SQL đầy đủ là `APP.ADDRESS_T` (nếu dùng tên định danh Oracle thông thường không có dấu nháy kép). Trong JDBC, hãy xác minh tên thực bằng metadata hoặc `Struct.getSQLTypeName()` thay vì đoán chữ hoa/chữ thường hoặc schema.
+When residing in schema `APP`, the full SQL type name is `APP.ADDRESS_T` (for standard unquoted Oracle identifiers). In JDBC, verify the actual name using metadata or `Struct.getSQLTypeName()` rather than guessing casing or schema names.
 
-**Đừng thực hiện DDL như một phần của transaction cập nhật thông thường:** nhiều DBMS, trong đó có Oracle, có thể commit ngầm khi chạy DDL. Mẫu dữ liệu này nên được chuẩn bị bằng migration/schema setup trước khi chạy Java.
+**Do not execute DDL as part of a regular update transaction:** many DBMSs, including Oracle, implicitly commit when running DDL. Prepare this sample schema via migrations/setup scripts before running Java code.
 
-### 5.2. Lớp Java triển khai `SQLData`
+### 5.2. Java Class Implementing `SQLData`
 
-Ví dụ mã đầy đủ cho `AddressData.java`:
+Complete example for `AddressData.java`:
 
 ```java
 import java.sql.SQLData;
@@ -161,7 +161,7 @@ public final class AddressData implements SQLData {
     private String street;
     private String postalCode;
 
-    // Driver có thể cần constructor public không tham số.
+    // The driver may require a public no-arg constructor.
     public AddressData() {}
 
     public AddressData(String street, String postalCode) {
@@ -177,7 +177,7 @@ public final class AddressData implements SQLData {
     @Override
     public void readSQL(SQLInput input, String typeName)
             throws SQLException {
-        // Phải đúng thứ tự khai báo: street, postal_code.
+        // Must match declaration order: street, postal_code.
         street = input.readString();
         postalCode = input.readString();
     }
@@ -185,7 +185,7 @@ public final class AddressData implements SQLData {
     @Override
     public void writeSQL(SQLOutput output)
             throws SQLException {
-        // Cùng thứ tự như CREATE TYPE ở DBMS.
+        // Same order as CREATE TYPE in the DBMS.
         output.writeString(street);
         output.writeString(postalCode);
     }
@@ -200,13 +200,13 @@ public final class AddressData implements SQLData {
 }
 ```
 
-`readSQL` được driver gọi sau khi tìm thấy ánh xạ tên kiểu. Tham số `typeName` là tên SQL do driver cung cấp, hữu ích để kiểm tra/ghi chẩn đoán; ví dụ này dùng một lớp cho một kiểu nên không cần nhánh chuyển đổi. `writeSQL` chuẩn bị dữ liệu khi ứng dụng chuyển đối tượng `SQLData` ngược về SQL UDT, **nếu driver hỗ trợ** đường ghi đó.
+`readSQL` is called by the driver after finding a type-name match. The `typeName` parameter is the SQL name supplied by the driver, useful for validation or diagnostics; this example maps one class to one type so no branching is needed. `writeSQL` prepares data when the application converts a `SQLData` object back into a SQL UDT, **if the driver supports** that write path.
 
-Hai thuộc tính `street` và `postalCode` dùng `String` vì cả hai được khai báo `VARCHAR2`. Nếu SQL có `NUMBER(p,s)` thì có thể dùng `readBigDecimal`/`writeBigDecimal` thay vì tự ép sang `double` gây mất độ chính xác.
+Both `street` and `postalCode` use `String` because both are declared `VARCHAR2`. If SQL uses `NUMBER(p,s)`, use `readBigDecimal`/`writeBigDecimal` rather than casting to `double`, which loses precision.
 
-### 5.3. Đọc bằng `getObject(column, map)` mà không đổi Connection
+### 5.3. Reading with `getObject(column, map)` Without Mutating the Connection
 
-Phương thức `ResultSet.getObject(String columnLabel, Map<String,Class<?>> map)` cho phép cung cấp **type map ngay tại lần đọc**. Đây thường là lựa chọn dễ quản lý khi repository lấy kết nối từ `DataSource` hoặc pool và không muốn thay đổi cấu hình kết nối dùng chung.
+`ResultSet.getObject(String columnLabel, Map<String,Class<?>> map)` lets you supply a **type map for that single read**. This is often easier to manage when a repository borrows connections from a `DataSource` or pool and wants to avoid altering shared connection settings.
 
 ```java
 import java.sql.Connection;
@@ -253,7 +253,7 @@ public final class CustomerAddressRepository {
                 }
                 if (!(value instanceof AddressData address)) {
                     throw new SQLException(
-                            "Driver không trả AddressData từ APP.ADDRESS_T");
+                            "Driver did not return AddressData for APP.ADDRESS_T");
                 }
                 return Optional.of(address);
             }
@@ -262,7 +262,7 @@ public final class CustomerAddressRepository {
 }
 ```
 
-Ví dụ gọi:
+Example call:
 
 ```java
 CustomerAddressRepository repository =
@@ -273,19 +273,19 @@ address.ifPresent(a ->
         System.out.println(a.street() + " / " + a.postalCode()));
 ```
 
-Lưu ý trong thiết kế:
+Design notes:
 
-1. `setLong` truyền `customerId` như tham số; không ghép dữ liệu người dùng vào SQL.
-2. `map` là **bản sao** của cấu hình trên kết nối, giữ các mapping sẵn có và chỉ bổ sung `APP.ADDRESS_T`.
-3. `getObject("address", map)` yêu cầu ánh xạ cho lần đọc cụ thể; nếu driver hỗ trợ cơ chế chuẩn, giá trị được đọc thành `AddressData`.
-4. Giá trị SQL `NULL` được trả thành `null`, còn hàng không tồn tại cũng dẫn tới `Optional.empty()` trong ví dụ đơn giản này. Nếu nghiệp vụ cần phân biệt “không tìm thấy khách hàng” và “khách hàng có địa chỉ NULL”, hãy thiết kế kiểu kết quả biểu diễn hai trường hợp riêng.
-5. `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection`. Với connection pool, đóng `Connection` theo hợp đồng thường có nghĩa trả nó về pool.
+1. `setLong` passes `customerId` as a parameter; never concatenate user input into SQL.
+2. `map` is a **copy** of the connection's existing configuration, preserving existing mappings and adding `APP.ADDRESS_T`.
+3. `getObject("address", map)` requests mapping for that specific read; if the driver supports the standard mechanism, the value is read as `AddressData`.
+4. SQL `NULL` returns `null`, and a missing row also yields `Optional.empty()` in this simplified example. If business logic needs to distinguish "customer not found" from "customer has a NULL address", design a result type that represents those two states separately.
+5. `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection`. With a connection pool, closing `Connection` typically returns it to the pool.
 
-Đoạn mã này yêu cầu Java 17 trở lên để dùng SQL text block và pattern matching `instanceof`. **Sự tồn tại của API `getObject(..., map)` không bảo đảm driver hỗ trợ ánh xạ `SQLData`**; `SQLFeatureNotSupportedException` hoặc một đối tượng `Struct` thay vì `AddressData` đều cần được xử lý theo driver thực tế.
+This snippet requires Java 17 or later for text blocks and pattern matching `instanceof`. **The existence of `getObject(..., map)` does not guarantee the driver supports `SQLData` mapping**; `SQLFeatureNotSupportedException` or returning a `Struct` instead of `AddressData` must be handled according to the actual driver.
 
-## 6. Ánh xạ mặc định qua `Connection.setTypeMap(...)`
+## 6. Default Mapping via `Connection.setTypeMap(...)`
 
-Khi nhiều câu lệnh trên một kết nối đều đọc cùng SQL UDT, có thể thiết lập type map trực tiếp cho kết nối:
+When multiple statements on one connection read the same SQL UDT, you can configure the type map directly on the connection:
 
 ```java
 import java.sql.Connection;
@@ -295,7 +295,7 @@ import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 
-// Giả định connection đang mở và AddressData đã được khai báo.
+// Assumes connection is open and AddressData is defined.
 Map<String, Class<?>> previous =
         new HashMap<>(connection.getTypeMap());
 Map<String, Class<?>> selected = new HashMap<>(previous);
@@ -309,7 +309,7 @@ try {
 
         try (ResultSet rs = ps.executeQuery()) {
             if (rs.next()) {
-                Object value = rs.getObject(1); // Dùng type map của Connection.
+                Object value = rs.getObject(1); // Uses Connection's type map.
                 if (value instanceof AddressData address) {
                     System.out.println(address.street());
                 }
@@ -321,22 +321,22 @@ try {
 }
 ```
 
-**Khác nhau giữa hai cách:**
+**Differences between the two approaches:**
 
-| Cách | Phạm vi ảnh hưởng | Khi phù hợp |
+| Approach | Scope of Effect | When Appropriate |
 | --- | --- | --- |
-| `getObject(column, map)` | Chỉ lần gọi getter đó | Repository cần mapping cục bộ, tránh thay đổi trạng thái kết nối |
-| `Connection.setTypeMap(map)` rồi `getObject(column)` | Những phép chuyển đổi tiếp theo trên kết nối, theo hỗ trợ driver | Có nhiều điểm đọc cùng UDT trong cùng phạm vi kết nối được kiểm soát |
+| `getObject(column, map)` | Only that getter call | Repository needs local mapping without altering connection state |
+| `Connection.setTypeMap(map)` then `getObject(column)` | Subsequent conversions on that connection, per driver support | Multiple reads of the same UDT within a controlled connection scope |
 
-**Lưu ý với connection pool:** Cấu hình `type map` là một phần trạng thái JDBC của `Connection`. Nếu một kết nối đã được mượn từ pool bị thay đổi map rồi trả lại mà không khôi phục, request sau có thể nhận một cấu hình khác dự kiến. Vì thế nên ưu tiên overload per-call, hoặc luôn khôi phục map ở `finally` với xử lý lỗi phù hợp.
+**Note on connection pools:** The `type map` setting is part of a `Connection`'s JDBC state. If a pooled connection has its map modified and is returned without restoring it, a subsequent request may receive an unexpected configuration. Prefer the per-call overload, or always restore the map in `finally` with proper error handling.
 
-Trong ví dụ tối giản ở trên, nếu `setTypeMap(previous)` trong `finally` ném lỗi, nó có thể che lỗi đọc ban đầu. Mã production nên bảo toàn lỗi gốc bằng cơ chế `addSuppressed` hoặc một scope quản lý trạng thái kết nối; kết nối có trạng thái không khôi phục được cần được loại khỏi pool theo chính sách của pool. Không nên tùy ý thay type map khi một `Connection` đang được nhiều luồng sử dụng.
+In the minimal example above, if `setTypeMap(previous)` in `finally` throws an error, it could mask the original read error. Production code should preserve the primary error using `addSuppressed` or a scoped connection-state manager; connections whose state cannot be restored should be evicted according to pool policy. Avoid arbitrarily mutating the type map if a `Connection` is shared across threads.
 
-## 7. Ghi một đối tượng UDT: `SQLData` hay `Struct`?
+## 7. Writing a UDT Object: `SQLData` or `Struct`?
 
-**Đọc** kiểu tùy chỉnh và **ghi** kiểu tùy chỉnh là hai hướng chuyển đổi. `SQLData.writeSQL(...)` mô tả cách ghi thuộc tính Java, nhưng việc truyền đối tượng `SQLData` trực tiếp cho driver vẫn phụ thuộc hỗ trợ driver/DBMS.
+**Reading** a custom type and **writing** a custom type are two separate conversion directions. `SQLData.writeSQL(...)` describes how to write Java attributes, yet passing a `SQLData` object directly to the driver still depends on driver/DBMS support.
 
-### 7.1. Truyền lớp `SQLData` nếu driver hỗ trợ
+### 7.1. Passing a `SQLData` Class When Supported by the Driver
 
 ```java
 AddressData address =
@@ -350,11 +350,11 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Đây là **mẫu API cần kiểm thử trên driver cụ thể**, không phải bảo đảm `setObject(..., Types.STRUCT)` nhận mọi lớp `SQLData`. Một số driver cần kiểu object riêng hoặc một đối tượng `Struct` do kết nối tạo.
+This is an **API pattern to test against your specific driver**, not a guarantee that `setObject(..., Types.STRUCT)` accepts every `SQLData` class. Some drivers require a proprietary object type or a `Struct` created by the connection.
 
-### 7.2. Tạo `Struct` bằng JDBC
+### 7.2. Creating a `Struct` with JDBC
 
-JDBC có `Connection.createStruct(sqlTypeName, attributes)`:
+JDBC provides `Connection.createStruct(sqlTypeName, attributes)`:
 
 ```java
 import java.sql.Connection;
@@ -371,7 +371,7 @@ public final class AddressStructWriter {
             long customerId,
             String street,
             String postalCode) throws SQLException {
-        // Attributes phải đúng thứ tự SQL type: street, postal_code.
+        // Attributes must match SQL type order: street, postal_code.
         Struct address = connection.createStruct(
                 "APP.ADDRESS_T",
                 new Object[] {street, postalCode});
@@ -386,19 +386,19 @@ public final class AddressStructWriter {
 }
 ```
 
-`Struct` là cách diễn đạt cấu trúc tổng quát mà không cần `SQLData`, nhưng `createStruct` và đường ghi `Struct` cũng có thể không được một số driver hỗ trợ; với Oracle, hãy xác minh phiên bản driver và kiểu object SQL tương ứng.
+`Struct` offers a generic way to express structured values without `SQLData`, though `createStruct` and the `Struct` write path may also be unsupported by some drivers; with Oracle, verify the driver version and corresponding SQL object type.
 
-Trong các thao tác cập nhật nhiều bảng, dùng **cùng `Connection` và transaction** để bảo đảm nguyên tử. Type map chỉ xử lý chuyển kiểu dữ liệu, **không** tự mở, commit hoặc rollback giao dịch.
+In multi-table updates, share the **same `Connection` and transaction** to guarantee atomicity. A type map only handles type conversion; it **does not** open, commit, or roll back transactions.
 
-## 8. Khi driver không hỗ trợ type map: đọc `Struct` thủ công
+## 8. When the Driver Does Not Support Type Maps: Reading `Struct` Manually
 
-Một lựa chọn khác là lấy giá trị SQL dưới dạng `Struct`:
+Another option is retrieving the SQL value as a `Struct`:
 
 ```java
 import java.sql.Struct;
 import java.sql.SQLException;
 
-// Giả định rs đang trỏ tới hàng có address và driver trả Struct.
+// Assumes rs points to a row with address and the driver returns Struct.
 Object value = rs.getObject("address");
 if (value instanceof Struct struct) {
     String sqlType = struct.getSQLTypeName();
@@ -406,7 +406,7 @@ if (value instanceof Struct struct) {
 
     if (attrs.length != 2) {
         throw new SQLException(
-                "Số thuộc tính ADDRESS_T không đúng hợp đồng");
+                "ADDRESS_T attribute count does not match contract");
     }
 
     String street = (String) attrs[0];
@@ -417,51 +417,51 @@ if (value instanceof Struct struct) {
 }
 ```
 
-**Ưu điểm:** Ánh xạ thủ công cho phép kiểm soát từng thuộc tính mà không phụ thuộc cơ chế tự tạo lớp `SQLData`.
+**Advantages:** Manual mapping gives full control over every attribute without relying on automatic `SQLData` instantiation.
 
-**Giới hạn:** Phải tự xác thực thứ tự, số lượng và kiểu thuộc tính. Trình điều khiển có thể trả một kiểu đối tượng chuyên biệt thay vì `Struct`; có driver không triển khai đầy đủ `getAttributes`. Các kiểu SQL lồng nhau, `ARRAY`, số thời gian hoặc `NULL` làm mã chuyển đổi phức tạp hơn. Nếu dùng ép kiểu `(String)` ở ví dụ, cần khớp chắc chắn metadata; nếu schema thay đổi thì nên báo lỗi rõ ràng thay vì ép kiểu mù quáng.
+**Limitations:** You must validate attribute order, count, and types yourself. Drivers might return a proprietary object type instead of `Struct`; some drivers do not fully implement `getAttributes`. Nested SQL types, `ARRAY`, numeric/temporal types, or `NULL` complicate conversion code. Using casts like `(String)` in the example requires matching metadata reliably; if the schema changes, raise a clear error rather than casting blindly.
 
-Ngoài ra, `Struct.getAttributes(Map<String,Class<?>>)` cho phép cung cấp map khi một thuộc tính bên trong là UDT có tên khác. Đây là công cụ hữu ích cho **nested structured types** khi driver hỗ trợ, không chỉ cho thuộc tính hai `String` đơn giản.
+Additionally, `Struct.getAttributes(Map<String,Class<?>>)` allows providing a map when an inner attribute is another named UDT. This is useful for **nested structured types** when supported by the driver, not just for simple two-`String` attributes.
 
-## 9. Kiểu riêng của DBMS không luôn được hỗ trợ qua type map
+## 9. DBMS-Specific Types Are Not Always Supported via Type Maps
 
-Tên gọi “SQL type tùy chỉnh” trong một dự án có thể bao gồm nhiều nhóm rất khác nhau:
+The phrase "custom SQL type" in a project can span very different categories:
 
-| Trường hợp | Có nên mặc định dùng `Connection.setTypeMap`? | Ghi chú |
+| Case | Should You Default to `Connection.setTypeMap`? | Notes |
 | --- | --- | --- |
-| SQL structured type/object type có tên, có mapping `SQLData` | **Có thể**, nếu driver hỗ trợ | Trường hợp chính của bài |
-| SQL distinct type có tên | **Có thể**, tùy driver và đặc tả DBMS | Kiểm tra mapping và chuyển kiểu thực tế |
-| PostgreSQL composite type | **Không mặc định** | pgJDBC thường có cơ chế `PGobject`/chuyển đổi riêng; không tự giả định hỗ trợ `SQLData` như Oracle |
-| PostgreSQL `jsonb`, `uuid`, enum | **Không mặc định** | Thường cần kiểu `OTHER`, getter/setter phù hợp hoặc API đặc thù driver |
-| MySQL `JSON` | **Không mặc định** | Không tương đương SQL object UDT cho type map chuẩn |
-| SQL Server table-valued parameter | **Không mặc định** | Có API và cấu trúc tham số riêng theo driver |
-| SQL `ARRAY` / giá trị mảng | **Không mặc định** | Xem `java.sql.Array` và API `createArrayOf`; driver hỗ trợ khác nhau |
-| Java enum hoặc JSON DTO phía ứng dụng | **Không** | Chỉ là kiểu Java; cần quyết định SQL type và cách serialize riêng |
+| Named SQL structured/object type with `SQLData` mapping | **Possible**, if supported by driver | Primary focus of this lesson |
+| Named SQL distinct type | **Possible**, depending on driver and DBMS spec | Verify mapping and actual type conversion |
+| PostgreSQL composite type | **Not by default** | pgJDBC typically uses `PGobject`/custom conversion; do not assume Oracle-like `SQLData` support |
+| PostgreSQL `jsonb`, `uuid`, enum | **Not by default** | Usually needs `Types.OTHER`, appropriate getters/setters, or driver-specific APIs |
+| MySQL `JSON` | **Not by default** | Not equivalent to a SQL object UDT for standard type maps |
+| SQL Server table-valued parameter | **Not by default** | Uses driver-specific parameter APIs and structures |
+| SQL `ARRAY` / array values | **Not by default** | See `java.sql.Array` and `createArrayOf`; driver support varies |
+| Application-side Java enum or JSON DTO | **No** | Purely Java types; require choosing SQL types and explicit serialization |
 
-Type map **không phải registry chung cho mọi serializer/deserializer**. Ví dụ thêm `map.put("JSONB", MyJsonData.class)` không đồng nghĩa `ResultSet.getObject` cho cột PostgreSQL `jsonb` sẽ tự trả `MyJsonData`.
+A type map **is not a universal registry for arbitrary serializers/deserializers**. For example, adding `map.put("JSONB", MyJsonData.class)` does not mean `ResultSet.getObject` on a PostgreSQL `jsonb` column will automatically return `MyJsonData`.
 
-Đối với các kiểu riêng:
+For proprietary types:
 
-1. Xem **kiểu thực tế** của cột và JDBC type mà driver báo.
-2. Thử API chuẩn `getObject`, `getObject(...,map)`, `Struct` hoặc `SQLData` khi phù hợp.
-3. Khi chuẩn không đủ, dùng API/documentation của driver hoặc chuyển đổi tường minh ở repository.
-4. Tránh tạo phụ thuộc driver một cách ngầm định trong toàn bộ tầng domain; cô lập logic chuyển đổi theo repository/adapter.
+1. Check the **actual column type** and the JDBC type reported by the driver.
+2. Test standard `getObject`, `getObject(...,map)`, `Struct`, or `SQLData` APIs where appropriate.
+3. When standards fall short, use driver APIs/documentation or explicit conversion in the repository.
+4. Avoid leaking driver dependencies implicitly across the domain layer; isolate conversion logic inside repositories or adapters.
 
-## 10. Tên kiểu, schema và vòng đời triển khai
+## 10. Type Names, Schemas, and Deployment Lifecycle
 
-Một nguyên nhân phổ biến của lỗi type map là **key không trùng với tên SQL type mà driver dùng**. Trong Oracle, `APP.ADDRESS_T` có thể khác `ADDRESS_T` nếu ánh xạ yêu cầu tên đầy đủ. Trong DBMS có quoted identifiers, chữ hoa/thường có thể trở nên quan trọng.
+A common cause of type-map failures is **keys not matching the SQL type name used by the driver**. In Oracle, `APP.ADDRESS_T` can differ from `ADDRESS_T` when mapping expects the qualified name. In DBMSs with quoted identifiers, uppercase/lowercase becomes significant.
 
-Có thể kiểm tra tên SQL type thật bằng `Struct.getSQLTypeName()`, hoặc tra metadata của DBMS/driver. Những điểm cần nhớ:
+You can check the real SQL type name with `Struct.getSQLTypeName()` or query DBMS/driver metadata. Key points to keep in mind:
 
-- Không để tên kiểu/schema tùy ý từ input người dùng đi vào câu SQL hay map cấu hình. Hãy dùng **danh sách cho phép** hoặc cấu hình được kiểm soát.
-- Tên key như `APP.ADDRESS_T` nên là hằng số hoặc cấu hình nhất quán, không tự đoán bằng cách thêm schema hiện tại ở mọi nơi.
-- Khi **đổi thứ tự thuộc tính** của SQL UDT, `SQLData.readSQL/writeSQL` phải được cập nhật đồng bộ. Đây là thay đổi hợp đồng dữ liệu, không phải chỉ đổi tên trường Java.
-- Khi **thêm thuộc tính**, phải cân nhắc tương thích giữa database schema, driver, lớp Java và phiên bản ứng dụng đang chạy song song.
-- Nếu metadata trả một SQL type khác so với dự kiến, nên báo lỗi chuyển đổi rõ ràng để phát hiện sai schema; đừng âm thầm đọc bằng vị trí của kiểu khác.
+- Never let arbitrary type or schema names from user input reach SQL statements or map configurations. Use an **allowlist** or controlled configuration.
+- Key names like `APP.ADDRESS_T` should be constants or consistent configuration values, not guessed by prepending the current schema everywhere.
+- When **reordering attributes** of a SQL UDT, `SQLData.readSQL`/`writeSQL` must be updated in lockstep. This is a data-contract change, not merely renaming Java fields.
+- When **adding attributes**, consider compatibility across database schema, driver, Java class, and concurrently running application versions.
+- If metadata reports a different SQL type than expected, raise a clear conversion error to catch schema drift; never silently read positions belonging to another type.
 
-### Xem metadata của SQL UDT
+### Inspecting SQL UDT Metadata
 
-JDBC `DatabaseMetaData` có các API kiểm tra UDT và thuộc tính:
+JDBC `DatabaseMetaData` provides APIs to inspect UDTs and attributes:
 
 ```java
 import java.sql.Connection;
@@ -501,60 +501,60 @@ public final class SqlTypeInspector {
 }
 ```
 
-Không phải driver nào cũng trả đầy đủ `getUDTs`/`getAttributes`. Có thể gặp kết quả rỗng do tham số catalog/schema, quyền truy cập metadata, kiểu SQL không được driver phân loại thành `Types.STRUCT` hoặc hạn chế implementation. **DDL/migration thực tế và tài liệu driver vẫn là nguồn xác minh chính.**
+Not every driver fully populates `getUDTs`/`getAttributes`. Empty results can occur due to catalog/schema arguments, metadata privileges, SQL types not classified by the driver as `Types.STRUCT`, or implementation limits. **Actual DDL/migrations and driver documentation remain the primary sources of truth.**
 
-## 11. Transaction, pool và quản lý lỗi
+## 11. Transactions, Pools, and Error Handling
 
-Ánh xạ type map không thay thế các nguyên tắc JDBC cơ bản:
+Type-map mapping does not replace core JDBC principles:
 
-| Tình huống | Nguyên tắc |
+| Scenario | Principle |
 | --- | --- |
-| Đọc một UDT | Đóng `ResultSet`, `PreparedStatement` và `Connection` đúng thời điểm |
-| Chỉnh `setTypeMap` trên kết nối pool | Khôi phục trạng thái map hoặc dùng map per-call; không để request sau kế thừa |
-| Ghi UDT và cập nhật các bảng liên quan | Dùng một `Connection`, `autoCommit=false` nếu cần transaction nguyên tử |
-| SQL `NULL` ở cột UDT | `getObject` có thể trả `null`; không ép kiểu trước khi kiểm tra |
-| Thuộc tính bên trong UDT bằng `NULL` | `readString`/`readBigDecimal` thường trả `null`; getter số nguyên nguyên thủy cần kiểm tra `SQLInput.wasNull()` |
-| Lỗi driver không hỗ trợ tính năng | Bắt `SQLFeatureNotSupportedException` khi thích hợp, kiểm tra API thay thế |
-| Lỗi ở thời điểm commit | Kết quả transaction có thể chưa rõ; cần đối chiếu bằng khóa nghiệp vụ trước khi retry |
+| Reading a UDT | Close `ResultSet`, `PreparedStatement`, and `Connection` promptly |
+| Modifying `setTypeMap` on a pooled connection | Restore map state or use a per-call map; never let subsequent requests inherit it |
+| Writing a UDT and updating related tables | Share one `Connection`, `autoCommit=false` when atomic transactions are needed |
+| SQL `NULL` in a UDT column | `getObject` may return `null`; never cast before checking |
+| Attribute inside a UDT is `NULL` | `readString`/`readBigDecimal` typically return `null`; primitive numeric getters require `SQLInput.wasNull()` |
+| Driver unsupported-feature error | Catch `SQLFeatureNotSupportedException` where appropriate and evaluate alternative APIs |
+| Failure at commit time | Transaction outcome may be unknown; reconcile using business keys before retrying |
 
-Một lớp `SQLData` không nên tự ý mở connection mới trong `readSQL` để tra cứu các thuộc tính khác: như vậy sẽ có tác dụng phụ về hiệu năng và ranh giới transaction, thậm chí có thể làm phát sinh vòng gọi. Hãy giữ `readSQL/writeSQL` tập trung vào **chuyển đổi thuộc tính tuần tự**, và đưa logic nghiệp vụ vào service/repository.
+A `SQLData` class must never open a new connection inside `readSQL` to query additional attributes: that causes performance side effects, breaks transaction boundaries, and risks recursive calls. Keep `readSQL`/`writeSQL` focused on **sequential attribute conversion**, and place business logic in services or repositories.
 
-Nếu phải ghi địa chỉ cùng một đơn hàng và lịch sử chỉnh sửa, hãy để **service sở hữu transaction**, các repository nhận cùng `Connection` hoặc đi qua transaction manager tương ứng. Một phương thức `setObject` thất bại không chứng minh mọi SQL khác trong transaction đã rollback; cần xử lý `commit/rollback` theo hợp đồng của DBMS.
+If an address must be saved alongside an order and audit history, let the **service own the transaction**, with repositories accepting the same `Connection` or going through the appropriate transaction manager. A failed `setObject` does not prove other SQL statements in the transaction rolled back; manage `commit/rollback` per the DBMS contract.
 
-## 12. Kiểm thử ánh xạ với driver thật
+## 12. Testing Mappings Against a Real Driver
 
-Để biết type map hoạt động như mong đợi, kiểm thử tích hợp trên DBMS và driver mục tiêu cần bao gồm:
+To verify the type map works as intended, integration tests on the target DBMS and driver should cover:
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Đọc hàng `101` có `APP.ADDRESS_T` | `getObject(column,map)` trả `AddressData` với hai thuộc tính đúng |
-| Đọc hàng `102` có địa chỉ SQL `NULL` | Không phát sinh `ClassCastException`; trả `null`/`Optional.empty()` đúng hợp đồng |
-| Đọc kiểu `Struct` không custom map | `getSQLTypeName` và `getAttributes` trả dữ liệu đúng hoặc phát hiện driver không hỗ trợ |
-| Viết lại UDT qua `createStruct` | Hai thuộc tính được lưu đúng thứ tự, không bị đảo `street` và `postal_code` |
-| Viết trực tiếp đối tượng `SQLData` | Chỉ thành công nếu driver hỗ trợ đường ghi; nếu không, có fallback rõ ràng |
-| Chuỗi Unicode và dấu tiếng Việt | Giá trị không bị lỗi mã hóa qua VARCHAR2 / JDBC |
-| Hai kết nối có map khác nhau | Không có ảnh hưởng chéo trong connection pool |
-| Lỗi khi khôi phục `setTypeMap` | Lỗi được ghi nhận; không trả kết nối bị ô nhiễm cấu hình mà không xử lý |
-| Thay đổi thứ tự thuộc tính SQL UDT | Test phát hiện sai mapping trước khi phát hành |
-| Nested UDT và thuộc tính `NULL` | `SQLInput.readObject`, `Struct.getAttributes(map)` và null được xử lý đúng nếu dùng |
-| Driver không hỗ trợ `getObject(..., map)` | Repository báo lỗi có ngữ cảnh hoặc chuyển sang adapter được hỗ trợ |
+| Read row `101` with `APP.ADDRESS_T` | `getObject(column,map)` returns `AddressData` with both attributes accurate |
+| Read row `102` with SQL `NULL` address | No `ClassCastException`; returns `null`/`Optional.empty()` per contract |
+| Read `Struct` without custom map | `getSQLTypeName` and `getAttributes` return accurate data or reveal lack of support |
+| Write UDT via `createStruct` | Both attributes stored in right order, without swapping `street` and `postal_code` |
+| Write `SQLData` object directly | Succeeds only if driver supports the write path; otherwise has a clear fallback |
+| Unicode and Vietnamese diacritics | Values suffer no encoding corruption through `VARCHAR2` / JDBC |
+| Two connections with different maps | No cross-contamination in the connection pool |
+| Failure while restoring `setTypeMap` | Error recorded; polluted connection is not silently returned to pool |
+| Reordering SQL UDT attributes | Tests detect mapping mismatch before release |
+| Nested UDT and `NULL` attributes | `SQLInput.readObject`, `Struct.getAttributes(map)`, and nulls work properly if used |
+| Driver lacks `getObject(..., map)` support | Repository throws contextual error or switches to supported adapter |
 
-**Kiểm thử mock `ResultSet` không đủ** để xác nhận driver thật có gọi `SQLData.readSQL`, tự tạo lớp có constructor rỗng hay hỗ trợ `Connection.createStruct`. Các tính năng UDT phụ thuộc nhiều vào driver, kiểu SQL và phiên bản DBMS.
+**Mocking `ResultSet` in unit tests is not enough** to prove the real driver invokes `SQLData.readSQL`, instantiates a class via a no-arg constructor, or supports `Connection.createStruct`. UDT features heavily depend on the driver, SQL type, and DBMS version.
 
-Với `BigDecimal`, ngày giờ, giá trị Unicode hoặc thuộc tính lồng nhau, nên kiểm tra **cả giá trị SQL lẫn đối tượng Java sau khi round-trip**. Đừng chỉ xác minh `getObject` không ném lỗi: hai chuỗi bị tráo vị trí vẫn có thể là hai `String` hợp lệ nhưng sai dữ liệu.
+For `BigDecimal`, date/time, Unicode values, or nested attributes, verify **both the SQL value and Java object after a round-trip**. Never check only that `getObject` throws no error: two swapped strings remain valid `String`s while holding wrong data.
 
-## 13. Checklist áp dụng
+## 13. Adoption Checklist
 
-Trước khi sử dụng type map của `Connection` trong dự án JDBC:
+Before using `Connection`'s type map in a JDBC project:
 
-1. **Xác định SQL type thật:** UDT có tên hay chỉ là kiểu riêng/JSON/enum? DBMS nào hỗ trợ?
-2. **Đọc hợp đồng thuộc tính:** tên schema, thứ tự, kiểu và khả năng `NULL` của từng thuộc tính.
-3. **Triển khai `SQLData`:** constructor công khai không tham số, `getSQLTypeName`, `readSQL`, `writeSQL` đúng thứ tự.
-4. **Cấu hình map rõ ràng:** lấy bản sao `getTypeMap`, thêm đúng tên type SQL và lớp Java tương ứng.
-5. **Chọn phạm vi:** dùng `getObject(column, map)` nếu có thể; nếu `setTypeMap`, khôi phục trạng thái khi xong.
-6. **Kiểm tra giá trị trả về:** xử lý SQL `NULL`, xác thực `instanceof` và đưa ra lỗi rõ nếu driver trả `Struct` thay vì `SQLData`.
-7. **Chọn đường ghi có hỗ trợ:** `setObject` với `SQLData` hoặc `Connection.createStruct`, nhưng thử nghiệm trên driver thật.
-8. **Quản lý transaction, connection pool, lỗi và metadata:** không để logic chuyển kiểu chi phối ranh giới nghiệp vụ.
-9. **Kiểm thử round-trip và schema evolution:** lỗi đảo thuộc tính, Unicode, null, nested type và phiên bản driver.
+1. **Identify the real SQL type:** Is it a named UDT or merely a proprietary type/JSON/enum? Which DBMS supports it?
+2. **Verify the attribute contract:** schema name, attribute order, types, and nullability of each attribute.
+3. **Implement `SQLData`:** public no-arg constructor, `getSQLTypeName`, `readSQL`, and `writeSQL` in exact order.
+4. **Configure the map explicitly:** copy `getTypeMap`, add the exact SQL type name and corresponding Java class.
+5. **Choose the right scope:** use `getObject(column, map)` when possible; if using `setTypeMap`, restore state afterward.
+6. **Validate return values:** handle SQL `NULL`, check `instanceof`, and raise clear errors if the driver returns `Struct` instead of `SQLData`.
+7. **Pick a supported write path:** `setObject` with `SQLData` or `Connection.createStruct`, tested on the real driver.
+8. **Manage transactions, connection pools, errors, and metadata:** never let type conversion dictate business boundaries.
+9. **Test round-trips and schema evolution:** swapped attributes, Unicode, nulls, nested types, and driver versions.
 
-**Ghi nhớ:** Type map của `Connection` là cơ chế JDBC giúp kết nối **tên kiểu SQL tùy chỉnh** với **lớp Java triển khai `SQLData`** khi driver hỗ trợ. Dùng `SQLInput/SQLOutput` để chuyển thuộc tính theo đúng thứ tự; dùng `ResultSet.getObject(column, map)` khi muốn ánh xạ cục bộ hoặc `setTypeMap` khi quản lý chặt chẽ trạng thái kết nối. Không coi type map là bộ chuyển đổi vạn năng cho mọi kiểu SQL nâng cao: luôn xác minh hợp đồng UDT, cách driver xử lý `Struct` và kết quả thực tế trên DBMS mục tiêu.
+**Remember:** `Connection`'s type map is the JDBC mechanism for linking **custom SQL type names** to **Java classes implementing `SQLData`** when supported by the driver. Use `SQLInput`/`SQLOutput` to convert attributes in exact order; use `ResultSet.getObject(column, map)` for local mapping or `setTypeMap` when tightly managing connection state. Do not treat the type map as a universal converter for all advanced SQL types: always verify the UDT contract, how the driver handles `Struct`, and actual results on the target DBMS.

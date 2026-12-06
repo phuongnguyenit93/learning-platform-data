@@ -1,641 +1,641 @@
-# Tổng hợp tiến độ mà không kéo mọi người vào một cuộc họp kéo dài
+# Synthesizing Progress Without Pulling Everyone into a Marathon Meeting
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích tại sao **tổng hợp tiến độ liên tục** cần thiết trong ứng phó sự cố, nhưng một cuộc họp kéo dài với toàn bộ kỹ sư thường không phải cách hiệu quả nhất để thực hiện.
-2. Thiết kế quy trình **báo cáo bất đồng bộ có cấu trúc** để Incident Commander (IC) và Scribe nắm được tác động, thay đổi mới, tiến độ các luồng, blocker, rủi ro và quyết định đang chờ.
-3. Tạo **bản tổng hợp dựa trên thay đổi** (delta-based update) thay vì yêu cầu từng người thuật lại toàn bộ những việc đã làm.
-4. Xác định **khi nào nên dùng chat/task board**, khi nào cần một cuộc đồng bộ ngắn với đúng người, và khi nào bridge thời gian thực là cần thiết vì mức rủi ro hoặc nhịp quyết định.
-5. Giữ thông tin nhất quán giữa nhiệm vụ, các luồng điều tra/giảm thiểu/truyền thông, SITREP, nhật ký quyết định và thông báo cho stakeholder.
-6. Xử lý báo cáo chậm, dữ kiện mâu thuẫn, công cụ mất kết nối, thay đổi ca trực và tình huống nhiều đội cùng tham gia mà không làm mất trách nhiệm hoặc kéo dài ảnh hưởng.
-7. Đánh giá chất lượng điều phối bằng **khả năng ra quyết định và bảo vệ thời gian xử lý**, không chỉ số cuộc họp hoặc số tin nhắn.
+1. Explain why **continuous progress synthesis** is vital in incident response, yet keeping all engineers in one long meeting is rarely the best way to achieve it.
+2. Design a **structured asynchronous reporting workflow** so the Incident Commander (IC) and Scribe capture impact, new deltas, workstream progress, blockers, risks, and pending decisions.
+3. Produce **delta-based summaries** instead of asking everyone to recount everything they did from scratch.
+4. Decide **when to use chat/task boards**, when to call a brief targeted sync with the right people, and when a real-time bridge is genuinely required due to risk or decision velocity.
+5. Keep information aligned across tasks, investigation/mitigation/communications streams, SITREPs, decision logs, and stakeholder notices.
+6. Handle late reports, conflicting data, tool outages, shift handoffs, and multi-team incidents without losing accountability or prolonging impact.
+7. Measure coordination quality by **decision velocity and protected engineering focus**, rather than meeting count or message volume.
 
-Bài học thuộc chương **Điều phối ứng phó** của năng lực **DEVOPS_INCIDENT_MANAGEMENT**. Mục tiêu lớn của năng lực này là quản lý sự cố dịch vụ từ phát hiện, phân cấp ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; truyền thông khẩn cấp, viết postmortem không đổ lỗi, cải tiến runbook và diễn tập. Bài này tập trung vào câu hỏi thực tế: **làm sao để IC nhìn thấy toàn cảnh mà các chuyên gia vẫn có thời gian khắc phục sự cố?**
+This lesson belongs to the **Response Coordination** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** competency. The broader goal is managing service incidents from detection, impact classification, and Incident Command organization through investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvements, and drills. This lesson addresses a practical question: **how does the IC maintain full visibility while specialists retain uninterrupted time to fix the incident?**
 
-> **Nguyên tắc cốt lõi:** **Không cần mọi người cùng có mặt để mọi người cùng có thông tin.** Mỗi đầu mối gửi bản cập nhật ngắn, có thể hành động vào một nguồn chung; IC/Scribe tổng hợp và chỉ triệu tập người cần thiết khi thật sự có quyết định, rủi ro hoặc phụ thuộc không thể giải quyết bất đồng bộ.
+> **Core Principle:** **Not everyone needs to be in the same room for everyone to share the same facts.** Each lead posts a brief, actionable update to one shared source; the IC/Scribe synthesizes and pulls people into a live call only when a decision, risk, or dependency cannot be resolved asynchronously fast enough.
 
-## 1. Vì sao cuộc họp cập nhật kéo dài có thể làm chậm khôi phục?
+## 1. Why Can Long Status Meetings Slow Recovery?
 
-Trong sự cố phức tạp, có nhiều việc quan trọng diễn ra cùng lúc:
+During a complex incident, many critical tasks run simultaneously:
 
-- Investigation kiểm tra log, trace và giả thuyết lỗi.
-- Operations đánh giá rollback, cô lập thành phần, chuyển traffic hoặc phương án giảm thiểu khác.
-- Nhóm database kiểm tra tính toàn vẹn giao dịch và backlog.
-- Communications chuẩn bị bản tin cho CS, quản lý, khách hàng hoặc đối tác.
-- IC sắp thứ tự ưu tiên, xử lý phụ thuộc và điều phối quyết định.
+- Investigation checks logs, traces, and failure hypotheses.
+- Operations evaluates rollbacks, component isolation, traffic shifts, or other mitigations.
+- Database team checks transaction integrity and backlogs.
+- Communications prepares notices for CS, leadership, customers, or partners.
+- IC prioritizes, clears dependencies, and coordinates decisions.
 
-Một phản xạ phổ biến là yêu cầu **mọi người ở lại bridge và lần lượt báo cáo**. Phương án này có ích khi nhóm phải ra quyết định nhanh trong một tình huống đang biến động, nhưng thường tạo ra chi phí không cần thiết khi phần lớn công việc là kiểm tra độc lập.
+A common reflex is telling **everyone to stay on the bridge and give round-robin updates**. That helps during rapidly shifting crises requiring instant decisions, yet creates heavy overhead when most active work consists of independent checks.
 
-### 1.1. Các chi phí dễ bị bỏ qua
+### 1.1. Frequently Overlooked Costs
 
-| Vấn đề | Biểu hiện trong cuộc họp | Ảnh hưởng đến ứng phó |
+| Problem | How It Shows Up in Calls | Impact on Response |
 | --- | --- | --- |
-| **Chuyển ngữ cảnh** | Kỹ sư phải ngừng phân tích trace để nghe báo cáo của năm nhóm khác | Chậm hoàn tất phép thử và giảm chất lượng tập trung. |
-| **Thông tin lặp** | Mỗi người kể lại từ đầu những gì đã nói ở cuộc họp trước | Tốn thời gian, dễ làm lệch các mốc sự kiện. |
-| **Nhiều người chờ một người** | Tất cả ngồi nghe khi một SME đang mở dashboard hoặc chờ query | Tạo hàng chờ giữa những công việc vốn có thể song song. |
-| **Không có đầu ra rõ** | Cuộc họp kết thúc nhưng chưa chốt owner, quyết định hoặc mốc báo | Cảm giác đã đồng bộ nhưng tiến độ thực chất không tăng. |
-| **Thông tin chỉ tồn tại trong lời nói** | Một quyết định quan trọng nằm trong hội thoại thoại | Người đến muộn không biết gì; timeline thiếu căn cứ. |
-| **Quá tải người chỉ huy** | IC vừa chủ trì, vừa hỏi từng người, vừa viết ghi chú và debug | Mất khả năng quan sát toàn bộ hệ thống và xử lý ưu tiên. |
-| **Trì hoãn thông tin khẩn** | Một kỹ sư chờ tới lượt báo cáo mới nói rủi ro dữ liệu | Làm chậm quyết định dừng/đảo ngược hành động nguy hiểm. |
+| **Context switching** | Engineers stop analyzing traces to listen to five unrelated teams report | Slows test completion and degrades deep focus. |
+| **Repeated history** | Each person retells from the beginning what was said on the previous round | Wastes time and invites timeline drift. |
+| **Many waiting on one** | Everyone sits idle while one SME loads a dashboard or waits on a query | Serializes work that could run in parallel. |
+| **Unclear outputs** | Call ends without locked owners, decisions, or report-back checkpoints | Feels synchronized while real progress stalls. |
+| **Verbal-only decisions** | Key decisions happen only in spoken audio | Latecomers miss them; timeline lacks rationale. |
+| **Commander overload** | IC moderates, interrogates everyone, takes notes, and debugs simultaneously | Loses systemic awareness and priority control. |
+| **Delayed urgent alerts** | An engineer waits for their round-robin turn to mention data risk | Delays halting or reverting hazardous actions. |
 
-Vấn đề **không phải “họp luôn xấu”**. Vấn đề là dùng cuộc họp chung để làm việc mà **một bản cập nhật có cấu trúc hoặc một trao đổi nhỏ với đúng người** sẽ làm tốt hơn.
+The issue **is not "meetings are always bad."** The issue is using an all-hands call for status gathering that **a structured written update or a small targeted sync** handles far better.
 
-### 1.2. Thay đổi câu hỏi điều phối
+### 1.2. Changing the Coordination Questions
 
-Thay vì hỏi tuần tự: “Từng người đã làm gì từ nãy đến giờ?”, IC nên hỏi:
+Instead of asking sequentially: "What has everyone been doing since earlier?", the IC should ask:
 
-1. **Tác động người dùng đã thay đổi chưa?** Ở đâu, khi nào, nguồn nào xác minh?
-2. **Phát hiện mới nào làm đổi mục tiêu hoặc phương án?**
-3. **Có thao tác production đang chạy hoặc rủi ro mới phải xử lý ngay không?**
-4. **Việc nào bị chặn, ai cần quyết định hoặc cung cấp nguồn lực?**
-5. **Lần kiểm tra tiếp theo khi nào? Ai chịu trách nhiệm?**
+1. **Has user impact changed?** Where, when, and confirmed by which source?
+2. **Which new finding alters our objectives or options?**
+3. **Is any production change running, or did a new risk appear requiring immediate action?**
+4. **What is blocked, and who must decide or supply resources?**
+5. **When is the next check, and who owns it?**
 
-Năm câu hỏi định hướng **quyết định và kết quả**. Chúng có thể được trả lời từ một bảng tiến độ đã cập nhật và một bản SITREP ngắn mà không buộc tất cả dừng việc.
+These five questions orient around **decisions and outcomes**. An updated progress board and a concise SITREP answer them without halting everyone's work.
 
-## 2. Chọn đúng cơ chế: bất đồng bộ, đồng bộ ngắn hay bridge liên tục?
+## 2. Picking the Right Mode: Async, Targeted Sync, or Continuous Bridge?
 
-**Bất đồng bộ (asynchronous)** nghĩa là người thực hiện gửi cập nhật vào kênh hoặc bản ghi mà người khác có thể đọc và xử lý không cần cùng có mặt trong một thời điểm. **Đồng bộ (synchronous)** nghĩa là các vai trò tương tác trực tiếp qua cuộc gọi hoặc trao đổi thời gian thực để giải quyết việc đang cần phối hợp tức thì.
+**Asynchronous** means contributors post updates to a channel or record that others read and act upon without needing simultaneous presence. **Synchronous** means roles interact live on a call or real-time thread to resolve tightly coupled coordination needs immediately.
 
-Không nên coi bất đồng bộ là mục tiêu tuyệt đối. Chọn cách phù hợp theo **thời gian cần quyết định, mức độ phụ thuộc và nguy cơ nếu chậm**.
+Do not treat asynchronous work as dogma. Pick the mode matching **decision urgency, dependency coupling, and cost of delay**.
 
-| Tình huống | Cách phù hợp thường gặp | Vì sao? |
+| Situation | Typically Fitting Mode | Why? |
 | --- | --- | --- |
-| Kiểm tra giả thuyết bằng truy vấn log chỉ đọc | Task board và báo kết quả bất đồng bộ | Một chuyên gia có thể làm liên tục, báo kết quả khi đủ dữ liệu. |
-| Kiểm tra backlog hoặc synthetic sau mitigation | Báo trạng thái theo mốc và thông báo ngay khi xấu đi | Có thời gian quan sát, không cần họp liên tục. |
-| Hai người đang định thay đổi cùng tài nguyên production | Đồng bộ trực tiếp ngắn giữa Ops/owner/IC hoặc người có thẩm quyền | Cần chốt thứ tự, trách nhiệm và điều kiện dừng trước khi thực thi. |
-| Nghi ngờ mất dữ liệu hoặc lộ thông tin nhạy cảm đang diễn ra | Báo khẩn và tập hợp ngay vai trò có thẩm quyền qua kênh phù hợp | Chờ đến bản tổng hợp định kỳ có thể nguy hiểm. |
-| IC cần chọn giữa rollback và failover với rủi ro trái chiều | Cuộc quyết định ngắn, đúng SME và người phê duyệt | Có phụ thuộc cần so sánh ngay, không nên tổ chức họp toàn công ty. |
-| Comms chuẩn bị cập nhật CS theo SITREP đã xác minh | Phối hợp bất đồng bộ, xin duyệt theo quy trình | Không cần kéo cả nhóm debug vào việc biên tập nội dung. |
-| Sự cố có nhiều nhánh thao tác liên tục gây rủi ro chồng chéo | Bridge thời gian thực cho nhóm thực sự điều phối thao tác | Cần liên lạc tức thì; vẫn phải có Scribe ghi quyết định. |
-| Giao ca sau khi hệ thống ổn định hơn | Handoff có văn bản, ACK và trao đổi ngắn nếu cần | Giữ ngữ cảnh mà không bắt toàn bộ đội nghe bàn giao. |
+| Testing hypotheses via read-only log queries | Task board and async progress reports | One specialist works uninterrupted and reports once data suffices. |
+| Checking backlogs or synthetics post-mitigation | Milestone status reports plus immediate alert if worsening | Needs observation time, not continuous voice presence. |
+| Two teams about to edit the same production resource | Brief direct sync among Ops/owners/IC or approver | Must lock sequence, owner, and stop criteria before executing. |
+| Suspected ongoing data loss or sensitive exposure | Immediate alert and live huddle of authorized roles via proper channel | Waiting for periodic synthesis is dangerous. |
+| IC deciding between rollback and failover with competing risks | Brief decision call with exact SMEs and approvers | Tightly coupled trade-offs; do not invite the entire company. |
+| Comms preparing CS update from verified SITREP | Async coordination and workflow approval | No reason to pull debugging engineers into copyediting. |
+| Multi-stream incident with rapid overlapping interventions | Real-time bridge for the subset actively coordinating edits | Needs instant alignment; Scribe must still log decisions. |
+| Shift handoff once system stabilizes | Written handoff packet, ACK, plus brief sync if needed | Preserves context without forcing the whole team to listen. |
 
-**Quy tắc quyết định:** Nếu người nhận có thể đọc một thông điệp, thực hiện nhiệm vụ và báo kết quả mà không ảnh hưởng an toàn hay chậm quyết định trọng yếu, **ưu tiên bất đồng bộ**. Nếu phải thương lượng thứ tự thao tác, phê duyệt, chốt rủi ro hoặc ra quyết định trong thời gian rất ngắn, **dùng đồng bộ có mục tiêu rõ**.
+**Decision rule:** If recipients can read a message, execute a task, and report results without harming safety or delaying critical decisions, **prefer asynchronous**. If you must negotiate sequence, clear approvals, weigh conflicting risks, or decide within tight seconds/minutes, **use a tightly scoped synchronous call**.
 
-## 3. Điều kiện tiên quyết để tổng hợp bất đồng bộ có hiệu quả
+## 3. Prerequisites for Effective Asynchronous Synthesis
 
-Một nhóm chỉ có thể giảm họp khi **thông tin đủ dễ tìm và đáng tin**. Nếu thiếu bản ghi chuẩn, mọi người lại phải gọi nhau để biết tình hình.
+A team can cut meetings only when **information is easy to find and trustworthy**. Without canonical records, responders naturally start calling each other just to learn what is going on.
 
-### 3.1. Một nguồn trạng thái chung
+### 3.1. One Shared Source of Status
 
-Tối thiểu cần có:
+At minimum, maintain:
 
-- **Incident ID chuẩn:** liên kết tất cả hành động, phát hiện, quyết định và thông báo tới cùng một sự cố.
-- **Kênh Incident Command:** nơi phát hành các quyết định và thay đổi ảnh hưởng quan trọng.
-- **Incident record / timeline:** nơi giữ lịch sử bền vững với timestamp, người thao tác và liên kết bằng chứng.
-- **SITREP hiện hành:** bức tranh tóm tắt tác động, severity, state, điều đã biết/chưa biết, mục tiêu và lần cập nhật tiếp theo.
-- **Action board:** nhiệm vụ có owner đã ACK, đầu ra cần báo, `report_by`, trạng thái, phụ thuộc và blocker.
-- **Danh sách vai trò:** IC, Ops, Investigation, Comms, Scribe/Timeline Keeper, các SME và người dự phòng.
-- **Quy tắc khẩn:** trigger nào phải thông báo ngay dù chưa đến lịch.
+- **Canonical incident ID:** links every action, finding, decision, and notice to the same incident.
+- **Incident Command channel:** where decisions and major impact shifts are announced.
+- **Incident record / timeline:** durable history with timestamps, actors, and evidence links.
+- **Current SITREP:** snapshot of impact, severity, state, knowns/unknowns, objectives, and next update time.
+- **Action board:** tasks with ACKed owners, expected deliverables, `report_by`, state, dependencies, and blockers.
+- **Role roster:** IC, Ops, Investigation, Comms, Scribe/Timeline Keeper, SMEs, and backups.
+- **Immediate triggers:** conditions requiring instant reporting ahead of schedule.
 
-Sự khác nhau giữa các thành phần:
+How components differ:
 
-| Thành phần | Là nguồn chuẩn cho điều gì? | Không nên dùng thay cho |
+| Component | Source of Truth For | Should Not Replace |
 | --- | --- | --- |
-| Incident record | ID, severity/state chính thức, timeline, liên kết | Chat làm lịch sử duy nhất. |
-| Action board | Ai đang làm gì, task nào chờ, báo lại khi nào | Một chuỗi @mention không có ACK. |
-| SITREP | Tình hình hiện tại và mục tiêu ứng phó | Mọi dòng log hoặc cuộc họp kéo dài. |
-| Decision log | Quyết định, căn cứ, thẩm quyền, người thực hiện | Tin “đã thống nhất” không có điều kiện và timestamp. |
-| Kênh điều phối | Trao đổi cần phối hợp, cảnh báo khẩn, công bố bản tóm tắt | Các thread debug riêng lẻ không có điểm quy về. |
-| Kênh truyền thông | Thông điệp đã duyệt cho từng nhóm nhận | Kênh kỹ thuật chứa giả thuyết hoặc thông tin nhạy cảm. |
+| Incident record | ID, official severity/state, timeline, links | Chat as the sole durable history. |
+| Action board | Who owns what, what waits, when reports arrive | Un-ACKed `@mention` threads. |
+| SITREP | Current situation and response objectives | Full log dumps or marathon meetings. |
+| Decision log | Decisions, rationale, authority, executors | Verbal "agreed" notes lacking boundaries and timestamps. |
+| Coordination channel | Cross-stream alignment, urgent alerts, summary posts | Disconnected debug threads with no convergence. |
+| Communications channel | Approved audience bulletins | Technical channels holding speculation or sensitive data. |
 
-**Một nguồn sự thật không có nghĩa một màn hình duy nhất.** Có thể dùng công cụ quản lý incident, ticket, chat và dashboard, miễn mỗi loại thông tin có nơi có thẩm quyền và được liên kết rõ. Nếu nhiều công cụ có thể sửa severity hoặc trạng thái, cần thống nhất nguồn nào quyết định cuối cùng.
+**One source of truth does not mean one single screen.** You may combine incident tools, tickets, chat, and dashboards—so long as each data type has one authoritative home and clear cross-links. If multiple tools can edit severity or state, define which one wins.
 
-### 3.2. Một đầu mối cho mỗi workstream
+### 3.2. One Consolidator per Workstream
 
-Các nhánh Investigation, Mitigation, Communications và chuyên gia phụ thuộc có thể có nhiều người. Nhưng IC chỉ cần **một người tổng hợp kết quả cho mỗi nhánh**.
+Investigation, Mitigation, Communications, and dependency specialists may involve many engineers. Yet the IC needs only **one person synthesizing findings per stream**.
 
-Ví dụ:
+For example:
 
-- Investigation Lead lấy kết quả từ SRE, Backend, DB và báo một câu kết luận có bằng chứng.
-- Operations Lead tổng hợp phương án, thao tác đã thực thi, hiệu quả và rủi ro.
-- Communications Lead nhận SITREP đã thống nhất để phát thông tin đúng người.
-- Scribe cập nhật timeline và tổng hợp thay đổi cho IC.
+- Investigation Lead gathers findings from SRE, Backend, and DB, delivering one evidence-backed conclusion.
+- Operations Lead synthesizes options, executed changes, effectiveness, and risks.
+- Communications Lead consumes the aligned SITREP to inform right audiences.
+- Scribe updates the timeline and compiles change digests for the IC.
 
-Không yêu cầu mười kỹ sư cùng trả lời lần lượt trong kênh chính nếu đã có một owner tổng hợp. Các SME vẫn báo **ngay** khi phát hiện rủi ro hoặc bằng chứng thay đổi quyết định, không đợi đầu mối tổng hợp nếu sự chậm trễ gây nguy hiểm.
+Do not ask ten engineers to report sequentially in the main channel when a stream lead can consolidate. SMEs still escalate **immediately** upon spotting hazards or decision-changing evidence—never waiting on a consolidator if delay creates danger.
 
-### 3.3. ACK người chịu trách nhiệm
+### 3.3. Explicitly ACK Progress Owners
 
-“Đã tag” hoặc “đã đưa tên lên bảng” không chứng minh một đầu mối đã nhận việc. Giao trách nhiệm tổng hợp như một task:
+"@mentioning" or "putting a name on a board" does not prove someone accepted synthesis duty. Assign progress ownership explicitly:
 
 ```text
 [ASSIGN PROGRESS OWNER] INC-20260416-0042 | 09:16 ICT
-@investigation-lead: Tổng hợp phát hiện của Gateway, Payments và DB.
-Đầu ra: thay đổi mới về tác động/giả thuyết, bằng chứng, blocker,
-        câu hỏi cần IC/Ops quyết định.
-Báo lại: 09:23 ICT hoặc NGAY nếu phát hiện nguy cơ mất/ghi trùng dữ liệu.
-Xin [ACK INVESTIGATION PROGRESS] hoặc [DECLINE].
+@investigation-lead: Consolidate findings from Gateway, Payments, and DB.
+Output: deltas on impact/hypotheses, evidence, blockers,
+        and questions needing IC/Ops decisions.
+Report back: 09:23 ICT or IMMEDIATELY upon signs of data loss/duplication.
+Please [ACK INVESTIGATION PROGRESS] or [DECLINE].
 ```
 
-Người nhận cần phản hồi. Nếu chưa ACK, ghi `PENDING_ACK` và gọi backup hoặc chỉ định người tạm theo runbook. **Không giảm họp khi chẳng ai chịu trách nhiệm truyền thông tin giữa các nhóm.**
+The assignee must reply. Until ACKed, mark `PENDING_ACK` and page backup or assign interim coverage per runbook. **Never cut meetings if nobody is accountable for moving information across teams.**
 
-## 4. Mẫu cập nhật tối thiểu: chỉ báo điều có ích cho quyết định
+## 4. Minimal Update Template: Report Only What Helps Decisions
 
-Mỗi owner nên gửi một thông điệp đủ ngắn để đọc nhanh, nhưng đủ chi tiết để người khác không phải gọi hỏi lại. Một mẫu thực dụng là **DELTA – IMPACT – NEXT – HELP**:
+Each owner sends an update short enough to scan quickly yet complete enough to prevent follow-up pings. A practical pattern is **DELTA – IMPACT – NEXT – HELP**:
 
-1. **DELTA:** từ lần trước đã thay đổi điều gì?
-2. **IMPACT:** thay đổi đó ảnh hưởng mục tiêu, người dùng hoặc rủi ro ra sao?
-3. **NEXT:** đang làm gì tiếp, đầu ra nào cần kiểm chứng và khi nào báo lại?
-4. **HELP:** đang bị chặn, cần người/approval/quyết định nào?
+1. **DELTA:** what changed since the last report?
+2. **IMPACT:** how does that change affect objectives, users, or risks?
+3. **NEXT:** what happens next, what output needs verifying, and when is the next report?
+4. **HELP:** what is blocked, and which person/approval/decision is needed?
 
-Kèm các trường định danh và mức chắc chắn để tránh nhầm:
+Attach identifiers and certainty labels to prevent confusion:
 
-- Incident ID, task ID/workstream, owner và `as_of` có múi giờ.
-- **State:** IN_PROGRESS, BLOCKED, VERIFYING, DONE hoặc trạng thái công cụ tương đương.
-- **Evidence:** link dashboard/timeline/query đã được kiểm soát quyền; cửa sổ dữ liệu và mẫu số khi dùng metric.
-- **Confidence:** phân biệt CONFIRMED / ESTIMATED / HYPOTHESIS / UNKNOWN.
-- `report_by` hoặc mốc kiểm tra tiếp, cùng trigger báo ngay.
+- Incident ID, task ID/workstream, owner, and timezone-aware `as_of`.
+- **State:** `IN_PROGRESS`, `BLOCKED`, `VERIFYING`, `DONE`, or tool equivalent.
+- **Evidence:** permission-controlled dashboard/timeline/query links; data window and denominator for metrics.
+- **Confidence:** separate `CONFIRMED` / `ESTIMATED` / `HYPOTHESIS` / `UNKNOWN`.
+- `report_by` or next check time, plus immediate-escalation triggers.
 
-### 4.1. Một thông điệp tốt
+### 4.1. A Strong Progress Update
 
 ```text
 [PROGRESS][INV-03] INC-20260416-0042 | as of 09:23 ICT
 Owner: @db-oncall | State: IN_PROGRESS
-DELTA: Đối soát 40 request timeout APAC; 6 request đã commit ở backend.
-IMPACT: Retry/replay thiếu kiểm soát có thể gây ghi trùng; chưa khẳng định
-        có giao dịch bị ghi trùng trong toàn bộ tập khách hàng.
-EVIDENCE: <đường dẫn kiểm tra có quyền>, mẫu 09:09–09:16 ICT.
-NEXT: Kiểm tra idempotency và callback backlog; báo lại trước 09:33.
-HELP: Cần @queue-oncall cấp dữ liệu callback theo quy trình được phép.
-URGENT: Báo IC/Ops ngay nếu thấy dấu hiệu ghi trùng hoặc mất dữ liệu.
+DELTA: Reconciled 40 APAC timed-out requests; 6 committed on backend.
+IMPACT: Uncontrolled retry/replay risks duplicate writes; cannot yet confirm
+        whether duplicates exist across the entire customer set.
+EVIDENCE: <authorized check link>, sample 09:09–09:16 ICT.
+NEXT: Checking idempotency and callback backlog; report back before 09:33.
+HELP: Need @queue-oncall to supply callback data via approved process.
+URGENT: Notify IC/Ops immediately if signs of duplicate writes or data loss appear.
 ```
 
-IC đọc trong một lượt để biết phải **giữ guardrail không replay**, ai đang làm rõ và blocker cần xử lý. Không cần gọi cả nhóm DB vào bridge chỉ để nghe lại các con số.
+The IC reads this in one pass and knows to **keep the no-replay guardrail**, who is clarifying it, and what blocker needs clearing—no need to drag the entire DB team onto a bridge just to read out numbers.
 
-### 4.2. Một thông điệp không hữu ích
+### 4.2. An Unhelpful Update
 
 ```text
-09:23 @db-oncall: Vẫn đang xem DB, chưa có gì mới.
+09:23 @db-oncall: Still checking DB, nothing new yet.
 ```
 
-Tin này có thể đúng nhưng chưa giúp ra quyết định: không rõ đã xem gì, còn blocker nào, rủi ro nào chưa giải quyết hay lúc nào có tin tiếp. Có thể sửa thành:
+This may be true, yet gives zero decision support: unclear what was checked, what blockers exist, what risks remain open, or when news comes next. Improve to:
 
 ```text
 [PROGRESS][INV-03] INC-20260416-0042 | 09:23 ICT
-DELTA: Chưa có kết luận mới đã xác minh kể từ 09:18.
-Đã làm: Thu thập mẫu timeout; đang chờ đối soát với backend transaction.
-Blocker: Quyền callback log chưa có; @queue-oncall đang xử lý.
-Guardrail giữ nguyên: chưa replay khi idempotency chưa xác minh.
-Báo lại: 09:33 ICT; báo ngay nếu phát hiện bất nhất dữ liệu.
+DELTA: No new verified conclusions since 09:18.
+Done: Collected timeout sample; awaiting backend transaction cross-check.
+Blocker: Missing callback log permissions; @queue-oncall working on it.
+Guardrail unchanged: no replay before idempotency verified.
+Report back: 09:33 ICT; notify immediately on data inconsistency.
 ```
 
-**Không có kết luận mới** vẫn là một trạng thái có giá trị nếu gắn với hành động, rào cản và mốc tiếp theo.
+**"No new conclusion"** remains valuable when paired with work done, blockers, and the next checkpoint.
 
-### 4.3. Không yêu cầu mọi người viết nhật ký hoạt động
+### 4.3. Do Not Ask Responders to Write Activity Diaries
 
-Một bản tổng hợp tiến độ không cần mọi bước như “mở dashboard”, “đọc 20 dòng log”, “gõ lệnh grep”. Chỉ đưa lên khi bước đó thay đổi **mức chắc chắn, kết quả, rủi ro, blocker hoặc hành động**. Chi tiết kỹ thuật nằm ở ghi chú điều tra hoặc log công cụ, có thể liên kết.
+A progress update does not need steps like "opened dashboard," "read 20 log lines," or "ran grep." Surface an item only when it changes **confidence, outcomes, risks, blockers, or actions**. Granular technical traces live in investigation notes or tool logs, linked as needed.
 
-| Nên đưa vào kênh chính | Có thể giữ trong nhánh kỹ thuật |
+| Belongs in Primary Channel | Can Stay in Technical Sub-Threads |
 | --- | --- |
-| Tác động mới được xác minh hoặc mở rộng | Toàn bộ log thô, trace dài, query thử nghiệm |
-| Giả thuyết đã bị bác bỏ, dữ kiện mới chọn phương án | Danh sách mọi ý tưởng chưa kiểm tra |
-| Quyết định có thẩm quyền và điều kiện dừng | Tranh luận nhỏ về câu lệnh chưa được giao thực hiện |
-| Thao tác production, phạm vi, kết quả trước/sau | Từng dòng tiến trình của script nếu đã có job link |
-| Blocker cần IC/Ops xử lý | Chi tiết làm việc riêng không ảnh hưởng quyết định |
-| Phát hiện an ninh/dữ liệu theo đường phù hợp | Bằng chứng nhạy cảm trong kênh hạn chế riêng |
+| Newly verified or expanding impact | Raw log dumps, long traces, exploratory queries |
+| Disproven hypotheses, evidence picking options | Brainstormed list of untested ideas |
+| Authorized decisions and stop criteria | Minor syntax debates on unapproved commands |
+| Production changes, scope, before/after results | Line-by-line script output when a job link exists |
+| Blockers needing IC/Ops action | Private work details not affecting shared decisions |
+| Appropriately scoped security/data findings | Sensitive evidence inside restricted-access channels |
 
-## 5. Tổng hợp theo tầng: chuyên gia → đầu mối luồng → IC → Communications
+## 5. Tiered Synthesis: SME → Stream Lead → IC → Communications
 
-Để tránh IC nhận hàng trăm thông điệp, dùng **tổng hợp phân tầng**. Mỗi tầng chỉ nâng thông tin **có ích cho tầng kế tiếp**.
+To prevent flooding the IC with hundreds of pings, use **tiered synthesis**. Each tier elevates only what **helps the next tier decide**.
 
 ```mermaid
 flowchart TD
-    A1["SME Gateway: error rate / routing"] --> I["Investigation Lead: phát hiện có chứng cứ"]
-    A2["SME DB: transaction integrity"] --> I
-    A3["SME Payments: retry / version"] --> I
-    B1["Operator: thay đổi production"] --> O["Operations Lead: hành động và kết quả"]
-    B2["Verifier: synthetic / backlog"] --> O
+    A1["Gateway SME: error rate / routing"] --> I["Investigation Lead: evidence-backed findings"]
+    A2["DB SME: transaction integrity"] --> I
+    A3["Payments SME: retry / version"] --> I
+    B1["Operator: production change"] --> O["Operations Lead: actions and outcomes"]
+    B2["Verifier: synthetics / backlog"] --> O
     I --> S["Scribe: timeline, action board, delta digest"]
     O --> S
-    S --> IC["Incident Commander: mục tiêu, quyết định, SITREP"]
-    IC --> C["Communications Lead: thông tin đã xác minh và duyệt"]
-    C --> D["CS / stakeholder / status page"]
-    D -->|"Phản ánh người dùng có giá trị"| IC
-    IC -->|"Ưu tiên, quyết định, blocker"| I
-    IC -->|"Phương án và giới hạn"| O
+    S --> IC["Incident Commander: objectives, decisions, SITREP"]
+    IC --> C["Communications Lead: verified, approved updates"]
+    C --> D["CS / stakeholders / status page"]
+    D -->|"Valuable user reports"| IC
+    IC -->|"Priorities, decisions, blockers"| I
+    IC -->|"Options and guardrails"| O
 ```
 
-### 5.1. Quy trình tổng hợp một vòng
+### 5.1. One Cycle of Synthesis
 
-**Bước 1 — Thu bản cập nhật tại điểm báo của từng owner.** Không phát lời gọi “mọi người report” vào toàn kênh. Dùng task board, thông điệp tự động nhắc đúng owner hoặc các thread theo nhánh. Mỗi owner gửi **delta**, kết quả và blocker.
+**Step 1 — Collect updates at each owner's report-back point.** Do not yell "everyone report status!" into the main room. Use the task board, targeted bot reminders, or stream threads. Owners send **deltas**, outcomes, and blockers.
 
-**Bước 2 — Scribe hoặc người tổng hợp rà soát.** Đọc các cập nhật có timestamp, kiểm tra nguồn, loại bỏ lặp, đối chiếu task ID, đánh dấu báo cáo chưa tới và vấn đề cần hỏi lại. Scribe không tự biến giả thuyết thành kết luận.
+**Step 2 — Scribe or synthesizer reviews.** Read timestamped updates, verify sources, deduplicate, match task IDs, flag overdue reports, and note gaps needing follow-up. The Scribe never turns hypotheses into conclusions on their own.
 
-**Bước 3 — Lập bản tóm tắt ngắn cho IC.** Gộp tình hình theo mục tiêu, không theo tên người phát biểu: tác động, phát hiện mới, mitigation đang chạy, mức hiệu quả, quyết định chờ, rủi ro và lần cập nhật tiếp theo.
+**Step 3 — Draft a brief summary for the IC.** Group status by objective rather than by speaker: impact, new findings, active mitigations, effectiveness, pending decisions, risks, and next update checkpoint.
 
-**Bước 4 — IC xác nhận ưu tiên và quyết định.** IC trả lời việc nào tiếp tục, việc nào dừng, ai nhận blocker, có cần cuộc đồng bộ ngắn hoặc escalation không. Nếu không có quyết định mới, IC xác nhận giữ hướng đi.
+**Step 4 — IC confirms priorities and decisions.** IC decides what continues, what stops, who clears blockers, and whether a targeted sync or escalation is required. If direction holds steady, IC confirms staying the course.
 
-**Bước 5 — Cập nhật SITREP và timeline.** Bản tổng hợp có `as_of`, bản cũ được lưu, quyết định có người chốt và đường dẫn. Các action owner nhận điều chỉnh qua cùng nguồn.
+**Step 5 — Update SITREP and timeline.** Summary carries `as_of`, prior versions remain archived, and decisions record approvers and links. Task owners pick up adjustments from the same source.
 
-**Bước 6 — Comms lấy phần đã được xác minh.** Tin cho CS, quản lý và khách hàng được soạn theo mức chi tiết, quyền và lịch đã cam kết. Không chuyển nguyên giả thuyết debug ra bên ngoài.
+**Step 6 — Comms pulls verified facts.** CS, leadership, and customer messages follow tailored detail levels, approvals, and committed schedules. Never push raw debugging hypotheses externally.
 
-### 5.2. Tổng hợp theo “ngoại lệ và quyết định” (management by exception)
+### 5.2. Management by Exception and Decisions
 
-Nếu một nhánh đang tiến triển bình thường theo kế hoạch, IC không cần nghe mọi bước trung gian. Đầu mối chủ động báo khi có:
+When a stream progresses smoothly on plan, the IC does not need every intermediate step. Leads proactively escalate whenever:
 
-- Tác động hoặc severity thay đổi.
-- Dữ kiện làm đổi giả thuyết, mục tiêu hoặc phương án.
-- Rủi ro mới, điều kiện dừng hoặc yêu cầu hỗ trợ.
-- Task trễ, thiếu owner, phụ thuộc bị chặn hoặc xung đột thao tác.
-- Thao tác production đã thực hiện và kết quả đo khác dự kiến.
-- Tiêu chí khôi phục đạt/chưa đạt với bằng chứng.
+- Impact or severity shifts.
+- Facts alter hypotheses, objectives, or mitigation options.
+- New risks, stop conditions, or help requests emerge.
+- Tasks slip, lack ACKed owners, hit blocked dependencies, or face edit conflicts.
+- Executed production changes measure differently than expected.
+- Recovery criteria pass or fail with evidence.
 
-**Quản lý theo ngoại lệ không đồng nghĩa bỏ báo cáo định kỳ.** Owner vẫn báo tại `report_by`, kể cả không có thay đổi quan trọng; chỉ cần báo ngắn thay vì thuật lại toàn bộ công việc.
+**Management by exception does not mean skipping scheduled check-ins.** Owners still report at `report_by` even with no major changes—keeping it brief instead of narrating everything.
 
-### 5.3. Scribe không phải người quyết định kỹ thuật
+### 5.3. The Scribe Is Not the Technical Decision-Maker
 
-Scribe có thể gộp:
+The Scribe may assemble:
 
 ```text
 [DIGEST DRAFT] INC-20260416-0042 | as of 09:25 ICT
-Impact: Checkout APAC vẫn lỗi, chưa xác minh khôi phục.
+Impact: APAC checkout still failing; recovery unverified.
 Investigation:
-  - Confirmed: Gateway 5xx ~16% request (09:19–09:23); synthetic lỗi.
-  - New: Một số timeout đã commit, chưa biết tỷ lệ toàn bộ.
+  - Confirmed: Gateway 5xx ~16% of requests (09:19–09:23); synthetics failing.
+  - New: Some timeouts committed; overall proportion unknown.
 Mitigation:
-  - Dừng rollout đã hoàn tất; đang đánh giá traffic shift.
-  - Chưa có hành động được duyệt để replay callback.
+  - Rollout pause completed; evaluating traffic shift.
+  - No approved action to replay callbacks.
 Blockers:
-  - INV-03 cần queue-oncall truy xuất callback theo quyền.
+  - INV-03 needs authorized callback access from queue-oncall.
 Decisions needed:
-  - D-04: có cho chuyển traffic từng phần không, sau khi kiểm tra capacity?
+  - D-04: approve partial traffic shift after capacity check?
 Next:
-  - Ops báo trước 09:28; DB báo trước 09:33.
-  - SITREP kế tiếp 09:35.
-Nguồn: <action board> <timeline> <metrics>
+  - Ops reports before 09:28; DB reports before 09:33.
+  - Next SITREP 09:35.
+Sources: <action board> <timeline> <metrics>
 ```
 
-Sau đó IC kiểm chứng phần liên quan và công bố bản chính thức. **Một bản nháp tổng hợp không được tự động xem là quyết định hoặc xác nhận đã phục hồi**.
+The IC then verifies relevant points and publishes the official version. **A synthesis draft must never automatically count as an approved decision or recovery confirmation.**
 
-## 6. Một bản tổng hợp tiến độ cần chứa gì?
+## 6. What Must a Progress Digest Contain?
 
-Một bản **progress digest** hữu ích cho Incident Command có thể nằm trong 8–15 dòng, tùy độ phức tạp:
+An actionable Incident Command **progress digest** fits in 8–15 lines depending on complexity:
 
-| Mục | Mục đích | Câu hỏi phải trả lời |
+| Section | Purpose | Question Answered |
 | --- | --- | --- |
-| **Incident ID / `as_of`** | Tránh nhầm bản hoặc dùng dữ liệu cũ | Bản nào, hiệu lực lúc nào? |
-| **Severity / state** | Biết mức ưu tiên và pha ứng phó | Có đổi cấp hoặc trạng thái không? |
-| **Impact / trend** | Giữ trọng tâm người dùng | Hệ thống đang xấu đi, ổn định hay cải thiện theo bằng chứng? |
-| **Delta since last digest** | Giảm thông tin lặp | Có điểm gì mới thật sự ảnh hưởng quyết định? |
-| **Active objectives** | Không lạc vào hàng chục việc | Mục tiêu 1–3 quan trọng nhất hiện tại là gì? |
-| **Workstream status** | Theo dõi Investigation, Ops, Comms | Ai nhận, tiến độ hoặc kết quả đến đâu? |
-| **Blockers / decisions** | Xác định việc IC cần làm | Ai có quyền hoặc nguồn lực giải quyết? |
-| **Risks / guardrails** | Ngăn thao tác không an toàn | Điều gì phải dừng hoặc không được tự làm? |
-| **Next actions / owners / times** | Biến thông tin thành hành động | Ai báo lại khi nào, theo nguồn đo gì? |
-| **Links** | Truy vết không kéo dài bản tin | Timeline, decision log, dashboard, action board ở đâu? |
+| **Incident ID / `as_of`** | Prevent version mix-ups or stale data | Which version, valid as of when? |
+| **Severity / state** | Show priority and response phase | Did level or lifecycle state change? |
+| **Impact / trend** | Keep user focus front and center | Worsening, steady, or improving per evidence? |
+| **Delta since last digest** | Cut repetition | What actually changed that affects decisions? |
+| **Active objectives** | Avoid drowning in dozens of tasks | What are the top 1–3 current goals? |
+| **Workstream status** | Track Investigation, Ops, Comms | Who owns what, and where do results stand? |
+| **Blockers / decisions** | Surface IC action items | Who has authority or capacity to unblock? |
+| **Risks / guardrails** | Prevent unsafe actions | What must stop or never run unapproved? |
+| **Next actions / owners / times** | Turn info into execution | Who reports what, when, via which metric? |
+| **Links** | Preserve traceability without bloating text | Where are timeline, decision log, dashboards, action board? |
 
-### 6.1. Mẫu tổng hợp hiện trạng ngắn
+### 6.1. Concise Command Digest Template
 
 ```text
 [COMMAND DIGEST] INC-20260416-0042 | 09:30 ICT
 Severity: SEV-2 | State: MITIGATING
-Impact: Checkout APAC lỗi; 5xx giảm nhưng synthetic còn thất bại.
+Impact: APAC checkout failing; 5xx declining yet synthetics still failing.
 DELTA:
-  - Route A có pool saturation cao, chưa xác minh root cause.
-  - Sau traffic shift có kiểm soát, Gateway 5xx giảm ~16% -> ~5%.
-  - DB thấy một số timeout đã commit; replay vẫn bị chặn.
+  - Route A shows high pool saturation; root cause unverified.
+  - Post controlled traffic shift, Gateway 5xx fell ~16% -> ~5%.
+  - DB saw some timeouts committed; replay remains blocked.
 OBJECTIVES:
-  1. Giảm ảnh hưởng checkout mà không ghi trùng giao dịch.
-  2. Xác minh luồng thanh toán end-to-end và backlog.
+  1. Reduce checkout impact without duplicating transactions.
+  2. Verify end-to-end payment flow and backlog.
 WORKSTREAMS:
-  - Investigation @inv-lead: kiểm tra transaction/idempotency; 09:35.
-  - Ops @ops-lead: đo hiệu quả và khả năng phục hồi; 09:38.
-  - Comms @comms-oncall: cập nhật CS theo dữ kiện đã duyệt; 09:40.
-BLOCKER: cần queue-oncall cung cấp callback logs có quyền.
-DECISION: chưa mở replay; không tuyên bố RECOVERED.
+  - Investigation @inv-lead: check transactions/idempotency; 09:35.
+  - Ops @ops-lead: measure effectiveness and recovery; 09:38.
+  - Comms @comms-oncall: update CS per approved facts; 09:40.
+BLOCKER: need queue-oncall to supply authorized callback logs.
+DECISION: keep replay off; do not declare RECOVERED.
 NEXT SITREP: 09:40 ICT | Evidence: <board> <timeline> <dashboard>
 ```
 
-Mẫu sử dụng các mốc và giá trị **minh họa**, không phải dữ liệu của một sự cố thật. Trong thực tế mỗi số liệu cần cửa sổ, phạm vi, đơn vị và nguồn ở bản ghi liên kết.
+The template uses **illustrative** values and times, not real incident data. In live incidents, metrics link to exact windows, scopes, units, and sources.
 
-### 6.2. Bản tổng hợp dành cho người đến muộn
+### 6.2. Catch-Up Digest for Latecomers
 
-Một người vừa vào kênh thường hỏi “tóm tắt giúp từ đầu”. Nếu bản ghim có **bản SITREP mới nhất**, bảng owner, các quyết định đang mở và liên kết timeline, người đó có thể tự đọc trước. Điều này giảm nhu cầu tổ chức thêm một cuộc gọi “onboarding người mới” cho cả nhóm.
+New arrivals routinely ask "can someone recap from the start?" If the pinned post links **the latest SITREP**, owner roster, open decisions, and timeline, newcomers can self-onboard first—eliminating recurring "bring the new person up to speed" calls.
 
-Thông điệp vào ca:
+Onboarding notice:
 
 ```text
 [JOINING INCIDENT] INC-20260416-0042
-1) Xem SITREP hiện hành: <link>
-2) Xem task board và owner: <link>
-3) Quyết định và guardrails: <link>
-4) Nếu được giao việc, ACK task cụ thể trong kênh hoặc công cụ.
-5) Báo IC/Scribe khi gặp dữ kiện làm thay đổi ảnh hưởng/rủi ro.
-Không yêu cầu toàn bộ team kể lại diễn biến trừ khi có quyết định khẩn.
+1) Read current SITREP: <link>
+2) Check task board and owners: <link>
+3) Decisions and guardrails: <link>
+4) If assigned a task, ACK that specific task in channel or tool.
+5) Report to IC/Scribe upon findings that alter impact/risk.
+Do not ask the whole team to recap unless an urgent decision requires it.
 ```
 
-Đừng lạm dụng “tự đọc tài liệu” khi người mới cần làm một thao tác nguy hiểm ngay; lúc đó **handoff trực tiếp** và xác nhận hiểu guardrail là cần thiết.
+Do not rely purely on "read the docs" when a newcomer must run a risky action immediately; a **direct handoff** confirming guardrail comprehension is mandatory then.
 
-## 7. Chỉ triệu tập cuộc đồng bộ khi có quyết định cần giải quyết
+## 7. Call a Synchronous Huddle Only for Decisions Needing Alignment
 
-Giảm họp không có nghĩa **không được gặp nhau**. Một cuộc gọi ngắn là đúng nếu nó **giải quyết một trở ngại mà thông điệp bất đồng bộ không giải quyết đủ nhanh**.
+Cutting meetings does not mean **never talking live**. A short call is right whenever it **clears an obstacle that async messaging cannot resolve fast enough**.
 
-### 7.1. Ngưỡng cần đồng bộ
+### 7.1. Thresholds Requiring Synchronous Alignment
 
-Cân nhắc triệu tập ngay khi:
+Consider calling a targeted sync immediately when:
 
-- Hai hoặc nhiều phương án giảm thiểu xung đột về tài nguyên, thứ tự hoặc quyền phê duyệt.
-- Có nguy cơ mất dữ liệu, mất an toàn, lan rộng nhanh hoặc phải ra quyết định với nhiều SME đồng thời.
-- Có thay đổi production đang thực thi cần phối hợp chặt giữa executor và verifier.
-- Dữ kiện mâu thuẫn và mỗi nhóm đưa ra một quyết định khác nhau từ chúng.
-- Một blocker không thể giải quyết qua một lời nhắn rõ ràng và ảnh hưởng ngay đến khôi phục.
-- Bàn giao giữa hai IC/Operations Lead có quyết định nguy hiểm đang dang dở.
-- Kênh chat bị lỗi hoặc trễ không đáp ứng yêu cầu điều phối.
+- Two or more mitigation options collide over resources, order, or approval authority.
+- Data loss, safety hazards, rapid spread, or multi-SME trade-offs demand instant decisions.
+- An active production change needs tight coordination between executor and verifier.
+- Conflicting data causes teams to draw opposing action conclusions.
+- A blocker resists one clear message and directly stalls recovery.
+- Handing off IC/Ops while hazardous decisions remain mid-flight.
+- Chat tooling degrades or lags below coordination needs.
 
-Không triệu tập toàn bộ danh sách chỉ vì một SME chưa gửi cập nhật. Gọi đúng owner, backup hoặc người quyết định, theo chuỗi escalation đã quy định.
+Never page the entire roster just because one SME missed an update. Contact the specific owner, backup, or decision-maker per the escalation path.
 
-### 7.2. Mẫu lời mời đồng bộ có mục tiêu
+### 7.2. Targeted Decision-Sync Invite Template
 
 ```text
 [DECISION SYNC] INC-20260416-0042 | 09:26 ICT
-Vấn đề cần chốt: có chuyển traffic khỏi pool A trước rollback không?
-Cần tham gia: IC, Ops Lead, Gateway SME, Payments SME và approver theo runbook.
+Decision to make: shift traffic off pool A before rollback?
+Required attendees: IC, Ops Lead, Gateway SME, Payments SME, and runbook approver.
 Scribe: @scribe-oncall.
-Dữ liệu để quyết định: <dashboard>, <proposal MIT-07>, <risk INV-03>.
-Đầu ra bắt buộc:
-  1. GO/NO-GO và người có quyền chấp thuận.
-  2. Executor, phạm vi và guardrails.
-  3. Điều kiện dừng/rollback và người xác minh.
-  4. Điểm báo lại.
-Người không liên quan tiếp tục task đã ACK; kết luận sẽ đăng kênh chính.
+Decision inputs: <dashboard>, <proposal MIT-07>, <risk INV-03>.
+Required outputs:
+  1. GO/NO-GO and authorized approver.
+  2. Executor, scope, and guardrails.
+  3. Stop/rollback criteria and verifier.
+  4. Report-back checkpoint.
+All others stay on ACKed tasks; decision will be posted in primary channel.
 ```
 
-Nên định một **timebox phù hợp với độ khẩn và độ phức tạp**, nhưng không áp giới hạn cứng cho thảo luận an toàn còn chưa kết thúc. Thước đo kết thúc cuộc gọi là **đã có quyết định/hành động rõ, hoặc đã chỉ ra chính xác điều kiện còn thiếu**, không phải “đã họp đủ phút”.
+Set a **timebox suited to urgency and complexity**, without cutting off unresolved safety discussions prematurely. A call succeeds when **a clear decision/action exists—or exact missing preconditions are named**—not when "we talked long enough."
 
-### 7.3. Điều hành cuộc đồng bộ ngắn
+### 7.3. Facilitating a Short Decision Sync
 
-1. IC nêu **một vấn đề phải chốt**, mục tiêu người dùng và rủi ro cần giữ.
-2. Người liên quan đưa dữ kiện mới nhất, phân biệt sự thật với giả thuyết.
-3. Ops trình bày lựa chọn, tác động, khả năng đảo ngược và nguồn lực.
-4. Người có quyền chốt quyết định theo chính sách; IC điều phối ưu tiên.
-5. Scribe ghi **quyết định – căn cứ – người duyệt – executor – guardrail – điểm kiểm tra**.
-6. IC công bố kết luận tại kênh chính và **giải phóng người không còn cần có mặt**.
+1. IC states **one problem to settle**, user objective, and safety guardrails.
+2. Attendees share latest evidence, separating facts from hypotheses.
+3. Ops lays out options, impacts, reversibility, and capacity.
+4. Policy-authorized approver decides; IC aligns priorities.
+5. Scribe logs **decision – rationale – approver – executor – guardrails – check point**.
+6. IC posts outcome in primary channel and **releases unneeded attendees**.
 
-Nếu chưa chốt được, ghi rõ **blocker/owner/điều kiện cần** và chuyển lại bất đồng bộ khi an toàn. Tránh giữ tất cả mọi người chờ một truy vấn có thể mất lâu hoặc chờ quyền truy cập.
+If undecided, name the **blocker/owner/missing condition** and return async once safe. Avoid holding everyone live waiting on a slow query or access ticket.
 
-### 7.4. Không dùng “silent bridge” thay cho khả năng quan sát
+### 7.4. Never Mistake a "Silent Bridge" for Observability
 
-Đôi khi tổ chức giữ bridge mở để ai có vấn đề có thể nói ngay. Điều đó có thể phù hợp với incident nghiêm trọng, nhiều thao tác đồng thời. Tuy nhiên:
+Organizations sometimes keep an open bridge so anyone can speak up instantly. That can suit fast-moving, high-change crises—provided:
 
-- Người không cần theo dõi liên tục có thể rời bridge và tiếp tục task.
-- Các quyết định từ bridge phải xuất hiện trong kênh và timeline.
-- Nếu có nhánh phụ, mỗi nhánh cử đầu mối tổng hợp thay vì kéo toàn bộ nhóm.
-- Không yêu cầu một chuyên gia bật mic hoặc ở trong call chỉ để chứng minh đang làm việc.
-- Cần đường paging/call khẩn để gọi lại khi quyết định mới phát sinh.
+- Responders not needing live sync can drop off and continue tasks.
+- Decisions made verbally always appear in the channel and timeline.
+- Sub-groups send one consolidator rather than pulling whole teams in.
+- Nobody is forced to stay unmuted or parked on audio just to prove they are working.
+- Paging/urgent-call paths still exist to pull people back when new decisions arise.
 
-Một bridge mở **không thay thế bản tổng hợp**, vì người đến muộn vẫn cần biết kết luận mà không phải nghe lại cuộc gọi.
+An open bridge **never replaces written synthesis**, because latecomers need conclusions without replaying hours of audio.
 
-## 8. Quản lý nhịp cập nhật mà không tạo bão thông báo
+## 8. Managing Cadence Without Creating Notification Storms
 
-Nhịp cập nhật phải dựa vào **severity, diễn biến thực tế, độ bất định, giai đoạn và chính sách của tổ chức**, không có một khoảng cách chuẩn cho mọi sự cố.
+Cadence reflects **severity, live volatility, uncertainty, phase, and organizational policy**—never one fixed interval for all incidents.
 
-Phân biệt ba mốc:
+Separate three checkpoints:
 
-- **`report_by` của từng owner:** lúc phải báo tình trạng kể cả chưa hoàn thành.
-- **`next_sitrep_at` của IC:** lúc công bố bản tổng hợp trạng thái tiếp theo.
-- **`next_stakeholder_update_at` của Comms:** lúc thông báo cho nhóm nhận đã được cam kết.
+- **Owner `report_by`:** when a task reports status even if unfinished.
+- **IC `next_sitrep_at`:** when the next consolidated status snapshot posts.
+- **Comms `next_stakeholder_update_at`:** when committed audience updates ship.
 
-Các mốc có thể khác nhau để IC có thời gian đối chiếu và Comms có thời gian kiểm chứng/duyệt thông tin. **Không suy ra ETA khôi phục từ bất kỳ mốc báo cáo nào.**
+Stagger these so the IC has time to reconcile and Comms has time to verify and get approvals. **Never infer recovery ETA from any reporting deadline.**
 
-### 8.1. Quy tắc báo khẩn không chờ lịch
+### 8.1. Immediate Reporting Rules Outside Cadence
 
-Dù đang tổng hợp bất đồng bộ, owner phải báo ngay khi:
+Even with async synthesis, owners report immediately upon:
 
-- Ảnh hưởng mở rộng, severity tăng hoặc luồng quan trọng ngừng hoạt động.
-- Có dấu hiệu mất/ghi trùng/lộ dữ liệu hay vi phạm an toàn.
-- Phương án giảm thiểu gây lỗi mới hoặc chạm điều kiện dừng.
-- Thay đổi production đang bị thực thi xung đột.
-- Một giả thuyết quan trọng bị bác bỏ và khiến phương án hiện tại trở nên nguy hiểm.
-- Có bằng chứng xác nhận khôi phục hoặc tái phát.
-- Chủ việc/đường liên lạc mất khả dụng trong khi hành động đang chạy.
+- Expanding impact, rising severity, or core flow outage.
+- Signs of data loss/duplication/exposure or safety breach.
+- Mitigation causing new errors or hitting stop criteria.
+- Conflicting production changes executing.
+- Key hypothesis disproven in a way making current plans unsafe.
+- Evidenced recovery confirmation or recurrence.
+- Owner/comms path dropping offline mid-action.
 
-**Nhịp định kỳ không phải giới hạn tốc độ truyền sự kiện khẩn.** Đường báo ngay phải được công bố trước cho mọi người được giao task.
+**Scheduled cadence is never a speed limit for urgent hazards.** Immediate triggers must be stated upfront in task assignments.
 
-### 8.2. Ví dụ lịch tổng hợp không gián đoạn
+### 8.2. Example Non-Disruptive Synthesis Schedule
 
-| Mốc minh họa | Người thực hiện | Công việc | Ai cần dừng việc? |
+| Illustrative Tick | Actor | Work | Who Stops Work? |
 | --- | --- | --- | --- |
-| 09:21 | Investigation Lead | Gửi delta và bằng chứng cho action board | Chỉ đầu mối luồng. |
-| 09:23 | Operations Lead | Gửi kết quả action, rủi ro, quyết định chờ | Chỉ đầu mối Ops. |
-| 09:24 | Scribe | Gộp hai nguồn, đối chiếu trạng thái/ID, đưa bản nháp cho IC | Scribe; có thể hỏi đúng SME khi cần. |
-| 09:25 | IC | Chốt SITREP, quyết định và owner | IC; người có quyết định cần tham gia nếu có. |
-| 09:27 | Comms | Soạn, duyệt và gửi cập nhật CS theo cam kết | Comms và người duyệt. |
-| Trước mọi mốc | Bất kỳ owner | Báo ngay rủi ro tác động lớn | Đúng người có thẩm quyền, không chờ nhịp. |
+| 09:21 | Investigation Lead | Posts deltas and evidence to action board | Only stream lead. |
+| 09:23 | Operations Lead | Posts action outcomes, risks, pending decisions | Only Ops lead. |
+| 09:24 | Scribe | Merges both, reconciles IDs/states, drafts IC summary | Scribe; may ping targeted SME if needed. |
+| 09:25 | IC | Locks SITREP, decisions, owners | IC; relevant decision-makers only if needed. |
+| 09:27 | Comms | Drafts, gets approval, sends committed CS update | Comms and approver. |
+| Anytime | Any owner | Escalates high-impact risk immediately | Exact authorities only, off-cycle. |
 
-Các con số chỉ minh họa **thứ tự lấy dữ kiện**. Nhịp và thời hạn thực tế phải theo runbook, severity và tốc độ diễn biến; không có quy tắc “mọi incident phải báo sau 5 phút”.
+Timestamps show **data-collection order**, not a universal rule that "every incident reports every 5 minutes." Real cadences come from runbooks, severity, and volatility.
 
-### 8.3. Khi không có cập nhật đúng giờ
+### 8.3. When a Scheduled Update Does Not Arrive
 
-Nếu owner chưa gửi bản trạng thái, Scribe/IC không tự kết luận “không có thay đổi”. Cần ghi rõ:
+If an owner misses `report_by`, Scribe/IC never assumes "no change." Record explicitly:
 
 ```text
 [STATUS GAP] INC-20260416-0042 | 09:25 ICT
-INV-03: chưa nhận báo cáo đã hẹn 09:23 từ @db-oncall.
-Trạng thái cuối được xác nhận: IN_PROGRESS lúc 09:18.
-Đang làm: gọi owner qua kênh trực, backup theo runbook nếu cần.
-Rủi ro: chưa thể xác minh transaction integrity; guardrail không replay giữ nguyên.
-Next check: 09:29 ICT hoặc ngay khi có dữ kiện.
+INV-03: missed 09:23 report from @db-oncall.
+Last confirmed state: IN_PROGRESS at 09:18.
+Action: paging owner via on-call path, backup per runbook if needed.
+Risk: transaction integrity unverified; no-replay guardrail holds.
+Next check: 09:29 ICT or immediately upon facts.
 ```
 
-Đây là **khoảng trống thông tin**, không phải bằng chứng rằng đội DB không làm việc. Điều tra lý do qua kênh phù hợp: người đang thao tác khẩn, không có quyền, công cụ chat lỗi hoặc tín hiệu paging bị mất. Huy động dự phòng nếu cần và ghi sự thật, không dựng số liệu cho bản tổng hợp nhìn “đầy đủ”.
+That marks an **information gap**, not proof DB isn't working. Check why via proper channels: hands-on emergency work, missing permissions, broken chat, or lost pages. Page backup if warranted and record reality instead of inventing numbers to look "complete."
 
-## 9. Tình huống xuyên suốt: sự cố checkout có bốn nhóm kỹ thuật
+## 9. End-to-End Scenario: Checkout Incident with Four Engineering Teams
 
-Tình huống sau chỉ dùng cho học tập: một nền tảng thương mại điện tử gặp tăng lỗi checkout tại APAC, có Payments API, Gateway, DB và hàng đợi callback. Mốc thời gian, metric, người và tên ID là **dữ liệu mô phỏng**; không phải một incident thực tế hoặc ngưỡng tiêu chuẩn.
+Learning scenario only: an e-commerce platform sees rising APAC checkout errors across Payments API, Gateway, DB, and a callback queue. Timestamps, metrics, people, and IDs are **simulated data**; not real incidents or standard thresholds.
 
-Sự cố `INC-20260416-0042` được tuyên bố vào **09:12 ICT**, severity tạm `SEV-2`. IC nhận trách nhiệm, kênh chính được kích hoạt, các luồng có owner ACK. Có bốn nhóm muốn giúp: Gateway, Payments, DB và SRE Observability.
+`INC-20260416-0042` is declared at **09:12 ICT**, provisional `SEV-2`. IC takes command, primary channel activates, streams have ACKed owners. Four teams join to help: Gateway, Payments, DB, and SRE Observability.
 
-### 9.1. Cách điều phối dễ gây nghẽn
+### 9.1. How Coordination Commonly Bottlenecks
 
-IC mở bridge với 12 người, yêu cầu họ ở lại toàn thời gian. Mỗi lượt đồng bộ, người của bốn nhóm nói lại dashboard đã xem, một số người nhắc giả thuyết deploy, một người đang chờ quyền truy vấn nên chưa có gì mới. Trong lúc đó:
+The IC opens a bridge with 12 engineers and keeps everyone on full-time. Each sync round, members from all four teams repeat which dashboards they opened, several speculate about the deploy, and one waits on query permissions with nothing new. Meanwhile:
 
-- Ops chờ chốt chuyển traffic vì thiếu capacity check và approval.
-- DB tiếp tục cần đối soát giao dịch nhưng bị ngắt để nghe báo cáo Gateway.
-- Comms không có bản tình trạng đã duyệt, phải hỏi riêng từng người.
-- Quyết định “tạm chưa replay” chỉ nói trên call, không xuất hiện trong timeline.
+- Ops waits to finalize traffic shift lacking capacity check and approval.
+- DB keeps getting interrupted mid-reconciliation to listen to Gateway updates.
+- Comms lacks an approved status summary and starts DMing engineers individually.
+- The "don't replay yet" decision stays spoken on the call, missing from the timeline.
 
-Cuộc họp dài hơn không nhất thiết tăng khả năng khôi phục. Cần **chuyển nhiệm vụ có thể làm độc lập sang báo cáo bất đồng bộ**, giữ các điểm giao nhau cho quyết định.
+Longer meetings do not speed recovery. **Move independent tasks to async reporting** and save live calls for genuine cross-dependencies.
 
-### 9.2. Chia trách nhiệm và mốc báo
+### 9.2. Splitting Accountability and Checkpoints
 
-| Người/nhóm | Nhiệm vụ và đầu ra | Báo lại | Báo khẩn khi |
+| Role/Team | Task and Deliverable | Report By | Escalate Immediately When |
 | --- | --- | --- | --- |
-| **Gateway SME** | So sánh error rate, routing và capacity theo pool/region | 09:21 ICT | Thấy lỗi lan sang pool/region khác. |
-| **Payments SME** | Đối chiếu timeout theo version/route, đề xuất phép xác minh | 09:22 ICT | Có dấu hiệu tác động dữ liệu hoặc thao tác mới nguy hiểm. |
-| **DB on-call** | Kiểm tra timeout đã commit và điều kiện idempotency | 09:23 ICT | Có bằng chứng ghi trùng/mất dữ liệu. |
-| **Ops Lead** | Tổng hợp phương án giảm thiểu, approval, guardrail, kết quả đo | 09:24 ICT | Mitigation xấu đi hoặc chạm điều kiện dừng. |
-| **Investigation Lead** | Gộp Gateway/Payments/DB thành phát hiện có mức chắc chắn | 09:24 ICT | Bằng chứng làm đổi phương án. |
-| **Scribe** | Thu delta, timeline và decision log, chuẩn bị bản tổng hợp | 09:25 ICT | Phát hiện quyết định chưa có owner hoặc trạng thái mâu thuẫn. |
-| **IC** | Chốt mục tiêu, hướng giảm thiểu và SITREP | 09:26 ICT | Rủi ro cao hoặc xung đột phải chốt ngay. |
-| **Comms** | Soạn bản tin CS theo SITREP, duyệt và phát đúng hẹn | 09:30 ICT | Tác động người dùng đổi lớn hoặc cần hướng dẫn an toàn. |
+| **Gateway SME** | Compare error rate, routing, capacity by pool/region | 09:21 ICT | Errors spread to another pool/region. |
+| **Payments SME** | Correlate timeouts by version/route, propose verification checks | 09:22 ICT | Data impact signs or new hazardous action appears. |
+| **DB on-call** | Check committed timeouts and idempotency conditions | 09:23 ICT | Evidence of duplicate writes or data loss. |
+| **Ops Lead** | Synthesize mitigations, approvals, guardrails, measurements | 09:24 ICT | Mitigation worsens impact or hits stop condition. |
+| **Investigation Lead** | Merge Gateway/Payments/DB into confidence-labeled findings | 09:24 ICT | Evidence alters chosen option. |
+| **Scribe** | Collect deltas, timeline, decision log; prep summary | 09:25 ICT | Unowned decision or conflicting states spotted. |
+| **IC** | Lock objectives, mitigation path, SITREP | 09:26 ICT | High risk or conflict needs instant resolution. |
+| **Comms** | Draft CS bulletin from SITREP, approve, send on time | 09:30 ICT | Major user impact shift or safety guidance needed. |
 
-Đây là lịch **minh họa**. Trong tình huống thật, owner có thể đổi và `report_by` có thể sớm/muộn theo quy định; không đặt mốc “chạy đua” nếu các phép đo cần cửa sổ dài để kết luận.
+This schedule is **illustrative**. In real responses, owners may shift and `report_by` may adapt per policy; avoid rushing deadlines when measurements require longer sampling windows.
 
-### 9.3. Dòng sự kiện không cần họp toàn bộ
+### 9.3. Event Stream Without All-Hands Meetings
 
-| Thời điểm ICT | Điều diễn ra | Cách tổng hợp |
+| Time (ICT) | Event | How It Is Synthesized |
 | --- | --- | --- |
-| **09:12** | Incident được tuyên bố và mở kênh. | Ghim ID, IC, severity, tác động và nguồn trạng thái. |
-| **09:16** | IC giao việc cho ba luồng, yêu cầu ACK. | Action board có owner, đầu ra và mốc báo. |
-| **09:21** | Gateway thấy 5xx tập trung ở pool A, pool B còn capacity giới hạn. | `[FINDING]` ngắn, có cửa sổ dữ liệu và link, Investigation tổng hợp. |
-| **09:22** | Payments thấy timeout tăng theo route A, chưa đủ bằng chứng quy nguyên nhân. | `[PROGRESS]` ghi CONFIRMED và HYPOTHESIS riêng. |
-| **09:23** | DB thấy một số request timeout nhưng backend đã commit. | Báo **ngay** rủi ro replay; IC giữ guardrail không replay. |
-| **09:24** | Ops đề xuất chuyển traffic từng phần khỏi pool A, cần approval. | `[DECISION NEEDED]` với phạm vi, đường lui, nguồn đo. |
-| **09:26** | IC cần so sánh chuyển traffic với rollback. | **Chỉ họp ngắn** với IC, Ops, Gateway, Payments và approver; Scribe ghi quyết định. |
-| **09:28** | Phương án chuyển traffic được thực thi trong phạm vi được duyệt. | Ops/Executor báo `[CHANGE ACTIVE]` và link job. |
-| **09:33** | 5xx giảm từ khoảng 16% còn 5%, synthetic còn lỗi một vùng. | Ops gửi `[RESULT]`; IC/Scribe cập nhật digest “đang cải thiện, chưa hồi phục”. |
-| **09:40** | Comms gửi bản tin theo dữ kiện đã duyệt; DB tiếp tục kiểm tra backlog. | Tin nội bộ không khẳng định đã khôi phục. |
-| **09:52** | Synthetic/transaction checks đạt tiêu chí của runbook giả định. | IC xem xét xác nhận khôi phục, Comms công bố theo quyền; chuyển việc hậu kiểm sang ticket. |
+| **09:12** | Incident declared and channel opened. | Pin ID, IC, severity, impact, status source. |
+| **09:16** | IC assigns three workstreams, requests ACKs. | Action board records owners, outputs, report times. |
+| **09:21** | Gateway sees 5xx focused on pool A; pool B has limited capacity. | Short `[FINDING]` with window and link; Investigation consolidates. |
+| **09:22** | Payments sees timeouts rising on route A; causality unproven. | `[PROGRESS]` separates `CONFIRMED` from `HYPOTHESIS`. |
+| **09:23** | DB sees some timed-out requests committed on backend. | Reports replay risk **immediately**; IC holds no-replay guardrail. |
+| **09:24** | Ops proposes partial traffic shift off pool A; needs approval. | `[DECISION NEEDED]` cites scope, fallback, metrics. |
+| **09:26** | IC weighs traffic shift vs. rollback. | **Short targeted call** with IC, Ops, Gateway, Payments, approver; Scribe logs decision. |
+| **09:28** | Traffic shift executes within approved scope. | Ops/Executor posts `[CHANGE ACTIVE]` and job link. |
+| **09:33** | 5xx drops ~16% to 5%; synthetics still fail in one region. | Ops posts `[RESULT]`; IC/Scribe updates digest "improving, not recovered." |
+| **09:40** | Comms sends update from approved facts; DB continues backlog check. | Internal notice avoids declaring full recovery. |
+| **09:52** | Synthetic/transaction checks pass simulated runbook recovery criteria. | IC evaluates recovery confirmation, Comms updates per authority; follow-ups ticketed. |
 
-Từng chuyên gia vẫn có thời gian làm việc; IC chỉ cần một phiên đồng bộ ngắn cho quyết định có phụ thuộc thực sự. Nếu phát hiện an ninh hoặc lỗi lan rộng trong bất kỳ mốc nào, kênh khẩn phải được kích hoạt ngay.
+Specialists keep uninterrupted focus; the IC runs one brief sync solely for a genuinely coupled decision. Should security or spreading impact arise at any point, urgent paths trigger immediately.
 
-### 9.4. Trích đoạn trao đổi bất đồng bộ
+### 9.4. Asynchronous Thread Excerpt
 
 ```text
 09:21 [PROGRESS][INV-GW-01] @gateway-sme
-CONFIRMED: 5xx chủ yếu ở pool A, APAC, 09:17–09:20 ICT.
-Pool B capacity đã kiểm tra một phần; cần Ops quyết định phạm vi an toàn.
-Bằng chứng: <dashboard> | Báo tiếp 09:27.
+CONFIRMED: 5xx concentrated in pool A, APAC, 09:17–09:20 ICT.
+Pool B capacity partially verified; Ops needs to define safe scope.
+Evidence: <dashboard> | Next report 09:27.
 
 09:22 [PROGRESS][INV-PAY-02] @payments-sme
-CONFIRMED: timeout tăng trên route A.
-HYPOTHESIS: thay đổi routing có thể liên quan; chưa xác minh nhân quả.
-Đang đối chiếu theo version/trace | Báo tiếp 09:30.
+CONFIRMED: timeouts rising on route A.
+HYPOTHESIS: routing change may relate; causality unverified.
+Cross-checking version/traces | Next report 09:30.
 
 09:23 [EARLY RISK][INV-DB-03] @db-oncall
-Một số request timeout đã commit backend.
-Chưa biết có ghi trùng trên toàn bộ dữ liệu hay không.
-YÊU CẦU: không replay batch cho đến khi xác minh idempotency.
-Đang tiếp tục đối soát; báo tiếp 09:33.
+Some timed-out requests committed on backend.
+Unknown whether duplicates exist across dataset.
+REQUEST: no batch replay until idempotency verified.
+Continuing reconciliation; next report 09:33.
 
 09:24 [DECISION NEEDED][MIT-04] @ops-lead
-Đề xuất chuyển traffic từng phần để giảm 5xx, có đường lui.
-Cần approval và thống nhất thứ tự với rollback.
-Xin IC chốt với các SME liên quan; không cần toàn bộ team vào call.
+Propose partial traffic shift to cut 5xx, fallback ready.
+Need approval and sequencing vs. rollback.
+Ask IC to align exact SMEs; whole team not needed on call.
 
 09:27 [DECISION] @ic-oncall
-Theo approval D-04: tiến hành traffic shift trong phạm vi được duyệt.
-Executor @ops-a, verifier @ops-b. Stop nếu pool B quá tải.
-Replay vẫn BLOCKED. Scribe ghi vào timeline.
+Per approval D-04: proceed with traffic shift in approved scope.
+Executor @ops-a, verifier @ops-b. Stop if pool B overloads.
+Replay stays BLOCKED. Scribe logging in timeline.
 
 09:33 [RESULT][MIT-04] @ops-lead
-5xx giảm nhưng synthetic còn lỗi ở một vùng.
-Không đề xuất đóng incident; tiếp tục xác minh end-to-end/backlog.
+5xx dropped yet synthetics still failing in one region.
+Not proposing closure; continuing end-to-end/backlog checks.
 ```
 
-Một thành viên đến muộn có thể đọc chuỗi này và digest mới nhất, **không cần yêu cầu 12 người giải thích lại lịch sử**.
+A latecomer reads this stream plus the latest digest—**never needing 12 people to retell history**.
 
-### 9.5. Một bản tổng hợp sau thay đổi
+### 9.5. Post-Change Synthesis Snapshot
 
 ```text
 [COMMAND DIGEST] INC-20260416-0042 | as of 09:35 ICT
-Impact: Checkout APAC đang cải thiện, chưa xác minh phục hồi hoàn toàn.
-Đã xác minh: 5xx giảm sau traffic shift, synthetic một vùng vẫn thất bại.
-Điều chưa rõ: backlog/callback và phạm vi transaction timeout đã commit.
-Investigation: DB đối soát thêm, Payments phân tích retry; báo 09:43.
-Mitigation: Ops theo dõi pool B và synthetic; không replay khi chưa an toàn.
-Communications: CS nhận tình trạng "đang cải thiện"; mốc tiếp 09:40.
-Decision/guardrail: D-04 có hiệu lực; không chạy rollback xung đột.
-Blocker: cần queue-oncall xác nhận dữ liệu callback.
+Impact: APAC checkout improving; full recovery unverified.
+Verified: 5xx dropped post traffic shift; synthetics still failing in one region.
+Unknown: callback backlog and scope of committed timed-out transactions.
+Investigation: DB reconciling further, Payments checking retries; report 09:43.
+Mitigation: Ops watching pool B and synthetics; no replay until safe.
+Communications: CS updated "improving"; next tick 09:40.
+Decision/guardrail: D-04 active; no conflicting rollback.
+Blocker: need queue-oncall to confirm callback data.
 Next SITREP: 09:45 ICT | Timeline: <link>
 ```
 
-Trong thực tế, dùng **trạng thái và mốc được ghi trong incident record**, không dùng bản mô phỏng làm nguồn sự thật.
+In real operations, always rely on **live state and timestamps in the incident record**, never a static simulation snippet.
 
-## 10. Trường hợp đặc biệt làm tổng hợp khó hơn
+## 10. Edge Cases That Make Synthesis Harder
 
-### 10.1. Có hai nguồn dữ liệu mâu thuẫn
+### 10.1. Two Sources of Data Conflict
 
-Ví dụ Gateway metrics giảm lỗi nhưng synthetic checkout còn thất bại. Người tổng hợp không được lấy trung bình hoặc tự chọn nguồn “đẹp hơn”. Bản tin nên nói:
+Suppose Gateway metrics show errors fell while synthetic checkout still fails. The synthesizer must never average them or pick whichever looks prettier. Report instead:
 
 ```text
 [CONFLICTING EVIDENCE] INC-20260416-0042 | 09:36 ICT
-Gateway 5xx giảm theo 09:31–09:35; synthetic Singapore vẫn lỗi 4/5 lần.
-Chưa kết luận khôi phục. Có thể hai nguồn đo các lớp khác nhau.
-Owner @ops-verifier: kiểm tra route, client journey và telemetry lag.
-Báo lại 09:41; báo ngay nếu phát hiện ảnh hưởng mở rộng.
+Gateway 5xx down 09:31–09:35; Singapore synthetic still failing 4/5 runs.
+Recovery unconfirmed. Sources likely measure different layers.
+Owner @ops-verifier: check routing, client journey, telemetry lag.
+Report back 09:41; report immediately if impact widens.
 ```
 
-Đó là **nhiệm vụ xác minh**, không mặc định là lý do kéo tất cả SME vào cuộc họp. Chỉ đồng bộ trực tiếp khi dữ kiện mâu thuẫn dẫn đến **quyết định sản xuất rủi ro** hoặc cần phối hợp khẩn.
+That becomes **a verification task**, not an automatic excuse to drag every SME onto a call. Sync live only when conflicting facts drive an immediate **risky production decision** or urgent coordination.
 
-### 10.2. Một báo cáo bị lặp lại trên nhiều kênh
+### 10.2. One Report Repeated Across Multiple Channels
 
-Nhóm có thể đăng cùng tiến độ trong chat, ticket, bridge và email. Scribe nên dùng **task ID + timestamp + version/link nguồn** để nhận biết nội dung trùng. Trong bản tổng hợp, đưa kết quả một lần và liên kết nguồn. Không coi số lượng tin nhắn là số bước tiến.
+Responders may echo the same update across chat, tickets, bridge, and email. Scribe uses **task ID + timestamp + source version/link** to deduplicate. Include outcomes once in the digest with a source link; never mistake message volume for progress.
 
-Nếu có chỉnh sửa kết luận, phát **bản cập nhật mới có thời điểm** và nêu điều được sửa; tránh âm thầm sửa bản cũ khiến timeline không thể tái dựng hiểu biết tại từng thời điểm.
+When conclusions change, issue **a newly timestamped update** stating what changed; avoid silently editing past digests so the timeline preserves what was understood at each moment.
 
-### 10.3. Một SME không báo đúng mốc
+### 10.3. An SME Misses a Report-Back Checkpoint
 
-Đầu mối luồng/IC nhắc đúng người qua kênh đã định; nếu task quan trọng và quá hạn theo runbook, gọi backup/escalation. Trong digest ghi rõ “chưa nhận báo cáo” thay vì suy đoán “không có tiến triển”. Nếu SME đang thực thi một thay đổi nguy hiểm, ưu tiên kiểm tra trạng thái job và quyền thao tác trước khi phân người mới.
+Stream lead/IC pings the person via designated channel; if a critical task passes runbook thresholds, page backup/escalate. In the digest, state "report not yet received" rather than guessing "no progress." If the SME is actively executing a hazardous production change, check job status and edit permissions before reassigning.
 
-Cải tiến sau sự cố nên xem nguyên nhân: thời hạn báo bất khả thi, owner không ACK, quyền truy cập lỗi hay quá nhiều nhiệm vụ song song? Không đánh giá đạo đức cá nhân từ một lần báo chậm.
+Post-incident reviews check root causes: unrealistic deadlines, missed ACK, broken permissions, or excessive WIP? Never pass moral judgment from one late report.
 
-### 10.4. Có tới hàng chục nhóm tham gia
+### 10.4. Dozens of Teams Participating
 
-Khi sự cố đa dịch vụ, việc gửi cập nhật trực tiếp từ mọi kỹ sư lên IC tạo quá tải. Thiết lập **đầu mối theo workstream hoặc hệ thống**, với hợp đồng báo cáo giống nhau:
+In multi-service incidents, having every engineer ping the IC creates overload. Establish **workstream or system leads** sharing one reporting contract:
 
-- Một owner nhận trách nhiệm tổng hợp.
-- Một danh sách task/phụ thuộc có thể tra cứu.
-- Các dữ kiện đã xác minh và giả thuyết được tách riêng.
-- Một điểm báo lại và trigger báo ngay.
-- Những vấn đề liên luồng được đưa lên IC thay vì giải quyết bằng mệnh lệnh xung đột.
+- One owner accountable for consolidating.
+- One searchable task/dependency list.
+- Verified facts separated from hypotheses.
+- One report-back time and immediate-escalation triggers.
+- Cross-stream conflicts routed to the IC rather than resolved by colliding commands.
 
-IC có thể tạo **nhóm đồng bộ nhỏ** để xử lý một phụ thuộc, không nhất thiết kéo tất cả nhóm vào một bridge chung. Nếu cần command bridge liên tục, vẫn giữ bản digest bất đồng bộ để người khác theo dõi.
+The IC can spin up **small sync groups** for a specific dependency without putting everyone on one mega-bridge. Even with a live command bridge open, keep async digests updated for non-attendees.
 
-### 10.5. Nhiều incident cùng thời điểm
+### 10.5. Multiple Concurrent Incidents
 
-Mỗi incident phải có ID, kênh, SITREP và action board riêng. Một SME có thể hỗ trợ cả hai nhưng phải khai báo giới hạn và ưu tiên, không ngầm nhận hai task toàn thời gian. Nếu phát hiện chung một phụ thuộc, ghi liên kết giữa incident records và đặt liaison; không gộp các bản tiến độ vào một dòng khiến severity hoặc nguồn dữ liệu bị nhầm.
+Each incident requires its own ID, channel, SITREP, and action board. An SME may support both provided limits and priorities are stated openly—never silently accepting two full-time tasks. When a shared dependency emerges, cross-link incident records and assign a liaison; never mash progress updates into one thread where severities and sources blur.
 
-### 10.6. Công cụ chat hoặc incident-management bị lỗi
+### 10.6. Chat or Incident-Management Tool Fails
 
-Dùng đường dự phòng được duyệt (bridge thoại, pager, kênh chat khác hoặc nhật ký tạm có quyền phù hợp). IC công bố **kênh tạm, ai ghi tiến độ và khi nào cập nhật tiếp**:
+Switch to approved fallback paths (voice bridge, pager, backup chat, or controlled temporary log). IC announces **temporary channel, who logs progress, and next update time**:
 
 ```text
 [FALLBACK COORDINATION] INC-20260416-0042 | 09:38 ICT
-Kênh chính tạm không khả dụng; điều phối qua <bridge dự phòng>.
-IC: @ic-oncall | Scribe: @scribe-backup (đã ACK).
-Các owner báo tiến độ theo đầu mối qua bridge; những quyết định quan trọng
-được ghi vào nhật ký tạm có kiểm soát.
-Không đổi incident ID. Khi công cụ trở lại, sẽ nhập mốc sự kiện thực tế
-và công bố nơi tiếp tục điều phối.
-Next status: 09:45 ICT hoặc ngay khi có thay đổi nguy hiểm.
+Primary channel temporarily unavailable; coordinating via <backup bridge>.
+IC: @ic-oncall | Scribe: @scribe-backup (ACKed).
+Owners report deltas by stream via bridge; key decisions
+recorded in controlled temporary log.
+Incident ID unchanged. Upon tool recovery, will backfill actual event times
+and announce where coordination resumes.
+Next status: 09:45 ICT or immediately on hazardous shift.
 ```
 
-Khi phục hồi công cụ, Scribe nhập lại **thời gian xảy ra sự kiện**, phân biệt thời điểm nhập bổ sung nếu cần, liên kết chứng cứ và thông báo nguồn trạng thái chuẩn trở lại. Không dùng khoảng trống chat làm căn cứ kết luận không có tiến triển.
+Once tools recover, Scribe backfills **actual occurrence timestamps**, distinguishing backfill entry times if needed, attaches evidence links, and announces return to canonical sources. Never treat a chat outage as proof of stalled progress.
 
-### 10.7. Thay đổi ca trực
+### 10.7. Shift Handoffs
 
-Người nhận mới có thể đọc SITREP/action board trước, sau đó một cuộc bàn giao **ngắn với đúng người** cho các quyết định, rủi ro hoặc hành động đang chạy. Bản bàn giao cần:
+Incoming responders read the SITREP/action board first, followed by a **brief targeted handoff** covering active decisions, risks, and in-flight actions. Include:
 
-- Incident ID, severity/state, tác động và xu hướng có chứng cứ.
-- Mục tiêu hiện tại, task mở, owner, blocker và điểm báo.
-- Quyết định còn hiệu lực, hành động production đang chạy và guardrail.
-- Những cam kết cập nhật nội bộ/đối ngoại còn mở.
-- Người mới đã **ACK**, có quyền xem công cụ, biết kênh và điều kiện báo khẩn.
+- Incident ID, severity/state, evidenced impact and trend.
+- Current objectives, open tasks, owners, blockers, report-back times.
+- Active decisions, running production changes, and guardrails.
+- Open internal/external update commitments.
+- Incoming owner **ACK**, verified tool access, channel, and urgent triggers.
 
-Không coi việc chuyển ca xong chỉ bằng một @mention. Nếu có thao tác nguy hiểm đang thực thi, cần xác nhận trạng thái thực ở công cụ trước khi chuyển quyền.
+Never treat a single `@mention` as completing shift handoff. If hazardous operations are in flight, verify live tool state before transferring control.
 
-### 10.8. Có nghi vấn an ninh hoặc dữ liệu nhạy cảm
+### 10.8. Security Findings or Sensitive Data
 
-Sự minh bạch điều phối **không đồng nghĩa công bố tất cả bằng chứng trong kênh đông người**. Trong digest, ghi mức tác động và rủi ro cần quyết định ở độ chi tiết được phép, dẫn tới kho chứng cứ riêng có quyền phù hợp. Security/Privacy Lead điều phối theo playbook; Comms không suy ra nguyên nhân hay nghĩa vụ pháp lý khi chưa được xác minh và duyệt.
+Coordination transparency **never means dumping all evidence into wide channels**. In digests, share impact levels and decision constraints within authorized detail limits, linking to restricted evidence stores. Security/Privacy Lead runs specialized playbooks; Comms never infers causes or legal obligations before verification and approval.
 
-## 11. Dùng công cụ và tự động hóa để giảm công việc tổng hợp thủ công
+## 11. Using Tooling and Automation to Cut Manual Synthesis Toil
 
-Một bot hoặc incident-management tool có thể:
+Bots or incident-management tools can:
 
-- Nhắc đúng owner gửi `[PROGRESS]` theo `report_by`.
-- Thu trạng thái task có ACK, thời gian và link bằng chứng.
-- Gợi ý bản “what changed” giữa hai mốc SITREP.
-- Hiển thị blocker, quyết định chờ và owner chưa phản hồi.
-- Liên kết bản tin tới incident ID, timeline, action board và change job.
-- Nhắc Comms về mốc cập nhật đã cam kết cho từng nhóm nhận tin.
+- Remind specific owners to post `[PROGRESS]` at `report_by`.
+- Collect task states with ACKs, timestamps, and evidence links.
+- Suggest a "what changed" diff between two SITREP versions.
+- Surface blockers, pending decisions, and unresponsive owners.
+- Link bulletins back to incident ID, timeline, action board, and change jobs.
+- Remind Comms of committed update times per audience.
 
-Nhưng **tự động hóa không có quyền tự biến một giả thuyết thành sự thật, tự chốt khôi phục hoặc tự cấp quyền production**. Số liệu tổng hợp phải được so với nguồn có thẩm quyền; các quyết định có rủi ro cần người/role được quy định xác nhận.
+Yet **automation has zero authority to turn hypotheses into facts, declare recovery, or grant production approvals**. Synthesized metrics must match authoritative sources; risky decisions require designated human approval.
 
-### 11.1. Ví dụ dữ liệu tổng hợp vận hành
+### 11.1. Illustrative Operational Digest Data
 
-Mẫu dưới đây là **YAML vận hành minh họa**, không phải metadata của bài học và không bắt buộc mọi công cụ dùng đúng schema:
+Below is **illustrative operational YAML**, not lesson metadata, and does not mandate an identical schema across tools:
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -645,7 +645,7 @@ severity: SEV-2
 state: MITIGATING
 commander: ic-oncall
 impact:
-  summary: "Một phần checkout APAC còn thất bại"
+  summary: "Subset of APAC checkout still failing"
   trend: improving
   confidence: confirmed_for_gateway_only
   evidence_window: "2026-04-16T09:31:00+07:00/2026-04-16T09:34:00+07:00"
@@ -655,201 +655,201 @@ workstreams:
     owner: investigation-lead
     acknowledged: true
     state: IN_PROGRESS
-    delta: "Một số client timeout đã commit ở backend"
+    delta: "Some client timeouts committed on backend"
     confidence: confirmed_in_sample
-    risk: "Replay khi chưa chứng minh idempotency"
+    risk: "Replay before verifying idempotency"
     report_by: "2026-04-16T09:43:00+07:00"
   - id: mitigation
     owner: ops-lead
     acknowledged: true
     state: VERIFYING
-    delta: "Traffic shift giảm 5xx; synthetic còn lỗi một vùng"
+    delta: "Traffic shift cut 5xx; synthetics still failing in one region"
     evidence_url: "<change-and-dashboard>"
     report_by: "2026-04-16T09:40:00+07:00"
   - id: communications
     owner: comms-oncall
     acknowledged: true
     state: IN_PROGRESS
-    delta: "Đang chuẩn bị thông báo CS dựa trên SITREP hiện hành"
+    delta: "Preparing CS update from current SITREP"
     next_update_at: "2026-04-16T09:40:00+07:00"
 blockers:
   - owner: queue-oncall
-    description: "Callback logs cần quyền đọc"
+    description: "Callback logs require read access"
 decisions:
   - id: D-04
-    outcome: "Không replay cho đến khi xác minh an toàn"
+    outcome: "No replay until safety verified"
     timeline_url: "<decision-log>"
 next_sitrep_at: "2026-04-16T09:45:00+07:00"
 action_board_url: "<task-board>"
 source_of_truth: "<incident-record>"
 ```
 
-Việc tự động gộp task phải kiểm soát **phiên bản và độ mới**: không lấy trạng thái `DONE` từ một job không liên quan, không gắn nhầm incident ID và không ghi đè báo cáo mới bằng dữ liệu stale. Khi task được sửa ở hai nơi, cần xác định nơi nào là trạng thái chuẩn và có thể áp dụng kiểm tra phiên bản khi công cụ hỗ trợ.
+Automated task aggregation must guard **versions and freshness**: never pull `DONE` from an unrelated job, mislink incident IDs, or overwrite fresh updates with stale cache. When tasks can be edited in two places, define one canonical source and use version checks where supported.
 
-### 11.2. “AI-generated digest” cần được kiểm chứng như bản nháp
+### 11.2. "AI-Generated Digests" Must Be Verified Like Drafts
 
-Nếu tổ chức dùng hệ thống hỗ trợ tự tóm tắt chat, người chịu trách nhiệm cần kiểm tra tối thiểu:
+If using automated summarization over chat, accountable humans must check at minimum:
 
-- **Không suy đoán:** chỉ nêu sự thật đã có nguồn; các giả thuyết giữ nhãn rõ.
-- **Đúng incident:** không trộn thông điệp từ các sự cố hoặc môi trường khác.
-- **Đúng thời điểm:** mỗi số liệu/tác động có `as_of` hoặc cửa sổ đo.
-- **Đúng owner:** ai đã ACK và ai chỉ mới được gọi.
-- **Đúng quyền:** không sao chép token, thông tin cá nhân, log nhạy cảm sang bản tin rộng.
-- **Đúng quyết định:** bản tóm tắt không tự phê duyệt rollback hoặc tuyên bố phục hồi.
-- **Có chỗ kiểm chứng:** link tới nguồn và người xác nhận bản chính thức.
+- **No fabrication:** state only sourced facts; keep hypotheses clearly labeled.
+- **Right incident:** never mix messages from other incidents or environments.
+- **Right timestamps:** every metric/impact cites `as_of` or measurement window.
+- **Right owners:** distinguish ACKed owners from merely paged ones.
+- **Right permissions:** never copy tokens, PII, or sensitive logs into broad digests.
+- **Right authority:** summaries never auto-approve rollbacks or declare recovery.
+- **Verifiable links:** cite sources and the human confirming the official version.
 
-Tự động tóm tắt chỉ có ích nếu giảm tải mà **không thêm sai lệch quyết định**. Dưới áp lực khẩn cấp, nên dùng biểu mẫu ngắn và nguồn rõ hơn là một đoạn văn bóng bẩy nhưng không thể truy vết.
+Automated summarization helps only if it cuts toil **without introducing decision bias**. Under emergency pressure, crisp templates and clear links beat polished prose lacking traceability.
 
-## 12. Đo chất lượng tổng hợp và cải tiến cách làm
+## 12. Measuring Synthesis Quality and Improving Workflows
 
-Không nên dùng **số tin nhắn, số lần họp hoặc thời lượng họp** làm thước đo thành công duy nhất. Mục tiêu là nhóm xử lý nhanh và an toàn, người điều phối có đủ dữ kiện và người dùng nhận thông tin đáng tin.
+Never use **message count, meeting count, or call duration** as sole success metrics. The goal is fast, safe resolution, well-informed command decisions, and trustworthy stakeholder updates.
 
-| Chỉ số / câu hỏi | Ý nghĩa | Cảnh báo khi diễn giải |
+| Metric / Question | Meaning | Interpretation Warning |
 | --- | --- | --- |
-| **Thời gian owner dành cho cuộc họp không cần thiết** | Cho thấy khả năng bảo vệ thời gian điều tra/giảm thiểu | Không cắt cuộc đồng bộ quan trọng chỉ để tối ưu chỉ số. |
-| **Tỷ lệ task có ACK, owner, report_by và kết quả** | Khả năng truy vết trách nhiệm và tiến độ | Điền đủ trường chưa bảo đảm hiệu quả kỹ thuật. |
-| **Độ trễ từ phát hiện rủi ro đến IC biết** | Kiểm tra đường báo khẩn hoạt động không | Cần phân biệt thời gian phát hiện và thời gian sự kiện thật. |
-| **Tỷ lệ digest có delta, impact, blocker, quyết định, mốc kế** | Chất lượng tổng hợp phục vụ hành động | Một bản dài vẫn có thể thiếu điểm quyết định. |
-| **Số lần phải hỏi lại trạng thái đã có trong board** | Tính dễ tìm, rõ ràng và khả dụng cho người đến muộn | Có thể do quyền truy cập hoặc onboarding kém. |
-| **Số quyết định từ bridge được ghi vào timeline** | Khả năng tái dựng và bàn giao | Cần xét chất lượng căn cứ, không chỉ số lượng dòng. |
-| **Độ trễ Comms sau SITREP chính thức** | Sự phối hợp giữa kỹ thuật/chỉ huy/truyền thông | Bản tin cần đúng quy trình duyệt, không chỉ nhanh. |
-| **Tỷ lệ bản tổng hợp phải sửa do dùng dữ liệu cũ hoặc suy đoán** | Giúp cải tiến nguồn dữ liệu, kiểm tra và tóm tắt | Phân tích lỗi hệ thống, không quy trách nhiệm cá nhân máy móc. |
+| **Owner time spent in unnecessary calls** | Measures protected focus for investigation/mitigation | Do not skip vital decision syncs just to game the metric. |
+| **Tasks with ACK, owner, `report_by`, and outcome** | Accountability and progress traceability | Full fields do not guarantee technical effectiveness. |
+| **Lag from risk discovery to IC awareness** | Tests whether urgent reporting paths work | Separate occurrence time from discovery time. |
+| **Digests with delta, impact, blockers, decisions, next tick** | Actionable synthesis quality | Long updates can still miss the key decision point. |
+| **Repeat status questions already answered on board** | Discoverability, clarity, and onboarding usability | May stem from missing permissions or poor UX. |
+| **Bridge decisions recorded in timeline** | Reconstructibility and handoff safety | Assess rationale quality, not just row count. |
+| **Comms lag after official SITREP** | Alignment across engineering, command, and comms | Bulletins need proper approval, not raw speed alone. |
+| **Digests corrected for stale data or speculation** | Guides data-source, verification, and summary fixes | Fix systemic causes; never punish individuals mechanically. |
 
-Sau sự cố, một **postmortem không đổ lỗi** có thể đặt câu hỏi:
+Post-incident, a **blameless postmortem** asks:
 
-- Tại sao những bản cập nhật cần thiết không đến kịp IC?
-- Có owner nào được giao nhưng chưa ACK, hoặc thiếu cơ chế dự phòng?
-- Vì sao một quyết định chỉ nằm trên call mà không có trong timeline?
-- Công cụ nào làm dữ liệu phân mảnh hoặc khiến mọi người phải hỏi lại?
-- Ta có kéo quá nhiều người vào bridge do thiếu bản tóm tắt hoặc do nhu cầu phối hợp thật?
-- Cần thay đổi runbook, mẫu báo cáo, quyền truy cập, nhắc việc hoặc cách diễn tập nào?
+- Why didn't critical updates reach the IC in time?
+- Were tasks assigned without ACKs or missing backups?
+- Why did a key decision remain spoken on a call without entering the timeline?
+- Which tools fragmented data or forced repeat questions?
+- Did we pull too many people onto bridges due to missing summaries or genuine coupling?
+- What changes to runbooks, templates, permissions, reminders, or drills are needed?
 
-Những cải tiến hướng vào **điều kiện tổ chức, quy trình và công cụ**, thay vì chỉ yêu cầu mọi người “cố gắng báo cáo nhiều hơn”.
+Improvements target **organizational conditions, workflows, and tooling**, rather than merely telling people to "report better."
 
-### 12.1. Các phản mẫu thường gặp
+### 12.1. Common Anti-Patterns
 
-| Phản mẫu | Hậu quả | Điều chỉnh |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| “Mọi người lên bridge cho đến khi hết sự cố.” | Người không cần tham gia bị gián đoạn liên tục | Chỉ giữ vai trò cần đồng bộ, cho người khác báo bất đồng bộ. |
-| “Mỗi người kể mọi việc đã làm từ đầu.” | Lặp và tăng tải nhận thức | Dùng delta, kết quả, blocker, quyết định và mốc tiếp. |
-| “Không cần Scribe vì đã có cuộc gọi.” | Mất quyết định khi đổi ca hoặc người đến muộn | Ghi decision log và SITREP vào nguồn bền vững. |
-| “Chỉ cần gửi trạng thái xanh/vàng/đỏ.” | IC không biết vì sao, cần ai hoặc khi nào kiểm tra | Gắn bằng chứng, rủi ro, next action/owner và báo ngay khi đổi. |
-| “Không có tin mới nên im lặng.” | Mất cam kết và tạo nhiều câu hỏi | Báo ngắn đúng `report_by` với công việc đang làm và blocker. |
-| “Bot bảo đã khôi phục vì lỗi giảm.” | Bỏ qua synthetic, backlog, dữ liệu và trạng thái chưa xác nhận | Người có thẩm quyền kiểm chứng theo runbook. |
-| “Cuộc họp xong là đã có quyết định.” | Không rõ ai thực thi và điều kiện an toàn | Ghi decision, approval, executor, guardrail và review point. |
-| “Tất cả thông tin đều lên kênh lớn.” | Nhiễu và có nguy cơ lộ dữ liệu | Chỉ đẩy kết luận cần điều phối, dữ liệu nhạy cảm theo quyền. |
-| “Nghĩ người được tag đã nhận việc.” | Khoảng trống owner | ACK cụ thể, backup và escalation theo runbook. |
-| “Dùng một digest cho khách hàng và kỹ sư.” | Quá nhiều kỹ thuật hoặc thiếu thông tin khách hàng cần | Comms dẫn xuất bản tin phù hợp đối tượng từ dữ kiện đã duyệt. |
+| "Everyone stay on the bridge until resolved." | Unneeded responders suffer constant interruption | Keep only roles needed for live sync; move others async. |
+| "Everyone recite everything from the start." | Repetition and cognitive overload | Use deltas, results, blockers, decisions, and next ticks. |
+| "No Scribe needed because we're on a call." | Decisions vanish on shift change or for latecomers | Log decision log and SITREP in durable sources. |
+| "Just post red/yellow/green status." | IC lacks why, who is needed, or when to re-check | Attach evidence, risks, next action/owner, urgent triggers. |
+| "Nothing new, stay silent." | Broken commitments and flood of status pings | Post briefly at `report_by` with active work and blockers. |
+| "Bot says recovered because errors dipped." | Misses synthetics, backlogs, data, unverified states | Authorized humans verify against runbook criteria. |
+| "Call ended, so decision is locked." | Unclear executor and safety boundaries | Record decision, approval, executor, guardrails, review point. |
+| "Post everything in the main channel." | Noise and sensitive-data exposure risk | Push coordination-relevant conclusions only; gate sensitive data. |
+| "Assumed tagged owner is working on it." | Unowned gaps | Require explicit ACK, backup, and runbook escalation. |
+| "Send the exact same digest to customers and engineers." | Overly technical or misses customer guidance | Comms derives audience-fit bulletins from approved facts. |
 
-## 13. Checklist điều phối tiến độ không họp kéo dài
+## 13. Checklist for Synthesizing Progress Without Marathon Meetings
 
-**Trước vòng tổng hợp:**
+**Before a synthesis round:**
 
-- [ ] Incident có ID, IC đã nhận vai, kênh chính, SITREP và timeline có thể tra cứu.
-- [ ] Các workstream có owner đã ACK, mỗi task có mục tiêu/đầu ra và `report_by`.
-- [ ] Đã xác định dữ kiện nào cần báo ngay và vai trò nào có quyền chốt.
-- [ ] Có Scribe/người tổng hợp và người thay thế khi cần.
-- [ ] Biết nguồn trạng thái chuẩn để tránh nhiều bảng và tin mâu thuẫn.
+- [ ] Incident has ID, ACKed IC, primary channel, SITREP, and searchable timeline.
+- [ ] Workstreams have ACKed owners; tasks have objectives/deliverables and `report_by`.
+- [ ] Immediate-report triggers and decision authorities are clear.
+- [ ] Scribe/synthesizer and backup are designated.
+- [ ] Canonical status sources defined to avoid competing boards and conflicting updates.
 
-**Khi thu tiến độ:**
+**Gathering progress:**
 
-- [ ] Owner chỉ báo **điều thay đổi, ảnh hưởng, bước tiếp, blocker** và bằng chứng.
-- [ ] Số liệu có nguồn, cửa sổ đo, đơn vị và phạm vi.
-- [ ] Giả thuyết, ước lượng và sự thật đã xác minh được phân biệt.
-- [ ] Báo cáo thiếu được đánh dấu rõ, không suy ra “không có thay đổi”.
-- [ ] Các thao tác production và quyết định quan trọng có owner, approval và timeline.
-- [ ] Scribe tổng hợp theo mục tiêu/luồng, không chép nguyên toàn bộ chat.
+- [ ] Owners report only **deltas, impact, next steps, blockers**, and evidence.
+- [ ] Metrics include source, window, unit, and scope.
+- [ ] Hypotheses, estimates, and verified facts are separated.
+- [ ] Missing reports marked explicitly, never assumed "no change."
+- [ ] Production actions and major decisions record owners, approvals, and timeline entries.
+- [ ] Scribe synthesizes by objective/stream rather than pasting full chat logs.
 
-**Khi quyết định cần đồng bộ:**
+**When a decision needs synchronous alignment:**
 
-- [ ] Có vấn đề cần chốt và đúng người có quyền/bằng chứng cần thiết.
-- [ ] Không triệu tập người không có vai trò trong quyết định.
-- [ ] Cuộc đồng bộ kết thúc bằng quyết định hoặc blocker cụ thể, có owner và review point.
-- [ ] Scribe đăng kết luận vào kênh chính để người vắng mặt vẫn biết.
-- [ ] Người không cần tham dự tiếp tục nhiệm vụ đã ACK.
+- [ ] Clear decision to settle and exact required authorities/evidence invited.
+- [ ] Unneeded attendees are not pulled into the call.
+- [ ] Sync ends with concrete decision or owned blocker and review checkpoint.
+- [ ] Scribe posts conclusion to primary channel so non-attendees stay aligned.
+- [ ] Everyone else keeps advancing ACKed tasks uninterrupted.
 
-**Sau bản tổng hợp:**
+**After synthesizing:**
 
-- [ ] IC xác nhận SITREP, trạng thái, mục tiêu và việc ưu tiên.
-- [ ] Comms nhận phần đã duyệt để giữ thông tin nhất quán theo lịch.
-- [ ] Bản tổng hợp có `as_of`, link nguồn và `next_update_at`.
-- [ ] Người đến muộn hoặc nhận ca có thể tự hiểu bức tranh chung từ bản ghi.
-- [ ] Khi theo dõi/hậu kiểm, các task còn mở được bàn giao có ACK; không giữ bridge khẩn vô thời hạn.
-- [ ] Dữ kiện và quyết định được lưu để postmortem không đổ lỗi, cải tiến runbook/diễn tập.
+- [ ] IC confirms SITREP, state, objectives, and priorities.
+- [ ] Comms pulls approved facts to sustain committed schedules.
+- [ ] Digest includes `as_of`, source links, and `next_update_at`.
+- [ ] Latecomers or incoming shifts can self-orient from records.
+- [ ] Entering monitoring/follow-up, open items hand off with ACK; emergency bridges close cleanly.
+- [ ] Facts and decisions retained for blameless postmortems and runbook/drill improvements.
 
-## 14. Bài tập thực hành và tự đánh giá
+## 14. Practice Exercises and Self-Assessment
 
-### Bài tập A — Biến báo cáo lan man thành cập nhật hành động được
+### Exercise A — Turning a Rambling Update into an Actionable Report
 
-Kỹ sư A nói trong cuộc họp:
+Engineer A says on a call:
 
-> “Tôi mở dashboard rồi xem logs, chạy vài query nhưng chưa có gì chắc chắn. Tôi thấy timeout hơi lạ, có thể do service phụ thuộc. Tôi sẽ xem thêm rồi báo.”
+> "I opened the dashboard and checked logs, ran a few queries but nothing's sure yet. Timeouts look weird, maybe a dependency. I'll look more and let you know."
 
-**Yêu cầu:** Viết lại bản `[PROGRESS]` có task ID, `as_of`, điều đã xác minh, điều chưa biết, câu hỏi đang kiểm tra, blocker (nếu có), mốc báo tiếp và trigger báo ngay. Không tự tạo một kết luận root cause.
+**Prompt:** Rewrite as a `[PROGRESS]` update with task ID, `as_of`, verified facts, unknowns, active hypothesis test, blockers (if any), next report time, and urgent trigger. Do not invent a root-cause claim.
 
-*Gợi ý đáp án:* Nêu rõ error/timeout được quan sát ở service/region nào và cửa sổ nào; đánh dấu giả thuyết phụ thuộc chưa xác minh; giao một phép so sánh trace với dependency latency; đặt điểm báo phù hợp; báo ngay nếu dependency gây lan rộng. Nếu chưa có metric cụ thể, ghi “chưa định lượng”, không bịa số.
+*Suggested answer:* Specify which service/region and window showed errors/timeouts; mark dependency hypothesis unverified; assign a trace comparison against dependency latency; set an appropriate report time; trigger immediate alert if the dependency spreads impact. Without exact metrics yet, write "not yet quantified" rather than fabricating figures.
 
-### Bài tập B — Có cần gọi cả nhóm vào họp không?
+### Exercise B — Pull Everyone Into a Call or Not?
 
-IC nhận ba tin:
+The IC receives three updates:
 
-1. DB đang đối soát 100 request timeout mẫu và sẽ báo trong kỳ tiếp.
-2. Gateway chuẩn bị chuyển traffic, trong khi Release team muốn rollback cùng service.
-3. Comms đang soạn thông báo CS dựa trên SITREP hiện hành.
+1. DB is reconciling 100 sample timed-out requests and will report next cycle.
+2. Gateway plans a traffic shift while Release team wants to roll back the same service.
+3. Comms is drafting a CS notice from the current SITREP.
 
-**Yêu cầu:** Chỉ ra việc nào nên tiếp tục bất đồng bộ, việc nào cần đồng bộ ngắn và ai nên tham gia.
+**Prompt:** Identify what stays async, what needs a brief sync, and who should attend.
 
-*Gợi ý đáp án:* DB tiếp tục đối soát và báo theo mốc, nhưng phát hiện rủi ro dữ liệu phải báo ngay. Comms làm việc bất đồng bộ với người duyệt. Gateway/Release cần IC/Ops, chủ service và người có thẩm quyền quyết định thứ tự thay đổi, guardrail và cách đo; không phải kéo DB, Comms và mọi kỹ sư vào nếu họ không cần cho quyết định đó.
+*Suggested answer:* DB stays async on schedule—reporting immediately if data risk emerges. Comms works async with approvers. Gateway/Release need IC/Ops, service owners, and change approvers to lock order, guardrails, and verification—no need to drag DB, Comms, or unrelated engineers onto that call.
 
-### Bài tập C — Scribe phát hiện báo cáo mâu thuẫn
+### Exercise C — Scribe Spots Conflicting Reports
 
-Gateway nói 5xx còn 3%, nhưng synthetic login tại một vùng vẫn thất bại. Một người đề nghị viết digest “dịch vụ đã khôi phục”.
+Gateway says 5xx is down to 3%, yet synthetic login in one region still fails. Someone proposes writing "service recovered" in the digest.
 
-**Yêu cầu:** Viết phần “impact/trend/unknown/next” chính xác và xác định việc cần giao.
+**Prompt:** Write accurate "impact/trend/unknown/next" lines and assign follow-up.
 
-*Gợi ý đáp án:* “Gateway 5xx đã giảm trong cửa sổ đo X; synthetic tại vùng Y còn thất bại; chưa xác nhận khôi phục end-to-end.” Giao Ops/Verifier kiểm tra routing, synthetic, độ trễ telemetry và người dùng thực. Không công bố recovered từ một metric. Nếu các nguồn cần quyết định thay đổi production ngay, IC có thể gọi đồng bộ nhóm liên quan.
+*Suggested answer:* "Gateway 5xx fell in window X; region Y synthetics still fail; end-to-end recovery unconfirmed." Task Ops/Verifier to check routing, synthetics, telemetry lag, and live user flows. Never declare recovery from one metric. If facts drive an immediate conflicting production decision, IC calls a targeted sync of relevant owners.
 
-### Bài tập D — Đến giờ tổng hợp nhưng một owner chưa báo
+### Exercise D — Digest Time Arrives Missing an Owner's Report
 
-Task `INV-03` hẹn báo **09:23 ICT**, tới **09:25** không thấy thông điệp. Lần ACK cuối ở 09:18. IC đang chốt SITREP.
+Task `INV-03` was due at **09:23 ICT**; by **09:25** nothing arrived. Last ACK was 09:18. IC is locking the SITREP.
 
-**Yêu cầu:** Viết một dòng digest trung thực và hành động gỡ khoảng trống.
+**Prompt:** Write an honest digest line and action to close the gap.
 
-*Gợi ý đáp án:* Ghi “INV-03 chưa có báo cáo đúng hẹn; trạng thái xác nhận cuối IN_PROGRESS 09:18, chưa đủ cơ sở đánh giá transaction integrity; guardrail không replay giữ nguyên”. Nhắc owner theo kênh trực, gọi backup/escalation nếu cần theo runbook và đặt mốc kiểm tra mới. Không quy lỗi cá nhân hay suy ra task đã xong.
+*Suggested answer:* Write "INV-03 overdue; last confirmed state IN_PROGRESS 09:18; transaction integrity unverified; no-replay guardrail stays active." Ping owner on on-call path, escalate/page backup per runbook, set next check time. Never blame individuals or assume completion.
 
-### Bài tập E — Diễn tập hai phiên: họp toàn đội và cập nhật bất đồng bộ
+### Exercise E — Two-Round Drill: All-Hands Call vs. Async Synthesis
 
-Chia nhóm thành IC, Gateway, Payments, DB, Ops, Comms và Scribe. Người hướng dẫn đưa cùng một kịch bản checkout lỗi với ba phát hiện xuất hiện theo thứ tự:
+Divide into IC, Gateway, Payments, DB, Ops, Comms, and Scribe. Facilitator runs the same checkout-error scenario with three ordered reveals:
 
-1. Error rate tăng, chưa rõ nguyên nhân.
-2. Timeout tập trung ở route A; DB thấy một số request timeout đã commit.
-3. Traffic shift giảm 5xx, nhưng synthetic còn lỗi tại một vùng.
+1. Error rate rising, cause unknown.
+2. Timeouts centered on route A; DB sees some timeouts committed.
+3. Traffic shift cuts 5xx, yet synthetics still fail in one region.
 
-**Phiên 1:** Cả nhóm thử giải quyết chỉ bằng cuộc họp chung. Người quan sát ghi những lần phải chờ nhau, dữ liệu bị lặp, quyết định chưa có owner và thời gian gián đoạn.
+**Round 1:** Team tries resolving solely via one continuous all-hands call. Observers note waiting bottlenecks, repeated facts, unowned decisions, and interruptions.
 
-**Phiên 2:** Dùng task board và `[PROGRESS]` theo mẫu; đầu mối luồng gửi delta; Scribe ghép digest; chỉ họp nhóm cần quyết định chuyển traffic. Ghi cùng các quan sát.
+**Round 2:** Use task board and templated `[PROGRESS]` updates; stream leads send deltas; Scribe builds digest; call a short sync only to decide the traffic shift. Record the same metrics.
 
-So sánh hai phiên theo **chất lượng quyết định, mức hiểu biết thống nhất, thời gian chuyên gia được tập trung, kết quả đo và khả năng người đến muộn tự nắm tình hình**. Không tự coi “ít phút họp hơn” là tốt nếu có quyết định an toàn bị bỏ qua.
+Compare both rounds on **decision quality, shared understanding, protected engineering focus, measured outcomes, and latecomer self-orientation**. Never call "fewer meeting minutes" better if safety decisions were skipped.
 
-### Bài tập F — Viết lời mời đồng bộ một vấn đề
+### Exercise F — Writing a Targeted Sync Invite
 
-Ops và Release bất đồng về thứ tự rollback với traffic shift. Một thay đổi đã được gửi lên pipeline, chưa rõ chạy xong hay chưa.
+Ops and Release disagree on rollback vs. traffic-shift ordering. A change was already pushed to the pipeline and its completion state is unclear.
 
-**Yêu cầu:** Viết lời mời cuộc đồng bộ chỉ với đúng người; nêu bằng chứng phải có trước khi chốt, điều kiện an toàn, người có thẩm quyền và đầu ra bắt buộc.
+**Prompt:** Write a sync invite inviting only the necessary people, specifying pre-decision evidence, safety conditions, authority, and required outputs.
 
-*Gợi ý đáp án:* Gọi IC, Ops Lead, Release owner, người có quyền duyệt và Scribe; yêu cầu trạng thái job/revision từ nguồn có thẩm quyền, blast radius và các phương án. Không chạy thêm thay đổi xung đột khi job cũ chưa rõ; cần GO/NO-GO, executor, guardrail, điều kiện dừng, verifier và mốc báo. Sau cuộc gọi, công bố kết luận vào kênh chính.
+*Suggested answer:* Invite IC, Ops Lead, Release owner, approver, and Scribe; demand authoritative job/revision state, blast radius, and options. Block conflicting edits while job state is uncertain; require GO/NO-GO, executor, guardrails, stop criteria, verifier, and report-back time. Post outcome in the primary channel afterward.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao một cuộc họp đầy đủ người không bảo đảm thông tin đã được ghi nhận và có quyết định?
-2. Mẫu `DELTA – IMPACT – NEXT – HELP` giúp giải quyết bốn vấn đề gì?
-3. Khi nào nhóm có thể cập nhật bất đồng bộ, và khi nào phải đồng bộ trực tiếp ngay?
-4. Đầu mối của mỗi workstream nên gửi gì cho IC thay vì chuyển toàn bộ log?
-5. Scribe có quyền tự sửa giả thuyết thành kết luận hoặc tự phê duyệt rollback không?
-6. Vì sao `report_by` không đồng nghĩa task đã hoàn thành hay ETA khôi phục?
-7. Một bản digest nên làm gì khi chưa có báo cáo từ một owner?
-8. Bản tóm tắt của IC và bản tin khách hàng có cùng lượng chi tiết không? Vì sao?
-9. Trong một sự cố có bridge mở liên tục, làm sao để những người không tham gia vẫn biết quyết định?
-10. Những bằng chứng nào cho thấy giảm họp thực sự cải thiện ứng phó chứ không chỉ làm giảm số cuộc gọi?
+1. Why does a full-attendance meeting still fail to guarantee recorded decisions or facts?
+2. Which four problems does `DELTA – IMPACT – NEXT – HELP` solve?
+3. When can updates remain asynchronous, and when is immediate live sync mandatory?
+4. What should each workstream lead send the IC instead of forwarding raw logs?
+5. Does the Scribe have authority to upgrade a hypothesis into a fact or approve a rollback?
+6. Why does `report_by` mean neither task completion nor recovery ETA?
+7. What should a digest do when an owner misses a report-back checkpoint?
+8. Should an IC summary and a customer bulletin carry identical detail? Why or why not?
+9. During an incident with an open continuous bridge, how do non-attendees stay informed of decisions?
+10. What evidence shows cutting meetings actually improved response rather than just shrinking call counts?
 
-**Kết quả mong đợi:** Người học có thể giữ **một bức tranh tiến độ chính xác, cập nhật và có thể hành động** mà không đòi mọi kỹ sư cùng ngồi họp liên tục. Các đầu mối báo thay đổi có ích, Scribe tổng hợp theo mục tiêu, IC chỉ triệu tập đúng người khi cần quyết định và Communications truyền thông dựa trên dữ kiện đã xác minh. Nhờ vậy, nhóm bảo vệ được thời gian khắc phục, duy trì an toàn trong thay đổi production và lưu vết đầy đủ để xác nhận khôi phục, bàn giao và cải tiến sau sự cố.
+**Expected outcome:** Learners can maintain an **accurate, up-to-date, actionable progress picture** without trapping every engineer on continuous calls. Stream leads report useful deltas, Scribes synthesize around objectives, ICs summon targeted syncs only for coupled decisions, and Comms updates audiences on verified facts—protecting engineering focus, production safety, and traceability for recovery verification, handoffs, and post-incident learning.

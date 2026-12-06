@@ -1,45 +1,45 @@
-# Phát hành image nhiều kiến trúc từ máy chạy phù hợp
+# Releasing Multi-Architecture Images from Appropriate Runners
 
-Một đội phát triển có laptop `arm64`, máy chủ triển khai `amd64` và một nhóm worker tiết kiệm chi phí chạy `arm64`. Cùng một Dockerfile, cùng tag `registry.example.com/team/api:1.2.3`, nhưng triển khai có thể thất bại với `no matching manifest for linux/arm64` hoặc `exec format error`. Trường hợp khó phát hiện hơn: registry hiển thị đủ cả hai platforms, nhưng chỉ bản `amd64` thực sự được kiểm thử; bản `arm64` có lỗi binary, thư viện native hoặc lệnh startup.
+A development team has `arm64` laptops, `amd64` deployment servers, and a pool of cost-saving `arm64` workers. Same Dockerfile, same `registry.example.com/team/api:1.2.3` tag—yet deployment fails with `no matching manifest for linux/arm64` or `exec format error`. Even harder to spot: the registry displays both platforms, yet only the `amd64` variant was actually tested; the `arm64` variant has a broken binary, native library, or startup command.
 
-Trong chương **Tích hợp CI/CD** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, bài này tập trung vào **phát hành một Docker/OCI image nhiều kiến trúc từ những máy chạy (runners/builders) phù hợp**, thay vì chỉ thêm `--platform linux/amd64,linux/arm64` và coi như hoàn tất. Chúng ta sẽ lựa chọn giữa native runners, giả lập QEMU và cross-compilation; thiết kế Dockerfile/BuildKit; tổ chức pipeline Buildx; publish qua registry bằng immutable digest; ghép manifest index khi build phân tán; và xác minh từng platform trước khi deploy.
+In the **CI/CD Integration** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, this lesson focuses on **releasing a multi-architecture Docker/OCI image from appropriate runners/builders**, rather than merely appending `--platform linux/amd64,linux/arm64` and calling it done. We will choose among native runners, QEMU emulation, and cross-compilation; design Dockerfiles/BuildKit stages; structure Buildx pipelines; publish to registries via immutable digests; merge manifest indexes when building distributedly; and verify each platform before deployment.
 
-**Nguyên tắc:** image multi-platform là **một tham chiếu dùng chung** trỏ đến **những image variants khác nhau**. Mỗi variant phải được build cho đúng OS/CPU/ABI, được kiểm thử ở môi trường phù hợp và có bằng chứng trong release; một kết quả build màu xanh trên runner `amd64` không mặc nhiên chứng minh code chạy đúng trên `arm64`.
+**Principle:** a multi-platform image is **one shared reference** pointing to **distinct image variants**. Every variant must be built for the right OS/CPU/ABI, tested in a suitable environment, and backed by release evidence; a green build on an `amd64` runner does not automatically prove code works on `arm64`.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt kiến trúc **runner**, **BuildKit builder node**, **Dockerfile build stage** và **target image platform**.
-2. Giải thích cấu trúc **OCI image index/manifest list → platform-specific manifests → config/layers**.
-3. Chọn đúng phương án build bằng QEMU, native runner/build nodes hoặc cross-compilation, theo workload và yêu cầu kiểm thử.
-4. Sử dụng `docker buildx ls`, `docker buildx inspect --bootstrap`, `docker version` và `uname -m` để biết khả năng build thực tế.
-5. Viết Dockerfile dùng `BUILDPLATFORM`, `TARGETOS`, `TARGETARCH` để tạo executable đúng platform, tránh lỗi `exec format error` và thiếu dynamic loader.
-6. Build/push cùng một index cho `linux/amd64` và `linux/arm64` với một builder khi phù hợp.
-7. Thiết kế pipeline có **mỗi platform chạy trên runner tương ứng**; push từng manifest bằng digest rồi ghép index với `docker buildx imagetools create`, không đua nhau push cùng tag.
-8. Kiểm tra index trong registry, pull/run từng variant và xác minh ứng dụng phản hồi đúng architecture.
-9. Giữ release an toàn bằng immutable digest, least-privilege registry credentials, secret mounts, SBOM/provenance, caching và policy promote/rollback.
-10. Chẩn đoán các lỗi runner không có arch, binfmt/QEMU, thiếu manifest, tag race, Buildx image store, registry access và build cache.
+1. Distinguish the architectures of the **runner**, **BuildKit builder node**, **Dockerfile build stage**, and **target image platform**.
+2. Explain the structure **OCI image index/manifest list → platform-specific manifests → config/layers**.
+3. Choose the right build strategy among QEMU, native runners/build nodes, or cross-compilation based on workload and testing needs.
+4. Use `docker buildx ls`, `docker buildx inspect --bootstrap`, `docker version`, and `uname -m` to determine real build capabilities.
+5. Write Dockerfiles using `BUILDPLATFORM`, `TARGETOS`, and `TARGETARCH` to produce target-matching executables, avoiding `exec format error` and missing dynamic loaders.
+6. Build/push a unified index for `linux/amd64` and `linux/arm64` with one builder when appropriate.
+7. Design pipelines where **each platform runs on its corresponding runner**, pushing each manifest by digest and assembling the index with `docker buildx imagetools create` without racing on the same tag.
+8. Inspect the registry index, pull/run each variant, and verify the app responds with the right architecture.
+9. Keep releases secure using immutable digests, least-privilege registry credentials, secret mounts, SBOM/provenance, caching, and promote/rollback policies.
+10. Diagnose errors involving runner arch mismatches, binfmt/QEMU, missing manifests, tag races, Buildx image stores, registry access, and build cache.
 
-## 1. Multi-platform image là gì — và không phải gì?
+## 1. What a Multi-Platform Image Is—and Is Not
 
-### 1.1. Một tag, nhiều manifests
+### 1.1. One Tag, Multiple Manifests
 
-Khi `docker pull` hoặc `docker run` truy cập một tham chiếu multi-platform, container runtime chọn biến thể dựa trên target platform (OS, architecture và variant). Registry không gửi một “binary đa kiến trúc” cho mọi máy; nó cung cấp **image index** rồi cho phép chọn **manifest tương ứng với platform**.
+When `docker pull` or `docker run` fetches a multi-platform reference, the container runtime selects a variant based on target platform (OS, architecture, and variant). The registry does not ship a "universal multi-arch binary" to every host; it serves an **image index** allowing selection of the **platform-matching manifest**.
 
 ~~~mermaid
 flowchart TB
     T["registry.example.com/team/api:1.2.3"] --> I["OCI image index / Docker manifest list"]
-    I --> A["linux/amd64 manifest\nconfig + layers x86-64"]
-    I --> B["linux/arm64 manifest\nconfig + layers AArch64"]
-    I -.-> C["attestation/SBOM manifests\nnếu có"]
+    I --> A["linux/amd64 manifest\nx86-64 config + layers"]
+    I --> B["linux/arm64 manifest\nAArch64 config + layers"]
+    I -.-> C["attestation/SBOM manifests\nif present"]
     N1["x86-64 Linux host"] -->|"pull platform amd64"| A
     N2["ARM64 Linux host"] -->|"pull platform arm64"| B
 ~~~
 
-Index có **digest riêng**; mỗi platform manifest có **digest riêng**; image config (thường là local image ID) cũng có digest riêng. Ba loại digest này không được đồng nhất.
+The index has its **own digest**; each platform manifest has its **own digest**; the image config (usually the local image ID) also has its own digest. Never treat these three digests as interchangeable.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 tag: team/api:1.2.3
@@ -48,55 +48,55 @@ tag: team/api:1.2.3
   └─ linux/arm64  -> manifest sha256:<arm64-digest>
 ~~~
 
-Các giá trị trong dấu `<...>` là **placeholder mô tả**, không phải hash hợp lệ. Index cũng có thể chứa thêm manifests cho attestations (ví dụ xuất hiện `unknown/unknown` trong một số output), không có nghĩa image thiếu platform.
+Values inside `<...>` are **descriptive placeholders**, not valid hashes. The index may also list attestation manifests (appearing as `unknown/unknown` in some outputs), which does not mean the image lacks a platform.
 
-### 1.2. Kiến trúc CPU là phần của platform, không phải tên tag
+### 1.2. CPU Architecture Is Part of the Platform, Not the Tag Name
 
-| Giá trị | Ý nghĩa | Lưu ý |
+| Value | Meaning | Notes |
 | --- | --- | --- |
-| `linux/amd64` | Linux x86-64 | `amd64` trong OCI không bắt buộc CPU hãng AMD |
-| `linux/arm64` | Linux AArch64 | Máy Mac Apple Silicon có CPU arm64 nhưng Docker Linux containers chạy trong Linux VM |
-| `linux/arm/v7` | Linux ARM 32-bit variant v7 | Cần binary/runtime hỗ trợ ARM 32-bit, không suy từ arm64 |
-| `windows/amd64` | Windows container trên amd64 | Phụ thuộc Windows container base/host compatibility |
-| `linux/386` | Linux x86 32-bit | Chỉ thêm khi thực sự có nền tảng đích/kiểm thử |
+| `linux/amd64` | Linux x86-64 | `amd64` in OCI does not require an AMD-brand CPU |
+| `linux/arm64` | Linux AArch64 | Apple Silicon Macs have arm64 CPUs, yet Docker Linux containers run inside a Linux VM |
+| `linux/arm/v7` | Linux ARM 32-bit v7 variant | Needs ARM 32-bit binaries/runtime; never infer from arm64 |
+| `windows/amd64` | Windows container on amd64 | Depends on Windows container base/host compatibility |
+| `linux/386` | Linux x86 32-bit | Add only when genuinely targeted and tested |
 
-Không nhầm `linux/arm64` với hệ điều hành macOS `darwin/arm64`. Docker Engine chạy Linux containers sử dụng **Linux image** dù người dùng phát lệnh từ máy macOS/Windows.
+Never confuse `linux/arm64` with macOS `darwin/arm64`. A Docker Engine running Linux containers runs **Linux images** even when invoked from macOS or Windows.
 
-### 1.3. Tại sao không nên publish hai lần cùng tag?
+### 1.3. Why Never Publish Twice to the Same Tag?
 
-Nếu job A build `linux/amd64` rồi push `api:1.2.3`, job B build `linux/arm64` rồi push **cùng tag** `api:1.2.3`, lần push cuối có thể ghi đè tag thành **single-platform manifest** của job cuối cùng. Hai job đều “success”, nhưng registry tag không còn index chứa cả hai.
+If job A builds `linux/amd64` and pushes `api:1.2.3`, while job B builds `linux/arm64` and pushes the **exact same tag** `api:1.2.3`, the last push can overwrite the tag with a **single-platform manifest** for whichever finished last. Both jobs report "success", yet the registry tag no longer points to a two-platform index.
 
-**Đúng:** mỗi job xuất artifact **không tranh nhau một tag cuối** (theo digest hoặc tag độc lập), chờ tất cả job thành công, sau đó **một job duy nhất** tạo và publish index cuối cùng. Hoặc dùng một Buildx builder hỗ trợ cả hai platforms và phát hành index trong **một build invocation**.
+**Correct:** each job publishes its artifact **without competing for one final tag** (by digest or distinct tags), waits for all jobs to succeed, and then **a single merge job** creates and publishes the final index. Alternatively, use one Buildx builder supporting both platforms to publish the index in a **single build invocation**.
 
-### 1.4. Index tồn tại chưa chứng minh ứng dụng chạy đúng
+### 1.4. Index Presence Does Not Prove the Application Runs
 
-Một builder có thể tạo image manifest có metadata `arm64`, nhưng executable được copy thủ công lại là x86-64; khi chạy trên arm64 host sẽ báo `exec format error`. Hoặc một binary `linux/arm64` hợp lệ nhưng cần shared library/ELF loader không có trong runtime image.
+A builder can emit an image manifest labeled `arm64` while copying an x86-64 executable inside; running it on an arm64 host fails with `exec format error`. Or a valid `linux/arm64` binary may require a shared library or ELF loader absent from the runtime image.
 
-Vì vậy release multi-platform cần **ba lớp xác minh**:
+Hence multi-platform releases need **three verification layers**:
 
-1. **Metadata:** index có đủ variants OS/arch theo contract.
-2. **Artifact:** binary/layers tương thích với từng runtime, package/platform đúng.
-3. **Execution:** test chạy thực tế ở từng platform (ưu tiên native), health/behavior đúng.
+1. **Metadata:** index contains all OS/arch variants required by contract.
+2. **Artifact:** binaries/layers match each runtime with valid packages/platform.
+3. **Execution:** live runtime tests on each platform (preferably native) pass health and behavior checks.
 
-## 2. Phân biệt runner, builder, build stage và runtime target
+## 2. Distinguish Runner, Builder, Build Stage, and Runtime Target
 
-### 2.1. Bốn môi trường có thể mang bốn kiến trúc khác nhau
+### 2.1. Four Environments Can Have Four Different Architectures
 
 ~~~mermaid
 flowchart LR
-    R["CI runner\nmáy chạy pipeline"] --> B["Buildx builder\nBuildKit daemon + worker nodes"]
+    R["CI runner\npipeline host"] --> B["Buildx builder\nBuildKit daemon + worker nodes"]
     B --> S["Dockerfile stage\nBUILDPLATFORM"]
     S --> O["Image variant\nTARGETPLATFORM"]
-    O --> D["Máy triển khai\nruntime platform"]
+    O --> D["Deployment host\nruntime platform"]
 ~~~
 
-Một GitHub Actions job chạy trên runner `ubuntu-latest` (thường là `amd64` đối với lựa chọn x86) có thể kết nối tới remote BuildKit builder dùng node `arm64`. Ngược lại, một builder có node `amd64` có thể tạo **arm64 target** qua QEMU/cross-compiler mà không có native arm64 worker.
+A GitHub Actions job on `ubuntu-latest` (typically `amd64` for x86 runners) can connect to a remote BuildKit builder backed by an `arm64` node. Conversely, an `amd64` builder can produce an **arm64 target** via QEMU or a cross-compiler with zero native arm64 workers.
 
-**Do đó, `runs-on` không phải bằng chứng duy nhất về kiến trúc của executable cuối.** Phải xác nhận cả builder, target args, final image config, runtime test.
+**Therefore, `runs-on` alone is not proof of the final executable's architecture.** Verify the builder, target args, final image config, and runtime tests.
 
-### 2.2. Kiểm kê platform ở runner
+### 2.2. Inventorying Runner Platforms
 
-Trên Linux runner/host:
+On a Linux runner/host:
 
 ~~~bash
 uname -m
@@ -107,74 +107,74 @@ docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-Thường gặp:
+Common mappings:
 
 ~~~text
 uname -m: x86_64  -> image platform linux/amd64
 uname -m: aarch64 -> image platform linux/arm64
 ~~~
 
-`uname -m` cho biết kiến trúc của **hệ điều hành nơi chạy lệnh**, có thể khác với remote builder được chọn. `docker info` phản ánh Docker daemon hiện kết nối, không nhất thiết giống host CLI. `docker buildx inspect --bootstrap` cho biết nodes và danh sách platforms Builder báo hỗ trợ; **“supported” không tự đồng nghĩa native** — có thể do QEMU.
+`uname -m` reports the architecture of the **OS executing the command**, which can differ from a selected remote builder. `docker info` reflects the connected Docker daemon, not necessarily the CLI host. `docker buildx inspect --bootstrap` shows nodes and platforms the builder claims to support; **"supported" does not mean native**—it may rely on QEMU.
 
-Trong Docker Desktop, runtime host thực chất có thể là Linux VM trên macOS/Windows. Trong CI, runner có thể là VM hoặc self-hosted machine; cần xác nhận cách map runner label tới OS/architecture **trong chính môi trường đó**.
+On Docker Desktop, the runtime host is a Linux VM on macOS/Windows. In CI, runners may be VMs or self-hosted machines; confirm how runner labels map to OS/architecture **inside that exact environment**.
 
-### 2.3. Bắt đầu từ ma trận deployment, không bắt đầu từ --platform
+### 2.3. Start from the Deployment Matrix, Not from `--platform`
 
-Ví dụ contract của một sản phẩm:
+Example product contract:
 
-| Môi trường | OS/CPU | Mức yêu cầu | Bằng chứng release |
+| Environment | OS/CPU | Requirement | Release Evidence |
 | --- | --- | --- | --- |
-| Production API | `linux/amd64` | Bắt buộc | Native smoke/integration test |
-| ARM worker pool | `linux/arm64` | Bắt buộc | Native smoke/job processing test |
-| 32-bit edge | `linux/arm/v7` | Chưa hỗ trợ | Không publish variant này |
-| Windows container | `windows/amd64` | Ngoài phạm vi | Không publish Windows manifest |
+| Production API | `linux/amd64` | Mandatory | Native smoke/integration tests |
+| ARM worker pool | `linux/arm64` | Mandatory | Native smoke/job processing tests |
+| 32-bit edge | `linux/arm/v7` | Unsupported | Do not publish this variant |
+| Windows container | `windows/amd64` | Out of scope | Do not publish Windows manifest |
 
-**Release contract** nên ghi tối thiểu: OS/architecture/variant, kernel/ABI/libc constraints, base image support, test suite bắt buộc, target runtime (Docker Engine/Swarm/Kubernetes), image tag/digest và owner.
+A **release contract** should state at minimum: OS/architecture/variant, kernel/ABI/libc constraints, base image support, required test suites, target runtime (Docker Engine/Swarm/Kubernetes), image tag/digest, and owner.
 
-Không thêm `linux/arm/v7` chỉ vì Buildx có thể liệt kê nó. Một platform được publish đồng nghĩa bạn nhận trách nhiệm bảo mật, cập nhật base image và kiểm thử runtime cho variant đó.
+Never append `linux/arm/v7` just because Buildx lists it. Every published platform entails responsibility for security patches, base image updates, and runtime testing for that variant.
 
-### 2.4. Runner phù hợp nghĩa là gì?
+### 2.4. What Makes a Runner "Appropriate"?
 
-Một runner “phù hợp” không chỉ là CPU có cùng kiến trúc. Nó còn phải:
+An "appropriate" runner is more than a matching CPU architecture. It must also:
 
-- Có Docker/Buildx/BuildKit phiên bản được pipeline hỗ trợ.
-- Có quyền truy cập **build context, dependencies, registry**, certificate authorities và network endpoints.
-- Có đủ CPU/RAM/disk/inodes để build, test và cache.
-- Chạy toolchain/builder độc lập hoặc trong boundary an toàn đối với mã PR không tin cậy.
-- Không đặt registry push token vào job thiếu kiểm soát.
-- Có architecture/OS đúng để chạy **các tests không thể giả lập**.
-- Có labels/version/capabilities được xác minh, không chỉ tên `arm64-runner`.
+- Run pipeline-supported Docker/Buildx/BuildKit versions.
+- Hold authorized access to **build contexts, dependencies, registries**, CAs, and network endpoints.
+- Have sufficient CPU/RAM/disk/inodes to build, test, and cache.
+- Run toolchains/builders independently or within safe boundaries for untrusted PR code.
+- Withhold registry push tokens from unvalidated jobs.
+- Have the right architecture/OS to execute **tests that cannot be emulated**.
+- Have verified labels/versions/capabilities—not just a name like `arm64-runner`.
 
-**Một runner x86 có QEMU có thể build arm64**, nhưng đó không phải bằng chứng nó đạt điều kiện **native ARM test** nếu sản phẩm yêu cầu test trên phần cứng thật.
+**An x86 runner with QEMU can build arm64**, yet that is no proof it qualifies for **native ARM testing** when the product requires hardware-level verification.
 
-## 3. Chọn cách build: QEMU, native nodes hay cross-compilation
+## 3. Choosing a Build Strategy: QEMU, Native Nodes, or Cross-Compilation
 
-| Phương án | Build chạy ở đâu? | Lợi ích | Giới hạn |
+| Strategy | Where Builds Execute | Pros | Limitations |
 | --- | --- | --- | --- |
-| **QEMU/binfmt emulation** | Một runner, lệnh của target arch có thể được giả lập | Dễ bắt đầu, không cần hai máy vật lý | Chậm ở compile/compression, syscall/ABI/behavior cần test |
-| **Multiple native BuildKit nodes** | Builder có worker amd64 và arm64 thật | Hiệu suất tốt, phù hợp workloads phức tạp | Phải quản trị builder nodes, kết nối và cache |
-| **CI matrix với native runners** | Job amd64 trên runner amd64; job arm64 trên runner arm64 | Tests thực thi native, phân tán tải | Cần ghép manifests, artifact handoff, quyền registry |
-| **Cross-compilation** | Compiler trên build arch, xuất binary target arch | Nhanh với Go/Rust và chương trình hỗ trợ | CGO/native dependencies/target ABI, tests chưa chạy trên target |
-| **Managed multi-node builder** | Dịch vụ build cung cấp native nodes | Bớt vận hành builder farm | Chi phí, quota, data locality và trust boundary |
+| **QEMU/binfmt emulation** | One runner emulates target arch instructions | Easy to start; needs no second physical host | Slow compiling/compressing; syscalls/ABI/behavior still need testing |
+| **Multiple native BuildKit nodes** | Builder spans real amd64 and arm64 workers | High performance; suits heavy workloads | Must operate builder nodes, connectivity, and caches |
+| **CI matrix with native runners** | amd64 job on amd64 runner; arm64 job on arm64 runner | Native test execution, distributed load | Requires manifest merging, artifact handoff, registry rights |
+| **Cross-compilation** | Compiler on build arch emits target arch binary | Fast for Go/Rust and supporting toolchains | CGO/native deps/target ABI complexity; tests don't run on target |
+| **Managed multi-node builder** | Build service supplies native nodes | Less builder-farm maintenance | Cost, quotas, data locality, trust boundaries |
 
-### 3.1. QEMU: chọn khi phù hợp, không coi là native
+### 3.1. QEMU: Use Where Suitable, Never Mistake for Native
 
-Docker Desktop thường hỗ trợ giả lập trong Linux VM. Một số bản BuildKit hiện hành đã tích hợp QEMU user-mode phù hợp; nếu môi trường BuildKit khác không cung cấp, có thể cần `binfmt_misc`/QEMU host registration do administrator quản lý.
+Docker Desktop generally includes emulation inside its Linux VM. Some current BuildKit distributions ship built-in QEMU user-mode support; otherwise `binfmt_misc`/QEMU host registration managed by administrators may be needed.
 
-**Không chạy lệnh `docker run --privileged ... --install all` trên shared runner/production host theo phản xạ.** Binfmt registration tác động kernel/host và có thể ảnh hưởng các builds khác; ưu tiên runner image/managed build môi trường đã được chuẩn bị và chính sách least privilege.
+**Never run `docker run --privileged ... --install all` reflexively on shared runners or production hosts.** `binfmt` registration affects the host kernel and other builds; prefer pre-prepared runner images or managed build environments with least privilege.
 
-Những build nặng biên dịch C/C++, nén dữ liệu hay native extensions dưới emulation có thể chậm đáng kể. Hãy đo bằng benchmark thật, không đoán rằng ARM luôn chậm hơn x86 chỉ từ tên CPU.
+Heavy C/C++ builds, compression, or native extensions under emulation can slow down dramatically. Benchmark with real measurements rather than guessing ARM is slower than x86 from CPU names alone.
 
-### 3.2. Native Buildx nodes: một builder, nhiều machines
+### 3.2. Native Buildx Nodes: One Builder, Multiple Machines
 
-Giả sử bạn đã có **hai Docker contexts được ủy quyền**:
+Suppose you have **two authorized Docker contexts**:
 
 ~~~text
-node-amd64  -> Docker Engine/BuildKit trên máy Linux x86-64
-node-arm64  -> Docker Engine/BuildKit trên máy Linux AArch64
+node-amd64  -> Docker Engine/BuildKit on Linux x86-64
+node-arm64  -> Docker Engine/BuildKit on Linux AArch64
 ~~~
 
-Có thể tạo builder đa node:
+Create a multi-node builder:
 
 ~~~bash
 docker buildx create --name ci-multi --driver docker-container --use node-amd64
@@ -182,9 +182,9 @@ docker buildx create --name ci-multi --append node-arm64
 docker buildx inspect --builder ci-multi --bootstrap
 ~~~
 
-Chỉ dùng ví dụ khi hai contexts tồn tại và bạn có quyền tạo builder trên cả hai machines. Với remote Docker, ưu tiên SSH/TLS connection đã bảo vệ; **không mở Docker daemon TCP 2375 không mã hóa ra mạng**. Trên builder đang dùng chung, việc chọn, nâng cấp hoặc xóa nodes cần tuân thủ policy của CI platform.
+Use this only when both contexts exist and you are authorized to create builders on both hosts. For remote Docker, use secured SSH/TLS connections; **never expose unencrypted Docker daemon TCP port 2375**. On shared builders, follow CI platform policy for selecting, upgrading, or removing nodes.
 
-Sau đó:
+Then:
 
 ~~~bash
 docker buildx build \
@@ -194,49 +194,49 @@ docker buildx build \
   --push .
 ~~~
 
-BuildKit có thể phân phối công việc phù hợp cho worker nodes; một lệnh `--push` xuất multi-platform index khi kết quả thành công. **Nhưng vẫn cần test từng variant**; native build không chứng minh entrypoint, certificate chain hoặc integration logic không lỗi.
+BuildKit dispatches work to matching worker nodes; a single `--push` publishes the multi-platform index upon success. **Testing each variant remains mandatory**; native compilation does not guarantee entrypoints, cert chains, or integration logic work.
 
-### 3.3. Cross-compile: compile cho target, test trên target
+### 3.3. Cross-Compile: Compile for Target, Test on Target
 
-Go hỗ trợ cross-compilation khi cấu hình `GOOS`/`GOARCH` đúng. Trong Dockerfile, `FROM --platform=$BUILDPLATFORM` giữ toolchain ở kiến trúc chạy builder, còn `ARG TARGETOS`/`ARG TARGETARCH` giúp compiler xuất binary cho kiến trúc đích.
+Go supports cross-compilation via `GOOS`/`GOARCH`. In a Dockerfile, `FROM --platform=$BUILDPLATFORM` keeps the toolchain on the builder's architecture while `ARG TARGETOS`/`ARG TARGETARCH` direct the compiler to emit binaries for the target architecture.
 
-Lưu ý với `CGO_ENABLED=1` hoặc các ngôn ngữ có native modules: thường cần C cross-compiler, target sysroot, shared libraries, ABI và tương thích libc. Một binary Go build với `CGO_ENABLED=0` đơn giản hơn; không thể suy ra mọi phần mềm Go đều không phụ thuộc thư viện native.
+Watch out for `CGO_ENABLED=1` or languages with native modules: they often require C cross-compilers, target sysroots, shared libraries, ABI matching, and libc compatibility. Pure-Go `CGO_ENABLED=0` binaries are simpler, though never assume every Go app avoids native libraries.
 
-**Kiểm thử cross-compile rất quan trọng:** nếu `RUN go test ./...` chạy trong stage cố định `--platform=$BUILDPLATFORM`, tests này thực thi trên **build arch**, không phải target arch. Muốn công bố “đã test arm64”, phải chạy executable/test suite trên native arm64 runner (hoặc nói rõ mức độ giả lập).
+**Testing cross-compiled builds is crucial:** if `RUN go test ./...` executes inside a `--platform=$BUILDPLATFORM` stage, tests run on the **build arch**, not the target arch. Before claiming "arm64 tested", run the executable/test suite on a native arm64 runner (or explicitly document emulation limits).
 
-### 3.4. Khi nào kết hợp nhiều phương án?
+### 3.4. When to Combine Strategies
 
-- **Nhỏ, ít native dependencies:** một runner + QEMU và buildx --push có thể đủ cho lab/dev.
-- **Ứng dụng Go/Rust có cross-compiler tin cậy:** cross-compile nhanh, sau đó test variants trên native runners.
-- **C/C++/Python native extensions nặng:** ưu tiên native x86 + ARM builders/runners để tránh emulation chậm và sai lệch.
-- **CI quy mô lớn:** runner matrix native, push per-platform manifests theo digest, merge index một lần.
-- **Không có native ARM CI:** có thể dùng QEMU làm smoke test tạm thời nhưng phải ghi giới hạn/chấp nhận rủi ro; không quảng cáo là native-tested.
+- **Small apps, few native deps:** one runner + QEMU and `buildx --push` can suffice for dev/labs.
+- **Go/Rust apps with reliable cross-compilers:** cross-compile rapidly, then run variant tests on native runners.
+- **Heavy C/C++/Python native extensions:** prefer native x86 + ARM builders/runners to avoid slow emulation and subtle bugs.
+- **Large-scale CI:** native runner matrix pushing per-platform manifests by digest, merging the index once.
+- **No native ARM CI available:** use QEMU for provisional smoke checks while explicitly recording the limitation/risk; never advertise as native-tested.
 
-## 4. Buildx, builder driver và đường xuất image
+## 4. Buildx, Builder Drivers, and Image Export Paths
 
-### 4.1. Builder không phải Docker image store
+### 4.1. A Builder Is Not the Docker Image Store
 
-`docker buildx` điều khiển BuildKit, có thể dùng:
+`docker buildx` drives BuildKit via drivers:
 
-- Driver `docker`: BuildKit tích hợp với Docker Engine, khả năng multi-platform phụ thuộc Engine image store/cấu hình.
-- Driver `docker-container`: BuildKit chạy trong một container riêng và hỗ trợ builder linh hoạt; kết quả build **không tự load vào Engine image store**.
-- Driver `remote`/`kubernetes`/managed cloud: builder có thể nằm ở một hạ tầng khác với CI runner.
+- `docker` driver: BuildKit embedded in Docker Engine; multi-platform support depends on the Engine's image store/config.
+- `docker-container` driver: BuildKit runs inside its own container supporting flexible multi-platform builds; outputs **do not automatically load into the Engine image store**.
+- `remote`/`kubernetes`/managed cloud drivers: the builder may live entirely outside the CI runner.
 
-Một số phiên bản Docker Engine/ Docker Desktop dùng **containerd image store** hỗ trợ manifest list; **classic image store** không hỗ trợ load local multi-platform index theo cách tương tự. Vì vậy câu lệnh build và exporter quan trọng hơn việc tag đã xuất hiện từ trước.
+Newer Docker Engine/Docker Desktop setups with the **containerd image store** support local manifest lists; the **classic image store** does not support loading multi-platform indexes the same way. Hence output flags and exporters matter more than whether a tag appeared earlier.
 
-### 4.2. Phân biệt --push, --load và --output
+### 4.2. Distinguishing `--push`, `--load`, and `--output`
 
-| Cách xuất | Kết quả chính | Phù hợp |
+| Export Option | Primary Result | Best For |
 | --- | --- | --- |
-| `--push` | Publish image/manifest(s) lên registry | **Release nhiều kiến trúc** |
-| `--load` | Nạp kết quả vào Docker local image store | Test **một platform** trên Engine, hoặc nhiều nếu store hỗ trợ |
-| `--output type=oci,dest=...` | OCI layout tar artifact | Lưu/chuyển artifact có kiểm soát |
-| `--output type=local,dest=...` | Xuất files kết quả stage | Build binary, không tự là image registry release |
-| Không có output rõ khi builder không tự load | Kết quả có thể ở build cache | Dễ nhầm “build xong” với “image đã phát hành” |
+| `--push` | Publishes image/manifest(s) to registry | **Multi-architecture releases** |
+| `--load` | Imports result into local Docker image store | Testing **one platform** on Engine, or multiple if store supports |
+| `--output type=oci,dest=...` | OCI layout tar artifact | Controlled artifact archival/transfer |
+| `--output type=local,dest=...` | Exports files from final stage | Exporting binaries, not a registry image release |
+| No explicit output when builder doesn't auto-load | Result stays only in build cache | Easily confused with "image published" |
 
-Đối với `docker-container` builder và classic image store, cố `--load` cả `linux/amd64,linux/arm64` có thể báo lỗi không hỗ trợ multi-platform local load. **Đừng bỏ qua lỗi rồi tuyên bố có multi-platform image**; dùng `--push` và kiểm tra registry index, hoặc cấu hình containerd image store khi cần test local.
+With a `docker-container` builder and classic image store, passing `--load` for `linux/amd64,linux/arm64` typically errors out on unsupported multi-platform local load. **Never ignore that error and claim a multi-platform image exists**; use `--push` and inspect the registry index, or configure the containerd image store for local multi-arch testing.
 
-### 4.3. Hai câu hỏi về một câu lệnh build
+### 4.3. Two Questions About One Build Command
 
 ~~~bash
 docker buildx build \
@@ -245,20 +245,20 @@ docker buildx build \
   --push .
 ~~~
 
-Nếu thành công, câu lệnh nhằm tạo/push **hai platform manifests và một index**. Tuy nhiên vẫn phải hỏi:
+If this succeeds, it builds/pushes **two platform manifests and one index**. Still ask:
 
-1. **Ở đâu** mỗi stage được thực thi? Native node, QEMU hay cross-compiler?
-2. **Đã test gì** đối với từng final variant? Có chạy trên target native node không?
+1. **Where** did each stage execute? Native node, QEMU, or cross-compiler?
+2. **What was tested** on each final variant? Did it execute on a target native node?
 
-Từ việc có hai platforms trong flag không thể kết luận app sẽ chạy được trên hai kiến trúc hay có hiệu suất chấp nhận được.
+Two platform names in a flag never prove the application actually runs or performs acceptably on both architectures.
 
-## 5. Lab nguồn Go nhỏ: biết chính xác variant đang chạy
+## 5. Small Go Source Lab: Know Exactly Which Variant Is Running
 
-Lab này sử dụng một HTTP server viết bằng **Go standard library**, không cần database, tài khoản cloud hoặc third-party packages. Endpoint `/platform` trả lại `runtime.GOOS/runtime.GOARCH` **của binary thực sự đang chạy**, còn `/healthz` phục vụ smoke test.
+This lab uses an HTTP server written with only the **Go standard library**—no database, cloud account, or third-party packages. `/platform` returns `runtime.GOOS/runtime.GOARCH` **of the actual running binary**, while `/healthz` serves smoke checks.
 
-Vì mục tiêu tập trung **CI runner/Buildx**, ví dụ dùng Go để cross-compile dễ quan sát. Với Python/Node/Java hoặc C/C++, vẫn áp dụng cấu trúc image index tương tự, nhưng native extensions, wheel/JNI, libc và package-manager behavior cần xác minh riêng.
+Because the focus is **CI runners/Buildx**, Go keeps cross-compilation easy to observe. Python/Node/Java or C/C++ still follow the same image index structure, though native extensions, wheels/JNI, libc, and package managers require their own checks.
 
-### 5.1. Cấu trúc thư mục thực hành
+### 5.1. Practice Directory Layout
 
 ~~~text
 multiarch-release-lab/
@@ -268,9 +268,9 @@ multiarch-release-lab/
 └── .dockerignore
 ~~~
 
-Đây là thư mục **người học tự tạo** khi thực hành, không phải file được tạo thêm trong module nội dung hiện tại. Chỉ chạy Docker commands trên Engine/runners được cấp phép; `registry.example.com` trong các phần sau là tên **giả định** cần thay bằng registry mà bạn sở hữu.
+Learners create this directory **on their own practice machine**, not inside the current content module. Run Docker commands only on authorized Engines/runners; `registry.example.com` below is a **placeholder** to replace with a registry you own.
 
-### 5.2. go.mod
+### 5.2. `go.mod`
 
 ~~~go
 module example.com/multiarch-release-lab
@@ -278,9 +278,9 @@ module example.com/multiarch-release-lab
 go 1.27
 ~~~
 
-Go `1.27` là phiên bản release minh họa có thật vào năm 2026; trong production nên chọn bản patch mới nhất còn được hỗ trợ và pin base image theo digest/release policy. Module này **không có dependencies bên ngoài**, nên không cần `go.sum` ở bài lab.
+Go `1.27` is a real illustrative 2026 release; in production, select the latest supported patch release and pin base images by digest/release policy. This module has **no external dependencies**, so no `go.sum` is needed in the lab.
 
-### 5.3. main.go — in platform thực tế và graceful stop
+### 5.3. `main.go` — Print Live Platform and Shut Down Gracefully
 
 ~~~go
 package main
@@ -337,9 +337,9 @@ func main() {
 }
 ~~~
 
-Mã chỉ phục vụ bài lab qua HTTP không có authentication, **không phải template API public production**. Chưa có TLS, tracing, request rate limits hoặc application business logic; dùng bind loopback ở host khi test để tránh mở API demo ra Internet.
+This unauthenticated HTTP code is solely for the lab, **not a public production API template**. It lacks TLS, tracing, rate limits, and business logic; bind to host loopback during tests so the demo endpoint stays off the Internet.
 
-### 5.4. Dockerfile — biên dịch theo target, stage builder chạy trên build platform
+### 5.4. `Dockerfile` — Compile for Target While Builder Stage Runs on Build Platform
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -351,7 +351,7 @@ ARG TARGETARCH
 COPY go.mod ./
 COPY main.go ./
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -o /out/server .
+    go build -trimpath -ldflags="-s -w" -o /out/server .
 
 FROM scratch
 COPY --from=build /out/server /server
@@ -360,18 +360,18 @@ EXPOSE 8080
 ENTRYPOINT ["/server"]
 ~~~
 
-**Điểm kỹ thuật quyết định:**
+**Key technical points:**
 
-- `FROM --platform=$BUILDPLATFORM` làm compiler chạy trên build node, tránh vô tình yêu cầu giả lập toolchain target trong stage.
-- `ARG TARGETOS` và `ARG TARGETARCH` đưa các biến **do BuildKit cấp tự động** vào scope của stage, để lệnh `RUN` dùng được.
-- `GOOS=$TARGETOS GOARCH=$TARGETARCH` yêu cầu Go compiler xuất binary target, thay vì mặc định theo arch của runner.
-- `CGO_ENABLED=0` giúp tạo Go executable không phụ thuộc C toolchain/runtime của target trong lab này.
-- Final `FROM scratch` không có shell, `curl`, CA bundle hoặc libc. Lab chỉ HTTP, nên phù hợp; ứng dụng thực cần TLS client/CA trust, timezone/cert files và debug/observability phải tính riêng.
-- `USER 10001:10001` tránh chạy root, nhưng không chứng minh image hoàn toàn an toàn.
+- `FROM --platform=$BUILDPLATFORM` runs the compiler natively on the build node, avoiding unnecessary emulation of the compiler toolchain.
+- `ARG TARGETOS` and `ARG TARGETARCH` bring **BuildKit-populated variables** into stage scope for `RUN`.
+- `GOOS=$TARGETOS GOARCH=$TARGETARCH` instructs the Go compiler to emit the target binary rather than defaulting to the runner's architecture.
+- `CGO_ENABLED=0` produces a Go binary free of target C toolchain/runtime dependencies in this lab.
+- Final `FROM scratch` has no shell, `curl`, CA bundle, or libc. Suitable for this HTTP-only lab; real apps needing TLS clients/CA trust, timezones/certs, or debugging/observability must account for them.
+- `USER 10001:10001` avoids root, though it does not by itself prove full image security.
 
-**Bẫy:** nếu bỏ `GOOS`/`GOARCH` và copy binary từ stage `--platform=$BUILDPLATFORM` sang final image của target khác, bạn có thể publish một manifest arm64 chứa **binary amd64**. Metadata đúng không tự sửa binary.
+**Trap:** omitting `GOOS`/`GOARCH` and copying the binary from a `--platform=$BUILDPLATFORM` stage into a target-platform final image can publish an arm64 manifest holding an **amd64 binary**. Correct metadata will not fix the wrong binary.
 
-### 5.5. .dockerignore
+### 5.5. `.dockerignore`
 
 ~~~dockerignore
 .git
@@ -385,11 +385,11 @@ dist/
 reports/
 ~~~
 
-Giới hạn build context giúp giảm rủi ro vô tình gửi credentials/artifacts không cần lên remote builder. `.dockerignore` chỉ là một lớp kiểm soát; không bao giờ cho secret vào Dockerfile `ARG`/`ENV` hoặc commit vào source.
+Trimming the build context reduces risk of streaming unneeded credentials/artifacts to a remote builder. `.dockerignore` is only one control layer; never embed secrets via Dockerfile `ARG`/`ENV` or commit them to source.
 
-### 5.6. Kiểm tra một platform tại đúng runner
+### 5.6. Test One Platform on Its Matching Runner
 
-Trên **Linux amd64 runner** hoặc Docker Engine lab có khả năng chạy `linux/amd64`:
+On a **Linux amd64 runner** or lab Docker Engine capable of running `linux/amd64`:
 
 ~~~bash
 docker buildx build \
@@ -406,14 +406,14 @@ curl --max-time 5 http://127.0.0.1:18088/platform
 docker stop multiarch-lab-amd64
 ~~~
 
-Kỳ vọng khi chạy thành công trên amd64:
+Expected output on amd64:
 
 ~~~text
 /healthz  -> ok
 /platform -> linux/amd64
 ~~~
 
-Trên **Linux arm64 runner**, tương tự với target arm64 (dùng cổng lab còn trống):
+On a **Linux arm64 runner**, similarly for target arm64 (using a free lab port):
 
 ~~~bash
 docker buildx build \
@@ -430,29 +430,29 @@ curl --max-time 5 http://127.0.0.1:18089/platform
 docker stop multiarch-lab-arm64
 ~~~
 
-Kỳ vọng `/platform` là `linux/arm64`. Các ví dụ **chưa được chạy trong phiên tạo bài học**; người học cần xác nhận runner thực, Docker daemon, cổng còn trống và build hoạt động.
+Expect `/platform` to return `linux/arm64`. These examples **were not executed while authoring the lesson**; verify your live runner, Docker daemon, free ports, and build execution.
 
-**Đừng chạy lệnh `docker stop` với tên lab của người khác:** chọn tên riêng nếu đã trùng. `--rm` chỉ xóa container khi dừng, không xóa image/volumes của dự án khác.
+**Never run `docker stop` on someone else's lab container names:** pick distinct names on collisions. `--rm` removes only the stopped container, never unrelated images or volumes.
 
-### 5.7. Chứng minh test thật thay vì chỉ kiểm tra architecture label
+### 5.7. Prove Real Behavior Instead of Checking Only the Architecture Label
 
-Endpoint `/platform` giúp xác nhận Go binary báo đúng runtime arch, nhưng **không chứng minh toàn bộ nghiệp vụ đúng**. Một release nhiều kiến trúc nên chạy:
+`/platform` confirms the Go binary reports the expected runtime arch, yet **does not prove full business logic works**. A multi-architecture release should execute:
 
-1. Unit tests trên từng native runner.
-2. Startup/signal handling/smoke test của **image cuối**, không chỉ builder stage.
-3. Integration tests cho những phần dùng native libs, DNS, TLS, filesystem permissions, serialization và CPU-specific features.
-4. Load/latency/memory tests theo yêu cầu với các CPU classes khác nhau.
-5. Image/SBOM/CVE scan trên **từng platform manifest**.
+1. Unit tests on each native runner.
+2. Startup, signal handling, and smoke tests on the **final image**, not only builder stages.
+3. Integration tests covering native libs, DNS, TLS, filesystem permissions, serialization, and CPU-specific paths.
+4. Load/latency/memory tests per requirement across CPU classes.
+5. Image/SBOM/CVE scans on **each platform manifest**.
 
-Nếu test chỉ chạy Go source bằng `go test` trên x86 builder nhưng không chạy image ARM, hồ sơ release phải ghi **cross-compiled, ARM not yet runtime-tested**, thay vì đánh dấu “ARM pass”.
+If tests ran `go test` on an x86 builder without ever running the ARM image, release records must state **cross-compiled, ARM not yet runtime-tested**, never "ARM passed".
 
-## 6. Phương án phát hành A: một runner với Buildx và QEMU
+## 6. Release Approach A: Single Runner with Buildx and QEMU
 
-Đây là điểm khởi đầu đơn giản khi dự án nhỏ hoặc chưa có arm64 runner native. Một CI job chạy trên Linux `amd64`, thiết lập QEMU nếu cần, tạo Buildx builder và push hai platform variants cùng một tag/index.
+A simple starting point for small projects or when native arm64 runners are unavailable. One Linux `amd64` CI job sets up QEMU if needed, configures a Buildx builder, and pushes both platform variants under one tag/index.
 
-### 6.1. Thao tác CLI sau khi đã có quyền registry
+### 6.1. CLI Steps Once Registry Access Is Configured
 
-Giả sử đã có Dockerfile lab phần 5, đúng Docker context và registry riêng:
+Assuming the Section 5 lab Dockerfile, right Docker context, and your own registry:
 
 ~~~bash
 docker buildx create \
@@ -471,41 +471,41 @@ docker buildx build \
   --push .
 ~~~
 
-**Chỉ là lệnh mẫu:** `registry.example.com` không phải registry được cấu hình thực. Muốn chạy, người học phải thay bằng registry họ sở hữu, chuẩn bị quyền push và giữ tài khoản/token ngoài shell history. Trên máy build không có QEMU/cross-compiler phù hợp, một số stages có thể thất bại hoặc chậm bất thường.
+**Sample commands only:** `registry.example.com` is not a live configured registry. To run, substitute a registry you own, configure push permissions, and keep tokens out of shell history. Without working QEMU/cross-compilation, stages may fail or crawl.
 
-Lệnh tạo builder với tên riêng; nếu builder đó đã tồn tại thuộc người khác, **không xóa** để chạy lại. Dùng tên khác hoặc builder CI đã được cấp.
+This creates a uniquely named builder; if that builder already belongs to someone else, **do not delete it**. Pick another name or use an assigned CI builder.
 
-### 6.2. Đọc registry index, không chỉ xem build logs
+### 6.2. Inspect the Registry Index, Not Just Build Logs
 
 ~~~bash
 docker buildx imagetools inspect \
   registry.example.com/team/multiarch-lab:1.0.0
 ~~~
 
-Trong kết quả cần xác minh có cả:
+Confirm the output includes both:
 
 ~~~text
 linux/amd64
 linux/arm64
 ~~~
 
-với các descriptors platform tương ứng. Mỗi variant có manifest digest; tag trỏ tới image index. Nếu có attestations, inspect có thể hiện manifests `unknown/unknown`; đừng nhầm chúng thành biến thể runtime không xác định rồi bỏ cả release.
+with corresponding platform descriptors. Each variant holds its manifest digest; the tag points to the image index. With attestations enabled, `inspect` may also show `unknown/unknown` manifests; never mistake those for broken runtime platforms and discard the release.
 
-### 6.3. Vì sao docker images có thể không thấy kết quả?
+### 6.3. Why Might `docker images` Not Show the Result?
 
-Với `docker-container` Buildx driver, `--push` đẩy artifact đến registry, **không mặc nhiên nạp multi-platform image vào local Docker Engine**. Vì vậy:
+With the `docker-container` Buildx driver, `--push` sends artifacts directly to the registry **without loading multi-platform images into the local Docker Engine**. Therefore:
 
 ~~~bash
 docker image ls
 ~~~
 
-không thấy tag mới cũng không chứng minh build/push thất bại. Kiểm tra registry qua `imagetools inspect` rồi pull platform cần test.
+not showing the new tag does not prove build/push failed. Check the registry via `imagetools inspect` and pull the platform you need to test.
 
-Ngược lại, `--load` với classic image store thường chỉ phù hợp single-platform local tests. **Đừng chuyển sang `--load` rồi xóa `--push`** nếu mục tiêu là CI release image multi-platform cho các deployment nodes.
+Conversely, `--load` with a classic image store works only for single-platform local testing. **Never switch to `--load` and drop `--push`** when the goal is releasing a multi-platform CI image to deployment nodes.
 
-### 6.4. Ví dụ GitHub Actions phát hành bằng một amd64 runner
+### 6.4. Sample GitHub Actions Workflow Publishing from One `amd64` Runner
 
-File workflow minh họa ` .github/workflows/publish-one-runner.yml ` (tạo **trong repository thực hành**, không phải file mới của module hiện tại):
+Illustrative workflow file `.github/workflows/publish-one-runner.yml` (create **in your practice repository**, not inside this module):
 
 ~~~yaml
 name: publish-multiarch-single-runner
@@ -524,7 +524,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Thay bằng đường dẫn GHCR thuộc repo/org có quyền publish của bạn.
+  # Replace with a GHCR path your repo/org is authorized to publish to.
   IMAGE: ghcr.io/example-org/multiarch-lab
 
 jobs:
@@ -586,66 +586,66 @@ jobs:
           printf 'Published: %s@%s\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
 ~~~
 
-**Yêu cầu để workflow có thể chạy:** repository phải chứa Dockerfile/Go files của lab; `ghcr.io/example-org/multiarch-lab` phải được thay bằng đường dẫn thực có quyền; package permissions của GHCR phải cho phép workflow ghi; runner cần Docker daemon/Buildx; registry network và cache backend hoạt động. Các major versions minh họa phản ánh tài liệu tham khảo vào cuối năm 2026; **production nên pin actions bằng commit SHA đã duyệt**, đồng thời có quy trình cập nhật các phiên bản/action runtime.
+**Requirements to run:** repo must contain the lab Dockerfile/Go files; `ghcr.io/example-org/multiarch-lab` replaced with a writable path; GHCR package permissions allow workflow writes; runner has Docker daemon/Buildx; registry and cache backend reachable. Major versions reflect documentation as of late 2026; **production should pin reviewed commit SHAs** and manage action runtime updates.
 
-**Ý nghĩa các bước:**
+**Step breakdown:**
 
-1. `on: push` trên branch chính và `workflow_dispatch` không tự chạy vì pull request; điều kiện `if: github.ref == 'refs/heads/main'` còn ngăn manual dispatch từ branch khác dùng quyền publish. Bảo vệ branch/quyền workflow vẫn cần thiết.
-2. GHCR dùng `GITHUB_TOKEN` với quyền `packages: write`; quyền thật còn phụ thuộc repository/package settings.
-3. QEMU được chuẩn bị trước Buildx để builder phát hiện non-native execution khi cần.
-4. Build-Push Action gửi cùng một build request cho hai platforms rồi push index.
-5. `imagetools inspect --raw` và `jq` kiểm tra **sự tồn tại của cả hai variants**; vẫn chưa phải test runtime ARM.
-6. Digest của release được lưu trong job summary để phục vụ promotion/deployment/audit.
+1. `on: push` on `main` and `workflow_dispatch` do not trigger on PRs; `if: github.ref == 'refs/heads/main'` also blocks manual dispatches from other branches from wielding publish rights. Branch protections and workflow permissions remain necessary.
+2. GHCR uses `GITHUB_TOKEN` with `packages: write`; actual rights also depend on repo/package settings.
+3. QEMU is registered before Buildx so the builder detects non-native execution support if needed.
+4. Build-Push Action sends a single multi-platform build request and pushes the index.
+5. `imagetools inspect --raw` + `jq` verifies **presence of both variants**; still not a native ARM runtime test.
+6. The release digest is written to the job summary for promotion/deployment/auditing.
 
-**Giới hạn:** pipeline trên kiểm tra image index, không thực hiện đầy đủ **native arm64 runtime test**. Nó thích hợp minh họa chiến lược QEMU; khi yêu cầu chất lượng cao, thêm jobs test từng architecture hoặc dùng phương án B.
+**Limitation:** this pipeline checks index metadata without running a **native arm64 runtime test**. It illustrates the QEMU strategy; for higher assurance, add per-architecture test jobs or adopt Approach B.
 
-### 6.5. Vì sao không publish latest từ mọi workflow?
+### 6.5. Why Not Publish `latest` from Every Workflow?
 
-Tag `latest`/`main` có thể bị thay đổi bởi nhiều runs khác nhau. Nếu job cũ chạy chậm rồi push sau job mới, registry tag có thể quay về artifact cũ dù source branch đã tiến.
+`latest`/`main` tags can be mutated by competing runs. If an older slow job finishes and pushes after a newer job, the tag reverts to an older artifact even though the source branch moved forward.
 
-Trong workflow mẫu, tag được định danh bằng `github.sha` (commit), giúp tránh **hai commits khác nhau** đua nhau ghi một mutable release tag. Nếu tổ chức vẫn muốn `latest` hoặc `stable`, hãy **promote sau validation** bằng job được serialize, với approval và xác minh digest nguồn, không để từng platform job ghi tag đó.
+In the sample workflow, the tag uses `github.sha`, preventing **two different commits** from racing over one mutable release tag. If you still expose `latest` or `stable`, **promote post-validation** in a serialized job with approvals and source digest checks, never from per-platform build jobs.
 
-## 7. Phương án B: matrix nhiều native runners và ghép image index
+## 7. Release Approach B: Native Runner Matrix and Merging the Image Index
 
-Khi workloads build chậm dưới QEMU hoặc cần test runtime thực trên ARM, hãy chạy **mỗi architecture trên một runner native**. Mỗi job chịu trách nhiệm tạo **một platform manifest**, upload **digest của manifest** làm metadata sang job ghép. Chỉ sau khi cả hai jobs thành công mới publish final tag.
+When workloads compile slowly under QEMU or need native ARM runtime tests, run **each architecture on a native runner**. Each job produces **one platform manifest**, uploads its **manifest digest** as metadata to a merge job, and only after both succeed is the final tag published.
 
 ~~~mermaid
 flowchart TD
-    SRC["Một source commit + Dockerfile"] --> A["linux/amd64 runner\nnative build + smoke test"]
+    SRC["Single source commit + Dockerfile"] --> A["linux/amd64 runner\nnative build + smoke test"]
     SRC --> B["linux/arm64 runner\nnative build + smoke test"]
     A --> A1["Push amd64 manifest by digest"]
     B --> B1["Push arm64 manifest by digest"]
-    A1 --> C["Merge job\nchờ đủ 2 digests"]
+    A1 --> C["Merge job\nawaits both digests"]
     B1 --> C
     C --> D["imagetools create\nOCI image index"]
-    D --> E["Registry tag chỉ được tạo một lần"]
+    D --> E["Registry tag created once"]
     E --> F["Inspect variants + image digest"]
-    F --> G["Promotion/deploy theo index digest"]
+    F --> G["Promote/deploy by index digest"]
 ~~~
 
-### 7.1. Chọn runner mapping dựa trên OS/architecture thật
+### 7.1. Map Runners Using Real OS/Architecture
 
-GitHub-hosted runners hiện có labels như sau (availability/quota phụ thuộc loại repo và tài khoản):
+GitHub-hosted runners use labels such as (availability/quotas depend on plan/account):
 
-| Platform bắt buộc | Runner minh họa | Kiểm tra ngay trong job |
+| Required Platform | Illustrative Runner | Verify Inside Job |
 | --- | --- | --- |
-| `linux/amd64` | `ubuntu-24.04` | `uname -m` phải là `x86_64` |
-| `linux/arm64` | `ubuntu-24.04-arm` | `uname -m` phải là `aarch64` |
+| `linux/amd64` | `ubuntu-24.04` | `uname -m` must be `x86_64` |
+| `linux/arm64` | `ubuntu-24.04-arm` | `uname -m` must be `aarch64` |
 
-Đối với self-hosted runners, labels có thể là `[self-hosted, linux, X64]` và `[self-hosted, linux, ARM64]`, nhưng **do tổ chức tự cấu hình**, nên phải xác minh máy thật, Docker daemon và builder. Không tự nhận runner `ubuntu-latest` là ARM vì code của bạn có `GOARCH=arm64`.
+For self-hosted runners, labels might be `[self-hosted, linux, X64]` and `[self-hosted, linux, ARM64]`, yet because **organizations configure labels manually**, always verify the actual host, Docker daemon, and builder. Never assume `ubuntu-latest` is ARM just because your code sets `GOARCH=arm64`.
 
-Nếu không có quyền truy cập runner ARM, pipeline phải **fail rõ**, chuyển sang QEMU có đánh dấu hạn chế hoặc dùng managed native builder được duyệt. **Không tự gắn nhãn ARM64 cho máy x86** để làm matrix chạy xanh.
+If native ARM runners are unavailable, **fail clearly**, switch to QEMU with documented limitations, or use an approved managed native builder. **Never label an x86 host as `ARM64`** just to turn a matrix green.
 
-### 7.2. Tại sao push-by-digest?
+### 7.2. Why Push by Digest?
 
-Hai jobs chạy đồng thời:
+Two concurrent jobs run:
 
 ~~~text
 Job A publishes: ghcr.io/example-org/app@sha256:<amd64-manifest-digest>
 Job B publishes: ghcr.io/example-org/app@sha256:<arm64-manifest-digest>
 ~~~
 
-Hai source manifests đã nằm trong **cùng registry/repository** nhưng **không ghi chung `:release` tag**. Merge job sau đó tham chiếu cả hai by digest để tạo:
+Both manifests now live in the **same registry/repository** without touching any shared `:release` tag. The merge job then references both by digest to assemble:
 
 ~~~text
 ghcr.io/example-org/app:<commit-sha>  -> OCI index
@@ -653,29 +653,29 @@ ghcr.io/example-org/app:<commit-sha>  -> OCI index
     └── linux/arm64 manifest
 ~~~
 
-Điều này tránh race, đồng thời giúp job merge xác minh **đủ artifacts**. Không nên build riêng hai image tags rồi liên tục `docker push` cùng tag; bản cuối có thể là single-platform.
+This avoids tag races and lets the merge job verify **every expected artifact exists**. Never build two separate tagged images and repeatedly `docker push` the same tag; the last push leaves a single-platform tag.
 
-### 7.3. Quy tắc cho artifacts truyền giữa các jobs
+### 7.3. Rules for Passing Artifacts Between Jobs
 
-Một job GitHub Actions **không chia sẻ Docker image store hoặc filesystem** của job khác. Vì vậy:
+GitHub Actions jobs **do not share Docker image stores or filesystems**. Therefore:
 
-- Per-platform job phải **push manifest vào registry** hoặc upload artifact có format phù hợp.
-- Merge job nhận **digest đã được kiểm chứng** qua job artifacts/outputs.
-- Không truyền tên local image tag với giả định Docker daemon của merge job có image đó.
-- Digest artifact phải gắn với **đúng workflow run/commit** và được lấy từ trusted build steps.
-- Nếu thiếu một digest, **fail release**, không lặng lẽ publish index thiếu arm64.
+- Per-platform jobs must **push manifests to the registry** or upload appropriately formatted artifacts.
+- The merge job receives **verified digests** via job artifacts/outputs.
+- Never pass a local image tag name assuming the merge job's Docker daemon has that image.
+- Digest artifacts must bind to the **exact workflow run/commit** from trusted build steps.
+- If any digest is missing, **fail the release** rather than publishing a partial index missing arm64.
 
-Phần tiếp theo đưa ra ví dụ workflow đầy đủ cho đường chạy này.
+The next section shows a complete workflow implementing this pattern.
 
-## 8. Workflow GitHub Actions: hai native runners → một image index
+## 8. GitHub Actions Workflow: Two Native Runners → One Image Index
 
-Ví dụ dưới đây dành cho repository chứa bốn file lab ở phần 5. Nó tạo hai jobs matrix trên **Linux x86-64 và Linux ARM64** tương ứng, test image đã load ở từng native runner, rồi push mỗi platform **không dùng final tag**. Job `merge` đợi thành công cả hai, lấy digest files, tạo index và lưu **index digest**.
+This example targets a repo holding the four lab files from Section 5. It launches two matrix jobs on **Linux x86-64 and Linux ARM64**, smoke-tests the locally loaded image on each native runner, and pushes each platform **without a final tag**. The `merge` job waits for both, reads the digest files, builds the index, and records the **index digest**.
 
-**Yêu cầu cấu hình trước khi chạy:** thay `ghcr.io/example-org/multiarch-lab` bằng GHCR repository thuộc tổ chức/account có quyền push; cấu hình `GITHUB_TOKEN`/`packages:write`; đảm bảo repo được cấp runner `ubuntu-24.04-arm`; nguồn code trusted trên branch `main`. Thí dụ này **không tự chạy** trong phiên tạo bài học. Nếu repository không có quyền native ARM hosted runner, đổi sang self-hosted ARM runner đã kiểm tra hoặc sử dụng managed native builder.
+**Configuration required before running:** replace `ghcr.io/example-org/multiarch-lab` with an owned/writable GHCR repo; configure `GITHUB_TOKEN`/`packages: write`; confirm `ubuntu-24.04-arm` runner access; use trusted code on `main`. This example **was not live-executed during lesson authoring**. If native ARM hosted runners are unavailable, use a hardened self-hosted ARM runner or managed native builder.
 
-### 8.1. Workflow hoàn chỉnh để nghiên cứu
+### 8.1. Complete Workflow to Study
 
-Tạo ` .github/workflows/publish-native-matrix.yml ` trong **repository thực hành**:
+Create `.github/workflows/publish-native-matrix.yml` inside your **practice repository**:
 
 ~~~yaml
 name: publish-multiarch-native-matrix
@@ -694,7 +694,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Thay bằng đường dẫn GHCR có quyền push của repository.
+  # Replace with a GHCR path your repository is authorized to push to.
   IMAGE: ghcr.io/example-org/multiarch-lab
 
 jobs:
@@ -917,103 +917,103 @@ jobs:
           echo "Verified released digest $INDEX_DIGEST on $TARGET"
 ~~~
 
-### 8.2. Giải thích các rào chắn trong workflow
+### 8.2. Guardrails Inside the Workflow
 
-| Rào chắn | Nếu thiếu sẽ gặp nguy cơ gì? |
+| Guardrail | Risk If Omitted |
 | --- | --- |
-| `runs-on` theo `matrix.runner` | Một job arm64 có thể chạy trên x86 và chỉ cross-compile |
-| `uname -m` đối chiếu `matrix.uname` | Label runner sai nhưng job vẫn “success” |
-| `buildx --load` cho đúng **một** platform | Khó test final image vì multi-platform local load không được hỗ trợ bởi classic store |
-| `docker run` + `/platform` trên runner native | Chỉ kiểm tra manifest metadata, không chạy binary |
-| Registry login sau smoke test | Tránh dùng push credential ở những bước test không cần thiết |
-| `push-by-digest=true` | Hai jobs cùng ghi một tag và làm mất một variant |
-| Digest format validation | Merge nhầm tên file/metadata không phải manifest digest |
-| `needs: [build-platform]` | Merge khi chưa đủ hai builds |
-| Kiểm tra đúng **2 digest files** | Lỡ publish index thiếu platform |
-| `imagetools inspect --raw` | Index tạo xong nhưng arch descriptors không đúng |
-| `--metadata-file` | Không ghi được **digest cuối** của index để promote |
-| `concurrency` | Hai runs trên cùng branch ghi tag/metadata không có kiểm soát |
+| `runs-on` tied to `matrix.runner` | An arm64 job could run on x86 and merely cross-compile |
+| `uname -m` checked against `matrix.uname` | Mislabeled runner still reports "success" |
+| `buildx --load` for **one** platform only | Local multi-platform load unsupported by classic stores |
+| `docker run` + `/platform` on native runner | Only checks manifest metadata without executing binary |
+| Registry login placed after smoke test | Avoids exposing push credentials during test-only steps |
+| `push-by-digest=true` | Two jobs overwrite one tag and lose a variant |
+| Digest format validation | Merging invalid filenames/metadata instead of manifest digests |
+| `needs: [build-platform]` | Merging before both builds succeed |
+| Asserting **exact 2 digest files** | Publishing an index missing one platform |
+| `imagetools inspect --raw` | Index built yet arch descriptors malformed |
+| `--metadata-file` | Failing to capture **final index digest** for promotion |
+| `concurrency` | Concurrent branch runs clobbering tags/metadata |
 
-### 8.3. Về file digest có tên là 64 ký tự hex
+### 8.3. Why Empty Digest Filenames of 64 Hex Characters?
 
-Trong per-platform job:
+In the per-platform job:
 
 ~~~bash
-digest="sha256:0123...abc"  # Chỉ mô tả; không phải digest thực
+digest="sha256:0123...abc"  # Descriptive only; not a real digest
 touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
 ~~~
 
-Đường dẫn file dùng **phần hash**, không có dấu `:` vốn từng gây vấn đề khi dùng artifact paths/names ở một số môi trường. Tệp rỗng vì **tên file đã chứa digest**; merge job lấy tên file để dựng reference `image@sha256:<hash>`.
+The filename uses only the **hash part**, stripping `:` which can cause path/artifact-name issues across platforms. The file is empty because **the filename itself carries the digest**; the merge job reconstructs `image@sha256:<hash>` from filenames.
 
-Trong production, có thể lưu JSON metadata gồm `platform, digest, source commit, build ID` và xác thực chữ ký/hash; ví dụ dùng tên file để giữ ngắn workflow nhưng vẫn gắn cả hai artifacts với **cùng GitHub workflow run** qua `needs`.
+In production, you can store JSON metadata containing `platform, digest, source commit, build ID` with signature/hash checks; filenames keep the demo workflow concise while tying both artifacts to the **same GitHub workflow run** via `needs`.
 
-### 8.4. Vì sao job merge không build lại image?
+### 8.4. Why Does `merge` Not Rebuild the Image?
 
-`docker buildx imagetools create` là thao tác tạo index/manifest list **từ các source manifests đã tồn tại trong registry**. Nó không thực hiện lại `RUN go build`, không copy layers từ local Docker image store của runner và không cần emulator.
+`docker buildx imagetools create` assembles an index/manifest list **from source manifests already in the registry**. It never re-runs `RUN go build`, copies no layers from the runner's local store, and needs no emulator.
 
-Điều kiện:
+Conditions:
 
-1. Source manifests/digests đã được push thành công.
-2. Merge job có quyền **đọc** source và **ghi** index vào registry.
-3. Các descriptors thực sự chứa đúng platform metadata.
-4. Final tag không bị job khác ghi đè ngay sau khi tạo.
+1. Source manifests/digests were pushed successfully.
+2. The merge job can **read** sources and **write** the index to the registry.
+3. Source descriptors carry accurate platform metadata.
+4. No competing job overwrites the final tag immediately afterward.
 
-Khi một job platform thất bại, `needs` khiến merge job không chạy theo luồng bình thường. **Không** xây fallbacks kiểu “amd64 pass thì publish tạm amd64 dưới tag multiarch” nếu release contract yêu cầu cả hai.
+If a platform job fails, `needs` skips `merge`. **Never** add fallbacks like "if amd64 passes, publish amd64 alone under the multiarch tag" when the release contract requires both.
 
-### 8.5. Release digest là index digest, không phải digest của amd64
+### 8.5. The Release Digest Is the Index Digest, Not the amd64 Digest
 
-Trong workflow, `steps.build.outputs.digest` ở mỗi matrix job là **digest của output per-platform**. Sau `imagetools create`, `index.json` chứa **digest của image index cuối**. Nếu deploy multi-platform trên Swarm/Kubernetes:
+In the workflow, each matrix job's `steps.build.outputs.digest` is its **per-platform output digest**. After `imagetools create`, `index.json` holds the **final image index digest**. When deploying multi-platform in Swarm/Kubernetes:
 
 ~~~text
 ghcr.io/example-org/multiarch-lab@sha256:<index-digest>
 ~~~
 
-để runtime chọn đúng variant cho node; **không** dùng digest của `amd64` variant làm reference duy nhất cho toàn bộ heterogeneous cluster.
+lets runtimes pick the right node variant; **never** deploy the `amd64` variant digest as the sole reference across a heterogeneous cluster.
 
-### 8.6. Tính đồng nhất giữa hai runner
+### 8.6. Consistency Across Both Runners
 
-Hai runners có thể khác:
+Two runners may differ on:
 
-- Base image cache đã cũ/mirror khác, nếu base tag mutable.
-- Version BuildKit, Go compiler, OS libc và build flags.
+- Stale base image cache or different mirrors if base tags are mutable.
+- BuildKit, Go compiler, OS libc, and build flag versions.
 - Timezone, timestamps, locale, `SOURCE_DATE_EPOCH`.
 - QEMU registration, binfmt, CPU feature flags.
-- External dependencies/registry artifacts có thay đổi giữa jobs.
+- Upstream dependencies/registry artifacts changing between jobs.
 
-Vì vậy cả hai phải build **cùng source SHA và cùng dependency policy**. Nên pin base images/digest, dùng lockfiles, lưu toolchain/provenance và có thể làm reproducible-build comparison trên mỗi arch. **Không ép so digest của amd64 và arm64 bằng nhau** — hai manifests thường có layers/binaries khác nhau nên digest phải khác.
+Hence both must build from the **same source SHA and dependency policy**. Pin base image digests/indexes, use lockfiles, record toolchains/provenance, and verify reproducible builds per arch if needed. **Never force amd64 and arm64 digests to match**—distinct architectures naturally produce different binaries, layers, and digests.
 
-### 8.7. Nếu native ARM runner chưa khả dụng
+### 8.7. If Native ARM Runners Are Not Yet Available
 
-Ba phương án có trách nhiệm:
+Three responsible options:
 
-1. Dùng hosted ARM runner có entitlement theo GitHub runner documentation hoặc self-hosted ARM runner hardened.
-2. Dùng nhiều native Buildx nodes/managed builder và vẫn test artifact trên thiết bị ARM thực.
-3. Dùng QEMU cho build và test bước đầu, **ghi rõ chưa có native ARM QA** và chặn production nếu contract yêu cầu.
+1. Use entitled hosted ARM runners per GitHub runner docs or hardened self-hosted ARM runners.
+2. Use multi-node native Buildx builders/managed builders while still runtime-testing on real ARM hardware.
+3. Use QEMU for initial builds/tests, **explicitly mark missing native ARM QA**, and block production if the contract requires native testing.
 
-**Không giả mạo một biến thể ARM bằng cách sửa manifest descriptor của image amd64.** OCI index có label arm64 không khiến binary x86 tự chạy trên ARM.
+**Never fake an ARM variant by editing the manifest descriptor of an amd64 image.** An OCI index labeled `arm64` will not make x86 binaries run on ARM.
 
-## 9. Xác minh release: kiểm tra registry index và chạy từng variant
+## 9. Verifying the Release: Inspect the Registry Index and Run Each Variant
 
-### 9.1. Kiểm tra index với imagetools
+### 9.1. Inspect the Index with `imagetools`
 
-Sau khi image đã push, từ máy có quyền đọc registry:
+Once pushed, from a host with registry read access:
 
 ~~~bash
 docker buildx imagetools inspect \
   ghcr.io/example-org/multiarch-lab:<commit-sha>
 ~~~
 
-Thay `<commit-sha>` bằng SHA/tag thực và thay image path. Kiểm tra ít nhất:
+Replace `<commit-sha>` and image path with live values. Check at minimum:
 
-- Top-level digest và loại media type của image/index.
-- Có descriptors `linux/amd64` và `linux/arm64`.
-- Mỗi descriptor có digest hợp lệ, không trỏ ngẫu nhiên tới image release khác.
-- Có platform `linux/arm/v7` hay `windows/amd64` nào xuất hiện ngoài contract không.
-- Có manifest extra cho SBOM/provenance/attestation; **đừng coi unknown/unknown là một runtime CPU mới**.
+- Top-level digest and media type of the image/index.
+- Presence of `linux/amd64` and `linux/arm64` descriptors.
+- Valid digest on each descriptor, pointing to no unrelated release.
+- No unexpected extra platforms (`linux/arm/v7`, `windows/amd64`) outside contract.
+- Extra manifests for SBOM/provenance/attestations; **never misread `unknown/unknown` as a broken runtime CPU**.
 
-### 9.2. Kiểm tra máy móc từ raw OCI JSON
+### 9.2. Automated Checks Against Raw OCI JSON
 
-Với một registry image index hợp lệ, có thể dùng:
+Against a valid registry image index:
 
 ~~~bash
 docker buildx imagetools inspect \
@@ -1025,13 +1025,13 @@ docker buildx imagetools inspect \
   '
 ~~~
 
-Lệnh `jq -e` trả mã lỗi khi biểu thức trả `false`/`null`, giúp CI gate không chấp nhận index thiếu một target. Nếu output là **single-platform manifest** không có `.manifests`, phép thử trên sẽ thất bại (đúng với contract yêu cầu multi-platform).
+`jq -e` exits non-zero if the expression evaluates to `false`/`null`, preventing CI from passing an index missing a target. On a **single-platform manifest** lacking `.manifests`, this check fails (appropriate when the contract requires multi-platform).
 
-**Vẫn thiếu gì?** Hai descriptors có thể tồn tại nhưng image layers/binary vẫn sai, hoặc phiên bản ở một arch chưa được test. Bước inspect là **metadata verification**, không phải runtime verification.
+**What is still missing?** Both descriptors can exist while layers/binaries are broken or one arch went untested. Inspection is **metadata verification**, not runtime verification.
 
-### 9.3. Pull bằng index digest trên đúng native host
+### 9.3. Pull by Index Digest on Each Native Host
 
-Khi đã có **index digest thật** từ job merge:
+With the **real index digest** from the merge job:
 
 ~~~bash
 docker pull \
@@ -1039,7 +1039,7 @@ docker pull \
   ghcr.io/example-org/multiarch-lab@sha256:<index-digest>
 ~~~
 
-trên host Linux amd64, và:
+on a Linux amd64 host, and:
 
 ~~~bash
 docker pull \
@@ -1047,9 +1047,9 @@ docker pull \
   ghcr.io/example-org/multiarch-lab@sha256:<index-digest>
 ~~~
 
-trên host Linux arm64. Các giá trị `<index-digest>` là placeholders; dùng output thực của `--metadata-file` hoặc từ registry.
+on a Linux arm64 host. `<index-digest>` values are placeholders; use actual output from `--metadata-file` or the registry.
 
-Trên từng host, dùng một port loopback lab và chạy:
+On each host, bind a free lab loopback port and run:
 
 ~~~bash
 docker run -d --rm --name release-smoke \
@@ -1061,68 +1061,68 @@ curl -fsS --max-time 5 http://127.0.0.1:18088/platform
 docker stop release-smoke
 ~~~
 
-Chạy **trên môi trường được cấp quyền**, thay digest thật và bảo đảm cổng/tên chưa bị dùng. Kỳ vọng output tương ứng `linux/amd64` hoặc `linux/arm64`. Nếu `curl` chạy trước khi server listen, cần một vòng retry có timeout trong CI; workflow matrix phần 8 đã minh họa.
+Run **only in authorized environments**, substituting the real digest and free ports/names. Expect `linux/amd64` and `linux/arm64` respectively. If `curl` runs before the server binds, add a bounded retry loop as shown in Section 8.
 
-### 9.4. Tại sao phải dùng image digest **sau khi merge** cho test?
+### 9.4. Why Must Tests Use the Digest **After Merging**?
 
-Nếu test một tag `myapp:arm64-test` rồi deploy `myapp:latest`, giữa hai thời điểm tag có thể đổi. Với cùng source commit, nếu publish được thực hiện hai lần với build args/time/caches khác nhau, binary cuối cũng có thể không hoàn toàn byte-identical.
+Testing `myapp:arm64-test` and then deploying `myapp:latest` leaves a gap where tags can shift. Even from the same commit, rebuilding with slightly different build args/time/cache can yield non-identical binaries.
 
-**Chọn test đúng artifact phát hành:** image index digest là định danh ổn định của release; khi test bằng reference `repository@sha256:<index>`, runtime chọn variant từ cùng index đã publish. CI nên ghi điều này vào release record.
+**Test the exact released artifact:** the image index digest is the stable release identity; testing `repository@sha256:<index>` ensures runtimes select variants from the exact published index. Record this in release records.
 
-### 9.5. Kiểm thử manifest khác với test behavior
+### 9.5. Manifest Checks vs. Behavioral Tests
 
-| Lớp | Phép thử | Có thể phát hiện |
+| Layer | Test | Catches |
 | --- | --- | --- |
-| Builder capability | `buildx inspect --bootstrap` | Builder chưa hỗ trợ target |
-| Build | `buildx build --platform` | Compiler/layer instruction lỗi |
-| Registry | `imagetools inspect --raw` | Thiếu arch/index sai |
-| Static binary | `file`, `readelf` khi có | ELF machine/loader/ABI sai |
-| Native runtime smoke | `docker run` trên runner tương ứng | `exec format error`, startup/port |
-| Integration per arch | DB/queue/TLS/file/CPU features | Lỗi chức năng, native deps |
-| Deployment canary | Staging từng node type | Scheduling, registry auth, volumes/network |
-| Production monitoring | Error budget/latency/alerts | Regression theo traffic thực |
+| Builder capability | `buildx inspect --bootstrap` | Builder missing target support |
+| Build | `buildx build --platform` | Compiler/layer instruction failures |
+| Registry | `imagetools inspect --raw` | Missing arch/broken index |
+| Static binary | `file`, `readelf` where available | Wrong ELF machine/loader/ABI |
+| Native runtime smoke | `docker run` on matching runner | `exec format error`, startup/port failures |
+| Per-arch integration | DB/queue/TLS/file/CPU features | Functional bugs, native deps |
+| Deployment canary | Staging per node type | Scheduling, registry auth, volumes/networks |
+| Production monitoring | Error budgets/latency/alerts | Traffic regressions |
 
-**Không gọi một build green là release green** khi các tests của một target còn pending hoặc chưa có runner chạy native.
+**Never call a build "release green"** while tests for any supported target remain pending or lack a native runner.
 
-## 10. Phát hành theo digest, promotion và rollback
+## 10. Digest-Based Releases, Promotion, and Rollback
 
-### 10.1. Phân biệt candidate tag và stable tag
+### 10.1. Distinguish Candidate Tags from Stable Tags
 
-Một pipeline vững chắc có ít nhất hai giai đoạn:
+A robust pipeline has at least two phases:
 
 ~~~mermaid
 flowchart LR
     A["Commit SHA"] --> B["Build amd64 + arm64"]
     B --> C["Candidate OCI index\n:commit-sha"]
     C --> D["Index + native runtime + integration tests"]
-    D --> E{"Pass tất cả target?"}
-    E -->|Không| F["Block promotion + issue"]
-    E -->|Có| G["Approval / release policy"]
+    D --> E{"All targets passed?"}
+    E -->|No| F["Block promotion + open issue"]
+    E -->|Yes| G["Approval / release policy"]
     G --> H["Promote index digest\n:1.2.3 / :stable"]
     H --> I["Deploy by digest"]
     I --> J["Monitor + rollback policy"]
 ~~~
 
-Workflow phần 8 tạo tag `:<commit-sha>` **trước** hậu kiểm index để có reference phục vụ kiểm thử. Tag đó là **candidate artifact** cho đến khi job `verify-published` cùng các test/approvals khác hoàn thành; không nên deploy nó tự động ra production chỉ vì job `merge` vừa thành công.
+Section 8 creates `:<commit-sha>` **before** post-merge verification to provide a testable reference. That tag remains a **candidate artifact** until `verify-published` and all tests/approvals finish; never auto-deploy it to production merely because `merge` passed.
 
-### 10.2. Promotion không cần rebuild variants
+### 10.2. Promote Without Rebuilding Variants
 
-Giả sử index digest `sha256:...` đã được kiểm thử, người vận hành có thể tạo thêm version tag trỏ đến **cùng image index** bằng `imagetools create` theo quy trình registry/release:
+Once index digest `sha256:...` passes tests, operators can attach a version tag pointing to the **exact same image index** with `imagetools create` per registry/release workflow:
 
 ~~~bash
-# Cú pháp minh họa: thay source digest hợp lệ và tag thuộc registry của bạn.
+# Illustrative syntax: substitute valid source digest and owned registry tag.
 docker buildx imagetools create \
   --tag ghcr.io/example-org/multiarch-lab:1.2.3 \
   ghcr.io/example-org/multiarch-lab@sha256:<validated-index-digest>
 ~~~
 
-Theo CLI docs, khi nguồn đã là index, thao tác có thể sao chép index tới tag đích, không cần compile lại. Tuy nhiên registry/index annotations/provenance policy cần được xác minh; việc tạo tag mới vẫn cần quyền **ghi** registry. Luôn inspect tag sau promotion và kiểm tra digest kỳ vọng.
+Per CLI docs, when the source is already an index, this copies the index to the target tag without recompiling. Still verify registry/index annotations/provenance policies; creating new tags still requires **write** permissions. Always inspect the promoted tag and verify the expected digest.
 
-**Lưu ý:** nếu dùng tag mutable `stable`, chỉ một pipeline có thẩm quyền nên ghi tag đó, có lock/concurrency group/approval. Với registry hỗ trợ immutable tag policy, version tags nên không bị ghi đè để giảm rollback nhầm.
+**Note:** if using a mutable `stable` tag, allow only one authorized pipeline with locks/concurrency groups/approvals to update it. Where registries support immutable tags, keep version tags non-overwritable to protect rollbacks.
 
-### 10.3. Deployment trỏ tới index digest
+### 10.3. Deployment Targeting the Index Digest
 
-Với heterogeneous Linux cluster:
+In a heterogeneous Linux cluster:
 
 ~~~yaml
 services:
@@ -1132,63 +1132,63 @@ services:
       replicas: 3
 ~~~
 
-Mẫu trên chỉ minh họa image reference; phải thay digest hợp lệ, network, storage, secrets và policy thực tế. Ở Docker Swarm, worker phù hợp sẽ resolve platform variant từ index; nếu host/node dùng OS/architecture không có trong index, task sẽ thất bại.
+This illustrates only the image reference; supply real digests, networks, storage, secrets, and policies. In Docker Swarm, each worker resolves its platform variant from the index; if a node runs an OS/arch absent from the index, its task fails.
 
-Một khi deploy bằng **index digest**, các nodes cùng lấy release snapshot đã được ghi nhận. Đây là lợi ích của digest pinning so với tag có thể đổi trong lúc scale/restart.
+Deploying by **index digest** guarantees all nodes pull the exact recorded release snapshot—preventing drift during scaling or restarts unlike mutable tags.
 
-### 10.4. Rollback cần giữ cả hai variants cũ
+### 10.4. Rollbacks Require Retaining Both Old Variants
 
-Nếu bản mới gây crash trên ARM nhưng x86 vẫn hoạt động:
+If a new release crashes on ARM while x86 stays healthy:
 
-- Có thể rollback **toàn bộ index release** để giữ tính nhất quán.
-- Hoặc áp dụng canary/node pool rollout theo chính sách được thiết kế, nếu hệ thống chịu được hai version trong thời gian chuyển đổi.
-- Không tự thay ARM manifest của một release đang chạy bằng image tùy ý mà bỏ qua release QA.
+- Roll back the **entire index release** to preserve consistency.
+- Or run per-node-pool canary rollouts per design, if the system tolerates mixed versions transiently.
+- Never patch only the ARM manifest of a live release with an un-QA'd image.
 
-Rollback theo index digest cũ chỉ hoạt động nếu registry còn giữ index **và cả manifests/layers con**, node có quyền pull, secrets/config và schema dữ liệu vẫn tương thích.
+Rolling back to a prior index digest works only if the registry still retains the index **and all child manifests/layers**, nodes can pull them, and secrets/configs/data schemas remain compatible.
 
-### 10.5. Không dùng image ID local thay index digest
+### 10.5. Never Substitute Local Image ID for Index Digest
 
 ~~~bash
 docker image inspect --format '{{.Id}}' IMAGE_REF
 docker image inspect --format '{{json .RepoDigests}}' IMAGE_REF
 ~~~
 
-`Id` của Docker image thường là config digest cho variant local; nó **khác** digest của OCI index. Nếu bạn copy `docker image inspect .Id` vào manifest index deployment, registry resolution có thể không thực hiện đúng.
+`.Id` is typically the local variant's config digest, **different from** the OCI index digest. Putting `docker image inspect .Id` into an index deployment manifest breaks registry resolution.
 
-**Source of truth cho multiarch release là registry index digest**, gắn với commit/build attestation và test results.
+**The source of truth for a multi-arch release is the registry index digest**, linked to commit/build attestations and test results.
 
-### 10.6. Nếu một platform không còn cần hỗ trợ
+### 10.6. Dropping Support for a Platform
 
-Không tự bỏ `linux/arm64` khỏi release chỉ vì job ARM hôm nay không có runner. Nếu product contract đang hỗ trợ ARM production, đó là **release blocker**. Muốn deprecate phải có kế hoạch: invent deployed nodes, thông báo, migration, thời hạn dừng support và tiêu chí rollback.
+Never drop `linux/arm64` from a release just because ARM runners are offline today. If the product contract supports ARM production, that is a **release blocker**. Deprecating a platform requires an explicit plan: inventory deployed nodes, notify stakeholders, migrate workloads, announce end-of-support, and define rollback criteria.
 
-Ngược lại, không tiếp tục publish một `linux/arm/v7` variant đã EOL chỉ vì nó từng tồn tại trong index; cần bỏ theo chính sách có owner, quan sát người dùng và đánh giá rủi ro.
+Conversely, do not keep publishing an EOL `linux/arm/v7` variant merely out of habit; retire it through owned policy, telemetry review, and risk assessment.
 
-## 11. Bảo mật chuỗi cung ứng trong pipeline multi-platform
+## 11. Supply-Chain Security in Multi-Platform Pipelines
 
-### 11.1. Build được cho cả hai arch chưa đủ là release đáng tin cậy
+### 11.1. Building for Two Architectures Does Not Make a Release Trustworthy
 
-Một multi-platform index có thể bị ảnh hưởng bởi:
+A multi-platform index can be compromised by:
 
-- Dockerfile/source từ pull request bị chèn lệnh chạy trên builder.
-- Base image tag đổi giữa hai jobs.
-- Compromised package registry, Go module proxy, npm/pip registry hoặc cache.
-- Registry credentials quá rộng, bị lộ qua logs/build args.
-- Runner self-hosted chưa cô lập, phục vụ jobs từ nhiều mức độ tin cậy.
-- Một arch bị bỏ qua vulnerability scan hoặc được build từ source/flag khác.
-- Tag final được ghi lại ngoài luồng release/approval.
+- Pull request Dockerfiles/source injecting commands into the builder.
+- Base image tags shifting between two matrix jobs.
+- Compromised package registries, Go module proxies, npm/pip registries, or caches.
+- Overly broad registry credentials leaked via logs/build args.
+- Unisolated self-hosted runners shared across different trust levels.
+- One architecture skipping vulnerability scans or building with altered source/flags.
+- Final tags overwritten outside approved release workflows.
 
-**Cần kiểm soát** source provenance, build identity, artifact digest, package inventory và quyền push ở từng bước, chứ không chỉ kiểm tra index có hai manifests.
+**Control** source provenance, build identities, artifact digests, package inventories, and push rights at every stage rather than merely checking an index has two manifests.
 
-### 11.2. Không truyền secrets bằng ARG/ENV trong Dockerfile
+### 11.2. Never Pass Secrets via `ARG`/`ENV` in Dockerfiles
 
-Ví dụ **không nên làm**:
+**Avoid**:
 
 ~~~dockerfile
 ARG REGISTRY_TOKEN
 RUN curl -H "Authorization: Bearer $REGISTRY_TOKEN" https://example.com/private-dep
 ~~~
 
-Build args và command traces/history có thể làm lộ bí mật trong metadata/logs/cache tùy cách sử dụng. Nếu build thực sự cần credential, dùng **BuildKit secret mounts** trong stage:
+Build args, command traces, and history can expose secrets in metadata/logs/caches. If a build step truly needs a credential, use **BuildKit secret mounts**:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -1198,40 +1198,40 @@ RUN --mount=type=secret,id=dep_token \
     echo "token is present; do not print its contents"
 ~~~
 
-Đây là **đoạn minh họa việc mount/kiểm tra secret**, không có logic tải dependency thực. Token được BuildKit mount tạm trong đúng `RUN` có khai báo, không tự trở thành `ENV` và không nên copy vào final image.
+This **snippet illustrates mounting/checking a secret** with no real download logic. BuildKit mounts the token temporarily inside that exact `RUN`, never adding it to `ENV` or copying it into the final image.
 
-Khi gọi Buildx trong CI:
+In CI:
 
 ~~~bash
-# Chỉ chạy với credential được cấp từ secret store trên runner đáng tin cậy.
+# Run only with credentials from a secret store on a trusted runner.
 docker buildx build \
   --secret id=dep_token,env=DEP_TOKEN \
   --platform linux/amd64 \
   --push --tag registry.example.com/team/api:1.2.3 .
 ~~~
 
-Thay nguồn token và tag bằng giá trị thật trong môi trường được quản lý. **Không echo token** và không cho step không tin cậy chạy tùy ý với `DEP_TOKEN`. Các image variants cần cùng chính sách dependency/secret access.
+Supply real token sources and tags in managed environments. **Never echo tokens** or run untrusted steps with `DEP_TOKEN`. Apply consistent dependency/secret access policies across all image variants.
 
-### 11.3. Tách job PR validation khỏi job release có credential
+### 11.3. Separate PR Validation from Credentialed Release Jobs
 
-| Job | Source trust | Quyền registry hợp lý | Hành vi |
+| Job | Source Trust | Appropriate Registry Rights | Behavior |
 | --- | --- | --- | --- |
-| Pull request từ fork | Mã có thể không tin cậy | **Không cấp push secrets** | Lint/test/build không publish protected tag |
-| Push branch chính đã review | Trusted commit theo policy | Có thể push vào candidate repository | Build/push by digest |
-| Merge/promote | Chỉ dùng digests của workflow đã qua gates | Quyền ghi protected tag/index | Tạo index/retag một lần |
-| Deploy production | Artifact đã verify + approval | **Read-only** cho pull; deploy identity tách biệt | Pull image by digest, rollout |
+| Fork pull request | Potentially untrusted | **No push secrets** | Lint/test/build without publishing protected tags |
+| Push to reviewed main branch | Policy-trusted commit | May push to candidate repo | Build/push by digest |
+| Merge/promote | Uses digests strictly from passing workflow | Protected tag/index write rights | Assemble index/retag once |
+| Production deploy | Verified artifact + approval | **Pull-only** read access; separate deploy identity | Pull by digest, roll out |
 
-**Tuyệt đối tránh** workflow `pull_request_target` kết hợp checkout/execute mã PR không tin cậy và sử dụng registry/secrets có quyền cao. Trên self-hosted runners, mã không tin cậy còn có thể ảnh hưởng runner filesystem/Docker socket; cần isolation, ephemeral runners và policy chặn kết nối tới mạng nội bộ nhạy cảm.
+**Strictly avoid** `pull_request_target` workflows checking out/running untrusted PR code with elevated registry/secret access. On self-hosted runners, untrusted code can also target the runner filesystem or Docker socket; enforce isolation, ephemeral runners, and internal network egress blocks.
 
-### 11.4. Bảo vệ Docker daemon và QEMU/binfmt host
+### 11.4. Protect Docker Daemons and QEMU/binfmt Hosts
 
-Docker socket/daemon có quyền mạnh trên host, trong nhiều cấu hình gần tương đương host administrator. Không mount `/var/run/docker.sock` vào workload chỉ để làm CI dễ hơn. Với remote BuildKit/Engine, dùng SSH/TLS certificate-backed auth, không mở TCP unauthenticated public endpoint.
+Docker sockets/daemons hold immense host power—often near-equivalent to host admin. Never mount `/var/run/docker.sock` into workloads merely for CI convenience. For remote BuildKit/Engines, use SSH/TLS certificate auth rather than unauthenticated public TCP endpoints.
 
-QEMU/binfmt registration tác động host kernel configuration; nếu runner image đã được chuẩn bị, ưu tiên dùng setup được duyệt. Không gọi privileged helper từ mọi PR hoặc trên shared production node.
+QEMU/binfmt registration modifies host kernel config; prefer pre-configured approved runner images. Never run privileged helpers from arbitrary PRs or on shared production nodes.
 
-### 11.5. SBOM và provenance trên từng artifact
+### 11.5. Per-Artifact SBOM and Provenance
 
-Buildx/BuildKit có thể tạo attestations liên quan **SBOM** và **provenance**:
+Buildx/BuildKit can attach **SBOM** and **provenance** attestations:
 
 ~~~bash
 docker buildx build \
@@ -1242,82 +1242,82 @@ docker buildx build \
   --push .
 ~~~
 
-Những tùy chọn chỉ minh họa; định dạng/khả năng lưu attestations còn phụ thuộc BuildKit/registry exporter/version. **SBOM liệt kê thành phần không đồng nghĩa quét hết CVE**; provenance xác nhận thông tin quá trình build theo cơ chế attestation nhưng **không tự bảo đảm builder không bị compromise**.
+Option availability and attestation storage depend on BuildKit/registry exporter/version. **An SBOM inventory does not replace CVE scanning**; provenance records build metadata per attestation mechanics yet **does not by itself prove the builder wasn't compromised**.
 
-Với pipeline matrix, cần kiểm tra SBOM/provenance **thuộc từng platform artifact** và gắn với index digest cuối; không scan `linux/amd64` rồi khai báo cả `linux/arm64` đã được kiểm chứng. Dữ liệu chứng thực có thể làm index có các descriptors không phải runtime platforms, nên phép kiểm tra nên lọc theo `platform.os` và `platform.architecture`.
+In matrix pipelines, verify SBOM/provenance **for every platform artifact** bound to the final index digest; never scan `linux/amd64` and claim `linux/arm64` is verified. Attestations can introduce non-runtime descriptors into the index, so automated checks should filter by `platform.os` and `platform.architecture`.
 
-### 11.6. Ký artifact và policy deploy
+### 11.6. Artifact Signing and Deployment Policy
 
-Một tổ chức có thể ký image index digest bằng công cụ như Sigstore Cosign, áp admission policy xác minh signature/provenance và chỉ cho deploy từ registry/repository được duyệt.
+Organizations can sign the image index digest using tools like Sigstore Cosign, enforce signature/provenance verification via admission policies, and allow deployments strictly from approved registries/repositories.
 
-**Phân biệt rõ:**
+**Distinguish clearly:**
 
-- **Digest**: định danh nội dung.
-- **Signature**: bằng chứng một identity/key đã ký digest theo scheme tin cậy.
-- **SBOM**: inventory các thành phần.
-- **Vulnerability scan**: đối chiếu inventory với advisories.
-- **Provenance**: thông tin source/builder/build invocation.
-- **Native runtime tests**: bằng chứng behavior trên target host.
+- **Digest**: content identity.
+- **Signature**: proof an identity/key signed that digest per trust scheme.
+- **SBOM**: component inventory.
+- **Vulnerability scan**: matching inventory against advisories.
+- **Provenance**: source/builder/invocation claims.
+- **Native runtime tests**: behavioral proof on target hosts.
 
-Không phần nào tự thay thế các phần còn lại. Signing một image lỗi ABI không biến nó thành image chạy được trên ARM.
+None replaces the others. Signing an ABI-broken image will not make it run on ARM.
 
-### 11.7. Giữ trách nhiệm rõ khi rebuild chỉ một platform
+### 11.7. Keep Accountability Clear When Rebuilding One Platform Only
 
-Khi chỉ bản arm64 bị lỗi, có thể build/push lại per-platform manifest rồi tạo **index mới có digest mới**, dù variant amd64 không thay đổi. Không ghi đè index digest cũ; immutable digest giúp rollback/reconcile chính xác. Kiểm thử/re-attest **index mới** và ghi lại mối liên hệ với source SHA/release ticket.
+If only arm64 failed, rebuild/push its per-platform manifest and assemble a **new index with a new digest**, even though the amd64 variant did not change. Never overwrite old index digests; immutable digests keep rollbacks/reconciliation accurate. Re-test/re-attest the **new index** and tie it to the source SHA and release ticket.
 
-Không tái sử dụng tag đã được tổ chức công bố immutable nếu nội dung index thay đổi. Tạo candidate build/release mới rồi promote đúng quy trình.
+Never reuse a version tag declared immutable once index contents change. Create a new candidate build/release and promote properly.
 
-## 12. Cache, hiệu suất và chi phí runner
+## 12. Caching, Performance, and Runner Cost
 
-### 12.1. Cache của build không đồng nghĩa output image
+### 12.1. Build Cache Is Not a Published Image Output
 
-BuildKit có layer/cache records nhằm bỏ qua công việc ở lần build sau, nhưng **cache không phải OCI index đã publish**. Một pipeline báo cache hit vẫn cần xuất image theo `--push` và verify registry output.
+BuildKit caches layers/steps to skip work on future builds, yet **cache is not a published OCI index**. Even a cache-hit pipeline must export via `--push` and verify the registry output.
 
-Những thứ ảnh hưởng cache:
+Factors affecting cache:
 
-- Dockerfile layer order và `COPY` lockfiles sớm.
-- Base image digest và toolchain version.
-- Build args (trong bài gồm `TARGETARCH`/`TARGETOS`).
-- Kiến trúc builder và target.
-- External cache backend/namespace, TTL, permissions.
-- Package manager cache mount và network availability.
+- Dockerfile layer ordering and early lockfile `COPY`s.
+- Base image digests and toolchain versions.
+- Build args (including `TARGETARCH` and `TARGETOS` here).
+- Builder and target architectures.
+- External cache backend/namespace, TTL, and permissions.
+- Package manager cache mounts and network availability.
 
-### 12.2. Scope cache theo kiến trúc để tránh ghi đè
+### 12.2. Scope Caches by Architecture to Prevent Overwrites
 
-Với GitHub Actions `type=gha`:
+With GitHub Actions `type=gha`:
 
 ~~~yaml
 cache-from: type=gha,scope=multiarch-amd64
 cache-to: type=gha,scope=multiarch-amd64,mode=max
 ~~~
 
-và job ARM:
+and for the ARM job:
 
 ~~~yaml
 cache-from: type=gha,scope=multiarch-arm64
 cache-to: type=gha,scope=multiarch-arm64,mode=max
 ~~~
 
-Nếu các jobs dùng **cùng scope** và cùng ghi cache, một platform có thể làm cache metadata của platform kia bị thay thế; hiệu quả cache không ổn định. Tách scope cũng giảm race/eviction nhầm, dù những layers platform-independent có thể tái sử dụng ít hơn.
+If both jobs write to the **same scope**, one platform can displace the other's cache metadata, yielding erratic hit rates. Splitting scopes also prevents races/evictions, at the cost of less sharing of platform-independent layers.
 
-Docker GitHub Actions cache backend hiện cần sử dụng **GitHub Cache service API v2**; các self-hosted runners/Buildx/BuildKit cũ có thể gặp lỗi legacy API shutdown. Khi CI báo lỗi cache exporter, kiểm tra phiên bản builder/cache API và quyền, **đừng bỏ qua một lỗi build thật chỉ vì nghĩ mọi nonzero exit đều là cache miss**.
+Docker's GitHub Actions cache backend relies on **GitHub Cache service API v2**; outdated self-hosted runners/Buildx/BuildKit can hit legacy API shutdown errors. On cache exporter errors, inspect builder/cache API versions and permissions rather than **ignoring real build errors assuming every non-zero exit is a cache miss**.
 
-### 12.3. Cache write permission khác registry push permission
+### 12.3. Cache Write Rights Differ from Registry Push Rights
 
-Một token có quyền `packages: write` để push GHCR **không mặc nhiên** được quyền ghi GitHub Actions cache trong mọi event. Cache write có chính sách riêng; pull requests, forks hoặc một số workflow events có thể chỉ có quyền đọc.
+A token with `packages: write` for GHCR **does not automatically** permit writing GitHub Actions cache on every event. Cache writes follow separate branch/PR/fork policies.
 
-Khi cache export là tối ưu hiệu suất chứ không phải điều kiện đúng:
+When cache export is strictly an optimization:
 
 ~~~yaml
 cache-from: type=gha,scope=multiarch-amd64
 cache-to: type=gha,scope=multiarch-amd64,mode=max,ignore-error=true
 ~~~
 
-`ignore-error=true` có thể khiến cache export failure không làm fail build; **không giải quyết permission**, không đảm bảo cache đã lưu. Nên log/cache metrics cho phép phân biệt “image push thành công nhưng cache không lưu” với “build/push thất bại”.
+`ignore-error=true` keeps cache export failures from breaking builds; **it does not fix permissions** or ensure cache persistence. Emit logs/metrics distinguishing "image pushed yet cache not saved" from "build/push failed".
 
-### 12.4. Registry cache là lựa chọn khác
+### 12.4. Registry Cache as an Alternative
 
-Ở CI không dùng GitHub Actions backend hoặc cần chia sẻ cache giữa self-hosted builders:
+Outside GitHub Actions or when sharing cache across self-hosted builders:
 
 ~~~bash
 docker buildx build \
@@ -1328,93 +1328,93 @@ docker buildx build \
   --push .
 ~~~
 
-Cache ref là một **registry artifact riêng**; cần retention/security policy, quyền push/pull và chi phí lưu trữ phù hợp. Không dùng cache tag như release runtime tag hoặc cho phép untrusted jobs ghi cache dùng lại trong protected builds.
+A cache ref is a **dedicated registry artifact** needing retention/security policies, push/pull rights, and storage budgets. Never deploy cache tags at runtime or let untrusted jobs write caches consumed by protected builds.
 
-### 12.5. RUN --mount=type=cache không tự đi vào GitHub Actions cache
+### 12.5. `RUN --mount=type=cache` Does Not Automatically Enter GitHub Actions Cache
 
-Trong Dockerfile:
+In a Dockerfile:
 
 ~~~dockerfile
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 ~~~
 
-cache mount phục vụ Go module downloads giữa các lần build trên builder; theo Docker docs, cache exporter `type=gha` **không tự động bao gồm nội dung cache mounts theo cách tương tự layer cache**. Nếu cần chuyển cache mounts giữa ephemeral runners, phải dùng workflow/cơ chế riêng được đánh giá về security và integrity; không coi `--cache-to type=gha` là đủ cho mọi cache path.
+cache mounts persist Go module downloads across builds on a builder; per Docker docs, `type=gha` cache export **does not automatically bundle cache mount contents the way layer cache works**. Carrying cache mounts across ephemeral runners requires a separate workflow mechanism evaluated for security and integrity; never assume `--cache-to type=gha` saves every cache path.
 
-### 12.6. Hiệu năng QEMU và native phải được đo
+### 12.6. Measure QEMU vs. Native Performance
 
-| Kiểu build | Hạng mục thường có chi phí lớn | Cách tối ưu |
+| Build Style | Main Cost Drivers | Optimization |
 | --- | --- | --- |
-| QEMU | Compiler/native package build/arch-specific `RUN` dưới emulation | Cross-compile hoặc native arm runner |
-| Native matrix | Hai runners startup, artifact handoff, duplicate build context | Cache theo arch, test song song |
-| Multi-node builder | Quản trị builder nodes, network transfer | Shared cache/affinity và monitoring |
-| Cross-compile | C toolchain/sysroot/native dependencies | Pin toolchain và test target ABI |
-| Remote/managed builder | Network latency, quota, dữ liệu source cần gửi | Giới hạn build context, cache và credential scope |
+| QEMU | Compiler/native builds/arch-specific `RUN` under emulation | Cross-compile or use native ARM runners |
+| Native matrix | Startup of two runners, artifact handoff, duplicated context | Per-arch caches, parallel tests |
+| Multi-node builder | Node operations, network transfers | Shared caches/affinity and monitoring |
+| Cross-compile | C toolchains/sysroots/native deps | Pin toolchains and test target ABI |
+| Remote/managed builder | Network latency, quotas, streaming source | Shrink build context, scope caches/credentials |
 
-Không hứa “native luôn rẻ hơn” nếu chi phí runner ARM/cloud cao và workload rất nhỏ; so sánh **thời gian build p50/p95, cache hit, CPU-minutes, registry egress và thất bại do môi trường** bằng dữ liệu của chính pipeline.
+Never promise "native is always cheaper" if ARM/cloud runners cost more on tiny workloads; compare **p50/p95 build times, cache hits, CPU-minutes, registry egress, and environment failures** using your pipeline's own data.
 
-### 12.7. Một cách tăng tốc không được làm giảm độ tin cậy
+### 12.7. Speedups Must Never Erode Reliability
 
-Chạy `go test`/lint trên amd64 có thể nhanh, nhưng nếu release contract yêu cầu arm64 runtime test, **không cắt job arm64 vì build lâu**. Có thể chạy test stages đồng thời, giữ artifact cache và dùng native runner tối ưu; không bỏ qua tests bắt buộc hoặc tái gắn nhãn một binary x86 thành arm64.
+Running `go test`/lint on amd64 is fast, yet if the release contract demands arm64 runtime testing, **never cut the arm64 job for speed**. Parallelize test stages, optimize caches, and use native runners—never skip mandatory checks or mislabel an x86 binary as arm64.
 
-## 13. Troubleshooting multiarch build/push/merge/runtime
+## 13. Troubleshooting Multi-Arch Build, Push, Merge, and Runtime
 
-### 13.1. Sơ đồ chẩn đoán theo tầng
+### 13.1. Layered Diagnostic Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Multiarch release lỗi"] --> B{"Lỗi ở giai đoạn nào?"}
+    A["Multiarch release failed"] --> B{"Which stage failed?"}
     B -->|Runner scheduler| C["runs-on / labels / CPU availability / quotas"]
     B -->|BuildKit build| D["Builder driver/platforms/QEMU/toolchain"]
     B -->|Push| E["Registry auth/TLS/permissions/cache exporter"]
     B -->|Merge| F["Digest files/manifest sources/tag race"]
     B -->|Pull/deploy| G["Index missing target/registry access"]
     B -->|Runtime| H["Wrong binary/ELF loader/native libs/app behavior"]
-    C --> I["Kiểm tra uname -m / buildx inspect"]
+    C --> I["Check uname -m / buildx inspect"]
     D --> I
     E --> J["Image ref + manifest digest + logs"]
     F --> J
     G --> J
-    H --> K["Test đúng image digest trên native target"]
-    I --> L["Sửa đúng tầng, build/push artifact mới"]
+    H --> K["Test exact image digest on native target"]
+    I --> L["Fix exact layer, build/push new artifact"]
     J --> L
     K --> L
-    L --> M["Verify cả amd64 và arm64 trước promote"]
+    L --> M["Verify both amd64 and arm64 before promote"]
 ~~~
 
-### 13.2. Bảng lỗi → nguyên nhân → phép kiểm tra
+### 13.2. Symptom → Cause → Primary Check Table
 
-| Triệu chứng | Nguyên nhân có thể | Phép kiểm tra/sửa ưu tiên |
+| Symptom | Possible Cause | Priority Check / Fix |
 | --- | --- | --- |
-| Job `ubuntu-24.04-arm` không được schedule | Runner không available, quota/plan/policy | Xem GitHub runner labels/entitlements; dùng native ARM được cấp |
-| Runner gắn label arm64 nhưng `uname -m=x86_64` | Self-hosted label sai | Fail fast, sửa runner inventory |
-| `buildx inspect` không liệt kê arm64 | Builder không có worker/QEMU/cross support | Xem driver/nodes/platform list, setup phù hợp |
-| `exec format error` ở `RUN` | Builder cố chạy target binary mà không có binfmt/native node | Cross-compile đúng hoặc cấp builder native/QEMU |
-| Build ARM rất chậm | Build stages đang chạy dưới QEMU | Đo timings, dùng native node/host stage |
-| `multiple platforms feature is currently not supported for docker driver` | Builder/image store/driver không hỗ trợ cách xuất | Dùng `docker-container` driver và `--push` |
-| `--load` multiarch thất bại | Classic image store hoặc exporter chỉ hỗ trợ single manifest | Test từng platform `--load` hoặc dùng containerd store |
-| `no matching manifest for linux/arm64` | Registry index không có arm64 descriptor | `imagetools inspect --raw`, rebuild/publish arm64 |
-| Index có arm64 nhưng `exec format error` khi start | Binary trong arm64 variant là amd64 hoặc ABI sai | Inspect binary, sửa TARGETARCH, test native |
-| `no such file or directory` dù executable tồn tại | Thiếu ELF loader/script interpreter | Kiểm tra libc/shebang/loader trong final image |
-| `pull access denied` từ runner hoặc deployment node | Thiếu registry permission/token | Registry login/least-privilege pull rights |
-| `x509: certificate signed by unknown authority` | Runner/node không trust CA registry | Sửa CA/trust của đúng Docker daemon/BuildKit |
-| `manifest unknown` sau merge | Source digests bị GC, sai image repo, chưa push | Xem artifact digest source và registry |
-| `imagetools create` lỗi | Manifests không hiện diện hoặc không có quyền ghi | Kiểm tra source registry/repository, auth, media types |
-| Chỉ còn một arch sau hai job push | Hai platform jobs cùng push một mutable tag | Push per digest rồi merge một lần |
-| Merge artifacts còn một file | Một job failed/cancel, upload/download không đủ | Chặn merge, require exactly 2 digests |
-| `jq` trả false | Raw JSON thiếu expected `manifests[]` hoặc platform | Kiểm tra index/media type, CI policy |
-| `unknown/unknown` trong index | Có thể là SBOM/provenance attestation manifests | Lọc runtime descriptors theo OS/arch |
-| Cache API v1 shutdown | Buildx/BuildKit self-hosted cũ | Upgrade toolchain/gha backend v2 |
-| `cache-to type=gha` permission denied | Cache service policy/event không cho ghi | Chỉnh policy/skip cache export; không mask build error |
-| Registry tag :latest trỏ sang version khác | Concurrent publish jobs, mutable tag | Candidate immutable tag, serialize promotion |
-| Release x86 pass nhưng ARM crash | Chỉ test source x86/cross-compile; thiếu native test | Native ARM smoke/integration trên index digest |
-| Manifest digest bị lấy nhầm từ `docker image inspect .Id` | Config digest của local variant | Lấy **index digest** từ imagetools/merge metadata |
-| Swarm tasks chỉ chạy x86 nodes | ARM image không có hoặc placement chỉ x86 | Kiểm tra node arch, scheduler, image index |
-| Docker Desktop chạy khác Linux CI | Mac/Windows host VM, different builder/runtime | Ghi đúng OS/runtime/platform từ Engine |
+| `ubuntu-24.04-arm` job never scheduled | Runner unavailable, quota/plan/policy | Check GitHub runner labels/entitlements; use provisioned native ARM |
+| Runner labeled arm64 yet `uname -m=x86_64` | Mislabeled self-hosted runner | Fail fast, fix runner inventory |
+| `buildx inspect` omits arm64 | Builder lacks worker/QEMU/cross support | Inspect driver/nodes/platforms, configure appropriately |
+| `exec format error` inside `RUN` | Builder tries running target binary lacking binfmt/native node | Cross-compile properly or assign native/QEMU builder |
+| ARM build very slow | Build stages running under QEMU | Measure timings; switch to native nodes/host build stage |
+| `multiple platforms feature is currently not supported for docker driver` | Builder/image store/driver lacks export support | Use `docker-container` driver and `--push` |
+| Multi-arch `--load` fails | Classic image store or single-manifest exporter | Test single platforms via `--load` or use containerd store |
+| `no matching manifest for linux/arm64` | Registry index lacks arm64 descriptor | `imagetools inspect --raw`, rebuild/publish arm64 |
+| Index lists arm64 yet `exec format error` at startup | arm64 variant holds amd64 binary or wrong ABI | Inspect binary, fix `TARGETARCH`, test natively |
+| `no such file or directory` even though binary exists | Missing ELF loader or script interpreter | Check libc/shebang/loader inside final image |
+| `pull access denied` on runner or deploy node | Missing registry rights/token | Configure login/least-privilege pull rights |
+| `x509: certificate signed by unknown authority` | Runner/node lacks registry CA trust | Fix CA/trust on the exact Docker daemon/BuildKit |
+| `manifest unknown` after merge | Source digests GC'd, wrong repo, not pushed | Check source artifact digests and registry |
+| `imagetools create` fails | Missing source manifests or write permissions | Verify source registry/repo, auth, media types |
+| Only one arch remains after two push jobs | Both platform jobs pushed the same mutable tag | Push by digest, then merge once |
+| Merge finds only one digest artifact | One job failed/canceled or upload/download mismatched | Block merge; assert exactly 2 digests |
+| `jq` returns false | Raw JSON lacks expected `manifests[]` or platform | Inspect index/media types and CI policy |
+| `unknown/unknown` in index | Likely SBOM/provenance attestation manifests | Filter runtime descriptors by OS/arch |
+| Cache API v1 shutdown error | Outdated self-hosted Buildx/BuildKit | Upgrade toolchain / gha backend v2 |
+| `cache-to type=gha` permission denied | Cache policy/event forbids writes | Fix policy/skip cache export without masking build errors |
+| Registry `:latest` points to older version | Concurrent publish jobs on mutable tag | Use commit candidate tags, serialize promotion |
+| x86 release passes while ARM crashes | Only x86/cross-compile tested; no native test | Run native ARM smoke/integration on index digest |
+| Manifest digest taken from `docker image inspect .Id` | Local variant's config digest | Capture **index digest** from imagetools/merge metadata |
+| Swarm tasks run only on x86 nodes | Missing ARM image or x86-only placement | Check node arch, scheduler constraints, image index |
+| Docker Desktop behaves differently from Linux CI | Mac/Windows host VM, different builder/runtime | Record actual OS/runtime/platform from Engine |
 
-Những chuỗi lỗi trong bảng là **dạng thường gặp**, không phải một API mã lỗi thống nhất của mọi bản Docker/BuildKit/registry. Đọc đúng logs và trạng thái ở **giai đoạn lỗi** trước khi sửa.
+Error messages in this table represent **common patterns**, not a universal error-code spec across all Docker/BuildKit/registry versions. Read exact logs and state at the **failing stage** before changing anything.
 
-### 13.3. Thử ngay bốn câu lệnh read-only
+### 13.3. Run Four Read-Only Checks First
 
 ~~~bash
 docker context show
@@ -1423,7 +1423,7 @@ docker buildx inspect --bootstrap
 docker buildx imagetools inspect IMAGE_REF
 ~~~
 
-`IMAGE_REF` là tag/digest registry thật. Đối với một CI failure, ghi:
+Replace `IMAGE_REF` with a real registry tag/digest. On a CI failure, capture:
 
 ~~~text
 Source SHA:
@@ -1439,82 +1439,82 @@ Failure stage:
 Sanitized error:
 ~~~
 
-**Đừng đưa auth token, private key hoặc full environment dump vào ticket**. Phân biệt `uname -m` của runner với architecture của remote BuildKit worker, tránh sửa sai máy.
+**Never paste auth tokens, private keys, or full environment dumps into tickets.** Distinguish the runner's `uname -m` from a remote BuildKit worker's architecture so you fix the right host.
 
-### 13.4. Một image index hợp lệ nhưng vẫn crash trên ARM
+### 13.4. Valid Image Index That Still Crashes on ARM
 
-Quy trình:
+Procedure:
 
-1. Xác minh top-level index có `linux/arm64`.
-2. Dùng index digest thật pull trên **native arm64 host**.
-3. Kiểm tra `.Os`/`.Architecture` của image đã pull, rồi chạy container và ghi exit/log.
-4. Nếu `exec format error`, kiểm tra compiled executable (ELF Machine), Dockerfile `TARGETARCH`, `COPY --from` và platform overrides.
-5. Nếu `no such file`, kiểm tra dynamic loader, interpreter/shebang, libc compatibility.
-6. Nếu service chạy nhưng hành vi sai, điều tra native libraries/CPU instructions/timeouts, không kết luận manifest lỗi.
-7. Build variant mới, ghi digest mới, tái test và ghép index release mới.
+1. Verify the top-level index includes `linux/arm64`.
+2. Pull using the real index digest on a **native arm64 host**.
+3. Inspect `.Os`/`.Architecture` of the pulled image, run the container, and capture exit code/logs.
+4. On `exec format error`, inspect the compiled binary's ELF Machine, Dockerfile `TARGETARCH`, `COPY --from`, and platform overrides.
+5. On `no such file`, inspect dynamic loader, interpreter/shebang, and libc compatibility.
+6. If the service starts yet behaves wrongly, investigate native libraries, CPU instructions, and timeouts rather than blaming the manifest.
+7. Rebuild the variant, capture the new digest, re-test, and assemble a new release index.
 
-Trên image `scratch` không có `sh`, `readelf` hoặc `file`, nên **không thể giả định `docker exec ... sh` sẽ dùng được**. Có thể inspection artifact ở stage builder hoặc công cụ ngoài image, không thêm debug tools vào production final image chỉ để tránh thiết kế đúng.
+A `scratch` image lacks `sh`, `readelf`, and `file`, so **never assume `docker exec ... sh` will work**. Inspect binaries at the builder stage or externally rather than stuffing debug tools into final production images.
 
-### 13.5. Khi ARM runner báo lỗi mà QEMU runner pass
+### 13.5. ARM Runner Fails While QEMU Runner Passes
 
-Đây là tín hiệu quan trọng: QEMU emulation có thể bỏ qua/khác một số behavior, native runner có filesystem/kernel/libc/CPU features khác, hoặc builder cache/source/toolchain drift.
+Take this seriously: QEMU emulation can mask timing, syscall, or CPU differences; native runners have real filesystems/kernels/libc/CPU features; or builder cache/source/toolchain drift occurred.
 
-Hãy:
+Actions:
 
-- So sánh source SHA, Dockerfile digest, base image digest, toolchain versions.
-- Kiểm tra ARM runner CPU model, kernel, Docker Engine, cgroup config.
-- Chạy lại **đúng index digest** ở cả hai môi trường.
-- Xem test nào thật sự chạy dưới ARM so với test chỉ compile chéo.
-- Không ghi đè ARM failure bằng một kết quả QEMU green cũ.
+- Compare source SHA, Dockerfile digest, base image digest, and toolchain versions.
+- Inspect ARM runner CPU model, kernel, Docker Engine, and cgroup config.
+- Re-run the **exact index digest** in both environments.
+- Check which tests actually executed on ARM versus merely cross-compiling.
+- Never override a native ARM failure with an earlier green QEMU run.
 
-### 13.6. Khi multiarch build xanh nhưng CI merge thất bại
+### 13.6. Multi-Arch Builds Pass Yet CI Merge Fails
 
-Phân loại:
+Diagnose:
 
-- Không thấy digest file: upload-artifact/download-artifact path/pattern hoặc job không export output.
-- Digest file trùng tên: source artifacts không thuộc các platform khác nhau, hoặc cả hai jobs dùng cùng output digest.
-- Source manifest bị xóa bởi registry garbage collection/retention quá sớm.
-- Các nguồn không nằm trong registry/repository phù hợp cho `imagetools create`.
-- Thiếu registry auth ở **merge job** dù build jobs đăng nhập thành công.
-- Version Docker Buildx/media type/attestations không tương thích với registry đang dùng.
-- Tag đã có immutable policy và không được overwrite.
+- Missing digest file: `upload-artifact`/`download-artifact` path/pattern mismatch or job failed to export output.
+- Colliding digest filenames: source artifacts didn't belong to different platforms, or both jobs somehow emitted the same digest.
+- Source manifest deleted prematurely by aggressive registry GC/retention.
+- Sources not in the same/compatible registry/repository for `imagetools create`.
+- Missing registry auth in the **merge job** even though build jobs logged in.
+- Buildx/media type/attestation incompatibility with target registry.
+- Target tag protected by an immutability policy forbidding overwrites.
 
-**Đừng sửa bằng cách build lại cả hai variants trong merge job theo kiến trúc của merge runner.** Sửa truyền digests/registry permissions; nếu cần rebuild, điều phối lại per-platform jobs như một release mới.
+**Never "fix" merge by rebuilding both variants inside the merge job on the merge runner's arch.** Fix digest handoff or registry permissions; if a rebuild is needed, rerun the per-platform jobs cleanly as a new release.
 
-## 14. Quy trình release CI/CD có bằng chứng, từ commit đến deployment
+## 14. Evidence-Backed CI/CD Release Process from Commit to Deployment
 
-### 14.1. Runbook 10 bước
+### 14.1. Ten-Step Runbook
 
-1. **Xác định supported platforms** và mapping deployment nodes; không tự thêm architectures ngoài hợp đồng.
-2. **Kiểm tra môi trường build**: runner labels, CPU thật, BuildKit driver, QEMU/native/cross support.
-3. **Đóng băng source và dependencies**: commit SHA, Dockerfile, lockfiles, base image policy.
-4. **Build/test từng variant**: compile cho đúng TARGETOS/TARGETARCH và native runtime smoke tests.
-5. **Quét từng variant**: vulnerabilities/SBOM, secret/config controls, license/provenance theo policy.
-6. **Push artifacts theo digest**, không cho hai jobs cùng ghi tag release.
-7. **Ghép image index** khi cả hai manifest đã ở registry; ghi exact final index digest.
-8. **Pull/test artifact đã publish bằng index digest** trên native x86/ARM runners và staging theo node type.
-9. **Promotion sau approval**: tag version/stable một lần, ký/chứng thực nếu cần; deploy theo digest.
-10. **Quan sát và lưu record**: replicas, node architectures, logs/health, rollback reference, cảnh báo advisories mới.
+1. **Define supported platforms** and deployment node mappings; never publish uncontracted architectures.
+2. **Verify build environment**: runner labels, real CPUs, BuildKit drivers, QEMU/native/cross support.
+3. **Freeze source and dependencies**: commit SHA, Dockerfile, lockfiles, base image policy.
+4. **Build/test each variant**: compile for exact `TARGETOS`/`TARGETARCH` and run native runtime smoke tests.
+5. **Scan each variant**: vulnerabilities/SBOM, secret/config controls, licenses/provenance per policy.
+6. **Push artifacts by digest**, preventing jobs from racing on one release tag.
+7. **Merge the image index** once both manifests are in the registry; record the exact final index digest.
+8. **Pull/test the published artifact by index digest** on native x86/ARM runners and staging node pools.
+9. **Promote after approval**: tag version/stable once, sign/attest as needed; deploy by digest.
+10. **Observe and record**: replicas, node architectures, logs/health, rollback reference, new advisory alerts.
 
-### 14.2. Cổng chất lượng tối thiểu
+### 14.2. Minimum Quality Gates
 
-| Gate | Điều kiện pass | Khi fail |
+| Gate | Pass Condition | On Failure |
 | --- | --- | --- |
-| Runner architecture | `uname -m` đúng mapping mỗi target | Block, sửa runner |
-| Builder capability | Buildx biết target/platform/build strategy | Block, setup builder |
-| Source consistency | Hai jobs dùng cùng source SHA/dependency policy | Block, rebuild đồng bộ |
-| Per-arch build | Cả amd64/arm64 build thành công | Block |
-| Per-arch smoke | HTTP/app trả platform đúng trên native runners | Block |
-| Registry publication | Có manifest digests trong repository có quyền pull | Block |
-| Merge completeness | Có đúng hai source artifacts cho yêu cầu hai platforms | Block |
-| OCI index metadata | Có amd64 + arm64 descriptors | Block |
-| Published runtime | Pull/run bằng **index digest** trên cả hai native runners | Block |
-| Supply-chain policy | Scan/provenance/signature/credentials theo quy định | Block hoặc exception được phê duyệt |
-| Deploy health | App ready và business functions phù hợp | Rollback/incident triage |
+| Runner architecture | `uname -m` matches target mapping | Block; fix runner |
+| Builder capability | Buildx supports target/platform/build strategy | Block; fix builder |
+| Source consistency | Both jobs use same source SHA/dependency policy | Block; rebuild together |
+| Per-arch build | Both amd64/arm64 builds succeed | Block |
+| Per-arch smoke | HTTP/app reports exact platform on native runners | Block |
+| Registry publication | Manifest digests exist in pullable repository | Block |
+| Merge completeness | Exactly two source artifacts for two-platform requirement | Block |
+| OCI index metadata | Contains amd64 + arm64 descriptors | Block |
+| Published runtime | Pull/run by **index digest** passes on both native runners | Block |
+| Supply-chain policy | Scans/provenance/signatures/credentials comply | Block or approved exception |
+| Deploy health | App ready and business checks pass | Rollback/incident triage |
 
-**Không nên cho phép publish `stable` khi native ARM test fail**, dù index metadata và AMD64 smoke test đều pass. Nếu release pipeline chỉ chạy x86 do ngân sách/hạ tầng, phải định nghĩa rõ phạm vi hỗ trợ hoặc có ngoại lệ hợp pháp, không tự tuyên bố đủ hai architectures.
+**Never allow promoting `stable` when native ARM tests fail**, even if index metadata and AMD64 smoke tests passed. If budget/infra limits CI to x86 only, explicitly scope down support or secure formal sign-off rather than claiming dual-arch verification.
 
-### 14.3. Ghi release evidence thành một bản có thể audit
+### 14.3. Auditable Release Evidence Record
 
 ~~~yaml
 release:
@@ -1541,38 +1541,38 @@ release:
     status: "pending"
 ~~~
 
-Đây là **mẫu báo cáo**, không phải file cấu hình của Docker và không được giả định các giá trị `passed` có thật. CI phải điền từ kết quả thật; các placeholders không được copy vào deployment manifest. Bảo vệ thông tin runner/network nội bộ, không nhúng secrets.
+This is a **report template**, not a Docker config file, and `passed` values must never be assumed real. CI fills it from live results; placeholders must never enter deployment manifests. Protect internal runner/network details and exclude secrets.
 
-### 14.4. Nếu production có cả x86 và ARM
+### 14.4. When Production Runs Both x86 and ARM
 
-Một rollout tốt cần quan sát **cả hai nhóm nodes**, ví dụ:
+Observe **both node pools** during rollout, e.g.:
 
 ~~~text
 amd64 nodes -> selected manifest A -> app health + business test
 arm64 nodes -> selected manifest B -> app health + business test
 ~~~
 
-Việc cluster có 5/5 replicas tổng không chứng minh mọi node architectures đã được phủ; có thể scheduler chỉ chạy replicas ở amd64 vì arm64 node unavailable hoặc placement rules. Khi kiến trúc ARM bắt buộc, test/canary phải bao gồm ARM node thực.
+Seeing 5/5 healthy replicas overall does not prove both node architectures are covered; the scheduler might have placed all replicas on amd64 if arm64 nodes were cordoned or placement rules skewed. Where ARM is required, canary/testing must include live ARM nodes.
 
-### 14.5. Quản lý việc phát hành lại cùng commit
+### 14.5. Managing Re-Releases from the Same Commit
 
-Rebuild cùng Git SHA nhưng thay toolchain/base/BuildKit có thể tạo **index digest mới**. Không dùng “source commit giống nhau” để đánh đồng hai artifacts. Đặt build identity hoặc release attempt riêng, lưu index digest thật và test lại.
+Rebuilding the same Git SHA with updated toolchains/bases/BuildKit can produce a **new index digest**. Never equate two artifacts merely because "source commit matched". Assign distinct build identities or release attempts, record the new index digest, and re-test.
 
-Nếu version tag được đặt immutable, không cố overwrite nó để cập nhật một dependency an ninh; dùng version/patch release mới, giữ rollback record và công bố index digest mới.
+When version tags are immutable, never overwrite them to ship a security dependency patch; bump the patch version, preserve rollback records, and publish the new index digest.
 
-## 15. Các tình huống thực tế: chọn runner và publish cho đúng
+## 15. Real-World Cases: Picking Runners and Publishing Correctly
 
-### Ca 1 — Hai jobs đều push thành công nhưng tag chỉ còn arm64
+### Case 1 — Both Jobs Push Successfully Yet Tag Keeps Only arm64
 
-**Tình huống:** job AMD64 chạy `docker buildx build --platform linux/amd64 --tag myapp:1.0 --push`; job ARM chạy `--platform linux/arm64 --tag myapp:1.0 --push` cùng repository.
+**Scenario:** AMD64 job runs `docker buildx build --platform linux/amd64 --tag myapp:1.0 --push`; ARM job runs `--platform linux/arm64 --tag myapp:1.0 --push` in the same repo.
 
-**Giải thích:** mỗi job ghi một **single-platform manifest vào cùng mutable tag**; job chạy sau có thể ghi đè reference của job trước. Xanh ở hai jobs không chứng minh multi-platform index tồn tại.
+**Explanation:** each job wrote a **single-platform manifest to the same mutable tag**; the later job overwrote the earlier one. Green status in both jobs does not prove a multi-platform index exists.
 
-**Cách sửa:** push **theo digest** hoặc tags per-arch tạm riêng biệt, đợi đủ artifacts, tạo index cuối qua `imagetools create`. Sau đó inspect và test từng variant.
+**Fix:** push **by digest** or temporary per-arch tags, wait for both artifacts, assemble the final index via `imagetools create`, then inspect and test each variant.
 
-### Ca 2 — Index có arm64 nhưng entrypoint báo exec format error
+### Case 2 — Index Has arm64 Yet Entrypoint Hits `exec format error`
 
-**Tình huống:** Dockerfile:
+**Scenario:** Dockerfile:
 
 ~~~dockerfile
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
@@ -1585,176 +1585,176 @@ COPY --from=build /out/server /server
 ENTRYPOINT ["/server"]
 ~~~
 
-Builder stage luôn compile binary cho `BUILDPLATFORM`. Khi xuất final `linux/arm64` từ amd64 builder, binary vẫn có thể là x86-64 nếu không dùng `GOOS`/`GOARCH` cho target.
+The builder stage always compiles for `BUILDPLATFORM`. Exporting `linux/arm64` from an amd64 builder leaves an x86-64 binary if `GOOS`/`GOARCH` were not set for the target.
 
-**Cách sửa:** thêm `ARG TARGETOS`, `ARG TARGETARCH` và đặt env compile, hoặc dùng native target build stage. Test **final image** trên native ARM, không chỉ inspect metadata.
+**Fix:** add `ARG TARGETOS`, `ARG TARGETARCH` and set compile env vars, or build in a native target stage. Test the **final image** on native ARM, not just metadata.
 
-### Ca 3 — AMD64 CI chạy Go tests nhưng không thể tuyên bố ARM tests pass
+### Case 3 — AMD64 CI Runs Go Tests Yet Cannot Claim ARM Tests Passed
 
-**Tình huống:** `go test ./...` chạy trên runner `ubuntu-24.04`; sau đó cross-build ARM thành công và pipeline ghi `amd64 and arm64 tested`.
+**Scenario:** `go test ./...` runs on `ubuntu-24.04`; ARM cross-builds cleanly and the pipeline marks `amd64 and arm64 tested`.
 
-**Sai ở đâu?** Tests được **thực thi trên amd64**, chưa chắc đã chạy runtime ARM. Cross-compilation chỉ tạo binary, không tự kiểm tra ABI/native libraries/hành vi target CPU.
+**What's wrong?** Tests **executed on amd64**, never on ARM runtime. Cross-compilation produces a binary without testing ABI, native libraries, or target CPU behavior.
 
-**Cách sửa:** chạy smoke/integration trên `ubuntu-24.04-arm` hoặc native ARM runner đã được cấp, lưu logs/test result theo `platform`.
+**Fix:** run smoke/integration checks on `ubuntu-24.04-arm` or an authorized native ARM runner, storing logs/results per `platform`.
 
-### Ca 4 — QEMU build 35 phút, native ARM build 5 phút
+### Case 4 — QEMU Build Takes 35 Minutes vs. 5 Minutes Native ARM
 
-Các con số ở tiêu đề là **giả định minh họa**. Nếu heavy compilation/decompression chạy dưới QEMU, chậm là điều có thể xảy ra.
+Header numbers are **illustrative estimates**. When heavy compilation or decompression runs under QEMU, severe slowdowns are expected.
 
-**Điều tra:** phân tích BuildKit plain logs/timing, xác nhận stage chạy dưới emulation hay toolchain native, cache hit/miss, runner CPU/RAM. **Hướng sửa:** pin builder stage theo `BUILDPLATFORM` và cross-compile khi phù hợp, hoặc dùng ARM native runner/build node.
+**Investigate:** check BuildKit plain logs/timings to see which stages run emulated vs. native, cache hit/miss rates, and runner CPU/RAM. **Fix:** pin builder stages to `BUILDPLATFORM` with cross-compilation where applicable, or use native ARM runners/build nodes.
 
-Không tắt toàn bộ tests để làm pipeline nhanh; đo tối ưu đúng điểm nghẽn.
+Never turn off tests just to speed up the pipeline; optimize the actual bottleneck.
 
-### Ca 5 — Job arm64 không được schedule
+### Case 5 — arm64 Job Never Schedules
 
-**Tình huống:** workflow dùng `runs-on: ubuntu-24.04-arm` nhưng organization không có quyền hoặc quota runner tương ứng, hoặc runner image tạm unavailable.
+**Scenario:** workflow specifies `runs-on: ubuntu-24.04-arm`, yet the org lacks runner entitlement/quota or the runner image is temporarily unavailable.
 
-**Hướng xử lý:** kiểm tra GitHub-hosted runner availability cho repo/plan, policy của org; chọn self-hosted ARM hardened hoặc managed builder. Nếu tạm fallback sang QEMU, phải **ghi rõ thay đổi mức độ kiểm thử**.
+**Fix:** verify GitHub-hosted runner entitlements for your repo/plan and org policy; fall back to hardened self-hosted ARM or managed builders. If temporarily falling back to QEMU, **explicitly document the reduced test assurance**.
 
-**Không** sửa `runs-on` thành `ubuntu-latest` rồi giữ tên job `native-arm-test`.
+**Never** change `runs-on` to `ubuntu-latest` while keeping the job named `native-arm-test`.
 
-### Ca 6 — Builder báo hỗ trợ arm64 nhưng lệnh chạy RUN thất bại
+### Case 6 — Builder Claims arm64 Support Yet `RUN` Fails
 
-**Tình huống:** `docker buildx inspect` có platform arm64, nhưng khi Dockerfile chạy một ARM binary trên x86 builder báo `exec format error`.
+**Scenario:** `docker buildx inspect` lists arm64, yet executing an ARM binary in a Dockerfile `RUN` on an x86 builder throws `exec format error`.
 
-**Nguyên nhân có thể:** QEMU/binfmt registration chưa đúng ở builder host, BuildKit distribution/backend thiếu emulator, hoặc binary không hợp lệ. `Platforms` liệt kê support không bảo đảm mọi runtime instruction đều thành công.
+**Possible causes:** misconfigured QEMU/binfmt registration on builder host, BuildKit distribution missing emulator, or invalid binary. Listing `Platforms` does not guarantee every runtime instruction executes cleanly.
 
-**Sửa:** kiểm tra builder driver/worker, binfmt setup trong môi trường được phê duyệt hoặc chuyển sang native node/cross-compilation; không bật `--privileged` cho mọi CI job theo phản xạ.
+**Fix:** check builder driver/worker and binfmt setup in an authorized environment, or switch to native nodes/cross-compilation; never enable `--privileged` across all CI jobs blindly.
 
-### Ca 7 — Docker Buildx push thành công, docker images không thấy tag
+### Case 7 — Docker Buildx Push Succeeds Yet `docker images` Shows No Tag
 
-**Tình huống:** builder dùng `docker-container` driver và `--push`.
+**Scenario:** Buildx `docker-container` driver with `--push`.
 
-**Đây có thể là hành vi đúng.** Output đã ở registry, không tự nạp local Docker Engine image store. Dùng `docker buildx imagetools inspect` và `docker pull --platform`; không kết luận push thất bại chỉ vì `docker image ls` không hiển thị tag.
+**Expected behavior.** Output lives in the registry, not automatically loaded into the local Docker Engine store. Use `docker buildx imagetools inspect` and `docker pull --platform`; never assume push failed just because `docker image ls` lacks the tag.
 
-### Ca 8 — Merge tạo index nhưng output có unknown/unknown
+### Case 8 — Merge Creates Index Yet Output Shows `unknown/unknown`
 
-**Tình huống:** `imagetools inspect` hiển thị `linux/amd64`, `linux/arm64` và thêm các entries `unknown/unknown`.
+**Scenario:** `imagetools inspect` shows `linux/amd64`, `linux/arm64`, plus `unknown/unknown` entries.
 
-**Giải thích có thể:** BuildKit/SBOM/provenance attestation manifests được liên kết trong index. Không phải mặc định là “image bị thiếu OS/arch”. Đọc raw manifest descriptors/media types, kiểm tra hai runtime platforms và attestation policy.
+**Likely explanation:** BuildKit SBOM/provenance attestation manifests embedded in the index. Not automatically a "corrupted CPU architecture". Inspect raw manifest descriptors/media types to confirm both runtime platforms and attestation policies.
 
-**Không** xóa attestations chỉ để màn hình trông “sạch” hơn nếu supply-chain policy đang yêu cầu chúng.
+**Never** strip attestations just to make output "look cleaner" when supply-chain policy requires them.
 
-### Ca 9 — GitHub Actions cache export báo legacy API shutdown
+### Case 9 — GitHub Actions Cache Export Fails with Legacy API Shutdown
 
-**Tình huống:** self-hosted runner còn Buildx/BuildKit cũ sử dụng GitHub Actions cache API v1. Lần build trước hoạt động, nay cache exporter từ chối.
+**Scenario:** older self-hosted runner's Buildx/BuildKit uses GitHub Actions cache API v1. Prior builds worked; cache exporter now rejects it.
 
-**Sửa:** nâng Buildx/BuildKit/docker builder setup theo yêu cầu API v2 của Docker docs; phân biệt build artifact đã push hay chưa, cân nhắc fail hoặc bỏ qua cache export theo policy. Không coi cache export lỗi là “không có hình ảnh” nếu registry artifact thật đã publish, nhưng release gates vẫn phải quyết định rõ.
+**Fix:** upgrade Buildx/BuildKit/docker builder setup per Docker docs for API v2; verify whether the image artifact pushed successfully, and decide per policy whether to fail or skip cache export. Never confuse cache export failure with missing image if the registry artifact published, yet let release gates decide explicitly.
 
-### Ca 10 — Registry báo unauthorized chỉ trên ARM runner
+### Case 10 — Registry Returns Unauthorized Only on the ARM Runner
 
-**Tình huống:** amd64 job push được, arm64 job không pull private base image hoặc không push output.
+**Scenario:** amd64 job pushes cleanly, while arm64 job fails pulling a private base image or pushing output.
 
-**Nguyên nhân:** mỗi job chạy trên runner riêng, không dùng chung Docker login/config. ARM runner có thể không được cấp network, CA, token scopes hoặc secret propagation như amd64.
+**Cause:** each job runs on a separate runner without shared Docker login/config. The ARM runner may lack network routes, CAs, token scopes, or secret propagation present on amd64.
 
-**Sửa:** cấu hình login/CA/trust riêng ở từng job cần truy cập registry; dùng tokens scoped đúng repository; không copy `~/.docker/config.json` chứa credential thô qua public artifacts.
+**Fix:** configure login/CA/trust per job accessing the registry; use repository-scoped tokens; never pass raw `~/.docker/config.json` through public artifacts.
 
-### Ca 11 — CI merge dùng nhầm digest của lần build trước
+### Case 11 — CI Merge Grabs a Digest from a Previous Build
 
-**Tình huống:** artifact được download bằng pattern quá rộng, names không gắn đúng workflow run, hoặc re-run một job nhưng lấy nhầm output từ một release khác.
+**Scenario:** artifacts downloaded with overly broad patterns, names unpinned to workflow run, or a job re-run picks up stale outputs from another release.
 
-**Hậu quả:** index có hai platforms nhưng variants **không cùng source commit**. Không thể gọi đó là release đã kiểm thử đồng bộ.
+**Consequence:** index contains two platforms from **different source commits**. Cannot be considered a synchronously tested release.
 
-**Sửa:** artifact handoff nội bộ đúng workflow/run, ghi digest + source SHA + platform, validate source provenance và chỉ merge khi cả hai thành phần thuộc cùng release attempt.
+**Fix:** scope internal artifact handoffs strictly per workflow run, record digest + source SHA + platform, validate source provenance, and merge only when both components belong to the same release attempt.
 
-### Ca 12 — ARM node báo SIGILL dù /platform trả arm64
+### Case 12 — ARM Node Reports `SIGILL` Even Though `/platform` Returned arm64
 
-**Tình huống:** binary arm64 được compile với CPU instructions không có trên một dòng ARM hardware cũ; tag/index metadata đều đúng.
+**Scenario:** arm64 binary compiled with CPU instructions absent on older ARM hardware; tag/index metadata look valid.
 
-**Giải thích:** `arm64` là platform rộng, không cam kết tất cả CPU optional features. Tương tự `amd64` có CPU baseline và các mức instruction sets.
+**Explanation:** `arm64` covers a broad baseline without guaranteeing optional CPU extensions (just as `amd64` has microarchitecture levels).
 
-**Sửa:** xác định CPU minimum baseline trong contract, compiler `GOAMD64`/ARM flags hoặc native library options, test trên đại diện phần cứng tối thiểu. Không coi một ARM runner đời mới đại diện tuyệt đối mọi ARM node production.
+**Fix:** define minimum CPU baselines in the release contract, tune compiler `GOAMD64`/ARM flags or native library options, and test on representative minimum hardware. Never assume the newest ARM runner represents every production ARM node.
 
-### Ca 13 — Build thành công nhưng image arm64 thiếu Python native extension
+### Case 13 — Build Succeeds Yet arm64 Image Fails on Python Native Extension
 
-**Tình huống:** Dockerfile copy `site-packages` hoặc `node_modules` từ một builder amd64 sang ARM runtime stage, kết quả metadata arm64 nhưng package có `*.so` kiến trúc x86-64.
+**Scenario:** Dockerfile copies `site-packages` or `node_modules` from an amd64 builder into an ARM runtime stage, leaving x86-64 `*.so` files inside an arm64-labeled image.
 
-**Sửa:** install/build dependencies đúng target platform, dùng wheel/binary packages của architecture phù hợp hoặc build native node; kiểm tra shared libraries ở final image. Không chỉ đổi `--platform` là đủ.
+**Fix:** install/build dependencies for the exact target platform using matching architecture wheels/binaries or a native node; inspect shared libraries in the final image. Setting `--platform` alone is insufficient.
 
-### Ca 14 — Single amd64 runner cố load cả hai variants
+### Case 14 — Single amd64 Runner Tries to `--load` Both Variants
 
-**Tình huống:** Buildx `docker-container` builder, lệnh `--platform linux/amd64,linux/arm64 --load` trên Docker Engine còn classic image store.
+**Scenario:** Buildx `docker-container` builder runs `--platform linux/amd64,linux/arm64 --load` against a Docker Engine with the classic image store.
 
-**Nguyên nhân:** exporter/local store không hỗ trợ load multi-platform index theo cách đó. **Sửa:** dùng `--push` để publish hoặc `--load` riêng từng single-platform variant cho local tests; nếu tổ chức cần local multiarch store, cân nhắc containerd image store được cấu hình/kiểm thử.
+**Cause:** classic image store/exporter cannot load multi-platform indexes this way. **Fix:** use `--push` to publish, or `--load` one single-platform variant at a time for local testing; if local multi-arch storage is needed, evaluate and test the containerd image store.
 
-### Ca 15 — Phát hành đúng index nhưng Kubernetes/Swarm chạy toàn x86
+### Case 15 — Index Published Properly Yet Kubernetes/Swarm Schedules Only on x86
 
-**Tình huống:** CI đã publish amd64 và arm64; hệ thống deployment báo mọi replicas healthy, nhưng ARM node pool chưa nhận task nào do placement rules hoặc node không available.
+**Scenario:** CI published amd64 and arm64; deployment shows all replicas healthy, yet ARM nodes run zero tasks due to placement rules or node availability.
 
-**Kết luận:** release có cả variants, nhưng chưa chứng minh **production ARM runtime** đang hoạt động. Kiểm tra scheduler/node labels, affinity, taints/constraints, container/image IDs và canary trên ARM trước khi tuyên bố chuyển đổi kiến trúc hoàn tất.
+**Conclusion:** both variants exist, yet **production ARM runtime** remains unproven. Audit scheduler/node labels, affinity, taints/constraints, container/image IDs, and run an ARM canary before declaring architecture migration complete.
 
-### Ca 16 — Tag stable bị pipeline cũ ghi đè
+### Case 16 — `stable` Tag Overwritten by an Older Pipeline
 
-**Tình huống:** Job release A cho commit cũ chạy chậm, release B cho commit mới hoàn tất trước; A cuối cùng push `:stable` sau B.
+**Scenario:** slower release job A for an older commit finishes after newer release job B; A pushes `:stable` last.
 
-**Hậu quả:** registry mutable tag quay về release cũ dù dashboard job mới xanh.
+**Consequence:** mutable registry tag regresses to the older release while the newer dashboard still shows green.
 
-**Sửa:** commit-SHA candidate tags, serialize promotion theo branch/environment, kiểm tra source index digest và dùng immutable version tags. Không cho per-platform build jobs cập nhật `stable`.
+**Fix:** use commit-SHA candidate tags, serialize promotion per branch/environment, verify source index digests, and enforce immutable version tags. Never let per-platform build jobs update `stable`.
 
-### Ca 17 — Update base image trong hai runners không đồng thời
+### Case 17 — Base Image Updated Between Two Asynchronous Runners
 
-**Tình huống:** CI runners build từ tag base có thể đổi theo giờ; image amd64 pull snapshot trước khi base tag cập nhật, ARM build sau nên có bản security patch khác.
+**Scenario:** runners build from a mutable base tag that updated mid-hour; amd64 pulled before the update while ARM pulled afterward and got a different security patch.
 
-**Đánh giá:** artifacts cùng source commit nhưng dependencies/base metadata không đồng nhất. Cần pin base image index digest/lockfile/toolchain và xác nhận target manifests theo từng platform, đặc biệt khi phải chứng minh provenance/compliance.
+**Assessment:** artifacts share a source commit yet diverge in base dependencies/metadata. Pin the base image index digest/lockfile/toolchain and verify per-platform manifests, especially for provenance/compliance.
 
-**Không yêu cầu digest của hai platform layers bằng nhau**: khác kiến trúc có thể có binary và layers khác nhau ngay cả khi cùng base image index.
+**Never demand matching layer digests across platforms**: distinct architectures naturally produce different binaries and layers even from the same base image index.
 
-### Ca 18 — Một platform lỗi security scan, người triển khai chỉ cần x86
+### Case 18 — One Platform Fails Security Scan While Deployer Needs Only x86
 
-**Tình huống:** native ARM scan phát hiện vulnerability policy blocker, x86 pass. Họ đề xuất vẫn gắn tag multiarch để production x86 chạy được.
+**Scenario:** native ARM scan hits a blocking vulnerability while x86 passes. Someone proposes tagging multiarch anyway so x86 production can proceed.
 
-**Quyết định:** nếu tag/release contract cam kết cả amd64/arm64, **block promotion** cho đến khi ARM được khắc phục hoặc có risk acceptance đúng thẩm quyền và phạm vi. Nếu chỉ phát hành x86, phải đổi phạm vi contract/tag và thông báo, không giả vờ multiarch verified.
+**Decision:** if the tag/release contract promises both amd64 and arm64, **block promotion** until ARM is fixed or receives properly authorized, scoped risk acceptance. If releasing x86 only, narrow the contract/tag and announce clearly rather than pretending multi-arch is verified.
 
-## 16. Bài tập thực hành và kiểm tra hiểu đúng
+## 16. Practical Exercises and Understanding Checks
 
-### Bài A — Phân biệt runner, builder và target platform
+### Exercise A — Distinguish Runner, Builder, and Target Platform
 
-Một hệ thống có:
+Given:
 
 ~~~text
 GitHub runner: ubuntu-24.04  (x86_64)
-Buildx selected builder: remote BuildKit worker ARM64
+Buildx selected builder: remote ARM64 BuildKit worker
 Dockerfile builder stage: FROM --platform=$BUILDPLATFORM
 Command: docker buildx build --platform linux/amd64,linux/arm64
 Deployment: heterogeneous Linux cluster
 ~~~
 
-Hãy xác định:
+Determine:
 
-1. Lệnh `uname -m` ở runner phản ánh kiến trúc của ai?
-2. `BUILDPLATFORM` trong Dockerfile thuộc môi trường nào?
-3. `TARGETARCH` có giá trị gì khi build từng variant?
-4. Builder có thể cần cross-compiler/QEMU cho trường hợp nào?
-5. Vì sao build xanh chưa chứng minh cả hai variants có runtime test?
-6. Dữ liệu nào cần ghi vào release để đối chiếu actual native runner?
+1. Whose architecture does `uname -m` on the runner reflect?
+2. Which environment does `BUILDPLATFORM` inside the Dockerfile represent?
+3. What values does `TARGETARCH` take for each variant build?
+4. When might the builder need a cross-compiler or QEMU?
+5. Why does a green build not prove both variants passed runtime tests?
+6. What data must the release record to audit actual native runners?
 
-### Bài B — Tự xây lab Go hai kiến trúc
+### Exercise B — Build the Dual-Architecture Go Lab Yourself
 
-Theo phần 5, tạo `go.mod`/`main.go`/Dockerfile/`.dockerignore` trên host lab:
+Following Section 5, create `go.mod`/`main.go`/Dockerfile/`.dockerignore` on a lab host:
 
-1. Build `linux/amd64` với `--load` trên runner phù hợp.
-2. Chạy ở loopback port, kiểm tra `/healthz` và `/platform`.
-3. Build `linux/arm64` trên native ARM hoặc QEMU nếu chỉ có x86, **ghi cách test**.
-4. Kiểm tra image metadata `Os/Architecture`.
-5. Giải thích vì sao `FROM scratch` không có shell/CA bundle và điều đó ảnh hưởng ứng dụng thực thế nào.
-6. Cố tình bỏ `GOOS`/`GOARCH` trong **nhánh lab**, build arm64 variant từ x86 builder và dự đoán lỗi; không publish biến thể sai vào protected release tag.
-7. Sửa Dockerfile, build lại và test đến khi pass.
+1. Build `linux/amd64` with `--load` on a suitable runner.
+2. Run on a loopback port and test `/healthz` and `/platform`.
+3. Build `linux/arm64` on native ARM (or QEMU if x86-only, **documenting how it was tested**).
+4. Inspect `Os/Architecture` image metadata.
+5. Explain why `FROM scratch` lacks a shell and CA bundle and how that affects real applications.
+6. Intentionally omit `GOOS`/`GOARCH` in a **lab branch**, build an arm64 variant on an x86 builder, and predict the error—never push the broken variant to a protected release tag.
+7. Fix the Dockerfile, rebuild, and re-test until passing.
 
-**Tiêu chí:** kết quả phải gồm logs/platform thực từ image cuối; không chỉ ghi đã chạy `docker buildx build`.
+**Criterion:** results must include live logs/`/platform` output from the final image, not just "ran `docker buildx build`".
 
-### Bài C — QEMU hay native?
+### Exercise C — QEMU or Native?
 
-Cho ba workloads:
+Given three workloads:
 
-| Workload | Đặc điểm | Câu hỏi quyết định |
+| Workload | Characteristics | Decision Questions |
 | --- | --- | --- |
-| API Go stdlib 20 MB | CGO disabled, compile nhanh | Cross-build + test ARM hay QEMU đã đủ? |
-| C++ media codec | Build nặng, SIMD/native libs | Có nên dùng native ARM CI? |
-| Python ML app | Wheels phụ thuộc arch, GPU/runtime constraints | Test trên target host/hardware nào? |
+| 20 MB stdlib Go API | CGO disabled, fast compile | Cross-build + ARM test, or is QEMU enough? |
+| C++ media codec | Heavy build, SIMD/native libs | Should native ARM CI be used? |
+| Python ML app | Arch-specific wheels, GPU/runtime constraints | Which target host/hardware must run tests? |
 
-Hãy chọn phương án, nêu **chi phí và giới hạn**, đặt tiêu chí pass cho từng architecture. Không suy ra từ một dòng Dockerfile rằng mọi native dependencies có thể cross-compile dễ dàng.
+Pick a strategy, state **costs and limits**, and define per-architecture pass criteria. Never assume from one Dockerfile line that all native dependencies cross-compile cleanly.
 
-### Bài D — Chẩn đoán race khi hai jobs push cùng tag
+### Exercise D — Diagnose a Two-Job Tag Race
 
 Timeline:
 
@@ -1767,43 +1767,43 @@ Timeline:
        only linux/arm64
 ~~~
 
-Trả lời:
+Answer:
 
-1. Tại sao cả hai jobs success nhưng release không multiarch?
-2. Cách dùng `push-by-digest=true` giúp gì?
-3. Merge job cần chờ những dependencies nào?
-4. Vì sao merge phải kiểm tra index sau khi tạo?
-5. Cần CI policy gì để `stable` không bị workflows khác ghi đè?
+1. Why did both jobs succeed yet the release is not multi-arch?
+2. How does `push-by-digest=true` help?
+3. Which dependencies must the merge job wait for?
+4. Why must `merge` inspect the index after creating it?
+5. Which CI policy prevents other workflows from overwriting `stable`?
 
-### Bài E — Giải thích pipeline native matrix
+### Exercise E — Walk Through the Native Matrix Pipeline
 
-Đọc workflow phần 8 và chỉ rõ:
+Read Section 8's workflow and explain:
 
-- Runner labels cho x86 và ARM; cách kiểm chứng native.
-- Vì sao `buildx --load` chỉ dùng **một platform** trong smoke test.
-- Vì sao Docker login lặp lại ở từng job.
-- Artifact digest được tạo/lưu/truyền thế nào.
-- Vì sao `merge` không chạy lại compiler.
-- Khác nhau giữa `steps.build.outputs.digest` và `merge.outputs.index_digest`.
-- Vì sao `verify-published` phải pull bằng **index digest**.
-- Điều gì phải xảy ra nếu thiếu digest artifact ARM hoặc ARM smoke test fail?
+- Runner labels for x86 and ARM, and how native CPU is verified.
+- Why `buildx --load` builds **only one platform** during the smoke test.
+- Why Docker login repeats in every job needing registry access.
+- How artifact digests are created, saved, and passed.
+- Why `merge` does not re-run the compiler.
+- Difference between `steps.build.outputs.digest` and `merge.outputs.index_digest`.
+- Why `verify-published` must pull by **index digest**.
+- What must happen if the ARM digest artifact is missing or the ARM smoke test fails?
 
-### Bài F — CI release và security boundaries
+### Exercise F — CI Release and Security Boundaries
 
-Một tổ chức muốn chạy cùng workflow có `packages:write` và registry password trên mọi pull request từ fork, đồng thời dùng self-hosted ARM runner có Docker socket truy cập trực tiếp mạng nội bộ.
+An organization wants to run a workflow holding `packages:write` and a registry password on all fork pull requests, while using a self-hosted ARM runner with a Docker socket connected directly to the internal network.
 
-Hãy đánh giá rủi ro và thiết kế:
+Assess the risks and design:
 
-1. Phân tách PR validation khỏi protected build/push.
-2. Điều kiện approval và quyền registry có hạn.
-3. Runner isolation/ephemeral hosts, Docker daemon exposure.
-4. BuildKit secret mounts và nguyên tắc không đưa secret vào `ARG`.
-5. Cache poisoning/registry cache write policy.
-6. Cách lưu provenance/SBOM và xác minh signatures trước deploy.
+1. Separation of PR validation from protected build/push.
+2. Approval conditions and scoped registry permissions.
+3. Runner isolation/ephemeral hosts and Docker daemon exposure controls.
+4. BuildKit secret mounts and keeping secrets out of `ARG`.
+5. Cache poisoning protections and registry cache write policies.
+6. Storing provenance/SBOMs and verifying signatures before deploy.
 
-### Bài G — Khi đã có index nhưng ARM không chạy
+### Exercise G — Index Exists Yet ARM Fails to Run
 
-Giả sử:
+Given:
 
 ~~~text
 Index: linux/amd64 present, linux/arm64 present
@@ -1813,69 +1813,69 @@ Dockerfile builder stage: FROM --platform=$BUILDPLATFORM
 Go build command: go build -o /out/server .
 ~~~
 
-Hãy:
+Provide:
 
-1. Chỉ ra giả thuyết chính.
-2. Nêu câu lệnh cần thay để cấp `TARGETOS/TARGETARCH` cho compiler.
-3. Kiểm tra ELF Machine/runtime architecture bằng những công cụ nào?
-4. Vì sao sửa manifest metadata không đủ?
-5. Tại sao phải publish **index mới có digest mới** sau khi sửa?
+1. Primary hypothesis.
+2. Exact command update passing `TARGETOS/TARGETARCH` to the compiler.
+3. Tools to inspect ELF Machine and runtime architecture.
+4. Why patching manifest metadata is insufficient.
+5. Why a **new index with a new digest** must be published after fixing.
 
-### Bài H — Thiết kế kiểm thử cho production mixed-architecture
+### Exercise H — Test Design for Mixed-Architecture Production
 
-Production cluster có 60% replicas amd64, 40% arm64. Hãy thiết kế:
+A production cluster runs 60% amd64 and 40% arm64 replicas. Design:
 
-- Matrix native smoke tests **cho cả hai architectures**.
-- Integration tests riêng khi ứng dụng xử lý files/native libraries.
-- Canary theo từng node type và readiness/scheduler checks.
-- Monitoring error rate/latency/memory theo arch.
-- Ngưỡng rollback khi chỉ ARM lỗi.
-- Registry/image digest inventory và rollback artifacts.
-- Khi nào phải block promotion dù x86 pass?
+- Native smoke test matrix **for both architectures**.
+- Dedicated integration tests where the app uses files/native libraries.
+- Per-node-type canary checks plus readiness/scheduler verification.
+- Per-arch error rate, latency, and memory monitoring.
+- Rollback thresholds when only ARM fails.
+- Registry/image digest inventory and rollback artifacts.
+- When promotion must block even though x86 passed.
 
-### Bài I — Cache và chi phí
+### Exercise I — Cache and Cost Trade-Offs
 
-Một pipeline QEMU chạy 40 phút, native matrix dùng hai runners mỗi cái 8 phút nhưng có thêm 3 phút merge/tests (số liệu **giả định**). Hãy giải thích:
+A QEMU pipeline takes 40 minutes; a native matrix takes 8 minutes across two runners plus 3 minutes for merge/tests (**illustrative numbers**). Explain:
 
-1. Nên so sánh wall-clock latency và compute-cost thế nào?
-2. Cache hit/miss và registry egress có thay đổi quyết định?
-3. Vì sao nên tách `scope` theo platform?
-4. Khi `type=gha` cache backend báo API v1 lỗi, bước xử lý đúng là gì?
-5. Nếu job không có cache write permission, `ignore-error=true` có nghĩa gì?
-6. Khi native runner chưa có quyền truy cập, có được đổi label sang x86 nhưng gọi job đó là ARM-native không?
+1. How to compare wall-clock latency vs. compute cost.
+2. How cache hit/miss rates and registry egress shift the trade-off.
+3. Why cache `scope` should be split by platform.
+4. On `type=gha` cache backend API v1 errors, what is the right fix?
+5. If a job lacks cache write rights, what does `ignore-error=true` do?
+6. When native runners are unavailable, can you change the label to x86 and still call it `ARM-native`?
 
-### Bài J — Lập release manifest và audit evidence
+### Exercise J — Construct an Auditable Release Manifest and Evidence Record
 
-Dựng một bảng report cho:
+Draft a report table for:
 
 ~~~text
-Source commit:      <sha thật>
-Image index digest: sha256:<hash thật>
+Source commit:      <real sha>
+Image index digest: sha256:<real hash>
 Platforms:          linux/amd64, linux/arm64
-AMD64 manifest:     sha256:<hash thật>
-ARM64 manifest:     sha256:<hash thật>
+AMD64 manifest:     sha256:<real hash>
+ARM64 manifest:     sha256:<real hash>
 Tests:              native amd64 pass / native arm64 pass
-SBOM/scan:          theo từng platform
-Approval:           người chịu trách nhiệm
+SBOM/scan:          per platform
+Approval:           accountable owner
 Deployment:         by index digest
 ~~~
 
-Giải thích vì sao source commit SHA **không thay thế** image index digest và vì sao SHA của AMD64 manifest không thể dùng thay cho toàn bộ multiarch index.
+Explain why source commit SHA **cannot replace** the image index digest, and why the AMD64 manifest SHA cannot represent the entire multi-arch index.
 
-### Bài K — Mở rộng sang linux/arm/v7
+### Exercise K — Extending to `linux/arm/v7`
 
-Sản phẩm muốn thêm một thiết bị edge ARM 32-bit.
+A product wants to add a 32-bit ARM edge device.
 
-1. `linux/arm64` đã cover `linux/arm/v7` chưa?
-2. `GOARCH=arm` và `GOARM` liên quan thế nào?
-3. Chạy kiểm thử trên thiết bị ARM32 thật hay emulator có rủi ro gì?
-4. Base image có cung cấp `linux/arm/v7` không?
-5. Nếu không có native runner, mức độ cam kết hỗ trợ nên ghi sao?
-6. CI index gate cần đổi để yêu cầu đủ ba platforms như thế nào?
+1. Does `linux/arm64` already cover `linux/arm/v7`?
+2. How do `GOARCH=arm` and `GOARM` relate?
+3. What risks exist testing on real ARM32 hardware vs. emulation?
+4. Does your base image provide a `linux/arm/v7` variant?
+5. If no native runner exists, how should the support commitment be documented?
+6. How must the CI index gate change to enforce all three platforms?
 
-### Bài L — Tính đúng kết quả khi mất platform artifact
+### Exercise L — Correct Behavior When One Platform Artifact Is Missing
 
-Giả sử per-platform jobs:
+Given per-platform jobs:
 
 ~~~text
 amd64 build + smoke pass + push digest pass
@@ -1883,61 +1883,61 @@ arm64 build pass, smoke failed, push canceled
 merge job: two digests required
 ~~~
 
-Đề xuất kết quả phù hợp cho pipeline, release tag và issue tracker. Có nên xuất `:1.2.3` chỉ chứa amd64? Có nên bắt merge đọc digest từ lần chạy trước? Điều kiện nào có thể cho phép một sản phẩm **cố ý** phát hành single-platform tag riêng với phạm vi hỗ trợ đã công bố?
+Recommend the proper pipeline outcome, release tag status, and issue tracking action. Should `:1.2.3` publish amd64-only? Should `merge` reuse an arm64 digest from an earlier run? Under what conditions could a product **intentionally** release a separate single-platform tag with explicitly documented support scope?
 
-**Tiêu chí:** không biến một release contract có hai platforms thành “có một platform thì cũng publish” để qua gate.
+**Criterion:** never downgrade a two-platform release contract into "one platform is good enough to publish" just to clear the gate.
 
-## 17. Checklist phát hành image nhiều kiến trúc
+## 17. Multi-Architecture Image Release Checklist
 
-| Nhóm | Câu hỏi review | Bằng chứng |
+| Category | Review Question | Evidence |
 | --- | --- | --- |
-| Supported platforms | Có danh sách target `OS/arch/variant` rõ? | Release contract/target hosts |
-| Node inventory | Production có amd64/arm64, ARM32/Windows gì khác? | Docker/cluster node inventory |
-| Runner mapping | Mỗi job build/test chạy trên runner đúng kiến trúc? | `runs-on` và `uname -m` |
-| Builder identity | Buildx builder, driver, nodes và platforms có phù hợp? | `docker buildx ls/inspect --bootstrap` |
-| Strategy | Native/QEMU/cross-compile đã chọn có chủ đích? | CI design record |
-| Cross-compiler | `TARGETOS/TARGETARCH` được dùng đúng trong Dockerfile? | Dockerfile/config review |
-| Build stage | `FROM --platform=$BUILDPLATFORM` có tạo binary đúng target? | Go/C toolchain logs, artifact inspection |
-| Runtime stage | Final image có runtime loader/libs/shell/certs cần thiết? | Final image smoke/ABI checks |
-| Source consistency | Các variants build từ cùng commit/lockfile/base policy? | CI run/commit/provenance |
-| Base image | Base có biến thể cho mọi target? | Base OCI index/repository digests |
-| Registry | Mọi CI runner và deployment node pull được? | Read-only pull tests/CA |
-| Registry permissions | Push token có quyền tối thiểu và hạn sử dụng? | CI secret/registry ACL review |
-| PR security | Untrusted code không chạy với protected push secrets? | Workflow triggers/permissions |
-| Runner security | Self-hosted runners được cô lập và không expose Docker API? | Runner hardening review |
-| Cache | Có scope theo arch, version Cache API phù hợp? | Cache key/BuildKit logs |
-| Build test | Cả hai variants build thành công? | Per-platform CI job results |
-| Native runtime | Có test trên native x86 và ARM runner? | `/platform`/app logs |
-| Per-arch scan | SBOM/vulnerability scan áp cho cả variants? | Reports theo manifest digest |
-| Push strategy | Các jobs có tránh push chung một final tag? | `push-by-digest` logs |
-| Digest handoff | Hai source digests thuộc cùng run/commit? | Artifact metadata/provenance |
-| Merge | Merge job chờ **đủ** per-platform jobs? | `needs`/gate |
-| Index metadata | Index có đúng `linux/amd64`, `linux/arm64`? | `imagetools inspect --raw` |
-| Index digest | Đã lưu final immutable digest? | `imagetools create --metadata-file` |
-| Published runtime test | Hai native runners có pull/test **index digest**? | `verify-published` job logs |
-| Attestations | SBOM/provenance/signature có đúng scope? | Artifacts/policy report |
-| Promotion | Chỉ promotion sau tất cả tests/approval? | Release gate/audit |
-| Tags | Version tags có tránh concurrency/overwrite? | Registry immutability/CI lock |
-| Deployment | Deploy trỏ đúng **index digest**, không lấy local image ID? | Deployment manifest |
-| Canary | Có kiểm thử thật trên từng node CPU type? | Scheduler/traffic results |
-| Observability | Có metrics/log theo architecture? | Dashboard/alerts |
-| Rollback | Có giữ index cũ và data/schema compatibility? | Registry retention/rollback test |
-| Documentation | Có owner, source SHA, toolchain, digests và exceptions? | Release report |
+| Supported platforms | Explicit list of target `OS/arch/variant`s? | Release contract/target hosts |
+| Node inventory | Production runs amd64/arm64, ARM32/Windows? | Docker/cluster node inventory |
+| Runner mapping | Each build/test job runs on matching runner arch? | `runs-on` and `uname -m` |
+| Builder identity | Buildx builder, driver, nodes, and platforms suitable? | `docker buildx ls/inspect --bootstrap` |
+| Strategy | Native/QEMU/cross-compile chosen deliberately? | CI design record |
+| Cross-compiler | `TARGETOS/TARGETARCH` used properly in Dockerfile? | Dockerfile/config review |
+| Build stage | `FROM --platform=$BUILDPLATFORM` emits target binary? | Go/C toolchain logs, artifact inspection |
+| Runtime stage | Final image has needed loaders/libs/shells/certs? | Final image smoke/ABI checks |
+| Source consistency | Variants built from same commit/lockfile/base policy? | CI run/commit/provenance |
+| Base image | Base image offers variants for all targets? | Base OCI index/repository digests |
+| Registry | All CI runners and deploy nodes can pull? | Read-only pull tests/CAs |
+| Registry permissions | Push token least-privileged and time-bounded? | CI secret/registry ACL review |
+| PR security | Untrusted code never runs with protected push secrets? | Workflow triggers/permissions |
+| Runner security | Self-hosted runners isolated without Docker API exposure? | Runner hardening review |
+| Cache | Scoped by arch and compatible Cache API version? | Cache keys/BuildKit logs |
+| Build tests | Both variants build cleanly? | Per-platform CI job results |
+| Native runtime | Tested on native x86 and ARM runners? | `/platform`/app logs |
+| Per-arch scan | SBOM/vulnerability scans cover all variants? | Per-manifest-digest reports |
+| Push strategy | Jobs avoid racing on one final tag? | `push-by-digest` logs |
+| Digest handoff | Both source digests belong to the same run/commit? | Artifact metadata/provenance |
+| Merge | Merge job awaits **all** per-platform jobs? | `needs`/gate |
+| Index metadata | Index contains `linux/amd64` and `linux/arm64`? | `imagetools inspect --raw` |
+| Index digest | Final immutable index digest captured? | `imagetools create --metadata-file` |
+| Published runtime test | Both native runners pull/test the **index digest**? | `verify-published` job logs |
+| Attestations | SBOM/provenance/signatures scoped properly? | Artifacts/policy report |
+| Promotion | Promoted only after all tests and approvals? | Release gate/audit |
+| Tags | Version tags protected against concurrency/overwrite? | Registry immutability/CI lock |
+| Deployment | Deploys point to **index digest**, not local image ID? | Deployment manifest |
+| Canary | Live validation on every CPU node type? | Scheduler/traffic results |
+| Observability | Metrics/logs broken down by architecture? | Dashboards/alerts |
+| Rollback | Old indexes retained and schema/data compatible? | Registry retention/rollback test |
+| Documentation | Owners, source SHA, toolchain, digests, exceptions logged? | Release report |
 
-### 17.1. Bảng chọn nhanh giải pháp theo nhu cầu
+### 17.1. Quick Solution Selection Table
 
-| Tình huống | Lựa chọn hợp lý để bắt đầu | Điều tuyệt đối cần xác minh |
+| Scenario | Good Starting Choice | Must-Verify Check |
 | --- | --- | --- |
-| PoC đơn giản, một laptop x86 | Buildx + QEMU + `--push` | Index có đủ variants; runtime test ARM còn hạn chế |
-| Go stdlib cross-compile được | `BUILDPLATFORM` + `TARGETARCH` | Native ARM smoke dù compiler chạy trên x86 |
-| C++/Python native extensions lớn | Native build runners/build nodes | ABI/wheels/shared libs và test trên target |
-| CI có hai GitHub-hosted runner types | Matrix `ubuntu-24.04` và `ubuntu-24.04-arm` | Hai jobs publish by digest; merge + native verify |
-| CI cần đơn giản hóa distributed build | Managed/reusable Docker builder workflow | Runner mapping, quyền registry, native tests |
-| CI trên self-hosted private network | Native multi-node BuildKit builder | Docker daemon auth/TLS, secrets/caches, scheduling |
-| Cluster mixed x86/ARM | Index digest deploy, per-arch canary | Mọi node type có variant chạy được |
-| Một arch chưa được kiểm thử | Candidate/blocked release | Không promote như multiarch supported |
+| Simple PoC, one x86 laptop | Buildx + QEMU + `--push` | Index has all variants; note ARM runtime test limits |
+| Cross-compilable Go stdlib | `BUILDPLATFORM` + `TARGETARCH` | Native ARM smoke test even if compiled on x86 |
+| Heavy C++/Python native extensions | Native build runners/build nodes | ABI/wheels/shared libs and live target tests |
+| CI with both GitHub-hosted runner types | Matrix `ubuntu-24.04` and `ubuntu-24.04-arm` | Both jobs push by digest; merge + native verify |
+| Simplified distributed CI build | Managed/reusable Docker builder workflow | Runner mapping, registry rights, native tests |
+| Self-hosted private network CI | Native multi-node BuildKit builder | Daemon auth/TLS, secrets/caches, scheduling |
+| Mixed x86/ARM cluster | Deploy by index digest, per-arch canary | Every node type can run its variant |
+| One arch remains untested | Keep as candidate/blocked release | Never promote as multiarch-supported |
 
-### 17.2. Bốn lệnh đọc quan trọng nhất
+### 17.2. Four Essential Read-Only Commands
 
 ~~~bash
 docker buildx ls
@@ -1946,41 +1946,41 @@ docker buildx imagetools inspect IMAGE_REF
 docker buildx imagetools inspect --raw IMAGE_REF
 ~~~
 
-Thêm `uname -m` trên từng runner và `docker pull --platform` trên từng native target để hoàn thành bức tranh. **IMAGE_REF** phải được thay bằng registry reference thực; các lệnh nhìn thông tin không thay cho test ứng dụng.
+Combine with `uname -m` on every runner and `docker pull --platform` on every native target for the complete picture. Replace **IMAGE_REF** with a real registry reference; inspection commands never substitute for application testing.
 
-## 18. Ghi nhớ và tổng kết
+## 18. Key Takeaways and Summary
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| `--platform linux/amd64,linux/arm64` tự đảm bảo binary đúng trên cả hai | **Sai** | Cần compiler/ABI/runtime verification |
-| `uname -m` của CI runner luôn là kiến trúc của remote BuildKit worker | **Sai** | CLI runner và builder có thể khác máy |
-| `BUILDPLATFORM` luôn bằng `TARGETPLATFORM` | **Sai** | Cross-compile/emu cho phép khác |
-| QEMU hỗ trợ build arm64 nghĩa tests đã chạy trên ARM native | **Sai** | Emulation khác native execution |
-| `FROM --platform=$BUILDPLATFORM` cần `TARGETOS/TARGETARCH` khi cross-compile Go | **Đúng** | Compiler mặc định build cho host nếu không set target |
-| Hai jobs push cùng `:latest` sẽ tự kết hợp thành index | **Sai** | Có thể thành last-writer single-platform tag |
-| Push by digest rồi merge index giúp tránh tag race | **Đúng** | Một job chịu trách nhiệm tạo final tag |
-| Index digest giống manifest digest của amd64 | **Sai** | Index và từng child manifest là objects khác nhau |
-| `docker image inspect .Id` là digest của multi-platform index | **Sai** | Thường là local config digest |
-| Builder `docker-container` `--push` không tự load multiarch local | **Đúng** | Registry exporter và local image store khác nhau |
-| Image index có arm64 đồng nghĩa arm64 startup đã pass | **Sai** | Metadata không chứng minh executable/runtime |
-| `unknown/unknown` luôn là image architecture hỏng | **Sai** | Có thể là attestation manifests |
-| `go test` trên x86 runner tự chứng minh ARM tests pass | **Sai** | Runtime test phải đúng target/mức kiểm chứng |
-| Native arm runner vừa build vừa smoke-test giúp tăng độ tin cậy | **Đúng** | Dùng CPU/runtime target thật |
-| Chỉ cần pass trước push, không cần pull lại artifact từ registry | **Sai** | Final digest/index cũng cần verify |
-| Cache ghActions và registry push có cùng quyền ghi | **Sai** | Backend/cache service có policy riêng |
-| SBOM và provenance tự đảm bảo image an toàn | **Sai** | Cần vulnerability analysis và runtime validation |
-| Có thể promote `stable` khi ARM job fail nhưng x86 pass, dù contract cần cả hai | **Sai** | Phải block/đổi contract qua phê duyệt |
-| Multiarch release dùng tag bất biến và deploy bằng index digest | **Đúng** | Giảm ambiguity, rollback rõ ràng |
+| `--platform linux/amd64,linux/arm64` alone guarantees valid binaries on both | **False** | Requires compiler/ABI/runtime verification |
+| Runner `uname -m` is always the remote BuildKit worker's arch | **False** | CLI runner and builder can be different machines |
+| `BUILDPLATFORM` always equals `TARGETPLATFORM` | **False** | Cross-compilation/emulation intentionally separates them |
+| QEMU building arm64 means tests ran natively on ARM | **False** | Emulation is not native execution |
+| `FROM --platform=$BUILDPLATFORM` needs `TARGETOS/TARGETARCH` when cross-compiling Go | **True** | Compiler defaults to host arch unless target is set |
+| Two jobs pushing `:latest` automatically merge into an index | **False** | Last writer overwrites with a single-platform tag |
+| Pushing by digest then merging the index prevents tag races | **True** | One job publishes the final tag atomically |
+| Index digest equals the amd64 manifest digest | **False** | Index and child manifests are distinct objects |
+| `docker image inspect .Id` is the multi-platform index digest | **False** | Usually the local config digest |
+| `docker-container` builder `--push` does not auto-load multiarch locally | **True** | Registry exporter differs from local image store |
+| `arm64` in image index means arm64 startup passed | **False** | Metadata does not prove executable/runtime health |
+| `unknown/unknown` always means a corrupted architecture | **False** | Often attestation manifests |
+| `go test` on x86 runner proves ARM tests pass | **False** | Runtime checks must cover the target architecture |
+| Native ARM runners building and smoke-testing raise confidence | **True** | Exercises real target CPU and runtime |
+| Passing pre-push makes pulling back from registry unnecessary | **False** | Final published digest/index still needs verification |
+| GitHub Actions cache and registry push share the same write rights | **False** | Cache service enforces separate permissions |
+| SBOM and provenance automatically prove image safety | **False** | Vulnerability analysis and runtime validation remain required |
+| Promote `stable` when ARM fails and x86 passes despite dual-arch contract | **False** | Block or formally amend the contract via approval |
+| Multi-arch releases use immutable tags and deploy by index digest | **True** | Eliminates ambiguity and clarifies rollback |
 
-**Kết luận:** để **phát hành image nhiều kiến trúc từ máy chạy phù hợp**, hãy bắt đầu bằng **ma trận OS/CPU mà sản phẩm cam kết hỗ trợ**. Sau đó chọn BuildKit/QEMU, native runners hoặc cross-compiler theo workload; buộc Dockerfile tạo binary đúng `TARGETOS/TARGETARCH`; chạy tests trên **native target** khi có yêu cầu; push manifests theo digest để không tranh chấp tag; tạo **một OCI image index**, kiểm tra các platform descriptors; pull và smoke-test **chính index digest đã publish** rồi mới promote/deploy. Đây là sự khác biệt giữa một build “có hai platform flags” và một release multiarch có thể audit, rollback và vận hành đáng tin cậy.
+**Conclusion:** To **release a multi-architecture image from appropriate runners**, begin with the **OS/CPU matrix your product commits to support**. Pick BuildKit/QEMU, native runners, or cross-compilers to fit the workload; configure Dockerfiles to emit exact `TARGETOS`/`TARGETARCH` binaries; test on **native targets** where required; push manifests by digest to prevent tag races; assemble **one OCI image index** and inspect its platform descriptors; pull and smoke-test the **exact published index digest** before promotion/deployment. That is the difference between a build that merely "has two `--platform` flags" and a multi-arch release that is auditable, roll-backable, and reliable in production.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Docker Build: Multi-platform builds — QEMU, native nodes và cross-compilation](https://docs.docker.com/build/building/multi-platform/)
+- [Docker Build: Multi-platform builds — QEMU, native nodes, and cross-compilation](https://docs.docker.com/build/building/multi-platform/)
 - [Docker Build: Build variables, BUILDPLATFORM/TARGETOS/TARGETARCH](https://docs.docker.com/build/building/variables/)
-- [Docker Build: Multi-platform image với GitHub Actions](https://docs.docker.com/build/ci/github-actions/multi-platform/)
+- [Docker Build: Multi-platform images with GitHub Actions](https://docs.docker.com/build/ci/github-actions/multi-platform/)
 - [Docker Build: Configure multi-node Buildx builders](https://docs.docker.com/build/ci/github-actions/configure-builder/)
-- [Docker Build: Buildx build CLI và exporters](https://docs.docker.com/reference/cli/docker/buildx/build/)
+- [Docker Build: Buildx build CLI and exporters](https://docs.docker.com/reference/cli/docker/buildx/build/)
 - [Docker Build: Buildx inspect](https://docs.docker.com/reference/cli/docker/buildx/inspect/)
 - [Docker Build: Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/)
 - [Docker Build: Buildx imagetools create + metadata-file](https://docs.docker.com/reference/cli/docker/buildx/imagetools/create/)
@@ -1989,21 +1989,13 @@ Thêm `uname -m` trên từng runner và `docker pull --platform` trên từng n
 - [Docker Build: GitHub Actions cache backend/API](https://docs.docker.com/build/cache/backends/gha/)
 - [Docker Build: Registry cache backend](https://docs.docker.com/build/cache/backends/registry/)
 - [Docker Build: Build secrets](https://docs.docker.com/build/building/secrets/)
-- [Docker Build: Build attestations, SBOM và provenance](https://docs.docker.com/build/metadata/attestations/)
+- [Docker Build: Build attestations, SBOM, and provenance](https://docs.docker.com/build/metadata/attestations/)
 - [Docker Build: Source/date reproducibility](https://docs.docker.com/build/ci/github-actions/reproducible-builds/)
-- [GitHub Docs: GitHub-hosted runner labels và ARM64](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
-- [GitHub Docs: Workflow syntax — jobs, strategy.matrix và permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+- [GitHub Docs: GitHub-hosted runner labels and ARM64](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+- [GitHub Docs: Workflow syntax — jobs, strategy.matrix, and permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
 - [Docker: docker/build-push-action](https://github.com/docker/build-push-action)
 - [Docker: docker/setup-buildx-action](https://github.com/docker/setup-buildx-action)
 - [Docker: docker/setup-qemu-action](https://github.com/docker/setup-qemu-action)
 - [GitHub: actions/upload-artifact](https://github.com/actions/upload-artifact)
 - [GitHub: actions/download-artifact](https://github.com/actions/download-artifact)
-- [Go: Release history và supported versions](https://go.dev/doc/devel/release)
-
-
-
-
-
-
-
-
+- [Go: Release history and supported versions](https://go.dev/doc/devel/release)

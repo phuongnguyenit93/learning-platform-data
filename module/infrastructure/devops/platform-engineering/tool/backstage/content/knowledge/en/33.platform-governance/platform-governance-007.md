@@ -1,171 +1,171 @@
-# Thu nhận phản hồi và đo mức sử dụng từng khả năng
+# Collecting Feedback and Measuring Per-Capability Usage
 
-## 1. Vì sao cần đo mức sử dụng và thu nhận phản hồi?
+## 1. Why Measure Usage and Collect Feedback?
 
-Trong module **DEVOPS_BACKSTAGE**, người học xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Portal còn có thể tích hợp công cụ DevOps, plugin nội bộ, danh tính và quy trình vận hành an toàn.
+In the **DEVOPS_BACKSTAGE** module, learners build a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience. The portal can also integrate DevOps tools, internal plugins, identity, and secure operational workflows.
 
-Khi portal đi vào sử dụng, số lượng page view hoặc số người đăng nhập chưa đủ để biết nền tảng có giúp developer hoàn thành công việc hay không. Một catalog page có thể được mở nhiều lần nhưng owner metadata vẫn thiếu. Template có thể được khởi chạy thường xuyên nhưng task thất bại ở bước publish repository. TechDocs có nhiều lượt xem nhưng developer vẫn phải hỏi cùng một câu trong chat. Plugin CI/CD có thể hiển thị trạng thái pipeline nhưng không giúp giảm thời gian tìm lỗi.
+Once the portal goes live, page views or login counts are not enough to prove the platform helps developers finish their work. A catalog page may be viewed frequently while owner metadata remains missing. Templates may be launched often while tasks fail at the repository-publish step. TechDocs may get high views while developers still ask the same questions in chat. A CI/CD plugin may show pipeline status without reducing the time it takes to diagnose failures.
 
-Quản trị nền tảng cần trả lời các câu hỏi cụ thể:
+Platform governance must answer concrete questions:
 
-- Developer có tìm thấy service mình cần không?
-- Entity có owner và thông tin vận hành đáng tin cậy không?
-- Developer có dùng template để tạo service mới và hoàn thành quy trình không?
-- TechDocs có giúp tìm câu trả lời mà không cần nhờ người khác không?
-- Plugin tích hợp có được dùng trong công việc hằng ngày không?
-- Những bước nào gây lỗi, bỏ dở hoặc mất nhiều thời gian?
-- Nhóm người dùng nào chưa tiếp cận được portal hoặc một capability?
-- Phản hồi nào chỉ ra vấn đề về UX, dữ liệu, quyền, độ tin cậy hoặc quy trình?
-- Sau khi cải tiến, hành vi và kết quả có thay đổi không?
+- Can developers find the services they need?
+- Do entities have trustworthy owners and operational info?
+- Do developers use templates to create new services and complete the workflow?
+- Does TechDocs answer questions without requiring help from others?
+- Are integrated plugins used in daily work?
+- Which steps cause errors, abandonment, or delays?
+- Which user groups have not adopted the portal or a specific capability?
+- What feedback points to issues in UX, data, permissions, reliability, or process?
+- After improvements ship, do behaviors and outcomes actually change?
 
-Bài học này xây dựng một hệ thống đo lường kết hợp telemetry định lượng và phản hồi định tính. Mục tiêu là đo kết quả sử dụng của từng capability, phát hiện điểm nghẽn, bảo vệ quyền riêng tư và đưa bằng chứng vào quyết định cải tiến nền tảng.
+This lesson builds a measurement system combining quantitative telemetry and qualitative feedback. The goal is to measure outcomes for each capability, pinpoint bottlenecks, protect user privacy, and feed evidence into platform improvement decisions.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định outcome và câu hỏi đo lường cho từng capability.
-2. Thiết kế event taxonomy nhất quán cho portal.
-3. Xác định event schema và versioning.
-4. Instrument frontend và backend mà không thu thập dữ liệu nhạy cảm.
-5. Đo adoption, activation, engagement, task success và time-to-value.
-6. Đánh giá riêng Software Catalog, Templates, TechDocs và plugin.
-7. Thu nhận phản hồi qua in-product feedback, survey và interview.
-8. Xây dựng dashboard theo capability, cohort và thời gian.
-9. Kiểm soát chất lượng dữ liệu, bias và bot traffic.
-10. Thiết lập privacy, consent, access và retention.
-11. Chuyển insight thành backlog có owner và tiêu chí xác minh.
-12. Đánh giá tác động của cải tiến sau khi phát hành.
+1. Define outcomes and measurement questions for each capability.
+2. Design a consistent event taxonomy for the portal.
+3. Define event schemas and versioning.
+4. Instrument frontend and backend without collecting sensitive data.
+5. Measure adoption, activation, engagement, task success, and time-to-value.
+6. Evaluate Software Catalog, Templates, TechDocs, and plugins individually.
+7. Gather feedback through in-product forms, surveys, and interviews.
+8. Build dashboards sliced by capability, cohort, and time.
+9. Control data quality, bias, and bot traffic.
+10. Establish privacy, consent, access control, and retention policies.
+11. Turn insights into backlog items with owners and verification criteria.
+12. Evaluate the impact of improvements after release.
 
-## 2. Đo outcome thay vì chỉ đếm lượt truy cập
+## 2. Measure Outcomes Instead of Counting Visits
 
-### 2.1. Activity metric và outcome metric
+### 2.1. Activity Metrics vs. Outcome Metrics
 
-Activity metric cho biết người dùng đã làm gì. Outcome metric cho biết công việc có được hoàn thành tốt hơn không.
+Activity metrics show what users did. Outcome metrics show whether jobs were completed better.
 
-| Activity metric | Outcome metric tương ứng |
+| Activity metric | Corresponding outcome metric |
 |---|---|
-| Catalog page views | Tỷ lệ developer tìm được service và owner cần thiết |
-| Search queries | Tỷ lệ truy vấn dẫn tới entity phù hợp |
-| Template task starts | Tỷ lệ repository được tạo và onboarding hoàn tất |
-| TechDocs page views | Tỷ lệ câu hỏi được giải quyết qua tài liệu |
-| Plugin card views | Tỷ lệ người dùng hoàn thành hành động DevOps trong portal |
-| Login count | Tỷ lệ người dùng mục tiêu sử dụng capability để hoàn thành nhiệm vụ |
-| Feedback submissions | Tỷ lệ vấn đề được phân loại, xử lý và xác minh |
+| Catalog page views | Percentage of developers finding the needed service and owner |
+| Search queries | Percentage of queries leading to the right entity |
+| Template task starts | Percentage of repositories created and onboarded completely |
+| TechDocs page views | Percentage of questions resolved through documentation |
+| Plugin card views | Percentage of users completing DevOps actions inside the portal |
+| Login count | Percentage of target users using capabilities to complete tasks |
+| Feedback submissions | Percentage of issues triaged, resolved, and verified |
 
-Một activity metric cao có thể phản ánh nhu cầu thực, nhưng cũng có thể phản ánh UX khó hiểu khiến người dùng phải thử đi thử lại. Luôn kết hợp activity với success, failure, time và feedback.
+High activity can reflect genuine demand, or it can reflect confusing UX forcing users to retry repeatedly. Always pair activity metrics with success, failure, duration, and feedback.
 
-### 2.2. Bắt đầu bằng câu hỏi quản trị
+### 2.2. Start with Governance Questions
 
-Trước khi thêm event, viết rõ câu hỏi cần trả lời:
+Before adding an event, state the question it answers:
 
-- Capability nào đang được sử dụng?
-- Ai là nhóm người dùng mục tiêu?
-- Hành động nào thể hiện adoption có ý nghĩa?
-- Thế nào là một lần hoàn thành thành công?
-- Có thể đo được thời gian hoặc mức giảm friction không?
-- Hành vi nào có thể gây hiểu nhầm nếu chỉ đếm số lượng?
-- Quyết định nào sẽ thay đổi nếu metric tăng hoặc giảm?
+- Which capability is being used?
+- Who is the target user group?
+- Which action represents meaningful adoption?
+- What defines a successful completion?
+- Can time saved or friction reduction be measured?
+- What behavior could be misinterpreted if only raw counts are tracked?
+- What decision will change if the metric goes up or down?
 
-Nếu không có quyết định nào gắn với metric, cân nhắc không thu thập event đó.
+If no decision depends on a metric, consider not collecting that event.
 
-### 2.3. Measurement canvas
+### 2.3. Measurement Canvas
 
-Mỗi capability nên có một measurement canvas:
+Each capability should have a measurement canvas:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Capability | Catalog, Template, TechDocs hoặc plugin |
+| Capability | Catalog, Template, TechDocs, or plugin |
 | Target user | Developer, service owner, platform operator |
-| User job | Công việc cần hoàn thành |
-| Desired outcome | Kết quả mong muốn |
-| Activation event | Hành động đầu tiên có giá trị |
-| Success event | Bằng chứng công việc hoàn tất |
-| Failure/friction | Lỗi, bỏ dở hoặc bước lặp |
-| Guardrail | Privacy, reliability, permission, data quality |
-| Data owner | Nhóm chịu trách nhiệm metric |
-| Review cadence | Hằng tuần, tháng hoặc theo release |
+| User job | Work to be completed |
+| Desired outcome | Intended result |
+| Activation event | First value-demonstrating action |
+| Success event | Evidence of job completion |
+| Failure/friction | Errors, abandonment, or repeated steps |
+| Guardrail | Privacy, reliability, permissions, data quality |
+| Data owner | Team accountable for the metric |
+| Review cadence | Weekly, monthly, or per release |
 
-## 3. Capability map của Backstage portal
+## 3. Capability Map of a Backstage Portal
 
 ### 3.1. Software Catalog
 
-Catalog giúp developer tìm và hiểu service, system, API, resource và owner.
+The Catalog helps developers discover and understand services, systems, APIs, resources, and owners.
 
-Câu hỏi đo lường:
+Measurement questions:
 
-- Bao nhiêu service có owner hợp lệ?
-- Developer có tìm thấy entity cần thiết không?
-- Search result có dẫn tới entity phù hợp không?
-- Người dùng có mở TechDocs, source repository hoặc dependency từ entity page không?
-- Có entity nào thường xuyên bị đánh dấu thiếu metadata hoặc stale không?
-- Developer có liên hệ được đúng owner không?
+- How many services have valid owners?
+- Do developers find the entities they need?
+- Do search results lead to relevant entities?
+- Do users open TechDocs, source repositories, or dependencies from entity pages?
+- Are certain entities frequently flagged for missing or stale metadata?
+- Are developers able to reach the right owner?
 
-Không coi page view là bằng chứng catalog data chính xác. Cần đo coverage và freshness của metadata song song với hành vi người dùng.
+Never treat page views as proof of accurate catalog data. Measure metadata coverage and freshness alongside user behavior.
 
 ### 3.2. Software Templates
 
-Templates giúp developer tạo service hoặc resource theo chuẩn.
+Templates help developers create standardized services or resources.
 
-Câu hỏi đo lường:
+Measurement questions:
 
-- Template nào được chọn?
-- Bao nhiêu task bắt đầu, hoàn thành, thất bại hoặc bị bỏ dở?
-- Bước nào có tỷ lệ lỗi cao?
-- Repository được publish có hợp lệ không?
-- Component có được đăng ký vào Catalog không?
-- Người dùng mất bao lâu từ lúc bắt đầu tới lúc có repository usable?
-- Người dùng có phải tạo lại hoặc sửa nhiều file thủ công không?
+- Which templates are selected?
+- How many tasks start, succeed, fail, or get abandoned?
+- Which steps suffer high failure rates?
+- Are published repositories valid?
+- Are Components registered into the Catalog?
+- How long does it take from start to a usable repository?
+- Do users have to re-create or manually fix multiple files?
 
-Một task thành công không nhất thiết là sản phẩm cuối cùng đã sẵn sàng production. Xác định success boundary theo quy trình của template.
+A succeeded task does not necessarily mean the resulting artifact is production-ready. Define success boundaries matching the template's workflow.
 
 ### 3.3. TechDocs
 
-TechDocs cung cấp tài liệu kỹ thuật gần source code.
+TechDocs keeps technical documentation close to source code.
 
-Câu hỏi đo lường:
+Measurement questions:
 
-- Tài liệu nào được xem và tìm kiếm?
-- Developer có tìm thấy nội dung cần thiết không?
-- Search có trả kết quả hữu ích?
-- Người dùng có mở liên kết tới runbook hoặc architecture không?
-- Có trang lỗi thời hoặc thiếu owner không?
-- Câu hỏi support nào vẫn lặp lại dù đã có tài liệu?
+- Which docs are viewed and searched?
+- Do developers find the content they need?
+- Does search return helpful results?
+- Do users follow links to runbooks or architecture docs?
+- Are pages outdated or missing owners?
+- Which support questions still repeat despite existing documentation?
 
-Không kết luận tài liệu hữu ích chỉ từ thời gian ở trang. Thời gian dài có thể là đọc sâu hoặc không tìm thấy câu trả lời.
+Do not conclude docs are helpful based solely on time spent on a page. Long dwell time could mean deep reading or failing to find an answer.
 
-### 3.4. Plugin và tích hợp DevOps
+### 3.4. Plugins and DevOps Integrations
 
-Plugin có thể hiển thị CI/CD, Kubernetes, cloud, observability, security scan hoặc incident information.
+Plugins surface CI/CD, Kubernetes, cloud, observability, security scans, or incident information.
 
-Câu hỏi đo lường:
+Measurement questions:
 
-- Plugin nào được dùng bởi nhóm nào?
-- Người dùng có hoàn thành action trong portal không?
-- Dữ liệu có mới và chính xác không?
-- Request tới backend/plugin có thành công không?
-- Có permission denial hoặc endpoint failure không?
-- Plugin có giúp giảm chuyển đổi giữa nhiều công cụ không?
+- Which plugins are used by which groups?
+- Do users complete actions inside the portal?
+- Is data fresh and accurate?
+- Do backend/plugin requests succeed?
+- Are permission denials or endpoint failures occurring?
+- Do plugins reduce switching across tools?
 
-Phân biệt view-only plugin với plugin có action thay đổi hệ thống. Event action cần thể hiện rõ mức tác động.
+Distinguish read-only plugins from plugins performing state-changing actions. Action events should clearly indicate impact level.
 
-### 3.5. Identity và trải nghiệm truy cập
+### 3.5. Identity and Access Experience
 
-Đo:
+Measure:
 
-- Tỷ lệ người dùng mục tiêu đăng nhập thành công.
-- Tỷ lệ session hết hạn hoặc callback lỗi.
-- Tỷ lệ permission denial theo capability.
-- Nhóm người dùng không thể truy cập chức năng cần thiết.
-- Thời gian từ login tới tác vụ đầu tiên.
+- Target user login success rate.
+- Session expiration or callback error rates.
+- Permission denial rate by capability.
+- User groups unable to access needed functionality.
+- Time from login to first task.
 
-Không ghi password, access token, raw group membership hoặc claim nhạy cảm vào analytics event.
+Never log passwords, access tokens, raw group memberships, or sensitive claims in analytics events.
 
-## 4. Framework đo lường: Reach, Activation, Engagement, Success, Retention
+## 4. Measurement Framework: Reach, Activation, Engagement, Success, Retention
 
-### 4.1. Reach — tiếp cận
+### 4.1. Reach
 
-Reach trả lời có bao nhiêu người trong nhóm mục tiêu đã tiếp cận portal hoặc capability.
+Reach answers how many eligible target users have engaged with the portal or capability.
 
-Ví dụ:
+Example:
 
 ~~~text
 capability_reach =
@@ -173,117 +173,117 @@ capability_reach =
   / distinct_eligible_users
 ~~~
 
-Định nghĩa eligible users rõ ràng: developer đang hoạt động, thuộc team đã onboard hoặc có quyền dùng capability. Không lấy toàn bộ employee directory làm mẫu số nếu nhiều người không cần portal.
+Define eligible users clearly: active developers, onboarded teams, or users authorized for the capability. Do not use the entire employee directory as the denominator if many employees do not need the portal.
 
-### 4.2. Activation — bắt đầu có giá trị
+### 4.2. Activation
 
-Activation là hành động đầu tiên chứng minh người dùng đã hiểu cách dùng capability.
+Activation is the first action proving a user understood how to derive value from a capability.
 
-Ví dụ:
+Examples:
 
-- Catalog: mở entity thuộc service mình cần và xem owner hoặc dependency.
-- Template: khởi chạy template và cung cấp input hợp lệ.
-- TechDocs: mở trang tài liệu liên quan tới task.
-- Kubernetes plugin: xem workload của một component mà mình được phép truy cập.
+- Catalog: opening a needed service's entity and inspecting its owner or dependencies.
+- Template: launching a template and submitting valid inputs.
+- TechDocs: opening a documentation page relevant to a task.
+- Kubernetes plugin: inspecting workloads of an authorized component.
 
-Không chọn page view chung làm activation nếu nó không chứng minh user đã đạt một bước có ý nghĩa.
+Avoid choosing generic page views as activation if they do not prove the user reached a meaningful milestone.
 
-### 4.3. Engagement — sử dụng có ý nghĩa
+### 4.3. Engagement
 
-Engagement đo tần suất hoặc độ sâu sử dụng trong một khoảng thời gian. Có thể đo weekly active capability users, số task thành công, số lần quay lại hoặc số entity được khám phá.
+Engagement measures frequency or depth of usage over a period. You can track weekly active capability users, completed tasks, repeat visits, or entities explored.
 
-Không tối ưu số lần click. Mục tiêu là giảm số bước cần thiết để hoàn thành công việc.
+Do not optimize for click counts. The goal is to reduce the number of steps required to finish work.
 
-### 4.4. Task success — hoàn thành nhiệm vụ
+### 4.4. Task Success
 
-Một task success cần có success event rõ ràng.
+Task success requires an explicit success event.
 
-Ví dụ với Template:
+Example for Templates:
 
-- Task được tạo.
-- Tất cả step bắt buộc thành công.
-- Repository được publish.
-- Catalog entity được đăng ký hoặc có thể đăng ký theo quy trình.
-- Không có side effect chưa hoàn tất.
+- Task created.
+- All mandatory steps succeeded.
+- Repository published.
+- Catalog entity registered or eligible per workflow.
+- No incomplete side effects remaining.
 
-Ví dụ với TechDocs:
+Example for TechDocs:
 
-- User mở tài liệu.
-- Tìm được nội dung hoặc mở đúng runbook.
-- Feedback cho biết câu hỏi đã được giải quyết.
+- User opened the documentation.
+- Found the needed section or opened the right runbook.
+- Feedback indicates the question was resolved.
 
-Nếu không thể quan sát outcome cuối cùng, dùng proxy metric và ghi rõ giới hạn.
+When final outcomes cannot be observed directly, use proxy metrics and document their limitations.
 
-### 4.5. Retention — quay lại
+### 4.5. Retention
 
-Retention cho biết người dùng tiếp tục dùng capability khi có nhu cầu thực tế. Không phải capability nào cũng cần dùng hằng ngày. Template có thể được dùng một lần khi tạo service; TechDocs có thể được dùng theo incident; Catalog có thể được dùng thường xuyên.
+Retention shows whether users return to the capability when genuine needs arise. Not every capability needs daily usage. Templates might be used occasionally when creating services; TechDocs during incidents; the Catalog routinely.
 
-Chọn retention window theo job-to-be-done, không áp cùng một weekly retention target cho mọi capability.
+Choose retention windows aligned with the job-to-be-done rather than enforcing a single weekly retention target across every capability.
 
-### 4.6. Time-to-value — thời gian tới giá trị
+### 4.6. Time-to-Value
 
-Ví dụ:
+Example:
 
 ~~~text
 time_to_value =
   timestamp(success_event) - timestamp(start_event)
 ~~~
 
-Với Template, có thể đo từ lúc task bắt đầu đến khi repository sẵn sàng. Với Catalog, đo từ search tới khi user mở entity phù hợp hoặc liên hệ owner. Cần loại trừ thời gian chờ external approval nếu không thuộc phạm vi portal.
+For Templates, measure from task start until the repository is ready. For the Catalog, measure from search to opening the right entity or contacting the owner. Exclude external approval wait times if outside the portal's control.
 
-## 5. Thiết kế event taxonomy
+## 5. Designing an Event Taxonomy
 
-### 5.1. Nguyên tắc đặt tên
+### 5.1. Naming Principles
 
-Event name nên:
+Event names should:
 
-- Mô tả hành động đã xảy ra.
-- Dùng một quy ước thống nhất.
-- Không chứa user ID, email hoặc resource secret.
-- Có thể phân tích theo capability.
-- Không phụ thuộc cách UI được render.
-- Giữ ổn định qua thay đổi nhỏ của giao diện.
+- Describe the action that occurred.
+- Follow one consistent convention.
+- Omit user IDs, emails, or resource secrets.
+- Support analysis by capability.
+- Be independent of UI rendering details.
+- Remain stable across minor UI changes.
 
-Có thể dùng dạng capability.action hoặc domain.object.action. Chọn một convention cho toàn portal.
+Use `capability.action` or `domain.object.action`. Pick one convention across the entire portal.
 
-Ví dụ:
+Examples:
 
-| Capability | Event name | Ý nghĩa |
+| Capability | Event name | Meaning |
 |---|---|---|
-| Portal | portal.session_started | Session portal bắt đầu |
-| Catalog | catalog.search_submitted | Search được gửi |
-| Catalog | catalog.entity_opened | Entity page được mở |
-| Catalog | catalog.owner_link_opened | Người dùng mở liên kết owner |
-| Template | template.task_started | Scaffolder task bắt đầu |
-| Template | template.task_completed | Task hoàn tất |
-| Template | template.task_failed | Task thất bại |
-| Template | template.task_abandoned | Task bị bỏ dở theo định nghĩa |
-| TechDocs | techdocs.document_opened | Tài liệu được mở |
-| TechDocs | techdocs.search_submitted | Search tài liệu được gửi |
-| Plugin | plugin.view_opened | View plugin được mở |
-| Plugin | plugin.action_completed | Action plugin hoàn tất |
-| Identity | identity.login_failed | Login thất bại |
-| Feedback | feedback.submitted | Feedback được gửi |
+| Portal | portal.session_started | Portal session started |
+| Catalog | catalog.search_submitted | Search submitted |
+| Catalog | catalog.entity_opened | Entity page opened |
+| Catalog | catalog.owner_link_opened | User opened owner link |
+| Template | template.task_started | Scaffolder task started |
+| Template | template.task_completed | Task completed |
+| Template | template.task_failed | Task failed |
+| Template | template.task_abandoned | Task abandoned per definition |
+| TechDocs | techdocs.document_opened | Document opened |
+| TechDocs | techdocs.search_submitted | Documentation search submitted |
+| Plugin | plugin.view_opened | Plugin view opened |
+| Plugin | plugin.action_completed | Plugin action completed |
+| Identity | identity.login_failed | Login failed |
+| Feedback | feedback.submitted | Feedback submitted |
 
-Tên event là ví dụ. Giữ tên ngắn, có định nghĩa và versioned schema.
+Event names are illustrative. Keep names concise, well-defined, and backed by versioned schemas.
 
-### 5.2. Không phát event cho mọi render
+### 5.2. Do Not Emit Events on Every Render
 
-React component có thể render lại nhiều lần do state update. Nếu event được phát trong render body, analytics sẽ đếm trùng.
+React components re-render frequently on state updates. Emitting events inside render bodies inflates analytics with duplicates.
 
-Chỉ phát event khi có hành động hoặc lifecycle có định nghĩa rõ, ví dụ:
+Emit events only on well-defined actions or lifecycle transitions, such as:
 
-- User submit search.
-- User click mở entity.
-- Scaffolder task chuyển trạng thái.
-- Backend xác nhận action thành công.
-- Feedback form được submit.
+- User submits a search.
+- User clicks to open an entity.
+- Scaffolder task changes state.
+- Backend confirms action completion.
+- Feedback form is submitted.
 
-Page view cần cơ chế deduplication hoặc route transition tracking phù hợp.
+Page views require deduplication or proper route-transition tracking.
 
-### 5.3. Event taxonomy cần owner
+### 5.3. Event Taxonomies Need Owners
 
-Mỗi event có:
+Each event should document:
 
 - Event name.
 - Capability.
@@ -294,15 +294,15 @@ Mỗi event có:
 - Owner.
 - Schema version.
 - Retention.
-- Dashboard/metric sử dụng event.
+- Dashboards/metrics consuming the event.
 
-Không thêm event mới chỉ vì muốn đo một click tạm thời mà không có owner và mục đích.
+Do not add events merely to track a temporary click without an owner and clear purpose.
 
-## 6. Event schema dùng chung
+## 6. Shared Event Schema
 
-### 6.1. Trường chuẩn
+### 6.1. Standard Fields
 
-Một event có thể dùng cấu trúc:
+An event may use this structure:
 
 ~~~json
 {
@@ -325,67 +325,67 @@ Một event có thể dùng cấu trúc:
 }
 ~~~
 
-Đây là schema minh họa. Không đưa email, tên thật, token, session cookie, raw query có thể chứa dữ liệu nhạy cảm hoặc payload nghiệp vụ vào event.
+This schema is illustrative. Never include emails, real names, tokens, session cookies, raw queries containing sensitive data, or business payloads in events.
 
-### 6.2. Trường cần thiết
+### 6.2. Essential Fields
 
-| Field | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 |---|---|---|
-| event_name | Phân loại hành động | Tên ổn định |
-| schema_version | Tiến hóa schema | Tăng khi thay đổi không tương thích |
-| occurred_at | Thời điểm event | UTC, đồng bộ clock |
-| capability | Phân nhóm dashboard | Giá trị từ allowlist |
-| environment | Tách dev/staging/prod | Không lấy tùy ý từ client |
-| actor_ref | Phân tích user/cohort | Pseudonymous và có access control |
-| team_ref | Phân tích adoption theo team | Chỉ khi có mục đích và policy |
-| entity_ref | Đối tượng catalog liên quan | Tránh resource nhạy cảm |
-| outcome | success/failure/denied/abandoned | Giá trị enum |
-| duration_ms | Thời gian tác vụ | Không gửi nếu không đo chính xác |
-| correlation_id | Nối event với trace | Không chứa secret |
+| event_name | Action classification | Stable name |
+| schema_version | Schema evolution | Increment on breaking changes |
+| occurred_at | Event timestamp | UTC, synchronized clocks |
+| capability | Dashboard grouping | Values from an allowlist |
+| environment | Separate dev/staging/prod | Never trust arbitrary client values |
+| actor_ref | User/cohort analysis | Pseudonymous and access-controlled |
+| team_ref | Team-level adoption analysis | Only with clear purpose and policy |
+| entity_ref | Related catalog object | Avoid sensitive resources |
+| outcome | success/failure/denied/abandoned | Enum values |
+| duration_ms | Task duration | Omit if not measured accurately |
+| correlation_id | Link events to traces | Must not contain secrets |
 
-### 6.3. Schema evolution
+### 6.3. Schema Evolution
 
-- Thêm optional field có thể tương thích nếu consumer bỏ qua field lạ.
-- Không đổi ý nghĩa của field đang dùng mà không version.
-- Không đổi enum tùy tiện.
-- Document default và null behavior.
-- Consumer phải chấp nhận event cũ trong migration window.
-- Dashboard phải biết schema version nếu metric phụ thuộc field mới.
+- Adding optional fields can remain compatible if consumers ignore unknown fields.
+- Never alter the semantics of an existing field without versioning.
+- Never change enums arbitrarily.
+- Document defaults and null handling.
+- Consumers must accept older events during migration windows.
+- Dashboards must check schema versions when metrics depend on new fields.
 
-### 6.4. Event validation
+### 6.4. Event Validation
 
-CI hoặc ingestion pipeline có thể kiểm tra:
+CI or ingestion pipelines can validate:
 
-- Event name nằm trong registry.
-- Required properties có mặt.
-- Timestamp parse được.
-- Enum hợp lệ.
-- Kích thước payload trong giới hạn.
-- Không có field cấm.
-- Schema version được hỗ trợ.
-- Không có high-cardinality label ngoài policy.
+- Event name exists in the registry.
+- Required properties are present.
+- Timestamps parse cleanly.
+- Enums are valid.
+- Payload size is within limits.
+- No prohibited fields appear.
+- Schema version is supported.
+- No high-cardinality labels outside policy.
 
-## 7. Instrument frontend Backstage
+## 7. Instrumenting the Backstage Frontend
 
-### 7.1. Chọn đúng điểm phát event
+### 7.1. Choosing the Right Instrumentation Points
 
-Frontend event phù hợp để đo:
+Frontend events are well suited for measuring:
 
-- Search submit.
-- Entity page open.
-- Tab selection.
-- Template form start.
+- Search submissions.
+- Entity page opens.
+- Tab selections.
+- Template form starts.
 - Documentation navigation.
-- Plugin view open.
-- Feedback interaction.
+- Plugin view opens.
+- Feedback interactions.
 
-Không dùng frontend event làm bằng chứng cuối cùng cho task backend đã thành công. User có thể click nút nhưng backend task vẫn fail.
+Never treat frontend events as final proof that a backend task succeeded. A user may click a button while the backend task still fails.
 
-### 7.2. Dùng Analytics API theo phiên bản app
+### 7.2. Using the Analytics API for Your App Version
 
-Backstage có Analytics API để plugin/app phát sự kiện theo cơ chế analytics đã cấu hình. API và extension có thể thay đổi theo release line; đọc package/type của phiên bản app đang pin.
+Backstage provides an Analytics API allowing plugins/apps to emit events through configured analytics implementations. APIs and extensions may vary across release lines; inspect the package types pinned in your app.
 
-Ví dụ TypeScript mang tính minh họa:
+Illustrative TypeScript example:
 
 ~~~tsx
 import { useAnalytics } from '@backstage/core-plugin-api';
@@ -407,11 +407,11 @@ export function CatalogEntityLink() {
 }
 ~~~
 
-Kiểm tra chữ ký captureEvent và cách truyền attributes trong Backstage release đang dùng. Ví dụ minh họa cách gắn hành động và ngữ cảnh, không thay thế adapter/analytics backend thực tế.
+Verify the `captureEvent` signature and attribute handling in your running Backstage release. This example illustrates attaching actions and context; it does not replace an actual analytics adapter/backend.
 
-### 7.3. Analytics context
+### 7.3. Analytics Context
 
-Có thể gắn context ở cấp page hoặc plugin để phân biệt nguồn event:
+Attach page- or plugin-level context to distinguish event sources:
 
 - Capability.
 - Plugin ID.
@@ -420,20 +420,20 @@ Có thể gắn context ở cấp page hoặc plugin để phân biệt nguồn 
 - Environment.
 - Release version.
 
-Không gắn raw URL nếu query string có thể chứa token, email, search term hoặc dữ liệu nội bộ. Chỉ gửi route template đã chuẩn hóa.
+Never record raw URLs if query strings could carry tokens, emails, search terms, or internal data. Send only normalized route templates.
 
-### 7.4. Search event
+### 7.4. Search Events
 
-Đối với Catalog search:
+For Catalog search:
 
-- Phát event khi user submit query.
-- Ghi số lượng kết quả hoặc bucket kết quả nếu được phép.
-- Ghi filter category theo allowlist.
-- Không lưu raw query nếu có thể chứa tên khách hàng hoặc thông tin nhạy cảm.
-- Đo click-through và search refinement.
-- Đo zero-result rate.
+- Emit an event when a user submits a query.
+- Record result counts or count buckets if permitted.
+- Record filter categories from an allowlist.
+- Never store raw queries if they might contain customer names or sensitive terms.
+- Measure click-through and search refinement.
+- Measure zero-result rates.
 
-Ví dụ event context:
+Example event context:
 
 ~~~json
 {
@@ -447,66 +447,66 @@ Ví dụ event context:
 }
 ~~~
 
-Nếu cần phân tích search term, áp dụng data classification, redaction, retention ngắn và quyền truy cập riêng. Ưu tiên từ khóa chuẩn hóa hoặc category thay vì raw text.
+If analyzing search terms is required, apply data classification, redaction, short retention, and restricted access. Prefer normalized keywords or categories over raw text.
 
-### 7.5. Page view và duplicate event
+### 7.5. Page Views and Duplicate Events
 
-Page view có thể phát sinh khi user điều hướng route, browser refresh, component remount, tab thay đổi hoặc SPA route thay đổi nhưng document không reload.
+Page views can trigger on route navigation, browser refreshes, component remounts, tab switches, or SPA route changes without document reloads.
 
-Định nghĩa rõ page view là navigation mới hay mỗi mount. Dùng route transition và event ID/deduplication để tránh đếm trùng. Không phát page view trong component render.
+Define clearly whether a page view counts new navigations or every mount. Use route transitions and event IDs/deduplication to prevent double-counting. Never emit page views inside component renders.
 
-## 8. Instrument backend và task outcome
+## 8. Instrumenting Backend and Task Outcomes
 
-### 8.1. Backend là nguồn sự thật cho kết quả
+### 8.1. The Backend Is the Source of Truth for Outcomes
 
-Backend nên phát event khi có outcome đáng tin cậy:
+The backend should emit events when authoritative outcomes occur:
 
 - Scaffolder task completed/failed.
-- Repository publish success/failure.
-- Catalog registration success/failure.
+- Repository publish succeeded/failed.
+- Catalog registration succeeded/failed.
 - Plugin action completed/denied.
-- Integration request timeout/error.
-- TechDocs build/publish result.
+- Integration request timed out/errored.
+- TechDocs build/publish results.
 
-Frontend có thể phát task_started; backend phát task_completed hoặc task_failed.
+The frontend may emit `task_started`; the backend emits `task_completed` or `task_failed`.
 
-### 8.2. Correlation ID
+### 8.2. Correlation IDs
 
-Dùng correlation ID để nối:
+Use correlation IDs to link:
 
-- Frontend action.
-- Backstage backend request.
-- Scaffolder task.
-- External API request.
-- Audit log hoặc trace.
+- Frontend actions.
+- Backstage backend requests.
+- Scaffolder tasks.
+- External API calls.
+- Audit logs or traces.
 
-Correlation ID phải không chứa credential và không thay thế authorization. Chỉ cho phép người có quyền phù hợp truy cập trace/log chi tiết.
+Correlation IDs must not contain credentials and do not replace authorization. Restrict access to detailed traces/logs to authorized roles.
 
-### 8.3. Idempotency và duplicate
+### 8.3. Idempotency and Duplicates
 
-Backend retry có thể phát cùng một outcome nhiều lần. Dùng event ID, task ID hoặc idempotency key để deduplicate.
+Backend retries may emit the same outcome multiple times. Use event IDs, task IDs, or idempotency keys to deduplicate.
 
-Không tính task completion bằng số callback nhận được nếu backend có retry. Một task chỉ có một terminal outcome theo state machine, trừ khi event mô tả attempt riêng.
+Do not count task completions by the number of callbacks received if the backend retries. Each task has a single terminal outcome in its state machine, unless events explicitly model individual attempts.
 
-### 8.4. Event outcome
+### 8.4. Event Outcomes
 
-Dùng enum thống nhất:
+Use a consistent enum:
 
-- success
-- failure
-- denied
-- cancelled
-- abandoned
-- timeout
-- partial
+- `success`
+- `failure`
+- `denied`
+- `cancelled`
+- `abandoned`
+- `timeout`
+- `partial`
 
-Phân biệt failure do người dùng hủy với failure kỹ thuật. Không gộp permission denied vào lỗi hệ thống nếu muốn đo chất lượng plugin.
+Separate user cancellations from technical failures. Do not lump permission denials into system errors when measuring plugin quality.
 
-## 9. Metric cho Software Catalog
+## 9. Metrics for Software Catalog
 
-### 9.1. Catalog adoption
+### 9.1. Catalog Adoption
 
-Ví dụ:
+Example:
 
 ~~~text
 catalog_active_users_30d =
@@ -516,62 +516,62 @@ catalog_adoption_rate =
   catalog_active_users_30d / eligible_developers_30d
 ~~~
 
-Định nghĩa qualifying event, eligible population và user identity theo policy. Có thể dùng team-level aggregation khi không cần phân tích cá nhân.
+Define qualifying events, eligible populations, and user identities by policy. Team-level aggregations can be used when individual analysis is unnecessary.
 
-### 9.2. Metadata completeness
+### 9.2. Metadata Completeness
 
-Đo tỷ lệ Component có các field bắt buộc:
+Measure the proportion of Components containing required fields:
 
-- Owner hợp lệ.
+- Valid owner.
 - Lifecycle.
 - System.
 - Type.
 - Description.
 - Repository link.
-- TechDocs reference nếu service cần docs.
-- Dependency relation nếu policy yêu cầu.
+- TechDocs reference if the service requires docs.
+- Dependency relations if required by policy.
 
 ~~~text
 metadata_completeness =
   required_fields_valid / required_fields_expected
 ~~~
 
-Có thể tính theo entity và theo field. Đừng gộp field không áp dụng vào mẫu số; định nghĩa applicability.
+Compute per entity and per field. Do not include non-applicable fields in the denominator; define applicability explicitly.
 
-### 9.3. Metadata freshness
+### 9.3. Metadata Freshness
 
-Đo thời gian từ lần cập nhật cuối hoặc lần ingest thành công. Catalog entity có thể còn tồn tại nhưng owner đã rời team hoặc repository đã đổi.
+Measure time since the last update or successful ingestion. A Catalog entity may still exist even after its owner left the team or its repository moved.
 
-Cần xác định source of truth và SLA refresh. last updated do source system cung cấp có ý nghĩa khác với thời điểm Backstage ingest.
+Identify the source of truth and refresh SLAs. `last updated` from a source system means something different from Backstage ingestion time.
 
-### 9.4. Search effectiveness
+### 9.4. Search Effectiveness
 
 - Search zero-result rate.
 - Search result click-through.
 - Search refinement rate.
-- Entity open after search.
+- Entity opens following search.
 - Time from search to relevant entity.
 - Search abandonment.
 
-Zero-result có thể do dữ liệu thiếu, quyền lọc kết quả, query parser hoặc taxonomy. Phân tích theo kind/filter và không lưu raw query không cần thiết.
+Zero results can stem from missing data, permission filtering, query parsers, or taxonomy issues. Analyze by kind/filter without storing unnecessary raw queries.
 
-### 9.5. Ownership effectiveness
+### 9.5. Ownership Effectiveness
 
-Đo:
+Measure:
 
-- Tỷ lệ entity có owner hợp lệ.
-- Tỷ lệ owner link được mở.
-- Tỷ lệ request liên hệ owner được xử lý nếu workflow có tracking.
-- Số entity có owner unresolved.
-- Thời gian từ ownership issue tới khi được sửa.
+- Percentage of entities with valid owners.
+- Rate at which owner links are opened.
+- Resolution rate of owner-contact requests if tracked by workflow.
+- Number of entities with unresolved owners.
+- Time from detecting an ownership issue to remediation.
 
-Page view của owner tab không chứng minh người dùng liên hệ được đúng nhóm. Cần outcome signal riêng nếu portal hỗ trợ contact workflow.
+Views of an owner tab do not prove the user reached the right team. Capture explicit outcome signals if the portal supports contact workflows.
 
-## 10. Metric cho Software Templates
+## 10. Metrics for Software Templates
 
-### 10.1. Funnel template
+### 10.1. Template Funnel
 
-Một funnel cơ bản:
+A basic funnel:
 
 1. Template list viewed.
 2. Template selected.
@@ -583,7 +583,7 @@ Một funnel cơ bản:
 8. CI bootstrap passed.
 9. Developer confirmed first successful run.
 
-Đo conversion giữa từng bước:
+Measure conversion between steps:
 
 ~~~text
 step_conversion =
@@ -591,90 +591,90 @@ step_conversion =
   / unique_tasks_entering_current_step
 ~~~
 
-Dùng task ID hoặc correlation reference đã pseudonymize, không dùng repository URL private làm dimension công khai.
+Use task IDs or pseudonymized correlation references, never private repository URLs as public dimensions.
 
-### 10.2. Task success rate
+### 10.2. Task Success Rate
 
 ~~~text
 template_success_rate =
   completed_tasks / started_tasks
 ~~~
 
-Cần phân biệt task terminal states và task còn chạy. Chọn cohort theo thời điểm bắt đầu để tránh tính task chưa hoàn thành vào denominator quá sớm.
+Distinguish terminal task states from running tasks. Cohort by start time to avoid counting unfinished tasks prematurely in the denominator.
 
-### 10.3. Failure by step
+### 10.3. Failure by Step
 
-Phân loại failure theo step/action:
+Break down failures by step/action:
 
-- fetch:template.
-- publish repository.
-- create pull request.
-- register catalog entity.
-- configure CI.
-- provision resource.
-- post-create action.
+- `fetch:template`.
+- Publish repository.
+- Create pull request.
+- Register catalog entity.
+- Configure CI.
+- Provision resources.
+- Post-create actions.
 
-Đo tỷ lệ lỗi và thời gian xử lý theo action. Không chỉ nhìn tổng failure rate vì một step duy nhất có thể gây phần lớn friction.
+Track error rates and duration per action. Do not look only at the aggregate failure rate when a single step drives most of the friction.
 
 ### 10.4. Abandonment
 
-Task bị bỏ dở có thể là:
+An abandoned task may be:
 
-- User đóng form trước submit.
-- Task đang chạy quá lâu rồi bị hủy.
-- User rời portal trong khi task vẫn chạy.
-- Task không có terminal state do backend crash.
+- User closed the form before submitting.
+- Task ran too long and was cancelled.
+- User left the portal while the task continued running.
+- Task lacked a terminal state due to a backend crash.
 
-Định nghĩa abandonment theo timeout và state machine. Không kết luận user bỏ dở chỉ vì browser tab đóng.
+Define abandonment via timeouts and the state machine. Do not assume a user abandoned a task simply because a browser tab closed.
 
-### 10.5. Time-to-first-success
+### 10.5. Time-to-First-Success
 
-Đo từ lần đầu chọn template đến lần đầu repository/CI đạt trạng thái usable. Có thể cần correlation giữa scaffolder task, repository webhook và CI pipeline.
+Measure from initial template selection until the repository/CI reaches a usable state. This may require correlating scaffolder tasks, repository webhooks, and CI pipelines.
 
-Nếu không có integration để xác minh CI, ghi rõ metric chỉ đo repository publish, không đo onboarding hoàn chỉnh.
+If CI verification is unavailable, state clearly that the metric measures repository publishing rather than complete onboarding.
 
-## 11. Metric cho TechDocs
+## 11. Metrics for TechDocs
 
-### 11.1. Discovery và usage
+### 11.1. Discovery and Usage
 
 - Unique document readers.
-- Document opens theo category.
-- Search queries theo chủ đề chuẩn hóa.
-- Navigation path.
-- Link click tới runbook/architecture.
-- Zero-result hoặc no-click search.
-- Tỷ lệ docs được truy cập theo service.
+- Document opens by category.
+- Search queries by normalized topic.
+- Navigation paths.
+- Clicks on runbook/architecture links.
+- Zero-result or zero-click searches.
+- Docs access rate by service.
 
-Không chỉ xếp hạng tài liệu theo view count. Tài liệu incident có thể ít view nhưng rất quan trọng.
+Do not rank docs solely by view counts. Incident runbooks may have low views yet carry high criticality.
 
-### 11.2. Helpfulness signal
+### 11.2. Helpfulness Signals
 
-Có thể hỏi sau khi người dùng đọc:
+Ask users after reading:
 
-- Tài liệu có giải quyết câu hỏi không?
-- Nội dung có mới và đúng không?
-- Bước nào còn thiếu?
-- Có thể hoàn thành task mà không cần hỏi hỗ trợ không?
+- Did this documentation answer your question?
+- Is the content up to date and accurate?
+- Which steps are missing?
+- Were you able to complete the task without asking support?
 
-Cho phép phản hồi ngắn và không bắt buộc. Tránh pop-up xuất hiện ở mọi page view gây survey fatigue.
+Keep feedback short and optional. Avoid pop-ups on every page view that cause survey fatigue.
 
-### 11.3. Freshness và ownership
+### 11.3. Freshness and Ownership
 
-Đo:
+Measure:
 
 - Document owner coverage.
 - Last source update.
 - Last successful build.
 - Broken link count.
 - Build failure rate.
-- Pages chưa được review theo policy.
-- Feedback issue chưa được xử lý.
+- Pages overdue for policy review.
+- Unresolved feedback issues.
 
-Tách freshness của source khỏi freshness của published artifact. Source mới nhưng build/publish thất bại có thể khiến portal vẫn hiển thị tài liệu cũ.
+Separate source freshness from published artifact freshness. Up-to-date sources paired with failed builds/publishes leave the portal serving stale documentation.
 
-### 11.4. Search-to-resolution
+### 11.4. Search-to-Resolution
 
-Có thể dùng proxy:
+You can use a proxy:
 
 ~~~text
 docs_resolution_proxy =
@@ -683,27 +683,27 @@ docs_resolution_proxy =
   + no_repeat_search_in_short_window
 ~~~
 
-Đây chỉ là proxy. Không kết luận chắc chắn user đã giải quyết vấn đề nếu không có outcome confirmation. Có thể kết hợp survey hoặc interview.
+This is only a proxy. Do not claim certainty that the user solved their issue without outcome confirmation. Pair with surveys or interviews.
 
-## 12. Metric cho plugin và tích hợp DevOps
+## 12. Metrics for Plugins and DevOps Integrations
 
-### 12.1. Adoption theo plugin
+### 12.1. Adoption by Plugin
 
-Đo unique users hoặc teams đã dùng plugin trong khoảng thời gian phù hợp:
+Measure unique users or teams using a plugin within an appropriate window:
 
 - GitHub/source control.
 - CI/CD.
 - Kubernetes.
-- Cloud resource view.
+- Cloud resource views.
 - Observability.
 - Security findings.
 - Incident management.
 
-Mẫu số là nhóm người có nhu cầu và quyền truy cập plugin đó, không phải tất cả developer.
+The denominator is the group with a need and permission to access that plugin, not all developers.
 
-### 12.2. Action success
+### 12.2. Action Success
 
-Nếu plugin chỉ xem dữ liệu, đo data freshness, successful fetch và useful navigation. Nếu plugin thực hiện action, đo:
+For read-only plugins, measure data freshness, successful fetches, and useful navigation. For action-performing plugins, measure:
 
 - Action started.
 - Authorization passed/denied.
@@ -711,52 +711,52 @@ Nếu plugin chỉ xem dữ liệu, đo data freshness, successful fetch và use
 - Downstream operation completed.
 - User-visible confirmation.
 
-Không coi HTTP 200 từ Backstage backend là bằng chứng downstream operation hoàn tất nếu backend chỉ nhận task hoặc queue message.
+Do not treat an HTTP 200 from the Backstage backend as proof of downstream completion if the backend only queued a job.
 
-### 12.3. Plugin reliability
+### 12.3. Plugin Reliability
 
 - Backend request success rate.
-- p95/p99 response time.
-- Downstream timeout.
-- Authentication/permission failure.
-- Rate limit.
+- p95/p99 response times.
+- Downstream timeouts.
+- Authentication/permission failures.
+- Rate limits.
 - Stale data age.
-- Plugin error boundary count.
-- Frontend load failure.
+- Plugin error boundary counts.
+- Frontend load failures.
 
-Tách lỗi user không có quyền khỏi lỗi integration. Không tối ưu metric bằng cách che permission denial hoặc hiển thị dữ liệu mà user không được phép xem.
+Separate user permission errors from integration errors. Never inflate metrics by hiding permission denials or displaying unauthorized data.
 
-### 12.4. Cross-tool navigation
+### 12.4. Cross-Tool Navigation
 
-Một giá trị của portal là giảm chuyển đổi giữa các công cụ. Có thể đo số lần người dùng mở external tool link sau khi xem entity hoặc plugin, nhưng cần diễn giải cẩn thận: click external link có thể là hoàn thành tốt hoặc là portal thiếu capability.
+One portal goal is reducing context switching across tools. You can measure clicks to external tool links after viewing an entity or plugin, but interpret carefully: clicking an external link could mean smooth handoff or a capability missing from the portal.
 
-Kết hợp feedback để hiểu vì sao người dùng rời portal.
+Pair with qualitative feedback to learn why users leave the portal.
 
-## 13. Thu nhận phản hồi định tính
+## 13. Collecting Qualitative Feedback
 
-### 13.1. In-product feedback
+### 13.1. In-Product Feedback
 
-Có thể đặt feedback ở:
+Place feedback prompts on:
 
-- Catalog entity page.
-- Template task completion/failure page.
-- TechDocs page.
-- Plugin error/empty state.
-- Portal help menu.
+- Catalog entity pages.
+- Template task completion/failure pages.
+- TechDocs pages.
+- Plugin error/empty states.
+- The portal help menu.
 
-Một form ngắn có thể hỏi:
+A short form can ask:
 
-- Bạn đang cố hoàn thành việc gì?
-- Điều gì đã diễn ra?
-- Bạn có hoàn thành được không?
-- Bước nào khó nhất?
-- Bạn muốn cải thiện điều gì?
+- What were you trying to accomplish?
+- What happened?
+- Were you able to complete it?
+- Which step was hardest?
+- What would you improve?
 
-Cho phép chọn category và thêm comment tự do. Comment tự do có thể chứa PII hoặc secret; cần cảnh báo người dùng không nhập credential và có quy trình redaction/access.
+Allow category selection and optional free-text comments. Free text may contain PII or secrets; warn users against entering credentials and enforce redaction/access controls.
 
-### 13.2. Contextual feedback
+### 13.2. Contextual Feedback
 
-Feedback gắn với capability, version và event context giúp đội ngũ biết vấn đề xuất hiện ở đâu. Chỉ gắn metadata cần thiết:
+Attaching capability, version, and event context helps teams pinpoint where issues arise. Attach only necessary metadata:
 
 - Capability.
 - Page category.
@@ -765,230 +765,230 @@ Feedback gắn với capability, version và event context giúp đội ngũ bi�
 - Outcome.
 - Correlation reference.
 
-Không tự động đính kèm toàn bộ URL, search query, entity payload hoặc browser storage.
+Never automatically attach full URLs, search queries, entity payloads, or browser storage.
 
-### 13.3. Survey
+### 13.3. Surveys
 
-Survey có thể đo:
+Surveys can measure:
 
 - Ease of use.
 - Confidence in metadata.
 - Findability.
-- Time saved (self-reported).
+- Self-reported time saved.
 - Satisfaction.
-- Missing capability.
+- Missing capabilities.
 - Trust in portal data.
 
-Đặt câu hỏi trung lập, có lựa chọn không áp dụng và cho phép bỏ qua. Không hỏi leading question như "Portal giúp bạn tiết kiệm rất nhiều thời gian phải không?".
+Use neutral phrasing, include a not-applicable option, and allow skipping. Never ask leading questions such as "Does the portal save you a lot of time?"
 
-### 13.4. Interview
+### 13.4. Interviews
 
-Phỏng vấn developer/service owner để hiểu:
+Interview developers and service owners to understand:
 
-- Workflow trước khi có portal.
-- Điểm phải chuyển công cụ.
-- Workaround hiện tại.
-- Lý do không dùng template.
-- Lý do không tin catalog metadata.
-- Tài liệu nào khó tìm.
-- Permission nào gây friction.
-- Điều gì khiến họ quay lại công cụ cũ.
+- Pre-portal workflows.
+- Tool-switching points.
+- Current workarounds.
+- Reasons templates are avoided.
+- Reasons catalog metadata is distrusted.
+- Documentation that is hard to find.
+- Permissions causing friction.
+- What drives them back to legacy tools.
 
-Dùng task-based interview: yêu cầu người tham gia thực hiện một công việc thật trong môi trường thử nghiệm và quan sát điểm vướng. Không yêu cầu họ chia sẻ secret hoặc production customer data.
+Use task-based interviews: ask participants to perform a real task in a test environment and observe friction points. Never ask them to share secrets or production customer data.
 
-### 13.5. Support channel và feedback intake
+### 13.5. Support Channels and Feedback Intake
 
-Có thể gom phản hồi từ issue tracker, chat channel, support ticket và portal form vào một backlog. Khi nhập, cần:
+Aggregate feedback from issue trackers, chat channels, support tickets, and portal forms into a unified backlog. On intake:
 
-- Gắn capability.
-- Gắn severity/impact.
-- Loại bỏ secret/PII không cần.
-- Ghi source và thời điểm.
+- Tag capability.
+- Tag severity/impact.
+- Strip unnecessary secrets/PII.
+- Record source and timestamp.
 - Deduplicate.
-- Gán owner.
-- Trạng thái triage.
-- Liên kết với metric hoặc release nếu có.
+- Assign an owner.
+- Track triage status.
+- Link to metrics or releases where relevant.
 
-Không coi số lượng complaint thấp là bằng chứng hài lòng; người dùng có thể đã bỏ dùng portal.
+Never interpret low complaint volume as proof of satisfaction; users may simply have stopped using the portal.
 
-## 14. Dashboard theo capability
+## 14. Dashboards by Capability
 
-### 14.1. Executive overview
+### 14.1. Executive Overview
 
-Dashboard tổng quan có thể hiển thị:
+An overview dashboard can show:
 
 - Eligible users/teams.
 - Portal reach.
-- Active users theo capability.
+- Active users by capability.
 - Task success rate.
 - Metadata completeness.
 - Template completion.
 - TechDocs helpfulness.
 - Plugin reliability.
 - Top friction points.
-- Feedback volume và resolution time.
+- Feedback volume and resolution time.
 
-Giữ metric ít nhưng có hành động. Không biến dashboard thành một bảng hàng trăm event count.
+Keep metrics few and actionable. Do not turn dashboards into walls of hundreds of event counts.
 
-### 14.2. Capability dashboard
+### 14.2. Capability Dashboard
 
-Mỗi capability cần:
+Each capability needs:
 
 - Adoption.
 - Activation.
 - Task success.
-- Failure/abandonment.
+- Failures/abandonment.
 - Time-to-value.
 - User feedback.
 - Reliability/data quality.
-- Breakdown theo cohort/team/environment khi được phép.
+- Breakdowns by cohort/team/environment where permitted.
 
-### 14.3. Cohort analysis
+### 14.3. Cohort Analysis
 
-So sánh:
+Compare:
 
-- Team mới onboard và team đã dùng lâu.
-- Service owner và developer.
-- Team dùng template và team tự tạo repository.
-- User có quyền đầy đủ và user gặp permission denial.
-- Trước/sau khi cải tiến UX.
-- Portal release version trước/sau.
+- Newly onboarded teams vs. tenured teams.
+- Service owners vs. developers.
+- Template-adopting teams vs. manual repository creators.
+- Authorized users vs. users hitting permission denials.
+- Before vs. after UX improvements.
+- Previous vs. new portal release versions.
 
-Không so sánh cohort khác nhau về size, workload hoặc quyền mà không điều chỉnh denominator và context.
+Never compare cohorts differing in size, workload, or permissions without adjusting denominators and context.
 
-### 14.4. Dashboard không thay investigation
+### 14.4. Dashboards Do Not Replace Investigation
 
-Metric bất thường cần drill-down tới:
+Anomalous metrics require drill-downs to:
 
-- Event sample đã redacted.
-- Request/trace reference.
-- Backend log.
-- Catalog processing status.
-- Scaffolder task ID.
-- TechDocs build ID.
-- Plugin endpoint status.
-- Release/config revision.
+- Redacted event samples.
+- Request/trace references.
+- Backend logs.
+- Catalog processing statuses.
+- Scaffolder task IDs.
+- TechDocs build IDs.
+- Plugin endpoint statuses.
+- Release/config revisions.
 
-Chỉ cấp drill-down cho role được phép. Executive dashboard không cần expose user-level activity.
+Restrict drill-down access to authorized roles. Executive dashboards do not need to expose user-level activity.
 
-## 15. Data quality và measurement pitfalls
+## 15. Data Quality and Measurement Pitfalls
 
-### 15.1. Duplicate events
+### 15.1. Duplicate Events
 
-Nguồn gây trùng:
+Sources of duplication:
 
-- Component remount.
-- Browser retry.
-- Backend retry.
-- Webhook delivery nhiều lần.
-- User double-click.
-- Task state update lặp.
-- Event collector replay.
+- Component remounts.
+- Browser retries.
+- Backend retries.
+- Repeated webhook deliveries.
+- User double-clicks.
+- Repeated task state updates.
+- Event collector replays.
 
-Dùng event ID, task ID, idempotency và deduplication window. Không dedupe mọi event cùng tên vì hai lần hành động riêng có thể hợp lệ.
+Use event IDs, task IDs, idempotency, and deduplication windows. Do not deduplicate every event with the same name when two separate user actions are genuinely valid.
 
-### 15.2. Missing events
+### 15.2. Missing Events
 
-Event có thể mất do:
+Events may be lost due to:
 
-- Browser đóng trước khi gửi.
-- Ad blocker hoặc network.
-- Analytics backend unavailable.
-- Consent chưa được cấp.
-- Event schema bị reject.
-- Queue backlog.
-- Backend exception trước khi emit.
+- Browser closing before transmission.
+- Ad blockers or network failures.
+- Analytics backend unavailability.
+- Un-granted consent.
+- Schema rejection.
+- Queue backlogs.
+- Backend exceptions prior to emission.
 
-Đối chiếu frontend action với backend task records và pipeline logs. Không dùng analytics làm hệ thống audit duy nhất cho hành động nhạy cảm.
+Reconcile frontend actions against backend task records and pipeline logs. Never rely on analytics as the sole audit log for sensitive operations.
 
-### 15.3. Bots và automated traffic
+### 15.3. Bots and Automated Traffic
 
-Portal có thể nhận traffic từ:
+The portal may receive traffic from:
 
 - Health checks.
 - Synthetic monitoring.
 - Browser automation.
 - Crawlers.
-- CI test.
-- Service account.
+- CI tests.
+- Service accounts.
 - Scheduled jobs.
 
-Gắn source type và loại automated traffic khỏi user adoption metrics khi phù hợp. Không loại mọi automation khỏi operational metrics; synthetic monitoring vẫn quan trọng cho reliability.
+Tag source types and exclude automated traffic from user adoption metrics where appropriate. Do not strip all automation from operational metrics; synthetic monitoring remains vital for reliability.
 
-### 15.4. Denominator sai
+### 15.4. Wrong Denominators
 
-Ví dụ adoption rate có thể bị thổi phồng nếu denominator chỉ là người đã login, trong khi target là toàn bộ developer cần capability. Ngược lại, denominator toàn công ty có thể làm tỷ lệ thấp giả tạo nếu nhiều nhân viên không phải đối tượng.
+For example, adoption rate becomes inflated if the denominator includes only logged-in users rather than all developers who need the capability. Conversely, using the entire company headcount understates adoption if many employees are not target users.
 
-Ghi rõ eligible population và cách cập nhật membership.
+Document the eligible population and how membership stays current.
 
-### 15.5. Simpson's paradox và phân khúc
+### 15.5. Simpson's Paradox and Segmentation
 
-Metric tổng có thể tăng trong khi một team quan trọng giảm vì mix cohort thay đổi. Luôn xem breakdown theo team, role, region hoặc service class khi policy cho phép.
+An overall metric can improve while an important team regresses because cohort mixes shifted. Always inspect breakdowns by team, role, region, or service class when policy permits.
 
-Không dùng quá nhiều segment nhỏ khiến dữ liệu có thể nhận diện cá nhân.
+Avoid slicing into segments so small that individuals become identifiable.
 
-### 15.6. Metric gaming
+### 15.6. Metric Gaming
 
-Nếu mục tiêu chỉ là tăng page view, team có thể tạo thêm click mà không cải thiện công việc. Nếu target là giảm task time, có thể bỏ qua validation cần thiết.
+If the goal is merely increasing page views, teams might generate clicks without improving work. If the target is reducing task time, mandatory validation might get skipped.
 
-Kết hợp outcome, quality và guardrail; không gắn incentive chỉ với một metric đơn.
+Pair outcomes with quality and guardrails; never tie incentives to a single isolated metric.
 
-## 16. Privacy, consent và data governance
+## 16. Privacy, Consent, and Data Governance
 
-### 16.1. Data minimization
+### 16.1. Data Minimization
 
-Chỉ thu thập dữ liệu cần cho câu hỏi quản trị. Tránh:
+Collect only data needed for governance questions. Avoid:
 
-- Email hoặc tên thật trong analytics stream.
-- Raw access token/cookie.
-- Password hoặc secret.
-- Full search query nếu có thể chứa dữ liệu nhạy cảm.
-- Source code hoặc repository contents.
-- Customer data hoặc request payload.
-- Raw IP nếu không có mục đích được phê duyệt.
-- Detailed user activity vượt phạm vi cần thiết.
+- Emails or real names in analytics streams.
+- Raw access tokens/cookies.
+- Passwords or secrets.
+- Full search queries if they might contain sensitive data.
+- Source code or repository contents.
+- Customer data or request payloads.
+- Raw IP addresses unless explicitly approved.
+- Granular user tracking beyond necessary scope.
 
-Ưu tiên pseudonymous actor reference, team-level aggregation và event context đã chuẩn hóa.
+Prefer pseudonymous actor references, team-level aggregations, and normalized event contexts.
 
-### 16.2. Pseudonymous identifier
+### 16.2. Pseudonymous Identifiers
 
-Có thể dùng identifier giả danh để nối event trong một khoảng thời gian. Cần:
+Pseudonymous IDs can link events across a time window. Ensure:
 
-- Tách mapping identity thật khỏi analytics store.
-- Hạn chế ai có quyền re-identify.
-- Rotation hoặc scope theo policy.
-- Không dùng hash email đơn giản làm ẩn danh tuyệt đối.
-- Không đưa identifier vào URL public.
+- Real identity mappings are separated from the analytics store.
+- Re-identification permissions are tightly restricted.
+- Identifiers rotate or scope per policy.
+- Simple email hashes are not treated as true anonymization.
+- Identifiers never appear in public URLs.
 
-Pseudonymization giảm exposure nhưng không tự động biến dữ liệu thành anonymous. Kết hợp với retention, access control và aggregation.
+Pseudonymization reduces exposure but does not automatically render data anonymous. Combine it with retention, access controls, and aggregation.
 
-### 16.3. Consent và transparency
+### 16.3. Consent and Transparency
 
-Thông báo rõ:
+Clearly communicate:
 
-- Loại telemetry thu thập.
-- Mục đích.
-- Ai có thể truy cập.
-- Retention.
-- Cách phản hồi hoặc yêu cầu theo policy.
-- Khác biệt giữa telemetry bắt buộc cho security/reliability và product analytics tùy chọn.
+- Types of telemetry collected.
+- Purpose.
+- Who has access.
+- Retention period.
+- How to give feedback or submit requests under policy.
+- Distinction between mandatory security/reliability telemetry and optional product analytics.
 
-Cách lấy consent và căn cứ xử lý dữ liệu phải theo chính sách tổ chức và luật áp dụng. Không tự suy diễn consent từ việc user đăng nhập.
+Consent collection and lawful bases must follow organizational policy and applicable laws. Do not infer consent merely because a user logged in.
 
-### 16.4. Access control
+### 16.4. Access Control
 
-- Analytics raw event: chỉ nhóm được phê duyệt.
-- Aggregated dashboard: rộng hơn theo nhu cầu.
-- User-level drill-down: cần mục đích và quyền riêng.
-- Feedback free-text: giới hạn access, redaction và retention.
-- Export: audit và approval theo policy.
-- Identity mapping: tách khỏi analytics system.
+- Raw analytics events: restricted to approved groups.
+- Aggregated dashboards: broader access as needed.
+- User-level drill-down: requires explicit justification and separate permission.
+- Free-text feedback: access limits, redaction, and retention.
+- Exports: audited and approved per policy.
+- Identity mappings: isolated from the analytics system.
 
-Không cho mọi portal admin mặc nhiên xem mọi event cá nhân.
+Do not grant every portal admin implicit access to all individual-level events.
 
-### 16.5. Retention và deletion
+### 16.5. Retention and Deletion
 
-Định nghĩa retention riêng cho:
+Define separate retention windows for:
 
 - Raw events.
 - Aggregated metrics.
@@ -997,40 +997,40 @@ Không cho mọi portal admin mặc nhiên xem mọi event cá nhân.
 - Interview notes.
 - Audit/security events.
 
-Raw event thường cần thời gian ngắn hơn aggregate trend. Khi hết retention, xóa hoặc aggregate theo policy. Giữ dữ liệu audit/security theo yêu cầu riêng, không trộn với product analytics.
+Raw events usually require shorter retention than aggregate trends. Upon expiration, delete or aggregate per policy. Retain security/audit data under separate requirements rather than mixing it with product analytics.
 
-## 17. Feedback triage và governance operating loop
+## 17. Feedback Triage and Governance Operating Loop
 
-### 17.1. Phân loại phản hồi
+### 17.1. Categorizing Feedback
 
-Có thể dùng nhóm:
+Use categories such as:
 
-- Discoverability: khó tìm capability/entity/docs.
-- Correctness: metadata hoặc dữ liệu sai.
-- Usability: workflow nhiều bước hoặc khó hiểu.
-- Reliability: plugin/API lỗi.
-- Performance: chậm hoặc timeout.
-- Access: thiếu quyền hoặc identity mapping sai.
-- Coverage: thiếu template, docs hoặc integration.
-- Trust: người dùng không tin dữ liệu.
-- Request: nhu cầu capability mới.
+- Discoverability: hard to find capability/entity/docs.
+- Correctness: inaccurate metadata or data.
+- Usability: multi-step or confusing workflows.
+- Reliability: plugin/API failures.
+- Performance: slow responses or timeouts.
+- Access: missing permissions or broken identity mappings.
+- Coverage: missing templates, docs, or integrations.
+- Trust: users distrust portal data.
+- Request: demand for a new capability.
 
-### 17.2. Ưu tiên
+### 17.2. Prioritization
 
-Đánh giá theo:
+Evaluate by:
 
-- Impact tới công việc.
-- Số team/user bị ảnh hưởng.
-- Severity và urgency.
+- Impact on work.
+- Number of teams/users affected.
+- Severity and urgency.
 - Frequency.
-- Workaround cost.
+- Cost of workarounds.
 - Risk/security.
-- Effort và dependency.
+- Effort and dependencies.
 - Strategic alignment.
 
-Không ưu tiên chỉ theo số vote; một issue ít người gặp có thể gây outage hoặc data exposure nghiêm trọng.
+Do not prioritize by vote count alone; a low-frequency issue may pose severe outage or data exposure risks.
 
-### 17.3. Feedback lifecycle
+### 17.3. Feedback Lifecycle
 
 ~~~mermaid
 flowchart TD
@@ -1049,76 +1049,76 @@ flowchart TD
     L -->|No| E
 ~~~
 
-### 17.4. Close the loop
+### 17.4. Close the Loop
 
-Khi xử lý feedback:
+When resolving feedback:
 
-- Thông báo người gửi nếu có thể.
-- Nêu rõ thay đổi đã thực hiện.
-- Liên kết release/issue.
-- Đo lại metric liên quan.
-- Nếu không làm, giải thích lý do và phương án khác.
-- Không để feedback biến mất trong backlog không owner.
+- Notify the submitter when possible.
+- Describe the changes made.
+- Link the release/issue.
+- Re-measure relevant metrics.
+- If declined, explain the rationale and alternatives.
+- Never let feedback disappear into an unowned backlog.
 
-### 17.5. Governance review cadence
+### 17.5. Governance Review Cadence
 
-Ví dụ cadence:
+Example cadence:
 
-| Nhịp | Hoạt động |
+| Cadence | Activity |
 |---|---|
-| Hằng tuần | Xem reliability, error và feedback critical |
-| Hai tuần/lần | Triage friction và review task funnel |
-| Hằng tháng | Review adoption, metadata quality và capability outcomes |
-| Hằng quý | Review privacy, retention, event taxonomy và platform roadmap |
-| Sau release lớn | So sánh baseline/cohort và xác minh outcome |
+| Weekly | Review reliability, errors, and critical feedback |
+| Bi-weekly | Triage friction and review task funnels |
+| Monthly | Review adoption, metadata quality, and capability outcomes |
+| Quarterly | Review privacy, retention, event taxonomy, and platform roadmap |
+| Post-major release | Compare baseline/cohorts and verify outcomes |
 
-Điều chỉnh theo quy mô tổ chức. Không tổ chức họp chỉ để đọc dashboard; mỗi review cần quyết định hoặc action owner.
+Adjust to organizational size. Never hold meetings solely to read dashboards aloud; every review must produce decisions or action owners.
 
-## 18. Đánh giá tác động sau cải tiến
+## 18. Measuring Post-Improvement Impact
 
-### 18.1. Baseline trước thay đổi
+### 18.1. Pre-Change Baseline
 
-Trước khi sửa:
+Before making changes:
 
-- Ghi metric definition.
-- Chọn time window.
-- Ghi cohort.
-- Kiểm tra event quality.
-- Ghi sample count.
-- Ghi release/version.
-- Ghi các thay đổi đồng thời.
+- Lock metric definitions.
+- Choose the time window.
+- Record the cohort.
+- Verify event quality.
+- Record sample counts.
+- Record release/version.
+- Note concurrent changes.
 
-### 18.2. So sánh trước và sau
+### 18.2. Before-and-After Comparison
 
-Ví dụ cải tiến Template:
+Example Template improvement:
 
-- Trước: 62% task hoàn tất.
-- Sau: 81% task hoàn tất.
-- Failure ở bước publish giảm.
-- Median time-to-repository giảm.
-- Permission denial không tăng.
+- Before: 62% task completion.
+- After: 81% task completion.
+- Publish-step failures decreased.
+- Median time-to-repository decreased.
+- Permission denials did not increase.
 
-Các số trên chỉ minh họa cách báo cáo; lab cần dùng số đo thật.
+Numbers above illustrate reporting style; lab exercises must use real measurements.
 
-### 18.3. Cohort rollout
+### 18.3. Cohort Rollout
 
-Với cải tiến lớn, có thể rollout cho một nhóm team trước, giữ nhóm so sánh nếu phù hợp và không làm giảm quyền truy cập cần thiết. Đo theo release ID và thời gian.
+For major improvements, roll out to an initial cohort of teams, retaining a comparison group where appropriate without degrading required access. Measure by release ID and time.
 
-Không ép nhóm control vào trải nghiệm lỗi hoặc giảm bảo mật. Thử nghiệm phải có guardrail và cách dừng.
+Never force a control group onto broken experiences or weakened security. Rollouts must have guardrails and stop mechanisms.
 
-### 18.4. Cẩn trọng khi kết luận causal
+### 18.4. Caution with Causal Claims
 
-Nếu adoption tăng sau một campaign onboarding, không thể tự động kết luận UX mới là nguyên nhân. Có thể đồng thời thay đổi team membership, training, release hoặc organizational policy.
+If adoption rises after an onboarding campaign, do not automatically credit the new UX alone. Team memberships, training, releases, or organizational policies may have changed concurrently.
 
-Ghi confounders và dùng cohort/time series phù hợp. Khi không đủ bằng chứng, gọi đó là correlation hoặc proxy, không tuyên bố causal impact.
+Document confounders and use appropriate cohorts or time series. When evidence is insufficient, report correlation or proxy signals rather than claiming causal impact.
 
-## 19. Event registry và dashboard ownership
+## 19. Event Registry and Dashboard Ownership
 
-### 19.1. Event registry mẫu
+### 19.1. Sample Event Registry
 
 | Event | Capability | Trigger | Owner | Data class |
 |---|---|---|---|---|
-| catalog.search_submitted | Catalog | User submit search | Catalog team | Internal |
+| catalog.search_submitted | Catalog | User submits search | Catalog team | Internal |
 | catalog.entity_opened | Catalog | Entity page opened | Catalog team | Internal |
 | template.task_started | Template | Task created | Scaffolder team | Internal |
 | template.task_completed | Template | Terminal success | Scaffolder team | Internal |
@@ -1127,242 +1127,241 @@ Ghi confounders và dùng cohort/time series phù hợp. Khi không đủ bằng
 | plugin.action_completed | Plugin | Backend confirms success | Plugin owner | Internal |
 | feedback.submitted | Feedback | Form accepted | Platform team | Confidential |
 
-Data class là ví dụ và cần mapping với classification của tổ chức.
+Data classes are illustrative and must align with organizational classification.
 
-### 19.2. Metric dictionary
+### 19.2. Metric Dictionary
 
-Mỗi metric cần:
+Each metric requires:
 
 - Name.
 - Definition/formula.
 - Numerator/denominator.
 - Time window.
 - Eligible population.
-- Source event.
-- Exclusion rule.
+- Source events.
+- Exclusion rules.
 - Owner.
 - Dashboard.
 - Known limitations.
 
-Không để hai dashboard tính active user theo hai định nghĩa khác nhau.
+Never let two dashboards compute "active users" using conflicting definitions.
 
-### 19.3. Dashboard ownership
+### 19.3. Dashboard Ownership
 
-Mỗi dashboard có owner và review cadence. Owner phải kiểm tra query, labels, data freshness và alert threshold. Khi event schema đổi, dashboard owner cần xác minh lại trước khi release.
+Every dashboard has an owner and review cadence. Owners must verify queries, labels, data freshness, and alert thresholds. Whenever event schemas change, dashboard owners must re-verify queries prior to release.
 
-## 20. Bài thực hành: đo adoption và feedback cho portal
+## 20. Lab Exercise: Measuring Portal Adoption and Feedback
 
-### Mục tiêu
+### Objective
 
-Thiết kế và triển khai measurement plan cho bốn capability: Software Catalog, Software Templates, TechDocs và một plugin DevOps. Người học phải định nghĩa event, instrument, xây dashboard, thu feedback và đề xuất một cải tiến có thể đo lại.
+Design and implement a measurement plan across four capabilities: Software Catalog, Software Templates, TechDocs, and one DevOps plugin. Learners must define events, instrument them, build a dashboard, gather feedback, and propose a re-measurable improvement.
 
-### Chuẩn bị
+### Preparation
 
-- Backstage lab có Catalog, Scaffolder và TechDocs.
-- Một plugin DevOps sandbox.
-- Analytics adapter hoặc event collector thử nghiệm.
-- Event registry.
-- Dashboard tool.
-- Survey/feedback form.
-- User/team test cohort.
-- Privacy/data classification policy.
-- Không dùng dữ liệu cá nhân hoặc credential production.
+- A Backstage lab with Catalog, Scaffolder, and TechDocs.
+- A sandbox DevOps plugin.
+- A test analytics adapter or event collector.
+- An event registry.
+- A dashboarding tool.
+- A survey/feedback form.
+- A test user/team cohort.
+- Privacy/data classification policies.
+- Never use personal data or production credentials.
 
-### Bước 1 — Viết measurement canvas
+### Step 1 — Write Measurement Canvases
 
-Cho từng capability, ghi:
+For each capability, document:
 
 - Target user.
 - Job-to-be-done.
 - Desired outcome.
 - Activation event.
 - Success event.
-- Failure/friction event.
-- Guardrail.
+- Failure/friction events.
+- Guardrails.
 - Owner.
 
-### Bước 2 — Định nghĩa event schema
+### Step 2 — Define Event Schemas
 
-Tạo event registry cho tối thiểu:
+Create an event registry covering at minimum:
 
-- catalog.search_submitted
-- catalog.entity_opened
-- template.task_started
-- template.task_completed
-- template.task_failed
-- techdocs.document_opened
-- plugin.view_opened
-- plugin.action_completed
-- feedback.submitted
+- `catalog.search_submitted`
+- `catalog.entity_opened`
+- `template.task_started`
+- `template.task_completed`
+- `template.task_failed`
+- `techdocs.document_opened`
+- `plugin.view_opened`
+- `plugin.action_completed`
+- `feedback.submitted`
 
-Với mỗi event, ghi schema version, timestamp, capability, environment, pseudonymous actor reference, outcome và correlation ID nếu cần.
+For each event, document schema version, timestamp, capability, environment, pseudonymous actor reference, outcome, and correlation ID where needed.
 
-### Bước 3 — Instrument
+### Step 3 — Instrument
 
-1. Thêm frontend event cho search/entity/page actions.
-2. Thêm backend event cho task/plugin terminal outcome.
-3. Gắn correlation ID.
-4. Deduplicate event retry.
-5. Redact query và payload.
-6. Kiểm tra event không phát trùng do React rerender.
-7. Xác minh event schema trong collector.
+1. Add frontend events for search/entity/page actions.
+2. Add backend events for task/plugin terminal outcomes.
+3. Attach correlation IDs.
+4. Deduplicate retry events.
+5. Redact queries and payloads.
+6. Verify events do not duplicate on React re-renders.
+7. Verify event schemas in the collector.
 
-### Bước 4 — Xây metric
+### Step 4 — Build Metrics
 
-Tạo ít nhất các metric:
+Implement at least these metrics:
 
 - Portal reach.
-- Catalog adoption và metadata completeness.
+- Catalog adoption and metadata completeness.
 - Template start-to-complete rate.
 - Template failure by step.
-- TechDocs unique readers và helpfulness.
-- Plugin action success và error rate.
+- TechDocs unique readers and helpfulness.
+- Plugin action success and error rates.
 - Time-to-value.
 - Feedback resolution time.
 
-Ghi rõ numerator, denominator, window và eligible population.
+Document numerators, denominators, windows, and eligible populations.
 
-### Bước 5 — Tạo dashboard
+### Step 5 — Build Dashboards
 
-Dashboard cần:
+Dashboards should include:
 
-- Overview theo capability.
-- Funnel cho Template.
-- Search effectiveness cho Catalog.
-- Freshness/helpfulness cho TechDocs.
-- Reliability/action outcome cho plugin.
-- Feedback categories và owner.
-- Data freshness và event ingestion health.
+- Overview by capability.
+- Template funnel.
+- Catalog search effectiveness.
+- TechDocs freshness/helpfulness.
+- Plugin reliability/action outcomes.
+- Feedback categories and owners.
+- Data freshness and event ingestion health.
 
-### Bước 6 — Thu feedback
+### Step 6 — Gather Feedback
 
-1. Thêm feedback form ngắn vào một capability.
-2. Tạo survey trung lập.
-3. Phỏng vấn một nhóm developer giả lập hoặc dùng task-based usability test.
-4. Redact thông tin nhạy cảm.
-5. Phân loại feedback.
-6. Gán owner và priority.
-7. Chọn một cải tiến.
+1. Add a brief feedback form to one capability.
+2. Create a neutral survey.
+3. Interview a simulated developer group or run a task-based usability test.
+4. Redact sensitive info.
+5. Classify feedback.
+6. Assign owners and priorities.
+7. Select one improvement.
 
-### Bước 7 — Đo lại sau cải tiến
+### Step 7 — Re-Measure After Improvement
 
-1. Ghi baseline.
-2. Triển khai cải tiến trên lab/cohort.
-3. Theo dõi metric trong cùng loại cửa sổ.
-4. So sánh outcome và guardrail.
-5. Ghi confounders.
-6. Kết luận cải tiến có đạt mục tiêu không.
-7. Đóng feedback loop với người gửi.
+1. Record the baseline.
+2. Deploy the improvement to the lab/cohort.
+3. Monitor metrics over an equivalent window.
+4. Compare outcomes and guardrails.
+5. Record confounders.
+6. Conclude whether the improvement met its goal.
+7. Close the feedback loop with submitters.
 
-### Bảng kết quả
+### Results Table
 
-| Capability | Activation event | Success event | Metric chính | Guardrail | Owner |
+| Capability | Activation event | Success event | Key metric | Guardrail | Owner |
 |---|---|---|---|---|---|
 | Catalog |  |  |  |  |  |
 | Templates |  |  |  |  |  |
 | TechDocs |  |  |  |  |  |
 | DevOps plugin |  |  |  |  |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao page view không phải outcome?
-- Làm thế nào chọn eligible population?
-- Event nào nên phát ở frontend và event nào phải phát ở backend?
-- Vì sao không nên gửi raw search query?
-- Làm sao phân biệt task abandoned và task vẫn đang chạy?
-- Vì sao template task success chưa chắc onboarding hoàn tất?
-- Metric nào thể hiện metadata completeness và freshness?
-- Làm sao đo TechDocs helpfulness mà không dùng thời gian trên trang đơn lẻ?
-- Plugin view và plugin action completion khác nhau thế nào?
-- Làm sao tránh event duplicate do retry hoặc component remount?
-- Khi nào cần pseudonymous actor ID và ai được re-identify?
-- Làm thế nào chứng minh một cải tiến gây ra outcome tốt hơn?
+- Why is a page view not an outcome?
+- How do you define the eligible population?
+- Which events belong in the frontend versus the backend?
+- Why should raw search queries not be stored?
+- How do you distinguish abandoned tasks from still-running tasks?
+- Why does template task success not guarantee complete onboarding?
+- Which metrics represent metadata completeness and freshness?
+- How do you measure TechDocs helpfulness beyond dwell time alone?
+- How do plugin view and plugin action completion differ?
+- How do you avoid duplicate events from retries or component remounts?
+- When are pseudonymous actor IDs needed, and who may re-identify them?
+- How do you demonstrate that an improvement caused a better outcome?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Có measurement canvas cho bốn capability.
-- Event taxonomy có tên và trigger definition rõ.
-- Event schema có version, owner và data classification.
-- Frontend/backend instrumentation phân biệt đúng.
-- Event không chứa secret hoặc PII không cần thiết.
-- Metric có numerator, denominator và eligible population.
-- Dashboard có breakdown phù hợp và data freshness.
-- Feedback có category, owner và lifecycle.
-- Có một cải tiến với baseline và post-change measurement.
-- Có ghi limitation, bias và confounders.
+- Measurement canvases exist for all four capabilities.
+- Event taxonomy has clear names and trigger definitions.
+- Event schemas include version, owner, and data classification.
+- Frontend/backend instrumentation is properly separated.
+- Events omit secrets and unnecessary PII.
+- Metrics specify numerators, denominators, and eligible populations.
+- Dashboards feature appropriate breakdowns and data freshness.
+- Feedback has categories, owners, and a lifecycle.
+- At least one improvement includes baseline and post-change measurements.
+- Limitations, biases, and confounders are documented.
 
-## 21. Troubleshooting telemetry và feedback
+## 21. Troubleshooting Telemetry and Feedback
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to verify |
 |---|---|---|
-| Page view cao bất thường | Duplicate route event hoặc bot | Event ID, source type, route lifecycle |
-| Template start nhiều nhưng success thấp | Backend step failure hoặc denominator sai | Scaffolder task state và step logs |
-| Event frontend có nhưng backend outcome thiếu | Request chưa tới backend hoặc collector drop | Correlation ID và ingestion lag |
-| Task success đếm gấp đôi | Retry/webhook duplicate | Task ID, event ID và deduplication |
-| Adoption giảm đột ngột | Login/identity mapping hoặc telemetry mất | Eligible population, auth event, collector health |
-| Search zero-result tăng | Catalog ingestion, permissions hoặc taxonomy | Catalog processing và filter |
-| TechDocs view cao nhưng helpfulness thấp | Nội dung không giải quyết task | Survey, interview và search refinement |
-| Plugin action success cao nhưng downstream không đổi | Backend event ghi quá sớm | Đối chiếu downstream terminal state |
-| Dashboard khác nhau giữa team | Metric definition/denominator không thống nhất | Metric dictionary và query |
-| Raw event chứa PII | Instrumentation/schema thiếu guardrail | Data scan, redaction và access review |
-| Feedback nhiều nhưng không có cải tiến | Không owner hoặc triage backlog | Feedback lifecycle và SLA |
-| Event trễ | Queue/collector backlog | Ingestion lag, retry và dead-letter queue |
+| Unusually high page views | Duplicate route events or bots | Event ID, source type, route lifecycle |
+| Many template starts, low success | Backend step failures or wrong denominator | Scaffolder task state and step logs |
+| Frontend events present, backend outcomes missing | Requests missed backend or collector dropped | Correlation ID and ingestion lag |
+| Task successes double-counted | Retries/webhook duplicates | Task ID, event ID, and deduplication |
+| Sudden adoption drop | Login/identity mapping or lost telemetry | Eligible population, auth events, collector health |
+| Rising search zero-results | Catalog ingestion, permissions, or taxonomy | Catalog processing and filters |
+| High TechDocs views, low helpfulness | Content fails to solve the task | Surveys, interviews, and search refinement |
+| High plugin action success, no downstream change | Backend emitted event too early | Cross-check downstream terminal state |
+| Dashboards disagree across teams | Divergent metric definitions/denominators | Metric dictionary and queries |
+| Raw events contain PII | Instrumentation/schema missing guardrails | Data scans, redaction, and access reviews |
+| High feedback volume, no improvements | Missing owners or triage backlog | Feedback lifecycle and SLAs |
+| Delayed events | Queue/collector backlog | Ingestion lag, retries, and dead-letter queues |
 
-## 22. Checklist quản trị feedback và usage
+## 22. Feedback and Usage Governance Checklist
 
-### Measurement design
+### Measurement Design
 
-- [ ] Mỗi capability có outcome và target user.
-- [ ] Activation và success event được định nghĩa.
-- [ ] Metric có numerator/denominator.
-- [ ] Eligible population được xác định.
-- [ ] Time window phù hợp với job-to-be-done.
-- [ ] Activity metric không bị dùng thay outcome.
+- [ ] Each capability has an outcome and target users.
+- [ ] Activation and success events are defined.
+- [ ] Metrics specify numerators/denominators.
+- [ ] Eligible populations are defined.
+- [ ] Time windows match jobs-to-be-done.
+- [ ] Activity metrics are not substituted for outcomes.
 
 ### Instrumentation
 
-- [ ] Event taxonomy có owner.
-- [ ] Schema có version.
-- [ ] Frontend event chỉ phát theo action/lifecycle rõ.
-- [ ] Backend event ghi terminal outcome.
-- [ ] Correlation ID không chứa secret.
-- [ ] Event có deduplication.
-- [ ] Bot/synthetic traffic được phân loại.
-- [ ] Data freshness được theo dõi.
+- [ ] Event taxonomy has owners.
+- [ ] Schemas are versioned.
+- [ ] Frontend events emit only on clear actions/lifecycles.
+- [ ] Backend events record terminal outcomes.
+- [ ] Correlation IDs contain no secrets.
+- [ ] Events are deduplicated.
+- [ ] Bot/synthetic traffic is classified.
+- [ ] Data freshness is monitored.
 
-### Capability metrics
+### Capability Metrics
 
 - [ ] Catalog adoption/search effectiveness/metadata quality.
-- [ ] Template funnel/task success/failure by step.
+- [ ] Template funnel/task success/failures by step.
 - [ ] TechDocs readership/helpfulness/freshness.
 - [ ] Plugin usage/action success/reliability.
-- [ ] Identity/access friction được đo riêng.
+- [ ] Identity/access friction measured separately.
 
-### Feedback operations
+### Feedback Operations
 
-- [ ] In-product feedback có context tối thiểu.
-- [ ] Survey trung lập và không gây fatigue.
-- [ ] Interview có consent và task scope.
-- [ ] Feedback được redacted và phân loại.
-- [ ] Mỗi issue có owner và trạng thái.
-- [ ] Có close-the-loop với người gửi.
+- [ ] In-product feedback includes minimal context.
+- [ ] Surveys are neutral and avoid fatigue.
+- [ ] Interviews have consent and task scope.
+- [ ] Feedback is redacted and categorized.
+- [ ] Every issue has an owner and status.
+- [ ] Loop is closed with submitters.
 
-### Privacy and governance
+### Privacy and Governance
 
-- [ ] Data minimization được áp dụng.
-- [ ] Pseudonymous IDs được quản lý.
-- [ ] Consent/transparency theo policy.
-- [ ] Raw event access giới hạn.
-- [ ] Feedback text có retention.
-- [ ] Export/re-identification có audit.
-- [ ] Metric dictionary và dashboard owner tồn tại.
-- [ ] Có cadence review và action log.
+- [ ] Data minimization is applied.
+- [ ] Pseudonymous IDs are governed.
+- [ ] Consent/transparency align with policy.
+- [ ] Raw event access is restricted.
+- [ ] Feedback text has retention limits.
+- [ ] Exports/re-identification are audited.
+- [ ] Metric dictionary and dashboard owners exist.
+- [ ] Review cadence and action logs are active.
 
-## 23. Tự đánh giá
+## 23. Self-Assessment
 
-Người học hoàn thành bài khi có thể giải thích cách đo một capability từ user job tới outcome, xác định event frontend/backend, tính metric có denominator phù hợp, thu nhận feedback an toàn và dùng bằng chứng để chọn một cải tiến.
+Learners complete this lesson when they can explain how to measure a capability from user job to outcome, separate frontend/backend events, calculate metrics with proper denominators, collect feedback safely, and use evidence to select an improvement.
 
-**Sai lầm cần tránh:** tối ưu page view; dùng toàn bộ nhân viên làm denominator; phát event trong React render; coi frontend click là task success; lưu raw query hoặc token; đếm retry thành nhiều completion; dùng thời gian trên trang làm thước đo duy nhất; trộn user activity với synthetic traffic; và thu feedback mà không có owner hoặc quy trình phản hồi.
+**Mistakes to avoid:** optimizing page views; using total headcount as the denominator; emitting events inside React renders; treating frontend clicks as task success; storing raw queries or tokens; counting retries as multiple completions; using time-on-page as the sole metric; mixing user activity with synthetic traffic; and collecting feedback without owners or response workflows.
 
-Kết quả cuối cùng là một vòng lặp quản trị nền tảng dựa trên bằng chứng: đo được ai sử dụng capability và họ hoàn thành công việc ra sao, hiểu được friction qua phản hồi, bảo vệ dữ liệu người dùng, ưu tiên cải tiến theo impact và xác minh thay đổi bằng metric sau release.
-
+The end result is an evidence-driven platform governance loop: measuring who uses each capability and how well they complete their work, uncovering friction through feedback, protecting user data, prioritizing improvements by impact, and verifying changes with post-release metrics.

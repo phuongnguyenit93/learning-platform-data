@@ -1,62 +1,62 @@
-# Thêm phiên bản hợp đồng mới và kiểm chứng client cũ vẫn hoạt động
+# Adding a New Contract Version and Verifying Legacy Clients Still Work
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Trong hệ thống doanh nghiệp dùng **Spring Web Services (Spring-WS)**, một dịch vụ SOAP có thể phục vụ nhiều ứng dụng được phát triển và triển khai độc lập. Khi muốn bổ sung trường dữ liệu hoặc quy trình mới, đội phát triển phải chứng minh rằng **client đã phát hành từ hợp đồng cũ vẫn gọi được dịch vụ sau khi nâng cấp**, không cần sinh lại mã JAXB hay cập nhật ứng dụng.
+In enterprise systems using **Spring Web Services (Spring-WS)**, a SOAP service often serves multiple independently developed and deployed applications. When adding new data fields or workflows, the development team must prove that **clients released against the old contract can still call the upgraded service** without regenerating JAXB classes or updating client applications.
 
-Bài thực hành thuộc chương **Thực hành tổng hợp**, kết hợp thiết kế hợp đồng theo hướng **contract-first**, XSD/WSDL, ánh xạ JAXB, endpoint Spring-WS, SOAP client, SOAP Fault, interceptor và kiểm thử tích hợp. Sau bài này, người học cần có khả năng:
+This lab belongs to the **Integrated Practice** chapter, combining **contract-first** design, XSD/WSDL, JAXB mapping, Spring-WS endpoints, SOAP clients, SOAP Faults, interceptors, and integration testing. After this lesson, learners will be able to:
 
-1. Xác định phần nào của XSD, WSDL và hành vi dịch vụ được xem là hợp đồng với client.
-2. Bổ sung hợp đồng v2 cùng tồn tại với v1 mà không phá vỡ đường đi của client cũ.
-3. Tổ chức namespace, endpoint và mã JAXB để hai phiên bản không ghi đè hoặc bắt nhầm thông điệp của nhau.
-4. Dùng **mã client v1 đã đóng băng trước khi nâng cấp** để kiểm thử tương thích ngược qua HTTP/SOAP thực tế.
-5. Xây dựng ma trận kiểm thử và tiêu chí chấp nhận đủ rõ để đưa vào CI/CD.
+1. Identify which parts of an XSD, WSDL, and service behavior form the client-facing contract.
+2. Add a v2 contract alongside v1 without breaking existing client paths.
+3. Organize namespaces, endpoints, and JAXB code so the two versions neither overwrite nor misroute each other's messages.
+4. Use a **v1 client binary/code frozen prior to the upgrade** to verify backward compatibility over real HTTP/SOAP.
+5. Build a test matrix and acceptance criteria clear enough for CI/CD integration.
 
-> **Phạm vi bài:** ví dụ dùng SOAP 1.1, Spring-WS và Java. Tên namespace, đường dẫn và lớp nghiệp vụ chỉ nhằm minh họa; khi triển khai phải đối chiếu với WSDL đang cung cấp cho các đối tác. Một hệ thống đã có WSDL v1 được công bố thì cần giữ nguyên hợp đồng đó thay vì thay bằng WSDL v1 mẫu trong bài.
+> **Scope note:** examples use SOAP 1.1, Spring-WS, and Java. Namespace URIs, paths, and domain classes are illustrative; in production, reconcile against the WSDLs already published to partners. If a system already has a published v1 WSDL, preserve that contract rather than replacing it with the sample v1 WSDL shown here.
 
-## 1. Bài toán: mở rộng API tra cứu khách hàng
+## 1. Problem Statement: Extending a Customer Lookup API
 
-Giả sử dịch vụ đã cung cấp thao tác **GetCustomer**: client gửi mã khách hàng, server trả về mã và tên hiển thị. Một đối tác đã sinh client Java/JAXB từ WSDL v1 và tích hợp ổn định. Yêu cầu mới là bổ sung **requestId** để đối soát giao dịch và **loyaltyTier** trong phản hồi.
+Suppose a service already provides the **GetCustomer** operation: the client sends a customer ID, and the server returns the ID and display name. A partner generated a Java/JAXB client from the v1 WSDL and is running stably in production. A new requirement asks to add **requestId** for transaction tracing and **loyaltyTier** in the response.
 
-Ta chọn chiến lược **hai hợp đồng song song**, phân biệt qua XML namespace:
+We choose a **side-by-side contract** strategy distinguished by XML namespace:
 
-| Thành phần | Hợp đồng v1 (đã phát hành) | Hợp đồng v2 (bổ sung) |
+| Component | Published v1 Contract | Added v2 Contract |
 |---|---|---|
 | Namespace | urn:example:customer:v1 | urn:example:customer:v2 |
-| Request | customerId | customerId, requestId (tùy chọn) |
-| Response | customerId, displayName | customerId, displayName, loyaltyTier (tùy chọn) |
-| Tài liệu WSDL | /ws/customer-v1.wsdl | /ws/customer-v2.wsdl |
-| Địa chỉ gửi SOAP | /ws | /ws |
-| Mã JAXB | package riêng cho v1 | package riêng cho v2 |
-| Đối tượng kiểm chứng | Client v1 đã đóng băng | Client v2 mới tạo |
+| Request | customerId | customerId, requestId (optional) |
+| Response | customerId, displayName | customerId, displayName, loyaltyTier (optional) |
+| WSDL document | /ws/customer-v1.wsdl | /ws/customer-v2.wsdl |
+| SOAP endpoint address | /ws | /ws |
+| JAXB classes | Dedicated v1 package | Dedicated v2 package |
+| Verification target | Frozen v1 client | Newly generated v2 client |
 
-Trong ví dụ, cả hai hợp đồng dùng chung địa chỉ HTTP **/ws**, còn Spring-WS định tuyến theo **QName của phần tử gốc trong SOAP Body** (gồm namespace và tên phần tử). Đây là một lựa chọn thiết kế hợp lệ; nếu hệ thống hiện hữu có địa chỉ endpoint, SOAPAction hoặc cấu hình WS-Addressing riêng thì phải bảo toàn các giá trị v1 đã công bố.
+In this example, both contracts share the HTTP endpoint **/ws**, while Spring-WS routes by **the QName of the root element inside the SOAP Body** (namespace plus element name). This is one valid design choice; if an existing system defines distinct endpoint URLs, `SOAPAction` values, or WS-Addressing configurations, preserve the published v1 values.
 
-**Điều kiện thành công quan trọng nhất:** client v1 đã biên dịch từ trước vẫn gửi request có namespace v1 và nhận response chỉ gồm các trường thuộc hợp đồng v1. Việc client mới đọc được trường v2 chưa đủ để chứng minh tương thích ngược.
+**Most critical success criterion:** a previously compiled v1 client still sends requests under the v1 namespace and receives responses containing only fields from the v1 contract. Merely confirming that a new client can read v2 fields does not prove backward compatibility.
 
-## 2. Xác định ranh giới tương thích trước khi sửa
+## 2. Defining Compatibility Boundaries Before Editing
 
-Khả năng tương thích không chỉ phụ thuộc vào việc Java có biên dịch được hay không. Một thay đổi có thể làm client cũ lỗi ở nhiều tầng:
+Compatibility does not depend solely on whether Java compiles. A change can break old clients across several layers:
 
-| Thay đổi | Rủi ro đối với client v1 |
+| Change | Risk to v1 Clients |
 |---|---|
-| Xóa/đổi tên phần tử hoặc thay namespace | JAXB cũ không còn nhận dạng được XML |
-| Thêm phần tử bắt buộc vào request v1 | Client cũ không thể tạo request hợp lệ |
-| Chèn trường mới vào response v1 | Client cũ có thể từ chối XML nếu bật XSD validation hoặc xử lý nghiêm ngặt |
-| Đổi thứ tự trường trong xs:sequence | Thông điệp cũ có thể bị coi là sai schema |
-| Đổi SOAPAction, binding hoặc SOAP 1.1 sang 1.2 | Client có thể bị lỗi định tuyến hoặc xử lý thông điệp |
-| Đổi URL, service/port QName, cơ chế xác thực | Client có thể không kết nối hoặc không xác thực được |
-| Đổi mã lỗi, SOAP Fault hoặc ý nghĩa trường | Client vẫn parse được nhưng xử lý nghiệp vụ sai |
+| Removing/renaming elements or changing namespace | Legacy JAXB can no longer recognize the XML |
+| Adding a mandatory element to the v1 request | Legacy clients cannot produce valid requests |
+| Inserting a new field into the v1 response | Legacy clients may reject the XML if XSD validation or strict parsing is enabled |
+| Reordering fields inside xs:sequence | Legacy messages may fail schema validation |
+| Changing SOAPAction, binding, or SOAP 1.1 to 1.2 | Clients may hit routing or message-processing failures |
+| Changing URL, service/port QName, or auth mechanism | Clients may fail to connect or authenticate |
+| Changing error codes, SOAP Faults, or field semantics | Clients still parse XML yet misbehave in business logic |
 
-**Nguyên tắc:** đã công bố v1 thì xem QName của phần tử, XSD v1, thông tin WSDL/binding, địa chỉ mà client thực sự sử dụng, chính sách bảo mật và hành vi nghiệp vụ là một cam kết tương thích. Đặt trường mới là **minOccurs="0"** có thể giúp mở rộng trong một số tình huống, nhưng không tự động bảo đảm mọi client cũ chấp nhận response có trường mới.
+**Rule of thumb:** once v1 is published, treat element QNames, v1 XSD, WSDL/binding details, the URL clients actually call, security policies, and business semantics as a compatibility commitment. Making a new field **minOccurs="0"** can help in certain incremental extensions, yet it does not automatically guarantee all legacy clients accept responses carrying new fields.
 
-Trước khi bắt tay vào v2, lưu bộ mốc kiểm chứng gồm WSDL v1 và mọi XSD được import/include, một request/response SOAP v1 hợp lệ, cách tạo client v1, thông số kết nối và kết quả chạy client v1 trên bản server hiện tại. Giữ mã client đã sinh từ bộ WSDL này trong một module hoặc test fixture riêng; **không sinh lại client v1 từ source mới trong lúc kiểm thử tương thích**.
+Before starting v2, archive a verification baseline containing the v1 WSDL and all imported/included XSDs, a valid v1 SOAP request/response pair, client generation instructions, connection parameters, and live test output from the v1 client against the current server. Keep the client code generated from this WSDL in a separate module or test fixture; **never regenerate the v1 client from new sources during compatibility testing**.
 
-## 3. Thiết kế XSD v1 và v2
+## 3. Designing v1 and v2 XSDs
 
-### 3.1. Đóng băng schema v1
+### 3.1. Freezing the v1 Schema
 
-Ví dụ dưới đây minh họa hình dạng XSD v1 đã phát hành, không phải chỉ thị sửa schema đang chạy:
+The snippet below illustrates the shape of the already-published v1 XSD, not an instruction to alter an existing live schema:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -85,11 +85,11 @@ Ví dụ dưới đây minh họa hình dạng XSD v1 đã phát hành, không p
 </xs:schema>
 ~~~
 
-Giả sử file đã được công bố là **xsd/customer-v1.xsd**. Sau nâng cấp, giữ nguyên schema này, kể cả namespace, tên phần tử, kiểu dữ liệu, thứ tự trong xs:sequence và yêu cầu minOccurs/maxOccurs.
+Assume the published file is **xsd/customer-v1.xsd**. After the upgrade, keep this schema untouched, including its namespace, element names, data types, `xs:sequence` order, and `minOccurs`/`maxOccurs` constraints.
 
-### 3.2. Tạo schema mới cho v2
+### 3.2. Creating a New Schema for v2
 
-Tạo **xsd/customer-v2.xsd** với namespace mới. Ta giữ ý nghĩa của các trường cũ, thêm trường mở rộng ở cuối mỗi chuỗi và cho phép bỏ qua khi không dùng:
+Create **xsd/customer-v2.xsd** with a new namespace. Preserve the semantics of legacy fields, append new fields at the end of each sequence, and allow omitting them when unused:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -122,13 +122,13 @@ Tạo **xsd/customer-v2.xsd** với namespace mới. Ta giữ ý nghĩa của c�
 </xs:schema>
 ~~~
 
-Các phần tử gốc dùng **anonymous complex type** trong ví dụ, nên công cụ JAXB/XJC thông thường sinh lớp gốc tương ứng có thể marshal/unmarshal trực tiếp. Nếu schema của dự án định nghĩa global element trỏ tới named complex type, JAXB có thể sinh **JAXBElement** và **ObjectFactory**; khi đó phải điều chỉnh chữ ký endpoint/client theo kết quả sinh mã thực tế.
+The root elements in this example use **anonymous complex types**, so standard JAXB/XJC tooling generates root classes that can be marshalled/unmarshalled directly. If your project's schema defines global elements referencing named complex types, JAXB may emit **JAXBElement** and **ObjectFactory**; adjust endpoint and client signatures to match the actual generated classes.
 
-**Lưu ý:** minOccurs="0" chỉ cho phép *bỏ qua* trường trong v2. Việc v1 client vẫn chạy đến từ việc server tiếp tục hỗ trợ **hợp đồng v1 nguyên vẹn**, chứ không phải vì v2 có các trường tùy chọn.
+**Note:** `minOccurs="0"` only allows *omitting* fields within v2. A v1 client keeps working because the server continues to honor the **intact v1 contract**, not because v2 has optional fields.
 
-## 4. Công bố hai WSDL và tách mã JAXB
+## 4. Publishing Two WSDLs and Separating JAXB Code
 
-Với Spring-WS, có thể dùng **DefaultWsdl11Definition** để tạo WSDL từ XSD. Ví dụ cấu hình tối giản sau giả định ứng dụng chưa đăng ký **MessageDispatcherServlet** ở nơi khác:
+In Spring-WS, **DefaultWsdl11Definition** can publish a WSDL from an XSD. The minimal configuration below assumes the application does not register **MessageDispatcherServlet** elsewhere:
 
 ~~~java
 @Configuration
@@ -182,22 +182,22 @@ public class CustomerWsConfiguration {
 }
 ~~~
 
-Các import thuộc Spring Framework, Spring Boot và Spring-WS được lược bỏ để tập trung vào cơ chế. Trong dự án đã dùng Spring Boot auto-configuration cho servlet, tái sử dụng cấu hình hiện có để tránh đăng ký hai servlet. Với cấu hình minh họa, WSDL thường được truy cập qua **/ws/customer-v1.wsdl** và **/ws/customer-v2.wsdl**.
+Imports from Spring Framework, Spring Boot, and Spring-WS are omitted to highlight the mechanism. In projects using Spring Boot's servlet auto-configuration, reuse the existing setup to avoid registering two servlets. With the configuration above, the WSDLs are typically reachable at **/ws/customer-v1.wsdl** and **/ws/customer-v2.wsdl**.
 
-Nếu WSDL v1 đang được cung cấp dưới dạng **WSDL tĩnh** hoặc được tùy biến binding, SOAPAction, service/port, địa chỉ hay policy, hãy giữ nguyên tài liệu và cách publish v1 đó; chỉ thêm cách publish v2 tương ứng. Việc tái sinh WSDL v1 bằng cấu hình mới có thể vô tình làm thay đổi hợp đồng dù XSD không đổi.
+If the v1 WSDL is currently served as a **static WSDL** or has customized bindings, SOAPAction values, service/port names, addresses, or policies, keep that v1 artifact and publication mechanism untouched and add only the corresponding v2 publication. Regenerating the v1 WSDL with new settings can unintentionally alter the contract even when the XSD is unchanged.
 
-Cấu hình sinh JAXB phải dùng **hai bộ nguồn và hai package tách biệt**, ví dụ:
+JAXB code generation must use **two separate source configs and target packages**, for example:
 
-| Đầu vào sinh mã | Package đầu ra |
+| Codegen Input | Output Package |
 |---|---|
 | customer-v1.xsd | com.example.soap.v1 |
 | customer-v2.xsd | com.example.soap.v2 |
 
-Không sinh v2 vào package v1, vì hai schema đều có phần tử **GetCustomerRequest** và **GetCustomerResponse**. Đối với kiểm thử tương thích, giữ thêm artifact client cũ riêng (ví dụ package **legacy.v1**) được tạo từ WSDL v1 trước khi sửa server; đây mới là phép kiểm chứng độc lập với mã mới.
+Never generate v2 into the v1 package because both schemas declare **GetCustomerRequest** and **GetCustomerResponse**. For compatibility testing, keep a separate legacy client artifact (for example in package **legacy.v1**) generated from the v1 WSDL before modifying the server; that provides verification independent of the new code.
 
-## 5. Xây dựng endpoint phục vụ đồng thời hai phiên bản
+## 5. Building an Endpoint Serving Both Versions Concurrently
 
-Spring-WS có thể chọn phương thức xử lý dựa trên **@PayloadRoot**. Hai phương thức có cùng localPart vẫn khác nhau vì namespace:
+Spring-WS selects handler methods using **@PayloadRoot**. Two methods sharing the same localPart remain distinct because of their namespaces:
 
 ~~~java
 @Endpoint
@@ -233,29 +233,29 @@ public class CustomerEndpoint {
         response.setCustomerId(customer.id());
         response.setDisplayName(customer.displayName());
         response.setLoyaltyTier(customer.loyaltyTier());
-        // requestId có thể được ghi vào log tương quan theo chính sách hệ thống.
+        // requestId can be recorded in correlation logs per system policy.
         return response;
     }
 }
 
-// Ví dụ mô hình nghiệp vụ chung cho hai phiên bản:
+// Example shared domain model for both versions:
 record Customer(String id, String displayName, String loyaltyTier) {}
 interface CustomerRepository {
     Customer findById(String customerId);
 }
 ~~~
 
-Đoạn mã giả định ứng dụng đã cung cấp bean triển khai CustomerRepository và đã cấu hình marshaller/unmarshaller JAXB cho hai namespace; tên package cần khớp với kết quả XJC thực tế.
+This snippet assumes the application provides a CustomerRepository bean and configures JAXB marshalling/unmarshalling for both namespaces; package names must match actual XJC output.
 
-Hai endpoint dùng chung tầng nghiệp vụ, nhưng **mỗi phiên bản tự xây response từ lớp JAXB riêng**. Vì vậy response v1 không chứa trường loyaltyTier, trong khi response v2 có thể chứa trường đó. Không trả thẳng đối tượng v2 rồi hy vọng JAXB cũ bỏ qua phần XML mở rộng.
+Both endpoints share the business layer, yet **each version constructs its response from its own JAXB classes**. Therefore, v1 responses never contain loyaltyTier, whereas v2 responses can include it. Never return a v2 object directly and hope legacy JAXB ignores the extra XML elements.
 
-Khi dùng schema validation interceptor, phải bảo đảm thông điệp v1 được kiểm tra bằng schema v1 và thông điệp v2 bằng schema v2. Nếu cấu hình một interceptor validate mọi request bằng XSD v1, request v2 sẽ bị từ chối dù endpoint v2 đã đăng ký. Hãy định tuyến validation theo phiên bản hoặc kiểm tra cả hai QName/schema theo thiết kế của dự án.
+When using a schema-validating interceptor, ensure v1 messages validate against the v1 schema and v2 messages validate against the v2 schema. If a single interceptor validates every request against the v1 XSD, v2 requests will be rejected even when the v2 endpoint is registered. Route validation by version or load a combined/schema-set configuration according to your project's design.
 
-## 6. Kiểm tra bằng SOAP request/response thực tế
+## 6. Testing with Live SOAP Requests and Responses
 
-### 6.1. Request của client cũ
+### 6.1. Legacy Client Request
 
-Client v1 tiếp tục gửi phần tử gốc thuộc namespace v1:
+A v1 client continues sending a root element in the v1 namespace:
 
 ~~~xml
 <soapenv:Envelope
@@ -270,7 +270,7 @@ Client v1 tiếp tục gửi phần tử gốc thuộc namespace v1:
 </soapenv:Envelope>
 ~~~
 
-Response mà client v1 nhận được phải tiếp tục khớp với schema v1:
+The response received by the v1 client must continue matching the v1 schema:
 
 ~~~xml
 <soapenv:Envelope
@@ -285,9 +285,9 @@ Response mà client v1 nhận được phải tiếp tục khớp với schema v
 </soapenv:Envelope>
 ~~~
 
-### 6.2. Request của client mới
+### 6.2. New Client Request
 
-Client v2 dùng namespace mới và có thể cung cấp requestId:
+A v2 client uses the new namespace and may supply requestId:
 
 ~~~xml
 <soapenv:Envelope
@@ -302,7 +302,7 @@ Client v2 dùng namespace mới và có thể cung cấp requestId:
 </soapenv:Envelope>
 ~~~
 
-Phản hồi v2 có thể chứa loyaltyTier:
+The v2 response may include loyaltyTier:
 
 ~~~xml
 <soapenv:Envelope
@@ -318,15 +318,15 @@ Phản hồi v2 có thể chứa loyaltyTier:
 </soapenv:Envelope>
 ~~~
 
-Trong ví dụ, phần Body là yếu tố Spring-WS dùng để ánh xạ endpoint. Nếu client tích hợp thực tế yêu cầu SOAPAction, WS-Addressing, token bảo mật hoặc chữ ký số thì phải đưa các header tương ứng vào bộ fixture, không chỉ so sánh SOAP Body.
+In this example, Spring-WS routes solely on the Body. If live integration clients require `SOAPAction`, WS-Addressing, security tokens, or digital signatures, include those headers in the test fixtures rather than comparing only the SOAP Body.
 
-## 7. Viết kiểm thử chứng minh client v1 thực sự còn hoạt động
+## 7. Writing Tests Proving the v1 Client Still Works
 
-### 7.1. Phép kiểm chứng quyết định: chạy binary/client v1 đã đóng băng
+### 7.1. The Decisive Check: Running the Frozen v1 Client/Binary
 
-Một bài test chỉ tạo request bằng lớp **com.example.soap.v1** mới sinh từ source hiện tại có thể bỏ sót lỗi tương thích, bởi cả server lẫn client đều vô tình thay đổi cùng lúc. Hãy dùng thư viện **legacy.v1** được biên dịch trước khi phát triển v2 và triển khai test qua HTTP với server mới.
+A test that constructs requests using `com.example.soap.v1` classes freshly generated from current sources can miss compatibility regressions if both server and client accidentally shifted together. Use the **legacy.v1** artifact compiled before v2 development began and execute tests over HTTP against the upgraded server.
 
-Ví dụ JUnit 5 và Spring Boot 3 (giả định dữ liệu thử nghiệm **C-001** luôn tồn tại):
+JUnit 5 and Spring Boot 3 example (assuming test record **C-001** exists):
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -386,68 +386,68 @@ class CustomerContractCompatibilityIT {
 }
 ~~~
 
-Ví dụ lược bỏ import. Sử dụng **org.springframework.boot.test.web.server.LocalServerPort** trên Spring Boot 3; điều chỉnh namespace/import khi dự án dùng phiên bản khác. Đối với JAXB schema thực tế sinh JAXBElement thay vì @XmlRootElement, hãy dùng ObjectFactory để bọc request và unwrap response. Artifact legacy.v1 phải được tạo từ **WSDL v1 cũ đã lưu**, không phụ thuộc kết quả sinh mã từ v2.
+Imports are omitted. Use **org.springframework.boot.test.web.server.LocalServerPort** on Spring Boot 3; adjust package/imports if your project targets another version. When real schemas cause JAXB to generate JAXBElement instead of `@XmlRootElement`, use `ObjectFactory` to wrap requests and unwrap responses. The `legacy.v1` artifact must be generated from the **archived original v1 WSDL**, completely independent of v2 code generation.
 
-Nếu mục tiêu là kiểm chứng tương thích nhị phân, chạy thêm **ứng dụng client v1 đã build trước nâng cấp** với classpath cũ, không build lại; test dùng source cũ nhưng biên dịch mới vẫn chưa kiểm soát được mọi lỗi tương thích ở mức binary và cấu hình runtime.
+If binary compatibility is the goal, also run the **pre-upgrade built v1 client application** against its original classpath without rebuilding; recompiling old source still cannot catch all binary-level or runtime configuration incompatibilities.
 
-### 7.2. Kiểm tra WSDL/schema và các trường hợp âm
+### 7.2. Checking WSDL/Schemas and Negative Cases
 
-Cần kết hợp test client ở trên với kiểm tra hợp đồng XML:
+Pair the client tests above with XML contract checks:
 
-- **WSDL v1:** so sánh với bản gốc đã lưu các QName của service, port, portType, operation, message, binding, SOAPAction, location URI và XSD import. Nếu WSDL động viết lại host theo môi trường, chuẩn hóa phần host trước khi so sánh; không bỏ qua thay đổi thực sự của contract.
-- **XSD v1:** xác nhận QName, kiểu, số lần xuất hiện và thứ tự phần tử không đổi; validate request và response v1 mẫu bằng schema v1.
-- **XSD v2:** validate request v2 cả khi có và khi không có requestId; validate response v2 cả khi có và khi không có loyaltyTier.
-- **Client v1:** gọi qua transport và middleware thực tế (proxy, authentication, WS-Security nếu có); xác nhận dữ liệu nghiệp vụ và SOAP Fault quan trọng có cùng ý nghĩa như trước.
-- **Client v2:** xác nhận trường mới được marshal/unmarshal đúng, dữ liệu chung nhất quán với v1.
-- **Thông điệp lỗi:** gửi phần tử gốc với namespace không được khai báo hoặc payload sai schema, xác nhận dịch vụ trả lỗi có kiểm soát thay vì định tuyến nhầm. Tình huống chỉ phát sinh SOAP Fault khi ứng dụng/interceptor được cấu hình xử lý tương ứng; không giả định mọi lỗi đều tự động thành SOAP Fault.
+- **v1 WSDL:** diff against the saved original for service, port, portType, operation, message, binding QNames, `SOAPAction`, location URI, and XSD imports. If dynamic WSDLs rewrite the host per environment, normalize only the host before diffing; never ignore actual contract changes.
+- **v1 XSD:** confirm QNames, types, cardinalities, and element order are unchanged; validate sample v1 requests and responses against the v1 schema.
+- **v2 XSD:** validate v2 requests both with and without `requestId`; validate v2 responses both with and without `loyaltyTier`.
+- **v1 Client:** call through real transport and middleware (proxies, authentication, WS-Security if enabled); confirm business data and critical SOAP Faults retain their original semantics.
+- **v2 Client:** confirm new fields marshal/unmarshal cleanly and shared fields stay consistent with v1.
+- **Error messages:** send a root element with an undeclared namespace or schema-invalid payload, verifying the service returns a controlled error rather than misrouting. A SOAP Fault is emitted only when the application/interceptor is configured to handle that failure mode; never assume every failure automatically produces a SOAP Fault.
 
-Có thể dùng **MockWebServiceClient** để test mapping/validation ở tầng Spring-WS, đồng thời duy trì test qua HTTP với client v1 thật. Mock test đơn lẻ không chứng minh WSDL được publish đúng URL, cấu hình transport, chứng chỉ hay WS-Security tương thích.
+You can use **MockWebServiceClient** to test Spring-WS mapping and validation, while keeping HTTP tests against the real v1 client. Mock tests alone cannot prove the WSDL is published at the right URL, nor that transport, certificates, or WS-Security settings remain compatible.
 
-### 7.3. Ma trận kiểm thử tối thiểu
+### 7.3. Minimum Test Matrix
 
-| Trường hợp | Client và payload | Kết quả cần đạt |
+| Case | Client and Payload | Expected Result |
 |---|---|---|
-| C1 | Client v1 đóng băng → server đã nâng cấp, namespace v1 | PASS; phản hồi đúng XSD v1, không cần thay thư viện client |
-| C2 | Client v2 → server đã nâng cấp, namespace v2 | PASS; đọc được loyaltyTier |
-| C3 | Client v2 không gửi requestId | PASS nếu phù hợp với XSD v2; requestId là tùy chọn |
-| C4 | Request v1 thiếu customerId | Bị phát hiện bởi bước validation theo schema v1 |
-| C5 | Request có namespace không hỗ trợ | Không được chuyển nhầm vào endpoint v1/v2; có phản hồi lỗi nhất quán |
-| C6 | Client v1 bật strict XSD validation với response v1 | PASS; response không bị trộn trường của v2 |
-| C7 | Client v1 gọi qua cấu hình auth/WS-Security đã dùng trước nâng cấp | PASS; chữ ký, token, chứng chỉ và policy phù hợp |
-| C8 | WSDL v1 và XSD v1 trước/sau nâng cấp | Không có thay đổi phá hợp đồng |
+| C1 | Frozen v1 client → upgraded server, v1 namespace | PASS; response conforms to v1 XSD, no client library change required |
+| C2 | v2 client → upgraded server, v2 namespace | PASS; reads `loyaltyTier` |
+| C3 | v2 client omits `requestId` | PASS per v2 XSD; `requestId` is optional |
+| C4 | v1 request missing `customerId` | Rejected by v1 schema validation |
+| C5 | Request with unsupported namespace | Not misrouted to v1/v2 endpoints; consistent error response |
+| C6 | v1 client with strict XSD validation on v1 response | PASS; response contains no leaked v2 fields |
+| C7 | v1 client using pre-upgrade auth/WS-Security setup | PASS; signatures, tokens, certificates, and policies remain compatible |
+| C8 | v1 WSDL and v1 XSD before/after upgrade | Zero contract-breaking changes |
 
-Nếu dịch vụ cung cấp nhiều thao tác hoặc nhiều đối tác, mở rộng ma trận cho **mọi operation v1** và ít nhất một bộ fixture đặc trưng cho từng client, gồm cả tình huống lỗi nghiệp vụ. Một test GetCustomer thành công không đại diện cho toàn bộ hợp đồng.
+If the service exposes multiple operations or serves multiple partners, expand the matrix to cover **every v1 operation** and at least one representative fixture per client, including business fault cases. One passing `GetCustomer` test does not cover the whole contract.
 
-## 8. Phân tích lỗi thường gặp khi triển khai song song
+## 8. Troubleshooting Common Parallel-Deployment Failures
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Diagnose |
 |---|---|---|
-| Client v1 bị lỗi unmarshal sau nâng cấp | Server trả response v2 cho request v1; QName/schema bị đổi | Capture SOAP Body và đối chiếu namespace, XSD v1 |
-| Nhận lỗi không tìm thấy endpoint | @PayloadRoot sai namespace/localPart; interceptor xử lý sai | In QName thực tế của payload và kiểm tra mapping |
-| Client v2 gọi được endpoint nhưng bị lỗi validation | Cấu hình XSD interceptor chỉ chấp nhận v1 | Kiểm tra schema áp dụng theo phiên bản |
-| JAXB sinh trùng lớp hoặc ghi đè | Cùng package/output directory cho v1 và v2 | Tách tác vụ sinh mã và package |
-| /ws/customer-v1.wsdl thay đổi sau nâng cấp | Vô tình tái sinh WSDL v1 với port/binding mới | So sánh snapshot WSDL v1 đã đóng băng |
-| SOAP Body đúng nhưng client cũ vẫn lỗi | SOAPAction, auth, WS-Security, certificate hoặc HTTP endpoint đã đổi | Kiểm thử qua đường kết nối thực tế và đối chiếu header/policy |
-| Client parse được nhưng dữ liệu sai | v1 và v2 dùng quy tắc nghiệp vụ không nhất quán | So sánh bất biến nghiệp vụ và test dữ liệu biên |
+| v1 client fails unmarshalling after upgrade | Server returns v2 response for v1 request; QName/schema changed | Capture the SOAP Body and check namespace and v1 XSD |
+| Endpoint-not-found error | Wrong namespace/localPart in `@PayloadRoot`; misconfigured interceptor | Log the actual payload QName and inspect mappings |
+| v2 client hits endpoint but fails validation | XSD interceptor is configured only with v1 | Verify per-version schema selection |
+| JAXB classes collide or overwrite each other | Same package/output directory for v1 and v2 | Separate codegen tasks and target packages |
+| `/ws/customer-v1.wsdl` changed after upgrade | v1 WSDL accidentally regenerated with new ports/bindings | Diff against the frozen v1 WSDL snapshot |
+| SOAP Body is valid yet legacy client still fails | `SOAPAction`, auth, WS-Security, certificate, or HTTP endpoint changed | Test over live connection and compare headers/policies |
+| Client parses XML yet receives wrong business data | Inconsistent business rules between v1 and v2 | Compare domain invariants and run boundary data tests |
 
-Nếu hệ thống ký XML bằng WS-Security, cần kiểm tra chữ ký trên thông điệp thực tế, namespace, thuật toán được chấp nhận, timestamp và chuỗi chứng chỉ. Thay đổi cấu trúc Body hoặc policy có thể làm chữ ký xác minh thất bại ngay cả khi schema mới hợp lệ. Với SOAP Fault, hãy giữ nguyên các fault code/detail mà client cũ đang dựa vào, hoặc bổ sung ánh xạ tương thích có chủ đích.
+If XML messages are signed via WS-Security, verify live signatures, namespaces, accepted algorithms, timestamps, and certificate chains. Altering Body structure or policies can break signature verification even when a new schema is valid. For SOAP Faults, preserve the fault codes/details that legacy clients rely on, or add explicit compatibility mappings.
 
-## 9. Quy trình phát hành và tiêu chí nghiệm thu
+## 9. Release Process and Acceptance Criteria
 
-Áp dụng trình tự sau cho một thay đổi contract-first:
+Follow this sequence for a contract-first change:
 
-1. **Chụp baseline v1:** lưu WSDL/XSD, request/response và bản client v1 đang hoạt động; ghi nhận điểm kết nối, SOAPAction, security policy.
-2. **Thêm v2 độc lập:** tạo XSD/WSDL v2, package JAXB mới và endpoint mapping theo QName; giữ nguyên cấu hình phục vụ v1.
-3. **Chạy kiểm thử cục bộ:** validate XSD, test endpoint và chạy client v1 cũ trên server mới trước khi đưa phiên bản mới cho đối tác.
-4. **Kiểm thử trên môi trường tích hợp:** xác minh địa chỉ publish, proxy, xác thực, SOAP Fault, logging và WS-Security với cấu hình gần production.
-5. **Triển khai và giám sát:** theo dõi lưu lượng v1/v2, tỷ lệ lỗi SOAP Fault, lỗi unmarshal, độ trễ và tình trạng kết nối của các client cũ. Chỉ lên kế hoạch ngừng v1 sau khi có thỏa thuận di chuyển rõ ràng với từng đối tác.
+1. **Capture v1 baseline:** archive the v1 WSDL/XSD, sample requests/responses, and a working v1 client; record endpoint URLs, `SOAPAction`, and security policies.
+2. **Add v2 independently:** create v2 XSD/WSDL, a new JAXB package, and QName-based endpoint mappings; leave v1 serving configuration untouched.
+3. **Run local tests:** validate XSDs, test endpoints, and run the frozen v1 client against the upgraded server before sharing v2 with partners.
+4. **Verify in integration environment:** validate published URLs, proxies, authentication, SOAP Faults, logging, and WS-Security in a production-like setup.
+5. **Deploy and monitor:** track v1/v2 traffic, SOAP Fault rates, unmarshalling errors, latency, and legacy client health. Schedule v1 retirement only after explicit migration agreements with every partner.
 
-Một đợt nâng cấp được xem là **đạt** khi đáp ứng đồng thời:
+An upgrade is **accepted** only when all of the following hold:
 
-- WSDL/XSD v1 và những đặc tính kết nối đã cam kết với đối tác vẫn tương thích.
-- Binary/client v1 cũ gọi được bản server mới qua đường kết nối thực tế, nhận đúng response v1 và xử lý lỗi như trước.
-- Client v2 dùng được phần mở rộng và không ảnh hưởng định tuyến, validation hay bảo mật của v1.
-- Ma trận C1–C8 chạy đạt, được tự động hóa trong pipeline phù hợp với dự án.
-- Có thể quay về bản triển khai trước hoặc tắt endpoint v2 mà không phải thay đổi client v1.
+- v1 WSDL/XSD and all partner-committed connection attributes remain compatible.
+- Legacy v1 client/binary calls the upgraded server over the real transport, receives valid v1 responses, and handles errors identically.
+- v2 clients can use the new extensions without affecting v1 routing, validation, or security.
+- Test matrix C1–C8 passes and is automated in the project's CI pipeline.
+- Rollback to the prior deployment or disabling the v2 endpoint is possible without modifying v1 clients.
 
-**Bài tập mở rộng:** bổ sung thao tác cập nhật khách hàng vào cả hai WSDL, giữ chính sách SOAP Fault v1 ổn định, rồi chạy cùng ma trận với client v1 được sinh trước khi bổ sung thao tác. Thử cố ý đổi namespace v1 hoặc thêm trường bắt buộc vào request v1 để quan sát test nào phát hiện lỗi, sau đó khôi phục hợp đồng và xác nhận toàn bộ bộ kiểm thử trở lại trạng thái đạt.
+**Extension exercise:** add an update-customer operation to both WSDLs while keeping v1 SOAP Fault policies stable, then run the same matrix using a v1 client generated before adding the new operation. Intentionally alter the v1 namespace or add a required field to the v1 request to see which tests catch the regression, then restore the contract and confirm all tests pass again.

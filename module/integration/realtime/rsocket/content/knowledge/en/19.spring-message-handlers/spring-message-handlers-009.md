@@ -1,58 +1,58 @@
-# Kiểm tra dữ liệu đầu vào và xử lý lỗi giải mã
+# Validating Input Data and Handling Decoding Errors
 
-Một RSocket request chỉ nên đi vào logic nghiệp vụ sau khi server đã giải mã payload thành đúng kiểu dữ liệu và kiểm tra các điều kiện đầu vào. Với Spring RSocket, quá trình này thường diễn ra trước khi thân phương thức `@MessageMapping` được gọi: framework chọn decoder theo cấu hình MIME type, chuyển byte thành object Java, áp dụng Bean Validation nếu được khai báo, rồi mới chuyển object cho handler.
+An RSocket request should enter business logic only after the server has decoded the payload into the expected data type and validated input conditions. In Spring RSocket, this process usually happens before the body of the `@MessageMapping` method is invoked: the framework selects a decoder based on the MIME type configuration, converts bytes into a Java object, applies Bean Validation if declared, and then passes the object to the handler.
 
-Vì vậy cần phân biệt lỗi giải mã, lỗi validation và lỗi nghiệp vụ. Mỗi loại xuất hiện ở một giai đoạn khác nhau, có cách xử lý và phản hồi khác nhau. Nếu gom tất cả thành một exception chung hoặc chỉ dùng `try/catch` trong thân handler, một số lỗi sẽ không được xử lý ở nơi dự kiến.
+Therefore, it is essential to distinguish decoding errors, validation errors, and business errors. Each type occurs at a different stage, with different handling and response strategies. If all of them are collapsed into a single generic exception or only handled with a `try/catch` inside the handler body, some errors will not be caught where expected.
 
-## 1. Đường đi của payload tới `@MessageMapping`
+## 1. Path of a Payload to `@MessageMapping`
 
-Một request RSocket có vùng data và có thể có metadata. Data MIME type và metadata MIME type được thống nhất khi thiết lập kết nối; Spring dùng `RSocketStrategies` để chọn encoder/decoder phù hợp.
+An RSocket request has a data region and may have metadata. The data MIME type and metadata MIME type are negotiated during connection setup; Spring uses `RSocketStrategies` to select matching encoders/decoders.
 
-Đường đi của một request điển hình:
+Path of a typical request:
 
 ```text
 RSocket frame
      |
      v
-Tách data và metadata
+Separate data and metadata
      |
      v
-Đọc route / tìm @MessageMapping
+Read route / locate @MessageMapping
      |
      v
-Chọn Decoder theo MIME type và kiểu tham số
+Select Decoder by MIME type and parameter type
      |
      v
-Chuyển byte thành DTO Java
+Convert bytes into Java DTO
      |
      v
 Bean Validation (@Valid / @Validated)
      |
      v
-Gọi thân phương thức @MessageMapping
+Invoke @MessageMapping method body
      |
      v
-Kiểm tra nghiệp vụ / gọi service
+Business checks / call service
      |
      v
-Mã hóa kết quả và gửi response
+Encode result and send response
 ```
 
-Các bước có thể phát sinh lỗi:
+Steps where errors can arise:
 
-- Route hoặc metadata không hợp lệ khiến request không tìm được handler hoặc không trích xuất được metadata.
-- MIME type không được hỗ trợ hoặc không có decoder phù hợp.
-- JSON, CBOR hoặc Protobuf không hợp lệ, sai kiểu hoặc không thể ánh xạ sang DTO.
-- Payload thiếu field bắt buộc, field có giá trị sai phạm vi hoặc vi phạm ràng buộc Bean Validation.
-- Dữ liệu hợp lệ về cấu trúc nhưng vi phạm quy tắc nghiệp vụ, ví dụ thiết bị không thuộc tenant của requester.
+- Invalid route or metadata causes the request to fail to match a handler or fail metadata extraction.
+- Unsupported MIME type or no suitable decoder exists.
+- Invalid JSON, CBOR, or Protobuf, mismatched types, or inability to map onto the DTO.
+- Payload missing required fields, fields out of range, or Bean Validation constraint violations.
+- Structurally valid data that violates business rules, such as a device not belonging to the requester's tenant.
 
-Lỗi giải mã và lỗi validation xảy ra trong giai đoạn chuẩn bị tham số. Thân phương thức `@MessageMapping` có thể chưa được gọi, vì vậy `try/catch` bên trong thân phương thức không thể xử lý các lỗi này.
+Decoding and validation errors occur during argument preparation. The `@MessageMapping` method body may not have been invoked yet, so a `try/catch` inside the method body cannot handle those errors.
 
-## 2. Cấu hình Decoder và MIME type nhất quán
+## 2. Configuring Consistent Decoders and MIME Types
 
-`RSocketStrategies` tập hợp encoder, decoder và các thành phần liên quan đến metadata. Client và server cần thống nhất data MIME type, metadata MIME type và định dạng thực tế của byte được gửi.
+`RSocketStrategies` groups encoders, decoders, and metadata-related components. Client and server must agree on the data MIME type, metadata MIME type, and actual byte format transmitted.
 
-Ví dụ cấu hình JSON bằng Jackson:
+Example of configuring JSON with Jackson:
 
 ```java
 @Configuration
@@ -68,7 +68,7 @@ public class RSocketCodecConfiguration {
 }
 ```
 
-Client có thể chọn data MIME type khi tạo requester:
+The client can choose the data MIME type when building the requester:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
@@ -77,15 +77,15 @@ RSocketRequester requester = RSocketRequester.builder()
         .tcp("localhost", 7000);
 ```
 
-Server cũng phải có decoder tương thích trong `RSocketMessageHandler` hoặc cấu hình Spring Boot tương ứng. Data MIME type được khai báo trong `SETUP` áp dụng cho data trên kết nối đó; không nên gửi JSON nhưng khai báo CBOR, hoặc cấu hình hai phía dùng các định dạng không tương thích.
+The server must also have a compatible decoder in `RSocketMessageHandler` or the corresponding Spring Boot configuration. The data MIME type declared in `SETUP` applies to data on that connection; do not send JSON while declaring CBOR, or configure incompatible formats on the two sides.
 
-Spring Core có codec cơ bản cho `String`, `byte[]` và `ByteBuffer`. Các codec JSON, CBOR và Protobuf thường cần `spring-web` hoặc cấu hình starter phù hợp. Spring Boot có thể tự cấu hình một số codec theo dependency có mặt; hãy kiểm tra cấu hình thực tế của ứng dụng thay vì giả định mọi định dạng đều tự động được bật.
+Spring Core provides basic codecs for `String`, `byte[]`, and `ByteBuffer`. JSON, CBOR, and Protobuf codecs typically require `spring-web` or appropriate starter dependencies. Spring Boot can auto-configure certain codecs depending on classpath dependencies; verify your application's actual configuration rather than assuming every format is enabled automatically.
 
-Metadata có MIME type và decoder riêng. Ví dụ route metadata được Spring hỗ trợ mặc định; nếu thêm metadata tùy chỉnh, cần đăng ký decoder và ánh xạ qua `MetadataExtractor`. Lỗi giải mã metadata không giống lỗi giải mã data của DTO.
+Metadata has its own MIME type and decoders. For example, route metadata is supported by default in Spring; if custom metadata is added, register a decoder and map it via `MetadataExtractor`. Metadata decoding errors differ from DTO data decoding errors.
 
-## 3. Thiết kế DTO có ràng buộc đầu vào
+## 3. Designing DTOs with Input Constraints
 
-DTO nên thể hiện rõ các điều kiện cơ bản của dữ liệu. Ví dụ một thiết bị gửi dữ liệu nhiệt độ:
+DTOs should clearly express basic data conditions. For example, a device sending temperature readings:
 
 ```java
 public record SensorReading(
@@ -106,15 +106,15 @@ public record SensorReading(
 ) {}
 ```
 
-Các annotation trên kiểm tra những điều kiện độc lập với database hoặc trạng thái hệ thống:
+These annotations validate conditions independent of the database or system state:
 
-- `@NotBlank`: chuỗi không được null, rỗng hoặc chỉ chứa khoảng trắng.
-- `@Size`: giới hạn độ dài chuỗi hoặc kích thước collection.
-- `@NotNull`: giá trị phải tồn tại.
-- `@DecimalMin` và `@DecimalMax`: giới hạn giá trị số thập phân.
-- `@Valid`: kích hoạt kiểm tra đệ quy đối với object lồng nhau.
+- `@NotBlank`: string must not be null, empty, or whitespace-only.
+- `@Size`: bounds string length or collection size.
+- `@NotNull`: value must be present.
+- `@DecimalMin` and `@DecimalMax`: bounds decimal numeric values.
+- `@Valid`: triggers recursive validation on nested objects.
 
-Nếu DTO chứa object con, hãy đánh dấu field đó bằng `@Valid` để các constraint bên trong cũng được kiểm tra:
+If a DTO contains a nested object, annotate that field with `@Valid` so inner constraints are also checked:
 
 ```java
 public record DeviceCommand(
@@ -129,11 +129,11 @@ public record CommandOptions(
 ) {}
 ```
 
-Với Spring Boot 3 / Spring Framework 6 trở lên, dùng annotation từ `jakarta.validation`. Dự án Spring Boot 2 cũ thường dùng namespace `javax.validation`; không trộn hai namespace trong cùng một ứng dụng. Thêm implementation Bean Validation, thường là dependency `spring-boot-starter-validation`, để validator thực sự được cung cấp.
+With Spring Boot 3 / Spring Framework 6 and later, use annotations from `jakarta.validation`. Older Spring Boot 2 projects typically use the `javax.validation` namespace; do not mix both namespaces in the same application. Include a Bean Validation implementation, usually the `spring-boot-starter-validation` dependency, so a validator is actually provided.
 
-## 4. Kích hoạt Bean Validation trong handler
+## 4. Enabling Bean Validation in Handlers
 
-Đặt `@Valid` hoặc `@Validated` trên tham số payload để Spring kiểm tra DTO trước khi gọi thân handler:
+Place `@Valid` or `@Validated` on the payload parameter so Spring validates the DTO before calling the handler body:
 
 ```java
 @Controller
@@ -155,36 +155,36 @@ public class SensorController {
 }
 ```
 
-Nếu payload không hợp lệ, Spring ném `MethodArgumentNotValidException` trong giai đoạn resolve argument. Service `sensorService.store` chưa được gọi. Điều này giúp chặn dữ liệu sai ngay tại biên giao tiếp.
+If the payload is invalid, Spring throws `MethodArgumentNotValidException` during argument resolution. `sensorService.store` is not invoked. This stops bad data right at the communication boundary.
 
-`@Valid` thường phù hợp với validation theo annotation trên DTO. `@Validated` có thể dùng khi cần validation group. Đừng xem validation DTO là thay thế cho kiểm tra nghiệp vụ: một `deviceId` có thể đúng định dạng nhưng vẫn không tồn tại hoặc không thuộc quyền truy cập của requester.
+`@Valid` is usually appropriate for annotation-based DTO validation. `@Validated` can be used when validation groups are needed. Do not treat DTO validation as a substitute for business checks: a `deviceId` can be properly formatted yet still not exist or not belong to the requester's access scope.
 
-## 5. Phân loại lỗi giải mã và lỗi validation
+## 5. Classifying Decoding Errors and Validation Errors
 
-Hai loại lỗi này thường bị nhầm lẫn nhưng cần cách chẩn đoán khác nhau:
+These two error categories are often confused, yet they require different diagnostics:
 
-| Loại lỗi | Giai đoạn | Ví dụ | Handler nghiệp vụ đã chạy? |
+| Error category | Stage | Example | Has business handler run? |
 | --- | --- | --- | --- |
-| MIME type / decoder không hỗ trợ | Chọn decoder | Server không có decoder cho định dạng data được khai báo | Không |
-| Decode / conversion | Chuyển byte thành object | JSON thiếu dấu ngoặc, CBOR hỏng, Protobuf không phân tích được | Không |
-| Type mapping | Ánh xạ sang kiểu Java | Field có cấu trúc không tương thích với DTO | Không |
-| Bean Validation | Kiểm tra constraint trên DTO | `deviceId` rỗng, nhiệt độ vượt giới hạn | Không |
-| Business validation | Trong service hoặc handler | Thiết bị không tồn tại, requester không có quyền điều khiển | Có |
+| Unsupported MIME type / decoder | Selecting decoder | Server lacks a decoder for the declared data format | No |
+| Decode / conversion | Converting bytes to object | Missing brace in JSON, corrupt CBOR, unparseable Protobuf | No |
+| Type mapping | Mapping to Java types | Field structure incompatible with DTO | No |
+| Bean Validation | Checking constraints on DTO | Blank `deviceId`, temperature out of bounds | No |
+| Business validation | Inside service or handler | Device does not exist, requester lacks control permission | Yes |
 
-Các exception có thể gặp tùy codec và phiên bản Spring:
+Possible exceptions depending on codec and Spring version:
 
-- `DecodingException` từ Spring Core codec khi decoder không thể giải mã byte.
-- `MessageConversionException` khi lớp chuyển đổi message không thể chuyển payload sang kiểu đích.
-- `MethodArgumentNotValidException` khi Bean Validation thất bại trong lúc resolve tham số.
-- Exception nghiệp vụ do ứng dụng định nghĩa, ví dụ `DeviceNotFoundException` hoặc `DeviceAccessDeniedException`.
+- `DecodingException` from Spring Core codecs when a decoder cannot decode bytes.
+- `MessageConversionException` when the message conversion layer cannot convert a payload to the target type.
+- `MethodArgumentNotValidException` when Bean Validation fails during parameter resolution.
+- Application-defined business exceptions, such as `DeviceNotFoundException` or `DeviceAccessDeniedException`.
 
-Exception thực tế có thể được bọc trong exception khác. Khi phân loại, hãy xem cause chain và log loại exception gốc; không dựa vào việc so sánh chuỗi `getMessage()`.
+The actual exception may be wrapped inside another exception. When classifying, inspect the cause chain and log the root exception type; do not rely on matching `getMessage()` strings.
 
-## 6. Chuẩn hóa phản hồi lỗi bằng `@MessageExceptionHandler`
+## 6. Standardizing Error Responses with `@MessageExceptionHandler`
 
-Spring Messaging hỗ trợ `@MessageExceptionHandler` để xử lý exception phát sinh trong quá trình xử lý một mapped message. Có thể đặt handler trong cùng controller hoặc trong `@ControllerAdvice` để dùng chung giữa các controller.
+Spring Messaging supports `@MessageExceptionHandler` to handle exceptions raised during processing of a mapped message. Handlers can be placed in the same controller or inside `@ControllerAdvice` to share across controllers.
 
-Thiết kế một error DTO ổn định:
+Design a stable error DTO:
 
 ```java
 public record ApiError(
@@ -195,7 +195,7 @@ public record ApiError(
 ) {}
 ```
 
-Ví dụ xử lý lỗi validation:
+Example of handling validation errors:
 
 ```java
 @MessageExceptionHandler
@@ -209,79 +209,79 @@ public Mono<ApiError> handleValidation(MethodArgumentNotValidException ex) {
 
     return Mono.just(new ApiError(
             "INVALID_PAYLOAD",
-            "Dữ liệu gửi lên không hợp lệ.",
+            "Submitted data is invalid.",
             UUID.randomUUID().toString(),
             fields
     ));
 }
 ```
 
-Ví dụ xử lý lỗi decode:
+Example of handling decoding errors:
 
 ```java
 @MessageExceptionHandler({DecodingException.class, MessageConversionException.class})
 public Mono<ApiError> handleDecode(Exception ex) {
     return Mono.just(new ApiError(
             "MALFORMED_PAYLOAD",
-            "Không thể đọc dữ liệu gửi lên. Hãy kiểm tra định dạng payload.",
+            "Unable to read submitted data. Check the payload format.",
             UUID.randomUUID().toString(),
             List.of()
     ));
 }
 ```
 
-Ví dụ xử lý lỗi nghiệp vụ:
+Example of handling business errors:
 
 ```java
 @MessageExceptionHandler(DeviceNotFoundException.class)
 public Mono<ApiError> handleDeviceNotFound(DeviceNotFoundException ex) {
     return Mono.just(new ApiError(
             "DEVICE_NOT_FOUND",
-            "Không tìm thấy thiết bị được yêu cầu.",
+            "Requested device was not found.",
             UUID.randomUUID().toString(),
             List.of("deviceId")
     ));
 }
 ```
 
-`@MessageExceptionHandler` có thể xử lý exception trong phạm vi một mapped handler, kể cả lỗi khi Spring chuẩn bị tham số. Tuy nhiên, lỗi transport, lỗi frame/protocol, lỗi thiết lập kết nối hoặc lỗi xảy ra trước khi xác định được mapped handler cần được quan sát và xử lý ở tầng RSocket/server phù hợp; không giả định controller advice có thể biến mọi lỗi kết nối thành response DTO.
+`@MessageExceptionHandler` can handle exceptions within the scope of a mapped handler, including errors while Spring prepares parameters. However, transport errors, frame/protocol errors, connection setup errors, or errors occurring before a mapped handler is identified must be observed and handled at the appropriate RSocket/server layer; do not assume controller advice can turn every connection error into a response DTO.
 
-## 7. Phân biệt error payload với lỗi kết thúc stream
+## 7. Distinguishing Error Payloads from Stream-Terminating Errors
 
-Khi trả `ApiError` từ `@MessageExceptionHandler`, client có thể nhận một payload phản hồi theo hợp đồng ứng dụng. Đó là một cách biểu diễn lỗi ở tầng dữ liệu, không giống một terminal error signal của RSocket/Reactive Streams.
+When returning `ApiError` from `@MessageExceptionHandler`, the client can receive a response payload per the application contract. That is a data-level error representation, unlike an RSocket/Reactive Streams terminal error signal.
 
-Chọn quy ước theo interaction:
+Choose conventions by interaction:
 
-| Interaction | Cách biểu diễn nên cân nhắc |
+| Interaction | Representation to consider |
 | --- | --- |
-| Request-Response | Có thể trả `ApiError` như response payload nếu API định nghĩa rõ client phải kiểm tra `code` |
-| Request-Stream | Nếu lỗi làm stream không thể tiếp tục, phát terminal error; nếu muốn stream tiếp tục, mô hình hóa lỗi thành một phần tử event có kiểu rõ ràng |
-| Request-Channel | Phân biệt lỗi của một command với lỗi toàn channel; lỗi một command có thể là event `FAILED`, lỗi nghiêm trọng có thể kết thúc channel |
-| Fire-and-Forget | Không có response payload để trả lỗi cho request đó; cần log/metric hoặc kênh xác minh riêng |
+| Request-Response | Can return `ApiError` as a response payload if the API clearly defines that the client must check `code` |
+| Request-Stream | If the error prevents the stream from continuing, emit a terminal error; if the stream should continue, model the error as a typed event item |
+| Request-Channel | Distinguish a single command error from a channel-wide error; a command error can be a `FAILED` event, while severe errors can terminate the channel |
+| Fire-and-Forget | No response payload exists to return errors for that request; rely on logs/metrics or a separate verification channel |
 
-Đặc biệt, Fire-and-Forget không có đường response nghiệp vụ. `Mono<Void>` của client cho biết thao tác gửi hoàn tất theo API, không chứng minh server đã decode, validate hoặc xử lý thành công. Nếu caller cần biết dữ liệu bị từ chối, hãy dùng Request-Response hoặc thiết kế một route tra cứu/trạng thái riêng.
+In particular, Fire-and-Forget has no business response path. The client's `Mono<Void>` indicates that the send operation completed per the API, not that the server decoded, validated, or processed it successfully. If the caller needs to know whether data was rejected, use Request-Response or design a dedicated lookup/status route.
 
-## 8. Không để lộ dữ liệu trong lỗi decode
+## 8. Do Not Leak Data in Decoding Errors
 
-Thông báo lỗi công khai cần đủ để client sửa request nhưng không tiết lộ nội dung nhạy cảm hoặc chi tiết triển khai.
+Public error messages should give the client enough information to fix the request without exposing sensitive content or implementation details.
 
-Không trả trực tiếp:
+Do not return directly:
 
-- Stack trace, tên class nội bộ hoặc đường dẫn source code.
-- Toàn bộ JSON/CBOR/Protobuf đầu vào.
-- Giá trị field nhạy cảm như token, mật khẩu, thông tin định danh hoặc dữ liệu thiết bị riêng tư.
-- Tên bảng, câu SQL, hostname hoặc chi tiết dịch vụ downstream.
-- Nguyên văn exception message từ Jackson hoặc codec nếu chuỗi đó có thể chứa dữ liệu đầu vào.
+- Stack traces, internal class names, or source file paths.
+- Entire raw JSON/CBOR/Protobuf input.
+- Sensitive field values such as tokens, passwords, identifiers, or private device data.
+- Table names, SQL queries, hostnames, or downstream service details.
+- Verbatim exception messages from Jackson or codecs if those strings may contain input data.
 
-Thay vào đó, trả mã lỗi ổn định như `MALFORMED_PAYLOAD`, `INVALID_PAYLOAD`, `UNSUPPORTED_DATA_FORMAT` hoặc `DEVICE_NOT_FOUND`. Có thể trả danh sách tên field không hợp lệ nếu những tên này an toàn để công khai; không trả `FieldError.getRejectedValue()`.
+Instead, return stable error codes such as `MALFORMED_PAYLOAD`, `INVALID_PAYLOAD`, `UNSUPPORTED_DATA_FORMAT`, or `DEVICE_NOT_FOUND`. You may return the list of invalid field names if those names are safe to expose; do not return `FieldError.getRejectedValue()`.
 
-Ở phía server, ghi log có cấu trúc với route, interaction, correlation ID, loại exception gốc và error code. Chỉ ghi một phần payload đã được làm sạch khi thật sự cần điều tra. Đặt giới hạn kích thước log và escape ký tự điều khiển để tránh log injection.
+On the server side, write structured logs with route, interaction, correlation ID, root exception type, and error code. Only log a sanitized slice of the payload when truly needed for investigation. Enforce log size limits and escape control characters to prevent log injection.
 
-## 9. Kiểm tra nghiệp vụ sau Bean Validation
+## 9. Business Validation After Bean Validation
 
-Bean Validation kiểm tra cấu trúc và ràng buộc đơn giản. Các quy tắc cần truy vấn trạng thái hoặc quyền phải nằm trong service/domain layer.
+Bean Validation checks structure and simple constraints. Rules requiring state lookups or authorization must live in the service/domain layer.
 
-Ví dụ:
+Example:
 
 ```java
 public Mono<ReadingAccepted> store(SensorReading reading) {
@@ -296,7 +296,7 @@ public Mono<ReadingAccepted> store(SensorReading reading) {
 }
 ```
 
-Handler chỉ điều phối:
+The handler only coordinates:
 
 ```java
 @MessageMapping("sensors.reading")
@@ -305,17 +305,17 @@ public Mono<ReadingAccepted> receive(@Valid SensorReading reading) {
 }
 ```
 
-Không tin `deviceId`, tenant ID hoặc user ID do client tự khai trong data/metadata. Dùng danh tính đã xác thực từ security context để xác định quyền, rồi kiểm tra quyền truy cập với tài nguyên thực tế.
+Do not trust self-declared `deviceId`, tenant ID, or user ID in data/metadata. Use the authenticated identity from the security context to determine permissions, and check access against the actual resource.
 
-## 10. Xử lý dữ liệu stream và channel
+## 10. Handling Stream and Channel Data
 
-Với Request-Stream hoặc Request-Channel, mỗi phần tử có thể được decode và validate riêng. Cần xác định chính sách khi một phần tử sai:
+With Request-Stream or Request-Channel, each element can be decoded and validated individually. Define a policy when one element is invalid:
 
-- **Dừng toàn bộ stream:** phù hợp khi phần tử lỗi làm trạng thái giao tiếp không còn đáng tin cậy.
-- **Báo lỗi cho phần tử rồi tiếp tục:** phù hợp khi mỗi message độc lập và client cần tiếp tục gửi/nhận phần tử hợp lệ.
-- **Cách ly phần tử lỗi:** ghi nhận event lỗi vào dead-letter hoặc kho riêng để điều tra, nhưng phải có giới hạn tài nguyên.
+- **Stop the entire stream:** suitable when an invalid element makes the communication state untrustworthy.
+- **Report an error for that element and continue:** suitable when each message is independent and the client needs to keep sending/receiving valid elements.
+- **Quarantine the bad element:** record the failed event to a dead-letter store or separate storage for investigation, with bounded resources.
 
-Ví dụ một channel điều khiển thiết bị có thể biểu diễn kết quả từng command:
+Example of a device control channel representing per-command results:
 
 ```java
 @MessageMapping("devices.commands")
@@ -328,9 +328,9 @@ public Flux<CommandResult> commands(Flux<DeviceCommand> input) {
 }
 ```
 
-Đây là ví dụ về lỗi nghiệp vụ có thể tiếp tục channel. Cách áp dụng Bean Validation cho từng phần tử reactive phụ thuộc vào cách Spring resolve và decode publisher trong phiên bản đang dùng; hãy kiểm thử rõ ràng với một phần tử sai nằm giữa các phần tử hợp lệ. Nếu cần kiểm soát chắc chắn từng item, có thể decode thành DTO rồi gọi `Validator` trong pipeline trước khi chuyển sang service.
+This is an example of a business error where the channel can continue. How Bean Validation applies to individual reactive elements depends on how Spring resolves and decodes the publisher in the version being used; test explicitly with an invalid item in the middle of valid items. If deterministic per-item control is required, decode to DTOs and invoke `Validator` inside the pipeline before passing to the service.
 
-Ví dụ kiểm tra thủ công từng phần tử trong pipeline:
+Example of validating each element manually inside the pipeline:
 
 ```java
 public Flux<CommandResult> commands(Flux<DeviceCommand> input) {
@@ -349,25 +349,25 @@ public Flux<CommandResult> commands(Flux<DeviceCommand> input) {
 }
 ```
 
-Trong mã thực tế, cần xử lý trường hợp `commandId` cũng không hợp lệ hoặc null trước khi dùng nó để tạo error result. Không phản chiếu nguyên payload lỗi vào event phản hồi.
+In production code, also handle the case where `commandId` itself is invalid or null before using it to build an error result. Do not echo the raw invalid payload back in the response event.
 
-## 11. Kiểm thử decode, validation và error mapping
+## 11. Testing Decoding, Validation, and Error Mapping
 
-Nên tách các bài kiểm thử theo từng giai đoạn để biết lỗi xuất hiện ở đâu.
+Separate tests by stage so you know where failures happen.
 
-| Trường hợp | Cách kiểm thử | Kết quả mong đợi |
+| Case | How to test | Expected outcome |
 | --- | --- | --- |
-| JSON hợp lệ | Gửi DTO bình thường | Handler được gọi và trả kết quả |
-| JSON sai cú pháp | Gửi raw bytes với MIME type JSON | Nhận lỗi `MALFORMED_PAYLOAD` theo hợp đồng |
-| MIME type không hỗ trợ | Dùng MIME type không có decoder | Request bị từ chối có kiểm soát; có log chẩn đoán |
-| Thiếu field hoặc sai kiểu | Gửi JSON không ánh xạ được DTO | Lỗi decode/conversion, handler body không chạy |
-| Bean Validation thất bại | Gửi DTO decode được nhưng vi phạm constraint | Nhận `INVALID_PAYLOAD`, service không được gọi |
-| Lỗi nghiệp vụ | Gửi DTO hợp lệ nhưng device không tồn tại | Nhận `DEVICE_NOT_FOUND` |
-| Dữ liệu nhạy cảm | Gửi token giả lập trong field sai | Response/log không làm lộ token |
-| Stream có một item lỗi | Gửi item sai giữa các item hợp lệ | Hành vi tiếp tục/dừng đúng chính sách đã chọn |
-| Fire-and-Forget | Gửi payload sai qua FNF | Không kỳ vọng response lỗi; kiểm tra log/metric phía server |
+| Valid JSON | Send normal DTO | Handler is invoked and returns result |
+| Malformed JSON | Send raw bytes with JSON MIME type | Receive `MALFORMED_PAYLOAD` error per contract |
+| Unsupported MIME type | Use a MIME type without a decoder | Request rejected cleanly; diagnostic log recorded |
+| Missing field or type mismatch | Send JSON that cannot map to DTO | Decode/conversion error; handler body does not run |
+| Bean Validation fails | Send decodable DTO violating constraints | Receive `INVALID_PAYLOAD`; service is not called |
+| Business error | Send valid DTO with non-existent device | Receive `DEVICE_NOT_FOUND` |
+| Sensitive data | Send mock token in wrong field | Response/logs do not leak token |
+| Stream with one bad item | Send bad item among valid items | Continuation/termination matches chosen policy |
+| Fire-and-Forget | Send bad payload via FNF | Do not expect error response; verify server logs/metrics |
 
-Ví dụ kiểm thử lỗi validation qua Request-Response:
+Example of testing a validation error over Request-Response:
 
 ```java
 StepVerifier.create(requester
@@ -381,30 +381,30 @@ StepVerifier.create(requester
         .verifyComplete();
 ```
 
-Ví dụ trên giả định API chọn trả `ApiError` như response payload thông qua `@MessageExceptionHandler`. Nếu hệ thống chọn terminal RSocket error thay cho error payload, bài test phải dùng `expectError...` và kiểm tra mã lỗi tương ứng.
+This example assumes the API returns `ApiError` as a response payload via `@MessageExceptionHandler`. If the system uses a terminal RSocket error instead of an error payload, the test must use `expectError...` and assert the corresponding error code.
 
-Để kiểm tra decode lỗi, gửi `byte[]` không phải JSON hợp lệ trong khi connection khai báo data MIME type `application/json`, rồi xác minh error mapping. Việc dùng DTO bình thường qua `.data(dto)` không tạo được JSON sai cú pháp vì encoder sẽ tuần tự hóa object hợp lệ.
+To test decoding failures, send a `byte[]` that is not valid JSON while the connection declares `application/json` as its data MIME type, then verify error mapping. Passing a normal DTO via `.data(dto)` will not produce malformed JSON because the encoder serializes a valid object.
 
-Ngoài kết quả phía client, hãy verify service mock không bị gọi khi decode hoặc Bean Validation thất bại. Điều này chứng minh request bị chặn trước khi đi vào nghiệp vụ.
+Besides client-side results, verify that the mocked service is never invoked when decoding or Bean Validation fails. This proves the request is blocked before reaching business logic.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Client và server thống nhất data MIME type, metadata MIME type và codec.
-- [ ] `RSocketStrategies` có decoder cho mọi kiểu payload được hỗ trợ.
-- [ ] DTO có constraint phù hợp và `@Valid` cho object lồng nhau.
-- [ ] Dependency Bean Validation đã được thêm và validator hoạt động.
-- [ ] Handler không chứa logic cố bắt lỗi decode xảy ra trước khi thân phương thức được gọi.
-- [ ] `@MessageExceptionHandler` ánh xạ lỗi validation, decode và nghiệp vụ thành hợp đồng ổn định.
-- [ ] Lỗi trước khi route/handler được xác định được quan sát ở tầng protocol/server.
-- [ ] Không trả stack trace, raw payload, rejected value hoặc secret cho client.
-- [ ] Kiểm tra quyền và trạng thái tài nguyên trong service/domain layer.
-- [ ] Xác định rõ stream/channel tiếp tục với error event hay kết thúc bằng terminal error.
-- [ ] Không kỳ vọng Fire-and-Forget trả lỗi nghiệp vụ về client.
-- [ ] Integration test có payload sai cú pháp, MIME type sai, validation fail và business fail.
+- [ ] Client and server agree on data MIME type, metadata MIME type, and codecs.
+- [ ] `RSocketStrategies` has decoders for all supported payload types.
+- [ ] DTOs have appropriate constraints and `@Valid` for nested objects.
+- [ ] Bean Validation dependency is present and the validator is active.
+- [ ] Handler contains no logic attempting to catch decoding errors that happen before the method body runs.
+- [ ] `@MessageExceptionHandler` maps validation, decoding, and business errors into a stable contract.
+- [ ] Errors occurring before a route/handler is resolved are observed at the protocol/server layer.
+- [ ] Stack traces, raw payloads, rejected values, or secrets are never returned to clients.
+- [ ] Permissions and resource state are checked in the service/domain layer.
+- [ ] Clearly define whether streams/channels continue with an error event or terminate with a terminal error.
+- [ ] Do not expect Fire-and-Forget to return business errors to clients.
+- [ ] Integration tests cover malformed payloads, wrong MIME types, validation failures, and business failures.
 
-Kiểm tra đầu vào và xử lý lỗi giải mã là một phần của hợp đồng RSocket. Hãy để decoder chịu trách nhiệm chuyển byte thành kiểu dữ liệu, Bean Validation kiểm tra các ràng buộc cơ bản, service kiểm tra quy tắc nghiệp vụ và exception handler chuẩn hóa phản hồi. Khi phân biệt rõ từng giai đoạn, hệ thống sẽ từ chối dữ liệu sai sớm, cung cấp lỗi có ích cho client và giữ chi tiết kỹ thuật trong log nội bộ.
+Input validation and decoding error handling are part of the RSocket contract. Let decoders convert bytes into typed objects, Bean Validation check basic constraints, services enforce business rules, and exception handlers standardize responses. Clearly separating each stage allows the system to reject invalid data early, provide useful errors to clients, and keep technical details in internal logs.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework — `PayloadMethodArgumentResolver`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/handler/annotation/support/PayloadMethodArgumentResolver.html)

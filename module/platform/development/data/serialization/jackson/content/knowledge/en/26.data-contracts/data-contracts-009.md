@@ -1,25 +1,25 @@
-# Xác định chính sách cho thuộc tính không nhận diện
+# Defining Policies for Unrecognized Properties
 
-Khi Jackson đọc một JSON object và gặp một tên thuộc tính không khớp với property nào của kiểu Java đích, ứng dụng cần có một chính sách rõ ràng. Có thể từ chối payload để bảo vệ hợp đồng, bỏ qua field lạ để tương thích với phiên bản producer mới hơn, giữ field đó để chuyển tiếp, hoặc xử lý một số tên động theo allowlist. Mỗi lựa chọn ảnh hưởng đến khả năng tương thích, an toàn dữ liệu, khả năng quan sát và cách API tiến hóa.
+When Jackson reads a JSON object and encounters a property name that does not match any property on the target Java type, the application needs an explicit policy. It can reject the payload to protect the contract, ignore unfamiliar fields to remain compatible with newer producer versions, capture those fields for forwarding, or handle specific dynamic keys via an allowlist. Each choice affects compatibility, data safety, observability, and how the API evolves.
 
-Trong Jackson Databind, hành vi cơ bản được điều khiển bởi `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES`. Ngoài cấu hình mapper, có thể dùng `@JsonIgnoreProperties`, `@JsonAnySetter` hoặc `DeserializationProblemHandler` để định nghĩa chính sách theo kiểu dữ liệu hoặc theo logic ứng dụng.
+In Jackson Databind, the core behavior is controlled by `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES`. Beyond mapper configuration, you can use `@JsonIgnoreProperties`, `@JsonAnySetter`, or `DeserializationProblemHandler` to define policies per data type or application rule.
 
-Điều quan trọng là phân biệt **thuộc tính không nhận diện** với **thuộc tính đã nhận diện nhưng có giá trị sai kiểu**. Ví dụ, DTO có field `quantity` kiểu `int` nhưng JSON gửi chuỗi không chuyển đổi được; đây là lỗi mapping của property đã biết, không phải unknown property. Tắt `FAIL_ON_UNKNOWN_PROPERTIES` không làm cho dữ liệu sai kiểu trở nên hợp lệ.
+It is essential to distinguish an **unrecognized property** from a **recognized property with an invalid value type**. For example, a DTO has an `int` field `quantity`, yet JSON sends an unconvertible string; that is a mapping error on a known property, not an unknown property. Disabling `FAIL_ON_UNKNOWN_PROPERTIES` does not make mistyped data valid.
 
-## 1. Thuộc tính không nhận diện là gì?
+## 1. What Is an Unrecognized Property?
 
-Giả sử DTO chỉ khai báo:
+Suppose a DTO declares only:
 
 ~~~java
 public class CustomerRequest {
     private String name;
     private String email;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Nhưng JSON gửi đến có thêm:
+Yet the incoming JSON also contains:
 
 ~~~json
 {
@@ -30,24 +30,24 @@ Nhưng JSON gửi đến có thêm:
 }
 ~~~
 
-Nếu Jackson không tìm thấy property, setter, field, creator parameter, alias hoặc any-setter phù hợp cho `preferredLanguage` và `marketingSource`, chúng được xem là thuộc tính không nhận diện đối với `CustomerRequest`.
+If Jackson finds no matching property, setter, field, creator parameter, alias, or any-setter for `preferredLanguage` and `marketingSource`, they are treated as unrecognized properties for `CustomerRequest`.
 
-Một thuộc tính có thể bị xem là unknown do:
+A property can appear unknown because:
 
-- DTO thực sự chưa có field tương ứng.
-- JSON dùng tên khác với tên Java và chưa khai báo `@JsonProperty` hoặc `@JsonAlias`.
-- Naming strategy giữa producer và consumer không khớp.
-- Getter/setter không được Jackson nhận diện do visibility hoặc cấu hình accessor.
-- Property bị loại khỏi quá trình deserialize bởi annotation hoặc mix-in.
-- Consumer đang dùng phiên bản DTO cũ hơn schema của producer.
+- The DTO genuinely lacks the corresponding field.
+- JSON uses a different name than Java and `@JsonProperty` or `@JsonAlias` was not declared.
+- Naming strategies between producer and consumer do not match.
+- Getters/setters are not recognized by Jackson due to visibility or accessor settings.
+- The property was excluded from deserialization by an annotation or mix-in.
+- The consumer is running an older DTO version than the producer's schema.
 
-Trước khi quyết định bỏ qua hay từ chối, hãy xác nhận field đó thực sự không thuộc hợp đồng hiện tại. Một lỗi chính tả như `customerNmae` thay vì `customerName` cũng có thể trông giống một field mới.
+Before deciding to ignore or reject, confirm whether the field is genuinely outside the current contract. A typo like `customerNmae` instead of `customerName` can also look like a new field.
 
-## 2. Hành vi mặc định của Jackson
+## 2. Jackson's Default Behavior
 
-Với một `ObjectMapper` Jackson Databind được tạo trực tiếp và không thay đổi cấu hình, `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` được bật mặc định. Khi một object chứa property không nhận diện, Jackson thường ném `UnrecognizedPropertyException`, một loại `JsonMappingException`.
+With a freshly instantiated, unconfigured Jackson Databind `ObjectMapper`, `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` is enabled by default. When an object contains an unrecognized property, Jackson normally throws `UnrecognizedPropertyException`, a subtype of `JsonMappingException`.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -58,33 +58,33 @@ CustomerRequest request = mapper.readValue(
 );
 ~~~
 
-Nếu JSON có `preferredLanguage` nhưng DTO không có property tương ứng và không có cơ chế xử lý unknown property, thao tác có thể thất bại với lỗi tương tự:
+If JSON includes `preferredLanguage` while the DTO has no corresponding property and no unknown-property handler, the operation fails with an error similar to:
 
 ~~~text
 Unrecognized field "preferredLanguage"
 (class CustomerRequest), not marked as ignorable
 ~~~
 
-Lỗi này có ích khi API muốn schema đóng: client gửi field sai tên hoặc field không được hỗ trợ sẽ nhận lỗi sớm. Nó cũng giúp phát hiện producer và consumer không đồng bộ.
+This error is useful when an API wants a closed schema: clients sending misspelled or unsupported fields receive early errors. It also catches producer-consumer drift.
 
-Tuy nhiên, mặc định của một `ObjectMapper` được tạo trực tiếp không nhất thiết giống cấu hình của framework. Spring Boot, thư viện tích hợp hoặc cấu hình mapper riêng có thể bật/tắt feature. Vì vậy, hãy kiểm tra mapper thực sự đang được dùng thay vì suy luận từ hành vi của một unit test độc lập.
+However, the defaults of a directly instantiated `ObjectMapper` do not necessarily match a framework's configuration. Spring Boot, integration libraries, or custom mapper setups may enable or disable features. Inspect the actual mapper in use rather than assuming behavior from a standalone unit test.
 
-## 3. Bốn chính sách thường gặp
+## 3. Four Common Policies
 
-Có thể chia cách xử lý unknown property thành bốn nhóm:
+Unknown-property handling falls into four groups:
 
-| Chính sách | Hành vi | Lợi ích chính | Rủi ro hoặc chi phí |
+| Policy | Behavior | Key Benefit | Risk or Cost |
 |---|---|---|---|
-| Strict / reject | Từ chối khi gặp field không nhận diện | Phát hiện sai schema và typo sớm | Consumer cũ có thể hỏng khi producer thêm field |
-| Ignore / skip | Bỏ qua field không nhận diện | Tương thích với field mới không ảnh hưởng consumer | Có thể che giấu typo hoặc dữ liệu cần thiết |
-| Capture / preserve | Thu field lạ vào map hoặc cây JSON | Giữ dữ liệu để lưu trữ/chuyển tiếp | Cần giới hạn, validate và kiểm soát rò rỉ |
-| Selective handling | Chỉ xử lý các key động được cho phép | Linh hoạt nhưng vẫn kiểm soát | Cần allowlist và logic bổ sung |
+| Strict / reject | Reject when encountering unrecognized fields | Catches schema errors and typos early | Older consumers may break when producers add fields |
+| Ignore / skip | Skip unrecognized fields | Compatible with new fields that do not affect the consumer | Can mask typos or required data |
+| Capture / preserve | Collect unknown fields into a map or JSON tree | Retains data for storage or forwarding | Requires bounds, validation, and leak prevention |
+| Selective handling | Process only allowed dynamic keys | Flexible yet controlled | Requires allowlists and extra logic |
 
-Không có chính sách nào đúng cho mọi loại payload. Ví dụ, request thanh toán hoặc lệnh thay đổi quyền có thể cần strict schema. Event relay có thể cần giữ field mới để forward. Một webhook từ đối tác có thể bỏ qua metadata không dùng đến nhưng vẫn phải kiểm tra những field nghiệp vụ bắt buộc.
+No single policy fits every payload type. For instance, payment requests or permission-changing commands may require a strict schema. An event relay may need to preserve new fields for forwarding. A partner webhook might ignore unused metadata while still validating mandatory business fields.
 
-## 4. Chính sách strict bằng FAIL_ON_UNKNOWN_PROPERTIES
+## 4. Strict Policy with FAIL_ON_UNKNOWN_PROPERTIES
 
-Nếu payload phải khớp chính xác với DTO, hãy giữ hoặc bật feature:
+If payloads must match the DTO exactly, keep or enable this feature:
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -92,7 +92,7 @@ ObjectMapper strictMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Khi parse:
+When parsing:
 
 ~~~java
 CustomerRequest request = strictMapper.readValue(
@@ -101,19 +101,19 @@ CustomerRequest request = strictMapper.readValue(
 );
 ~~~
 
-Cách này phù hợp với:
+This fits:
 
-- Command thay đổi trạng thái hoặc dữ liệu nhạy cảm.
-- Hợp đồng nội bộ có version đồng bộ và được kiểm soát.
-- Payload mà field sai tên có thể làm thay đổi ý nghĩa nghiệp vụ.
-- Những API muốn phát hiện client gửi dữ liệu ngoài hợp đồng.
-- Các DTO mà mọi field được gửi đều cần được xử lý rõ ràng.
+- Commands modifying sensitive state or data.
+- Internal contracts with synchronized, controlled versions.
+- Payloads where a misnamed field could change business behavior.
+- APIs wanting to catch clients sending out-of-contract data.
+- DTOs where every submitted field must be handled explicitly.
 
-Strict mode giúp lỗi xuất hiện gần đầu vào thay vì âm thầm bỏ field. Nếu producer gửi nhầm `accountId` thành `acountId`, ứng dụng có thể từ chối thay vì tiếp tục với account ID bị thiếu.
+Strict mode surfaces errors close to input instead of silently dropping fields. If a producer accidentally sends `acountId` instead of `accountId`, the application can reject it rather than proceeding with a missing account ID.
 
-### 4.1. Chỉ bật strict cho một kiểu hoặc một luồng đọc
+### 4.1. Enabling strict mode for a single type or read flow
 
-Không nhất thiết phải thay đổi mapper toàn cục. Có thể tạo reader riêng:
+You do not have to alter the global mapper. Create a dedicated reader:
 
 ~~~java
 ObjectReader strictCustomerReader = mapper
@@ -121,19 +121,19 @@ ObjectReader strictCustomerReader = mapper
     .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ~~~
 
-Dùng reader:
+Using the reader:
 
 ~~~java
 CustomerRequest request = strictCustomerReader.readValue(json);
 ~~~
 
-Cách này hữu ích khi cùng ứng dụng có nhiều hợp đồng: một số request cần strict, trong khi một số event forward-compatible có thể bỏ qua field mới. Reader được tạo từ mapper đã cấu hình và có thể được tái sử dụng.
+This helps when one application serves multiple contracts: some requests must be strict, while forward-compatible events can skip new fields. Readers are derived from the configured mapper and can be reused.
 
-Đừng bật/tắt feature trên một mapper singleton theo từng request. Thay đổi cấu hình mapper dùng chung trong khi nhiều thread đang deserialize có thể khiến hành vi khó dự đoán. Hãy tạo reader có cấu hình riêng hoặc mapper riêng khi thực sự cần chính sách khác nhau.
+Never toggle features per request on a singleton mapper. Mutating a shared mapper while multiple threads deserialize produces unpredictable behavior. Create separate readers or mappers when different policies are needed.
 
-## 5. Bỏ qua field lạ ở cấp mapper
+## 5. Ignoring Unknown Fields at the Mapper Level
 
-Nếu consumer chỉ cần các field mà DTO đã biết và có thể bỏ qua field mới, hãy tắt feature:
+If a consumer needs only the fields already known to the DTO and can skip new fields, disable the feature:
 
 ~~~java
 ObjectMapper tolerantMapper = JsonMapper.builder()
@@ -141,7 +141,7 @@ ObjectMapper tolerantMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Hoặc dùng reader riêng:
+Or use a dedicated reader:
 
 ~~~java
 ObjectReader tolerantReader = mapper
@@ -149,32 +149,32 @@ ObjectReader tolerantReader = mapper
     .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ~~~
 
-Khi đó, field không nhận diện được bỏ qua trong quá trình đọc. Các field đã biết vẫn được ánh xạ và kiểm tra kiểu như bình thường.
+Unrecognized fields are skipped during reading. Known fields continue to map and type-check as usual.
 
-Ví dụ, JSON có thêm `marketingSource` sẽ được đọc thành `CustomerRequest` với `name` và `email`. Field `marketingSource` không được giữ lại trong object.
+For instance, JSON with an extra `marketingSource` reads into `CustomerRequest` with `name` and `email`. `marketingSource` is not retained on the object.
 
-### 5.1. Bỏ qua không có nghĩa là chấp nhận mọi dữ liệu
+### 5.1. Ignoring does not mean accepting arbitrary data
 
-Tắt `FAIL_ON_UNKNOWN_PROPERTIES` chỉ thay đổi cách xử lý field không nhận diện. Nó không vô hiệu hóa mọi lỗi deserialize:
+Disabling `FAIL_ON_UNKNOWN_PROPERTIES` changes only how unrecognized fields are handled. It does not suppress other deserialization errors:
 
-- Field đã biết nhưng sai kiểu vẫn có thể gây mapping exception.
-- JSON sai cú pháp vẫn gây parse exception.
-- Constructor hoặc creator có thể từ chối dữ liệu.
-- Custom deserializer có thể tự ném lỗi.
-- Validation nghiệp vụ vẫn phải được thực hiện sau khi tạo DTO.
-- Giới hạn parser và giới hạn request vẫn có hiệu lực.
+- Known fields with wrong types still cause mapping exceptions.
+- Syntactically invalid JSON still causes parse exceptions.
+- Constructors or creators can still reject data.
+- Custom deserializers can still throw errors.
+- Business validation still must run after DTO creation.
+- Parser and request size limits remain active.
 
-Không nên dùng tolerant mode như cách bỏ qua mọi lỗi đầu vào.
+Do not treat tolerant mode as ignoring all input errors.
 
-### 5.2. Rủi ro che giấu typo
+### 5.2. Risk of masking typos
 
-Nếu DTO có `customerName` nhưng producer gửi `custmerName`, tolerant mode có thể bỏ qua field sai. Kết quả là `customerName` có thể null hoặc mang giá trị mặc định. Lỗi chỉ xuất hiện muộn hơn ở validation hoặc nghiệp vụ.
+If a DTO has `customerName` and a producer sends `custmerName`, tolerant mode skips the misspelled field. Consequently, `customerName` may remain null or default. The error surfaces only later during validation or business logic.
 
-Vì vậy, nếu chọn ignore unknown, hãy bảo đảm các field quan trọng được kiểm tra bằng validation và có test cho những tên property dễ nhầm. Tolerant mode phù hợp nhất khi field mới thực sự có thể xuất hiện mà không ảnh hưởng ý nghĩa của các field đã biết.
+Therefore, when choosing to ignore unknown properties, verify critical fields via validation and add tests covering easily misspelled property names. Tolerant mode fits best when new fields may genuinely appear without changing the meaning of known fields.
 
-## 6. Bỏ qua field lạ cho một DTO bằng @JsonIgnoreProperties
+## 6. Ignoring Unknown Fields for a Single DTO with @JsonIgnoreProperties
 
-Nếu chỉ một kiểu DTO cần tolerant mode, có thể dùng annotation:
+If only one DTO type needs tolerant mode, use the annotation:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -184,21 +184,21 @@ public class CustomerRequest {
     private String name;
     private String email;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Annotation này yêu cầu Jackson bỏ qua các property không được nhận diện khi deserialize kiểu đó, ngay cả khi mapper đang bật `FAIL_ON_UNKNOWN_PROPERTIES`.
+This annotation tells Jackson to skip unrecognized properties when deserializing that type, even if the mapper enables `FAIL_ON_UNKNOWN_PROPERTIES`.
 
-Điều này phù hợp khi:
+This works well when:
 
-- DTO đại diện cho payload từ một nguồn có thể thêm metadata.
-- Kiểu đó có hợp đồng tolerant rõ ràng.
-- Không muốn thay đổi chính sách unknown property của các DTO khác.
+- The DTO represents payloads from a source that may add metadata.
+- The type has an explicitly tolerant contract.
+- You do not want to alter the unknown-property policy for other DTOs.
 
-### 6.1. Bỏ qua một số tên cụ thể
+### 6.1. Ignoring specific property names
 
-`@JsonIgnoreProperties` cũng có thể liệt kê các property cần bỏ qua:
+`@JsonIgnoreProperties` can also list specific properties to ignore:
 
 ~~~java
 @JsonIgnoreProperties({"legacyFlag", "deprecatedMetadata"})
@@ -208,22 +208,22 @@ public class CustomerRequest {
 }
 ~~~
 
-Cách này phù hợp khi một số field cũ được biết rõ và không còn được sử dụng. Các field khác vẫn chịu chính sách unknown property chung của mapper.
+This works when certain legacy fields are known and no longer used. Other unknown fields remain subject to the mapper's general unknown-property policy.
 
-Cần phân biệt:
+Distinguish:
 
-- `ignoreUnknown = true`: bỏ qua mọi field không nhận diện.
-- `value = {...}`: bỏ qua các tên cụ thể được liệt kê.
+- `ignoreUnknown = true`: ignores any unrecognized field.
+- `value = {...}`: ignores the specifically listed names.
 
-Annotation có thể được đặt trên class hoặc mix-in. Nếu class thuộc thư viện bên thứ ba, mix-in cho phép áp dụng chính sách mà không sửa nguồn class.
+The annotation can be placed on a class or a mix-in. If the class comes from a third-party library, mix-ins apply the policy without modifying the source class.
 
-### 6.2. Annotation không làm mất yêu cầu validation
+### 6.2. The annotation does not waive validation requirements
 
-Nếu field bắt buộc như `email` bị thiếu, `ignoreUnknown = true` không làm field đó hợp lệ. Nó chỉ bỏ qua tên lạ. Hãy tiếp tục dùng Bean Validation hoặc kiểm tra application-level cho những property đã biết.
+If a required field such as `email` is absent, `ignoreUnknown = true` does not make the field valid. It only skips unfamiliar names. Continue using Bean Validation or application-level checks on known properties.
 
-## 7. Capture field lạ bằng @JsonAnySetter
+## 7. Capturing Unknown Fields with @JsonAnySetter
 
-Nếu không muốn bỏ dữ liệu chưa biết, có thể thu chúng vào map bằng `@JsonAnySetter`.
+Instead of discarding unfamiliar data, you can capture it into a map using `@JsonAnySetter`.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonAnySetter;
@@ -263,7 +263,7 @@ public class PartnerEvent {
 }
 ~~~
 
-Khi Jackson đọc:
+When Jackson reads:
 
 ~~~json
 {
@@ -277,13 +277,13 @@ Khi Jackson đọc:
 }
 ~~~
 
-Các field đã biết được gán vào property tĩnh; những field còn lại được chuyển tới any-setter và lưu trong map.
+Known fields bind to static properties; the remaining fields are passed to the any-setter and stored in the map.
 
-Dùng `Map<String, JsonNode>` giúp giữ loại JSON rõ ràng: string, number, boolean, null, array và object. Nếu dùng `Map<String, Object>`, kiểu Java runtime của số có thể thay đổi theo giá trị và cấu hình deserialization, khiến code cần nhiều kiểm tra `instanceof` hơn.
+Using `Map<String, JsonNode>` preserves JSON types cleanly: string, number, boolean, null, array, and object. Using `Map<String, Object>` can vary runtime Java number types depending on values and deserialization settings, forcing extra `instanceof` checks.
 
-### 7.1. Flatten extension khi serialize
+### 7.1. Flattening extensions when serializing
 
-Có thể dùng `@JsonAnyGetter` để ghi map thành các property cùng cấp:
+You can use `@JsonAnyGetter` to emit map entries as top-level properties:
 
 ~~~java
 @JsonAnyGetter
@@ -292,7 +292,7 @@ public Map<String, JsonNode> any() {
 }
 ~~~
 
-JSON đầu ra có dạng:
+Output JSON looks like:
 
 ~~~json
 {
@@ -306,11 +306,11 @@ JSON đầu ra có dạng:
 }
 ~~~
 
-Nếu không dùng `@JsonAnyGetter`, map có thể xuất hiện dưới property `extensions`. Hai hình thức có hợp đồng khác nhau. Hãy chọn rõ việc extension được flatten hay được bọc trong object riêng.
+Without `@JsonAnyGetter`, the map may appear under an `extensions` property. These two shapes represent different contracts. Choose explicitly whether extensions are flattened or wrapped in their own object.
 
-### 7.2. Giới hạn và kiểm tra extension
+### 7.2. Bounding and validating extensions
 
-Một map mở không nên nhận dữ liệu không giới hạn. Any-setter có thể kiểm tra tên và số lượng key:
+An open map must not accept unbounded input. The any-setter can validate key names and entry counts:
 
 ~~~java
 private static final int MAX_EXTENSION_COUNT = 50;
@@ -331,23 +331,23 @@ public void addExtension(String name, JsonNode value) {
 }
 ~~~
 
-Đây chỉ là giới hạn ở mức DTO sau khi Jackson đã đọc property. Cần kết hợp giới hạn body, độ sâu lồng nhau, độ dài chuỗi/số và thời gian xử lý ở tầng parser/server.
+This only enforces DTO-level limits after Jackson has read the property. Combine it with body size, nesting depth, string/number length, and processing time limits at the parser/server layers.
 
-Không tự động áp dụng extension map vào entity bằng reflection. Một field lạ như `role`, `isAdmin` hoặc `accountStatus` không được phép thay đổi quyền hoặc trạng thái chỉ vì nó xuất hiện trong JSON.
+Never apply an extension map automatically onto an entity via reflection. An unfamiliar field like `role`, `isAdmin`, or `accountStatus` must not alter permissions or state merely because it appeared in JSON.
 
-## 8. Xử lý có chọn lọc bằng DeserializationProblemHandler
+## 8. Selective Handling with DeserializationProblemHandler
 
-Đôi khi ứng dụng muốn nhận biết unknown property nhưng không muốn đưa tất cả vào DTO. Ví dụ:
+Sometimes an application wants visibility into unknown properties without storing all of them on the DTO. For example:
 
-- Bỏ qua một số field metadata đã biết.
-- Từ chối các tên có prefix nhạy cảm.
-- Ghi nhận metric khi producer gửi field mới.
-- Cho phép field lạ chỉ trên một nhóm class.
-- Chuyển unknown property thành lỗi có message riêng.
+- Ignoring specific known metadata fields.
+- Rejecting names with sensitive prefixes.
+- Emitting metrics when producers start sending new fields.
+- Allowing unknown fields only on a certain group of classes.
+- Translating unknown properties into custom error messages.
 
-Jackson cung cấp `DeserializationProblemHandler` để xử lý các tình huống mà Databind không thể giải quyết theo cách thông thường.
+Jackson provides `DeserializationProblemHandler` to handle cases Databind cannot resolve through standard binding.
 
-Ví dụ handler bỏ qua unknown property sau khi ghi nhận tên:
+Example handler that ignores unknown properties after recording the name:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonParser;
@@ -377,14 +377,14 @@ public final class UnknownFieldHandler
             return false;
         }
 
-        // Ghi metric hoặc diagnostic event theo chính sách.
+        // Emit metric or diagnostic event per policy.
         parser.skipChildren();
         return true;
     }
 }
 ~~~
 
-Đăng ký handler:
+Registering the handler:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -392,40 +392,40 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Khi handler trả về `true`, nó cho Jackson biết property đã được xử lý. Nếu chỉ muốn bỏ qua giá trị, gọi `parser.skipChildren()` để tiêu thụ object/array con của property hiện tại trước khi trả về true. Nếu trả về `false`, handler từ chối xử lý và Jackson tiếp tục các handler khác hoặc áp dụng chính sách unknown property mặc định.
+Returning `true` tells Jackson the property was handled. When simply skipping the value, call `parser.skipChildren()` to consume any child object/array of that property before returning true. Returning `false` declines to handle it, so Jackson continues to other handlers or applies the default unknown-property policy.
 
-### 8.1. Phạm vi tác động của problem handler
+### 8.1. Scope of a problem handler
 
-Handler đăng ký trên mapper có thể được gọi cho nhiều kiểu dữ liệu. Vì vậy, nếu chỉ muốn áp dụng cho một DTO, hãy kiểm tra `beanOrClass` hoặc dùng mapper/reader có phạm vi hẹp.
+A handler registered on a mapper can be invoked for many types. Therefore, if it applies only to one DTO, check `beanOrClass` or use a narrowly scoped mapper/reader.
 
-Không ghi mọi tên field tùy ý thành label metric. Một client có thể gửi hàng nghìn tên khác nhau và tạo cardinality lớn. Có thể đếm tổng số unknown property theo endpoint/loại DTO, hoặc chỉ ghi tên từ tập nhỏ được kiểm soát. Không log raw value vì có thể chứa dữ liệu nhạy cảm.
+Do not record arbitrary incoming field names directly as metric labels. Clients can send thousands of distinct names and cause high-cardinality explosions. Count total unknown properties per endpoint/DTO type, or record only names from a small controlled set. Never log raw values, which may hold sensitive data.
 
-Nếu chỉ cần bỏ qua mọi field lạ, `FAIL_ON_UNKNOWN_PROPERTIES` hoặc `@JsonIgnoreProperties(ignoreUnknown = true)` đơn giản hơn. Dùng handler khi thực sự cần logic tùy chỉnh.
+If you merely need to skip all unknown fields, `FAIL_ON_UNKNOWN_PROPERTIES` or `@JsonIgnoreProperties(ignoreUnknown = true)` is simpler. Use a handler when custom logic is genuinely needed.
 
-## 9. Thứ tự xử lý và các cơ chế tương tác
+## 9. Processing Order and Interacting Mechanisms
 
-Jackson có nhiều cơ chế để giải quyết một property. Một field đã được nhận diện bằng setter, field, creator property, alias hoặc mix-in sẽ được xử lý theo cơ chế đó. `@JsonAnySetter` nhận những property còn lại chưa được xử lý như property thông thường. Problem handler được gọi trong luồng xử lý unknown property khi các cơ chế thông thường không xử lý được.
+Jackson has multiple ways to resolve a property. A field recognized via a setter, field, creator property, alias, or mix-in is processed by that mechanism. `@JsonAnySetter` receives remaining properties not handled as standard properties. Problem handlers are called along the unknown-property path when standard mechanisms cannot resolve the property.
 
-Nếu không có cơ chế nào xử lý property:
+If nothing handles the property:
 
-- `FAIL_ON_UNKNOWN_PROPERTIES` bật: Jackson ném lỗi.
-- Feature tắt: Jackson bỏ qua property và bỏ qua nội dung con.
-- Annotation hoặc handler có thể thay đổi kết quả theo phạm vi áp dụng.
+- `FAIL_ON_UNKNOWN_PROPERTIES` enabled: Jackson throws an error.
+- Feature disabled: Jackson skips the property and skips any child content.
+- Annotations or handlers can alter the outcome within their scope.
 
-Một số annotation như `@JsonIgnoreProperties` có thể đánh dấu property cụ thể là ignorable. Đây là chính sách riêng, khác với việc một property hoàn toàn không được biết đến.
+Annotations such as `@JsonIgnoreProperties` can mark specific properties as ignorable. That is an explicit ignore rule, distinct from a property being completely unknown.
 
-Khi debug, hãy kiểm tra cấu hình và annotation thực tế của DTO. Đừng giả định handler sẽ nhận mọi field lạ nếu any-setter đã thu chúng trước đó.
+When debugging, inspect the DTO's actual configuration and annotations. Do not assume a problem handler will see unknown fields if an any-setter already captured them earlier.
 
-## 10. Phân biệt unknown property với property sai kiểu
+## 10. Distinguishing Unknown Properties from Mistyped Properties
 
-Giả sử DTO:
+Suppose the DTO is:
 
 ~~~java
 public class PaymentRequest {
     private long amount;
     private String currency;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
@@ -439,7 +439,7 @@ Payload A:
 }
 ~~~
 
-`traceLabel` là unknown property nếu DTO không khai báo nó.
+`traceLabel` is an unknown property if the DTO does not declare it.
 
 Payload B:
 
@@ -450,7 +450,7 @@ Payload B:
 }
 ~~~
 
-`amount` là property đã biết nhưng giá trị không chuyển được thành `long` theo cấu hình. Tắt `FAIL_ON_UNKNOWN_PROPERTIES` không giải quyết lỗi này.
+`amount` is a known property whose value cannot be converted into `long` under configuration. Disabling `FAIL_ON_UNKNOWN_PROPERTIES` does not fix this error.
 
 Payload C:
 
@@ -461,7 +461,7 @@ Payload C:
 }
 ~~~
 
-Đây là property đã biết có giá trị null. Cách xử lý phụ thuộc kiểu đích, null handling, creator và cấu hình coercion.
+This is a known property with value null. Handling depends on the target type, null handling, creator, and coercion settings.
 
 Payload D:
 
@@ -471,15 +471,15 @@ Payload D:
 }
 ~~~
 
-Đây là trường hợp thiếu `currency`. Unknown property policy không quyết định field bắt buộc có được phép thiếu hay không. Cần validation hoặc constructor/creator phù hợp.
+Here `currency` is missing. Unknown-property policies do not control whether required fields may be omitted. Validation or an appropriate constructor/creator is needed.
 
-Phân biệt bốn trường hợp giúp chọn đúng công cụ: unknown policy, coercion/type handling, null policy và required-field validation.
+Distinguishing these four cases points you to the right tool: unknown policy, type/coercion handling, null policy, and required-field validation.
 
-## 11. Tên property không khớp: kiểm tra alias và naming strategy
+## 11. Mismatched Property Names: Checking Aliases and Naming Strategies
 
-Một field có thể bị xem là unknown vì tên JSON khác tên mà Jackson nhận diện.
+A field can appear unknown simply because its JSON name differs from the name Jackson expects.
 
-Ví dụ producer gửi `customer_name`, còn DTO dùng `customerName`. Có thể khai báo:
+For example, a producer sends `customer_name`, while the DTO has `customerName`. You can declare:
 
 ~~~java
 public class CustomerRequest {
@@ -488,7 +488,7 @@ public class CustomerRequest {
 }
 ~~~
 
-Hoặc chấp nhận cả tên mới và tên cũ:
+Or accept both new and old names:
 
 ~~~java
 public class CustomerRequest {
@@ -497,30 +497,30 @@ public class CustomerRequest {
 }
 ~~~
 
-`@JsonProperty` xác định tên property chính trong JSON; `@JsonAlias` cho phép các tên thay thế khi deserialize. Alias không nhất thiết thay đổi tên được ghi ra khi serialize.
+`@JsonProperty` sets the primary JSON property name; `@JsonAlias` allows alternative names on deserialization. Aliases do not change the name emitted during serialization.
 
-Nếu mapper dùng `PropertyNamingStrategies.SNAKE_CASE`, hãy xác nhận producer cũng dùng quy ước tương ứng. Không nên tắt strict mode để che một lỗi naming mismatch có thể sửa được.
+If the mapper uses `PropertyNamingStrategies.SNAKE_CASE`, confirm the producer follows the matching convention. Do not disable strict mode to cover up a fixable naming mismatch.
 
-## 12. Chính sách theo loại hợp đồng
+## 12. Policies by Contract Type
 
-Có thể dùng các chính sách khác nhau cho từng nhóm dữ liệu:
+Different data categories can use different policies:
 
-| Loại payload | Chính sách thường phù hợp | Lý do |
+| Payload Type | Usually Appropriate Policy | Rationale |
 |---|---|---|
-| Command cập nhật tài khoản, quyền hoặc thanh toán | Strict | Field sai tên hoặc field ngoài hợp đồng cần được phát hiện |
-| Request public có thể nhận metadata mới không ảnh hưởng nghiệp vụ | Ignore có kiểm soát | Cho phép producer bổ sung thông tin tương thích |
-| Event relay cần chuyển tiếp field chưa biết | Capture/preserve | Consumer trung gian không làm mất dữ liệu mới |
-| Webhook đối tác có tập extension được công bố | Selective handling | Chấp nhận key đã đăng ký, kiểm soát key còn lại |
-| File import theo schema version | Strict theo version hoặc tolerant có migration | Cần biết dữ liệu thuộc schema nào |
-| Log/event telemetry | Ignore hoặc capture theo giới hạn | Tránh làm hỏng pipeline vì field metadata mới, đồng thời kiểm soát kích thước |
+| Commands updating accounts, permissions, or payments | Strict | Misspelled or out-of-contract fields must be caught |
+| Public requests accepting harmless new metadata | Controlled ignore | Lets producers add compatible metadata |
+| Event relays forwarding unknown fields | Capture/preserve | Intermediate consumers do not drop new data |
+| Partner webhooks with published extension sets | Selective handling | Accept registered keys, control remaining keys |
+| File imports by schema version | Versioned strict or migration-tolerant | Must know which schema the data belongs to |
+| Telemetry logs/events | Bounded ignore or capture | Avoid pipeline breaks on new metadata while bounding size |
 
-Đây là hướng dẫn lựa chọn, không phải quy tắc cứng. Quyết định cuối cùng phải dựa trên hậu quả nếu field bị bỏ qua, được giữ lại hoặc bị từ chối.
+These are selection guidelines, not rigid rules. Base the final decision on the impact if a field is ignored, retained, or rejected.
 
-## 13. Forward compatibility và schema evolution
+## 13. Forward Compatibility and Schema Evolution
 
-Tolerant mode thường được dùng để hỗ trợ forward compatibility: producer thêm field mới, consumer cũ vẫn đọc được những field mà nó hiểu.
+Tolerant mode is frequently used to support forward compatibility: producers add new fields while older consumers continue reading the fields they understand.
 
-Ví dụ phiên bản 1:
+Example version 1:
 
 ~~~json
 {
@@ -529,7 +529,7 @@ Ví dụ phiên bản 1:
 }
 ~~~
 
-Phiên bản 2 bổ sung:
+Version 2 adds:
 
 ~~~json
 {
@@ -539,13 +539,13 @@ Phiên bản 2 bổ sung:
 }
 ~~~
 
-Consumer phiên bản 1 có thể bỏ qua `region` nếu field đó không ảnh hưởng logic. Tuy nhiên, nếu field mới làm thay đổi ý nghĩa của event hoặc thay đổi quy tắc tính toán, việc bỏ qua có thể khiến consumer xử lý sai mà không báo lỗi.
+A version 1 consumer can ignore `region` if that field does not change processing logic. However, if a new field alters event semantics or calculation rules, ignoring it can cause the consumer to process incorrectly without raising an error.
 
-Forward compatibility chỉ an toàn khi field mới là optional/additive và consumer cũ có thể bỏ qua nó mà vẫn giữ đúng semantics. Nếu schema thay đổi theo cách breaking, cần versioning hoặc một cơ chế tương thích rõ ràng.
+Forward compatibility is safe only when new fields are optional/additive and older consumers can ignore them while preserving semantics. If a schema makes a breaking change, use versioning or an explicit compatibility mechanism.
 
-### 13.1. Version schema trong envelope
+### 13.1. Schema version in envelopes
 
-Một event có thể chứa version:
+An event can include a version:
 
 ~~~json
 {
@@ -558,7 +558,7 @@ Một event có thể chứa version:
 }
 ~~~
 
-Application có thể chọn DTO/deserializer theo version:
+The application can choose a DTO/deserializer by version:
 
 ~~~java
 switch (schemaVersion) {
@@ -568,37 +568,37 @@ switch (schemaVersion) {
 }
 ~~~
 
-Nếu version không được hỗ trợ, từ chối rõ ràng thường an toàn hơn việc parse vào DTO cũ và bỏ qua các field có ý nghĩa mới.
+When a version is unsupported, failing explicitly is usually safer than parsing into an old DTO and discarding fields that carry new semantics.
 
-### 13.2. Không nhầm tolerant parsing với backward compatibility hoàn chỉnh
+### 13.2. Do not confuse tolerant parsing with full backward compatibility
 
-Bỏ qua field lạ chỉ xử lý một chiều: consumer cũ nhận payload có thêm field. Nó không tự xử lý trường hợp producer bỏ field bắt buộc, đổi kiểu field, đổi semantics hoặc đổi tên mà không có alias. Các thay đổi đó cần migration, default value có chủ đích hoặc versioning.
+Ignoring unfamiliar fields solves only one direction: an older consumer reading a payload with extra fields. It does not handle a producer removing required fields, changing field types, altering semantics, or renaming without aliases. Those changes require migration, deliberate defaults, or versioning.
 
-## 14. Rủi ro bảo mật khi bỏ qua hoặc capture field lạ
+## 14. Security Risks When Ignoring or Capturing Unknown Fields
 
-Unknown property policy có thể ảnh hưởng đến an toàn dữ liệu.
+Unknown-property policies can impact data security.
 
 ### 14.1. Mass assignment
 
-Nếu capture field lạ rồi áp dụng map vào entity hoặc object cấu hình bằng reflection, client có thể gửi tên property nhạy cảm như `role`, `isAdmin`, `ownerId` hoặc `balance`. Không dùng map mở làm cơ chế cập nhật tùy ý.
+If you capture unfamiliar fields and apply the map to an entity or configuration object via reflection, clients can submit sensitive property names like `role`, `isAdmin`, `ownerId`, or `balance`. Never use open maps for arbitrary updates.
 
-Hãy dùng allowlist và command có kiểu. Các field quyền, chủ sở hữu, trạng thái và số dư phải được kiểm soát bởi use case và authorization.
+Use allowlists and typed commands. Permissions, ownership, statuses, and balances must be governed by explicit use cases and authorization.
 
-### 14.2. Rò rỉ dữ liệu khi phát lại extension
+### 14.2. Data leaks when re-emitting extensions
 
-Nếu DTO dùng `@JsonAnyGetter`, mọi extension được giữ có thể xuất hiện lại trong JSON. Một field lạ có thể chứa token, dữ liệu cá nhân hoặc metadata nội bộ từ producer. Chỉ phát lại extension đã được phân loại và cho phép; response public nên dùng DTO riêng hoặc allowlist output.
+If a DTO uses `@JsonAnyGetter`, every captured extension can reappear in serialized JSON. An unknown field might contain tokens, personal data, or internal producer metadata. Only re-emit extensions that are classified and permitted; public responses should use dedicated DTOs or output allowlists.
 
-### 14.3. Log dữ liệu không tin cậy
+### 14.3. Logging untrusted data
 
-Không log nguyên giá trị unknown property. Payload có thể chứa secret, thông tin cá nhân, dữ liệu rất dài hoặc ký tự điều khiển. Nếu cần quan sát, ghi số lượng, tên field đã chuẩn hóa/được giới hạn và request ID.
+Do not log raw unknown property values. Payloads may hold secrets, PII, very long strings, or control characters. If observability is needed, log counts, normalized/bounded field names, and request IDs.
 
-### 14.4. DoS qua payload lớn hoặc nhiều field
+### 14.4. DoS via large payloads or excessive fields
 
-Tắt strict mode không làm payload rẻ hơn. Parser vẫn phải đọc token và bỏ qua cấu trúc con. Cần giới hạn body, độ sâu lồng nhau, độ dài chuỗi/số, số lượng key, thời gian xử lý và số request đồng thời. Với capture mode, giới hạn số entry và kích thước extension còn quan trọng hơn.
+Disabling strict mode does not make payloads cheaper. The parser still reads tokens and skips child structures. Bound body sizes, nesting depth, string/number lengths, key counts, processing times, and concurrent requests. In capture mode, bounding extension entry count and size is even more critical.
 
-## 15. Cấu hình trong Spring Boot
+## 15. Configuration in Spring Boot
 
-Spring Boot có thể cấu hình Jackson qua application properties. Với các phiên bản Boot hỗ trợ property tương ứng, có thể đặt:
+Spring Boot can configure Jackson via application properties. On Boot versions supporting the corresponding property, you can set:
 
 ~~~yaml
 spring:
@@ -607,7 +607,7 @@ spring:
       fail-on-unknown-properties: true
 ~~~
 
-Để bỏ qua field không nhận diện trên mapper do Boot quản lý:
+To ignore unrecognized fields on the Boot-managed mapper:
 
 ~~~yaml
 spring:
@@ -616,15 +616,15 @@ spring:
       fail-on-unknown-properties: false
 ~~~
 
-Tên property ánh xạ tới `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES`. Hãy xác nhận phiên bản Spring Boot và cấu hình mapper thực tế, đặc biệt khi ứng dụng tự khai báo `ObjectMapper` bean, `Jackson2ObjectMapperBuilderCustomizer` hoặc HTTP message converter riêng.
+This property maps to `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES`. Verify your Spring Boot version and actual mapper configuration, especially if the application defines custom `ObjectMapper` beans, `Jackson2ObjectMapperBuilderCustomizer` beans, or custom HTTP message converters.
 
-Nếu chỉ một DTO cần tolerant mode, `@JsonIgnoreProperties(ignoreUnknown = true)` thường diễn đạt phạm vi rõ hơn việc tắt feature toàn cục.
+If only one DTO needs tolerant mode, `@JsonIgnoreProperties(ignoreUnknown = true)` expresses the scope more clearly than disabling the feature globally.
 
-Không tạo `new ObjectMapper()` trong controller để áp dụng một chính sách riêng; mapper đó có thể thiếu module Java Time, custom serializer, naming strategy và các cấu hình chung. Dùng `ObjectReader` cho một luồng đọc riêng hoặc cấu hình DTO theo hợp đồng.
+Do not instantiate `new ObjectMapper()` inside a controller to apply a custom policy; that mapper may lack the Java Time module, custom serializers, naming strategies, and shared settings. Use `ObjectReader` for a specific read flow or configure the DTO per contract.
 
-## 16. Kiểm tra mapper thực sự đang dùng
+## 16. Inspecting the Mapper Actually in Use
 
-Khi một field lạ bị bỏ qua hoặc làm request thất bại ngoài dự kiến, hãy kiểm tra trạng thái feature:
+When an unknown field is unexpectedly ignored or fails a request, check the feature state:
 
 ~~~java
 boolean failOnUnknown = mapper.isEnabled(
@@ -632,7 +632,7 @@ boolean failOnUnknown = mapper.isEnabled(
 );
 ~~~
 
-Trong test, có thể assert cấu hình mong muốn:
+In tests, assert the expected configuration:
 
 ~~~java
 assertTrue(strictMapper.isEnabled(
@@ -644,13 +644,13 @@ assertFalse(tolerantMapper.isEnabled(
 ));
 ~~~
 
-Trong ứng dụng Spring, cần kiểm tra mapper được inject vào converter hoặc component thực sự xử lý request. Một test tạo mapper mới có thể cho kết quả khác mapper production.
+In Spring applications, inspect the mapper injected into the converter or component actually handling requests. A test creating a fresh mapper can behave differently from production.
 
-Nếu có nhiều mapper hoặc reader, hãy tài liệu hóa chính sách của từng ranh giới: REST request, event consumer, file import, webhook và internal message. Không giả định mọi JSON trong ứng dụng đều cần cùng một unknown-property policy.
+If multiple mappers or readers exist, document the policy at each boundary: REST requests, event consumers, file imports, webhooks, and internal messages. Do not assume all JSON in the application requires the same unknown-property policy.
 
-## 17. Kiểm thử strict và tolerant policy
+## 17. Testing Strict and Tolerant Policies
 
-Một test đơn giản xác nhận strict mode từ chối field lạ:
+A simple test confirming strict mode rejects unknown fields:
 
 ~~~java
 @Test
@@ -674,7 +674,7 @@ void strictMapperRejectsUnknownProperty() {
 }
 ~~~
 
-Test tolerant mode:
+Tolerant mode test:
 
 ~~~java
 @Test
@@ -698,7 +698,7 @@ void tolerantMapperSkipsUnknownProperty() throws Exception {
 }
 ~~~
 
-Test annotation trên DTO:
+DTO annotation test:
 
 ~~~java
 @Test
@@ -722,7 +722,7 @@ void dtoCanIgnoreUnknownFieldsIndependently() throws Exception {
 }
 ~~~
 
-Test any-setter capture:
+Any-setter capture test:
 
 ~~~java
 @Test
@@ -744,19 +744,19 @@ void capturesUnknownPropertiesIntoExtensionMap() throws Exception {
 }
 ~~~
 
-Ngoài các test trên, nên xác nhận:
+In addition, verify:
 
-- Field đã biết vẫn được ánh xạ khi tolerant mode.
-- Field đã biết sai kiểu vẫn gây lỗi mapping.
-- Field bắt buộc thiếu vẫn bị validation từ chối.
-- Any-setter áp dụng giới hạn key và kích thước.
-- Problem handler chỉ tác động tới kiểu được chỉ định.
-- Field unknown không bị phát lại ngoài ý muốn.
-- DTO không liên quan vẫn giữ chính sách strict/tolerant của nó.
+- Known fields still map properly in tolerant mode.
+- Known fields with wrong types still produce mapping errors.
+- Missing required fields are still rejected by validation.
+- Any-setters enforce key and size limits.
+- Problem handlers affect only targeted types.
+- Unknown fields are not unintentionally re-emitted.
+- Unrelated DTOs retain their own strict/tolerant policies.
 
-## 18. Ví dụ selective policy bằng ProblemHandler
+## 18. Example Selective Policy Using ProblemHandler
 
-Giả sử chỉ cho phép bỏ qua một vài field metadata đã biết trên `CustomerRequest`. Những tên lạ khác vẫn phải bị từ chối.
+Suppose only a few known metadata fields should be ignored on `CustomerRequest`, while any other unknown names must still be rejected.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonParser;
@@ -802,7 +802,7 @@ public final class CustomerUnknownFieldHandler
 }
 ~~~
 
-Mapper vẫn bật strict mode:
+The mapper still keeps strict mode enabled:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -811,89 +811,89 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Với cấu hình này:
+With this setup:
 
-- `traceLabel` và `clientBuild` được handler xử lý và bỏ qua.
-- Một field khác không nhận diện sẽ không được handler chấp nhận; Jackson tiếp tục áp dụng strict policy và ném lỗi.
-- Các DTO khác không bị handler này bỏ qua field lạ.
+- `traceLabel` and `clientBuild` are handled and skipped by the handler.
+- Any other unrecognized field is declined by the handler; Jackson proceeds with strict policy and throws an error.
+- Other DTOs do not have unknown fields skipped by this handler.
 
-Đây là cách dùng problem handler để tạo chính sách selective. Nếu danh sách bỏ qua chỉ áp dụng cho một class và có thể khai báo bằng annotation, `@JsonIgnoreProperties(value = {...})` có thể đơn giản hơn.
+This demonstrates using a problem handler for a selective policy. If the ignore list applies only to one class and can be declared statically, `@JsonIgnoreProperties(value = {...})` can be simpler.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-### Tắt strict mode toàn cục để sửa một request
+### Disabling strict mode globally to fix one request
 
-Một field sai tên có thể bị bỏ qua âm thầm ở mọi DTO. Nếu chỉ một DTO cần tolerant mode, dùng annotation hoặc reader riêng.
+Misspelled fields can then be silently ignored across all DTOs. If only one DTO needs tolerant mode, use an annotation or a dedicated reader.
 
-### Nhầm unknown property với sai kiểu
+### Confusing unknown properties with type mismatches
 
-`FAIL_ON_UNKNOWN_PROPERTIES` không xử lý chuỗi không parse được thành số, null không hợp lệ hoặc field bắt buộc bị thiếu. Xử lý từng loại ở đúng tầng.
+`FAIL_ON_UNKNOWN_PROPERTIES` does not fix unparseable numeric strings, invalid nulls, or missing required fields. Handle each category at the right layer.
 
-### Bỏ qua field lạ nhưng không validate field bắt buộc
+### Ignoring unknown fields while failing to validate required fields
 
-Payload có thể parse thành công nhưng thiếu dữ liệu quan trọng. Dùng Bean Validation và kiểm tra nghiệp vụ sau deserialize.
+Payloads can parse successfully while missing critical data. Run Bean Validation and business checks after deserialization.
 
-### Dùng @JsonAnySetter mà không giới hạn map
+### Using @JsonAnySetter without bounding the map
 
-Client có thể gửi rất nhiều key, key dài hoặc cấu trúc lồng sâu. Giới hạn body, parser constraints và số entry extension.
+Clients may send huge numbers of keys, long keys, or deeply nested structures. Bound request bodies, parser constraints, and extension entry counts.
 
-### Capture rồi echo mọi field
+### Capturing and echoing back every field
 
-Dữ liệu nhạy cảm hoặc metadata nội bộ có thể bị phát lại. Dùng output allowlist hoặc response DTO riêng.
+Sensitive data or internal metadata may be leaked back out. Use output allowlists or dedicated response DTOs.
 
-### Dùng ProblemHandler cho mọi thứ
+### Using ProblemHandler for everything
 
-Handler toàn cục có thể làm các DTO khác bị ảnh hưởng. Kiểm tra kiểu đích và chỉ dùng khi cần logic tùy chỉnh.
+A global handler can affect unintended DTOs. Check the target type and use handlers only when custom logic is needed.
 
-### Cho rằng Spring Boot có cùng default với ObjectMapper mới
+### Assuming Spring Boot shares defaults with a new ObjectMapper
 
-Framework có thể tùy chỉnh feature. Kiểm tra mapper production và test slice thực tế.
+Frameworks can customize features. Inspect the production mapper and real test slices.
 
-### Không nhận diện alias/naming mismatch
+### Failing to spot alias/naming mismatches
 
-Một field hợp lệ có thể bị coi là unknown vì producer và consumer dùng tên khác. Dùng @JsonProperty, @JsonAlias hoặc naming strategy phù hợp.
+A valid field can appear unknown because producer and consumer use different names. Use `@JsonProperty`, `@JsonAlias`, or an appropriate naming strategy.
 
-### Bỏ qua field mới làm thay đổi semantics
+### Ignoring new fields that change semantics
 
-Nếu field mới thay đổi cách hiểu event hoặc command, consumer cũ không thể an toàn chỉ bằng cách bỏ qua. Dùng schema version hoặc từ chối version chưa hỗ trợ.
+If a new field changes how an event or command is interpreted, older consumers cannot safely just skip it. Use schema versions or reject unsupported versions.
 
-## 20. Quy trình xác định chính sách unknown property
+## 20. Workflow for Defining an Unknown-Property Policy
 
-1. Xác định payload thuộc hợp đồng nào: command, response, event, webhook hay file import.
-2. Kiểm tra tên field có phải typo hoặc naming mismatch không.
-3. Xác định hậu quả nếu field bị bỏ qua, giữ lại hoặc từ chối.
-4. Chọn strict, ignore, capture hoặc selective handling.
-5. Nếu strict, bật `FAIL_ON_UNKNOWN_PROPERTIES` ở mapper/reader phù hợp.
-6. Nếu ignore một DTO, dùng `@JsonIgnoreProperties(ignoreUnknown = true)` hoặc cấu hình reader riêng.
-7. Nếu capture, dùng `@JsonAnySetter` với map có kiểu rõ ràng, giới hạn key và kiểm soát output.
-8. Nếu selective, dùng danh sách key cụ thể hoặc `DeserializationProblemHandler` có phạm vi hẹp.
-9. Tách unknown-property policy khỏi type coercion, null handling và required-field validation.
-10. Kiểm tra mapper thực tế của framework và mọi mapper/reader khác trong ứng dụng.
-11. Xác định schema version và forward compatibility cho producer/consumer.
-12. Đánh giá mass assignment, rò rỉ dữ liệu, log và giới hạn tài nguyên.
-13. Viết test cho field mới, typo, sai kiểu, field thiếu, extension capture và response output.
-14. Tài liệu hóa chính sách theo từng ranh giới dữ liệu để producer và consumer hiểu cùng một hợp đồng.
+1. Identify which contract the payload belongs to: command, response, event, webhook, or file import.
+2. Check whether unfamiliar field names are typos or naming mismatches.
+3. Assess the impact if a field is ignored, preserved, or rejected.
+4. Choose strict, ignore, capture, or selective handling.
+5. If strict, enable `FAIL_ON_UNKNOWN_PROPERTIES` on the appropriate mapper/reader.
+6. If ignoring for one DTO, use `@JsonIgnoreProperties(ignoreUnknown = true)` or a dedicated reader.
+7. If capturing, use `@JsonAnySetter` with a strongly typed map, key/count bounds, and output controls.
+8. If selective, use an explicit key list or a narrowly scoped `DeserializationProblemHandler`.
+9. Separate unknown-property policies from type coercion, null handling, and required-field validation.
+10. Inspect the actual framework mapper and any other mappers/readers in the application.
+11. Define schema versions and forward compatibility for producers and consumers.
+12. Evaluate mass assignment, data leaks, logging, and resource limits.
+13. Write tests for new fields, typos, type mismatches, missing fields, extension capture, and response output.
+14. Document the policy per data boundary so producers and consumers share the same contract.
 
-## 21. Bảng ghi nhớ
+## 21. Quick Reference Table
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Từ chối mọi field không nhận diện | Bật `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` |
-| Bỏ qua field lạ cho một mapper/reader | `without(FAIL_ON_UNKNOWN_PROPERTIES)` |
-| Bỏ qua field lạ trên một DTO | `@JsonIgnoreProperties(ignoreUnknown = true)` |
-| Bỏ qua một số tên cụ thể | `@JsonIgnoreProperties(value = {...})` |
-| Giữ field chưa biết | `@JsonAnySetter` với Map hoặc JsonNode |
-| Ghi extension thành field cùng cấp | `@JsonAnyGetter` |
-| Xử lý field lạ theo logic tùy chỉnh | `DeserializationProblemHandler` |
-| Chấp nhận tên cũ/tên thay thế | `@JsonAlias` |
-| Đổi tên JSON chính thức | `@JsonProperty` |
-| Field đã biết nhưng sai kiểu | Type/coercion policy và validation |
-| Field bắt buộc bị thiếu | Creator/Bean Validation/application validation |
-| Payload có schema thay đổi lớn | Versioning và migration |
-| Tránh ảnh hưởng mapper toàn cục | Reader hoặc mapper riêng, cấu hình trước khi dùng |
+| Reject all unrecognized fields | Enable `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` |
+| Skip unknown fields for one mapper/reader | `without(FAIL_ON_UNKNOWN_PROPERTIES)` |
+| Skip unknown fields on one DTO | `@JsonIgnoreProperties(ignoreUnknown = true)` |
+| Skip specific named fields | `@JsonIgnoreProperties(value = {...})` |
+| Preserve unknown fields | `@JsonAnySetter` with Map or JsonNode |
+| Emit extensions as top-level fields | `@JsonAnyGetter` |
+| Handle unknown fields with custom logic | `DeserializationProblemHandler` |
+| Accept legacy/alternative names | `@JsonAlias` |
+| Set canonical JSON name | `@JsonProperty` |
+| Known field with wrong type | Type/coercion policy and validation |
+| Missing required field | Creator/Bean Validation/application validation |
+| Major schema changes | Versioning and migration |
+| Avoid affecting the global mapper | Dedicated reader or mapper, configured before use |
 
-## 22. Kết luận
+## 22. Conclusion
 
-Thuộc tính không nhận diện là một phần của hợp đồng dữ liệu, không chỉ là một lỗi kỹ thuật của Jackson. Với hợp đồng đóng, strict mode qua `FAIL_ON_UNKNOWN_PROPERTIES` giúp phát hiện typo và schema mismatch sớm. Với payload cần forward compatibility, có thể bỏ qua field lạ bằng cấu hình mapper/reader hoặc `@JsonIgnoreProperties`. Nếu phải giữ dữ liệu để chuyển tiếp, dùng `@JsonAnySetter` với giới hạn và kiểm soát đầu ra. Khi cần xử lý một số key động có chọn lọc, `DeserializationProblemHandler` cho phép áp dụng logic riêng trong phạm vi phù hợp.
+Unrecognized properties are part of the data contract, not merely a technical Jackson error. For closed contracts, strict mode via `FAIL_ON_UNKNOWN_PROPERTIES` catches typos and schema drift early. For payloads requiring forward compatibility, unknown fields can be skipped via mapper/reader settings or `@JsonIgnoreProperties`. When data must be retained for forwarding, use `@JsonAnySetter` with bounds and output controls. When selective dynamic keys need custom logic, `DeserializationProblemHandler` lets you apply scoped rules.
 
-Hãy tách unknown-property policy khỏi lỗi sai kiểu, null và field bắt buộc; kiểm tra mapper thực tế thay vì giả định framework dùng default giống mapper mới; và đánh giá tác động đến bảo mật, mass assignment, rò rỉ dữ liệu, logging cùng giới hạn tài nguyên. Chọn chính sách theo từng hợp đồng và kiểm thử cả field mới lẫn typo để hệ thống vừa tương thích vừa không âm thầm chấp nhận dữ liệu sai.
+Keep unknown-property policies separate from type errors, nulls, and required fields; inspect your actual mapper rather than assuming framework defaults match a fresh mapper; and evaluate impacts on security, mass assignment, data leaks, logging, and resource limits. Choose policies per contract and test both new fields and typos so the system stays compatible without silently accepting bad data.

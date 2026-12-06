@@ -1,19 +1,19 @@
-# @VaultPropertySource trên lớp cấu hình
+# @VaultPropertySource on Configuration Classes
 
-Trong module **SPRING_VAULT**, ứng dụng Java dùng Spring Vault để truy cập HashiCorp Vault qua `VaultTemplate`, đăng nhập bằng danh tính workload và thực hiện những thao tác được Vault policy cho phép. Không phải thông tin nào lấy từ Vault cũng cần một lệnh gọi trong mỗi request: một số giá trị, chẳng hạn endpoint dịch vụ nội bộ, tên người dùng database hoặc khóa cấu hình tích hợp, được ứng dụng sử dụng ngay khi các bean Spring được tạo.
+In the **SPRING_VAULT** module, Java applications use Spring Vault to access HashiCorp Vault through `VaultTemplate`, authenticate with a workload identity, and perform operations authorized by Vault policies. Not every piece of data retrieved from Vault requires a call on every request: some values, such as internal service endpoints, database usernames, or integration configuration keys, are used as soon as Spring beans are created.
 
-**`@VaultPropertySource`** cho phép đưa giá trị lấy từ Vault vào hệ thống **`Environment`/`PropertySource` của Spring**. Một lớp `@Configuration` có thể khai báo nguồn Vault; sau đó các bean đọc giá trị bằng `@Value`, `Environment.getProperty(...)` hoặc cơ chế binding cấu hình phù hợp. Bài thuộc chương **Nguồn cấu hình**, giải thích cách khai báo annotation, thiết lập client, cấp quyền đọc, xử lý thứ tự ưu tiên cấu hình, phân biệt KV v1/KV v2 và đánh giá vòng đời secret khi ứng dụng chạy lâu dài.
+**`@VaultPropertySource`** allows feeding values retrieved from Vault into **Spring's `Environment`/`PropertySource` system**. A `@Configuration` class can declare a Vault source; beans can then read values via `@Value`, `Environment.getProperty(...)`, or an appropriate configuration binding mechanism. This lesson belongs to the **Configuration Sources** chapter and explains how to declare the annotation, configure the client, grant read permissions, handle configuration precedence, distinguish KV v1 from KV v2, and evaluate secret lifecycle for long-running applications.
 
-> Nội dung dưới đây dùng ví dụ rõ ràng với **KV v1** để minh họa cách annotation nạp các key phẳng. Đối với KV v2, dynamic secrets hoặc Spring Cloud Vault Config Data, cần xác minh khả năng hỗ trợ và cấu hình theo đúng phiên bản Spring Vault đang triển khai.
+> The content below uses an explicit **KV v1** example to illustrate how the annotation loads flat keys. For KV v2, dynamic secrets, or Spring Cloud Vault Config Data, verify support and configuration against the exact Spring Vault version you are deploying.
 
-## 1. @VaultPropertySource giải quyết vấn đề gì?
+## 1. What problem does @VaultPropertySource solve?
 
-Thông thường, ứng dụng Spring nhận cấu hình từ `application.yml`, biến môi trường, tham số dòng lệnh hoặc hệ thống cấu hình tập trung. Những nguồn này cùng góp mặt trong một `Environment`; các `PropertySource` lưu các cặp khóa–giá trị để Spring giải quyết placeholder như `${orders.db.username}`.
+Normally, a Spring application receives configuration from `application.yml`, environment variables, command-line arguments, or a centralized configuration system. These sources participate together in an `Environment`; `PropertySource` entries store key–value pairs so Spring can resolve placeholders such as `${orders.db.username}`.
 
-Khi secret nằm trong Vault, bạn có hai lựa chọn chính:
+When secrets reside in Vault, you have two main options:
 
-1. **Đọc trực tiếp lúc thực thi** bằng `VaultOperations`/`VaultTemplate`: service biết rõ thời điểm và operation, có thể xử lý kết quả, lỗi, TTL và rotation theo nghiệp vụ.
-2. **Thêm nguồn cấu hình** qua `@VaultPropertySource`: các bean truy cập giá trị như cấu hình Spring, không cần biết chi tiết HTTP path của Vault.
+1. **Read directly at execution time** using `VaultOperations`/`VaultTemplate`: the service knows the exact timing and operation and can handle results, errors, TTLs, and rotation per business requirements.
+2. **Add a configuration source** via `@VaultPropertySource`: beans access values like standard Spring configuration without needing to know Vault HTTP path details.
 
 ```mermaid
 flowchart LR
@@ -30,31 +30,31 @@ flowchart LR
     I --> J
 ```
 
-Sơ đồ thể hiện **dòng phụ thuộc và trách nhiệm**, không khẳng định Spring luôn đọc file cấu hình trước/sau Vault theo một thứ tự cố định. Thứ tự nạp và độ ưu tiên của từng nguồn phải được xác minh trong ứng dụng cụ thể.
+The diagram illustrates **dependency flow and responsibilities**, not a claim that Spring always reads configuration files before or after Vault in a fixed order. Actual load order and source precedence must be verified in the specific application.
 
-### Bốn khái niệm không nên nhầm
+### Four concepts not to confuse
 
-| Khái niệm | Chức năng | Vòng đời |
+| Concept | Function | Lifecycle |
 | --- | --- | --- |
-| `@VaultPropertySource` | Khai báo nguồn dữ liệu Vault trên lớp cấu hình | Được xử lý khi Spring nạp lớp `@Configuration` |
-| `VaultPropertySource` | `PropertySource` chứa các giá trị lấy từ Vault | Góp phần vào `Environment`; có thể có chiến lược cập nhật riêng nếu được cấu hình |
-| `VaultTemplate` / `VaultOperations` | Client thực hiện HTTP request tới Vault | Bean/đối tượng client dùng chung, phụ thuộc authentication và session |
-| `SessionManager` | Cung cấp token, tùy cấu hình có thể xử lý renew/re-login | Vòng đời token tách biệt với thời điểm nạp giá trị trong bean |
+| `@VaultPropertySource` | Declares a Vault data source on a configuration class | Processed when Spring loads the `@Configuration` class |
+| `VaultPropertySource` | `PropertySource` holding values fetched from Vault | Contributes to `Environment`; may have its own update strategy if configured |
+| `VaultTemplate` / `VaultOperations` | Client performing HTTP requests to Vault | Shared client bean/object, dependent on authentication and session |
+| `SessionManager` | Supplies tokens, optionally handling renewal/re-login | Token lifecycle is separate from when values are loaded into beans |
 
-Có một khác biệt đặc biệt quan trọng: **Vault token được gia hạn không đồng nghĩa biến Java đã được inject bằng `@Value` sẽ tự đổi**. Cơ chế property source, bean binding và secret rotation là những trách nhiệm khác nhau.
+One distinction is especially important: **renewing a Vault token does not mean a Java variable already injected with `@Value` will automatically change**. Property source mechanisms, bean binding, and secret rotation are separate responsibilities.
 
-## 2. Điều kiện cần có trước khi khai báo annotation
+## 2. Prerequisites before declaring the annotation
 
-Giả sử ứng dụng `orders-service` cần hai thuộc tính:
+Suppose the `orders-service` application needs two properties:
 
-- `orders.db.username`: tên đăng nhập database thử nghiệm;
-- `orders.db.password`: mật khẩu database thử nghiệm.
+- `orders.db.username`: test database username;
+- `orders.db.password`: test database password.
 
-Trong bài thực hành, Vault có mount `demo-kv/` theo **KV version 1** và secret ở path `orders`; ứng dụng sẽ đọc `demo-kv/orders`.
+In this lab, Vault has mount `demo-kv/` as **KV version 1** and a secret at path `orders`; the application will read `demo-kv/orders`.
 
-### 2.1. Tạo KV v1 và dữ liệu thử nghiệm
+### 2.1. Creating KV v1 and test data
 
-Các lệnh dưới đây dành cho **Vault dev/test cô lập**, do operator có quyền cấu hình chạy:
+The commands below are for an **isolated dev/test Vault**, run by an operator with configuration privileges:
 
 ```bash
 vault secrets enable -path=demo-kv -version=1 kv
@@ -66,11 +66,11 @@ vault kv put demo-kv/orders \
 vault kv get demo-kv/orders
 ```
 
-Trong môi trường thật, secret phải được cấp qua quy trình quản lý secret an toàn; không dùng mật khẩu ví dụ, không lưu giá trị sản xuất trong script và không bật lại mount đã tồn tại. Lệnh `vault kv get` có thể hiển thị secret, vì vậy chỉ chạy trong môi trường test và không gửi nguyên output lên log hoặc ticket công khai.
+In real environments, secrets must be provisioned through a secure secret management workflow; never use example passwords, store production values in scripts, or re-enable an existing mount. `vault kv get` can display secrets, so run it only in test environments and never post raw output to logs or public tickets.
 
-### 2.2. Cấp Vault ACL đúng path
+### 2.2. Granting Vault ACL for the exact path
 
-Tạo policy HCL chỉ cho phép đọc một secret:
+Create an HCL policy permitting reads on a single secret:
 
 ```hcl
 # orders-config-reader.hcl
@@ -79,17 +79,17 @@ path "demo-kv/orders" {
 }
 ```
 
-Operator có quyền quản trị policy có thể áp dụng:
+An operator with policy administration permissions can apply it:
 
 ```bash
 vault policy write orders-config-reader orders-config-reader.hcl
 ```
 
-Policy cần được gắn vào **token/role thực sự dùng để đăng nhập** cho `orders-service`. Tạo policy trên Vault chưa tự làm ứng dụng có quyền. Cần kiểm tra liên kết giữa Kubernetes/AppRole/cloud auth role và `token_policies`, sau đó xác minh request đọc bằng đúng identity của workload.
+The policy must be attached to the **token/role actually used to log in** for `orders-service`. Creating a policy in Vault does not by itself grant access to the application. Verify the binding between the Kubernetes/AppRole/cloud auth role and `token_policies`, then verify read requests using that exact workload identity.
 
-### 2.3. Cấu hình client Vault
+### 2.3. Configuring the Vault client
 
-`@VaultPropertySource` cần một Vault client được cấu hình với endpoint, TLS và authentication phù hợp. Với **Spring Vault core**, ứng dụng có thể sử dụng `AbstractVaultConfiguration`. Đoạn sau cố ý dùng token từ environment cho **bài thực hành**, không đại diện cấu hình production:
+`@VaultPropertySource` requires a Vault client configured with the proper endpoint, TLS, and authentication. With **Spring Vault core**, an application can use `AbstractVaultConfiguration`. The snippet below intentionally uses an environment token for **this lab** and does not represent production configuration:
 
 ```java
 import java.net.URI;
@@ -127,13 +127,13 @@ public class LabVaultClientConfiguration extends AbstractVaultConfiguration {
 }
 ```
 
-Ví dụ cần `VAULT_ADDR`, `VAULT_TOKEN` được cấp hợp lệ và trust chain TLS đúng. Token thử nghiệm phải có policy `orders-config-reader`, tuyệt đối không dùng root token của Vault dev cho service đang được kiểm thử. Trong production, nên chọn authentication theo workload như Kubernetes, AppRole hoặc cloud IAM và bảo đảm nguồn identity được rotate theo chính sách.
+The example requires `VAULT_ADDR`, a validly issued `VAULT_TOKEN`, and a valid TLS trust chain. The test token must carry the `orders-config-reader` policy; never use the Vault dev root token for the service under test. In production, choose workload authentication such as Kubernetes, AppRole, or cloud IAM and ensure identity credentials are rotated per policy.
 
-**Nếu dự án dùng Spring Cloud Vault**, auto-configuration có thể tạo client, session manager và nguồn cấu hình; hãy kiểm tra cơ chế hiện có trước khi thêm `AbstractVaultConfiguration` để tránh đăng ký client hoặc property source trùng lặp.
+**If your project uses Spring Cloud Vault**, auto-configuration may already create the client, session manager, and property sources; check existing mechanisms before adding `AbstractVaultConfiguration` to avoid duplicate client or property source registration.
 
-## 3. Gắn @VaultPropertySource lên lớp @Configuration
+## 3. Adding @VaultPropertySource to a @Configuration class
 
-Ví dụ Java 17+ sau đăng ký nguồn `demo-kv/orders` và dùng placeholder để tạo bean bất biến:
+The following Java 17+ example registers the `demo-kv/orders` source and uses placeholders to build an immutable bean:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -163,27 +163,27 @@ record OrdersDatabaseSettings(String username, String password) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `@Configuration` làm cho Spring xử lý lớp như một nguồn bean definitions.
-2. `@VaultPropertySource("demo-kv/orders")` khai báo Vault path muốn bổ sung vào các nguồn cấu hình.
-3. Spring Vault truy cập path đó bằng client/session đã cấu hình và đưa các key vào `Environment` theo cơ chế property source.
-4. `@Value("${orders.db.username}")` và `@Value("${orders.db.password}")` lấy giá trị ứng với hai key hiện có.
-5. Bean `OrdersDatabaseSettings` giữ các giá trị được truyền **tại thời điểm bean được tạo**.
+1. `@Configuration` tells Spring to process the class as a source of bean definitions.
+2. `@VaultPropertySource("demo-kv/orders")` declares the Vault path to add to configuration sources.
+3. Spring Vault accesses that path using the configured client/session and exposes the keys in `Environment` via the property source mechanism.
+4. `@Value("${orders.db.username}")` and `@Value("${orders.db.password}")` retrieve the values for the two existing keys.
+5. The `OrdersDatabaseSettings` bean holds the values supplied **at bean creation time**.
 
-Với Spring Boot, cơ chế placeholder thông thường đã được thiết lập. Nếu dùng Spring Framework thuần, cần bảo đảm context có cấu hình giải quyết placeholder `${...}`, chẳng hạn `PropertySourcesPlaceholderConfigurer` khi cần; không mặc định mọi context tối giản đều hỗ trợ `@Value` giống Spring Boot.
+With Spring Boot, standard placeholder resolution is already set up. If using plain Spring Framework, ensure the context is configured to resolve `${...}` placeholders, such as via `PropertySourcesPlaceholderConfigurer` when needed; do not assume every minimal context supports `@Value` the same way Spring Boot does.
 
-**Hạn chế bảo mật của ví dụ:** Bean chứa password trong một `String` sẽ giữ dữ liệu nhạy cảm trong memory trong suốt vòng đời bean. Không gắn `@Data`/`toString()`, không in record ra log và không xuất giá trị qua Actuator. Khi password cần xoay vòng trong quá trình chạy, thiết kế credential consumer riêng thay vì trông đợi record tự cập nhật.
+**Security limitation of this example:** a bean holding a password in a `String` keeps sensitive data in memory for the bean's entire lifetime. Do not add `@Data`/`toString()`, print the record to logs, or expose values via Actuator. When passwords must rotate at runtime, design a dedicated credential consumer rather than expecting the record to update itself.
 
-### Khi nào annotation thực sự hoạt động?
+### When does the annotation actually take effect?
 
-Lớp phải được Spring **scan hoặc import**. Chỉ tạo file Java với `@VaultPropertySource` rồi không cho nó nằm trong component scan/import sẽ không thêm nguồn Vault vào `Environment`. Nếu lớp nằm dưới `@Profile("prod")`, nguồn Vault cũng chỉ tồn tại khi profile tương ứng được kích hoạt.
+The class must be **scanned or imported** by Spring. Merely creating a Java file with `@VaultPropertySource` outside component scanning/imports will not add the Vault source to `Environment`. If the class is annotated with `@Profile("prod")`, the Vault source only exists when that profile is active.
 
-Khi container khởi tạo, nó phải có khả năng giải quyết bean cần thiết để tạo property source và lấy dữ liệu. Nếu Vault unavailable tại giai đoạn cấu hình, ứng dụng có thể thất bại startup hoặc thiếu property, tùy đường thực thi và các tùy chọn phiên bản. Không thiết kế hệ thống trên giả định rằng mọi nguồn Vault đều được lazy-load ở request đầu tiên.
+When the container initializes, it must be able to resolve the beans needed to create the property source and fetch data. If Vault is unavailable during configuration, the application may fail startup or miss properties depending on execution path and version options. Do not design systems assuming every Vault source is lazy-loaded on the first request.
 
-## 4. Đọc dữ liệu qua Environment và @ConfigurationProperties
+## 4. Reading data via Environment and @ConfigurationProperties
 
-`@Value` tiện cho vài thuộc tính, nhưng nếu phải quản lý nhiều thông số liên quan, bạn có thể dùng `Environment` hoặc binding `@ConfigurationProperties`.
+`@Value` is convenient for a few properties, but when managing multiple related settings you can use `Environment` or `@ConfigurationProperties` binding.
 
 ### 4.1. Environment.getProperty
 
@@ -213,11 +213,11 @@ public class OrdersConfigurationLookup {
 }
 ```
 
-`Environment` tra cứu từ danh sách các property source theo **thứ tự ưu tiên**; code không có bằng chứng rằng giá trị trả về chắc chắn tới từ Vault nếu cùng key còn xuất hiện ở nguồn khác. Vì vậy cần có chính sách tên key, precedence và kiểm thử xung đột.
+`Environment` looks up keys across property sources in **precedence order**; code has no guarantee that the returned value definitely came from Vault if the same key also exists in another source. Therefore, establish key naming conventions, precedence rules, and conflict tests.
 
-### 4.2. Dùng @ConfigurationProperties trong Spring Boot
+### 4.2. Using @ConfigurationProperties in Spring Boot
 
-Ví dụ với Spring Boot có `@EnableConfigurationProperties`:
+Example in Spring Boot with `@EnableConfigurationProperties`:
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -234,27 +234,27 @@ class OrdersDbPropertiesBindingConfiguration {
 }
 ```
 
-Nếu `OrdersDbProperties` cần nhận property từ annotation, hãy bảo đảm **lớp `@VaultPropertySource` được nạp trong cùng context, đúng giai đoạn** và các key có dạng phù hợp để binder xử lý. Đây là một cơ chế binding của Spring Boot; `@VaultPropertySource` không có nhiệm vụ tạo hoặc cập nhật `@ConfigurationProperties` bean.
+If `OrdersDbProperties` needs properties from the annotation, ensure **the `@VaultPropertySource` class is loaded in the same context, at the right phase**, and keys have shapes the binder can map. This is a Spring Boot binding mechanism; `@VaultPropertySource` is not responsible for creating or updating `@ConfigurationProperties` beans.
 
-Lưu ý: cấu hình binding trên không tự refresh một record đã được dựng khi source bên dưới thay đổi. Secret rotation có thể làm `Environment.getProperty` đọc dữ liệu mới (nếu source được cập nhật đúng cách), trong khi record và bean đang dùng credential cũ vẫn giữ giá trị ban đầu.
+Note: the binding configuration above does not automatically refresh an already-built record when the underlying source changes. Secret rotation may allow `Environment.getProperty` to read new data (if the source is properly updated), while existing records and beans still keep their initial credentials.
 
-## 5. Phân biệt đường dẫn KV v1 và KV v2
+## 5. Distinguishing KV v1 and KV v2 paths
 
-Sai phiên bản KV là lỗi phổ biến khi sử dụng property source. Cả hai có thể cùng được gọi là “secret KV”, nhưng API path và cấu trúc response khác nhau.
+Getting the KV version wrong is a common mistake when using property sources. Both may be called "KV secrets", yet their API paths and response structures differ.
 
-| Nội dung | KV v1 | KV v2 |
+| Aspect | KV v1 | KV v2 |
 | --- | --- | --- |
-| Ví dụ mount | `demo-kv/` | `secret/` |
-| Secret logic | `orders` | `orders` |
-| API đọc | `GET /v1/demo-kv/orders` | `GET /v1/secret/data/orders` |
-| Policy đọc | `path "demo-kv/orders" { capabilities = ["read"] }` | `path "secret/data/orders" { capabilities = ["read"] }` |
-| Dữ liệu response | `data` chứa key–value trực tiếp | `data.data` chứa key–value, có thêm `data.metadata` |
-| Cập nhật/version | Không có version KV v2 | Có version, soft delete và metadata riêng |
-| Cách dùng với `@VaultPropertySource` | Path đơn giản trong bài lab | **Phải kiểm chứng API của property source và hỗ trợ KV v2** theo phiên bản |
+| Example mount | `demo-kv/` | `secret/` |
+| Logical secret | `orders` | `orders` |
+| Read API | `GET /v1/demo-kv/orders` | `GET /v1/secret/data/orders` |
+| Read policy | `path "demo-kv/orders" { capabilities = ["read"] }` | `path "secret/data/orders" { capabilities = ["read"] }` |
+| Response payload | `data` holds key–value pairs directly | `data.data` holds key–value pairs, plus `data.metadata` |
+| Updates/versions | No KV v2 versioning | Versioning, soft delete, and separate metadata |
+| Usage with `@VaultPropertySource` | Simple path in this lab | **Must verify property source API and KV v2 support** for your version |
 
-Ví dụ source trong bài dùng KV v1 để tránh nhập nhằng. Với KV v2, **không tự suy** rằng thêm `/data/` vào chuỗi của annotation luôn tạo ra các key phẳng mong muốn: việc flatten response phụ thuộc implementation property source và cơ chế client. Có thể lựa chọn cấu hình nguồn KV v2 được Spring Cloud Vault hỗ trợ, hoặc đọc qua `opsForKeyValue("secret", KeyValueBackend.KV_2)` và tự xử lý dữ liệu.
+This lesson's source example uses KV v1 to avoid ambiguity. With KV v2, **do not assume** that inserting `/data/` into the annotation string always yields the expected flat keys: response flattening depends on the property source implementation and client behavior. You can choose KV v2 source integration supported by Spring Cloud Vault, or read via `opsForKeyValue("secret", KeyValueBackend.KV_2)` and handle the data yourself.
 
-Ví dụ Spring Vault đọc **KV v2 bằng operations API**:
+Spring Vault example reading **KV v2 via the operations API**:
 
 ```java
 import org.springframework.vault.core.VaultKeyValueOperationsSupport.KeyValueBackend;
@@ -270,16 +270,16 @@ if (response == null || response.getData() == null) {
 }
 ```
 
-`vaultOperations` ở ví dụ là dependency đã được cấu hình và inject. Dữ liệu này nằm ngoài `Environment` trừ khi ứng dụng chủ động đưa vào một nguồn cấu hình. Nếu muốn các bean khác sử dụng key từ KV v2 như properties, nên dùng integration phù hợp và kiểm thử cả cấu trúc response, key binding lẫn quyền `secret/data/orders`.
+`vaultOperations` in this example is an already configured and injected dependency. This data lives outside `Environment` unless the application explicitly exposes it in a property source. If other beans need to consume KV v2 keys as properties, use the appropriate integration and test response structure, key binding, and `secret/data/orders` permissions together.
 
-## 6. Thứ tự ưu tiên giữa Vault, application.yml và biến môi trường
+## 6. Precedence among Vault, application.yml, and environment variables
 
-Spring `Environment` bao gồm nhiều `PropertySource` có thể chứa **cùng một tên key**. Khi lấy một property, **nguồn có precedence cao hơn** thường thắng; tuy nhiên vị trí cụ thể của Vault source phụ thuộc cách đăng ký, phiên bản Spring và cách sử dụng Spring Boot/Cloud Vault.
+Spring `Environment` contains multiple `PropertySource` entries that may share **the same key name**. On lookup, the **higher-precedence source** typically wins; however, the exact position of a Vault source depends on registration style, Spring version, and how Spring Boot/Cloud Vault is used.
 
-Ví dụ nếu cả ba nguồn có key `orders.db.username`:
+Suppose all three sources contain the key `orders.db.username`:
 
 ```yaml
-# application.yml: fallback cấu hình không nhạy cảm ở môi trường test
+# application.yml: non-sensitive fallback config in test environment
 orders:
   db:
     username: local_reader
@@ -293,9 +293,9 @@ orders.db.username = vault_reader
 ORDERS_DB_USERNAME=env_reader
 ```
 
-Không thể suy ra kết quả cuối là `vault_reader` chỉ vì lớp có `@VaultPropertySource`. Với Spring Boot, các nguồn do cấu hình bên ngoài, command-line và hệ thống property source khác có thứ tự riêng; khi Spring Cloud Vault cũng tham gia Config Data, thứ tự có thể khác cấu hình thuần Spring Vault core.
+You cannot conclude the final result is `vault_reader` solely because a class has `@VaultPropertySource`. With Spring Boot, externalized configuration, command-line arguments, and system property sources have their own ordering; when Spring Cloud Vault also participates via Config Data, the order can differ from plain Spring Vault core.
 
-Một cách điều tra an toàn là kiểm tra **tên và thứ tự property source**, không in giá trị:
+A safe way to investigate is inspecting **property source names and order** without printing values:
 
 ```java
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -310,30 +310,30 @@ public final class PropertySourceInspector {
 }
 ```
 
-Ví dụ trên dành cho phát hiện nguồn trong môi trường test; trong production hãy dùng log được kiểm soát. Đừng gọi `System.out.println(environment.getProperty("orders.db.password"))` hoặc dump toàn bộ `Environment`/Actuator `/env` vì có thể tiết lộ secret.
+The snippet above is for discovering sources in test environments; in production, use controlled logging. Never call `System.out.println(environment.getProperty("orders.db.password"))` or dump the entire `Environment`/Actuator `/env`, as this can expose secrets.
 
-### Một số quy tắc thực tiễn
+### Practical rules
 
-- **Đặt namespace key rõ ràng** theo ứng dụng và mục đích (ví dụ `orders.db.*`), tránh các key chung như `username` hoặc `password`.
-- **Không đặt default plaintext secret** trong placeholder như `${orders.db.password:changeme}`; lỗi thiếu secret nên được phát hiện thay vì lặng lẽ dùng credential yếu.
-- **Kiểm thử khi hai nguồn có cùng key** để biết source nào thắng; nếu không muốn override ngầm, kiểm soát bằng conventions hoặc validation.
-- **Kiểm tra trong đúng profile** (`dev`, `test`, `prod`) vì cấu hình profile và file import có thể làm danh sách nguồn khác nhau.
-- **Đừng thay đổi precedence bằng cách tùy tiện thêm PropertySource vào đầu** khi chưa hiểu tác động lên các cấu hình khác.
+- **Namespace keys clearly** by application and purpose (for example `orders.db.*`), avoiding generic keys like `username` or `password`.
+- **Never put plaintext default secrets** in placeholders like `${orders.db.password:changeme}`; missing secrets should be detected rather than silently falling back to weak credentials.
+- **Test when two sources share the same key** to verify which wins; if implicit overrides are undesirable, enforce conventions or validation.
+- **Verify under the right profiles** (`dev`, `test`, `prod`), since profile configurations and file imports can alter the source list.
+- **Do not alter precedence by arbitrarily prepending a PropertySource** without understanding the impact on other configuration properties.
 
-## 7. @VaultPropertySource khác gì Spring Cloud Vault Config Data?
+## 7. How does @VaultPropertySource differ from Spring Cloud Vault Config Data?
 
-Cả hai có thể đưa secret Vault vào Spring configuration nhưng dùng các cơ chế tích hợp khác nhau.
+Both can bring Vault secrets into Spring configuration, but they use different integration mechanisms.
 
-| Tiêu chí | `@VaultPropertySource` | Spring Cloud Vault Config Data |
+| Criterion | `@VaultPropertySource` | Spring Cloud Vault Config Data |
 | --- | --- | --- |
-| Điểm khai báo | Trên `@Configuration` (hoặc lớp cấu hình được import) | Qua cơ chế Spring Boot Config Data, thường `spring.config.import=vault://` |
-| Phạm vi | Nguồn/path do annotation khai báo | Các context/config backend do Spring Cloud Vault quản lý |
-| Thời điểm | Trong quá trình container xử lý configuration class | Có thể xảy ra rất sớm trong giai đoạn chuẩn bị `Environment` |
-| Phù hợp | Ứng dụng Spring Vault core cần một vài source cụ thể | Ứng dụng Spring Boot dùng nguồn cấu hình Vault theo hệ thống config |
-| Cần VaultTemplate/auto-config? | Cần các thành phần client Spring Vault phù hợp | Spring Cloud Vault tạo hoặc phối hợp client theo cơ chế starter |
-| Rotation | Tùy kiểu property source/chiến lược reload và consumer | Tùy tính năng của Cloud Vault và cơ chế refresh được cấu hình; không tự bảo đảm bean đã bind sẽ cập nhật |
+| Where declared | On `@Configuration` (or imported configuration class) | Via Spring Boot Config Data mechanism, typically `spring.config.import=vault://` |
+| Scope | Sources/paths declared in the annotation | Contexts/config backends managed by Spring Cloud Vault |
+| Timing | While the container processes configuration classes | Can occur very early while preparing `Environment` |
+| Best fit | Spring Vault core apps needing a few explicit sources | Spring Boot apps consuming Vault configuration systematically |
+| Needs VaultTemplate/auto-config? | Requires suitable Spring Vault client components | Spring Cloud Vault creates or coordinates the client via its starter |
+| Rotation | Depends on property source type/reload strategy and consumers | Depends on Cloud Vault features and configured refresh; does not automatically guarantee bound beans update |
 
-Ví dụ cấu hình kiểu Spring Cloud Vault trong một ứng dụng Boot có starter tương ứng:
+Example Spring Cloud Vault style configuration in a Boot app with the corresponding starter:
 
 ```yaml
 spring:
@@ -347,13 +347,13 @@ spring:
         role: orders-service
 ```
 
-Đây là **mẫu minh họa phương thức xác thực**: cần cấu hình auth mount, JWT projection, TLS, KV backend, namespace và tùy chọn fail-fast theo đúng deployment/phiên bản. Có `spring.config.import=vault://` trong YAML không bảo đảm tự có Vault role/policy hay truy cập được secret.
+This is an **illustration of the authentication method**: you still need to configure auth mount, JWT projection, TLS, KV backend, namespace, and fail-fast options per deployment/version. Having `spring.config.import=vault://` in YAML does not guarantee you automatically have a Vault role/policy or access to the secret.
 
-**Tránh đăng ký trùng cùng một path** bằng cả `@VaultPropertySource` và Config Data nếu không có yêu cầu rõ ràng. Điều đó có thể làm precedence khó dự đoán, tăng request đến Vault và tạo kỳ vọng sai về refresh. Khi một dự án đã chọn Spring Cloud Vault, nên tận dụng cơ chế của nó thay vì thêm annotation rải rác.
+**Avoid registering the same path twice** using both `@VaultPropertySource` and Config Data unless explicitly required. Doing so makes precedence unpredictable, increases Vault requests, and creates false expectations around refresh behavior. When a project adopts Spring Cloud Vault, use its mechanism consistently instead of scattering annotations.
 
-## 8. Vòng đời bean, token và làm mới giá trị cấu hình
+## 8. Bean, token, and configuration refresh lifecycle
 
-Một nguồn cấu hình đọc từ Vault có thể chứa secret **tĩnh** hoặc secret **có lease**. Để vận hành đúng, cần phân biệt các thời điểm:
+A configuration source read from Vault may hold **static** secrets or **leased** secrets. To operate reliably, distinguish the following phases:
 
 ```mermaid
 sequenceDiagram
@@ -362,74 +362,74 @@ sequenceDiagram
     participant Session as SessionManager
     participant Vault as Vault Server
     participant Bean as OrdersDatabaseSettings
-    Spring->>Source: Xử lý @VaultPropertySource
-    Source->>Session: Yêu cầu token
-    Session->>Vault: Login khi cần
-    Vault-->>Session: Vault token và policy
+    Spring->>Source: Process @VaultPropertySource
+    Source->>Session: Request token
+    Session->>Vault: Login when needed
+    Vault-->>Session: Vault token and policies
     Source->>Vault: Read KV path
     Vault-->>Source: orders.db.username / password
-    Spring->>Bean: Resolve @Value và tạo bean
-    Note over Bean: Bean giữ giá trị tại thời điểm khởi tạo
-    opt Secret trong Vault thay đổi sau đó
-        Vault-->>Source: Không mặc định push thay đổi vào app
-        Note over Source: Cần cơ chế refresh/rotation riêng
-        Note over Bean: Không tự inject lại @Value
+    Spring->>Bean: Resolve @Value and create bean
+    Note over Bean: Bean retains value from initialization time
+    opt Secret in Vault changes later
+        Vault-->>Source: Does not push changes to app by default
+        Note over Source: Requires dedicated refresh/rotation mechanism
+        Note over Bean: Does not automatically re-inject @Value
     end
 ```
 
-### 8.1. Với KV secret tĩnh
+### 8.1. With static KV secrets
 
-Cập nhật KV v1 hoặc tạo version mới trong KV v2 **không tự phát sự kiện** đến mọi instance Java. Nếu có yêu cầu rotation khi runtime, bạn phải xác định ai sẽ đọc lại dữ liệu, khi nào refresh, thời gian cache, cách đồng bộ bean và khi nào các connection cũ bị loại bỏ.
+Updating KV v1 or creating a new version in KV v2 **does not automatically emit events** to every Java instance. If runtime rotation is required, define who re-reads data, when refreshes occur, cache duration, how beans synchronize, and when old connections are drained.
 
-### 8.2. Với secret động có lease
+### 8.2. With dynamic leased secrets
 
-Spring Vault có `SecretLeaseContainer` và cơ chế `LeaseListener` để quản lý secret có lease; các sự kiện có thể báo tạo, renew, expire và rotate. Một số phiên bản/cấu hình Vault property source có khả năng tích hợp renewal hoặc rotation. Tuy vậy, **update property source** và **cập nhật bean đã được khởi tạo** là hai bước khác nhau. Cần kiểm chứng cụ thể giá trị `Environment`, bean `@ConfigurationProperties`/`@Value` và consumer như JDBC pool sau mỗi lần rotate.
+Spring Vault provides `SecretLeaseContainer` and `LeaseListener` to manage leased secrets; events can notify on creation, renewal, expiration, and rotation. Some versions/configurations of Vault property sources support integrated renewal or rotation. Even so, **updating the property source** and **updating already-initialized beans** are two separate steps. Verify actual behavior on `Environment`, `@ConfigurationProperties`/`@Value` beans, and consumers such as JDBC pools after every rotation.
 
-Ví dụ database credential được Vault cấp với TTL 15 phút: nếu bean `OrdersDatabaseSettings` giữ username/password được inject lúc startup, khi lease hết hạn, credential của bean có thể không còn dùng được dù token Vault đã được renew. Một thay đổi hợp lệ cần tạo credential mới, dựng hoặc reconfigure connection pool an toàn và đóng pool cũ có kiểm soát; không dựa vào việc giá trị của `PropertySource` có thể đã đổi.
+For example, suppose database credentials issued by Vault have a 15-minute TTL: if `OrdersDatabaseSettings` holds username/password injected at startup, once the lease expires the bean's credentials can stop working even if the Vault token was renewed. A proper rotation flow obtains fresh credentials, safely builds or reconfigures the connection pool, and closes the old pool cleanly—never relying merely on the fact that the `PropertySource` value changed.
 
-### 8.3. Với token và policy
+### 8.3. With tokens and policies
 
-`SessionManager` cung cấp token để đọc từ Vault. **Renew token không làm refresh KV value**, cũng không renew lease của database secret một cách tự động. Login thành công không đủ cho quyền đọc: token phải có `read` trên **đúng path**. Ví dụ đọc KV v1 `demo-kv/orders` khác với path KV v2 `secret/data/orders`.
+`SessionManager` supplies tokens to read from Vault. **Renewing a token does not refresh KV values**, nor does it automatically renew dynamic database secret leases. Successful login is not enough for read access: the token must have `read` on the **exact path**. For example, reading KV v1 `demo-kv/orders` differs from KV v2 `secret/data/orders`.
 
-## 9. Thiết kế hành vi khi Vault không sẵn sàng
+## 9. Designing behavior when Vault is unavailable
 
-Tác động của lỗi phụ thuộc secret được sử dụng lúc nào:
+Failure impact depends on when the secret is used:
 
-| Pha | Lỗi có thể xuất hiện | Quyết định cần thiết |
+| Phase | Possible failure | Decision required |
 | --- | --- | --- |
-| Xử lý `@VaultPropertySource` | Vault unavailable, thiếu authentication, TLS lỗi, policy `403` | Chọn fail-fast hay cho phép thiếu cấu hình theo khả năng phiên bản; với secret bắt buộc nên fail rõ ràng |
-| Tạo bean bằng `@Value` | Placeholder không giải quyết được, giá trị rỗng hoặc sai kiểu | Validation để ngăn ứng dụng nhận lưu lượng khi thiếu cấu hình bắt buộc |
-| Runtime với secret tĩnh đã inject | Vault không truy cập được nhưng bean vẫn giữ giá trị cũ | Xác định ranh giới thời gian/độ tin cậy của cached value, không mặc định secret vẫn hợp lệ |
-| Runtime với dynamic secret | Lease hết TTL, renew/rotate thất bại | Quản lý readiness và consumer, ngừng dùng credential hết hiệu lực |
-| Runtime sau khi policy bị đổi | Token hợp lệ nhưng Vault trả `403` khi đọc lại | Sửa Vault policy/capability, không retry vô hạn hay nâng quyền tự động |
+| Processing `@VaultPropertySource` | Vault unavailable, missing authentication, TLS error, `403` policy | Choose fail-fast or allow missing config per version capabilities; fail explicitly for required secrets |
+| Bean creation via `@Value` | Unresolved placeholder, blank value, or type mismatch | Validation to prevent serving traffic without required configuration |
+| Runtime with already-injected static secret | Vault unreachable while bean retains old value | Define validity window/trust bounds for cached values; do not assume secrets remain valid indefinitely |
+| Runtime with dynamic secret | Lease TTL expires, renew/rotate fails | Manage readiness and consumers; stop using expired credentials |
+| Runtime after policy change | Valid token but Vault returns `403` on re-read | Fix Vault policy/capability; never retry infinitely or escalate privileges automatically |
 
-Với secret bắt buộc để tạo database connection, cách an toàn thường là **không báo READY khi chưa có secret hợp lệ**. Có thể fail startup hoặc tách readiness và retry nền với deadline, tùy yêu cầu vận hành. Liveness không nên gọi Vault trên mọi probe vì một sự cố ngắn có thể gây restart loop. Các cơ chế này cần được thiết kế bên ngoài annotation: bản thân `@VaultPropertySource` không định nghĩa chính sách phục hồi của toàn ứng dụng.
+For required secrets used to open database connections, the safest rule is usually **never report READY without valid secrets**. You can fail startup or separate readiness from background retries with a deadline, depending on operational requirements. Liveness probes should not call Vault on every check, as a brief outage could trigger a restart loop. These policies must be designed outside the annotation: `@VaultPropertySource` itself does not define application-wide recovery behavior.
 
-## 10. Chẩn đoán các lỗi thường gặp
+## 10. Diagnosing common failures
 
-| Triệu chứng | Lớp cần kiểm tra | Hướng xử lý |
+| Symptom | Layer to inspect | Troubleshooting direction |
 | --- | --- | --- |
-| `Could not resolve placeholder 'orders.db.username'` | Lớp config chưa được scan/import, source không được đăng ký, key sai, precedence bất ngờ | Xác minh bean configuration có mặt trong context và tên key trong Vault |
-| `403 permission denied` khi khởi tạo | Vault token ACL sai path/capability | Kiểm tra auth role và token policies; KV v1 `demo-kv/orders` cần `read` |
-| `404` hoặc không có data | Sai mount, path, version KV hoặc secret chưa tồn tại | Kiểm tra mount version và dùng API/path phù hợp |
-| `BeanCreationException` liên quan Vault client | Thiếu `VaultOperations`/auth/endpoint, cấu hình trùng hoặc thiếu biến môi trường | Kiểm tra client bean graph, startup phase và dependency versions |
-| `SSLHandshakeException` hoặc timeout | CA/hostname, network, Vault seal/HA | Kiểm tra truststore và timeout; không tắt TLS verification |
-| Bean nhận giá trị từ `application.yml` thay vì Vault | Property source precedence/cùng key | Kiểm tra tên/thứ tự các nguồn mà không log giá trị secret |
-| Secret thay đổi nhưng bean vẫn dùng password cũ | `@Value` đã chụp giá trị khi bean được tạo | Thiết kế refresh/rotation consumer; không mặc định bean được inject lại |
-| Đọc KV v2 được với `VaultTemplate` nhưng annotation không có key mong muốn | Cấu trúc `data.data`, API hỗ trợ và path/backend semantics khác | Dùng property source integration hỗ trợ KV v2 theo version, hoặc operations API riêng |
-| Actuator/exception vô tình lộ secret | Logging, `toString()`, config endpoints hoặc raw HTTP payload | Redaction, giới hạn truy cập và tắt những đầu ra không cần thiết |
+| `Could not resolve placeholder 'orders.db.username'` | Config class not scanned/imported, source unregistered, wrong key, unexpected precedence | Verify configuration bean is in context and check key name in Vault |
+| `403 permission denied` at initialization | Vault token ACL wrong path/capability | Check auth role and token policies; KV v1 `demo-kv/orders` needs `read` |
+| `404` or no data | Wrong mount, path, KV version, or secret not created | Check mount version and use matching API/path |
+| `BeanCreationException` related to Vault client | Missing `VaultOperations`/auth/endpoint, duplicate config, or missing env vars | Check client bean graph, startup phase, and dependency versions |
+| `SSLHandshakeException` or timeout | CA/hostname, network, Vault sealed/HA | Check truststore and timeouts; never disable TLS verification |
+| Bean gets value from `application.yml` instead of Vault | Property source precedence/duplicate key | Inspect source names and ordering without logging secret values |
+| Secret changed but bean still uses old password | `@Value` captured value when bean was created | Design refresh/rotation consumer; do not assume beans re-inject |
+| Readable in KV v2 via `VaultTemplate` but annotation lacks expected keys | `data.data` structure, API support, and path/backend semantics differ | Use version-appropriate KV v2 property source integration or operations API |
+| Actuator/exception accidentally leaks secret | Logging, `toString()`, config endpoints, or raw HTTP payloads | Redaction, access restriction, and disabling unnecessary outputs |
 
-Để điều tra, trước hết xác định **request đã đến Vault hay chưa**; sau đó kiểm tra authentication/token và policy, cuối cùng mới đến map/binding/precedence trong Spring. Lỗi `403` của Vault secret engine không phải bằng chứng Spring không scan được lớp `@Configuration`.
+To investigate, first determine **whether the request reached Vault**; then check authentication/tokens and policies; finally check Spring mapping/binding/precedence. A `403` from a Vault secret engine does not mean Spring failed to scan your `@Configuration` class.
 
-## 11. Kiểm thử @VaultPropertySource có ý nghĩa
+## 11. Writing meaningful @VaultPropertySource tests
 
-Đối với bài này, một kiểm thử thật cần xác minh đồng thời **Vault source** và **Spring Environment**. Unit test mock `Environment` chỉ kiểm chứng logic lấy property, chưa chứng minh annotation làm việc.
+For this lesson, a real test should verify both the **Vault source** and **Spring Environment**. A unit test mocking `Environment` only verifies property lookup logic, not that the annotation works.
 
-### 11.1. Integration test với Vault cô lập
+### 11.1. Integration test with an isolated Vault
 
-Chuẩn bị Vault dev/Testcontainers hoặc Vault test instance riêng, tạo KV v1 `demo-kv` và secret `orders` chứa key giả, đăng ký token ít quyền với policy `orders-config-reader`. Boot application dùng `@VaultPropertySource("demo-kv/orders")`.
+Prepare Vault dev/Testcontainers or a dedicated test Vault instance, create KV v1 `demo-kv` and secret `orders` with dummy keys, and register a least-privilege token with the `orders-config-reader` policy. Boot the application using `@VaultPropertySource("demo-kv/orders")`.
 
-Ví dụ test chỉ khẳng định những giá trị không nhạy cảm:
+Example test asserting only non-sensitive values:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -458,77 +458,76 @@ class OrdersVaultPropertiesIntegrationTest {
 
         assertThat(settings.password())
             .isNotBlank();
-        // Không assert bằng cách in hoặc ghi secret ra report.
+        // Do not assert by printing or writing secrets to reports.
     }
 }
 ```
 
-**Điều kiện chạy:** test phải chuẩn bị Vault fixture, `VAULT_ADDR`/`VAULT_TOKEN` và TLS/auth client trước khi tạo Spring context. `@SpringBootTest` không tự tạo Vault hoặc mount KV. `OrdersDatabaseSettings` trong test là record được tạo bởi lớp `OrdersVaultPropertiesConfiguration` đã nêu ở phần trước.
+**Execution prerequisites:** the test must provision the Vault fixture, `VAULT_ADDR`/`VAULT_TOKEN`, and TLS/auth client before creating the Spring context. `@SpringBootTest` does not automatically start Vault or create KV mounts. `OrdersDatabaseSettings` in this test is the record created by `OrdersVaultPropertiesConfiguration` shown earlier.
 
-### 11.2. Ma trận kiểm thử nên có
+### 11.2. Recommended test matrix
 
-| Test | Bố trí | Kỳ vọng |
+| Test | Setup | Expected outcome |
 | --- | --- | --- |
-| Happy path KV v1 | Key phẳng trong `demo-kv/orders`, policy `read` | `Environment` và bean đọc đúng giá trị |
-| Lớp config không được scan | Không import `OrdersVaultPropertiesConfiguration` | Không có source Vault tương ứng; placeholder thiếu theo cấu hình |
-| Policy không đủ | Token không có `read` | Lỗi Vault ACL được ghi nhận, không có cách bypass |
-| Path sai | Annotation trỏ secret không tồn tại | Startup/binding phản ánh lỗi thiếu dữ liệu theo hành vi được cấu hình |
-| Cùng key ở hai nguồn | `application.yml` và Vault cùng chứa `orders.db.username` | Kết quả precedence được ghi rõ bằng assertion |
-| KV v2 | Mount KV v2 với path/adapter đúng phiên bản | Đúng cách flatten dữ liệu và policy `secret/data/orders` |
-| Vault tạm unavailable | Chặn network test trước startup | Fail-fast/NOT_READY theo yêu cầu, không rò rỉ secret |
-| Secret được đổi sau startup | Cập nhật giá trị ở Vault | Xác minh rõ behavior của `Environment`, bean đã bind và consumer |
-| Token hết TTL | Token test TTL ngắn hoặc revoke | Cơ chế session/re-login hoạt động hoặc báo lỗi có kiểm soát |
-| Shutdown | Đóng context sau khi đã inject | Các resource do ứng dụng sở hữu được dừng, không có leak background jobs |
+| KV v1 happy path | Flat keys in `demo-kv/orders`, `read` policy | `Environment` and beans read the expected values |
+| Config class not scanned | Do not import `OrdersVaultPropertiesConfiguration` | No corresponding Vault source; placeholder missing per config |
+| Insufficient policy | Token without `read` | Vault ACL error is observed with no bypass |
+| Wrong path | Annotation points to nonexistent secret | Startup/binding reflects missing data per configured behavior |
+| Same key in two sources | `application.yml` and Vault both have `orders.db.username` | Precedence outcome is explicitly asserted |
+| KV v2 | KV v2 mount with version-appropriate path/adapter | Proper data flattening and `secret/data/orders` policy |
+| Vault temporarily unavailable | Block test network before startup | Fail-fast/NOT_READY as required, no secret leaks |
+| Secret updated after startup | Update value in Vault | Explicitly verify behavior of `Environment`, bound beans, and consumers |
+| Token TTL expires | Short-TTL test token or revocation | Session/re-login mechanism works or fails in a controlled way |
+| Shutdown | Close context after injection | App-owned resources stop with no background job leaks |
 
-Kiểm thử precedence và runtime rotation có ý nghĩa hơn việc chỉ xác nhận bean đã tồn tại. Với KV v2, test phải kiểm tra version/backend semantics thật; với dynamic secret, test cần xác nhận connection pool hoặc consumer đã chuyển credential, không chỉ xác nhận property source thay đổi.
+Testing precedence and runtime rotation is more valuable than merely checking that a bean exists. For KV v2, tests must verify real version/backend semantics; for dynamic secrets, tests should verify the connection pool or consumer switched credentials, not only that the property source changed.
 
-## 12. Bảo mật khi dùng secret như cấu hình
+## 12. Security when using secrets as configuration
 
-Khi `@VaultPropertySource` nạp secret vào `Environment`, dữ liệu trở thành phần của **trạng thái cấu hình trong JVM**. Quyền đọc nó phải được bảo vệ bằng cơ chế Vault policy và quyền truy cập ứng dụng.
+Once `@VaultPropertySource` loads secrets into `Environment`, the data becomes part of **in-JVM configuration state**. Read access must be protected by Vault policies and application-level controls.
 
-- **Không log key–value toàn bộ của `Environment`**. Bản thân tên key có thể không nhạy cảm, nhưng value là bí mật và có thể xuất hiện trong debug dumps.
-- **Không đặt secret trong URL, annotation literal hoặc Git.** Annotation chỉ chứa **Vault path**; credential auth phải được cấp qua workload runtime.
-- **Dùng least privilege**: chỉ cấp `read` cho path ứng dụng cần; không sử dụng root token, wildcard policy hoặc capability `sudo`.
-- **Giới hạn Actuator**: endpoints như `/env` hoặc `/configprops` cần được khóa và sanitization phù hợp; không dựa hoàn toàn vào cơ chế che giá trị mặc định.
-- **Đừng tạo default mật khẩu kém an toàn** để tránh startup failure. Kiểm tra thiếu dữ liệu và thông báo bằng tên key, không bằng nội dung secret.
-- **Xác định vòng đời secret ngay từ thiết kế**: KV static thay đổi do người quản trị; database credentials động có lease; chứng chỉ PKI có thời hạn; Transit key xử lý server-side, không cần đưa private key vào `Environment`.
-- **Không nhầm login với authorization**: workload identity có thể login thành công nhưng Vault policy vẫn từ chối đọc nguồn cấu hình.
+- **Do not log all key–value pairs in `Environment`**. Key names themselves may be harmless, while values are secrets that can end up in debug dumps.
+- **Do not put secrets in URLs, annotation literals, or Git.** Annotations should only contain **Vault paths**; auth credentials must be supplied via workload runtime.
+- **Apply least privilege**: grant `read` only to paths the app needs; never use root tokens, wildcard policies, or `sudo` capabilities.
+- **Lock down Actuator**: endpoints like `/env` or `/configprops` must be secured and properly sanitized; do not rely solely on default value masking.
+- **Never supply weak default passwords** to avoid startup failures. Detect missing data and report errors by key name, never by secret content.
+- **Define secret lifecycle at design time**: static KV changes via operators; dynamic database credentials have leases; PKI certificates expire; Transit keys stay server-side without loading private keys into `Environment`.
+- **Do not confuse login with authorization**: a workload identity can authenticate successfully while Vault policies still deny reading a configuration source.
 
-Nếu ứng dụng thực sự cần password rotate khi đang chạy, chỉ đọc vào record bằng `@Value` là chưa đủ. Cần cơ chế riêng phối hợp Vault lease/rotation, chuyển credential ở consumer, tránh trộn dữ liệu cũ/mới và có kế hoạch khôi phục khi Vault tạm không sẵn sàng.
+If the application genuinely needs password rotation at runtime, injecting into a record via `@Value` is not enough. You need a dedicated mechanism coordinating Vault leases/rotation, swapping credentials in consumers, avoiding mixed old/new state, and planning recovery if Vault is temporarily unavailable.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-**Câu 1.** Lớp có `@VaultPropertySource("demo-kv/orders")` nhưng không nằm trong component scan/import. `Environment` có tự nạp dữ liệu từ Vault không?  
-**Trả lời:** Không. Spring phải xử lý lớp cấu hình để đăng ký property source.
+**Question 1.** A class has `@VaultPropertySource("demo-kv/orders")` but is excluded from component scanning/imports. Does `Environment` still load data from Vault automatically?  
+**Answer:** No. Spring must process the configuration class to register the property source.
 
-**Câu 2.** Vì sao `@Value("${orders.db.password}")` có thể còn mật khẩu cũ sau khi operator thay secret ở Vault?  
-**Trả lời:** Giá trị được giải quyết khi bean được tạo; không có bảo đảm bean đã tạo được inject lại chỉ vì dữ liệu trong Vault đổi.
+**Question 2.** Why can `@Value("${orders.db.password}")` still hold the old password after an operator updates the secret in Vault?  
+**Answer:** The value is resolved when the bean is created; there is no guarantee an already-created bean gets re-injected merely because Vault data changed.
 
-**Câu 3.** KV v1 mount `demo-kv`, path `orders` cần capability gì để đọc?  
-**Trả lời:** `read` trên Vault ACL path `demo-kv/orders`, và token ứng dụng phải thực sự mang policy đó.
+**Question 3.** For KV v1 mount `demo-kv`, path `orders`, what capability is needed to read?  
+**Answer:** `read` on Vault ACL path `demo-kv/orders`, and the application token must actually carry that policy.
 
-**Câu 4.** Khi ứng dụng dùng KV v2, policy `read` trên `secret/orders` có đủ không?  
-**Trả lời:** Không. Với KV v2, API đọc dữ liệu thường dùng `secret/data/orders`; cần kiểm tra mount/version và cách client/property source xử lý KV v2.
+**Question 4.** When an application uses KV v2, is a `read` policy on `secret/orders` sufficient?  
+**Answer:** No. With KV v2, the data-reading API typically uses `secret/data/orders`; check mount/version and how your client/property source handles KV v2.
 
-**Câu 5.** Cùng key `orders.db.username` có ở Vault và `application.yml`. Giá trị cuối chắc chắn là của Vault?  
-**Trả lời:** Không. Cần xét precedence thực tế của các `PropertySource` trong context.
+**Question 5.** The same key `orders.db.username` exists in Vault and `application.yml`. Is the final value guaranteed to come from Vault?  
+**Answer:** No. You must inspect the actual precedence of `PropertySource` entries in the context.
 
-**Câu 6.** Spring Cloud Vault Config Data và `@VaultPropertySource` có giống hệt nhau về giai đoạn tải?  
-**Trả lời:** Không. Config Data có thể tải rất sớm khi chuẩn bị `Environment`; annotation được xử lý khi nạp lớp configuration.
+**Question 6.** Are Spring Cloud Vault Config Data and `@VaultPropertySource` identical in load timing?  
+**Answer:** No. Config Data can load very early while preparing `Environment`; the annotation is processed when loading configuration classes.
 
-**Câu 7.** Vault token renew thành công có tự gia hạn database credential nằm trong bean đã inject không?  
-**Trả lời:** Không. Token, lease của dynamic secret và giá trị trong bean có vòng đời độc lập.
+**Question 7.** Does successfully renewing a Vault token automatically extend a dynamic database credential held in an already-injected bean?  
+**Answer:** No. Tokens, dynamic secret leases, and values inside beans have independent lifecycles.
 
-**Câu 8.** Vì sao không in mọi property từ `Environment` để debug?  
-**Trả lời:** Vì có thể làm lộ password, token hoặc cấu hình nhạy cảm; chỉ quan sát tên source và tín hiệu lỗi đã được lọc.
+**Question 8.** Why should you avoid printing every property from `Environment` while debugging?  
+**Answer:** Because it can expose passwords, tokens, or sensitive configuration; inspect only source names and filtered error signals.
 
-**Kết luận:** `@VaultPropertySource` làm cho secret Vault tham gia cơ chế cấu hình chuẩn của Spring, hữu ích khi bean chỉ cần lấy một vài giá trị lúc khởi động. Sử dụng đúng đòi hỏi nắm rõ **Vault path và KV version, auth/policy, thời điểm nạp, property source precedence và giới hạn refresh của bean**. Khi secret có vòng đời động, cần thiết kế thêm cơ chế rotation cho consumer thay vì giả định annotation tự xử lý mọi thay đổi.
+**Conclusion:** `@VaultPropertySource` lets Vault secrets participate in Spring's standard configuration mechanism, which is useful when beans need a few values at startup. Using it properly requires understanding **Vault paths and KV versions, auth/policies, load timing, property source precedence, and bean refresh limits**. When secrets have dynamic lifecycles, design consumer rotation mechanisms rather than assuming the annotation handles every change automatically.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Vault Reference](https://docs.spring.io/spring-vault/reference/)
 - [Spring Vault API – VaultPropertySource](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/annotation/VaultPropertySource.html)
 - [Spring Framework – Environment Abstraction](https://docs.spring.io/spring-framework/reference/core/beans/environment.html)
 - [Spring Cloud Vault Reference](https://docs.spring.io/spring-cloud-vault/reference/)
 - [HashiCorp Vault – KV Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/kv)
-

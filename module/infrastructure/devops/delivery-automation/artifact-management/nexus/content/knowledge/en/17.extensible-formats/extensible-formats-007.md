@@ -1,96 +1,96 @@
-# Nhận diện các định dạng khác như Ansible, Alpine và Hugging Face
+# Identifying Other Formats Such as Ansible, Alpine, and Hugging Face
 
-## 1. Vì sao cần nhận diện định dạng mở rộng?
+## 1. Why Identify Extensible Formats?
 
-Một tổ chức dùng **Sonatype Nexus Repository** để quản lý Maven, npm, Docker và các artifact của chuỗi build/phát hành. Khi mở rộng sang hạ tầng Linux, automation và machine learning, nhóm vận hành gặp nhiều loại nội dung khác nhau:
+An organization uses **Sonatype Nexus Repository** to manage Maven, npm, Docker, and build/release artifacts. When expanding into Linux infrastructure, automation, and machine learning, operations teams encounter diverse content types:
 
-- **Ansible Collections** chứa role, module, plugin và nội dung automation được phân phối qua Ansible Galaxy.
-- **Alpine packages** là các file .apk cùng metadata chỉ mục mà apk dùng để tìm và cài package cho Alpine Linux.
-- **Hugging Face models/datasets** gồm nhiều file lớn, revision theo Git commit và API phục vụ tải model hoặc dataset.
+- **Ansible Collections** contain roles, modules, plugins, and automation content distributed via Ansible Galaxy.
+- **Alpine packages** are `.apk` files alongside index metadata that `apk` uses to search and install packages for Alpine Linux.
+- **Hugging Face models/datasets** consist of multiple large files, Git commit-based revisions, and APIs serving model or dataset downloads.
 
-Các định dạng này không thể được vận hành như một thư mục chứa file thông thường nếu muốn client sử dụng đầy đủ metadata, API, xác thực và cơ chế kiểm tra tính toàn vẹn của định dạng. Nexus có thể cung cấp các repository format-specific để tích hợp với công cụ gốc. Tuy nhiên, **mỗi định dạng có capability khác nhau**: không phải định dạng nào cũng hỗ trợ đủ hosted, proxy và group.
+These formats cannot be operated like a plain file directory if clients require full metadata, APIs, authentication, and format integrity verification. Nexus can provide format-specific repositories to integrate with native tools. However, **each format has different capabilities**: not every format supports all of hosted, proxy, and group.
 
-Bài thuộc chương **Định dạng mở rộng** trong module vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành. Đề bài trực tiếp là **nhận diện các định dạng khác như Ansible, Alpine và Hugging Face**.
+This lesson belongs to the **Extensible Formats** chapter in the Sonatype Nexus Repository operations module for managing, distributing, and controlling artifacts across the build/release pipeline. The direct focus is **identifying other formats such as Ansible, Alpine, and Hugging Face**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận biết loại artifact, client và giao thức mà từng định dạng sử dụng.
-2. Phân biệt capability repository hosted/proxy/group của Ansible, Alpine và Hugging Face.
-3. Chọn đúng endpoint cho Ansible Galaxy, Alpine apk và Hugging Face Hub client.
-4. Hiểu metadata/index, key/signature, revision, token và cache của từng format.
-5. Đánh giá phiên bản Nexus, edition và giới hạn giao thức trước khi thiết kế.
-6. Kiểm tra nguồn package/model thực tế qua Nexus thay vì chỉ xác nhận UI hoặc HTTP endpoint hoạt động.
-7. Thiết lập quyền, retention, CI/CD và cách xử lý lỗi phù hợp cho từng loại nội dung.
+1. Identify the artifact types, clients, and protocols used by each format.
+2. Distinguish hosted/proxy/group repository capabilities for Ansible, Alpine, and Hugging Face.
+3. Choose the right endpoints for Ansible Galaxy, Alpine `apk`, and Hugging Face Hub clients.
+4. Understand metadata/indexes, keys/signatures, revisions, tokens, and caching for each format.
+5. Evaluate Nexus version, edition, and protocol limitations before designing.
+6. Verify real package/model sources through Nexus instead of only confirming the UI or an HTTP endpoint responds.
+7. Set up permissions, retention, CI/CD, and troubleshooting tailored to each content type.
 
-> Hostname, tên repository, package và model trong bài là ví dụ. Capability, UI, endpoint và client compatibility có thể thay đổi theo Nexus version và deployment. Hãy xác minh với tài liệu cho đúng phiên bản trước khi áp dụng.
+> Hostnames, repository names, packages, and models in this lesson are examples. Capabilities, UI, endpoints, and client compatibility may vary by Nexus version and deployment. Verify against documentation for your exact version before applying.
 
-## 2. Ma trận nhận diện nhanh
+## 2. Quick Identification Matrix
 
-| Định dạng | Hệ sinh thái/client | Artifact chính | Hosted | Proxy | Group |
-| --- | --- | --- | --- | --- |
-| **Ansible** | Ansible Galaxy API v3, ansible-galaxy | Collection archive .tar.gz | Có | Có | Có |
-| **Alpine** | Alpine Package Keeper, apk | Package .apk, metadata index .tar.gz | Có | Có | Có |
-| **Hugging Face** | Hugging Face Hub, hf, huggingface_hub | Model/dataset files theo repo và revision | Không theo ma trận hiện hành | Có | Không theo ma trận hiện hành |
+| Format | Ecosystem/Client | Primary Artifacts | Hosted | Proxy | Group |
+| --- | --- | --- | --- | --- | --- |
+| **Ansible** | Ansible Galaxy API v3, `ansible-galaxy` | Collection archive `.tar.gz` | Yes | Yes | Yes |
+| **Alpine** | Alpine Package Keeper, `apk` | Package `.apk`, metadata index `.tar.gz` | Yes | Yes | Yes |
+| **Hugging Face** | Hugging Face Hub, `hf`, `huggingface_hub` | Model/dataset files by repo and revision | No per current matrix | Yes | No per current matrix |
 
-Sonatype công bố Ansible và Alpine với hosted, proxy, group; Hugging Face hiện được mô tả là **proxy repository** để tập trung truy cập model/dataset. Vì thế, không nên lấy mô hình của Ansible/Alpine rồi áp dụng nguyên xi cho Hugging Face. Khả năng cụ thể còn phụ thuộc Nexus version và edition đang triển khai. Xem [Formats](https://help.sonatype.com/en/formats.html), [Ansible Repositories](https://help.sonatype.com/en/ansible-repositories.html), [Alpine Repositories](https://help.sonatype.com/en/alpine-repositories.html) và [Hugging Face Repositories](https://help.sonatype.com/en/hugging-face-repositories.html).
+Sonatype provides Ansible and Alpine with hosted, proxy, and group; Hugging Face is currently described as a **proxy repository** to centralize access to models/datasets. Therefore, do not take the Ansible/Alpine model and apply it verbatim to Hugging Face. Exact capabilities also depend on the deployed Nexus version and edition. See [Formats](https://help.sonatype.com/en/formats.html), [Ansible Repositories](https://help.sonatype.com/en/ansible-repositories.html), [Alpine Repositories](https://help.sonatype.com/en/alpine-repositories.html), and [Hugging Face Repositories](https://help.sonatype.com/en/hugging-face-repositories.html).
 
-### 2.1. Mốc phiên bản cần biết
+### 2.1. Version Milestones to Know
 
-| Tính năng | Mốc được tài liệu Sonatype công bố | Ghi chú |
+| Feature | Milestone Published by Sonatype Docs | Notes |
 | --- | --- | --- |
-| Ansible repository format | Nexus Repository 3.93.0 | Tích hợp Ansible Galaxy v3; tài liệu nêu tương thích ansible-galaxy 2.9+ |
-| Alpine repository format | Nexus Repository 3.93.0 | Hỗ trợ APK hosted/proxy/group, tạo metadata và quản lý RSA key |
-| Hugging Face proxy | Nexus Repository 3 | Proxy model/dataset; khả năng hỗ trợ từng API cần kiểm tra |
-| Hugging Face Bearer token auth | Nexus Repository 3.95.0 trở lên | Client và cấu hình token phải tương thích |
-| Hugging Face Xet | Tài liệu hiện hành ghi đang được phát triển/sắp hỗ trợ | Không mặc định rằng mọi luồng Xet đã chạy qua proxy |
+| Ansible repository format | Nexus Repository 3.93.0 | Ansible Galaxy v3 integration; docs state `ansible-galaxy` 2.9+ compatibility |
+| Alpine repository format | Nexus Repository 3.93.0 | Supports APK hosted/proxy/group, metadata generation, and RSA key management |
+| Hugging Face proxy | Nexus Repository 3 | Proxies models/datasets; verify support for specific APIs |
+| Hugging Face Bearer token auth | Nexus Repository 3.95.0 and later | Client and token configuration must be compatible |
+| Hugging Face Xet | Current docs note under development/coming soon | Do not assume all Xet flows work through the proxy yet |
 
-Các mốc trên là mốc công bố trong tài liệu format. Trước khi triển khai, xác minh phiên bản đang chạy, release notes, feature matrix và loại deployment (self-hosted hay Cloud). Xem [Ansible](https://help.sonatype.com/en/ansible-repositories.html), [Alpine](https://help.sonatype.com/en/alpine-repositories.html) và [Hugging Face](https://help.sonatype.com/en/hugging-face-repositories.html).
+These milestones reflect what is published in format documentation. Before deploying, verify your running version, release notes, feature matrix, and deployment type (self-hosted vs. Cloud). See [Ansible](https://help.sonatype.com/en/ansible-repositories.html), [Alpine](https://help.sonatype.com/en/alpine-repositories.html), and [Hugging Face](https://help.sonatype.com/en/hugging-face-repositories.html).
 
-### 2.2. Chọn theo luồng dữ liệu, không chỉ theo đuôi file
+### 2.2. Choose by Data Flow, Not Just File Extension
 
-Một file .tar.gz có thể là Ansible Collection hoặc archive không có format metadata. Một file .apk là package Alpine và cần index/signature đúng định dạng. Một file .safetensors có thể là model artifact được phục vụ bởi Hugging Face Hub API. **Đuôi file không đủ để nhận diện repository format.**
+A `.tar.gz` file could be an Ansible Collection or an archive without format metadata. A `.apk` file is an Alpine package requiring properly formatted indexes/signatures. A `.safetensors` file may be a model artifact served by the Hugging Face Hub API. **File extensions alone are insufficient to identify a repository format.**
 
-Hãy hỏi:
+Ask:
 
-- Công cụ client là gì?
-- Client truy cập API/path nào?
-- Server cần tạo hoặc phục vụ metadata gì?
-- Authentication và authorization diễn ra ở đâu?
-- Artifact được nhận diện theo collection/version, package/version hay model repository/revision/file?
-- Có cần proxy, hosted hay chỉ cần cache upstream?
+- What is the client tool?
+- Which API/paths does the client access?
+- What metadata must the server generate or serve?
+- Where do authentication and authorization occur?
+- Is the artifact identified by collection/version, package/version, or model repository/revision/file?
+- Is proxy, hosted, or only upstream caching needed?
 
 ## 3. Ansible Galaxy Collections
 
-### 3.1. Collection là gì?
+### 3.1. What Is a Collection?
 
-Ansible Collection là đơn vị phân phối nội dung automation. Một collection có thể chứa role, playbook, module, plugin, filter, lookup hoặc callback plugin, metadata mô tả namespace, collection name, version, dependencies, tài liệu và nội dung hỗ trợ.
+An Ansible Collection is a distribution unit for automation content. A collection can contain roles, playbooks, modules, plugins, filters, lookups, or callback plugins, plus metadata describing namespace, collection name, version, dependencies, documentation, and supporting content.
 
-Tên collection thường có dạng:
+Collection names typically take the form:
 
 ~~~text
 namespace.collection
 ~~~
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ~~~text
 acme.platform
 community.general
 ~~~
 
-Collection được đóng gói thành archive .tar.gz theo cấu trúc Ansible Galaxy. Đây không phải một PyPI package hoặc Maven component chỉ vì nội dung được lưu dưới dạng archive.
+Collections are packaged as `.tar.gz` archives following the Ansible Galaxy structure. This is not a PyPI package or Maven component simply because its contents are stored as an archive.
 
-### 3.2. Nexus hỗ trợ Ansible Galaxy v3
+### 3.2. Nexus Supports Ansible Galaxy v3
 
-Nexus hỗ trợ Ansible Galaxy **API v3** để tích hợp với lệnh ansible-galaxy. Tài liệu Sonatype ghi hỗ trợ Ansible từ Nexus Repository 3.93.0, trong các edition Community/Pro và Cloud. Tài liệu cũng nêu tương thích với ansible-galaxy 2.9 trở lên, cùng các kiểu repository hosted, proxy và group. [Sonatype Ansible Repositories](https://help.sonatype.com/en/ansible-repositories.html)
+Nexus supports Ansible Galaxy **API v3** to integrate with the `ansible-galaxy` command. Sonatype documentation notes Ansible support starting in Nexus Repository 3.93.0 across Community/Pro and Cloud editions. Documentation also cites compatibility with `ansible-galaxy` 2.9 and later, along with hosted, proxy, and group repository types. [Sonatype Ansible Repositories](https://help.sonatype.com/en/ansible-repositories.html)
 
-| Loại repository | Dùng cho Ansible |
+| Repository Type | Usage for Ansible |
 | --- | --- |
-| Hosted | Lưu collection nội bộ do nhóm automation phát hành |
-| Proxy | Cache collection từ Galaxy upstream hoặc server được cấu hình |
-| Group | Gộp nhiều Ansible Galaxy repositories sau một URL đọc |
+| Hosted | Store internal collections published by automation teams |
+| Proxy | Cache collections from upstream Galaxy or configured servers |
+| Group | Aggregate multiple Ansible Galaxy repositories behind a single read URL |
 
-Ví dụ đặt tên:
+Example naming:
 
 ~~~text
 ansible-hosted
@@ -98,7 +98,7 @@ ansible-galaxy-proxy
 ansible-automation-group
 ~~~
 
-Luồng:
+Flow:
 
 ~~~mermaid
 flowchart LR
@@ -109,11 +109,11 @@ flowchart LR
   P --> U["Galaxy upstream"]
 ~~~
 
-Publisher cần endpoint upload của hosted. Consumer dùng endpoint Galaxy API đọc của group. Không publish collection vào group chỉ vì đó là URL mà runner dùng để install.
+Publishers need the hosted upload endpoint. Consumers use the group's Galaxy API read endpoint. Do not publish collections to the group just because runners use that URL for installation.
 
-### 3.3. Cấu hình Ansible client
+### 3.3. Configuring the Ansible Client
 
-Tùy mô hình Nexus và endpoint thực tế, có thể cấu hình server trong ansible.cfg:
+Depending on your Nexus model and actual endpoints, servers can be configured in `ansible.cfg`:
 
 ~~~ini
 [galaxy]
@@ -127,80 +127,80 @@ token = <token-from-secret-store>
 url = https://galaxy.ansible.com/
 ~~~
 
-Đây là cấu hình định hướng. URL API mà Ansible Galaxy v3 yêu cầu có thể được Nexus công bố dưới dạng base URL; hãy lấy endpoint chính xác từ cấu hình repository và tài liệu phiên bản, không tự thêm/bỏ path theo phỏng đoán. Với môi trường chỉ cho phép nguồn được duyệt, bỏ server public khỏi danh sách hoặc khóa nguồn bằng policy của tổ chức.
+This is an illustrative configuration. The API URL required by Ansible Galaxy v3 may be exposed by Nexus as a base URL; obtain the exact endpoint from repository configuration and version documentation rather than guessing paths. For environments permitting only approved sources, remove public servers from the list or lock sources via organizational policy.
 
-Không commit token thật vào ansible.cfg. Token authentication được tài liệu Ansible của Sonatype nêu hỗ trợ; service account token và phương thức gửi Basic/Bearer cụ thể cần khớp cấu hình Nexus cũng như client. Xem [Ansible Repositories](https://help.sonatype.com/en/ansible-repositories.html) và [Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html).
+Never commit real tokens to `ansible.cfg`. Token authentication is documented as supported in Sonatype's Ansible guide; service account tokens and exact Basic/Bearer delivery must align with both Nexus and client configurations. See [Ansible Repositories](https://help.sonatype.com/en/ansible-repositories.html) and [Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html).
 
-### 3.4. Cài collection qua group
+### 3.4. Installing Collections via Group
 
-Ví dụ:
+Example:
 
 ~~~bash
 ansible-galaxy collection install acme.platform \
   --server https://nexus.example.internal/repository/ansible-automation-group/
 ~~~
 
-Chỉ định version:
+Pinning a version:
 
 ~~~bash
 ansible-galaxy collection install acme.platform:2.4.0 \
   --server https://nexus.example.internal/repository/ansible-automation-group/
 ~~~
 
-Tên collection và version là minh họa. Nếu dùng server_list trong ansible.cfg, có thể dùng tên server theo CLI version và cấu hình tương ứng. Kiểm tra:
+Collection names and versions are illustrative. If using `server_list` in `ansible.cfg`, you can reference server names per your CLI version and config. Verification:
 
 ~~~bash
 ansible-galaxy collection list
 ansible-galaxy collection verify acme.platform
 ~~~
 
-Khả năng verify phụ thuộc metadata/signature của collection và công cụ. Lệnh list cho biết collection đã cài trong environment; nó không tự chứng minh collection đã được tải từ Nexus. Để kiểm tra nguồn, xem verbose output và Nexus request log.
+Verification depends on collection metadata/signatures and tooling. The `list` command shows installed collections in the environment; it does not prove the collection was downloaded from Nexus. To verify the source, inspect verbose output and Nexus request logs.
 
-### 3.5. Publish collection nội bộ
+### 3.5. Publishing Internal Collections
 
-Một dự án collection thường có galaxy.yml với namespace, name, version và mô tả. Build archive:
+A collection project typically includes `galaxy.yml` with namespace, name, version, and description. Build archive:
 
 ~~~bash
 ansible-galaxy collection build
 ~~~
 
-Kết quả là archive collection trong thư mục hiện hành. Trước publish, kiểm tra namespace, name, version có đúng ownership không; dependencies có được pin hoặc giới hạn phù hợp không; role/module/plugin cần phát hành có nằm trong archive; không đóng gói secret, file environment hoặc dữ liệu CI nội bộ; và version đã được kiểm thử.
+This outputs a collection archive in the current directory. Before publishing, verify namespace, name, and version have correct ownership; dependencies are pinned or appropriately constrained; intended roles/modules/plugins are included in the archive; no secrets, environment files, or internal CI data are packaged; and the version has been tested.
 
-Nexus hosted lưu và phục vụ collection nội bộ. Cách upload chính xác nên lấy từ hướng dẫn Ansible Repository của Sonatype cho bản Nexus triển khai và endpoint upload đã tạo. Nếu client/API hỗ trợ lệnh publish tương ứng, kiểm tra response và xác nhận collection hiện diện trong hosted trước khi yêu cầu consumer cài từ group. Không dùng endpoint group/proxy làm đích ghi.
+Nexus hosted stores and serves internal collections. Obtain the exact upload method from Sonatype's Ansible Repository guide for your Nexus release and the created upload endpoint. If the client/API supports the corresponding publish command, inspect the response and confirm the collection appears in hosted before asking consumers to install from the group. Never use group/proxy endpoints as write targets.
 
-### 3.6. Ansible metadata và dependency
+### 3.6. Ansible Metadata and Dependencies
 
-Metadata collection quan trọng vì Ansible Galaxy client cần biết namespace/name/version, dependencies và các file/endpoint của collection. Khi gặp lỗi:
+Collection metadata matters because the Ansible Galaxy client needs namespace/name/version, dependencies, and collection file/endpoint locations. When errors occur:
 
-- Sai base URL hoặc API path có thể khiến client nhận 404 dù repository đang Online.
-- Collection có trên hosted nhưng group không chứa hosted member sẽ không tìm thấy.
-- Token hợp lệ nhưng thiếu quyền read/upload vẫn có thể trả 403.
-- Dependency collection không có trong group có thể làm install thất bại sau khi collection chính đã tìm thấy.
-- Version metadata chưa cập nhật hoặc cache proxy chưa fresh có thể làm bản mới chưa xuất hiện.
+- Wrong base URL or API path can cause clients to receive 404 even while the repository is Online.
+- A collection present in hosted will not be found if the group lacks the hosted member.
+- Valid tokens lacking read/upload privileges still return 403.
+- Missing dependency collections in the group can cause installation to fail after locating the main collection.
+- Unrefreshed version metadata or stale proxy caches can hide new releases.
 
-Hãy điều tra cả collection chính và dependency, không dừng ở việc endpoint trả HTTP 200.
+Investigate both the primary collection and its dependencies rather than stopping at an HTTP 200 endpoint check.
 
-## 4. Alpine Linux APK repositories
+## 4. Alpine Linux APK Repositories
 
-### 4.1. APK là gì?
+### 4.1. What Is APK?
 
-Alpine Linux sử dụng **Alpine Package Keeper (apk)** để cài đặt và quản lý package. Package file thường có đuôi:
+Alpine Linux uses **Alpine Package Keeper (`apk`)** to install and manage packages. Package files typically have the extension:
 
 ~~~text
 .apk
 ~~~
 
-Repository cung cấp thêm metadata index cho client tìm tên/version/package dependencies. Nexus hỗ trợ Alpine repository format từ **3.93.0**, gồm hosted, proxy và group trong Community/Pro. Format hỗ trợ package .apk và metadata có phần mở rộng .tar.gz; Nexus có thể tạo metadata cho hosted và tập hợp nhiều repository sau group endpoint. [Alpine Repositories](https://help.sonatype.com/en/alpine-repositories.html)
+Repositories also serve metadata indexes so clients can look up package names/versions/dependencies. Nexus supports the Alpine repository format starting in **3.93.0**, covering hosted, proxy, and group in Community/Pro. The format supports `.apk` packages and `.tar.gz`-extension metadata; Nexus can generate metadata for hosted and aggregate multiple repositories behind a group endpoint. [Alpine Repositories](https://help.sonatype.com/en/alpine-repositories.html)
 
-### 4.2. Alpine repository types
+### 4.2. Alpine Repository Types
 
-| Loại | Vai trò |
+| Type | Role |
 | --- | --- |
-| Hosted | Lưu package Alpine nội bộ, tạo metadata repository |
-| Proxy | Truy cập/cache upstream Alpine mirrors |
-| Group | Gộp các kho Alpine cùng phạm vi để client dùng một endpoint |
+| Hosted | Store internal Alpine packages, generate repository metadata |
+| Proxy | Access/cache upstream Alpine mirrors |
+| Group | Combine Alpine repositories of matching scope under one client endpoint |
 
-Ví dụ:
+Example:
 
 ~~~text
 alpine-hosted
@@ -209,43 +209,43 @@ alpine-v3.20-community-proxy
 alpine-v3.20-group
 ~~~
 
-Tên chỉ là ví dụ. Một repository hoặc group có thể phục vụ channel/branch khác nhau; tránh gộp package của các phiên bản Alpine không tương thích vào cùng một endpoint tùy tiện.
+Names are examples. Separate repositories or groups can serve different channels/branches; avoid arbitrarily mixing packages from incompatible Alpine versions behind the same endpoint.
 
-### 4.3. URL có version và channel
+### 4.3. URLs Include Version and Channel
 
-URL Alpine trong Nexus thường có dạng:
+Alpine URLs in Nexus typically take the form:
 
 ~~~text
 https://<nexus-host>/repository/<repository-name>/<alpine-version>/<channel>
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 https://nexus.example.internal/repository/alpine-v3.20-group/v3.20/main
 https://nexus.example.internal/repository/alpine-v3.20-group/v3.20/community
 ~~~
 
-Trong đó nexus-host là hostname/cổng Nexus được công bố; repository-name là tên Alpine repository hoặc group; alpine-version là ví dụ v3.20 hoặc edge; channel là ví dụ main hoặc community theo cấu trúc upstream.
+Here `nexus-host` is the published Nexus hostname/port; `repository-name` is the Alpine repository or group name; `alpine-version` is e.g. `v3.20` or `edge`; and `channel` is e.g. `main` or `community` matching upstream structure.
 
-Đừng dùng path của version/channel khác. Package APK thường phụ thuộc Alpine release, architecture và repository channel.
+Do not use paths for a different version/channel. APK packages generally depend on Alpine release, architecture, and repository channel.
 
-### 4.4. Cấu hình apk client
+### 4.4. Configuring the apk Client
 
-Trong Alpine Linux, danh sách repository thường nằm trong:
+In Alpine Linux, the repository list typically resides in:
 
 ~~~text
 /etc/apk/repositories
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 https://nexus.example.internal/repository/alpine-v3.20-group/v3.20/main
 https://nexus.example.internal/repository/alpine-v3.20-group/v3.20/community
 ~~~
 
-Sau khi cập nhật cấu hình:
+After updating configuration:
 
 ~~~bash
 apk update
@@ -253,17 +253,17 @@ apk search curl
 apk add curl
 ~~~
 
-- apk update tải lại metadata index.
-- apk search tìm package theo repository metadata.
-- apk add cài package và dependencies.
+- `apk update` refreshes metadata indexes.
+- `apk search` searches packages via repository metadata.
+- `apk add` installs packages and dependencies.
 
-Các lệnh trên phải chạy trên image/host Alpine tương thích, với chứng chỉ TLS và quyền đọc endpoint đúng. Kết quả tìm package không chứng minh package đã cài đến từ member nào; xem cấu hình repositories, log Nexus và package metadata khi audit.
+These commands must run on a compatible Alpine image/host with valid TLS certificates and read permissions on the endpoint. Package search results do not prove which member supplied an installed package; inspect repository configuration, Nexus logs, and package metadata when auditing.
 
-### 4.5. RSA signing key và package integrity
+### 4.5. RSA Signing Keys and Package Integrity
 
-Một điểm vận hành quan trọng của Alpine là xác minh chữ ký package/index. Nexus hỗ trợ quản lý nhiều RSA key pair và gán key cho từng Alpine repository để hỗ trợ tính toàn vẹn. Tùy cách cấu hình, client phải tin public key tương ứng trước khi cập nhật/cài package.
+A key operational aspect of Alpine is package/index signature verification. Nexus supports managing multiple RSA key pairs and assigning keys per Alpine repository to support integrity. Depending on configuration, clients must trust the matching public key before updating/installing packages.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart LR
@@ -275,37 +275,37 @@ flowchart LR
   V --> I["Install package"]
 ~~~
 
-Đối với client, public key được cài vào trusted keys directory, thường là:
+On clients, public keys are placed in the trusted keys directory, typically:
 
 ~~~text
 /etc/apk/keys/
 ~~~
 
-Sau khi có key đúng, cập nhật index và cài package theo quy trình. Không sử dụng --allow-untrusted như biện pháp mặc định để vượt lỗi chữ ký; tùy chọn này bỏ qua kiểm tra trust và làm giảm bảo vệ package integrity. Xem [Configure Alpine with Nexus](https://help.sonatype.com/en/configure-alpine-with-nexus.html).
+Once the right key is present, update indexes and install packages per procedure. Never use `--allow-untrusted` as a default workaround to bypass signature errors; that flag skips trust checks and weakens package integrity protection. See [Configure Alpine with Nexus](https://help.sonatype.com/en/configure-alpine-with-nexus.html).
 
-Lưu ý:
+Notes:
 
-- Private signing key phải được bảo vệ chặt, không đưa vào image hoặc source repository.
-- Public key cần phân phối qua kênh tin cậy và gắn với đúng repository/owner.
-- Khi rotate key, phải lập kế hoạch chuyển tiếp để client tin key mới trước khi repository bắt đầu ký bằng key đó.
-- Không đồng nhất TLS certificate với APK signing key. TLS bảo vệ kênh kết nối; key ký package/index giúp xác minh nội dung theo cơ chế APK.
-- So sánh signature/metadata từ đúng nguồn và kiểm tra architecture/version trước khi cài.
+- Private signing keys must be strictly protected and never placed in images or source repositories.
+- Public keys must be distributed via trusted channels and tied to exact repositories/owners.
+- When rotating keys, plan a transition so clients trust the new key before the repository begins signing with it.
+- Do not confuse TLS certificates with APK signing keys. TLS secures transport; package/index signing keys verify content per the APK mechanism.
+- Cross-check signatures/metadata from the exact source and verify architecture/version before installing.
 
-### 4.6. Tương thích apk-tools
+### 4.6. apk-tools Compatibility
 
-Tài liệu Sonatype ghi nhận thử nghiệm tương thích với Alpine Linux 3.17 trở lên và apk-tools 2.12.14 trở lên; các tổ hợp cũ hơn có thể gặp lỗi định dạng metadata. Khi client báo package file format error, ghi lại Alpine version và apk-tools version trước khi kết luận Nexus trả file sai. Kiểm tra tài liệu tương thích của bản Nexus được triển khai trước khi nâng cấp client hoặc server. [Configure Alpine with Nexus](https://help.sonatype.com/en/configure-alpine-with-nexus.html)
+Sonatype documentation notes compatibility testing with Alpine Linux 3.17+ and `apk-tools` 2.12.14+; older combinations may encounter metadata format errors. When clients report package file format errors, record the Alpine version and `apk-tools` version before concluding Nexus is serving corrupt files. Check compatibility docs for your deployed Nexus version before upgrading clients or servers. [Configure Alpine with Nexus](https://help.sonatype.com/en/configure-alpine-with-nexus.html)
 
-## 5. Hugging Face Hub repositories
+## 5. Hugging Face Hub Repositories
 
-### 5.1. Model, dataset và revision
+### 5.1. Models, Datasets, and Revisions
 
-Hugging Face Hub lưu trữ nhiều loại nội dung:
+Hugging Face Hub stores multiple content types:
 
-- **Models:** weights, tokenizer files, configuration, model card và các file hỗ trợ.
-- **Datasets:** dữ liệu, script/configuration và metadata để tải tập dữ liệu.
-- **Spaces:** ứng dụng/demo tích hợp với model và dataset.
+- **Models:** weights, tokenizer files, configuration, model cards, and supporting files.
+- **Datasets:** data, scripts/configuration, and metadata to load datasets.
+- **Spaces:** demo/applications integrated with models and datasets.
 
-Một model repository có thể chứa nhiều file dung lượng lớn, ví dụ:
+A model repository can contain many large files, e.g.:
 
 ~~~text
 config.json
@@ -316,325 +316,325 @@ model-00002-of-00004.safetensors
 README.md
 ~~~
 
-Một repository có thể có nhiều revision/branch/tag và commit hash. Vì vậy, model name đơn lẻ không đủ để tái hiện chính xác nội dung đã dùng. Hãy ghi repository ID, revision/commit hash, file names, file size và hash/digest nếu có.
+A repository can have multiple revisions/branches/tags and commit hashes. Thus, a model name alone cannot reliably reproduce exact contents used. Record repository ID, revision/commit hash, file names, file sizes, and hashes/digests when available.
 
-### 5.2. Nexus hỗ trợ Hugging Face theo kiểu proxy
+### 5.2. Nexus Supports Hugging Face as a Proxy
 
-Tài liệu Sonatype hiện mô tả Nexus Repository 3 hỗ trợ **proxying Hugging Face models và datasets** trong self-hosted Community/Pro và Cloud. Ma trận format hiện hành đánh dấu Hugging Face là **proxy**, không có hosted/group. Điều này có nghĩa Nexus có thể tập trung truy cập và cache nội dung Hub theo proxy; không nên mô tả Hugging Face như Ansible/Alpine có thể publish model vào hosted hoặc gộp group. Xem [Hugging Face Repositories](https://help.sonatype.com/en/hugging-face-repositories.html) và [Formats matrix](https://help.sonatype.com/en/formats.html).
+Current Sonatype documentation describes Nexus Repository 3 as supporting **proxying Hugging Face models and datasets** in self-hosted Community/Pro and Cloud. The current format matrix marks Hugging Face as **proxy**, with no hosted/group. This means Nexus can centralize access and cache Hub content via a proxy; do not assume Hugging Face works like Ansible/Alpine where you can publish models into hosted or aggregate into groups. See [Hugging Face Repositories](https://help.sonatype.com/en/hugging-face-repositories.html) and [Formats matrix](https://help.sonatype.com/en/formats.html).
 
-Ví dụ tên proxy:
+Example proxy name:
 
 ~~~text
 huggingface-models-proxy
 ~~~
 
-Dùng endpoint được Nexus hiển thị sau khi tạo repository, không đoán path. Khi proxy cần truy cập private/gated model, cấu hình credential upstream và quyền Nexus phù hợp.
+Use the endpoint displayed by Nexus after creating the repository rather than guessing paths. When the proxy needs access to private/gated models, configure upstream credentials and appropriate Nexus permissions.
 
-### 5.3. Hugging Face Git revision và cache
+### 5.3. Hugging Face Git Revisions and Caching
 
-Hugging Face repository sử dụng Git revision identity. Nexus hỗ trợ giữ lại Git commit hashes khi cache các repository revision khác nhau, giúp phân biệt phiên bản nội dung. Khi tải, nên pin revision cụ thể thay vì luôn dùng branch động như main.
+Hugging Face repositories use Git revision identities. Nexus preserves Git commit hashes when caching different repository revisions, distinguishing content versions. When downloading, pin specific revisions instead of relying on moving branches like `main`.
 
-Dữ liệu tham chiếu nên ghi:
+Reference metadata to record:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Repository ID | acme/vision-model |
-| Revision | Commit hash đã phê duyệt |
-| File | model.safetensors |
-| Task/model family | Classification, embedding, generation... |
-| Size | Kích thước thực tải |
-| Hash | SHA-256 hoặc checksum quản trị |
-| Nexus proxy | Tên repository được dùng |
-| Cache state | Lần tải đầu hay cache hit |
+| Repository ID | `acme/vision-model` |
+| Revision | Approved commit hash |
+| File | `model.safetensors` |
+| Task/model family | Classification, embedding, generation, etc. |
+| Size | Actual downloaded size |
+| Hash | SHA-256 or governed checksum |
+| Nexus proxy | Repository name used |
+| Cache state | Initial fetch or cache hit |
 | Access identity | Service account/consumer role |
 
-Không lấy branch main làm version bất biến. Một commit hash giúp định danh revision, nhưng vẫn cần xác minh file bytes và access policy.
+Do not treat the `main` branch as an immutable version. A commit hash identifies a revision, though file bytes and access policies must still be verified.
 
-### 5.4. Cấu hình Bearer token
+### 5.4. Configuring Bearer Tokens
 
-Tài liệu Sonatype ghi Hugging Face Bearer token authentication được hỗ trợ từ Nexus Repository **3.95**. Vì vậy, trước khi dùng token, xác nhận Nexus version đạt mốc hỗ trợ; repository proxy và identity được cấu hình đúng; token có quyền đọc model/dataset upstream nếu cần; client gửi token tới endpoint Nexus theo cơ chế Hugging Face tooling hỗ trợ; và không đưa token vào Git, Docker image hay log.
+Sonatype documentation notes Hugging Face Bearer token authentication is supported starting in Nexus Repository **3.95**. Therefore, before using tokens, confirm the Nexus version meets the milestone; proxy repository and identities are properly configured; the token has upstream read rights for the model/dataset if required; clients send tokens to Nexus endpoints using mechanisms supported by Hugging Face tooling; and tokens are never placed in Git, Docker images, or logs.
 
-Với phiên bản cũ hơn, không suy luận rằng Bearer authentication đã được hỗ trợ chỉ vì Hugging Face CLI có thể login với Hugging Face Hub. Hãy dùng phương thức authentication được Nexus và client hỗ trợ. [Hugging Face Repositories](https://help.sonatype.com/en/hugging-face-repositories.html)
+On older versions, do not assume Bearer authentication is supported merely because the Hugging Face CLI can log in to Hugging Face Hub. Use authentication methods supported by both Nexus and the client. [Hugging Face Repositories](https://help.sonatype.com/en/hugging-face-repositories.html)
 
-### 5.5. Client configuration và kiểm tra endpoint
+### 5.5. Client Configuration and Endpoint Verification
 
-Hugging Face client/library có cơ chế cấu hình endpoint Hub; tên biến môi trường và cách truyền credential phụ thuộc phiên bản thư viện. Khi triển khai, dùng phần **Configure Hugging Face with Nexus** và **Hugging Face CLI Usage** trong tài liệu Sonatype cho đúng bản Nexus. Lấy endpoint proxy từ UI, sau đó cấu hình client bằng biến/option được phiên bản huggingface_hub hỗ trợ.
+Hugging Face clients/libraries provide mechanisms to set Hub endpoints; environment variable names and credential passing depend on library version. During deployment, follow **Configure Hugging Face with Nexus** and **Hugging Face CLI Usage** in Sonatype docs for your exact Nexus version. Copy the proxy endpoint from the UI, then configure the client using variables/options supported by your `huggingface_hub` version.
 
-Ví dụ về mặt ý tưởng:
+Conceptual example:
 
 ~~~bash
-# Endpoint minh họa: thay bằng URL Hugging Face proxy được Nexus công bố.
+# Illustrative endpoint: replace with the Hugging Face proxy URL published by Nexus.
 export HF_ENDPOINT="https://nexus.example.internal/repository/huggingface-models-proxy"
 
-# Kiểm tra lệnh client và revision theo phiên bản huggingface_hub đang dùng.
+# Check client command and revision syntax for your huggingface_hub version.
 hf download acme/vision-model config.json --revision <commit-hash>
 ~~~
 
-Nếu CLI phiên bản đang dùng không nhận HF_ENDPOINT hoặc yêu cầu cấu hình endpoint qua API khác, theo tài liệu của client. Không giả định mọi request, đặc biệt các API tree/snapshot và download nhiều file, đều được hỗ trợ trên mọi Nexus/huggingface_hub version.
+If your CLI version does not recognize `HF_ENDPOINT` or requires endpoint configuration through another API, follow the client's documentation. Do not assume every request—especially tree/snapshot APIs and multi-file downloads—is supported across every Nexus/`huggingface_hub` version.
 
-### 5.6. Xet và giới hạn protocol
+### 5.6. Xet and Protocol Limitations
 
-Hugging Face đang dùng Xet cho một số luồng truyền file lớn. Trang tài liệu Sonatype hiện ghi hỗ trợ Hugging Face Xet đang được phát triển/sắp hỗ trợ. Do đó, trước khi nâng huggingface_hub hoặc dùng repo/model dựa trên luồng Xet, kiểm tra compatibility matrix và release notes đúng deployment. Nếu một endpoint metadata hoạt động nhưng tải file lớn thất bại, cần phân biệt API tree/snapshot, redirect, Xet transport và proxy cache.
+Hugging Face uses Xet for certain large-file transfer flows. Current Sonatype documentation states Hugging Face Xet support is under development/coming soon. Therefore, before upgrading `huggingface_hub` or relying on repos/models using Xet transport, check compatibility matrices and release notes for your deployment. If metadata endpoints succeed while large file downloads fail, distinguish tree/snapshot APIs, redirects, Xet transport, and proxy caching.
 
-Không khẳng định “Hugging Face model đã proxy được” đồng nghĩa mọi API, file lớn, LFS/Xet và mọi phiên bản client đều hoạt động. Thử các file thật của workload, revision cụ thể và kích thước đại diện. [Hugging Face Repositories](https://help.sonatype.com/en/hugging-face-repositories.html)
+Do not claim "Hugging Face models proxy fine" means every API, large file, LFS/Xet flow, and client version works. Test actual workload files, pinned revisions, and representative sizes. [Hugging Face Repositories](https://help.sonatype.com/en/hugging-face-repositories.html)
 
-## 6. So sánh ba định dạng theo vòng đời
+## 6. Lifecycle Comparison of the Three Formats
 
-| Tiêu chí | Ansible | Alpine | Hugging Face |
+| Criterion | Ansible | Alpine | Hugging Face |
 | --- | --- | --- | --- |
-| Đơn vị chính | Collection | APK package | Model/dataset repository file |
-| Client | ansible-galaxy | apk | hf/huggingface_hub |
-| Metadata | Galaxy collection metadata/API | APKINDEX và package metadata | Hub API, repo tree, revision |
-| Integrity | Collection archive/signature theo flow hỗ trợ | RSA key/signature và APK verification | Git commit revision, checksum/file integrity |
-| Hosted | Có | Có | Không theo ma trận hiện hành |
-| Proxy | Có | Có | Có |
-| Group | Có | Có | Không theo ma trận hiện hành |
-| Publish nội bộ | Hosted collection | Hosted APK package | Cần luồng lưu trữ/đăng tải khác ngoài Nexus HF proxy |
-| Vấn đề nổi bật | Collection dependency và Galaxy API | Version/channel/architecture/signing key | File lớn, revision, gated access, Xet/API support |
+| Primary unit | Collection | APK package | Model/dataset repository file |
+| Client | `ansible-galaxy` | `apk` | `hf`/`huggingface_hub` |
+| Metadata | Galaxy collection metadata/API | `APKINDEX` and package metadata | Hub API, repo tree, revision |
+| Integrity | Collection archive/signature per supported flow | RSA keys/signatures and APK verification | Git commit revision, checksum/file integrity |
+| Hosted | Yes | Yes | No per current matrix |
+| Proxy | Yes | Yes | Yes |
+| Group | Yes | Yes | No per current matrix |
+| Internal publishing | Hosted collection | Hosted APK package | Needs storage/publishing flow outside Nexus HF proxy |
+| Key concerns | Collection dependencies and Galaxy API | Version/channel/architecture/signing keys | Large files, revisions, gated access, Xet/API support |
 
-### 6.1. Chọn loại repository theo nhu cầu
+### 6.1. Choosing Repository Types by Requirement
 
-- Nếu cần **phát hành collection nội bộ** và cài từ nhiều nguồn Ansible, thiết kế hosted + proxy + group.
-- Nếu cần **mirror package Alpine**, cache upstream qua proxy; nếu cần package nội bộ, dùng hosted; group phù hợp cho endpoint apk thống nhất theo version/channel.
-- Nếu cần **cache model/dataset từ Hub**, dùng Hugging Face proxy và pin commit. Nếu cần lưu trữ model artifact riêng do tổ chức build, đánh giá format/repository phù hợp khác hoặc object/model registry chuyên biệt; không giả định Hugging Face Nexus proxy là hosted model registry.
+- To **publish internal collections** and install from multiple Ansible sources, design hosted + proxy + group.
+- To **mirror Alpine packages**, cache upstreams via proxy; for internal packages, use hosted; group suits unified `apk` endpoints per version/channel.
+- To **cache models/datasets from Hub**, use a Hugging Face proxy and pin commits. To store internally trained model artifacts, evaluate other suitable formats/repositories or dedicated object/model registries; do not assume Nexus Hugging Face proxy is a hosted model registry.
 
-## 7. Quy trình tạo repository và chuẩn hóa vận hành
+## 7. Repository Creation and Operational Standardization Workflow
 
-### 7.1. Preflight trước khi tạo
+### 7.1. Pre-Creation Preflight
 
-| Câu hỏi | Ý nghĩa |
+| Question | Significance |
 | --- | --- |
-| Nexus version nào? | Xác định Ansible/Alpine/HF capability và API hỗ trợ |
-| Self-hosted hay Cloud? | Tính năng, network route và quyền quản trị có thể khác |
-| Edition nào? | Kiểm tra ma trận format/enterprise support |
-| Client/tool version? | Ansible 2.9+, apk-tools tương thích, Hugging Face Hub library |
-| Upstream nào? | Galaxy server, Alpine mirror, Hugging Face Hub hoặc registry private |
-| Repository type? | Hosted/proxy/group theo capability thật |
-| Auth type? | Token/Basic/anonymous theo format và client |
-| Trust/integrity? | Signature, public key, revision hash, TLS |
-| Data size/lifecycle? | Collection nhỏ, APK, model nhiều GB |
-| Owner và consumer? | Quyền upload, read, retention và incident contact |
+| Which Nexus version? | Determines Ansible/Alpine/HF capabilities and supported APIs |
+| Self-hosted or Cloud? | Features, network routes, and admin privileges may differ |
+| Which edition? | Check format/enterprise support matrix |
+| Client/tool version? | Ansible 2.9+, compatible `apk-tools`, Hugging Face Hub library |
+| Which upstream? | Galaxy server, Alpine mirror, Hugging Face Hub, or private registry |
+| Repository type? | Hosted/proxy/group matching actual capabilities |
+| Auth type? | Token/Basic/anonymous per format and client |
+| Trust/integrity? | Signatures, public keys, revision hashes, TLS |
+| Data size/lifecycle? | Small collections, APKs, multi-GB models |
+| Owner and consumers? | Upload, read, retention permissions, and incident contact |
 
-### 7.2. Tạo repository theo format
+### 7.2. Creating Repositories by Format
 
-Trong Administration → Repositories (tên menu có thể khác theo bản Nexus):
+In Administration → Repositories (menu names may vary by Nexus version):
 
-1. Chọn Create repository.
-2. Chọn format tương ứng: Ansible, Alpine hoặc Hugging Face.
-3. Chọn type được format hỗ trợ và phù hợp yêu cầu.
-4. Đặt tên phản ánh upstream, version/channel hoặc namespace.
-5. Với proxy, nhập remote storage/upstream và xác thực nguồn nếu cần.
-6. Với Alpine hosted, cấu hình key/signing và metadata theo hướng dẫn.
-7. Với Ansible hosted, quy định namespace/version và quy trình publish collection.
-8. Với Hugging Face, cấu hình proxy, access credentials và phạm vi model/dataset.
-9. Kiểm tra Blob Store, network/TLS và quyền read/write.
-10. Lưu repository, kiểm tra trạng thái Online và chạy thử bằng client gốc.
+1. Select Create repository.
+2. Select the matching format: Ansible, Alpine, or Hugging Face.
+3. Select a type supported by that format and matching requirements.
+4. Choose a name reflecting upstream, version/channel, or namespace.
+5. For proxy, enter remote storage/upstream and source authentication if required.
+6. For Alpine hosted, configure keys/signing and metadata per guidelines.
+7. For Ansible hosted, establish namespace/version conventions and collection publish workflows.
+8. For Hugging Face, configure proxy, access credentials, and model/dataset scope.
+9. Verify Blob Store, network/TLS, and read/write permissions.
+10. Save the repository, verify Online status, and test with the native client.
 
-Không sao chép các field Maven/NuGet sang format mới. Mỗi format có metadata, endpoint và cách client truy cập riêng.
+Do not copy Maven/NuGet fields onto new formats. Each format has distinct metadata, endpoints, and client access patterns.
 
-### 7.3. Cấu trúc group và trust boundary
+### 7.3. Group Structure and Trust Boundaries
 
-Ansible/Alpine group nên chỉ chứa các member cùng format và cùng phạm vi tin cậy. Ví dụ không ghép Alpine v3.20/main với edge/community thành một endpoint chung nếu consumer không được phép nhận package lẫn release/channel.
+Ansible/Alpine groups should contain only members of the same format and trust scope. For example, do not mix Alpine `v3.20/main` with `edge/community` behind one shared endpoint if consumers should not receive mixed releases/channels.
 
-Tương tự, Ansible group không nên gộp collection nội bộ nhạy cảm với server upstream chưa được duyệt khi cùng namespace có thể bị trùng. Group giúp gom endpoint nhưng không tự tạo source-of-truth hoặc ngăn dependency confusion.
+Similarly, an Ansible group should not merge sensitive internal collections with unapproved upstream servers when namespaces could collide. Groups consolidate endpoints, but do not automatically enforce a source of truth or prevent dependency confusion.
 
-Hugging Face proxy không có group trong ma trận hiện hành, nên việc muốn một URL hợp nhất nhiều HF upstream phải được giải quyết theo cấu hình proxy/client hoặc kiến trúc khác được hỗ trợ, không tự tạo group giả định.
+Hugging Face proxy has no group in the current matrix, so uniting multiple HF upstreams under one URL must be solved through proxy/client config or other supported architectures rather than assuming a group exists.
 
-## 8. Authentication và authorization theo format
+## 8. Authentication and Authorization by Format
 
-### 8.1. Ba lớp danh tính
+### 8.1. Three Identity Layers
 
-Một luồng proxy có thể có:
+A proxy workflow can involve:
 
 ~~~text
 Client → Nexus:
-  Consumer identity/token, quyền đọc repository Nexus
+  Consumer identity/token, permission to read Nexus repository
 
 Nexus → Upstream:
-  Nexus proxy credentials, quyền đọc upstream
+  Nexus proxy credentials, permission to read upstream
 
 Publisher → Nexus hosted:
-  Publisher identity, quyền upload đúng repository
+  Publisher identity, permission to upload to target repository
 ~~~
 
-Không dùng một credential admin cho cả ba luồng. Nexus service account tokens có hỗ trợ Basic/Bearer khác nhau theo format và client; kiểm tra bảng hỗ trợ chính thức. Ví dụ tài liệu hiện hành ghi Alpine và Ansible hỗ trợ Basic theo client chuẩn, Hugging Face có Bearer từ Nexus 3.95. Xem [Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html).
+Never reuse one admin credential across all three flows. Nexus service account tokens have differing Basic/Bearer support across formats and clients; consult the official support table. For example, current docs note Alpine and Ansible support Basic per standard clients, while Hugging Face supports Bearer from Nexus 3.95. See [Service Account Tokens](https://help.sonatype.com/en/service-account-tokens.html).
 
-### 8.2. Phân quyền gợi ý
+### 8.2. Recommended Permissions
 
-| Vai trò | Ansible | Alpine | Hugging Face |
+| Role | Ansible | Alpine | Hugging Face |
 | --- | --- | --- | --- |
 | Consumer | Read group | Read group | Read proxy |
-| Publisher nội bộ | Upload hosted collection | Upload package hosted | Không publish vào HF proxy |
-| Proxy operator | Quản lý upstream/proxy | Quản lý mirror, channel và key | Quản lý upstream/token |
-| Security/key owner | Collection trust/signing theo flow | RSA private/public key lifecycle | Hub token, revision approval |
-| Cleanup/operator | Retention theo collection/version | Retention theo package/release | Cache policy và disk usage |
+| Internal publisher | Upload hosted collection | Upload hosted package | Do not publish to HF proxy |
+| Proxy operator | Manage upstream/proxy | Manage mirrors, channels, and keys | Manage upstream/tokens |
+| Security/key owner | Collection trust/signing per flow | RSA private/public key lifecycle | Hub tokens, revision approval |
+| Cleanup/operator | Retention by collection/version | Retention by package/release | Cache policy and disk usage |
 
-Cấp quyền read/write tối thiểu. Quyền xóa và thay đổi key/proxy URL phải có phê duyệt riêng. Một service account consumer không cần quyền thay đổi repository hoặc publish artifact.
+Grant least-privilege read/write rights. Delete permissions and key/proxy URL changes must require separate approval. A consumer service account does not need rights to modify repositories or publish artifacts.
 
-## 9. Metadata, integrity và source provenance
+## 9. Metadata, Integrity, and Source Provenance
 
 ### 9.1. Ansible
 
-Kiểm tra namespace, collection name, version, dependencies và archive. Khi có checksum/signature từ quy trình phát hành, lưu chúng cùng pipeline/build record. Đối chiếu collection archive tải qua hosted/group với archive được build trước upload.
+Verify namespace, collection name, version, dependencies, and archives. When release pipelines produce checksums/signatures, retain them alongside pipeline/build records. Compare collection archives downloaded via hosted/group against the pre-upload built archive.
 
 ### 9.2. Alpine
 
-Kiểm tra Alpine version và channel; package name/version/release; architecture; APKINDEX tương ứng; RSA signing key và chữ ký index/package theo flow; hash của file .apk đã tải.
+Verify Alpine version and channel; package name/version/release; architecture; corresponding `APKINDEX`; RSA signing keys and index/package signatures per flow; and hashes of downloaded `.apk` files.
 
-Không dùng --allow-untrusted như giải pháp vận hành để bỏ qua signature error. Nếu client không trust public key, điều tra key distribution và repo assignment.
+Never use `--allow-untrusted` as an operational fix to bypass signature errors. If clients do not trust public keys, investigate key distribution and repository assignments.
 
 ### 9.3. Hugging Face
 
-Kiểm tra repository ID và owner; revision/commit hash đã pin; file list và file size; hash của các file quan trọng nếu quy trình cung cấp; gated/private access policy; upstream token và Nexus consumer identity; client version/API endpoint và phương thức tải.
+Verify repository ID and owner; pinned revision/commit hash; file list and file sizes; hashes of critical files if provided by workflow; gated/private access policies; upstream tokens and Nexus consumer identities; and client version/API endpoints and download methods.
 
-Một model card hoặc tên model không xác nhận byte của weights. Khi dùng production inference, ghi revision và hash để có thể truy nguyên file đã triển khai.
+A model card or model name does not authenticate weight bytes. For production inference, record revisions and hashes to trace exact deployed files.
 
-## 10. Cache, hiệu năng và retention
+## 10. Caching, Performance, and Retention
 
-### 10.1. Khác biệt tải dữ liệu
+### 10.1. Workload Characteristics
 
-| Format | Đặc trưng tải | Tác động cache |
+| Format | Transfer Profile | Cache Impact |
 | --- | --- | --- |
-| Ansible | Collection archive thường nhỏ hơn model; metadata và dependency lookup quan trọng | Cache giúp runner không phải gọi Galaxy mỗi lần |
-| Alpine | Nhiều package nhỏ, index theo version/channel/architecture | Metadata freshness và cache package ảnh hưởng apk update/add |
-| Hugging Face | Model/dataset file có thể rất lớn và nhiều shard | Disk, bandwidth, concurrency và revision-aware cache rất quan trọng |
+| Ansible | Collection archives are typically smaller than models; metadata and dependency lookups matter | Caching prevents runners from calling Galaxy repeatedly |
+| Alpine | Many small packages, indexes by version/channel/architecture | Metadata freshness and package caching affect `apk update/add` |
+| Hugging Face | Model/dataset files can be very large across many shards | Disk, bandwidth, concurrency, and revision-aware caching are critical |
 
-### 10.2. Cache hit không chứng minh upstream khỏe
+### 10.2. Cache Hits Do Not Prove Upstream Health
 
-Nếu một collection/APK/model file đã cache, client có thể tải được trong khi upstream đang lỗi auth/network. Kiểm tra cache miss bằng artifact/revision chưa được cache trong lab để xác nhận outbound thực tế.
+If a collection/APK/model file is already cached, clients can download it while upstream suffers auth/network failures. Test cache misses using uncached artifacts/revisions in a lab to confirm actual outbound connectivity.
 
-Không xóa cache production để thử. Với Hugging Face, một model có nhiều shard và file lớn; cache miss hàng loạt có thể gây tải đáng kể lên upstream và Nexus storage.
+Never purge production caches just to test. For Hugging Face, a single model has many shards and huge files; mass cache misses can impose heavy load on upstream and Nexus storage.
 
-### 10.3. Retention theo ý nghĩa artifact
+### 10.3. Artifact-Aware Retention
 
-- Ansible collection version đang được playbook sử dụng có thể cần giữ lại để tái hiện automation.
-- Alpine package đang được base image hoặc release branch tham chiếu có thể cần giữ theo thời gian hỗ trợ.
-- Hugging Face model revision đang chạy trong production phải được bảo vệ để rollback và tái lập inference.
+- Ansible collection versions used by playbooks may need retention to reproduce automation.
+- Alpine packages referenced by base images or release branches may need retention across support windows.
+- Hugging Face model revisions running in production must be protected for rollback and inference reproducibility.
 
-Không chỉ dựa vào lượt download gần đây. Retention cần xét consumer thực, lock/revision, deployment hiện tại, backup, rollback và nghĩa vụ audit.
+Do not rely solely on recent download counts. Retention must consider active consumers, locks/revisions, current deployments, backups, rollbacks, and audit obligations.
 
-## 11. Troubleshooting theo định dạng
+## 11. Troubleshooting by Format
 
-| Triệu chứng | Ansible | Alpine | Hugging Face |
+| Symptom | Ansible | Alpine | Hugging Face |
 | --- | --- | --- | --- |
-| 404 | Sai Galaxy API base URL, collection không tồn tại, group thiếu member | Sai version/channel path hoặc APKINDEX/package không có | Sai repo ID, revision hoặc proxy endpoint |
-| 401 | Token/credential client sai hoặc realm/auth không tương thích | Token/credential sai hoặc anonymous policy | Token Hub/Nexus sai, Bearer chưa được hỗ trợ trên version |
-| 403 | Identity thiếu quyền read/upload | Thiếu quyền read/write hoặc policy key | Hub gated access, Nexus RBAC hoặc token scope |
-| Metadata lỗi | Galaxy v3 response/dependency/version | APKINDEX không khớp package/channel | Repo tree/API/revision response không đầy đủ |
-| Cài/tải lỗi | Collection dependency hoặc archive không hoàn chỉnh | apk-tools/client compatibility, signature | File lớn, redirect, revision/API hoặc Xet transport |
-| Cache miss thất bại | Nexus không truy cập Galaxy upstream | Nexus không truy cập Alpine mirror | Nexus proxy không lấy được Hub file |
-| Integrity/signature | Archive hash/signature theo quy trình | RSA trust key và APK verification | Commit/hash và file integrity |
-| Version không đúng | Collection version/dependency constraint | Alpine release/channel/architecture | Branch động thay đổi, revision chưa pin |
+| 404 | Wrong Galaxy API base URL, missing collection, group lacks member | Wrong version/channel path, or missing `APKINDEX`/package | Wrong repo ID, revision, or proxy endpoint |
+| 401 | Wrong client token/credentials or incompatible realm/auth | Wrong token/credentials or anonymous policy | Wrong Hub/Nexus token, Bearer unsupported on version |
+| 403 | Identity lacks read/upload permission | Missing read/write permission or key policy | Hub gated access, Nexus RBAC, or token scope |
+| Metadata error | Galaxy v3 response/dependency/version | `APKINDEX` mismatch with package/channel | Incomplete repo tree/API/revision response |
+| Install/download error | Collection dependency or incomplete archive | `apk-tools`/client compatibility, signature | Large files, redirects, revision/API, or Xet transport |
+| Cache miss failure | Nexus cannot reach Galaxy upstream | Nexus cannot reach Alpine mirror | Nexus proxy cannot fetch Hub files |
+| Integrity/signature | Archive hash/signature per flow | RSA trust key and APK verification | Commit/hash and file integrity |
+| Wrong version | Collection version/dependency constraint | Alpine release/channel/architecture | Moving branch changed, revision unpinned |
 
-### 11.1. Điều tra theo từng chặng
+### 11.1. Hop-by-Hop Investigation
 
 **Client → Nexus**
 
-- Đúng endpoint và path chưa?
-- TLS certificate có hợp lệ?
-- Client gửi auth đúng phương thức?
-- Identity có quyền read/upload?
-- Request metadata hay file binary bị lỗi?
+- Are the endpoint and path right?
+- Is the TLS certificate valid?
+- Does the client send auth using the expected method?
+- Does the identity have read/upload permission?
+- Is the metadata request or binary file failing?
 
 **Nexus repository**
 
-- Repository Online?
-- Đúng format và type?
-- Hosted/proxy/group đã cấu hình member?
-- Metadata/index được tạo/cập nhật?
-- Cache có thể đang giữ not-found hoặc metadata cũ?
-- Signing key/token/upstream credentials đúng?
+- Is the repository Online?
+- Are format and type accurate?
+- Are hosted/proxy/group members configured?
+- Are metadata/indexes generated/updated?
+- Could caches hold not-found entries or stale metadata?
+- Are signing keys/tokens/upstream credentials accurate?
 
 **Nexus → upstream**
 
-- DNS/TCP/TLS có hoạt động từ môi trường Nexus?
-- Upstream yêu cầu token hoặc allowlist IP?
-- Có redirect sang host khác?
-- Có rate limit, quota hoặc file size limit?
-- Model/revision/package thực sự tồn tại và được phép truy cập?
+- Do DNS/TCP/TLS work from Nexus's environment?
+- Does upstream require tokens or IP allowlisting?
+- Are there redirects to other hosts?
+- Are there rate limits, quotas, or file size limits?
+- Do the model/revision/package actually exist and remain accessible?
 
-### 11.2. Lỗi chỉ xảy ra trên một client
+### 11.2. Client-Specific Failures
 
-Ghi phiên bản client và môi trường:
+Record client version and environment:
 
-- ansible-galaxy --version
-- Alpine release và apk --version
-- hf --version hoặc phiên bản huggingface_hub
-- URL endpoint đã bỏ secret.
-- Repository/group được sử dụng.
+- `ansible-galaxy --version`
+- Alpine release and `apk --version`
+- `hf --version` or `huggingface_hub` version
+- Redacted endpoint URL.
+- Repository/group used.
 - Revision/collection/package/version.
-- HTTP status và thời điểm.
-- Nexus log cùng cache state.
+- HTTP status and timestamp.
+- Nexus logs alongside cache state.
 
-Không nâng cấp server hoặc thay đổi security realm trước khi xác định client version và request cụ thể.
+Do not upgrade the server or alter security realms before identifying the client version and specific failing request.
 
-## 12. CI/CD và quy trình publish/consume
+## 12. CI/CD and Publish/Consume Workflows
 
-### 12.1. Pipeline Ansible
+### 12.1. Ansible Pipeline
 
 ~~~text
 Checkout collection source
-  → lint/test role, module, playbook
-  → validate galaxy.yml và dependencies
+  → lint/test roles, modules, playbooks
+  → validate galaxy.yml and dependencies
   → ansible-galaxy collection build
-  → upload archive vào Ansible hosted
-  → cài thử qua Ansible group
+  → upload archive to Ansible hosted
+  → test install via Ansible group
   → verify version/content
-  → ghi commit, archive hash và pipeline ID
+  → record commit, archive hash, and pipeline ID
 ~~~
 
-### 12.2. Pipeline Alpine
+### 12.2. Alpine Pipeline
 
 ~~~text
-Build package trong môi trường Alpine phù hợp
-  → kiểm tra package metadata và dependency
-  → ký bằng key được quản lý
-  → publish .apk lên Alpine hosted
-  → xác minh metadata/index và signature
-  → apk update/add từ group trên image test
-  → ghi package/version/architecture/key ID
+Build package in matching Alpine environment
+  → verify package metadata and dependencies
+  → sign with managed key
+  → publish .apk to Alpine hosted
+  → verify metadata/index and signatures
+  → apk update/add from group on test image
+  → record package/version/architecture/key ID
 ~~~
 
-Private key ký package không nên nằm trong source repository. Dùng secret/key management, phân quyền và rotation có kiểm soát.
+Package-signing private keys must never live in source repositories. Use secret/key management, access controls, and controlled rotation.
 
-### 12.3. Pipeline Hugging Face
+### 12.3. Hugging Face Pipeline
 
-Nexus HF hiện là proxy theo format matrix. Một workflow tiêu thụ model có thể:
+Nexus HF is currently a proxy per the format matrix. A model consumption workflow can:
 
 ~~~text
-Chọn model/revision đã review
-  → xác định model ID, commit hash và file list
-  → cấu hình Hugging Face client tới Nexus proxy
-  → cấp credential read-only
-  → tải file/shard
-  → kiểm tra hash, size và metadata
-  → ghi revision, Nexus endpoint, client version và pipeline ID
-  → lưu manifest triển khai để tái hiện/rollback
+Select reviewed model/revision
+  → record model ID, commit hash, and file list
+  → point Hugging Face client to Nexus proxy
+  → supply read-only credentials
+  → download files/shards
+  → verify hashes, sizes, and metadata
+  → record revision, Nexus endpoint, client version, and pipeline ID
+  → save deployment manifest for reproducibility/rollback
 ~~~
 
-Nếu cần publish model do tổ chức train, không upload vào Hugging Face proxy như thể đây là hosted. Đánh giá object storage hoặc artifact/model registry có hỗ trợ upload/versioning phù hợp.
+If publishing organization-trained models, do not try uploading to a Hugging Face proxy as if it were hosted. Evaluate object storage or artifact/model registries supporting uploads/versioning.
 
-### 12.4. Chất lượng và provenance
+### 12.4. Quality and Provenance
 
-Mỗi pipeline cần lưu ít nhất:
+Every pipeline should retain at least:
 
-| Trường | Ansible | Alpine | Hugging Face |
+| Field | Ansible | Alpine | Hugging Face |
 | --- | --- | --- | --- |
-| Artifact identity | namespace.collection:version | package/version/release/arch | repo ID + commit revision |
+| Artifact identity | `namespace.collection:version` | `package/version/release/arch` | `repo ID + commit revision` |
 | Source | Source control/upstream Galaxy | Build repo/upstream mirror | Hugging Face Hub |
 | Destination | Hosted/group URL | Hosted/group URL | Proxy endpoint |
-| Integrity | Archive hash/signature nếu có | APK/index signature và hash | Commit/hash/file manifest |
-| Client version | ansible-galaxy | apk/apk-tools | hf/huggingface_hub |
+| Integrity | Archive hash/signature if any | APK/index signatures and hashes | Commit/hash/file manifest |
+| Client version | `ansible-galaxy` | `apk`/`apk-tools` | `hf`/`huggingface_hub` |
 | Pipeline | Build/test/publish ID | Build/sign/publish ID | Model approval/download ID |
 | Owner | Automation team | OS/platform team | ML/model owner |
 
-Không coi việc tải qua Nexus là bằng chứng artifact đã qua review. Cần kết hợp kiểm tra nguồn, signature/hash, license, vulnerability/malware review và owner approval theo mức độ rủi ro.
+Do not treat downloading through Nexus as proof that an artifact has been reviewed. Combine source checks, signatures/hashes, license checks, vulnerability/malware reviews, and owner approvals commensurate with risk.
 
-## 13. Bài thực hành: nhận diện và kiểm tra ba format
+## 13. Hands-On Exercise: Identifying and Testing Three Formats
 
-### 13.1. Bối cảnh lab
+### 13.1. Lab Scenario
 
-Một Nexus lab đã được nâng cấp tới phiên bản hỗ trợ các format trong phạm vi bài. Operator cung cấp:
+A Nexus lab has been upgraded to a version supporting all formats in scope. The operator provides:
 
 ~~~text
 ansible-hosted
@@ -648,19 +648,19 @@ alpine-group
 huggingface-proxy
 ~~~
 
-Các tên chỉ là ví dụ; xác nhận format capability trước khi tạo repository thật.
+Names are examples; verify format capabilities before creating real repositories.
 
-### 13.2. Phần A — Ansible
+### 13.2. Part A — Ansible
 
-1. Xác minh Ansible format và type hosted/proxy/group.
-2. Kiểm tra upstream Galaxy URL của proxy.
-3. Cài một collection public đã biết qua group.
-4. Build một collection lab nội bộ.
-5. Publish vào hosted theo endpoint/API được Nexus hướng dẫn.
-6. Cài collection nội bộ qua group và xác minh namespace/name/version.
-7. Thử consumer thiếu read privilege và publisher thiếu write privilege.
+1. Verify Ansible format and hosted/proxy/group types.
+2. Inspect the proxy's upstream Galaxy URL.
+3. Install a known public collection via the group.
+4. Build an internal lab collection.
+5. Publish to hosted via the endpoint/API guided by Nexus.
+6. Install the internal collection via the group and verify namespace/name/version.
+7. Test a consumer lacking read privilege and a publisher lacking write privilege.
 
-Lệnh mẫu:
+Sample commands:
 
 ~~~bash
 ansible-galaxy collection install community.general \
@@ -669,58 +669,58 @@ ansible-galaxy collection install community.general \
 ansible-galaxy collection list
 ~~~
 
-### 13.3. Phần B — Alpine
+### 13.3. Part B — Alpine
 
-1. Xác minh Alpine hosted/proxy/group và đúng version/channel.
-2. Thêm URL group vào /etc/apk/repositories của Alpine test image.
-3. Thêm public signing key đúng repository vào /etc/apk/keys/ nếu dùng signed metadata.
-4. Chạy apk update và apk search.
-5. Cài một package test.
-6. Kiểm tra package/version/architecture và signature.
-7. Thử sai channel hoặc thiếu public key trong lab để nhận diện lỗi.
+1. Verify Alpine hosted/proxy/group and matching version/channel.
+2. Add the group URL to `/etc/apk/repositories` on an Alpine test image.
+3. Add the repository's public signing key to `/etc/apk/keys/` if using signed metadata.
+4. Run `apk update` and `apk search`.
+5. Install a test package.
+6. Verify package/version/architecture and signatures.
+7. Intentionally test a wrong channel or missing public key in the lab to recognize the errors.
 
-Mẫu repository URL:
+Sample repository URL:
 
 ~~~text
 https://nexus.example.internal/repository/alpine-group/v3.20/main
 ~~~
 
-### 13.4. Phần C — Hugging Face
+### 13.4. Part C — Hugging Face
 
-1. Xác minh Nexus version hỗ trợ Hugging Face proxy và authentication được yêu cầu.
-2. Tạo proxy trỏ upstream theo hướng dẫn của phiên bản.
-3. Chọn model public nhỏ hoặc file metadata test để xác nhận endpoint.
-4. Cấu hình Hugging Face client bằng endpoint proxy được công bố.
-5. Pin commit revision thay vì dùng branch động.
-6. Tải một file, ghi revision, size và SHA-256.
-7. Thử gated/private model chỉ trong môi trường có quyền, bằng token được cấp read-only.
-8. Kiểm tra giới hạn API/file lớn/Xet theo client version; ghi rõ phần nào chưa được hỗ trợ.
+1. Verify the Nexus version supports Hugging Face proxy and required authentication.
+2. Create a proxy pointing upstream per version instructions.
+3. Choose a small public model or test metadata file to confirm the endpoint.
+4. Configure the Hugging Face client with the published proxy endpoint.
+5. Pin a commit revision instead of using a moving branch.
+6. Download a file, recording revision, size, and SHA-256.
+7. Test a gated/private model only in an authorized environment using a provisioned read-only token.
+8. Check API/large-file/Xet limitations for your client version; document what is unsupported.
 
-Không dùng model có license hoặc access condition chưa được phê duyệt trong lab doanh nghiệp.
+Never use models with unapproved licenses or access conditions in an enterprise lab.
 
-### 13.5. Ma trận nghiệm thu
+### 13.5. Acceptance Matrix
 
-| Tiêu chí | Ansible | Alpine | Hugging Face |
+| Criterion | Ansible | Alpine | Hugging Face |
 | --- | --- | --- | --- |
-| Format đúng | Ansible Galaxy | Alpine/APK | Hugging Face |
-| Capability đúng | Hosted/proxy/group | Hosted/proxy/group | Proxy |
-| Client truy cập | ansible-galaxy | apk | hf/huggingface_hub |
-| Metadata hoạt động | Galaxy v3 collection metadata | APKINDEX | Hub API/revision |
-| Artifact tải được | Collection archive | .apk | Model/dataset file |
-| Integrity được kiểm tra | Archive hash/signature nếu có | RSA/index/package trust | Commit và hash/file manifest |
-| Authentication đúng | Token/anonymous theo policy | Token/anonymous theo policy | Basic/Bearer theo Nexus version |
-| Nguồn được ghi nhận | Collection version/source | Release/channel/arch/source | Repo ID/commit/source |
-| Cache miss test | Proxy upstream | Alpine mirror | Hub model/file |
+| Right format | Ansible Galaxy | Alpine/APK | Hugging Face |
+| Right capabilities | Hosted/proxy/group | Hosted/proxy/group | Proxy |
+| Client access | `ansible-galaxy` | `apk` | `hf`/`huggingface_hub` |
+| Working metadata | Galaxy v3 collection metadata | `APKINDEX` | Hub API/revision |
+| Artifact downloaded | Collection archive | `.apk` | Model/dataset file |
+| Integrity verified | Archive hash/signature if any | RSA/index/package trust | Commit and hash/file manifest |
+| Right auth | Token/anonymous per policy | Token/anonymous per policy | Basic/Bearer per Nexus version |
+| Source recorded | Collection version/source | Release/channel/arch/source | Repo ID/commit/source |
+| Cache miss test | Galaxy upstream | Alpine mirror | Hub model/file |
 | Owner/retention | Automation team | OS/platform team | ML/model owner |
 
-### 13.6. Phiếu bằng chứng
+### 13.6. Evidence Sheet
 
 ~~~text
 Nexus version/edition/deployment:
 Repository format:
 Repository name/type:
 Client name/version:
-Public endpoint (đã bỏ secret):
+Public endpoint (redacted):
 Upstream:
 Repository/group members:
 Identity/role:
@@ -738,22 +738,22 @@ Owner:
 Reviewer/date:
 ~~~
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Ansible Collection khác một file archive .tar.gz thông thường ở điểm nào?
-2. Nexus hỗ trợ API nào để tích hợp Ansible Galaxy CLI?
-3. Vì sao Ansible group có thể giúp thống nhất endpoint cài collection?
-4. APKINDEX giữ vai trò gì trong Alpine repository?
-5. Tại sao Alpine client cần tin public RSA key của repository?
-6. Khác biệt giữa TLS certificate và package/index signing key là gì?
-7. URL Alpine cần chứa những thành phần nào để tránh trộn version/channel?
-8. Vì sao cần kiểm tra phiên bản apk-tools khi gặp lỗi metadata?
-9. Hugging Face model repository có thể chứa những file nào và vì sao revision hash quan trọng?
-10. Theo capability matrix hiện hành, Hugging Face Nexus hỗ trợ type repository nào?
-11. Mốc Nexus nào được Sonatype nêu cho Hugging Face Bearer token authentication?
-12. Vì sao không thể coi Hugging Face proxy là hosted model registry?
-13. Điều gì có thể khiến metadata/API tải được nhưng file model lớn thất bại?
-14. Vì sao cache hit không chứng minh upstream vẫn khỏe?
-15. Những thông tin nào cần lưu trong CI để có thể tái hiện collection, Alpine package hoặc model revision đã triển khai?
+1. How does an Ansible Collection differ from an ordinary `.tar.gz` archive?
+2. Which API does Nexus support to integrate with the Ansible Galaxy CLI?
+3. Why can an Ansible group unify the collection installation endpoint?
+4. What role does `APKINDEX` serve in an Alpine repository?
+5. Why must Alpine clients trust the repository's public RSA key?
+6. What is the difference between a TLS certificate and a package/index signing key?
+7. Which components must an Alpine URL contain to avoid mixing versions/channels?
+8. Why should you check the `apk-tools` version when encountering metadata errors?
+9. What files can a Hugging Face model repository contain, and why do revision hashes matter?
+10. According to the current capability matrix, which repository types does Nexus support for Hugging Face?
+11. Which Nexus milestone does Sonatype cite for Hugging Face Bearer token authentication?
+12. Why cannot a Hugging Face proxy be treated as a hosted model registry?
+13. What can cause metadata/APIs to succeed while large model files fail?
+14. Why doesn't a cache hit prove upstream is healthy?
+15. What information must be retained in CI to reproduce a deployed collection, Alpine package, or model revision?
 
-**Tiêu chí hoàn thành:** người học nhận diện được cấu trúc và giao thức của Ansible Collections, Alpine APK và Hugging Face models/datasets; phân biệt chính xác hosted/proxy/group theo từng format; cấu hình được client gốc tới endpoint Nexus phù hợp; kiểm tra metadata, integrity, authentication và cache; đồng thời ghi nhận phiên bản, nguồn và giới hạn hỗ trợ trước khi đưa vào CI/CD.
+**Completion criteria:** learners can identify the structures and protocols of Ansible Collections, Alpine APK, and Hugging Face models/datasets; accurately distinguish hosted/proxy/group for each format; configure native clients against the right Nexus endpoints; verify metadata, integrity, authentication, and caching; and record versions, sources, and support limitations before onboarding into CI/CD.

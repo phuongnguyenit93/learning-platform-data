@@ -1,97 +1,97 @@
-# Theo dõi thay đổi dữ liệu bằng nhật ký kiểm toán
+# Tracking Data Changes with Audit Logs
 
-Khi một đơn hàng bị đổi từ **PAID** sang **CANCELLED**, một bản ghi khách hàng bị sửa thông tin hoặc một nhân viên điều chỉnh hạn mức, dữ liệu cuối cùng trong bảng chỉ cho biết **trạng thái hiện tại**. Nó không tự trả lời: *ai đã thay đổi, thay đổi lúc nào, từ giá trị nào sang giá trị nào, do yêu cầu nào, và thao tác có thực sự được commit hay không?*
+When an order changes from **PAID** to **CANCELLED**, a customer record is edited, or a staff member adjusts a credit limit, the final row in the table shows only the **current state**. It does not answer by itself: *who made the change, when did it happen, from what value to what value, on behalf of which request, and did the operation actually commit?*
 
-**Nhật ký kiểm toán (audit log/audit trail)** lưu bằng chứng có cấu trúc về những hành động và thay đổi đáng theo dõi để phục vụ điều tra sự cố, truy vết trách nhiệm, kiểm soát nội bộ và đối soát. Trong tầng persistence, audit trail hữu ích vì một phép cập nhật hợp lệ về mặt SQL vẫn có thể là sai về nghiệp vụ hoặc vi phạm quyền truy cập.
+An **audit log (audit trail)** records structured evidence of noteworthy actions and changes to support incident investigation, accountability, internal controls, and reconciliation. At the persistence layer, audit trails matter because a syntactically valid SQL update can still be wrong in business terms or violate access boundaries.
 
-Bài thuộc chương **An toàn dữ liệu** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Trọng tâm là thiết kế ranh giới lưu trữ trong Java: dữ liệu được ghi qua JDBC/transaction, dấu vết gắn với danh tính đã xác thực, rollback/commit được phản ánh đúng, và nhật ký được bảo vệ khỏi truy cập trái phép hay chỉnh sửa sau sự kiện.
+This lesson belongs to the **Data Safety** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**. It focuses on designing the persistence boundary in Java: data written via JDBC/transactions, trails bound to authenticated identities, commits/rollbacks reflected accurately, and logs protected from unauthorized access or post-hoc tampering.
 
-Các ví dụ dùng **PostgreSQL và Java JDBC**. Mục tiêu không phải hướng dẫn một quy định pháp lý cụ thể: yêu cầu retention, dữ liệu cá nhân, bảo quản bằng chứng và quyền truy cập phải được xác định theo tổ chức, hệ thống và quy định áp dụng.
+The examples use **PostgreSQL and Java JDBC**. This is not legal advice for any specific regulation: retention windows, personal data rules, evidence preservation, and access controls must be defined according to your organization, system, and applicable regulations.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **audit trail** khác gì với **application log**, **WAL**, **CDC** và **event sourcing**.
-2. Thiết kế một bản ghi audit có **actor, action, target, before/after, thời điểm và correlation/request ID**.
-3. Phân biệt sự kiện **đã commit** với một thao tác **được yêu cầu nhưng bị từ chối hoặc rollback**.
-4. Triển khai audit thay đổi hàng bằng **PostgreSQL trigger** và bảo đảm audit cùng transaction với dữ liệu gốc.
-5. Truyền thông tin người thực hiện từ Java đến PostgreSQL bằng ngữ cảnh **transaction-local**, không làm rò context qua connection pool.
-6. Nhận biết giới hạn bảo mật của trigger, vai trò **least privilege**, phân tách quyền ghi/đọc và cách tăng khả năng phát hiện sửa đổi nhật ký.
-7. Đánh đổi về dung lượng, độ trễ, ghi WAL, indexing, retention và rủi ro dữ liệu nhạy cảm.
-8. Xây dựng các ca kiểm thử rollback, UPDATE, DELETE, thao tác đồng thời, retry và lỗi kết nối gần COMMIT.
+1. Explain how an **audit trail** differs from **application logs**, **WAL**, **CDC**, and **event sourcing**.
+2. Design audit records carrying **actor, action, target, before/after state, timestamp, and correlation/request ID**.
+3. Distinguish **committed** data changes from actions that were **attempted yet rejected or rolled back**.
+4. Implement row-change auditing using **PostgreSQL triggers** guaranteed to share the same transaction as the source data.
+5. Pass actor identity from Java to PostgreSQL via **transaction-local context**, preventing context leaks across connection pools.
+6. Recognize security limitations of triggers, the role of **least privilege**, read/write separation, and techniques to make log tampering detectable.
+7. Weigh trade-offs in storage size, latency, WAL amplification, indexing, retention, and sensitive-data exposure.
+8. Build tests covering rollbacks, `UPDATE`s, `DELETE`s, concurrency, retries, and connection drops near `COMMIT`.
 
-## 2. Nhật ký kiểm toán cần trả lời câu hỏi gì?
+## 2. What Questions Must an Audit Log Answer?
 
-Một audit event hữu ích thường trả lời sáu nhóm câu hỏi:
+A useful audit event typically answers six questions:
 
-| Câu hỏi | Trường dữ liệu gợi ý | Ví dụ |
+| Question | Suggested fields | Example |
 |---|---|---|
-| **Ai?** | actor_id, actor_type, service_id | user-42, system-job |
-| **Làm gì?** | action/operation | UPDATE, DELETE, APPROVE |
-| **Với cái gì?** | entity_type, entity_id, tenant_id | orders, 19002, tenant-7 |
-| **Khi nào?** | recorded_at (UTC) | 2026-11-22T09:10:01Z |
-| **Trước và sau ra sao?** | before_value, after_value, changed_fields | status: PAID → CANCELLED |
-| **Liên quan yêu cầu nào?** | request_id, trace_id, reason, operation_id | req-..., adjustment-... |
+| **Who?** | `actor_id`, `actor_type`, `service_id` | `user-42`, `system-job` |
+| **Did what?** | `action`/`operation` | `UPDATE`, `DELETE`, `APPROVE` |
+| **To what?** | `entity_type`, `entity_id`, `tenant_id` | `orders`, `19002`, `tenant-7` |
+| **When?** | `recorded_at` (UTC) | `2026-11-22T09:10:01Z` |
+| **Before and after?** | `before_value`, `after_value`, `changed_fields` | `status: PAID → CANCELLED` |
+| **For which request?** | `request_id`, `trace_id`, `reason`, `operation_id` | `req-...`, `adjustment-...` |
 
-Ngoài dữ liệu kỹ thuật, nhiều nghiệp vụ cần **lý do** và **quyết định đã được phê duyệt**. Chẳng hạn thay đổi hạn mức do người dùng tự thực hiện khác với quản trị viên thực hiện thay đổi theo yêu cầu hỗ trợ. Các trường lý do/phê duyệt là thông tin do ứng dụng cung cấp, phải xác thực và kiểm soát riêng; chúng **không tự trở thành bằng chứng đáng tin** chỉ vì được lưu trong một bảng có tên audit.
+Beyond technical metadata, many domains require a **reason** and **approval reference**. For instance, a user modifying their own limit differs from an administrator adjusting it for a support ticket. Reason/approval fields come from the application and must be validated and governed separately; they **do not become trustworthy evidence automatically** merely by sitting in an audit table.
 
-### 2.1. Phân biệt actor với DB user
+### 2.1. Distinguishing Business Actor from DB User
 
-Nếu một API dùng tài khoản database **app_runtime**, mọi câu SQL từ nhiều người dùng HTTP có thể xuất hiện dưới cùng DB role này. Vì vậy **current_user** trong PostgreSQL không cho biết nhân viên hoặc khách hàng nào đã bấm nút thay đổi.
+If an API connects using database account **`app_runtime`**, SQL statements from thousands of HTTP users all execute under that same DB role. Thus **`current_user`** in PostgreSQL does not reveal which employee or customer clicked the button.
 
-Cần hai lớp danh tính:
+Two identity layers are needed:
 
-- **DB identity:** role đã xác thực để mở connection và thực thi SQL.
-- **Business actor:** người dùng hoặc service đã được tầng ứng dụng xác thực và được phép thực hiện nghiệp vụ.
+- **DB identity:** the authenticated role opening the connection and executing SQL.
+- **Business actor:** the user or service authenticated and authorized by the application layer.
 
-Actor trong audit nên đến từ **security principal đáng tin của ứng dụng** sau xác thực/phân quyền, không lấy nguyên văn một HTTP header kiểu X-User-Id do client tự khai.
+The audit actor should come from the **application's trusted security principal** after authentication/authorization, never straight from an unverified client-supplied HTTP header like `X-User-Id`.
 
-### 2.2. Audit sự kiện đã xảy ra hay mọi nỗ lực?
+### 2.2. Auditing Committed Events vs. All Attempts
 
-Đây là hai loại bản ghi khác nhau:
+These are two distinct record types:
 
-1. **Committed data-change audit:** mô tả thay đổi dữ liệu đã trở thành trạng thái được commit. Audit và dữ liệu nên cùng transaction.
-2. **Security/access/attempt audit:** ghi nhận cả thao tác bị từ chối, đăng nhập thất bại, truy vấn trái phép, yêu cầu đã bị rollback hoặc hành vi đáng ngờ. Loại này thường cần kênh log/giám sát **độc lập** với transaction nghiệp vụ.
+1. **Committed data-change audit:** describes data changes that became committed state. Audit and source data should share a transaction.
+2. **Security/access/attempt audit:** records denied actions, failed logins, unauthorized queries, rolled-back requests, and suspicious attempts. This usually requires a logging/monitoring channel **independent** of the business transaction.
 
-Một trigger ghi vào bảng audit cùng transaction sẽ **rollback cùng dữ liệu**, vì thế **không lưu được mọi lần thử thất bại**. Đây là hành vi đúng cho lịch sử *thay đổi đã commit*, nhưng không thay thế audit truy cập hoặc điều tra tấn công.
+A trigger writing into an audit table inside the same transaction **rolls back alongside the data**, so it **cannot persist failed attempts**. That is the right semantics for *committed change history*, yet it does not replace access auditing or intrusion detection.
 
-## 3. Audit trail khác WAL, log ứng dụng, CDC và event sourcing
+## 3. Audit Trails vs. WAL, Application Logs, CDC, and Event Sourcing
 
-| Cơ chế | Mục đích chính | Điều không tự bảo đảm |
+| Mechanism | Primary purpose | What it does not automatically guarantee |
 |---|---|---|
-| **Audit trail nghiệp vụ** | Truy vết actor, đối tượng, trước/sau, lý do, request | Tính không thể sửa khi DBA có quyền cao |
-| **Application log** | Quan sát lỗi, luồng xử lý, latency, correlation | Tương ứng 1-1 với transaction đã commit |
-| **Database WAL/redo log** | Durability, crash recovery, replication | Ai là business actor và lý do thay đổi |
-| **CDC (Change Data Capture)** | Xuất luồng thay đổi dữ liệu từ database | Có actor/ý nghĩa nghiệp vụ nếu không được bổ sung |
-| **Transactional outbox** | Ghi sự kiện cần phát ra trong cùng transaction với dữ liệu | Tự động xuất ra bên ngoài đúng một lần tuyệt đối |
-| **Event sourcing** | Lưu chuỗi sự kiện nghiệp vụ làm nguồn trạng thái có thể tái dựng | Tự động giải quyết bảo mật/retention hoặc thay thế mọi audit access |
-| **DB access/statement audit** | Ghi ai kết nối và thực thi câu SQL nào | Luôn diễn giải được thay đổi nghiệp vụ ở cấp entity |
+| **Business audit trail** | Track actor, target, before/after, reason, request | Immutability against a high-privilege DBA |
+| **Application logs** | Observe errors, execution flow, latency, correlation | 1-to-1 correspondence with committed DB transactions |
+| **Database WAL/redo logs** | Durability, crash recovery, replication | Business actor identity or business reason |
+| **CDC (Change Data Capture)** | Stream committed row changes out of the database | Actor or business intent unless recorded alongside changes |
+| **Transactional outbox** | Persist outbound events in the same transaction as data | End-to-end exactly-once external delivery |
+| **Event sourcing** | Store domain events as the source of truth to rebuild state | Automatic security/retention or access auditing |
+| **DB access/statement audit** | Record who connected and which SQL executed | Entity-level business semantics |
 
-**WAL không phải nhật ký kiểm toán nghiệp vụ.** Nó được tối ưu cho phục hồi và replication, có vòng đời và dạng dữ liệu khác với câu hỏi “ai đổi trạng thái đơn hàng?”. **CDC có thể là nguồn cấp dữ liệu audit hoặc phân tích**, nhưng một bản ghi UPDATE từ CDC không tự biết ai là người dùng cuối nếu ứng dụng không mang actor/correlation vào một nơi có thể quan sát được.
+**WAL is not a business audit log.** It is optimized for crash recovery and replication, with lifecycles and formats ill-suited to answering "who changed the order status?". **CDC can feed audit or analytics pipelines**, yet a raw CDC `UPDATE` row does not know the end user unless the application persists actor/correlation context somewhere observable.
 
-**Event sourcing khác audit trail:** event sourcing dùng sự kiện nghiệp vụ làm nguồn sự thật để tái dựng state; audit trail thường là dấu vết bổ sung cho các bảng đang lưu trạng thái hiện tại. Một hệ thống có thể dùng cả hai.
+**Event sourcing differs from an audit trail:** event sourcing uses domain events as the authoritative state store; an audit trail supplements state-storing tables. A system can use both.
 
-## 4. Định nghĩa “audit đúng” trước khi chọn công nghệ
+## 4. Defining "Correct Auditing" Before Picking Tools
 
-Một thiết kế audit thay đổi dữ liệu thường cần các bất biến:
+A sound data-change audit design targets these invariants:
 
-1. **Completeness trong phạm vi đã định:** mọi INSERT/UPDATE/DELETE trên bảng được bảo vệ đều sinh audit event tương ứng khi transaction commit.
-2. **Atomicity:** dữ liệu nghiệp vụ và audit event **cùng commit hoặc cùng rollback**.
-3. **Attribution:** event có actor/correlation đáng tin hoặc chính sách rõ khi actor là job hệ thống.
-4. **Integrity:** tác nhân ghi dữ liệu thông thường không thể tự ý sửa/xóa audit, và các sửa đổi của người có quyền cao phải có cách phát hiện độc lập.
-5. **Confidentiality:** nhật ký không tiết lộ secret, token, dữ liệu thanh toán hay PII không cần thiết.
-6. **Availability:** lỗi ghi audit có hành vi đã quyết định trước: **fail closed** (không commit nghiệp vụ khi không ghi được audit) hoặc cơ chế nhất quán khác được phê duyệt.
-7. **Queryability:** có thể tìm theo tenant, entity, request ID, actor và khoảng thời gian.
-8. **Retention:** có thời hạn giữ, chính sách archive, pháp lý/điều tra và khả năng xóa có kiểm soát.
+1. **Completeness within scope:** every `INSERT`/`UPDATE`/`DELETE` on protected tables emits a matching audit event when the transaction commits.
+2. **Atomicity:** business data and audit events **commit together or roll back together**.
+3. **Attribution:** events carry a trusted actor/correlation or clear system-job attribution.
+4. **Integrity:** normal data writers cannot alter/delete audit records, and privileged tampering is independently detectable.
+5. **Confidentiality:** logs omit secrets, tokens, payment credentials, and unnecessary PII.
+6. **Availability:** audit write failures obey a deliberate rule—**fail closed** (abort business commit if mandatory audit fails) or an approved consistent alternative.
+7. **Queryability:** searchable by tenant, entity, request ID, actor, and time range.
+8. **Retention:** governed retention windows, archiving, legal holds, and controlled disposal.
 
-**Không có một cơ chế duy nhất tự bảo đảm tất cả**. Trigger trong database phù hợp với atomicity cho một database, nhưng cần thêm kiểm soát quyền, backup, lưu trữ độc lập và audit access để đáp ứng những mục tiêu khác.
+**No single mechanism satisfies all invariants alone.** Database triggers excel at single-DB atomicity, yet must be paired with privilege separation, backups, independent storage, and access auditing to meet the rest.
 
-## 5. Chọn mức chi tiết: snapshot, diff hay sự kiện nghiệp vụ?
+## 5. Choosing Granularity: Snapshots, Diffs, or Business Events?
 
-Có ba cách trình bày thay đổi:
+Three common ways to represent changes:
 
-### 5.1. Snapshot trước/sau
+### 5.1. Before/After Snapshots
 
 ~~~json
 {
@@ -103,9 +103,9 @@ Có ba cách trình bày thay đổi:
 }
 ~~~
 
-Ưu điểm: dễ điều tra và tái dựng một số trạng thái. Nhược điểm: nhiều dữ liệu lặp, chiếm dung lượng và dễ sao chép các trường nhạy cảm vào audit.
+Pros: easy to inspect and reconstruct certain states. Cons: verbose duplication, higher storage cost, and greater risk of copying sensitive fields into audit logs.
 
-### 5.2. Field-level diff
+### 5.2. Field-Level Diffs
 
 ~~~json
 {
@@ -118,9 +118,9 @@ Có ba cách trình bày thay đổi:
 }
 ~~~
 
-Ưu điểm: ít dữ liệu hơn, dễ thấy trường thay đổi. Nhược điểm: thuật toán diff phức tạp hơn với JSON/array, NULL và schema evolution; không phải lúc nào cũng đủ để tái dựng trạng thái đầy đủ.
+Pros: smaller payloads, immediately highlights modified fields. Cons: diff logic is subtler with nested JSON/arrays, `NULL`s, and schema evolution; not always enough to reconstruct full state.
 
-### 5.3. Sự kiện nghiệp vụ
+### 5.3. Business Events
 
 ~~~json
 {
@@ -132,15 +132,15 @@ Có ba cách trình bày thay đổi:
 }
 ~~~
 
-Ưu điểm: thể hiện ý nghĩa quyết định. Nhược điểm: việc hủy đơn có thể sửa nhiều bảng, nên cần định nghĩa quan hệ giữa event nghiệp vụ và thay đổi vật lý. Nếu chỉ ghi sự kiện từ Java nhưng một job SQL/ETL cũng sửa bảng, những thay đổi ngoài đường ứng dụng có thể không được ghi.
+Pros: captures business intent clearly. Cons: one cancellation may touch multiple tables, requiring clear mapping between business events and physical changes. If events are emitted only from Java while an admin SQL/ETL script edits tables directly, off-path edits go unrecorded.
 
-**Lựa chọn thực tế:** dùng audit hàng cho các bảng quan trọng, có thể bổ sung business event/operation ID để giải thích ngữ nghĩa. Chỉ ghi những trường cần thiết theo chính sách, không mặc định lưu toàn bộ dữ liệu nhạy cảm.
+**Practical approach:** use row-level auditing on critical tables, optionally pairing with business event/operation IDs for intent. Record only approved fields rather than blindly dumping sensitive columns.
 
-## 6. Mô hình SQL minh họa: orders và audit.change_events
+## 6. Illustrative SQL Model: `orders` and `audit.change_events`
 
-Giả sử ứng dụng Java quản lý đơn hàng trong một database PostgreSQL. Bảng dưới cố ý **không chứa dữ liệu cá nhân nhạy cảm**, giúp ví dụ lưu before/after dưới dạng JSONB dễ đọc. Nếu bảng thật có email, địa chỉ, số định danh hoặc secret, phải thu hẹp các trường được phép ghi vào audit.
+Assume a Java app manages orders in PostgreSQL. The table below intentionally **omits sensitive personal data** to keep JSONB before/after examples readable. Real tables holding emails, addresses, national IDs, or secrets must narrow which fields are audited.
 
-### 6.1. Bảng nghiệp vụ
+### 6.1. Business Table
 
 ~~~sql
 CREATE TABLE public.orders (
@@ -156,9 +156,9 @@ INSERT INTO public.orders (id, tenant_id, status, amount)
 VALUES (19002, 7, 'PAID', 120000.00);
 ~~~
 
-Các constraint giúp DB bảo vệ tính đúng cơ bản; audit không thay thế constraint hay cơ chế phân quyền theo tenant.
+Constraints enforce basic integrity at the DB; auditing does not replace constraints or tenant access control.
 
-### 6.2. Bảng audit có cấu trúc
+### 6.2. Structured Audit Table
 
 ~~~sql
 CREATE SCHEMA audit;
@@ -188,27 +188,27 @@ CREATE INDEX change_events_request_idx
     WHERE request_id IS NOT NULL;
 ~~~
 
-**Ý nghĩa cột:**
+**Column meanings:**
 
-- **event_id** định danh event; thuận tiện tham chiếu và kiểm tra các khoảng ID.
-- **recorded_at** do DB cấp để ghi thời điểm trigger chạy, không nhất thiết là thời điểm transaction đã commit.
-- **entity_table/entity_id** xác định bảng/hàng thay đổi; cần diễn giải khóa chính phức hợp riêng nếu có.
-- **tenant_id** giúp lọc và kiểm soát truy cập theo miền dữ liệu.
-- **action** phân biệt INSERT, UPDATE, DELETE.
-- **actor_id/request_id** giúp nối với ngữ cảnh business và trace ứng dụng.
-- **old_row/new_row** là hai snapshot được lựa chọn theo chính sách.
+- **`event_id`** identifies the event; helpful for referencing and checking gaps.
+- **`recorded_at`** is assigned by the DB when the trigger executes, not necessarily the exact transaction commit instant.
+- **`entity_table`/`entity_id`** identify the modified table/row; composite primary keys require an explicit representation.
+- **`tenant_id`** supports filtering and tenant-scoped read authorization.
+- **`action`** distinguishes `INSERT`, `UPDATE`, `DELETE`.
+- **`actor_id`/`request_id`** link to business actors and application traces.
+- **`old_row`/`new_row`** store policy-approved row snapshots.
 
-**Không suy từ event_id hoặc recorded_at ra thứ tự COMMIT tuyệt đối.** Sequence có thể cấp ID trước khi transaction commit, có khoảng trống khi rollback, và các transaction có thể commit theo thứ tự khác lúc lấy ID. Nếu cần chứng minh thứ tự toàn cục, phải có cơ chế thứ tự/commit metadata phù hợp với hệ thống được thiết kế.
+**Never infer strict global `COMMIT` ordering from `event_id` or `recorded_at`.** Sequences allocate IDs before commit, leave gaps on rollbacks, and concurrent transactions can commit in a different order than they drew sequence values. When strict global ordering is required, use commit-ordering metadata suited to your architecture.
 
-### 6.3. Không tạo index cho mọi cột JSONB theo phản xạ
+### 6.3. Do Not Reflexively Index Every JSONB Column
 
-Bảng audit thường tăng nhanh. Mỗi index thêm vào sẽ làm tăng chi phí INSERT, WAL và dung lượng. Nên thiết kế các truy vấn điều tra phổ biến trước: tìm lịch sử một entity, request, actor hoặc ngày. Index thêm vào khi có bằng chứng từ workload và EXPLAIN; cân nhắc partition theo thời gian và lifecycle archive khi dung lượng lớn.
+Audit tables grow fast. Every extra index adds `INSERT` overhead, WAL volume, and disk usage. Design for core investigation queries first: entity history, request ID, actor, or time window. Add extra indexes only with evidence from real workloads and `EXPLAIN`; consider time partitioning and archival lifecycles as volume grows.
 
-## 7. PostgreSQL trigger: ghi audit cùng transaction
+## 7. PostgreSQL Triggers: Writing Audits in the Same Transaction
 
-Một cách đảm bảo mọi thay đổi hàng đi qua database đều được quan sát là **AFTER ROW trigger**. Khi SQL sửa orders thành công trong một transaction, trigger ghi event vào audit.change_events **trong cùng transaction**. Nếu transaction rollback, các event audit của nó cũng rollback.
+One way to observe every row change reaching the database is an **`AFTER` row trigger**. When SQL modifies `orders` in a transaction, the trigger inserts into `audit.change_events` **within the same transaction**. If the transaction rolls back, its audit rows roll back too.
 
-Ví dụ PL/pgSQL:
+PL/pgSQL example:
 
 ~~~sql
 CREATE OR REPLACE FUNCTION audit.capture_order_change()
@@ -225,7 +225,7 @@ DECLARE
     v_old JSONB := NULL;
     v_new JSONB := NULL;
 BEGIN
-    -- Ngữ cảnh phải được đặt bởi tầng Java/job đã xác thực.
+    -- Context must be set by authenticated Java/job layers.
     v_actor := NULLIF(current_setting('app.actor_id', true), '');
     v_request := NULLIF(current_setting('app.request_id', true), '');
 
@@ -243,7 +243,7 @@ BEGIN
         v_tenant := NEW.tenant_id;
         v_new := to_jsonb(NEW);
     ELSE
-        -- Bỏ qua UPDATE không làm thay đổi giá trị các cột.
+        -- Skip no-op UPDATEs that leave all column values identical.
         IF to_jsonb(OLD) IS NOT DISTINCT FROM to_jsonb(NEW) THEN
             RETURN NULL;
         END IF;
@@ -261,7 +261,7 @@ BEGIN
          v_entity_id, v_tenant, TG_OP,
          v_actor, v_request, v_old, v_new);
 
-    -- AFTER ROW trigger bỏ qua giá trị trả về.
+    -- AFTER ROW triggers ignore return value.
     RETURN NULL;
 END;
 $$;
@@ -273,45 +273,45 @@ FOR EACH ROW
 EXECUTE FUNCTION audit.capture_order_change();
 ~~~
 
-**Điểm thiết kế:**
+**Design points:**
 
-1. Trigger **AFTER INSERT/UPDATE/DELETE FOR EACH ROW** thu lại thay đổi hàng; không thu SELECT hay lần truy cập bị từ chối.
-2. **OLD** mô tả hàng cũ trong UPDATE/DELETE, **NEW** mô tả hàng mới trong INSERT/UPDATE. Với DELETE, new_row là NULL; với INSERT, old_row là NULL.
-3. **current_setting(..., true)** đọc context do ứng dụng thiết lập trong transaction. Nếu không có actor, trigger **raise exception**, khiến ghi nghiệp vụ thất bại (*fail closed* theo phạm vi ví dụ).
-4. **SECURITY DEFINER** cho phép trigger ghi vào audit bằng quyền của chủ sở hữu function, trong khi role runtime không cần quyền INSERT trực tiếp trên audit. Phải bảo vệ chủ sở hữu, quyền EXECUTE/ALTER, schema và **search_path** theo chính sách an toàn.
-5. **RETURN NULL** hợp lệ với AFTER trigger vì giá trị trả về không thay đổi hàng gốc.
-6. Nếu audit INSERT lỗi, statement của nghiệp vụ cũng lỗi; transaction cần được rollback/handled đúng cách.
+1. **`AFTER INSERT/UPDATE/DELETE FOR EACH ROW`** captures row mutations; it never captures `SELECT`s or rejected attempts.
+2. **`OLD`** holds the prior row on `UPDATE`/`DELETE`; **`NEW`** holds the new row on `INSERT`/`UPDATE`. On `DELETE`, `new_row` is `NULL`; on `INSERT`, `old_row` is `NULL`.
+3. **`current_setting(..., true)`** reads transaction-supplied context. If no actor is set, the trigger **raises an exception**, failing the business write (*fail closed* within this example's scope).
+4. **`SECURITY DEFINER`** lets the trigger insert into `audit` using the function owner's privileges while the runtime role needs no direct `INSERT` privilege on `audit`. Protect the owning role, `EXECUTE`/`ALTER` grants, schema, and **`search_path`** per security policy.
+5. **`RETURN NULL`** is standard for `AFTER` triggers since return values do not modify the target row.
+6. If the audit `INSERT` fails, the business statement fails too; callers must handle/roll back transactions cleanly.
 
-**Giới hạn:** ví dụ lưu **to_jsonb(OLD/NEW)** của toàn bảng orders. Với bảng thực có dữ liệu cá nhân, bí mật, token, nội dung thanh toán hoặc cột dung lượng lớn, phải thay bằng phép chọn cột được audit cho phép (whitelist/masking), và kiểm tra cả dữ liệu nested trong JSONB. Không bê nguyên mẫu full-row audit sang mọi bảng.
+**Limitation:** this example serializes full **`to_jsonb(OLD/NEW)`** for `orders`. On real tables with personal data, secrets, tokens, payment fields, or large columns, replace it with an explicit column whitelist/masking and inspect nested JSONB fields. Never copy full-row snapshots blindly across tables.
 
-### 7.1. Trigger không phải cơ chế chống chỉnh sửa tuyệt đối
+### 7.1. Triggers Are Not Absolute Tamper Protection
 
-Một database superuser, chủ sở hữu đối tượng có quyền rộng hoặc một cơ chế replication/maintenance đặc biệt có thể sửa dữ liệu audit, vô hiệu hóa trigger hoặc làm việc ngoài đường ghi thông thường. Vì vậy:
+A database superuser, broad object owner, or specialized replication/maintenance path can edit audit rows, disable triggers, or bypass normal write paths. Therefore:
 
-- Không cấp quyền sở hữu bảng audit/trigger cho role runtime.
-- Tách người/role được thay đổi schema khỏi người xem audit.
-- Theo dõi việc ALTER/DROP/DISABLE TRIGGER và thay đổi quyền bằng cơ chế **DDL/DB access audit riêng**.
-- Khi cần bằng chứng chống sửa đổi, xuất event tới lưu trữ độc lập có tính **tamper-evident/immutable retention** và kiểm soát quyền/khóa thích hợp.
+- Never grant ownership of audit tables/triggers to runtime roles.
+- Separate roles permitted to alter schemas from roles reading audits.
+- Monitor `ALTER`/`DROP`/`DISABLE TRIGGER` and privilege changes via an **independent DDL/DB access audit**.
+- Where tamper-evident evidence is needed, export events to an independent **tamper-evident/immutable store** with separated credentials and keys.
 
-Cụm từ **“append-only”** của bảng audit chủ yếu là **quy tắc quyền và quy trình**; một database table bình thường không tự trở thành kho dữ liệu bất biến trước mọi đặc quyền quản trị.
+Calling an audit table **"append-only"** relies primarily on **permissions and operational controls**; an ordinary DB table does not automatically resist high-level administrative privileges.
 
-### 7.2. Điều gì không được row trigger bắt?
+### 7.2. What Row Triggers Do Not Capture
 
-- SELECT và việc người dùng **xem dữ liệu nhạy cảm**.
-- Lần thử UPDATE bị chặn vì thiếu quyền/ràng buộc hoặc transaction rollback.
-- Các sự kiện cấu trúc như CREATE TABLE, ALTER ROLE, thay đổi policy.
-- Thao tác **TRUNCATE** nếu chỉ tạo row-level trigger trên INSERT/UPDATE/DELETE.
-- Một số đường thay đổi dữ liệu đặc biệt trong quản trị/replication khi trigger bị vô hiệu theo cấu hình hoặc quyền.
+- `SELECT` queries and users **viewing sensitive data**.
+- Blocked `UPDATE` attempts rejected by permissions/constraints or rolled back.
+- Structural changes like `CREATE TABLE`, `ALTER ROLE`, or policy edits.
+- **`TRUNCATE`** when triggers cover only `INSERT`/`UPDATE`/`DELETE`.
+- Special admin/replication operations configured to bypass triggers.
 
-Cần lớp **application/security audit**, DB access audit hoặc event trigger/monitoring tương ứng cho những phạm vi này. Không nên gọi một cơ chế row trigger là “đã kiểm toán toàn bộ database”.
+Add **application/security audits**, DB access audits, or event triggers/monitoring for those paths. Never claim a row trigger audits "everything in the database".
 
-## 8. Java JDBC: truyền actor và request ID trong cùng transaction
+## 8. Java JDBC: Passing Actor and Request ID Within the Same Transaction
 
-Nếu ứng dụng dùng connection pool, **không** đặt actor ở session bằng cấu hình tồn tại lâu rồi để connection được tái sử dụng cho người dùng khác. Ví dụ nguy hiểm là dùng **SET app.actor_id = ...** cấp session mà quên reset; request tiếp theo có thể bị ghi nhầm actor.
+With connection pools, **never** set actor identity at session scope and risk leaving it on a connection reused by another user. A classic hazard is running session-scoped **`SET app.actor_id = ...`** and forgetting to reset, causing the next request to log the wrong actor.
 
-PostgreSQL hỗ trợ **set_config(setting_name, new_value, is_local)**. Với **is_local = true**, giá trị có hiệu lực trong transaction hiện tại. Java cần **tắt auto-commit trước**, đặt actor/request ID và thực thi SQL trên **cùng một Connection**, rồi commit/rollback.
+PostgreSQL provides **`set_config(setting_name, new_value, is_local)`**. With **`is_local = true`**, the value lasts only for the current transaction. Java must **disable auto-commit first**, set actor/request ID, run SQL on the **exact same `Connection`**, and commit/roll back.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ~~~java
 import java.sql.Connection;
@@ -337,13 +337,13 @@ public final class OrderStatusGateway {
         if (tenantId <= 0 || orderId <= 0
                 || authenticatedActorId == null
                 || authenticatedActorId.isBlank()) {
-            throw new IllegalArgumentException("Ngữ cảnh audit không hợp lệ");
+            throw new IllegalArgumentException("Invalid audit context");
         }
 
         try (Connection connection = dataSource.getConnection()) {
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "Ví dụ yêu cầu Connection sở hữu transaction mới");
+                        "Example requires Connection owning a fresh transaction");
             }
 
             connection.setAutoCommit(false);
@@ -351,8 +351,7 @@ public final class OrderStatusGateway {
             boolean transactionEnded = false;
 
             try {
-                // Context ở phạm vi transaction, không tồn tại
-                // sang request tiếp theo trong pool.
+                // Transaction-scoped context never leaks across pooled requests.
                 String setContext = """
                         SELECT set_config('app.actor_id', ?, true),
                                set_config('app.request_id', ?, true)
@@ -384,7 +383,7 @@ public final class OrderStatusGateway {
 
                     if (update.executeUpdate() != 1) {
                         throw new IllegalStateException(
-                                "Không tìm thấy đơn hoặc trạng thái đã đổi");
+                                "Order not found or status already changed");
                     }
                 }
 
@@ -405,26 +404,26 @@ public final class OrderStatusGateway {
                 if (transactionEnded) {
                     connection.setAutoCommit(true);
                 }
-                // Nếu COMMIT chưa rõ, phải để pool/driver xử lý
-                // connection không đáng tin theo chính sách an toàn.
+                // If COMMIT outcome is unknown, let the pool/driver discard
+                // the untrusted connection per safety policy.
             }
         }
     }
 }
 ~~~
 
-**Cần đọc đúng ý nghĩa mẫu:**
+**Read the example carefully:**
 
-- **authenticatedActorId** phải được server lấy từ principal đã xác thực, không để client tự chọn người khác.
-- **requestId** giúp tương quan giữa HTTP trace và audit, **không phải idempotency key** tự bảo đảm chống ghi trùng.
-- **set_config(... true)** chỉ tồn tại trong transaction; không rò actor qua pool khi dùng đúng.
-- UPDATE có điều kiện **tenant_id, id, expected status**, tránh nhầm tenant và hỗ trợ kiểm soát thay đổi đồng thời dạng optimistic check.
-- Trigger ghi audit trong cùng transaction với UPDATE; nếu UPDATE không ảnh hưởng hàng và ứng dụng rollback, **không có committed data-change event**.
-- Mẫu trả lỗi sau khi COMMIT thất bại mà **không tuyên bố chắc đã rollback**. Đối soát trạng thái và idempotency cần được triển khai ở biên nghiệp vụ.
+- **`authenticatedActorId`** must be obtained server-side from the authenticated principal, never letting clients impersonate another actor.
+- **`requestId`** links HTTP traces to audits; it is **not an idempotency key** preventing duplicate writes by itself.
+- **`set_config(..., true)`** persists strictly inside the transaction and never leaks across pooled connections when used properly.
+- The `UPDATE` checks **`tenant_id`, `id`, and expected `status`**, enforcing tenant isolation and optimistic state checking.
+- The trigger logs inside the same transaction as `UPDATE`; if zero rows match and the app rolls back, **no committed data-change event exists**.
+- When `COMMIT` fails, the code rethrows **without claiming rollback occurred**. Status reconciliation and idempotency belong at the business boundary.
 
-Ví dụ giả định connection pool bảo đảm cleanup hoặc loại bỏ connection không dùng được và có cách xử lý phù hợp với kết quả COMMIT chưa xác định. Trong sản phẩm dùng **Spring @Transactional**, không tự gọi connection.commit()/rollback() trên connection do Spring quản lý; cần dùng transaction-aware JDBC/Spring APIs để thiết lập context trên **chính connection đã enlist vào transaction**.
+This assumes the pool cleans up or discards broken connections and handles uncertain `COMMIT` outcomes safely. With **Spring `@Transactional`**, never call `connection.commit()`/`rollback()` manually on Spring-managed connections; use transaction-aware Spring/JDBC hooks to bind context to the **exact connection enlisted in the transaction**.
 
-### 8.1. Thử truy vấn sau khi đổi trạng thái
+### 8.1. Querying After a Status Transition
 
 ~~~sql
 SELECT event_id, recorded_at,
@@ -436,32 +435,32 @@ WHERE entity_table = 'public.orders'
 ORDER BY event_id;
 ~~~
 
-Nếu lệnh UPDATE commit thành công và trạng thái thật sự thay đổi, event có OLD và NEW tương ứng. Nếu một transaction sửa orders rồi rollback, event do trigger tạo ra trong transaction đó **không xuất hiện trong kết quả sau rollback**.
+If the `UPDATE` commits and actually alters a value, the event holds matching `OLD` and `NEW`. If a transaction edits `orders` and rolls back, the trigger event created inside that transaction **never appears afterward**.
 
-**Không kiểm chứng bằng cách chỉ xem Java log có dòng “UPDATE sent”.** Cần kiểm tra kết quả commit và dữ liệu/audit tại nguồn có thẩm quyền.
+**Never verify correctness merely by seeing "UPDATE sent" in Java logs.** Check the actual committed state and audit table at the authoritative database.
 
-## 9. Những thao tác thay đổi nào thực sự được ghi?
+## 9. Which Changes Actually Get Recorded?
 
-| Tình huống | Orders thay đổi sau COMMIT? | Audit trigger cùng transaction |
+| Scenario | `orders` changed after `COMMIT`? | Same-transaction audit trigger |
 |---|---|---|
-| INSERT một đơn mới, COMMIT thành công | Có | INSERT event với new_row |
-| UPDATE trạng thái, COMMIT thành công | Có | UPDATE event với old_row và new_row |
-| DELETE một đơn, COMMIT thành công | Hàng biến mất | DELETE event với old_row |
-| UPDATE rồi ROLLBACK | Không | Event bị rollback cùng dữ liệu |
-| UPDATE vi phạm constraint, statement lỗi | Không commit thay đổi đó | Không có committed event tương ứng |
-| UPDATE không có hàng khớp điều kiện | Không | Không có row trigger event |
-| UPDATE chỉ gán cùng giá trị | Có thể không đổi giá trị logic | Ví dụ trigger bỏ qua nếu OLD/NEW giống hệt |
-| SELECT đọc dữ liệu | Không | Không có row trigger event |
-| TRUNCATE TABLE | Có thể xóa nhiều hàng | Không được bao phủ bởi row trigger minh họa |
-| DDL thay đổi bảng/trigger | Thay đổi schema | Cần DB/DDL audit riêng |
+| `INSERT` new order, `COMMIT` succeeds | Yes | `INSERT` event with `new_row` |
+| `UPDATE` status, `COMMIT` succeeds | Yes | `UPDATE` event with `old_row` and `new_row` |
+| `DELETE` order, `COMMIT` succeeds | Row removed | `DELETE` event with `old_row` |
+| `UPDATE` then `ROLLBACK` | No | Event rolls back with data |
+| `UPDATE` violates constraint, statement fails | No committed change | No committed audit event |
+| `UPDATE` matches zero rows | No | No row trigger event |
+| `UPDATE` assigns identical values | Logical state unchanged | Sample trigger skips if `OLD`/`NEW` identical |
+| `SELECT` reads data | No | No row trigger event |
+| `TRUNCATE TABLE` | Deletes rows | Not captured by the sample row trigger |
+| DDL modifies table/trigger | Schema changes | Requires separate DB/DDL auditing |
 
-Hàng có thể được cập nhật **nhiều lần trong cùng transaction**: trigger có thể tạo nhiều event tạm thời cho từng UPDATE. Sau COMMIT, lịch sử thể hiện các bước vật lý tương ứng, không nhất thiết chỉ một business event tổng hợp. Nếu muốn **một event cho mỗi quyết định nghiệp vụ**, có thể cần mô hình ghi audit tại service/outbox thay vì phụ thuộc chỉ vào row trigger.
+A row can be updated **multiple times in one transaction**, emitting a trigger event per `UPDATE`. After `COMMIT`, the history shows those physical steps rather than one consolidated business event. When you want **one event per business decision**, consider service-level/outbox auditing alongside or instead of pure row triggers.
 
-## 10. Đọc, lọc và điều tra từ nhật ký audit
+## 10. Reading, Filtering, and Investigating Audit Logs
 
-Một điều tra thông thường bắt đầu từ **request ID hoặc entity ID**, sau đó đối chiếu actor, thao tác, thời gian và dữ liệu liên quan.
+Investigations usually begin from a **request ID or entity ID**, then cross-reference actor, action, timestamp, and related payloads.
 
-### 10.1. Lịch sử của một đơn hàng
+### 10.1. History of an Order
 
 ~~~sql
 SELECT event_id, recorded_at, action,
@@ -475,9 +474,9 @@ WHERE tenant_id = 7
 ORDER BY recorded_at, event_id;
 ~~~
 
-Đây là cách trình bày theo thứ tự timestamp/ID **mang tính quan sát**, không phải bằng chứng về thứ tự COMMIT tuyệt đối giữa các transaction đồng thời.
+This presents **observational ordering** by timestamp/ID, not proof of absolute `COMMIT` order across concurrent transactions.
 
-### 10.2. Tìm các thay đổi theo actor
+### 10.2. Finding Changes by Actor
 
 ~~~sql
 SELECT recorded_at, entity_table, entity_id,
@@ -489,7 +488,7 @@ WHERE actor_id = 'support-17'
 ORDER BY recorded_at;
 ~~~
 
-### 10.3. Đối chiếu một request
+### 10.3. Correlating a Request
 
 ~~~sql
 SELECT event_id, entity_table, entity_id, action,
@@ -499,50 +498,50 @@ WHERE request_id = 'req-abc'
 ORDER BY event_id;
 ~~~
 
-Nếu không có event, có nhiều khả năng: request không thay đổi dữ liệu, cập nhật không khớp hàng, transaction rollback, truy vấn ghi lên bảng không được gắn trigger, hoặc request ID không được gắn đúng. **Không kết luận “request chưa từng xảy ra” chỉ vì không có committed data-change audit**.
+If zero events appear, several explanations exist: the request made no data changes, matched zero rows, rolled back, wrote to an untriggered table, or failed to attach `request_id`. **Never conclude "the request never happened" simply because no committed data-change audit exists.**
 
-### 10.4. Luồng điều tra tối thiểu
+### 10.4. Minimal Investigation Flow
 
 ~~~text
-Incident / yêu cầu hỗ trợ
+Incident / support ticket
          |
          v
-Lấy request_id, entity_id, tenant_id
+Gather request_id, entity_id, tenant_id
          |
          v
-Tra audit event đã commit
+Query committed audit events
          |
          v
-Đối chiếu actor và quyền ở thời điểm thao tác
+Verify actor and permissions at operation time
          |
          v
-So sánh before/after với trạng thái hiện tại
+Compare before/after against current state
          |
          v
-Tra application log, auth/access log, trace
+Correlate application logs, auth/access logs, traces
          |
          v
-Kết luận có căn cứ + bằng chứng đã bảo quản
+Evidence-backed conclusion + preserved evidence
 ~~~
 
-Khi phục vụ kiểm toán, giới hạn quyền tra cứu theo tenant, nhóm được phân công và nhu cầu công việc. Người được quyền xem lịch sử một đơn hàng không mặc nhiên được phép đọc toàn bộ old_row/new_row của mọi tenant.
+When exposing audit queries, restrict access by tenant, assigned team, and need-to-know. Someone allowed to view order history in Tenant A must never automatically read `old_row`/`new_row` across all tenants.
 
-## 11. Audit bằng trigger, ứng dụng, outbox hay CDC?
+## 11. Auditing via Trigger, Application, Outbox, or CDC?
 
-Không có một điểm bắt audit phù hợp mọi hệ thống. Chọn theo **đường ghi dữ liệu thực tế**, nhu cầu atomicity, khả năng chịu lỗi và yêu cầu điều tra.
+No single mechanism fits every architecture. Choose based on **real write paths**, atomicity needs, failure handling, and investigation requirements.
 
-| Cách làm | Điểm mạnh | Giới hạn |
+| Approach | Strengths | Limitations |
 |---|---|---|
-| **Database row trigger** | Bao phủ các đường INSERT/UPDATE/DELETE thông thường vào cùng bảng; cùng transaction | Khó diễn đạt ý nghĩa nghiệp vụ; tăng chi phí ghi; không bắt SELECT/DDL; quyền cao có thể bypass |
-| **Ứng dụng ghi audit cùng transaction** | Gắn actor, reason, operation ID và ngữ nghĩa nghiệp vụ | Mọi đường ghi phải tuân thủ; job SQL ngoài ứng dụng dễ bị bỏ sót |
-| **Transactional outbox** | Ghi sự kiện cần phát đi cùng transaction rồi chuyển ra hệ khác | Cần dispatcher, retry, idempotent consumer và theo dõi backlog |
-| **CDC từ WAL/binlog** | Đọc luồng thay đổi đã commit, thích hợp đồng bộ sang hệ ngoài | Không tự có actor/ý nghĩa nghiệp vụ; có offset/lag/retention |
-| **DB access/statement audit** | Theo dõi login, SELECT hoặc hành động đặc quyền theo cấu hình | Có thể không có before/after theo entity |
-| **Event sourcing** | Business event là nguồn trạng thái có thể tái dựng | Cần mô hình kiến trúc riêng, không tự thay thế access audit |
+| **Database row trigger** | Covers standard `INSERT`/`UPDATE`/`DELETE` paths on the table; shares transaction | Hard to express business intent; write overhead; misses `SELECT`/DDL; high privileges can bypass |
+| **Application writes audit in same transaction** | Captures actor, reason, operation ID, and domain intent | Every write path must comply; direct SQL/ETL scripts bypass it |
+| **Transactional outbox** | Writes outbound event in same transaction, then dispatches externally | Needs dispatcher, retries, idempotent consumers, backlog monitoring |
+| **CDC from WAL/binlog** | Streams committed changes, suited for external sync | Lacks actor/domain intent unless recorded alongside; offset/lag/retention management |
+| **DB access/statement audit** | Tracks logins, `SELECT`s, or privileged actions per config | Often lacks entity-level before/after snapshots |
+| **Event sourcing** | Business events serve as reconstructible source of truth | Architectural shift; does not automatically replace access audits |
 
-### 11.1. Ghi ở application service
+### 11.1. Writing Inside the Application Service
 
-Một service có thể sử dụng **cùng Connection và transaction**:
+A service can share **the same `Connection` and transaction**:
 
 ~~~text
 BEGIN
@@ -551,14 +550,14 @@ BEGIN
 COMMIT
 ~~~
 
-Ưu điểm là biết rõ nghiệp vụ “hủy đơn theo yêu cầu khách hàng”. Nhược điểm: một script SQL quản trị hoặc batch job sửa orders ngoài service sẽ không tạo event nếu không tuân thủ hợp đồng.
+Strength: captures clear domain intent ("order cancelled by customer request"). Weakness: an admin SQL script or batch job modifying `orders` outside the service emits no event unless it obeys the same contract.
 
-**Tránh ghi trùng không có chủ đích:** nếu vừa có row trigger vừa có code service tự INSERT audit, một thay đổi có thể tạo hai event. Nếu cần cả hai, phân biệt **data-change audit** với **business-action audit** và nối chúng bằng operation/request ID.
+**Avoid accidental double-logging:** if both a row trigger and service code insert into the same audit stream, one edit generates two events. If you want both, separate **data-change audits** from **business-action audits** and link them via operation/request ID.
 
-### 11.2. Outbox giúp chuyển audit tới hệ độc lập
+### 11.2. Outbox Moves Audits to an Independent Store
 
 ~~~text
-Transaction của Java
+Java Transaction
     |
     +-- UPDATE orders
     +-- INSERT outbox_events(event_id, payload)
@@ -569,66 +568,66 @@ Transaction của Java
 Dispatcher / CDC
     |
     v
-Kho audit độc lập / Event broker
+Independent audit store / Event broker
 ~~~
 
-Dữ liệu và outbox row cùng commit hoặc rollback. Dispatcher có thể bị ngắt khi phát sự kiện, sau đó gửi lại; phía nhận phải **deduplicate bằng event_id** và quản lý ordering theo hợp đồng. Không được mặc định có “exactly once” end-to-end chỉ vì đã dùng outbox.
+Data and outbox rows commit or roll back atomically. A dispatcher crashing mid-publish will redeliver; consumers must **deduplicate by `event_id`** and handle ordering per contract. Never assume end-to-end "exactly-once" delivery merely because an outbox is used.
 
-Outbox có thể dùng để đưa chứng cứ sang nơi không nằm trong quyền của DBA ứng dụng. Nhưng việc service quên ghi outbox vẫn là lỗi có thể xảy ra. Nếu yêu cầu bao phủ mọi SQL UPDATE vào một bảng, trigger hoặc một ranh giới ghi được kiểm soát nghiêm là phần cần xem xét.
+An outbox pushes evidence outside the reach of the application DB's DBAs. Yet service code forgetting to write to the outbox remains possible. When coverage of every raw SQL `UPDATE` on a table matters, triggers or tightly gated write boundaries remain relevant.
 
-### 11.3. CDC không tự mang business actor
+### 11.3. CDC Does Not Automatically Carry the Business Actor
 
-CDC có thể phát luồng INSERT/UPDATE/DELETE đã commit. Nhưng một thay đổi hàng thường chỉ có bảng, khóa và giá trị dữ liệu, **không tự biết người dùng HTTP nào thực hiện**. Muốn truy vết actor, phải ghi actor/operation context vào bảng audit, outbox hoặc metadata có thể được connector lấy ra đáng tin.
+CDC streams committed `INSERT`/`UPDATE`/`DELETE` row changes. However, raw row changes show table, keys, and column values—**not which HTTP user acted**. To preserve attribution, record actor/operation context in an audit table, outbox, or row metadata accessible to the connector.
 
-CDC có thể gặp backlog, slot giữ WAL quá lâu, offset mất hoặc schema change không tương thích. Cần monitoring lag, khả năng restart, replay và duplicate delivery.
+CDC can encounter lag, WAL retention bloat from stuck replication slots, lost offsets, or incompatible schema changes. Monitor lag, restart recovery, replay, and duplicates.
 
-## 12. Bảo vệ quyền và độ tin cậy của actor
+## 12. Protecting Privileges and Actor Trustworthiness
 
-Audit chỉ đáng tin trong **mô hình đe dọa** đã xác định. Nếu cùng một role có thể UPDATE đơn hàng, UPDATE bảng audit, ALTER trigger và vô hiệu hóa pipeline, không thể tuyên bố audit bất biến.
+Audits are only as trustworthy as their **threat model**. If the same role can `UPDATE` orders, `UPDATE` the audit table, `ALTER` triggers, and disable pipelines, you cannot claim immutable auditing.
 
-### 12.1. Phân tách quyền
+### 12.1. Separation of Privileges
 
-| Vai trò | Quyền gợi ý |
+| Role | Recommended privileges |
 |---|---|
-| **app_runtime** | DML trên bảng nghiệp vụ đúng phạm vi; không sửa trực tiếp bảng audit hoặc trigger |
-| **audit_function_owner** | Sở hữu trigger function/quyền INSERT audit theo SECURITY DEFINER; không dùng đăng nhập thường |
-| **audit_reader** | SELECT qua view/API có lọc theo tenant và masking |
-| **migration_role** | DDL được phê duyệt và lưu lịch sử, không dùng cho HTTP request |
-| **auditor/security role** | Truy xuất bằng chứng và kiểm tra admin actions có giám sát |
-| **DBA/superuser** | Đặc quyền cao, cần tách nhiệm vụ và kênh giám sát độc lập |
+| **`app_runtime`** | Scoped DML on business tables; zero direct write/alter access to audit tables or triggers |
+| **`audit_function_owner`** | Owns trigger function with `INSERT` on audit via `SECURITY DEFINER`; non-interactive |
+| **`audit_reader`** | `SELECT` via tenant-filtered, masked views/APIs |
+| **`migration_role`** | Reviewed, versioned DDL; never used for HTTP requests |
+| **`auditor/security role`** | Evidence retrieval and supervised review of admin activity |
+| **`DBA/superuser`** | High privilege requiring separation of duties and independent monitoring |
 
-Với **SECURITY DEFINER**, phải bảo vệ role sở hữu function, giới hạn quyền CREATE/ALTER/EXECUTE và cố định **search_path** an toàn; không viết dynamic SQL tùy tiện từ input. Role runtime không được có quyền trực tiếp thay đổi bảng audit.
+With **`SECURITY DEFINER`**, lock down the owning role, restrict `CREATE`/`ALTER`/`EXECUTE`, and pin a safe **`search_path`**; avoid uncontrolled dynamic SQL. Runtime roles must never directly mutate audit tables.
 
-Giá trị đọc qua **current_setting('app.actor_id', true)** chỉ là một session/transaction setting. Một kẻ có quyền chạy SQL bất kỳ dưới role ứng dụng có thể giả mạo setting. Cần **principal đã xác thực, authorization, PreparedStatement, kiểm soát kết nối và giám sát**; không gọi setting đó là chữ ký danh tính.
+Values read via **`current_setting('app.actor_id', true)`** are merely session/transaction settings. Anyone able to run arbitrary SQL under the runtime role can spoof that setting. You still need **authenticated principals, authorization, `PreparedStatement`, connection controls, and monitoring**—never treat a GUC setting as a cryptographic signature.
 
-### 12.2. Phân quyền đọc audit
+### 12.2. Restricting Audit Read Access
 
-Bảng audit có thể chứa những chi tiết mà người dùng thường không được phép xem:
+Audit tables often contain details regular users must never see:
 
-- Không cấp SELECT công khai lên bảng audit.
-- Truy vấn qua service/view lọc tenant, role và đối tượng được phép.
-- Mask các giá trị nhạy cảm ở lớp đọc khi thật sự cần, nhưng tốt nhất không ghi các secret từ đầu.
-- Log việc export lớn hoặc truy cập dữ liệu nhạy cảm nếu yêu cầu.
-- Không đưa payload audit thô vào HTTP response, log debug hoặc màn hình dashboard công khai.
-- Không cho ứng dụng thường xóa/đổi bản ghi audit đã commit.
+- Never grant broad `SELECT` on raw audit tables.
+- Query through services/views filtering by tenant, role, and permitted entities.
+- Mask sensitive values on read if truly necessary, though omitting secrets upfront is best.
+- Audit bulk exports and sensitive audit queries where required.
+- Never dump raw audit payloads into HTTP responses, debug logs, or public dashboards.
+- Never permit normal applications to delete or edit committed audit rows.
 
-Người được xem lịch sử đơn hàng của tenant A không tự động được xem old_row/new_row của tenant B.
+Permission to view order history in Tenant A never grants permission to view `old_row`/`new_row` for Tenant B.
 
-## 13. Tăng khả năng phát hiện sửa đổi
+## 13. Increasing Tamper Detectability
 
-### 13.1. Append-only theo quyền
+### 13.1. Permission-Based Append-Only
 
-Role runtime không có UPDATE/DELETE/TRUNCATE trên audit. Trigger chỉ INSERT. Đây là bảo vệ cơ bản, **không chống được tất cả thao tác của chủ sở hữu hoặc DBA quyền cao**.
+The runtime role lacks `UPDATE`/`DELETE`/`TRUNCATE` on audit tables; triggers only `INSERT`. This is baseline hygiene, **not protection against high-privilege owners or DBAs**.
 
-### 13.2. Lưu trữ độc lập
+### 13.2. Independent Storage
 
-Có thể xuất audit đã commit sang kho khác có credentials, quyền xóa/sửa và retention độc lập, chẳng hạn hệ thống logging tập trung có tính immutable retention/WORM hoặc nền tảng audit chuyên dụng.
+Export committed audit events to an external store with separate credentials, deletion/mutation controls, and retention—such as an immutable/WORM central log archive or dedicated audit store.
 
-Cần hỏi: ai quản lý khóa mã hóa, ai có thể sửa retention policy, có thể tắt exporter mà không bị phát hiện không, khi pipeline lỗi thì có backlog/replay không, việc restore và verify được diễn tập chưa?
+Ask: who controls encryption keys, who can shorten retention policies, can someone silence the exporter undetected, how do backlog/replay behave during outages, and have restores/verifications been rehearsed?
 
-### 13.3. Hash chain và anchor
+### 13.3. Hash Chains and External Anchors
 
-Một kiến trúc **tamper-evident** có thể liên kết hash của event mới với hash trước:
+A **tamper-evident** design can chain each event's hash to the prior hash:
 
 ~~~text
 event1 -> H1 = HASH(canonical(event1), anchor0)
@@ -636,40 +635,40 @@ event2 -> H2 = HASH(canonical(event2), H1)
 event3 -> H3 = HASH(canonical(event3), H2)
                   |
                   v
-       Xuất H3 tới nguồn tin cậy độc lập
+       Export H3 to an independent trusted sink
 ~~~
 
-Để có giá trị thực, phải thiết kế:
+To be meaningful, this requires:
 
-1. **Canonical serialization** thống nhất thứ tự trường, mã hóa, timezone, biểu diễn số.
-2. **Thứ tự logic chính xác**; event_id từ sequence không mặc nhiên là thứ tự COMMIT.
-3. **Điều phối ghi song song**, nếu muốn một hash chain đơn nhất không bị rẽ nhánh.
-4. **Anchor/chữ ký nằm ngoài quyền của tác nhân có thể sửa DB**.
-5. Verification định kỳ, phát hiện thiếu event và quy trình xử lý khi archive/rotate key.
+1. **Canonical serialization** standardizing field ordering, encoding, timezones, and number formatting.
+2. **Well-defined logical ordering**; sequence `event_id`s do not automatically reflect `COMMIT` order.
+3. **Serialized writes** if maintaining a single linear unbranched chain.
+4. **Anchors/signatures stored outside the reach of actors able to edit the DB**.
+5. Periodic verification, gap detection, and procedures for archival/key rotation.
 
-Hash nằm cùng bảng và có thể tính lại bởi kẻ có toàn quyền sửa DB **không đủ chứng minh không bị chỉnh sửa**. Chuỗi hash cũng không chứng minh đã capture hết event nếu trigger có thể bị tắt không bị giám sát.
+Hashes stored solely inside the same DB where an attacker with full DB rights can recompute them **do not prove integrity**. Hash chains also cannot prove zero events were missed if triggers can be disabled silently.
 
-### 13.4. Replication và backup
+### 13.4. Replication and Backups
 
-Backup/WAL giúp recovery nhưng không tự biến bảng audit thành chứng cứ chống sửa đổi. Với asynchronous replication, một failover có thể mất một số transaction đã xác nhận trên primary cũ tùy cấu hình và thời điểm. Cần xác định **RPO/RTO của cả dữ liệu nghiệp vụ lẫn audit** và đối soát với kho ngoài khi phục hồi.
+Backups/WAL support recovery yet do not turn an audit table into tamper-proof evidence. Under asynchronous replication, failover can lose recently acknowledged transactions depending on settings and timing. Define **RPO/RTO for both business data and audits**, reconciling against external audit sinks upon recovery.
 
-## 14. Giảm thiểu dữ liệu nhạy cảm
+## 14. Minimizing Sensitive Data
 
-Audit thường lưu dữ liệu **lâu hơn** bảng nghiệp vụ, nên việc sao chép cả OLD/NEW làm tăng nguy cơ lộ PII và secret.
+Audit trails are often kept **longer** than operational tables, so copying full `OLD`/`NEW` rows amplifies PII and secret exposure.
 
-### 14.1. Không ghi mặc định những gì?
+### 14.1. What Should Not Be Logged by Default?
 
-- Password, password hash, reset token, refresh/access token, API keys.
-- Private key và credential dùng kết nối database/dịch vụ.
-- Số thẻ thanh toán đầy đủ, mã xác minh thẻ hoặc thông tin xác thực nhạy cảm.
-- Thông tin định danh, y tế và hồ sơ cá nhân vượt nhu cầu đã được phê duyệt.
-- HTTP request/response chứa payload nhạy cảm không liên quan đến quyết định thay đổi.
+- Passwords, password hashes, reset tokens, refresh/access tokens, API keys.
+- Private keys and DB/service connection credentials.
+- Full payment card numbers, CVVs, or sensitive authentication secrets.
+- National IDs, health records, and personal profiles exceeding approved need.
+- HTTP request/response bodies unrelated to the audited state decision.
 
-Với bảng users chứa email, password_hash và reset_token, **không dùng to_jsonb(NEW) toàn hàng** làm audit mặc định.
+For a `users` table with `email`, `password_hash`, and `reset_token`, **never log full-row `to_jsonb(NEW)`** by default.
 
-### 14.2. Chọn trường được phép ghi
+### 14.2. Explicitly Whitelist Audited Fields
 
-Ví dụ chỉ chọn cột phục vụ điều tra:
+Select only fields needed for investigation:
 
 ~~~sql
 SELECT jsonb_build_object(
@@ -681,29 +680,29 @@ FROM public.orders AS o
 WHERE o.id = 19002;
 ~~~
 
-Trong trigger, dùng phép **jsonb_build_object** từ OLD/NEW theo whitelist thích hợp. Khi migration thêm cột nhạy cảm, danh sách audit đã cho phép phải được review, không tự mở rộng bằng full-row snapshot.
+Inside triggers, build JSONB with **`jsonb_build_object`** over `OLD`/`NEW` using an explicit allowlist. Whenever a migration adds sensitive columns, review the audit allowlist explicitly rather than letting full-row snapshots capture them automatically.
 
-- **Masking** giảm chi tiết hiển thị.
-- **Hash** giúp so sánh, nhưng không tự ẩn danh hoàn toàn giá trị có không gian nhỏ.
-- **Encryption** bảo vệ ở trạng thái lưu/truyền, vẫn phải quản lý khóa và quyền giải mã.
-- **Tokenization** giúp tách dữ liệu gốc khỏi audit khi có token vault đáng tin.
+- **Masking** limits displayed detail.
+- **Hashing** supports equality checks yet does not anonymize low-entropy domains.
+- **Encryption** protects at rest/in transit while still requiring key and access governance.
+- **Tokenization** separates raw data from audits via a trusted token vault.
 
-## 15. Retention, privacy và legal hold
+## 15. Retention, Privacy, and Legal Holds
 
-Audit cần giữ đủ lâu cho điều tra, nhưng không nên mặc định lưu mọi PII mãi mãi. Chính sách phải xác định **theo loại sự kiện và nhu cầu được phê duyệt**:
+Audits must be retained long enough for investigation without keeping every piece of PII indefinitely by default. Policies must define **per event class and approved purpose**:
 
-- Thời gian lưu từng loại audit event và quyền truy xuất.
-- Cách archive, export và chứng minh dữ liệu vẫn đầy đủ.
-- Điều kiện **legal hold** hoặc yêu cầu điều tra kéo dài thời gian giữ.
-- Khi hết hạn: xóa/ẩn danh, phê duyệt và ghi lại bằng chứng xử lý.
-- Dữ liệu trong backup, replica, log tập trung và kho xuất ngoài.
-- Quy trình xử lý yêu cầu của chủ thể dữ liệu khi pháp luật/chính sách có các nghĩa vụ khác nhau.
+- Retention duration per audit event type and read access rules.
+- Archiving, export, and completeness verification.
+- **Legal hold** conditions or investigations extending retention.
+- Expiration workflows: deletion/anonymization, approvals, and proof of execution.
+- Copies inside backups, replicas, central logs, and external sinks.
+- Procedures for data-subject requests where laws/policies impose specific duties.
 
-Không nên suy diễn một thời hạn lưu giữ cố định áp dụng cho mọi quốc gia, loại dữ liệu hoặc tổ chức.
+Never assume a single fixed retention number applies across every country, data type, or organization.
 
-### 15.1. Partition theo thời gian
+### 15.1. Time Partitioning
 
-Với audit khối lượng lớn, có thể tổ chức theo kỳ:
+For high-volume audits, partition by time period:
 
 ~~~text
 audit.change_events
@@ -713,114 +712,114 @@ audit.change_events
     +-- change_events_2027_01
 ~~~
 
-Đây là sơ đồ, không phải DDL có thể dùng để chuyển ngay bảng đang chạy. Partition lifecycle/archive có thể giảm chi phí xóa dữ liệu cũ, nhưng cần thiết kế đúng **khóa chính, unique constraint, index, quyền và migration/backfill** theo PostgreSQL. Chỉ archive/drop partition khi retention cho phép và đã xác minh bản sao cần giữ.
+This is a diagram, not runnable DDL to convert a live table in place. Partition lifecycles/archiving can reduce deletion overhead when expiring old data, provided **primary keys, unique constraints, indexes, permissions, and migrations/backfills** are designed properly for PostgreSQL. Only archive/drop partitions once retention permits and required copies are verified.
 
-## 16. Chi phí hiệu năng của nhật ký kiểm toán
+## 16. Performance Cost of Audit Trails
 
-Trigger cùng transaction nằm trên **đường ghi của nghiệp vụ**: mỗi hàng thay đổi có thể thêm một INSERT audit, dữ liệu JSONB, cập nhật index và WAL.
+Same-transaction triggers sit directly on the **business write path**: every modified row can add an audit `INSERT`, JSONB serialization, index updates, and WAL writes.
 
-| Nguồn overhead | Hệ quả |
+| Source of overhead | Consequence |
 |---|---|
-| Row trigger chạy trên nhiều hàng | CPU tăng theo số thay đổi |
-| Full OLD/NEW JSONB | Nhiều byte hơn, WAL và storage tăng |
-| Index audit | Làm INSERT vào audit tốn thêm công việc |
-| Transaction chứa audit write | Tăng thời gian giữ Connection và khóa |
-| Truy vấn audit trên primary | Cạnh tranh I/O/cache/CPU với nghiệp vụ |
-| Export qua CDC/outbox | Có lag/backlog và chi phí mạng |
-| Retention không giới hạn | Bảng/index lớn, backup/vacuum tốn tài nguyên |
+| Row trigger firing across many rows | CPU grows with modified row count |
+| Full `OLD`/`NEW` JSONB | More bytes, increased WAL and storage |
+| Audit indexes | Extra work on every audit `INSERT` |
+| Transactions holding audit writes | Longer `Connection` and lock hold times |
+| Querying audits on primary | Contends for I/O/cache/CPU with live traffic |
+| CDC/outbox export | Potential lag/backlog and network cost |
+| Unbounded retention | Bloated tables/indexes, slower backups and vacuum |
 
-Không có tỷ lệ overhead chuẩn. Cần benchmark bằng workload thật và dữ liệu ẩn danh, đo:
+There is no universal overhead percentage. Benchmark using realistic workloads and anonymized data, measuring:
 
-1. Throughput INSERT/UPDATE/DELETE và latency p50/p95/p99.
-2. Thời gian COMMIT, transaction duration và pool active/pending.
-3. WAL bytes/s, replication lag và dung lượng bảng/index audit.
-4. Hiệu năng các query điều tra theo entity/actor/request.
-5. Rollback/error rate khi trigger/audit storage gặp sự cố.
-6. Tác động batch update/backfill và các migration lớn.
+1. `INSERT`/`UPDATE`/`DELETE` throughput and p50/p95/p99 latency.
+2. `COMMIT` times, transaction durations, and pool active/pending counts.
+3. WAL bytes/s, replication lag, and audit table/index growth.
+4. Investigation query performance by entity/actor/request.
+5. Rollback/error rates when triggers or audit storage experience issues.
+6. Impact of batch updates, backfills, and large migrations.
 
-**Không tự tắt trigger khi import/backfill để tăng tốc** nếu việc bỏ audit vi phạm yêu cầu an toàn. Cần chính sách dữ liệu và biện pháp thay thế đã được review, có khả năng chứng minh phạm vi ghi trong giai đoạn đó.
+**Never casually disable triggers during imports/backfills for speed** if omitting audits violates safety requirements. Follow a reviewed data policy and alternative evidence mechanism proving what changed during that window.
 
-## 17. Lỗi kết nối, retry và idempotency khi ghi audit
+## 17. Connection Failures, Retries, and Idempotency in Auditing
 
-### 17.1. Audit lỗi trong cùng transaction
+### 17.1. Audit Failure Inside the Same Transaction
 
-Nếu trigger audit không thể INSERT do thiếu quyền, constraint, hết dung lượng hoặc lỗi DB, câu lệnh nghiệp vụ cũng thất bại. Trong thiết kế **fail closed**, hệ thống không tiếp tục COMMIT thay đổi mà thiếu bản ghi audit bắt buộc.
+If an audit trigger fails to `INSERT` due to missing permissions, constraints, full disk, or DB errors, the business statement fails too. In a **fail-closed** design, the system refuses to `COMMIT` business changes without mandatory audit records.
 
-Ngược lại, nếu service COMMIT trước rồi gửi audit sang hệ ngoài:
+Conversely, if a service `COMMIT`s first and emits audits externally afterward:
 
 ~~~text
-UPDATE orders -> COMMIT thành công
+UPDATE orders -> COMMIT succeeds
       |
       v
-Gửi audit message -> Broker timeout
+Send audit message -> Broker timeout
       |
       v
-Dữ liệu đã đổi nhưng không có audit bên ngoài
+Data changed yet external audit missing
 ~~~
 
-Vì thế mẫu “COMMIT DB, sau đó gửi message trực tiếp” **không có tính nguyên tử**. Outbox transactional hoặc CDC là các lựa chọn giảm khoảng trống này, nhưng chúng vẫn cần vận hành backlog, retry và chống phát trùng.
+Thus "DB `COMMIT` followed by direct message send" **is not atomic**. Transactional outboxes or CDC narrow this gap, while still requiring backlog, retry, and deduplication operations.
 
-### 17.2. COMMIT chưa rõ kết quả
+### 17.2. Uncertain `COMMIT` Outcomes
 
-Nếu Java gửi COMMIT rồi mất kết nối, transaction có thể **đã commit cùng audit event**, nhưng client không nhận phản hồi. Không được tự kết luận “chưa thay đổi” rồi retry bằng ID nghiệp vụ mới.
+If Java sends `COMMIT` and loses the connection, the transaction may have **committed together with its audit event** even though the client got no reply. Never assume "nothing changed" and blindly retry with a new business ID.
 
-Cần **operation_id/idempotency key** ổn định được lưu cùng transaction nghiệp vụ, với UNIQUE hoặc cơ chế tương đương. Khi có lỗi, đối soát operation ID và trạng thái mới ở nguồn có thẩm quyền. **request_id** hỗ trợ tra cứu nhưng không tự đảm bảo idempotency nếu không có ràng buộc và quy trình lưu/trả kết quả.
+Persist a stable **`operation_id`/idempotency key** inside the business transaction protected by `UNIQUE` or equivalent. On failure, reconcile by `operation_id` and current authoritative state. **`request_id`** helps trace lookups yet does not enforce idempotency without uniqueness and replay logic.
 
-### 17.3. Retry có thể tạo nhiều event
+### 17.3. Retries Can Emit Multiple Events
 
-- Transaction bị PostgreSQL hủy do **40001**: audit event trong transaction cũng rollback. Retry toàn transaction thành công mới tạo event đã commit.
-- Transaction đã COMMIT nhưng client mất phản hồi: chạy lại nghiệp vụ mà không có idempotency có thể tạo **thay đổi thật lần hai** và sinh audit event lần hai.
-- Hai nghiệp vụ thật sự độc lập cùng đổi một hàng: có thể cần hai event và phải giữ cả hai.
+- Transaction aborted by PostgreSQL with **`40001`**: the audit event rolled back too; only the successful retry creates a committed event.
+- Transaction committed yet client lost the reply: re-running without idempotency creates a **second real change** and a second audit event.
+- Two genuinely independent business actions modify the same row: two events occurred and both must be kept.
 
-Không xóa dấu vết trùng bằng cách giữ event mới nhất. Cần đối chiếu operation ID và lý do vì sao có các lần thực hiện.
+Never delete "duplicate" trails by keeping only the latest event. Reconcile `operation_id`s to distinguish retries from distinct business executions.
 
-## 18. Schema evolution và các đường thay đổi đặc biệt
+## 18. Schema Evolution and Special Modification Paths
 
-### 18.1. Thay đổi schema ảnh hưởng cả audit
+### 18.1. Schema Changes Affect Auditing Too
 
-Nếu trigger dùng **to_jsonb(NEW)** toàn hàng, thêm cột nhạy cảm bằng migration sẽ tự đưa cột đó vào nhật ký. Mỗi schema migration cần kiểm tra:
+If a trigger uses full-row **`to_jsonb(NEW)`**, adding a sensitive column in a migration automatically leaks it into audit logs. Every migration must check:
 
-1. Những trường mới có được phép audit không?
-2. Masking/whitelist có cần cập nhật không?
-3. Consumer của schema JSONB audit có hỗ trợ phiên bản mới không?
-4. Backfill hàng loạt sẽ tạo bao nhiêu audit events và WAL?
-5. Có job nào cập nhật bảng mà không đặt actor context không?
-6. Query điều tra và retention có cần điều chỉnh?
+1. Are new fields permitted to be audited?
+2. Do masking/allowlist projections need updates?
+3. Do JSONB audit consumers support the new schema version?
+4. How many audit events and WAL bytes will bulk backfills generate?
+5. Do any jobs update the table without setting actor context?
+6. Do investigation queries and retention rules need adjustments?
 
-### 18.2. TRUNCATE, DDL, SELECT
+### 18.2. `TRUNCATE`, DDL, `SELECT`
 
-Row-level trigger minh họa chỉ bắt INSERT/UPDATE/DELETE, không bắt SELECT hoặc TRUNCATE, cũng không tự audit ALTER TABLE/ALTER ROLE. Để theo dõi những thao tác này cần **DB statement/access/DDL audit** hoặc kênh giám sát tương ứng; tránh coi row trigger là cơ chế audit toàn bộ hoạt động.
+The sample row-level trigger captures `INSERT`/`UPDATE`/`DELETE`—not `SELECT`, `TRUNCATE`, `ALTER TABLE`, or `ALTER ROLE`. Track those via **DB statement/access/DDL auditing** or dedicated monitoring; never treat row triggers as complete activity audits.
 
-### 18.3. Bulk import, maintenance và replication
+### 18.3. Bulk Imports, Maintenance, and Replication
 
-COPY hoặc batch import thông thường có thể kích hoạt row triggers theo cơ chế PostgreSQL, nhưng một số chế độ replication hoặc công việc quản trị có quy tắc riêng về trigger. Cần kiểm thử theo phiên bản/cấu hình, không khẳng định mọi thay đổi đều đi qua cùng trigger.
+`COPY` and normal batch imports invoke PostgreSQL row triggers, whereas certain replication modes or admin operations have special trigger semantics. Test against your exact PostgreSQL version/config rather than assuming every path fires the same triggers.
 
-Migration/backfill được phép phải có **actor hệ thống** đã xác thực, chẳng hạn migration-job:release-123, kèm request/operation ID phù hợp. Không giả danh một người dùng cuối để che giấu đường ghi của job.
+Authorized migrations/backfills should use an authenticated **system actor** such as `migration-job:release-123` with a matching request/operation ID—never spoof an end user to mask batch writes.
 
-## 19. Kiểm thử tính đúng và khả năng chống sai lệch
+## 19. Testing Correctness and Tamper Resistance
 
-Dùng test database tách biệt, dữ liệu giả và quyền gần với production.
+Use a separate test database, synthetic data, and production-like permissions.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| INSERT rồi COMMIT | Event INSERT với new_row đúng |
-| UPDATE rồi COMMIT | Event UPDATE có old/new, actor, request ID đúng |
-| DELETE rồi COMMIT | Event DELETE có old_row |
-| UPDATE rồi ROLLBACK | Dữ liệu và audit cùng rollback |
-| UPDATE vi phạm constraint | Không có committed data-change event cho thao tác lỗi |
-| UPDATE không khớp hàng | Không sinh row trigger event |
-| Không đặt actor | Trigger từ chối theo chính sách fail closed |
-| Hai actor dùng lại cùng pool connection | Context không rò từ request trước sang request sau |
-| Runtime role sửa/xóa audit | Bị từ chối bởi quyền DB |
-| Admin disable/ALTER trigger | Hành động được giám sát bởi kênh độc lập |
-| Schema thêm trường secret | Audit không ghi thêm secret |
-| Batch UPDATE nhiều hàng | Số event và latency phù hợp phạm vi đã định |
-| Mất phản hồi COMMIT | Không tạo nghiệp vụ trùng khi retry; có đối soát |
-| CDC/outbox ngừng tạm thời | Backlog đo được, replay có dedup |
-| Restore backup | Đối soát dữ liệu/audit và bản lưu độc lập |
-| Hết retention hoặc legal hold | Chỉ xóa dữ liệu được phép, có log quy trình |
+| `INSERT` then `COMMIT` | `INSERT` event with accurate `new_row` |
+| `UPDATE` then `COMMIT` | `UPDATE` event with accurate `old`/`new`, actor, request ID |
+| `DELETE` then `COMMIT` | `DELETE` event with `old_row` |
+| `UPDATE` then `ROLLBACK` | Data and audit roll back together |
+| `UPDATE` violates constraint | Zero committed data-change events for the failed statement |
+| `UPDATE` matches no rows | Zero row trigger events |
+| Missing actor context | Trigger rejects per fail-closed policy |
+| Two actors reuse pooled connection | Context never leaks from earlier request to next |
+| Runtime role tries editing/deleting audit | Denied by DB privileges |
+| Admin disables/`ALTER`s trigger | Action detected by independent monitoring |
+| Schema adds a secret field | Audit does not start capturing the secret |
+| Bulk `UPDATE` across many rows | Event counts and latency stay within expectations |
+| Lost `COMMIT` reply | Retries do not duplicate business changes; reconcilable |
+| Temporary CDC/outbox outage | Measurable backlog, idempotent replay |
+| Backup restore | Data reconciled against audit and external store |
+| Retention expiry or legal hold | Only eligible data purged, process logged |
 
-### 19.1. Test ROLLBACK
+### 19.1. Testing `ROLLBACK`
 
 ~~~sql
 BEGIN;
@@ -844,9 +843,9 @@ FROM audit.change_events
 WHERE request_id = 'test-rollback';
 ~~~
 
-**Kỳ vọng:** trạng thái orders không đổi sau ROLLBACK; không tồn tại committed event cho test-rollback. Test cần dùng request ID duy nhất/fixture độc lập để tránh nhầm với bản ghi từ lần thử khác.
+**Expectation:** `orders.status` remains unchanged after `ROLLBACK`, and zero committed events exist for `test-rollback`. Use unique request IDs/isolated fixtures so tests never collide with earlier runs.
 
-### 19.2. Test COMMIT
+### 19.2. Testing `COMMIT`
 
 ~~~sql
 BEGIN;
@@ -871,137 +870,137 @@ WHERE request_id = 'test-commit'
 ORDER BY event_id;
 ~~~
 
-Nếu hàng ban đầu ở PAID và câu UPDATE ảnh hưởng đúng một hàng, kỳ vọng event mô tả **PAID → CANCELLED**. Khi test tiếp, cần reset fixture: nếu đơn đã CANCELLED, UPDATE có điều kiện không khớp nên không phát event. Không chạy các câu UPDATE demo trên production.
+If the row started in `PAID` and `UPDATE` modified one row, expect an event showing **`PAID → CANCELLED`**. Reset fixtures between runs: if already `CANCELLED`, the conditional `UPDATE` matches nothing and emits nothing. Never run demo `UPDATE`s on production.
 
-### 19.3. Test actor và connection pool
+### 19.3. Testing Actor Context and Connection Pools
 
-Một ca quan trọng với Java:
+An essential Java test:
 
-1. Request A được xác thực là Alice, thực hiện UPDATE trên Connection được pool cấp và COMMIT.
-2. Request B được xác thực là Bob, sau đó có thể mượn chính physical Connection ấy và UPDATE.
-3. Kiểm tra audit của A ghi Alice, audit của B ghi Bob, không có giá trị dư từ A.
-4. Bỏ actor context trong một request test và xác minh trigger từ chối.
-5. Mô phỏng exception và rollback giữa chừng, kiểm tra context không tồn tại trong request sau.
+1. Request A authenticates as Alice, runs `UPDATE` on a pooled `Connection`, and `COMMIT`s.
+2. Request B authenticates as Bob, borrows the exact same physical `Connection`, and runs `UPDATE`.
+3. Verify A's audit records Alice and B's records Bob with zero carryover from A.
+4. Omit actor context in a test request and verify the trigger rejects it.
+5. Trigger mid-flight exceptions and rollbacks, confirming zero context leaks into subsequent requests.
 
-Test này chứng minh cơ chế transaction-local context hoạt động đúng trong điều kiện tái sử dụng Connection; không thay thế việc bảo vệ principal khỏi giả mạo ở tầng xác thực.
+This proves transaction-local context works under connection reuse; it remains complementary to protecting principals from spoofing at the auth layer.
 
-## 20. Triển khai, vận hành và quan sát
+## 20. Rollout, Operations, and Observability
 
-Một checklist triển khai cho một bảng dữ liệu nhạy về nghiệp vụ:
+Rollout checklist for a business-critical table:
 
-1. **Xác định phạm vi:** bảng, loại thao tác, trường cũ/mới cần lưu, actor, correlation.
-2. **Định nghĩa tính đúng:** committed changes hay cả attempted actions, yêu cầu fail-closed/fail-open được phê duyệt.
-3. **Thiết kế schema:** sự kiện, khóa tìm kiếm, JSON version, retention, tenant isolation.
-4. **Phân quyền:** app runtime, trigger owner, audit readers, DBA, migration role.
-5. **Cài đặt:** trigger cùng transaction hoặc audit/outbox cùng Connection theo hợp đồng rõ.
-6. **Truyền principal:** actor tin cậy, transaction-local context, actor hệ thống cho background jobs.
-7. **Kiểm thử:** commit/rollback, exception, pool reuse, retry, COMMIT chưa rõ, concurrent update.
-8. **Đo tải:** write p95/p99, WAL, table size, replication lag, thời gian query điều tra.
-9. **Xuất độc lập nếu cần:** outbox/CDC, retention bất biến, verify offset/hash/count.
-10. **Đảm bảo vận hành:** cảnh báo exporter lỗi, kiểm soát truy cập, retention, backup/restore và review khi migration.
+1. **Define scope:** tables, operations, before/after fields, actor, correlation.
+2. **Define correctness:** committed changes vs. attempted actions, approved fail-closed/fail-open behavior.
+3. **Design schema:** event columns, lookup indexes, JSON versioning, retention, tenant isolation.
+4. **Assign privileges:** app runtime, trigger owner, audit readers, DBAs, migration roles.
+5. **Implement:** same-transaction triggers or same-`Connection` audit/outbox under clear contracts.
+6. **Propagate principals:** trusted actor, transaction-local context, system actors for background jobs.
+7. **Test:** commit/rollback, exceptions, pool reuse, retries, uncertain `COMMIT`s, concurrent updates.
+8. **Benchmark:** write p95/p99, WAL, table growth, replication lag, investigation query times.
+9. **Export externally if needed:** outbox/CDC, immutable retention, verify offsets/hashes/counts.
+10. **Operate continuously:** alert on exporter failures, enforce access controls, retention, backups/restores, and migration reviews.
 
-### 20.1. Metric gợi ý
+### 20.1. Suggested Metrics
 
-- **audit_events_inserted_total**: tổng số audit events được ghi.
-- **audit_write_failure_total**: số lỗi ghi audit.
-- **audit_missing_actor_total**: ghi bị từ chối vì thiếu actor.
-- **audit_export_backlog** và **audit_export_lag_seconds**.
-- **audit_storage_bytes** theo kỳ/partition.
-- **audit_query_duration_p95/p99**.
-- **audit_integrity_check_failures_total**.
-- **audit_access_denied_total** hoặc số lần export audit.
-- **unknown_commit_outcome_total** ở tầng service.
-- Tương quan giữa **business writes** và **audit events** theo operation, hiểu đúng DELETE/UPDATE no-op.
+- **`audit_events_inserted_total`**: total audit events written.
+- **`audit_write_failure_total`**: audit insertion failures.
+- **`audit_missing_actor_total`**: writes rejected due to missing actor.
+- **`audit_export_backlog`** and **`audit_export_lag_seconds`**.
+- **`audit_storage_bytes`** per period/partition.
+- **`audit_query_duration_p95/p99`**.
+- **`audit_integrity_check_failures_total`**.
+- **`audit_access_denied_total`** or audit export counts.
+- **`unknown_commit_outcome_total`** at the service layer.
+- Correlation between **business writes** and **audit events** per operation, accounting for no-op `UPDATE`/`DELETE`s.
 
-Đây là **tên metric gợi ý**, không phải tên mặc định từ PostgreSQL hoặc JDBC. Tránh gắn user_id, event_id hoặc request_id vào mọi metric label gây cardinality lớn. Chi tiết điều tra có thể nằm trong trace/log được bảo vệ quyền.
+These are **suggested metric names**, not built-in PostgreSQL or JDBC names. Avoid putting `user_id`, `event_id`, or `request_id` on every metric label due to high cardinality; keep investigation identifiers in access-controlled logs/traces.
 
-## 21. Các lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-| Sai lầm | Vấn đề | Cách sửa |
+| Mistake | Problem | Fix |
 |---|---|---|
-| Coi application log là audit dữ liệu | Log có thể ghi trước COMMIT hoặc thiếu đường ghi | Audit transactional, kiểm tra committed changes |
-| Coi WAL là lịch sử actor nghiệp vụ | WAL phục vụ durability/replication | Audit event có actor/context riêng |
-| Tin trigger audit sẽ lưu cả UPDATE rollback | Event trigger trong cùng transaction cũng rollback | Kênh attempt/security log riêng |
-| Coi bảng audit là bất biến tuyệt đối | Người đặc quyền cao có thể sửa | Phân quyền và lưu/anchor độc lập |
-| Dùng current_user làm user HTTP | DB role thường dùng chung | Principal đã xác thực từ app |
-| Đặt actor session-wide qua pool | Rò danh tính giữa các request | Context transaction-local |
-| Coi request_id là chống trùng | Không có UNIQUE/giao thức | Operation ID/idempotency |
-| Dùng to_jsonb(NEW) cho mọi bảng | Vô tình lưu password hash/PII | Whitelist và masking |
-| Coi event_id là thứ tự COMMIT | Sequence cấp ID trước COMMIT, có gaps | Không suy ra thứ tự nếu thiếu cơ chế commit ordering |
-| Coi CDC tự biết actor cuối | CDC chủ yếu thấy row changes | Gắn actor tại nguồn/outbox |
-| Gửi audit qua broker sau COMMIT trực tiếp | Broker lỗi thì audit thiếu | Transactional outbox/CDC |
-| Hash lưu cùng DB là chống DBA sửa | Kẻ có quyền có thể tính lại hash | Anchor/chữ ký ngoài quyền DB |
-| Lưu mọi audit vĩnh viễn | Rủi ro privacy và storage | Retention, data minimization, legal hold |
-| Row trigger bắt được SELECT và DDL | Không đúng phạm vi trigger | Access/DDL audit riêng |
-| Tắt trigger để backfill nhanh hơn | Mất dấu vết nếu không có thay thế | Review, đo tải và quy trình riêng |
-| Khi audit lỗi thì cứ bỏ qua để API chạy | Dữ liệu thay đổi nhưng thiếu event bắt buộc | Fail-closed hoặc giao thức thay thế được phê duyệt |
+| Treating app logs as data audits | Logs may emit before `COMMIT` or miss off-app writes | Transactional auditing tracking committed changes |
+| Treating WAL as actor history | WAL serves durability/replication | Audit events carrying actor/context |
+| Expecting triggers to save rolled-back `UPDATE`s | Same-transaction trigger rows roll back too | Separate attempt/security log channel |
+| Assuming audit tables are inherently immutable | High-privilege roles can modify them | Privilege separation and external stores/anchors |
+| Recording `current_user` as the HTTP user | Pooled DB roles are shared | Authenticated app principal via transaction-local context |
+| Setting session-wide actor across pools | Identity leaks between requests | Transaction-local `set_config(..., true)` |
+| Treating `request_id` as deduplication | Lacks `UNIQUE` enforcement/protocol | `operation_id`/idempotency keys |
+| Using `to_jsonb(NEW)` on all tables | Accidentally logs password hashes/PII | Explicit column allowlists and masking |
+| Treating `event_id` as strict `COMMIT` order | Sequences allocate before `COMMIT` with gaps | Never infer commit order without commit-ordering design |
+| Assuming CDC knows end-user actors | CDC sees only row changes | Record actor at source/outbox |
+| Publishing audits to brokers after `COMMIT` | Broker timeouts drop audits | Transactional outbox/CDC |
+| Hashing inside the same DB to stop DBAs | Privileged attackers can recompute hashes | Anchors/signatures outside DB control |
+| Keeping all audits forever | Privacy and storage bloat | Retention, data minimization, legal holds |
+| Assuming row triggers catch `SELECT` and DDL | Outside row-trigger scope | Dedicated access/DDL audits |
+| Disabling triggers to speed up backfills | Leaves un-audited blind spots without replacements | Review, benchmark, and use approved workflows |
+| Ignoring audit errors to keep APIs up | Data mutates without mandatory audit trail | Fail closed or use approved alternative protocol |
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Exercises
 
-### Bài 1 — Đã commit hay chỉ được thử?
+### Exercise 1 — Committed or Attempted?
 
-Một service UPDATE orders rồi rollback vì bước nghiệp vụ sau thất bại. Trigger ví dụ có để lại audit event không? Làm sao ghi nhận lần thử đó?
+A service updates `orders` then rolls back because a downstream step fails. Does the sample trigger leave an audit event? How should failed attempts be tracked?
 
-**Gợi ý:** event cùng transaction rollback. Dùng attempt/security log riêng nếu cần theo dõi cả thao tác bị hủy.
+**Hint:** Same-transaction trigger events roll back. Use a separate attempt/security log channel to record aborted or rejected actions.
 
-### Bài 2 — Actor đáng tin
+### Exercise 2 — Trusted Actor
 
-API mở Connection bằng app_runtime cho mọi khách hàng. Vì sao lưu current_user chưa đủ?
+An API connects as `app_runtime` for all customers. Why is logging `current_user` insufficient?
 
-**Gợi ý:** DB chỉ thấy role dùng chung. Cần principal đã xác thực và context transaction-local.
+**Hint:** The DB sees only the shared role. Pass the authenticated app principal via transaction-local context.
 
-### Bài 3 — Rò context pool
+### Exercise 3 — Pool Context Leak
 
-Request A đặt session actor là Alice rồi trả Connection. Request B mượn lại và ghi đơn. Rủi ro?
+Request A sets a session-scoped actor to Alice and returns the `Connection`. Request B borrows it and updates an order. What is the risk?
 
-**Gợi ý:** audit của B có thể bị gắn Alice. Dùng set_config(..., true) trong transaction và test pool reuse.
+**Hint:** B's audit may record Alice. Use transaction-local `set_config(..., true)` and test pool reuse.
 
-### Bài 4 — Không lưu secret
+### Exercise 4 — Never Store Secrets
 
-Một bảng users có email, password_hash, reset_token và status. Trigger dùng to_jsonb(NEW) toàn hàng. Cần sửa gì?
+A `users` table holds `email`, `password_hash`, `reset_token`, and `status`. A trigger uses full-row `to_jsonb(NEW)`. What must change?
 
-**Gợi ý:** audit whitelist các trường thật sự cần, không ghi token/password hash, hạn chế PII và truy cập.
+**Hint:** Audit only allowlisted fields, never tokens/password hashes, and minimize PII and read access.
 
-### Bài 5 — CDC thiếu thông tin
+### Exercise 5 — CDC Missing Context
 
-CDC phát hiện UPDATE orders. Vì sao chưa thể kết luận nhân viên nào sửa?
+CDC captures an `UPDATE` on `orders`. Why can't you tell which employee edited it?
 
-**Gợi ý:** thông điệp thay đổi hàng không tự mang business actor. Cần context đã ghi tại nguồn.
+**Hint:** Row-change events do not carry business actors automatically. Capture actor context at the source.
 
-### Bài 6 — Thứ tự ID
+### Exercise 6 — ID Ordering
 
-Transaction A nhận event_id 100, B nhận 101, nhưng B COMMIT trước A. Có thể khẳng định 100 được commit trước 101 không?
+Transaction A draws `event_id` 100 and B draws 101, yet B commits before A. Can you conclude 100 committed before 101?
 
-**Gợi ý:** không. Sequence ID không phải commit order.
+**Hint:** No. Sequence order is not commit order.
 
-### Bài 7 — Chống chỉnh sửa
+### Exercise 7 — Tamper Resistance
 
-DB owner có thể UPDATE bảng audit và tính lại hash cùng nằm trong database. Băm có đủ chứng minh không bị sửa không?
+A DB owner can update the audit table and recompute in-DB hashes. Are hashes alone proof against tampering?
 
-**Gợi ý:** không. Cần anchor, chữ ký hoặc hệ độc lập theo threat model.
+**Hint:** No. Use external anchors, signatures, or independent stores per threat model.
 
-### Bài 8 — Gửi audit sau COMMIT
+### Exercise 8 — Sending Audits Post-Commit
 
-Service COMMIT đơn hàng, sau đó gửi message audit nhưng broker timeout. Hai hành động đã nguyên tử chưa?
+A service commits an order, then sends an audit message, and the broker times out. Were the two actions atomic?
 
-**Gợi ý:** chưa. Cân nhắc transactional outbox/CDC.
+**Hint:** No. Consider transactional outbox or CDC.
 
-### Bài 9 — Schema mới có PII
+### Exercise 9 — Schema Evolution with PII
 
-Migration thêm identity_document; trigger dùng full-row to_jsonb(NEW). Cần review điểm nào?
+A migration adds `identity_document`; a trigger uses full-row `to_jsonb(NEW)`. What needs review?
 
-**Gợi ý:** cột mới sẽ vào audit, có thể chứa thông tin nhạy cảm; chuyển sang whitelist/masking.
+**Hint:** The new column enters audits automatically and may carry sensitive data; switch to explicit allowlists/masking.
 
-### Bài 10 — COMMIT chưa rõ
+### Exercise 10 — Uncertain `COMMIT`
 
-Java gửi COMMIT rồi mất connection. Có thể ghi “transaction thất bại” và tạo order ID mới để retry không?
+Java sends `COMMIT` and loses the connection. Should it log "transaction failed" and generate a new order ID to retry?
 
-**Gợi ý:** không. Server có thể đã commit. Dùng operation ID ổn định và đối soát.
+**Hint:** No. The server may already have committed. Use a stable operation ID and reconcile state.
 
-## 23. Ghi nhớ và áp dụng
+## 23. Takeaways and Application
 
-**Nhật ký kiểm toán cần trả lời ai đã thay đổi gì, khi nào, từ trạng thái nào sang trạng thái nào, và theo yêu cầu nào.** Để ghi lịch sử *thay đổi dữ liệu đã commit*, audit event nên cùng commit/rollback với dữ liệu nghiệp vụ. PostgreSQL row trigger hoặc audit/outbox cùng transaction là những lựa chọn có thể áp dụng, nhưng không tự bắt mọi lần SELECT, thao tác bị từ chối, DDL hay thay đổi của người có đặc quyền cao.
+**Audit logs must answer who changed what, when, from what state to what state, and for which request.** To capture *committed data changes*, audit events should commit and roll back together with business data. PostgreSQL row triggers or same-transaction audit/outbox writes work well, yet never automatically capture `SELECT`s, denied requests, DDL, or high-privilege tampering.
 
-Trong Java, hãy truyền actor **đã xác thực** trên đúng Connection và trong phạm vi transaction để tránh rò danh tính qua pool. Khi COMMIT chưa rõ, dùng idempotency và đối soát thay vì chạy lại mù quáng. Bảo vệ audit bằng least privilege, tối thiểu hóa dữ liệu nhạy cảm, retention, giám sát và lưu/verify độc lập khi cần chống sửa đổi.
+In Java, pass **authenticated** actors on the right `Connection` within transaction scope to prevent pool identity leaks. On uncertain `COMMIT`s, reconcile idempotently rather than retrying blindly. Protect audits with least privilege, sensitive-data minimization, retention, monitoring, and external storage/verification when tamper evidence is required.
 
-**Audit trail tốt không chỉ ghi được nhiều dòng**: nó còn phải đúng về transaction, có attribution đáng tin, có thể tra cứu khi điều tra, không nhân đôi rủi ro riêng tư và không phá khả năng phục hồi của hệ thống persistence.
+**A good audit trail does more than insert many rows**: it is transactionally accurate, reliably attributed, searchable during investigations, avoids multiplying privacy risks, and preserves persistence recoverability.

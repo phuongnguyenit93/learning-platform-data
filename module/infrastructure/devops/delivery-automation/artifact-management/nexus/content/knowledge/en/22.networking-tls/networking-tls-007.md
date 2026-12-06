@@ -1,25 +1,25 @@
-# Xử lý giới hạn kích thước yêu cầu và thời gian tải lên
+# Handling Request Size Limits and Upload Timeouts
 
-> **Chương:** Mạng và TLS. **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành, gồm hosted/proxy/group repository, Maven, npm, Docker registry, chính sách lưu giữ, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Networking and TLS. **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learning to operate Sonatype Nexus Repository to manage, distribute, and control artifacts in build/release pipelines, covering hosted/proxy/group repositories, Maven, npm, Docker registry, retention policies, access control, CI/CD, backups, and troubleshooting.
 
-## 1. Bài toán: upload lớn thất bại trước khi artifact vào Nexus
+## 1. Problem: Large Uploads Fail Before Artifacts Reach Nexus
 
-Một pipeline build image container 2,4 GB và publish lên Nexus. Package vài chục MB vẫn upload thành công, nhưng image lớn bị lỗi sau vài phút. Có lần client nhận HTTP 413, lần khác nhận 504 Gateway Timeout hoặc kết nối bị reset. Retry liên tục không giải quyết được và có thể tạo thêm tải cho Nexus.
+A pipeline builds a 2.4 GB container image and publishes it to Nexus. Packages of a few dozen MB upload fine, yet large images fail after several minutes. Sometimes the client receives HTTP 413, other times `504 Gateway Timeout`, or the connection resets. Repeated retries do not resolve the failure and can add extra load to Nexus.
 
-Đường upload thường qua nhiều lớp: package manager/Docker client, load balancer hoặc WAF, reverse proxy/Ingress, TLS termination/network, Nexus Repository, blob store và storage backend. Mỗi lớp có thể giới hạn request body, thời gian nhận body, thời gian gửi tới upstream, thời gian chờ response, dung lượng tạm và băng thông. Giới hạn nhỏ nhất hoặc timeout ngắn nhất có thể quyết định kết quả.
+An upload path typically spans multiple layers: package manager/Docker client, load balancer or WAF, reverse proxy/Ingress, TLS termination/network, Nexus Repository, blob store, and storage backend. Any layer can restrict the request body, body-receive intervals, upstream-send intervals, response wait times, temporary disk space, and bandwidth. The lowest limit or shortest timeout often determines the outcome.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định lớp phát sinh lỗi 413/408/502/504 khi upload artifact.
-2. Phân biệt request body limit với buffer, timeout, quota và dung lượng blob store.
-3. Cấu hình NGINX reverse proxy/Ingress cho upload lớn theo đúng phạm vi.
-4. Phân biệt timeout inbound upload với timeout HTTP outbound của Nexus proxy repository.
-5. Kiểm thử upload theo kích thước/tốc độ, xác minh checksum và theo dõi log.
-6. Thiết kế retry, staging, capacity và giới hạn theo repository mà không mở quá rộng toàn hệ thống.
+1. Identify which layer raises 413/408/502/504 errors during artifact uploads.
+2. Distinguish request body limits from buffers, timeouts, quotas, and blob store capacity.
+3. Configure NGINX reverse proxies/Ingress for large uploads within the proper scope.
+4. Distinguish inbound upload timeouts from Nexus proxy repository outbound HTTP timeouts.
+5. Test uploads by size/throughput, verify checksums, and inspect logs.
+6. Design retries, staging, capacity, and per-repository limits without over-opening system-wide limits.
 
-Tên host, repository, kích thước và cấu hình trong bài là ví dụ. Giá trị production phải dựa trên workload, hạ tầng và phiên bản thực tế.
+Hostnames, repositories, sizes, and configs in this lesson are examples. Production values must reflect actual workloads, infrastructure, and versions.
 
-## 2. Hiểu đường đi của một upload
+## 2. Understanding the Path of an Upload
 
 ```mermaid
 flowchart LR
@@ -33,80 +33,80 @@ flowchart LR
     S -. "I/O / capacity" .-> G["Storage failure"]
 ```
 
-Một request chỉ thành công khi các lớp chấp nhận kích thước, duy trì kết nối đủ lâu, xử lý body đúng và ghi được dữ liệu xuống storage. Không có một tham số duy nhất trong Nexus thay thế cấu hình của reverse proxy, Ingress, load balancer và client.
+A request succeeds only when every layer accepts the size, maintains the connection long enough, handles the body cleanly, and persists the data to storage. No single parameter in Nexus replaces configurations across the reverse proxy, Ingress, load balancer, and client.
 
-### 2.1. Phân biệt các loại giới hạn
+### 2.1. Distinguishing Limit Types
 
-| Khái niệm | Ý nghĩa | Nơi có thể đặt giới hạn |
+| Concept | Meaning | Where limits may be set |
 | --- | --- | --- |
-| Maximum request body | Tổng kích thước body tối đa của một request | NGINX client_max_body_size, Ingress proxy-body-size, WAF |
-| Buffer size | Dữ liệu giữ trong RAM trước khi ghi/chuyển tiếp | Proxy body buffer, request buffering |
-| Temporary disk | Nơi lưu body khi proxy buffer | NGINX client body temp path, container ephemeral storage |
-| Client body timeout | Thời gian chờ giữa các lần đọc body từ client | NGINX client_body_timeout |
-| Proxy send timeout | Thời gian chờ giữa các lần ghi request tới upstream | NGINX proxy_send_timeout |
-| Proxy read timeout | Thời gian chờ giữa các lần đọc response từ upstream | NGINX proxy_read_timeout |
-| Application processing | Thời gian Nexus xử lý upload/commit asset | Nexus application/JVM |
-| Storage capacity | Free space, quota, IOPS và giới hạn object store | Blob store/backend |
-| Client timeout | Thời gian client chờ response/giữ kết nối | Docker, Maven, npm, curl, CI runner |
+| Maximum request body | Maximum total body size of a single request | NGINX `client_max_body_size`, Ingress `proxy-body-size`, WAF |
+| Buffer size | Data held in RAM before writing/forwarding | Proxy body buffers, request buffering |
+| Temporary disk | Where request bodies are spilled when buffered by proxy | NGINX client body temp path, container ephemeral storage |
+| Client body timeout | Wait interval between successive body reads from client | NGINX `client_body_timeout` |
+| Proxy send timeout | Wait interval between successive writes to upstream | NGINX `proxy_send_timeout` |
+| Proxy read timeout | Wait interval between successive reads from upstream | NGINX `proxy_read_timeout` |
+| Application processing | Time Nexus spends processing upload/committing asset | Nexus application/JVM |
+| Storage capacity | Free space, quotas, IOPS, and object store limits | Blob store/backend |
+| Client timeout | Time client waits for responses/keeps connections open | Docker, Maven, npm, curl, CI runner |
 
-Một file 2 GB không cần 2 GB RAM chỉ vì upload. Buffering có thể ghi body xuống temporary disk hoặc stream dữ liệu, nhưng đổi chế độ buffering sẽ ảnh hưởng retry, disk I/O và behavior của proxy.
+Uploading a 2 GB file does not require 2 GB of RAM. Buffering may spill the body to temporary disk or stream the payload, though changing buffering modes affects retries, disk I/O, and proxy behavior.
 
-### 2.2. Ba nhóm timeout
+### 2.2. Three Timeout Groups
 
-- **Client-to-proxy:** client có gửi body đủ đều để proxy không timeout không?
-- **Proxy-to-Nexus:** proxy có gửi body tới upstream đều và chờ upstream phản hồi đủ lâu không?
-- **Nexus-to-remote:** Nexus có chờ remote registry khi thực hiện proxy/cache request outbound không?
+- **Client-to-proxy:** does the client send body data steadily enough so the proxy does not time out?
+- **Proxy-to-Nexus:** does the proxy transmit the body steadily to upstream and wait long enough for upstream to respond?
+- **Nexus-to-remote:** does Nexus wait long enough on remote registries when performing outbound proxy/cache requests?
 
-Hai nhóm đầu ảnh hưởng upload vào Nexus. Nhóm thứ ba liên quan Nexus lấy nội dung từ remote repository và được cấu hình bằng HTTP Request and Proxy Settings. Tăng outbound Request Timeout không sửa lỗi upload inbound do NGINX hoặc Ingress trả về.
+The first two groups affect uploads into Nexus. The third relates to Nexus fetching content from remote repositories and is configured under HTTP Request and Proxy Settings. Increasing outbound Request Timeout will not fix inbound upload failures returned by NGINX or Ingress.
 
-## 3. Đọc mã lỗi để khoanh vùng
+## 3. Reading Error Codes to Isolate the Layer
 
-HTTP status là manh mối, không phải bằng chứng duy nhất. Đối chiếu response header, request ID, access/error log và thời điểm lỗi ở từng lớp.
+HTTP status codes are clues, not standalone proof. Correlate response headers, request IDs, access/error logs, and failure timestamps across layers.
 
-| Triệu chứng | Nguyên nhân thường gặp | Nơi kiểm tra trước |
+| Symptom | Common cause | Where to check first |
 | --- | --- | --- |
-| 413 Request Entity Too Large / Content Too Large | Body vượt max body size | WAF, load balancer, NGINX, Ingress |
-| 408 Request Timeout | Proxy không nhận header/body đủ nhanh | Client network, client_body_timeout, gateway |
-| 499 trong NGINX log | Client đóng kết nối trước khi proxy hoàn tất | Client timeout/cancel, CI job timeout, network |
-| 502 Bad Gateway | Upstream đóng/reset, response không hợp lệ hoặc không kết nối được | NGINX error log, Nexus log, network |
-| 503 Service Unavailable | Nexus/upstream quá tải hoặc không sẵn sàng | Health, thread pool, storage, load balancer |
-| 504 Gateway Timeout | Proxy chờ upstream quá thời gian | proxy_read_timeout/proxy_send_timeout và Nexus |
-| Connection reset / broken pipe | Một lớp đóng socket giữa lúc truyền | Log hai đầu, firewall/LB idle timeout, client |
-| HTTP 4xx từ Nexus | Sai auth, quyền, repository, format hoặc request | Nexus response/log và repository privilege |
-| HTTP 5xx từ Nexus | Lỗi application, database, blob store hoặc backend | Nexus application log và storage health |
+| 413 Request Entity Too Large / Content Too Large | Body exceeds max body size | WAF, load balancer, NGINX, Ingress |
+| 408 Request Timeout | Proxy did not receive headers/body fast enough | Client network, `client_body_timeout`, gateway |
+| 499 in NGINX logs | Client closed connection before proxy finished | Client timeout/cancel, CI job timeout, network |
+| 502 Bad Gateway | Upstream closed/reset, invalid response, or unreachable | NGINX error log, Nexus log, network |
+| 503 Service Unavailable | Nexus/upstream overloaded or unready | Health, thread pools, storage, load balancer |
+| 504 Gateway Timeout | Proxy waited too long on upstream | `proxy_read_timeout`/`proxy_send_timeout` and Nexus |
+| Connection reset / broken pipe | One layer closed the socket mid-transfer | Logs on both ends, firewall/LB idle timeout, client |
+| HTTP 4xx from Nexus | Invalid auth, permissions, repository, format, or request | Nexus response/logs and repository privileges |
+| HTTP 5xx from Nexus | Application, database, blob store, or backend error | Nexus application logs and storage health |
 
-413 thường xảy ra trước khi Nexus nhận đầy đủ request. Nếu NGINX access/error log ghi 413 nhưng Nexus request log không có request tương ứng, thay đổi giới hạn ở Nexus sẽ không giúp.
+413 typically occurs before Nexus ever receives the full request. If NGINX access/error logs record 413 while Nexus request logs show no matching request, raising limits inside Nexus will not help.
 
-NGINX trả 408 khi client không truyền request body trong khoảng timeout. 499 là mã log nội bộ thường thấy khi client đóng kết nối trước khi NGINX trả response; đây không phải HTTP status do Nexus tạo. Xem [NGINX core module](https://nginx.org/en/docs/http/ngx_http_core_module.html).
+NGINX returns 408 when the client fails to send request body data within the timeout window. 499 is an internal log status commonly seen when the client closes the connection before NGINX responds; it is not an HTTP status generated by Nexus. See [NGINX core module](https://nginx.org/en/docs/http/ngx_http_core_module.html).
 
-## 4. Xác định request size tối đa theo đường đi
+## 4. Mapping Maximum Request Size Along the Path
 
-Trước khi thay cấu hình, lập bảng mọi hop:
+Before changing configs, inventory every hop:
 
-| Lớp | Tham số/nguồn | Việc cần làm |
+| Layer | Parameter/source | Action needed |
 | --- | --- | --- |
-| Client/CI | Upload timeout, body size, retry | Đọc cấu hình và log |
-| WAF/API gateway | Max body, idle/request timeout | Kiểm tra policy hạ tầng |
-| Load balancer | Request/idle timeout, max payload | Kiểm tra từng listener |
-| NGINX/Ingress | client_max_body_size hoặc proxy-body-size | Kiểm tra config/annotation |
-| Nexus | Auth, repository format, application health | Kiểm tra response và log |
-| Blob store | Free space/quota/IOPS | Kiểm tra backend metrics |
+| Client/CI | Upload timeout, body size, retries | Read configs and logs |
+| WAF/API gateway | Max body, idle/request timeouts | Check infrastructure policies |
+| Load balancer | Request/idle timeouts, max payload | Inspect each listener |
+| NGINX/Ingress | `client_max_body_size` or `proxy-body-size` | Check configs/annotations |
+| Nexus | Auth, repository format, application health | Check responses and logs |
+| Blob store | Free space/quota/IOPS | Check backend metrics |
 
-Nếu có CDN, WAF, external ingress, service mesh hoặc nhiều reverse proxy nối tiếp, phải tính đủ từng lớp. Body limit 10 GB ở Ingress không giúp nếu WAF phía trước chỉ cho 1 GB.
+If CDNs, WAFs, external ingresses, service meshes, or chained reverse proxies exist, account for every layer. A 10 GB body limit on Ingress fails if an upstream WAF enforces a 1 GB cap.
 
-### 4.1. Chọn giới hạn theo workload
+### 4.1. Choosing Limits by Workload
 
-Xác định kích thước lớn nhất dự kiến theo từng loại artifact, tổng số upload đồng thời, tốc độ mạng tối thiểu, kích thước nén/không nén, cách client chia layer/chunk, temporary disk, blob store quota và yêu cầu bảo mật/DoS.
+Assess the largest expected size per artifact type, concurrent upload count, minimum network throughput, compressed vs. uncompressed sizes, client layer/chunk splitting behavior, temporary disk capacity, blob store quotas, and security/DoS requirements.
 
-Đặt giới hạn cao hơn artifact lớn nhất có dự phòng hợp lý, nhưng giới hạn càng cao thì một client có thể tiêu thụ nhiều network, temporary disk và storage hơn. Kết hợp rate/concurrency control thay vì chỉ tăng max body.
+Set limits above the largest expected artifact with a reasonable margin, keeping in mind that higher limits allow a single client to consume more network, temporary disk, and storage. Pair higher limits with rate/concurrency controls rather than simply raising max body limits indefinitely.
 
-## 5. Cấu hình NGINX reverse proxy cho upload lớn
+## 5. Configuring NGINX Reverse Proxy for Large Uploads
 
-Tài liệu Sonatype về reverse proxy đưa ví dụ NGINX với client_max_body_size 1G, proxy_request_buffering off, proxy_send_timeout 120 và proxy_read_timeout 300. Đây là ví dụ, không phải con số bắt buộc cho mọi môi trường. Sonatype cũng lưu ý proxy_buffering off trong cấu hình reverse proxy. Xem [Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html).
+Sonatype's reverse proxy documentation shows an NGINX example with `client_max_body_size 1G`, `proxy_request_buffering off`, `proxy_send_timeout 120`, and `proxy_read_timeout 300`. These are illustrative examples, not mandatory defaults for every environment. Sonatype also notes `proxy_buffering off` in reverse proxy setups. See [Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html).
 
-### 5.1. Ví dụ cấu hình
+### 5.1. Configuration Example
 
-Ví dụ virtual host dùng TLS tại NGINX và forward tới Nexus chạy nội bộ port 8081:
+Example virtual host terminating TLS at NGINX and forwarding to Nexus running internally on port 8081:
 
 ```nginx
 server {
@@ -140,36 +140,36 @@ server {
 }
 ```
 
-Các giá trị 8g và 3600s chỉ dùng để minh họa. Chọn theo artifact lớn nhất, network, concurrency, storage và security policy. Nếu Nexus được expose dưới context path, virtual host và proxy_pass phải giữ đúng context path theo hướng dẫn Sonatype; không copy location / cho deployment đang dùng /nexus.
+Values like `8g` and `3600s` are illustrative only. Select values based on largest artifacts, network speeds, concurrency, storage, and security policy. If Nexus is exposed under a context path, the virtual host and `proxy_pass` must preserve that context path per Sonatype guidelines; never copy `location /` onto a deployment using `/nexus`.
 
-### 5.2. Ý nghĩa directive
+### 5.2. Directive Reference
 
-| Directive | Vai trò |
+| Directive | Role |
 | --- | --- |
-| client_max_body_size | Giới hạn tổng request body client gửi vào NGINX. Vượt mức trả 413 |
-| client_body_timeout | Thời gian giữa hai lần NGINX đọc body từ client |
-| proxy_request_buffering off | Chuyển body tới Nexus khi nhận thay vì chờ buffer toàn bộ request |
-| proxy_buffering off | Không buffer response từ upstream theo cách mặc định |
-| proxy_connect_timeout | Giới hạn thời gian thiết lập kết nối tới Nexus |
-| proxy_send_timeout | Giới hạn khoảng thời gian giữa hai lần ghi request tới Nexus |
-| proxy_read_timeout | Giới hạn khoảng thời gian giữa hai lần đọc response từ Nexus |
+| `client_max_body_size` | Limits total request body sent by clients to NGINX. Exceeding returns 413 |
+| `client_body_timeout` | Timeout between two consecutive body reads from the client |
+| `proxy_request_buffering off` | Streams request body to Nexus as received instead of buffering the entire request first |
+| `proxy_buffering off` | Disables default response buffering from upstream |
+| `proxy_connect_timeout` | Timeout for establishing a connection to Nexus |
+| `proxy_send_timeout` | Timeout between two consecutive writes transmitting a request to Nexus |
+| `proxy_read_timeout` | Timeout between two consecutive reads receiving a response from Nexus |
 
-NGINX định nghĩa client_body_timeout, proxy_send_timeout và proxy_read_timeout theo khoảng thời gian giữa các thao tác I/O liên tiếp; chúng **không phải tổng thời lượng truyền file**. Nếu body tiếp tục được truyền đều, request có thể kéo dài hơn timeout đó. Nếu không có dữ liệu/response trong khoảng quy định, proxy đóng kết nối. Xem [NGINX core module](https://nginx.org/en/docs/http/ngx_http_core_module.html) và [NGINX proxy module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html).
+NGINX defines `client_body_timeout`, `proxy_send_timeout`, and `proxy_read_timeout` as intervals between successive I/O operations; they are **not total file transfer durations**. As long as body data continues arriving steadily, a transfer can take longer than those timeout values. If no data/response moves within the configured interval, the proxy closes the connection. See [NGINX core module](https://nginx.org/en/docs/http/ngx_http_core_module.html) and [NGINX proxy module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html).
 
-### 5.3. Request buffering: bật hay tắt?
+### 5.3. Request Buffering: On or Off?
 
-Khi proxy_request_buffering bật (mặc định trong NGINX HTTP proxy), NGINX đọc body từ client trước rồi mới gửi tới upstream. Body lớn có thể dùng temporary file. Cách này tách client chậm khỏi upstream nhưng phát sinh disk I/O và cần dung lượng temporary đủ lớn.
+When `proxy_request_buffering` is enabled (the NGINX HTTP proxy default), NGINX reads the full body from the client before sending it upstream. Large bodies may spill to temporary files. This isolates slow clients from upstream, at the cost of disk I/O and sufficient temporary storage.
 
-Khi proxy_request_buffering off, NGINX chuyển body tới upstream ngay khi nhận. Cách này tránh buffer toàn bộ body trước khi chuyển; đổi lại, nếu đã bắt đầu gửi body tới upstream, request thường không thể chuyển sang upstream khác để retry. Kết nối tới Nexus cần ổn định trong suốt quá trình upload.
+When `proxy_request_buffering off` is set, NGINX forwards body chunks upstream as they arrive. This avoids buffering the entire payload first; however, once transmission to upstream begins, the request typically cannot be retried against another upstream server. The connection to Nexus must stay stable throughout the upload.
 
-- Dùng off cho upload lớn nếu đã kiểm tra streaming tương thích với Nexus và proxy.
-- Nếu dùng on, giám sát temp filesystem và đủ dung lượng/inode cho upload đồng thời.
-- Không coi request buffering là công cụ tăng max body; client_max_body_size vẫn áp dụng.
-- Thử upload bình thường, upload chậm, client ngắt giữa chừng và retry.
+- Use `off` for large uploads once streaming compatibility with Nexus and the proxy is verified.
+- If using `on`, monitor the temp filesystem and ensure adequate disk space/inodes for concurrent uploads.
+- Do not treat request buffering as a way to bypass max body limits; `client_max_body_size` still applies.
+- Test normal uploads, slow uploads, mid-transfer client aborts, and retries.
 
 ## 6. Kubernetes Ingress NGINX
 
-Nếu Nexus chạy sau ingress-nginx, cấu hình thường nằm trong annotation của Ingress hoặc ConfigMap controller. Ví dụ:
+When Nexus runs behind `ingress-nginx`, settings typically live in Ingress annotations or the controller ConfigMap. Example:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -198,11 +198,11 @@ spec:
                   number: 8081
 ```
 
-Manifest minh họa; TLS secret, service port, context path và ingress class phải khớp cluster thực tế. Không thay toàn bộ Ingress production bằng ví dụ này nếu chưa hợp nhất với cấu hình hiện có.
+This manifest is illustrative; TLS secrets, service ports, context paths, and ingress classes must match your actual cluster. Do not overwrite a production Ingress with this snippet without merging existing settings.
 
-Với ingress-nginx, proxy-body-size ánh xạ tới NGINX client_max_body_size; proxy-read-timeout và proxy-send-timeout đo khoảng giữa thao tác I/O, không phải tổng thời lượng truyền file. Có thể đặt trong annotation hoặc ConfigMap controller. Tránh tăng giới hạn toàn controller nếu chỉ một hostname/repository cần upload lớn. Xem [ingress-nginx ConfigMap](https://github.com/kubernetes/ingress-nginx/blob/main/docs/user-guide/nginx-configuration/configmap.md).
+In `ingress-nginx`, `proxy-body-size` maps to NGINX `client_max_body_size`; `proxy-read-timeout` and `proxy-send-timeout` measure intervals between I/O operations, not total transfer durations. They can be set via annotations or the controller ConfigMap. Avoid raising limits controller-wide if only a single hostname/repository needs large uploads. See [ingress-nginx ConfigMap](https://github.com/kubernetes/ingress-nginx/blob/main/docs/user-guide/nginx-configuration/configmap.md).
 
-Kiểm tra cấu hình sau khi apply:
+Verify configuration after applying:
 
 ```bash
 kubectl -n artifacts describe ingress nexus
@@ -210,102 +210,102 @@ kubectl -n ingress-nginx get configmap
 kubectl -n ingress-nginx logs deploy/ingress-nginx-controller --since=30m
 ```
 
-Namespace, deployment và ConfigMap phụ thuộc cluster. Xác nhận ingress controller đã reload config; không giả định manifest apply thành công đồng nghĩa NGINX đã dùng giá trị mới.
+Namespaces, deployments, and ConfigMaps depend on your cluster. Confirm the ingress controller reloaded the config; never assume `kubectl apply` succeeding means NGINX is already enforcing the new values.
 
-## 7. HTTP settings của Nexus: inbound và outbound
+## 7. Nexus HTTP Settings: Inbound vs. Outbound
 
-Đây là điểm dễ nhầm khi xử lý upload.
+This is a frequent point of confusion during upload troubleshooting.
 
-### 7.1. HTTP Request and Proxy Settings là outbound
+### 7.1. HTTP Request and Proxy Settings Are Outbound
 
-Mục Settings → HTTP trong Nexus quản lý request HTTP/HTTPS mà Nexus tự gửi tới remote servers, ví dụ khi proxy repository tải component từ upstream. Tài liệu Sonatype ghi các mặc định:
+Settings → HTTP in Nexus governs HTTP/HTTPS requests initiated by Nexus itself toward remote servers, such as when a proxy repository fetches components from upstream. Sonatype documentation lists these defaults:
 
-| Setting | Giá trị mặc định trong tài liệu |
+| Setting | Default value in documentation |
 | --- | --- |
 | Connection/Socket Retry Attempts | 2 |
-| Connection/Socket Timeout | 20 giây |
-| Request Timeout | 20 giây |
-| Keep Alive Duration | 30 giây |
+| Connection/Socket Timeout | 20 seconds |
+| Request Timeout | 20 seconds |
+| Keep Alive Duration | 30 seconds |
 | Buffer Size | 8 KB |
 
-Connection/Socket Timeout điều khiển thời gian thiết lập kết nối remote; Request Timeout điều khiển thời gian Nexus chờ response sau khi kết nối. Đây là **outbound remote request settings**, không phải request-body maximum của endpoint upload vào Nexus.
+Connection/Socket Timeout controls establishing remote connections; Request Timeout controls waiting for a response once connected. These are **outbound remote request settings**, not maximum request-body limits for endpoints receiving uploads into Nexus.
 
-Nếu proxy repository timeout khi tải package từ upstream, kiểm tra mục này và network outbound. Nếu NGINX trả 413 khi client push file vào hosted repository, kiểm tra reverse proxy/Ingress body limit trước. Xem [HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html).
+If a proxy repository times out fetching packages from upstream, inspect this section and outbound networking. If NGINX returns 413 when a client pushes a file into a hosted repository, inspect the reverse proxy/Ingress body limit first. See [HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html).
 
-### 7.2. Không tăng mọi timeout cùng lúc
+### 7.2. Do Not Raise All Timeouts Together
 
-Tăng timeout có thể giúp artifact lớn qua mạng chậm, nhưng cũng làm connection/session tồn tại lâu hơn khi upstream treo hoặc client cố tình gửi chậm. Hãy xác định timeout của đúng hop, đặt theo bandwidth tối thiểu và thời gian xử lý đo được, thêm margin, giữ connect timeout ngắn hơn timeout truyền dữ liệu, giới hạn concurrency/request rate và thử trường hợp Nexus/backend không phản hồi.
+Raising timeouts can help large artifacts traverse slower links, yet it also keeps connections/sessions alive longer when upstreams hang or clients trickle data slowly. Identify the timeout of the exact hop, size it from minimum measured bandwidth and processing time plus margin, keep connect timeouts shorter than data transfer timeouts, limit concurrency/request rates, and test unresponsive Nexus/backend scenarios.
 
-## 8. Blob store, temporary disk và dung lượng
+## 8. Blob Store, Temporary Disk, and Capacity
 
-Một request có thể qua proxy nhưng vẫn thất bại khi Nexus lưu asset. Đừng nhầm HTTP max body với storage capacity.
+A request can pass the proxy yet still fail when Nexus persists the asset. Do not confuse HTTP max body limits with storage capacity.
 
-| Thành phần | Rủi ro |
+| Component | Risk |
 | --- | --- |
-| NGINX client body temp path | Hết dung lượng khi buffering request |
-| NGINX proxy temp path | Hết dung lượng khi buffer response lớn |
-| Container ephemeral storage | Pod bị eviction hoặc filesystem đầy |
-| Nexus data directory | Thiếu chỗ cho application data/logs |
-| Blob store filesystem | Hết block/inode, quota hoặc mount read-only |
-| Object storage | Quota, throttling, latency hoặc credential lỗi |
-| JVM heap | Pressure do workload/concurrency; không phải nơi lưu toàn bộ artifact |
+| NGINX client body temp path | Runs out of space while buffering requests |
+| NGINX proxy temp path | Runs out of space while buffering large responses |
+| Container ephemeral storage | Pod eviction or full filesystem |
+| Nexus data directory | Insufficient space for application data/logs |
+| Blob store filesystem | Out of blocks/inodes, quota exceeded, or mounted read-only |
+| Object storage | Quotas, throttling, latency, or credential errors |
+| JVM heap | Workload/concurrency pressure; not meant to hold full artifacts |
 
-Không đặt NGINX temp path và Nexus blob store trên cùng volume nhỏ mà không tính peak usage. Nếu buffering off, temporary body file có thể ít hơn nhưng blob store vẫn cần dung lượng cho blob, metadata và upload được commit.
+Do not share a small volume between the NGINX temp path and the Nexus blob store without accounting for peak usage. With buffering off, temporary body files are smaller or avoided, yet the blob store still needs capacity for blobs, metadata, and committed uploads.
 
-### 8.1. Ước tính temporary capacity
+### 8.1. Estimating Temporary Capacity
 
-Giả sử 6 CI job upload đồng thời, mỗi artifact 4 GB. Nếu proxy buffer request body xuống temp disk, worst-case body đang buffer có thể cần khoảng:
+Suppose 6 CI jobs upload concurrently, each sending a 4 GB artifact. If the proxy buffers request bodies to temp disk, worst-case buffered data may require roughly:
 
 ```text
 6 × 4 GB = 24 GB
 ```
 
-Đây là ước tính sơ bộ, chưa gồm filesystem overhead, log, response temp, retry và headroom. Nếu proxy streaming body, nhu cầu temp cho request có thể thấp hơn; blob store vẫn phải chịu tổng bytes được lưu. Dung lượng blob store còn phụ thuộc số version retention, replication/object versioning và backup.
+This is a rough baseline excluding filesystem overhead, logs, response temp files, retries, and headroom. When the proxy streams bodies, temp disk demand for requests drops, though the blob store still absorbs total committed bytes. Blob store sizing also depends on version retention counts, replication/object versioning, and backups.
 
-## 9. Upload lớn an toàn trong CI/CD
+## 9. Safe Large Uploads in CI/CD
 
 ```mermaid
 flowchart TD
-    A["Build artifact vào staging"] --> B["Tính size + SHA-256"]
-    B --> C["Kiểm tra ngưỡng và quota"]
-    C --> D["Upload vào hosted staging repo"]
-    D --> E["Kiểm tra HTTP status"]
-    E --> F["Download/HEAD và đối chiếu digest"]
-    F --> G{"Hash và metadata hợp lệ?"}
-    G -- "Không" --> H["Giữ evidence, đánh dấu failed"]
-    G -- "Có" --> I["Promote hoặc publish release"]
+    A["Build artifact to staging"] --> B["Compute size + SHA-256"]
+    B --> C["Check thresholds and quotas"]
+    C --> D["Upload to hosted staging repo"]
+    D --> E["Check HTTP status"]
+    E --> F["Download/HEAD and verify digest"]
+    F --> G{"Hash and metadata valid?"}
+    G -- "No" --> H["Keep evidence, mark failed"]
+    G -- "Yes" --> I["Promote or publish release"]
 ```
 
-Khuyến nghị:
+Recommendations:
 
-- Tính size/hash trước upload và ghi build ID.
-- Chỉ upload artifact cần thiết; loại file tạm/duplicate khỏi bundle.
-- Dùng repository staging hoặc path versioned, không ghi đè release stable.
-- Dùng token publisher riêng; không cấp quyền quản trị repository cho build job.
-- Sau upload, tải lại hoặc kiểm tra asset metadata và đối chiếu SHA-256.
-- Chỉ promote sau khi test, scan, approval và verify hoàn tất.
-- Retry có backoff; không retry vô hạn với 413, 401 hoặc 403.
-- Với 5xx/reset, kiểm tra PUT/push có thể đã commit một phần hoặc hoàn tất phía server hay chưa.
+- Compute size/hash before uploading and log the build ID.
+- Upload only required artifacts; strip temporary/duplicate files from bundles.
+- Use staging repositories or versioned paths; never overwrite stable releases.
+- Use dedicated publisher tokens; never grant repository admin rights to build jobs.
+- After uploading, download or inspect asset metadata and compare SHA-256 digests.
+- Promote only after tests, scans, approvals, and verification pass.
+- Retry with backoff; never retry 413, 401, or 403 indefinitely.
+- On 5xx/resets, check whether the PUT/push partially or fully committed server-side before retrying.
 
-### 9.1. Phân biệt lỗi có thể retry
+### 9.1. Distinguishing Retryable Errors
 
-| Lỗi | Retry? | Hành động |
+| Error | Retry? | Action |
 | --- | --- | --- |
-| 413 | Không | Sửa body limit tại lớp trả 413 |
-| 401/403 | Không | Sửa credential/permission |
-| 400/404 | Không | Sửa request, repository, path hoặc format |
-| 408/429 | Có điều kiện | Backoff, kiểm tra rate limit/request status |
-| 502/503/504 | Có điều kiện | Kiểm tra upstream/Nexus/storage trước retry |
-| Connection reset | Có điều kiện | Kiểm tra server đã nhận/commit artifact chưa |
-| Hash mismatch | Không promote | Giữ evidence, tải lại và xác minh artifact |
+| 413 | No | Fix body limit at the layer returning 413 |
+| 401/403 | No | Fix credentials/permissions |
+| 400/404 | No | Fix request, repository, path, or format |
+| 408/429 | Conditional | Back off, inspect rate limits/request status |
+| 502/503/504 | Conditional | Check upstream/Nexus/storage before retrying |
+| Connection reset | Conditional | Check whether server already received/committed the artifact |
+| Hash mismatch | Do not promote | Preserve evidence, re-download, and verify artifact |
 
-Retry upload không luôn idempotent theo semantics của mọi package format. Với package version bất biến hoặc Docker manifest/layer, kiểm tra trạng thái repository trước khi gửi lại. Không tăng retry count để che lỗi cấu hình cố định.
+Upload retries are not always idempotent across every package format's semantics. For immutable package versions or Docker manifests/layers, check repository state before re-sending. Never raise retry counts to mask persistent configuration errors.
 
-## 10. Kiểm thử có kiểm soát
+## 10. Controlled Testing
 
-Thử trên repository lab và file vô hại. Không dùng production release path để tạo upload lỗi có chủ đích.
+Test against lab repositories using harmless files. Never use production release paths to deliberately induce upload failures.
 
-### 10.1. Tạo file test
+### 10.1. Creating a Test File
 
 Linux:
 
@@ -329,9 +329,9 @@ finally {
 Get-FileHash $path -Algorithm SHA256
 ```
 
-File sparse có thể không tiêu thụ cùng lượng dung lượng vật lý như file có nội dung thật. Khi benchmark băng thông/I/O, tạo file với dữ liệu thực hoặc công cụ sinh dữ liệu được phê duyệt.
+Sparse files may not consume the same physical disk space as files containing real data. When benchmarking bandwidth/I/O, generate files with real data or an approved test-data generator.
 
-### 10.2. Upload bằng curl
+### 10.2. Uploading with curl
 
 ```bash
 curl --fail-with-body --show-error --silent \
@@ -341,9 +341,9 @@ curl --fail-with-body --show-error --silent \
   "https://repo.example.internal/repository/raw-upload-lab/network-test/upload-test-256m.bin"
 ```
 
-Credential phải được cấp qua secret manager/runtime environment, không ghi vào shell history hoặc pipeline log. Nếu credential có ký tự đặc biệt, dùng credential helper hoặc file bảo vệ phù hợp; không tự nối password vào command line trên máy dùng chung.
+Credentials must come from a secret manager/runtime environment, never recorded in shell history or pipeline logs. If credentials contain special characters, use a credential helper or secured file; avoid inline passwords on shared hosts.
 
-### 10.3. Xác minh download và checksum
+### 10.3. Verifying Download and Checksum
 
 ```bash
 curl --fail --location --show-error \
@@ -353,113 +353,113 @@ curl --fail --location --show-error \
 sha256sum upload-test-256m.bin downloaded.bin
 ```
 
-Hai digest phải khớp. Kiểm tra HTTP status riêng cho upload và download. Nếu upload client timeout, kiểm tra repository trước khi gửi lại; server có thể đã nhận file nhưng response bị mất trên đường về.
+Both digests must match. Check HTTP status separately for upload and download. If an upload client times out, inspect the repository before resending; the server may have already received the file while the response was lost on the return path.
 
-### 10.4. Ma trận test
+### 10.4. Test Matrix
 
-| Test | Cách thực hiện | Kết quả mong đợi |
+| Test | How to execute | Expected result |
 | --- | --- | --- |
-| Dưới body limit | Upload 100 MB khi limit 1 GB | Thành công |
-| Vượt body limit | Upload 1,1 GB khi limit 1 GB trong lab | Proxy trả 413 |
-| Upload chậm | Giới hạn tốc độ client ở mức đã chọn | Không timeout nếu khoảng ngắt nhỏ hơn timeout |
-| Client dừng giữa chừng | Ngắt client trong lab | Request bị hủy; không promote artifact dở |
-| Nexus chậm | Mô phỏng delay có kiểm soát | Proxy timeout đúng config, log xác định hop |
-| Storage gần đầy | Dùng test environment có quota | Cảnh báo và lỗi storage rõ ràng |
-| Upload đồng thời | Chạy nhiều job theo workload | Throughput ổn định, không đầy temp disk |
-| Verify sau upload | GET/HEAD và hash | Size/hash đúng |
+| Below body limit | Upload 100 MB with 1 GB limit | Succeeds |
+| Above body limit | Upload 1.1 GB with 1 GB limit in lab | Proxy returns 413 |
+| Slow upload | Throttle client speed to chosen rate | No timeout if stall gaps stay below timeout |
+| Client aborts mid-upload | Cancel client in lab | Request aborted; partial artifact not promoted |
+| Slow Nexus | Simulate controlled delay | Proxy times out per config; logs pinpoint hop |
+| Near-full storage | Use quota-constrained test env | Clear storage alert and error |
+| Concurrent uploads | Run multiple jobs matching workload | Stable throughput, temp disk does not fill |
+| Post-upload verify | GET/HEAD and hash | Size/hash match |
 
-## 11. Quan sát log và metrics theo từng lớp
+## 11. Observing Logs and Metrics Across Layers
 
-Ghi request correlation ID xuyên qua load balancer, NGINX/Ingress và Nexus nếu hạ tầng hỗ trợ. Không ghi credential hoặc nội dung secret.
+Propagate request correlation IDs across the load balancer, NGINX/Ingress, and Nexus if supported by your infrastructure. Never log credentials or secret values.
 
-| Nơi | Dấu hiệu cần xem |
+| Layer | Signals to inspect |
 | --- | --- |
-| Client/CI | Start/end, bytes sent, timeout, retry, exit code |
+| Client/CI | Start/end times, bytes sent, timeouts, retries, exit codes |
 | WAF/LB | HTTP status, request size, duration, rule ID, idle timeout |
-| NGINX | access status/bytes/request time, error log, upstream status/time |
-| Ingress | Annotation/config effective, controller events/logs, pod restart |
-| Nexus | Request/application log, repository ID, auth principal, exception |
-| Blob store | Free bytes/inodes, IOPS, latency, throttling, quota |
-| JVM/host | CPU, heap, GC pause, thread pressure, network/socket |
+| NGINX | Access status/bytes/request time, error log, upstream status/time |
+| Ingress | Effective annotations/configs, controller events/logs, pod restarts |
+| Nexus | Request/application logs, repository ID, auth principal, exceptions |
+| Blob store | Free bytes/inodes, IOPS, latency, throttling, quotas |
+| JVM/host | CPU, heap, GC pauses, thread pressure, network/sockets |
 
-Các câu hỏi khi điều tra:
+Questions to ask during investigation:
 
-1. Request đã tới Nexus chưa?
-2. Lớp nào trả status cuối cùng?
-3. Lỗi xảy ra ở byte offset hoặc thời điểm nào?
-4. Request body được buffer ở RAM, temp disk hay streaming?
-5. Nexus có tạo asset/blob hoặc commit component trước khi client timeout không?
-6. Retry có upload lại cùng nội dung hay tạo asset/version mới?
-7. Storage có đủ dung lượng và hiệu năng ở giờ cao điểm không?
+1. Did the request reach Nexus?
+2. Which layer returned the final status?
+3. At what byte offset or timestamp did the error occur?
+4. Was the request body buffered in RAM, temp disk, or streamed?
+5. Did Nexus create the asset/blob or commit the component before the client timed out?
+6. Does a retry re-upload the same content or create a new asset/version?
+7. Does storage have enough capacity and throughput during peak hours?
 
-Không chỉ dựa vào response browser; trình duyệt có thể hiển thị lỗi 413 không đầy đủ. Dùng curl/client log cùng proxy/server logs.
+Do not rely solely on browser responses; browsers may display truncated 413 errors. Combine `curl`/client logs with proxy and server logs.
 
-## 12. Checklist vận hành và thay đổi cấu hình
+## 12. Operations and Configuration Change Checklist
 
-Trước khi tăng giới hạn:
+Before increasing limits:
 
-- Có thống kê kích thước artifact P50/P95/P99 và maximum thực tế.
-- Đã xác định lớp trả 413/408/502/504.
-- Đã kiểm tra mọi proxy hop, WAF và load balancer.
-- Đã kiểm tra temp disk, ephemeral storage, blob store quota, inode và IOPS.
-- Đã đánh giá concurrency, bandwidth và nguy cơ DoS.
-- Đã chọn scope cấu hình theo host/path thay vì global nếu có thể.
+- Collect P50/P95/P99 and actual maximum artifact size statistics.
+- Identify which layer returns 413/408/502/504.
+- Inspect every proxy hop, WAF, and load balancer.
+- Check temp disk, ephemeral storage, blob store quotas, inodes, and IOPS.
+- Evaluate concurrency, bandwidth, and DoS exposure.
+- Scope configuration changes to specific hosts/paths rather than globally whenever possible.
 
-Khi thay đổi:
+When making changes:
 
-1. Lưu config hiện tại và change record.
-2. Thay đổi ở staging/lab trước.
-3. Validate cú pháp NGINX bằng nginx -t hoặc validate manifest/Ingress.
-4. Reload/reconcile controller theo quy trình nền tảng.
-5. Upload test dưới ngưỡng, sát ngưỡng và trên ngưỡng.
-6. Kiểm tra response, Nexus logs, bytes, temp disk và hash.
-7. Theo dõi sau triển khai; giữ rollback config.
+1. Back up the current config and log a change record.
+2. Test changes in staging/lab first.
+3. Validate NGINX syntax with `nginx -t` or validate Ingress manifests.
+4. Reload/reconcile the controller using platform procedures.
+5. Run upload tests below, near, and above the threshold.
+6. Check responses, Nexus logs, byte counts, temp disk, and hashes.
+7. Monitor post-deployment; keep the rollback config ready.
 
-Sau thay đổi, đặt cảnh báo cho upload quá lâu, temp disk cao, 413/5xx tăng và blob store gần đầy. Review lại khi thêm CDN/WAF/Ingress hoặc thay client version. Ghi rõ owner và lý do của mỗi exception về kích thước/timeout.
+After changing configs, configure alerts for overly long uploads, high temp disk usage, rising 413/5xx rates, and near-full blob stores. Re-review whenever adding CDNs/WAFs/Ingresses or upgrading client versions. Document the owner and justification for every size/timeout exception.
 
-## 13. Bài thực hành: cho phép upload artifact 2 GB qua NGINX
+## 13. Lab Exercise: Allowing 2 GB Artifact Uploads Through NGINX
 
-**Bối cảnh lab:** Nexus self-hosted chạy tại 127.0.0.1:8081, expose qua NGINX HTTPS ở repo.example.internal. Raw hosted repository raw-upload-lab dùng cho bài thực hành. Upload 2 GB bị NGINX trả 413 do body limit thấp; sau khi tăng body limit, upload chậm vẫn có thể timeout.
+**Lab scenario:** Self-hosted Nexus runs on `127.0.0.1:8081`, exposed over NGINX HTTPS at `repo.example.internal`. A Raw hosted repository `raw-upload-lab` is used for the lab. Uploading 2 GB triggers a 413 from NGINX due to a low body limit; after raising the body limit, slow uploads may still time out.
 
-### Thực hiện
+### Execution
 
-1. **Baseline:** ghi current client max body, NGINX/Ingress body size, proxy timeout, WAF/LB settings và blob store free space.
-2. **Xác định 413:** kiểm tra NGINX error log và xác nhận Nexus không nhận request hoàn chỉnh.
-3. **Chọn limit:** dựa trên artifact lớn nhất được duyệt, đặt body limit đủ margin ở đúng virtual host/location.
-4. **Chọn buffering:** quyết định request buffering on/off; ghi nhận tác động tới temp disk và retry.
-5. **Timeout:** cấu hình client body timeout, proxy send/read timeout theo tốc độ thấp nhất và thời gian xử lý đo được; hiểu đây là inactivity interval.
-6. **Storage:** kiểm tra NGINX temp path và blob store capacity/IOPS trước upload đồng thời.
-7. **Reload:** validate config, reload NGINX và xác nhận worker/controller đã nhận config mới.
-8. **Upload:** dùng curl đẩy file test 2 GB vào Raw hosted lab, ghi HTTP code, bytes và duration.
-9. **Verify:** tải lại file và so SHA-256; kiểm tra repository asset và request log.
-10. **Fault test:** thử upload chậm, client cancel và response timeout trong lab; xác định request đã commit hay chưa trước retry.
-11. **Concurrency:** chạy số upload đồng thời dự kiến; quan sát temp disk, CPU, storage và latency.
-12. **Rollback:** phục hồi config cũ và xác nhận limit/security behavior trở lại đúng policy.
-13. **Runbook:** ghi limit theo workload, timeout từng hop, owner, log location và bước chẩn đoán.
+1. **Baseline:** record current client max body, NGINX/Ingress body size, proxy timeouts, WAF/LB settings, and blob store free space.
+2. **Confirm 413:** inspect the NGINX error log and confirm Nexus never received the complete request.
+3. **Select limit:** based on the largest approved artifact, set the body limit with sufficient headroom on the right virtual host/location.
+4. **Select buffering:** decide `proxy_request_buffering` on/off; note impacts on temp disk and retries.
+5. **Timeouts:** set client body timeout and proxy send/read timeouts based on minimum expected speed and measured processing time; remember these are inactivity intervals.
+6. **Storage:** inspect NGINX temp path and blob store capacity/IOPS before concurrent uploads.
+7. **Reload:** validate config, reload NGINX, and verify workers/controllers picked up the new values.
+8. **Upload:** use `curl` to push a 2 GB test file to `raw-upload-lab`, recording HTTP code, bytes, and duration.
+9. **Verify:** re-download the file and compare SHA-256; inspect the repository asset and request logs.
+10. **Fault test:** test slow uploads, client cancellations, and response timeouts in the lab; verify whether requests committed server-side before retrying.
+11. **Concurrency:** run the expected concurrent upload count; observe temp disk, CPU, storage, and latency.
+12. **Rollback:** restore the prior config and confirm limits/security behavior return to baseline policy.
+13. **Runbook:** record per-workload limits, per-hop timeouts, owners, log paths, and diagnostic steps.
 
-### Phiếu nghiệm thu
+### Acceptance Sheet
 
-| Mã | Điều kiện PASS | Bằng chứng |
+| ID | PASS condition | Evidence |
 | --- | --- | --- |
-| NET-UP-01 | Xác định hop trả 413 | NGINX/LB log và request ID |
-| NET-UP-02 | Body limit đủ cho artifact 2 GB theo policy | Config review và test |
-| NET-UP-03 | Timeout đúng lớp, hiểu interval semantics | Config và slow-upload test |
-| NET-UP-04 | Request buffering được chọn có lý do | Architecture note và temp-disk metrics |
-| NET-UP-05 | Upload 2 GB hoàn tất | Client log và HTTP success |
-| NET-UP-06 | Download lại có hash khớp | SHA-256 evidence |
-| NET-UP-07 | Upload đồng thời không đầy temp disk/blob store | Capacity metrics |
-| NET-UP-08 | Retry không tạo release sai hoặc ghi đè release | Repository state và release record |
-| NET-UP-09 | Có cảnh báo 413/5xx, timeout và storage pressure | Alert/dashboard |
-| NET-UP-10 | Có rollback và runbook | Change record/runbook |
+| NET-UP-01 | Identified hop returning 413 | NGINX/LB logs and request ID |
+| NET-UP-02 | Body limit accommodates 2 GB artifacts per policy | Config review and test |
+| NET-UP-03 | Timeouts placed on correct layer with interval semantics understood | Config and slow-upload test |
+| NET-UP-04 | Request buffering choice justified | Architecture note and temp-disk metrics |
+| NET-UP-05 | 2 GB upload completes | Client log and HTTP success |
+| NET-UP-06 | Re-download hash matches | SHA-256 evidence |
+| NET-UP-07 | Concurrent uploads do not exhaust temp disk/blob store | Capacity metrics |
+| NET-UP-08 | Retries do not create invalid releases or overwrite releases | Repository state and release record |
+| NET-UP-09 | Alerts exist for 413/5xx, timeouts, and storage pressure | Alert/dashboard |
+| NET-UP-10 | Rollback and runbook exist | Change record/runbook |
 
-**Câu hỏi tự kiểm tra:** Vì sao tăng timeout outbound trong Nexus không giải quyết 413 ở NGINX? client_max_body_size khác client_body_timeout thế nào? proxy_send_timeout và proxy_read_timeout đo khoảng thời gian nào? Khi nào nên tắt proxy_request_buffering? Nếu client timeout sau khi server đã nhận file thì trước retry cần kiểm tra gì? Vì sao max body limit cần đặt ở từng hop? Blob store quota khác request body limit ra sao?
+**Self-check questions:** Why does increasing Nexus's outbound timeout not fix a 413 in NGINX? How does `client_max_body_size` differ from `client_body_timeout`? What intervals do `proxy_send_timeout` and `proxy_read_timeout` measure? When should `proxy_request_buffering` be turned off? If a client times out after the server already received the file, what must be checked before retrying? Why must max body limits be checked at every hop? How does a blob store quota differ from a request body limit?
 
-Người học đạt yêu cầu khi xác định đúng lớp giới hạn, cấu hình upload lớn có phạm vi, kiểm thử tải lại bằng checksum và chứng minh hệ thống còn đủ temporary storage, blob capacity và khả năng chịu tải đồng thời.
+Learners pass when they identify the right limiting layer, scope large-upload settings properly, verify re-downloads by checksum, and demonstrate adequate temporary storage, blob capacity, and concurrency handling.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Sonatype — Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html): cấu hình Apache/NGINX cho Nexus, max upload body, request buffering và timeout.
-- [Sonatype — HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html): outbound remote HTTP connection/request timeout, retry và defaults.
-- [NGINX — HTTP Core Module](https://nginx.org/en/docs/http/ngx_http_core_module.html): client_max_body_size, client_body_timeout và request body handling.
-- [NGINX — HTTP Proxy Module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): proxy_request_buffering, proxy_send_timeout, proxy_read_timeout và buffering.
-- [Kubernetes ingress-nginx — ConfigMap](https://github.com/kubernetes/ingress-nginx/blob/main/docs/user-guide/nginx-configuration/configmap.md): proxy-body-size, proxy-read-timeout và proxy-send-timeout.
+- [Sonatype — Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html): Apache/NGINX configuration for Nexus, max upload body, request buffering, and timeouts.
+- [Sonatype — HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html): outbound remote HTTP connection/request timeouts, retries, and defaults.
+- [NGINX — HTTP Core Module](https://nginx.org/en/docs/http/ngx_http_core_module.html): `client_max_body_size`, `client_body_timeout`, and request body handling.
+- [NGINX — HTTP Proxy Module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): `proxy_request_buffering`, `proxy_send_timeout`, `proxy_read_timeout`, and buffering.
+- [Kubernetes ingress-nginx — ConfigMap](https://github.com/kubernetes/ingress-nginx/blob/main/docs/user-guide/nginx-configuration/configmap.md): `proxy-body-size`, `proxy-read-timeout`, and `proxy-send-timeout`.

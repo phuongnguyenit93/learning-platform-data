@@ -1,14 +1,14 @@
-# Duyệt token và kiểm tra vị trí trong cấu trúc JSON
+# Traversing Tokens and Inspecting Position in JSON Structure
 
-Jackson Core cung cấp streaming API để đọc JSON tuần tự theo từng token. Thay vì dựng toàn bộ tài liệu thành object Java hoặc cây `JsonNode`, ứng dụng có thể đọc token hiện tại, xem nó thuộc object hay array nào, xác định tên field và vị trí trong tài liệu, rồi quyết định đọc tiếp, bỏ qua một nhánh hoặc ánh xạ một phần dữ liệu.
+Jackson Core provides a streaming API to read JSON sequentially token by token. Instead of building the entire document into Java objects or a `JsonNode` tree, an application can read the current token, inspect which object or array it belongs to, determine the field name and position in the document, and then decide whether to read further, skip a branch, or map part of the data.
 
-Khả năng này hữu ích khi xử lý file lớn, message stream, log, dữ liệu lồng nhau hoặc khi cần báo lỗi với vị trí cụ thể. Để sử dụng tốt streaming parser, cần hiểu `JsonParser`, `JsonToken`, cách di chuyển bằng `nextToken()`, cách kiểm tra parsing context và cách lấy line/column của token.
+This capability is useful when processing large files, message streams, logs, nested data, or when reporting errors with exact locations. To use the streaming parser effectively, you need to understand `JsonParser`, `JsonToken`, moving via `nextToken()`, inspecting the parsing context, and retrieving a token's line/column.
 
-## 1. Streaming parser hoạt động theo token
+## 1. How the Streaming Parser Works with Tokens
 
-JSON là cấu trúc gồm object, array và các giá trị scalar. Jackson Core đọc cấu trúc này thành một chuỗi token.
+JSON is a structure consisting of objects, arrays, and scalar values. Jackson Core reads this structure as a sequence of tokens.
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 {
@@ -22,7 +22,7 @@ Ví dụ JSON:
 }
 ```
 
-Một luồng token tương ứng có dạng:
+A corresponding token stream looks like:
 
 ```text
 START_OBJECT
@@ -45,28 +45,28 @@ END_OBJECT
 END_OBJECT
 ```
 
-Parser không cần tạo ngay một object `User` hay `JsonNode`. Nó báo cho ứng dụng biết token kế tiếp là gì và ứng dụng có thể xử lý tại chỗ.
+The parser does not need to create a `User` object or `JsonNode` immediately. It tells the application what the next token is, and the application can process it on the spot.
 
-### 1.1. Các nhóm JsonToken thường gặp
+### 1.1. Common JsonToken Groups
 
-| Token | Ý nghĩa |
+| Token | Meaning |
 |---|---|
-| `START_OBJECT` | Bắt đầu JSON object `{` |
-| `END_OBJECT` | Kết thúc JSON object `}` |
-| `START_ARRAY` | Bắt đầu JSON array `[` |
-| `END_ARRAY` | Kết thúc JSON array `]` |
-| `FIELD_NAME` | Tên một thuộc tính trong object |
-| `VALUE_STRING` | Giá trị string |
-| `VALUE_NUMBER_INT` | Giá trị số nguyên |
-| `VALUE_NUMBER_FLOAT` | Giá trị số thập phân |
-| `VALUE_TRUE` / `VALUE_FALSE` | Giá trị boolean |
-| `VALUE_NULL` | Giá trị null |
+| `START_OBJECT` | Start of a JSON object `{` |
+| `END_OBJECT` | End of a JSON object `}` |
+| `START_ARRAY` | Start of a JSON array `[` |
+| `END_ARRAY` | End of a JSON array `]` |
+| `FIELD_NAME` | Name of a property in an object |
+| `VALUE_STRING` | String value |
+| `VALUE_NUMBER_INT` | Integer number value |
+| `VALUE_NUMBER_FLOAT` | Decimal number value |
+| `VALUE_TRUE` / `VALUE_FALSE` | Boolean value |
+| `VALUE_NULL` | Null value |
 
-Ngoài các token trên, parser còn có thể phát hiện token không hợp lệ hoặc kết thúc đầu vào. `nextToken()` trả về `null` khi không còn token nào trong nguồn.
+Besides the tokens above, the parser can also detect invalid tokens or end of input. `nextToken()` returns `null` when no more tokens remain in the source.
 
-## 2. Tạo JsonParser
+## 2. Creating a JsonParser
 
-Trong Jackson 2.x, `JsonFactory` là thành phần tạo parser và generator. Có thể lấy factory từ `ObjectMapper` hoặc tạo riêng.
+In Jackson 2.x, `JsonFactory` is the component that creates parsers and generators. You can obtain the factory from an `ObjectMapper` or create one separately.
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -84,19 +84,19 @@ try (JsonParser parser = factory.createParser(json)) {
 }
 ```
 
-Nếu ứng dụng đã có mapper:
+If the application already has a mapper:
 
 ```java
 JsonParser parser = mapper.getFactory().createParser(inputStream);
 ```
 
-Dùng try-with-resources để đóng parser và nguồn tài nguyên do đoạn code sở hữu. Với parser tạo từ file hoặc InputStream, việc đóng parser thường cũng đóng nguồn bên dưới theo cấu hình auto-close mặc định. Nếu nguồn do một tầng khác quản lý và cần tiếp tục sử dụng, hãy thống nhất quyền sở hữu hoặc cấu hình auto-close phù hợp.
+Use try-with-resources to close the parser and any underlying resource owned by the code. For a parser created from a file or InputStream, closing the parser usually also closes the underlying source under the default auto-close configuration. If the source is managed by another layer and needs to remain usable, align on ownership or configure auto-close appropriately.
 
-Các overload `createParser` có thể nhận String, byte array, File, InputStream, Reader và một số nguồn khác. Chọn nguồn phù hợp để tránh tạo bản sao dữ liệu không cần thiết.
+The `createParser` overloads accept String, byte array, File, InputStream, Reader, and several other sources. Choose the appropriate source to avoid creating unnecessary copies of the data.
 
-## 3. Duyệt token bằng nextToken()
+## 3. Traversing Tokens with nextToken()
 
-`nextToken()` di chuyển parser đến token kế tiếp và trả về token đó. Parser giữ trạng thái tại token hiện tại cho đến khi ứng dụng gọi phương thức di chuyển tiếp.
+`nextToken()` moves the parser to the next token and returns that token. The parser stays at the current token until the application calls another movement method.
 
 ```java
 try (JsonParser parser = factory.createParser(json)) {
@@ -120,26 +120,26 @@ try (JsonParser parser = factory.createParser(json)) {
             case VALUE_FALSE -> System.out.println("Boolean: false");
             case VALUE_NULL -> System.out.println("Null");
             default -> {
-                // Có thể xử lý các token khác nếu ứng dụng cần
+                // Handle other tokens if needed by the application
             }
         }
     }
 }
 ```
 
-Với một JSON object, thứ tự thường là:
+For a JSON object, the typical order is:
 
 1. `START_OBJECT`.
 2. `FIELD_NAME`.
-3. Token biểu diễn giá trị của field.
-4. Lặp lại FIELD_NAME và value cho các thuộc tính tiếp theo.
+3. Token representing the field's value.
+4. Repeat FIELD_NAME and value for subsequent properties.
 5. `END_OBJECT`.
 
-Với array, parser phát `START_ARRAY`, sau đó là token của từng phần tử, rồi `END_ARRAY`. Phần tử có thể là scalar, object hoặc array lồng nhau.
+For an array, the parser emits `START_ARRAY`, followed by the tokens of each element, then `END_ARRAY`. Elements can be scalars, objects, or nested arrays.
 
-### 3.1. FIELD_NAME và value là hai token khác nhau
+### 3.1. FIELD_NAME and Value Are Two Separate Tokens
 
-Xét:
+Consider:
 
 ```json
 {
@@ -147,14 +147,14 @@ Xét:
 }
 ```
 
-Parser không trả về một token chứa cả cặp `age: 25`. Nó phát hai token:
+The parser does not return a single token containing the whole `age: 25` pair. It emits two tokens:
 
 ```text
 FIELD_NAME("age")
 VALUE_NUMBER_INT(25)
 ```
 
-Khi parser đang ở `FIELD_NAME`, dùng `currentName()` để lấy tên field. Sau đó gọi `nextToken()` hoặc `nextValue()` để đến token giá trị.
+When the parser is at `FIELD_NAME`, use `currentName()` to retrieve the field name. Then call `nextToken()` or `nextValue()` to move to the value token.
 
 ```java
 if (parser.nextToken() == JsonToken.START_OBJECT) {
@@ -176,11 +176,11 @@ if (parser.nextToken() == JsonToken.START_OBJECT) {
 }
 ```
 
-Đoạn code trên minh họa một object chỉ có các giá trị scalar. Nếu giá trị là object hoặc array lồng nhau, parser cần đi qua các token con hoặc bỏ qua nhánh đó bằng `skipChildren()`.
+The code above illustrates an object with only scalar values. If a field value is a nested object or array, the parser must traverse its child tokens or skip that branch with `skipChildren()`.
 
-## 4. Đọc nhanh tên field với nextFieldName()
+## 4. Quickly Reading Field Names with nextFieldName()
 
-Khi đang duyệt object, `nextFieldName()` là một tiện ích giúp tiến đến field kế tiếp và trả về tên field nếu token đó là `FIELD_NAME`.
+While iterating an object, `nextFieldName()` is a utility that advances to the next field and returns the field name if that token is `FIELD_NAME`.
 
 ```java
 if (parser.nextToken() == JsonToken.START_OBJECT) {
@@ -205,13 +205,13 @@ if (parser.nextToken() == JsonToken.START_OBJECT) {
 }
 ```
 
-Khi hết field, `nextFieldName()` trả về null và parser đang ở token kết thúc object. Cách này phù hợp khi biết mình đang duyệt một object cụ thể.
+When there are no more fields, `nextFieldName()` returns null and the parser is at the object's closing token. This approach works well when you know you are traversing a specific object.
 
-Lưu ý: nếu giá trị field là object/array và ứng dụng không xử lý nhánh đó, cần gọi `skipChildren()` để parser bỏ qua toàn bộ nội dung lồng nhau. Nếu không, vòng lặp có thể tiếp tục nhìn thấy các FIELD_NAME bên trong object con và nhầm chúng là field của object ngoài.
+Note: if a field value is an object/array and the application does not process that branch, you must call `skipChildren()` so the parser skips all nested content. Otherwise, the loop may continue seeing `FIELD_NAME` tokens inside the child object and mistake them for fields of the outer object.
 
-## 5. Dùng nextValue() để bỏ qua bước FIELD_NAME
+## 5. Using nextValue() to Step Past FIELD_NAME
 
-`nextValue()` di chuyển đến token tiếp theo nhưng nếu token hiện tại là `FIELD_NAME`, nó tiến thêm một bước để đến token biểu diễn giá trị. Điều này tiện khi xử lý từng cặp key/value.
+`nextValue()` moves to the next token, except if the current token is `FIELD_NAME`, it advances one extra step to reach the value token. This is convenient when processing key/value pairs.
 
 ```java
 if (parser.nextToken() == JsonToken.START_OBJECT) {
@@ -233,13 +233,13 @@ if (parser.nextToken() == JsonToken.START_OBJECT) {
 }
 ```
 
-Ở đây, vòng lặp gọi `nextToken()` để đến field tiếp theo; `nextValue()` lấy giá trị của field đó. Đây là một mẫu hữu ích cho object phẳng. Với cấu trúc lồng sâu, hãy quản lý context hoặc dùng parser state rõ ràng để không nhầm field con với field cha.
+Here, the loop calls `nextToken()` to reach the next field; `nextValue()` retrieves the value of that field. This is a useful pattern for flat objects. For deeply nested structures, manage context or use explicit parser state so child fields are not confused with parent fields.
 
-## 6. Kiểm tra vị trí trong cấu trúc JSON
+## 6. Inspecting Position in the JSON Structure
 
-Parser không chỉ cho biết token hiện tại. Nó còn duy trì parsing context để biểu diễn parser đang ở root, object hay array nào.
+The parser does not only report the current token. It also maintains a parsing context representing which root, object, or array the parser is currently inside.
 
-Lấy context:
+Getting the context:
 
 ```java
 import com.fasterxml.jackson.core.JsonStreamContext;
@@ -252,16 +252,16 @@ System.out.println("field name: " + context.getCurrentName());
 System.out.println("array index: " + context.getCurrentIndex());
 ```
 
-Các phương thức quan trọng:
+Key methods:
 
-- `inRoot()`: context hiện tại là root context.
-- `inObject()`: parser đang ở bên trong một object.
-- `inArray()`: parser đang ở bên trong một array.
-- `getCurrentName()`: tên field hiện tại trong object context, nếu có.
-- `getCurrentIndex()`: chỉ số phần tử hiện tại trong array context.
-- `getParent()`: context cha, giúp đi ngược lên cấu trúc bên ngoài.
+- `inRoot()`: the current context is the root context.
+- `inObject()`: the parser is currently inside an object.
+- `inArray()`: the parser is currently inside an array.
+- `getCurrentName()`: the current field name in an object context, if any.
+- `getCurrentIndex()`: the current element index in an array context.
+- `getParent()`: the parent context, allowing traversal back up to outer structures.
 
-Ví dụ với JSON:
+Example with JSON:
 
 ```json
 {
@@ -274,9 +274,9 @@ Ví dụ với JSON:
 }
 ```
 
-Khi parser đang đọc giá trị `name`, context gần nhất là object của phần tử array. Context cha là array `users`, và context phía trên nữa là object gốc. Nhờ đi ngược qua `getParent()`, ứng dụng có thể biết token thuộc nhánh nào.
+When the parser is reading the `name` value, the innermost context is the array element's object. Its parent context is the `users` array, and the context above that is the root object. By walking up via `getParent()`, the application can determine which branch a token belongs to.
 
-### 6.1. In toàn bộ context stack
+### 6.1. Printing the Entire Context Stack
 
 ```java
 private static void printContext(JsonParser parser) throws IOException {
@@ -302,11 +302,11 @@ private static void printContext(JsonParser parser) throws IOException {
 }
 ```
 
-Hàm này hữu ích khi debug cấu trúc lồng nhau. Nó in context hiện tại trước, sau đó lần lượt in context cha cho đến root.
+This helper is useful when debugging nested structures. It prints the current context first, then each parent context up to the root.
 
-### 6.2. Tạo JSON Pointer từ context
+### 6.2. Building a JSON Pointer from Context
 
-Đối với token giá trị hoặc field đang nằm trong một object/array, có thể dựng đường dẫn theo JSON Pointer bằng cách duyệt context stack từ trong ra ngoài. JSON Pointer escape `~` thành `~0` và `/` thành `~1` trong tên property.
+For a value or field token located inside an object/array, you can build a JSON Pointer path by walking the context stack from inside out. JSON Pointer escapes `~` as `~0` and `/` as `~1` in property names.
 
 ```java
 import com.fasterxml.jackson.core.JsonStreamContext;
@@ -338,22 +338,22 @@ private static String currentPath(JsonParser parser) {
 }
 ```
 
-Ví dụ đường dẫn có thể có dạng:
+An example path might look like:
 
 ```text
 #/users/0/name
 ```
 
-Đây là JSON Pointer dạng URI fragment, phù hợp để log hoặc báo lỗi. Khi parser đang ở token bắt đầu của một container rỗng hoặc trước phần tử đầu tiên của array, index có thể chưa đại diện cho phần tử cụ thể; chỉ nên diễn giải path theo trạng thái token hiện tại.
+This is a URI-fragment JSON Pointer, suitable for logging or error reporting. When the parser is at the start token of an empty container or before the first element of an array, the index may not yet represent a specific element; interpret the path according to the current token state.
 
-## 7. Phân biệt token location và current location
+## 7. Distinguishing Token Location and Current Location
 
-Jackson cung cấp hai loại vị trí hữu ích:
+Jackson provides two useful location types:
 
-- `getTokenLocation()`: vị trí bắt đầu của token hiện tại trong nguồn.
-- `getCurrentLocation()`: vị trí hiện tại của parser trong nguồn, thường là điểm parser đã đọc tới sau token hoặc phần dữ liệu đang xử lý.
+- `getTokenLocation()`: the starting position of the current token in the source.
+- `getCurrentLocation()`: the parser's current position in the source, usually the point the parser has read up to after the token or data being processed.
 
-Ví dụ:
+Example:
 
 ```java
 JsonLocation tokenLocation = parser.getTokenLocation();
@@ -372,19 +372,19 @@ System.out.printf(
 );
 ```
 
-`JsonLocation` có thể cung cấp:
+`JsonLocation` can provide:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getLineNr()` | Số dòng |
-| `getColumnNr()` | Số cột |
-| `getCharOffset()` | Offset ký tự nếu nguồn hỗ trợ |
-| `getByteOffset()` | Offset byte nếu nguồn hỗ trợ |
-| `sourceDescription()` | Mô tả nguồn dữ liệu |
+| `getLineNr()` | Line number |
+| `getColumnNr()` | Column number |
+| `getCharOffset()` | Character offset if supported by the source |
+| `getByteOffset()` | Byte offset if supported by the source |
+| `sourceDescription()` | Description of the data source |
 
-Line và column thường được biểu diễn theo cách đếm bắt đầu từ 1. Byte/character offset có thể không có sẵn cho mọi loại nguồn; giá trị không xác định thường được biểu diễn bằng số âm. Vì vậy, không nên giả định parser luôn biết byte offset khi nguồn là Reader hoặc String.
+Line and column numbers are usually 1-based. Byte/character offsets may not be available for all source types; unavailable values are typically represented by negative numbers. Therefore, do not assume the parser always knows the byte offset when the source is a Reader or String.
 
-### 7.1. Báo lỗi cùng vị trí token
+### 7.1. Reporting Errors with Token Location
 
 ```java
 if (token == JsonToken.VALUE_NUMBER_INT) {
@@ -403,19 +403,19 @@ if (token == JsonToken.VALUE_NUMBER_INT) {
 }
 ```
 
-Trong ứng dụng thực tế, nên gắn thêm đường dẫn field hoặc context hiện tại để người dùng biết lỗi xảy ra ở đâu, ví dụ:
+In real-world applications, also include the current field path or context so users know where the error occurred, for example:
 
 ```text
 Invalid value at $["users"][2]["age"], line 8, column 17
 ```
 
-Line/column giúp định vị trong tài liệu; path giúp định vị trong cấu trúc dữ liệu. Kết hợp hai loại thông tin giúp xử lý lỗi dễ hơn.
+Line/column locates the position in the document; path locates the position in the data structure. Combining both makes troubleshooting errors easier.
 
-## 8. Bỏ qua một object hoặc array bằng skipChildren()
+## 8. Skipping an Object or Array with skipChildren()
 
-Khi parser đang ở `START_OBJECT` hoặc `START_ARRAY`, `skipChildren()` bỏ qua toàn bộ nội dung lồng nhau và dừng ở token kết thúc tương ứng.
+When the parser is at `START_OBJECT` or `START_ARRAY`, `skipChildren()` skips all nested content and stops at the matching closing token.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -431,7 +431,7 @@ Ví dụ:
 }
 ```
 
-Nếu ứng dụng chỉ cần `id` và `name`, không cần duyệt mọi token bên trong `debug`:
+If the application only needs `id` and `name`, there is no need to inspect every token inside `debug`:
 
 ```java
 while (parser.nextToken() != null) {
@@ -453,13 +453,13 @@ while (parser.nextToken() != null) {
 }
 ```
 
-Trong ví dụ này, `skipChildren()` giúp bỏ qua nhánh lớn mà không cần tạo object hoặc JsonNode cho nhánh đó. Parser tiếp tục từ sau `END_OBJECT` của nhánh `debug`.
+In this example, `skipChildren()` skips a large branch without creating objects or JsonNodes for it. The parser continues right after `END_OBJECT` of the `debug` branch.
 
-Nếu cần kiểm tra các field con hoặc xác thực chúng, không được skip nhánh đó.
+If you need to inspect or validate child fields, you must not skip that branch.
 
-## 9. Duyệt array lớn mà không giữ toàn bộ dữ liệu trong bộ nhớ
+## 9. Traversing a Large Array Without Holding All Data in Memory
 
-Một trường hợp phổ biến là file JSON chứa một array rất lớn:
+A common case is a JSON file containing a very large array:
 
 ```json
 [
@@ -469,7 +469,7 @@ Một trường hợp phổ biến là file JSON chứa một array rất lớn:
 ]
 ```
 
-Có thể đọc từng phần tử và xử lý ngay:
+You can read each element and process it immediately:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -484,7 +484,7 @@ try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
     while (parser.nextToken() == JsonToken.START_OBJECT) {
         User user = mapper.readValue(parser, User.class);
 
-        // Xử lý từng user rồi giải phóng tham chiếu khi không còn dùng
+        // Process each user and release references when no longer needed
         process(user);
     }
 
@@ -494,21 +494,21 @@ try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
 }
 ```
 
-Ở đây:
+Here:
 
-1. Parser tiến đến `START_ARRAY`.
-2. Mỗi lần `nextToken()`, parser tiến đến object kế tiếp.
-3. `mapper.readValue(parser, User.class)` ánh xạ object hiện tại thành một User.
-4. Ứng dụng xử lý user ngay rồi tiếp tục phần tử tiếp theo.
-5. Khi đến `END_ARRAY`, vòng lặp kết thúc.
+1. The parser advances to `START_ARRAY`.
+2. On each `nextToken()`, the parser moves to the next object.
+3. `mapper.readValue(parser, User.class)` maps the current object into a User.
+4. The application processes the user immediately and moves on to the next element.
+5. When `END_ARRAY` is reached, the loop ends.
 
-Cách này không cần tạo một `List<User>` chứa toàn bộ phần tử. Bộ nhớ chủ yếu phụ thuộc vào một object đang xử lý và trạng thái parser, miễn là ứng dụng không giữ lại mọi object trong `process`.
+This approach avoids creating a `List<User>` containing every element. Memory primarily depends on the single object currently being processed and the parser state, provided the application does not retain every object inside `process`.
 
-Nếu JSON array chứa primitive hoặc cấu trúc khác, cần kiểm tra token tương ứng và xử lý theo kiểu dữ liệu đó.
+If the JSON array contains primitives or other structures, inspect the corresponding token and handle it according to that data type.
 
-## 10. Duyệt array thủ công và đọc một phần object
+## 10. Traversing an Array Manually and Reading Partial Objects
 
-Khi muốn tự kiểm soát từng field, có thể không dùng databind mà đọc token trực tiếp:
+When you want full control over individual fields, instead of using databind you can read tokens directly:
 
 ```java
 try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
@@ -557,28 +557,28 @@ try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
 }
 ```
 
-Đây là cách phù hợp khi schema nhỏ, cần kiểm tra kiểu token nghiêm ngặt hoặc chỉ cần một vài field. Với DTO lớn và ổn định, databind thường dễ bảo trì hơn. Có thể kết hợp streaming parser với `readValue(parser, Type.class)` cho các object con cần ánh xạ đầy đủ.
+This fits when the schema is small, strict token type checks are needed, or only a few fields are required. For large, stable DTOs, databind is usually easier to maintain. You can combine a streaming parser with `readValue(parser, Type.class)` for child objects that need full mapping.
 
-## 11. Phân biệt parser context với object path
+## 11. Distinguishing Parser Context from Object Path
 
-Một số khái niệm dễ nhầm:
+Several concepts are easily confused:
 
-- **Token hiện tại:** loại token mà parser đang đứng tại, ví dụ `VALUE_STRING`.
-- **Current field name:** tên field đang chứa token hiện tại, ví dụ `name`.
-- **Parsing context:** object/array hiện tại và các context cha.
-- **Token location:** vị trí bắt đầu token trong tài liệu.
-- **Current location:** vị trí parser đã đọc tới.
-- **JSON path:** đường dẫn logic từ root tới giá trị, ví dụ `$["users"][0]["name"]`.
+- **Current token:** the token type the parser is currently positioned on, e.g., `VALUE_STRING`.
+- **Current field name:** the field name containing the current token, e.g., `name`.
+- **Parsing context:** the current object/array and its parent contexts.
+- **Token location:** the starting position of the token in the document.
+- **Current location:** the position the parser has read up to.
+- **JSON path:** the logical path from the root to the value, e.g., `$["users"][0]["name"]`.
 
-Không nên dùng line/column thay cho JSON path. Line/column chỉ ra vị trí ký tự trong file, trong khi path chỉ ra vị trí logic trong cấu trúc. Một JSON minified có thể chỉ có một dòng nhưng chứa hàng nghìn field; path lúc đó đặc biệt hữu ích.
+Do not use line/column in place of a JSON path. Line/column points to a character position in the file, whereas a path points to a logical position in the structure. A minified JSON payload might be on a single line yet contain thousands of fields; a path is especially useful in that situation.
 
-## 12. Xử lý lỗi parse và lỗi cấu trúc
+## 12. Handling Parse Errors and Structural Errors
 
-Parser có thể phát sinh lỗi khi JSON sai cú pháp, ví dụ thiếu dấu ngoặc, dấu phẩy sai vị trí hoặc chuỗi không đóng. Jackson thường báo `JsonParseException` cùng vị trí lỗi.
+The parser can raise errors when JSON syntax is invalid, such as missing braces, misplaced commas, or unclosed strings. Jackson typically throws `JsonParseException` along with the error location.
 
-Lỗi ánh xạ khi dùng databind có thể là `JsonMappingException`. Loại exception này có thể chứa path reference để chỉ ra field hoặc index liên quan.
+Mapping errors when using databind can throw `JsonMappingException`. This exception type can contain path references indicating the relevant field or index.
 
-Ví dụ bắt lỗi. Đặt đoạn này trong một method khai báo `throws IOException` để các lỗi I/O không thuộc `JsonProcessingException` được chuyển tiếp lên tầng gọi:
+Example of catching errors. Place this inside a method declared `throws IOException` so I/O errors outside `JsonProcessingException` propagate to the caller:
 
 ```java
 import com.fasterxml.jackson.core.JsonLocation;
@@ -594,7 +594,7 @@ private static void readJson(
 
     try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
         while (parser.nextToken() != null) {
-            // Xử lý token
+            // Process tokens
         }
     } catch (JsonProcessingException ex) {
         JsonLocation location = ex.getLocation();
@@ -613,46 +613,45 @@ private static void readJson(
 }
 ```
 
-Nếu code xử lý token tự ném exception nghiệp vụ, hãy bổ sung path và location từ parser tại nơi phát hiện lỗi. Đừng biến mọi lỗi thành một thông báo chung như "Invalid JSON" nếu cần hỗ trợ người gửi sửa payload.
+If token-processing code throws its own business exceptions, include the path and location from the parser where the error was detected. Do not collapse every error into a generic message like "Invalid JSON" when senders need help fixing payloads.
 
-## 13. Các lưu ý khi làm việc với streaming parser
+## 13. Considerations When Working with the Streaming Parser
 
-**Parser có trạng thái.** Mỗi lần gọi `nextToken()`, `nextValue()`, `nextFieldName()` hoặc `skipChildren()` đều thay đổi vị trí parser. Cần biết rõ token hiện tại trước khi gọi phương thức tiếp theo.
+**The parser is stateful.** Every call to `nextToken()`, `nextValue()`, `nextFieldName()`, or `skipChildren()` changes the parser's position. Know the current token clearly before calling the next method.
 
-**Không gọi getText() cho mọi token.** Các token cấu trúc như START_OBJECT không có giá trị văn bản nghiệp vụ. Hãy kiểm tra token trước khi đọc scalar.
+**Do not call getText() for every token.** Structural tokens like `START_OBJECT` do not have business-meaningful textual values. Check the token before reading a scalar.
 
-**Phân biệt integer và float.** Dùng `VALUE_NUMBER_INT` và `VALUE_NUMBER_FLOAT` nếu hợp đồng yêu cầu kiểu số cụ thể. Không nên ép mọi number sang double nếu cần giữ độ chính xác số nguyên lớn hoặc decimal.
+**Distinguish integer and float.** Use `VALUE_NUMBER_INT` and `VALUE_NUMBER_FLOAT` if the contract requires specific numeric types. Do not coerce all numbers to double when large-integer or decimal precision must be preserved.
 
-**Không bỏ qua nhánh khi vẫn cần kiểm tra nó.** `skipChildren()` rất hữu ích nhưng cũng bỏ qua toàn bộ nội dung con.
+**Do not skip a branch if it still needs inspection.** `skipChildren()` is very useful, but it also bypasses all child content.
 
-**Giữ parser mở trong suốt quá trình đọc.** Không đóng parser trước khi hoàn tất. Khi dùng try-with-resources, đặt toàn bộ vòng lặp bên trong block.
+**Keep the parser open throughout reading.** Do not close the parser before finishing. When using try-with-resources, place the entire loop inside the block.
 
-**Streaming đầu vào không đồng nghĩa với bộ nhớ hằng số cho mọi ứng dụng.** Nếu code thêm mọi bản ghi vào một List hoặc cache toàn bộ kết quả, bộ nhớ vẫn tăng theo kích thước dữ liệu.
+**Streaming input does not mean constant memory for every application.** If code adds every record to a List or caches all results, memory still grows with data size.
 
-**Đặt giới hạn tài nguyên.** Với nguồn không tin cậy, cân nhắc giới hạn độ sâu lồng nhau, độ dài chuỗi, số token, kích thước request và thời gian xử lý theo yêu cầu hệ thống.
+**Set resource limits.** For untrusted sources, consider limiting nesting depth, string length, token counts, request size, and processing time according to system requirements.
 
-## 14. Khi nào nên dùng streaming API?
+## 14. When Should You Use the Streaming API?
 
-| Tình huống | Cách tiếp cận |
+| Scenario | Approach |
 |---|---|
-| JSON nhỏ, schema ổn định | `ObjectMapper.readValue` vào DTO |
-| JSON cần truy vấn linh hoạt | `readTree` thành `JsonNode` |
-| Array rất lớn, xử lý từng bản ghi | `JsonParser` + databind từng phần tử |
-| Chỉ cần một vài field từ tài liệu lớn | Streaming parser và bỏ qua nhánh không cần |
-| Cần báo lỗi chính xác theo vị trí | Streaming parser + parsing context + JsonLocation |
-| Cần kiểm tra token trước khi bind | Streaming parser hoặc `JsonNode` |
+| Small JSON, stable schema | `ObjectMapper.readValue` into DTO |
+| JSON needing flexible querying | `readTree` into `JsonNode` |
+| Very large array, processing record by record | `JsonParser` + per-element databind |
+| Only a few fields needed from a large document | Streaming parser and skip unneeded branches |
+| Exact position-based error reporting needed | Streaming parser + parsing context + JsonLocation |
+| Need to inspect tokens before binding | Streaming parser or `JsonNode` |
 
-Streaming API không phải lúc nào cũng là lựa chọn tốt nhất. Với request nhỏ và DTO rõ ràng, `ObjectMapper` ít mã hơn và dễ bảo trì hơn. Streaming phát huy lợi thế khi cần kiểm soát luồng đọc, giảm dữ liệu trung gian hoặc xử lý cấu trúc rất lớn.
+The Streaming API is not always the best choice. For small requests and clear DTOs, `ObjectMapper` requires less code and is easier to maintain. Streaming shines when you need control over the reading flow, fewer intermediate objects, or processing of very large structures.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- `JsonParser` đọc JSON tuần tự và phát ra `JsonToken`; `nextToken()` di chuyển đến token kế tiếp.
-- `FIELD_NAME` và value là hai token riêng; dùng `currentName()` để lấy tên field.
-- `nextFieldName()` và `nextValue()` giúp viết vòng lặp object ngắn gọn hơn.
-- `skipChildren()` bỏ qua toàn bộ object/array lồng nhau khi không cần xử lý nhánh đó.
-- `getParsingContext()` cung cấp object/array hiện tại, tên field, index và context cha.
-- `getTokenLocation()` chỉ vị trí bắt đầu token; `getCurrentLocation()` chỉ vị trí parser hiện tại.
-- Kết hợp JSON path với line/column để báo lỗi dễ định vị.
-- Có thể dùng `mapper.readValue(parser, Type.class)` để ánh xạ từng object trong array lớn mà không cần giữ toàn bộ danh sách.
-- Streaming chỉ tiết kiệm bộ nhớ nếu ứng dụng xử lý từng phần và không tích lũy toàn bộ kết quả.
-
+- `JsonParser` reads JSON sequentially and emits `JsonToken`; `nextToken()` moves to the next token.
+- `FIELD_NAME` and value are two separate tokens; use `currentName()` to retrieve the field name.
+- `nextFieldName()` and `nextValue()` make object loops more concise.
+- `skipChildren()` skips an entire nested object/array when that branch does not need processing.
+- `getParsingContext()` provides the current object/array, field name, index, and parent context.
+- `getTokenLocation()` indicates the token's start position; `getCurrentLocation()` indicates the parser's current position.
+- Combine JSON path with line/column to make error messages easy to locate.
+- You can use `mapper.readValue(parser, Type.class)` to map each object in a large array without retaining the full list.
+- Streaming saves memory only if the application processes incrementally and does not accumulate all results.

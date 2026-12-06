@@ -1,32 +1,32 @@
-# Chạy ma trận kiểm thử và canary trước khi đổi môi trường thực thi chung
+# Running a test matrix and canary before switching shared execution environments
 
-Một nhóm vận hành dùng Ansible Execution Environment (EE) chung cho nhiều Job Template. Khi cập nhật image này để vá thư viện Python hoặc nâng phiên bản collection, playbook quản lý Linux có thể vẫn chạy tốt, nhưng job Windows lại lỗi WinRM, job thiết bị mạng không nhận đúng module, hoặc workflow production bắt đầu thất bại vì dependency không còn tương thích. **Đổi môi trường thực thi chung là một thay đổi nền tảng có phạm vi ảnh hưởng lớn**, dù không sửa một dòng playbook nào.
+An operations team uses a shared Ansible Execution Environment (EE) across many Job Templates. When updating that image to patch Python libraries or upgrade collection versions, Linux management playbooks may keep running cleanly, yet Windows jobs fail on WinRM, network device jobs fail to resolve modules, or production workflows start failing due to incompatible dependencies. **Replacing a shared execution environment is a platform-level change with a wide blast radius**, even without modifying a single line of playbook code.
 
-Bài thuộc chương **Nâng cấp** của module tự động hóa cấu hình hạ tầng bằng Ansible. Bạn sẽ kết hợp inventory, kết nối, playbook, module, biến Jinja2, roles, collections, Ansible Vault, kiểm tra thay đổi trước khi chạy và quy trình vận hành nhiều máy để thiết kế **ma trận kiểm thử đại diện, triển khai canary có kiểm soát và điều kiện go/no-go trước khi chuyển EE mặc định hoặc EE được dùng chung**.
+This lesson belongs to the **Upgrades** chapter of the Ansible infrastructure configuration automation module. You will combine inventory, connections, playbooks, modules, Jinja2 variables, roles, collections, Ansible Vault, pre-run change checking, and consistent multi-host procedures to design a **representative test matrix, controlled canary deployment, and go/no-go criteria before switching a default or shared EE**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao nâng cấp **EE dùng chung** có thể ảnh hưởng đồng thời nhiều loại automation và nhiều môi trường.
-- Liệt kê những thành phần cần khóa khi so sánh **baseline EE** và **candidate EE**: base image, ansible-core, collections, Python packages, system packages, plugin và registry digest.
-- Lập **ma trận kiểm thử theo workload**, bao phủ Linux/SSH, Windows/WinRM hoặc PSRP, network CLI/API, Vault, roles/collections, delegated tasks, workflow và lịch chạy.
-- Thiết kế kiểm tra từ static validation, smoke test tới integration/post-check ở staging, cùng tiêu chí so sánh trước–sau.
-- Chạy **canary trên một tập Job Template và host thực sự đại diện**, thu bằng chứng rồi quyết định mở rộng hay dừng.
-- Đổi EE được dùng chung một cách có thể kiểm toán, có đường rollback, tránh ảnh hưởng các job đang chạy và các lịch tự động.
-- Nhận biết những «kết quả xanh giả» như chỉ kiểm tra version, chỉ chạy `--syntax-check` hoặc chỉ thử một máy Linux.
+- Explain why upgrading a **shared EE** can simultaneously impact multiple automation types and environments.
+- List the components to lock when comparing a **baseline EE** against a **candidate EE**: base image, `ansible-core`, collections, Python packages, system packages, plugins, and registry digest.
+- Build a **workload-based test matrix** covering Linux/SSH, Windows/WinRM or PSRP, network CLI/API, Vault, roles/collections, delegated tasks, workflows, and schedules.
+- Design layered checks from static validation and smoke tests to staging integration/post-checks, along with before-and-after comparison criteria.
+- Run a **canary across a truly representative set of Job Templates and hosts**, gather evidence, and decide whether to expand or stop.
+- Switch a shared EE in an auditable, rollback-ready manner without disrupting running jobs or automated schedules.
+- Spot "false greens" such as checking only version numbers, running only `--syntax-check`, or testing only one Linux host.
 
-## 2. «Môi trường thực thi chung» là gì?
+## 2. What is a "shared execution environment"?
 
-Trong Ansible, **Execution Environment** thường là một container image chứa runtime chạy automation. Tùy mô hình triển khai, image có thể chứa:
+In Ansible, an **Execution Environment** is typically a container image containing the automation runtime. Depending on the deployment model, the image can contain:
 
-- Phiên bản **ansible-core** và công cụ thực thi liên quan.
-- **Collections** và các plugin/module/connection plugin mà playbook sử dụng.
-- **Python interpreter** trong image và các Python libraries cần cho module hoặc API client chạy ở phía controller/EE.
-- **Thư viện hệ thống, công cụ dòng lệnh và chứng chỉ CA** phục vụ các tác vụ đặc thù.
-- Cấu hình và dependency nền được kiểm soát trong quá trình build.
+- An **`ansible-core`** version and related execution tools.
+- **Collections** and the plugins/modules/connection plugins used by playbooks.
+- A **Python interpreter** inside the image and Python libraries needed by controller/EE-side modules or API clients.
+- **System libraries, CLI utilities, and CA certificates** for specialized tasks.
+- Controlled base configuration and dependencies baked during the build.
 
-Trong AWX hoặc Automation Controller, một EE có thể được chọn tại Job Template, Project, Organization hoặc theo thiết lập/luồng kế thừa tùy phiên bản sản phẩm. **«EE chung»** trong bài là image hoặc cấu hình EE mà **nhiều job cùng phụ thuộc**, không nhất thiết là một container đang chạy duy nhất.
+In AWX or Automation Controller, an EE can be assigned at the Job Template, Project, Organization, or via inheritance/defaults depending on the product version. **"Shared EE"** in this lesson refers to an image or EE definition that **multiple jobs depend on**, not necessarily a single running container.
 
 ~~~text
                 EE: automation-standard:v1
@@ -42,66 +42,66 @@ Trong AWX hoặc Automation Controller, một EE có thể được chọn tại
                        Workflows
                    Staging / Production
 
-             Đề xuất đổi v1 -> v2
+             Proposed swap v1 -> v2
                            |
-                  Phải kiểm tra tác động
-              trên các loại workload liên quan
+                  Must test impact
+              across affected workload types
 ~~~
 
-Đổi tag `automation-standard:v1` thành `v2` không đảm bảo nội dung hai image được định danh hoặc lưu giữ bất biến. Khi có thể, hãy **ghi digest image** cùng với tên repository/tag để phân biệt chính xác bản được kiểm chứng. Khả năng sử dụng image digest, cách kéo image và cấu hình EE cụ thể phụ thuộc runner/Controller/registry đang dùng.
+Changing tag `automation-standard:v1` to `v2` does not guarantee either image's contents are uniquely identified or stored immutably. Whenever possible, **record the image digest** alongside repository/tag to pinpoint the exact verified build. Support for image digests, image pull behavior, and EE configuration depends on your runner/Controller/registry.
 
-### 2.1. Không đồng nhất EE với toàn bộ nền tảng Ansible
+### 2.1. Do not equate the EE with the entire Ansible platform
 
-| Thành phần | Được thay trực tiếp khi đổi EE? | Lưu ý |
+| Component | Replaced directly when swapping EE? | Note |
 | --- | --- | --- |
-| ansible-core trong container | Thường có | Có thể thay đổi module/plugin behavior |
-| Collections trong container | Có nếu image đóng gói chúng | FQCN và dependency cần tương thích |
-| Python và Python packages trong EE | Có | Ảnh hưởng lookup/filter/API client chạy tại controller |
-| System packages/CLI trong EE | Có | Ví dụ SSH client, git, library xác thực |
-| Python trên managed Linux host | **Không tự động** | Module chạy trên host còn phụ thuộc interpreter của host |
-| Windows PowerShell/WinRM service | **Không tự động** | Transport và module phía EE có thể thay đổi |
-| Firmware/router OS | **Không tự động** | Collection mới có thể đổi hỗ trợ và hành vi |
-| Inventory/host vars | **Không tự động** | Vẫn là đầu vào cần giữ khi so sánh |
-| Credentials/Vault IDs | **Không tự động** | EE mới phải còn sử dụng được cơ chế cấp secret |
-| Git playbooks/roles | **Không tự động** | Không đổi code giữa baseline và candidate khi benchmark |
-| Controller/AWX server version | **Không tự động** | EE compatibility với platform phải được kiểm tra |
+| `ansible-core` inside container | Usually yes | Can change module/plugin behavior |
+| Collections inside container | Yes if packaged in image | FQCNs and dependencies must align |
+| Python and Python packages in EE | Yes | Affects controller-side lookups/filters/API clients |
+| System packages/CLI tools in EE | Yes | E.g., SSH client, git, auth libraries |
+| Python on managed Linux host | **Not automatically** | Host-side modules still rely on host interpreter |
+| Windows PowerShell/WinRM service | **Not automatically** | EE-side transport and modules may change |
+| Firmware/router OS | **Not automatically** | New collections may alter support and behavior |
+| Inventory/host vars | **Not automatically** | Inputs to keep constant during comparisons |
+| Credentials/Vault IDs | **Not automatically** | New EE must still work with secret injection |
+| Git playbooks/roles | **Not automatically** | Do not alter code between baseline and candidate benchmarks |
+| Controller/AWX server version | **Not automatically** | EE compatibility with platform must be verified |
 
-Khi một job thất bại sau đổi EE, không được kết luận ngay «ansible-core mới bị lỗi». Thay đổi có thể nằm ở collection, Python library, bản OpenSSH, chứng chỉ CA, policy image, hoặc cách EE mới được runner khởi tạo.
+When a job fails after switching EEs, do not immediately conclude "new `ansible-core` is broken". The change could lie in a collection, Python library, OpenSSH version, CA certificate, image policy, or how the runner starts the new EE.
 
-## 3. Vì sao không đổi EE mặc định ngay?
+## 3. Why not switch the default EE immediately?
 
-Việc thay EE dùng chung có **blast radius** rộng vì nó tác động gián tiếp đến những job vốn không thuộc thay đổi hiện tại.
+Swapping a shared EE carries a wide **blast radius** because it indirectly affects jobs outside the current change's direct goal.
 
-| Tình huống | Hệ quả có thể xảy ra |
+| Situation | Potential consequence |
 | --- | --- |
-| Collection network bị nâng major version | Module/resource behavior, kết nối CLI hoặc facts khác |
-| Thư viện Python bị thay đổi | Cloud/API lookup và plugin tùy biến không import được |
-| Python mới không tương thích filter tự viết | Template Jinja2 trả kết quả khác hoặc lỗi |
-| SSH client/cipher/CA trong image đổi | Host key/authentication hoặc HTTPS requests thất bại |
-| EE thiếu package hệ thống trước đây có | Một task chạy CLI bên trong EE báo `command not found` |
-| Chọn image mới làm EE mặc định cho nhiều job | Các lịch chạy production có thể đổi runtime bất ngờ |
-| Registry không cho execution node kéo image | Job chưa tới bước thực thi playbook đã thất bại |
-| Nhiều automation cùng thử canary vào một hệ thống | Tạo tải, lock, race condition hoặc drift |
+| Network collection receives a major upgrade | Module/resource behavior, CLI connection, or facts differ |
+| Python library changed | Cloud/API lookups and custom plugins fail to import |
+| Newer Python breaks custom filters | Jinja2 templates return wrong output or fail |
+| SSH client/ciphers/CAs in image changed | Host-key/authentication or HTTPS requests fail |
+| EE lacks a previously present system package | A CLI task inside EE fails with `command not found` |
+| New image set as default EE for many jobs | Production schedules unexpectedly shift runtime |
+| Registry blocks execution nodes from pulling image | Jobs fail before playbook execution even starts |
+| Multiple automations canary the same target system | Creates load, locks, race conditions, or drift |
 
-Mục tiêu không chỉ là **image mới có chạy được hay không**. Ta cần chứng minh **các hành vi quan trọng của tập automation bị ảnh hưởng vẫn đúng**, trong điều kiện đủ tương đương với vận hành thật.
+The objective is not merely **whether the new image boots**. You must prove **critical behaviors across affected automation remain valid** under conditions representative of real operations.
 
-## 4. Khóa và ghi dấu baseline trước khi nâng cấp
+## 4. Locking and recording the baseline before upgrading
 
-Trước khi build candidate, ghi lại **bản đã biết tốt** của EE hiện tại và các đầu vào công việc.
+Before building a candidate, record the **known-good version** of the current EE and job inputs.
 
 ~~~yaml
-# Ví dụ hồ sơ thay đổi; đây là dữ liệu minh họa, không phải cú pháp AWX/AAP import
+# Example change record; illustrative data, not AWX/AAP import syntax
 upgrade_release:
   change_id: CHG-EXAMPLE-204
-  source_commit: "<git-commit-duoc-duyet>"
+  source_commit: "<approved-git-commit>"
   baseline:
-    ee_image: "registry.example.invalid/ansible/standard@sha256:<digest-cu>"
-    ansible_core: "<phien-ban-cu>"
-    collections_lock: "<checksum-file-khoa-phu-thuoc-cu>"
+    ee_image: "registry.example.invalid/ansible/standard@sha256:<old-digest>"
+    ansible_core: "<old-version>"
+    collections_lock: "<old-dependency-lock-checksum>"
   candidate:
-    ee_image: "registry.example.invalid/ansible/standard@sha256:<digest-moi>"
-    ansible_core: "<phien-ban-moi>"
-    collections_lock: "<checksum-file-khoa-phu-thuoc-moi>"
+    ee_image: "registry.example.invalid/ansible/standard@sha256:<new-digest>"
+    ansible_core: "<new-version>"
+    collections_lock: "<new-dependency-lock-checksum>"
   target_scope:
     environment: staging
     job_templates:
@@ -110,11 +110,11 @@ upgrade_release:
       - "Network Audit - Staging"
 ~~~
 
-Đường dẫn image với `<digest-cu>` và `<digest-moi>` là **placeholder**; hãy dùng digest thực đã xác minh từ registry. Không nhập nguyên chuỗi ví dụ này để chạy production. Bản ghi phải có người phụ trách, ngày kiểm thử, điều kiện go/no-go và kế hoạch phục hồi.
+Image paths with `<old-digest>` and `<new-digest>` are **placeholders**; use real digests verified from your registry. Never use literal example strings in production runs. The record must include owner, test date, go/no-go criteria, and recovery plan.
 
-### 4.1. Thu thập phiên bản từ chính EE
+### 4.1. Capturing versions from inside the EE itself
 
-Một bộ lệnh chỉ đọc khi đã vào đúng EE/runner được phép:
+Read-only command set run inside the authorized EE/runner:
 
 ~~~bash
 ansible --version
@@ -123,88 +123,88 @@ python -V
 python -m pip list --format=freeze
 ~~~
 
-Với image dùng Python interpreter khác tên `python`, phải chọn interpreter đã được xác minh trong EE. Danh sách package chỉ cho thấy **trạng thái hiện tại của container**, không chứng minh image đã được build tái hiện đầy đủ. Nên kết hợp build manifest, registry digest và dependency lock/test evidence.
+For images using a Python binary named differently from `python`, choose the verified interpreter inside the EE. A package list only reflects **current container state**, not proof of a fully reproducible build. Combine it with build manifests, registry digests, and dependency lock/test evidence.
 
-### 4.2. Khoanh vùng những job đang dùng EE cũ
+### 4.2. Identifying jobs currently using the old EE
 
-Kiểm kê trong AWX/Automation Controller hoặc nền tảng chạy job:
+Inventory within AWX/Automation Controller or your job runner:
 
-- Những **Job Template** nào trỏ trực tiếp tới EE cũ?
-- Có Project/Organization/template nào **kế thừa** EE mặc định từ cấu hình khác?
-- Các **Workflow Job Template** nối job nào với nhau?
-- Có **Schedules**, webhooks, CI triggers hoặc rulebook nào có thể tự khởi chạy trong cửa sổ đổi EE?
-- Có **execution node/instance group** nào khác vùng mạng, OS hoặc chính sách pull registry?
-- Các job nào cần **Secret/Vault ID**, custom plugin, chứng chỉ hoặc proxy?
-- Có job nào **đang chạy** hay nằm trong queue khi định đổi cấu hình chung?
+- Which **Job Templates** point directly to the old EE?
+- Do any Projects/Organizations/templates **inherit** a default EE from another setting?
+- Which **Workflow Job Templates** chain those jobs together?
+- Can any **Schedules**, webhooks, CI triggers, or rulebooks fire automatically during the EE swap window?
+- Do any **execution nodes/instance groups** sit in different network zones, OSes, or registry pull policies?
+- Which jobs require **Secret/Vault IDs**, custom plugins, certificates, or proxies?
+- Are any jobs **currently running** or queued when changing the shared configuration?
 
-Một bảng phụ thuộc giúp tránh bỏ sót:
+A dependency table prevents blind spots:
 
-| Job/Workflow | Môi trường | EE hiện tại | Kết nối | Quyền & bí mật | Mức rủi ro |
+| Job/Workflow | Environment | Current EE | Connection | Permissions & secrets | Risk level |
 | --- | --- | --- | --- | --- | --- |
-| Configure Linux | Staging/Prod | Shared EE | SSH + `become` | Machine Credential, Vault | Cao khi thay production |
-| Patch Windows | Staging/Prod | Shared EE | WinRM/PSRP | Windows Credential | Cao |
-| Network Audit | Staging/Prod | Shared EE | network_cli/API | Network Credential | Trung bình/cao |
-| Cloud Inventory Sync | Chung | Shared EE hoặc process riêng | Cloud API | Cloud Credential | Có thể ảnh hưởng host scope |
-| Daily Read-only Verify | Chung | Shared EE | SSH/HTTPS | Quyền đọc | Ảnh hưởng monitoring |
+| Configure Linux | Staging/Prod | Shared EE | SSH + `become` | Machine Credential, Vault | High when changing prod |
+| Patch Windows | Staging/Prod | Shared EE | WinRM/PSRP | Windows Credential | High |
+| Network Audit | Staging/Prod | Shared EE | `network_cli`/API | Network Credential | Medium/high |
+| Cloud Inventory Sync | Shared | Shared EE or separate process | Cloud API | Cloud Credential | Can alter host scope |
+| Daily Read-only Verify | Shared | Shared EE | SSH/HTTPS | Read permissions | Affects monitoring |
 
-**Không được giả định inventory sync dùng cùng EE với playbook**, vì cơ chế chạy các công việc nội bộ hoặc plugin có thể khác theo phiên bản Controller/AWX. Phải xác minh job execution path thực tế.
+**Do not assume inventory sync uses the same EE as playbooks**, as internal job or plugin execution mechanics vary across Controller/AWX versions. Verify the actual job execution path.
 
-## 5. Xây ma trận kiểm thử theo loại workload
+## 5. Building a workload-based test matrix
 
-Ma trận kiểm thử (*test matrix*) không phải chạy cùng một lệnh ping trên nhiều host. Nó phải chọn **những tổ hợp đại diện về loại công việc, kết nối, dependency, quyền và đường thực thi**.
+A *test matrix* is not running the same ping command across many hosts. It must select **representative combinations of workload type, transport, dependencies, permissions, and execution paths**.
 
-### 5.1. Ma trận kiểm thử tối thiểu
+### 5.1. Minimum test matrix
 
-| Nhóm kiểm thử | Điều kiện đại diện | Phép thử chính | Điều kiện PASS |
+| Test group | Representative condition | Core test | PASS criterion |
 | --- | --- | --- | --- |
-| **Linux SSH** | Ít nhất một distro/OS version điển hình, sudo/no-sudo | `ping` Ansible, facts cần dùng, `become`, template/copy | Kết nối và module tương thích, hậu kiểm đạt |
-| **Windows** | WinRM hoặc PSRP, account/quyền thực | `win_ping`, facts/registry/service phù hợp | Không lỗi transport/PowerShell/module |
-| **Network** | Các platform được vận hành, network_cli/HTTPAPI/NETCONF | Lệnh `show` và structured facts đọc-only | Kết nối ổn định, dữ liệu parse đúng |
-| **Cloud/API** | Credential/region/API version đại diện | Một API read-only và plugin lookup/inventory | Không lỗi TLS/import/rate-limit, schema đúng |
-| **Jinja2/filter/lookup** | Template và custom plugin quan trọng | Render với bộ biến cố định và so output | Không sai biệt ngoài thay đổi được duyệt |
-| **Roles/Collections** | Role có dependency, modules FQCN | Load role, module resolution, run chức năng | Không lỗi import/parameters/deprecation chặn |
-| **Vault/Secrets** | Vault ID và credential thật ở môi trường test | Giải mã biến và thực hiện task không lộ secret | Đúng quyền, không lộ dữ liệu vào log |
-| **Delegated tasks** | `delegate_to: localhost`, HTTP/API từ EE | Probe qua CA/proxy/registry phù hợp | API/TLS đạt từ đúng execution node |
-| **Workflow & approvals** | Staging apply → verify → approval | Chạy nhánh PASS/FAIL và quyền | Dừng đúng khi lỗi; không bỏ qua gate |
-| **Schedules & API launch** | Một schedule hoặc CI trigger lab | Launch, poll Job ID, đối chiếu kết quả | Không thay đổi hành vi quyền/API |
-| **Concurrency/scale** | Nhiều host, forks/serial/strategy đại diện | Benchmark nhỏ có kiểm soát | Không tăng lỗi; thời gian trong ngưỡng |
-| **Failure/rollback** | Một job gây lỗi có kiểm soát trong lab | Xác nhận fail/stop/recovery | Không tiếp tục production ngoài ý muốn |
+| **Linux SSH** | At least one typical distro/OS version, sudo/no-sudo | Ansible `ping`, required facts, `become`, template/copy | Connectivity and modules compatible, post-checks pass |
+| **Windows** | WinRM or PSRP, realistic account/rights | `win_ping`, relevant facts/registry/services | No transport/PowerShell/module failures |
+| **Network** | Operated platforms, `network_cli`/HTTPAPI/NETCONF | `show` commands and read-only structured facts | Stable connection, data parsed cleanly |
+| **Cloud/API** | Representative credentials/region/API version | One read-only API call and lookup/inventory plugin | No TLS/import/rate-limit errors, valid schema |
+| **Jinja2/filters/lookups** | Critical templates and custom plugins | Render with fixed variable fixtures and diff output | No unapproved differences |
+| **Roles/Collections** | Roles with dependencies, FQCN modules | Role load, module resolution, functional run | No blocking import/parameter/deprecation errors |
+| **Vault/Secrets** | Vault IDs and real credentials in test env | Decrypt vars and execute tasks without leaking secrets | Proper permissions, no secret exposure in logs |
+| **Delegated tasks** | `delegate_to: localhost`, HTTP/API from EE | Probe via proper CA/proxy/registry | API/TLS succeeds from the exact execution node |
+| **Workflow & approvals** | Staging apply → verify → approval | Exercise PASS/FAIL branches and permissions | Stops properly on failure; never bypasses gates |
+| **Schedules & API launch** | One lab schedule or CI trigger | Launch, poll Job ID, compare outcome | No regressions in permissions/API behavior |
+| **Concurrency/scale** | Representative host count, forks/serial/strategy | Small controlled benchmark | No error spike; duration within threshold |
+| **Failure/rollback** | Controlled failing job in lab | Confirm fail/stop/recovery | Does not continue into production unintentionally |
 
-**Tối thiểu phải chọn từng nhánh có rủi ro cao**, không nhất thiết chạy tích Descartes mọi tổ hợp. Nếu hệ thống có hàng trăm job, dùng phân nhóm theo **kiểu runtime/connection/plugin và tác động nghiệp vụ** để chọn tập đại diện, rồi bao phủ thêm các ngoại lệ có dependency hiếm.
+**At minimum cover every high-risk branch**, without necessarily taking a Cartesian product of every combination. For hundreds of jobs, group by **runtime/connection/plugin type and business impact** to choose a representative set, plus exceptions carrying rare dependencies.
 
-### 5.2. Các chiều cần kết hợp
+### 5.2. Dimensions to combine
 
 ~~~text
 Test cases
-  = Kiểu kết nối / nền tảng
-  × Phiên bản host/API đại diện
-  × Loại công việc và module đặc thù
-  × Runtime/EE và credential path
-  × Môi trường và mức độ rủi ro
+  = Connection type / platform
+  × Representative host / API version
+  × Workload type and specialized modules
+  × Runtime / EE and credential path
+  × Environment and risk level
 ~~~
 
-Trong thực tế, dùng **risk-based coverage** thay cho chạy hết mọi tổ hợp. Ví dụ, một job mạng đọc cấu hình có thể cần ít thao tác hơn một playbook thay ACL hoặc routing, nhưng vẫn phải kiểm tra transport, collection và parser với đúng platform.
+In practice, use **risk-based coverage** instead of testing every permutation. For instance, a read-only network config job may need fewer operations than a playbook modifying ACLs or routing, yet still must verify transport, collection, and parser against the right platform.
 
-## 6. Phân tầng kiểm thử: từ tĩnh đến chức năng
+## 6. Layering tests: from static to functional
 
-Ma trận nên chạy theo nhiều tầng, giúp lỗi rẻ được phát hiện trước khi đến môi trường rủi ro cao.
+Run the matrix in tiers so cheap defects are caught before touching high-risk environments.
 
-| Tầng | Mục tiêu | Ví dụ | Chưa chứng minh được |
+| Tier | Goal | Examples | What it does NOT prove |
 | --- | --- | --- | --- |
-| **T0 – Build & provenance** | Image build và truy xuất được, dependency được nhận dạng | Digest, scan, danh sách collections | Playbook tương thích runtime |
-| **T1 – Static** | Parsing/import/cấu trúc hợp lệ | YAML lint, `ansible-lint`, `--syntax-check` | SSH/WinRM/network và nghiệp vụ |
-| **T2 – Unit-ish / render** | Custom filter/lookup và template chạy đúng | Render với biến fixture, `assert` | Các máy đích hoạt động |
-| **T3 – Connectivity & smoke** | Transport và module cốt lõi hoạt động | `ping`, `win_ping`, `ios_command` | Thay cấu hình thật và dịch vụ khỏe |
-| **T4 – Staging apply** | Cấu hình được áp dụng trên môi trường thử nghiệm | Role/playbook thật, handler, restart được kiểm soát | Production không có drift/khác biệt |
-| **T5 – Post-check** | Hành vi dịch vụ/network đúng | Service, port, API, TLS, version, routes | Mọi workload chưa được chọn test |
-| **T6 – Canary production** | Kiểm tra tại một phạm vi production giới hạn | One template/host/batch được phép | Tất cả template/môi trường đã an toàn |
-| **T7 – Gradual rollout** | Mở rộng theo từng nhóm, giám sát | Thêm template/team/site, so dashboard | Không có lỗi tương lai |
+| **T0 – Build & provenance** | Image builds cleanly and is traceable; deps identified | Digest, scans, collection listing | Playbook runtime compatibility |
+| **T1 – Static** | Valid parsing/imports/structure | YAML lint, `ansible-lint`, `--syntax-check` | SSH/WinRM/network and business logic |
+| **T2 – Unit-like / render** | Custom filters/lookups and templates render properly | Render with fixture vars, `assert` | Target hosts function properly |
+| **T3 – Connectivity & smoke** | Transport and core modules operate | `ping`, `win_ping`, `ios_command` | Real config changes and healthy services |
+| **T4 – Staging apply** | Configurations applied in test environment | Real roles/playbooks, handlers, controlled restarts | Production lacks drift/differences |
+| **T5 – Post-check** | Service/network behavior is healthy | Services, ports, APIs, TLS, versions, routes | Untested workloads are safe |
+| **T6 – Production canary** | Verification in bounded production scope | Single approved template/host/batch | All templates/environments are safe |
+| **T7 – Gradual rollout** | Expand by group while monitoring | Add templates/teams/sites, compare dashboards | Zero future defects |
 
-Các tầng T4–T7 **phải được triển khai thật trong phạm vi được phép**, không thể thay bằng một lượt `--check`. Check mode có thể không dự báo đúng module thay đổi package, khởi động dịch vụ, công cụ mạng hoặc plugin tùy biến.
+Tiers T4–T7 **must execute for real within authorized scope**; they cannot be replaced by `--check`. Check mode cannot reliably predict modules altering packages, starting services, network utilities, or custom plugins.
 
-### 6.1. T1: kiểm tra tĩnh với candidate EE
+### 6.1. T1: static checks inside candidate EE
 
-Ví dụ lệnh chạy **bên trong candidate EE** hoặc runner đã gắn candidate image:
+Example commands run **inside the candidate EE** or a runner attached to the candidate image:
 
 ~~~bash
 ansible --version
@@ -217,11 +217,11 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --syntax-check
 ~~~
 
-Nếu dùng `ansible-lint`, công cụ phải được cài trong môi trường kiểm thử đã khóa, hoặc dùng một job lint riêng với version và dependency được kiểm soát. Việc `ansible-doc` tìm thấy module chỉ chứng minh module **được phân giải**, không xác nhận runtime trên đích.
+If using `ansible-lint`, ensure it is installed in a locked test environment or run a separate lint job with controlled versions and dependencies. `ansible-doc` finding a module only proves it **resolves**, not that it works against live targets.
 
-### 6.2. T2: kiểm tra compatibility của template/Jinja2
+### 6.2. T2: template/Jinja2 compatibility tests
 
-Khi EE nâng Python/Jinja2 hoặc collection có custom filters, một template có thể render khác dù không lỗi cú pháp.
+When an EE bumps Python/Jinja2 or a collection updates custom filters, templates can render differently without raising syntax errors.
 
 ~~~jinja2
 # templates/widget.ini.j2
@@ -231,20 +231,20 @@ upstream={{ widget_upstream }}
 environment={{ deploy_environment }}
 ~~~
 
-Trong test, chuẩn bị **cùng bộ biến fixture** ở baseline và candidate rồi so:
+In tests, supply the **exact same fixture variables** to baseline and candidate, then compare:
 
-- Kết quả render có đúng key và value không?
-- Có thay thứ tự cấu hình/whitespace ngoài dự kiến không?
-- Custom lookup/filter có load được trên Python mới không?
-- Giá trị secret có được che khi ghi log/diff không?
+- Do rendered outputs match expected keys and values?
+- Did config ordering or whitespace shift unexpectedly?
+- Do custom lookups/filters load on the new Python?
+- Are secret values masked in logs/diffs?
 
-Không thay biến production vào template rồi in toàn bộ kết quả lên artifact công khai. Nếu output chứa secret, so checksum/thuộc tính có kiểm soát hoặc làm kiểm thử trong vùng log được bảo vệ.
+Never plug production variables into templates and dump the entire output to public artifacts. If output contains secrets, compare controlled checksums/properties or test inside protected log boundaries.
 
-## 7. Ví dụ playbook smoke test theo ba nhóm nền tảng
+## 7. Smoke test playbook examples across three platform groups
 
-Các ví dụ dưới đây **chỉ đọc/kiểm tra**, dành cho lab hoặc staging được cho phép. Không chạy trên hostname ví dụ vì chúng không phải máy thật.
+The examples below are **read-only/verification**, intended for authorized labs or staging. Never run them against example hostnames, as those are not real machines.
 
-### 7.1. Inventory mẫu
+### 7.1. Sample inventory
 
 ~~~yaml
 # inventories/staging/hosts.yml
@@ -267,7 +267,7 @@ all:
         ansible_connection: ansible.builtin.psrp
         ansible_user: test_automation
         ansible_psrp_protocol: https
-        # TLS, credential và cert validation theo chính sách lab.
+        # TLS, credentials, and cert validation per lab policy.
 
     ee_network_probe:
       hosts:
@@ -279,11 +279,11 @@ all:
         ansible_user: network_audit
 ~~~
 
-Các địa chỉ `192.0.2.0/24` và domain `.invalid` chỉ là placeholder của tài liệu. `psrp` cần kết nối PowerShell Remoting/PSRP đã được cấu hình và thư viện controller phù hợp; nếu tổ chức dùng `winrm`, phải thử đúng transport thực tế thay vì giả định `psrp` có thể thay thế không khác biệt.
+`192.0.2.0/24` addresses and `.invalid` domains are documentation placeholders only. `psrp` requires configured PowerShell Remoting/PSRP and appropriate controller libraries; if your organization uses `winrm`, test that exact transport instead of assuming `psrp` is interchangeable.
 
-**Không lưu** `ansible_password`, `ansible_become_password` hoặc token Vault plaintext trong repo. Trong AWX/Controller, gắn credential staging được cấp bởi cơ chế của nền tảng; trong CLI, lấy secret từ Vault/secret manager phù hợp.
+**Never store** `ansible_password`, `ansible_become_password`, or plaintext Vault tokens in the repo. In AWX/Controller, attach platform-managed staging credentials; in CLI, pull secrets from Vault or an appropriate secret manager.
 
-### 7.2. Playbook Linux: SSH và Python
+### 7.2. Linux playbook: SSH and Python
 
 ~~~yaml
 # playbooks/ee-smoke-linux.yml
@@ -293,25 +293,25 @@ Các địa chỉ `192.0.2.0/24` và domain `.invalid` chỉ là placeholder c�
   gather_facts: false
 
   tasks:
-    - name: Xác nhận Ansible module chạy qua SSH
+    - name: Confirm Ansible module runs over SSH
       ansible.builtin.ping:
       changed_when: false
 
-    - name: Đọc facts nhỏ cần thiết
+    - name: Read minimal required facts
       ansible.builtin.setup:
         gather_subset:
           - min
 
-    - name: Xác nhận thông tin hệ điều hành có mặt
+    - name: Verify OS info is present
       ansible.builtin.assert:
         that:
           - ansible_facts.distribution is defined
           - (ansible_facts.distribution | length) > 0
 ~~~
 
-`ansible.builtin.ping` không phải ICMP; nó kiểm tra khả năng chạy Python module trên managed Linux host qua connection. Nếu nâng Python trong EE mà Linux host không có interpreter phù hợp thì việc lỗi module cần được phân tích ở đúng phía controller/managed node.
+`ansible.builtin.ping` is not ICMP; it checks Python module execution on the managed Linux host over the connection. If Python in the EE is upgraded while Linux hosts lack a compatible interpreter, diagnose the failure at the proper controller vs. managed-node boundary.
 
-### 7.3. Playbook Windows: PSRP/WinRM và module Windows
+### 7.3. Windows playbook: PSRP/WinRM and Windows modules
 
 ~~~yaml
 # playbooks/ee-smoke-windows.yml
@@ -321,24 +321,24 @@ Các địa chỉ `192.0.2.0/24` và domain `.invalid` chỉ là placeholder c�
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra khả năng chạy module Windows
+    - name: Check Windows module execution
       ansible.windows.win_ping:
 
-    - name: Đọc thông tin dịch vụ WinRM
+    - name: Read WinRM service status
       ansible.windows.win_service_info:
         name: WinRM
       register: winrm_info
 
-    - name: Xác nhận service WinRM tồn tại
+    - name: Confirm WinRM service exists
       ansible.builtin.assert:
         that:
           - winrm_info.exists | bool
-        fail_msg: "Không thể xác minh WinRM service"
+        fail_msg: "Could not verify WinRM service"
 ~~~
 
-Không cần chạy `ansible.builtin.ping` Python dành cho Linux để đánh giá Windows. Job này thử connection plugin và module `ansible.windows`; còn production có thể dùng các task registry, package hoặc DSC riêng nên phải có test chức năng khác đại diện.
+Do not run Linux Python `ansible.builtin.ping` to evaluate Windows. This job tests connection plugins and `ansible.windows` modules; production likely also uses registry, package, or DSC tasks, requiring corresponding functional tests.
 
-### 7.4. Playbook network: CLI read-only
+### 7.4. Network playbook: read-only CLI
 
 ~~~yaml
 # playbooks/ee-smoke-network.yml
@@ -348,40 +348,40 @@ Không cần chạy `ansible.builtin.ping` Python dành cho Linux để đánh g
   gather_facts: false
 
   tasks:
-    - name: Đọc phiên bản IOS theo CLI được thiết bị hỗ trợ
+    - name: Read IOS version via device-supported CLI
       cisco.ios.ios_command:
         commands:
           - show version
       register: version_output
 
-    - name: Xác nhận CLI trả dữ liệu
+    - name: Confirm CLI returned data
       ansible.builtin.assert:
         that:
           - (version_output.stdout | length) > 0
           - (version_output.stdout[0] | length) > 0
 ~~~
 
-Mẫu dành cho Cisco IOS/IOS XE với `cisco.ios` và transport đã cấu hình. Nó **không** xác nhận mọi resource module, routing protocol hoặc cấu hình ghi hoạt động; các workload mạng thực tế phải có test đại diện theo vendor và phiên bản OS đang dùng.
+This sample targets Cisco IOS/IOS XE with `cisco.ios` and configured transport. It **does not** verify every resource module, routing protocol, or config-writing task; real network workloads need representative tests per vendor and OS version in use.
 
-### 7.5. Tại sao ba smoke test chưa đủ?
+### 7.5. Why three smoke tests are not enough
 
-Chúng xác nhận một phần các **đường thực thi quan trọng** nhưng chưa thử:
+They verify part of the **critical execution paths**, yet leave untested:
 
-- `become`/sudo hoặc quyền trên các host thực sự cần privilege escalation.
-- Windows authentication dùng certificate/Kerberos/NTLM theo môi trường thực.
-- Playbook Linux cần package manager và handler thay đổi service.
-- Network resource modules ghi cấu hình, commit/rollback và parser/facts đặc thù.
-- Cloud plugins, secret integrations, external API, custom filters/callbacks.
-- Workflows và schedules chạy qua AWX/Controller từ execution nodes ở từng site.
+- `become`/sudo or privileges on hosts truly needing privilege escalation.
+- Windows authentication using certificates/Kerberos/NTLM in the real environment.
+- Linux playbooks needing package managers and service-restarting handlers.
+- Network resource modules writing config, commit/rollback, and vendor-specific parsers/facts.
+- Cloud plugins, secret integrations, external APIs, and custom filters/callbacks.
+- Workflows and schedules running through AWX/Controller from site-specific execution nodes.
 
-Vì vậy phải mở rộng T3/T4 từ **danh sách workload thực tế**, không chọn ba ví dụ mẫu làm dấu xác nhận toàn bộ hệ thống.
+Therefore expand T3/T4 from your **actual workload inventory**, never treating three sample playbooks as sign-off for the entire system.
 
-## 8. Kiểm tra roles, collections và dependency trước khi thay runtime
+## 8. Checking roles, collections, and dependencies before swapping runtimes
 
 ### 8.1. Lock collection versions
 
 ~~~yaml
-# requirements.yml - ví dụ version có chủ đích cho một dự án lab
+# requirements.yml - illustrative version constraints for a lab project
 ---
 collections:
   - name: ansible.posix
@@ -394,30 +394,30 @@ collections:
     version: ">=6.0.0,<11.0.0"
 ~~~
 
-Đây là **ví dụ về ràng buộc phạm vi**, không phải một bộ phiên bản đã được xác nhận tương thích với nhau hoặc với release hiện tại. Với EE dùng chung cần **chọn phiên bản cụ thể đã kiểm thử** và lưu danh sách phiên bản/digest thực tế. Ràng buộc dạng khoảng có thể resolve sang release mới giữa hai lần build, nên không được coi là lock tuyệt đối.
+These are **range-constraint examples**, not a set of versions verified compatible with one another or current releases. For shared EEs, **choose exact tested versions** and record the actual version/digest list. Version ranges can resolve to newer releases between builds and do not provide an absolute lock.
 
-Nội dung cần đối chiếu khi nâng:
+Items to verify when upgrading:
 
-1. Mức tương thích **ansible-core ↔ collection** theo tài liệu của từng collection.
-2. Python version và thư viện phụ thuộc ở phía **controller/EE**; Python trên host Linux cũng cần đáp ứng yêu cầu module.
-3. Các tham số module đã bị deprecated/removed, tên plugin và output fields có thay đổi không.
-4. Custom role, filters, lookup, connection plugins và callback của tổ chức có dùng API nội bộ không ổn định hay không.
-5. Thay đổi return schema có thể khiến `when`, `until` hoặc `assert` đánh giá khác.
+1. **`ansible-core` ↔ collection** compatibility per each collection's documentation.
+2. Python version and dependent libraries on the **controller/EE**; Python on Linux hosts must also meet module requirements.
+3. Deprecated/removed module parameters, plugin names, and changed output fields.
+4. Whether internal roles, filters, lookups, connection plugins, or callbacks rely on unstable internal APIs.
+5. Return schema changes that could alter `when`, `until`, or `assert` evaluation.
 
-### 8.2. Không chỉ dựa vào warning
+### 8.2. Do not rely only on warnings
 
-Không phải mọi thay đổi hành vi đều báo warning, và warning có thể chỉ xuất hiện khi chạy nhánh task đặc thù. Vì vậy:
+Not every behavioral change emits a warning, and warnings may only trigger along specific task branches. Therefore:
 
-- Kiểm tra changelog/porting guide phù hợp với **phiên bản thực tế đã chọn**.
-- Chạy test với đầu vào và điều kiện tạo ra những nhánh code quan trọng, không chỉ syntax.
-- So sánh output từ baseline/candidate ở các trường **có ý nghĩa**, không diff toàn bộ log theo byte (timestamp và thứ tự có thể khác).
+- Read changelogs/porting guides for the **exact chosen versions**.
+- Run tests with inputs and conditions exercising critical code branches, not just syntax.
+- Compare baseline/candidate outputs across **meaningful fields**, rather than byte-for-byte full log diffs (timestamps and ordering can vary).
 
-## 9. Xây candidate EE mà không làm thay đổi shared EE hiện tại
+## 9. Building a candidate EE without altering the active shared EE
 
-Mẫu `execution-environment.yml` của **ansible-builder 3** ở mức tối thiểu:
+Minimal **`ansible-builder` 3** `execution-environment.yml` template:
 
 ~~~yaml
-# execution-environment.yml - minh họa, phải chọn base image được hỗ trợ
+# execution-environment.yml - illustrative; choose a supported base image
 ---
 version: 3
 images:
@@ -429,27 +429,27 @@ dependencies:
   system: bindep.txt
 ~~~
 
-Các file dependency trên là **đầu vào cần có của quy trình build thực**, không phải file đã được tạo trong bài học này. Đường dẫn image base là placeholder. Mẫu chỉ minh họa cách gom dependency; muốn build có tính tái hiện, phải khóa base image/digest, version `ansible-builder`, các collection và package được resolve. Một số tổ chức dùng base image đã có ansible-core, những tổ chức khác cài riêng; xác nhận **phiên bản ansible-core cuối cùng trong image** thay vì suy từ tên tag base.
+The dependency files above are **required inputs of a real build workflow**, not files created in this lesson. The base image path is a placeholder. This sample illustrates bundling dependencies; for reproducible builds, lock the base image/digest, `ansible-builder` version, resolved collections, and packages. Some organizations use base images with `ansible-core` preinstalled while others install it explicitly; verify the **final `ansible-core` version inside the image** rather than inferring from the base tag name.
 
 ~~~bash
-# Ví dụ build trên runner/lab đã được cấp quyền và có đầy đủ file dependency
+# Build example on an authorized runner/lab with all dependency files present
 ansible-builder build -f execution-environment.yml \
   -t registry.example.invalid/ee/automation-candidate:test
 ~~~
 
-Sau build:
+After building:
 
-1. Kiểm tra `ansible --version`, collections và Python dependencies **bên trong image mới**.
-2. Quét lỗ hổng, nguồn gốc và chính sách ký/registry theo tiêu chuẩn tổ chức.
-3. Push image vào registry thử nghiệm được phép; kiểm tra execution nodes có quyền pull.
-4. Ghi **image digest** của candidate làm định danh kiểm thử.
-5. **Không push đè tag/digest hiện đang được dùng cho production** và không đổi EE mặc định ở bước này.
+1. Inspect `ansible --version`, collections, and Python dependencies **inside the new image**.
+2. Scan for vulnerabilities, provenance, and signing/registry policy compliance per organizational standards.
+3. Push the image to an approved test registry; confirm execution nodes can pull it.
+4. Record the candidate's **image digest** as the test identifier.
+5. **Do not overwrite tags/digests currently serving production**, and do not swap the default EE at this step.
 
-**Quan trọng:** thay image không tương đương thay một process đang chạy tại chỗ. Các job mới có thể chạy bằng image khác; job đang chạy, job đã queue và lịch scheduled cần được xác minh hành vi theo platform. Không suy đoán job sẽ tự chuyển sang EE mới ngay lập tức hay tự động rollback.
+**Important:** replacing an image is not equivalent to hot-swapping an in-memory process. New jobs may run with a different image; running jobs, queued jobs, and scheduled jobs behave according to the platform. Never assume active jobs immediately switch to the new EE or automatically roll back.
 
-## 10. So sánh baseline và candidate một cách công bằng
+## 10. Comparing baseline and candidate fairly
 
-Để kết luận EE mới tương thích, hai lượt chạy phải dùng **cùng automation content và trạng thái test được kiểm soát**.
+To conclude the new EE is compatible, both runs must use **identical automation content and controlled test state**.
 
 ~~~text
               Git SHA / Inventories / Fixtures
@@ -459,58 +459,58 @@ Sau build:
                   v               v
              Baseline EE     Candidate EE
                   |               |
-           Cùng test matrix / môi trường cho phép
+           Same test matrix / authorized env
                   |               |
                   v               v
-             Kết quả A       Kết quả B
+              Outcome A       Outcome B
                   |               |
                   +-------+-------+
                           |
-              So status / output / thời gian
+              Compare status / output / duration
                           |
                 PASS / FAIL / INVESTIGATE
 ~~~
 
-### 10.1. Những điều phải giữ ổn định
+### 10.1. Constants to keep unchanged
 
-- **Cùng Git commit** của playbook/role/template và cùng định nghĩa test.
-- **Cùng inventory và host scope**; tránh so một host Linux với một host Windows.
-- **Cùng loại credential và quyền**, không tự đổi tài khoản sudo/Admin giữa hai run.
-- **Cùng mục tiêu và dữ liệu kiểm thử**, hoặc reset snapshot trước mỗi lần apply ghi cấu hình.
-- **Cùng concurrency, serial, timeout** nếu chúng không phải biến muốn đánh giá.
-- **Cùng điểm quan sát** đối với HTTP/API, vì runner khác subnet có thể tạo kết quả khác.
+- **Same Git commit** of playbooks/roles/templates and identical test definitions.
+- **Same inventory and host scope**; avoid comparing a Linux host against a Windows host.
+- **Same credential types and privileges**; never swap sudo/Admin accounts between runs.
+- **Same targets and test data**, or reset snapshots before every config-writing apply.
+- **Same concurrency, serial, and timeouts** unless those are the variables under test.
+- **Same observation vantage point** for HTTP/API calls, as runners in different subnets can observe different results.
 
-Nếu thay cả image và playbook giữa hai lượt, bạn có thể không xác định được nguyên nhân sai khác. Nếu chỉ kiểm tra idempotent rerun trên host đã được baseline cấu hình xong, candidate có thể trả `ok` mà không thực hiện những nhánh package/service thực sự cần kiểm thử; bổ sung **fresh staging/snapshot reset** hoặc một thay đổi lab có tác động đã kiểm soát.
+If both image and playbook change between runs, you cannot isolate the cause of discrepancies. If you only run idempotent reruns on hosts already configured by baseline, the candidate may return `ok` without exercising the package/service branches that truly need testing; include **fresh staging/snapshot resets** or controlled lab mutations.
 
-### 10.2. Bảng kết quả minh họa
+### 10.2. Illustrative results table
 
-| Test case | Baseline EE | Candidate EE | Quyết định |
+| Test case | Baseline EE | Candidate EE | Decision |
 | --- | --- | --- | --- |
-| Linux SSH smoke | PASS | PASS | Tiếp tục |
-| Linux template/handler | PASS | PASS | Tiếp tục |
+| Linux SSH smoke | PASS | PASS | Proceed |
+| Linux template/handler | PASS | PASS | Proceed |
 | Windows PSRP smoke | PASS | FAIL: import dependency | **No-go** |
-| Cisco IOS read-only | PASS | PASS | Tiếp tục |
-| Vault ID staging | PASS | PASS | Tiếp tục |
-| Production-like workflow staging | PASS | Chưa chạy | Chưa đủ bằng chứng |
+| Cisco IOS read-only | PASS | PASS | Proceed |
+| Vault ID staging | PASS | PASS | Proceed |
+| Production-like workflow staging | PASS | Not yet run | Insufficient evidence |
 
-Các giá trị đều là **giả định**. Trong tình huống này, **không cho đổi EE dùng chung** dù đa số test đã PASS: một đường thực thi Windows thất bại và một workflow quan trọng chưa được kiểm chứng.
+All entries are **hypothetical**. In this scenario, **do not switch the shared EE** despite most tests passing: a Windows execution path failed and a critical workflow remains unverified.
 
-## 11. Canary phải theo đúng phạm vi thay đổi
+## 11. Canary scope must match the change scope
 
-Một **canary EE** là gán **candidate EE** cho một tập job/workflow/host **nhỏ nhưng đại diện**, giám sát kết quả, rồi chỉ mở rộng nếu đạt tiêu chí.
+An **EE canary** assigns the **candidate EE** to a **small yet representative** set of jobs/workflows/hosts, monitors results, and expands only if criteria hold.
 
-Khác với canary ứng dụng chỉ trên một server, EE dùng chung có thể ảnh hưởng **nhiều loại Job Template**. Vì vậy canary cần có hai chiều:
+Unlike an application canary on one server, a shared EE affects **many types of Job Templates**. Therefore the canary needs two dimensions:
 
-1. **Canary theo job/workload:** chọn Linux, Windows, network, cloud/API và các template có custom dependencies.
-2. **Canary theo host/site:** chọn một hoặc vài host, site, subnet/connection method đại diện trước khi rollout nhiều host.
+1. **Canary by job/workload:** include Linux, Windows, network, cloud/API, and templates with custom dependencies.
+2. **Canary by host/site:** pick one or a few representative hosts, sites, or subnets/connection methods before broad rollout.
 
 ~~~text
-Baseline EE (đang phục vụ)
+Baseline EE (active service)
           |
           +--------------------------------+
           |                                |
           v                                v
-Candidate EE cho staging jobs       Production jobs vẫn dùng baseline
+Candidate EE for staging jobs        Production jobs stay on baseline
           |
           v
 Staging test matrix + post-check
@@ -520,91 +520,91 @@ Staging test matrix + post-check
      No     Yes
      |       |
      v       v
-   Stop   Candidate cho một số Job Template canary
+   Stop   Candidate on selected canary Job Templates
              |
              v
-      Production canary đã duyệt
+      Approved production canary
              |
              v
-      So logs, service, metrics
+      Compare logs, services, metrics
              |
            PASS?
           /    \
         No      Yes
         |        |
         v        v
-    Rollback   Mở rộng theo nhóm Template/
-    template    Team / Site, không đổi ồ ạt
+    Rollback   Expand by Template /
+    template    Team / Site groups; no mass switch
                    |
                    v
-            Đổi shared/default EE
-            khi toàn bộ gate đạt
+            Switch shared/default EE
+            once all gates pass
 ~~~
 
-### 11.1. Chọn canary như thế nào?
+### 11.1. How to choose canaries?
 
-| Tiêu chí | Cách chọn |
+| Criterion | Selection method |
 | --- | --- |
-| Đại diện kỹ thuật | Ít nhất một job của mỗi loại connection/plugin/dependency trọng yếu |
-| Rủi ro thấp | Bắt đầu từ verify-only hoặc lab/staging |
-| Khả năng quan sát | Có logs, metric, trace, post-check và người theo dõi |
-| Phục hồi | Có thể trả Job Template về EE cũ và xử lý trạng thái host nếu đã thay đổi |
-| Phạm vi | Số template và host giới hạn; không chạm đồng thời toàn bộ cluster |
-| Cửa sổ vận hành | Không trùng giờ batch production hoặc lịch quan trọng |
-| Quyền phê duyệt | Có owner cho template và người quyết định go/no-go |
+| Technical representativeness | At least one job per critical connection/plugin/dependency type |
+| Low risk | Start with verify-only or lab/staging |
+| Observability | Logs, metrics, traces, post-checks, and active monitors in place |
+| Recoverability | Can revert Job Template to old EE and restore host state if modified |
+| Scope | Limited templates and hosts; never touch the whole cluster at once |
+| Maintenance window | Avoid peak production batches or critical schedules |
+| Approval authority | Clear template owner and go/no-go decision maker |
 
-**Canary không đạt** nếu chỉ chạy một task `debug` thành công trên localhost. Nó phải bao phủ **đường thực thi và dependency mà shared EE thực sự phục vụ**.
+**A canary is inadequate** if it only runs a `debug` task on localhost. It must cover the **execution paths and dependencies the shared EE actually serves**.
 
-## 12. Quy trình canary trong AWX/Automation Controller
+## 12. Canary workflow in AWX/Automation Controller
 
-Các bước dưới đây mang tính **khái niệm**, vì vị trí menu, loại EE assignment và API có thể khác theo phiên bản AWX/AAP.
+The steps below are **conceptual**, as menu placement, EE assignment scopes, and APIs differ across AWX/AAP versions.
 
-### 12.1. Giai đoạn chuẩn bị
+### 12.1. Preparation phase
 
-1. **Đăng ký candidate EE** trong môi trường test, trỏ tới image đã push và ghi digest.
-2. Xác định những execution node/instance group nào pull được candidate image; kiểm tra registry authentication, CA và policy.
-3. Chọn các Job Template staging đại diện, bảo đảm project revision, inventory và credential không thay đổi ngoài mục tiêu test.
-4. Sao lưu hoặc xuất **cấu hình assignment EE hiện tại** của các template trong phạm vi theo cơ chế được sản phẩm hỗ trợ.
-5. Gắn owner, change ID, danh sách test cases, rollback plan và thời gian quan sát.
+1. **Register the candidate EE** in the test environment pointing to the pushed image and record its digest.
+2. Identify which execution nodes/instance groups can pull the candidate image; verify registry auth, CAs, and policies.
+3. Choose representative staging Job Templates, ensuring project revision, inventory, and credentials stay unchanged outside test scope.
+4. Back up or export **current EE assignments** of in-scope templates using product-supported mechanisms.
+5. Attach owner, change ID, test case list, rollback plan, and observation window.
 
-### 12.2. Chạy canary staging
+### 12.2. Staging canary execution
 
-1. Chuyển **chỉ các Job Template staging được chọn** sang candidate EE hoặc nhân bản template thử nghiệm nếu phù hợp.
-2. Chạy test matrix từ read-only tới apply thật trong staging có snapshot/đường khôi phục.
-3. Ghi Job ID, image/EE, Git SHA, inventory, credentials **theo loại** (không ghi secret), status, stdout đã lọc và thời gian.
-4. So sánh baseline vs candidate ở cả thành công, warning quan trọng, kết quả module và hậu kiểm.
-5. Nếu một gate không đạt, **dừng**, trả assignment về EE baseline theo kế hoạch và điều tra trước khi mở rộng.
+1. Switch **only the selected staging Job Templates** to the candidate EE, or clone test templates where appropriate.
+2. Run the test matrix from read-only through real applies in staging with snapshots/recovery ready.
+3. Record Job ID, image/EE, Git SHA, inventory, credential **types** (never secret values), status, sanitized stdout, and duration.
+4. Compare baseline vs. candidate on successes, critical warnings, module outputs, and post-checks.
+5. If any gate fails, **stop**, revert the assignment to the baseline EE per plan, and investigate before expanding.
 
-### 12.3. Chạy canary production có phê duyệt
+### 12.3. Approved production canary
 
-Chỉ sau khi staging đạt, chọn một số job/host production ít rủi ro nhưng có ý nghĩa đại diện:
+Only after staging passes, choose low-risk yet representative production jobs/hosts:
 
-- Ưu tiên read-only verification và các thay đổi có rollback đã kiểm thử.
-- Kiểm tra đúng vùng mạng, credential, collection và dependency thực tế của production.
-- Giới hạn host bằng inventory/limit đã review và batch/canary phù hợp topology.
-- Có người theo dõi metrics, logs, tỷ lệ lỗi, thời gian chạy và kết quả chức năng.
-- Không tự động áp dụng candidate cho **mọi template được kế thừa EE chung** khi mới bắt đầu canary.
+- Prefer read-only verification and changes with tested rollbacks.
+- Validate real production network zones, credentials, collections, and dependencies.
+- Constrain hosts via reviewed inventory/limits and topology-appropriate batches/canaries.
+- Assign operators to watch metrics, logs, error rates, runtime, and functional outcomes.
+- Never apply the candidate automatically to **all templates inheriting the shared EE** at the start of a canary.
 
-**Trong nhiều mô hình, có thể gắn EE riêng cho Job Template canary mà không đổi EE mặc định**; xác minh điểm gán và kế thừa của phiên bản Controller/AWX đang dùng. Không gắn image candidate vào một cấu hình mặc định toàn hệ thống nếu mục tiêu mới chỉ là thử một template.
+**In many models, a dedicated EE can be attached to a canary Job Template without altering the default EE**; verify assignment precedence and inheritance in your Controller/AWX version. Never attach a candidate image to a system-wide default when the goal is merely testing one template.
 
-## 13. Gate go/no-go: ngưỡng quyết định trước khi chạy
+## 13. Go/no-go gates: decision thresholds before proceeding
 
-Một gate tốt gồm điều kiện rõ, ai xác nhận và dữ liệu chứng minh.
+A solid gate defines clear criteria, an approver, and supporting evidence.
 
-| Gate | Điều kiện PASS gợi ý | NO-GO khi |
+| Gate | Suggested PASS condition | NO-GO when |
 | --- | --- | --- |
-| **G1 – Build provenance** | Candidate digest cố định, nguồn image/scan đạt policy | Không xác minh được image hoặc có rủi ro bảo mật chặn |
-| **G2 – Dependency** | Module/collections/lookup thiết yếu resolve được | Thiếu hoặc không tương thích dependency |
-| **G3 – Matrix** | Mọi test case bắt buộc PASS theo nền tảng | Một test bắt buộc FAIL hoặc chưa chạy |
-| **G4 – Staging apply** | Có thay đổi thật trong lab/staging, post-check đạt | Playbook lỗi hoặc dịch vụ không sẵn sàng |
-| **G5 – Vault/RBAC** | Secret hoạt động và không lộ qua log; đúng quyền | Không giải mã được hoặc cấp quyền sai |
-| **G6 – Canary production** | Không có sự cố mới vượt ngưỡng; host/job hợp lệ đạt | Lỗi chức năng, auth, dependency hoặc job kéo sai image |
-| **G7 – Operational readiness** | EE cũ còn pull được, rollback được tập dượt | Không có đường trả về baseline |
+| **G1 – Build provenance** | Immutable candidate digest, image source/scans meet policy | Image unverified or blocking security risk |
+| **G2 – Dependency** | Essential modules/collections/lookups resolve | Missing or incompatible dependency |
+| **G3 – Matrix** | All mandatory test cases PASS per platform | Any mandatory test FAILS or was skipped |
+| **G4 – Staging apply** | Real changes applied in lab/staging, post-checks pass | Playbook fails or service unavailable |
+| **G5 – Vault/RBAC** | Secrets work without leaking to logs; proper permissions | Decryption fails or wrong permissions granted |
+| **G6 – Production canary** | No new incidents above threshold; valid hosts/jobs pass | Functional, auth, or dependency failure, or wrong image pulled |
+| **G7 – Operational readiness** | Old EE still pullable, rollback rehearsed | No verified path back to baseline |
 
-Ví dụ chính sách kiểm thử giả định:
+Example hypothetical policy:
 
 ~~~yaml
-# Pseudocode tiêu chí nghiệm thu, không phải API schema của AWX/AAP
+# Pseudocode acceptance criteria, not AWX/AAP API schema
 ee_upgrade_gates:
   required_test_pass_rate: "100% for mandatory cases"
   critical_secrets_exposed: 0
@@ -618,22 +618,22 @@ ee_upgrade_gates:
     - working_rollback_procedure
 ~~~
 
-Các ngưỡng thời gian/hiệu năng như **15%** ở đây chỉ là ví dụ để minh họa cách đặt chuẩn. Với hệ thống thực, cần thống nhất SLO theo đặc tính workload; có thể dùng median/p95 của các run tương đương và chừa biên dao động. Đừng lấy một lượt chạy nhanh hơn làm lý do bỏ qua lỗi auth/host key hoặc post-check.
+Thresholds like **15%** here are examples illustrating how to set standards. In real systems, agree on SLOs per workload profile—such as using median/p95 of comparable runs with tolerance for jitter. Never let a faster run excuse auth/host-key failures or skipped post-checks.
 
-## 14. So sánh hiệu năng và kết quả theo chuẩn
+## 14. Benchmarking performance and results consistently
 
-Một EE mới có thể chạy đúng nhưng chậm đáng kể do OpenSSH, Python, log callback, new execution engine hoặc network path; ngược lại, một job «nhanh» vì bỏ qua task cũng là lỗi.
+A new EE can succeed functionally yet run noticeably slower due to OpenSSH, Python, log callbacks, execution engine changes, or network paths; conversely, a "fast" job caused by skipped tasks is a failure.
 
-Nên ghi các chỉ số:
+Metrics to record:
 
-- **Thời gian chờ queue/EE pull** và thời gian thực thi playbook.
-- **Wall-clock time**, các task/role chậm và số host được xử lý.
-- **Tỷ lệ job success, failed, unreachable, retry** và timeout.
-- **Readiness/post-check**, version/config marker, route/API và log ứng dụng.
-- **Số lỗi mới** và resource usage của execution nodes/registry.
-- **Số job bị bỏ sót trong workflow/schedule** hoặc bị đổi input khi chuyển EE.
+- **Queue/EE pull wait time** and playbook execution time.
+- **Wall-clock time**, slow tasks/roles, and number of hosts processed.
+- **Job success, failed, unreachable, retry**, and timeout rates.
+- **Readiness/post-checks**, version/config markers, routes/APIs, and application logs.
+- **New error counts** and execution-node/registry resource usage.
+- **Skipped jobs in workflows/schedules** or altered inputs when switching EEs.
 
-Một bảng benchmark:
+Example benchmark table:
 
 | Run | EE digest | Workload | Host count | Wall time | Failed | Post-check |
 | --- | --- | --- | ---: | ---: | ---: | --- |
@@ -642,103 +642,103 @@ Một bảng benchmark:
 | Candidate 1 | digest B | Linux verify | 20 | 68 s | 0 | PASS |
 | Candidate 2 | digest B | Linux verify | 20 | 69 s | 0 | PASS |
 
-Các số liệu **giả định**. Kết luận sơ bộ là candidate chậm hơn trong workload này nhưng có thể vẫn trong ngưỡng chấp nhận; cần thêm run và test các workload khác. Không dùng **duration tổng của CI** để so thời gian playbook nếu một bên bị chờ image pull còn bên kia dùng image đã cache mà không tách phase.
+Numbers are **hypothetical**. Preliminary conclusion: candidate is slower on this workload though potentially within acceptable limits; more runs and tests across other workloads are needed. Never compare **total CI duration** for playbook speed if one run waited on an image pull while the other hit a cached image without separating phases.
 
-## 15. Phòng tránh canary tạo thay đổi ngoài ý muốn
+## 15. Preventing canaries from causing unintended changes
 
-Canary là phép thử thật; nó vẫn có thể tác động hệ thống nếu Job Template dùng credential mạnh và playbook có task ghi cấu hình.
+A canary is a live test; it can still alter systems if the Job Template holds powerful credentials and the playbook contains mutating tasks.
 
-### 15.1. Hạn chế phạm vi theo nhiều lớp
+### 15.1. Layered scope restrictions
 
-1. Chọn **Job Template/Workflow** đã được review, không cho nhập arbitrary playbook/extra vars.
-2. Cố định Git SHA và candidate digest; không dùng branch mutable hoặc image `latest`.
-3. Dùng inventory staging và **host limit** đã xác nhận; production canary chỉ dùng host được duyệt.
-4. Kiểm tra privileges của credential trên máy đích, không dùng root/domain admin chung khi không cần.
-5. Dùng `serial`/`throttle` theo topology; không đồng thời cập nhật hai nút active/standby.
-6. Chạy `--check --diff` khi module hỗ trợ để review thay đổi, nhưng vẫn test apply thật trong staging.
-7. Lưu baseline/backup/config snapshot và test rollback trước production.
+1. Use **reviewed Job Templates/Workflows**, disallowing arbitrary playbooks/extra vars.
+2. Lock the Git SHA and candidate digest; avoid mutable branches or `latest` images.
+3. Use staging inventory and verified **host limits**; production canaries target only approved hosts.
+4. Check credential privileges on targets; avoid shared root/domain admin when unnecessary.
+5. Apply topology-aware `serial`/`throttle`; never update active/standby peers simultaneously.
+6. Run `--check --diff` when modules support it to review changes, yet still verify real applies in staging.
+7. Retain baseline/backups/config snapshots and test rollback prior to production.
 
-### 15.2. Bảo vệ Vault và log
+### 15.2. Protecting Vault and logs
 
-Nâng EE có thể làm lộ rủi ro ở custom callback, plugin mới hoặc chế độ debug. Vì thế:
+Upgrading an EE can expose issues in custom callbacks, new plugins, or debug modes. Therefore:
 
-- Vault secrets phải được cấp đúng môi trường, đúng Vault ID, không lưu plaintext trong Git.
-- Job test không được in token/password/secret vào stdout hay CI artifacts.
-- Các task nhạy cảm dùng `no_log: true` và hạn chế debugging, nhưng không coi đây là biện pháp duy nhất.
-- Secrets và tài khoản staging không được dùng thay thế cho production nhằm «cho test chạy được».
-- Chứng chỉ TLS/CA trong EE phải được kiểm tra qua kết nối HTTPS thật; không tắt `validate_certs` để che lỗi.
+- Supply Vault secrets scoped to the proper environment and Vault ID; never store plaintext in Git.
+- Test jobs must never print tokens/passwords/secrets to stdout or CI artifacts.
+- Set `no_log: true` on sensitive tasks and restrict debugging, without relying on that alone.
+- Never substitute staging secrets or accounts for production just to "make tests pass".
+- Verify TLS/CA certificates inside the EE against real HTTPS endpoints; never disable `validate_certs` to hide errors.
 
-## 16. Rollback EE: trả runtime cũ chưa chắc khôi phục host
+## 16. EE rollback: reverting the runtime does not automatically restore hosts
 
-Rollback của nâng cấp EE gồm **hai lớp**:
+EE upgrade rollback has **two layers**:
 
-| Lớp | Cần phục hồi | Điểm lưu ý |
+| Layer | What to restore | Key caveat |
 | --- | --- | --- |
-| **Control/Execution plane** | Gán Job Template/EE mặc định về image digest baseline | Cần image còn tồn tại, runner pull được, không đổi thêm dependency |
-| **Managed systems** | Phục hồi cấu hình/package/trạng thái đã bị job candidate thay đổi | Đổi EE không tự đảo ngược task đã chạy |
+| **Control/Execution plane** | Point Job Template/default EE back to baseline image digest | Baseline image must still exist, be pullable by runners, with unchanged external deps |
+| **Managed systems** | Restore configs/packages/state altered by the candidate job | Swapping the EE does not undo already-executed tasks |
 
-Quy trình khi candidate thất bại:
+Procedure when a candidate fails:
 
 ~~~text
 Candidate job FAIL / threshold breach
                 |
                 v
-       Dừng mở rộng canary/rollout
+       Halt canary/rollout expansion
                 |
                 v
-   Xác định job, host, template và image digest
+   Identify job, hosts, template, and image digest
                 |
                 v
-  Trả EE assignment có phạm vi về baseline
+  Revert scoped EE assignment back to baseline
                 |
                 v
-   Nếu candidate đã sửa host:
-      restore theo runbook có kiểm chứng
+   If candidate modified hosts:
+      restore per verified runbook
                 |
                 v
-     Chạy verify-only với baseline EE
+     Run verify-only with baseline EE
                 |
                 v
-        So service/route/API và incident
+        Check services/routes/APIs and incident
                 |
                 v
-     Chỉ tiếp tục sau quyết định mới
+     Proceed only after a new decision
 ~~~
 
-**Không giả định rollback EE thay đổi những job đã bắt đầu**, hoặc việc thay default EE sẽ tác động ngay tới mọi job/worker. Cần hiểu cách Job Template/Runner ghi nhận EE ở thời điểm launch của phiên bản đang dùng; kiểm tra jobs đang queued/running và lịch scheduled trước khi thay.
+**Never assume an EE rollback affects already-started jobs**, or that switching the default EE immediately updates every worker/job. Understand how your platform version resolves EE at job launch; inspect queued/running jobs and schedules before making changes.
 
-**Không xóa image baseline ngay sau promotion.** Giữ nó trong registry với quyền pull còn hiệu lực và thời hạn lưu giữ đủ để phục hồi các job quan trọng. Với dữ liệu/DB/secret rotation, khôi phục runtime cũ có thể **không tương thích** với trạng thái mới; cần runbook riêng và đánh giá trước.
+**Do not delete the baseline image immediately after promotion.** Retain it in the registry with valid pull permissions and sufficient retention to recover critical jobs. For data/DB/secret rotations, reverting to an old runtime may be **incompatible** with the new state; maintain separate runbooks and assess beforehand.
 
-## 17. Quy trình nâng EE chung theo từng đợt
+## 17. Phased rollout workflow for a shared EE
 
-Một quy trình đầy đủ:
+Full workflow:
 
 ~~~text
- 1. Inventory các job, workflow, site, credential, EE inheritance
- 2. Chụp baseline runtime và kết quả job đại diện
- 3. Build candidate EE có dependency/version được khóa
- 4. Kiểm tra provenance, quyền registry, bảo mật image
+ 1. Inventory jobs, workflows, sites, credentials, EE inheritance
+ 2. Capture baseline runtime and representative job outputs
+ 3. Build candidate EE with locked dependencies/versions
+ 4. Verify provenance, registry permissions, image security
  5. Static tests + render/lookup/filter tests
- 6. Connectivity smoke tests cho Linux/Windows/Network/API
- 7. Staging apply thật + post-check và bài test lỗi có chủ đích
- 8. Đánh giá ma trận bắt buộc + hiệu năng + security
- 9. Phê duyệt production và chọn Job Template canary
-10. Chạy canary, giám sát và giữ EE baseline còn khả dụng
-11. Mở rộng theo loại workload/team/site; kiểm tra từng đợt
-12. Chỉ sau đó đổi EE được dùng chung/mặc định nếu cần
-13. Theo dõi schedules, CI jobs, workflow và hiệu năng sau thay
-14. Lưu artifact/evidence và phương án trở lại baseline
+ 6. Connectivity smoke tests for Linux/Windows/Network/API
+ 7. Real staging apply + post-checks and intentional failure tests
+ 8. Evaluate mandatory matrix + performance + security
+ 9. Production approval and canary Job Template selection
+10. Run canary, monitor, keep baseline EE available
+11. Expand by workload/team/site; verify each wave
+12. Only then update shared/default EE if needed
+13. Monitor schedules, CI jobs, workflows, and post-change performance
+14. Archive artifacts/evidence and path back to baseline
 ~~~
 
-Trong từng đợt phải có chủ sở hữu, người phê duyệt, danh sách job/host, cửa sổ thay đổi, ngưỡng dừng và kênh thông báo. Các job sau đổi EE vẫn cần được monitor cho đến khi phủ hết **chu kỳ lịch chạy quan trọng**, thay vì tuyên bố kết thúc chỉ sau một lần canary xanh.
+Each wave must define owners, approvers, job/host lists, change windows, stop conditions, and communication channels. Monitor jobs after an EE switch until **all critical schedule cycles** have run, rather than declaring victory after a single green canary.
 
-### 17.1. Mẫu hồ sơ rollout
+### 17.1. Rollout plan template
 
 ~~~yaml
-# Dữ liệu kế hoạch minh họa; không phải cú pháp role của AWX/AAP
+# Illustrative plan data; not AWX/AAP role syntax
 rollout:
-  old_image_digest: "<digest-baseline>"
-  new_image_digest: "<digest-candidate>"
+  old_image_digest: "<baseline-digest>"
+  new_image_digest: "<candidate-digest>"
   waves:
     - stage: staging
       job_groups: [linux, windows, network, api, workflow]
@@ -756,114 +756,114 @@ rollout:
     - functional_postcheck_failure
 ~~~
 
-Mẫu là cách viết **kế hoạch có thể review**, không thể được Ansible/AWX tự chạy nếu không triển khai thành workflow, CI/CD jobs, permission và kiểm tra thực tế tương ứng.
+The template illustrates **reviewable planning**, not something Ansible/AWX executes directly without implementing corresponding workflows, CI/CD jobs, permissions, and real checks.
 
-## 18. Chẩn đoán khi candidate chỉ lỗi một nhóm job
+## 18. Diagnosing when the candidate fails only one job group
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation step |
 | --- | --- | --- |
-| Linux thành công, Windows thất bại | Thiếu `ansible.windows`, Python deps PSRP/WinRM, TLS/Kerberos | Plugin docs, EE dependency, Windows credential/transport |
-| Windows thành công, Network thất bại | `ansible.netcommon`/`cisco.ios` incompatibility, network CLI/SSH | FQCN, module version, network OS plugin, auth, CLI output |
-| Chỉ job cloud/API thất bại | Thiếu SDK, CA/proxy, API schema | Python libs trong EE, delegated tasks, TLS, rate limit |
-| Template sai output nhưng task xanh | Thay Jinja2/filter behavior hoặc biến đầu vào | Diff structured output và test fixture |
-| Vault fail | Thiếu đúng Vault ID/credential, policy runner | Secret injection path, RBAC, không in password |
-| EE kéo image thất bại | Registry auth, tag/digest, CA hoặc egress | Registry/execution node logs, image availability |
-| Cùng job chạy được trên laptop nhưng lỗi Controller | EE/credential/DNS/SSH config khác | So runtime, execution node, inventory và secret path |
-| `--syntax-check` qua nhưng task lỗi | Thay đổi runtime/module/dependency thực thi | Integration test thật, stack trace có kiểm soát |
-| Canary nhanh nhưng production batch chậm | Concurrency, cache, remote API, host scale | Profiling theo host/batch và resource usage |
-| Job success nhưng chức năng sai | Missing post-check, dữ liệu/route ứng dụng khác | Readiness/version/traffic/API, rollback nếu cần |
-| Schedule fail sau đổi default EE | Template kế thừa EE mới hoặc image không pull được | Inventory schedules/EE assignment, job events |
-| Rollback EE rồi host vẫn lỗi | Candidate đã thay đổi file/package/DB | Restore target state, post-check và incident |
+| Linux passes, Windows fails | Missing `ansible.windows`, PSRP/WinRM Python deps, TLS/Kerberos | Plugin docs, EE dependencies, Windows credentials/transport |
+| Windows passes, Network fails | `ansible.netcommon`/`cisco.ios` incompatibility, network CLI/SSH | FQCN, module version, network OS plugin, auth, CLI output |
+| Only cloud/API jobs fail | Missing SDK, CA/proxy, API schema | Python libs in EE, delegated tasks, TLS, rate limits |
+| Wrong template output yet task green | Jinja2/filter behavior or input variables changed | Diff structured outputs and test fixtures |
+| Vault fails | Missing right Vault ID/credential, runner policy | Secret injection path, RBAC, never print passwords |
+| EE image pull fails | Registry auth, tag/digest, CA, or egress | Registry/execution-node logs, image availability |
+| Same job passes on laptop, fails in Controller | Different EE/credentials/DNS/SSH config | Compare runtime, execution node, inventory, and secret paths |
+| `--syntax-check` passes yet task fails | Runtime/module/execution dependency changed | Real integration test, controlled stack trace |
+| Canary fast yet production batch slow | Concurrency, cache, remote API, host scale | Profile per host/batch and resource usage |
+| Job succeeds yet functionality broken | Missing post-checks, altered app data/routes | Readiness/version/traffic/API checks, rollback if needed |
+| Schedule fails after changing default EE | Template inherited new EE or image cannot pull | Inventory schedules/EE assignment, job events |
+| Rolled back EE yet host still broken | Candidate modified files/packages/DB | Restore target state, post-check, and incident response |
 
-Không sửa đồng thời EE, inventory, playbook, credentials và connection plugin chỉ để cho một job «xanh». Hãy tái hiện lỗi với **cùng Git SHA và input**, thay một yếu tố rồi đo lại để xác định nguyên nhân.
+Never tweak EE, inventory, playbooks, credentials, and connection plugins all at once just to turn a job "green". Reproduce the failure with the **same Git SHA and inputs**, vary one factor, and re-measure to isolate the cause.
 
-## 19. Tình huống thực tế: nâng runtime cho cả Linux, Windows và network
+## 19. Real-world scenario: upgrading runtime for Linux, Windows, and network
 
-Một tổ chức dùng cùng EE cho 70 Job Template. Thành phần automation quản:
+An organization uses one EE across 70 Job Templates. Automation manages:
 
-- 150 Linux host qua SSH, một số dùng `become` và custom Jinja2 filters.
-- 80 Windows servers qua WinRM/PSRP với module `ansible.windows`.
-- 45 switch/router qua `ansible.netcommon` và collection vendor.
-- Một số workflow kích hoạt bởi CI/CD, gọi API HTTPS và Vault secrets.
+- 150 Linux hosts over SSH, some using `become` and custom Jinja2 filters.
+- 80 Windows servers via WinRM/PSRP with `ansible.windows` modules.
+- 45 switches/routers via `ansible.netcommon` and vendor collections.
+- Several CI/CD-triggered workflows calling HTTPS APIs and Vault secrets.
 
-Đội muốn nâng ansible-core và cập nhật các dependency để vá lỗi bảo mật. Nếu đổi EE mặc định ngay, 70 template có thể nhận runtime mới ở những thời điểm khác nhau, khó khoanh vùng nguyên nhân khi lịch chạy đêm bắt đầu thất bại.
+The team wants to upgrade `ansible-core` and update dependencies for security patches. Switching the default EE right away would push 70 templates onto the new runtime at staggered times, making root-cause analysis hard when nightly schedules start failing.
 
-Quy trình đúng:
+Proper workflow:
 
-1. **Kiểm kê** template, project, inventory, credential type, dependency và ảnh hưởng theo site.
-2. **Chốt baseline** EE digest, kết quả chạy đại diện, quyền pull registry và cách quay về.
-3. **Build candidate** riêng, dùng dependency có phiên bản xác định.
-4. **Chạy matrix** ở lab/staging: SSH, PSRP/WinRM, network CLI, Vault, custom filters, delegated HTTPS/API, service restart/post-check.
-5. **Phát hiện** một test Windows lỗi import library. Vì đây là test bắt buộc, đánh dấu **NO-GO** chứ không bỏ test để đủ phần trăm PASS.
-6. **Sửa dependency**, build image candidate digest mới, chạy lại matrix; các kết quả trước của digest cũ không được xem là bằng chứng đủ cho digest mới.
-7. **Canary staging rồi production** trên các template/host đại diện theo nhóm, bảo đảm các job còn lại vẫn dùng baseline EE.
-8. **Mở rộng từng đợt**, theo dõi lịch chạy, dashboard, kết quả hậu kiểm và tình trạng registry/execution node.
-9. **Chỉ đổi EE dùng chung** sau khi mọi gate bắt buộc đạt và người phê duyệt xác nhận.
+1. **Inventory** templates, projects, inventories, credential types, dependencies, and site impacts.
+2. **Lock baseline** EE digest, representative run results, registry pull access, and rollback path.
+3. **Build separate candidate** using explicitly versioned dependencies.
+4. **Run matrix** in lab/staging: SSH, PSRP/WinRM, network CLI, Vault, custom filters, delegated HTTPS/APIs, service restarts/post-checks.
+5. **Catch** a Windows test failing on a library import. Because this is a mandatory test, mark **NO-GO** instead of dropping the test to hit a pass percentage.
+6. **Fix the dependency**, build a new candidate image digest, and re-run the matrix; results from the old digest do not count as sufficient evidence for the new digest.
+7. **Canary in staging then production** across representative templates/hosts per group while keeping remaining jobs on the baseline EE.
+8. **Expand in waves**, monitoring schedules, dashboards, post-checks, and registry/execution-node health.
+9. **Switch the shared EE only** after all mandatory gates pass and approvers sign off.
 
-Điểm quan trọng: thay đổi trong image phải được coi là **một release của runtime automation**, với cùng mức cẩn trọng như thay đổi package/OS trên hệ thống được quản lý.
+Key principle: an image update must be treated as **an automation runtime release**, with the same rigor as OS/package changes on managed systems.
 
-## 20. Những sai lầm cần tránh
+## 20. Mistakes to avoid
 
-1. **Chỉ chạy một Job Template Linux:** bỏ sót Windows, network, API và custom plugin.
-2. **Chỉ xem `ansible --version`:** có thể thiếu collection/SDK hoặc transport không tương thích.
-3. **Dùng `--syntax-check` làm kiểm thử đủ:** không chứng minh module chạy, credentials và hậu kiểm thật.
-4. **Test EE candidate nhưng code/vars khác baseline:** không thể phân biệt do EE hay do source/config.
-5. **Không reset trạng thái staging giữa các run ghi cấu hình:** candidate có thể không đi qua nhánh thay đổi thực.
-6. **Sử dụng image tag có thể ghi đè:** không chắc job chạy đúng bytes đã kiểm chứng.
-7. **Đổi EE mặc định ngay để «canary»:** nhiều template/schedule bị đổi ngoài phạm vi.
-8. **Chỉ canary một host, không canary theo template/dependency:** bỏ sót các loại workload bị ảnh hưởng.
-9. **Bỏ qua jobs queued/running và schedules:** có thể tạo trạng thái hỗn hợp khó giải thích.
-10. **Tắt kiểm tra TLS, host key hoặc làm lộ secrets để sửa lỗi runtime:** che lỗi bảo mật nghiêm trọng.
-11. **Xóa baseline image sau khi candidate chạy xanh:** mất đường rollback.
-12. **Tuyên bố rollback hoàn tất khi đổi EE trở lại:** những thay đổi đã gửi tới managed hosts vẫn còn.
-13. **Chấp nhận tỷ lệ PASS cao nhưng một test bắt buộc FAIL:** production có thể gặp chính đường lỗi ấy.
-14. **Không thử từ đúng execution node:** laptop, lab runner và production EE có thể khác DNS, CA, registry và tuyến mạng.
+1. **Testing only one Linux Job Template:** misses Windows, network, API, and custom plugins.
+2. **Checking only `ansible --version`:** misses incompatible collections/SDKs or transports.
+3. **Treating `--syntax-check` as sufficient testing:** does not prove module execution, credentials, or real post-checks.
+4. **Testing candidate EE with different code/vars than baseline:** cannot separate EE defects from source/config changes.
+5. **Failing to reset staging state between mutating runs:** candidate may skip the actual change branches.
+6. **Using overwritable image tags:** uncertain whether jobs ran the exact verified bytes.
+7. **Changing default EE immediately to "canary":** pulls uninvolved templates/schedules into scope.
+8. **Canarying only one host, not by template/dependency:** leaves affected workload types untested.
+9. **Ignoring queued/running jobs and schedules:** creates hard-to-diagnose mixed state.
+10. **Disabling TLS checks, host-key checks, or exposing secrets to fix runtime errors:** masks serious security flaws.
+11. **Deleting the baseline image right after candidate turns green:** destroys the rollback path.
+12. **Declaring rollback complete after reverting EE:** changes already pushed to managed hosts remain.
+13. **Accepting high overall pass rate while one mandatory test FAILS:** production will hit that exact failing path.
+14. **Not testing from real execution nodes:** laptops, lab runners, and production EEs can differ in DNS, CAs, registries, and network routes.
 
-## 21. Bài tập thực hành
+## 21. Practice exercises
 
-1. **Vẽ đồ thị phụ thuộc:** giả lập một AWX/Controller với 12 Job Template Linux, 4 Windows, 3 network và hai workflow; xác định template nào trỏ trực tiếp hoặc kế thừa shared EE.
-2. **Tạo ma trận test:** thiết kế tối thiểu 10 test case có test ID, platform, connection, collection, credential type, expected result và mức bắt buộc.
-3. **Đọc version trong EE:** từ một môi trường lab, ghi `ansible --version`, `ansible-galaxy collection list`, Python và dependency versions; giải thích tại sao cần thêm image digest.
-4. **So source revision:** thực hiện cùng `--syntax-check` và smoke tests trên baseline/candidate giả định, bảo đảm cùng Git SHA và inventory.
-5. **Test Jinja2:** render một template với bộ biến cố định ở hai EE, so kết quả và tìm sự khác biệt do filter/lookup nếu có.
-6. **Thử Linux/Windows/network:** trong lab được phép, chạy các playbook smoke ở mục 7 với đúng transport; ghi rõ mỗi test **chưa** chứng minh điều gì.
-7. **Tập rollback:** giả lập canary bị lỗi trên một Job Template; mô tả cách trả assignment EE về digest cũ, cách xử lý host đã bị đổi config và cách verify sau rollback.
-8. **Thiết kế approval:** viết go/no-go matrix gồm điều kiện thiếu/FAIL, performance regression, secret issue và điều kiện không có baseline image.
-9. **Đánh giá lịch chạy:** giả sử Job Template không chạy trong canary nhưng được schedule hằng tháng. Nêu cách đảm bảo workload này vẫn được kiểm thử trước khi đổi EE chung.
-10. **Viết báo cáo nâng cấp:** tổng hợp Git SHA, baseline/candidate digest, test IDs, execution nodes, host scope, kết quả, warning, times, approval và link evidence đã che dữ liệu nhạy cảm.
+1. **Draw dependency graph:** simulate an AWX/Controller setup with 12 Linux, 4 Windows, and 3 network Job Templates plus two workflows; identify which templates directly reference or inherit the shared EE.
+2. **Create test matrix:** design at least 10 test cases listing test ID, platform, connection, collection, credential type, expected result, and mandatory status.
+3. **Inspect versions inside EE:** from a lab environment, record `ansible --version`, `ansible-galaxy collection list`, Python, and dependency versions; explain why the image digest is also needed.
+4. **Keep source revision identical:** run the same `--syntax-check` and smoke tests on hypothetical baseline/candidate EEs, ensuring identical Git SHA and inventory.
+5. **Test Jinja2:** render a template with fixed variable inputs across two EEs, compare outputs, and identify filter/lookup differences if any.
+6. **Test Linux/Windows/network:** in an authorized lab, run the smoke playbooks from Section 7 over their real transports; explicitly document what each test does **not** prove.
+7. **Rehearse rollback:** simulate a failing canary on one Job Template; describe reverting EE assignment to the old digest, handling modified host configs, and verifying post-rollback.
+8. **Design approvals:** write a go/no-go matrix covering missing/FAILED tests, performance regressions, secret exposures, and absent baseline images.
+9. **Evaluate schedules:** suppose a Job Template did not run during the canary because it runs on a monthly schedule. Explain how to ensure that workload is tested before switching the shared EE.
+10. **Write upgrade report:** compile Git SHA, baseline/candidate digests, test IDs, execution nodes, host scope, results, warnings, timestamps, approval, and links to secret-redacted evidence.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**Hỏi:** Tại sao kiểm tra Linux SSH thành công không đủ để nâng EE dùng chung?
+**Q:** Why is a passing Linux SSH test insufficient to upgrade a shared EE?
 
-**Đáp:** Vì cùng image có thể phục vụ WinRM/PSRP, network_cli, cloud APIs, custom filters, Vault và workflows. Những đường này có dependency/transport riêng và cần test đại diện.
+**A:** Because the same image may serve WinRM/PSRP, `network_cli`, cloud APIs, custom filters, Vault, and workflows. Each path has distinct dependencies/transports requiring representative tests.
 
-**Hỏi:** Vì sao image tag `latest` hoặc một tag có thể bị push đè không đủ làm định danh release?
+**Q:** Why are `latest` or overwritable image tags insufficient as release identifiers?
 
-**Đáp:** Vì tag có thể trỏ sang image khác theo thời gian. Registry digest giúp xác định chính xác bytes được dùng để kiểm thử và rollback, kết hợp với nguồn và build metadata.
+**A:** Because a tag can point to different images over time. A registry digest identifies the exact bytes used for testing and rollback, paired with source and build metadata.
 
-**Hỏi:** Có thể chỉ chạy `ansible-playbook --check --diff` trước khi đổi EE không?
+**Q:** Can you run only `ansible-playbook --check --diff` before switching an EE?
 
-**Đáp:** Không. Check mode không chứng minh hoàn toàn runtime, connection, module execution hay behavior khi apply thật; staging integration/post-check và canary vẫn cần thiết.
+**A:** No. Check mode does not fully prove runtime, connections, module execution, or real apply behavior; staging integration/post-checks and canaries remain mandatory.
 
-**Hỏi:** Canary EE chỉ nên chọn một máy production hay một Job Template?
+**Q:** Should an EE canary target a single production host or a Job Template?
 
-**Đáp:** Cần xét **cả hai**: tập Job Template đại diện theo connection/dependency và phạm vi host/site giới hạn. Một Linux host không đại diện cho Windows hoặc network jobs.
+**A:** Consider **both**: a representative set of Job Templates covering connections/dependencies and a bounded host/site scope. A Linux host does not represent Windows or network jobs.
 
-**Hỏi:** Nếu 11/12 test pass, nhưng test Vault ID production-like fail, có thể tiếp tục không?
+**Q:** If 11/12 tests pass yet the production-like Vault ID test fails, can you proceed?
 
-**Đáp:** Không nếu test đó thuộc nhóm **bắt buộc**. Cần dừng, tìm nguyên nhân, sửa candidate và thử lại trước khi đổi runtime phục vụ công việc cần bí mật.
+**A:** Not if that test is **mandatory**. Stop, find the root cause, fix the candidate, and retest before swapping runtimes serving secret-bearing jobs.
 
-**Hỏi:** Đổi template về EE cũ có tự khôi phục cấu hình host sau khi candidate làm lỗi không?
+**Q:** Does switching a template back to the old EE automatically restore host configs after a candidate failure?
 
-**Đáp:** Không. Nó chỉ đổi runtime cho các lượt job liên quan theo cơ chế nền tảng; hệ thống đích phải được đánh giá và khôi phục riêng nếu đã bị thay đổi.
+**A:** No. It only changes the runtime for subsequent job runs per platform mechanics; target systems must be assessed and restored separately if modified.
 
-**Hỏi:** Tại sao cùng code nhưng candidate báo lỗi chỉ trên một execution node?
+**Q:** Why might identical code fail on only one execution node under the candidate EE?
 
-**Đáp:** Vì registry access, CA/proxy, network/DNS, resource limit, secret injection hoặc image cache có thể khác theo node. Cần so execution environment thực tế tại điểm chạy.
+**A:** Registry access, CA/proxy settings, network/DNS, resource limits, secret injection, or image caches can differ per node. Compare the actual execution environment at the point of execution.
 
-**Hỏi:** Vì sao phải theo dõi schedules sau khi đã đổi shared EE thành công?
+**Q:** Why monitor schedules even after a shared EE switch succeeds?
 
-**Đáp:** Một số template chỉ chạy theo ngày/tuần/tháng nên có thể chưa nằm trong canary và chưa được kích hoạt ngay sau đổi. Cần có coverage cho các job ấy trước khi chuyển và quan sát các lần chạy quan trọng sau đó.
+**A:** Templates running daily/weekly/monthly may not have run during the canary or immediately after the switch. Ensure coverage for them prior to switching and observe their subsequent key runs.
 
-**Ghi nhớ:** Đổi **Ansible Execution Environment dùng chung** là một thay đổi nền tảng có thể ảnh hưởng đồng thời nhiều job, nền tảng, credentials và workflow. Quy trình an toàn là **ghi dấu baseline → build candidate có digest bất biến → chạy ma trận kiểm thử theo workload → staging apply/post-check → canary theo template và host → mở rộng có gate → đổi EE chung khi đủ bằng chứng**, với bản cũ còn khả dụng và kế hoạch phục hồi cả runtime lẫn hệ thống đích.
+**Key takeaway:** Replacing a **shared Ansible Execution Environment** is a foundational change capable of affecting many jobs, platforms, credentials, and workflows simultaneously. The safe workflow is **record baseline → build candidate with immutable digest → run workload-based test matrix → staging apply/post-check → canary by template and host → gated expansion → switch shared EE once evidence is complete**, keeping the old image available and recovery plans ready for both runtime and target systems.

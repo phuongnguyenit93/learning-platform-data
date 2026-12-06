@@ -1,99 +1,99 @@
-# Kiểm kê container, image, volume, network và build cache đang tồn tại
+# Inventorying Existing Containers, Images, Volumes, Networks, and Build Cache
 
-Trong chương **Bảo trì tài nguyên và giữ môi trường thực hành ổn định**, kiểm kê là bước đầu tiên trước khi bảo trì Docker. Một môi trường phát triển hoặc máy chủ có thể tích lũy container đã dừng, image cũ, volume không còn được dùng, network của project thử nghiệm và build cache qua nhiều lần build. Nếu không biết tài nguyên nào đang tồn tại, ai sở hữu và thành phần nào còn tham chiếu tới chúng, việc dọn dẹp có thể làm mất dữ liệu hoặc khiến workload đang chạy bị gián đoạn.
+In the chapter **Resource Maintenance and Keeping the Practice Environment Stable**, inventorying is the first step before performing Docker maintenance. A development environment or server can accumulate stopped containers, old images, unused volumes, experimental project networks, and build cache across many builds. Without knowing which resources exist, who owns them, and which components still reference them, cleanup can cause data loss or disrupt running workloads.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, container, image, volume, network và build cache có vòng đời khác nhau. Container là instance được tạo từ image; volume lưu dữ liệu bền vững; network kết nối endpoint; build cache hỗ trợ tái sử dụng kết quả build. Chúng có thể được chia sẻ giữa nhiều project và nhiều lần triển khai. Vì vậy, kiểm kê phải xác định đúng Docker context, daemon, builder và phạm vi lưu trữ trước khi phân loại tài nguyên. Bài học này tập trung vào cách thu thập trạng thái và mối liên hệ của các tài nguyên, tạo inventory có thể đối chiếu và chuẩn bị dữ liệu cho quyết định bảo trì.
+In **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, containers, images, volumes, networks, and build cache have different lifecycles. A container is an instance created from an image; a volume stores persistent data; a network connects endpoints; build cache supports reusing build results. They can be shared across multiple projects and multiple deployments. Therefore, an inventory must identify the right Docker context, daemon, builder, and storage scope before classifying resources. This lesson focuses on how to gather resource states and relationships, produce a verifiable inventory, and prepare data for maintenance decisions.
 
-## 1. Mục tiêu và phạm vi kiểm kê
+## 1. Inventory Goals and Scope
 
-Một lần kiểm kê tốt trả lời được các câu hỏi:
+A good inventory answers the following questions:
 
-- Docker CLI đang điều khiển daemon nào?
-- Có những container nào, container nào đang chạy, đã dừng hoặc đang restart?
-- Image nào đang được container sử dụng, image nào chỉ còn trong local store?
-- Volume nào chứa dữ liệu cần giữ và volume nào không còn được tham chiếu?
-- Network nào thuộc project hoặc workload nào?
-- Build cache đang nằm trong builder nào và chiếm bao nhiêu dung lượng?
-- Tài nguyên nào được chia sẻ giữa nhiều container hoặc project?
-- Tài nguyên nào có owner, purpose, môi trường và thời điểm tạo rõ ràng?
-- Có tài nguyên nào không xác định được chủ sở hữu hoặc mục đích cần điều tra thêm?
+- Which daemon is the Docker CLI controlling?
+- Which containers exist, and which ones are running, stopped, or restarting?
+- Which images are used by containers, and which ones exist only in the local store?
+- Which volumes hold data that must be kept, and which ones are no longer referenced?
+- Which network belongs to which project or workload?
+- Which builder holds the build cache, and how much disk space does it occupy?
+- Which resources are shared across multiple containers or projects?
+- Which resources have a clear owner, purpose, environment, and creation time?
+- Are there resources with an unidentified owner or purpose that require further investigation?
 
-Kiểm kê không chỉ là chạy một lệnh liệt kê. Cần liên kết tài nguyên với nhau. Ví dụ, một image có thể không được container đang chạy sử dụng nhưng vẫn được container đã dừng tham chiếu; một volume có thể không được container nào hiện tại mount nhưng vẫn chứa bản backup hoặc dữ liệu cần lưu; một network có thể không có endpoint nhưng vẫn được giữ để phục vụ một workflow sắp chạy.
+Inventorying is not merely running a listing command. Resources must be linked to one another. For example, an image might not be used by any running container yet still be referenced by a stopped container; a volume might not currently be mounted by any container yet still contain a backup or data that must be retained; a network might have no endpoints yet still be kept for an upcoming workflow.
 
-### 1.1. Các loại tài nguyên cần kiểm kê
+### 1.1. Resource Types to Inventory
 
-| Loại | Vai trò | Thông tin quan trọng |
+| Type | Role | Key Information |
 |---|---|---|
-| Container | Instance chạy hoặc đã chạy từ image | ID, tên, trạng thái, image, command, thời gian, restart, mounts, networks |
-| Image | Template filesystem và metadata để tạo container | Repository/tag, digest, image ID, platform, size, container tham chiếu |
-| Volume | Lưu dữ liệu ngoài vòng đời container | Tên, driver, mountpoint, labels, container tham chiếu, purpose |
-| Network | Kết nối container với nhau hoặc với môi trường ngoài | Tên, driver, scope, subnet, labels, endpoint |
-| Build cache | Tái sử dụng layer và kết quả build | Builder, cache record, dung lượng, last used, reclaimable |
-| Builder | Môi trường BuildKit thực hiện build | Tên, driver, endpoint, platform, trạng thái |
-| Context | Điểm kết nối Docker CLI tới daemon | Tên, endpoint, TLS/SSH context và phạm vi quản lý |
+| Container | Running or previously run instance from an image | ID, name, status, image, command, timestamps, restarts, mounts, networks |
+| Image | Filesystem template and metadata to create containers | Repository/tag, digest, image ID, platform, size, referencing containers |
+| Volume | Stores data outside the container lifecycle | Name, driver, mountpoint, labels, referencing containers, purpose |
+| Network | Connects containers to each other or external environments | Name, driver, scope, subnet, labels, endpoints |
+| Build cache | Reuses layers and build results | Builder, cache record, size, last used, reclaimable |
+| Builder | BuildKit environment that performs builds | Name, driver, endpoint, platforms, status |
+| Context | Connection point from Docker CLI to a daemon | Name, endpoint, TLS/SSH context, and management scope |
 
-### 1.2. Kiểm kê khác với dọn dẹp
+### 1.2. Inventorying Differs from Cleanup
 
-Các lệnh như ps, ls, inspect, stats, system df và buildx du chủ yếu dùng để quan sát. Các lệnh prune, rm, rmi và volume rm có thể xóa tài nguyên hoặc dữ liệu.
+Commands such as `ps`, `ls`, `inspect`, `stats`, `system df`, and `buildx du` are primarily for observation. Commands like `prune`, `rm`, `rmi`, and `volume rm` can delete resources or data.
 
-Trong giai đoạn kiểm kê:
+During the inventory phase:
 
-- Thu thập thông tin trước.
-- Xác định tài nguyên thuộc phạm vi nào.
-- Kiểm tra mối liên hệ và owner.
-- Ghi rõ điều chưa biết.
-- Đánh dấu candidate cần xem xét riêng.
-- Chỉ lập kế hoạch cleanup sau khi inventory đã được đối chiếu.
+- Collect information first.
+- Determine which scope each resource belongs to.
+- Check relationships and owners.
+- Document what is unknown.
+- Flag candidates for separate review.
+- Plan cleanup only after the inventory has been reconciled.
 
-Không dùng lệnh xóa để kiểm tra xem tài nguyên có quan trọng hay không. Một lần xóa nhầm volume có thể không khôi phục được dữ liệu.
+Never use deletion commands to test whether a resource is important. One accidental volume deletion can result in unrecoverable data loss.
 
-## 2. Xác định đúng Docker context và daemon
+## 2. Identifying the Right Docker Context and Daemon
 
-Docker CLI có thể kết nối tới nhiều Docker daemon thông qua context. Một lệnh docker ps không mặc nhiên liệt kê tất cả container trên mọi máy; nó chỉ truy vấn daemon mà context hiện tại trỏ tới.
+The Docker CLI can connect to multiple Docker daemons via contexts. A `docker ps` command does not inherently list all containers across every machine; it only queries the daemon that the current context points to.
 
-### 2.1. Xem context hiện tại
+### 2.1. Viewing the Current Context
 
 ~~~bash
 docker context show
 docker context ls
 ~~~
 
-Kết quả cho biết context đang được chọn và các context đã cấu hình. Tên context có thể đại diện cho local daemon, máy chủ từ xa hoặc môi trường Docker Desktop.
+The output shows the currently selected context and all configured contexts. Context names may represent a local daemon, a remote server, or a Docker Desktop environment.
 
-### 2.2. Xem chi tiết context
+### 2.2. Viewing Context Details
 
 ~~~bash
 docker context inspect
 docker context inspect production
 ~~~
 
-Thông tin context có thể gồm endpoint và cấu hình kết nối. Không chia sẻ nguyên output nếu chứa hostname nội bộ, đường dẫn hoặc thông tin kết nối nhạy cảm.
+Context information may include endpoints and connection configurations. Do not share raw output if it contains internal hostnames, paths, or sensitive connection details.
 
-### 2.3. Kiểm tra daemon thực tế
+### 2.3. Checking the Actual Daemon
 
 ~~~bash
 docker version
 docker info
 ~~~
 
-Ghi lại:
+Record:
 
 - Docker client version.
 - Docker server/Engine version.
-- OSType và architecture.
-- Operating system của daemon.
+- `OSType` and architecture.
+- Daemon operating system.
 - Storage driver.
-- Cgroup version nếu được hiển thị.
-- Rootless mode hoặc security options nếu liên quan.
-- Docker Root Dir.
-- Số container và image trong phần summary.
-- Các giới hạn hoặc cấu hình daemon ảnh hưởng phạm vi quan sát.
+- Cgroup version if displayed.
+- Rootless mode or security options if relevant.
+- `Docker Root Dir`.
+- Container and image counts in the summary section.
+- Daemon limits or configurations affecting observation scope.
 
-Nếu CLI đang dùng remote context, Docker Root Dir thuộc host từ xa. Không suy ra tài nguyên local của laptop từ kết quả của remote daemon.
+If the CLI uses a remote context, `Docker Root Dir` belongs to the remote host. Do not infer local laptop resources from a remote daemon's output.
 
-### 2.4. Tạo inventory theo từng context
+### 2.4. Building an Inventory per Context
 
-Nếu quản lý nhiều môi trường, thực hiện kiểm kê từng context một cách có chủ đích:
+If managing multiple environments, intentionally inventory each context:
 
 ~~~bash
 docker --context default ps -a
@@ -101,66 +101,66 @@ docker --context staging ps -a
 docker --context production ps -a
 ~~~
 
-Chỉ dùng các context đã được xác định và có quyền truy cập phù hợp. Ghi context name trong mọi bản ghi inventory để tránh ghép nhầm tài nguyên cùng tên từ các daemon khác nhau.
+Only use identified contexts with appropriate access permissions. Record the context name in every inventory entry to avoid conflating identically named resources from different daemons.
 
-Tên container, image tag, volume và network có thể trùng giữa hai context. ID và endpoint/context giúp phân biệt chúng.
+Container names, image tags, volumes, and networks can overlap between two contexts. IDs and endpoints/contexts help distinguish them.
 
-### 2.5. Docker Desktop và Linux VM
+### 2.5. Docker Desktop and the Linux VM
 
-Trên Windows hoặc macOS, Docker Desktop thường cung cấp Linux VM để chạy Linux containers. Dung lượng image, writable layer, volume và build cache của Linux daemon có thể nằm trong disk image của VM, không phải là các thư mục thông thường trên host.
+On Windows or macOS, Docker Desktop typically provides a Linux VM to run Linux containers. Images, writable layers, volumes, and build cache of the Linux daemon may reside inside the VM's disk image rather than regular host directories.
 
-Khi kiểm kê:
+When inventorying:
 
-- Ghi Docker context và daemon platform.
-- Phân biệt dung lượng Docker VM với dung lượng filesystem host.
-- Không suy luận dung lượng đĩa vật lý từ kích thước một image.
-- Kiểm tra Docker Desktop resource/disk settings nếu dung lượng host và daemon khác nhau.
-- Xác định builder có chạy trong Docker Desktop hay trên remote endpoint.
+- Record the Docker context and daemon platform.
+- Distinguish Docker VM space from host filesystem space.
+- Do not infer physical disk usage from the size of a single image.
+- Check Docker Desktop resource/disk settings if host and daemon capacities differ.
+- Identify whether the builder runs inside Docker Desktop or on a remote endpoint.
 
-## 3. Kiểm kê container
+## 3. Inventorying Containers
 
-Container có thể đang chạy, đã dừng, đang tạo, đang restart hoặc ở trạng thái bất thường. Kiểm kê chỉ container đang chạy sẽ bỏ sót nhiều tài nguyên vẫn giữ writable layer, metadata và tham chiếu tới image/volume/network.
+Containers can be running, stopped, created, restarting, or in an abnormal state. Inventorying only running containers misses many resources that still retain writable layers, metadata, and references to images/volumes/networks.
 
-### 3.1. Liệt kê tất cả container
+### 3.1. Listing All Containers
 
 ~~~bash
 docker ps -a
 ~~~
 
-Dùng full ID để đối chiếu:
+Use full IDs for cross-referencing:
 
 ~~~bash
 docker ps -a --no-trunc
 ~~~
 
-Các trường thường thấy:
+Common fields:
 
-- CONTAINER ID.
-- IMAGE.
-- COMMAND.
-- CREATED.
-- STATUS.
-- PORTS.
-- NAMES.
+- `CONTAINER ID`.
+- `IMAGE`.
+- `COMMAND`.
+- `CREATED`.
+- `STATUS`.
+- `PORTS`.
+- `NAMES`.
 
-Mặc định docker ps chỉ hiển thị container đang chạy. Tùy chọn -a thêm container đã dừng và các trạng thái khác.
+By default, `docker ps` only displays running containers. The `-a` option includes stopped containers and other states.
 
-### 3.2. Phân loại theo trạng thái
+### 3.2. Classifying by Status
 
-| Trạng thái | Ý nghĩa kiểm kê |
+| Status | Inventory Meaning |
 |---|---|
-| Up/Running | Tiến trình chính đang chạy |
-| Exited | Tiến trình chính đã kết thúc; container vẫn còn metadata và writable layer |
-| Created | Đã tạo nhưng chưa start |
-| Restarting | Runtime đang thử khởi động lại |
-| Paused | Tiến trình bị tạm dừng |
-| Dead | Trạng thái bất thường, cần kiểm tra runtime |
+| Up/Running | Main process is running |
+| Exited | Main process has terminated; container still holds metadata and writable layer |
+| Created | Created but not started |
+| Restarting | Runtime is attempting to restart |
+| Paused | Process is paused |
+| Dead | Abnormal state; runtime inspection required |
 
-Container Exited không đồng nghĩa có thể xóa. Nó có thể là batch job đã hoàn tất, container debug đang giữ bằng chứng, hoặc một workload tạm dừng để chờ điều tra.
+An `Exited` container does not mean it can be deleted. It might be a completed batch job, a debug container holding evidence, or a paused workload awaiting investigation.
 
-### 3.3. Liệt kê theo filter
+### 3.3. Listing with Filters
 
-Ví dụ:
+Examples:
 
 ~~~bash
 docker ps -a --filter status=exited
@@ -169,91 +169,91 @@ docker ps -a --filter label=team=platform
 docker ps -a --filter ancestor=nginx:alpine
 ~~~
 
-Filter giúp thu hẹp danh sách. Khi dùng label filter, cần hiểu label có thể được đặt trên container hoặc image tùy lệnh và filter cụ thể.
+Filters help narrow the list. When using label filters, understand that labels may be set on containers or images depending on the specific command and filter.
 
-### 3.4. Tùy chỉnh bảng hiển thị
+### 3.4. Customizing Display Tables
 
 ~~~bash
 docker ps -a --format "table {{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.CreatedAt}}"
 ~~~
 
-Có thể thêm command hoặc ports:
+You can include command or ports:
 
 ~~~bash
 docker ps -a --format "table {{.Names}}\t{{.Command}}\t{{.Ports}}\t{{.Status}}"
 ~~~
 
-Output dạng bảng phù hợp đọc nhanh. Với inventory tự động, nên dùng API hoặc output JSON có cấu trúc và ghi rõ phiên bản Docker CLI thay vì parse chuỗi hiển thị phụ thuộc định dạng.
+Table output suits quick reading. For automated inventory, use the API or structured JSON output and record the Docker CLI version instead of parsing format-dependent display strings.
 
-### 3.5. Inspect container để biết cấu hình và tham chiếu
+### 3.5. Inspecting Containers for Configuration and References
 
 ~~~bash
 docker inspect api
 ~~~
 
-Một số trường có thể trích riêng:
+Specific fields can be extracted individually:
 
 ~~~bash
 docker inspect --format 'ID={{.Id}} Name={{.Name}} ImageID={{.Image}} Status={{.State.Status}} Created={{.Created}} RestartCount={{.RestartCount}}' api
 ~~~
 
-Xem user, command và working directory:
+View user, command, and working directory:
 
 ~~~bash
 docker inspect --format 'Path={{.Path}} Args={{json .Args}} User={{.Config.User}} Workdir={{.Config.WorkingDir}}' api
 ~~~
 
-Xem mounts:
+View mounts:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api
 ~~~
 
-Xem networks:
+View networks:
 
 ~~~bash
 docker inspect --format '{{json .NetworkSettings.Networks}}' api
 ~~~
 
-Inspect có thể chứa environment variable, mount path và thông tin nội bộ. Chỉ trích trường cần thiết và che secret trước khi chia sẻ.
+`inspect` output can contain environment variables, mount paths, and internal details. Extract only needed fields and redact secrets before sharing.
 
-### 3.6. Liên kết container với Compose project
+### 3.6. Linking Containers to Compose Projects
 
-Container do Compose tạo thường có labels cho project, service, working directory và configuration files. Có thể lọc theo project hoặc service:
+Containers created by Compose usually carry labels for project, service, working directory, and configuration files. You can filter by project or service:
 
 ~~~bash
 docker ps -a --filter label=com.docker.compose.project=catalog
 docker ps -a --filter label=com.docker.compose.service=api
 ~~~
 
-Trong thư mục project:
+Inside the project directory:
 
 ~~~bash
 docker compose ps --all
 ~~~
 
-Ghi project name và service name để biết container thuộc stack nào. Một service có thể có nhiều replica hoặc container cũ sau khi recreate.
+Record the project name and service name to know which stack the container belongs to. A service may have multiple replicas or leftover containers after recreation.
 
-### 3.7. Kiểm tra container đã dừng nhưng còn dữ liệu
+### 3.7. Checking Stopped Containers That Still Hold Data
 
-Container đã dừng vẫn có writable layer riêng. Nếu ứng dụng ghi dữ liệu vào filesystem container thay vì volume, dữ liệu đó có thể chỉ còn trong container này.
+Stopped containers still have their own writable layer. If an application wrote data to the container filesystem instead of a volume, that data may exist only inside this container.
 
-Trước khi đánh dấu container Exited là candidate dọn dẹp:
+Before marking an `Exited` container as a cleanup candidate:
 
-- Kiểm tra container thuộc project nào.
-- Xem logs và exit code.
-- Kiểm tra mounts.
-- Xác định có dữ liệu chỉ nằm trong writable layer không.
-- Xác định container có được giữ để debug hoặc phục hồi không.
-- Kiểm tra có workflow nào sẽ khởi động lại nó không.
+- Check which project the container belongs to.
+- Review logs and exit code.
+- Check mounts.
+- Determine whether data exists only in the writable layer.
+- Determine whether the container is kept for debugging or recovery.
+- Check whether any workflow will restart it.
 
-Không coi container Exited là tài nguyên vô giá trị chỉ dựa trên trạng thái.
+Never treat an `Exited` container as worthless solely based on its status.
 
-## 4. Kiểm kê image
+## 4. Inventorying Images
 
-Image có thể được dùng bởi nhiều container. Các layer có thể được chia sẻ giữa nhiều image; vì vậy kích thước hiển thị không đơn giản là tổng dung lượng vật lý phải xóa nếu bỏ một tag.
+An image can be used by multiple containers. Layers can be shared across multiple images; therefore, the displayed size is not simply the total physical disk space that would be deleted if a tag is removed.
 
-### 4.1. Liệt kê image
+### 4.1. Listing Images
 
 ~~~bash
 docker image ls
@@ -262,100 +262,100 @@ docker image ls --digests
 docker image ls --no-trunc
 ~~~
 
-Các trường thường gặp:
+Common fields:
 
-- REPOSITORY.
-- TAG.
-- IMAGE ID.
-- CREATED.
-- SIZE.
-- DIGEST nếu yêu cầu hiển thị.
+- `REPOSITORY`.
+- `TAG`.
+- `IMAGE ID`.
+- `CREATED`.
+- `SIZE`.
+- `DIGEST` if requested.
 
-Tùy chọn -a hiển thị thêm image trung gian hoặc image không có tag theo cách CLI trình bày. Một số layer có thể được dùng chung và không tương ứng một image độc lập.
+The `-a` option also displays intermediate or untagged images as presented by the CLI. Some layers may be shared and do not correspond to an independent image.
 
-### 4.2. Tìm image không có tag
+### 4.2. Finding Untagged Images
 
 ~~~bash
 docker image ls --filter dangling=true
 ~~~
 
-Dangling image thường là image không còn được tag theo cách Docker phân loại. Nó không phải một phép chứng minh đầy đủ rằng nội dung không còn giá trị. Kiểm tra container tham chiếu, lịch sử build và chính sách retention trước khi đánh dấu candidate.
+A dangling image is typically an image no longer tagged as Docker classifies it. That is not sufficient proof that its content has no value. Check referencing containers, build history, and retention policies before marking it as a candidate.
 
-Image không dangling cũng có thể không còn được dùng bởi container nào; ngược lại, image dangling có thể còn hữu ích cho điều tra hoặc cache.
+Non-dangling images may also be unused by any container; conversely, dangling images may still be useful for investigation or caching.
 
-### 4.3. Inspect image
+### 4.3. Inspecting Images
 
 ~~~bash
 docker image inspect example/api:1.4.2
 ~~~
 
-Một số trường hữu ích:
+Useful fields:
 
 ~~~bash
 docker image inspect --format 'ID={{.Id}} OS={{.Os}} Arch={{.Architecture}} Variant={{.Variant}} Created={{.Created}}' example/api:1.4.2
 ~~~
 
-Xem cấu hình runtime:
+View runtime configuration:
 
 ~~~bash
 docker image inspect --format 'User={{.Config.User}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' example/api:1.4.2
 ~~~
 
-Ghi repository/tag, digest, image ID, platform, thời điểm tạo và nguồn registry nếu có.
+Record repository/tag, digest, image ID, platform, creation time, and registry source if available.
 
-### 4.4. Kiểm tra lịch sử layer
+### 4.4. Checking Layer History
 
 ~~~bash
 docker history example/api:1.4.2
 docker history --no-trunc example/api:1.4.2
 ~~~
 
-History giúp hiểu các layer và lệnh tạo image. Nó không thay thế SBOM hoặc package inventory, và không cho biết đầy đủ mọi dependency đang tồn tại trong image.
+History helps clarify layers and image build commands. It does not replace an SBOM or package inventory, and it does not show every dependency inside the image.
 
-### 4.5. Image được container tham chiếu
+### 4.5. Images Referenced by Containers
 
-Một image có thể không được container đang chạy sử dụng nhưng vẫn được container đã dừng tham chiếu. Kiểm tra container inventory trước khi phân loại image.
+An image might not be used by running containers yet still be referenced by stopped containers. Check the container inventory before classifying images.
 
-Có thể lọc container theo ancestor:
+You can filter containers by ancestor:
 
 ~~~bash
 docker ps -a --filter ancestor=example/api:1.4.2
 ~~~
 
-Filter ancestor hỗ trợ tìm container dựa trên image hoặc image lineage theo cách Docker định nghĩa. Khi cần độ chính xác, đối chiếu image ID trong inspect container với image ID trong inventory.
+The `ancestor` filter helps find containers based on an image or image lineage as Docker defines it. When precision is required, match the image ID in container inspect with the image ID in the inventory.
 
-### 4.6. Phân biệt image tag, digest và image ID
+### 4.6. Distinguishing Image Tag, Digest, and Image ID
 
-- Tag là nhãn dễ đọc, có thể thay đổi.
-- Registry digest nhận diện nội dung manifest hoặc index.
-- Image ID Docker hiển thị gắn với image config object local.
-- Layer digest nhận diện nội dung layer.
+- A tag is a human-readable, mutable label.
+- A registry digest identifies manifest or index content.
+- The Docker-displayed Image ID is tied to the local image config object.
+- A layer digest identifies layer content.
 
-Một tag có thể trỏ tới digest mới sau lần pull/push khác. Khi inventory phục vụ audit hoặc rollback, lưu cả tag và digest thay vì chỉ lưu tên tag.
+A tag can point to a new digest after another pull/push. When an inventory supports auditing or rollback, store both tag and digest rather than just the tag name.
 
-### 4.7. Image đa kiến trúc
+### 4.7. Multi-Architecture Images
 
-Một tag có thể trỏ tới OCI index chứa manifest cho nhiều platform. Image local đã pull thường đại diện cho manifest platform được chọn trên daemon.
+A tag can point to an OCI index containing manifests for multiple platforms. A pulled local image typically represents the selected platform manifest on that daemon.
 
-Khi kiểm kê image đa kiến trúc:
+When inventorying multi-architecture images:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:1.0
 ~~~
 
-Ghi platform list và index digest nếu cần. Không nhầm một image local platform cụ thể với toàn bộ image index trên registry.
+Record the platform list and index digest if needed. Do not mistake a platform-specific local image for the entire image index in the registry.
 
-## 5. Kiểm kê volume
+## 5. Inventorying Volumes
 
-Volume giữ dữ liệu ngoài vòng đời container và thường là tài nguyên có rủi ro cao nhất khi cleanup. Xóa volume có thể xóa database, file upload, dữ liệu lab hoặc backup.
+Volumes hold data outside the container lifecycle and are usually the highest-risk resource during cleanup. Deleting a volume can erase databases, uploaded files, lab data, or backups.
 
-### 5.1. Liệt kê volume
+### 5.1. Listing Volumes
 
 ~~~bash
 docker volume ls
 ~~~
 
-Có thể lọc theo driver hoặc label:
+Filter by driver or label:
 
 ~~~bash
 docker volume ls --filter driver=local
@@ -363,139 +363,139 @@ docker volume ls --filter label=team=platform
 docker volume ls --filter dangling=true
 ~~~
 
-Filter dangling thường giúp tìm volume không được container tham chiếu theo góc nhìn Docker. Đây chỉ là candidate để điều tra, không phải chỉ thị xóa.
+The `dangling` filter helps find volumes not referenced by containers from Docker's perspective. This is only a candidate for investigation, not an instruction to delete.
 
-### 5.2. Inspect volume
+### 5.2. Inspecting Volumes
 
 ~~~bash
 docker volume inspect app-data
 ~~~
 
-Thông tin thường có:
+Common information:
 
-- Name.
-- Driver.
-- Mountpoint.
-- Scope.
-- Labels.
-- Options.
-- CreatedAt nếu driver cung cấp.
+- `Name`.
+- `Driver`.
+- `Mountpoint`.
+- `Scope`.
+- `Labels`.
+- `Options`.
+- `CreatedAt` if provided by the driver.
 
-Mountpoint có thể là đường dẫn trên host/daemon hoặc đường dẫn trong môi trường VM. Không truy cập hoặc chỉnh sửa trực tiếp file trong mountpoint khi chưa hiểu storage driver và trạng thái workload.
+`Mountpoint` may be a path on the host/daemon or inside a VM environment. Do not access or modify files directly inside the mountpoint without understanding the storage driver and workload state.
 
-### 5.3. Tìm container đang tham chiếu volume
+### 5.3. Finding Containers Referencing a Volume
 
-Có thể lọc container theo volume:
+Filter containers by volume:
 
 ~~~bash
 docker ps -a --filter volume=app-data
 ~~~
 
-Để kiểm tra chi tiết:
+For detailed verification:
 
 ~~~bash
 docker inspect api
 ~~~
 
-Đối chiếu trường Mounts của mọi container liên quan. Cần tính cả container đã dừng, không chỉ container đang chạy.
+Cross-check the `Mounts` field of all relevant containers. Include stopped containers, not only running ones.
 
-Một volume có thể được mount bởi nhiều container. Việc một container không hoạt động không có nghĩa volume không còn được workload khác sử dụng.
+A volume can be mounted by multiple containers. One container being inactive does not mean the volume is no longer used by another workload.
 
-### 5.4. Named volume và anonymous volume
+### 5.4. Named Volumes and Anonymous Volumes
 
-| Loại | Đặc điểm | Điểm cần lưu ý |
+| Type | Characteristics | Points to Note |
 |---|---|---|
-| Named volume | Có tên do người vận hành hoặc Compose đặt | Dễ nhận diện và quản lý theo mục đích |
-| Anonymous volume | Docker tạo tên định danh tự động | Dễ bị bỏ quên nếu không ghi lại quan hệ |
-| Bind mount | Trỏ tới đường dẫn trên host | Không xuất hiện trong docker volume ls như named volume |
-| Volume plugin | Được quản lý bởi driver/plugin | Vòng đời và vị trí lưu trữ phụ thuộc plugin |
+| Named volume | Named by operator or Compose | Easy to identify and manage by purpose |
+| Anonymous volume | Automatically assigned an identifier by Docker | Easy to overlook if relationships are not recorded |
+| Bind mount | Points to a host path | Does not appear in `docker volume ls` as a named volume |
+| Volume plugin | Managed by a driver/plugin | Lifecycle and storage location depend on the plugin |
 
-Compose có thể tạo tên volume có prefix project. Ghi tên thực tế từ Docker, không chỉ ghi logical key trong file Compose.
+Compose may generate volume names with a project prefix. Record the actual name from Docker, not just the logical key in the Compose file.
 
-### 5.5. Bind mount không phải Docker volume
+### 5.5. Bind Mounts Are Not Docker Volumes
 
-Bind mount ánh xạ một đường dẫn host vào container. Kiểm kê bind mount qua container inspect:
+A bind mount maps a host path into a container. Inventory bind mounts via container inspect:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api
 ~~~
 
-Ghi source, destination, type và read/write mode. Không đưa đường dẫn chứa dữ liệu nhạy cảm vào báo cáo rộng rãi.
+Record source, destination, type, and read/write mode. Do not include paths containing sensitive information in broad reports.
 
-Bind mount có thể trỏ tới thư mục source code, thư mục dữ liệu hoặc file cấu hình. Xóa container không đồng nghĩa xóa dữ liệu ở host path.
+A bind mount may point to a source code directory, data directory, or configuration file. Deleting the container does not mean deleting data at the host path.
 
-### 5.6. Ghi nhận dữ liệu và chủ sở hữu
+### 5.6. Recording Data and Ownership
 
-Với mỗi volume, cần xác định:
+For each volume, identify:
 
-- Workload hoặc project sở hữu.
-- Loại dữ liệu.
-- Có chứa dữ liệu production hay không.
-- Backup/snapshot gần nhất.
-- Retention và yêu cầu lưu trữ.
-- Container đang hoặc đã mount.
-- Có thể tái tạo dữ liệu từ nguồn khác không.
-- Ai phê duyệt nếu cần xóa.
+- Owning workload or project.
+- Type of data.
+- Whether it contains production data.
+- Most recent backup/snapshot.
+- Retention and storage requirements.
+- Containers currently mounting or previously mounting it.
+- Whether the data can be regenerated from another source.
+- Who approves deletion if needed.
 
-Nếu không biết nội dung hoặc owner của volume, giữ lại và đánh dấu cần điều tra.
+If the contents or owner of a volume are unknown, retain it and flag it for investigation.
 
-## 6. Kiểm kê network
+## 6. Inventorying Networks
 
-Docker network xác định cách container kết nối với nhau, host và bên ngoài. Network có thể được dùng bởi nhiều container thuộc cùng ứng dụng hoặc được tạo tự động bởi Compose.
+Docker networks define how containers connect to one another, the host, and external networks. Networks can be shared by multiple containers in the same application or created automatically by Compose.
 
-### 6.1. Liệt kê network
+### 6.1. Listing Networks
 
 ~~~bash
 docker network ls
 ~~~
 
-Các trường thường gồm:
+Common fields:
 
-- NETWORK ID.
-- NAME.
-- DRIVER.
-- SCOPE.
+- `NETWORK ID`.
+- `NAME`.
+- `DRIVER`.
+- `SCOPE`.
 
-Một số network mặc định:
+Some default networks:
 
-- bridge: network bridge mặc định trên Linux Docker Engine.
-- host: dùng network namespace của host theo semantics nền tảng.
-- none: không gắn network thông thường.
+- `bridge`: default bridge network on Linux Docker Engine.
+- `host`: uses the host network namespace per platform semantics.
+- `none`: no standard network attached.
 
-Không xóa hoặc cố thay đổi network mặc định như network do người dùng tạo.
+Do not delete or attempt to modify default networks as if they were user-created networks.
 
-### 6.2. Inspect network
+### 6.2. Inspecting Networks
 
 ~~~bash
 docker network inspect app_backend
 ~~~
 
-Thông tin hữu ích:
+Useful details:
 
-- Driver và scope.
-- Subnet, gateway và IPAM.
+- Driver and scope.
+- Subnet, gateway, and IPAM.
 - Labels.
-- Internal flag.
-- Attachable.
-- Containers/endpoints đang tham gia.
+- `Internal` flag.
+- `Attachable`.
+- Participating containers/endpoints.
 - Options.
 
-Địa chỉ IP có thể thay đổi khi container được recreate. Inventory nên ghi endpoint hiện tại như snapshot có timestamp, không coi IP là định danh lâu dài.
+IP addresses may change when containers are recreated. The inventory should record current endpoints as a timestamped snapshot rather than treating IPs as permanent identifiers.
 
-### 6.3. Tìm container gắn với network
+### 6.3. Finding Containers Attached to a Network
 
-Inspect network có thể hiển thị danh sách endpoint và container tham gia. Đối chiếu với container inventory để biết service, project và trạng thái.
+Network inspect can display participating endpoints and containers. Cross-reference with the container inventory to determine service, project, and status.
 
 ~~~bash
 docker network inspect app_backend
 docker ps -a
 ~~~
 
-Network không có endpoint có thể là network chưa được dùng tại thời điểm kiểm tra. Nó vẫn có thể được khai báo trong project và chờ workload khởi động.
+A network with no endpoints may simply be unused at the time of inspection. It may still be declared in a project waiting for workloads to start.
 
-### 6.4. Network do Compose tạo
+### 6.4. Networks Created by Compose
 
-Compose thường tạo network theo project và có labels nhận diện project. Ghi project name, logical network key và network name thực tế.
+Compose typically creates networks per project with labels identifying the project. Record the project name, logical network key, and actual network name.
 
 ~~~bash
 docker compose ls
@@ -503,43 +503,43 @@ docker compose ps --all
 docker network ls
 ~~~
 
-Một project có thể dùng external network được chia sẻ với project khác. Không đánh dấu network external là tài nguyên riêng của một stack chỉ vì một file Compose tham chiếu nó.
+A project may use an external network shared with another project. Do not mark an external network as belonging solely to one stack simply because one Compose file references it.
 
-### 6.5. Network không đồng nghĩa với port publish
+### 6.5. Networks Are Not the Same as Port Publishing
 
-Network inventory và port mapping là hai góc nhìn khác nhau. Port publish ánh xạ cổng host tới cổng container; nó không tạo một Docker network riêng.
+Network inventory and port mapping are two different perspectives. Port publishing maps host ports to container ports; it does not create a separate Docker network.
 
-Xem port mapping:
+View port mappings:
 
 ~~~bash
 docker ps --format "table {{.Names}}\t{{.Ports}}"
 docker inspect --format '{{json .NetworkSettings.Ports}}' api
 ~~~
 
-Ghi network membership, port binding và host interface nếu cần điều tra exposure.
+Record network membership, port bindings, and host interfaces when investigating exposure.
 
-## 7. Kiểm kê build cache
+## 7. Inventorying Build Cache
 
-Build cache lưu kết quả các bước build để lần build sau có thể tái sử dụng. Cache có thể chiếm nhiều dung lượng, đặc biệt khi build nhiều branch, platform hoặc dependency layer.
+Build cache stores results of build steps so subsequent builds can reuse them. Cache can consume substantial space, especially when building multiple branches, platforms, or dependency layers.
 
-Build cache không phải image runtime và cũng không phải dữ liệu ứng dụng trong volume. Xóa cache có thể làm build sau chậm hơn nhưng không nên xóa nhầm artifact hoặc dữ liệu runtime.
+Build cache is neither a runtime image nor application data in a volume. Deleting cache may slow down subsequent builds, though it should not accidentally delete artifacts or runtime data.
 
-### 7.1. Xem builder
+### 7.1. Viewing Builders
 
 ~~~bash
 docker buildx ls
 ~~~
 
-Kết quả cho biết builder đang có, driver và endpoint. Builder có thể là:
+The output shows available builders, drivers, and endpoints. A builder can be:
 
-- docker driver gắn với Docker Engine.
-- docker-container driver chạy BuildKit container riêng.
+- `docker` driver attached to the Docker Engine.
+- `docker-container` driver running a dedicated BuildKit container.
 - Kubernetes driver.
 - Remote builder.
 
-Mỗi builder có thể có cache riêng. Kiểm kê một builder không có nghĩa đã kiểm kê toàn bộ cache của các builder khác.
+Each builder can have its own cache. Inventorying one builder does not mean all cache across other builders has been inventoried.
 
-### 7.2. Inspect builder
+### 7.2. Inspecting Builders
 
 ~~~bash
 docker buildx inspect
@@ -547,77 +547,77 @@ docker buildx inspect --bootstrap
 docker buildx inspect remote-builder
 ~~~
 
-Ghi tên builder, driver, endpoint, platform hỗ trợ và trạng thái. Lệnh bootstrap có thể khởi tạo builder hoặc thành phần cần thiết; nếu chỉ muốn kiểm kê read-only, ưu tiên inspect thông thường và chỉ bootstrap khi đã xác định tác động.
+Record builder name, driver, endpoint, supported platforms, and status. The `--bootstrap` flag may initialize the builder or required components; if you want a strictly read-only inventory, prefer standard `inspect` and only bootstrap after assessing impact.
 
-### 7.3. Xem dung lượng cache
+### 7.3. Viewing Cache Usage
 
 ~~~bash
 docker buildx du
 docker buildx du --verbose
 ~~~
 
-Lệnh hiển thị dung lượng cache của builder hiện tại hoặc builder được chỉ định. Tùy phiên bản Buildx và driver, output có thể bao gồm record, kích thước, last used và thông tin reclaimable.
+This command displays cache usage for the current or specified builder. Depending on Buildx version and driver, output may include records, sizes, last used times, and reclaimable information.
 
-Có thể chỉ định builder:
+You can specify a builder:
 
 ~~~bash
 docker buildx du remote-builder
 ~~~
 
-Kiểm tra trợ giúp của phiên bản đang dùng nếu option khác nhau:
+Check the help output for your installed version if options differ:
 
 ~~~bash
 docker buildx du --help
 ~~~
 
-### 7.4. Docker system df
+### 7.4. `docker system df`
 
 ~~~bash
 docker system df
 docker system df -v
 ~~~
 
-Lệnh cung cấp tổng quan dung lượng Docker sử dụng, thường gồm image, container, local volume và build cache. Chế độ verbose giúp xem chi tiết hơn theo từng đối tượng.
+This command provides an overview of Docker disk usage, typically covering images, containers, local volumes, and build cache. Verbose mode provides per-object detail.
 
-Cần phân biệt:
+Distinguish between:
 
-- Size: kích thước được báo cáo cho đối tượng.
-- Shared size: phần dữ liệu dùng chung với đối tượng khác.
-- Unique size: phần chỉ thuộc đối tượng đó theo cách Docker tính.
-- Reclaimable: dung lượng Docker ước tính có thể thu hồi theo quy tắc của lệnh.
+- `Size`: the reported size for the object.
+- `Shared size`: data shared with other objects.
+- `Unique size`: data belonging solely to that object as calculated by Docker.
+- `Reclaimable`: space Docker estimates can be reclaimed under command rules.
 
-Không cộng size của mọi image để suy ra dung lượng đĩa vật lý; layer có thể được chia sẻ. Reclaimable cũng không phải cam kết rằng xóa đối tượng sẽ an toàn về mặt nghiệp vụ.
+Do not add the `Size` of all images to deduce physical disk usage; layers may be shared. `Reclaimable` is also not a guarantee that deleting an object is business-safe.
 
-### 7.5. Build cache của nhiều builder
+### 7.5. Build Cache Across Multiple Builders
 
-Buildx có thể quản lý nhiều builder cùng lúc. Cache của builder remote hoặc Kubernetes có thể nằm ngoài Docker Root Dir local. Ghi riêng:
+Buildx can manage multiple builders simultaneously. Cache for remote or Kubernetes builders may live outside the local Docker Root Dir. Record separately:
 
 - Builder name.
 - Driver.
 - Endpoint.
-- Platform.
+- Platforms.
 - Cache usage.
-- Last-used information nếu có.
-- Owner/project hoặc pipeline.
-- Chính sách retention.
+- Last-used information if available.
+- Owner/project or pipeline.
+- Retention policy.
 
-Không dùng kết quả docker system df trên local daemon để kết luận cache của remote builder đã được kiểm kê.
+Do not use `docker system df` output on a local daemon to conclude that a remote builder's cache has been inventoried.
 
-### 7.6. Cache mount và cache export/import
+### 7.6. Cache Mounts and Cache Export/Import
 
-Dockerfile có thể dùng BuildKit cache mount cho package manager hoặc compiler. Cache mount có vòng đời thuộc BuildKit builder và không nhất thiết hiển thị như một image hay volume runtime.
+A Dockerfile may use BuildKit cache mounts for package managers or compilers. Cache mounts have a lifecycle belonging to the BuildKit builder and do not necessarily appear as runtime images or volumes.
 
-Pipeline cũng có thể export/import cache qua registry hoặc backend khác. Nếu dùng external cache, cần kiểm kê nơi lưu cache và retention ở hệ thống đó; docker buildx du trên builder hiện tại không đại diện toàn bộ cache external.
+Pipelines may also export/import cache via registries or other backends. When using external cache, inventory cache storage locations and retention on that system; `docker buildx du` on the current builder does not represent all external cache.
 
-## 8. Tổng quan dung lượng bằng docker system df
+## 8. Space Overview with `docker system df`
 
-docker system df là điểm bắt đầu hữu ích để đánh giá tổng dung lượng Docker đang sử dụng.
+`docker system df` is a useful starting point for assessing total Docker space usage.
 
 ~~~bash
 docker system df
 ~~~
 
-Ví dụ output minh họa:
+Illustrative example output:
 
 ~~~text
 TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE
@@ -627,37 +627,37 @@ Local Volumes   9         5         12.4GB    1.8GB (14%)
 Build Cache     46        0         5.6GB     4.2GB
 ~~~
 
-Các số liệu trên chỉ minh họa cách đọc, không phải mức sử dụng thực tế.
+The numbers above only illustrate how to read the output, not actual usage.
 
-### 8.1. Active không phải owner hoặc trạng thái nghiệp vụ
+### 8.1. `Active` Is Not Ownership or Business Status
 
-Active là cách Docker phân loại đối tượng đang được sử dụng theo logic của lệnh. Nó không xác định ai sở hữu tài nguyên, dữ liệu có giá trị hay retention đã hết hạn.
+`Active` is how Docker classifies objects currently in use according to the command's logic. It does not determine who owns the resource, whether the data is valuable, or whether retention has expired.
 
-Một volume được đánh dấu active vì container tham chiếu vẫn có thể chứa dữ liệu cũ cần archive. Một image inactive vẫn có thể là release rollback đã được phê duyệt.
+A volume marked active because a container references it might still contain old data needing archival. An inactive image might still be an approved rollback release.
 
-### 8.2. Reclaimable không phải danh sách được phép xóa
+### 8.2. `Reclaimable` Is Not an Approved Deletion List
 
-Reclaimable là ước tính theo quan hệ lưu trữ của Docker. Trước khi xóa cần kiểm tra owner, backup, rollback requirement, container reference và retention policy.
+`Reclaimable` is an estimate based on Docker's storage relationships. Before deleting, check owner, backups, rollback requirements, container references, and retention policies.
 
-Đặc biệt, không diễn giải reclaimable của volume như một khuyến nghị xóa dữ liệu.
+In particular, never interpret a volume's `reclaimable` figure as a recommendation to delete data.
 
-### 8.3. So sánh theo thời gian
+### 8.3. Comparing Over Time
 
-Chụp số liệu định kỳ giúp phát hiện tăng trưởng:
+Capturing metrics periodically helps detect growth:
 
-| Ngày | Images | Containers | Volumes | Build cache | Ghi chú |
+| Day | Images | Containers | Volumes | Build cache | Notes |
 |---|---:|---:|---:|---:|---|
-| Ngày 1 | 7.8 GB | 0.4 GB | 10.2 GB | 3.1 GB | Baseline |
-| Ngày 8 | 8.4 GB | 0.6 GB | 10.4 GB | 5.7 GB | Nhiều build branch |
-| Ngày 15 | 9.1 GB | 0.9 GB | 10.5 GB | 7.2 GB | Cần xem cache growth |
+| Day 1 | 7.8 GB | 0.4 GB | 10.2 GB | 3.1 GB | Baseline |
+| Day 8 | 8.4 GB | 0.6 GB | 10.4 GB | 5.7 GB | Many branch builds |
+| Day 15 | 9.1 GB | 0.9 GB | 10.5 GB | 7.2 GB | Review cache growth |
 
-Số liệu minh họa. Khi so sánh, dùng cùng daemon/context, builder, đơn vị và cách lấy mẫu. Ghi thay đổi lớn như deploy, build pipeline hoặc backup job để giải thích xu hướng.
+Numbers are illustrative. When comparing, use the same daemon/context, builder, units, and sampling method. Record major changes like deployments, build pipelines, or backup jobs to explain trends.
 
-## 9. Xác định quan hệ giữa các tài nguyên
+## 9. Identifying Relationships Between Resources
 
-Inventory hữu ích phải thể hiện mối liên hệ, không chỉ là danh sách độc lập.
+A useful inventory must express relationships, not just isolated lists.
 
-Một service có thể có quan hệ:
+A service might have relationships like:
 
 ~~~text
 Compose project: catalog
@@ -674,42 +674,42 @@ Compose project: catalog
        └── Volume: catalog_database
 ~~~
 
-### 9.1. Liên kết container với image
+### 9.1. Linking Containers to Images
 
-Dùng inspect container để lấy image ID; đối chiếu image ID với image inventory. Không chỉ so tên tag vì tag có thể thay đổi.
+Inspect the container to get the image ID; match the image ID against the image inventory. Do not rely solely on tag names because tags can change.
 
-### 9.2. Liên kết container với volume
+### 9.2. Linking Containers to Volumes
 
-Đọc Mounts từ inspect. Ghi volume name hoặc bind source, destination, read/write và container ID.
+Read `Mounts` from `inspect`. Record volume name or bind source, destination, read/write mode, and container ID.
 
-### 9.3. Liên kết container với network
+### 9.3. Linking Containers to Networks
 
-Đọc NetworkSettings.Networks hoặc inspect network. Ghi network name, endpoint và container ID.
+Read `NetworkSettings.Networks` or network inspect. Record network name, endpoints, and container ID.
 
-### 9.4. Liên kết project với labels
+### 9.4. Linking Projects via Labels
 
-Compose labels giúp nhóm tài nguyên theo project/service. Với tài nguyên tạo thủ công, labels do người vận hành đặt có thể giúp xác định owner, environment và purpose.
+Compose labels group resources by project/service. For manually created resources, operator-applied labels help identify owner, environment, and purpose.
 
-Không giả định tất cả tài nguyên đều có labels. Nếu thiếu owner, ghi unknown và yêu cầu xác minh.
+Do not assume all resources have labels. If an owner is missing, record `unknown` and request verification.
 
-## 10. Quy ước đặt tên và labels cho inventory
+## 10. Naming and Labeling Conventions for Inventory
 
-Một môi trường có quy ước naming/label nhất quán sẽ dễ kiểm kê và bảo trì hơn.
+An environment with consistent naming/labeling conventions is easier to inventory and maintain.
 
-Các nhãn có thể cân nhắc:
+Labels to consider:
 
-- owner: nhóm chịu trách nhiệm.
-- team: đơn vị sở hữu.
-- project: project hoặc ứng dụng.
-- environment: dev, test, staging, production.
-- purpose: api, database, cache, test-data, build.
-- managed-by: compose, pipeline hoặc công cụ quản lý.
-- created-by: người hoặc automation tạo.
-- expires-at: thời điểm tài nguyên tạm thời hết hạn.
-- retention: thời gian hoặc chính sách giữ lại.
-- data-classification: mức phân loại dữ liệu theo quy định nội bộ.
+- `owner`: responsible team or person.
+- `team`: owning unit.
+- `project`: project or application.
+- `environment`: `dev`, `test`, `staging`, `production`.
+- `purpose`: `api`, `database`, `cache`, `test-data`, `build`.
+- `managed-by`: `compose`, `pipeline`, or management tool.
+- `created-by`: person or automation that created it.
+- `expires-at`: expiration timestamp for temporary resources.
+- `retention`: retention duration or policy.
+- `data-classification`: data classification level per internal rules.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -722,41 +722,41 @@ docker run -d \
   example/catalog-api:1.0
 ~~~
 
-Label giúp truy vấn và phân nhóm, nhưng bản thân nó không tự động bảo vệ dữ liệu hay thực thi retention. Cần có quy trình cập nhật label và kiểm tra tính chính xác.
+Labels aid querying and grouping, though labels themselves do not automatically protect data or enforce retention. Establish a process to update labels and verify accuracy.
 
-### 10.1. Tài nguyên tạm thời nên có hạn dùng
+### 10.1. Temporary Resources Should Have Expiration Dates
 
-Container lab, volume thử nghiệm và network tạm thời nên có owner và expires-at. Khi kiểm kê, tài nguyên đã quá hạn có thể được đưa vào danh sách review.
+Lab containers, test volumes, and temporary networks should carry `owner` and `expires-at`. During inventory, expired resources can be placed on a review list.
 
-Không tự động xóa chỉ dựa trên ngày hết hạn nếu dữ liệu hoặc trạng thái chưa được xác nhận. Expiration là tín hiệu để review theo chính sách.
+Do not automatically delete based solely on expiration date if data or status has not been confirmed. Expiration is a signal to review according to policy.
 
-### 10.2. Nhãn không thay thế registry hoặc CMDB
+### 10.2. Labels Do Not Replace a Registry or CMDB
 
-Label có thể giúp nhóm tài nguyên trong Docker daemon, nhưng không thay thế inventory doanh nghiệp hoặc hệ thống quản lý cấu hình. Các tài nguyên remote, cloud volume, registry artifact và external cache có thể nằm ngoài phạm vi Docker labels.
+Labels help group resources inside a Docker daemon, but they do not replace an enterprise inventory or configuration management system. Remote resources, cloud volumes, registry artifacts, and external caches may lie outside the scope of Docker labels.
 
-## 11. Tài nguyên thuộc Compose project và tài nguyên dùng chung
+## 11. Compose Project Resources and Shared Resources
 
-Một số tài nguyên được Compose tạo theo project name; một số được khai báo external và chia sẻ giữa nhiều project.
+Some resources are created by Compose under a project name; others are declared external and shared across multiple projects.
 
-### 11.1. Liệt kê project
+### 11.1. Listing Projects
 
 ~~~bash
 docker compose ls
 ~~~
 
-Kết hợp với:
+Combine with:
 
 ~~~bash
 docker compose ps --all
 ~~~
 
-Lệnh cần chạy trong đúng context và project scope. Compose project có thể được tạo từ nhiều file hoặc với project name override, vì vậy ghi lại file/config revision nếu cần truy xuất.
+Commands must run in the right context and project scope. A Compose project may be built from multiple files or a project name override, so record file/config revisions when traceability is needed.
 
-### 11.2. External volume và network
+### 11.2. External Volumes and Networks
 
-Trong Compose, tài nguyên khai báo external được quản lý ngoài vòng đời project. Compose không tạo hoặc xóa chúng như tài nguyên nội bộ project theo cùng cách.
+In Compose, resources declared `external` are managed outside the project lifecycle. Compose does not create or delete them in the same manner as project-internal resources.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -776,170 +776,170 @@ networks:
     external: true
 ~~~
 
-Inventory phải xác định owner của external volume/network và các project cùng sử dụng. Không gắn tài nguyên dùng chung với một project duy nhất nếu chưa xác minh.
+The inventory must identify the owner of external volumes/networks and all projects sharing them. Do not attribute a shared resource to a single project without verification.
 
-### 11.3. Project đã ngừng nhưng tài nguyên còn lại
+### 11.3. Stopped Projects with Remaining Resources
 
-Khi một project được dừng hoặc xóa container, volume có thể vẫn tồn tại. Network hoặc image cũng có thể được giữ lại. Điều này có thể là chủ đích để bảo toàn dữ liệu hoặc tái triển khai nhanh.
+When a project is stopped or its containers are deleted, volumes may still persist. Networks or images may also be retained. This may be intentional to preserve data or enable rapid redeployment.
 
-Không dùng trạng thái project hiện tại để kết luận tất cả tài nguyên mang prefix project đều có thể xóa.
+Do not use current project state to conclude that every resource bearing the project prefix can be deleted.
 
-## 12. Kiểm kê storage và vị trí dữ liệu
+## 12. Inventorying Storage and Data Locations
 
-Dung lượng Docker có thể phân tán ở image layers, container writable layers, volumes và BuildKit cache.
+Docker space may be spread across image layers, container writable layers, volumes, and BuildKit cache.
 
-### 12.1. Image layers
+### 12.1. Image Layers
 
-Các layer image thường bất biến và có thể chia sẻ giữa nhiều image. Docker quản lý content store và storage driver. Kích thước hiển thị trong image ls không nhất thiết bằng lượng đĩa tăng thêm nếu xóa một image.
+Image layers are generally immutable and can be shared across multiple images. Docker manages a content store and storage driver. The size shown in `image ls` does not necessarily equal the disk space freed if one image is removed.
 
-### 12.2. Container writable layer
+### 12.2. Container Writable Layers
 
-Mỗi container có writable layer. Dữ liệu ghi vào filesystem container thường mất khi container bị xóa, trừ khi được ghi vào volume hoặc bind mount.
+Each container has a writable layer. Data written to the container filesystem is normally lost when the container is deleted unless written to a volume or bind mount.
 
-Trong inventory, ghi nhận container có writable layer đáng kể hoặc workload có thể lưu dữ liệu không đúng vị trí.
+In the inventory, note containers with significant writable layers or workloads that may be writing data to the wrong location.
 
-### 12.3. Volume storage
+### 12.3. Volume Storage
 
-Volume thường chứa dữ liệu bền vững. Driver có thể là local hoặc plugin bên ngoài. Mountpoint không luôn phản ánh đầy đủ nơi dữ liệu vật lý được lưu, nhất là trên Docker Desktop hoặc volume plugin.
+Volumes typically hold persistent data. Drivers can be local or external plugins. Mountpoints do not always fully reflect where physical data is stored, especially on Docker Desktop or with volume plugins.
 
-### 12.4. Build cache storage
+### 12.4. Build Cache Storage
 
-BuildKit cache giữ kết quả build và có thể được quản lý riêng theo builder. Cache có thể chứa artifact trung gian hoặc dữ liệu build cần bảo vệ theo chính sách tổ chức.
+BuildKit cache holds build results and can be managed per builder. Cache may contain intermediate artifacts or build data requiring protection under organizational policy.
 
-Không coi cache là dữ liệu ứng dụng, nhưng cũng không mặc định mọi cache đều có thể xóa ngay; xóa có thể ảnh hưởng pipeline, tốc độ build và chi phí tải dependency.
+Do not treat cache as application data, yet do not assume all cache can be deleted immediately; deletion can impact pipelines, build speeds, and dependency download costs.
 
-### 12.5. Dung lượng host và dung lượng Docker
+### 12.5. Host Space vs. Docker Space
 
-Trên Linux, Docker Root Dir thường cho biết thư mục quản lý dữ liệu daemon. Trên Docker Desktop, dữ liệu Linux daemon nằm trong VM storage. Với remote daemon, dữ liệu thuộc máy chủ từ xa.
+On Linux, `Docker Root Dir` usually indicates the daemon's data management directory. On Docker Desktop, Linux daemon data resides in VM storage. With a remote daemon, data resides on the remote server.
 
-Không dùng công cụ filesystem host để đo một đường dẫn không thuộc daemon đang kiểm kê. Ghi rõ nguồn đo và môi trường.
+Do not use host filesystem tools to measure a path that does not belong to the daemon being inventoried. Record the measurement source and environment clearly.
 
-## 13. Tạo inventory chuẩn hóa
+## 13. Creating a Standardized Inventory
 
-Một bảng inventory tối thiểu nên có các cột:
+A minimal inventory table should include these columns:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Context/daemon | Xác định phạm vi |
+| Context/daemon | Defines scope |
 | Resource type | Container, image, volume, network, cache |
-| Resource ID | Định danh ổn định |
-| Name/reference | Tên dễ đọc hoặc tag |
-| Owner/project | Nhóm hoặc workload sở hữu |
-| Environment | Môi trường |
-| Status | Trạng thái hiện tại |
-| Created/last used | Tuổi tài nguyên hoặc lần dùng gần nhất nếu có |
-| References | Container/service/project liên quan |
-| Size/usage | Dung lượng hoặc số liệu được công cụ báo |
-| Data/purpose | Mục đích và loại dữ liệu |
-| Retention/expiry | Chính sách giữ lại |
-| Evidence | Lệnh và thời điểm thu thập |
+| Resource ID | Stable identifier |
+| Name/reference | Human-readable name or tag |
+| Owner/project | Owning team or workload |
+| Environment | Environment |
+| Status | Current status |
+| Created/last used | Resource age or last used time if available |
+| References | Related containers/services/projects |
+| Size/usage | Size or metric reported by tools |
+| Data/purpose | Purpose and data type |
+| Retention/expiry | Retention policy |
+| Evidence | Command and collection timestamp |
 | Review decision | Keep, investigate, cleanup candidate |
 
-### 13.1. Ví dụ inventory tổng hợp
+### 13.1. Consolidated Inventory Example
 
 | Type | Name/ID | Owner | Reference | Status | Size/usage | Decision |
 |---|---|---|---|---|---|---|
-| Container | catalog-api-1 | catalog | api image, frontend network | Running | Writable layer nhỏ | Keep |
-| Container | old-migration | catalog | image 1.8.0 | Exited | Writable layer có dữ liệu | Investigate |
+| Container | catalog-api-1 | catalog | api image, frontend network | Running | Small writable layer | Keep |
+| Container | old-migration | catalog | image 1.8.0 | Exited | Writable layer has data | Investigate |
 | Image | catalog-api:2.1 | catalog | catalog-api-1 | In use | 420 MB reported | Keep |
-| Image | test-api:branch-17 | unknown | Chưa thấy container reference | Local only | 310 MB | Investigate |
+| Image | test-api:branch-17 | unknown | No container reference seen | Local only | 310 MB | Investigate |
 | Volume | catalog_database | catalog | catalog-db-1 | Mounted | 8.4 GB | Keep |
-| Volume | old-lab-data | unknown | Chưa thấy reference | Unreferenced | 1.2 GB | Investigate |
+| Volume | old-lab-data | unknown | No reference seen | Unreferenced | 1.2 GB | Investigate |
 | Network | catalog_backend | catalog | api, database | Active endpoints | N/A | Keep |
-| Cache | builder-default | CI | nhiều build record | Used recently | 3.6 GB | Review policy |
+| Cache | builder-default | CI | multiple build records | Used recently | 3.6 GB | Review policy |
 
-Các tên và số liệu chỉ minh họa. “Chưa thấy reference” là kết quả kiểm tra tại một thời điểm, không tự động là quyết định xóa.
+Names and figures are illustrative only. "No reference seen" is an observation at a point in time, not an automatic decision to delete.
 
-### 13.2. Ghi evidence cho mỗi lần kiểm kê
+### 13.2. Recording Evidence for Each Inventory
 
-Mỗi inventory nên ghi:
+Every inventory should record:
 
-- Ngày giờ và timezone.
-- Người hoặc automation thu thập.
+- Date, time, and timezone.
+- Person or automation collecting it.
 - Docker context.
-- Daemon endpoint hoặc định danh môi trường.
-- Builder được kiểm tra.
-- Phiên bản Docker/Buildx.
-- Các lệnh đã chạy.
-- Phạm vi không truy cập được.
-- Dữ liệu đã redaction.
-- Hash hoặc vị trí lưu bản snapshot nếu cần.
+- Daemon endpoint or environment identifier.
+- Builders inspected.
+- Docker/Buildx versions.
+- Commands executed.
+- Inaccessible scopes.
+- Redacted fields.
+- Snapshot hash or storage location if needed.
 
-Nếu inventory được chạy định kỳ, giữ lịch sử để phát hiện tài nguyên tăng nhanh hoặc owner thay đổi.
+If inventories run periodically, retain history to detect rapidly growing resources or ownership changes.
 
-## 14. Quy trình kiểm kê theo thứ tự
+## 14. Ordered Inventory Workflow
 
-Có thể thực hiện theo quy trình sau để tránh bỏ sót:
+You can follow this sequence to avoid missing items:
 
-### Bước 1: Chốt phạm vi
+### Step 1: Lock Scope
 
-Xác định context, daemon, host/VM, builder và quyền truy cập. Ghi thời điểm bắt đầu.
+Confirm context, daemon, host/VM, builders, and access permissions. Record start time.
 
-### Bước 2: Tổng quan dung lượng
+### Step 2: Space Overview
 
 ~~~bash
 docker system df
 docker system df -v
 ~~~
 
-Lưu output để làm baseline. Không chạy prune.
+Save output as a baseline. Do not run prune.
 
-### Bước 3: Container
+### Step 3: Containers
 
 ~~~bash
 docker ps -a --no-trunc
 ~~~
 
-Phân loại trạng thái, owner, project, image reference, mounts và networks.
+Classify status, owner, project, image reference, mounts, and networks.
 
-### Bước 4: Image
+### Step 4: Images
 
 ~~~bash
 docker image ls -a --digests --no-trunc
 ~~~
 
-Đối chiếu image ID/digest với container và registry.
+Cross-reference image IDs/digests with containers and registries.
 
-### Bước 5: Volume
+### Step 5: Volumes
 
 ~~~bash
 docker volume ls
 ~~~
 
-Inspect volume và tìm container tham chiếu. Xác định data owner và backup status.
+Inspect volumes and find referencing containers. Identify data owner and backup status.
 
-### Bước 6: Network
+### Step 6: Networks
 
 ~~~bash
 docker network ls
 ~~~
 
-Inspect network, endpoint và project/owner. Ghi external/shared network.
+Inspect networks, endpoints, and projects/owners. Note external/shared networks.
 
-### Bước 7: Builder và build cache
+### Step 7: Builders and Build Cache
 
 ~~~bash
 docker buildx ls
 docker buildx du --verbose
 ~~~
 
-Kiểm tra từng builder có liên quan, ghi cache size và last-used information nếu có.
+Check each relevant builder; record cache size and last-used information if available.
 
-### Bước 8: Chuẩn hóa inventory
+### Step 8: Standardize Inventory
 
-Gộp thông tin theo ID/context và liên kết các resource. Không gộp hai resource cùng tên từ hai context khác nhau.
+Merge data by ID/context and link resources. Never merge two identically named resources from different contexts.
 
-### Bước 9: Đánh dấu điểm chưa rõ
+### Step 9: Flag Unclear Items
 
-Tài nguyên thiếu owner, không có reference hoặc có dữ liệu không rõ nguồn gốc được đưa vào nhóm investigate. Không xóa trong giai đoạn kiểm kê.
+Resources missing an owner, lacking references, or containing unclear data go into the investigate group. Do not delete during the inventory phase.
 
-### Bước 10: Review cùng owner
+### Step 10: Review with Owners
 
-Chuyển danh sách candidate cho owner hoặc người chịu trách nhiệm xác nhận retention, backup và cleanup window.
+Send candidate lists to owners or responsible parties to confirm retention, backups, and cleanup windows.
 
-## 15. Script thu thập thông tin ở mức read-only
+## 15. Read-Only Collection Script
 
-Có thể lưu output của các lệnh liệt kê vào thư mục evidence riêng. Ví dụ trên shell Bash:
+You can save listing command outputs into a dedicated evidence directory. Example in Bash:
 
 ~~~bash
 mkdir -p docker-inventory
@@ -960,123 +960,123 @@ docker buildx ls > docker-inventory/builders.txt
 docker buildx du --verbose > docker-inventory/build-cache.txt
 ~~~
 
-Các lệnh trên chủ yếu truy vấn trạng thái; một số môi trường hoặc builder có thể không hỗ trợ mọi lệnh. Nếu một lệnh thất bại, ghi lỗi và phạm vi chưa kiểm kê thay vì bỏ qua mà không chú thích.
+These commands primarily query state; some environments or builders may not support every command. If a command fails, log the error and uninventoried scope rather than silently skipping it.
 
-### 15.1. Kiểm tra context trước khi chạy script
+### 15.1. Checking Context Before Running Scripts
 
-Script không tự động lặp qua mọi context. Trước khi chạy, xác nhận context hiện tại và quyền truy cập. Nếu cần kiểm kê nhiều context, chạy từng phạm vi riêng và đặt tên evidence theo context.
+The script does not automatically iterate over all contexts. Before running, confirm the current context and access permissions. If inventorying multiple contexts, run each scope separately and name evidence files by context.
 
-### 15.2. Output có thể chứa thông tin nhạy cảm
+### 15.2. Output May Contain Sensitive Information
 
-docker info, inspect và context metadata có thể chứa hostname, path, network range, environment hoặc endpoint. Bảo vệ thư mục evidence, chỉ chia sẻ các trường cần thiết và redaction trước khi gửi ra ngoài nhóm.
+`docker info`, `inspect`, and context metadata may contain hostnames, paths, network ranges, environment variables, or endpoints. Protect the evidence directory, share only necessary fields, and redact before distributing outside the team.
 
-### 15.3. Lệnh read-only vẫn có thể có tác động vận hành nhỏ
+### 15.3. Read-Only Commands Can Still Have Minor Operational Impact
 
-Một số lệnh inspect hoặc Buildx có thể gọi daemon/builder và tạo tải truy vấn nhỏ. Không chạy lặp với tần suất quá cao trên hệ thống bận. Lệnh buildx inspect --bootstrap có thể khởi tạo builder, vì vậy không đưa vào script kiểm kê thuần read-only mặc định.
+Some `inspect` or Buildx commands call the daemon/builder and generate minor query load. Do not run them in tight loops on busy systems. `buildx inspect --bootstrap` can initialize a builder, so exclude it from default purely read-only inventory scripts.
 
-## 16. Phân loại kết quả sau kiểm kê
+## 16. Classifying Inventory Results
 
-Sau khi thu thập, không đưa tất cả tài nguyên vào một danh sách xóa. Phân loại theo mức độ chắc chắn:
+After collection, do not place all resources into a single deletion list. Classify by level of certainty:
 
-| Nhóm | Điều kiện | Bước tiếp theo |
+| Group | Condition | Next Step |
 |---|---|---|
-| In use | Có workload hoặc container đang tham chiếu | Giữ và ghi owner |
-| Retained | Được giữ theo rollback, backup hoặc retention | Giữ đến thời điểm review |
-| Unreferenced | Chưa thấy tham chiếu trong phạm vi đã kiểm tra | Xác minh owner và purpose |
-| Expired candidate | Đã quá hạn theo label/policy | Yêu cầu owner xác nhận |
-| Unknown | Không rõ owner hoặc mục đích | Điều tra, không xóa |
-| Cleanup approved | Có xác nhận owner, backup và change window | Chuyển sang quy trình cleanup riêng |
+| In use | Referenced by an active workload or container | Keep and record owner |
+| Retained | Kept for rollback, backup, or retention | Keep until review date |
+| Unreferenced | No reference seen within inspected scope | Verify owner and purpose |
+| Expired candidate | Past expiration per label/policy | Request owner confirmation |
+| Unknown | Unknown owner or purpose | Investigate; do not delete |
+| Cleanup approved | Confirmed owner, backup, and change window | Move to separate cleanup workflow |
 
-### 16.1. Unused không có nghĩa là không cần
+### 16.1. Unused Does Not Mean Unneeded
 
-Một image có thể được giữ để rollback. Một volume không mount bởi container hiện tại có thể là bản backup. Một network rỗng có thể được tạo trước cho lần deploy tiếp theo. Build cache có thể giúp CI tránh tải lại dependency.
+An image might be retained for rollback. A volume not mounted by a current container might be a backup. An empty network might be pre-created for an upcoming deploy. Build cache might prevent CI from re-downloading dependencies.
 
-Inventory chỉ phản ánh trạng thái tại thời điểm thu thập. Quyết định giữ/xóa cần kết hợp chính sách và hiểu biết của owner.
+An inventory only reflects state at collection time. Keep/delete decisions must combine policy with owner knowledge.
 
-### 16.2. Candidate cần bằng chứng bổ sung
+### 16.2. Candidates Need Additional Evidence
 
-Với mỗi candidate, ghi câu hỏi còn mở:
+For each candidate, note open questions:
 
-- Có owner nào xác nhận không?
-- Có container đã dừng tham chiếu không?
-- Có backup hoặc archive không?
-- Có nằm trong rollback window không?
-- Có pipeline hoặc scheduled job sẽ dùng không?
-- Có external system phụ thuộc network/volume không?
-- Có thể tái tạo với chi phí chấp nhận được không?
+- Has an owner confirmed?
+- Do any stopped containers reference it?
+- Is there a backup or archive?
+- Is it within a rollback window?
+- Will a pipeline or scheduled job use it?
+- Does an external system depend on the network/volume?
+- Can it be recreated at acceptable cost?
 
-## 17. Những lệnh cần phân biệt với kiểm kê
+## 17. Commands to Distinguish from Inventorying
 
-Một số lệnh thường xuất hiện trong tài liệu bảo trì nhưng có thể xóa tài nguyên.
+Several commands frequently appear in maintenance guides but can delete resources.
 
-| Lệnh | Tác động chính | Có dùng trong inventory thuần read-only? |
+| Command | Primary Effect | Used in Pure Read-Only Inventory? |
 |---|---|---|
-| docker ps -a | Liệt kê container | Có |
-| docker image ls | Liệt kê image | Có |
-| docker volume ls | Liệt kê volume | Có |
-| docker network ls | Liệt kê network | Có |
-| docker system df -v | Báo cáo dung lượng | Có |
-| docker buildx du | Báo cáo build cache | Có |
-| docker inspect | Đọc metadata | Có |
-| docker container prune | Xóa container dừng theo filter | Không |
-| docker image prune | Xóa image theo filter | Không |
-| docker volume prune | Xóa volume không được tham chiếu theo phạm vi lệnh | Không |
-| docker network prune | Xóa network không được dùng | Không |
-| docker builder prune | Xóa build cache | Không |
-| docker system prune | Xóa nhiều nhóm tài nguyên theo option | Không |
+| `docker ps -a` | Lists containers | Yes |
+| `docker image ls` | Lists images | Yes |
+| `docker volume ls` | Lists volumes | Yes |
+| `docker network ls` | Lists networks | Yes |
+| `docker system df -v` | Space usage report | Yes |
+| `docker buildx du` | Build cache report | Yes |
+| `docker inspect` | Reads metadata | Yes |
+| `docker container prune` | Deletes stopped containers matching filter | No |
+| `docker image prune` | Deletes images matching filter | No |
+| `docker volume prune` | Deletes unreferenced volumes within command scope | No |
+| `docker network prune` | Deletes unused networks | No |
+| `docker builder prune` | Deletes build cache | No |
+| `docker system prune` | Deletes multiple resource groups per options | No |
 
-### 17.1. Không dùng prune làm công cụ kiểm kê
+### 17.1. Never Use Prune as an Inventory Tool
 
-Prune thực hiện xóa theo điều kiện của Docker. Nó không hỏi owner, không hiểu ý nghĩa dữ liệu nghiệp vụ và không biết rollback requirement của nhóm.
+Prune deletes resources based on Docker conditions. It does not ask owners, understand business data meaning, or know your team's rollback requirements.
 
-Chỉ chạy cleanup sau khi có inventory, owner confirmation, backup/retention review và kế hoạch phục hồi.
+Run cleanup only after having an inventory, owner confirmation, backup/retention review, and a recovery plan.
 
-### 17.2. Đọc kỹ filter và mặc định
+### 17.2. Carefully Read Filters and Defaults
 
-Các lệnh prune có thể có filter theo thời gian hoặc label. Cách hiểu filter và phạm vi thay đổi tùy loại tài nguyên và phiên bản. Trước cleanup, đọc help của đúng lệnh và xác nhận đối tượng mục tiêu bằng inventory.
+Prune commands may support time or label filters. Filter interpretation and scope vary by resource type and version. Before cleanup, read help for the exact command and verify targets via inventory.
 
-Không dùng lệnh prune rộng trên production hoặc môi trường dùng chung chỉ để giải phóng dung lượng nhanh.
+Do not run broad prune commands on production or shared environments merely to free disk space quickly.
 
-## 18. Sai lầm thường gặp khi kiểm kê
+## 18. Common Mistakes During Inventory
 
-**Chỉ dùng docker ps.** Lệnh mặc định bỏ container đã dừng. Dùng -a để xem toàn bộ container trong daemon.
+**Using only `docker ps`.** The default command omits stopped containers. Use `-a` to see all containers in the daemon.
 
-**Chỉ xem image đang chạy.** Image có thể được container đã dừng tham chiếu hoặc được giữ cho rollback. Đối chiếu container và image ID.
+**Checking only running images.** Images can be referenced by stopped containers or retained for rollback. Cross-check containers and image IDs.
 
-**Coi dangling image là vô dụng.** Dangling là trạng thái tag, không phải quyết định nghiệp vụ. Kiểm tra history và retention.
+**Assuming dangling images are useless.** Dangling is a tag state, not a business decision. Check history and retention.
 
-**Coi volume không được mount là rác.** Volume có thể là backup, dữ liệu archive hoặc phục vụ workflow định kỳ. Xác minh owner và purpose.
+**Assuming unmounted volumes are junk.** Volumes can be backups, archived data, or used by periodic workflows. Verify owner and purpose.
 
-**Bỏ qua bind mount.** Bind mount không xuất hiện như named volume. Kiểm tra Mounts của container.
+**Overlooking bind mounts.** Bind mounts do not show up like named volumes. Inspect container `Mounts`.
 
-**Coi network rỗng là có thể xóa.** Network có thể được giữ cho deployment hoặc project chưa khởi động. Kiểm tra labels và Compose config.
+**Assuming empty networks can be deleted.** Networks may be reserved for upcoming deployments or stopped projects. Check labels and Compose config.
 
-**Chỉ kiểm tra builder mặc định.** Remote hoặc container builder có cache riêng. Liệt kê Buildx builders và kiểm tra từng builder.
+**Checking only the default builder.** Remote or container builders have separate caches. List Buildx builders and inspect each one.
 
-**Cộng size của các image.** Layer được chia sẻ nên tổng hiển thị có thể không bằng dung lượng vật lý có thể thu hồi.
+**Summing image sizes.** Layers are shared, so the displayed sum may not equal reclaimable physical space.
 
-**Nhầm build cache với volume dữ liệu.** Cache và volume có vòng đời, mức độ quan trọng và phương pháp quản lý khác nhau.
+**Confusing build cache with data volumes.** Cache and volumes have different lifecycles, criticality, and management methods.
 
-**Quên Docker context.** Kết quả có thể thuộc remote daemon hoặc Linux VM, không phải host mà người vận hành đang dùng.
+**Forgetting Docker context.** Results may belong to a remote daemon or Linux VM rather than the operator's local host.
 
-**Chạy prune trước khi lưu inventory.** Có thể làm mất container metadata, image rollback, volume hoặc cache cần thiết.
+**Running prune before saving an inventory.** You can lose container metadata, rollback images, volumes, or needed cache.
 
-**Không ghi thời điểm và nguồn.** Inventory cũ hoặc không rõ context không đủ để làm căn cứ cleanup.
+**Omitting timestamp and source.** A stale inventory or one with an unclear context is insufficient as a cleanup basis.
 
-## 19. Bài thực hành: kiểm kê một project Docker thử nghiệm
+## 19. Hands-On Exercise: Inventorying a Test Docker Project
 
-Bài lab tạo các tài nguyên riêng biệt để thực hành nhận diện container, image, volume, network và build cache. Chỉ dùng tên có tiền tố lab-inventory để tránh nhầm với tài nguyên khác.
+This lab creates isolated resources to practice identifying containers, images, volumes, networks, and build cache. Only use names prefixed with `lab-inventory` to avoid confusion with other resources.
 
-### 19.1. Xác nhận context
+### 19.1. Confirm Context
 
 ~~~bash
 docker context show
 docker info --format '{{.OSType}}/{{.Architecture}}'
 ~~~
 
-Ghi context và platform vào phiếu lab.
+Record the context and platform on your lab worksheet.
 
-### 19.2. Tạo volume và network thử nghiệm
+### 19.2. Create a Test Volume and Network
 
 ~~~bash
 docker volume create lab-inventory-data
@@ -1090,7 +1090,7 @@ docker volume inspect lab-inventory-data
 docker network inspect lab-inventory-net
 ~~~
 
-### 19.3. Tạo container thử nghiệm
+### 19.3. Create a Test Container
 
 ~~~bash
 docker run -d \
@@ -1102,38 +1102,38 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Liệt kê và inspect:
+List and inspect:
 
 ~~~bash
 docker ps -a --filter name=lab-inventory
 docker inspect lab-inventory-web
 ~~~
 
-Xác định image ID, volume mount, network endpoint, labels và trạng thái container.
+Identify the image ID, volume mount, network endpoint, labels, and container status.
 
-### 19.4. Kiểm kê image và dung lượng
+### 19.4. Inventory Images and Space
 
 ~~~bash
 docker image ls -a --digests
 docker system df -v
 ~~~
 
-Ghi image nginx:alpine, layer sharing và dung lượng được báo. Không suy luận rằng xóa tag sẽ thu hồi toàn bộ size.
+Record the `nginx:alpine` image, layer sharing, and reported usage. Do not infer that deleting the tag will reclaim the entire size.
 
-### 19.5. Kiểm tra build cache
+### 19.5. Check Build Cache
 
-Tạo một builder inventory nếu môi trường đã có builder phù hợp; không cần thay đổi builder production chỉ để làm lab. Kiểm tra:
+Create a builder inventory if the environment already has an appropriate builder; do not alter production builders just for the lab. Check:
 
 ~~~bash
 docker buildx ls
 docker buildx du --verbose
 ~~~
 
-Ghi builder name và cache usage. Nếu không có builder hoặc cache record, ghi rõ kết quả thay vì tạo thêm builder ngoài phạm vi lab.
+Record the builder name and cache usage. If no builder or cache records exist, note the result instead of creating extra builders outside lab scope.
 
-### 19.6. Lập inventory
+### 19.6. Build the Inventory
 
-Điền các trường:
+Fill in the fields:
 
 ~~~text
 Context:
@@ -1154,11 +1154,11 @@ Owner:
 Decision: Keep / Investigate
 ~~~
 
-Trong lab này, các tài nguyên được giữ tới bước dọn lab. Không đưa tài nguyên production vào bảng thử nghiệm.
+In this lab, resources are kept until the lab cleanup step. Do not enter production resources into the test table.
 
-### 19.7. Dọn đúng tài nguyên lab
+### 19.7. Clean Up Only Lab Resources
 
-Sau khi hoàn tất và xác nhận không cần dữ liệu lab:
+After completing the exercise and confirming lab data is not needed:
 
 ~~~bash
 docker rm -f lab-inventory-web
@@ -1166,11 +1166,11 @@ docker volume rm lab-inventory-data
 docker network rm lab-inventory-net
 ~~~
 
-Chỉ xóa đúng các tài nguyên do bài lab tạo. Không chạy docker system prune hoặc docker builder prune để dọn toàn daemon.
+Delete only the resources created by the lab. Do not run `docker system prune` or `docker builder prune` across the entire daemon.
 
-## 20. Mẫu báo cáo kiểm kê định kỳ
+## 20. Periodic Inventory Report Template
 
-Có thể dùng mẫu sau cho máy phát triển hoặc daemon dùng chung:
+You can use the following template for development machines or shared daemons:
 
 ~~~text
 DOCKER RESOURCE INVENTORY
@@ -1263,36 +1263,36 @@ CLEANUP APPROVAL
 - Rollback/recovery plan:
 ~~~
 
-Không điền thông tin suy đoán. Nếu không có dữ liệu hoặc công cụ không hỗ trợ trường đó, ghi unavailable hoặc not collected kèm lý do.
+Do not fill in guessed information. If data is unavailable or a tool does not support a field, record `unavailable` or `not collected` along with the reason.
 
-## 21. Checklist kiểm kê trước bảo trì
+## 21. Pre-Maintenance Inventory Checklist
 
-- [ ] Đã xác nhận Docker context và daemon endpoint.
-- [ ] Đã ghi OS, architecture, Docker Engine version và Docker Root Dir.
-- [ ] Đã xác định môi trường local, remote, rootless hoặc Docker Desktop VM.
-- [ ] Đã chạy docker system df và lưu baseline.
-- [ ] Đã liệt kê toàn bộ container bằng docker ps -a.
-- [ ] Đã phân loại Running, Exited, Created, Restarting và trạng thái khác.
-- [ ] Đã ghi container ID, owner, project, image, mounts và networks.
-- [ ] Đã liệt kê image, digest, image ID và platform.
-- [ ] Đã đối chiếu image với cả container đang chạy và container đã dừng.
-- [ ] Đã liệt kê và inspect volume.
-- [ ] Đã kiểm tra container references của volume.
-- [ ] Đã nhận diện bind mount ngoài docker volume ls.
-- [ ] Đã ghi purpose, data owner, backup và retention của volume.
-- [ ] Đã liệt kê và inspect network.
-- [ ] Đã xác định endpoint, project, external/shared network và owner.
-- [ ] Đã liệt kê Buildx builder và kiểm tra cache theo từng builder liên quan.
-- [ ] Đã phân biệt cache local, remote và external cache.
-- [ ] Đã ghi size, shared size, unique size và reclaimable đúng ngữ cảnh.
-- [ ] Đã chuẩn hóa inventory theo context và resource ID.
-- [ ] Đã đánh dấu tài nguyên unknown/unreferenced để điều tra.
-- [ ] Đã bảo vệ output có hostname, path, environment hoặc secret.
-- [ ] Chưa chạy lệnh prune/rm trong giai đoạn kiểm kê.
-- [ ] Đã chuyển candidate cho owner review trước khi lập kế hoạch cleanup.
+- [ ] Confirmed Docker context and daemon endpoint.
+- [ ] Recorded OS, architecture, Docker Engine version, and Docker Root Dir.
+- [ ] Identified local, remote, rootless, or Docker Desktop VM environment.
+- [ ] Ran `docker system df` and saved baseline.
+- [ ] Listed all containers with `docker ps -a`.
+- [ ] Classified Running, Exited, Created, Restarting, and other states.
+- [ ] Recorded container ID, owner, project, image, mounts, and networks.
+- [ ] Listed images, digests, image IDs, and platforms.
+- [ ] Cross-referenced images against both running and stopped containers.
+- [ ] Listed and inspected volumes.
+- [ ] Checked container references for volumes.
+- [ ] Identified bind mounts outside `docker volume ls`.
+- [ ] Recorded purpose, data owner, backups, and retention for volumes.
+- [ ] Listed and inspected networks.
+- [ ] Identified endpoints, projects, external/shared networks, and owners.
+- [ ] Listed Buildx builders and inspected cache for each relevant builder.
+- [ ] Distinguished local cache, remote cache, and external cache.
+- [ ] Recorded size, shared size, unique size, and reclaimable in proper context.
+- [ ] Standardized the inventory by context and resource ID.
+- [ ] Flagged unknown/unreferenced resources for investigation.
+- [ ] Protected output containing hostnames, paths, environments, or secrets.
+- [ ] Did not run prune/rm commands during the inventory phase.
+- [ ] Sent candidates for owner review before planning cleanup.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Kiểm kê container, image, volume, network và build cache là nền tảng để giữ môi trường Docker ổn định và có thể bảo trì. Bắt đầu bằng việc xác định context, daemon và builder, sau đó thu thập danh sách đầy đủ gồm cả container đã dừng, image có thể được tham chiếu, volume, bind mount, network và cache. Dùng inspect để xác định mối liên hệ, system df và buildx du để hiểu dung lượng, đồng thời ghi owner, purpose, retention và thời điểm thu thập.
+Inventorying containers, images, volumes, networks, and build cache is the foundation for keeping a Docker environment stable and maintainable. Start by confirming the context, daemon, and builders, then gather full lists including stopped containers, referenced images, volumes, bind mounts, networks, and cache. Use `inspect` to determine relationships, `system df` and `buildx du` to understand usage, and record owner, purpose, retention, and collection time.
 
-Kết quả inventory cần phân biệt tài nguyên đang được sử dụng, tài nguyên được giữ có chủ đích, candidate chưa thấy tham chiếu và tài nguyên chưa rõ owner. Trạng thái unreferenced hoặc reclaimable chỉ là tín hiệu cần review, không phải lệnh xóa. Khi inventory có đủ bằng chứng và owner xác nhận, nhóm mới có cơ sở lập kế hoạch cleanup riêng, bảo vệ dữ liệu volume và giữ lại artifact cần cho rollback hoặc tái lập môi trường.
+Inventory results should distinguish actively used resources, intentionally retained resources, unreferenced candidates, and resources with unknown owners. An unreferenced or reclaimable status is only a signal for review, not an instruction to delete. Once the inventory has sufficient evidence and owner confirmation, the team has a solid basis to plan separate cleanup actions, protect volume data, and preserve artifacts needed for rollback or environment reconstruction.

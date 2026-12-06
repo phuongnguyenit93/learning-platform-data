@@ -1,126 +1,126 @@
-# Điều tiết khi hệ thống đích chậm hoặc không khả dụng
+# Throttling When Downstream Systems Are Slow or Unavailable
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này hướng dẫn cách điều tiết consumer khi hệ thống đích như database, REST API hoặc dịch vụ downstream xử lý chậm, giới hạn tốc độ hoặc tạm thời không khả dụng.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka, understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event flows handling retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, tune, and recover clusters. This lesson explains how to throttle consumers when target systems such as databases, REST APIs, or downstream services process slowly, rate-limit traffic, or become temporarily unavailable.
 
-Khi consumer đọc nhanh hơn tốc độ hệ thống đích có thể tiếp nhận, hàng đợi nội bộ tăng, request timeout, connection pool cạn và lỗi dây chuyền xuất hiện. Nếu tiếp tục retry dồn dập, Kafka consumer có thể bị rebalance hoặc hệ thống đích càng quá tải. Cần điều khiển tốc độ nhận và xử lý record, giới hạn concurrency, retry có ngân sách, pause/resume partition và chỉ commit offset sau khi kết quả được xử lý an toàn.
+When a consumer reads faster than the target system can absorb, internal queues grow, requests time out, connection pools exhaust, and cascading failures emerge. Retrying aggressively can trigger Kafka consumer rebalances or overload the target system even further. You need to control record intake and processing rates, cap concurrency, budget retries, pause/resume partitions, and commit offsets only after outcomes are safely handled.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết dấu hiệu downstream chậm, quá tải hoặc mất kết nối.
-- Giải thích mối quan hệ giữa consumer throughput, downstream capacity và consumer lag.
-- Thiết kế backpressure bằng pause/resume mà vẫn duy trì poll loop.
-- Giới hạn số request đồng thời và dung lượng hàng đợi.
-- Áp dụng rate limiting để tuân thủ quota của hệ thống đích.
-- Dùng circuit breaker để ngừng gửi request khi downstream đang lỗi.
-- Chọn retry ngắn, retry topic hoặc dead-letter topic theo loại lỗi.
-- Tránh giữ consumer thread trong thời gian backoff quá dài.
-- Commit offset đúng thời điểm và xử lý duplicate khi side effect đã thành công nhưng commit thất bại.
-- Cấu hình Java Kafka Consumer và Spring Kafka cho downstream có năng lực xử lý giới hạn.
-- Theo dõi consumer lag, request latency, queue depth, retry và thời gian pause để điều chỉnh hệ thống.
+- Recognize signs of slow, overloaded, or disconnected downstreams.
+- Explain the relationship between consumer throughput, downstream capacity, and consumer lag.
+- Design backpressure using `pause`/`resume` while keeping the poll loop active.
+- Cap concurrent requests and queue depth.
+- Apply rate limiting to respect target system quotas.
+- Use circuit breakers to stop sending requests when downstreams are failing.
+- Choose short retries, retry topics, or dead-letter topics by error type.
+- Avoid holding the consumer thread during overly long backoffs.
+- Commit offsets at the right point and handle duplicates when side effects succeed yet commits fail.
+- Configure Java Kafka Consumers and Spring Kafka for capacity-constrained downstreams.
+- Monitor consumer lag, request latency, queue depth, retries, and pause durations to tune the system.
 
-## 2. Vấn đề khi downstream không theo kịp Kafka
+## 2. The Problem When Downstream Cannot Keep Up with Kafka
 
-Kafka có thể cung cấp record với tốc độ cao, nhưng dịch vụ nhận dữ liệu có năng lực giới hạn. Ví dụ:
+Kafka can deliver records at very high rates, whereas receiving services have bounded capacity. For example:
 
-- Consumer đọc 8.000 record/giây.
-- Database chỉ xử lý ổn định 3.000 transaction/giây.
-- REST API giới hạn 500 request/giây.
-- Một dịch vụ bên ngoài tăng latency từ 40 ms lên 2 giây.
-- Connection pool chỉ có 30 connection trong khi worker đồng thời tạo 100 request.
+- Consumer reads 8,000 records/second.
+- Database sustains only 3,000 transactions/second stably.
+- REST API enforces 500 requests/second.
+- An external service's latency jumps from 40 ms to 2 seconds.
+- Connection pool holds only 30 connections while concurrent workers issue 100 requests.
 
-Nếu consumer vẫn nhận và gửi record theo tốc độ cũ, hệ thống sẽ tích lũy công việc chưa hoàn tất.
+If the consumer keeps polling and dispatching at the old pace, unfinished work accumulates.
 
 ~~~text
 Kafka topic
     |
     v
-Consumer poll: 8.000 record/s
+Consumer poll: 8,000 records/s
     |
     v
-Worker queue tăng liên tục
+Worker queue grows continuously
     |
     v
-Downstream chỉ xử lý 3.000 record/s
+Downstream handles only 3,000 records/s
     |
-    +--> Request timeout
-    +--> Connection pool cạn
-    +--> Retry tăng
-    +--> Consumer lag tăng
-    +--> Downstream càng quá tải
+    +--> Request timeouts
+    +--> Connection pool exhausted
+    +--> Retries climb
+    +--> Consumer lag rises
+    +--> Downstream grows even more overloaded
 ~~~
 
-Đây là tình trạng mất cân bằng năng lực xử lý. Tăng số consumer hoặc worker ngay lập tức có thể làm downstream chịu tải nặng hơn. Điều cần làm trước tiên là giới hạn lượng công việc được gửi đến hệ thống đích và cho phép backlog nằm trong Kafka trong thời gian downstream phục hồi.
+This is a processing capacity mismatch. Immediately adding more consumers or workers can push heavier load onto the downstream. The first priority is bounding the work sent to the target system and letting backlogs remain safely in Kafka while the downstream recovers.
 
-## 3. Backpressure là gì?
+## 3. What Is Backpressure?
 
-**Backpressure** là cơ chế điều tiết tốc độ nhận hoặc phát công việc theo năng lực xử lý thực tế của thành phần phía sau.
+**Backpressure** is a mechanism that throttles incoming or dispatched work to match the actual processing capacity of downstream components.
 
-Với Kafka consumer, backpressure có thể được triển khai ở nhiều tầng:
+For a Kafka consumer, backpressure can operate across several layers:
 
-1. Giảm số record nhận trong mỗi poll.
-2. Tạm dừng fetch từ một số partition bằng pause().
-3. Giới hạn số worker và request đồng thời.
-4. Dùng bounded queue để giới hạn lượng record chờ xử lý.
-5. Dùng rate limiter để giới hạn số request mỗi giây.
-6. Dùng circuit breaker để tạm ngừng gọi downstream khi lỗi tăng cao.
-7. Resume partition khi queue giảm và downstream phục hồi.
+1. Reduce the number of records fetched per poll.
+2. Temporarily pause fetching from specific partitions via `pause()`.
+3. Cap worker counts and concurrent requests.
+4. Use bounded queues to limit pending records.
+5. Use rate limiters to cap requests per second.
+6. Use circuit breakers to pause downstream calls when error rates spike.
+7. Resume partitions once queues drain and the downstream recovers.
 
-Mục tiêu là giữ lượng công việc đang xử lý trong giới hạn mà hệ thống có thể kiểm soát.
+The goal is keeping in-flight work within bounds the system can reliably sustain.
 
-### 3.1. Backpressure không phải là xóa backlog
+### 3.1. Backpressure Does Not Erase Backlog
 
-Khi consumer pause partition, record vẫn được giữ trong Kafka theo retention policy. Consumer chưa xử lý các record mới nên consumer lag có thể tăng.
+When a consumer pauses partitions, records remain stored in Kafka per retention policies. Since the consumer stops processing new records, consumer lag can increase.
 
-Đó là hành vi có chủ đích: chấp nhận backlog tăng tạm thời để tránh làm hệ thống đích sụp đổ. Sau khi downstream khỏe lại, consumer tiếp tục xử lý và backlog giảm nếu throughput xử lý cao hơn tốc độ record mới đi vào.
+This is intentional: accepting temporary backlog growth protects the target system from collapse. Once the downstream recovers, the consumer resumes and drains the backlog as long as processing throughput exceeds the incoming ingestion rate.
 
-### 3.2. Phân biệt ba loại tốc độ
+### 3.2. Distinguishing Three Rates
 
-| Tốc độ | Ý nghĩa |
+| Rate | Meaning |
 |---|---|
-| Ingestion rate | Tốc độ producer ghi record vào Kafka. |
-| Consumption rate | Tốc độ consumer poll và nhận record. |
-| Processing rate | Tốc độ ứng dụng hoàn tất nghiệp vụ và side effect ở downstream. |
+| Ingestion rate | Rate at which producers append records to Kafka. |
+| Consumption rate | Rate at which consumers poll and receive records. |
+| Processing rate | Rate at which the application completes business logic and downstream side effects. |
 
-Consumption rate cao không đồng nghĩa processing rate cao. Nếu consumer poll nhanh nhưng worker queue ngày càng lớn, hệ thống chỉ đang chuyển backlog từ Kafka vào bộ nhớ ứng dụng.
+A high consumption rate does not mean a high processing rate. If the consumer polls rapidly while the worker queue keeps expanding, the system is merely moving backlog from Kafka into application memory.
 
-Cần đo processing completion rate và queue depth, không chỉ đo số record poll được.
+Measure processing completion rate and queue depth, not just polled record counts.
 
-## 4. Xác định ngưỡng tải an toàn
+## 4. Determining Safe Load Thresholds
 
-Trước khi cấu hình backpressure, hãy xác định năng lực downstream bằng thử nghiệm tải và quan sát production.
+Before configuring backpressure, measure downstream capacity through load testing and production observation.
 
-Ví dụ hệ thống đích có thể xử lý ổn định khoảng 2.000 request/giây. Không nên đặt giới hạn đúng 2.000 nếu latency và throughput dao động. Hãy bắt đầu ở mức thấp hơn, chẳng hạn 1.500 request/giây, sau đó điều chỉnh theo p95/p99 latency, error rate và quota.
+Suppose a target system stably handles about 2,000 requests/second. Do not set the limit right at 2,000 if latency and throughput fluctuate. Start lower—for example, 1,500 requests/second—then tune based on p95/p99 latency, error rates, and quotas.
 
-Các giới hạn cần xác định:
+Bounds to establish:
 
-- Request mỗi giây.
-- Số request đồng thời.
+- Requests per second.
+- Concurrent request count.
 - Connection pool size.
-- Số transaction database đồng thời.
-- Kích thước batch.
-- Timeout cho connect, read và toàn request.
-- Số lần retry tối đa.
-- Dung lượng queue chờ xử lý.
-- Mức consumer lag có thể chấp nhận.
-- Thời gian downstream có thể ngừng phục vụ trước khi vi phạm SLA.
+- Concurrent database transactions.
+- Batch size.
+- Connect, read, and overall request timeouts.
+- Maximum retry attempts.
+- Pending queue capacity.
+- Acceptable consumer lag threshold.
+- How long the downstream can be unavailable before breaching SLAs.
 
-Không dùng CPU của consumer làm chỉ số duy nhất. Consumer có thể CPU thấp nhưng đang chờ database hoặc HTTP API.
+Never rely on consumer CPU alone as a health signal. A consumer can sit at low CPU while blocked waiting on databases or HTTP APIs.
 
-## 5. Giảm lượng record nhận mỗi poll
+## 5. Reducing Records Returned per Poll
 
-Cấu hình **max.poll.records** giới hạn số record tối đa được trả về trong một lần poll.
+The **`max.poll.records`** setting caps the maximum number of records returned by a single `poll()` call.
 
-Ví dụ:
+Example:
 
 ~~~properties
 max.poll.records=50
 ~~~
 
-Nếu mỗi record cần gọi một API chậm, batch 50 record có thể tạo ra 50 request liên tiếp hoặc một nhóm request đồng thời tùy cách ứng dụng xử lý. Giảm max.poll.records giúp giới hạn lượng dữ liệu một lần đưa vào ứng dụng.
+If each record calls a slow API, a 50-record batch triggers 50 sequential requests or a burst of concurrent requests depending on implementation. Lowering `max.poll.records` limits how much work enters the application at once.
 
-Trong Java:
+In Java:
 
 ~~~java
 Properties properties = new Properties();
@@ -139,68 +139,68 @@ properties.put(
 );
 ~~~
 
-max.poll.records không phải rate limiter. Consumer có thể poll liên tục nhiều lần và vẫn nhận dữ liệu nhanh hơn downstream. Cần kết hợp với pause/resume, bounded queue hoặc giới hạn tốc độ.
+`max.poll.records` is not a rate limiter. A consumer can poll back-to-back in a tight loop and still outrun downstream capacity. Pair it with `pause`/`resume`, bounded queues, or rate limiting.
 
-### 5.1. Chọn batch size theo thời gian xử lý
+### 5.1. Choosing Batch Size Based on Processing Time
 
-Giả sử:
+Suppose:
 
-- max.poll.records = 50.
-- Mỗi record xử lý tuần tự mất 100 ms.
-- Batch mất khoảng 5 giây, chưa kể commit và network.
+- `max.poll.records` = 50.
+- Sequential processing takes 100 ms per record.
+- A batch takes around 5 seconds, excluding commits and network overhead.
 
-Nếu downstream tăng latency lên 1 giây mỗi record, cùng batch có thể mất khoảng 50 giây. Thời gian giữa hai lần poll phải vẫn nằm trong max.poll.interval.ms.
+If downstream latency climbs to 1 second per record, the same batch takes roughly 50 seconds. The elapsed time between polls must stay inside `max.poll.interval.ms`.
 
-Đo thời gian xử lý batch ở điều kiện tải cao và khi downstream chậm. Đừng chỉ dựa trên thời gian trung bình trong môi trường thử nghiệm.
+Measure batch duration under heavy load and degraded downstream latency. Do not rely solely on average timings from quiet test runs.
 
-### 5.2. Giảm batch khi downstream chậm
+### 5.2. Smaller Batches for Slow Downstreams
 
-Có thể áp dụng cấu hình batch nhỏ hơn cho consumer gọi hệ thống đích có latency cao. Tuy nhiên, batch quá nhỏ có thể làm tăng overhead poll, network và commit.
+You can use smaller batches for consumers calling high-latency targets. However, overly tiny batches raise poll, network, and commit overhead.
 
-Cần cân bằng giữa:
+Balance among:
 
 - Throughput.
 - Latency.
-- Chi phí request.
-- Khả năng phục hồi khi downstream chậm.
-- Thời gian xử lý trước poll tiếp theo.
+- Request overhead.
+- Responsiveness when downstream slows.
+- Processing time before the next poll.
 
-## 6. Pause và resume partition
+## 6. Pausing and Resuming Partitions
 
-Java Kafka Consumer cung cấp **pause()** và **resume()** để tạm ngừng hoặc tiếp tục nhận record từ các partition đã được gán.
+The Java Kafka Consumer provides **`pause()`** and **`resume()`** to temporarily suspend or resume fetching records from assigned partitions.
 
-- pause(partitions): yêu cầu consumer tạm dừng fetch record từ các partition chỉ định.
-- resume(partitions): tiếp tục nhận record từ các partition đó.
-- assignment không bị xóa khi pause.
-- pause không commit offset và không xóa record trong Kafka.
-- Consumer vẫn cần tiếp tục gọi poll() để duy trì hoạt động của group.
+- `pause(partitions)`: instructs the consumer to stop fetching records from the specified partitions.
+- `resume(partitions)`: resumes fetching from those partitions.
+- Partition assignments are not revoked when paused.
+- `pause` neither commits offsets nor deletes records in Kafka.
+- The consumer must still call `poll()` to remain active in the consumer group.
 
-Đây là công cụ quan trọng để điều tiết khi downstream tạm thời không thể nhận thêm công việc.
+This is a primary throttling lever when a downstream temporarily cannot accept more work.
 
-### 6.1. Luồng pause/resume
+### 6.1. `pause`/`resume` Flow
 
 ~~~mermaid
 flowchart TD
-    A[Consumer poll] --> B[Kiểm tra downstream và queue]
-    B --> C{Downstream đủ năng lực?}
-    C -->|Có| D[Resume partition cần xử lý]
-    C -->|Không| E[Pause partition]
-    D --> F[Poll và xử lý trong giới hạn]
-    E --> G[Tiếp tục poll định kỳ]
-    F --> H[Theo dõi latency và queue]
-    G --> I[Kiểm tra health signal]
+    A[Consumer poll] --> B[Check downstream and queue]
+    B --> C{Downstream has capacity?}
+    C -->|Yes| D[Resume partitions to process]
+    C -->|No| E[Pause partitions]
+    D --> F[Poll and process within limits]
+    E --> G[Continue polling periodically]
+    F --> H[Monitor latency and queue]
+    G --> I[Check health signal]
     H --> B
-    I -->|Phục hồi| D
-    I -->|Vẫn lỗi| E
+    I -->|Recovered| D
+    I -->|Still failing| E
 ~~~
 
-Khi partition đã pause, poll vẫn cần được gọi. Các partition đang pause không trả record mới, nhưng consumer tiếp tục tham gia group coordination và thực hiện các công việc cần thiết của client.
+While partitions are paused, `poll()` must still be invoked. Paused partitions yield no new records, while the consumer maintains group coordination and internal client housekeeping.
 
-Không thay pause bằng Thread.sleep() dài trên consumer thread. Nếu ngừng poll quá lâu, consumer có thể vượt max.poll.interval.ms và bị rời group.
+Never replace `pause` with a long `Thread.sleep()` on the consumer thread. Pausing polling too long risks exceeding `max.poll.interval.ms` and losing group membership.
 
-### 6.2. Ví dụ Java pause/resume theo health signal
+### 6.2. Java Example: `pause`/`resume` Driven by a Health Signal
 
-Ví dụ dưới đây giả định một thành phần giám sát độc lập cập nhật trạng thái downstream vào AtomicBoolean. Health probe không chạy trực tiếp trên consumer thread và không gọi KafkaConsumer.
+This example assumes an independent monitor updates downstream status in an `AtomicBoolean`. The health probe does not run on the consumer thread and does not touch `KafkaConsumer`.
 
 ~~~java
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -233,7 +233,7 @@ public class BackpressureConsumer {
         }
     }
 
-    // Health monitor có thể gọi phương thức này từ thread khác.
+    // A health monitor may call this method from another thread.
     public void updateDownstreamHealth(boolean healthy) {
         downstreamHealthy.set(healthy);
     }
@@ -290,8 +290,8 @@ public class BackpressureConsumer {
                         consumer.poll(Duration.ofMillis(500));
 
                     if (!healthyForThisPoll) {
-                        // Poll đầu tiên sau subscribe có thể vừa nhận assignment
-                        // vừa trả record. Rewind batch đó trước khi tiếp tục pause.
+                        // First poll after subscribe may assign partitions
+                        // and return records. Rewind this batch before staying paused.
                         for (TopicPartition partition : records.partitions()) {
                             var partitionRecords = records.records(partition);
                             if (!partitionRecords.isEmpty()) {
@@ -325,55 +325,55 @@ public class BackpressureConsumer {
     private void processWithBoundedTimeout(
         org.apache.kafka.clients.consumer.ConsumerRecord<String, String> record
     ) {
-        // Gọi downstream với connect/read/request timeout hữu hạn.
+        // Call downstream with bounded connect/read/request timeouts.
     }
 }
 ~~~
 
-Đây là ví dụ minh họa cho xử lý tuần tự và manual commit. Trong ứng dụng thực tế, cần đăng ký stop() với shutdown hook, xử lý exception và dùng health monitor có hysteresis để tránh pause/resume liên tục khi trạng thái chập chờn.
+This example illustrates sequential processing and manual commits. Production applications should wire `stop()` into a shutdown hook, handle errors properly, and use hysteresis in health monitors to avoid flapping between pause and resume when downstream stability flickers.
 
-Điểm quan trọng:
+Key points:
 
-- Chỉ consumer owner thread gọi assignment(), pause(), resume(), poll() và commit.
-- Thread giám sát chỉ cập nhật health signal.
-- Khi downstream không khỏe, consumer vẫn poll nhưng không gửi thêm record.
-- Khi downstream phục hồi ổn định, consumer resume partition.
-- Chỉ commit sau khi toàn bộ record của batch đã xử lý thành công.
+- Only the consumer owner thread calls `assignment()`, `pause()`, `resume()`, `poll()`, and commits.
+- Monitoring threads only update the health flag.
+- When downstream is unhealthy, the consumer keeps polling without dispatching new records.
+- When downstream recovers stably, the consumer resumes partitions.
+- Commit only after every record in the batch succeeds.
 
-Nếu downstream lỗi giữa batch, không commit toàn bộ batch khi còn record chưa xử lý. Record đã xử lý thành công có thể được đọc lại nếu batch không commit; side effect cần idempotent.
+If downstream fails mid-batch, never commit the whole batch while records remain unprocessed. Records processed prior to the failure may be re-read when the batch is uncommitted; side effects must be idempotent.
 
-## 7. Backpressure theo từng partition
+## 7. Per-Partition Backpressure
 
-Không phải mọi partition đều cần pause cùng lúc. Nếu downstream có thể phục vụ một số loại công việc nhưng một partition có tenant hoặc key đang bị throttling, có thể pause riêng partition liên quan.
+Not every partition must pause simultaneously. If downstream can serve some workloads while one partition carries a throttled tenant or key, pause only the affected partition.
 
-Ví dụ:
+For example:
 
-- orders-0 gửi đến API thanh toán đang bị giới hạn.
-- orders-1 và orders-2 gửi đến các hệ thống đích khác vẫn khỏe.
-- Consumer chỉ pause orders-0, tiếp tục poll và xử lý hai partition còn lại.
+- `orders-0` calls a payment API currently being rate-limited.
+- `orders-1` and `orders-2` call healthy target systems.
+- The consumer pauses only `orders-0` while continuing to poll and process the other two partitions.
 
-Ưu điểm:
+Advantages:
 
-- Hạn chế ảnh hưởng dây chuyền.
-- Các partition độc lập vẫn tiếp tục xử lý.
-- Dễ khoanh vùng tenant hoặc nhóm dữ liệu gặp sự cố.
+- Limits blast radius.
+- Independent partitions keep progressing.
+- Easy to isolate problematic tenants or data groups.
 
-Rủi ro:
+Risks:
 
-- Partition bị pause có thể tích lũy lag.
-- Nếu nhiều key cùng nằm trong partition đó, tất cả đều bị trì hoãn.
-- Việc pause một partition không thể tách riêng một key bên trong partition.
-- Khi partition được resume, cần giới hạn tốc độ catch-up để không làm downstream quá tải trở lại.
+- The paused partition accumulates lag.
+- If multiple keys share that partition, all of them are delayed.
+- Pausing a partition cannot isolate a single key inside it.
+- Upon resuming, throttle catch-up speed so downstream is not re-overloaded.
 
-Nếu cần cô lập theo tenant hoặc loại nghiệp vụ, cân nhắc routing sang topic/partition riêng hoặc dùng hàng đợi downstream riêng thay vì kỳ vọng assignor tự hiểu tải nghiệp vụ.
+When isolation per tenant or workload type is needed, route them to separate topics/partitions or dedicated downstream queues rather than expecting partition assignors to understand business load.
 
-## 8. Bounded queue và giới hạn worker
+## 8. Bounded Queues and Worker Limits
 
-Một lỗi phổ biến là poll record rồi đẩy tất cả vào executor có queue không giới hạn.
+A common mistake is polling records and pushing them all into an executor backed by an unbounded queue.
 
-Nếu tốc độ nhận lớn hơn tốc độ xử lý, queue tăng liên tục cho đến khi JVM thiếu heap hoặc thời gian chờ quá dài.
+When intake exceeds processing speed, the queue expands until the JVM exhausts heap or queuing latency blows past limits.
 
-Dùng **bounded queue** để giới hạn số record chờ xử lý. Ví dụ:
+Use a **bounded queue** to cap pending records. Example:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -390,220 +390,220 @@ ThreadPoolExecutor workers = new ThreadPoolExecutor(
 );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Tối đa 8 worker chạy đồng thời.
-- Queue chỉ chứa tối đa 200 task đang chờ.
-- Khi queue đầy, executor từ chối task mới.
+- At most 8 workers run concurrently.
+- The queue holds at most 200 pending tasks.
+- Once full, the executor rejects new tasks.
 
-Ứng dụng phải xử lý RejectedExecutionException hoặc rejection handler có kiểm soát. Không dùng CallerRunsPolicy một cách vô thức trên consumer thread vì consumer thread có thể bị buộc xử lý task đồng bộ và ngừng poll trong thời gian dài.
+Applications must handle `RejectedExecutionException` or use a controlled rejection policy. Never blindly use `CallerRunsPolicy` on a consumer thread because the consumer thread can be forced to run tasks synchronously and stop polling for extended periods.
 
-### 8.1. Kết hợp queue với pause/resume
+### 8.1. Combining Queues with `pause`/`resume`
 
-Một mô hình điều tiết:
+A throttling loop:
 
-1. Consumer owner thread poll batch.
-2. Đưa record vào bounded queue nếu còn capacity.
-3. Khi queue vượt high watermark, pause các partition cần điều tiết.
-4. Trong thời gian pause, vẫn gọi poll định kỳ.
-5. Worker hoàn tất công việc và giảm queue depth.
-6. Khi queue xuống dưới low watermark, owner thread resume partition.
-7. Chỉ commit offset theo tiến độ xử lý liên tục của từng partition.
+1. Consumer owner thread polls a batch.
+2. Enqueues records into the bounded queue if capacity permits.
+3. Once queue depth crosses the high watermark, pause affected partitions.
+4. Keep calling `poll()` periodically while paused.
+5. Workers complete tasks and drain queue depth.
+6. Once depth drops below the low watermark, the owner thread resumes partitions.
+7. Commit offsets only along each partition's contiguous completion boundary.
 
-Nên dùng hai ngưỡng khác nhau:
+Use two distinct thresholds:
 
-- **High watermark:** ví dụ queue sử dụng 80% dung lượng thì pause.
-- **Low watermark:** ví dụ queue giảm dưới 40% thì resume.
+- **High watermark:** e.g., pause at 80% queue utilization.
+- **Low watermark:** e.g., resume below 40% utilization.
 
-Khoảng cách giữa hai ngưỡng giúp tránh trạng thái pause/resume liên tục khi queue dao động quanh một giá trị.
+Separation between thresholds prevents constant pause/resume flapping when queue depth hovers around a single boundary.
 
-Batch vừa nhận từ poll có thể lớn hơn phần capacity còn lại của queue. Không được bỏ record hoặc commit offset của batch chỉ vì executor từ chối task. Có thể đặt queue capacity ít nhất bằng max.poll.records, giữ phần batch chưa dispatch trong một pending buffer có giới hạn, hoặc seek partition về offset đầu tiên chưa dispatch rồi pause partition đó. Chỉ commit sau khi toàn bộ record trước vị trí commit đã hoàn tất.
+A polled batch can exceed remaining queue capacity. Never drop records or commit batch offsets simply because an executor rejected tasks. Size queue capacity at least equal to `max.poll.records`, hold un-dispatched records in a bounded pending buffer, or seek partitions back to the first un-dispatched offset and pause them. Commit only once all preceding records finish.
 
-### 8.2. Không commit theo record đã submit
+### 8.2. Never Commit Based on Task Submission
 
-Khi worker pool xử lý song song, việc submit task thành công không có nghĩa nghiệp vụ đã hoàn tất.
+With parallel worker pools, submitting a task does not mean business work finished.
 
-Ví dụ:
+For example:
 
 ~~~text
 orders-0:
-  offset 100 -> Worker A đang xử lý
-  offset 101 -> Worker B hoàn tất
-  offset 102 -> Worker C hoàn tất
+  offset 100 -> Worker A processing
+  offset 101 -> Worker B completed
+  offset 102 -> Worker C completed
 ~~~
 
-Không được commit offset 103 chỉ vì hai worker sau đã hoàn tất. Offset 100 còn đang xử lý nên vị trí commit an toàn chưa thể vượt qua nó.
+Do not commit offset 103 merely because the two later workers finished. Offset 100 is still running, so the safe commit cursor cannot pass it.
 
-Theo từng partition, chỉ commit offset tiếp theo sau chuỗi record liên tục đã hoàn tất. Nếu xử lý song song, cần completion tracker để quản lý khoảng trống giữa các offset.
+Per partition, commit only the next offset after the contiguous completed prefix. Concurrent processing requires a completion tracker to handle offset gaps.
 
-## 9. Rate limiting cho downstream
+## 9. Rate Limiting for Downstreams
 
-Một số hệ thống đích có quota rõ ràng, chẳng hạn 500 request/giây hoặc 20 request đồng thời. Trong trường hợp đó, **rate limiter** giới hạn tốc độ gọi dịch vụ.
+Some target systems enforce strict quotas such as 500 requests/second or 20 concurrent requests. A **rate limiter** caps how fast the service is invoked.
 
-Các thuật toán thường gặp:
+Common algorithms:
 
-- Token bucket: token được bổ sung theo tốc độ cố định; request tiêu thụ token.
-- Leaky bucket: request được xử lý theo tốc độ ổn định.
-- Fixed window: giới hạn số request trong mỗi cửa sổ thời gian.
-- Sliding window: tính quota trên cửa sổ trượt để tránh dồn request ở ranh giới cửa sổ.
+- Token bucket: tokens replenish at a fixed rate; requests consume tokens.
+- Leaky bucket: requests drain at a steady rate.
+- Fixed window: limits requests per fixed time interval.
+- Sliding window: computes quotas over a rolling window to prevent boundary bursts.
 
-Ví dụ token bucket:
+Token bucket example:
 
 ~~~text
-Quota: 500 request/second
+Quota: 500 requests/second
 Bucket capacity: 100 tokens
 
-Mỗi request:
-  - Lấy 1 token.
-  - Nếu còn token: gửi downstream.
-  - Nếu hết token: giữ record chờ hoặc pause partition.
-Token được bổ sung theo tốc độ cấu hình.
+Per request:
+  - Acquire 1 token.
+  - If token available: call downstream.
+  - If empty: hold record or pause partition.
+Tokens replenish at the configured rate.
 ~~~
 
-Rate limiter phải phù hợp với phạm vi quota. Nếu quota áp dụng cho toàn bộ cluster nhưng mỗi consumer tự giới hạn 500 request/giây, 10 consumer có thể tạo 5.000 request/giây. Khi quota là global, cần bộ điều phối token dùng chung hoặc phân bổ quota cho từng instance.
+Rate limiters must match quota scope. If a quota applies cluster-wide yet each consumer enforces 500 requests/second locally, 10 consumers can send 5,000 requests/second. Global quotas require shared token coordination or dividing quota shares per instance.
 
-### 9.1. Xử lý HTTP 429 và Retry-After
+### 9.1. Handling HTTP 429 and `Retry-After`
 
-Khi API trả HTTP 429 Too Many Requests:
+When an API returns HTTP 429 Too Many Requests:
 
-- Đọc Retry-After nếu server cung cấp.
-- Không retry ngay lập tức theo vòng lặp dày đặc.
-- Giảm tốc độ request hoặc tăng thời gian chờ.
-- Dùng exponential backoff và jitter.
-- Theo dõi quota và tỷ lệ 429 để điều chỉnh rate limiter.
+- Read `Retry-After` if provided by the server.
+- Do not retry immediately in a tight loop.
+- Lower request rate or lengthen wait intervals.
+- Apply exponential backoff and jitter.
+- Monitor quotas and 429 rates to tune the rate limiter.
 
-Không nên coi 429 là lỗi nghiệp vụ vĩnh viễn. Đây thường là tín hiệu client cần giảm tốc độ.
+Never treat 429 as a permanent business error. It signals the client to slow down.
 
-## 10. Circuit breaker khi downstream mất khả năng phục vụ
+## 10. Circuit Breakers When Downstreams Are Unavailable
 
-**Circuit breaker** ngăn ứng dụng tiếp tục gọi một hệ thống đích đang lỗi liên tục.
+A **circuit breaker** prevents the application from repeatedly calling a consistently failing target system.
 
-Ba trạng thái phổ biến:
+Three common states:
 
-| Trạng thái | Hành vi |
+| State | Behavior |
 |---|---|
-| Closed | Cho phép request đi qua và theo dõi lỗi/latency. |
-| Open | Chặn request mới trong một khoảng thời gian. |
-| Half-open | Cho phép một số request thử nghiệm để xác định downstream đã phục hồi chưa. |
+| Closed | Permits requests and monitors error/latency rates. |
+| Open | Blocks new requests for a configured period. |
+| Half-open | Allows a limited number of probe requests to check recovery. |
 
-Luồng hoạt động:
+State transitions:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Error rate hoặc slow-call rate vượt ngưỡng
-    Open --> HalfOpen: Hết thời gian chờ
-    HalfOpen --> Closed: Probe thành công
-    HalfOpen --> Open: Probe thất bại
+    Closed --> Open: Error rate or slow-call rate exceeds threshold
+    Open --> HalfOpen: Wait duration expires
+    HalfOpen --> Closed: Probes succeed
+    HalfOpen --> Open: Probe fails
 ~~~
 
-Khi circuit breaker mở:
+When the circuit breaker opens:
 
-1. Không tiếp tục gửi request đến downstream.
-2. Pause các partition liên quan hoặc ngừng dispatch task mới.
-3. Tiếp tục poll để duy trì consumer group.
-4. Theo dõi thời gian mở circuit và consumer lag.
-5. Khi half-open, chỉ gửi một lượng request thử nghiệm giới hạn.
-6. Chỉ resume đầy đủ khi downstream phục hồi ổn định.
+1. Stop issuing new requests to the downstream.
+2. Pause relevant partitions or stop dispatching new tasks.
+3. Keep polling to maintain consumer group membership.
+4. Monitor open duration and consumer lag.
+5. In half-open state, send only a bounded set of probes.
+6. Fully resume only after stable downstream recovery.
 
-Circuit breaker không thay thế retry. Retry xử lý lỗi tạm thời ở một request; circuit breaker ngăn một hệ thống lỗi liên tục bị gọi dồn dập.
+A circuit breaker does not replace retries. Retries handle transient single-request failures; circuit breakers stop hammering a persistently failing dependency.
 
-### 10.1. Ví dụ chính sách circuit breaker
+### 10.1. Example Circuit Breaker Policy
 
-Một chính sách minh họa:
+Illustrative policy:
 
 ~~~text
-Cửa sổ quan sát: 20 giây
-Số request tối thiểu: 20
-Mở circuit nếu:
-  - Error rate > 50%, hoặc
+Observation window: 20 seconds
+Minimum calls: 20
+Trip circuit if:
+  - Error rate > 50%, or
   - Slow call rate > 70%
 
-Thời gian Open: 15 giây
-Half-open: cho phép 3 probe
-Nếu 3 probe thành công: Closed
-Nếu probe thất bại: quay lại Open
+Open duration: 15 seconds
+Half-open: permit 3 probes
+If 3 probes succeed: Closed
+If a probe fails: return to Open
 ~~~
 
-Các giá trị chỉ là ví dụ. Cần chọn theo latency baseline, SLA, tỷ lệ lỗi tự nhiên và khả năng phục hồi của downstream.
+These numbers are examples only. Tune to baseline latencies, SLAs, natural error rates, and downstream recovery traits.
 
-### 10.2. Hysteresis để tránh dao động
+### 10.2. Hysteresis to Prevent Oscillation
 
-Không nên resume ngay sau một health check thành công đơn lẻ. Downstream có thể vừa phục hồi trong vài giây rồi lại quá tải.
+Do not resume immediately after a single healthy probe. A downstream might recover briefly for a few seconds and immediately re-saturate.
 
-Dùng điều kiện phục hồi ổn định:
+Require stable recovery criteria:
 
-- Nhiều probe liên tiếp thành công.
-- p95 latency trở lại dưới ngưỡng.
-- Error rate giảm đủ lâu.
-- Connection pool có capacity.
-- Queue downstream không tiếp tục tăng.
+- Multiple consecutive successful probes.
+- p95 latency back under threshold.
+- Error rate sustained low long enough.
+- Connection pool capacity available.
+- Downstream queues no longer rising.
 
-Có thể kết hợp circuit breaker với pause/resume và rate limiter để tăng dần lưu lượng sau khi phục hồi.
+Pair circuit breakers with `pause`/`resume` and rate limiters to ramp traffic gradually upon recovery.
 
-## 11. Retry có giới hạn và exponential backoff
+## 11. Bounded Retries and Exponential Backoff
 
-Retry phù hợp với lỗi tạm thời, ví dụ:
+Retries suit transient errors, such as:
 
-- Network timeout ngắn.
+- Brief network timeouts.
 - HTTP 503 Service Unavailable.
-- Database connection reset.
-- Broker hoặc dịch vụ đích đang failover.
-- HTTP 429 có Retry-After.
+- Database connection resets.
+- Broker or target service failover.
+- HTTP 429 with `Retry-After`.
 
-Không retry vô hạn và không retry mọi lỗi giống nhau.
+Never retry infinitely, and never retry all errors identically.
 
-### 11.1. Exponential backoff
+### 11.1. Exponential Backoff
 
-Thời gian chờ tăng theo số lần retry:
+Wait times grow across retry attempts:
 
 \[
 delay_n = \min(maxDelay,\ baseDelay \times 2^n)
 \]
 
-Ví dụ:
+Example:
 
-| Lần retry | Thời gian chờ trước jitter |
+| Retry Attempt | Wait Before Jitter |
 |---:|---:|
 | 1 | 200 ms |
 | 2 | 400 ms |
 | 3 | 800 ms |
-| 4 | 1.600 ms |
-| 5 | 3.200 ms |
+| 4 | 1,600 ms |
+| 5 | 3,200 ms |
 
 ### 11.2. Jitter
 
-Nếu hàng nghìn consumer cùng retry tại một thời điểm, chúng có thể tạo ra một đợt request lớn khi downstream vừa phục hồi. Jitter thêm độ ngẫu nhiên vào thời gian chờ để phân tán request:
+If thousands of consumers retry simultaneously, they can hit a newly recovered downstream with a traffic spike. Jitter injects randomness to spread retries out:
 
 \[
 actualDelay = random(0,\ delay_n)
 \]
 
-Có thể dùng full jitter hoặc equal jitter tùy thư viện retry. Giới hạn maxDelay và tổng retry time budget để không kéo dài vô hạn.
+Use full jitter or equal jitter depending on your retry library. Bound `maxDelay` and total retry budget so retries do not extend endlessly.
 
-### 11.3. Phân loại lỗi trước khi retry
+### 11.3. Classify Errors Before Retrying
 
-| Loại lỗi | Hành động gợi ý |
+| Error Type | Suggested Action |
 |---|---|
-| Timeout hoặc connection reset | Retry giới hạn với backoff. |
-| HTTP 429 | Tôn trọng Retry-After, giảm rate. |
-| HTTP 503 | Retry giới hạn, kết hợp circuit breaker. |
-| HTTP 400 do dữ liệu không hợp lệ | Không retry vô hạn; chuyển DLT hoặc xử lý nghiệp vụ. |
-| HTTP 401/403 | Dừng hoặc cảnh báo cấu hình xác thực; retry không giải quyết được token/quyền sai. |
-| Database deadlock tạm thời | Retry transaction có giới hạn nếu thao tác an toàn. |
-| Schema hoặc payload không hợp lệ | DLT hoặc quarantine để điều tra. |
+| Timeout or connection reset | Bounded retry with backoff. |
+| HTTP 429 | Honor `Retry-After`, reduce rate. |
+| HTTP 503 | Bounded retry paired with circuit breaker. |
+| HTTP 400 due to invalid data | Do not retry indefinitely; route to DLT or business handling. |
+| HTTP 401/403 | Stop or alert on auth config; retries cannot fix bad tokens/permissions. |
+| Transient database deadlock | Bounded transaction retry if operation is safe. |
+| Invalid schema or payload | DLT or quarantine for investigation. |
 
-### 11.4. Tránh sleep dài trên consumer thread
+### 11.4. Avoid Long Sleeps on the Consumer Thread
 
-Nếu consumer thread xử lý record rồi sleep 60 giây để retry, poll loop có thể không chạy trong khoảng thời gian đó. Nếu vượt max.poll.interval.ms, consumer có thể rời group và partition được giao cho member khác.
+If a consumer thread catches an error and sleeps 60 seconds to retry, the poll loop stalls during that time. Exceeding `max.poll.interval.ms` ejects the consumer from the group and reassigns partitions.
 
-Đối với retry ngắn, tổng thời gian xử lý vẫn phải nằm trong poll interval và timeout budget. Với retry dài, nên dùng retry topic, delayed retry hoặc pause container có cơ chế tiếp tục poll thay vì sleep trên consumer thread.
+For brief retries, total processing must remain within poll intervals and timeout budgets. For longer retries, use retry topics, delayed retries, or pause-aware containers that keep polling instead of sleeping on the consumer thread.
 
-## 12. Retry topic và dead-letter topic
+## 12. Retry Topics and Dead-Letter Topics
 
-Khi downstream ngừng hoạt động lâu hoặc một record cần chờ lâu trước khi retry, có thể chuyển record sang retry topic.
+When downstreams stay down for long durations or records need long waits before retrying, offload records to a retry topic.
 
-Ví dụ:
+Example:
 
 ~~~text
 orders
@@ -611,9 +611,9 @@ orders
    v
 Consumer
    |
-   +--> Xử lý thành công --> commit input offset
+   +--> Succeeded --> commit input offset
    |
-   +--> Lỗi tạm thời
+   +--> Transient error
             |
             v
        orders.retry.1m
@@ -621,42 +621,42 @@ Consumer
             v
        Retry consumer
             |
-            +--> Thành công
+            +--> Succeeded
             |
-            +--> Vượt retry budget
+            +--> Exceeded retry budget
                        |
                        v
                  orders.DLT
 ~~~
 
-Retry topic cho phép consumer chính tiếp tục xử lý record khác thay vì bị chặn bởi một record lỗi lâu dài.
+Retry topics let the main consumer continue processing healthy records rather than stalling behind one long-failing record.
 
-Thông tin nên lưu cùng record retry:
+Metadata to include on retry records:
 
 - Original topic.
 - Original partition.
 - Original offset.
 - Original timestamp.
 - Retry count.
-- First failure time.
+- First failure timestamp.
 - Last failure type/message.
-- Next eligible retry time nếu hệ thống tự quản lý lịch.
-- Event ID và correlation ID.
+- Next eligible retry timestamp if managed explicitly.
+- Event ID and correlation ID.
 
-### 12.1. Không đánh mất record khi chuyển sang retry topic
+### 12.1. Do Not Lose Records When Offloading to Retry Topics
 
-Nếu ứng dụng gửi record sang retry topic rồi commit offset gốc, cần bảo đảm việc publish retry record đã thành công và bền vững.
+If an application publishes to a retry topic and then commits the original offset, ensure the retry publish is confirmed and durable first.
 
-Có hai hướng:
+Two options:
 
-1. Dùng Kafka transaction để ghi retry record và commit input offset trong cùng transaction.
-2. Nếu không dùng transaction, chỉ commit input sau khi retry record đã được broker xác nhận; chấp nhận khả năng duplicate nếu publish thành công nhưng commit input thất bại và thiết kế consumer retry idempotent.
+1. Use Kafka transactions to write the retry record and commit input offsets atomically.
+2. Without transactions, commit input only after broker acknowledgment of the retry record; accept potential duplicates if publishing succeeds yet commit fails, and make retry consumers idempotent.
 
-Không commit input trước khi retry record được ghi bền vững. Nếu làm vậy, ứng dụng có thể mất record khi crash giữa hai thao tác.
+Never commit input before the retry record is durably persisted. Otherwise, crashing between the two loses the record.
 
-### 12.2. Retry topic có thể phá thứ tự
+### 12.2. Retry Topics Can Break Ordering
 
-Giả sử cùng một order key có:
+Suppose a single order key has:
 
 ~~~text
 Offset 100: OrderCreated
@@ -664,109 +664,109 @@ Offset 101: OrderPaid
 Offset 102: OrderShipped
 ~~~
 
-Nếu OrderCreated được chuyển sang retry topic trong khi consumer tiếp tục xử lý OrderPaid và OrderShipped, event sau có thể hoàn tất trước event đầu tiên.
+If `OrderCreated` moves to a retry topic while the consumer processes `OrderPaid` and `OrderShipped`, later events complete ahead of the initial event.
 
-Nếu nghiệp vụ yêu cầu ordering nghiêm ngặt theo key:
+When strict per-key ordering is required:
 
-- Pause partition hoặc key lane cho đến khi record đầu được xử lý.
-- Dùng retry theo partition/key có cơ chế giữ thứ tự.
-- Đặt sequence number nghiệp vụ và kiểm tra khi xử lý.
-- Không cho event sau vượt qua event trước nếu trạng thái nghiệp vụ chưa sẵn sàng.
+- Pause the partition or key lane until the head record succeeds.
+- Use per-partition/key retry flows with ordering guarantees.
+- Attach business sequence numbers and validate them during processing.
+- Prevent later events from overtaking earlier ones if business state is not ready.
 
-Retry topic phù hợp khi có thể chấp nhận xử lý lại theo thứ tự khác hoặc khi ứng dụng có cơ chế tái lập thứ tự.
+Retry topics fit when out-of-order reprocessing is acceptable or the application enforces order restoration.
 
-### 12.3. Dead-letter topic (DLT/DLQ)
+### 12.3. Dead-Letter Topic (DLT/DLQ)
 
-Sau khi hết retry budget hoặc gặp lỗi không thể phục hồi, record có thể được chuyển đến dead-letter topic để điều tra.
+Once retry budgets exhaust or unrecoverable errors occur, records can move to a dead-letter topic for investigation.
 
-DLT không phải nơi xóa lỗi khỏi hệ thống. Cần:
+A DLT is not a way to delete errors from the system. Ensure you:
 
-- Lưu exception class và thông tin lỗi.
-- Giữ event ID và metadata nguồn.
-- Giới hạn quyền truy cập nếu payload nhạy cảm.
-- Có quy trình sửa dữ liệu và replay.
-- Theo dõi DLT rate và tuổi record.
-- Không tự động replay vô hạn cùng một record lỗi.
+- Capture exception class and error context.
+- Preserve event IDs and source coordinates.
+- Restrict access when payloads are sensitive.
+- Maintain data repair and replay workflows.
+- Monitor DLT rates and record ages.
+- Avoid auto-replaying the exact same failing record forever.
 
-## 13. Timeout budget cho toàn luồng
+## 13. End-to-End Timeout Budgets
 
-Timeout ở các tầng cần phối hợp. Nếu mỗi tầng có timeout quá dài và retry nhiều lần, tổng thời gian xử lý có thể vượt SLA và max.poll.interval.ms.
+Timeouts across layers must align. If every layer uses long timeouts and high retry counts, total handling time can breach SLAs and `max.poll.interval.ms`.
 
-Ví dụ budget minh họa:
+Illustrative budget:
 
-| Thành phần | Timeout |
+| Component | Timeout |
 |---|---:|
 | HTTP connect timeout | 500 ms |
-| HTTP response timeout | 2 giây |
-| Một lần downstream request | 2,5 giây |
-| Retry tối đa trong consumer thread | 2 lần |
-| Backoff giữa retry | 200 ms, 500 ms |
-| Tổng xử lý một record | Dưới 6 giây |
-| max.poll.interval.ms | 120 giây |
+| HTTP response timeout | 2 seconds |
+| Single downstream request | 2.5 seconds |
+| Max retries on consumer thread | 2 attempts |
+| Backoff between retries | 200 ms, 500 ms |
+| Total per-record processing | Under 6 seconds |
+| `max.poll.interval.ms` | 120 seconds |
 
-Đây chỉ là ví dụ. Cần cộng cả thời gian xử lý batch, commit, serialization và các dependency khác khi tính poll interval.
+This is an example only. Include batch processing, commits, serialization, and all other dependencies when sizing poll intervals.
 
-Không đặt request timeout lớn hơn toàn bộ SLA của consumer. Không tăng max.poll.interval.ms vô hạn để che giấu request bị treo.
+Never configure request timeouts larger than the consumer's overall SLA. Never inflate `max.poll.interval.ms` endlessly to mask hung requests.
 
-## 14. Consumer lag khi downstream chậm
+## 14. Consumer Lag When Downstream Is Slow
 
-Consumer lag là khoảng cách giữa vị trí log cuối và tiến độ consumer group theo cách công cụ tính. Lag tăng có thể do:
+Consumer lag measures the gap between the log end position and the consumer group's progress as reported by monitoring tools. Rising lag can stem from:
 
-- Downstream xử lý chậm.
-- Consumer bị pause.
-- Request retry quá nhiều.
-- Consumer concurrency thấp.
+- Slow downstream processing.
+- Paused consumers.
+- Excessive request retries.
+- Low consumer concurrency.
 - Partition skew.
-- Rebalance liên tục.
-- Consumer hoặc broker có vấn đề về network, CPU hoặc I/O.
+- Frequent rebalances.
+- Consumer or broker network, CPU, or I/O bottlenecks.
 
-Lag là tín hiệu về backlog, không tự chỉ ra nguyên nhân.
+Lag signals a backlog; it does not diagnose the cause by itself.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Consumer lag |
+| Time | Consumer Lag |
 |---|---:|
-| 10:00 | 2.000 |
-| 10:05 | 8.000 |
-| 10:10 | 25.000 |
-| 10:15 | 60.000 |
+| 10:00 | 2,000 |
+| 10:05 | 8,000 |
+| 10:10 | 25,000 |
+| 10:15 | 60,000 |
 
-Nếu downstream chỉ xử lý 2.000 record/s trong khi producer ghi 3.000 record/s, lag tăng khoảng 1.000 record/s. Sau khi downstream phục hồi, consumer phải xử lý nhanh hơn ingestion rate mới có thể giảm backlog.
+If downstream handles 2,000 records/s while producers write 3,000 records/s, lag grows by roughly 1,000 records/s. Once downstream recovers, the consumer must outpace the ingestion rate to drain the backlog.
 
-### 14.1. Ước tính thời gian catch-up
+### 14.1. Estimating Catch-Up Time
 
-Nếu:
+Given:
 
-- Backlog hiện tại là B record.
-- Consumer processing rate là C record/s.
-- Producer ingestion rate là I record/s.
-- C lớn hơn I.
+- Current backlog is `B` records.
+- Consumer processing rate is `C` records/s.
+- Producer ingestion rate is `I` records/s.
+- `C` is greater than `I`.
 
-Thời gian catch-up gần đúng:
+Approximate catch-up time:
 
 \[
 catchUpTime = \frac{B}{C-I}
 \]
 
-Ví dụ:
+Example:
 
-- Backlog = 600.000 record.
-- Consumer xử lý = 5.000 record/s.
-- Producer tiếp tục ghi = 3.000 record/s.
+- Backlog = 600,000 records.
+- Consumer rate = 5,000 records/s.
+- Producer rate = 3,000 records/s.
 
 \[
 catchUpTime = \frac{600000}{5000-3000} = 300\ seconds
 \]
 
-Nếu C nhỏ hơn hoặc bằng I, backlog không thể giảm bền vững.
+If `C` is less than or equal to `I`, the backlog cannot shrink sustainably.
 
-Đây là ước tính đơn giản. Thực tế còn phụ thuộc phân bố partition, kích thước record, retry, downstream latency và tốc độ xử lý thay đổi theo thời gian.
+This is a rough estimate. Real recovery also depends on partition distribution, record sizes, retries, downstream latency, and fluctuating rates.
 
-## 15. Cấu hình Spring Kafka cho downstream chậm
+## 15. Spring Kafka Configuration for Slow Downstreams
 
-Spring Kafka listener container quản lý poll loop và consumer lifecycle. Ứng dụng nên điều tiết thông qua listener container và error handler, không truy cập trực tiếp KafkaConsumer nội bộ từ một thread tùy ý.
+Spring Kafka listener containers manage the poll loop and consumer lifecycle. Applications should throttle via listener containers and error handlers rather than manipulating the internal `KafkaConsumer` from arbitrary threads.
 
-Ví dụ cấu hình application.yml:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -781,16 +781,16 @@ spring:
       concurrency: 3
 ~~~
 
-Các giá trị trên chỉ là cấu hình minh họa:
+These values are illustrative:
 
-- enable-auto-commit=false để container/ứng dụng kiểm soát commit.
-- max-poll-records giới hạn batch.
-- max.poll.interval.ms phải lớn hơn thời gian xử lý batch tối đa dự kiến.
-- concurrency không nên vượt quá số partition có ích hoặc năng lực downstream.
+- `enable-auto-commit=false` gives the container/application control over commits.
+- `max-poll-records` bounds batch size.
+- `max.poll.interval.ms` must exceed expected worst-case batch duration.
+- `concurrency` should not exceed useful partition counts or downstream capacity.
 
-### 15.1. Manual acknowledgment
+### 15.1. Manual Acknowledgment
 
-Ví dụ listener chỉ acknowledge sau khi downstream xử lý thành công:
+Example listener acknowledging only after downstream succeeds:
 
 ~~~java
 @Component
@@ -813,19 +813,19 @@ public class OrderListener {
     ) {
         orderGateway.process(event);
 
-        // Chỉ acknowledge sau khi side effect hoàn tất.
+        // Acknowledge only after side effects complete.
         acknowledgment.acknowledge();
     }
 }
 ~~~
 
-Cần cấu hình container AckMode phù hợp với manual acknowledgment. Nếu orderGateway.process() ném exception, listener không acknowledge record; error handler sẽ quyết định retry hoặc recover theo chính sách.
+Configure container `AckMode` to match manual acknowledgment. If `orderGateway.process()` throws an exception, the listener does not acknowledge; the error handler decides whether to retry or recover per policy.
 
-Nếu side effect đã thành công nhưng commit offset thất bại, record có thể được giao lại. OrderGateway nên dùng event ID hoặc idempotency key để tránh side effect bị nhân đôi.
+If side effects succeed yet the offset commit fails, the record can be redelivered. `OrderGateway` should pass event IDs or idempotency keys to avoid duplicate side effects.
 
-### 15.2. Pause/resume listener container
+### 15.2. Pausing/Resuming Listener Containers
 
-Có thể lấy listener container thông qua KafkaListenerEndpointRegistry:
+Access the listener container via `KafkaListenerEndpointRegistry`:
 
 ~~~java
 @Component
@@ -859,15 +859,15 @@ public class OrdersListenerControl {
 }
 ~~~
 
-Có thể gọi pause/resume từ một thành phần điều phối dựa trên queue depth, circuit breaker hoặc health signal. Listener container sẽ thực hiện việc pause/resume theo lifecycle của consumer thread. Không lấy KafkaConsumer nội bộ rồi gọi pause/resume từ health monitor.
+A coordinator can invoke `pause`/`resume` based on queue depth, circuit breakers, or health signals. The listener container handles pause/resume within its consumer thread lifecycle. Never extract the underlying `KafkaConsumer` and call `pause`/`resume` from a health monitor.
 
-Khi container pause, listener delivery dừng theo cơ chế container nhưng poll vẫn được duy trì để tránh mất group membership. Hành vi và API chi tiết cần đối chiếu phiên bản Spring Kafka đang sử dụng.
+When paused, container delivery stops while polling continues to preserve group membership. Check exact behavior and APIs against your Spring Kafka version.
 
-### 15.3. Error handler và backoff
+### 15.3. Error Handler and Backoff
 
-Spring Kafka có thể cấu hình DefaultErrorHandler với backoff và recoverer để xử lý record lỗi sau số lần thử nhất định.
+Spring Kafka can configure `DefaultErrorHandler` with backoff and a recoverer after finite attempts.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration:
 
 ~~~java
 @Bean
@@ -884,46 +884,46 @@ DefaultErrorHandler kafkaErrorHandler(
 }
 ~~~
 
-Sau khi hết retry, recoverer có thể publish record sang DLT. Cần cấu hình DeadLetterPublishingRecoverer, producer template và topic đích tương ứng.
+After exhausting retries, the recoverer can publish records to a DLT. Configure `DeadLetterPublishingRecoverer`, producer template, and target topic accordingly.
 
-Với thời gian backoff dài, hãy dùng cơ chế pause-aware phù hợp với listener container, chẳng hạn ContainerPausingBackOffHandler trong các phiên bản Spring Kafka hỗ trợ. Điều này giúp container tiếp tục poll trong thời gian chờ. Kiểm tra API đúng phiên bản trước khi áp dụng.
+For long backoffs, use pause-aware mechanisms supported by your listener container, such as `ContainerPausingBackOffHandler` in compatible Spring Kafka versions. This keeps the container polling while waiting. Verify version-specific APIs before adopting.
 
-Không dùng retry vô hạn trên consumer thread khi downstream có thể ngừng nhiều phút. Với thời gian chờ dài, retry topic hoặc container pausing backoff thường dễ kiểm soát hơn.
+Never run infinite retries on the consumer thread when downstreams can be out for minutes. For long waits, retry topics or container-pausing backoff are far easier to manage.
 
-## 16. Giới hạn concurrency để bảo vệ downstream
+## 16. Capping Concurrency to Protect Downstreams
 
-Tăng consumer concurrency làm tăng số partition có thể xử lý song song, nhưng cũng tăng số request đồng thời đến downstream.
+Raising consumer concurrency increases parallel partition handling, but also increases concurrent calls to downstreams.
 
-Ví dụ:
+Example:
 
-- 4 consumer instance.
-- Mỗi instance có 5 worker.
-- Tổng số request đồng thời có thể lên đến 20.
-- Nếu tăng lên 10 instance, tổng concurrency có thể tăng lên 50.
+- 4 consumer instances.
+- 5 workers per instance.
+- Total concurrent requests can reach 20.
+- Scaling to 10 instances pushes concurrency up to 50.
 
-Nếu downstream chỉ chịu được 20 request đồng thời, scale consumer lên 10 instance có thể làm hệ thống đích quá tải.
+If downstream only sustains 20 concurrent requests, scaling consumers to 10 instances can overload the target system.
 
-Cần tính concurrency toàn hệ thống:
+Calculate system-wide concurrency:
 
 \[
 totalConcurrency = instances \times workersPerInstance
 \]
 
-Nếu có nhiều consumer group cùng gọi một API, phải cộng tải của tất cả group và service khác cùng sử dụng API đó.
+If multiple consumer groups share one API, sum concurrency across all groups and services calling that API.
 
-Cân nhắc:
+Considerations:
 
-- Giới hạn worker mỗi instance.
-- Dùng bulkhead riêng cho từng downstream.
-- Dùng rate limiter global nếu quota áp dụng toàn cluster.
-- Scale consumer theo lag nhưng đặt trần concurrency.
-- Không tăng số consumer vượt số partition nếu không có lợi ích và có thể làm tăng overhead.
+- Cap workers per instance.
+- Isolate downstreams with separate bulkheads.
+- Use global rate limiters when quotas span the cluster.
+- Scale consumers on lag only up to a hard concurrency cap.
+- Never scale consumers past partition count when idle instances add only coordination overhead.
 
-## 17. Bulkhead: cô lập hệ thống đích
+## 17. Bulkheads: Isolating Downstream Targets
 
-**Bulkhead** chia tài nguyên thành các nhóm độc lập để lỗi của một downstream không làm cạn toàn bộ worker hoặc connection pool.
+A **bulkhead** partitions resources into independent pools so one failing downstream cannot starve all workers or connection pools.
 
-Ví dụ:
+Example:
 
 ~~~text
 Consumer service
@@ -941,191 +941,190 @@ Consumer service
           3 connections
 ~~~
 
-Nếu Shipping API chậm, queue và worker của Shipping có thể bị đầy nhưng không chiếm hết tài nguyên dành cho Payment.
+If the Shipping API slows down, Shipping's queue and workers can saturate without exhausting resources reserved for Payment.
 
-Có thể kết hợp bulkhead với:
+Pair bulkheads with:
 
-- Queue riêng.
-- Rate limiter riêng.
-- Circuit breaker riêng.
-- Timeout riêng.
-- Metric riêng.
+- Dedicated queues.
+- Dedicated rate limiters.
+- Dedicated circuit breakers.
+- Dedicated timeouts.
+- Dedicated metrics.
 
-Không dùng một executor hoặc connection pool chung không giới hạn cho tất cả downstream nếu workload có mức độ quan trọng khác nhau.
+Never share a single unbounded executor or connection pool across all downstreams when workloads have different criticality.
 
-## 18. Chiến lược chọn theo tình huống
+## 18. Selecting Strategies by Scenario
 
-| Tình huống | Cách xử lý gợi ý |
+| Scenario | Suggested Handling |
 |---|---|
-| Downstream chậm nhẹ, lỗi ngắn | Giảm batch, giới hạn concurrency và retry ngắn. |
-| Downstream trả 429 | Tôn trọng Retry-After, giảm rate và pause nếu cần. |
-| Downstream trả 503 liên tục | Mở circuit, pause partition, theo dõi health và resume có kiểm soát. |
-| Một tenant hoặc partition bị lỗi | Pause riêng partition nếu có thể cô lập. |
-| Một record payload lỗi vĩnh viễn | DLT/quarantine, không retry vô hạn. |
-| Retry cần chờ nhiều phút | Retry topic hoặc delayed retry. |
-| Thứ tự theo key là bắt buộc | Không để retry topic làm event sau vượt event trước; giữ partition/key lane. |
-| Worker queue tăng nhanh | Pause ở high watermark, resume ở low watermark. |
-| Downstream có quota toàn cluster | Dùng rate limiter phân tán hoặc chia quota theo instance. |
-| Database đã commit nhưng offset commit thất bại | Dùng idempotency key/inbox để chống side effect lặp. |
+| Mild downstream slowdown, brief errors | Shrink batch size, cap concurrency, short retries. |
+| Downstream returns 429 | Honor `Retry-After`, throttle rate, pause if needed. |
+| Downstream returns continuous 503s | Open circuit, pause partitions, monitor health, resume carefully. |
+| Single tenant or partition fails | Pause only that partition if isolatable. |
+| Record has permanent payload error | DLT/quarantine; never retry forever. |
+| Retries require multi-minute waits | Retry topics or delayed retries. |
+| Per-key ordering is mandatory | Prevent retry topics from overtaking earlier events; hold partition/key lane. |
+| Worker queue fills rapidly | Pause at high watermark, resume at low watermark. |
+| Downstream enforces cluster-wide quota | Distributed rate limiter or per-instance quota split. |
+| Database commits yet offset commit fails | Idempotency keys/inbox to prevent duplicate side effects. |
 
-## 19. Monitoring và cảnh báo
+## 19. Monitoring and Alerting
 
-Theo dõi cả Kafka consumer và hệ thống đích.
+Monitor both Kafka consumers and target systems.
 
-| Metric | Ý nghĩa | Cảnh báo khi |
+| Metric | Meaning | Alert When |
 |---|---|---|
-| Consumer lag | Backlog chưa được xử lý | Tăng liên tục hoặc vượt SLA |
-| Processing rate | Tốc độ hoàn tất nghiệp vụ | Thấp hơn ingestion rate kéo dài |
-| Downstream request latency p95/p99 | Độ trễ dịch vụ đích | Vượt ngưỡng SLA |
-| Downstream error rate | Tỷ lệ request thất bại | Tăng bất thường |
-| HTTP 429/503 count | Throttling và unavailable | Tăng nhanh |
-| Worker queue depth | Số task chờ xử lý | Gần high watermark kéo dài |
-| Active worker count | Số tác vụ đang chạy | Luôn chạm giới hạn |
-| Connection pool pending | Request chờ connection | Tăng liên tục |
-| Circuit breaker state | Trạng thái bảo vệ downstream | Open kéo dài hoặc dao động |
-| Paused partition count/duration | Mức điều tiết consumer | Pause kéo dài bất thường |
-| Retry count và retry age | Khối lượng công việc retry | Retry backlog tăng |
-| DLT rate | Record không thể xử lý | Tăng đột biến |
-| Rebalance count | Tần suất thay đổi group | Tăng cùng lúc với xử lý chậm |
+| Consumer lag | Unprocessed backlog | Climbing steadily or breaching SLA |
+| Processing rate | Business completion throughput | Sustained below ingestion rate |
+| Downstream latency p95/p99 | Target service responsiveness | Exceeding SLA threshold |
+| Downstream error rate | Ratio of failed requests | Spiking abnormally |
+| HTTP 429/503 counts | Throttling and unavailability | Rising rapidly |
+| Worker queue depth | Pending tasks awaiting execution | Stuck near high watermark |
+| Active worker count | Currently executing tasks | Continuously saturated |
+| Connection pool pending | Requests waiting for connections | Climbing steadily |
+| Circuit breaker state | Downstream protection state | Stuck open or flapping |
+| Paused partition count/duration | Consumer throttling level | Paused abnormally long |
+| Retry count and retry age | Retry workload volume | Retry backlog expanding |
+| DLT rate | Unprocessable records | Sudden spike |
+| Rebalance count | Frequency of group churn | Rising alongside slow processing |
 
-Nên ghi log correlation ID, event ID, topic, partition, offset, downstream name và retry attempt để truy vết một record qua nhiều lần thử.
+Log correlation IDs, event IDs, topic, partition, offset, downstream name, and retry attempts so a record can be traced across retries.
 
-Không cảnh báo chỉ dựa vào consumer lag tuyệt đối. Cần kết hợp lag growth rate, processing rate, downstream latency và thời gian backlog có thể được xử lý.
+Never alert on absolute consumer lag alone. Combine lag growth rate, processing rate, downstream latency, and estimated catch-up duration.
 
-## 20. Các lỗi thường gặp
+## 20. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Consumer lag tăng nhanh | Downstream xử lý chậm hơn ingestion rate. | Đo processing rate, giảm tốc độ gửi, kiểm tra năng lực downstream. |
-| Consumer liên tục rebalance | Listener xử lý hoặc retry quá lâu giữa hai lần poll. | Giảm max.poll.records, tránh sleep dài, dùng pause-aware backoff và kiểm tra max.poll.interval.ms. |
-| Queue tăng đến hết heap | Executor dùng queue không giới hạn hoặc consumer dispatch quá nhanh. | Dùng bounded queue, high/low watermark và pause/resume. |
-| Downstream vẫn quá tải sau khi tăng consumer | Concurrency toàn cluster vượt năng lực hệ thống đích. | Đặt trần concurrency và rate limit global. |
-| HTTP 429 tăng | Vượt quota API. | Tôn trọng Retry-After và giảm request rate. |
-| Retry tạo đợt tải lớn khi dịch vụ phục hồi | Không có jitter hoặc mọi instance retry cùng lúc. | Exponential backoff với jitter và circuit breaker. |
-| Record bị xử lý lặp | Side effect thành công nhưng offset chưa commit. | Dùng idempotency key hoặc inbox/deduplication. |
-| Record sau vượt record lỗi | Retry topic làm thay đổi thứ tự xử lý. | Giữ partition/key lane hoặc dùng sequence nghiệp vụ. |
-| Partition không tiếp tục sau khi downstream khỏe | Pause không được resume hoặc health signal không cập nhật. | Theo dõi pause state và kiểm tra control loop. |
-| DLT tăng liên tục | Lỗi dữ liệu, cấu hình hoặc downstream không được phân loại đúng. | Phân tích exception và retry policy; không tự động replay vô hạn. |
+| Consumer lag grows fast | Downstream slower than ingestion rate. | Measure processing rate, throttle intake, check downstream capacity. |
+| Consumers rebalance repeatedly | Listener processing/retries exceed poll gap. | Lower `max.poll.records`, eliminate long sleeps, use pause-aware backoff, review `max.poll.interval.ms`. |
+| Queue grows until OOM | Executor uses unbounded queue or consumer dispatches too fast. | Use bounded queues, high/low watermarks, and `pause`/`resume`. |
+| Downstream stays overloaded after scaling consumers | Cluster-wide concurrency exceeds downstream capacity. | Cap total concurrency and apply global rate limits. |
+| HTTP 429s climb | Exceeded API quota. | Honor `Retry-After` and lower request rate. |
+| Retries create traffic spikes on recovery | Missing jitter or synchronized instance retries. | Exponential backoff with jitter and circuit breakers. |
+| Records processed repeatedly | Side effect succeeded before offset commit. | Idempotency keys or inbox deduplication. |
+| Later records overtake failing records | Retry topics reorder processing. | Hold partition/key lane or enforce business sequences. |
+| Partitions stay stuck after downstream recovers | Pauses never resume or health flag stalls. | Monitor pause states and audit control loops. |
+| DLT grows continuously | Misclassified data, config, or downstream errors. | Analyze exceptions and retry policies; never auto-replay forever. |
 
-## 21. Checklist triển khai production
+## 21. Production Deployment Checklist
 
-Trước khi chạy consumer gọi downstream, hãy xác nhận:
+Before running consumers calling external downstreams, confirm:
 
-1. Đã đo throughput và concurrency an toàn của hệ thống đích chưa?
-2. max.poll.records có phù hợp với thời gian xử lý batch không?
-3. Có timeout hữu hạn cho connect, read và toàn request không?
-4. Có bounded queue và giới hạn worker không?
-5. Có high/low watermark để điều khiển pause/resume không?
-6. Consumer vẫn poll định kỳ khi partition đang pause không?
-7. Chỉ consumer owner thread gọi KafkaConsumer pause/resume/commit/poll không?
-8. Rate limiter có đúng phạm vi quota của downstream không?
-9. Circuit breaker có giới hạn thời gian open và probe half-open không?
-10. Retry có giới hạn attempt, tổng thời gian, backoff và jitter không?
-11. Retry dài có dùng retry topic hoặc pause-aware backoff không?
-12. DLT có lưu đủ metadata để điều tra và replay không?
-13. Ordering theo partition/key có được bảo vệ khi retry không?
-14. Offset chỉ commit sau khi side effect thành công hoặc retry record đã được ghi bền vững không?
-15. Side effect có idempotency để xử lý duplicate không?
-16. Có dashboard cho lag, processing rate, queue depth, downstream latency, retry và pause duration không?
-17. Có thử nghiệm downstream chậm, HTTP 429/503, timeout và phục hồi trong môi trường lab không?
+1. Safe throughput and concurrency limits of the target system have been measured.
+2. `max.poll.records` aligns with batch processing times.
+3. Bounded timeouts exist for connect, read, and total requests.
+4. Bounded queues and worker caps are in place.
+5. High/low watermarks govern `pause`/`resume`.
+6. Consumers keep polling periodically while partitions are paused.
+7. Only the consumer owner thread calls `KafkaConsumer` `pause`/`resume`/`commit`/`poll`.
+8. Rate limiters match the downstream's quota scope.
+9. Circuit breakers bound open duration and half-open probes.
+10. Retries bound attempt counts, total duration, backoff, and jitter.
+11. Long retries use retry topics or pause-aware backoff.
+12. DLTs retain sufficient metadata for investigation and replay.
+13. Per-partition/key ordering is protected during retries.
+14. Offsets commit only after side effects finish or retry records persist durably.
+15. Side effects use idempotency to handle duplicates.
+16. Dashboards cover lag, processing rate, queue depth, downstream latency, retries, and pause durations.
+17. Slow downstreams, HTTP 429/503s, timeouts, and recovery have been tested in lab environments.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài 1: Giả lập downstream chậm
+### Exercise 1: Simulating a Slow Downstream
 
-1. Tạo topic orders-lab.
-2. Chạy producer gửi 2.000 record/giây.
-3. Viết consumer gọi một HTTP mock service.
-4. Cấu hình mock service chỉ xử lý 500 request/giây.
-5. Quan sát consumer lag và queue depth.
-6. Giảm max.poll.records và giới hạn concurrency.
-7. So sánh processing rate và downstream latency.
+1. Create topic `orders-lab`.
+2. Run a producer sending 2,000 records/second.
+3. Write a consumer calling a mock HTTP service.
+4. Configure the mock service to handle only 500 requests/second.
+5. Observe consumer lag and queue depth.
+6. Reduce `max.poll.records` and cap concurrency.
+7. Compare processing rates and downstream latency.
 
-### Bài 2: Pause/resume theo queue watermark
+### Exercise 2: Queue-Watermark `pause`/`resume`
 
-1. Tạo bounded queue có capacity 200.
-2. Consumer dispatch record vào worker pool.
-3. Pause partition khi queue vượt 160 task.
-4. Tiếp tục poll trong thời gian pause.
-5. Resume khi queue giảm dưới 80 task.
-6. Ghi lại số lần pause/resume và consumer lag.
-7. Điều chỉnh ngưỡng để tránh dao động.
+1. Create a bounded queue with capacity 200.
+2. Have the consumer dispatch records to a worker pool.
+3. Pause partitions when queue depth exceeds 160 tasks.
+4. Keep polling during the pause.
+5. Resume when queue depth drops below 80 tasks.
+6. Record pause/resume counts and consumer lag.
+7. Tune thresholds to eliminate oscillation.
 
-### Bài 3: Circuit breaker
+### Exercise 3: Circuit Breaker
 
-1. Tạo mock API trả 200 bình thường.
-2. Sau một khoảng thời gian, chuyển sang trả 503.
-3. Cấu hình circuit breaker mở khi error rate vượt ngưỡng.
-4. Khi circuit open, pause partition và tiếp tục poll.
-5. Sau thời gian chờ, cho phép một số probe.
-6. Khi probe thành công liên tiếp, resume consumer.
-7. Đo số request thất bại trong thời gian downstream lỗi.
+1. Build a mock API normally returning 200.
+2. After a period, switch it to return 503.
+3. Configure a circuit breaker to trip when error rate exceeds threshold.
+4. While open, pause partitions and continue polling.
+5. After the wait window, allow a few probes.
+6. After consecutive successful probes, resume the consumer.
+7. Measure failed requests sent during the outage.
 
-### Bài 4: Retry và DLT
+### Exercise 4: Retries and DLT
 
-1. Tạo topic orders, orders.retry và orders.DLT.
-2. Cho mock service trả 503 trong một khoảng thời gian.
-3. Retry với exponential backoff và jitter.
-4. Hết retry budget thì publish DLT.
-5. Kiểm tra metadata original topic/partition/offset và retry count.
-6. Mô phỏng publish retry thành công nhưng commit offset gốc thất bại.
-7. Giải thích vì sao consumer retry cần idempotent.
+1. Create topics `orders`, `orders.retry`, and `orders.DLT`.
+2. Have the mock service return 503 for a fixed interval.
+3. Retry using exponential backoff and jitter.
+4. Route to DLT once retry budget exhausts.
+5. Inspect original topic/partition/offset and retry count metadata.
+6. Simulate a successful retry publish followed by a failed source offset commit.
+7. Explain why retry consumers must be idempotent.
 
-### Bài 5: Kiểm tra ordering
+### Exercise 5: Checking Ordering
 
-1. Gửi ba event cùng order key theo thứ tự Created, Paid, Shipped.
-2. Cố tình làm event Created thất bại và chuyển sang retry topic.
-3. Quan sát event Paid và Shipped có thể hoàn tất trước Created.
-4. Thiết kế lại bằng pause partition hoặc key lane.
-5. So sánh throughput với yêu cầu ordering.
+1. Send three events for the same order key in sequence: `Created`, `Paid`, `Shipped`.
+2. Deliberately fail `Created` and route it to a retry topic.
+3. Observe how `Paid` and `Shipped` can complete ahead of `Created`.
+4. Redesign using partition pausing or key lanes.
+5. Compare throughput against ordering guarantees.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Backpressure giải quyết vấn đề gì khi downstream chậm?
-2. Vì sao consumer poll nhanh không có nghĩa nghiệp vụ xử lý nhanh?
-3. max.poll.records có tác dụng gì và giới hạn gì?
-4. Vì sao không nên Thread.sleep() dài trên consumer thread?
-5. pause() có xóa assignment hoặc commit offset không?
-6. Vì sao consumer vẫn cần poll khi partition đang pause?
-7. Bounded queue ngăn loại sự cố nào?
-8. Vì sao cần high watermark và low watermark khác nhau?
-9. Rate limiter khác circuit breaker như thế nào?
-10. HTTP 429 nên được xử lý ra sao?
-11. Exponential backoff và jitter giúp giảm hiện tượng gì?
-12. Vì sao retry topic có thể phá ordering?
-13. Làm sao bảo đảm không mất record khi publish sang retry topic rồi commit input offset?
-14. Vì sao side effect thành công nhưng offset commit thất bại có thể tạo duplicate?
-15. Consumer lag tăng có luôn đồng nghĩa Kafka broker chậm không?
-16. Khi nào nên pause một partition thay vì toàn bộ consumer?
-17. Vì sao tăng concurrency có thể làm downstream quá tải hơn?
-18. Kafka transaction có thể bao gồm một database transaction bên ngoài không?
+1. What problem does backpressure solve when a downstream slows down?
+2. Why does fast consumer polling not guarantee fast business processing?
+3. What does `max.poll.records` control, and what are its limits?
+4. Why should you avoid long `Thread.sleep()` calls on the consumer thread?
+5. Does `pause()` drop partition assignments or commit offsets?
+6. Why must a consumer keep calling `poll()` while partitions are paused?
+7. What failure mode do bounded queues prevent?
+8. Why use separate high and low watermarks?
+9. How does a rate limiter differ from a circuit breaker?
+10. How should HTTP 429 responses be handled?
+11. What phenomenon do exponential backoff and jitter mitigate?
+12. Why can retry topics break ordering?
+13. How do you avoid losing records when publishing to a retry topic and committing input offsets?
+14. Why can a successful side effect followed by a failed offset commit create duplicates?
+15. Does rising consumer lag always mean Kafka brokers are slow?
+16. When should you pause a single partition instead of the entire consumer?
+17. Why can raising concurrency overload a downstream further?
+18. Can a Kafka transaction encompass an external database transaction?
 
-## Kết luận
+## Conclusion
 
-Khi hệ thống đích chậm hoặc không khả dụng, consumer cần điều tiết lượng công việc đang gửi xuống thay vì tiếp tục nhận và retry không giới hạn. Backpressure bằng pause/resume, bounded queue, giới hạn worker, rate limiter và circuit breaker giúp giữ tải trong phạm vi downstream có thể xử lý.
+When target systems slow down or become unavailable, consumers must throttle dispatched work rather than continuing to poll and retry endlessly. Backpressure via `pause`/`resume`, bounded queues, worker caps, rate limiters, and circuit breakers keeps load within what downstream services can handle.
 
-Retry cần phân loại lỗi, giới hạn số lần và tổng thời gian, dùng exponential backoff cùng jitter. Với thời gian chờ dài, retry topic hoặc pause-aware backoff giúp consumer tiếp tục duy trì poll loop. Khi chuyển record sang retry topic hoặc DLT, phải bảo đảm publish bền vững trước khi commit offset gốc và xử lý duplicate có thể xảy ra.
+Retries require error classification, capped attempts and durations, and exponential backoff with jitter. For long waits, retry topics or pause-aware backoff let consumers keep the poll loop alive. When offloading records to retry topics or DLTs, confirm durable publishing before committing source offsets and handle potential duplicates.
 
-Cuối cùng, hãy theo dõi consumer lag cùng processing rate, queue depth, downstream latency, error rate và thời gian pause. Thiết kế tốt cho phép Kafka giữ backlog an toàn trong khi downstream phục hồi, sau đó tăng dần tốc độ xử lý mà không tạo thêm một đợt quá tải mới.
+Finally, monitor consumer lag alongside processing rate, queue depth, downstream latency, error rates, and pause durations. Sound design holds backlogs safely inside Kafka while downstreams recover, then ramps processing smoothly without triggering a fresh overload.
 
-## Thuật ngữ cần nhớ
+## Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Backpressure | Điều tiết tốc độ nhận công việc theo năng lực xử lý phía sau. |
-| pause() | Tạm dừng nhận record từ các partition được chỉ định. |
-| resume() | Tiếp tục nhận record từ partition đã pause. |
-| Bounded queue | Hàng đợi có giới hạn dung lượng để kiểm soát backlog trong ứng dụng. |
-| High watermark / low watermark | Hai ngưỡng điều khiển pause và resume nhằm tránh dao động. |
-| Rate limiter | Giới hạn số request hoặc tác vụ trong một đơn vị thời gian. |
-| Token bucket | Thuật toán rate limiting dựa trên token được bổ sung theo tốc độ. |
-| Circuit breaker | Cơ chế ngừng gọi downstream khi lỗi hoặc latency vượt ngưỡng. |
-| Bulkhead | Cô lập worker, queue hoặc connection pool giữa các downstream. |
-| Exponential backoff | Tăng dần thời gian chờ giữa các lần retry. |
-| Jitter | Thêm ngẫu nhiên vào thời gian backoff để phân tán request retry. |
-| Retry topic | Topic lưu record cần thử xử lý lại sau một khoảng chờ. |
-| DLT/DLQ | Topic lưu record đã hết retry budget hoặc không thể xử lý. |
-| Consumer lag | Khoảng cách giữa tiến độ consumer group và log cuối. |
-| Processing rate | Tốc độ hoàn tất xử lý nghiệp vụ, khác với tốc độ poll. |
-| Idempotency key | Định danh giúp hệ thống đích nhận diện và tránh lặp side effect. |
-
+| Backpressure | Throttling intake rate to match downstream processing capacity. |
+| `pause()` | Temporarily stops fetching records from specified partitions. |
+| `resume()` | Resumes fetching records from paused partitions. |
+| Bounded queue | Fixed-capacity queue controlling in-memory backlog. |
+| High watermark / low watermark | Dual thresholds driving pause and resume to avoid flapping. |
+| Rate limiter | Caps requests or tasks per unit of time. |
+| Token bucket | Rate-limiting algorithm replenishing tokens at a steady rate. |
+| Circuit breaker | Mechanism halting downstream calls when errors or latency cross thresholds. |
+| Bulkhead | Isolating workers, queues, or connection pools across downstreams. |
+| Exponential backoff | Progressively increasing wait intervals across retries. |
+| Jitter | Randomness added to backoff intervals to spread retry bursts. |
+| Retry topic | Topic holding records scheduled for delayed reprocessing. |
+| DLT/DLQ | Topic storing records that exhausted retry budgets or are unprocessable. |
+| Consumer lag | Distance between consumer group progress and the log end. |
+| Processing rate | Rate of completed business processing, distinct from poll rate. |
+| Idempotency key | Identifier enabling target systems to detect and prevent duplicate side effects. |

@@ -1,139 +1,139 @@
-# Kiểm soát thứ tự ghi dữ liệu và siêu dữ liệu
+# Controlling Write Ordering of Data and Metadata
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **dữ liệu (data)** với **siêu dữ liệu (metadata)** trên hệ thống file và trong cơ sở dữ liệu; giải thích tại sao cả hai cần được ghi theo thứ tự phù hợp.
-- Mô tả đường đi của một thao tác ghi qua bộ đệm của ứng dụng, **page cache**, hệ thống file và thiết bị lưu trữ, cũng như ý nghĩa và giới hạn của `flush`, `fsync`, `fdatasync` và `FileChannel.force`.
-- Xây dựng quy trình **ghi file tạm → đồng bộ nội dung → đổi tên nguyên tử → đồng bộ thư mục** để công bố một phiên bản file hoàn chỉnh, đồng thời nhận ra các điểm mất điện có thể làm thay đổi kết quả.
-- Giải thích quy tắc **write-ahead logging (WAL)** và mối liên hệ giữa log, trang dữ liệu, commit, checkpoint và khôi phục sau sự cố.
-- Thiết kế luồng lưu file và thông tin mô tả bằng Java/JDBC sao cho không công bố dữ liệu chưa sẵn sàng; nhận diện rủi ro khi một nghiệp vụ ghi vào cả database lẫn filesystem.
-- Lập kế hoạch thử nghiệm lỗi và quan sát chi phí độ bền mà không nhầm **thao tác trả về thành công** với **dữ liệu chắc chắn tồn tại sau mọi kiểu sự cố**.
+- Distinguish **data** from **metadata** on a filesystem and inside a database; explain why both must be written in an appropriate order.
+- Describe the path of a write operation through application buffers, the **page cache**, the filesystem, and storage devices, as well as the meaning and limits of `flush`, `fsync`, `fdatasync`, and `FileChannel.force`.
+- Build a workflow of **write temporary file → sync contents → atomic rename → sync directory** to publish a complete file version, while identifying power-loss points that can alter outcomes.
+- Explain the **write-ahead logging (WAL)** rule and the relationship among logs, data pages, commits, checkpoints, and crash recovery.
+- Design Java/JDBC flows to store files and descriptive metadata without publishing unready data; identify risks when one business operation writes to both a database and a filesystem.
+- Plan failure tests and observe durability costs without confusing **an operation returning success** with **data guaranteed to exist after every type of failure**.
 
-## 1. Độ bền không chỉ là gọi `write()` thành công
+## 1. Durability Is More Than `write()` Succeeding
 
-Một ứng dụng lưu hóa đơn PDF cùng thông tin trong cơ sở dữ liệu. Java vừa ghi xong nội dung `invoice-42.pdf`, API trả về HTTP `201`, rồi máy chủ mất điện. Sau khi khởi động lại, bản ghi hóa đơn còn trong database nhưng file PDF biến mất hoặc không mở được. Không nhất thiết có lỗi cú pháp SQL hay Java: ứng dụng có thể đã **công bố metadata trước khi nội dung file được ghi bền vững**.
+An application stores PDF invoices alongside records in a database. Java finishes writing `invoice-42.pdf`, the API returns HTTP `201`, and then the server loses power. Upon restart, the invoice record exists in the database, yet the PDF file is missing or cannot be opened. There is not necessarily any SQL or Java syntax bug: the application may have **published metadata before the file contents were durably written**.
 
-Ngược lại, nếu file đã được ghi chắc chắn nhưng bản ghi mô tả chưa được commit, hệ thống có thể còn một file **mồ côi** mà không người dùng nào tìm thấy. Hai trường hợp đều bắt nguồn từ **thứ tự ghi và điểm công bố kết quả**.
+Conversely, if the file was durably written while its descriptive record has not committed yet, the system may be left with an **orphan** file no user can find. Both problems stem from **write ordering and the publication point**.
 
-Trong module `DATA_PERSISTENCE_FUNDAMENTALS`, người học thiết kế ranh giới persistence cho ứng dụng Java, bao gồm mô hình dữ liệu, giao dịch, lược đồ, truy vấn, bảo mật, sao lưu và tối ưu hiệu năng. Bài này tập trung vào câu hỏi cụ thể: **Khi một đối tượng có cả nội dung và thông tin mô tả, phải ghi và xác nhận chúng theo thứ tự nào để sau sự cố hệ thống không công bố trạng thái sai?**
+In the `DATA_PERSISTENCE_FUNDAMENTALS` module, learners design persistence boundaries for Java applications, covering data models, transactions, schemas, queries, security, backups, recovery, and performance optimization. This lesson focuses on a concrete question: **When an object consists of both content and descriptive info, in what order must they be written and confirmed so a failure does not leave an inconsistent published state?**
 
-Ta cần phân biệt ba mức kết quả:
+Three observation levels must be separated:
 
-| Mức quan sát | Điều đã xảy ra | Điều chưa thể suy ra |
+| Observation level | What happened | What cannot yet be inferred |
 | --- | --- | --- |
-| API `write()` hoàn thành | Hệ điều hành đã nhận dữ liệu vào đường ghi, thường có thể nằm trong bộ đệm | Dữ liệu đã tới thiết bị lưu trữ bền vững |
-| Một thao tác `flush` ở tầng ứng dụng hoàn thành | Dữ liệu được đẩy từ bộ đệm của thư viện/ứng dụng xuống tầng dưới | Bộ đệm kernel, controller và thiết bị đều đã bền vững |
-| Đồng bộ bền vững thành công theo hợp đồng của hệ thống | Hệ điều hành đã yêu cầu lưu trữ dữ liệu cần thiết bằng cơ chế như `fsync` | Mọi phần cứng, filesystem, mạng và môi trường ảo hóa đều luôn tuân thủ đúng cam kết khi mất điện |
+| `write()` API completes | The OS accepted data into the write path, often staying in buffers | That data reached durable storage devices |
+| Application-level `flush` completes | Data was pushed from library/app buffers to the lower layer | That kernel, controller, and device caches are durable |
+| Durable sync succeeds per system contract | The OS requested storing required data via a mechanism like `fsync` | That every hardware, filesystem, network, and virtualization layer always honors guarantees on power loss |
 
-**Độ bền (durability)** là thuộc tính gắn với một mô hình lỗi và cam kết cụ thể. Phải phân biệt tiến trình Java bị dừng, hệ điều hành sập, máy mất điện, thiết bị hỏng và mất cả vùng lưu trữ; các tình huống đó không tương đương nhau. `fsync` hữu ích trước lỗi mất điện của một thiết bị tuân thủ hợp đồng flush, nhưng không thay thế replica, backup và kế hoạch phục hồi sau hỏng thiết bị.
+**Durability** is a property tied to a specific failure model and contract. A stopped Java process, an OS crash, power loss, a failed drive, and loss of an entire storage zone must be distinguished; these scenarios are not equivalent. `fsync` helps against power loss on devices honoring flush contracts, yet does not replace replicas, backups, and device-failure recovery plans.
 
-## 2. Data, metadata và tên file là ba phần có liên hệ
+## 2. Data, Metadata, and Filenames Are Three Related Parts
 
-### 2.1. Dữ liệu là nội dung; metadata mô tả cách nhận diện và sử dụng
+### 2.1. Data Is Content; Metadata Describes How to Identify and Use It
 
-Với một file bình thường, có thể phân biệt:
+For an ordinary file, distinguish:
 
-- **Data:** các byte nội dung của file, ví dụ nội dung PDF hoặc JSON.
-- **Metadata của chính file:** kích thước, quyền truy cập, chủ sở hữu, timestamp, số hiệu inode hoặc thông tin cấu trúc tương đương tùy filesystem.
-- **Metadata của thư mục:** ánh xạ tên `invoice-42.pdf` đến đối tượng file; tạo file, đổi tên và xóa file đều có thể thay đổi entry của thư mục.
+- **Data:** the file’s content bytes, e.g., PDF or JSON bytes.
+- **Metadata of the file itself:** size, permissions, owner, timestamps, inode number, or equivalent structural metadata depending on filesystem.
+- **Directory metadata:** mapping the name `invoice-42.pdf` to the file object; creating, renaming, and deleting files can all modify directory entries.
 
-Trong database, data có thể là các hàng nghiệp vụ và trang dữ liệu; metadata có thể là schema, index, catalog và trạng thái mô tả dữ liệu. Phân biệt **logic** với **vật lý** cũng quan trọng: một hàng `file_asset(id, path, status)` là dữ liệu của database, nhưng đối với file PDF nó lại đóng vai trò **metadata nghiệp vụ** mô tả vị trí và trạng thái công bố file.
+In a database, data can be business rows and data pages; metadata can be schemas, indexes, catalogs, and descriptive status. Separating **logical** from **physical** also matters: a row `file_asset(id, path, status)` is data inside the database, yet relative to the PDF file it acts as **business metadata** describing the file’s location and publication status.
 
-Ví dụ:
+Example:
 
 ```text
-Nội dung file:          /assets/2026/invoice-42.pdf   (các byte PDF)
-Directory entry:        tên invoice-42.pdf -> đối tượng file
-Metadata trong DB:      invoice_id=42, path=..., status='READY', sha256=...
+File contents:          /assets/2026/invoice-42.pdf   (PDF bytes)
+Directory entry:        name invoice-42.pdf -> file object
+Metadata in DB:         invoice_id=42, path=..., status='READY', sha256=...
 ```
 
-Để người dùng tải được hóa đơn, ba phần này cần khớp nhau. Nếu database đã nói `READY` nhưng directory entry chưa sống sót sau crash, ứng dụng trả về một đường dẫn không tồn tại. Nếu tên file tồn tại nhưng nội dung chưa được flush bền vững, người dùng có thể nhận file thiếu hoặc hỏng sau khi khởi động lại.
+For a user to download an invoice, all three parts must align. If the database already says `READY` while the directory entry did not survive a crash, the application returns a path that does not exist. If the filename exists while contents were not durably flushed, users may receive a truncated or corrupted file after reboot.
 
-### 2.2. Vì sao metadata có thể bền vững khác thời điểm data?
+### 2.2. Why Can Metadata Become Durable at a Different Time Than Data?
 
-Filesystem và thiết bị lưu trữ có thể gom, trì hoãn hoặc sắp xếp lại các lần ghi để tăng hiệu năng. Một `write()` cập nhật phần nội dung; thao tác `rename()` lại thay đổi entry thư mục; một lần ghi làm file dài hơn còn cần cập nhật thông tin kích thước. Nếu hệ thống sập giữa các điểm đó, chỉ một số thay đổi có thể tồn tại.
+Filesystems and storage devices can coalesce, defer, or reorder writes for performance. A `write()` updates file content; a `rename()` alters a directory entry; a write extending a file also updates file-size metadata. If the system crashes between those updates, only some changes may survive.
 
-Do vậy, **thứ tự gọi hàm trong Java chưa mặc nhiên là thứ tự được ghi bền vững trên thiết bị**. Ứng dụng phải yêu cầu các rào chắn đồng bộ cần thiết và xác định rõ điểm nào được phép xác nhận cho client.
+Therefore, **the order of function calls in Java is not automatically the order made durable on the device**. Applications must enforce required synchronization barriers and define precisely when success may be acknowledged to clients.
 
-## 3. Các tầng bộ đệm và ý nghĩa của thao tác đồng bộ
+## 3. Buffer Layers and the Meaning of Sync Operations
 
-Một lệnh ghi có thể đi qua nhiều tầng:
+A write command can pass through multiple layers:
 
 ```mermaid
 flowchart TD
     A[Java: byte array / BufferedOutputStream] --> B[Kernel: page cache]
     B --> C[Filesystem: data + metadata + journal/CoW]
-    C --> D[Block layer / cache thiết bị]
-    D --> E[Thiết bị lưu trữ bền vững]
-    A --> F[flush của thư viện]
+    C --> D[Block layer / device cache]
+    D --> E[Durable storage device]
+    A --> F[Library flush]
     F -.-> B
     B --> G[fsync / fdatasync / FileChannel.force]
     G -.-> C
     G -.-> D
 ```
 
-Sơ đồ là mô hình khái niệm: các bước cụ thể khác nhau theo OS, filesystem, driver, hệ thống ảo hóa và thiết bị. Bộ đệm ghi có thể tồn tại ở nhiều tầng; một thao tác `flush()` của `BufferedOutputStream` chỉ đẩy byte từ bộ đệm Java vào đường ghi tiếp theo, **không phải lời bảo đảm tương đương `fsync`**.
+This diagram is a conceptual model: exact steps vary by OS, filesystem, driver, virtualization, and device. Write buffers can exist at many layers; `BufferedOutputStream.flush()` only pushes bytes from Java’s buffer into the next write path, and **is not an `fsync`-equivalent guarantee**.
 
-### Phân biệt các lệnh thường gặp
+### Distinguishing Common Commands
 
-| Cơ chế | Vai trò chính | Giới hạn cần nhớ |
+| Mechanism | Primary role | Limitations to remember |
 | --- | --- | --- |
-| `OutputStream.flush()` | Đẩy dữ liệu đang nằm trong bộ đệm của stream | Không tự yêu cầu kernel và thiết bị ghi bền vững |
-| `fsync(fd)` trên hệ POSIX | Yêu cầu đồng bộ dữ liệu file và metadata liên quan đến file theo hợp đồng OS | Không mặc nhiên đồng bộ entry thư mục do `rename`, `link` hay tạo tên mới |
-| `fdatasync(fd)` | Đồng bộ data và metadata cần cho việc lấy lại dữ liệu, thường giảm một số ghi metadata không thiết yếu | Những metadata như kích thước file có thể vẫn phải đồng bộ; chi tiết do OS/filesystem quyết định |
-| `FileChannel.force(true)` trong Java | Yêu cầu ghi các cập nhật nội dung và metadata của file qua channel xuống thiết bị theo cam kết API | Không phải API chuẩn để `fsync` thư mục; bảo đảm phụ thuộc loại thiết bị và hệ thống |
-| `FileChannel.force(false)` | Ưu tiên đồng bộ nội dung file; metadata có thể không được buộc ghi cùng | Với file vừa được tạo hoặc tăng kích thước, cần hiểu rõ metadata cần thiết; dùng `true` khi muốn quy trình đơn giản, thận trọng |
-| `rename` / `Files.move(..., ATOMIC_MOVE)` | Công bố tên file qua thay đổi namespace nguyên tử nếu filesystem hỗ trợ | **Atomicity trong quan sát tên** khác với **durability của thay đổi tên sau crash** |
+| `OutputStream.flush()` | Pushes data sitting in stream buffers | Does not automatically ask kernel and device to write durably |
+| `fsync(fd)` on POSIX systems | Requests syncing file data and file-related metadata per OS contract | Does not automatically sync directory entries from `rename`, `link`, or new names |
+| `fdatasync(fd)` | Syncs data and metadata needed to retrieve data, often reducing non-essential metadata writes | Metadata like file size may still need syncing; exact details set by OS/filesystem |
+| `FileChannel.force(true)` in Java | Requests writing content and metadata updates made via the channel to the device per API contract | Not a standard API to `fsync` directories; guarantees depend on device type and system |
+| `FileChannel.force(false)` | Focuses on syncing file content; metadata may not be forced alongside | For newly created or grown files, understand required metadata; prefer `true` for a simpler, cautious flow |
+| `rename` / `Files.move(..., ATOMIC_MOVE)` | Publishes filename via atomic namespace swap if supported by filesystem | **Visibility atomicity of names** differs from **post-crash durability of the name change** |
 
-Không thể dùng `Thread.sleep(1000)` để thay cho đồng bộ bền vững. Việc kernel thường tự đẩy dữ liệu xuống ổ đĩa sau một khoảng thời gian không tạo ra cam kết đúng cho thao tác vừa hoàn thành.
+You cannot use `Thread.sleep(1000)` as a substitute for durable synchronization. The kernel periodically writing out data after an interval creates no reliable guarantee for a just-completed operation.
 
-### Vì sao `force(true)` chưa giải quyết mọi vấn đề?
+### Why Doesn’t `force(true)` Solve Everything?
 
-Giả sử Java tạo file mới, ghi xong và gọi `force(true)`. Nội dung và metadata *của file* đã được yêu cầu đồng bộ. Tuy nhiên, entry **tên file nằm trong thư mục cha** vẫn có thể cần một thao tác đồng bộ riêng để tồn tại chắc chắn sau sự cố. Ứng dụng phải quan tâm cả đối tượng file và thư mục chứa tên file.
+Suppose Java creates a new file, writes it, and calls `force(true)`. Content and metadata *of the file* were requested to sync. However, the **filename entry in the parent directory** may still need its own sync operation to reliably survive a failure. The application must care about both the file object and the directory containing its name.
 
-Trên các hệ POSIX hỗ trợ, quy trình điển hình là `fsync(fd_file)` rồi `fsync(fd_directory)` sau khi tạo/đổi tên. Java NIO **không có một API đồng bộ thư mục đa nền tảng với bảo đảm tương đương trên mọi filesystem**. Một số môi trường Unix cho phép mở directory bằng `FileChannel` và gọi `force`, nhưng cách làm đó không được hỗ trợ hoặc có cùng ngữ nghĩa ở mọi nền tảng, đặc biệt trên Windows. Phần triển khai có yêu cầu độ bền nghiêm ngặt phải dựa trên hợp đồng nền tảng đã kiểm chứng hoặc thư viện native thích hợp.
+On supported POSIX systems, the typical sequence is `fsync(fd_file)` followed by `fsync(fd_directory)` after creation/renaming. Java NIO **has no cross-platform directory-sync API with uniform guarantees across all filesystems**. Some Unix environments allow opening a directory with `FileChannel` and calling `force`, yet that approach is not universally supported or semantically identical across platforms, especially on Windows. Implementations with strict durability needs must rely on verified platform contracts or suitable native libraries.
 
-## 4. Nguyên tắc: ghi dữ liệu trước khi công bố metadata tham chiếu
+## 4. Principle: Write Data Before Publishing Referencing Metadata
 
-Trong trường hợp công bố một file mới dưới tên cuối cùng, chiến lược điển hình là:
+When publishing a new file under its final name, a typical strategy is:
 
 ```text
-1. Tạo file tạm cùng filesystem với tên đích.
-2. Ghi toàn bộ nội dung vào file tạm.
-3. Đồng bộ nội dung và metadata cần thiết của file tạm.
-4. Đổi tên/move nguyên tử file tạm thành tên công bố.
-5. Đồng bộ thư mục chứa entry mới (và thư mục nguồn nếu khác thư mục).
-6. Chỉ sau khi các điều kiện độ bền đã đạt, xác nhận trạng thái READY.
+1. Create temporary file on same filesystem as target name.
+2. Write all contents to temporary file.
+3. Sync contents and necessary metadata of temporary file.
+4. Atomically rename/move temporary file to published name.
+5. Sync directory holding new entry (and source directory if different).
+6. Only once durability conditions are met, confirm READY status.
 ```
 
-Quy trình này thường được gọi là **durable publish** hoặc **write-then-rename**. Nó giải quyết hai yêu cầu khác nhau:
+This workflow is often called **durable publish** or **write-then-rename**. It addresses two distinct needs:
 
-1. **Không đọc nội dung đang ghi dở:** người đọc chỉ nhìn tên công bố sau khi file đã ghi xong; thay đổi tên được thực hiện nguyên tử nếu được hỗ trợ.
-2. **Không làm mất công bố sau crash:** file và entry thư mục phải được đồng bộ theo giao ước của filesystem và thiết bị.
+1. **No reading half-written contents:** readers see the published name only after the file is completely written; the name switch executes atomically where supported.
+2. **No losing publication after a crash:** both file and directory entry must be synced per filesystem and device contracts.
 
-### Bảng các điểm có thể xảy ra crash
+### Table of Potential Crash Points
 
-| Thời điểm xảy ra sự cố | Trạng thái mong đợi khi thiết kế đúng | Việc cần làm khi phục hồi |
+| Crash timing | Expected state under proper design | Recovery action needed |
 | --- | --- | --- |
-| Trước khi file tạm ghi hết | Chưa có tên file công bố; file tạm có thể thiếu hoặc không còn | Dọn file tạm, thử lại bằng ID ổn định |
-| Sau khi ghi hết nhưng **trước** khi đồng bộ file | File tạm có thể chưa đủ byte bền vững | Không công bố; bỏ hoặc ghi lại file tạm |
-| Sau khi `fsync` file nhưng **trước** `rename` | Nội dung file tạm đã được yêu cầu đồng bộ; tên cuối chưa xuất hiện | Dọn hoặc dùng lại file tạm sau khi kiểm tra checksum |
-| Sau `rename` nhưng **trước** đồng bộ thư mục | Tên cuối có thể đã nhìn thấy trước crash nhưng tính bền vững của entry chưa được xác nhận | Kiểm tra sự tồn tại và nội dung khi khởi động lại; chưa coi là công bố bền vững |
-| Sau `rename` và đồng bộ thư mục thành công | Trong phạm vi hợp đồng OS/filesystem/thiết bị, tên cuối và nội dung đã được công bố bền vững | Kiểm tra tích hợp, trạng thái DB và xử lý các phần còn dang dở |
+| Before temp file finishes writing | No published filename; temp file may be partial or absent | Clean temp file, retry using stable ID |
+| After writing completes but **before** syncing file | Temp file may lack durable bytes | Do not publish; discard or rewrite temp file |
+| After `fsync` of file but **before** `rename` | Temp file contents requested synced; final name not present | Clean or reuse temp file after verifying checksum |
+| After `rename` but **before** directory sync | Final name may have been visible pre-crash, yet entry durability is unconfirmed | Check existence and contents on restart; do not treat as durably published |
+| After `rename` and directory sync succeed | Within OS/filesystem/device contract, final name and content are durably published | Verify integration, DB status, and clean any leftover work |
 
-Không nên khẳng định ở hàng thứ tư rằng *chắc chắn file cũ hoặc file mới sẽ còn* trên mọi filesystem sau mất điện; việc khôi phục phụ thuộc cơ chế journal/CoW và hợp đồng lưu trữ. **Atomic rename** giúp người đọc tránh nhìn trạng thái *nửa tên cũ, nửa tên mới* khi hệ thống đang vận hành, nhưng không tự chứng minh mọi thay đổi đã bền vững qua crash.
+In the fourth row, one must not assert that *either the old or new file definitely survives* on every filesystem after power loss; recovery depends on journal/CoW mechanics and storage contracts. **Atomic rename** prevents readers from seeing *half old name, half new name* during normal operation, yet does not by itself prove every change is durable across crashes.
 
-### Tạo mới, ghi đè và di chuyển giữa thư mục khác nhau
+### New Creation, Overwriting, and Cross-Directory Moves
 
-Quy trình trên đơn giản nhất khi dùng **tên đích mới, duy nhất**, không đè lên file đang sử dụng. Nếu thay thế file đang tồn tại, cần phân tích ngữ nghĩa của `ATOMIC_MOVE` trên provider cụ thể; khi kết hợp `ATOMIC_MOVE` với target đã tồn tại, hành vi thay thế có thể phụ thuộc implementation. Nếu di chuyển giữa hai thư mục, độ bền namespace có thể cần đồng bộ **cả thư mục nguồn và thư mục đích**. Nếu di chuyển qua **hai filesystem khác nhau**, atomic move có thể không được hỗ trợ.
+The workflow above is simplest when using a **new, unique target name**, without overwriting files in use. When replacing an existing file, analyze `ATOMIC_MOVE` semantics on the exact provider; combining `ATOMIC_MOVE` with an existing target can be implementation-dependent. If moving between two directories, namespace durability may require syncing **both source and destination directories**. Moving across **two different filesystems** may fail to support atomic moves altogether.
 
-Nếu yêu cầu tuyệt đối không bao giờ để người dùng thấy file thiếu, nên ưu tiên **tên phiên bản bất biến** như `invoice-42.v3.pdf` và thay đổi một metadata/pointer đã được quản lý riêng sau khi phiên bản mới hoàn chỉnh. Điều này giúp rollback và đối chiếu checksum rõ ràng hơn việc ghi trực tiếp đè lên nội dung cũ.
+If users must never see a missing file, prefer **immutable versioned names** like `invoice-42.v3.pdf` and swap a separately managed metadata/pointer once the new version is complete. That makes rollback and checksum verification clearer than overwriting old contents directly.
 
-## 5. Minh họa Java NIO: ghi file tạm và công bố nguyên tử
+## 5. Java NIO Example: Writing a Temp File and Publishing Atomically
 
-Đoạn mã sau thực hiện phần **có thể biểu diễn bằng Java NIO đa nền tảng**: tạo file tạm trong thư mục đích, ghi toàn bộ byte, gọi `FileChannel.force(true)` và yêu cầu `ATOMIC_MOVE`. Ví dụ giả định tên đích duy nhất và chưa có; nếu không hỗ trợ atomic move, phương thức báo lỗi thay vì âm thầm chuyển sang copy/move không nguyên tử.
+The snippet below implements what **can be expressed portably in Java NIO**: creating a temp file in the target directory, writing all bytes, calling `FileChannel.force(true)`, and requesting `ATOMIC_MOVE`. It assumes a unique, non-existent target name; if atomic move is unsupported, it errors out rather than silently falling back to non-atomic copy/move.
 
 ```java
 import java.io.IOException;
@@ -151,8 +151,8 @@ public final class FilePublisher {
 
     public static Path publishBytes(Path directory, byte[] payload)
             throws IOException {
-        // directory phải tồn tại trên filesystem đã được cấu hình.
-        // Không nhận trực tiếp tên file từ người dùng khi chưa xác thực.
+        // directory must exist on a properly configured filesystem.
+        // Never accept client-supplied filenames without validation.
         String name = UUID.randomUUID() + ".bin";
         Path target = directory.resolve(name);
         Path temp = Files.createTempFile(directory, ".upload-", ".tmp");
@@ -166,81 +166,81 @@ public final class FilePublisher {
                 while (buffer.hasRemaining()) {
                     channel.write(buffer);
                 }
-                channel.force(true); // Yêu cầu đồng bộ data + metadata file.
+                channel.force(true); // Request syncing file data + metadata.
             }
 
-            // target mới, cùng thư mục/filesystem; không hạ cấp âm thầm.
-            // Provider có thể ném AtomicMoveNotSupportedException.
+            // Fresh target, same directory/filesystem; no silent downgrade.
+            // Provider may throw AtomicMoveNotSupportedException.
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
 
-            // CẦN BỔ SUNG TRÊN NỀN TẢNG HỖ TRỢ:
-            // đồng bộ thư mục cha để làm bền vững directory entry mới.
-            // Java NIO không cam kết portable directory fsync.
-            // Không xác nhận mức durability chống mất điện cho tới khi
-            // bước này đã thành công theo hợp đồng triển khai.
+            // MUST BE ADDED ON SUPPORTED PLATFORMS:
+            // sync parent directory to make the new directory entry durable.
+            // Java NIO does not guarantee portable directory fsync.
+            // Do not claim power-loss durability until this step
+            // has succeeded per deployment contract.
             return target;
         } catch (AtomicMoveNotSupportedException error) {
             throw new IOException("Storage does not support atomic move", error);
         } finally {
-            // Nếu move thành công, temp không còn; nếu thất bại thì dọn temp.
+            // If move succeeded, temp is gone; if failed, clean up temp.
             Files.deleteIfExists(temp);
         }
     }
 }
 ```
 
-Đây là **khung triển khai**, chưa phải hàm công bố bảo đảm chống mất điện cho mọi hệ điều hành. Khi cần cam kết durable publish, bổ sung bước đồng bộ thư mục bằng khả năng của platform cụ thể; nếu môi trường không hỗ trợ cơ chế đã được xác nhận, **không phát biểu rằng API bảo đảm dữ liệu tồn tại sau power loss**. Ngoài ra:
+This is an **implementation skeleton**, not a universal power-loss-safe publish function across all OSs. When durable publish guarantees are required, add directory sync using platform-specific capabilities; if the environment lacks verified support, **never claim the API guarantees data survives power loss**. In addition:
 
-- `Files.createTempFile` tạo file tạm có tên riêng; code không nên đặt temp trên filesystem khác rồi copy sang đích, vì copy không mang ngữ nghĩa của atomic rename.
-- Mã dùng `byte[]` để dễ học; với file lớn, nên truyền dữ liệu theo luồng vào `FileChannel`, vừa ghi vừa tính hash và có giới hạn kích thước hợp lý.
-- Không chấp nhận path do client cung cấp mà không kiểm tra, vì có thể gây **path traversal** hoặc ghi vào đường dẫn ngoài vùng được phép. Gợi ý dùng ID do server sinh, thư mục cấu hình sẵn và quyền truy cập tối thiểu.
-- Khi xử lý lỗi thực tế, cần giữ lại **nguyên nhân gốc**; lỗi dọn file tạm trong `finally` cũng có thể phát sinh và cần chính sách ghi log/thu gom phù hợp.
-- Nếu contract yêu cầu target **phải chưa tồn tại**, cần giải quyết tính duy nhất hoặc điều kiện tạo một cách chặt chẽ trên provider cụ thể. Không dựa vào một lần `Files.exists(target)` đơn lẻ để chặn race condition.
+- `Files.createTempFile` creates a uniquely named temp file; code must not place temp files on a different filesystem and copy to the target, as copy lacks atomic rename semantics.
+- The snippet uses `byte[]` for ease of learning; for large files, stream bytes into `FileChannel`, compute hashes incrementally, and enforce sensible size limits.
+- Never accept unvalidated client-supplied paths, which risks **path traversal** or writing outside allowed areas. Prefer server-generated IDs, preconfigured directories, and least-privilege permissions.
+- In production error handling, preserve the **root cause**; temp cleanup in `finally` can also fail and needs logging/garbage-collection policies.
+- If the contract requires the target **must not already exist**, enforce uniqueness or creation conditions strictly on the specific provider. Never rely on a standalone `Files.exists(target)` check to prevent race conditions.
 
-### Tách việc công bố dữ liệu khỏi ghi metadata nghiệp vụ
+### Separating Data Publication from Business Metadata Writes
 
-Không cập nhật `status = 'READY'` trong database chỉ vì `Files.move` trả về. Mã gọi phải biết khi nào bước đồng bộ directory entry đã hoàn tất, hoặc phải chọn một giao thức khác chịu được mất tên file và có thể tái tạo sau crash. Có thể lưu `sha256`, kích thước và ID phiên bản để phục hồi và kiểm chứng nội dung.
+Do not update `status = 'READY'` in the database solely because `Files.move` returned. Calling code must know when directory-entry sync finished, or adopt a protocol tolerant of lost filenames and able to regenerate after crash. Store `sha256`, size, and version IDs to recover and verify contents.
 
-## 6. WAL: thứ tự ghi ở bên trong hệ quản trị cơ sở dữ liệu
+## 6. WAL: Write Ordering Inside a Relational Database
 
-Các hệ quản trị quan hệ có cơ chế quản lý độ bền riêng. Với **write-ahead logging (WAL)**, thay đổi trên trang dữ liệu được mô tả bằng bản ghi log trước khi trang dữ liệu đã sửa được phép ghi bền vững. Quy tắc nền tảng:
+Relational DBMSs have their own durability mechanisms. With **write-ahead logging (WAL)**, changes on a data page are described in a log record before the modified data page is allowed to be written durably. Fundamental rule:
 
-> **Log mô tả thay đổi phải bền vững trước khi trang dữ liệu tương ứng được ghi bền vững.**
+> **The log describing a change must be durable before the corresponding data page is durably written.**
 
-Đây là **quy tắc write-ahead**. Nó không yêu cầu toàn bộ trang dữ liệu được ghi xuống ổ ngay tại thời điểm commit; database có thể giữ trang dirty trong bộ nhớ và ghi chúng sau. Khi khởi động lại, hệ thống có thể phát lại log để tái tạo những thay đổi đã commit nhưng chưa có mặt trong file dữ liệu.
+This is the **write-ahead rule**. It does not require flushing entire data pages to disk at commit time; the database can keep dirty pages in memory and write them later. On restart, the system replays the log to reconstruct committed changes not yet present in data files.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant DB as Database engine
-    participant WAL as WAL bền vững
+    participant WAL as Durable WAL
     participant Data as Data pages
     App->>DB: BEGIN; UPDATE ...
-    DB->>DB: Thay đổi trang trong buffer + tạo WAL record
-    DB->>WAL: Ghi và flush WAL theo yêu cầu durability
-    DB-->>App: COMMIT thành công theo cấu hình
-    DB->>Data: Ghi các trang dirty khi thuận tiện/checkpoint
-    Note over WAL,Data: Nếu crash trước khi trang data được ghi, recovery phát lại WAL
+    DB->>DB: Modify page in buffer + create WAL record
+    DB->>WAL: Write and flush WAL per durability needs
+    DB-->>App: COMMIT succeeds per configuration
+    DB->>Data: Write dirty pages when convenient / at checkpoint
+    Note over WAL,Data: If crash occurs before data pages are written, recovery replays WAL
 ```
 
-### 6.1. Vì sao không ghi trang dữ liệu trước, rồi mới ghi WAL?
+### 6.1. Why Not Write Data Pages First and WAL Afterward?
 
-Giả sử database ghi một trang dữ liệu mới có chứa trạng thái giao dịch, nhưng WAL tương ứng chưa bền vững và máy mất điện. Sau khởi động lại, cơ sở dữ liệu có thể thiếu thông tin để xác định hoặc phục hồi sự thay đổi đó đúng theo giao dịch. Vì vậy WAL được đồng bộ **trước** khi đẩy những trang dữ liệu phụ thuộc ra thiết bị.
+Suppose a database writes a new data page containing transaction state, while its corresponding WAL is not yet durable and power fails. Upon restart, the database may lack information needed to identify or recover that change consistently with transaction semantics. Hence, WAL is synced **before** dependent data pages are pushed to the device.
 
-Độ bền của commit còn phụ thuộc cấu hình: với PostgreSQL, `fsync = on` và `synchronous_commit = on` trong điều kiện lưu trữ tuân thủ flush, server thường đợi WAL cần thiết được ghi bền vững **trước khi báo commit thành công**. Nếu dùng `synchronous_commit = off`, PostgreSQL có thể xác nhận một transaction rồi vẫn mất một số commit gần nhất khi crash; đó là **đánh đổi durability lấy độ trễ ghi**, không phải cùng cam kết.
+Commit durability also depends on configuration: in PostgreSQL, with `fsync = on` and `synchronous_commit = on` on flush-compliant storage, the server typically waits for required WAL to be durably written **before reporting commit success**. With `synchronous_commit = off`, PostgreSQL can acknowledge a transaction and still lose recent commits on crash; that is a **durability-for-write-latency trade-off**, not the same guarantee.
 
-`fsync = off` là cấu hình nguy hiểm cho database production vì có thể gây mất tính toàn vẹn sau crash. Thiết lập `full_page_writes`, checksum và cơ chế ghi trang phục vụ những mục đích bảo vệ khác nhau; chúng không biến một storage device không tuân thủ flush thành an toàn tuyệt đối.
+`fsync = off` is a dangerous production setting because it can cause loss of integrity after a crash. `full_page_writes`, checksums, and page-write mechanisms serve distinct protective roles; they cannot turn a storage device that ignores flushes into an unconditionally safe one.
 
-### 6.2. Commit, WAL flush, checkpoint và backup không giống nhau
+### 6.2. Commit, WAL Flush, Checkpoint, and Backup Are Not the Same
 
-| Thuật ngữ | Mục tiêu | Điều cần phân biệt |
+| Term | Purpose | Distinction to keep in mind |
 | --- | --- | --- |
-| **Commit** | Kết thúc giao dịch và xác nhận theo cam kết durability hiện hành | Không có nghĩa mọi trang dữ liệu đã ghi ra file ngay |
-| **WAL flush** | Bảo vệ các bản ghi log cần thiết để có thể khôi phục | Phụ thuộc cấu hình synchronous commit và thiết bị lưu trữ |
-| **Checkpoint** | Hạn chế công việc recovery bằng cách đưa trạng thái/nhật ký vào một mốc nhất quán | Không phải lệnh thay thế commit và không cần chờ checkpoint mới có độ bền chuẩn |
-| **Backup/replication** | Tạo khả năng phục hồi khi mất thiết bị, vùng lưu trữ hoặc máy chủ | Không tự thay thế atomic transaction trên node hiện tại; cần kiểm thử khôi phục |
+| **Commit** | Completes transaction and acknowledges per current durability contract | Does not mean all data pages were written to files immediately |
+| **WAL flush** | Protects log records needed to recover | Depends on synchronous commit config and storage hardware |
+| **Checkpoint** | Bounds recovery work by bringing state/logs to a consistent milestone | Not a replacement for commit, and standard durability need not wait for checkpoints |
+| **Backup/replication** | Enables recovery when losing a device, storage zone, or server | Does not replace atomic transactions on the active node; requires restore testing |
 
-Người học có thể quan sát cấu hình PostgreSQL bằng những truy vấn **chỉ đọc**:
+Learners can inspect PostgreSQL settings via **read-only** queries:
 
 ```sql
 SHOW fsync;
@@ -248,44 +248,44 @@ SHOW synchronous_commit;
 SHOW full_page_writes;
 ```
 
-Không thay đổi các tham số này trên production chỉ để tạo ví dụ. Đồng thời cần phân biệt **local durable commit** với **commit đã có trên replica**: cơ chế synchronous replication, acknowledgement và phạm vi mất dữ liệu được cấu hình riêng.
+Never change these parameters in production merely to run an example. Also distinguish **local durable commit** from **commit present on replicas**: synchronous replication, acknowledgements, and data-loss scopes are configured separately.
 
-### 6.3. WAL không làm cho filesystem bên ngoài tự tham gia transaction
+### 6.3. WAL Does Not Pull an External Filesystem into the Transaction
 
-WAL bảo vệ thay đổi do **database engine quản lý**. Một file PDF mà Java tự lưu dưới thư mục `/assets` không tự trở thành một phần trong cùng transaction của PostgreSQL. Khi `COMMIT` trong JDBC, database chỉ cam kết đối với trạng thái mà chính DB đang quản lý; nó không đồng thời gọi `fsync` file PDF, `rename` và `fsync` thư mục bên ngoài.
+WAL protects changes managed by the **database engine**. A PDF file saved by Java under `/assets` does not automatically join PostgreSQL’s transaction. On `COMMIT` in JDBC, the database commits only state it manages itself; it does not simultaneously `fsync` an external PDF, `rename` it, and `fsync` an external directory.
 
-Đây là ranh giới rất thường bị bỏ sót khi xây dựng dịch vụ lưu trữ tệp, xử lý ảnh, tạo báo cáo hoặc xuất chứng từ.
+This boundary is very often overlooked when building file storage, image processing, report generation, or document-export services.
 
-## 7. Phối hợp file với metadata trong database
+## 7. Coordinating Files with Metadata in the Database
 
-### 7.1. Hai thứ tự nguy hiểm
+### 7.1. Two Dangerous Orderings
 
-Giả sử ứng dụng lưu `file_asset(id, path, status)` trong database rồi ghi nội dung bên ngoài.
+Suppose an application stores `file_asset(id, path, status)` in the database and writes contents externally.
 
-**Cách A — công bố metadata quá sớm:**
-
-```text
-1. INSERT file_asset(..., status = 'READY') vào DB.
-2. COMMIT thành công.
-3. Bắt đầu ghi file.
-4. Máy mất điện giữa lúc ghi.
-=> Metadata READY tồn tại nhưng file có thể mất/hỏng.
-```
-
-**Cách B — file xong nhưng metadata chưa commit:**
+**Approach A — publishing metadata too early:**
 
 ```text
-1. Ghi, đồng bộ và công bố file hoàn chỉnh.
-2. Chuẩn bị INSERT/UPDATE metadata vào DB.
-3. Máy mất điện trước DB COMMIT.
-=> File có thể còn nhưng không có bản ghi READY tham chiếu.
+1. INSERT file_asset(..., status = 'READY') into DB.
+2. COMMIT succeeds.
+3. Begin writing file.
+4. Power fails mid-write.
+=> Metadata READY exists, yet the file may be missing/corrupted.
 ```
 
-Cách B thường **dễ phục hồi hơn** nếu hệ thống dùng tên file ổn định theo ID, có cơ chế thu gom file mồ côi và không phục vụ file khi chưa có metadata READY. Nhưng nó vẫn **không phải một giao dịch nguyên tử chung** giữa filesystem và database.
+**Approach B — file finishes, metadata not yet committed:**
 
-### 7.2. Một giao thức thực tế: `PENDING` → `READY`
+```text
+1. Write, sync, and publish complete file.
+2. Prepare INSERT/UPDATE metadata into DB.
+3. Power fails before DB COMMIT.
+=> File may exist with no READY record referencing it.
+```
 
-Thiết kế đơn giản với PostgreSQL:
+Approach B is typically **easier to recover** if the system uses stable ID-based filenames, garbage-collects orphan files, and never serves files lacking `READY` metadata. Still, it **is not a single atomic transaction** spanning filesystem and database.
+
+### 7.2. A Practical Protocol: `PENDING` → `READY`
+
+Simple PostgreSQL design:
 
 ```sql
 CREATE TABLE file_asset (
@@ -299,146 +299,146 @@ CREATE TABLE file_asset (
 );
 ```
 
-Quy trình:
+Workflow:
 
-1. **Tạo ID bền vững và metadata `PENDING`:** ghi trong một transaction DB; lưu kích thước/hash dự kiến nếu đã biết, hoặc cập nhật khi hoàn tất. Những API phục vụ tải về **chỉ trả bản ghi `READY`**.
-2. **Tạo file tạm với ID và version riêng:** ghi nội dung, kiểm tra kích thước và checksum, đồng bộ file.
-3. **Công bố tên file:** atomic rename/move trên cùng filesystem, đồng bộ directory entry theo hợp đồng của nền tảng.
-4. **Chuyển `READY` trong transaction DB:** chỉ sau khi đã xác nhận độ bền cần thiết của file; cập nhật `ready_at` và các thuộc tính đã kiểm tra.
-5. **Phục hồi sau lỗi:** tiến trình reconciliation tìm bản ghi `PENDING` quá hạn, kiểm tra file tương ứng, hoàn tất idempotent nếu hợp lệ hoặc dọn file/đánh dấu `FAILED`; xử lý file không có tham chiếu theo chính sách lưu giữ.
+1. **Create durable ID and `PENDING` metadata:** insert inside a DB transaction; record expected size/hash if known, or update on completion. Download APIs **serve only `READY` records**.
+2. **Create temp file with unique ID and version:** write contents, verify size and checksum, sync file.
+3. **Publish filename:** atomic rename/move on the same filesystem, sync directory entry per platform contract.
+4. **Transition to `READY` in a DB transaction:** only after confirming required file durability; update `ready_at` and verified attributes.
+5. **Failure recovery:** a reconciliation job finds stale `PENDING` records, checks corresponding files, finishes idempotently if valid or cleans files/marks `FAILED`; handles unreferenced files per retention policy.
 
 ```mermaid
 flowchart TD
-    A[Tạo file_asset PENDING trong DB] --> B[Ghi nội dung file tạm]
-    B --> C[Kiểm tra hash / size]
+    A[Create file_asset PENDING in DB] --> B[Write temp file contents]
+    B --> C[Verify hash / size]
     C --> D[Sync file]
     D --> E[Atomic rename]
-    E --> F[Sync thư mục theo nền tảng]
+    E --> F[Sync directory per platform]
     F --> G[Commit metadata READY]
-    G --> H[API cho phép tải file]
-    B --> I{Crash / lỗi?}
+    G --> H[API allows downloading file]
+    B --> I{Crash / error?}
     E --> I
     F --> I
-    I --> J[Reconciler kiểm tra PENDING và file]
-    J --> K[Hoàn tất idempotent hoặc dọn dữ liệu]
+    I --> J[Reconciler inspects PENDING and file]
+    J --> K[Complete idempotently or clean up data]
 ```
 
-Một cách cập nhật metadata ở bước 4:
+One way to update metadata in step 4:
 
 ```sql
 UPDATE file_asset
 SET status = 'READY', ready_at = now()
 WHERE id = ? AND status = 'PENDING';
--- Kiểm tra số hàng được cập nhật; dùng PreparedStatement trong Java.
+-- Check updated row count; use PreparedStatement in Java.
 ```
 
-Nếu bước `UPDATE` không sửa hàng nào, không coi thao tác là thành công: có thể file đã được finalize ở request khác, ID sai hoặc trạng thái không còn `PENDING`. Xử lý retry phải kiểm tra trạng thái hiện có và checksum trước khi quyết định. Để tránh file bị phục vụ trực tiếp ngoài API, đặt file ở thư mục không được web server public tự động và chỉ cấp quyền truy cập khi DB đã công bố `READY`.
+If `UPDATE` modifies zero rows, do not treat the operation as successful: another request may have finalized the file, the ID may be wrong, or the status may no longer be `PENDING`. Retry logic must inspect current status and checksum before deciding. To prevent files from being served directly outside the API, store them outside web-server public roots and grant access only once the DB publishes `READY`.
 
-### 7.3. Tình huống crash trong giao thức `PENDING` → `READY`
+### 7.3. Crash Scenarios in the `PENDING` → `READY` Protocol
 
-| Điểm crash | DB | Filesystem | Hướng phục hồi |
+| Crash point | DB | Filesystem | Recovery direction |
 | --- | --- | --- | --- |
-| Trước khi tạo `PENDING` | Không có bản ghi | Chưa ghi hoặc còn file tạm tùy triển khai | Dọn temp không có chủ |
-| Sau DB `PENDING`, trước file hoàn chỉnh | `PENDING` | Thiếu file hoặc file tạm | Thử lại/dọn theo ID |
-| Sau khi file công bố bền vững, trước DB `READY` | `PENDING` | File hoàn chỉnh | Reconciler kiểm tra checksum rồi chuyển READY hoặc dọn theo chính sách |
-| Sau DB `READY` | `READY` | File đã công bố bền vững theo hợp đồng thiết bị | Cho tải; vẫn cần backup và giám sát lỗi phần cứng |
+| Before creating `PENDING` | No record | Unwritten or leftover temp file depending on order | Clean unowned temp files |
+| After DB `PENDING`, before file complete | `PENDING` | Missing file or temp file | Retry/clean by ID |
+| After durable file publish, before DB `READY` | `PENDING` | Complete file | Reconciler verifies checksum then marks `READY` or cleans per policy |
+| After DB `READY` | `READY` | Durably published file per device contract | Serve reads; still need backups and hardware error monitoring |
 
-Một hàng `PENDING` bị treo không nên được bỏ qua mãi mãi. Hãy có job đối soát dùng **mốc tuổi**, **lease/owner** hoặc trạng thái xử lý để tránh dọn file của worker đang ghi dở. Khi có nhiều worker, phải xử lý đồng thời trên bản ghi trạng thái bằng điều kiện `WHERE` hoặc cơ chế lock phù hợp.
+A stuck `PENDING` row should not be ignored forever. Use a reconciliation job with **age thresholds**, **leases/owners**, or processing states to avoid deleting files actively written by another worker. When multiple workers run, coordinate concurrent updates on status records via `WHERE` conditions or appropriate locks.
 
-### 7.4. Khi nào nên lưu nội dung trực tiếp trong database?
+### 7.4. When Should File Content Be Stored Directly in the Database?
 
-Nếu kích thước, tần suất truy cập và chi phí phù hợp, lưu nội dung file dạng `bytea` hoặc một cơ chế blob được DB quản lý có thể đơn giản hóa **tính nguyên tử giữa metadata và nội dung**, vì cùng một transaction quản lý cả hai. Đổi lại, kích thước database, WAL, replication, backup và băng thông có thể tăng đáng kể. Quyết định cần dựa vào workload và yêu cầu sao lưu, không thể luôn kết luận lưu file ngoài DB tốt hơn.
+When file sizes, access frequency, and costs fit, storing contents as `bytea` or a DB-managed blob mechanism simplifies **atomicity between metadata and content**, since one transaction governs both. In return, database size, WAL, replication, backups, and bandwidth can grow substantially. Decisions must rest on workload and backup needs, rather than always assuming external files are superior.
 
-Với object storage, cần tuân theo hợp đồng cụ thể của API tạo object, khả năng đọc sau ghi, versioning và retry. Không áp dụng nguyên mẫu `fsync` thư mục POSIX cho một dịch vụ object storage từ xa.
+With object storage, follow that API’s specific contract for object creation, read-after-write behavior, versioning, and retries. Never apply POSIX directory `fsync` assumptions verbatim to remote object storage services.
 
-## 8. Các lỗi thường gặp khi triển khai
+## 8. Common Implementation Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 | --- | --- | --- |
-| Dùng `flush()` của stream để chứng minh durability | Chỉ đẩy buffer Java xuống tầng dưới | Dùng API đồng bộ file và xác định bảo đảm của nền tảng |
-| Ghi trực tiếp vào tên file đang được client đọc | Reader có thể gặp file thiếu byte hoặc phiên bản dở dang | Ghi file tạm, kiểm tra và công bố phiên bản hoàn chỉnh |
-| Chỉ gọi `fsync` file mà bỏ directory entry | Tên vừa tạo/đổi có thể chưa bền vững | Đồng bộ thư mục theo giao ước OS/filesystem |
-| Tin rằng `ATOMIC_MOVE` đồng nghĩa survive power loss | Atomic namespace operation không mặc nhiên là durable publication | Kết hợp sync file, rename và sync directory |
-| `COMMIT` DB trước khi file sẵn sàng nhưng đặt `READY` | Metadata tham chiếu nội dung thiếu/hỏng | Dùng trạng thái `PENDING`, chỉ chuyển `READY` sau khi file hoàn chỉnh |
-| Bỏ qua lỗi `IOException` hoặc `SQLException` | Thành công có thể bị báo nhầm, tạo trạng thái lệch | Ghi log, rollback transaction, retry idempotent, reconciliation |
-| Tắt `fsync` database để tăng throughput | Giảm thời gian chờ nhưng phá cam kết durability và có thể gây corruption | Tối ưu theo workload/batching/IO và giữ cấu hình an toàn |
-| Cho rằng RAID/replica thay thế backup | Sao chép có thể lan truyền xóa nhầm hoặc dữ liệu hỏng logic | Backup có version, kiểm thử restore và kế hoạch RPO/RTO |
+| Using stream `flush()` to claim durability | Only pushes Java buffers to lower layers | Use file sync APIs and verify platform guarantees |
+| Writing directly to a filename clients currently read | Readers can observe truncated bytes or half-written versions | Write temp file, validate, and publish complete version |
+| Calling `fsync` on file only, skipping directory entry | Newly created/renamed entry may not be durable | Sync directory per OS/filesystem contract |
+| Believing `ATOMIC_MOVE` guarantees power-loss survival | Atomic namespace operation is not automatically durable publication | Combine file sync, rename, and directory sync |
+| Committing DB `READY` before the file is ready | Metadata points to missing/corrupted content | Use `PENDING` status; transition to `READY` only after file is complete |
+| Ignoring `IOException` or `SQLException` | Success may be falsely reported, creating divergent state | Log, roll back transaction, idempotent retry, reconciliation |
+| Disabling DB `fsync` to boost throughput | Cuts wait time while breaking durability guarantees and risking corruption | Optimize workload/batching/IO while keeping safe configs |
+| Treating RAID/replicas as backups | Replication propagates accidental deletions and logical corruption | Keep versioned backups, restore tests, and RPO/RTO plans |
 
-### Lưu ý về bảo mật và tính toàn vẹn
+### Security and Integrity Notes
 
-Ngoài durability, cần bảo đảm dữ liệu không bị thay thế trái phép. Tên file do server sinh giúp giảm path traversal; checksum như SHA-256 giúp phát hiện byte không khớp giữa file và metadata, nhưng **checksum không tự tạo xác thực nguồn gốc** nếu cả file và checksum đều bị kẻ tấn công sửa. Kiểm soát quyền truy cập, mã hóa, quản lý khóa và audit log là những lớp bảo vệ riêng.
+Beyond durability, ensure data cannot be tampered with without authorization. Server-generated filenames mitigate path traversal; checksums like SHA-256 detect byte mismatches between files and metadata, yet **checksums do not provide origin authentication** if an attacker modifies both file and checksum. Access controls, encryption, key management, and audit logs form separate security layers.
 
-## 9. Hiệu năng: thứ tự ghi an toàn có chi phí gì?
+## 9. Performance: What Is the Cost of Safe Write Ordering?
 
-`fsync` và đồng bộ directory entry có thể làm tăng độ trễ, nhất là ở workload nhiều file nhỏ. WAL cũng có chi phí ghi và flush; storage chậm hoặc replica chậm có thể làm tăng thời gian commit.
+`fsync` and directory-entry sync increase latency, especially on workloads with many small files. WAL also carries write and flush costs; slow storage or slow replicas can raise commit latency.
 
-Các chỉ số nên quan sát:
+Metrics to monitor:
 
-| Chỉ số | Mục tiêu quan sát |
+| Metric | Monitoring goal |
 | --- | --- |
-| p50/p95/p99 thời gian ghi file, `force` và publish | Xác định bước chiếm phần lớn độ trễ |
-| p95/p99 thời gian `COMMIT` | Tách chi phí transaction và WAL |
-| Số file tạm/mồ côi, số bản ghi `PENDING` quá hạn | Phát hiện lỗi giữa hai hệ thống lưu trữ |
-| Throughput và độ sâu hàng đợi I/O | Phát hiện nghẽn khi đồng bộ nhiều file |
-| WAL bytes/sec, checkpoint I/O, replication lag | Quan sát chi phí durability của database |
-| Tỷ lệ lỗi `IOException`, `SQLSTATE` và retry | Phát hiện sự cố bị che bởi cơ chế thử lại |
+| p50/p95/p99 file write, `force`, and publish duration | Pinpoint which step dominates latency |
+| p95/p99 `COMMIT` duration | Separate transaction and WAL costs |
+| Count of temp/orphan files, expired `PENDING` records | Detect failures straddling two storage systems |
+| Throughput and I/O queue depth | Spot saturation when syncing many files |
+| WAL bytes/sec, checkpoint I/O, replication lag | Observe database durability costs |
+| `IOException`, `SQLSTATE`, and retry rates | Expose failures masked by retry logic |
 
-Một số tối ưu có thể áp dụng **mà không bỏ cam kết durability**:
+Optimizations available **without dropping durability guarantees**:
 
-- Gộp nhiều thao tác nghiệp vụ nhỏ thành một giao dịch hợp lý để tận dụng **group commit** của database khi workload cho phép.
-- Giới hạn số file được ghi đồng thời để tránh làm nghẽn thiết bị lưu trữ và kéo dài toàn bộ hàng đợi.
-- Dùng tên file bất biến và chỉ cập nhật pointer/metadata sau khi hoàn tất; tránh ghi đè trực tiếp nhiều lần.
-- Dùng luồng ghi và bộ đệm hợp lý cho file lớn; kiểm tra checksum trong quá trình ghi thay vì đọc file thêm nhiều lượt nếu không cần.
-- Định nghĩa SLO độ trễ cùng RPO/RTO; không thay đổi tùy tiện `synchronous_commit`, `fsync` hoặc chính sách replication nếu chưa hiểu tác động đến mất dữ liệu.
+- Combine multiple small business operations into one sensible transaction to leverage database **group commit** where workloads allow.
+- Limit concurrent file writes to avoid saturating storage devices and inflating all queues.
+- Use immutable filenames and update pointers/metadata only upon completion; avoid repeated in-place overwrites.
+- Stream writes with suitable buffers for large files; compute checksums inline during writing rather than re-reading files unnecessarily.
+- Define latency SLOs alongside RPO/RTO; never tweak `synchronous_commit`, `fsync`, or replication policies arbitrarily without understanding data-loss impact.
 
-Một ứng dụng có thể chọn mức độ bền **thấp hơn một cách có chủ đích** cho log thống kê có thể tái tạo, nhưng không nên vô tình áp dụng chính sách đó cho hóa đơn, chuyển khoản hoặc chứng từ cần kiểm toán. Lựa chọn là hợp đồng nghiệp vụ, cần mô tả rõ phạm vi dữ liệu có thể mất khi crash.
+An application may intentionally choose **lower** durability for regenerable analytics logs, but must not accidentally apply that policy to invoices, transfers, or auditable records. Such choices are business contracts requiring explicit definition of what data may be lost on crash.
 
-## 10. Kiểm thử sự cố và phục hồi
+## 10. Testing Failures and Recovery
 
-Độ bền khó xác nhận bằng unit test chỉ gọi `write()` và `read()`. Một bài test hữu ích phải xác định **điểm dừng**, **loại lỗi giả lập** và **bất biến sau khôi phục**. Với pipeline công bố file:
+Durability is hard to verify with unit tests that only call `write()` and `read()`. Useful tests specify **stop points**, **simulated failure types**, and **post-recovery invariants**. For a file-publishing pipeline:
 
-1. Dừng worker sau khi tạo file tạm nhưng trước khi ghi hết; xác minh API không nhìn thấy nội dung chưa hoàn chỉnh.
-2. Gây lỗi sau khi ghi xong nhưng trước `force(true)`; xác minh chưa có trạng thái `READY`.
-3. Gây lỗi ngay sau khi đồng bộ file nhưng trước `ATOMIC_MOVE`; kiểm tra job đối soát dọn/khôi phục file tạm.
-4. Gây lỗi sau `ATOMIC_MOVE` nhưng trước đồng bộ directory entry; xác minh pipeline không coi kết quả là durable publish đã hoàn tất.
-5. Gây lỗi sau khi file đã công bố bền vững nhưng trước DB `READY`; kiểm tra reconciler dựa trên ID, hash và kích thước.
-6. Gây lỗi sau DB `READY`; kiểm tra file khớp checksum và có thể phục vụ, theo giả định storage còn nguyên vẹn.
+1. Stop worker after creating temp file before writing completes; verify API never exposes incomplete contents.
+2. Fail after writing finishes before `force(true)`; verify `READY` status never appears.
+3. Fail right after file sync before `ATOMIC_MOVE`; verify reconciler cleans/recovers temp file.
+4. Fail after `ATOMIC_MOVE` before directory entry sync; verify pipeline does not treat outcome as completed durable publish.
+5. Fail after durable file publish before DB `READY`; verify reconciler uses ID, hash, and size.
+6. Fail after DB `READY`; verify file matches checksum and stays servable, assuming intact storage.
 
-Có thể dùng fault injection ở đúng các ranh giới phương thức để kiểm thử **logic khôi phục**. Tuy nhiên, `kill -9` một tiến trình ứng dụng không tương đương mất điện toàn máy: page cache của OS có thể vẫn còn và tiếp tục flush. Muốn kiểm chứng bảo đảm sau **power loss**, cần môi trường thử nghiệm chuyên biệt hoặc cơ chế mô phỏng/kiểm soát I/O phù hợp, không thử cắt điện máy production.
+Fault injection at exact method boundaries works well for testing **recovery logic**. Still, `kill -9` on an application process is not equivalent to whole-machine power loss: OS page caches can survive and keep flushing. Verifying **power-loss** survival requires specialized test environments or controlled I/O simulation—never pull power on production machines.
 
-Với database, cần kiểm tra khả năng recover của transaction đã commit, tính nhất quán schema và thực hành **restore từ backup** trên môi trường tách biệt. Đừng chỉ đếm số bản backup đã tạo; phải xác minh có thể khôi phục và đáp ứng mục tiêu RPO/RTO thực tế.
+For databases, test recoverability of committed transactions, schema consistency, and **restore from backups** in an isolated environment. Do not merely count created backups; verify restorability and real RPO/RTO compliance.
 
-## 11. Bài tập tình huống
+## 11. Case-Study Exercises
 
-**Tình huống A — PDF mất sau restart.** Java ghi `receipt.pdf` bằng `Files.write`, sau đó insert vào DB với `status='READY'` và trả HTTP `201`. Máy mất điện. Sau khởi động lại, DB có bản ghi nhưng không còn file. Hãy xác định hai ranh giới durability bị bỏ sót và đề xuất thứ tự mới.
+**Scenario A — PDF missing after restart.** Java writes `receipt.pdf` using `Files.write`, inserts into DB with `status='READY'`, and returns HTTP `201`. Power fails. After reboot, the DB has the record while the file is gone. Identify two missed durability boundaries and propose a safer ordering.
 
-**Tình huống B — Atomic rename đã đủ chưa?** Ứng dụng ghi file tạm, gọi `FileChannel.force(true)`, `Files.move(..., ATOMIC_MOVE)` và trả thành công ngay. Điều gì vẫn chưa được bảo đảm trong mô hình POSIX khi directory entry chưa được đồng bộ?
+**Scenario B — Is atomic rename enough?** An app writes a temp file, calls `FileChannel.force(true)`, `Files.move(..., ATOMIC_MOVE)`, and returns success immediately. Under POSIX models, what remains unguaranteed when the directory entry is not synced?
 
-**Tình huống C — WAL và checkpoint.** PostgreSQL xác nhận `COMMIT` với cấu hình đồng bộ WAL phù hợp. Trang dữ liệu bị sửa chưa được checkpoint. Máy sập. Có nhất thiết mất giao dịch đó không? Giải thích vai trò của WAL.
+**Scenario C — WAL and checkpoints.** PostgreSQL acknowledges `COMMIT` under proper WAL sync settings. The modified data page has not yet been checkpointed. The server crashes. Must that transaction be lost? Explain WAL’s role.
 
-**Tình huống D — File mồ côi.** File đã được công bố bền vững nhưng transaction chuyển metadata sang `READY` thất bại. Sau khi service khởi động lại, cần làm gì để phục hồi an toàn và tránh tạo hai bản ghi cho một file?
+**Scenario D — Orphan file.** A file was durably published, yet the transaction updating metadata to `READY` failed. After service restart, how should recovery proceed safely without creating two records for one file?
 
-**Tình huống E — Retry và side effect.** Worker ghi file và metadata, sau đó gửi email thông báo. Một lỗi kết nối khiến worker không biết DB commit đã thành công chưa nên retry. Thiết kế gì giúp không gửi email hai lần?
+**Scenario E — Retries and side effects.** A worker writes a file and metadata, then sends a notification email. A connection error leaves the worker unsure whether the DB commit succeeded, so it retries. What design prevents sending the email twice?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. `Files.write` không bảo đảm nội dung file và directory entry đều bền vững; đồng thời DB `READY` được commit trước khi hoàn tất file. Hãy dùng file tạm, sync file, atomic rename, sync directory theo platform, rồi mới commit READY hoặc áp dụng giao thức PENDING/READY có đối soát.
-2. Entry tên cuối chưa có cam kết durability sau crash. Atomic rename bảo đảm quan sát nguyên tử trong lúc hệ thống hoạt động nhưng không đồng nghĩa entry thư mục chắc chắn còn sau power loss.
-3. **Không nhất thiết mất**: WAL đã bền vững cho phép recovery phát lại thay đổi đã commit vào data pages, ngay cả khi checkpoint trước crash chưa ghi hết các trang đó.
-4. Giữ trạng thái `PENDING`, kiểm tra file theo ID ổn định, kích thước và checksum. Reconciler có thể hoàn tất cập nhật `READY` bằng thao tác có điều kiện/idempotent hoặc dọn file theo chính sách, tránh tạo ID mới không cần thiết.
-5. Ghi **outbox event** trong cùng DB transaction với thay đổi metadata; một worker riêng gửi email theo ID sự kiện, có xử lý idempotency/deduplication phía nhận. Nếu email đã gửi nhưng ack chưa lưu, outbox vẫn có thể retry nên phải thiết kế chống gửi trùng, không hứa exactly-once tuyệt đối chỉ nhờ outbox.
+1. `Files.write` does not guarantee both file contents and directory entry are durable; additionally, DB `READY` committed before file completion. Use temp file, file sync, atomic rename, platform-appropriate directory sync, and only then commit `READY`, or adopt a `PENDING`/`READY` protocol with reconciliation.
+2. The final filename entry lacks a post-crash durability guarantee. Atomic rename ensures atomic visibility while running, not that the directory entry survives power loss.
+3. **Not necessarily lost:** durable WAL lets recovery replay committed changes onto data pages, even if checkpoints before the crash had not written those pages yet.
+4. Keep `PENDING` status, verify file by stable ID, size, and checksum. The reconciler can finalize `READY` via a conditional/idempotent update or clean the file per policy, avoiding minting unnecessary new IDs.
+5. Insert an **outbox event** in the same DB transaction as metadata updates; a separate worker sends emails per event ID with receiver-side idempotency/deduplication. If an email sends yet the ack fails to save, the outbox may still retry, so deduplication is mandatory rather than promising absolute exactly-once from outbox alone.
 
-## 12. Checklist trước khi công bố dữ liệu bền vững
+## 12. Checklist Before Publishing Durable Data
 
-- [ ] Xác định rõ **loại lỗi** cần chịu được: process crash, OS crash, power loss, mất thiết bị hay mất vùng lưu trữ.
-- [ ] Phân biệt data, metadata file, directory entry và metadata nghiệp vụ trong DB.
-- [ ] Không coi `flush()` của thư viện hoặc `write()` hoàn thành là tương đương `fsync`.
-- [ ] Ghi file tạm, đồng bộ nội dung, công bố nguyên tử trên cùng filesystem và đồng bộ entry thư mục khi hợp đồng nền tảng yêu cầu.
-- [ ] Xác nhận môi trường Java/OS/filesystem/storage thực sự hỗ trợ các bảo đảm được mô tả; không tự động hạ cấp atomic/durable operation.
-- [ ] Đặt metadata `READY` **sau khi** nội dung đã sẵn sàng; có cơ chế `PENDING`, retry idempotent và thu gom file mồ côi.
-- [ ] Hiểu WAL flush, checkpoint và cấu hình commit durability của DB đang dùng.
-- [ ] Bảo vệ các đường dẫn, quyền truy cập, kích thước file và checksum.
-- [ ] Đo độ trễ sync/commit, giám sát file tạm và `PENDING` quá hạn; kiểm thử crash ở từng ranh giới.
-- [ ] Có backup, kiểm thử khôi phục và công bố RPO/RTO đúng với nghiệp vụ.
+- [ ] Clearly identify **failure classes** to tolerate: process crash, OS crash, power loss, device loss, or zone loss.
+- [ ] Distinguish data, file metadata, directory entry, and business metadata in DB.
+- [ ] Never treat library `flush()` or completed `write()` as equivalent to `fsync`.
+- [ ] Write temp file, sync contents, publish atomically on same filesystem, and sync directory entry when platform contract requires.
+- [ ] Confirm Java/OS/filesystem/storage genuinely support stated guarantees; never silently downgrade atomic/durable operations.
+- [ ] Set `READY` metadata **after** contents are ready; maintain `PENDING`, idempotent retries, and orphan cleanup.
+- [ ] Understand WAL flush, checkpoints, and commit durability settings of the active DB.
+- [ ] Protect paths, access permissions, file sizes, and checksums.
+- [ ] Measure sync/commit latency, monitor temp files and stale `PENDING` records; test crashes at every boundary.
+- [ ] Maintain backups, run restore tests, and publish RPO/RTO aligned with business needs.
 
-**Ghi nhớ:** Thứ tự gọi các câu lệnh ghi **không mặc nhiên** là thứ tự tồn tại bền vững sau crash. Với file, phải phối hợp đồng bộ **nội dung và metadata của file**, công bố tên **nguyên tử**, rồi đồng bộ **directory entry** theo cam kết nền tảng. Với database, WAL và cấu hình commit quyết định cam kết khôi phục của transaction. Khi Java lưu nội dung ngoài database, cần một giao thức công bố metadata và đối soát rõ ràng để sau sự cố không đánh dấu dữ liệu thiếu hoặc hỏng là `READY`.
+**Takeaway:** The order in which write statements are called **is not automatically** the order surviving a crash. For files, coordinate syncing **file contents and metadata**, publishing the name **atomically**, and syncing the **directory entry** per platform contract. For databases, WAL and commit settings govern transaction recovery guarantees. When Java persists content outside the database, establish an explicit metadata-publication and reconciliation protocol so failures never leave missing or corrupted data marked `READY`.

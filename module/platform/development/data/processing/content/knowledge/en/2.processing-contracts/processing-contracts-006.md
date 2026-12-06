@@ -1,231 +1,231 @@
-# Xác định yêu cầu về thứ tự và độ mới dữ liệu
+# Defining Data Ordering and Freshness Requirements
 
-> **Chương:** Hợp đồng xử lý  
+> **Chapter:** Processing Contracts  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Quy định rõ dữ liệu phải được áp dụng theo thứ tự nào, kết quả được phép trễ bao lâu và xử lý ra sao khi dữ liệu đến muộn, thiếu hoặc bị gửi lại.
+> **Focus:** Explicitly specify the order in which data must be applied, how late results may be, and how to handle out-of-order, missing, or redelivered records.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thứ tự xảy ra sự kiện**, **thứ tự nhận**, **thứ tự xử lý** và **thứ tự công bố kết quả**.
-2. Chọn yêu cầu thứ tự thích hợp: không cần thứ tự, theo từng khóa, theo phân vùng hoặc thứ tự toàn cục; nêu được chi phí của mỗi lựa chọn.
-3. Xác định rõ **khóa sắp thứ tự, số thứ tự (sequence), cơ chế xử lý sự kiện đến sai thứ tự, trùng và thiếu** trong một hợp đồng xử lý.
-4. Phân biệt **độ trễ (latency)**, **độ mới của kết quả (freshness)**, **độ chậm so với nguồn (lag)** và **mức hoàn tất theo thời gian sự kiện (watermark)**.
-5. Viết yêu cầu có thể đo và kiểm chứng cho batch hoặc streaming; thực hành kiểm tra thứ tự bằng Java Collections và Stream API.
+1. Distinguish **event occurrence order**, **arrival order**, **processing order**, and **publication/commit order**.
+2. Choose the right ordering guarantee: unordered, per-key, per-partition, or global ordering; state the cost of each choice.
+3. Explicitly specify **ordering keys, sequence numbers, and mechanisms for out-of-order, duplicate, and missing events** in a processing contract.
+4. Distinguish **latency**, **output freshness**, **source lag**, and **event-time completion (watermark)**.
+5. Write measurable, verifiable requirements for batch or streaming; practice verifying ordering with Java Collections and the Stream API.
 
-## 1. Vì sao thứ tự và độ mới là một phần của hợp đồng xử lý?
+## 1. Why Are Ordering and Freshness Part of the Processing Contract?
 
-Trong **DATA_PROCESSING**, pipeline có thể chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp dữ liệu. Nhưng trước khi chọn thao tác Java Collections, Stream API hay hệ thống streaming/phân tán, cần biết **ngữ nghĩa của đầu ra**:
+In **DATA_PROCESSING**, pipelines normalize, filter, transform, group, join, and aggregate data. Before choosing Java Collections, Stream API operations, or streaming/distributed engines, you must know the **output semantics**:
 
-- Khi hai sự kiện đến ngược thứ tự, kết quả có được phép khác không?
-- Sự kiện đến muộn thuộc báo cáo nào và làm thay đổi kết quả đã công bố hay không?
-- Sau bao lâu dashboard phải nhìn thấy bản ghi hợp lệ?
-- Nếu không có dữ liệu mới, đó là nguồn đang yên lặng hay pipeline đã bị kẹt?
-- Nếu thiếu một sự kiện trung gian, pipeline nên đợi, báo thiếu hay vẫn công bố trạng thái tạm?
+- When two events arrive out of order, is the result allowed to differ?
+- Which report does a late event belong to, and does it revise already published figures?
+- Within how long must the dashboard reflect a valid record?
+- When no new output appears, is the source simply idle or is the pipeline stuck?
+- If an intermediate event is missing, should the pipeline wait, report a gap, or publish a provisional state?
 
-Ví dụ, tồn kho hiện tại của mặt hàng `PEN` là **10**. Nguồn phát hai thao tác theo đúng thứ tự nghiệp vụ:
+For example, current stock for item `PEN` is **10**. The source emits two operations in business order:
 
-| Sequence | Thao tác | Ý nghĩa |
+| Sequence | Operation | Meaning |
 | ---: | --- | --- |
-| 101 | `SET(20)` | Kiểm kê và đặt lại tồn kho thành 20 |
-| 102 | `ADD(-3)` | Bán 3 sản phẩm sau lần kiểm kê |
+| 101 | `SET(20)` | Stocktake resets inventory to 20 |
+| 102 | `ADD(-3)` | Sold 3 units after the stocktake |
 
-Áp dụng đúng thứ tự cho kết quả **17**. Nếu sự kiện `ADD(-3)` đến trước rồi `SET(20)` đến sau và hệ thống xử lý ngay theo thứ tự nhận, kết quả lại là **20**. **Cả hai phép toán đơn lẻ đều hợp lệ, nhưng thứ tự xử lý quyết định tính đúng đắn.**
+Applying them in order yields **17**. If `ADD(-3)` arrives first and `SET(20)` arrives second and the system processes immediately in arrival order, the result becomes **20**. **Both individual operations are valid, yet processing order determines correctness.**
 
-Ngoài ra, nếu dashboard cần phục vụ nhập hàng trong vòng vài giây, việc tính đúng nhưng công bố quá muộn cũng không đạt yêu cầu. Vì vậy, hợp đồng xử lý phải xác định **thứ tự, độ mới, ngoại lệ và khả năng kiểm chứng** cùng nhau.
+Furthermore, if a dashboard supports restocking decisions within seconds, computing the right number too late also fails the requirement. Therefore, a processing contract must define **ordering, freshness, exceptions, and verifiability** together.
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn sự kiện"] --> B["Đọc và xác định khóa"]
-    B --> C["Kiểm tra sequence / sự kiện trùng"]
-    C --> D{"Đủ dữ liệu để xử lý đúng thứ tự?"}
-    D -->|Có| E["Biến đổi, join, tổng hợp"]
-    D -->|Chưa đủ| F["Đệm có giới hạn + đánh dấu chờ"]
-    F -->|Nhận được bản ghi thiếu| D
-    F -->|Quá hạn / vượt giới hạn| G["Báo thiếu, cách ly hoặc sửa nguồn"]
-    E --> H["Ghi kết quả cùng mốc đã xử lý"]
-    H --> I["Đo độ trễ và độ mới"]
+    A["Event source"] --> B["Read and extract key"]
+    B --> C["Check sequence / duplicates"]
+    C --> D{"Ready to process in order?"}
+    D -->|Yes| E["Transform, join, aggregate"]
+    D -->|No| F["Bounded buffer + mark pending"]
+    F -->|Missing record arrives| D
+    F -->|Timed out / limit exceeded| G["Report gap, quarantine, or repair source"]
+    E --> H["Write output with processed marker"]
+    H --> I["Measure latency and freshness"]
 ~~~
 
-## 2. Những loại thứ tự cần phân biệt
+## 2. Types of Ordering to Distinguish
 
-Một dòng sự kiện không tự có một thứ tự duy nhất phù hợp cho mọi mục đích. Những mốc sau thường khác nhau:
+An event stream does not inherently possess a single order suitable for every purpose. These timelines often differ:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Thứ tự nghiệp vụ / logic** | Thao tác nào phải xảy ra trước thao tác nào? | Kiểm kê `SET` trước khi bán `ADD(-3)` |
-| **Event time** | Sự kiện được ghi nhận là đã xảy ra lúc nào? | `SET` lúc 10:00:01, `ADD` lúc 10:00:02 |
-| **Ingestion / arrival order** | Hệ thống nhận bản ghi nào trước? | Do mạng, `ADD` đến lúc 10:00:03, `SET` đến lúc 10:00:05 |
-| **Processing order** | Công đoạn thực thi bản ghi theo thứ tự nào? | Worker nhận `ADD` trước nhưng có thể đợi `SET` |
-| **Commit / publication order** | Kết quả nào được ghi hoặc hiển thị trước? | Sink phải tránh bản cập nhật cũ ghi đè bản mới |
+| **Business / logical order** | Which operation must occur before another? | Stocktake `SET` before sale `ADD(-3)` |
+| **Event time** | When was the event recorded as occurring? | `SET` at 10:00:01, `ADD` at 10:00:02 |
+| **Ingestion / arrival order** | Which record did the system receive first? | Due to network, `ADD` arrives at 10:00:03, `SET` at 10:00:05 |
+| **Processing order** | In what order does a stage execute records? | Worker receives `ADD` first but can wait for `SET` |
+| **Commit / publication order** | Which result is written or displayed first? | Sink must prevent stale updates from overwriting newer ones |
 
-**Event time không nhất thiết là khóa sắp thứ tự tin cậy cho mọi thao tác.** Đồng hồ của các máy có thể lệch; nhiều sự kiện có cùng timestamp; bản ghi bị gửi lại vẫn giữ timestamp cũ. Với các cập nhật không giao hoán như `SET` và `ADD`, thường cần **số phiên bản/sequence do một nguồn có thẩm quyền cấp**, hoặc một quy tắc thứ tự logic rõ ràng.
+**Event time is not automatically a reliable ordering key for every operation.** Machine clocks can drift; multiple events can share the same timestamp; redelivered records retain old timestamps. For non-commutative updates like `SET` and `ADD`, you typically need **authoritative version/sequence numbers**, or an explicit logical ordering rule.
 
-### 2.1. Cần bảo đảm thứ tự ở phạm vi nào?
+### 2.1. At What Scope Must Ordering Be Guaranteed?
 
-| Cấp yêu cầu | Ý nghĩa | Phù hợp khi | Lưu ý |
+| Guarantee level | Meaning | Suitable when | Notes |
 | --- | --- | --- | --- |
-| **Không yêu cầu thứ tự** | Có thể xử lý bản ghi độc lập, kết quả không phụ thuộc thứ tự | Chuẩn hóa mã, kiểm tra định dạng từng bản ghi | Vẫn phải xét trùng, lỗi và độ đầy đủ |
-| **Theo khóa (per-key ordering)** | Mọi sự kiện cùng `productId`/`orderId` được áp dụng đúng thứ tự | Cập nhật tồn kho, trạng thái đơn hàng | Các khóa khác có thể chạy song song |
-| **Theo phân vùng (partition ordering)** | Thứ tự được giữ trong từng phân vùng dữ liệu | Nguồn và consumer cùng tuân thủ quy tắc phân vùng | Không suy ra có thứ tự giữa các phân vùng |
-| **Toàn cục (total/global ordering)** | Mọi sự kiện có một thứ tự thống nhất | Một số quy trình cần tuần tự hóa toàn hệ thống | Tốn đồng bộ, dễ tạo điểm nghẽn |
-| **Thứ tự một phần (partial ordering)** | Chỉ các sự kiện có quan hệ phụ thuộc mới cần giữ thứ tự | Workflow gồm nhiều thực thể hoặc quan hệ nhân quả | Phải mô tả rõ quan hệ phụ thuộc |
+| **Unordered** | Records processed independently; result does not depend on order | Code normalization, per-record format validation | Must still handle duplicates, errors, and completeness |
+| **Per-key ordering** | All events with the same `productId`/`orderId` are applied in order | Inventory updates, order state machines | Different keys can run in parallel |
+| **Per-partition ordering** | Order preserved within each data partition | Source and consumer share the same partitioning rule | Never infer ordering across partitions |
+| **Total / global ordering** | All events form one unified sequence | Workflows requiring system-wide serialization | High synchronization cost; easy bottleneck |
+| **Partial ordering** | Only causally dependent events preserve order | Multi-entity workflows or causal relationships | Dependency rules must be stated explicitly |
 
-Không nên yêu cầu **global order** chỉ vì cần đúng thứ tự **trong từng đơn hàng**. Với khóa `orderId`, đơn A và đơn B có thể xử lý song song; duy trì thứ tự theo từng đơn thường đáp ứng nghiệp vụ và giúp tăng thông lượng.
+Do not demand **global order** merely because you need correct ordering **within each order**. Keyed by `orderId`, order A and order B can run in parallel; per-order ordering satisfies business semantics while preserving throughput.
 
-**Điều kiện quan trọng:** Thứ tự trong một phân vùng chỉ đủ cho từng khóa nếu nguồn bảo đảm các sự kiện của cùng khóa đi vào đúng phân vùng và có quy tắc xử lý tuần tự/nhất quán. Thay đổi cách phân vùng hoặc mở rộng worker mà không chuyển trạng thái đúng cách có thể phá vỡ giả định đó.
+**Critical condition:** Per-partition ordering suffices for per-key ordering only if the producer guarantees events for the same key land in the same partition and consumption is sequential/consistent. Repartitioning or scaling workers without proper state migration can break that assumption.
 
-### 2.2. Khi nào phép tổng hợp có thể không cần thứ tự?
+### 2.2. When Can Aggregation Be Order-Independent?
 
-Phép cộng các giá trị hợp lệ thường có tính giao hoán:
+Addition over valid values is generally commutative:
 
 \[
 a+b=b+a
 \]
 
-Do đó, cộng tổng số lượng theo từng sự kiện **có thể** không phụ thuộc thứ tự áp dụng. Tuy nhiên điều này **không cho phép** bỏ qua các điều kiện khác: sự kiện trùng làm cộng hai lần; dữ liệu thiếu làm tổng thấp hơn; quy tắc kiểm tra tồn kho âm hoặc phát cảnh báo trung gian có thể phụ thuộc thứ tự; join theo phiên bản dữ liệu cũng có thể phụ thuộc thời gian.
+Hence, summing event quantities **can** be independent of application order. However, that **does not allow** ignoring other rules: duplicate events double-count; missing data undercounts; negative-stock checks or intermediate threshold alerts may depend on order; time-effective joins can also depend on timing.
 
-Một phép tính tối hậu không phụ thuộc thứ tự **không có nghĩa toàn bộ pipeline có thể xử lý tùy ý mà vẫn đúng**.
+An order-independent final formula **does not mean the entire pipeline can process arbitrarily and still remain correct**.
 
-## 3. Định nghĩa hợp đồng thứ tự một cách kiểm chứng được
+## 3. Defining a Verifiable Ordering Contract
 
-Với một luồng cập nhật tồn kho, có thể quy định:
+For an inventory update stream, a contract might specify:
 
-| Trường hợp cần làm rõ | Ví dụ điều khoản |
+| Clause to clarify | Example specification |
 | --- | --- |
-| **Đơn vị xử lý** | Mỗi bản ghi là một cập nhật tồn kho của một sản phẩm |
-| **Khóa thứ tự** | `productId` |
-| **Nguồn sequence** | Nguồn có thẩm quyền cấp số nguyên dương, tăng liên tục **theo từng `productId`** |
-| **Phạm vi bắt đầu** | Với dữ liệu minh họa, chuỗi bắt đầu từ sequence 1; hệ thống chạy thật phải lưu phiên bản khởi tạo/checkpoint |
-| **Phép toán** | `SET(quantity)` hoặc `ADD(delta)`; phải áp dụng đúng thứ tự sequence |
-| **Phát lại / duplicate** | Cùng khóa và sequence, cùng nội dung: một tác động duy nhất; khác nội dung: báo xung đột |
-| **Đến sai thứ tự** | Tạm đệm bản ghi có sequence lớn hơn `nextExpected`, không áp dụng sớm |
-| **Thiếu sequence** | Sau thời hạn chờ hoặc vượt giới hạn bộ đệm: đánh dấu **INCOMPLETE**, thông báo để khôi phục; không tự bỏ qua phiên bản |
-| **Đầu ra** | Gắn `lastAppliedSequence` cùng giá trị tồn kho; sink từ chối bản cập nhật có phiên bản cũ hơn |
-| **Khôi phục** | Lưu state/checkpoint và kết quả sink nhất quán để retry không làm thay đổi sai |
+| **Processing unit** | Each record is an inventory update for one product |
+| **Ordering key** | `productId` |
+| **Sequence source** | Authoritative source assigns positive integers, contiguous **per `productId`** |
+| **Starting point** | For illustrative data, sequence starts at 1; production systems must persist initial version/checkpoint |
+| **Operations** | `SET(quantity)` or `ADD(delta)`; must apply in exact sequence order |
+| **Replay / duplicate** | Same key and sequence, same payload: apply once; different payload: flag conflict |
+| **Out-of-order arrival** | Buffer records with sequence > `nextExpected`; do not apply early |
+| **Missing sequence** | After timeout or buffer limit: mark **INCOMPLETE**, alert for recovery; never silently skip versions |
+| **Output** | Attach `lastAppliedSequence` alongside stock level; sink rejects older versions |
+| **Recovery** | Persist state/checkpoint and sink outputs consistently so retries do not corrupt values |
 
-Điều khoản **sequence tăng liên tục** chỉ dùng khi nguồn thật sự cam kết **không bỏ số**. Một số hệ thống chỉ cung cấp sequence **tăng đơn điệu nhưng có thể nhảy số**; khi đó thiếu số trung gian không luôn là sự kiện bị mất. Phải chọn quy tắc dựa trên khả năng của nguồn, không tự suy ra từ tên trường `sequence`.
+The **contiguous sequence** clause applies only when the source strictly commits to **no skipped numbers**. Some systems provide **monotonically increasing sequences with gaps**; there, a missing number does not necessarily mean a lost event. Base your rule on actual source capabilities, never guessing from the field name `sequence`.
 
-### 3.1. Kịch bản đến sai thứ tự
+### 3.1. Out-of-Order Arrival Scenario
 
-Giả sử quy tắc của ví dụ là sequence **liên tục**, bắt đầu từ 1 và phải áp dụng theo từng sản phẩm:
+Suppose the example rule requires **contiguous** sequences starting at 1, applied per product:
 
-| Thứ tự nhận | Khóa | Sequence | Thao tác | Xử lý đúng |
+| Arrival order | Key | Sequence | Operation | Correct handling |
 | ---: | --- | ---: | --- | --- |
-| 1 | PEN | 1 | `SET(20)` | Áp dụng: tồn kho PEN = 20; `nextExpected = 2` |
-| 2 | PEN | 3 | `ADD(+5)` | Đệm chờ sequence 2 |
-| 3 | BOOK | 1 | `SET(7)` | Áp dụng độc lập: BOOK = 7 |
-| 4 | PEN | 2 | `ADD(-3)` | Áp dụng seq 2: PEN = 17, rồi seq 3: PEN = 22 |
-| 5 | PEN | 2 | `ADD(-3)` gửi lại | Xác nhận trùng, không tính lần hai |
+| 1 | PEN | 1 | `SET(20)` | Apply: PEN stock = 20; `nextExpected = 2` |
+| 2 | PEN | 3 | `ADD(+5)` | Buffer waiting for sequence 2 |
+| 3 | BOOK | 1 | `SET(7)` | Apply independently: BOOK = 7 |
+| 4 | PEN | 2 | `ADD(-3)` | Apply seq 2: PEN = 17, then seq 3: PEN = 22 |
+| 5 | PEN | 2 | `ADD(-3)` redelivery | Recognize duplicate; do not apply again |
 
-Kết quả cuối: **PEN = 22**, **BOOK = 7**. Khi nhận PEN sequence 3 mà chưa có sequence 2, đầu ra hiện thời của PEN chỉ được khẳng định **đã áp dụng tới sequence 1**; không được công bố nó như trạng thái mới nhất đã hoàn chỉnh.
+Final results: **PEN = 22**, **BOOK = 7**. When PEN sequence 3 arrives before sequence 2, PEN's current output may only claim **applied up to sequence 1**; never publish it as a complete latest state.
 
-### 3.2. Cửa sổ sắp xếp và khoảng đệm
+### 3.2. Sorting Windows and Buffering
 
-Batch hữu hạn có thể thu thập dữ liệu, nhóm theo khóa và sắp xếp trước khi áp dụng. Streaming là nguồn có thể kéo dài không giới hạn, nên **không thể cứ chờ đến khi toàn bộ luồng hoàn tất để sort**.
+Bounded batches can collect, group by key, and sort before applying. Streaming is an unbounded source, so **you cannot wait until the entire stream ends to sort**.
 
-Một pipeline streaming thường cần:
+A streaming pipeline typically needs to:
 
-1. Giữ `nextExpectedSequence` cho từng khóa.
-2. Áp dụng ngay khi sequence bằng giá trị đang chờ, sau đó xả những bản ghi liên tiếp đã đệm.
-3. Kiểm tra trùng và xung đột cho các sequence đã thấy.
-4. Theo dõi tuổi của khoảng trống, giới hạn số bản ghi/byte trong bộ đệm và có đường sửa chữa dữ liệu thiếu.
-5. Đánh dấu kết quả chưa hoàn tất khi khoảng trống chưa được giải quyết; không tự ý tăng `nextExpected`.
+1. Maintain `nextExpectedSequence` per key.
+2. Apply immediately when sequence equals expected, then drain contiguous buffered records.
+3. Check duplicates and conflicts against previously seen sequences.
+4. Track gap age, bound buffered records/bytes, and provide a repair path for missing data.
+5. Mark output incomplete while a gap remains unresolved; never arbitrarily advance `nextExpected`.
 
-Ví dụ bộ đệm 10.000 bản ghi không bảo đảm đúng nếu một bản ghi bị mất vĩnh viễn; nó chỉ trì hoãn việc phải xử lý tình huống **gap**. Giới hạn đệm cần gắn với yêu cầu độ trễ và tài nguyên.
+For example, a 10,000-record buffer does not ensure correctness if an event is permanently lost; it merely delays handling the **gap**. Buffer limits must tie to latency budgets and memory constraints.
 
-## 4. Độ mới dữ liệu (freshness) phải được định nghĩa theo góc nhìn sử dụng
+## 4. Data Freshness Must Be Defined from the Consumer's Perspective
 
-**Độ mới (freshness)** diễn đạt kết quả hiện đang phản ánh dữ liệu đến thời điểm nào và cách nguồn đã thay đổi so với kết quả đang có. Không nên đánh đồng độ mới với thời gian chạy của một hàm `map()` hay `filter()`.
+**Freshness** expresses how recent the data reflected in results is and how far behind the source the current output stands. Do not equate freshness with the execution time of a single `map()` or `filter()` call.
 
-### 4.1. Những mốc thời gian cơ bản
+### 4.1. Fundamental Timestamps
 
-| Mốc | Mô tả |
+| Timestamp | Description |
 | --- | --- |
-| `eventTime` | Thời điểm sự kiện xảy ra theo nguồn |
-| `ingestedAt` | Thời điểm pipeline tiếp nhận sự kiện |
-| `processedAt` | Thời điểm xử lý một bản ghi hoàn tất |
-| `publishedAt` | Thời điểm kết quả có thể được đọc từ sink |
-| `observedAt` | Thời điểm người dùng/hệ thống giám sát kiểm tra kết quả |
+| `eventTime` | Time the event occurred per the source |
+| `ingestedAt` | Time the pipeline received the event |
+| `processedAt` | Time processing completed for the record |
+| `publishedAt` | Time the result became readable at the sink |
+| `observedAt` | Time a user or monitor inspects the result |
 
-Mốc cần được lưu bằng kiểu thời gian rõ ràng (ví dụ `Instant`/UTC), dùng đồng hồ có chính sách đồng bộ và kiểm soát sai lệch. Nếu timestamp nguồn nằm trong tương lai vì lệch đồng hồ, phép trừ đơn giản có thể cho độ trễ âm.
+Store timestamps using explicit instant types (such as `Instant`/UTC), with synchronized clocks and monitored clock skew. If a source timestamp lies in the future due to clock drift, naive subtraction can produce negative latency.
 
-### 4.2. Độ trễ và độ mới khác nhau như thế nào?
+### 4.2. How Latency and Freshness Differ
 
-| Chỉ số | Cách xác định (ví dụ) | Chỉ số trả lời điều gì? |
+| Metric | Example definition | What does it answer? |
 | --- | --- | --- |
-| **Ingest-to-publish latency** | `publishedAt - ingestedAt` cho từng bản ghi đủ điều kiện | Pipeline cần bao lâu từ lúc nhận đến lúc kết quả hiển thị? |
-| **Event-to-publish latency** | `publishedAt - eventTime`, nếu mốc thời gian tin cậy | Từ lúc sự kiện xảy ra đến lúc kết quả hiện lên mất bao lâu? |
-| **Update age** | `observedAt - lastPublishedAt` | Bao lâu rồi kết quả chưa được cập nhật? |
-| **Event-time age** | `observedAt - max(eventTime của các bản ghi đã phản ánh)` | Kết quả bao phủ sự kiện gần nhất cách hiện tại bao xa? |
-| **Sequence lag** | `sourceLatestSequence - lastAppliedSequence` trên cùng khóa | Pipeline còn cách phiên bản mới nhất của nguồn bao nhiêu bước? |
-| **Queue/consumer lag** | Số bản ghi/offset còn chờ hoặc độ lệch theo thời gian so với nguồn | Có tồn đọng dữ liệu ở kênh nhận không? |
-| **Batch freshness** | Thời điểm dữ liệu mới nhất được đưa vào báo cáo và thời điểm hoàn tất lô | Báo cáo được cập nhật qua kỳ dữ liệu nào? |
+| **Ingest-to-publish latency** | `publishedAt - ingestedAt` per eligible record | How long does the pipeline take from intake to visible output? |
+| **Event-to-publish latency** | `publishedAt - eventTime` when timestamps are trustworthy | How long from business occurrence until output appears? |
+| **Update age** | `observedAt - lastPublishedAt` | How long since the output was last updated? |
+| **Event-time age** | `observedAt - max(eventTime of reflected records)` | How far behind now is the newest covered event? |
+| **Sequence lag** | `sourceLatestSequence - lastAppliedSequence` for the same key | How many steps behind the source's latest version is the pipeline? |
+| **Queue/consumer lag** | Pending records/offsets or time lag behind source | Is data piling up at the intake channel? |
+| **Batch freshness** | Timestamp of newest included data and batch completion time | Up to which business period is the report current? |
 
-**Đặc biệt lưu ý:** `update age` và `event-time age` có thể tăng ngay cả khi pipeline hoạt động đúng nhưng **nguồn không phát sinh sự kiện mới**. Để phân biệt *nguồn im lặng* với *pipeline chậm*, cần kết hợp **heartbeat của nguồn, watermark, source high-water mark, offset lag, tốc độ đến và trạng thái xử lý**.
+**Important note:** `update age` and `event-time age` grow even when the pipeline is healthy if the **source simply emits no new events**. To tell a *quiet source* apart from a *stalled pipeline*, combine **source heartbeats, watermarks, source high-water marks, offset lag, arrival rate, and processing health**.
 
-### 4.3. Một ví dụ về độ mới và tính đầy đủ
+### 4.3. Freshness and Completeness Example
 
-Tại 10:00:10:
+At 10:00:10:
 
-- Nguồn PEN đã phát tới **sequence 3**.
-- Sink đang công bố `stock=20, lastAppliedSequence=1` vì **sequence 2 còn thiếu**; sequence 3 đã có nhưng đang đệm.
-- `lastPublishedAt=10:00:02`, vậy **update age = 8 giây**.
-- **Sequence lag = 3 - 1 = 2**; đây là số bước phiên bản chưa áp dụng, không nhất thiết bằng số bản ghi còn trong hàng đợi.
+- Source PEN has emitted up to **sequence 3**.
+- Sink publishes `stock=20, lastAppliedSequence=1` because **sequence 2 is missing**; sequence 3 has arrived and sits in the buffer.
+- `lastPublishedAt=10:00:02`, so **update age = 8 seconds**.
+- **Sequence lag = 3 - 1 = 2**; this is unapplied version steps, not necessarily equal to queued record count.
 
-Nếu chỉ nhìn `lastPublishedAt` và không biết sequence nguồn, có thể kết luận sai rằng hệ thống đơn giản là không có đơn hàng mới. Hai chỉ số cùng nhau cho thấy **kết quả hiện tại chưa hoàn tất vì một khoảng trống thứ tự**.
+Looking only at `lastPublishedAt` without knowing the source sequence might falsely suggest there are simply no new orders. Together, both metrics reveal **the current output is incomplete due to a sequence gap**.
 
-### 4.4. Freshness SLA/SLO: phải có ranh giới, phân vị, ngoại lệ
+### 4.4. Freshness SLA/SLO: Requires Boundaries, Percentiles, and Exceptions
 
-Một phát biểu như *“Dữ liệu phải gần thời gian thực”* không đủ để kiểm chứng. Ví dụ một hợp đồng đo được:
+A statement like *“Data must be near real-time”* is untestable. Example of a measurable contract:
 
-> Với các sự kiện hợp lệ, có chuỗi sequence đầy đủ khi nhận và không phụ thuộc dữ liệu nguồn đang thiếu, **p95 ingest-to-publish latency ≤ 2 giây** theo cửa sổ theo dõi 15 phút; báo cáo riêng số sự kiện không đủ điều kiện do gap, số lỗi và tỷ lệ xuất bản đúng hạn. Trạng thái đang thiếu sequence phải hiển thị `INCOMPLETE`, kèm `lastAppliedSequence` và `gapAge`.
+> For valid events arriving with contiguous sequences and no missing source dependencies, **p95 ingest-to-publish latency ≤ 2 seconds** over a rolling 15-minute window; report counts of gap-blocked events, errors, and on-time publication rates separately. Keys with missing sequences must surface status `INCOMPLETE`, with `lastAppliedSequence` and `gapAge`.
 
-Đây là **giả định cho bài học**, không phải ngưỡng tiêu chuẩn. Điều kiện loại trừ phải rõ và **không được dùng để giấu** sự kiện khó xử lý: cần đo riêng tỷ lệ gap, dữ liệu lỗi, sự kiện trễ và thời gian khôi phục. Một SLO chỉ dựa vào sự kiện “xử lý thành công” có thể nhìn rất tốt dù rất nhiều sự kiện hợp lệ đang nằm trong bộ đệm.
+This is a **lesson assumption**, not a universal benchmark. Exclusions must be explicit and **never used to hide** hard-to-process events: measure gap rate, malformed data, late events, and recovery times separately. An SLO computed only over “successful events” can look pristine while many valid records sit stalled in buffers.
 
-Nếu nghiệp vụ yêu cầu **mọi** sự kiện hợp lệ được công bố trong 2 giây, cần có cam kết của nguồn về **độ trễ truyền/sequence** hoặc định nghĩa rõ chính sách khi nguồn thiếu dữ liệu. Không thể đồng thời yêu cầu áp dụng chính xác mọi chuỗi thiếu phiên bản và cam kết độ trễ hữu hạn bất kể nguồn có gửi phiên bản bị mất hay không.
+If the business requires **every** valid event published within 2 seconds, you either need a source commitment on **delivery/sequence latency** or an explicit policy for missing source data. You cannot simultaneously require strict gap-free sequential application and a hard bounded deadline regardless of whether the source loses messages.
 
-## 5. Event time, watermark và sự kiện đến muộn
+## 5. Event Time, Watermarks, and Late Events
 
-Hai bài toán cần phân biệt:
+Keep two distinct problems separate:
 
-1. **Thứ tự cập nhật trạng thái theo khóa**, thường dựa vào sequence/version hoặc quan hệ nhân quả.
-2. **Phân sự kiện vào cửa sổ tổng hợp theo thời gian**, thường dựa vào event time, watermark và chính sách dữ liệu muộn.
+1. **Keyed state update ordering**, typically governed by sequences/versions or causal order.
+2. **Assigning events to time-based aggregation windows**, typically governed by event time, watermarks, and late-data policies.
 
-Một **watermark** biểu diễn tiến độ thời gian sự kiện mà hệ thống ước tính đã đi qua, để quyết định khi nào có thể phát kết quả của cửa sổ. Watermark phụ thuộc chiến lược nguồn và hệ thống, **không chứng minh tuyệt đối mọi sự kiện cũ đã đến**.
+A **watermark** represents the system's estimated progress of event time to decide when windows may emit results. Watermarks depend on source and engine strategies and **never strictly prove no older events remain**.
 
-Ví dụ cửa sổ tổng hợp doanh thu **[10:00, 10:05)** theo event time:
+Example **[10:00, 10:05)** revenue aggregation window by event time:
 
-| Bản ghi | Event time | Ingestion time | Cửa sổ event time |
+| Record | Event time | Ingestion time | Event-time window |
 | --- | --- | --- | --- |
 | A | 10:02 | 10:02:03 | [10:00, 10:05) |
 | B | 10:04 | 10:08 | [10:00, 10:05) |
 | C | 10:06 | 10:06:01 | [10:05, 10:10) |
 
-B đến sau C nhưng vẫn thuộc cửa sổ trước. Nếu kết quả [10:00, 10:05) đã công bố, hợp đồng cần quy định **cập nhật lại/upsert**, **phát bản sửa đổi**, **đưa vào kênh trễ** hay **cố định kết quả theo deadline**.
+B arrives after C yet belongs to the earlier window. If `[10:00, 10:05)` was already published, the contract must define whether to **recompute/upsert**, **emit a correction**, **route to a late channel**, or **freeze output at a deadline**.
 
-Không nên dùng timestamp đơn thuần để thay thế sequence tồn kho, cũng không dùng sequence tồn kho để tự suy ra mọi sự kiện nằm trong cửa sổ event time nào: **đó là hai khía cạnh độc lập**.
+Do not use raw timestamps to replace inventory sequences, nor use inventory sequences to infer which event-time window events fall into: **they are two independent dimensions**.
 
-### 5.1. Những quy tắc phải ghi rõ
+### 5.1. Rules to Specify Explicitly
 
-| Quy tắc | Câu hỏi |
+| Rule | Question |
 | --- | --- |
-| **Kiểu cửa sổ** | Tumbling 5 phút, sliding 5 phút bước 1 phút hay session window? |
-| **Cơ sở thời gian** | Event time hay processing time? Múi giờ và biên cửa sổ? |
-| **Watermark** | Từ đâu sinh ra? Có dữ liệu im lặng hoặc partition bị chậm không? |
-| **Allowed lateness** | Chấp nhận sự kiện sau thời điểm công bố ban đầu bao lâu? |
-| **Đầu ra** | Ghi kết quả tạm thời, final, upsert hay bản sửa đổi? |
-| **Sự kiện quá muộn** | Cách ly, lưu để tái tính, bỏ theo hợp đồng hay phát báo cáo ngoại lệ? |
-| **Truy vết** | Kết quả gắn window, version, watermark và thời điểm công bố nào? |
+| **Window type** | 5-minute tumbling, 5-minute sliding with 1-minute slide, or session window? |
+| **Time basis** | Event time or processing time? Time zone and window boundaries? |
+| **Watermark** | How is it generated? What about idle partitions or slow shards? |
+| **Allowed lateness** | How long after initial emission are late events accepted? |
+| **Output** | Emit provisional, final, upsert, or revision records? |
+| **Too-late events** | Quarantine, store for batch recomputation, drop per contract, or emit exception report? |
+| **Traceability** | Which window, version, watermark, and publish timestamp tag each result? |
 
-**Quy ước biên cửa sổ:** trong ví dụ, [10:00, 10:05) bao gồm 10:00 nhưng không bao gồm 10:05. Ghi rõ điều này tránh các báo cáo đếm trùng ở biên.
+**Boundary convention:** in the example, `[10:00, 10:05)` includes `10:00` and excludes `10:05`. Stating this prevents boundary double-counting across reports.
 
-## 6. Ví dụ Java 17: kiểm tra thứ tự trong một batch hữu hạn
+## 6. Java 17 Example: Checking Ordering in a Bounded Batch
 
-Mã sau minh họa một lô sự kiện tồn kho đã được nhận sai thứ tự. Nó dùng **Java Collections và Stream API** để nhóm sự kiện theo sản phẩm, phát hiện sequence trùng/xung đột, sắp theo sequence và kiểm tra không thiếu số. Sau đó áp dụng `SET`/`ADD` theo đúng thứ tự.
+The code below simulates a batch of inventory events received out of order. It uses **Java Collections and the Stream API** to group events by product, detect duplicate/conflicting sequences, sort by sequence, and verify no sequence numbers are missing. It then applies `SET`/`ADD` in exact order.
 
-**Hợp đồng của ví dụ:** nguồn bảo đảm sequence **liên tục từ 1 cho từng sản phẩm**, và dữ liệu của batch phải chứa đủ các bản ghi đến sequence cuối cùng được xét. Nếu thiếu một số, chương trình báo lỗi thay vì tự suy đoán. Đây là giả định giảng dạy, không phù hợp mặc định cho mọi nguồn.
+**Example contract:** the source guarantees sequences are **contiguous starting at 1 per product**, and the batch contains all records up to the final sequence considered. If a number is missing, the program throws rather than guessing. This is a teaching assumption, not a universal default for every source.
 
 ~~~java
 import java.time.Duration;
@@ -246,7 +246,7 @@ public class OrderingAndFreshnessDemo {
         int amount
     ) {}
 
-    // Kiểm tra cùng event logic, bỏ qua thời điểm bản ghi được nhận lại.
+    // Check logical event identity, ignoring redelivery timestamp.
     static boolean sameEvent(StockEvent a, StockEvent b) {
         return a.eventId().equals(b.eventId())
             && a.productId().equals(b.productId())
@@ -259,7 +259,7 @@ public class OrderingAndFreshnessDemo {
     public static void main(String[] args) {
         Instant observedAt = Instant.parse("2026-11-01T10:00:10Z");
 
-        // Input xep theo thu tu nhan, khong phai thu tu sequence.
+        // Input ordered by arrival order, not sequence order.
         List<StockEvent> input = List.of(
             new StockEvent("E-1", "PEN", 1,
                 Instant.parse("2026-11-01T10:00:01Z"),
@@ -290,7 +290,7 @@ public class OrderingAndFreshnessDemo {
             String productId = entry.getKey();
             NavigableMap<Long, StockEvent> ordered = new TreeMap<>();
 
-            // Phat hien ban ghi trung va xung dot cung sequence.
+            // Detect duplicate and conflicting records sharing the same sequence.
             for (StockEvent e : entry.getValue()) {
                 if (e.sequence() < 1) {
                     throw new IllegalArgumentException("Invalid sequence");
@@ -302,7 +302,7 @@ public class OrderingAndFreshnessDemo {
                 }
             }
 
-            // Ap dung dung thu tu, khong am tham bo qua sequence bi thieu.
+            // Apply in exact order; never silently skip missing sequences.
             long expectedSequence = 1;
             int stock = 0;
             Instant latestEventTime = Instant.MIN;
@@ -333,14 +333,14 @@ public class OrderingAndFreshnessDemo {
 }
 ~~~
 
-Chạy (Java 17 trở lên):
+Run (Java 17 or newer):
 
 ~~~bash
 javac OrderingAndFreshnessDemo.java
 java OrderingAndFreshnessDemo
 ~~~
 
-Kết quả theo bộ dữ liệu minh họa:
+Output for the illustrative dataset:
 
 ~~~text
 BOOK stock=7 lastSeq=1 eventAge=6s
@@ -348,19 +348,19 @@ PEN stock=22 lastSeq=3 eventAge=7s
 Duplicates: 1
 ~~~
 
-### Giải thích kết quả và giới hạn
+### Explanation of Output and Limitations
 
-- `groupingBy` tạo tập sự kiện theo `productId`; `TreeMap` giữ sequence theo thứ tự tăng dần. BOOK không phải đợi PEN.
-- `putIfAbsent` nhận diện lần gửi lại. Nếu cùng khóa/sequence nhưng nội dung khác, chương trình **ném lỗi xung đột** thay vì chọn tùy tiện.
-- `expectedSequence` yêu cầu các số liên tục từ 1; nếu thiếu sequence 2, batch sẽ báo lỗi. Khi chạy trên dữ liệu lịch sử có checkpoint, giá trị ban đầu phải lấy từ `lastAppliedSequence + 1`, không mặc định 1.
-- `SET` và `ADD` không giao hoán; nhờ áp dụng đúng thứ tự, PEN thành **20 - 3 + 5 = 22**, không bị ảnh hưởng bởi thứ tự nhận.
-- `eventAge` được tính từ `observedAt` giả định đến **event time lớn nhất đã áp dụng**. Đây là **chỉ số tuổi sự kiện minh họa**, không đủ một mình để kết luận pipeline đang chậm: một sản phẩm không phát sinh thay đổi có thể có `eventAge` lớn dù pipeline cập nhật kịp thời.
+- `groupingBy` collects events by `productId`; `TreeMap` maintains ascending sequence order. `BOOK` does not wait for `PEN`.
+- `putIfAbsent` catches redeliveries. If the key/sequence matches with different content, the program **throws a conflict error** rather than picking arbitrarily.
+- `expectedSequence` requires contiguous numbers starting from 1; if sequence 2 is missing, the batch fails. When resuming from historical checkpoints, the initial value must come from `lastAppliedSequence + 1`, not default to 1.
+- `SET` and `ADD` do not commute; applying in exact sequence makes `PEN` equal **20 - 3 + 5 = 22**, independent of arrival order.
+- `eventAge` is measured from an assumed `observedAt` to the **latest applied event time**. This is an **illustrative event-age metric**, insufficient on its own to conclude the pipeline is slow: a product with no activity can have a large `eventAge` even when the pipeline is completely caught up.
 
-**Giới hạn kỹ thuật:** Ví dụ giả định `eventId`, `productId`, `eventTime`, `receivedAt` và `operation` không null; ứng dụng thực cần kiểm tra null, timestamp tương lai, số lượng âm không hợp lệ theo nghiệp vụ, tính nhất quán của nguồn sequence và trường hợp sequence vượt phạm vi số nguyên. `TreeMap` trong bộ nhớ chỉ phục vụ một batch hữu hạn, không thay thế được cơ chế quản lý trạng thái, checkpoint, giới hạn buffer và điều tiết tải của streaming.
+**Technical limitations:** The example assumes `eventId`, `productId`, `eventTime`, `receivedAt`, and `operation` are non-null; production code must validate nulls, future timestamps, business-invalid negative stock, sequence source consistency, and integer overflow. An in-memory `TreeMap` works only for a bounded batch and cannot replace streaming state management, checkpoints, buffer limits, or backpressure.
 
-### 6.1. Streaming phải làm thêm những gì?
+### 6.1. What Else Must Streaming Do?
 
-Với streaming, không thể đợi hết nguồn rồi sắp xếp như ví dụ. Có thể mô tả logic per-key như sau:
+In streaming, you cannot wait for the source to end and sort as above. Per-key logic can be sketched as:
 
 ~~~text
 onEvent(e):
@@ -383,109 +383,109 @@ onGapTimeout(productId):
   requestReplayOrReconciliation(productId)
 ~~~
 
-Đây là **pseudocode**, chưa thể hiện giao dịch bền vững. `applyAtomically` và công bố cần được thiết kế phù hợp với checkpoint, trạng thái và sink để xử lý lại sau lỗi không ghi lặp hay ghi đè phiên bản mới bằng phiên bản cũ. Nếu một nguồn cho phép **gap hợp lệ** hoặc chỉ cam kết tăng đơn điệu, phải thay đổi chính sách kiểm tra tương ứng.
+This is **pseudocode** and does not yet show durable transactions. `applyAtomically` and publication must coordinate with checkpoints, state backends, and sinks so failure recovery neither double-applies nor overwrites newer versions with older ones. If a source permits **valid gaps** or guarantees only monotonic growth, adjust validation rules accordingly.
 
-## 7. Thứ tự và độ mới ảnh hưởng đến thông lượng, độ trễ, tài nguyên ra sao?
+## 7. How Ordering and Freshness Impact Throughput, Latency, and Resources
 
-Trong module DATA_PROCESSING, một hợp đồng xử lý phải cân bằng **tính đúng đắn, độ trễ, thông lượng và tài nguyên**. Đòi hỏi chặt về thứ tự thường kéo theo chi phí:
+In DATA_PROCESSING, a processing contract balances **correctness, latency, throughput, and resources**. Strict ordering rules carry real costs:
 
-| Quyết định | Lợi ích | Chi phí hoặc nguy cơ | Cách kiểm chứng |
+| Decision | Benefit | Cost or risk | How to verify |
 | --- | --- | --- | --- |
-| **Giữ thứ tự per-key** | Đúng trạng thái từng thực thể | Khóa nóng có thể thành nút thắt | Theo dõi tải và độ trễ theo khóa |
-| **Giữ thứ tự toàn cục** | Có một chuỗi xử lý thống nhất | Giảm khả năng song song, tăng đồng bộ | Đo throughput, p95 và contention |
-| **Đệm nhiều sự kiện đến sai thứ tự** | Tăng cơ hội nhận đủ chuỗi | Tốn RAM/đĩa, tăng thời gian chờ | Buffer size, gap age, OOM risk |
-| **Đợi sự kiện trễ lâu hơn** | Tăng tính đầy đủ cửa sổ event time | Công bố kết quả cuối muộn hơn | Window completeness, publish lag |
-| **Phát kết quả tạm sớm** | Dashboard được cập nhật nhanh | Cần bản sửa đổi, downstream phải chịu cập nhật lại | Revision count, eventual correctness |
-| **Tăng số worker / phân vùng** | Tăng thông lượng khi độc lập theo khóa | Thay đổi phân vùng, key skew, state migration | Per-key order, lag, recovery tests |
-| **Retry khi lỗi** | Tăng khả năng hoàn tất | Có thể đến trùng hoặc đến muộn | Idempotency, duplicate rate, sink version |
+| **Per-key ordering** | Correct per-entity state | Hot keys become bottlenecks | Monitor per-key load and latency |
+| **Global ordering** | Single unified processing sequence | Reduces parallelism, increases synchronization | Measure throughput, p95, and contention |
+| **Buffer many out-of-order events** | Higher chance of completing sequences | Consumes RAM/disk, increases wait time | Buffer size, gap age, OOM risk |
+| **Wait longer for late events** | Higher event-time window completeness | Final results published later | Window completeness, publish lag |
+| **Emit provisional results early** | Dashboard updates fast | Requires revisions; downstream must handle updates | Revision count, eventual correctness |
+| **Increase workers / partitions** | Higher throughput for independent keys | Repartitioning, key skew, state migration | Per-key order, lag, recovery tests |
+| **Retry on failure** | Higher completion reliability | Can cause duplicates or late arrivals | Idempotency, duplicate rate, sink version |
 
-### Tình huống 1: ưu tiên đúng tuyệt đối cho trạng thái
+### Scenario 1: Prioritizing Strict State Correctness
 
-Đối với `SET`/`ADD` tồn kho, không thể phát trạng thái “mới nhất” nếu sequence 3 đã đến nhưng sequence 2 còn thiếu, trừ khi nghiệp vụ định nghĩa **đầu ra tạm** và cách hiệu chỉnh. Có thể chọn hiển thị **tồn kho đã xác nhận tới seq 1** cùng cờ `INCOMPLETE`, thay vì phát sai giá trị seq 3.
+For inventory `SET`/`ADD`, you cannot publish the “latest” state when sequence 3 arrives while sequence 2 is missing, unless the business defines **provisional outputs** and correction workflows. You may choose to display **stock confirmed through seq 1** with an `INCOMPLETE` flag rather than publishing an incorrect seq 3 value.
 
-### Tình huống 2: ưu tiên cập nhật dashboard sớm
+### Scenario 2: Prioritizing Early Dashboard Updates
 
-Một dashboard theo dõi số sự kiện mỗi phút có thể hiển thị **ước tính/tạm thời** và sau đó cập nhật khi sự kiện đến muộn, nếu người dùng chấp nhận tính chất đó. Báo cáo kế toán đã chốt kỳ thường cần quy trình điều chỉnh hoặc tái tính chính thức, không thể âm thầm thay con số cũ.
+An operational dashboard tracking events per minute may show **estimated/provisional** counts and update as late events arrive, if consumers accept that behavior. Closed-period accounting reports typically require formal adjustments or restatements rather than silently mutating old numbers.
 
-### Tình huống 3: khóa nóng làm tăng lag
+### Scenario 3: Hot Keys Increasing Lag
 
-Nếu 80% sự kiện thuộc một `productId`, tăng số worker không giúp nhiều khi mọi cập nhật của khóa này phải áp dụng tuần tự. Cần đo tải theo khóa, tối ưu phép toán hoặc xem lại mô hình dữ liệu/trạng thái, chứ không chỉ tăng số máy. Thay đổi phân vùng vẫn phải duy trì cùng một chuỗi thứ tự nghiệp vụ.
+If 80% of events belong to one `productId`, adding more workers helps little when every update for that key must apply sequentially. Measure per-key load, optimize operations, or revisit the data/state model rather than merely adding machines. Repartitioning must preserve the exact same business sequence.
 
-## 8. Mẫu hợp đồng xử lý có thể sử dụng trong thiết kế
+## 8. Processing Contract Template for Design
 
-Một hợp đồng tốt ghi các điều khoản thành thông tin **có thể kiểm tra**, thay vì dùng từ mơ hồ như “đúng thứ tự” hoặc “gần thời gian thực”.
+A strong contract turns vague phrases like “in order” or “near real-time” into **testable** terms.
 
-| Nhóm | Điều cần điền | Ví dụ cho luồng tồn kho |
+| Group | What to specify | Inventory stream example |
 | --- | --- | --- |
-| **Nguồn và schema** | Chủ thể phát, trường bắt buộc, phiên bản schema | `eventId`, `productId`, `sequence`, `eventTime`, `operation`, `amount` |
-| **Quy tắc thứ tự** | Khóa, phạm vi, nguồn cấp sequence, độ liên tục | Per-`productId`; sequence liên tục từ điểm checkpoint |
-| **Sự kiện trùng** | Khóa idempotency và xung đột nội dung | Cùng `productId+sequence` và payload: replay; khác payload: conflict |
-| **Sự kiện đến sai thứ tự** | Đệm bao lâu, giới hạn bao nhiêu, xử lý khi quá hạn | Giữ trong buffer có hạn mức, đánh dấu `INCOMPLETE`, yêu cầu replay |
-| **Dữ liệu đến muộn** | Event time, cửa sổ, watermark, chính sách sửa đổi | Event time theo UTC; bản ghi trễ được tái tính theo chính sách |
-| **Ngữ nghĩa công bố** | Sink ghi phiên bản nào, cập nhật tạm hay final | Kết quả mang `lastAppliedSequence`, ngăn bản cũ ghi đè |
-| **Freshness SLO** | Mốc đo, phân vị, ngưỡng, cửa sổ báo cáo | p95 ingest-to-publish ≤ 2s cho chuỗi đủ điều kiện |
-| **Ngoại lệ và sức khỏe** | Cách đo và báo khi gap, idle, lỗi, retry | `gapAge`, `sourceLag`, `retryCount`, `lastSuccessfulCommit` |
-| **Phục hồi** | Checkpoint, replay, xử lý lỗi sink | Tái phát không cộng lại kết quả |
-| **Kiểm chứng** | Tập tình huống và bất biến | Trùng, đảo thứ tự, thiếu số, conflict, late, restart |
+| **Source & schema** | Producer, required fields, schema version | `eventId`, `productId`, `sequence`, `eventTime`, `operation`, `amount` |
+| **Ordering rules** | Key, scope, sequence issuer, contiguity | Per-`productId`; contiguous sequence from checkpoint |
+| **Duplicates** | Idempotency key and payload conflict handling | Same `productId+sequence` and payload: replay; different payload: conflict |
+| **Out-of-order events** | Buffer duration, capacity limit, timeout behavior | Bounded buffer, mark `INCOMPLETE`, request replay |
+| **Late data** | Event time, windows, watermarks, correction policy | UTC event time; late records recomputed per policy |
+| **Publication semantics** | Which version sink writes, provisional vs. final | Output carries `lastAppliedSequence`; prevents older overwrites |
+| **Freshness SLO** | Start/end markers, percentile, threshold, window | p95 ingest-to-publish ≤ 2s for complete sequences |
+| **Exceptions & health** | How gaps, idleness, errors, retries are measured | `gapAge`, `sourceLag`, `retryCount`, `lastSuccessfulCommit` |
+| **Recovery** | Checkpoints, replay, sink failure handling | Replay does not double-apply results |
+| **Verification** | Test scenarios and invariants | Duplicates, reordered, gaps, conflicts, late, restarts |
 
-Những con số ngưỡng nên được quyết định theo **nhu cầu nghiệp vụ, giới hạn nguồn và kết quả đo**; hợp đồng mẫu không tự đảm bảo chúng khả thi trong mọi môi trường.
+Threshold numbers should reflect **business needs, source limits, and measured benchmarks**; a sample contract does not guarantee feasibility in every environment.
 
-### Checklist kiểm chứng khi triển khai
+### Implementation Verification Checklist
 
-1. **Đảo thứ tự:** phát sequence 1, 3, 2; kết quả sau cùng phải giống khi phát 1, 2, 3.
-2. **Phát lại:** gửi lại cùng sequence/payload; trạng thái và tổng hợp chỉ chịu tác động một lần.
-3. **Xung đột:** cùng khóa/sequence nhưng payload khác; pipeline không âm thầm chọn bản ghi bất kỳ.
-4. **Thiếu số:** phát 1, 3 mà không có 2; trạng thái phải được đánh dấu chưa hoàn tất, có cảnh báo và giới hạn bộ đệm.
-5. **Nhiều khóa:** hai khóa được xử lý song song mà vẫn đúng thứ tự của từng khóa.
-6. **Dữ liệu muộn:** sự kiện 10:04 đến lúc 10:08 được đặt đúng cửa sổ và áp dụng đúng chính sách update/final.
-7. **Khởi động lại:** khi retry sau checkpoint/sink commit, kết quả không bị nhân đôi hoặc ghi đè lùi phiên bản.
-8. **Độ mới:** đo p50/p95/p99 theo đúng ranh giới; khi nguồn yên lặng phải phân biệt idle với backlog.
-9. **Tải lớn:** đo queue, gap age, consumer lag, RAM/state size và thông lượng trong tải duy trì.
-10. **Đối soát:** kiểm tra số nhận = hợp lệ duy nhất + trùng + lỗi theo từng phạm vi và định nghĩa không chồng lấn.
+1. **Out-of-order:** emit sequences 1, 3, 2; final state must match emitting 1, 2, 3.
+2. **Replay:** resend same sequence/payload; state and aggregates reflect it exactly once.
+3. **Conflict:** same key/sequence with different payload; pipeline does not silently pick one.
+4. **Missing sequence:** emit 1, 3 without 2; state is marked incomplete with alert and bounded buffer.
+5. **Multiple keys:** two keys run in parallel while each preserves its own order.
+6. **Late data:** event at 10:04 arriving at 10:08 lands in the right window and follows update/final policy.
+7. **Restart:** retrying after checkpoint/sink commit neither duplicates nor regresses versions.
+8. **Freshness:** measure p50/p95/p99 across exact boundaries; distinguish idle sources from backlogs.
+9. **High load:** track queue depth, gap age, consumer lag, RAM/state size, and throughput under sustained load.
+10. **Reconciliation:** verify `received = unique valid + duplicates + errors` per non-overlapping scope and definition.
 
-## 9. Những hiểu nhầm thường gặp
+## 9. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Statement | Accurate understanding |
 | --- | --- |
-| “Sự kiện có timestamp sớm luôn phải xử lý trước.” | Cần quy tắc nghiệp vụ; timestamp có thể trùng, lệch đồng hồ hoặc chỉ là thời gian nhận. |
-| “Nguồn gửi đúng thứ tự nên consumer luôn nhận đúng thứ tự.” | Mạng, retry, phân vùng, nhiều consumer và tái xử lý có thể làm thay đổi thứ tự quan sát. |
-| “Đã giữ thứ tự mỗi partition thì toàn bộ hệ thống có global order.” | Không có suy luận thứ tự giữa các partition nếu chưa có cơ chế bổ sung. |
-| “Cộng tổng giao hoán nên có thể bỏ qua mọi thứ tự.” | Trùng, thiếu, join theo thời gian, kiểm tra trạng thái trung gian vẫn ảnh hưởng kết quả. |
-| “Watermark đảm bảo không bao giờ còn sự kiện cũ.” | Watermark là tiến độ xử lý theo một chính sách; sự kiện cực muộn vẫn có thể tồn tại. |
-| “Không có cập nhật trong 10 phút nghĩa là pipeline bị trễ.” | Nguồn có thể không phát sinh sự kiện; cần heartbeat hoặc nguồn high-water mark. |
-| “Cứ tăng bộ đệm là có thể giữ đúng thứ tự.” | Bản ghi thiếu vĩnh viễn làm đệm tăng không giới hạn; phải có chính sách quá hạn. |
-| “p95 dưới 2 giây nghĩa là mọi sự kiện dưới 2 giây.” | Khoảng 5% quan sát có thể vượt ngưỡng; cần đo thêm đuôi dài và ngoại lệ. |
-| “Đã deduplicate trong RAM thì retry sau restart an toàn.” | Khôi phục phải bảo đảm trạng thái và sink nhất quán hoặc thực hiện ghi idempotent. |
-| “Độ mới chỉ là `now - max(eventTime)`.” | Cần xét nguồn yên lặng, đồng hồ, dữ liệu thiếu và độ chậm so với tiến độ nguồn. |
+| “Events with earlier timestamps must always process first.” | Depends on business rules; timestamps can collide, suffer clock skew, or reflect ingestion time. |
+| “The source emits in order so the consumer always receives in order.” | Networks, retries, partitioning, multiple consumers, and reprocessing can alter observed order. |
+| “Per-partition ordering gives the whole system global order.” | No cross-partition ordering can be inferred without extra coordination. |
+| “Addition commutes so all ordering can be ignored.” | Duplicates, gaps, temporal joins, and intermediate state checks still affect results. |
+| “Watermarks guarantee no older events will ever arrive.” | Watermarks track policy-based progress; extremely late events can still appear. |
+| “No updates for 10 minutes means the pipeline is lagging.” | The source may be idle; use heartbeats or source high-water marks. |
+| “Just increase buffer size to preserve exact order.” | Permanently lost records grow buffers endlessly; an expiration policy is mandatory. |
+| “p95 under 2 seconds means every event finishes under 2 seconds.” | Up to 5% of observations can exceed the threshold; monitor tail latency and exceptions too. |
+| “In-RAM deduplication makes restart retries safe.” | Recovery requires consistent state and sink commits or idempotent writes. |
+| “Freshness is simply `now - max(eventTime)`.” | Must account for idle sources, clock skew, missing data, and lag behind source progress. |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-### Câu hỏi
+### Questions
 
-1. Nguồn phát `SET(50)` ở sequence 21 và `ADD(-5)` ở sequence 22 cho cùng sản phẩm, nhưng `ADD` đến trước. Trạng thái đúng sau khi xử lý cả hai là bao nhiêu? Vì sao?
-2. Một đơn hàng A có sequence 4 đang chờ sequence 3, còn đơn hàng B vừa nhận sequence 8 đầy đủ. Có cần chặn B chờ A không nếu hợp đồng chỉ yêu cầu per-order ordering?
-3. Pipeline đã công bố trạng thái `lastAppliedSequence=10`, nguồn báo `sourceLatestSequence=14`. Sequence lag là bao nhiêu? Có thể kết luận chính xác bao nhiêu bản ghi đang đợi chỉ từ số này không?
-4. Sự kiện xảy ra 10:04, đến lúc 10:08; báo cáo dùng cửa sổ event time [10:00, 10:05). Sự kiện thuộc cửa sổ nào và cần làm rõ chính sách gì nếu cửa sổ đã công bố?
-5. Dashboard không có cập nhật mới 15 phút. Những chỉ số nào giúp phân biệt nguồn yên lặng với pipeline đang kẹt?
-6. Tại sao một hợp đồng vừa đòi áp dụng đủ sequence không bao giờ bỏ qua, vừa đòi mọi cập nhật được công bố trong 1 giây bất kể nguồn có gửi thiếu sequence, có thể không khả thi?
-7. Nếu tăng parallelism khiến thông lượng tăng nhưng trạng thái đôi khi bị ghi đè bởi bản cũ, cần sửa gì ngoài việc đo lại CPU và throughput?
+1. A source emits `SET(50)` at sequence 21 and `ADD(-5)` at sequence 22 for the same product, but `ADD` arrives first. What is the correct final state after both are processed, and why?
+2. Order A's sequence 4 is waiting for sequence 3, while Order B just received sequence 8 cleanly. Should B be blocked waiting for A if the contract only mandates per-order ordering?
+3. The pipeline published `lastAppliedSequence=10`, and the source reports `sourceLatestSequence=14`. What is the sequence lag? Can you deduce the exact number of queued records from this number alone?
+4. An event occurs at 10:04 and arrives at 10:08; the report uses `[10:00, 10:05)` event-time windows. Which window does it belong to, and what policy must be clarified if the window was already published?
+5. A dashboard has shown no new updates for 15 minutes. Which metrics help distinguish an idle source from a stalled pipeline?
+6. Why might a contract demanding both zero skipped sequences ever and 1-second publication for every event regardless of source drops be infeasible?
+7. If increasing parallelism raises throughput yet state is occasionally overwritten by stale versions, what must be fixed beyond measuring CPU and throughput?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **45**: phải áp dụng `SET(50)` trước `ADD(-5)` theo sequence. Nếu xử lý theo thứ tự đến, trạng thái cuối có thể thành 50 và sai.
-2. **Không.** Các khóa khác nhau có thể xử lý độc lập nếu hợp đồng không quy định phụ thuộc toàn cục.
-3. **4 bước sequence**. Không nhất thiết bằng số bản ghi hàng đợi vì có thể có sequence thiếu, trùng hoặc bản ghi chưa được nguồn giao đến.
-4. Thuộc **[10:00, 10:05)**. Cần quy định allowed lateness, bản sửa đổi/upsert, thời điểm chốt và xử lý sự kiện quá muộn.
-5. Quan sát heartbeat/source activity, high-water mark hoặc offset, arrival/completed rate, queue/consumer lag, gap age, checkpoint và last successful commit.
-6. Nếu một sequence thiếu không bao giờ đến, pipeline không có đủ dữ liệu để áp dụng đúng thứ tự nhưng cũng không thể bảo đảm deadline cho mọi sự kiện đến sau; cần giới hạn/ngoại lệ hoặc cam kết từ nguồn.
-7. Bảo đảm xử lý per-key nhất quán, gắn phiên bản cho đầu ra và ngăn ghi đè phiên bản lùi; kiểm tra tương quan checkpoint, retry, phân vùng và quy tắc idempotency.
+1. **45**: `SET(50)` must apply before `ADD(-5)` by sequence. Processing in arrival order could leave the final state erroneously at 50.
+2. **No.** Different keys process independently unless the contract declares global dependencies.
+3. **4 sequence steps**. Not necessarily equal to queued record count, since gaps, duplicates, or undelivered records may exist.
+4. Belongs to **[10:00, 10:05)**. Clarify allowed lateness, revisions/upserts, cutoff time, and handling of excessively late events.
+5. Check source heartbeats/activity, high-water mark or offsets, arrival/completion rates, queue/consumer lag, gap age, checkpoints, and last successful commit.
+6. If a missing sequence never arrives, the pipeline lacks data to advance in order yet cannot meet deadlines for subsequent events; bounded wait/exception handling or source guarantees are needed.
+7. Ensure consistent per-key processing, versioned outputs, and guards against stale overwrites; audit checkpoints, retries, partitioning, and idempotency rules.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Thứ tự phải có phạm vi và tiêu chí rõ ràng:** theo khóa, theo phân vùng, toàn cục hay theo quan hệ phụ thuộc; event time không tự thay thế sequence nghiệp vụ.
-- **Sự kiện đến sai thứ tự, trùng hoặc thiếu** đòi hỏi chính sách riêng; không được tự bỏ qua khoảng trống hoặc chọn bản ghi xung đột một cách tùy tiện.
-- **Freshness là một hợp đồng đo lường:** phải nêu điểm bắt đầu/kết thúc, ngưỡng, phân vị, điều kiện tải, trạng thái nguồn và cách báo ngoại lệ.
-- **Watermark/window** giải quyết tiến độ event time và cửa sổ; **sequence/version** thường phục vụ cập nhật trạng thái đúng thứ tự. Hai cơ chế giải quyết hai mục tiêu khác nhau.
-- **Độ mới, tính đúng đắn, độ trễ, thông lượng và tài nguyên liên quan chặt chẽ:** chờ dữ liệu thiếu giúp giữ đúng đắn nhưng làm tăng lag; đệm/tái xử lý tốn tài nguyên; xử lý song song phải giữ được các ràng buộc theo khóa.
+- **Ordering needs explicit scope and criteria:** per-key, per-partition, global, or dependency-based; event time does not automatically substitute for business sequences.
+- **Out-of-order, duplicate, and missing events** require explicit policies; never silently skip gaps or pick arbitrarily among conflicts.
+- **Freshness is a measurable contract:** state start/end markers, thresholds, percentiles, load conditions, source state, and exception reporting.
+- **Watermarks/windows** govern event-time progress and windowing; **sequences/versions** typically govern ordered state updates. The two mechanisms solve different problems.
+- **Freshness, correctness, latency, throughput, and resources are tightly coupled:** waiting for missing data protects correctness but increases lag; buffering/reprocessing consumes resources; parallelism must still respect per-key constraints.
 
-Trong **DATA_PROCESSING**, trước khi hiện thực pipeline **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** bằng **Java Collections và Stream API** hoặc triển khai **batch, streaming, xử lý phân tán**, hãy viết rõ **“Dữ liệu phải đúng theo thứ tự nào?”**, **“Kết quả phải mới tới mức nào?”** và **“Khi không thể đồng thời thỏa cả hai, hệ thống phải báo và xử lý ra sao?”**.
+In **DATA_PROCESSING**, before implementing **normalization, filtering, transformation, joining, grouping, and aggregation** pipelines with **Java Collections and the Stream API** or deploying **batch, streaming, or distributed processing**, clearly state **“In what order must data be right?”**, **“How fresh must results be?”**, and **“When both cannot hold simultaneously, how must the system report and handle it?”**.

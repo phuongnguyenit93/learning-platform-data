@@ -1,31 +1,31 @@
-# Phân biệt lệnh, sự kiện và thông điệp phản hồi trong RabbitMQ
+# Distinguishing Commands, Events, and Reply Messages in RabbitMQ
 
-## 1. Vì sao cần phân biệt?
+## 1. Why Distinguish Them?
 
-Khi xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ, ta thường gặp ba câu nói có vẻ giống nhau:
+When building asynchronous messaging systems with RabbitMQ, we often encounter three sentences that sound similar:
 
-- **Lệnh (command):** “Hãy giữ 2 sản phẩm cho đơn hàng O-102.”
-- **Sự kiện (event):** “Đơn hàng O-102 đã được tạo.”
-- **Thông điệp phản hồi (reply/response):** “Yêu cầu kiểm tra tồn kho của O-102 đã trả về kết quả `AVAILABLE`.”
+- **Command:** "Reserve 2 items for order O-102."
+- **Event:** "Order O-102 has been created."
+- **Reply/Response:** "Inventory check request for O-102 returned `AVAILABLE`."
 
-Cả ba đều có thể được biểu diễn bằng một AMQP message và chuyển qua exchange, queue, binding. **RabbitMQ không tự phân loại message thành command, event hay reply.** Sự khác biệt đến từ *ý định nghiệp vụ, hợp đồng dữ liệu, phía nhận và cách xử lý*, chứ không phải từ một loại queue hay một trường bắt buộc riêng của broker.
+All three can be represented as an AMQP message and sent through exchanges, queues, and bindings. **RabbitMQ does not automatically classify messages into commands, events, or replies.** The difference comes from *business intent, data contract, receiver, and handling*, rather than from a special queue type or a broker-enforced field.
 
-Nhận diện đúng ba loại thông điệp giúp thiết kế rõ trách nhiệm giữa các dịch vụ, chọn routing phù hợp, xác định ai cần xử lý, biết khi nào cần chờ kết quả và tránh xử lý trùng khi RabbitMQ giao lại message.
+Recognizing these three message types properly clarifies responsibilities across services, guides routing choices, determines who needs to process what, establishes when a result must be awaited, and prevents duplicate side effects when RabbitMQ redelivers messages.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận ra command, event và reply từ câu diễn đạt cùng ngữ cảnh nghiệp vụ.
-2. Giải thích ai là người nhận có trách nhiệm với từng loại message.
-3. Chọn mô hình exchange–queue–binding hợp lý để gửi lệnh, phát sự kiện và trả lời request.
-4. Minh họa cả ba loại bằng Java/Spring AMQP.
-5. Phân biệt phản hồi nghiệp vụ với publisher confirm và consumer acknowledgement.
-6. Xử lý các tình huống thường gặp: message trùng, thiếu reply, timeout, retry và nhiều subscriber.
+1. Identify commands, events, and replies from phrasing in the same business context.
+2. Explain who the responsible receiver is for each message type.
+3. Choose an appropriate exchange–queue–binding model for sending commands, publishing events, and replying to requests.
+4. Illustrate all three types using Java/Spring AMQP.
+5. Distinguish business replies from publisher confirms and consumer acknowledgements.
+6. Handle common scenarios: duplicate messages, missing replies, timeouts, retries, and multiple subscribers.
 
-## 2. Nhắc lại cách RabbitMQ chuyển message
+## 2. Recap: How RabbitMQ Transfers Messages
 
-Trong AMQP 0-9-1, publisher thường gửi message đến **exchange** cùng **routing key**; exchange dựa vào các **binding** để định tuyến đến một hoặc nhiều **queue**. Consumer nhận message từ queue và xử lý. Với mô hình dùng exchange mặc định, publisher cũng có thể gửi trực tiếp theo tên queue qua routing key.
+In AMQP 0-9-1, a publisher typically sends a message to an **exchange** along with a **routing key**; the exchange uses **bindings** to route to one or more **queues**. Consumers receive messages from queues and process them. With the default exchange model, a publisher can also send directly by queue name via the routing key.
 
 ~~~text
 Publisher ──(message + routing key)──> Exchange
@@ -37,41 +37,41 @@ Publisher ──(message + routing key)──> Exchange
                                       Consumer
 ~~~
 
-Ba exchange thường gặp:
+Three common exchanges:
 
-| Exchange | Cách định tuyến | Ví dụ sử dụng |
+| Exchange | How It Routes | Usage Example |
 | --- | --- | --- |
-| `direct` | Routing key phải khớp binding key | Gửi yêu cầu đến queue của dịch vụ tồn kho |
-| `topic` | Routing key khớp mẫu như `order.*` hoặc `order.#` | Chia sẻ sự kiện cho các dịch vụ quan tâm |
-| `fanout` | Phát đến tất cả queue được bind, bỏ qua routing key | Phát thông báo cho nhiều nhóm độc lập |
+| `direct` | Routing key must match binding key | Send request to the inventory service's queue |
+| `topic` | Routing key matches patterns like `order.*` or `order.#` | Share events with interested services |
+| `fanout` | Broadcast to all bound queues, ignoring routing key | Broadcast notifications to multiple independent groups |
 
-**Lưu ý:** Exchange không phải nơi các consumer thường trực tiếp lấy message; consumer đọc từ **queue**. Hai consumer cùng đọc *một queue* thường chia nhau các lượt giao message (competing consumers). Nếu **hai dịch vụ đều phải nhận mỗi sự kiện**, mỗi dịch vụ cần một queue riêng được bind đến exchange phát sự kiện.
+**Note:** Exchanges are not where consumers normally fetch messages directly; consumers read from **queues**. Two consumers reading from *one queue* typically split message deliveries (competing consumers). If **two services must both receive every event**, each service needs its own queue bound to the event-publishing exchange.
 
-## 3. So sánh nhanh ba loại thông điệp
+## 3. Quick Comparison of the Three Message Types
 
-| Tiêu chí | Command (lệnh) | Event (sự kiện) | Reply/Response (phản hồi) |
+| Criterion | Command | Event | Reply/Response |
 | --- | --- | --- | --- |
-| Ý nghĩa | Yêu cầu một hành động **chưa thực hiện** | Thông báo một việc **đã xảy ra** | Trả kết quả cho **một yêu cầu trước đó** |
-| Cách đặt tên | Động từ mệnh lệnh: `ReserveInventory`, `CreateInvoice` | Sự thật ở quá khứ: `OrderPlaced`, `InventoryReserved` | Tên/kết quả yêu cầu: `InventoryLookupResult` |
-| Ai phát? | Bên cần người khác thực hiện việc | Bên sở hữu sự thật nghiệp vụ | Bên xử lý request |
-| Ai nhận? | Một **vai trò xử lý logic** chịu trách nhiệm; có thể có nhiều instance dùng chung queue | Không hoặc nhiều subscriber quan tâm; mỗi subscriber độc lập có queue riêng | Bên gửi request tương ứng |
-| Kỳ vọng | Công việc được xử lý hoặc báo thất bại theo hợp đồng | Subscriber tự phản ứng nếu cần; publisher không yêu cầu họ trả lời | Có thể đối chiếu với request nhờ `correlationId` |
-| Kiểu kết nối | Thường gửi một chiều, có thể có kết quả bất đồng bộ | Phát thông tin một chiều, thường hỗ trợ mở rộng subscriber | Request/reply; có timeout và đôi khi phải chờ |
-| Rủi ro điển hình | Thực hiện lặp khi retry, lệnh không có nơi xử lý | Subscriber bỏ sót hoặc xử lý sự kiện hai lần | Reply đến muộn, mất reply, timeout, nhầm reply giữa các request |
+| Meaning | Requests an action **not yet performed** | Announces something **that has happened** | Returns a result for **a prior request** |
+| Naming convention | Imperative verb: `ReserveInventory`, `CreateInvoice` | Past-tense fact: `OrderPlaced`, `InventoryReserved` | Request outcome name: `InventoryLookupResult` |
+| Who emits it? | Party needing another party to do work | Owner of the business fact | Party handling the request |
+| Who receives it? | One responsible **logical processing role**; may have multiple instances sharing a queue | Zero or more interested subscribers; each independent subscriber has its own queue | The party that sent the corresponding request |
+| Expectation | Work is executed or failure reported per contract | Subscribers react on their own if needed; publisher does not require them to reply | Can be matched to the request via `correlationId` |
+| Connection style | Often one-way, optionally with asynchronous outcome | One-way broadcast, usually supporting adding subscribers | Request/reply; has timeout and sometimes blocking wait |
+| Typical risks | Duplicate execution on retry, unhandled command | Subscriber misses or processes event twice | Late reply, lost reply, timeout, mismatched reply across requests |
 
-Một quy tắc đọc nhanh:
+A quick reading rule:
 
-- **“Hãy làm X”** → thường là *command*.
-- **“X đã xảy ra”** → thường là *event*.
-- **“Đây là kết quả cho yêu cầu Y”** → thường là *reply*.
+- **"Do X"** → usually a *command*.
+- **"X happened"** → usually an *event*.
+- **"Here is the result for request Y"** → usually a *reply*.
 
-Tên message gợi ý ý nghĩa nhưng **không đủ để xác định ngữ nghĩa**. Ví dụ, `PaymentCompleted` có thể là event hợp lệ; nếu producer gửi `PaymentCompleted` để *ra lệnh* cho dịch vụ thanh toán thực hiện giao dịch, cách đặt tên đang gây hiểu lầm.
+Message names suggest intent **but are not enough to define semantics**. For instance, `PaymentCompleted` can be a valid event; if a producer sends `PaymentCompleted` to *command* the payment service to execute a transaction, the naming is misleading.
 
-## 4. Command — yêu cầu một bên thực hiện hành động
+## 4. Command — Requesting a Party to Perform an Action
 
-### 4.1. Bản chất và chủ thể chịu trách nhiệm
+### 4.1. Nature and Responsible Party
 
-Giả sử `Order Service` cần dịch vụ kho giữ hàng cho đơn O-102. Nó gửi command `ReserveInventory` có thể chứa:
+Suppose `Order Service` needs the inventory service to reserve stock for order O-102. It sends a `ReserveInventory` command that might contain:
 
 ~~~json
 {
@@ -84,20 +84,20 @@ Giả sử `Order Service` cần dịch vụ kho giữ hàng cho đơn O-102. N�
 }
 ~~~
 
-Trong ví dụ này, **Inventory Service** là bên có trách nhiệm xử lý. Hệ thống có thể chạy nhiều instance Inventory Service cùng đọc queue `inventory.reserve` để tăng công suất; mỗi lần giao message từ queue sẽ chỉ được giao cho một consumer tại một thời điểm, dù RabbitMQ vẫn có thể giao lại khi chưa được acknowledgement.
+In this example, **Inventory Service** is responsible for handling it. The system can run multiple Inventory Service instances all reading queue `inventory.reserve` to increase throughput; each delivery from the queue goes to only one consumer at a time, though RabbitMQ can still redeliver it if unacknowledged.
 
-Command thường mô tả *điều cần làm*, nên các câu hỏi cần trả lời là:
+A command usually describes *what needs to be done*, so the questions to answer are:
 
-- Dịch vụ nào có quyền và trách nhiệm thực thi?
-- Nếu lệnh được gửi lại hoặc RabbitMQ giao lại, hành động có an toàn không?
-- Người gửi cần biết “đã nhận yêu cầu”, “đã xử lý xong” hay chỉ biết kết quả cuối ở bước khác?
-- Thất bại do dữ liệu nghiệp vụ (`OUT_OF_STOCK`) khác gì lỗi tạm thời (mất kết nối cơ sở dữ liệu)?
+- Which service has the authority and responsibility to execute it?
+- If the command is resent or RabbitMQ redelivers it, is the action safe?
+- Does the sender need to know "request accepted", "processing finished", or only learn the final outcome in another step?
+- How do business-data rejections (`OUT_OF_STOCK`) differ from transient failures (database connection lost)?
 
-**Một command không mặc định đảm bảo thành công.** Ví dụ `ReserveInventory` có thể bị từ chối do hết hàng. Handler có thể phát `InventoryReservationRejected` như một event, trả response thất bại, hoặc dùng cơ chế kết quả khác đã được thống nhất.
+**A command does not guarantee success by default.** For example, `ReserveInventory` can be rejected due to insufficient stock. The handler might emit `InventoryReservationRejected` as an event, return a failure response, or use another agreed outcome mechanism.
 
-### 4.2. Routing thường dùng
+### 4.2. Common Routing
 
-Một thiết kế đơn giản:
+A simple design:
 
 ~~~text
 Order Service
@@ -110,24 +110,24 @@ Direct exchange: app.direct
 Queue: inventory.reserve
     │
     ├── Inventory instance 1
-    └── Inventory instance 2     (cùng một nhóm xử lý logic)
+    └── Inventory instance 2     (same logical processing group)
 ~~~
 
-Dùng `direct` exchange thường dễ hiểu vì command hướng đến một khả năng cụ thể. Tuy nhiên, RabbitMQ không bắt buộc command phải dùng `direct`; topology cụ thể có thể khác miễn là hợp đồng rõ ràng.
+Using a `direct` exchange is usually easy to follow because a command targets a specific capability. However, RabbitMQ does not require commands to use `direct`; the concrete topology can vary as long as the contract is clear.
 
-**Tránh broadcast một command có tác động phụ** đến nhiều queue độc lập nếu chủ đích chỉ là thực hiện hành động một lần. Ví dụ fanout `ChargeCreditCard` cho ba dịch vụ có thể dẫn đến ba lần thu tiền.
+**Avoid broadcasting a command with side effects** to multiple independent queues if the intent is to execute the action once. For instance, fanning out `ChargeCreditCard` to three services could result in charging three times.
 
-### 4.3. Cần chống trùng lặp
+### 4.3. Preventing Duplicates
 
-RabbitMQ có thể giao lại một command chưa được consumer xác nhận xử lý. Vì vậy, command có tác động như trừ tiền, giữ hàng, xuất hóa đơn cần **idempotency**: xử lý lặp cùng một yêu cầu không gây thêm tác động.
+RabbitMQ can redeliver a command that has not been acknowledged by a consumer. Therefore, commands with side effects such as deducting funds, reserving stock, or issuing invoices require **idempotency**: repeatedly processing the same request produces no extra side effects.
 
-Một cách phổ biến là sử dụng `messageId` hoặc `idempotencyKey` ổn định, lưu dấu yêu cầu đã xử lý trong cơ sở dữ liệu của consumer và phối hợp việc lưu dấu với thao tác nghiệp vụ trong một transaction. Không nên dựa vào việc consumer “chắc chỉ nhận một lần”.
+A common approach is using a stable `messageId` or `idempotencyKey`, recording processed requests in the consumer's database, and coordinating that marker with the business operation inside a single transaction. Never rely on assuming the consumer will "probably only receive it once."
 
-## 5. Event — thông báo một sự thật đã xảy ra
+## 5. Event — Announcing a Fact That Has Happened
 
-### 5.1. Bản chất và tính mở rộng
+### 5.1. Nature and Extensibility
 
-Sau khi Order Service lưu đơn hàng thành công, nó có thể phát `OrderPlaced`:
+After Order Service successfully saves an order, it can emit `OrderPlaced`:
 
 ~~~json
 {
@@ -141,7 +141,7 @@ Sau khi Order Service lưu đơn hàng thành công, nó có thể phát `OrderP
 }
 ~~~
 
-Đây là **sự thật đã xảy ra**; publisher không chỉ đạo subscriber phải làm việc cụ thể nào. Billing Service có thể tạo hóa đơn, Notification Service có thể gửi email, Analytics Service có thể cập nhật dashboard. Các subscriber có thể được thêm sau mà không phải sửa luồng tạo đơn hàng, miễn là hợp đồng sự kiện đủ ổn định.
+This is **a fact that has happened**; the publisher does not dictate what specific work subscribers must perform. Billing Service can create an invoice, Notification Service can send an email, and Analytics Service can update dashboards. New subscribers can be added later without modifying the order-creation flow, provided the event contract stays stable enough.
 
 ~~~text
 Order Service
@@ -154,42 +154,42 @@ Topic exchange: domain.events
     └── binding: order.#      ──> analytics.orders     ──> Analytics Service
 ~~~
 
-Ba queue nhận **ba bản phân phối độc lập** của sự kiện. Nếu Billing Service mở thêm một instance và cả hai instance cùng đọc queue `billing.order.placed`, chúng **chia việc** trong queue đó; đó không phải hai subscriber độc lập cùng xử lý mọi sự kiện.
+Three queues receive **three independent deliveries** of the event. If Billing Service starts a second instance and both instances read from `billing.order.placed`, they **split work** within that queue; they are not two independent subscribers each processing every event.
 
-### 5.2. Event không phải lời mời gọi xử lý bắt buộc
+### 5.2. An Event Is Not a Mandatory Processing Call
 
-Một subscriber có thể bỏ qua một loại event, xử lý theo nghiệp vụ riêng hoặc tạm ngừng hoạt động. Publisher không nên chờ đồng bộ cho đến khi tất cả subscriber hoàn tất mới xem một event là “đã xảy ra”.
+A subscriber may ignore an event type, handle it per its own business rules, or go offline temporarily. The publisher should not wait synchronously until all subscribers finish before considering an event "to have happened."
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `OrderPlaced`: đơn hàng đã được tạo, là event.
-- `SendOrderConfirmationEmail`: yêu cầu hệ thống email gửi xác nhận, là command.
-- `OrderConfirmationEmailSent`: email đã được gửi, là event.
-- `SendEmailResult` trả trực tiếp cho request gốc: reply.
+- `OrderPlaced`: the order has been created — an event.
+- `SendOrderConfirmationEmail`: request the email system to send a confirmation — a command.
+- `OrderConfirmationEmailSent`: the email has been sent — an event.
+- `SendEmailResult` returned directly to the original request — a reply.
 
-Một event đôi khi có tên giống kết quả của command, chẳng hạn `InventoryReserved` sau `ReserveInventory`. **Nó vẫn là event** nếu thông báo một trạng thái đã xảy ra cho các bên quan tâm, không phải một reply chỉ dành riêng cho người yêu cầu.
+An event can sometimes be named similarly to the outcome of a command, such as `InventoryReserved` following `ReserveInventory`. **It is still an event** if it announces a state that occurred to interested parties, rather than being a reply meant exclusively for the requester.
 
-### 5.3. Hợp đồng sự kiện
+### 5.3. Event Contract
 
-Event nên mang đủ dữ liệu cho subscriber hiểu ngữ cảnh, nhưng tránh chia sẻ thông tin nhạy cảm hoặc nội bộ không cần thiết. Các trường thường hữu ích gồm:
+An event should carry enough data for subscribers to understand the context, while avoiding unnecessary sensitive or internal data. Useful fields typically include:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `eventId` | Phát hiện sự kiện xử lý trùng |
-| `type`, `version` | Xác định loại và phiên bản schema |
-| `aggregateId` / `orderId` | Liên kết với đối tượng nghiệp vụ |
-| `occurredAt` | Thời điểm sự kiện xảy ra trong nghiệp vụ |
-| `correlationId` / `causationId` (nếu cần) | Truy vết một chuỗi xử lý qua nhiều dịch vụ |
+| `eventId` | Detect duplicate event processing |
+| `type`, `version` | Identify event type and schema version |
+| `aggregateId` / `orderId` | Link to the business entity |
+| `occurredAt` | Timestamp when the event occurred in business terms |
+| `correlationId` / `causationId` (if needed) | Trace a processing chain across multiple services |
 
-Không nên sửa ý nghĩa một event cũ theo cách làm subscriber đang chạy hiểu sai. Khi cần, quản lý phiên bản schema và quy tắc tương thích.
+Do not alter the meaning of an existing event in a way that breaks running subscribers. Manage schema versions and compatibility rules when changes are needed.
 
-**Chú ý mốc “đã xảy ra”:** nếu chỉ mới gửi yêu cầu tạo đơn nhưng chưa lưu thành công thì phát `OrderPlaced` là sai ý nghĩa. Với hệ thống phải cập nhật database và phát event bền vững, có thể dùng **transactional outbox** để tránh trường hợp database đã commit nhưng tiến trình chết trước khi publish.
+**Watch the "has happened" milestone:** if you have only sent an order-creation request and have not persisted it successfully, emitting `OrderPlaced` is semantically wrong. For systems that must update a database and emit events durably, consider **transactional outbox** to avoid cases where the database commits but the process dies before publishing.
 
-## 6. Reply/Response — kết quả cho một request cụ thể
+## 6. Reply/Response — Outcome for a Specific Request
 
-### 6.1. Reply khác với event ở điểm nào?
+### 6.1. How Does a Reply Differ from an Event?
 
-Một request có thể hỏi tồn kho hiện tại:
+A request might ask for current stock:
 
 ~~~json
 {
@@ -199,7 +199,7 @@ Một request có thể hỏi tồn kho hiện tại:
 }
 ~~~
 
-Dịch vụ kho trả kết quả:
+The inventory service returns the result:
 
 ~~~json
 {
@@ -210,18 +210,18 @@ Dịch vụ kho trả kết quả:
 }
 ~~~
 
-Reply **đối chiếu với một request**, vì vậy không nhất thiết cần phát cho mọi subscriber. Bên gửi request thường chờ đúng kết quả tương ứng và giới hạn thời gian chờ.
+A reply **corresponds to one request**, so it does not need to be broadcast to every subscriber. The requester normally waits for the matching result and bounds the waiting time.
 
-Các thuộc tính AMQP thường dùng là:
+Commonly used AMQP properties are:
 
-- `reply-to`: địa chỉ mà requester muốn nhận reply.
-- `correlation-id`: giá trị giúp requester biết reply thuộc request nào.
-- `message-id`: định danh riêng của message nếu ứng dụng cần theo dõi.
-- `expiration` / thời hạn ứng dụng và timeout phía requester: giúp kiểm soát request đã quá hạn (phải cấu hình phù hợp, không coi là bảo đảm tuyệt đối).
+- `reply-to`: address where the requester wants to receive the reply.
+- `correlation-id`: value helping the requester identify which request a reply belongs to.
+- `message-id`: unique identifier of the message if the application needs tracking.
+- `expiration` / application deadline and requester timeout: help bound stale requests (must be configured properly, not treated as an absolute guarantee).
 
-`reply-to` và `correlation-id` là **thuộc tính AMQP message**; trường `requestId` trong JSON ở ví dụ trên là **trường hợp đồng nghiệp vụ**. Hai mức có thể phối hợp nhưng không bắt buộc có tên hoặc giá trị giống nhau.
+`reply-to` and `correlation-id` are **AMQP message properties**; the `requestId` field in the JSON above is a **business contract field**. Both levels can work together without requiring identical names or values.
 
-### 6.2. Luồng request/reply qua RabbitMQ
+### 6.2. Request/Reply Flow via RabbitMQ
 
 ~~~mermaid
 sequenceDiagram
@@ -229,36 +229,36 @@ sequenceDiagram
     participant R as RabbitMQ
     participant I as Inventory Service
     O->>R: Request LookupInventory (reply-to, correlation-id)
-    R->>I: Giao request từ inventory.lookup
-    I->>I: Tra cứu tồn kho
+    R->>I: Deliver request from inventory.lookup
+    I->>I: Look up inventory
     I->>R: Reply InventoryLookupResult
-    R-->>O: Chuyển reply tới reply-to
-    Note over O: Ghép reply với request và kiểm tra timeout
+    R-->>O: Route reply to reply-to
+    Note over O: Match reply to request and check timeout
 ~~~
 
-Trong RPC thủ công, requester gửi request kèm `reply-to` và `correlation-id`. Responder đọc `reply-to` để biết địa chỉ gửi kết quả và trả lại `correlation-id` để requester ghép cặp. **Không thể suy luận hoàn thành xử lý chỉ từ consumer ack hoặc publisher confirm.**
+In manual RPC, the requester sends the request with `reply-to` and `correlation-id`. The responder reads `reply-to` to know where to send the result and echoes `correlation-id` so the requester can correlate it. **Processing completion cannot be inferred solely from consumer ack or publisher confirm.**
 
-Spring AMQP cung cấp `RabbitTemplate.convertSendAndReceive(...)` để quản lý request/reply và liên hệ reply với request. Khi broker hỗ trợ, Spring AMQP mặc định có thể dùng **Direct Reply-To** (`amq.rabbitmq.reply-to`), không cần tự tạo queue reply cho từng request.
+Spring AMQP provides `RabbitTemplate.convertSendAndReceive(...)` to manage request/reply and correlate replies to requests. When the broker supports it, Spring AMQP can default to **Direct Reply-To** (`amq.rabbitmq.reply-to`), avoiding creating a dedicated reply queue per request.
 
-**Giới hạn quan trọng:** Direct Reply-To có ngữ nghĩa truyền reply **at-most-once**: nếu requester ngắt kết nối, reply có thể mất. Khi cần lưu reply bền vững, cân nhắc queue reply thông thường hoặc chuyển sang cơ chế kết quả bất đồng bộ có trạng thái, thay vì mặc định mọi reply đều sẽ được nhận.
+**Important limitation:** Direct Reply-To has **at-most-once** reply delivery semantics: if the requester disconnects, the reply can be lost. When durable reply storage is needed, consider a regular reply queue or switch to an asynchronous stateful outcome mechanism instead of assuming every reply will always be received.
 
-### 6.3. Timeout không chứng minh request thất bại
+### 6.3. A Timeout Does Not Prove the Request Failed
 
-Giả sử requester chờ ba giây và hết thời gian chờ. Có ít nhất ba khả năng:
+Suppose a requester waits three seconds and times out. There are at least three possibilities:
 
-1. Request chưa đến được dịch vụ xử lý.
-2. Dịch vụ đã xử lý thành công nhưng reply chưa đến hoặc bị mất.
-3. Dịch vụ đang xử lý chậm và sẽ gửi reply sau khi requester đã timeout.
+1. The request never reached the processing service.
+2. The service processed it successfully, but the reply has not arrived or was lost.
+3. The service is processing slowly and will send the reply after the requester has timed out.
 
-Vì thế, **timeout nghĩa là “chưa biết kết quả”**, không có nghĩa là “thao tác chắc chắn thất bại”. Nếu retry một command có tác động phụ, phải kèm idempotency key và có cách đối soát kết quả để tránh làm hai lần.
+Therefore, **timeout means "outcome unknown"**, not "operation definitely failed." If retrying a command with side effects, attach an idempotency key and have a way to reconcile outcomes to avoid doing the work twice.
 
-Request/reply qua broker vẫn khiến phía requester **phải chờ** khi dùng API đồng bộ; không nên dùng RPC kéo dài cho quy trình mất nhiều phút. Với công việc dài, gửi command, lưu trạng thái công việc và phát event kết quả sau đó thường hợp lý hơn.
+Request/reply over a broker still makes the requester **wait** when using a synchronous API; do not use long-running RPC for workflows taking many minutes. For long tasks, sending a command, persisting job state, and emitting a result event later is usually more appropriate.
 
-## 7. Ví dụ Spring AMQP: ba mô hình trong cùng hệ thống
+## 7. Spring AMQP Example: Three Patterns in the Same System
 
-Ví dụ sau dùng Spring Boot với `spring-boot-starter-amqp`. Để tập trung vào luồng truyền tin, payload được rút gọn thành `String`; trong ứng dụng thực tế, hãy dùng DTO/JSON có schema và metadata như các ví dụ phía trên. Các dịch vụ nghiệp vụ trong listener là mã ứng dụng minh họa.
+The following example uses Spring Boot with `spring-boot-starter-amqp`. To focus on message flow, payloads are simplified to `String`; in real applications, use DTOs/JSON with schemas and metadata as shown above. The business services inside listeners represent illustrative application code.
 
-### 7.1. Khai báo exchange, queue, binding
+### 7.1. Declaring Exchanges, Queues, and Bindings
 
 ~~~java
 import org.springframework.amqp.core.*;
@@ -288,9 +288,9 @@ class MessagingTopology {
 }
 ~~~
 
-`app.direct` phục vụ hai request hướng đích: command `inventory.reserve` và truy vấn `inventory.lookup`. `domain.events` phát `order.placed` tới **hai queue riêng**, nên cả Billing lẫn Notification đều nhận được mỗi sự kiện. Tên exchange không quyết định message là command hay event; **payload và hợp đồng mới quyết định**.
+`app.direct` serves two targeted requests: the `inventory.reserve` command and the `inventory.lookup` query. `domain.events` distributes `order.placed` to **two separate queues**, so both Billing and Notification receive every event. The exchange name does not determine whether a message is a command or an event; **the payload and contract do**.
 
-### 7.2. Gửi command, phát event và hỏi–đáp
+### 7.2. Sending Commands, Emitting Events, and Request–Reply
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -304,17 +304,17 @@ class OrderMessaging {
         this.rabbit = rabbit;
     }
 
-    // Command: yêu cầu Inventory thực hiện việc giữ hàng.
+    // Command: request Inventory to reserve stock.
     void reserveInventory(String orderId) {
         rabbit.convertAndSend("app.direct", "inventory.reserve", orderId);
     }
 
-    // Event: chỉ phát sau khi đơn hàng thực sự đã được tạo.
+    // Event: emit only after the order has actually been created.
     void publishOrderPlaced(String orderId) {
         rabbit.convertAndSend("domain.events", "order.placed", orderId);
     }
 
-    // Request/reply: trả về đúng kết quả của một lần truy vấn.
+    // Request/reply: return the exact result of one query.
     String lookupInventory(String sku) {
         Object result = rabbit.convertSendAndReceive(
             "app.direct", "inventory.lookup", sku
@@ -327,7 +327,7 @@ class OrderMessaging {
 }
 ~~~
 
-Ở đây `reserveInventory` và `publishOrderPlaced` chỉ gửi thông điệp; việc `convertAndSend` trả về **không chứng minh business handler đã xử lý**. `lookupInventory` dùng API đồng bộ để chờ reply; `RabbitTemplate` xử lý cơ chế `reply-to` và correlation tương ứng. Có thể cấu hình timeout, ví dụ:
+Here `reserveInventory` and `publishOrderPlaced` only send messages; `convertAndSend` returning **does not prove the business handler processed them**. `lookupInventory` uses a synchronous API to wait for the reply; `RabbitTemplate` handles the `reply-to` and correlation mechanism. You can configure a timeout, for example:
 
 ~~~yaml
 spring:
@@ -336,7 +336,7 @@ spring:
       reply-timeout: 3s
 ~~~
 
-### 7.3. Consumer command và request/reply
+### 7.3. Command and Request/Reply Consumers
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -362,11 +362,11 @@ class InventoryListeners {
 }
 ~~~
 
-`reserveOnce` đại diện cho thao tác giữ hàng **có kiểm soát trùng lặp** theo khóa nghiệp vụ. Với message đầy đủ, nên dùng idempotency key rõ ràng thay vì giả định mọi đơn chỉ có một yêu cầu giữ hàng. `availabilityOf` là thao tác tra cứu. Spring AMQP sử dụng giá trị trả về từ listener `lookup` để gửi reply khi request có địa chỉ `reply-to` thích hợp.
+`reserveOnce` represents stock reservation **with duplicate protection** by business key. With full messages, use an explicit idempotency key rather than assuming each order has only one reservation request. `availabilityOf` is a lookup operation. Spring AMQP uses the return value from the `lookup` listener to send a reply when the request includes an appropriate `reply-to` address.
 
-Nếu bật chế độ acknowledgement `AUTO` của **Spring listener container**, framework thường chỉ ack khi listener xử lý thành công. Chữ `AUTO` ở đây **khác** với `auto-ack/no-ack` của broker: không có nghĩa broker xóa message trước khi ứng dụng xử lý.
+When **Spring listener container** `AUTO` acknowledgement mode is enabled, the framework normally acks only when the listener succeeds. `AUTO` here **differs** from the broker's `auto-ack/no-ack`: it does not mean the broker deletes the message before the application processes it.
 
-### 7.4. Các subscriber nhận event độc lập
+### 7.4. Independent Event Subscribers
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -395,49 +395,49 @@ class OrderEventListeners {
 }
 ~~~
 
-Hai listener cùng nhận `OrderPlaced`, nhưng mỗi bên xử lý theo trách nhiệm của mình. Những method `*Once` là thao tác nghiệp vụ minh họa cần tự cài đặt trong ứng dụng, không phải method có sẵn của Spring AMQP. Với hệ thống nhiều dịch vụ, mỗi listener thuộc service tương ứng và triển khai độc lập.
+Both listeners receive `OrderPlaced`, yet each processes according to its own responsibility. Those `*Once` methods are illustrative business operations you implement in the application, not built-in Spring AMQP methods. In a multi-service system, each listener lives in its respective service and deploys independently.
 
-**Giới hạn của đoạn mã:** Đây là ví dụ trọng tâm về topology và API, chưa tích hợp database, transaction, outbox, xác nhận publish, xử lý lỗi, DLQ, xác thực hoặc các lớp `InventoryService`, `BillingService`, `NotificationService`. Không dùng bản tối giản này làm cấu hình production nguyên trạng.
+**Limitations of the code snippet:** This is a focused example on topology and APIs, not yet integrating databases, transactions, outbox, publish confirms, error handling, DLQs, authentication, or the `InventoryService`, `BillingService`, and `NotificationService` classes. Do not use this minimal snippet as a production configuration as-is.
 
-## 8. Phân biệt reply với các loại “xác nhận” của RabbitMQ
+## 8. Distinguishing Replies from RabbitMQ "Confirmations"
 
-Đây là nhầm lẫn gây lỗi thiết kế phổ biến nhất:
+This is the most common source of design bugs:
 
-| Tín hiệu | Bên phát tín hiệu | Xác nhận điều gì? | Có phải kết quả nghiệp vụ? |
+| Signal | Signal Emitter | What Does It Confirm? | Is It a Business Outcome? |
 | --- | --- | --- | --- |
-| **Publisher confirm** (`basic.ack` / `basic.nack` ở kênh publisher) | Broker → publisher | Broker đã nhận/xử lý publish ở mức broker/queue theo điều kiện tương ứng | **Không** |
-| **Consumer acknowledgement** (`basic.ack` ở kênh consumer) | Consumer → broker | Consumer xác nhận lượt giao message đã xử lý xong theo hợp đồng của consumer | **Không** |
-| **Business reply** (`InventoryLookupResult`) | Service xử lý → requester | Kết quả của một request có ngữ nghĩa nghiệp vụ | **Có** |
-| **Business event** (`InventoryReserved`) | Service sở hữu dữ liệu → subscriber | Một sự thật nghiệp vụ đã xảy ra | Là **thông báo sự thật**, không phải reply riêng cho requester |
+| **Publisher confirm** (`basic.ack` / `basic.nack` on publisher channel) | Broker → publisher | Broker accepted/processed the publish at the broker/queue level under corresponding conditions | **No** |
+| **Consumer acknowledgement** (`basic.ack` on consumer channel) | Consumer → broker | Consumer confirms the delivery has finished processing per the consumer's contract | **No** |
+| **Business reply** (`InventoryLookupResult`) | Processing service → requester | Result of a request with business semantics | **Yes** |
+| **Business event** (`InventoryReserved`) | Data-owning service → subscribers | A business fact that has occurred | **Fact notification**, not a private reply for the requester |
 
-Cùng có tên giao thức `basic.ack` nhưng **publisher confirm** và **consumer ack** nằm ở hai phía độc lập. Publisher confirm không có nghĩa một consumer đã hoàn thành xử lý; consumer ack cũng không bảo đảm toàn bộ quy trình liên dịch vụ đã thành công.
+Although sharing the protocol name `basic.ack`, **publisher confirm** and **consumer ack** sit on two independent sides. Publisher confirm does not mean a consumer completed processing; consumer ack also does not guarantee the entire cross-service workflow succeeded.
 
-Trường hợp publish tới exchange mà **không có queue nào khớp routing key**, publisher confirm vẫn có thể là ack cho publish đó. Nếu cần phát hiện unroutable message, dùng kết hợp tùy chọn `mandatory` và cơ chế publisher returns phù hợp, ngoài việc kiểm tra publisher confirms.
+If publishing to an exchange where **no queue matches the routing key**, publisher confirm can still ack that publish. To detect unroutable messages, combine the `mandatory` option with an appropriate publisher returns mechanism in addition to checking publisher confirms.
 
-## 9. Độ tin cậy, retry và vận hành theo từng kiểu message
+## 9. Reliability, Retries, and Operations by Message Type
 
-| Vấn đề | Command | Event | Reply |
+| Issue | Command | Event | Reply |
 | --- | --- | --- | --- |
-| Trùng lặp | Dùng idempotency key, tránh trừ tiền/giữ hàng hai lần | Dùng `eventId` hoặc khóa xử lý để tránh áp dụng lại | Dùng `correlationId`, bỏ qua reply đã hoàn tất/không còn chờ |
-| Lỗi tạm thời | Retry có kiểm soát; sau ngưỡng đưa vào DLQ hoặc quy trình xử lý lỗi | Retry riêng theo subscriber; DLQ của subscriber không ảnh hưởng queue khác | Timeout và đối soát trạng thái; retry request chỉ khi an toàn |
-| Mất message | Xem xét durable queue, persistent message, publisher confirm, outbox | Tương tự, thêm cơ chế replay nếu nghiệp vụ cần | Direct Reply-To có thể làm mất reply; chọn queue reply nếu cần lưu |
-| Quá tải | Hạn chế prefetch, concurrency; bảo vệ downstream | Scale consumer theo từng queue/subscriber | Giới hạn số RPC đang chờ và timeout |
-| Thứ tự | Chỉ giả định thứ tự trong phạm vi có điều kiện đã kiểm soát | Thiết kế chịu được đến muộn/đảo thứ tự nếu có nhiều producer/consumer | Ghép bằng correlation, không dựa vào thứ tự reply |
+| Duplicates | Use idempotency keys; avoid charging/reserving twice | Use `eventId` or processing keys to avoid re-applying | Use `correlationId`; ignore replies already completed or no longer awaited |
+| Transient errors | Controlled retries; after threshold move to DLQ or error workflow | Independent retry per subscriber; one subscriber's DLQ does not affect other queues | Timeout and reconcile state; retry request only when safe |
+| Message loss | Consider durable queues, persistent messages, publisher confirms, outbox | Same, plus replay mechanism if business requires | Direct Reply-To can lose replies; pick a reply queue if persistence is needed |
+| Overload | Limit prefetch, concurrency; protect downstream | Scale consumers per queue/subscriber | Limit pending RPCs and timeouts |
+| Ordering | Assume ordering only within controlled scope | Design to handle late/out-of-order arrival if multiple producers/consumers exist | Match by correlation, do not rely on reply order |
 
-Một số nguyên tắc áp dụng chung:
+Several principles apply across the board:
 
-1. **At-least-once delivery không có nghĩa exactly-once business processing.** Tăng độ bền bằng queue durable/persistent message và publisher confirm vẫn cần ứng dụng xử lý trùng.
-2. **Retry phải có giới hạn.** `nack(requeue=true)` lặp liên tục với lỗi không thể khắc phục có thể tạo vòng lặp nóng; thường dùng retry có delay/backoff và dead-letter exchange/queue để cô lập message lỗi.
-3. **Quorum queue tăng khả năng chịu lỗi ở tầng queue**, nhưng không thay thế idempotency, hợp đồng nghiệp vụ hoặc xử lý timeout. Cần cân nhắc tải, dung lượng và chính sách lưu trữ phù hợp.
-4. **Prefetch và số lượng consumer quyết định áp lực xử lý**: tăng đồng thời quá mức có thể gây quá tải database hoặc API downstream.
-5. **Bảo mật:** cấp quyền vhost, exchange, queue theo nguyên tắc quyền tối thiểu, dùng TLS và tài khoản riêng cho service; không để dữ liệu nhạy cảm trong payload nếu các subscriber không cần biết.
-6. **Quan sát hệ thống:** log và trace theo `messageId`, `correlationId`, `orderId`; theo dõi queue depth, tốc độ ack, redelivery, DLQ và timeout của request/reply.
+1. **At-least-once delivery does not mean exactly-once business processing.** Improving durability with durable queues/persistent messages and publisher confirms still requires applications to handle duplicates.
+2. **Retries must be bounded.** Repeatedly calling `nack(requeue=true)` on unrecoverable errors can create a hot loop; typically use delayed/backoff retries and dead-letter exchanges/queues to isolate failing messages.
+3. **Quorum queues improve fault tolerance at the queue layer**, but do not replace idempotency, business contracts, or timeout handling. Weigh load, capacity, and appropriate retention policies.
+4. **Prefetch and consumer count govern processing pressure:** raising concurrency too high can overwhelm databases or downstream APIs.
+5. **Security:** grant vhost, exchange, and queue permissions under least privilege, use TLS and dedicated service accounts; omit sensitive data from payloads if subscribers do not need it.
+6. **Observability:** log and trace by `messageId`, `correlationId`, `orderId`; monitor queue depth, ack rate, redeliveries, DLQs, and request/reply timeouts.
 
-Những biện pháp này liên hệ trực tiếp với mục tiêu vận hành RabbitMQ ở quy mô thực tế: publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và cụm broker. Chúng hỗ trợ việc chuyển message đáng tin cậy nhưng không tự quyết định message thuộc loại nghiệp vụ nào.
+These safeguards connect directly to running RabbitMQ at real-world scale: publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and broker clusters. They support reliable message delivery without deciding which business type a message represents.
 
-## 10. Chọn đúng kiểu message trong tình huống thực tế
+## 10. Choosing the Right Message Type in Real Scenarios
 
-Xét một quy trình tạo đơn và thanh toán:
+Consider an order creation and payment workflow:
 
 ~~~mermaid
 sequenceDiagram
@@ -447,47 +447,47 @@ sequenceDiagram
     participant B as Billing Service
     participant N as Notification Service
     O->>R: Command ReserveInventory
-    R->>I: Giao lệnh qua inventory.reserve
-    I->>I: Giữ hàng, chống xử lý trùng
+    R->>I: Deliver command via inventory.reserve
+    I->>I: Reserve stock, prevent duplicate processing
     I->>R: Event InventoryReserved
-    R-->>O: Phân phối event tới queue quan tâm (nếu đã bind)
-    O->>O: Lưu trạng thái đơn hàng
+    R-->>O: Deliver event to interested queue (if bound)
+    O->>O: Save order state
     O->>R: Event OrderPlaced
-    R->>B: OrderPlaced qua queue Billing
-    R->>N: OrderPlaced qua queue Notification
+    R->>B: OrderPlaced via Billing queue
+    R->>N: OrderPlaced via Notification queue
     O->>R: Request LookupInventory (reply-to + correlation-id)
-    R->>I: Giao request tra cứu
+    R->>I: Deliver lookup request
     I-->>R: Reply InventoryLookupResult
-    R-->>O: Reply cho đúng request
+    R-->>O: Reply to matching request
 ~~~
 
-Lược đồ thể hiện **hai cách nhận kết quả khác nhau**:
+The diagram shows **two different ways of receiving outcomes**:
 
-- `InventoryReserved` là **event** để các dịch vụ quan tâm cập nhật trạng thái bất đồng bộ. Order Service chỉ nhận được event nếu có queue/binding dành cho nó; RabbitMQ không tự “trả event về” cho người phát command.
-- `InventoryLookupResult` là **reply** gửi về địa chỉ `reply-to` của request và khớp bằng correlation. Nó không được phát cho tất cả subscriber.
+- `InventoryReserved` is an **event** for interested services to update state asynchronously. Order Service only receives the event if a queue/binding exists for it; RabbitMQ does not automatically "send an event back" to the command sender.
+- `InventoryLookupResult` is a **reply** sent to the request's `reply-to` address and matched by correlation. It is not broadcast to all subscribers.
 
-Khi thiết kế, hãy trả lời tuần tự:
+When designing, answer in order:
 
-1. **Message đang yêu cầu thay đổi trạng thái hay mô tả trạng thái đã thay đổi?** Nếu yêu cầu làm việc, chọn command; nếu công bố sự thật, chọn event.
-2. **Có một vai trò xử lý chịu trách nhiệm hay nhiều bên tự quan tâm?** Một vai trò thường dùng command queue; nhiều subscriber cần queue riêng cho event.
-3. **Người gửi có cần kết quả cho từng request cụ thể không?** Nếu có, dùng reply với correlation và timeout; nếu không, gửi một chiều và quan sát kết quả bằng event/trạng thái.
-4. **Khi message lặp lại hoặc đến muộn, hệ thống có xử lý an toàn không?** Thiết kế idempotency, retry và trạng thái nghiệp vụ ngay trong hợp đồng.
+1. **Is the message requesting a state change or describing a state that already changed?** If requesting work, choose a command; if announcing a fact, choose an event.
+2. **Is there one responsible processing role or multiple independent interested parties?** One role typically uses a command queue; multiple subscribers need separate queues for events.
+3. **Does the sender need a result for each specific request?** If yes, use a reply with correlation and timeout; if not, send one-way and observe outcomes via events/state.
+4. **When messages repeat or arrive late, does the system handle them safely?** Design idempotency, retries, and business states right into the contract.
 
-### Những nhầm lẫn cần tránh
+### Misconceptions to Avoid
 
-- **“Dùng RabbitMQ tức là mọi thứ đều bất đồng bộ.”** Không đúng: `convertSendAndReceive` vẫn khiến luồng gọi chờ kết quả, dù dữ liệu đi qua broker.
-- **“Một queue có hai consumer thì cả hai đều nhận mọi event.”** Không đúng: hai consumer cùng queue thường chia lượt giao. Cần hai queue riêng nếu cả hai phải nhận.
-- **“Publisher confirm là nghiệp vụ đã hoàn tất.”** Không đúng: confirm chỉ nói về việc broker tiếp nhận/xử lý publish.
-- **“Lệnh xử lý thành công thì message kết quả luôn là reply.”** Không đúng: `InventoryReserved` có thể là event công bố trạng thái, trong khi `ReserveInventoryResult` gửi qua `reply-to` là reply.
-- **“Timeout thì gửi lại command sẽ an toàn.”** Không nhất thiết: lần đầu có thể đã thành công; cần idempotency hoặc tra cứu trạng thái trước khi quyết định retry.
+- **"Using RabbitMQ means everything is asynchronous."** False: `convertSendAndReceive` still makes the calling thread wait for a result, even though data travels via the broker.
+- **"One queue with two consumers means both receive every event."** False: two consumers on the same queue normally share deliveries. Two separate queues are needed if both must receive everything.
+- **"Publisher confirm means business processing finished."** False: confirm only reflects the broker accepting/handling the publish.
+- **"If a command succeeds, the result message is always a reply."** False: `InventoryReserved` can be an event announcing state, whereas `ReserveInventoryResult` sent to `reply-to` is a reply.
+- **"On timeout, resending the command is safe."** Not necessarily: the first attempt may have succeeded; idempotency or state lookup is needed before deciding to retry.
 
-## 11. Tổng kết
+## 11. Summary
 
-**Command** thể hiện ý định *“hãy thực hiện việc này”*, hướng tới một trách nhiệm xử lý logic. **Event** thể hiện sự thật *“việc này đã xảy ra”*, để các subscriber độc lập phản ứng. **Reply** thể hiện *“đây là kết quả của request đó”*, cần ghép cặp và xử lý timeout.
+A **command** expresses the intent *"do this"*, targeting one logical processing responsibility. An **event** expresses the fact *"this happened"*, allowing independent subscribers to react. A **reply** expresses *"here is the result for that request"*, requiring correlation and timeout handling.
 
-RabbitMQ cung cấp các cơ chế **exchange, queue, binding, routing, acknowledgement, publisher confirm và request/reply** để truyền ba loại thông điệp; ứng dụng chịu trách nhiệm gán **ngữ nghĩa nghiệp vụ**, bảo đảm tính nhất quán, chống lặp và xử lý thất bại. Khi tách bạch ba ý nghĩa này ngay từ tên message, schema và routing, kiến trúc Java/Spring AMQP trở nên dễ hiểu, dễ mở rộng và dễ vận hành hơn.
+RabbitMQ provides mechanisms—**exchanges, queues, bindings, routing, acknowledgements, publisher confirms, and request/reply**—to transmit all three message types; the application is responsible for assigning **business semantics**, ensuring consistency, preventing duplicates, and handling failures. Separating these three meanings cleanly from message names, schemas, and routing makes Java/Spring AMQP architectures easier to understand, scale, and operate.
 
-### Tài liệu tham khảo
+### References
 
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)
 - [RabbitMQ — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to)

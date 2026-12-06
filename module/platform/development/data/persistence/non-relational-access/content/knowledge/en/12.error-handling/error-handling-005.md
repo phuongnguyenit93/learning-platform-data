@@ -1,57 +1,57 @@
-# Thiết kế khóa idempotency và lưu kết quả thao tác khi cần
+# Designing Idempotency Keys and Persisting Operation Outcomes When Needed
 
-## 1. Vì sao một yêu cầu có thể được thực hiện nhiều lần?
+## 1. Why Can a Single Request Execute Multiple Times?
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, một ứng dụng Java có thể thao tác với MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Khi kết nối bị ngắt, timeout hoặc service restart, caller có thể gửi lại cùng một yêu cầu dù datastore đã ghi thành công. Nếu thao tác tạo đơn hàng, trừ tồn kho, tăng bộ đếm hoặc tạo quan hệ bị chạy lần hai, hệ thống có thể tạo **tác dụng nghiệp vụ trùng lặp**.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications interact with MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). When connections drop, time out, or services restart, callers may resend the exact same request even though the datastore already persisted the write. If order creation, stock deduction, counter increments, or graph relationship creation runs a second time, the system creates **duplicate business effects**.
 
-Hãy xét thao tác `POST /orders`:
+Consider `POST /orders`:
 
 ```text
-T1  Client gửi tạo đơn, requestId = R42
-T2  Java service kiểm tra yêu cầu và ghi Order O42
-T3  Database commit thành công
-T4  Kết nối HTTP đứt trước khi response tới client
-T5  Client không biết kết quả, gửi lại cùng thao tác
-T6  Server xử lý như yêu cầu mới => tạo Order O43 (SAI)
+T1  Client sends create order, requestId = R42
+T2  Java service validates request and writes Order O42
+T3  Database commits successfully
+T4  HTTP connection drops before response reaches client
+T5  Client does not know outcome, resends the same operation
+T6  Server treats it as a new request => creates Order O43 (WRONG)
 ```
 
-**Idempotency** ở mức nghiệp vụ nghĩa là: khi gửi lại *cùng một ý định* với cùng danh tính/idempotency key và cùng nội dung hợp lệ, hệ thống không áp dụng tác dụng nghiệp vụ thêm lần nữa. Nó thường trả lại **kết quả đã ghi nhận** của lần thực hiện trước, thay vì thực thi lại.
+Business-level **idempotency** means: when *the same intent* arrives again with the same identity/idempotency key and matching valid payload, the system does not apply the business effect a second time. Instead, it typically returns the **recorded outcome** from the initial execution rather than re-running it.
 
-Một điểm quan trọng: sau timeout, **client không thể suy ra lệnh đã thất bại**. Có thể server chưa nhận lệnh, đã xử lý nhưng chưa commit, hoặc đã commit và chỉ mất response. Vì vậy “retry khi timeout” chỉ an toàn khi có chính sách thao tác và cơ chế chống lặp.
+A crucial principle: after a timeout, **clients cannot infer the command failed**. The server may never have received it, may still be processing before commit, or may have committed and lost the response. Consequently, "retry on timeout" is safe only with explicit operation policies and deduplication guards.
 
-### 1.1. Bốn tình huống phải phân biệt
+### 1.1. Four Scenarios to Distinguish
 
-| Tình huống | Database đã xử lý? | Client biết gì? | Quyết định đúng |
+| Scenario | Did Database Process It? | What Does Client Know? | Correct Decision |
 |---|---|---|---|
-| Request chưa đến server | Chưa | Lỗi mạng hoặc timeout | Có thể gửi lại cùng key |
-| Request đến, đang xử lý | Chưa rõ | Chưa có kết quả cuối | Không cho hai worker cùng thực thi tác dụng |
-| Mutation commit, response mất | Có | Timeout | Tra cứu và trả kết quả đã commit |
-| Request được gửi lại với cùng key nhưng payload khác | Có thể đã có thao tác cũ | Không tương đương yêu cầu cũ | Từ chối vì **key reuse mismatch** |
+| Request never reached server | No | Network error or timeout | Safe to resend using the same key |
+| Request arrived, still processing | Unknown | No final outcome yet | Prevent two workers from executing the effect concurrently |
+| Mutation committed, response lost | Yes | Timeout | Look up and return the committed result |
+| Resent with same key but different payload | Earlier operation may exist | Not equivalent to original request | Reject as **key reuse mismatch** |
 
-Với nghiệp vụ như thanh toán, xuất vé hoặc cấp phát tài nguyên có hạn, việc kiểm tra duy nhất trạng thái cuối của một field chưa chắc đủ: hai tác dụng phụ có thể để lại giá trị giống nhau nhưng vẫn là hai giao dịch khác biệt.
+For domains such as payments, ticketing, or scarce resource allocation, inspecting only the final value of one field is rarely enough: two side effects can leave the same final field value yet still represent two distinct transactions.
 
-## 2. Idempotent operation khác “exactly once”
+## 2. Idempotent Operations Differ from "Exactly-Once"
 
-**Idempotent về kết quả** là tính chất của một phép toán hoặc một hợp đồng nghiệp vụ. **Exactly-once end-to-end** đòi hỏi xác định mọi tác dụng quan sát được trên nhiều thành phần và kiểm soát lần thực thi của chúng; không được suy ra từ một retry option của Java driver, một transaction cục bộ hoặc hệ thống gửi message.
+**Result idempotency** is a property of an operation or business contract. **End-to-end exactly-once** requires tracking and controlling execution of every observable effect across multiple components; it cannot be assumed merely from a Java driver retry option, a local transaction, or a messaging broker.
 
-| Thao tác | Gửi lặp có an toàn mặc định không? | Lý do |
+| Operation | Safe to Repeat by Default? | Reason |
 |---|---|---|
-| `SET key "ACTIVE"` trong Redis | Thường có cùng giá trị cuối, nếu không có điều kiện/side effect khác | Ghi một giá trị cố định, nhưng vẫn có thể ghi đè phiên bản mới hơn |
-| MongoDB `$set status = "PAID"` | Giá trị cuối có thể giống nhau | Không bảo vệ transition, revision hoặc event/phần thưởng gửi kèm |
-| Redis `INCR counter` | **Không** | Mỗi lần gọi tăng thêm một đơn vị |
-| MongoDB `$inc available: -1` | **Không** | Gửi lại có thể trừ hai lần |
-| Cassandra counter update | **Không** theo yêu cầu chống tác dụng lặp | Retry có thể lặp delta trong một số tình huống |
-| Neo4j `CREATE (n:Order {...})` | **Không** | Có thể tạo thêm node nếu thiếu uniqueness/idempotency |
-| Neo4j `MERGE` với khóa nghiệp vụ duy nhất | Có thể chống tạo trùng thực thể trong phạm vi quy tắc thiết kế | Cần constraint và không đặt side effect ngoài transaction |
-| HTTP `POST /orders` với key và receipt bền vững | Có thể idempotent theo **hợp đồng API đã cài đúng** | Cần kiểm soát key, fingerprint, đồng thời và dữ liệu đã commit |
+| Redis `SET key "ACTIVE"` | Usually yields same final value if no other conditions/side effects exist | Writes a fixed value, though can still overwrite newer versions |
+| MongoDB `$set status = "PAID"` | Final value may match | Does not guard transitions, revisions, or attached events/rewards |
+| Redis `INCR counter` | **No** | Increments by one on every call |
+| MongoDB `$inc available: -1` | **No** | Resending can deduct twice |
+| Cassandra counter update | **No** when duplicate-effect protection is required | Retries can repeat the delta in some scenarios |
+| Neo4j `CREATE (n:Order {...})` | **No** | Can create extra nodes without uniqueness/idempotency |
+| Neo4j `MERGE` on unique business key | Can prevent duplicate entities within design rules | Requires constraints and no external side effects inside transactions |
+| HTTP `POST /orders` with key + durable receipt | Can be idempotent under a **properly built API contract** | Requires key scoping, fingerprint, concurrency, and committed-data guards |
 
-Các mô hình chống trùng thường hướng tới **at-least-once delivery + idempotent processing**. Một request/message có thể đến nhiều lần, nhưng hệ thống nhận diện rằng đó vẫn là **một ý định nghiệp vụ**.
+Deduplication designs generally target **at-least-once delivery + idempotent processing**. A request or message may arrive multiple times, yet the system recognizes it as **one business intent**.
 
-Không nhầm với **optimistic locking**: revision/CAS phát hiện có một cập nhật cạnh tranh, nhưng nếu một request A đã thành công rồi được retry với revision cũ, hệ thống có thể trả `CONFLICT` mà không biết đó là **chính A đã làm revision thay đổi**. Muốn trả kết quả của A, thường cần operation ID hoặc một trạng thái đủ để truy xuất tác vụ trước.
+Do not confuse this with **optimistic locking**: revision/CAS detects concurrent updates, yet if request A succeeded and is retried with its old revision, the system may return `CONFLICT` without recognizing **A itself changed the revision**. Returning A's original result typically requires an operation ID or persisted receipt state.
 
-## 3. Thiết kế khóa idempotency
+## 3. Designing Idempotency Keys
 
-Thông thường client tạo một khóa ngẫu nhiên mới cho **mỗi thao tác logic** và giữ nguyên khóa ấy khi retry. Ví dụ:
+Normally the client generates a fresh random key per **logical operation** and keeps that key unchanged across retries. For example:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -61,51 +61,51 @@ Idempotency-Key: 8e1d0b55-43fd-4f57-a15e-95d229b9dc53
 {"productId":"p-42","quantity":1}
 ```
 
-Khóa ở ví dụ chỉ là dữ liệu minh họa. Có thể dùng UUID ngẫu nhiên hoặc định danh tương đương có đủ entropy, tránh key dễ va chạm hay thông tin nhạy cảm như mật khẩu. **Khóa không phải token xác thực**: có một key không cho phép vượt qua authorization.
+The key shown is illustrative. Use a random UUID or an equivalent high-entropy identifier, avoiding collision-prone values or sensitive data like passwords. **A key is not an auth token**: possessing a key never bypasses authorization.
 
-### 3.1. Định nghĩa phạm vi duy nhất (scope)
+### 3.1. Defining Uniqueness Scope
 
-Không nên lấy mỗi chuỗi header làm khóa toàn cục cho mọi thứ. Một hợp đồng thường gắn key với:
+Never treat the raw header string as a global key for everything. Contracts usually bind keys to:
 
 ```text
 tenant / principal
-  + loại thao tác hoặc route logic
-  + idempotency key từ client
+  + logical operation or route
+  + client-supplied idempotency key
 ```
 
-Ví dụ logical scope `(tenant-7, CREATE_ORDER, 8e1d...)`. Cùng một key thuộc tenant khác hoặc operation khác **không được trỏ tới kết quả của tenant-7**. Cần dùng encoding có ranh giới rõ ràng (tuple/length-prefix/structured key); nếu ghép chuỗi với ký tự phân tách tự chọn, phải loại bỏ khả năng các thành phần chứa delimiter gây va chạm.
+For example, logical scope `(tenant-7, CREATE_ORDER, 8e1d...)`. The same key from another tenant or operation **must never resolve to tenant-7's outcome**. Use unambiguous encoding (tuples, length-prefixing, or structured keys); if concatenating with a delimiter, prevent user inputs from injecting that delimiter and causing collisions.
 
-Các quy tắc cần xác định:
+Rules to specify:
 
-- **Ai sinh key?** Client nên giữ nguyên khi retry. Nếu backend tự tạo key mới cho mỗi lần nhận request thì khó nhận diện hai request là cùng ý định.
-- **Giới hạn chiều dài và ký tự:** chặn key quá dài/ký tự điều khiển; áp dụng rate limit/quota để tránh tạo vô hạn bản ghi dedup.
-- **Thời gian hiệu lực:** một key được nhớ bao lâu? Cần dài hơn cửa sổ retry/redelivery thực tế; với hành vi không thể lặp như thanh toán, có thể phải lưu dấu bền vững lâu hơn cache.
-- **Phạm vi quyền:** từ authentication context của server, không tin tenant ID tùy ý do client đính kèm.
-- **Khả năng truy xuất:** cùng key và cùng payload phải trả lại một trạng thái hoặc kết quả phù hợp, kể cả sau khi client không nhận response lần đầu.
+- **Who generates the key?** The client must keep it steady across retries. If the backend mints a fresh key on each inbound request, two retries cannot be linked as one intent.
+- **Length and character bounds:** reject overly long keys or control characters; apply rate limits/quotas to avoid unbounded dedup record growth.
+- **Validity lifetime:** how long is a key remembered? Must exceed actual retry/redelivery windows; irreversible actions like payments may demand longer persistence than short caches.
+- **Authorization scope:** derive tenant identity from server authentication context, never trusting an unverified tenant header.
+- **Retrievability:** same key + same payload must yield a consistent status or result even when the client missed the initial response.
 
-### 3.2. Fingerprint nội dung yêu cầu
+### 3.2. Request Payload Fingerprinting
 
-**Không được xem “cùng key” luôn là “cùng yêu cầu”.** Client có thể gửi lại key cũ nhưng đổi `quantity = 1` thành `quantity = 3`. Nếu server chỉ tra key rồi trả đơn cũ, request mới có thể bị bỏ qua mà không có cảnh báo.
+**Never equate "same key" with "same request."** A client might reuse an old key while changing `quantity = 1` to `quantity = 3`. If the server looks up only the key and replays the old order, the new request goes silently ignored.
 
-Lưu một **request fingerprint** bên cạnh key, ví dụ hash của:
+Store a **request fingerprint** alongside the key, such as a hash of:
 
 ```text
 method + logicalOperation + normalizedRouteParameters
 + canonicalRequestBody + relevantBusinessContext
 ```
 
-Khi nhận request trùng key:
+When receiving a duplicate key:
 
-1. Nếu fingerprint **bằng** bản đã lưu: replay kết quả hoặc trả trạng thái đang xử lý.
-2. Nếu fingerprint **khác**: từ chối bằng mã lỗi ổn định, thường phản hồi dạng `409 Conflict` tùy hợp đồng API.
+1. If the fingerprint **matches** the stored one: replay the result or return in-progress status.
+2. If the fingerprint **differs**: reject with a stable error code, typically `409 Conflict` per API contract.
 
-Cần xác định **canonicalization**: chuẩn hóa JSON theo thứ tự field, kiểu số, giá trị mặc định và quy tắc phân biệt missing/null. Một body có field sắp theo thứ tự khác nhưng cùng ý nghĩa không nên bị xem là yêu cầu mới chỉ vì chuỗi byte khác. Ngược lại, bỏ qua field có ảnh hưởng nghiệp vụ sẽ cho hai yêu cầu khác nhau cùng fingerprint. Có thể hash raw bytes nếu hợp đồng khẳng định byte-level equality; phải nói rõ điều đó cho client.
+Define **canonicalization**: normalize JSON key ordering, numeric representations, defaults, and missing-vs-null rules. A body with reordered keys carrying identical semantics should not be treated as a new request solely because raw bytes differ. Conversely, omitting a business-relevant field causes distinct requests to collide. Hashing raw bytes is valid only if your contract explicitly requires byte-level equality.
 
-Fingerprint SHA-256 không phải chữ ký xác thực và không nên dùng để thay authorization. Nếu payload có dữ liệu cá nhân hoặc miền giá trị nhỏ, việc lưu hash thô có thể tiết lộ thông tin qua thử đoán; cân nhắc HMAC với key nội bộ và không log nguyên payload. Bảo vệ cả bản ghi idempotency theo quy định lưu trữ dữ liệu.
+A SHA-256 fingerprint is not a cryptographic signature and does not replace authorization. If payloads carry personal data or low-entropy domains, storing plain hashes can allow guessing; consider an internal-keyed HMAC and avoid logging raw payloads. Protect idempotency records under your data retention and security policies.
 
-### 3.3. Lưu những gì cùng một key?
+### 3.3. What Should Be Stored Alongside a Key?
 
-Một bản ghi **idempotency receipt** phổ biến:
+A typical **idempotency receipt**:
 
 ```json
 {
@@ -122,103 +122,103 @@ Một bản ghi **idempotency receipt** phổ biến:
 }
 ```
 
-Đây là **mô hình logic**, không áp đặt một schema giống nhau lên mọi kho. Thông tin `httpStatus` và `responseBody` cho phép server replay phản hồi đã cam kết, tránh dựng lại câu trả lời từ một bản ghi có thể đã đổi hoặc bị xóa sau đó.
+This is a **logical model**, not a rigid schema forced onto every datastore. Capturing `httpStatus` and `responseBody` lets the server replay the exact committed reply instead of reconstructing it from an entity that may later change or be deleted.
 
-**Không lưu thông tin nhạy cảm quá mức** chỉ để hỗ trợ replay. Có thể lưu ID, mã kết quả và version thay vì toàn bộ JSON nếu response chứa PII/token hoặc cần đọc trạng thái mới nhất. Nhưng khi chỉ lưu ID rồi đọc lại, API phải xác định: replay trả **phản hồi gốc** hay **phản hồi tại thời điểm hiện tại**; hai cách có ngữ nghĩa khác nhau.
+**Avoid storing excessive sensitive data** purely for replay. Store IDs, outcome codes, and versions instead of full JSON whenever replies contain PII/tokens or require live state. When storing only an ID and re-reading, explicitly specify whether replays return **the original snapshot** or **current resource state**; those semantics differ.
 
-## 4. State machine của một yêu cầu
+## 4. Request State Machine
 
-Một idempotency receipt có thể có trạng thái:
+An idempotency receipt can transition through states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ABSENT
-    ABSENT --> IN_PROGRESS: Chấp nhận key
-    IN_PROGRESS --> COMPLETED: Mutation + receipt đã hoàn tất
-    IN_PROGRESS --> REJECTED: Lỗi nghiệp vụ cuối
-    IN_PROGRESS --> RECOVERABLE: Lease hết hạn / kết quả chưa rõ
-    RECOVERABLE --> IN_PROGRESS: Worker được tiếp quản có kiểm soát
-    RECOVERABLE --> COMPLETED: Đối chiếu thấy đã commit
-    RECOVERABLE --> REJECTED: Đối chiếu xác nhận không thể thực hiện
+    ABSENT --> IN_PROGRESS: Accept key
+    IN_PROGRESS --> COMPLETED: Mutation + receipt completed
+    IN_PROGRESS --> REJECTED: Final business failure
+    IN_PROGRESS --> RECOVERABLE: Lease expired / unknown outcome
+    RECOVERABLE --> IN_PROGRESS: Controlled worker takeover
+    RECOVERABLE --> COMPLETED: Reconciliation finds committed
+    RECOVERABLE --> REJECTED: Reconciliation confirms impossible
 ```
 
-**Không nhất thiết phải lưu `IN_PROGRESS` riêng** cho thao tác ngắn có thể ghi mutation và receipt **trong một transaction duy nhất**. Với thao tác dài hoặc dịch vụ ngoài, cần trạng thái tiến trình/lease và quy tắc phục hồi sau crash.
+**Persisting a separate `IN_PROGRESS` step is unnecessary** for short operations that commit both the mutation and receipt **within one transaction**. Long-running tasks or external service calls require in-progress/lease states and crash-recovery rules.
 
-| Trạng thái | Ý nghĩa | Hành vi khi cùng key được gọi lại |
+| State | Meaning | Behavior When Same Key Arrives Again |
 |---|---|---|
-| Không có receipt | Chưa thấy tác vụ nào được ghi nhận | Thử tiếp nhận tác vụ bằng thao tác cạnh tranh an toàn |
-| `IN_PROGRESS` | Có worker đang xử lý hoặc đang chờ kết quả | Không chạy song song một tác dụng nữa; trả pending hoặc hướng dẫn retry |
-| `COMPLETED` | Kết quả cuối đã commit | Replay phản hồi hoặc truy xuất resource theo hợp đồng |
-| `REJECTED` (terminal) | Thao tác đã bị từ chối cuối cùng theo quy tắc đã định | Có thể replay cùng lỗi, tùy chính sách |
-| `RECOVERABLE`/unknown | Worker cũ mất hoặc ACK không rõ | Đối chiếu kết quả, chỉ tiếp quản theo lease/fencing/dedup |
+| Absent | No record of this operation yet | Attempt to claim the key via concurrency-safe write |
+| `IN_PROGRESS` | A worker is currently executing or awaiting result | Do not run a second parallel effect; return pending or retry hint |
+| `COMPLETED` | Final outcome committed | Replay response or fetch resource per contract |
+| `REJECTED` (terminal) | Operation permanently rejected under defined rules | May replay the same error per policy |
+| `RECOVERABLE`/unknown | Previous worker died or ACK unclear | Reconcile outcome; take over only with lease/fencing/dedup |
 
-### 4.1. Chọn lỗi nào cần lưu kết quả?
+### 4.1. Deciding Which Errors to Persist for Replay
 
-Không phải mọi lỗi đều có cùng ngữ nghĩa:
+Not all errors carry identical semantics:
 
-| Kết quả | Có nên lưu cho replay? | Lý do |
+| Outcome | Persist for Replay? | Reason |
 |---|---|---|
-| Tạo đơn thành công, HTTP 201 | **Có** | Client retry cần cùng order ID, không tạo đơn thứ hai |
-| Không đủ tồn kho và chính sách coi đó là kết luận cuối của thao tác | **Có thể** | Cùng key replay cùng kết quả; muốn đặt lại khi có hàng phải dùng key mới |
-| Payload không hợp lệ trước khi tiếp nhận key | **Thường không** | Đây là lỗi kiểm tra đầu vào, chưa thực thi nghiệp vụ |
-| Sai authentication/authorization | **Không dùng key để cache như một bằng chứng quyền** | Quyền phải được xác minh trên mỗi request và có thể thay đổi |
-| Timeout sau khi gửi lệnh ghi | **Chưa kết luận** | Không lưu `FAILED` khi chưa biết lệnh có commit hay không |
-| Lỗi hạ tầng tạm thời trước khi thao tác bắt đầu | Thường cho phép retry cùng key | Không nên đóng băng một lỗi 503 nếu hệ thống chưa thực thi |
-| Gọi dịch vụ thanh toán ngoài đang chờ kết quả | Lưu trạng thái và ID giao dịch | Tránh gọi lại như một thanh toán mới khi response bị mất |
+| Order created, HTTP 201 | **Yes** | Client retry must receive the same order ID without creating a second order |
+| Insufficient stock when policy treats it as final | **Possible** | Same key replays same rejection; retrying after restock requires a new key |
+| Malformed payload before key claim | **Usually no** | Pre-execution input error; no business work ran |
+| AuthN/AuthZ failure | **Never cache as proof of permission** | Permissions must be verified per request and may change |
+| Timeout after sending write | **Indeterminate** | Never store `FAILED` without confirming whether it committed |
+| Transient infra failure before work starts | Usually allow retry with same key | Avoid freezing a transient 503 before execution begins |
+| External payment pending result | Persist state and transaction ID | Prevent re-charging as a new payment after lost responses |
 
-Một số API lựa chọn lưu cả kết quả lỗi server theo hợp đồng riêng; nhưng **không có quy tắc toàn cục rằng mọi HTTP 500 phải được replay**. Quyết định phụ thuộc việc đã commit tác dụng hay chưa và cách khôi phục kết quả.
+Some APIs persist certain server errors under explicit contracts, yet **there is no universal rule that every HTTP 500 should be replayed**. Decide based on whether side effects may have committed and how recovery works.
 
-### 4.2. Atomic boundary và điểm crash
+### 4.2. Atomic Boundaries and Crash Windows
 
-Xét quy trình sai:
+Consider a broken sequence:
 
 ```text
-1. Ghi "IN_PROGRESS" vào Redis.
-2. Tạo Order trên MongoDB.
-3. Ghi "COMPLETED" vào Redis.
+1. Write "IN_PROGRESS" to Redis.
+2. Create Order in MongoDB.
+3. Write "COMPLETED" to Redis.
 ```
 
-Nếu crash giữa bước 2 và 3, MongoDB đã có Order nhưng Redis vẫn cho rằng chưa xong. Nếu TTL hết và worker mới tạo Order khác, khóa idempotency không còn ngăn được duplicate.
+If the process crashes between steps 2 and 3, MongoDB holds the Order while Redis still thinks execution didn't finish. Once TTL expires and a new worker creates another Order, the idempotency key fails to stop duplicates.
 
-**Nguyên tắc quan trọng:** khi có thể, ghi **business mutation và final receipt trong cùng một phạm vi nguyên tử của kho có thẩm quyền**. Nếu chúng nằm ở hai kho không có transaction chung, phải xây **workflow phục hồi** với ID cố định, truy vấn đối chiếu, state machine, outbox hoặc compensation; không chỉ ghép ba lệnh rồi kỳ vọng luôn hoàn thành cả ba.
+**Core principle:** whenever possible, write the **business mutation and final receipt within one atomic boundary of the authoritative store**. When spanning two stores without a shared transaction, build a **recovery workflow** with stable IDs, reconciliation queries, state machines, outboxes, or compensation—never string three commands together hoping all three succeed.
 
-## 5. Luồng xử lý API idempotent từ đầu đến cuối
+## 5. End-to-End Idempotent API Flow
 
 ```mermaid
 flowchart TD
-    A[POST với Idempotency-Key] --> B[Xác thực + phân quyền + validate]
-    B --> C[Chuẩn hóa yêu cầu và tạo fingerprint]
-    C --> D[Tra/ghi nhận key bằng ràng buộc atomic]
-    D --> E{Đã tồn tại?}
-    E -->|Có, fingerprint khác| F[409 KEY_REUSE_MISMATCH]
-    E -->|Có, đã COMPLETED| G[Replay kết quả đã lưu]
-    E -->|Có, đang chạy| H[Pending / Retry-After]
-    E -->|Không| I[Thực hiện mutation có điều kiện]
-    I --> J[Commit mutation + receipt hoặc chuyển workflow]
-    J --> K{Kết quả commit rõ?}
-    K -->|Có| G
-    K -->|Không| L[Đối chiếu bằng operation ID]
+    A[POST with Idempotency-Key] --> B[Authenticate + authorize + validate]
+    B --> C[Canonicalize request and compute fingerprint]
+    C --> D[Look up / claim key with atomic guard]
+    D --> E{Already exists?}
+    E -->|Yes, different fingerprint| F[409 KEY_REUSE_MISMATCH]
+    E -->|Yes, COMPLETED| G[Replay stored result]
+    E -->|Yes, in progress| H[Pending / Retry-After]
+    E -->|No| I[Execute conditional mutation]
+    I --> J[Commit mutation + receipt or advance workflow]
+    J --> K{Commit outcome clear?}
+    K -->|Yes| G
+    K -->|No| L[Reconcile via operation ID]
     L --> D
 ```
 
-Sơ đồ là **hợp đồng logic**, không có nghĩa tất cả các bước diễn ra thành những query độc lập. Cách triển khai tốt có thể dùng một transaction để xác lập uniqueness, thực hiện thay đổi và ghi receipt; nhánh lỗi trùng key nằm trong xử lý ngoại lệ.
+This diagram expresses a **logical contract**, not a mandate that each box be a separate database round trip. Better implementations use a single transaction to enforce uniqueness, mutate state, and save the receipt; duplicate-key branches run inside exception handling.
 
-Một API cần quy định rõ:
+An API specification should clarify:
 
-- Header key có bắt buộc cho operation tạo tác dụng không thể lặp không?
-- Nếu cùng key gửi đồng thời hai lần, server trả pending, chờ kết quả hay một response lỗi có thể retry?
-- Mismatch được trả với mã nào, và có che thông tin payload đã ghi trước hay không?
-- Kết quả được giữ trong bao lâu, sau khi hết hạn thì có coi key là mới không?
-- Kết quả trả lại sau retry có giữ nguyên status/body hay đọc trạng thái mới của resource?
-- Những thao tác bên ngoài database (thanh toán, gửi email, publish event) được chống lặp ra sao?
+- Is the key header mandatory for operations with non-repeatable effects?
+- When two identical keys arrive concurrently, does the server return pending, wait, or return a retryable error?
+- Which code signals mismatch, and does it hide details of the previously stored payload?
+- How long are results retained, and after expiration is the key treated as fresh?
+- Do replays return the original status/body or read current resource state?
+- How are non-database side effects (payments, emails, events) deduplicated?
 
-**Khuyến nghị:** phân biệt rõ “cùng ID nghiệp vụ”, “cùng request key” và “cùng payload”. Hai lần mua cùng sản phẩm với cùng quantity vẫn có thể là **hai đơn hợp lệ** nếu người dùng chủ ý nhấn mua hai lần và dùng hai key khác nhau. Không deduplicate chỉ dựa vào hash nội dung yêu cầu rồi vô tình cấm một giao dịch hợp lệ.
+**Recommendation:** separate "same business ID," "same request key," and "same payload." Buying the same product twice with the same quantity can be **two valid orders** if the user intentionally clicks purchase twice using two distinct keys. Never deduplicate solely by payload hash and accidentally block legitimate repeat purchases.
 
-## 6. Java: hợp đồng đầu vào, fingerprint và loại kết quả
+## 6. Java: Input Contracts, Fingerprints, and Result Types
 
-Nên đặt idempotency tại **ranh giới use case/command handler**, không cài rải rác trong controller hoặc repository để mỗi nơi hiểu key một kiểu.
+Place idempotency at the **use-case / command-handler boundary**, not scattered across controllers and repositories where each layer interprets keys differently.
 
-### 6.1. Mô hình dữ liệu trung lập
+### 6.1. Store-Agnostic Data Model
 
 ```java
 import java.util.Objects;
@@ -257,13 +257,13 @@ record KeyMismatch() implements CommandResult {}
 record Unknown(String operationId) implements CommandResult {}
 ```
 
-Ví dụ sử dụng cú pháp `record` và `sealed` từ Java 17+. Đây là interface ở tầng ứng dụng, **không** mô tả rằng mỗi Redis/MongoDB/Cassandra/Neo4j driver trả cùng một đối tượng lỗi hoặc có cùng cơ chế transaction.
+This uses Java 17+ `record` and `sealed` types. It represents an application-layer contract, **not** an implication that MongoDB, Redis, Cassandra, and Neo4j drivers emit identical errors or support identical transactions.
 
-Phân biệt `Applied` và `Replayed` giúp quan sát, nhưng client có thể nhận cùng HTTP body/status của lần đầu theo hợp đồng. `Pending`/`Unknown` không được tự chuyển thành “thất bại cuối cùng” khi chưa có bằng chứng.
+Distinguishing `Applied` from `Replayed` helps observability, while clients may still receive the same HTTP status/body per contract. Never convert `Pending`/`Unknown` into "final failure" without proof.
 
-### 6.2. Tạo fingerprint có quy tắc rõ ràng
+### 6.2. Deterministic Fingerprinting Rules
 
-Ví dụ Java 17 sau giả định tầng API đã tạo một **canonical JSON** bằng bộ chuẩn hóa được kiểm thử riêng (định dạng, defaults, thứ tự key, số, missing/null):
+The Java 17 snippet below assumes the API layer already produced **canonical JSON** via a tested canonicalizer (formatting, defaults, key ordering, numbers, missing vs. null):
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -290,29 +290,29 @@ final class RequestFingerprints {
 }
 ```
 
-Ví dụ dùng length-prefix của chuỗi Java để phân tách các phần và tránh nhập nhằng do dấu phân cách. Trong production cần định nghĩa encoding thống nhất (thường dựa trên UTF-8 byte length hoặc một định dạng nhị phân chuẩn) nếu nhiều ngôn ngữ cùng tạo fingerprint. Có thể dùng HMAC nếu fingerprint có nguy cơ bị dùng để thử đoán payload; secret HMAC phải được quản lý an toàn.
+Length-prefixing Java strings separates segments cleanly to prevent delimiter-injection collisions. In production across multiple languages, standardize encoding explicitly (typically UTF-8 byte lengths or a canonical binary format). Use HMAC if raw payload fingerprints could be brute-forced; protect HMAC secrets carefully.
 
-**Không gọi `toString()` trên một Java Map tùy ý rồi hash**: thứ tự của Map, cách in giá trị và cấu trúc object không nhất thiết ổn định qua phiên bản. Khi nâng cấp schema request, cần version của quy tắc canonicalization và chính sách tương thích cho receipt cũ.
+**Never call `toString()` on an arbitrary Java Map and hash it**: map iteration order, value formatting, and object representations can vary across versions. When upgrading request schemas, version canonicalization rules and define compatibility for older receipts.
 
-### 6.3. Chọn HTTP response nhất quán
+### 6.3. Consistent HTTP Responses
 
-| Tình huống | Gợi ý phản hồi | Ghi chú |
+| Scenario | Suggested Response | Notes |
 |---|---|---|
-| Thực thi lần đầu thành công | 201 Created, `Location` và body có order ID | Lưu status/body cần replay hoặc dữ liệu đủ tái dựng |
-| Cùng key, cùng fingerprint, đã xong | Trả lại response gốc (ví dụ 201) hoặc hợp đồng replay được công bố | Không tạo resource thứ hai |
-| Cùng key, payload khác | 409 Conflict hoặc mã tương đương đã tài liệu hóa | Không tiết lộ payload cũ, đặc biệt khi principal khác |
-| Cùng key đang xử lý | 202 Accepted + operation URL/Retry-After, hoặc 409 in-progress theo thiết kế | Không khởi chạy một worker thứ hai |
-| Thiếu/không hợp lệ key bắt buộc | 400 Bad Request theo quy ước API | Validate trước thao tác có tác dụng |
-| Phân quyền không hợp lệ | 401/403 | Không dùng receipt để vượt qua kiểm tra quyền hiện tại |
-| Kết quả commit chưa rõ | 202/503 hoặc response domain-specific nêu cách truy vấn trạng thái | Không nói “chưa tạo đơn” khi chưa biết chắc |
+| First execution succeeds | `201 Created`, `Location`, body with order ID | Persist replayable status/body or sufficient data to reconstruct |
+| Same key, same fingerprint, finished | Return original response (e.g. 201) or documented replay contract | Do not create a second resource |
+| Same key, different payload | `409 Conflict` or documented equivalent | Never leak prior payload, especially across principals |
+| Same key currently running | `202 Accepted` + operation URL / `Retry-After`, or `409` in-progress per design | Never start a second worker |
+| Missing/invalid required key | `400 Bad Request` per API convention | Validate before side-effect execution |
+| Invalid authorization | `401/403` | Never let receipts bypass current permission checks |
+| Commit outcome unknown | `202/503` or domain-specific status lookup response | Never claim "order not created" when uncertain |
 
-Một API có thể dùng header riêng như `Idempotency-Replayed: true` để hỗ trợ debug nếu không tiết lộ thông tin nhạy cảm. Trả lại một `201` đã lưu khi replay là lựa chọn hợp lệ nếu tài liệu API nói rõ; không bắt buộc biến nó thành `200` chỉ vì request gửi lại.
+APIs may emit a diagnostic header like `Idempotency-Replayed: true` if no sensitive data leaks. Replaying a stored `201` is valid when documented in API specs; there is no rule forcing it into `200` merely because it is a retry.
 
-## 7. MongoDB: receipt và business mutation trong cùng transaction
+## 7. MongoDB: Receipt and Business Mutation in the Same Transaction
 
-MongoDB hỗ trợ **unique index**, cập nhật có điều kiện và multi-document transaction trên topology tương thích. Nếu một thao tác tạo Order cần cùng lúc ghi receipt riêng, **transaction trong cùng MongoDB deployment** thường là cơ chế phù hợp để tránh tình trạng “có Order nhưng không có receipt”.
+MongoDB supports **unique indexes**, conditional updates, and multi-document transactions on compatible topologies. When order creation must also save a separate receipt, a **transaction within the same MongoDB deployment** avoids "Order exists without receipt" mismatches.
 
-### 7.1. Đặt unique index theo scope
+### 7.1. Scoped Unique Indexes
 
 ```javascript
 db.idempotency_receipts.createIndex(
@@ -320,7 +320,7 @@ db.idempotency_receipts.createIndex(
   { unique: true }
 );
 
-// Chỉ cân nhắc TTL khi chính sách cho phép quên idempotency key.
+// Consider TTL only when policy permits forgetting idempotency keys.
 db.idempotency_receipts.createIndex(
   { expiresAt: 1 },
   { expireAfterSeconds: 0 }
@@ -332,13 +332,13 @@ db.orders.createIndex(
 );
 ```
 
-Không chỉ làm `findOne(receipt)` rồi `insertOne` và coi là chống race: **hai request có thể cùng thấy chưa có receipt**. Unique index là cơ chế bảo đảm chỉ một bản ghi cùng scope có thể tồn tại, còn transaction ràng buộc receipt với thay đổi nghiệp vụ.
+Do not rely on `findOne(receipt)` followed by `insertOne` to stop races: **two concurrent requests can both observe no receipt**. The unique index guarantees only one record per scope exists, while the transaction binds the receipt to the business write.
 
-Nếu TTL xóa receipt, cùng key sau đó có thể bị coi là yêu cầu mới. Với thao tác không thể tạo lại trong suốt vòng đời resource, cân nhắc **lưu dấu idempotency lâu dài trong dữ liệu nghiệp vụ** hoặc một chỉ mục unique không tự hết hạn; TTL cho receipt ngắn hơn cần phù hợp hợp đồng sản phẩm.
+When TTL deletes a receipt, reusing that key later can look like a fresh request. For operations that must never repeat during a resource's lifetime, store **permanent idempotency markers inside the business data** or use a non-expiring unique index; align shorter receipt TTLs with product contracts.
 
-### 7.2. Một transaction mẫu với MongoDB Sync Driver
+### 7.2. Sample Transaction with MongoDB Sync Driver
 
-Ví dụ Java dưới đây minh họa **đường ghi cho request lần đầu**. Nó giả định các biến đã được validate: `tenantId`, `key`, `fingerprint`, `orderId` và `responseJson`.
+The Java example below illustrates the **first-attempt write path**. It assumes validated inputs: `tenantId`, `key`, `fingerprint`, `orderId`, and `responseJson`.
 
 ```java
 import com.mongodb.ReadConcern;
@@ -358,8 +358,8 @@ final class MongoOrderUnit {
         String tenantId, String key, String fingerprint,
         String orderId, String responseJson, Date expiresAt
     ) {
-        // Tạo orderId và responseJson bên ngoài transaction callback,
-        // để callback được retry vẫn dùng cùng một kết quả logic.
+        // Generate orderId and responseJson outside the callback
+        // so callback retries reuse the exact same logical outcome.
         var options = TransactionOptions.builder()
             .readConcern(ReadConcern.SNAPSHOT)
             .writeConcern(WriteConcern.MAJORITY)
@@ -391,38 +391,38 @@ final class MongoOrderUnit {
 }
 ```
 
-Transaction chỉ commit khi cả hai insert được chấp nhận. Nếu cùng scope bị dùng lần hai, unique index trên receipt khiến bên thua gặp **duplicate-key/conflict**, không tạo thêm Order từ transaction đó. Lớp gọi cần:
+The transaction commits only when both inserts succeed. If the same scope appears a second time, the receipt's unique index fails the losing writer with **duplicate-key/conflict**, preventing a second Order from committing. The caller should:
 
-1. Bắt và phân loại **đúng mã lỗi duplicate-key**, thay vì coi mọi exception là key trùng.
-2. Đọc receipt hiện có từ nguồn có thẩm quyền.
-3. So sánh fingerprint và quyền của request hiện tại.
-4. Nếu trùng và `COMPLETED`, trả lại `httpStatus`/`responseJson` đã lưu; nếu khác, trả `KEY_REUSE_MISMATCH`.
-5. Nếu không nhìn thấy receipt và trạng thái commit chưa rõ, dùng operation ID để đối chiếu/retry **an toàn**, không chuyển sang key mới.
+1. Catch and match the **exact duplicate-key error code**, rather than treating every exception as a duplicate key.
+2. Read the existing receipt from an authoritative source.
+3. Verify the current request's fingerprint and authorization.
+4. If matching and `COMPLETED`, return stored `httpStatus`/`responseJson`; if differing, return `KEY_REUSE_MISMATCH`.
+5. If no receipt is visible and commit state is uncertain, reconcile/retry **safely** using the operation ID without minting a new key.
 
-Mẫu code cố tình **không gọi payment gateway, gửi email hay publish message** trong callback, vì managed transaction có thể retry callback khi gặp một số lỗi transient. Tạo ID nghiệp vụ và kết quả dự kiến trước callback tránh sinh ID mới cho từng lần retry nội bộ. Sau khi commit rõ, side effect ngoài kho nên đi qua outbox/consumer idempotent nếu cần bảo đảm.
+This code intentionally **avoids calling payment gateways, sending emails, or publishing messages** inside the callback, because managed transactions can retry callbacks on transient failures. Computing IDs and expected replies outside the callback avoids regenerating fresh IDs during internal retries. After confirmed commit, trigger external side effects via outbox/idempotent consumers.
 
-### 7.3. Trường hợp MongoDB không cần receipt riêng
+### 7.3. When MongoDB Needs No Separate Receipt
 
-Nếu chính resource có ID duy nhất do client cung cấp, ví dụ `orderId` của một workflow, và chỉ cần insert một document, có thể dùng **unique key của resource** làm điểm chống trùng. Khi insert lần hai bị duplicate key, đọc resource hiện có rồi so sánh owner và fingerprint. Tuy nhiên:
+If a client supplies a unique resource ID—such as a workflow `orderId`—and only one document needs inserting, the **resource's unique key** itself acts as the deduplication guard. On duplicate key, read the existing resource and verify ownership and fingerprint. However:
 
-- Không dùng cùng một `orderId` của người khác làm bằng chứng đã xử lý yêu cầu hiện tại.
-- Nếu một Order có nhiều tác dụng tiếp theo, cần chính sách idempotency cho từng loại operation.
-- Nếu response chứa dữ liệu tại thời điểm tạo mà sau này thay đổi, phải xác định cách replay phản hồi gốc.
-- Nếu thao tác tạo là nhiều document, unique key đơn lẻ chưa chắc đủ cho toàn bộ quy trình.
+- Never treat someone else's `orderId` as proof that the current caller's request succeeded.
+- If an Order undergoes multiple subsequent actions, define per-operation idempotency policies.
+- If responses include fields that mutate later, decide how to replay original snapshots.
+- If creation spans multiple documents, a single unique key does not guard the whole operation.
 
-Với `findOneAndUpdate` có điều kiện, có thể bảo vệ một document khỏi cập nhật lặp dựa trên `lastOperationId`/revision. Nhưng **một trường “lastOperationId” duy nhất chỉ nhớ operation gần nhất**; request cũ được replay sau nhiều cập nhật có thể không còn nhận diện được. Chọn retention và cấu trúc idempotency theo cửa sổ retry thực tế.
+With conditional `findOneAndUpdate`, `lastOperationId`/revision can protect a document against immediate replay. Remember that **a single `lastOperationId` field retains only the latest operation**; an older request replayed after subsequent updates will no longer be recognized. Size retention and history tracking to match real retry windows.
 
-## 8. Redis: kiểm tra key, cập nhật và ghi receipt trong một script
+## 8. Redis: Key Check, Mutation, and Receipt in One Script
 
-Redis phù hợp cho thao tác trên key/hash/counter khi có thể diễn đạt **tất cả dữ liệu cần thay đổi trong cùng một phạm vi lệnh/script**. Với một lệnh `INCR` hay `DECR`, việc gửi lại request có thể làm thay đổi giá trị thêm lần nữa, nên cần lưu operation ID nếu không chấp nhận tác dụng lặp.
+Redis fits key/hash/counter operations when **all mutated data fits inside one command/script boundary**. Commands like `INCR` or `DECR` mutate again on resend, requiring an operation ID whenever double execution is unacceptable.
 
-Ví dụ Redis là **nguồn có thẩm quyền của một quota tạm thời**, không phải cache của một nguồn khác. Mỗi request giảm một đơn vị quota và trả kết quả đã quyết định. Ta dùng:
+Assume Redis is the **authoritative source for a temporary quota**, not a cache over another store. Each request decrements one quota unit and stores the decided outcome:
 
-- `KEYS[1]`: Hash receipt cho một key đã scope và validate.
-- `KEYS[2]`: String lưu số quota còn lại.
-- `ARGV[1]`: fingerprint, `ARGV[2]`: thời gian giữ receipt (mili giây).
+- `KEYS[1]`: Receipt Hash for a scoped, validated key.
+- `KEYS[2]`: String storing remaining quota.
+- `ARGV[1]`: fingerprint; `ARGV[2]`: receipt TTL in milliseconds.
 
-### 8.1. Lua script có chống lặp
+### 8.1. Deduplicated Lua Script
 
 ```lua
 -- KEYS[1] = idem:{tenant-7:quota}:<request-key>
@@ -466,15 +466,15 @@ redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[2]))
 return {'APPLIED', status, body}
 ```
 
-Với Redis Cluster, **mọi key trong script cần đáp ứng cùng hash slot** theo ràng buộc cluster; cú pháp hash tag trong ví dụ là một cách đặt cùng slot. Trong dữ liệu thật, scope và tên key phải được encode từ tenant/resource và tránh va chạm ký tự do input người dùng cung cấp.
+In Redis Cluster, **every key accessed by the script must map to the same hash slot**; hash tags illustrate one way to co-locate them. In production, encode scope and key names cleanly from tenant/resource values while preventing delimiter injection from user input.
 
-Một script Redis chạy nguyên tử đối với **tính xen kẽ với các lệnh khác trên server**, nhưng **không có rollback chung kiểu transaction SQL** nếu script phát sinh runtime error sau khi đã ghi một số thay đổi. Ví dụ trên kiểm tra dữ liệu trước khi giảm quota để giảm bớt khả năng lỗi, nhưng production cần validate kiểu key, TTL, giới hạn số và đường lỗi, không dựa vào giả định mọi lệnh trong script chắc chắn thành công.
+A Redis script executes atomically with respect to **interleaving from other commands**, yet **provides no SQL-style transaction rollback** if a runtime error occurs mid-script after earlier writes. The snippet validates inputs before decrementing to minimize errors, while production code must still check key types, TTLs, numeric bounds, and failure paths rather than assuming every command inside the script always succeeds.
 
-Nếu request lần đầu thấy hết quota, ví dụ **chọn lưu 409 như kết quả cuối cho key đó**. Sau khi quota được bổ sung, dùng **key mới** cho một lần thử nghiệp vụ mới. Nếu sản phẩm muốn 409 có thể thử lại cùng key khi điều kiện thay đổi, phải công bố và cài một chính sách state khác; không được ngầm vừa cache 409 vừa kỳ vọng key cũ tự được thử lại.
+When a first request finds zero quota, this example **chooses to store 409 as the terminal outcome for that key**. Once quota is replenished, a **new key** starts a new business attempt. If your product expects 409 to be retryable with the same key once conditions improve, implement a different state policy explicitly—never cache 409 while simultaneously expecting the old key to retry.
 
-### 8.2. Vì sao `SET NX` rồi xử lý riêng chưa đủ?
+### 8.2. Why `SET NX` Followed by Separate Steps Is Insufficient
 
-Một cách dễ mắc:
+A common mistake:
 
 ```text
 SET idem:R42 IN_PROGRESS NX EX 60
@@ -482,29 +482,29 @@ DECR quota:tenant-7
 SET idem:R42 COMPLETED
 ```
 
-Nếu worker crash sau `DECR`, key `IN_PROGRESS` có thể hết hạn rồi một worker khác thực hiện `DECR` lần nữa. `SET NX` chỉ ngăn hai worker **đồng thời trong một khoảng lease**, không tạo ra transaction với mutation khác.
+If the worker crashes right after `DECR`, `IN_PROGRESS` expires and another worker runs `DECR` a second time. `SET NX` only blocks **concurrent execution during a lease window**; it does not form a transaction with another mutation.
 
-Với Redis là nguồn chứa chính dữ liệu cần thay đổi, gói kiểm tra–mutation–receipt trong script/function có thể giải quyết một nhóm bài toán. Nếu business mutation ở **MongoDB hoặc Neo4j**, script Redis không thể commit thay cho database kia: phải dùng cơ chế nguồn có thẩm quyền và quy trình đối chiếu.
+When Redis itself owns the mutated state, bundling check–mutate–receipt inside a script/function solves that single-store case. When the business mutation resides in **MongoDB or Neo4j**, a Redis script cannot commit for the other database: use the authoritative store's mechanisms and reconciliation.
 
-### 8.3. TTL, memory eviction và persistence
+### 8.3. TTL, Memory Eviction, and Persistence
 
-Redis receipt có thể mất do TTL, eviction, failover hoặc policy persistence. Nếu receipt mất trong khi quota/order vẫn tồn tại, retry cũ có thể được coi như mới. Cần cân nhắc:
+Redis receipts can vanish due to TTL, eviction, failover, or persistence settings. If a receipt disappears while the quota/order change remains, an old retry looks new. Evaluate:
 
-- Có cho Redis xóa key idempotency bằng **eviction** không? Nếu không, cấu hình memory policy và cách lưu phù hợp.
-- Nếu AOF/RDB chưa đồng bộ, receipt và mutation có thể sống sót sau crash ở mức nào? Replication lag có thể làm mất kết quả khi failover không?
-- **Một script atomic không tự bảo đảm durability qua mọi failure**.
-- Lưu `responseBody` trong hash có chứa PII hay token không? Có cần chỉ giữ mã kết quả/resource ID?
-- Khi key hết hạn, có business identity duy nhất khác để ngăn lặp lâu dài không?
+- Is Redis allowed to **evict** idempotency keys? If not, adjust `maxmemory-policy` and storage tier.
+- With unsynced AOF/RDB, how well do receipts and mutations survive crashes? Can replication lag drop receipts on failover?
+- **An atomic script does not guarantee durability across all failures.**
+- Does `responseBody` inside the Hash contain PII or tokens? Should you keep only outcome codes/resource IDs?
+- Once a key expires, does another durable business identity prevent long-term repeats?
 
-Spring Data Redis cho phép gọi Lua script thông qua `RedisTemplate.execute(...)` hoặc dùng Redis client hỗ trợ scripts/functions. Nên giữ mã trạng thái/phần dữ liệu trả về ở các kiểu xác định, kiểm tra behavior khi Redis timeout, và không đặt cùng một receipt vào Redis nếu nó là **bằng chứng duy nhất** cho một thay đổi đã commit ở datastore khác.
+Spring Data Redis invokes Lua scripts via `RedisTemplate.execute(...)` or Redis client script/function APIs. Keep return codes/structures typed, test Redis timeout behavior, and never store a receipt in Redis if it is the **sole proof** of a mutation committed in a different datastore.
 
-## 9. Cassandra: conditional insert của receipt và giới hạn cross-partition
+## 9. Cassandra: Conditional Receipt Inserts and Cross-Partition Limits
 
-Cassandra phân tán dữ liệu theo partition và có **lightweight transaction (LWT)**, ví dụ `IF NOT EXISTS`, để giải quyết cạnh tranh khi cần chấp nhận một thao tác duy nhất.
+Cassandra distributes data by partition and provides **lightweight transactions (LWT)** such as `IF NOT EXISTS` to resolve contention when accepting an operation at most once.
 
-### 9.1. Chỉ nhận một bản ghi command theo scope
+### 9.1. Accepting One Command Record per Scope
 
-Giả sử **bản ghi command được chấp nhận chính là dữ liệu nghiệp vụ cần lưu** (append một command/event có định danh), thiết kế:
+Suppose **the accepted command row itself is the business data to persist** (appending an identified command/event):
 
 ```sql
 CREATE TABLE accepted_commands (
@@ -530,18 +530,18 @@ VALUES (
 IF NOT EXISTS;
 ```
 
-Với schema này, cặp `(tenant_id, operation_id)` xác định một partition và một command. **LWT** đảm bảo theo ngữ nghĩa của Cassandra rằng hai conditional insert cạnh tranh cho cùng khóa không cùng được báo `[applied] = true`.
+Here `(tenant_id, operation_id)` defines one partition and one command. **LWT** ensures under Cassandra semantics that two competing conditional inserts for the same key cannot both return `[applied] = true`.
 
-Ứng dụng phải đọc `[applied]`, rồi khi bằng false:
+The application must read `[applied]`, and when false:
 
-1. Đọc bản ghi đã tồn tại.
-2. So sánh `request_fingerprint` với request hiện tại.
-3. Nếu giống nhau, trả lại `result_code`/`result_json` theo hợp đồng.
-4. Nếu khác, báo key reuse mismatch.
+1. Read the existing record.
+2. Compare `request_fingerprint` with the current request.
+3. If identical, return stored `result_code`/`result_json` per contract.
+4. If different, report a key-reuse mismatch.
 
-Khi chỉ cần nhận một event duy nhất, cách này có thể tránh bảng receipt tách rời vì **chính hàng command là tác dụng nghiệp vụ**. Nếu một worker đọc `accepted_commands` rồi tiến hành tác dụng phụ ở hệ khác, phải bổ sung cơ chế idempotency cho worker đó; LWT của command không ngăn tự động việc gửi lặp ra ngoài.
+When recording a unique event is the entire mutation, this avoids a separate receipt table because **the command row itself is the business effect**. If a downstream worker reads `accepted_commands` and triggers external side effects, add worker-side idempotency; LWT on the command row does not automatically deduplicate external calls.
 
-### 9.2. Java Driver: kiểm tra `[applied]`
+### 9.2. Java Driver: Inspecting `[applied]`
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -575,45 +575,45 @@ final class CassandraCommandReceipt {
 }
 ```
 
-Khi `false`, caller không nên tự suy ra fingerprint giống nhau; phải kiểm tra hàng đang có. Khi timeout hoặc kết quả LWT không chắc chắn, **không tự kết luận chưa insert**. Đọc lại bản ghi theo khóa/consistency policy thích hợp rồi đối chiếu, hoặc dùng cơ chế khôi phục có operation ID.
+When `false`, never assume fingerprints match; inspect the stored row. On timeouts or uncertain LWT outcomes, **do not assume it wasn't inserted**. Re-read by key under suitable consistency or reconcile using the operation ID.
 
-LWT có chi phí phối hợp, có thể tăng latency khi contention lớn; không dùng cho mọi write nếu thao tác không cần CAS. Phạm vi điều kiện và serial consistency cần được cấu hình/kiểm thử theo topology và phiên bản Cassandra.
+LWT adds coordination latency under contention; reserve it for writes requiring CAS. Scope conditions and serial consistency must be configured and tested against your Cassandra version and topology.
 
-### 9.3. Receipt và thay đổi trên bảng/partition khác
+### 9.3. Receipts and Writes Across Separate Tables/Partitions
 
-Một lỗi thiết kế phổ biến:
+A common design flaw:
 
 ```text
 LWT: INSERT receipt R42 IF NOT EXISTS  -> APPLIED
 UPDATE inventory_by_product SET quantity = quantity - 1
 ```
 
-Ở đây có **hai thao tác**, và bảng inventory có thể ở partition khác. Crash sau LWT nhưng trước thay đổi inventory khiến receipt nói đã tiếp nhận trong khi tồn kho chưa được trừ. Đảo thứ tự hai lệnh chỉ chuyển cửa sổ lỗi sang hướng ngược lại.
+Here we have **two operations**, with the inventory table likely in a different partition. Crashing after LWT and before updating inventory leaves a receipt saying accepted while stock wasn't deducted. Reordering simply flips the inconsistency window.
 
-**Cassandra LWT không phải transaction ACID tổng quát để gộp tùy ý các write xuyên nhiều partition/bảng/datastore.** Nếu cần giữ bất biến:
+**Cassandra LWT is not a general ACID transaction spanning arbitrary partitions, tables, or datastores.** To preserve invariants:
 
-- Thiết kế dữ liệu để **mutation và trạng thái lặp thuộc cùng một đơn vị được cập nhật có điều kiện**, khi semantics của Cassandra thực sự đáp ứng.
-- Hoặc lưu một **command/event có định danh** và worker xử lý nó theo một protocol có retry + idempotency tại nguồn có thẩm quyền của hiệu ứng.
-- Hoặc chọn datastore có transaction phù hợp để sở hữu invariant, dùng Cassandra làm lịch sử/read model.
+- Model data so **the mutation and dedup state share one conditional update unit**, where Cassandra semantics truly support it.
+- Or persist an **identified command/event** and have workers execute it via a retry + idempotency protocol at the effect's authoritative store.
+- Or host the invariant in a transaction-capable datastore and treat Cassandra as history/read model.
 
-Đặc biệt, việc lập một bảng `request_receipts` riêng với key khác không làm hai write trở nên nguyên tử chỉ vì đều dùng `LOCAL_QUORUM`. Consistency level điều khiển replica acknowledgement, không thay thế ranh giới atomic nghiệp vụ.
+Creating a separate `request_receipts` table with a different key does not make two writes atomic merely because both use `LOCAL_QUORUM`. Consistency levels govern replica acknowledgments, not multi-statement business atomicity.
 
-### 9.4. TTL của receipt không phải TTL của nghiệp vụ
+### 9.4. Receipt TTL Is Not Business TTL
 
-Khi ghi TTL trên receipt hoặc command:
+When setting TTLs on receipts or commands:
 
-- Receipt có thể hết hạn trong khi tác dụng nghiệp vụ vẫn tồn tại.
-- Xóa dữ liệu trong Cassandra thường liên quan tombstone, compaction và repair; tính chi phí khi tạo rất nhiều receipt ngắn hạn.
-- Nếu thao tác không được phép thực thi lần nữa trong cả đời resource, nên có một định danh bền vững hoặc constraint ở nơi sở hữu kết quả, không dựa duy nhất vào receipt có TTL.
-- Nếu có nhiều datacenter, phải kiểm tra mức nhất quán mong muốn cho việc đọc receipt sau failover hoặc khi mạng bị chia cắt.
+- Receipts can expire while the business effect persists.
+- Expiring/deleting data in Cassandra produces tombstones, impacting compaction and repair; factor in the cost of high-volume short-TTL receipts.
+- If an operation must never repeat over a resource's lifetime, enforce a durable identifier or constraint where the outcome lives rather than relying solely on TTL receipts.
+- Across multiple datacenters, verify read consistency for receipt lookups after failovers or partitions.
 
-Ví dụ `accepted_commands` không gán TTL cố định vì command có thể là bản ghi nghiệp vụ cần giữ lâu dài. Nếu chỉ lưu metadata chống trùng tạm thời, cần một bảng/chính sách retention riêng và kế hoạch cleanup.
+The `accepted_commands` example omits TTL because commands may be durable business records. If storing temporary dedup metadata only, isolate it in a dedicated table with explicit retention and cleanup planning.
 
-## 10. Neo4j: receipt và thay đổi graph trong cùng transaction
+## 10. Neo4j: Receipt and Graph Mutation in One Transaction
 
-Neo4j cung cấp transaction trên graph và uniqueness constraint cho dữ liệu được hỗ trợ. Nếu một use case vừa tạo Order node vừa lưu receipt của thao tác, có thể thực hiện chúng **trong cùng một transaction Neo4j**.
+Neo4j provides graph transactions and uniqueness constraints for supported data models. When a use case creates an Order node and stores an operation receipt, perform both **inside one Neo4j transaction**.
 
-### 10.1. Khóa scope có uniqueness constraint
+### 10.1. Uniqueness-Constrained Scope Keys
 
 ```cypher
 CREATE CONSTRAINT receipt_scope_unique IF NOT EXISTS
@@ -625,9 +625,9 @@ FOR (o:Order)
 REQUIRE o.id IS UNIQUE;
 ```
 
-`scopeKey` phải được tính từ tenant, tên operation và key bằng cách mã hóa không nhập nhằng. Không đưa payload chứa thông tin nhạy cảm vào property scopeKey. Với schema phục vụ nhiều tenant, cần đảm bảo giá trị ID và quyền truy cập không tạo va chạm ngoài ý muốn.
+Compute `scopeKey` unambiguously from tenant, operation name, and key. Never place sensitive payload values into `scopeKey`. In multi-tenant graphs, ensure ID values and access checks prevent cross-tenant collisions.
 
-Một transaction Cypher tạo receipt, order và mối liên kết:
+A Cypher transaction creating receipt, order, and relationship:
 
 ```cypher
 CREATE (r:RequestReceipt {
@@ -647,9 +647,9 @@ CREATE (r)-[:RESULTED_IN]->(o)
 RETURN r.httpStatus AS status, r.responseBody AS body;
 ```
 
-Khi hai transaction cùng tạo receipt có cùng `scopeKey`, uniqueness constraint chỉ cho phép một bản ghi hợp lệ commit. Transaction bên thua phải bắt lỗi constraint/transaction conflict ở **ngoài transaction callback**, đọc receipt đã tồn tại và kiểm tra fingerprint. Không phát hành thêm một order bằng key mới chỉ để “thoát lỗi”.
+When two transactions race with the same `scopeKey`, the uniqueness constraint allows only one to commit. The losing transaction catches the constraint/transaction conflict **outside the transaction callback**, reads the existing receipt, and compares fingerprints. Never retry with a fresh key just to "get past the error."
 
-### 10.2. Neo4j Java Driver: retry callback an toàn
+### 10.2. Neo4j Java Driver: Safe Callback Retries
 
 ```java
 import org.neo4j.driver.Driver;
@@ -683,36 +683,36 @@ final class GraphOrderUnit {
 }
 ```
 
-Ví dụ chỉ thể hiện đường ghi trong transaction; xử lý duplicate, stale read, auth và unknown commit phải được thực hiện ở tầng gọi. **Managed transaction callback có thể được driver retry** với một số transient errors. Vì vậy:
+This shows only the happy-path transaction write; duplicate handling, stale reads, authorization, and unknown commit handling belong in the caller. **Managed transaction callbacks can be retried by the driver** on transient errors. Therefore:
 
-- Tạo `orderId` và response dự kiến **bên ngoài callback**.
-- Không gửi email, gọi payment provider hoặc publish message trực tiếp trong callback.
-- Dùng uniqueness constraint và kiểm tra receipt sau những lỗi chưa xác định.
-- Nếu có quan hệ khác được tạo ở bước sau, định nghĩa idempotency cho thao tác quan hệ đó; transaction tạo một Order không tự bảo vệ side effect ở hệ ngoài.
+- Generate `orderId` and expected response payloads **outside the callback**.
+- Never send emails, call payment providers, or publish messages directly inside the callback.
+- Rely on uniqueness constraints and inspect receipts after uncertain failures.
+- If subsequent steps create additional relationships, define idempotency for those steps; creating an Order in one transaction does not guard external systems.
 
-Không suy luận mọi lệnh `MERGE` đều an toàn chống trùng trong mọi pattern graph. Cần constraint phù hợp, mô hình hóa định danh quan hệ và kiểm thử cạnh tranh. Neo4j transaction bảo vệ graph trong phạm vi của nó; không có transaction tự động bao trùm Redis, Cassandra hay MongoDB.
+Never assume every `MERGE` is duplicate-safe across all graph patterns. Pair proper constraints, relationship identity modeling, and concurrency testing. Neo4j transactions guard the Neo4j graph; they do not span Redis, Cassandra, or MongoDB.
 
-## 11. Khi không thể commit cùng receipt: workflow dài và side effect ngoài kho
+## 11. When Receipts Cannot Co-Commit: Long Workflows and External Side Effects
 
-Một use case có thể phải:
+A use case may need to:
 
-1. Tạo Order ở MongoDB.
-2. Gọi payment provider.
-3. Cập nhật Redis cache.
-4. Lưu sự kiện ở Cassandra.
-5. Cập nhật quan hệ mua hàng ở Neo4j.
+1. Create an Order in MongoDB.
+2. Call a payment provider.
+3. Update Redis cache.
+4. Append an event in Cassandra.
+5. Update purchase relationships in Neo4j.
 
-Không thể dùng annotation `@Transactional` của một Spring transaction manager để kết luận **năm bước trên có cùng ranh giới nguyên tử**. Nếu mất điện sau bước 2, MongoDB có Order và payment provider đã trừ tiền, nhưng response HTTP và các projection có thể chưa được cập nhật.
+Annotating a method with Spring `@Transactional` for one transaction manager does **not** make those five steps atomic. Losing power after step 2 leaves MongoDB with an Order and the payment provider charged, while HTTP responses and projections remain unwritten.
 
-### 11.1. Chọn nơi sở hữu thao tác và lưu workflow state
+### 11.1. Choosing the Operation Owner and Storing Workflow State
 
-Một thiết kế thường dùng: **Order aggregate ở MongoDB là nguồn có thẩm quyền**, receipt/idempotency và trạng thái workflow được lưu ở đó. Khi tạo Order:
+A common pattern: **the Order aggregate in MongoDB is the authoritative source**, storing receipts/idempotency and workflow state:
 
-- Transaction lưu Order, receipt và outbox event trong cùng datastore.
-- Publisher gửi outbox event sang queue/broker; có thể gửi **nhiều lần**.
-- Consumer cập nhật Redis/Cassandra/Neo4j và deduplicate bằng event ID hoặc version.
-- Nếu có bước thanh toán, workflow ghi payment attempt ID ổn định và sử dụng cơ chế idempotency của payment provider (khi hỗ trợ).
-- Service trả trạng thái pending hoặc hoàn tất theo hợp đồng; không tạo Order mới khi client retry.
+- A transaction persists the Order, receipt, and outbox event in the same datastore.
+- A publisher relays outbox events to a queue/broker, potentially **multiple times**.
+- Consumers update Redis/Cassandra/Neo4j and deduplicate by event ID or version.
+- For payments, the workflow persists a stable payment attempt ID and uses the provider's idempotency support where available.
+- The service returns pending or completed status per contract—never creating a new Order when the client retries.
 
 ```mermaid
 flowchart LR
@@ -724,31 +724,31 @@ flowchart LR
     E --> G[Cassandra audit consumer]
     E --> H[Neo4j graph consumer]
     B --> I[Payment workflow]
-    I --> J[Provider với payment attempt ID ổn định]
+    I --> J[Provider with stable payment attempt ID]
 ```
 
-**Outbox giúp tránh mất dấu ý định phát sự kiện khi local transaction commit**, nhưng không đảm bảo consumer đúng một lần. Consumer vẫn phải có idempotency key/last-applied revision ở datastore đích. Receipt của HTTP request không tự thay thế event ID của consumer vì chúng ở những phạm vi khác nhau.
+**An outbox prevents losing event intent when local transactions commit**, yet does not make consumers execute once. Consumers still need per-target idempotency keys or last-applied revisions. An HTTP request receipt does not replace consumer event IDs, as they operate in different scopes.
 
-### 11.2. Payment provider trả timeout
+### 11.2. Payment Provider Timeouts
 
-Không viết:
+Never write:
 
 ```java
-// SAI: request thanh toán có thể đã thành công ở provider.
+// WRONG: the charge request may already have succeeded at the provider.
 try {
     paymentProvider.charge(orderId, amount);
 } catch (TimeoutException timeout) {
-    paymentProvider.charge(orderId, amount); // Có thể thu tiền hai lần.
+    paymentProvider.charge(orderId, amount); // May charge twice.
 }
 ```
 
-Thay vào đó, dùng payment attempt ID cố định cho một ý định thanh toán, truyền làm idempotency key của provider nếu API của họ hỗ trợ. Khi kết quả chưa rõ, tra cứu theo attempt ID và phối hợp trạng thái nội bộ. Nếu provider không hỗ trợ idempotency/reconciliation, hệ thống cần một quy trình an toàn riêng, không thể tuyên bố chống lặp chỉ nhờ khóa trong MongoDB.
+Instead, assign a stable payment attempt ID per payment intent and send it as the provider's idempotency key when supported. When the outcome is unknown, query status by attempt ID and reconcile internal state. If a provider lacks idempotency or reconciliation support, design a dedicated safety workflow rather than assuming a MongoDB key alone prevents double charges.
 
-Một operation ID cấp API và một payment attempt ID không nhất thiết trùng nhau: một đơn có thể có nhiều lần thanh toán hợp lệ sau khi lần trước bị từ chối. Phải xác định quan hệ 1–N và không tái sử dụng key cho một **ý định nghiệp vụ khác**.
+An API operation ID and a payment attempt ID need not be 1:1: one order can have multiple valid payment attempts after an earlier decline. Model the 1-to-N relationship explicitly and never reuse a key for a **different business intent**.
 
-### 11.3. Worker lease và fencing
+### 11.3. Worker Leases and Fencing
 
-Với tác vụ dài, receipt có thể mang:
+For long tasks, a receipt might track:
 
 ```json
 {
@@ -760,275 +760,275 @@ Với tác vụ dài, receipt có thể mang:
 }
 ```
 
-Khi worker crash, một worker khác có thể tiếp quản sau khi lease hết hạn. Nhưng worker cũ có thể chỉ bị pause rồi hoạt động trở lại. Nếu cả hai cùng gửi tác dụng ra ngoài, lease **không đủ** để ngăn duplicate.
+If a worker crashes, another can take over after the lease expires. Yet the old worker might simply have paused (e.g., GC) and resume later. If both emit external calls, leases alone **cannot stop duplicates**.
 
-Cần một trong các chiến lược:
+Apply one or more defenses:
 
-- **Fencing:** tăng `leaseEpoch` mỗi lần tiếp quản, buộc datastore/nguồn tác dụng đích từ chối thao tác với epoch thấp hơn.
-- **Operation ID được nguồn đích deduplicate:** kể cả hai worker gọi lại cùng operation, nguồn chỉ chấp nhận một.
-- **Một transaction có điều kiện** ở nơi nắm bất biến, để chỉ một transition có thể thắng.
-- **Đối chiếu trước tiếp quản:** truy xuất trạng thái đã commit từ nguồn có thẩm quyền trước khi tạo mutation mới.
+- **Fencing:** increment `leaseEpoch` on each takeover and make target datastores/services reject lower-epoch operations.
+- **Target-side operation ID deduplication:** even if both workers submit, the destination accepts at most one.
+- **Conditional transaction** at the invariant owner so only one transition can win.
+- **Pre-takeover reconciliation:** read committed state from the authoritative source before issuing new mutations.
 
-Một field `leaseExpiresAt` không tự cung cấp fencing. Ngoài ra, lease theo đồng hồ của nhiều máy cần cân nhắc clock skew; nếu có thể, sử dụng thời gian và điều kiện cập nhật do một nguồn lưu trữ có thẩm quyền quyết định. Với nhiều backend, không giả định chúng hỗ trợ lease/CAS có cùng semantics.
+A `leaseExpiresAt` field alone does not enforce fencing. Multi-host leases must also handle clock skew; prefer store-controlled timestamps and atomic conditions where possible, and never assume different backends share identical lease/CAS semantics.
 
-### 11.4. Kết quả được tạo khi nào?
+### 11.4. When Is the Outcome Generated?
 
-Một workflow có thể chọn hai hợp đồng:
+Workflows generally choose between two contracts:
 
-| Hợp đồng | Lúc lưu và trả kết quả | Hành vi retry |
+| Contract | When Outcome Is Stored and Returned | Retry Behavior |
 |---|---|---|
-| **Synchronous result** | Mutation đã commit, có final receipt | Trả lại phản hồi đã lưu |
-| **Accepted asynchronous operation** | Đã nhận command bền vững, workflow chạy nền | Trả `202` với operation ID/URL để theo dõi |
+| **Synchronous result** | Mutation committed with final receipt | Replay stored response |
+| **Accepted asynchronous operation** | Command durably accepted, workflow runs in background | Return `202` with operation ID/URL for tracking |
 
-Nếu chọn asynchronous, **202 chỉ nói yêu cầu đã được tiếp nhận**, không phải thanh toán/tạo resource cuối cùng đã thành công. API status phải phân biệt `PENDING`, `SUCCEEDED`, `REJECTED`, `UNKNOWN` và trạng thái cần can thiệp. Cùng idempotency key phải trỏ về **cùng một operation** trong suốt vòng đời đã cam kết.
+In asynchronous mode, **`202` only confirms acceptance**, not final payment or creation success. Status endpoints must separate `PENDING`, `SUCCEEDED`, `REJECTED`, `UNKNOWN`, and manual-intervention states. Reusing the same idempotency key must map back to **the same operation** throughout the committed retention window.
 
-## 12. Thời hạn lưu receipt, dung lượng và bảo mật
+## 12. Receipt Retention, Storage Sizing, and Security
 
-Một bảng receipt không thể phát triển vô hạn trong mọi hệ thống, nhưng xóa quá sớm lại khiến replay tạo tác dụng mới. Cần cân bằng:
+Receipt stores cannot always grow forever, yet deleting too early allows replays to re-run effects. Balance these trade-offs:
 
-| Vấn đề | Quy tắc cần quyết định |
+| Concern | Policy Decision Required |
 |---|---|
-| Cửa sổ retry của client | Receipt sống lâu hơn thời gian client có thể gửi lại một operation |
-| Redelivery của queue/outbox | Consumer dedup record sống đủ lâu hoặc lưu version bền vững |
-| Kết quả nghiệp vụ không được lặp suốt vòng đời | Natural unique key/operation record lâu dài, không phụ thuộc TTL cache |
-| Lượng request rất lớn | Quota theo tenant, key validation, cleanup, index và lưu tối thiểu |
-| Chứa dữ liệu cá nhân hoặc token | Giới hạn trường, mã hóa khi cần, retention và quyền truy cập |
-| Backup/restore/failover | Receipt và mutation phải có kế hoạch phục hồi tương thích |
-| Thay đổi schema response | Lưu version của response hoặc quy tắc tái dựng tương thích |
-| Thay đổi fingerprint algorithm | Lưu fingerprint version, không so sánh sai receipt cũ |
+| Client retry window | Receipts must outlive the window in which clients may resend an operation |
+| Queue/outbox redelivery | Consumer dedup records live long enough or store durable versions |
+| Business outcomes never repeatable over entity lifetime | Durable natural unique keys / operation records, not short TTL caches |
+| Very high request volume | Per-tenant quotas, key validation, cleanup, indexing, minimal storage |
+| Presence of PII or tokens | Minimize stored fields, encrypt if needed, enforce retention and access control |
+| Backup/restore/failover | Receipts and mutations must recover consistently together |
+| Response schema changes | Store response version or compatible reconstruction rules |
+| Fingerprint algorithm upgrades | Version fingerprints rather than breaking comparisons with legacy receipts |
 
-### 12.1. Lưu nguyên response hay chỉ reference?
+### 12.1. Store Full Responses or References Only?
 
-Ba lựa chọn:
+Three options:
 
-1. **Full response snapshot:** lưu status, body và những header cần replay. Dễ trả đúng kết quả ban đầu nhưng tốn dung lượng, chứa dữ liệu nhạy cảm và phải quản lý serialization/version.
-2. **Resource reference:** lưu ID, result code/revision rồi đọc lại resource. Tiết kiệm chỗ nhưng dữ liệu có thể khác lúc tạo, đã bị xóa hoặc caller đã mất quyền đọc.
-3. **Kết hợp:** lưu các trường phản hồi bất biến tối thiểu và ID để tra cứu chi tiết theo quyền hiện tại.
+1. **Full response snapshot:** store status, body, and replay headers. Guarantees faithful replay of original answers at the cost of space, sensitive-data exposure, and serialization versioning.
+2. **Resource reference:** store ID, result code/revision, and re-read the resource. Compact, though the entity may have changed, been deleted, or become unauthorized.
+3. **Hybrid:** store minimal immutable response fields plus ID for authorized detail lookup.
 
-Nếu một token bí mật chỉ được hiển thị đúng một lần, **không nên lưu bản rõ token trong receipt để replay vô hạn**. Thay vào đó, nêu rõ API không trả lại plaintext lần hai hoặc sử dụng cơ chế phát hành/token lifecycle phù hợp. Tương tự, không replay thông tin của người dùng sau khi người đó bị thu hồi quyền chỉ vì có một idempotency key cũ.
+If a secret token is displayed only once, **never store plaintext tokens in receipts for unlimited replay**. Document that plaintext cannot be retrieved a second time or use proper token issuance lifecycles. Likewise, never replay a user's data via an old idempotency key after their permissions were revoked.
 
-### 12.2. Một ví dụ TTL không an toàn
+### 12.2. Example of an Unsafe TTL
 
 ```text
-Ngày 1: POST /charge, key=R42, trừ tiền thành công.
-Ngày 2: Receipt R42 hết TTL và bị xóa.
-Ngày 3: Một job retry gửi lại POST /charge, key=R42.
-        Nếu chỉ nhìn receipt: không thấy key => trừ tiền lần nữa!
+Day 1: POST /charge, key=R42, card charged successfully.
+Day 2: Receipt R42 hits TTL and is deleted.
+Day 3: A retry job resends POST /charge, key=R42.
+       Checking only receipts: key absent => charges a second time!
 ```
 
-Giải pháp không nhất thiết là “giữ full HTTP response mãi mãi”. Có thể giữ **dấu operation ID không trùng trong ledger nghiệp vụ lâu dài**, còn body phản hồi có TTL ngắn hơn. Phải tương thích với retention pháp lý, dữ liệu cần xóa và hành vi khôi phục sau backup cũ.
+The fix is not necessarily "store full HTTP bodies forever." You can keep a **compact operation-ID ledger permanently** while expiring larger HTTP response bodies sooner, aligned with legal retention, deletion mandates, and backup-restore behavior.
 
-### 12.3. Receipt không là ranh giới phân quyền
+### 12.3. Receipts Are Not Authorization Boundaries
 
-Một idempotency key bị đoán hoặc rò rỉ có thể được gửi lại từ một tài khoản khác. Vì vậy:
+A guessed or leaked idempotency key might be replayed from a different account. Therefore:
 
-- Xác thực/ủy quyền từng request trước khi truy xuất receipt.
-- Scope theo tenant/principal/operation và kiểm tra quyền hiện tại với resource.
-- Không cho response mismatch tiết lộ payload, email, order ID hoặc tenant của người khác.
-- Không log raw payload, credential, token hoặc PII chỉ để debug replay.
-- Kiểm soát mức đọc/ghi của service account, audit những lần replay bất thường và giới hạn tốc độ theo nguồn.
+- Authenticate and authorize every request before accessing receipts.
+- Scope by tenant/principal/operation and verify current resource permissions.
+- Never let mismatch errors reveal another caller's payload, email, order ID, or tenant.
+- Never log raw payloads, credentials, tokens, or PII solely for replay debugging.
+- Restrict service-account read/write scopes, audit unusual replay spikes, and rate-limit per source.
 
-Nếu một ứng dụng có nhiều phiên bản API, receipt cần gắn rõ logic operation. Cùng key của `CREATE_ORDER` không được tự chặn request `CANCEL_ORDER`, vì đó là hai ý định khác nhau dù cùng orderId.
+In multi-version APIs, tie receipts explicitly to logical operations. A key used for `CREATE_ORDER` must not accidentally block `CANCEL_ORDER`—they are separate business intents even on the same orderId.
 
-## 13. Xử lý lỗi theo ngữ nghĩa idempotency
+## 13. Handling Errors Under Idempotency Semantics
 
-Một chính sách retry phù hợp không nên dựa duy nhất trên tên ngoại lệ:
+Proper retry policies look beyond exception class names:
 
-| Kết quả hoặc lỗi | Phân loại | Hành động |
+| Outcome or Error | Classification | Action |
 |---|---|---|
-| Duplicate receipt với fingerprint bằng nhau | Replay | Đọc kết quả đã lưu, không thực thi lại |
-| Duplicate receipt với fingerprint khác | Conflict | Trả lỗi key reuse, không tạo resource |
-| CAS/unique constraint thua vì request khác | Business/data conflict | Đọc trạng thái/đánh giá lại; không đổi key để “ép thành công” |
-| Transaction commit timeout | Unknown outcome | Tra cứu receipt/operation ID; chỉ retry với cùng ý định và quy tắc an toàn |
-| Redis timeout khi chạy script | Unknown outcome | Tra receipt và trạng thái resource; chú ý replication/durability |
-| Cassandra LWT `[applied] = false` | Không tiếp nhận lần đầu | Kiểm tra bản ghi hiện tại và fingerprint |
-| Neo4j uniqueness violation | Có thể key đã tồn tại hoặc business ID xung đột | Phân loại đúng constraint, tra receipt và kiểm tra quyền |
-| HTTP 400 validation trước business mutation | Invalid input | Không cần lưu receipt terminal nếu chưa tiếp nhận |
-| Payment provider trả pending | External unknown/pending | Theo dõi payment attempt ID; không gửi charge mới với ID khác |
-| MongoDB/Neo4j transient transaction error | Retryable nếu driver/hợp đồng cho phép | Callback không có side effect ngoài transaction, retry giới hạn |
-| Permission denied/schema lỗi | Permanent/configuration | Không retry vô hạn, báo vận hành đúng lớp lỗi |
+| Duplicate receipt, matching fingerprint | Replay | Return stored result; do not re-execute |
+| Duplicate receipt, differing fingerprint | Conflict | Return key-reuse error; create no resource |
+| CAS/unique constraint lost to another request | Business/data conflict | Read current state and re-evaluate; never change keys to "force success" |
+| Transaction commit timeout | Unknown outcome | Look up receipt/operation ID; retry only with same intent and safety guards |
+| Redis script timeout | Unknown outcome | Inspect receipt and resource state; factor in replication/durability |
+| Cassandra LWT `[applied] = false` | First-attempt claim rejected | Inspect existing record and fingerprint |
+| Neo4j uniqueness violation | Key already exists or business ID conflict | Classify exact constraint, check receipt and permissions |
+| HTTP 400 validation before mutation | Invalid input | No terminal receipt needed if unaccepted |
+| Payment provider returns pending | External unknown/pending | Track payment attempt ID; never send a fresh charge with a new ID |
+| MongoDB/Neo4j transient transaction error | Retryable per driver/contract | Keep callback free of external side effects; bound retries |
+| Permission denied / schema bug | Permanent/configuration | Never retry infinitely; alert operations properly |
 
-Chú ý khác biệt giữa **đã áp dụng mutation** và **đã xác nhận độ bền**: một engine có thể có các mức ACK/replication khác nhau. Khi phục hồi sau failover từ bản sao cũ hơn, receipt có thể biến mất trong khi side effect bên ngoài vẫn tồn tại. Lựa chọn durability, backup/reconciliation và retention receipt phải tương xứng với giá trị nghiệp vụ.
+Distinguish **mutation applied** from **durability confirmed**: engines vary in ACK and replication guarantees. Recovering from an older replica after failover can lose a receipt while an external side effect already ran. Align durability, backups/reconciliation, and receipt retention with business value.
 
-### 13.1. Retry budget và backoff
+### 13.1. Retry Budgets and Backoff
 
-Một thiết kế thường cần:
+Solid designs typically enforce:
 
-- Timeout riêng cho connection, datastore command và tổng thời gian xử lý request.
-- Giới hạn số lần retry và thời gian tổng cộng (retry budget).
-- Backoff có jitter khi gặp lỗi tạm thời để tránh retry storm.
-- Không retry business conflict như `KEY_REUSE_MISMATCH` hoặc validation error.
-- Với request pending, chỉ dẫn `Retry-After`/operation status thay vì cố chạy lại mutation.
-- Phân loại operation **safe to repeat**, **safe to query** và **unknown**, không gộp mọi write vào cùng policy.
+- Separate timeouts for connections, datastore commands, and overall request handling.
+- Caps on retry attempts and total elapsed time (retry budget).
+- Exponential backoff with jitter for transient failures to prevent retry storms.
+- Zero retries on business conflicts like `KEY_REUSE_MISMATCH` or validation errors.
+- Returning `Retry-After` / operation status for pending work instead of re-executing mutations.
+- Separating operations into **safe to repeat**, **safe to query**, and **unknown**, rather than applying one policy to all writes.
 
-Nếu cần phản hồi trong vài trăm mili giây nhưng workflow có thể mất nhiều giây, trả `202` với operation ID có thể tốt hơn giữ connection HTTP chờ và vô tình làm client retry nhiều lần.
+When responses must finish in hundreds of milliseconds while workflows take seconds, returning `202` with an operation ID beats holding HTTP connections open and provoking client-side retries.
 
-## 14. Kiểm thử cạnh tranh, retry và phục hồi sau crash
+## 14. Testing Concurrency, Retries, and Crash Recovery
 
-**Unit test chỉ mô phỏng repository không chứng minh idempotency ở database thật.** Một chiến lược kiểm thử đầy đủ phải đánh vào ranh giới transaction, uniqueness, durability, retry và các điểm crash. Có thể dùng integration test với MongoDB/Redis/Cassandra/Neo4j phiên bản phù hợp và công cụ tạo tải đồng thời.
+**Mocked repository unit tests do not prove real-database idempotency.** Full testing targets transaction boundaries, uniqueness guards, durability, retries, and crash points via integration tests against real MongoDB/Redis/Cassandra/Neo4j versions and concurrent load generators.
 
-### 14.1. Bộ tình huống tối thiểu
+### 14.1. Minimum Test Matrix
 
-| Tình huống | Điều phải kiểm chứng |
+| Scenario | What to Verify |
 |---|---|
-| Hai request **cùng key/cùng payload** đến đồng thời | Chỉ một mutation được commit; cả hai nhận cùng kết quả hoặc một bên pending rồi replay |
-| Hai request **cùng key/khác payload** | Có đúng một operation hợp lệ, bên còn lại bị từ chối mismatch |
-| Hai request **khác key/cùng payload** | Cả hai có thể là hai thao tác nghiệp vụ hợp lệ, trừ khi resource invariant không cho phép |
-| Process crash trước khi transaction commit | Không còn mutation mồ côi/receipt sai trong ranh giới atomic đã thiết kế |
-| Crash sau commit nhưng trước HTTP response | Retry cùng key không tạo tác dụng thứ hai và trả lại kết quả trước |
-| Timeout khi kết quả DB chưa rõ | Trạng thái được đối chiếu bằng operation ID; không trả “chưa ghi” khi không biết |
-| Retry 10 lần từ nhiều instance Java | Số resource/side effect vẫn đúng số ý định nghiệp vụ |
-| Receipt có `IN_PROGRESS` nhưng worker chết | Worker mới tiếp quản đúng lease/fencing, không có hai writer cũ/mới cùng ghi |
-| Receipt hết TTL khi resource còn tồn tại | Chính sách có ngăn được lặp ngoài cửa sổ hỗ trợ đã cam kết không? |
-| Nhận duplicate event từ outbox | Projection Redis/Cassandra/Neo4j không nhân đôi tác dụng |
-| Event revision 11 đến trước 10 | Snapshot projection không bị ghi ngược bởi event cũ |
-| Replica/failover trong lúc ghi | Receipt và mutation có độ bền nhất quán với hợp đồng ACK/topology đã chọn |
-| Đổi fingerprint version hoặc API version | Replay request cũ được xử lý theo chính sách tương thích rõ ràng |
-| Principal mất quyền sau khi request gốc xong | Không dùng replay để đọc thông tin người dùng không còn được phép |
-| Thử key cực dài, ký tự lạ hoặc rất nhiều key | Input bị giới hạn, không tạo lỗ hổng DoS hoặc key collision |
+| Two concurrent requests with **same key / same payload** | At most one mutation commits; both receive the same result or pending followed by replay |
+| Two requests with **same key / different payload** | Exactly one valid operation; the other is rejected as mismatch |
+| Two requests with **different keys / same payload** | Both succeed as separate business operations unless a resource invariant forbids it |
+| Process crash before transaction commit | No orphaned mutations or mismatched receipts inside the atomic boundary |
+| Crash after commit, before HTTP response | Retry with same key produces no second effect and returns the prior result |
+| Timeout with uncertain DB outcome | Reconciled by operation ID; never returns "unwritten" when unknown |
+| 10 retries across multiple Java instances | Resource/side-effect counts match business intent counts |
+| `IN_PROGRESS` receipt when worker dies | New worker takes over via lease/fencing without concurrent dual writes |
+| Receipt TTL expires while resource remains | Policy prevents duplicate execution within promised SLA window |
+| Duplicate outbox event delivered | Redis/Cassandra/Neo4j projections do not double-apply |
+| Revision 11 event arrives before revision 10 | Snapshot projection is not overwritten backward by stale events |
+| Replica/failover mid-write | Receipts and mutations uphold durability per selected ACK/topology contract |
+| Fingerprint version or API version upgrade | Legacy request replays obey explicit compatibility rules |
+| Principal loses permissions after initial request | Replay cannot leak data the caller is no longer authorized to view |
+| Oversized keys, weird characters, or key floods | Inputs bounded; no DoS or delimiter-collision vulnerabilities |
 
-### 14.2. Một test hai luồng Java
+### 14.2. Concurrent Java Test Scenario
 
-Giả sử 100 request đồng thời gửi **cùng một key** tạo đơn hàng:
+Suppose 100 concurrent requests send **the same key** to create an order:
 
 ```text
 Given:
   tenant=tenant-7, key=R42, payload={productId:p-42, quantity:1}
-  Không có receipt hoặc Order nào của R42.
+  No receipt or Order exists for R42.
 
 When:
-  100 request cùng đến qua nhiều Java instances.
+  100 requests arrive concurrently across multiple Java instances.
 
 Then:
-  Số Order của R42 = 1.
-  Số receipt cùng scope = 1.
-  Không có response thành công trỏ tới Order khác.
-  Mọi request đã hoàn tất với cùng fingerprint nhận cùng kết quả,
-  hoặc một trạng thái pending đúng hợp đồng để retry/tra cứu.
+  Order count for R42 = 1.
+  Receipt count for that scope = 1.
+  No successful response points to a different Order.
+  Every completed request with matching fingerprint returns the same result,
+  or a contract-compliant pending status for retry/lookup.
 ```
 
-Thử riêng trường hợp **100 key khác nhau** cùng muốn đặt một sản phẩm còn 7 đơn vị: idempotency key không thay kiểm tra tồn kho. Kỳ vọng chỉ **7 ý định đặt hàng hợp lệ** được chấp nhận, còn lại nhận kết quả không đủ hàng. Cần kết hợp **idempotency** với **conditional stock update/CAS** và cấu trúc transaction đúng nghiệp vụ.
+Separately test **100 distinct keys** trying to buy a product with only 7 units in stock: idempotency keys do not replace inventory checks. Exactly **7 valid order intents** should succeed, with the rest rejected for insufficient stock. Combine **idempotency** with **conditional stock updates/CAS** and sound transaction boundaries.
 
-Đánh giá hiệu năng cũng quan trọng: unique index/LWT/lock có thể tạo contention nếu mọi request cùng truy cập một key nóng. Đo p95/p99, số lần conflict, số lần replay, thời gian giữ receipt, kích thước ledger và tác động của cleanup.
+Benchmark performance as well: unique indexes, LWTs, and locks create contention on hot keys. Measure p95/p99 latency, conflict rates, replay counts, receipt storage growth, and cleanup impact.
 
-### 14.3. Tạo lỗi có kiểm soát tại từng điểm
+### 14.3. Controlled Fault Injection at Each Boundary
 
-Trong môi trường test, tạo các điểm dừng:
+In a test environment, inject stops at:
 
 ```text
-P1  Trước khi tiếp nhận key
-P2  Sau khi claim IN_PROGRESS (nếu có)
-P3  Sau khi business mutation được commit
-P4  Sau khi final receipt commit
-P5  Trước khi trả HTTP response
-P6  Sau khi publish event nhưng trước khi ACK broker
-P7  Sau khi consumer apply event nhưng trước khi ACK message
+P1  Before accepting the key
+P2  After claiming IN_PROGRESS (if used)
+P3  After business mutation commits
+P4  After final receipt commits
+P5  Before returning the HTTP response
+P6  After publishing event, before broker ACK
+P7  After consumer applies event, before message ACK
 ```
 
-Với mutation và receipt nằm trong **một transaction**, P3/P4 chỉ là ranh giới logic; không có cửa sổ commit riêng giữa hai phần nếu transaction được sử dụng đúng. Với workflow liên kho, chúng lại có thể là các ranh giới thật cần thiết kế phục hồi.
+When mutation and receipt share **one transaction**, P3/P4 collapse into a logical boundary with no split commit window when transactions are properly configured. In cross-store workflows, they are real failure windows requiring recovery designs.
 
-Không cần phá hạ tầng production để chạy test. Có thể dùng fault injection, proxy mạng, container restart và test fixtures; phải quan sát đúng loại lỗi thực tế từ driver. Sau mỗi kịch bản, kiểm tra **invariant nghiệp vụ**, không chỉ kết luận mọi HTTP request “đã có response”.
+You do not need to break production infrastructure to run these tests. Use fault injection, network proxies, container restarts, and test fixtures while observing real driver exceptions. After every run, verify **business invariants**, not simply whether HTTP requests returned a response.
 
-## 15. Checklist triển khai và vận hành
+## 15. Implementation and Operations Checklist
 
-Trước khi phát hành API idempotent, đội phát triển cần xác nhận:
+Before releasing an idempotent API, verify:
 
-1. **Phạm vi key:** key có gắn tenant, principal/operation, schema/API version và chống va chạm nhập nhằng không?
-2. **Fingerprint:** có bao gồm tất cả input làm thay đổi ý định? Có quy tắc canonicalization và xử lý missing/null không?
-3. **Tính nguyên tử:** nơi nào ghi business mutation và receipt? Cùng transaction hay cần workflow/reconciliation?
-4. **Cạnh tranh:** unique constraint/CAS/script/LWT/transaction đã được kiểm thử với nhiều request đồng thời chưa?
-5. **Trạng thái chưa rõ:** timeout sau commit, callback retry và failover được đối chiếu qua operation ID thế nào?
-6. **Phản hồi:** lưu status/body/header nào? Có phân biệt replay kết quả gốc với đọc resource mới không?
-7. **Terminal vs transient:** lỗi nào được lưu, lỗi nào có thể retry cùng key, lỗi nào cần key mới?
-8. **Retention:** receipt tồn tại đủ lâu theo SLA retry, message replay và tuổi đời nghiệp vụ không?
-9. **Bảo mật:** replay có xác thực/ủy quyền lại? Có giới hạn kích thước key và thông tin trong receipt/log?
-10. **Side effect:** outbox, payment provider và consumer đã có cơ chế dedup riêng theo phạm vi chưa?
-11. **Durability:** backup/replication và chính sách ACK có đảm bảo receipt và tác dụng nghiệp vụ phục hồi cùng nhau không?
-12. **Quan sát:** có metric conflict, duplicate, pending age, unknown outcome, cleanup và recovery không?
+1. **Key scoping:** are keys bound to tenant, principal/operation, and schema/API version without delimiter collisions?
+2. **Fingerprints:** do they cover all intent-changing inputs with canonicalization and missing/null rules?
+3. **Atomicity:** where do business mutations and receipts persist—same transaction or reconcilable workflow?
+4. **Concurrency:** have unique constraints, CAS, scripts, LWTs, and transactions been load-tested concurrently?
+5. **Indeterminate state:** are post-commit timeouts, callback retries, and failovers reconciled via operation ID?
+6. **Replay responses:** what status/body/headers are stored, and do replays return original snapshots or live state?
+7. **Terminal vs. transient:** which failures are persisted, which allow same-key retries, and which need new keys?
+8. **Retention:** do receipts outlive retry SLAs, message replays, and business lifetimes?
+9. **Security:** do replays re-authenticate/re-authorize, cap key sizes, and scrub sensitive fields from receipts/logs?
+10. **Side effects:** do outboxes, payment providers, and consumers maintain scoped deduplication?
+11. **Durability:** do backups, replication, and ACK policies ensure receipts and mutations recover together?
+12. **Observability:** are conflicts, duplicates, pending ages, unknown outcomes, cleanups, and recoveries measured?
 
-Những chỉ số phù hợp:
+Recommended metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `idempotency_first_applied_total` | Số operation hợp lệ được áp dụng lần đầu |
-| `idempotency_replay_total` | Số lần request lặp đã được nhận diện |
-| `idempotency_mismatch_total` | Phát hiện key dùng lại với payload khác |
-| `idempotency_pending_age_seconds` | Tìm workflow/lease bị treo |
-| `idempotency_unknown_outcome_total` | Đo tần suất không biết chắc trạng thái commit |
-| `idempotency_receipt_count` | Theo dõi tăng trưởng ledger và cleanup |
-| `idempotency_reconciliation_failed_total` | Phát hiện failure khi đối chiếu nguồn có thẩm quyền |
+| `idempotency_first_applied_total` | Valid operations applied for the first time |
+| `idempotency_replay_total` | Duplicate requests recognized and replayed |
+| `idempotency_mismatch_total` | Keys reused with differing payloads |
+| `idempotency_pending_age_seconds` | Detects hung workflows or leases |
+| `idempotency_unknown_outcome_total` | Tracks indeterminate commit frequency |
+| `idempotency_receipt_count` | Monitors ledger growth and cleanup |
+| `idempotency_reconciliation_failed_total` | Flags failures reconciling against authoritative sources |
 
-Không gắn raw idempotency key, request body, thông tin thanh toán hoặc PII làm label của metric: chúng có cardinality cao và có thể làm lộ dữ liệu. Dùng logical operation name và nhóm lỗi allowlist. Trong log điều tra, nếu cần liên hệ yêu cầu, có thể dùng correlation ID được quản lý quyền truy cập phù hợp hoặc dạng ID đã bảo vệ theo chính sách nội bộ.
+Never attach raw idempotency keys, request bodies, payment details, or PII as metric labels: they explode cardinality and leak data. Use logical operation names and allowlisted error classes. For investigative correlation in logs, use access-controlled correlation IDs or protected identifiers per internal policy.
 
-## 16. Bài tập thực hành
+## 16. Practical Exercises
 
-### Bài tập 1 — MongoDB: tạo một đơn qua nhiều lần retry
+### Exercise 1 — MongoDB: Creating an Order Across Retries
 
-Một API nhận `POST /orders` và client có thể retry trong 7 ngày. MongoDB lưu `orders` và `idempotency_receipts`.
+An API accepts `POST /orders` with a 7-day client retry window. MongoDB stores `orders` and `idempotency_receipts`.
 
-1. Đề xuất unique index cho receipt theo tenant, operation và key.
-2. Viết giả mã của transaction tạo Order + receipt với status HTTP 201 và body chứa `orderId`.
-3. Hai instance cùng nhận key R42, cùng fingerprint. Instance nào được phép tạo Order, instance kia xử lý duplicate thế nào?
-4. Nếu client mất response sau commit, làm sao trả đúng `orderId` đã tạo?
-5. Nếu chỉ giữ receipt 24 giờ nhưng SLA retry là 7 ngày, điều gì có thể xảy ra? Đề xuất cách sửa.
-6. Nếu lệnh tạo Order còn phải gọi payment provider, vì sao không đặt lời gọi đó trong callback transaction MongoDB có thể retry?
+1. Propose a unique index for receipts scoped by tenant, operation, and key.
+2. Write pseudocode for a transaction creating the Order + receipt with HTTP 201 and `orderId` in the body.
+3. Two instances receive key R42 concurrently with the same fingerprint. Which creates the Order, and how does the other handle the duplicate?
+4. If the client loses the response after commit, how is the exact created `orderId` returned?
+5. If receipts expire after 24 hours despite a 7-day retry SLA, what can go wrong? Propose a fix.
+6. If creating an Order also calls a payment provider, why must that call stay outside a retryable MongoDB transaction callback?
 
-### Bài tập 2 — Redis: giảm quota một lần
+### Exercise 2 — Redis: Decrementing Quota Once
 
-Redis có `quota:{tenant-7:quota} = 1`. Hai request cùng key R42 và một request khác key R43 đến đồng thời.
+Redis holds `quota:{tenant-7:quota} = 1`. Two requests with key R42 and one request with key R43 arrive concurrently.
 
-1. Dựa trên Lua script ở mục 8, dự đoán số quota còn lại và những kết quả trả về theo từng thứ tự hợp lệ.
-2. Vì sao script tốt hơn ba lệnh `SET NX → DECR → SET COMPLETED` tách rời?
-3. Nếu server crash và mất key receipt nhưng còn quota đã giảm, điều gì xảy ra khi R42 retry?
-4. Giải thích vì sao AOF, replication và TTL cần nằm trong thiết kế độ bền của receipt.
-5. Nếu quota thực sự được quản lý bởi MongoDB, vì sao Lua script trên Redis không thể là bằng chứng duy nhất rằng nghiệp vụ đã xử lý đúng?
+1. Using the Lua script in Section 8, predict remaining quota and return values across valid execution orderings.
+2. Why is the script superior to three separate `SET NX → DECR → SET COMPLETED` commands?
+3. If the server crashes and loses the receipt key while the decremented quota survives, what happens when R42 retries?
+4. Explain why AOF, replication, and TTL belong in receipt durability design.
+5. If MongoDB actually owns the quota, why isn't a Redis Lua script sufficient proof that the business step succeeded?
 
-### Bài tập 3 — Cassandra: conditional receipt
+### Exercise 3 — Cassandra: Conditional Receipts
 
-Cassandra lưu bảng `accepted_commands` với partition key `(tenant_id, operation_id)`.
+Cassandra stores `accepted_commands` partitioned by `(tenant_id, operation_id)`.
 
-1. Viết CQL `INSERT ... IF NOT EXISTS` và nêu ý nghĩa `[applied]`.
-2. Khi `[applied] = false`, tại sao vẫn phải đọc fingerprint và result đã lưu?
-3. Nếu ngay sau LWT, worker phải cập nhật tồn kho nằm ở partition khác, hãy vẽ điểm crash có thể tạo sai lệch.
-4. Đề xuất workflow hoặc mô hình dữ liệu khác để tránh tạo hai hiệu ứng khi worker bị phát lại.
-5. Vì sao `LOCAL_QUORUM` hoặc batch không tự tạo một transaction ACID xuyên mọi partition?
+1. Write the CQL `INSERT ... IF NOT EXISTS` and explain `[applied]`.
+2. When `[applied] = false`, why must you still read the stored fingerprint and result?
+3. If a worker updates inventory in another partition immediately after the LWT, trace the crash window that creates inconsistency.
+4. Propose a workflow or data model avoiding double effects on worker redelivery.
+5. Why don't `LOCAL_QUORUM` or batches create an ACID transaction across arbitrary partitions?
 
-### Bài tập 4 — Neo4j và side effect bên ngoài
+### Exercise 4 — Neo4j and External Side Effects
 
-Một hệ tạo Order node, quan hệ `(Customer)-[:PLACED]->(Order)` và gửi email xác nhận.
+A system creates an `Order` node, a `(Customer)-[:PLACED]->(Order)` relationship, and sends a confirmation email.
 
-1. Chọn uniqueness constraint cho order ID và receipt scopeKey.
-2. Viết Cypher trong một graph transaction để tạo Order và receipt.
-3. Nếu hai transaction dùng cùng scopeKey, response cuối cùng phải được xác định thế nào?
-4. Tại sao callback `executeWrite` không nên gửi email trực tiếp?
-5. Đề xuất outbox/event với event ID riêng để email consumer không gửi hai lần khi message redelivery.
+1. Define uniqueness constraints for order ID and receipt `scopeKey`.
+2. Write Cypher within one graph transaction to create the Order and receipt.
+3. If two transactions share `scopeKey`, how is the final response resolved?
+4. Why shouldn't an `executeWrite` callback send the email directly?
+5. Propose an outbox/event with a dedicated event ID so the email consumer never sends twice on message redelivery.
 
-### Bài tập 5 — Thiết kế API đầy đủ
+### Exercise 5 — Complete API Design
 
-Định nghĩa endpoint `POST /payments` có thể mất 30 giây, trong khi HTTP timeout của client là 5 giây.
+Design `POST /payments`, which may take 30 seconds while the client HTTP timeout is 5 seconds.
 
-1. Mô tả nghĩa của header idempotency key và fingerprint.
-2. Thiết kế response `202 Accepted`, operation status endpoint và cách retry bằng cùng key.
-3. Định nghĩa state machine xử lý worker bị crash và lease hết hạn.
-4. Nêu cách phát hiện provider đã thu tiền nhưng client/service không nhận response.
-5. Phân biệt một yêu cầu thanh toán lặp với một ý định thanh toán mới cho cùng đơn hàng.
-6. Xác định retention cho receipt, operation ID và dữ liệu thanh toán theo yêu cầu nghiệp vụ.
+1. Define idempotency key header and fingerprint semantics.
+2. Design the `202 Accepted` response, operation status endpoint, and same-key retry behavior.
+3. Define a state machine handling worker crashes and expired leases.
+4. Explain how to detect that the payment provider charged the card even though the client/service lost the response.
+5. Distinguish a retried payment request from a new payment attempt for the same order.
+6. Specify retention for receipts, operation IDs, and payment records per business requirements.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Idempotent operation khác “câu lệnh ghi nguyên tử” ở điểm nào?
-2. Vì sao một lệnh `$inc` hoặc `INCR` có thể được thực thi hai lần dù từng lần đều atomic?
-3. Cùng key nhưng payload khác cần được xử lý như thế nào?
-4. Vì sao phải lưu kết quả cuối hoặc ít nhất một reference đủ truy xuất, thay vì chỉ lưu `true`?
-5. Crash sau business commit nhưng trước receipt commit gây lỗi gì?
-6. MongoDB unique index và transaction giải quyết những phần nào khác nhau của bài toán?
-7. Vì sao Redis `SET NX` có TTL không tự bảo vệ writer cũ sau khi lease hết hạn?
-8. LWT của Cassandra giúp chống điều gì và không bao trùm những write nào?
-9. Neo4j transaction callback được retry ảnh hưởng thế nào tới email/payment side effect?
-10. Khi response HTTP chứa token bí mật, nên cân nhắc gì trước khi lưu nó trong receipt?
-11. Vì sao xóa receipt khi hết TTL có thể làm một request cũ được thực thi lại?
-12. Khi một thao tác liên quan MongoDB, Redis, Cassandra, Neo4j và payment provider, idempotency cần tồn tại ở những ranh giới nào?
-13. Vì sao nhận diện duplicate message không đồng nghĩa có snapshot nhất quán của mọi dữ liệu?
-14. Khi timeout, vì sao kết quả `UNKNOWN` không được chuyển thành `FAILED` nếu chưa đối chiếu?
+1. How does an idempotent operation differ from an "atomic write statement"?
+2. Why can `$inc` or `INCR` execute twice even though each execution is atomic?
+3. How should same key with differing payload be handled?
+4. Why store the final result—or at least a lookup reference—rather than just `true`?
+5. What bug occurs if a crash happens after business commit and before receipt commit?
+6. Which distinct parts of the problem do MongoDB unique indexes and transactions solve?
+7. Why doesn't a TTL-based Redis `SET NX` protect against an old worker resuming after lease expiry?
+8. What does Cassandra LWT prevent, and which writes does it leave uncovered?
+9. How do Neo4j transaction callback retries impact email/payment side effects?
+10. When an HTTP response contains a secret token, what must you consider before storing it in a receipt?
+11. Why can expiring receipts on TTL allow an old request to re-execute?
+12. When an operation touches MongoDB, Redis, Cassandra, Neo4j, and a payment provider, at which boundaries is idempotency required?
+13. Why does recognizing duplicate messages not guarantee a consistent snapshot across all data?
+14. After a timeout, why must `UNKNOWN` not become `FAILED` without reconciliation?
 
-**Ghi nhớ:** Idempotency key xác định **một ý định nghiệp vụ**, không chỉ một lần gọi HTTP. Muốn retry an toàn, cần scope key theo người gọi/loại thao tác, đối chiếu fingerprint, chống race bằng unique constraint/CAS/script/transaction phù hợp, và lưu **kết quả hoặc trạng thái đủ để truy xuất kết quả**. MongoDB có thể ghi receipt cùng mutation trong transaction; Redis có thể gói thao tác cùng receipt trong một script khi chính nó là nguồn dữ liệu; Cassandra cần cân nhắc giới hạn LWT/cross-partition; Neo4j có thể dùng graph transaction và uniqueness. Khi tác dụng nằm ở **nhiều kho hoặc dịch vụ ngoài**, phải có workflow, operation ID, idempotent consumer và reconciliation. **Không coi timeout là thất bại chắc chắn, cũng không coi receipt hết hạn là bằng chứng một thao tác cũ chưa từng diễn ra.**
+**Key takeaway:** An idempotency key identifies **one business intent**, not just one HTTP call. Safe retries require scoping keys by caller/operation, verifying payload fingerprints, preventing races via appropriate unique constraints/CAS/scripts/transactions, and persisting **outcomes or lookup states**. MongoDB can co-commit receipts and mutations inside a transaction; Redis can bundle mutation and receipt in a single script when it is the source of truth; Cassandra requires honoring LWT/cross-partition limits; Neo4j offers graph transactions and uniqueness constraints. When side effects span **multiple stores or external services**, rely on workflows, operation IDs, idempotent consumers, and reconciliation. **Never treat timeouts as definitive failures, and never treat expired receipts as proof an old operation never ran.**

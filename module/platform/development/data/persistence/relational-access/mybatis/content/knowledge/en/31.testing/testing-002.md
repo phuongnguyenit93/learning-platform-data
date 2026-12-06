@@ -1,24 +1,24 @@
-# Giới hạn của mock Mapper và cơ sở dữ liệu thay thế
+# Limits of Mock Mappers and Substitute Databases
 
-Một unit test dùng mock Mapper có thể xác nhận service phản ứng đúng khi mapper trả 0 hoặc 1. Nó không chạy SQL, không đọc mapper XML và không chứng minh tham số đã được bind đúng.
+A unit test using a mock Mapper can verify that a service reacts properly when the mapper returns 0 or 1. It does not execute SQL, does not read mapper XML, and does not prove parameters were bound properly.
 
-Một test dùng database thay thế như H2 đi xa hơn: nó có JDBC, truy vấn thật và mapping thật nếu cấu hình đúng. Tuy nhiên, kết quả đó vẫn không tự chứng minh SQL sẽ có cùng hành vi trên PostgreSQL, MySQL, SQL Server hoặc database đích khác.
+A test using a substitute database like H2 goes further: it has real JDBC, real queries, and real mapping if configured properly. However, that result still does not prove the SQL will behave the same on PostgreSQL, MySQL, SQL Server, or another target database.
 
-Với MyBatis, cần xác định mỗi test đang chứng minh điều gì, rồi chọn môi trường tương ứng. Mock, database nhẹ và database cùng loại với production giải quyết những nhóm câu hỏi khác nhau.
+With MyBatis, identify what each test is meant to prove, then choose the corresponding environment. Mocks, lightweight databases, and production-matching databases answer different sets of questions.
 
-## 1. Ba mức độ bằng chứng
+## 1. Three levels of evidence
 
-| Loại test | Thực sự chạy | Có thể chứng minh tốt | Không tự chứng minh |
+| Test type | What actually runs | What it proves well | What it does not prove on its own |
 |---|---|---|---|
-| Service với mock Mapper | Logic Java và hợp đồng đã stub | Điều phối, nhánh nghiệp vụ, phản ứng với kết quả/lỗi | SQL, binding, `resultMap`, driver, transaction thực |
-| MyBatis với database thay thế | Mapper và JDBC trên engine thay thế | Liên kết statement, nhiều lỗi mapping, hành vi cơ bản trên engine đó | Toàn bộ dialect, kiểu dữ liệu và đồng thời của engine đích |
-| MyBatis với database cùng loại | SQL và driver theo cấu hình kiểm thử gần đích hơn | Cú pháp đích, kiểu dữ liệu, constraint, key, transaction theo kịch bản | Mọi đặc tính vận hành và hiệu năng production |
+| Service with mock Mapper | Java logic and stubbed contracts | Orchestration, business branches, reactions to results/errors | SQL, binding, `resultMap`, driver, real transactions |
+| MyBatis with substitute database | Mapper and JDBC on substitute engine | Statement wiring, many mapping bugs, basic behavior on that engine | Full target dialect, data types, and concurrency |
+| MyBatis with matching database engine | SQL and driver in a closer-to-target test setup | Target syntax, data types, constraints, keys, scenario transactions | All operational characteristics and production performance |
 
-Không có test nào tự chứng minh mọi thứ chỉ vì nó mang tên “integration test”. Cần xem nó có thật sự nạp XML, dùng mapper thật, dùng driver nào và kết nối tới database nào.
+No test proves everything merely because it is named "integration test". Check whether it actually loads XML, uses the real mapper, which driver it uses, and which database it connects to.
 
-## 2. Mock Mapper dừng trước ranh giới SQL
+## 2. Mock Mappers stop before the SQL boundary
 
-Giả sử service hủy đơn hàng thông qua mapper:
+Suppose a service cancels an order through a mapper:
 
 ```java
 public class OrderService {
@@ -37,7 +37,7 @@ public class OrderService {
 }
 ```
 
-Một test JUnit 5 và Mockito:
+A JUnit 5 and Mockito test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -73,89 +73,89 @@ class OrderServiceTest {
 }
 ```
 
-Các test này có ý nghĩa nếu hợp đồng của service là xử lý kết quả cập nhật như trên. Chúng không thừa nhận rằng câu UPDATE thật đã đúng; chúng chỉ giả định mapper trả những kết quả được chỉ định.
+These tests are meaningful if the service contract is to handle update counts as shown. They do not confirm that the real UPDATE statement is right; they only assume the mapper returns the stubbed values.
 
-Nếu XML bị xóa, namespace sai hoặc SQL cập nhật mọi đơn hàng, hai test này vẫn có thể pass. Mockito không cần mở file XML để trả giá trị đã stub.
+If the XML is deleted, the namespace is wrong, or the SQL updates every order, both tests can still pass. Mockito does not need to open XML files to return stubbed values.
 
-Ví dụ giả định executor thực thi ngay để số dòng trả về có ý nghĩa phù hợp. Với BATCH, hợp đồng service và thời điểm có kết quả cập nhật cần được thiết kế khác; mock cũng không tự phát hiện sự thay đổi đó.
+The example assumes the executor executes immediately so the returned row count has the expected meaning. With BATCH, service contracts and when update counts become available must be designed differently; mocks do not catch that shift either.
 
-## 3. Những lỗi mock không nhìn thấy
+## 3. Bugs that mocks cannot see
 
-### Statement và resource
+### Statements and resources
 
-- Namespace XML không khớp interface.
-- ID statement không khớp method.
-- XML không được đóng gói vào classpath.
-- Mapper được gắn vào sai `SqlSessionFactory`.
-- Hai resource khai báo trùng mapped statement.
+- XML namespace does not match the interface.
+- Statement ID does not match the method.
+- XML is not packaged onto the classpath.
+- Mapper is bound to the wrong `SqlSessionFactory`.
+- Two resources declare duplicate mapped statements.
 
-### Tham số và SQL động
+### Parameters and dynamic SQL
 
-- `@Param("criteria")` nhưng XML dùng property không có prefix phù hợp.
-- Null hoặc collection rỗng sinh SQL không hợp lệ.
-- `<foreach>` và additional parameters không được xử lý đúng trong một extension.
-- Thứ tự mapping khác thứ tự dấu `?`.
-- `${...}` nhận dữ liệu không được kiểm soát.
+- `@Param("criteria")` is declared, but XML uses a property without the matching prefix.
+- Null or empty collections generate invalid SQL.
+- `<foreach>` and additional parameters are mishandled by an extension.
+- Mapping order differs from `?` placeholder order.
+- `${...}` receives uncontrolled input.
 
-### Kết quả và kiểu
+### Results and types
 
-- Alias cột không khớp `resultMap`.
-- `TypeHandler` ghi hoặc đọc sai giá trị.
-- Primitive không phù hợp với cột nullable.
-- Nested mapping ghép sai đối tượng hoặc lặp dữ liệu.
-- Generated key không được điền vào property mong đợi.
+- Column alias does not match `resultMap`.
+- `TypeHandler` writes or reads the wrong value.
+- Primitive type is incompatible with a nullable column.
+- Nested mapping merges objects wrongly or duplicates items.
+- Generated key is not populated into the expected property.
 
-### Cơ chế thực thi
+### Execution mechanics
 
-- Transaction không bao quanh use case thật.
-- Local cache hoặc second-level cache làm hành vi khác dự kiến.
-- Batch chỉ báo lỗi khi flush.
-- Cursor cần session còn mở trong lúc duyệt.
-- Plugin không được đăng ký hoặc có thứ tự khác.
+- No transaction wraps the real use case.
+- Local cache or second-level cache changes behavior from expectations.
+- Batch errors only surface on flush.
+- Cursor requires the session to stay open while iterating.
+- Plugin is not registered or runs in a different order.
 
-Có thể viết nhiều stub để mô phỏng các tình huống đó, nhưng kết quả vẫn chỉ chứng minh phản ứng của Java trước mô phỏng. Nó không thay thế việc kiểm tra cơ chế thật.
+You can write many stubs to simulate those cases, but the result still only proves how Java reacts to the simulation. It does not replace verifying the real mechanism.
 
-## 4. Database thay thế kiểm tra được nhiều hơn, nhưng là hệ thống khác
+## 4. Substitute databases test more, but remain a different system
 
-H2 hoặc một database nhẹ có thể hữu ích cho test nhanh. Nó cung cấp SQL engine và JDBC thật, nên phát hiện được nhiều lỗi mà mock không thấy.
+H2 or a lightweight database can be useful for fast tests. It provides a real SQL engine and JDBC, catching many bugs mocks miss.
 
-Giới hạn nằm ở việc engine và driver đó không phải engine/driver đích. Chế độ tương thích có thể hỗ trợ một phần cú pháp hoặc hành vi quen thuộc, nhưng không phải bản triển khai đầy đủ mọi đặc tính của database được mô phỏng.
+The limitation is that the engine and driver are not the target engine/driver. Compatibility modes can support part of familiar syntax or behavior, but are not a complete implementation of every feature of the emulated database.
 
-| Khía cạnh | Khác biệt có thể ảnh hưởng MyBatis |
+| Aspect | Differences that can affect MyBatis |
 |---|---|
-| Dialect | Phân trang, upsert, hàm, cú pháp JOIN/UPDATE, CTE |
-| Kiểu dữ liệu | JSON/JSONB, array, UUID, enum, binary, timezone |
-| JDBC metadata | Tên/kiểu cột, alias, generated key, kiểu giá trị trả về |
-| Null và thứ tự | So sánh, unique với null, thứ tự null, biểu thức sort |
-| Identifier | Hoa thường, quoting, schema và search path |
-| Số và thời gian | Precision/scale, làm tròn, timestamp, timezone/session settings |
-| Constraint | Thời điểm kiểm tra, mã lỗi, thông điệp driver |
-| Đồng thời | Lock, isolation, deadlock, timeout, cạnh tranh cập nhật |
-| DDL và migration | Cú pháp và ngữ nghĩa giao dịch của thay đổi lược đồ |
+| Dialect | Pagination, upsert, functions, JOIN/UPDATE syntax, CTEs |
+| Data types | JSON/JSONB, arrays, UUID, enums, binary, timezone |
+| JDBC metadata | Column names/types, aliases, generated keys, return value types |
+| Null and ordering | Comparisons, unique with null, null ordering, sort expressions |
+| Identifiers | Case sensitivity, quoting, schemas, and search path |
+| Numbers and time | Precision/scale, rounding, timestamps, timezone/session settings |
+| Constraints | Check timing, error codes, driver messages |
+| Concurrency | Locks, isolation, deadlocks, timeouts, update contention |
+| DDL and migrations | Syntax and transactional semantics of schema changes |
 
-Không nên diễn đạt chung rằng một tính năng “không bao giờ được hỗ trợ” ở database thay thế; mức hỗ trợ còn phụ thuộc phiên bản và chế độ. Điều cần xác minh là test có đang dựa vào một khác biệt có ý nghĩa với sản phẩm hay không.
+Avoid stating broadly that a feature is "never supported" in substitute databases; support depends on version and mode. What you need to verify is whether the test relies on a difference that matters to production.
 
-## 5. Hai hướng sai lệch của kết quả kiểm thử
+## 5. Two directions of misleading test outcomes
 
-### Test pass nhưng database đích có thể lỗi
+### Test passes, yet target database can fail
 
-Ví dụ:
+Examples:
 
-- Database thay thế chấp nhận một phép chuyển kiểu mà driver đích không xử lý như vậy.
-- SQL dùng identifier không quote và tình cờ khớp cách xử lý hoa thường ở test.
-- Cách lấy generated key ở test hoạt động, nhưng metadata của driver đích khác.
-- Một bài test đồng thời không tạo lock hoặc xung đột giống engine đích.
-- Migration được viết lại cho test nên không kiểm tra đúng script triển khai thật.
+- The substitute database accepts a type conversion that the target driver does not handle the same way.
+- SQL uses unquoted identifiers that happen to match case handling in tests.
+- Generated-key retrieval works in tests, but target driver metadata differs.
+- A concurrency test does not reproduce the locking or contention of the target engine.
+- Migrations are rewritten for tests, failing to verify the real deployment scripts.
 
-### Test fail dù SQL đích hợp lệ
+### Test fails even though target SQL is valid
 
-Một truy vấn dùng tính năng riêng của database đích có thể bị engine thay thế từ chối. Nếu sửa SQL nghiệp vụ chỉ để test thay thế chạy, có thể làm mất tính năng hoặc tối ưu hợp lệ mà sản phẩm cần.
+A query using a target-specific database feature may be rejected by the substitute engine. Modifying business SQL just to satisfy a substitute test can strip away valid features or optimizations the product needs.
 
-Khi gặp lỗi, trước hết phân loại: đây là lỗi mapper, lỗi SQL đích hay giới hạn của môi trường test? Không mở rộng một chế độ tương thích rồi mặc định mọi khác biệt còn lại đã biến mất.
+When a failure happens, classify it first: is this a mapper bug, a target SQL bug, or a test-environment limitation? Do not enable a compatibility mode and assume all remaining differences have disappeared.
 
-## 6. Ví dụ cần kiểm tra SQL thực
+## 6. Example that requires testing real SQL
 
-Mapper thật:
+Real mapper:
 
 ```java
 package com.example.order.persistence.mybatis;
@@ -185,32 +185,32 @@ XML:
 </mapper>
 ```
 
-Để kiểm tra có ý nghĩa, fixture nên tạo hai đơn có cùng ID cục bộ ở hai tenant, với khóa dữ liệu phù hợp:
+For meaningful testing, the fixture should create two orders with the same local ID in two tenants, with appropriate data keys:
 
 | tenant_id | id | status | version |
 |---|---|---|---|
 | 7 | 10 | CREATED | 0 |
 | 8 | 10 | CREATED | 0 |
 
-Sau khi hủy đơn `(7, 10)`, cần xác nhận:
+After cancelling order `(7, 10)`, verify:
 
-- Một hàng được cập nhật.
-- Đơn tenant 7 có trạng thái CANCELLED và version 1.
-- Đơn tenant 8 không đổi.
-- Hủy lại theo cùng điều kiện trả về 0.
+- One row was updated.
+- Tenant 7's order has status CANCELLED and version 1.
+- Tenant 8's order is unchanged.
+- Cancelling again under the same condition returns 0.
 
-Fixture này phát hiện được cả việc thiếu tenant lẫn việc thiếu điều kiện trạng thái. Nếu chỉ tạo một đơn duy nhất rồi kiểm tra mapper trả 1, test yếu hơn đáng kể.
+This fixture catches both a missing tenant predicate and a missing status predicate. Creating only a single order and checking that the mapper returns 1 is significantly weaker.
 
-## 7. Mẫu integration test không thay datasource ngoài ý muốn
+## 7. Integration test pattern without accidentally replacing the datasource
 
-Ví dụ sau dùng MyBatis Spring Boot test slice, Spring JDBC và JUnit 5. Database kiểm thử là PostgreSQL đã được provision riêng; có thể do container, dịch vụ CI hoặc một cơ chế kiểm thử khác cung cấp.
+The following example uses the MyBatis Spring Boot test slice, Spring JDBC, and JUnit 5. The test database is a separately provisioned PostgreSQL instance, supplied by a container, CI service, or another test mechanism.
 
-Điều kiện chuẩn bị:
+Prerequisites:
 
-- Dependency test và Spring Boot/MyBatis integration tương thích.
-- Datasource trỏ đến database kiểm thử biệt lập.
-- Migration của dự án đã tạo `shop.orders` với các cột của ví dụ và khóa `(tenant_id, id)`.
-- XML ở đúng resource location được cấu hình.
+- Compatible test dependencies and Spring Boot/MyBatis integration.
+- Datasource pointing to an isolated test database.
+- Project migrations have created `shop.orders` with the example columns and `(tenant_id, id)` key.
+- XML is at the configured resource location.
 
 ```java
 package com.example.order.persistence.mybatis;
@@ -308,122 +308,122 @@ class OrderMapperIntegrationTest {
 }
 ```
 
-Đây là fixture tối giản cho bảng của ví dụ. Nếu lược đồ thật có thêm cột bắt buộc hoặc constraint, fixture phải cung cấp dữ liệu hợp lệ tương ứng.
+This is a minimal fixture for the example table. If the real schema has additional required columns or constraints, the fixture must provide valid data accordingly.
 
-`replace = NONE` thể hiện ý định không để test slice tự thay datasource đã cấu hình bằng database nhúng. Cách cung cấp URL/credential và chạy migration phải được thiết kế rõ trong hạ tầng test; annotation này không tự khởi động PostgreSQL.
+`replace = NONE` expresses the intent not to let the test slice replace the configured datasource with an embedded database. How URLs/credentials are supplied and migrations are run must be designed explicitly in test infrastructure; this annotation does not start PostgreSQL by itself.
 
-Dọn bảng trong ví dụ chỉ dành cho database test biệt lập. Với test chạy song song, mỗi nhóm cần cơ chế cô lập dữ liệu, schema hoặc database phù hợp để không xóa fixture của nhau.
+Table cleanup in the example is meant only for an isolated test database. With parallel test execution, each group needs proper data, schema, or database isolation so tests do not wipe each other's fixtures.
 
-### Test này chứng minh gì?
+### What does this test prove?
 
-Nó chạy statement thật qua MyBatis, kiểm tra tenant, trạng thái và version trên engine được xác nhận. Nó chưa chứng minh toàn bộ ranh giới giao dịch của `OrderService`, vì service chưa được gọi trong test này.
+It runs real statements through MyBatis, checking tenant, status, and version on the verified engine. It does not yet prove the full transaction boundary of `OrderService`, because the service is not invoked in this test.
 
-Việc dùng JDBC trực tiếp để xác nhận trạng thái giúp quan sát dữ liệu lưu trữ, thay vì chỉ gọi một mapper đọc khác có thể chứa cùng giả định sai hoặc cache chưa phù hợp.
+Using JDBC directly to verify state observes stored data directly rather than calling another read mapper that might share the same faulty assumption or unintended caching.
 
-## 8. Container cùng engine giúp giảm khoảng cách, không tạo production thu nhỏ
+## 8. Matching-engine containers narrow the gap, without creating mini production
 
-Một container PostgreSQL hoặc MySQL với phiên bản được chọn rõ thường gần hành vi đích hơn database khác loại. Nó có thể chạy migration và driver tương ứng, đồng thời cho phép môi trường CI tái tạo.
+A PostgreSQL or MySQL container with an explicitly chosen version is usually much closer to target behavior than a different database engine. It can run real migrations and the matching driver, while allowing CI environments to reproduce runs.
 
-Tuy nhiên, vẫn cần xác định:
+Still, you must pin down:
 
-- Phiên bản engine và driver JDBC.
-- Extension cần thiết.
-- Charset, collation, timezone và thiết lập session liên quan.
-- Quyền tài khoản runtime.
-- Schema, migration và index.
-- Cách cấu hình pool và transaction manager.
+- Engine version and JDBC driver.
+- Required extensions.
+- Charset, collation, timezone, and relevant session settings.
+- Runtime account permissions.
+- Schema, migrations, and indexes.
+- Pool and transaction manager configuration.
 
-Một container ít dữ liệu trên máy test không tái hiện tự động network latency, tài nguyên, replica lag, dữ liệu lệch phân bố hoặc contention production.
+A lightly populated container on a test machine does not automatically reproduce network latency, resource limits, replica lag, skewed data distributions, or production contention.
 
-Không dùng một tag ảnh luôn trôi theo phiên bản mới mà không có quy trình nâng cấp nếu mục tiêu là tái tạo lỗi. Cũng không coi một bản engine cũ hơn production là tương đương khi dự án dùng tính năng mới.
+Do not use a floating image tag that shifts to newer versions without an upgrade process when reproducibility is a goal. Likewise, do not treat an older engine version as equivalent to production when the project relies on newer features.
 
-## 9. Transaction là nơi test rất dễ tạo cảm giác đúng
+## 9. Transactions are where tests easily create false confidence
 
-Một test tích hợp thường được framework bao quanh bằng transaction và rollback sau test. Điều này hữu ích cho cô lập dữ liệu, nhưng có thể che một lỗi kiến trúc:
+An integration test is often wrapped by the framework in a transaction and rolled back afterward. This is useful for data isolation, but can mask an architectural bug:
 
 ```text
-Service thực tế không có ranh giới transaction đúng.
-Test đã tự mở transaction bên ngoài.
-Các thao tác trong test vẫn rollback cùng nhau.
-Test pass nhưng production có thể commit từng phần.
+The real service lacks a proper transaction boundary.
+The test opened an outer transaction on its own.
+Operations inside the test still roll back together.
+The test passes, but production can partially commit.
 ```
 
-Để chứng minh transaction của use case, cần gọi thành phần được quản lý thật qua đường kích hoạt transaction và quan sát dữ liệu ở các ranh giới phù hợp. Có thể cần không bọc test bằng một transaction ngoài đang che hành vi service.
+To prove a use case's transaction, call the managed component through the real transaction trigger path and observe data at appropriate boundaries. You may need to avoid wrapping the test in an outer transaction that hides service behavior.
 
-Một số kịch bản cần thiết kế riêng:
+Several scenarios need dedicated design:
 
-- Ghi bước 1 thành công, bước 2 lỗi, kiểm tra dữ liệu được rollback theo hợp đồng.
-- Sự kiện hoặc công việc chỉ diễn ra sau commit.
-- Hai transaction cạnh tranh trên cùng đối tượng.
-- Deadlock/timeout hoặc optimistic locking.
-- Batch lỗi tại flush/commit.
+- Step 1 write succeeds, step 2 fails; verify data rolls back per contract.
+- Events or work that must only happen after commit.
+- Two transactions contending on the same row.
+- Deadlock/timeout or optimistic locking.
+- Batch failure at flush/commit.
 
-Dùng hai mock hoặc hai method gọi tuần tự không tạo ra hai transaction cạnh tranh thật. Cần connection, lịch thực thi và điều kiện đồng bộ phù hợp nếu test nhằm chứng minh hành vi đồng thời.
+Using two mocks or two sequential method calls does not create two genuinely concurrent transactions. You need separate connections, execution scheduling, and synchronization conditions if the test aims to prove concurrency behavior.
 
-## 10. Cache, cursor và plugin cũng cần đường chạy thật
+## 10. Cache, cursors, and plugins also need real execution paths
 
 ### Cache
 
-Mock trả một object cố định không mô phỏng đầy đủ local cache hoặc second-level cache. Test cache cần kiểm soát session, transaction, cập nhật dữ liệu và namespace có liên quan.
+A mock returning a fixed object does not simulate local cache or second-level cache. Cache tests need control over sessions, transactions, data updates, and relevant namespaces.
 
-Hai lời gọi trong cùng session và hai lời gọi qua hai session khác nhau không phải cùng một kịch bản. Không kết luận cache đã được kiểm tra chỉ vì method được gọi hai lần.
+Two calls in the same session and two calls across different sessions are not the same scenario. Do not conclude caching was tested just because a method was called twice.
 
 ### Cursor
 
-Một mock trả list không chứng minh cursor có thể được duyệt sau khi method kết thúc. Kiểm tra streaming cần xét thời điểm dữ liệu được đọc, ai giữ session và ai đóng tài nguyên.
+A mock returning a list does not prove a cursor can be iterated after a method returns. Streaming checks must consider when rows are read, who holds the session, and who closes resources.
 
 ### Plugin
 
-Cấu hình test phải thật sự gắn interceptor vào factory đang dùng. Một interceptor có unit test riêng vẫn có thể không được đăng ký trong application context thật.
+Test configuration must genuinely register the interceptor into the active factory. An interceptor with its own unit tests can still be missing from the real application context.
 
-SQL cuối cùng, binding và cache key có thể bị thay đổi bởi sự kết hợp các plugin. Database cùng engine vẫn chưa đủ nếu test bỏ qua chính chuỗi plugin production dựa vào.
+Final SQL, parameter bindings, and cache keys can be altered by a combination of plugins. Even a matching database engine is insufficient if the test omits the plugin chain production relies on.
 
-## 11. Chọn chiến lược theo rủi ro và phạm vi
+## 11. Choose strategy by risk and scope
 
-| Phần cần xác minh | Cách bắt đầu phù hợp |
+| What to verify | Suitable starting approach |
 |---|---|
-| Service xử lý mapper trả 0, 1 hoặc lỗi | Unit test với mock hoặc fake phù hợp |
-| Nhánh SQL động, tham số, resultMap | Test MyBatis thật; ưu tiên engine đích khi có khác biệt liên quan |
-| Query dùng JSON, array, upsert hoặc cú pháp riêng | Integration test trên engine đích |
-| Migration và dữ liệu lịch sử | Chạy migration trên database tương ứng, kiểm tra đường nâng cấp |
-| Commit/rollback use case | Test tích hợp ranh giới transaction thật |
-| Lock và cạnh tranh | Nhiều transaction trên engine đích |
-| Hiệu năng query | Dữ liệu và thiết lập đủ đại diện, phân tích kế hoạch thực thi phù hợp |
+| Service handling mapper returning 0, 1, or error | Unit test with appropriate mock or fake |
+| Dynamic SQL branches, parameters, resultMap | Real MyBatis test; prefer target engine where relevant differences exist |
+| Queries using JSON, arrays, upsert, or vendor syntax | Integration test on target engine |
+| Migrations and historical data | Run migrations on corresponding database, verify upgrade path |
+| Use-case commit/rollback | Integration test of real transaction boundary |
+| Locking and contention | Multiple transactions on target engine |
+| Query performance | Representative data and setup, proper execution-plan analysis |
 
-Có thể giữ H2 cho một tập test nhanh nếu các giới hạn được chấp nhận và có test bù cho vùng rủi ro. Không cần cấm database thay thế trong mọi trường hợp.
+You can keep H2 for a fast test set if its limitations are accepted and compensating tests cover risk areas. There is no need to ban substitute databases in every case.
 
-Ngược lại, khi một query phụ thuộc sâu vào database cụ thể, dùng thẳng engine đó cho integration test có thể đơn giản hơn việc duy trì hai bộ SQL và nhiều cấu hình tương thích.
+Conversely, when a query depends deeply on a specific database, using that engine directly for integration tests can be simpler than maintaining two SQL variants and multiple compatibility settings.
 
-## 12. Tránh tạo một sản phẩm khác chỉ để test
+## 12. Avoid building a different product just for testing
 
-Các dấu hiệu cần xem lại:
+Signs to review:
 
-- Test có schema viết tay khác migration thật.
-- Test dùng một mapper XML khác với runtime mà không có lý do rõ.
-- `TypeHandler` đặc thù bị thay bằng mock nên không kiểm tra được chuyển đổi.
-- Constraint hoặc index bị bỏ để fixture dễ insert.
-- Engine thay thế dùng kiểu VARCHAR cho dữ liệu production lưu JSON/UUID mà hành vi của kiểu là điều cần kiểm tra.
-- Mọi lỗi driver được giả lập bằng một exception Java chung, dù service cần phân loại lỗi cụ thể.
+- Tests use a hand-written schema different from real migrations.
+- Tests use a different mapper XML from runtime without clear justification.
+- Custom `TypeHandler` is replaced by a mock so conversion is never tested.
+- Constraints or indexes are dropped to make fixtures easier to insert.
+- Substitute engine uses VARCHAR for data stored as JSON/UUID in production where type behavior is what needs verification.
+- Every driver error is simulated by a generic Java exception, even though the service categorizes specific errors.
 
-Mỗi sự thay thế làm test dễ chạy hơn nhưng cũng làm hẹp điều nó chứng minh. Hãy giữ sự thay thế khi nó phục vụ mục tiêu unit test, và dùng đường tích hợp thật khi cần bằng chứng về database.
+Every substitution makes tests easier to run, but narrows what they prove. Keep substitutions when they serve unit-test goals, and use the real integration path when you need database evidence.
 
-Cũng tránh viết test quá phụ thuộc khoảng trắng hoặc toàn bộ chuỗi SQL nếu mục tiêu là kết quả nghiệp vụ. Những khác biệt định dạng không đáng kể có thể làm test dễ vỡ mà không tăng khả năng phát hiện sai dữ liệu.
+Also avoid tests overly coupled to whitespace or the entire SQL string when the goal is business outcome. Trivial formatting differences can make tests brittle without increasing bug detection.
 
-## 13. Đọc kết quả test theo đúng phạm vi
+## 13. Read test results according to their actual scope
 
-Một báo cáo hữu ích có thể phân biệt:
+A useful report can distinguish:
 
 ```text
-Unit test service:
-    Đã kiểm tra các nhánh phản ứng với kết quả mapper.
+Service unit tests:
+    Verified reaction branches for mapper outcomes.
 
-Mapper integration test PostgreSQL:
-    Đã kiểm tra SQL, binding và dữ liệu cập nhật ở các kịch bản đã chọn.
+PostgreSQL mapper integration tests:
+    Verified SQL, binding, and updated data for selected scenarios.
 
-Transaction test:
-    Đã kiểm tra rollback use case khi bước ghi sau thất bại.
+Transaction tests:
+    Verified use-case rollback when a subsequent write step fails.
 ```
 
-Không gọi toàn bộ những bằng chứng đó là “đã test database” nếu thực tế chỉ có một mock.
+Do not call all of that evidence "database tested" if in reality only a mock ran.
 
-Mock Mapper có giá trị để cô lập logic Java. Database thay thế có giá trị cho các kiểm tra phù hợp với ngữ nghĩa của nó. Database cùng loại giúp chứng minh các đặc tính mà MyBatis, driver và engine đích cùng quyết định. Chọn đúng ranh giới kiểm thử giúp mỗi kết quả pass có ý nghĩa cụ thể và giúp tìm ra những lỗi còn nằm ngoài phạm vi đã được kiểm chứng.
+Mock Mappers are valuable for isolating Java logic. Substitute databases are valuable for checks aligned with their semantics. Matching-engine databases prove the behaviors determined jointly by MyBatis, the driver, and the target engine. Picking the right test boundary gives every passing result concrete meaning and surfaces bugs that still sit outside the verified scope.

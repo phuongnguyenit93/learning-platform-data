@@ -1,6 +1,6 @@
-# Reactive Streams, Mono, Flux và vòng đời subscription
+# Reactive Streams, Mono, Flux, and Subscription Lifecycle
 
-## 1. Vì sao REST API cần hiểu subscription?
+## 1. Why Does a REST API Need to Understand Subscription?
 
 ```http
 GET /api/orders/{id}
@@ -10,20 +10,20 @@ GET /api/orders/{id}/events
 Accept: text/event-stream
 ```
 
-Spring WebFlux có thể trả **`Mono<OrderView>`** khi đọc một resource hoặc **`Flux<ProgressEvent>`** khi phát nhiều sự kiện. Sự khác biệt không chỉ là kiểu Java: **Reactive Streams** quy định cách nguồn và người nhận phối hợp thông qua **subscription, demand, terminal signals và cancellation**.
+Spring WebFlux can return **`Mono<OrderView>`** when reading a single resource or **`Flux<ProgressEvent>`** when emitting multiple events. The difference is not merely the Java type: **Reactive Streams** defines how a source and a consumer coordinate through **subscription, demand, terminal signals, and cancellation**.
 
-Bốn lỗi cần tránh: `subscribe()` thủ công khiến HTTP hoàn tất trước business operation; `block()` làm nghẽn event-loop; hai subscription có thể lặp side effect; backpressure không thay giới hạn request/stream.
+Four pitfalls to avoid: manual `subscribe()` causing the HTTP response to complete before the business operation; `block()` stalling the event loop; two subscriptions repeating side effects; and backpressure not replacing request/stream limits.
 
-Bài thuộc chương **Spring WebFlux**, module **INTEGRATION_API_REST**, nối Reactive Streams với resource, HTTP status, dữ liệu, an toàn và kiểm thử Java/Spring. Mục tiêu: giải thích protocol, phân biệt Mono/Flux và cold/hot, điều khiển demand/cancel, compose operators, bảo vệ resource theo tenant và kiểm thử StepVerifier/WebTestClient.
+This lesson belongs to the **Spring WebFlux** chapter, module **INTEGRATION_API_REST**, connecting Reactive Streams with resources, HTTP statuses, data, security, and Java/Spring testing. Objectives: explain the protocol, distinguish Mono/Flux and cold/hot publishers, control demand/cancellation, compose operators, protect resources by tenant, and test with StepVerifier/WebTestClient.
 
-## 2. Reactive Streams: Publisher, Subscriber và Subscription
+## 2. Reactive Streams: Publisher, Subscriber, and Subscription
 
-| Interface | Trách nhiệm |
+| Interface | Responsibility |
 |---|---|
-| `Publisher<T>` | Nguồn phát dữ liệu cho subscriber |
-| `Subscriber<T>` | Nhận `onSubscribe/onNext/onError/onComplete` |
-| `Subscription` | `request(n)` để tăng demand; `cancel()` để dừng |
-| `Processor<T,R>` | Kết hợp Subscriber và Publisher, ít cần tự viết trong WebFlux |
+| `Publisher<T>` | Source emitting data to a subscriber |
+| `Subscriber<T>` | Receives `onSubscribe/onNext/onError/onComplete` |
+| `Subscription` | `request(n)` increases demand; `cancel()` stops emissions |
+| `Processor<T,R>` | Combines Subscriber and Publisher; rarely written manually in WebFlux |
 
 ```mermaid
 sequenceDiagram
@@ -39,36 +39,36 @@ sequenceDiagram
   P-->>S: onComplete
 ```
 
-Trong một subscription: `onSubscribe` đến trước dữ liệu; không phát `onNext` vượt demand; item **không null**; `onError` hoặc `onComplete` kết thúc stream, sau đó không phát dữ liệu. `request(n)` với `n <= 0` là vi phạm protocol, không phải cách pause. `Long.MAX_VALUE` biểu thị demand không giới hạn.
+Within a subscription: `onSubscribe` arrives before data; `onNext` never exceeds demand; items are **non-null**; `onError` or `onComplete` terminates the stream, after which no more data is emitted. Calling `request(n)` with `n <= 0` violates the protocol—it is not a way to pause. `Long.MAX_VALUE` represents unbounded demand.
 
-`cancel()` yêu cầu nguồn ngừng phát/giải phóng tài nguyên nhưng **không đồng nghĩa transaction rollback ngay**; có thể có tín hiệu đã in-flight. Backpressure giới hạn dữ liệu **trong một subscription**, khác **HTTP rate limit** (số request/giây) và **pagination** (trang kết quả).
+`cancel()` asks the source to stop emitting and release resources, but **does not mean an immediate transaction rollback**; signals may already be in flight. Backpressure bounds data **within a single subscription**, unlike **HTTP rate limiting** (requests/second) and **pagination** (result pages).
 
-## 3. Mono và Flux: số phần tử, empty và error
+## 3. Mono and Flux: Element Count, Empty, and Error
 
-| Reactor type | Số item | REST use case |
+| Reactor Type | Item Count | REST Use Case |
 |---|---|---|
-| `Mono<T>` | 0 hoặc 1 | GET một đơn, kết quả POST |
-| `Flux<T>` | 0 đến nhiều | Danh sách, SSE, export stream |
+| `Mono<T>` | 0 or 1 | GET a single order, POST result |
+| `Flux<T>` | 0 to many | Lists, SSE, export streams |
 
 ```java
 Mono<String> one = Mono.just("o-123"); // 1 -> complete
-Mono<String> none = Mono.empty();      // complete không có item
+Mono<String> none = Mono.empty();      // complete with no item
 Flux<Integer> many = Flux.range(1, 3); // 1, 2, 3 -> complete
 ```
 
-Cả hai đều có thể kết thúc bằng `onError` hoặc kéo dài chưa kết thúc. **Mono không bảo đảm luôn có giá trị**, Flux không mặc định vô hạn; `onNext(null)` không hợp lệ. Với REST GET một resource, `Mono.empty()` ở repository thường phải được chuyển thành HTTP **404** ở controller/service boundary, thay vì mặc nhiên trả response rỗng 200.
+Both can terminate with `onError` or remain open indefinitely. **Mono does not guarantee a value is always present**, Flux is not infinite by default, and `onNext(null)` is invalid. For a REST GET of a single resource, `Mono.empty()` from a repository should normally be translated into HTTP **404** at the controller/service boundary, rather than silently returning an empty 200 response.
 
-## 4. Assembly không phải execution: lazy và subscribe lại
+## 4. Assembly Is Not Execution: Laziness and Re-Subscription
 
 ```java
 AtomicInteger calls = new AtomicInteger();
 Mono<Integer> source = Mono.fromSupplier(calls::incrementAndGet);
-// Chỉ assembly: calls == 0
+// Assembly only: calls == 0
 source.subscribe(System.out::println); // 1
 source.subscribe(System.out::println); // 2
 ```
 
-Phần lớn Reactor sources là **lazy**; mỗi subscription có thể khởi động lại nguồn và **side effect**. `Mono.just(expensiveCall())` gọi hàm ngay khi dựng Mono; dùng `fromSupplier/fromCallable/defer` khi cần trì hoãn.
+Most Reactor sources are **lazy**; each subscription can re-trigger the source and its **side effects**. `Mono.just(expensiveCall())` evaluates the method immediately when constructing the Mono; use `fromSupplier/fromCallable/defer` when deferral is needed.
 
 ```java
 Mono<OrderView> lazyFind(UUID id) {
@@ -77,11 +77,11 @@ Mono<OrderView> lazyFind(UUID id) {
 }
 ```
 
-Trong WebFlux, framework **subscribe publisher mà handler trả về** để ghi HTTP response. `block()` cũng subscribe và chờ; gọi lại có thể tạo nguồn mới. Không dùng Reactor để giả thay idempotency: việc tạo resource/thu tiền vẫn cần **bảo vệ request trùng tại tầng domain/persistence**.
+In WebFlux, the framework **subscribes to the publisher returned by the handler** to write the HTTP response. `block()` also subscribes and waits; calling it again may re-create or re-run the source. Do not use Reactor to fake idempotency: creating resources or charging payments still requires **duplicate-request protection at the domain/persistence layer**.
 
-## 5. Demand và backpressure bằng BaseSubscriber
+## 5. Demand and Backpressure with BaseSubscriber
 
-`subscribe(value -> ...)` tiện cho ví dụ nhỏ nhưng thường yêu cầu demand lớn/không giới hạn. Để **nhìn thấy `request(n)`**, dùng `BaseSubscriber`:
+`subscribe(value -> ...)` is convenient for small examples but usually requests large/unbounded demand. To **observe `request(n)`**, use `BaseSubscriber`:
 
 ```java
 import org.reactivestreams.Subscription;
@@ -109,17 +109,17 @@ Flux.range(1, 3)
     });
 ```
 
-Subscriber xin từng phần tử. Với nguồn đồng bộ `Flux.range`, việc phát có thể diễn ra ngay trong lời gọi `request`; không nên suy từ ví dụ rằng lúc nào cũng có thread nền.
+The subscriber asks for one element at a time. With a synchronous source like `Flux.range`, emission can happen directly inside the `request` call; do not infer from this example that a background thread is always involved.
 
-**Demand có thể bị operators thay đổi:** `buffer(10)` có thể yêu cầu số item upstream theo kích thước buffer; `flatMap` thường có prefetch/concurrency. Không giả định subscriber `request(1)` thì mọi upstream chỉ lưu tối đa 1 item. Reactor hỗ trợ backpressure **trong những ranh giới mà nguồn/operator có thể phối hợp**; không thể ép một hệ thống bên ngoài vốn push không kiểm soát ngừng sản xuất.
+**Demand can be altered by operators:** `buffer(10)` may request items upstream in buffer-sized batches; `flatMap` typically uses prefetch/concurrency. Do not assume that a subscriber calling `request(1)` causes every upstream stage to hold at most 1 item. Reactor supports backpressure **within boundaries where sources/operators can cooperate**; it cannot force an external system that pushes uncontrollably to stop producing.
 
-### Giới hạn backlog
+### Bounding Backlogs
 
-Trong stream nóng (hot producer), producer có thể phát nhanh hơn consumer. Khi đó phải chọn rõ chính sách: **buffer có giới hạn**, drop, latest, báo overflow hoặc điều tiết nguồn. Mỗi lựa chọn đánh đổi dữ liệu/độ trễ. `onBackpressureBuffer` không nên được dùng bừa bãi với dung lượng không kiểm soát vì rủi ro tăng RAM; `onBackpressureDrop` không phù hợp với sự kiện tài chính bắt buộc xử lý đủ.
+In a hot stream, a producer may emit faster than the consumer can process. You must explicitly choose a policy: **bounded buffer**, drop, latest, overflow error, or throttling the source. Each choice trades off data completeness vs. latency. `onBackpressureBuffer` should not be used indiscriminately with unbounded capacity due to RAM growth risks; `onBackpressureDrop` is inappropriate for financial events that must all be processed.
 
-## 6. Cold vs Hot Publisher
+## 6. Cold vs. Hot Publishers
 
-**Cold**: nguồn thường hoạt động lại theo từng subscriber; **hot**: sự kiện có thể phát độc lập với việc một subscriber đến lúc nào.
+**Cold**: the source typically restarts for each subscriber; **hot**: events may be emitted independently of when a subscriber arrives.
 
 ```java
 Flux<Integer> cold = Flux.defer(() -> {
@@ -130,13 +130,13 @@ cold.subscribe(System.out::println);
 cold.subscribe(System.out::println);
 ```
 
-Một `Sinks.Many` hoặc nguồn event broker chia sẻ có thể là hot: người đến muộn **không mặc nhiên được phát lại** event đã qua. Muốn replay/buffering phải định nghĩa retention/overflow/điều kiện hủy.
+A `Sinks.Many` or shared event-broker source can be hot: late subscribers **do not automatically receive past events**. If replay or buffering is needed, you must define retention, overflow, and cancellation rules.
 
-Không suy từ kiểu `Mono/Flux` rằng nguồn cold/hot; operators `share`, `cache` hoặc `replay` có thể thay đặc tính. **Cache dữ liệu theo user/tenant** phải có scope và TTL đúng, tránh lộ response qua subscriber khác.
+Do not infer cold vs. hot merely from the `Mono/Flux` type; operators such as `share`, `cache`, or `replay` change this behavior. **Caching data per user/tenant** requires proper scoping and TTLs to prevent leaking responses across subscribers.
 
-## 7. Vòng đời subscription, dispose và cancellation
+## 7. Subscription Lifecycle, Dispose, and Cancellation
 
-`subscribe()` ở ứng dụng standalone có thể trả `Disposable`; `dispose()` yêu cầu cancel. Trong WebFlux controller, **runtime sở hữu subscription HTTP**, không tự subscribe.
+Calling `subscribe()` in a standalone application returns a `Disposable`; `dispose()` requests cancellation. In a WebFlux controller, **the runtime owns the HTTP subscription**—do not subscribe manually.
 
 ```java
 Disposable handle = Flux.interval(Duration.ofSeconds(1))
@@ -145,12 +145,12 @@ Disposable handle = Flux.interval(Duration.ofSeconds(1))
     .doOnCancel(() -> System.out.println("Cancel"))
     .doFinally(s -> System.out.println("Finally: " + s))
     .subscribe(System.out::println);
-handle.dispose(); // minh họa khi client standalone ngừng quan tâm
+handle.dispose(); // illustrates when a standalone client loses interest
 ```
 
-`doOnError` **chỉ quan sát** lỗi, không khôi phục; `doFinally` nhận `ON_COMPLETE`, `ON_ERROR` hoặc `CANCEL`, giúp đo và dọn dẹp. Đóng kết nối SSE có thể cancel upstream, nhưng việc propagation tùy nguồn/runtime; **cancel không có nghĩa rollback DB hoặc hủy job đã enqueue**. Side effect cần tiếp tục sau khi client rời trang phải có lifetime riêng.
+`doOnError` **only observes** errors—it does not recover; `doFinally` receives `ON_COMPLETE`, `ON_ERROR`, or `CANCEL`, aiding metrics and cleanup. Closing an SSE connection can cancel upstream, though propagation depends on the source/runtime; **cancel does not mean DB rollback or cancelling an already enqueued job**. Side effects that must continue after the client leaves the page need their own independent lifetime.
 
-## 8. Vòng đời HTTP của WebFlux
+## 8. WebFlux HTTP Lifecycle
 
 ```mermaid
 sequenceDiagram
@@ -166,17 +166,17 @@ sequenceDiagram
   W-->>C: 200 JSON
 ```
 
-**Sai:** fire-and-forget trong handler:
+**Wrong:** fire-and-forget inside a handler:
 
 ```java
 @PostMapping("/api/orders")
 Mono<Void> wrong(@RequestBody CreateOrderInput input) {
     repository.save(mapToEntity(input)).subscribe();
-    return Mono.empty(); // có thể hoàn tất trước DB commit
+    return Mono.empty(); // may complete before DB commit
 }
 ```
 
-**Đúng:** trả Publisher để HTTP nhận error/completion:
+**Right:** return the Publisher so HTTP receives completion or errors:
 
 ```java
 @PostMapping("/api/orders")
@@ -186,31 +186,31 @@ Mono<OrderView> better(@RequestBody CreateOrderInput input) {
 }
 ```
 
-Ví dụ `better` chỉ chứng minh cách compose; production còn cần status `201 + Location`, validation, auth/idempotency. WebFlux có thể chạy với Netty hay servlet container phù hợp; **blocking JDBC không tự thành non-blocking** chỉ vì bao quanh bởi Mono.
+The `better` example only demonstrates composition; production also requires `201 + Location`, validation, and auth/idempotency. WebFlux can run on Netty or a compatible Servlet container; **blocking JDBC does not become non-blocking** just by wrapping it in a Mono.
 
-## 9. Map, flatMap, concatMap và các operators
+## 9. Map, flatMap, concatMap, and Other Operators
 
-| Operator | Ý nghĩa / bẫy |
+| Operator | Meaning / Pitfall |
 |---|---|
-| `map` | Biến đổi đồng bộ, **không block/network** |
-| `flatMap` | Gộp publisher con, concurrency có thể đổi thứ tự |
-| `concatMap` | Giữ thứ tự và xử lý từng publisher con |
-| `flatMapSequential` | Concurrent nhưng phát theo thứ tự, có buffer |
-| `filter` | Chọn item, **không thay authorization** |
-| `zip` | Ghép kết quả; một nguồn empty có thể làm không phát |
-| `collectList` | Gom toàn bộ Flux, có nguy cơ RAM lớn |
-| `take(n)` | Lấy giới hạn item, thường cancel phần còn lại |
+| `map` | Synchronous transformation, **no blocking/network** |
+| `flatMap` | Flattens inner publishers; concurrency can change ordering |
+| `concatMap` | Preserves order and processes inner publishers sequentially |
+| `flatMapSequential` | Concurrent execution but emits in order; uses buffering |
+| `filter` | Selects items, **does not replace authorization** |
+| `zip` | Combines results; an empty source can prevent emission |
+| `collectList` | Collects the entire Flux; risks high RAM usage |
+| `take(n)` | Takes a bounded number of items, typically cancels the rest |
 
 ```java
 Flux<OrderView> views = Flux.fromIterable(orderIds)
     .flatMap(id -> orderService.findVisible(tenantId, id), 8);
 ```
 
-`8` giới hạn publisher con đồng thời **trong operator**, không giới hạn tổng HTTP requests. Nếu thứ tự theo `orderIds` quan trọng, dùng `concatMap` hoặc `flatMapSequential` có giới hạn. Để gọi API trả Mono, dùng `flatMap(id -> reactiveClient.fetch(id))`, không `map(id -> reactiveClient.fetch(id).block())` trên event-loop.
+`8` caps concurrent inner publishers **within the operator**, not total HTTP requests across the server. If order matching `orderIds` matters, use `concatMap` or bounded `flatMapSequential`. To call an API returning `Mono`, use `flatMap(id -> reactiveClient.fetch(id))`, not `map(id -> reactiveClient.fetch(id).block())` on the event loop.
 
-## 10. Scheduler không tự làm IO non-blocking
+## 10. Schedulers Do Not Make I/O Non-Blocking
 
-`subscribeOn` ảnh hưởng bối cảnh subscribe/upstream; `publishOn` chuyển ngữ cảnh cho các operators downstream. `Schedulers.parallel()` thích hợp với CPU work ngắn; `Schedulers.boundedElastic()` giúp cách ly **một số blocking calls** khi chưa thay thư viện.
+`subscribeOn` affects the subscription/upstream context; `publishOn` switches context for downstream operators. `Schedulers.parallel()` suits short CPU work; `Schedulers.boundedElastic()` helps isolate **a limited set of blocking calls** until libraries are replaced.
 
 ```java
 Mono<Customer> fromLegacy(String id) {
@@ -219,9 +219,9 @@ Mono<Customer> fromLegacy(String id) {
 }
 ```
 
-Điều này **không biến JDBC thành reactive I/O**, không tạo vô hạn thread. Cần đo queue, pool, timeout; với DB reactive, cân nhắc R2DBC và reactive transaction phù hợp. Đừng dùng `Thread.sleep` trong operator để chờ: ưu tiên `Mono.delay`/`timeout`/retry policy. Không tự trông chờ imperative `@Transactional` hoạt động giống reactive transaction trên các thread khác nhau.
+This **does not turn JDBC into reactive I/O** and does not create unbounded threads. You must monitor queues, pools, and timeouts; for reactive DB access, consider R2DBC and reactive transactions. Do not use `Thread.sleep` in operators to wait: prefer `Mono.delay`/`timeout`/retry policies. Do not expect imperative `@Transactional` to behave like a reactive transaction across thread switches.
 
-## 11. onError là terminal, không phải một item
+## 11. onError Is Terminal, Not an Item
 
 ```java
 Mono<OrderView> view = orderService.findVisible(tenantId, orderId)
@@ -231,13 +231,13 @@ Mono<OrderView> view = orderService.findVisible(tenantId, orderId)
     .doOnError(metrics::recordFailure);
 ```
 
-`switchIfEmpty` xử lý **không có item**; `onErrorMap` đổi loại lỗi; `onErrorResume` phát fallback; `timeout` đặt deadline; `retryWhen` **resubscribe** nên có thể thực hiện lại side effect. `doOnError` chỉ quan sát, không nuốt lỗi.
+`switchIfEmpty` handles **absence of items**; `onErrorMap` transforms error types; `onErrorResume` emits a fallback; `timeout` enforces a deadline; `retryWhen` **resubscribes** and may therefore repeat side effects. `doOnError` only observes—it does not swallow the error.
 
-Không dùng `onErrorResume(e -> Mono.empty())` để biến lỗi DB thành 404. Retry GET khi mạng/503 có giới hạn có thể hợp lý, nhưng **không retry mù POST**, 400, 403 hay conflict. Cancellation **khác** `onError` và `onComplete`; quan sát `doFinally(CANCEL)`, cleanup upstream, không giả định transaction rollback.
+Do not use `onErrorResume(e -> Mono.empty())` to turn DB errors into 404. Bounded retries for `GET` on network/503 errors can make sense, but **do not blindly retry POST**, 400, 403, or conflicts. Cancellation **differs** from `onError` and `onComplete`; observe `doFinally(CANCEL)`, clean up upstream resources, and do not assume transaction rollback.
 
-## 12. WebFlux REST controller: Mono cho một resource
+## 12. WebFlux REST Controller: Mono for a Single Resource
 
-Ví dụ Java 17+/Spring WebFlux kết hợp DTO, reactive service và Spring Security. Đây là **trích đoạn có chủ ý**, không phải project biên dịch độc lập; giả định `OrderService` có các method reactive và Spring Security đã xác thực JWT:
+Java 17+/Spring WebFlux example combining DTOs, a reactive service, and Spring Security. This is an **intentional snippet**, not a standalone compilable project; it assumes `OrderService` exposes reactive methods and Spring Security has authenticated the JWT:
 
 ```java
 import java.net.URI;
@@ -295,18 +295,18 @@ class OrderController {
 }
 ```
 
-Ở đây:
-- `Mono<OrderView>` cho GET mang không quá một resource; `switchIfEmpty` dẫn đến 404.
-- POST **trả** `Mono<ResponseEntity<OrderView>>` để Spring subscribe, chờ thành công rồi mới gửi `201 + Location`; không có `subscribe()` bên trong handler.
-- `@Valid` kiểm tra request body theo luồng WebFlux; nếu dùng `Mono<CreateOrderInput>` làm argument thì cần kiểm chứng khác biệt về **deferred body validation** và error handling.
-- `tenant_id` lấy từ **JWT đã xác thực hợp lệ**, nhưng production còn phải kiểm tra claim bắt buộc, quyền/scope và ánh xạ tenant đúng chính sách. `orders.findVisible` phải enforce tenant trong query, không chỉ so sánh ID phía controller.
-- `OrderService` cần reactive I/O thật, domain transaction, idempotency key storage; một annotation không bảo đảm các thuộc tính đó.
+Here:
+- `Mono<OrderView>` for `GET` carries at most one resource; `switchIfEmpty` leads to 404.
+- `POST` **returns** `Mono<ResponseEntity<OrderView>>` so Spring subscribes, waits for success, and then sends `201 + Location`; there is no `subscribe()` inside the handler.
+- `@Valid` validates the request body in the WebFlux flow; if using `Mono<CreateOrderInput>` as the parameter, verify differences in **deferred body validation** and error handling.
+- `tenant_id` is extracted from a **valid, verified JWT**, though production must also validate required claims, permissions/scopes, and tenant mapping per policy. `orders.findVisible` must enforce tenant isolation inside the query, not merely compare IDs in the controller.
+- `OrderService` needs real reactive I/O, domain transactions, and idempotency key storage; annotations alone do not guarantee those properties.
 
-Tránh đặt logic domain hoặc ghi DB trong `doOnNext` vì hook này có thể bị gọi lại khi retry/resubscribe và không phải ranh giới transaction đáng tin.
+Avoid placing domain logic or DB writes inside `doOnNext` because this hook can run again on retry/resubscribe and is not a reliable transaction boundary.
 
-## 13. Flux và HTTP: JSON array không giống SSE
+## 13. Flux and HTTP: A JSON Array Is Not SSE
 
-Ví dụ list resource:
+Resource list example:
 
 ```java
 @GetMapping(path = "/api/orders", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -315,9 +315,9 @@ Flux<OrderView> list(@AuthenticationPrincipal Jwt jwt) {
 }
 ```
 
-Client có thể nhận JSON array. **Không nên mặc định mỗi `onNext` được flush ngay qua network** khi media type là `application/json`: codec có thể cần định dạng một cấu trúc JSON hoàn chỉnh, buffer hoặc chọn chiến lược ghi phụ thuộc media type. Response body `Flux` không tự là “real-time events”.
+Clients can receive a JSON array. **Do not assume every `onNext` is flushed immediately over the network** when the media type is `application/json`: the codec may need to format a complete JSON structure, buffer, or choose a write strategy based on the media type. Returning a `Flux` response body does not automatically mean "real-time events".
 
-Để thông báo tiến độ, dùng **Server-Sent Events**:
+For progress notifications, use **Server-Sent Events**:
 
 ```java
 import org.springframework.http.codec.ServerSentEvent;
@@ -340,7 +340,7 @@ Flux<ServerSentEvent<ProgressView>> events(
 }
 ```
 
-Ví dụ HTTP:
+HTTP example:
 
 ```http
 HTTP/1.1 200 OK
@@ -356,9 +356,9 @@ event: progress
 data: {"state":"SUCCEEDED","percent":100}
 ```
 
-Mã `events` là **fragment minh họa** đặt trong controller có `eventService`, `ProgressView` và import cần thiết. Trong production, cần chính sách reconnect/`Last-Event-ID`, heartbeat, retention/replay, timeout, chống mở quá nhiều stream và **authorization trên mỗi nguồn sự kiện**. Cancellation khi client đóng SSE phải giải phóng nguồn; nếu các sự kiện ảnh hưởng nghiệp vụ không được mất, dùng queue/event store có semantics giao hàng phù hợp thay vì xem SSE như kho lưu bền vững.
+The `events` code is an **illustrative fragment** placed inside a controller with `eventService`, `ProgressView`, and required imports. In production, you need a reconnect/`Last-Event-ID` policy, heartbeats, retention/replay, timeouts, limits against opening too many streams, and **authorization on each event source**. Cancellation when a client closes SSE should release the source; if business-critical events must not be lost, use a queue/event store with appropriate delivery semantics rather than treating SSE as durable storage.
 
-## 14. WebClient là reactive HTTP client
+## 14. WebClient Is a Reactive HTTP Client
 
 ```java
 Mono<OrderView> loadOrder(UUID id) {
@@ -370,13 +370,13 @@ Mono<OrderView> loadOrder(UUID id) {
 }
 ```
 
-Request thông thường được thực thi khi Publisher được **subscribe**. `retrieve()` mặc định biến HTTP 4xx/5xx thành error signal; **không tự retry**. Một cold Publisher có hai subscription có thể gửi hai HTTP requests.
+A request typically executes when the Publisher is **subscribed**. `retrieve()` converts HTTP 4xx/5xx into error signals by default; it **does not retry automatically**. A cold Publisher with two subscriptions may send two HTTP requests.
 
-Xử lý 404/401/403, 429/503 + `Retry-After`, network timeout theo policy riêng và có **retry budget/deadline**. Tránh `block()` trong WebFlux handler; `bodyToFlux` phù hợp nguồn thực sự stream, còn `bodyToMono(List.class)` có thể đòi buffer toàn bộ response và mất kiểm soát bộ nhớ.
+Handle 404/401/403, 429/503 + `Retry-After`, and network timeouts with explicit policies, and enforce a **retry budget/deadline**. Avoid `block()` inside WebFlux handlers; `bodyToFlux` fits genuinely streaming sources, whereas `bodyToMono(List.class)` can buffer the entire response and lose memory bounds.
 
-## 15. Reactor Context, authentication và phân quyền
+## 15. Reactor Context, Authentication, and Authorization
 
-Reactive pipeline có thể đổi thread; **ThreadLocal principal/MDC không tự bảo đảm đúng** sau `publishOn` hoặc async boundaries.
+A reactive pipeline can switch threads; **ThreadLocal principal/MDC values are not guaranteed to survive** across `publishOn` or async boundaries.
 
 ```java
 Mono<String> sample = Mono.deferContextual(ctx ->
@@ -386,30 +386,30 @@ sample.contextWrite(Context.of("correlationId", "demo-123"))
     .subscribe(System.out::println);
 ```
 
-`Context` là metadata theo **subscription**, không phải nguồn xác thực độc lập. Spring Security reactive dùng `ReactiveSecurityContextHolder` với `SecurityWebFilterChain`; chỉ tin identity/tenant đã được xác thực. Không nhận `X-Tenant-ID` tự khai làm chủ sở hữu.
+`Context` is metadata tied to a **subscription**, not an independent authentication source. Reactive Spring Security uses `ReactiveSecurityContextHolder` with `SecurityWebFilterChain`; trust only verified identity/tenant claims. Never trust a self-asserted `X-Tenant-ID` header as ownership.
 
-- Mỗi GET/SSE stream cần object-level authorization trong service/repository.
-- Không share `cache()/Sinks` giữa tenant nếu chưa phân vùng/filter đúng.
-- Giới hạn active streams/user ngoài request rate limits; backpressure không thay quota.
-- Khi quyền bị thu hồi giữa stream, quyết định policy kiểm tra lại/reconnect/TTL.
-- CORS/CSRF không thay authentication/authorization, đặc biệt với cookie auth.
-- Không log token, PII, body nhạy cảm hoặc đưa user ID vào high-cardinality metrics.
+- Every GET/SSE stream requires object-level authorization in the service/repository.
+- Do not share `cache()/Sinks` across tenants without proper partitioning/filtering.
+- Limit active streams/user in addition to request rate limits; backpressure does not replace quotas.
+- When permissions are revoked mid-stream, define a policy for re-checking, reconnecting, or TTL.
+- CORS/CSRF do not replace authentication/authorization, especially with cookie auth.
+- Do not log tokens, PII, or sensitive bodies, and do not put user IDs into high-cardinality metrics.
 
-## 16. Buffer và memory: reactive không chống quá tải tự động
+## 16. Buffers and Memory: Reactive Does Not Prevent Overload Automatically
 
-- `collectList()` trên stream vô hạn không hoàn tất và có thể tăng RAM.
-- `buffer/window` và operator prefetch thay đổi demand, cần giới hạn kích thước.
-- `flatMap` cần concurrency cap; `Flux.interval` có thể lỗi overflow khi thiếu demand.
-- Nguồn hot không tuân backpressure phải có bounded buffer/drop/latest/error policy.
-- Không **drop** sự kiện tài chính yêu cầu xử lý đủ; dùng queue bền vững và acknowledgement.
-- Không `subscribe()` trong `map/doOnNext` để tạo IO phụ; dùng `flatMap` để truyền lỗi/cancel.
-- Client chậm vẫn tiêu thụ HTTP connection/write buffers, cần timeout/quota.
+- `collectList()` on an infinite stream never completes and can exhaust RAM.
+- `buffer/window` and operator prefetch alter demand and must have size limits.
+- `flatMap` needs a concurrency cap; `Flux.interval` can fail with overflow if demand is lacking.
+- Hot sources that do not respect backpressure must have bounded buffer/drop/latest/error policies.
+- Never **drop** financial events that require guaranteed processing; use durable queues and acknowledgements.
+- Do not call `subscribe()` inside `map/doOnNext` to trigger secondary I/O; use `flatMap` so errors and cancellation propagate.
+- Slow clients still consume HTTP connections and write buffers, requiring timeouts and quotas.
 
-Với collection lớn, **pagination/cursor** thường rõ hợp đồng hơn việc trả Flux hàng trăm nghìn phần tử. SSE/progress và export incremental là trường hợp streaming có giá trị.
+For large collections, **pagination/cursors** usually provide a clearer contract than returning a Flux of hundreds of thousands of elements. SSE/progress updates and incremental exports are cases where streaming shines.
 
-## 17. Kiểm thử Reactive Streams bằng StepVerifier
+## 17. Testing Reactive Streams with StepVerifier
 
-`StepVerifier` trong `reactor-test` cho phép xác minh **signals và demand**, không chỉ giá trị cuối:
+`StepVerifier` in `reactor-test` lets you verify **signals and demand**, not only final values:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -423,9 +423,9 @@ StepVerifier.create(Flux.just(1, 2, 3), 0)
     .verifyComplete();
 ```
 
-Test này xác minh Flux không phát giá trị khi initial demand bằng 0, sau đó đáp ứng đúng lượng request. Với source/operator tùy chỉnh, bổ sung assertion khi cancel để bảo vệ cleanup.
+This test verifies that the Flux emits nothing when initial demand is 0, then fulfills the exact requested amounts. For custom sources/operators, add cancellation assertions to verify cleanup.
 
-### Test thời gian bằng virtual scheduler
+### Testing Time with Virtual Schedulers
 
 ```java
 import java.time.Duration;
@@ -440,9 +440,9 @@ StepVerifier.withVirtualTime(
     .verifyComplete();
 ```
 
-`withVirtualTime` tránh đợi hai giây thật; **Publisher có time-based operator phải được tạo trong supplier** để virtual scheduler được dùng đúng. Đừng dùng `Thread.sleep` tạo flaky tests.
+`withVirtualTime` avoids waiting two real seconds; **a Publisher with time-based operators must be created inside the supplier** so the virtual scheduler is used properly. Do not use `Thread.sleep`, which creates flaky tests.
 
-### Kiểm tra cancellation
+### Testing Cancellation
 
 ```java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -459,11 +459,11 @@ StepVerifier.withVirtualTime(() ->
 assertTrue(cancelled.get());
 ```
 
-Đây là fragment test, cần imports `AtomicBoolean`, `assertTrue` và thư viện Reactor Test. Nó xác minh một nguồn quan sát được cancel; **không chứng minh DB transaction hoặc HTTP request bên ngoài đã rollback**.
+This is a test fragment requiring imports for `AtomicBoolean`, `assertTrue`, and the Reactor Test library. It verifies that a source observes cancellation; **it does not prove that a DB transaction or external HTTP request rolled back**.
 
-## 18. WebTestClient: kiểm thử HTTP, security và streaming
+## 18. WebTestClient: Testing HTTP, Security, and Streaming
 
-`StepVerifier` kiểm tra chuỗi Publisher; `WebTestClient` kiểm tra **hành vi REST qua HTTP/WebFlux exchange**, bao gồm status/header/body:
+`StepVerifier` tests a Publisher chain; `WebTestClient` tests **REST behavior over an HTTP/WebFlux exchange**, including status, headers, and body:
 
 ```java
 webTestClient.get()
@@ -476,85 +476,84 @@ webTestClient.get()
     .jsonPath("$.id").isEqualTo(id.toString());
 ```
 
-Đây là trích đoạn test: `webTestClient` được cấu hình cho application context/server thật, `testToken` là token fixture có claim/permission phù hợp; với security test có thể dùng cấu hình mock JWT được hỗ trợ. **Không dùng token thật trong tài liệu/test logs.**
+This is a test snippet: `webTestClient` is configured against a real application context/server, and `testToken` is a fixture token with appropriate claims/permissions; for security tests, supported mock JWT configurations can be used. **Never use real tokens in documentation or test logs.**
 
-Ma trận tối thiểu:
+Minimum matrix:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| GET resource thuộc tenant hợp lệ | 200 JSON đúng schema |
-| GET resource của tenant khác | 403/404 theo contract, không lộ body |
-| GET không token | 401 theo security config |
-| GET ID không tồn tại | 404, không biến thành Mono.empty→200 rỗng sai hợp đồng |
-| POST hợp lệ | 201 + Location, **một** logical create |
-| POST input sai | 400/422 theo hợp đồng, không side effect |
-| WebClient gặp 503/network timeout | Có deadline, retry chỉ lỗi phù hợp |
-| SSE nhiều events | Đúng `text/event-stream` và event data/order theo policy |
-| Client cancel SSE | Nguồn được unsubscribe/cleanup đúng chỗ |
-| Một source có hai subscription | Có/không lặp side effects đúng theo thiết kế |
-| Payload quá lớn/hot publisher nhanh | Bounded memory/concurrency, policy overflow |
-| Lỗi giữa stream | Error terminal, không tiếp tục onNext từ subscription đó |
+| GET resource belonging to valid tenant | 200 JSON matching schema |
+| GET resource of another tenant | 403/404 per contract, no body leak |
+| GET without token | 401 per security config |
+| GET non-existent ID | 404, not turned into a contract-breaking empty `Mono.empty -> 200` |
+| Valid POST | 201 + `Location`, **one** logical create |
+| Invalid POST input | 400/422 per contract, no side effects |
+| WebClient hits 503/network timeout | Enforced deadline, retries only on appropriate errors |
+| Multi-event SSE | Proper `text/event-stream` and event data/order per policy |
+| Client cancels SSE | Source unsubscribed/cleaned up properly |
+| Two subscriptions to one source | Side effects repeated or deduplicated as designed |
+| Oversized payload / fast hot publisher | Bounded memory/concurrency, explicit overflow policy |
+| Mid-stream error | Terminal error, no further `onNext` from that subscription |
 
-Để test SSE, bind `WebTestClient` với server đang chạy/handler phù hợp, tiêu thụ stream có giới hạn bằng `take(n)`/`StepVerifier` hoặc cancellation. **Không gọi `collectList()` trên luồng vô hạn** trong integration test. Khi cần kiểm chứng TCP disconnect/proxy behavior, dùng integration test thật, không chỉ test Publisher trong bộ nhớ.
+To test SSE, bind `WebTestClient` to an appropriate running server/handler and consume the stream boundedly via `take(n)`/`StepVerifier` or cancellation. **Do not call `collectList()` on an infinite stream** in integration tests. When verifying TCP disconnects or proxy behavior, use real integration tests rather than only testing an in-memory Publisher.
 
-## 19. Quan sát subscription đúng cách
+## 19. Observing Subscriptions Properly
 
-Đo HTTP RPS, **active subscriptions/streams**, buffer/overflow, downstream latency, completion/error/cancel và số stream theo tenant. `doFinally` có thể phân biệt `ON_COMPLETE`/`ON_ERROR`/`CANCEL`, nhưng **cancel không đồng nghĩa job đã hoàn tất**. Khi header SSE đã gửi, lỗi có thể kết thúc stream thay vì trả HTTP 500 mới.
+Measure HTTP RPS, **active subscriptions/streams**, buffers/overflows, downstream latency, completions/errors/cancellations, and stream counts per tenant. `doFinally` can distinguish `ON_COMPLETE`/`ON_ERROR`/`CANCEL`, but **cancel does not mean the job completed**. Once SSE headers have been sent, an error may terminate the stream rather than returning a fresh HTTP 500.
 
-Không dùng token, full order IDs hay PII trong metric labels cardinality cao; Reactor Context giúp mang correlation metadata nhưng không tự mask logs.
+Avoid using tokens, full order IDs, or PII in high-cardinality metric labels; Reactor Context helps carry correlation metadata, but does not automatically mask logs.
 
-## 20. Phản mẫu và cách sửa
+## 20. Anti-Patterns and Fixes
 
-| Phản mẫu | Cách sửa |
+| Anti-Pattern | Fix |
 |---|---|
-| `subscribe()` trong controller | **Trả** composed Publisher |
-| `block()` trên event-loop | Reactive I/O hoặc boundedElastic cho blocking bridge |
-| `Mono.just(blockingCall())` | Dời vào `fromCallable` + scheduler phù hợp |
-| Nuốt mọi lỗi bằng `onErrorResume(Mono.empty())` | Map 404 riêng, giữ lỗi 5xx |
-| Retry POST bằng `retryWhen` tùy tiện | Idempotency + deadline/budget |
-| `collectList` trên stream vô hạn | Bounded consumption/streaming |
-| `flatMap` không giới hạn/order | Concurrency cap, `concatMap` khi cần |
-| Backpressure thay rate limit | HTTP request quota + active stream limits |
-| Hot sink dùng chung mọi tenant | Authorize + partition/filter |
-| Cancel được coi là rollback | Domain transaction/cancellation semantics |
-| ThreadLocal principal trong pipeline | Spring Security reactive + Context |
-| `Flux` JSON array bị coi là SSE | `text/event-stream` theo contract |
-| Không test error/cancel | StepVerifier/WebTestClient integration tests |
+| `subscribe()` in controller | **Return** the composed Publisher |
+| `block()` on event loop | Reactive I/O or `boundedElastic` for a blocking bridge |
+| `Mono.just(blockingCall())` | Move into `fromCallable` + appropriate scheduler |
+| Swallowing all errors via `onErrorResume(Mono.empty())` | Map 404 specifically; preserve 5xx errors |
+| Arbitrarily retrying POST with `retryWhen` | Idempotency + deadline/budget |
+| `collectList` on an unbounded stream | Bounded consumption/streaming |
+| Unbounded/unordered `flatMap` | Concurrency cap, `concatMap` when order matters |
+| Backpressure replacing rate limiting | HTTP request quotas + active stream limits |
+| Hot sink shared across all tenants | Authorize + partition/filter |
+| Treating cancel as rollback | Domain transaction/cancellation semantics |
+| ThreadLocal principal in pipeline | Reactive Spring Security + Context |
+| Treating JSON array `Flux` as SSE | `text/event-stream` per contract |
+| Not testing errors/cancellation | StepVerifier/WebTestClient integration tests |
 
-## 21. Bài tập: stream tiến độ xuất báo cáo
+## 21. Exercise: Streaming Report Export Progress
 
-Ứng dụng có `POST /api/report-jobs` và `GET /api/report-jobs/{id}/events`. Worker chạy vài phút; người dùng có thể đóng SSE stream.
+An application has `POST /api/report-jobs` and `GET /api/report-jobs/{id}/events`. The worker runs for several minutes; the user may close the SSE stream.
 
-1. Vẽ các signal `subscribe → request(n) → onNext → complete/error/cancel`.
-2. Tại sao submit dùng `Mono<ResponseEntity<JobView>>`, tiến độ dùng `Flux<ServerSentEvent<ProgressView>>`?
-3. Viết controller **trả Publisher**, không tự `subscribe/block`; bảo vệ theo JWT và job owner/tenant.
-4. Chọn cold/hot nguồn sự kiện, heartbeat, `Last-Event-ID` và replay/retention khi reconnect.
-5. Đặt bounded overflow policy, giới hạn streams/tenant; không drop sự kiện bắt buộc xử lý.
-6. Viết StepVerifier tests cho demand, terminal/error, cancellation và virtual time.
-7. Viết WebTestClient tests cho 401, cross-tenant 404, SSE type và client disconnect.
-8. Giải thích **cancel SSE có hủy job không** và điều gì xảy ra nếu subscribe hai lần vào publisher ghi DB.
+1. Diagram the signals `subscribe -> request(n) -> onNext -> complete/error/cancel`.
+2. Why does submission use `Mono<ResponseEntity<JobView>>` while progress uses `Flux<ServerSentEvent<ProgressView>>`?
+3. Write a controller that **returns a Publisher** without manual `subscribe/block`; secure it with JWT and job owner/tenant checks.
+4. Choose cold/hot for the event source, heartbeats, `Last-Event-ID`, and replay/retention on reconnect.
+5. Set a bounded overflow policy and limit streams/tenant; do not drop events that must be processed.
+6. Write StepVerifier tests for demand, terminal/error signals, cancellation, and virtual time.
+7. Write WebTestClient tests for 401, cross-tenant 404, SSE media type, and client disconnect.
+8. Explain **whether cancelling SSE cancels the job** and what happens if a DB-writing publisher is subscribed twice.
 
-**Gợi ý:** POST chỉ tiếp nhận job thì trả `202 + Location` khi đã lưu job bền vững; SSE có lifetime riêng với worker. Nếu không hỗ trợ replay, client cần đọc status resource sau reconnect. Đừng lấy cancellation của HTTP làm cơ chế rollback doanh nghiệp.
+**Hint:** A POST that only accepts a job should return `202 + Location` once the job is durably stored; SSE has a separate lifetime from the worker. If replay is not supported, clients must read the status resource after reconnecting. Do not rely on HTTP cancellation as a business rollback mechanism.
 
-## 22. Checklist phát hành WebFlux endpoint
+## 22. WebFlux Endpoint Release Checklist
 
-- [ ] `Mono` cho 0..1, `Flux` cho 0..N; hiểu lazy subscription/terminal signals.
-- [ ] Không `subscribe` thủ công trong handler và không `block` event-loop.
-- [ ] Không emit null; `request(n)`/cancel/backpressure được tuân thủ.
-- [ ] Cold/hot, replay và side effects khi resubscribe có hợp đồng.
-- [ ] Bounded buffers/concurrency và riêng HTTP rate/stream quotas.
-- [ ] Error, empty, timeout được map thành status/Problem Details đúng.
-- [ ] Cancellation giải phóng tài nguyên; không coi cancel là rollback.
-- [ ] DTO/validation, 201/202/404/5xx, `Location` và SSE content type đúng.
-- [ ] Spring Security reactive + tenant authorization thực thi thật.
-- [ ] Reactor Context không chứa secrets/trust tenant tự khai.
-- [ ] StepVerifier test demand/error/cancel/virtual time.
-- [ ] WebTestClient test auth, lỗi HTTP, SSE và disconnect.
-- [ ] Proxy timeout, reconnect/heartbeat, metrics/PII safeguards đã kiểm tra.
+- [ ] `Mono` for 0..1, `Flux` for 0..N; lazy subscription/terminal signals understood.
+- [ ] No manual `subscribe` in handlers and no `block` on the event loop.
+- [ ] No null emissions; `request(n)`/cancel/backpressure respected.
+- [ ] Cold/hot, replay, and re-subscription side effects explicitly contracted.
+- [ ] Bounded buffers/concurrency plus separate HTTP rate/stream quotas.
+- [ ] Errors, empty results, and timeouts mapped to proper status codes/Problem Details.
+- [ ] Cancellation releases resources; cancel is not treated as rollback.
+- [ ] DTOs/validation, 201/202/404/5xx, `Location`, and SSE content types are accurate.
+- [ ] Reactive Spring Security + tenant authorization genuinely enforced.
+- [ ] Reactor Context holds no secrets and does not trust self-asserted tenants.
+- [ ] StepVerifier tests demand, errors, cancellation, and virtual time.
+- [ ] WebTestClient tests auth, HTTP errors, SSE, and disconnects.
+- [ ] Proxy timeouts, reconnect/heartbeats, and metrics/PII safeguards verified.
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Reactive Streams là hợp đồng về tín hiệu và demand**, không chỉ cú pháp “trả về Mono/Flux”. `Publisher` phát khi có subscriber và demand theo điều kiện nguồn; `Mono` mang 0–1 item, `Flux` mang 0–N item; `onComplete`, `onError` hoặc cancellation đánh dấu cách kết thúc vòng đời quan sát. Những lựa chọn về cold/hot, backpressure, retry và scheduling quyết định tính đúng đắn và chi phí vận hành.
+**Reactive Streams is a contract about signals and demand**, not merely the syntax of "returning Mono/Flux". A `Publisher` emits when subscribed and given demand according to the source's rules; `Mono` carries 0–1 items, `Flux` carries 0–N items; `onComplete`, `onError`, or cancellation marks how the observed lifecycle ends. Choices around cold/hot, backpressure, retries, and scheduling determine correctness and operational cost.
 
-Với **Spring WebFlux**, hãy **trả pipeline để framework subscribe**, không tự tách việc bằng `subscribe()`, và không vô tình block event-loop. Kết hợp authorization theo resource/tenant, HTTP status/headers, SSE contract và giới hạn tải; kiểm thử **Reactor signals bằng StepVerifier** lẫn **HTTP behavior bằng WebTestClient**. Cách tiếp cận này giữ được đặc tính bất đồng bộ mà không đánh đổi an toàn hay độ tin cậy của REST API.
-
+With **Spring WebFlux**, **return the pipeline for the framework to subscribe**, do not detach work via `subscribe()`, and do not accidentally block the event loop. Combine resource/tenant authorization, HTTP statuses/headers, SSE contracts, and load limits; test both **Reactor signals with StepVerifier** and **HTTP behavior with WebTestClient**. This approach preserves asynchronous efficiency without compromising the security or reliability of your REST API.

@@ -1,476 +1,476 @@
-# Xử lý backlog tăng sau khi thay consumer hoặc tác vụ nền
+# Handling Growing Backlogs After Replacing Consumers or Background Jobs
 
-**Chương: Sự cố và chẩn đoán**
+**Chapter: Incident and Diagnostics**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY. Khi triển khai Recreate, Rolling Update, Blue-Green hoặc Canary trên Kubernetes/cloud, thay đổi consumer hoặc background worker có thể làm tốc độ xử lý giảm trong khi producer vẫn tiếp tục gửi message/job. Kết quả là queue backlog tăng, thời gian chờ dài hơn, dữ liệu đến trễ và các luồng nghiệp vụ phụ thuộc bị ảnh hưởng.
+This lesson belongs to module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY. When executing Recreate, Rolling Update, Blue-Green, or Canary deployments on Kubernetes/cloud, replacing consumers or background workers can reduce processing speed while producers continue publishing messages/jobs. The result is a growing queue backlog, longer wait times, delayed data, and disrupted dependent business flows.
 
-Backlog tăng sau release không nhất thiết có nghĩa queue thiếu tài nguyên. Nguyên nhân có thể nằm ở consumer version mới, group rebalance, số partition, giới hạn concurrency, database connection, API rate limit, retry loop, poison message, scheduler chạy trùng hoặc producer tăng tải. Tăng số worker ngay có thể làm database quá tải, tăng duplicate side effect hoặc khiến retry storm nghiêm trọng hơn.
+Backlog growth after a release does not automatically mean the queue lacks compute resources. Causes may lie in the new consumer version, group rebalances, partition counts, concurrency limits, database connections, API rate limits, retry loops, poison messages, duplicate scheduler runs, or producer load spikes. Immediately scaling up workers can overload databases, amplify duplicate side effects, or worsen retry storms.
 
-Mục tiêu của bài là chẩn đoán bằng số liệu: so sánh message arrival rate với successful processing rate, đo backlog age, phân biệt producer spike và consumer regression, khoanh vùng theo version/partition/dependency, rồi chọn cách containment và recovery an toàn. Trong quá trình xử lý, phải bảo vệ message, checkpoint, thứ tự xử lý và tính idempotent của side effect.
+The goal of this lesson is data-driven diagnostics: comparing message arrival rate against successful processing rate, measuring backlog age, separating producer spikes from consumer regressions, isolating by version/partition/dependency, and picking safe containment and recovery steps. Throughout remediation, protect messages, checkpoints, processing order, and side-effect idempotency.
 
-## 1. Nhận diện sự cố backlog và ảnh hưởng nghiệp vụ
+## 1. Recognizing Backlog Incidents and Business Impact
 
-Backlog là lượng message/job đang chờ được xử lý hoặc chưa được xác nhận hoàn tất. Với một số hệ thống, chỉ số backlog là queue depth; với Kafka thường dùng consumer lag; với worker scheduler có thể là số job pending, overdue hoặc chưa claim.
+A backlog is the volume of messages/jobs waiting to be processed or not yet confirmed complete. Some systems measure backlog as queue depth; Kafka typically uses consumer lag; worker schedulers may track pending, overdue, or unclaimed jobs.
 
-Dấu hiệu thường gặp:
+Common signs:
 
-- Queue depth hoặc consumer lag tăng liên tục.
-- Age of oldest message/job tăng.
-- Throughput xử lý thành công giảm sau deployment.
-- Worker vẫn Running nhưng số job completed thấp.
-- Retry count, visibility timeout hoặc unacked message tăng.
-- Database connection, lock wait hoặc downstream latency tăng.
-- SLA nghiệp vụ bị trễ: email chưa gửi, order chưa cập nhật, inventory chưa đồng bộ.
-- Queue partition bị lệch tải: một số partition lag lớn hơn nhiều partition khác.
-- Autoscaler tăng worker nhưng backlog vẫn tăng hoặc dependency bắt đầu quá tải.
+- Queue depth or consumer lag climbs continuously.
+- Age of oldest message/job rises.
+- Successful processing throughput drops after deployment.
+- Workers remain Running yet completed job count is low.
+- Retry counts, visibility timeouts, or unacked messages increase.
+- Database connections, lock waits, or downstream latencies rise.
+- Business SLAs slip: unsent emails, un-updated orders, out-of-sync inventory.
+- Queue partitions become unbalanced: certain partitions lag far behind others.
+- Autoscaler adds workers yet backlog keeps growing or dependencies begin saturating.
 
-Đừng đánh giá chỉ bằng tổng số message. Một queue có 100.000 message mới trong vài giây có thể ít rủi ro hơn queue chỉ có 500 message nhưng message cũ nhất đã chờ 6 giờ và là job thanh toán/đối soát. Cần gắn backlog với tuổi message, loại nghiệp vụ và SLA.
+Do not judge solely by total message count. A queue with 100,000 brand-new messages arriving over a few seconds may pose lower risk than a queue with only 500 messages where the oldest has waited 6 hours for payment/reconciliation jobs. Always tie backlog to message age, business type, and SLAs.
 
-## 2. Mô hình arrival rate và service rate
+## 2. Arrival Rate and Service Rate Model
 
-Đặt:
+Let:
 
-- `λ`: tốc độ message/job mới đến, tính bằng message/giây.
-- `μ_worker`: tốc độ xử lý thành công của một worker trong điều kiện đạt SLO.
-- `N`: số worker đang thực sự nhận và xử lý công việc.
-- `μ_total`: tổng service rate của nhóm consumer.
-- `B`: backlog hiện tại.
+- `λ`: arrival rate of new messages/jobs, in messages/second.
+- `μ_worker`: successful processing rate of a single worker while meeting SLOs.
+- `N`: number of workers actively fetching and processing work.
+- `μ_total`: total service rate of the consumer group.
+- `B`: current backlog.
 
-Mô hình đơn giản:
+Simple model:
 
 ~~~text
 μ_total ≈ N × μ_worker
 ΔB/Δt ≈ λ - μ_total
 ~~~
 
-Backlog chỉ giảm bền vững khi:
+Backlog shrinks sustainably only when:
 
 ~~~text
 μ_total > λ
 ~~~
 
-Nếu `μ_total = λ`, queue không có năng lực dọn backlog cũ. Nếu `μ_total < λ`, backlog tiếp tục tăng dù worker vẫn đang xử lý message.
+If `μ_total = λ`, the queue has no spare capacity to clear existing backlog. If `μ_total < λ`, backlog keeps growing even while workers remain busy.
 
-Khi tải và năng lực ổn định, thời gian ước tính để dọn backlog:
+When load and capacity stabilize, estimated time to drain the backlog is:
 
 ~~~text
 T_drain ≈ B / (μ_total - λ)
 ~~~
 
-Công thức chỉ là ước lượng khi arrival rate, service rate và workload mix gần ổn định. Nó không tính burst, retry, poison message, partition skew, downstream throttling hoặc thời gian warm-up. Nếu producer có thể tạm giảm tải, `λ` thay đổi; nếu tăng worker làm DB chậm hơn, `μ_total` không tăng tuyến tính.
+This formula is an approximation assuming steady arrival rate, service rate, and workload mix. It ignores bursts, retries, poison messages, partition skew, downstream throttling, and warm-up time. If producers can throttle input temporarily, `λ` changes; if adding workers slows down the database, `μ_total` does not scale linearly.
 
-Ví dụ: backlog 72.000 job, arrival rate 80 job/s, nhóm worker xử lý thành công 140 job/s. Net drain rate là 60 job/s, thời gian dọn gần 1.200 giây, tức 20 phút. Nếu arrival rate tăng lên 130 job/s, thời gian dọn gần 72.000/10 = 7.200 giây, tức 2 giờ. Nếu arrival rate bằng hoặc cao hơn 140 job/s, backlog không tự giảm.
+Example: backlog is 72,000 jobs, arrival rate is 80 jobs/s, and workers succeed at 140 jobs/s. Net drain rate is 60 jobs/s, giving ~1,200 seconds, or 20 minutes to drain. If arrival rate rises to 130 jobs/s, drain time jumps to ~72,000/10 = 7,200 seconds, or 2 hours. If arrival rate meets or exceeds 140 jobs/s, the backlog will never drain on its own.
 
-## 3. Phân biệt queue depth, lag và message age
+## 3. Distinguishing Queue Depth, Lag, and Message Age
 
-Các hệ thống queue không dùng cùng một định nghĩa:
+Queue systems do not share identical definitions:
 
-| Hệ thống | Chỉ số thường dùng | Ý nghĩa và giới hạn |
+| System | Common Metrics | Meaning and Limitations |
 |---|---|---|
-| Kafka | Consumer lag theo partition/group | Chênh lệch offset cuối và committed offset; không trực tiếp là số giây chờ |
-| RabbitMQ | Ready, Unacked, consumer count, publish/deliver/ack rate | Ready đang chờ; Unacked đã giao nhưng chưa ack |
-| Amazon SQS | ApproximateNumberOfMessagesVisible, NotVisible, ApproximateAgeOfOldestMessage | Visible đang chờ, NotVisible đang in-flight; metric có độ trễ/ước lượng |
-| Kubernetes Job/controller | Pending/active/failed job, completion time | Phụ thuộc cách controller và application tạo job |
-| Custom worker queue | Pending count, oldest created_at, lease/claim state | Phụ thuộc instrumentation của ứng dụng |
+| Kafka | Consumer lag per partition/group | Difference between end offset and committed offset; not directly seconds of delay |
+| RabbitMQ | Ready, Unacked, consumer count, publish/deliver/ack rates | Ready is waiting; Unacked is delivered but unacknowledged |
+| Amazon SQS | ApproximateNumberOfMessagesVisible, NotVisible, ApproximateAgeOfOldestMessage | Visible is waiting, NotVisible is in-flight; metrics are delayed/approximate |
+| Kubernetes Job/controller | Pending/active/failed jobs, completion time | Depends on how controllers and applications create jobs |
+| Custom worker queue | Pending count, oldest `created_at`, lease/claim state | Depends on application instrumentation |
 
-Kafka lag là chênh lệch offset, không phải số giây chờ; cùng một số lag có thể tương ứng với thời gian chờ rất khác tùy throughput của partition. Với partition có traffic thưa, oldest message age đặc biệt quan trọng. Queue depth cũng có thể giảm khi message được chuyển sang in-flight nhưng chưa được xử lý thành công. Vì vậy, luôn theo dõi ít nhất:
+Kafka lag is an offset delta, not wait time in seconds; the same lag corresponds to vastly different delays depending on partition throughput. For low-traffic partitions, oldest message age is especially important. Queue depth can also drop as messages move into in-flight without completing successfully. Therefore, always track at least:
 
 - Pending/visible backlog.
-- In-flight/unacked/processing.
+- In-flight/unacked/processing count.
 - Successful completion/ack rate.
 - Age of oldest message/job.
-- Retry và DLQ count.
-- Arrival rate và processing rate.
-- Lag theo partition hoặc shard.
+- Retry and DLQ counts.
+- Arrival rate and processing rate.
+- Lag per partition or shard.
 - End-to-end business completion latency.
 
-Một dashboard chỉ có queue depth có thể cho thấy backlog giảm trong khi unacked message và failed job tăng. Hãy đối chiếu với completion rate và business outcome.
+A dashboard showing only queue depth may indicate a shrinking backlog while unacked messages and failed jobs climb. Cross-check against completion rates and business outcomes.
 
-## 4. Xác định phạm vi và mức độ ảnh hưởng
+## 4. Determining Scope and Severity
 
-Trước khi thay đổi worker count, xác định:
+Before changing worker counts, determine:
 
-- Queue/topic nào bị ảnh hưởng.
-- Một service hay nhiều consumer group cùng bị ảnh hưởng.
-- Toàn bộ partition/shard hay chỉ một vài partition.
-- Chỉ Candidate hay cả Stable.
-- Chỉ message mới hay cả backlog cũ.
-- Một loại job/payload hay tất cả loại.
-- Có mất message, duplicate, sai thứ tự hoặc side effect sai không.
-- Nghiệp vụ nào vượt SLA và dữ liệu nào cần ưu tiên.
+- Which queues/topics are affected.
+- Whether one service or multiple consumer groups are affected.
+- All partitions/shards or only a few partitions.
+- Only Candidate or also Stable.
+- Only new messages or also old backlog.
+- One job/payload type or all types.
+- Whether there are lost messages, duplicates, ordering errors, or wrong side effects.
+- Which business flows breach SLAs and which data takes priority.
 
-Phân loại mức độ:
+Severity classification:
 
-| Mức | Tín hiệu | Hành động ban đầu |
+| Severity | Signal | Initial Action |
 |---|---|---|
-| Sev 1 | Job quan trọng bị mất/sai side effect, payment/order bị ảnh hưởng diện rộng | Incident command, dừng exposure gây lỗi, bảo toàn evidence |
-| Sev 2 | Oldest age vượt SLA quan trọng, backlog tăng nhanh, downstream bị ảnh hưởng | Freeze rollout, khoanh vùng version/dependency, containment |
-| Sev 3 | Backlog tăng nhưng age/SLA còn trong giới hạn | Theo dõi rate, kiểm tra capacity và rollout |
-| Unknown | Metrics stale, completion không đo được hoặc queue state không rõ | Không scale/delete/replay mù; khôi phục telemetry và xác minh |
+| Sev 1 | Critical jobs lost/wrong side effects, widespread payment/order impact | Incident command, stop failing exposure, preserve evidence |
+| Sev 2 | Oldest age breaches critical SLA, fast-growing backlog, downstream impacted | Freeze rollout, isolate version/dependency, contain |
+| Sev 3 | Backlog growing while age/SLA remain within limits | Monitor rates, inspect capacity and rollout |
+| Unknown | Metrics stale, completion unmeasurable, or queue state unclear | Do not scale/delete/replay blindly; restore telemetry and verify |
 
-Không dùng queue count làm severity duy nhất. Ưu tiên business impact và age của message quan trọng.
+Do not use queue count as the sole severity indicator. Prioritize business impact and age of critical messages.
 
-## 5. Thu thập baseline và dựng timeline deployment
+## 5. Capturing Baselines and Building a Deployment Timeline
 
-So sánh ít nhất một cửa sổ trước release với thời điểm sau release có cùng đặc tính tải. Ghi:
+Compare at least one pre-release window against a post-release window under similar load profiles. Record:
 
-- Deployment start/end và từng rollout wave.
-- Image digest, release ID và config revision của Stable/Candidate.
-- Consumer group ID, partition assignment và consumer count.
-- Arrival rate, completion rate, retry rate và backlog age.
-- CPU, memory, GC, restart, throttling và network.
-- Database latency, pool usage, lock wait và error.
-- Downstream API latency/rate-limit.
-- Scheduler, queue configuration và concurrency change.
+- Deployment start/end and each rollout wave.
+- Image digest, release ID, and config revision for Stable/Candidate.
+- Consumer group ID, partition assignments, and consumer count.
+- Arrival rate, completion rate, retry rate, and backlog age.
+- CPU, memory, GC, restarts, throttling, and network.
+- Database latency, pool usage, lock waits, and errors.
+- Downstream API latency/rate limits.
+- Scheduler, queue config, and concurrency changes.
 
-Timeline giúp kiểm tra backlog bắt đầu tăng đúng lúc Candidate nhận traffic/job hay đã tăng trước release. Nếu producer rate tăng cùng lúc, không quy toàn bộ nguyên nhân cho consumer version mới.
+A timeline reveals whether backlog began growing right when Candidate started taking work or already grew prior to release. If producer rate jumped simultaneously, do not blame the new consumer version exclusively.
 
-Không chỉ so sánh thời gian deploy và backlog chart; kiểm tra sự kiện config, autoscaling, broker maintenance, database failover, network incident và scheduled batch trùng thời điểm.
+Do not compare only deploy timestamps and backlog charts; check concurrent config changes, autoscaling, broker maintenance, database failovers, network incidents, and scheduled batches.
 
-## 6. Phân biệt producer spike và consumer regression
+## 6. Separating Producer Spikes from Consumer Regressions
 
-Backlog tăng khi arrival rate vượt service rate. Cần đo hai phía độc lập.
+Backlog grows whenever arrival rate exceeds service rate. Measure both sides independently.
 
-| Quan sát | Khả năng | Cách kiểm tra |
+| Observation | Likelihood | How to Verify |
 |---|---|---|
-| Arrival rate tăng, completion rate giữ nguyên | Producer spike/campaign/retry upstream | Producer metrics, scheduler, upstream event |
-| Arrival ổn định, completion giảm sau Candidate | Consumer regression | So sánh throughput/worker theo image |
-| Arrival tăng và completion giảm | Hai nguyên nhân cùng lúc | Tách producer và consumer timeline |
-| Pending giảm nhưng in-flight tăng | Consumer nhận nhiều nhưng xử lý/ack chậm | Processing duration, unacked, visibility timeout |
-| Retry tăng mạnh, success không tăng | Poison message hoặc lỗi dependency | Retry reason, payload class, error distribution |
-| Một partition lag lớn | Hot key/partition skew hoặc consumer assignment | Lag/throughput theo partition và key |
-| Worker CPU thấp nhưng throughput thấp | I/O wait, lock, pool starvation, throttling | Dependency latency, thread pool, socket, DB |
-| Worker CPU cao, latency cao | CPU-bound, serialization hoặc loop | CPU profile, GC, hot path, payload size |
+| Arrival rate rises, completion rate unchanged | Producer spike/campaign/upstream retries | Producer metrics, scheduler, upstream events |
+| Arrival steady, completion drops after Candidate | Consumer regression | Compare per-worker throughput by image |
+| Arrival rises and completion drops | Both causes simultaneously | Separate producer and consumer timelines |
+| Pending drops yet in-flight rises | Consumer pulls fast but processes/acks slowly | Processing duration, unacked, visibility timeout |
+| Retries surge, successes flat | Poison message or dependency failure | Retry reasons, payload classes, error distribution |
+| One partition has huge lag | Hot key/partition skew or consumer assignment | Lag/throughput by partition and key |
+| Worker CPU low yet throughput low | I/O wait, locks, pool starvation, throttling | Dependency latency, thread pools, sockets, DB |
+| Worker CPU high, latency high | CPU-bound, serialization, or loops | CPU profile, GC, hot paths, payload sizes |
 
-Nếu producer đang phát message lỗi hoặc retry từ upstream, chỉ tăng consumer có thể làm lỗi lan nhanh hơn. Trước khi scale, xác định worker đang xử lý thành công hay chỉ nhận/đọc rồi retry.
+If producers emit malformed messages or upstream retries, merely adding consumers can spread errors faster. Before scaling, determine whether workers complete tasks cleanly or merely pull and retry.
 
-## 7. Kiểm tra thay đổi consumer giữa Stable và Candidate
+## 7. Inspecting Consumer Changes Between Stable and Candidate
 
-Một release consumer có thể thay đổi:
+A consumer release may alter:
 
-- Batch size và poll interval.
-- Concurrency, thread pool hoặc async task limit.
-- Prefetch, max in-flight hoặc visibility timeout.
-- Deserialization và schema validation.
-- Database query, transaction size hoặc connection pool.
+- Batch size and poll interval.
+- Concurrency, thread pools, or async task limits.
+- Prefetch, max in-flight, or visibility timeouts.
+- Deserialization and schema validation.
+- Database queries, transaction sizes, or connection pools.
 - Ack/commit timing.
-- Retry policy, backoff và DLQ routing.
-- Lock/lease duration.
-- Idempotency key hoặc deduplication logic.
-- Consumer group ID hoặc subscription.
-- Timeout và max processing duration.
+- Retry policies, backoff, and DLQ routing.
+- Lock/lease durations.
+- Idempotency keys or deduplication logic.
+- Consumer group ID or subscriptions.
+- Timeouts and max processing duration.
 
-So sánh config thực tế được nạp trong Pod với config dự kiến. Environment variable hoặc ConfigMap có thể đã thay đổi mà Pod template/release record không phản ánh đầy đủ. Kiểm tra config hash/version, không log secret.
+Compare the live config loaded inside Pods against intended config. Environment variables or ConfigMaps may have changed without being fully visible in Pod templates/release records. Check config hashes/versions without logging secrets.
 
-Nếu Candidate nhận ít message nhưng throughput trên mỗi worker giảm mạnh, benchmark bằng cùng payload mix và dependency. Nếu Candidate xử lý nhiều message hơn nhưng backlog không giảm, kiểm tra retry, duplicate hoặc metric đang đo delivery thay vì successful completion.
+If Candidate pulls fewer messages yet per-worker throughput drops sharply, benchmark with identical payload mixes and dependencies. If Candidate processes more messages yet backlog fails to shrink, check retries, duplicates, or whether metrics count deliveries instead of successful completions.
 
-## 8. Kiểm tra consumer group rebalance và partition assignment
+## 8. Inspecting Consumer Group Rebalances and Partition Assignments
 
-Với Kafka, consumer trong cùng group chia nhau partition. Khi thay version, scale Pod hoặc restart liên tục, group có thể rebalance. Trong thời gian rebalance, một số consumer tạm ngừng xử lý; rebalance lặp lại sẽ làm throughput suy giảm.
+In Kafka, consumers in the same group share partitions. When changing versions, scaling Pods, or restarting repeatedly, groups can rebalance. During rebalances, some consumers pause processing; repeated rebalances degrade throughput.
 
-Dấu hiệu:
+Signs:
 
-- Rebalance count tăng.
-- Partition assignment thay đổi liên tục.
-- Consumer join/leave thường xuyên.
-- Heartbeat/session timeout.
-- Processing vượt max poll interval.
-- Một consumer giữ partition quá lâu hoặc chết khi xử lý batch.
-- Một số partition không có consumer active.
+- Rising rebalance counts.
+- Continuously shifting partition assignments.
+- Consumers frequently joining/leaving.
+- Heartbeat/session timeouts.
+- Processing exceeding max poll interval.
+- One consumer holding a partition too long or crashing mid-batch.
+- Some partitions having no active consumer.
 
-Kiểm tra:
+Check:
 
-- Consumer group ID có bị đổi giữa Stable và Candidate không.
-- Rolling Update có làm nhiều consumer rời group cùng lúc không.
-- Candidate và Stable có dùng cùng group ID như thiết kế không.
-- Processing time có vượt timeout/poll interval không.
-- Shutdown hook có commit offset và leave group đúng cách không.
-- Partition count có đủ để sử dụng số consumer mong muốn không.
+- Whether consumer group ID changed between Stable and Candidate.
+- Whether Rolling Update caused many consumers to leave the group simultaneously.
+- Whether Candidate and Stable share the same group ID as designed.
+- Whether processing time exceeds poll/session timeouts.
+- Whether shutdown hooks properly commit offsets and leave the group.
+- Whether partition count is large enough to utilize desired consumer counts.
 
-Nếu Stable và Candidate dùng **cùng group ID**, chúng chia sẻ partition assignment; mỗi partition được giao cho một consumer trong group tại một thời điểm. Nếu dùng **group ID khác**, mỗi group có offset riêng và có thể đọc cùng một tập message (tùy offset/reset policy), làm tăng tải và có thể tạo side effect trùng nếu Candidate ghi ra hệ thống thật. Không đổi group ID để “thử song song” trên production mà chưa thiết kế isolation.
+If Stable and Candidate share the **same group ID**, they split partition assignments; each partition is assigned to one consumer in the group at a time. If they use **different group IDs**, each group maintains independent offsets and may consume the same messages (depending on offset/reset policy), doubling load and risking duplicate side effects if Candidate writes to live systems. Never change group IDs to "test in parallel" in production without designed isolation.
 
-Ví dụ xem lag và assignment:
+Example checking lag and assignment:
 
 ~~~bash
 kafka-consumer-groups.sh   --bootstrap-server kafka.example:9092   --describe   --group billing-worker
 ~~~
 
-Lệnh là ví dụ Kafka CLI; tên binary, authentication và quyền truy cập phụ thuộc môi trường. Không đưa credential vào command history.
+This command is an example Kafka CLI; binary names, authentication, and access depend on your environment. Never put credentials into command history.
 
-## 9. Kiểm tra partition, shard và giới hạn song song
+## 9. Checking Partitions, Shards, and Parallelism Limits
 
-Tăng consumer replicas không phải lúc nào cũng tăng throughput.
+Adding consumer replicas does not always increase throughput.
 
-Với Kafka, số consumer active trong một group không thể vượt số partition đang được assign một cách hữu ích; consumer thừa có thể idle. Một partition thường chỉ được một consumer trong group xử lý tại một thời điểm để giữ ordering theo partition.
+In Kafka, active consumers in a group cannot usefully exceed the number of assigned partitions; extra consumers sit idle. Each partition is typically handled by one consumer per group at a time to preserve per-partition ordering.
 
-Với queue khác, throughput có thể bị giới hạn bởi:
+In other queues, throughput can be capped by:
 
 - Message group/FIFO ordering.
-- Shard hoặc subscription count.
+- Shard or subscription counts.
 - Lock/lease semantics.
-- Queue prefetch.
+- Queue prefetch settings.
 - Broker connection/channel limits.
-- Rate limit của downstream.
-- Một hot key khiến phần lớn message dồn vào một partition.
+- Downstream rate limits.
+- A hot key concentrating most messages onto a single partition.
 
-Kiểm tra lag và processing rate theo partition/shard. Nếu một partition tăng lag còn phần khác gần 0, tăng tổng worker có thể không giúp. Cần xem partition key, phân bố key và workload của hot key. Thay partitioning strategy cần đánh giá ordering và compatibility.
+Inspect lag and processing rate per partition/shard. If one partition lags heavily while others sit near zero, adding replicas won't help. Inspect partition keys, key distribution, and hot-key workloads. Changing partitioning strategies requires evaluating ordering and compatibility.
 
-## 10. Kiểm tra throughput và concurrency của worker
+## 10. Checking Worker Throughput and Concurrency
 
-Đo các chỉ số ở từng worker/version:
+Measure per worker/version:
 
 - Messages received/polled.
 - Messages completed successfully.
 - Processing duration p50/p95/p99.
-- In-flight count và batch size.
-- Retry, timeout, ack/commit failure.
-- CPU, memory, GC, thread count và event-loop delay.
-- Connection pool wait và downstream request rate.
-- Worker restart và graceful shutdown duration.
+- In-flight counts and batch sizes.
+- Retries, timeouts, and ack/commit failures.
+- CPU, memory, GC, thread counts, and event-loop delay.
+- Connection pool waits and downstream request rates.
+- Worker restarts and graceful shutdown durations.
 
-Concurrency cao có thể tăng throughput khi worker chờ I/O, nhưng cũng có thể gây:
+Higher concurrency can boost throughput when workers are I/O-bound, yet it can also trigger:
 
 - Database connection exhaustion.
-- Lock contention và transaction deadlock.
-- API rate limit.
-- Memory tăng do nhiều payload cùng nằm trong flight.
-- Context switching và GC pressure.
-- Queue lease/visibility timeout bị hết hạn trong lúc xử lý.
+- Lock contention and transaction deadlocks.
+- External API rate limits.
+- Rising memory from many payloads in flight simultaneously.
+- Context switching and GC pressure.
+- Queue leases/visibility timeouts expiring mid-processing.
 
-Tăng concurrency từng bước và đo successful throughput, không chỉ số message được nhận. Đặt giới hạn theo dependency capacity.
+Increase concurrency incrementally and measure successful throughput, not just message receipt rate. Bound limits by dependency capacity.
 
-## 11. Chẩn đoán dependency bottleneck
+## 11. Diagnosing Dependency Bottlenecks
 
-Consumer thường là tầng điều phối; bottleneck thật có thể nằm ở dependency.
+Consumers are often orchestration layers; the real bottleneck may reside in a dependency.
 
-| Dependency | Dấu hiệu | Kiểm tra |
+| Dependency | Symptoms | Checks |
 |---|---|---|
-| Database | Pool wait, lock, slow query, connection max | Active connections, query latency, lock wait, IOPS |
-| External API | 429/503, timeout, retry | Rate-limit header, quota, latency và error |
-| Cache | Miss tăng, eviction, timeout | Hit ratio, memory, backend QPS |
-| Object storage | Upload/download chậm, throttling | Request latency, throughput, retry |
-| Broker | Publish/ack latency, disk/network pressure | Broker health, partition leader, queue storage |
-| DNS/network | Connect timeout, retransmit, TLS error | DNS latency, flow log, connection error |
-| CPU/runtime | CPU saturation, GC pause, event loop lag | Profile, throttling, heap, runtime metrics |
+| Database | Pool waits, locks, slow queries, max connections | Active connections, query latency, lock waits, IOPS |
+| External API | 429/503, timeouts, retries | Rate-limit headers, quotas, latency, and errors |
+| Cache | Rising misses, evictions, timeouts | Hit ratio, memory, backend QPS |
+| Object storage | Slow uploads/downloads, throttling | Request latency, throughput, retries |
+| Broker | Publish/ack latency, disk/network pressure | Broker health, partition leaders, queue storage |
+| DNS/network | Connect timeouts, retransmits, TLS errors | DNS latency, flow logs, connection errors |
+| CPU/runtime | CPU saturation, GC pauses, event-loop lag | Profiles, throttling, heap, runtime metrics |
 
-Nếu Candidate tăng số query hoặc mở connection pool lớn hơn, DB có thể chậm cho cả Stable. Trong tình huống đó, rollback Candidate có thể giảm tải; nhưng nếu migration/schema đã đổi, phải kiểm tra compatibility trước khi rollback code.
+If Candidate increases queries or opens larger connection pools, the DB can slow down for Stable too. In that scenario, rolling back Candidate can relieve load; however, if migrations/schemas changed, verify compatibility before rolling back code.
 
-Không scale worker vượt quota downstream. Mục tiêu là tăng successful service rate mà vẫn giữ dependency trong SLO.
+Do not scale workers past downstream quotas. The goal is increasing successful service rate while keeping dependencies inside SLO.
 
-## 12. Poison message, retry storm và DLQ
+## 12. Poison Messages, Retry Storms, and DLQs
 
-Poison message là message luôn thất bại do payload, schema, dữ liệu hoặc logic. Nếu worker retry liên tục với backoff ngắn, một message có thể chiếm worker, tăng tải broker và dependency, đồng thời làm backlog các message tốt bị chặn.
+A poison message fails consistently due to payload, schema, data, or logic. If workers retry rapidly with short backoff, one message can occupy workers, amplify load on brokers and dependencies, and block healthy messages behind it.
 
-Dấu hiệu:
+Signs:
 
-- Cùng message ID hoặc partition offset xuất hiện nhiều lần.
-- Retry count tăng nhưng successful completion không tăng.
-- Processing duration cao bất thường trên một nhóm payload.
-- DLQ tăng hoặc redrive liên tục.
-- Một message đầu partition chặn các message sau do ordering.
+- Same message ID or partition offset appearing repeatedly.
+- Retries climbing while successful completions stay flat.
+- Abnormally high processing durations on a specific payload class.
+- Growing DLQ or continuous redrives.
+- One head-of-partition message blocking subsequent messages due to ordering.
 
-Biện pháp:
+Actions:
 
-- Ghi failure category và correlation ID, không log raw PII/secret.
-- Phân biệt transient error với permanent/poison error.
-- Dùng exponential backoff có jitter và giới hạn retry.
-- Đưa message không thể xử lý vào DLQ theo policy.
-- Lưu source queue, original message ID, attempt count và failure reason.
-- Không xóa message hoặc reset offset chỉ để dashboard về 0.
-- Redrive theo batch nhỏ sau khi sửa nguyên nhân, có rate limit và idempotency.
+- Log failure category and correlation ID without logging raw PII/secrets.
+- Distinguish transient errors from permanent/poison errors.
+- Apply exponential backoff with jitter and max retry caps.
+- Route unprocessable messages to a DLQ per policy.
+- Preserve source queue, original message ID, attempt count, and failure reason.
+- Never delete messages or reset offsets just to zero out dashboards.
+- Redrive in small batches after fixing the cause, with rate limits and idempotency.
 
-DLQ không phải nơi “vứt” message rồi quên. Cần owner, retention, alert, quy trình phân loại và quyết định replay/discard có audit.
+A DLQ is not a place to "dump" messages and forget them. Assign owners, retention, alerts, triage processes, and audited replay/discard decisions.
 
-## 13. Ack, commit, visibility timeout và duplicate processing
+## 13. Ack, Commit, Visibility Timeout, and Duplicate Processing
 
-Backlog và duplicate có thể phát sinh từ semantics xác nhận message.
+Backlogs and duplicates can arise from message acknowledgment semantics.
 
-- **Kafka:** commit offset trước khi xử lý bền vững có thể mất công việc khi crash; commit sau xử lý có thể dẫn đến xử lý lặp nếu crash trước commit. Thiết kế handler idempotent.
-- **RabbitMQ:** ack sau khi hoàn tất; nếu consumer chết trước ack, message có thể được requeue. Prefetch quá lớn có thể giữ nhiều message unacked.
-- **SQS:** visibility timeout phải đủ cho thời gian xử lý hoặc được gia hạn đúng cách; nếu hết hạn khi worker vẫn chạy, message có thể được giao lại.
-- **Custom lease queue:** lease expiry, heartbeat và fencing token cần được xử lý để worker cũ không tiếp tục ghi sau khi quyền sở hữu đã đổi.
+- **Kafka:** committing offsets before durable processing risks losing work on crashes; committing after processing risks reprocessing if a crash occurs before commit. Design idempotent handlers.
+- **RabbitMQ:** ack after completion; if a consumer dies before acking, messages can be requeued. Overly large prefetch holds many messages unacked.
+- **SQS:** visibility timeout must cover processing duration or be properly extended; if it expires while workers are still running, messages get redelivered.
+- **Custom lease queues:** lease expiry, heartbeats, and fencing tokens must prevent old workers from writing after ownership changes.
 
-Đừng “fix” backlog bằng cách ack/commit sớm. Việc đó có thể làm message biến mất trước khi side effect hoàn tất. Cũng không tăng visibility timeout vô hạn vì message bị kẹt sẽ khó phát hiện và phục hồi.
+Do not "fix" a backlog by acking/committing early. Doing so drops messages before side effects complete. Equally, do not set infinite visibility timeouts, as stuck messages become hard to detect and recover.
 
-## 14. Kiểm tra retry policy và backpressure
+## 14. Checking Retry Policies and Backpressure
 
-Retry chỉ phù hợp với lỗi có khả năng hồi phục. Nếu downstream trả 429/503, retry ngay lập tức có thể làm tình hình tệ hơn.
+Retries are appropriate only for recoverable errors. If downstream returns 429/503, immediate retries worsen the problem.
 
-Thiết kế retry:
+Retry design:
 
-- Exponential backoff và jitter.
-- Max attempts hoặc max elapsed time.
-- Phân loại retryable/permanent error.
-- Circuit breaker hoặc concurrency limiter cho dependency.
-- DLQ/parking queue cho message vượt retry policy.
-- Alert theo retry rate và oldest retry age.
+- Exponential backoff and jitter.
+- Max attempts or max elapsed time.
+- Classification of retryable vs. permanent errors.
+- Circuit breakers or concurrency limiters for dependencies.
+- DLQ/parking queues for messages exhausting retry policies.
+- Alerts on retry rate and oldest retry age.
 
-Backpressure có thể áp dụng ở producer, scheduler hoặc consumer:
+Backpressure can be applied at producers, schedulers, or consumers:
 
-- Giảm tốc độ tạo job không khẩn cấp.
-- Tạm dừng batch/cron trùng giờ.
-- Giới hạn concurrency để bảo vệ DB/API.
-- Ưu tiên queue nghiệp vụ quan trọng.
-- Dùng admission control hoặc quota theo tenant.
-- Giữ message trong broker thay vì nạp toàn bộ vào memory worker.
+- Slow down non-urgent job creation.
+- Pause overlapping batch/cron jobs.
+- Cap concurrency to protect DB/APIs.
+- Prioritize critical business queues.
+- Use admission control or per-tenant quotas.
+- Keep messages in the broker instead of buffering everything in worker memory.
 
-Không drop message quan trọng để giảm backlog. Nếu phải throttle producer, bảo đảm upstream có retry/durable buffer và có thể chịu được thời gian trì hoãn.
+Never drop critical messages just to shrink backlog. When throttling producers, ensure upstream has retries/durable buffering and can tolerate delays.
 
-## 15. Autoscaling consumer theo backlog
+## 15. Backlog-Based Consumer Autoscaling
 
-CPU-based HPA có thể không phản ánh queue backlog. Worker chờ DB/API có CPU thấp nhưng throughput thấp; autoscaler sẽ không scale dù queue age tăng.
+CPU-based HPA may fail to reflect queue backlogs. Workers waiting on DB/APIs have low CPU yet low throughput; the autoscaler won't scale even as queue age climbs.
 
-Có thể scale theo metric phù hợp như:
+Scale on appropriate metrics such as:
 
-- Pending messages hoặc consumer lag.
+- Pending messages or consumer lag.
 - Oldest message age.
 - Messages per active worker.
 - Queue processing latency.
-- Partition lag và consumer utilization.
+- Partition lag and consumer utilization.
 
-Cần đặt:
+Configure:
 
 - Min/max replicas.
-- Scale-up stabilization và cooldown.
-- Scale-down protection khi có in-flight job.
+- Scale-up stabilization and cooldown.
+- Scale-down protection while jobs are in flight.
 - Pod disruption/termination handling.
-- Node quota và startup time.
-- Dependency-aware concurrency cap.
+- Node quotas and startup time.
+- Dependency-aware concurrency caps.
 
-Không scale theo queue depth một cách tuyến tính nếu mỗi worker tạo thêm DB connection hoặc external API request. Đặt upper bound dựa trên dependency capacity. Với Kafka, không scale consumer vượt partition parallelism hữu ích. Với FIFO/grouped queue, giới hạn song song có thể thấp hơn tổng message count.
+Do not scale linearly with queue depth if each worker opens extra DB connections or external API calls. Set upper bounds based on dependency capacity. In Kafka, do not scale consumers beyond useful partition parallelism. In FIFO/grouped queues, parallelism bounds may sit below total message counts.
 
-## 16. Ảnh hưởng của rollout strategy đến consumer
+## 16. Impact of Rollout Strategies on Consumers
 
-Consumer rollout khác HTTP stateless service vì worker giữ partition assignment, lease, connection và in-flight job.
+Consumer rollouts differ from stateless HTTP services because workers hold partition assignments, leases, connections, and in-flight jobs.
 
-| Strategy | Hành vi khi thay consumer | Rủi ro cần kiểm tra |
+| Strategy | Behavior When Replacing Consumers | Risks to Check |
 |---|---|---|
-| Recreate | Dừng consumer cũ rồi tạo consumer mới | Processing gap, rebalance, lease expiry, backlog tăng trong downtime |
-| Rolling Update | Consumer cũ/mới cùng tồn tại trong lúc thay Pod | Rebalance, mixed-version behavior, duplicate side effect nếu group/identity sai |
-| Blue-Green | Hai pool tồn tại trước/sau cutover | Group ID/partition ownership, hai pool cùng consume hoặc Blue rollback |
-| Canary | Candidate xử lý một phần workload hoặc nhóm message | Routing theo key/group, sample bias, Candidate write/side effect và backlog riêng |
+| Recreate | Stop old consumers, then start new ones | Processing gap, rebalances, lease expiries, backlog spike during downtime |
+| Rolling Update | Old and new consumers coexist during Pod swap | Rebalances, mixed-version behavior, duplicate side effects if group/identity is wrong |
+| Blue-Green | Two pools exist before/after cutover | Group ID/partition ownership, both pools consuming concurrently, or Blue rollback |
+| Canary | Candidate processes a slice of workload or message group | Routing by key/group, sample bias, Candidate writes/side effects, and separate backlog |
 
-Không áp dụng traffic weight HTTP trực tiếp cho queue consumer. Queue thường phân phối theo partition, subscription, consumer group, message attribute hoặc routing key. Nếu cần Canary cho worker, phải xác định chính xác message nào thuộc Candidate, cách giữ ordering và cách tránh xử lý trùng.
+Do not apply HTTP traffic weights directly to queue consumers. Queues typically route by partition, subscription, consumer group, message attributes, or routing keys. If Canary is needed for workers, clearly define which messages belong to Candidate, how ordering is preserved, and how duplicate processing is prevented.
 
-Một mô hình an toàn là Candidate đọc từ bản sao/test stream hoặc dùng consumer group riêng với dependency sandbox. Nếu Candidate đọc production topic bằng group riêng, nó sẽ nhận toàn bộ stream từ offset riêng; không phải tự động chỉ nhận 5% message.
+A safer pattern is having Candidate read from a shadow/test stream or a dedicated consumer group against sandbox dependencies. If Candidate reads a production topic using a separate group ID, it consumes the entire stream on its own offsets—it does not automatically receive just 5% of messages.
 
-## 17. Kiểm tra schema compatibility và mixed-version consumer
+## 17. Checking Schema Compatibility and Mixed-Version Consumers
 
-Trong Rolling Update hoặc Blue-Green, consumer cũ và mới có thể cùng xử lý message được tạo bởi producer hiện tại. Message schema phải tương thích trong toàn bộ cửa sổ overlap.
+During Rolling Update or Blue-Green, old and new consumers can concurrently process messages produced by the active producer. Message schemas must remain compatible across the entire overlap window.
 
-Kiểm tra:
+Check:
 
-- Producer có bắt đầu phát field mới hoặc đổi kiểu dữ liệu không.
-- Consumer cũ có bỏ qua unknown field an toàn không.
-- Consumer mới có đọc message cũ không.
-- Enum mới có làm consumer cũ fail không.
+- Whether producers began emitting new fields or changing data types.
+- Whether old consumers safely ignore unknown fields.
+- Whether new consumers read old messages.
+- Whether new enums break old consumers.
 - Serialization format/schema registry compatibility mode.
-- Database migration có còn hỗ trợ cả consumer version cũ và mới không.
-- Event version, idempotency key và ordering có được giữ không.
+- Whether database migrations still support both old and new consumer versions.
+- Whether event versions, idempotency keys, and ordering are preserved.
 
-Dùng expand-contract cho schema: thêm field optional trước, deploy consumer tương thích, chuyển producer, backfill/validate, rồi mới contract trong release riêng sau rollback window. Không xóa field hoặc đổi semantics ngay khi consumer cũ vẫn có thể nhận message.
+Use expand-contract for schemas: add optional fields first, deploy compatible consumers, switch producers, backfill/validate, and contract only in a separate release after the rollback window. Never drop fields or change semantics while old consumers may still receive messages.
 
-Nếu Candidate fail do schema mismatch, pause progression và xác định message nào đã bị đọc/commit hoặc đưa vào DLQ trước khi quyết định rollback.
+If Candidate fails due to schema mismatch, pause progression and identify which messages were already read/committed or sent to DLQ before deciding to roll back.
 
-## 18. Chọn biện pháp containment theo nguyên nhân
+## 18. Selecting Containment by Root Cause
 
-Không có một thao tác chung cho mọi backlog.
+No single action fits every backlog.
 
-| Nguyên nhân được xác nhận | Containment phù hợp | Tránh |
+| Confirmed Cause | Appropriate Containment | Avoid |
 |---|---|---|
-| Candidate processing regression | Dừng tăng rollout, cô lập Candidate, cân nhắc chuyển về Stable sau compatibility check | Tiếp tục tăng Candidate share |
-| Producer spike hợp lệ | Rate limit/backpressure, tăng capacity có kiểm soát | Drop message |
-| Retry storm | Giảm retry rate, circuit breaker, quarantine poison message | Retry ngay liên tục |
-| DB bottleneck | Giới hạn worker concurrency, xử lý query/pool/lock | Scale consumer không giới hạn |
-| Partition skew | Điều tra key/partition, xử lý hot key theo kế hoạch | Chỉ tăng replica |
-| Rebalance loop | Ổn định membership/config, xử lý timeout và shutdown | Restart tất cả consumer liên tục |
-| Schema incompatibility | Pause consumer progression, sửa tương thích/roll-forward | Reset offset hoặc xóa queue |
-| Downstream outage | Backpressure, durable buffering, retry có backoff | Gửi request dồn dập vào dependency |
+| Candidate processing regression | Halt rollout progression, isolate Candidate, consider shifting to Stable after compatibility check | Continuing to ramp Candidate share |
+| Valid producer spike | Rate limit/backpressure, controlled capacity scale-up | Dropping messages |
+| Retry storm | Cut retry rate, circuit breaker, quarantine poison messages | Rapid continuous retries |
+| DB bottleneck | Cap worker concurrency, address queries/pools/locks | Unbounded consumer scaling |
+| Partition skew | Investigate keys/partitions, handle hot keys per plan | Merely adding replicas |
+| Rebalance loop | Stabilize membership/config, tune timeouts and shutdown | Continuously restarting all consumers |
+| Schema incompatibility | Pause consumer progression, fix compatibility/roll forward | Resetting offsets or purging queues |
+| Downstream outage | Backpressure, durable buffering, backoff retries | Flooding the dependency |
 
-Khi rollback Candidate, xác minh nó không còn giữ lease/connection và không còn side effect đang chạy. Nếu Candidate đã ghi dữ liệu bằng schema mới, rollback code cũ có thể không an toàn.
+When rolling back Candidate, verify it no longer holds leases/connections or running side effects. If Candidate already wrote data under a new schema, rolling back to old code may be unsafe.
 
-## 19. Recovery: dọn backlog mà không làm mất hoặc nhân đôi công việc
+## 19. Recovery: Draining Backlog Without Losing or Duplicating Work
 
-Sau khi nguyên nhân được xử lý:
+Once the cause is resolved:
 
-1. Xác nhận consumer version/config mới đạt health gate.
-2. Đặt concurrency ban đầu ở mức an toàn.
-3. Mở worker theo từng wave và theo dõi dependency.
-4. So sánh arrival rate với successful completion rate.
-5. Tăng capacity chỉ khi throughput/worker ổn định và downstream còn headroom.
-6. Xử lý DLQ riêng theo batch nhỏ, có owner và audit.
-7. Kiểm tra idempotency, duplicate và missing side effect.
-8. Xác nhận backlog age giảm liên tục.
-9. Giữ observation window đủ dài để bao phủ batch/scheduler cycle.
-10. Scale-down dần khi queue đã trở về mức vận hành bình thường.
+1. Confirm the new consumer version/config passes health gates.
+2. Set initial concurrency to a safe level.
+3. Bring up workers in waves and monitor dependencies.
+4. Compare arrival rate against successful completion rate.
+5. Add capacity only when per-worker throughput is steady and downstream retains headroom.
+6. Process the DLQ separately in small batches, with owner and audit trail.
+7. Check idempotency, duplicates, and missing side effects.
+8. Confirm backlog age shrinks steadily.
+9. Keep the observation window long enough to cover batch/scheduler cycles.
+10. Scale down gradually once the queue returns to normal operating levels.
 
-Nếu cần replay message, giữ nguyên message ID hoặc idempotency key khi nghiệp vụ yêu cầu deduplication. Không replay toàn bộ DLQ cùng lúc. Xác minh thứ tự theo key/partition nếu các job phụ thuộc nhau.
+When replaying messages, preserve original message IDs or idempotency keys when deduplication is required. Never replay the entire DLQ at once. Verify key/partition ordering if jobs depend on one another.
 
-Đừng kết thúc incident chỉ vì queue depth về 0. Cần xác nhận business completion, failed/DLQ disposition, data reconciliation và downstream state.
+Do not close an incident merely because queue depth hit 0. Confirm business completions, failed/DLQ dispositions, data reconciliation, and downstream state.
 
-## 20. Runbook chẩn đoán backlog sau release
+## 20. Post-Release Backlog Diagnostic Runbook
 
-**Bước 1 – Xác nhận impact**
+**Step 1 – Confirm Impact**
 
-- Xác định queue/topic, job type và business SLA.
-- Ghi backlog count, oldest age, in-flight và DLQ.
-- Xác định phạm vi service/tenant/partition bị ảnh hưởng.
-- Mở incident và chỉ định owner.
+- Identify queue/topic, job type, and business SLA.
+- Record backlog count, oldest age, in-flight, and DLQ.
+- Scope affected services/tenants/partitions.
+- Open incident and assign an owner.
 
-**Bước 2 – Freeze thay đổi**
+**Step 2 – Freeze Changes**
 
-- Dừng tăng rollout wave hoặc Candidate exposure.
-- Ghi release ID, image digest và config revision.
-- Không xóa queue, reset offset hoặc ack message hàng loạt.
-- Giữ evidence/log/metric cần thiết.
+- Halt rollout waves or Candidate exposure.
+- Record release ID, image digest, and config revision.
+- Do not purge queues, reset offsets, or bulk-ack messages.
+- Preserve required evidence/logs/metrics.
 
-**Bước 3 – Đo arrival và completion**
+**Step 3 – Measure Arrival and Completion**
 
-- Đo producer arrival rate.
-- Đo successful completion/ack rate.
-- Tính net drain rate và ước lượng drain time.
-- So sánh trước/sau release và theo Stable/Candidate.
+- Measure producer arrival rate.
+- Measure successful completion/ack rate.
+- Calculate net drain rate and estimate drain time.
+- Compare pre/post release and Stable vs. Candidate.
 
-**Bước 4 – Khoanh vùng consumer**
+**Step 4 – Isolate Consumer Issues**
 
-- Kiểm tra replica, restart, readiness, CPU/memory/GC.
-- Kiểm tra consumer group, rebalance và partition lag.
-- Kiểm tra batch size, concurrency, prefetch, timeout và ack.
-- So sánh processing duration theo version.
+- Check replicas, restarts, readiness, CPU/memory/GC.
+- Check consumer groups, rebalances, and partition lag.
+- Check batch size, concurrency, prefetch, timeouts, and acks.
+- Compare processing duration by version.
 
-**Bước 5 – Kiểm tra dependency và retry**
+**Step 5 – Check Dependencies and Retries**
 
-- DB pool/lock/query, API 429/5xx, cache, storage và broker.
-- Retry reason, attempt count, poison message và DLQ.
-- Xác minh worker không tạo duplicate side effect.
+- DB pools/locks/queries, API 429/5xx, caches, storage, and brokers.
+- Retry reasons, attempt counts, poison messages, and DLQ.
+- Verify workers are not creating duplicate side effects.
 
-**Bước 6 – Chọn containment**
+**Step 6 – Choose Containment**
 
-- Candidate regression: đóng băng hoặc giảm exposure, rollback/roll-forward sau compatibility check.
-- Producer spike: backpressure và ưu tiên job.
-- Dependency bottleneck: giới hạn concurrency và phục hồi dependency.
-- Poison message: quarantine/DLQ theo policy.
-- Rebalance: ổn định consumer membership và timeout.
+- Candidate regression: freeze or reduce exposure, roll back/roll forward after compatibility checks.
+- Producer spike: backpressure and job prioritization.
+- Dependency bottleneck: cap concurrency and restore dependency.
+- Poison message: quarantine/DLQ per policy.
+- Rebalance: stabilize consumer membership and timeouts.
 
-**Bước 7 – Recovery có kiểm soát**
+**Step 7 – Controlled Recovery**
 
-- Tăng worker/concurrency theo từng bước.
-- Theo dõi dependency và successful throughput.
-- Replay DLQ theo batch và idempotency.
-- Xác minh ordering, duplicate và missing record.
+- Increase workers/concurrency incrementally.
+- Monitor dependencies and successful throughput.
+- Replay DLQ in batches with idempotency.
+- Verify ordering, duplicates, and missing records.
 
-**Bước 8 – Xác minh đóng incident**
+**Step 8 – Verify and Close Incident**
 
-- Oldest age nằm trong SLA qua observation window.
-- Arrival rate và completion rate ổn định.
-- Queue lag giảm về baseline.
-- DLQ và retry có disposition rõ ràng.
-- Business transaction và data invariant đạt.
-- Ghi RTO, backlog peak, thời gian drain và action item.
+- Oldest age sits inside SLA across the observation window.
+- Arrival rate and completion rate stabilize.
+- Queue lag returns to baseline.
+- DLQ and retries have clear dispositions.
+- Business transactions and data invariants pass.
+- Record RTO, peak backlog, drain duration, and action items.
 
-## 21. Lệnh kiểm tra tham khảo trên Kubernetes
+## 21. Reference Kubernetes Inspection Commands
 
-Xác định Deployment, Pod, HPA và events:
+Inspect Deployments, Pods, HPA, and events:
 
 ~~~bash
 kubectl get deploy,rs,pods,hpa -n production -l app=invoice-worker
@@ -479,111 +479,111 @@ kubectl get events -n production --sort-by=.lastTimestamp
 kubectl logs deployment/invoice-worker -n production --since=30m
 ~~~
 
-Xem trạng thái rollout:
+Check rollout status:
 
 ~~~bash
 kubectl rollout history deployment/invoice-worker -n production
 kubectl rollout status deployment/invoice-worker -n production
 ~~~
 
-Nếu cần pause rollout:
+If needing to pause the rollout:
 
 ~~~bash
 kubectl rollout pause deployment/invoice-worker -n production
 ~~~
 
-Pause chỉ ngăn Deployment controller tiến triển rollout. Nó không dừng consumer đang chạy, không pause queue và không ngăn worker nhận message. Muốn ngừng Candidate xử lý, phải dùng cơ chế routing/consumer ownership hoặc scale/stop có kiểm soát, đồng thời xử lý in-flight job và ack semantics.
+Pause only stops the Deployment controller from advancing the rollout. It does not stop running consumers, pause queues, or stop workers from pulling messages. To halt Candidate processing, use routing/consumer ownership controls or controlled scaling/stopping while handling in-flight jobs and ack semantics.
 
-Trước khi scale hoặc rollback, kiểm tra Pod nào thuộc version nào, consumer group ID, config và downstream connection. Không chạy lệnh scale về 0 nếu chưa biết queue/lease/worker shutdown behavior.
+Before scaling or rolling back, check which Pods belong to which version, consumer group IDs, configs, and downstream connections. Never scale to 0 without knowing queue/lease/worker shutdown behavior.
 
-## 22. Bài thực hành: xử lý backlog tăng sau khi thay worker
+## 22. Lab Exercise: Handling Growing Backlog After Worker Replacement
 
-Thực hiện trong staging/lab với queue test, hai worker version, dữ liệu giả và downstream sandbox.
+Run in staging/lab using a test queue, two worker versions, synthetic data, and a sandbox downstream.
 
-**Bước 1 – Tạo baseline**
+**Step 1 – Create Baseline**
 
 - Deploy Stable worker.
-- Tạo tải producer ổn định.
-- Đo arrival rate, successful processing rate, oldest age và queue depth.
-- Ghi throughput/worker và dependency metrics.
+- Generate steady producer load.
+- Measure arrival rate, successful processing rate, oldest age, and queue depth.
+- Record per-worker throughput and dependency metrics.
 
-**Bước 2 – Deploy Candidate**
+**Step 2 – Deploy Candidate**
 
-- Thay đổi có kiểm soát batch size hoặc processing logic.
-- Deploy Candidate theo Rolling Update hoặc Canary.
-- Ghi release ID, config, group ID và schema version.
-- Theo dõi lag theo partition/queue.
+- Apply a controlled change to batch size or processing logic.
+- Deploy Candidate via Rolling Update or Canary.
+- Record release ID, config, group ID, and schema version.
+- Monitor lag per partition/queue.
 
-**Bước 3 – Mô phỏng regression**
+**Step 3 – Simulate Regression**
 
-- Giảm processing throughput hoặc thêm dependency latency trong sandbox.
-- Xác minh backlog tăng và oldest age thay đổi.
-- So sánh producer rate với successful completion rate.
-- Xác định Candidate hay dependency là bottleneck.
+- Lower processing throughput or inject dependency latency in the sandbox.
+- Confirm backlog grows and oldest age rises.
+- Compare producer rate against successful completion rate.
+- Identify whether Candidate or the dependency is the bottleneck.
 
-**Bước 4 – Dừng exposure**
+**Step 4 – Stop Exposure**
 
 - Pause rollout progression.
-- Giữ queue data và checkpoint.
-- Cô lập Candidate theo cơ chế worker/consumer đã thiết kế.
-- Xác minh in-flight, lease, ack/commit và side effect.
+- Preserve queue data and checkpoints.
+- Isolate Candidate using designed worker/consumer controls.
+- Verify in-flight work, leases, ack/commit, and side effects.
 
-**Bước 5 – Khắc phục**
+**Step 5 – Remediate**
 
-- Sửa config/concurrency hoặc phục hồi dependency.
-- Xử lý poison message test bằng retry/DLQ.
-- Xác minh schema compatibility và idempotency.
-- Resume hoặc rollback theo quyết định.
+- Fix config/concurrency or restore the dependency.
+- Handle test poison messages via retry/DLQ.
+- Verify schema compatibility and idempotency.
+- Resume or roll back per decision.
 
-**Bước 6 – Dọn backlog**
+**Step 6 – Drain Backlog**
 
-- Tăng worker từng bước.
-- Theo dõi DB connection, latency và queue lag.
-- Tính drain time từ net service rate.
-- Replay DLQ test theo batch nhỏ.
+- Scale up workers incrementally.
+- Monitor DB connections, latency, and queue lag.
+- Estimate drain time from net service rate.
+- Replay test DLQ in small batches.
 
-**Bước 7 – Xác minh**
+**Step 7 – Verify**
 
-- Backlog age và lag giảm về baseline.
-- Không có duplicate/missing side effect.
-- Business transaction test đạt.
-- Ghi timeline, root cause, containment và recovery time.
+- Backlog age and lag drop back to baseline.
+- Zero duplicate/missing side effects.
+- Business transaction tests pass.
+- Record timeline, root cause, containment, and recovery duration.
 
-### Phiếu ghi nhận
+### Tracking Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to Record |
 |---|---|
 | Release | Stable/Candidate ID, image digest, config revision |
-| Queue | Type, topic/queue, partition/shard |
-| Arrival | Producer rate và burst |
-| Processing | Successful rate, throughput/worker, duration |
-| Backlog | Pending, in-flight, lag và oldest age |
-| Consumer | Replica, group ID, rebalance, concurrency |
-| Dependency | DB, API, cache, broker và network |
-| Retry/DLQ | Attempt, failure category, DLQ count |
+| Queue | Type, topic/queue, partitions/shards |
+| Arrival | Producer rate and bursts |
+| Processing | Success rate, throughput/worker, duration |
+| Backlog | Pending, in-flight, lag, and oldest age |
+| Consumer | Replicas, group ID, rebalances, concurrency |
+| Dependency | DB, API, cache, broker, and network |
+| Retry/DLQ | Attempts, failure category, DLQ count |
 | Data safety | Ack/commit, idempotency, ordering, schema compatibility |
-| Action | Freeze, scale, backpressure, resume hoặc rollback |
+| Action | Freeze, scale, backpressure, resume, or rollback |
 | Recovery | Net drain rate, estimated/actual drain time |
-| Result | PASS / FAIL / INCONCLUSIVE và action item |
+| Result | PASS / FAIL / INCONCLUSIVE and action items |
 
-## 23. Tiêu chí hoàn thành
+## 23. Completion Criteria
 
-Một nhóm vận hành xử lý backlog sau release đạt yêu cầu khi chứng minh được:
+An operations team satisfies post-release backlog handling requirements when demonstrating:
 
-- Backlog count, oldest age, in-flight, retry và DLQ được phân biệt.
-- Arrival rate và successful service rate được đo độc lập.
-- Net drain rate và thời gian dọn backlog được ước lượng có giả định rõ.
-- Producer spike được phân biệt với consumer regression.
-- Stable/Candidate throughput được so sánh theo version và workload mix.
-- Consumer group rebalance, partition skew và parallelism limit được kiểm tra.
-- CPU/runtime, concurrency, ack/commit, lease và visibility timeout được kiểm tra.
-- Database, cache, broker và external API bottleneck được xác định.
-- Poison message và retry storm được xử lý bằng backoff/DLQ có kiểm soát.
-- Autoscaling dựa trên metric phù hợp và không vượt dependency capacity.
-- Mixed-version consumer tương thích schema trong rollout window.
-- Pause/rollback không làm mất message hoặc tạo side effect không kiểm soát.
-- Replay và recovery có idempotency, ordering và audit evidence.
-- Backlog age, business completion và data invariant đạt trong observation window.
-- Có timeline, root cause, RTO, backlog peak và action item sau incident.
+- Backlog count, oldest age, in-flight, retries, and DLQ are distinguished.
+- Arrival rate and successful service rate are measured independently.
+- Net drain rate and backlog drain time are estimated with explicit assumptions.
+- Producer spikes are separated from consumer regressions.
+- Stable/Candidate throughput is compared by version and workload mix.
+- Consumer group rebalances, partition skew, and parallelism limits are inspected.
+- CPU/runtime, concurrency, ack/commit, leases, and visibility timeouts are checked.
+- Database, cache, broker, and external API bottlenecks are identified.
+- Poison messages and retry storms are handled via controlled backoff/DLQ.
+- Autoscaling uses appropriate metrics without exceeding dependency capacity.
+- Mixed-version consumers stay schema-compatible across the rollout window.
+- Pause/rollback neither loses messages nor triggers uncontrolled side effects.
+- Replay and recovery maintain idempotency, ordering, and audit evidence.
+- Backlog age, business completion, and data invariants pass within the observation window.
+- Post-incident timeline, root cause, RTO, peak backlog, and action items are documented.
 
-Backlog tăng là kết quả của chênh lệch giữa tốc độ message đến và tốc độ xử lý thành công. Sau khi thay consumer hoặc tác vụ nền, cần kiểm tra cả release, consumer group, partition, retry, dependency và semantics xác nhận message. Tăng worker chỉ có ích khi service rate thực sự tăng mà không làm downstream quá tải. Khi freeze exposure đúng lớp, giữ nguyên message/checkpoint, khôi phục consumer tương thích và dọn backlog theo từng bước có đo lường, nhóm có thể phục hồi SLA mà vẫn bảo toàn dữ liệu và side effect nghiệp vụ.
+Growing backlogs result from a mismatch between message arrival speed and successful completion speed. After changing consumers or background jobs, inspect the release, consumer groups, partitions, retries, dependencies, and message acknowledgment semantics. Scaling workers helps only when true service rate rises without overloading downstream. By freezing exposure at the right layer, preserving messages/checkpoints, restoring compatible consumers, and draining backlog incrementally with measurement, teams can restore SLAs while protecting data and business side effects.

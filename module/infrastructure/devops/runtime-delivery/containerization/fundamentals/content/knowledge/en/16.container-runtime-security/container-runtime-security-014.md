@@ -1,84 +1,84 @@
-# Bảo mật runtime và giảm quyền của container
+# Container Runtime Security and Privilege Reduction
 
-## Kiểm tra cấu hình bảo mật thực tế bằng inspect trước khi triển khai
+## Verifying Actual Security Configuration with Inspect Before Deployment
 
-File Compose, Dockerfile và lệnh chạy mô tả cấu hình mong muốn, nhưng container được tạo mới là đối tượng mà Docker Engine thực sự lưu cấu hình để chuyển cho runtime. Trước khi đưa một image vào môi trường triển khai, cần xác minh user, capabilities, privileged mode, security options, namespace, mount và device trên container đã được tạo. `docker inspect` cung cấp cấu hình container mà daemon ghi nhận; kết quả này giúp phát hiện sai khác giữa cấu hình dự kiến và cấu hình được áp dụng.
+Compose files, Dockerfiles, and run commands describe intended configuration, yet the created container is the actual object where Docker Engine stores configuration to hand off to the runtime. Before promoting an image to a deployment environment, verify the user, capabilities, privileged mode, security options, namespaces, mounts, and devices on the created container. `docker inspect` exposes the container configuration recorded by the daemon; this output helps catch mismatches between intended and applied configurations.
 
-`docker inspect` không tự chứng minh mọi lớp bảo vệ đang được kernel thực thi đúng. Một số giá trị là cấu hình khai báo, một số giá trị phản ánh trạng thái runtime, còn trạng thái hiệu lực như capability của process, `NoNewPrivs`, seccomp mode và LSM label cần được kiểm tra khi container đã chạy trong môi trường kiểm thử. Quy trình tốt kết hợp kiểm tra Compose đã resolve, inspect container được tạo trước khi start, rồi xác minh process thực tế trên staging trước khi promote.
+`docker inspect` does not by itself prove that every protection layer is enforced properly by the kernel. Some fields are declarative configuration, some reflect runtime state, while effective states such as process capabilities, `NoNewPrivs`, seccomp mode, and LSM labels must be checked once the container is running in a test environment. A solid workflow combines checking resolved Compose config, inspecting the created container before starting it, and verifying the actual process in staging prior to promotion.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Kiểm tra cấu hình bảo mật bằng inspect giúp xác nhận các lớp giảm quyền của runtime trước khi phát hành, đồng thời tránh để một cấu hình sai như `privileged`, host namespace hoặc bind mount nhạy cảm đi vào production.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Checking security settings with `inspect` verifies runtime privilege-reduction layers before release, preventing misconfigurations such as `privileged`, host namespaces, or sensitive bind mounts from reaching production.
 
-### 1. Vì sao phải kiểm tra cấu hình đã tạo?
+### 1. Why Inspect the Created Container Configuration?
 
-Một file Compose có thể khai báo `user: "10001:10001"`, `read_only: true` và `cap_drop: ["ALL"]`, nhưng container đang chạy có thể được tạo từ file khác, project override khác, biến interpolation khác hoặc phiên bản cấu hình cũ. Chỉ đọc file nguồn không cho biết container hiện tại đã được tạo với các giá trị nào.
+A Compose file may declare `user: "10001:10001"`, `read_only: true`, and `cap_drop: ["ALL"]`, yet the running container could have been created from a different file, a different project override, different variable interpolation, or an outdated config version. Reading source files alone does not tell you what values the current container was created with.
 
-Các nguyên nhân thường làm cấu hình thực tế khác mong đợi:
+Common reasons actual configuration diverges from expectations:
 
-- Compose merge nhiều file `-f` theo thứ tự, file sau có thể override file trước.
-- Biến môi trường trên shell hoặc `.env` làm thay đổi giá trị nội suy.
-- Container chưa được recreate sau khi sửa YAML.
-- Lệnh `docker run` thủ công tạo container ngoài Compose project.
-- Pipeline triển khai dùng image tag khác hoặc digest khác.
-- Một cấu hình override ở môi trường staging/production thêm capability, mount hoặc namespace sharing.
-- Daemon có cấu hình user namespace, seccomp, AppArmor hoặc SELinux khác với máy phát triển.
+- Compose merges multiple `-f` files in order; later files can override earlier ones.
+- Shell environment variables or `.env` alter interpolated values.
+- Containers were not recreated after editing YAML.
+- Manual `docker run` commands created containers outside the Compose project.
+- Deployment pipelines used a different image tag or digest.
+- Staging/production overrides added capabilities, mounts, or namespace sharing.
+- The daemon has different user namespace, seccomp, AppArmor, or SELinux settings from the developer workstation.
 
-Vì vậy, kiểm tra trước triển khai nên trả lời ba câu hỏi:
+Therefore, pre-deployment checks should answer three questions:
 
-1. Cấu hình khai báo sau khi merge/interpolation có đúng chính sách không?
-2. Container được tạo bởi Docker Engine có lưu đúng các thuộc tính bảo mật mong muốn không?
-3. Khi chạy trên host đích, process có danh tính và security state phù hợp không?
+1. Does the declared configuration after merging/interpolation meet policy?
+2. Does the container object created by Docker Engine record the intended security attributes?
+3. When running on the target host, does the process have the right identity and security state?
 
-### 2. Quy trình kiểm tra theo ba lớp
+### 2. Three-Layer Verification Workflow
 
 ```mermaid
 flowchart TD
     A[Dockerfile + Compose + deployment inputs] --> B[Compose config validation]
-    B --> C{Cấu hình khai báo đạt policy?}
-    C -->|Không| X[Dừng pipeline và sửa cấu hình]
-    C -->|Có| D[Compose create: tạo container chưa start]
+    B --> C{Declared config passes policy?}
+    C -->|No| X[Stop pipeline and fix config]
+    C -->|Yes| D[Compose create: create container without starting]
     D --> E[docker inspect container object]
-    E --> F{User, caps, namespaces, mounts, devices đạt?}
-    F -->|Không| X
-    F -->|Có| G[Chạy trên staging]
-    G --> H[Kiểm tra /proc, LSM, seccomp và mount thực tế]
-    H --> I{Runtime enforcement đạt?}
-    I -->|Không| X
-    I -->|Có| J[Cho phép promote theo release process]
+    E --> F{User, caps, namespaces, mounts, devices pass?}
+    F -->|No| X
+    F -->|Yes| G[Run in staging]
+    G --> H[Check /proc, LSM, seccomp, and actual mounts]
+    H --> I{Runtime enforcement passes?}
+    I -->|No| X
+    I -->|Yes| J[Allow promote per release process]
 ```
 
-Lớp đầu kiểm tra cấu hình đã resolve. Lớp thứ hai kiểm tra object container mà daemon đã tạo. Lớp thứ ba cần process đang chạy để xác minh trạng thái kernel. Nếu chỉ cần kiểm tra cấu hình trước khi start, `docker compose create` tạo container mà chưa khởi động tiến trình; nếu cần đọc `/proc/1/status` hoặc LSM context thì phải chạy container trên môi trường kiểm thử có kiểm soát.
+The first layer checks resolved configuration. The second layer inspects the container object created by the daemon. The third layer requires a running process to verify kernel state. If you only need to check configuration before startup, `docker compose create` creates the container without launching the process; to read `/proc/1/status` or LSM contexts, run the container in a controlled test environment.
 
-### 3. Kiểm tra Compose đã resolve
+### 3. Validating Resolved Compose Configuration
 
-Trước khi tạo container, xác thực file Compose:
+Before creating containers, validate the Compose file:
 
 ```bash
-# Kiểm tra cú pháp và tính hợp lệ mà không in cấu hình
+# Check syntax and validity without printing configuration
 docker compose config --quiet
 
-# Xem các service sau khi phân tích
+# List services after parsing
 docker compose config --services
 
-# Xem danh sách container hiện thuộc project
+# List containers currently belonging to the project
 docker compose ps --all
 ```
 
-`docker compose config` hợp nhất các file Compose, xử lý override và nội suy biến. Đây là bước hữu ích để phát hiện lỗi YAML, biến bắt buộc chưa có và cấu hình service không hợp lệ.
+`docker compose config` merges Compose files, applies overrides, and interpolates variables. This step is useful for catching YAML errors, missing required variables, and invalid service settings.
 
-Lệnh `docker compose config` không phải lệnh an toàn để đưa nguyên output vào log công khai. Nếu environment có password, token hoặc connection string, output đã resolve có thể chứa giá trị đó. Trong pipeline, ưu tiên `--quiet` để xác thực; nếu cần xem nội dung, dùng môi trường có kiểm soát và không lưu artifact/log chưa được redaction.
+`docker compose config` is not safe to print verbatim into public logs. If environment variables hold passwords, tokens, or connection strings, the resolved output may expose those values. In pipelines, prefer `--quiet` for validation; if you must inspect contents, do so in a controlled environment and never store unredacted artifacts/logs.
 
-### 4. Tạo container để inspect trước khi start
+### 4. Creating Containers to Inspect Before Start
 
-Với Compose, `create` tạo container cho service mà không khởi động tiến trình:
+With Compose, `create` creates the container for a service without starting its process:
 
 ```bash
 docker compose create api
 
-# Lấy ID container của service
+# Retrieve the service's container ID
 docker compose ps -aq api
 ```
 
-Lấy ID vào biến shell và inspect:
+Capture the ID into a shell variable and inspect it:
 
 ```bash
 CID=$(docker compose ps -aq api | head -n 1)
@@ -87,32 +87,32 @@ test -n "$CID" || { echo "container api was not created" >&2; exit 1; }
 docker inspect "$CID"
 ```
 
-Trong kiểm tra bảo mật tự động, không nên in toàn bộ JSON inspect ra log vì object container có thể chứa environment, command hoặc metadata nhạy cảm. Hãy dùng `--format` để lấy đúng trường cần đánh giá. Nếu cần kiểm tra image mà chưa tạo container, có thể dùng `docker image inspect` để xem metadata image như `Config.User`, nhưng image inspect không thay thế container inspect vì các thuộc tính runtime như capabilities, mount và namespace nằm trong cấu hình container.
+In automated security checks, avoid printing the entire inspect JSON to logs because the container object may contain sensitive environment variables, commands, or metadata. Use `--format` to extract only the fields under evaluation. If you need to inspect an image without creating a container, `docker image inspect` shows image metadata such as `Config.User`, but image inspect does not replace container inspect because runtime attributes like capabilities, mounts, and namespaces live in the container configuration.
 
-Nếu deployment dùng `docker run` thay vì Compose, có thể dùng `docker create` với cùng các tùy chọn dự kiến rồi inspect container ID trước khi start. Cần bảo đảm lệnh kiểm tra và lệnh triển khai dùng cùng bộ tham số; nếu không, kết quả kiểm tra không đại diện cho cấu hình production.
+If deployment uses `docker run` instead of Compose, use `docker create` with the exact intended flags and inspect the container ID before starting. Ensure the check command and deployment command use identical parameters; otherwise, inspection results will not represent production configuration.
 
-### 5. Kiểm tra user và UID/GID
+### 5. Checking User and UID/GID
 
-Trường `.Config.User` cho biết user được cấu hình cho process container. Ví dụ:
+The `.Config.User` field shows the user configured for the container process. Example:
 
 ```bash
 docker inspect --format 'ConfiguredUser={{.Config.User}}' "$CID"
 ```
 
-Giá trị mong đợi có thể là `10001:10001`, `app` hoặc một user non-root đã được tạo trong image. Nếu giá trị rỗng, không nên tự động kết luận process là root hay non-root mà chưa xem cấu hình user trong image:
+Expected values might be `10001:10001`, `app`, or a non-root user created in the image. If the value is empty, do not automatically conclude whether the process is root or non-root without checking the image's user configuration:
 
 ```bash
 IMAGE=$(docker inspect --format '{{.Config.Image}}' "$CID")
 docker image inspect --format 'Image={{.Id}} DefaultUser={{.Config.User}} RepoDigests={{json .RepoDigests}}' "$IMAGE"
 ```
 
-Nếu cả container config và image default user đều không chỉ định user, tiến trình thường chạy với UID 0 trong container. Chính sách triển khai nên yêu cầu user không đặc quyền trừ khi có lý do được phê duyệt.
+If neither container config nor image default user specifies a user, the process normally runs as UID 0 inside the container. Deployment policies should require an unprivileged user unless an exception is approved.
 
-Không dùng `docker inspect` để kết luận UID trên host chỉ từ `.Config.User`. Nếu user namespace mapping được bật, UID trong container có thể được ánh xạ sang subordinate UID/GID trên host. Kiểm tra `UsernsMode`, cấu hình daemon và `/proc/<pid>/uid_map` khi container chạy.
+Do not use `docker inspect` to infer host UIDs solely from `.Config.User`. When user namespace mapping is enabled, container UIDs can map to subordinate UIDs/GIDs on the host. Check `UsernsMode`, daemon settings, and `/proc/<pid>/uid_map` when the container runs.
 
-### 6. Kiểm tra privileged mode và Linux capabilities
+### 6. Checking Privileged Mode and Linux Capabilities
 
-`HostConfig.Privileged` phải là `false` đối với workload ứng dụng thông thường. Kiểm tra:
+`HostConfig.Privileged` must be `false` for standard application workloads. Check:
 
 ```bash
 docker inspect --format \
@@ -120,14 +120,14 @@ docker inspect --format \
   "$CID"
 ```
 
-Chính sách least privilege thường yêu cầu:
+Least-privilege policies typically require:
 
 - `Privileged=false`.
-- Drop các capability không cần thiết; có thể dùng `cap_drop: ["ALL"]` rồi chỉ add lại capability cụ thể đã được đánh giá.
-- Không có `CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, `CAP_SYS_PTRACE` hoặc capability rộng khác nếu workload không có lý do rõ ràng.
-- Mọi capability được add đều có mục đích, chủ sở hữu và phê duyệt.
+- Dropping unnecessary capabilities; for example using `cap_drop: ["ALL"]` and adding back only evaluated specific capabilities.
+- No `CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, `CAP_SYS_PTRACE`, or other broad capabilities without clear workload justification.
+- Every added capability has a documented purpose, owner, and approval.
 
-Ví dụ cấu hình Compose:
+Compose config example:
 
 ```yaml
 services:
@@ -140,11 +140,11 @@ services:
     cap_add: []
 ```
 
-`CapDrop` và `CapAdd` phản ánh cấu hình container được daemon lưu. Để xác minh capability hiệu lực của process đang chạy, đọc `CapEff` trong `/proc/<pid>/status` hoặc `/proc/1/status` từ trong container. `docker inspect` một mình không hiển thị đầy đủ capability bitmask sau khi kernel áp dụng mọi lớp policy.
+`CapDrop` and `CapAdd` reflect the container configuration stored by the daemon. To verify effective capabilities of a running process, read `CapEff` in `/proc/<pid>/status` or `/proc/1/status` from inside the container. `docker inspect` alone does not show the final capability bitmask after the kernel applies all policy layers.
 
-### 7. Kiểm tra security options: no-new-privileges, seccomp và LSM
+### 7. Checking Security Options: no-new-privileges, Seccomp, and LSMs
 
-Kiểm tra các security option đã cấu hình:
+Inspect configured security options:
 
 ```bash
 docker inspect --format \
@@ -152,16 +152,16 @@ docker inspect --format \
   "$CID"
 ```
 
-Các mục cần xem:
+Items to review:
 
-- `no-new-privileges:true`: ngăn process có thêm privilege qua một số cơ chế khi thực thi chương trình khác.
-- `seccomp=...`: profile lọc system call. Nếu không khai báo profile tùy chỉnh, Docker trên Linux thường áp dụng profile mặc định, trừ khi cấu hình daemon/runtime thay đổi.
-- `apparmor=...`: profile AppArmor nếu host hỗ trợ và policy được áp dụng.
-- SELinux labels: `ProcessLabel` và `MountLabel` có thể cho biết label runtime gắn cho process/mount khi SELinux được bật.
+- `no-new-privileges:true`: prevents the process from gaining privileges via certain mechanisms when executing other programs.
+- `seccomp=...`: system call filtering profile. If no custom profile is declared, Docker on Linux typically applies the default profile unless daemon/runtime settings alter it.
+- `apparmor=...`: AppArmor profile if supported by the host and applied by policy.
+- SELinux labels: `ProcessLabel` and `MountLabel` can show runtime labels attached to the process/mounts when SELinux is enabled.
 
-Không diễn giải `SecurityOpt=[]` thành “không có seccomp”. Docker có thể áp dụng default seccomp profile mà không cần ghi một tùy chọn explicit trong object container. Tương tự, AppArmor/SELinux phụ thuộc host và runtime; cần xem profile/label thực tế và log audit khi kiểm tra staging.
+Do not interpret `SecurityOpt=[]` as "seccomp disabled." Docker can apply the default seccomp profile without recording an explicit option in the container object. Likewise, AppArmor/SELinux depend on host and runtime; inspect actual profiles/labels and audit logs during staging verification.
 
-Ví dụ Compose:
+Compose example:
 
 ```yaml
 services:
@@ -173,19 +173,19 @@ services:
       - apparmor=docker-default
 ```
 
-Chỉ dùng custom seccomp profile đã được kiểm thử với workload và runtime đích. Tên profile AppArmor hoặc khả năng sử dụng tùy distro và cấu hình host; không giả định `docker-default` luôn có sẵn ở mọi nền tảng.
+Use only custom seccomp profiles tested with the target workload and runtime. AppArmor profile names and availability vary by distro and host configuration; do not assume `docker-default` exists identically on every platform.
 
-### 8. Kiểm tra read-only root filesystem
+### 8. Checking Read-Only Root Filesystem
 
-`HostConfig.ReadonlyRootfs` phản ánh việc root filesystem của container có được cấu hình read-only hay không:
+`HostConfig.ReadonlyRootfs` reflects whether the container's root filesystem is configured as read-only:
 
 ```bash
 docker inspect --format 'ReadonlyRootfs={{.HostConfig.ReadonlyRootfs}}' "$CID"
 ```
 
-Với ứng dụng có thể chạy read-only, giá trị mong đợi là `true`. Những đường dẫn cần ghi nên được cấp mount riêng với phạm vi hẹp, chẳng hạn tmpfs cho `/tmp` hoặc volume cho `/var/lib/app`.
+For applications capable of running read-only, the expected value is `true`. Paths needing writes should be given dedicated mounts with narrow scope, such as `tmpfs` for `/tmp` or a volume for `/var/lib/app`.
 
-Ví dụ Compose:
+Compose example:
 
 ```yaml
 services:
@@ -203,39 +203,39 @@ volumes:
   api-data: {}
 ```
 
-Read-only root filesystem không làm các volume hoặc tmpfs trở thành read-only. Phải kiểm tra riêng từng mount để bảo đảm chỉ những đường dẫn cần ghi mới có quyền ghi.
+A read-only root filesystem does not make volumes or `tmpfs` read-only. Inspect each mount separately to confirm only paths needing writes have write permissions.
 
-### 9. Kiểm tra mount và phát hiện host path nhạy cảm
+### 9. Checking Mounts and Detecting Sensitive Host Paths
 
-`docker inspect` cung cấp danh sách mount thực tế trong `.Mounts`. Các trường quan trọng gồm `Type`, `Source`, `Destination`, `Mode`, `RW` và `Propagation`:
+`docker inspect` provides the actual mount list in `.Mounts`. Important fields include `Type`, `Source`, `Destination`, `Mode`, `RW`, and `Propagation`:
 
 ```bash
 docker inspect --format '{{range .Mounts}}{{printf "type=%s source=%s destination=%s rw=%v propagation=%s\\n" .Type .Source .Destination .RW .Propagation}}{{end}}' "$CID"
 ```
 
-Rà soát từng mount:
+Review each mount:
 
-- Source có phải thư mục/file đã được phê duyệt không?
-- Destination có hẹp và đúng mục đích không?
-- `RW=false` nếu ứng dụng chỉ cần đọc?
-- Có mount `/`, `/etc`, `/root`, `/home`, SSH directory, Docker data-root hoặc thư mục hệ thống không?
-- Có mount `/var/run/docker.sock` hoặc socket quản trị khác không?
-- Có mount đè lên thư mục ứng dụng làm che file cần thiết không?
-- Có propagation mode rộng hơn nhu cầu không?
+- Is `Source` an approved directory/file?
+- Is `Destination` narrow and fit for purpose?
+- Is `RW=false` if the application only needs read access?
+- Are `/`, `/etc`, `/root`, `/home`, SSH directories, Docker `data-root`, or system directories mounted?
+- Is `/var/run/docker.sock` or another administrative socket mounted?
+- Does a mount overlay an application directory and obscure necessary files?
+- Is the propagation mode broader than needed?
 
-Mount Docker socket rootful thường trao quyền điều khiển Docker daemon rất lớn và cần được xem như quyền quản trị host. Một bind mount read-write vào thư mục nhạy cảm cũng có thể cho container thay đổi dữ liệu host dù container chạy non-root.
+Mounting a rootful Docker socket usually grants extensive control over the Docker daemon and must be treated as host administrative privileges. A read-write bind mount to a sensitive directory can also let a container alter host data even if the container runs as non-root.
 
-Để kiểm tra nhanh các mount được cấu hình read-write:
+To quickly check mounts configured read-write:
 
 ```bash
 docker inspect --format '{{range .Mounts}}{{if .RW}}{{printf "RW %s -> %s\\n" .Source .Destination}}{{end}}{{end}}' "$CID"
 ```
 
-Danh sách RW không tự động là lỗi; volume dữ liệu ứng dụng có thể cần ghi. Điều quan trọng là source, destination, quyền và mục đích có nằm trong allowlist đã phê duyệt hay không.
+An `RW` entry is not automatically an error; application data volumes may require writes. What matters is whether the source, destination, permissions, and purpose belong to an approved allowlist.
 
-### 10. Kiểm tra device và device requests
+### 10. Checking Devices and Device Requests
 
-Container ứng dụng thông thường không nên được cấp thiết bị host nếu không có yêu cầu. Kiểm tra:
+Ordinary application containers should not be granted host devices without a requirement. Check:
 
 ```bash
 docker inspect --format \
@@ -243,13 +243,13 @@ docker inspect --format \
   "$CID"
 ```
 
-`Devices` có thể liệt kê ánh xạ device cụ thể; `DeviceRequests` thường được dùng cho yêu cầu thiết bị như GPU qua runtime/plugin. Xác minh mỗi thiết bị có đúng major/minor, quyền đọc/ghi/mknod và mục đích. Không cấp toàn bộ `/dev` hoặc bật privileged để giải quyết lỗi thiết bị.
+`Devices` lists explicit device mappings; `DeviceRequests` is commonly used for device requests like GPUs via runtimes/plugins. Verify each device has the right major/minor numbers, read/write/`mknod` permissions, and purpose. Do not grant all of `/dev` or enable `privileged` to solve device errors.
 
-Nếu workload cần GPU, kiểm tra cả cấu hình device request, runtime/toolkit và chính sách host. `docker inspect` cho thấy yêu cầu container, nhưng việc thiết bị thực sự khả dụng cần xác minh trên staging bằng công cụ runtime/vendor tương ứng.
+If a workload needs a GPU, verify device request configuration, runtime/toolkit, and host policy. `docker inspect` shows what the container requests, while actual device availability must be verified in staging with corresponding runtime/vendor tools.
 
-### 11. Kiểm tra namespace mode và user namespace
+### 11. Checking Namespace Modes and User Namespaces
 
-Các trường namespace quan trọng trong `HostConfig` gồm:
+Important namespace fields in `HostConfig` include:
 
 ```bash
 docker inspect --format \
@@ -257,19 +257,19 @@ docker inspect --format \
   "$CID"
 ```
 
-Đối với workload thông thường:
+For standard workloads:
 
-- Tránh `PidMode=host` vì container sẽ chia sẻ PID namespace host.
-- Tránh `IpcMode=host` nếu không có nhu cầu chia sẻ IPC với host.
-- Tránh `NetworkMode=host` nếu không cần dùng trực tiếp network namespace host.
-- Xác nhận user namespace mapping theo chính sách daemon; `UsernsMode` rỗng không nhất thiết có nghĩa mapping tắt, vì daemon có thể bật `userns-remap` mặc định.
-- Cgroup namespace và chế độ mặc định phụ thuộc kernel/runtime; không suy diễn chỉ từ một trường rỗng.
+- Avoid `PidMode=host` because the container shares the host PID namespace.
+- Avoid `IpcMode=host` unless sharing IPC with the host is required.
+- Avoid `NetworkMode=host` unless direct use of the host network namespace is required.
+- Confirm user namespace mapping per daemon policy; an empty `UsernsMode` does not necessarily mean mapping is off, since the daemon may enable `userns-remap` by default.
+- Cgroup namespaces and default modes depend on kernel/runtime; do not infer solely from an empty field.
 
-Một container có thể có network mode là tên user-defined bridge network thay vì chuỗi `bridge`. Hãy xác định mode thực tế và xem network attachment khi cần; không coi mọi giá trị khác `host` đều giống nhau.
+A container may have `NetworkMode` set to a user-defined bridge network name rather than the string `bridge`. Identify the actual mode and inspect network attachments when needed; do not treat every non-`host` value as identical.
 
-### 12. Kiểm tra image identity và default user
+### 12. Checking Image Identity and Default User
 
-Runtime security phụ thuộc cả image được triển khai. Cần xác minh image ID/digest và user mặc định:
+Runtime security also depends on the deployed image. Verify the image ID/digest and default user:
 
 ```bash
 IMAGE=$(docker inspect --format '{{.Image}}' "$CID")
@@ -278,13 +278,13 @@ docker image inspect --format \
   "$IMAGE"
 ```
 
-Image ID là content identifier cục bộ; RepoDigests giúp xác định digest từ registry nếu image được pull theo digest. Trong pipeline production, nên pin image bằng digest hoặc xác minh digest được ký/attest theo supply-chain policy. Không chỉ dựa vào tag có thể thay đổi như `latest`.
+Image ID is a local content identifier; `RepoDigests` helps identify the registry digest if the image was pulled by digest. In production pipelines, pin images by digest or verify signed/attested digests per supply-chain policy. Do not rely solely on mutable tags like `latest`.
 
-Không in toàn bộ `.Config.Env` vì image/container metadata có thể chứa biến nhạy cảm. Cũng không đưa command line có token trực tiếp vào output audit. Nếu entrypoint/cmd chứa credential, cần chuyển sang secret file/provider và tránh log nguyên văn.
+Do not print all of `.Config.Env` because image/container metadata can hold sensitive variables. Likewise, do not print command lines containing tokens directly into audit output. If entrypoints/commands carry credentials, migrate them to secret files/providers and avoid verbatim logging.
 
-### 13. Kiểm tra cấu hình runtime bằng một lệnh audit chọn lọc
+### 13. Auditing Runtime Configuration with One Selective Inspect Command
 
-Có thể lấy một tập trường quan trọng mà không dump toàn bộ inspect JSON:
+You can extract a key set of fields without dumping the entire inspect JSON:
 
 ```bash
 docker inspect --format '
@@ -305,93 +305,93 @@ Mounts={{json .Mounts}}
 ' "$CID"
 ```
 
-Đây là điểm bắt đầu cho người vận hành; với audit tự động, nên chuyển output sang JSON đã lọc theo schema allowlist rồi đánh giá bằng policy engine. Tránh xuất `Config.Env`, labels hoặc command đầy đủ nếu có khả năng chứa secret.
+This is a starting point for operators; for automated auditing, convert output into JSON filtered by an allowlist schema and evaluate it with a policy engine. Avoid exporting `Config.Env`, labels, or full commands if they may contain secrets.
 
-### 14. Ví dụ policy kiểm tra trước khi cho phép triển khai
+### 14. Example Pre-Deployment Check Policy
 
-Một policy cơ bản cho service API có thể yêu cầu:
+A baseline policy for an API service might require:
 
-| Kiểm tra | Điều kiện mong đợi | Hành động khi không đạt |
+| Check | Expected Condition | Action on Failure |
 |---|---|---|
-| User | Non-root được chỉ định rõ | Chặn release, yêu cầu khai báo UID/GID |
-| Privileged | `false` | Chặn release |
-| Capabilities | Không add capability ngoài allowlist; drop phần không cần | Chặn hoặc yêu cầu phê duyệt ngoại lệ |
-| No-new-privileges | Bật | Chặn hoặc yêu cầu giải trình |
-| Seccomp | Default hoặc custom profile được phê duyệt | Chặn nếu `unconfined` không có ngoại lệ |
-| AppArmor/SELinux | Profile/label theo chính sách host | Cảnh báo hoặc chặn theo môi trường |
-| Root filesystem | Read-only nếu workload hỗ trợ | Yêu cầu mount writable path riêng |
-| Namespace | Không chia sẻ host PID/IPC/network ngoài allowlist | Chặn release |
-| Mount | Không có host path/socket nhạy cảm ngoài allowlist | Chặn release |
-| Device | Chỉ thiết bị đã phê duyệt | Chặn release |
-| Image | Digest được phê duyệt | Chặn release |
+| User | Non-root explicitly specified | Block release, require UID/GID declaration |
+| Privileged | `false` | Block release |
+| Capabilities | No capabilities added outside allowlist; unneeded ones dropped | Block or require exception approval |
+| No-new-privileges | Enabled | Block or require justification |
+| Seccomp | Approved default or custom profile | Block if `unconfined` without exception |
+| AppArmor/SELinux | Profile/label per host policy | Warn or block depending on environment |
+| Root filesystem | Read-only if supported by workload | Require dedicated writable path mounts |
+| Namespaces | No host PID/IPC/network sharing outside allowlist | Block release |
+| Mounts | No sensitive host paths/sockets outside allowlist | Block release |
+| Devices | Approved devices only | Block release |
+| Image | Approved digest | Block release |
 
-Policy cần tính tới ngoại lệ hợp lệ, ví dụ agent giám sát host hoặc network appliance có nhu cầu đặc biệt. Ngoại lệ nên gắn với service, môi trường, chủ sở hữu và thời hạn; không nên biến thành mặc định toàn module.
+Policies should accommodate legitimate exceptions, such as host monitoring agents or network appliances with specialized needs. Exceptions should be scoped to a service, environment, owner, and expiration date; never turn them into module-wide defaults.
 
-### 15. Kiểm tra cấu hình thực tế khi container đã chạy trên staging
+### 15. Verifying Actual Configuration Once the Container Runs in Staging
 
-Container được tạo nhưng chưa start có thể inspect cấu hình Docker, nhưng chưa có PID để đọc trạng thái kernel của process. Sau khi chạy trên staging, lấy PID và kiểm tra:
+A created-but-unstarted container lets you inspect Docker configuration, yet lacks a PID for reading kernel process state. Once running in staging, retrieve the PID and check:
 
 ```bash
 PID=$(docker inspect --format '{{.State.Pid}}' "$CID")
 test "$PID" -gt 0 || { echo "container is not running" >&2; exit 1; }
 
-# Trên host Linux: UID/GID, capabilities, no_new_privs và seccomp mode
+# On Linux host: UID/GID, capabilities, no_new_privs, and seccomp mode
 grep -E '^(Uid|Gid|Cap(Inh|Prm|Eff|Bnd|Amb)|NoNewPrivs|Seccomp):' "/proc/$PID/status"
 
-# UID mapping của process
+# Process UID mapping
 cat "/proc/$PID/uid_map"
 cat "/proc/$PID/gid_map"
 
-# LSM context nếu host cung cấp
+# LSM context if provided by the host
 cat "/proc/$PID/attr/current"
 ```
 
-Trong `/proc/<pid>/status`, `NoNewPrivs: 1` cho biết cờ no-new-privileges đã được bật cho process; `Seccomp: 2` cho biết process đang ở seccomp filter mode, nhưng không chỉ ra tên profile. `CapEff` là bitmask capability hiệu lực. `/proc/<pid>/attr/current` có thể hiển thị AppArmor profile hoặc SELinux context tùy LSM/host.
+In `/proc/<pid>/status`, `NoNewPrivs: 1` indicates the `no-new-privileges` flag is enabled for the process; `Seccomp: 2` indicates the process is in seccomp filter mode, though it does not name the profile. `CapEff` is the effective capability bitmask. `/proc/<pid>/attr/current` can show the AppArmor profile or SELinux context depending on the LSM/host.
 
-Các lệnh này cần quyền đọc phù hợp trên host và phải chạy trên Linux host nơi container thực thi. Docker Desktop chạy Linux container trong VM; `/proc` của Windows host không đại diện process trong Linux VM. Trong môi trường đó, dùng cơ chế kiểm tra được hỗ trợ bên trong VM/runtime hoặc staging Linux.
+These commands require appropriate read permissions on the host and must run on the Linux host where the container executes. Docker Desktop runs Linux containers inside a VM; `/proc` on a Windows host does not represent processes inside the Linux VM. In such environments, use supported checks inside the VM/runtime or a Linux staging host.
 
-### 16. Kiểm tra mount read-only và filesystem thực tế
+### 16. Verifying Read-Only Mounts and Actual Filesystem
 
-`ReadonlyRootfs=true` cho biết Docker đã cấu hình root filesystem read-only. Khi container chạy, có thể xác minh mount option trong mount namespace:
+`ReadonlyRootfs=true` indicates Docker configured the root filesystem as read-only. While the container runs, you can verify mount options inside the mount namespace:
 
 ```bash
 docker exec api sh -c 'grep -E " / | /app | /tmp " /proc/self/mountinfo'
 ```
 
-Mountinfo có format phức tạp; các option `ro`/`rw` nằm trong trường mount options và superblock options. Không nên chỉ grep một chuỗi tùy tiện rồi kết luận toàn bộ filesystem đã read-only. Đối chiếu `docker inspect .Mounts`, rootfs setting và mount table thực tế.
+`mountinfo` has a complex format; `ro`/`rw` options appear in both mount options and superblock options fields. Do not grep an arbitrary string and conclude the whole filesystem is read-only. Cross-check `docker inspect .Mounts`, rootfs settings, and the actual mount table.
 
-Một bài kiểm tra ghi file có kiểm soát có thể xác nhận đường dẫn ứng dụng cần bất biến thực sự không ghi được. Chỉ thực hiện trên staging và thư mục thử nghiệm; không tạo file thử hoặc sửa dữ liệu trong production khi chưa có kế hoạch.
+A controlled file-write test can confirm that paths meant to be immutable truly reject writes. Perform this only in staging and test directories; never create test files or modify data in production without a plan.
 
-### 17. Phân biệt cấu hình khai báo, cấu hình daemon và trạng thái kernel
+### 17. Distinguishing Declarative Config, Daemon Config, and Kernel State
 
-Một số trường không thể được hiểu độc lập:
+Several fields cannot be interpreted in isolation:
 
-| Lớp | Nguồn kiểm tra | Ví dụ |
+| Layer | Inspection Source | Examples |
 |---|---|---|
 | Image | `docker image inspect` | Default user, entrypoint, image ID/digest |
-| Compose/deployment input | `docker compose config --quiet` và file đã resolve trong môi trường kiểm soát | User, cap drop, mount, security_opt |
+| Compose/deployment input | `docker compose config --quiet` and resolved files in a controlled environment | User, `cap_drop`, mounts, `security_opt` |
 | Container object | `docker inspect` | `.Config.User`, `.HostConfig.Privileged`, `.Mounts`, namespace modes |
-| Daemon/host | `docker info`, daemon config, kernel/LSM state | Rootless, userns-remap, default seccomp, AppArmor/SELinux support |
-| Process runtime | `/proc/<pid>/status`, uid_map, attr/current | UID, capabilities hiệu lực, no_new_privs, seccomp mode, LSM label |
+| Daemon/host | `docker info`, daemon config, kernel/LSM state | Rootless, `userns-remap`, default seccomp, AppArmor/SELinux support |
+| Process runtime | `/proc/<pid>/status`, `uid_map`, `attr/current` | UID, effective capabilities, `no_new_privs`, seccomp mode, LSM label |
 
-Ví dụ, `SecurityOpt` rỗng trong inspect container không chứng minh seccomp bị tắt, vì daemon có thể dùng default profile. `UsernsMode` rỗng cũng không nhất thiết chứng minh user namespace remapping không hoạt động nếu daemon đặt chế độ mặc định. Cần kết hợp inspect container với cấu hình daemon và trạng thái process.
+For example, an empty `SecurityOpt` in container inspect does not prove seccomp is disabled, because the daemon may apply a default profile. An empty `UsernsMode` likewise does not prove user namespace remapping is inactive if the daemon enables it by default. Combine container inspect with daemon configuration and process state.
 
-### 18. Lưu kết quả audit mà không làm lộ dữ liệu nhạy cảm
+### 18. Storing Audit Results Without Exposing Sensitive Data
 
-Kết quả kiểm tra bảo mật thường được lưu vào CI artifact, ticket hoặc hệ thống compliance. Chỉ lưu các trường cần thiết:
+Security check results are commonly stored in CI artifacts, tickets, or compliance systems. Store only necessary fields:
 
-- Container/service name, image digest, môi trường và timestamp.
-- Kết quả pass/fail theo policy ID.
-- User, privileged, capability allowlist, security options và namespace mode.
-- Danh sách mount đã được lọc, gồm type, destination, RW và phân loại source; che hoặc chuẩn hóa path nhạy cảm nếu cần.
-- Device request và ngoại lệ đã phê duyệt.
-- Phiên bản Docker Engine/Compose và thông tin host cần cho việc tái lập.
+- Container/service name, image digest, environment, and timestamp.
+- Pass/fail results per policy ID.
+- User, privileged state, capability allowlist, security options, and namespace modes.
+- Filtered mount list containing type, destination, `RW`, and source classification; mask or normalize sensitive paths if needed.
+- Device requests and approved exceptions.
+- Docker Engine/Compose versions and host details needed for reproducibility.
 
-Không lưu toàn bộ `docker inspect` nguyên trạng nếu `.Config.Env`, command, label hoặc mount source có thể chứa credential, token, customer data hoặc đường dẫn nhạy cảm. Không log secret chỉ để chứng minh rằng secret đã được cấu hình; lưu trạng thái `present`, secret reference hoặc version ID theo chính sách.
+Do not store raw `docker inspect` output if `.Config.Env`, commands, labels, or mount sources could contain credentials, tokens, customer data, or sensitive paths. Never log secret values merely to prove a secret was configured; store `present` status, secret references, or version IDs per policy.
 
-### 19. Ví dụ Compose với cấu hình giảm quyền
+### 19. Compose Example with Privilege-Reduction Configuration
 
-Ví dụ dưới đây thể hiện một service API thông thường chạy non-root, read-only rootfs, drop capability và không chia sẻ host namespace:
+The example below illustrates a standard API service running non-root, read-only rootfs, dropped capabilities, and without sharing host namespaces:
 
 ```yaml
 services:
@@ -418,9 +418,9 @@ volumes:
   api-data: {}
 ```
 
-Digest ở ví dụ là placeholder, phải thay bằng digest thực đã được phê duyệt. Service không khai báo `network_mode: host`, `pid: host`, `ipc: host`, `devices` hoặc Docker socket mount. Volume writable chỉ gắn vào thư mục dữ liệu cần thiết. Tùy ứng dụng, có thể cần bổ sung capability cụ thể hoặc mount khác; mọi ngoại lệ cần được giải thích và kiểm tra.
+The digest in the example is a placeholder and must be replaced with an actual approved digest. The service declares no `network_mode: host`, `pid: host`, `ipc: host`, `devices`, or Docker socket mounts. The writable volume is attached only to the needed data directory. Depending on the application, specific capabilities or other mounts may be required; every exception must be justified and tested.
 
-Tạo container và inspect trước khi start:
+Create the container and inspect before starting:
 
 ```bash
 docker compose config --quiet
@@ -434,41 +434,41 @@ docker inspect --format \
 docker inspect --format '{{range .Mounts}}{{printf "%s %s -> %s rw=%v\\n" .Type .Source .Destination .RW}}{{end}}' "$CID"
 ```
 
-Nếu cấu hình đạt policy, chạy trên staging, xác minh process state và thử chức năng ứng dụng. Sau khi xác nhận image digest, runtime settings và policy result, pipeline mới chuyển sang bước promote theo quy trình release.
+If the configuration passes policy, run in staging, verify process state, and test application functionality. Only after confirming image digest, runtime settings, and policy results should the pipeline promote per the release process.
 
-### 20. Các lỗi thường gặp khi audit bằng inspect
+### 20. Common Mistakes When Auditing with Inspect
 
-| Biểu hiện | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| File Compose có `user` non-root nhưng inspect cho thấy user rỗng | Container cũ hoặc image default user không như dự kiến | Recreate container và kiểm tra cả image config |
-| `SecurityOpt=[]` bị hiểu là seccomp tắt | Docker có thể áp dụng default seccomp mà không ghi explicit option | Kiểm tra daemon default và `/proc/<pid>/status` |
-| `UsernsMode` rỗng bị hiểu là không remap | Daemon có thể bật userns-remap mặc định | Kiểm tra `docker info`, daemon config và UID map |
-| CapDrop thiếu `ALL` | Compose merge/override làm mất policy | Xem `docker compose config` và container inspect |
-| Mount source bất ngờ trỏ vào host path | Override file hoặc biến nội suy sai | Rà `.Mounts`, source allowlist và biến deployment |
-| `ReadonlyRootfs=false` dù YAML có `read_only` | Container được tạo từ cấu hình cũ hoặc lệnh chạy khác | Recreate và inspect container mới |
-| Container privileged ngoài dự kiến | Override hoặc deployment parameter bật privileged | Chặn release và truy nguồn cấu hình |
-| Không đọc được `/proc/<pid>` từ Windows host | Container chạy trong Linux VM của Docker Desktop | Kiểm tra từ Linux VM/staging host hoặc runtime-supported interface |
-| Inspect output làm lộ credential | Dump toàn bộ JSON hoặc `.Config.Env` | Dùng format allowlist và redaction |
-| Cấu hình inspect đúng nhưng hành vi vẫn sai | Host policy/runtime/LSM hoặc trạng thái kernel khác dự kiến | Kiểm tra process state, audit log và host configuration |
+| Compose file has non-root `user`, yet inspect shows empty user | Stale container or unexpected image default user | Recreate container and inspect image config too |
+| `SecurityOpt=[]` interpreted as seccomp disabled | Docker may apply default seccomp without an explicit option | Check daemon defaults and `/proc/<pid>/status` |
+| Empty `UsernsMode` interpreted as unremapped | Daemon may enable `userns-remap` by default | Check `docker info`, daemon config, and UID map |
+| `CapDrop` missing `ALL` | Compose merge/override dropped policy | Check `docker compose config` and container inspect |
+| Mount source unexpectedly points to a host path | Override file or wrong variable interpolation | Audit `.Mounts`, source allowlist, and deployment variables |
+| `ReadonlyRootfs=false` despite `read_only` in YAML | Container created from old config or different run command | Recreate and inspect the new container |
+| Container unexpectedly `privileged` | Override or deployment parameter enabled privileged | Block release and trace config origin |
+| Cannot read `/proc/<pid>` from Windows host | Container runs in Docker Desktop's Linux VM | Inspect from Linux VM/staging host or runtime-supported interface |
+| Inspect output leaks credentials | Dumping full JSON or `.Config.Env` | Use allowlisted format templates and redaction |
+| Inspect configuration looks right, yet behavior fails | Host policy/runtime/LSM or kernel state differs from expected | Check process state, audit logs, and host configuration |
 
-### 21. Checklist trước khi triển khai
+### 21. Pre-Deployment Checklist
 
-- [ ] `docker compose config --quiet` thành công với đúng file và biến của môi trường đích.
-- [ ] Image được pin bằng digest đã được phê duyệt.
-- [ ] User của container là UID/GID non-root theo chính sách.
+- [ ] `docker compose config --quiet` succeeds with the target environment's exact files and variables.
+- [ ] Image is pinned by an approved digest.
+- [ ] Container user is a non-root UID/GID per policy.
 - [ ] `Privileged=false`.
-- [ ] Capability chỉ gồm quyền cần thiết; capability không cần đã được drop.
-- [ ] `no-new-privileges` được bật.
-- [ ] Seccomp profile không bị đặt `unconfined`; default/custom profile đã được xác định.
-- [ ] AppArmor/SELinux policy và label phù hợp với host.
-- [ ] Root filesystem read-only nếu workload hỗ trợ.
-- [ ] Mount source/destination/RW được rà soát; không có host path hoặc Docker socket ngoài allowlist.
-- [ ] Device và DeviceRequests chỉ gồm thiết bị đã phê duyệt.
-- [ ] Không chia sẻ host PID/IPC/network namespace ngoài ngoại lệ đã duyệt.
-- [ ] User namespace/rootless mode được xác định rõ từ container và daemon.
-- [ ] Container object được tạo và inspect trước khi start.
-- [ ] Process runtime trên staging được kiểm tra UID, capabilities, no-new-privileges, seccomp và LSM state.
-- [ ] Audit output không chứa environment dump, token hoặc secret.
-- [ ] Kết quả policy được lưu cùng image digest, môi trường và thời điểm kiểm tra.
+- [ ] Capabilities include only required rights; unneeded capabilities are dropped.
+- [ ] `no-new-privileges` is enabled.
+- [ ] Seccomp profile is not set to `unconfined`; default/custom profile is identified.
+- [ ] AppArmor/SELinux policies and labels suit the host.
+- [ ] Root filesystem is read-only if supported by the workload.
+- [ ] Mount source/destination/`RW` are reviewed; no host paths or Docker sockets outside allowlist.
+- [ ] `Devices` and `DeviceRequests` include only approved devices.
+- [ ] No host PID/IPC/network namespace sharing outside approved exceptions.
+- [ ] User namespace/rootless mode is clearly verified from container and daemon.
+- [ ] Container object is created and inspected prior to start.
+- [ ] Runtime process in staging is checked for UID, capabilities, `no-new-privileges`, seccomp, and LSM state.
+- [ ] Audit output contains no environment dumps, tokens, or secrets.
+- [ ] Policy results are stored alongside image digest, environment, and check timestamp.
 
-`docker inspect` giúp xác nhận cấu hình mà Docker Engine đã lưu cho container: user, privileged mode, capabilities, security options, rootfs, namespace, mount và device. Để kiểm tra trước khi start, có thể dùng `docker compose create` rồi inspect container object; để xác minh kernel enforcement, cần chạy trên staging và đọc trạng thái process qua `/proc` cùng LSM/runtime evidence. Kết hợp cấu hình Compose đã resolve, inspect chọn lọc và kiểm tra runtime giúp phát hiện sai khác trước khi promote mà không làm lộ secret trong log audit.
+`docker inspect` confirms the configuration Docker Engine stored for the container: user, privileged mode, capabilities, security options, rootfs, namespaces, mounts, and devices. To verify before start, use `docker compose create` and inspect the container object; to confirm kernel enforcement, run in staging and read process state via `/proc` alongside LSM/runtime evidence. Combining resolved Compose configuration, selective inspection, and runtime verification catches mismatches before promotion without leaking secrets into audit logs.

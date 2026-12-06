@@ -1,15 +1,15 @@
-# Kết hợp đa hình với collection và kiểu tổng quát
+# Combining Polymorphism with Collections and Generic Types
 
-Trong ứng dụng Java, một collection có thể chứa nhiều đối tượng thuộc các lớp con của cùng một kiểu cha. Ví dụ, một đơn hàng có thể chứa nhiều phương thức thanh toán, một danh sách thông báo có thể gồm email và SMS, hoặc một danh sách hình học có thể chứa hình tròn và hình chữ nhật. Khi chuyển các cấu trúc đó sang JSON bằng Jackson, cần giải quyết đồng thời hai vấn đề:
+In Java applications, a collection can hold multiple objects belonging to subclasses of the same parent type. For example, an order might hold multiple payment methods, a notification list might contain emails and SMS messages, or a list of shapes might include circles and rectangles. When converting these structures to and from JSON with Jackson, two problems must be solved simultaneously:
 
-- **Kiểu tổng quát (generic type):** Jackson cần biết phần tử của `List`, value của `Map` hoặc tham số `T` trong wrapper là kiểu nào.
-- **Đa hình (polymorphism):** nếu kiểu khai báo là interface hoặc lớp cha, Jackson cần biết mỗi phần tử cụ thể là lớp con nào để tạo đúng object khi đọc JSON.
+- **Generic types:** Jackson needs to know the element type of a `List`, the value type of a `Map`, or the type parameter `T` inside a wrapper.
+- **Polymorphism:** if the declared type is an interface or parent class, Jackson needs to know which concrete subclass each element belongs to in order to instantiate the right object when reading JSON.
 
-Hai thông tin này bổ sung cho nhau. `TypeReference` hoặc `JavaType` giữ cấu trúc generic như `List<PaymentMethod>`; `@JsonTypeInfo` và cơ chế đăng ký subtype cho biết mỗi giá trị `PaymentMethod` là `CardPayment` hay `BankTransferPayment`. Chỉ có generic type thì Jackson vẫn không thể khởi tạo một lớp cha abstract; chỉ có metadata subtype mà không giữ kiểu collection thì Jackson có thể không biết phần tử trong danh sách cần được ánh xạ theo kiểu cha nào.
+These two pieces of information complement each other. `TypeReference` or `JavaType` preserves generic structure such as `List<PaymentMethod>`; `@JsonTypeInfo` and subtype registration specify whether each `PaymentMethod` value is a `CardPayment` or a `BankTransferPayment`. Having only the generic type still leaves Jackson unable to instantiate an abstract parent class; having subtype metadata without preserving the collection type leaves Jackson unsure which parent type list elements should map against.
 
-## 1. Mô hình hóa một hệ thống có nhiều subtype
+## 1. Modeling a System with Multiple Subtypes
 
-Giả sử hệ thống thanh toán có hai cách thanh toán: thẻ và chuyển khoản. Cả hai đều là một `PaymentMethod`, nhưng mỗi loại có các thuộc tính riêng.
+Suppose a payment system has two payment methods: card and bank transfer. Both are a `PaymentMethod`, yet each has its own properties.
 
 ```java
 public abstract class PaymentMethod {
@@ -25,7 +25,7 @@ public abstract class PaymentMethod {
 }
 ```
 
-Các lớp con:
+Subclasses:
 
 ```java
 public class CardPayment extends PaymentMethod {
@@ -73,7 +73,7 @@ public class BankTransferPayment extends PaymentMethod {
 }
 ```
 
-Một danh sách có thể khai báo:
+A list can be declared as:
 
 ```java
 List<PaymentMethod> methods = new ArrayList<>();
@@ -81,11 +81,11 @@ methods.add(cardPayment);
 methods.add(bankTransferPayment);
 ```
 
-Ở góc nhìn Java, kiểu phần tử khai báo là `PaymentMethod`, còn object runtime có thể là `CardPayment` hoặc `BankTransferPayment`. JSON cần giữ thông tin subtype để khi đọc lại Jackson tạo đúng lớp con.
+From Java's perspective, the declared element type is `PaymentMethod`, while the runtime objects can be `CardPayment` or `BankTransferPayment`. JSON must preserve subtype information so Jackson instantiates the right subclass when reading it back.
 
-## 2. Khai báo metadata subtype bằng `@JsonTypeInfo`
+## 2. Declaring Subtype Metadata with `@JsonTypeInfo`
 
-Jackson dùng `@JsonTypeInfo` để chỉ định cách đưa thông tin kiểu vào JSON hoặc cách lấy thông tin đó khi đọc. Có thể kết hợp với `@JsonSubTypes` để ánh xạ tên type ID sang lớp Java được phép.
+Jackson uses `@JsonTypeInfo` to specify how type information is included in JSON or extracted when reading. It can be paired with `@JsonSubTypes` to map type ID names to allowed Java classes.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -101,11 +101,11 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
         @JsonSubTypes.Type(value = BankTransferPayment.class, name = "bank_transfer")
 })
 public abstract class PaymentMethod {
-    // Các thuộc tính dùng chung.
+    // Shared properties.
 }
 ```
 
-Khi serialize một phần tử được xử lý theo kiểu `PaymentMethod`, Jackson thêm property `methodType` để phân biệt subtype. JSON có thể có dạng:
+When serializing an element treated as type `PaymentMethod`, Jackson adds the `methodType` property to distinguish the subtype. The JSON may look like:
 
 ```json
 {
@@ -116,7 +116,7 @@ Khi serialize một phần tử được xử lý theo kiểu `PaymentMethod`, J
 }
 ```
 
-Hoặc:
+Or:
 
 ```json
 {
@@ -127,39 +127,39 @@ Hoặc:
 }
 ```
 
-Khi đọc, Jackson lấy `methodType`, tìm subtype đã đăng ký và tạo `CardPayment` hoặc `BankTransferPayment`. Các field dùng chung được ánh xạ vào lớp cha; các field riêng được ánh xạ vào lớp con.
+When reading, Jackson inspects `methodType`, finds the registered subtype, and instantiates `CardPayment` or `BankTransferPayment`. Shared fields map onto the parent class; subtype-specific fields map onto the subclass.
 
-### 2.1. Vì sao nên dùng `Id.NAME`?
+### 2.1. Why Use `Id.NAME`?
 
-`JsonTypeInfo.Id.NAME` dùng các tên logic như `card` hoặc `bank_transfer`. Các tên này là một phần của hợp đồng JSON và không phụ thuộc trực tiếp vào tên package hoặc tên lớp Java.
+`JsonTypeInfo.Id.NAME` uses logical names such as `card` or `bank_transfer`. These names are part of the JSON contract and do not depend directly on Java package or class names.
 
-`JsonTypeInfo.Id.CLASS` có thể ghi tên lớp đầy đủ, ví dụ `com.example.payment.CardPayment`. Cách đó làm JSON phụ thuộc vào cấu trúc package và tên lớp nội bộ; nó cũng mở rộng bề mặt rủi ro khi xử lý dữ liệu không tin cậy. Với API hoặc message, nên ưu tiên type ID logic cùng danh sách subtype được phép.
+`JsonTypeInfo.Id.CLASS` can write fully qualified class names, e.g., `com.example.payment.CardPayment`. That couples JSON to internal package structures and class names; it also widens the risk surface when processing untrusted data. For APIs or messages, prefer logical type IDs paired with an explicit list of allowed subtypes.
 
-### 2.2. Dùng `@JsonTypeName` để đặt tên trên lớp con
+### 2.2. Using `@JsonTypeName` to Set Names on Subclasses
 
-Có thể đặt tên logic ngay trên từng subtype:
+You can place the logical name directly on each subtype:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonTypeName;
 
 @JsonTypeName("card")
 public class CardPayment extends PaymentMethod {
-    // Các thuộc tính riêng của thẻ.
+    // Card-specific properties.
 }
 ```
 
 ```java
 @JsonTypeName("bank_transfer")
 public class BankTransferPayment extends PaymentMethod {
-    // Các thuộc tính riêng của chuyển khoản.
+    // Bank transfer-specific properties.
 }
 ```
 
-`@JsonSubTypes` ở lớp cha vẫn là nơi dễ thấy danh sách subtype được chấp nhận. `@JsonTypeName` cung cấp tên logic cho lớp con. Có thể dùng `@JsonSubTypes` với tên tường minh mà không cần `@JsonTypeName`; hãy chọn một quy ước nhất quán trong dự án.
+`@JsonSubTypes` on the parent class remains a clear place to see the list of accepted subtypes. `@JsonTypeName` supplies the logical name for the subclass. You can use `@JsonSubTypes` with explicit names without needing `@JsonTypeName`; pick one consistent convention within the project.
 
-## 3. Collection chứa các giá trị đa hình
+## 3. Collections Holding Polymorphic Values
 
-Sau khi kiểu cha có metadata subtype, một collection có thể chứa nhiều object khác nhau nhưng cùng khai báo kiểu phần tử là `PaymentMethod`.
+Once the parent type has subtype metadata, a collection can hold multiple distinct objects while sharing the declared element type `PaymentMethod`.
 
 JSON array:
 
@@ -180,7 +180,7 @@ JSON array:
 ]
 ```
 
-Đọc thành `List<PaymentMethod>`:
+Reading into `List<PaymentMethod>`:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -202,11 +202,11 @@ for (PaymentMethod method : methods) {
 }
 ```
 
-`TypeReference<List<PaymentMethod>>` cung cấp cho Jackson kiểu collection và kiểu phần tử. Metadata `methodType` trong từng object cung cấp lớp con cụ thể. Sau khi đọc, mỗi phần tử có runtime type tương ứng.
+`TypeReference<List<PaymentMethod>>` supplies Jackson with the collection type and element type. The `methodType` metadata inside each object supplies the concrete subclass. After reading, each element has its corresponding runtime type.
 
-### 3.1. Dùng `JavaType` khi cần xây dựng kiểu động
+### 3.1. Using `JavaType` When Constructing Types Dynamically
 
-Nếu kiểu phần tử chỉ được biết khi chạy, có thể tạo `JavaType`:
+If the element type is only known at runtime, construct a `JavaType`:
 
 ```java
 import com.fasterxml.jackson.databind.JavaType;
@@ -218,13 +218,13 @@ JavaType paymentListType = mapper.getTypeFactory()
 List<PaymentMethod> methods = mapper.readValue(json, paymentListType);
 ```
 
-`JavaType` lưu cấu trúc kiểu đã được giải quyết. Nó phù hợp với API tiện ích, nơi lớp collection, kiểu phần tử hoặc kiểu wrapper được ghép từ các tham số runtime.
+`JavaType` holds the resolved type structure. It fits utility APIs where the collection class, element type, or wrapper type is assembled from runtime parameters.
 
-### 3.2. Ghi collection đa hình
+### 3.2. Writing Polymorphic Collections
 
-Khi serialize một collection ở vị trí property có khai báo `List<PaymentMethod>`, Jackson có thông tin kiểu phần tử từ property và có thể áp dụng type serializer của `PaymentMethod` cho từng giá trị.
+When serializing a collection in a property declared as `List<PaymentMethod>`, Jackson obtains element type information from the property and can apply `PaymentMethod`'s type serializer to each value.
 
-Với collection là root value, kiểu generic có thể bị mất do type erasure nếu chỉ truyền object runtime vào `writeValueAsString(Object)`. Để xác định rõ kiểu phần tử ở root, tạo writer với kiểu generic:
+For a root-level collection, the generic type can be lost due to type erasure if you only pass the runtime object to `writeValueAsString(Object)`. To explicitly specify the element type at the root, create a writer with the generic type:
 
 ```java
 JavaType paymentListType = mapper.getTypeFactory()
@@ -234,7 +234,7 @@ String output = mapper.writerFor(paymentListType)
         .writeValueAsString(methods);
 ```
 
-Hoặc dùng `TypeReference` nếu phiên bản Jackson đang dùng cung cấp overload tương ứng:
+Or use `TypeReference` if your Jackson version provides the matching overload:
 
 ```java
 String output = mapper.writerFor(
@@ -242,11 +242,11 @@ String output = mapper.writerFor(
 ).writeValueAsString(methods);
 ```
 
-Việc khai báo kiểu root giúp Jackson biết phần tử được serialize theo hợp đồng `PaymentMethod`, nhờ đó metadata subtype được áp dụng nhất quán. Đừng chỉ dựa vào kiểu runtime của `ArrayList`, vì Java không giữ tham số `PaymentMethod` trong đối tượng collection tại runtime.
+Declaring the root type informs Jackson that elements are serialized under the `PaymentMethod` contract, so subtype metadata is applied consistently. Do not rely solely on the runtime type of `ArrayList`, because Java does not retain the `PaymentMethod` type argument inside a collection instance at runtime.
 
-## 4. Kết hợp đa hình với `Map`
+## 4. Combining Polymorphism with `Map`
 
-Một map có thể ánh xạ mã nghiệp vụ tới các object thuộc nhiều subtype. Ví dụ, đơn hàng lưu phương thức thanh toán theo mã:
+A map can map business keys to objects of multiple subtypes. For example, an order stores payment methods by key:
 
 ```json
 {
@@ -265,7 +265,7 @@ Một map có thể ánh xạ mã nghiệp vụ tới các object thuộc nhiề
 }
 ```
 
-Đọc thành `Map<String, PaymentMethod>`:
+Reading into `Map<String, PaymentMethod>`:
 
 ```java
 Map<String, PaymentMethod> methodsByName = mapper.readValue(
@@ -274,9 +274,9 @@ Map<String, PaymentMethod> methodsByName = mapper.readValue(
 );
 ```
 
-Jackson hiểu key là `String`, value là `PaymentMethod`. Với mỗi value object, metadata `methodType` xác định subtype.
+Jackson sees keys are `String` and values are `PaymentMethod`. For each value object, `methodType` metadata identifies the subtype.
 
-Nếu cần xây dựng kiểu động:
+If constructing types dynamically:
 
 ```java
 JavaType mapType = mapper.getTypeFactory().constructMapType(
@@ -288,15 +288,15 @@ JavaType mapType = mapper.getTypeFactory().constructMapType(
 Map<String, PaymentMethod> methodsByName = mapper.readValue(json, mapType);
 ```
 
-### 4.1. Type metadata áp dụng cho value, không phải key
+### 4.1. Type Metadata Applies to Values, Not Keys
 
-Trong JSON, tên property của object thường đóng vai trò key của map. `@JsonTypeInfo` trên `PaymentMethod` điều khiển value object, không tự tạo type ID cho key. Nếu key cũng là một kiểu Java phức tạp, cần quy định cách biểu diễn key thành chuỗi và dùng key serializer/deserializer phù hợp.
+In JSON, object property names serve as map keys. `@JsonTypeInfo` on `PaymentMethod` governs value objects and does not automatically generate type IDs for keys. If keys are also complex Java types, specify how keys serialize to strings and use an appropriate key serializer/deserializer.
 
-Thông thường, nên chọn key có biểu diễn JSON ổn định như `String`, mã enum hoặc ID đã chuẩn hóa. Đừng kỳ vọng metadata subtype của value giải quyết việc chuyển đổi key.
+Typically, choose keys with stable JSON representations such as `String`, enum codes, or normalized IDs. Do not expect value subtype metadata to handle key conversion.
 
-## 5. Đa hình bên trong generic wrapper
+## 5. Polymorphism Inside Generic Wrappers
 
-Các API thường bọc dữ liệu trong một envelope có trạng thái, thông báo và payload tổng quát:
+APIs commonly wrap data in an envelope holding status, message, and a generic payload:
 
 ```java
 public class ApiEnvelope<T> {
@@ -324,7 +324,7 @@ public class ApiEnvelope<T> {
 }
 ```
 
-Payload có thể là danh sách các phương thức thanh toán:
+The payload may be a list of payment methods:
 
 ```json
 {
@@ -346,7 +346,7 @@ Payload có thể là danh sách các phương thức thanh toán:
 }
 ```
 
-Đọc thành `ApiEnvelope<List<PaymentMethod>>`:
+Reading into `ApiEnvelope<List<PaymentMethod>>`:
 
 ```java
 ApiEnvelope<List<PaymentMethod>> response = mapper.readValue(
@@ -355,17 +355,17 @@ ApiEnvelope<List<PaymentMethod>> response = mapper.readValue(
 );
 ```
 
-Jackson cần biết ba tầng thông tin:
+Jackson needs three layers of information:
 
-1. Kiểu ngoài cùng là `ApiEnvelope`.
-2. Tham số `T` của envelope là `List<PaymentMethod>`.
-3. Mỗi phần tử `PaymentMethod` dùng `methodType` để chọn lớp con cụ thể.
+1. The outermost type is `ApiEnvelope`.
+2. The envelope's type argument `T` is `List<PaymentMethod>`.
+3. Each `PaymentMethod` element uses `methodType` to pick its concrete subclass.
 
-Nếu chỉ truyền `ApiEnvelope.class`, Java/Jackson không có đủ generic argument để biết `data` là danh sách payment method. Nếu chỉ truyền `List.class`, Jackson cũng không biết kiểu wrapper và kiểu phần tử. `TypeReference` giữ lại toàn bộ cấu trúc lồng nhau.
+If you pass only `ApiEnvelope.class`, Java/Jackson lacks enough generic arguments to know `data` is a list of payment methods. If you pass only `List.class`, Jackson lacks both the wrapper type and element type. `TypeReference` preserves the full nested structure.
 
-### 5.1. Tạo `JavaType` cho wrapper lồng collection
+### 5.1. Constructing `JavaType` for Wrappers Nesting Collections
 
-Khi kiểu được ghép ở runtime, xây dựng từ trong ra ngoài:
+When types are assembled at runtime, build from the inside out:
 
 ```java
 import com.fasterxml.jackson.databind.JavaType;
@@ -389,11 +389,11 @@ ApiEnvelope<List<PaymentMethod>> response = mapper.readValue(
 );
 ```
 
-`constructParametricType()` nhận lớp generic cùng các `JavaType` tham số. Cách xây dựng này cũng áp dụng cho wrapper lồng map, ví dụ `ApiEnvelope<Map<String, PaymentMethod>>`.
+`constructParametricType()` accepts the generic class alongside its parameter `JavaType` instances. This construction also works for wrappers nesting maps, such as `ApiEnvelope<Map<String, PaymentMethod>>`.
 
-### 5.2. Serialize wrapper có collection đa hình
+### 5.2. Serializing Wrappers with Polymorphic Collections
 
-Khi ghi root wrapper, nên cung cấp kiểu tổng quát đầy đủ cho `ObjectWriter`:
+When writing a root wrapper, provide the full generic type to `ObjectWriter`:
 
 ```java
 JavaType envelopeType = typeFactory.constructParametricType(
@@ -405,13 +405,13 @@ String json = mapper.writerFor(envelopeType)
         .writeValueAsString(response);
 ```
 
-Nếu `ApiEnvelope<T>` là property của một lớp khác với khai báo generic cụ thể, Jackson thường có thể lấy thông tin kiểu từ property đó. Với root value hoặc API tiện ích nhận `Object`, `JavaType`/`TypeReference` giúp tránh mất thông tin do type erasure.
+If `ApiEnvelope<T>` is a property on another class with concrete generic arguments, Jackson can normally obtain type information from that property. For root values or utility APIs accepting `Object`, `JavaType`/`TypeReference` prevents losing type information due to type erasure.
 
-## 6. Collection lồng nhau và nhiều cấp đa hình
+## 6. Nested Collections and Multi-Level Polymorphism
 
-Các cấu trúc phức tạp vẫn dùng cùng nguyên tắc: mỗi vị trí có kiểu khai báo là base type cần metadata subtype; mỗi collection/map cần kiểu phần tử/value đầy đủ.
+Complex structures follow the same rule: every position declared with a base type needs subtype metadata; every collection/map needs its full element/value type.
 
-Ví dụ `Map<String, List<PaymentMethod>>`:
+Example `Map<String, List<PaymentMethod>>`:
 
 ```java
 TypeReference<Map<String, List<PaymentMethod>>> groupedType =
@@ -423,7 +423,7 @@ Map<String, List<PaymentMethod>> grouped = mapper.readValue(
 );
 ```
 
-Hoặc tạo động:
+Or built dynamically:
 
 ```java
 JavaType paymentListType = typeFactory.constructCollectionType(
@@ -440,15 +440,15 @@ JavaType groupedType = typeFactory.constructMapType(
 Map<String, List<PaymentMethod>> grouped = mapper.readValue(json, groupedType);
 ```
 
-Nếu `PaymentMethod` có subtype metadata, mỗi phần tử trong mọi danh sách sẽ được phân giải theo type ID riêng. Map và list chỉ mô tả cấu trúc container; chúng không thay thế metadata subtype của phần tử.
+If `PaymentMethod` carries subtype metadata, every element in every list resolves using its own type ID. Maps and lists only describe container structure; they do not replace element subtype metadata.
 
-## 7. Chọn hình thức type metadata
+## 7. Choosing the Shape of Type Metadata
 
-`@JsonTypeInfo.include` quyết định vị trí type ID trong JSON. Với collection và generic wrapper, các lựa chọn thường gặp gồm:
+`@JsonTypeInfo.include` determines where the type ID sits in JSON. With collections and generic wrappers, common options include:
 
 ### 7.1. `As.PROPERTY`
 
-Đặt type ID thành một property bên trong object:
+Places the type ID as a property inside the object:
 
 ```json
 {
@@ -458,11 +458,11 @@ Nếu `PaymentMethod` có subtype metadata, mỗi phần tử trong mọi danh s
 }
 ```
 
-Đây thường là lựa chọn dễ đọc và dễ tích hợp nhất với API JSON.
+This is usually the most readable and easiest option to integrate with JSON APIs.
 
 ### 7.2. `As.WRAPPER_OBJECT`
 
-Dùng type ID làm tên property bọc object:
+Uses the type ID as the property name wrapping the object:
 
 ```json
 {
@@ -475,7 +475,7 @@ Dùng type ID làm tên property bọc object:
 
 ### 7.3. `As.WRAPPER_ARRAY`
 
-Đặt type ID và object trong một array hai phần tử:
+Places the type ID and object in a two-element array:
 
 ```json
 [
@@ -487,15 +487,15 @@ Dùng type ID làm tên property bọc object:
 ]
 ```
 
-Với một collection các giá trị đa hình, mỗi phần tử được bao theo quy tắc đã chọn. Ví dụ, một array ngoài cùng có thể chứa nhiều wrapper array cho từng phần tử.
+In a collection of polymorphic values, each element is wrapped according to the chosen rule. For example, an outer array can contain multiple wrapper arrays, one per element.
 
-Chọn một dạng metadata ổn định cho hợp đồng API. Không nên thay `As.PROPERTY` thành wrapper format tùy tiện giữa các phiên bản vì client phải thay đổi parser.
+Pick a stable metadata shape for the API contract. Do not arbitrarily switch `As.PROPERTY` to a wrapper format between versions, as clients will have to change their parsers.
 
-## 8. Type ID là metadata, không nhất thiết là field domain
+## 8. Type ID Is Metadata, Not Necessarily a Domain Field
 
-Với cấu hình mặc định `visible = false`, type ID được Jackson sử dụng để chọn subtype và không được chuyển tiếp như một property bình thường cho POJO. Ví dụ, `methodType` có thể không cần khai báo field trong `PaymentMethod`.
+With the default `visible = false`, the type ID is used by Jackson to choose the subtype and is not forwarded as a regular property to the POJO. For example, `methodType` does not need a field declared on `PaymentMethod`.
 
-Nếu ứng dụng muốn giữ type ID trong một thuộc tính Java, có thể bật:
+If the application wants to retain the type ID in a Java property, enable:
 
 ```java
 @JsonTypeInfo(
@@ -506,13 +506,13 @@ Nếu ứng dụng muốn giữ type ID trong một thuộc tính Java, có th�
 )
 ```
 
-Khi `visible = true`, type ID được đưa tiếp vào quá trình deserialization như một property thông thường. Chỉ bật khi lớp thực sự cần lưu hoặc xử lý giá trị đó; nếu không, để mặc định giúp tránh trùng lặp thông tin giữa metadata và field domain.
+When `visible = true`, the type ID continues into deserialization as a normal property. Only enable it when the class actually needs to store or process that value; otherwise, leaving the default avoids duplicating information between metadata and domain fields.
 
-Nếu discriminator đã là một property domain thực sự, có thể cân nhắc `JsonTypeInfo.As.EXISTING_PROPERTY` cùng một field như `methodType`. Khi dùng dạng này, serializer dựa trên property đã có để ghi type ID; cần bảo đảm giá trị field khớp subtype thực tế và kiểm thử cả hai chiều.
+If the discriminator is already a genuine domain property, consider `JsonTypeInfo.As.EXISTING_PROPERTY` paired with a field like `methodType`. With this form, the serializer relies on the existing property to write the type ID; ensure the field value matches the actual subtype and test both directions.
 
-## 9. Đăng ký subtype bằng cấu hình thay vì annotation
+## 9. Registering Subtypes via Configuration Instead of Annotations
 
-Trong một số dự án, không thể sửa lớp cha hoặc muốn tập trung danh sách subtype ở cấu hình. Có thể đăng ký các subtype có tên bằng `NamedType`:
+In some projects, the parent class cannot be modified or you want the subtype list centralized in configuration. You can register named subtypes with `NamedType`:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -525,13 +525,13 @@ mapper.registerSubtypes(
 );
 ```
 
-Kiểu cha vẫn cần khai báo cơ chế type information, ví dụ `@JsonTypeInfo(use = Id.NAME, property = "methodType")`, hoặc cấu hình type resolver phù hợp. `registerSubtypes()` cung cấp danh sách subtype/name cho mapper; nó không tự thêm metadata đa hình nếu kiểu cha chưa có quy tắc type info.
+The parent type still must declare its type information mechanism, e.g., `@JsonTypeInfo(use = Id.NAME, property = "methodType")`, or have an appropriate type resolver configured. `registerSubtypes()` supplies the subtype/name list to the mapper; it does not add polymorphic metadata if the parent type lacks type info rules.
 
-Đăng ký subtype theo mapper giúp mỗi integration có allowlist riêng. Hãy hoàn tất cấu hình trước khi dùng mapper đồng thời trong ứng dụng.
+Registering subtypes per mapper gives each integration its own allowlist. Complete configuration before using the mapper concurrently in the application.
 
-## 10. Xử lý type ID không xác định
+## 10. Handling Unrecognized Type IDs
 
-Nếu JSON chứa type ID không có trong danh sách subtype, ví dụ:
+If JSON contains a type ID missing from the subtype list, for example:
 
 ```json
 {
@@ -540,9 +540,9 @@ Nếu JSON chứa type ID không có trong danh sách subtype, ví dụ:
 }
 ```
 
-nhưng mapper chỉ đăng ký `card` và `bank_transfer`, Jackson thường ném `InvalidTypeIdException` (một loại `JsonMappingException`). Đây là hành vi hữu ích khi subtype không xác định phải bị từ chối.
+while the mapper only registers `card` and `bank_transfer`, Jackson normally throws `InvalidTypeIdException` (a kind of `JsonMappingException`). This is helpful behavior when unrecognized subtypes must be rejected.
 
-Có thể khai báo `defaultImpl` trong `@JsonTypeInfo` nếu nghiệp vụ có một kiểu fallback an toàn:
+You can declare `defaultImpl` in `@JsonTypeInfo` if business logic has a safe fallback type:
 
 ```java
 @JsonTypeInfo(
@@ -553,39 +553,39 @@ Có thể khai báo `defaultImpl` trong `@JsonTypeInfo` nếu nghiệp vụ có 
 )
 ```
 
-`UnknownPaymentMethod` phải được thiết kế để chứa dữ liệu phù hợp và không thực thi hành vi nhạy cảm. Fallback không nên biến một type ID tùy ý thành một lớp có quyền truy cập rộng. Trong nhiều API, từ chối type ID không biết và trả lỗi dữ liệu rõ ràng là lựa chọn an toàn hơn.
+`UnknownPaymentMethod` must be designed to hold appropriate data without executing sensitive behavior. A fallback should never turn an arbitrary type ID into a class with broad privileges. In many APIs, rejecting unknown type IDs and returning an explicit data error is the safer option.
 
-Nếu consumer cần giữ subtype mới để chuyển tiếp, có thể kết hợp một mô hình extension được kiểm soát, nhưng không nên tự động khởi tạo bất kỳ lớp Java nào được nêu trong JSON.
+If the consumer needs to retain new subtypes for forwarding, pair it with a controlled extension model, without ever automatically instantiating arbitrary Java classes named in JSON.
 
-## 11. Bảo mật khi đọc đa hình
+## 11. Security When Reading Polymorphic Data
 
-Type metadata ảnh hưởng trực tiếp đến lớp Java được tạo ra từ JSON. Vì vậy, danh sách subtype được chấp nhận phải được kiểm soát.
+Type metadata directly affects which Java classes get instantiated from JSON. Therefore, the list of accepted subtypes must be controlled.
 
-- Ưu tiên `JsonTypeInfo.Id.NAME` với các tên logic và subtype allowlist.
-- Không bật default typing rộng cho JSON đến từ client hoặc hệ thống không tin cậy.
-- Tránh `JsonTypeInfo.Id.CLASS` khi không cần thiết; tên lớp đầy đủ làm hợp đồng phụ thuộc package và có thể mở rộng kiểu được phép khởi tạo.
-- Nếu phải dùng default typing cho một định dạng nội bộ, cấu hình `PolymorphicTypeValidator` giới hạn package/type được phép và đánh giá riêng rủi ro của nguồn dữ liệu.
-- Kiểm tra type ID không xác định và xử lý lỗi ở ranh giới API/message.
-- Không xem type ID là cơ chế authorization. Một client gửi `methodType: "admin"` không có nghĩa client có quyền tạo hoặc sử dụng đối tượng đặc quyền.
+- Prefer `JsonTypeInfo.Id.NAME` with logical names and a subtype allowlist.
+- Never enable broad default typing for JSON arriving from clients or untrusted systems.
+- Avoid `JsonTypeInfo.Id.CLASS` unless necessary; full class names couple the contract to packages and can widen which types are permitted to instantiate.
+- If default typing must be used for an internal format, configure a `PolymorphicTypeValidator` restricting allowed packages/types and separately evaluate the risk of the data source.
+- Validate unknown type IDs and handle errors at the API/message boundary.
+- Do not treat type IDs as an authorization mechanism. A client sending `methodType: "admin"` does not mean the client is authorized to create or use privileged objects.
 
-Ví dụ cấu hình `Id.NAME` cùng hai subtype rõ ràng giới hạn các loại payment mà mapper có thể tạo theo hợp đồng. Việc thêm subtype mới nên là thay đổi có chủ đích, có review và kiểm thử.
+The `Id.NAME` configuration paired with two explicit subtypes constrains which payment types the mapper can create per the contract. Adding new subtypes should be an intentional, reviewed, and tested change.
 
-## 12. Không nhầm generic type với polymorphic type
+## 12. Do Not Confuse Generic Types with Polymorphic Types
 
-Hai cơ chế trả lời hai câu hỏi khác nhau:
+The two mechanisms answer two different questions:
 
-| Cơ chế | Câu hỏi được giải quyết | Ví dụ |
+| Mechanism | Question Solved | Example |
 |---|---|---|
-| `TypeReference<List<PaymentMethod>>` | Container chứa kiểu phần tử nào? | Đây là danh sách các `PaymentMethod`. |
-| `JavaType` | Cấu trúc generic đầy đủ là gì? | `ApiEnvelope<List<PaymentMethod>>`. |
-| `@JsonTypeInfo` | Mỗi `PaymentMethod` cụ thể thuộc subtype nào? | `card` hay `bank_transfer`. |
-| `@JsonSubTypes`/`registerSubtypes` | Các subtype nào được phép và tên logic của chúng? | `card` ánh xạ tới `CardPayment`. |
+| `TypeReference<List<PaymentMethod>>` | What element type does the container hold? | This is a list of `PaymentMethod`. |
+| `JavaType` | What is the full generic structure? | `ApiEnvelope<List<PaymentMethod>>`. |
+| `@JsonTypeInfo` | Which specific subtype does each `PaymentMethod` belong to? | `card` or `bank_transfer`. |
+| `@JsonSubTypes`/`registerSubtypes` | Which subtypes are allowed and what are their logical names? | `card` maps to `CardPayment`. |
 
-Nếu chỉ có `TypeReference<List<PaymentMethod>>` nhưng không có type metadata hoặc custom resolver, Jackson biết phần tử là kiểu cha nhưng không biết nên khởi tạo lớp con nào. Nếu có `@JsonTypeInfo` nhưng chỉ đọc bằng `List.class`, generic element type có thể bị mất và Jackson không có đủ thông tin để bind từng phần tử theo base type mong muốn.
+If you only have `TypeReference<List<PaymentMethod>>` without type metadata or a custom resolver, Jackson knows elements have the parent type, but does not know which subclass to instantiate. If you have `@JsonTypeInfo` yet read using raw `List.class`, the generic element type can be lost and Jackson lacks enough information to bind each element against the desired base type.
 
-## 13. Type erasure và generic method
+## 13. Type Erasure and Generic Methods
 
-Java xóa phần lớn generic parameter ở runtime. Vì vậy, một method tiện ích như sau không thể tự suy ra `T` từ nơi gọi:
+Java erases most generic parameters at runtime. Thus, a utility method like the following cannot infer `T` from the call site:
 
 ```java
 public <T> List<T> readList(String json) throws IOException {
@@ -596,7 +596,7 @@ public <T> List<T> readList(String json) throws IOException {
 }
 ```
 
-`T` ở đây chỉ là type variable của method; `TypeReference` không tự biết caller muốn `PaymentMethod`, `User` hay một lớp khác. Hãy nhận thông tin kiểu từ caller:
+`T` here is merely a method type variable; `TypeReference` cannot know whether the caller wants `PaymentMethod`, `User`, or another class. Accept type information from the caller:
 
 ```java
 public <T> List<T> readList(String json, Class<T> elementType)
@@ -607,7 +607,7 @@ public <T> List<T> readList(String json, Class<T> elementType)
 }
 ```
 
-Với cấu trúc generic lồng nhau, nhận `TypeReference<T>` hoặc `JavaType` đầy đủ:
+For nested generic structures, accept a full `TypeReference<T>` or `JavaType`:
 
 ```java
 public <T> T read(String json, TypeReference<T> targetType)
@@ -621,11 +621,11 @@ public <T> T read(String json, JavaType targetType)
 }
 ```
 
-Ví dụ caller truyền `new TypeReference<ApiEnvelope<List<PaymentMethod>>>() {}`. Generic structure được giữ ở runtime, còn type ID trong từng phần tử quyết định lớp con.
+For example, the caller passes `new TypeReference<ApiEnvelope<List<PaymentMethod>>>() {}`. The generic structure is preserved at runtime, while the type ID inside each element determines the subclass.
 
-## 14. Ví dụ kiểm thử round-trip collection đa hình
+## 14. Example Testing Round-Trip on a Polymorphic Collection
 
-Kiểm thử nên xác nhận cả cấu trúc JSON có type ID và runtime class sau khi đọc lại.
+Tests should verify both the JSON structure carrying type IDs and the runtime classes after reading back.
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -685,47 +685,47 @@ class PaymentPolymorphismTest {
 }
 ```
 
-`assertInstanceOf()` có trong các phiên bản JUnit 5 tương ứng; nếu dự án dùng phiên bản cũ hơn, có thể dùng `assertTrue(restored.get(0) instanceof CardPayment)`. Test sử dụng `writerFor(listType)` để serializer biết kiểu phần tử được khai báo là `PaymentMethod`, sau đó kiểm tra type ID trong JSON và runtime class sau deserialization.
+`assertInstanceOf()` is available in corresponding JUnit 5 versions; if the project uses an older version, you can use `assertTrue(restored.get(0) instanceof CardPayment)`. The test uses `writerFor(listType)` so the serializer knows the declared element type is `PaymentMethod`, then checks the type IDs in JSON and the runtime classes after deserialization.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-### 15.1. Chỉ khai báo `List<PaymentMethod>` nhưng không cấu hình subtype
+### 15.1. Declaring Only `List<PaymentMethod>` Without Configuring Subtypes
 
-Generic type giúp Jackson biết kiểu phần tử là `PaymentMethod`, nhưng nếu đó là abstract class hoặc interface, Jackson vẫn cần type metadata hoặc custom deserializer để biết lớp cụ thể.
+The generic type informs Jackson that the element type is `PaymentMethod`, but if it is an abstract class or interface, Jackson still needs type metadata or a custom deserializer to know the concrete class.
 
-### 15.2. Có `@JsonTypeInfo` nhưng đọc bằng raw `List.class`
+### 15.2. Having `@JsonTypeInfo` Yet Reading with Raw `List.class`
 
-`List.class` không giữ thông tin phần tử. Hãy dùng `TypeReference<List<PaymentMethod>>` hoặc `JavaType` để Jackson bind từng phần tử theo base type.
+`List.class` retains no element information. Use `TypeReference<List<PaymentMethod>>` or `JavaType` so Jackson binds each element against the base type.
 
-### 15.3. Serialize root collection mà không giữ kiểu generic
+### 15.3. Serializing a Root Collection Without Preserving Generic Type
 
-Khi root object chỉ được nhìn thấy như một `ArrayList` runtime, tham số `PaymentMethod` có thể không còn trong thông tin kiểu. Dùng `writerFor(JavaType)` hoặc `writerFor(TypeReference)` để cung cấp kiểu root đầy đủ khi cần type metadata ở phần tử.
+When the root object is seen merely as a runtime `ArrayList`, the `PaymentMethod` parameter may no longer exist in the type info. Use `writerFor(JavaType)` or `writerFor(TypeReference)` to supply the full root type when element type metadata is needed.
 
-### 15.4. Dùng `Id.CLASS` để tránh đăng ký subtype
+### 15.4. Using `Id.CLASS` to Avoid Registering Subtypes
 
-Việc ghi tên lớp đầy đủ làm hợp đồng JSON phụ thuộc package và tăng rủi ro khi đọc dữ liệu không tin cậy. Dùng `Id.NAME` với subtype được cho phép rõ ràng.
+Writing full class names couples the JSON contract to packages and increases risks when reading untrusted data. Use `Id.NAME` with explicitly allowed subtypes.
 
-### 15.5. Quên type ID trong một phần tử
+### 15.5. Missing Type ID on an Element
 
-Nếu type ID là bắt buộc và không có default implementation, phần tử thiếu discriminator có thể không được phân giải. Hãy kiểm tra schema đầu vào và xử lý lỗi rõ ràng thay vì đoán subtype.
+If the type ID is required and there is no default implementation, an element lacking a discriminator cannot be resolved. Validate the input schema and raise an explicit error rather than guessing the subtype.
 
-### 15.6. Type ID không khớp tên đã đăng ký
+### 15.6. Type ID Not Matching the Registered Name
 
-Giá trị như `bank-transfer` không tự động tương đương `bank_transfer`. Type ID là giá trị hợp đồng; giữ tên ổn định hoặc hỗ trợ alias có chủ đích nếu cần tương thích.
+A value like `bank-transfer` does not automatically equal `bank_transfer`. Type IDs are contract values; keep names stable or support intentional aliases if compatibility is required.
 
-### 15.7. Nghĩ rằng type ID cấp collection xác định mọi phần tử
+### 15.7. Assuming a Collection-Level Type ID Determines Every Element
 
-Mỗi object đa hình cần metadata theo cơ chế đã chọn, trừ khi ứng dụng có một quy ước khác được mô hình hóa rõ. Một type ID ở ngoài array không tự động xác định subtype cho mọi phần tử nếu không có custom format/deserializer.
+Every polymorphic object needs metadata under the chosen mechanism, unless the application explicitly models a different convention. A type ID outside an array does not automatically determine the subtype for every element without a custom format/deserializer.
 
-## 16. Chọn cách kết hợp theo cấu trúc dữ liệu
+## 16. Choosing Combinations by Data Structure
 
-| Cấu trúc cần xử lý | Generic type | Cấu hình đa hình |
+| Structure to Handle | Generic Type | Polymorphic Configuration |
 |---|---|---|
-| `List<PaymentMethod>` | `TypeReference` hoặc `JavaType` cho list | `@JsonTypeInfo` trên `PaymentMethod` và subtype allowlist |
-| `Map<String, PaymentMethod>` | Map key `String`, value `PaymentMethod` | Type ID trong mỗi value object |
-| `ApiEnvelope<PaymentMethod>` | `TypeReference`/`JavaType` cho wrapper | Type ID trong `data` |
-| `ApiEnvelope<List<PaymentMethod>>` | Wrapper chứa collection có kiểu phần tử | Type ID cho từng phần tử trong `data` |
-| `Map<String, List<PaymentMethod>>` | Map value là list của base type | Type ID cho từng payment method |
-| Collection của các kiểu không liên quan | Cần một base type chung hoặc mô hình union rõ ràng | Định nghĩa type ID và danh sách subtype được phép |
+| `List<PaymentMethod>` | `TypeReference` or `JavaType` for list | `@JsonTypeInfo` on `PaymentMethod` and subtype allowlist |
+| `Map<String, PaymentMethod>` | `Map` key `String`, value `PaymentMethod` | Type ID inside each value object |
+| `ApiEnvelope<PaymentMethod>` | `TypeReference`/`JavaType` for wrapper | Type ID inside `data` |
+| `ApiEnvelope<List<PaymentMethod>>` | Wrapper holding collection with element type | Type ID for each element inside `data` |
+| `Map<String, List<PaymentMethod>>` | `Map` value is a list of base type | Type ID for each payment method |
+| Collection of unrelated types | Needs a common base type or explicit union model | Define type IDs and list of allowed subtypes |
 
-Khi kết hợp đa hình với collection và kiểu tổng quát, hãy giữ hai lớp thông tin riêng biệt: generic type mô tả cấu trúc container và kiểu khai báo của phần tử; polymorphic type metadata xác định lớp con cụ thể của từng giá trị. Dùng `TypeReference` hoặc `JavaType` cho `List`, `Map` và wrapper lồng nhau; dùng `@JsonTypeInfo` cùng subtype allowlist để Jackson chọn đúng implementation. Với root collection hoặc wrapper, cung cấp kiểu đầy đủ cho `ObjectWriter` khi cần để tránh mất generic information do type erasure. Giữ type ID logic, xử lý rõ subtype không biết và không bật cơ chế khởi tạo lớp tùy ý cho JSON không tin cậy. Điều đó giúp cấu trúc JSON vừa linh hoạt vừa có hợp đồng kiểu rõ ràng ở cả hai chiều đọc và ghi.
+When combining polymorphism with collections and generic types, keep the two layers of information distinct: generic types describe container structure and the declared element type; polymorphic type metadata determines the concrete subclass of each value. Use `TypeReference` or `JavaType` for `List`, `Map`, and nested wrappers; use `@JsonTypeInfo` paired with a subtype allowlist so Jackson selects the right implementation. For root collections or wrappers, provide the full type to `ObjectWriter` when needed to avoid losing generic information to type erasure. Keep type IDs logical, handle unknown subtypes explicitly, and do not enable arbitrary class instantiation for untrusted JSON. Doing so keeps JSON structures both flexible and strongly contracted in both reading and writing directions.

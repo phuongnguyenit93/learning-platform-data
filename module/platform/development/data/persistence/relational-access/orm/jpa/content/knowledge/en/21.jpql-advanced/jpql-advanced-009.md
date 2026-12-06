@@ -1,146 +1,146 @@
-# Lựa chọn hàm chuỗi, số và ngày giờ theo phiên bản đặc tả JPQL
+# Choosing String, Numeric, and Date/Time Functions by JPQL Specification Version
 
-## 1. Tại sao phải nhìn phiên bản Jakarta Persistence trước khi viết hàm JPQL?
+## 1. Why Check the Jakarta Persistence Version Before Writing JPQL Functions?
 
-Trong JPA, **JPQL** (*Java/Jakarta Persistence Query Language*) truy vấn **entity và thuộc tính ánh xạ**, không truy vấn trực tiếp tên bảng như SQL thuần. Ngoài việc lọc, join và sắp xếp, JPQL hỗ trợ những **biểu thức hàm** để xử lý chuỗi, số và ngày giờ ngay trong truy vấn.
+In JPA, **JPQL** (*Java/Jakarta Persistence Query Language*) queries **mapped entities and attributes**, not table names directly like raw SQL. Beyond filtering, joining, and sorting, JPQL supports **function expressions** to manipulate strings, numbers, and date/time values right inside queries.
 
-Ví dụ một ứng dụng bán hàng có nhu cầu:
+For example, a sales application needs to:
 
-- Tìm khách hàng không phân biệt chữ hoa/chữ thường.
-- Lấy phần tiền làm tròn, tính độ chênh lệch, hoặc phân loại đơn theo số tiền.
-- Lấy năm/tháng từ thời điểm đặt hàng.
-- Hiển thị ba ký tự đầu của mã đơn.
-- Lọc đơn đặt trong ngày hôm nay.
-- Chuẩn hóa một mã chứa dấu cách và dấu gạch ngang.
+- Search customers case-insensitively.
+- Round monetary amounts, compute differences, or classify orders by amount.
+- Extract year/month from order placement timestamps.
+- Display the first three characters of an order code.
+- Filter orders placed today.
+- Normalize a code containing spaces and hyphens.
 
-Một developer quen SQL có thể viết:
+A developer accustomed to SQL might write:
 
 ```sql
--- Đây là ví dụ SQL phụ thuộc dialect, không phải JPQL portable.
+-- This is a dialect-dependent SQL example, not portable JPQL.
 SELECT DATE_TRUNC('month', placed_at), SUM(total_amount)
 FROM sales_orders
 GROUP BY DATE_TRUNC('month', placed_at);
 ```
 
-Rồi đưa nguyên văn `DATE_TRUNC` vào JPQL. Truy vấn có thể chạy trên một provider/database nhưng **không được đặc tả JPA bảo đảm portable**.
+and copy `DATE_TRUNC` verbatim into JPQL. The query may run on one provider/database yet **is not guaranteed portable by the JPA specification**.
 
-Một ví dụ khác:
+Another example:
 
 ```sql
 SELECT ROUND(o.totalAmount, 2)
 FROM SalesOrder o
 ```
 
-Ở **Jakarta Persistence 3.1 trở lên**, `ROUND` là hàm số **được chuẩn hóa** trong JPQL. Ở các phiên bản trước, một provider có thể hỗ trợ như phần mở rộng, nhưng không được coi là bảo đảm của đặc tả cũ.
+In **Jakarta Persistence 3.1 and later**, `ROUND` is a **standardized** numeric function in JPQL. In earlier versions, a provider might support it as an extension, but it was not guaranteed by the older specification.
 
-Tương tự, biểu thức:
+Similarly, the expression:
 
 ```sql
 SELECT REPLACE(o.code, '-', '')
 FROM SalesOrder o
 ```
 
-chỉ trở thành hàm chuỗi **chuẩn JPQL từ Jakarta Persistence 3.2**. Nếu chạy trên 3.0/3.1, cú pháp này có thể được provider cụ thể chấp nhận nhưng không mang tính portable theo mức đặc tả đó.
+only became a **standard JPQL** string function in **Jakarta Persistence 3.2**. Running on 3.0/3.1, a specific provider might accept it, yet it is not portable under that specification level.
 
-**Mục tiêu của bài:** biết **hàm nào được đặc tả nào bảo đảm**, lựa chọn cách viết phù hợp với phiên bản thực tế, phân biệt phần mở rộng của provider/database với JPQL chuẩn, và biết khi nào nên đưa một phép biến đổi về Java, Criteria API, native SQL hoặc dùng `FUNCTION(...)`.
+**Lesson objective:** know **which functions are guaranteed by which specification**, choose syntax suited to your actual version, distinguish provider/database extensions from standard JPQL, and know when to move transformations to Java, the Criteria API, native SQL, or `FUNCTION(...)`.
 
 ---
 
-## 2. Ba lớp tương thích cần kiểm tra
+## 2. Three Compatibility Layers to Verify
 
-Một truy vấn chạy thành công phụ thuộc đồng thời vào ít nhất ba tầng:
+A query succeeding depends simultaneously on at least three layers:
 
 ```text
-Ứng dụng Java
+Java Application
   |
-  | JPQL / Criteria API sử dụng cú pháp và hàm nào?
+  | Which syntax and functions do JPQL / Criteria API use?
   v
-Phiên bản đặc tả JPA / Jakarta Persistence
+JPA / Jakarta Persistence Specification Version
   |
-  | Provider triển khai chuẩn + extension nào?
+  | Which standard features + extensions does the provider implement?
   v
 Provider: Hibernate / EclipseLink / ...
   |
-  | SQL dialect chuyển đổi sang biểu thức DB nào?
+  | Which DB expressions does the SQL dialect translate to?
   v
 Database: PostgreSQL / MySQL / Oracle / H2 / ...
 ```
 
-Không nên đánh đồng:
+Do not conflate:
 
-1. **Đặc tả**: quy định phần ngôn ngữ và API portable tối thiểu.
-2. **Provider**: trình phân tích JPQL/Criteria, dịch AST sang SQL và có thể hỗ trợ nhiều hàm mở rộng.
-3. **Database/dialect**: nơi thực thi SQL cuối cùng, có quy tắc kiểu dữ liệu, collation, timezone, rounding và index riêng.
+1. **Specification**: defines the minimum portable language and API contract.
+2. **Provider**: parses JPQL/Criteria, translates ASTs to SQL, and may support extra extension functions.
+3. **Database/dialect**: executes the final SQL, with its own data type rules, collation, timezones, rounding, and index behavior.
 
-Một ví dụ quan trọng: provider hiện đại có thể hỗ trợ `ROUND` dù dự án vẫn khai báo persistence API cũ. Điều đó **không biến `ROUND` thành hàm chuẩn của phiên bản JPA cũ**.
+An important example: a modern provider might support `ROUND` even if the project declares an older persistence API. That **does not turn `ROUND` into a standard function of the older JPA version**.
 
-Ngược lại, chỉ thêm dependency `jakarta.persistence-api:3.2` không bảo đảm provider thực sự triển khai toàn bộ JPQL 3.2 hoặc dialect database hỗ trợ biểu thức cần thiết.
+Conversely, merely adding the `jakarta.persistence-api:3.2` dependency does not guarantee your provider implements all of JPQL 3.2 or that your database dialect supports the required expression.
 
-### 2.1. Phiên bản API và phiên bản provider phải tương thích
+### 2.1. API Version and Provider Version Must Be Compatible
 
-Có ba câu hỏi riêng:
+Three separate questions:
 
-- Dự án biên dịch theo **API nào**: `javax.persistence` hay `jakarta.persistence`, bản 3.0, 3.1, 3.2?
-- Provider đang dùng **phiên bản nào**, có công bố hỗ trợ mức đặc tả đó không?
-- Database/dialect có thực thi và trả về kiểu dữ liệu như mong đợi không?
+- Which **API** does the project compile against: `javax.persistence` or `jakarta.persistence`, version 3.0, 3.1, or 3.2?
+- Which **provider version** is running, and does it declare support for that specification level?
+- Does the **database/dialect** execute it and return the expected data types?
 
-Tài liệu của provider có thể mô tả **HQL** hoặc một query language mở rộng, không phải tất cả tính năng đó đều thuộc JPQL chuẩn. Một mẫu HQL chạy trên Hibernate **không tự là JPQL portable** trên EclipseLink.
+Provider documentation may describe **HQL** or an extended query language; not all such features belong to standard JPQL. An HQL pattern running on Hibernate **is not automatically portable JPQL** on EclipseLink.
 
-## 3. Các mốc phiên bản cần nhớ
+## 3. Key Specification Milestones to Remember
 
-| Phiên bản | Đặc điểm liên quan hàm chuỗi/số/ngày giờ | Quy tắc chọn |
+| Version | Characteristics for String/Numeric/Date-Time Functions | Selection Rule |
 |---|---|---|
-| **JPA 2.2** (`javax.persistence`) | Có bộ hàm chuỗi/số/ngày giờ cổ điển: `CONCAT`, `SUBSTRING`, `TRIM`, `LOWER`, `UPPER`, `LENGTH`, `LOCATE`, `ABS`, `SQRT`, `MOD`, `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP`; cùng `FUNCTION` cho DB functions. | Dùng bộ cơ bản khi cần chạy trên nền legacy. |
-| **Jakarta Persistence 3.0** (`jakarta.persistence`) | Chủ yếu chuyển namespace từ `javax.persistence` sang `jakarta.persistence`; nhóm hàm JPQL nền tảng về cơ bản kế thừa JPA 2.2. | **Không mặc định** có mọi hàm mới của 3.1 chỉ vì đã chuyển sang `jakarta`. |
-| **Jakarta Persistence 3.1** | Bổ sung `CEILING`, `EXP`, `FLOOR`, `LN`, `POWER`, `ROUND`, `SIGN`; `LOCAL DATE`, `LOCAL TIME`, `LOCAL DATETIME`; `EXTRACT`. Criteria API có các phương thức tương ứng cho nhóm số và local date/time. | Có thể chọn thêm nhóm hàm toán học và thời gian mới như **hàm chuẩn**. |
-| **Jakarta Persistence 3.2** | Bổ sung `REPLACE`, `LEFT`, `RIGHT`, toán tử nối chuỗi `||`, `CAST`; Criteria API mở rộng tương ứng, bổ sung `extract(...)` và một số overload. | Có thêm lựa chọn chuẩn cho xử lý chuỗi và chuyển kiểu; vẫn phải xét dialect/type semantics. |
-| **Jakarta Persistence 4.0 đang phát triển** | Có bản dự thảo/milestone, nhưng chưa nên dùng cú pháp từ draft như một cam kết tương thích của bản phát hành ổn định. | Tách rõ chuẩn **đã phát hành** với bản phát triển khi lập chính sách portable. |
+| **JPA 2.2** (`javax.persistence`) | Classic string/numeric/date-time set: `CONCAT`, `SUBSTRING`, `TRIM`, `LOWER`, `UPPER`, `LENGTH`, `LOCATE`, `ABS`, `SQRT`, `MOD`, `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP`; plus `FUNCTION` for DB functions. | Use the basic set when targeting legacy stacks. |
+| **Jakarta Persistence 3.0** (`jakarta.persistence`) | Primarily shifts namespace from `javax.persistence` to `jakarta.persistence`; foundational JPQL functions largely inherit JPA 2.2. | **Do not assume** all new 3.1 functions exist just because you moved to `jakarta`. |
+| **Jakarta Persistence 3.1** | Adds `CEILING`, `EXP`, `FLOOR`, `LN`, `POWER`, `ROUND`, `SIGN`; `LOCAL DATE`, `LOCAL TIME`, `LOCAL DATETIME`; `EXTRACT`. Criteria API adds matching methods for math and local date/time. | Can adopt the new math and time functions as **standard functions**. |
+| **Jakarta Persistence 3.2** | Adds `REPLACE`, `LEFT`, `RIGHT`, string concatenation operator `||`, `CAST`; Criteria API expands correspondingly, adding `extract(...)` and several overloads. | Gains standard choices for string manipulation and casting; still verify dialect/type semantics. |
+| **Jakarta Persistence 4.0 (in development)** | Drafts/milestones exist, yet syntax from drafts should not be relied on as a stable-release compatibility commitment. | Clearly separate **released** standards from in-development drafts when setting portability policy. |
 
-Tính tới **tháng 11/2026**, phiên bản **3.2** là một mốc chuẩn đã phát hành phù hợp để so sánh các hàm trong bài; phiên bản 4.0 còn có tài liệu phát triển. Khi dự án nâng cấp, phải dựa vào bản API/provider được triển khai thực tế chứ không suy luận theo “phiên bản mới nhất trên web”.
+As of **November 2026**, **3.2** is a released standard milestone suited for comparing functions in this lesson; version 4.0 has development documentation. When upgrading projects, base choices on the actually deployed API/provider versions rather than inferring from "the newest version online".
 
-### 3.1. Ma trận chọn nhanh
+### 3.1. Quick Selection Matrix
 
-Ký hiệu:
+Legend:
 
-- **Có** = thuộc tập hàm/toán tử chuẩn trong phiên bản đó.
-- **Chưa** = không được phiên bản đó bảo đảm; provider extension có thể hỗ trợ.
-- **Có từ 3.1/3.2** = có trong những phiên bản từ mốc ghi chú trở đi.
+- **Yes** = belongs to the standard function/operator set in that version.
+- **No** = not guaranteed by that version; provider extensions may support it.
+- **Yes from 3.1/3.2** = present from the noted milestone onward.
 
-| Hàm/biểu thức JPQL | JPA 2.2 | Jakarta 3.0 | Jakarta 3.1 | Jakarta 3.2 |
+| JPQL Function/Expression | JPA 2.2 | Jakarta 3.0 | Jakarta 3.1 | Jakarta 3.2 |
 |---|:---:|:---:|:---:|:---:|
-| `CONCAT`, `SUBSTRING`, `TRIM`, `LOWER`, `UPPER` | Có | Có | Có | Có |
-| `LENGTH`, `LOCATE` | Có | Có | Có | Có |
-| `ABS`, `SQRT`, `MOD` | Có | Có | Có | Có |
-| `SIZE`, `INDEX` | Có | Có | Có | Có |
-| `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` | Có | Có | Có | Có |
-| `FUNCTION('db_function', ...)` | Có | Có | Có | Có |
-| `CEILING`, `FLOOR`, `ROUND` | Chưa | Chưa | Có | Có |
-| `POWER`, `EXP`, `LN`, `SIGN` | Chưa | Chưa | Có | Có |
-| `LOCAL DATE`, `LOCAL TIME`, `LOCAL DATETIME` | Chưa | Chưa | Có | Có |
-| `EXTRACT(... FROM ...)` | Chưa | Chưa | Có | Có |
-| `REPLACE`, `LEFT`, `RIGHT` | Chưa | Chưa | Chưa | Có |
-| Toán tử chuỗi `||` | Chưa | Chưa | Chưa | Có |
-| `CAST(... AS STRING/INTEGER/LONG/FLOAT/DOUBLE)` | Chưa | Chưa | Chưa | Có |
+| `CONCAT`, `SUBSTRING`, `TRIM`, `LOWER`, `UPPER` | Yes | Yes | Yes | Yes |
+| `LENGTH`, `LOCATE` | Yes | Yes | Yes | Yes |
+| `ABS`, `SQRT`, `MOD` | Yes | Yes | Yes | Yes |
+| `SIZE`, `INDEX` | Yes | Yes | Yes | Yes |
+| `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP` | Yes | Yes | Yes | Yes |
+| `FUNCTION('db_function', ...)` | Yes | Yes | Yes | Yes |
+| `CEILING`, `FLOOR`, `ROUND` | No | No | Yes | Yes |
+| `POWER`, `EXP`, `LN`, `SIGN` | No | No | Yes | Yes |
+| `LOCAL DATE`, `LOCAL TIME`, `LOCAL DATETIME` | No | No | Yes | Yes |
+| `EXTRACT(... FROM ...)` | No | No | Yes | Yes |
+| `REPLACE`, `LEFT`, `RIGHT` | No | No | No | Yes |
+| String operator `||` | No | No | No | Yes |
+| `CAST(... AS STRING/INTEGER/LONG/FLOAT/DOUBLE)` | No | No | No | Yes |
 
-**Lưu ý:** `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` là **aggregate functions** đã có từ lâu, không phải nhóm số mới chỉ xuất hiện ở 3.1. Tương tự, `CASE`, `COALESCE`, `NULLIF` giúp xây biểu thức từ nhiều giá trị nhưng không phải các hàm chuỗi mới của 3.2.
+**Note:** `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` are long-standing **aggregate functions**, not new numeric functions introduced in 3.1. Likewise, `CASE`, `COALESCE`, and `NULLIF` construct conditional value expressions rather than being new 3.2 string functions.
 
-### 3.2. Không lấy package name làm bằng chứng duy nhất
+### 3.2. Do Not Use Package Name as Sole Proof
 
-`import jakarta.persistence.EntityManager;` chỉ cho thấy ứng dụng dùng namespace Jakarta. Nó không cho biết provider đang thực thi JPQL 3.0, 3.1 hay 3.2.
+`import jakarta.persistence.EntityManager;` only shows the application uses the Jakarta namespace. It does not indicate whether the provider implements JPQL 3.0, 3.1, or 3.2.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.EntityManager;
 ```
 
-Trong dự án chỉ triển khai Jakarta Persistence 3.0, `REPLACE(...)` vẫn chưa là cú pháp chuẩn theo mức đặc tả 3.0.
+In a project implementing only Jakarta Persistence 3.0, `REPLACE(...)` is still not standard syntax at specification level 3.0.
 
 ---
 
-## 4. Entity và dữ liệu mẫu
+## 4. Sample Entity and Data
 
-Để minh họa nhất quán, dùng entity `SalesOrder` có tên khách, mã đơn, số tiền và thời gian tạo.
+For consistent illustration, use a `SalesOrder` entity with customer name, order code, amount, and creation time.
 
 ```java
 package com.example.orders;
@@ -188,7 +188,7 @@ public class SalesOrder {
     private Status status;
 
     protected SalesOrder() {
-        // Constructor không tham số dành cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public SalesOrder(
@@ -207,7 +207,7 @@ public class SalesOrder {
         if (this.code.isEmpty() || this.customerName.isEmpty()
                 || totalAmount.signum() < 0) {
             throw new IllegalArgumentException(
-                "Dữ liệu đơn hàng không hợp lệ"
+                "Invalid order data"
             );
         }
     }
@@ -238,7 +238,7 @@ public class SalesOrder {
 }
 ```
 
-Một schema SQL minh họa:
+An illustrative SQL schema:
 
 ```sql
 CREATE TABLE sales_orders (
@@ -251,22 +251,22 @@ CREATE TABLE sales_orders (
 );
 ```
 
-Bảng dữ liệu để suy luận:
+Data table for reasoning:
 
-| Mã | Tên khách | Tiền | Thời điểm đặt | Trạng thái |
+| Code | Customer Name | Amount | Placed At | Status |
 |---|---|---:|---|---|
 | `SO-2026-001` | `  An  ` | 120000.50 | 2026-10-30 09:15:00 | PAID |
 | `SO-2026-002` | `Bình` | 250000.00 | 2026-10-31 22:30:00 | PAID |
 | `SO-2026-003` | `chi` | 75000.25 | 2026-11-01 00:05:00 | DRAFT |
 | `SO-2026-004` | `Dũng` | 0.00 | 2026-11-02 14:20:00 | CANCELLED |
 
-Tên có khoảng trắng ở hàng đầu là dữ liệu để ví dụ `TRIM`; trong entity constructor ở trên có bước trim, nên nếu seed qua constructor, tên sẽ được chuẩn hóa trước khi lưu. Để test chính xác `TRIM` với khoảng trắng lưu trong DB, fixture phải cố ý tạo dữ liệu thô hoặc có migration riêng; **đừng nhầm dữ liệu minh họa trên bảng với một lời cam kết constructor sẽ giữ khoảng trắng**.
+The first row's name has spaces to illustrate `TRIM`; the entity constructor above includes a trim step, so seeding via that constructor normalizes names before saving. To test `TRIM` accurately against whitespace stored in the DB, fixtures must deliberately seed raw data or use a separate migration; **do not confuse illustrative table data with a guarantee that the constructor preserves spaces**.
 
-Tất cả JPQL dưới đây dùng `SalesOrder`, `code`, `customerName`, `totalAmount`, `placedAt`, `status` là **entity name và property name**, không dùng trực tiếp `sales_orders` hay `placed_at` trong câu JPQL.
+All JPQL below uses `SalesOrder`, `code`, `customerName`, `totalAmount`, `placedAt`, and `status` as **entity and property names**, never `sales_orders` or `placed_at` directly inside JPQL queries.
 
-## 5. Nhóm hàm chuỗi cơ bản: portable từ JPA 2.2
+## 5. Basic String Functions: Portable Since JPA 2.2
 
-### 5.1. `LOWER` và `UPPER`
+### 5.1. `LOWER` and `UPPER`
 
 ```sql
 SELECT o
@@ -289,13 +289,13 @@ List<SalesOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-`LOWER` và `UPPER` là chuẩn lâu đời. Chúng chuyển kiểu chữ theo ngữ nghĩa collation/locale của database, không phải luôn có kết quả hoàn toàn giống `String.toLowerCase(Locale.ROOT)` trong Java.
+`LOWER` and `UPPER` are long-standing standards. They convert case according to database collation/locale semantics, which does not always match `String.toLowerCase(Locale.ROOT)` in Java identically.
 
-Nếu ứng dụng có yêu cầu tìm kiếm không dấu, chuẩn hóa Unicode đặc biệt hoặc ngôn ngữ có quy tắc case folding phức tạp, chỉ dùng `LOWER` không phải giải pháp bảo đảm mọi so sánh đều thống nhất.
+If the application requires accent-insensitive search, special Unicode normalization, or languages with complex case-folding rules, `LOWER` alone is not a guarantee of uniform matching.
 
 ### 5.2. `TRIM`
 
-Các cú pháp điển hình:
+Typical syntaxes:
 
 ```sql
 SELECT TRIM(o.customerName)
@@ -317,14 +317,14 @@ SELECT TRIM(TRAILING FROM o.customerName)
 FROM SalesOrder o
 ```
 
-Khi không khai báo ký tự trim, mặc định là dấu cách; nếu không chỉ định `LEADING`/`TRAILING`, mặc định `BOTH`. Cũng có thể chỉ định **một ký tự** cần loại bỏ theo cú pháp chuẩn:
+When no trim character is specified, space is the default; if `LEADING`/`TRAILING` is omitted, `BOTH` is default. You can also specify **one character** to strip using standard syntax:
 
 ```sql
 SELECT TRIM(BOTH '-' FROM o.code)
 FROM SalesOrder o
 ```
 
-`TRIM` loại ký tự ở **đầu/cuối**; nó không thay mọi dấu gạch ngang nằm giữa chuỗi. Nếu muốn thay tất cả dấu gạch ngang, `REPLACE` là lựa chọn chuẩn từ 3.2.
+`TRIM` removes characters from **the start/end**; it does not remove hyphens in the middle of a string. To replace all hyphens, `REPLACE` is the standard choice from 3.2.
 
 ### 5.3. `CONCAT`
 
@@ -333,25 +333,25 @@ SELECT CONCAT(o.code, ' - ', o.customerName)
 FROM SalesOrder o
 ```
 
-`CONCAT` hỗ trợ nối các string expressions. Cú pháp chuẩn ở các đặc tả sau cho phép từ hai đối số; khi hỗ trợ đúng mốc chuẩn, có thể dùng nhiều đối số như ví dụ trên.
+`CONCAT` concatenates string expressions. Standard syntax in later specifications allows two or more arguments; when supported at the target specification level, multiple arguments work as shown above.
 
-Đối với nền legacy có provider hạn chế hoặc nếu muốn đơn giản hóa:
+For legacy stacks with restricted providers or simplicity:
 
 ```sql
 SELECT CONCAT(CONCAT(o.code, ' - '), o.customerName)
 FROM SalesOrder o
 ```
 
-Đây là cách ghép lồng nhau chỉ với hai đối số mỗi lần.
+This nests concatenation using only two arguments at a time.
 
-Nếu một đối số có thể `NULL`, đừng giả định mọi database đều nối null thành chuỗi rỗng. Muốn thể hiện rõ giá trị thay thế:
+If an argument can be `NULL`, do not assume every database concatenates null as an empty string. To state fallback values explicitly:
 
 ```sql
 SELECT CONCAT(o.code, COALESCE(o.customerName, ''))
 FROM SalesOrder o
 ```
 
-`COALESCE` chọn giá trị không-null đầu tiên, nhưng còn phải xét các quy tắc null/kiểu dữ liệu của hệ quản trị.
+`COALESCE` selects the first non-null expression, though DBMS null/type rules still apply.
 
 ### 5.4. `SUBSTRING`
 
@@ -360,35 +360,35 @@ SELECT SUBSTRING(o.code, 1, 2)
 FROM SalesOrder o
 ```
 
-Với `code = 'SO-2026-001'`, kết quả là `SO`.
+With `code = 'SO-2026-001'`, the result is `SO`.
 
-Cú pháp:
+Syntax:
 
 ```text
-SUBSTRING(chuoi, vi_tri_bat_dau [, so_ky_tu])
+SUBSTRING(string, start_position [, length])
 ```
 
-- **Vị trí đầu tiên là 1**, không phải 0 như Java `String.substring`.
-- Tham số thứ ba là **độ dài**, không phải endIndex.
-- Tham số độ dài có thể bỏ qua ở cú pháp chuẩn hiện hành; khi đó lấy từ vị trí bắt đầu đến cuối chuỗi.
+- **The first position is 1**, not 0 as in Java's `String.substring`.
+- The third parameter is **length**, not endIndex.
+- The length parameter can be omitted in current standard syntax, taking characters from start_position to the end of the string.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT SUBSTRING(o.code, 4, 4)
 FROM SalesOrder o
 ```
 
-Với `SO-2026-001`, bắt đầu từ vị trí 4 và lấy 4 ký tự cho ra `2026`.
+With `SO-2026-001`, starting at position 4 and taking 4 characters yields `2026`.
 
-**Lỗi quen thuộc:**
+**Familiar mistake:**
 
 ```sql
--- Sai ý định nếu muốn bốn ký tự từ vị trí 4:
+-- Wrong intent if wanting four characters starting at position 4:
 SUBSTRING(o.code, 4, 8)
 ```
 
-Tham số `8` không có nghĩa “đến vị trí 8”, mà là “lấy 8 ký tự”.
+Parameter `8` does not mean "up to position 8"; it means "take 8 characters".
 
 ### 5.5. `LENGTH`
 
@@ -398,33 +398,33 @@ FROM SalesOrder o
 WHERE LENGTH(o.code) > 10
 ```
 
-`LENGTH` trả số ký tự của một chuỗi, về mặt query type là số nguyên. Không nên đồng nhất độ dài ký tự với số byte UTF-8: một ký tự Unicode có thể chiếm nhiều byte.
+`LENGTH` returns the character count of a string as an integer query type. Do not equate character length with UTF-8 byte count: a single Unicode character can occupy multiple bytes.
 
-### 5.6. `LOCATE`: thứ tự đối số dễ bị đảo
+### 5.6. `LOCATE`: Easily Swapped Argument Order
 
-Cú pháp JPQL:
+JPQL syntax:
 
 ```text
-LOCATE(chuoi_can_tim, chuoi_nguon [, vi_tri_bat_dau])
+LOCATE(search_string, source_string [, start_position])
 ```
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT LOCATE('-', o.code)
 FROM SalesOrder o
 ```
 
-Với `SO-2026-001`, dấu gạch ngang đầu tiên ở **vị trí 3**, nên giá trị là 3.
+With `SO-2026-001`, the first hyphen is at **position 3**, so the value is 3.
 
-Đặc biệt:
+Specifically:
 
-- `LOCATE` **trả 0 nếu không tìm thấy**.
-- Vị trí bắt đầu mặc định là **1**.
-- Thứ tự là **needle trước, haystack sau** trong JPQL.
-- Cách đặt tham số khác với một số biến thể API Criteria hoặc các hàm SQL provider-specific.
+- `LOCATE` **returns 0 if not found**.
+- Default start position is **1**.
+- Order is **needle first, haystack second** in JPQL.
+- Parameter order differs from some Criteria API methods or provider-specific SQL functions.
 
-Ví dụ lọc mã có chứa dấu gạch ngang:
+Example filtering codes containing a hyphen:
 
 ```sql
 SELECT o
@@ -432,9 +432,9 @@ FROM SalesOrder o
 WHERE LOCATE('-', o.code) > 0
 ```
 
-Nếu chỉ muốn so khớp mẫu tiền tố/hậu tố, `LIKE` có thể dễ hiểu hơn; nếu muốn so chuỗi thông thường, dùng `=` hoặc `LOWER` theo yêu cầu.
+If you only need prefix/suffix pattern matching, `LIKE` can be easier to read; for plain equality, use `=` or `LOWER` as required.
 
-### 5.7. `LIKE` không phải hàm nhưng rất hay đi kèm xử lý chuỗi
+### 5.7. `LIKE` Is Not a Function, Yet Frequently Accompanies String Processing
 
 ```sql
 SELECT o
@@ -446,18 +446,18 @@ WHERE LOWER(o.customerName) LIKE :pattern
 .setParameter("pattern", "%an%")
 ```
 
-Lưu ý:
+Notes:
 
-- `%` đại diện chuỗi ký tự bất kỳ.
-- `_` đại diện một ký tự.
-- Nếu input người dùng được dùng như **literal search**, cần escape wildcard thay vì vô tình biến input thành pattern.
-- Tham số hóa query giúp tránh chèn cấu trúc JPQL từ dữ liệu người dùng; không tự nối query string bằng input không tin cậy.
+- `%` matches any sequence of characters.
+- `_` matches any single character.
+- If user input is used as a **literal search**, escape wildcards rather than accidentally turning input into a pattern.
+- Parameterizing queries avoids injecting JPQL syntax from user data; never concatenate untrusted input into query strings.
 
-Đừng dùng `FUNCTION('lower', ...)` nếu `LOWER` chuẩn đã đáp ứng yêu cầu.
+Do not use `FUNCTION('lower', ...)` when standard `LOWER` already meets the need.
 
-## 6. Hàm chuỗi mới ở Jakarta Persistence 3.2
+## 6. New String Functions in Jakarta Persistence 3.2
 
-Jakarta Persistence 3.2 bổ sung những hàm vốn quen thuộc trong nhiều SQL dialect nhưng **trước đó không thuộc JPQL core portable**.
+Jakarta Persistence 3.2 added functions already familiar across many SQL dialects that **previously were not part of portable core JPQL**.
 
 ### 6.1. `REPLACE`
 
@@ -466,17 +466,17 @@ SELECT REPLACE(o.code, '-', '')
 FROM SalesOrder o
 ```
 
-Với `SO-2026-001` → `SO2026001`.
+With `SO-2026-001` → `SO2026001`.
 
-Ba đối số:
+Three arguments:
 
 ```text
-REPLACE(chuoi_nguon, chuoi_can_thay, chuoi_thay_the)
+REPLACE(source_string, search_string, replacement_string)
 ```
 
-Nó thay **mọi lần xuất hiện** của chuỗi cần thay theo ngữ nghĩa được xác định; không giống `TRIM` chỉ xử lý hai đầu.
+It replaces **all occurrences** of the search string per defined semantics, unlike `TRIM` which only affects both ends.
 
-Ứng dụng:
+Usage:
 
 ```sql
 SELECT o
@@ -484,9 +484,9 @@ FROM SalesOrder o
 WHERE REPLACE(o.code, '-', '') = :normalizedCode
 ```
 
-Tuy nhiên, lọc bằng hàm trên cột có thể khiến index thường trên `order_code` không được khai thác tối ưu. Nếu mã chuẩn hóa được dùng tìm kiếm nhiều lần, cân nhắc lưu một `normalizedCode` riêng với unique/index phù hợp.
+However, filtering with a function over a column can prevent an ordinary index on `order_code` from being used effectively. If normalized codes are searched frequently, consider storing a separate `normalizedCode` column with an appropriate unique constraint/index.
 
-### 6.2. `LEFT` và `RIGHT`
+### 6.2. `LEFT` and `RIGHT`
 
 ```sql
 SELECT LEFT(o.code, 2)
@@ -498,14 +498,14 @@ SELECT RIGHT(o.code, 3)
 FROM SalesOrder o
 ```
 
-Với `SO-2026-001`:
+With `SO-2026-001`:
 
 - `LEFT(..., 2)` → `SO`.
 - `RIGHT(..., 3)` → `001`.
 
-Trước 3.2, lấy tiền tố có thể viết bằng `SUBSTRING(o.code, 1, 2)`. Lấy hậu tố portable khó đọc hơn nếu không có `RIGHT`, nhưng có thể kết hợp `LENGTH` với `SUBSTRING` nếu yêu cầu và vị trí hợp lệ.
+Before 3.2, extracting a prefix could be written with `SUBSTRING(o.code, 1, 2)`. Extracting a suffix portably without `RIGHT` was harder to read, though `LENGTH` and `SUBSTRING` could be combined when valid positions were ensured.
 
-Ví dụ ý tưởng hậu tố dài ba ký tự ở nền cũ:
+Conceptual three-character suffix on older stacks:
 
 ```sql
 SELECT SUBSTRING(o.code, LENGTH(o.code) - 2, 3)
@@ -513,87 +513,87 @@ FROM SalesOrder o
 WHERE LENGTH(o.code) >= 3
 ```
 
-Cần điều kiện `LENGTH >= 3` để tránh vị trí bắt đầu không hợp lệ với chuỗi ngắn. Khi 3.2 đã được hỗ trợ, `RIGHT` diễn đạt ý định trực tiếp hơn.
+The `LENGTH >= 3` guard prevents invalid start positions on short strings. When 3.2 is supported, `RIGHT` expresses intent directly.
 
-### 6.3. Toán tử nối chuỗi `||`
+### 6.3. String Concatenation Operator `||`
 
-Từ 3.2, JPQL chuẩn có toán tử nối chuỗi:
+Starting in 3.2, standard JPQL includes the string concatenation operator:
 
 ```sql
 SELECT o.code || ' - ' || o.customerName
 FROM SalesOrder o
 ```
 
-Trong các phiên bản cũ, dùng `CONCAT`:
+In older versions, use `CONCAT`:
 
 ```sql
 SELECT CONCAT(o.code, ' - ', o.customerName)
 FROM SalesOrder o
 ```
 
-**Không lấy việc database có `||` làm bằng chứng JPQL 3.0 hỗ trợ.** Provider có thể nhận cú pháp extension, nhưng khi viết query cần portable giữa provider hoặc phù hợp mức đặc tả cũ, `CONCAT` là lựa chọn an toàn.
+**Do not treat the database supporting `||` as proof that JPQL 3.0 supports it.** A provider may accept it as an extension, yet when writing queries that must be portable across providers or adhere to older specifications, `CONCAT` is the safe choice.
 
 ### 6.4. `CAST`
 
-Jakarta Persistence 3.2 chuẩn hóa những phép cast nhất định:
+Jakarta Persistence 3.2 standardizes certain cast operations:
 
 ```sql
 SELECT CAST(o.id AS STRING)
 FROM SalesOrder o
 ```
 
-Trả kết quả biểu thức kiểu `String`.
+Returns an expression of type `String`.
 
-Ví dụ database có cột chuỗi chứa mã số ASCII hợp lệ:
+Suppose a database has a string column containing valid ASCII numeric codes:
 
 ```sql
 SELECT CAST(o.externalNumericCode AS LONG)
 FROM SalesOrder o
 ```
 
-Đây là ví dụ **giả định entity có thuộc tính `externalNumericCode` kiểu String**, không phải thuộc tính của `SalesOrder` mẫu ở phần 4.
+This example **assumes the entity has a String attribute `externalNumericCode`**, which is not part of the sample `SalesOrder` in section 4.
 
-Các kiểu cast tối thiểu mà 3.2 yêu cầu provider chấp nhận gồm:
+The minimum cast targets required by 3.2 from providers include:
 
-| Từ → sang | Cú pháp |
+| From → To | Syntax |
 |---|---|
-| Một scalar expression → String | `CAST(expression AS STRING)` |
+| Scalar expression → String | `CAST(expression AS STRING)` |
 | String expression → Integer | `CAST(expression AS INTEGER)` |
 | String expression → Long | `CAST(expression AS LONG)` |
 | String expression → Float | `CAST(expression AS FLOAT)` |
 | String expression → Double | `CAST(expression AS DOUBLE)` |
 
-Không tự suy ra rằng 3.2 chuẩn hóa **mọi** SQL cast như `CAST(... AS DECIMAL(18,2))` hoặc `CAST(... AS DATE)`. Một số provider/dialect có extension nhưng mức chuẩn tối thiểu không bao gồm tất cả kiểu đích SQL tùy ý.
+Do not infer that 3.2 standardizes **every** SQL cast such as `CAST(... AS DECIMAL(18,2))` or `CAST(... AS DATE)`. Some providers/dialects offer extensions, yet the minimum standard does not cover arbitrary SQL target types.
 
-**Chú ý dữ liệu bẩn:** nếu nguồn chuỗi chứa `'N/A'` mà cast sang số, database có thể báo lỗi hoặc có semantics riêng. Nếu đã biết field thực sự là số, nên **ánh xạ nó thành numeric Java type ngay từ đầu** thay vì cast chuỗi ở mọi query.
+**Beware dirty data:** if a string source holds `'N/A'` and is cast to a number, the database can fail or apply dialect-specific semantics. If you already know a field is numeric, **map it as a numeric Java type from the start** rather than casting strings in every query.
 
-## 7. Nhóm hàm số cơ bản: từ JPA 2.2
+## 7. Basic Numeric Functions: Since JPA 2.2
 
-### 7.1. `ABS`: trị tuyệt đối
+### 7.1. `ABS`: Absolute Value
 
 ```sql
 SELECT ABS(o.totalAmount - :expected)
 FROM SalesOrder o
 ```
 
-Ứng dụng: lấy độ chênh lệch tuyệt đối giữa số tiền thực tế và số tiền mục tiêu.
+Usage: obtain the absolute difference between actual and expected amounts.
 
-Nếu `totalAmount = 120000.50` và `expected = 120000.00`, chênh lệch là `0.50`.
+If `totalAmount = 120000.50` and `expected = 120000.00`, the difference is `0.50`.
 
-`ABS` có trong tập hàm số chuẩn từ các phiên bản JPA trước 3.1.
+`ABS` has been in the standard numeric function set since JPA versions prior to 3.1.
 
-### 7.2. `SQRT`: căn bậc hai
+### 7.2. `SQRT`: Square Root
 
 ```sql
 SELECT SQRT(o.someMetric)
 FROM SalesOrder o
 ```
 
-Ví dụ giả định entity có `someMetric` là giá trị số không âm. `SQRT` trả kết quả kiểu số thực phù hợp theo đặc tả.
+The example assumes the entity has a non-negative numeric `someMetric`. `SQRT` returns a floating-point result per specification.
 
-Không áp dụng căn bậc hai cho số âm rồi giả định mọi database sẽ trả cùng giá trị; với biểu thức ngoài miền hợp lệ, hành vi/error tùy database.
+Do not apply square root to negative numbers assuming every database returns the same value; out-of-domain behavior/errors vary by database.
 
-### 7.3. `MOD`: phép chia lấy dư số nguyên
+### 7.3. `MOD`: Integer Modulo Remainder
 
 ```sql
 SELECT o
@@ -601,13 +601,13 @@ FROM SalesOrder o
 WHERE MOD(o.id, 2) = 0
 ```
 
-Ví dụ chọn các đơn có ID chẵn để minh họa cú pháp. `MOD` nhận hai **integer arguments** theo đặc tả; không dùng trực tiếp để tính phần lẻ của `BigDecimal`.
+Example selecting even-ID orders to illustrate syntax. `MOD` accepts two **integer arguments** per the spec; do not use it directly to compute fractional parts of `BigDecimal`.
 
-Phép chia lấy dư với số âm hoặc chia cho 0 có thể chịu semantics/error của database; không nên dùng `MOD` để định nghĩa những quy tắc số học ngoài miền thông thường mà chưa kiểm thử.
+Modulo with negative numbers or division by 0 may depend on database semantics/errors; avoid using `MOD` for arithmetic rules outside standard integer domains without testing.
 
-### 7.4. Toán tử số học
+### 7.4. Arithmetic Operators
 
-Các toán tử số học có thể dùng ngay trong JPQL:
+Arithmetic operators can be used directly in JPQL:
 
 ```sql
 SELECT o.totalAmount * :taxRate
@@ -620,74 +620,74 @@ FROM SalesOrder o
 WHERE o.totalAmount - :discount >= :minimum
 ```
 
-Những toán tử `+`, `-`, `*`, `/` và quy tắc numeric promotion không phải chỉ mới xuất hiện ở 3.1.
+Operators `+`, `-`, `*`, `/` and numeric promotion rules did not first appear in 3.1.
 
-Đừng nhầm các **hàm số mới** với khả năng làm số học căn bản đã có từ trước.
+Do not confuse **new numeric functions** with basic arithmetic capabilities that existed long before.
 
-## 8. Nhóm hàm số được thêm ở Jakarta Persistence 3.1
+## 8. Numeric Functions Added in Jakarta Persistence 3.1
 
-Jakarta Persistence 3.1 mở rộng bộ hàm để xử lý dữ liệu số phong phú hơn mà không phải gọi hàm riêng của database.
+Jakarta Persistence 3.1 expanded the function set for richer numeric processing without calling database-specific functions.
 
-| Hàm | Ý nghĩa | Ví dụ JPQL |
+| Function | Meaning | JPQL Example |
 |---|---|---|
-| `CEILING(x)` | Làm tròn lên đến số nguyên gần nhất theo hướng +∞. | `CEILING(o.totalAmount)` |
-| `FLOOR(x)` | Làm tròn xuống đến số nguyên gần nhất theo hướng -∞. | `FLOOR(o.totalAmount)` |
-| `ROUND(x, n)` | Làm tròn số `x` tới vị trí/thang `n`. | `ROUND(o.totalAmount, 0)` |
-| `POWER(x, y)` | Lũy thừa `x^y`. | `POWER(o.someScore, 2)` |
-| `EXP(x)` | Hàm mũ cơ số `e`. | `EXP(o.someRate)` |
-| `LN(x)` | Logarithm tự nhiên. | `LN(o.positiveMetric)` |
-| `SIGN(x)` | Dấu của số: âm, 0 hoặc dương. | `SIGN(o.totalAmount - :target)` |
+| `CEILING(x)` | Rounds up to the nearest integer toward +∞. | `CEILING(o.totalAmount)` |
+| `FLOOR(x)` | Rounds down to the nearest integer toward -∞. | `FLOOR(o.totalAmount)` |
+| `ROUND(x, n)` | Rounds number `x` to precision/scale `n`. | `ROUND(o.totalAmount, 0)` |
+| `POWER(x, y)` | Exponentiation `x^y`. | `POWER(o.someScore, 2)` |
+| `EXP(x)` | Base `e` exponential function. | `EXP(o.someRate)` |
+| `LN(x)` | Natural logarithm. | `LN(o.positiveMetric)` |
+| `SIGN(x)` | Sign of number: negative, 0, or positive. | `SIGN(o.totalAmount - :target)` |
 
-Những biểu thức `someScore`, `someRate`, `positiveMetric` là thuộc tính giả định để minh họa toán học; entity `SalesOrder` mẫu chỉ khai báo những field ở phần 4.
+`someScore`, `someRate`, and `positiveMetric` are hypothetical attributes for mathematical illustration; the sample `SalesOrder` entity only declares the fields in section 4.
 
-### 8.1. `CEILING` và `FLOOR` không phải “round gần nhất”
+### 8.1. `CEILING` and `FLOOR` Are Not "Nearest Round"
 
-Với `x = 12.3`:
+For `x = 12.3`:
 
 ```text
 CEILING(12.3) = 13
 FLOOR(12.3)   = 12
 ```
 
-Với `x = -12.3`:
+For `x = -12.3`:
 
 ```text
 CEILING(-12.3) = -12
 FLOOR(-12.3)   = -13
 ```
 
-Cách nhớ:
+Mnemonic:
 
-- `CEILING` đi về **+∞**.
-- `FLOOR` đi về **-∞**.
+- `CEILING` moves toward **+∞**.
+- `FLOOR` moves toward **-∞**.
 
-Nếu dùng để định giá, phải định nghĩa rõ rounding policy. `CEILING` không tương đương `RoundingMode.HALF_UP` trong Java.
+If used in pricing, define rounding policies clearly. `CEILING` is not equivalent to Java's `RoundingMode.HALF_UP`.
 
-### 8.2. `ROUND` có hai đối số
+### 8.2. `ROUND` Takes Two Arguments
 
 ```sql
 SELECT ROUND(o.totalAmount, 0)
 FROM SalesOrder o
 ```
 
-Đối số thứ hai là số nguyên xác định precision/scale cho phép làm tròn theo semantics hàm. Ví dụ `ROUND(120000.50, 0)` biểu diễn yêu cầu làm tròn tới đơn vị.
+The second argument is an integer specifying the precision/scale for rounding per function semantics. For instance, `ROUND(120000.50, 0)` expresses rounding to whole units.
 
-**Cẩn thận:** quy tắc xử lý đúng điểm giữa `x.5`, kiểu trả về và các khác biệt ở database/dialect cần được kiểm thử cho nghiệp vụ tài chính. Đừng tự cho rằng `ROUND` trong database luôn giống chính sách `BigDecimal.setScale(..., RoundingMode.HALF_EVEN)` trong Java.
+**Caution:** midpoint `x.5` tie-breaking rules, return types, and database/dialect differences must be tested for financial business logic. Do not assume database `ROUND` always matches Java's `BigDecimal.setScale(..., RoundingMode.HALF_EVEN)`.
 
-Nếu hệ thống tính tiền cần kết quả chính xác qua nhiều môi trường, thường phù hợp hơn khi định nghĩa thuật toán, precision, scale và rounding ở domain Java/decimal arithmetic, rồi lưu giá trị đã tính. Dùng JPQL `ROUND` cho báo cáo có thể được, nhưng phải xác định nó có là nguồn sự thật của nghiệp vụ hay không.
+If a financial system requires identical exact results across environments, it is usually better to define the algorithm, precision, scale, and rounding in Java decimal arithmetic and persist the computed value. Using JPQL `ROUND` for reports can work, but clarify whether it is the business source of truth.
 
-### 8.3. `POWER`, `EXP`, `LN` và kiểu số thực
+### 8.3. `POWER`, `EXP`, `LN`, and Floating-Point Types
 
 ```sql
 SELECT POWER(2, 3)
 FROM SalesOrder o
 ```
 
-`POWER(2,3)` cho giá trị toán học bằng 8, nhưng theo đặc tả nhóm hàm này có quy tắc kiểu kết quả khác một phép nhân integer thông thường; `POWER`, `EXP`, `LN` và `SQRT` có thể trả kiểu số thực `Double`.
+`POWER(2,3)` equals 8 mathematically, yet per the spec this group of functions has result type rules distinct from ordinary integer multiplication; `POWER`, `EXP`, `LN`, and `SQRT` can return floating-point `Double`.
 
-Với toán học độ chính xác cao, thao tác floating-point có sai số biểu diễn. Đặc biệt khi xử lý `BigDecimal`, không nên đưa phép toán lãi suất/tiền tệ quan trọng vào lũy thừa floating-point nếu nghiệp vụ cần một thuật toán decimal xác định.
+In high-precision math, floating-point operations carry representation inaccuracies. Especially when handling `BigDecimal`, avoid putting critical interest/currency calculations into floating-point exponentiation if the business requires deterministic decimal algorithms.
 
-`LN` chỉ có giá trị thực khi đối số dương. `EXP` với giá trị lớn có thể overflow. Chọn kiểu dữ liệu và điều kiện miền xác định trước khi đưa vào SQL.
+`LN` only has real values for positive arguments. `EXP` with large inputs can overflow. Enforce data types and domain checks before sending to SQL.
 
 ### 8.4. `SIGN`
 
@@ -696,13 +696,13 @@ SELECT SIGN(o.totalAmount - :target)
 FROM SalesOrder o
 ```
 
-Với `target = 100000`:
+With `target = 100000`:
 
-- Tổng nhỏ hơn mục tiêu → -1.
-- Bằng mục tiêu → 0.
-- Lớn hơn mục tiêu → 1.
+- Total less than target → -1.
+- Equal to target → 0.
+- Greater than target → 1.
 
-Có thể phân loại trực tiếp bằng `CASE WHEN` ở những phiên bản cũ:
+In older versions, this can be expressed directly using `CASE WHEN`:
 
 ```sql
 SELECT CASE
@@ -713,26 +713,26 @@ SELECT CASE
 FROM SalesOrder o
 ```
 
-Đây là một fallback portable khi chưa có `SIGN` chuẩn. Nếu `totalAmount` nullable, cần quyết định rõ cách xử lý null trước khi dùng `ELSE 0`; ví dụ entity mẫu khai báo NOT NULL.
+This is a portable fallback where standard `SIGN` is unavailable. If `totalAmount` is nullable, define null handling explicitly before relying on `ELSE 0`; the sample entity declares it NOT NULL.
 
-### 8.5. Chọn fallback khi chỉ có JPA 2.2/3.0
+### 8.5. Choosing Fallbacks When Stuck on JPA 2.2/3.0
 
-| Muốn thực hiện | Có thể thay bằng cách nào ở mức cũ? | Đánh đổi |
+| Desired Operation | How to Replace on Older Stacks? | Trade-offs |
 |---|---|---|
-| `CEILING`/`FLOOR` | Tính ở Java khi dữ liệu nhỏ/không cần lọc DB; hoặc DB function có chủ đích. | Không thay được đơn giản bằng cast integer trong mọi trường hợp, nhất là số âm. |
-| `SIGN` | `CASE WHEN x < 0 THEN -1 WHEN x > 0 THEN 1 ELSE 0 END`. | Dài hơn nhưng dễ hiểu/portable. |
-| `ROUND` | Xử lý decimal ở Java hoặc `FUNCTION('round', ...)` nếu DB hỗ trợ. | Cần xác nhận rounding semantics. |
-| `POWER`/`EXP`/`LN` | Tính ở Java hoặc DB-specific function. | Chi phí truyền dữ liệu hoặc khóa vào dialect. |
+| `CEILING`/`FLOOR` | Compute in Java when data is small / DB filtering unneeded; or intentional DB function. | Cannot simply substitute integer cast in all cases, especially negative numbers. |
+| `SIGN` | `CASE WHEN x < 0 THEN -1 WHEN x > 0 THEN 1 ELSE 0 END`. | Longer, yet readable and portable. |
+| `ROUND` | Process decimal in Java or `FUNCTION('round', ...)` if DB supports it. | Must verify rounding semantics. |
+| `POWER`/`EXP`/`LN` | Compute in Java or DB-specific function. | Data transfer overhead or dialect lock-in. |
 
-Không nên tự “mô phỏng” một hàm số bằng biểu thức sai toán học chỉ để tránh nâng phiên bản. Ví dụ lấy phần nguyên không tự đồng nghĩa với `FLOOR` cho số âm.
+Do not "simulate" a math function using mathematically incorrect expressions merely to avoid upgrading versions. For example, truncation to integer is not equivalent to `FLOOR` for negative numbers.
 
-## 9. `SIZE` và `INDEX`: số học liên quan collection
+## 9. `SIZE` and `INDEX`: Collection-Related Functions
 
-Ngoài hàm số xử lý thuộc tính numeric, JPQL có hai hàm liên quan collection/ordered list:
+Besides numeric attribute functions, JPQL has two functions relating to collections/ordered lists:
 
 ### 9.1. `SIZE`
 
-Giả sử `Customer` có:
+Suppose `Customer` has:
 
 ```java
 @OneToMany(mappedBy = "customer")
@@ -745,20 +745,20 @@ FROM Customer c
 WHERE SIZE(c.orders) > 3
 ```
 
-`SIZE` trả số phần tử trong collection association. Nếu collection rỗng, giá trị là 0 theo đặc tả.
+`SIZE` returns the element count in a collection association. If the collection is empty, its value is 0 per the spec.
 
-Đừng nhầm `SIZE(c.orders)` với `LENGTH(c.name)`:
+Do not confuse `SIZE(c.orders)` with `LENGTH(c.name)`:
 
-- `SIZE` đo **collection**.
-- `LENGTH` đo **chuỗi**.
+- `SIZE` measures a **collection**.
+- `LENGTH` measures a **string**.
 
-Hiệu năng của `SIZE` có thể được provider thực thi bằng subquery/count hoặc cách khác. Nếu query report lớn, so sánh execution plan với `JOIN + GROUP BY`/`EXISTS` theo nhu cầu.
+`SIZE` may be implemented by providers via subqueries/counts or other forms. For heavy reporting queries, compare execution plans against `JOIN + GROUP BY`/`EXISTS` as needed.
 
 ### 9.2. `INDEX`
 
-`INDEX` dùng với identification variable của một **ordered list có `@OrderColumn`**.
+`INDEX` is used on the identification variable of an **ordered list with `@OrderColumn`**.
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(mappedBy = "course")
@@ -774,36 +774,36 @@ FROM Course c JOIN c.waitlist s
 WHERE INDEX(s) = 0
 ```
 
-Giá trị index thường bắt đầu từ 0 theo semantics của order column. `INDEX` không phải hàm lấy ký tự thứ N của chuỗi và không nên dùng với một `List` không có order column chỉ vì Java collection có index.
+Index values typically start at 0 per order column semantics. `INDEX` is not a function to get the Nth character of a string, and should not be used on a `List` lacking an order column merely because Java collections are indexed.
 
-## 10. Null, `COALESCE`, `NULLIF` và `CASE` khi gọi hàm
+## 10. Null, `COALESCE`, `NULLIF`, and `CASE` When Calling Functions
 
-Các biểu thức JPQL áp dụng quy tắc null. Nếu đối số hàm là null/unknown, kết quả thường không có giá trị thông thường như khi truyền chuỗi/số hợp lệ.
+JPQL expressions apply null rules. If a function argument is null/unknown, the result usually does not behave like passing a valid string/number.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT LOWER(o.customerName)
 FROM SalesOrder o
 ```
 
-Nếu field nullable và bằng `null`, không nên mong `LOWER` trả `''`. Ở entity demo field có `nullable = false`, nhưng ở hệ thống thực có thể có dữ liệu legacy hoặc mapping khác.
+If the field were nullable and `null`, do not expect `LOWER` to return `''`. Our demo entity specifies `nullable = false`, though real systems may have legacy data or different mappings.
 
-Một số lựa chọn:
+Some options:
 
 ```sql
 SELECT LOWER(COALESCE(o.customerName, ''))
 FROM SalesOrder o
 ```
 
-`COALESCE` trả biểu thức không-null đầu tiên.
+`COALESCE` returns the first non-null expression.
 
 ```sql
 SELECT NULLIF(o.code, '')
 FROM SalesOrder o
 ```
 
-`NULLIF` trả null nếu hai biểu thức bằng nhau.
+`NULLIF` returns null if both expressions are equal.
 
 ```sql
 SELECT CASE
@@ -813,16 +813,16 @@ SELECT CASE
 FROM SalesOrder o
 ```
 
-Với `CASE`, xác định kiểu kết quả nhất quán. Không nên trộn bừa `String`, `Double` và `BigDecimal` trong các nhánh khi constructor DTO yêu cầu một kiểu cụ thể.
+With `CASE`, ensure consistent result types. Do not mix `String`, `Double`, and `BigDecimal` across branches when a DTO constructor expects a specific type.
 
-### 10.1. `COUNT` và `SUM` không có cùng null behavior
+### 10.1. `COUNT` and `SUM` Do Not Share the Same Null Behavior
 
-Giả sử một nhóm không có giá trị số phù hợp:
+Suppose a group has no matching numeric values:
 
-- `COUNT(expression)` cho số lượng, có thể là 0.
-- `SUM(expression)` có thể trả null khi không có giá trị để cộng.
+- `COUNT(expression)` returns count, which can be 0.
+- `SUM(expression)` can return null when there are no values to sum.
 
-Để hiển thị 0:
+To display 0:
 
 ```sql
 SELECT COALESCE(SUM(o.totalAmount), 0)
@@ -830,13 +830,13 @@ FROM SalesOrder o
 WHERE o.status = :status
 ```
 
-Nếu kết quả kỳ vọng là `BigDecimal`, cần kiểm tra type inference/constructor DTO khi dùng literal `0`. Có thể map null về `BigDecimal.ZERO` tại tầng Java để tránh phụ thuộc subtle type promotion giữa provider.
+If the expected result is `BigDecimal`, check type inference/DTO constructors when using literal `0`. Mapping null to `BigDecimal.ZERO` in Java avoids relying on subtle provider type promotions.
 
 ---
 
-## 11. Hàm ngày giờ cổ điển: `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP`
+## 11. Classic Date/Time Functions: `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP`
 
-Trong JPA 2.2/3.0, JPQL có bộ ba:
+In JPA 2.2/3.0, JPQL provides the trio:
 
 ```sql
 SELECT CURRENT_DATE
@@ -853,19 +853,19 @@ SELECT CURRENT_TIMESTAMP
 FROM SalesOrder o
 ```
 
-Các hàm này lấy ngày/giờ hiện tại theo **database server** (và quy tắc phiên/SQL tương ứng), không phải nhất thiết theo `Clock.systemDefaultZone()` của JVM.
+These functions obtain the current date/time from the **database server** (and corresponding session/SQL rules), not necessarily from the JVM's `Clock.systemDefaultZone()`.
 
-Theo đặc tả, kiểu kết quả:
+According to the spec, result types:
 
-| Biểu thức | Kiểu Java của kết quả |
+| Expression | Result Java Type |
 |---|---|
 | `CURRENT_DATE` | `java.sql.Date` |
 | `CURRENT_TIME` | `java.sql.Time` |
 | `CURRENT_TIMESTAMP` | `java.sql.Timestamp` |
 
-Lưu ý `CURRENT_DATE` là keyword/function không có dấu ngoặc bắt buộc trong cú pháp JPQL chuẩn. Không nên tự đồng nhất với `LocalDate.now()` mà không xem xét timezone.
+Note `CURRENT_DATE` is a keyword/function without mandatory parentheses in standard JPQL syntax. Do not equate it with `LocalDate.now()` without considering timezones.
 
-### 11.1. Lọc dữ liệu trước thời điểm hiện tại
+### 11.1. Filtering Data Before the Current Time
 
 ```sql
 SELECT o
@@ -873,25 +873,25 @@ FROM SalesOrder o
 WHERE o.placedAt <= CURRENT_TIMESTAMP
 ```
 
-Đây là ý tưởng query. Tuy nhiên, trong entity demo `placedAt` có kiểu `LocalDateTime`, còn `CURRENT_TIMESTAMP` theo đặc tả trả kiểu `java.sql.Timestamp`. Khả năng so sánh trực tiếp và type inference phải được kiểm thử theo provider/version; nếu mục tiêu là thiết kế mới dùng `java.time`, xem `LOCAL DATETIME` từ 3.1 hoặc cách truyền `LocalDateTime` bằng parameter.
+This conveys the query idea. However, in our demo entity `placedAt` is `LocalDateTime`, whereas `CURRENT_TIMESTAMP` returns `java.sql.Timestamp` per the spec. Direct comparison support and type inference must be tested on your provider/version; for new designs using `java.time`, prefer `LOCAL DATETIME` from 3.1 or passing `LocalDateTime` via parameter.
 
-Không nên giấu nguy cơ mismatch Java temporal types chỉ vì SQL backend thực chất đều lưu TIMESTAMP.
+Do not hide Java temporal type mismatch risks just because the SQL backend stores both as TIMESTAMP.
 
-### 11.2. Hàm “hiện tại” có phụ thuộc timezone không?
+### 11.2. Do "Current" Functions Depend on Timezone?
 
-Có thể. Sự phân biệt quan trọng:
+Possibly. Important distinctions:
 
-- JVM có default timezone.
-- JDBC driver có quy tắc chuyển đổi giá trị thời gian.
-- Database session/server có timezone.
-- Cột `TIMESTAMP WITHOUT TIME ZONE` không lưu instant/timezone.
-- Cột có timezone hoặc ứng dụng lưu UTC cần quy ước rõ.
+- The JVM has a default timezone.
+- The JDBC driver has conversion rules for temporal values.
+- The database session/server has a timezone.
+- `TIMESTAMP WITHOUT TIME ZONE` columns do not store an instant/timezone.
+- Timezone-aware columns or UTC-storing apps need clear conventions.
 
-Bài toán “đơn trong ngày hôm nay” phụ thuộc **ngày theo timezone nghiệp vụ**, không chỉ giờ hệ điều hành máy chủ.
+"Orders placed today" depends on **the day in the business timezone**, not merely the server OS clock.
 
-## 12. Các hàm `LOCAL DATE`, `LOCAL TIME`, `LOCAL DATETIME` từ 3.1
+## 12. `LOCAL DATE`, `LOCAL TIME`, `LOCAL DATETIME` Since 3.1
 
-Jakarta Persistence 3.1 bổ sung bộ hàm hiện tại tương ứng với `java.time`:
+Jakarta Persistence 3.1 added current-time functions aligned with `java.time`:
 
 ```sql
 SELECT LOCAL DATE
@@ -908,17 +908,17 @@ SELECT LOCAL DATETIME
 FROM SalesOrder o
 ```
 
-Bảng kết quả:
+Result table:
 
-| Biểu thức JPQL 3.1+ | Kiểu Java |
+| JPQL 3.1+ Expression | Java Type |
 |---|---|
 | `LOCAL DATE` | `java.time.LocalDate` |
 | `LOCAL TIME` | `java.time.LocalTime` |
 | `LOCAL DATETIME` | `java.time.LocalDateTime` |
 
-**Rất quan trọng về cú pháp:** theo đặc tả, viết **`LOCAL DATE`** với dấu cách, không phải tự đổi thành `LOCAL_DATE` chỉ vì nhiều SQL dialect có hàm tương tự.
+**Very important syntax detail:** per the spec, write **`LOCAL DATE`** with a space, do not change it to `LOCAL_DATE` just because many SQL dialects use underscores.
 
-Ví dụ:
+Example:
 
 ```java
 LocalDate dbToday = em.createQuery(
@@ -929,9 +929,9 @@ LocalDate dbToday = em.createQuery(
 .getSingleResult();
 ```
 
-Mẫu trên cần lưu ý: vì `FROM SalesOrder o` có thể có **0 hàng**, query `getSingleResult()` có thể ném `NoResultException` dù biểu thức ngày giờ có nghĩa. Nếu chỉ muốn lấy ngày giờ hiện tại của database độc lập với entity, nên cân nhắc SQL native một-row, API/clock do tầng ứng dụng cung cấp hoặc query JPQL gắn với entity theo use case có dữ liệu bảo đảm.
+Careful with that pattern: because `FROM SalesOrder o` may have **0 rows**, `getSingleResult()` can throw `NoResultException` even though the date expression makes sense. If you simply want the database's current date/time independently of entities, consider a one-row native SQL query, an application clock, or a JPQL query tied to an entity guaranteed to exist in the use case.
 
-Một ví dụ phù hợp hơn với thực tế:
+A more practical example:
 
 ```sql
 SELECT o
@@ -939,19 +939,19 @@ FROM SalesOrder o
 WHERE o.placedAt <= LOCAL DATETIME
 ```
 
-Với mapping `LocalDateTime placedAt`, biểu thức `LOCAL DATETIME` cùng nhóm kiểu Java nên diễn đạt ý định rõ hơn `CURRENT_TIMESTAMP` legacy. Tuy nhiên, phải hiểu nó dùng **đồng hồ database**, không phải Clock của application.
+With `LocalDateTime placedAt`, `LOCAL DATETIME` shares the same Java type family and expresses intent more clearly than legacy `CURRENT_TIMESTAMP`. Still, remember it uses the **database clock**, not the application's Clock.
 
-### 12.1. Khi nào dùng Java `Clock` thay vì `LOCAL DATETIME`?
+### 12.1. When to Use Java `Clock` Instead of `LOCAL DATETIME`?
 
-Khi nghiệp vụ yêu cầu:
+When the business requires:
 
-- Test deterministic theo thời điểm cố định.
-- Đồng bộ “now” giữa nhiều phép tính ở tầng application.
-- Quy định timezone nghiệp vụ.
-- Không phụ thuộc đồng hồ DB.
-- Thực hiện nhiều điều kiện trên nhiều nguồn dữ liệu không cùng DB.
+- Deterministic testing at a fixed point in time.
+- Synchronizing "now" across multiple calculations in the application layer.
+- Enforcing a business timezone.
+- Independence from DB server clocks.
+- Evaluating conditions across multiple non-DB data sources.
 
-Một service có thể nhận `Clock` và truyền giá trị cutoff bằng parameter:
+A service can accept a `Clock` and pass the cutoff as a parameter:
 
 ```java
 LocalDateTime now = LocalDateTime.now(clock);
@@ -968,20 +968,20 @@ List<SalesOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-`Clock` có thể được inject trong test. Nhưng cần rõ `LocalDateTime` không mang timezone: `Clock` phải phản ánh cùng quy ước timezone đã dùng để lưu `placedAt`.
+`Clock` can be injected in tests. Note `LocalDateTime` carries no timezone: `Clock` must match the exact timezone convention used when storing `placedAt`.
 
-Nếu lưu timestamp UTC hoặc `Instant`, tốt hơn nên sử dụng tham số kiểu phù hợp mapping và timezone policy; đừng tùy tiện convert qua default timezone.
+If storing UTC timestamps or `Instant`, prefer parameter types matching the mapping and timezone policy; do not convert arbitrarily through default timezones.
 
-## 13. `EXTRACT` trong Jakarta Persistence 3.1
+## 13. `EXTRACT` in Jakarta Persistence 3.1
 
-Trước 3.1, lấy `YEAR`, `MONTH` từ timestamp thường cần:
+Before 3.1, getting `YEAR` or `MONTH` from a timestamp typically required:
 
-- Provider extension như `YEAR(...)`.
-- Hàm DB qua `FUNCTION(...)`.
-- Lọc theo khoảng thời gian tính ở Java.
+- Provider extensions like `YEAR(...)`.
+- DB functions via `FUNCTION(...)`.
+- Filtering by time ranges computed in Java.
 - Native SQL.
 
-Từ 3.1, **`EXTRACT`** được chuẩn hóa:
+Starting in 3.1, **`EXTRACT`** is standardized:
 
 ```sql
 SELECT EXTRACT(YEAR FROM o.placedAt)
@@ -998,32 +998,32 @@ SELECT EXTRACT(DAY FROM o.placedAt)
 FROM SalesOrder o
 ```
 
-Cú pháp:
+Syntax:
 
 ```text
-EXTRACT(thanh_phan FROM bieu_thuc_ngay_gio)
+EXTRACT(part FROM datetime_expression)
 ```
 
-**Không đồng nhất với SQL Server `DATEPART('year', ...)` hoặc PostgreSQL `DATE_TRUNC('month', ...)`**, dù provider có thể dịch biểu thức JPQL sang SQL phù hợp.
+**Do not equate with SQL Server `DATEPART('year', ...)` or PostgreSQL `DATE_TRUNC('month', ...)`**, even though providers may translate the JPQL expression into suitable SQL.
 
-### 13.1. Các thành phần được chuẩn hóa
+### 13.1. Standardized Parts
 
-| Thành phần | Ý nghĩa | Dạng kết quả |
+| Part | Meaning | Result Shape |
 |---|---|---|
-| `YEAR` | Năm dương lịch. | Số nguyên. |
-| `QUARTER` | Quý, 1 tới 4. | Số nguyên. |
-| `MONTH` | Tháng, bắt đầu từ 1. | Số nguyên. |
-| `WEEK` | Tuần theo ISO-8601. | Số nguyên. |
-| `DAY` | Ngày trong tháng, bắt đầu từ 1. | Số nguyên. |
-| `HOUR` | Giờ 0 tới 23. | Số nguyên. |
-| `MINUTE` | Phút 0 tới 59. | Số nguyên. |
-| `SECOND` | Giây, có thể gồm phần thập phân. | Số thực. |
-| `DATE` | Phần ngày của datetime. | Thành phần ngày theo temporal mapping. |
-| `TIME` | Phần thời gian trong ngày của datetime. | Thành phần thời gian theo temporal mapping. |
+| `YEAR` | Calendar year. | Integer. |
+| `QUARTER` | Quarter, 1 to 4. | Integer. |
+| `MONTH` | Month, starting at 1. | Integer. |
+| `WEEK` | ISO-8601 week. | Integer. |
+| `DAY` | Day of month, starting at 1. | Integer. |
+| `HOUR` | Hour 0 to 23. | Integer. |
+| `MINUTE` | Minute 0 to 59. | Integer. |
+| `SECOND` | Second, may include fractional part. | Floating-point/decimal number. |
+| `DATE` | Date part of datetime. | Date part per temporal mapping. |
+| `TIME` | Time-of-day part of datetime. | Time part per temporal mapping. |
 
-Không phải mọi loại temporal đều có mọi thành phần. Ví dụ `LocalDate` không có `HOUR`, `LocalTime` không có `YEAR`. Đặc tả không cho phép trích xuất thành phần mà biểu thức temporal không chứa.
+Not every temporal type contains every part. For example, `LocalDate` has no `HOUR`, and `LocalTime` has no `YEAR`. The spec does not permit extracting a part that the temporal expression does not contain.
 
-### 13.2. Truy vấn tổng doanh thu theo tháng
+### 13.2. Querying Monthly Total Revenue
 
 ```sql
 SELECT
@@ -1040,11 +1040,11 @@ ORDER BY
     EXTRACT(MONTH FROM o.placedAt)
 ```
 
-Bài toán này đòi hỏi ít nhất **Jakarta Persistence 3.1** nếu muốn `EXTRACT` là JPQL chuẩn; provider và dialect vẫn phải hỗ trợ cách dịch và kiểu dữ liệu đúng.
+This requires at least **Jakarta Persistence 3.1** for `EXTRACT` to be standard JPQL; the provider and dialect must still support translation and exact data types.
 
-Nếu đang dùng JPA 2.2/3.0 mà provider chấp nhận `YEAR(o.placedAt)`, đó là khả năng riêng của provider, không phải cú pháp portable ở mức 2.2/3.0.
+If you are on JPA 2.2/3.0 and your provider accepts `YEAR(o.placedAt)`, that is a provider-specific capability, not portable syntax at level 2.2/3.0.
 
-### 13.3. Lấy ngày và giờ bằng `EXTRACT`
+### 13.3. Extracting Date and Time with `EXTRACT`
 
 ```sql
 SELECT
@@ -1053,28 +1053,28 @@ SELECT
 FROM SalesOrder o
 ```
 
-Đây là cú pháp chuẩn từ 3.1. Nó giúp phân biệt hai nhóm:
+This is standard syntax from 3.1. It distinguishes two groups:
 
-- `EXTRACT(YEAR|MONTH|DAY|...)` trả thành phần số.
-- `EXTRACT(DATE|TIME)` lấy phần ngày/thời gian.
+- `EXTRACT(YEAR|MONTH|DAY|...)` returns numeric parts.
+- `EXTRACT(DATE|TIME)` extracts the date/time part.
 
-Cần xác nhận kiểu Java của projection theo mapping và provider khi xây DTO typed query; không tự ép mọi kết quả temporal về `java.sql.Date` nếu entity dùng `java.time.LocalDate`.
+Verify Java projection types per mapping and provider when constructing typed DTO queries; do not force temporal results to `java.sql.Date` if entities use `java.time.LocalDate`.
 
-### 13.4. Một lưu ý về `WEEK` và ranh giới năm
+### 13.4. A Note on `WEEK` and Year Boundaries
 
-Tuần ISO-8601 có thể bắt đầu từ những ngày cuối tháng 12 và kết thúc ở đầu tháng 1. **Số tuần** và **năm dương lịch** không tự tạo thành cùng khái niệm với **ISO week-based year**.
+An ISO-8601 week can start in late December and end in early January. **Week number** and **calendar year** do not automatically form the same concept as **ISO week-based year**.
 
-Nếu báo cáo theo tuần ISO và năm ISO, cần định nghĩa rõ cách tính “năm tuần”, tránh ghép đơn giản `EXTRACT(YEAR ...)` với `EXTRACT(WEEK ...)` rồi nghĩ đó luôn là một định danh tuần đúng ở ranh giới năm.
+If reporting by ISO week and ISO year, define how "week-year" is computed explicitly, avoiding blindly combining `EXTRACT(YEAR ...)` with `EXTRACT(WEEK ...)` assuming it always identifies weeks cleanly across year boundaries.
 
-Nếu use case yêu cầu chính xác ISO week-based year và đặc tả JPQL không cung cấp trường tương ứng, nên đánh giá biểu thức database-specific hoặc tính lịch ở tầng ứng dụng với timezone đã chốt.
+If a use case demands exact ISO week-based year and the JPQL spec lacks a corresponding field, evaluate DB-specific expressions or compute calendar logic in the application layer using a fixed timezone.
 
-## 14. Lọc theo ngày: khoảng nửa mở thường tốt hơn gọi hàm lên cột
+## 14. Filtering by Date: Half-Open Ranges Usually Beat Wrapping Columns in Functions
 
-Một yêu cầu phổ biến:
+A common requirement:
 
-> Tìm mọi order tạo trong ngày 01/11/2026 theo timezone nghiệp vụ.
+> Find all orders created on 2026-11-01 in the business timezone.
 
-Cách viết dễ được nghĩ tới ở 3.1:
+An easy-to-think-of query in 3.1:
 
 ```sql
 SELECT o
@@ -1082,12 +1082,12 @@ FROM SalesOrder o
 WHERE EXTRACT(DATE FROM o.placedAt) = :targetDate
 ```
 
-Nó ngắn gọn, nhưng có hai vấn đề:
+It is concise, yet has two drawbacks:
 
-1. DB có thể cần áp hàm lên **mọi giá trị trong cột `placed_at`**; index thường trên cột đó có thể khó dùng tối ưu.
-2. Với dữ liệu có timezone hoặc yêu cầu theo ngày địa phương, nghĩa của `DATE` phụ thuộc quy ước lưu và chuyển đổi.
+1. The DB may have to apply a function to **every value in the `placed_at` column**; ordinary indexes on that column may not be used efficiently.
+2. With timezone-aware data or local-date rules, the meaning of `DATE` depends on storage and conversion conventions.
 
-Một cách portable từ các phiên bản cũ:
+A portable approach even on older versions:
 
 ```sql
 SELECT o
@@ -1118,18 +1118,18 @@ List<SalesOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Điểm mạnh:
+Strengths:
 
-- Không cần `EXTRACT` chuẩn của 3.1.
-- Query có thể dùng index trên `placed_at` hiệu quả hơn, tùy DB/query plan.
-- Không phụ thuộc độ chính xác timestamp microsecond/nanosecond để tính “cuối ngày”.
-- Biểu diễn đúng khoảng **[đầu ngày, đầu ngày tiếp theo)**.
+- Does not require 3.1's `EXTRACT`.
+- Can utilize an index on `placed_at` more effectively, depending on DB/query plan.
+- Does not rely on microsecond/nanosecond precision to compute "end of day".
+- Exactly represents the interval **[start of day, start of next day)**.
 
-**Nhưng** với `LocalDateTime`, ví dụ trên giả định thời điểm DB lưu theo cùng **local wall-clock convention** của ngày nghiệp vụ. Nếu lưu `Instant` UTC hoặc timezone-aware timestamp, phải chuyển **hai ranh giới ngày trong zone nghiệp vụ** thành instant tương ứng thay vì lấy `LocalDateTime` không có zone.
+**However**, with `LocalDateTime`, the example assumes DB timestamps follow the same **local wall-clock convention** as the business day. If storing UTC `Instant` or timezone-aware timestamps, convert **both day boundaries in the business zone** into corresponding instants instead of using zoneless `LocalDateTime`.
 
-### 14.1. Ngày có DST không nhất thiết dài 24 giờ
+### 14.1. Days with DST Are Not Always 24 Hours Long
 
-Ở timezone có daylight saving time:
+In a timezone with daylight saving time:
 
 ```java
 ZoneId businessZone = ZoneId.of("Europe/Berlin");
@@ -1144,51 +1144,51 @@ Instant to = targetDay.plusDays(1)
         .toInstant();
 ```
 
-Thời lượng giữa `from` và `to` có thể khác 24 giờ vào ngày đổi giờ. Nếu đơn hàng lưu `Instant` theo UTC và provider hỗ trợ mapping tương ứng, dùng hai `Instant` này làm parameters cho khoảng half-open.
+The duration between `from` and `to` can differ from 24 hours on clock-change days. If orders store UTC `Instant` and the provider supports the mapping, pass these two `Instant` values as half-open interval parameters.
 
-Không nên thay `plusDays(1)` theo lịch bằng `plusSeconds(86400)` khi tìm **một ngày địa phương** trong zone có DST.
+Do not replace calendar `plusDays(1)` with `plusSeconds(86400)` when computing **a local day** in a DST zone.
 
-### 14.2. So sánh “hôm nay” ở database với “hôm nay” của người dùng
+### 14.2. Comparing "Today" in the Database vs "Today" for the User
 
-`LOCAL DATE` và `CURRENT_DATE` lấy ngày hiện tại theo DB; người dùng ở timezone khác DB có thể đang ở một ngày khác. Nếu báo cáo theo ngày của người dùng, **định nghĩa timezone tại application boundary** rồi chuyển sang khoảng thời gian chuẩn. Không dựa mù quáng vào default timezone database server.
+`LOCAL DATE` and `CURRENT_DATE` fetch the current date per the DB; a user in a different timezone from the DB may be on a different date. If reporting by the user's day, **define the timezone at the application boundary** and convert to standard time ranges. Do not blindly rely on the database server's default timezone.
 
 ---
 
-## 15. Kiểu temporal trong entity và các thay đổi ở 3.2
+## 15. Temporal Types in Entities and Changes in 3.2
 
-`java.time` đã có vai trò quan trọng trong mapping JPA trước 3.1. Khi lựa chọn hàm, cần tách:
+`java.time` already played a major role in JPA mappings prior to 3.1. When choosing functions, separate:
 
-1. **Kiểu Java mà entity lưu**.
-2. **Hàm JPQL nào tạo/trích xuất giá trị temporal**.
-3. **Cách JDBC/dialect ánh xạ và so sánh**.
+1. **The Java type stored by the entity**.
+2. **Which JPQL function creates/extracts temporal values**.
+3. **How JDBC/dialect maps and compares them**.
 
-Ví dụ:
+Example:
 
 ```java
 @Column(name = "placed_at")
 private LocalDateTime placedAt;
 ```
 
-Không có timezone trong kiểu `LocalDateTime`. Nó mô tả ngày giờ theo lịch, không phải một thời điểm tuyệt đối toàn cầu.
+`LocalDateTime` carries no timezone. It describes calendar date and time, not a global absolute instant.
 
-### 15.1. Các kiểu thời gian thường gặp
+### 15.1. Common Temporal Types
 
-| Kiểu Java | Ý nghĩa | Điểm cần cân nhắc |
+| Java Type | Meaning | Considerations |
 |---|---|---|
-| `LocalDate` | Ngày không có giờ/zone. | Hợp cho birthday, ngày theo lịch. |
-| `LocalTime` | Giờ trong ngày, không có ngày/zone. | Hợp cho giờ mở cửa theo lịch. |
-| `LocalDateTime` | Ngày + giờ local, không có zone. | Cần quy định timezone nếu nó thực tế biểu diễn event time. |
-| `Instant` | Một thời điểm tuyệt đối theo UTC timeline. | Thích hợp audit/event time khi provider/DB mapping hỗ trợ. |
-| `OffsetDateTime` | Date/time gắn với offset. | Cần xem cách database bảo toàn offset và so sánh. |
-| `java.sql.Date/Time/Timestamp` | Các kiểu JDBC legacy. | API cũ vẫn tồn tại nhưng 3.2 khuyến nghị dùng java.time cho code mới. |
+| `LocalDate` | Date without time/zone. | Fits birthdays, calendar dates. |
+| `LocalTime` | Time of day without date/zone. | Fits scheduled opening hours. |
+| `LocalDateTime` | Local date + time without zone. | Needs timezone policy if representing event instants. |
+| `Instant` | Absolute point on the UTC timeline. | Fits audit/event times when provider/DB mapping supports it. |
+| `OffsetDateTime` | Date/time with an offset. | Check how the database preserves offsets and compares values. |
+| `java.sql.Date/Time/Timestamp` | Legacy JDBC types. | Legacy APIs remain, though 3.2 encourages `java.time` for new code. |
 
-Jakarta Persistence 3.2 bổ sung hỗ trợ chuẩn thêm cho `java.time.Instant` và `java.time.Year`, đồng thời **deprecate** nhiều API temporal legacy (ví dụ `Temporal`, `TemporalType`, các kiểu `java.sql.Date/Time/Timestamp` cho ứng dụng mới) theo định hướng chuyển sang `java.time`.
+Jakarta Persistence 3.2 added standard support for `java.time.Instant` and `java.time.Year`, while **deprecating** several legacy temporal APIs (such as `Temporal`, `TemporalType`, and `java.sql.Date/Time/Timestamp` for new applications) in favor of `java.time`.
 
-**Hỗ trợ mapping một kiểu Java** không có nghĩa JPQL có hàm “`CURRENT_INSTANT`” chuẩn tương ứng. Phải kiểm tra riêng nhóm hàm JPQL.
+**Supporting mapping a Java type** does not imply JPQL has a matching standard "`CURRENT_INSTANT`" function. Check the JPQL function list separately.
 
-### 15.2. Dùng parameter type phù hợp
+### 15.2. Using the Matching Parameter Type
 
-Nếu entity field là `LocalDateTime`:
+If the entity field is `LocalDateTime`:
 
 ```java
 LocalDateTime cutoff = LocalDateTime.of(
@@ -1207,24 +1207,24 @@ List<SalesOrder> result = em.createQuery(
 .getResultList();
 ```
 
-Không nên chuyển tùy tiện `cutoff` sang `java.util.Date` hoặc `String` nếu provider hiểu rõ mapping Java temporal đúng từ thuộc tính.
+Do not arbitrarily convert `cutoff` to `java.util.Date` or `String` when the provider understands the exact Java temporal mapping of the attribute.
 
-### 15.3. Chính sách timezone cần được nhất quán
+### 15.3. Keep Timezone Policies Consistent
 
-Một thiết kế thường dùng:
+A common design:
 
-- Lưu các thời điểm sự kiện bằng UTC/`Instant`.
-- Tính ranh giới ngày/tháng theo **ZoneId nghiệp vụ**.
-- Truyền start/end đã chuyển sang UTC instant vào query.
-- Hiển thị theo zone của người dùng tại tầng presentation.
+- Store event timestamps in UTC/`Instant`.
+- Compute day/month boundaries in the **business ZoneId**.
+- Pass UTC-converted start/end instants to queries.
+- Format in the user's zone at the presentation layer.
 
-Một hệ khác có thể cố ý lưu `LocalDateTime` theo timezone cửa hàng, nhưng phải viết rõ contract; không thể suy ra timezone từ một giá trị LocalDateTime đơn độc.
+Another system may intentionally store `LocalDateTime` in the store's timezone, yet the contract must be documented explicitly; you cannot infer timezone from a standalone `LocalDateTime` value.
 
-## 16. Criteria API tương ứng với nhóm hàm nền tảng
+## 16. Criteria API Equivalents for Foundational Functions
 
-JPQL string query là một lựa chọn; **Criteria API** giúp xây biểu thức typed/dynamic hơn, nhất là khi điều kiện tìm kiếm thay đổi theo input.
+String-based JPQL queries are one option; the **Criteria API** builds typed/dynamic expressions, especially when search criteria vary by input.
 
-Giả sử cần lọc tên khách không phân biệt chữ hoa/chữ thường:
+Suppose you need case-insensitive filtering on customer name:
 
 ```java
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -1249,11 +1249,11 @@ query.select(order).where(
 List<SalesOrder> rows = em.createQuery(query).getResultList();
 ```
 
-`cb.lower(...)` tương ứng `LOWER` của JPQL.
+`cb.lower(...)` corresponds to JPQL `LOWER`.
 
-Một số hàm Criteria API có từ lâu:
+Long-standing Criteria API functions:
 
-| JPQL | Criteria API thường dùng |
+| JPQL | Common Criteria API |
 |---|---|
 | `LOWER(x)` | `cb.lower(x)` |
 | `UPPER(x)` | `cb.upper(x)` |
@@ -1268,20 +1268,20 @@ Một số hàm Criteria API có từ lâu:
 | `CURRENT_TIME` | `cb.currentTime()` |
 | `CURRENT_TIMESTAMP` | `cb.currentTimestamp()` |
 
-**Chú ý thứ tự của `LOCATE`:** JPQL sử dụng `LOCATE(needle, haystack)`; Criteria API dạng `cb.locate(x, pattern)` thường nhận **chuỗi nguồn trước, mẫu cần tìm sau**. Ví dụ:
+**Mind the argument order of `LOCATE`:** JPQL uses `LOCATE(needle, haystack)`; Criteria API `cb.locate(x, pattern)` normally takes **source string first, search pattern second**. For example:
 
 ```java
 // JPQL: LOCATE('-', o.code)
 cb.locate(order.get("code"), "-");
 ```
 
-Đừng copy nguyên thứ tự tham số của JPQL sang Criteria API.
+Do not copy JPQL's argument order directly into the Criteria API.
 
-## 17. Criteria API được bổ sung theo phiên bản
+## 17. Criteria API Additions by Version
 
-### 17.1. Jakarta Persistence 3.1: numeric functions
+### 17.1. Jakarta Persistence 3.1: Numeric Functions
 
-Từ 3.1, CriteriaBuilder có thêm các phương thức tương ứng như:
+From 3.1, CriteriaBuilder adds matching methods such as:
 
 ```java
 cb.ceiling(order.get("totalAmount"));
@@ -1290,9 +1290,9 @@ cb.round(order.get("totalAmount"), 0);
 cb.sign(order.get("totalAmount"));
 ```
 
-Các phương thức khác gồm `exp`, `ln` và `power`. Cú pháp generic/type inference cụ thể tùy Java expression type; khi dùng trong code production, nên để compiler và typed Criteria API kiểm tra thay vì ép kiểu `Expression` thô.
+Additional methods include `exp`, `ln`, and `power`. Exact generic/type inference depends on Java expression types; in production code, rely on the compiler and typed Criteria API rather than raw `Expression` casts.
 
-Ví dụ truy vấn chọn đơn có phần tiền tuyệt đối chênh lệch trên ngưỡng:
+Example query selecting orders whose absolute difference from a threshold exceeds a tolerance:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1318,9 +1318,9 @@ List<SalesOrder> result =
         em.createQuery(query).getResultList();
 ```
 
-`cb.abs` và `cb.diff` đã có từ trước 3.1; ví dụ nhằm minh họa cách dùng typed numeric expressions, không ngụ ý `ABS` mới ở 3.1.
+`cb.abs` and `cb.diff` existed prior to 3.1; the example illustrates typed numeric expressions, not implying `ABS` is new in 3.1.
 
-### 17.2. Jakarta Persistence 3.1: local date/time
+### 17.2. Jakarta Persistence 3.1: Local Date/Time
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1330,9 +1330,9 @@ var dbTime = cb.localTime();
 var dbDateTime = cb.localDateTime();
 ```
 
-Các expression tương ứng kiểu `LocalDate`, `LocalTime`, `LocalDateTime`.
+These expressions correspond to `LocalDate`, `LocalTime`, and `LocalDateTime`.
 
-Ví dụ:
+Example:
 
 ```java
 CriteriaQuery<SalesOrder> query =
@@ -1348,54 +1348,54 @@ query.select(order).where(
 );
 ```
 
-### 17.3. `EXTRACT` trong Criteria API: chú ý mốc 3.2
+### 17.3. `EXTRACT` in Criteria API: Watch the 3.2 Milestone
 
-Một điểm dễ nhầm:
+An easy point to miss:
 
-- **JPQL `EXTRACT` được chuẩn hóa từ 3.1.**
-- Phương thức **`CriteriaBuilder.extract(...)`** được bổ sung ở **3.2**.
+- **JPQL `EXTRACT` was standardized in 3.1.**
+- **`CriteriaBuilder.extract(...)`** was added in **3.2**.
 
-Vì vậy, trong ứng dụng dùng **Jakarta 3.1**, JPQL string `EXTRACT(YEAR FROM ...)` có thể chuẩn, nhưng đừng tự giả định CriteriaBuilder 3.1 đã có method `extract(...)`.
+Therefore, in an application using **Jakarta 3.1**, the JPQL string `EXTRACT(YEAR FROM ...)` is standard, yet do not assume CriteriaBuilder 3.1 has `extract(...)`.
 
-Nếu cần tạo Criteria dynamic với YEAR trên nền 3.1:
+If you need dynamic Criteria with YEAR on 3.1:
 
-- Có thể sử dụng `cb.function("...", resultType, ...)` với dialect đã kiểm chứng.
-- Hoặc đưa ranh giới thời gian thành parameters, thường portable và index-friendly hơn.
-- Hoặc chuyển phần report đặc thù thành JPQL string query có `EXTRACT` chuẩn 3.1.
+- Use `cb.function("...", resultType, ...)` on a verified dialect.
+- Or express time boundaries as parameters, which is usually more portable and index-friendly.
+- Or move that specific report into a JPQL string query using standard 3.1 `EXTRACT`.
 
-Từ 3.2, có thể dùng `CriteriaBuilder.extract(...)` với temporal field/value type phù hợp theo API version, nhưng cần xây đúng generic typing. Không giả định nó tồn tại trong artifact `jakarta.persistence-api:3.1`.
+From 3.2, `CriteriaBuilder.extract(...)` can be used with matching temporal field/value types per API version, with proper generic typing. Do not assume it exists in `jakarta.persistence-api:3.1`.
 
-### 17.4. Hàm chuỗi và cast Criteria 3.2
+### 17.4. Criteria 3.2 String Functions and Casts
 
-Theo bản 3.2, Criteria API được mở rộng đồng bộ với `LEFT`, `RIGHT`, `REPLACE`, `CAST` và các overload liên quan `CONCAT`. Nếu codebase phải tương thích 3.1, không gọi các method mới bằng cách “import đúng class” — class name `CriteriaBuilder` vẫn giống nhau nhưng **signature của version API cũ không có method mới**.
+In 3.2, the Criteria API expanded alongside `LEFT`, `RIGHT`, `REPLACE`, `CAST`, and `CONCAT` overloads. If a codebase must remain compatible with 3.1, you cannot use the new methods simply by "importing the right class"—the `CriteriaBuilder` class name is unchanged, yet **older API versions lack the new method signatures**.
 
-Khi chỉ cần lắp ghép biểu thức từ hai chuỗi, `cb.concat(a,b)` cổ điển vẫn là lựa chọn tương thích rộng.
+When just joining two strings, classic `cb.concat(a,b)` remains broadly compatible.
 
-## 18. `FUNCTION('...')`: escape hatch cho database functions
+## 18. `FUNCTION('...')`: Escape Hatch for Database Functions
 
-Từ những phiên bản JPA trước 3.1, JPQL hỗ trợ dạng gọi hàm DB:
+Since JPA versions prior to 3.1, JPQL has supported calling DB functions:
 
 ```text
-FUNCTION('ten_ham_database', arg1, arg2, ...)
+FUNCTION('database_function_name', arg1, arg2, ...)
 ```
 
-Ví dụ một database có `DATE_TRUNC`:
+Example for a database having `DATE_TRUNC`:
 
 ```sql
 SELECT FUNCTION('date_trunc', 'month', o.placedAt)
 FROM SalesOrder o
 ```
 
-Đây là ví dụ **đặc thù database/dialect**, không phải hàm date truncation được JPQL chuẩn bảo đảm trên mọi RDBMS.
+This is **database/dialect-specific**, not a date truncation function guaranteed by standard JPQL across all RDBMSs.
 
-### 18.1. Khi nào FUNCTION hợp lý?
+### 18.1. When Does FUNCTION Make Sense?
 
-- Dự án bị khóa ở JPA 2.2/3.0 nhưng database có một hàm chuẩn SQL mà use case cần gấp.
-- Database có extension như full-text search, regex, JSON, geospatial hoặc date bucketing.
-- Provider không có JPQL function tương đương và không muốn chuyển toàn bộ truy vấn sang native SQL.
-- Báo cáo phụ thuộc một dialect cố định, có integration tests phù hợp.
+- The project is pinned to JPA 2.2/3.0, yet the database has an SQL function urgently needed by a use case.
+- The database offers extensions like full-text search, regex, JSON, geospatial, or date bucketing.
+- The provider lacks a corresponding JPQL function and you do not want to rewrite the whole query in native SQL.
+- The report targets a fixed dialect with appropriate integration tests.
 
-Ví dụ lọc một mã có chứa ký tự đặc biệt qua hàm DB:
+Example filtering a code with special characters via a DB function:
 
 ```sql
 SELECT o
@@ -1403,23 +1403,23 @@ FROM SalesOrder o
 WHERE FUNCTION('my_normalize', o.code) = :normalized
 ```
 
-Đòi hỏi database thật sự có hàm `my_normalize` hoặc provider có cơ chế translate/registry thích hợp.
+Requires the database to actually have `my_normalize` or the provider to have matching translation/registry rules.
 
-### 18.2. Ba loại không tương thích cần tách
+### 18.2. Three Kinds of Incompatibility to Separate
 
-Giả sử:
+Suppose:
 
 ```sql
 WHERE FUNCTION('date_trunc', 'month', o.placedAt) = :bucket
 ```
 
-Có thể gặp:
+You can encounter:
 
-1. **JPQL parsing/type error**: provider không biết kiểu trả về hoặc không cho gọi hàm ở vị trí đó.
-2. **SQL generation error**: provider dịch cú pháp sai dialect.
-3. **Database execution error**: hàm không tồn tại, argument type không đúng hoặc user DB không có quyền.
+1. **JPQL parsing/type error**: provider does not know the return type or forbids calling the function in that position.
+2. **SQL generation error**: provider emits syntax invalid for the dialect.
+3. **Database execution error**: function does not exist, argument types mismatch, or DB user lacks permissions.
 
-Cú pháp `FUNCTION` có trong JPA không bảo đảm **tên hàm, bộ tham số và kiểu kết quả** đều portable.
+Having `FUNCTION` syntax in JPA does not guarantee **function names, argument lists, and return types** are portable.
 
 ### 18.3. Criteria `cb.function(...)`
 
@@ -1430,7 +1430,7 @@ CriteriaQuery<SalesOrder> query =
 
 Root<SalesOrder> root = query.from(SalesOrder.class);
 
-// Ví dụ giả định database/provider có hàm my_normalize(String).
+// Example assuming database/provider has function my_normalize(String).
 var normalized = cb.function(
     "my_normalize",
     String.class,
@@ -1442,53 +1442,53 @@ query.select(root).where(
 );
 ```
 
-Tham số `String.class` giúp chỉ định **Java result type** mà Criteria mong đợi; nó không chứng minh mọi backend có hàm đó.
+`String.class` declares the **Java result type** Criteria expects; it does not prove every backend possesses that function.
 
-### 18.4. Không đưa tên hàm trực tiếp từ input người dùng
+### 18.4. Never Take Function Names Directly from User Input
 
-Dữ liệu người dùng nên đi qua **query parameters**. Tên hàm và cú pháp query là phần của **query structure**, nên phải được lựa chọn từ danh sách được ứng dụng kiểm soát.
+User data belongs in **query parameters**. Function names and query syntax are part of **query structure**, and must be chosen from an application-controlled list.
 
-Không tạo:
+Never write:
 
 ```java
 String jpql = "SELECT FUNCTION('" + userInput
         + "', o.code) FROM SalesOrder o";
 ```
 
-nếu `userInput` không tin cậy. Điều đó có nguy cơ tạo query không hợp lệ, mở rộng quyền tính toán không chủ đích hoặc dẫn tới injection tùy provider.
+with untrusted `userInput`. That risks invalid queries, unintended computational exposure, or injection depending on the provider.
 
-Dùng whitelist cho danh mục thao tác hợp lệ; giá trị tham số đi qua `setParameter(...)`.
+Use a whitelist for allowed operations; pass parameter values via `setParameter(...)`.
 
-### 18.5. Khi nào dùng native SQL thay vì FUNCTION?
+### 18.5. When to Use Native SQL Instead of FUNCTION?
 
-Native SQL phù hợp hơn khi cần:
+Native SQL is better when needing:
 
-- Window functions hoặc SQL constructs không được bản JPQL đang dùng hỗ trợ.
-- CTE/recursive query hay thao tác analytic phụ thuộc database.
-- Function return type phức tạp và projection native rõ ràng hơn.
-- Join tới table/view không được mapping trong entity model.
-- Query plan đặc thù đã được kiểm chứng.
+- Window functions or SQL constructs unsupported by your JPQL version.
+- CTEs/recursive queries or database-specific analytic clauses.
+- Complex function return types where native projections are clearer.
+- Joins to tables/views unmapped in the entity model.
+- Specifically verified query plans.
 
-Đánh đổi: tên bảng/cột SQL, dialect, mapping result và test migration cần được duy trì; không còn portability kiểu JPQL.
+Trade-off: SQL table/column names, dialect, result mappings, and migration tests must be maintained, losing JPQL portability.
 
-## 19. Chọn hàm hay xử lý ở Java?
+## 19. Database Function or Java Processing?
 
-Không có câu trả lời cố định rằng “cứ tính ở DB” hoặc “cứ tính ở Java” luôn tốt.
+There is no fixed answer saying "always compute in DB" or "always compute in Java" is best.
 
-| Yêu cầu | Nên cân nhắc DB/JPQL khi | Nên cân nhắc Java khi |
+| Requirement | Consider DB/JPQL When | Consider Java When |
 |---|---|---|
-| `LOWER`/`TRIM` để lọc | Cần lọc ngay trên hàng triệu row, muốn DB trả đúng tập. | Chuẩn hóa dữ liệu đầu vào trước khi persist, tránh gọi hàm lặp. |
-| `ROUND` tiền tệ | Report dùng chính sách rounding đã kiểm chứng trên dialect. | Business calculation cần precision/scale/rounding chính xác, có test deterministic. |
-| `EXTRACT(YEAR)` | Cần group báo cáo trực tiếp ở DB và chấp nhận query plan. | Chỉ cần hiển thị năm từ vài DTO đã truy xuất. |
-| `LOCAL DATETIME` | “Now” phải theo đồng hồ DB. | Cần fake clock/test deterministic hoặc timezone nghiệp vụ. |
-| `REPLACE` mã định danh | Data cleanup/report ad hoc. | Chuẩn hóa code một lần khi nhập, lưu normalized field có index. |
-| `POWER/EXP/LN` | Phân tích số học lượng dữ liệu lớn, không yêu cầu decimal exact. | Thuật toán miền ứng dụng phức tạp, floating-point policy rõ. |
+| `LOWER`/`TRIM` for filtering | Filtering across millions of rows, wanting DB to return exact matches. | Normalizing input before persisting to avoid repeated function calls. |
+| Currency `ROUND` | Reports using rounding policies verified on the dialect. | Business calculations needing exact precision/scale/rounding with deterministic tests. |
+| `EXTRACT(YEAR)` | Grouping reports directly in DB with acceptable query plans. | Only displaying year from a small list of retrieved DTOs. |
+| `LOCAL DATETIME` | "Now" must follow the DB clock. | Needing a fake clock / deterministic tests or business timezone. |
+| `REPLACE` on identifiers | Ad-hoc data cleanup/reporting. | Normalizing code once on write, storing an indexed normalized field. |
+| `POWER/EXP/LN` | Large-scale numerical analysis without exact decimal requirements. | Complex domain algorithms with explicit floating-point policies. |
 
-**Một phép biến đổi nhỏ trên vài trăm object đã được tải** không nhất thiết cần một vòng truy vấn SQL khác. Nhưng **lọc hàng triệu row bằng Java sau khi tải toàn bộ** cũng là lựa chọn tốn bộ nhớ. Phân biệt **filter/aggregate tại DB** với **presentation transformation** ở Java.
+**A small transformation on a few hundred already-loaded objects** does not merit another SQL query. Conversely, **loading millions of rows to filter in Java** wastes memory. Distinguish **DB filtering/aggregation** from **Java presentation transformation**.
 
-## 20. Chỉ mục và cách đặt hàm trong `WHERE`
+## 20. Indexes and Placing Functions in `WHERE`
 
-Một truy vấn:
+A query:
 
 ```sql
 SELECT o
@@ -1496,45 +1496,45 @@ FROM SalesOrder o
 WHERE LOWER(o.customerName) = :search
 ```
 
-có thể làm optimizer khó dùng index thường trên `customer_name`, tùy database. Tương tự:
+can make it harder for the optimizer to use an ordinary index on `customer_name`, depending on the database. Similarly:
 
 ```sql
 WHERE EXTRACT(YEAR FROM o.placedAt) = 2026
 ```
 
-có thể làm giảm khả năng dùng index thường trên `placed_at`.
+can reduce the usability of an ordinary index on `placed_at`.
 
-Đừng coi cú pháp chuẩn JPQL đồng nghĩa tự tối ưu.
+Do not equate standard JPQL syntax with automatic optimization.
 
-### 20.1. Giải pháp cho chuỗi
+### 20.1. Solutions for Strings
 
-- Dùng **collation/case-insensitive index** nếu DB hỗ trợ và semantics phù hợp.
-- Lưu một field chuẩn hóa (nếu bài toán cần normalized search) với constraint và lifecycle cập nhật rõ ràng.
-- Dùng functional/expression index nếu DB hỗ trợ và query expression khớp.
-- Xem execution plan thực tế.
+- Use **collation/case-insensitive indexes** if DB-supported and semantics match.
+- Store a normalized field (when normalized search is needed) with clear constraints and update lifecycle.
+- Use functional/expression indexes if DB-supported and query expressions match.
+- Inspect actual execution plans.
 
-Ví dụ expression index là **SQL dialect-specific**, không phải annotation `@Column` portable tự tạo được ở mọi database.
+Expression indexes are **SQL dialect-specific**, not something a portable `@Column` annotation creates automatically across every database.
 
-### 20.2. Giải pháp cho ngày giờ
+### 20.2. Solutions for Date/Time
 
-Thay:
+Replace:
 
 ```sql
 WHERE EXTRACT(YEAR FROM o.placedAt) = :year
 ```
 
-bằng khoảng nửa mở:
+with a half-open range:
 
 ```sql
 WHERE o.placedAt >= :startOfYear
   AND o.placedAt < :startOfNextYear
 ```
 
-khi mục tiêu là **lọc theo năm** và đã xác định timezone. Cách này thường rõ ràng hơn, ít ép DB tính hàm trên mọi row hơn.
+when **filtering by year** with a known timezone. This is usually clearer and avoids forcing the DB to evaluate a function on every row.
 
-### 20.3. Group theo tháng vẫn có giá trị của `EXTRACT`
+### 20.3. Grouping by Month Still Shows EXTRACT's Value
 
-Đối với báo cáo:
+For reports:
 
 ```sql
 SELECT EXTRACT(YEAR FROM o.placedAt),
@@ -1545,11 +1545,11 @@ GROUP BY EXTRACT(YEAR FROM o.placedAt),
          EXTRACT(MONTH FROM o.placedAt)
 ```
 
-nhóm tại DB có thể hiệu quả hơn đưa toàn bộ order về Java rồi group. Nhưng so sánh performance thực tế phải xét số hàng, index, memory và query plan. **Lọc theo range trước, group trên tập đã được giới hạn** là một hướng kết hợp thường hợp lý.
+grouping in the DB can beat pulling every order into Java to group. Still, compare real performance across row count, indexes, memory, and query plans. **Filtering by range first, then grouping the bounded subset** is often a sound combination.
 
-## 21. Sử dụng hàm trong `SELECT`, `WHERE`, `GROUP BY` và `HAVING`
+## 21. Using Functions in `SELECT`, `WHERE`, `GROUP BY`, and `HAVING`
 
-### 21.1. `SELECT`: projection có tính toán
+### 21.1. `SELECT`: Computed Projections
 
 ```sql
 SELECT
@@ -1559,11 +1559,11 @@ SELECT
 FROM SalesOrder o
 ```
 
-Yêu cầu **3.1** vì `ROUND`; `UPPER` đã có trước.
+Requires **3.1** because of `ROUND`; `UPPER` existed earlier.
 
-Kết quả là một tuple/projection, không tự động là managed `SalesOrder` entity khi chỉ select scalar expressions.
+The result is a tuple/projection, not managed `SalesOrder` entities when only scalar expressions are selected.
 
-### 21.2. `WHERE`: lọc
+### 21.2. `WHERE`: Filtering
 
 ```sql
 SELECT o
@@ -1572,11 +1572,11 @@ WHERE LENGTH(o.code) >= :minimum
   AND ABS(o.totalAmount - :target) <= :tolerance
 ```
 
-Những hàm trên đều thuộc bộ nền tảng, có thể dùng trên JPA 2.2 khi argument types phù hợp.
+These functions belong to the foundational set, usable in JPA 2.2 when argument types match.
 
-### 21.3. `GROUP BY` và `HAVING`: nhóm và lọc nhóm
+### 21.3. `GROUP BY` and `HAVING`: Grouping and Filtering Groups
 
-Ví dụ nhóm doanh thu theo năm:
+Example grouping revenue by year:
 
 ```sql
 SELECT EXTRACT(YEAR FROM o.placedAt), SUM(o.totalAmount)
@@ -1586,11 +1586,11 @@ GROUP BY EXTRACT(YEAR FROM o.placedAt)
 HAVING SUM(o.totalAmount) > :minimumRevenue
 ```
 
-`EXTRACT` yêu cầu 3.1; `SUM` và `HAVING` đã tồn tại trước.
+`EXTRACT` requires 3.1; `SUM` and `HAVING` existed earlier.
 
-### 21.4. `ORDER BY`: xét phiên bản và expression
+### 21.4. `ORDER BY`: Mind Version and Expressions
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT o
@@ -1598,15 +1598,15 @@ FROM SalesOrder o
 ORDER BY LOWER(o.customerName)
 ```
 
-Hành vi chuẩn về cách đưa một scalar expression bất kỳ vào `ORDER BY` được làm rõ/mở rộng ở 3.2; với JPQL cũ, các giới hạn cú pháp `ORDER BY` cần được kiểm tra theo đặc tả/provider. Một provider có thể hỗ trợ `ORDER BY LOWER(...)` dù ứng dụng dùng mức JPA cũ, nhưng nếu yêu cầu portability nghiêm ngặt, cần xác nhận truy vấn trong bản chuẩn đích.
+Standard behavior for placing arbitrary scalar expressions in `ORDER BY` was clarified/expanded in 3.2; in older JPQL, `ORDER BY` syntax limits must be checked against the spec/provider. A provider may accept `ORDER BY LOWER(...)` on an older JPA version, yet for strict portability verify against the target standard.
 
-Nếu cần sắp theo một expression phức tạp, một DTO query rõ expression trong `SELECT`, hoặc cột sắp xếp được chuẩn hóa, có thể giảm bất định.
+When sorting by complex expressions, a DTO query exposing the expression in `SELECT` or a normalized sort column can reduce ambiguity.
 
-## 22. Constructor DTO và kiểu trả về của hàm
+## 22. DTO Constructors and Function Return Types
 
-Khi dùng JPQL `SELECT NEW`, constructor Java phải khớp **số lượng và kiểu dữ liệu** của biểu thức.
+When using JPQL `SELECT NEW`, the Java constructor must match **the count and data types** of the expressions.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 package com.example.orders;
@@ -1642,18 +1642,18 @@ List<MonthlyRevenue> rows = em.createQuery(
 .getResultList();
 ```
 
-Ví dụ yêu cầu **3.1** trở lên, provider hỗ trợ kết quả numeric/temporal đúng theo đặc tả, và mapping `BigDecimal totalAmount`.
+The example requires **3.1** or later, provider support for numeric/temporal results per the spec, and `BigDecimal totalAmount` mapping.
 
-### 22.1. Kiểu trả về nên được nhìn từ đặc tả
+### 22.1. Check Return Types Against the Specification
 
-| Biểu thức | Kiểu kết quả thường cần chú ý |
+| Expression | Result Type to Watch |
 |---|---|
-| `LENGTH`, `LOCATE` | Số nguyên. |
-| `MOD`, `SIZE`, `INDEX` | Số nguyên. |
-| `SIGN` | Số nguyên. |
-| `SQRT`, `EXP`, `LN`, `POWER` | Số thực/`Double`. |
-| `ROUND(x,n)` | Theo kiểu numeric của đối số `x` theo quy tắc chuẩn. |
-| `EXTRACT(YEAR|MONTH|DAY|...)` | Integer (trừ `SECOND` là số thực). |
+| `LENGTH`, `LOCATE` | Integer. |
+| `MOD`, `SIZE`, `INDEX` | Integer. |
+| `SIGN` | Integer. |
+| `SQRT`, `EXP`, `LN`, `POWER` | Floating-point/`Double`. |
+| `ROUND(x,n)` | Matches numeric type of argument `x` per standard rules. |
+| `EXTRACT(YEAR|MONTH|DAY|...)` | Integer (except `SECOND` which is floating/decimal). |
 | `LOCAL DATE` | `LocalDate`. |
 | `LOCAL TIME` | `LocalTime`. |
 | `LOCAL DATETIME` | `LocalDateTime`. |
@@ -1663,11 +1663,11 @@ Ví dụ yêu cầu **3.1** trở lên, provider hỗ trợ kết quả numeric/
 | `CAST(expr AS LONG)` (3.2) | `Long`. |
 | `CAST(expr AS STRING)` (3.2) | `String`. |
 
-Không ép mọi kết quả số vào `BigDecimal` chỉ vì cột nguồn là decimal; một số hàm có **return type riêng theo đặc tả**.
+Do not force every numeric result into `BigDecimal` merely because the source column is decimal; several functions carry **specific return types per the specification**.
 
-### 22.2. `ROUND` và tính tiền
+### 22.2. `ROUND` and Monetary Calculations
 
-Ví dụ:
+Example:
 
 ```java
 BigDecimal databaseResult = em.createQuery(
@@ -1682,26 +1682,26 @@ BigDecimal databaseResult = em.createQuery(
 .getSingleResult();
 ```
 
-Trong hệ thống dùng BigDecimal, hãy integration test kiểu kết quả và rounding behavior trên provider/database đang triển khai trước khi dựa vào câu này cho xử lý tiền thật.
+In systems using BigDecimal, integration-test the result type and rounding behavior on the deployed provider/database before relying on it for real money.
 
-Nếu domain rule là `BigDecimal.setScale(0, RoundingMode.HALF_EVEN)`, thì **đừng mặc định `ROUND` của database luôn có đúng tie-breaking đó**.
+If the domain rule is `BigDecimal.setScale(0, RoundingMode.HALF_EVEN)`, **do not assume database `ROUND` always applies that exact tie-breaking**.
 
-## 23. Một chiến lược có thể dùng trên nhiều phiên bản
+## 23. A Strategy Usable Across Multiple Versions
 
-Khi thư viện cần chạy trên các mức JPA khác nhau, thiết kế API query theo **mức tương thích thấp nhất bắt buộc**.
+When a library must run across different JPA versions, design query APIs for the **lowest required compatibility level**.
 
-### 23.1. Chuỗi prefix: dùng SUBSTRING cho nhiều bản
+### 23.1. String Prefix: Use SUBSTRING Across Versions
 
-Nếu chỉ cần hai ký tự đầu của code:
+If only the first two characters of code are needed:
 
 ```sql
 SELECT SUBSTRING(o.code, 1, 2)
 FROM SalesOrder o
 ```
 
-Có thể dùng ở JPA 2.2/3.0/3.1/3.2. Không cần ép dùng `LEFT` của 3.2 trừ khi codebase đã chọn 3.2 và muốn biểu đạt trực tiếp hơn.
+Works in JPA 2.2/3.0/3.1/3.2. No need to force 3.2's `LEFT` unless the codebase has already standardized on 3.2 and prefers directness.
 
-### 23.2. Lọc theo năm: dùng range khi chưa có EXTRACT
+### 23.2. Filtering by Year: Use Ranges When EXTRACT Is Unavailable
 
 ```java
 LocalDateTime start = LocalDateTime.of(
@@ -1724,18 +1724,18 @@ List<SalesOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Đây là cách không cần `EXTRACT`, dễ index-friendly hơn cho thao tác filter. Khi cần **GROUP BY năm** ngay ở DB, `EXTRACT` của 3.1 có giá trị riêng.
+This avoids `EXTRACT` and is more index-friendly for filtering. When needing **GROUP BY year** right in the DB, 3.1's `EXTRACT` holds its own value.
 
-### 23.3. Nối chuỗi: CONCAT thay `||`
+### 23.3. Concatenation: CONCAT Instead of `||`
 
 ```sql
 SELECT CONCAT(o.code, o.customerName)
 FROM SalesOrder o
 ```
 
-để hỗ trợ những bản trước 3.2.
+to support versions prior to 3.2.
 
-### 23.4. `SIGN`: dùng CASE khi cần hỗ trợ JPA 2.2
+### 23.4. `SIGN`: Use CASE When Supporting JPA 2.2
 
 ```sql
 SELECT CASE
@@ -1746,11 +1746,11 @@ SELECT CASE
 FROM SalesOrder o
 ```
 
-Không cần function extension.
+No function extensions required.
 
-### 23.5. `REPLACE`: cân nhắc normalize từ lúc ghi
+### 23.5. `REPLACE`: Consider Normalizing at Write Time
 
-Nếu cần bỏ dấu `-` khỏi mã order trong mọi phiên bản, thường tốt hơn là xây rule chuẩn hóa trong application:
+If `-` must be stripped from order codes across all versions, it is often better to enforce a normalization rule in the application:
 
 ```java
 public static String normalizeOrderCode(String code) {
@@ -1758,33 +1758,33 @@ public static String normalizeOrderCode(String code) {
 }
 ```
 
-và lưu/truy vấn một field normalized riêng có index nếu dùng nhiều. `REPLACE` 3.2 thích hợp khi cần phép biến đổi trên dữ liệu hiện có ở DB; không phải mọi use case đều cần đẩy logic chuẩn hóa xuống SQL.
+and store/query an indexed normalized field if searched often. `REPLACE` in 3.2 suits transformations on existing DB data; not every use case needs normalization logic pushed down into SQL.
 
-## 24. Ma trận quyết định cụ thể theo yêu cầu nghiệp vụ
+## 24. Concrete Decision Matrix by Business Requirement
 
-| Yêu cầu | Phiên bản tối thiểu cho cú pháp JPQL chuẩn | Cách viết / fallback |
+| Requirement | Minimum Standard JPQL Version | Formulation / Fallback |
 |---|---|---|
-| Tìm tên không phân biệt hoa/thường | JPA cổ điển | `LOWER(name) = LOWER(:name)`. |
-| Lấy hai ký tự đầu | JPA cổ điển | `SUBSTRING(code, 1, 2)`; 3.2 có `LEFT(code, 2)`. |
-| Lấy ba ký tự cuối | 3.2 nếu dùng `RIGHT` | Bản cũ cân nhắc `SUBSTRING` + `LENGTH` với guard. |
-| Xóa mọi dấu gạch ngang | 3.2 nếu dùng `REPLACE` | Bản cũ dùng Java normalize hoặc `FUNCTION` có chủ đích. |
-| Nối các field | JPA cổ điển | `CONCAT`; 3.2 thêm `||`. |
-| Độ dài/position trong chuỗi | JPA cổ điển | `LENGTH`, `LOCATE`. |
-| Trị tuyệt đối/căn/mod | JPA cổ điển | `ABS`, `SQRT`, `MOD`. |
-| Làm tròn số/lũy thừa/log | 3.1 | `ROUND`/`POWER`/`LN`; bản cũ dùng Java hoặc DB function. |
-| Phân loại âm/0/dương | 3.1 cho `SIGN` | Bản cũ dùng `CASE WHEN`. |
-| Ngày giờ DB kiểu java.sql | JPA cổ điển | `CURRENT_DATE`/`CURRENT_TIME`/`CURRENT_TIMESTAMP`. |
-| Ngày giờ DB kiểu java.time | 3.1 | `LOCAL DATE`/`LOCAL TIME`/`LOCAL DATETIME`. |
-| Lấy năm/tháng/quý từ timestamp | 3.1 | `EXTRACT`; bản cũ dùng range filter/DB-specific function. |
-| Criteria API trích xuất trường temporal bằng method chuẩn | 3.2 | `CriteriaBuilder.extract(...)`; bản 3.1 đã có JPQL `EXTRACT` nhưng chưa có Criteria method này. |
-| Ép scalar sang chuỗi hoặc chuỗi sang kiểu số cho phép | 3.2 | `CAST`; bản cũ xử lý mapping/Java hoặc DB-specific function. |
-| Truy vấn full-text/regex/date_trunc của DB | Không phải hàm core ở các bản nêu trên | `FUNCTION` hoặc native SQL, kiểm thử dialect và type. |
+| Case-insensitive name search | Classic JPA | `LOWER(name) = LOWER(:name)`. |
+| First two characters | Classic JPA | `SUBSTRING(code, 1, 2)`; 3.2 has `LEFT(code, 2)`. |
+| Last three characters | 3.2 for `RIGHT` | Older stacks consider `SUBSTRING` + `LENGTH` with guard. |
+| Remove all hyphens | 3.2 for `REPLACE` | Older stacks use Java normalization or intentional `FUNCTION`. |
+| Concatenate fields | Classic JPA | `CONCAT`; 3.2 adds `||`. |
+| String length/position | Classic JPA | `LENGTH`, `LOCATE`. |
+| Absolute value/sqrt/mod | Classic JPA | `ABS`, `SQRT`, `MOD`. |
+| Rounding/power/log | 3.1 | `ROUND`/`POWER`/`LN`; older stacks use Java or DB functions. |
+| Classify negative/0/positive | 3.1 for `SIGN` | Older stacks use `CASE WHEN`. |
+| DB date/time as java.sql | Classic JPA | `CURRENT_DATE`/`CURRENT_TIME`/`CURRENT_TIMESTAMP`. |
+| DB date/time as java.time | 3.1 | `LOCAL DATE`/`LOCAL TIME`/`LOCAL DATETIME`. |
+| Extract year/month/quarter from timestamp | 3.1 | `EXTRACT`; older stacks use range filters/DB-specific functions. |
+| Criteria API standard temporal extraction method | 3.2 | `CriteriaBuilder.extract(...)`; 3.1 has JPQL `EXTRACT` but not this Criteria method. |
+| Cast scalar to string or string to allowed numeric types | 3.2 | `CAST`; older stacks handle in mapping/Java or DB-specific function. |
+| DB full-text/regex/date_trunc queries | Not core functions in these versions | `FUNCTION` or native SQL, test dialect and types. |
 
-**Đọc cột "phiên bản tối thiểu" theo nghĩa "được đặc tả bảo đảm", không phải "mọi provider cũ tuyệt đối không parse được".**
+**Read the "minimum version" column as "guaranteed by specification", not "impossible for every older provider to parse".**
 
-## 25. Đặt tên query và tập trung phần không portable
+## 25. Query Naming and Isolating Non-Portable Parts
 
-Một kiến trúc đơn giản là gom query đặc thù vào repository/query adapter thay vì rải `FUNCTION` ở tất cả service.
+A clean architecture gathers dialect-specific queries into repository/query adapters rather than scattering `FUNCTION` across all services.
 
 ```text
 Application Service
@@ -1792,27 +1792,27 @@ Application Service
         v
 SalesOrderRepository
         |
-        +-- JPQL portable
-        |     - filter theo range
+        +-- Portable JPQL
+        |     - range filters
         |     - CONCAT / LOWER / LENGTH
         |     - ABS / MOD
         |
-        +-- Analytics adapter cho dialect cụ thể
+        +-- Dialect-specific analytics adapter
               - DATE_TRUNC
               - regex normalization
               - window functions
 ```
 
-Lợi ích:
+Benefits:
 
-- Dễ xác định điểm cần sửa khi nâng cấp provider.
-- Dễ tạo integration test riêng cho dialect.
-- Business service không phải biết tên hàm PostgreSQL/MySQL/Oracle.
-- Có thể chuyển một query về JPQL chuẩn khi nâng mức đặc tả mà không đổi service contract.
+- Easy to locate what needs updating when upgrading providers.
+- Easy to write dialect-specific integration tests.
+- Business services do not need to know PostgreSQL/MySQL/Oracle function names.
+- A query can migrate back to standard JPQL upon upgrading spec levels without changing service contracts.
 
-### 25.1. Nếu nhiều database khác nhau cùng được hỗ trợ
+### 25.1. If Supporting Multiple Databases Simultaneously
 
-Thay vì giả định `DATE_TRUNC` giống nhau, có thể xây interface:
+Instead of assuming `DATE_TRUNC` is uniform, define an interface:
 
 ```java
 public interface MonthlyRevenueQuery {
@@ -1823,57 +1823,57 @@ public interface MonthlyRevenueQuery {
 }
 ```
 
-Mỗi adapter triển khai bằng JPQL `EXTRACT` chuẩn (nếu đủ) hoặc native SQL theo dialect; tầng service chỉ nhận DTO. Không cần tạo abstraction phức tạp nếu sản phẩm chỉ hỗ trợ một database cố định, nhưng **portability là một quyết định kiến trúc** chứ không phải thuộc tính tự động của câu query.
+Each adapter implements it using standard JPQL `EXTRACT` (if sufficient) or dialect-specific native SQL; the service layer receives only DTOs. Do not over-engineer abstractions if the product targets a single fixed database, yet remember **portability is an architectural decision**, not an automatic property of a query.
 
-## 26. Kiểm thử tương thích theo ma trận, không chỉ chạy trên H2
+## 26. Matrix Compatibility Testing, Not Just H2
 
-Một câu JPQL có thể chạy trên H2 in-memory nhưng thất bại ở production database vì:
+A JPQL query can pass on in-memory H2 yet fail on the production database because of:
 
-- Function name khác.
-- Cách dùng tham số / kiểu implicit cast khác.
-- Cách xử lý null khác.
-- Locale/collation khác.
-- Cách round tie-breaking khác.
-- Timezone của session khác.
-- Query optimizer hoặc index không giống nhau.
-- Provider version của test và production không giống nhau.
+- Different function names.
+- Different parameter usage / implicit casting rules.
+- Different null handling.
+- Different locales/collations.
+- Different rounding tie-breaking.
+- Different session timezones.
+- Different query optimizers or indexes.
+- Different provider versions between test and production.
 
-### 26.1. Tạo ba nhóm test
+### 26.1. Create Three Test Groups
 
-**Nhóm A — Cú pháp và semantics chuẩn**
+**Group A — Standard syntax and semantics**
 
-Chạy các truy vấn `LOWER`, `SUBSTRING`, `LOCATE`, `ABS`, `CURRENT_DATE` theo API/provider chuẩn tối thiểu đã chọn.
+Run `LOWER`, `SUBSTRING`, `LOCATE`, `ABS`, `CURRENT_DATE` queries against the chosen minimum standard API/provider.
 
-**Nhóm B — Những hàm mới theo phiên bản**
+**Group B — Version-added functions**
 
-Với 3.1: `ROUND`, `POWER`, `LOCAL DATE`, `EXTRACT`.
+For 3.1: `ROUND`, `POWER`, `LOCAL DATE`, `EXTRACT`.
 
-Với 3.2: `REPLACE`, `LEFT`, `RIGHT`, `CAST`, `||`.
+For 3.2: `REPLACE`, `LEFT`, `RIGHT`, `CAST`, `||`.
 
-**Nhóm C — Provider/dialect extensions**
+**Group C — Provider/dialect extensions**
 
-Mọi `FUNCTION('date_trunc',...)`, regex, JSON, timezone conversion hoặc hàm ngoài danh sách chuẩn.
+All `FUNCTION('date_trunc',...)`, regex, JSON, timezone conversions, or non-standard functions.
 
-Không chạy test của một cú pháp 3.2 rồi kết luận bản JPA 2.2 bắt buộc phải chấp nhận.
+Do not test a 3.2 syntax and conclude JPA 2.2 must accept it.
 
-### 26.2. Chọn fixture chứa những giá trị khó
+### 26.2. Choose Fixtures Containing Tricky Values
 
-| Loại | Fixture | Muốn xác nhận |
+| Type | Fixture | What to Verify |
 |---|---|---|
-| Chuỗi | `"  An  "` | `TRIM` có bỏ đúng khoảng trắng đầu/cuối? |
-| Chuỗi | `"SO-2026-001"` | `SUBSTRING` bắt đầu từ 1; `LOCATE('-',...) = 3`. |
-| Chuỗi | `"X"` | Lấy ba ký tự cuối có làm lỗi khi chuỗi ngắn? |
-| Chuỗi | `null` ở field cho phép null | `COALESCE` và predicate xử lý ra sao? |
-| Số | `12.3` và `-12.3` | `CEILING` khác `FLOOR` ở số âm. |
-| Số | `2.5`, `-2.5` | Chính sách `ROUND` tại điểm giữa. |
-| Số | `0` | `SIGN` và phép chia lấy dư. |
-| Thời gian | `2026-12-31 23:59:59` | Nhóm năm/ngày, tránh lệch ranh giới. |
-| Thời gian | Ngày DST theo zone nghiệp vụ | Khoảng ngày địa phương có thể không dài 24 giờ. |
-| Thời gian | Thời điểm gần ranh giới năm ISO | Không gộp sai `WEEK` với năm dương lịch. |
+| String | `"  An  "` | Does `TRIM` strip leading/trailing spaces properly? |
+| String | `"SO-2026-001"` | `SUBSTRING` starts at 1; `LOCATE('-',...) = 3`. |
+| String | `"X"` | Does getting last three characters error on short strings? |
+| String | `null` in nullable field | How do `COALESCE` and predicates behave? |
+| Number | `12.3` and `-12.3` | `CEILING` differs from `FLOOR` on negative numbers. |
+| Number | `2.5`, `-2.5` | `ROUND` midpoint policy. |
+| Number | `0` | `SIGN` and modulo behavior. |
+| Time | `2026-12-31 23:59:59` | Year/day grouping, avoiding boundary drift. |
+| Time | DST transition day in business zone | Local day duration may not be 24 hours. |
+| Time | Moment near ISO year boundary | Do not wrongly combine `WEEK` with calendar year. |
 
-### 26.3. Kiểm tra kiểu dữ liệu của projection
+### 26.3. Verify Projection Data Types
 
-Một integration test có thể đọc `Object[]` trước để quan sát kiểu kết quả:
+An integration test can inspect `Object[]` first to observe actual result types:
 
 ```java
 List<Object[]> rows = em.createQuery(
@@ -1896,58 +1896,58 @@ for (Object[] row : rows) {
 }
 ```
 
-Đây là phép kiểm tra giúp tránh ép mọi numeric expression sang `BigDecimal` hoặc `Double` khi chưa xem return type.
+This check prevents assuming every numeric expression returns `BigDecimal` or `Double` without verifying return types.
 
-### 26.4. Test phải quan sát SQL thực sự
+### 26.4. Tests Should Observe Actual SQL
 
-Bật SQL logging/metrics trong môi trường test khi phù hợp để xác nhận:
+Enable SQL logging/metrics in test environments as appropriate to verify:
 
-- `FUNCTION(...)` được chuyển sang hàm DB nào?
-- `EXTRACT` dịch thành SQL gì trên dialect?
-- Query sử dụng index hay scan?
-- `LOWER(column)` có làm query plan đổi không?
-- Có implicit casts ảnh hưởng số học/rounding không?
+- Which DB function `FUNCTION(...)` translated to?
+- What SQL `EXTRACT` translated to on the dialect?
+- Did the query use an index or scan?
+- Did `LOWER(column)` change the query plan?
+- Did implicit casts affect arithmetic/rounding?
 
-**Không cần tự suy đoán SQL từ JPQL** vì provider quyết định cách sinh SQL cuối cùng.
+**Never guess SQL from JPQL** because the provider controls final SQL generation.
 
-## 27. Các lỗi thường gặp khi chọn hàm không theo phiên bản
+## 27. Common Errors When Choosing Functions Without Checking Versions
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng giải quyết |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-| `ROUND(...)` không parse trên stack cũ | Chưa hỗ trợ JPQL chuẩn 3.1; provider cũ không có extension. | Nâng API/provider hoặc dùng Java/`FUNCTION`/native SQL có kiểm chứng. |
-| `EXTRACT(YEAR FROM ...)` bị báo syntax error | Chạy JPA 2.2/3.0 hoặc provider chưa hỗ trợ 3.1. | Dùng range lọc cho date filters; nâng phiên bản nếu cần group theo thành phần. |
-| `LOCAL_DATE` không hợp lệ | Dùng sai tên/hình thức; chuẩn là `LOCAL DATE`. | Viết đúng keyword có dấu cách và dùng stack 3.1+. |
-| `LOCAL DATETIME` không có kết quả như JVM clock | Hàm dựa vào thời gian DB/session và timezone. | Định nghĩa clock/timezone policy; cân nhắc truyền parameter. |
-| `REPLACE` chạy ở Hibernate nhưng fail ở provider khác trên mức JPA cũ | Hàm chỉ thành chuẩn JPQL ở 3.2. | Nâng 3.2 hoặc dùng abstraction DB-specific. |
-| Toán tử `||` chạy ở SQL nhưng fail trong JPQL 3.1 | `||` chỉ thành toán tử JPQL chuẩn từ 3.2. | Dùng `CONCAT` để portable. |
-| `CAST(... AS DECIMAL(18,2))` không portable | JPA 3.2 chỉ yêu cầu tập target cast tối thiểu. | Dùng mapping numeric chuẩn hoặc native SQL được kiểm thử. |
-| `SUBSTRING(..., 0, 3)` cho kết quả khó hiểu | JPQL đếm vị trí từ 1, không phải 0. | Dùng `SUBSTRING(..., 1, 3)`. |
-| `LOCATE(o.code, '-')` trả kết quả sai | Đảo vị trí needle/haystack. | JPQL `LOCATE('-', o.code)`. |
-| `LOCATE` không tìm thấy nhưng code kiểm tra `-1` | Theo JPQL, không tìm thấy trả 0. | Kiểm tra `= 0` hoặc `> 0`. |
-| `TRIM` không bỏ dấu gạch ngang ở giữa chuỗi | TRIM chỉ xử lý đầu/cuối. | `REPLACE` 3.2 hoặc chuẩn hóa ở Java. |
-| `LOWER` trả kết quả khác giữa DB | Collation/locale/case folding khác. | Thiết kế collation và normalization thống nhất. |
-| `ROUND` số tiền khác Java | Rounding mode, tie-breaking, numeric type khác. | Định nghĩa chuẩn tiền tệ và test DB/Java; ưu tiên domain decimal. |
-| `POWER` có sai số thập phân | Hàm trả floating-point, không phải decimal exact. | Không dùng cho quy tắc tài chính yêu cầu exact. |
-| `LN(0)` hoặc số âm lỗi | Đầu vào ngoài miền xác định. | Kiểm tra điều kiện `x > 0` hoặc policy xử lý lỗi. |
-| `MOD` trên `BigDecimal` không hợp lệ | `MOD` chuẩn nhận integer arguments. | Chọn phép toán/kiểu đúng và policy domain. |
-| `CURRENT_TIMESTAMP` trả `java.sql.Timestamp`, DTO muốn `LocalDateTime` | Khác kiểu temporal giữa legacy và java.time. | Dùng `LOCAL DATETIME` 3.1+ hoặc parameter typed. |
-| Báo cáo theo ngày bị lệch do timezone | Dùng ngày DB thay ngày nghiệp vụ/user. | Định nghĩa ZoneId, chuyển ranh giới thời gian. |
-| Lọc theo `EXTRACT(YEAR FROM column)` rất chậm | Expression trên cột làm giảm khả năng dùng index thường. | Chuyển sang range predicates hoặc expression index có chủ đích. |
-| `CriteriaBuilder.extract(...)` không compile với API 3.1 | JPQL EXTRACT có ở 3.1 nhưng Criteria method thêm ở 3.2. | Nâng API hoặc dùng JPQL/function/range. |
-| `cb.locate(...)` tìm sai | Criteria `locate` nhận source rồi pattern, khác thứ tự JPQL. | Kiểm tra signature CriteriaBuilder. |
-| `FUNCTION('date_trunc',...)` lỗi trên database khác | Hàm DB-specific, không portable. | Tách adapter theo dialect hoặc query chuẩn. |
-| Query dùng `FUNCTION` trả kiểu lạ | Provider không suy ra return type chuẩn cho hàm ngoài. | Kiểm chứng type/projection, đăng ký function nếu provider hỗ trợ. |
-| `COUNT` và `SUM` có cùng default 0 | Nhầm aggregate semantics. | `COUNT` đếm, `SUM` có thể null; dùng `COALESCE` khi cần. |
-| Chỉ nâng dependency API nhưng query mới vẫn lỗi runtime | Provider/dialect chưa nâng tương ứng. | Nâng stack theo compatibility matrix, chạy integration tests. |
-| Code từ HQL docs không chạy ở EclipseLink | HQL có extension ngoài JPQL chuẩn. | Đối chiếu với đặc tả mục tiêu, viết JPQL portable hoặc adapter. |
+| `ROUND(...)` fails to parse on old stack | Not yet standard in pre-3.1 JPQL; old provider lacks extension. | Upgrade API/provider or use verified Java/`FUNCTION`/native SQL. |
+| `EXTRACT(YEAR FROM ...)` syntax error | Running JPA 2.2/3.0 or provider lacks 3.1 support. | Use range filtering for date filters; upgrade if grouping by part is required. |
+| `LOCAL_DATE` invalid | Wrong name/form; standard is `LOCAL DATE`. | Write exact space-separated keyword and use 3.1+ stack. |
+| `LOCAL DATETIME` differs from JVM clock | Function uses DB/session time and timezone. | Define clock/timezone policy; consider passing parameter. |
+| `REPLACE` runs on Hibernate, fails on other providers on older JPA | Function became standard JPQL only in 3.2. | Upgrade to 3.2 or isolate in DB-specific adapter. |
+| Operator `||` works in SQL, fails in JPQL 3.1 | `||` became standard JPQL operator only in 3.2. | Use `CONCAT` for portability. |
+| `CAST(... AS DECIMAL(18,2))` not portable | JPA 3.2 only mandates a minimal set of cast targets. | Use standard numeric mapping or tested native SQL. |
+| `SUBSTRING(..., 0, 3)` gives confusing results | JPQL indexes from 1, not 0. | Use `SUBSTRING(..., 1, 3)`. |
+| `LOCATE(o.code, '-')` returns wrong result | Swapped needle/haystack positions. | JPQL `LOCATE('-', o.code)`. |
+| `LOCATE` misses match yet code checks `-1` | In JPQL, not found returns 0. | Check `= 0` or `> 0`. |
+| `TRIM` leaves hyphens in middle of string | TRIM only strips start/end. | Use 3.2 `REPLACE` or normalize in Java. |
+| `LOWER` results differ across DBs | Different collation/locale/case folding. | Design unified collation and normalization. |
+| `ROUND` money differs from Java | Rounding mode, tie-breaking, numeric type differ. | Define monetary standards and test DB/Java; prefer domain decimals. |
+| `POWER` has decimal precision errors | Returns floating-point, not exact decimal. | Never use for exact financial rules. |
+| `LN(0)` or negative input fails | Input outside domain. | Enforce `x > 0` or explicit error policy. |
+| `MOD` on `BigDecimal` invalid | Standard `MOD` takes integer arguments. | Choose right operation/type and domain policy. |
+| `CURRENT_TIMESTAMP` returns `java.sql.Timestamp`, DTO expects `LocalDateTime` | Type mismatch between legacy and java.time. | Use 3.1+ `LOCAL DATETIME` or typed parameters. |
+| Daily report skewed by timezone | Using DB day instead of business/user day. | Define ZoneId and convert time boundaries. |
+| Filtering by `EXTRACT(YEAR FROM column)` is very slow | Expression on column prevents ordinary index usage. | Switch to range predicates or intentional expression index. |
+| `CriteriaBuilder.extract(...)` fails to compile on API 3.1 | JPQL EXTRACT is in 3.1, Criteria method added in 3.2. | Upgrade API or use JPQL/function/range. |
+| `cb.locate(...)` searches backwards | Criteria `locate` takes source then pattern, opposite of JPQL. | Check CriteriaBuilder signature. |
+| `FUNCTION('date_trunc',...)` fails on another DB | DB-specific function, not portable. | Split adapter by dialect or use standard queries. |
+| `FUNCTION` query returns unexpected type | Provider cannot infer standard return type for external function. | Verify types/projections, register function if provider supports it. |
+| Assuming `COUNT` and `SUM` share default 0 | Confused aggregate semantics. | `COUNT` counts, `SUM` can be null; use `COALESCE` when needed. |
+| Upgraded API dependency only, new query still fails at runtime | Provider/dialect not upgraded to match. | Upgrade stack per compatibility matrix, run integration tests. |
+| Code from HQL docs fails on EclipseLink | HQL has extensions beyond standard JPQL. | Check target spec, write portable JPQL or adapter. |
 
-## 28. Bài tập thực hành
+## 28. Practice Exercises
 
-### Bài 1 — Chuỗi mã đơn bắt đầu bằng `SO`, hỗ trợ JPA 2.2
+### Exercise 1 — Order Codes Starting with `SO`, Supporting JPA 2.2
 
-Viết truy vấn không cần `LEFT` 3.2.
+Write the query without 3.2's `LEFT`.
 
-**Lời giải:**
+**Solution:**
 
 ```sql
 SELECT o
@@ -1955,40 +1955,40 @@ FROM SalesOrder o
 WHERE SUBSTRING(o.code, 1, 2) = 'SO'
 ```
 
-Có thể dùng `LIKE 'SO%'` nếu semantics chỉ là tiền tố cố định và không cần lấy substring.
+You can also use `LIKE 'SO%'` if semantics are strictly a fixed prefix and no substring extraction is needed.
 
-### Bài 2 — Mã đơn không có dấu gạch ngang, bắt buộc 3.2
+### Exercise 2 — Order Codes Without Hyphens, Requiring 3.2
 
-**Lời giải:**
+**Solution:**
 
 ```sql
 SELECT REPLACE(o.code, '-', '')
 FROM SalesOrder o
 ```
 
-Nếu stack cũ, cân nhắc normalized field hoặc Java transformation thay vì giả định REPLACE portable.
+On older stacks, consider a normalized field or Java transformation rather than assuming REPLACE is portable.
 
-### Bài 3 — Lấy hai ký tự cuối, stack 3.2
+### Exercise 3 — Last Two Characters, 3.2 Stack
 
-**Lời giải:**
+**Solution:**
 
 ```sql
 SELECT RIGHT(o.code, 2)
 FROM SalesOrder o
 ```
 
-### Bài 4 — Lấy trị tuyệt đối của chênh lệch số tiền, hỗ trợ JPA 2.2
+### Exercise 4 — Absolute Difference of Monetary Amount, Supporting JPA 2.2
 
-**Lời giải:**
+**Solution:**
 
 ```sql
 SELECT ABS(o.totalAmount - :target)
 FROM SalesOrder o
 ```
 
-### Bài 5 — Lấy dấu chênh lệch không có SIGN
+### Exercise 5 — Sign of Difference Without SIGN
 
-**Lời giải:**
+**Solution:**
 
 ```sql
 SELECT CASE
@@ -1999,9 +1999,9 @@ END
 FROM SalesOrder o
 ```
 
-### Bài 6 — Báo cáo doanh thu theo năm và tháng, stack 3.1
+### Exercise 6 — Revenue Report by Year and Month, 3.1 Stack
 
-**Lời giải:**
+**Solution:**
 
 ```sql
 SELECT
@@ -2015,9 +2015,9 @@ GROUP BY
     EXTRACT(MONTH FROM o.placedAt)
 ```
 
-### Bài 7 — Lọc đơn trong tháng 11/2026, phải chạy trên stack cũ
+### Exercise 7 — Filter Orders in November 2026, Running on Older Stacks
 
-**Lời giải:**
+**Solution:**
 
 ```sql
 SELECT o
@@ -2026,11 +2026,11 @@ WHERE o.placedAt >= :start
   AND o.placedAt < :end
 ```
 
-Đặt `start = 2026-11-01T00:00` và `end = 2026-12-01T00:00` theo quy ước thời gian của cột. Không dùng `EXTRACT(MONTH ...) = 11` mà bỏ năm.
+Set `start = 2026-11-01T00:00` and `end = 2026-12-01T00:00` per the column's time convention. Do not use `EXTRACT(MONTH ...) = 11` omitting the year.
 
-### Bài 8 — Truy vấn timestamp “đến thời điểm DB hiện tại” nhưng entity dùng LocalDateTime
+### Exercise 8 — Query Timestamps "Up to Current DB Time" When Entity Uses LocalDateTime
 
-Nếu stack **3.1+**:
+If stack is **3.1+**:
 
 ```sql
 SELECT o
@@ -2038,114 +2038,114 @@ FROM SalesOrder o
 WHERE o.placedAt <= LOCAL DATETIME
 ```
 
-Nếu cần test bằng fixed Clock hoặc timezone của ứng dụng, dùng tham số `:now` đã tính ở Java thay vì phụ thuộc DB.
+If needing to test with a fixed Clock or application timezone, pass a `:now` parameter computed in Java instead of relying on the DB.
 
-### Bài 9 — Sử dụng hàm làm tròn ở mức JPA 3.0
+### Exercise 9 — Using Round at JPA 3.0 Level
 
-**Câu hỏi:** viết `ROUND(o.totalAmount, 0)` có được bảo đảm portable không?
+**Question:** Is writing `ROUND(o.totalAmount, 0)` guaranteed portable?
 
-**Đáp án:** không. `ROUND` là hàm số chuẩn được thêm ở 3.1. Với 3.0, provider có thể hỗ trợ extension, nhưng nếu portability là yêu cầu, dùng Java decimal rounding theo quy tắc nghiệp vụ hoặc một DB function/native SQL có kiểm thử.
+**Answer:** No. `ROUND` is a standard numeric function added in 3.1. On 3.0, a provider might support it as an extension, yet if portability is required, use Java decimal rounding per business rules or a tested DB function/native SQL.
 
-### Bài 10 — Criteria API EXTRACT trên 3.1
+### Exercise 10 — Criteria API EXTRACT on 3.1
 
-**Câu hỏi:** vì sao có thể viết `EXTRACT(YEAR FROM o.placedAt)` trong JPQL mà `cb.extract(...)` không compile?
+**Question:** Why does `EXTRACT(YEAR FROM o.placedAt)` work in JPQL while `cb.extract(...)` does not compile?
 
-**Đáp án:** JPQL EXTRACT được thêm vào 3.1, còn method `CriteriaBuilder.extract(...)` được bổ sung ở 3.2. Cần nâng API, dùng JPQL string hoặc dùng một hướng fallback.
+**Answer:** JPQL EXTRACT was added in 3.1, whereas `CriteriaBuilder.extract(...)` was added in 3.2. Upgrade the API, use a JPQL string, or choose a fallback.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**1. `java.persistence` và `jakarta.persistence` khác nhau ở đâu?**
+**1. How do `java.persistence` and `jakarta.persistence` differ?**
 
-Không có package `java.persistence` chuẩn trong ngữ cảnh này. JPA 2.x dùng `javax.persistence`, Jakarta Persistence 3.x dùng `jakarta.persistence`.
+There is no standard `java.persistence` package in this context. JPA 2.x uses `javax.persistence`, while Jakarta Persistence 3.x uses `jakarta.persistence`.
 
-**2. Việc đổi namespace sang Jakarta Persistence 3.0 có tự bổ sung `ROUND` và `EXTRACT` chuẩn không?**
+**2. Does changing the namespace to Jakarta Persistence 3.0 automatically add standard `ROUND` and `EXTRACT`?**
 
-Không. Những hàm đó được chuẩn hóa từ 3.1.
+No. Those functions were standardized in 3.1.
 
-**3. `REPLACE` và `LEFT` thuộc JPQL chuẩn từ phiên bản nào?**
+**3. From which version are `REPLACE` and `LEFT` standard JPQL?**
 
 Jakarta Persistence 3.2.
 
-**4. `CURRENT_DATE` khác `LOCAL DATE` thế nào?**
+**4. How does `CURRENT_DATE` differ from `LOCAL DATE`?**
 
-Cả hai biểu diễn ngày hiện tại theo DB; `CURRENT_DATE` trả kiểu legacy `java.sql.Date`, `LOCAL DATE` (3.1+) trả `java.time.LocalDate`.
+Both represent the current date per DB; `CURRENT_DATE` returns legacy `java.sql.Date`, while `LOCAL DATE` (3.1+) returns `java.time.LocalDate`.
 
-**5. Cú pháp đúng là `LOCAL_DATE` hay `LOCAL DATE`?**
+**5. Is the valid syntax `LOCAL_DATE` or `LOCAL DATE`?**
 
-Theo JPQL 3.1/3.2 chuẩn, dùng `LOCAL DATE`.
+Under standard JPQL 3.1/3.2, use `LOCAL DATE`.
 
-**6. `LOCATE('-', o.code)` tìm gì và nếu không có thì trả gì?**
+**6. What does `LOCATE('-', o.code)` search for, and what does it return if absent?**
 
-Tìm ký tự `-` trong `o.code`, trả vị trí từ 1; nếu không thấy trả 0.
+Searches for `-` inside `o.code`, returning a 1-based position; returns 0 if not found.
 
-**7. `SUBSTRING(o.code, 1, 2)` dùng index 0 hay 1?**
+**7. Does `SUBSTRING(o.code, 1, 2)` use index 0 or 1?**
 
-Bắt đầu từ 1; lấy 2 ký tự.
+Starts at 1; takes 2 characters.
 
-**8. `TRIM` có thay thế `REPLACE` không?**
+**8. Does `TRIM` replace `REPLACE`?**
 
-Không. TRIM xử lý đầu/cuối, REPLACE xử lý các lần xuất hiện trong chuỗi.
+No. TRIM strips ends, while REPLACE substitutes occurrences throughout the string.
 
-**9. `POWER` và `LN` có nên dùng trực tiếp để tính tiền yêu cầu decimal exact không?**
+**9. Should `POWER` and `LN` be used directly for monetary calculations requiring exact decimals?**
 
-Cần hết sức thận trọng; nhóm hàm này có semantics kết quả floating-point. Tính tiền quan trọng nên dùng chính sách decimal/rounding rõ ràng và kiểm thử.
+Exercise extreme caution; these functions carry floating-point result semantics. Critical monetary math should use explicit decimal/rounding policies and tests.
 
-**10. Có thể dùng `EXTRACT(MONTH FROM o.placedAt) = 11` để lấy tháng 11/2026 không?**
+**10. Can `EXTRACT(MONTH FROM o.placedAt) = 11` retrieve November 2026?**
 
-Không đủ vì sẽ lấy tháng 11 của mọi năm. Cần thêm năm hoặc dùng khoảng thời gian [2026-11-01, 2026-12-01).
+Not by itself, as it matches November of every year. Include the year or use the time range [2026-11-01, 2026-12-01).
 
-**11. Vì sao filter theo range có thể tốt hơn EXTRACT trên cột?**
+**11. Why can range filtering beat EXTRACT on a column?**
 
-Vì tránh áp hàm lên mỗi giá trị cột và có thể giúp optimizer sử dụng index thường hiệu quả hơn.
+Because it avoids applying a function to every column value and lets the optimizer use ordinary indexes more effectively.
 
-**12. JPQL `FUNCTION('date_trunc', ...)` có portable không?**
+**12. Is JPQL `FUNCTION('date_trunc', ...)` portable?**
 
-Cú pháp FUNCTION là chuẩn, nhưng **hàm date_trunc cụ thể** không được JPQL bảo đảm trên mọi DB.
+The FUNCTION syntax is standard, yet the **specific `date_trunc` function** is not guaranteed by JPQL across all DBs.
 
-**13. `CriteriaBuilder.extract` có cùng mốc xuất hiện với JPQL `EXTRACT` không?**
+**13. Did `CriteriaBuilder.extract` appear in the same milestone as JPQL `EXTRACT`?**
 
-Không: JPQL 3.1, Criteria method 3.2.
+No: JPQL 3.1, Criteria method 3.2.
 
-**14. Trong Criteria API, thứ tự `cb.locate(source, pattern)` giống JPQL `LOCATE(pattern, source)` không?**
+**14. In the Criteria API, is `cb.locate(source, pattern)` ordered identically to JPQL `LOCATE(pattern, source)`?**
 
-Không; thứ tự khác nhau, cần đọc đúng signature.
+No; argument order differs, so check the signature carefully.
 
-**15. Đã dùng Jakarta Persistence API 3.2 thì mọi provider có chạy `CAST` không?**
+**15. If using Jakarta Persistence API 3.2, will every provider run `CAST`?**
 
-Không thể kết luận chỉ từ dependency API. Provider phải thực thi mức đặc tả và dialect database phù hợp.
+You cannot conclude that from the API dependency alone. Both the provider implementation and database dialect must support it.
 
-**16. `CAST(o.id AS STRING)` có nghĩa mọi kiểu SQL cast khác đều được chuẩn hóa ở 3.2 không?**
+**16. Does `CAST(o.id AS STRING)` mean every SQL cast type is standardized in 3.2?**
 
-Không; 3.2 chỉ yêu cầu một tập phép chuyển kiểu nhất định. Những cast khác cần kiểm tra provider/dialect.
+No; 3.2 mandates only a specific set of casts. Other casts require verifying provider/dialect support.
 
-**17. Khi nào nên dùng DTO projection thay vì fetch entity rồi biến đổi?**
+**17. When should DTO projections be used instead of fetching entities and transforming them?**
 
-Khi chỉ cần các giá trị hiển thị/tổng hợp hoặc số lượng hàng lớn; DTO có thể giảm dữ liệu phải truyền và state JPA không cần quản lý.
+When needing only display/aggregate values or many rows; DTOs cut data transfer and unnecessary managed JPA state.
 
-**18. Vì sao phải test cùng database production khi dùng `ROUND` hay xử lý timezone?**
+**18. Why test against a production-matching database when using `ROUND` or timezone logic?**
 
-Vì kiểu số, quy tắc làm tròn, đồng hồ DB/session, collation và SQL dialect có thể khác giữa test DB và production.
+Because numeric types, rounding rules, DB/session clocks, collations, and SQL dialects can differ between test DBs and production.
 
-## 30. Tổng kết: chọn hàm bằng một thứ tự ưu tiên rõ ràng
+## 30. Summary: Choosing Functions with a Clear Priority Order
 
-Việc chọn hàm trong JPQL nâng cao không chỉ là “viết cú pháp nào ngắn nhất”. Một quyết định đúng nên xét:
+Choosing functions in advanced JPQL is not merely "writing the shortest syntax". A sound decision weighs:
 
-1. **Mức đặc tả thấp nhất dự án cam kết hỗ trợ.**
-2. **Provider có triển khai hàm chuẩn đó không.**
-3. **Database/dialect có semantics kết quả mong muốn không.**
-4. **Kiểu Java/projection có khớp hàm không.**
-5. **Hàm ở WHERE/GROUP BY có ảnh hưởng index và hiệu năng không.**
-6. **Có phương án portable hơn bằng range predicate, CASE, CONCAT hoặc DTO không.**
-7. **Phần nào cần chính xác nghiệp vụ (tiền/timezone), phần nào chỉ để hiển thị/report.**
+1. **The lowest specification level the project commits to support.**
+2. **Whether the provider actually implements that standard function.**
+3. **Whether the database/dialect provides the desired result semantics.**
+4. **Whether Java/projection types match the function.**
+5. **Whether functions in WHERE/GROUP BY impact indexes and performance.**
+6. **Whether a more portable alternative exists via range predicates, CASE, CONCAT, or DTOs.**
+7. **Which parts require business exactness (money/timezones) vs display/reporting only.**
 
-Bảng ghi nhớ:
+Reference Cheat Sheet:
 
 ```text
 JPA 2.2 / Jakarta 3.0
-  Chuỗi: CONCAT, SUBSTRING, TRIM, LOWER, UPPER, LENGTH, LOCATE
-  Số:    ABS, SQRT, MOD (+ SIZE, INDEX và arithmetic operators)
-  Time:  CURRENT_DATE, CURRENT_TIME, CURRENT_TIMESTAMP
-  Khác:  CASE, COALESCE, NULLIF, FUNCTION('db_name', ...)
+  String: CONCAT, SUBSTRING, TRIM, LOWER, UPPER, LENGTH, LOCATE
+  Math:   ABS, SQRT, MOD (+ SIZE, INDEX, and arithmetic operators)
+  Time:   CURRENT_DATE, CURRENT_TIME, CURRENT_TIMESTAMP
+  Other:  CASE, COALESCE, NULLIF, FUNCTION('db_name', ...)
 
 Jakarta Persistence 3.1
   + CEILING, FLOOR, ROUND, POWER, EXP, LN, SIGN
@@ -2154,24 +2154,24 @@ Jakarta Persistence 3.1
 
 Jakarta Persistence 3.2
   + REPLACE, LEFT, RIGHT
-  + toán tử nối chuỗi ||
-  + CAST trong tập chuyển kiểu được quy định
-  + CriteriaBuilder.extract(...) và các Criteria enhancements
+  + string concatenation operator ||
+  + CAST across specified target conversions
+  + CriteriaBuilder.extract(...) and Criteria enhancements
 ```
 
-Hai quy tắc thực hành hữu ích nhất:
+Two most useful practical rules:
 
-- **Ưu tiên hàm JPQL chuẩn ở đúng phiên bản** khi truy vấn thực sự cần xử lý tại database.
-- **Khi chức năng chưa được chuẩn hóa**, lựa chọn có chủ đích giữa **viết khác đi bằng tính năng cũ**, **chuyển xử lý về Java**, **`FUNCTION(...)`**, hoặc **native SQL**, rồi kiểm thử trên provider/database mục tiêu.
+- **Prefer standard JPQL functions at the right version** when database-side processing is truly needed.
+- **When a capability is not standardized**, choose deliberately between **rewriting with older features**, **moving processing to Java**, **`FUNCTION(...)`**, or **native SQL**, and test against your target provider/database.
 
-Với ngày giờ, luôn **quy định timezone và type**; với số tiền, luôn **quy định precision/rounding**; với chuỗi, luôn **xác định collation/normalization**. Chỉ khi đó một câu JPQL chạy thành công mới thực sự cho kết quả nghiệp vụ đúng.
+For date/time, always **specify timezone and type**; for money, always **specify precision/rounding**; for strings, always **specify collation/normalization**. Only then will a JPQL query that runs successfully also produce business-accurate results.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Jakarta Persistence — các phiên bản đặc tả](https://jakarta.ee/specifications/persistence/)
-- [Jakarta Persistence 3.0 — tài liệu đặc tả](https://jakarta.ee/specifications/persistence/3.0/)
-- [Jakarta Persistence 3.1 — toàn văn đặc tả](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1.html)
-- [Jakarta Persistence 3.1 — thông tin thay đổi của bản phát hành](https://projects.eclipse.org/projects/ee4j.jpa/releases/3.1)
-- [Jakarta Persistence 3.2 — toàn văn đặc tả](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html)
-- [Jakarta Persistence 3.2 — danh sách tính năng mới](https://jakarta.ee/specifications/persistence/3.2/)
-- [Jakarta Persistence 4.0 — trạng thái phát triển](https://jakarta.ee/specifications/persistence/4.0/)
+- [Jakarta Persistence — specification versions](https://jakarta.ee/specifications/persistence/)
+- [Jakarta Persistence 3.0 — specification document](https://jakarta.ee/specifications/persistence/3.0/)
+- [Jakarta Persistence 3.1 — full specification text](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1.html)
+- [Jakarta Persistence 3.1 — release change notes](https://projects.eclipse.org/projects/ee4j.jpa/releases/3.1)
+- [Jakarta Persistence 3.2 — full specification text](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html)
+- [Jakarta Persistence 3.2 — new features list](https://jakarta.ee/specifications/persistence/3.2/)
+- [Jakarta Persistence 4.0 — development status](https://jakarta.ee/specifications/persistence/4.0/)

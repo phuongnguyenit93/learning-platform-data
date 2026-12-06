@@ -1,63 +1,63 @@
-# Tách hoặc hợp nhất state có khóa, sao lưu và kiểm chứng từng bước
+# Splitting or Merging State With Locking, Backups, and Step-by-Step Verification
 
-## 1. Vì sao cần tách hoặc hợp nhất Terraform state?
+## 1. Why Split or Merge Terraform State?
 
-Terraform state ghi nhận các đối tượng hạ tầng mà một root module quản lý. Khi hệ thống phát triển, ranh giới state ban đầu có thể không còn phù hợp với cách tổ chức nhóm, quyền truy cập, nhịp triển khai hoặc vòng đời tài nguyên.
+Terraform state records the infrastructure objects managed by a root module. As systems grow, initial state boundaries may no longer fit team structure, access permissions, deployment cadence, or resource lifecycles.
 
-**Tách state (state split)** là chuyển một phần resource từ một state hiện tại sang state khác để tạo ranh giới quản lý độc lập.
+**State split** is moving a subset of resources from a current state to another state to establish independent management boundaries.
 
-**Hợp nhất state (state merge)** là chuyển resource từ nhiều state về một state chung khi các thành phần cần được quản lý cùng nhau.
+**State merge** is moving resources from multiple states into a single shared state when components need to be managed together.
 
-Các lý do thường gặp:
+Common reasons include:
 
-- Tách môi trường production khỏi development để giới hạn quyền và blast radius.
-- Tách nền tảng mạng khỏi workload để hai nhóm có thể triển khai theo lịch riêng.
-- Chuyển resource sang root module mới sau khi tái cấu trúc repository.
-- Hợp nhất các state nhỏ đang tạo nhiều bước phối hợp và phụ thuộc vận hành.
-- Chuyển ownership từ một nhóm sang nhóm khác.
-- Điều chỉnh ranh giới state theo yêu cầu bảo mật, compliance hoặc quy trình phê duyệt.
+- Separating production from development to restrict permissions and blast radius.
+- Separating networking foundation from workloads so two teams can deploy on independent schedules.
+- Moving resources into a new root module after repository restructuring.
+- Merging small states that create excessive coordination steps and operational dependencies.
+- Transferring ownership from one team to another.
+- Adjusting state boundaries for security, compliance, or approval workflow requirements.
 
-Tách hoặc hợp nhất state là thao tác thay đổi quan hệ giữa resource address và state. Nó không mặc nhiên tạo, cập nhật hay xóa tài nguyên trên cloud. Nếu làm sai, Terraform có thể nghĩ resource đã biến mất khỏi state cũ và cần tạo lại ở state mới, hoặc có thể đề xuất xóa resource thật khi cấu hình và state không còn khớp.
+Splitting or merging state alters the relationship between resource addresses and states. It does not inherently create, update, or delete resources in the cloud. Done incorrectly, Terraform may think resources vanished from the old state and need recreation in the new state, or propose deleting real resources when configuration and state fall out of sync.
 
-Vì vậy, mỗi lần thay đổi state boundary cần có kế hoạch, khóa thao tác đồng thời, backup, kiểm tra địa chỉ, xác minh mapping và full plan trước khi tiếp tục triển khai.
+Therefore, every state boundary change requires planning, locking concurrent operations, backups, address verification, mapping confirmation, and a full plan before resuming deployments.
 
-## 2. Phân biệt thay đổi cấu hình với thay đổi state boundary
+## 2. Distinguishing Configuration Changes From State Boundary Changes
 
-Có ba việc khác nhau thường xảy ra cùng lúc khi refactor:
+Three different things often happen simultaneously during a refactor:
 
-| Việc | Thay đổi | Ví dụ |
+| Action | What Changes | Example |
 |---|---|---|
-| Refactor cấu hình | Cách tổ chức HCL và module | Chuyển resource từ root module vào child module |
-| Di chuyển địa chỉ | Resource address trong cùng state thay đổi | `aws_instance.app` thành `module.application.aws_instance.app` |
-| Tách/hợp nhất state | Resource được chuyển giữa hai state độc lập | Chuyển VPC từ state workload sang state network |
+| Configuration refactor | Organization of HCL and modules | Moving a resource from root module into a child module |
+| Address move | Resource address within the same state changes | `aws_instance.app` to `module.application.aws_instance.app` |
+| State split/merge | Resource moves between two independent states | Moving a VPC from workload state to network state |
 
-Một thay đổi địa chỉ trong cùng state có thể được khai báo bằng `moved` block hoặc thực hiện bằng `terraform state mv`. Nhưng khi resource cần chuyển sang một state khác, việc chỉ đổi địa chỉ trong HCL là chưa đủ. Phải chuyển mapping state theo quy trình phù hợp.
+An address change within the same state can be declared with a `moved` block or performed via `terraform state mv`. However, when a resource must move to a different state, changing the address in HCL alone is not enough. State mappings must be transferred through an appropriate workflow.
 
-Không nên nhầm `moved` block với cơ chế tách state. Moved block giúp Terraform hiểu địa chỉ cũ và mới trong cùng state lineage. Nó không tự chuyển resource sang một backend hoặc workspace độc lập khác.
+Do not confuse `moved` blocks with a state splitting mechanism. Moved blocks help Terraform understand old and new addresses within the same state lineage. They do not automatically transfer resources to another independent backend or workspace.
 
-## 3. Chọn ranh giới state trước khi thao tác
+## 3. Choosing State Boundaries Before Operating
 
-Không nên tách state chỉ vì một file HCL quá dài hoặc hợp nhất chỉ vì số state đang nhiều. Ranh giới state nên phản ánh quyền sở hữu và vòng đời vận hành.
+Do not split state just because an HCL file got too long, or merge just because there are many states. State boundaries should reflect ownership and operational lifecycle.
 
-Một số tiêu chí:
+Criteria to consider:
 
-- **Ownership:** nhóm nào chịu trách nhiệm thay đổi và xử lý sự cố?
-- **Lifecycle:** các resource có thường được tạo, nâng cấp và xóa cùng nhau không?
-- **Deployment cadence:** chúng có cần triển khai theo lịch độc lập không?
-- **Security boundary:** có yêu cầu quyền truy cập khác nhau không?
-- **Blast radius:** lỗi hoặc thao tác nhầm có thể ảnh hưởng đến phạm vi nào?
-- **Dependency:** các state có cần đọc output của nhau không, và quan hệ có tạo vòng phụ thuộc không?
-- **Recovery:** nhóm có thể khôi phục từng phần độc lập không?
+- **Ownership:** which team is responsible for changes and incident response?
+- **Lifecycle:** are resources typically created, upgraded, and destroyed together?
+- **Deployment cadence:** do they need to deploy on independent schedules?
+- **Security boundary:** are different access permissions required?
+- **Blast radius:** what scope could a mistake or misoperation affect?
+- **Dependency:** do states need to read each other's outputs, and could relationships create circular dependencies?
+- **Recovery:** can teams recover parts independently?
 
-Ví dụ, VPC dùng chung cho nhiều workload có thể thuộc state nền tảng mạng. Các ứng dụng tiêu thụ VPC ID và subnet IDs qua output hoặc một cơ chế chia sẻ dữ liệu. Điều này tạo ranh giới ownership rõ ràng, nhưng pipeline phải đảm bảo network được triển khai trước workload.
+For example, a VPC shared across multiple workloads may belong in a network foundation state. Applications consume the VPC ID and subnet IDs via outputs or a data-sharing mechanism. This creates clear ownership boundaries, though pipelines must ensure networking deploys before workloads.
 
-Ngược lại, các resource có vòng đời gắn chặt, luôn được thay đổi cùng nhau và do cùng một nhóm sở hữu có thể phù hợp ở cùng state.
+Conversely, resources with tightly coupled lifecycles, always changed together and owned by the same team, may belong in the same state.
 
-## 4. Tách state làm thay đổi dependency graph như thế nào?
+## 4. How Splitting State Changes the Dependency Graph
 
-Terraform xây dựng dependency graph trong phạm vi một lần chạy/root module. Khi tách resource sang state khác, graph không còn là một graph thống nhất giữa hai lần chạy.
+Terraform builds a dependency graph within the scope of a single run/root module. When splitting resources into another state, the graph is no longer a unified graph across both runs.
 
-Ví dụ ban đầu:
+Initial example:
 
 ~~~mermaid
 flowchart TD
@@ -66,7 +66,7 @@ flowchart TD
     APP --> DNS["DNS record"]
 ~~~
 
-Sau khi tách network state khỏi application state:
+After separating network state from application state:
 
 ~~~mermaid
 flowchart TD
@@ -81,109 +81,109 @@ flowchart TD
     OUT -. "pipeline / remote state / catalog" .-> IN
 ~~~
 
-Các dependency trước đây được biểu diễn bằng tham chiếu resource trong cùng graph có thể trở thành giao diện giữa hai state. Cần thiết kế rõ dữ liệu chia sẻ, thứ tự triển khai và cách xử lý khi output thay đổi.
+Dependencies previously expressed by resource references within the same graph become an interface between two states. Clearly design shared data, deployment ordering, and how to handle output changes.
 
-Có thể dùng output của state nền tảng, data source, remote state hoặc một catalog/service discovery phù hợp. Chỉ chia sẻ các giá trị cần thiết; không dùng remote state như một kênh truyền secret tùy tiện.
+You can use platform state outputs, data sources, remote state, or an appropriate catalog/service discovery mechanism. Share only necessary values; do not use remote state as an ad-hoc channel for passing secrets.
 
-Khi state độc lập, Terraform không tự đảm bảo state A apply xong trước state B. Pipeline hoặc quy trình vận hành phải điều phối thứ tự đó.
+Once states are independent, Terraform does not automatically guarantee state A applies before state B. Pipelines or operational procedures must orchestrate that order.
 
-## 5. Những điều phải chuẩn bị trước khi tách hoặc hợp nhất
+## 5. What Must Be Prepared Before Splitting or Merging
 
-Trước khi thay đổi, cần lập một bảng chuyển giao cho từng resource:
+Before making changes, build a handoff table for each resource:
 
-| Thông tin | Nội dung cần xác định |
+| Information | Details to Determine |
 |---|---|
-| Source state | Backend, workspace và state key hiện tại |
-| Destination state | Backend, workspace và state key mới |
-| Source address | Resource address hiện có |
-| Destination address | Resource address sau chuyển |
-| Remote identity | ID thực tế của resource |
-| Configuration owner | Root module nào sẽ chứa resource block |
+| Source state | Current backend, workspace, and state key |
+| Destination state | New backend, workspace, and state key |
+| Source address | Current resource address |
+| Destination address | Resource address after transfer |
+| Remote identity | Actual resource ID |
+| Configuration owner | Which root module will contain the resource block |
 | Provider | Provider source, alias, account/project/region |
-| Dependencies | Resource/output cần thiết ở hai phía |
-| Lifecycle | Quy tắc delete, replace, prevent_destroy và retention |
-| Reviewer | Người phê duyệt thay đổi state |
+| Dependencies | Required resources/outputs on both sides |
+| Lifecycle | Delete, replace, prevent_destroy, and retention rules |
+| Reviewer | Approver for the state change |
 
-Cũng cần xác định:
+Also identify:
 
-- Tất cả root module và workspace có liên quan.
-- Các pipeline plan/apply đang hoạt động.
-- Ai có quyền ghi state nguồn và đích.
-- Cơ chế locking của từng backend.
-- Quy trình backup và restore.
-- Cách kiểm tra sau cutover.
-- Kế hoạch rollback nếu mapping hoặc plan không đúng.
+- All relevant root modules and workspaces.
+- Active plan/apply pipelines.
+- Who holds write permissions for source and destination states.
+- Locking mechanisms for each backend.
+- Backup and restore procedures.
+- Post-cutover verification steps.
+- Rollback plan if mappings or plans are incorrect.
 
-Không bắt đầu bằng lệnh state khi chưa biết resource nào sẽ chuyển và ai sẽ quản lý nó sau thay đổi.
+Do not start with state commands before knowing which resources are moving and who will manage them afterward.
 
-## 6. Khóa state và đóng băng các pipeline
+## 6. Locking State and Freezing Pipelines
 
-State locking giúp ngăn các thao tác Terraform đồng thời ghi vào cùng một state khi backend hỗ trợ locking. Tuy nhiên, việc tách hoặc hợp nhất liên quan đến ít nhất hai state. Locking của một state không tạo ra khóa nguyên tử cho cả hai state.
+State locking prevents concurrent Terraform operations from writing to the same state when the backend supports locking. However, splitting or merging involves at least two states. Locking one state does not create an atomic lock across both states.
 
-Một lệnh Terraform thường lấy lock trong thời gian thực hiện rồi nhả lock khi kết thúc. Không thể dựa vào việc một lệnh vừa hoàn tất để giả định state còn bị khóa cho bước tiếp theo.
+A Terraform command typically acquires a lock for the duration of execution and releases it upon completion. You cannot assume that because one command just finished, the state remains locked for the next step.
 
-Vì vậy, cần kết hợp:
+Therefore, combine:
 
-1. **Maintenance window hoặc freeze:** tạm dừng các pipeline plan/apply tự động và yêu cầu người dùng không thao tác hai state.
-2. **Backend locking:** giữ cơ chế lock mặc định cho từng lệnh thao tác state.
-3. **Orchestration lock:** nếu nền tảng CI/CD hỗ trợ, khóa job hoặc environment để ngăn hai quy trình migration chạy cùng lúc.
-4. **Xác nhận owner:** thông báo cho các nhóm tiêu thụ và người có quyền ghi state.
-5. **Kiểm soát resume:** chỉ mở lại pipeline sau khi cả source và destination đã được xác minh.
+1. **Maintenance window or freeze:** pause automated plan/apply pipelines and ask users not to modify either state.
+2. **Backend locking:** keep default locking enabled for every state-manipulating command.
+3. **Orchestration lock:** if the CI/CD platform supports it, lock jobs or environments to prevent two migration workflows from running concurrently.
+4. **Owner confirmation:** notify consuming teams and those with state write permissions.
+5. **Resume control:** only re-enable pipelines after both source and destination are verified.
 
-Không tắt locking bằng `-lock=false` để làm thao tác nhanh hơn. Có thể dùng `-lock-timeout` để chờ lock trong khoảng thời gian xác định:
+Do not disable locking with `-lock=false` to speed up operations. You can use `-lock-timeout` to wait for a lock for a specified duration:
 
 ~~~bash
 terraform plan -lock-timeout=5m
 ~~~
 
-Tùy lệnh và phiên bản, các tùy chọn locking được hỗ trợ có thể khác nhau; hãy kiểm tra help của lệnh cụ thể. Nguyên tắc quan trọng là không bỏ qua lock protection trong thao tác ghi state.
+Supported locking options may vary by command and version; check help output for the specific command. The key principle is never bypassing lock protection during state-writing operations.
 
-## 7. Sao lưu cả source và destination state
+## 7. Backing Up Both Source and Destination State
 
-Trước khi thay đổi, tạo snapshot của tất cả state liên quan. Với backend hỗ trợ, nên bật versioning hoặc snapshot phía backend để có thêm khả năng phục hồi.
+Before making changes, take snapshots of all involved states. For supported backends, enable backend-side versioning or snapshots for additional recovery capability.
 
-Có thể lấy snapshot hiện tại bằng:
+Current snapshots can be pulled via:
 
 ~~~bash
 terraform state pull > source-before.tfstate
 terraform state pull > destination-before.tfstate
 ~~~
 
-Hai lệnh phải được chạy trong đúng root module/workspace/backend tương ứng. Không dùng một tên file backup chung cho hai state vì có thể ghi đè snapshot.
+Run both commands in their corresponding root modules/workspaces/backends. Do not use a single shared backup filename for both states, as that will overwrite snapshots.
 
-State có thể chứa password, token, private key, connection string và thuộc tính nhạy cảm khác. Snapshot cần được lưu ở vị trí bảo vệ, giới hạn quyền truy cập, mã hóa và có thời hạn lưu giữ rõ ràng. Không commit backup state vào Git hoặc đưa vào artifact/log công khai.
+State can contain passwords, tokens, private keys, connection strings, and other sensitive attributes. Snapshots must be stored in a protected location, access-restricted, encrypted, and given a clear retention period. Do not commit state backups to Git or expose them in public artifacts/logs.
 
-Nên ghi lại metadata để nhận diện snapshot:
+Record metadata to identify snapshots:
 
-- Tên root module và workspace.
-- Backend và state key.
-- Thời điểm tạo.
-- State lineage và serial nếu đã kiểm tra.
-- Người thực hiện và mục tiêu migration.
-- Vị trí backup an toàn.
+- Root module and workspace names.
+- Backend and state key.
+- Creation timestamp.
+- State lineage and serial if inspected.
+- Operator and migration objective.
+- Secure backup location.
 
-Backup state không phải backup hạ tầng. Nó chỉ bảo vệ dữ liệu quản lý của Terraform; nếu cloud resource bị xóa hoặc dữ liệu database bị mất, snapshot state không khôi phục được đối tượng đó.
+A state backup is not an infrastructure backup. It only protects Terraform's management metadata; if a cloud resource is deleted or database data is lost, a state snapshot cannot restore that object.
 
-## 8. Hiểu lineage và serial trước khi chuyển state
+## 8. Understanding Lineage and Serial Before Moving State
 
-State có metadata giúp Terraform bảo vệ tính nhất quán:
+State includes metadata that helps Terraform protect consistency:
 
-- **Lineage:** định danh của một dòng state.
-- **Serial:** số thứ tự của snapshot trong dòng state đó.
+- **Lineage:** identifier of a state lineage.
+- **Serial:** sequence number of snapshots within that state lineage.
 
-Khi ghi state, Terraform có thể từ chối một snapshot có lineage không phù hợp hoặc serial cũ để tránh ghi đè dữ liệu mới hơn.
+When writing state, Terraform may reject a snapshot with a mismatched lineage or older serial to prevent overwriting newer data.
 
-Khi tách/hợp nhất, cần giữ lại backup và hiểu rõ state nguồn/đích. Không tự chỉnh `lineage`, `serial` hoặc các trường JSON khác để ép thao tác thành công.
+When splitting/merging, retain backups and understand source/destination states. Do not manually edit `lineage`, `serial`, or other JSON fields to force an operation to succeed.
 
-`terraform state push` có các kiểm tra an toàn khi ghi state, nhưng không phải công cụ merge hai state tùy ý. Tùy chọn force có thể bỏ qua một số bảo vệ và gây mất mapping nếu dùng sai. Không dùng `terraform state push -force` như bước mặc định của quy trình split/merge.
+`terraform state push` performs safety checks when writing state, but it is not a tool for arbitrarily merging two states. The force option can bypass protections and lose mappings if misused. Do not use `terraform state push -force` as a default step in a split/merge workflow.
 
-Nếu cần phục hồi state, dùng quy trình restore của backend hoặc quy trình state được tổ chức phê duyệt, xác minh lineage/serial và đảm bảo không có thao tác ghi đồng thời.
+If state recovery is needed, use backend restore procedures or an organization-approved state workflow, verify lineage/serial, and ensure no concurrent writes are occurring.
 
-## 9. Tách hoặc hợp nhất state local bằng terraform state mv
+## 9. Splitting or Merging Local State With terraform state mv
 
-Với local state file, `terraform state mv` hỗ trợ di chuyển resource giữa hai state file bằng tùy chọn `-state` và `-state-out`.
+For local state files, `terraform state mv` supports moving resources between two state files using `-state` and `-state-out`.
 
-Ví dụ chuyển resource từ `source.tfstate` sang `destination.tfstate`:
+Example moving a resource from `source.tfstate` to `destination.tfstate`:
 
 ~~~bash
 terraform state mv \
@@ -193,7 +193,7 @@ terraform state mv \
   'aws_instance.web'
 ~~~
 
-Địa chỉ nguồn và đích có thể giống nhau vì chúng thuộc hai state file khác nhau. Nếu cần đổi địa chỉ khi chuyển, có thể chỉ định địa chỉ đích mới:
+Source and destination addresses can be identical because they belong to two different state files. If you need to change the address while moving, specify the new destination address:
 
 ~~~bash
 terraform state mv \
@@ -203,30 +203,30 @@ terraform state mv \
   'module.application.aws_instance.web'
 ~~~
 
-Lệnh trên chuyển mapping state; nó không tạo hoặc xóa EC2 instance. Tuy nhiên, cấu hình source và destination vẫn phải được điều chỉnh để phản ánh ownership mới.
+The command moves state mappings; it does not create or delete the EC2 instance. However, source and destination configurations must still be adjusted to reflect the new ownership.
 
-Các tùy chọn file state này dành cho thao tác với local state file. Không giả định có thể dùng cùng cú pháp để ghi trực tiếp vào hai remote backend. Với remote backend, dùng quy trình import/removal có kiểm soát hoặc cơ chế migration được backend và Terraform hỗ trợ.
+These state file options are meant for local state files. Do not assume the same syntax can write directly across two remote backends. For remote backends, use a controlled import/removal workflow or migration mechanisms supported by the backend and Terraform.
 
-Trước khi chạy trên state thật:
+Before running on real state:
 
-- Làm việc trên bản sao backup trong môi trường thử nghiệm nếu có thể.
-- Xác minh chính xác source và destination file.
-- Kiểm tra resource address.
-- Đảm bảo destination chưa có mapping xung đột.
-- Giữ backup trước và sau lệnh.
-- Đọc state sau chuyển và chạy plan với đúng cấu hình.
+- Practice on backup copies in a test environment if possible.
+- Verify exact source and destination files.
+- Check resource addresses.
+- Ensure destination has no conflicting mapping.
+- Keep backups before and after the command.
+- Inspect state after the move and run plan with the right configuration.
 
-## 10. Tách state remote bằng import và state rm
+## 10. Splitting Remote State Using import and state rm
 
-Với hai remote backend hoặc hai workspace độc lập, một cách chuyển giao phổ biến là import resource vào destination rồi loại mapping khỏi source bằng `terraform state rm`. Đây là quy trình có nhiều bước và không nguyên tử; cần freeze cả hai state trong toàn bộ cutover.
+For two remote backends or two independent workspaces, a common handoff approach is importing the resource into the destination and then removing the mapping from the source with `terraform state rm`. This is a multi-step, non-atomic workflow; freeze both states throughout the entire cutover.
 
-Ví dụ:
+Example:
 
-- Source state đang quản lý `aws_instance.web`.
-- Destination state sẽ quản lý `module.application.aws_instance.web`.
-- Remote object vẫn là EC2 instance `i-0123456789abcdef0`.
+- Source state manages `aws_instance.web`.
+- Destination state will manage `module.application.aws_instance.web`.
+- The remote object remains EC2 instance `i-0123456789abcdef0`.
 
-Trước cutover, chuẩn bị destination resource configuration và import block:
+Before cutover, prepare the destination resource configuration and import block:
 
 ~~~hcl
 import {
@@ -235,50 +235,50 @@ import {
 }
 ~~~
 
-Quy trình khái niệm:
+Conceptual workflow:
 
-1. Freeze pipeline và thao tác thủ công trên cả hai workspace.
-2. Backup source và destination state.
-3. Cập nhật cấu hình destination để mô tả resource cần nhận.
-4. Cập nhật cấu hình source để resource không còn được khai báo sau khi chuyển.
-5. Chạy plan destination và xác nhận đúng import target.
-6. Chỉ apply sau khi review toàn bộ plan; bảo đảm không có update/replace/delete ngoài ý muốn đi kèm import. Nếu có thay đổi khác, tách chúng thành quyết định review riêng trước khi apply.
-7. Trong khi vẫn freeze, xác minh destination state có đúng resource address và remote ID.
-8. Xóa mapping cũ khỏi source state bằng `terraform state rm`.
-9. Chạy full plan cho source và destination.
-10. Chỉ resume pipeline khi không còn dual ownership và cả hai plan đều phù hợp.
+1. Freeze pipelines and manual operations across both workspaces.
+2. Back up source and destination states.
+3. Update destination configuration to describe the incoming resource.
+4. Update source configuration so the resource is no longer declared after the transfer.
+5. Run plan in destination and confirm the exact import target.
+6. Apply only after reviewing the entire plan; ensure no unintended updates/replacements/deletions accompany the import. If other changes appear, separate them into an independent review decision before applying.
+7. While still frozen, verify destination state holds the right resource address and remote ID.
+8. Remove the old mapping from source state using `terraform state rm`.
+9. Run full plans for both source and destination.
+10. Resume pipelines only once dual ownership is eliminated and both plans are clean.
 
-Lệnh CLI để bỏ mapping khỏi source sau khi destination đã nhận và xác minh resource:
+CLI command to remove the mapping from source after destination has adopted and verified the resource:
 
 ~~~bash
 terraform state rm 'aws_instance.web'
 ~~~
 
-Lệnh này chỉ xóa mapping khỏi state; nó không xóa EC2 instance. Tuy nhiên, nếu resource block vẫn còn trong source configuration, plan tiếp theo có thể đề xuất tạo một instance mới. Vì vậy, phải chuyển hoặc loại resource block khỏi source configuration trong cùng thay đổi refactor.
+This command only deletes the mapping from state; it does not delete the EC2 instance. However, if the resource block remains in the source configuration, the next plan may propose creating a new instance. Therefore, move or remove the resource block from the source configuration within the same refactor change.
 
-Trong khoảng ngắn giữa destination import và source state rm, cùng một remote object có thể xuất hiện trong cả hai state. Không chạy plan/apply hoặc cho phép pipeline tự động trong khoảng này. Sau khi source mapping đã được gỡ, xác minh chỉ destination còn quản lý object đó.
+During the brief window between destination import and source `state rm`, the same remote object may appear in both states. Do not run plan/apply or allow automated pipelines during this window. Once the source mapping is removed, verify only the destination manages that object.
 
-## 11. Vì sao không nên dùng state push để hợp nhất tùy tiện?
+## 11. Why Not Use state push to Merge Arbitrarily?
 
-Một state file không phải tập JSON có thể ghép bằng cách nối các phần tử `resources`. State còn có lineage, serial, provider metadata, instance data và các cấu trúc nội bộ khác.
+A state file is not a JSON collection you can combine by concatenating `resources` arrays. State also holds lineage, serial, provider metadata, instance data, and other internal structures.
 
-Nếu lấy state A và state B rồi tự ghép JSON:
+If you take state A and state B and splice their JSON manually:
 
-- Có thể tạo resource address trùng nhau.
-- Có thể làm mất metadata hoặc dependency information.
-- Có thể trộn lineage và serial không hợp lệ.
-- Có thể tạo mapping trùng cho cùng remote object.
-- Có thể khiến Terraform không đọc được state hoặc đề xuất thay đổi nguy hiểm.
+- You can create duplicate resource addresses.
+- You can lose metadata or dependency information.
+- You can mix invalid lineage and serial values.
+- You can create duplicate mappings for the same remote object.
+- You can render state unreadable by Terraform or trigger dangerous proposed changes.
 
-`terraform state push` ghi một snapshot state vào backend và có các kiểm tra an toàn. Nó không tự phân tích hai state, giải quyết address collision hay hợp nhất dependency.
+`terraform state push` writes a state snapshot to a backend with safety checks. It does not parse two states, resolve address collisions, or merge dependencies.
 
-Không sửa JSON bằng editor/jq để merge. Hãy dùng `terraform state mv` trong phạm vi local state được hỗ trợ, hoặc quy trình import và state removal cho các backend remote theo kế hoạch đã review.
+Do not edit JSON with an editor or `jq` to merge. Use `terraform state mv` within supported local state scopes, or a controlled import and state removal workflow for remote backends following a reviewed plan.
 
-## 12. Quy trình tách state local: ví dụ từng bước
+## 12. Local State Split Workflow: Step-by-Step Example
 
-Giả sử một local state đang quản lý VPC, subnet và EC2. Nhóm muốn tách EC2 sang root module application.
+Suppose a local state manages a VPC, subnet, and EC2 instance. The team wants to split the EC2 instance into an application root module.
 
-Trạng thái ban đầu:
+Initial state:
 
 ~~~text
 network/
@@ -289,7 +289,7 @@ network/
     aws_instance.web
 ~~~
 
-Sau refactor, mục tiêu:
+Target after refactoring:
 
 ~~~text
 network/
@@ -304,23 +304,23 @@ application/
     aws_instance.web
 ~~~
 
-Quy trình:
+Workflow:
 
-**Bước 1 — Freeze và backup**
+**Step 1 — Freeze and back up**
 
-- Dừng plan/apply ở cả hai root module.
-- Sao lưu state nguồn.
-- Chuẩn bị destination state và backup ban đầu (nếu đã tồn tại).
-- Xác minh hai file là đúng state.
+- Stop plan/apply in both root modules.
+- Back up source state.
+- Prepare destination state and initial backup (if it already exists).
+- Verify both files are the right states.
 
-**Bước 2 — Chuẩn bị HCL**
+**Step 2 — Prepare HCL**
 
-- Xóa resource block EC2 khỏi source configuration.
-- Tạo resource block tương ứng trong destination configuration.
-- Truyền VPC/subnet ID qua input hoặc output phù hợp.
-- Xác định provider và account/region đúng.
+- Remove the EC2 resource block from source configuration.
+- Create the corresponding resource block in destination configuration.
+- Pass VPC/subnet IDs via appropriate inputs or outputs.
+- Confirm provider and account/region match.
 
-**Bước 3 — Chuyển mapping**
+**Step 3 — Move mapping**
 
 ~~~bash
 terraform state mv \
@@ -330,38 +330,38 @@ terraform state mv \
   'aws_instance.web'
 ~~~
 
-Đây là ví dụ minh họa; đường dẫn state phải được xác định theo cấu trúc local backend thực tế và lệnh cần chạy từ vị trí phù hợp. Không chạy trên file duy nhất mà không có backup.
+This is an illustrative example; state paths must match your actual local backend layout and the command must be run from the appropriate directory. Do not run against the sole copy without backups.
 
-**Bước 4 — Kiểm tra hai state**
+**Step 4 — Inspect both states**
 
-Trong từng root module, dùng:
+In each root module, run:
 
 ~~~bash
 terraform state list
 terraform state show 'aws_instance.web'
 ~~~
 
-Xác nhận EC2 không còn trong source state và có mặt trong destination state với đúng ID. Xác nhận VPC/subnet vẫn thuộc source state.
+Confirm the EC2 instance is no longer in source state and is present in destination state with the exact ID. Confirm VPC/subnet still belong to source state.
 
-**Bước 5 — Plan cả hai phía**
+**Step 5 — Plan both sides**
 
-Chạy full plan độc lập trong network và application root module. Source không được đề xuất xóa hoặc tạo lại resource đã chuyển. Destination không được đề xuất tạo EC2 mới nếu mapping đã được chuyển và HCL mô tả đúng trạng thái.
+Run full plans independently in the network and application root modules. Source must not propose deleting or recreating the moved resource. Destination must not propose creating a new EC2 instance once the mapping has moved and HCL accurately describes the state.
 
-Chỉ resume sau khi cả hai plan được review và dependency giữa hai root module đã được cung cấp đúng.
+Resume only after both plans are reviewed and dependencies between the two root modules are properly wired.
 
-## 13. Quy trình hợp nhất hai state local
+## 13. Merging Two Local States Workflow
 
-Giả sử state application và state database được hợp nhất vào một root module mới. Trước khi chuyển:
+Suppose an application state and a database state are merged into a new root module. Before moving:
 
-- Kiểm tra address collision.
-- Chọn địa chỉ đích cho từng resource.
-- Xác định provider alias cần thiết.
-- Chuyển HCL vào root module đích.
-- Xác định output/data flow trước đây giữa hai root module.
+- Check for address collisions.
+- Choose destination addresses for each resource.
+- Identify required provider aliases.
+- Move HCL into the target root module.
+- Identify previous outputs/data flows between the two root modules.
 
-Có thể chuyển từng resource từ state nguồn sang state đích bằng `terraform state mv -state=...` và `-state-out=...` trong phạm vi local state file được hỗ trợ.
+You can move each resource from source states to the destination state using `terraform state mv -state=...` and `-state-out=...` within supported local state files.
 
-Ví dụ:
+For example:
 
 ~~~bash
 terraform state mv \
@@ -371,107 +371,107 @@ terraform state mv \
   'module.database.aws_db_instance.primary'
 ~~~
 
-Nếu state đích đã có resource ở địa chỉ đó, lệnh sẽ không thể ghi đè mapping một cách an toàn. Hãy quyết định địa chỉ đích khác hoặc giải quyết xung đột sau khi kiểm tra identity; không xóa mapping đích để làm lệnh chạy qua.
+If the destination state already has a resource at that address, the command cannot safely overwrite the mapping. Choose a different destination address or resolve the collision after checking identities; do not delete the destination mapping just to force the command through.
 
-Sau khi chuyển:
+After moving:
 
-1. Kiểm tra từng resource address trong state đích.
-2. Xác minh không còn mapping tương ứng trong state nguồn.
-3. Kiểm tra provider configuration và alias.
-4. Kiểm tra reference giữa các resource.
-5. Chạy full plan từ root module đích.
-6. Chạy plan cho root module nguồn còn lại nếu có.
-7. Review mọi update/replace/delete.
-8. Chỉ đóng root module cũ khi đã xác nhận không còn resource do nó quản lý.
+1. Check each resource address in the destination state.
+2. Verify corresponding mappings are gone from source states.
+3. Check provider configurations and aliases.
+4. Check references between resources.
+5. Run a full plan from the target root module.
+6. Run plans for any remaining source root modules if applicable.
+7. Review all updates/replacements/deletes.
+8. Retire old root modules only after confirming they no longer manage any resources.
 
-Hợp nhất state không có nghĩa phải hợp nhất toàn bộ repository hoặc xóa ngay các root module cũ. Hãy giữ các cấu hình và state cũ cho đến khi migration được xác minh và chính sách lưu trữ cho phép kết thúc.
+Merging states does not mean immediately merging entire repositories or deleting old root modules. Keep old configurations and states until the migration is verified and retention policies allow retirement.
 
-## 14. Address collision khi hợp nhất
+## 14. Address Collisions When Merging
 
-Hai state độc lập có thể cùng chứa một địa chỉ như `aws_security_group.app`, dù chúng quản lý các remote object khác nhau. Khi chuyển vào cùng state, hai resource không thể cùng chiếm một địa chỉ.
+Two independent states might both contain an address like `aws_security_group.app`, even though they manage different remote objects. When moved into the same state, two resources cannot occupy the same address.
 
-Trước merge, tạo mapping:
+Before merging, create a mapping:
 
 | Source state | Source address | Destination address | Remote ID |
 |---|---|---|---|
 | network-dev | `aws_security_group.app` | `module.dev.aws_security_group.app` | `sg-...` |
 | network-prod | `aws_security_group.app` | `module.prod.aws_security_group.app` | `sg-...` |
 
-Dùng module path, instance key hoặc tên logic để phân biệt. Địa chỉ đích phải phù hợp với cấu hình HCL và ổn định trong tương lai.
+Use module paths, instance keys, or logical names to differentiate them. Destination addresses must match HCL configuration and remain stable going forward.
 
-Cũng cần kiểm tra cùng remote ID có xuất hiện trong hai state hay không. Nếu có, cần xác định state nào là owner chính và vì sao mapping bị trùng. Không nhập cùng remote object hai lần vào destination state.
+Also check whether the same remote ID appears in both states. If so, determine which state is the primary owner and why duplicate mapping occurred. Do not import the same remote object twice into the destination state.
 
-Nếu đổi địa chỉ trong cùng state sau khi hợp nhất, dùng moved block hoặc `terraform state mv` theo quy trình phù hợp để tránh Terraform hiểu nhầm là resource mới.
+If renaming addresses within the same state after merging, use moved blocks or `terraform state mv` properly so Terraform does not mistake them for new resources.
 
-## 15. Thiết kế giao tiếp giữa các state sau khi tách
+## 15. Designing Cross-State Communication After Splitting
 
-Sau khi tách, các root module không chia sẻ dependency graph. Nếu application cần VPC ID từ network state, hãy công bố một giao diện dữ liệu rõ ràng.
+After splitting, root modules do not share a dependency graph. If application needs the VPC ID from network state, publish a clear data interface.
 
-Ví dụ network root module:
+Example network root module:
 
 ~~~hcl
 output "vpc_id" {
-  description = "ID của VPC dùng cho workload"
+  description = "VPC ID used for workloads"
   value       = aws_vpc.main.id
 }
 
 output "private_subnet_ids" {
-  description = "Subnet IDs dành cho workload"
+  description = "Subnet IDs for workloads"
   value       = [for subnet in aws_subnet.private : subnet.id]
 }
 ~~~
 
-Application root module có thể nhận giá trị qua input variable:
+The application root module can accept values via input variables:
 
 ~~~hcl
 variable "vpc_id" {
   type        = string
-  description = "VPC ID do network stack cung cấp"
+  description = "VPC ID provided by the network stack"
 }
 
 variable "private_subnet_ids" {
   type        = list(string)
-  description = "Subnet IDs dành cho workload"
+  description = "Subnet IDs for workloads"
 }
 ~~~
 
-Pipeline có thể lấy output từ network deployment rồi truyền vào application deployment. Một số tổ chức dùng `terraform_remote_state` hoặc service catalog để đọc dữ liệu. Khi dùng remote state, cần nhớ quyền đọc state có thể cho phép truy cập nhiều output hơn dự kiến; không lưu secret vào outputs chỉ để truyền giữa state.
+Pipelines can fetch outputs from the network deployment and pass them into the application deployment. Some organizations use `terraform_remote_state` or a service catalog to read data. When using remote state, remember state read permissions may expose more outputs than intended; do not store secrets in outputs solely to pass between states.
 
-Thứ tự triển khai cần được điều phối: network trước application; khi teardown, application thường cần được gỡ trước network. Đây là dependency ở cấp pipeline, không phải dependency graph tự động xuyên state.
+Deployment order must be orchestrated: network before application; during teardown, application generally must be destroyed before network. This is a pipeline-level dependency, not an automatic cross-state dependency graph.
 
-## 16. Tách state và quyền truy cập
+## 16. State Splitting and Access Control
 
-Một lợi ích của split có thể là phân quyền độc lập. Ví dụ, nhóm network có quyền ghi network state và quản lý VPC; nhóm application chỉ được đọc network outputs và ghi application state.
+One benefit of splitting can be independent authorization. For instance, the network team gets write access to network state and manages the VPC; the application team only reads network outputs and writes to application state.
 
-Cần thiết kế cả hai lớp quyền:
+Design both permission layers:
 
-- Quyền truy cập backend/state.
-- Quyền API provider để quản lý cloud resource.
+- Backend/state access permissions.
+- Provider API permissions to manage cloud resources.
 
-Tách state không tự động giới hạn quyền provider. Nếu application role vẫn có quyền sửa VPC, ranh giới ownership chỉ tồn tại trên giấy. Hãy điều chỉnh IAM, backend access và pipeline credentials phù hợp với ranh giới mới.
+Splitting state does not automatically restrict provider permissions. If the application role still has permissions to modify the VPC, ownership boundaries exist only on paper. Align IAM, backend access, and pipeline credentials with the new boundaries.
 
-State có thể chứa dữ liệu nhạy cảm. Quyền đọc state cũng cần được xem xét cẩn thận, kể cả khi nhóm chỉ muốn lấy một output.
+State can hold sensitive data. State read permissions also require careful review, even when a team only wants to consume a single output.
 
-## 17. Kiểm chứng sau khi split hoặc merge
+## 17. Verification After Split or Merge
 
-Không kết thúc migration chỉ vì lệnh state mv, import hoặc state rm trả về exit code 0. Cần kiểm tra cả state, cấu hình và plan.
+Do not treat a migration as finished just because `state mv`, `import`, or `state rm` returned exit code 0. Verify state, configuration, and plan.
 
-Checklist xác minh:
+Verification checklist:
 
-1. Đúng backend, workspace và state key ở mỗi root module.
-2. Resource address xuất hiện trong state đích.
-3. Resource address không còn trong state nguồn.
-4. Remote ID trong state đích đúng với inventory ban đầu.
-5. Không có remote object bị quản lý ở hai state.
-6. HCL source đã được chuyển đúng.
-7. Provider source, version, alias và credentials phù hợp.
-8. Input/output hoặc remote-state contract hoạt động.
-9. Full plan của từng root module không có create/delete/replace ngoài dự kiến.
-10. Pipeline có thứ tự apply/destroy đúng.
-11. Backup sau migration được lưu an toàn.
-12. Owner mới xác nhận nhận bàn giao.
+1. Right backend, workspace, and state key in each root module.
+2. Resource address appears in destination state.
+3. Resource address no longer exists in source state.
+4. Remote ID in destination state matches initial inventory.
+5. No remote object is managed by two states.
+6. HCL source moved accurately.
+7. Provider source, version, alias, and credentials match.
+8. Input/output or remote-state contract works.
+9. Full plan in each root module has no unintended create/delete/replace.
+10. Pipelines follow the right apply/destroy order.
+11. Post-migration backups are stored safely.
+12. New owner confirms handoff acceptance.
 
-Có thể dùng:
+You can run:
 
 ~~~bash
 terraform state list
@@ -479,94 +479,94 @@ terraform state show ADDRESS
 terraform plan
 ~~~
 
-Chạy các lệnh trong đúng root module và workspace. Không chỉ kiểm tra destination; source state cũng phải được plan để bảo đảm không còn resource block chưa có mapping hoặc thao tác ngoài dự kiến.
+Run commands in the exact root module and workspace. Do not check only destination; source state must also be planned to ensure no unmapped resource blocks or unintended actions remain.
 
-## 18. Rollback nếu migration không đúng
+## 18. Rollback If the Migration Goes Wrong
 
-Rollback state và rollback hạ tầng là hai việc khác nhau.
+State rollback and infrastructure rollback are two distinct things.
 
-- **Rollback state:** khôi phục mapping state về snapshot trước migration.
-- **Rollback hạ tầng:** đảo ngược thay đổi thực tế trên cloud nếu đã có apply làm thay đổi resource.
+- **State rollback:** restoring state mappings to the pre-migration snapshot.
+- **Infrastructure rollback:** reversing actual cloud changes if an apply already modified resources.
 
-Nếu migration chỉ chuyển mapping và không apply thay đổi hạ tầng, có thể khôi phục state theo backup và quy trình backend phù hợp. Nhưng cần freeze tất cả thao tác, xác minh snapshot, lineage/serial và trạng thái hiện tại trước khi restore.
+If the migration only moved mappings and did not apply infrastructure changes, you can restore state using backups and an appropriate backend procedure. However, freeze all operations and verify snapshots, lineage/serial, and current status before restoring.
 
-Nếu đã apply thay đổi cloud sau migration, việc khôi phục state cũ không tự đảo ngược thay đổi đó. Cần đánh giá hạ tầng thực tế và tạo kế hoạch phục hồi riêng.
+If cloud changes were already applied after migration, restoring old state will not automatically revert those cloud changes. Assess actual infrastructure and build a separate recovery plan.
 
-Quy trình rollback có kiểm soát:
+Controlled rollback procedure:
 
-1. Dừng pipeline và thông báo các owner.
-2. Xác định thao tác cuối cùng đã hoàn tất ở source và destination.
-3. Xác minh không có apply cloud đang chạy.
-4. Bảo vệ snapshot hiện tại để phục vụ điều tra.
-5. Chọn backup đúng backend/workspace và thời điểm.
-6. Dùng cơ chế restore được backend hỗ trợ.
-7. Xác minh lineage/serial và resource mapping.
-8. Chạy full plan trước khi resume.
-9. Ghi lại nguyên nhân và cập nhật migration plan.
+1. Stop pipelines and notify owners.
+2. Determine the last completed operation in source and destination.
+3. Verify no cloud apply is currently running.
+4. Preserve current snapshots for investigation.
+5. Select the backup matching the exact backend/workspace and timestamp.
+6. Use a backend-supported restore mechanism.
+7. Verify lineage/serial and resource mappings.
+8. Run full plans before resuming.
+9. Document root cause and update the migration plan.
 
-Không dùng `state push -force` hoặc chỉnh JSON để rollback nhanh. Nếu chưa chắc snapshot nào là đúng, dừng và yêu cầu người quản trị state/backend hỗ trợ.
+Do not use `state push -force` or edit JSON for a quick rollback. If unsure which snapshot is right, stop and request help from a state/backend administrator.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tách state khi pipeline vẫn chạy | Một bên có thể ghi state trong lúc migration | Freeze cả hai root module và khóa orchestration |
-| Chỉ backup source | Không có điểm khôi phục destination | Backup cả source và destination |
-| Chỉ kiểm tra state đích | Source có thể vẫn đề xuất tạo/xóa resource | Chạy full plan ở cả hai phía |
-| Dùng moved block để chuyển giữa backend | Resource không thực sự được chuyển sang state mới | Dùng phương thức state transfer phù hợp |
-| Dùng state push để merge JSON | Có thể mất mapping hoặc lineage | Dùng state mv local hoặc import/removal có kiểm soát |
-| Bỏ mapping nguồn quá sớm | Destination có thể chưa nhận đúng resource | Xác minh destination trước khi gỡ source |
-| Giữ mapping ở cả hai state sau cutover | Hai root module cùng quản lý một object | Hoàn tất source state rm trước khi resume |
-| Quên chuyển HCL | Plan có thể đề xuất create/destroy | Đồng bộ cấu hình với state boundary mới |
-| Bỏ qua address collision | Resource address không thể nhập vào state đích | Lập bảng source/destination address trước |
-| Không thiết kế cross-state contract | Root module phụ thuộc dữ liệu không rõ nguồn | Dùng outputs/inputs hoặc catalog và pipeline order |
-| Coi backup state là backup hạ tầng | Không thể khôi phục resource đã bị xóa | Có backup dữ liệu/hạ tầng riêng |
-| Tắt locking để thao tác nhanh | Có nguy cơ ghi đè state đồng thời | Giữ locking và điều phối maintenance window |
+| Splitting state while pipelines run | One side may write state during migration | Freeze both root modules and lock orchestration |
+| Backing up only source | No restore point for destination | Back up both source and destination |
+| Checking only destination state | Source may still propose creating/deleting resources | Run full plans on both sides |
+| Using moved blocks to transfer across backends | Resources are not actually moved to the new state | Use an appropriate state transfer method |
+| Using state push to merge JSON | Risk of losing mappings or lineage | Use local `state mv` or controlled import/removal |
+| Removing source mapping too early | Destination may not have properly adopted the resource | Verify destination before removing source |
+| Keeping mappings in both states after cutover | Two root modules manage the same object | Finish source `state rm` before resuming |
+| Forgetting to move HCL | Plan may propose create/destroy | Align configuration with new state boundaries |
+| Overlooking address collisions | Resource address cannot enter destination state | Build a source/destination address table upfront |
+| Not designing cross-state contracts | Root modules depend on unclear data sources | Use outputs/inputs or catalog and pipeline ordering |
+| Treating state backup as infrastructure backup | Cannot restore deleted resources | Maintain separate data/infrastructure backups |
+| Disabling locking to move faster | Risk of concurrent state overwrites | Keep locking enabled and coordinate maintenance window |
 
-## 20. Quy trình chuẩn cho một đợt split/merge
+## 20. Standard Workflow for a Split/Merge
 
-Một runbook thực tế có thể chia thành năm chặng:
+A practical runbook can be divided into five phases:
 
-**Chuẩn bị**
+**Preparation**
 
-- Xác định mục tiêu và lý do thay đổi boundary.
-- Liệt kê resource, source/destination address và remote ID.
-- Thiết kế HCL, module, provider và cross-state interface.
-- Xác định owner, reviewer và thời gian freeze.
+- Define the goal and reason for changing boundaries.
+- List resources, source/destination addresses, and remote IDs.
+- Design HCL, modules, providers, and cross-state interfaces.
+- Identify owners, reviewers, and freeze window.
 
-**Bảo vệ**
+**Protection**
 
-- Dừng pipeline và thao tác thủ công.
-- Xác minh đúng workspace/backend.
-- Backup cả source và destination.
-- Xác nhận locking hoạt động.
-- Ghi metadata snapshot và kế hoạch rollback.
+- Stop pipelines and manual operations.
+- Verify exact workspaces/backends.
+- Back up both source and destination.
+- Confirm locking is active.
+- Record snapshot metadata and rollback plan.
 
-**Chuyển mapping**
+**Mapping Transfer**
 
-- Với local state file, dùng `terraform state mv` và `-state-out` theo phạm vi hỗ trợ.
-- Với remote state, dùng import ở destination rồi gỡ mapping nguồn theo trình tự đã review, hoặc phương thức migration được backend hỗ trợ.
-- Không sửa JSON trực tiếp.
-- Không để pipeline apply trong thời gian cutover.
+- For local state files, use `terraform state mv` and `-state-out` within supported scope.
+- For remote state, use destination import followed by source mapping removal in reviewed order, or a backend-supported migration method.
+- Do not edit JSON directly.
+- Do not let pipelines apply during cutover.
 
-**Kiểm chứng**
+**Verification**
 
-- Đọc state list/show ở cả hai phía.
-- Xác nhận remote ID và resource address.
-- Kiểm tra không còn dual ownership.
-- Chạy full plan ở mọi root module liên quan.
-- Review cross-state outputs và pipeline order.
+- Inspect `state list`/`show` on both sides.
+- Confirm remote IDs and resource addresses.
+- Check there is no remaining dual ownership.
+- Run full plans in every relevant root module.
+- Review cross-state outputs and pipeline ordering.
 
-**Hoàn tất**
+**Completion**
 
-- Lưu backup sau migration.
-- Cập nhật ownership và tài liệu vận hành.
-- Thông báo nhóm tiêu thụ.
-- Resume pipeline theo thứ tự đã thiết kế.
-- Theo dõi lần plan/apply đầu tiên sau cutover.
+- Store post-migration backups.
+- Update ownership and operational docs.
+- Notify consuming teams.
+- Resume pipelines in the designed order.
+- Monitor the first plan/apply after cutover.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Tách hoặc hợp nhất Terraform state là thay đổi ranh giới ownership và mapping resource, vì vậy cần xác định resource address, remote identity, backend, workspace và dependency trước khi thao tác. Locking bảo vệ từng state trong một lệnh nhưng không tạo giao dịch nguyên tử xuyên hai state; hãy freeze pipeline, backup cả hai phía và điều phối cutover.
+Splitting or merging Terraform state changes ownership boundaries and resource mappings, so confirm resource addresses, remote identities, backends, workspaces, and dependencies before operating. Locking protects individual states during a command but does not provide an atomic transaction across two states; freeze pipelines, back up both sides, and coordinate cutover.
 
-Với local state file, `terraform state mv` cùng `-state-out` có thể chuyển mapping giữa các file trong phạm vi được hỗ trợ. Với remote backend, dùng quy trình import destination và gỡ mapping source hoặc cơ chế migration phù hợp; không ghép JSON hay dùng state push như công cụ merge. Sau chuyển, kiểm tra state ở cả hai phía, bảo đảm chỉ một state sở hữu mỗi remote object, chạy full plan và chỉ resume khi mọi thay đổi đã được review. Backup state giúp phục hồi metadata quản lý, còn rollback hạ tầng cần được xử lý riêng nếu đã có thay đổi cloud.
+For local state files, `terraform state mv` with `-state-out` can move mappings between files within supported scope. For remote backends, use a destination import and source mapping removal workflow or appropriate migration mechanism; never splice JSON or use `state push` as a merge tool. After moving, verify state on both sides, ensure only one state owns each remote object, run full plans, and resume only once all changes are reviewed. State backups restore management metadata, whereas infrastructure rollback must be handled separately if cloud changes have already occurred.

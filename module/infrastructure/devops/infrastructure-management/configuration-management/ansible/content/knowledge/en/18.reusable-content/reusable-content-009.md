@@ -1,58 +1,58 @@
-# Thiết kế giao diện đầu vào rõ ràng trước khi chuyển tác vụ thành role
+# Designing a Clear Input Interface Before Converting Tasks into a Role
 
-> **Chương:** Tái sử dụng  
-> **Phạm vi module:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — làm chủ tự động hóa cấu hình hạ tầng bằng Ansible: inventory, kết nối đến máy đích, playbook, module, biến và Jinja2, tổ chức roles/collections, Vault, kiểm tra thay đổi và vận hành nhiều máy nhất quán.
+> **Chapter:** Reusable Content  
+> **Module scope:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — mastering infrastructure configuration automation with Ansible: inventories, target host connections, playbooks, modules, variables and Jinja2, organizing roles/collections, Vault, change verification, and consistent multi-host operations.
 
-## 1. Vì sao phải thiết kế đầu vào trước khi tạo role?
+## 1. Why Design the Input Interface Before Creating a Role?
 
-Một playbook thường bắt đầu bằng vài tác vụ cụ thể: cài gói, tạo thư mục, sinh tệp cấu hình từ template, bật dịch vụ. Khi cùng quy trình cần chạy ở môi trường thử nghiệm, staging và production, ta có thể muốn chuyển các tác vụ đó thành một **role** để tái sử dụng.
+A playbook often begins with a few concrete tasks: installing packages, creating directories, generating configuration files from templates, and starting a service. When the same workflow needs to run across test, staging, and production environments, you may want to turn those tasks into a **role** for reuse.
 
-Tuy nhiên, **đưa nhiều task vào thư mục `roles/<ten_role>/tasks/main.yml` chưa đủ để có một role tốt**. Nếu role vẫn đọc những biến có tên mơ hồ, ngầm dựa vào inventory của dự án đầu tiên hoặc buộc người dùng sửa trực tiếp template, nó chỉ chuyển nơi chứa mã, chưa tạo được thành phần tái sử dụng.
+However, **moving tasks into `roles/<role_name>/tasks/main.yml` is not enough to make a good role**. If the role still reads ambiguously named variables, implicitly relies on the first project's inventory, or forces users to edit templates directly, it merely relocates code without creating a reusable component.
 
-Giao diện đầu vào (input interface, hay *contract*) của role trả lời năm câu hỏi:
+A role's input interface (or *contract*) answers five questions:
 
-1. Người gọi phải cung cấp thông tin nào?
-2. Thông tin nào có giá trị mặc định hợp lý, có thể ghi đè?
-3. Mỗi biến có kiểu dữ liệu, miền giá trị và ý nghĩa nghiệp vụ gì?
-4. Biến nào là chi tiết nội bộ mà người gọi không cần biết?
-5. Role phát hiện và thông báo cấu hình sai như thế nào, trước khi thay đổi hệ thống?
+1. What information must the caller supply?
+2. What information has a sensible default that can be overridden?
+3. What is the data type, value domain, and business meaning of each variable?
+4. Which variables are internal details that the caller does not need to know?
+5. How does the role detect and report misconfigurations before modifying the system?
 
-Khi có giao diện rõ ràng, người vận hành có thể truyền cùng một hợp đồng đầu vào từ nhiều inventory, playbook hoặc collection khác nhau mà vẫn dự đoán được kết quả.
+With a clear interface, operators can pass the same input contract from multiple inventories, playbooks, or collections and still obtain predictable results.
 
-### Mục tiêu sau bài học
+### Lesson Objectives
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các giá trị đang bị viết cứng và những phụ thuộc ngầm trong một nhóm task.
-- Chọn biến bắt buộc, biến tùy chọn và giá trị mặc định cho role.
-- Thiết kế tên biến có phạm vi rõ ràng, định nghĩa kiểu và quy tắc kiểm tra.
-- Mô tả hợp đồng bằng `defaults/main.yml`, `meta/argument_specs.yml` và kiểm tra nghiệp vụ bổ sung.
-- Gọi một role từ playbook/inventory, kiểm thử giá trị hợp lệ và không hợp lệ trước khi áp dụng trên nhiều máy.
-- Đánh giá khi nào nên mở rộng giao diện role, khi nào nên giữ chi tiết triển khai ở bên trong.
+- Identify hard-coded values and implicit dependencies in a group of tasks.
+- Select required variables, optional variables, and default values for a role.
+- Design clearly scoped variable names, define types, and establish validation rules.
+- Document the contract using `defaults/main.yml`, `meta/argument_specs.yml`, and supplementary business assertions.
+- Invoke a role from a playbook/inventory, and test valid and invalid inputs before applying across multiple machines.
+- Evaluate when to expand a role's interface versus keeping implementation details internal.
 
-## 2. Nhìn các task hiện tại như một thành phần có đầu vào
+## 2. Viewing Existing Tasks as a Component with Inputs
 
-Giả sử nhóm DevOps cấu hình Nginx làm reverse proxy trước một ứng dụng chạy cổng 3000. Bản đầu tiên của playbook có thể như sau:
+Suppose a DevOps team configures Nginx as a reverse proxy in front of an application running on port 3000. The initial playbook might look like this:
 
 ~~~yaml
 # playbooks/proxy-before.yml
-- name: Cấu hình reverse proxy cho ứng dụng
+- name: Configure reverse proxy for application
   hosts: edge
   become: true
 
   tasks:
-    - name: Cài Nginx
+    - name: Install Nginx
       ansible.builtin.package:
         name: nginx
         state: present
 
-    - name: Bảo đảm Nginx đang chạy
+    - name: Ensure Nginx is running
       ansible.builtin.service:
         name: nginx
         state: started
         enabled: true
 
-    - name: Tạo cấu hình proxy
+    - name: Create proxy configuration
       ansible.builtin.copy:
         dest: /etc/nginx/conf.d/managed-proxy.conf
         owner: root
@@ -66,83 +66,83 @@ Giả sử nhóm DevOps cấu hình Nginx làm reverse proxy trước một ứn
                   proxy_pass http://127.0.0.1:3000;
               }
           }
-      notify: Nạp lại Nginx
+      notify: Reload Nginx
 
   handlers:
-    - name: Nạp lại Nginx
+    - name: Reload Nginx
       ansible.builtin.service:
         name: nginx
         state: reloaded
 ~~~
 
-Ví dụ giả định các máy thuộc nhóm inventory `edge` chạy Linux, có gói/dịch vụ `nginx` và cấu hình Nginx chính nạp các tệp trong `/etc/nginx/conf.d/*.conf`. Đó là **điều kiện áp dụng của role**, cần được ghi lại; không nên giả vờ rằng chỉ cần đổi tên biến là role chạy được trên mọi hệ điều hành.
+This example assumes machines in the `edge` inventory group run Linux, have the `nginx` package/service available, and have a primary Nginx configuration that includes `/etc/nginx/conf.d/*.conf`. Those are **the role's applicability conditions**, which must be documented; never pretend that renaming variables alone makes a role work on every operating system.
 
-Những giá trị có thể thay đổi giữa các môi trường là cổng nghe, tên máy chủ ảo và địa chỉ/cổng ứng dụng phía sau. Ngược lại, cách cài Nginx, đường dẫn tệp do role quản lý và thao tác reload có thể là chi tiết nội bộ của phiên bản role này.
+Values that vary between environments are the listen port, virtual host name, and backend application address/port. Conversely, how Nginx is installed, the file path managed by the role, and the reload action can remain internal details of this role version.
 
-Một cách phân tích ban đầu:
+An initial analysis:
 
-| Thông tin trong task | Vai trò | Quyết định thiết kế |
+| Item in Tasks | Role | Design Decision |
 |---|---|---|
-| `127.0.0.1` (máy ứng dụng) | Thay đổi theo triển khai | Đầu vào **bắt buộc** |
-| `3000` (cổng ứng dụng) | Thay đổi theo triển khai | Đầu vào **bắt buộc** |
-| `8080` (cổng proxy) | Có mặc định thông dụng cho ví dụ | Đầu vào **tùy chọn**, mặc định 8080 |
-| `_` (tên virtual host) | Có thể dùng mặc định của Nginx | Đầu vào **tùy chọn**, mặc định `_` |
-| `/etc/nginx/conf.d/managed-proxy.conf` | Tệp role sở hữu | **Chi tiết nội bộ**, chưa cần mở thành biến |
-| Tên gói/dịch vụ `nginx` | Phụ thuộc nền tảng đã công bố | **Chi tiết nội bộ** trong phạm vi Linux đã hỗ trợ |
-| `hosts: edge`, `become: true` | Chính sách triển khai/quyền của play | Trách nhiệm **playbook**, không nhúng vào interface của role |
+| `127.0.0.1` (application host) | Varies per deployment | **Required** input |
+| `3000` (application port) | Varies per deployment | **Required** input |
+| `8080` (proxy port) | Has a common example default | **Optional** input, default `8080` |
+| `_` (virtual host name) | Can use Nginx's default | **Optional** input, default `_` |
+| `/etc/nginx/conf.d/managed-proxy.conf` | Role-owned file | **Internal detail**, no need to expose as a variable yet |
+| Package/service name `nginx` | Declared platform dependency | **Internal detail** within the supported Linux scope |
+| `hosts: edge`, `become: true` | Play deployment/privilege policy | **Playbook** responsibility, not embedded in the role interface |
 
-Điểm quan trọng: **không biến mọi tham số của mọi module thành một biến public**. Một role có hàng chục nút chỉnh không có quy tắc rõ ràng sẽ khó dùng hơn một role có bốn đầu vào được giải thích đầy đủ.
+Key point: **do not turn every parameter of every module into a public variable**. A role with dozens of unprincipled knobs is harder to use than a role with four well-documented inputs.
 
-## 3. Định nghĩa hợp đồng trước khi viết mã role
+## 3. Defining the Contract Before Writing Role Code
 
-### 3.1. Lập bảng đầu vào
+### 3.1. Creating an Input Table
 
-Chọn một tiền tố thống nhất, chẳng hạn `reverse_proxy_`, để hạn chế đụng tên với biến từ play, inventory hoặc role khác. Hợp đồng đề xuất:
+Choose a consistent prefix, such as `reverse_proxy_`, to minimize name collisions with variables from plays, inventories, or other roles. Proposed contract:
 
-| Biến public | Kiểu | Bắt buộc | Mặc định | Ý nghĩa và ràng buộc |
+| Public Variable | Type | Required | Default | Meaning and Constraints |
 |---|---|---|---|---|
-| `reverse_proxy_upstream_host` | Chuỗi | Có | Không có | Hostname hoặc IP của ứng dụng đích, không kèm `http://` hay cổng, không để rỗng |
-| `reverse_proxy_upstream_port` | Số nguyên | Có | Không có | Cổng TCP của ứng dụng; từ 1 đến 65535 |
-| `reverse_proxy_listen_port` | Số nguyên | Không | `8080` | Cổng Nginx lắng nghe; từ 1 đến 65535 |
-| `reverse_proxy_server_name` | Chuỗi | Không | `"_"` | Tên virtual host trong Nginx; `_` dùng cho ví dụ mặc định |
+| `reverse_proxy_upstream_host` | String | Yes | None | Target application hostname or IP, without `http://` or port, non-empty |
+| `reverse_proxy_upstream_port` | Integer | Yes | None | Application TCP port; from 1 to 65535 |
+| `reverse_proxy_listen_port` | Integer | No | `8080` | Nginx listen port; from 1 to 65535 |
+| `reverse_proxy_server_name` | String | No | `"_"` | Nginx virtual host name; `_` used as the example default |
 
-Hai biến upstream là bắt buộc vì **tự đoán backend có thể chuyển lưu lượng sang sai dịch vụ**. Với cổng nghe và server name, nhóm đã có lựa chọn mặc định an toàn trong phạm vi bài toán. Không dùng mặc định giả như `CHANGEME` cho biến bắt buộc rồi coi đó là cấu hình hợp lệ.
+The two upstream variables are required because **guessing a backend can route traffic to the wrong service**. For the listen port and server name, the team already has safe defaults within the problem scope. Never supply a dummy default like `CHANGEME` for a required variable and treat it as valid configuration.
 
-Bảng còn nói rõ **đơn vị và cấu trúc**. Nếu cho phép `reverse_proxy_upstream_host` chứa cả URL và đồng thời nhận `reverse_proxy_upstream_port`, người gọi có thể truyền `http://api:3000` cùng cổng `3001`; hợp đồng trở nên mâu thuẫn. Chọn một cách biểu diễn và giữ nhất quán.
+The table also clarifies **units and structure**. If `reverse_proxy_upstream_host` were allowed to contain a full URL while also accepting `reverse_proxy_upstream_port`, a caller could pass `http://api:3000` alongside port `3001`, creating a contradictory contract. Pick one representation and keep it consistent.
 
-### 3.2. Phân loại public, internal và môi trường thực thi
+### 3.2. Separating Public, Internal, and Execution Context
 
-- **Public input:** những biến được cam kết trong bảng; người gọi có thể thay đổi và kỳ vọng role xử lý.
-- **Internal implementation:** tên task, template, handler, đường dẫn do role tự quản lý; có thể thay đổi nội bộ mà không phá hợp đồng.
-- **Execution context:** nhóm máy, inventory, kết nối SSH, `become`, giới hạn chạy và cách cấp quyền; playbook/inventory điều phối.
-- **Sensitive input:** nếu sau này role thêm token, mật khẩu hoặc private key, cần thiết kế luồng cung cấp riêng với Ansible Vault, kiểm soát quyền và `no_log` ở các task thích hợp. Ví dụ reverse proxy hiện tại **không cần bí mật** nên không tự thêm biến mật khẩu cho đủ danh sách.
+- **Public input:** variables committed in the contract table; callers can override them and expect the role to handle them.
+- **Internal implementation:** task names, templates, handlers, and paths managed internally by the role; these can change internally without breaking the contract.
+- **Execution context:** host groups, inventory, SSH connections, `become`, run limits, and privilege escalation; orchestrated by the playbook and inventory.
+- **Sensitive input:** if the role later adds tokens, passwords, or private keys, design a dedicated provisioning flow using Ansible Vault, access controls, and `no_log` on appropriate tasks. The current reverse proxy example **requires no secrets**, so do not invent password variables just to fill out a list.
 
-Không nên đặt một biến công khai trong `vars/main.yml` chỉ vì đó là nơi dễ tìm. Các biến khai báo ở `defaults/main.yml` có độ ưu tiên thấp và được thiết kế để người gọi ghi đè; biến trong `vars/main.yml` có độ ưu tiên cao hơn, thích hợp cho giá trị nội bộ khó thay đổi. Vẫn phải xét toàn bộ quy tắc *variable precedence* của Ansible khi các nguồn biến chồng nhau.
+Do not place a public variable in `vars/main.yml` merely because it is easy to find. Variables declared in `defaults/main.yml` have low precedence and are designed to be overridden by callers; variables in `vars/main.yml` have higher precedence, making them suited for internal values that should rarely change. Still account for Ansible's full *variable precedence* rules whenever variable sources overlap.
 
-### 3.3. Đặt điều kiện chấp nhận rõ ràng
+### 3.3. Setting Clear Acceptance Criteria
 
-Trước khi chuyển task, hãy ghi ra hành vi mong đợi của role:
+Before converting tasks, write down the expected behavior of the role:
 
-- Thiếu `reverse_proxy_upstream_host` hoặc `reverse_proxy_upstream_port` → lỗi đầu vào, không chạy các task cấu hình.
-- Cổng bằng 0 hoặc lớn hơn 65535 → lỗi giải thích rõ giá trị không hợp lệ.
-- Đổi từ backend A sang backend B → tệp cấu hình cập nhật và chỉ thông báo handler khi nội dung thay đổi.
-- Chạy lại với cùng đầu vào → không tạo thay đổi cấu hình không cần thiết (idempotence).
-- Dùng `--check --diff` → có thể xem trước những thay đổi mà các module hỗ trợ mô phỏng; đây không phải bằng chứng chắc chắn toàn bộ lần chạy thật sẽ thành công.
+- Missing `reverse_proxy_upstream_host` or `reverse_proxy_upstream_port` → input validation error; do not run configuration tasks.
+- Port equal to 0 or greater than 65535 → error clearly explaining the invalid value.
+- Switching from backend A to backend B → configuration file updates and notifies the handler only when content changes.
+- Re-running with identical inputs → no unnecessary configuration changes (idempotence).
+- Using `--check --diff` → previews changes that supporting modules can simulate; this is not definitive proof that a real run will succeed in full.
 
-Một cách hình dung luồng trách nhiệm:
+A visual representation of the responsibility flow:
 
 ~~~mermaid
 flowchart LR
-    A["Inventory / playbook"] -->|"Truyền đầu vào public"| B["Giao diện role"]
-    B --> C["Kiểm tra kiểu, bắt buộc, miền giá trị"]
-    C -->|"Hợp lệ"| D["Tasks và Jinja2 templates"]
-    D --> E["Handlers khi cấu hình thay đổi"]
-    C -->|"Không hợp lệ"| F["Thông báo lỗi sớm"]
+    A["Inventory / playbook"] -->|"Pass public inputs"| B["Role interface"]
+    B --> C["Check types, required fields, value ranges"]
+    C -->|"Valid"| D["Tasks and Jinja2 templates"]
+    D --> E["Handlers when configuration changes"]
+    C -->|"Invalid"| F["Fail early with clear error"]
 ~~~
 
-## 4. Hiện thực role từ hợp đồng đã thống nhất
+## 4. Implementing the Role from the Agreed Contract
 
-Một cấu trúc tối thiểu cho ví dụ:
+A minimal layout for the example:
 
 ~~~text
 project/
@@ -166,9 +166,9 @@ project/
             └── main.yml
 ~~~
 
-Đây là các **đoạn mã minh họa bên trong bài học**; đường dẫn cụ thể khi triển khai phải phù hợp repository và phiên bản Ansible của nhóm.
+These are **illustrative snippets within the lesson**; exact paths in production must match your repository layout and Ansible version.
 
-### 4.1. Khai báo mặc định trong `defaults/main.yml`
+### 4.1. Declaring Defaults in `defaults/main.yml`
 
 ~~~yaml
 # roles/reverse_proxy/defaults/main.yml
@@ -177,55 +177,55 @@ reverse_proxy_listen_port: 8080
 reverse_proxy_server_name: "_"
 ~~~
 
-Không khai báo mặc định cho hai biến bắt buộc. Nhờ vậy việc thiếu backend không bị che giấu bằng một giá trị vô tình phù hợp ở môi trường phát triển.
+Do not declare defaults for the two required variables. That way, a missing backend is never masked by a value that happens to work in a development environment.
 
-### 4.2. Mô tả và kiểm tra giao diện bằng argument specs
+### 4.2. Documenting and Validating the Interface with Argument Specs
 
-Với Ansible Core có hỗ trợ role argument specification (từ 2.11), role có thể khai báo các tùy chọn của entry point `main` trong `meta/argument_specs.yml`:
+With Ansible Core versions supporting role argument specifications (since 2.11), a role can declare options for the `main` entry point in `meta/argument_specs.yml`:
 
 ~~~yaml
 # roles/reverse_proxy/meta/argument_specs.yml
 ---
 argument_specs:
   main:
-    short_description: "Cài đặt và cấu hình Nginx reverse proxy"
+    short_description: "Install and configure Nginx reverse proxy"
     description:
-      - "Tạo một virtual host proxy tới backend được chỉ định."
+      - "Creates a virtual host proxying to the specified backend."
     options:
       reverse_proxy_upstream_host:
         type: str
         required: true
         description:
-          - "Hostname hoặc địa chỉ IP của backend, không kèm scheme hay port."
+          - "Hostname or IP address of the backend, without scheme or port."
       reverse_proxy_upstream_port:
         type: int
         required: true
         description:
-          - "Cổng TCP của backend."
+          - "TCP port of the backend."
       reverse_proxy_listen_port:
         type: int
         required: false
         default: 8080
         description:
-          - "Cổng lắng nghe của Nginx."
+          - "Listening port of Nginx."
       reverse_proxy_server_name:
         type: str
         required: false
         default: "_"
         description:
-          - "Giá trị server_name của virtual host."
+          - "The virtual host server_name value."
 ~~~
 
-Khi role được gọi, Ansible tự thêm bước xác thực đối số theo specification trước các task chính: kiểm tra biến bắt buộc, kiểu và các ràng buộc mà specification hỗ trợ. Điều này giúp lỗi ở giao diện được báo tại nơi sử dụng. Trường `default` trong specification diễn giải hợp đồng; giá trị mặc định thực tế của role được định nghĩa ở `defaults/main.yml`, nên hai nơi phải khớp khi bảo trì.
+When the role is invoked, Ansible automatically injects an argument validation step against the specification before the main tasks: checking required variables, types, and constraints supported by the spec. This ensures interface errors are reported at the point of use. The `default` field in the specification documents the contract; the actual runtime default of the role is defined in `defaults/main.yml`, so both places must remain synchronized during maintenance.
 
-**Giới hạn:** xác thực kiểu số nguyên không tự đảm bảo số nằm trong khoảng cổng TCP hợp lệ. Điều kiện dạng “1 đến 65535” cần kiểm tra thêm.
+**Limitation:** integer type validation alone does not ensure a number lies within a valid TCP port range. Rules like "1 to 65535" require additional checks.
 
-### 4.3. Kiểm tra ràng buộc nghiệp vụ rồi mới thay đổi hệ thống
+### 4.3. Validating Business Constraints Before Modifying the System
 
 ~~~yaml
 # roles/reverse_proxy/tasks/main.yml
 ---
-- name: Kiểm tra đầu vào reverse proxy
+- name: Validate reverse proxy inputs
   ansible.builtin.assert:
     that:
       - "reverse_proxy_upstream_host | trim | length > 0"
@@ -234,34 +234,34 @@ Khi role được gọi, Ansible tự thêm bước xác thực đối số theo
       - "reverse_proxy_listen_port | int >= 1"
       - "reverse_proxy_listen_port | int <= 65535"
     fail_msg: >-
-      reverse_proxy_upstream_host phải có giá trị;
-      reverse_proxy_upstream_port và reverse_proxy_listen_port
-      phải nằm trong khoảng 1..65535.
+      reverse_proxy_upstream_host must be non-empty;
+      reverse_proxy_upstream_port and reverse_proxy_listen_port
+      must be in the range 1..65535.
 
-- name: Cài đặt Nginx
+- name: Install Nginx
   ansible.builtin.package:
     name: nginx
     state: present
 
-- name: Bảo đảm dịch vụ Nginx sẵn sàng
+- name: Ensure Nginx service is ready
   ansible.builtin.service:
     name: nginx
     state: started
     enabled: true
 
-- name: Cập nhật virtual host do role quản lý
+- name: Update role-managed virtual host
   ansible.builtin.template:
     src: managed-proxy.conf.j2
     dest: /etc/nginx/conf.d/managed-proxy.conf
     owner: root
     group: root
     mode: "0644"
-  notify: "Kiểm tra và nạp lại Nginx"
+  notify: "Validate and reload Nginx"
 ~~~
 
-Kiểm tra được đặt trước mọi task thay đổi máy đích. Module `assert` diễn đạt quy tắc của role bằng lỗi có ý nghĩa với người vận hành. Với quy tắc phức tạp hơn (ví dụ TLS bật thì phải có đủ certificate và key), có thể bổ sung các khẳng định liên biến thay vì lặng lẽ sửa đầu vào sai.
+Validation is placed ahead of every task that mutates the target host. The `assert` module expresses role invariants with meaningful messages for operators. For more complex rules (e.g., if TLS is enabled then both certificate and key must be supplied), add cross-variable assertions rather than silently fixing bad input.
 
-### 4.4. Chỉ template hóa phần thuộc giao diện
+### 4.4. Templating Only the Interface Parts
 
 ~~~jinja2
 # roles/reverse_proxy/templates/managed-proxy.conf.j2
@@ -277,36 +277,36 @@ server {
 }
 ~~~
 
-Các biểu thức Jinja2 nhận dữ liệu từ hợp đồng đã kiểm tra. Những chỉ dẫn Nginx cố định vẫn nằm trong template. Không sử dụng các biến mơ hồ như `host` hoặc `port` vì chúng dễ xung đột với các biến khác và khó truy ngược khi xem lỗi trên nhiều host.
+Jinja2 expressions consume data from the validated contract. Fixed Nginx directives remain inside the template. Do not use ambiguous variable names such as `host` or `port` because they collide easily with other variables and are hard to trace when debugging across multiple hosts.
 
-Trong hệ thống thật, đầu vào dùng để sinh cấu hình dịch vụ nên được lấy từ nguồn cấu hình đáng tin cậy. Nếu muốn nhận tên host hoặc tên server từ người dùng không tin cậy, cần thêm quy tắc xác thực cú pháp phù hợp để tránh sinh tệp cấu hình sai.
+In real systems, inputs used to generate service configs should originate from trusted configuration sources. If hostnames or server names come from untrusted users, add appropriate syntax validation rules to avoid generating malformed configuration files.
 
-### 4.5. Tách handler và chỉ chạy khi cần
+### 4.5. Separating Handlers and Running Only When Needed
 
 ~~~yaml
 # roles/reverse_proxy/handlers/main.yml
 ---
-- name: Kiểm tra cú pháp cấu hình Nginx
+- name: Validate Nginx configuration syntax
   ansible.builtin.command: nginx -t
   changed_when: false
-  listen: "Kiểm tra và nạp lại Nginx"
+  listen: "Validate and reload Nginx"
 
-- name: Nạp lại cấu hình Nginx
+- name: Reload Nginx configuration
   ansible.builtin.service:
     name: nginx
     state: reloaded
-  listen: "Kiểm tra và nạp lại Nginx"
+  listen: "Validate and reload Nginx"
 ~~~
 
-Cả hai handler cùng lắng nghe một thông báo. Ansible chạy handler theo thứ tự định nghĩa, nên ở đây kiểm tra cú pháp `nginx -t` diễn ra trước khi reload. Nếu cú pháp sai, task kiểm tra thất bại và bước reload tiếp theo không được thực hiện trong luồng chạy thông thường.
+Both handlers listen to the same notification topic. Ansible runs handlers in definition order, so `nginx -t` syntax checking happens before reloading. If syntax validation fails, the check task fails and the subsequent reload step does not execute in normal flow.
 
-Handler chạy khi task `template` báo có thay đổi, tránh reload không cần thiết trên mỗi lần playbook chạy. Ví dụ vẫn có giới hạn: tệp mới đã được ghi trước khi `nginx -t` chạy, nên vận hành production cần quy trình thử nghiệm và phương án rollback phù hợp. Trong check mode, lệnh kiểm tra không thay thế cho kiểm thử cấu hình được render ở lần chạy thật.
+Handlers run when the `template` task reports a change, avoiding unnecessary reloads on every playbook run. This example still has a caveat: the new file has already been written before `nginx -t` runs, so production operations need proper staging validation and rollback procedures. In check mode, validation commands do not replace testing rendered configurations during a real run.
 
-## 5. Cho người gọi dùng role mà không biết cấu trúc nội bộ
+## 5. Letting Callers Use the Role Without Knowing Internals
 
-### 5.1. Tách dữ liệu từng môi trường khỏi role
+### 5.1. Separating Per-Environment Data from the Role
 
-Inventory xác định nhóm máy đích:
+The inventory defines target host groups:
 
 ~~~yaml
 # inventory/hosts.yml
@@ -319,7 +319,7 @@ all:
         edge02.example.net:
 ~~~
 
-Biến môi trường có thể đặt tại `inventory/group_vars/edge.yml`:
+Environment variables can live in `inventory/group_vars/edge.yml`:
 
 ~~~yaml
 # inventory/group_vars/edge.yml
@@ -328,12 +328,12 @@ app_backend_host: "10.20.0.15"
 app_backend_port: 3000
 ~~~
 
-Trong playbook, ánh xạ biến của môi trường sang **giao diện đã công bố**:
+In the playbook, map environment variables to **the published interface**:
 
 ~~~yaml
 # playbooks/reverse-proxy.yml
 ---
-- name: Triển khai reverse proxy lên các máy edge
+- name: Deploy reverse proxy to edge servers
   hosts: edge
   become: true
 
@@ -346,12 +346,12 @@ Trong playbook, ánh xạ biến của môi trường sang **giao diện đã c�
         reverse_proxy_server_name: "app.example.net"
 ~~~
 
-Cách ánh xạ này phân biệt hai loại tên: `app_backend_*` thuộc dự án/môi trường; `reverse_proxy_*` là hợp đồng của role. Ngày mai role có thể được dùng ở playbook khác, với một inventory khác, mà không cần đổi nội dung task/template.
+This mapping separates two naming layers: `app_backend_*` belongs to the project/environment; `reverse_proxy_*` is the role's contract. Tomorrow the role can be reused in another playbook with a different inventory without touching any tasks or templates.
 
-Cũng có thể gọi role động khi cần điều kiện ở thời điểm thực thi:
+You can also invoke the role dynamically when runtime conditions are needed:
 
 ~~~yaml
-- name: Chỉ cấu hình proxy trên host được kích hoạt
+- name: Configure proxy only on enabled hosts
   ansible.builtin.include_role:
     name: reverse_proxy
   vars:
@@ -360,21 +360,21 @@ Cũng có thể gọi role động khi cần điều kiện ở thời điểm t
   when: enable_reverse_proxy | default(false) | bool
 ~~~
 
-`roles:` và `import_role` thường phù hợp với việc đưa role vào cấu trúc play một cách tĩnh; `include_role` là cách gọi động. Dù chọn cách gọi nào, hợp đồng đầu vào cần giữ cùng ý nghĩa. Khi dùng `include_role`, điều kiện của task bao quanh quyết định có đưa role vào chạy hay không.
+`roles:` and `import_role` typically fit bringing a role into the play structure statically; `include_role` is the dynamic invocation method. Whichever invocation method you pick, the input contract should retain the same meaning. When using `include_role`, the condition on the enclosing task determines whether the role enters execution.
 
-### 5.2. Biến mặc định, biến bắt buộc và precedence
+### 5.2. Defaults, Required Variables, and Precedence
 
-Xét ba lần gọi:
+Consider three invocations:
 
 ~~~yaml
-# Hợp lệ: chỉ truyền hai biến bắt buộc, port nghe nhận mặc định 8080
+# Valid: pass only the two required variables; listen port uses default 8080
 vars:
   reverse_proxy_upstream_host: "10.20.0.15"
   reverse_proxy_upstream_port: 3000
 ~~~
 
 ~~~yaml
-# Hợp lệ: ghi đè mặc định cho production
+# Valid: override defaults for production
 vars:
   reverse_proxy_upstream_host: "backend.prod.example.net"
   reverse_proxy_upstream_port: 8443
@@ -383,31 +383,31 @@ vars:
 ~~~
 
 ~~~yaml
-# Không hợp lệ: thiếu biến bắt buộc và port vượt miền cho phép
+# Invalid: missing required variable and port out of allowed range
 vars:
   reverse_proxy_listen_port: 70000
 ~~~
 
-Ở ví dụ cuối, kiểm tra `required` báo thiếu backend; nếu bổ sung backend nhưng vẫn để cổng `70000`, `assert` sẽ chặn giá trị sai. Đây là lý do cần cả **kiểm tra giao diện** lẫn **kiểm tra nghiệp vụ**.
+In the last example, the `required` check reports the missing backend; if you supply the backend while leaving port `70000`, `assert` blocks the invalid value. That is why both **interface validation** and **business constraint validation** are needed.
 
-Ansible có nhiều nguồn biến như role defaults, inventory `group_vars/host_vars`, play vars, role vars và extra vars (`-e`), mỗi nguồn có thứ tự ưu tiên riêng. Khi có giá trị bất ngờ, hãy truy nguồn gốc biến và quy tắc precedence trước khi sửa task. Không nên thiết kế role dựa vào một biến toàn cục “tình cờ đã tồn tại” mà hợp đồng không nói đến.
+Ansible has many variable sources—role defaults, inventory `group_vars/host_vars`, play vars, role vars, and extra vars (`-e`)—each with its own precedence order. When encountering an unexpected value, trace the variable source and precedence rules before editing tasks. Never design a role to rely on a global variable that "happened to exist" outside the published contract.
 
-## 6. Quy trình kiểm chứng trước khi áp dụng trên nhiều host
+## 6. Verification Workflow Before Rolling Out to Multiple Hosts
 
-Thiết kế hợp đồng chỉ có giá trị khi được thử với cả dữ liệu hợp lệ và dữ liệu sai. Một quy trình thực hành cho ví dụ:
+Contract design only proves its value when tested with both valid and invalid inputs. A practical testing sequence for this example:
 
-| Thứ tự | Kiểm tra | Mục đích |
+| Order | Check | Purpose |
 |---|---|---|
-| 1 | Xem inventory với `ansible-inventory --graph` | Chắc chắn nhóm `edge` chứa đúng máy |
-| 2 | `ansible-playbook --syntax-check` | Phát hiện lỗi cú pháp playbook/role khi có thể |
-| 3 | Cố ý bỏ biến bắt buộc ở môi trường thử | Xác minh lỗi `required` được báo trước khi cấu hình |
-| 4 | Thử cổng `0`, `70000` | Xác minh ràng buộc 1..65535 |
-| 5 | `--check --diff --limit` trên một máy | Xem trước thay đổi mà module có hỗ trợ |
-| 6 | Áp dụng lên máy thử, kiểm tra Nginx và đường đi lưu lượng | Chứng minh cấu hình hoạt động đúng |
-| 7 | Chạy lại cùng đầu vào | Phát hiện thay đổi lặp lại không cần thiết |
-| 8 | Mở rộng `--limit` theo từng nhóm máy | Giảm phạm vi ảnh hưởng khi triển khai |
+| 1 | Inspect inventory with `ansible-inventory --graph` | Confirm the `edge` group contains the right hosts |
+| 2 | `ansible-playbook --syntax-check` | Catch parseable playbook/role syntax issues |
+| 3 | Intentionally omit a required variable in test | Verify the `required` error fires before configuring |
+| 4 | Test ports `0` and `70000` | Verify the `1..65535` range check |
+| 5 | `--check --diff --limit` on a single host | Preview changes supported by modules |
+| 6 | Apply to a test machine; check Nginx and traffic flow | Prove the configuration works end-to-end |
+| 7 | Re-run with identical inputs | Catch unnecessary repeated changes |
+| 8 | Expand `--limit` across machine groups | Reduce blast radius during rollout |
 
-Các lệnh tham khảo, chạy từ thư mục `project/`:
+Reference commands run from `project/`:
 
 ~~~bash
 ansible-inventory -i inventory/hosts.yml --graph
@@ -422,61 +422,60 @@ ansible-playbook -i inventory/hosts.yml \
   playbooks/reverse-proxy.yml --limit edge01.example.net
 ~~~
 
-Một số module không thể mô phỏng đầy đủ bằng check mode. Ví dụ trên máy chưa cài Nginx, bước mô phỏng cài gói không nhất thiết khiến bước phụ thuộc về sau có đủ điều kiện để chạy. Vì vậy, kết quả `--check` cần được hiểu đúng là **bản xem trước có giới hạn**, sau đó xác minh ở môi trường thử nghiệm thật. Không dùng `--diff` bừa bãi trên task có chứa bí mật vì phần khác biệt có thể lộ dữ liệu vào log.
+Some modules cannot be fully simulated in check mode. For example, on a host where Nginx is not yet installed, simulating package installation does not guarantee subsequent dependent steps have everything required to run. Therefore, treat `--check` output as **a limited preview**, followed by validation in a real test environment. Do not run `--diff` indiscriminately on tasks handling secrets because diff output can expose data in logs.
 
-Đối với những role cần cập nhật đồng loạt, nên kết hợp giới hạn phạm vi chạy, triển khai theo đợt (chẳng hạn `serial` ở playbook), handler và giám sát sau triển khai. Đây là điều kiện vận hành bên ngoài giao diện của role.
+For roles rolling out updates across fleets, combine run limits, batched rollouts (such as `serial` in the playbook), handlers, and post-deploy monitoring. These are operational controls outside the role's input interface.
 
-## 7. Sai lầm thường gặp khi trích xuất task thành role
+## 7. Common Mistakes When Extracting Tasks into a Role
 
-| Dấu hiệu | Hậu quả | Cách sửa |
+| Sign | Consequence | Fix |
 |---|---|---|
-| Role đọc biến `app_port`, `host`, `env` nhưng không tài liệu hóa | Người gọi phải hiểu mã bên trong; dễ xung đột tên | Đặt tiền tố, công bố bảng biến và khai báo trong argument specs |
-| Mọi biến đều có mặc định, kể cả hostname backend | Có thể cấu hình nhầm đích và chỉ phát hiện khi có traffic | Giữ các giá trị xác định đích quan trọng là bắt buộc |
-| Copy nguyên task và viết cứng đường dẫn, cổng, tên môi trường | Role không tái sử dụng được | Tách biến thực sự khác biệt, giữ chi tiết nội bộ ổn định |
-| Công khai mọi tùy chọn module như biến role | API quá rộng, bảo trì và tương thích khó | Chỉ mở biến phục vụ tình huống đã có nhu cầu |
-| Đặt public input trong `vars/main.yml` | Người gọi khó ghi đè hơn dự kiến | Dùng `defaults/main.yml` cho default public |
-| Kiểm tra giá trị sau khi đã cài gói/sửa tệp | Hệ thống bị thay đổi trước khi báo lỗi đầu vào | Kiểm tra ở đầu `tasks/main.yml` |
-| Đặt token/mật khẩu thật trong defaults hoặc debug | Rò rỉ qua repository hay log | Dùng Vault/nguồn bí mật an toàn, cấp quyền, che log phù hợp |
-| Dùng cùng một tên biến với nhiều kiểu ý nghĩa | Template hoặc task hiểu đầu vào không nhất quán | Chọn một cấu trúc/đơn vị rõ ràng, xác thực kiểu và ví dụ |
-| Thay đổi tên hoặc ý nghĩa biến trong role đang dùng | Phá playbook và inventory cũ | Duy trì tương thích hoặc có quy trình phiên bản/chuyển đổi |
+| Role reads `app_port`, `host`, `env` without documentation | Callers must read internal code; high risk of name collisions | Add prefixes, publish a variable table, and declare argument specs |
+| Every variable has a default, including backend hostname | Can misconfigure traffic to the wrong destination and only notice in production | Keep critical destination identifiers required |
+| Copy tasks verbatim with hard-coded paths, ports, environment names | Role is not reusable | Extract genuinely varying values; keep internal details stable |
+| Expose every module option as a role variable | Bloated API, hard to maintain and keep compatible | Expose only variables serving an actual use case |
+| Put public inputs in `vars/main.yml` | Callers struggle to override values as expected | Use `defaults/main.yml` for public defaults |
+| Validate values after installing packages or modifying files | System is already altered before input error fires | Validate at the top of `tasks/main.yml` |
+| Store real tokens/passwords in defaults or debug tasks | Leaks into repository or logs | Use Vault/secure secret stores, restrict permissions, mask logs appropriately |
+| Reuse one variable name with inconsistent meanings/types | Templates or tasks misinterpret inputs | Pick one clear structure/unit, validate types, and provide examples |
+| Rename or change variable semantics in an active role | Breaks existing playbooks and inventories | Preserve backwards compatibility or establish a versioning/migration process |
 
-### Khi nào cần thêm một biến public?
+### When Should You Add a Public Variable?
 
-Chỉ mở rộng giao diện sau khi trả lời được:
+Expand the interface only after answering:
 
-- Có ít nhất một nhu cầu triển khai thực tế cần thay đổi giá trị này không?
-- Giá trị có ý nghĩa ổn định với **người dùng role**, thay vì chỉ là chi tiết của một task?
-- Mặc định sẽ là gì và trường hợp nào bắt buộc truyền?
-- Có quy tắc kết hợp với biến đã tồn tại không?
-- Nếu sau này bỏ biến, những playbook nào có thể bị ảnh hưởng?
+- Is there at least one real deployment requirement that needs to vary this value?
+- Does the value carry stable meaning for **role consumers**, rather than being a task implementation detail?
+- What will the default be, and when should it be required?
+- Are there interaction rules with existing variables?
+- If the variable is later removed, which playbooks could break?
 
-Ví dụ, thêm TLS không nên chỉ bổ sung biến `reverse_proxy_tls_enabled` rồi coi như xong. Giao diện mới còn phải xác định nguồn chứng chỉ/khóa, yêu cầu khi TLS bật, quyền truy cập bí mật, cách sinh cấu hình cổng HTTPS và cách kiểm tra trước reload. Nếu nhóm chưa hỗ trợ đầy đủ các tình huống đó, nên giữ phạm vi role hiện tại rõ ràng.
+For example, adding TLS should not stop at adding `reverse_proxy_tls_enabled`. The expanded interface must also define certificate/key sources, requirements when TLS is on, secret access permissions, HTTPS port configuration rendering, and pre-reload checks. If the team does not yet support those scenarios completely, keep the role's current scope focused.
 
-Nếu role được đóng gói vào **Ansible collection**, đường dẫn phân phối và cách gọi có thể chuyển sang tên đầy đủ dạng `namespace.collection.role_name`. Việc đóng gói không thay thế hợp đồng biến; ngược lại, API càng cần ổn định vì có thêm nhiều người gọi từ bên ngoài repository.
+If the role is packaged into an **Ansible collection**, distribution paths and invocation can switch to fully qualified names like `namespace.collection.role_name`. Packaging does not replace a variable contract; on the contrary, the API must be even more stable once external consumers outside the repository call it.
 
-## 8. Bài tập tự thực hành
+## 8. Practice Exercises
 
-**Tình huống:** Nhóm có hai môi trường dùng chung role reverse proxy:
+**Scenario:** A team operates two environments sharing the reverse proxy role:
 
-| Môi trường | Backend | Cổng backend | Cổng Nginx | Server name |
+| Environment | Backend | Backend Port | Nginx Port | Server Name |
 |---|---|---|---|---|
 | staging | `10.10.2.12` | `3000` | `8080` | `staging.example.net` |
 | production | `10.20.8.40` | `4000` | `80` | `app.example.net` |
 
-Hãy làm lần lượt:
+Complete step by step:
 
-1. Viết hai bộ biến inventory (ví dụ `group_vars/staging.yml` và `group_vars/production.yml`) chứa các giá trị khác nhau, giữ cấu trúc role không đổi.
-2. Truyền đầu vào cho role theo đúng bảng contract, không sửa trực tiếp `tasks/main.yml` hoặc template.
-3. Thử bỏ `reverse_proxy_upstream_host` ở staging; giải thích tại sao đây là lỗi hợp đồng.
-4. Thử đặt `reverse_proxy_listen_port: 65536`; chỉ ra lớp xác thực nào cần phát hiện.
-5. Chạy xem trước trên một máy thử; sau khi áp dụng thật, chạy lại để kiểm tra tính nhất quán.
-6. Giả sử cần thêm đường dẫn access log tùy chọn: quyết định xem có nên công khai biến mới không, mô tả tên, kiểu, mặc định và tác động đến các playbook hiện có.
+1. Write two inventory variable sets (e.g., `group_vars/staging.yml` and `group_vars/production.yml`) holding the different values while keeping the role untouched.
+2. Pass inputs to the role matching the contract table without editing `tasks/main.yml` or templates directly.
+3. Try omitting `reverse_proxy_upstream_host` in staging; explain why this constitutes a contract failure.
+4. Try setting `reverse_proxy_listen_port: 65536`; identify which validation layer must catch it.
+5. Run a preview on a test host; after applying for real, re-run to verify idempotence.
+6. Suppose an optional access log path needs to be added: decide whether to expose a new variable, and specify its name, type, default, and impact on existing playbooks.
 
-**Tiêu chí tự đối chiếu:** Có một tập đầu vào public được mô tả rõ; biến bắt buộc không có mặc định giả; giá trị sai bị chặn sớm; các môi trường chỉ khác dữ liệu gọi role; chạy lặp lại không tạo thay đổi cấu hình vô cớ.
+**Self-verification criteria:** there is a well-documented set of public inputs; required variables have no dummy defaults; invalid values are rejected early; environments differ only in data passed to the role; repeated runs cause no spurious configuration changes.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-Quy trình thiết kế tốt đi theo hướng **phân tích task → xác định điểm biến thiên → công bố hợp đồng đầu vào → kiểm tra hợp đồng → viết role → thử ở nhiều môi trường**. Đặt bước thiết kế giao diện lên trước việc di chuyển mã giúp role trở thành đơn vị tái sử dụng có thể hiểu và kiểm soát.
+A solid design workflow follows **analyze tasks → identify points of variation → publish input contract → validate contract → write role → test across environments**. Putting interface design ahead of moving code turns a role into a comprehensible and controllable reusable unit.
 
-Trong Ansible, sự rõ ràng đó thể hiện đồng thời ở tên biến có tiền tố, `defaults/main.yml` dành cho giá trị public có mặc định, `meta/argument_specs.yml` dành cho kiểm tra hình dạng đầu vào, các `assert` cho ràng buộc nghiệp vụ, và playbook/inventory chịu trách nhiệm chọn máy cùng dữ liệu môi trường. Đây là nền tảng để mở rộng sang roles, collections, Vault và quản lý thay đổi trên nhiều máy một cách nhất quán.
-
+In Ansible, that clarity shows up simultaneously in prefixed variable names, `defaults/main.yml` for public defaults, `meta/argument_specs.yml` for input shape validation, `assert` checks for business rules, and playbooks/inventories taking responsibility for host selection and environment data. This forms the foundation for scaling to roles, collections, Vault, and consistent multi-host change management.

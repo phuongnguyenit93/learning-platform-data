@@ -1,136 +1,136 @@
-# Phân biệt thay thế toàn bộ máy với cập nhật ứng dụng tại chỗ
+# Distinguishing Full Machine Replacement from In-Place Application Updates
 
-## 1. Hai cách đưa phiên bản mới lên máy chủ
+## 1. Two Ways to Deliver a New Version to Servers
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk; practice traffic shifting, health checks, release observation, data compatibility, and rollback on Kubernetes or cloud.
 
-Với hệ thống chạy trên máy ảo (VM) hoặc máy chủ, một bản phát hành có thể được triển khai theo hai cách lớn:
+For systems running on virtual machines (VMs) or servers, a release can be deployed in two primary ways:
 
-- **Thay thế toàn bộ máy (machine replacement):** tạo máy mới từ image đã chuẩn bị, cài sẵn phiên bản ứng dụng và cấu hình nền tảng; đưa máy mới vào phục vụ rồi loại máy cũ khỏi pool.
-- **Cập nhật ứng dụng tại chỗ (in-place application update):** giữ nguyên VM/host đang chạy, cập nhật package hoặc binary của ứng dụng, cấu hình cần thiết và restart/reload service trên chính máy đó.
+- **Full machine replacement (machine replacement):** provision new machines from a prepared image with the application version and baseline configuration baked in; bring the new machines into service and remove the old machines from the pool.
+- **In-place application update:** keep the existing running VM/host, update the application package or binary and required configuration, and restart/reload the service on that same machine.
 
-Hai cách có thể cùng tạo ra phiên bản ứng dụng mới nhưng thay đổi khác nhau ở đơn vị triển khai. Machine replacement thay cả đơn vị compute và runtime environment. In-place update chỉ thay thành phần ứng dụng trên máy hiện hữu, giữ lại OS, VM identity, disk và phần lớn trạng thái máy.
+Both approaches deliver a new application version, yet differ in the unit of deployment. Machine replacement replaces the entire compute unit and runtime environment. In-place update replaces only the application component on an existing machine, retaining the OS, VM identity, disks, and most machine state.
 
-Ví dụ, thay vì SSH vào 20 VM để cài package mới, nhóm vận hành có thể build một VM image chứa package đó, tạo 20 VM mới từ image và thay dần pool cũ. Ngược lại, nhóm có thể dùng Ansible, Systems Manager hoặc agent quản lý cấu hình để cập nhật package trên 20 VM đang chạy mà không thay VM.
+For example, rather than SSHing into 20 VMs to install a new package, operations can build a VM image containing that package, provision 20 new VMs from the image, and gradually replace the old pool. Conversely, the team can use Ansible, Systems Manager, or a configuration management agent to update the package across the 20 running VMs without replacing the VMs.
 
-Không có cách nào luôn tốt hơn. Machine replacement giúp môi trường nhất quán, dễ tái tạo và giảm drift tích lũy, nhưng cần thời gian và capacity để tạo máy mới. In-place update tận dụng máy hiện có, có thể tiết kiệm tài nguyên và nhanh với thay đổi nhỏ, nhưng dễ gặp trạng thái máy không đồng nhất, package conflict hoặc lỗi do cập nhật dở dang.
+Neither approach is universally better. Machine replacement yields consistent, reproducible environments and curbs accumulated drift, but requires time and capacity to create new machines. In-place updates reuse existing machines, saving resources and speeding up small changes, yet risk inconsistent machine states, package conflicts, or partial-update failures.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích khác biệt giữa machine replacement và in-place application update.
-2. Phân biệt thay ứng dụng với thay OS image hoặc patch OS.
-3. Thiết kế image bất biến và quy trình tạo VM mới.
-4. Cập nhật package/application an toàn trên máy đang phục vụ.
-5. Chọn rolling replacement, blue-green hoặc in-place batch update.
-6. Quản lý health check, load balancer draining và capacity.
-7. Bảo đảm tương thích dữ liệu, session, disk và network identity.
-8. Chọn phương án rollback phù hợp với từng cách triển khai.
-9. So sánh downtime, tài nguyên, độ phức tạp và rủi ro vận hành.
+1. Explain the differences between machine replacement and in-place application updates.
+2. Distinguish application updates from OS image replacement or OS patching.
+3. Design immutable images and new VM provisioning workflows.
+4. Safely update packages/applications on live serving machines.
+5. Choose among rolling replacement, blue-green, or in-place batch updates.
+6. Manage health checks, load balancer draining, and capacity.
+7. Ensure compatibility for data, sessions, disks, and network identities.
+8. Choose rollback methods appropriate for each deployment approach.
+9. Compare downtime, resources, complexity, and operational risk.
 
-## 2. Khái niệm và ranh giới của hai phương pháp
+## 2. Concepts and Boundaries of Both Approaches
 
-### 2.1. Thay thế toàn bộ máy
+### 2.1. Full Machine Replacement
 
-Machine replacement tạo một VM/instance mới từ một image hoặc template đã được version hóa. Image thường bao gồm:
+Machine replacement creates a new VM/instance from a versioned image or template. The image typically includes:
 
-- Hệ điều hành và bản vá đã được phê duyệt.
-- Runtime và system packages.
-- Agent giám sát, bảo mật và quản lý cấu hình.
-- Binary/package của ứng dụng.
-- Cấu hình nền tảng không chứa secret.
-- Startup scripts hoặc systemd service definitions.
-- Metadata và version information.
+- Approved operating system and patches.
+- Runtimes and system packages.
+- Monitoring, security, and configuration management agents.
+- Application binary/package.
+- Secret-free baseline configuration.
+- Startup scripts or systemd service definitions.
+- Metadata and version information.
 
-Quy trình điển hình:
+Typical workflow:
 
-1. Build image mới từ base image đã được kiểm tra.
-2. Chạy test và scan image.
-3. Tạo VM mới từ image.
-4. Bootstrap các cấu hình theo môi trường và lấy secret từ secret manager.
-5. Chờ ứng dụng startup, warm-up và health check.
-6. Đăng ký VM mới với load balancer hoặc service discovery.
-7. Chuyển traffic theo batch hoặc weight.
-8. Drain VM cũ.
-9. Xóa hoặc giữ VM cũ trong rollback window.
+1. Build a new image from a verified base image.
+2. Test and scan the image.
+3. Provision new VMs from the image.
+4. Bootstrap environment-specific configs and fetch secrets from a secret manager.
+5. Wait for application startup, warm-up, and health checks.
+6. Register new VMs with the load balancer or service discovery.
+7. Shift traffic by batch or weight.
+8. Drain old VMs.
+9. Terminate or retain old VMs during the rollback window.
 
-Máy cũ được giữ nguyên trong thời gian overlap nếu chiến lược yêu cầu. Khi VM mới đã phục vụ ổn định, máy cũ mới được terminate.
+Old machines remain alive during overlap if required by the strategy. Once new VMs serve stably, old machines are terminated.
 
-### 2.2. Cập nhật ứng dụng tại chỗ
+### 2.2. In-Place Application Update
 
-In-place application update thay đổi phần mềm trên máy đang tồn tại. VM/host giữ lại:
+In-place application updates modify software on an existing machine. The VM/host retains:
 
-- Instance identity hoặc hostname.
-- OS và kernel hiện tại.
-- Disk/volume đang gắn.
-- Network interface và phần lớn network identity.
-- Agent nền tảng và cấu hình máy hiện hữu.
-- Một số cache hoặc dữ liệu cục bộ.
+- Instance identity or hostname.
+- Current OS and kernel.
+- Attached disks/volumes.
+- Network interfaces and most network identity.
+- Baseline agents and existing machine configuration.
+- Certain local caches or data.
 
-Quy trình điển hình:
+Typical workflow:
 
-1. Chọn batch máy cần cập nhật.
-2. Kiểm tra health và capacity còn lại.
-3. Drain máy khỏi load balancer.
-4. Tải package/binary mới và xác minh checksum/signature.
-5. Cài đặt vào đường dẫn hoặc release directory mới.
-6. Cập nhật symlink/config/service definition.
-7. Restart hoặc reload ứng dụng.
-8. Chờ health check và smoke test.
-9. Đưa máy trở lại pool.
-10. Tiếp tục batch tiếp theo.
+1. Select a batch of machines to update.
+2. Verify health and remaining capacity.
+3. Drain machines from the load balancer.
+4. Download the new package/binary and verify checksum/signature.
+5. Install into a new path or release directory.
+6. Update symlinks/configs/service definitions.
+7. Restart or reload the application.
+8. Wait for health checks and smoke tests.
+9. Return machines to the pool.
+10. Proceed to the next batch.
 
-Nếu package manager hoặc script cài đặt thay đổi trực tiếp binary đang chạy, cần có cơ chế phục hồi khi cài đặt dở dang. Mô hình release directory và atomic symlink switch thường giúp chuyển phiên bản ứng dụng rõ ràng hơn.
+If a package manager or install script overwrites a running binary directly, recovery mechanisms are needed for interrupted installs. A release-directory layout with atomic symlink switching makes version transitions much cleaner.
 
-### 2.3. Không nhầm cập nhật ứng dụng với cập nhật OS
+### 2.3. Do Not Confuse Application Updates with OS Updates
 
-Cập nhật ứng dụng tại chỗ không đồng nghĩa cập nhật OS tại chỗ.
+An in-place application update is not the same as an in-place OS update.
 
-| Thay đổi | Ví dụ | Đơn vị thay đổi |
+| Change | Example | Unit of Change |
 |---|---|---|
-| In-place application update | Cài orders-api 2.4 lên VM hiện tại | Application package/process |
-| In-place OS patch | Cập nhật kernel hoặc OpenSSL trên VM hiện tại | OS/package nền |
-| Machine replacement | Tạo VM mới từ image chứa OS và app đã chuẩn hóa | Toàn bộ VM/instance |
-| Container replacement | Tạo container mới từ image mới | Container runtime unit |
+| In-place application update | Installing `orders-api` 2.4 on existing VMs | Application package/process |
+| In-place OS patch | Updating kernel or OpenSSL on existing VMs | OS/foundational packages |
+| Machine replacement | Launching new VMs from an image containing standardized OS and app | Entire VM/instance |
+| Container replacement | Creating a new container from a new image | Container runtime unit |
 
-OS patch có thể cần reboot, ảnh hưởng kernel, driver hoặc thư viện dùng chung. Vì vậy, ngay cả khi chỉ định cập nhật ứng dụng, người vận hành vẫn phải biết package đó có kéo theo OS dependency hoặc yêu cầu reboot hay không.
+OS patches may require reboots and affect the kernel, drivers, or shared libraries. Therefore, even when scheduling only an application update, operators must know whether the package pulls in OS dependencies or triggers a reboot.
 
-## 3. So sánh nhanh
+## 3. Quick Comparison
 
-| Tiêu chí | Thay thế toàn bộ máy | Cập nhật ứng dụng tại chỗ |
+| Criterion | Full Machine Replacement | In-Place Application Update |
 |---|---|---|
-| Đơn vị thay đổi | VM/instance mới | Package/process trên VM hiện tại |
-| OS baseline | Có thể thay bằng image đã chuẩn hóa | Thường giữ nguyên |
-| Tài nguyên tạm thời | Cần chạy máy cũ và mới cùng lúc | Thường dùng máy hiện có |
-| Tính đồng nhất | Cao nếu image được build cùng pipeline | Có thể khác nhau do lịch sử từng máy |
-| Tốc độ một máy | Chậm hơn do provisioning và bootstrap | Thường nhanh hơn nếu package nhỏ |
-| Rollback | Chuyển traffic về máy cũ hoặc tạo lại image cũ | Cài lại package cũ hoặc chuyển release symlink |
-| Rủi ro drift | Giảm khi thay máy theo image chuẩn | Tăng nếu quản lý package/config không chặt |
-| Trạng thái máy | Mới, ít lịch sử tích lũy | Giữ cache, file và cấu hình cũ |
-| Phù hợp | Fleet stateless, autoscaling, image-based ops | Máy có thời gian provision dài hoặc cần giữ identity |
-| Yêu cầu | Image pipeline, capacity, bootstrap, network registration | Package management, orchestration, rollback tại host |
+| Unit of change | New VM/instance | Package/process on existing VM |
+| OS baseline | Swappable via standardized image | Usually retained |
+| Temporary resources | Requires running old and new machines concurrently | Generally uses existing machines |
+| Uniformity | High when images come from the same pipeline | Can diverge due to per-machine history |
+| Per-machine speed | Slower due to provisioning and bootstrap | Often faster for small packages |
+| Rollback | Shift traffic back to old machines or recreate from old image | Reinstall old package or switch release symlink |
+| Drift risk | Reduced by replacing from standard images | Increases without strict package/config control |
+| Machine state | Clean, minimal accumulated history | Retains old caches, files, and configs |
+| Best fit | Stateless fleets, autoscaling, image-based ops | Machines with long provision times or sticky identity |
+| Prerequisites | Image pipeline, capacity, bootstrap, network registration | Package management, orchestration, host-level rollback |
 
-Machine replacement thường ưu tiên khả năng tái tạo và chuẩn hóa. In-place update thường ưu tiên tốc độ cập nhật trên fleet đang tồn tại và tránh chi phí tạo máy mới.
+Machine replacement prioritizes reproducibility and standardization. In-place updates prioritize update speed on an existing fleet and avoiding the cost of provisioning new machines.
 
-## 4. Machine replacement: tạo máy mới từ image đã chuẩn hóa
+## 4. Machine Replacement: Launching Machines from Standardized Images
 
-### 4.1. Golden image và immutable infrastructure
+### 4.1. Golden Images and Immutable Infrastructure
 
-Golden image là image nền đã được tổ chức kiểm tra và phê duyệt. Nó có thể chứa OS, package nền, agent, runtime và ứng dụng. Một image tốt cần có:
+A golden image is a baseline image tested and approved by the organization. It can contain the OS, base packages, agents, runtimes, and application. A solid image includes:
 
-- Base image được xác định bằng version hoặc digest.
-- Danh sách package có version cố định.
+- Base image identified by version or digest.
+- Version-pinned package list.
 - Security patch baseline.
-- Không chứa credential hoặc secret dài hạn.
-- Startup service và health endpoint.
-- Logging/monitoring agent.
-- Metadata ghi build ID, source commit và image version.
-- Scan và test trước khi publish.
+- No embedded long-lived credentials or secrets.
+- Startup services and health endpoints.
+- Logging/monitoring agents.
+- Metadata recording build ID, source commit, and image version.
+- Pre-publish scans and tests.
 
-Immutable infrastructure là cách vận hành trong đó máy đã tạo không được sửa tùy tiện để trở thành một cấu hình khác. Khi cần thay đổi, build image mới và thay máy bằng instance mới. Việc sửa chữa khẩn cấp trực tiếp trên VM có thể cần thiết, nhưng phải được ghi nhận và đưa thay đổi trở lại image pipeline để tránh drift.
+Immutable infrastructure is an operating model where provisioned machines are not arbitrarily edited into different configurations. When changes are needed, build a new image and replace machines with new instances. Emergency live edits on a VM may sometimes be required, but must be logged and merged back into the image pipeline to prevent drift.
 
-### 4.2. Quy trình tạo image
+### 4.2. Image Creation Workflow
 
-Một pipeline image có thể gồm:
+An image pipeline can include:
 
 ~~~mermaid
 flowchart TD
@@ -148,148 +148,148 @@ flowchart TD
     K --> L["Drain and retire old instances"]
 ~~~
 
-Image pipeline nên build artifact có thể tái lập. Nếu cùng source và build inputs nhưng image thay đổi không giải thích được, cần xác định nguyên nhân trước khi promote.
+Image pipelines should produce reproducible artifacts. If the same source and build inputs yield unexplained image differences, investigate the cause before promoting.
 
-### 4.3. Không bake secret vào image
+### 4.3. Do Not Bake Secrets into Images
 
-Image có thể được dùng ở nhiều environment và có thời hạn lưu lâu. Không đưa private key, database password, API token hoặc credential môi trường vào image.
+Images can be reused across environments and retained for long periods. Never embed private keys, database passwords, API tokens, or environment credentials inside images.
 
-Khi instance khởi động:
+At instance startup:
 
-- Xác thực bằng instance role hoặc workload identity.
-- Lấy secret từ secret manager.
-- Nạp config theo environment.
-- Ghi lại config version/reference.
-- Không in secret vào startup log.
+- Authenticate via instance role or workload identity.
+- Fetch secrets from a secret manager.
+- Load environment-specific configuration.
+- Record config version/reference.
+- Never print secrets into startup logs.
 
-Nếu image bị chia sẻ hoặc lưu trong registry, secret bake-in làm tăng phạm vi rò rỉ và khiến việc rotation khó khăn.
+If an image is shared or stored in a registry, baked-in secrets expand blast radius and complicate rotation.
 
-### 4.4. Bootstrap phải idempotent
+### 4.4. Bootstrap Must Be Idempotent
 
-Bootstrap script có thể chạy lại khi VM khởi động hoặc khi provisioning retry. Nó cần:
+Bootstrap scripts may re-run on VM reboots or provisioning retries. They must:
 
-- Kiểm tra trạng thái trước khi tạo tài nguyên.
-- Không tạo user, file hoặc service trùng lặp.
-- Có timeout và log theo từng bước.
-- Không chạy migration destructive.
-- Không tải artifact mutable không được xác minh.
-- Phân loại lỗi retryable và non-retryable.
+- Check state before creating resources.
+- Avoid creating duplicate users, files, or services.
+- Enforce timeouts and step-by-step logging.
+- Avoid destructive migrations.
+- Avoid pulling unverified mutable artifacts.
+- Distinguish retryable from non-retryable errors.
 
-Bootstrap kéo dài hoặc phụ thuộc vào network ngoài có thể làm instance launch chậm. Các package nền ổn định nên được bake vào image; config và secret thay đổi theo môi trường nên được inject lúc boot.
+Long or external-network-dependent bootstraps slow down instance launches. Stable base packages should be baked into the image; environment-varying configs and secrets should be injected at boot.
 
-## 5. Rolling replacement trên fleet VM
+## 5. Rolling Replacement Across a VM Fleet
 
-### 5.1. Cách hoạt động
+### 5.1. How It Works
 
-Rolling replacement thay một phần instance cũ bằng instance mới trong từng batch. Fleet vẫn duy trì capacity trong lúc chuyển đổi.
+Rolling replacement swaps a subset of old instances for new ones in batches, keeping fleet capacity available throughout the transition.
 
-Ví dụ fleet có 12 VM:
+Example 12-VM fleet:
 
-1. Tạo 2 VM mới.
-2. Chờ health và backend registration.
-3. Chuyển traffic tới 2 VM mới.
-4. Drain 2 VM cũ.
-5. Terminate 2 VM cũ.
-6. Lặp lại cho batch tiếp theo.
+1. Provision 2 new VMs.
+2. Wait for health and backend registration.
+3. Route traffic to the 2 new VMs.
+4. Drain 2 old VMs.
+5. Terminate the 2 old VMs.
+6. Repeat for the next batch.
 
-Số máy thay mỗi batch phụ thuộc capacity, startup duration, mức tải và khả năng phục hồi.
+Machines replaced per batch depend on capacity, startup duration, load level, and recovery speed.
 
-### 5.2. Instance refresh và autoscaling group
+### 5.2. Instance Refresh and Autoscaling Groups
 
-Nhiều cloud provider hỗ trợ cập nhật fleet theo launch template hoặc instance configuration mới. Instance refresh có thể thay instance theo tỷ lệ, kiểm tra health và giữ giới hạn số instance unavailable.
+Many cloud providers support fleet updates via new launch templates or instance configurations. Instance refresh can replace instances proportionally, verify health, and bound unavailable instances.
 
-Các khái niệm cần cấu hình:
+Key settings:
 
 - Desired capacity.
 - Minimum healthy percentage.
-- Maximum healthy percentage hoặc surge capacity.
+- Maximum healthy percentage or surge capacity.
 - Warm-up time.
 - Health check type.
-- Skip matching hoặc chỉ thay instance cũ hơn một version.
-- Rollback policy nếu refresh fail.
-- Checkpoint và bake time giữa các batch.
+- Skip matching or replace only instances older than a version.
+- Rollback policy if refresh fails.
+- Checkpoints and bake time between batches.
 
-Tên trường và hành vi cụ thể phụ thuộc cloud provider. Cần đọc đúng contract của nền tảng đang dùng; không áp dụng một con số chung cho mọi autoscaling group.
+Exact field names and behaviors vary by cloud provider. Read your platform's contract rather than applying generic numbers across all autoscaling groups.
 
-### 5.3. Tính capacity khi thay máy
+### 5.3. Capacity Math During Machine Replacement
 
-Giả sử service cần 10 VM để phục vụ peak traffic. Khi thay thế, nếu chỉ có 10 VM và dừng 2 máy cũ trước khi tạo máy mới, capacity có thể giảm xuống 8. Nếu tải peak đã sử dụng 85% capacity, việc mất 20% fleet có thể gây quá tải.
+Suppose a service needs 10 VMs for peak traffic. If you have only 10 VMs and stop 2 old machines before launching new ones, capacity drops to 8. If peak load already consumes 85% capacity, losing 20% of the fleet causes overload.
 
-Cần tính:
+Account for:
 
-- Capacity cần thiết cho peak traffic.
-- Số VM cũ và mới cùng chạy.
-- Startup và warm-up duration.
-- Node/instance quota và subnet IP.
-- Load balancer target quota.
-- Database connection tăng khi VM mới khởi động.
+- Capacity needed for peak traffic.
+- Concurrent old and new VMs running.
+- Startup and warm-up duration.
+- Node/instance quotas and subnet IPs.
+- Load balancer target quotas.
+- Database connection spikes when new VMs boot.
 - Autoscaler reaction time.
-- Headroom cho zone/node failure.
+- Headroom for zone/node failures.
 
-### 5.4. Checkpoint và bake time
+### 5.4. Checkpoints and Bake Time
 
-Checkpoint cho phép quan sát fleet sau mỗi batch trước khi tiếp tục. Bake time là khoảng thời gian quan sát instance mới sau khi chuyển traffic.
+Checkpoints pause to observe the fleet after each batch before advancing. Bake time is the observation period after new instances take traffic.
 
-Một batch không nên được xem là thành công chỉ vì VM boot được. Cần kiểm tra:
+A batch should not be considered successful merely because the VM booted. Verify:
 
 - Instance health.
 - Application health.
-- Request success và latency.
+- Request success and latency.
 - Dependency load.
-- Business metric.
-- Log/trace có lỗi mới.
-- Instance mới có giữ ổn định sau khi nhận traffic.
+- Business metrics.
+- Absence of new errors in logs/traces.
+- Stability of new instances after receiving traffic.
 
-Nếu gate fail, dừng batch tiếp theo và chọn rollback hoặc forward fix.
+If gates fail, stop subsequent batches and decide between rollback or forward fix.
 
-## 6. Blue-Green với hai fleet máy chủ
+## 6. Blue-Green with Two Server Fleets
 
-Blue-Green trên VM duy trì hai nhóm máy độc lập:
+Blue-Green on VMs maintains two independent machine groups:
 
-- Blue: fleet đang phục vụ.
-- Green: fleet được tạo từ image mới.
+- Blue: the serving fleet.
+- Green: the fleet created from the new image.
 
-Green được tạo, bootstrap và kiểm tra trước khi nhận traffic. Sau khi health và smoke test đạt, router chuyển traffic sang Green. Blue được giữ trong rollback window.
+Green is provisioned, bootstrapped, and checked before accepting traffic. After health and smoke tests pass, the router switches traffic to Green. Blue stays available throughout the rollback window.
 
-### 6.1. Luồng triển khai
+### 6.1. Deployment Flow
 
-1. Xác nhận Blue khỏe và đủ capacity.
-2. Build/publish image Green.
-3. Tạo fleet Green song song.
-4. Nạp config và secret theo environment.
-5. Chạy warm-up và synthetic tests.
-6. Đăng ký Green với load balancer ở weight 0 hoặc phạm vi test.
-7. Chuyển một phần traffic nếu policy cho phép.
-8. Cutover traffic.
-9. Quan sát stability window.
-10. Giữ Blue cho rollback.
-11. Dọn Blue sau khi release closure gate đạt.
+1. Confirm Blue is healthy with sufficient capacity.
+2. Build/publish the Green image.
+3. Provision the Green fleet in parallel.
+4. Load environment-specific config and secrets.
+5. Run warm-up and synthetic tests.
+6. Register Green with the load balancer at weight 0 or test scope.
+7. Shift partial traffic if permitted by policy.
+8. Cut over traffic.
+9. Observe the stability window.
+10. Retain Blue for rollback.
+11. Decommission Blue after the release closure gate passes.
 
-### 6.2. Lợi ích và chi phí
+### 6.2. Benefits and Costs
 
-Lợi ích:
+Benefits:
 
-- Có thể chuyển traffic nhanh về Blue.
-- Tách biệt rõ hai image/fleet.
-- Dễ xác minh artifact và cấu hình.
-- Có thể chạy synthetic test trên Green trước cutover.
-- Giữ được môi trường cũ để điều tra.
+- Rapid traffic rollback to Blue.
+- Clean separation between two images/fleets.
+- Easy verification of artifacts and configuration.
+- Synthetic testing on Green before cutover.
+- Preserves the old environment for investigation.
 
-Chi phí:
+Costs:
 
-- Cần capacity gần gấp đôi trong giai đoạn overlap.
-- Cần quản lý hai pool và hai bộ health.
-- Database/session/cache phải tương thích khi hai version cùng tồn tại.
-- Cần đồng bộ config, secret và route policy.
-- Có thể tốn chi phí giữ Blue trong rollback window.
+- Nearly double capacity needed during overlap.
+- Managing two pools and two health sets.
+- Database/session/cache compatibility required during coexistence.
+- Synchronizing configs, secrets, and routing policies.
+- Cost of keeping Blue during the rollback window.
 
-Blue-Green phù hợp khi yêu cầu cutover nhanh và hệ thống có thể duy trì hai fleet song song.
+Blue-Green fits when fast cutover is required and the system can afford running two fleets concurrently.
 
-## 7. In-place application update: cập nhật package trên máy đang chạy
+## 7. In-Place Application Updates: Updating Packages on Running Machines
 
-### 7.1. Quản lý release directory
+### 7.1. Release Directory Management
 
-Một cách triển khai an toàn là cài mỗi phiên bản vào một thư mục riêng:
+A safe approach installs each version into a dedicated directory:
 
 ~~~text
 /opt/orders-api/
@@ -302,23 +302,23 @@ Một cách triển khai an toàn là cài mỗi phiên bản vào một thư m�
     uploads/
 ~~~
 
-Quy trình:
+Procedure:
 
-1. Tải artifact phiên bản mới.
-2. Kiểm tra chữ ký/checksum.
-3. Giải nén vào release directory mới.
-4. Nạp hoặc kiểm tra config tương thích.
-5. Chạy validation hoặc self-test.
-6. Drain host khỏi load balancer.
-7. Chuyển symlink current sang release mới bằng thao tác atomic phù hợp hệ thống file.
-8. Restart/reload service.
-9. Chờ health và smoke test.
-10. Đưa host trở lại pool.
-11. Giữ release directory cũ trong rollback window.
+1. Download the new version artifact.
+2. Verify signature/checksum.
+3. Extract into the new release directory.
+4. Load or verify compatible configuration.
+5. Run validation or self-tests.
+6. Drain the host from the load balancer.
+7. Atomically switch the `current` symlink to the new release per filesystem semantics.
+8. Restart/reload the service.
+9. Wait for health and smoke tests.
+10. Return the host to the pool.
+11. Retain the old release directory during the rollback window.
 
-Không ghi đè từng file binary đang được process sử dụng nếu có thể tránh. Cài vào directory riêng giúp nếu bước cài đặt lỗi, release đang chạy vẫn có thể tiếp tục cho tới lúc chuyển phiên bản.
+Avoid overwriting binary files actively in use by a running process whenever possible. Installing into a separate directory ensures that if installation fails, the active release remains intact until the version switch.
 
-### 7.2. Ví dụ systemd service
+### 7.2. Systemd Service Example
 
 ~~~ini
 [Unit]
@@ -339,28 +339,28 @@ EnvironmentFile=/etc/orders-api/runtime.env
 WantedBy=multi-user.target
 ~~~
 
-Service dùng symlink current để trỏ tới release active. Khi đổi phiên bản, có thể restart service để process mới dùng binary mới. Cấu hình cụ thể cần phù hợp với runtime và cách quản lý secret của tổ chức.
+The service uses the `current` symlink to point to the active release. When changing versions, restarting the service launches the new process with the updated binary. Specific configuration must align with your runtime and organizational secret management.
 
-### 7.3. Cập nhật bằng package manager
+### 7.3. Updating via Package Manager
 
-Nếu ứng dụng được đóng gói thành RPM/DEB hoặc package tương tự:
+If the application is packaged as RPM/DEB or similar:
 
-- Kiểm tra repository và signing key.
-- Pin version package.
-- Xác minh dependency và conflict.
-- Tải package trước khi drain nếu có thể.
-- Cài đặt theo batch.
-- Kiểm tra post-install script.
-- Restart service theo kế hoạch.
-- Kiểm tra package version thực tế sau update.
+- Verify repositories and signing keys.
+- Pin package versions.
+- Check dependencies and conflicts.
+- Pre-download packages before draining if possible.
+- Install in batches.
+- Inspect post-install scripts.
+- Restart services on schedule.
+- Verify the actual installed package version afterward.
 
-Package manager có thể chạy script trong lúc cài đặt. Script cần idempotent, có timeout và không phá trạng thái cũ trước khi package mới sẵn sàng.
+Package managers may execute scripts during installation. Scripts must be idempotent, have timeouts, and avoid breaking the old state before the new package is ready.
 
-### 7.4. Cập nhật qua configuration management
+### 7.4. Updating via Configuration Management
 
-Ansible, Puppet, Chef, Salt hoặc công cụ tương đương có thể điều phối update trên fleet.
+Ansible, Puppet, Chef, Salt, or equivalent tools can orchestrate fleet updates.
 
-Ví dụ Ansible rút gọn:
+Condensed Ansible example:
 
 ~~~yaml
 - name: Update orders-api package
@@ -395,519 +395,518 @@ Ví dụ Ansible rút gọn:
       changed_when: true
 ~~~
 
-Đây là ví dụ khái niệm; module package và tham số version phụ thuộc OS và repository. Trong production, drain/enable nên dùng API hoặc module chuyên biệt có idempotency, không phụ thuộc vào shell command không kiểm soát. Cần có block/rescue để tránh host bị drain vĩnh viễn nếu một bước update thất bại.
+This is a conceptual example; package modules and version parameters vary by OS and repository. In production, drain/enable should use idempotent APIs or dedicated modules rather than uncontrolled shell commands. Include block/rescue handling so hosts are not left permanently drained if an update step fails.
 
-### 7.5. Batch size và serial update
+### 7.5. Batch Size and Serial Updates
 
-Không cập nhật tất cả host cùng lúc. Dùng batch để giới hạn blast radius:
+Do not update all hosts simultaneously. Use batches to bound blast radius:
 
-- Một host cho dịch vụ critical hoặc ít replica.
-- Hai tới ba host cho fleet nhỏ, tùy capacity.
-- Tỷ lệ phần trăm cho fleet lớn.
-- Dừng giữa batch để quan sát.
-- Không bắt đầu batch mới nếu batch trước chưa qua health gate.
+- One host for critical or low-replica services.
+- Two to three hosts for small fleets, depending on capacity.
+- Percentage batches for large fleets.
+- Pause between batches to observe.
+- Never start a new batch until the previous batch passes health gates.
 
-Batch size phải dựa trên capacity còn lại, không chỉ số lượng host.
+Batch size must be based on remaining capacity, not host count alone.
 
-## 8. Health check, draining và chuyển traffic
+## 8. Health Checks, Draining, and Traffic Shifting
 
-Machine replacement và in-place update đều cần kiểm soát traffic.
+Both machine replacement and in-place updates require traffic control.
 
-### 8.1. Health nhiều tầng
+### 8.1. Layered Health Checks
 
-Cần phân biệt:
+Distinguish:
 
-- Instance health: VM/host có hoạt động và network reachability không?
-- OS health: disk, memory, CPU, filesystem và service manager có ổn không?
-- Application health: process và endpoint có thể phục vụ không?
-- Backend health: load balancer có đánh target healthy không?
-- Business health: request nghiệp vụ có thành công không?
+- Instance health: is the VM/host up and network-reachable?
+- OS health: are disk, memory, CPU, filesystems, and service manager healthy?
+- Application health: can the process and endpoints serve requests?
+- Backend health: does the load balancer mark the target healthy?
+- Business health: do business requests succeed?
 
-Một VM boot thành công không có nghĩa ứng dụng đã sẵn sàng. Một endpoint trả 200 cũng không chứng minh business flow đúng.
+A VM booting successfully does not mean the application is ready. A 200 response from an endpoint also does not prove business flows work.
 
-### 8.2. Drain trước khi cập nhật tại chỗ
+### 8.2. Draining Before In-Place Updates
 
-Với in-place update, cần drain host khỏi load balancer trước khi restart application. Quy trình nên:
+For in-place updates, drain the host from the load balancer before restarting the application. The sequence should:
 
-1. Ngừng phân phối request mới.
-2. Chờ load balancer/gateway cập nhật.
-3. Chờ request đang chạy hoàn tất.
-4. Xử lý WebSocket/gRPC/HTTP2 connection dài.
-5. Xác nhận active request count về mức an toàn.
-6. Cài package và restart.
-7. Chạy health/smoke test.
-8. Enable host trở lại.
+1. Stop routing new requests.
+2. Wait for the load balancer/gateway to propagate.
+3. Wait for in-flight requests to finish.
+4. Handle long-lived WebSocket/gRPC/HTTP2 connections.
+5. Verify active request counts drop to safe levels.
+6. Install the package and restart.
+7. Run health/smoke tests.
+8. Re-enable the host.
 
-Nếu restart trước khi drain, request đang chạy có thể bị reset hoặc trả lỗi.
+Restarting before draining can reset in-flight requests or return errors.
 
-### 8.3. Drain khi thay máy
+### 8.3. Draining During Machine Replacement
 
-Với machine replacement:
+For machine replacement:
 
-- Đăng ký instance mới.
-- Chờ target healthy.
-- Chuyển traffic dần sang instance mới.
-- Deregister instance cũ.
-- Chờ deregistration delay và connection draining.
-- Terminate máy cũ.
+- Register new instances.
+- Wait for target health.
+- Shift traffic gradually to new instances.
+- Deregister old instances.
+- Wait for deregistration delay and connection draining.
+- Terminate old machines.
 
-Nếu load balancer có slow start, có thể tăng traffic tới instance mới dần sau khi target healthy. Slow start không thay thế startup/readiness; instance chưa đủ điều kiện vẫn phải nằm ngoài traffic pool.
+If the load balancer supports slow start, traffic to newly healthy instances can ramp gradually. Slow start does not replace startup/readiness; unready instances must stay outside the traffic pool.
 
-### 8.4. Session và local state
+### 8.4. Sessions and Local State
 
-Nếu session nằm trong memory của VM cũ, khi thay máy hoặc restart ứng dụng, user có thể bị mất session. Cần dùng shared session store, token stateless hoặc cơ chế chuyển state.
+If sessions reside in an old VM's memory, replacing the machine or restarting the app drops user sessions. Use a shared session store, stateless tokens, or state migration mechanisms.
 
-Các thành phần local khác:
+Other local components:
 
-- File upload.
-- Cache.
+- File uploads.
+- Caches.
 - Temporary data.
-- Local database.
-- Job checkpoint.
-- Queue offset.
-- Certificate/private key.
-- Machine-specific license.
+- Local databases.
+- Job checkpoints.
+- Queue offsets.
+- Certificates/private keys.
+- Machine-specific licenses.
 
-Trước khi thay máy, xác định dữ liệu nào là ephemeral và dữ liệu nào phải được persist/replicate. Không dựa vào local disk của VM nếu quy trình replacement có thể terminate instance bất kỳ lúc nào.
+Before replacing a machine, identify which data is ephemeral and which must be persisted/replicated. Never rely on a VM's local disk if the replacement workflow can terminate instances at any time.
 
-## 9. Dữ liệu và trạng thái khi thay máy hoặc update tại chỗ
+## 9. Data and State During Machine Replacement or In-Place Updates
 
-### 9.1. Stateless application
+### 9.1. Stateless Applications
 
-Machine replacement dễ nhất khi VM chỉ chứa binary, config runtime và cache có thể tạo lại. User state và business data nằm ở dịch vụ dùng chung hoặc storage bền vững.
+Machine replacement is easiest when VMs hold only binaries, runtime configs, and rebuildable caches. User state and business data live in shared services or durable storage.
 
-Khi thay VM:
+When replacing VMs:
 
-- Tạo máy mới.
-- Nạp config/secret.
-- Kết nối tới shared database/cache/broker.
-- Warm-up.
-- Chuyển traffic.
-- Xóa máy cũ.
+- Launch new machines.
+- Load configs/secrets.
+- Connect to shared databases/caches/brokers.
+- Warm up.
+- Shift traffic.
+- Terminate old machines.
 
-Nếu app giữ file hoặc session cục bộ, cần di chuyển hoặc externalize trước.
+If an app stores files or sessions locally, migrate or externalize them first.
 
-### 9.2. Stateful workload
+### 9.2. Stateful Workloads
 
-Với database, queue broker hoặc ứng dụng có local persistent state, thay máy phức tạp hơn:
+For databases, queue brokers, or apps with local persistent state, machine replacement is more complex:
 
-- Persistent volume có thể cần detach/attach.
-- Replica phải đồng bộ trước khi promote.
-- Cluster quorum cần đủ thành viên.
-- Disk format có thể không tương thích với binary cũ.
-- Host identity hoặc node ID có thể được lưu trong metadata.
-- Failover có thể làm thay đổi leader/primary.
+- Persistent volumes may need detaching/reattaching.
+- Replicas must sync before promotion.
+- Cluster quorum requires sufficient members.
+- On-disk formats may be incompatible with older binaries.
+- Host identity or node IDs may be stored in metadata.
+- Failover may shift the leader/primary.
 
-Không terminate VM stateful chỉ vì instance mới đã boot. Cần runbook riêng cho replication, backup, restore, failover và data integrity.
+Never terminate a stateful VM merely because a replacement instance booted. Maintain dedicated runbooks for replication, backup, restore, failover, and data integrity.
 
-### 9.3. In-place update trên máy có local state
+### 9.3. In-Place Updates on Machines with Local State
 
-In-place update giữ disk và identity, có thể thuận tiện khi ứng dụng cần giữ local data. Tuy vậy, update binary vẫn có thể thay schema hoặc format của file cục bộ. Nếu phiên bản mới ghi format mà phiên bản cũ không đọc được, rollback package không đủ.
+In-place updates preserve disks and identity, which can be convenient when local data must stay put. Still, updating binaries can change schemas or local file formats. If the new version writes a format unreadable by the old version, rolling back the package is insufficient.
 
-Cần:
+Ensure:
 
-- Backup hoặc snapshot trước thay đổi có rủi ro.
-- Version hóa local data format.
-- Đảm bảo binary cũ đọc được dữ liệu mới trong rollback window.
-- Có migration hoặc converter.
-- Kiểm tra consistency sau update.
+- Backups or snapshots before risky changes.
+- Versioned local data formats.
+- Old binaries can read new data during the rollback window.
+- Migrations or converters are available.
+- Post-update consistency checks run.
 
-### 9.4. Expand–migrate–contract
+### 9.4. Expand–Migrate–Contract
 
-Khi database hoặc local data schema thay đổi, dùng quy trình tương thích:
+When database or local data schemas change, follow a compatible sequence:
 
-1. Expand: thêm schema mới mà phiên bản cũ vẫn hoạt động.
-2. Deploy code có thể đọc cả format cũ và mới.
-3. Migrate/backfill dữ liệu theo batch.
-4. Chuyển read/write sang format mới.
-5. Quan sát và xác nhận không còn reader cũ.
-6. Contract trong release sau khi hết rollback window.
+1. Expand: add the new schema while the old version still operates.
+2. Deploy code capable of reading both old and new formats.
+3. Migrate/backfill data in batches.
+4. Switch reads/writes to the new format.
+5. Observe and verify no old readers remain.
+6. Contract in a later release after the rollback window ends.
 
-Không chạy migration destructive trước khi mọi instance cũ đã được thay và phương án phục hồi đã được xác minh.
+Do not run destructive migrations before all old instances are replaced and recovery procedures are verified.
 
-## 10. Rollback machine replacement
+## 10. Rolling Back Machine Replacement
 
-### 10.1. Route rollback về fleet cũ
+### 10.1. Routing Rollback to the Old Fleet
 
-Nếu fleet cũ vẫn tồn tại và healthy:
+If the old fleet still exists and is healthy:
 
-1. Dừng promotion.
-2. Xác minh old fleet đủ capacity.
-3. Chuyển traffic về old target group/pool.
-4. Xác minh request mới đi tới fleet cũ.
-5. Drain fleet mới.
-6. Giữ fleet mới để điều tra.
-7. Kiểm tra data/session compatibility.
+1. Halt promotion.
+2. Confirm the old fleet has sufficient capacity.
+3. Shift traffic back to the old target group/pool.
+4. Verify new requests arrive at the old fleet.
+5. Drain the new fleet.
+6. Retain the new fleet for investigation.
+7. Verify data/session compatibility.
 
-Đây là cách nhanh trong Blue-Green hoặc rolling replacement nếu pool cũ chưa bị terminate.
+This is the fastest rollback in Blue-Green or rolling replacement when the old pool has not been terminated.
 
-### 10.2. Tạo lại từ image cũ
+### 10.2. Recreating from the Old Image
 
-Nếu máy cũ đã bị xóa:
+If old machines were already deleted:
 
-- Xác định image version/digest cũ.
-- Khôi phục launch template hoặc instance template.
-- Tạo VM mới từ image cũ.
-- Nạp config và secret phù hợp.
-- Chờ health và warm-up.
-- Đăng ký target và chuyển traffic.
-- Xác minh business flow.
+- Identify the old image version/digest.
+- Restore the launch template or instance template.
+- Provision new VMs from the old image.
+- Load matching configs and secrets.
+- Wait for health and warm-up.
+- Register targets and shift traffic.
+- Verify business flows.
 
-Rollback theo cách này có thời gian provisioning tương tự một lần deploy mới. Cần giữ image và config revision đủ lâu.
+This rollback takes provisioning time comparable to a fresh deployment. Retain old images and config revisions long enough.
 
-### 10.3. Không rollback image khi dữ liệu không tương thích
+### 10.3. Do Not Roll Back Images When Data Is Incompatible
 
-Nếu image mới đã ghi schema hoặc state mà image cũ không đọc được, không nên tạo lại image cũ rồi đưa vào production ngay. Có thể cần roll forward, adapter hoặc data repair trước.
+If the new image wrote schemas or state unreadable by the old image, do not immediately re-provision the old image into production. Rolling forward, deploying adapters, or repairing data first may be necessary.
 
-Machine rollback chỉ khôi phục runtime. Nó không tự phục hồi database, queue, session hoặc external side effect.
+Machine rollback restores only the runtime. It does not automatically revert databases, queues, sessions, or external side effects.
 
-## 11. Rollback in-place application update
+## 11. Rolling Back In-Place Application Updates
 
-### 11.1. Package rollback
+### 11.1. Package Rollback
 
-Nếu package manager hỗ trợ giữ version cũ, có thể cài lại package version trước. Cần kiểm tra:
+If the package manager retains old versions, the previous package version can be reinstalled. Verify:
 
-- Package cũ còn trong repository/cache không?
-- Dependency của package cũ còn khả dụng không?
-- Post-install script có thể đảo ngược không?
-- Service config còn tương thích không?
-- Data format có tương thích không?
+- Is the old package still in the repository/cache?
+- Are dependencies for the old package still available?
+- Are post-install scripts reversible?
+- Is service configuration still compatible?
+- Are data formats still compatible?
 
-Không giả định package downgrade luôn an toàn. Một số package có migration script chỉ chạy theo chiều tiến.
+Never assume package downgrades are always safe. Some packages run forward-only migration scripts.
 
-### 11.2. Release directory rollback
+### 11.2. Release Directory Rollback
 
-Với layout versioned release:
+With a versioned release layout:
 
-1. Drain host.
-2. Chuyển current symlink về release directory cũ.
-3. Restart service.
-4. Chờ readiness và smoke test.
-5. Enable host.
-6. Kiểm tra log và business metric.
+1. Drain the host.
+2. Point the `current` symlink back to the old release directory.
+3. Restart the service.
+4. Wait for readiness and smoke tests.
+5. Re-enable the host.
+6. Check logs and business metrics.
 
-Đổi symlink chỉ thay binary được trỏ tới; config và data bên ngoài vẫn giữ trạng thái hiện tại. Cần xác minh code cũ tương thích với config/data hiện tại.
+Switching the symlink changes only the target binary; external configs and data retain their current state. Verify the old code is compatible with current configs/data.
 
-### 11.3. Update dở dang
+### 11.3. Interrupted Updates
 
-Nếu update thất bại giữa chừng:
+If an update fails mid-way:
 
-- Host vẫn ở trạng thái drained.
-- Package manager có thể giữ lock hoặc transaction dở.
-- Một phần file đã được thay.
-- Service có thể không start.
-- Config có thể đã được cập nhật nhưng binary chưa đổi.
+- Keep the host drained.
+- The package manager may hold locks or incomplete transactions.
+- A subset of files may have been replaced.
+- The service might fail to start.
+- Config might have updated while the binary did not.
 
-Cần có transaction log, backup file hoặc release directory tách biệt để khôi phục. Không đưa host trở lại load balancer chỉ vì package command đã kết thúc; phải kiểm tra application health.
+Use transaction logs, backup files, or isolated release directories to recover. Never return a host to the load balancer just because the package command exited; verify application health.
 
-## 12. Bảo mật, drift và quản trị fleet
+## 12. Security, Drift, and Fleet Governance
 
-### 12.1. Machine replacement giảm drift tích lũy
+### 12.1. Machine Replacement Reduces Accumulated Drift
 
-Máy chạy lâu ngày có thể có:
+Long-running machines accumulate:
 
-- Package được cài thủ công.
-- Config sửa trực tiếp.
-- File tạm không được quản lý.
-- Agent version khác nhau.
-- Certificate hoặc credential cũ.
-- Kernel/module khác baseline.
+- Manually installed packages.
+- Directly edited configs.
+- Unmanaged temporary files.
+- Divergent agent versions.
+- Stale certificates or credentials.
+- Non-baseline kernels/modules.
 
-Tạo máy từ image chuẩn giúp loại bỏ nhiều khác biệt lịch sử. Tuy nhiên, nếu image pipeline không được kiểm soát, lỗi có thể được nhân bản ra toàn fleet.
+Launching machines from standard images eliminates historical divergence. However, if the image pipeline itself lacks controls, flaws can replicate across the entire fleet.
 
-### 12.2. In-place update cần kiểm kê trạng thái host
+### 12.2. In-Place Updates Require Host State Inventory
 
-Trước khi update, inventory nên biết:
+Before updating, inventory should know:
 
-- OS version và patch level.
-- Package version hiện tại.
+- OS version and patch level.
+- Current package versions.
 - Application version.
 - Config revision.
 - Disk usage.
 - Service health.
 - Agent version.
-- Host thuộc pool/zone nào.
+- Pool/zone membership.
 
-Configuration management cần phát hiện drift và áp dụng trạng thái mong muốn nhất quán. Không nên dùng lệnh cài package thủ công rải rác trên fleet.
+Configuration management should detect drift and enforce a consistent desired state. Avoid ad-hoc manual package installs scattered across the fleet.
 
-### 12.3. Supply chain và artifact verification
+### 12.3. Supply Chain and Artifact Verification
 
-Cả hai cách đều cần:
+Both methods require:
 
-- Artifact từ registry/repository tin cậy.
-- Checksum hoặc signature verification.
-- SBOM/provenance nếu policy yêu cầu.
-- Dependency scan.
+- Artifacts from trusted registries/repositories.
+- Checksum or signature verification.
+- SBOM/provenance if required by policy.
+- Dependency scanning.
 - Image/package retention.
 - Build metadata.
-- Audit log ai promote artifact nào.
+- Audit logs of who promoted which artifact.
 
-Machine image cũng là artifact cần được ký/scan và giữ version. Package cài tại chỗ cũng phải được xác minh trước khi cài.
+Machine images are also artifacts that must be signed/scanned and versioned. In-place packages must likewise be verified before installation.
 
-### 12.4. Quyền truy cập và secret
+### 12.4. Access Control and Secrets
 
-Không đưa SSH private key dùng chung vào image. Dùng instance role, short-lived credential, workload identity hoặc hệ thống quản lý secret. Với in-place update, agent quản lý host cần quyền tối thiểu để cài package và restart service.
+Never embed shared SSH private keys inside images. Use instance roles, short-lived credentials, workload identities, or secret managers. For in-place updates, host management agents need least-privilege permissions to install packages and restart services.
 
-Lệnh update không nên chạy bằng quyền rộng hơn cần thiết. Log phải che secret và không ghi environment file nhạy cảm.
+Update commands should not run with broader privileges than needed. Logs must redact secrets and avoid printing sensitive environment files.
 
-## 13. So sánh downtime, tài nguyên và rủi ro
+## 13. Comparing Downtime, Resources, and Risk
 
 ### 13.1. Downtime
 
-Machine replacement có thể không downtime nếu có fleet overlap, load balancer và capacity đủ. Tuy nhiên, nếu chỉ có một VM hoặc Recreate toàn bộ fleet, downtime xảy ra trong thời gian tạo và warm-up máy mới.
+Machine replacement can achieve zero downtime with fleet overlap, load balancers, and sufficient capacity. However, with a single VM or full-fleet Recreate, downtime occurs during provisioning and warm-up.
 
-In-place update có thể giảm số VM cần tạo, nhưng application thường phải restart. Nếu cập nhật từng host theo batch và còn đủ capacity, service vẫn có thể hoạt động. Với một máy duy nhất, restart application vẫn tạo gián đoạn.
+In-place updates reduce the number of VMs created, though the application usually must restart. Updating hosts in batches while retaining sufficient capacity keeps the service available. On a single machine, restarting the application still causes downtime.
 
-### 13.2. Tài nguyên
+### 13.2. Resources
 
-Machine replacement cần tài nguyên overlap cho máy cũ và mới, cộng image storage, snapshot, IP và quota. Blue-Green có thể gần gấp đôi compute trong thời gian giữ hai fleet.
+Machine replacement requires overlap resources for old and new machines, plus image storage, snapshots, IPs, and quotas. Blue-Green can nearly double compute while retaining both fleets.
 
-In-place update thường dùng compute hiện có nhưng cần tài nguyên staging package, disk space, cache và thời gian bảo trì. Nếu update tất cả host đồng thời, capacity phục vụ có thể giảm mạnh.
+In-place updates typically reuse existing compute, requiring staging space for packages, disk headroom, caches, and maintenance time. Updating all hosts simultaneously slashes serving capacity.
 
-### 13.3. Rủi ro
+### 13.3. Risk
 
-Machine replacement giảm drift và giúp tái tạo môi trường, nhưng cần kiểm tra bootstrap, identity, network, disk và data migration. In-place update ít thay đổi hạ tầng hơn, nhưng có thể tạo trạng thái không đồng nhất giữa host và rollback phụ thuộc package/data compatibility.
+Machine replacement curbs drift and aids reproducibility, yet requires verifying bootstrap, identity, networking, disks, and data migration. In-place updates alter infrastructure less, yet risk host inconsistency and make rollback reliant on package/data compatibility.
 
-| Rủi ro | Machine replacement | In-place application update |
+| Risk | Full Machine Replacement | In-Place Application Update |
 |---|---|---|
-| Image/package sai | Có thể lan ra nhiều VM mới | Có thể lan qua batch host |
-| Bootstrap failure | Instance không hoàn tất startup | Ít bootstrap mới; update script có thể lỗi |
-| Config drift | Thấp hơn nếu image/config pipeline chuẩn | Cao hơn nếu host có lịch sử sửa đổi |
-| Local state loss | Cao nếu state không externalize | Thấp hơn vì giữ disk, nhưng package vẫn có thể đổi format |
-| Rollback | Route về fleet cũ hoặc tạo lại image cũ | Downgrade package hoặc chuyển release directory |
-| Capacity | Cần surge/overlap | Cần đủ capacity khi host bị drain |
-| Host inconsistency | Thấp nếu cùng image | Có thể cao nếu update không đồng đều |
+| Bad image/package | Can spread to many new VMs | Can spread across a batch of hosts |
+| Bootstrap failure | Instance fails to finish startup | Minimal new bootstrap; update script may fail |
+| Config drift | Lower with standardized image/config pipelines | Higher if hosts have edit histories |
+| Local state loss | High unless state is externalized | Lower since disks remain, though packages can change formats |
+| Rollback | Route to old fleet or recreate from old image | Downgrade package or switch release directory |
+| Capacity | Requires surge/overlap | Requires enough capacity while hosts drain |
+| Host inconsistency | Low when sharing the same image | Can be high if updates are uneven |
 
-## 14. Chọn phương pháp theo bối cảnh
+## 14. Choosing a Method Based on Context
 
-### 14.1. Ưu tiên machine replacement khi
+### 14.1. Prefer Machine Replacement When
 
-- Ứng dụng stateless hoặc state đã được externalize.
-- VM có thể được tạo lại nhanh.
-- Autoscaling group/instance template được quản lý bằng code.
-- Cần OS baseline và package đồng nhất.
-- Fleet lớn, có thể thay theo batch.
-- Muốn giảm drift và tránh sửa máy thủ công.
-- Có đủ capacity để chạy overlap.
+- The application is stateless or state is externalized.
+- VMs can be recreated quickly.
+- Autoscaling groups/instance templates are managed as code.
+- Uniform OS baselines and packages are required.
+- The fleet is large and replaceable in batches.
+- Reducing drift and manual host edits is a priority.
+- Capacity exists to run overlap.
 
-### 14.2. Ưu tiên in-place update khi
+### 14.2. Prefer In-Place Updates When
 
-- Host có identity hoặc thiết bị gắn kèm khó thay.
-- Provisioning VM mất nhiều thời gian.
-- Package update nhỏ và tương thích.
-- Có local state cần giữ lại.
-- Hệ thống không có đủ quota cho fleet overlap.
-- Công cụ quản lý cấu hình và rollback tại host đã trưởng thành.
-- Có thể drain từng host mà vẫn giữ capacity.
+- Hosts have sticky identities or attached hardware hard to swap.
+- VM provisioning takes too long.
+- Package updates are small and compatible.
+- Local state must be preserved in place.
+- Quotas cannot support fleet overlap.
+- Host-level configuration management and rollback tooling are mature.
+- Individual hosts can drain without starving capacity.
 
-### 14.3. Cân nhắc phương án lai
+### 14.3. Considering Hybrid Approaches
 
-Có thể dùng machine replacement cho OS/runtime nền và in-place update cho cấu hình hoặc package ít rủi ro trong cửa sổ vận hành ngắn. Tuy nhiên, nếu cập nhật package thường xuyên làm máy lệch khỏi golden image, cần cân nhắc rebuild image định kỳ để đưa fleet về baseline.
+Use machine replacement for base OS/runtimes and in-place updates for low-risk configs or packages within short maintenance windows. However, if frequent package updates cause hosts to drift from the golden image, rebuild images periodically to return the fleet to baseline.
 
-Một mô hình phổ biến:
+A common pattern:
 
-- Build image mới hàng tuần hoặc khi có security patch quan trọng.
-- Deploy application artifact mới theo release cadence.
-- Với thay đổi nhỏ, dùng in-place package update theo batch.
-- Theo chu kỳ, thay toàn bộ fleet bằng image đã chuẩn hóa.
-- Dùng drift detection để phát hiện máy lệch baseline.
+- Build new images weekly or for critical security patches.
+- Deploy new application artifacts at release cadence.
+- Use batched in-place package updates for minor changes.
+- Periodically replace the entire fleet with standardized images.
+- Use drift detection to catch machines diverging from baseline.
 
-Mô hình lai cần xác định rõ source of truth cho OS, package, config và application. Nếu không, image pipeline và configuration management có thể liên tục ghi đè lẫn nhau.
+Hybrid models require clear sources of truth for OS, packages, configs, and applications. Otherwise, image pipelines and configuration management can overwrite one another.
 
-## 15. Runbook thay thế máy an toàn
+## 15. Safe Machine Replacement Runbook
 
-Trước khi bắt đầu:
+Before starting:
 
-- Xác định release ID, image version và fleet đích.
-- Kiểm tra capacity, quota, subnet IP và load balancer limits.
-- Xác minh image scan, signature và startup script.
-- Kiểm tra config/secret references.
-- Kiểm tra schema, session và local state compatibility.
-- Xác nhận old fleet còn đủ capacity để rollback.
-- Chuẩn bị dashboard, alert và rollback owner.
+- Identify release ID, image version, and target fleet.
+- Check capacity, quotas, subnet IPs, and load balancer limits.
+- Verify image scans, signatures, and startup scripts.
+- Verify config/secret references.
+- Verify schema, session, and local state compatibility.
+- Confirm the old fleet retains capacity for rollback.
+- Prepare dashboards, alerts, and rollback owner.
 
-Trong khi thay:
+During replacement:
 
-1. Tạo một batch instance mới.
-2. Chờ OS và application health.
-3. Chạy synthetic test.
-4. Đăng ký target và chờ healthy.
-5. Chuyển traffic theo weight hoặc batch.
-6. Quan sát error rate, latency, CPU, memory và dependency.
-7. Drain instance cũ.
-8. Chỉ terminate old instance sau khi drain hoàn tất.
-9. Lặp lại.
+1. Provision a batch of new instances.
+2. Wait for OS and application health.
+3. Run synthetic tests.
+4. Register targets and wait for healthy.
+5. Shift traffic by weight or batch.
+6. Monitor error rates, latency, CPU, memory, and dependencies.
+7. Drain old instances.
+8. Terminate old instances only after draining completes.
+9. Repeat.
 
-Khi fail:
+On failure:
 
-- Pause instance refresh hoặc batch tiếp theo.
-- Đưa traffic về old fleet nếu tương thích.
-- Giữ instance mới để thu thập bằng chứng.
-- Kiểm tra bootstrap, image và config.
-- Không xóa old fleet cho tới khi rollback window đóng.
+- Pause instance refresh or subsequent batches.
+- Route traffic back to the old fleet if compatible.
+- Retain new instances to collect evidence.
+- Inspect bootstrap, image, and configuration.
+- Do not delete the old fleet until the rollback window closes.
 
-## 16. Runbook cập nhật ứng dụng tại chỗ an toàn
+## 16. Safe In-Place Application Update Runbook
 
-Trước khi bắt đầu:
+Before starting:
 
-- Xác định package version và checksum/signature.
-- Kiểm tra OS/package dependency.
-- Xác minh rollback package hoặc release directory còn tồn tại.
-- Kiểm tra disk space.
-- Kiểm tra service health và host capacity.
-- Kiểm tra data/config compatibility.
-- Xác định batch và concurrency limit.
+- Identify package version and checksum/signature.
+- Check OS/package dependencies.
+- Verify rollback package or release directory exists.
+- Check disk space.
+- Check service health and host capacity.
+- Verify data/config compatibility.
+- Define batch and concurrency limits.
 
-Với từng host:
+For each host:
 
-1. Drain host khỏi load balancer.
-2. Chờ request/connection đang chạy.
-3. Tải package và verify artifact.
-4. Cài vào release directory mới hoặc package transaction có kiểm soát.
-5. Cập nhật config tương thích.
-6. Restart/reload service.
-7. Chờ readiness và chạy smoke test.
-8. Xác minh package/application version.
-9. Enable host trở lại.
-10. Theo dõi metric trước khi chuyển batch tiếp theo.
+1. Drain the host from the load balancer.
+2. Wait for in-flight requests/connections.
+3. Download the package and verify the artifact.
+4. Install into a new release directory or controlled package transaction.
+5. Apply compatible configuration updates.
+6. Restart/reload the service.
+7. Wait for readiness and run smoke tests.
+8. Verify package/application version.
+9. Re-enable the host.
+10. Observe metrics before advancing to the next batch.
 
-Khi fail:
+On failure:
 
-- Giữ host ở trạng thái drained.
-- Thu thập log package manager và application.
-- Chuyển về release directory/package version cũ nếu data compatibility cho phép.
-- Restart và xác minh health.
-- Nếu không thể phục hồi, thay host bằng image chuẩn hoặc cô lập host để điều tra.
+- Keep the host drained.
+- Collect package manager and application logs.
+- Switch back to the old release directory/package version if data compatibility permits.
+- Restart and verify health.
+- If recovery fails, replace the host from a standard image or isolate it for investigation.
 
-## 17. Bài thực hành: so sánh thay VM và cập nhật tại chỗ
+## 17. Lab Exercise: Comparing VM Replacement and In-Place Updates
 
-### Mục tiêu
+### Objective
 
-Triển khai một fleet orders-api gồm 6 VM theo hai cách: thay thế VM từ image mới và cập nhật application package trên VM hiện tại. Người học phải đo thời gian, capacity, downtime, tính đồng nhất và khả năng rollback.
+Deploy a 6-VM `orders-api` fleet using both methods: replacing VMs from a new image and updating application packages on existing VMs. Learners must measure duration, capacity, downtime, uniformity, and rollback capability.
 
-### Chuẩn bị
+### Preparation
 
-- Môi trường VM/cloud thử nghiệm hoặc local VM lab.
-- 6 instance chạy orders-api V1.
-- Load balancer hoặc reverse proxy.
-- Image V1 và image V2.
-- Package V1 và package V2.
+- Test VM/cloud environment or local VM lab.
+- 6 instances running `orders-api` V1.
+- Load balancer or reverse proxy.
+- Image V1 and Image V2.
+- Package V1 and Package V2.
 - Configuration management tool.
-- Health endpoint và synthetic request.
-- Dashboard hoặc log theo host/version.
-- Một database dùng chung với schema tương thích hai phiên bản.
+- Health endpoint and synthetic requests.
+- Dashboards or logs per host/version.
+- A shared database with a schema compatible with both versions.
 
-### Kịch bản A — Machine replacement
+### Scenario A — Machine Replacement
 
-1. Tạo image V2 chứa OS baseline, runtime và application V2.
-2. Scan và kiểm tra image.
-3. Tạo 2 VM mới từ image V2.
-4. Nạp config/secret và chờ startup.
-5. Chạy health và synthetic test.
-6. Đưa VM mới vào load balancer.
-7. Chuyển traffic từ 2 VM V1 sang 2 VM V2.
-8. Drain và terminate 2 VM V1.
-9. Lặp theo batch cho tới khi fleet chạy V2.
-10. Ghi tổng thời gian, peak capacity và lỗi phát sinh.
+1. Build Image V2 containing OS baseline, runtime, and application V2.
+2. Scan and test the image.
+3. Provision 2 new VMs from Image V2.
+4. Load configs/secrets and wait for startup.
+5. Run health and synthetic tests.
+6. Register new VMs in the load balancer.
+7. Shift traffic from 2 V1 VMs to the 2 V2 VMs.
+8. Drain and terminate the 2 V1 VMs.
+9. Repeat in batches until the fleet runs V2.
+10. Record total duration, peak capacity, and any errors.
 
-### Kịch bản B — In-place application update
+### Scenario B — In-Place Application Update
 
-1. Giữ nguyên 6 VM V1.
-2. Chuẩn bị package V2 và checksum.
-3. Chọn batch 2 host.
-4. Drain từng batch khỏi load balancer.
-5. Cài package V2 và restart application.
-6. Chờ health và smoke test.
-7. Enable host trở lại.
-8. Quan sát metric trước batch tiếp theo.
-9. Lặp cho tới khi toàn fleet chạy V2.
-10. Ghi thời gian cập nhật, số host lỗi và trạng thái package.
+1. Retain the 6 V1 VMs.
+2. Prepare Package V2 and checksum.
+3. Select a batch of 2 hosts.
+4. Drain each batch from the load balancer.
+5. Install Package V2 and restart the application.
+6. Wait for health and smoke tests.
+7. Re-enable the hosts.
+8. Observe metrics before the next batch.
+9. Repeat until the entire fleet runs V2.
+10. Record update duration, failed hosts, and package states.
 
-### Kịch bản C — Rollback
+### Scenario C — Rollback
 
-Với machine replacement:
+For machine replacement:
 
-1. Giữ old fleet hoặc old image trong rollback window.
-2. Mô phỏng error rate tăng trên V2.
-3. Chuyển traffic về V1 nếu old fleet còn healthy.
-4. Nếu old fleet đã xóa, tạo lại từ image V1.
-5. Xác minh data/session compatibility.
+1. Retain the old fleet or old image during the rollback window.
+2. Simulate rising error rates on V2.
+3. Shift traffic back to V1 if the old fleet remains healthy.
+4. If the old fleet was deleted, recreate from Image V1.
+5. Verify data/session compatibility.
 
-Với in-place update:
+For in-place update:
 
-1. Mô phỏng package V2 làm service không Ready.
-2. Giữ host ở trạng thái drained.
-3. Chuyển symlink hoặc cài lại package V1.
-4. Restart và xác minh health.
-5. Nếu package downgrade không an toàn, cô lập host và thay bằng VM từ image V1.
+1. Simulate Package V2 failing Readiness.
+2. Keep hosts drained.
+3. Switch symlink or reinstall Package V1.
+4. Restart and verify health.
+5. If package downgrade is unsafe, isolate hosts and replace them with VMs from Image V1.
 
-### Bảng ghi kết quả
+### Results Table
 
-| Chỉ số | Machine replacement | In-place update |
+| Metric | Machine Replacement | In-Place Update |
 |---|---|---|
-| Thời gian chuẩn bị |  |  |
-| Thời gian mỗi batch |  |  |
-| Tổng thời gian rollout |  |  |
+| Preparation time |  |  |
+| Time per batch |  |  |
+| Total rollout duration |  |  |
 | Peak compute capacity |  |  |
-| Số host/instance lỗi |  |  |
-| Request lỗi trong rollout |  |  |
-| Thời gian rollback |  |  |
-| Host drift sau rollout |  |  |
-| Local state/session ảnh hưởng |  |  |
+| Failed hosts/instances |  |  |
+| Failed requests during rollout |  |  |
+| Rollback duration |  |  |
+| Post-rollout host drift |  |  |
+| Local state/session impact |  |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao machine replacement dễ chuẩn hóa fleet hơn?
-- Khi nào in-place update có lợi thế về thời gian hoặc tài nguyên?
-- Nếu VM mới boot thành công nhưng application chưa Ready, có được đưa vào load balancer không?
-- Vì sao cần giữ old fleet trong rollback window?
-- In-place update thất bại giữa package transaction thì host nên ở trạng thái nào?
-- Local disk, session và job checkpoint cần được xử lý ra sao khi thay VM?
-- Vì sao rollback image cũ không đảm bảo database đã quay về?
-- Khi nào nên dùng rolling replacement thay vì blue-green?
-- Làm thế nào phát hiện host drift giữa các batch?
-- Có thể kết hợp image rebuild định kỳ với in-place update như thế nào?
+- Why does machine replacement standardize a fleet more easily?
+- When does in-place update have advantages in time or resources?
+- If a new VM boots successfully but the application is not Ready, may it enter the load balancer?
+- Why retain the old fleet during the rollback window?
+- If an in-place update fails mid-package transaction, what state should the host stay in?
+- How should local disks, sessions, and job checkpoints be handled when replacing VMs?
+- Why does rolling back an old image not guarantee the database reverted?
+- When should rolling replacement be preferred over blue-green?
+- How can host drift be detected between batches?
+- How can periodic image rebuilds be combined with in-place updates?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Giải thích đúng đơn vị thay đổi của hai phương pháp.
-- Có image hoặc package được xác minh trước khi deploy.
-- Có batch strategy và capacity plan.
-- Health check và load balancer draining được thực hiện đúng.
-- Có đo downtime/request error và rollout duration.
-- Xử lý local state/session và database compatibility.
-- Có rollback cho cả hai phương pháp.
-- Có evidence cho image/package version trên từng host.
-- Có báo cáo so sánh và khuyến nghị dựa trên dữ liệu lab.
+- Accurately explain the unit of change for both methods.
+- Verify images or packages before deployment.
+- Establish a batch strategy and capacity plan.
+- Properly execute health checks and load balancer draining.
+- Measure downtime/request errors and rollout duration.
+- Handle local state/sessions and database compatibility.
+- Demonstrate rollback for both methods.
+- Provide evidence of image/package versions on every host.
+- Produce a comparison report and recommendation backed by lab data.
 
-## 18. Checklist lựa chọn và vận hành
+## 18. Selection and Operations Checklist
 
-- [ ] Xác định rõ thay đổi là application package, OS patch hay toàn bộ VM.
-- [ ] Biết source of truth cho image, package, config và secret.
-- [ ] Machine image có version/digest và metadata.
-- [ ] Image không chứa secret.
-- [ ] Bootstrap script idempotent và có timeout.
-- [ ] Artifact package được ký hoặc checksum verify.
-- [ ] Có inventory version và config trên từng host.
-- [ ] Batch size dựa trên capacity còn lại.
-- [ ] Có surge/quota/IP/load balancer capacity khi thay VM.
-- [ ] Có load balancer drain trước khi restart application.
-- [ ] Target mới healthy trước khi chuyển traffic.
-- [ ] Có slow start/weight control nếu cần.
-- [ ] Local state được externalize hoặc có kế hoạch migration.
-- [ ] Database/event/session tương thích trong rollback window.
-- [ ] Old image/package được giữ theo retention policy.
-- [ ] Có rollback route, instance và package/config phù hợp.
-- [ ] Có health, smoke và business verification.
-- [ ] Có drift detection và audit cho thay đổi khẩn cấp.
-- [ ] Có runbook dừng rollout khi gate fail.
-- [ ] Có tiêu chí đóng rollback window và dọn tài nguyên cũ.
+- [ ] Clearly distinguish whether the change is an application package, OS patch, or full VM.
+- [ ] Identify sources of truth for images, packages, configs, and secrets.
+- [ ] Machine images have versions/digests and metadata.
+- [ ] Images contain no secrets.
+- [ ] Bootstrap scripts are idempotent and bounded by timeouts.
+- [ ] Application packages are signed or checksum-verified.
+- [ ] Version and config inventory exists for every host.
+- [ ] Batch sizes reflect remaining capacity.
+- [ ] Surge/quota/IP/load balancer capacity exists for VM replacement.
+- [ ] Load balancer drain runs before restarting the application.
+- [ ] New targets are healthy before shifting traffic.
+- [ ] Slow start/weight controls are configured if needed.
+- [ ] Local state is externalized or covered by a migration plan.
+- [ ] Databases/events/sessions remain compatible during the rollback window.
+- [ ] Old images/packages are retained per retention policy.
+- [ ] Appropriate rollback routes, instances, and packages/configs are ready.
+- [ ] Health, smoke, and business verifications are in place.
+- [ ] Drift detection and emergency change auditing exist.
+- [ ] Runbook exists to halt rollout when gates fail.
+- [ ] Criteria exist to close the rollback window and clean up old resources.
 
-## 19. Tự đánh giá
+## 19. Self-Assessment
 
-Người học hoàn thành bài khi có thể chọn đúng phương pháp dựa trên trạng thái ứng dụng, tính chất VM, local data, capacity và yêu cầu phục hồi. Người học cần mô tả được từng bước từ chuẩn bị artifact, cập nhật máy, chuyển traffic, kiểm tra health tới rollback.
+Learners complete this lesson when they can choose the right approach based on application state, VM characteristics, local data, capacity, and recovery requirements. Learners must be able to describe every step from artifact preparation, machine updates, traffic shifting, and health checks to rollback.
 
-**Sai lầm cần tránh:** gọi mọi thay đổi trên VM là in-place application update; bake secret vào image; terminate old fleet trước khi new fleet healthy; cập nhật toàn bộ host đồng thời; restart ứng dụng trước khi drain; giả định rollback package sẽ đảo data migration; và để machine image cùng configuration management quản lý cùng một thành phần mà không có source of truth rõ.
+**Mistakes to avoid:** calling every VM change an in-place application update; baking secrets into images; terminating the old fleet before the new fleet is healthy; updating all hosts at once; restarting the application before draining; assuming package rollback reverses data migrations; and letting machine images and configuration management manage the same component without a clear source of truth.
 
-Kết quả cuối cùng là khả năng phân biệt và vận hành hai cách triển khai: thay máy từ image đã chuẩn hóa để giảm drift và tăng khả năng tái tạo; hoặc cập nhật package trên máy hiện hữu để tận dụng fleet đang chạy. Cả hai đều cần artifact đáng tin cậy, batch có kiểm soát, health gate, quản lý state và một phương án phục hồi đã được diễn tập.
-
+The ultimate outcome is the ability to distinguish and operate both deployment models: replacing machines from standardized images to curb drift and boost reproducibility, or updating packages on existing machines to leverage a running fleet. Both demand reliable artifacts, controlled batching, health gates, state management, and a rehearsed recovery plan.

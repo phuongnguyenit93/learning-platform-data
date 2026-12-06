@@ -1,28 +1,28 @@
-# Partition reassignment, throttle và theo dõi tiến độ
+# Partition Reassignment, Throttling, and Progress Tracking
 
-Partition reassignment là quá trình thay đổi broker lưu các replica của topic-partition. Quản trị viên thường dùng nó khi thêm broker mới, loại broker cũ, cân bằng dung lượng, chuyển replica giữa rack hoặc thay đổi replication factor. Kafka phải sao chép dữ liệu sang replica đích, đưa replica mới bắt kịp leader rồi mới hoàn tất việc loại replica cũ. Trong lúc đó, replication traffic có thể cạnh tranh network, disk I/O và CPU với produce/fetch traffic của ứng dụng.
+Partition reassignment is the process of changing which brokers store the replicas of a topic-partition. Administrators commonly use it when adding new brokers, removing old brokers, balancing disk usage, moving replicas across racks, or changing replication factors. Kafka must copy data to destination replicas, let new replicas catch up with the leader, and only then finalize removal of old replicas. Meanwhile, replication traffic can compete for network, disk I/O, and CPU with application produce/fetch traffic.
 
-Vì vậy, một lần reassignment cần có kế hoạch, giới hạn tốc độ sao chép phù hợp và theo dõi tiến độ theo từng partition. Bài viết trình bày cách tạo/review reassignment plan, thực thi bằng Kafka CLI, điều chỉnh throttle, giám sát ISR/replica lag, xử lý reassignment chậm hoặc thất bại và xác minh cluster sau khi hoàn tất.
+Therefore, a reassignment requires planning, appropriate replication rate limits, and per-partition progress tracking. This article covers creating and reviewing a reassignment plan, executing it with the Kafka CLI, adjusting throttles, monitoring ISR/replica lag, handling slow or failed reassignments, and verifying the cluster afterward.
 
-## 1. Partition reassignment giải quyết vấn đề gì?
+## 1. What Problems Does Partition Reassignment Solve?
 
-Mỗi topic-partition có một tập replica được gán vào các broker. Reassignment thay đổi tập broker giữ replica của partition đó.
+Each topic-partition has a set of replicas assigned to brokers. Reassignment changes the set of brokers holding replicas for that partition.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- **Thêm broker:** phân phối một phần replica từ các broker cũ sang broker mới để tăng dung lượng và giảm tải.
-- **Loại broker:** di chuyển replica ra khỏi broker cần bảo trì, thay thế hoặc ngừng hoạt động.
-- **Cân bằng disk:** chuyển replica khỏi broker có disk gần đầy sang broker còn dung lượng.
-- **Cân bằng leader/traffic:** điều chỉnh replica assignment để phân phối leader và network load tốt hơn.
-- **Thay đổi replication factor:** thêm hoặc bớt replica để thay đổi durability/storage footprint.
-- **Rack awareness:** bố trí replica trên các rack/failure domain khác nhau để giảm rủi ro mất nhiều bản sao cùng lúc.
-- **Di chuyển log directory:** chuyển replica giữa các ổ đĩa trên cùng broker; đây là intra-broker replica movement, khác với di chuyển replica giữa broker.
+- **Adding brokers:** distribute a portion of replicas from existing brokers to new brokers to increase capacity and reduce load.
+- **Removing brokers:** move replicas off a broker slated for maintenance, replacement, or decommissioning.
+- **Disk balancing:** move replicas off a broker with a nearly full disk to brokers with free space.
+- **Leader/traffic balancing:** adjust replica assignments to better distribute leadership and network load.
+- **Changing replication factor:** add or remove replicas to alter durability/storage footprint.
+- **Rack awareness:** place replicas across distinct racks/failure domains to reduce the risk of losing multiple copies simultaneously.
+- **Moving log directories:** move replicas between disks on the same broker; this is intra-broker replica movement, distinct from moving replicas between brokers.
 
-Reassignment không làm tăng số partition của topic. Nó thay đổi nơi lưu replica và có thể thay đổi replication factor nếu danh sách replica đích có số broker khác danh sách hiện tại.
+Reassignment does not increase a topic's partition count. It changes where replicas are stored and can change the replication factor if the target replica list has a different number of brokers than the current list.
 
-## 2. Reassignment diễn ra như thế nào?
+## 2. How Does Reassignment Work?
 
-Giả sử partition có replica trên broker 1, 2 và 3. Cần chuyển replica từ broker 3 sang broker 4.
+Suppose a partition has replicas on brokers 1, 2, and 3, and we need to move the replica from broker 3 to broker 4.
 
 ```mermaid
 flowchart TD
@@ -36,33 +36,33 @@ flowchart TD
     G --> H[Verify final assignment and ISR]
 ```
 
-Ở mức khái niệm:
+Conceptually:
 
-1. Controller nhận reassignment plan và cập nhật trạng thái partition assignment.
-2. Broker đích tạo replica và bắt đầu fetch dữ liệu từ leader hoặc replica nguồn phù hợp.
-3. Replica đích sao chép log, tiếp tục bắt kịp các record mới phát sinh.
-4. Khi replica đích đủ đồng bộ, nó có thể tham gia ISR.
-5. Kafka hoàn tất thay đổi assignment và loại replica cũ không còn nằm trong danh sách đích.
-6. Quản trị viên xác minh assignment, ISR, leader và trạng thái reassignment.
+1. The controller receives the reassignment plan and updates the partition assignment state.
+2. The destination broker creates the replica and starts fetching data from the leader or an eligible source replica.
+3. The destination replica copies the log and continues catching up with newly produced records.
+4. Once sufficiently synchronized, the destination replica can join the ISR.
+5. Kafka finalizes the assignment change and removes old replicas no longer in the target list.
+6. The administrator verifies the assignment, ISR, leader, and reassignment status.
 
-Trong thời gian di chuyển, một partition có thể tạo thêm replication traffic đáng kể. Reassignment không phải thao tác copy file tức thời; nó cần thời gian tỷ lệ với dữ liệu phải sao chép, throughput replication và tải broker.
+During movement, a partition can generate significant extra replication traffic. Reassignment is not an instant file copy; it takes time proportional to the data to be copied, replication throughput, and broker load.
 
-## 3. Phân biệt inter-broker và intra-broker reassignment
+## 3. Distinguishing Inter-Broker and Intra-Broker Reassignment
 
-| Loại | Di chuyển từ đâu tới đâu | Ví dụ | Throttle liên quan |
+| Type | Moves from where to where | Example | Relevant throttle |
 |---|---|---|---|
-| Inter-broker reassignment | Replica từ broker này sang broker khác | Broker 3 sang broker 4 | `--throttle` |
-| Intra-broker log-dir reassignment | Replica trên cùng broker nhưng sang log directory khác | `/data1` sang `/data2` trên broker 2 | `--replica-alter-log-dirs-throttle` |
+| Inter-broker reassignment | Replica from one broker to another | Broker 3 to broker 4 | `--throttle` |
+| Intra-broker log-dir reassignment | Replica on the same broker to a different log directory | `/data1` to `/data2` on broker 2 | `--replica-alter-log-dirs-throttle` |
 
-Inter-broker reassignment tạo network traffic giữa broker và thường ảnh hưởng cả network lẫn disk trên nguồn/đích. Intra-broker movement chủ yếu tạo disk read/write trên cùng máy; nó vẫn có thể ảnh hưởng latency của partition đang phục vụ client.
+Inter-broker reassignment creates network traffic between brokers and usually impacts both network and disk on source and destination. Intra-broker movement mainly creates disk reads/writes on the same machine; it can still impact latency for partitions serving clients.
 
-Không dùng nhầm hai throttle. Nếu di chuyển replica giữa broker, cần xem replication throttle. Nếu chỉ chuyển replica giữa các ổ đĩa trên cùng broker, cần xem log-dir throttle và khả năng IOPS của thiết bị.
+Do not confuse the two throttles. When moving replicas between brokers, check the replication throttle. When moving replicas only between disks on the same broker, check the log-dir throttle and device IOPS capacity.
 
-## 4. Chuẩn bị trước khi tạo kế hoạch
+## 4. Preparing Before Creating a Plan
 
-Trước khi chạy reassignment, thu thập thông tin cluster và xác định phạm vi thay đổi.
+Before running a reassignment, gather cluster state and define the scope of changes.
 
-### Kiểm tra broker và partition hiện tại
+### Inspecting current brokers and partitions
 
 ```bash
 kafka-broker-api-versions.sh --bootstrap-server kafka-1:9092
@@ -71,39 +71,39 @@ kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --describe --topic orders.events
 ```
 
-Kiểm tra:
+Check:
 
-- Broker ID đang hoạt động và broker nào sẽ được thêm/loại.
-- Leader, replicas và ISR của từng partition.
-- Partition nào đã under-replicated hoặc offline.
-- Broker nào có disk/network/CPU cao.
-- Replication factor và `min.insync.replicas` của topic.
-- Rack/failure-domain của từng broker nếu cluster có rack awareness.
-- Dung lượng disk còn trống sau khi tính cả retention và growth.
+- Active broker IDs and which brokers will be added or removed.
+- Leader, replicas, and ISR of each partition.
+- Any partitions already under-replicated or offline.
+- Any brokers with high disk/network/CPU utilization.
+- Topic replication factor and `min.insync.replicas`.
+- Rack/failure-domain of each broker if the cluster uses rack awareness.
+- Available disk space after accounting for retention and growth.
 
-Không bắt đầu một đợt di chuyển lớn khi cluster đang có offline partition, ISR liên tục shrink hoặc broker nguồn/đích đã bão hòa. Hãy ổn định cluster trước, trừ trường hợp reassignment chính là biện pháp khẩn cấp để loại broker sắp hỏng và đã có runbook phục hồi.
+Do not start a large move while the cluster has offline partitions, continuous ISR shrinks, or saturated source/destination brokers. Stabilize the cluster first, unless reassignment itself is an emergency measure to evacuate a failing broker under an approved recovery runbook.
 
-### Ước lượng dung lượng và thời gian
+### Estimating size and duration
 
-Nếu phải sao chép tổng cộng `D` byte và replication throughput thực tế duy trì được là `R` byte/s, thời gian lý tưởng tối thiểu:
+If a total of `D` bytes must be copied and sustainable replication throughput is `R` bytes/s, the ideal minimum time is:
 
 \[
 T_{min} = \frac{D}{R}
 \]
 
-Ví dụ cần chuyển 600 GiB với throughput replication 30 MiB/s:
+For example, moving 600 GiB at 30 MiB/s replication throughput:
 
 \[
 T_{min} \approx \frac{600 \times 1024}{30}
-             = 20{,}480\text{ giây}
-             \approx 5.7\text{ giờ}
+             = 20{,}480\text{ seconds}
+             \approx 5.7\text{ hours}
 \]
 
-Thời gian thực tế thường dài hơn do replica vẫn phải theo kịp dữ liệu mới, throttle dùng chung, nhiều partition tranh chấp I/O, broker load và network overhead. Dùng phép tính này để lập maintenance window sơ bộ, không coi là ETA cam kết.
+Actual duration is usually longer because replicas must also keep up with new data, throttles are shared, multiple partitions contend for I/O, and broker load and network overhead apply. Use this calculation for rough maintenance window sizing, not as a guaranteed ETA.
 
-## 5. Tạo danh sách topic cần di chuyển
+## 5. Creating the List of Topics to Move
 
-Kafka CLI dùng file JSON để chỉ định topic nằm trong phạm vi reassignment. Ví dụ `topics-to-move.json`:
+The Kafka CLI uses a JSON file to specify topics in reassignment scope. Example `topics-to-move.json`:
 
 ```json
 {
@@ -115,13 +115,13 @@ Kafka CLI dùng file JSON để chỉ định topic nằm trong phạm vi reassi
 }
 ```
 
-File này chỉ định topic cần xem xét, không phải danh sách partition đích cuối cùng. Broker list được truyền riêng trong lệnh generate.
+This file specifies which topics to consider, not the final target partition list. The broker list is passed separately in the generate command.
 
-Nên bắt đầu với một tập topic/partition có phạm vi rõ ràng. Tránh đưa toàn bộ cluster vào một lần di chuyển lớn nếu chưa đánh giá tổng byte cần sao chép và tác động tới production traffic.
+Start with a clearly scoped set of topics/partitions. Avoid placing the entire cluster into one giant move without evaluating total bytes to copy and the impact on production traffic.
 
-## 6. Generate reassignment plan
+## 6. Generating a Reassignment Plan
 
-Ví dụ cluster có broker ID 1, 2, 3, 4; muốn Kafka đề xuất assignment cho các topic trong file JSON:
+Suppose the cluster has broker IDs 1, 2, 3, 4 and you want Kafka to propose an assignment for the topics in the JSON file:
 
 ```bash
 kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
@@ -130,9 +130,9 @@ kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
   --generate
 ```
 
-Lệnh generate hiển thị assignment hiện tại và assignment đề xuất. Hãy lưu phần JSON đề xuất vào file riêng, ví dụ `reassignment.json`, sau khi review. Không gửi thẳng output văn bản chứa cả hai phần vào `--execute`; file execute phải là JSON reassignment hợp lệ.
+The generate command prints both the current assignment and the proposed assignment. Save the proposed JSON section into a separate file, such as `reassignment.json`, after reviewing it. Do not pass the raw text output containing both sections directly into `--execute`; the execute file must be valid reassignment JSON.
 
-Ví dụ cấu trúc reassignment JSON:
+Example reassignment JSON structure:
 
 ```json
 {
@@ -152,25 +152,25 @@ Ví dụ cấu trúc reassignment JSON:
 }
 ```
 
-Mảng `replicas` là danh sách broker đích. Thứ tự broker trong danh sách có ý nghĩa: replica đầu tiên là preferred replica cho partition. Kiểm tra broker ID tồn tại, replication factor mong muốn và rack distribution trước khi execute.
+The `replicas` array is the list of target brokers. Broker order in the list is significant: the first replica is the preferred replica for the partition. Check that broker IDs exist, replication factor matches expectations, and rack distribution is sound before executing.
 
-### Không mặc định assignment generate đã tối ưu
+### Do not assume generated assignments are optimal
 
-Generated plan là điểm bắt đầu. Trước khi thực thi, cần review:
+A generated plan is a starting point. Before executing, review:
 
-- Số replica mỗi broker sau di chuyển.
-- Tổng dung lượng replica dự kiến trên từng broker.
-- Số partition leader dự kiến trên từng broker.
-- Replica của cùng partition có nằm trên các broker/rack độc lập không.
-- Broker mới có đủ disk/network headroom không.
-- Có tập trung quá nhiều partition nóng lên cùng broker không.
-- Danh sách replica có thay đổi replication factor ngoài dự kiến không.
+- Replica count per broker after the move.
+- Expected total replica storage per broker.
+- Expected leader partition count per broker.
+- Whether replicas of the same partition reside on independent brokers/racks.
+- Whether new brokers have sufficient disk/network headroom.
+- Whether too many hot partitions are concentrated on the same broker.
+- Whether replica lists unintentionally change the replication factor.
 
-Nếu mục tiêu là loại một broker, xác nhận broker đó không còn xuất hiện trong bất kỳ replica assignment đích nào. Nếu mục tiêu là thêm broker, kiểm tra broker mới thực sự nhận đủ replica để giảm tải thay vì chỉ thêm broker vào danh sách cho phép.
+If the goal is decommissioning a broker, confirm that broker no longer appears in any target replica assignment. If the goal is adding a broker, confirm the new broker actually receives enough replicas to offload work rather than merely being listed as eligible.
 
-## 7. Review assignment JSON thủ công
+## 7. Manually Reviewing Assignment JSON
 
-Một partition entry thường có dạng:
+A partition entry typically looks like:
 
 ```json
 {
@@ -180,13 +180,13 @@ Một partition entry thường có dạng:
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `topic`: tên topic.
+- `topic`: topic name.
 - `partition`: partition ID.
-- `replicas`: broker ID theo thứ tự replica assignment.
+- `replicas`: broker IDs in replica assignment order.
 
-Một số phiên bản/loại reassignment còn hỗ trợ `log_dirs` để chỉ định log directory đích theo từng replica:
+Some versions/reassignment types also support `log_dirs` to specify target log directories per replica:
 
 ```json
 {
@@ -197,13 +197,13 @@ Một số phiên bản/loại reassignment còn hỗ trợ `log_dirs` để ch�
 }
 ```
 
-`log_dirs` phải có số phần tử tương ứng với `replicas`. Giá trị `any` cho phép Kafka chọn log directory phù hợp. Đường dẫn phải tồn tại và được cấu hình hợp lệ trên broker tương ứng; không dùng path của broker này cho broker khác nếu layout khác nhau.
+`log_dirs` must have the same number of elements as `replicas`. The value `any` lets Kafka choose an appropriate log directory. Paths must exist and be validly configured on the corresponding broker; do not copy one broker's path to another if disk layouts differ.
 
-Không thêm cùng một partition nhiều lần trong một plan. Kiểm tra JSON syntax, broker ID, partition ID và danh sách replica trước khi execute.
+Never include the same partition multiple times in one plan. Check JSON syntax, broker IDs, partition IDs, and replica lists before executing.
 
-## 8. Thực thi reassignment
+## 8. Executing Reassignment
 
-Sau khi review file `reassignment.json`, chạy:
+After reviewing `reassignment.json`, run:
 
 ```bash
 kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
@@ -211,26 +211,26 @@ kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
   --execute
 ```
 
-Lệnh này yêu cầu Kafka bắt đầu di chuyển replica theo assignment trong file. Đây là thao tác thay đổi cluster state; chỉ chạy sau khi đã review capacity, failure domain, replication factor và maintenance impact.
+This command tells Kafka to start moving replicas according to the file's assignment. It modifies cluster state; run it only after reviewing capacity, failure domains, replication factors, and maintenance impact.
 
-Với cluster yêu cầu xác thực, truyền client properties bằng `--command-config admin.properties` nếu script/version hỗ trợ. Principal chạy lệnh cần quyền quản trị topic/partition phù hợp.
+For clusters requiring authentication, pass client properties via `--command-config admin.properties` if supported by the script/version. The principal running the command needs appropriate topic/partition administrative permissions.
 
-### Thực thi theo từng đợt nhỏ
+### Executing in small batches
 
-Thay vì di chuyển hàng nghìn partition cùng lúc, có thể chia theo batch:
+Rather than moving thousands of partitions simultaneously, split into batches:
 
-1. Di chuyển một tập partition đại diện nhỏ.
-2. Theo dõi replication rate, ISR, broker load và client latency.
-3. Điều chỉnh throttle nếu cần.
-4. Chỉ bắt đầu batch tiếp theo khi batch trước hoàn tất và cluster ổn định.
+1. Move a small, representative set of partitions.
+2. Monitor replication rate, ISR, broker load, and client latency.
+3. Adjust the throttle if necessary.
+4. Start the next batch only after the previous batch finishes and the cluster is stable.
 
-Cách này giảm blast radius và giúp dự đoán throughput thực tế trước khi mở rộng phạm vi.
+This reduces blast radius and helps predict real throughput before expanding scope.
 
-## 9. Throttle là gì?
+## 9. What Is Throttling?
 
-Throttle giới hạn tốc độ replication traffic được dùng cho reassignment. Mục đích là ngăn việc sao chép dữ liệu chiếm hết network và disk bandwidth của broker, làm tăng latency của producer/consumer đang phục vụ production.
+Throttling limits the rate of replication traffic used by reassignment. Its purpose is to prevent data copying from saturating broker network and disk bandwidth and increasing latency for production producers/consumers.
 
-Ví dụ giới hạn replication throughput ở mức 20 MiB/s:
+Example limiting replication throughput to 20 MiB/s:
 
 ```bash
 kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
@@ -239,38 +239,38 @@ kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
   --execute
 ```
 
-Giá trị throttle tính bằng byte/giây. 20 MiB/s tương đương `20 * 1024 * 1024` byte/s.
+Throttle values are in bytes per second. 20 MiB/s equals `20 * 1024 * 1024` bytes/s.
 
-Throttle thấp:
+Low throttle:
 
-- Giảm cạnh tranh network/disk với client traffic.
-- Kéo dài thời gian reassignment.
-- Có thể khiến replica mới bắt kịp rất chậm nếu tốc độ replication thấp hơn tốc độ dữ liệu mới được ghi.
+- Reduces network/disk contention with client traffic.
+- Lengthens reassignment duration.
+- Can prevent new replicas from catching up if replication rate is slower than incoming write rate.
 
-Throttle cao:
+High throttle:
 
-- Rút ngắn thời gian sao chép.
-- Tăng network/disk/CPU pressure trên broker nguồn và đích.
-- Có thể làm produce/fetch latency tăng, ISR shrink hoặc broker request queue bão hòa.
+- Shortens copy duration.
+- Increases network/disk/CPU pressure on source and destination brokers.
+- Can raise produce/fetch latency, cause ISR shrinks, or saturate broker request queues.
 
-Không có một throttle rate chung cho mọi cluster. Hãy bắt đầu thận trọng, đo tác động và tăng/giảm theo SLO của ứng dụng.
+There is no universal throttle rate for all clusters. Start cautiously, measure impact, and adjust according to application SLOs.
 
-## 10. Throttle áp dụng ở đâu?
+## 10. Where Are Throttles Applied?
 
-Kafka dùng các cấu hình replication throttle ở broker và topic để giới hạn replication traffic liên quan tới reassignment. Các config thường gặp:
+Kafka uses broker- and topic-level replication throttle configurations to cap reassignment-related replication traffic. Common configs:
 
-| Config | Scope | Ý nghĩa |
+| Config | Scope | Meaning |
 |---|---|---|
-| `leader.replication.throttled.rate` | Broker | Giới hạn tốc độ replica fetch từ góc nhìn broker leader |
-| `follower.replication.throttled.rate` | Broker | Giới hạn tốc độ replication từ góc nhìn broker follower |
-| `leader.replication.throttled.replicas` | Topic | Chỉ định replica/partition được throttle ở phía leader |
-| `follower.replication.throttled.replicas` | Topic | Chỉ định replica/partition được throttle ở phía follower |
+| `leader.replication.throttled.rate` | Broker | Caps replica fetch rate from the leader broker's perspective |
+| `follower.replication.throttled.rate` | Broker | Caps replication rate from the follower broker's perspective |
+| `leader.replication.throttled.replicas` | Topic | Specifies replicas/partitions throttled on the leader side |
+| `follower.replication.throttled.replicas` | Topic | Specifies replicas/partitions throttled on the follower side |
 
-CLI `--throttle` có thể thiết lập các cấu hình liên quan cho reassignment được chỉ định. Điều này giúp giới hạn replica movement mà không cần tự sửa từng broker/topic config bằng tay.
+The CLI `--throttle` option sets the relevant configurations for the specified reassignment. This limits replica movement without manually editing individual broker/topic configs.
 
-### Kiểm tra throttle hiện tại
+### Inspecting current throttles
 
-Kiểm tra dynamic broker configs:
+Check dynamic broker configs:
 
 ```bash
 kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -278,7 +278,7 @@ kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --describe --all
 ```
 
-Kiểm tra topic configs:
+Check topic configs:
 
 ```bash
 kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -286,13 +286,13 @@ kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --describe --all
 ```
 
-Tên config được hiển thị có thể gồm dynamic override và default theo Kafka version. Ghi lại giá trị trước reassignment để có thể xác định cấu hình nào do đợt di chuyển tạo ra.
+Displayed config names may include dynamic overrides and defaults depending on Kafka version. Record pre-reassignment values so you can distinguish configs created by the move.
 
-## 11. Điều chỉnh throttle khi reassignment đang chạy
+## 11. Adjusting Throttles While Reassignment Is Running
 
-Nếu cluster còn headroom và reassignment quá chậm, có thể tăng throttle bằng cách thực thi lại reassignment command với cùng assignment JSON và throttle mới theo khả năng của Kafka CLI version. Nếu production latency tăng, giảm throttle để nhường tài nguyên cho client traffic.
+If the cluster has headroom and reassignment is too slow, you can increase the throttle by re-running the reassignment command with the same assignment JSON and new throttle as supported by your Kafka CLI version. If production latency rises, lower the throttle to yield resources to client traffic.
 
-Ví dụ minh họa tăng giới hạn lên 40 MiB/s:
+Illustrative example raising the limit to 40 MiB/s:
 
 ```bash
 kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
@@ -301,13 +301,13 @@ kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
   --execute
 ```
 
-Hãy xác minh CLI báo đang cập nhật reassignment/throttle hiện có thay vì tạo một reassignment không mong muốn. Không thay đổi JSON giữa lúc đang có reassignment active nếu chưa hiểu semantics `--additional`/version của công cụ.
+Verify the CLI reports updating the existing reassignment/throttle rather than starting an unintended reassignment. Do not alter the JSON mid-flight while a reassignment is active without understanding `--additional`/tool-version semantics.
 
-Nếu hạ throttle, replica có thể bắt kịp chậm hơn. Nếu tốc độ replication thấp hơn tốc độ produce mới liên tục, replica có thể không bao giờ bắt kịp. Khi đó cần tăng throttle trong maintenance window, giảm write load có kế hoạch hoặc điều chỉnh phạm vi di chuyển.
+If you lower the throttle, replicas may catch up more slowly. If replication rate drops below sustained incoming produce rate, replicas may never catch up. In that case, raise the throttle during a maintenance window, reduce write load as planned, or narrow the migration scope.
 
-## 12. Throttle cho intra-broker log directory movement
+## 12. Throttling Intra-Broker Log Directory Movement
 
-Khi di chuyển replica giữa các log directory trên cùng broker, dùng tùy chọn `--replica-alter-log-dirs-throttle` của CLI tương ứng:
+When moving replicas between log directories on the same broker, use the corresponding CLI's `--replica-alter-log-dirs-throttle` option:
 
 ```bash
 kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
@@ -316,19 +316,19 @@ kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
   --execute
 ```
 
-Ví dụ đặt giới hạn 10 MiB/s cho log directory movement. Đây là throttle riêng cho replica alter log dirs; không nhầm với inter-broker `--throttle`.
+This example sets a 10 MiB/s limit for log directory movement. This throttle is specific to `replica alter log dirs`; do not confuse it with the inter-broker `--throttle`.
 
-Di chuyển nội bộ vẫn có thể ảnh hưởng disk latency vì broker phải đọc log nguồn và ghi log đích. Theo dõi disk utilization, I/O wait, request latency và dung lượng từng mount point.
+Intra-broker movement can still affect disk latency because the broker reads from the source log and writes to the destination log. Monitor disk utilization, I/O wait, request latency, and free space per mount point.
 
-## 13. Theo dõi tiến độ bằng `--list` và `--verify`
+## 13. Monitoring Progress with `--list` and `--verify`
 
-Liệt kê reassignment đang chạy:
+List active reassignments:
 
 ```bash
 kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 --list
 ```
 
-Xác minh trạng thái của plan:
+Verify the status of a plan:
 
 ```bash
 kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
@@ -336,100 +336,100 @@ kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
   --verify
 ```
 
-`--verify` cho biết partition nào đã hoàn tất và partition nào còn đang reassignment. Một số phiên bản cũng hiển thị thông tin throttle đang áp dụng hoặc trạng thái liên quan. Dùng output của CLI làm nguồn trạng thái reassignment, sau đó đối chiếu với ISR và broker metrics.
+`--verify` indicates which partitions have finished and which are still in progress. Some versions also display active throttle information or related status. Use the CLI output as the source of reassignment state, then cross-check with ISR and broker metrics.
 
-Không suy ra tiến độ chỉ từ việc broker đích đã xuất hiện trong `Replicas`. Replica có thể đã được khai báo trong assignment nhưng vẫn đang sao chép và chưa bắt kịp leader.
+Do not infer progress solely because the destination broker appears in `Replicas`. The replica may be declared in the assignment while still copying and catching up to the leader.
 
-### Lặp lại verify theo chu kỳ
+### Polling verify periodically
 
-Trong đợt di chuyển dài, chạy `--list` và `--verify` theo chu kỳ phù hợp, ví dụ mỗi 1–5 phút. Tránh gọi liên tục mỗi giây vì không làm replication nhanh hơn và chỉ tạo thêm thao tác quản trị.
+During a long migration, run `--list` and `--verify` at reasonable intervals, such as every 1–5 minutes. Avoid polling every second, as it does not speed up replication and only adds administrative load.
 
-Lưu output theo timestamp để thấy partition nào tiến triển, partition nào đứng yên và thời điểm reassignment hoàn tất.
+Save timestamped outputs to track which partitions are advancing, which are stalled, and when reassignment finishes.
 
-## 14. Theo dõi leader, replicas và ISR
+## 14. Monitoring Leaders, Replicas, and ISR
 
-Kiểm tra topic trong khi reassignment:
+Inspect topics during reassignment:
 
 ```bash
 kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --describe --topic orders.events
 ```
 
-Đối chiếu:
+Cross-check:
 
-- `Replicas`: danh sách broker trong assignment hiện tại.
-- `Isr`: replica đang đồng bộ.
-- `Leader`: broker phục vụ produce và read theo cấu hình.
-- Replication factor: số replica mong muốn trong assignment cuối.
+- `Replicas`: list of brokers in the current assignment.
+- `Isr`: currently synchronized replicas.
+- `Leader`: broker serving produces and reads per configuration.
+- Replication factor: desired replica count in the final assignment.
 
-Trong quá trình di chuyển, ISR có thể thay đổi khi replica đích bắt kịp hoặc replica cũ bị loại. Điều quan trọng là partition không mất leader và ISR vẫn đáp ứng yêu cầu durability của workload.
+During movement, ISR can change as target replicas catch up or old replicas are removed. Crucially, partitions must not lose their leaders, and ISR must continue satisfying the workload's durability requirements.
 
-Nếu ISR giảm dưới `min.insync.replicas`, producer dùng `acks=all` có thể nhận lỗi `NotEnoughReplicas` hoặc `NotEnoughReplicasAfterAppend`. Đây là dấu hiệu cần ưu tiên ổn định replica/cluster và đánh giá throttle/load.
+If ISR drops below `min.insync.replicas`, producers using `acks=all` may receive `NotEnoughReplicas` or `NotEnoughReplicasAfterAppend` errors. This signals a need to prioritize replica/cluster stability and re-evaluate throttle/load.
 
-## 15. JMX metrics cần theo dõi
+## 15. JMX Metrics to Monitor
 
-Tên metric và MBean có thể thay đổi nhẹ theo Kafka release và exporter. Xác minh metric catalog của broker đang chạy.
+Metric names and MBeans may vary slightly across Kafka releases and exporters. Verify the metric catalog for your running brokers.
 
-| Metric/nhóm metric | Ý nghĩa | Cách dùng trong reassignment |
+| Metric / metric group | Meaning | Use during reassignment |
 |---|---|---|
-| `UnderReplicatedPartitions` | Số partition có ISR nhỏ hơn replication factor | Cảnh báo khi tăng hoặc kéo dài |
-| `OfflinePartitionsCount` | Số partition không có leader khả dụng | Critical; reassignment không được làm tăng chỉ số này |
-| `IsrShrinksPerSec` | Tốc độ ISR thu hẹp | Phát hiện follower bị tụt hoặc broker không ổn định |
-| `IsrExpandsPerSec` | Tốc độ ISR mở rộng | Cho biết replica bắt kịp và quay lại ISR |
-| Replica fetcher `MaxLag` | Lag lớn nhất của replica fetcher | Theo dõi replica đích có bắt kịp leader không |
-| Replication bytes in/out | Throughput replication | Đối chiếu với throttle và network capacity |
-| `BytesInPerSec` / `BytesOutPerSec` | Client/broker traffic | Phát hiện cạnh tranh với production traffic |
-| Request handler/network processor idle | Mức rảnh của broker request processing | Phát hiện broker bão hòa |
-| Disk utilization/latency | Áp lực đọc/ghi disk | Phát hiện nút nghẽn trên broker nguồn/đích |
+| `UnderReplicatedPartitions` | Number of partitions with ISR smaller than replication factor | Alert if increasing or prolonged |
+| `OfflinePartitionsCount` | Number of partitions without an available leader | Critical; reassignment must never raise this metric |
+| `IsrShrinksPerSec` | Rate of ISR contraction | Detect lagging followers or unstable brokers |
+| `IsrExpandsPerSec` | Rate of ISR expansion | Indicates replicas catching up and rejoining ISR |
+| Replica fetcher `MaxLag` | Maximum lag of replica fetchers | Track whether target replicas are catching up to leaders |
+| Replication bytes in/out | Replication throughput | Compare against throttle and network capacity |
+| `BytesInPerSec` / `BytesOutPerSec` | Client/broker traffic | Detect contention with production traffic |
+| Request handler/network processor idle | Broker request-processing idle ratio | Detect broker saturation |
+| Disk utilization/latency | Disk read/write pressure | Detect bottlenecks on source/destination brokers |
 
-Nên xem metric theo broker và theo topic/partition nếu exporter hỗ trợ. Cluster average có thể che giấu một broker đích đang bị nghẽn hoặc một partition lớn không có tiến triển.
+View metrics per broker and per topic/partition if your exporter supports it. Cluster averages can hide a congested destination broker or a single large partition making no progress.
 
-## 16. Theo dõi dung lượng và log directory
+## 16. Monitoring Disk Usage and Log Directories
 
-Reassignment có thể làm broker đích cần dung lượng cho replica mới trước khi replica cũ bị loại. Trong một số giai đoạn, tổng disk usage tạm thời có thể tăng.
+Reassignment may require destination brokers to allocate space for new replicas before old replicas are removed. During certain phases, total disk usage can temporarily increase.
 
-Kiểm tra log directory:
+Inspect log directories:
 
 ```bash
 kafka-log-dirs.sh --bootstrap-server kafka-1:9092 \
   --describe --broker-list 1,2,3,4
 ```
 
-Theo dõi:
+Monitor:
 
-- Dung lượng từng log directory và disk free percentage.
-- Replica size trên broker nguồn và đích.
-- Log directory offline hoặc lỗi I/O.
-- Disk read/write throughput và latency.
-- Tăng trưởng dữ liệu trong lúc reassignment chạy.
+- Usage of each log directory and free disk percentage.
+- Replica sizes on source and destination brokers.
+- Offline log directories or I/O errors.
+- Disk read/write throughput and latency.
+- Data growth while reassignment is running.
 
-Không chỉ kiểm tra tổng dung lượng broker. Nếu broker có nhiều mount point, một log directory có thể đầy dù tổng disk còn trống ở mount khác.
+Do not check only total broker disk capacity. If a broker uses multiple mount points, one log directory can fill up even though free space remains on another mount.
 
-## 17. Preferred replica và leader balance sau reassignment
+## 17. Preferred Replica and Leader Balance After Reassignment
 
-Thứ tự broker trong `replicas` quyết định preferred replica. Tuy nhiên, reassignment hoàn tất không đồng nghĩa leader của mọi partition đã nằm trên preferred replica ngay lập tức. Nếu leader hiện tại vẫn hợp lệ, nó có thể tiếp tục làm leader cho tới khi có preferred leader election hoặc một sự kiện leader change.
+Broker order in `replicas` determines the preferred replica. However, reassignment completion does not mean every partition's leader is immediately on its preferred replica. If the current leader remains valid, it may continue leading until a preferred leader election or another leadership change event.
 
-Kiểm tra leader distribution sau reassignment:
+Inspect leader distribution after reassignment:
 
 ```bash
 kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --describe --topic orders.events
 ```
 
-Nếu cần đưa leader về preferred replica, thực hiện preferred replica election bằng công cụ/API phù hợp với Kafka version và phạm vi đã review. Không chạy election hàng loạt trong khi reassignment còn đang hoạt động hoặc cluster đang under-replicated.
+If leaders need to move back to preferred replicas, run a preferred replica election using tools/APIs appropriate for your Kafka version and reviewed scope. Do not run mass elections while reassignments are still active or the cluster is under-replicated.
 
-Replica placement và leader placement là hai mục tiêu khác nhau:
+Replica placement and leader placement are two distinct goals:
 
-- Replica placement quyết định broker nào lưu bản sao dữ liệu.
-- Leader placement quyết định broker nào nhận produce request và phục vụ traffic leader.
+- Replica placement determines which brokers store copies of data.
+- Leader placement determines which brokers receive produce requests and serve leader traffic.
 
-Một assignment phân bố replica đều nhưng leader vẫn lệch có thể tiếp tục tạo network/CPU hotspot.
+An assignment with evenly balanced replicas can still have skewed leadership that creates network/CPU hotspots.
 
-## 18. Reassignment làm thay đổi replication factor
+## 18. Reassignment That Changes Replication Factor
 
-Replication factor của partition bằng số broker trong danh sách replica cuối cùng.
+A partition's replication factor equals the number of brokers in the final replica list.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -444,17 +444,17 @@ Ví dụ:
 }
 ```
 
-Nếu partition trước đó có ba replica và assignment mới có bốn broker, replication factor tăng từ 3 lên 4. Điều này tăng storage và replication traffic; cần bảo đảm đủ disk/network và đánh giá `min.insync.replicas`.
+If the partition previously had three replicas and the new assignment lists four brokers, the replication factor increases from 3 to 4. This increases storage and replication traffic; ensure sufficient disk/network capacity and review `min.insync.replicas`.
 
-Ngược lại, giảm từ 3 replica xuống 2 làm giảm redundancy. Chỉ thực hiện khi durability policy cho phép, broker/rack placement vẫn đáp ứng failure requirement và đã đánh giá tác động khi thêm một broker lỗi.
+Conversely, reducing from 3 replicas to 2 reduces redundancy. Do this only when durability policy permits, broker/rack placement still satisfies failure requirements, and the impact of losing an additional broker has been evaluated.
 
-Không thay đổi replication factor ngoài mục tiêu reassignment ban đầu. Nếu chỉ muốn di chuyển vị trí replica, giữ nguyên số broker trong mảng `replicas`.
+Do not alter the replication factor outside the original reassignment objective. If you only intend to relocate replicas, keep the same number of brokers in the `replicas` array.
 
-## 19. Rack awareness và failure domain
+## 19. Rack Awareness and Failure Domains
 
-Nếu broker có `broker.rack` được cấu hình, Kafka có thể dùng rack-aware replica assignment để phân bố replica qua các rack. Reassignment thủ công cần giữ nguyên nguyên tắc này.
+If brokers configure `broker.rack`, Kafka can use rack-aware replica assignment to spread replicas across racks. Manual reassignments should preserve this principle.
 
-Ví dụ ba replica nên nằm ở ba rack độc lập:
+For example, three replicas should sit in three independent racks:
 
 ```text
 Partition 0
@@ -463,31 +463,31 @@ Partition 0
   Replica 3 -> broker 7 -> rack-c
 ```
 
-Nếu đưa hai replica của cùng partition vào cùng rack, một sự cố rack có thể làm mất nhiều bản sao cùng lúc dù replication factor vẫn là 3.
+Placing two replicas of the same partition in the same rack allows a single rack failure to take out multiple copies at once even when the replication factor remains 3.
 
-Khi review plan, kiểm tra rack của từng broker đích và không chỉ nhìn số lượng replica. Với cluster nhỏ hơn số rack, đánh giá rõ failure domain thực tế và chấp nhận rủi ro còn lại.
+When reviewing a plan, check the rack of each target broker rather than looking at replica count alone. For clusters with fewer racks than RF, clearly evaluate the actual failure domain and accept any residual risk.
 
-## 20. Reassignment chậm hoặc không tiến triển
+## 20. Slow or Stalled Reassignments
 
-Một reassignment có thể đứng yên nếu replica đích không fetch được, disk chậm, network bị nghẽn, throttle quá thấp hoặc broker đang xử lý tải lớn.
+A reassignment may stall if destination replicas cannot fetch, disks are slow, the network is congested, the throttle is too low, or brokers are under heavy load.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Chạy `--list` và `--verify` để xác nhận reassignment vẫn active.
-2. Xác định partition/replica đích chưa tiến triển.
-3. Kiểm tra leader, ISR và replica assignment bằng `kafka-topics --describe`.
-4. Kiểm tra broker nguồn/đích có sống, log directory online và còn disk không.
-5. Kiểm tra replica fetcher lag/rate và replication bytes.
-6. Kiểm tra throttle hiện tại có thấp hơn tốc độ produce mới hay không.
-7. Kiểm tra network, disk I/O, CPU, GC và request queue.
-8. Nếu cluster còn headroom, tăng throttle từng bước; nếu production bị ảnh hưởng, giảm throttle hoặc tạm dừng theo runbook.
-9. Xác minh ISR mở rộng và replica đích bắt kịp.
+1. Run `--list` and `--verify` to confirm the reassignment is still active.
+2. Identify which partitions/target replicas are not progressing.
+3. Check leader, ISR, and replica assignment via `kafka-topics --describe`.
+4. Verify source/destination brokers are alive, log directories are online, and disk space remains.
+5. Check replica fetcher lag/rate and replication bytes.
+6. Check whether the current throttle is lower than the incoming produce rate.
+7. Check network, disk I/O, CPU, GC, and request queues.
+8. If the cluster has headroom, raise the throttle incrementally; if production is impacted, lower the throttle or pause per runbook.
+9. Confirm ISR expands and destination replicas catch up.
 
-Nếu replica đích không tiến triển dù throttle cao, tìm lỗi gốc như network partition, disk error, broker fencing, log directory failure hoặc replica fetcher exception. Không tăng throttle liên tục khi nút nghẽn thực tế là disk/network.
+If destination replicas make no progress even with a high throttle, look for root errors such as network partitions, disk errors, broker fencing, log directory failures, or replica fetcher exceptions. Do not keep raising the throttle when the real bottleneck is disk or network.
 
-## 21. Cancel reassignment khi cần
+## 21. Canceling a Reassignment When Needed
 
-Một số Kafka CLI version hỗ trợ `--cancel` để hủy reassignment đang chạy:
+Some Kafka CLI versions support `--cancel` to abort an active reassignment:
 
 ```bash
 kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
@@ -495,21 +495,21 @@ kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
   --cancel
 ```
 
-Hành vi cancel và điều kiện hỗ trợ phụ thuộc Kafka version/trạng thái reassignment. Cancel không nhất thiết đưa cluster trở lại đúng trạng thái ban đầu ngay lập tức; replica đã được tạo hoặc assignment đã được cập nhật có thể cần thời gian cleanup/ổn định.
+Cancellation behavior and support conditions depend on the Kafka version and reassignment state. Canceling does not necessarily return the cluster immediately to its original state; replicas already created or assignments already updated may take time to clean up or stabilize.
 
-Trước khi cancel:
+Before canceling:
 
-- Xác định đúng reassignment JSON/partition đang chạy.
-- Kiểm tra có reassignment khác trên cùng partition không.
-- Đánh giá replica nào đang là leader/ISR.
-- Xác minh CLI version hỗ trợ `--cancel` và hiểu output.
-- Sau cancel, chạy `--list`, `--verify` và `kafka-topics --describe` để xác nhận trạng thái.
+- Identify the exact active reassignment JSON/partitions.
+- Check whether other reassignments are running on the same partitions.
+- Assess which replicas are currently leader/ISR.
+- Verify your CLI version supports `--cancel` and understand its output.
+- After canceling, run `--list`, `--verify`, and `kafka-topics --describe` to confirm state.
 
-Không dùng cancel như cách thay throttle. Nếu chỉ cần giảm tốc độ, điều chỉnh throttle phù hợp thường ít xáo trộn hơn.
+Do not use cancel as a substitute for throttling. If you only need to slow down traffic, adjusting the throttle appropriately is usually less disruptive.
 
-## 22. Throttle cleanup sau khi hoàn tất
+## 22. Throttle Cleanup After Completion
 
-Khi reassignment hoàn tất, các throttle tạm thời do CLI tạo cho reassignment thường được gỡ trong quá trình verify/cleanup theo hành vi của Kafka version. Tuy nhiên, cần kiểm tra broker/topic config sau khi kết thúc:
+Once reassignment finishes, temporary throttles created by the CLI for that reassignment are typically removed during verify/cleanup depending on Kafka version behavior. However, always inspect broker/topic configs after finishing:
 
 ```bash
 kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -521,32 +521,32 @@ kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --describe --all
 ```
 
-Nếu throttle config do đợt reassignment tạo ra vẫn còn, xác định chính xác override và ownership trước khi xóa. Không xóa giá trị throttle đang được một reassignment khác sử dụng hoặc là policy vận hành chủ động của broker.
+If throttle configs created by the reassignment remain, verify the exact override and ownership before deleting them. Do not delete throttle values currently used by another active reassignment or set intentionally as a broker operational policy.
 
-Sau cleanup, kiểm tra throughput replication trở lại baseline và không có throttle ngoài ý muốn làm replica recovery chậm.
+After cleanup, verify replication throughput returns to baseline and no unintended throttle slows future replica recovery.
 
-## 23. Xác minh hoàn tất reassignment
+## 23. Verifying Reassignment Completion
 
-Một đợt reassignment chỉ nên được coi là hoàn tất khi các kiểm tra sau đều đạt:
+A reassignment should be considered complete only when all of these checks pass:
 
-1. `--verify` báo các partition trong plan đã hoàn tất.
-2. `--list` không còn reassignment tương ứng đang chạy.
-3. `Replicas` của từng partition khớp assignment đích.
-4. ISR có đủ replica theo replication factor và policy.
-5. Partition có leader hợp lệ, không có offline partition.
-6. Under-replicated partition trở về mức baseline/0 ngoài các trường hợp đã biết.
-7. Disk usage và replica distribution trên broker nguồn/đích hợp lý.
-8. Leader distribution phù hợp mục tiêu; chạy preferred leader election riêng nếu cần.
-9. Throttle tạm thời đã được cleanup hoặc được giữ lại có chủ đích.
-10. Produce/fetch latency, error rate và consumer lag trở lại mức ổn định.
+1. `--verify` reports all partitions in the plan completed.
+2. `--list` no longer shows the corresponding reassignment active.
+3. Each partition's `Replicas` matches the target assignment.
+4. ISR has enough replicas per replication factor and policy.
+5. Every partition has a valid leader, with zero offline partitions.
+6. Under-replicated partitions return to baseline/0 aside from known exceptions.
+7. Disk usage and replica distribution across source/destination brokers are reasonable.
+8. Leader distribution matches goals; run a separate preferred leader election if needed.
+9. Temporary throttles have been cleaned up or intentionally retained.
+10. Produce/fetch latency, error rates, and consumer lag have returned to stable levels.
 
-Không dừng ở thông báo “reassignment completed” nếu ISR vẫn thiếu replica hoặc broker đích đang có disk pressure.
+Do not stop at a "reassignment completed" message if ISR is still missing replicas or destination brokers are under disk pressure.
 
-## 24. Ví dụ end-to-end: thêm broker mới
+## 24. End-to-End Example: Adding a New Broker
 
-Giả sử cluster hiện có broker 1, 2, 3 và vừa thêm broker 4. Mục tiêu chuyển một phần replica của topic `orders.events` sang broker 4 mà giữ replication factor 3.
+Suppose the cluster currently has brokers 1, 2, 3 and broker 4 was just added. The goal is to move a subset of replicas for topic `orders.events` to broker 4 while keeping replication factor 3.
 
-### Bước 1: xác minh broker 4
+### Step 1: verify broker 4
 
 ```bash
 kafka-broker-api-versions.sh --bootstrap-server kafka-1:9092
@@ -554,9 +554,9 @@ kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --describe --topic orders.events
 ```
 
-Xác nhận broker 4 đăng ký, có disk/log directory online và có rack metadata đúng.
+Confirm broker 4 is registered, has online disks/log directories, and has accurate rack metadata.
 
-### Bước 2: tạo danh sách topic
+### Step 2: create the topic list
 
 `topics-to-move.json`:
 
@@ -569,7 +569,7 @@ Xác nhận broker 4 đăng ký, có disk/log directory online và có rack meta
 }
 ```
 
-### Bước 3: generate và review
+### Step 3: generate and review
 
 ```bash
 kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
@@ -578,9 +578,9 @@ kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
   --generate
 ```
 
-Review output và lưu assignment đích đã chỉnh vào `reassignment.json`. Xác nhận broker 4 nhận một phần replica, không có partition nào giảm replication factor ngoài ý muốn và rack distribution vẫn đúng.
+Review the output and save the edited target assignment to `reassignment.json`. Confirm broker 4 receives a share of replicas, no partition accidentally drops its replication factor, and rack distribution remains valid.
 
-### Bước 4: execute với throttle thận trọng
+### Step 4: execute with a cautious throttle
 
 ```bash
 kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
@@ -589,7 +589,7 @@ kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 \
   --execute
 ```
 
-### Bước 5: monitor
+### Step 5: monitor
 
 ```bash
 kafka-reassign-partitions.sh --bootstrap-server kafka-1:9092 --list
@@ -602,52 +602,52 @@ kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --describe --topic orders.events
 ```
 
-Theo dõi replica fetcher lag, ISR shrink/expand, broker disk/network và produce/fetch latency. Nếu ứng dụng vẫn trong SLO và replica bắt kịp đều, có thể tiếp tục. Nếu latency tăng, giảm throttle hoặc giảm phạm vi batch tiếp theo.
+Monitor replica fetcher lag, ISR shrink/expand, broker disk/network, and produce/fetch latency. If applications stay within SLOs and replicas catch up steadily, proceed. If latency rises, lower the throttle or narrow the next batch.
 
-### Bước 6: xác minh và cleanup
+### Step 6: verify and clean up
 
-Sau khi verify hoàn tất, kiểm tra assignment cuối, ISR, leader distribution, disk balance và throttle config. Ghi lại kết quả trước/sau để làm baseline cho lần reassignment tiếp theo.
+Once `--verify` completes, check final assignments, ISR, leader distribution, disk balance, and throttle configs. Record before/after results as a baseline for future reassignments.
 
-## 25. Checklist production
+## 25. Production Checklist
 
-**Trước reassignment:**
+**Before reassignment:**
 
-- Xác định mục tiêu: thêm broker, loại broker, cân bằng disk, đổi RF hay log directory.
-- Kiểm tra broker health, ISR, offline/under-replicated partition.
-- Kiểm tra disk free, network, CPU, GC và rack/failure domain.
-- Ước lượng tổng dữ liệu phải copy và thời gian tối thiểu.
-- Generate plan, review từng partition và lưu bản current/proposed.
-- Chia batch theo blast radius và maintenance window.
-- Chọn throttle ban đầu dựa trên headroom production.
+- Define the goal: add broker, remove broker, balance disk, change RF, or move log directory.
+- Check broker health, ISR, and offline/under-replicated partitions.
+- Check free disk space, network, CPU, GC, and racks/failure domains.
+- Estimate total data to copy and minimum duration.
+- Generate plan, review every partition, and save current/proposed JSONs.
+- Split into batches based on blast radius and maintenance window.
+- Choose initial throttle based on production headroom.
 
-**Trong khi chạy:**
+**While running:**
 
-- Theo dõi `--list` và `--verify` theo chu kỳ.
-- Theo dõi Replicas, ISR và Leader.
-- Theo dõi UnderReplicatedPartitions, OfflinePartitionsCount, ISR shrink/expand và replica fetcher lag.
-- Theo dõi network, disk, CPU, request latency, produce errors và consumer lag.
-- Điều chỉnh throttle từng bước; tránh thay đổi plan đang active tùy tiện.
-- Không chạy reassignment lớn thứ hai nếu chưa đánh giá tài nguyên còn lại.
+- Monitor `--list` and `--verify` periodically.
+- Monitor Replicas, ISR, and Leader.
+- Monitor UnderReplicatedPartitions, OfflinePartitionsCount, ISR shrink/expand, and replica fetcher lag.
+- Monitor network, disk, CPU, request latency, produce errors, and consumer lag.
+- Adjust throttles incrementally; avoid arbitrarily altering an active plan.
+- Do not start a second large reassignment without assessing remaining capacity.
 
-**Sau khi hoàn tất:**
+**After completion:**
 
-- Verify tất cả partition trong plan.
-- Xác nhận replica assignment, ISR và leader.
-- Xác nhận broker/disk distribution và rack awareness.
-- Cleanup throttle tạm thời sau khi xác minh ownership.
-- Chạy preferred replica election riêng nếu cần cân bằng leader.
-- Theo dõi SLO và replication health sau maintenance.
-- Lưu reassignment JSON, CLI output, throttle rate và kết quả sau cùng.
+- Verify all partitions in the plan.
+- Confirm replica assignments, ISR, and leaders.
+- Confirm broker/disk distribution and rack awareness.
+- Clean up temporary throttles after verifying ownership.
+- Run preferred replica election separately if leader balancing is needed.
+- Monitor SLOs and replication health post-maintenance.
+- Archive reassignment JSON, CLI outputs, throttle rates, and final outcomes.
 
-## 26. Ghi nhớ
+## 26. Takeaways
 
-Partition reassignment thay đổi broker giữ replica và có thể dùng để thêm/loại broker, cân bằng dung lượng, thay replication factor hoặc chuyển log directory. Quy trình gồm chuẩn bị, generate plan, review assignment JSON, execute, theo dõi replica catch-up và verify trạng thái cuối.
+Partition reassignment changes which brokers hold replicas and can be used to add/remove brokers, balance storage, change replication factors, or relocate log directories. The workflow consists of preparation, generating a plan, reviewing the assignment JSON, executing, monitoring replica catch-up, and verifying final state.
 
-Throttle giới hạn replication traffic để bảo vệ production workload. `--throttle` dành cho inter-broker reassignment; `--replica-alter-log-dirs-throttle` dành cho di chuyển replica giữa log directory trên cùng broker. Chọn rate dựa trên network/disk headroom, theo dõi ISR, replica fetcher lag và client latency rồi điều chỉnh từng bước.
+Throttling caps replication traffic to protect production workloads. `--throttle` applies to inter-broker reassignments; `--replica-alter-log-dirs-throttle` applies to moving replicas between log directories on the same broker. Choose rates based on network/disk headroom, monitor ISR, replica fetcher lag, and client latency, and adjust incrementally.
 
-`--verify` và `--list` cho biết tiến độ reassignment; `kafka-topics --describe` xác minh leader/replicas/ISR; JMX và broker metrics cho biết tác động tài nguyên. Reassignment chỉ hoàn tất về mặt vận hành khi assignment đúng, ISR khỏe, không có offline partition, throttle được cleanup có kiểm soát và production latency trở lại ổn định.
+`--verify` and `--list` report reassignment progress; `kafka-topics --describe` verifies leaders/replicas/ISR; JMX and broker metrics reveal resource impact. Operationally, a reassignment is complete only when assignments are right, ISR is healthy, zero offline partitions exist, throttles are cleaned up in a controlled manner, and production latency returns to stability.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka – Operations: Partition reassignment](https://kafka.apache.org/documentation/#basic_ops_partition_reassignment)
 - [Apache Kafka – `kafka-reassign-partitions.sh` tool](https://kafka.apache.org/documentation/#basic_ops_cluster_expansion)

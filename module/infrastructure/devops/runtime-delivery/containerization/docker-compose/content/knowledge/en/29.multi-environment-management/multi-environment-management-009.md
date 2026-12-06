@@ -1,27 +1,27 @@
-# Ngăn cấu hình phát triển như debug hoặc mount mã nguồn đi vào môi trường thật trong Docker Compose
+# Preventing Development Configurations Such as Debug or Source Mounts from Entering Real Environments in Docker Compose
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Quản lý nhiều môi trường  
-> **Bài học:** Ngăn cấu hình phát triển như debug hoặc mount mã nguồn đi vào môi trường thật
+> **Chapter:** Multi-environment Management  
+> **Lesson:** Preventing Development Configurations Such as Debug or Source Mounts from Entering Real Environments
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện **cấu hình chỉ dành cho phát triển**: debug mode, hot reload, bind mount mã nguồn, published debug port, interactive shell, Docker socket, đặc quyền mở rộng và ghi log nhạy cảm.
-2. Thiết kế **một Compose nền an toàn** rồi chỉ bật tiện ích dev qua file override chọn tường minh, thay vì đặt debug ở cấu hình mặc định và cố “tắt” về sau.
-3. Phân biệt thứ tự ghép file `-f`, `compose.override.yaml` được nạp tự động theo điều kiện, `COMPOSE_FILE`, `--env-file`, project name và service profiles.
-4. Hiểu quy tắc **Compose merge**: mapping có thể được ghi đè từng khóa, nhưng danh sách mount/port có quy tắc hợp nhất; file prod **không mặc nhiên xóa** bind mount hoặc port từ file dev trước đó.
-5. Đánh giá model cuối qua `docker compose config` và tự động **chặn triển khai** bằng script kiểm tra JSON, exit code khác 0 khi còn dấu vết phát triển.
-6. Xây và vận hành lab Python API → PostgreSQL, qua Nginx gateway, với network, named volume, file secret, healthcheck và smoke tests có assertion.
-7. So sánh môi trường `dev` với `prod-preview`: cùng chức năng HTTP nhưng debug endpoint, source bind, build tại runtime và published host ports chỉ xuất hiện ở dev.
-8. Phân biệt image phát triển với image release được build/kiểm thử và pin theo digest; không phụ thuộc mã nguồn bind trên máy để chạy image production.
-9. Cô lập project name, volume, secret, Docker context và quyền CI để ngăn người dùng môi trường dev vô tình thao tác lên tài nguyên thật.
-10. Có runbook kiểm tra trước deploy, rollback, chẩn đoán lỗi merge và quy trình khắc phục khi debug/secret đã lộ.
+1. Identify **development-only configurations**: debug mode, hot reload, source bind mounts, published debug ports, interactive shells, Docker socket, elevated privileges, and sensitive logging.
+2. Design **a safe base Compose file** and enable dev conveniences solely through explicitly chosen override files, rather than putting debug settings in the default configuration and trying to "turn them off" later.
+3. Distinguish `-f` file merge order, conditionally auto-loaded `compose.override.yaml`, `COMPOSE_FILE`, `--env-file`, project names, and service profiles.
+4. Understand **Compose merge rules**: mappings can override by key, whereas mount/port lists follow merge rules; a prod file **does not automatically remove** bind mounts or ports from an earlier dev file.
+5. Evaluate the final model via `docker compose config` and automatically **block deployment** with a JSON-checking script exiting non-zero if development traces remain.
+6. Build and operate a Python API → PostgreSQL lab behind an Nginx gateway, with networks, named volumes, file secrets, healthchecks, and assertion-based smoke tests.
+7. Compare `dev` against `prod-preview`: identical HTTP functionality while debug endpoints, source binds, runtime builds, and published host ports appear only in dev.
+8. Distinguish development images from built/tested/digest-pinned release images; never rely on host-mounted source code to run production images.
+9. Isolate project names, volumes, secrets, Docker contexts, and CI permissions so dev users cannot accidentally touch real resources.
+10. Follow a pre-deploy verification runbook, rollback procedure, merge troubleshooting steps, and remediation when debug/secrets leak.
 
-## 1. Vì sao “dev chạy tốt” chưa phải tiêu chí production?
+## 1. Why "Works in Dev" Is Not Production Readiness
 
-Trong quá trình phát triển, những lựa chọn sau rất tiện:
+During development, the following choices are convenient:
 
 ~~~yaml
 services:
@@ -34,78 +34,78 @@ services:
       - "8000:8000"
 ~~~
 
-Tuy nhiên nếu mang nguyên cấu hình này vào một môi trường có dữ liệu thật:
+However, carrying this exact setup into an environment holding real data introduces serious risks:
 
-- Debug endpoint, stack trace hoặc interactive debugger có thể để lộ thông tin nhạy cảm.
-- Bind mount `./api:/app` khiến container phụ thuộc **mã nguồn nằm trên host**, có thể khác image đã kiểm thử, có quyền ghi và dễ phát sinh drift.
-- `8000:8000` có thể publish trên nhiều host interfaces theo mặc định, bỏ qua reverse proxy, TLS hoặc authentication được thiết kế trước đó.
-- Một tiến trình `--reload` có thể tự restart khi file thay đổi, làm rớt request đang chạy hoặc làm khó điều tra phiên bản code thực tế.
-- Developer có thể vô tình mount `.env`, SSH keys, credentials, Docker socket hoặc thư mục user vào container.
-- Môi trường production sẽ không còn tái tạo được chỉ từ **image digest + cấu hình đã review** nếu source code từ host được mount đè lên code trong image.
+- Debug endpoints, stack traces, or interactive debuggers can expose sensitive information.
+- The `./api:/app` bind mount makes the container depend on **source code on the host**, which may differ from the tested image, be writable, and easily cause drift.
+- `8000:8000` can publish across multiple host interfaces by default, bypassing designed reverse proxies, TLS, or authentication.
+- A `--reload` process can auto-restart when files change, dropping in-flight requests or obscuring which code version actually ran.
+- Developers may accidentally mount `.env`, SSH keys, credentials, the Docker socket, or user home directories into containers.
+- Production stops being reproducible solely from **image digest + reviewed configuration** if host source code masks code inside the image.
 
-**Nguyên tắc:** production phải chạy từ artifact đã được kiểm chứng, với **cấu hình tối thiểu, mặc định an toàn**. Tiện ích dev được cấp thêm theo lựa chọn rõ ràng và không được phép âm thầm đi cùng deployment.
+**Principle:** production must run from a verified artifact with **minimal, safe-by-default configuration**. Dev conveniences are added only by explicit selection and must never ride along silently with deployments.
 
-### Hai nguồn lỗi cần tách
+### Two error sources to separate
 
-1. **Lỗi nội dung cấu hình:** file cuối cho phép `APP_DEBUG=true`, mount mã nguồn, host port không mong muốn hoặc privileged.
-2. **Lỗi chọn file/đích:** lệnh triển khai đã ghép nhầm `compose.dev.yaml`, chọn sai Docker context, sai project name, sai env file, hay trỏ secret/volume dev sang production.
+1. **Configuration content errors:** the final file enables `APP_DEBUG=true`, source mounts, unintended host ports, or `privileged`.
+2. **File/target selection errors:** the deploy command accidentally included `compose.dev.yaml`, chose the wrong Docker context, wrong project name, wrong env file, or pointed dev secrets/volumes at production.
 
-Chỉ review từng file đơn lẻ **không phát hiện đủ** cả hai loại lỗi. Phải nhìn **model hiệu lực sau merge**, rồi kiểm tra **nền tảng đang nhận lệnh**.
+Reviewing individual files in isolation **fails to catch both error classes**. Inspect **the effective post-merge model**, then verify **the target platform receiving commands**.
 
-## 2. Thiết kế ba lớp: nền an toàn, dev overlay, prod overlay
+## 2. Three-Layer Design: Safe Base, Dev Overlay, Prod Overlay
 
-Một chiến lược dễ kiểm soát:
+An easily controllable strategy:
 
 ~~~text
-compose.yaml            # Service graph và mặc định an toàn
-compose.dev.yaml        # Chỉ tiện ích DEV: build local, debug, bind, host ports
-compose.prod.yaml       # Cấu hình cho production/release
-env/dev.env             # Giá trị nội suy dev, KHÔNG chứa secret thật
-env/prod-preview.env    # Giá trị nội suy release preview, KHÔNG chứa secret thật
+compose.yaml            # Service graph and safe defaults
+compose.dev.yaml        # DEV conveniences only: local build, debug, binds, host ports
+compose.prod.yaml       # Configuration for production/release
+env/dev.env             # Dev interpolation values, NO real secrets
+env/prod-preview.env    # Release-preview interpolation values, NO real secrets
 ~~~
 
-### Phạm vi từng lớp
+### Scope of each layer
 
-| Thành phần | Nền `compose.yaml` | Dev overlay | Prod overlay |
+| Component | Base `compose.yaml` | Dev overlay | Prod overlay |
 | --- | --- | --- | --- |
-| API image | Tham chiếu image qua biến bắt buộc | Build local, tag dev | Dùng artifact release đã build |
+| API image | Image ref via required variable | Local build, dev tag | Pre-built release artifact |
 | `APP_ENV` | `production` | `development` | `production` |
 | `APP_DEBUG` | `false` | `true` | `false` |
-| Source bind mount | **Không có** | Chỉ file source cần chỉnh | **Không có** |
-| `build` ở runtime deploy | **Không có** | Có, cho API/proxy | **Không có** |
-| Host `ports` | **Không có** | Loopback-only cho dev | **Không có** trong preview nội bộ |
-| Secret | Chỉ file path, scope theo service | Secret dev | Secret release riêng |
-| Database | Named volume và backend network | Project/volume dev | Project/volume production riêng |
-| Healthcheck | Có | Kế thừa | Kế thừa |
-| Root filesystem API | Read-only | Kế thừa | Kế thừa |
-| Smoke test | One-off profile `test` | Kiểm debug có mặt | Kiểm debug không tồn tại |
+| Source bind mount | **None** | Only editable source files | **None** |
+| Runtime deploy `build` | **None** | Present for API/proxy | **None** |
+| Host `ports` | **None** | Loopback-only for dev | **None** in internal preview |
+| Secrets | File paths only, scoped per service | Dev secret | Separate release secret |
+| Database | Named volume and backend network | Dev project/volume | Separate production project/volume |
+| Healthchecks | Present | Inherited | Inherited |
+| API root filesystem | Read-only | Inherited | Inherited |
+| Smoke tests | One-off `test` profile | Verifies debug exists | Verifies debug does not exist |
 
-**Tư duy quan trọng:** file production không có nhiệm vụ “dọn dẹp mọi thứ xấu” từ dev overlay, vì **dev overlay không được phép tham gia quá trình compose model production ngay từ đầu**.
+**Key mindset:** the production file's job is not to "clean up bad things" from the dev overlay, because **the dev overlay must never enter the production Compose model in the first place**.
 
-### Sơ đồ đường cấu hình
+### Configuration path diagram
 
 ~~~mermaid
 flowchart TD
-    B["compose.yaml<br/>safe baseline"] --> D["Chọn -f compose.yaml<br/>-f compose.dev.yaml"]
-    B --> P["Chọn -f compose.yaml<br/>-f compose.prod.yaml"]
+    B["compose.yaml<br/>safe baseline"] --> D["Select -f compose.yaml<br/>-f compose.dev.yaml"]
+    B --> P["Select -f compose.yaml<br/>-f compose.prod.yaml"]
     D --> DD["docker compose config<br/>DEV model"]
     P --> PP["docker compose config --format json<br/>PROD model"]
     PP --> G{"Production guardrail pass?"}
-    G -->|"Không"| STOP["BLOCK deploy<br/>sửa cấu hình"]
-    G -->|"Có"| DEPLOY["Chạy release image<br/>đúng context/project"]
+    G -->|"No"| STOP["BLOCK deploy<br/>fix configuration"]
+    G -->|"Yes"| DEPLOY["Run release image<br/>on right context/project"]
 ~~~
 
-**Không có mũi tên từ dev overlay tới production model**. Nếu pipeline có mũi tên đó, đây là lỗi phải chặn chứ không phải tình huống bình thường để hy vọng prod override sửa.
+**There is no arrow from the dev overlay to the production model.** If a pipeline contains that arrow, it is a blocking defect rather than a normal situation for a prod override to fix.
 
-## 3. Các đường nạp cấu hình Compose dễ gây nhầm
+## 3. Compose Loading Paths That Easily Cause Confusion
 
-### 3.1. Chạy không có `-f`
+### 3.1. Running without `-f`
 
-Ở các phiên bản Compose thông thường, khi chạy trong thư mục dự án **không chọn file bằng `-f`**, Compose tìm file chuẩn như `compose.yaml` và có thể tự nạp thêm `compose.override.yaml` nếu tồn tại. Điều này tiện cho dev nhưng **nguy hiểm nếu file override mặc định chứa debug/mount** và cùng nguồn được dùng trong quy trình triển khai.
+In standard Compose versions, running in a project directory **without specifying `-f`** makes Compose look for standard files like `compose.yaml` and automatically load `compose.override.yaml` if present. This is convenient in dev yet **dangerous if a default override holds debug/mounts** and the same directory is used in deployments.
 
-Vì vậy bài lab đặt tên **`compose.dev.yaml`** thay vì `compose.override.yaml` để dev phải chọn tường minh.
+Therefore this lab names the file **`compose.dev.yaml`** instead of `compose.override.yaml` so dev must be chosen explicitly.
 
-### 3.2. Chọn danh sách file chính xác bằng `-f`
+### 3.2. Selecting the exact file list with `-f`
 
 Dev:
 
@@ -119,66 +119,66 @@ Prod:
 docker compose -f compose.yaml -f compose.prod.yaml config
 ~~~
 
-Khi cung cấp các tham số `-f` tường minh, bạn đang chỉ rõ tập file được ghép và thứ tự của chúng. **Đừng đưa `compose.dev.yaml` vào cùng lệnh production**.
+Passing explicit `-f` flags defines both the file set and merge order. **Never include `compose.dev.yaml` in production commands.**
 
-Nếu môi trường có biến `COMPOSE_FILE`, hãy nắm rõ cách CLI nhận giá trị này. Trong CI, **cố định lệnh `-f` tường minh và kiểm tra model cuối**, không trông chờ shell đang sạch.
+If `COMPOSE_FILE` exists in the environment, understand how the CLI interprets it. In CI, **lock down explicit `-f` commands and validate the final model** instead of assuming the shell is clean.
 
-### 3.3. File phía sau có ưu tiên, nhưng không có nghĩa xóa toàn bộ
+### 3.3. Later files have precedence, yet do not wipe everything out
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml -f compose.prod.yaml config
 ~~~
 
-Nhìn qua có vẻ “prod đứng cuối sẽ thắng”. Nhưng điều đó **chỉ đúng cho những thuộc tính có cách merge cho phép ghi đè tương ứng**.
+At first glance it looks like "prod at the end will win." Yet that holds **only for properties whose merge semantics allow overriding**.
 
-Ví dụ:
+For example:
 
-- Mapping `environment.APP_DEBUG` có thể bị file sau ghi lại thành `false`.
-- Các `ports` và `volumes` có quy tắc hợp nhất/uniqueness riêng; bind mount hoặc host port từ file dev **có thể vẫn tồn tại** khi file prod không nói gì.
-- `build` từ dev có thể vẫn nằm trong model khi prod chỉ ghi `image`.
-- Thuộc tính `privileged`/`cap_add`/`security_opt` được đưa vào từ file trước có thể tiếp tục ảnh hưởng nếu file sau không vô hiệu hóa chúng đúng quy tắc.
+- Mapping key `environment.APP_DEBUG` can be overwritten by the later file to `false`.
+- `ports` and `volumes` have their own merge/uniqueness rules; bind mounts or host ports from the dev file **can remain active** if the prod file stays silent on them.
+- `build` from dev can stay in the model even when prod specifies `image`.
+- `privileged`/`cap_add`/`security_opt` introduced by an earlier file can remain active unless explicitly disabled per merge rules.
 
-Do đó **không dùng “prod cuối cùng” như một biện pháp bảo mật**.
+Therefore **never treat "prod last" as a security control**.
 
-### 3.4. `--env-file` không chọn file Compose
+### 3.4. `--env-file` does not select Compose files
 
 ~~~bash
 docker compose --env-file env/prod-preview.env \
   -f compose.yaml -f compose.prod.yaml config
 ~~~
 
-`--env-file` cung cấp nguồn giá trị cho **interpolation** như `${API_IMAGE}` và `${DB_PASSWORD_FILE}`. Nó **không tự loại bỏ** service/port/volume/debug được khai báo ở một Compose file đang tham gia merge.
+`--env-file` supplies values for **interpolation** such as `${API_IMAGE}` and `${DB_PASSWORD_FILE}`. It **does not strip out** services, ports, volumes, or debug settings declared in any merged Compose file.
 
-Phân biệt:
+Distinguish:
 
-- `.env`/`--env-file`: nguồn nội suy CLI.
-- `services.api.env_file`: đưa biến vào môi trường container.
-- `services.api.environment`: cấu hình môi trường container.
-- `secrets`: cấp file secret cho service cần đọc.
+- `.env`/`--env-file`: CLI interpolation source.
+- `services.api.env_file`: injects variables into the container environment.
+- `services.api.environment`: configures the container environment.
+- `secrets`: provisions secret files to services that need to read them.
 
-Không dùng `env_file` chứa mật khẩu rồi coi nó là secret store. Và không suy rằng giá trị `APP_ENV=production` ở env file sẽ tự ghi đè `APP_DEBUG: "true"` đã được khai báo literal trong overlay.
+Never put passwords in `env_file` and treat it as a secret store. Never assume `APP_ENV=production` in an env file automatically overrides literal `APP_DEBUG: "true"` declared in an overlay.
 
-### 3.5. `-p` tách namespace, không tách bảo mật
+### 3.5. `-p` separates namespaces, not security
 
 ~~~bash
 docker compose -p multi_env_dev ...
 docker compose -p multi_env_prod_preview ...
 ~~~
 
-Project name giúp tách tài nguyên Compose như container/network/named volume theo naming mặc định. Nhưng:
+Project names separate Compose resources like containers/networks/named volumes under default naming. Still:
 
-- Hai project vẫn chia sẻ **host ports** trên cùng Docker Engine.
-- Người có quyền cao với Docker daemon có thể thao tác với cả hai.
-- External volumes/networks hoặc tên resource `name:` cố định có thể tạo chia sẻ ngoài ý muốn.
-- Khác project không có nghĩa khác host, account cloud, secret store hay failure domain.
+- Both projects share **host ports** on the same Docker Engine.
+- Users with high Docker daemon privileges can act on both.
+- External volumes/networks or fixed `name:` fields can cause unintended sharing.
+- Different projects do not mean different hosts, cloud accounts, secret stores, or failure domains.
 
-Production thật nên được tách bằng **quyền, account/host/context, secret scope và policy** phù hợp, không chỉ đổi `-p`.
+Real production must be separated via **permissions, accounts/hosts/contexts, secret scopes, and policies**, not just changing `-p`.
 
-## 4. Hiểu Compose merge trước khi viết guardrail
+## 4. Understand Compose Merging Before Writing Guardrails
 
-### 4.1. Mapping environment thường merge theo khóa
+### 4.1. `environment` mappings usually merge by key
 
-File dev:
+Dev file:
 
 ~~~yaml
 services:
@@ -188,7 +188,7 @@ services:
       APP_ENV: development
 ~~~
 
-File prod:
+Prod file:
 
 ~~~yaml
 services:
@@ -198,9 +198,9 @@ services:
       APP_ENV: production
 ~~~
 
-Khi ghép dev rồi prod, hai khóa trên có thể nhận giá trị từ file prod. Nhưng **điều này không chứng minh những thuộc tính dev khác đã được loại bỏ**.
+When merging dev then prod, those two keys take prod values. Yet **that does not prove other dev attributes were removed**.
 
-### 4.2. Volume và port không đơn giản là “ghi đè cả mảng”
+### 4.2. Volumes and ports are not simple "replace entire array"
 
 Dev:
 
@@ -213,7 +213,7 @@ services:
       - "127.0.0.1:18000:8000"
 ~~~
 
-Prod chỉ ghi:
+Prod writes only:
 
 ~~~yaml
 services:
@@ -222,17 +222,17 @@ services:
       APP_DEBUG: "false"
 ~~~
 
-Sau merge, dev bind và host port có thể **vẫn còn** trong effective model. Việc đặt `volumes: []` trong một overlay khác cũng không phải cách xóa có tính di động vì quy tắc merge sequences đặc biệt.
+After merging, dev binds and host ports can **still remain** in the effective model. Even setting `volumes: []` in another overlay is not a portable removal method due to special sequence merge rules.
 
-Compose có những YAML tags như `!reset` hoặc `!override` trong phiên bản hỗ trợ; tuy nhiên semantics/khả năng tương thích phụ thuộc Compose plugin. Nếu một pipeline buộc phải xử lý inheritance phức tạp, **xác minh phiên bản và model cuối**. Phương án ưu tiên vẫn là **không ghép dev overlay vào production**.
+Compose offers YAML tags like `!reset` or `!override` in supported versions; however, semantics/compatibility depend on the Compose plugin. If a pipeline must handle complex inheritance, **verify the version and final model**. The preferred approach remains **never merging the dev overlay into production**.
 
-### 4.3. Các đường dẫn tương đối cần được hiểu thống nhất
+### 4.3. Relative paths must be interpreted consistently
 
-Với nhiều file `-f`, path tương đối của bind mounts/build contexts được xử lý theo quy tắc đường dẫn Compose, thường dựa trên **file Compose đầu tiên/project directory** của tập file. Đừng giả định path `./api` luôn tương đối với vị trí của overlay khi nó ở một folder khác.
+With multiple `-f` files, relative paths for bind mounts/build contexts follow Compose path rules, usually relative to **the first Compose file/project directory** in the file set. Never assume `./api` is always relative to an overlay's own folder when placed in a subdirectory.
 
-Hãy chạy lệnh từ thư mục được quy định và xem `docker compose config` để kiểm tra source paths thật.
+Run commands from the designated directory and check `docker compose config` to verify real source paths.
 
-### 4.4. Xem model cuối, không chỉ diff hai YAML
+### 4.4. Inspect the final model, not just a diff of two YAML files
 
 ~~~bash
 docker compose --env-file env/prod-preview.env \
@@ -240,55 +240,55 @@ docker compose --env-file env/prod-preview.env \
   -f compose.yaml -f compose.prod.yaml config
 ~~~
 
-Ở pipeline thật, **không đăng nguyên model vào log công khai** nếu file Compose có môi trường nhạy cảm, path riêng tư hoặc phần thông tin hạ tầng cần bảo vệ. Bước `config --quiet` kiểm tra syntax; bước `config --format json` cho phép chương trình kiểm tra policy mà không cần in toàn bộ model.
+In real pipelines, **never post the raw model to public logs** if the Compose file holds sensitive environments, private paths, or protected infrastructure details. `config --quiet` checks syntax; `config --format json` lets scripts enforce policies without printing the full model.
 
-## 5. Danh sách “mùi dev” cần chặn
+## 5. Checklist of "Dev Smells" to Block
 
-| Mùi cấu hình | Vì sao rủi ro trong môi trường thật? | Cách quản lý |
+| Config smell | Why risky in real environments? | How to manage |
 | --- | --- | --- |
-| `APP_DEBUG=true`, `FLASK_DEBUG=1`, `NODE_ENV=development` | Chi tiết lỗi, debug endpoint, behavior khác release | Gắn cờ fail trong production guard |
-| `--reload`, `--inspect`, `debugpy`, `pdb` trong `command`/`entrypoint` | Gỡ lỗi tương tác, restart, debugger port | Không có trong release runtime |
-| `volumes: ./src:/app` | Host source đè image đã kiểm thử | Cấm source bind trong production |
-| `develop.watch` | Đồng bộ/hot reload file dev | Cấm trong model production |
-| `ports: ["0.0.0.0:8000:8000"]` | Bỏ qua gateway/auth hoặc mở rộng bề mặt công khai | Chỉ ingress được kiểm soát có host ports |
-| `stdin_open: true`, `tty: true` cho app server | Shell/dev workflow không cần trong release | Không mặc định bật |
-| `privileged: true`, `cap_add` không cần thiết | Nới Linux capabilities đáng kể | Deny mặc định; exception review |
-| Docker socket bind mount | Có thể cho container điều khiển Docker daemon | Không dùng nếu không có thiết kế cực kỳ cụ thể |
-| `network_mode: host` hoặc `pid: host` | Phá/tăng chia sẻ namespace | Chỉ dùng khi được phê duyệt rõ |
-| `build: ./api` trong production deploy | Image có thể bị build lại ngoài pipeline đã test | Deploy image artifact đã được ký/pin |
-| `image: app:latest` | Mutable tag, không truy xuất chính xác artifact | Dùng release version/digest |
-| File `.env`/secret raw dưới mount | Lộ credential từ host và container | Secret store/runtime file scope |
-| Logging `debug/trace` không lọc | Có thể lộ request header/token/SQL | Logging production có redaction |
-| Volume/project global name dùng chung dev/prod | Chia sẻ hoặc ghi nhầm database | Namespace và ownership rõ |
+| `APP_DEBUG=true`, `FLASK_DEBUG=1`, `NODE_ENV=development` | Error details, debug endpoints, non-release behavior | Fail in production guard |
+| `--reload`, `--inspect`, `debugpy`, `pdb` in `command`/`entrypoint` | Interactive debugging, restarts, debugger ports | Forbidden in release runtime |
+| `volumes: ./src:/app` | Host source masks tested image | Ban source binds in production |
+| `develop.watch` | Dev file sync/hot reload | Ban in production models |
+| `ports: ["0.0.0.0:8000:8000"]` | Bypasses gateway/auth or widens public exposure | Only controlled ingress gets host ports |
+| `stdin_open: true`, `tty: true` for app servers | Unneeded shell/dev workflows in releases | Disabled by default |
+| `privileged: true`, unnecessary `cap_add` | Broadly expands Linux capabilities | Deny by default; reviewed exceptions only |
+| Docker socket bind mount | Can let container control Docker daemon | Never use without extreme justification |
+| `network_mode: host` or `pid: host` | Breaks/widens namespace sharing | Allow only with explicit approval |
+| `build: ./api` in production deploy | Image can rebuild outside tested pipeline | Deploy signed/pinned image artifacts |
+| `image: app:latest` | Mutable tag, breaks exact artifact traceability | Use release versions/digests |
+| Raw `.env`/secret files mounted | Exposes credentials from host and container | Secret store / scoped runtime files |
+| Unfiltered `debug/trace` logging | Can log request headers/tokens/SQL | Production logging with redaction |
+| Global volume/project names shared across dev/prod | Shared or miswritten databases | Clear namespaces and ownership |
 
-**Không phải mọi bind mount đều sai ở production**: có tình huống mount config/certificate read-only được quản lý đúng policy. Nhưng mục tiêu của lab là **cấm tất cả bind mounts trong release-preview model** để có một invariant đơn giản và kiểm chứng được; dự án thật có thể mở exception có review theo mount target/source.
+**Not every bind mount is wrong in production:** managed read-only config/certificate mounts under policy have valid uses. Still, this lab **bans all bind mounts in the release-preview model** for a simple, verifiable invariant; real projects can allowlist reviewed exceptions by mount target/source.
 
-## 6. Ngăn debug ở cả cấu hình và ứng dụng
+## 6. Blocking Debug in Both Configuration and Application
 
-### 6.1. Một flag là chưa đủ
+### 6.1. One flag is not enough
 
-Tắt:
+Setting:
 
 ~~~yaml
 environment:
   APP_DEBUG: "false"
 ~~~
 
-là cần nhưng chưa đủ nếu:
+is necessary yet insufficient if:
 
-- Command vẫn chứa `--inspect=0.0.0.0:9229` hoặc `--reload`.
-- Container vẫn publish debug port.
-- Mã ứng dụng vẫn mở endpoint diagnostic không auth.
-- Package debug/server auto-reload vẫn được đóng gói trong release image.
-- Logging vẫn in request headers hoặc biến môi trường.
-- Proxy vẫn route tới `/debug` ngoài ý muốn.
-- Service có mount Docker socket hoặc host source.
+- `command` still contains `--inspect=0.0.0.0:9229` or `--reload`.
+- The container still publishes a debug port.
+- Application code still exposes unauthenticated diagnostic endpoints.
+- Debug/auto-reload server packages remain bundled in the release image.
+- Logs still dump request headers or environment variables.
+- The proxy still routes to `/debug` unexpectedly.
+- A service mounts the Docker socket or host source.
 
-Production cần **kết hợp** runtime flags, image contents, network/ports, identity và kiểm thử endpoint.
+Production requires **combining** runtime flags, image contents, networks/ports, identities, and endpoint tests.
 
-### 6.2. Fail-fast trong app
+### 6.2. Fail fast inside the application
 
-Ví dụ Python:
+Python example:
 
 ~~~python
 APP_ENV = os.getenv("APP_ENV", "production")
@@ -300,21 +300,21 @@ if APP_ENV in {"production", "staging"} and APP_DEBUG:
     raise RuntimeError("Debug mode is forbidden in protected environments")
 ~~~
 
-Giúp tránh một lớp lỗi do cấu hình sai. Nhưng nếu ai đó đặt `APP_ENV=development` trong production, check này không còn bảo vệ. **Không dùng app check như lớp phòng vệ duy nhất**; còn cần policy kiểm Compose model/CI và phân tách quyền triển khai.
+This prevents one class of misconfiguration. Yet if someone sets `APP_ENV=development` in production, this check stops protecting you. **Do not rely on app checks as the sole defense**; pair them with CI Compose-model policy checks and separated deployment permissions.
 
-### 6.3. Không trả bí mật ở debug endpoint
+### 6.3. Never return secrets on debug endpoints
 
-Một endpoint phát triển có thể chỉ trả thông tin **không nhạy cảm**:
+A development endpoint should return only **non-sensitive** info:
 
 ~~~json
 {"environment":"development","debug":true}
 ~~~
 
-Không trả `os.environ` đầy đủ, database URL chứa password, internal token, private key, stack trace nhạy cảm hoặc file system paths. Lab sử dụng endpoint debug đơn giản chỉ để chứng minh sự khác biệt giữa hai môi trường.
+Never return full `os.environ`, password-bearing database URLs, internal tokens, private keys, sensitive stack traces, or filesystem paths. The lab uses a simple debug endpoint solely to prove the difference between two environments.
 
-## 7. Bind mount mã nguồn: ích lợi dev và rủi ro production
+## 7. Source Bind Mounts: Dev Convenience vs. Production Risk
 
-### 7.1. Dev chỉ mount file cần chỉnh
+### 7.1. Dev mounts only editable files
 
 ~~~yaml
 services:
@@ -328,40 +328,40 @@ services:
           create_host_path: false
 ~~~
 
-Bind mount cho phép container đọc phiên bản file đang nằm trên host, tiện khi phát triển. `read_only: true` ngăn process container sửa file đó theo mount semantics thông thường, nhưng **không ngăn host thay đổi file**; image không còn là nguồn duy nhất quyết định code đang chạy.
+Bind mounts let containers read host file edits during development. `read_only: true` stops the container process from modifying the file under standard mount semantics, yet **does not stop the host from changing it**; the image is no longer the sole source of running code.
 
-`create_host_path: false` giúp tránh âm thầm tạo một đường dẫn host rỗng khi source path bị gõ sai, trong các phiên bản hỗ trợ.
+`create_host_path: false` prevents silently creating an empty host path on source typos in supported versions.
 
-### 7.2. Bind mount không đồng nghĩa tự reload
+### 7.2. Bind mounts do not equal auto-reload
 
-Nếu Python server đã import code và không có watcher, thay `app.py` trên host không bắt buộc khiến tiến trình đang chạy dùng code mới. Dev có thể cần restart service, hoặc dùng một dev server hỗ trợ reload. **Không đem `--reload`/watcher sang production chỉ vì nó tiện ở laptop.**
+If a Python server already imported the code and lacks a watcher, changing `app.py` on the host does not force the running process to pick up new code. Dev may require restarting the service or using a reload-enabled dev server. **Never bring `--reload`/watchers to production just because they were handy on a laptop.**
 
-### 7.3. Rủi ro supply chain và drift
+### 7.3. Supply-chain and drift risks
 
-Production source bind có thể khiến:
+Source binds in production can cause:
 
-- Cùng image tag nhưng hai host chạy code khác nhau.
-- Code đang chạy không trùng nội dung đã build, scan, ký hoặc test.
-- Host compromise/sửa file làm thay runtime ngoài deploy pipeline.
-- Các import/package xuất hiện trên host nhưng không có trong image.
-- Backup/mount permissions khác nhau giữa Linux, Docker Desktop và CI runner.
+- Two hosts running different code under the same image tag.
+- Running code diverging from what was built, scanned, signed, or tested.
+- Host compromise/edits altering runtime outside the deploy pipeline.
+- Host-only imports/files missing inside the image.
+- Backup/mount permission mismatches across Linux, Docker Desktop, and CI runners.
 
-Mục tiêu release là **image chứa code cần chạy**, không lệ thuộc `./api` trên máy người triển khai.
+The release goal is **an image containing the exact runnable code**, never depending on `./api` on an operator's host.
 
-### 7.4. Không mount Docker socket để debug
+### 7.4. Never mount the Docker socket for debugging
 
 ~~~yaml
 volumes:
   - /var/run/docker.sock:/var/run/docker.sock
 ~~~
 
-Đây không phải “mount source bình thường”. Một container có Docker socket có thể tương tác với daemon với quyền rất cao trong nhiều cấu hình. Đừng đưa vào cả dev lẫn production nếu không có nhu cầu và threat model đặc biệt.
+This is not an "ordinary source mount." A container with the Docker socket can interact with the daemon at very high privilege in many setups. Keep it out of both dev and production unless a specific threat model and design require it.
 
-## 8. Release image phải là artifact riêng
+## 8. Release Images Must Be Separate Artifacts
 
-### 8.1. Build trong dev và deploy release là hai giai đoạn khác nhau
+### 8.1. Building in dev and deploying releases are separate phases
 
-Dev overlay có thể dùng:
+Dev overlay may use:
 
 ~~~yaml
 services:
@@ -371,31 +371,31 @@ services:
       dockerfile: Dockerfile
 ~~~
 
-Production deployment nên chọn một image đã được build/kiểm thử trong CI, lưu ở registry đáng tin và tham chiếu bằng **digest được xác minh** khi cần tính bất biến:
+Production deployment should pick an image built/tested in CI, stored in a trusted registry, and referenced by **verified digest** when immutability is required:
 
 ~~~yaml
 services:
   api:
-    image: registry.example.com/team/api@sha256:<digest-that-da-kiem-chung>
+    image: registry.example.com/team/api@sha256:<verified-real-digest>
 ~~~
 
-Dòng trên chỉ minh họa cú pháp. Placeholder `<digest-that-da-kiem-chung>` **không chạy được**; không tự bịa digest thật. Trong lab prod-preview ta dùng tag local `release-preview` để không cần registry. **Tag đó không tương đương chính sách pin digest production thật.**
+This line illustrates syntax only. Placeholder `<verified-real-digest>` **is not runnable**; never invent digests. In the prod-preview lab we use local tag `release-preview` so no registry is needed. **That tag is not equivalent to a real production digest-pinning policy.**
 
-### 8.2. Chú ý `build` còn sót sau merge
+### 8.2. Watch out for leftover `build` after merging
 
-Nếu bạn chạy:
+If you run:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml -f compose.prod.yaml up --build
 ~~~
 
-model có thể vẫn chứa `build` do dev overlay thêm vào. Dù `image` sau cùng là tag release, `up --build` vẫn có thể build lại artifact bằng mã nguồn local, phá đường đi image promotion.
+the model may still retain `build` added by the dev overlay. Even if the final `image` is a release tag, `up --build` can rebuild from local source, breaking image promotion.
 
-Production guard phải **từ chối key `build` trong service model**, không chỉ đọc tag image.
+Production guards must **reject any `build` key in service models**, not just inspect image tags.
 
-### 8.3. Giữ bí mật ngoài image
+### 8.3. Keep secrets out of images
 
-Không viết:
+Never write:
 
 ~~~dockerfile
 ARG DB_PASSWORD
@@ -403,11 +403,11 @@ ENV DB_PASSWORD=$DB_PASSWORD
 RUN echo "$DB_PASSWORD" > /app/password.txt
 ~~~
 
-Token/password có thể bị lưu trong layer, image config, build cache, logs và artifact tùy quy trình. Dùng runtime file secrets cho service và BuildKit build secrets cho nhu cầu build thực sự, theo policy của môi trường.
+Tokens/passwords can persist in layers, image configs, build caches, logs, and artifacts. Use runtime file secrets for services and BuildKit build secrets for genuine build-time needs per environment policy.
 
-## 9. Lab nhiều môi trường: cấu trúc đầy đủ
+## 9. Multi-Environment Lab: Complete Structure
 
-Lab tạo **hai project Compose khác nhau** trên cùng Engine để thực hành, không phải mô hình bảo mật cho production thực tế.
+The lab creates **two separate Compose projects** on the same Engine for practice — not a security model for real production.
 
 ~~~text
 workspace/
@@ -434,16 +434,16 @@ workspace/
     └── preview_db_password.txt
 ~~~
 
-Các biến và file secret chia riêng:
+Variables and secret files are separated:
 
-- Dev có `secrets/dev_db_password.txt` chỉ để học, trong folder bị `.gitignore` bỏ qua.
-- Prod-preview có secret source **ở ngoài repository**: `../multi-env-private/preview_db_password.txt`.
-- Các file trong `env/` **chỉ chứa tham chiếu image, secret path và cổng không nhạy cảm**, không chứa mật khẩu.
-- Cả hai project dùng cùng logical volume key `pg_data` nhưng có **tên volume Docker khác** nhờ `-p` riêng.
+- Dev uses `secrets/dev_db_password.txt` strictly for learning, inside a `.gitignore`-ignored folder.
+- Prod-preview uses a secret source **outside the repository**: `../multi-env-private/preview_db_password.txt`.
+- Files in `env/` **contain only image refs, secret paths, and non-sensitive ports**, never passwords.
+- Both projects share logical volume key `pg_data` yet get **distinct Docker volume names** via distinct `-p` names.
 
-### 9.1. Tạo cấu trúc trên Bash/Zsh
+### 9.1. Create the structure on Bash/Zsh
 
-Từ thư mục `workspace`:
+From `workspace`:
 
 ~~~bash
 mkdir -p multi-env-guard-lab/api multi-env-guard-lab/proxy
@@ -462,9 +462,9 @@ chmod 0600 multi-env-private/preview_db_password.txt
 cd multi-env-guard-lab
 ~~~
 
-Trên Linux native, quyền `0600` có thể tương tác với file-backed secret mount theo UID/container runtime; PostgreSQL official image khởi động bằng entrypoint có cơ chế đọc mật khẩu khi init. **Nếu permission fail, kiểm tra process UID/owner/mount thay vì chmod 777.** Với Windows/macOS Docker Desktop, ACL/file sharing semantics khác Linux; cần xác minh thực tế.
+On native Linux, `0600` permissions interact with file-backed secret mounts depending on UID/container runtime; the official PostgreSQL image entrypoint reads the password during init. **If permissions fail, check process UID/owner/mount instead of `chmod 777`.** On Windows/macOS Docker Desktop, ACL/file-sharing semantics differ from Linux; verify in practice.
 
-### 9.2. Tạo file trên PowerShell
+### 9.2. Create files in PowerShell
 
 ~~~powershell
 New-Item -ItemType Directory -Force multi-env-guard-lab\api | Out-Null
@@ -485,12 +485,12 @@ New-Item -ItemType Directory -Force multi-env-private | Out-Null
   (New-Object System.Text.UTF8Encoding($false))
 )
 
-# Trước khi dùng giá trị thật, kiểm tra và hạn chế ACL theo chính sách.
+# Before using real values, inspect and restrict ACLs per policy.
 icacls multi-env-private
 Set-Location multi-env-guard-lab
 ~~~
 
-Đây chỉ là cách tạo file demo **không BOM**. PowerShell không tự áp dụng mode Linux 0600; với credentials thực phải cấu hình NTFS ACL/runner identity phù hợp. Không đặt credential thật vào mã nguồn hoặc history.
+This creates **BOM-free** demo files. PowerShell does not enforce Linux `0600` modes; for real credentials, configure proper NTFS ACLs/runner identities. Never store real credentials in source or history.
 
 ### 9.3. `.gitignore`
 
@@ -504,9 +504,9 @@ __pycache__/
 *.pem
 ~~~
 
-Nếu `env/dev.env` hoặc `env/prod-preview.env` không chứa bí mật, có thể commit chúng sau review, nhưng **không** commit file secret. `.gitignore` không loại secret đã được track trước đó khỏi Git history; nếu credential từng bị commit, phải revoke/rotate.
+If `env/dev.env` or `env/prod-preview.env` contain no secrets, they may be committed after review, but **never** commit secret files. `.gitignore` does not scrub previously tracked secrets from Git history; if a credential was ever committed, revoke/rotate it.
 
-## 10. Python API: endpoint debug có kiểm soát
+## 10. Python API: Controlled Debug Endpoint
 
 ### 10.1. `api/Dockerfile`
 
@@ -525,7 +525,7 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-Dockerfile này được dùng cho lab dev và release-preview; không cài interactive debugger. Runtime chạy non-root và không cần ghi code. Trong production thực tế nên dùng image đã được scan/test và pin digest thay cho tag local.
+This Dockerfile serves both dev and release-preview labs; no interactive debugger is installed. Runtime executes non-root and needs no code writes. In real production, use scanned/tested, digest-pinned images instead of local tags.
 
 `api/.dockerignore`:
 
@@ -555,7 +555,7 @@ APP_DEBUG = os.getenv("APP_DEBUG", "false").strip().lower() in {
 DB_HOST = os.getenv("DB_HOST", "db")
 DB_PORT = int(os.getenv("DB_PORT", "5432"))
 
-# Defense in depth: không cho bật debug khi APP_ENV được khai báo protected.
+# Defense in depth: refuse to enable debug when APP_ENV is declared protected.
 if APP_ENV in {"production", "staging"} and APP_DEBUG:
     raise RuntimeError("Refusing to run debug in a protected environment")
 
@@ -589,7 +589,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/":
             self.send_json(200, {"service": "api", "message": "hello"})
         elif self.path == "/debug/config" and APP_DEBUG:
-            # Không hiển thị credentials, environment dump hoặc stack trace.
+            # Never expose credentials, environment dumps, or stack traces.
             self.send_json(
                 200,
                 {"environment": APP_ENV, "debug": True},
@@ -606,18 +606,18 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-**Hai lớp bảo vệ trong code:**
+**Two layers of protection in code:**
 
-1. Debug endpoint chỉ được xử lý nếu `APP_DEBUG` bật.
-2. Một số nhãn môi trường được bảo vệ sẽ khiến app fail-fast nếu debug bật.
+1. The debug endpoint responds only when `APP_DEBUG` is enabled.
+2. Protected environment labels cause the app to fail fast if debug is enabled.
 
-Tuy vậy, app check vẫn có thể bị vượt qua bởi cấu hình `APP_ENV=development` đưa nhầm vào prod. Bước **kiểm tra model cuối** ở mục 17 phải độc lập phát hiện điều này.
+Still, an app check can be bypassed if `APP_ENV=development` slips into prod. The **final-model inspection** in section 17 must catch this independently.
 
-### 10.3. Giới hạn của readiness trong lab
+### 10.3. Limitation of readiness in the lab
 
-`/ready` chỉ kiểm tra TCP tới `db:5432`. Nó không xác thực PostgreSQL hay kiểm schema. Để khẳng định hệ thống thật ready, cần SQL/transaction test có credential tương ứng. Lab có thêm service `db-smoke` kiểm chứng SQL auth ở mục 13.
+`/ready` checks only TCP connectivity to `db:5432`. It does not authenticate to PostgreSQL or check schemas. Confirming real system readiness requires SQL/transaction checks with valid credentials. The lab adds a `db-smoke` service testing SQL auth in section 13.
 
-## 11. Nginx proxy: một image chứa config, không bind file prod
+## 11. Nginx Proxy: Config Inside Image, No Prod Bind Mounts
 
 ### 11.1. `proxy/Dockerfile`
 
@@ -627,7 +627,7 @@ FROM nginx:1.28-alpine
 COPY default.conf /etc/nginx/conf.d/default.conf
 ~~~
 
-Image `proxy` đã chứa cấu hình Nginx cần chạy. Vì file Compose nền **không bind mount** `default.conf`, production-preview không phụ thuộc một cấu hình Nginx bị thay từ host.
+The `proxy` image already contains the required Nginx config. Since the base Compose file **does not bind mount** `default.conf`, production-preview never depends on a host-edited Nginx config.
 
 ### 11.2. `proxy/default.conf`
 
@@ -655,11 +655,11 @@ server {
 }
 ~~~
 
-Ở đây Nginx dùng Docker service name `api` qua network `frontend`. Nó có thể phân giải lại `api` theo resolver/cache của cấu hình lab; đây **không phải** bảo đảm đầy đủ active health checking hay zero-downtime rollout.
+Here Nginx resolves Docker service `api` over the `frontend` network. It can re-resolve `api` per the lab's resolver/cache config; this **does not guarantee** active health checking or zero-downtime rollouts.
 
-`/healthz` là health của **proxy**, không tự chứng minh API/DB ready. Smoke test sẽ gọi thêm `/ready` qua proxy.
+`/healthz` reflects **proxy** health, not API/DB readiness. Smoke tests additionally query `/ready` through the proxy.
 
-## 12. File nền `compose.yaml`: không có dấu vết dev
+## 12. Base File `compose.yaml`: Zero Dev Traces
 
 ~~~yaml
 name: multi_env_guard_lab
@@ -810,39 +810,39 @@ secrets:
     file: "${DB_PASSWORD_FILE:?DB_PASSWORD_FILE must be set}"
 ~~~
 
-### 12.1. Những điều cố ý **không có** trong file nền
+### 12.1. What is intentionally **absent** from the base file
 
-- Không có `build` cho API/proxy.
-- Không có bind mount `./api`, `./proxy` hoặc Docker socket.
-- Không có `ports` publish API, DB hoặc proxy.
-- Không có `develop.watch`, `stdin_open`, `tty`, `privileged`, `cap_add`.
-- Không có raw password trong `environment`; chỉ đường dẫn `POSTGRES_PASSWORD_FILE`.
-- Không có debug=true hoặc command chạy dev server.
-- Không có project-specific host path gắn thẳng dữ liệu PostgreSQL; volume được quản lý bởi Compose.
+- No `build` on API/proxy.
+- No bind mounts for `./api`, `./proxy`, or the Docker socket.
+- No published `ports` on API, DB, or proxy.
+- No `develop.watch`, `stdin_open`, `tty`, `privileged`, `cap_add`.
+- No raw passwords in `environment`; only the `POSTGRES_PASSWORD_FILE` path.
+- No `debug=true` or dev-server commands.
+- No project-specific host path directly attaching PostgreSQL data; Compose manages the volume.
 
-### 12.2. Network và volume
+### 12.2. Networks and volumes
 
 ~~~mermaid
 flowchart LR
   C["smoke<br/>test profile"] -->|"proxy:80"| P["proxy"]
-  P -->|"api:8000 trên frontend"| A["api"]
-  A -->|"db:5432 trên backend"| D["db"]
+  P -->|"api:8000 on frontend"| A["api"]
+  A -->|"db:5432 on backend"| D["db"]
   D --> V[("pg_data<br/>named volume")]
   S["db_password file secret"] --> D
   S --> T["db-smoke<br/>test profile"]
 ~~~
 
-`backend.internal: true` hỗ trợ phân tách topology nhưng không thay DB authentication hay firewall. API ở cả frontend/backend là cầu nối **ở tầng ứng dụng**. PostgreSQL vẫn cần secret, volume đúng target và backup riêng.
+`backend.internal: true` helps isolate topology yet does not replace DB authentication or firewalls. The API sitting on both `frontend`/`backend` bridges them **at the application layer**. PostgreSQL still needs secrets, right target volumes, and separate backups.
 
-### 12.3. Healthcheck không thay smoke test
+### 12.3. Healthchecks do not replace smoke tests
 
-- `db` dùng `pg_isready`, phản ánh listener nhưng không xác nhận toàn bộ authentication/schema.
-- `api` dùng `/ready`, thử TCP DB nhưng không chạy SQL thật.
-- `proxy` dùng `/healthz`, chỉ phản ánh Nginx process.
-- `smoke` xác minh HTTP và **trạng thái debug endpoint**.
-- `db-smoke` đăng nhập DB qua network với password file và xác minh kết quả SQL.
+- `db` uses `pg_isready`, reflecting the listener without verifying full authentication/schemas.
+- `api` uses `/ready`, probing DB TCP without running real SQL.
+- `proxy` uses `/healthz`, reflecting only the Nginx process.
+- `smoke` verifies HTTP and **debug endpoint status**.
+- `db-smoke` authenticates to the DB over the network using the password file and asserts SQL output.
 
-## 13. Dev overlay: `compose.dev.yaml`
+## 13. Dev Overlay: `compose.dev.yaml`
 
 ~~~yaml
 services:
@@ -875,28 +875,28 @@ services:
       EXPECT_DEBUG: "true"
 ~~~
 
-### 13.1. Dev mới có build/source bind/host ports
+### 13.1. Only dev gets build/source binds/host ports
 
-Đây là **tính năng phát triển được chọn có chủ đích**:
+These are **intentionally chosen development features**:
 
-- Build API/proxy từ source local để thấy thay đổi.
-- Mount `api/app.py` read-only; nếu sửa code sau khi Python đã chạy, có thể cần restart, không có watcher mặc định.
-- Publish riêng API port 18000 **trên host loopback** để thử trực tiếp.
-- Publish proxy port 18088 **trên host loopback** để thử đường Nginx.
-- Bật endpoint `/debug/config` chỉ trả dữ liệu mô phỏng không nhạy cảm.
-- Smoke test ở dev **kỳ vọng** debug endpoint có tồn tại.
+- Build API/proxy from local source to test edits.
+- Mount `api/app.py` read-only; if editing code after Python starts, a restart may be needed since there is no default watcher.
+- Publish API port 18000 separately **on host loopback** for direct testing.
+- Publish proxy port 18088 **on host loopback** for testing through Nginx.
+- Enable `/debug/config` returning only non-sensitive mock info.
+- Dev smoke test **expects** the debug endpoint to exist.
 
-### 13.2. Không dùng file này trong production
+### 13.2. Never use this file in production
 
-Chỉ cần một dấu nhầm:
+Just one accidental flag:
 
 ~~~bash
 -f compose.dev.yaml
 ~~~
 
-ở pipeline release, bạn có thể đem theo source bind, build, host ports và debug flags. File prod đứng sau **không chắc xóa** các giá trị này.
+in a release pipeline can carry over source binds, builds, host ports, and debug flags. A trailing prod file **is not guaranteed to remove** them.
 
-## 14. Prod overlay: `compose.prod.yaml`
+## 14. Prod Overlay: `compose.prod.yaml`
 
 ~~~yaml
 services:
@@ -919,15 +919,15 @@ services:
       EXPECT_DEBUG: "false"
 ~~~
 
-Đây là file thêm các policy/runtime knobs cần thiết. Nó **không chứa logic xóa dev bind/ports**, vì quy trình production chỉ được ghép từ `compose.yaml` và `compose.prod.yaml`.
+This file adds required operational policies/runtime knobs. It **contains no logic to strip dev binds/ports**, because production workflows compose strictly from `compose.yaml` and `compose.prod.yaml`.
 
-### 14.1. Phân biệt prod-preview với production thật
+### 14.1. Distinguishing prod-preview from real production
 
-Lab `prod-preview` được dựng trên cùng Docker Engine local và **không publish host port nào**. Nó chủ yếu chứng minh cấu hình release **không còn debug, source mounts hoặc build**; smoke client trong Docker network gọi `http://proxy`.
+The `prod-preview` lab runs on the same local Docker Engine and **publishes zero host ports**. It primarily proves the release config **has no debug, source mounts, or builds**; the smoke client inside the Docker network calls `http://proxy`.
 
-Một production Internet-facing thật sẽ cần ingress/LB, TLS, firewall, monitoring và chính sách publish phù hợp; những thành phần đó phải được thiết kế và kiểm chứng riêng. Việc lab không publish host ports **không phải bản mẫu triển khai Internet trực tiếp**.
+Real Internet-facing production needs ingress/LB, TLS, firewalls, monitoring, and appropriate publishing policies; those components must be designed and tested separately. Omitting host ports in the lab **is not a direct Internet deployment blueprint**.
 
-### 14.2. File môi trường chỉ mang giá trị nội suy
+### 14.2. Env files hold only interpolation values
 
 `env/dev.env`:
 
@@ -947,15 +947,15 @@ PROXY_IMAGE=multi-env-proxy:release-preview
 DB_PASSWORD_FILE=../multi-env-private/preview_db_password.txt
 ~~~
 
-Các giá trị `API_IMAGE`/`PROXY_IMAGE` là **tag local cho bài lab**. Với production thật, dùng image registry/digest đã phê duyệt, không dùng `:release-preview` làm quy tắc bất biến.
+`API_IMAGE`/`PROXY_IMAGE` values are **local tags for the lab**. For real production, use approved registry/digest references rather than treating `:release-preview` as an immutability rule.
 
-`DB_PASSWORD_FILE` là **path**, không phải secret value; file phải tồn tại và được Engine/Compose truy cập đúng runtime. Đường dẫn tương đối ở đây được resolve theo ngữ nghĩa Compose của file nền trong project, không phải từ thư mục chứa `env/prod-preview.env`.
+`DB_PASSWORD_FILE` is a **path**, not a secret value; the file must exist and be accessible to Engine/Compose at runtime. Relative paths here resolve per Compose semantics relative to the base file in the project, not relative to the folder holding `env/prod-preview.env`.
 
-## 15. Chạy và kiểm chứng môi trường DEV
+## 15. Running and Verifying the DEV Environment
 
-### 15.1. Đặt tên project rõ ràng
+### 15.1. Set an explicit project name
 
-Từ thư mục `multi-env-guard-lab`:
+From `multi-env-guard-lab`:
 
 ~~~bash
 docker context show
@@ -967,9 +967,9 @@ docker compose --env-file env/dev.env \
   config --quiet
 ~~~
 
-Trên PowerShell, viết một dòng hoặc dùng backtick nối lệnh theo cú pháp PowerShell; không dùng `\` để nối dòng như Bash.
+In PowerShell, write commands on one line or use PowerShell backtick line continuations; do not use Bash's `\` continuations.
 
-### 15.2. Xem một số giá trị hiệu lực
+### 15.2. Inspect selected effective values
 
 ~~~bash
 docker compose --env-file env/dev.env \
@@ -978,18 +978,18 @@ docker compose --env-file env/dev.env \
   config
 ~~~
 
-Model DEV phải chứa:
+The DEV model must show:
 
 ~~~text
 api.environment.APP_ENV = development
 api.environment.APP_DEBUG = true
 api.build = ./api
-api.volumes có bind /app/app.py
-api.ports có host 127.0.0.1:18000
-proxy.ports có host 127.0.0.1:18088
+api.volumes has bind /app/app.py
+api.ports has host 127.0.0.1:18000
+proxy.ports has host 127.0.0.1:18088
 ~~~
 
-Các dòng trên là **diễn giải ngắn**, không phải output YAML chính xác của Compose. Nếu một giá trị khác mong đợi, không start stack; kiểm tra biến nội suy từ shell/`--env-file` và tập `-f`.
+The lines above are **short descriptions**, not exact Compose YAML output. If any value differs from expectations, do not start the stack; check shell/`--env-file` interpolation variables and `-f` files.
 
 ### 15.3. Start/wait
 
@@ -1005,24 +1005,24 @@ docker compose --env-file env/dev.env \
   ps -a
 ~~~
 
-Các cờ `--wait`/`--wait-timeout` yêu cầu Compose plugin hỗ trợ. Nếu không, dùng `up -d` rồi polling có deadline để kiểm tra DB/API readiness.
+`--wait`/`--wait-timeout` require Compose plugin support. Otherwise, run `up -d` and poll with a deadline to check DB/API readiness.
 
-### 15.4. Kiểm tra proxy và API debug từ host
+### 15.4. Check proxy and API debug from the host
 
 ~~~bash
 curl -fsS http://127.0.0.1:18088/ready
 curl -fsS http://127.0.0.1:18000/debug/config
 ~~~
 
-Kỳ vọng endpoint dev:
+Expected dev endpoint output:
 
 ~~~json
 {"environment":"development","debug":true}
 ~~~
 
-Do API chỉ publish trên host loopback, những process trên host vẫn có thể gọi debug port. Đây **không phải bảo mật tuyệt đối**; giá trị chỉ là demo. Không trả credential hoặc environment dump qua endpoint đó.
+Since the API publishes only on host loopback, processes on the host can still reach the debug port. This is **not absolute security**; values are demo-only. Never return credentials or environment dumps via that endpoint.
 
-### 15.5. Chạy smoke tests của DEV
+### 15.5. Run DEV smoke tests
 
 ~~~bash
 docker compose --env-file env/dev.env \
@@ -1036,16 +1036,16 @@ docker compose --env-file env/dev.env \
   --profile test run --rm --no-deps db-smoke
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 PASS HTTP readiness, payload, debug policy
 PASS authenticated SQL assertion
 ~~~
 
-Hai lệnh trả exit code nonzero khi assertion thất bại. `--no-deps` chỉ hợp lý vì core đã được `up --wait` trước; nó không tự chạy DB/API từ trạng thái trống.
+Both commands exit non-zero if assertions fail. `--no-deps` makes sense only because core services were brought up with `up --wait` first; it does not start DB/API from scratch.
 
-### 15.6. Tắt đúng project DEV
+### 15.6. Shut down only the DEV project
 
 ~~~bash
 docker compose --env-file env/dev.env \
@@ -1054,22 +1054,22 @@ docker compose --env-file env/dev.env \
   down
 ~~~
 
-`down` mặc định giữ named volume; **đừng dùng `down -v`** khi vẫn muốn giữ DB dev để thử lại.
+Default `down` keeps named volumes; **do not run `down -v`** if you want to keep the dev DB for further testing.
 
-## 16. Build release-preview và chạy model không dev
+## 16. Building `release-preview` and Running the Dev-Free Model
 
-### 16.1. Build hai image artifact cho lab
+### 16.1. Build both lab image artifacts
 
-Chạy từ thư mục project:
+Run from the project directory:
 
 ~~~bash
 docker build -t multi-env-api:release-preview ./api
 docker build -t multi-env-proxy:release-preview ./proxy
 ~~~
 
-Đây là build **thủ công cho lab**. Trong pipeline production thực tế, build nên nằm trong CI với test/scanning/provenance/push registry; deployment **không tự build lại**.
+This is a **manual lab build**. In a real production pipeline, builds belong in CI with tests/scanning/provenance/registry pushes; deployment **never rebuilds**.
 
-### 16.2. Validate cấu hình được chọn
+### 16.2. Validate the selected configuration
 
 ~~~bash
 docker compose --env-file env/prod-preview.env \
@@ -1078,9 +1078,9 @@ docker compose --env-file env/prod-preview.env \
   config --quiet
 ~~~
 
-Chỉ hai file này được tham gia model. Chúng **không thêm** bind mount source hoặc published port. Để thấy cụ thể, dùng `config --format json` và guard script ở mục 17.
+Only these two files participate in the model. They **add no** source bind mounts or published ports. To verify concretely, use `config --format json` and the guard script in section 17.
 
-### 16.3. Start release-preview
+### 16.3. Start `release-preview`
 
 ~~~bash
 docker compose --env-file env/prod-preview.env \
@@ -1089,9 +1089,9 @@ docker compose --env-file env/prod-preview.env \
   up -d --wait --wait-timeout 90 db api proxy
 ~~~
 
-**Không dùng `--build` ở đây.** Cả API và proxy đều phải dùng image local release-preview đã build ở bước 16.1 hoặc image release khác đã được cung cấp.
+**Never use `--build` here.** Both API and proxy must run the local `release-preview` images built in step 16.1 or another supplied release image.
 
-### 16.4. Kiểm tra published ports và bind mounts
+### 16.4. Inspect published ports and bind mounts
 
 ~~~bash
 docker compose --env-file env/prod-preview.env \
@@ -1105,17 +1105,17 @@ docker compose --env-file env/prod-preview.env \
   config
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- Không có host published port cho `api`, `proxy` hoặc `db`.
-- `api` không có source bind mount.
-- `proxy` không có bind mount Nginx config; config nằm trong image.
-- `db` có **named volume** `pg_data`, khác source bind dev code.
-- `api.environment.APP_ENV` là `production`, `APP_DEBUG` là `false`.
-- Không có `build` hoặc `develop`.
-- `api` vẫn có healthcheck và read-only root filesystem.
+- No published host ports on `api`, `proxy`, or `db`.
+- `api` has no source bind mount.
+- `proxy` has no Nginx config bind mount; config lives inside the image.
+- `db` uses **named volume** `pg_data`, separate from dev code binds.
+- `api.environment.APP_ENV` is `production`, `APP_DEBUG` is `false`.
+- No `build` or `develop`.
+- `api` still has its healthcheck and read-only root filesystem.
 
-### 16.5. Chạy HTTP/SQL smoke trong Docker network
+### 16.5. Run HTTP/SQL smoke tests inside the Docker network
 
 ~~~bash
 docker compose --env-file env/prod-preview.env \
@@ -1129,53 +1129,53 @@ docker compose --env-file env/prod-preview.env \
   --profile test run --rm --no-deps db-smoke
 ~~~
 
-Smoke test release kỳ vọng:
+Expected release smoke test results:
 
-- `/ready` trả 200 và API ready.
-- `/` trả payload đúng.
-- `/debug/config` trả **404**, chứ không chỉ 200 với `debug:false`.
-- SQL client đọc secret đúng scope và kết nối DB thành công.
+- `/ready` returns 200 and API is ready.
+- `/` returns the right payload.
+- `/debug/config` returns **404**, not 200 with `debug:false`.
+- The SQL client reads the right scoped secret and connects to the DB successfully.
 
-Không có host port vẫn kiểm thử được vì `smoke`/`db-smoke` là client nằm trên Docker network thích hợp.
+Even without host ports, testing works because `smoke`/`db-smoke` are clients on the appropriate Docker networks.
 
-### 16.6. Hai project có dữ liệu riêng
+### 16.6. Both projects have separate data
 
-Với `-p multi_env_dev` và `-p multi_env_prod_preview`, named volume thường có tên riêng theo project, ví dụ:
+With `-p multi_env_dev` and `-p multi_env_prod_preview`, named volumes receive project-specific names, such as:
 
 ~~~text
 multi_env_dev_pg_data
 multi_env_prod_preview_pg_data
 ~~~
 
-Hãy kiểm tra tên thật bằng:
+Verify actual names with:
 
 ~~~bash
 docker volume ls
 ~~~
 
-Đừng suy từ ví dụ rồi xóa volume. `-p` hỗ trợ tên tài nguyên riêng, **không bảo vệ khỏi người có quyền cao với cùng Docker Engine**; production thật phải tách quyền/host/secret theo mô hình phù hợp.
+Do not guess from examples and delete volumes. `-p` separates resource names, **not from high-privilege users on the same Docker Engine**; real production must isolate permissions/hosts/secrets appropriately.
 
-## 17. Production guardrail: kiểm tra **effective model** bằng JSON
+## 17. Production Guardrail: Checking the **Effective Model** With JSON
 
-Đây là cơ chế chặn quan trọng nhất của bài. Nó không đọc một file dev/prod đơn lẻ mà kiểm tra **model cuối sau interpolation và merge**.
+This is the most critical blocking check in the lesson. Rather than inspecting a single dev/prod file alone, it checks **the final model after interpolation and merging**.
 
-### 17.1. Đặt tiêu chí fail rõ ràng
+### 17.1. Set explicit failure criteria
 
-Đối với release-preview lab, cấm:
+For the release-preview lab, forbid:
 
-- Bất kỳ service nào còn `build` hoặc `develop`.
-- Bất kỳ **bind mount** (trong policy lab này), đặc biệt source code và Docker socket.
-- Bất kỳ published host `ports`, vì preview kiểm thử hoàn toàn trong Docker network.
-- Bất kỳ `privileged`, `cap_add`, `network_mode: host`, `pid: host`.
-- `stdin_open`/`tty` mang từ workflow dev.
-- Command/entrypoint có `--reload`, `--inspect`, `debugpy`, `pdb`.
-- Biến môi trường chỉ thị debug/auto-reload đang bật.
-- API không dùng `APP_ENV=production`, `APP_DEBUG=false` hoặc `read_only:true`.
-- Image bị thiếu sau interpolation.
+- Any service still containing `build` or `develop`.
+- Any **bind mount** (in this lab's policy), especially source code and the Docker socket.
+- Any published host `ports`, since preview tests run completely inside the Docker network.
+- Any `privileged`, `cap_add`, `network_mode: host`, `pid: host`.
+- `stdin_open`/`tty` carried over from dev workflows.
+- `command`/`entrypoint` containing `--reload`, `--inspect`, `debugpy`, `pdb`.
+- Environment variables indicating debug/auto-reload is enabled.
+- API missing `APP_ENV=production`, `APP_DEBUG=false`, or `read_only:true`.
+- Missing image after interpolation.
 
-Policy thật có thể cho phép một **ingress host port** hay một bind mount config được review; lúc đó hãy xây allowlist **cụ thể theo service/target** và test những ngoại lệ, không đơn giản bỏ hết kiểm tra.
+Real policies may allow an **ingress host port** or a reviewed config bind mount; in that case, build **service/target-specific** allowlists and test those exceptions rather than disabling all checks.
 
-### 17.2. File `scripts/check_prod_compose.py`
+### 17.2. `scripts/check_prod_compose.py` file
 
 ~~~python
 #!/usr/bin/env python3
@@ -1290,7 +1290,7 @@ if errors:
 print("PASS: production-preview Compose model guardrails")
 ~~~
 
-### 17.3. Chạy guard với đúng file production
+### 17.3. Run the guard with the exact production files
 
 Bash/Zsh:
 
@@ -1304,17 +1304,17 @@ docker compose --env-file env/prod-preview.env \
   | python3 scripts/check_prod_compose.py
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 PASS: production-preview Compose model guardrails
 ~~~
 
-**Vì sao có `set -o pipefail`?** Nếu `docker compose config` lỗi, không được bỏ qua chỉ vì script cuối của pipeline bất ngờ trả exit code khác. Ở Bash, bật `pipefail` để pipeline phản ánh lỗi từ những lệnh phía trước.
+**Why `set -o pipefail`?** If `docker compose config` fails, it must not be masked if the downstream script happens to exit differently. In Bash, enabling `pipefail` ensures pipelines propagate failures from upstream commands.
 
-Nếu không có Python host, cần dùng một policy engine hoặc parser JSON đáng tin khác. Không dùng `grep APP_DEBUG=false` để kiểm duyệt YAML/JSON: chuỗi có thể xuất hiện trong comment, một service khác hoặc vẫn còn bind/ports nguy hiểm.
+If Python is absent on the host, use another trusted policy engine or JSON parser. Never use `grep APP_DEBUG=false` to vet YAML/JSON: that string can appear inside comments, in another service, or alongside remaining dangerous binds/ports.
 
-### 17.4. PowerShell: chạy guard không phụ thuộc cú pháp Bash
+### 17.4. PowerShell: run the guard without Bash syntax
 
 ~~~powershell
 docker compose --env-file env/prod-preview.env -p multi_env_prod_preview -f compose.yaml -f compose.prod.yaml config --format json |
@@ -1324,17 +1324,17 @@ if ($LASTEXITCODE -ne 0) {
 }
 ~~~
 
-Với PowerShell 5.1, việc truyền pipeline native process cần kiểm tra lỗi của cả producer và consumer trong CI thật; một phương án chặt chẽ là lấy output từ `config`, kiểm tra `$LASTEXITCODE`, rồi đưa JSON cho parser qua pipeline theo một hàm có xử lý status. Không in JSON ra logs nếu có dữ liệu cấu hình nhạy cảm.
+In PowerShell 5.1, piping native processes requires checking failures on both producer and consumer in real CI; a strict pattern captures `config` output, checks `$LASTEXITCODE`, and then pipes the JSON to the parser inside a status-checking function. Never print JSON to logs if it holds sensitive configuration data.
 
-### 17.5. Vì sao policy nên fail closed?
+### 17.5. Why should policies fail closed?
 
-Nếu `services` không có `api`, một script chỉ lặp qua services rồi trả PASS có thể chấp nhận cấu hình sai hoàn toàn. Mẫu trên kiểm tra **required services** và lỗi parse JSON. Với ứng dụng thật, cần thêm schema cho tên service, host ports được phép, digest được phê duyệt, labels, resource limits và audit exceptions.
+If `services` lacked `api`, a script that merely iterated over existing services and returned PASS could accept a completely broken config. The template above checks **required services** and JSON parsing errors. For real apps, add schemas for service names, allowed host ports, approved digests, labels, resource limits, and audited exceptions.
 
-## 18. Negative test: cố tình ghép nhầm dev vào prod
+## 18. Negative Test: Intentionally Mixing Dev Into Prod
 
-Đây là phần chứng minh guard thực sự có tác dụng.
+This proves the guard actually works.
 
-### 18.1. Kiểm thử file list sai, **chỉ chạy config — không deploy**
+### 18.1. Test the wrong file list, **running only `config` — do not deploy**
 
 ~~~bash
 set -o pipefail
@@ -1346,38 +1346,38 @@ docker compose --env-file env/prod-preview.env \
   | python3 scripts/check_prod_compose.py
 ~~~
 
-Kỳ vọng script trả **non-zero**, vì model cuối vẫn có ít nhất:
+Expect the script to exit **non-zero**, because the final model still contains at least:
 
-- `api.build` hoặc `proxy.build` từ dev.
-- `api.volumes` bind mount `/app/app.py`.
-- `api.ports` và `proxy.ports` từ dev.
+- `api.build` or `proxy.build` from dev.
+- `api.volumes` bind mounting `/app/app.py`.
+- `api.ports` and `proxy.ports` from dev.
 
-Mặc dù `compose.prod.yaml` đặt lại `APP_DEBUG=false` và `APP_ENV=production`, đó **không phải bằng chứng** cấu hình production đã sạch.
+Even though `compose.prod.yaml` resets `APP_DEBUG=false` and `APP_ENV=production`, that is **no proof** the production config is clean.
 
-### 18.2. Nếu negative test trả PASS?
+### 18.2. What if the negative test returns PASS?
 
-Coi như **guardrail có lỗi**. Đừng triển khai. Kiểm tra:
+Treat the **guardrail as broken**. Do not deploy. Check:
 
-1. File list có thực sự gồm `compose.dev.yaml`?
-2. Parser đang đọc JSON của **đúng Compose project/command**?
-3. Policy kiểm tra `build`, `volumes` và `ports` trên mọi service chưa?
-4. Có pipeline nuốt exit code bằng `|| true` hoặc bỏ qua lỗi PowerShell không?
-5. Có YAML tag `!reset`/`!override` thay đổi kết quả theo plugin version không?
-6. Có model JSON khác với những gì bạn tưởng không? Chỉ xem output trong môi trường được bảo vệ.
+1. Did the file list actually include `compose.dev.yaml`?
+2. Is the parser reading JSON from **the exact Compose project/command**?
+3. Does the policy check `build`, `volumes`, and `ports` across all services?
+4. Is the pipeline swallowing exit codes via `|| true` or ignoring PowerShell failures?
+5. Did `!reset`/`!override` YAML tags alter output depending on plugin version?
+6. Does the actual JSON model differ from what you assumed? Inspect output only in a protected environment.
 
-### 18.3. Lỗi thường gặp: chỉ nhìn `APP_DEBUG=false`
+### 18.3. Common mistake: checking only `APP_DEBUG=false`
 
-Một pipeline kiểu:
+A pipeline like:
 
 ~~~bash
 docker compose ... config | grep APP_DEBUG
 ~~~
 
-không đủ. Debug có thể đã tắt, nhưng source bind và published port vẫn còn. Hãy kiểm toàn bộ **invariants** rồi mới chấp nhận model.
+is insufficient. Debug may be off while source binds and published ports remain. Check all **invariants** before accepting a model.
 
-### 18.4. Cấm đường nạp file không mong muốn
+### 18.4. Forbid unintended file-loading paths
 
-Trong pipeline chuẩn:
+In a standard pipeline:
 
 ~~~text
 Allowed:
@@ -1385,42 +1385,42 @@ Allowed:
 
 Forbidden:
   -f compose.dev.yaml
-  compose.override.yaml được nạp không chủ đích
-  COMPOSE_FILE không được kiểm soát
-  tool tự thêm override tạm mà không được kiểm duyệt
+  unintentionally loaded compose.override.yaml
+  uncontrolled COMPOSE_FILE
+  tooling injecting unreviewed temporary overrides
 ~~~
 
-Dù có allowlist file, **vẫn cần final-model guard**: nội dung một file allowlisted cũng có thể bị sửa để thêm mount/debug, hoặc shell interpolation làm thay host port/source path.
+Even with a file allowlist, **a final-model guard is still needed**: an allowlisted file might be edited to add mounts/debug, or shell interpolation could alter host ports/source paths.
 
-## 19. Khi môi trường thật cần ingress, mount config hoặc debug khẩn cấp
+## 19. When Real Environments Need Ingress, Config Mounts, or Emergency Debugging
 
-### 19.1. Production không phải lúc nào cũng cấm mọi host port
+### 19.1. Production does not always ban every host port
 
-Lab prod-preview không publish port vì smoke client nằm trong network. Production ngoài Internet cần một ingress rõ ràng, ví dụ proxy/managed load balancer có TLS, firewall và chính sách truy cập.
+The prod-preview lab publishes no ports because the smoke client is inside the network. Internet-facing production needs explicit ingress, such as a proxy/managed load balancer with TLS, firewalls, and access policies.
 
-Một policy thực tế có thể:
+A realistic policy might:
 
-- Chỉ cho service `proxy` publish một số port/host IP đã phê duyệt.
-- Cấm API/DB publish host port.
-- Cấm mọi bind mount vào `/app` và Docker socket.
-- Cho phép một số bind config/certificate read-only nếu có ownership/ACL/rotation.
-- Yêu cầu image digest và resource limits cho core services.
+- Allow only `proxy` to publish approved ports/host IPs.
+- Forbid API/DB from publishing host ports.
+- Forbid all bind mounts into `/app` and the Docker socket.
+- Permit specific read-only config/certificate binds with ownership/ACLs/rotation.
+- Require image digests and resource limits on core services.
 
-**Exception phải cụ thể**, không mở `ports`/`volumes` cho mọi service chỉ vì một trường hợp thật sự cần.
+**Exceptions must be specific**, never opening `ports`/`volumes` across every service just because one case genuinely needs them.
 
-### 19.2. Debug khẩn cấp không nên bật trong deployment chính
+### 19.2. Emergency debugging should not be enabled in the main deployment
 
-Khi cần điều tra production:
+When production investigation is necessary:
 
-- Ưu tiên logs, metrics, traces có redaction và permission.
-- Dùng công cụ debug tạm có thời hạn, identity/approval/audit.
-- Nếu phải tăng log level, có kế hoạch thời điểm tắt và giới hạn dữ liệu.
-- Tránh published debugger port trên mọi interface, `privileged` hoặc bind Docker socket.
-- Không đưa một `compose.prod-debug.yaml` không kiểm soát vào pipeline lâu dài.
+- Prefer redacted, access-controlled logs, metrics, and traces.
+- Use temporary, time-bounded debug tools with identity/approval/audit.
+- If increasing log levels, plan when to revert and limit logged data.
+- Avoid publishing debugger ports on all interfaces, `privileged`, or binding the Docker socket.
+- Never leave an uncontrolled `compose.prod-debug.yaml` in long-term pipelines.
 
-Điểm quan trọng là **điều tra được mà không phá invariant bảo mật của service chính**.
+The key is **investigating without breaking security invariants of the primary service**.
 
-### 19.3. Profiles không phải quyền truy cập
+### 19.3. Profiles are not access control
 
 ~~~yaml
 services:
@@ -1428,53 +1428,53 @@ services:
     profiles: ["dev"]
 ~~~
 
-Profile chỉ giúp chọn service theo workflow. Một người có quyền Docker/Compose vẫn có thể chỉ định trực tiếp service hoặc bật profile, nếu quyền daemon cho phép. **Không dùng profile như cơ chế ngăn người khác bật debugger trong production**.
+Profiles only select workflow services. Anyone with Docker/Compose permissions can still target that service directly or activate the profile if daemon permissions allow. **Never use profiles as a mechanism to prevent others from starting debuggers in production.**
 
-### 19.4. Docker context là một ranh giới vận hành
+### 19.4. Docker context is an operational boundary
 
-Trước deploy, kiểm tra:
+Before deploying, check:
 
 ~~~bash
 docker context show
 docker compose ls
 ~~~
 
-Nếu context trỏ vào production Engine, **không chạy thử dev stack để xem có hoạt động không**. Tách CI runner/credentials và dùng quy trình phê duyệt. Gắn project name khác vào cùng production host không thay quyền truy cập daemon.
+If the context points to a production Engine, **never spin up a dev stack just to see if it works**. Separate CI runners/credentials and enforce approval workflows. Attaching a different project name on the same production host does not alter daemon access rights.
 
-## 20. CI pipeline: kiểm model trước khi tạo container
+## 20. CI Pipeline: Validate the Model Before Creating Containers
 
-Một thứ tự đáng tin cậy:
+A reliable order:
 
 ~~~mermaid
 flowchart TD
-  PR["Commit / Pull request"] --> B["Build image trong CI"]
+  PR["Commit / Pull request"] --> B["Build image in CI"]
   B --> T["Unit tests + scan + provenance"]
-  T --> C["Tạo manifest release / digest"]
-  C --> M["Compose config đúng file/env"]
-  M --> G{"Guardrail JSON pass?"}
-  G -->|"Không"| X["Fail pipeline và báo invariant"]
-  G -->|"Có"| D["Deploy image đã phê duyệt"]
-  D --> W["Wait health với deadline"]
+  T --> C["Create release manifest / digest"]
+  C --> M["Compose config with exact files/env"]
+  M --> G{"JSON guardrail pass?"}
+  G -->|"No"| X["Fail pipeline and report invariant"]
+  G -->|"Yes"| D["Deploy approved image"]
+  D --> W["Wait health with deadline"]
   W --> I["HTTP/SQL smoke tests"]
   I --> R{"Pass?"}
-  R -->|"Không"| RB["Thu logs + rollback theo runbook"]
-  R -->|"Có"| OK["Ghi nhận deploy thành công"]
+  R -->|"No"| RB["Collect logs + rollback per runbook"]
+  R -->|"Yes"| OK["Record successful deploy"]
 ~~~
 
-### 20.1. Những biến phải cố định trong pipeline
+### 20.1. Variables that must be pinned in pipelines
 
-- Danh sách file `-f` và thứ tự.
-- Docker context/daemon và Compose version.
-- Tên project `-p`.
-- `--env-file` đúng môi trường, không nhận env của developer ngoài ý muốn.
+- `-f` file list and order.
+- Docker context/daemon and Compose version.
+- Project name `-p`.
+- Environment-specific `--env-file`, never inheriting stray developer env.
 - Image digest/registry credentials.
-- Secret source paths và cách runner cấp quyền.
-- Host ports/network names/volumes được cho phép.
-- Profiles được dùng khi run test.
-- Readiness deadline và exit code test.
-- Quy trình rollback, logs/artifact đã khử secret và cleanup.
+- Secret source paths and how the runner provisions permissions.
+- Permitted host ports/network names/volumes.
+- Profiles used when running tests.
+- Readiness deadline and test exit codes.
+- Rollback procedure, secret-redacted logs/artifacts, and cleanup.
 
-### 20.2. Ví dụ Bash fail-fast cho prod-preview
+### 20.2. Fail-fast Bash example for `prod-preview`
 
 ~~~bash
 #!/usr/bin/env bash
@@ -1491,8 +1491,8 @@ COMPOSE=(
 "${COMPOSE[@]}" config --format json \
   | python3 scripts/check_prod_compose.py
 
-# Lab: images đã được build/present từ trước.
-# Không thêm --build.
+# Lab: images are already built/present locally.
+# Do NOT add --build.
 "${COMPOSE[@]}" up -d --wait --wait-timeout 90 db api proxy
 
 "${COMPOSE[@]}" --profile test run --rm --no-deps smoke
@@ -1501,11 +1501,11 @@ COMPOSE=(
 echo "PASS release-preview checks"
 ~~~
 
-Đây là **mẫu**, không phải pipeline production hoàn chỉnh. Trước khi dùng thật, bổ sung steps build/scan/promote registry, image digest, phê duyệt, audit, xử lý failure/rollback và quản lý credential của CI.
+This is a **template**, not a complete production pipeline. Before real use, add registry build/scan/promotion steps, image digests, approvals, auditing, failure/rollback handling, and CI credential management.
 
-Với production thật, có thể yêu cầu **chỉ chạy lệnh `up` sau khi guard pass**, và không cho người dùng bypass guard bằng quyền Docker trực tiếp.
+In real production, enforce **running `up` only after the guard passes**, and block users from bypassing the guard with direct Docker access.
 
-### 20.3. Khi test thất bại, giữ bằng chứng mà không làm lộ secret
+### 20.3. When tests fail, preserve evidence without leaking secrets
 
 ~~~bash
 docker compose --env-file env/prod-preview.env \
@@ -1519,9 +1519,9 @@ docker compose --env-file env/prod-preview.env \
   logs --timestamps --tail=100 db api proxy
 ~~~
 
-Không in raw database password, HTTP Authorization headers, toàn bộ env/process dumps hay full `docker inspect` không được rà soát.
+Never print raw database passwords, HTTP `Authorization` headers, full env/process dumps, or unreviewed full `docker inspect` output.
 
-### 20.4. Cleanup theo ownership
+### 20.4. Ownership-scoped cleanup
 
 ~~~bash
 docker compose --env-file env/prod-preview.env \
@@ -1530,13 +1530,13 @@ docker compose --env-file env/prod-preview.env \
   down
 ~~~
 
-`down` thường giữ named volume. `down -v` có thể xóa volume dữ liệu theo project; **chỉ dùng để reset một project test ephemeral sau khi xác minh đúng context/ownership và không còn dữ liệu cần giữ**.
+`down` normally preserves named volumes. `down -v` can delete project data volumes; **use it only to reset an ephemeral test project after confirming the right context/ownership and that no data must be kept**.
 
-## 21. Kiểm tra tài nguyên và secret giữa dev/prod
+## 21. Checking Resources and Secrets Between Dev and Prod
 
-### 21.1. Named volume phải không dùng chung
+### 21.1. Named volumes must not be shared
 
-Named volume `pg_data` có thể được Compose đặt tên thực theo project, chẳng hạn `multi_env_dev_pg_data` và `multi_env_prod_preview_pg_data`. Đừng thêm:
+Named volume `pg_data` receives project-specific physical names such as `multi_env_dev_pg_data` and `multi_env_prod_preview_pg_data`. Never add:
 
 ~~~yaml
 volumes:
@@ -1544,66 +1544,66 @@ volumes:
     name: global_postgres_data
 ~~~
 
-nếu mục tiêu là cô lập hai môi trường. Một tên global cố định có thể làm chúng cùng dùng một data source, **rất nguy hiểm** nếu có hai PostgreSQL processes cùng truy cập cluster files.
+if the goal is isolating both environments. A fixed global name makes both share one data source, which is **highly dangerous** if two PostgreSQL processes access the same cluster files concurrently.
 
-### 21.2. Secret path phải độc lập
+### 21.2. Secret paths must be independent
 
-Dev đọc:
+Dev reads:
 
 ~~~text
 ./secrets/dev_db_password.txt
 ~~~
 
-Prod-preview đọc:
+Prod-preview reads:
 
 ~~~text
 ../multi-env-private/preview_db_password.txt
 ~~~
 
-File sau nằm ngoài repository và có quyền truy cập host riêng. Trong production thật nên dùng secret manager/CI provision, không dựa vào một file có đường dẫn cố định tồn tại trên mọi laptop.
+The latter sits outside the repository with its own host permissions. In real production, use a secret manager/CI provisioning rather than relying on a fixed file path existing across laptops.
 
-**Quan trọng với PostgreSQL:** `POSTGRES_PASSWORD_FILE` dùng mật khẩu **khi cluster được init lần đầu**. Thay file secret trên volume có cluster cũ **không tự đổi role password**; cần rotation procedure database-specific.
+**Critical for PostgreSQL:** `POSTGRES_PASSWORD_FILE` sets the password **when the cluster initializes for the first time**. Changing the secret file on a volume holding an existing cluster **does not automatically change the role password**; a database-specific rotation procedure is needed.
 
-### 21.3. Không dùng cùng resource vì “đỡ tốn máy”
+### 21.3. Do not share resources just to "save hardware"
 
-Hai môi trường phải tách dữ liệu, quyền truy cập và traffic dù chạy trên cùng máy thử nghiệm. Nếu cần giảm chi phí, dùng project test ephemeral và dọn đúng ownership, không chia sẻ production volume hoặc secrets cho dev.
+Separate data, permissions, and traffic across both environments even when running on the same test machine. To cut costs, use ephemeral test projects and scoped cleanup rather than sharing production volumes or secrets with dev.
 
-### 21.4. Resource limits và policy
+### 21.4. Resource limits and policy
 
-Một production review có thể yêu cầu CPU/memory limits, process/file descriptor limits, stop grace và logging rotation. Nhưng setting `mem_limit` quá thấp có thể gây OOM hoặc throttling. Đo workload và kiểm tra semantics của Docker Engine/Compose version trước khi áp dụng.
+A production review may require CPU/memory limits, process/file-descriptor limits, stop grace periods, and log rotation. Setting `mem_limit` too low can trigger OOM kills or throttling. Measure workloads and verify Docker Engine/Compose semantics before applying.
 
-Không đánh đồng `deploy.resources` trong Compose YAML với toàn bộ khả năng orchestration/autoscaling; đó là một chủ đề vận hành riêng.
+Do not equate `deploy.resources` in Compose YAML with full orchestration/autoscaling capabilities; that is a separate operational topic.
 
-## 22. Troubleshooting: config dev lọt vào release
+## 22. Troubleshooting: Dev Config Leaked Into Release
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh/sửa |
+| Symptom | Possible cause | How to verify/fix |
 | --- | --- | --- |
-| `/debug/config` trả 200 trên release-preview | API_DEBUG bật hoặc chạy image/container sai | Kiểm `APP_ENV`/`APP_DEBUG` trong model, project, smoke |
-| API có bind mount `/app/app.py` | Ghép nhầm dev overlay hoặc tool tự thêm override | `config --format json`, guard, inspect `.Mounts` |
-| `build` xuất hiện dù prod đã set image | Merge từ dev overlay không xóa `build` | Guard chặn `build`, sửa file list |
-| Host API port 18000 mở trong release | `ports` dev còn sau merge | `docker compose config`, `ps`, guard |
-| Proxy vẫn publish 18088 trong release | Dev overlay tham gia merge | Sửa danh sách file và xác minh trước deploy |
-| Prod app trả message dev dù tag release | Source bind đè code trong image, image tag mutable | Inspect mounts, xác minh image digest |
-| `APP_DEBUG=false` nhưng debugger vẫn lắng nghe | Command/entrypoint `--inspect`, extra debug service | Scan command/ports/profile và runtime |
-| File `compose.override.yaml` vô tình được nạp | Chạy CLI không chỉ định `-f` | Dùng explicit `-f` và review model cuối |
-| `--env-file` prod nhưng APP_ENV vẫn dev | Literal `environment` từ overlay hoặc env precedence | Xem effective config, không suy từ tên env file |
-| Container debug chạy theo profile bất ngờ | `COMPOSE_PROFILES`/CLI kích hoạt | Kiểm profile, service selection, project |
-| Dev và prod-preview cùng DB dữ liệu | Global volume name hoặc external volume dùng chung | `docker volume ls/inspect`, `.Mounts` |
-| API không đọc được secret prod | Runner path/ACL khác, nguồn file chưa provision | Kiểm source/metadata không in giá trị |
-| Prod `up` cố rebuild image | Dev `build` còn trong model, `--build` bị thêm | Policy build=false, deploy digest |
-| Prod API không truy cập từ host | Model preview không có published ports | Test qua smoke trong network; design ingress thật |
-| CI báo pass dù guard trả 1 | Pipeline nuốt exit code, thiếu pipefail | Test negative case, shell strict mode |
-| Project dev ghi vào Docker Engine thật | Sai `docker context`/credentials | Tách context/runner/approval, audit |
-| `docker compose ps` thấy API healthy nhưng SQL fail | Healthcheck chỉ TCP tới DB | SQL auth test, migration/schema |
-| Debug endpoint 404 nhưng raw secrets vẫn lộ | App logging/build env/headers chưa an toàn | Secret scan, log redaction, rotation |
+| `/debug/config` returns 200 on release-preview | `APP_DEBUG` enabled or wrong image/container running | Check `APP_ENV`/`APP_DEBUG` in model, project, smoke |
+| API has `/app/app.py` bind mount | Dev overlay merged by mistake or tool injected override | `config --format json`, guard, inspect `.Mounts` |
+| `build` appears even though prod set `image` | Merge from dev overlay did not remove `build` | Guard blocks `build`; fix file list |
+| Host API port 18000 open in release | Dev `ports` survived merge | `docker compose config`, `ps`, guard |
+| Proxy still publishes 18088 in release | Dev overlay participated in merge | Fix file list and check before deploy |
+| Prod app returns dev message despite release tag | Source bind masks code in image, or mutable image tag | Inspect mounts, verify image digest |
+| `APP_DEBUG=false` yet debugger still listens | `command`/`entrypoint` `--inspect`, extra debug service | Scan commands/ports/profiles and runtime |
+| `compose.override.yaml` loaded accidentally | CLI run without explicit `-f` | Use explicit `-f` and inspect final model |
+| Prod `--env-file` used yet `APP_ENV` stays dev | Literal `environment` from overlay or env precedence | Inspect effective config; never guess from env filename |
+| Debug container runs via unexpected profile | `COMPOSE_PROFILES`/CLI enabled it | Check profiles, service selection, project |
+| Dev and prod-preview share DB data | Global volume name or shared external volume | `docker volume ls/inspect`, `.Mounts` |
+| API cannot read prod secret | Different runner path/ACL, unprovisioned file | Inspect source/metadata without printing values |
+| Prod `up` tries to rebuild image | Dev `build` still in model, or `--build` passed | Policy `build=false`, deploy digest |
+| Prod API unreachable from host | Preview model has no published ports | Test via in-network smoke; design real ingress |
+| CI reports PASS despite guard returning 1 | Pipeline swallowed exit code, missing `pipefail` | Test negative case, strict shell mode |
+| Dev project writes to real Docker Engine | Wrong `docker context`/credentials | Separate contexts/runners/approvals, audit |
+| `docker compose ps` shows API healthy yet SQL fails | Healthcheck checks only TCP to DB | SQL auth test, migrations/schema |
+| Debug endpoint returns 404 yet raw secrets leak | Unsafe app logging/build env/headers | Secret scan, log redaction, rotation |
 
-### 22.1. Quy trình chẩn đoán có thứ tự
+### 22.1. Ordered diagnostic workflow
 
 ~~~text
 1. docker context show
          │
          ▼
-2. Xác định chính xác --env-file, -p và danh sách -f
+2. Confirm exact --env-file, -p, and -f list
          │
          ▼
 3. docker compose config --quiet
@@ -1612,7 +1612,7 @@ Không đánh đồng `deploy.resources` trong Compose YAML với toàn bộ kh�
 4. config --format json → production guard script
          │
          ▼
-5. Image reference/digest và không có build
+5. Image reference/digest and absence of build
          │
          ▼
 6. Ports, volumes, debug flags, command/entrypoint
@@ -1621,109 +1621,109 @@ Không đánh đồng `deploy.resources` trong Compose YAML với toàn bộ kh�
 7. Runtime ps/logs/mounts, network membership
          │
          ▼
-8. HTTP smoke (/debug phải 404) và SQL auth
+8. HTTP smoke (/debug must be 404) and SQL auth
          │
          ▼
-9. Mới quyết định deploy/rollback/điều tra sâu
+9. Only then decide deploy/rollback/deep investigation
 ~~~
 
-### 22.2. Khi phát hiện dev config đã ở production
+### 22.2. When dev config is discovered in production
 
-1. Dừng hoặc cô lập bề mặt debug nguy hiểm theo quy trình incident đã phê duyệt.
-2. Kiểm tra có published debugger port/source bind/secret mount hay không.
-3. Thu logs/audit/artifact **đã khử thông tin nhạy cảm** và xác định thời gian phơi lộ.
-4. Revoke/rotate secrets có khả năng bị truy cập; không chờ chứng cứ exfiltration hoàn hảo.
-5. Deploy image/cấu hình đã phê duyệt sau guard pass.
-6. Kiểm tra endpoint dev không còn, host ports và mounts đúng model.
-7. Bổ sung negative tests để sự cố không lặp lại.
+1. Halt or isolate dangerous debug surfaces per approved incident procedures.
+2. Check whether debugger ports, source binds, or secret mounts were exposed.
+3. Collect **redacted** logs/audits/artifacts and determine the exposure window.
+4. Revoke/rotate potentially accessed secrets; do not wait for perfect proof of exfiltration.
+5. Deploy the approved image/configuration after guard checks pass.
+6. Verify dev endpoints are gone, and host ports and mounts match the model.
+7. Add negative tests so the incident cannot recur.
 
-Không xóa toàn bộ Docker volumes hoặc host logs khi chưa bảo toàn bằng chứng và dữ liệu cần phục hồi.
+Never wipe all Docker volumes or host logs before preserving evidence and recoverable data.
 
-## 23. Checklist review trước khi cho phép deployment
+## 23. Pre-Deployment Review Checklist
 
-| Câu hỏi | Yêu cầu đạt |
+| Question | Requirement |
 | --- | --- |
-| Đã chọn đúng Docker context? | Có, được CI/policy kiểm tra |
-| Project name đúng môi trường? | Có, không nhầm namespace |
-| Danh sách Compose files cố định? | Chỉ nền + prod |
-| Không nạp `compose.dev.yaml` hoặc override mặc định? | Có |
-| `COMPOSE_FILE`/`COMPOSE_PROFILES` được quản lý? | Có |
-| `--env-file` đúng environment? | Có, không chứa raw secret |
-| Model cuối đã được parse/validate? | `config --format json` + guard PASS |
-| Guard có negative test? | Có, model trộn dev+prod phải FAIL |
-| `APP_ENV=production` và `APP_DEBUG=false`? | Có |
-| Debug endpoint trả 404? | Có, qua HTTP smoke |
-| Không có `--reload`/`--inspect`/debugpy? | Có |
-| Không có bind mount mã nguồn hoặc Docker socket? | Có |
-| Không có build/develop watch ở release? | Có |
-| Image đã build/test/scanned/promote? | Có, không build tại deploy |
-| Image digest được kiểm soát? | Có trong production thật |
-| Không có host port ngoài ingress được phê duyệt? | Có |
-| API/DB không publish trực tiếp? | Có |
-| Service nào có privileged/cap_add/host namespace? | Không, trừ exception phê duyệt |
-| API chạy non-root/read-only hợp lý? | Có, không tự cấp root để chữa lỗi |
-| Secrets chỉ cấp cho service cần? | Có, source ngoài repo |
-| DB dùng named volume riêng theo environment? | Có, không global volume ngoài ý muốn |
-| Network/backend cô lập phù hợp? | Có |
-| Healthcheck và smoke có assertion thật? | Có, SQL auth + HTTP |
-| CI fail khi check nonzero? | Có, không `|| true` hoặc nuốt pipeline status |
-| Có logs/rollback/cleanup đúng project? | Có |
-| Có kế hoạch khi debug/secrets từng lộ? | Có, audit và rotate |
+| Right Docker context selected? | Yes, verified by CI/policy |
+| Project name matches environment? | Yes, no namespace confusion |
+| Compose file list fixed? | Strictly base + prod |
+| No `compose.dev.yaml` or default override loaded? | Yes |
+| `COMPOSE_FILE`/`COMPOSE_PROFILES` controlled? | Yes |
+| `--env-file` matches environment? | Yes, contains no raw secrets |
+| Final model parsed/validated? | `config --format json` + guard PASS |
+| Guard has negative tests? | Yes, mixed dev+prod model must FAIL |
+| `APP_ENV=production` and `APP_DEBUG=false`? | Yes |
+| Debug endpoint returns 404? | Yes, via HTTP smoke |
+| No `--reload`/`--inspect`/debugpy? | Yes |
+| No source bind mounts or Docker socket? | Yes |
+| No `build`/`develop.watch` in release? | Yes |
+| Image built/tested/scanned/promoted? | Yes, never built at deploy time |
+| Image digest controlled? | Yes in real production |
+| No host ports outside approved ingress? | Yes |
+| API/DB not directly published? | Yes |
+| Any service with `privileged`/`cap_add`/host namespace? | None, except approved exceptions |
+| API runs non-root/read-only appropriately? | Yes, never grant root to mask errors |
+| Secrets granted only to needed services? | Yes, sources outside repo |
+| DB uses per-environment named volumes? | Yes, no unintended global volumes |
+| Network/backend isolated properly? | Yes |
+| Healthchecks and smoke tests have real assertions? | Yes, SQL auth + HTTP |
+| CI fails on non-zero checks? | Yes, no `|| true` or swallowed status |
+| Scoped logs/rollback/cleanup per project? | Yes |
+| Plan exists if debug/secrets were ever exposed? | Yes, audit and rotate |
 
-## 24. Câu hỏi tự kiểm tra và bài tập thực hành
+## 24. Self-Check Questions and Practice Exercises
 
-**Bài 1 — Tại sao dev config nguy hiểm?** Phân tích ba hậu quả riêng của `APP_DEBUG=true`, bind mount `./api:/app` và `ports: ["8000:8000"]` nếu cấu hình đó đi vào production.
+**Exercise 1 — Why is dev config dangerous?** Analyze three distinct consequences of `APP_DEBUG=true`, bind mount `./api:/app`, and `ports: ["8000:8000"]` if that configuration enters production.
 
-**Bài 2 — Default-safe.** Vì sao nên để `APP_DEBUG=false` và không có host ports/source binds trong `compose.yaml`, rồi chỉ thêm các phần này bằng `compose.dev.yaml`?
+**Exercise 2 — Safe by default.** Why put `APP_DEBUG=false` and zero host ports/source binds in `compose.yaml`, adding them only via `compose.dev.yaml`?
 
-**Bài 3 — Auto override.** `compose.override.yaml` có thể bị nạp trong tình huống nào? Vì sao dùng `-f compose.yaml -f compose.prod.yaml` và kiểm model cuối an toàn hơn?
+**Exercise 3 — Auto-override.** Under what condition can `compose.override.yaml` load automatically? Why is using `-f compose.yaml -f compose.prod.yaml` and checking the final model safer?
 
-**Bài 4 — Merge.** Nếu ghép `compose.yaml`, `compose.dev.yaml`, `compose.prod.yaml`, tại sao `APP_DEBUG=false` không chứng minh API sạch source bind và host port?
+**Exercise 4 — Merge.** When merging `compose.yaml`, `compose.dev.yaml`, and `compose.prod.yaml`, why does `APP_DEBUG=false` not prove the API is free of source binds and host ports?
 
-**Bài 5 — `!reset`/`!override`.** Các tag đặc biệt có thể giúp thay đổi merge semantics theo phiên bản hỗ trợ. Vì sao không nên dùng chúng như giải pháp duy nhất để cô lập prod khỏi dev?
+**Exercise 5 — `!reset`/`!override`.** Special tags can alter merge semantics in supported versions. Why should they not be relied upon as the sole mechanism isolating prod from dev?
 
-**Bài 6 — `--env-file`.** Sự khác nhau giữa nội suy `API_IMAGE` bằng `--env-file`, `services.api.env_file` và `services.api.environment` là gì? Vì sao tên file `prod.env` không phải một chính sách bảo mật?
+**Exercise 6 — `--env-file`.** How do interpolating `API_IMAGE` via `--env-file`, `services.api.env_file`, and `services.api.environment` differ? Why is naming a file `prod.env` not a security policy?
 
-**Bài 7 — `-p`.** Hai Compose projects có project name khác nhau có mặc nhiên tách host port, Docker daemon, external volume và quyền người dùng không?
+**Exercise 7 — `-p`.** Do two Compose projects with different project names automatically isolate host ports, Docker daemon, external volumes, and user permissions?
 
-**Bài 8 — Build artifact.** Vì sao `build` không nên tồn tại trong production deployment model? Pin image bằng registry digest hỗ trợ tái tạo/rollback như thế nào?
+**Exercise 8 — Build artifacts.** Why should `build` not exist in production deployment models? How does pinning images by registry digest support reproducibility and rollback?
 
-**Bài 9 — Dockerfile.** Viết một Dockerfile Python không ghi secret vào image, chạy non-root và không phụ thuộc source bind. Vì sao `COPY . .` cần được review cùng build context/`.dockerignore`?
+**Exercise 9 — Dockerfile.** Write a Python Dockerfile that embeds no secrets into the image, runs non-root, and does not depend on source binds. Why must `COPY . .` be reviewed alongside build context/`.dockerignore`?
 
-**Bài 10 — APP debug.** Trong API lab, điều gì xảy ra nếu `APP_ENV=production` và `APP_DEBUG=true`? Vì sao check trong ứng dụng vẫn chưa đủ thay guard CI?
+**Exercise 10 — App debug check.** In the lab API, what happens if `APP_ENV=production` and `APP_DEBUG=true`? Why is an in-app check still insufficient to replace CI guards?
 
-**Bài 11 — Chuẩn bị lab.** Tạo đúng thư mục `multi-env-guard-lab`, private secret sibling và hai env files. Kiểm tra Git không theo dõi secret.
+**Exercise 11 — Lab setup.** Create `multi-env-guard-lab`, the sibling private secret folder, and both env files. Verify Git does not track the secrets.
 
-**Bài 12 — DEV model.** Chạy `config` với `-f compose.yaml -f compose.dev.yaml`. Tìm `build`, bind `/app/app.py`, ports 18000/18088, debug true. Ghi lại lý do chúng chỉ phù hợp dev.
+**Exercise 12 — DEV model.** Run `config` with `-f compose.yaml -f compose.dev.yaml`. Locate `build`, `/app/app.py` bind, ports 18000/18088, and `debug: true`. Document why they suit only dev.
 
-**Bài 13 — DEV smoke.** Khởi động dev project với `--build --wait`, gọi `/debug/config` và chạy `smoke`/`db-smoke`. Kết quả mong đợi của endpoint debug là gì?
+**Exercise 13 — DEV smoke.** Start the dev project with `--build --wait`, call `/debug/config`, and run `smoke`/`db-smoke`. What is the expected output of the debug endpoint?
 
-**Bài 14 — Release image.** Build hai image `release-preview` rồi chạy prod-preview **không có `--build`**. Vì sao bài lab vẫn chưa tương đương một release artifact được ký/pin digest?
+**Exercise 14 — Release images.** Build both `release-preview` images and run `prod-preview` **without `--build`**. Why is this lab still not equivalent to a signed/digest-pinned release artifact?
 
-**Bài 15 — Release model.** Kiểm tra prod-preview không có `build`, `ports`, source bind, `APP_DEBUG=true` và Docker socket. Vì sao không publish host port vẫn chạy smoke HTTP qua Docker network được?
+**Exercise 15 — Release model.** Verify `prod-preview` has no `build`, `ports`, source binds, `APP_DEBUG=true`, or Docker socket. Why can HTTP smoke still run over the Docker network without published host ports?
 
-**Bài 16 — Guard JSON.** Tại sao nên parse `config --format json` thay vì `grep` các file YAML? Script guard phải trả mã thoát nào khi phát hiện mount mã nguồn?
+**Exercise 16 — Guard JSON.** Why parse `config --format json` instead of running `grep` on YAML files? What exit code must the guard script return upon detecting source mounts?
 
-**Bài 17 — Negative test.** Ghép sai `compose.dev.yaml` vào giữa base và prod, chỉ chạy `config|guard`. Hãy dự đoán những invariant nào fail dù APP_DEBUG đã bị đặt lại false.
+**Exercise 17 — Negative test.** Insert `compose.dev.yaml` mistakenly between base and prod, running only `config|guard`. Predict which invariants fail even though `APP_DEBUG` was reset to `false`.
 
-**Bài 18 — CI exit code.** Vì sao Bash cần `set -o pipefail` khi pipe Compose JSON sang guard? PowerShell cần kiểm tra gì sau native commands?
+**Exercise 18 — CI exit codes.** Why does Bash need `set -o pipefail` when piping Compose JSON to the guard? What must PowerShell check after native commands?
 
-**Bài 19 — Volume isolation.** Vì sao hai project dùng cùng khóa `pg_data` nhưng khác `-p` thường có nguồn riêng? Điều gì sai nếu đặt `name: global_postgres_data` cho cả dev/prod?
+**Exercise 19 — Volume isolation.** Why do two projects using the same `pg_data` key yet different `-p` names normally get separate sources? What goes wrong if `name: global_postgres_data` is set for both dev/prod?
 
-**Bài 20 — Secret scope.** Vì sao `POSTGRES_PASSWORD_FILE` khác với raw `POSTGRES_PASSWORD` trong Compose? Tại sao thay secret file trên cluster PostgreSQL đã init không tự đổi role password?
+**Exercise 20 — Secret scope.** How does `POSTGRES_PASSWORD_FILE` differ from raw `POSTGRES_PASSWORD` in Compose? Why does editing the secret file on an initialized PostgreSQL cluster not change the role password?
 
-**Bài 21 — Profiles.** Một service debugger nằm trong profile `dev` có phải được bảo vệ khỏi người có quyền Docker daemon không? Cần quyền/policy nào ở hạ tầng?
+**Exercise 21 — Profiles.** Is a debugger service under the `dev` profile protected from users with Docker daemon access? Which infrastructure permissions/policies are needed?
 
-**Bài 22 — Debug khẩn cấp.** Team muốn mở debugger port 9229 trong production để xem một lỗi hiếm. Hãy đề xuất quy trình điều tra thay thế có TTL, approval, audit và giới hạn dữ liệu.
+**Exercise 22 — Emergency debugging.** A team wants to open debugger port 9229 in production to inspect a rare bug. Propose an alternative investigation workflow with TTL, approvals, auditing, and data limits.
 
-**Bài 23 — Incident response.** Phát hiện release đã chạy với source bind và debug endpoint trong hai giờ. Nêu các bước giảm phơi lộ, điều tra, rotate credentials, redeploy và thêm CI guard.
+**Exercise 23 — Incident response.** A release ran with a source bind and debug endpoint for two hours. Outline steps to reduce exposure, investigate, rotate credentials, redeploy, and add CI guards.
 
-**Bài 24 — Ngoại lệ policy.** Một service proxy production cần một host port và read-only TLS certificate bind. Bạn sẽ viết allowlist cụ thể ra sao thay vì tắt toàn bộ kiểm tra `ports`/`volumes`?
+**Exercise 24 — Policy exceptions.** A production proxy service needs one host port and one read-only TLS certificate bind. How would you write a targeted allowlist instead of disabling all `ports`/`volumes` checks?
 
-**Bài 25 — Deployment checklist.** Viết pipeline gồm build/test/scan, image digest, Compose model guard, readiness, HTTP+SQL smoke, logs đã lọc, rollback và cleanup theo ownership.
+**Exercise 25 — Deployment checklist.** Outline a pipeline covering build/test/scan, image digests, Compose model guard, readiness, HTTP+SQL smoke, redacted logs, rollback, and ownership-scoped cleanup.
 
-**Tiêu chí hoàn thành:** Bạn chứng minh được **file dev chỉ tham gia khi lựa chọn tường minh**, production model được kiểm tra sau merge và sẽ **FAIL** nếu có bind mount mã nguồn, debug, build hoặc host ports ngoài policy. Bạn chạy được dev/prod-preview với project/secret/volume riêng, xác minh debug endpoint **200 ở dev nhưng 404 ở release-preview**, và hiểu rằng image/CI/host permissions vẫn phải được bảo vệ ngoài các flag YAML.
+**Completion criteria:** You can prove **dev files participate only when explicitly selected**, the production model is checked post-merge and **FAILS** if source bind mounts, debug settings, builds, or unapproved host ports exist. You can run dev/`prod-preview` with separate projects/secrets/volumes, verify the debug endpoint returns **200 in dev yet 404 in release-preview**, and understand that images/CI/host permissions must still be protected beyond YAML flags.
 
-## Kết luận
+## Conclusion
 
-Để **ngăn debug và mount mã nguồn lọt vào môi trường thật**, đừng chỉ thêm `APP_DEBUG=false` vào file production rồi hy vọng mọi cấu hình dev biến mất. Hãy xây một **Compose nền an toàn**, đặt build local, source bind, host ports và debug endpoint vào **dev overlay riêng**, chọn file bằng `-f` tường minh, kiểm tra đúng `--env-file`/project/context và **parse effective Compose model bằng guardrail trả exit code** trước khi deploy. Production phải chạy image release đã kiểm chứng, không build lại hoặc phụ thuộc host source. Smoke tests cần xác minh **debug endpoint không tồn tại**, HTTP/SQL vẫn hoạt động và network/secret/volume được cô lập. Những cơ chế này phối hợp với quyền Docker, image provenance, log redaction, secret rotation và rollback để môi trường phát triển linh hoạt nhưng không âm thầm làm yếu hệ thống thực.
+To **prevent debug settings and source mounts from leaking into real environments**, never merely add `APP_DEBUG=false` to a production file hoping all dev settings vanish. Build a **safe base Compose file**, place local builds, source binds, host ports, and debug endpoints into a **separate dev overlay**, select files with explicit `-f`, verify `--env-file`/project/context, and **parse the effective Compose model with an exit-code-enforcing guardrail** before deploying. Production must run verified release images without rebuilding or relying on host source. Smoke tests must confirm **debug endpoints do not exist**, HTTP/SQL still work, and networks/secrets/volumes remain isolated. Together with Docker permissions, image provenance, log redaction, secret rotation, and rollbacks, these controls keep development agile without silently weakening real systems.

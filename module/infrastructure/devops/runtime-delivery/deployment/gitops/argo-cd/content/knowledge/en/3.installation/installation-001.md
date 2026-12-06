@@ -1,121 +1,121 @@
-# Chọn phiên bản Argo CD và kiểm tra ma trận Kubernetes hỗ trợ
+# Choosing an Argo CD Version and Checking the Supported Kubernetes Matrix
 
-Chọn phiên bản Argo CD là quyết định về một **tổ hợp vận hành**: bản Argo CD, các cluster Kubernetes, CLI, gói cài đặt, CRD và công cụ dựng manifest. Một số phiên bản mới hơn không tự chứng minh tổ hợp đó phù hợp với hệ thống của bạn.
+Choosing an Argo CD version is a decision about an **operational combination**: the Argo CD release, Kubernetes clusters, CLI, installation package, CRDs, and manifest rendering tools. A newer release does not automatically prove that this combination fits your environment.
 
-Bài học mở đầu chương **Cài đặt** của module `DEVOPS_ARGO_CD`. Bạn sẽ xây dựng được hồ sơ lựa chọn phiên bản có nguồn kiểm chứng trước khi cài đặt, rồi dùng hồ sơ đó khi thực hành Application, ApplicationSet, Helm/Kustomize và nâng cấp.
+This lesson opens the **Installation** chapter of the `DEVOPS_ARGO_CD` module. You will build a version-selection record backed by verifiable sources before installing, then use that record when practicing Application, ApplicationSet, Helm/Kustomize, and upgrades.
 
-## 1. Kết quả cần có trước khi chạy lệnh cài đặt
+## 1. Required Outputs Before Running Install Commands
 
-Một quyết định đủ rõ phải trả lời:
+A clear decision must answer:
 
-| Dữ kiện | Câu hỏi cần chốt |
+| Fact | Question to Finalize |
 |---|---|
-| Argo CD | Chọn chính xác tag phát hành nào và vì sao? |
-| Kubernetes | Cluster chạy Argo CD và các cluster đích dùng phiên bản nào? |
-| Vòng hỗ trợ | Nhánh Argo CD còn được nhận bản vá không? |
-| Ma trận kiểm thử | Các Kubernetes minor liên quan có nằm trong hàng của Argo CD đã chọn không? |
-| Phương thức cài | Dùng manifest, Kustomize, Helm chart hay cơ chế do nhà cung cấp quản lý? |
-| Phụ thuộc | CLI, chart, CRD, Helm/Kustomize/plugin và tích hợp nào cần kiểm tra? |
-| Xác minh | Dùng lab nào và kiểm tra những hành vi nào trước khi đưa vào môi trường chính? |
+| Argo CD | Which exact release tag is selected and why? |
+| Kubernetes | Which versions do the cluster running Argo CD and the destination clusters use? |
+| Support window | Does the Argo CD branch still receive patches? |
+| Test matrix | Are the relevant Kubernetes minor versions listed in the row for the chosen Argo CD minor? |
+| Installation method | Will you use manifests, Kustomize, a Helm chart, or a vendor-managed mechanism? |
+| Dependencies | Which CLI, chart, CRDs, Helm/Kustomize/plugins, and integrations need verification? |
+| Verification | Which lab will you use and which behaviors will you test before moving to the primary environment? |
 
-Đầu ra không chỉ là câu “dùng bản stable”. Nó là một phiên bản cụ thể, nguồn tài liệu, ngày kiểm tra và danh sách điều kiện đã đạt/chưa đạt.
+The output is not just "use the stable version." It is a specific version, source documentation, verification date, and a list of met/unmet conditions.
 
-## 2. Phân biệt các loại phiên bản và nhãn
+## 2. Distinguishing Version Types and Labels
 
-### 2.1. Phiên bản sản phẩm, chart và CLI
+### 2.1. Product, Chart, and CLI Versions
 
-| Loại | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 |---|---|---|
-| Argo CD release | `v3.6.3` | Phiên bản phần mềm Argo CD |
-| Nhánh minor | `3.6` | Nhóm các bản vá thuộc cùng một minor |
-| Helm chart version | `10.20.0` | Phiên bản gói chart dùng để cài Argo CD |
-| Chart `appVersion` | `v3.6.3` | Metadata về phiên bản ứng dụng mà chart chứa |
-| Kubernetes server | `v1.35.x` | Phiên bản API server của cluster |
-| Argo CD CLI | Kết quả `argocd version --client` | Binary client trên máy vận hành/CI |
+| Argo CD release | `v3.6.3` | Argo CD software version |
+| Minor branch | `3.6` | Group of patch releases belonging to the same minor |
+| Helm chart version | `10.20.0` | Chart package version used to install Argo CD |
+| Chart `appVersion` | `v3.6.3` | Metadata about the application version bundled by the chart |
+| Kubernetes server | `v1.35.x` | Cluster API server version |
+| Argo CD CLI | Output of `argocd version --client` | Client binary on the operator/CI machine |
 
-Helm định nghĩa `version` cho chart và `appVersion` cho ứng dụng là hai trường khác nhau. `kubeVersion` nếu có là khoảng phiên bản Kubernetes mà chart khai báo tương thích. Không được lấy số phiên bản chart làm số phiên bản Argo CD. [Helm Charts](https://helm.sh/docs/topics/charts/)
+Helm defines `version` for the chart and `appVersion` for the application as two separate fields. `kubeVersion`, if present, is the Kubernetes version range that the chart declares compatibility with. Do not treat the chart version number as the Argo CD version number. [Helm Charts](https://helm.sh/docs/topics/charts/)
 
-### 2.2. Stable/latest là tham chiếu theo thời gian
+### 2.2. Stable/Latest Are Time-Dependent References
 
-Một đường dẫn chứa `stable`, trang tài liệu `en/stable` hoặc liên kết release `latest` có thể trỏ đến nội dung mới trong tương lai. Chúng thuận tiện để tìm ứng viên, nhưng khi ghi hồ sơ cài đặt cần lưu tag/phiên bản cụ thể.
+A URL containing `stable`, the `en/stable` documentation site, or the `latest` release link can point to newer content in the future. They are convenient for finding candidates, but when recording an installation profile you must store the specific tag/version.
 
-Ví dụ:
+For example:
 
 ```text
-Tìm ứng viên: trang Releases và tài liệu stable
-      -> đối chiếu điều kiện môi trường
-        -> chọn vX.Y.Z cụ thể
-          -> pin manifest/chart/image và lưu nguồn kiểm chứng
+Find candidate: Releases page and stable documentation
+      -> cross-check against environment conditions
+        -> choose a specific vX.Y.Z
+          -> pin manifest/chart/image and record verification sources
 ```
 
-Một tag phát hành cụ thể giúp việc tái hiện rõ hơn một nhánh di động. Trong môi trường yêu cầu kiểm chứng artifact chặt hơn, bổ sung digest/chữ ký/provenance theo cơ chế phát hành và quy trình của tổ chức.
+A specific release tag makes reproduction clearer than a moving branch. In environments requiring stricter artifact verification, add digest/signature/provenance checks according to the release mechanism and your organization's process.
 
-### 2.3. GA và prerelease phục vụ mục tiêu khác nhau
+### 2.3. GA and Prereleases Serve Different Goals
 
-Release candidate có thể phù hợp để thử tính năng trước phát hành trong lab. Đối với bản nền của một khóa thực hành hoặc hệ thống sản xuất, bắt đầu từ bản GA đang được duy trì rồi đánh giá bản vá và thay đổi liên quan.
+A release candidate may be suitable for testing pre-release features in a lab. For the baseline of a hands-on course or production system, start from a maintained GA release and evaluate relevant patches and changes.
 
-Đừng chỉ nhìn thứ tự số để coi một bản `rc` là lựa chọn vận hành tốt hơn bản GA đã được kiểm chứng. Cần biết mục tiêu của bài thử là đánh giá tính năng mới hay xây dựng môi trường ổn định.
+Do not look solely at numerical ordering to treat an `rc` build as a better operational choice than a verified GA release. You must know whether the goal of the exercise is evaluating new features or building a stable environment.
 
-## 3. Ba khái niệm tương thích cần đọc riêng
+## 3. Three Compatibility Concepts to Read Separately
 
-### 3.1. Nhánh Argo CD còn được hỗ trợ
+### 3.1. Supported Argo CD Branches
 
-Chính sách phát hành hiện hành cho biết chỉ ba minor mới nhất đủ điều kiện nhận patch; các minor cũ hơn được coi là EOL và không tiếp tục nhận sửa lỗi/bảo mật theo chính sách đó. Vì vậy, việc một bản cũ “vẫn chạy” chưa đủ để chọn làm nền mới. [Argo CD Release Process and Cadence](https://argo-cd.readthedocs.io/en/stable/developer-guide/release-process-and-cadence/)
+The current release policy states that only the three most recent minor releases are eligible to receive patches; older minor releases are considered EOL and no longer receive bug fixes or security patches under that policy. Therefore, the fact that an old version "still runs" is not enough to choose it as a new baseline. [Argo CD Release Process and Cadence](https://argo-cd.readthedocs.io/en/stable/developer-guide/release-process-and-cadence/)
 
-Danh sách nhánh còn trong cửa sổ hỗ trợ thay đổi khi minor mới phát hành. Cần kiểm tra lại vào thời điểm ra quyết định, không suy ra trạng thái hỗ trợ từ ngày viết một hướng dẫn cũ.
+The list of branches still within the support window changes whenever a new minor is released. Re-check it at decision time rather than inferring support status from the date an old guide was written.
 
-### 3.2. Các Kubernetes version đã được kiểm thử
+### 3.2. Tested Kubernetes Versions
 
-Tài liệu Installation đặt tên bảng là **Tested versions**. Hãy đọc đúng: đó là bằng chứng các phiên bản Kubernetes được dự án kiểm thử với từng Argo CD minor. Một phiên bản ngoài bảng không tự trở thành tương thích chỉ vì cài thành công trong một lần thử; cũng không nên kết luận tuyệt đối “không thể chạy” chỉ từ việc nó không có trong bảng. [Argo CD Installation](https://argo-cd.readthedocs.io/en/stable/operator-manual/installation/#tested-versions)
+The Installation documentation titles the table **Tested versions**. Read it accurately: it is evidence of the Kubernetes versions tested by the project for each Argo CD minor. A version outside the table does not automatically become compatible just because one install attempt succeeded; conversely, you should not conclude absolutely that it "cannot run" solely because it is absent from the table. [Argo CD Installation](https://argo-cd.readthedocs.io/en/stable/operator-manual/installation/#tested-versions)
 
-Nếu môi trường ngoài phạm vi kiểm thử được công bố, cần đánh giá riêng và giải quyết khoảng trống bằng chứng trước khi chọn tổ hợp vận hành.
+If an environment falls outside the published tested scope, evaluate it separately and address the evidence gap before choosing the operational combination.
 
-### 3.3. Tương thích workload và vòng đời Kubernetes
+### 3.3. Workload Compatibility and Kubernetes Lifecycle
 
-Ma trận Argo CD không bảo đảm mọi chart, CRD, operator hoặc API của ứng dụng sẽ hoạt động trên cluster đó. Kubernetes cũng có vòng hỗ trợ và chính sách lệch phiên bản giữa các thành phần riêng; ví dụ, quy tắc cho `kubectl` không phải ma trận Argo CD. [Kubernetes Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/)
+The Argo CD matrix does not guarantee that every chart, CRD, operator, or application API will work on that cluster. Kubernetes also has its own support lifecycle and component version-skew policy; for instance, the rule for `kubectl` is not the Argo CD matrix. [Kubernetes Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/)
 
-Một tổ hợp có thể nằm trong bảng Argo CD nhưng vẫn cần nâng cấp vì Kubernetes đã hết hỗ trợ theo chính sách upstream hoặc nhà cung cấp của bạn. Ngược lại, nhà cung cấp giữ một bản Kubernetes trong chương trình hỗ trợ riêng không tự chứng minh mọi phiên bản Argo CD đều đã được kiểm thử với nó.
+A combination may appear in the Argo CD table yet still require an upgrade because Kubernetes has reached end-of-support under upstream or provider policy. Conversely, a provider keeping a Kubernetes version in a custom support program does not by itself prove that every Argo CD version has been tested against it.
 
-## 4. Ví dụ ma trận đã đối chiếu tại một thời điểm
+## 4. Example Matrix Verified at a Point in Time
 
-**Mốc đối chiếu: 30/11/2026.** Trang GitHub Releases chính thức tại thời điểm này đánh dấu `v3.6.3` là Latest. Đây là dữ kiện theo ngày, không phải chỉ dẫn luôn cài đúng tag này ở mọi thời điểm đọc bài. [Argo CD v3.6.3](https://github.com/argoproj/argo-cd/releases/tag/v3.6.3)
+**Reference point: 2026-11-30.** The official GitHub Releases page at this time marks `v3.6.3` as Latest. This is a date-stamped fact, not an instruction to always install this exact tag whenever you read the lesson. [Argo CD v3.6.3](https://github.com/argoproj/argo-cd/releases/tag/v3.6.3)
 
-Tệp ma trận trong chính tag `v3.6.3` ghi:
+The matrix file in tag `v3.6.3` itself states:
 
-| Argo CD minor | Kubernetes minor được kiểm thử |
+| Argo CD minor | Tested Kubernetes minors |
 |---|---|
 | `3.6` | `1.37`, `1.36`, `1.35`, `1.34` |
 | `3.5` | `1.36`, `1.35`, `1.34`, `1.33` |
 | `3.4` | `1.35`, `1.34`, `1.33`, `1.32` |
 
-Nguồn cố định theo release: [tested-kubernetes-versions.md tại v3.6.3](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/docs/operator-manual/tested-kubernetes-versions.md).
+Pinned release source: [tested-kubernetes-versions.md at v3.6.3](https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/docs/operator-manual/tested-kubernetes-versions.md).
 
-Cách dùng bảng:
+How to use the table:
 
-1. Chọn hàng theo Argo CD minor ứng viên.
-2. Đối chiếu từng Kubernetes minor trong môi trường cần vận hành.
-3. Kiểm tra patch cụ thể, release notes và các điều kiện còn lại.
-4. Lưu phiên bản nguồn tài liệu và ngày kiểm tra.
+1. Select the row for the candidate Argo CD minor.
+2. Cross-check every Kubernetes minor in the environment to be operated.
+3. Check specific patches, release notes, and the remaining conditions.
+4. Record the documentation source version and verification date.
 
-Không dùng bảng này để suy “Argo CD 3.6 hỗ trợ mọi Kubernetes từ 1.34 trở lên” hoặc “Kubernetes 1.33 có thể dùng 3.6 vì chỉ lệch một minor”. Bảng liệt kê các phiên bản cụ thể; quy tắc lệch một minor của một công cụ khác không mở rộng bảng.
+Do not use this table to infer "Argo CD 3.6 supports all Kubernetes from 1.34 onward" or "Kubernetes 1.33 can use 3.6 because it is only one minor off." The table lists specific versions; a one-minor skew rule from another tool does not extend the table.
 
-## 5. Lập inventory trước khi chọn ứng viên
+## 5. Building an Inventory Before Choosing a Candidate
 
-### 5.1. Phân biệt cluster quản lý và cluster đích
+### 5.1. Distinguishing Management Cluster and Destination Cluster
 
-Cluster quản lý là nơi chạy thành phần Argo CD và lưu Application/AppProject. Cluster đích là nơi Argo CD triển khai workload. Hai vai trò có thể cùng một cluster hoặc tách rời.
+The management cluster is where Argo CD components run and where Application/AppProject resources are stored. Destination clusters are where Argo CD deploys workloads. Both roles can reside on the same cluster or be separated.
 
-Một inventory tối thiểu:
+A minimal inventory:
 
-| Cluster | Vai trò | Kubernetes API server | Bản phân phối/nhà cung cấp | Thay đổi dự kiến |
+| Cluster | Role | Kubernetes API server | Distribution/Provider | Planned Changes |
 |---|---|---|---|---|
-| `mgmt-lab` | Chạy Argo CD | Điền phiên bản thực | Điền thông tin | Điền lộ trình |
-| `dev-apps` | Cluster đích | Điền phiên bản thực | Điền thông tin | Điền lộ trình |
-| `prod-apps` | Cluster đích | Điền phiên bản thực | Điền thông tin | Điền lộ trình |
+| `mgmt-lab` | Runs Argo CD | Fill in actual version | Fill in details | Fill in roadmap |
+| `dev-apps` | Destination cluster | Fill in actual version | Fill in details | Fill in roadmap |
+| `prod-apps` | Destination cluster | Fill in actual version | Fill in details | Fill in roadmap |
 
-Đối chiếu cả nhóm cluster cần quản lý giúp tránh chọn một bản chỉ phù hợp cluster cài Argo CD nhưng thiếu bằng chứng cho một cluster đích cũ hơn.
+Checking the entire group of managed clusters helps avoid choosing a release that only matches the cluster where Argo CD is installed while lacking evidence for an older destination cluster.
 
-### 5.2. Đọc phiên bản API server từ đúng context
+### 5.2. Reading the API Server Version from the Right Context
 
 ```bash
 kubectl config get-contexts
@@ -124,78 +124,78 @@ kubectl --context dev-apps version -o yaml
 kubectl --context prod-apps version -o yaml
 ```
 
-Tên context ở đây là ví dụ; thay bằng tên đã xác minh trong kubeconfig. Lệnh `kubectl version` có thể in thông tin client và server; cần lấy đúng server version để điền inventory. [kubectl version](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_version/)
+The context names here are examples; replace them with verified names in your kubeconfig. `kubectl version` may print both client and server information; make sure you take the server version to populate the inventory. [kubectl version](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_version/)
 
-Không lấy riêng `kubectl version --client` rồi kết luận đó là phiên bản cluster. Khi xem `kubectl get nodes`, thông tin kubelet cũng không thay thế việc xác minh API server. Trong giai đoạn nâng cấp cluster, cần hiểu lệch phiên bản control plane/node và điều kiện của công cụ quản lý cluster.
+Do not run `kubectl version --client` alone and conclude it is the cluster version. When inspecting `kubectl get nodes`, kubelet information also does not replace verifying the API server. During a cluster upgrade, understand control plane/node version skew and cluster management tool constraints.
 
-### 5.3. Ghi bản Argo CD đang có nếu là nâng cấp
+### 5.3. Recording the Existing Argo CD Version for Upgrades
 
 ```bash
 argocd version --client
 argocd version
 ```
 
-Lệnh thứ nhất chỉ đọc client; lệnh thứ hai đọc thông tin client/server khi có kết nối phù hợp. Ghi cả hai để không nhầm binary vừa tải với phiên bản server đang chạy. [argocd version](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_version/)
+The first command reads only the client; the second reads client/server information when an appropriate connection exists. Record both so you do not confuse a newly downloaded binary with the running server version. [argocd version](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_version/)
 
-Với một hệ thống đang vận hành, bổ sung cách cài hiện tại, chart/manifests, image override, CRD, plugin và các tùy biến. Chỉ thay image của một thành phần không chứng minh toàn bộ bộ cài đã được nâng cấp đồng bộ.
+For a running system, also record the current installation method, chart/manifests, image overrides, CRDs, plugins, and customizations. Changing only one component's image does not prove the entire installation has been upgraded consistently.
 
-## 6. Chọn phiên bản theo giao của các điều kiện
+## 6. Choosing a Version by Intersecting Conditions
 
-Một mô hình ra quyết định:
+A decision model:
 
 ```text
-Ứng viên phát hành
-  ∩ còn được duy trì
-  ∩ có bằng chứng tương thích với các Kubernetes liên quan
-  ∩ có tính năng/bản vá cần thiết
-  ∩ phù hợp chart, CRD, plugin và tích hợp
-  ∩ vượt qua kiểm chứng trong môi trường đại diện
+Release candidate
+  ∩ still maintained
+  ∩ has compatibility evidence for relevant Kubernetes versions
+  ∩ has required features/patches
+  ∩ fits charts, CRDs, plugins, and integrations
+  ∩ passes verification in a representative environment
 ```
 
-### Ví dụ A — Có cluster đích cũ hơn cluster quản lý
+### Example A — A Destination Cluster Older Than the Management Cluster
 
-Dựa vào bảng ở mục 4, giả sử cluster quản lý dùng Kubernetes `1.36`, một cluster đích dùng `1.33`:
+Based on the table in section 4, suppose the management cluster runs Kubernetes `1.36` and a destination cluster runs `1.33`:
 
-| Ứng viên minor | `1.36` nằm trong hàng? | `1.33` nằm trong hàng? | Kết luận từ riêng ma trận |
+| Candidate minor | Is `1.36` in row? | Is `1.33` in row? | Conclusion from matrix alone |
 |---|---|---|---|
-| `3.6` | Có | Không | Chưa có phạm vi kiểm thử bao phủ cả hai |
-| `3.5` | Có | Có | Có thể tiếp tục đánh giá ứng viên thuộc minor này |
-| `3.4` | Không | Có | Chưa có phạm vi kiểm thử bao phủ cả hai |
+| `3.6` | Yes | No | Tested scope does not cover both |
+| `3.5` | Yes | Yes | Can continue evaluating candidates in this minor |
+| `3.4` | No | Yes | Tested scope does not cover both |
 
-Đây là phép suy luận từ snapshot ma trận, chưa phải quyết định cài một patch `3.5.x` cụ thể. Cần đọc các bản vá hiện hành, vòng hỗ trợ của Kubernetes, và cân nhắc lộ trình nâng cluster đích.
+This is an inference from the matrix snapshot, not yet a decision to install a specific `3.5.x` patch. You must read current patches, Kubernetes support lifecycles, and weigh the destination cluster upgrade roadmap.
 
-### Ví dụ B — Chuẩn bị nâng Kubernetes
+### Example B — Preparing to Upgrade Kubernetes
 
-Giả sử toàn bộ cluster hiện dùng `1.35`, sắp nâng một nhóm lên `1.37`. Theo snapshot, Argo CD `3.6` có hàng kiểm thử chứa cả hai minor đó. Điều này tạo một ứng viên để kiểm chứng cho giai đoạn chuyển tiếp; không thay thế thử nghiệm ứng dụng trên Kubernetes mới.
+Suppose all clusters currently run `1.35`, and a group is about to upgrade to `1.37`. According to the snapshot, Argo CD `3.6` has a tested row containing both minors. This provides a candidate to validate for the transition period; it does not replace testing applications on the new Kubernetes version.
 
-Từ hai ví dụ, lựa chọn phiên bản là bài toán theo fleet và lộ trình, không chỉ “bản nào mới nhất hôm nay”.
+From both examples, version selection is a fleet and roadmap problem, not simply "which version is newest today."
 
-## 7. Đọc release notes ở cấp patch và minor
+## 7. Reading Release Notes at Patch and Minor Levels
 
-Argo CD dùng cách đánh phiên bản gần SemVer và có hướng dẫn nâng cấp theo các bước minor/major. Khi đi qua nhiều minor, đọc đầy đủ các trang thay đổi trung gian. Ví dụ, từ `3.4` sang `3.6` cần xem các thay đổi `3.4 → 3.5` và `3.5 → 3.6`; thứ tự thao tác cụ thể phải theo hướng dẫn và kết quả thử nghiệm. [Argo CD Upgrading Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/)
+Argo CD uses near-SemVer versioning and provides upgrade guides for minor/major steps. When crossing multiple minors, read all intermediate change pages. For example, going from `3.4` to `3.6` requires reviewing `3.4 → 3.5` and `3.5 → 3.6` changes; the exact operation order must follow the guides and test results. [Argo CD Upgrading Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/)
 
-Ngay cả patch cũng phải đọc release notes thực tế. Ví dụ, release `v3.6.3` có phần thay đổi có thể ảnh hưởng tương thích liên quan đến Helm release name: giá trị được truyền theo nghĩa literal và phải là tên hợp lệ. Một Application trước đó dựa vào cú pháp template trong tên có thể render lỗi sau thay đổi này. [Release notes v3.6.3](https://github.com/argoproj/argo-cd/releases/tag/v3.6.3)
+Even for patch releases, you must read the actual release notes. For example, release `v3.6.3` includes a potentially compatibility-affecting change regarding the Helm release name: the value is passed literally and must be a valid name. An Application that previously relied on template syntax in the name may fail to render after this change. [Release notes v3.6.3](https://github.com/argoproj/argo-cd/releases/tag/v3.6.3)
 
-Ví dụ đó cho thấy không nên suy mọi thay đổi hành vi chỉ có thể xuất hiện ở major. Bản vá bảo mật có thể yêu cầu kiểm tra cấu hình đang dựa vào hành vi cũ.
+That example shows you should not assume behavioral changes only happen in major releases. Security patches can also require checking configurations that relied on older behavior.
 
-Nhóm những nội dung cần đọc:
+Categories of content to review:
 
-| Nội dung trong release/upgrade notes | Câu hỏi cho môi trường |
+| Content in release/upgrade notes | Question for your environment |
 |---|---|
-| Bảo mật và bản sửa lỗi | Môi trường có dùng tính năng hoặc bề mặt bị ảnh hưởng không? |
-| CRD/schema/default | Application hiện tại có trường bị đổi, bỏ hoặc mặc định khác không? |
-| RBAC/SSO/credential | Vai trò người dùng, project và tích hợp có thay đổi hành vi không? |
-| Health/diff/tracking | Kết quả quan sát hoặc phạm vi quản lý có thay đổi không? |
-| Helm/Kustomize/plugin | Cùng nguồn có thể dựng ra manifest khác không? |
-| Topology/tham số | Bộ cài và các override hiện có còn phù hợp không? |
+| Security and bug fixes | Does the environment use affected features or surfaces? |
+| CRDs/schemas/defaults | Do existing Applications have changed, removed, or differently defaulted fields? |
+| RBAC/SSO/credentials | Do user roles, projects, and integrations change behavior? |
+| Health/diff/tracking | Do observation results or management scopes change? |
+| Helm/Kustomize/plugins | Can the same source render different manifests? |
+| Topology/parameters | Do the installation and existing overrides remain suitable? |
 
-Đánh dấu kết quả bằng cấu hình cụ thể của hệ thống. “Đã đọc release notes” nhưng chưa biết dòng nào ảnh hưởng ứng dụng nào là bằng chứng còn yếu.
+Map findings to your system's actual configurations. "Read the release notes" without knowing which line affects which application is weak evidence.
 
-## 8. Khi cài bằng Helm, cần khóa nhiều lớp phiên bản
+## 8. When Installing with Helm, Lock Multiple Version Layers
 
-### 8.1. Chart có thông tin tương thích riêng
+### 8.1. The Chart Has Its Own Compatibility Metadata
 
-Tại tag chart `argo-cd-10.20.0`, metadata ghi:
+At chart tag `argo-cd-10.20.0`, the metadata states:
 
 ```yaml
 version: 10.20.0
@@ -203,15 +203,15 @@ appVersion: v3.6.3
 kubeVersion: ">=1.25.0-0"
 ```
 
-Nguồn: [Chart.yaml tại argo-cd-10.20.0](https://raw.githubusercontent.com/argoproj/argo-helm/argo-cd-10.20.0/charts/argo-cd/Chart.yaml).
+Source: [Chart.yaml at argo-cd-10.20.0](https://raw.githubusercontent.com/argoproj/argo-helm/argo-cd-10.20.0/charts/argo-cd/Chart.yaml).
 
-Khoảng `kubeVersion` của chart không biến thành ma trận kiểm thử Argo CD. Ví dụ, metadata trên không phải bằng chứng Argo CD `3.6` được dự án kiểm thử trên Kubernetes `1.25`. Phải đọc cả metadata chart lẫn ma trận sản phẩm.
+The chart's `kubeVersion` range does not become the Argo CD tested matrix. For example, the metadata above is not evidence that Argo CD `3.6` was tested by the project on Kubernetes `1.25`. You must read both the chart metadata and the product matrix.
 
-Ngoài ra, image tag override trong values có thể làm image thực tế khác phiên bản ứng dụng dự kiến từ chart. Sau render/cài đặt, cần xác nhận image của các thành phần và bộ CRD phù hợp với tổ hợp đã chọn.
+In addition, image tag overrides in values can cause the actual running images to differ from the application version expected from the chart. After rendering/installation, verify that component images and CRDs match the selected combination.
 
-### 8.2. Kiểm tra metadata trước khi triển khai
+### 8.2. Checking Metadata Before Deployment
 
-Ví dụ dùng repository chart chính thức của cộng đồng Argo:
+Example using the official Argo community chart repository:
 
 ```bash
 helm repo add argo https://argoproj.github.io/argo-helm
@@ -220,13 +220,13 @@ helm search repo argo/argo-cd --versions
 helm show chart argo/argo-cd --version 10.20.0
 ```
 
-Đây là bước đọc/lấy metadata, chưa cài Argo CD vào cluster. `10.20.0` là chart cụ thể để tái hiện ví dụ; khi học ở thời điểm khác, chọn chart theo hồ sơ phiên bản mới được đối chiếu.
+This is a step to read/fetch metadata, not yet installing Argo CD into a cluster. `10.20.0` is a specific chart to reproduce the example; when studying at another time, choose a chart according to your newly verified version profile.
 
-Cần lưu cả chart version, values và image override. Một hồ sơ chỉ ghi “Argo CD 3.6.3” chưa cho biết chart nào đã sinh RBAC, Service, Redis và CRD cho bản cài đó.
+Record the chart version, values, and image overrides. A record that only says "Argo CD 3.6.3" does not tell you which chart generated the RBAC, Service, Redis, and CRDs for that installation.
 
-## 9. Khi cài bằng manifest hoặc Kustomize, pin cùng một release
+## 9. When Installing with Manifests or Kustomize, Pin the Same Release
 
-Ví dụ cấu hình dựng bộ cài từ tag đã đối chiếu:
+Example configuration building the installation from the verified tag:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -236,77 +236,77 @@ resources:
   - https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/manifests/install.yaml
 ```
 
-Lưu dưới thư mục lab, chẳng hạn `argocd-install/kustomization.yaml`, rồi dựng để xem:
+Save it under a lab directory, such as `argocd-install/kustomization.yaml`, then render to inspect:
 
 ```bash
 kubectl kustomize ./argocd-install
 ```
 
-Bước này chỉ minh họa pin nguồn và xem manifest; lựa chọn HA, namespace, quyền, nguồn image và lệnh apply thuộc kế hoạch cài đặt cụ thể. Nếu thay namespace hoặc tùy biến RBAC, cần đánh giá các tham chiếu liên quan.
+This step only illustrates pinning the source and inspecting manifests; choices around HA, namespace, permissions, image sources, and apply commands belong to the specific installation plan. If changing the namespace or customizing RBAC, evaluate related references.
 
-Khi nâng cấp, hướng dẫn Argo CD khuyến nghị áp dụng toàn bộ bộ manifest tương ứng vì thay đổi có thể gồm tham số và tài nguyên khác ngoài image. Hãy quản lý cùng release cho các thành phần/CRD và ghi rõ mọi ngoại lệ. [Argo CD Upgrading](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/)
+When upgrading, the Argo CD guide recommends applying the entire corresponding manifest bundle because changes may include parameters and resources beyond images. Manage components/CRDs under the same release and explicitly document any exceptions. [Argo CD Upgrading](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/)
 
-## 10. Kiểm chứng tổ hợp trước khi chốt phiên bản
+## 10. Verifying the Combination Before Finalizing the Version
 
-Ma trận giúp sàng lọc. Lab đại diện giúp đánh giá cấu hình và workload thực tế.
+The matrix helps filter candidates. A representative lab helps evaluate actual configurations and workloads.
 
-| Nhóm kiểm tra | Bằng chứng cần thu |
+| Check Group | Evidence to Collect |
 |---|---|
-| Bộ cài | Thành phần lên Ready, CRD hợp lệ, image đúng bản đã chọn |
-| Truy cập | UI/CLI, TLS, SSO và vai trò người dùng hoạt động theo cấu hình |
-| Nguồn triển khai | Repo private, chart registry, credential và CA được xử lý đúng |
-| Manifest | YAML/Helm/Kustomize/plugin dựng được, diff được hiểu rõ |
-| Application/ApplicationSet | Tạo/quản lý ứng dụng đúng template, project và destination |
-| Vòng điều khiển | Sync, health, drift/self-heal và prune theo chính sách thử nghiệm |
-| Cluster đích | Quan sát và triển khai mẫu trên từng Kubernetes minor liên quan |
-| Vận hành | Log/metrics, backup/khôi phục và phương án xử lý lỗi đã được chuẩn bị |
+| Installation | Components reach Ready, CRDs are valid, images match the chosen version |
+| Access | UI/CLI, TLS, SSO, and user roles operate as configured |
+| Deployment sources | Private repos, chart registries, credentials, and CAs are handled properly |
+| Manifests | YAML/Helm/Kustomize/plugins render cleanly, diffs are well understood |
+| Application/ApplicationSet | Applications are created/managed with expected templates, projects, and destinations |
+| Control loop | Sync, health, drift/self-heal, and prune follow test policies |
+| Destination clusters | Sample observation and deployment work across each relevant Kubernetes minor |
+| Operations | Logs/metrics, backup/restore, and incident handling plans are prepared |
 
-Chọn workload nhỏ nhưng đại diện: một nguồn YAML, một chart Helm, một overlay Kustomize, một ApplicationSet và một tài nguyên/operator đặc thù đang dùng. Kiểm thử đúng phụ thuộc của hệ thống có giá trị hơn chỉ mở được trang đăng nhập.
+Choose a small but representative workload: one YAML source, one Helm chart, one Kustomize overlay, one ApplicationSet, and one specific custom resource/operator in use. Testing your system's real dependencies is more valuable than merely opening the login page.
 
-Với nâng cấp, so sánh đầu ra manifest và kết quả health/diff trước–sau. Nếu thay đổi công cụ dựng khiến manifest khác, phải giải thích được đó là thay đổi dự kiến, cần migration hay lỗi hồi quy.
+For upgrades, compare rendered manifest output and health/diff results before and after. If a rendering tool change produces different manifests, you must be able to explain whether it is an expected change, requires migration, or is a regression.
 
-## 11. Mẫu hồ sơ lựa chọn phiên bản
+## 11. Version-Selection Record Template
 
-Mẫu dưới đây là dữ liệu ghi nhận quyết định, không phải manifest Kubernetes:
+The template below is decision-tracking data, not a Kubernetes manifest:
 
 ```yaml
 checkedAt: "2026-11-30"
-purpose: "Môi trường thực hành mới"
+purpose: "New lab environment"
 argoCDCandidate: "v3.6.3"
-installMethod: "Điền manifest / Kustomize / Helm"
-chartVersion: "Điền phiên bản nếu dùng Helm"
+installMethod: "Fill in manifest / Kustomize / Helm"
+chartVersion: "Fill in version if using Helm"
 kubernetesInventory:
-  management: "Điền server version thực tế"
+  management: "Fill in actual server version"
   destinations:
-    - "Điền từng cluster và server version"
-matrixEvidence: "Link/tệp theo release đã đối chiếu"
-supportPolicyEvidence: "Link và ngày kiểm tra chính sách"
-releaseNotesReviewed: "Điền bản patch và các bước minor liên quan"
-overridesReviewed: "Điền image, CRD, plugin, values và tích hợp"
-validationEvidence: "Điền môi trường/lần chạy và kết quả"
-decision: "Chưa chốt cho đến khi điền và đánh giá đầy đủ"
+    - "Fill in each cluster and server version"
+matrixEvidence: "Link/file for the verified release"
+supportPolicyEvidence: "Policy link and verification date"
+releaseNotesReviewed: "Fill in patch and relevant minor steps"
+overridesReviewed: "Fill in images, CRDs, plugins, values, and integrations"
+validationEvidence: "Fill in environment/runs and results"
+decision: "Not finalized until fully filled and evaluated"
 ```
 
-Trong mẫu, `v3.6.3` chỉ là ứng viên minh họa theo mốc nguồn của bài. Người học phải điền inventory thật và đánh giá giao điều kiện trước khi biến ứng viên thành quyết định cài đặt.
+In the template, `v3.6.3` is only an illustrative candidate based on the lesson's reference point. Learners must fill in their real inventory and evaluate the intersection of conditions before turning a candidate into an installation decision.
 
-### Bài tập ngắn
+### Short Exercise
 
-1. Thu thập server version của cluster lab bằng đúng context.
-2. Mở trang Releases, ghi một tag GA cụ thể và ngày kiểm tra.
-3. Tìm ma trận của nhánh/release đó, đối chiếu Kubernetes lab và các cluster đích dự kiến.
-4. Nếu dùng Helm, đọc chart version, `appVersion`, `kubeVersion` và image override.
-5. Đọc release notes, ghi ít nhất một thay đổi cần kiểm tra trong môi trường.
-6. Hoàn thành hồ sơ với kết luận “phù hợp để thử nghiệm”, “cần đổi ứng viên” hoặc “còn thiếu bằng chứng”, kèm lý do.
+1. Collect the server version of your lab cluster using the correct context.
+2. Open the Releases page, record a specific GA tag and verification date.
+3. Find the matrix for that branch/release, and cross-check it against your lab Kubernetes and planned destination clusters.
+4. If using Helm, inspect the chart version, `appVersion`, `kubeVersion`, and image overrides.
+5. Read the release notes and note at least one change to verify in your environment.
+6. Complete the record with a conclusion of "suitable for testing," "change candidate," or "missing evidence," along with the rationale.
 
-## 12. Tự kiểm tra cách hiểu
+## 12. Self-Check Questions
 
-Bạn cần giải thích được:
+You should be able to explain:
 
-- Vì sao `kubectl version --client` chưa cho biết Kubernetes server version?
-- Vì sao chart chấp nhận một Kubernetes version không đồng nghĩa tổ hợp Argo CD đã được kiểm thử ở version đó?
-- Vì sao một cluster đích cũ hơn có thể làm thay đổi minor Argo CD ứng viên?
-- Vì sao phải kiểm tra release notes dù chỉ nâng patch?
-- Vì sao URL chứa `stable` chưa đủ để tái hiện chính xác một bản cài trong tương lai?
-- Vì sao cài thành công và UI lên được chưa đủ chứng minh toàn bộ tổ hợp phù hợp vận hành?
+- Why does `kubectl version --client` not tell you the Kubernetes server version?
+- Why does a chart accepting a Kubernetes version not mean the Argo CD combination was tested on that version?
+- Why can an older destination cluster change the candidate Argo CD minor version?
+- Why must you check release notes even for a patch upgrade?
+- Why is a URL containing `stable` insufficient to reproduce an installation accurately in the future?
+- Why is a successful installation and an accessible UI not enough to prove the entire combination is operationally ready?
 
-Quyết định phiên bản có căn cứ bắt đầu từ inventory, dùng đúng ma trận và vòng hỗ trợ, đọc thay đổi của release rồi kiểm chứng trên môi trường đại diện. Sau khi chốt, pin đầy đủ bộ cài và lưu bằng chứng để việc cài đặt, nâng cấp và xử lý sự cố có thể tái hiện.
+An evidence-based version decision starts from an inventory, applies the matrix and support window properly, reviews release changes, and validates in a representative environment. Once finalized, fully pin the installation inputs and archive the evidence so installations, upgrades, and troubleshooting remain reproducible.

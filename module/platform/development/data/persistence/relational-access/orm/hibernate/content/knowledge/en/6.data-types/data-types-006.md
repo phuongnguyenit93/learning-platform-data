@@ -1,14 +1,14 @@
-# AttributeConverter cho đối tượng giá trị và giới hạn áp dụng
+# AttributeConverter for Value Objects and Its Limitations
 
-Trong Java, nhiều khái niệm nghiệp vụ đáng được mô hình hóa thành **đối tượng giá trị (value object)** thay vì dùng trực tiếp `String`, `Long` hay `BigDecimal`. Ví dụ, `Sku` đại diện cho mã sản phẩm hợp lệ, `EmailAddress` đại diện cho địa chỉ email đã được kiểm tra, `CurrencyCode` đại diện cho một mã tiền tệ. Những kiểu dữ liệu này giúp đặt quy tắc nghiệp vụ ngay tại nơi tạo giá trị và tránh truyền nhầm các chuỗi có ý nghĩa khác nhau.
+In Java, many business concepts deserve to be modeled as **value objects** rather than using raw `String`, `Long`, or `BigDecimal`. For instance, `Sku` represents a valid product code, `EmailAddress` represents a validated email address, and `CurrencyCode` represents a currency code. These types place business rules right at value construction and prevent mixing up strings that carry different meanings.
 
-Cơ sở dữ liệu quan hệ lại thường lưu những giá trị đó dưới dạng cột đơn giản như `VARCHAR`, `BIGINT`, `DECIMAL`. Trong JPA/Hibernate, **`AttributeConverter<X, Y>`** giải quyết trường hợp một thuộc tính Java kiểu `X` cần được biểu diễn bằng một giá trị lưu trữ kiểu `Y`. Hibernate gọi converter khi đọc/ghi thuộc tính đã ánh xạ, cho phép mã nghiệp vụ sử dụng `X` mà cơ sở dữ liệu vẫn chứa một giá trị đơn giản.
+Relational databases, however, typically store such values in simple columns like `VARCHAR`, `BIGINT`, or `DECIMAL`. In JPA/Hibernate, **`AttributeConverter<X, Y>`** solves the case where a Java attribute of type `X` needs to be represented as a stored value of type `Y`. Hibernate invokes the converter when reading and writing the mapped attribute, allowing business code to work with `X` while the database holds a simple column value.
 
-Bài học sử dụng **Jakarta Persistence** (`jakarta.persistence.*`) và Hibernate ORM. Các dự án JPA cũ dùng `javax.persistence.*` có những khái niệm tương tự nhưng namespace và phiên bản thư viện cần đồng nhất.
+This lesson uses **Jakarta Persistence** (`jakarta.persistence.*`) and Hibernate ORM. Older JPA projects using `javax.persistence.*` share similar concepts, though namespaces and library versions must align.
 
-## 1. Vì sao không dùng `String` cho mọi dữ liệu?
+## 1. Why Not Use `String` for Everything?
 
-Xét một entity sản phẩm:
+Consider a product entity:
 
 ~~~java
 @Entity
@@ -23,16 +23,16 @@ public class Product {
 }
 ~~~
 
-Ở đây `sku` và `name` đều là `String`. Trình biên dịch không thể ngăn lập trình viên gán một tên sản phẩm vào ô mã SKU. Mọi chỗ nhận `String sku` còn phải tự nhớ cách kiểm tra: độ dài bao nhiêu, có được chứa khoảng trắng không, chữ hoa/chữ thường xử lý thế nào.
+Here both `sku` and `name` are `String`. The compiler cannot stop a developer from assigning a product name into the SKU field. Every place accepting `String sku` must also remember how to validate it: length limits, whether spaces are allowed, and how casing is handled.
 
-Ta có thể đóng gói những điều kiện đó thành một kiểu Java:
+We can encapsulate those rules in a Java type:
 
 ~~~java
 Sku sku = Sku.of(" sp-001 ");
 System.out.println(sku.value()); // SP-001
 ~~~
 
-Một giá trị kiểu `Sku` có thể biểu diễn quy tắc: sau khi chuẩn hóa, mã chỉ chứa chữ cái Latin viết hoa, chữ số và dấu gạch ngang, độ dài từ 3 đến 32 ký tự. Từ đó, phương thức nghiệp vụ nhận `Sku` thay vì nhận một chuỗi bất kỳ:
+A `Sku` value can enforce rules: after normalization, the code contains only uppercase Latin letters, digits, and hyphens, with a length of 3 to 32 characters. Business methods can then accept `Sku` rather than an arbitrary string:
 
 ~~~java
 public void changeSku(Sku newSku) {
@@ -40,23 +40,23 @@ public void changeSku(Sku newSku) {
 }
 ~~~
 
-Nhưng để lưu `Sku` vào cột `VARCHAR(32)`, ORM cần biết cách **chuyển đổi giữa hai kiểu**. Đó là nhiệm vụ của `AttributeConverter`.
+To store `Sku` in a `VARCHAR(32)` column, however, the ORM must know how to **convert between the two types**. That is the role of `AttributeConverter`.
 
-### Đối tượng giá trị khác entity thế nào?
+### How Does a Value Object Differ from an Entity?
 
-| Tiêu chí | Value object như `Sku` | Entity như `Product` |
+| Criterion | Value Object like `Sku` | Entity like `Product` |
 | --- | --- | --- |
-| Định danh | Thường xác định bởi chính giá trị | Có entity ID, thường là khóa chính |
-| Ý nghĩa của bằng nhau | Hai `Sku` có cùng mã được xem là cùng giá trị | Hai entity có thể đại diện cùng bản ghi dù là object Java khác nhau |
-| Vòng đời | Thường được tạo/thay thế như một giá trị | Được JPA quản lý theo các trạng thái new, managed, detached, removed |
-| Nơi lưu | Có thể nằm trong một hoặc nhiều cột của entity khác | Có mapping entity và thường có bản ghi riêng |
-| Annotation bắt buộc | Không cần `@Entity` nếu dùng converter thích hợp | Cần entity mapping hợp lệ, bao gồm định danh |
+| Identity | Typically identified by its value itself | Has an entity ID, usually a primary key |
+| Equality semantics | Two `Sku` instances with the same code represent the same value | Two entities may represent the same record even if they are distinct Java instances |
+| Lifecycle | Typically created/replaced as a value | Managed by JPA through new, managed, detached, removed states |
+| Storage location | Can reside in one or more columns of another entity | Has entity mapping and typically its own records |
+| Required annotations | Does not need `@Entity` when using an appropriate converter | Requires valid entity mapping, including an identifier |
 
-**Value object không đòi hỏi mọi trường hợp phải dùng converter.** Nếu nó có nhiều thành phần cần truy vấn riêng, `@Embeddable` có thể thích hợp hơn. Converter đặc biệt phù hợp khi một giá trị Java muốn được lưu thành **một giá trị cột cơ bản**.
+**Value objects do not always require a converter.** If one has multiple components needing separate querying, `@Embeddable` may fit better. A converter is especially suited when a Java value maps to **a single basic column value**.
 
-## 2. Hợp đồng của `AttributeConverter<X, Y>`
+## 2. The Contract of `AttributeConverter<X, Y>`
 
-JPA định nghĩa giao diện:
+JPA defines the interface:
 
 ~~~java
 package jakarta.persistence;
@@ -67,38 +67,38 @@ public interface AttributeConverter<X, Y> {
 }
 ~~~
 
-Hai tham số kiểu có ý nghĩa:
+The two type parameters mean:
 
-- **`X`:** kiểu của thuộc tính ở phía Java, ví dụ `Sku`.
-- **`Y`:** kiểu trung gian dùng để lưu trữ qua JDBC, ví dụ `String`.
+- **`X`:** the Java-side attribute type, e.g., `Sku`.
+- **`Y`:** the intermediate type used for storage via JDBC, e.g., `String`.
 
-Hai phương thức chịu trách nhiệm chuyển đổi theo hai hướng:
+The two methods convert in opposite directions:
 
 ~~~text
-Ứng dụng Java                        JPA/Hibernate                        Cơ sở dữ liệu
+Java Application                     JPA/Hibernate                        Database
 Product.sku: Sku("SP-001")  --convertToDatabaseColumn-->  VARCHAR: "SP-001"
 Product.sku: Sku("SP-001")  <--convertToEntityAttribute---  VARCHAR: "SP-001"
 ~~~
 
-Khi **ghi**, provider đọc thuộc tính Java và gọi `convertToDatabaseColumn` để nhận giá trị phía database. Khi **đọc**, provider nhận giá trị từ cột rồi gọi `convertToEntityAttribute` để tạo lại đối tượng cho entity.
+On **write**, the provider reads the Java attribute and calls `convertToDatabaseColumn` to obtain the database-side value. On **read**, the provider retrieves the column value and calls `convertToEntityAttribute` to reconstruct the entity attribute.
 
-Kiểu `Y` nên là kiểu dữ liệu cơ bản mà provider có thể ánh xạ tới JDBC phù hợp, chẳng hạn `String`, `Integer`, `Long`, `BigDecimal` hay một kiểu Java thời gian được hỗ trợ. `AttributeConverter` **không tự tạo một cơ chế JDBC tùy ý** cho mọi kiểu `Y` phức tạp.
+Type `Y` should be a basic type that the provider can map cleanly to JDBC, such as `String`, `Integer`, `Long`, `BigDecimal`, or a supported Java temporal type. `AttributeConverter` **does not invent arbitrary JDBC mechanisms** for complex `Y` types.
 
-### Converter không phải trình quản lý vòng đời entity
+### A Converter Is Not an Entity Lifecycle Manager
 
-`AttributeConverter` chỉ chuyển **giá trị thuộc tính**; nó không cung cấp:
+`AttributeConverter` only converts **an attribute value**; it does not provide:
 
-- Một entity ID mới.
-- Một `EntityManager` hoặc transaction riêng.
-- Quan hệ khóa ngoại giữa entity.
-- Khả năng đọc/ghi nhiều bảng.
-- Cơ chế theo dõi thay đổi trên object theo cách riêng.
+- A new entity ID.
+- A separate `EntityManager` or transaction.
+- Foreign-key relationships between entities.
+- Multi-table reading/writing.
+- Custom object change-tracking mechanisms.
 
-Những việc đó thuộc trách nhiệm của entity mapping, persistence context, transaction và các cơ chế ORM khác.
+Those belong to entity mapping, the persistence context, transactions, and other ORM mechanisms.
 
-## 3. Xây dựng value object `Sku` bất biến
+## 3. Building an Immutable `Sku` Value Object
 
-Đầu tiên tạo lớp giá trị thuần Java. Lớp này không cần `@Entity`, không cần `@Id` và không cần constructor không tham số kiểu JPA.
+First, create a plain Java value class. It needs no `@Entity`, no `@Id`, and no JPA no-arg constructor.
 
 **`Sku.java`:**
 
@@ -122,7 +122,7 @@ public final class Sku {
 
         if (!normalized.matches("[A-Z0-9-]{3,32}")) {
             throw new IllegalArgumentException(
-                "SKU phải gồm 3-32 ký tự A-Z, 0-9 hoặc dấu -"
+                "SKU must consist of 3-32 characters A-Z, 0-9, or -"
             );
         }
 
@@ -154,19 +154,19 @@ public final class Sku {
 }
 ~~~
 
-Thiết kế này có các đặc điểm đáng chú ý:
+Notable design traits:
 
-1. **`final` và field `final`:** sau khi tạo, một `Sku` không thể bị sửa tại chỗ.
-2. **Factory `of(...)`:** mọi giá trị đều đi qua cùng quy tắc kiểm tra và chuẩn hóa.
-3. **`Locale.ROOT`:** tránh thay đổi cách chuyển chữ hoa theo locale của máy chạy.
-4. **`equals`/`hashCode` dựa trên giá trị:** hai instance `Sku.of("sp-001")` và `Sku.of("SP-001")` bằng nhau về mặt nghiệp vụ.
-5. **Không phụ thuộc Hibernate:** lớp có thể dùng trong domain, kiểm thử thuần Java và các tầng nghiệp vụ khác.
+1. **`final` class and `final` field:** once created, a `Sku` cannot be mutated in place.
+2. **Factory `of(...)`:** all values pass through the same validation and normalization rules.
+3. **`Locale.ROOT`:** prevents locale-dependent uppercase conversion differences across machines.
+4. **Value-based `equals`/`hashCode`:** `Sku.of("sp-001")` and `Sku.of("SP-001")` are equal in business meaning.
+5. **No Hibernate dependency:** the class works in the domain layer, plain Java tests, and other business layers.
 
-Quy tắc chuẩn hóa chữ hoa ở đây là **quy tắc SKU minh họa**. Với dữ liệu khác, ví dụ địa chỉ email hoặc mã có phân biệt hoa/thường, không nên tự động áp dụng cùng quy tắc mà không xét yêu cầu nghiệp vụ.
+Uppercase normalization here is an **illustrative SKU rule**. For other data—such as email addresses or case-sensitive codes—do not apply the same rule automatically without checking business requirements.
 
-## 4. Viết `SkuConverter`
+## 4. Writing `SkuConverter`
 
-Tạo một lớp triển khai `AttributeConverter<Sku, String>` và đánh dấu `@Converter`.
+Create a class implementing `AttributeConverter<Sku, String>` annotated with `@Converter`.
 
 **`SkuConverter.java`:**
 
@@ -192,23 +192,23 @@ public class SkuConverter implements AttributeConverter<Sku, String> {
 }
 ~~~
 
-Ở chiều ghi, `Sku("SP-001")` trở thành `"SP-001"`. Ở chiều đọc, chuỗi database `"SP-001"` được đưa qua `Sku.of(...)` để trở lại đối tượng giá trị có quy tắc rõ ràng.
+On write, `Sku("SP-001")` becomes `"SP-001"`. On read, the database string `"SP-001"` passes through `Sku.of(...)` to return a validated value object.
 
-`@Converter(autoApply = false)` nghĩa là converter được khai báo nhưng **không tự động áp dụng cho mọi thuộc tính `Sku`**. Các thuộc tính cần dùng converter phải lựa chọn bằng `@Convert` hoặc có mapping tương đương.
+`@Converter(autoApply = false)` means the converter is declared but **not automatically applied to every `Sku` attribute**. Attributes wanting the converter must opt in with `@Convert` or an equivalent mapping.
 
-### Xử lý `null`
+### Handling `null`
 
-Trong ví dụ, cả hai chiều đều chuyển `null` thành `null`. Đây là lựa chọn phù hợp khi một thuộc tính có thể thiếu giá trị. Tuy nhiên:
+In the example, both directions map `null` to `null`. This works well when an attribute is optional. However:
 
-- Converter không quyết định cột có được `NULL` hay không; chuyện đó thuộc schema và metadata cột.
-- Với thuộc tính bắt buộc như mã SKU của sản phẩm, nên kết hợp kiểm tra trong domain và `@Column(nullable = false)` cùng ràng buộc `NOT NULL` thực tế trong database.
-- Có thể thiết kế converter ánh xạ `null` thành giá trị thay thế, nhưng cần đặc biệt cẩn thận để tránh làm mờ sự khác biệt giữa “thiếu giá trị” và “giá trị mặc định”.
+- A converter does not determine whether a column allows `NULL`; that belongs to the schema and column metadata.
+- For required attributes such as a product SKU, combine domain checks with `@Column(nullable = false)` and an actual `NOT NULL` database constraint.
+- You can design a converter that maps `null` to a substitute value, but exercise extreme caution to avoid blurring "missing value" with "default value."
 
-Converter cũng có thể nhận dữ liệu cũ không hợp lệ trong lúc đọc: nếu `dbData = "invalid sku!"`, `Sku.of(dbData)` ném lỗi. Đây có thể là hành vi mong muốn để phát hiện dữ liệu hỏng, nhưng việc triển khai vào hệ thống đang có dữ liệu phải tính đến bước làm sạch dữ liệu hoặc chuyển đổi schema trước.
+A converter can also encounter invalid legacy data on read: if `dbData = "invalid sku!"`, `Sku.of(dbData)` throws an exception. That can be desirable for catching corrupted data, though deploying into an existing system requires planning data cleanup or schema migration beforehand.
 
-## 5. Sử dụng converter trên thuộc tính entity
+## 5. Using the Converter on an Entity Attribute
 
-Đánh dấu thuộc tính bằng `@Convert(converter = SkuConverter.class)`:
+Annotate the attribute with `@Convert(converter = SkuConverter.class)`:
 
 **`Product.java`:**
 
@@ -244,7 +244,7 @@ public class Product {
     private BigDecimal price;
 
     protected Product() {
-        // JPA sử dụng constructor không tham số.
+        // JPA uses the no-arg constructor.
     }
 
     public Product(Sku sku, String name, BigDecimal price) {
@@ -252,7 +252,7 @@ public class Product {
         this.name = Objects.requireNonNull(name);
         this.price = Objects.requireNonNull(price);
         if (name.isBlank() || name.length() > 160 || price.signum() < 0) {
-            throw new IllegalArgumentException("Thông tin sản phẩm không hợp lệ");
+            throw new IllegalArgumentException("Invalid product details");
         }
     }
 
@@ -278,7 +278,7 @@ public class Product {
 }
 ~~~
 
-Giả sử database PostgreSQL đã có schema:
+Suppose PostgreSQL already has the schema:
 
 ~~~sql
 CREATE TABLE products (
@@ -289,23 +289,23 @@ CREATE TABLE products (
 );
 ~~~
 
-| Thành phần Java | Ánh xạ SQL |
+| Java Component | SQL Mapping |
 | --- | --- |
-| `Product` | Bảng `products` |
+| `Product` | Table `products` |
 | `Product.id: Long` | `id BIGINT PRIMARY KEY` |
-| `Product.sku: Sku` | `sku VARCHAR(32)`, thông qua `SkuConverter` |
+| `Product.sku: Sku` | `sku VARCHAR(32)`, via `SkuConverter` |
 | `Product.name: String` | `name VARCHAR(160)` |
 | `Product.price: BigDecimal` | `price NUMERIC(15,2)` |
 
-**Trong bảng không có cột kiểu `Sku`.** Cơ sở dữ liệu lưu chuỗi `SP-001`. Object `Sku` chỉ tồn tại ở phía Java; Hibernate sử dụng converter để nối hai biểu diễn.
+**There is no column of type `Sku` in the table.** The database stores the string `SP-001`. The `Sku` object exists only in Java; Hibernate uses the converter to bridge the two representations.
 
-Khi viết quy tắc nghiệp vụ như kiểm tra SKU hợp lệ, ta làm việc với `Sku`; khi tối ưu chỉ mục, kiểm tra unique hoặc chạy SQL, ta xét `VARCHAR(32)` và ràng buộc thực sự ở database.
+When writing business rules such as validating a SKU, we work with `Sku`; when optimizing indexes, enforcing uniqueness, or running SQL, we look at `VARCHAR(32)` and actual database constraints.
 
-## 6. Luồng ghi và đọc qua Hibernate
+## 6. Write and Read Flow Through Hibernate
 
-Giả sử ứng dụng đã tạo `EntityManagerFactory emf` và cấu hình kết nối, bảng tương ứng.
+Assume the application has initialized `EntityManagerFactory emf` with a matching connection and table.
 
-### Ghi một sản phẩm
+### Writing a Product
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -320,7 +320,7 @@ try {
 
     Product product = new Product(
         Sku.of("sp-001"),
-        "Sổ tay",
+        "Notebook",
         new BigDecimal("75000.00")
     );
 
@@ -336,16 +336,16 @@ try {
 }
 ~~~
 
-Khi Hibernate thực hiện thao tác chèn, về mặt khái niệm nó cần lấy `product.getSku()`, gọi `convertToDatabaseColumn` và truyền giá trị `"SP-001"` xuống JDBC. SQL minh họa:
+When Hibernate performs the insert, conceptually it reads `product.getSku()`, calls `convertToDatabaseColumn`, and passes `"SP-001"` down to JDBC. Illustrative SQL:
 
 ~~~sql
 INSERT INTO products (sku, name, price)
-VALUES ('SP-001', 'Sổ tay', 75000.00);
+VALUES ('SP-001', 'Notebook', 75000.00);
 ~~~
 
-SQL thực tế có thể dùng tham số `?` hoặc named binding, có thêm thao tác lấy ID và xảy ra tại thời điểm khác nhau tùy chiến lược sinh khóa/flush. Converter không thay thế transaction; chỉ khi giao dịch commit thành công thì thao tác ghi mới được xác nhận.
+Actual SQL may use `?` or named parameter binding, include ID retrieval, and execute at different times depending on key generation and flush strategy. A converter does not replace a transaction; the write is finalized only when the transaction commits successfully.
 
-### Đọc lại từ database
+### Reading Back from the Database
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -355,36 +355,36 @@ try {
 
     if (product != null) {
         Sku sku = product.getSku();
-        System.out.println(sku.value()); // Ví dụ SP-001
+        System.out.println(sku.value()); // e.g., SP-001
     }
 } finally {
     em.close();
 }
 ~~~
 
-Giả sử hàng SQL mang chuỗi `SP-001`, khi materialize entity Hibernate chuyển `String` thành `Sku` bằng `convertToEntityAttribute`. Nếu lần đọc được phục vụ từ persistence context hoặc cơ chế cache, đường thực thi không nhất thiết gọi converter ngay ở mỗi lần truy cập getter; ý nghĩa ánh xạ vẫn là thuộc tính Java có kiểu `Sku`.
+Assuming the SQL row holds `SP-001`, Hibernate materializes the entity by converting `String` to `Sku` via `convertToEntityAttribute`. If a read is served from the persistence context or cache, execution does not necessarily invoke the converter on every getter call; the mapping semantics remain a Java attribute of type `Sku`.
 
-### Thay đổi thuộc tính
+### Updating the Attribute
 
 ~~~java
 Product product = em.find(Product.class, productId);
 product.changeSku(Sku.of("sp-002"));
 ~~~
 
-Trong một transaction phù hợp, Hibernate có thể nhận biết thuộc tính đã đổi qua cơ chế *dirty checking*, gọi converter cho giá trị mới và gửi `UPDATE` vào database khi flush. Thời điểm phát SQL phụ thuộc persistence context và flush mode.
+Within an active transaction, Hibernate can detect the change via *dirty checking*, invoke the converter for the new value, and send an `UPDATE` to the database on flush. Exact SQL timing depends on the persistence context and flush mode.
 
-Với value object **bất biến** như `Sku`, thay thế toàn bộ instance bằng một giá trị khác thường dễ theo dõi hơn sửa một object mutable nằm bên trong entity.
+With an **immutable** value object like `Sku`, replacing the entire instance with a new value is generally easier to reason about than mutating a mutable object inside the entity.
 
-## 7. Khai báo tường minh hay áp dụng tự động?
+## 7. Explicit Declaration vs. Automatic Application
 
-Hai cách phổ biến để dùng converter là **`@Convert` trên thuộc tính** và **`@Converter(autoApply = true)` trên lớp converter**.
+Two common ways to apply a converter are **`@Convert` on the attribute** and **`@Converter(autoApply = true)` on the converter class**.
 
-### Cách A — Tường minh tại thuộc tính
+### Option A — Explicit on the Attribute
 
 ~~~java
 @Converter(autoApply = false)
 public class SkuConverter implements AttributeConverter<Sku, String> {
-    // Hai phương thức chuyển đổi.
+    // Two conversion methods.
 }
 ~~~
 
@@ -393,37 +393,37 @@ public class SkuConverter implements AttributeConverter<Sku, String> {
 private Sku sku;
 ~~~
 
-**Ưu điểm:** nhìn entity là biết thuộc tính dùng quy tắc chuyển đổi nào; thích hợp khi chỉ vài field cần đổi hoặc cùng kiểu Java có nhiều cách biểu diễn database.
+**Advantage:** looking at the entity immediately shows which conversion rule applies; ideal when only a few fields need conversion or one Java type has multiple database representations.
 
-**Hạn chế:** phải thêm `@Convert` ở từng thuộc tính cần ánh xạ; nếu quên có thể gặp lỗi xác định kiểu JDBC khi bootstrap.
+**Limitation:** requires adding `@Convert` on every mapped attribute; forgetting it can cause JDBC type resolution errors at bootstrap.
 
-### Cách B — Tự động cho những thuộc tính tương thích
+### Option B — Automatic for Compatible Attributes
 
 ~~~java
 @Converter(autoApply = true)
 public class SkuConverter implements AttributeConverter<Sku, String> {
-    // Hai phương thức chuyển đổi.
+    // Two conversion methods.
 }
 ~~~
 
-Khi converter đã được provider khám phá/đăng ký, nó có thể tự áp dụng cho các **basic attribute** có kiểu `Sku` phù hợp trong cùng persistence unit:
+Once the converter is discovered/registered by the provider, it can automatically apply to eligible **basic attributes** of type `Sku` in the same persistence unit:
 
 ~~~java
 @Column(name = "sku", length = 32)
 private Sku sku;
 ~~~
 
-Không nhất thiết phải thêm `@Convert` nếu auto-apply hoạt động đúng.
+You do not necessarily need `@Convert` if auto-apply works as expected.
 
-**Ưu điểm:** tiện với những kiểu giá trị có đúng một cách lưu trữ nhất quán, được dùng ở nhiều entity.
+**Advantage:** convenient for value types that have one consistent storage format used across many entities.
 
-**Hạn chế:** phạm vi áp dụng rộng. Nếu vô tình bật auto-apply cho kiểu phổ biến như `String` hoặc `Long`, nhiều thuộc tính không mong muốn có thể bị chuyển đổi. Nếu có nhiều converter tự động cho cùng kiểu, cần giải quyết xung đột thay vì giả định provider chọn ngẫu nhiên đúng converter.
+**Limitation:** wide blast radius. Accidentally enabling auto-apply for common types like `String` or `Long` can convert unintended attributes. If multiple auto-apply converters exist for the same type, resolve the conflict explicitly rather than assuming the provider picks the desired one.
 
-Một converter đánh dấu `@Converter` cũng cần được đưa vào tập metadata bằng cơ chế khám phá hoặc khai báo phù hợp với cách bootstrap JPA/Hibernate. Không nên mặc định class converter đặt ở một package bất kỳ trên classpath luôn được mọi cấu hình provider quét thấy.
+A `@Converter` class must also be included in metadata through discovery or explicit registration matching your JPA/Hibernate bootstrap setup. Do not assume a converter class placed in an arbitrary package on the classpath is scanned automatically by every provider configuration.
 
-### Tắt chuyển đổi tự động ở một field
+### Disabling Automatic Conversion on a Field
 
-`@Convert(disableConversion = true)` có thể yêu cầu bỏ áp dụng converter tại thuộc tính tương ứng:
+`@Convert(disableConversion = true)` requests disabling converter application on a specific attribute:
 
 ~~~java
 @Convert(disableConversion = true)
@@ -431,11 +431,11 @@ Một converter đánh dấu `@Converter` cũng cần được đưa vào tập 
 private String rawNote;
 ~~~
 
-Ví dụ trên hữu ích khi có một converter tự động cho `String` và muốn `rawNote` dùng cách ánh xạ mặc định. **Nếu áp dụng cách này cho `Sku`, trong khi provider không có cách ánh xạ `Sku` nào khác, việc tắt converter có thể làm thuộc tính không thể ánh xạ**. Tắt chuyển đổi không có nghĩa Hibernate tự biết lưu một value object tùy ý.
+This example is useful when an auto-apply converter exists for `String` and `rawNote` should use the default mapping. **If applied to `Sku` when the provider has no other mapping for `Sku`, disabling the converter may render the attribute unmappable**. Disabling conversion does not make Hibernate magically know how to persist an arbitrary value object.
 
-### Converter trên một thuộc tính của `@Embeddable`
+### Converter on an `@Embeddable` Attribute
 
-Khi một đối tượng nhúng chứa basic attribute cần chuyển đổi, có thể đặt `@Convert` trực tiếp trên thuộc tính đó:
+When an embeddable contains a basic attribute needing conversion, `@Convert` can be placed directly on that attribute:
 
 ~~~java
 @Embeddable
@@ -448,33 +448,33 @@ public class ProductLabel {
 }
 ~~~
 
-Entity chứa `@Embedded ProductLabel label` sẽ lưu `labelSku` theo converter và mapping tương ứng. JPA cũng hỗ trợ `@Convert(attributeName = "...")` cho một số trường hợp ghi đè chuyển đổi trên thuộc tính lồng trong embeddable; tên đường dẫn phải phù hợp cấu trúc attribute cụ thể. Cách tường minh ngay trên field là lựa chọn dễ nhìn trong ví dụ đơn giản.
+An entity containing `@Embedded ProductLabel label` stores `labelSku` using the converter and corresponding mapping. JPA also supports `@Convert(attributeName = "...")` for overriding conversions on nested embeddable attributes; the path must match the exact attribute structure. Placing `@Convert` directly on the field is clearest in simple cases.
 
-## 8. Một converter ánh xạ một basic attribute: giới hạn quan trọng nhất
+## 8. One Converter Maps One Basic Attribute: The Most Important Limitation
 
-`AttributeConverter<X, Y>` tạo ra **một giá trị database tương ứng với một mapped basic attribute**. Nó không tự động tách object ra nhiều cột SQL.
+`AttributeConverter<X, Y>` produces **one database value corresponding to one mapped basic attribute**. It does not automatically split an object across multiple SQL columns.
 
-Ví dụ một giá trị `Money` gồm:
+Consider a `Money` value with:
 
 ~~~java
 public final class Money {
     private final BigDecimal amount;
     private final Currency currency;
 
-    // Constructor, getter và quy tắc nghiệp vụ...
+    // Constructor, getters, and business rules...
 }
 ~~~
 
-Muốn lưu độc lập **số tiền** và **mã tiền tệ** thành hai cột:
+To store **amount** and **currency code** independently as two columns:
 
 ~~~text
 amount          NUMERIC(15, 2)
 currency_code   VARCHAR(3)
 ~~~
 
-thì một converter `AttributeConverter<Money, String>` không tự sinh được hai cột này. Nếu converter biến `Money` thành chuỗi như `"75000|VND"`, về mặt database đó chỉ là **một cột**, khiến truy vấn số học, sắp xếp và chỉ mục theo lượng tiền khó xử lý hơn.
+an `AttributeConverter<Money, String>` cannot generate these two columns automatically. If the converter encodes `Money` into a string like `"75000|VND"`, to the database it is still **one column**, making numeric queries, sorting, and indexing by amount much harder.
 
-Với hai cột độc lập, dùng `@Embeddable` thường phù hợp hơn:
+For two independent columns, `@Embeddable` is usually more suitable:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -508,7 +508,7 @@ public class MonetaryAmount {
 }
 ~~~
 
-Trong entity:
+In an entity:
 
 ~~~java
 @Entity
@@ -524,21 +524,21 @@ public class Invoice {
 }
 ~~~
 
-Điểm cần phân biệt:
+Key distinctions:
 
-| Mục tiêu | `AttributeConverter` | `@Embeddable` |
+| Goal | `AttributeConverter` | `@Embeddable` |
 | --- | --- | --- |
-| Bọc một mã `String` thành kiểu `Sku` | Rất phù hợp | Thường không cần thiết |
-| Lưu một value object thành một giá trị cột | Phù hợp | Cũng có thể dùng tùy mô hình |
-| Lưu một value object thành nhiều cột riêng | Không tự hỗ trợ | Phù hợp |
-| Truy vấn theo từng thành phần của value object | Bị giới hạn khi đã mã hóa trong một cột | Tự nhiên hơn nhờ các cột riêng |
-| Tận dụng ràng buộc và chỉ mục trên từng thành phần | Khó nếu chỉ lưu chuỗi gộp | Dễ hơn |
-| Định nghĩa quan hệ entity qua khóa ngoại | Không | Cũng không trực tiếp thay `@ManyToOne` |
-| Tạo bản ghi có định danh riêng | Không | Không; cần `@Entity` |
+| Wrap a `String` code as a `Sku` type | Very suitable | Usually unnecessary |
+| Store a value object as a single column value | Suitable | Also possible depending on model |
+| Store a value object across multiple separate columns | Not supported automatically | Suitable |
+| Query on individual components of a value object | Limited once encoded into one column | Natural thanks to separate columns |
+| Enforce constraints and indexes per component | Difficult with a combined string | Straightforward |
+| Define entity relationships via foreign keys | No | Also does not directly replace `@ManyToOne` |
+| Create records with independent identity | No | No; requires `@Entity` |
 
-## 9. Khi muốn lưu enum bằng mã nghiệp vụ
+## 9. Storing Enums with Business Codes
 
-Một trường hợp phổ biến là cần lưu enum bằng mã ổn định như `N`, `P`, `C`, thay vì tên enum hoặc thứ tự số.
+A common use case is storing an enum using stable codes like `N`, `P`, `C` instead of enum names or ordinals.
 
 ~~~java
 public enum OrderStatus {
@@ -548,14 +548,14 @@ public enum OrderStatus {
 }
 ~~~
 
-Nếu chỉ cần lưu tên enum, `@Enumerated(EnumType.STRING)` thường đủ:
+If storing enum names suffices, `@Enumerated(EnumType.STRING)` is usually enough:
 
 ~~~java
 @Enumerated(EnumType.STRING)
 private OrderStatus status;
 ~~~
 
-Nhưng khi database phải lưu mã riêng, có thể dùng converter:
+When the database must store custom codes, a converter works well:
 
 ~~~java
 import jakarta.persistence.AttributeConverter;
@@ -589,14 +589,14 @@ public class OrderStatusConverter
             case "P" -> OrderStatus.PAID;
             case "C" -> OrderStatus.CANCELLED;
             default -> throw new IllegalArgumentException(
-                "Mã trạng thái không xác định: " + code
+                "Unknown status code: " + code
             );
         };
     }
 }
 ~~~
 
-Entity sử dụng:
+Entity usage:
 
 ~~~java
 @Convert(converter = OrderStatusConverter.class)
@@ -604,32 +604,32 @@ Entity sử dụng:
 private OrderStatus status;
 ~~~
 
-**Không đặt thêm `@Enumerated` lên chính field `status` đang dùng converter.** Theo quy tắc JPA, các thuộc tính đã được đánh dấu `@Enumerated` không phải đối tượng áp dụng chuyển đổi thông thường của `AttributeConverter`; kết hợp hai cơ chế cho cùng thuộc tính dễ gây xung đột hoặc hành vi không di động.
+**Do not also place `@Enumerated` on the `status` field using the converter.** Under JPA rules, attributes annotated with `@Enumerated` are not normal targets for `AttributeConverter`; combining both mechanisms on the same attribute invites conflicts or non-portable behavior.
 
-Ngoài ra, không nên sử dụng `EnumType.ORDINAL` cho một enum mà thứ tự hằng có thể thay đổi: thêm/chèn hằng có thể làm những số nguyên cũ bị hiểu thành trạng thái khác. Converter dùng mã riêng hỗ trợ giữ giá trị database ổn định hơn khi tên enum trong mã Java thay đổi, miễn là bảng ánh xạ mã được bảo trì có chủ đích.
+Additionally, avoid `EnumType.ORDINAL` for enums whose declaration order may change: inserting/adding constants can cause old integers to map to different states. A converter with custom codes helps keep database values stable across Java enum renames, provided the code mapping table is maintained intentionally.
 
-## 10. Những chỗ `AttributeConverter` không được JPA bảo đảm áp dụng
+## 10. Places Where `AttributeConverter` Is Not Guaranteed by JPA
 
-Không phải mọi thuộc tính trong entity đều có thể gắn converter và nhận hành vi chuẩn, di động. Những trường hợp quan trọng:
+Not every entity attribute can take a converter and behave in a standard, portable manner. Key cases:
 
-| Vị trí hoặc kiểu mapping | Khả năng áp dụng converter theo JPA | Cách tiếp cận thường phù hợp |
+| Location or Mapping Type | Converter Applicability Under JPA | Typically Appropriate Approach |
 | --- | --- | --- |
-| Thuộc tính basic không có mapping đặc biệt | Trường hợp chính được hỗ trợ | `@Convert` hoặc `autoApply` |
-| Basic attribute trong embeddable | Có hỗ trợ theo quy tắc mapping phù hợp | `@Convert` tại field hoặc override thích hợp |
-| Thuộc tính `@Id` / `@EmbeddedId` | Không được JPA bảo đảm cho conversion thông thường | Chọn kiểu ID được hỗ trợ hoặc dùng giải pháp provider-specific có chủ đích |
-| Thuộc tính `@Version` | Không được JPA bảo đảm | Dùng kiểu version được provider hỗ trợ |
-| Quan hệ `@ManyToOne`, `@OneToOne` và các relationship | Không | Dùng relationship mapping và khóa ngoại |
-| Thuộc tính có `@Enumerated` | Không áp dụng chuyển đổi theo cơ chế thông thường | Chọn `@Enumerated` **hoặc** converter |
-| Thuộc tính có `@Temporal` | Không áp dụng chuyển đổi theo cơ chế thông thường | Dùng temporal mapping hoặc thiết kế lại kiểu thuộc tính |
-| Một object cần nhiều cột | Không tự tách đa cột | `@Embeddable` hoặc mapping riêng |
-| Một object cần nhiều bảng/bản ghi | Không | Entity, association, collection mapping |
-| SQL không đi qua ánh xạ thuộc tính của JPA | Không mặc định | Chuyển đổi thủ công hoặc sử dụng mapping/result thích hợp |
+| Basic attribute without special mapping | Primary supported case | `@Convert` or `autoApply` |
+| Basic attribute inside an embeddable | Supported under appropriate mapping rules | `@Convert` on field or via appropriate override |
+| `@Id` / `@EmbeddedId` attribute | Not guaranteed by JPA for standard conversion | Choose a supported ID type or intentional provider-specific solution |
+| `@Version` attribute | Not guaranteed by JPA | Use a provider-supported version type |
+| `@ManyToOne`, `@OneToOne`, and relationships | No | Use relationship mapping and foreign keys |
+| Attribute with `@Enumerated` | Standard conversion does not apply | Choose `@Enumerated` **or** a converter |
+| Attribute with `@Temporal` | Standard conversion does not apply | Use temporal mapping or redesign attribute type |
+| Object needing multiple columns | Cannot split multi-column automatically | `@Embeddable` or custom mapping |
+| Object needing multiple tables/rows | No | Entity, association, or collection mapping |
+| SQL bypassing JPA attribute mapping | Not applied by default | Manual conversion or appropriate result mapping |
 
-Đối với ID, version, relationship, enum có `@Enumerated` và temporal có `@Temporal`, nếu provider nào đó vẫn chấp nhận converter thì cần coi đó là **hành vi riêng hoặc không di động**, phải kiểm tra tài liệu cho đúng phiên bản; không nên thiết kế dựa trên giả định mọi JPA provider sẽ xử lý giống nhau.
+For IDs, versions, relationships, `@Enumerated` enums, and `@Temporal` fields, if a specific provider happens to accept a converter, treat it as **provider-specific or non-portable behavior** and check documentation for that exact version; never design assuming every JPA provider behaves identically.
 
-### Converter không trực tiếp thay thế `@ManyToOne`
+### Converters Do Not Directly Replace `@ManyToOne`
 
-Không nên coi quan hệ tới entity khác là một giá trị có thể được converter tự động biến thành FK:
+Do not treat a relationship to another entity as a value a converter can turn into a foreign key:
 
 ~~~java
 @ManyToOne
@@ -637,19 +637,19 @@ Không nên coi quan hệ tới entity khác là một giá trị có thể đư
 private Customer customer;
 ~~~
 
-Đây là **association**, thuộc mô hình quan hệ do JPA quản lý. Nếu muốn cất mỗi mã khách hàng như một giá trị đơn trong bảng mà không có relationship, đó là một mô hình khác và cần tự xử lý tính nhất quán tham chiếu.
+This is an **association**, part of the relational model managed by JPA. Storing just a customer ID as a plain value in a table without a relationship is a different model where you must manage referential consistency yourself.
 
-### Converter không tự định nghĩa khóa hay version
+### Converters Do Not Define Keys or Versions
 
-Ví dụ muốn dùng `ProductId` thay cho `Long` ở `@Id` có thể rất hấp dẫn. Tuy nhiên, `@Convert(converter = ProductIdConverter.class)` trên ID không phải một khả năng portable được JPA bảo đảm. Những yêu cầu typed ID có thể cần kiểu cơ bản tương thích, cơ chế định danh được provider hỗ trợ hoặc mapping đặc thù Hibernate; nên phân tích trước khi sử dụng.
+Using `ProductId` instead of `Long` on `@Id` can be tempting. However, `@Convert(converter = ProductIdConverter.class)` on an ID is not a portable capability guaranteed by JPA. Typed ID requirements may require compatible basic types, provider-supported identifier mechanisms, or Hibernate-specific mappings; evaluate before adopting.
 
-Tương tự, `@Version` dùng cơ chế optimistic locking của ORM và cần kiểu dữ liệu phù hợp. Không dùng converter để tùy ý thay đổi hình dạng version mà không có hỗ trợ rõ ràng.
+Similarly, `@Version` drives ORM optimistic locking and requires a compatible type. Never use a converter to alter version representation arbitrarily without explicit support.
 
-## 11. Truy vấn JPQL, Criteria và SQL native
+## 11. Queries in JPQL, Criteria, and Native SQL
 
-Với thuộc tính `Product.sku` đã được ánh xạ bằng converter, **JPQL làm việc theo kiểu Java của entity**, không phải trực tiếp với chuỗi cột SQL.
+For `Product.sku` mapped with a converter, **JPQL operates on the entity's Java type**, not directly on the SQL column string.
 
-Ví dụ truy vấn typed JPQL:
+Typed JPQL query example:
 
 ~~~java
 Sku requestedSku = Sku.of("sp-001");
@@ -662,9 +662,9 @@ Product product = em.createQuery(
     .getSingleResult();
 ~~~
 
-Ở đây tham số `:sku` có kiểu logic `Sku`; vì biểu thức so sánh tham chiếu tới thuộc tính mapped `p.sku`, Hibernate có thông tin converter để bind xuống kiểu JDBC tương ứng. Nếu không có hàng khớp, `getSingleResult()` ném `NoResultException` (trừ khi API truy vấn/phiên bản hỗ trợ phương thức kết quả thay thế); xử lý trường hợp không tìm thấy theo nhu cầu nghiệp vụ.
+Here `:sku` has logical type `Sku`; because the comparison references mapped attribute `p.sku`, Hibernate has converter metadata to bind the parameter to the matching JDBC type. If no row matches, `getSingleResult()` throws `NoResultException` (unless the query API/version provides an alternative result method); handle missing results per business needs.
 
-Có thể viết bằng Criteria API:
+Written with the Criteria API:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -678,11 +678,11 @@ query.select(root).where(
 List<Product> matches = em.createQuery(query).getResultList();
 ~~~
 
-Trong code thực tế, import `jakarta.persistence.criteria.CriteriaBuilder`, `CriteriaQuery` và `Root` tương ứng. Khi truy vấn dựa trên đường dẫn thuộc tính đã ánh xạ, provider có cơ sở để áp dụng conversion.
+In real code, import `jakarta.persistence.criteria.CriteriaBuilder`, `CriteriaQuery`, and `Root`. When querying through a mapped attribute path, the provider has the context to apply conversion.
 
-### Phân biệt truy vấn SQL native
+### Distinguishing Native SQL Queries
 
-Với native query:
+With a native query:
 
 ~~~java
 List<?> rows = em.createNativeQuery(
@@ -692,15 +692,15 @@ List<?> rows = em.createNativeQuery(
     .getResultList();
 ~~~
 
-SQL native tham chiếu **cột và kiểu database**. Không nên mặc định provider sẽ tìm `SkuConverter` để tự động chuyển mọi tham số native SQL; ở ví dụ trên, sử dụng giá trị `String` phù hợp với cột `VARCHAR`. Nếu thao tác thông qua một API/query không có thông tin đường dẫn mapped attribute, ứng dụng có thể cần chuyển đổi tường minh hoặc cấu hình kiểu riêng cho provider.
+Native SQL references **database columns and types**. Do not assume the provider will locate `SkuConverter` and automatically convert every native SQL parameter; the example above passes a `String` matching the `VARCHAR` column. When operating through an API/query lacking mapped attribute path metadata, the application may need explicit conversion or provider-specific type configuration.
 
-**Converter cũng không biến SQL thành truy vấn theo thuộc tính của đối tượng.** Nếu SKU được gộp, mã hóa hoặc băm, điều kiện SQL như `LIKE`, `ORDER BY` và chỉ mục trên cột hoạt động theo **giá trị đã chuyển đổi**, có thể khác hoàn toàn ý nghĩa so sánh của object trong Java.
+**Nor does a converter turn SQL into queries over object properties.** If a SKU is combined, encrypted, or hashed, SQL operators like `LIKE`, `ORDER BY`, and column indexes operate on the **converted value**, which may behave completely differently from Java object comparisons.
 
-## 12. Quy tắc chuyển đổi phải phù hợp đặc tính dữ liệu
+## 12. Conversion Rules Must Fit Data Characteristics
 
-Một converter tốt nên có tính **dự đoán được, ổn định và nhất quán**. Chuyển đổi theo chiều ghi và đọc cần phục hồi được thông tin nghiệp vụ cần thiết.
+A good converter is **predictable, stable, and consistent**. Write and read conversions must round-trip the necessary business information.
 
-Với `Sku`:
+For `Sku`:
 
 ~~~text
 Sku.of(" sp-001 ") → Sku("SP-001")
@@ -708,77 +708,77 @@ convertToDatabaseColumn → "SP-001"
 convertToEntityAttribute → Sku("SP-001")
 ~~~
 
-Sự chuẩn hóa xảy ra trước hoặc trong lúc tạo `Sku`, nên đối tượng không chứa hai biểu diễn khác nhau cho cùng một mã.
+Normalization happens before or during `Sku` creation, so the object never holds two distinct representations for the same code.
 
-Với value object phức tạp hơn, cần trả lời:
+For more complex value objects, ask:
 
-1. Dữ liệu có phải **một giá trị logic** phù hợp cất trong một cột không?
-2. Sau khi ghi rồi đọc, có giữ được những thông tin cần bảo toàn không?
-3. Tên, kiểu, độ dài, độ chính xác và `NULL` của cột có đủ không?
-4. Định dạng database có ổn định khi nâng cấp phiên bản ứng dụng không?
-5. Database có cần lọc, sắp xếp, nối hoặc index theo từng phần của giá trị không?
-6. Dữ liệu hiện có có thể đọc bằng converter mới không?
+1. Is the data **one logical value** suited for storage in one column?
+2. After writing and reading back, is all required information preserved?
+3. Are the column's name, type, length, precision, and `NULL` semantics adequate?
+4. Will the database format stay compatible across application upgrades?
+5. Does the database need to filter, sort, join, or index on sub-parts of the value?
+6. Can existing database rows be read by the new converter?
 
-### Đặc biệt cẩn thận với số tiền
+### Be Especially Careful with Monetary Amounts
 
-Không nên lưu `BigDecimal` bằng:
+Never store `BigDecimal` via:
 
 ~~~java
 return amount.toString() + " VND";
 ~~~
 
-rồi kỳ vọng database thực hiện được phép tính số học chính xác, so sánh trị số, index số hoặc chuyển đổi tiền tệ. Nếu cần thao tác số, nên dùng cột `DECIMAL/NUMERIC` cho lượng tiền và cột riêng cho mã tiền tệ khi phù hợp. Với một kiểu wrapper đơn giản quanh `BigDecimal`, converter sang `BigDecimal` có thể phù hợp hơn converter sang `String`.
+and expect the database to perform exact arithmetic, numeric comparisons, numeric indexing, or currency conversion. When numeric operations are needed, use a `DECIMAL/NUMERIC` column for the amount and a separate column for the currency code where appropriate. For a simple wrapper around `BigDecimal`, converting to `BigDecimal` is usually better than converting to `String`.
 
-### Đặc biệt cẩn thận với ngày giờ
+### Be Especially Careful with Dates and Times
 
-Thời điểm `Instant`, thời gian địa phương `LocalDateTime`, múi giờ `ZoneId` và ngày `LocalDate` là những khái niệm khác nhau. Trước khi viết converter chuyển chúng thành chuỗi, cần xem Hibernate/JDBC đã hỗ trợ mapping trực tiếp chưa, và database có cần truy vấn theo khoảng thời gian hay không.
+An `Instant`, a local `LocalDateTime`, a time zone `ZoneId`, and a calendar `LocalDate` are distinct concepts. Before writing a converter to serialize them as strings, check whether Hibernate/JDBC already supports direct mapping and whether the database needs range queries.
 
-Không nên tự thêm `@Temporal` cho các kiểu `java.time` hiện đại theo thói quen cũ. `@Temporal` vốn dành cho những kiểu thời gian legacy như `java.util.Date`/`Calendar` trong JPA. Với thuộc tính đã đánh dấu `@Temporal`, converter không phải cơ chế phối hợp chuẩn.
+Never add `@Temporal` to modern `java.time` types out of old habit. `@Temporal` was meant for legacy temporal types like `java.util.Date`/`Calendar` in JPA. On attributes marked `@Temporal`, a converter is not a standard companion mechanism.
 
-## 13. Đối tượng bất biến và phát hiện thay đổi
+## 13. Immutability and Change Detection
 
-Hibernate theo dõi thay đổi của managed entity bằng các cơ chế snapshot/dirty checking hoặc bytecode enhancement, tùy cấu hình.
+Hibernate tracks changes on managed entities via snapshot/dirty checking or bytecode enhancement, depending on configuration.
 
-Nếu converter làm việc với một value object **bất biến**, chẳng hạn `Sku`, ứng dụng thay toàn bộ đối tượng:
+When a converter works with an **immutable** value object such as `Sku`, the application replaces the entire object:
 
 ~~~java
 product.changeSku(Sku.of("SP-002"));
 ~~~
 
-Cách này rõ ràng: giá trị thuộc tính trước và sau khác nhau theo quy tắc `equals`; Hibernate có thể phát hiện thay đổi để ghi giá trị cột mới khi đồng bộ persistence context.
+This is unambiguous: before and after attribute values differ according to `equals`; Hibernate detects the change and writes the new column value when synchronizing the persistence context.
 
-Nếu dùng value object **mutable**:
+If using a **mutable** value object:
 
 ~~~java
 product.getSomeValue().setPart("new value");
 ~~~
 
-thì việc Hibernate có phát hiện thay đổi đúng hay không còn phụ thuộc kiểu dữ liệu, chiến lược so sánh snapshot, cách converter ánh xạ, cấu hình mutability và các cơ chế nội bộ. Với những trường hợp giá trị được converter tạo ra là mutable collection, mảng hoặc object phức tạp, cần đặc biệt chú ý tới việc sao chép snapshot và equality.
+whether Hibernate detects the change reliably depends on the data type, snapshot comparison strategy, converter mapping, mutability settings, and internal mechanisms. When a converter produces a mutable collection, array, or complex object, pay close attention to snapshot copying and equality.
 
-Vì vậy, với đối tượng giá trị dùng `AttributeConverter`, **ưu tiên bất biến**, định nghĩa `equals`/`hashCode` dựa trên giá trị và cập nhật bằng cách thay instance. Những kiểu mutable không tự động bị cấm, nhưng có thể cần mapping/kiểm soát mutability theo Hibernate để dirty checking và caching hoạt động như mong đợi.
+Therefore, for value objects mapped with `AttributeConverter`, **prefer immutability**, define value-based `equals`/`hashCode`, and update by replacing the instance. Mutable types are not unconditionally forbidden, but they may require Hibernate-specific mutability control/mapping for dirty checking and caching to work as expected.
 
-## 14. Hiệu năng và thiết kế converter
+## 14. Performance and Converter Design
 
-Hibernate có thể gọi converter khi đọc/ghi nhiều hàng. Một converter chạy cho 100.000 bản ghi mà thực hiện thao tác đắt đỏ sẽ ảnh hưởng rõ đến thời gian xử lý.
+Hibernate may invoke a converter across many rows on reads and writes. A converter running over 100,000 rows that performs expensive work will noticeably impact throughput.
 
-Nên ưu tiên converter:
+Prefer converters that are:
 
-- **Không lưu trạng thái thay đổi theo mỗi lần gọi:** tránh chia sẻ biến đếm hoặc dữ liệu của entity trước giữa các conversion.
-- **Thread-safe:** provider có thể quản lý và tái sử dụng converter giữa nhiều thao tác/phiên.
-- **Không thực hiện truy vấn database từ converter:** converter không nên phụ thuộc việc mở `EntityManager` mới.
-- **Không gọi HTTP hoặc I/O mạng cho từng giá trị:** một lần đọc danh sách lớn có thể phát sinh nhiều lời gọi ngoài mong muốn.
-- **Không làm rơi thông tin âm thầm:** dữ liệu sai định dạng nên có cách xử lý rõ ràng.
-- **Có quy tắc lỗi ổn định:** ngoại lệ đọc một hàng không hợp lệ cần được xử lý ở ranh giới thích hợp thay vì làm biến đổi dữ liệu bất ngờ.
+- **Stateless across calls:** avoid sharing mutable counters or state from previous entities between conversions.
+- **Thread-safe:** the provider may manage and reuse a converter instance across concurrent operations/sessions.
+- **Free of database queries:** a converter should never open a new `EntityManager`.
+- **Free of per-value HTTP or network I/O:** reading a large list could trigger many unintended remote calls.
+- **Never silently dropping data:** malformed inputs should fail or be handled explicitly.
+- **Consistent in error rules:** exceptions reading an invalid row should be handled at an appropriate boundary rather than silently mutating data.
 
-Một lỗi phổ biến là đặt mã hóa phức tạp, phân tích JSON nặng hoặc tra cứu dịch vụ ngoài vào converter rồi cho rằng vì phương thức có vẻ nhỏ nên chi phí không đáng kể. Trên hệ thống truy vấn nhiều bản ghi, thao tác đó có thể lặp lại rất nhiều lần.
+A common mistake is putting heavy encryption, complex JSON parsing, or external service lookups inside a converter and assuming the cost is negligible because the method looks small. In queries scanning many rows, that cost multiplies quickly.
 
-Nếu converter cần dependency từ DI container, khả năng injection và vòng đời converter phụ thuộc cơ chế tích hợp JPA với môi trường đang sử dụng. Không mặc định converter luôn được Spring tạo như mọi `@Component`, hoặc có thể truy cập service tùy ý trong cấu hình Java SE thuần.
+If a converter needs dependencies from a DI container, injection support and converter lifecycle depend on how JPA integrates with the runtime environment. Never assume converters are always instantiated like Spring `@Component` beans or can access arbitrary services in plain Java SE setups.
 
-## 15. Converter không thay thế schema và ràng buộc dữ liệu
+## 15. A Converter Does Not Replace Schema and Data Constraints
 
-`AttributeConverter` có thể giúp định dạng dữ liệu khi Hibernate thao tác, nhưng **database không biết logic của lớp `Sku`**. Nếu một client SQL trực tiếp chèn `"bad sku"` và database chỉ có `VARCHAR(32)`, ràng buộc kiểu dữ liệu đơn thuần có thể vẫn cho phép giá trị đó.
+`AttributeConverter` helps format values when Hibernate operates, but **the database knows nothing about the `Sku` class's rules**. If a direct SQL client inserts `"bad sku"` and the database only enforces `VARCHAR(32)`, the bare type constraint will allow that value.
 
-Ví dụ nên kết hợp:
+For example, combine layers:
 
 ~~~sql
 ALTER TABLE products
@@ -786,30 +786,30 @@ ADD CONSTRAINT products_sku_format
 CHECK (sku ~ '^[A-Z0-9-]{3,32}$');
 ~~~
 
-Câu lệnh `~` là toán tử biểu thức chính quy của PostgreSQL. Hệ quản trị khác có cú pháp tương đương khác hoặc cần cách kiểm tra riêng.
+The `~` operator is PostgreSQL regular expression syntax. Other DBMSs have different syntax or require alternative checks.
 
-Cột `sku` còn có thể cần:
+The `sku` column may also need:
 
 ~~~sql
 ALTER TABLE products
 ADD CONSTRAINT products_sku_unique UNIQUE (sku);
 ~~~
 
-Nếu bảng đã có ràng buộc `UNIQUE` trong `CREATE TABLE`, không cần thêm lần nữa; các câu trên chỉ minh họa cách đặt ràng buộc tại database.
+If the table already declares `UNIQUE` in `CREATE TABLE`, do not add it again; the statements above simply illustrate database-level constraints.
 
-Cần phân biệt ba tầng:
+Distinguish the three layers:
 
-| Tầng | Ví dụ kiểm tra | Bảo vệ điều gì? |
+| Layer | Check Example | What It Protects |
 | --- | --- | --- |
-| Value object Java | `Sku.of(...)` | Tạo giá trị nghiệp vụ hợp lệ trong mã Java |
-| Mapping JPA | `@Column(nullable = false, length = 32)` | Khai báo ràng buộc/mô tả cột cho provider và DDL khi được áp dụng |
-| Database schema | `NOT NULL`, `UNIQUE`, `CHECK` | Bảo vệ dữ liệu cho mọi đường ghi vào database |
+| Java value object | `Sku.of(...)` | Ensures valid business values inside Java code |
+| JPA mapping | `@Column(nullable = false, length = 32)` | Declares column constraints/metadata for the provider and DDL generation |
+| Database schema | `NOT NULL`, `UNIQUE`, `CHECK` | Protects data across every write path into the database |
 
-Đặc biệt, `@Column(length=32)` không phải validator Java tự động cho mọi thao tác. Nếu hệ thống dùng migration như Flyway/Liquibase, phải bảo đảm schema triển khai thực tế có ràng buộc mong muốn.
+In particular, `@Column(length=32)` is not an automatic Java validator for every operation. If the system uses migrations like Flyway/Liquibase, ensure the deployed schema actually includes the desired constraints.
 
-## 16. JSON, mã hóa và định dạng dữ liệu riêng
+## 16. JSON, Encryption, and Custom Data Formats
 
-Converter đôi khi được dùng để biểu diễn dữ liệu JSON hoặc chuỗi mã hóa:
+Converters are sometimes used to represent JSON data or encrypted strings:
 
 ~~~text
 Java value object
@@ -817,32 +817,32 @@ Java value object
     → VARCHAR/TEXT/JSON column
 ~~~
 
-Về nguyên tắc, một converter có thể serialize object thành `String` và deserialize khi đọc; tuy nhiên:
+In principle, a converter can serialize an object to `String` and deserialize it on read; however:
 
-- Nếu kiểu `Y` là `String`, đối với provider đây vẫn là giá trị String. Kiểu SQL vật lý `JSON`/`JSONB` có thể cần mapping JDBC riêng.
-- Khi serialize nhiều field thành một cột, SQL tiêu chuẩn không còn coi mỗi field đó là cột độc lập; filter/index phụ thuộc khả năng JSON của database.
-- Muốn quản lý định dạng JSON bền vững, cần chính sách versioning cho dữ liệu cũ và xử lý lỗi deserialize.
-- Hibernate có hỗ trợ kiểu JSON và các API type riêng trong những phiên bản nhất định; việc sử dụng các API đó là **một quyết định mapping cụ thể của Hibernate**, không phải điều tự động có từ `AttributeConverter`.
+- If `Y` is `String`, to the provider it remains a String value. Physical `JSON`/`JSONB` SQL columns may require dedicated JDBC mapping.
+- When serializing multiple fields into one column, standard SQL no longer treats each field as an independent column; filtering/indexing depends on the database's JSON features.
+- To maintain JSON formats sustainably, design a versioning strategy for legacy payloads and deserialization error handling.
+- Hibernate provides built-in JSON support and type APIs in specific versions; using those APIs is **a Hibernate-specific mapping choice**, not something provided automatically by `AttributeConverter`.
 
-Tương tự, converter được dùng để **mã hóa** dữ liệu phải xử lý thêm các vấn đề về quản lý khóa, rotation, IV/nonce, tính toàn vẹn, truy vấn và logging. Việc đặt thuật toán mã hóa vào hai phương thức converter **không đủ** để bảo đảm một thiết kế bảo mật hoàn chỉnh. Mã hóa không xác định (randomized encryption) cũng có thể làm tìm kiếm bằng `WHERE column = ?` không còn hoạt động theo cách so sánh plaintext thông thường.
+Similarly, a converter used for **encryption** must also address key management, rotation, IV/nonce handling, integrity, querying, and logging. Putting an encryption algorithm inside a converter's two methods is **not enough** for a complete security design. Non-deterministic (randomized) encryption also breaks standard plaintext equality lookups via `WHERE column = ?`.
 
-Với dữ liệu nhạy cảm hoặc định dạng phức tạp, hãy đánh giá mapping, truy vấn, di chuyển dữ liệu và vận hành trước khi đưa converter vào.
+For sensitive data or complex formats, evaluate mapping, querying, data migration, and operations before introducing a converter.
 
-## 17. Khi thay đổi converter hoặc đổi định dạng lưu
+## 17. Changing a Converter or Storage Format
 
-Giả sử phiên bản đầu lưu SKU:
+Suppose version 1 stored SKUs as:
 
 ~~~text
 SP-001
 ~~~
 
-Sau đó một bản phát hành mới muốn đổi biểu diễn thành:
+Later, a new release wants to change the format to:
 
 ~~~text
 SKU:SP-001
 ~~~
 
-Nếu chỉ sửa:
+If you only change:
 
 ~~~java
 @Override
@@ -851,39 +851,39 @@ public String convertToDatabaseColumn(Sku attribute) {
 }
 ~~~
 
-mà không thay `convertToEntityAttribute` và không xử lý các hàng có định dạng cũ, ứng dụng có thể không đọc được dữ liệu đã lưu hoặc tạo dữ liệu hỗn hợp.
+without updating `convertToEntityAttribute` and handling rows in the old format, the application may fail to read existing data or produce mixed formats.
 
-Một thay đổi định dạng lưu cần xem xét:
+Changing a storage format requires evaluating:
 
-1. **Khả năng đọc dữ liệu cũ:** converter mới cần hỗ trợ hai định dạng trong giai đoạn chuyển tiếp, hoặc migration phải sửa dữ liệu trước.
-2. **Khả năng ghi trong thời gian triển khai nhiều phiên bản:** nếu hai version ứng dụng chạy đồng thời, version cũ có đọc được dữ liệu mới không?
-3. **Ràng buộc cột:** chiều dài, loại cột, unique index và CHECK constraint có thay đổi không?
-4. **Truy vấn SQL/JPQL:** các điều kiện trên cột đã chuyển đổi có cần cập nhật không?
-5. **Cache:** dữ liệu/cache của phiên bản trước có thể mang dạng khác với metadata mới.
-6. **Rollback triển khai:** có đường quay lại tương thích không?
+1. **Reading old data:** the new converter must support both formats during a transition, or a migration must update existing rows first.
+2. **Writing during multi-version deployments:** if two app versions run concurrently, can the old version read data written by the new version?
+3. **Column constraints:** do column length, type, unique indexes, or `CHECK` constraints change?
+4. **SQL/JPQL queries:** do conditions on the converted column need updates?
+5. **Caching:** cached entries from the prior version may hold values incompatible with new metadata.
+6. **Deployment rollback:** is there a backward-compatible rollback path?
 
-Thay đổi converter là một thay đổi **hợp đồng dữ liệu** khi biểu diễn trong database thay đổi. Đừng chỉ xem nó như refactor nội bộ Java.
+Changing a converter is a **data contract change** whenever the database representation changes. Do not treat it as an internal Java refactor.
 
-## 18. Một số trường hợp sử dụng nên chọn converter
+## 18. Use Cases Where a Converter Is a Good Choice
 
-| Kiểu value object Java | Giá trị lưu phù hợp | Nhận xét |
+| Java Value Object Type | Suitable Stored Value | Remarks |
 | --- | --- | --- |
-| `Sku` đã chuẩn hóa | `VARCHAR(32)` | Bọc mã với quy tắc định dạng |
-| `CurrencyCode` | `CHAR(3)` hoặc `VARCHAR(3)` | Mã ISO có thể biểu diễn đơn cột |
-| `CountryCode` | `CHAR(2)` | Bọc mã quốc gia đã xác thực |
-| `PhoneNumber` theo định dạng xác định | `VARCHAR` phù hợp | Cần quy tắc chuẩn hóa rõ ràng |
-| `Percentage` bọc `BigDecimal` | `DECIMAL` | Bảo toàn khả năng tính toán số |
-| Enum có mã ổn định riêng | `CHAR(1)`/`VARCHAR` | Dùng converter thay `@Enumerated` |
-| Một value object gồm `amount` và `currency` cần query riêng | Hai cột `DECIMAL` và `CHAR(3)` | Thường ưu tiên `@Embeddable` |
-| Object cần nhiều hàng/bảng | FK hoặc bảng phụ | Cần entity/association/collection mapping |
+| Normalized `Sku` | `VARCHAR(32)` | Wraps code with formatting rules |
+| `CurrencyCode` | `CHAR(3)` or `VARCHAR(3)` | ISO codes fit cleanly in a single column |
+| `CountryCode` | `CHAR(2)` | Wraps validated country codes |
+| Formatted `PhoneNumber` | Appropriate `VARCHAR` | Needs explicit normalization rules |
+| `Percentage` wrapping `BigDecimal` | `DECIMAL` | Preserves numeric calculation capability |
+| Enum with custom stable code | `CHAR(1)`/`VARCHAR` | Use converter instead of `@Enumerated` |
+| Value object with `amount` and `currency` queried separately | Two columns: `DECIMAL` and `CHAR(3)` | Usually prefer `@Embeddable` |
+| Object needing multiple rows/tables | FK or join table | Requires entity/association/collection mapping |
 
-Converter phát huy giá trị khi mang lại **type safety trong Java** mà vẫn giữ **schema quan hệ rõ ràng**.
+Converters shine when delivering **Java type safety** while keeping a **clean relational schema**.
 
-## 19. Ví dụ kiểm tra hai chiều chuyển đổi
+## 19. Example Testing Bidirectional Conversion
 
-Bản thân `SkuConverter` là một lớp Java thông thường triển khai interface, nên có thể kiểm tra logic chuyển đổi mà không cần khởi động database.
+`SkuConverter` itself is an ordinary Java class implementing an interface, so its conversion logic can be unit-tested without starting a database.
 
-Ví dụ sử dụng JUnit 5:
+Example using JUnit 5:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -926,87 +926,87 @@ class SkuConverterTest {
 }
 ~~~
 
-Trong lớp kiểm tra, cần import `Sku` và `SkuConverter` theo đúng package của dự án nếu chúng nằm ở package khác. Kiểm tra converter thuần giúp khẳng định logic `X → Y` và `Y → X` của chính lớp converter.
+In the test class, import `Sku` and `SkuConverter` from their actual project packages if placed in different packages. Pure converter tests verify the `X → Y` and `Y → X` logic of the converter class itself.
 
-Để kiểm tra **mapping thực tế**, nên có một bài kiểm tra tích hợp JPA/Hibernate riêng với database hoặc môi trường test phù hợp:
+To verify the **actual mapping**, run a separate JPA/Hibernate integration test against a real database or suitable test environment:
 
-1. Khởi tạo `EntityManagerFactory` có entity `Product` và converter tương ứng.
-2. Persist sản phẩm với `Sku.of("sp-001")`, commit và đóng persistence context.
-3. Đọc giá trị `sku` trực tiếp bằng SQL; kỳ vọng là chuỗi `SP-001`.
-4. Mở persistence context mới, nạp sản phẩm bằng JPA; kỳ vọng `product.getSku()` là `Sku` có giá trị `SP-001`.
-5. Thay `Sku` trong một transaction, commit rồi đọc lại; kỳ vọng DB chứa giá trị mới.
+1. Initialize an `EntityManagerFactory` containing the `Product` entity and converter.
+2. Persist a product with `Sku.of("sp-001")`, commit, and close the persistence context.
+3. Read the `sku` column directly via SQL; expect the string `SP-001`.
+4. Open a new persistence context, load the product via JPA; expect `product.getSku()` to be a `Sku` with value `SP-001`.
+5. Update `Sku` in a transaction, commit, and read back; expect the DB to hold the new value.
 
-Phần kiểm tra tích hợp giúp quan sát provider có thực sự đăng ký converter, ánh xạ tới đúng cột, binding query và xử lý transaction đúng như thiết kế hay không. Logic thuần của converter và cấu hình ORM là hai vấn đề khác nhau.
+Integration tests verify whether the provider actually registered the converter, mapped to the right column, bound query parameters, and handled transactions as designed. Pure converter logic and ORM wiring are two separate concerns.
 
-## 20. Những nhầm lẫn hay gặp
+## 20. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| Gắn `@Converter` là Hibernate tự áp dụng ở mọi field | Còn phụ thuộc `autoApply`, `@Convert`, tập metadata và phạm vi thuộc tính được hỗ trợ |
-| Converter tạo được hai cột từ một object | Converter biến một basic attribute thành một giá trị lưu; muốn nhiều cột thường dùng `@Embeddable` |
-| Converter thay thế `@ManyToOne` | Relationship dùng mapping và FK, không phải basic attribute conversion |
-| Có thể gắn converter cho `@Id`/`@Version` như field bình thường | Không được Jakarta Persistence bảo đảm theo cơ chế conversion thông thường |
-| Có thể đồng thời dùng `@Enumerated` và converter trên cùng thuộc tính | Hai cơ chế có thể xung đột; chọn một cách ánh xạ |
-| `@Column(length=32)` tự đảm bảo chuỗi luôn hợp lệ | Value object, validator và database constraint đảm nhiệm các phần kiểm soát khác nhau |
-| Query native SQL luôn tự convert `Sku` sang `String` | Native query không nhất thiết có metadata của mapped attribute để áp dụng converter |
-| Converter là nơi phù hợp để gọi HTTP/DB mỗi lần đọc field | Converter nên nhẹ, nhất quán, stateless và thread-safe |
-| Chỉ cần cập nhật converter khi thay đổi định dạng trong DB | Dữ liệu cũ, migration, constraint, query và nhiều phiên bản ứng dụng đều bị ảnh hưởng |
-| Cần `@Entity` cho lớp `Sku` | `Sku` là value object, không có entity identity; chỉ `Product` là entity trong ví dụ |
+| Adding `@Converter` makes Hibernate apply it everywhere | Depends on `autoApply`, `@Convert`, metadata discovery, and supported attribute types |
+| A converter can produce two columns from one object | A converter maps one basic attribute to one stored value; for multiple columns, usually use `@Embeddable` |
+| A converter replaces `@ManyToOne` | Relationships use association mapping and FKs, not basic attribute conversion |
+| Converters apply to `@Id`/`@Version` like ordinary fields | Not guaranteed by Jakarta Persistence under standard conversion rules |
+| `@Enumerated` and a converter can be combined on the same attribute | The two mechanisms can conflict; choose one mapping approach |
+| `@Column(length=32)` guarantees strings are always valid | Value objects, validators, and database constraints enforce different layers |
+| Native SQL queries automatically convert `Sku` to `String` | Native queries do not necessarily have mapped attribute metadata to apply converters |
+| A converter is a good place for HTTP/DB calls on every field read | Converters should be lightweight, consistent, stateless, and thread-safe |
+| Only the converter needs updating when changing DB format | Legacy data, migrations, constraints, queries, and concurrent app versions are all affected |
+| `Sku` needs `@Entity` | `Sku` is a value object with no entity identity; only `Product` is an entity here |
 
-### Gợi ý xử lý lỗi
+### Troubleshooting Hints
 
-- **Hibernate không xác định được JDBC type cho `Sku`:** kiểm tra converter đã được đăng ký, đúng `AttributeConverter<Sku, String>` và được áp dụng cho thuộc tính chưa.
-- **Vừa thêm converter nhưng dữ liệu đọc lỗi:** kiểm tra định dạng cũ, `null`, giá trị không hợp lệ và chiều đọc `convertToEntityAttribute`.
-- **Tìm theo SKU bằng JPQL không có kết quả:** kiểm tra `Sku.of(...)` chuẩn hóa như thế nào, thuộc tính mapped nào được tham chiếu, giá trị thực trong DB và kiểu tham số.
-- **Native query dùng tham số `Sku` lỗi binding:** thử chuyển tường minh thành `String` theo giá trị DB của converter hoặc cấu hình kiểu bind riêng thích hợp.
-- **Lưu object mutable rồi sửa thuộc tính bên trong không ra `UPDATE`:** xem lại equality/mutability và dirty checking; cân nhắc immutable value object và thay toàn bộ field.
-- **Thay đổi converter gây lỗi schema:** kiểm tra kiểu cột, độ dài, precision/scale và migration thay vì chỉ nhìn annotation.
+- **Hibernate cannot determine JDBC type for `Sku`:** verify the converter is registered, implements `AttributeConverter<Sku, String>`, and is applied to the attribute.
+- **Reads fail right after adding a converter:** check legacy formats, `null`s, invalid rows, and `convertToEntityAttribute`.
+- **JPQL search by SKU returns no rows:** check how `Sku.of(...)` normalizes, which mapped attribute is referenced, actual DB values, and parameter type.
+- **Native query with `Sku` parameter fails binding:** explicitly pass the converter's DB `String` value or configure provider-specific bind types.
+- **Persisted mutable object modified internally emits no `UPDATE`:** review equality/mutability and dirty checking; consider immutable value objects and full field replacement.
+- **Converter change causes schema error:** verify column type, length, precision/scale, and migrations rather than checking annotations alone.
 
-## 21. Câu hỏi tự luyện
+## 21. Self-Practice Questions
 
-**Câu 1.** Với `AttributeConverter<Sku, String>`, `X` và `Y` lần lượt có ý nghĩa gì?
+**Question 1.** In `AttributeConverter<Sku, String>`, what do `X` and `Y` mean respectively?
 
-**Trả lời:** `X = Sku` là kiểu thuộc tính Java; `Y = String` là kiểu giá trị dùng để lưu/truy xuất qua ánh xạ JDBC. Hai phương thức converter chuyển đổi hai chiều giữa chúng.
+**Answer:** `X = Sku` is the Java attribute type; `Y = String` is the value type stored/retrieved via JDBC mapping. The converter's two methods translate bidirectionally between them.
 
-**Câu 2.** Có thể dùng `AttributeConverter<Money, String>` để tự động sinh hai cột `amount` và `currency_code` không?
+**Question 2.** Can `AttributeConverter<Money, String>` automatically generate two columns `amount` and `currency_code`?
 
-**Trả lời:** Không. Nó tạo một giá trị lưu từ một basic attribute. Nếu muốn hai cột độc lập, cần mapping đa thuộc tính như `@Embeddable`.
+**Answer:** No. It creates a single stored value from one basic attribute. For two independent columns, use a multi-attribute mapping like `@Embeddable`.
 
-**Câu 3.** Khi `@Converter(autoApply = false)`, làm gì để entity `Product` sử dụng converter?
+**Question 3.** When `@Converter(autoApply = false)`, how do you make the `Product` entity use the converter?
 
-**Trả lời:** Đặt `@Convert(converter = SkuConverter.class)` lên thuộc tính `Sku sku` hoặc khai báo mapping tương ứng bằng metadata hỗ trợ.
+**Answer:** Place `@Convert(converter = SkuConverter.class)` on the `Sku sku` attribute or declare an equivalent mapping in supported metadata.
 
-**Câu 4.** Có nên đặt `@Enumerated(EnumType.STRING)` đồng thời với `@Convert(converter = OrderStatusConverter.class)`?
+**Question 4.** Should `@Enumerated(EnumType.STRING)` be placed alongside `@Convert(converter = OrderStatusConverter.class)`?
 
-**Trả lời:** Không. Hãy chọn mapping enum chuẩn hoặc converter mã nghiệp vụ, tránh phối hợp hai cơ chế trên cùng thuộc tính.
+**Answer:** No. Choose standard enum mapping or a business-code converter; avoid mixing both on the same attribute.
 
-**Câu 5.** Tại sao dùng converter để mã hóa một cột có thể làm truy vấn bằng giá trị ban đầu khó khăn?
+**Question 5.** Why can using a converter to encrypt a column make querying by the original value difficult?
 
-**Trả lời:** Database nhìn thấy giá trị đã mã hóa, không biết plaintext. Nếu mỗi lần mã hóa cho kết quả khác nhau, phép so sánh bằng trên ciphertext không tương ứng trực tiếp với so sánh bằng plaintext.
+**Answer:** The database sees the encrypted ciphertext, not the plaintext. If each encryption produces a different output, equality comparisons on ciphertext do not correspond directly to plaintext equality.
 
-**Câu 6.** Vì sao đổi converter từ lưu `SP-001` thành `SKU:SP-001` có thể cần migration?
+**Question 6.** Why might changing a converter from storing `SP-001` to `SKU:SP-001` require a migration?
 
-**Trả lời:** Vì dữ liệu cũ vẫn có biểu diễn trước đó. Converter mới, phiên bản ứng dụng cũ và query/ràng buộc DB phải được tính toán để đọc/ghi tương thích trong giai đoạn chuyển đổi.
+**Answer:** Because existing rows still hold the earlier format. The new converter, older application versions, and DB queries/constraints must all be planned for compatible reads and writes during the transition.
 
-**Câu 7.** `@Convert(disableConversion=true)` có làm một kiểu Java tùy ý như `Sku` tự động trở thành kiểu JDBC được Hibernate hỗ trợ không?
+**Question 7.** Does `@Convert(disableConversion=true)` automatically turn an arbitrary Java type like `Sku` into a Hibernate-supported JDBC type?
 
-**Trả lời:** Không. Nếu không còn converter và cũng không có mapping cơ bản khác được hỗ trợ, provider có thể không ánh xạ được thuộc tính đó.
+**Answer:** No. Without a converter and without another supported basic mapping, the provider may be unable to map that attribute.
 
-## 22. Sơ đồ quyết định khi chọn cách ánh xạ
+## 22. Decision Flowchart for Choosing a Mapping Approach
 
 ~~~mermaid
 flowchart TD
-    A["Có một kiểu giá trị Java cần lưu?"] --> B{"Cần entity identity và vòng đời riêng?"}
-    B -- "Có" --> E["Dùng @Entity và các quan hệ phù hợp"]
-    B -- "Không" --> C{"Giá trị cần bao nhiêu cột độc lập?"}
-    C -- "Nhiều cột" --> D["Xem xét @Embeddable"]
-    C -- "Một cột" --> F{"Provider đã hỗ trợ basic mapping trực tiếp?"}
-    F -- "Có" --> G["Có thể dùng mapping trực tiếp"]
-    F -- "Chưa hoặc cần quy tắc riêng" --> H["Xem xét AttributeConverter<X,Y>"]
-    H --> I{"Thuộc tính là ID, version, relationship hoặc mapping đặc biệt?"}
-    I -- "Có" --> J["Không giả định converter portable; chọn mapping phù hợp"]
-    I -- "Không" --> K["Dùng @Convert hoặc autoApply"]
-    K --> L["Đồng bộ schema, query và quy tắc dữ liệu"]
+    A["Have a Java value type to persist?"] --> B{"Needs entity identity and own lifecycle?"}
+    B -- "Yes" --> E["Use @Entity and appropriate relationships"]
+    B -- "No" --> C{"How many independent columns does it need?"}
+    C -- "Multiple columns" --> D["Consider @Embeddable"]
+    C -- "Single column" --> F{"Does provider support basic mapping directly?"}
+    F -- "Yes" --> G["Can use direct mapping"]
+    F -- "No, or custom rules needed" --> H["Consider AttributeConverter<X,Y>"]
+    H --> I{"Is attribute an ID, version, relationship, or special mapping?"}
+    I -- "Yes" --> J["Do not assume converter is portable; pick proper mapping"]
+    I -- "No" --> K["Use @Convert or autoApply"]
+    K --> L["Align schema, queries, and data rules"]
 ~~~
 
-**Nguyên tắc cốt lõi:** `AttributeConverter` là cầu nối giữa **một thuộc tính Java có ý nghĩa nghiệp vụ** và **một biểu diễn cột cơ bản được Hibernate/JDBC hỗ trợ**. Dùng nó để tăng tính rõ ràng của mô hình domain, nhưng giữ nguyên sự phân biệt với entity, quan hệ, định danh, ánh xạ nhiều cột và transaction. Hiểu các giới hạn ấy giúp chọn đúng giữa converter, `@Embeddable` và mapping riêng của Hibernate khi thiết kế kiểu dữ liệu.
+**Core principle:** `AttributeConverter` bridges **a Java attribute with business semantics** and **a basic column representation supported by Hibernate/JDBC**. Use it to strengthen domain clarity while keeping clear boundaries around entities, relationships, identifiers, multi-column mappings, and transactions. Understanding those boundaries helps you choose accurately between converters, `@Embeddable`, and Hibernate-specific mappings when designing data types.

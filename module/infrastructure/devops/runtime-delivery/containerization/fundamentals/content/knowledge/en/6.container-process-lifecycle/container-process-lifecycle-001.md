@@ -1,84 +1,84 @@
-# Tạo container từ image bằng docker run và docker create
+# Creating Containers from Images with docker run and docker create
 
-Trong chương **Chạy container và quản lý vòng đời tiến trình**, bài học này hướng dẫn cách tạo một container từ image bằng hai lệnh cơ bản của Docker: **docker run** và **docker create**. Cả hai lệnh đều khai báo image, command và cấu hình runtime như port, environment, volume, network hoặc giới hạn tài nguyên. Khác biệt quan trọng nằm ở thời điểm bắt đầu tiến trình: **docker run** tạo rồi khởi động container ngay, còn **docker create** chỉ tạo container ở trạng thái chưa chạy để người vận hành có thể kiểm tra hoặc chuẩn bị trước khi khởi động.
+In the **Running Containers and Process Lifecycle Management** chapter, this lesson explains how to create a container from an image using two fundamental Docker commands: **docker run** and **docker create**. Both commands specify the image, command, and runtime configuration such as ports, environment variables, volumes, networks, or resource limits. The key difference lies in when the process starts: **docker run** creates and immediately starts the container, whereas **docker create** only creates the container in a non-running state so operators can inspect or prepare it before starting.
 
-Đây là kỹ năng thực hành cốt lõi trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**: người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Hiểu rõ cách tạo container giúp kiểm soát chính xác cấu hình được áp dụng và thời điểm tiến trình bắt đầu chạy.
+This is a core practical skill in the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module: learners explore how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images while managing networking, storage, resources, security, and deployment lifecycles. Understanding how to create containers enables precise control over applied configurations and when the process starts running.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-- Giải thích cú pháp và trình tự hoạt động của docker run và docker create.
-- Phân biệt trạng thái container sau khi create, start, stop và remove.
-- Chọn chế độ foreground, detached, interactive và TTY phù hợp với mục đích chạy.
-- Cấu hình tên, port, environment, volume, network, user và giới hạn tài nguyên khi tạo container.
-- Hiểu cách ENTRYPOINT, CMD và phần command sau tên image quyết định tiến trình được chạy.
-- Kiểm tra cấu hình và trạng thái container bằng docker ps, docker inspect, docker logs và các lệnh liên quan.
-- Chọn docker run cho thao tác tạo-và-chạy thông thường hoặc docker create khi cần tách bước chuẩn bị khỏi bước khởi động.
+- Explain the syntax and execution flow of `docker run` and `docker create`.
+- Distinguish container states after create, start, stop, and remove operations.
+- Choose foreground, detached, interactive, and TTY modes appropriate for the execution goal.
+- Configure names, ports, environment variables, volumes, networks, users, and resource limits when creating containers.
+- Understand how `ENTRYPOINT`, `CMD`, and the command after the image name determine the running process.
+- Inspect container configuration and status using `docker ps`, `docker inspect`, `docker logs`, and related commands.
+- Choose `docker run` for standard create-and-run operations or `docker create` when separating preparation from startup.
 
-## 1. Image, container và tiến trình được khởi chạy
+## 1. Images, Containers, and the Started Process
 
-Image là mẫu filesystem cùng metadata dùng để tạo container. Image có thể chứa chương trình, thư viện, cấu hình mặc định, ENTRYPOINT, CMD, user mặc định và các metadata khác. Khi tạo container, Docker kết hợp image với cấu hình runtime được truyền qua CLI để tạo một thực thể có định danh riêng.
+An image is a filesystem template with metadata used to create a container. An image can contain binaries, libraries, default configurations, `ENTRYPOINT`, `CMD`, default user, and other metadata. When creating a container, Docker combines the image with runtime configuration passed via the CLI to create a uniquely identified entity.
 
-Container được tạo có các thành phần chính:
+A created container includes these main components:
 
-- Tham chiếu đến image và cấu hình khởi chạy.
-- Writable layer riêng của container cùng các mount được khai báo.
-- Cấu hình network, port publishing và hostname.
-- Environment, user, working directory, capabilities và security options.
-- Giới hạn tài nguyên và chính sách restart.
-- Trạng thái vòng đời và thông tin tiến trình khi container được khởi chạy.
+- A reference to the image and startup configuration.
+- The container's own writable layer along with declared mounts.
+- Network configuration, port publishing, and hostname.
+- Environment variables, user, working directory, capabilities, and security options.
+- Resource limits and restart policy.
+- Lifecycle state and process information once the container is started.
 
-Container có thể tồn tại ở trạng thái **created** dù tiến trình ứng dụng chưa chạy. Khi start, Docker yêu cầu runtime chuẩn bị môi trường thực thi và khởi chạy tiến trình chính theo cấu hình. Container tiếp tục ở trạng thái **running** khi tiến trình chính còn hoạt động; khi tiến trình chính kết thúc, container chuyển sang trạng thái **exited**.
+A container can exist in the **created** state even though the application process has not started running yet. When started, Docker instructs the runtime to prepare the execution environment and launch the main process according to the configuration. The container remains in the **running** state while the main process is active; when the main process exits, the container transitions to the **exited** state.
 
-## 2. Cú pháp cơ bản của docker run và docker create
+## 2. Basic Syntax of docker run and docker create
 
-Hai lệnh có cú pháp gần nhau:
+The two commands share a similar syntax:
 
 ~~~bash
 docker run [OPTIONS] IMAGE [COMMAND] [ARG...]
 docker create [OPTIONS] IMAGE [COMMAND] [ARG...]
 ~~~
 
-Trong đó:
+Where:
 
-- OPTIONS là các cấu hình cho container như tên, port, volume, environment, network hoặc resource limit.
-- IMAGE là image và tag hoặc digest được dùng để tạo container.
-- COMMAND và ARG là lệnh và đối số ghi đè hoặc bổ sung theo quy tắc kết hợp ENTRYPOINT/CMD của image.
+- `OPTIONS` are container configurations such as name, ports, volumes, environment variables, networks, or resource limits.
+- `IMAGE` is the image name and tag or digest used to create the container.
+- `COMMAND` and `ARG` are the command and arguments that override or supplement the image's `ENTRYPOINT`/`CMD` combination rules.
 
-Các tùy chọn phải đặt trước tên image. Mọi nội dung sau tên image được xem là command và đối số của tiến trình trong container. Đây là lỗi thường gặp khi vô tình đặt -p, -v hoặc --name sau tên image khiến Docker coi chúng là đối số của ứng dụng.
+Options must be placed before the image name. Everything after the image name is treated as the command and arguments for the process inside the container. Accidentally placing `-p`, `-v`, or `--name` after the image name is a common mistake that causes Docker to treat them as application arguments.
 
-Ví dụ tạo và chạy một container Nginx:
+Example of creating and running an Nginx container:
 
 ~~~bash
 docker run --name web -d -p 8080:80 nginx:alpine
 ~~~
 
-Docker tạo container tên web, sử dụng image nginx:alpine, công bố cổng 80 trong container ra cổng 8080 trên host và chạy ở chế độ detached. Nếu image chưa có trên máy, Docker thường tự tải image từ registry mặc định theo chính sách pull đang áp dụng.
+Docker creates a container named `web` using the `nginx:alpine` image, publishes container port 80 to host port 8080, and runs in detached mode. If the image is not available locally, Docker typically pulls it automatically from the default registry according to the active pull policy.
 
-Tạo container nhưng chưa khởi động:
+Creating a container without starting it:
 
 ~~~bash
 docker create --name web -p 8080:80 nginx:alpine
 ~~~
 
-Lệnh trả về container ID. Container đã được tạo và có thể xem bằng docker ps -a, nhưng tiến trình Nginx chưa chạy và port chưa được publish ra trạng thái hoạt động cho đến khi container được start.
+The command returns the container ID. The container has been created and can be viewed with `docker ps -a`, but the Nginx process is not running yet and ports are not published in an active state until the container is started.
 
-## 3. docker run thực hiện những bước nào?
+## 3. What Steps Does docker run Perform?
 
-Về mặt khái niệm, docker run kết hợp các thao tác tạo container và khởi động container. Luồng đơn giản:
+Conceptually, `docker run` combines container creation and container startup. Simplified flow:
 
-1. Docker xác định image theo tên, tag hoặc digest; nếu cần, tải image theo chính sách pull.
-2. Docker tạo container với writable layer riêng và cấu hình runtime đã khai báo.
-3. Docker thiết lập mount, network, port mapping, environment, user, resource limit và security options.
-4. Docker khởi chạy tiến trình chính theo ENTRYPOINT, CMD và command override.
-5. CLI xử lý kết nối đầu ra theo chế độ foreground hoặc detached.
+1. Docker resolves the image by name, tag, or digest; if needed, it pulls the image according to the pull policy.
+2. Docker creates the container with its own writable layer and declared runtime configuration.
+3. Docker sets up mounts, networking, port mappings, environment variables, user, resource limits, and security options.
+4. Docker launches the main process according to `ENTRYPOINT`, `CMD`, and any command override.
+5. The CLI handles output stream attachment depending on foreground or detached mode.
 
 ~~~mermaid
 flowchart TD
     A[docker run OPTIONS IMAGE COMMAND] --> B[Resolve image]
-    B --> C[Pull image neu can]
-    C --> D[Create container va writable layer]
+    B --> C[Pull image if needed]
+    C --> D[Create container and writable layer]
     D --> E[Apply runtime configuration]
     E --> F[Start container process]
     F --> G{Detached?}
@@ -86,62 +86,62 @@ flowchart TD
     G -->|Yes| I[Return container ID]
 ~~~
 
-Sơ đồ mô tả hành vi ở mức sử dụng. Các bước nội bộ có thể được engine và runtime triển khai khác nhau, nhưng kết quả quan trọng là docker run tạo và bắt đầu container trong cùng một thao tác CLI.
+This diagram illustrates usage-level behavior. Internal steps may be implemented differently by engines and runtimes, but the key outcome is that `docker run` creates and starts a container in a single CLI operation.
 
-Nếu ứng dụng kết thúc nhanh, lệnh docker run ở foreground sẽ kết thúc cùng tiến trình và trả exit status. Container thường vẫn được giữ lại ở trạng thái exited, trừ khi dùng --rm để tự xóa sau khi kết thúc.
+If the application exits quickly, `docker run` in foreground mode exits along with the process and returns its exit status. The container typically remains in the `exited` state unless `--rm` is used to automatically remove it upon termination.
 
-## 4. docker create tách bước tạo khỏi bước khởi động
+## 4. docker create Separates Creation from Startup
 
-docker create tạo container và lưu cấu hình, nhưng không chạy tiến trình chính. Kết quả là container ở trạng thái created. Người vận hành có thể kiểm tra metadata, mount, network settings và các tùy chọn trước khi bắt đầu.
+`docker create` creates the container and persists its configuration without starting the main process. The result is a container in the `created` state. Operators can inspect metadata, mounts, network settings, and options before starting it.
 
-Ví dụ:
+Example:
 
 ~~~bash
-# Tạo container chưa chạy
+# Create a non-running container
 docker create --name report-job \
   --env REPORT_FORMAT=csv \
   --memory=512m \
   alpine:3.20 \
   sh -c 'echo preparing report'
 
-# Xác nhận container đã được tạo
+# Verify the container was created
 docker ps -a --filter name=report-job
 
-# Kiểm tra cấu hình
+# Inspect configuration
 docker inspect report-job
 
-# Khởi động container
+# Start the container
 docker start report-job
 
-# Xem kết quả sau khi tiến trình kết thúc
+# View output after the process completes
 docker logs report-job
 ~~~
 
-Với command ngắn, container có thể chuyển từ created sang running rồi exited rất nhanh. Việc docker start trả về không có nghĩa ứng dụng vẫn đang chạy; hãy kiểm tra trạng thái và exit code.
+For short-lived commands, the container can transition from `created` to `running` and then `exited` very quickly. `docker start` returning does not guarantee the application is still running; check the status and exit code.
 
-### Khi nào nên dùng docker create?
+### When Should You Use docker create?
 
-- Muốn tạo trước nhiều container rồi khởi động theo một lịch hoặc trình tự riêng.
-- Muốn kiểm tra cấu hình container trước khi tiến trình được chạy.
-- Muốn tách bước chuẩn bị container khỏi thao tác start trong một quy trình tự động.
-- Muốn chuẩn bị container từ image đã tải sẵn trong môi trường cần kiểm soát thời điểm chạy.
+- When you want to pre-create multiple containers and start them on a specific schedule or sequence.
+- When you want to inspect the container configuration before the process runs.
+- When you want to decouple container preparation from the start operation in an automated workflow.
+- When you want to stage a container from a pre-pulled image in an environment requiring controlled startup timing.
 
-Với thao tác thông thường, docker run ngắn gọn hơn. docker create hữu ích khi quy trình cần kiểm soát riêng hai giai đoạn.
+For routine operations, `docker run` is more concise. `docker create` is useful when a workflow requires explicit separation between the two phases.
 
-## 5. Trạng thái container trong vòng đời cơ bản
+## 5. Basic Container Lifecycle States
 
-Các trạng thái thường gặp:
+Common states:
 
-| Trạng thái | Ý nghĩa | Lệnh thường liên quan |
+| State | Meaning | Commonly Related Commands |
 |---|---|---|
-| created | Container đã được tạo nhưng chưa khởi chạy tiến trình chính | docker create |
-| running | Tiến trình chính đang chạy | docker start, docker run |
-| paused | Các tiến trình trong container bị tạm dừng | docker pause |
-| restarting | Docker đang thực hiện restart theo chính sách | Restart policy |
-| exited | Tiến trình chính đã kết thúc | docker stop, tiến trình tự thoát |
-| dead | Container gặp trạng thái lỗi nghiêm trọng trong quản lý vòng đời | Cần kiểm tra daemon/runtime và metadata |
+| created | Container has been created, but the main process has not started | docker create |
+| running | Main process is running | docker start, docker run |
+| paused | Processes inside the container are suspended | docker pause |
+| restarting | Docker is restarting the container according to its policy | Restart policy |
+| exited | Main process has terminated | docker stop, process self-exit |
+| dead | Container encountered a critical lifecycle management error | Check daemon/runtime and metadata |
 
-Các lệnh cơ bản:
+Basic commands:
 
 ~~~bash
 docker create --name demo alpine:3.20 sleep 300
@@ -153,33 +153,33 @@ docker start demo
 docker rm demo
 ~~~
 
-docker start khởi chạy lại container đã tạo hoặc đã dừng, giữ nguyên cấu hình và writable layer của container đó. Nếu cần một container mới từ cùng image, hãy dùng docker create hoặc docker run lần nữa.
+`docker start` restarts a created or stopped container, preserving its configuration and writable layer. If you need a fresh container from the same image, use `docker create` or `docker run` again.
 
-docker stop gửi signal dừng đến tiến trình chính và chờ trong khoảng grace period. Nếu tiến trình không kết thúc đúng hạn, Docker có thể gửi SIGKILL. Lệnh này không xóa container hay writable layer.
+`docker stop` sends a stop signal to the main process and waits for a grace period. If the process does not terminate in time, Docker can send `SIGKILL`. This command does not delete the container or its writable layer.
 
-docker rm xóa container đã dừng hoặc chưa chạy và loại bỏ writable layer. Dữ liệu chỉ nằm trong writable layer sẽ mất. Volume có vòng đời riêng và không bị xóa mặc định chỉ vì xóa container.
+`docker rm` removes a stopped or non-running container and deletes its writable layer. Data stored solely in the writable layer is lost. Volumes have an independent lifecycle and are not deleted by default simply because a container is removed.
 
-## 6. Chạy ở foreground, detached và interactive
+## 6. Running in Foreground, Detached, and Interactive Modes
 
-### Foreground: mặc định của docker run
+### Foreground: Default for docker run
 
-Nếu không dùng -d, Docker giữ CLI gắn với luồng đầu ra của container. Người dùng nhìn thấy stdout/stderr và có thể tương tác với stdin nếu cấu hình cho phép.
+Without `-d`, Docker keeps the CLI attached to the container's output streams. The user sees stdout/stderr and can interact with stdin if configured.
 
 ~~~bash
 docker run --name hello alpine:3.20 echo "Hello from container"
 ~~~
 
-Khi echo kết thúc, lệnh trả về. Container thường ở trạng thái exited và vẫn được giữ lại để kiểm tra bằng docker ps -a, docker logs hoặc docker inspect.
+Once `echo` finishes, the command returns. The container normally stays in the `exited` state and is retained for inspection via `docker ps -a`, `docker logs`, or `docker inspect`.
 
-### Detached: chạy nền
+### Detached: Background Execution
 
--d hoặc --detach yêu cầu Docker chạy container ở chế độ nền và trả container ID:
+`-d` or `--detach` instructs Docker to run the container in the background and return the container ID:
 
 ~~~bash
 docker run -d --name web -p 8080:80 nginx:alpine
 ~~~
 
-Sau đó dùng các lệnh riêng để quan sát:
+Afterward, use separate commands to observe it:
 
 ~~~bash
 docker ps
@@ -188,35 +188,35 @@ docker logs -f web
 docker stats web
 ~~~
 
-Detached không có nghĩa tiến trình được bảo đảm chạy mãi. Nếu tiến trình chính kết thúc hoặc container gặp lỗi, container vẫn có thể chuyển sang exited. Cần theo dõi trạng thái và log.
+Detached does not guarantee the process will run forever. If the main process finishes or encounters an error, the container will still transition to `exited`. Status and logs must be monitored.
 
-### Interactive và TTY
+### Interactive and TTY
 
-Hai tùy chọn thường dùng cùng nhau:
+Two options commonly used together:
 
-- -i (--interactive) giữ stdin mở để có thể gửi dữ liệu vào tiến trình.
-- -t (--tty) cấp pseudo-terminal cho tiến trình.
+- `-i` (`--interactive`) keeps stdin open so data can be sent to the process.
+- `-t` (`--tty`) allocates a pseudo-terminal for the process.
 
-Ví dụ mở shell tương tác:
+Example of opening an interactive shell:
 
 ~~~bash
 docker run --rm -it ubuntu:24.04 bash
 ~~~
 
-Khi thoát shell, container kết thúc và --rm yêu cầu Docker tự xóa container sau khi dừng. Với image không có Bash, hãy dùng shell có sẵn như sh.
+When exiting the shell, the container terminates and `--rm` instructs Docker to remove the container automatically after it stops. For images without Bash, use an available shell such as `sh`.
 
-Không phải mọi ứng dụng đều cần TTY. Chương trình chạy trong pipeline hoặc xử lý dữ liệu stdin thường chỉ cần -i; cấp TTY không phù hợp có thể làm thay đổi cách chương trình định dạng output hoặc xử lý tín hiệu terminal.
+Not every application needs a TTY. Programs running in pipelines or processing stdin data typically only need `-i`; allocating a TTY unnecessarily can alter how the program formats output or handles terminal signals.
 
-## 7. ENTRYPOINT, CMD và command override
+## 7. ENTRYPOINT, CMD, and Command Overrides
 
-Image có thể khai báo ENTRYPOINT và CMD trong Dockerfile. Hai chỉ thị phối hợp để xác định tiến trình mặc định.
+An image can declare `ENTRYPOINT` and `CMD` in its Dockerfile. The two instructions work together to define the default process.
 
-- ENTRYPOINT xác định executable chính của container.
-- CMD cung cấp command mặc định hoặc đối số mặc định cho ENTRYPOINT.
-- Phần command đặt sau tên image trong docker run hoặc docker create ghi đè CMD theo quy tắc kết hợp với ENTRYPOINT.
-- Tùy chọn --entrypoint có thể ghi đè executable entrypoint của image.
+- `ENTRYPOINT` defines the primary executable of the container.
+- `CMD` provides the default command or default arguments for `ENTRYPOINT`.
+- The command portion placed after the image name in `docker run` or `docker create` overrides `CMD` according to the `ENTRYPOINT` combination rules.
+- The `--entrypoint` option overrides the image's configured entrypoint executable.
 
-Ví dụ image khai báo:
+Example image declaration:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -224,38 +224,38 @@ ENTRYPOINT ["/bin/echo"]
 CMD ["hello"]
 ~~~
 
-Kết quả:
+Result:
 
 ~~~bash
-# Chạy ENTRYPOINT với CMD mặc định
+# Run ENTRYPOINT with default CMD
 docker run --rm demo-image
-# Kết quả: hello
+# Output: hello
 
-# Ghi đè CMD bằng đối số sau image
+# Override CMD with arguments after the image
 docker run --rm demo-image "hello from CLI"
-# Kết quả: hello from CLI
+# Output: hello from CLI
 
-# Ghi đè ENTRYPOINT
+# Override ENTRYPOINT
 docker run --rm --entrypoint /bin/sh demo-image -c 'echo custom command'
 ~~~
 
-Dạng exec (JSON array) thường được ưu tiên cho ENTRYPOINT và CMD để tiến trình ứng dụng nhận signal trực tiếp. Dạng shell có thể thêm một shell trung gian; nếu shell không chuyển tiếp signal hoặc không dùng exec, việc dừng container có thể không diễn ra như mong muốn.
+The exec form (JSON array) is generally preferred for `ENTRYPOINT` and `CMD` so the application process receives signals directly. The shell form introduces an intermediate shell; if the shell does not forward signals or does not use `exec`, stopping the container may not behave as expected.
 
-## 8. Đặt tên, pull policy và định danh image
+## 8. Naming, Pull Policies, and Image Identification
 
-### Tên container
+### Container Name
 
---name gán tên dễ nhớ cho container:
+`--name` assigns a human-readable name to a container:
 
 ~~~bash
 docker run -d --name api-v1 my-api:1.0
 ~~~
 
-Tên phải duy nhất trong phạm vi daemon. Nếu tên đã được container khác sử dụng, Docker sẽ báo lỗi. Có thể đổi tên container bằng docker rename sau khi tạo.
+The name must be unique within the daemon's scope. If another container already uses the name, Docker returns an error. A container can be renamed after creation using `docker rename`.
 
-### Pull image
+### Image Pull
 
-Nếu image chưa có cục bộ, Docker thường tự tải image. Tùy chọn --pull cho phép kiểm soát hành vi pull ở các phiên bản hỗ trợ:
+If an image is not present locally, Docker usually pulls it automatically. The `--pull` option controls pull behavior in supported versions:
 
 ~~~bash
 docker run --pull=missing alpine:3.20 echo ready
@@ -263,19 +263,19 @@ docker run --pull=always nginx:alpine
 docker run --pull=never local-test:1.0
 ~~~
 
-missing chỉ tải khi image chưa có, always yêu cầu kiểm tra/tải image từ registry, còn never không cho phép tự pull. Hành vi cụ thể và các giá trị được hỗ trợ phụ thuộc phiên bản Docker CLI.
+`missing` pulls only when the image is absent locally, `always` checks/pulls from the registry, and `never` disallows automatic pulling. Exact behavior and supported values depend on the Docker CLI version.
 
-Tag như latest hoặc 1.0 là nhãn dễ đọc nhưng có thể được registry cập nhật để trỏ sang nội dung khác. Khi cần tái lập chính xác, có thể chỉ định image bằng digest:
+Tags such as `latest` or `1.0` are human-readable labels, but registries can update them to point to different content. When exact reproducibility is required, specify the image by digest:
 
 ~~~bash
 docker run --rm nginx@sha256:REPLACE_WITH_REAL_DIGEST
 ~~~
 
-Ví dụ digest ở trên chỉ minh họa cú pháp; phải thay bằng digest thực lấy từ registry hoặc metadata image.
+The digest example above only illustrates syntax; it must be replaced with an actual digest retrieved from a registry or image metadata.
 
-## 9. Cấu hình port và network
+## 9. Port and Network Configuration
 
-Tùy chọn -p hoặc --publish ánh xạ cổng host sang cổng container:
+The `-p` or `--publish` option maps a host port to a container port:
 
 ~~~bash
 docker run -d --name web \
@@ -283,7 +283,7 @@ docker run -d --name web \
   nginx:alpine
 ~~~
 
-Trong ví dụ, cổng 8080 trên host chuyển tiếp đến cổng 80 trong container. Có thể chỉ định địa chỉ bind cụ thể:
+In this example, host port 8080 forwards to container port 80. A specific bind address can be specified:
 
 ~~~bash
 docker run -d --name internal-web \
@@ -291,22 +291,22 @@ docker run -d --name internal-web \
   nginx:alpine
 ~~~
 
-Cách này giới hạn cổng publish chỉ lắng nghe trên loopback của host, phù hợp khi chỉ muốn truy cập từ chính máy host hoặc qua proxy cục bộ. Nếu bỏ địa chỉ IP host, Docker thường bind trên các địa chỉ host phù hợp theo cấu hình.
+This restricts the published port to listen only on the host loopback interface, suitable when access is intended only from the host itself or through a local proxy. Omitting the host IP causes Docker to bind on appropriate host interfaces according to configuration.
 
-Có thể chọn network có sẵn:
+An existing network can be selected:
 
 ~~~bash
 docker network create app-net
 docker run -d --name api --network app-net my-api:1.0
 ~~~
 
-Network cần tồn tại trước khi tạo container nếu được chỉ định bằng tên. Nếu cần container tham gia nhiều network, có thể kết nối thêm bằng docker network connect sau khi tạo.
+The network must exist before creating the container when specified by name. If a container needs to join multiple networks, additional networks can be attached after creation via `docker network connect`.
 
-## 10. Environment, volume và mount
+## 10. Environment Variables, Volumes, and Mounts
 
-### Truyền biến môi trường
+### Passing Environment Variables
 
--e hoặc --env truyền biến môi trường vào container:
+`-e` or `--env` passes environment variables into the container:
 
 ~~~bash
 docker run --rm \
@@ -315,15 +315,15 @@ docker run --rm \
   my-api:1.0
 ~~~
 
-Có thể dùng --env-file để đọc nhiều biến từ file:
+`--env-file` can read multiple variables from a file:
 
 ~~~bash
 docker run --env-file ./app.env my-api:1.0
 ~~~
 
-Không nên đưa mật khẩu hoặc token nhạy cảm vào command line nếu có nguy cơ bị lưu trong shell history, log CI hoặc danh sách tiến trình. Hãy dùng cơ chế secret phù hợp với môi trường và giới hạn quyền đọc.
+Avoid putting sensitive passwords or tokens directly on the command line if they might be recorded in shell history, CI logs, or process listings. Use an environment-appropriate secrets mechanism and restrict read permissions.
 
-### Gắn named volume
+### Attaching a Named Volume
 
 ~~~bash
 docker volume create app-data
@@ -333,9 +333,9 @@ docker run -d --name app \
   my-app:1.0
 ~~~
 
-Named volume tách dữ liệu khỏi writable layer và có thể được gắn lại cho container mới. Việc xóa container không tự động xóa named volume.
+A named volume separates data from the writable layer and can be reattached to a new container. Removing a container does not automatically delete named volumes.
 
-### Bind mount
+### Bind Mount
 
 ~~~bash
 docker run --rm -it \
@@ -344,11 +344,11 @@ docker run --rm -it \
   node:22-alpine sh
 ~~~
 
-Bind mount chia sẻ một đường dẫn trên host với container. Đường dẫn nguồn phải tồn tại hoặc được xử lý theo tùy chọn mount và nền tảng. Khi Docker daemon ở xa, bind mount được thực hiện trên host chạy daemon; đường dẫn trên máy mở terminal không tự động trở thành đường dẫn trên máy chủ từ xa.
+A bind mount shares a host path with the container. The source path must exist or be handled according to mount options and platform rules. When the Docker daemon is remote, bind mounts operate on the daemon host; a path on the local terminal machine does not automatically map to the remote host.
 
-## 11. User, filesystem và giới hạn tài nguyên
+## 11. User, Filesystem, and Resource Limits
 
-Khi tạo container, có thể giới hạn quyền và tài nguyên ngay từ đầu:
+Permissions and resources can be constrained from container creation:
 
 ~~~bash
 docker run -d --name worker \
@@ -362,26 +362,26 @@ docker run -d --name worker \
   my-worker:1.0
 ~~~
 
-Ví dụ này chạy dưới UID/GID không đặc quyền, đặt root filesystem chỉ đọc, cấp /tmp dạng tmpfs, giới hạn memory, CPU và số process, đồng thời bỏ Linux capabilities. Ứng dụng thực tế có thể cần thêm capability, mount ghi hoặc cấu hình bảo mật phù hợp; cần thử nghiệm chức năng sau khi giảm quyền.
+This example runs under a non-privileged UID/GID, sets the root filesystem to read-only, provides `/tmp` as tmpfs, limits memory, CPU, and process count, and drops Linux capabilities. Real applications may require specific capabilities, writable mounts, or tailored security options; verify functionality after reducing privileges.
 
-Các tùy chọn resource thường gặp:
+Common resource options:
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 |---|---|
-| --memory | Giới hạn memory của container |
-| --cpus | Giới hạn mức CPU theo số CPU tương đương |
-| --cpu-shares | Trọng số CPU tương đối khi cạnh tranh tài nguyên |
-| --pids-limit | Giới hạn số task/process |
-| --read-only | Gắn root filesystem ở chế độ chỉ đọc |
-| --user | Chọn UID/GID của tiến trình |
-| --cap-drop / --cap-add | Bỏ hoặc thêm Linux capabilities |
-| --security-opt | Cấu hình một số policy như seccomp hoặc no-new-privileges |
+| --memory | Limits container memory usage |
+| --cpus | Limits CPU usage in equivalent CPU cores |
+| --cpu-shares | Relative CPU weight under resource contention |
+| --pids-limit | Limits number of tasks/processes |
+| --read-only | Mounts the root filesystem in read-only mode |
+| --user | Sets the process UID/GID |
+| --cap-drop / --cap-add | Drops or adds Linux capabilities |
+| --security-opt | Configures security policies such as seccomp or no-new-privileges |
 
-Giới hạn resource được thực thi thông qua cgroups và các cơ chế của kernel. Chúng giúp kiểm soát mức sử dụng tài nguyên, nhưng không thay thế giám sát và thiết kế ứng dụng chịu được lỗi do thiếu CPU hoặc memory.
+Resource limits are enforced via cgroups and kernel mechanisms. They help control resource consumption but do not replace monitoring and designing applications to tolerate CPU or memory pressure.
 
-## 12. Restart policy và tự xóa container
+## 12. Restart Policies and Automatic Removal
 
-Docker hỗ trợ restart policy để daemon quyết định có khởi động lại container sau khi tiến trình kết thúc hoặc daemon khởi động lại hay không:
+Docker supports restart policies so the daemon decides whether to restart a container after its process exits or the daemon restarts:
 
 ~~~bash
 docker run -d --name api \
@@ -389,31 +389,31 @@ docker run -d --name api \
   my-api:1.0
 ~~~
 
-Các policy phổ biến:
+Common policies:
 
-| Policy | Hành vi |
+| Policy | Behavior |
 |---|---|
-| no | Không tự động restart; đây là mặc định |
-| on-failure[:N] | Restart khi exit code khác 0, có thể giới hạn số lần |
-| always | Luôn cố gắng restart khi container dừng, kể cả sau khi daemon khởi động lại theo quy tắc của Docker |
-| unless-stopped | Tương tự always nhưng giữ trạng thái dừng thủ công qua lần daemon khởi động lại |
+| no | Does not restart automatically; this is the default |
+| on-failure[:N] | Restarts when exit code is non-zero, optionally limiting retry count |
+| always | Always attempts to restart when stopped, including across daemon restarts per Docker rules |
+| unless-stopped | Similar to `always`, but preserves manual stop state across daemon restarts |
 
-Restart policy không thay thế health check hoặc cơ chế phục hồi ứng dụng. Nếu tiến trình khởi động rồi lỗi liên tục, container có thể restart lặp lại. Cần kiểm tra log, exit code và nguyên nhân gốc.
+Restart policies do not replace health checks or application recovery logic. If the process starts and fails repeatedly, the container can enter a restart loop. Inspect logs, exit codes, and root causes.
 
-Tùy chọn --rm yêu cầu Docker tự xóa container sau khi tiến trình kết thúc:
+The `--rm` option instructs Docker to automatically remove the container after its process exits:
 
 ~~~bash
 docker run --rm alpine:3.20 echo one-shot
 ~~~
 
---rm phù hợp với tác vụ ngắn hạn, test hoặc shell tạm thời. Container sẽ không còn trong danh sách sau khi tự xóa, nên cần thu thập log hoặc kết quả trước khi kết thúc nếu cần lưu lại. Không kết hợp --rm với restart policy vì container tự xóa khi kết thúc và không còn đối tượng để restart.
+`--rm` suits short-lived tasks, tests, or temporary shells. Since the container disappears from the list once removed, collect any needed logs or output before it terminates. Do not combine `--rm` with a restart policy, as a self-removed container leaves no object to restart.
 
-## 13. Tạo trước rồi khởi động: ví dụ đầy đủ với docker create
+## 13. Pre-create Then Start: Full Example with docker create
 
-Giả sử cần chuẩn bị một container xử lý báo cáo nhưng chỉ được phép chạy sau khi người vận hành kiểm tra cấu hình:
+Suppose you need to prepare a report-processing container that is only allowed to run after an operator verifies its configuration:
 
 ~~~bash
-# Tạo container ở trạng thái created
+# Create container in created state
 docker create --name report-worker \
   --env REPORT_DATE=2026-12-01 \
   --env REPORT_FORMAT=csv \
@@ -424,136 +424,136 @@ docker create --name report-worker \
   report-worker:2.0 \
   /app/generate-report --output /data/report.csv
 
-# Kiểm tra cấu hình đã lưu
+# Inspect saved configuration
 docker inspect report-worker
 
-# Khi đã sẵn sàng, bắt đầu tiến trình
+# Start the process when ready
 docker start report-worker
 
-# Theo dõi trạng thái và log
+# Monitor status and logs
 docker ps -a --filter name=report-worker
 docker logs -f report-worker
 ~~~
 
-Với một container đã được tạo, docker start sử dụng cấu hình đã lưu. Không thể tùy ý thay đổi toàn bộ các tham số tạo ban đầu bằng cách thêm option mới vào docker start; nếu cần cấu hình khác, thường phải xóa container cũ và tạo container mới với cấu hình đúng. Dữ liệu cần giữ nên nằm trong volume hoặc bind mount có vòng đời độc lập.
+For an already-created container, `docker start` uses the saved configuration. You cannot arbitrarily change initial creation parameters by passing new flags to `docker start`; if a different configuration is needed, you generally must remove the old container and create a new one with the updated settings. Persistent data should live in volumes or bind mounts with independent lifecycles.
 
-## 14. Kiểm tra container sau khi tạo
+## 14. Inspecting a Container After Creation
 
-Không nên chỉ dựa vào thông báo container ID để kết luận ứng dụng đã sẵn sàng. Hãy kiểm tra trạng thái và cấu hình:
+Do not rely solely on the printed container ID to conclude an application is ready. Inspect status and configuration:
 
 ~~~bash
-# Liệt kê container đang chạy
+# List running containers
 docker ps
 
-# Liệt kê cả container đã dừng hoặc chưa chạy
+# List all containers, including stopped or created
 docker ps -a
 
-# Xem cấu hình và trạng thái chi tiết
+# View detailed configuration and status
 docker inspect web
 
-# Chỉ xem trạng thái và exit code
+# View only status and exit code
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' web
 
-# Xem log
+# View logs
 docker logs --tail 100 web
 
-# Xem tiến trình trong container
+# View processes inside the container
 docker top web
 
-# Xem mức sử dụng tài nguyên
+# View resource usage
 docker stats web
 ~~~
 
-docker inspect cho biết cấu hình đã được Docker lưu, bao gồm image, command, environment, mount, network settings và trạng thái. docker logs đọc stdout/stderr do logging driver cung cấp; ứng dụng ghi log chỉ vào file nội bộ có thể không xuất hiện ở đây nếu không cấu hình thu thập phù hợp.
+`docker inspect` displays the configuration saved by Docker, including image, command, environment variables, mounts, network settings, and state. `docker logs` reads stdout/stderr provided by the logging driver; applications that write logs only to internal files may not appear here without appropriate log collection setup.
 
-Để vào container đang chạy và tạo một tiến trình shell mới:
+To enter a running container and spawn a new shell process:
 
 ~~~bash
 docker exec -it web sh
 ~~~
 
-docker exec tạo tiến trình mới bên trong container. Lệnh này khác docker attach, vốn gắn terminal vào luồng của tiến trình chính đang chạy. Khi cần debug, exec thường phù hợp hơn vì không chiếm luồng tương tác của tiến trình chính.
+`docker exec` creates a new process inside the container. This differs from `docker attach`, which connects the terminal to the streams of the running main process. For debugging, `exec` is usually more suitable because it does not take over the main process's interactive stream.
 
-## 15. Các lỗi thường gặp khi tạo container
+## 15. Common Errors When Creating Containers
 
-### Image không tồn tại hoặc không pull được
+### Image Does Not Exist or Cannot Be Pulled
 
-Kiểm tra tên image, tag, digest, quyền truy cập registry và kết nối mạng. Nếu dùng private registry, cần đăng nhập bằng docker login hoặc cơ chế xác thực được cấu hình cho pipeline.
+Verify image name, tag, digest, registry access permissions, and network connectivity. If using a private registry, log in via `docker login` or the authentication mechanism configured for the pipeline.
 
-### Tên container đã được sử dụng
+### Container Name Already in Use
 
-Docker không cho phép hai container cùng daemon có cùng tên, kể cả container cũ đã dừng. Dùng tên khác, xóa container cũ sau khi xác minh, hoặc đổi tên bằng docker rename.
+Docker does not allow two containers on the same daemon to share a name, even if the older container is stopped. Use a different name, remove the old container after verification, or rename it with `docker rename`.
 
-### Port host đã được sử dụng
+### Host Port Already in Use
 
-Nếu cổng host được chỉ định trong -p đã có tiến trình khác chiếm, Docker không thể bind cổng. Chọn cổng khác hoặc xác định dịch vụ đang sử dụng cổng trước khi thay đổi.
+If the host port specified in `-p` is already occupied by another process, Docker cannot bind the port. Choose another port or identify the service using that port before making changes.
 
-### Command hoặc entrypoint không hợp lệ
+### Invalid Command or Entrypoint
 
-Kiểm tra ENTRYPOINT, CMD, command override, kiến trúc image và quyền thực thi của file. Một container có thể được tạo thành công nhưng thoát ngay khi start nếu executable không tồn tại hoặc không chạy được.
+Check `ENTRYPOINT`, `CMD`, command overrides, image architecture, and file execute permissions. A container can be created successfully yet exit immediately upon start if the executable does not exist or cannot run.
 
-### Container chạy rồi thoát ngay
+### Container Starts and Exits Immediately
 
-Container sống theo tiến trình chính. Nếu command là tác vụ ngắn hoặc ứng dụng kết thúc, container chuyển sang exited. Xem docker logs, docker inspect và exit code để tìm nguyên nhân. Không thêm -d chỉ để che việc tiến trình đã kết thúc.
+A container's lifetime is tied to its main process. If the command is a short-lived task or the application terminates, the container transitions to `exited`. Inspect `docker logs`, `docker inspect`, and the exit code to find the cause. Do not add `-d` merely to mask that the process has exited.
 
-### Volume hoặc bind mount không truy cập được
+### Inaccessible Volume or Bind Mount
 
-Kiểm tra đường dẫn nguồn, quyền user trong container, mount mode và host đang chạy daemon. Với named volume, xác minh volume được tạo và gắn đúng target.
+Verify the source path, container user permissions, mount mode, and the host running the daemon. For named volumes, confirm the volume is created and mounted at the expected target.
 
-### Ứng dụng không nhận signal dừng
+### Application Does Not Receive Stop Signals
 
-Kiểm tra ứng dụng có chạy trực tiếp làm tiến trình chính không, shell wrapper có chuyển tiếp signal không và ứng dụng có xử lý SIGTERM hay không. Ưu tiên exec form hoặc dùng init nhỏ khi cần quản lý child process.
+Verify whether the application runs directly as the main process, whether any shell wrapper forwards signals, and whether the application handles `SIGTERM`. Prefer the exec form or use a lightweight init when child process management is required.
 
-## 16. Chọn docker run hay docker create?
+## 16. Choosing docker run or docker create?
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 |---|---|
-| Chạy một lệnh hoặc ứng dụng ngay | docker run |
-| Mở shell tương tác tạm thời | docker run -it --rm |
-| Chạy service ở nền | docker run -d |
-| Chạy tác vụ ngắn và tự dọn container | docker run --rm |
-| Chuẩn bị container rồi kiểm tra cấu hình trước khi start | docker create, sau đó docker inspect và docker start |
-| Tạo nhiều container trước rồi khởi động theo lịch | docker create cho từng container, sau đó start theo quy trình |
-| Chạy lại container đã dừng với cùng cấu hình | docker start |
-| Thay đổi cấu hình tạo ban đầu | Xóa và tạo container mới với cấu hình mới; giữ dữ liệu trong volume riêng |
+| Run a command or application immediately | docker run |
+| Open a temporary interactive shell | docker run -it --rm |
+| Run a service in the background | docker run -d |
+| Run a short task and clean up the container automatically | docker run --rm |
+| Prepare a container and inspect configuration before starting | docker create, then docker inspect and docker start |
+| Pre-create multiple containers and start on a schedule | docker create for each container, then start per workflow |
+| Re-run a stopped container with the same configuration | docker start |
+| Change initial creation configuration | Remove and create a new container with new settings; store data in a separate volume |
 
-docker run là lựa chọn thuận tiện cho phần lớn thao tác hằng ngày. docker create phù hợp khi muốn có một bước chuẩn bị rõ ràng trước khi tiến trình bắt đầu. Cả hai đều tạo container từ image; lựa chọn phụ thuộc cách tổ chức quy trình vận hành.
+`docker run` is convenient for most daily workflows. `docker create` fits scenarios requiring a distinct preparation step before the process begins. Both create a container from an image; the choice depends on how operational workflows are structured.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-### docker create đã chạy ứng dụng
+### docker create already runs the application
 
-docker create chỉ tạo container và lưu cấu hình. Container chưa chạy tiến trình chính cho đến khi gọi docker start.
+`docker create` only creates the container and saves its configuration. The container does not run its main process until `docker start` is called.
 
-### docker run -d bảo đảm ứng dụng chạy nền mãi mãi
+### docker run -d guarantees the application runs in the background forever
 
--d chỉ tách CLI khỏi luồng output và trả quyền điều khiển terminal. Nếu tiến trình chính kết thúc hoặc lỗi, container vẫn dừng. Restart policy là cấu hình riêng và cũng không bảo đảm ứng dụng hoạt động đúng.
+`-d` only detaches the CLI from output streams and returns terminal control. If the main process exits or crashes, the container still stops. Restart policy is a separate setting and likewise does not guarantee the application functions properly.
 
-### docker stop xóa container và dữ liệu
+### docker stop deletes the container and data
 
-docker stop dừng container nhưng giữ đối tượng container và writable layer. docker rm mới xóa container; dữ liệu trong writable layer sẽ mất khi xóa, còn named volume có vòng đời riêng.
+`docker stop` stops the container while keeping the container object and writable layer. `docker rm` removes the container; data in the writable layer is lost upon removal, whereas named volumes have independent lifecycles.
 
-### Mọi tham số sau tên image là tùy chọn Docker
+### Every parameter after the image name is a Docker option
 
-Các tham số sau tên image là command và argument dành cho tiến trình trong container. Các tùy chọn Docker như -p, -v, --name phải đặt trước image.
+Parameters after the image name are the command and arguments for the process inside the container. Docker options like `-p`, `-v`, and `--name` must precede the image name.
 
-### docker exec và docker attach giống nhau
+### docker exec and docker attach are the same
 
-exec tạo tiến trình mới bên trong container; attach kết nối vào luồng của tiến trình chính đang chạy. Chúng phục vụ hai mục đích khác nhau.
+`exec` starts a new process inside the container; `attach` connects to the streams of the running main process. They serve different purposes.
 
-### Container có trạng thái running là ứng dụng đã sẵn sàng
+### A container in the running state means the application is ready
 
-running chỉ cho biết tiến trình chính còn hoạt động. Nó không chứng minh ứng dụng đã sẵn sàng nhận request hoặc dependency đã hoạt động. Cần health check, kiểm tra endpoint và giám sát phù hợp.
+`running` only indicates the main process is active. It does not prove the application is ready to accept requests or that dependencies are healthy. Appropriate health checks, endpoint checks, and monitoring are still required.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Sự khác nhau về trạng thái và thời điểm khởi chạy tiến trình giữa docker run và docker create là gì?
-2. Vì sao docker create hữu ích khi cần kiểm tra cấu hình trước khi chạy workload?
-3. Giải thích ý nghĩa của -d, -i, -t và --rm.
-4. ENTRYPOINT, CMD và command đặt sau tên image kết hợp với nhau như thế nào?
-5. Sau khi docker stop, writable layer còn không? Điều gì xảy ra khi docker rm?
-6. Vì sao docker run -p 8080:80 nginx cần kiểm tra cổng 8080 trên host?
-7. Khi container chuyển sang exited ngay sau khi start, nên kiểm tra những thông tin nào?
-8. Khi nào nên dùng named volume thay cho writable layer của container?
+1. What are the differences in state and process start timing between `docker run` and `docker create`?
+2. Why is `docker create` useful when configuration needs to be inspected before running a workload?
+3. Explain the meaning of `-d`, `-i`, `-t`, and `--rm`.
+4. How do `ENTRYPOINT`, `CMD`, and a command placed after the image name combine?
+5. After `docker stop`, does the writable layer still exist? What happens upon `docker rm`?
+6. Why should host port 8080 be checked when running `docker run -p 8080:80 nginx`?
+7. When a container transitions to `exited` immediately after starting, what information should be inspected?
+8. When should a named volume be used instead of a container's writable layer?
 
-Khi có thể tạo container với cấu hình rõ ràng, chọn đúng thời điểm start và kiểm tra được trạng thái sau khởi chạy, người học đã nắm được bước đầu tiên của vòng đời container từ image đến tiến trình ứng dụng.
+Once you can create containers with explicit configurations, choose the right startup timing, and verify post-start status, you have mastered the first step of the container lifecycle from image to application process.

@@ -1,21 +1,21 @@
-# Problem Details ở mức khái niệm về biểu diễn lỗi HTTP
+# Problem Details at the Conceptual Level of HTTP Error Representation
 
-Khi tích hợp hai hệ thống qua HTTP, việc một yêu cầu thất bại không nên buộc bên gọi phải đoán xem lỗi nằm ở đâu hoặc phải phân tích một thông điệp tiếng Việt để quyết định hành động tiếp theo. Một API có thể trả `400 Bad Request` cho dữ liệu sai, `409 Conflict` cho xung đột trạng thái, `429 Too Many Requests` cho vượt hạn mức và `503 Service Unavailable` khi tạm quá tải. **Status code** giúp phân loại lỗi ở mức HTTP, nhưng thường chưa đủ để mô tả tình huống nghiệp vụ cụ thể.
+When integrating two systems over HTTP, a failed request should not force the caller to guess where the error lies or parse a localized sentence to decide the next action. An API can return `400 Bad Request` for malformed input, `409 Conflict` for state conflicts, `429 Too Many Requests` for rate limits, and `503 Service Unavailable` during temporary overload. **Status codes** classify errors at the HTTP level, yet are often insufficient to describe the specific business situation.
 
-Ví dụ, cả hai yêu cầu sau đều có thể bị từ chối bằng `409 Conflict`:
+For example, both of the following requests could be rejected with `409 Conflict`:
 
-- Mã đơn hàng do khách gửi đã tồn tại.
-- Đơn hàng đã giao, không còn cho phép hủy.
+- The customer-submitted order ID already exists.
+- The order has already been delivered and can no longer be cancelled.
 
-Client cần biết **loại vấn đề** và đôi khi cần thêm **dữ liệu có cấu trúc** để hiển thị lỗi đúng trường hoặc đề nghị người dùng sửa. Nếu mỗi endpoint trả một JSON lỗi khác nhau như `{"error":"invalid"}`, `{"success":false}` hoặc `{"message":"Conflict"}`, hợp đồng khó dự đoán, SDK phải viết nhiều nhánh đặc biệt và những thay đổi ngôn ngữ thông báo có thể làm hỏng tích hợp.
+Clients need to know **the problem type** and sometimes **structured data** to highlight the right field or guide user corrections. If each endpoint returns a different error JSON such as `{"error":"invalid"}`, `{"success":false}`, or `{"message":"Conflict"}`, the contract becomes unpredictable, SDKs accumulate brittle special cases, and message wording changes break integrations.
 
-**Problem Details** đưa ra một khuôn biểu diễn thống nhất cho thông tin lỗi HTTP. Đặc tả hiện hành được mô tả trong **RFC 9457**, kế thừa RFC 7807. Với JSON, media type tiêu biểu là `application/problem+json`. Ý tưởng quan trọng nhất: **Problem Details không thay thế HTTP status code** và cũng không tự quyết định chính sách retry, bảo mật hay logic nghiệp vụ. Nó cung cấp một ngôn ngữ chung để diễn đạt *đã xảy ra loại vấn đề gì* khi một request được xử lý.
+**Problem Details** provides a unified representation format for HTTP error information. The current specification is defined in **RFC 9457**, succeeding RFC 7807. For JSON, the standard media type is `application/problem+json`. The key principle: **Problem Details does not replace HTTP status codes**, nor does it dictate retry policies, security, or business logic on its own. It supplies a common language for expressing *what kind of problem occurred* while processing a request.
 
-Trong phần **Thiết kế lỗi như một phần của hợp đồng**, bài học tập trung vào mức khái niệm: hiểu năm thành viên cơ bản, cách dùng cùng status và header, cách mở rộng an toàn và cách áp dụng nhất quán cho API tích hợp.
+In the **Designing Errors as Part of the Contract** section, this lesson focuses at the conceptual level: understanding the five core members, using them alongside status codes and headers, extending safely, and applying them consistently to integration APIs.
 
-## 1. Tại sao cần một biểu diễn lỗi có cấu trúc?
+## 1. Why Do We Need a Structured Error Representation?
 
-Xem một yêu cầu tạo đơn hàng:
+Consider an order creation request:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -32,7 +32,7 @@ Accept: application/json
 }
 ~~~
 
-Số lượng bằng `0` không đáp ứng quy tắc đặt hàng. Một phản hồi thiếu cấu trúc có thể là:
+A quantity of `0` violates ordering rules. An unstructured response might be:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -41,9 +41,9 @@ Content-Type: text/plain
 Invalid request.
 ~~~
 
-Từ phản hồi đó, client biết yêu cầu không hợp lệ nhưng không biết **trường nào** hoặc **quy tắc nào** bị vi phạm. Một hệ thống khác có thể trả `200 OK` rồi ghi `"success":false` trong body, khiến HTTP status và ý nghĩa nghiệp vụ mâu thuẫn.
+From that response, the client knows the request was invalid, but does not know **which field** or **which rule** was violated. Another system might return `200 OK` with `"success":false` in the body, causing HTTP status and business meaning to contradict each other.
 
-Với Problem Details, API có thể trả:
+With Problem Details, the API can return:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -52,53 +52,53 @@ X-Request-Id: req_72c
 
 {
   "type": "https://api.example.com/problems/validation-error",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid data",
   "status": 422,
-  "detail": "Có một trường trong yêu cầu cần được sửa.",
+  "detail": "A field in the request needs to be corrected.",
   "instance": "/problems/occurrences/occ_72c",
   "code": "VALIDATION_ERROR",
   "violations": [
     {
       "field": "items[0].quantity",
       "code": "MUST_BE_POSITIVE",
-      "message": "Số lượng phải lớn hơn 0."
+      "message": "Quantity must be greater than 0."
     }
   ]
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `422` là **mã trạng thái HTTP**; API có thể chọn `400` nếu đó là quy ước validation nhất quán.
-- `application/problem+json` cho biết body là **Problem Details bằng JSON**.
-- `type` mô tả *loại vấn đề* có tính ổn định.
-- `title` là tên ngắn, dễ hiểu.
-- `status` lặp lại mã HTTP để tiện sử dụng trong một số ngữ cảnh.
-- `detail` diễn giải lần xảy ra lỗi này.
-- `instance` nhận diện **lần xảy ra vấn đề**.
-- `code` và `violations` là các **trường mở rộng của API minh họa**, không phải các thành viên bắt buộc của Problem Details.
+- `422` is the **HTTP status code**; an API may choose `400` if that is its consistent validation convention.
+- `application/problem+json` signals that the body is **Problem Details in JSON**.
+- `type` describes the stable *problem category*.
+- `title` is a short, understandable name.
+- `status` echoes the HTTP status code for convenience in certain contexts.
+- `detail` explains this specific error occurrence.
+- `instance` identifies the **problem occurrence**.
+- `code` and `violations` are **extension fields of the illustrative API**, not mandatory members of Problem Details.
 
-Đây là một **khuôn biểu diễn**, không phải mệnh lệnh rằng mọi API bắt buộc có đúng những tên mở rộng trên.
+This is a **representation pattern**, not a mandate that every API must use those exact extension field names.
 
-### Ba câu hỏi mà hợp đồng lỗi phải trả lời
+### Three Questions an Error Contract Must Answer
 
-1. **Request thất bại thuộc nhóm nào?** Dựa trên HTTP status.
-2. **Đây là loại vấn đề gì và client có thể xử lý bằng máy ra sao?** Dựa trên `type` hoặc mã mở rộng ổn định theo hợp đồng.
-3. **Chi tiết của lần lỗi hiện tại là gì?** Dựa trên `detail` và các thành viên mở rộng phù hợp.
+1. **Which category did the failed request fall into?** Based on HTTP status.
+2. **What kind of problem is this and how can the client handle it programmatically?** Based on `type` or a contract-stable extension code.
+3. **What are the details of this specific failure?** Based on `detail` and appropriate extension members.
 
-Một cấu trúc tốt trả lời đủ ba câu hỏi mà không ép client phân tích câu văn hiển thị.
+A good structure answers all three questions without forcing clients to parse display sentences.
 
-## 2. Phân biệt status code, media type và Problem Details body
+## 2. Distinguishing Status Code, Media Type, and Problem Details Body
 
-Ba lớp HTTP vẫn giữ vai trò độc lập:
+The three HTTP layers retain independent roles:
 
-| Lớp | Ví dụ | Đóng góp |
+| Layer | Example | Contribution |
 | --- | --- | --- |
-| Status line | `HTTP/1.1 409 Conflict` | Phân loại kết quả giao tiếp |
-| Response header | `Content-Type: application/problem+json` | Thông báo body được biểu diễn theo định dạng nào |
-| Response body | `{"type":"...","title":"..."}` | Diễn giải loại lỗi và dữ kiện bổ sung |
+| Status line | `HTTP/1.1 409 Conflict` | Classifies the communication outcome |
+| Response header | `Content-Type: application/problem+json` | Announces the format used to represent the body |
+| Response body | `{"type":"...","title":"..."}` | Explains the problem kind and supplementary facts |
 
-Một lỗi thiết kế phổ biến:
+A common design mistake:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -106,12 +106,12 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/order-not-found",
-  "title": "Không tìm thấy đơn hàng",
+  "title": "Order not found",
   "status": 404
 }
 ~~~
 
-Ở đây **HTTP status là 200**, nhưng body tự tuyên bố 404. Điều này làm gateway, client và hệ thống giám sát có thể hiểu khác nhau về kết quả. Khi API chủ động tạo Problem Details cho một lỗi `404`, cần gửi **HTTP status 404** tương ứng, không dùng thành viên `status` để sửa một status line sai.
+Here **HTTP status is 200**, yet the body claims 404. This causes gateways, clients, and monitoring systems to interpret the result inconsistently. When an API produces Problem Details for a `404` error, it must send the corresponding **HTTP status 404**, never using the `status` member to patch an incorrect status line.
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -119,34 +119,34 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/order-not-found",
-  "title": "Không tìm thấy đơn hàng",
+  "title": "Order not found",
   "status": 404
 }
 ~~~
 
-**Lưu ý kỹ thuật:** `status` trong Problem Details là thành viên *tùy chọn* và có tính chất thông tin, không phải mã lỗi mới. Khi server tạo một HTTP response, nó phải giữ thành viên này, nếu có, nhất quán với status HTTP được phát ra theo hợp đồng. Nếu response đi qua trung gian hoặc Problem Details được lưu riêng khỏi HTTP message, client cũng cần hiểu nguồn và phạm vi tin cậy của thông tin. Đối với một response trực tiếp, nên phân nhánh theo **HTTP status thực nhận**, rồi dùng `type`/extension để xác định chi tiết.
+**Technical note:** `status` inside Problem Details is an *optional*, advisory member, not a new error code. When a server constructs an HTTP response, if present, it must keep this member consistent with the HTTP status emitted per contract. If responses pass through intermediaries or Problem Details are persisted separately from the HTTP message, clients also need to understand the source and trustworthiness of the information. For a direct response, branch on the **actual received HTTP status**, then use `type`/extensions to determine specifics.
 
-### Vì sao `Content-Type` quan trọng?
+### Why Does `Content-Type` Matter?
 
-`application/problem+json` là media type nhận diện biểu diễn Problem Details JSON. Một response JSON bình thường có thể dùng `application/json`, còn một body Problem Details nên dùng media type chuyên biệt đó khi được trả theo RFC 9457.
+`application/problem+json` is the media type identifying JSON Problem Details representations. Normal JSON responses may use `application/json`, while a Problem Details body should use this specialized media type when returned under RFC 9457.
 
-Không được mặc định rằng **mọi JSON có field `error` đều là Problem Details**, hay mọi response `4xx`/`5xx` đều nhất thiết có body Problem Details. Gateway, WAF hoặc hạ tầng có thể trả HTML hay không trả body trong trường hợp gián đoạn. Client cần xử lý cả phương án fallback này.
+Never assume **every JSON payload containing an `error` field is Problem Details**, or that every `4xx`/`5xx` response necessarily has a Problem Details body. Gateways, WAFs, or infrastructure may return HTML or no body during disruptions. Clients must handle these fallback cases too.
 
-## 3. Năm thành viên cơ bản của Problem Details
+## 3. Five Core Members of Problem Details
 
-RFC 9457 xác định năm tên thành viên cơ bản sau. Chúng đều có ý nghĩa chuẩn, nhưng **không phải cả năm đều bắt buộc xuất hiện** trong mọi problem object.
+RFC 9457 defines the following five core member names. Each has standard semantics, though **not all five are required to appear** in every problem object.
 
-| Thành viên | Kiểu/ý nghĩa | Cách dùng đúng |
+| Member | Type / Meaning | Correct Usage |
 | --- | --- | --- |
-| `type` | URI reference định danh **loại vấn đề** | Ổn định, có tài liệu mô tả nếu phù hợp |
-| `title` | Chuỗi mô tả ngắn, dễ đọc của loại vấn đề | Nên nhất quán cho cùng một type, ngoại trừ trường hợp bản địa hóa |
-| `status` | Mã trạng thái HTTP liên quan | Tùy chọn; phải phù hợp response HTTP mà server tạo |
-| `detail` | Giải thích dễ đọc cho **lần xảy ra lỗi cụ thể** | Không dùng làm mã điều khiển logic |
-| `instance` | URI reference định danh **lần xảy ra vấn đề** | Có thể dùng để đối chiếu sự cố, không đồng nhất với type |
+| `type` | URI reference identifying **the problem type** | Stable, backed by explanatory docs if appropriate |
+| `title` | Short, human-readable summary of the problem type | Should remain consistent for the same type, except when localized |
+| `status` | Associated HTTP status code | Optional; must match the HTTP response generated by the server |
+| `detail` | Human-readable explanation for **the specific error occurrence** | Never used as a logic control code |
+| `instance` | URI reference identifying **the specific problem occurrence** | Useful for incident correlation; not identical to type |
 
-### `type`: đây là loại vấn đề nào?
+### `type`: What Kind of Problem Is This?
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -154,19 +154,19 @@ Ví dụ:
 }
 ~~~
 
-`type` là **định danh của một loại vấn đề**, không phải tên của request cụ thể. Hàng nghìn request có thể cùng gặp type này. Khi client cần logic đặc thù cho “đơn hàng không còn hủy được”, nó có thể dựa trên **một type ổn định đã được công bố**.
+`type` is the **identifier for a category of problems**, not the name of a single request. Thousands of requests can share this type. When a client needs specialized logic for "order can no longer be cancelled," it can key on **a published, stable `type`**.
 
-### `title`: tóm tắt dành cho con người
+### `title`: Human-Readable Summary
 
 ~~~json
 {
-  "title": "Trạng thái đơn hàng không cho phép thao tác này"
+  "title": "Order state does not allow this operation"
 }
 ~~~
 
-`title` giúp con người hiểu nhanh loại vấn đề, nhưng nó có thể được dịch sang tiếng khác. **Không dùng so sánh chuỗi title để quyết định retry, đổi trạng thái hay gán quyền.**
+`title` helps humans grasp the problem type quickly, though it may be translated into other languages. **Never use string comparison on `title` to decide retries, state changes, or authorization.**
 
-### `status`: tham chiếu đến HTTP status
+### `status`: Reference to HTTP Status
 
 ~~~json
 {
@@ -174,19 +174,19 @@ Ví dụ:
 }
 ~~~
 
-`status` không phải mã lỗi miền nghiệp vụ riêng. Nó biểu thị status HTTP gắn với lần xảy ra vấn đề. Không nên đặt `status: 409` trong body nếu HTTP thực tế server phát ra là `400` chỉ để client “tự hiểu”.
+`status` is not a separate domain error code. It indicates the HTTP status associated with the problem occurrence. Do not place `status: 409` in the body while actually emitting HTTP `400` expecting the client to "figure it out."
 
-### `detail`: thông tin cụ thể về lần xảy ra lỗi
+### `detail`: Specific Information About the Occurrence
 
 ~~~json
 {
-  "detail": "Đơn ord_517 đã giao thành công nên không thể hủy."
+  "detail": "Order ord_517 has already been delivered and cannot be cancelled."
 }
 ~~~
 
-`detail` có thể thay đổi giữa các lần xảy ra cùng một `type`. Nó thường dùng cho giao diện và hỗ trợ, không phải hợp đồng nhận dạng máy. Không để chuỗi này lộ dữ liệu mà caller không được phép biết.
+`detail` may vary across occurrences of the same `type`. It is meant for UI display and support, not machine identification contracts. Never let this string leak data the caller is unauthorized to see.
 
-### `instance`: lần xảy ra vấn đề nào?
+### `instance`: Which Specific Problem Occurrence?
 
 ~~~json
 {
@@ -194,29 +194,29 @@ Ví dụ:
 }
 ~~~
 
-`instance` dùng để xác định **một sự cố cụ thể**, khác với `type` dùng chung cho một lớp lỗi. Nó là URI reference; việc có thể GET vào đó để xem dữ liệu hay không là quyết định của API, **không bắt buộc**. Nếu cung cấp tài nguyên chi tiết sự cố, phải bảo vệ bằng quyền truy cập phù hợp.
+`instance` identifies **a specific incident**, unlike `type` which covers an error class. It is a URI reference; whether a client can `GET` it to fetch data is an API decision, **not required**. If an incident detail resource is exposed, it must be protected by proper access control.
 
-## 4. `type` và `instance` khác nhau như thế nào?
+## 4. How Do `type` and `instance` Differ?
 
 ~~~mermaid
 flowchart TD
-    T["type: order-state-conflict<br/>Một loại vấn đề"] --> A["instance: occ_72c<br/>Đơn ord_517 không hủy được"]
-    T --> B["instance: occ_91d<br/>Đơn ord_884 không hủy được"]
-    T --> C["instance: occ_a20<br/>Đơn ord_605 không hủy được"]
+    T["type: order-state-conflict<br/>One problem category"] --> A["instance: occ_72c<br/>Order ord_517 cannot be cancelled"]
+    T --> B["instance: occ_91d<br/>Order ord_884 cannot be cancelled"]
+    T --> C["instance: occ_a20<br/>Order ord_605 cannot be cancelled"]
 ~~~
 
-Đây là hai câu hỏi khác nhau:
+These answer two distinct questions:
 
-- **Type:** “Lỗi này thuộc định nghĩa nào? Có cách xử lý chung không?”
-- **Instance:** “Lỗi này xảy ra ở request/trường hợp nào để tìm bằng chứng và hỗ trợ?”
+- **Type:** "Which problem definition does this belong to? Is there a common handling path?"
+- **Instance:** "Which request/occurrence did this error happen in for evidence and support?"
 
-Không tạo một `type` mới cho từng request như `/problems/order-ord_517-error-at-10-30`. Việc đó khiến client không thể phân nhóm lỗi và làm hợp đồng không ổn định.
+Never mint a new `type` per request such as `/problems/order-ord_517-error-at-10-30`. Doing so prevents clients from grouping errors and makes the contract unstable.
 
-Ngược lại, không dùng một `instance` cố định như `/problems/validation-error` cho mọi request chỉ vì muốn có một đường dẫn ngắn; nếu không có nhu cầu nhận diện từng lần lỗi, có thể **bỏ `instance`**.
+Conversely, do not reuse a fixed `instance` such as `/problems/validation-error` across every request just to have a short path; if there is no need to identify individual occurrences, simply **omit `instance`**.
 
-### URI của type có cần truy cập được không?
+### Does the `type` URI Have to Be Dereferenceable?
 
-RFC định nghĩa `type` là URI reference, **không bắt buộc mọi client phải truy cập hoặc dereference URI này**. Tuy nhiên, với API công khai, một URI ổn định có thể mở tài liệu diễn giải là lựa chọn hữu ích:
+The RFC defines `type` as a URI reference, **without requiring every client to fetch or dereference this URI**. Nevertheless, for public APIs, a stable URI leading to documentation is helpful:
 
 ~~~text
 https://api.example.com/problems/validation-error
@@ -224,13 +224,13 @@ https://api.example.com/problems/order-state-conflict
 https://api.example.com/problems/rate-limit-exceeded
 ~~~
 
-Nếu tài liệu ở URI đổi từ tiếng Việt sang tiếng Anh, thuật toán client vẫn nên nhận diện bằng **giá trị type đã công bố**, không phụ thuộc vào việc tải trang tài liệu hay parse HTML.
+If documentation at that URI changes from Vietnamese to English, client algorithms should still classify by the **published `type` value**, without relying on fetching the doc page or parsing HTML.
 
-Khi dùng type URI tương đối, hệ thống cần xử lý quy tắc phân giải URI reference và bối cảnh base một cách nhất quán. Với API tích hợp nhiều ngôn ngữ và gateway, URI tuyệt đối ổn định thường dễ tránh nhập nhằng hơn.
+When using relative `type` URIs, systems must handle URI reference resolution and base context consistently. Across multi-language APIs and gateways, stable absolute URIs generally avoid ambiguity.
 
-### `about:blank` dùng khi nào?
+### When Is `about:blank` Used?
 
-Problem Details có type mặc định là `about:blank` khi không cung cấp một type cụ thể:
+Problem Details defaults `type` to `about:blank` when no specific type is supplied:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -243,42 +243,42 @@ Content-Type: application/problem+json
 }
 ~~~
 
-`about:blank` cho biết không có định nghĩa vấn đề riêng vượt quá ý nghĩa của HTTP status. Với trường hợp chỉ cần thông báo một `404` chung, cách này có thể đủ.
+`about:blank` indicates no problem definition exists beyond the semantics of the HTTP status itself. When simply signaling a generic `404`, this may suffice.
 
-**Không dùng `about:blank` để thay thế một mã lỗi nghiệp vụ có cấu trúc** nếu client cần phân biệt “đơn không tồn tại” với “đơn bị che giấu theo chính sách” hoặc những loại xung đột cụ thể. Khi cần một loại vấn đề có ý nghĩa máy riêng, công bố một `type` ổn định.
+**Do not use `about:blank` in place of a structured business error code** if clients need to distinguish "order does not exist" from "order hidden by policy" or specific conflicts. Whenever a problem needs distinct machine semantics, publish a stable `type`.
 
-## 5. Tạo taxonomy loại vấn đề đủ ổn định cho client
+## 5. Creating a Problem Type Taxonomy Stable Enough for Clients
 
-Nhiều API mở rộng vô tội vạ số lượng mã lỗi. Ngược lại, một số API chỉ có `INVALID_REQUEST` cho mọi tình huống. Hai cực đoan này đều gây khó tích hợp.
+Many APIs proliferate error codes uncontrollably. Others provide only `INVALID_REQUEST` for everything. Both extremes hinder integration.
 
-Có thể phân chia theo các nhóm:
+Problems can be grouped into clear categories:
 
-| Nhóm | `type` minh họa | Status thường phù hợp |
+| Category | Illustrative `type` | Typically Appropriate Status |
 | --- | --- | --- |
-| Validation | `/problems/validation-error` | `400` hoặc `422` theo chính sách |
-| Danh tính/đầu vào không tồn tại | `/problems/order-not-found` | `404` |
-| Xung đột trạng thái | `/problems/order-state-conflict` | `409` |
-| Không đủ quyền | `/problems/access-denied` | `403` hoặc `404` che giấu |
-| Điều kiện cập nhật không thỏa | `/problems/precondition-failed` | `412` |
-| Vượt quota/rate limit | `/problems/rate-limit-exceeded` | `429` |
-| Dịch vụ tạm không sẵn sàng | `/problems/service-unavailable` | `503` |
+| Validation | `/problems/validation-error` | `400` or `422` per policy |
+| Missing identity/resource | `/problems/order-not-found` | `404` |
+| State conflict | `/problems/order-state-conflict` | `409` |
+| Insufficient permission | `/problems/access-denied` | `403`, or `404` for hiding |
+| Unmet update condition | `/problems/precondition-failed` | `412` |
+| Quota/rate limit exceeded | `/problems/rate-limit-exceeded` | `429` |
+| Service temporarily unavailable | `/problems/service-unavailable` | `503` |
 
-Các đường dẫn trên chỉ là hậu tố minh họa; khi phát hành thực tế, `type` có thể dùng URI đầy đủ như `https://api.example.com/problems/order-state-conflict`.
+These paths are illustrative suffixes only; in production releases, `type` can use a full URI like `https://api.example.com/problems/order-state-conflict`.
 
-Một **problem type** nên được công bố với:
+A **problem type** should be published with:
 
-1. Ý nghĩa nghiệp vụ và điều kiện xuất hiện.
-2. HTTP status dự kiến hoặc các status được phép nếu thật sự cần.
-3. Thành viên mở rộng của type và ý nghĩa của từng trường.
-4. Cách client nên xử lý: sửa input, kiểm tra quyền, đọc trạng thái, retry hay đối soát.
-5. Quy tắc bảo mật và thông tin không được hiển thị.
-6. Phiên bản và chính sách tương thích nếu type thay đổi.
+1. Business meaning and trigger conditions.
+2. Expected HTTP status, or permitted statuses if truly needed.
+3. Extension members of the type and each field's meaning.
+4. How clients should respond: fix input, check permissions, refresh state, retry, or reconcile.
+5. Security rules and non-disclosable details.
+6. Versioning and compatibility policy if the type evolves.
 
-**Không thay đổi âm thầm ý nghĩa của một type đã công bố.** Nếu một type từng có nghĩa “đơn đã được giao” nhưng sau đó chuyển thành “mọi lỗi thanh toán”, client cũ có thể hành động sai. Tên type cần đủ ổn định để làm một phần hợp đồng.
+**Never silently change the meaning of a published type.** If a type once meant "order already delivered" and later shifts to "any payment error," old clients may act incorrectly. Type names must be stable enough to serve as part of the contract.
 
-### Có cần thêm `code` ngoài `type` không?
+### Should `code` Be Added Alongside `type`?
 
-Một API có thể mở rộng:
+An API can extend with:
 
 ~~~json
 {
@@ -289,18 +289,18 @@ Một API có thể mở rộng:
 }
 ~~~
 
-`code` **không phải thành viên cơ bản của RFC 9457**. Nó có thể hữu ích nếu hệ thống cũ đã có mã lỗi ổn định hoặc cần một định danh ngắn cho SDK. Nhưng đừng tạo hai nguồn sự thật có thể mâu thuẫn:
+`code` **is not a core member of RFC 9457**. It can be useful when legacy systems already have stable error codes or SDKs prefer short identifiers. However, never create two conflicting sources of truth:
 
 ~~~text
 type = ".../order-state-conflict"
 code = "AUTHENTICATION_REQUIRED"
 ~~~
 
-Nếu có cả `type` và `code`, hãy công bố **quan hệ ánh xạ cố định** giữa chúng, hoặc giải thích rõ cái nào mang ngữ nghĩa nhóm và cái nào mang ngữ nghĩa phân loại chi tiết.
+If both `type` and `code` are present, publish a **fixed mapping relationship** between them, or clearly explain which conveys the group semantics and which conveys granular classification.
 
-## 6. `title`, `detail` và việc hiển thị ngôn ngữ cho người dùng
+## 6. `title`, `detail`, and User Language Display
 
-Mô tả tiếng người có ích nhưng không ổn định như một mã lỗi.
+Human descriptions are helpful, yet not as stable as error codes.
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -316,7 +316,7 @@ Vary: Accept-Language
 }
 ~~~
 
-Cùng `type` có thể được trả bằng tiếng Anh:
+The same `type` can be returned in English:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -332,19 +332,19 @@ Vary: Accept-Language
 }
 ~~~
 
-Việc dùng `Content-Language` và `Vary` trong ví dụ có ý nghĩa nếu response được chọn theo `Accept-Language` và có khả năng cache theo biến thể. API có thể không bản địa hóa body; đây là một **lựa chọn**, không phải yêu cầu chung của Problem Details.
+Using `Content-Language` and `Vary` in this example makes sense when the response is selected via `Accept-Language` and may be cached by variant. An API may choose not to localize bodies; that is an **option**, not a general Problem Details requirement.
 
-**Quy tắc cho client:**
+**Rules for clients:**
 
-- Dùng `type` hoặc mã mở rộng ổn định để xử lý máy.
-- Dùng `title` và `detail` để giúp con người hiểu, khi nội dung đáng tin và đã được escape phù hợp trên giao diện.
-- Không phân tích `detail` bằng cách tìm từ khóa “không”, “hết hàng”, “timeout”, vì nội dung có thể thay đổi.
-- Tránh đưa thông tin cá nhân, token, đường dẫn nội bộ hoặc SQL query vào thông điệp.
-- Nếu cần thông báo thân thiện theo sản phẩm, client có thể map `type`/`code` sang bản dịch của chính ứng dụng.
+- Use `type` or a stable extension code for machine processing.
+- Use `title` and `detail` to help humans understand, when the content is trusted and properly escaped in the UI.
+- Never parse `detail` by searching for keywords like "not", "out of stock", or "timeout", as wording can change.
+- Avoid putting personal data, tokens, internal paths, or SQL queries in messages.
+- If product-specific friendly copy is needed, clients can map `type`/`code` to the application's own translations.
 
-### `detail` không phải định dạng máy
+### `detail` Is Not a Machine Format
 
-Sai:
+Wrong:
 
 ~~~json
 {
@@ -353,14 +353,14 @@ Sai:
 }
 ~~~
 
-Client buộc phải parse chuỗi dễ đọc thành trường dữ liệu. Nên đưa dữ liệu có cấu trúc vào extension, còn `detail` là diễn giải:
+Clients are forced to parse human text into data fields. Put structured data into extensions while keeping `detail` explanatory:
 
 ~~~json
 {
   "type": "https://api.example.com/problems/validation-error",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid data",
   "status": 422,
-  "detail": "Một số giá trị cần được sửa.",
+  "detail": "Some values need to be corrected.",
   "violations": [
     {
       "field": "items[0].quantity",
@@ -371,27 +371,27 @@ Client buộc phải parse chuỗi dễ đọc thành trường dữ liệu. Nê
 }
 ~~~
 
-`violations`, `field`, `code` và `minimum` ở đây là **schema mở rộng do API quy định**.
+`violations`, `field`, `code`, and `minimum` here are **API-defined extension schemas**.
 
-## 7. Extension members: bổ sung dữ kiện mà không phá khuôn chung
+## 7. Extension Members: Adding Facts Without Breaking the Common Envelope
 
-Problem Details cho phép những **thành viên mở rộng** bên cạnh các thành viên cơ bản. Client nhận một problem object có thể gặp extension mà nó không biết; để tương thích, thông thường nên **bỏ qua extension chưa biết**, trừ khi hợp đồng riêng có ràng buộc khác.
+Problem Details permits **extension members** alongside core members. A client receiving a problem object may encounter unknown extensions; for compatibility, it should typically **ignore unrecognized extensions** unless a specific contract dictates otherwise.
 
-Các extension thường có ích trong API tích hợp:
+Commonly useful extensions in integration APIs:
 
-| Trường mở rộng minh họa | Ý nghĩa | Rủi ro cần kiểm soát |
+| Illustrative Extension Field | Meaning | Risk to Control |
 | --- | --- | --- |
-| `code` | Mã lỗi ứng dụng ngắn, ổn định | Tránh mâu thuẫn với `type` |
-| `requestId` | ID để tra log và hỗ trợ | Không tiết lộ dữ liệu nội bộ |
-| `violations` | Danh sách lỗi ở từng trường đầu vào | Không phản chiếu nguyên văn dữ liệu nguy hiểm |
-| `resourceId` | ID tài nguyên liên quan | Chỉ trả khi caller được phép biết |
-| `currentState` | Trạng thái hiện tại hỗ trợ giải quyết xung đột | Không trả dữ liệu vượt quyền |
-| `documentationUrl` | Link tài liệu phụ nếu cần | Không tạo nguồn tài liệu mâu thuẫn với `type` |
-| `retryable` | Gợi ý về khả năng retry theo hợp đồng | Không thay thế status, `Retry-After` và an toàn idempotency |
+| `code` | Short, stable application error code | Avoid contradicting `type` |
+| `requestId` | ID for log lookup and support | Do not leak internal data |
+| `violations` | List of errors per input field | Do not echo dangerous raw input verbatim |
+| `resourceId` | Related resource ID | Return only when caller is permitted to know |
+| `currentState` | Current state aiding conflict resolution | Do not return unauthorized data |
+| `documentationUrl` | Supplementary documentation link if needed | Do not conflict with `type` documentation |
+| `retryable` | Hint on retryability per contract | Does not replace status, `Retry-After`, or idempotency safety |
 
-Không phải tất cả các trường trên đều nên dùng. Mỗi trường mới làm tăng nghĩa vụ hỗ trợ tương thích. Chỉ thêm khi **client có một quyết định cụ thể cần dữ liệu ấy**.
+Not all of these fields should be used everywhere. Every added field creates a compatibility obligation. Add them only when **clients have a concrete decision requiring that data**.
 
-### Extension cho lỗi validation nhiều trường
+### Extension for Multi-Field Validation Errors
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -399,7 +399,7 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/validation-error",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid data",
   "status": 422,
   "code": "VALIDATION_ERROR",
   "violations": [
@@ -416,13 +416,13 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Client có thể hiển thị lỗi dưới từng trường mà **không cần tìm chuỗi `postalCode` trong `detail`**. Tài liệu phải định nghĩa cú pháp `field`: dấu chấm và chỉ số mảng như ví dụ, JSON Pointer, hay một cấu trúc khác. Không được để các endpoint dùng lẫn những cú pháp không tương thích.
+Clients can display errors under each field **without hunting for the string `postalCode` in `detail`**. Documentation must specify the syntax of `field`: dot-and-array-index as shown, JSON Pointer, or another structure. Endpoints must not mix incompatible syntaxes.
 
-**Lưu ý:** RFC 9457 không yêu cầu một tên extension cụ thể cho danh sách validation errors. Nếu đối tác có contract đã công bố `invalid-params` hoặc `errors`, cần tuân thủ contract đó thay vì tự đổi thành `violations`.
+**Note:** RFC 9457 does not mandate a specific extension name for validation error lists. If a partner's contract already publishes `invalid-params` or `errors`, follow that contract instead of arbitrarily renaming it to `violations`.
 
-### Không nhúng mọi thông tin debug vào extension
+### Do Not Stuff Every Debug Detail into Extensions
 
-Không trả:
+Do not return:
 
 ~~~json
 {
@@ -434,31 +434,31 @@ Không trả:
 }
 ~~~
 
-Thông tin như query, stack trace, endpoint nội bộ, access token, session cookie hoặc mã định danh của tenant khác nên được ghi trong **hệ thống log bảo mật** nếu cần, không gửi vào response cho client.
+Information such as queries, stack traces, internal endpoints, access tokens, session cookies, or another tenant's identifiers belongs in **secured logging systems** if needed, never in client responses.
 
-## 8. Problem Details đi cùng các HTTP status và header khác nhau
+## 8. Problem Details Alongside Different HTTP Statuses and Headers
 
-**Problem Details là body lỗi, không thay thế những header mà HTTP yêu cầu hoặc khuyến nghị trong từng trường hợp.**
+**Problem Details is an error body; it does not replace headers that HTTP requires or recommends in specific cases.**
 
-| HTTP status | Tình huống | Header cần chú ý | Body Problem Details phù hợp |
+| HTTP Status | Scenario | Header to Watch | Appropriate Problem Details Body |
 | --- | --- | --- | --- |
-| `400 Bad Request` | Request sai cú pháp hoặc sai cấu trúc | `Content-Type` | Type validation/syntax phù hợp |
-| `401 Unauthorized` | Chưa có xác thực hợp lệ | **`WWW-Authenticate` bắt buộc** | Không lộ thông tin xác thực |
-| `403 Forbidden` | Đã nhận diện nhưng không đủ quyền | Cấu hình cache/bảo mật | Type access denied nếu công bố |
-| `404 Not Found` | Không tồn tại hoặc che giấu tài nguyên | Chính sách cache/quyền | Type not found hoặc `about:blank` |
-| `405 Method Not Allowed` | Method không được hỗ trợ | **`Allow` bắt buộc** | Type method not allowed |
-| `409 Conflict` | Xung đột trạng thái nghiệp vụ | Metadata cần để đối soát | Type conflict |
-| `412 Precondition Failed` | `If-Match`/điều kiện HTTP không thỏa | Validator/ETag theo hợp đồng | Type precondition failed |
-| `415 Unsupported Media Type` | Request body có media type không hỗ trợ | Kiểu nội dung request | Type unsupported media |
-| `422 Unprocessable Content` | Nội dung hợp cú pháp nhưng sai quy tắc | `Content-Type` | Type validation có chi tiết trường |
-| `429 Too Many Requests` | Vượt rate limit | `Retry-After` nếu có | Type rate-limit |
-| `500 Internal Server Error` | Lỗi server không mong đợi | Correlation ID nếu có | Type internal error với thông tin tối thiểu |
-| `503 Service Unavailable` | Tạm không sẵn sàng | `Retry-After` khi biết | Type service unavailable |
-| `504 Gateway Timeout` | Gateway chờ upstream quá hạn | Metadata truy vết nếu có | Lỗi gateway, không khẳng định giao dịch chưa commit |
+| `400 Bad Request` | Syntax or structure error | `Content-Type` | Appropriate syntax/validation type |
+| `401 Unauthorized` | Lacking valid authentication | **`WWW-Authenticate` required** | Do not leak credential info |
+| `403 Forbidden` | Authenticated but insufficient permission | Cache/security configuration | Access denied type if published |
+| `404 Not Found` | Non-existent or hidden resource | Cache/permission policy | Not found type or `about:blank` |
+| `405 Method Not Allowed` | Unsupported HTTP method | **`Allow` required** | Method not allowed type |
+| `409 Conflict` | Business state conflict | Metadata needed for reconciliation | Conflict type |
+| `412 Precondition Failed` | `If-Match`/HTTP condition not met | Validator/ETag per contract | Precondition failed type |
+| `415 Unsupported Media Type` | Unsupported request body media type | Request content type | Unsupported media type |
+| `422 Unprocessable Content` | Syntactically valid content violating rules | `Content-Type` | Validation type with field details |
+| `429 Too Many Requests` | Rate limit exceeded | `Retry-After` if available | Rate-limit type |
+| `500 Internal Server Error` | Unexpected server error | Correlation ID if available | Internal error type with minimal info |
+| `503 Service Unavailable` | Temporarily unavailable | `Retry-After` when known | Service unavailable type |
+| `504 Gateway Timeout` | Gateway timed out waiting for upstream | Tracing metadata if available | Gateway error, without claiming uncommitted |
 
-Một API có thể dùng `400` thay `422` cho validation nếu quy tắc rõ và nhất quán. Không nên tranh luận chỉ dựa trên một mã mà bỏ qua khả năng client xử lý và thông điệp hợp đồng.
+An API may use `400` instead of `422` for validation if the rule is clear and consistent. Do not argue over a single code while ignoring client handling capability and contract clarity.
 
-### `401` không chỉ là body `AUTH_REQUIRED`
+### `401` Is More Than an `AUTH_REQUIRED` Body
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -467,14 +467,14 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/authentication-required",
-  "title": "Cần xác thực",
+  "title": "Authentication required",
   "status": 401
 }
 ~~~
 
-`WWW-Authenticate` là một phần ngữ nghĩa HTTP của `401`; body JSON không thay thế header này.
+`WWW-Authenticate` is part of the HTTP semantics of `401`; a JSON body does not replace this header.
 
-### `405` phải có `Allow`
+### `405` Must Include `Allow`
 
 ~~~http
 HTTP/1.1 405 Method Not Allowed
@@ -483,14 +483,14 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/method-not-allowed",
-  "title": "Phương thức không được hỗ trợ",
+  "title": "Method not allowed",
   "status": 405
 }
 ~~~
 
-Danh sách `Allow` phải phản ánh method thực sự có tại tài nguyên đích, theo quy tắc giao thức. Không thêm method không tồn tại chỉ để “đầy đủ CRUD”.
+The `Allow` list must reflect methods actually supported on the target resource per protocol rules. Do not list nonexistent methods just to look "CRUD complete."
 
-### `429` và `Retry-After`
+### `429` and `Retry-After`
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -499,19 +499,19 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/rate-limit-exceeded",
-  "title": "Đã vượt giới hạn yêu cầu",
+  "title": "Rate limit exceeded",
   "status": 429,
-  "detail": "Vui lòng giảm tần suất gửi yêu cầu."
+  "detail": "Please reduce request frequency."
 }
 ~~~
 
-`Retry-After: 30` là chỉ dẫn đợi 30 giây trong cách biểu diễn này; nó cũng có thể dùng HTTP-date. **Header này không phải trường thành viên bắt buộc của Problem Details**, và không phải mọi 429 đều có nó. Client phải kết hợp với deadline, backoff/jitter, giới hạn số lần thử và an toàn nghiệp vụ.
+`Retry-After: 30` instructs waiting 30 seconds in this representation; it can also be an HTTP-date. **This header is not a mandatory Problem Details member**, and not every 429 includes it. Clients must combine it with deadlines, backoff/jitter, attempt limits, and business safety.
 
-## 9. Khi nào không nên cố trả Problem Details?
+## 9. When Should You Not Force Problem Details?
 
-Không có nghĩa mỗi response đều phải mang body lỗi.
+Not every response needs an error body.
 
-### Thành công: trả biểu diễn tài nguyên, không dùng “problem” giả
+### Success: Return Resource Representations, Not Fake "Problems"
 
 ~~~http
 HTTP/1.1 201 Created
@@ -524,41 +524,41 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là một response thành công, không cần bọc thành `application/problem+json`. Trên thực tế Problem Details là khuôn có thể dùng cùng nhiều status theo đặc tả, nhưng đối với API tài nguyên thông thường, **không nên lạm dụng nó để mô tả mọi kết quả thành công**.
+This is a success response, so there is no reason to wrap it in `application/problem+json`. Although the Problem Details specification allows using the format across various statuses, for typical resource APIs, **do not abuse it to describe normal success results**.
 
-### Response không có body
+### Responses Without a Body
 
-- `204 No Content` không có response body.
-- `304 Not Modified` không có response body.
-- `HEAD` không trả response body, dù `GET` tương ứng có thể trả nội dung.
-- `205 Reset Content` cũng không có nội dung theo ngữ nghĩa của status.
+- `204 No Content` has no response body.
+- `304 Not Modified` has no response body.
+- `HEAD` returns no response body, even when the corresponding `GET` would.
+- `205 Reset Content` likewise has no content per status semantics.
 
-Không cố gắn Problem Details JSON vào `204` hoặc `304` chỉ để “đồng nhất schema”.
+Do not force Problem Details JSON onto `204` or `304` just for "schema uniformity."
 
-### Lỗi mạng khi chưa có response HTTP
+### Network Errors Before Any HTTP Response Arrives
 
-Những lỗi như DNS failure, TLS handshake failure, TCP connection reset hoặc client deadline exceeded có thể xảy ra **trước khi client nhận được HTTP status**.
+Errors such as DNS failure, TLS handshake failure, TCP connection reset, or client deadline exceeded can occur **before the client receives an HTTP status**.
 
 ~~~text
 Client → proxy/gateway → backend
   |
-  +-- timeout trước khi nhận response
-      → không có HTTP status, không có Content-Type, không có Problem Details
+  +-- timeout before receiving response
+      → no HTTP status, no Content-Type, no Problem Details
 ~~~
 
-Không tự gán lỗi mạng thành `HTTP 500` trong tầng HTTP client. Có thể tạo **một cấu trúc lỗi nội bộ của SDK** để biểu diễn lỗi transport, nhưng phải giữ rõ rằng đó **không phải response HTTP từ server**.
+Never synthesize network errors into `HTTP 500` inside the HTTP client layer. You can define **an internal SDK error structure** for transport errors, while keeping it distinct from **server HTTP responses**.
 
-### Streaming và response đã bắt đầu
+### Streaming and Already-Started Responses
 
-Nếu server đã gửi `200 OK` cùng headers và một phần body, rồi dependency bị lỗi, nó không thể luôn thay status thành `500` hoặc quay lại gửi một Problem Details hoàn chỉnh ở đầu response. Với SSE, WebSocket, gRPC streaming hoặc body lớn, cần cơ chế báo lỗi riêng của giao thức stream hoặc kết thúc luồng rõ ràng.
+If the server has already flushed `200 OK`, headers, and part of the body before a dependency fails, it cannot always rewrite the status to `500` or prepend a complete Problem Details object. For SSE, WebSockets, gRPC streaming, or large bodies, use the stream protocol's own error signaling or explicit stream termination.
 
-**Problem Details phù hợp nhất khi server còn khả năng tạo một HTTP response lỗi hoàn chỉnh.**
+**Problem Details works best when the server can still emit a complete HTTP error response.**
 
-## 10. Phân biệt lỗi request HTTP và trạng thái thất bại của một job
+## 10. Distinguishing HTTP Request Errors from Job Failure States
 
-Một lỗi thường gặp là dùng `500` cho mọi lần client tra cứu một tác vụ đã thất bại trước đó.
+A common mistake is returning `500` whenever a client polls a previously failed background job.
 
-Luồng có thể là:
+The flow might be:
 
 ~~~mermaid
 sequenceDiagram
@@ -568,17 +568,17 @@ sequenceDiagram
     A-->>C: 202 Accepted + jobId=job_901
     C->>A: GET /v1/export-jobs/job_901
     A-->>C: 200 OK + status=running
-    Note over A: Công việc xuất báo cáo thất bại
+    Note over A: Export job fails
     C->>A: GET /v1/export-jobs/job_901
-    A-->>C: 200 OK + status=failed + thông tin nguyên nhân
+    A-->>C: 200 OK + status=failed + cause info
 ~~~
 
-Tại lần GET cuối:
+On the final GET:
 
-- **HTTP 200:** đọc tài nguyên job thành công.
-- **`job.status = failed`:** công việc nghiệp vụ có kết quả thất bại.
+- **HTTP 200:** reading the job resource succeeded.
+- **`job.status = failed`:** the business job resulted in failure.
 
-Đây **không phải mâu thuẫn** vì hai trạng thái nói về hai đối tượng khác nhau. API có thể nhúng một problem object vào biểu diễn job theo schema riêng, ví dụ:
+This is **not a contradiction**, because the two statuses refer to two different subjects. The API can embed a problem object inside the job representation under its own schema, for example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -589,19 +589,19 @@ Content-Type: application/json
   "status": "failed",
   "failure": {
     "type": "https://api.example.com/problems/export-source-unavailable",
-    "title": "Không lấy được dữ liệu nguồn",
+    "title": "Unable to fetch source data",
     "status": 503
   }
 }
 ~~~
 
-Ở đây `failure` là **thuộc tính của tài nguyên job**, không phải trực tiếp một HTTP Problem Details response cho GET hiện tại. Nếu dùng field `status` trong object lồng, phải tài liệu hóa rõ nó tham chiếu đến **lỗi lúc thực thi công việc**. Có thể đơn giản hóa bằng `failureCode` và `failureMessage` theo nhu cầu; quan trọng nhất là không đánh tráo kết quả đọc job với kết quả thực thi job.
+Here `failure` is a **property of the job resource**, not an HTTP Problem Details response for the current GET itself. If using a `status` field inside the nested object, document clearly that it refers to **the error during job execution**. You can simplify with `failureCode` and `failureMessage` if desired; most importantly, never conflate reading the job with executing the job.
 
-Ngược lại, nếu `GET /v1/export-jobs/job_901` thực sự thất bại vì backend không thể đọc dữ liệu, một `503` với Problem Details có thể là kết quả phù hợp.
+Conversely, if `GET /v1/export-jobs/job_901` itself fails because the backend cannot read job storage, a `503` with Problem Details is appropriate.
 
-## 11. Lỗi sau timeout: body không thể bảo đảm kết quả nghiệp vụ
+## 11. Errors After Timeout: Bodies Cannot Guarantee Business Outcomes
 
-Một request tạo đơn có thể được thực hiện thành công ở backend, nhưng gateway trả `504 Gateway Timeout` vì phản hồi tới quá muộn:
+An order creation request may succeed on the backend while the gateway returns `504 Gateway Timeout` because the reply arrived too late:
 
 ~~~mermaid
 sequenceDiagram
@@ -611,16 +611,16 @@ sequenceDiagram
     participant D as Database
     C->>G: POST /v1/orders + Idempotency-Key
     G->>O: Forward
-    O->>D: Ghi đơn ord_517
-    D-->>O: COMMIT thành công
-    Note over G: Hết timeout chờ upstream
-    G-->>C: 504 Gateway Timeout + Problem Details (nếu cấu hình)
-    O--xG: 201 Created đến quá muộn
-    C->>G: Tra cứu hoặc retry cùng key
-    G-->>C: Kết quả theo hợp đồng đối soát
+    O->>D: Write order ord_517
+    D-->>O: COMMIT succeeded
+    Note over G: Upstream timeout expired
+    G-->>C: 504 Gateway Timeout + Problem Details (if configured)
+    O--xG: 201 Created arrived too late
+    C->>G: Lookup or retry with same key
+    G-->>C: Result per reconciliation contract
 ~~~
 
-Phản hồi gateway có thể là:
+The gateway response might look like:
 
 ~~~http
 HTTP/1.1 504 Gateway Timeout
@@ -629,55 +629,55 @@ X-Request-Id: req_8a1
 
 {
   "type": "https://api.example.com/problems/upstream-timeout",
-  "title": "Hết thời gian chờ dịch vụ phụ thuộc",
+  "title": "Upstream service timed out",
   "status": 504,
-  "detail": "Không nhận được kết quả kịp thời. Trạng thái xử lý nghiệp vụ chưa được xác nhận.",
+  "detail": "Did not receive a timely outcome. Business processing state is unconfirmed.",
   "requestId": "req_8a1"
 }
 ~~~
 
-**Không được gắn vào body lời khẳng định `"orderCreated": false` nếu gateway không biết điều đó.** Problem Details giúp mô tả lỗi giao tiếp; nó không làm cho gateway tự biết giao dịch đã commit hay chưa.
+**Never place `"orderCreated": false` into the body if the gateway does not actually know that.** Problem Details describes the communication error; it does not magically inform the gateway whether the transaction committed.
 
-Với thao tác ghi có thể tạo trùng, hợp đồng phải cung cấp cách đối soát:
+For write operations that could create duplicates, the contract must offer reconciliation mechanisms:
 
-- Idempotency key theo cùng ý định nghiệp vụ, cùng payload.
-- URI tra cứu trạng thái theo request ID hoặc business reference, nếu hỗ trợ.
-- Tài nguyên tác vụ bất đồng bộ có ID khi quy trình thường dài.
-- Quy tắc retry có giới hạn và không gây bão tải.
+- Idempotency key bound to the same business intent and payload.
+- Status lookup URI by request ID or business reference, if supported.
+- Asynchronous operation resource with an ID when workflows are typically long-running.
+- Bounded retry rules that do not cause load storms.
 
-Header `Idempotency-Key` trong ví dụ là **quy ước ứng dụng**, không tự có hiệu lực chỉ vì được gửi. Backend phải định nghĩa và thực thi phạm vi, TTL, xử lý key trùng/khác payload và lưu kết quả.
+The `Idempotency-Key` header in the example is an **application convention**, not automatically effective just by sending it. The backend must define and enforce scope, TTL, mismatched-payload key handling, and result persistence.
 
-## 12. Quy trình xử lý Problem Details ở phía client
+## 12. Client-Side Problem Details Processing Flow
 
-Một client bền vững không nên mặc định rằng mọi lỗi đều là JSON đúng schema. Nó có thể xử lý theo các nhánh:
+A resilient client should not assume every error is schema-compliant JSON. It can branch as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Gửi HTTP request"] --> B{"Đã nhận HTTP response?"}
-    B -->|"Không"| T["Lỗi transport/timeout<br/>Không bịa HTTP status"]
-    B -->|"Có"| C{"Status 2xx/3xx/4xx/5xx?"}
-    C -->|"2xx"| S["Xử lý success theo status<br/>201/202/204..."]
-    C -->|"3xx"| R["Xử lý redirect/cache<br/>theo HTTP"]
-    C -->|"4xx/5xx"| D{"Content-Type là<br/>application/problem+json?"}
-    D -->|"Có"| E["Parse JSON, nhận type<br/>và extension hợp lệ"]
-    D -->|"Không"| F["Fallback theo HTTP status<br/>và correlation ID nếu có"]
-    E --> G["Phân loại hành động theo hợp đồng"]
+    A["Send HTTP request"] --> B{"HTTP response received?"}
+    B -->|"No"| T["Transport/timeout error<br/>Do not invent HTTP status"]
+    B -->|"Yes"| C{"Status 2xx/3xx/4xx/5xx?"}
+    C -->|"2xx"| S["Handle success by status<br/>201/202/204..."]
+    C -->|"3xx"| R["Handle redirect/cache<br/>per HTTP"]
+    C -->|"4xx/5xx"| D{"Content-Type is<br/>application/problem+json?"}
+    D -->|"Yes"| E["Parse JSON, read type<br/>and valid extensions"]
+    D -->|"No"| F["Fall back on HTTP status<br/>and correlation ID if present"]
+    E --> G["Classify action per contract"]
     F --> G
     T --> G
 ~~~
 
-Một quy trình thực tế:
+A practical procedure:
 
-1. Bắt exception mạng riêng: timeout, DNS, TLS, connection reset.
-2. Nếu nhận response, phân loại bằng HTTP status; kiểm tra `Content-Type` và khả năng có body.
-3. Với `application/problem+json`, parse JSON có kiểm soát kích thước và xử lý trường vắng mặt.
-4. Dùng `type`/`code` theo contract để quyết định trường hợp nghiệp vụ đã biết.
-5. Với type chưa biết, fallback theo nhóm/status, **không parse `title`/`detail` bằng biểu thức chuỗi**.
-6. Tôn trọng các header quan trọng như `WWW-Authenticate`, `Allow`, `Retry-After`.
-7. Chỉ retry khi **an toàn cho method và ý định nghiệp vụ**, còn đủ ngân sách và không trái chỉ dẫn server.
-8. Ghi nhận `requestId`/trace ID để đối soát, nhưng tránh log token và dữ liệu cá nhân.
+1. Catch network exceptions separately: timeouts, DNS, TLS, connection resets.
+2. When a response arrives, classify by HTTP status; inspect `Content-Type` and whether a body can exist.
+3. For `application/problem+json`, parse JSON with size limits and tolerate missing fields.
+4. Use contract `type`/`code` to decide known business branches.
+5. For unknown types, fall back by status/class; **never parse `title`/`detail` with string expressions**.
+6. Honor critical headers such as `WWW-Authenticate`, `Allow`, and `Retry-After`.
+7. Retry only when **safe for the method and business intent**, within retry budget, and consistent with server guidance.
+8. Record `requestId`/trace ID for correlation while avoiding logging tokens or personal data.
 
-### Mã giả Python xử lý response
+### Python Pseudocode for Response Classification
 
 ~~~python
 def classify_response(response):
@@ -688,7 +688,7 @@ def classify_response(response):
     if 200 <= status < 300:
         return {"kind": "success", "status": status}
 
-    # Một ví dụ đơn giản chỉ tập trung vào lỗi có body.
+    # Simple example focusing only on errors with bodies.
     if media_type == "application/problem+json":
         try:
             problem = response.json()
@@ -711,23 +711,23 @@ def classify_response(response):
     }
 ~~~
 
-Đây là **mã giả minh họa**: một SDK thực tế còn cần xử lý `3xx`, `304`, `HEAD`, giới hạn body, lỗi đọc giữa chừng, bảo vệ dữ liệu log và những yêu cầu đặc thù của HTTP client. Hàm được gọi **sau khi đã nhận response**; lỗi không có response được xử lý bên ngoài.
+This is **illustrative pseudocode**: a production SDK must also handle `3xx`, `304`, `HEAD`, body size caps, mid-stream read errors, log sanitization, and HTTP client specifics. This function is called **after receiving a response**; response-less errors are handled externally.
 
-### Không suy đoán retry từ một extension
+### Do Not Infer Retry Safety from a Single Extension
 
-Nếu API trả `"retryable": true` như một extension, điều đó chỉ có thể là một **gợi ý**. Client vẫn phải xét:
+If an API returns `"retryable": true` as an extension, that can only be a **hint**. The client must still check:
 
-- `POST` có idempotency key hoặc phương án đối soát chưa?
-- Retry có thể tạo thêm đơn/nhân đôi thanh toán không?
-- Có `Retry-After` hoặc quota cần tôn trọng không?
-- Còn deadline và retry budget không?
-- Có nhiều tầng cùng retry gây nhân số lần gọi không?
+- Does the `POST` have an idempotency key or reconciliation path?
+- Could retrying create duplicate orders or double charges?
+- Are there `Retry-After` headers or quotas to honor?
+- Are deadline and retry budget still available?
+- Are multiple layers retrying concurrently and multiplying call counts?
 
-Không biến một boolean trong body thành lệnh “gửi lại ngay vô hạn”.
+Never turn a body boolean into an instruction to "immediately retry forever."
 
-## 13. Tài liệu hóa Problem Details trong OpenAPI
+## 13. Documenting Problem Details in OpenAPI
 
-Mô tả lỗi phải công bố **HTTP status, Content-Type, schema và problem types/extension**. Một trích đoạn OpenAPI 3.0.3:
+Error documentation must publish **HTTP statuses, Content-Type, schemas, and problem types/extensions**. An OpenAPI 3.0.3 excerpt:
 
 ~~~yaml
 openapi: 3.0.3
@@ -774,48 +774,48 @@ components:
 paths:
   /v1/orders:
     post:
-      summary: Tạo đơn hàng
+      summary: Create an order
       responses:
         '201':
-          description: Đã tạo đơn
+          description: Order created
           headers:
             Location:
-              description: URI của đơn hàng được tạo
+              description: URI of the created order
               schema:
                 type: string
         '422':
-          description: Dữ liệu đầu vào không hợp lệ
+          description: Invalid input data
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ValidationProblem'
         '409':
-          description: Xung đột nghiệp vụ
+          description: Business conflict
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
 ~~~
 
-Đây là **trích đoạn học tập** chứ không phải một hợp đồng API hoàn chỉnh; chưa có request body, security scheme, toàn bộ status, ví dụ và các ràng buộc nghiệp vụ. Các thành viên chuẩn của Problem Details vốn có tính tùy chọn theo RFC, nhưng **API riêng có thể yêu cầu thêm trường nhất định** trong một problem type cụ thể. Cần công bố yêu cầu đó để SDK kiểm tra thống nhất.
+This is a **teaching excerpt**, not a complete API contract; it omits request bodies, security schemes, full status sets, examples, and business rules. Standard Problem Details members are optional per the RFC, yet **a specific API can require certain fields** for a given problem type. Publish those requirements so SDKs validate consistently.
 
-### Công bố registry problem types
+### Publishing a Problem Types Registry
 
-Một bảng tài liệu đơn giản:
+A simple documentation table:
 
-| Type | HTTP status chính | Extension | Hành động mong đợi |
+| Type | Primary HTTP Status | Extensions | Expected Action |
 | --- | --- | --- | --- |
-| `/problems/validation-error` | `422` | `violations` | Sửa từng trường |
-| `/problems/order-state-conflict` | `409` | Có thể `currentState` khi được phép | Đọc lại trạng thái, đổi hành động |
-| `/problems/rate-limit-exceeded` | `429` | Có thể `requestId` | Tôn trọng `Retry-After` và giới hạn tải |
-| `/problems/upstream-timeout` | `504` | Có thể `requestId` | Đối soát trạng thái khi có ghi |
-| `/problems/authentication-required` | `401` | Không bắt buộc | Xử lý challenge xác thực |
+| `/problems/validation-error` | `422` | `violations` | Fix individual fields |
+| `/problems/order-state-conflict` | `409` | Possibly `currentState` if permitted | Re-read state, change action |
+| `/problems/rate-limit-exceeded` | `429` | Possibly `requestId` | Respect `Retry-After` and throttle load |
+| `/problems/upstream-timeout` | `504` | Possibly `requestId` | Reconcile state if write occurred |
+| `/problems/authentication-required` | `401` | Optional | Handle authentication challenge |
 
-Các type URI thực tế nên có miền và đường dẫn đầy đủ, ví dụ `https://api.example.com/problems/validation-error`. Bảng chỉ dùng dạng rút gọn để dễ đọc.
+Actual type URIs should include the full domain and path, e.g., `https://api.example.com/problems/validation-error`. The table uses shorthand for readability.
 
-## 14. Tương thích với API cũ và những hệ thống trung gian
+## 14. Compatibility with Legacy APIs and Intermediaries
 
-Nhiều API đã có kiểu lỗi truyền thống:
+Many APIs already have legacy error formats:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -827,21 +827,21 @@ Content-Type: application/json
 }
 ~~~
 
-Chuyển sang Problem Details có thể cải thiện sự nhất quán, nhưng **đổi Content-Type và schema là thay đổi hợp đồng có thể phá client cũ**.
+Migrating to Problem Details improves consistency, yet **changing Content-Type and schema is a contract change that can break old clients**.
 
-Một kế hoạch chuyển đổi thực tế:
+A practical migration plan:
 
-1. Kiểm kê những kiểu response lỗi đã được đối tác sử dụng, gồm cả các lỗi do gateway tự tạo.
-2. Xác định ánh xạ từ mã lỗi cũ sang `type` ổn định và các extension cần giữ.
-3. Viết tài liệu/openAPI và contract tests trước khi đổi response công khai.
-4. Nếu cần, hỗ trợ song song theo phiên bản API hoặc chiến lược thương lượng nội dung được công bố.
-5. Giữ logic xử lý fallback của client cho lỗi HTML, text hoặc response thiếu body.
-6. Đo tỉ lệ client cũ, thông báo deprecation và theo dõi lỗi parse sau triển khai.
-7. Đồng bộ cả gateway, WAF, load balancer và backend về status/header/schema khi có thể.
+1. Inventory existing error response formats consumed by partners, including gateway-generated errors.
+2. Map legacy error codes to stable `type`s and extensions that must be preserved.
+3. Author OpenAPI specs and contract tests before changing public responses.
+4. If needed, support parallel formats via API versioning or documented content negotiation.
+5. Keep client fallback logic for HTML, plain text, or empty-body errors.
+6. Measure old client traffic, announce deprecation, and monitor parse errors post-rollout.
+7. Align gateway, WAF, load balancer, and backend statuses/headers/schemas wherever possible.
 
-### Gateway có thể không tuân theo body backend
+### Gateways May Not Follow the Backend Body Format
 
-Một gateway có thể chặn token thiếu và tự trả:
+A gateway might reject a missing token and return:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -851,31 +851,31 @@ Content-Type: text/html
 <html><body>Unauthorized</body></html>
 ~~~
 
-Nếu contract công bố “mọi `401` đều là `application/problem+json`” nhưng gateway thực tế trả HTML, lời hứa đó **không đúng**. Cần sửa cấu hình gateway hoặc công bố ngoại lệ thành thật, kèm fallback trong SDK.
+If the contract promises "every `401` is `application/problem+json`" while the gateway actually emits HTML, that promise is **false**. Either configure the gateway properly or document the exception honestly alongside SDK fallbacks.
 
-Tương tự, gateway có thể trả `429` hay `504` trước khi backend biết request. Đừng suy ra rằng một lỗi không có trong log backend nghĩa là client chưa từng gửi request; phải kiểm tra log của các tầng trung gian.
+Similarly, a gateway can return `429` or `504` before the backend ever sees the request. Do not conclude from an absent backend log that the client never sent the request; check intermediary logs as well.
 
-### Content negotiation
+### Content Negotiation
 
-Client có thể gửi `Accept: application/problem+json` nếu muốn nhận định dạng này, nhưng server vẫn phải tuân theo cơ chế thương lượng nội dung và các kiểu biểu diễn được hỗ trợ. Trong nhiều API, client khai báo `Accept: application/json` cho response thành công và server trả `application/problem+json` khi lỗi theo hợp đồng; cần kiểm chứng khả năng chấp nhận media type với client cụ thể.
+Clients may send `Accept: application/problem+json` when preferring this format, though servers still follow content negotiation and supported representations. In many APIs, clients send `Accept: application/json` for success responses and the server returns `application/problem+json` on errors per contract; verify media-type acceptance with concrete clients.
 
-Không coi việc chỉ thêm một header `Accept` là đủ để backend/gateway tự động hiểu Problem Details. **Định dạng và status được quyết định bởi server theo contract đã công bố.**
+Do not assume simply adding an `Accept` header makes backends/gateways automatically understand Problem Details. **Format and status are determined by the server per the published contract.**
 
-## 15. Bảo mật, quyền truy cập và dữ liệu nhạy cảm trong lỗi
+## 15. Security, Access Control, and Sensitive Data in Errors
 
-Problem Details có tính cấu trúc nên rất tiện để mô tả lỗi, nhưng cũng dễ bị lạm dụng để tiết lộ quá nhiều thông tin.
+Because Problem Details is structured, it is handy for describing errors—and also easy to misuse by exposing too much information.
 
-### Không công bố thông tin nội bộ không cần thiết
+### Do Not Disclose Unnecessary Internal Details
 
-Tránh để `detail` hoặc extension chứa:
+Avoid letting `detail` or extensions contain:
 
-- SQL statement, stack trace, tên máy, port nội bộ và cấu hình hạ tầng.
-- Access token, API key, cookie, header `Authorization` hoặc bí mật khác.
-- Thông tin khách hàng/đơn hàng của tổ chức mà caller không có quyền.
-- Danh sách tài khoản tồn tại nếu luồng đăng ký cần chống user enumeration.
-- Đường dẫn file vật lý hoặc thông tin có thể dùng để thăm dò hệ thống.
+- SQL statements, stack traces, hostnames, internal ports, and infrastructure config.
+- Access tokens, API keys, cookies, `Authorization` headers, or other secrets.
+- Customer/order information belonging to organizations the caller lacks permission to access.
+- Existing account clues if registration/login flows require user enumeration protection.
+- Physical file paths or details useful for system probing.
 
-Một lỗi server có thể trả tối thiểu:
+A server error can return minimally:
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -884,106 +884,106 @@ X-Request-Id: req_91d
 
 {
   "type": "https://api.example.com/problems/internal-error",
-  "title": "Không thể hoàn tất yêu cầu",
+  "title": "Unable to complete request",
   "status": 500,
   "requestId": "req_91d"
 }
 ~~~
 
-Bản ghi chi tiết hơn có thể nằm trong log nội bộ gắn cùng request ID. **Không trả stack trace ngoài public API chỉ để tiện debug.**
+More detailed records belong in internal logs tied to the same request ID. **Never return stack traces on public APIs just for debugging convenience.**
 
-### `404` có thể được dùng để che giấu
+### `404` Can Be Used to Conceal Existence
 
-Một API có thể dùng `404 Not Found` thay vì `403 Forbidden` để không tiết lộ một tài nguyên có tồn tại hay không đối với caller không có quyền. Khi đó, body cũng không được tự tiết lộ: “Đơn ord_517 thuộc tổ chức org_b, bạn không có quyền”.
+An API may return `404 Not Found` instead of `403 Forbidden` to avoid revealing whether a resource exists to unauthorized callers. In that case, the body must not leak it either: "Order ord_517 belongs to org_b, you lack permission."
 
-Bảo mật phải nhất quán giữa **status, type, detail và extension**. Không thể che giấu bằng status `404` nhưng đưa tên khách hàng vào `detail`.
+Security must be consistent across **status, type, detail, and extensions**. You cannot hide existence with `404` while leaking the customer's name inside `detail`.
 
-### Không biến nội dung phản hồi thành HTML không được escape
+### Never Turn Response Content into Unescaped HTML
 
-`title`, `detail` và những trường phản chiếu input có thể chứa ký tự do người dùng cung cấp. Khi hiển thị trên web, client phải escape theo ngữ cảnh đầu ra; không chèn raw HTML từ response vào DOM theo cách nguy hiểm.
+`title`, `detail`, and echoed input fields can contain user-supplied characters. When rendering in web UIs, clients must escape for the output context; never insert raw response HTML unsafely into the DOM.
 
-### `instance` và request ID không phải token truy cập
+### `instance` and Request IDs Are Not Access Tokens
 
-Một URI `instance` hoặc `requestId` hỗ trợ điều tra sự cố, **không tự cấp quyền xem dữ liệu log**. Nếu có endpoint cung cấp thông tin về occurrence, nó cần xác thực/phân quyền và giới hạn thông tin. Nếu không muốn công khai URI như vậy, có thể bỏ `instance` và chỉ đưa một correlation ID an toàn trong extension.
+An `instance` URI or `requestId` aids incident investigation; it **does not grant permission to view log data**. If an endpoint exposes occurrence details, it must enforce authentication/authorization and limit disclosed data. If you prefer not exposing such URIs, omit `instance` and include only a safe correlation ID in an extension.
 
-## 16. Quan sát lỗi và phân loại retry trong vận hành
+## 16. Error Observability and Operational Retry Classification
 
-Một bộ dữ liệu chẩn đoán có thể kết hợp các lớp sau:
+A diagnostic dataset can combine these layers:
 
-| Loại dữ liệu | Ví dụ | Vai trò |
+| Data Type | Example | Role |
 | --- | --- | --- |
-| HTTP status | `504` | Phân loại kết quả giao tiếp |
-| Problem type | `upstream-timeout` | Phân loại vấn đề ổn định |
-| Request ID | `req_8a1` | Tìm log ở gateway/backend |
-| Trace ID | Một định danh truy vết phân tán | Liên kết nhiều span và dependency |
-| Idempotency key | Khóa ý định tạo đơn theo hợp đồng | Đối soát và chống xử lý lặp |
-| Business ID | `ord_517` | Tham chiếu tài nguyên nghiệp vụ |
-| Attempt number | `1`, `2` | Phân biệt retry |
-| Backend commit marker | Dấu vết ghi giao dịch nội bộ | Xác minh kết quả ghi |
+| HTTP status | `504` | Classifies communication outcome |
+| Problem type | `upstream-timeout` | Stable problem classification |
+| Request ID | `req_8a1` | Finds gateway/backend logs |
+| Trace ID | A distributed trace identifier | Links multiple spans and dependencies |
+| Idempotency key | Order creation intent key per contract | Reconciliation and duplicate prevention |
+| Business ID | `ord_517` | References business resource |
+| Attempt number | `1`, `2` | Distinguishes retries |
+| Backend commit marker | Internal transaction write trace | Verifies write outcome |
 
-Các ID này không có cùng ngữ nghĩa. Một retry có thể có **request ID mới** nhưng **cùng idempotency key**. Một trace có thể gồm nhiều lời gọi con; một business ID sống lâu hơn một request.
+These IDs do not share identical semantics. A retry can have a **new request ID** while keeping the **same idempotency key**. A trace can span many subcalls; a business ID outlives a single request.
 
-### Retry theo status và ngữ nghĩa
+### Retries by Status and Semantics
 
-| Kết quả | Retry tự động? | Lý do |
+| Outcome | Auto-Retry? | Reason |
 | --- | --- | --- |
-| `400`, `422` với lỗi trường | Thường không với cùng payload | Phải sửa dữ liệu |
-| `401` | Không retry mù quáng | Thực hiện luồng xác thực phù hợp |
-| `403` | Không retry vô hạn | Thiếu quyền |
-| `404` | Theo ngữ nghĩa tài nguyên | Không mặc định đây là lỗi tạm thời |
-| `409`, `412` | Đọc lại và giải quyết xung đột | Retry y nguyên có thể tiếp tục thất bại |
-| `429` | Có thể sau khi giảm tốc, nếu an toàn | Xét `Retry-After` và hạn mức |
-| `502`, `503`, `504` | Có thể trong giới hạn | Cần xét idempotency, deadline, backoff |
-| Không có response do timeout/reset | Chưa rõ kết quả | Đối soát nếu có hiệu ứng ghi |
+| `400`, `422` with field errors | Usually no with same payload | Must fix data |
+| `401` | Do not retry blindly | Run appropriate authentication flow |
+| `403` | Do not retry indefinitely | Insufficient permission |
+| `404` | Per resource semantics | Do not assume transient error |
+| `409`, `412` | Re-read and resolve conflict | Identical retry likely fails again |
+| `429` | Possible after throttling, if safe | Check `Retry-After` and quotas |
+| `502`, `503`, `504` | Possible within limits | Evaluate idempotency, deadline, backoff |
+| No response due to timeout/reset | Unknown outcome | Reconcile if write side effects possible |
 
-Problem Details có thể cung cấp thông tin chi tiết giúp quyết định hành động, nhưng **không làm một POST ghi trở nên an toàn để retry một cách tự động**.
+Problem Details supplies details to guide decisions, yet **never makes a write POST automatically safe to retry**.
 
-## 17. Những sai lầm thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `200 OK` + `{"success":false}` | Client/gateway coi lỗi là thành công | Trả status lỗi đúng và body phù hợp |
-| Dùng `status` trong body để “ghi đè” HTTP status | Hai lớp phản hồi mâu thuẫn | Giữ HTTP status và `status` nhất quán |
-| Trộn `type` với ID request cụ thể | Mỗi lỗi có type khác nhau | Type ổn định, occurrence dùng `instance` |
-| Parse `detail` để xác định mã lỗi | Phá vỡ khi thay câu chữ/ngôn ngữ | Dùng `type` hoặc `code` ổn định |
-| Mỗi endpoint đặt tên extension khác nhau | SDK phải có nhiều adapter | Thống nhất schema và registry |
-| Trả stack trace trong `detail` | Rò dữ liệu nội bộ | Ghi log an toàn và correlation ID |
-| `401` thiếu `WWW-Authenticate` | Thiếu ngữ nghĩa xác thực HTTP | Thêm challenge phù hợp |
-| `405` thiếu `Allow` | Thiếu metadata bắt buộc | Liệt kê method được hỗ trợ |
-| `429` có `Retry-After` nhưng body bảo retry ngay | Hướng dẫn mâu thuẫn | Một chính sách thống nhất |
-| Tự tạo Problem Details cho `204`/`304` | Vi phạm quy tắc không có body | Không gửi body cho các status đó |
-| Xem `504` là bằng chứng đơn chưa tạo | Tạo trùng khi retry | Idempotency/đối soát |
-| Công bố mọi lỗi đều JSON nhưng gateway trả HTML | SDK parse thất bại | Chuẩn hóa gateway hoặc fallback |
-| Ép tất cả lỗi vào `about:blank` | Client khó phân biệt lỗi nghiệp vụ | Có `type` riêng cho loại cần xử lý |
-| Thay URI `type` tùy tiện | Client cũ không nhận ra lỗi | Quản lý phiên bản và registry |
-| Tái dùng body `Problem Details` để báo job failed qua GET mà không tách ngữ nghĩa | Nhầm lỗi GET với lỗi công việc | Dùng trạng thái job và thuộc tính lỗi riêng |
+| `200 OK` + `{"success":false}` | Clients/gateways treat failures as successes | Return accurate error status and matching body |
+| Using body `status` to "override" HTTP status | Contradictory response layers | Keep HTTP status and `status` consistent |
+| Mixing `type` with request-specific IDs | Every error gets a distinct type | Keep `type` stable; use `instance` for occurrences |
+| Parsing `detail` to determine error codes | Breaks on copy/language changes | Use stable `type` or `code` |
+| Each endpoint names extensions differently | SDK needs custom adapters everywhere | Standardize schema and registry |
+| Returning stack traces in `detail` | Leaks internal data | Log safely and return correlation ID |
+| `401` missing `WWW-Authenticate` | Missing HTTP authentication semantics | Include proper challenge |
+| `405` missing `Allow` | Missing required metadata | List supported methods |
+| `429` has `Retry-After` while body says retry immediately | Contradictory guidance | One unified policy |
+| Sending Problem Details on `204`/`304` | Violates no-body rules | Omit body for those statuses |
+| Treating `504` as proof order was not created | Duplicates on retry | Idempotency/reconciliation |
+| Promising all errors are JSON while gateway returns HTML | SDK fails parsing | Standardize gateway or add fallback |
+| Forcing all errors into `about:blank` | Clients struggle to distinguish business errors | Define specific `type`s where needed |
+| Changing `type` URIs arbitrarily | Old clients fail to recognize errors | Version and maintain a registry |
+| Reusing `Problem Details` body to report job failed via GET without separating semantics | Conflates GET error with job error | Use job status and dedicated failure property |
 
-## 18. Ma trận kiểm thử hợp đồng lỗi từ đầu đến cuối
+## 18. End-to-End Error Contract Test Matrix
 
-Một bài kiểm thử tốt phải xác minh **status line, headers, body và hành vi xử lý lỗi của client**.
+A thorough test suite verifies **status line, headers, body, and client error-handling behavior**.
 
-| Ca kiểm thử | Request | Kết quả cần kiểm tra |
+| Test Case | Request | Expected Check |
 | --- | --- | --- |
-| Dữ liệu sai định dạng | Gửi JSON không hợp lệ | `400`, type syntax/validation theo hợp đồng |
-| Dữ liệu hợp cú pháp nhưng quantity sai | `POST` với quantity `0` | `422` hoặc `400` theo chính sách, extension chỉ đúng trường |
-| Thiếu token | Gọi tài nguyên bảo vệ | `401` và `WWW-Authenticate` |
-| Không có quyền với đơn | Dùng token tenant khác | `403` hoặc `404` theo chính sách, không lộ dữ liệu |
-| Không tìm thấy đơn | `GET` ID không tồn tại | `404`, body lỗi ổn định nếu có |
-| Method bị cấm | `PUT` vào endpoint chỉ hỗ trợ `GET`/`PATCH` | `405` và `Allow` |
-| Xung đột trạng thái | Hủy đơn đã giao | `409` + đúng problem type |
-| Precondition thất bại | `PATCH` với ETag cũ | `412` và lỗi precondition |
-| Vượt rate limit | Gửi vượt quota | `429`, `Retry-After` nếu công bố |
-| Gateway upstream timeout | Cố ý làm upstream chậm | `504` hoặc client timeout, không khẳng định chưa commit |
-| Lỗi body do gateway | Gateway trả HTML thay JSON | SDK fallback, không crash |
-| `204`/`304`/`HEAD` | Request liên quan | Không parse body Problem Details |
-| Localization | Đổi `Accept-Language` | `type` ổn định, `title`/`detail` có thể đổi |
-| Unknown type | Server trả `type` mới | Client fallback an toàn theo status |
-| Unknown extension | Server thêm field mới | Client không lỗi chỉ vì trường chưa biết |
-| Không có `status` member | Body bỏ thành viên tùy chọn | Client vẫn xử lý theo HTTP status |
-| Không có `instance` member | Body bỏ occurrence URI | Client vẫn xử lý hợp lệ |
-| Đối soát sau timeout | Ghi thành công, response mất | Không tạo trùng theo quy tắc idempotency |
+| Malformed data | Send invalid JSON | `400`, syntax/validation type per contract |
+| Valid syntax but bad quantity | `POST` with quantity `0` | `422` or `400` per policy, extension points to right field |
+| Missing token | Call protected resource | `401` and `WWW-Authenticate` |
+| Unauthorized for order | Use another tenant's token | `403` or `404` per policy, no data leaked |
+| Order not found | `GET` nonexistent ID | `404`, stable error body if present |
+| Forbidden method | `PUT` on endpoint supporting only `GET`/`PATCH` | `405` and `Allow` |
+| State conflict | Cancel delivered order | `409` + proper problem type |
+| Precondition failed | `PATCH` with stale ETag | `412` and precondition error |
+| Rate limit exceeded | Send past quota | `429`, `Retry-After` if published |
+| Gateway upstream timeout | Artificially slow upstream | `504` or client timeout, never claim uncommitted |
+| Gateway-generated error body | Gateway returns HTML instead of JSON | SDK falls back safely without crashing |
+| `204`/`304`/`HEAD` | Relevant requests | Do not attempt parsing Problem Details body |
+| Localization | Vary `Accept-Language` | `type` stable, `title`/`detail` may vary |
+| Unknown type | Server returns new `type` | Client falls back safely by status |
+| Unknown extension | Server adds new field | Client does not break on unknown field |
+| Missing `status` member | Body omits optional member | Client still branches on HTTP status |
+| Missing `instance` member | Body omits occurrence URI | Client still handles validly |
+| Post-timeout reconciliation | Write succeeded, response lost | No duplicate created per idempotency rules |
 
-### Mã giả kiểm tra nhất quán
+### Consistency Verification Pseudocode
 
 ~~~python
 def assert_problem_response(response, expected_status):
@@ -996,7 +996,7 @@ def assert_problem_response(response, expected_status):
     problem = response.json()
     assert isinstance(problem, dict)
 
-    # Các thành viên cơ bản là tùy chọn; nếu có phải đúng kiểu/ngữ nghĩa.
+    # Core members are optional; if present, they must have valid type/semantics.
     if "type" in problem:
         assert isinstance(problem["type"], str)
     if "title" in problem:
@@ -1012,102 +1012,102 @@ def assert_problem_response(response, expected_status):
         assert "Allow" in response.headers
 ~~~
 
-Đây là **mã giả theo giao diện HTTP client Python**, không phải validator RFC hoàn chỉnh; API thực có thể bắt buộc `type` hoặc `code` theo contract riêng. Không dùng mã này cho `204`/`304` hoặc các trường hợp không có body.
+This is **pseudocode using a Python HTTP client interface**, not a full RFC validator; real APIs may mandate `type` or `code` per their contract. Do not run this on `204`/`304` or bodyless cases.
 
-### Kiểm thử có đi qua gateway và proxy
+### Testing Through Gateways and Proxies
 
-Chỉ kiểm tra handler trực tiếp sẽ bỏ sót nhiều vấn đề: gateway có thể tự tạo `401`/`429`/`504`, đổi `Content-Type`, bỏ header hoặc trả HTML mặc định. Vì vậy cần kiểm thử qua **public API endpoint**, nhất là với lỗi xác thực, rate limit, timeout và service unavailable.
+Testing handlers directly misses major issues: gateways may emit their own `401`/`429`/`504`, alter `Content-Type`, strip headers, or return default HTML. Therefore, test via the **public API endpoint**, especially for auth errors, rate limits, timeouts, and service unavailability.
 
-## 19. Quy trình thiết kế một Problem Details contract
+## 19. Workflow for Designing a Problem Details Contract
 
 ~~~mermaid
 flowchart TD
-    A["Một tình huống lỗi thực tế"] --> B["Xác định HTTP status phù hợp"]
-    B --> C["Có type đặc thù cần client nhận diện?"]
-    C -->|"Có"| D["Định nghĩa type URI ổn định"]
-    C -->|"Không"| E["Có thể dùng about:blank"]
-    D --> F["Định nghĩa title và detail"]
+    A["A real error scenario"] --> B["Determine appropriate HTTP status"]
+    B --> C["Is there a specific type clients must recognize?"]
+    C -->|"Yes"| D["Define a stable type URI"]
+    C -->|"No"| E["about:blank may suffice"]
+    D --> F["Define title and detail"]
     E --> F
-    F --> G["Cần extension có cấu trúc?"]
-    G --> H["Quy định field, kiểu, bảo mật, version"]
-    H --> I["Kiểm tra header HTTP bắt buộc"]
-    I --> J["Tài liệu OpenAPI + examples + contract tests"]
+    F --> G["Need structured extensions?"]
+    G --> H["Specify fields, types, security, versioning"]
+    H --> I["Check required HTTP headers"]
+    I --> J["OpenAPI docs + examples + contract tests"]
 ~~~
 
-Một quy trình thiết kế thực hành:
+A practical design process:
 
-1. **Bắt đầu từ lỗi nghiệp vụ hoặc lỗi giao tiếp cụ thể**, không bắt đầu từ một mẫu JSON đẹp.
-2. Chọn **HTTP status** phản ánh đúng nguyên nhân và trạng thái request; tách lỗi client, lỗi server và lỗi transport.
-3. Quyết định **có cần problem type riêng không**; nếu không, `about:blank` có thể đủ.
-4. Định nghĩa `type` như định danh ổn định; cung cấp trang tài liệu khi có ích.
-5. Quy định `title` ngắn và `detail` theo từng occurrence, không dùng để máy phân nhánh.
-6. Chỉ thêm extension nếu client thực sự cần dữ liệu có cấu trúc; đặt tên, kiểu và phạm vi rõ.
-7. Đảm bảo `WWW-Authenticate`, `Allow`, `Retry-After` và các header theo HTTP không bị bỏ sót.
-8. Thiết kế **an toàn thông tin**: hạn chế dữ liệu trong `detail`/extension và kiểm tra quyền với `instance`.
-9. Gắn **correlation** và chiến lược quan sát, tránh biến log ID thành quyền truy cập.
-10. Viết **OpenAPI/registry/test** cho HTTP status, header, media type và body.
-11. Kiểm thử client gặp type mới, extension mới, response thiếu body hoặc HTML từ gateway.
-12. Đánh giá khả năng tương thích trước khi đổi type, status hoặc schema đã công bố.
+1. **Start from real business or communication failures**, not from a pretty JSON sample.
+2. Pick the **HTTP status** reflecting root cause and request state; separate client errors, server errors, and transport errors.
+3. Decide **whether a dedicated problem type is needed**; if not, `about:blank` may suffice.
+4. Define `type` as a stable identifier; provide a documentation page when helpful.
+5. Specify short `title` and per-occurrence `detail`, never used for machine branching.
+6. Add extensions only when clients genuinely need structured data; clearly specify names, types, and scope.
+7. Ensure `WWW-Authenticate`, `Allow`, `Retry-After`, and HTTP-mandated headers are never omitted.
+8. Design for **information security**: constrain `detail`/extension data and enforce access control on `instance`.
+9. Add **correlation** and observability strategy without turning log IDs into access credentials.
+10. Write **OpenAPI specs, registry entries, and tests** covering HTTP status, headers, media type, and body.
+11. Test clients encountering new types, new extensions, bodyless responses, or gateway HTML.
+12. Evaluate compatibility before altering any published `type`, status, or schema.
 
-## 20. Tự luyện
+## 20. Self-Practice
 
-**Tình huống 1.** Server trả `HTTP 200 OK`, body có `{"type":".../validation-error","status":422}`. Client nên làm gì và cần sửa gì?
+**Scenario 1.** Server returns `HTTP 200 OK` with body `{"type":".../validation-error","status":422}`. What should the client do and what needs fixing?
 
-**Gợi ý:** Đây là mâu thuẫn. Server cần trả HTTP status phù hợp, ví dụ `422` theo chính sách. Client không nên dùng body để hợp thức hóa `200` thành lỗi HTTP đã không được gửi.
+**Hint:** This is a contradiction. The server must return the proper HTTP status, such as `422` per policy. Clients must not use the body to retroactively treat `200` as an HTTP error that was never sent.
 
-**Tình huống 2.** `type` đang được tạo theo URL `/problems/order-ord_517-at-10-30` cho mỗi request. Vì sao khó tích hợp?
+**Scenario 2.** `type` is generated as `/problems/order-ord_517-at-10-30` per request. Why does this hurt integration?
 
-**Gợi ý:** Type phải nhận diện một **loại vấn đề** ổn định. ID lần xảy ra nên đi trong `instance` hoặc correlation extension; không khiến mỗi request tạo một type mới.
+**Hint:** `type` must identify a **stable problem category**. Occurrence IDs belong in `instance` or correlation extensions; never mint a new `type` per request.
 
-**Tình huống 3.** Một API trả `401` với body Problem Details đầy đủ nhưng thiếu `WWW-Authenticate`. Đã đúng chưa?
+**Scenario 3.** An API returns `401` with a full Problem Details body but omits `WWW-Authenticate`. Is this complete?
 
-**Gợi ý:** Chưa. Problem Details không thay thế challenge xác thực mà HTTP yêu cầu cho `401`.
+**Hint:** Not yet. Problem Details does not replace the authentication challenge HTTP requires for `401`.
 
-**Tình huống 4.** API gửi validation lỗi trong `detail` như chuỗi `"field=name; code=TOO_LONG"`, không có extension. Vấn đề gì?
+**Scenario 4.** An API sends validation errors inside `detail` as `"field=name; code=TOO_LONG"`, with no extensions. What is the problem?
 
-**Gợi ý:** Client phải parse văn bản; thay ngôn ngữ sẽ phá logic. Nên thêm extension có cấu trúc theo một schema công bố.
+**Hint:** Clients are forced to parse text; language changes will break logic. Add structured extensions following a published schema.
 
-**Tình huống 5.** Một GET đọc job trả `200` với `job.status=failed`. Có phải nên trả `500` và Problem Details?
+**Scenario 5.** A GET reading a job returns `200` with `job.status=failed`. Should it instead return `500` with Problem Details?
 
-**Gợi ý:** Không nếu lần đọc tài nguyên job thành công. Trạng thái thất bại của công việc là dữ liệu của job, khác với lỗi của GET hiện tại.
+**Hint:** No, if reading the job resource itself succeeded. The job's failed execution state is job data, distinct from an error of the GET request itself.
 
-**Tình huống 6.** Gateway trả `504` cho POST tạo thanh toán; body nói `"paymentNotCreated":true` nhưng gateway không có thông tin commit. Có thể tin không?
+**Scenario 6.** Gateway returns `504` for a payment creation POST; the body claims `"paymentNotCreated":true` even though the gateway has no commit info. Can this be trusted?
 
-**Gợi ý:** Không. `504` không chứng minh giao dịch chưa xảy ra. Cần cơ chế đối soát hoặc retry cùng idempotency key theo hợp đồng.
+**Hint:** No. `504` does not prove the transaction did not happen. Reconciliation or idempotency-key retries per contract are required.
 
-**Tình huống 7.** Server thêm extension `remediationUrl` vào problem type cũ; client cũ báo lỗi parse vì không biết field đó. Bên nào cần cải thiện?
+**Scenario 7.** Server adds a `remediationUrl` extension to an existing problem type; an older client fails parsing because it rejects unknown fields. Which side needs improvement?
 
-**Gợi ý:** Client nên chịu được extension chưa biết. Đồng thời server phải duy trì tương thích, không làm thay đổi ý nghĩa của các field cũ.
+**Hint:** Clients should tolerate unknown extensions. Meanwhile, servers must preserve compatibility and never alter the meaning of existing fields.
 
-**Tình huống 8.** Một error `404` dùng `about:blank`, không có `detail` và `instance`. Nó có còn hợp lệ về khái niệm Problem Details không?
+**Scenario 8.** A `404` error uses `about:blank`, omitting `detail` and `instance`. Is it still valid conceptually as Problem Details?
 
-**Gợi ý:** Có thể có. Những thành viên cơ bản là tùy chọn, và `about:blank` diễn đạt vấn đề chung theo status HTTP. API cụ thể có thể có yêu cầu chặt hơn trong contract của chính mình.
+**Hint:** Potentially yes. Core members are optional, and `about:blank` expresses a generic issue matching the HTTP status. A specific API may impose stricter requirements in its own contract.
 
-## 21. Checklist trước khi công bố
+## 21. Pre-Release Checklist
 
-- [ ] Mỗi lỗi có **HTTP status** đúng ngữ nghĩa, không ẩn lỗi trong `200`.
-- [ ] Khi dùng Problem Details JSON, `Content-Type` là `application/problem+json`.
-- [ ] `type` xác định **loại lỗi ổn định**; `instance` nếu có xác định lần xảy ra lỗi.
-- [ ] Không nhầm `type` với request ID, business ID hoặc thông điệp hiển thị.
-- [ ] `title` ngắn, `detail` dành cho người đọc; client không parse text để phân nhánh.
-- [ ] `status` nếu có khớp status HTTP do server tạo; không dùng để sửa một status line sai.
-- [ ] `about:blank` chỉ dùng khi không cần type riêng theo hợp đồng.
-- [ ] Extension `code`, `violations`, `requestId`... có ý nghĩa và schema rõ, không mâu thuẫn với type.
-- [ ] Client chịu được thành viên tùy chọn vắng mặt và extension chưa biết.
-- [ ] `401` có `WWW-Authenticate`; `405` có `Allow`.
-- [ ] `429`/`503` và `Retry-After` được xử lý đúng nếu header được sử dụng.
-- [ ] `204`, `304`, `HEAD` và lỗi không có HTTP response không bị ép parse JSON.
-- [ ] Phân biệt lỗi khi đọc tài nguyên job với trạng thái công việc đã thất bại.
-- [ ] Không trả stack trace, SQL, token hoặc dữ liệu tenant khác trong problem object.
-- [ ] Có cách tra log bằng correlation ID mà không biến ID thành bí mật truy cập.
-- [ ] Thao tác ghi sau `504`/timeout có quy trình đối soát và chống trùng.
-- [ ] Type registry, OpenAPI, ví dụ response và contract tests được cập nhật đồng bộ.
-- [ ] Kiểm thử cả gateway, WAF, proxy, rate limiter và backend trên đường vào công khai.
-- [ ] Có kế hoạch tương thích khi chuyển từ JSON lỗi cũ sang Problem Details.
-- [ ] Không tự động retry chỉ dựa vào một trường `retryable` mà bỏ qua method, deadline và idempotency.
+- [ ] Every error has a semantically accurate **HTTP status**, never hidden inside `200`.
+- [ ] When using JSON Problem Details, `Content-Type` is `application/problem+json`.
+- [ ] `type` identifies a **stable error category**; `instance`, if present, identifies the error occurrence.
+- [ ] `type` is never confused with request ID, business ID, or display message.
+- [ ] `title` is short and `detail` is for human readers; clients never parse text to branch.
+- [ ] `status`, if present, matches the server-emitted HTTP status; never used to patch a wrong status line.
+- [ ] `about:blank` is used only when no custom type is needed per contract.
+- [ ] Extensions (`code`, `violations`, `requestId`, etc.) have clear semantics and schemas without contradicting `type`.
+- [ ] Clients tolerate absent optional members and unrecognized extensions.
+- [ ] `401` includes `WWW-Authenticate`; `405` includes `Allow`.
+- [ ] `429`/`503` and `Retry-After` are handled properly when headers are used.
+- [ ] `204`, `304`, `HEAD`, and response-less errors are never forced through JSON parsing.
+- [ ] Errors reading a job resource are kept distinct from a job's failed execution status.
+- [ ] Stack traces, SQL, tokens, or other tenants' data never appear in problem objects.
+- [ ] Logs can be traced via correlation IDs without turning IDs into access credentials.
+- [ ] Write operations after `504`/timeouts have reconciliation and duplicate-prevention flows.
+- [ ] Type registry, OpenAPI, response examples, and contract tests stay in sync.
+- [ ] Gateways, WAFs, proxies, rate limiters, and backends are all tested along the public path.
+- [ ] A compatibility plan exists when migrating from legacy error JSON to Problem Details.
+- [ ] Automated retries never rely solely on a `retryable` flag while ignoring method, deadline, and idempotency.
 
-## Ghi nhớ
+## Takeaways
 
-**Problem Details là một khuôn biểu diễn lỗi HTTP, không phải phương thức thay thế HTTP status.** Với JSON, nó thường được truyền bằng `application/problem+json`. `type` nhận diện loại vấn đề; `title` tóm tắt dễ đọc; `status` tham chiếu status HTTP; `detail` mô tả lần lỗi cụ thể; `instance` nhận diện lần xảy ra. Các trường mở rộng như `code`, `violations` và `requestId` chỉ có ý nghĩa khi API công bố rõ hợp đồng của chúng.
+**Problem Details is an HTTP error representation pattern, not a replacement for HTTP statuses.** With JSON, it is typically delivered as `application/problem+json`. `type` identifies the problem category; `title` summarizes it for humans; `status` echoes the HTTP status; `detail` describes the specific occurrence; `instance` identifies the occurrence. Extension fields like `code`, `violations`, and `requestId` are meaningful only when the API explicitly publishes their contract.
 
-Một API tích hợp đáng tin cậy cần giữ **status–headers–body nhất quán**, bảo vệ dữ liệu nhạy cảm, không nhầm lỗi HTTP với trạng thái nghiệp vụ của job, và không giả định mọi lỗi đều có body JSON. Khi type ổn định, client có fallback an toàn, gateway được kiểm thử và đường đối soát sau timeout được thiết kế, thông tin lỗi trở thành một phần hữu ích của hợp đồng giao tiếp giữa các hệ thống.
+A reliable integration API keeps **status–headers–body consistent**, protects sensitive data, never confuses HTTP errors with business job states, and never assumes every error carries a JSON body. With stable types, safe client fallbacks, tested gateways, and post-timeout reconciliation, error responses become a genuinely useful part of the inter-system communication contract.

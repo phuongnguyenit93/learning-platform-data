@@ -1,21 +1,21 @@
-# Dirty checking phát hiện thay đổi thuộc tính như thế nào
+# How Dirty Checking Detects Attribute Changes
 
-Trong ứng dụng Java dùng JPA/Hibernate, ta thường cập nhật dữ liệu mà **không gọi câu lệnh `UPDATE`** hoặc phương thức `save()` cho từng thuộc tính:
+In Java applications using JPA/Hibernate, we often update data **without calling an `UPDATE` statement** or a `save()` method for each attribute:
 
 ~~~java
 Product product = em.find(Product.class, 10L);
 product.changePrice(new BigDecimal("450000.00"));
 ~~~
 
-Nếu `product` là **managed entity**, được sửa trong một persistence context đang hoạt động và thay đổi cần đồng bộ, Hibernate có thể tự phát hiện `price` khác giá trị đã nạp rồi phát SQL `UPDATE` khi **flush**. Cơ chế đó gọi là **dirty checking** — theo dõi và xác định những trạng thái persistent đã thay đổi.
+If `product` is a **managed entity**, modified inside an active persistence context, and the change needs to be synchronized, Hibernate can automatically detect that `price` differs from the loaded value and issue a SQL `UPDATE` when **flushing**. That mechanism is called **dirty checking** — tracking and identifying persistent state that has changed.
 
-Điều dễ nhầm là dirty checking **không đồng nghĩa Hibernate luôn quan sát từng lệnh setter rồi lập tức chạy SQL**. Cơ chế truyền thống chủ yếu dựa trên so sánh **trạng thái đã nạp (snapshot)** với **trạng thái hiện tại** tại các thời điểm đồng bộ. Trong một số cấu hình, Hibernate còn hỗ trợ **bytecode enhancement** để theo dõi thay đổi trực tiếp trên entity. Dù bằng cách nào, dirty checking, flush và commit vẫn là ba khái niệm khác nhau.
+A common misconception is that dirty checking **means Hibernate always watches every setter call and immediately executes SQL**. The traditional mechanism relies primarily on comparing the **loaded state (snapshot)** with the **current state** at synchronization points. In some configurations, Hibernate also supports **bytecode enhancement** to track changes directly on the entity. Either way, dirty checking, flush, and commit remain three distinct concepts.
 
-Bài học thuộc chương **Dirty Checking và Flush** của module *Data Persistence Relational Access ORM Hibernate*. Ví dụ dùng Jakarta Persistence (`jakarta.persistence.*`), Hibernate ORM, Java hiện đại và SQL minh họa theo PostgreSQL. Hành vi SQL cụ thể có thể khác tùy phiên bản Hibernate, mapping, flush mode, cache và cấu hình database.
+This lesson belongs to the **Dirty Checking and Flush** chapter of the *Data Persistence Relational Access ORM Hibernate* module. Examples use Jakarta Persistence (`jakarta.persistence.*`), Hibernate ORM, modern Java, and SQL illustrated for PostgreSQL. Exact SQL behavior may vary depending on Hibernate version, mapping, flush mode, cache, and database configuration.
 
-## 1. Kết quả quan sát được: sửa object, Hibernate ghi SQL
+## 1. Observable result: modify the object, Hibernate writes SQL
 
-Giả sử bảng dữ liệu:
+Suppose we have the table:
 
 ~~~sql
 CREATE TABLE products (
@@ -28,13 +28,13 @@ CREATE TABLE products (
 );
 ~~~
 
-Một hàng đang có:
+An existing row is:
 
 | id | sku | name | price | stock_quantity | version |
 | ---: | --- | --- | ---: | ---: | ---: |
 | 10 | SP-010 | Bàn phím | 400000.00 | 25 | 3 |
 
-Ứng dụng tải entity rồi đổi giá:
+The application loads the entity and changes its price:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -57,7 +57,7 @@ try {
 }
 ~~~
 
-Ta **không gọi `em.persist(product)` lần nữa**; `product` được `find` trả về đã là managed. Khi flush xảy ra, Hibernate nhận biết giá đã thay đổi và có thể gửi SQL tương đương:
+We **do not call `em.persist(product)` again**; the `product` returned by `find` is already managed. When flush occurs, Hibernate recognizes that the price has changed and may send equivalent SQL:
 
 ~~~sql
 UPDATE products
@@ -65,11 +65,11 @@ SET price = 450000.00, version = 4
 WHERE id = 10 AND version = 3;
 ~~~
 
-Đây là câu SQL **minh họa**. Mặc định, tùy mapping và cấu hình, Hibernate có thể đưa thêm các cột updatable không đổi vào `SET`; với `@DynamicUpdate`, nó thường giới hạn các cột được gán theo trạng thái thực sự dirty. Điểm chắc chắn về mặt ý nghĩa là **hàng có ID 10 được đồng bộ từ thay đổi của managed entity**, chứ không phải ứng dụng phải viết SQL thủ công.
+This is an **illustrative** SQL statement. By default, depending on mapping and configuration, Hibernate may include other unchanged updatable columns in `SET`; with `@DynamicUpdate`, it typically restricts the assigned columns to the state that is actually dirty. What is certain semantically is that **row ID 10 is synchronized from the managed entity's changes**, rather than the application having to write SQL manually.
 
-**`@Version`** trong ví dụ giúp phát hiện cập nhật đồng thời; việc số phiên bản tăng từ 3 lên 4 là một chủ đề liên quan nhưng khác với chính bước phát hiện `price` bị thay đổi.
+**`@Version`** in the example helps detect concurrent updates; incrementing the version number from 3 to 4 is a related topic, distinct from the step of detecting that `price` was modified.
 
-## 2. Entity minh họa và phạm vi thuộc tính được theo dõi
+## 2. Illustrative entity and scope of tracked attributes
 
 **`Product.java`:**
 
@@ -178,25 +178,25 @@ public class Product {
 }
 ~~~
 
-Ở đây, các field `sku`, `name`, `price` và `stockQuantity` là **persistent attributes** vì entity sử dụng field access: `@Id` được đặt trên field. `version` được Hibernate quản lý theo annotation `@Version`.
+Here, the fields `sku`, `name`, `price`, and `stockQuantity` are **persistent attributes** because the entity uses field access: `@Id` is placed on the field. `version` is managed by Hibernate according to the `@Version` annotation.
 
-Lớp không cung cấp public `setId(...)`, vì định danh phải ổn định sau khi entity được quản lý. Hibernate có thể gán ID khi persist nhờ field access, không cần để ứng dụng tự sửa ID.
+The class does not provide a public `setId(...)`, because the identifier must remain stable once the entity is managed. Hibernate can assign the ID on persist thanks to field access, without needing to let the application modify the ID itself.
 
-Không nên xem mọi field Java là thuộc tính persistent. Những field `static`, `transient` hoặc được đánh dấu `@Transient` không phải trạng thái database được Hibernate dirty-check theo mapping entity thông thường.
+Do not treat every Java field as a persistent attribute. Fields that are `static`, `transient`, or marked `@Transient` are not database state dirty-checked by Hibernate under normal entity mapping.
 
-## 3. Quy trình dirty checking bằng snapshot
+## 3. The snapshot-based dirty checking workflow
 
-Cơ chế truyền thống của Hibernate có thể hiểu qua bốn bước.
+Hibernate's traditional mechanism can be understood in four steps.
 
-### Bước 1 — Nạp và quản lý entity
+### Step 1 — Load and manage the entity
 
 ~~~java
 Product product = em.find(Product.class, 10L);
 ~~~
 
-Hibernate nạp dữ liệu và đưa `product` vào persistence context. Đồng thời nó lưu một biểu diễn của **trạng thái persistent đã được nạp**, thường gọi là *loaded state* hoặc **snapshot**.
+Hibernate loads the data and places `product` into the persistence context. At the same time, it stores a representation of the **loaded persistent state**, often called the *loaded state* or **snapshot**.
 
-Ta có thể tưởng tượng:
+We can picture it as:
 
 ~~~text
 Managed entity: Product(id=10)
@@ -205,22 +205,22 @@ Managed entity: Product(id=10)
   price          = 400000.00
   stockQuantity  = 25
 
-Loaded snapshot (khái niệm):
+Loaded snapshot (conceptual):
   sku            = "SP-010"
   name           = "Bàn phím"
   price          = 400000.00
   stockQuantity  = 25
 ~~~
 
-Snapshot ở đây là **mô hình giải thích**, không nhất thiết là một object `Product` thứ hai. Hibernate quản lý cấu trúc trạng thái và thông tin mapping nội bộ; cách tổ chức cụ thể phụ thuộc phiên bản/provider.
+The snapshot here is an **explanatory model**, not necessarily a second `Product` object. Hibernate manages state structures and internal mapping information; the exact organization depends on the version/provider.
 
-### Bước 2 — Ứng dụng sửa thuộc tính
+### Step 2 — The application modifies an attribute
 
 ~~~java
 product.changePrice(new BigDecimal("450000.00"));
 ~~~
 
-Bây giờ:
+Now:
 
 ~~~text
 Current state                  Loaded snapshot
@@ -229,107 +229,107 @@ name  = "Bàn phím"             name  = "Bàn phím"
 stock = 25                     stock = 25
 ~~~
 
-### Bước 3 — Hibernate xác định trạng thái khác nhau
+### Step 3 — Hibernate identifies differing state
 
-Khi đến một lần flush, Hibernate có thể so sánh từng persistent attribute đang được theo dõi với snapshot theo quy tắc của **Hibernate type mapping**, không đơn giản là so sánh chuỗi SQL.
+When a flush occurs, Hibernate can compare each tracked persistent attribute against the snapshot according to **Hibernate type mapping** rules, not simply by comparing SQL strings.
 
 ~~~text
-sku:           bằng nhau      → không dirty
-name:          bằng nhau      → không dirty
-price:         khác nhau      → dirty
-stockQuantity: bằng nhau      → không dirty
+sku:           equal      → not dirty
+name:          equal      → not dirty
+price:         different  → dirty
+stockQuantity: equal      → not dirty
 ~~~
 
-Kết quả là entity có ít nhất một thuộc tính dirty, và Hibernate có thể chuẩn bị entity update action.
+As a result, the entity has at least one dirty attribute, and Hibernate can prepare an entity update action.
 
-### Bước 4 — Đồng bộ với database
+### Step 4 — Synchronize with the database
 
-Khi flush, Hibernate tạo SQL phù hợp, bind các giá trị và thực thi lệnh cần thiết. Với `@Version`, thao tác cập nhật thường có điều kiện trên version để phát hiện xung đột.
+During flush, Hibernate generates the appropriate SQL, binds the values, and executes the necessary statements. With `@Version`, the update operation typically includes a condition on the version to detect conflicts.
 
 ~~~mermaid
 flowchart TD
     A["find Product(id=10)"] --> B["Managed entity + loaded snapshot"]
-    B --> C["Ứng dụng thay đổi price"]
-    C --> D["Flush được yêu cầu hoặc tự xảy ra"]
-    D --> E{"Trạng thái persistent có khác snapshot?"}
-    E -- "Không" --> F["Không cần entity UPDATE cho thay đổi đó"]
-    E -- "Có" --> G["Xác định thuộc tính dirty"]
-    G --> H["Tạo và thực thi SQL UPDATE"]
-    H --> I["Cập nhật thông tin trạng thái theo cơ chế flush"]
-    I --> J["Commit hoặc rollback transaction"]
+    B --> C["Application changes price"]
+    C --> D["Flush requested or triggered automatically"]
+    D --> E{"Does persistent state differ from snapshot?"}
+    E -- "No" --> F["No entity UPDATE needed for that change"]
+    E -- "Yes" --> G["Identify dirty attributes"]
+    G --> H["Generate and execute SQL UPDATE"]
+    H --> I["Update state tracking per flush mechanism"]
+    I --> J["Commit or rollback transaction"]
 ~~~
 
-**Không phải mỗi setter gọi là một câu `UPDATE`.** Nhiều lần sửa một entity trước flush có thể được gom thành một trạng thái cuối cùng được đồng bộ, thay vì một SQL cho mỗi thay đổi trung gian.
+**Not every setter call produces an `UPDATE` statement.** Multiple modifications to an entity before flush can be consolidated into a single final state that is synchronized, rather than one SQL statement per intermediate change.
 
-## 4. Hibernate có so sánh trực tiếp với dữ liệu hiện có trong DB không?
+## 4. Does Hibernate compare directly against current DB data?
 
-Thông thường là **không**. Khi thực hiện dirty checking trên managed entity, Hibernate không cần chạy thêm một `SELECT` mỗi lần flush chỉ để so sánh “giá trị mới” với “giá trị trong bảng”:
+Usually **no**. When performing dirty checking on a managed entity, Hibernate does not need to run an extra `SELECT` on every flush just to compare the "new value" against the "value in the table":
 
 ~~~text
-Không phải:
-  Lúc flush → SELECT giá trị cũ từ DB → so với object → UPDATE
+Not this:
+  At flush → SELECT old value from DB → compare with object → UPDATE
 
-Thường là:
-  Lúc load → giữ snapshot trong persistence context
-  Lúc flush → so current state với loaded snapshot → UPDATE khi cần
+Usually this:
+  At load  → keep snapshot in persistence context
+  At flush → compare current state with loaded snapshot → UPDATE when needed
 ~~~
 
-Điều này giải thích vì sao dirty checking gắn chặt với **persistence context**. Hibernate cần một **mốc trạng thái được quản lý** để xác định các khác biệt.
+This explains why dirty checking is tightly bound to the **persistence context**. Hibernate needs a **managed state baseline** to identify differences.
 
-Cũng vì không phải mỗi flush đều đọc lại hàng DB, dữ liệu có thể bị sửa đồng thời bởi transaction khác. `@Version` hoặc chiến lược locking giúp phát hiện/giải quyết những trường hợp đó; snapshot đơn thuần không thay thế concurrency control.
+Also because not every flush re-reads the DB row, data may be modified concurrently by another transaction. `@Version` or locking strategies help detect/resolve such cases; a snapshot alone does not replace concurrency control.
 
-Một số cơ chế riêng như `@SelectBeforeUpdate` có thể yêu cầu đọc dữ liệu trong tình huống cập nhật detached/reattach nhất định. Đó không phải quy trình mặc định phải áp dụng cho mọi managed entity.
+Certain dedicated mechanisms such as `@SelectBeforeUpdate` may require reading data in specific detached/reattach update scenarios. That is not the default workflow applied to every managed entity.
 
-## 5. Dirty checking xảy ra lúc nào?
+## 5. When does dirty checking occur?
 
-Điểm cần nhớ: **thay đổi giá trị trong object không đồng nghĩa SQL lập tức được gửi**.
+The key point to remember: **changing a value in an object does not mean SQL is sent immediately**.
 
 ~~~java
 Product product = em.find(Product.class, 10L);
 
 product.changePrice(new BigDecimal("450000.00"));
-// Ở đây chưa nhất thiết phát SQL UPDATE.
+// SQL UPDATE is not necessarily issued here yet.
 
 em.flush();
-// Đây là yêu cầu đồng bộ những thay đổi đang chờ.
+// This is a request to synchronize pending changes.
 ~~~
 
-Hibernate thường kiểm tra trạng thái khi flush được kích hoạt. Flush có thể xảy ra:
+Hibernate typically inspects state when a flush is triggered. A flush can occur:
 
-- Khi ứng dụng gọi `em.flush()` hoặc `session.flush()`.
-- Trước khi transaction commit, theo flush mode và cơ chế transaction đang dùng.
-- Trước một số truy vấn khi provider cần bảo đảm kết quả phù hợp thay đổi đang chờ.
-- Ở các thời điểm khác do Hibernate API hoặc thao tác persistence yêu cầu.
+- When the application calls `em.flush()` or `session.flush()`.
+- Before a transaction commits, depending on the flush mode and transaction mechanism in use.
+- Before certain queries when the provider must ensure results reflect pending changes.
+- At other points required by Hibernate APIs or persistence operations.
 
-**Flush không đồng nghĩa commit.** Flush gửi các thay đổi SQL trong transaction hiện tại; chúng vẫn có thể rollback.
+**Flush does not mean commit.** Flush sends SQL changes within the current transaction; they can still be rolled back.
 
 ~~~text
 BEGIN TRANSACTION
   find Product 10
   changePrice(450000)
-  flush            → có thể phát UPDATE
-  ...logic khác...
-  ROLLBACK         → thay đổi DB bị hủy
+  flush            → may issue UPDATE
+  ...other logic...
+  ROLLBACK         → DB changes are discarded
 ~~~
 
-Object Java có thể vẫn giữ giá trị mới sau rollback; rollback database không tự “đảo ngược” mọi field Java. Khi transaction thất bại, cần kết thúc context lỗi và nạp lại dữ liệu nếu cần tiếp tục.
+The Java object may still hold the new value after rollback; rolling back the database does not automatically "revert" every Java field. When a transaction fails, you should end the failed context and reload data if you need to continue.
 
-### Một lần thay đổi, nhiều lần flush
+### One change, multiple flushes
 
-Nếu flush đầu tiên đã đồng bộ `price=450000`, sau đó flush lại khi entity không đổi thêm, Hibernate thường không cần phát lại cùng entity update chỉ vì một flush thứ hai xảy ra. Cơ chế quản lý trạng thái đã được đồng bộ theo context.
+If the first flush already synchronized `price=450000`, and a subsequent flush occurs when the entity has not changed further, Hibernate usually does not need to re-issue the same entity update just because a second flush happened. State management has already been synchronized with the context.
 
-Ngược lại, nếu sửa giá lần nữa sau flush:
+Conversely, if the price is changed again after flush:
 
 ~~~java
 product.changePrice(new BigDecimal("480000.00"));
 em.flush();
 ~~~
 
-thì Hibernate có thể thấy một trạng thái dirty mới và gửi SQL cập nhật tiếp theo.
+then Hibernate can see a new dirty state and send a subsequent update SQL statement.
 
-## 6. Setter không nhất thiết là thứ Hibernate “lắng nghe”
+## 6. Setters are not necessarily what Hibernate "listens" to
 
-Với cơ chế snapshot comparison truyền thống, Hibernate không yêu cầu ứng dụng luôn sửa field qua setter tên `setX(...)`.
+With traditional snapshot comparison, Hibernate does not require the application to always modify fields via a setter named `setX(...)`.
 
 ~~~java
 public void increaseStock(int amount) {
@@ -337,9 +337,9 @@ public void increaseStock(int amount) {
 }
 ~~~
 
-Nếu entity được quản lý và thay đổi field persistent, Hibernate có thể phát hiện tại flush. Vì vậy phương thức nghiệp vụ như `increaseStock`, `rename`, `changePrice` vẫn hoạt động dù không có public setter thông thường.
+If the entity is managed and modifies a persistent field, Hibernate can detect it at flush. Therefore domain methods such as `increaseStock`, `rename`, and `changePrice` still work even without conventional public setters.
 
-Ngược lại, gọi setter nhưng giá trị cuối cùng **bằng trạng thái đã tải** có thể không dẫn tới SQL update:
+Conversely, calling a setter where the final value **equals the loaded state** may not lead to a SQL update:
 
 ~~~java
 Product product = em.find(Product.class, 10L);
@@ -347,15 +347,15 @@ Product product = em.find(Product.class, 10L);
 product.changePrice(new BigDecimal("450000.00"));
 product.changePrice(new BigDecimal("400000.00"));
 
-// Nếu trạng thái so sánh cuối cùng bằng snapshot,
-// Hibernate theo cơ chế snapshot có thể không coi price là dirty.
+// If the final compared state equals the snapshot,
+// Hibernate under the snapshot mechanism may not treat price as dirty.
 ~~~
 
-**Ngoại lệ về theo dõi bytecode-enhanced:** Với enhanced dirty tracking, Hibernate có thể ghi nhận dấu hiệu gán field và quyết định dirty theo cơ chế được cấu hình; một lần gán rồi gán lại giá trị cũ không nên được suy luận luôn cho kết quả SQL giống snapshot comparison ở mọi phiên bản/cấu hình. Về mặt nghiệp vụ, chỉ nên dựa vào trạng thái persistent cuối cùng và hợp đồng ORM, không dựa vào số lần getter/setter được gọi.
+**Exception for bytecode-enhanced tracking:** With enhanced dirty tracking, Hibernate may record field-assignment markers and determine dirtiness according to the configured mechanism; assigning a value and then assigning the old value back should not be assumed to always produce the exact same SQL as snapshot comparison across all versions/configurations. From a business-logic standpoint, rely only on the final persistent state and the ORM contract, not on how many times getters/setters are called.
 
-### Field access và property access
+### Field access vs. property access
 
-JPA xác định access strategy theo nơi đặt annotation định danh hoặc `@Access` tường minh.
+JPA determines the access strategy by where the identifier annotation is placed or via explicit `@Access`.
 
 **Field access:**
 
@@ -378,22 +378,22 @@ public BigDecimal getPrice() {
 }
 ~~~
 
-Trong property access, provider tương tác qua accessor theo mapping. Trong field access, Hibernate có thể đọc/ghi trực tiếp field. Cả hai đều cho phép dirty checking đối với **persistent attributes**, nhưng access strategy ảnh hưởng nơi metadata được đọc và cách ứng dụng nên đặt annotation.
+In property access, the provider interacts through accessors according to the mapping. In field access, Hibernate can read/write fields directly. Both enable dirty checking for **persistent attributes**, though the access strategy affects where metadata is read from and how the application should place annotations.
 
-Tránh đặt một phần annotation trên field, phần khác trên getter tùy tiện mà không khai báo `@Access` rõ ràng; điều đó có thể gây metadata không mong muốn.
+Avoid arbitrarily placing some annotations on fields and others on getters without declaring `@Access` explicitly; that can lead to unintended metadata behavior.
 
-## 7. Phạm vi dirty checking: entity phải đang managed
+## 7. Scope of dirty checking: the entity must be managed
 
-Một object Java **không tự được Hibernate theo dõi** chỉ vì lớp có annotation `@Entity`.
+A Java object **is not automatically tracked by Hibernate** just because its class is annotated with `@Entity`.
 
-| Trạng thái vòng đời | Được dirty-check và đồng bộ tự động? | Ghi chú |
+| Lifecycle state | Automatically dirty-checked and synchronized? | Notes |
 | --- | --- | --- |
-| New/transient | Chưa, nếu chưa được persist | Chỉ là object Java |
-| Managed | Có, theo mapping và khả năng ghi | Context biết identity và trạng thái |
-| Detached | Không được context cũ theo dõi | Thay đổi không tự lưu |
-| Removed | Đang được đánh dấu xóa | Đường xử lý tập trung vào `DELETE` và vòng đời xóa |
+| New/transient | Not yet, if not persisted | Just a plain Java object |
+| Managed | Yes, per mapping and writability | Context knows identity and state |
+| Detached | Not tracked by the old context | Changes are not saved automatically |
+| Removed | Marked for deletion | Handling focuses on `DELETE` and removal lifecycle |
 
-Ví dụ object mới chưa được lưu:
+Example of a new object not yet saved:
 
 ~~~java
 Product product = new Product(
@@ -404,18 +404,18 @@ Product product = new Product(
 );
 
 product.changePrice(new BigDecimal("195000.00"));
-// Không tự có INSERT/UPDATE: object vẫn new.
+// No automatic INSERT/UPDATE: object is still new.
 ~~~
 
-Sau khi gọi:
+After calling:
 
 ~~~java
 em.persist(product);
 ~~~
 
-entity trở thành managed; khi flush Hibernate sẽ cần **INSERT** cho entity mới. Đối với entity new, thay đổi field trước insert không nhất thiết là một entity `UPDATE` riêng. Hibernate lấy trạng thái cần ghi từ entity tại thời điểm thích hợp.
+the entity becomes managed; on flush Hibernate will need an **INSERT** for the new entity. For a new entity, modifying fields before insert is not necessarily a separate entity `UPDATE`. Hibernate takes the state to write from the entity at the appropriate time.
 
-### Entity detached không tự đồng bộ
+### Detached entities do not synchronize automatically
 
 ~~~java
 Product product;
@@ -428,16 +428,16 @@ try {
 }
 
 product.changePrice(new BigDecimal("500000.00"));
-// Hibernate không còn theo dõi object detached này.
+// Hibernate is no longer tracking this detached object.
 ~~~
 
-Chỉ thay đổi field của object detached **không tự gửi UPDATE**, vì không có persistence context phù hợp đang theo dõi object đó.
+Merely changing a field of a detached object **does not send an UPDATE automatically**, because there is no active persistence context tracking that object.
 
-Có thể nạp lại entity managed và áp dụng thay đổi, hoặc dùng `merge` theo yêu cầu nghiệp vụ và chiến lược concurrency. Không nên lẫn `persist`, `merge` và dirty checking của một entity managed.
+You can reload a managed entity and apply changes, or use `merge` according to business requirements and concurrency strategy. Do not confuse `persist`, `merge`, and dirty checking of an already managed entity.
 
-## 8. `merge` khác với dirty checking trực tiếp
+## 8. `merge` differs from direct dirty checking
 
-JPA `merge` nhận trạng thái của một entity detached và sao chép/hợp nhất vào **một managed instance** tương ứng, rồi trả về managed instance đó:
+JPA `merge` takes the state of a detached entity and copies/merges it into a corresponding **managed instance**, then returns that managed instance:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -448,7 +448,7 @@ try {
 
     Product managed = em.merge(detachedProduct);
 
-    // managed là instance thuộc context hiện tại.
+    // managed is the instance belonging to the current context.
     managed.changePrice(new BigDecimal("500000.00"));
 
     tx.commit();
@@ -462,25 +462,25 @@ try {
 }
 ~~~
 
-Đoạn này giả định `detachedProduct` tồn tại, có định danh hợp lệ và các field phù hợp quy tắc nghiệp vụ.
+This snippet assumes `detachedProduct` exists, has a valid identifier, and has fields conforming to business rules.
 
-Sau `merge`:
+After `merge`:
 
 ~~~java
 Product managed = em.merge(detachedProduct);
 
 System.out.println(
     managed == detachedProduct
-); // Thường false với object detached.
+); // Usually false for a detached object.
 ~~~
 
-`detachedProduct` không tự trở thành managed. Dirty checking áp dụng lên **managed instance** ở context hiện tại. Hibernate có thể phải tải trạng thái hiện có, so sánh các field và quyết định SQL khi flush.
+`detachedProduct` does not itself become managed. Dirty checking applies to the **managed instance** in the current context. Hibernate may need to load existing state, compare fields, and decide on SQL at flush.
 
-**Cẩn trọng với bản detached thiếu field:** Nếu cập nhật API gửi một object chỉ có vài trường rồi dùng `merge` bừa bãi, những field không được cung cấp có thể bị ghi đè thành `null` hoặc giá trị mặc định theo trạng thái được merge. Thường an toàn hơn là tải managed entity và gọi các phương thức nghiệp vụ thay đổi đúng field cần thiết.
+**Caution with detached objects missing fields:** If an API update sends an object with only a few fields populated and `merge` is used indiscriminately, omitted fields may overwrite existing values with `null` or defaults from the merged state. It is usually safer to load the managed entity and call domain methods that update only the intended fields.
 
-## 9. `detach` và `clear` cắt liên kết theo dõi
+## 9. `detach` and `clear` sever the tracking link
 
-Với entity managed:
+For a managed entity:
 
 ~~~java
 Product product = em.find(Product.class, 10L);
@@ -489,9 +489,9 @@ em.detach(product);
 product.changePrice(new BigDecimal("550000.00"));
 ~~~
 
-Sau `detach`, entity đó không còn được context theo dõi; sửa tiếp không tự đồng bộ.
+After `detach`, that entity is no longer tracked by the context; subsequent modifications are not synchronized automatically.
 
-`em.clear()` detach **tất cả entity** đang managed trong context:
+`em.clear()` detaches **all entities** currently managed in the context:
 
 ~~~java
 Product a = em.find(Product.class, 10L);
@@ -501,12 +501,12 @@ em.clear();
 
 a.changePrice(new BigDecimal("550000.00"));
 b.changePrice(new BigDecimal("200000.00"));
-// Những thay đổi sau clear không tự flush từ context vừa clear.
+// Changes after clear are not automatically flushed by the cleared context.
 ~~~
 
-Nếu có thay đổi trước `clear` nhưng **chưa flush**, thao tác clear có thể làm mất những cập nhật đang chờ được quản lý trong context. Đây là lý do không nên dùng `clear` như một “cách tối ưu bộ nhớ” tùy tiện giữa transaction.
+If there were changes before `clear` that were **not yet flushed**, clearing can discard pending updates managed in the context. This is why `clear` should not be used arbitrarily as a "memory optimization trick" mid-transaction.
 
-### `refresh` có thể ghi đè thay đổi chưa lưu
+### `refresh` can overwrite unsaved changes
 
 ~~~java
 Product product = em.find(Product.class, 10L);
@@ -516,34 +516,34 @@ product.changePrice(new BigDecimal("550000.00"));
 em.refresh(product);
 ~~~
 
-`refresh` yêu cầu lấy lại trạng thái entity từ database, có thể làm mất thay đổi chưa được đồng bộ của object hiện tại. Không dùng nó như thao tác “kích hoạt dirty checking”; mục đích của refresh là **đồng bộ object từ database vào context**, không phải cập nhật DB từ object.
+`refresh` requests reloading the entity state from the database, which can discard unsynchronized changes on the current object. Do not use it as an operation to "trigger dirty checking"; the purpose of refresh is to **synchronize the object from the database into the context**, not to update the DB from the object.
 
-## 10. Hibernate so sánh “bằng nhau” theo quy tắc nào?
+## 10. What rules does Hibernate use to compare "equality"?
 
-Không có một phép `==` chung cho mọi thuộc tính. Hibernate sử dụng thông tin **basic type mapping**, Java type descriptor, JDBC type, cơ chế mutability và so sánh phù hợp để xác định trạng thái có thay đổi hay không.
+There is no single `==` check for all attributes. Hibernate uses **basic type mapping** metadata, Java type descriptors, JDBC types, mutability mechanisms, and appropriate comparisons to determine whether state has changed.
 
-Với thuộc tính bất biến quen thuộc:
+For familiar immutable attributes:
 
-| Java type | Ví dụ thay đổi | Cách hiểu thường dùng |
+| Java type | Example change | Common interpretation |
 | --- | --- | --- |
-| `String` | `"Bàn phím"` → `"Chuột"` | Nội dung chuỗi thay đổi |
-| `int`/`Integer` | `25` → `30` | Giá trị số thay đổi |
-| `BigDecimal` | `400000.00` → `450000.00` | Giá trị tiền theo mapping thay đổi |
-| `LocalDate` | `2026-11-15` → `2026-11-16` | Ngày thay đổi |
-| Enum | `DRAFT` → `PUBLISHED` | Giá trị enum thay đổi |
+| `String` | `"Bàn phím"` → `"Chuột"` | String content changed |
+| `int`/`Integer` | `25` → `30` | Numeric value changed |
+| `BigDecimal` | `400000.00` → `450000.00` | Monetary value per mapping changed |
+| `LocalDate` | `2026-11-15` → `2026-11-16` | Date changed |
+| Enum | `DRAFT` → `PUBLISHED` | Enum value changed |
 
-**Tránh giả định Hibernate chỉ gọi `Object.equals()` một cách mù quáng cho mọi kiểu.** Một số Hibernate type áp dụng quy tắc equality riêng, nhất là khi chuyển đổi kiểu số/thời gian, kiểu mảng hoặc loại dữ liệu đặc thù.
+**Avoid assuming Hibernate blindly calls `Object.equals()` for every type.** Some Hibernate types apply custom equality rules, especially when converting numeric/temporal types, array types, or specialized data types.
 
-Ví dụ `BigDecimal` trong Java:
+For example, `BigDecimal` in Java:
 
 ~~~java
 new BigDecimal("1.0").equals(new BigDecimal("1.00"));   // false
 new BigDecimal("1.0").compareTo(new BigDecimal("1.00"));// 0
 ~~~
 
-Sự khác biệt giữa `equals` và `compareTo` có thể ảnh hưởng logic nghiệp vụ. Nhưng không nên suy ra trực tiếp rằng Hibernate nhất định phát `UPDATE` mỗi khi scale của BigDecimal thay đổi: kết quả dirty checking phụ thuộc type mapping và cách Hibernate so sánh giá trị. Muốn bảo toàn số tiền, cần thống nhất precision/scale, validation và mapping thay vì dựa vào tính tình cờ của equality.
+The difference between `equals` and `compareTo` can affect business logic. However, one should not directly conclude that Hibernate will necessarily issue an `UPDATE` whenever a BigDecimal's scale changes: the dirty checking outcome depends on the type mapping and how Hibernate compares values. To preserve monetary precision, standardize precision/scale, validation, and mapping rather than relying on incidental equality behavior.
 
-### Gán lại cùng một instance không có nghĩa dirty
+### Reassigning the same instance does not mean dirty
 
 ~~~java
 Product product = em.find(Product.class, 10L);
@@ -552,11 +552,11 @@ BigDecimal oldPrice = product.getPrice();
 product.changePrice(oldPrice);
 ~~~
 
-Với snapshot comparison và kiểu giá trị ổn định, trạng thái giá không đổi. Nhưng với enhanced dirty tracking, các dấu hiệu field assignment và chính sách dirty có thể khác; đo SQL khi tối ưu và không viết logic nghiệp vụ phụ thuộc vào số update chính xác.
+With snapshot comparison and stable value types, the price state has not changed. However, with enhanced dirty tracking, field-assignment markers and dirty policies may differ; measure SQL when optimizing and do not write business logic that depends on an exact number of updates.
 
-## 11. Value object bất biến giúp dirty checking rõ ràng
+## 11. Immutable value objects make dirty checking clear
 
-Ví dụ thay vì lưu email dưới dạng chuỗi tùy ý, domain có thể dùng value object:
+For example, instead of storing an email as an arbitrary string, the domain can use a value object:
 
 ~~~java
 public final class EmailAddress {
@@ -590,7 +590,7 @@ public final class EmailAddress {
 }
 ~~~
 
-Một converter:
+A converter:
 
 ~~~java
 @Converter(autoApply = false)
@@ -609,7 +609,7 @@ public class EmailAddressConverter
 }
 ~~~
 
-Trong entity:
+In the entity:
 
 ~~~java
 @Convert(converter = EmailAddressConverter.class)
@@ -621,15 +621,15 @@ public void changeEmail(EmailAddress email) {
 }
 ~~~
 
-Hibernate biết Java attribute có kiểu `EmailAddress` và database representation là `String`. Khi ghi, converter chuyển giá trị thành chuỗi; khi đọc, tạo lại value object.
+Hibernate knows the Java attribute has type `EmailAddress` and the database representation is `String`. On write, the converter turns the value into a string; on read, it reconstructs the value object.
 
-**Converter không phải một cơ chế dirty checking độc lập.** Hibernate vẫn cần so sánh trạng thái thuộc tính dựa trên type mapping. Với value object bất biến, thay toàn bộ instance thường đơn giản hơn việc sửa trạng thái bên trong mà không đổi reference.
+**A converter is not a standalone dirty-checking mechanism.** Hibernate still needs to compare attribute state based on the type mapping. With immutable value objects, replacing the entire instance is usually simpler than mutating internal state without changing the reference.
 
-Lưu ý: converter không tự động chia một value object thành nhiều cột; nếu cần nhiều thành phần độc lập, `@Embeddable` thường phù hợp hơn.
+Note: a converter does not automatically split a value object into multiple columns; if multiple independent components are needed, `@Embeddable` is usually more appropriate.
 
-## 12. Mutable object: sửa bên trong có được phát hiện không?
+## 12. Mutable objects: are internal mutations detected?
 
-Hãy xem một kiểu mutable:
+Consider a mutable type:
 
 ~~~java
 public class DeliveryPreferences {
@@ -645,26 +645,26 @@ public class DeliveryPreferences {
 }
 ~~~
 
-Nếu một field persistent chứa object kiểu này và ứng dụng làm:
+If a persistent field holds an object of this type and the application does:
 
 ~~~java
 entity.getDeliveryPreferences()
       .setInstructions("Giao tại lễ tân");
 ~~~
 
-thì reference của field trên entity **không đổi**, chỉ nội dung object được sửa.
+then the field reference on the entity **does not change**, only the object's internal content is modified.
 
-Hibernate có thể phát hiện hay không tùy:
+Whether Hibernate detects this depends on:
 
-- Value object được mapping theo `@Embeddable` hay basic type/converter tùy biến.
-- Cơ chế tạo bản sao snapshot của giá trị mutable.
-- Quy tắc equality/mutability của Hibernate type.
-- Có bytecode enhancement hay không và loại tracking được sử dụng.
-- Thay đổi có đi qua field của entity hay chỉ sửa sâu trong object.
+- Whether the value object is mapped as `@Embeddable` or as a custom basic type/converter.
+- The snapshot-copying mechanism for mutable values.
+- The equality/mutability rules of the Hibernate type.
+- Whether bytecode enhancement is enabled and what kind of tracking is used.
+- Whether the change goes through the entity's field or only mutates deeply inside the object.
 
-**Đây là chỗ không nên đưa ra bảo đảm đơn giản “mọi thay đổi bên trong object đều được Hibernate nhận ra”.** Đối với custom basic types hoặc `AttributeConverter` chuyển object mutable thành một cột, cần đánh giá mutability plan và khả năng deep-copy snapshot; nếu snapshot giữ cùng reference mutable, so sánh có thể không phản ánh giá trị cũ như mong muốn.
+**This is where one should not make a blanket guarantee that "every internal change in an object is recognized by Hibernate".** For custom basic types or an `AttributeConverter` converting a mutable object into a single column, you must evaluate the mutability plan and deep-copy snapshot capability; if the snapshot keeps the same mutable reference, comparison may fail to reflect the old value as intended.
 
-Một cách thiết kế dễ kiểm soát hơn là dùng value object bất biến:
+A more controllable design is to use an immutable value object:
 
 ~~~java
 DeliveryPreferences newPrefs =
@@ -673,11 +673,11 @@ DeliveryPreferences newPrefs =
 entity.changeDeliveryPreferences(newPrefs);
 ~~~
 
-Với kiểu bất biến, ứng dụng thay cả giá trị thuộc tính, giảm nguy cơ thay đổi sâu bị bỏ qua và tránh một phần vấn đề cache/snapshot.
+With an immutable type, the application replaces the entire attribute value, reducing the risk of deep mutations being missed and avoiding part of the cache/snapshot issues.
 
-## 13. `@Embeddable` và thay đổi thuộc tính nhúng
+## 13. `@Embeddable` and changes to embedded attributes
 
-Một entity có thể chứa value object nhiều cột:
+An entity can contain a multi-column value object:
 
 ~~~java
 @Embeddable
@@ -710,7 +710,7 @@ public class Address {
 }
 ~~~
 
-Entity sở hữu:
+Owning entity:
 
 ~~~java
 @Embedded
@@ -721,15 +721,15 @@ public Address getDeliveryAddress() {
 }
 ~~~
 
-Trong ánh xạ embeddable, các field `street` và `city` được lưu như những thuộc tính thành phần của entity sở hữu. Khi chúng thay đổi, Hibernate có thể coi thành phần của persistent state đã dirty và cập nhật cột tương ứng theo mapping/SQL strategy.
+In embeddable mapping, the fields `street` and `city` are stored as component attributes of the owning entity. When they change, Hibernate can treat that part of the persistent state as dirty and update the corresponding column according to the mapping/SQL strategy.
 
 ~~~java
 order.getDeliveryAddress().changeCity("Đà Nẵng");
 ~~~
 
-Với embeddable được Hibernate quản lý như component, thay đổi thuộc tính thành phần thường có thể được phát hiện theo snapshot, nhưng chi tiết còn tùy access, mutable state và enhancement. Đừng suy rộng kết luận này sang mọi kiểu object JSON hoặc object tùy biến lưu thành một cột.
+With an embeddable managed by Hibernate as a component, changes to component attributes can usually be detected via snapshot, though details depend on access, mutable state, and enhancement. Do not generalize this conclusion to arbitrary JSON objects or custom objects stored in a single column.
 
-Một alternative là embeddable bất biến và thay toàn bộ:
+An alternative is an immutable embeddable replaced as a whole:
 
 ~~~java
 order.changeDeliveryAddress(
@@ -737,13 +737,13 @@ order.changeDeliveryAddress(
 );
 ~~~
 
-Cách này giúp API nghiệp vụ diễn đạt việc thay địa chỉ rõ ràng. Nếu ứng dụng dùng immutable embeddable/record, cần chọn mapping phù hợp với phiên bản Hibernate/JPA.
+This approach makes the business API express address replacement clearly. If the application uses an immutable embeddable/record, choose a mapping compatible with the Hibernate/JPA version.
 
-## 14. Collection dirty checking: `List`, `Set`, `Map` và association
+## 14. Collection dirty checking: `List`, `Set`, `Map`, and associations
 
-Hibernate không chỉ quản lý basic properties. Nó còn theo dõi thay đổi collection persistent như `@ElementCollection`, `@OneToMany` và `@ManyToMany`.
+Hibernate does not manage only basic properties. It also tracks changes to persistent collections such as `@ElementCollection`, `@OneToMany`, and `@ManyToMany`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -772,47 +772,47 @@ public class Article {
 }
 ~~~
 
-Trong persistence context:
+Inside a persistence context:
 
 ~~~java
 Article article = em.find(Article.class, articleId);
 article.addTag("hibernate");
 ~~~
 
-Khi flush, Hibernate có thể phát hiện **membership collection** đã thay đổi và thực hiện `INSERT` vào `article_tags`, dù không có basic field nào khác của `Article` đổi.
+At flush, Hibernate can detect that **collection membership** has changed and execute an `INSERT` into `article_tags`, even if no other basic field on `Article` changed.
 
 ### Collection wrappers
 
-Hibernate thường dùng hoặc thay bằng các wrapper persistent collection để theo dõi thao tác thêm/xóa, trạng thái khởi tạo và snapshot. Những wrapper này không nhất thiết là `HashSet`/`ArrayList` chính xác, dù field được khai báo bằng `Set`/`List`.
+Hibernate commonly uses or substitutes persistent collection wrappers to track add/remove operations, initialization state, and snapshots. These wrappers are not necessarily exact `HashSet`/`ArrayList` instances, even if the field is declared as `Set`/`List`.
 
-Vì vậy không nên:
+Therefore do not do:
 
 ~~~java
 HashSet<String> tags = (HashSet<String>) article.getTags();
 ~~~
 
-vì collection runtime có thể là wrapper khác. Dùng interface `Set<String>`/`List<T>` và phương thức nghiệp vụ.
+because the runtime collection may be a different wrapper. Use the `Set<String>`/`List<T>` interfaces and domain methods.
 
-### Dirty collection không đồng nghĩa update bảng owner
+### A dirty collection does not mean updating the owner table
 
-Thêm một tag có thể chỉ yêu cầu:
+Adding a tag may only require:
 
 ~~~sql
 INSERT INTO article_tags(article_id, tag)
 VALUES (10, 'hibernate');
 ~~~
 
-Chưa chắc Hibernate cần `UPDATE articles`. Có phải tăng `@Version` của owner hay không phụ thuộc collection mapping, ownership, version exclusion và cơ chế provider. Không nên mặc định mọi thay đổi collection đều dẫn tới một `UPDATE` entity cha.
+Hibernate does not necessarily need `UPDATE articles`. Whether the owner's `@Version` increments depends on collection mapping, ownership, version exclusion, and provider behavior. Do not assume every collection change leads to an `UPDATE` on the parent entity.
 
-### Bag và SQL xóa/chèn lại
+### Bags and delete/re-insert SQL
 
-Với bag chứa nhiều phần tử bằng nhau mà bảng collection không có khóa hàng/vị trí, Hibernate có thể khó xác định chính xác một lần xuất hiện để xóa. Tùy mapping, việc thay đổi collection có thể dẫn tới `DELETE` các hàng của owner rồi `INSERT` lại phần còn lại.
+For a bag containing duplicate-capable elements where the collection table has no row/position key, Hibernate may struggle to identify a single occurrence to delete. Depending on mapping, modifying the collection may lead to `DELETE`ing the owner's rows and then re-`INSERT`ing the remaining ones.
 
-Điểm này thuộc **collection synchronization**, khác với so sánh giá trị một field `price` đơn giản.
+This belongs to **collection synchronization**, which differs from comparing the value of a simple `price` field.
 
-## 15. Thay association: phía sở hữu quyết định FK
+## 15. Changing an association: the owning side determines the FK
 
-Xét entity `PurchaseOrder` có:
+Consider the `PurchaseOrder` entity having:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -820,7 +820,7 @@ Xét entity `PurchaseOrder` có:
 private Customer customer;
 ~~~
 
-Nếu entity managed và ứng dụng thay customer:
+If the entity is managed and the application changes the customer:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
@@ -829,9 +829,9 @@ Customer other = em.getReference(Customer.class, otherCustomerId);
 order.changeCustomer(other);
 ~~~
 
-Hibernate có thể phát hiện thay đổi reference association và đồng bộ cột `purchase_orders.customer_id` khi flush. Nó không nhất thiết phải đọc toàn bộ trạng thái `Customer` mới nếu chỉ cần ID để ghi FK.
+Hibernate can detect the change in the association reference and synchronize the `purchase_orders.customer_id` column at flush. It does not necessarily have to read the entire state of the new `Customer` if it only needs the ID to write the FK.
 
-Với quan hệ **hai chiều**:
+For a **bidirectional** relationship:
 
 ~~~java
 // Customer
@@ -839,70 +839,70 @@ Với quan hệ **hai chiều**:
 private List<PurchaseOrder> orders;
 ~~~
 
-thì phía `PurchaseOrder.customer` là owning side của FK trong mapping này. Chỉ gọi:
+the `PurchaseOrder.customer` side is the owning side of the FK in this mapping. Calling only:
 
 ~~~java
 customer.getOrders().add(order);
 ~~~
 
-mà không thay `order.customer` có thể khiến object graph lệch và không tạo ra thay đổi FK như mong đợi.
+without changing `order.customer` can leave the object graph inconsistent and fail to produce the expected FK update.
 
-**Dirty checking không tự đoán “ý định quan hệ” từ mọi phía của object graph.** Nó đồng bộ dựa trên metadata về owning side, inverse side và collection membership. Phương thức helper cập nhật cả hai phía có thể giúp model nhất quán.
+**Dirty checking does not guess "relationship intent" from any arbitrary side of the object graph.** It synchronizes based on metadata about the owning side, inverse side, and collection membership. Helper methods that update both sides help keep the model consistent.
 
-## 16. Hibernate enhanced dirty tracking: theo dõi thay đổi qua bytecode
+## 16. Hibernate enhanced dirty tracking: tracking changes via bytecode
 
-Cơ chế snapshot truyền thống có thể cần đọc và so sánh nhiều thuộc tính của managed entity tại flush. Hibernate còn hỗ trợ **bytecode enhancement** — thêm khả năng tracking vào bytecode của class entity.
+The traditional snapshot mechanism may need to read and compare many attributes of managed entities at flush. Hibernate also supports **bytecode enhancement** — adding tracking capabilities to the bytecode of entity classes.
 
-Khái niệm:
+Concept:
 
 ~~~text
 Snapshot comparison:
-  Load entity → lưu snapshot
-  Flush       → kiểm tra các persistent properties
-                → xác định thuộc tính khác
+  Load entity → store snapshot
+  Flush       → inspect persistent properties
+                → identify differing attributes
 
 Enhanced dirty tracking:
-  Load entity → thực thể có cơ chế tracking
-  Sửa field   → cơ chế enhancement ghi dấu thuộc tính đã đổi
-  Flush       → sử dụng thông tin dirty flags và mapping
-                → đồng bộ thay đổi phù hợp
+  Load entity → entity carries tracking mechanism
+  Modify field → enhancement mechanism marks modified attribute
+  Flush       → uses dirty flags and mapping information
+                → synchronizes appropriate changes
 ~~~
 
-Với enhanced dirty tracking, Hibernate có thể biết các field đã được chỉnh mà không cần thực hiện toàn bộ phép so sánh như cơ chế truyền thống trong nhiều trường hợp. Điều này có thể giảm chi phí khi persistence context chứa nhiều entity hoặc entity có rất nhiều field.
+With enhanced dirty tracking, Hibernate can know which fields have been edited without performing full comparisons as in the traditional mechanism in many cases. This can reduce overhead when a persistence context holds many entities or entities with very many fields.
 
-Nhưng không nên suy luận:
+However, do not infer that:
 
-- Bytecode enhancement **luôn luôn bật** trong mọi dự án.
-- Enhancement **loại bỏ mọi snapshot** trong mọi trường hợp.
-- Mọi thay đổi bên trong nested mutable object đều được tracking trực tiếp.
-- Thay đổi bất kỳ field Java nào cũng là persistent dirty state.
-- Có enhancement là SQL chạy ngay khi field được gán.
+- Bytecode enhancement is **always enabled** in every project.
+- Enhancement **eliminates all snapshots** in every case.
+- Every change inside a nested mutable object is tracked directly.
+- Modifying any Java field constitutes persistent dirty state.
+- With enhancement, SQL executes immediately when a field is assigned.
 
-Enhancement thường cần cấu hình build-time hoặc runtime phù hợp với phiên bản Hibernate và môi trường. Ví dụ cơ chế Maven/Gradle plugin enhancement phụ thuộc phiên bản; khi dùng framework có cấu hình tự động, cần xem tài liệu và thực tế build thay vì mặc định đã được kích hoạt.
+Enhancement typically requires build-time or runtime configuration appropriate for the Hibernate version and environment. For example, Maven/Gradle enhancement plugin mechanisms depend on version; when using a framework with auto-configuration, check documentation and actual build setup rather than assuming it is enabled by default.
 
-### Vì sao mutable nested state vẫn cần cẩn thận?
+### Why mutable nested state still requires care
 
-Inline tracking thường dễ ghi dấu **thay thế field trực tiếp**:
+Inline tracking easily marks **direct field replacement**:
 
 ~~~java
 product.changePrice(new BigDecimal("480000.00"));
 ~~~
 
-Nhưng nếu field giữ một object mutable và chỉ sửa sâu bên trong:
+But if a field holds a mutable object and only deep internal state is modified:
 
 ~~~java
 product.getPayload().getMetadata().put("x", "y");
 ~~~
 
-thì field `payload` không nhất thiết bị gán lại. Cách Hibernate phát hiện có thể phụ thuộc mutability plan, snapshot và mapping JSON/custom type, không chỉ bytecode enhancement.
+then the `payload` field is not necessarily reassigned. How Hibernate detects this may depend on the mutability plan, snapshots, and JSON/custom type mapping, not solely on bytecode enhancement.
 
-Do đó, với custom value type, vẫn nên ưu tiên giá trị bất biến hoặc khai báo mutability/equality rõ ràng.
+Therefore, for custom value types, still prefer immutable values or declare mutability/equality explicitly.
 
-## 17. Dirty checking xác định có update; SQL cập nhật cột nào là chuyện khác
+## 17. Dirty checking determines whether to update; which columns SQL updates is a different matter
 
-Một nhầm lẫn phổ biến là: “Chỉ `price` dirty thì Hibernate chắc chắn tạo `UPDATE` chỉ chứa cột `price`.” Không phải lúc nào cũng vậy.
+A common misconception is: "If only `price` is dirty, Hibernate will definitely generate an `UPDATE` containing only the `price` column." That is not always true.
 
-Theo chiến lược SQL update thông thường, Hibernate có thể chuẩn bị lệnh `UPDATE` gồm nhiều cột updatable của entity ngay cả khi chỉ một field thực sự dirty:
+Under the usual SQL update strategy, Hibernate can prepare an `UPDATE` statement including multiple updatable columns of the entity even when only one field is actually dirty:
 
 ~~~sql
 UPDATE products
@@ -914,9 +914,9 @@ SET sku = ?,
 WHERE id = ? AND version = ?;
 ~~~
 
-**Ý nghĩa dirty checking** là quyết định entity có cần UPDATE và trạng thái nào khác snapshot. **Danh sách cột trong SQL** còn phụ thuộc SQL generation strategy, mapping và annotation.
+**The role of dirty checking** is to decide whether the entity needs an UPDATE and which state differs from the snapshot. **The column list in SQL** also depends on the SQL generation strategy, mapping, and annotations.
 
-Hibernate cung cấp annotation riêng:
+Hibernate provides a dedicated annotation:
 
 ~~~java
 import org.hibernate.annotations.DynamicUpdate;
@@ -925,11 +925,11 @@ import org.hibernate.annotations.DynamicUpdate;
 @DynamicUpdate
 @Table(name = "products")
 public class Product {
-    // Các field và mapping như ví dụ trước.
+    // Fields and mapping as in the previous example.
 }
 ~~~
 
-Với `@DynamicUpdate`, Hibernate có thể tạo SQL dựa trên các thuộc tính cần ghi, ví dụ:
+With `@DynamicUpdate`, Hibernate can generate SQL based on the attributes that need to be written, for example:
 
 ~~~sql
 UPDATE products
@@ -937,26 +937,26 @@ SET price = ?, version = ?
 WHERE id = ? AND version = ?;
 ~~~
 
-Đoạn `Product` là ví dụ về vị trí annotation; không tạo một class thứ hai trùng tên trong ứng dụng thật.
+This `Product` snippet illustrates annotation placement; do not create a second class with the same name in a real application.
 
-### Khi nào `@DynamicUpdate` hữu ích?
+### When is `@DynamicUpdate` useful?
 
-- Entity có nhiều cột nhưng mỗi transaction thường chỉ sửa một vài field.
-- Cột không cần ghi lại có trigger hoặc cơ chế quản lý riêng cần tránh can thiệp.
-- Giảm số giá trị bind và cột bị tác động có thể có lợi trong trường hợp cụ thể.
+- The entity has many columns, but each transaction typically modifies only one or a few fields.
+- Columns that do not need rewriting have triggers or separate management mechanisms whose interference should be avoided.
+- Reducing bound values and touched columns can be beneficial in specific cases.
 
-Nhưng `@DynamicUpdate` cũng có trade-off:
+However, `@DynamicUpdate` also has trade-offs:
 
-- Hibernate có thể phải tạo nhiều biến thể SQL theo các tập field dirty khác nhau.
-- Khả năng tái sử dụng prepared statement/batch có thể bị ảnh hưởng.
-- Chỉ định dynamic update không thay thế thiết kế transaction/locking.
-- Không phải mọi mapping hay API cập nhật đều tuân thủ giống một entity update thông thường.
+- Hibernate may have to generate many SQL variants for different subsets of dirty fields.
+- Prepared statement/batch reuse may be impacted.
+- Specifying dynamic update does not replace transaction/locking design.
+- Not every mapping or update API behaves identically to a regular entity update.
 
-**Không bật `@DynamicUpdate` đại trà mà không đo hiệu năng.** Với entity nhỏ, SQL static có thể đơn giản và hiệu quả.
+**Do not enable `@DynamicUpdate` across the board without measuring performance.** For small entities, static SQL can be simpler and effective.
 
-## 18. `@Version`: dirty checking và optimistic locking
+## 18. `@Version`: dirty checking and optimistic locking
 
-Nếu một entity có `@Version`:
+If an entity has `@Version`:
 
 ~~~java
 @Version
@@ -964,9 +964,9 @@ Nếu một entity có `@Version`:
 private Long version;
 ~~~
 
-Hibernate sử dụng version để bảo vệ thao tác cập nhật trước nguy cơ **lost update**.
+Hibernate uses the version to protect updates against **lost updates**.
 
-Hai transaction cùng nạp:
+Two transactions load the same row:
 
 ~~~text
 Database: Product 10, price=400000, version=3
@@ -976,11 +976,11 @@ Load version=3                Load version=3
 price=450000                   price=470000
 Flush/commit UPDATE            Flush/commit UPDATE
 WHERE version=3                WHERE version=3
-→ thành công                   → 0 hàng vì A đã nâng version
+→ succeeds                     → 0 rows because A already bumped version
 → version=4                    → optimistic locking failure
 ~~~
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 UPDATE products
@@ -988,30 +988,30 @@ SET price = 450000, version = 4
 WHERE id = 10 AND version = 3;
 ~~~
 
-Nếu hàng bị transaction khác cập nhật trước, thao tác sau có thể không cập nhật hàng mong đợi. Hibernate báo lỗi optimistic locking (có thể qua `OptimisticLockException` hoặc ngoại lệ Hibernate được bọc).
+If the row was updated first by another transaction, the later operation may fail to update the expected row. Hibernate reports an optimistic locking error (possibly via `OptimisticLockException` or a wrapped Hibernate exception).
 
-**Dirty checking phát hiện trạng thái nào đã sửa; `@Version` kiểm tra có được phép ghi đè lên phiên bản đã nạp hay không.** Đây là hai nhiệm vụ khác nhau.
+**Dirty checking detects which state was modified; `@Version` checks whether overwriting the loaded version is permitted.** These are two distinct responsibilities.
 
-Khi entity không dirty, Hibernate thường không cần entity UPDATE và vì vậy cũng không tự tăng version chỉ vì transaction đọc entity rồi commit. Tuy nhiên, explicit optimistic force increment, một số collection updates hoặc cơ chế đặc biệt có thể tác động version theo mapping; cần xét API và tình huống cụ thể.
+When an entity is not dirty, Hibernate usually does not need an entity UPDATE and therefore does not automatically increment the version just because a transaction read the entity and committed. However, explicit optimistic force increment, some collection updates, or special mechanisms may affect the version depending on mapping; examine the specific API and scenario.
 
-### Không tự sửa field `@Version`
+### Do not modify the `@Version` field yourself
 
-Không dùng:
+Do not use:
 
 ~~~java
 product.setVersion(100L);
 ~~~
 
-để “giải quyết” optimistic locking. Version thuộc cơ chế concurrency của provider. Khi conflict, cần rollback và quyết định nghiệp vụ: tải lại, báo người dùng, retry có kiểm soát hoặc hợp nhất thay đổi.
+to "solve" optimistic locking. The version belongs to the provider's concurrency mechanism. On conflict, rollback and make a business decision: reload, notify the user, perform a controlled retry, or merge changes.
 
-## 19. FlushMode ảnh hưởng thời điểm phát hiện và đồng bộ
+## 19. FlushMode affects when detection and synchronization occur
 
-JPA có các flush mode như:
+JPA has flush modes such as:
 
-- `FlushModeType.AUTO`: provider phải xử lý tính nhất quán giữa thay đổi pending và kết quả query trong những trường hợp yêu cầu; Hibernate có thể tự flush trước query.
-- `FlushModeType.COMMIT`: tác động của thay đổi chưa flush lên query trước commit không được quy định đầy đủ ở JPA; provider thường trì hoãn flush đến commit nhiều hơn.
+- `FlushModeType.AUTO`: the provider must ensure consistency between pending changes and query results where required; Hibernate may auto-flush before a query.
+- `FlushModeType.COMMIT`: the effect of unflushed changes on queries before commit is not fully specified by JPA; providers typically defer flushing until commit more often.
 
-Ví dụ:
+Example:
 
 ~~~java
 em.setFlushMode(FlushModeType.AUTO);
@@ -1027,25 +1027,25 @@ Long count = em.createQuery(
 .getSingleResult();
 ~~~
 
-Để query phản ánh thay đổi pending theo hợp đồng AUTO, Hibernate có thể flush trước khi chạy query. Không nên phát biểu rằng **mọi SELECT** đều bắt buộc flush; Hibernate có thể xét các bảng liên quan, flush mode và khả năng bảo đảm kết quả.
+For the query to reflect pending changes under the AUTO contract, Hibernate may flush before running the query. Do not state that **every SELECT** must flush; Hibernate can evaluate involved tables, flush mode, and result guarantees.
 
-Hibernate Session còn có flush mode riêng như `MANUAL`, `ALWAYS`, `AUTO` và `COMMIT` tùy phiên bản. `MANUAL` có thể hữu ích cho các luồng đọc lớn nhưng cũng dễ làm quên đồng bộ thay đổi. Chọn mode dựa trên ngữ nghĩa transaction, không chỉ nhằm “giảm vài query”.
+Hibernate `Session` also has its own flush modes such as `MANUAL`, `ALWAYS`, `AUTO`, and `COMMIT` depending on version. `MANUAL` can be useful for large read flows, but also makes it easy to forget to synchronize changes. Choose the mode based on transaction semantics, not merely to "reduce a few queries".
 
-### `flush` so với `commit`
+### `flush` vs. `commit`
 
 | `flush` | `commit` |
 | --- | --- |
-| Đồng bộ các thao tác pending xuống DB trong transaction | Xác nhận transaction thành công |
-| Có thể phát `INSERT`, `UPDATE`, `DELETE` | Có thể bao gồm bước flush trước khi kết thúc |
-| Không bảo đảm dữ liệu đã commit | Khi thành công, dữ liệu được xác nhận theo transaction |
-| Có thể bị rollback | Sau commit thành công không rollback cùng transaction được |
-| Có thể xảy ra nhiều lần trong một transaction | Mỗi transaction chỉ kết thúc một lần |
+| Synchronizes pending operations to the DB within the transaction | Confirms the transaction succeeded |
+| May issue `INSERT`, `UPDATE`, `DELETE` | May include a flush step before finishing |
+| Does not guarantee data is committed | Once succeeded, data is confirmed per transaction |
+| Can still be rolled back | After a successful commit, cannot be rolled back by the same transaction |
+| Can occur multiple times in one transaction | Each transaction ends only once |
 
-Một phép dirty checking tại flush có thể phát hiện thay đổi và gửi SQL, nhưng transaction sau đó vẫn thất bại vì ràng buộc, lock, deadlock hoặc logic khác.
+A dirty check at flush can detect changes and send SQL, yet the transaction may still fail afterward due to constraints, locks, deadlocks, or other logic.
 
-## 20. Những thuộc tính không được ghi như bình thường
+## 20. Attributes that are not written normally
 
-Không phải mọi field đã gán trong object đều được Hibernate đưa vào SQL update.
+Not every field assigned in an object is included by Hibernate in a SQL update.
 
 ### `@Transient`
 
@@ -1054,7 +1054,7 @@ Không phải mọi field đã gán trong object đều được Hibernate đưa
 private String displayLabel;
 ~~~
 
-`displayLabel` không phải persistent field theo mapping JPA. Thay nó không khiến Hibernate tự cập nhật một cột `display_label`.
+`displayLabel` is not a persistent field under JPA mapping. Changing it does not cause Hibernate to automatically update a `display_label` column.
 
 ### `@Column(updatable = false)`
 
@@ -1063,7 +1063,7 @@ private String displayLabel;
 private LocalDateTime createdAt;
 ~~~
 
-Field này được ánh xạ nhưng Hibernate không đưa cột đó vào entity SQL UPDATE qua mapping bình thường. Sửa giá trị trong memory không nhất thiết tạo cập nhật cho cột; nếu những field khác dirty, SQL vẫn có thể update các cột khác.
+This field is mapped, but Hibernate omits that column from normal entity SQL UPDATEs. Modifying the value in memory does not necessarily produce an update for that column; if other fields are dirty, SQL can still update those other columns.
 
 ### `@Id`
 
@@ -1072,13 +1072,13 @@ Field này được ánh xạ nhưng Hibernate không đưa cột đó vào enti
 private Long id;
 ~~~
 
-Entity identifier phải được xem là bất biến sau khi entity persistent. Thay ID không phải thao tác dirty checking bình thường để chuyển `WHERE id=10` thành `WHERE id=20`; Hibernate thường phát hiện lỗi thay identifier.
+The entity identifier must be treated as immutable once the entity is persistent. Changing the ID is not a normal dirty checking operation to turn `WHERE id=10` into `WHERE id=20`; Hibernate typically detects identifier modification as an error.
 
 ### `@Version`
 
-Version được quản lý bởi optimistic locking, không nên sửa như giá trị nghiệp vụ.
+Version is managed by optimistic locking and should not be modified as a business value.
 
-### `@Immutable` của Hibernate
+### Hibernate's `@Immutable`
 
 ~~~java
 import org.hibernate.annotations.Immutable;
@@ -1096,13 +1096,13 @@ public class ExchangeRateSnapshot {
 }
 ~~~
 
-Entity `@Immutable` có ý nghĩa Hibernate không theo dõi để cập nhật trạng thái như entity mutable thông thường. Điều này có thể giảm chi phí dirty checking; thay field của instance immutable không nên được coi là thao tác update DB đáng tin cậy.
+An `@Immutable` entity means Hibernate does not track it to update state like a normal mutable entity. This can reduce dirty checking cost; modifying a field of an immutable instance should not be relied upon as a reliable DB update operation.
 
-`@Immutable` là **Hibernate-specific**, không phải annotation chuẩn JPA. Nó không thay quyền write của database hoặc ngăn mọi SQL native từ ứng dụng khác.
+`@Immutable` is **Hibernate-specific**, not a standard JPA annotation. It does not replace database write permissions or block native SQL from other applications.
 
-## 21. Transaction read-only có tắt dirty checking không?
+## 21. Does a read-only transaction turn off dirty checking?
 
-Trong Spring:
+In Spring:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1113,9 +1113,9 @@ public ProductDto readProduct(Long id) {
 }
 ~~~
 
-`readOnly = true` là một **gợi ý/hợp đồng transaction của Spring**, không phải bảo đảm phổ quát rằng mọi thay đổi Java sẽ bị chặn hoặc mọi JPA provider hoạt động y hệt. Với các tích hợp Spring + Hibernate, framework có thể chọn flush mode hoặc read-only session behavior để tối ưu, nhưng điều đó phụ thuộc phiên bản và cấu hình.
+`readOnly = true` is a **Spring transaction hint/contract**, not a universal guarantee that all Java changes are blocked or that every JPA provider behaves identically. With Spring + Hibernate integrations, the framework may choose a flush mode or read-only session behavior to optimize, depending on version and configuration.
 
-Không nên dùng:
+Do not write:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1125,13 +1125,13 @@ public void updateProduct(Long id) {
 }
 ~~~
 
-rồi kỳ vọng chắc chắn database đã được cập nhật. Muốn thực hiện nghiệp vụ ghi, dùng transaction ghi rõ ràng và kiểm tra quyền/ràng buộc phù hợp.
+and expect the database to definitely be updated. To perform write business logic, use an explicit read-write transaction and enforce appropriate permissions/constraints.
 
-Hibernate native cũng hỗ trợ đặt session/entity read-only trong một số ngữ cảnh, ví dụ `Session#setDefaultReadOnly` hoặc `Session#setReadOnly`. Khi entity được đánh dấu read-only, Hibernate có thể bỏ việc dirty-check các thuộc tính simple ở trường hợp được hỗ trợ. Nhưng quan hệ, collection, lifecycle và cách chuyển read-only về mutable cần xem kỹ quy định provider.
+Native Hibernate also supports setting a session/entity read-only in certain contexts, such as `Session#setDefaultReadOnly` or `Session#setReadOnly`. When an entity is marked read-only, Hibernate can skip dirty-checking simple properties in supported cases. However, relationships, collections, lifecycle, and switching from read-only back to mutable require careful review of provider rules.
 
-## 22. JPQL bulk update không đi qua dirty checking từng entity
+## 22. JPQL bulk updates do not go through per-entity dirty checking
 
-JPA cho phép cập nhật hàng loạt:
+JPA allows bulk updates:
 
 ~~~java
 int changed = em.createQuery(
@@ -1142,27 +1142,27 @@ int changed = em.createQuery(
 .executeUpdate();
 ~~~
 
-Đây là **bulk JPQL update**: provider tạo thao tác SQL theo điều kiện, không bắt buộc nạp từng entity vào persistence context rồi gọi setter. Vì vậy nó **bỏ qua dirty checking và entity lifecycle bình thường cho từng hàng**.
+This is a **bulk JPQL update**: the provider generates a conditional SQL operation without necessarily loading each entity into the persistence context and calling setters. Thus it **bypasses normal per-row dirty checking and entity lifecycle**.
 
-Hệ quả quan trọng:
+Important consequences:
 
-- Managed entities đã nạp trong context có thể vẫn giữ `stockQuantity` cũ.
-- Callback/listener thông thường của từng entity có thể không chạy theo cách cập nhật managed entity.
-- Version có thể không tự tăng theo cùng quy tắc entity update; nếu cần, thiết kế bulk update có điều kiện và xử lý version rõ ràng.
-- Second-level cache và các vùng cache liên quan cần được hiểu theo cơ chế invalidation của provider.
+- Managed entities already loaded in the context may still hold the old `stockQuantity`.
+- Normal per-entity callbacks/listeners may not fire as they do for managed entity updates.
+- Version may not auto-increment under the same entity-update rules; if needed, design conditional bulk updates and handle versioning explicitly.
+- Second-level cache and affected cache regions must be understood according to the provider's invalidation rules.
 
-Sau bulk update, đôi khi cần `em.clear()` hoặc `refresh` để tránh tiếp tục dùng managed state không còn khớp database:
+After a bulk update, `em.clear()` or `refresh` is sometimes needed to avoid continuing to use managed state that no longer matches the database:
 
 ~~~java
-em.flush(); // Nếu có thay đổi managed cần gửi trước bulk update.
+em.flush(); // If there are managed changes that must be sent before bulk update.
 int affected = em.createQuery(/* bulk update */)
     .executeUpdate();
-em.clear(); // Entity managed trước đó bị detach.
+em.clear(); // Previously managed entities become detached.
 ~~~
 
-Đây là sơ đồ thao tác; `em.clear()` ảnh hưởng **tất cả entity trong context**, nên phải quyết định đúng phạm vi và đảm bảo không làm mất các pending changes chưa flush.
+This is an operational pattern; `em.clear()` affects **all entities in the context**, so you must decide the proper scope and ensure no unflushed pending changes are lost.
 
-### Native SQL cũng có thể bỏ qua tracking entity
+### Native SQL can also bypass entity tracking
 
 ~~~java
 em.createNativeQuery(
@@ -1172,11 +1172,11 @@ em.createNativeQuery(
 .executeUpdate();
 ~~~
 
-SQL này thay dữ liệu database trực tiếp. Hibernate không tự cập nhật field của tất cả Java objects đã managed chỉ vì SQL native vừa chạy. Không trộn bulk update và các entity managed được giữ lâu mà không có chiến lược đồng bộ trạng thái.
+This SQL modifies database data directly. Hibernate does not automatically update fields of all already-managed Java objects just because native SQL ran. Do not mix bulk updates with long-lived managed entities without a state synchronization strategy.
 
-## 23. Tác động của listener, trigger và giá trị do database sinh
+## 23. Effects of listeners, triggers, and database-generated values
 
-Một entity có thể có callback JPA:
+An entity can have JPA callbacks:
 
 ~~~java
 @PreUpdate
@@ -1185,62 +1185,62 @@ void beforeUpdate() {
 }
 ~~~
 
-Callback `@PreUpdate` thường được gọi trước khi thực hiện update entity khi lifecycle event phù hợp. Nếu entity **không được coi là dirty**, callback update không nhất thiết được kích hoạt chỉ vì transaction commit. Không nên dùng `@PreUpdate` để tự tạo một cập nhật từ một entity hoàn toàn sạch mà không hiểu thứ tự event và khả năng provider.
+The `@PreUpdate` callback is typically invoked before performing an entity update when the appropriate lifecycle event fires. If an entity **is not considered dirty**, the update callback is not necessarily triggered just because the transaction commits. Do not use `@PreUpdate` to force an update on a completely clean entity without understanding event ordering and provider capabilities.
 
-Database cũng có thể có trigger cập nhật `updated_at` hoặc tự chuẩn hóa giá trị. Khi trigger thay cột SQL:
+The database may also have triggers that update `updated_at` or normalize values. When a trigger modifies a SQL column:
 
-- Managed object hiện tại không tự biết mọi giá trị do trigger tính nếu mapping không có cơ chế nạp generated value.
-- Snapshot trong context có thể khác database sau trigger.
-- `refresh` hoặc generated-value mapping phù hợp có thể cần thiết.
-- Đọc thêm trong transaction phụ thuộc isolation level.
+- The current managed object does not automatically know values computed by the trigger if the mapping has no mechanism to read generated values.
+- The snapshot in the context may differ from the database after the trigger runs.
+- `refresh` or appropriate generated-value mapping may be needed.
+- Further reads within the transaction depend on isolation level.
 
-Dirty checking phản ánh **state của entity trong persistence context**, không phải bộ giám sát tự động mọi thay đổi do trigger/ứng dụng khác phát sinh ở database.
+Dirty checking reflects **entity state in the persistence context**, not an automatic monitor of all changes produced by triggers or other applications in the database.
 
-## 24. Hiệu năng: dirty checking có chi phí ở đâu?
+## 24. Performance: where does dirty checking have cost?
 
-Nếu persistence context chứa 50.000 entity managed, provider có thể phải xem xét lượng lớn state tại flush. Kể cả khi chỉ một phần nhỏ thay đổi, việc duy trì snapshot, entity entries và dirty tracking vẫn tiêu tốn bộ nhớ và CPU.
+If a persistence context contains 50,000 managed entities, the provider may have to inspect a large amount of state at flush. Even if only a small fraction changed, maintaining snapshots, entity entries, and dirty tracking still consumes memory and CPU.
 
-Những yếu tố ảnh hưởng:
+Contributing factors:
 
-- **Số managed entities** trong persistence context.
-- **Số persistent attributes** của mỗi entity.
-- **Kiểu thuộc tính**: bất biến đơn giản hay mutable/custom type.
-- **Số collection** và cách Hibernate snapshot membership.
-- **Bytecode enhancement** có được bật và dùng đúng mapping không.
-- **Flush mode** và số lần flush thực sự.
-- **SQL batching**, versioning, cascades và cách tạo câu UPDATE.
+- **Number of managed entities** in the persistence context.
+- **Number of persistent attributes** per entity.
+- **Attribute types**: simple immutable vs. mutable/custom types.
+- **Number of collections** and how Hibernate snapshots membership.
+- **Bytecode enhancement** being enabled and matched properly to the mapping.
+- **Flush mode** and actual number of flushes.
+- **SQL batching**, versioning, cascades, and how UPDATE statements are generated.
 
-Một số cách tổ chức thường hữu ích:
+Commonly helpful practices:
 
-1. Với đọc dữ liệu lớn không cần entity managed, dùng projection/DTO hoặc read-only query phù hợp.
-2. Với batch xử lý dài, xem xét flush/clear theo từng lô, nhưng không detach pending changes chưa đồng bộ.
-3. Tránh nạp object graph lớn không cần dùng.
-4. Chọn value objects có equality/mutability rõ ràng.
-5. Dùng `@DynamicUpdate` khi có lý do đo được, không bật theo thói quen.
-6. Dùng `@Version` cho cập nhật cạnh tranh quan trọng.
-7. Kiểm soát transaction ngắn và ranh giới service rõ ràng.
+1. For large reads that do not need managed entities, use projections/DTOs or appropriate read-only queries.
+2. For long batch processing, consider flushing/clearing in chunks, without detaching unsynchronized pending changes.
+3. Avoid loading unnecessarily large object graphs.
+4. Choose value objects with clear equality/mutability.
+5. Use `@DynamicUpdate` when there is a measurable reason, not out of habit.
+6. Use `@Version` for critical concurrent updates.
+7. Keep transactions short with clear service boundaries.
 
-**Dirty checking không phải nguyên nhân duy nhất của hệ thống chậm.** Lưu lượng SQL, N+1, index thiếu, network latency, lock, fetch strategy và kích thước transaction cũng ảnh hưởng đáng kể.
+**Dirty checking is not the sole cause of a slow system.** SQL volume, N+1 queries, missing indexes, network latency, locks, fetch strategy, and transaction size also have major impact.
 
-## 25. Quan sát SQL để hiểu dirty checking
+## 25. Observing SQL to understand dirty checking
 
-Có thể bật logging trong môi trường phát triển. Với Spring Boot + Hibernate 6:
+Logging can be enabled in development. With Spring Boot + Hibernate 6:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Với Hibernate native:
+With native Hibernate:
 
 ~~~properties
 hibernate.show_sql=true
 hibernate.format_sql=true
 ~~~
 
-Các logger và cấu hình chi tiết thay đổi theo phiên bản. Không nên bật TRACE bind parameters trên production có thông tin nhạy cảm khi chưa có chính sách bảo vệ log.
+Exact loggers and settings vary by version. Do not enable TRACE bind parameters in production containing sensitive information without a log protection policy.
 
-Thí nghiệm khái niệm:
+Conceptual experiment:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -1269,7 +1269,7 @@ try {
 }
 ~~~
 
-Quan sát dự kiến:
+Expected observation:
 
 ~~~text
 SELECT ... FROM products WHERE id=?
@@ -1279,48 +1279,48 @@ UPDATE products SET ... WHERE id=? ...
 Flush completed
 ~~~
 
-Trong trường hợp thông thường, SQL UPDATE nằm **tại `flush` hoặc một thời điểm provider đồng bộ**, không bắt buộc xuất hiện ngay giữa lời gọi `changePrice` và dòng `println` kế tiếp.
+Typically, the SQL UPDATE appears **at `flush` or a provider synchronization point**, not necessarily right between calling `changePrice` and the next `println`.
 
-Nếu không thấy UPDATE, có thể entity không dirty, transaction không phù hợp, entity detached/read-only, mapping field không updatable, flush chưa xảy ra hoặc query/cache/SQL logger chưa cấu hình đúng. Không vội kết luận “Hibernate không theo dõi setter”.
+If no UPDATE appears, the entity may not be dirty, the transaction may be inappropriate, the entity may be detached/read-only, the field mapping may not be updatable, flush may not have occurred yet, or query/cache/SQL logger may be misconfigured. Do not jump to "Hibernate does not track setters".
 
-## 26. Một số hiểu nhầm phổ biến
+## 26. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| Mỗi lần gọi setter trên managed entity đều sinh UPDATE | Hibernate có thể gom thay đổi và xử lý tại flush |
-| Dirty checking cần query lại database để so sánh | Snapshot trong persistence context thường đủ cho entity managed |
-| Hibernate chỉ nhận biết thay đổi qua setter | Field access, snapshot và bytecode enhancement đều có thể tham gia |
-| Gọi `save()` mới lưu thay đổi của managed entity | Với managed entity, dirty checking + flush là cơ chế cốt lõi |
-| `flush()` có nghĩa transaction đã commit | Flush gửi SQL, vẫn có thể rollback |
-| Đổi field Java `@Transient` sẽ làm UPDATE | Field đó không thuộc persistent mapping |
-| Đổi `@Id` được xử lý như thay thuộc tính thường | Identifier không được đổi sau khi entity persistent |
-| Dirty checking luôn update đúng một cột vừa đổi | SQL static có thể gán nhiều cột; `@DynamicUpdate` là lựa chọn riêng |
-| Dirty checking tự phát hiện mọi sửa đổi sâu trong custom mutable object | Phụ thuộc mutability, snapshot, equality và enhancement |
-| Chỉ cần đổi phía inverse của quan hệ hai chiều | Owning side/mapping quyết định FK/association được ghi |
-| Bulk JPQL update vẫn gọi setter/callback từng entity | Bulk operation bỏ qua entity-level tracking bình thường |
-| `readOnly=true` luôn khóa mọi SQL UPDATE ở mọi provider | Đây là hint/cơ chế phụ thuộc framework/cấu hình |
-| Tăng `@Version` xảy ra cho mọi transaction đọc | Version chủ yếu phục vụ các lần cập nhật phù hợp |
-| Sau rollback object Java tự phục hồi field ban đầu | Java object có thể vẫn giữ giá trị đã sửa |
-| Dirty checking tự sửa dữ liệu khi trigger ở DB thay đổi cột | Context phải nạp/refresh theo cơ chế phù hợp |
+| Every setter call on a managed entity generates an UPDATE | Hibernate can batch changes and process them at flush |
+| Dirty checking needs to re-query the database to compare | The snapshot in the persistence context is usually enough for managed entities |
+| Hibernate only detects changes through setters | Field access, snapshots, and bytecode enhancement can all participate |
+| Calling `save()` is required to save changes to a managed entity | For managed entities, dirty checking + flush is the core mechanism |
+| `flush()` means the transaction is committed | Flush sends SQL; it can still roll back |
+| Changing a `@Transient` Java field triggers an UPDATE | That field is not part of the persistent mapping |
+| Changing `@Id` is handled like changing a normal attribute | The identifier must not be changed once the entity is persistent |
+| Dirty checking always updates only the single modified column | Static SQL may assign multiple columns; `@DynamicUpdate` is a separate choice |
+| Dirty checking automatically detects every deep edit in a custom mutable object | Depends on mutability, snapshots, equality, and enhancement |
+| Changing only the inverse side of a bidirectional relationship is enough | Owning side/mapping determines the written FK/association |
+| Bulk JPQL updates invoke per-entity setters/callbacks | Bulk operations bypass normal entity-level tracking |
+| `readOnly=true` always blocks all SQL UPDATEs across all providers | It is a framework/configuration-dependent hint/mechanism |
+| `@Version` increments on every read transaction | Versioning primarily applies to appropriate update operations |
+| After rollback, Java objects automatically restore original fields | Java objects may still retain the modified values |
+| Dirty checking automatically fixes data when a DB trigger alters a column | The context must reload/refresh via an appropriate mechanism |
 
-## 27. Bài tập tình huống
+## 27. Scenario exercises
 
-### Tình huống A — Không gọi `save`
+### Scenario A — Without calling `save`
 
-Một service dùng transaction, thực hiện:
+A transactional service executes:
 
 ~~~java
 Product p = em.find(Product.class, 10L);
 p.changePrice(new BigDecimal("490000.00"));
 ~~~
 
-Sau đó commit.
+Then commits.
 
-**Câu hỏi:** Có cần `em.persist(p)` lần nữa không?
+**Question:** Is `em.persist(p)` needed again?
 
-**Trả lời:** Không. `p` là managed entity do `find` trả về; Hibernate có thể phát hiện thay đổi và đồng bộ khi flush/commit.
+**Answer:** No. `p` is a managed entity returned by `find`; Hibernate can detect the change and synchronize at flush/commit.
 
-### Tình huống B — Sửa rồi sửa lại
+### Scenario B — Modify and modify back
 
 ~~~java
 Product p = em.find(Product.class, 10L);
@@ -1329,11 +1329,11 @@ p.changePrice(new BigDecimal("400000.00"));
 em.flush();
 ~~~
 
-Giả sử snapshot ban đầu là `400000.00`.
+Assume the initial snapshot was `400000.00`.
 
-**Trả lời:** Với snapshot comparison truyền thống và giá trị so sánh cuối cùng tương đương snapshot, Hibernate có thể coi price không dirty. Với enhancement hoặc type mapping khác, không nên cam kết chính xác SQL chỉ dựa vào số lần gán field.
+**Answer:** With traditional snapshot comparison where the final compared value matches the snapshot, Hibernate may consider price not dirty. With enhancement or different type mappings, do not guarantee exact SQL solely from the count of field assignments.
 
-### Tình huống C — Object detached
+### Scenario C — Detached object
 
 ~~~java
 Product p = em.find(Product.class, 10L);
@@ -1342,24 +1342,24 @@ p.changePrice(new BigDecimal("510000.00"));
 em.flush();
 ~~~
 
-**Trả lời:** Thay đổi sau detach không được context đó đồng bộ tự động. Cần nạp managed entity và sửa đúng field hoặc merge theo thiết kế.
+**Answer:** Changes after detach are not automatically synchronized by that context. You must load a managed entity and update the proper fields or merge per design.
 
-### Tình huống D — Collection được thêm phần tử
+### Scenario D — Element added to collection
 
 ~~~java
 Article a = em.find(Article.class, 7L);
 a.addTag("orm");
 ~~~
 
-**Trả lời:** Hibernate có thể nhận ra membership của persistent collection thay đổi và chèn/xóa hàng collection table khi flush, dù basic field của `Article` không đổi.
+**Answer:** Hibernate can recognize that persistent collection membership changed and insert/delete collection-table rows on flush, even if basic fields of `Article` did not change.
 
-### Tình huống E — Quan hệ hai chiều
+### Scenario E — Bidirectional relationship
 
-Một entity `Order` có field `customer` là owning `@ManyToOne`. Ứng dụng chỉ sửa `customer.getOrders().add(order)`, không đổi `order.customer`.
+An `Order` entity has an owning `@ManyToOne` field `customer`. The application only calls `customer.getOrders().add(order)`, without updating `order.customer`.
 
-**Trả lời:** Object graph có thể không nhất quán và FK chưa chắc được cập nhật. Cần sửa owning side và đồng bộ collection inverse bằng helper.
+**Answer:** The object graph may be inconsistent and the FK may not be updated. Modify the owning side and synchronize the inverse collection via a helper.
 
-### Tình huống F — Flush rồi rollback
+### Scenario F — Flush then rollback
 
 ~~~java
 p.changePrice(new BigDecimal("510000.00"));
@@ -1367,15 +1367,15 @@ em.flush();
 tx.rollback();
 ~~~
 
-**Trả lời:** SQL có thể đã được gửi, nhưng rollback hủy thay đổi chưa commit ở database. Object Java không nhất thiết tự trở lại giá cũ.
+**Answer:** SQL may have been sent, but rollback cancels uncommitted changes in the database. The Java object does not necessarily revert to the old price.
 
-### Tình huống G — Read-only entity
+### Scenario G — Read-only entity
 
-Entity được đánh dấu `@Immutable` và ứng dụng thay một thuộc tính đơn giản.
+An entity is marked `@Immutable` and the application changes a simple attribute.
 
-**Trả lời:** Không được dựa vào dirty checking để ghi cập nhật đó qua entity mapping; Hibernate coi entity immutable ở những cơ chế tương ứng.
+**Answer:** Do not rely on dirty checking to write that update via entity mapping; Hibernate treats the entity as immutable in the corresponding mechanisms.
 
-### Tình huống H — Bulk JPQL update
+### Scenario H — Bulk JPQL update
 
 ~~~java
 em.createQuery(
@@ -1383,11 +1383,11 @@ em.createQuery(
 ).executeUpdate();
 ~~~
 
-**Trả lời:** Đây không phải dirty checking trên từng managed `Product`. Các object đã nạp có thể còn giá trị cũ, cần xử lý context/cache và version rõ ràng.
+**Answer:** This is not per-managed-`Product` dirty checking. Already-loaded objects may retain stale values; handle context/cache and versioning explicitly.
 
-### Tình huống I — Một field thay đổi nhưng SQL chứa nhiều cột
+### Scenario I — One field changed but SQL contains many columns
 
-Hibernate log:
+Hibernate logs:
 
 ~~~sql
 UPDATE products
@@ -1395,50 +1395,50 @@ SET name=?, sku=?, price=?, stock_quantity=?, version=?
 WHERE id=? AND version=?;
 ~~~
 
-Trong khi code chỉ sửa `price`.
+While the code only modified `price`.
 
-**Trả lời:** Điều đó không phủ nhận dirty checking. Cơ chế xác định dirty state và cơ chế tạo danh sách cột SQL là hai phần khác nhau. Có thể xem `@DynamicUpdate` khi cần và sau khi đánh giá trade-off.
+**Answer:** That does not contradict dirty checking. Determining dirty state and generating the SQL column list are two separate parts. Consider `@DynamicUpdate` when warranted after evaluating trade-offs.
 
-### Tình huống J — Value object mutable
+### Scenario J — Mutable value object
 
-Ứng dụng sửa nội dung trong object custom mà không gán lại field entity.
+The application modifies content inside a custom object without reassigning the entity field.
 
-**Trả lời:** Khả năng nhận biết phụ thuộc mapping, mutability plan, snapshot và enhancement. Ưu tiên value object bất biến/thay toàn bộ giá trị hoặc cấu hình kiểu mutable đúng cách.
+**Answer:** Detection capability depends on mapping, mutability plan, snapshots, and enhancement. Prefer immutable value objects / full replacement or configure the mutable type properly.
 
-## 28. Quy trình xác định vì sao một UPDATE không xuất hiện
+## 28. Diagnostic workflow for why an UPDATE does not appear
 
 ~~~mermaid
 flowchart TD
-    A["Đã thay đổi giá trị trên một entity?"] --> B{"Entity đang managed?"}
-    B -- "Không" --> C["New/detached: cần persist hoặc thao tác trên managed instance"]
-    B -- "Có" --> D{"Thuộc tính có persistent, mutable, updatable?"}
-    D -- "Không" --> E["Kiểm tra @Transient, @Immutable, updatable=false, access"]
-    D -- "Có" --> F{"Giá trị hiện tại có được xem là dirty?"}
-    F -- "Không" --> G["Xem snapshot, equality, mutability và enhanced tracking"]
-    F -- "Có" --> H{"Đã đến thời điểm flush phù hợp?"}
-    H -- "Không" --> I["Kiểm tra transaction và FlushMode"]
-    H -- "Có" --> J{"SQL và transaction có thành công?"}
-    J -- "Không" --> K["Xem lỗi constraint, optimistic lock, rollback"]
-    J -- "Có" --> L["Database được đồng bộ trong transaction"]
+    A["Changed a value on an entity?"] --> B{"Is the entity managed?"}
+    B -- "No" --> C["New/detached: need persist or operate on managed instance"]
+    B -- "Yes" --> D{"Is the attribute persistent, mutable, updatable?"}
+    D -- "No" --> E["Check @Transient, @Immutable, updatable=false, access"]
+    D -- "Yes" --> F{"Is the current value considered dirty?"}
+    F -- "No" --> G["Check snapshot, equality, mutability, and enhanced tracking"]
+    F -- "Yes" --> H{"Has the appropriate flush point been reached?"}
+    H -- "No" --> I["Check transaction and FlushMode"]
+    H -- "Yes" --> J{"Did SQL and transaction succeed?"}
+    J -- "No" --> K["Check constraint errors, optimistic lock, rollback"]
+    J -- "Yes" --> L["Database synchronized within transaction"]
 ~~~
 
-Sơ đồ giúp phân biệt bốn nhóm nguyên nhân: **vòng đời**, **mapping**, **phát hiện thay đổi** và **flush/transaction**. Không nên sửa mã bằng cách thêm `save()` hoặc gọi `flush()` ở mọi nơi trước khi xác định nhóm lỗi đúng.
+This diagram helps separate four cause groups: **lifecycle**, **mapping**, **change detection**, and **flush/transaction**. Do not patch code by adding `save()` or calling `flush()` everywhere before identifying the right cause group.
 
-## 29. Tổng kết
+## 29. Summary
 
-**Dirty checking là cơ chế Hibernate nhận biết trạng thái persistent của managed entity đã thay đổi so với trạng thái được quản lý trước đó.** Trong trường hợp thông dụng, Hibernate lưu snapshot khi nạp entity và so sánh với trạng thái hiện tại lúc flush; với bytecode enhancement, nó có thể sử dụng thông tin thay đổi được ghi nhận ở cấp bytecode.
+**Dirty checking is the mechanism by which Hibernate identifies that the persistent state of a managed entity has changed relative to previously managed state.** In the common case, Hibernate stores a snapshot when loading the entity and compares it against current state at flush; with bytecode enhancement, it can use change information recorded at the bytecode level.
 
-Những ý quan trọng cần giữ:
+Key points to keep in mind:
 
-1. **Managed entity là điều kiện nền tảng.** Đối tượng new hoặc detached không tự được context dirty-check để cập nhật.
-2. **So sánh trạng thái không đồng nghĩa đọc lại database.** Snapshot được duy trì trong persistence context.
-3. **Dirty checking thường xảy ra khi flush**, không đồng nghĩa SQL chạy tại mỗi setter.
-4. **Flush khác commit.** SQL đã gửi vẫn có thể rollback.
-5. **Basic attributes, embeddables và collections có cơ chế tracking liên quan nhưng khác nhau**; các thay đổi sâu trong custom mutable type cần mapping đúng.
-6. **`@DynamicUpdate` điều chỉnh SQL cập nhật cột nào**, không phải điều kiện để Hibernate có thể nhận biết thay đổi.
-7. **`@Version` kiểm soát cập nhật cạnh tranh**, không thay thế dirty checking.
-8. **Entity bulk update và SQL native bỏ qua entity-level tracking thông thường**; cần quản lý state/cache sau thao tác.
-9. **Không nhầm read-only, transient, non-updatable và identifier với thuộc tính ghi bình thường.**
-10. **Hiệu năng phụ thuộc kích thước persistence context và lượng SQL**, nên đo trước khi tối ưu enhancement hoặc flush mode.
+1. **A managed entity is the foundational requirement.** New or detached objects are not automatically dirty-checked by the context for updates.
+2. **Comparing state does not mean re-reading the database.** Snapshots are maintained inside the persistence context.
+3. **Dirty checking usually runs at flush**, not as SQL executed on every setter.
+4. **Flush differs from commit.** Sent SQL can still be rolled back.
+5. **Basic attributes, embeddables, and collections have related but distinct tracking mechanisms**; deep edits inside custom mutable types require proper mapping.
+6. **`@DynamicUpdate` adjusts which columns SQL updates**, not whether Hibernate can detect changes.
+7. **`@Version` controls concurrent updates**, not replacing dirty checking.
+8. **Bulk entity updates and native SQL bypass normal entity-level tracking**; manage state/cache after such operations.
+9. **Do not confuse read-only, transient, non-updatable, and identifier attributes with normal writable attributes.**
+10. **Performance depends on persistence context size and SQL volume**, so measure before optimizing enhancement or flush mode.
 
-Khi hiểu vòng **nạp entity → giữ trạng thái gốc → sửa managed object → phát hiện dirty state → flush SQL → commit/rollback**, bạn có thể viết phương thức nghiệp vụ rõ nghĩa mà không phải quản lý từng câu `UPDATE` thủ công, đồng thời biết chính xác nơi cần kiểm tra khi Hibernate không ghi một thay đổi như mong đợi.
+Once you understand the cycle **load entity → retain baseline state → modify managed object → detect dirty state → flush SQL → commit/rollback**, you can write clear domain methods without manually managing every `UPDATE` statement, while knowing exactly where to inspect when Hibernate does not persist a change as expected.

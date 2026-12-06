@@ -1,36 +1,36 @@
-# Chạy foreground, detached và phiên tương tác với stdin hoặc TTY
+# Running in Foreground, Detached, and Interactive Sessions with stdin or TTY
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Khi chạy một container, người dùng cần quyết định tiến trình sẽ gắn với terminal hiện tại hay chạy nền, đồng thời xác định container có cần nhận dữ liệu từ stdin và có cần một terminal giả lập hay không. Những lựa chọn này ảnh hưởng đến cách xem output, gửi tín hiệu, nhập lệnh, tương tác với shell và quản lý vòng đời tiến trình.
+When running a container, you must decide whether the process attaches to the current terminal or runs in the background, as well as whether the container needs to receive input via `stdin` and whether it needs a pseudo-terminal. These choices affect how output is viewed, signals are sent, commands are entered, shells are interacted with, and process lifecycles are managed.
 
-Container thường chạy một tiến trình chính do image khai báo qua ENTRYPOINT hoặc CMD. Container engine tạo môi trường thực thi rồi khởi chạy tiến trình đó. CLI có thể chờ tiến trình kết thúc và gắn terminal của người dùng vào luồng input/output, hoặc trả quyền điều khiển ngay sau khi container được khởi chạy ở chế độ detached.
+A container normally runs a primary process declared by the image via `ENTRYPOINT` or `CMD`. The container engine prepares the execution environment and launches that process. The CLI can either wait for the process to exit and attach the user's terminal to its input/output streams, or return control immediately after launching the container in detached mode.
 
-Hai cặp khái niệm cần phân biệt:
+Two pairs of concepts should be distinguished:
 
-- **Foreground và detached** mô tả cách lệnh chạy container gắn với phiên terminal của người dùng.
-- **stdin và TTY** mô tả khả năng nhận input và việc cấp một pseudo-terminal cho tiến trình trong container.
+- **Foreground vs. detached** describes how the container run command attaches to the user's terminal session.
+- **stdin vs. TTY** describes input reception capability and allocation of a pseudo-terminal for the process inside the container.
 
-Chúng là các lựa chọn độc lập. Một container có thể chạy foreground nhưng không có TTY; cũng có thể chạy detached nhưng vẫn giữ stdin mở hoặc được cấp TTY. Việc chọn đúng tùy chọn giúp tránh lỗi chương trình chờ input, terminal không hiển thị đúng, tín hiệu không đến tiến trình như mong đợi hoặc log bị hiểu nhầm.
+These are independent choices. A container can run in the foreground without a TTY; it can also run detached while keeping stdin open or having a TTY allocated. Choosing the right options avoids issues such as programs hanging on input, malformed terminal output, signals failing to reach the process as expected, or misinterpreting logs.
 
-Bài học thuộc chương **Chạy container và quản lý vòng đời tiến trình** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Running Containers and Process Lifecycle Management** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images and managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-- Phân biệt container chạy foreground và detached.
-- Giải thích vai trò của stdin, stdout, stderr và pseudo-TTY.
-- Phân biệt các tùy chọn -i và -t, hiểu vì sao thường kết hợp thành -it.
-- Chọn cách chạy phù hợp cho dịch vụ nền, shell tương tác, lệnh batch và pipeline.
-- Phân biệt attach với exec và biết cách tách terminal khỏi container đang chạy.
-- Theo dõi output, gửi tín hiệu, dừng và dọn dẹp container an toàn.
+- Distinguish foreground and detached container execution.
+- Explain the roles of `stdin`, `stdout`, `stderr`, and pseudo-TTY.
+- Distinguish `-i` and `-t` options and understand why they are frequently combined as `-it`.
+- Choose the appropriate run mode for background services, interactive shells, batch commands, and pipelines.
+- Distinguish `attach` from `exec` and know how to detach a terminal from a running container.
+- Monitor output, send signals, stop, and clean up containers safely.
 
-## Tiến trình container và terminal của người dùng
+## Container Processes and the User Terminal
 
-Một container thường được tạo để chạy tiến trình chính. Tiến trình này có thể là web server, worker, shell hoặc một lệnh ngắn. Container được xem là đang chạy khi tiến trình chính còn hoạt động; khi tiến trình chính kết thúc, container chuyển sang trạng thái đã dừng.
+A container is typically created to run a primary process. This process might be a web server, worker, shell, or short-lived command. A container is considered running while its main process is active; once the main process terminates, the container transitions to a stopped state.
 
-Luồng khái quát:
+High-level flow:
 
-    Terminal người dùng
+    User Terminal
           |
           v
        Docker CLI
@@ -44,108 +44,108 @@ Luồng khái quát:
           |
           +---- stdout
           +---- stderr
-          +<--- stdin (nếu được cấu hình)
+          +<--- stdin (if configured)
 
-Khi chạy foreground và attach, CLI kết nối luồng output của container với terminal và có thể chuyển input từ terminal vào stdin của container. CLI thường chờ cho đến khi tiến trình container kết thúc hoặc người dùng ngắt kết nối theo cách phù hợp.
+In foreground/attached execution, the CLI connects the container's output streams to the terminal and can forward terminal input to the container's stdin. The CLI usually waits until the container process exits or the user disconnects cleanly.
 
-Khi chạy detached, CLI yêu cầu engine khởi chạy container rồi trả về quyền điều khiển terminal ngay sau khi container được tạo/chạy. Tiến trình container tiếp tục hoạt động do engine/runtime quản lý. Người dùng xem output sau đó bằng lệnh logs, kiểm tra trạng thái bằng ps hoặc kết nối vào container bằng attach/exec.
+In detached execution, the CLI asks the engine to start the container and returns terminal control immediately after creation/startup. The container process continues running under engine/runtime management. The user inspects output afterward with `logs`, checks status with `ps`, or connects to the container via `attach`/`exec`.
 
-Terminal của người dùng không phải là tiến trình container. Việc đóng terminal hoặc ngắt kết nối CLI không đồng nghĩa trong mọi trường hợp với việc tiến trình container bị dừng; hành vi cụ thể phụ thuộc chế độ chạy, cách gửi tín hiệu và engine.
+The user's terminal is not the container process itself. Closing a terminal or disconnecting the CLI does not always stop the container process; exact behavior depends on the run mode, signal handling, and engine.
 
-## Chạy foreground
+## Foreground Execution
 
-### Cách hoạt động
+### How It Works
 
-Foreground là cách chạy mặc định phổ biến của lệnh docker run hoặc podman run khi không chỉ định tùy chọn detached. CLI giữ phiên làm việc và gắn output của container vào terminal hiện tại. Người dùng nhìn thấy log trực tiếp và có thể gửi input nếu stdin được mở.
+Foreground is the common default mode of `docker run` or `podman run` when no detached flag is specified. The CLI holds the session and attaches the container's output to the current terminal. The user sees logs live and can send input if stdin is open.
 
-Ví dụ:
+Example:
 
     docker run --name web-lab nginx:alpine
 
-Container web-lab chạy foreground. Các log của Nginx xuất hiện trong terminal. Khi nhấn Ctrl+C, terminal gửi tín hiệu ngắt qua phiên gắn kết; Docker CLI chuyển tiếp tín hiệu phù hợp đến tiến trình container theo cơ chế của engine. Với tiến trình xử lý SIGINT, ứng dụng có thể dừng. Sau khi container kết thúc, lệnh trả lại prompt.
+The `web-lab` container runs in the foreground. Nginx logs appear in the terminal. When pressing `Ctrl+C`, the terminal sends an interrupt signal through the attached session; the Docker CLI forwards the appropriate signal to the container process per the engine's mechanism. For processes handling `SIGINT`, the application can shut down. After the container terminates, the command returns the prompt.
 
-Podman có cách sử dụng tương tự:
+Podman usage is similar:
 
     podman run --name web-lab docker.io/library/nginx:alpine
 
-Foreground hữu ích khi:
+Foreground mode is useful when:
 
-- Thử một image hoặc lệnh ngắn.
-- Theo dõi log ngay khi ứng dụng khởi động.
-- Chạy tác vụ batch cần chờ kết quả và exit code.
-- Debug một tiến trình trong môi trường lab.
-- Chạy chương trình cần nhận input từ terminal.
+- Testing an image or short command.
+- Observing startup logs immediately as the application launches.
+- Running batch tasks where you need to wait for completion and exit code.
+- Debugging a process in a lab environment.
+- Running a program that needs terminal input.
 
-### Foreground không tự động có stdin tương tác
+### Foreground Does Not Automatically Provide Interactive stdin
 
-Chạy foreground không có nghĩa stdin luôn mở và cũng không có nghĩa container có TTY. Một lệnh như sau vẫn chạy foreground và hiển thị output:
+Running in the foreground does not mean stdin is always open, nor does it mean the container has a TTY. A command like the following still runs in the foreground and prints output:
 
     docker run --name check alpine:3.20 sh -c 'echo started; sleep 2; echo finished'
 
-Lệnh không cần shell tương tác. Nó thực thi một chuỗi lệnh cố định rồi thoát.
+The command does not need an interactive shell. It executes a fixed sequence of commands and exits.
 
-Nếu chương trình cần đọc dữ liệu từ stdin, hãy mở stdin bằng tùy chọn phù hợp. Nếu chương trình cần hành vi terminal như prompt, xử lý phím điều khiển hoặc giao diện dòng lệnh tương tác, thường cần cấp thêm TTY.
+If a program needs to read data from stdin, open stdin with the appropriate flag. If a program requires terminal behavior like prompts, control key handling, or interactive CLI UIs, a TTY must usually be allocated as well.
 
-### Theo dõi exit code
+### Tracking the Exit Code
 
-Khi container chạy foreground và tiến trình chính kết thúc, CLI nhận trạng thái kết thúc. Exit code giúp pipeline hoặc script xác định tác vụ thành công hay thất bại.
+When a container runs in the foreground and the main process exits, the CLI receives the exit status. Exit codes allow pipelines or scripts to determine whether a task succeeded or failed.
 
-Ví dụ:
+Example:
 
     docker run --rm alpine:3.20 sh -c 'exit 7'
     echo $?
 
-Trong shell Linux, lệnh echo $? hiển thị exit code của lệnh trước đó. Giá trị khác 0 thường biểu thị lỗi theo quy ước của chương trình. Không phải mọi exit code khác 0 đều có cùng ý nghĩa; cần đọc tài liệu hoặc log của ứng dụng.
+In a Linux shell, `echo $?` displays the exit code of the preceding command. A non-zero value usually indicates an error by program convention. Not all non-zero exit codes share the same meaning; consult application documentation or logs.
 
-Tùy chọn --rm yêu cầu engine tự xóa container sau khi container kết thúc. Nó phù hợp với tác vụ thử nghiệm hoặc batch không cần giữ lại container đã dừng để kiểm tra sau.
+The `--rm` flag tells the engine to remove the container automatically once it finishes. It suits test jobs or batch runs where retaining the stopped container for post-mortem inspection is unnecessary.
 
-## Chạy detached
+## Detached Execution
 
-### Cách hoạt động
+### How It Works
 
-Detached mode khởi chạy container ở chế độ nền và trả quyền điều khiển terminal cho người dùng. Với Docker, dùng tùy chọn -d hoặc --detach:
+Detached mode launches the container in the background and returns terminal control to the user. In Docker, use `-d` or `--detach`:
 
     docker run -d --name web -p 8080:80 nginx:alpine
 
-CLI trả về ID container. Nginx tiếp tục chạy trong nền do Docker Engine và runtime quản lý.
+The CLI returns the container ID. Nginx continues running in the background managed by Docker Engine and the runtime.
 
-Với Podman:
+With Podman:
 
     podman run -d --name web -p 8080:80 docker.io/library/nginx:alpine
 
-Detached phù hợp với:
+Detached mode is suitable for:
 
-- Web server, API server và service cần chạy liên tục.
-- Database hoặc message broker trong môi trường phát triển.
-- Nhiều container chạy đồng thời.
-- Lab cần terminal để thực hiện các thao tác khác.
-- Workflow triển khai trong đó việc tạo container và quan sát log là các bước riêng.
+- Web servers, API servers, and continuously running services.
+- Databases or message brokers in development environments.
+- Running multiple containers concurrently.
+- Labs where the terminal is needed for other operations.
+- Deployment workflows where container creation and log observation are separate steps.
 
-### Quản lý container detached
+### Managing Detached Containers
 
-Sau khi khởi chạy, có thể dùng các lệnh sau:
+After launching, these commands can be used:
 
-    # Liệt kê container đang chạy
+    # List running containers
     docker ps
 
-    # Xem log hiện có
+    # View existing logs
     docker logs web
 
-    # Theo dõi log mới liên tục
+    # Follow new logs continuously
     docker logs -f web
 
-    # Xem trạng thái và cấu hình
+    # Inspect status and configuration
     docker inspect web
 
-    # Dừng container một cách có kiểm soát
+    # Stop the container gracefully
     docker stop web
 
-    # Xóa container đã dừng
+    # Remove the stopped container
     docker rm web
 
-docker logs -f tiếp tục hiển thị log mới cho đến khi người dùng ngắt lệnh theo dõi. Việc dừng lệnh logs không dừng container. Đây là khác biệt quan trọng giữa kết nối quan sát output và vòng đời tiến trình chính.
+`docker logs -f` continues printing new logs until the user interrupts the follow command. Stopping the `logs` command does not stop the container. This is an important distinction between observing output streams and the lifecycle of the main process.
 
-Có thể thực hiện tương tự với Podman:
+Podman supports equivalent commands:
 
     podman ps
     podman logs -f web
@@ -153,288 +153,288 @@ Có thể thực hiện tương tự với Podman:
     podman stop web
     podman rm web
 
-### Detached không có nghĩa là mất output
+### Detached Does Not Mean Losing Output
 
-Output của tiến trình container vẫn có thể được engine thu thập theo logging configuration. Người dùng có thể xem lại bằng docker logs hoặc podman logs nếu driver và cấu hình logging hỗ trợ. Detached chỉ tách phiên CLI ban đầu khỏi vòng đời tiến trình; nó không tự động tắt stdout/stderr của ứng dụng.
+Container process output can still be captured by the engine according to logging configuration. Users can view it later with `docker logs` or `podman logs` if the logging driver and configuration support it. Detached mode only separates the initial CLI session from the process lifecycle; it does not automatically disable application `stdout`/`stderr`.
 
-Ứng dụng container thường nên ghi log ra stdout và stderr để engine hoặc nền tảng log thu thập. Nếu ứng dụng chỉ ghi vào file bên trong writable layer, việc xem log cần truy cập file đó và dữ liệu có thể mất khi container bị xóa nếu không lưu ở volume.
+Containerized applications should generally write logs to `stdout` and `stderr` so the engine or logging platform can collect them. If an application logs solely to files inside the writable layer, viewing logs requires accessing those files, and data may be lost if the container is removed without volume storage.
 
-## stdin, stdout và stderr
+## stdin, stdout, and stderr
 
-Các tiến trình Unix thường dùng ba luồng chuẩn:
+Unix processes typically use three standard streams:
 
-| Luồng | File descriptor | Vai trò |
+| Stream | File Descriptor | Role |
 |---|---:|---|
-| stdin | 0 | Nhận dữ liệu đầu vào |
-| stdout | 1 | Xuất kết quả thông thường |
-| stderr | 2 | Xuất thông báo lỗi và chẩn đoán |
+| stdin | 0 | Receives input data |
+| stdout | 1 | Outputs standard results |
+| stderr | 2 | Outputs error and diagnostic messages |
 
-Container engine có thể nối các luồng này với CLI, logging driver hoặc một nguồn/đích khác tùy cách tạo container.
+The container engine can connect these streams to the CLI, a logging driver, or other sources/destinations depending on how the container is created.
 
 ### stdin
 
-stdin là luồng dữ liệu đầu vào của tiến trình. Nếu chương trình cần đọc một dòng, một file hoặc dữ liệu được pipe từ lệnh khác, stdin phải được mở và kết nối đúng cách.
+`stdin` is the process's input data stream. If a program reads a line, file, or data piped from another command, `stdin` must be opened and wired properly.
 
-Tùy chọn -i hoặc --interactive của Docker giữ stdin mở ngay cả khi không attach. Khi chạy foreground, tùy chọn này cho phép dữ liệu từ phiên CLI được chuyển vào container. Khi chạy detached, -i có thể giữ stdin mở để một tiến trình tiếp tục chờ dữ liệu, nhưng người dùng cần một cách kết nối hoặc gửi dữ liệu phù hợp.
+Docker's `-i` or `--interactive` option keeps `stdin` open even when not attached. In foreground mode, it allows data from the CLI session to pass into the container. In detached mode, `-i` can keep `stdin` open for a process waiting on input, though an appropriate mechanism is needed to attach or feed data.
 
-Ví dụ gửi nội dung qua pipe:
+Example piping content:
 
     printf 'hello container\n' | docker run --rm -i alpine:3.20 cat
 
-Lệnh printf tạo dữ liệu ở host, docker run -i giữ stdin container mở và nối dữ liệu pipe vào tiến trình cat. cat đọc đến EOF rồi kết thúc.
+The `printf` command produces data on the host, `docker run -i` keeps container `stdin` open, and pipes the data into the `cat` process. `cat` reads until EOF and exits.
 
-Nếu bỏ -i, stdin của container không được giữ mở theo cách này và chương trình có thể nhận EOF ngay hoặc không nhận dữ liệu như mong đợi.
+Omitting `-i` prevents container `stdin` from staying open in this manner, and the program may receive EOF immediately or fail to read input as expected.
 
-### stdout và stderr
+### stdout and stderr
 
-stdout và stderr thường được engine thu thập để phục vụ logs. Với foreground attach, nội dung được hiển thị trong terminal. Với detached, output vẫn có thể được ghi bởi logging driver và xem lại sau.
+`stdout` and `stderr` are typically collected by the engine for logs. In attached foreground mode, content appears in the terminal. In detached mode, output can still be recorded by the logging driver and inspected later.
 
-Có thể chuyển hướng output trong shell của host:
+Output can be redirected in the host shell:
 
     docker run --rm alpine:3.20 sh -c 'echo normal; echo problem >&2' > output.txt 2> errors.txt
 
-Trong ví dụ, stdout của lệnh CLI được chuyển vào output.txt và stderr vào errors.txt. Cách chuyển hướng cụ thể phụ thuộc shell đang sử dụng.
+In this example, the CLI command's `stdout` goes to `output.txt` and `stderr` goes to `errors.txt`. Exact redirection syntax depends on the shell in use.
 
-Không nên giả định mọi ứng dụng đều ghi log vào stdout/stderr. Hãy cấu hình ứng dụng theo cách phù hợp với môi trường container và hệ thống thu thập log.
+Do not assume every application writes logs to `stdout`/`stderr`. Configure applications appropriately for container environments and log collection systems.
 
-## TTY và pseudo-terminal
+## TTY and Pseudo-Terminals
 
-### TTY là gì?
+### What Is a TTY?
 
-TTY là thiết bị đầu cuối (terminal) mà chương trình có thể sử dụng để nhận input và hiển thị output theo các quy tắc terminal. Khi chạy container với tùy chọn -t hoặc --tty, engine cấp một pseudo-terminal (PTY) cho tiến trình trong container.
+A TTY is a terminal device that programs can use to read input and render output according to terminal conventions. When running a container with `-t` or `--tty`, the engine allocates a pseudo-terminal (PTY) for the process inside the container.
 
-PTY thường có hai đầu:
+A PTY typically has two ends:
 
-- **Master:** đầu được engine/CLI quản lý để trao đổi dữ liệu với phiên terminal.
-- **Slave:** thiết bị terminal mà tiến trình bên trong container nhìn thấy, thường dưới dạng /dev/pts/N.
+- **Master:** the end managed by the engine/CLI to exchange data with the terminal session.
+- **Slave:** the terminal device visible inside the container, typically as `/dev/pts/N`.
 
-Pseudo-TTY mô phỏng một terminal thực. Nó hỗ trợ các hành vi như line discipline, echo ký tự, xử lý phím điều khiển, kích thước terminal và một số đặc tính tương tác mà chương trình có thể kiểm tra qua isatty.
+A pseudo-TTY emulates a real terminal. It supports behaviors such as line discipline, character echoing, control key handling, terminal sizing, and interactive traits programs can check via `isatty`.
 
-### Tùy chọn -t
+### The -t Option
 
-Tùy chọn -t yêu cầu cấp TTY. Nó không tự giữ stdin mở. Một tiến trình có thể có TTY nhưng không có input được giữ mở theo cách người dùng mong muốn; để phiên shell tương tác thông thường, người ta thường kết hợp -i và -t.
+The `-t` flag requests TTY allocation. It does not automatically keep `stdin` open. A process might have a TTY without `stdin` kept open as expected; for normal interactive shell sessions, `-i` and `-t` are usually combined.
 
-TTY có thể ảnh hưởng đến cách ứng dụng xuất output. Một số chương trình chỉ bật màu sắc, progress bar hoặc chế độ hiển thị cập nhật tại chỗ khi stdout là terminal. Một số thư viện cũng chuyển sang chế độ buffering khác khi output là TTY.
+A TTY can affect how an application emits output. Some programs enable colors, progress bars, or in-place terminal updates only when `stdout` is a terminal. Certain libraries also switch buffering modes when output goes to a TTY.
 
-TTY không cần thiết cho phần lớn service chạy nền. Nếu cấp TTY không cần thiết, có thể làm thay đổi định dạng output hoặc hành vi buffering, gây khó khăn cho hệ thống thu thập log.
+A TTY is unnecessary for most background services. Allocating an unnecessary TTY can alter output formatting or buffering behavior, complicating log collection systems.
 
-### Tùy chọn -i và -t khác nhau thế nào?
+### How Do -i and -t Differ?
 
-| Tùy chọn | Tác dụng | Điều không tự bảo đảm |
+| Option | Effect | What It Does Not Guarantee |
 |---|---|---|
-| -i | Giữ stdin mở | Không tự cấp pseudo-TTY |
-| -t | Cấp pseudo-TTY | Không tự giữ stdin mở |
-| -it | Giữ stdin mở và cấp pseudo-TTY | Không tự biến một tiến trình batch thành shell tương tác |
-| Không có cả hai | Không yêu cầu giữ stdin hoặc cấp TTY | Vẫn có thể chạy lệnh foreground và thu thập output |
+| -i | Keeps stdin open | Does not allocate a pseudo-TTY |
+| -t | Allocates a pseudo-TTY | Does not keep stdin open |
+| -it | Keeps stdin open and allocates a pseudo-TTY | Does not turn a batch process into an interactive shell |
+| Neither | Does not keep stdin open or allocate a TTY | Still runs foreground commands and captures output |
 
-Vì vậy, lệnh docker run -it alpine sh thường được dùng để mở shell tương tác. Lệnh docker run -i alpine cat có thể đọc dữ liệu pipe mà không cần TTY. Một service detached thông thường thường không cần -it.
+Therefore, `docker run -it alpine sh` is commonly used to launch an interactive shell. `docker run -i alpine cat` reads piped data without needing a TTY. A standard detached service usually does not need `-it`.
 
-## Chạy phiên shell tương tác
+## Running Interactive Shell Sessions
 
-### Kết hợp -i và -t
+### Combining -i and -t
 
-Ví dụ:
+Example:
 
     docker run --rm -it alpine:3.20 sh
 
-- -i giữ stdin mở để shell nhận lệnh.
-- -t cấp pseudo-TTY để shell nhận diện phiên terminal và hỗ trợ tương tác.
-- sh là tiến trình chính của container.
+- `-i` keeps stdin open so the shell receives commands.
+- `-t` allocates a pseudo-TTY so the shell recognizes a terminal session and supports interactivity.
+- `sh` is the container's main process.
 
-Người dùng có thể gõ lệnh, xem prompt và dùng các phím điều khiển. Khi gõ exit hoặc nhấn Ctrl+D, shell kết thúc; vì shell là tiến trình chính, container cũng kết thúc. Do có --rm, container được xóa sau khi kết thúc.
+Users can type commands, see prompts, and use control keys. Typing `exit` or pressing `Ctrl+D` terminates the shell; because the shell is the main process, the container stops as well. Due to `--rm`, the container is deleted upon termination.
 
-Với Podman:
+With Podman:
 
     podman run --rm -it docker.io/library/alpine:3.20 sh
 
-### Không có TTY nhưng vẫn nhận stdin
+### Receiving stdin Without a TTY
 
-Một chương trình có thể đọc input từ stdin mà không cần terminal:
+A program can read input from stdin without needing a terminal:
 
     printf 'line one\nline two\n' | docker run --rm -i alpine:3.20 sh -c 'while read line; do echo "received: $line"; done'
 
-Đây là kiểu tương tác qua stream, phù hợp với pipeline và tự động hóa. Chương trình không cần prompt hoặc xử lý phím điều khiển.
+This is stream-based interaction suited for pipelines and automation. The program needs neither a prompt nor control-key processing.
 
-### Có TTY nhưng không cần shell
+### Having a TTY Without an Interactive Shell
 
-Một số công cụ CLI cần terminal để hiển thị giao diện hoặc xác định kích thước màn hình, dù không phải shell:
+Some CLI tools require a terminal to render UI elements or query screen dimensions even when they are not shells:
 
     docker run --rm -it alpine:3.20 sh -c 'test -t 0 && echo stdin-is-tty'
 
-Lệnh kiểm tra file descriptor 0 có phải terminal hay không. Nếu không cấp -t, kết quả thường khác. Đây là ví dụ minh họa cách ứng dụng phát hiện TTY.
+This command tests whether file descriptor 0 is a terminal. Without `-t`, the result differs. This illustrates how applications detect a TTY.
 
-## Attach và exec: hai cách kết nối khác nhau
+## Attach vs. Exec: Two Different Connection Methods
 
 ### docker attach
 
-attach kết nối terminal hiện tại với luồng stdin/stdout/stderr của tiến trình chính đang chạy trong container. Nó không tạo tiến trình ứng dụng mới.
+`attach` connects the current terminal to the `stdin`/`stdout`/`stderr` streams of the main process running inside the container. It does not start a new application process.
 
-Ví dụ:
+Example:
 
     docker run -d -it --name shell-lab alpine:3.20 sh
     docker attach shell-lab
 
-Sau khi attach, người dùng tương tác với shell chính đã khởi chạy trong container. Nếu nhập exit, shell chính kết thúc và container dừng.
+After attaching, the user interacts with the main shell launched inside the container. Entering `exit` terminates the main shell and stops the container.
 
-Để tách terminal khỏi container đang chạy mà không dừng tiến trình, Docker hỗ trợ detach sequence mặc định Ctrl+P rồi Ctrl+Q trong phiên attach. Sequence này chỉ tách phiên terminal; container tiếp tục chạy. Tùy chọn detach keys có thể cấu hình khác.
+To detach the terminal from a running container without stopping the process, Docker supports the default detach sequence `Ctrl+P` followed by `Ctrl+Q` in an attached session. This sequence only detaches the terminal session; the container continues running. Detach keys can be customized.
 
-Không nên nhầm Ctrl+C với thao tác detach. Trong phiên attach có TTY, Ctrl+C thường gửi SIGINT tới foreground process group bên trong terminal; ứng dụng có thể kết thúc. Nếu mục tiêu chỉ là rời phiên, dùng detach sequence phù hợp.
+Do not confuse `Ctrl+C` with detaching. In an attached session with a TTY, `Ctrl+C` typically sends `SIGINT` to the terminal's foreground process group, which can terminate the application. When the goal is simply to leave the session, use the detach sequence.
 
 ### docker exec
 
-exec tạo một tiến trình mới bên trong container đang chạy. Nó thường được dùng để mở shell phục vụ kiểm tra hoặc chạy lệnh chẩn đoán:
+`exec` starts a new process inside a running container. It is commonly used to open a shell for inspection or run diagnostic commands:
 
     docker exec -it web sh
 
-Lệnh này tạo shell mới trong container web. Shell mới không phải tiến trình chính đã khởi chạy container. Khi gõ exit, shell được tạo bởi exec kết thúc nhưng container web vẫn tiếp tục chạy nếu tiến trình chính còn hoạt động.
+This command creates a new shell inside the `web` container. The new shell is not the main process that started the container. Typing `exit` ends the `exec`-spawned shell, while the `web` container keeps running as long as its main process stays alive.
 
-Có thể chạy lệnh không tương tác:
+Commands can also be run non-interactively:
 
     docker exec web nginx -t
     docker exec web cat /etc/os-release
 
-exec hữu ích cho debugging, nhưng không nên phụ thuộc vào việc vào container thủ công để cấu hình ứng dụng trong môi trường triển khai. Cấu hình nên được đưa vào image, biến môi trường, volume hoặc hệ thống điều phối phù hợp.
+`exec` is helpful for debugging, but you should not rely on manually entering containers to configure applications in deployment environments. Configuration belongs in images, environment variables, volumes, or orchestration systems.
 
-| Thao tác | Kết nối đến đâu? | Có tạo process mới? | Kết thúc phiên có dừng container? |
+| Operation | Connects To | Creates New Process? | Does Exiting Session Stop Container? |
 |---|---|---:|---|
-| attach | Luồng của tiến trình chính | Không | Có thể, nếu tiến trình chính kết thúc |
-| exec | Tiến trình mới trong container | Có | Thường không, nếu tiến trình chính còn chạy |
-| logs -f | Luồng log được engine thu thập | Không | Không; dừng theo dõi log không dừng container |
+| attach | Main process streams | No | Possibly, if the main process exits |
+| exec | New process inside container | Yes | Usually no, provided the main process keeps running |
+| logs -f | Log stream collected by engine | No | No; stopping log follow does not stop the container |
 
-### Start với attach và interactive
+### Starting with Attach and Interactive
 
-Container đã dừng có thể được khởi động lại bằng docker start. Các tùy chọn -a và -i giúp gắn output và mở stdin cho phiên chạy:
+A stopped container can be restarted using `docker start`. The `-a` and `-i` options attach output and open stdin for the run:
 
     docker start -ai shell-lab
 
-Tùy chọn -a attach stdout/stderr; -i giữ stdin mở. Nếu container được tạo với TTY, phiên khởi động lại có thể tiếp tục dùng TTY đã cấu hình. Lệnh start không thay đổi cấu hình TTY ban đầu của container.
+`-a` attaches `stdout`/`stderr`; `-i` keeps `stdin` open. If the container was originally created with a TTY, the restarted session can continue using that configured TTY. `start` does not alter the container's original TTY configuration.
 
-## Chọn chế độ theo loại workload
+## Choosing Modes by Workload Type
 
-| Loại công việc | Cách chạy thường dùng | Lý do |
+| Workload Type | Common Run Mode | Reason |
 |---|---|---|
-| Web server hoặc API server | -d, không cần -it | Service chạy nền, log xem bằng logs |
-| Shell để học Linux trong container | -it | Cần stdin và pseudo-TTY |
-| Lệnh batch ngắn | Foreground, thường không cần -t | Chờ kết quả và lấy exit code |
-| Nhận dữ liệu từ pipe | Foreground với -i, thường không cần -t | Chương trình đọc stdin dạng stream |
-| Worker chạy liên tục | -d, không cần TTY trừ khi ứng dụng yêu cầu | Tách terminal khỏi vòng đời worker |
-| Debug container đang chạy | exec -it | Mở process shell mới để kiểm tra |
-| Theo dõi log service | logs -f | Quan sát output mà không attach vào tiến trình chính |
-| Tác vụ tự xóa sau khi hoàn tất | --rm với foreground hoặc detached tùy nhu cầu | Dọn container sau khi process kết thúc |
+| Web server or API server | `-d`, no `-it` needed | Service runs in background; logs viewed via `logs` |
+| Shell for learning Linux in a container | `-it` | Needs stdin and pseudo-TTY |
+| Short batch command | Foreground, usually no `-t` | Waits for output and exit code |
+| Receiving piped data | Foreground with `-i`, usually no `-t` | Program reads stdin as a stream |
+| Continuous background worker | `-d`, no TTY unless required by app | Decouples terminal from worker lifecycle |
+| Debugging a running container | `exec -it` | Opens a new shell process for inspection |
+| Following service logs | `logs -f` | Observes output without attaching to main process |
+| Task that self-deletes upon completion | `--rm` with foreground or detached as needed | Cleans up container after process exits |
 
-Quy tắc chọn nhanh:
+Quick selection rules:
 
-1. Cần terminal hiện tại chờ tiến trình và xem output trực tiếp: chạy foreground.
-2. Cần service tiếp tục chạy trong khi dùng terminal cho việc khác: chạy detached.
-3. Cần chương trình nhận dữ liệu từ stdin: bật -i.
-4. Cần shell prompt, phím điều khiển hoặc giao diện terminal: cấp -t, thường kết hợp -i.
-5. Chỉ cần xem log: dùng logs thay vì attach.
-6. Cần chạy lệnh chẩn đoán mới: dùng exec.
+1. Need the current terminal to wait for the process and display live output: run in foreground.
+2. Need the service to keep running while freeing the terminal for other tasks: run detached.
+3. Need the program to read data from stdin: enable `-i`.
+4. Need a shell prompt, control keys, or terminal UI: allocate `-t`, usually paired with `-i`.
+5. Only need to view logs: use `logs` instead of `attach`.
+6. Need to run a new diagnostic command: use `exec`.
 
-## Tín hiệu và vòng đời khi dùng foreground hoặc detached
+## Signals and Lifecycle in Foreground vs. Detached Mode
 
-### Ctrl+C và SIGINT
+### Ctrl+C and SIGINT
 
-Trong một phiên foreground có attach, Ctrl+C thường được terminal diễn giải thành tín hiệu SIGINT gửi đến foreground process group. Engine/CLI xử lý việc chuyển tiếp tín hiệu đến container theo chế độ chạy. Nếu ứng dụng xử lý SIGINT, nó có thể thực hiện cleanup rồi kết thúc.
+In an attached foreground session, `Ctrl+C` is normally interpreted by the terminal as a `SIGINT` sent to the foreground process group. The engine/CLI handles signal forwarding to the container depending on the run mode. If the application handles `SIGINT`, it can perform cleanup and exit.
 
-Khi chạy detached, terminal ban đầu không còn gắn với tiến trình. Nhấn Ctrl+C ở terminal hiện tại chỉ tác động đến lệnh đang chạy tại terminal đó, chẳng hạn lệnh logs -f; nó không mặc định gửi SIGINT đến container detached.
+When running detached, the original terminal is no longer attached to the process. Pressing `Ctrl+C` in the current terminal only affects the command currently running in that terminal, such as `logs -f`; it does not by default send `SIGINT` to the detached container.
 
 ### docker stop
 
-Để dừng container một cách có kiểm soát, dùng:
+To stop a container gracefully:
 
     docker stop web
 
-Engine gửi tín hiệu dừng (thường là SIGTERM hoặc tín hiệu được cấu hình bởi image) đến tiến trình chính, chờ khoảng grace period rồi mới gửi SIGKILL nếu tiến trình chưa kết thúc. Thời gian chờ có thể điều chỉnh bằng tùy chọn timeout.
+The engine sends a stop signal (typically `SIGTERM` or the signal configured on the image) to the main process, waits for a grace period, and only sends `SIGKILL` if the process has not exited. The wait duration can be adjusted with a timeout option.
 
-Podman có lệnh tương tự:
+Podman has a corresponding command:
 
     podman stop web
 
-Ứng dụng nên xử lý tín hiệu dừng để đóng kết nối, flush dữ liệu và giải phóng tài nguyên. Nếu ứng dụng chạy dưới dạng PID 1, cần bảo đảm nó nhận và xử lý tín hiệu đúng cách; một init process nhỏ có thể được dùng khi cần quản lý child process và chuyển tiếp tín hiệu.
+Applications should handle stop signals to close connections, flush data, and release resources. If an application runs as PID 1, ensure it receives and handles signals properly; a lightweight init process can be used when managing child processes and forwarding signals is needed.
 
-### Container kết thúc khi tiến trình chính thoát
+### Container Exits When the Main Process Exits
 
-Detached không làm tiến trình sống mãi. Nếu tiến trình chính kết thúc, container dừng dù CLI đã trả prompt từ trước. Có thể xem trạng thái cả container đã dừng bằng:
+Detached mode does not keep a process alive forever. If the main process finishes, the container stops even though the CLI returned the prompt earlier. Check stopped containers as well with:
 
     docker ps -a
 
-Nếu container thoát sớm, kiểm tra:
+If a container exits early, inspect:
 
     docker logs web
     docker inspect web
 
-Exit code, log và trạng thái giúp xác định tiến trình chính đã kết thúc vì lỗi cấu hình, lỗi ứng dụng hay điều kiện hoàn tất bình thường.
+Exit codes, logs, and state help identify whether the main process exited due to configuration errors, application failures, or normal completion.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-### Shell thoát ngay sau khi chạy
+### Shell Exits Immediately After Starting
 
-Nguyên nhân có thể là stdin đã đóng, shell không có TTY trong khi đang chờ tương tác, hoặc command kết thúc ngay. Với shell tương tác, thử:
+Possible causes include closed stdin, a shell lacking a TTY while expecting interactivity, or a command that finishes immediately. For an interactive shell, try:
 
     docker run --rm -it alpine:3.20 sh
 
-Nếu chỉ cần đọc dữ liệu pipe, dùng -i mà không nhất thiết cấp TTY.
+If only piped input is needed, use `-i` without necessarily allocating a TTY.
 
-### Container detached thoát ngay
+### Detached Container Exits Immediately
 
-Detached chỉ tách CLI khỏi tiến trình. Nếu command chính hoàn tất, container vẫn dừng. Một container cần chạy lâu dài phải có tiến trình chính thực sự hoạt động, chẳng hạn web server hoặc worker. Không dùng lệnh sleep vô hạn để che giấu việc ứng dụng không có lifecycle đúng trong môi trường sản xuất.
+Detached mode only disconnects the CLI from the process. If the main command finishes, the container still stops. A long-running container must have an active main process, such as a web server or worker. Do not use an infinite `sleep` command to hide an application lacking proper lifecycle handling in production environments.
 
-### Không nhập được ký tự hoặc không thấy prompt
+### Cannot Type Characters or See a Prompt
 
-Kiểm tra có dùng -i để giữ stdin mở và -t để cấp TTY không. Cũng kiểm tra command có thực sự là shell tương tác và shell có được cấu hình prompt phù hợp không.
+Verify that `-i` is used to keep stdin open and `-t` is used to allocate a TTY. Also verify the command is actually an interactive shell and has a prompt configured properly.
 
-### Màu sắc hoặc progress bar bị lỗi
+### Broken Colors or Progress Bars
 
-Ứng dụng có thể phát hiện stdout không phải TTY và chuyển sang chế độ plain output hoặc buffering khác. Cấp TTY khi cần giao diện terminal; với service log, thường nên giữ output dạng dòng dễ thu thập và phân tích.
+The application may detect that stdout is not a TTY and switch to plain output or different buffering behavior. Allocate a TTY when terminal UI is needed; for service logs, line-oriented output is generally preferable for collection and parsing.
 
-### Ctrl+C làm container dừng ngoài ý muốn
+### Ctrl+C Accidentally Stops the Container
 
-Ctrl+C không phải detach sequence. Nếu muốn rời phiên attach mà giữ container chạy, dùng detach keys của engine. Nếu muốn dừng container, dùng lệnh stop để tiến trình có thời gian xử lý tín hiệu.
+`Ctrl+C` is not a detach sequence. To leave an attached session while keeping the container running, use the engine's detach keys. To stop a container cleanly, use the `stop` command so the process gets time to handle the signal.
 
-### Không thấy log khi detached
+### No Logs Visible When Detached
 
-Kiểm tra ứng dụng có ghi ra stdout/stderr không, logging driver có lưu output không và container có thực sự đang chạy không. Nếu ứng dụng ghi log vào file trong container, cần truy cập file hoặc cấu hình volume/log collector phù hợp.
+Check whether the application writes to `stdout`/`stderr`, whether the logging driver stores output, and whether the container is actually running. If the application logs to internal container files, access those files directly or configure appropriate volumes/log collectors.
 
-## Bài thực hành tổng hợp
+## Comprehensive Hands-On Lab
 
-Thực hiện các bước sau với Docker hoặc Podman. Các ví dụ dùng Docker; có thể thay docker bằng podman và image bằng địa chỉ đầy đủ khi cần.
+Perform the following steps with Docker or Podman. Examples use Docker; substitute `podman` for `docker` and fully qualified image names as needed.
 
-### Bước 1: Chạy foreground
+### Step 1: Run in Foreground
 
     docker run --rm --name foreground-lab alpine:3.20 sh -c 'echo started; sleep 3; echo finished'
 
-Quan sát terminal chờ khoảng ba giây, hiển thị started rồi finished và trả prompt.
+Observe the terminal wait roughly three seconds, display `started` then `finished`, and return the prompt.
 
-### Bước 2: Chạy detached
+### Step 2: Run Detached
 
     docker run -d --name detached-lab nginx:alpine
     docker ps
     docker logs detached-lab
 
-Quan sát CLI trả ID container và terminal có thể dùng cho lệnh khác. Sau đó dừng và xóa:
+Observe that the CLI returns a container ID and the terminal can run other commands. Then stop and remove:
 
     docker stop detached-lab
     docker rm detached-lab
 
-### Bước 3: Dùng stdin không có TTY
+### Step 3: Use stdin Without a TTY
 
     printf 'alpha\nbeta\n' | docker run --rm -i alpine:3.20 cat
 
-Quan sát cat nhận dữ liệu từ pipe và kết thúc khi nhận EOF.
+Observe `cat` receiving data from the pipe and exiting upon EOF.
 
-### Bước 4: Mở shell có TTY
+### Step 4: Open a Shell with TTY
 
     docker run --rm -it alpine:3.20 sh
 
-Thử lệnh id, pwd, ls và exit. Quan sát prompt và cách terminal phản hồi.
+Try `id`, `pwd`, `ls`, and `exit`. Observe the prompt and terminal responsiveness.
 
-### Bước 5: So sánh attach với exec
+### Step 5: Compare attach vs. exec
 
     docker run -d -it --name attach-lab alpine:3.20 sh
     docker attach attach-lab
 
-Trong phiên attach, dùng Ctrl+P rồi Ctrl+Q để tách mà giữ container chạy. Sau đó:
+In the attached session, use `Ctrl+P` then `Ctrl+Q` to detach while keeping the container running. Afterward:
 
     docker ps
     docker exec -it attach-lab sh
@@ -442,24 +442,24 @@ Trong phiên attach, dùng Ctrl+P rồi Ctrl+Q để tách mà giữ container c
     docker stop attach-lab
     docker rm attach-lab
 
-Quan sát shell từ exec là process mới. Khi thoát shell exec, container vẫn chạy cho đến khi tiến trình chính kết thúc hoặc container được dừng.
+Observe that the `exec` shell is a new process. Exiting the `exec` shell leaves the container running until its main process exits or the container is stopped.
 
-### Bước 6: Tổng hợp kết quả
+### Step 6: Summary Review
 
-| Thử nghiệm | Câu hỏi cần trả lời |
+| Experiment | Question to Answer |
 |---|---|
-| Foreground | CLI chờ đến khi nào mới trả prompt? |
-| Detached | Lệnh nào cho biết container còn chạy? |
-| stdin qua pipe | Điều gì khiến cat kết thúc? |
-| -it shell | Vai trò riêng của -i và -t là gì? |
-| attach | Làm sao tách terminal mà không dừng tiến trình chính? |
-| exec | Vì sao exit khỏi shell exec không dừng container? |
-| logs -f | Ngắt theo dõi log có làm container dừng không? |
+| Foreground | When does the CLI return the prompt? |
+| Detached | Which command shows the container is still running? |
+| stdin via pipe | What causes `cat` to exit? |
+| -it shell | What are the separate roles of `-i` and `-t`? |
+| attach | How do you detach the terminal without stopping the main process? |
+| exec | Why does exiting an `exec` shell not stop the container? |
+| logs -f | Does interrupting log following stop the container? |
 
-## Ghi nhớ
+## Key Takeaways
 
-Foreground giữ phiên CLI gắn với tiến trình container để xem output trực tiếp và chờ kết quả. Detached trả terminal về ngay trong khi engine/runtime tiếp tục quản lý tiến trình; log có thể xem sau bằng logs. Hai chế độ quyết định cách người dùng kết nối với tiến trình, không quyết định container có tồn tại lâu dài hay không.
+Foreground execution keeps the CLI session attached to the container process to display live output and wait for completion. Detached execution returns the terminal immediately while the engine/runtime continues managing the process; logs can be viewed later via `logs`. These two modes determine how the user connects to the process, not whether the container persists indefinitely.
 
-stdin là luồng dữ liệu vào, stdout và stderr là hai luồng output. Tùy chọn -i giữ stdin mở; -t cấp pseudo-TTY. Kết hợp -it phù hợp với shell hoặc chương trình cần terminal tương tác. Dùng -i riêng cho pipeline dữ liệu, và thường không cấp TTY cho service chạy nền.
+`stdin` is the input data stream, while `stdout` and `stderr` are the two output streams. `-i` keeps `stdin` open; `-t` allocates a pseudo-TTY. Combining `-it` suits shells or programs needing an interactive terminal. Use `-i` alone for data pipelines, and generally avoid allocating a TTY for background services.
 
-attach kết nối với luồng của tiến trình chính; exec tạo process mới bên trong container; logs chỉ theo dõi output được engine thu thập. Chọn đúng thao tác giúp quan sát, debug và quản lý container mà không vô tình kết thúc tiến trình chính.
+`attach` connects to the main process's streams; `exec` creates a new process inside the container; `logs` simply follows output collected by the engine. Choosing the right operation enables inspecting, debugging, and managing containers without accidentally terminating the main process.

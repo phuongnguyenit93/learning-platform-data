@@ -1,100 +1,100 @@
-# Liên kết nhiều cảnh báo với một sự cố duy nhất
+# Linking Multiple Alerts to a Single Incident
 
-Lúc 10:02, hệ thống giám sát phát cảnh báo tỷ lệ lỗi 5xx của API tăng. Hai phút sau, cảnh báo độ trễ cao xuất hiện; tiếp đó là hàng đợi xử lý đơn tăng, tỷ lệ giao dịch thanh toán thành công giảm và một loạt pod khởi động lại. Nếu hệ thống trực ca tạo **một incident cho mỗi cảnh báo**, nhiều nhóm có thể cùng bị gọi, mỗi nhóm điều tra một triệu chứng và không ai chịu trách nhiệm bức tranh tác động tổng thể. Nhưng nếu tự động gộp tất cả cảnh báo trong cùng 10 phút thành **một incident**, đội có thể che khuất hai lỗi không liên quan đang xảy ra đồng thời.
+At 10:02, monitoring fires an alert for elevated API 5xx error rates. Two minutes later, a high-latency alert triggers; next, the order processing queue grows, checkout transaction success rate drops, and a batch of pods restarts. If the on-call system creates **one incident per alert**, multiple teams get paged simultaneously, each investigates one symptom, and nobody owns the overall impact picture. Yet if it blindly merges every alert within 10 minutes into **one incident**, the team may mask two unrelated faults occurring at the same time.
 
-**Liên kết cảnh báo (alert correlation)** nhằm xác định những tín hiệu nào cùng mô tả **một đợt gián đoạn hoặc suy giảm cần điều phối chung**. Từ đó, tổ chức duy trì một incident ID, một Incident Commander (IC), một dòng thời gian và một nhịp truyền thông, trong khi vẫn giữ nguyên nguồn gốc từng cảnh báo để điều tra.
+**Alert correlation** determines which signals together describe **a single outage or degradation wave requiring unified coordination**. That lets the organization maintain one incident ID, one Incident Commander (IC), one timeline, and one communication cadence while preserving each individual alert's original source for investigation.
 
-Bài này thuộc chương **Vòng đời sự cố** của module **DEVOPS_INCIDENT_MANAGEMENT**. Kỹ năng liên kết cảnh báo giúp phát hiện, phân cấp tác động, tổ chức Incident Command, điều tra và giảm thiểu nhanh hơn; đồng thời hỗ trợ xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This lesson belongs to the **Incident Lifecycle** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. Alert correlation speeds up detection, impact severity triage, Incident Command organization, investigation, and mitigation; it also supports recovery verification, emergency communications, blameless postmortems, runbook improvements, and response drills.
 
-**Mục tiêu học tập:** Sau bài học, bạn sẽ biết phân biệt alert với incident; quyết định khi nào nên **deduplicate**, **group/correlate**, **link** hoặc **tách** cảnh báo; thiết kế tiêu chí dựa trên ảnh hưởng, dịch vụ và thời gian; xây dựng cơ chế tự động hóa có kiểm soát; và ghi bằng chứng đủ để kiểm toán toàn bộ quyết định.
+**Learning objectives:** After this lesson, you will know how to distinguish alerts from incidents; decide when to **deduplicate**, **group/correlate**, **link**, or **split** alerts; design criteria based on impact, service, and timing; build controlled automation; and capture enough evidence to audit every decision.
 
-## 1. Tách event, alert, incident và notification
+## 1. Separating Event, Alert, Incident, and Notification
 
-| Đối tượng | Nó biểu diễn điều gì? | Ví dụ | Quan hệ với đối tượng khác |
+| Object | What Does It Represent? | Example | Relationship to Other Objects |
 |---|---|---|---|
-| **Event** | Sự kiện hoặc phép đo từ một nguồn quan sát. | Log timeout, metric vượt ngưỡng, pod restart, deploy hoàn tất. | Nhiều event có thể làm một rule alert kích hoạt. |
-| **Alert** | Điều kiện giám sát cho thấy bất thường cần chú ý, có thời điểm bắt đầu/kết thúc và thuộc tính. | \`checkout_success_rate_low\` tại vùng A. | Một incident có thể có nhiều alert, hoặc alert không đủ để declare incident. |
-| **Notification/page** | Tin nhắn hoặc cuộc gọi chuyển một alert/incident cho người phụ trách. | Pager gửi tới on-call lúc 10:03. | Một alert có thể tạo nhiều notification khi retry/escalate. |
-| **Incident** | Đợt gián đoạn, suy giảm hoặc rủi ro cần tổ chức phối hợp xử lý theo quy định. | \`INC-2026-061\`: checkout vùng A thất bại trên diện rộng. | Một incident có thể liên kết nhiều alert, ticket, thay đổi và chứng cứ. |
-| **Incident episode** | Khoảng ảnh hưởng cụ thể trong vòng đời incident, hữu ích khi lỗi tái phát. | Đợt lỗi 10:01–10:42; đợt tái phát 11:05–11:20. | Có thể cùng incident hoặc là incident liên kết mới theo policy. |
+| **Event** | An event or measurement from an observability source. | Timeout log, metric crossing threshold, pod restart, deploy completed. | Many events can trigger one alert rule. |
+| **Alert** | A monitoring condition indicating an anomaly needing attention, with start/end times and attributes. | `checkout_success_rate_low` in region A. | One incident may have many alerts, or an alert may not suffice to declare an incident. |
+| **Notification/page** | A message or phone call delivering an alert/incident to an owner. | Page sent to on-call at 10:03. | One alert can generate many notifications via retries/escalations. |
+| **Incident** | A disruption, degradation, or risk requiring coordinated handling per policy. | `INC-2026-061`: widespread checkout failures in region A. | One incident can link many alerts, tickets, changes, and pieces of evidence. |
+| **Incident episode** | A specific impact interval in an incident's lifecycle, useful upon recurrence. | Fault wave 10:01–10:42; recurrence 11:05–11:20. | May stay in the same incident or become a new linked incident per policy. |
 
-Quan hệ phổ biến là **nhiều event → một alert**, **nhiều alert → một incident**, nhưng không phải lúc nào cũng là quan hệ một chiều cố định. Một cảnh báo cấp dependency có thể là triệu chứng chung được **tham chiếu** bởi nhiều incident của khách hàng độc lập; trong trường hợp này cần giữ một bản ghi nguồn và liên kết tham chiếu đúng, thay vì sao chép hoặc xóa đi.
+The common pattern is **many events → one alert**, **many alerts → one incident**, though it is not always a strict one-way hierarchy. A dependency-level alert may be a shared symptom **referenced** by several independent customer-facing incidents; in that case, keep one source record and link references cleanly rather than duplicating or deleting it.
 
-**Điểm mấu chốt:** “Gộp cảnh báo” là tổ chức các tín hiệu để hiểu sự cố; **không phải xóa cảnh báo**. Lịch sử alert, thời điểm kích hoạt, nhãn, nguồn và trạng thái hồi phục của từng alert phải vẫn truy vết được.
+**Key point:** "Grouping alerts" organizes signals to understand an incident; **it is not deleting alerts**. Each alert's history, firing timestamp, labels, source, and recovery status must stay traceable.
 
-## 2. Ba thao tác dễ bị gọi chung là “gộp”
+## 2. Three Operations Often Loosely Called "Grouping"
 
-### 2.1. Deduplication: loại bỏ những bản sao của cùng một alert
+### 2.1. Deduplication: Eliminating Copies of the Same Alert
 
-Deduplication xử lý những thông báo lặp về **cùng một điều kiện giám sát**, chẳng hạn alert \`checkout_5xx_high\` bị gửi lại bởi retry hoặc lặp mỗi phút khi điều kiện vẫn còn vi phạm.
+Deduplication handles repeated notifications for **the same monitoring condition**—for example, `checkout_5xx_high` resent by retries or re-fired every minute while the condition stays violated.
 
-- Có thể dựa trên **alert ID gốc** hoặc **fingerprint** tạo từ các thuộc tính ổn định như rule, dịch vụ, vùng, resource và tập nhãn quan trọng.
-- Hệ thống giữ một alert đang hoạt động và cập nhật \`last_seen_at\`, \`occurrence_count\`, thời điểm đổi severity hoặc giá trị metric gần nhất.
-- Không xem tất cả notification lặp là các incident mới; cũng không xóa thời điểm tín hiệu đầu tiên.
+- Can rely on the **source alert ID** or a **fingerprint** built from stable attributes such as rule, service, region, resource, and key labels.
+- The system keeps one active alert and updates `last_seen_at`, `occurrence_count`, severity change timestamps, or latest metric values.
+- Do not treat repeated notifications as new incidents; also never erase the first signal timestamp.
 
-Ví dụ: cùng rule \`checkout_5xx_high\`, vùng A, deployment \`checkout-api\` phát 12 lần trong 6 phút. Nếu đây là **cùng điều kiện chưa được giải quyết**, việc dedup tạo một alert duy nhất với lịch sử 12 lần quan sát là hợp lý.
+Example: the same rule `checkout_5xx_high`, region A, deployment `checkout-api` fires 12 times in 6 minutes. When representing **the same unresolved condition**, deduplicating into one alert with a 12-observation history is appropriate.
 
-### 2.2. Grouping/correlation: liên kết những alert khác nhau có liên hệ vận hành
+### 2.2. Grouping/Correlation: Linking Distinct Yet Operationally Related Alerts
 
-Correlation xem xét **nhiều tín hiệu không trùng nhau**: 5xx tăng, latency cao, queue tăng và lỗi cổng thanh toán. Nếu chúng cùng mô tả một đợt ảnh hưởng, các tín hiệu được gắn vào **một incident**, giúp IC điều phối một mục tiêu phục hồi.
+Correlation examines **multiple non-duplicate signals**: 5xx rising, high latency, queue growing, and payment gateway errors. If they jointly describe one impact wave, those signals attach to **one incident**, helping the IC coordinate a single recovery goal.
 
-Tín hiệu tương quan có thể đến từ **cùng dịch vụ** hoặc **các dịch vụ có quan hệ phụ thuộc**, ví dụ checkout phụ thuộc payment-gateway và order-worker.
+Correlated signals can come from **the same service** or **services linked by dependencies**—for example, checkout depends on payment-gateway and order-worker.
 
-### 2.3. Linking: giữ quan hệ nhưng không nhất thiết gộp thành một incident
+### 2.3. Linking: Preserving Relationships Without Necessarily Merging into One Incident
 
-Không phải mọi cảnh báo hoặc incident có liên quan đều phải dùng một ID. Hai vùng chịu ảnh hưởng độc lập vì cùng nhà cung cấp có thể có các yêu cầu phục hồi, chính sách truyền thông hoặc IC khác nhau. Khi đó có thể:
+Not all related alerts or incidents belong under one ID. Two regions impacted independently by the same provider may have different recovery requirements, communication policies, or ICs. In that case, you can:
 
-- Liên kết nhiều incident đến một **parent incident / tình trạng dependency chung**.
-- Lưu \`related_incident_ids\` và mô tả dạng quan hệ: \`suspected_common_dependency\`, \`same_change\`, \`possible_duplicate\`.
-- Giữ trách nhiệm, severity, người dùng và timeline riêng cho từng đợt; chỉ gộp hẳn sau khi đã có đủ bằng chứng và chính sách cho phép.
+- Link multiple incidents to a **parent incident / shared dependency status**.
+- Store `related_incident_ids` and describe relationship type: `suspected_common_dependency`, `same_change`, `possible_duplicate`.
+- Keep separate ownership, severity, users, and timelines for each wave; merge completely only once evidence is sufficient and policy allows.
 
-**Deduplication giảm bản sao; correlation giảm phân mảnh của cùng một sự cố; linking bảo toàn quan hệ giữa các hồ sơ vẫn cần xử lý riêng.**
+**Deduplication cuts duplicates; correlation reduces fragmentation of a single incident; linking preserves relationships across records that still need separate handling.**
 
-## 3. Khi nào nhiều alert thực sự thuộc một incident?
+## 3. When Do Multiple Alerts Truly Belong to One Incident?
 
-Quyết định nên xét **nhiều loại tín hiệu cùng lúc**, không chọn một trường như \`service_name\` hoặc khoảng cách thời gian làm tiêu chí duy nhất.
+Decisions should weigh **multiple signal types together**, never choosing a single field like `service_name` or time proximity as the sole rule.
 
-| Tiêu chí | Dấu hiệu ủng hộ một incident | Lưu ý hoặc lý do không nên vội gộp |
+| Criterion | Signs Supporting One Incident | Caveats or Reasons Not to Merge Hastily |
 |---|---|---|
-| **Tác động người dùng** | Cùng luồng checkout thất bại, cùng nhóm người dùng và cửa sổ tác động. | Cùng tên dịch vụ không đồng nghĩa cùng đợt lỗi. |
-| **Thời gian** | Các alert khởi phát gần nhau hoặc có mô hình lan truyền hợp lý. | Hai lỗi độc lập có thể xảy ra đúng cùng một phút. |
-| **Đường phụ thuộc** | 5xx checkout tăng sau timeout ở payment-gateway; queue order-worker tăng sau checkout retry. | Quan hệ topo chỉ nêu khả năng lan truyền, chưa chứng minh nhân quả. |
-| **Triệu chứng và xu hướng** | Nhiều biểu đồ cùng thay đổi sau một sự kiện, rồi cùng cải thiện khi giảm thiểu. | Các tín hiệu chung như CPU cao dễ gây gộp sai. |
-| **Thay đổi gần đây** | Một deploy/config/feature flag tác động nhiều thành phần trong cùng đường xử lý. | “Có deploy” chỉ là tương quan thời gian, không đủ kết luận root cause. |
-| **Phạm vi và vùng** | Cùng khu vực, tenant, cluster hoặc request path chịu ảnh hưởng. | Vùng A và B có thể mắc hai lỗi độc lập; một dependency chung cũng có thể ảnh hưởng nhiều vùng. |
-| **Điều phối và khôi phục** | Cần một IC, một mục tiêu khôi phục, cùng biện pháp giảm thiểu hoặc phối hợp chặt. | Nếu có hai việc ứng phó độc lập với mức độ ảnh hưởng khác nhau, có thể cần hai incident liên kết. |
-| **Chứng cứ phản bác** | Không có dữ liệu cho thấy hai vấn đề độc lập. | Thiếu dữ liệu không chứng minh có cùng nguyên nhân; phải ghi mức chắc chắn. |
+| **User impact** | Same failing checkout flow, same user cohort, and overlapping impact window. | Same service name does not guarantee the same fault wave. |
+| **Timing** | Alerts fire close together or follow a plausible propagation pattern. | Two independent faults can happen in the exact same minute. |
+| **Dependency path** | Checkout 5xx rises after payment-gateway timeouts; order-worker queue grows after checkout retries. | Topology shows propagation possibility, not proof of causation. |
+| **Symptoms and trend** | Multiple charts shift together after one event, then improve together upon mitigation. | Generic signals like high CPU easily cause false merges. |
+| **Recent changes** | One deploy/config/feature flag touches multiple components along the same call path. | "A deploy happened" is only temporal correlation, insufficient for root cause. |
+| **Scope and region** | Same region, tenant, cluster, or request path affected. | Regions A and B can have separate faults; one shared dependency can also hit multiple regions. |
+| **Coordination and recovery** | Needs one IC, one recovery goal, and shared mitigation or tight coordination. | If two independent response tracks have distinct impacts, two linked incidents may fit better. |
+| **Disconfirming evidence** | No data indicates two independent problems. | Missing data does not prove a shared cause; record confidence level. |
 
-Một cách diễn đạt có thể dùng trong triage là: **“Các alert này có đủ bằng chứng cùng mô tả một đợt ảnh hưởng đang được xử lý chung không?”**. Không nên hỏi “chúng có cùng root cause không?” như điều kiện bắt buộc, vì nguyên nhân thường chưa rõ khi incident mới bắt đầu.
+A practical phrasing during triage is: **"Is there sufficient evidence that these alerts describe one impact wave being coordinated together?"** Avoid making "do they share the same root cause?" a mandatory gate, since root cause is usually unknown when an incident begins.
 
-### Phân biệt tương quan và quan hệ nhân quả
+### Distinguishing Correlation from Causation
 
-Nếu latency và CPU cùng tăng sau deploy, ta mới biết chúng **đồng biến**, chưa biết CPU cao gây latency hay một dependency chậm làm ứng dụng giữ kết nối lâu, dẫn đến CPU tăng. Có thể gắn cả hai vào incident để điều tra, nhưng phần \`correlation_reason\` cần ghi “cùng cửa sổ và luồng dịch vụ, đang xác minh” thay vì “đã xác nhận CPU gây lỗi”.
+If latency and CPU both climb after a deploy, you only know they **co-varied**—not whether high CPU caused latency or a slow dependency forced the app to hold connections longer, driving CPU up. Both can attach to the incident for investigation, yet `correlation_reason` should state "same window and service flow, verifying" rather than "confirmed CPU caused errors."
 
-**Có thể gộp về mặt điều phối trước khi tìm ra root cause**, miễn là mức chắc chắn được lưu rõ và có cách **tách lại** nếu bằng chứng mới cho thấy hai vấn đề độc lập.
+**You can group for coordination before knowing root cause**, provided certainty is recorded clearly and a way exists to **split back apart** if new evidence reveals two independent issues.
 
-## 4. Cảnh báo nào là chính, cảnh báo nào là triệu chứng?
+## 4. Which Alert Is Primary, and Which Are Symptoms?
 
-Một incident có thể có các nhóm nguồn:
+An incident may gather signals from several categories:
 
-| Loại tín hiệu | Vai trò trong điều tra | Ví dụ |
+| Signal Type | Role in Investigation | Example |
 |---|---|---|
-| **User-impact/SLI alert** | Thể hiện trực tiếp mục tiêu phục vụ đang bị vi phạm; thường có trọng số cao khi đánh severity. | Checkout success rate giảm, tỷ lệ 5xx tăng, latency p95 vượt SLO. |
-| **Dependency alert** | Gợi ý thành phần bên ngoài hoặc nội bộ đang suy giảm. | Payment provider timeout, database connection pool hết khả dụng. |
-| **Infrastructure alert** | Cho biết triệu chứng tài nguyên, giúp truy dấu đường lỗi. | Pod restart, CPU saturation, disk pressure. |
-| **Async/background alert** | Chỉ ra hậu quả dây chuyền ít thấy trên API. | Queue lag tăng, dead-letter tăng, job bị retry quá nhiều. |
-| **Change event** | Bối cảnh về thời điểm triển khai, feature flag, cấu hình. | Deploy checkout 09:58, bật retry policy 10:00. |
-| **Customer report** | Bằng chứng thực tế, có thể phát hiện trước monitoring. | Ticket “thanh toán bị trừ tiền nhưng đơn chưa xác nhận”. |
+| **User-impact/SLI alert** | Directly reflects violated service objectives; usually carries high weight in severity grading. | Checkout success rate drops, 5xx rate rises, p95 latency breaches SLO. |
+| **Dependency alert** | Points to an external or internal dependency degrading. | Payment provider timeouts, database connection pool exhausted. |
+| **Infrastructure alert** | Shows resource symptoms, helping trace the fault path. | Pod restarts, CPU saturation, disk pressure. |
+| **Async/background alert** | Exposes downstream fallout less visible on synchronous APIs. | Queue lag climbs, dead-letter count rises, excessive job retries. |
+| **Change event** | Context on deployment, feature flag, or configuration timing. | Checkout deployed at 09:58, retry policy enabled at 10:00. |
+| **Customer report** | Real-world evidence, sometimes arriving before monitoring. | Ticket: "charged but order not confirmed." |
 
-Nên chọn **primary impact** dựa trên **ảnh hưởng khách hàng/nghiệp vụ**, không dựa trên cảnh báo nào ồn nhất. Cảnh báo CPU có thể bật trước, nhưng headline incident vẫn nên là “Thanh toán thất bại tại vùng A”, nếu đó là điều người dùng đang gặp.
+Choose the **primary impact** from **customer/business impact**, not from whichever alert fires loudest. A CPU alert might trigger first, yet the incident headline should still be "Checkout failures in region A" if that is what users experience.
 
-Nếu chỉ có một tín hiệu hạ tầng nhưng rủi ro mất dữ liệu cao, vẫn có thể declare incident theo tiêu chí rủi ro. Tác động người dùng hiện tại và nguy cơ phải được mô tả riêng.
+If only an infrastructure signal exists alongside high risk of data loss, declaring an incident on risk criteria is still valid. Current user impact and potential risk should be described separately.
 
-## 5. Cấu trúc dữ liệu liên kết cảnh báo với incident
+## 5. Data Structures for Linking Alerts to an Incident
 
-Thiết kế dữ liệu tốt cần hỗ trợ **nhiều cảnh báo, nhiều nguồn và lịch sử thay đổi quyết định**, mà không mất dấu cảnh báo riêng lẻ.
+Good data design supports **multiple alerts, multiple sources, and decision revision history** without losing individual alerts.
 
-### 5.1. Dữ liệu tối thiểu của một alert
+### 5.1. Minimum Fields for an Alert
 
 ~~~yaml
 alert_id: alert-9f32
@@ -110,22 +110,22 @@ labels:
 first_fired_at: '2026-12-01T10:02:00+07:00'
 last_seen_at: '2026-12-01T10:05:00+07:00'
 status: firing
-summary: 'Tỷ lệ thanh toán thành công xuống dưới ngưỡng'
-metric_reference: 'Dashboard/SLI checkout theo khu vực'
+summary: 'Checkout success rate dropped below threshold'
+metric_reference: 'Regional checkout SLI dashboard'
 ~~~
 
-Các giá trị là **ví dụ học tập**, không phải cấu hình mặc định của công cụ giám sát. Alert cần có **ID riêng từ nguồn** nếu có; fingerprint nên được tính từ các nhãn có ý nghĩa ổn định. Không đưa những giá trị thay đổi mỗi lần phát như timestamp hoặc request ID vào fingerprint, vì sẽ khiến một alert trở thành vô số bản ghi “mới”.
+These values are **educational examples**, not default configurations of any monitoring product. Alerts should retain their **original source ID** when available; fingerprints should use stable, meaningful labels. Never include per-firing values like timestamps or request IDs in a fingerprint, or every firing turns into countless "new" alerts.
 
-Tương tự, fingerprint quá thô như \`service=checkout\` sẽ gộp lỗi ở nhiều vùng và luồng nghiệp vụ thành một cảnh báo, làm mất thông tin có thể quyết định severity.
+Likewise, an overly coarse fingerprint like `service=checkout` collapses errors across unrelated regions and business flows into one alert, erasing details needed to grade severity.
 
-### 5.2. Bản ghi liên kết, tách khỏi alert gốc
+### 5.2. Link Record Separate from Original Alerts
 
 ~~~yaml
 incident_id: INC-2026-061
-service_impact: 'Checkout thất bại tại vùng A'
+service_impact: 'Checkout failures in region A'
 workflow_state: RESPONDING
 severity: SEV2
-incident_commander: 'IC ca truc'
+incident_commander: 'On-call IC'
 impact_started_at: '2026-12-01T10:01:00+07:00'
 detected_at: '2026-12-01T10:02:00+07:00'
 declared_at: '2026-12-01T10:06:00+07:00'
@@ -144,203 +144,203 @@ related_alerts:
     linked_at: '2026-12-01T10:09:00+07:00'
 ~~~
 
-Gắn alert vào incident **không được thay đổi \`first_fired_at\` của alert**. Một liên kết nên có \`linked_at\`, \`linked_by\` (người hay rule), lý do và mức chắc chắn; nếu rút lại liên kết, lưu **sự kiện unlink** có lý do, thay vì xóa lịch sử.
+Attaching an alert to an incident **must never alter the alert's `first_fired_at`**. Each link should store `linked_at`, `linked_by` (human or rule), reason, and confidence; if unlinked later, store a reasoned **unlink event** rather than deleting history.
 
-### 5.3. Mối liên hệ có thể thay đổi theo điều tra
+### 5.3. Relationships Can Evolve as Investigation Progresses
 
-Trường \`relation\` có thể dùng các giá trị rõ nghĩa, chẳng hạn:
+The `relation` field can use clear values such as:
 
-- \`confirmed_same_incident\`: bằng chứng đủ để điều phối như một đợt ảnh hưởng.
-- \`suspected_same_incident\`: có tín hiệu phù hợp nhưng chưa xác minh đủ.
-- \`related_dependency\`: liên quan về phụ thuộc, chưa khẳng định thuộc cùng đợt.
-- \`independent_incident\`: đã có bằng chứng hai vấn đề độc lập, cần tách/điều phối riêng.
+- `confirmed_same_incident`: sufficient evidence to coordinate as a single impact wave.
+- `suspected_same_incident`: matching signals, not yet verified enough.
+- `related_dependency`: dependency-level connection, not yet confirmed as the same wave.
+- `independent_incident`: evidence proves two independent issues needing separation/independent coordination.
 
-Những trạng thái này là **ví dụ thiết kế schema**, cần thống nhất enum và tiêu chí trong hệ thống thật. Nếu chưa chắc, dùng “suspected” cùng owner và mốc đánh giá lại; **đừng giả lập sự chắc chắn**.
+These values are **schema design examples**; real systems need agreed enums and criteria. When uncertain, use "suspected" with an owner and review checkpoint; **never fake certainty**.
 
-## 6. Thuật toán triage và correlation theo nhiều lớp
+## 6. Multi-Layer Triage and Correlation Workflow
 
-Một quy trình vận hành thường đi qua các lớp sau:
+An operational pipeline typically moves through these layers:
 
-1. **Nhận alert:** chuẩn hóa ID, service, region, môi trường, timestamp và nguồn; giữ bản gốc.
-2. **Dedup bản sao:** nếu cùng alert fingerprint và vòng đời đang firing, cập nhật bản ghi thay vì page lại vô hạn.
-3. **Tìm incident ứng viên:** dựa trên phạm vi dịch vụ, topology phụ thuộc, tác động người dùng, thời gian và liên kết thay đổi.
-4. **Kiểm tra điều kiện loại trừ:** khác phạm vi dữ liệu, khác kênh khôi phục, đã chứng minh nguyên nhân độc lập hoặc nằm ngoài ranh giới được phép chia sẻ.
-5. **Chấm mức tin cậy:** tự động gắn khi điều kiện rõ ràng; trường hợp mơ hồ chuyển cho on-call/IC xác nhận.
-6. **Liên kết và cập nhật:** ghi sự kiện, giữ alert gốc, tính lại ảnh hưởng/severity, điều chỉnh phân công và thông tin chung.
-7. **Theo dõi, tách hoặc mở incident mới:** khi bằng chứng đổi, xử lý ngay mà vẫn giữ audit trail.
+1. **Ingest alert:** normalize ID, service, region, environment, timestamp, and source; preserve original payload.
+2. **Deduplicate copies:** if the same fingerprint and lifecycle are still firing, update the existing record rather than paging endlessly.
+3. **Find candidate incidents:** match on service scope, dependency topology, user impact, timing, and change links.
+4. **Check exclusion rules:** different data boundary, different recovery channel, proven independent cause, or prohibited sharing scope.
+5. **Score confidence:** auto-link when criteria are unambiguous; route ambiguous cases to on-call/IC review.
+6. **Link and update:** log event, preserve original alert, recalculate impact/severity, adjust assignments and shared summary.
+7. **Monitor, split, or open new incident:** when evidence shifts, act immediately while preserving the audit trail.
 
 ~~~mermaid
 flowchart TD
-    A["Alert hoặc phản ánh mới"] --> B["Chuẩn hóa ID, nhãn, nguồn và thời gian"]
-    B --> C{"Bản sao của alert đang hoạt động?"}
-    C -->|"Có"| D["Cập nhật alert hiện có và lịch sử"]
-    C -->|"Không"| E["Tạo alert record riêng"]
-    D --> F["Tìm incident có liên quan"]
+    A["New alert or report"] --> B["Normalize ID, labels, source, and timestamp"]
+    B --> C{"Duplicate of active alert?"}
+    C -->|"Yes"| D["Update existing alert and history"]
+    C -->|"No"| E["Create separate alert record"]
+    D --> F["Search for related incidents"]
     E --> F
-    F --> G{"Có candidate và điều kiện phù hợp?"}
-    G -->|"Có, đủ bằng chứng"| H["Liên kết vào incident; lưu lý do"]
-    G -->|"Mơ hồ"| I["On-call / IC đánh giá"]
-    G -->|"Không"| J["Triage riêng; declare nếu đủ ngưỡng"]
-    I -->|"Cùng đợt"| H
-    I -->|"Độc lập"| J
-    H --> K["Cập nhật tác động, severity, owner và timeline"]
-    J --> L["Incident mới hoặc event không cần declare"]
-    K --> M["Tiếp tục kiểm chứng, có thể unlink/split"]
+    F --> G{"Candidate found and criteria match?"}
+    G -->|"Yes, sufficient evidence"| H["Link to incident; save reason"]
+    G -->|"Ambiguous"| I["On-call / IC evaluates"]
+    G -->|"No"| J["Triage separately; declare if threshold met"]
+    I -->|"Same wave"| H
+    I -->|"Independent"| J
+    H --> K["Update impact, severity, owner, and timeline"]
+    J --> L["New incident or non-declarable event"]
+    K --> M["Keep verifying; unlink/split if needed"]
 ~~~
 
-### Những trường hợp nên ưu tiên con người quyết định
+### Cases Where Human Judgment Should Take Priority
 
-- Nhiều dịch vụ cùng suy giảm nhưng chỉ **nghi ngờ** một dependency chung.
-- Hai alert có thời gian gần nhau nhưng tác động tới **nhóm người dùng/tenant khác nhau**.
-- Một trong các alert liên quan **tính toàn vẹn dữ liệu, bảo mật hoặc rủi ro nghiêm trọng**, cần chính sách chuyên biệt.
-- Có incident cũ đã **RESOLVED/CLOSED**; cần phân biệt tái phát cùng đợt với ảnh hưởng mới.
-- Nhóm khác đã nhận trách nhiệm hoặc đang có hai IC điều phối độc lập.
+- Multiple services degrade together yet only **suspect** a shared dependency.
+- Two alerts sit close in time but hit **different user groups or tenants**.
+- One alert involves **data integrity, security, or critical risk** requiring specialized policy.
+- A prior incident is already **RESOLVED/CLOSED**; distinguishing same-wave recurrence from new impact is needed.
+- Another team already took ownership or two ICs are coordinating independently.
 
-Tự động hóa nên giúp **đề xuất nhóm hợp lý và giảm page trùng**. Với những quyết định có thể che mất tác động, tốt hơn là liên kết tạm với nhãn \`suspected\` và để IC xác nhận.
+Automation should **propose sensible groupings and cut duplicate pages**. For choices that risk masking impact, it is safer to attach provisionally as `suspected` and let the IC confirm.
 
-## 7. Cửa sổ thời gian và tuổi thọ nhóm
+## 7. Time Windows and Group Lifetimes
 
-Khoảng cách thời gian là một tín hiệu hữu ích nhưng **không đủ một mình**. Cần phân biệt ít nhất ba loại:
+Time proximity is a useful signal, yet **insufficient on its own**. Distinguish at least three intervals:
 
-| Khoảng thời gian | Ý nghĩa | Ví dụ minh họa |
+| Interval | Meaning | Illustrative Example |
 |---|---|---|
-| **Dedup window** | Các bản phát lại của cùng điều kiện đang firing được cập nhật trên một alert. | Một rule tiếp tục firing trong 10 phút. |
-| **Correlation lookback** | Thời gian tìm các alert/incident liên quan khi tín hiệu mới đến. | Xét các alert trong 15 phút vừa qua và dependency graph. |
-| **Incident episode/window** | Khoảng một đợt ảnh hưởng và thời gian xác minh ổn định; dùng cho tái phát và đóng. | Reopen trước khi CLOSED nếu cùng đợt chưa ổn định. |
+| **Dedup window** | Re-firings of the same active firing condition update one alert. | One rule continues firing for 10 minutes. |
+| **Correlation lookback** | Window searching for related alerts/incidents when a new signal arrives. | Inspect alerts over the past 15 minutes and dependency graph. |
+| **Incident episode/window** | Duration of an impact wave and stability verification; governs reopen and closure. | Reopen before CLOSED if the same wave has not stabilized. |
 
-Các số **10 và 15 phút chỉ là ví dụ**, cần hiệu chỉnh theo chu kỳ sampling, SLO, topology và đặc tính nghiệp vụ. Hệ thống thanh toán đồng bộ có thể phát nhiều alert trong vài phút; xử lý batch theo giờ cần khoảng nhìn khác. Một alert queue tăng muộn 30 phút vẫn có thể là hậu quả của cùng incident, dù vượt correlation lookback mặc định.
+Figures like **10 and 15 minutes are purely examples**, calibrated to sampling intervals, SLOs, topology, and business behavior. Synchronous payment APIs generate multiple alerts within minutes; hourly batch pipelines require different lookbacks. A queue-lag alert firing 30 minutes later can still be fallout from the same incident despite exceeding the default correlation lookback.
 
-**Không tạo incident mới chỉ vì correlation window đã hết** nếu có bằng chứng nó tiếp tục mô tả đợt ảnh hưởng đang xử lý. Ngược lại, hai incident cách nhau 2 phút vẫn nên tách nếu chứng cứ cho thấy độc lập.
+**Never create a new incident solely because the correlation window expired** if evidence shows it continues describing the active wave. Conversely, two alerts 2 minutes apart still belong apart if evidence proves independence.
 
-### Dùng thời gian sự kiện, không chỉ thời gian nhận
+### Use Event Time, Not Only Ingestion Time
 
-Một alert có thể được gửi muộn do network/paging outage. Nên lưu:
+An alert may arrive late due to network or paging outages. Store:
 
-- \`event_at\` hoặc \`first_fired_at\`: khi điều kiện phát sinh trong nguồn.
-- \`ingested_at\`: khi pipeline correlation nhận bản ghi.
-- \`linked_at\`: khi alert được liên kết với incident.
-- \`impact_started_at\`: khi tác động người dùng thực sự bắt đầu, có thể ước lượng.
-- \`declared_at\`: khi IC/hệ thống chính thức công bố incident.
+- `event_at` or `first_fired_at`: when the condition arose at the source.
+- `ingested_at`: when the correlation pipeline received the record.
+- `linked_at`: when the alert was attached to the incident.
+- `impact_started_at`: when user impact actually started, possibly estimated.
+- `declared_at`: when the IC/system formally declared the incident.
 
-Không dùng \`linked_at\` để thay cho \`detected_at\` hoặc \`impact_started_at\`. Nếu alert đến muộn, nó có thể giúp **hiệu chỉnh timeline có giải thích**, chứ không ghi đè mốc đã lưu một cách im lặng.
+Never replace `detected_at` or `impact_started_at` with `linked_at`. A late-arriving alert can help **refine the timeline with explanation**, never silently overwrite saved milestones.
 
-## 8. Severity, paging và ownership khi gom cảnh báo
+## 8. Severity, Paging, and Ownership When Grouping Alerts
 
-### 8.1. Một incident có một đầu mối điều phối
+### 8.1. One Incident, One Coordination Point
 
-Khi gắn nhiều alert vào một incident, cần chỉ định **Incident Commander** hoặc người tạm nhận vai trò, cùng Technical Lead/SME của từng dịch vụ, Communications Lead và người giữ timeline nếu quy mô sự cố yêu cầu.
+When attaching multiple alerts to an incident, designate an **Incident Commander** (or interim owner), alongside Technical Leads/SMEs for each involved service, a Communications Lead, and a Scribe if scale warrants.
 
-Các alert có thể thuộc các đội khác nhau, nhưng điều đó không bắt buộc mở nhiều incident. Ví dụ đội checkout, payment-platform và messaging cùng tham gia giải quyết một lỗi thanh toán; IC thống nhất mục tiêu phục hồi, phân công kỹ thuật theo workstream và giữ một nhịp thông báo.
+Alerts can belong to different teams without requiring multiple incidents. For instance, checkout, payment-platform, and messaging collaborate on one payment outage; the IC aligns everyone on one recovery target, assigns technical workstreams, and keeps one update cadence.
 
-Nếu có hai nhóm khách hàng độc lập, hai luồng khôi phục khác nhau hoặc rủi ro cần chỉ huy riêng, nên cân nhắc **incident liên kết có IC riêng**. Quyết định dựa trên khả năng điều phối hữu hiệu, không phải muốn làm nhỏ số ticket.
+If two distinct customer groups, separate recovery paths, or risks demand separate command, consider **linked incidents with dedicated ICs**. Base this on coordination effectiveness, not a desire to shrink ticket counts.
 
-### 8.2. Không tính severity bằng số lượng alert
+### 8.2. Do Not Compute Severity from Alert Count
 
-Mười cảnh báo cùng một triệu chứng không nhất thiết là SEV1; một alert duy nhất về mất tính toàn vẹn dữ liệu có thể rất nghiêm trọng. Khi correlation thay đổi phạm vi, severity cần được **đánh giá lại theo ảnh hưởng**:
+Ten alerts for one symptom do not automatically equal SEV1; a single alert on data integrity corruption can be critical. Whenever correlation expands known scope, **re-evaluate severity based on impact**:
 
-| Yếu tố | Bằng chứng |
+| Factor | Evidence |
 |---|---|
-| Số/tỷ lệ người dùng thực tế bị ảnh hưởng | Tỷ lệ giao dịch thất bại, số khách hàng, vùng, tenant. |
-| Chức năng cốt lõi và SLO | Checkout, login, khả dụng, độ trễ, dữ liệu đúng. |
-| Rủi ro tính toàn vẹn và an toàn | Ghi trùng tiền, mất dữ liệu, ảnh hưởng bảo mật. |
-| Xu hướng lan rộng hoặc kéo dài | Lỗi tăng theo vùng, retry làm lan sang dependency khác. |
-| Khả năng giảm thiểu | Có tuyến dự phòng, rollback an toàn hoặc workaround không? |
+| Actual user count/percentage affected | Failed transaction rate, customer count, regions, tenants. |
+| Core functionality and SLOs | Checkout, login, availability, latency, data correctness. |
+| Integrity and safety risks | Double charges, data loss, security exposure. |
+| Spread or duration trend | Errors expanding across regions, retries cascading into other dependencies. |
+| Mitigation viability | Backup path, safe rollback, or workaround availability? |
 
-Alert được thêm vào có thể cho thấy phạm vi ảnh hưởng rộng hơn dự kiến và cần nâng severity, huy động SME hoặc đổi chiến lược truyền thông. Ngược lại, dedup 100 notification không phải lý do tự hạ severity.
+Newly linked alerts may expose a wider blast radius than initially thought, requiring a severity upgrade, extra SMEs, or revised communication. Conversely, deduplicating 100 notifications is never a reason to downgrade severity.
 
-### 8.3. Giảm alert storm mà không mất khả năng nhận biết
+### 8.3. Reducing Alert Storms Without Losing Visibility
 
-Trong cùng incident, có thể gom hoặc tạm giảm **notification trùng lặp** sau khi người phụ trách đã acknowledge. Nhưng phải bảo đảm:
+Within one incident, repeated **duplicate notifications** can be grouped or throttled once an owner has acknowledged. However, ensure:
 
-1. **Alert nguồn vẫn được ghi nhận và hiển thị**; không xóa bằng chứng.
-2. **Có trang incident/timeline tập trung** với danh sách tín hiệu mới và những thay đổi quan trọng.
-3. **Điều kiện nâng severity, tác động mới hoặc rủi ro dữ liệu** vẫn có cơ chế page/escalation riêng.
-4. **Owner được thông báo khi xuất hiện triệu chứng bất thường** không khớp nhóm hiện có.
-5. **Có thời điểm hết hiệu lực và cách hủy suppress** khi incident thay trạng thái hoặc có tái phát.
+1. **Source alerts remain recorded and visible**; never delete evidence.
+2. **A central incident page/timeline exists** showing new signals and major shifts.
+3. **Severity upgrades, new impacts, or data risks** retain dedicated paging/escalation paths.
+4. **Owners get notified when anomalous symptoms appear** outside the existing cluster.
+5. **Suppression has an expiration and cancellation path** upon state changes or recurrence.
 
-Silence tất cả alert của một service cho đến khi CLOSED có thể che mất một lỗi thứ hai nghiêm trọng. Nên giảm page **theo quan hệ được xác nhận và chính sách cảnh báo**, không suppress vô điều kiện cả namespace hoặc cluster.
+Silencing all alerts on a service until CLOSED can blind you to a severe second fault. Throttle pages **by confirmed relationship and alert policy**, never unconditionally across an entire namespace or cluster.
 
-## 9. Tình huống xuyên suốt: một đợt lỗi, nhiều cảnh báo
+## 9. End-to-End Scenario: One Fault Wave, Multiple Alerts
 
-Giả định hệ thống checkout gọi payment-gateway, ghi đơn vào order-worker và gửi biên nhận bất đồng bộ. Lúc 10:00 có một thay đổi cấu hình retry tại payment-gateway. Các thời điểm và giá trị dưới đây chỉ để minh họa.
+Assume checkout calls payment-gateway, writes orders to order-worker, and sends receipts asynchronously. At 10:00, a retry configuration change rolls out to payment-gateway. Timestamps and values below are illustrative only.
 
-| Giờ (UTC+07:00) | Tín hiệu/sự kiện | Đánh giá correlation |
+| Time (UTC+07:00) | Signal / Event | Correlation Assessment |
 |---|---|---|
-| **10:00** | Cấu hình retry của payment-gateway thay đổi. | Change event, bối cảnh để điều tra; **chưa phải bằng chứng nguyên nhân**. |
-| **10:01** | Checkout success rate bắt đầu giảm, khoảng 18% giao dịch thất bại. | Mốc ảnh hưởng ước lượng từ dữ liệu nghiệp vụ. |
-| **10:02** | Alert A: \`checkout_success_rate_low\` tại vùng A. | Alert tác động chính, ứng viên khởi tạo incident. |
-| **10:03** | Alert B: \`checkout_http_5xx_high\`; cùng luồng thanh toán. | Liên kết vào incident vì cùng phạm vi, thời gian và user journey. |
-| **10:04** | Alert C: \`checkout_latency_p95_high\`. | Liên kết tạm; có thể là triệu chứng của timeout. |
-| **10:05** | Alert D: \`payment_gateway_timeout\` tăng. | Liên kết do dependency của checkout, ghi quan hệ đang xác minh. |
-| **10:06** | IC công bố \`INC-2026-061\`, SEV2, phân vai và kênh điều phối. | Một incident thống nhất cho ảnh hưởng checkout vùng A. |
-| **10:08** | Alert E: \`order_queue_age_high\` do retry và giao dịch treo tăng. | Liên kết như hậu quả bất đồng bộ, cần kiểm tra backlog trước recovery. |
-| **10:09** | Alert F: \`payment_gateway_timeout\` lại firing 3 lần. | **Dedup cùng alert D**, tăng occurrence/last_seen; không tạo ba incident. |
-| **10:10** | Ticket G: khách hàng bị trừ tiền nhưng đơn chưa xác nhận. | Bổ sung bằng chứng tác động nghiệp vụ và yêu cầu kiểm tra dữ liệu. |
-| **10:12** | Alert H: \`search_index_lag\` ở dịch vụ search độc lập, vừa deploy lúc 10:11. | **Không tự gộp** dù gần thời gian; triage riêng, có thể là incident khác. |
-| **10:16** | Technical Lead khoanh vùng timeout trong nhánh retry mới. | Ghi giả thuyết đã có bằng chứng; vẫn giữ trạng thái ứng phó. |
-| **10:20** | Rollback cấu hình retry; 5xx giảm nhưng queue còn tồn. | Mitigated một phần; chưa đủ điều kiện resolved. |
-| **10:27** | Queue giảm về ngưỡng, synthetic checkout và đối soát thành công. | Bắt đầu/tiếp tục Monitoring theo tiêu chí dịch vụ. |
-| **10:47** | Đủ cửa sổ ổn định và xác minh các phân đoạn từng lỗi. | IC ghi nhận Recovered/Resolved. |
-| **10:55** | Thông báo phục hồi, bàn giao postmortem và hành động sửa runbook. | Closed theo quy trình. |
+| **10:00** | Payment-gateway retry config changed. | Change event, investigation context; **not yet causal proof**. |
+| **10:01** | Checkout success rate begins dropping; ~18% of transactions fail. | Impact start estimated from business data. |
+| **10:02** | Alert A: `checkout_success_rate_low` in region A. | Primary impact alert, candidate to open incident. |
+| **10:03** | Alert B: `checkout_http_5xx_high`; same payment flow. | Link to incident: same scope, timing, and user journey. |
+| **10:04** | Alert C: `checkout_latency_p95_high`. | Link provisionally; likely symptom of timeouts. |
+| **10:05** | Alert D: `payment_gateway_timeout` spikes. | Link via checkout dependency; mark relation as verifying. |
+| **10:06** | IC declares `INC-2026-061`, SEV2, assigns roles and channel. | One unified incident for region A checkout impact. |
+| **10:08** | Alert E: `order_queue_age_high` from retries and stuck orders. | Link as async fallout; require backlog check before recovery. |
+| **10:09** | Alert F: `payment_gateway_timeout` refires 3 times. | **Dedup into Alert D**, increment occurrence/last_seen; no extra incidents. |
+| **10:10** | Ticket G: customer charged yet order unconfirmed. | Adds business impact evidence and triggers data checks. |
+| **10:12** | Alert H: `search_index_lag` on independent search service after a 10:11 deploy. | **Do not auto-merge** despite close timing; triage separately as likely distinct incident. |
+| **10:16** | Technical Lead isolates timeouts to the new retry branch. | Record evidence-backed hypothesis; stay in active response. |
+| **10:20** | Retry config rolled back; 5xx falls while queue remains backed up. | Partially mitigated; not ready for resolved. |
+| **10:27** | Queue drains within threshold; synthetic checkout and reconciliation pass. | Enter/continue Monitoring per service criteria. |
+| **10:47** | Stability window completed and previously failed segments verified. | IC records Recovered/Resolved. |
+| **10:55** | Recovery notice sent; postmortem and runbook fixes handed off. | Closed per process. |
 
-### Vì sao A–E cùng incident?
+### Why Do A–E Belong to One Incident?
 
-Các alert cùng xuất hiện quanh một đợt checkout thất bại, liên kết qua đường gọi checkout → payment-gateway → order-worker và phản ánh **một mục tiêu khôi phục là thanh toán thành công, đơn hàng đúng**. IC có thể điều phối rollback retry và xử lý queue trong cùng một timeline. Tuy nhiên, tại 10:05 chưa đủ để khẳng định chắc chắn retry là root cause; điều đó phải được đối chiếu sau.
+These alerts cluster around one checkout failure wave, connect along checkout → payment-gateway → order-worker, and share **one recovery goal: successful checkouts and accurate orders**. The IC can coordinate the retry rollback and queue drain in one timeline. Still, at 10:05 you cannot state with certainty that retries were the root cause; that requires post-incident verification.
 
-### Vì sao H không được tự động gộp?
+### Why Is H Not Auto-Merged?
 
-Search lag xuất hiện cùng phút nhưng thuộc **luồng nghiệp vụ khác** và có thay đổi riêng. Chỉ gộp vì \`environment=production\` hoặc “trong 15 phút” sẽ có nguy cơ bỏ qua một sự cố tìm kiếm độc lập. Đội vẫn có thể tạo một bản ghi **cần đánh giá** và liên kết tham khảo khi có căn cứ, không tự kéo H vào incident checkout.
+Search lag appeared in the same minute yet sits in a **different business flow** with its own change. Merging purely on `environment=production` or "within 15 minutes" risks hiding an independent search outage. The team can still flag it for **review** and add a cross-reference if evidence later emerges, without pulling H into the checkout incident automatically.
 
-### Điều gì xảy ra nếu gộp sai?
+### What Happens If You Group Wrongly?
 
-Giả sử sau điều tra phát hiện Alert E về queue là hậu quả của một lỗi scheduler hoàn toàn khác, không liên quan timeout checkout. Scribe/IC cần:
+Suppose investigation later proves Alert E on the queue came from an unrelated scheduler bug rather than checkout timeouts. The Scribe/IC must:
 
-1. Ghi **sự kiện bỏ liên kết** E khỏi \`INC-2026-061\`, có lý do và bằng chứng.
-2. Triage ảnh hưởng scheduler, declare incident mới nếu đạt ngưỡng.
-3. Liên kết hai incident theo quan hệ “được phát hiện đồng thời” nếu có ích; không giữ sai trong cùng mục tiêu phục hồi.
-4. Điều chỉnh mức ảnh hưởng/timeline và thông tin stakeholder nếu điều đó làm thay đổi kết luận trước.
+1. Record an **unlink event** removing E from `INC-2026-061`, with reason and evidence.
+2. Triage the scheduler impact and declare a new incident if it meets thresholds.
+3. Link the two incidents as "discovered concurrently" if helpful; never keep unrelated faults under one recovery goal.
+4. Revise impact/timeline and stakeholder updates if the correction changes earlier conclusions.
 
-Quyết định gộp ban đầu không nhất thiết sai về mặt quy trình nếu lúc đó bằng chứng hợp lý và đội đã ghi mức chắc chắn. **Việc cập nhật theo bằng chứng mới là một phần vận hành tốt**, không phải lý do để xóa vết các quyết định trước đó.
+An initial grouping decision is not necessarily a process error if evidence looked reasonable at the time and certainty was marked accurately. **Updating records as new evidence arrives is good operations**, not a reason to erase prior decisions.
 
-## 10. Mẫu runbook xử lý nhiều alert cùng lúc
+## 10. Sample Runbook for Handling Simultaneous Alerts
 
-Khi hệ thống paging gửi một loạt cảnh báo, người trực có thể sử dụng trình tự sau:
+When paging delivers a burst of alerts, on-call responders can follow this sequence:
 
-### Bước 1: Xác định tác động quan trọng nhất
+### Step 1: Identify the Highest-Priority Impact
 
-Hỏi: Người dùng mất chức năng gì, dịch vụ và vùng nào, dữ liệu có nguy cơ sai không? Ưu tiên **SLI và kết quả nghiệp vụ**; đừng bắt đầu từ alert phát nhiều lần nhất.
+Ask: What capability did users lose, which services and regions, and is data integrity at risk? Prioritize **SLIs and business outcomes**; do not start with whichever alert fired most often.
 
-### Bước 2: Lập danh sách alert cùng nguồn và thời điểm
+### Step 2: List Alerts with Sources and Timestamps
 
-Ghi alert ID, rule, service, region, \`first_fired_at\`, \`last_seen_at\`, trạng thái và link tới dashboard. Kiểm tra bản sao/retry để dedup mà không làm mất tín hiệu mới.
+Record alert ID, rule, service, region, `first_fired_at`, `last_seen_at`, status, and dashboard links. Check for duplicates/retries to deduplicate without discarding fresh signals.
 
-### Bước 3: Xác định ứng viên chung incident
+### Step 3: Identify Common Incident Candidates
 
-Đối chiếu luồng nghiệp vụ, dependency graph, thay đổi gần đây, thời gian và phạm vi. Nếu có bằng chứng đủ để phối hợp dưới một mục tiêu phục hồi, đề xuất chung incident; nếu mơ hồ, đánh dấu **suspected relation**.
+Cross-check user journeys, dependency graph, recent changes, timing, and scope. If evidence supports coordinating under one recovery goal, propose grouping; if ambiguous, mark **suspected relation**.
 
-### Bước 4: Công bố và phân vai
+### Step 4: Declare and Assign Roles
 
-Nếu tác động đạt ngưỡng incident, công bố sớm theo chính sách; lập ID, severity tạm thời, chỉ định IC và Technical Lead/SME, nhịp truyền thông. **Không đợi tìm được root cause để nhóm các alert vận hành.**
+If impact crosses the incident threshold, declare early per policy; create ID, provisional severity, assign IC, Technical Lead/SME, and communication cadence. **Do not wait for root cause before grouping alerts operationally.**
 
-### Bước 5: Liên kết có kiểm toán
+### Step 5: Link with an Audit Trail
 
-Gắn alert ID vào incident; ghi ai/cơ chế nào liên kết, khi nào, vì sao, mức chắc chắn. Chỉ giảm thông báo trùng, vẫn giữ các đường cảnh báo về tác động mới hoặc severity tăng.
+Attach alert IDs to the incident; record who or which rule linked them, when, why, and confidence level. Throttle only duplicate notifications while keeping paths open for new impacts or severity increases.
 
-### Bước 6: Điều tra và giảm thiểu
+### Step 6: Investigate and Mitigate
 
-Đặt giả thuyết, chọn hành động có thể đảo ngược và tiêu chí thành công. Khi một alert mới đến, hỏi nó có thay đổi phạm vi tác động, giả thuyết, nhóm phụ trách hay mức severity không.
+Form hypotheses, pick reversible actions with success criteria. As each new alert arrives, ask whether it alters impact scope, hypotheses, owning teams, or severity.
 
-### Bước 7: Xác minh phục hồi trên mọi nhánh bị ảnh hưởng
+### Step 7: Verify Recovery Across Every Affected Branch
 
-Một alert \`checkout_5xx_high\` đã resolved **không đủ** để đóng incident nếu queue age vẫn cao, giao dịch chưa đối soát hoặc một tenant còn lỗi. Xác nhận điều kiện phục hồi trên các luồng chính và hậu quả dây chuyền, theo cửa sổ ổn định phù hợp.
+A resolved `checkout_5xx_high` alert **is not enough** to close the incident if queue age remains high, transactions lack reconciliation, or one tenant still fails. Confirm recovery across primary flows and downstream fallout over an appropriate stability window.
 
-### Bước 8: Đóng và học từ việc gộp
+### Step 8: Close and Learn from Grouping
 
-Ghi timeline alert đến, alert được gắn/tách, lý do, những gì bị bỏ sót và các lần notification/escalation. Giao action item để tinh chỉnh rule, topology, grouping, runbook và diễn tập.
+Review the timeline of arriving alerts, linked/split alerts, rationales, missed items, and notifications/escalations. Assign action items to tune rules, topology maps, grouping policies, runbooks, and drills.
 
-## 11. Mô hình tự động hóa minh họa
+## 11. Illustrative Automation Model
 
-Đoạn sau chỉ là **YAML thiết kế quy tắc**, không phải cấu hình có thể dùng trực tiếp với Prometheus Alertmanager, PagerDuty hay một sản phẩm cụ thể:
+The snippet below is **policy-design YAML**, not a drop-in configuration for Prometheus Alertmanager, PagerDuty, or any specific product:
 
 ~~~yaml
 alert_correlation_policy:
@@ -373,9 +373,9 @@ alert_correlation_policy:
       - new_critical_security_signal
 ~~~
 
-Giá trị 15 phút và các tên rule chỉ là gợi ý để hiểu cách xây policy. **Trong triển khai thật**, cần định nghĩa đầy đủ ngưỡng, quyền quyết định, khả năng kiểm tra các quan hệ dependency và các ngoại lệ. Với sự cố liên quan an ninh hoặc dữ liệu nhạy cảm, phải tôn trọng quy trình chuyên biệt và quyền truy cập; cơ chế gom không được làm lộ chi tiết giữa các đội/tenant không có quyền.
+The 15-minute value and rule names illustrate how to structure a policy. **In real deployments**, fully specify thresholds, decision authority, dependency verification checks, and exceptions. For security or sensitive-data incidents, enforce specialized workflows and access controls; grouping must never leak details across unauthorized teams or tenants.
 
-### Pseudocode cho một alert mới
+### Pseudocode for a Newly Arrived Alert
 
 ~~~text
 handle_alert(alert_event):
@@ -406,122 +406,122 @@ handle_alert(alert_event):
     preserve_escalation_for_new_critical_effects()
 ~~~
 
-Mẫu này cố ý không dùng “cùng thời gian” làm điều kiện quyết định cuối. Đối với sự cố nghiêm trọng, việc page đúng người và triển khai ứng phó phải diễn ra ngay khi đạt tiêu chí, không chờ một thuật toán correlation hoàn tất.
+This model deliberately avoids using "same timestamp" as a final decision criterion. For severe incidents, paging the right responders and starting mitigation must proceed immediately once thresholds pass, without waiting for a correlation algorithm to finish.
 
-## 12. Những lỗi triển khai thường gặp và cách phòng ngừa
+## 12. Common Implementation Mistakes and How to Prevent Them
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Một alert firing nhiều lần tạo nhiều incident. | Alert storm, paging quá tải, trùng IC và kênh liên lạc. | Dedup bằng ID/fingerprint ổn định, giữ occurrence và timeline. |
-| Chỉ gộp theo thời gian. | Hai lỗi độc lập bị nhập làm một, tác động bị che giấu. | Dùng thêm user journey, dependency và phạm vi; giữ đường tách. |
-| Chỉ gộp theo service. | Lỗi login và thanh toán trên cùng ứng dụng trở thành một incident vô nghĩa. | Phân biệt luồng nghiệp vụ, nhóm người dùng và biện pháp khôi phục. |
-| Chỉ gộp khi đã biết root cause. | Delay triage và Incident Command trong giai đoạn khẩn cấp. | Cho phép correlation vận hành với mức chắc chắn rõ, điều chỉnh sau. |
-| Xóa alert con sau khi group. | Mất nguồn, thời điểm, độ phủ phục hồi và dữ liệu postmortem. | Lưu alert nguyên bản, bảng liên kết và audit event. |
-| Lấy severity theo alert “đỏ nhất”. | Sai mức huy động, không phản ánh tác động người dùng. | Đánh giá severity ở cấp incident dựa vào impact và rủi ro. |
-| Silence toàn bộ service khi có incident. | Không phát hiện lỗi thứ hai hoặc ảnh hưởng mới nghiêm trọng. | Chỉ giảm thông báo trùng; giữ escalation cho nguy cơ mới. |
-| Mọi alert hết firing là resolved. | Queue, dữ liệu hoặc tenant ít lưu lượng vẫn lỗi. | Check nghiệp vụ end-to-end, backlog, SLI theo phân đoạn và độ ổn định. |
-| Gộp mà không xác định owner. | Nhiều nhóm tự sửa, không có IC điều phối. | Một IC, nhiều technical workstream với người phụ trách rõ. |
-| Không thể unlink/split. | Hồ sơ sai tồn tại mãi, thống kê và truyền thông bị méo. | Ghi quyết định tách với actor, thời điểm, bằng chứng; link incident mới. |
-| Dùng dữ liệu nhãn không ổn định làm fingerprint. | Dedup không hoạt động, sinh vô số alert giả mới. | Chọn thuộc tính định danh ổn định, quản lý vòng đời firing/resolved. |
+| One alert firing repeatedly spawns multiple incidents. | Alert storm, paging fatigue, duplicate ICs and channels. | Deduplicate by stable ID/fingerprint; keep occurrences and timeline. |
+| Grouping purely by time window. | Two independent faults merge into one, masking impact. | Require user journey, dependency, and scope; keep a split path. |
+| Grouping purely by service. | Unrelated login and checkout bugs on one app become a single messy incident. | Separate business flows, user cohorts, and recovery actions. |
+| Waiting for root cause before grouping. | Delayed triage and Incident Command during emergencies. | Allow operational correlation with explicit confidence; refine later. |
+| Deleting child alerts after grouping. | Loses source, timestamps, recovery coverage, and postmortem data. | Preserve original alerts, link tables, and audit events. |
+| Setting severity from the "reddest" alert. | Wrong mobilization level, misses real user impact. | Grade severity at the incident level by impact and risk. |
+| Silencing the whole service during an incident. | Misses a second fault or severe new impact. | Throttle only duplicate pages; keep escalation for new risks. |
+| Marking resolved when all alerts stop firing. | Queues, data, or low-traffic tenants remain broken. | Verify end-to-end flows, backlogs, segmented SLIs, and stability. |
+| Grouping without assigning an owner. | Teams make conflicting fixes with no IC coordinating. | One IC overseeing clear technical workstream owners. |
+| Unable to unlink/split. | Wrong records persist forever, skewing stats and comms. | Log split decisions with actor, timestamp, evidence; link new incident. |
+| Putting unstable labels into fingerprints. | Deduplication breaks, generating endless fake new alerts. | Pick stable identifying attributes; manage firing/resolved lifecycles. |
 
-## 13. Đo chất lượng correlation, không chạy theo số lượng incident thấp
+## 13. Measuring Correlation Quality Without Chasing Low Incident Counts
 
-Mục tiêu là **giảm nhiễu và cải thiện tốc độ khôi phục** mà không bỏ sót sự cố độc lập. Các chỉ số gợi ý:
+The goal is **cutting noise and speeding up recovery** without hiding independent incidents. Recommended metrics:
 
-| Chỉ số | Đo điều gì | Cách tránh ngộ nhận |
+| Metric | What It Measures | How to Avoid Misinterpretation |
 |---|---|---|
-| **Duplicate notifications per active alert** | Mức độ page lặp khi cùng điều kiện firing. | Giảm page không được làm mất escalation thật. |
-| **Alerts per incident** | Độ tập trung của nhiều tín hiệu vào một hồ sơ. | Cao hơn không tự động tốt: có thể đã over-merge. |
-| **Time to first actionable incident** | Từ tín hiệu có ý nghĩa tới thời điểm người chịu trách nhiệm điều phối. | Dùng quy ước rõ về phát hiện, acknowledgment và declare. |
-| **False merge rate** | Tỷ lệ quyết định liên kết sau đó phải tách vì độc lập. | Cần audit và quy ước đánh giá; thấp giả nếu không ai được phép unlink. |
-| **Missed grouping rate** | Những incident cùng đợt đáng ra phối hợp chung nhưng bị tách. | Đánh giá postmortem, không chỉ nhìn số ID. |
-| **Escalation misses after grouping** | Ảnh hưởng mới/severity tăng nhưng bị suppress nên không page. | Đây là tín hiệu rủi ro quan trọng hơn số notification tiết kiệm. |
-| **Recovery verification completeness** | Tỷ lệ incident có kiểm tra đủ SLI, nghiệp vụ, queue, dữ liệu. | Đủ điều kiện phục hồi quan trọng hơn tất cả alert đã xanh. |
+| **Duplicate notifications per active alert** | Repeated paging under the same firing condition. | Cutting pages must never drop real escalations. |
+| **Alerts per incident** | Concentration of signals onto one record. | Higher is not automatically better: it may signal over-merging. |
+| **Time to first actionable incident** | Time from meaningful signal to an accountable coordinator. | Apply consistent definitions for detection, ack, and declaration. |
+| **False merge rate** | Share of links later split due to independence. | Needs audits and evaluation criteria; looks artificially zero if nobody can unlink. |
+| **Missed grouping rate** | Same-wave incidents that should have coordinated together yet stayed split. | Evaluate during postmortems, not just by ID counts. |
+| **Escalation misses after grouping** | New impact/severity increase suppressed and never paged. | More critical risk indicator than saved notification counts. |
+| **Recovery verification completeness** | Share of incidents checking SLIs, business flows, queues, and data. | Full recovery checks matter more than every alert turning green. |
 
-Một mục tiêu kiểu “giảm 50% incident” dễ tạo động lực gộp quá mức và làm méo báo cáo. Tốt hơn là đo **độ chính xác correlation, tiếng ồn paging, thời gian điều phối và khả năng phát hiện tác động mới**.
+A goal like "cut incident count by 50%" incentivizes over-merging and distorts reporting. Measure **correlation accuracy, paging noise, coordination speed, and detection of new impacts** instead.
 
-### Ví dụ tính mức giảm paging
+### Example: Calculating Paging Reduction
 
-Trong một đợt lỗi, sáu rule tạo tổng cộng 30 notification trong 10 phút. Khi dedup đúng, hệ thống có thể giữ **sáu alert gốc** và giảm các page lặp; khi correlation, sáu alert có thể được gắn vào **một incident**. Nếu sau tối ưu chỉ còn 5 notification cần người trực xử lý, mức giảm notification so với trước là:
+During one fault wave, six rules generate 30 notifications in 10 minutes. Proper deduplication retains **six original alerts** and trims repeat pages; correlation attaches all six alerts to **one incident**. If tuning leaves only 5 actionable notifications requiring on-call handling, notification reduction is:
 
 ~~~text
-(30 - 5) / 30 * 100% = 83,3%
+(30 - 5) / 30 * 100% = 83.3%
 ~~~
 
-Điều này **không có nghĩa đã giảm 83,3% ảnh hưởng dịch vụ**, cũng không chứng minh correlation đúng. Cần kiểm tra đồng thời xem các tín hiệu quan trọng vẫn được chuyển đến đúng người và incident độc lập không bị che khuất.
+This **does not mean service impact fell by 83.3%**, nor does it prove correlation was accurate. Verify simultaneously that critical signals still reached the right owners and independent incidents were not masked.
 
-## 14. Truyền thông và postmortem khi có nhiều alert
+## 14. Communication and Postmortems When Many Alerts Fire
 
-Khách hàng thường không cần thấy từng rule nội bộ. Thông báo nên tổng hợp **tác động thực**, trạng thái ứng phó và mốc cập nhật:
+Customers rarely need to see internal alert rules. Notices should summarize **real impact**, response state, and next update time:
 
-> **10:08 — Đang điều tra.** Chúng tôi ghi nhận một phần giao dịch thanh toán tại vùng A thất bại hoặc xử lý chậm. Các tín hiệu trên API, cổng thanh toán và hàng đợi đang được nhóm kỹ thuật điều tra trong một sự cố điều phối chung. Chưa xác nhận nguyên nhân cuối cùng; cập nhật tiếp lúc 10:20.
+> **10:08 — Investigating.** We are seeing a subset of payment transactions in region A failing or processing slowly. Signals across the API, payment gateway, and queues are being investigated by engineering under one coordinated incident. Final cause is not yet confirmed; next update at 10:20.
 
-> **10:28 — Đang theo dõi.** Biện pháp điều chỉnh cấu hình đã làm tỷ lệ thanh toán lỗi giảm rõ rệt. Chúng tôi tiếp tục kiểm tra giao dịch đầu-cuối, xử lý đơn tồn và độ ổn định trước khi xác nhận phục hồi; cập nhật lúc 10:45.
+> **10:28 — Monitoring.** A configuration adjustment has significantly lowered the payment failure rate. We are continuing to verify end-to-end transactions, queued orders, and stability before confirming recovery; next update at 10:45.
 
-Đừng nói “sáu hệ thống đều hỏng” chỉ vì có sáu alert. Ngược lại, nếu nhiều dịch vụ thật sự chịu ảnh hưởng, phải mô tả phạm vi và cập nhật severity phù hợp.
+Never claim "six systems are down" merely because six alerts fired. Conversely, if multiple services genuinely suffer impact, describe the scope accurately and adjust severity accordingly.
 
-Trong postmortem không đổ lỗi, hãy hỏi:
+In a blameless postmortem, ask:
 
-1. Alert nào **phát hiện tác động đầu tiên**, alert nào đến muộn, alert nào chỉ là bản sao?
-2. Correlation được quyết định theo bằng chứng nào, có những giả thuyết nào lúc đó?
-3. Alert nào giúp phát hiện **phạm vi mở rộng, nguy cơ dữ liệu hoặc backlog**, và nó có được nâng ưu tiên đúng không?
-4. Có alert độc lập bị gộp nhầm hoặc alert cùng đợt bị xử lý như incident riêng không?
-5. Thông báo nào bị suppress; việc suppress có làm chậm escalation hoặc phát hiện tái phát không?
-6. Runbook, dependency map, SLI, cơ chế dedup và diễn tập cần thay đổi gì?
+1. Which alert **detected impact first**, which arrived late, and which were merely duplicates?
+2. What evidence drove correlation decisions, and what hypotheses existed at that moment?
+3. Which alert revealed **expanded scope, data risk, or backlog**, and was it prioritized properly?
+4. Were independent alerts wrongly merged, or same-wave alerts handled as separate incidents?
+5. Which notifications were suppressed, and did suppression slow down escalation or recurrence detection?
+6. What changes do runbooks, dependency maps, SLIs, dedup rules, and drills need?
 
-Hành động cải tiến nên có **owner, thời hạn và kiểm thử có thể kiểm chứng**, ví dụ thêm nhãn \`user_journey\` vào alert, bổ sung rule tránh gộp giữa tenant có phân quyền khác nhau, hoặc chạy diễn tập hai lỗi độc lập cùng thời điểm để bảo đảm thuật toán không over-merge.
+Action items should have **owners, due dates, and verifiable tests**—for instance, adding a `user_journey` label to alerts, adding rules blocking merges across isolated tenant permissions, or running a drill with two concurrent independent faults to verify tooling does not over-merge.
 
-## 15. Bài tập thực hành và đáp án
+## 15. Practice Exercises and Answers
 
-### Bài 1: Dedup hay correlation?
+### Exercise 1: Dedup or Correlation?
 
-Alert \`checkout_5xx_high\` cho vùng A firing lại 20 lần trong 5 phút. Cùng lúc xuất hiện alert \`checkout_latency_high\`. Có bao nhiêu loại thao tác?
+Alert `checkout_5xx_high` for region A refires 20 times in 5 minutes. At the same time, alert `checkout_latency_high` triggers. How many types of operations apply?
 
-**Đáp án:** Các lần gửi lại của cùng điều kiện \`checkout_5xx_high\` cần **dedup** thành một alert có lịch sử/counter. \`checkout_latency_high\` là **alert khác**; nếu nó phản ánh cùng đợt ảnh hưởng thì **correlate** cả hai vào một incident. Cần kiểm tra phạm vi và bằng chứng, không coi hai rule khác nhau là bản sao.
+**Answer:** Repeated firings of the same condition `checkout_5xx_high` should be **deduplicated** into one alert with history/counter. `checkout_latency_high` is a **different alert**; if it reflects the same impact wave, **correlate** both into one incident. Check scope and evidence rather than treating two distinct rules as duplicates.
 
-### Bài 2: Cùng thời gian nhưng khác nghiệp vụ
+### Exercise 2: Same Time, Different Business Flow
 
-Lúc 13:00 checkout lỗi 15% tại vùng A. Lúc 13:02 search index lag tăng do một deploy search độc lập. Hai alert đều production và cùng cluster. Có nên tự gộp?
+At 13:00 checkout fails 15% in region A. At 13:02 search index lag climbs following an unrelated search deploy. Both alerts are in production and the same cluster. Should they auto-merge?
 
-**Đáp án:** **Không tự động gộp.** Cùng thời gian/cluster chưa đủ. Cần xem luồng nghiệp vụ, dependency, ảnh hưởng và bằng chứng. Nếu không có quan hệ đủ mạnh, triage thành **hai incident hoặc một incident và một event độc lập** theo ngưỡng; có thể liên kết tham khảo nếu sau này thấy một nguyên nhân chung.
+**Answer:** **Do not auto-merge.** Same timing and cluster are insufficient. Inspect business flow, dependencies, impact, and evidence. Without a strong connection, triage as **two incidents or one incident and one independent event** per thresholds; add a cross-reference later if a shared cause surfaces.
 
-### Bài 3: Gộp khiến severity tăng
+### Exercise 3: Grouping Drives Severity Higher
 
-Một incident ban đầu ảnh hưởng checkout của 5% người dùng. Alert mới cho thấy các giao dịch ví điện tử bị lỗi 100% tại một vùng lớn hơn. Alert liên quan đến cùng dependency. Có được chỉ thêm alert rồi giữ nguyên severity?
+An incident initially affects checkout for 5% of users. A new alert reveals e-wallet transactions are failing 100% across a larger region. The alert ties to the same dependency. Can you just attach the alert and keep the existing severity?
 
-**Đáp án:** Phải **đánh giá lại severity theo ảnh hưởng thực tế**. Có thể giữ chung incident nếu đây là cùng đợt cần điều phối, nhưng tăng phạm vi tác động có thể đòi nâng severity, gọi thêm SME và cập nhật khách hàng. Số alert không quyết định severity; tác động mới quyết định.
+**Answer:** You must **re-evaluate severity based on actual impact**. Keeping one incident makes sense if it belongs to the same coordinated wave, yet expanding blast radius may require upgrading severity, paging additional SMEs, and updating customers. Alert count does not set severity; new impact does.
 
-### Bài 4: Một alert đã hết, những alert khác còn firing
+### Exercise 4: One Alert Clears While Others Keep Firing
 
-Sau rollback, tỷ lệ 5xx về bình thường nhưng queue lag cao, giao dịch chưa đối soát. Có thể đánh incident RESOLVED và tự silence queue alert không?
+After a rollback, 5xx returns to normal while queue lag stays high and transactions remain unreconciled. Can you mark the incident RESOLVED and silence the queue alert?
 
-**Đáp án:** **Không.** Cần xem queue và hậu quả nghiệp vụ có còn vi phạm tiêu chí phục hồi không. Nếu còn tác động, giữ ứng phó; nếu tác động đã được kiểm soát, có thể Monitoring theo runbook. Chỉ xác nhận RESOLVED khi đủ bằng chứng phục hồi trên các luồng bị ảnh hưởng.
+**Answer:** **No.** Check whether the queue and business fallout still breach recovery criteria. If impact persists, stay in active response; if controlled, enter Monitoring per runbook. Confirm RESOLVED only with sufficient recovery evidence across affected flows.
 
-### Bài 5: Phát hiện gộp sai khi đang ứng phó
+### Exercise 5: Discovering a False Merge Mid-Response
 
-Alert timeout checkout được gộp cùng alert dữ liệu của order-worker. Sau điều tra, đội xác minh lỗi order-worker là do một cron job độc lập và cần phương án khôi phục khác. Nên xử lý thế nào?
+Checkout timeout alerts were grouped with an order-worker data alert. Investigation proves the order-worker fault came from an unrelated cron job needing a different fix. How should you handle it?
 
-**Đáp án:** IC ghi quyết định **unlink/split có kiểm toán**, triage lỗi order-worker như một sự cố riêng nếu đủ ngưỡng, chỉ định owner và severity tương ứng; giữ liên kết tham khảo khi có ích. Không xóa lịch sử gộp cũ, và cập nhật timeline/truyền thông nếu kết luận ảnh hưởng đã thay đổi.
+**Answer:** The IC records an **audited unlink/split decision**, triages the order-worker issue as a separate incident if thresholds pass, and assigns an appropriate owner and severity; keep a cross-reference if useful. Do not erase the old merge history, and update timelines/communications if the impact conclusion changed.
 
-### Bài 6: Suppression an toàn
+### Exercise 6: Safe Suppression
 
-IC muốn tắt mọi page trong namespace \`payments\` sau khi declare một incident checkout để giảm tiếng ồn. Cách này có phù hợp không?
+The IC wants to mute all pages in namespace `payments` after declaring a checkout incident to cut noise. Is this advisable?
 
-**Đáp án:** **Không nên suppress vô điều kiện cả namespace**. Cần dedup những notification lặp thuộc các alert đã được điều phối, vẫn duy trì thông báo cho ảnh hưởng mới, tăng severity, rủi ro dữ liệu hoặc alert không phù hợp với incident đang mở. Suppression phải có phạm vi, owner, thời hạn và cách hoàn tác.
+**Answer:** **Do not unconditionally suppress an entire namespace.** Deduplicate repeated notifications for already-coordinated alerts, while keeping notifications active for new impacts, severity spikes, data risks, or alerts unrelated to the open incident. Suppression requires scope, owner, expiration, and a revert path.
 
-## 16. Checklist ra quyết định khi có nhiều alert
+## 16. Decision Checklist When Multiple Alerts Fire
 
-- [ ] Đã tách rõ **event, alert, notification, incident** và giữ ID nguồn chưa?
-- [ ] Có alert bị gửi lại nhiều lần và cần **dedup theo fingerprint ổn định** không?
-- [ ] Các alert khác nhau có thực sự cùng **luồng người dùng, phạm vi và đợt tác động** không?
-- [ ] Có bằng chứng quan hệ dependency/change hay chỉ cùng thời điểm?
-- [ ] Có tín hiệu **độc lập, rủi ro dữ liệu/bảo mật hoặc khác quyền truy cập** không được gộp tự động?
-- [ ] Đã có IC và technical owner; severity được tính theo **impact** thay vì số alert chưa?
-- [ ] Mỗi alert được link có **lý do, actor, thời điểm và mức chắc chắn** chưa?
-- [ ] Các alert con và evidence nguồn có được lưu, kể cả khi giảm notification không?
-- [ ] Nếu thông báo trùng bị suppress, tác động mới và escalation quan trọng vẫn phát được chứ?
-- [ ] Có cách **unlink, split, liên kết incident mới hoặc xử lý tái phát** có kiểm toán không?
-- [ ] Tiêu chí Monitoring/Resolved kiểm tra toàn bộ luồng nghiệp vụ, backlog, dữ liệu và phân đoạn bị ảnh hưởng chưa?
-- [ ] Quy tắc grouping đã được **diễn tập với cả nhiều triệu chứng cùng nguyên nhân và hai lỗi độc lập cùng thời điểm** chưa?
+- [ ] Separated **event, alert, notification, and incident** while retaining source IDs?
+- [ ] Identified repeated alerts needing **deduplication by stable fingerprint**?
+- [ ] Confirmed distinct alerts truly share **user journey, scope, and impact wave**?
+- [ ] Verified dependency/change evidence rather than relying solely on timing?
+- [ ] Kept signals with **independent scope, data/security risks, or isolated access boundaries** out of auto-merging?
+- [ ] Assigned an IC and technical owner; graded severity by **impact** rather than alert count?
+- [ ] Recorded **reason, actor, timestamp, and confidence** for every linked alert?
+- [ ] Preserved child alerts and source evidence even when throttling notifications?
+- [ ] Ensured new impacts and critical escalations still page despite duplicate suppression?
+- [ ] Supported **audited unlink, split, linked new incident, or recurrence handling**?
+- [ ] Verified Monitoring/Resolved criteria across all affected business flows, backlogs, data, and segments?
+- [ ] Drilled grouping rules against **both multi-symptom single-cause failures and two concurrent independent faults**?
 
-**Điểm cần nhớ:** **Một sự cố có thể sinh nhiều cảnh báo, nhưng nhiều cảnh báo không tự động có nghĩa một sự cố.** Dedup giúp tránh bản sao, correlation giúp tập hợp triệu chứng chung, linking giúp giữ quan hệ giữa các hồ sơ còn cần điều phối riêng. Mọi quyết định nên dựa trên **tác động người dùng, phạm vi, bằng chứng, quyền điều phối và khả năng phục hồi chung**; tự động hóa phải giảm nhiễu mà vẫn giữ được alert gốc, lịch sử và tín hiệu mới quan trọng.
+**Key takeaway:** **One incident can fire many alerts, yet many alerts do not automatically mean one incident.** Deduplication prevents duplicates, correlation gathers shared symptoms, and linking preserves relationships across records still needing separate coordination. Base every decision on **user impact, scope, evidence, coordination authority, and shared recovery viability**; automation must reduce noise while keeping original alerts, history, and critical new signals intact.

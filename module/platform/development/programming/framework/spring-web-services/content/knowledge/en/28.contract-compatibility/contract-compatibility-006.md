@@ -1,47 +1,47 @@
-# Hỗ trợ song song hợp đồng cũ, mới và định tuyến rõ ràng
+# Supporting Old and New Contracts in Parallel with Explicit Routing
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong module **SPRING_WEB_SERVICES**, dịch vụ SOAP contract-first dùng WSDL/XSD làm wire contract, JAXB để ánh xạ XML và Spring Web Services (Spring-WS) để dispatch request tới endpoint. Khi nhiều hệ thống đối tác nâng cấp ở thời điểm khác nhau, việc thay XSD tại chỗ có thể làm client cũ ngừng hoạt động. Bài học này hướng dẫn duy trì contract cũ, phát hành contract mới và định tuyến từng request một cách rõ ràng.
+In the **SPRING_WEB_SERVICES** module, contract-first SOAP services use WSDL/XSD as the wire contract, JAXB to map XML, and Spring Web Services (Spring-WS) to dispatch requests to endpoints. When multiple partner systems upgrade at different times, modifying an XSD in place can break old clients. This lesson teaches how to keep an old contract running, release a new contract, and route each request unambiguously.
 
-Sau bài học, bạn có thể phân biệt backward/forward/wire/semantic compatibility; version hóa namespace, WSDL, URI và SOAPAction; dùng QName trong Spring-WS; triển khai adapter v1/v2; xây dựng lộ trình migration/deprecation và kiểm thử tương thích.
+After this lesson, you will be able to distinguish backward, forward, wire, and semantic compatibility; version namespaces, WSDLs, URIs, and SOAPActions; use QNames in Spring-WS; implement v1/v2 adapters; design a migration/deprecation roadmap; and run compatibility tests.
 
-## 1. Tình huống tích hợp
+## 1. Integration Scenario
 
-Dịch vụ Order đã cung cấp v1 cho nhiều client. Request có orderId, customerCode, orderDate và items. Một dự án mới cần currency, unitPrice, deliveryWindow và tệp đính kèm. Một số client cũ được sinh JAXB từ WSDL v1 và không thể nâng cấp ngay.
+An Order service has been serving v1 to multiple clients. Requests contain `orderId`, `customerCode`, `orderDate`, and `items`. A new project needs `currency`, `unitPrice`, `deliveryWindow`, and attachments. Several old clients generated JAXB classes from WSDL v1 and cannot upgrade immediately.
 
-Sửa XSD v1 để thêm trường required có thể khiến client cũ không gửi đủ dữ liệu. Đổi namespace hoặc response shape có thể làm JAXB client cũ không parse được. Đổi SOAPAction, signed parts hoặc SOAP version có thể làm security/binding thất bại.
+Editing XSD v1 to add required fields would prevent old clients from sending valid data. Changing the namespace or response shape could break old JAXB client parsing. Changing `SOAPAction`, signed parts, or SOAP version could break security or bindings.
 
-Mục tiêu là giữ v1 hoạt động theo contract đã công bố, mở v2 với định danh riêng, cho phép hai version cùng tồn tại trong giai đoạn chuyển đổi và chỉ retire v1 sau khi có bằng chứng consumer đã di chuyển.
+The goal is to keep v1 operating under its published contract, open v2 under its own identifier, allow both versions to coexist during the transition window, and retire v1 only after proving consumers have migrated.
 
-## 2. Các chiều tương thích
+## 2. Compatibility Dimensions
 
-| Loại | Câu hỏi | Ví dụ |
+| Type | Question | Example |
 | --- | --- | --- |
-| Backward compatibility | Server mới có nhận request từ client cũ không? | V1 adapter tiếp tục nhận XML v1. |
-| Forward compatibility | Client cũ có hiểu response mới không? | Parser cho phép bỏ optional fields chưa biết. |
-| Wire compatibility | QName, namespace, headers và media type có giữ nguyên? | Namespace v1 không đổi. |
-| Schema compatibility | XML có hợp lệ với schema consumer dùng? | Thêm optional element vẫn có thể phá strict validator. |
-| Semantic compatibility | Ý nghĩa dữ liệu có giữ nguyên? | Không đổi ý nghĩa quantity=0. |
-| Security compatibility | Signature, encryption, token và policy còn phù hợp? | Client v1 vẫn ký đúng SOAP Body theo policy v1. |
-| Operational compatibility | Fault, timeout, size limit và SLA có giữ được? | V2 MTOM lớn hơn giới hạn gateway cũ. |
+| Backward compatibility | Does the new server accept requests from old clients? | V1 adapter keeps accepting v1 XML. |
+| Forward compatibility | Do old clients understand new responses? | Parsers allow ignoring unknown optional fields. |
+| Wire compatibility | Are QNames, namespaces, headers, and media types preserved? | V1 namespace remains unchanged. |
+| Schema compatibility | Is XML valid against the consumer's schema? | Adding an optional element can still break strict validators. |
+| Semantic compatibility | Does data preserve its meaning? | Meaning of `quantity=0` stays constant. |
+| Security compatibility | Do signatures, encryption, tokens, and policies still match? | V1 clients still sign SOAP Body per v1 policy. |
+| Operational compatibility | Are Faults, timeouts, size limits, and SLAs preserved? | V2 MTOM exceeds legacy gateway size limits. |
 
-Không thể kết luận thay đổi an toàn chỉ vì đó là additive change. Consumer có thể validate nghiêm ngặt bằng schema snapshot cũ hoặc reject unknown element. Thay đổi semantics còn nguy hiểm hơn đổi cấu trúc XML.
+You cannot declare a change safe merely because it is additive. Consumers may validate strictly against an old schema snapshot or reject unknown elements. Semantic changes are even more dangerous than XML structural changes.
 
-## 3. Chiến lược version hóa
+## 3. Versioning Mechanisms
 
-| Cơ chế | Ví dụ | Vai trò |
+| Mechanism | Example | Role |
 | --- | --- | --- |
-| Namespace | `urn:example:orders:v1` / `urn:example:orders:v2` | Tạo QName riêng trong SOAP Body. |
-| WSDL artifact | `orders-v1.wsdl` / `orders-v2.wsdl` | Phân phối contract versioned cho code generation. |
-| XSD artifact | `orders-v1.xsd` / `orders-v2.xsd` | Giữ schema/imports ổn định theo version. |
-| Endpoint URI | `/ws/orders/v1` / `/ws/orders/v2` | Gateway policy, deployment và rollout. |
-| SOAPAction | `urn:example:orders:v1/SubmitOrder` | Binding/routing metadata bổ sung. |
-| Security profile | Policy v1/v2 | Tiến hóa token, signed parts và algorithms có kiểm soát. |
+| Namespace | `urn:example:orders:v1` / `urn:example:orders:v2` | Creates distinct QNames inside SOAP Body. |
+| WSDL artifact | `orders-v1.wsdl` / `orders-v2.wsdl` | Distributes versioned contracts for code generation. |
+| XSD artifact | `orders-v1.xsd` / `orders-v2.xsd` | Keeps schemas and imports stable per version. |
+| Endpoint URI | `/ws/orders/v1` / `/ws/orders/v2` | Gateway policies, deployments, and rollouts. |
+| SOAPAction | `urn:example:orders:v1/SubmitOrder` | Additional binding/routing metadata. |
+| Security profile | Policy v1/v2 | Controlled evolution of tokens, signed parts, and algorithms. |
 
-Khuyến nghị dùng namespace versioning cùng WSDL artifact versioning. URI có thể hỗ trợ tách gateway/deployment. SOAPAction chỉ là tín hiệu bổ sung, không phải identity hay authorization.
+It is recommended to pair namespace versioning with WSDL artifact versioning. URIs can help isolate gateways/deployments. `SOAPAction` is only an auxiliary signal, never identity or authorization.
 
-### 3.1. Namespace versioning
+### 3.1. Namespace Versioning
 
 ```xml
 <!-- Contract v1 -->
@@ -57,13 +57,13 @@ Khuyến nghị dùng namespace versioning cùng WSDL artifact versioning. URI c
 </ord:SubmitOrderRequest>
 ```
 
-Hai phần tử cùng local name nhưng QName khác vì namespace URI khác. Prefix XML chỉ là alias; đổi prefix mà giữ namespace URI không đổi QName. Namespace URI là định danh wire, không nhất thiết là URL phải tải được từ browser.
+Both elements share the local name but have different QNames because their namespace URIs differ. An XML prefix is just an alias; changing the prefix while keeping the namespace URI does not change the QName. A namespace URI is a wire identifier, not necessarily a URL meant to load in a browser.
 
-### 3.2. Endpoint URI không tự định tuyến Spring-WS
+### 3.2. Endpoint URIs Do Not Automatically Route in Spring-WS
 
-Spring-WS thường dispatch qua EndpointMapping như PayloadRoot mapping, không mặc định sử dụng path như MVC PostMapping. Nếu hai URI cùng vào một MessageDispatcherServlet, cùng QName có thể vẫn gọi cùng handler. Muốn URI là ranh giới thật, cần servlet/context riêng, custom EndpointMapping đã kiểm thử hoặc deployment/backend riêng. Với một servlet chung, versioned QName là cách đơn giản để phân biệt payload.
+Spring-WS typically dispatches via an `EndpointMapping` such as `PayloadRoot` mapping rather than path-based `@PostMapping` like Spring MVC. If two URIs enter the same `MessageDispatcherServlet`, identical QNames can still hit the same handler. To make a URI a true boundary, use separate servlets/contexts, a tested custom `EndpointMapping`, or separate deployments/backends. Within a shared servlet, versioned QNames are the simplest way to distinguish payloads.
 
-## 4. Kiến trúc hai contract, một application core
+## 4. Two Contracts, One Application Core Architecture
 
 ```mermaid
 flowchart TD
@@ -84,11 +84,11 @@ flowchart TD
     M2 --> E2
 ```
 
-Mỗi version có JAXB DTO riêng. Adapter chuyển DTO thành command/query nội bộ. Domain giữ business rules chung khi semantics thực sự giống nhau; response mapper riêng chuyển kết quả về XML shape của version. Không dùng JAXB DTO trực tiếp làm entity/database model.
+Each version has its own JAXB DTOs. Adapters translate DTOs into internal commands/queries. The domain holds shared business rules when semantics truly match; separate response mappers convert results back into each version's XML shape. Never use JAXB DTOs directly as database entities/models.
 
-## 5. Naming convention và governance
+## 5. Naming Conventions and Governance
 
-| Thành phần | v1 | v2 |
+| Component | v1 | v2 |
 | --- | --- | --- |
 | Namespace | `urn:example:orders:v1` | `urn:example:orders:v2` |
 | XSD | `orders-v1.xsd` | `orders-v2.xsd` |
@@ -97,13 +97,13 @@ Mỗi version có JAXB DTO riêng. Adapter chuyển DTO thành command/query n�
 | SOAPAction | `...:v1/SubmitOrder` | `...:v2/SubmitOrder` |
 | Telemetry | `contract_version=v1` | `contract_version=v2` |
 
-Không dùng latest/current làm version wire ổn định. Mọi thay đổi phải có changelog và quy tắc: patch không đổi wire; additive/minor chỉ giữ namespace khi consumer tests chứng minh tương thích; breaking change tạo major contract mới. Đây là convention tổ chức, không phải tự động của WSDL.
+Never use `latest`/`current` as stable wire versions. Every change needs a changelog and clear rules: patches do not alter wire behavior; additive/minor changes keep namespaces only when consumer tests prove compatibility; breaking changes create a new major contract. This is an organizational convention, not an automatic feature of WSDL.
 
-## 6. XSD v1/v2 và breaking fields
+## 6. XSD v1/v2 and Breaking Fields
 
-V1 có thể định nghĩa orderId, customerCode, orderDate và items. V2 có namespace khác và thêm currency bắt buộc, unitPrice trong từng item và deliveryWindow tùy chọn.
+V1 may define `orderId`, `customerCode`, `orderDate`, and `items`. V2 uses a different namespace and adds required `currency`, per-item `unitPrice`, and optional `deliveryWindow`.
 
-Ví dụ khai báo v2 rút gọn:
+Abbreviated v2 declaration example:
 
 ```xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -130,11 +130,11 @@ Ví dụ khai báo v2 rút gọn:
 </xs:schema>
 ```
 
-Không thêm currency required trực tiếp vào v1 nếu client cũ không gửi. Adapter v1 chỉ được lấy default từ partner/business profile đã duyệt; không đoán currency từ địa chỉ hoặc locale, không tự gán giá trị 0 cho tiền tệ. Thiếu dữ liệu cần thiết thì trả Fault nghiệp vụ và không tạo đơn.
+Do not add a required `currency` directly to v1 when old clients do not send it. The v1 adapter may supply a default only from an approved partner/business profile; never guess currency from address or locale, and never default monetary values to `0`. If required data is missing, return a business Fault without creating an order.
 
-## 7. Publish hai WSDL/XSD với Spring-WS
+## 7. Publishing Two WSDLs/XSDs with Spring-WS
 
-Spring-WS có thể publish nhiều WsdlDefinition beans trong cùng context. Ví dụ cấu hình:
+Spring-WS can publish multiple `WsdlDefinition` beans in the same context. Configuration example:
 
 ```java
 @Configuration
@@ -174,19 +174,19 @@ public class ContractConfiguration {
 }
 ```
 
-Với MessageDispatcherServlet map /ws/*, bean names thường tạo URL /ws/orders-v1.wsdl và /ws/orders-v2.wsdl. Kiểm tra WSDL thật sau khi publish: messages, portType, binding, SOAP version, actions, schema imports và soap:address. Generator đơn giản không tự tạo mọi MIME/WS-Policy profile; contract phức tạp có thể cần WSDL tĩnh.
+With `MessageDispatcherServlet` mapped to `/ws/*`, bean names typically expose `/ws/orders-v1.wsdl` and `/ws/orders-v2.wsdl`. Inspect the actual published WSDL: messages, `portType`, bindings, SOAP version, actions, schema imports, and `soap:address`. Simple generators do not emit every MIME/WS-Policy profile automatically; complex contracts may need static WSDLs.
 
-### 7.1. Schema imports
+### 7.1. Schema Imports
 
-Liệt kê mọi WSDL imports, XSD imports/includes/redefines và test tải từ môi trường bên ngoài. Auth policy, URL rewriting và cache cần nhất quán cho toàn bộ dependency closure. Không công bố WSDL nhưng để imported XSD trả 403 ngoài dự kiến.
+Inventory all WSDL imports and XSD imports/includes/redefines, and test downloading them from external environments. Auth policies, URL rewriting, and caching must be consistent across the entire dependency closure. Never publish a WSDL while imported XSDs unexpectedly return 403.
 
-### 7.2. Không ghi đè WSDL v1
+### 7.2. Never Overwrite WSDL v1
 
-Không cập nhật nội dung ở orders-v1.wsdl thành v2. Client codegen và cache có thể đang sử dụng snapshot v1. Công bố version mới tại artifact/namespace khác.
+Never update the contents at `orders-v1.wsdl` to v2. Client codegen and caches may rely on the v1 snapshot. Publish new versions at a distinct artifact/namespace.
 
-## 8. Định tuyến bằng QName với PayloadRoot
+## 8. Routing by QName with `@PayloadRoot`
 
-Spring-WS dùng PayloadRootAnnotationMethodEndpointMapping để ánh xạ payload theo namespace URI và localPart.
+Spring-WS uses `PayloadRootAnnotationMethodEndpointMapping` to map payloads by namespace URI and `localPart`.
 
 ```java
 @Endpoint
@@ -212,35 +212,35 @@ public class OrderEndpoint {
 }
 ```
 
-JAXB types và mapper là generated/application abstractions. QName v1 là `{urn:example:orders:v1}SubmitOrderRequest`; QName v2 là `{urn:example:orders:v2}SubmitOrderRequest`. Hai localPart giống nhau vẫn có thể route khác nhờ namespace.
+JAXB types and mappers are generated/application abstractions. The v1 QName is `{urn:example:orders:v1}SubmitOrderRequest`; the v2 QName is `{urn:example:orders:v2}SubmitOrderRequest`. Identical `localPart`s still route distinctly thanks to namespaces.
 
-Không so sánh raw XML prefix hoặc chỉ localPart. Nếu custom EndpointMapping bỏ namespace, request v2 có thể bị route vào v1.
+Never compare raw XML prefixes or `localPart` alone. If a custom `EndpointMapping` ignores namespaces, v2 requests can accidentally route into v1.
 
-### 8.1. Mapping order
+### 8.1. Mapping Order
 
-Spring-WS có thể có nhiều EndpointMapping. Một custom action/path mapping ưu tiên cao hơn payload-root mapping có thể bắt nhầm request. Đặt order rõ ràng và test mọi QName/Action combination; unknown QName phải bị reject thay vì fallback mặc định.
+Spring-WS can register multiple `EndpointMapping` beans. A higher-priority custom action/path mapping can intercept requests ahead of payload-root mapping. Set explicit ordering and test every QName/Action combination; unknown QNames must be rejected rather than falling back to a default.
 
-## 9. SOAPAction là ràng buộc bổ sung
+## 9. `SOAPAction` as an Additional Constraint
 
-SOAP 1.1 thường dùng HTTP SOAPAction; SOAP 1.2 thường thể hiện action trong media type application/soap+xml hoặc binding. SOAPAction có thể vắng mặt, sai hoặc bị proxy rewrite. Nếu contract yêu cầu action, kiểm tra exact value và tính nhất quán với QName. Không dùng action làm identity, quyền truy cập hoặc cơ chế downgrade.
+SOAP 1.1 commonly uses the HTTP `SOAPAction` header; SOAP 1.2 typically places action in the `application/soap+xml` media type or binding. `SOAPAction` can be absent, wrong, or rewritten by proxies. When a contract requires action, check the exact value and consistency with QName. Never use action as identity, authorization, or a downgrade mechanism.
 
-Spring-WS có SoapActionEndpointMapping nếu thực sự cần action-based mapping. Khi kết hợp với PayloadRoot mapping, kiểm soát precedence và test action thiếu/sai. Body v2 nhưng action v1 nên bị từ chối theo policy, không tự chuyển sang handler v1.
+Spring-WS provides `SoapActionEndpointMapping` when action-based mapping is genuinely required. When combining it with `PayloadRoot` mapping, control precedence and test missing/wrong actions. A v2 Body with a v1 action should be rejected per policy, not rerouted to the v1 handler.
 
-## 10. URI routing và message routing
+## 10. URI Routing and Message Routing
 
-Có thể công bố các đường /ws/orders/v1 và /ws/orders/v2. Nhưng URI chỉ là routing thật nếu servlet/context/custom mapping/gateway deployment thực thi nó. Một servlet chung có thể nhận cả hai URI rồi vẫn dispatch dựa vào QName.
+You can expose `/ws/orders/v1` and `/ws/orders/v2`. However, URI routing is real only if servlets, contexts, custom mappings, or gateway deployments enforce it. A shared servlet can receive both URIs and still dispatch purely by QName.
 
-| Mô hình | Routing | Phù hợp |
+| Model | Routing | Best suited for |
 | --- | --- | --- |
-| Một servlet, QName versioned | Dispatcher chọn namespace. | Cùng ứng dụng và policy. |
-| Servlet/context riêng | Mỗi context có endpoint mappings riêng. | Cần lifecycle/filter riêng. |
-| Deployment riêng | Gateway route tới backend version riêng. | Rollback/runtime legacy độc lập. |
+| One servlet, versioned QNames | Dispatcher selects by namespace. | Shared application and policies. |
+| Separate servlets/contexts | Each context keeps separate endpoint mappings. | Separate lifecycles or filters needed. |
+| Separate deployments | Gateway routes to version-specific backends. | Independent rollback or legacy runtimes. |
 
-Không viết router dùng substring SOAPAction; dùng exact QName/URI allowlist, default deny và kiểm thử mismatch URL/payload.
+Never build routers using substring matching on `SOAPAction`; use exact QName/URI allowlists, default deny, and tests for URL/payload mismatches.
 
-## 11. Adapter layer và canonical model
+## 11. Adapter Layer and Canonical Model
 
-Adapter chuyển DTO versioned sang command/query nội bộ. Response mapper riêng chuyển kết quả domain về response v1/v2.
+Adapters translate versioned DTOs into internal commands/queries. Dedicated response mappers translate domain results back to v1/v2 responses.
 
 ```java
 public final class SubmitOrderV1Mapper {
@@ -258,49 +258,49 @@ public final class SubmitOrderV1Mapper {
 }
 ```
 
-Ví dụ giả định profile đã được xác thực và default currency đã được phê duyệt. Không lấy tenant/currency từ SOAP body tự khai làm trust, không tự đặt giá trị nếu business rule không quy định.
+This example assumes `profile` is authenticated and `defaultCurrency` is approved. Never trust tenant or currency values asserted unverified inside a SOAP body, and never invent values unless business rules specify them.
 
-Adapter cần xử lý explicit fields, enums, date/timezone, decimal precision, defaults, Fault mapping và attachment rules. Không nuốt unknown values rồi báo thành công.
+Adapters must explicitly handle fields, enums, dates/timezones, decimal precision, defaults, Fault mappings, and attachment rules. Never swallow unknown values and report success.
 
-## 12. Additive và breaking changes
+## 12. Additive vs. Breaking Changes
 
-| Thay đổi | Có thể tương thích? | Kiểm tra |
+| Change | Potentially compatible? | What to check |
 | --- | --- | --- |
-| Thêm optional element | Có thể | Strict validator, JAXB, ordering, unknown elements. |
-| Thêm operation | Thường ít ảnh hưởng | Codegen và dispatch. |
-| Thêm enum value | Không chắc | Consumer enum binding. |
-| Thêm required element | Thường breaking | Client cũ không gửi. |
-| Đổi string thành date | Breaking | Lexical format và generated type. |
-| Đổi namespace | Breaking wire change | QName và signature references. |
-| Đổi element order | Có thể breaking | xs:sequence. |
-| Đổi business meaning | Semantic breaking | Business calculations/defaults. |
-| Đổi Fault shape | Có thể breaking | Client switch/retry behavior. |
-| Đổi security profile | Security breaking | WSS4J algorithms/keys/signed parts. |
+| Add optional element | Possibly | Strict validators, JAXB, ordering, unknown elements. |
+| Add operation | Usually low impact | Codegen and dispatch. |
+| Add enum value | Uncertain | Consumer enum bindings. |
+| Add required element | Usually breaking | Old clients omit it. |
+| Change string to date | Breaking | Lexical format and generated types. |
+| Change namespace | Breaking wire change | QNames and signature references. |
+| Change element order | Potentially breaking | `xs:sequence`. |
+| Change business meaning | Semantic breaking | Business calculations and defaults. |
+| Change Fault shape | Potentially breaking | Client switches and retry behavior. |
+| Change security profile | Security breaking | WSS4J algorithms, keys, signed parts. |
 
-## 13. Tách contract version, SOAP version và security profile
+## 13. Separating Contract Version, SOAP Version, and Security Profile
 
-Ba khái niệm độc lập:
-- Contract version: namespace, XSD/WSDL và business payload.
-- SOAP version: Envelope namespace, HTTP media type và binding 1.1/1.2.
-- Security profile: token, signature, encryption, certificates và algorithms.
+Three independent concepts:
+- Contract version: namespaces, XSD/WSDL, and business payloads.
+- SOAP version: Envelope namespace, HTTP media type, and 1.1/1.2 bindings.
+- Security profile: tokens, signatures, encryption, certificates, and algorithms.
 
-V2 không bắt buộc phải dùng SOAP 1.2. Nếu v2 thay WS-Security policy, version hóa policy/endpoint/provisioning mà không thay cấu hình chung làm v1 ngừng verify.
+V2 does not have to use SOAP 1.2. If v2 changes WS-Security policies, version policies/endpoints/provisioning separately without altering shared config in a way that breaks v1 verification.
 
-## 14. SOAP Fault theo version
+## 14. Versioned SOAP Faults
 
-Mỗi version cần Fault mapper đúng namespace/detail. Không trả detail v2 từ endpoint v1. Phân biệt contract mismatch, schema validation, WSS4J failure, business rejection, timeout và infrastructure error. Fault công khai không chứa stack trace, keystore path, token hoặc dữ liệu tenant.
+Each version needs a Fault mapper with the right namespace/detail. Never return v2 details from a v1 endpoint. Distinguish contract mismatches, schema validation errors, WSS4J failures, business rejections, timeouts, and infrastructure errors. Public Faults must never expose stack traces, keystore paths, tokens, or tenant data.
 
-Không biến QName không biết thành OrderNotFound. Contract unsupported và lỗi nghiệp vụ là hai loại khác nhau, cần retry behavior và telemetry khác nhau.
+Never turn an unknown QName into `OrderNotFound`. Unsupported contract and business error are different categories requiring different retry behavior and telemetry.
 
-## 15. Bảo mật khi phục vụ song song
+## 15. Security When Serving Versions in Parallel
 
-Quy định partner nào được gọi version nào, scopes/roles, WS-Security signature/encryption/Timestamp, certificate rotation, rate/size limits và attachment integrity. Kiểm tra mismatch giữa URL, QName, SOAPAction và security profile. Không cho request header chưa xác thực chọn profile yếu hơn. Legacy algorithms chỉ được giữ trong phạm vi có owner/risk/deprecation date.
+Define which partners may invoke which versions, along with scopes/roles, WS-Security signatures/encryption/Timestamps, certificate rotation, rate/size limits, and attachment integrity. Check mismatches across URL, QName, `SOAPAction`, and security profile. Never let an unauthenticated request header select a weaker profile. Legacy algorithms may remain only with a documented owner, risk acceptance, and deprecation date.
 
-## 16. Idempotency và side effects khi dual run
+## 16. Idempotency and Side Effects During Dual Run
 
-Không gửi cùng lệnh ghi qua v1 và v2 chỉ để so sánh response nếu cả hai có thể commit. Dùng business request ID/idempotency key đã được bảo vệ, transaction boundary, unique constraint và reconciliation. Shadow validation nên không side-effect, dùng dữ liệu test hoặc môi trường được phê duyệt, có kill switch. Không mirror credentials hoặc dữ liệu nhạy cảm sang môi trường không được phép.
+Never send the same write command through both v1 and v2 just to compare responses if both can commit. Use protected business request IDs/idempotency keys, transaction boundaries, unique constraints, and reconciliation. Shadow validation should be side-effect-free, using test data or approved environments with a kill switch. Never mirror credentials or sensitive data to unauthorized environments.
 
-## 17. Lộ trình migration
+## 17. Migration Roadmap
 
 ```mermaid
 flowchart TD
@@ -317,29 +317,29 @@ flowchart TD
     J --> K["Retire v1 after approval"]
 ```
 
-1. **Inventory:** ghi nhận partner, owner, WSDL snapshot, SOAP version, action, security profile, operations và traffic. Không dựa riêng User-Agent/header tự khai.
-2. **Freeze v1:** archive WSDL/XSD, checksum, fixtures và changelog.
-3. **Publish v2:** namespace/WSDL/XSD mới, JAXB classes riêng, endpoint/security mapping.
-4. **Pilot:** chọn partner, kiểm thử client thật, fault, security, attachment và throughput.
-5. **Observe:** metrics version/partner/operation; theo dõi batch jobs theo chu kỳ.
-6. **Deprecate:** thông báo replacement, ngày sunset, test endpoint, migration guide và exception process.
-7. **Retire:** chỉ sau phê duyệt owner/partner/operations, đủ thời gian quan sát và có rollback/reconciliation plan.
+1. **Inventory:** record partners, owners, WSDL snapshots, SOAP versions, actions, security profiles, operations, and traffic. Never rely solely on `User-Agent` or self-reported headers.
+2. **Freeze v1:** archive WSDLs/XSDs, checksums, fixtures, and changelogs.
+3. **Publish v2:** new namespace/WSDL/XSD, separate JAXB classes, endpoint/security mappings.
+4. **Pilot:** select partners and test real clients, faults, security, attachments, and throughput.
+5. **Observe:** metrics by version/partner/operation; watch periodic batch jobs.
+6. **Deprecate:** announce replacement, sunset date, test endpoint, migration guide, and exception process.
+7. **Retire:** only after owner/partner/operations sign-off, sufficient observation, and a rollback/reconciliation plan.
 
-## 18. Deprecation và sunset
+## 18. Deprecation and Sunset
 
-Thông báo rõ version/namespace/URL bị retire, ngày thông báo/ngừng nhận request, partner bị ảnh hưởng, replacement WSDL/XSD/SDK, security changes và contact. HTTP Deprecation/Sunset headers có thể bổ sung nếu hạ tầng/client hỗ trợ; không thay thế thông báo B2B. Không xóa v1 chỉ vì metrics 7 ngày bằng 0 nếu consumer chạy batch theo tháng/quý.
+Clearly communicate the retiring version/namespace/URL, announcement and cutoff dates, affected partners, replacement WSDL/XSD/SDK, security changes, and contacts. HTTP `Deprecation`/`Sunset` headers can supplement notices if infrastructure/clients support them; they do not replace B2B communications. Never delete v1 just because 7-day metrics hit zero if consumers run monthly or quarterly batches.
 
-## 19. Telemetry theo version
+## 19. Telemetry per Version
 
-Theo dõi request count, operation, authenticated partner, Fault category, validation/mapping failure, latency, attachment bytes, WSS4J failure, retries/idempotency conflicts và last-seen time. Labels phải có cardinality thấp; không dùng orderId, token, raw Content-ID hoặc payload. Chỉ gắn partner/version từ principal đã xác thực.
+Track request counts, operations, authenticated partners, Fault categories, validation/mapping failures, latency, attachment bytes, WSS4J failures, retries/idempotency conflicts, and last-seen timestamps. Labels must have low cardinality; never use `orderId`, tokens, raw `Content-ID`, or payloads. Derive partner/version labels only from authenticated principals.
 
-## 20. Contract publication và URL
+## 20. Contract Publication and URLs
 
-WSDL/XSD có thể public, partner-only hoặc offline theo quyết định. Kiểm tra WSDL v1/v2 service/port/binding/address, XSD imports, schemaLocation, URL rewriting, auth, cache và hostnames. Không để soap:address trỏ localhost/internal DNS. Authorization GET contract riêng với POST SOAP. Giữ artifact v1 để audit kể cả khi endpoint production đã retire.
+WSDLs/XSDs may be public, partner-only, or offline depending on policy. Inspect v1/v2 WSDL `service`/`port`/`binding`/`address`, XSD imports, `schemaLocation`, URL rewriting, auth, caching, and hostnames. Never leave `soap:address` pointing to `localhost` or internal DNS. Separate authorization for `GET` contracts from `POST` SOAP calls. Keep v1 artifacts archived for audits even after production endpoints retire.
 
-## 21. SOAP client chọn đúng contract
+## 21. Selecting the Right Contract on the SOAP Client
 
-Mỗi client nên generate JAXB classes từ WSDL tương ứng và package riêng:
+Each client should generate JAXB classes from its respective WSDL into separate packages:
 
 ```text
 client-v1:
@@ -351,13 +351,13 @@ client-v2:
   com.example.orders.contract.v2
 ```
 
-Giữ JAXBContext/ObjectFactory/marshaller/unmarshaller đúng version. Nếu SOAP version, MTOM, TLS, WSS4J policy hoặc endpoint khác nhau, cấu hình WebServiceTemplate riêng thường dễ review hơn. Không thay global sender/interceptor để phục vụ v2 nếu làm client v1 mất tương thích.
+Keep `JAXBContext`, `ObjectFactory`, marshallers, and unmarshallers matched per version. If SOAP version, MTOM, TLS, WSS4J policy, or endpoints differ, configuring separate `WebServiceTemplate` beans is usually easier to review. Never alter global senders/interceptors for v2 in ways that break v1 clients.
 
-## 22. Phát hiện payload/version mismatch
+## 22. Detecting Payload/Version Mismatches
 
-Các mismatch gồm URI v1 nhưng QName v2, URI v2 nhưng QName v1, QName v2 nhưng SOAPAction v1, WSDL v1 nhưng media type/binding không hỗ trợ. Reject theo policy trước nghiệp vụ, ghi metric. Không parse thử v1 rồi fallback v2 khi lỗi: behavior phụ thuộc parser và có thể tạo downgrade/ambiguity.
+Mismatches include v1 URI with v2 QName, v2 URI with v1 QName, v2 QName with v1 `SOAPAction`, and v1 WSDL with unsupported media types/bindings. Reject per policy before business logic and record a metric. Never try parsing as v1 and falling back to v2 on error: behavior becomes parser-dependent and introduces downgrade/ambiguity risks.
 
-## 23. Kiểm thử routing bằng Spring-WS Test
+## 23. Testing Routing with Spring-WS Test
 
 ```java
 @SpringJUnitConfig(SoapTestConfiguration.class)
@@ -391,142 +391,141 @@ class ContractVersionRoutingTest {
 }
 ```
 
-Đây là skeleton cần imports, test configuration, generated JAXB classes và matcher phù hợp. Request phải chứa fields hợp lệ theo XSD khi chạy thật. Thêm test v2, unknown namespace và action mismatch, đồng thời xác minh application service không tạo side effect khi contract invalid.
+This is a skeleton requiring imports, test configuration, generated JAXB classes, and appropriate matchers. Real tests must supply XSD-valid request fields. Add tests for v2, unknown namespaces, and action mismatches, and verify the application service triggers zero side effects when contracts are invalid.
 
-### 23.1. Test WSDL output
+### 23.1. Testing WSDL Output
 
-GET v1/v2 WSDL và xác minh target namespace, portType, SOAP binding, action, soap:address và schema imports. HTTP 200 đơn thuần không chứng minh WSDL đúng.
+`GET` the v1/v2 WSDLs and verify `targetNamespace`, `portType`, SOAP binding, action, `soap:address`, and schema imports. HTTP 200 alone does not prove the WSDL is valid.
 
-## 24. Contract compatibility test matrix
+## 24. Contract Compatibility Test Matrix
 
-| ID | Trường hợp | Kết quả mong muốn |
+| ID | Case | Expected outcome |
 | --- | --- | --- |
-| C01 | V1 request hợp lệ | V1 mapper/handler. |
-| C02 | V2 request hợp lệ | V2 mapper/handler. |
-| C03 | Same localPart, namespace khác | Route đúng QName. |
-| C04 | Prefix khác, namespace giống | Vẫn route đúng. |
-| C05 | Unknown namespace | Reject, không fallback. |
-| C06 | URI v1, QName v2 | Reject hoặc route theo quy tắc đã công bố, không downgrade. |
-| C07 | QName v2, SOAPAction v1 | Reject mismatch. |
-| C08 | WSDL v1 | Contract v1 ổn định. |
-| C09 | WSDL v2 | Contract v2 đúng. |
-| C10 | Imported XSDs | Dependency closure tải được. |
-| C11 | Client v1 response | Validate theo v1. |
-| C12 | V2 required currency missing | Reject trước side effect. |
-| C13 | V1 không có currency | Approved rule hoặc reject rõ. |
-| C14 | Fault v1/v2 | Detail namespace đúng version. |
-| C15 | WS-Security v1 | Signed parts/key/trust đúng. |
-| C16 | WS-Security v2 | Policy v2 không phá v1. |
-| C17 | MTOM v2 | CID, size và integrity đúng. |
-| C18 | SOAP 1.1/1.2 | Binding/media type rõ. |
-| C19 | Retry cùng idempotency key | Không double side effect. |
-| C20 | V1 sunset | Reject có kiểm soát, v2 tiếp tục chạy. |
+| C01 | Valid v1 request | V1 mapper/handler. |
+| C02 | Valid v2 request | V2 mapper/handler. |
+| C03 | Same `localPart`, different namespace | Routed by exact QName. |
+| C04 | Different prefix, same namespace | Still routes accurately. |
+| C05 | Unknown namespace | Reject, no fallback. |
+| C06 | V1 URI, v2 QName | Reject or handle per published rule, no downgrade. |
+| C07 | V2 QName, v1 `SOAPAction` | Reject mismatch. |
+| C08 | WSDL v1 | V1 contract stays stable. |
+| C09 | WSDL v2 | V2 contract is accurate. |
+| C10 | Imported XSDs | Full dependency closure downloadable. |
+| C11 | Client v1 response | Validates under v1. |
+| C12 | V2 required `currency` missing | Rejected before side effects. |
+| C13 | V1 without `currency` | Approved rule or clear rejection. |
+| C14 | Fault v1/v2 | Detail namespace matches version. |
+| C15 | WS-Security v1 | Signed parts/keys/trust accurate. |
+| C16 | WS-Security v2 | V2 policy does not break v1. |
+| C17 | MTOM v2 | CID, size, and integrity accurate. |
+| C18 | SOAP 1.1/1.2 | Binding/media type unambiguous. |
+| C19 | Retry with same idempotency key | No duplicate side effects. |
+| C20 | V1 sunset | Controlled rejection; v2 keeps running. |
 
-## 25. Shadow traffic và dual run
+## 25. Shadow Traffic and Dual Run
 
-Shadow pipeline chỉ nên chuyển đổi/validate hoặc so sánh read-only, không commit lệnh ghi. Nếu cần mirror production traffic, phải có phê duyệt dữ liệu, masking, credentials và environment. Có kill switch, giới hạn tải, correlation ID và so sánh canonical outputs. Không thực hiện hai thanh toán/tạo đơn/hủy đơn.
+Shadow pipelines should only transform/validate or compare read-only outputs—never commit write commands. If mirroring production traffic, obtain data approval, apply masking, and isolate credentials and environments. Include a kill switch, load limits, correlation IDs, and canonical output comparison. Never execute duplicate payments, order creations, or cancellations.
 
 ## 26. Troubleshooting
 
-| Triệu chứng | Nguyên nhân | Kiểm tra |
+| Symptom | Cause | What to check |
 | --- | --- | --- |
-| V2 payload vào handler v1 | Match localPart đơn lẻ hoặc namespace sai. | QName và mapping order. |
-| Không tìm thấy endpoint | Namespace/localPart sai hoặc bean không scan. | Payload root và component scan. |
-| WSDL v2 trả schema v1 | Bean wiring/target namespace sai. | Đọc WSDL output. |
-| URL v2 nhưng dispatch v1 | URI không được EndpointMapping sử dụng. | QName/deployment route. |
-| Action mismatch vẫn chạy | Không validate action. | Binding profile và matcher. |
-| Client v1 không parse response | V1 handler trả v2 namespace/fields. | Wire capture/XSD. |
-| V2 thiếu XSD import | SchemaLocation/auth/URL rewrite sai. | GET từng import. |
-| WSS4J v1 fail sau rollout | Policy/interceptor global bị thay. | Security chain version-specific. |
-| SOAP 1.2 trả 415 | Media type/binding chưa hỗ trợ. | WSDL/MessageFactory/gateway. |
-| Duplicate orders | Dual-run/retry không idempotent. | Business request key. |
-| V1 vẫn có traffic sau sunset date | Inventory/notice/telemetry chưa đủ. | Partner usage and batch schedule. |
+| V2 payload enters v1 handler | Matching `localPart` alone or wrong namespace. | QNames and mapping order. |
+| Endpoint not found | Wrong namespace/`localPart` or bean not scanned. | Payload root and component scan. |
+| WSDL v2 returns schema v1 | Wrong bean wiring or target namespace. | Inspect WSDL output. |
+| URL v2 dispatches v1 | URI unused by `EndpointMapping`. | QName and deployment routing. |
+| Action mismatch still executes | Action not validated. | Binding profile and matchers. |
+| Client v1 fails to parse response | V1 handler emitted v2 namespace/fields. | Wire capture and XSD. |
+| V2 missing XSD import | Wrong `schemaLocation`, auth, or URL rewrite. | `GET` every import. |
+| WSS4J v1 fails after rollout | Global policy/interceptor altered. | Version-specific security chain. |
+| SOAP 1.2 returns 415 | Media type/binding unsupported. | WSDL, `MessageFactory`, gateway. |
+| Duplicate orders | Non-idempotent dual-run or retry. | Business request key. |
+| V1 traffic persists past sunset | Incomplete inventory, notice, or telemetry. | Partner usage and batch schedules. |
 
-## 27. Anti-pattern
+## 27. Anti-Patterns
 
-- Sửa XSD v1 trực tiếp và buộc client cũ nâng cấp cùng lúc.
-- Đổi tên WSDL nhưng không định danh namespace/version rõ ràng.
-- Nghĩ path tự route trong một MessageDispatcherServlet.
-- So localPart mà bỏ namespace.
-- Dùng SOAPAction làm identity/authorization.
-- Fallback sang parser/handler version khác khi lỗi.
-- Dùng DTO JAXB làm domain entity.
-- Đoán currency/price/timezone để lấp dữ liệu thiếu.
-- Dual-write không có idempotency.
-- Đổi WSS4J global làm client cũ mất khả năng verify.
-- Mở mọi WSDL/XSD chỉ vì tool codegen không gửi credential.
-- Retire v1 khi chưa kiểm tra chu kỳ batch và partner inventory.
-- Log raw SOAP Body/token/attachment để debug.
-- Coi HTTP 200 WSDL là bằng chứng mọi binding/import/address hợp lệ.
+- Editing XSD v1 in place and forcing old clients to upgrade simultaneously.
+- Renaming a WSDL without clear namespace/version identifiers.
+- Assuming URL paths route automatically inside a single `MessageDispatcherServlet`.
+- Matching `localPart` while ignoring namespaces.
+- Using `SOAPAction` as identity or authorization.
+- Falling back to another version's parser/handler on errors.
+- Using JAXB DTOs as domain entities.
+- Guessing currency, prices, or timezones to fill missing fields.
+- Dual-writing without idempotency.
+- Changing global WSS4J settings in ways that break old client verification.
+- Opening all WSDLs/XSDs publicly just because codegen tools skip credentials.
+- Retiring v1 without checking batch cycles and partner inventories.
+- Logging raw SOAP Bodies, tokens, private keys, or attachments for debugging.
+- Treating HTTP 200 on WSDL as proof that all bindings, imports, and addresses are valid.
 
-## 28. Bài tập thực hành và đáp án
+## 28. Practical Exercises and Answers
 
-1. **Cùng local name, khác namespace?** Route được riêng bằng QName namespace + localPart.
-2. **Đổi prefix nhưng giữ URI?** QName không đổi.
-3. **Đổi namespace v1 sang v2?** Đây là wire breaking change.
-4. **Thêm required currency vào v1?** Client cũ không gửi; dùng major version hoặc thiết kế additive đã kiểm thử.
-5. **URL v2 nhưng QName v1?** Xử lý theo quy tắc đã công bố hoặc reject; không giả định URL tự route.
-6. **SOAPAction v1 nhưng Body v2?** Reject mismatch, không downgrade.
-7. **V1 thiếu currency?** Chỉ dùng approved partner/business rule, nếu không reject.
-8. **WSDL 200 nhưng XSD 403?** Kiểm tra imports, auth và schemaLocation.
-9. **Một JAXB class cho v1/v2?** Dùng DTO versioned riêng, mapper về canonical command.
-10. **V2 đổi WS-Security?** Version hóa policy, giữ v1 chain hoạt động.
-11. **Dual-run SubmitOrder?** Không commit cả hai; shadow/no-side-effect hoặc idempotency.
-12. **Optional element luôn backward-compatible?** Không; test client strict validation/parser thực.
-13. **V2 buộc SOAP 1.2?** Không; contract và SOAP version độc lập.
-14. **Unknown QName?** Deny, không default v1.
-15. **Một tháng không traffic v1?** Kiểm tra batch cycles, consumer inventory và exception trước retire.
-16. **Fault detail v1 trong response v2?** Sai contract; dùng mapper đúng version.
-17. **Raw orderId/token làm metric label?** Không; dùng partner/version đã xác thực và label cardinality thấp.
-18. **WSDL soap:address lộ DNS nội bộ?** Cấu hình canonical external URL/trusted proxy và test từ ngoài.
+1. **Same local name, different namespace?** Route separately using QName namespace + `localPart`.
+2. **Prefix changed while URI stays same?** QName does not change.
+3. **Namespace changed from v1 to v2?** This is a wire breaking change.
+4. **Adding required `currency` to v1?** Old clients omit it; use a new major version or a tested additive design.
+5. **URL v2 with QName v1?** Handle per published rule or reject; never assume URL routes automatically.
+6. **`SOAPAction` v1 with Body v2?** Reject the mismatch; do not downgrade.
+7. **V1 missing `currency`?** Use only an approved partner/business rule; otherwise reject.
+8. **WSDL 200 yet XSD 403?** Check imports, auth, and `schemaLocation`.
+9. **One JAXB class for both v1/v2?** Use separate versioned DTOs and map to canonical commands.
+10. **V2 changes WS-Security?** Version policies and keep the v1 chain operational.
+11. **Dual-run `SubmitOrder`?** Never commit both; use shadow/side-effect-free checks or idempotency.
+12. **Are optional elements always backward-compatible?** No; test real clients with strict validation and parsers.
+13. **Does v2 force SOAP 1.2?** No; contract version and SOAP version are independent.
+14. **Unknown QName?** Deny; never default to v1.
+15. **One month of zero v1 traffic?** Check batch cycles, consumer inventories, and exceptions before retiring.
+16. **V1 fault detail in a v2 response?** Contract violation; use the version-matched mapper.
+17. **Raw `orderId`/token as metric labels?** No; use authenticated partner/version labels with low cardinality.
+18. **WSDL `soap:address` leaks internal DNS?** Configure canonical external URLs or trusted proxy rewrites and test externally.
 
-## 29. Checklist phát hành contract mới
+## 29. New Contract Release Checklist
 
-- [ ] Inventory consumer, owner, WSDL snapshot và security profile v1.
-- [ ] Lưu XSD/WSDL v1 bất biến, có compatibility fixtures.
-- [ ] V2 có namespace, schema, WSDL, JAXB package và action rõ.
-- [ ] Breaking semantics/defaults được business review.
-- [ ] URI routing tách khỏi message QName mapping.
-- [ ] @PayloadRoot dùng namespace + localPart đầy đủ.
-- [ ] SOAPAction được validate nếu binding yêu cầu, không dùng làm auth.
-- [ ] WSDL v1/v2 output đúng binding/address/import.
-- [ ] XSD dependency closure tải được theo policy.
-- [ ] Adapter và response mapper riêng cho từng version.
-- [ ] Business defaults có nguồn/approval; không tự đoán.
-- [ ] SOAP Fault detail theo đúng namespace/version.
-- [ ] WS-Security/TLS/MTOM policies được version hóa và test.
-- [ ] Dual-run không gây side effect kép.
-- [ ] Retry/idempotency/reconciliation được thiết kế.
-- [ ] Metrics phân biệt version/partner/operation.
-- [ ] Có pilot, migration guide, sunset window và rollback.
-- [ ] Theo dõi batch consumers đủ chu kỳ trước retire.
-- [ ] Authorization không bị nới khi công bố v2.
-- [ ] Logs không chứa raw SOAP payload, token, private key hay file.
-- [ ] Có interoperability tests với stack client của partner.
-- [ ] Unknown namespace/action/version mismatch bị từ chối rõ ràng.
+- [ ] Inventory v1 consumers, owners, WSDL snapshots, and security profiles.
+- [ ] Archive immutable v1 XSD/WSDL with compatibility fixtures.
+- [ ] Give v2 explicit namespace, schema, WSDL, JAXB package, and action.
+- [ ] Have business stakeholders review breaking semantics and defaults.
+- [ ] Keep URI routing separate from message QName mapping.
+- [ ] Use full namespace + `localPart` in `@PayloadRoot`.
+- [ ] Validate `SOAPAction` when bindings require it; never use as auth.
+- [ ] Verify v1/v2 WSDL output bindings, addresses, and imports.
+- [ ] Ensure XSD dependency closure downloads cleanly per policy.
+- [ ] Maintain separate adapters and response mappers per version.
+- [ ] Ensure business defaults have approved sources; never guess.
+- [ ] Emit SOAP Fault details in the matching namespace/version.
+- [ ] Version and test WS-Security, TLS, and MTOM policies.
+- [ ] Ensure dual-runs never trigger duplicate side effects.
+- [ ] Design retry, idempotency, and reconciliation mechanisms.
+- [ ] Break down metrics by version, partner, and operation.
+- [ ] Prepare pilots, migration guides, sunset windows, and rollback plans.
+- [ ] Observe batch consumers over full cycles before retirement.
+- [ ] Ensure authorization is not weakened when publishing v2.
+- [ ] Keep logs free of raw SOAP payloads, tokens, private keys, and files.
+- [ ] Run interoperability tests against partner client stacks.
+- [ ] Explicitly reject unknown namespaces, actions, and version mismatches.
 
-## 30. Tài liệu tham khảo chính thức
+## 30. Official References
 
-1. [Spring Web Services 4.1.4 Reference](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — contract-first, WSDL/XSD, endpoint mappings và testing.
-2. [Spring-WS 4.1.4 MessageDispatcher API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/MessageDispatcher.html) — dispatch qua EndpointMappings.
-3. [PayloadRootAnnotationMethodEndpointMapping](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/endpoint/mapping/PayloadRootAnnotationMethodEndpointMapping.html) — QName từ @PayloadRoot.
-4. [SoapActionEndpointMapping](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/mapping/SoapActionEndpointMapping.html) — routing theo SOAPAction.
-5. [DefaultWsdl11Definition](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/wsdl/wsdl11/DefaultWsdl11Definition.html) — tạo WSDL từ schema.
-6. [MessageDispatcherServlet](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/MessageDispatcherServlet.html) — SOAP servlet và contract publication.
-7. [MockWebServiceClient](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/server/MockWebServiceClient.html) — test dispatcher.
-8. [WSDL 1.1](https://www.w3.org/TR/wsdl11/) — messages, portType, binding, service và imports.
-9. [XML Schema 1.1](https://www.w3.org/TR/xmlschema11-1/) — QName và schema composition.
-10. [SOAP 1.1](https://www.w3.org/TR/SOAP/) và [SOAP 1.2](https://www.w3.org/TR/soap12-part1/) — Envelope, binding và Fault.
+1. [Spring Web Services 4.1.4 Reference](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — contract-first, WSDL/XSD, endpoint mappings, and testing.
+2. [Spring-WS 4.1.4 MessageDispatcher API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/MessageDispatcher.html) — dispatching via `EndpointMapping`s.
+3. [PayloadRootAnnotationMethodEndpointMapping](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/endpoint/mapping/PayloadRootAnnotationMethodEndpointMapping.html) — QNames from `@PayloadRoot`.
+4. [SoapActionEndpointMapping](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/mapping/SoapActionEndpointMapping.html) — routing by `SOAPAction`.
+5. [DefaultWsdl11Definition](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/wsdl/wsdl11/DefaultWsdl11Definition.html) — generating WSDL from schemas.
+6. [MessageDispatcherServlet](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/MessageDispatcherServlet.html) — SOAP servlet and contract publication.
+7. [MockWebServiceClient](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/server/MockWebServiceClient.html) — testing dispatchers.
+8. [WSDL 1.1](https://www.w3.org/TR/wsdl11/) — messages, `portType`, bindings, services, and imports.
+9. [XML Schema 1.1](https://www.w3.org/TR/xmlschema11-1/) — QNames and schema composition.
+10. [SOAP 1.1](https://www.w3.org/TR/SOAP/) and [SOAP 1.2](https://www.w3.org/TR/soap12-part1/) — Envelope, bindings, and Faults.
 11. [OASIS WS-SecurityPolicy 1.3](https://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702/ws-securitypolicy-1.3-spec-os.html) — security policy assertions.
 12. [OASIS WS-Security SOAP Message Security](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html) — message security.
-13. [Martin Fowler — Strangler Fig Application](https://martinfowler.com/bliki/StranglerFigApplication.html) — chuyển đổi hệ thống theo từng phần.
-14. [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x00-header/) — authentication, authorization và misconfiguration.
+13. [Martin Fowler — Strangler Fig Application](https://martinfowler.com/bliki/StranglerFigApplication.html) — incremental system migration.
+14. [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x00-header/) — authentication, authorization, and misconfiguration.
 
-**Phạm vi ví dụ:** Java/XSD snippets là hướng dẫn kiến trúc, chưa chạy Maven/Gradle hoặc xác minh với SOAP runtime của dự án. JAXB DTO, mappers, service và test fixtures cần được sinh/triển khai trong project thật. Trước production cần kiểm tra WSDL output, endpoint mapping order, SOAP version, WSS4J policy và interoperability của đối tác.
+**Example scope:** Java/XSD snippets serve as architectural guidance and have not been run against your project's Maven/Gradle build or SOAP runtime. JAXB DTOs, mappers, services, and test fixtures must be generated and implemented in a real project. Before production, verify WSDL output, endpoint mapping order, SOAP version, WSS4J policies, and partner interoperability.
 
-## Tổng kết
+## Summary
 
-**Hỗ trợ song song contract cũ và mới cần định danh version rõ trên wire và mapping rõ trong ứng dụng.** Namespace/QName giúp Spring-WS phân biệt payload; WSDL/XSD versioned giúp client sinh model phù hợp; EndpointMapping chọn handler; adapter chuyển DTO từng version về application command/query. URI và SOAPAction có thể bổ sung routing, nhưng không tự bảo đảm payload được xử lý đúng version.
+**Supporting old and new contracts in parallel requires clear version identification on the wire and clean mapping inside the application.** Namespaces/QNames let Spring-WS distinguish payloads; versioned WSDLs/XSDs let clients generate compatible models; `EndpointMapping` selects handlers; and adapters map each version's DTOs to application commands/queries. URIs and `SOAPAction` can supplement routing, yet never guarantee on their own that payloads are processed under the right version.
 
-Giữ v1 ổn định trong migration window, phát hành v2 với schema/policy riêng, kiểm thử consumer cũ và mới, theo dõi traffic theo partner/version, tránh side effects kép và chỉ retire v1 sau khi có bằng chứng cùng phê duyệt. Cách làm này giúp SOAP contract-first **tiến hóa có kiểm soát mà vẫn giữ tương thích, bảo mật và vận hành ổn định giữa các hệ thống doanh nghiệp**.
-
+Keep v1 stable throughout the migration window, publish v2 with its own schema and policy, test both old and new consumers, track traffic by partner/version, prevent duplicate side effects, and retire v1 only with evidence and approvals. This allows contract-first SOAP services to **evolve cleanly while preserving compatibility, security, and operational stability across enterprise integrations**.

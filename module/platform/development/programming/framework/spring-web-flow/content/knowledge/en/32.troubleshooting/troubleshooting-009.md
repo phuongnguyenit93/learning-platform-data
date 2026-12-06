@@ -1,91 +1,91 @@
-# NotSerializableException và đối tượng được giữ trong mô hình
+# `NotSerializableException` and Objects Retained in the Model
 
-## 1. Triệu chứng: xử lý xong nhưng không sang được bước tiếp theo
+## 1. Symptom: Action Succeeds, Yet Flow Cannot Advance to the Next Step
 
-Một hành trình Spring Web Flow có thể đọc form, kiểm tra hợp lệ và gọi service thành công, nhưng trả lỗi khi chuẩn bị lưu trạng thái để phục vụ request tiếp theo. Trong chuỗi nguyên nhân có dòng tương tự:
+A Spring Web Flow journey can bind a form, pass validation, and invoke a service cleanly, only to fail while saving execution state for the next request. The cause chain includes a line similar to:
 
 ```text
 SnapshotCreationException: ...
 Caused by: java.io.NotSerializableException: example.booking.PricingClient
 ```
 
-Đây là minh họa rút gọn, không phải mẫu stack trace cố định cho mọi phiên bản. Tên `PricingClient` là manh mối về kiểu đối tượng mà quá trình serialization không thể ghi. Đối tượng đó có thể nằm sâu trong một thuộc tính của model, không nhất thiết được đặt trực tiếp vào scope dưới một key cùng tên.
+This is a condensed illustration, not a fixed stack trace format across every version. The name `PricingClient` is a clue pointing to the object type serialization failed to write. That object may sit nested deep inside a model property rather than placed directly in scope under a matching key name.
 
-Bài này thuộc chương **Chẩn đoán lỗi** của module **SPRING_WEB_FLOW**. Mục tiêu là tìm đường tham chiếu khiến một đối tượng bị giữ trong trạng thái của hành trình nhiều bước, sửa thiết kế model và kiểm tra khả năng tiếp tục flow sau khi trạng thái được phục hồi.
+This lesson belongs to the **Troubleshooting** chapter of the **SPRING_WEB_FLOW** module. The objective is to trace the reference path retaining an object inside multi-step journey state, fix the model design, and verify the flow can resume after state restoration.
 
-Các ví dụ Java dùng JDK 17. Phần minh họa nội bộ snapshot tham chiếu Spring Web Flow **3.0.1**; khi dùng phiên bản hoặc repository tùy chỉnh khác, cần đối chiếu cách lưu trạng thái thực tế của ứng dụng.
+Java examples target JDK 17. Internal snapshot references cite Spring Web Flow **3.0.1**; when running another version or custom repository, cross-check your application's actual state storage mechanism.
 
-## 2. Lỗi thuộc bước lưu trạng thái, không nhất thiết thuộc action vừa chạy
+## 2. The Error Belongs to State Persistence, Not Necessarily the Action Just Executed
 
-Spring Web Flow phải duy trì thông tin về state hiện tại và dữ liệu của hành trình giữa các request. Với snapshot dựa trên Java serialization, framework chuyển trạng thái thực thi thành biểu diễn có thể lưu rồi phục hồi.
+Spring Web Flow must maintain the current state and journey data across requests. With Java-serialization-based snapshots, the framework converts execution state into a persistable and restorable representation.
 
 ```mermaid
 flowchart TD
-    A[Nhận event từ form] --> B[Binding và validation]
-    B --> C[Chạy transition hoặc action]
-    C --> D[Dừng ở view-state tiếp theo]
-    D --> E[Tạo snapshot trạng thái thực thi]
-    E --> F{Ghi được toàn bộ dữ liệu cần lưu?}
-    F -->|Có| G[Lưu snapshot và phục vụ bước tiếp theo]
-    F -->|Không| H[NotSerializableException trong chuỗi nguyên nhân]
+    A[Receive form event] --> B[Binding and validation]
+    B --> C[Run transition or action]
+    C --> D[Pause at next view-state]
+    D --> E[Create execution state snapshot]
+    E --> F{All stored state writable?}
+    F -->|Yes| G[Save snapshot and serve next step]
+    F -->|No| H[NotSerializableException in cause chain]
 ```
 
-Sơ đồ mô tả một đường xử lý thường gặp, không cam kết thứ tự render/redirect/lưu của mọi cấu hình. Điểm cần giữ là lỗi serialization có thể xảy ra sau khi logic chuyển bước đã làm việc với model.
+This diagram shows a common execution flow; it does not assert an identical render/redirect/save order for every configuration. The essential takeaway is that serialization errors can surface after step-transition logic has already updated the model.
 
-`SerializedFlowExecutionSnapshot` là triển khai snapshot dùng Java serialization. Trong mã nguồn 3.0.1, lỗi `NotSerializableException` được bọc thành `SnapshotCreationException`. Xem [SerializedFlowExecutionSnapshot](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshot.java).
+`SerializedFlowExecutionSnapshot` is the snapshot implementation backed by Java serialization. In the 3.0.1 source, `NotSerializableException` is wrapped into `SnapshotCreationException`. See [SerializedFlowExecutionSnapshot](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshot.java).
 
-Hệ quả chẩn đoán: nhìn thấy state đích hoặc log “service hoàn tất” chưa chứng minh trạng thái mới đã được lưu thành công. Nếu action đã ghi dữ liệu nghiệp vụ trong một transaction riêng, lỗi lưu snapshot cũng không tự động chứng minh transaction đó đã rollback. Khi xử lý sự cố, phải kiểm tra kết quả ghi trước khi cho người dùng gửi lại hành động tạo đơn.
+Diagnostic consequence: seeing the target state or a "service completed" log does not prove the new state was saved successfully. If an action committed business data in its own transaction, a snapshot failure does not automatically roll back that transaction. When handling incidents, verify persisted results before allowing users to resubmit creation actions.
 
-## 3. Serializable là yêu cầu của đồ thị đối tượng
+## 3. Serialization Is an Object-Graph Requirement
 
-Theo [Java Serialization Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/serial-arch.html), quá trình ghi đi theo các tham chiếu của đối tượng để giữ các quan hệ trong đồ thị. Với cơ chế serialization mặc định, các field instance không phải `transient` tham gia biểu diễn được lưu; field `static` không thuộc trạng thái riêng của từng instance. Custom serialization có thể thay đổi những gì thực sự được ghi.
+Per the [Java Serialization Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/serial-arch.html), writing traverses object references to preserve graph relationships. Under default serialization, non-`transient` instance fields participate in the serialized representation; `static` fields are not part of per-instance state. Custom serialization can alter what gets written.
 
-Ví dụ đường tham chiếu gây lỗi:
+Example failing reference path:
 
 ```text
 flow execution
-  └─ flow session đang hoạt động
+  └─ active flow session
       └─ flowScope["booking"]
           └─ BookingDraft
               └─ pricingClient
-                  └─ PricingClient   ← không hỗ trợ serialization
+                  └─ PricingClient   ← does not support serialization
 ```
 
-Việc `BookingDraft implements Serializable` chỉ đánh dấu lớp gốc. Nó không tự biến các đối tượng mà field của lớp giữ thành serializable.
+Having `BookingDraft implements Serializable` only marks the root class. It does not automatically make objects referenced by its fields serializable.
 
-| Giá trị trong model | Điều cần kiểm tra |
+| Value in Model | What to Check |
 | --- | --- |
-| Một DTO | DTO và trạng thái được nó giữ có đáp ứng hợp đồng serialization không? |
-| `List<GuestDraft>` | Kiểu collection thực tế và từng phần tử có ghi được không? |
-| `Map<String, Object>` | Cả key, value và kiểu map thực tế có phù hợp không? |
-| Một wrapper của kết quả truy vấn | Wrapper có giữ entity, proxy hoặc context không mong muốn không? |
-| Callback hoặc inner class | Nó có giữ thêm đối tượng bên ngoài qua tham chiếu ngầm không? |
+| A DTO | Do the DTO and all state it holds satisfy serialization contracts? |
+| `List<GuestDraft>` | Are the concrete collection type and every element writable? |
+| `Map<String, Object>` | Are keys, values, and the concrete map implementation suitable? |
+| Query result wrapper | Does the wrapper retain unwanted entities, proxies, or contexts? |
+| Callback or inner class | Does it capture outer objects via implicit references? |
 
-Theo [Serializable API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Serializable.html), gặp đối tượng không hỗ trợ serialization khi duyệt đồ thị có thể dẫn tới `NotSerializableException`. Kiểm tra `root instanceof Serializable` vì thế chỉ là kiểm tra bề mặt.
+Per the [Serializable API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Serializable.html), encountering a non-serializable object while traversing the graph triggers `NotSerializableException`. Checking `root instanceof Serializable` is therefore only a surface check.
 
-Tham chiếu vòng không tự động gây lỗi: Java serialization có cơ chế giữ quan hệ tham chiếu. Vấn đề cần tìm là đối tượng không thể ghi, custom serialization từ chối ghi hoặc đồ thị quá lớn/không phù hợp với mục đích lưu trạng thái.
+Circular references do not automatically fail: Java serialization tracks object graph back-references. What you are hunting for is an unserializable object, custom serialization rejecting writes, or a graph too large or inappropriate for state persistence.
 
-## 4. Scope nào có liên quan?
+## 4. Which Scopes Are Involved?
 
-Với cơ chế mặc định được mô tả trong [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/), dữ liệu trong flow scope và view scope cần serializable; flash scope cũng có yêu cầu tương ứng. Conversation scope được lưu theo vòng đời hội thoại và thường cần serializable để đáp ứng việc lưu hoặc nhân bản phiên.
+With the default mechanism described in the [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/), data in flow scope and view scope must be serializable; flash scope carries corresponding requirements. Conversation scope lives across the conversation lifetime and typically requires serializability to support session persistence or replication.
 
-| Scope | Dữ liệu điển hình | Điểm chẩn đoán |
+| Scope | Typical Data | Diagnostic Note |
 | --- | --- | --- |
-| `flowScope` | Bản nháp dùng qua nhiều bước | Kiểm tra model và mọi đối tượng con được giữ |
-| `viewScope` | Dữ liệu phục vụ view-state hiện tại | Sống qua nhiều request tại cùng view; không phải biến cục bộ Java |
-| `flashScope` | Thông điệp hoặc dữ liệu ngắn hạn | Thời gian sống ngắn không bảo đảm tránh mọi đường serialization |
-| `conversationScope` | Dữ liệu dùng chung giữa flow cha và các subflow | Kiểm tra cả đường lưu HTTP session và failover |
-| `requestScope` | Dữ liệu chỉ cần trong lần xử lý hiện tại | Không giữ được qua request tiếp theo; xem có bị model khác tham chiếu lại không |
+| `flowScope` | Multi-step draft data | Inspect the model and every nested object it retains |
+| `viewScope` | Data supporting the active `view-state` | Survives multiple requests on the same view; not a Java local variable |
+| `flashScope` | Short-lived messages or handoff data | Short lifetime does not guarantee avoiding serialization paths |
+| `conversationScope` | Data shared across parent flow and subflows | Also check HTTP session persistence and failover paths |
+| `requestScope` | Data needed only during the current request | Does not survive to the next request; check if another model holds a reference |
 
-Một chi tiết quan trọng trong triển khai 3.0.1: `conversationScope` không được ghi như field thông thường trong snapshot của `FlowExecutionImpl`; nó được gắn lại trong quá trình phục hồi. Vì vậy, snapshot execution ghi được chưa chứng minh toàn bộ HTTP session ghi được. Xem [FlowExecutionImpl](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowExecutionImpl.java).
+An important detail in the 3.0.1 implementation: `conversationScope` is not written as an ordinary field inside `FlowExecutionImpl`'s snapshot; it is re-attached during restoration. Therefore, successfully writing an execution snapshot does not prove the entire HTTP session is serializable. See [FlowExecutionImpl](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowExecutionImpl.java).
 
-Tương tự, view scope là một phần dữ liệu scope của flow session trong triển khai này. Chỉ kiểm tra các key do ứng dụng đặt ở flow scope có thể bỏ sót dữ liệu đang nằm ở view scope. Xem [FlowSessionImpl](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowSessionImpl.java).
+Similarly, view scope is stored as part of the flow session's scope data in this implementation. Inspecting only application-populated keys in flow scope can overlook non-serializable data sitting in view scope. See [FlowSessionImpl](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/impl/FlowSessionImpl.java).
 
-Không chuyển bừa một field sang session hoặc conversation scope để lỗi snapshot biến mất. Cách đó có thể chỉ dời lỗi sang lúc session được passivate, persist hoặc replicate, đồng thời làm dữ liệu sống lâu hơn dự định.
+Never blindly move a field into HTTP session or conversation scope to make snapshot errors vanish. That often just postpones the failure until session passivation, persistence, or replication while keeping data alive longer than intended.
 
-## 5. Ví dụ tối thiểu: model đã Serializable vẫn lỗi
+## 5. Minimal Example: A `Serializable` Model Still Fails
 
-Lớp dưới đây giữ cả dữ liệu và một client runtime:
+The class below holds both data and a runtime client:
 
 ```java
 package example.booking;
@@ -111,55 +111,55 @@ public class BadBookingDraft implements Serializable {
     }
 
     public static class PricingClient {
-        // Đại diện một client runtime; không implements Serializable.
+        // Represents a runtime client; does not implement Serializable.
     }
 }
 ```
 
-Nếu model này được tạo thành biến của flow:
+If this model is instantiated as a flow variable:
 
 ```xml
 <var name="booking" class="example.booking.BadBookingDraft"/>
 ```
 
-thì field `pricingClient` sẽ được xét khi model được serialize theo cơ chế mặc định. `final` không loại field khỏi serialization. `private` cũng không loại field; việc có hay không có getter không quyết định dữ liệu được ghi theo cơ chế mặc định.
+then `pricingClient` is traversed when the model is serialized under default rules. `final` does not exclude a field from serialization. `private` does not exclude it either; having or omitting a getter does not govern what default serialization writes.
 
-Một lỗi tương tự xuất hiện khi kết quả service được lưu trực tiếp:
+A similar bug arises when a service return value is stored directly:
 
 ```xml
-<!-- Chỉ minh họa một cách giữ đối tượng runtime không phù hợp. -->
+<!-- Illustrates an unsuitable way of retaining a runtime object. -->
 <evaluate expression="pricingService.openPricingSession()"
           result="flowScope.pricingSession"/>
 ```
 
-Nếu kết quả là một phiên làm việc với tài nguyên đang mở, nó không phải dữ liệu bản nháp thích hợp để giữ qua các bước. Hãy lưu giá trị kết quả hoặc định danh có thể dùng để lấy lại dữ liệu, thay vì giữ phiên làm việc đó.
+If the result is an active session holding open resources, it is unsuitable draft state to retain across steps. Store a result value or an identifier capable of re-fetching data rather than holding the live session.
 
-## 6. Quy trình tìm đúng tham chiếu gây lỗi
+## 6. Workflow to Pinpoint the Exact Offending Reference
 
-### 6.1. Xác định lúc phát sinh và chuỗi nguyên nhân
+### 6.1. Capture Failure Timing and Cause Chain
 
-Ghi nhận flow ID, state trước/sau tương tác, event và loại repository đang dùng. Đọc toàn bộ cause chain để xác định lỗi ở thao tác ghi hay đọc trạng thái.
+Record the flow ID, states before/after interaction, event, and active repository type. Read the entire cause chain to determine whether the error occurred during state write or state read.
 
-Thông điệp của `NotSerializableException` thường cho biết tên lớp liên quan. API cũng cho phép runtime hoặc chính lớp phát sinh exception này, nên không mặc định mọi trường hợp đều chỉ cần thêm interface. Tham khảo [NotSerializableException API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/NotSerializableException.html).
+The `NotSerializableException` message usually names the offending class. The API allows the runtime or the class itself to throw this exception, so never assume every case is solved merely by adding an interface. See [NotSerializableException API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/NotSerializableException.html).
 
-Đặt exception breakpoint cho `java.io.NotSerializableException` trong môi trường phát triển, tái hiện đúng thao tác và xem ngăn xếp gần chỗ ghi đối tượng. Nếu debugger cho phép, lần theo các field của model tới instance mang kiểu được báo lỗi.
+Set an exception breakpoint for `java.io.NotSerializableException` in development, reproduce the action, and inspect the stack near object serialization. If your debugger supports it, walk the model's fields down to the instance matching the reported type.
 
-### 6.2. Tìm nơi đối tượng được đưa vào trạng thái dài hơn request
+### 6.2. Find Where the Object Enters Multi-Request State
 
-Những vị trí thường cần xem trong mã của ứng dụng:
+Common places to inspect in application code:
 
-- `<var>` tạo model có field tham chiếu service hoặc tài nguyên runtime.
-- `<evaluate result="flowScope...">` hoặc `result="viewScope..."` lưu nguyên kết quả service.
-- Action gọi `getFlowScope().put(...)`, `getViewScope().put(...)` hoặc sửa collection trong model.
-- Input/output mapping khi gọi subflow, đặc biệt khi truyền cả một wrapper thay vì các giá trị cần thiết.
-- Logic `on-render` thêm dữ liệu phục vụ hiển thị nhưng giữ vào view scope.
-- Validator hoặc listener đặt exception, callback hay context vào model để dùng lại sau.
+- `<var>` creating a model with fields referencing services or runtime resources.
+- `<evaluate result="flowScope...">` or `result="viewScope..."` storing a raw service result.
+- Actions calling `getFlowScope().put(...)`, `getViewScope().put(...)`, or mutating model collections.
+- Subflow input/output mappings, especially when passing an entire wrapper instead of required values.
+- `on-render` logic adding display data into view scope.
+- Validators or listeners placing exceptions, callbacks, or contexts inside the model for later use.
 
-Không chỉ tìm tên lớp trong YAML/XML. Một `Map<String, Object>` hoặc collection generic rộng có thể nhận kiểu runtime khác hẳn tên field.
+Do not search only for class names in YAML/XML. A `Map<String, Object>` or broad generic collection can hold a runtime type completely different from the field declaration.
 
-### 6.3. Lập đường dẫn từ scope tới đối tượng
+### 6.3. Map the Path from Scope to Object
 
-Viết đường tham chiếu cụ thể thay vì chỉ ghi “model bị lỗi”:
+Write down the exact reference path rather than just noting "the model is broken":
 
 ```text
 viewScope["searchResult"]
@@ -169,21 +169,21 @@ viewScope["searchResult"]
   → PricingClient
 ```
 
-Nếu loại bỏ tạm `priceProvider` trong fixture thì lỗi biến mất, đó là bằng chứng thu hẹp nguyên nhân. Chưa đủ để kết luận xóa field là cách sửa nghiệp vụ đúng: cần xác định dữ liệu nào người dùng cần tiếp tục thấy và thao tác nào phải được phục hồi.
+If temporarily removing `priceProvider` in a test fixture makes the error disappear, that narrows down the cause. Still, removing the field is not automatically the right domain fix: clarify what data the user must continue seeing and what actions must remain restorable.
 
-Nếu nhiều scope cùng giữ một instance, xóa một key chưa cắt hết đường tới đối tượng. Phải kiểm tra các đường tham chiếu còn lại, kể cả từ flow cha trong khi subflow đang chạy.
+If multiple scopes hold the same instance, deleting one key does not sever all paths to the object. Check remaining reference paths, including from a parent flow while a subflow is active.
 
-### 6.4. Dùng thử ghi thực tế thay cho kiểm tra interface
+### 6.4. Test Actual Writes Instead of Checking Interfaces
 
-Để thu hẹp lỗi, có thể serialize từng giá trị cấp cao của scope trong một fixture phát triển rồi báo tên key và kiểu nếu thất bại. Không biến thao tác đó thành bước chạy trên mọi request production: nó có thể tốn tài nguyên và kích hoạt custom `writeObject`.
+To isolate the fault, you can serialize each top-level scope entry in a dev test fixture and report the key name and type on failure. Do not run that check on every production request: it adds overhead and triggers custom `writeObject` hooks.
 
-Không tự viết bộ quét reflection toàn bộ đồ thị rồi coi kết quả là chân lý. `writeObject`, `writeReplace`, `Externalizable`, trường transient và các kiểu thư viện có thể làm đồ thị được ghi khác với đồ thị quan sát qua field thông thường. [Object Output Classes](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/output.html) mô tả các điểm tùy biến của đường ghi.
+Do not write a custom reflection graph scanner and treat its output as absolute truth. `writeObject`, `writeReplace`, `Externalizable`, `transient` fields, and library types can make the serialized graph differ from plain field inspection. [Object Output Classes](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/output.html) describes customization points along the write path.
 
-## 7. Sửa model theo hướng giữ dữ liệu cần tiếp tục hành trình
+## 7. Refactoring the Model to Keep Only Journey Continuation State
 
-### 7.1. Đưa service về application context
+### 7.1. Keep Services in the Application Context
 
-Model nên chứa trạng thái người dùng đang chỉnh sửa và các giá trị cần giữ giữa các bước. Service và client runtime được gọi qua bean của ứng dụng:
+The model should hold user-editable state and values needed across steps. Services and runtime clients should be invoked as application beans:
 
 ```xml
 <var name="booking" class="example.booking.BookingDraft"/>
@@ -206,11 +206,11 @@ Model nên chứa trạng thái người dùng đang chỉnh sửa và các giá
 <end-state id="completed"/>
 ```
 
-Đây là đoạn trong flow XML, không phải toàn bộ cấu hình ứng dụng. `pricingService` và `bookingAction` là các bean do ứng dụng cung cấp. `quote` chỉ tính/đọc dữ liệu phục vụ render; không tạo đặt chỗ hay trừ tiền vì việc render có thể lặp lại.
+This is a flow XML snippet, not complete application wiring. `pricingService` and `bookingAction` are application-provided beans. `quote` only computes/reads render-time data; it must not create bookings or charge payments because rendering can repeat.
 
-Trong thiết kế minh họa, `requestScope.quote` chỉ phục vụ lượt render hiện tại. Khi confirm ở request khác, action phải tính/kiểm tra lại giá bằng dữ liệu máy chủ hoặc dùng một quote ID có chính sách hiệu lực rõ ràng. Không dựa vào việc biến request scope còn tồn tại để xác nhận giao dịch.
+In this illustrative design, `requestScope.quote` serves only the current render pass. When `confirm` runs on a later request, the action must recompute/verify the price from server-side data or use a quote ID with an explicit validity policy. Never rely on a request-scope variable persisting to validate a transaction.
 
-### 7.2. Model chứa định danh, giá trị và DTO con
+### 7.2. Model Holding Identifiers, Values, and Child DTOs
 
 ```java
 package example.booking;
@@ -254,21 +254,21 @@ public class BookingDraft implements Serializable {
 }
 ```
 
-Ở đây, model không giữ `pricingService`, request, stream hoặc phiên ORM. Setter collection sao chép sang `ArrayList`, tránh giữ trực tiếp một collection view không biết rõ vòng đời. Việc sao chép container không tự sao chép sâu các phần tử: `GuestDraft` và mọi field thêm vào nó vẫn phải được xem xét.
+Here the model holds no `pricingService`, request, stream, or ORM session. The collection setter copies into an `ArrayList`, avoiding retaining a collection view with an unknown lifecycle. Copying the container does not deep-copy elements: `GuestDraft` and any fields added to it still require inspection.
 
-`GuestDraft` là nested class `static`, nên không ngầm giữ một instance `BookingDraft` bên ngoài. Nếu dùng inner class không static hoặc anonymous class, hãy xem kỹ tham chiếu được capture trước khi đặt chúng vào model.
+`GuestDraft` is a `static` nested class, so it holds no implicit reference to an enclosing `BookingDraft` instance. If using non-static inner classes or anonymous classes, carefully inspect captured references before storing them in a model.
 
-### 7.3. Định danh không thay thế kiểm tra quyền và dữ liệu mới nhất
+### 7.3. Identifiers Do Not Replace Authorization and Fresh-Data Checks
 
-Lưu `hotelId` thay cho entity giúp giảm đồ thị và tách khỏi persistence context. Khi dùng lại ID ở bước sau, service vẫn phải kiểm tra phòng/khách sạn còn tồn tại, người dùng có quyền thao tác và dữ liệu chưa thay đổi ngoài chính sách cho phép.
+Storing `hotelId` instead of an entity shrinks the graph and detaches from persistence contexts. When using the ID in a later step, the service must still verify the room/hotel exists, the user is authorized, and underlying data has not changed outside allowed policy.
 
-Nếu người dùng cần thấy một giá đã chốt, hãy lưu giá trị hoặc quote ID cùng thông tin hiệu lực/version cần thiết. Nếu chỉ cần giá tham khảo hiện tại, có thể tính lại khi render. Không coi mọi dữ liệu đều có thể tải lại mà vẫn giữ nguyên ý nghĩa của hành trình.
+If the user must see a locked-in price, store the price or a quote ID with the necessary validity/version metadata. If only a current reference price is needed, recompute on render. Never assume every piece of data can be blindly reloaded while preserving journey semantics.
 
-## 8. Khi nào dùng transient?
+## 8. When Should `transient` Be Used?
 
-`transient` có nghĩa field bị bỏ qua bởi cơ chế serialization mặc định. Sau khi deserialize, field tham chiếu bị bỏ qua thường có giá trị mặc định là `null`; giá trị khởi tạo field của lớp serializable không tự chạy lại như một lần gọi constructor thông thường.
+`transient` excludes a field from default serialization. After deserialization, an excluded reference field normally defaults to `null`; field initializers on a serializable class do not re-run as in a normal constructor call.
 
-Ví dụ một cache thuần hiển thị có thể được dựng lại:
+Example of a pure display cache that can be rebuilt:
 
 ```java
 private transient List<String> normalizedGuestNames;
@@ -285,48 +285,48 @@ public List<String> getNormalizedGuestNames() {
 }
 ```
 
-Đây là phần mở rộng vào `BookingDraft` để minh họa cache có thể tái tạo. Trong ứng dụng thật còn phải xóa cache khi danh sách hoặc tên khách thay đổi; nếu không, cache không đúng ngay cả trước khi serialization xảy ra.
+This extends `BookingDraft` to show a recomputable cache. In a real application, you must also invalidate the cache whenever guest names or the list change; otherwise the cache goes stale even before serialization occurs.
 
-Ngược lại, đánh dấu `transient` cho `hotelId`, danh sách khách hoặc lựa chọn người dùng chỉ để hết exception sẽ làm mất trạng thái nghiệp vụ. Đánh dấu một service field là transient cũng cần kế hoạch gắn lại dependency trước khi gọi; Java deserialization đơn thuần không tự thực hiện Spring autowiring.
+Conversely, marking `hotelId`, the guest list, or user choices `transient` just to silence an exception silently discards business state. Marking a service field `transient` also requires a mechanism to re-inject the dependency before invoking it; plain Java deserialization does not run Spring autowiring.
 
-Web Flow có cơ chế phục hồi tham chiếu cho biến được tạo/quản lý qua variable factory tương ứng. Ví dụ `BeanFactoryVariableValueFactory` dùng bean factory khi tạo và phục hồi tham chiếu. Điều này phải được đối chiếu với cách đối tượng được tạo và đường restore của flow, không áp dụng tự động cho mọi DTO lồng nhau hoặc kết quả của `new`. Xem [BeanFactoryVariableValueFactory 3.0.1](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/support/BeanFactoryVariableValueFactory.java).
+Web Flow includes reference restoration for variables created/managed through an appropriate variable factory. For example, `BeanFactoryVariableValueFactory` uses the bean factory when creating and restoring references. Verify this against how your object is created and how the flow restores state; it does not automatically apply to arbitrary nested DTOs or objects created with `new`. See [BeanFactoryVariableValueFactory 3.0.1](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/engine/support/BeanFactoryVariableValueFactory.java).
 
-Với model dữ liệu thông thường, gọi service từ action thường dễ theo dõi hơn giữ service bên trong model rồi phụ thuộc vào việc tái inject.
+For ordinary data models, calling services from actions is usually easier to reason about than embedding services inside models and relying on re-injection.
 
-Cũng cần phân biệt:
+Also distinguish carefully:
 
-- Từ khóa Java `transient` ảnh hưởng serialization mặc định.
-- Annotation `jakarta.persistence.Transient` nói về mapping JPA, không tự loại field khỏi Java serialization.
-- Annotation bỏ qua khi tạo JSON không tự thay đổi hành vi của `ObjectOutputStream`.
-- `@Autowired` tự nó không phải chỉ thị bỏ qua field khi serialize.
+- Java's `transient` keyword affects default Java serialization.
+- `jakarta.persistence.Transient` governs JPA mapping and does not exclude a field from Java serialization.
+- JSON-ignore annotations do not alter `ObjectOutputStream` behavior.
+- `@Autowired` alone does not tell serialization to skip a field.
 
-Nếu lớp tự có `writeObject` hoặc triển khai `Externalizable`, kiểm tra mã ghi cụ thể: custom code vẫn có thể chủ động ghi một đối tượng vốn được đánh dấu transient trong cấu trúc field.
+If a class implements custom `writeObject` or `Externalizable`, inspect the write code directly: custom code can still explicitly write an object marked `transient` at the field declaration.
 
-## 9. Những kiểu đối tượng thường bị giữ ngoài ý muốn
+## 9. Object Types Frequently Retained by Mistake
 
-| Đối tượng | Vì sao dễ gây vấn đề | Dữ liệu nên giữ hoặc cách thay thế |
+| Object | Why It Causes Trouble | What to Store or Replace It With |
 | --- | --- | --- |
-| Service/client HTTP/DAO | Giữ connection pool, interceptor, cấu hình hoặc dependency runtime | Bean ở application context; model giữ đầu vào/kết quả cần thiết |
-| `InputStream`, JDBC `Connection`, cursor | Tài nguyên đang mở không phải trạng thái hành trình có thể khôi phục bằng cách ghi field | Đọc trong phạm vi xử lý, lưu định danh hoặc dữ liệu đã tách rời |
-| Request, response, context MVC/Web Flow | Tham chiếu môi trường của lần gọi hiện tại | Chỉ trích dữ liệu cần thiết; không giữ context trong model |
-| File upload hoặc wrapper multipart | Có thể phụ thuộc file tạm và vòng đời request | Lưu file vào kho tạm có quản lý, giữ upload ID và metadata cần thiết |
-| Entity hoặc proxy ORM | Đồ thị lớn, lazy association và trạng thái gắn persistence context | DTO hoặc ID; kiểm tra cụ thể khi phải dùng entity |
-| `Stream`, `Iterator`, callback | Đại diện quá trình duyệt/hành vi, có thể capture tài nguyên khác | Materialize kết quả hữu hạn thành DTO hoặc collection phù hợp |
-| Collection view, custom collection | Interface `List`/`Map` không bảo đảm kiểu runtime hỗ trợ serialization | Chọn container rõ hợp đồng, kiểm tra cả phần tử/key/value |
-| `Optional<T>` trong field | Trong JDK 17, `Optional` không implements `Serializable` | Field nullable hoặc mô hình dữ liệu phù hợp; có thể trả Optional ở API method |
-| Exception đặt vào flash/model | Có thể giữ cause hoặc field tùy biến ngoài dự kiến | Mã lỗi, tham số thông báo an toàn và correlation ID |
+| Service / HTTP client / DAO | Holds connection pools, interceptors, configuration, or runtime dependencies | Application-context beans; model holds only needed inputs/results |
+| `InputStream`, JDBC `Connection`, cursor | Open I/O resources are not restorable journey state | Read within request scope; store identifiers or detached data |
+| MVC/Web Flow request, response, context | References the current call's environment | Extract needed values only; never store contexts in models |
+| File upload or multipart wrapper | May depend on temporary files and request lifecycle | Persist upload to managed temp storage; keep upload ID and metadata |
+| ORM entity or proxy | Large graphs, lazy associations, persistence-context attachment | DTO or ID; verify explicitly whenever entities must be used |
+| `Stream`, `Iterator`, callback | Represents traversal/behavior and may capture other resources | Materialize finite results into a DTO or serializable collection |
+| Collection view, custom collection | `List`/`Map` interfaces do not guarantee serializable runtime classes | Choose explicit containers and check elements/keys/values |
+| `Optional<T>` field | In JDK 17, `Optional` does not implement `Serializable` | Nullable field or suitable data model; return `Optional` from methods instead |
+| Exception stored in flash/model | Can retain unexpected causes or custom fields | Error code, safe message parameters, and correlation ID |
 
-Hợp đồng của [Optional trong JDK 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Optional.html) không khai báo `Serializable`; bọc một DTO serializable bên trong Optional không làm container này serializable.
+The contract of [Optional in JDK 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Optional.html) does not declare `Serializable`; wrapping a serializable DTO inside `Optional` does not make the wrapper serializable.
 
-Không có quy tắc rằng mọi entity/proxy đều chắc chắn gây `NotSerializableException`. Một số kiểu có hỗ trợ serialization nhưng vẫn có vấn đề về kích thước, dữ liệu cũ hoặc truy cập lazy sau restore. Cần kiểm tra đồ thị thực tế và yêu cầu nghiệp vụ thay vì suy luận chỉ từ tên công nghệ.
+There is no rule that every entity or proxy inevitably throws `NotSerializableException`. Some types implement `Serializable` yet still cause issues with size, stale data, or lazy loading after restore. Check the real object graph and domain requirements instead of guessing from technology labels.
 
-Tương tự, một lambda được ép sang interface serializable vẫn có thể capture đối tượng không serializable. Cách sửa tốt thường là không lưu hành vi trong bản nháp; lưu các lựa chọn hoặc tham số để service thực hiện hành vi ở request sau.
+Similarly, a lambda cast to a serializable interface can still capture non-serializable objects. A cleaner fix is usually not storing behavior in drafts at all; store user selections or parameters so a service can execute the behavior on the next request.
 
-## 10. Kiểm tra model bằng thao tác ghi và đọc thực tế
+## 10. Testing the Model with Actual Write and Read Operations
 
-### 10.1. Helper nhỏ trong mã test
+### 10.1. Small Helper in Test Code
 
-Helper sau dùng byte array trong bộ nhớ để kiểm tra mô hình của ví dụ. Nó không ghi file snapshot ra đĩa và không phải API để nhận dữ liệu serialize từ người dùng.
+The helper below uses an in-memory byte array to test our example models. It does not write snapshot files to disk and is not an API for accepting serialized input from users.
 
 ```java
 package example.booking;
@@ -358,11 +358,11 @@ public final class SerializationProbe {
 }
 ```
 
-Tham số của `write` cố ý là `Object`: ta muốn thử khả năng ghi thực tế và nhận lỗi rõ ràng, thay vì chỉ chấp nhận những giá trị đã được ép kiểu `Serializable` trước khi kiểm tra.
+`write` intentionally accepts `Object`: we want to test real serialization and fail clearly rather than accepting only values pre-cast to `Serializable`.
 
-### 10.2. Test lỗi tái hiện và test phục hồi dữ liệu
+### 10.2. Reproduction Test and Data-Preservation Test
 
-Ví dụ dưới dùng JUnit Jupiter; dự án thực hành cần có dependency test tương ứng. Hai lớp model là các lớp đã định nghĩa trong bài.
+The example below uses JUnit Jupiter; your practice project needs the corresponding test dependency. Both model classes match those defined earlier in this lesson.
 
 ```java
 package example.booking;
@@ -391,7 +391,7 @@ class BookingDraftSerializationTest {
         draft.setCheckOut(LocalDate.of(2027, 4, 12));
 
         BookingDraft.GuestDraft guest = new BookingDraft.GuestDraft();
-        guest.setDisplayName("Nguyễn An");
+        guest.setDisplayName("Nguyen An");
         draft.getGuests().add(guest);
 
         byte[] bytes = SerializationProbe.write(draft);
@@ -403,27 +403,27 @@ class BookingDraftSerializationTest {
         assertEquals(draft.getCheckIn(), restored.getCheckIn());
         assertEquals(draft.getCheckOut(), restored.getCheckOut());
         assertEquals(1, restored.getGuests().size());
-        assertEquals("Nguyễn An", restored.getGuests().get(0).getDisplayName());
+        assertEquals("Nguyen An", restored.getGuests().get(0).getDisplayName());
     }
 }
 ```
 
-Test thứ nhất minh họa model gốc đã Serializable vẫn thất bại ở client con. Test thứ hai chủ động đưa dữ liệu vào collection để kiểm tra phần tử lồng nhau. Chỉ serialize model rỗng sẽ không phát hiện field gây lỗi được thêm sau khi người dùng chọn dữ liệu.
+The first test shows a `Serializable` root model still failing on a nested client. The second deliberately populates the collection to exercise nested elements. Serializing an empty model will not catch offending fields populated only after user selections.
 
-Kiểm tra round trip cần khẳng định giá trị nghiệp vụ được giữ, không chỉ `bytes.length > 0`. Nếu đổi field quan trọng thành transient rồi test chỉ kiểm tra không còn exception, bản sửa sai có thể vẫn được chấp nhận.
+Round-trip tests must assert that domain values survive—not merely `bytes.length > 0`. If someone marks a critical field `transient` and tests only for the absence of exceptions, the broken fix would slip through.
 
-Nếu có cache transient hoặc dependency cần gắn lại, bổ sung test gọi hành vi sử dụng chúng sau khi restore theo đúng cơ chế ứng dụng. Một test Java thuần chỉ chứng minh round trip Java, không chứng minh autowiring của Web Flow đã diễn ra.
+If you have `transient` caches or re-injected dependencies, add tests invoking behavior that uses them after restoration via the application's actual restore path. A plain Java test proves Java round-tripping, not that Web Flow autowiring ran.
 
-## 11. Kiểm tra tại biên snapshot và repository
+## 11. Checking at the Snapshot and Repository Boundary
 
-### 11.1. Chuyển state đúng chưa chắc đã kiểm tra serialization
+### 11.1. Passing State Transitions Does Not Automatically Test Serialization
 
-Một test gọi `startFlow` và `resumeFlow` trên harness có thể chỉ chạy state machine trong bộ nhớ. Nếu không đưa execution qua bước lưu, test đó có thể thành công dù model làm snapshot thất bại trong ứng dụng thật.
+A harness test calling `startFlow` and `resumeFlow` may run the state machine purely in memory. Without driving execution through snapshot creation, that test can pass while the real app fails to persist snapshots.
 
-Trong một lớp test đã kế thừa `AbstractXmlFlowExecutionTests` và đã đăng ký stub cho các bean mà flow gọi, có thể bổ sung phép thử tạo snapshot tại view-state đang dừng:
+In a test class extending `AbstractXmlFlowExecutionTests` with stubs registered for beans called by the flow, you can add a snapshot test at a paused `view-state`:
 
 ```java
-// Import thêm vào file của lớp test flow:
+// Additional imports for the flow test class file:
 import org.springframework.webflow.test.MockExternalContext;
 import org.springframework.webflow.execution.repository.snapshot.SerializedFlowExecutionSnapshot;
 
@@ -439,81 +439,81 @@ public void testSnapshotCanBeWrittenAtReview() {
 }
 ```
 
-Đây là phương thức bổ sung vào fixture đã dựng được flow, không phải một lớp test đầy đủ. Đặt hai import ở đầu file Java và đặt phương thức trong lớp test hiện có.
+This is a method added to an existing flow test fixture, not a standalone class. Add the two imports at the top of the Java file and place the method in your test class.
 
-Constructor của [SerializedFlowExecutionSnapshot API 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshot.html) thực hiện việc tạo snapshot từ execution. Giá trị `false` chỉ tắt nén cho phép thử này; không tắt serialization.
+The constructor of [SerializedFlowExecutionSnapshot API 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/repository/snapshot/SerializedFlowExecutionSnapshot.html) builds a snapshot from the execution. Passing `false` only disables compression for this check; it does not disable serialization.
 
-Trước khi tạo snapshot, fixture nên đưa vào model các dữ liệu thực tế của bước review, gồm danh sách khách hoặc lựa chọn đã làm phát sinh lỗi. Phép thử trên không thay thế test validation và không tự kiểm tra HTTP session replication.
+Before creating the snapshot, the fixture should populate the model with realistic `review`-step data, including guest lists or selections that triggered the bug. This check does not replace validation tests or verify HTTP session replication.
 
-### 11.2. Kiểm tra phục hồi và request tiếp theo
+### 11.2. Verifying Restoration and Subsequent Requests
 
-Sau khi phép thử ghi thành công, cần kiểm tra ở tầng repository thực tế:
+Once the write test passes, test at the real repository layer:
 
-1. Bắt đầu flow và nhập đủ dữ liệu để tới bước từng lỗi.
-2. Lưu execution qua repository của cấu hình cần kiểm chứng.
-3. Lấy execution bằng key được trả về, đi qua đường restore của repository/factory.
-4. Gửi event tiếp theo và kiểm tra state/outcome, dữ liệu người dùng cùng số lần gọi service quan trọng.
-5. Nếu môi trường có lưu/nhân bản HTTP session, kiểm tra riêng đường đó, bao gồm conversation scope.
+1. Start the flow and enter enough data to reach the previously failing step.
+2. Save the execution through the repository matching the target configuration.
+3. Look up the execution using the returned key through the repository/factory restore path.
+4. Send the next event and verify resulting state/outcome, preserved user data, and critical service call counts.
+5. If the environment persists or replicates HTTP sessions, test that path separately, including `conversationScope`.
 
-Không deserialize `FlowExecutionImpl` rồi giả định nó có thể `resume` ngay như đối tượng sống ban đầu. Các tham chiếu framework transient cần được gắn lại qua cơ chế phục hồi phù hợp. Đây là khác biệt giữa test round trip của DTO và test tiếp tục một flow execution.
+Never deserialize `FlowExecutionImpl` directly and assume it can call `resume` like the original live object. Transient framework references must be re-attached through the proper restoration mechanism. That is the difference between a DTO round-trip test and resuming a flow execution.
 
-### 11.3. Kiểm tra cả flow cha khi vào subflow
+### 11.3. Check the Parent Flow Too When Inside a Subflow
 
-Khi subflow đang hoạt động, trạng thái của flow cha có thể vẫn được giữ trong execution. Việc đặt một DTO đúng ở flow con không loại bỏ một service bị giữ trong model cha.
+While a subflow is active, the parent flow's state remains retained in the execution. Having a clean DTO in the subflow does not eliminate a service retained in the parent model.
 
-Nên đặt điểm kiểm tra ở ba vị trí: trước khi gọi subflow, khi subflow đang dừng ở view-state và sau khi output được map về flow cha. Nếu output mapping đưa nguyên wrapper chứa context vào model cha, lỗi có thể chỉ xuất hiện ở vị trí thứ ba.
+Place checks at three points: before calling the subflow, while the subflow pauses at a `view-state`, and after outputs map back to the parent flow. If output mapping copies a context-holding wrapper into the parent model, the failure may surface only at the third checkpoint.
 
-## 12. Những cách sửa chỉ che triệu chứng
+## 12. Fixes That Only Mask Symptoms
 
-| Cách làm | Vì sao chưa đủ | Cách xử lý cần có |
+| Workaround | Why It Is Insufficient | Required Proper Fix |
 | --- | --- | --- |
-| Chỉ thêm `implements Serializable` vào model gốc | Đối tượng con vẫn có thể không ghi được | Kiểm tra đồ thị và test với dữ liệu thật |
-| Chỉ thêm `serialVersionUID` | Không cấp khả năng serialize cho dependency | Sửa dữ liệu được giữ và hợp đồng lớp |
-| Đánh dấu mọi field transient | Có thể mất lựa chọn của người dùng sau restore | Chỉ bỏ qua dữ liệu tái tạo được, kiểm tra round trip |
-| Chuyển service thành field static | Tạo dependency toàn cục và che sai ranh giới model/service | Dùng bean action/service của ứng dụng |
-| Bọc giá trị trong một DTO hoặc map Serializable | Wrapper vẫn giữ đối tượng gây lỗi | Thay dữ liệu bên trong, không chỉ đổi vỏ |
-| Chuyển từ flowScope sang conversationScope | Có thể dời lỗi sang lưu phiên/failover | Chọn scope theo vòng đời, vẫn bảo đảm hợp đồng lưu |
-| Đưa mọi thứ vào requestScope | Request sau có thể mất dữ liệu cần thiết | Phân biệt dữ liệu bản nháp với dữ liệu chỉ phục vụ render |
-| Chỉ tăng số snapshot được giữ | Không sửa được đối tượng không serializable | Cắt đường tham chiếu sai hoặc thiết kế lại state |
-| Tắt nén snapshot | Nén xảy ra trên dữ liệu đã được ghi | Sửa lỗi serialization trước |
-| Bắt lỗi rồi báo thành công | Trạng thái tiếp tục có thể chưa được lưu | Xử lý lỗi và phục hồi theo đường rõ ràng |
+| Adding `implements Serializable` only to root model | Nested objects can still fail serialization | Inspect full graph and test with realistic populated data |
+| Adding `serialVersionUID` alone | Does not make non-serializable dependencies writable | Fix retained data and class contracts |
+| Marking every field `transient` | User choices vanish after restoration | Exclude only recomputable data and test round-trips |
+| Making a service field `static` | Creates global state and blurs model/service boundaries | Use application-managed action/service beans |
+| Wrapping the value in a `Serializable` DTO or map | Wrapper still holds the offending object | Replace the inner value, not just the outer container |
+| Moving from `flowScope` to `conversationScope` | May shift failure to session persistence/failover | Choose scopes by lifecycle while keeping persistence contracts |
+| Putting everything in `requestScope` | Subsequent requests lose needed data | Distinguish draft state from render-only data |
+| Raising max retained snapshots | Cannot fix non-serializable objects | Cut bad reference paths or redesign state |
+| Disabling snapshot compression | Compression runs on already-serialized bytes | Fix serialization first |
+| Catching errors and reporting success | Continuation state may never have been saved | Handle errors and recovery explicitly |
 
-Trong `DefaultFlowExecutionRepository` 3.0.1, cấu hình số snapshot bằng không có thể làm thay đổi cách tạo bản sao snapshot. Đây là thay đổi hành vi repository, không phải cách sửa model bị giữ sai. Cần đánh giá riêng lịch sử quay lại, việc lưu phiên và khả năng phục hồi trước khi thay đổi. Xem [DefaultFlowExecutionRepository](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.java).
+In `DefaultFlowExecutionRepository` 3.0.1, configuring zero snapshots alters how snapshot copies are created. That changes repository behavior, not a broken model retaining bad references. Evaluate history backtracking, session persistence, and restoration separately before changing repository settings. See [DefaultFlowExecutionRepository](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/execution/repository/impl/DefaultFlowExecutionRepository.java).
 
-Một lỗi quan sát được ít hơn sau khi đổi repository không chứng minh model đã đạt hợp đồng serialize. Giữ test model/snapshot nếu cấu hình triển khai còn phụ thuộc hợp đồng đó.
+Observing fewer errors after swapping repository settings does not prove the model satisfies serialization contracts. Keep model/snapshot tests whenever deployment setups rely on that contract.
 
-## 13. Phân biệt lỗi ghi, lỗi đọc và lỗi dữ liệu sau phục hồi
+## 13. Distinguishing Write Errors, Read Errors, and Post-Restore Data Bugs
 
-| Triệu chứng | Câu hỏi đầu tiên | Hướng điều tra |
+| Symptom | First Question | Investigation Direction |
 | --- | --- | --- |
-| `NotSerializableException` khi ghi | Đối tượng nào trong đồ thị không thể ghi? | Lần đường tham chiếu từ scope/model |
-| `InvalidClassException` khi đọc snapshot cũ | Lớp và biểu diễn đã lưu còn tương thích không? | Kiểm tra phiên bản lớp, UID và điều kiện serialization |
-| `ClassNotFoundException` khi đọc | Runtime có đúng lớp/classloader không? | Kiểm tra gói triển khai và đường classloader |
-| Service field null sau restore | Dependency đã được bỏ qua nhưng chưa gắn lại? | Kiểm tra transient, cách tạo model và lifecycle restore |
-| Entity đọc được nhưng truy cập association lỗi | Có phụ thuộc persistence context cũ không? | Tách DTO hoặc tải dữ liệu ở transaction phù hợp |
-| Flow tiếp tục nhưng mất ngày hoặc khách đã nhập | Field nghiệp vụ có bị loại khỏi snapshot không? | Kiểm tra transient/custom serialization và assertion dữ liệu |
+| `NotSerializableException` on write | Which object in the graph cannot be written? | Trace reference path from scope/model |
+| `InvalidClassException` reading old snapshot | Are class and stored representation still compatible? | Check class versions, UID, and serialization rules |
+| `ClassNotFoundException` on read | Does runtime have the right class/classloader? | Inspect deployment artifact and classloader path |
+| Service field null after restore | Was the dependency skipped and never re-attached? | Inspect `transient`, model creation, and restore lifecycle |
+| Entity loads, yet association access fails | Does it rely on a stale persistence context? | Detach into DTO or reload inside an active transaction |
+| Flow resumes, yet dates or guests disappeared | Were business fields excluded from snapshot? | Check `transient`/custom serialization and data assertions |
 
-`serialVersionUID` hữu ích cho hợp đồng phiên bản lớp, nhưng giữ nguyên UID không tự bảo đảm mọi thay đổi schema dữ liệu đều tương thích về ý nghĩa. [InvalidClassException API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/InvalidClassException.html) mô tả các nguyên nhân lỗi lớp khi xử lý serialization, gồm trường hợp phiên bản serial không khớp.
+`serialVersionUID` helps manage class-version compatibility, yet keeping the same UID does not automatically guarantee schema changes remain semantically compatible. The [InvalidClassException API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/InvalidClassException.html) lists reasons serialization rejects a class, including serial version mismatches.
 
-Sau triển khai phiên bản mới, nếu quyết định không hỗ trợ snapshot cũ, ứng dụng cần chính sách hết hạn hoặc bắt đầu lại rõ ràng. Không hướng dẫn người dùng bấm gửi lại vô hạn, nhất là khi action trước đó có thể đã tạo tác động nghiệp vụ.
+After deploying a new version, if old snapshots are intentionally unsupported, define an explicit expiration or restart policy. Never tell users to click resubmit indefinitely, especially when earlier actions may have triggered domain side effects.
 
-Khi log, nên giữ flow ID, state, event, lớp gây lỗi, key scope hoặc đường tham chiếu đã xác định và correlation ID. Không dump toàn bộ model hoặc byte snapshot để “xem nhanh”: dữ liệu đặt phòng có thể chứa thông tin cá nhân và dump lớn thường che mất manh mối chính.
+In logs, retain flow ID, state, event, offending class, identified scope key or reference path, and correlation ID. Never dump entire models or raw snapshot bytes for "quick debugging": booking payloads can contain PII, and huge dumps obscure the real clue.
 
-## 14. Bài thực hành và tiêu chí hoàn tất
+## 14. Practice Plan and Completion Criteria
 
-Đây là kế hoạch thực hành trong một ứng dụng Web Flow đã có cấu hình test phù hợp; các ví dụ trong tài liệu chưa được tuyên bố đã chạy trên ứng dụng của người học.
+This is a practice plan for a Web Flow application with an existing test configuration; the code examples in this guide are not claimed to have been executed inside your own repository.
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Expected Observation |
 | --- | --- |
-| Ghi `BadBookingDraft` bằng helper | Lỗi chỉ ra kiểu `BadBookingDraft.PricingClient` |
-| Thay bằng `BookingDraft` chỉ giữ dữ liệu | Model ghi và đọc lại được |
-| Điền khách vào danh sách trước round trip | Giữ đủ tên khách, ngày và hotel ID |
-| Thêm phần tử chứa dependency runtime vào fixture thử nghiệm | Test thất bại dù model/container gốc có Serializable |
-| Dùng cache transient có thể tái tạo | Sau restore, hành vi đọc cache vẫn cho dữ liệu đúng |
-| Tạo snapshot ở từng view-state quan trọng | Không chỉ bước đầu mà cả bước đã thêm dữ liệu đều ghi được |
-| Lưu rồi lấy execution qua repository thật | Event tiếp theo chạy được với dữ liệu còn nguyên |
-| Đang ở subflow nhưng model cha bị giữ sai | Phát hiện lỗi từ đồ thị cha, không chỉ kiểm tra flow con |
-| Kiểm tra lưu/khôi phục phiên nếu ứng dụng có yêu cầu | Conversation scope và dữ liệu phiên cũng đáp ứng hợp đồng |
-| Tái hiện lỗi sau một action ghi nghiệp vụ | Xác định tác động đã xảy ra và kiểm soát việc gửi lại |
+| Write `BadBookingDraft` with helper | Failure names `BadBookingDraft.PricingClient` |
+| Replace with data-only `BookingDraft` | Model writes and reads cleanly |
+| Populate guests before round-trip | Guest names, dates, and hotel ID survive intact |
+| Add element holding runtime dependency to test fixture | Test fails even though root model/container is `Serializable` |
+| Use recomputable `transient` cache | After restore, cache getter still returns valid data |
+| Create snapshots at key `view-state`s | Populated later steps serialize cleanly, not just initial empty step |
+| Save and restore execution via real repository | Next event executes with intact data |
+| Inside subflow while parent model holds bad reference | Failure caught from parent graph, not only checking subflow |
+| Test session persistence/recovery if required | `conversationScope` and session attributes also meet contracts |
+| Reproduce failure after a mutating business action | Verify whether side effects committed and guard against duplicate submits |
 
-Một bản sửa được coi là đủ bằng chứng khi xác định được đường tham chiếu gây lỗi, loại bỏ hoặc thay thế đúng đối tượng, giữ nguyên dữ liệu nghiệp vụ cần thiết sau round trip và tiếp tục được hành trình qua đường restore thực tế. Chỉ biến thông báo lỗi thành im lặng hoặc chỉ làm model rỗng serialize được chưa đáp ứng mục tiêu đó.
+A fix is backed by sufficient evidence once you identify the offending reference path, remove or replace the wrong object, preserve required domain data across round-trips, and successfully resume the journey through real state restoration. Silencing the error message or serializing an empty model alone does not meet that bar.

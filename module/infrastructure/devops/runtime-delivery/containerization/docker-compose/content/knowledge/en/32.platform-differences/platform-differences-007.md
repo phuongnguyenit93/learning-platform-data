@@ -1,45 +1,45 @@
-# Đánh giá thiết bị, GPU và tính năng phụ thuộc hệ điều hành
+# Evaluating Devices, GPUs, and OS-Dependent Features
 
-Trong chương **Khác biệt nền tảng** của module **DEVOPS_DOCKER_COMPOSE**, chúng ta đã có thể khai báo và vận hành một stack nhiều container với service, network, volume, biến môi trường và healthcheck. Nhưng một Compose file chạy tốt trên Linux x86-64 chưa chắc chạy tương tự trên laptop Apple Silicon, Docker Desktop dùng WSL2, một Docker Engine rootless hay CI runner chạy từ xa. Điều này đặc biệt quan trọng khi ứng dụng cần **GPU, thiết bị USB/serial, camera, bộ tăng tốc AI, device node trong `/dev` hoặc tính năng riêng của Linux kernel**.
+In the **Platform Differences** chapter of the **DEVOPS_DOCKER_COMPOSE** module, we have seen how to declare and operate multi-container stacks with services, networks, volumes, environment variables, and healthchecks. However, a Compose file running smoothly on Linux x86-64 will not necessarily behave the same on an Apple Silicon laptop, Docker Desktop with WSL2, a rootless Docker Engine, or a remote CI runner. This is especially critical when applications need **GPUs, USB/serial devices, cameras, AI accelerators, device nodes under `/dev`, or Linux-kernel-specific features**.
 
-Có ba câu hỏi cần tách biệt:
+Three questions must be separated:
 
-1. **Ứng dụng và image có chạy được trên kiến trúc/hệ điều hành của Docker Engine không?** Một image Linux `amd64` không đương nhiên chạy native trên Engine `arm64` hoặc Windows containers mode.
-2. **Host/VM có nhận thiết bị và driver không?** Máy có GPU vật lý chưa đủ nếu driver, container runtime hoặc lớp ảo hóa không cấp GPU cho Linux container.
-3. **Compose có mô tả và áp dụng đúng quyền truy cập thiết bị không?** `devices`, `gpus` và `deploy.resources.reservations.devices` có ý nghĩa khác nhau và mức hỗ trợ phụ thuộc phiên bản CLI, Engine, runtime/driver.
+1. **Can the application and image run on the Docker Engine's CPU architecture and OS?** A `linux/amd64` image does not automatically run natively on an `arm64` Engine or in Windows containers mode.
+2. **Do the host/VM recognize the device and driver?** Having a physical GPU is insufficient if the driver, container runtime, or virtualization layer does not expose the GPU to Linux containers.
+3. **Does Compose declare and apply device access properly?** `devices`, `gpus`, and `deploy.resources.reservations.devices` have distinct meanings, and support levels depend on CLI, Engine, and runtime/driver versions.
 
-Bài này xây dựng một **quy trình đánh giá khả năng tương thích thay vì dự đoán**: xác định Docker context, OS/architecture của daemon, thiết bị thực sự có sẵn, driver và container runtime; kiểm tra model Compose; chạy một phép thử có điều kiện; rồi xác minh kết quả trên container. Lab có **Python web + Redis AOF** chạy bằng CPU và hai công cụ tùy chọn qua profile: **GPU probe NVIDIA** và **serial device probe Linux**. Người không có phần cứng vẫn thực hiện đầy đủ đường baseline CPU mà không buộc phải bật `privileged` hoặc sửa host.
+This lesson builds a **compatibility evaluation process rather than guesswork**: identify the Docker context, daemon OS/architecture, actually available devices, drivers, and container runtime; validate the Compose model; run a conditional probe; then verify results inside the container. The lab includes a CPU-only **Python web + Redis AOF** baseline and two profile-gated optional tools: an **NVIDIA GPU probe** and a **Linux serial device probe**. Learners without dedicated hardware can complete the entire CPU baseline without enabling `privileged` or modifying the host.
 
-> **Phạm vi:** Các lệnh GPU/serial trong bài là **bước kiểm thử tùy chọn trên host đã được phép sử dụng thiết bị**. Không chạy một tác vụ stress GPU, ghi dữ liệu vào thiết bị serial hoặc thay đổi driver hệ thống chỉ để hoàn thành lab. Nếu môi trường thiếu thiết bị, ghi rõ `SKIPPED_UNSUPPORTED`, không sửa phép thử để nó báo PASS giả.
+> **Scope:** The GPU/serial commands in this lesson are **optional verification steps on hosts already authorized to use those devices**. Do not run GPU stress workloads, write data to serial devices, or modify system drivers just to complete the lab. If hardware is absent on your environment, explicitly record `SKIPPED_UNSUPPORTED`; never alter a test to report a false PASS.
 
-## 1. Bốn lớp phải phân biệt khi nói “nền tảng”
+## 1. Four Layers to Distinguish When Saying "Platform"
 
 ```mermaid
 flowchart TB
-    U["Máy người dùng: macOS / Windows / Linux"] --> C["Docker CLI + Compose CLI"]
-    C --> CTX["Docker context: daemon nào đang nhận lệnh?"]
+    U["User machine: macOS / Windows / Linux"] --> C["Docker CLI + Compose CLI"]
+    C --> CTX["Docker context: which daemon receives commands?"]
     CTX --> E["Docker Engine / runtime"]
-    HOST["Host thật hoặc Linux VM/WSL2"] --> E
-    HW["GPU / USB / serial / thiết bị khác"] --> D["Host driver + device visibility"]
+    HOST["Physical host or Linux VM/WSL2"] --> E
+    HW["GPU / USB / serial / other hardware"] --> D["Host driver + device visibility"]
     D --> E
     E --> I["Container image: OS / CPU architecture"]
     E --> R["Runtime device mapping / GPU requests / cgroup"]
-    I --> APP["Ứng dụng trong container"]
+    I --> APP["Application inside container"]
     R --> APP
-    APP --> V["Test thực tế + log + inspect + đo hiệu năng"]
+    APP --> V["Actual test + logs + inspect + performance check"]
 ```
 
-Trong Docker Desktop trên macOS/Windows, **máy chạy giao diện Docker Desktop** và **Linux VM/WSL2 nơi Linux containers được chạy** không hoàn toàn là một hệ điều hành. Khi dùng remote Docker context, máy chứa Docker Engine thậm chí có thể nằm ở một quốc gia hoặc máy chủ khác. Vì vậy:
+In Docker Desktop on macOS/Windows, **the machine running the Docker Desktop UI** and **the Linux VM/WSL2 running Linux containers** are not entirely the same operating system. With a remote Docker context, the machine running Docker Engine may even sit in another datacenter or country. Therefore:
 
-- `uname -a` **bên trong Linux container** thường cho thông tin kernel của Linux runtime/VM/Engine, **không trực tiếp xác nhận host desktop là Linux native**.
-- Một file path hoặc thiết bị của **máy chạy CLI** không tự xuất hiện tại daemon host từ xa.
-- `docker compose config` chỉ cho biết cấu hình hợp lệ theo Compose model, **không tạo ra driver hoặc GPU chưa được runtime nhận diện**.
-- `docker stats` chủ yếu quan sát CPU, memory, network, block I/O và PIDs; **không phải phép đo GPU utilization/VRAM đầy đủ**.
-- Một image có manifest multi-platform giúp chạy trên nhiều kiến trúc CPU, **không thay việc phần cứng cụ thể phải được cấp cho container**.
+- `uname -a` **inside a Linux container** normally reports kernel info of the Linux runtime/VM/Engine, **not direct confirmation that the desktop host is native Linux**.
+- A file path or device on the **CLI machine** does not automatically exist on a remote daemon host.
+- `docker compose config` only checks whether the configuration is valid per the Compose model; **it does not create drivers or GPUs unrecognized by the runtime**.
+- `docker stats` primarily observes CPU, memory, network, block I/O, and PIDs; **it is not a full GPU utilization/VRAM measurement**.
+- A multi-platform image manifest lets the image run across CPU architectures, **not replace the need to pass specific hardware to the container**.
 
-### Một checklist nhận diện nền tảng
+### A Platform-Identification Checklist
 
-Trên terminal đã kết nối đúng Docker Engine:
+From a terminal connected to the right Docker Engine:
 
 ```bash
 docker context show
@@ -48,45 +48,45 @@ docker version
 docker info --format '{{.OSType}}/{{.Architecture}}'
 ```
 
-Diễn giải:
+Interpretation:
 
-- `docker context show`: context nào đang được sử dụng. Context khác có thể trỏ tới daemon khác và **thiết bị trên một host khác**.
-- `docker compose version`: phiên bản Compose CLI để kiểm tra hỗ trợ các trường như `gpus`, `devices` hoặc cú pháp Deploy Specification.
-- `docker version`: phiên bản client/server Docker và thông tin tương thích API; client và server có thể khác phiên bản.
-- `docker info --format '{{.OSType}}/{{.Architecture}}'`: kiểu OS và kiến trúc do **daemon** báo cáo. Với Linux containers trên Docker Desktop, thông tin này thường nói về **Linux VM**, không phải toàn bộ tính năng phần cứng của macOS/Windows.
+- `docker context show`: which context is active. Another context may target a different daemon and **hardware on another host**.
+- `docker compose version`: Compose CLI version to verify support for fields like `gpus`, `devices`, or Deploy Specification syntax.
+- `docker version`: Docker client/server versions and API compatibility; client and server versions can differ.
+- `docker info --format '{{.OSType}}/{{.Architecture}}'`: OS type and architecture reported by the **daemon**. With Linux containers on Docker Desktop, this usually describes the **Linux VM**, not all hardware capabilities of macOS/Windows.
 
-**Không gửi nguyên output `docker info` hoặc inspect config lên kênh công khai** nếu nó chứa tên host, registry, địa chỉ nội bộ hoặc metadata hạ tầng nhạy cảm.
+**Do not post raw `docker info` or inspect config output to public channels** if it exposes hostnames, registries, internal addresses, or sensitive infrastructure metadata.
 
-## 2. Ma trận khả năng theo các môi trường thường gặp
+## 2. Capability Matrix Across Common Environments
 
-| Môi trường | Container Linux/`/dev` | GPU và device passthrough | Lưu ý kiểm chứng |
+| Environment | Linux containers / `/dev` | GPU and device passthrough | Verification notes |
 |---|---|---|---|
-| **Docker Engine Linux native** | Linux container dùng kernel host và device nodes theo quyền runtime. | Thường thuận lợi nhất để map device; GPU còn cần host driver/toolkit và cấu hình hỗ trợ. | Kiểm tra `/dev` host, driver, cgroup, permissions, user namespaces và runtime. |
-| **Docker Engine Linux rootless** | Có thể chạy Linux container nhưng quyền quản lý một số cgroup/device hạn chế. | Device access hoặc GPU request có thể không hoạt động giống rootful Engine. | Kiểm tra rootless mode, user namespace, cgroup controller và phương án được hỗ trợ. |
-| **Docker Desktop macOS Intel** | Linux containers chạy qua Linux VM. | **Không mặc định** chuyển GPU đồ họa macOS hoặc thiết bị `/dev` của host vào Linux container. | CPU image architecture, file sharing, VM resources, device-specific support. |
-| **Docker Desktop macOS Apple Silicon** | Linux VM phổ biến có `arm64`; một số image `amd64` dùng emulation. | GPU Apple/Metal **không tự trở thành NVIDIA CUDA device** trong container Linux. | Kiểm tra image arm64 và accelerator framework hỗ trợ; không ép `linux/amd64` để “bật GPU”. |
-| **Windows + Docker Desktop WSL2 (Linux containers)** | Linux container chạy trên backend WSL2/VM. | Một số GPU NVIDIA có thể dùng acceleration nếu **Windows driver, WSL2, Docker Desktop và runtime** tương thích. USB/serial cần đường passthrough phù hợp, không tự ánh xạ COM port. | Kiểm tra từ đúng môi trường WSL2/daemon và trong container, không chỉ Device Manager. |
-| **Windows containers mode** | Dùng Windows images với Windows kernel semantics. | `/dev/ttyUSB0`, Linux `/dev/dri` và các ví dụ Linux-only **không tương đương**. GPU support phụ thuộc Windows container/runtime và loại thiết bị. | Kiểm tra image OS, Engine mode và tài liệu nền tảng cụ thể. |
-| **Remote Linux Engine** | Device path tồn tại trên remote host, không phải laptop. | GPU/serial chỉ dùng được nếu **remote Engine host** có phần cứng và cấp quyền. | `docker context show`, driver và device node trên remote host. |
-| **CI runner/cloud VM** | Phụ thuộc runner/VM image, daemon quyền, cgroup và architecture. | Runner CPU thông thường **không có GPU**; hardware job cần runner được provision/tag phù hợp. | Phân loại CI baseline vs hardware-gated test, không đếm SKIP là GPU PASS. |
+| **Native Linux Docker Engine** | Linux containers use host kernel and device nodes per runtime permissions. | Usually most straightforward for mapping devices; GPUs still require host drivers/toolkits and supporting config. | Check host `/dev`, drivers, cgroups, permissions, user namespaces, and runtime. |
+| **Rootless Linux Docker Engine** | Runs Linux containers yet some cgroup/device management privileges are restricted. | Device access or GPU requests may behave differently from a rootful Engine. | Check rootless mode, user namespaces, cgroup controllers, and supported methods. |
+| **Docker Desktop macOS Intel** | Linux containers run inside a Linux VM. | **Does not by default** pass macOS graphics GPUs or host `/dev` devices into Linux containers. | Verify CPU image architecture, file sharing, VM resources, device-specific support. |
+| **Docker Desktop macOS Apple Silicon** | Linux VM is commonly `arm64`; some `amd64` images use emulation. | Apple/Metal GPUs **do not automatically become NVIDIA CUDA devices** inside Linux containers. | Check arm64 images and supported accelerator frameworks; do not force `linux/amd64` to "enable GPU." |
+| **Windows + Docker Desktop WSL2 (Linux containers)** | Linux containers run on WSL2/VM backend. | Certain NVIDIA GPUs can provide acceleration if **Windows drivers, WSL2, Docker Desktop, and runtime** are compatible. USB/serial needs proper passthrough; COM ports do not auto-map. | Verify from inside the right WSL2/daemon environment and container, not just Device Manager. |
+| **Windows containers mode** | Uses Windows images with Windows kernel semantics. | `/dev/ttyUSB0`, Linux `/dev/dri`, and Linux-only examples are **not equivalent**. GPU support depends on Windows container/runtime and device class. | Check image OS, Engine mode, and platform-specific documentation. |
+| **Remote Linux Engine** | Device paths exist on the remote host, not the laptop. | GPU/serial work only if the **remote Engine host** has the hardware and grants access. | `docker context show`, drivers, and device nodes on the remote host. |
+| **CI runner / cloud VM** | Depends on runner/VM image, daemon privileges, cgroups, and architecture. | Typical CPU runners **have no GPU**; hardware jobs need properly provisioned/tagged runners. | Separate CPU baseline vs hardware-gated tests; never count SKIP as GPU PASS. |
 
-Đây là **ma trận định hướng**, không phải danh sách chứng nhận hỗ trợ của mọi bản Docker Desktop, Engine, kernel, hypervisor hoặc driver. Một nhà cung cấp có thể bổ sung GPU virtualization/USB forwarding trong phiên bản mới; hãy đánh giá phiên bản và host cụ thể.
+This is a **directional matrix**, not a compatibility certification for every Docker Desktop, Engine, kernel, hypervisor, or driver version. Vendors may add GPU virtualization/USB forwarding in newer releases; evaluate your exact version and host.
 
-### Hệ điều hành host khác loại image
+### Host OS Differs from Image OS
 
-Một lệnh pull image:
+Pulling an image:
 
 ```bash
 docker pull python:3.12-alpine
 ```
 
-sẽ chọn biến thể phù hợp với OS/architecture mà daemon hỗ trợ khi image có manifest tương ứng. Một image `linux/amd64` và `linux/arm64` cùng tên có thể chứa binary khác nhau. Ngược lại, image chỉ build cho một kiến trúc có thể không pull/run trên kiến trúc khác, hoặc bị emulation ảnh hưởng hiệu năng.
+selects the variant matching the OS/architecture supported by the daemon when the image supplies that manifest. A `linux/amd64` image and a `linux/arm64` image under the same tag can contain different binaries. Conversely, an image built for only one architecture may fail to pull/run on another, or incur emulation overhead.
 
-**`platform: linux/amd64` không tạo ra CPU x86 vật lý** trên máy arm64 và cũng không sinh ra CUDA GPU. Nó yêu cầu biến thể image/architecture phù hợp với cơ chế chạy mà Engine cung cấp; dưới emulation, tốc độ, tính năng instruction set hoặc native dependency có thể khác đáng kể.
+**`platform: linux/amd64` does not create a physical x86 CPU** on an arm64 machine, nor does it conjure a CUDA GPU. It requests the image/architecture variant matching whatever execution mechanism the Engine provides; under emulation, speed, instruction-set features, or native dependencies can differ substantially.
 
-## 3. Device access là một vấn đề quyền truy cập host, không chỉ cú pháp
+## 3. Device Access Is a Host Permission Problem, Not Just Syntax
 
-Linux thường hiện hardware qua device nodes như:
+Linux typically exposes hardware via device nodes such as:
 
 ```text
 /dev/ttyUSB0
@@ -97,9 +97,9 @@ Linux thường hiện hardware qua device nodes như:
 /dev/nvidiactl
 ```
 
-**Không phải máy nào cũng có các path này.** Tên device node có thể đổi sau reboot, rút/cắm USB, thay driver hoặc chuyển cách nhận diện GPU. Trong Docker Desktop, những path đó nếu tồn tại có thể là **device node của VM**, không trực tiếp là thiết bị trên host macOS/Windows.
+**Not every machine has these paths.** Device node names can change across reboots, USB replugs, driver updates, or GPU enumeration changes. On Docker Desktop, if any such path exists, it may be a **VM device node**, not directly the physical device on macOS/Windows.
 
-Một mapping cơ bản ở service:
+A basic mapping on a service:
 
 ```yaml
 services:
@@ -109,32 +109,32 @@ services:
       - "/dev/ttyUSB0:/dev/labserial:rwm"
 ```
 
-Đây là ví dụ **Linux host có `/dev/ttyUSB0`**, không phải file Compose chạy được ở mọi nơi:
+This example targets a **Linux host that has `/dev/ttyUSB0`**, not a Compose file runnable everywhere:
 
-- Vế trái là device path trên **Docker daemon host**.
-- Vế phải là đường dẫn device được trình bày **bên trong container**.
-- `rwm` là quyền device cgroup để read/write/mknod tương ứng khi backend hỗ trợ.
-- Mapping device không tự cấp UNIX file permission hoặc membership trong group phù hợp.
-- Mapping không cài driver, không tự bật USB/IP passthrough, không bảo đảm ứng dụng hiểu giao thức của thiết bị.
-- Nếu host device path không tồn tại, tạo mapping phải **báo lỗi hoặc bị runtime từ chối**; đừng tạo một regular file giả có tên tương tự.
+- The left side is the device path on the **Docker daemon host**.
+- The right side is the device path presented **inside the container**.
+- `rwm` represents device cgroup permissions for read/write/mknod where supported by the backend.
+- Mapping a device does not automatically grant UNIX file permissions or membership in the appropriate group.
+- Mapping does not install drivers, enable USB/IP passthrough, or ensure the app speaks the device's protocol.
+- If the host device path is missing, creating the mapping should **error or be rejected by the runtime**; never create a dummy regular file with that name.
 
-### Phân biệt devices và volumes
+### Distinguishing `devices` and `volumes`
 
-| Nhu cầu | Cơ chế cân nhắc | Vì sao |
+| Need | Mechanism to consider | Why |
 |---|---|---|
-| Gắn file cấu hình/code từ host | `volumes` bind mount read-only | Đó là file/directory, không phải device request. |
-| Gắn thiết bị character/block cụ thể từ Linux host | `devices` | Runtime cần xử lý device node/cgroup permissions. |
-| Yêu cầu GPU theo cơ chế NVIDIA/container toolkit | `deploy.resources.reservations.devices` hoặc `gpus` khi hỗ trợ | Runtime xử lý GPU device request và driver. |
-| Điều khiển giới hạn CPU/RAM | `cpus`, `mem_limit` hoặc resource limits được backend hỗ trợ | Không thay GPU memory allocation, không cấp device. |
-| Quyền đọc socket/network | Network, user/group, auth, policy | Không được mặc định giải quyết bằng `privileged`. |
+| Mount config/code files from host | `volumes` read-only bind mount | Those are files/directories, not device requests. |
+| Mount specific character/block device from Linux host | `devices` | Runtime must handle device nodes and cgroup permissions. |
+| Request GPU via NVIDIA/container toolkit | `deploy.resources.reservations.devices` or `gpus` when supported | Runtime handles GPU device requests and driver injection. |
+| Control CPU/RAM limits | `cpus`, `mem_limit`, or backend-supported resource limits | Does not replace GPU memory allocation or grant devices. |
+| Socket/network access permissions | Network, user/group, auth, policy | Never solve by defaulting to `privileged`. |
 
-Một bind mount `/dev` toàn bộ hoặc `privileged: true` có thể mở quá nhiều quyền. **Không dùng “thử privileged xem có chạy không” rồi để nguyên trong template**: đó là cách biến lỗi thiếu quyền cụ thể thành khả năng truy cập host rộng.
+Bind-mounting all of `/dev` or setting `privileged: true` grants overly broad access. **Never use "try privileged to see if it runs" and leave it in templates**: that turns a specific missing permission into broad host access.
 
-## 4. GPU trên Compose: hai kiểu khai báo cần phân biệt
+## 4. GPUs in Compose: Two Declaration Styles to Distinguish
 
-### 4.1. Dùng deploy.resources.reservations.devices
+### 4.1. Using `deploy.resources.reservations.devices`
 
-Một cách phổ biến để yêu cầu một GPU NVIDIA:
+A common way to request an NVIDIA GPU:
 
 ```yaml
 services:
@@ -149,19 +149,19 @@ services:
               capabilities: [gpu]
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `driver: nvidia` yêu cầu driver/runtime NVIDIA tương ứng, **không dùng cho GPU AMD/Intel một cách máy móc**.
-- `count: 1` yêu cầu một GPU phù hợp từ backend hỗ trợ.
-- `capabilities: [gpu]` xác định loại capability cần thiết; đối với yêu cầu device qua Deploy Specification, trường này quan trọng và phải có theo cú pháp hỗ trợ.
-- `device_ids` có thể được dùng khi cần chọn thiết bị cụ thể, dựa vào ID do driver/runtime nhận diện.
-- **Không đặt `count` và `device_ids` cùng một device request**; hai cách chọn số lượng và chọn ID cụ thể không được dùng đồng thời.
+- `driver: nvidia` requests the corresponding NVIDIA driver/runtime; **do not apply mechanically to AMD/Intel GPUs**.
+- `count: 1` requests one matching GPU from the supporting backend.
+- `capabilities: [gpu]` specifies the needed capability class; for device requests via the Deploy Specification, this field is important and required by supported syntax.
+- `device_ids` can be used when selecting specific devices by driver/runtime-recognized ID.
+- **Do not specify both `count` and `device_ids` in the same device request**; choosing a count and choosing specific IDs cannot be combined simultaneously.
 
-**Không nhầm khái niệm reservation với bảo đảm phân bổ độc quyền GPU memory hoặc hiệu năng.** Một số runtime có thể cho các container dùng chung cùng GPU; VRAM, compute scheduling, MIG và khả năng isolation tùy phần cứng/driver/nền tảng. Docker Compose trên một Engine **không trở thành cluster GPU scheduler** chỉ vì có trường `deploy`.
+**Do not confuse reservation with a guarantee of exclusive GPU memory or performance allocation.** Some runtimes allow multiple containers to share the same GPU; VRAM, compute scheduling, MIG, and isolation depend on hardware/drivers/platforms. Docker Compose on a single Engine **does not become a cluster GPU scheduler** merely by having a `deploy` section.
 
-### 4.2. Chọn một device ID thay vì count
+### 4.2. Selecting a Device ID Instead of Count
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```yaml
 services:
@@ -176,11 +176,11 @@ services:
               capabilities: [gpu]
 ```
 
-Chuỗi `GPU-REPLACE-WITH-REAL-ID` là **placeholder**, không phải GPU ID hợp lệ. Một host có nhiều GPU có thể có UUID/ID cụ thể; hãy xác định bằng công cụ vendor, chính sách host và runtime. Không tự đoán ID từ ví dụ hoặc dựa hoàn toàn vào index `0` nếu topology có thể đổi.
+`GPU-REPLACE-WITH-REAL-ID` is a **placeholder**, not a valid GPU ID. A multi-GPU host has specific UUIDs/IDs; identify them using vendor tools, host policy, and runtime. Do not guess IDs from examples or rely blindly on index `0` if topology can change.
 
-### 4.3. Trường gpus trên Compose CLI hỗ trợ
+### 4.3. The `gpus` Field on Supporting Compose CLIs
 
-Một số phiên bản Docker Compose V2 hiện đại hỗ trợ cú pháp ngắn:
+Recent Docker Compose V2 releases support the shorthand syntax:
 
 ```yaml
 services:
@@ -189,42 +189,42 @@ services:
     gpus: all
 ```
 
-Trường `gpus` là một cách yêu cầu GPU devices khi CLI/backend hỗ trợ, **không phải dòng thay thế có hiệu lực trên mọi Docker Engine**. Kiểm tra `docker compose version` và `docker compose config --quiet`, sau đó chạy thử để xác nhận device request thật. **Không ghép `gpus: all` và `deploy.resources.reservations.devices` để yêu cầu mâu thuẫn hoặc dư thừa trên cùng service**; chọn một cách thể hiện rõ mục tiêu.
+The `gpus` field is one way to request GPU devices when supported by the CLI/backend, **not a line guaranteed to work on every Docker Engine**. Check `docker compose version` and `docker compose config --quiet`, then run a test to verify the actual device request. **Do not combine `gpus: all` and `deploy.resources.reservations.devices` into conflicting or redundant requests on the same service**; choose one clear syntax.
 
-Nếu môi trường chỉ hỗ trợ Deploy device reservations, dùng cấu hình `deploy.resources.reservations.devices` đã được kiểm tra thay vì ép CLI nâng cấp hoặc xóa capability validation một cách mù quáng.
+If your environment supports only Deploy device reservations, use the tested `deploy.resources.reservations.devices` configuration rather than forcing CLI upgrades or blindly removing capability validation.
 
-### 4.4. Container runtime phải có GPU thật
+### 4.4. The Container Runtime Must Actually Have a GPU
 
-Không có Compose syntax nào thay được các điều kiện:
+No Compose syntax can substitute for these prerequisites:
 
-1. GPU vật lý/ảo hóa đã được host nhận diện.
-2. Host driver phiên bản tương thích với phần cứng và CUDA/application.
-3. Runtime/container toolkit nhận được driver/device, ví dụ NVIDIA Container Toolkit trên Linux phù hợp.
-4. Docker Engine/Compose CLI đủ khả năng gửi device request đến runtime.
-5. Container image có binary/library và architecture phù hợp.
-6. Permission và security policy cho phép process sử dụng device.
-7. Thao tác thực tế như `nvidia-smi`/framework CUDA thành công **bên trong container**.
+1. Physical/virtualized GPU recognized by the host.
+2. Host driver version compatible with hardware and CUDA/application.
+3. Container runtime/toolkit wired to the driver/device, e.g., NVIDIA Container Toolkit on compatible Linux.
+4. Docker Engine/Compose CLI capable of forwarding device requests to the runtime.
+5. Container image with matching binaries/libraries and architecture.
+6. Permissions and security policies allowing the process to use the device.
+7. Actual operations like `nvidia-smi`/CUDA framework succeeding **inside the container**.
 
-**`nvidia-smi` thành công trên host chưa chứng minh thành công trong container.** Nó chỉ xác nhận một lớp của đường đi. Tương tự, `docker compose config` pass không chứng minh kernel đã gắn GPU cho container.
+**`nvidia-smi` succeeding on the host does not prove it succeeds inside a container.** It only confirms one layer of the path. Likewise, passing `docker compose config` does not prove the kernel attached a GPU to the container.
 
-## 5. NVIDIA, AMD, Intel và các kiểu tăng tốc không hoán đổi cho nhau
+## 5. NVIDIA, AMD, Intel, and Accelerators Are Not Interchangeable
 
-Các lớp công nghệ thường gặp:
+Common technology stacks:
 
-| Nền tảng GPU | Cơ chế thường gặp | Lưu ý |
+| GPU platform | Typical mechanism | Notes |
 |---|---|---|
-| NVIDIA trên Linux | Host driver + NVIDIA Container Toolkit/runtime + GPU request | `nvidia-smi` và CUDA test hữu ích, nhưng kiểm tra cả CUDA/driver compatibility. |
-| NVIDIA trên Windows WSL2 | Driver Windows hỗ trợ GPU trong WSL2, backend WSL2 và đường container runtime tương thích | Không suy từ Windows Device Manager ra rằng Linux container đã thấy GPU. |
-| AMD trên Linux | ROCm hoặc stack driver/vendor tương ứng, thường liên quan `/dev/kfd` và `/dev/dri` | Không dùng `driver: nvidia`, kiểm tra device permissions, ROCm version và hardware support. |
-| Intel iGPU/dGPU trên Linux | DRM render node, driver compute/media tương ứng, ví dụ `/dev/dri/renderD*` | Cấp đúng node và group/permission; kiểm tra runtime/framework muốn dùng. |
-| Apple GPU trên macOS | Metal và cơ chế của host/macOS | Không mặc định Metal GPU được map như CUDA device vào Docker Desktop Linux container. |
-| Cloud GPU/accelerator | VM instance type + vendor driver/runtime + policy nhà cung cấp | GPU có thể được gắn theo loại VM/partition; phải kiểm tra thực tế. |
+| NVIDIA on Linux | Host driver + NVIDIA Container Toolkit/runtime + GPU request | `nvidia-smi` and CUDA tests help, yet also verify CUDA/driver compatibility. |
+| NVIDIA on Windows WSL2 | Windows driver supporting WSL2 GPUs, WSL2 backend, and compatible container runtime path | Do not infer from Windows Device Manager that Linux containers already see the GPU. |
+| AMD on Linux | ROCm or vendor driver stack, commonly involving `/dev/kfd` and `/dev/dri` | Do not use `driver: nvidia`; inspect device permissions, ROCm version, and hardware support. |
+| Intel iGPU/dGPU on Linux | DRM render nodes and matching compute/media drivers, e.g., `/dev/dri/renderD*` | Grant exact node and group/permissions; verify target runtime/framework. |
+| Apple GPU on macOS | Metal and host/macOS frameworks | Do not expect Metal GPUs to map as CUDA devices into Docker Desktop Linux containers. |
+| Cloud GPU/accelerator | VM instance type + vendor driver/runtime + provider policy | GPUs may attach per VM type/partition; test directly. |
 
-Không có “một YAML cho mọi GPU”. Một stack có thể có **service CPU mặc định**, còn service GPU được đặt sau profile/override riêng từng vendor và **không start nếu host không phù hợp**. Nếu ứng dụng cần thực sự fallback CPU, code/job scheduler phải hỗ trợ đường CPU; profile không tự thay đổi thuật toán thành CPU.
+There is no "one YAML for every GPU." A stack can have a **default CPU service**, while GPU services sit behind vendor-specific profiles/overrides and **do not start on incompatible hosts**. If the app genuinely needs CPU fallback, application code/job scheduling must implement the CPU path; profiles do not automatically rewrite algorithms into CPU execution.
 
-### Caution với `/dev/dri`
+### Caution with `/dev/dri`
 
-Ví dụ thiết bị render node Linux:
+Example Linux render node device:
 
 ```yaml
 services:
@@ -234,21 +234,21 @@ services:
       - "/dev/dri/renderD128:/dev/dri/renderD128:rwm"
 ```
 
-Đây chỉ là **sơ đồ thiết bị**, không phải bài lab chạy với image thật. Device node có thể không tồn tại, thay chỉ số sau reboot hoặc bị cgroup/user permission chặn. Dùng công cụ driver/vendor để tìm đúng node và quyền group cần thiết; không gắn cả `/dev` hoặc cấp `privileged` khi chỉ cần một render node.
+This is only a **device illustration**, not a runnable lab with a real image. Device nodes may not exist, may renumber across reboots, or may be blocked by cgroup/user permissions. Use vendor/driver tools to locate the exact node and required group permissions; never mount all of `/dev` or grant `privileged` when only one render node is needed.
 
-## 6. Lab: CPU baseline và hai kiểm tra hardware có điều kiện
+## 6. Lab: CPU Baseline and Two Conditional Hardware Checks
 
-Ta tạo một project gồm:
+We will build a project containing:
 
-- **`cache`**: Redis có AOF, named volume và healthcheck.
-- **`web`**: Python HTTP API sử dụng Redis, có `/health`, `/runtime`, `/counter`.
-- **`smoke`**: test HTTP/Redis một lần qua profile `test`.
-- **`gpu_probe`**: tool NVIDIA CUDA chỉ chạy khi bật profile `gpu` **và** ghép override yêu cầu GPU.
-- **`serial_probe`**: Alpine chỉ kiểm tra device node tồn tại; chạy khi bật profile `serial` **và** ghép override Linux device mapping.
+- **`cache`**: Redis with AOF, a named volume, and a healthcheck.
+- **`web`**: Python HTTP API backed by Redis, exposing `/health`, `/runtime`, and `/counter`.
+- **`smoke`**: one-shot HTTP/Redis test under profile `test`.
+- **`gpu_probe`**: NVIDIA CUDA tool running only when enabling profile `gpu` **and** merging the GPU request override.
+- **`serial_probe`**: Alpine checking only whether a device node exists; running when enabling profile `serial` **and** merging the Linux device-mapping override.
 
-Mặc định, chỉ `web` và `cache` start. **Không có yêu cầu GPU, USB hoặc quyền đặc biệt trong đường baseline**.
+By default, only `web` and `cache` start. **No GPU, USB, or elevated privileges are required in the baseline path**.
 
-### 6.1. Cây thư mục
+### 6.1. Directory Tree
 
 ```text
 platform-device-lab/
@@ -262,9 +262,9 @@ platform-device-lab/
     └── linux-serial.yaml
 ```
 
-Tất cả lệnh trong lab giả định terminal ở **thư mục gốc `platform-device-lab`**. Các file trong `overlays` là tùy chọn, không thêm vào lệnh baseline.
+All lab commands assume the terminal is at **the `platform-device-lab` root**. Files under `overlays` are optional and excluded from baseline commands.
 
-### 6.2. env/local.env
+### 6.2. `env/local.env`
 
 ```dotenv
 WEB_PORT=8093
@@ -272,11 +272,11 @@ APP_REV=cpu-baseline
 PLATFORM_NOTE=development
 ```
 
-File này chỉ có giá trị không nhạy cảm cho **Compose CLI nội suy**. `--env-file ./env/local.env` là một đối số CLI, khác `env_file` nằm dưới service. Không thêm driver token, registry password hoặc secret vào file demo.
+This file holds only non-sensitive values for **Compose CLI interpolation**. `--env-file ./env/local.env` is a CLI flag, different from a service's `env_file`. Do not add driver tokens, registry passwords, or secrets to demo files.
 
-Nếu cổng 8093 bị chiếm, đổi `WEB_PORT` trên host lab trước khi start và dùng cổng tương ứng khi `curl`. Đảm bảo shell không còn biến cùng tên `WEB_PORT` được export từ bài khác, vì shell có thể ưu tiên hơn file đầu vào.
+If port 8093 is occupied, change `WEB_PORT` on the lab host before starting and use that port when running `curl`. Ensure no shell variable named `WEB_PORT` remains exported from another lesson, as shell variables can take precedence over env files.
 
-### 6.3. app/server.py
+### 6.3. `app/server.py`
 
 ```python
 import json
@@ -381,14 +381,14 @@ if __name__ == "__main__":
     main()
 ```
 
-Giải thích:
+Explanation:
 
-- `/health` xác nhận Redis PING qua Docker DNS `cache`. Không publish Redis ra host.
-- `/runtime` **chỉ phản ánh OS/architecture nhìn từ container**, không có nghĩa máy chủ desktop chạy OS đó, cũng **không chứng minh GPU hoạt động**. Hai boolean `has_dev_dri`/`has_nvidia0` chỉ là phép kiểm tra sự tồn tại của path.
-- `/counter` ghi giá trị vào Redis; đây là dữ liệu runtime trong named volume, không liên quan tới kết quả GPU/serial.
-- API là ví dụ tối giản không có TLS/auth; host port chỉ bind `127.0.0.1`. Không phát hành endpoint `/runtime` công khai trên hệ thống thật vì nó có thể làm lộ metadata runtime.
+- `/health` verifies Redis PING via Docker DNS `cache`. Redis is not published to the host.
+- `/runtime` **reflects only the OS/architecture seen from inside the container**, which does not mean the desktop host runs that OS, nor **does it prove GPU functionality**. Both `has_dev_dri`/`has_nvidia0` booleans merely test path existence.
+- `/counter` writes a value to Redis; this is runtime data inside a named volume, independent of GPU/serial probe results.
+- The API is a minimal example without TLS/auth; the host port binds only `127.0.0.1`. Do not expose a `/runtime` endpoint publicly in real systems because it can leak runtime metadata.
 
-### 6.4. compose.yaml — baseline không cần hardware
+### 6.4. `compose.yaml` — Hardware-Free Baseline
 
 ```yaml
 name: platform-device-lab
@@ -493,11 +493,11 @@ networks:
     internal: true
 ```
 
-**Không có `devices`, `gpus` hoặc `privileged` trong service mặc định.** GPU và serial chỉ là hai **service tùy chọn**. Chúng có `network_mode: "none"` vì phép chẩn đoán này không cần truy cập network trong lúc chạy; Docker vẫn cần pull image từ registry **trước khi** container chạy. Không cần mount Docker socket vào hai probe.
+**There are no `devices`, `gpus`, or `privileged` keys in default services.** GPU and serial are strictly **optional services**. They set `network_mode: "none"` because these diagnostics need no network access at runtime; Docker still needs to pull images from the registry **before** containers run. Neither probe needs the Docker socket mounted.
 
-`gpu_probe` **chưa có GPU request ở file base**. Để kiểm thử thật, phải ghép `overlays/gpu.yaml`; bật profile một mình không tự làm xuất hiện GPU.
+`gpu_probe` **has no GPU request in the base file**. To test for real, you must merge `overlays/gpu.yaml`; enabling the profile alone does not conjure a GPU.
 
-### 6.5. overlays/gpu.yaml — yêu cầu GPU có điều kiện
+### 6.5. `overlays/gpu.yaml` — Conditional GPU Request
 
 ```yaml
 services:
@@ -511,11 +511,11 @@ services:
               capabilities: [gpu]
 ```
 
-Đây là override chỉ dành cho **Docker Engine có GPU NVIDIA và runtime được hỗ trợ**. Không thêm vào `docker compose up -d` mặc định của laptop không có GPU. Vì `gpu_probe` thuộc profile `gpu`, việc ghép override nhưng chưa bật profile vẫn giữ probe ngoài luồng start mặc định.
+This override is strictly for **Docker Engines with an NVIDIA GPU and a supported runtime**. Do not include it in default `docker compose up -d` on a GPU-less laptop. Because `gpu_probe` belongs to profile `gpu`, merging the override without enabling the profile still keeps the probe out of default startup.
 
-Ví dụ yêu cầu **một** GPU; nó không tự chứng minh rằng một GPU được dành riêng chỉ cho job này hoặc còn đủ VRAM. Trên máy nhiều GPU cần isolation chắc chắn, nghiên cứu cụ thể khả năng MIG, driver, hardware scheduling và chính sách runtime.
+The example requests **one** GPU; it does not automatically prove that one GPU is dedicated exclusively to this job or has enough free VRAM. On multi-GPU hosts needing strict isolation, investigate MIG, drivers, hardware scheduling, and runtime policies specifically.
 
-### 6.6. overlays/linux-serial.yaml — device node tùy chọn
+### 6.6. `overlays/linux-serial.yaml` — Optional Device Node
 
 ```yaml
 services:
@@ -524,9 +524,9 @@ services:
       - "${SERIAL_DEVICE_PATH:?SERIAL_DEVICE_PATH_is_required}:/dev/labserial:rwm"
 ```
 
-Lệnh này yêu cầu **device path có thật trên Linux Docker Engine host**. `SERIAL_DEVICE_PATH` phải được truyền từ environment của Compose CLI; nó không lấy từ `environment` của container.
+This requires a **real device path on the Linux Docker Engine host**. `SERIAL_DEVICE_PATH` must be passed from the Compose CLI environment; it is not read from the container's `environment`.
 
-Chẳng hạn trên **Linux host có `/dev/ttyUSB0`**:
+For example, on a **Linux host having `/dev/ttyUSB0`**:
 
 ```bash
 SERIAL_DEVICE_PATH=/dev/ttyUSB0 docker compose \
@@ -536,13 +536,13 @@ SERIAL_DEVICE_PATH=/dev/ttyUSB0 docker compose \
   --profile serial config --quiet
 ```
 
-Lệnh `config --quiet` chỉ kiểm tra model và interpolation; **không kiểm tra device node đang tồn tại**. Chỉ khi kiểm tra đúng host và được phép sử dụng thiết bị, mới chạy probe ở phần sau. Trên PowerShell cú pháp đặt biến môi trường khác Bash.
+`config --quiet` only checks the model and interpolation; **it does not check whether the device node exists**. Only after verifying the right host and authorization to access the device should you run the probe in the following section. PowerShell uses different environment-variable syntax than Bash.
 
-**Lưu ý bảo mật:** `rwm` cấp quyền rộng ở device cgroup, không phải một bảo đảm thiết bị chỉ được đọc. Lab chỉ chạy `test -c` và `ls -l`, không đọc/ghi nội dung thiết bị; production nên xác định quyền tối thiểu và ranh giới thiết bị theo yêu cầu ứng dụng.
+**Security note:** `rwm` grants broad device cgroup permissions, not a read-only device guarantee. The lab only runs `test -c` and `ls -l` without reading/writing device data; production should define least-privilege permissions and device boundaries per app requirements.
 
-## 7. Thực hành A — CPU baseline (không cần GPU/USB)
+## 7. Exercise A — CPU Baseline (No GPU/USB Required)
 
-Tại root `platform-device-lab`, trên Docker Engine đang chạy Linux containers:
+At the `platform-device-lab` root, on a Docker Engine running Linux containers:
 
 ```bash
 docker compose version
@@ -554,9 +554,9 @@ docker compose --env-file ./env/local.env \
   config --quiet
 ```
 
-Nếu daemon báo Windows containers mode, **dừng phần lab Linux** và chuyển về backend Linux containers được hỗ trợ hoặc dùng một host Linux phù hợp. Không tự thay Linux image bằng Windows image rồi kỳ vọng các command Python/Redis ở trên giữ nguyên.
+If the daemon reports Windows containers mode, **stop the Linux lab** and switch to a supported Linux containers backend or use an appropriate Linux host. Do not swap Linux images for Windows images expecting the Python/Redis commands above to stay identical.
 
-Khởi chạy core:
+Start the core services:
 
 ```bash
 docker compose --env-file ./env/local.env \
@@ -568,9 +568,9 @@ docker compose --env-file ./env/local.env \
   ps --all
 ```
 
-Kết quả dự kiến: chỉ `cache` và `web` đang chạy; `smoke`, `gpu_probe` và `serial_probe` không được start mặc định. Redis có thể cần vài giây để healthy.
+Expected result: only `cache` and `web` are running; `smoke`, `gpu_probe`, and `serial_probe` are not started by default. Redis may take a few seconds to become healthy.
 
-Kiểm tra từ Docker host:
+Check from the Docker host:
 
 ```bash
 curl -i http://127.0.0.1:8093/health
@@ -578,7 +578,7 @@ curl -i http://127.0.0.1:8093/runtime
 curl -i http://127.0.0.1:8093/counter
 ```
 
-Ví dụ `/runtime` trên Linux container có thể trông như sau:
+Example `/runtime` response inside a Linux container may look like:
 
 ```json
 {
@@ -591,9 +591,9 @@ Ví dụ `/runtime` trên Linux container có thể trông như sau:
 }
 ```
 
-Đây là **output minh họa**, không phải giá trị cam kết: trên Apple Silicon Linux VM, `container_arch` có thể là `aarch64`; trên image khác, path/driver và version có thể đổi. Với web **không yêu cầu GPU**, hai cờ `has_dev_dri=false` và `has_nvidia0=false` không phải lỗi.
+This is **illustrative output**, not promised values: on an Apple Silicon Linux VM, `container_arch` can be `aarch64`; on other images, paths/drivers and versions can vary. For a web service **not requiring a GPU**, `has_dev_dri=false` and `has_nvidia0=false` are not errors.
 
-### 7.1. Test từ container thay vì host port
+### 7.1. Test from Inside a Container Instead of the Host Port
 
 ```bash
 docker compose --env-file ./env/local.env \
@@ -601,13 +601,13 @@ docker compose --env-file ./env/local.env \
   --profile test run --rm smoke
 ```
 
-Kết quả mong đợi chứa `CPU_SMOKE_PASS Linux ...` khi healthcheck và API hoạt động. `smoke` kết nối theo tên `web:8000` trong `web_net`; không cần biết host port 8093.
+Expected output contains `CPU_SMOKE_PASS Linux ...` when healthcheck and API succeed. `smoke` connects via `web:8000` on `web_net`; it does not need to know host port 8093.
 
-Đây là **đường kiểm thử bắt buộc** cho mọi runner hỗ trợ Linux containers. Nó không tự đánh giá GPU. Nếu một CI runner không có GPU, CPU baseline vẫn phải chạy; GPU test nên có trạng thái **skip có lý do** thay vì cố bật một service không có thiết bị.
+This is the **mandatory test path** for every runner supporting Linux containers. It does not evaluate GPUs. If a CI runner has no GPU, the CPU baseline must still run; the GPU test should record a **justified skip** rather than trying to start a service missing its hardware.
 
-### 7.2. Dữ liệu Redis tách khỏi khả năng GPU
+### 7.2. Redis Data Is Independent of GPU Capabilities
 
-Gọi `/counter` vài lần, rồi kiểm tra key từ Redis:
+Hit `/counter` a few times, then check the key in Redis:
 
 ```bash
 docker compose --env-file ./env/local.env \
@@ -615,26 +615,26 @@ docker compose --env-file ./env/local.env \
   exec cache redis-cli GET lab:counter
 ```
 
-Named volume `redis_data` giữ dữ liệu qua recreate/down thông thường. Thay việc bật một profile GPU/serial không phải lý do dùng `docker compose down --volumes`. Hardware compatibility và data recovery là **hai nhóm rủi ro độc lập**.
+Named volume `redis_data` preserves data across normal recreates/downs. Toggling a GPU/serial profile is never a reason to run `docker compose down --volumes`. Hardware compatibility and data recovery are **two independent risk domains**.
 
-## 8. Thực hành B — GPU probe có điều kiện
+## 8. Exercise B — Conditional GPU Probe
 
-**Chỉ làm trên Docker Engine thực sự có GPU NVIDIA khả dụng**. Không cần thực hiện phần này trên Mac, CPU-only runner hoặc máy không được cấp quyền hardware.
+**Perform only on a Docker Engine that genuinely has an available NVIDIA GPU**. Skip this section on Macs, CPU-only runners, or machines without hardware access permissions.
 
-### 8.1. Preflight GPU trên đúng host
+### 8.1. GPU Preflight on the Right Host
 
-Kiểm tra thực tế, theo thứ tự:
+Verify in order:
 
-1. Xác nhận `docker context show` trỏ đúng Docker Engine có GPU.
-2. Kiểm tra host/VM nhận GPU và driver bằng công cụ vendor như `nvidia-smi` **trên môi trường thực sự chứa GPU**.
-3. Kiểm tra NVIDIA Container Toolkit/runtime phù hợp đã được cấu hình với Docker Engine.
-4. Kiểm tra kiến trúc image tag `nvidia/cuda:12.4.1-base-ubuntu22.04` phù hợp và registry có image. Tag này là **ví dụ phiên bản**, không bảo đảm luôn có hoặc tương thích mọi driver vào thời điểm bạn thực hành.
-5. Kiểm tra `docker compose version` và `docker compose config --quiet` với override GPU.
-6. Chạy GPU probe và đọc **kết quả trong container**, không chỉ từ host.
+1. Confirm `docker context show` targets the Docker Engine with the GPU.
+2. Check that the host/VM recognizes the GPU and driver using a vendor tool like `nvidia-smi` **in the environment physically holding the GPU**.
+3. Verify the matching NVIDIA Container Toolkit/runtime is configured with Docker Engine.
+4. Verify the architecture of image tag `nvidia/cuda:12.4.1-base-ubuntu22.04` fits and the registry serves it. This tag is a **version example**, not guaranteed to exist forever or match every driver when you practice.
+5. Check `docker compose version` and `docker compose config --quiet` with the GPU override.
+6. Run the GPU probe and read **output from inside the container**, not only from the host.
 
-Nếu driver cần cài đặt hoặc host cần reboot, đó là **thao tác quản trị hạ tầng riêng** có phê duyệt/rollback, không phải một bước cần làm tự phát trong lab. Hướng dẫn này không yêu cầu sửa driver/daemon settings hoặc vô hiệu hóa bảo mật trên máy chia sẻ.
+If drivers need installing or the host needs rebooting, that is a **separate infrastructure admin operation** requiring approval/rollback, not an ad-hoc lab step. This guide does not ask you to alter drivers/daemon settings or disable security on shared machines.
 
-### 8.2. Kiểm tra YAML và chạy một lần
+### 8.2. Validate YAML and Run Once
 
 ```bash
 docker compose --env-file ./env/local.env \
@@ -648,25 +648,25 @@ docker compose --env-file ./env/local.env \
   --profile gpu run --rm gpu_probe
 ```
 
-Với host/runtime NVIDIA được hỗ trợ, container sẽ gọi `nvidia-smi -L` và liệt kê GPU hoặc MIG devices tùy hệ thống. Đây là **phép smoke test hardware đơn giản**, không kiểm tra tính đúng đắn của mô hình ML, thông lượng CUDA hay khả năng cấp phát VRAM lớn.
+On a supported NVIDIA host/runtime, the container calls `nvidia-smi -L` and lists GPUs or MIG devices depending on the system. This is a **simple hardware smoke test**; it does not verify ML model correctness, CUDA throughput, or large VRAM allocation.
 
-Nếu lệnh lỗi:
+If the command fails:
 
-- `could not select device driver ... with capabilities: [[gpu]]`: daemon/runtime không có driver xử lý GPU request; không phải thiếu `ports`.
-- `nvidia-smi: not found`: binary/driver utility chưa được inject hoặc image/runtime không có tiện ích; kiểm tra `NVIDIA_DRIVER_CAPABILITIES`, image và toolkit.
-- `Failed to initialize NVML`: driver/runtime/permission hoặc GPU visibility không phù hợp.
-- `no matching manifest`: image tag/architecture không có biến thể phù hợp.
-- `CUDA driver version is insufficient` hay lỗi framework: cần đánh giá tương thích driver với CUDA/container image.
+- `could not select device driver ... with capabilities: [[gpu]]`: daemon/runtime lacks the driver handling the GPU request; not a missing `ports` issue.
+- `nvidia-smi: not found`: driver binary/utility was not injected or image/runtime lacks it; check `NVIDIA_DRIVER_CAPABILITIES`, image, and toolkit.
+- `Failed to initialize NVML`: incompatible driver/runtime/permissions or GPU visibility.
+- `no matching manifest`: image tag/architecture lacks a compatible variant.
+- `CUDA driver version is insufficient` or framework errors: evaluate driver compatibility against CUDA/container image.
 
-**Không chữa các lỗi đó bằng `privileged: true` hoặc mount toàn bộ `/dev`**. Điều tra từng lớp: host driver → toolkit/runtime → Compose device request → image architecture → user permission → framework.
+**Never fix these by enabling `privileged: true` or mounting all of `/dev`.** Investigate layer by layer: host driver → toolkit/runtime → Compose device request → image architecture → user permissions → framework.
 
-### 8.3. Kiểm chứng GPU request của container thực sự chạy
+### 8.3. Verify the GPU Request on a Running Container
 
-Với **service GPU tồn tại đủ lâu** (khác `run --rm` đã thoát), có thể lấy container ID bằng Compose và kiểm tra `HostConfig.DeviceRequests`:
+For a **long-lived GPU service** (unlike `run --rm`, which already exited), you can get the container ID via Compose and inspect `HostConfig.DeviceRequests`:
 
 ```bash
-# Ví dụ chỉ dành cho một service GPU đang RUNNING,
-# không dùng sau khi gpu_probe chạy --rm đã bị xóa.
+# Example strictly for a RUNNING GPU service;
+# do not run after gpu_probe with --rm has already been removed.
 CID="$(docker compose --env-file ./env/local.env \
   -p device-lab -f compose.yaml -f overlays/gpu.yaml \
   --profile gpu ps -q gpu_probe)"
@@ -676,13 +676,13 @@ if [ -n "$CID" ]; then
 fi
 ```
 
-Khi probe dùng `run --rm` kết thúc, không còn container để inspect — đây là kết quả bình thường. **DeviceRequests có trong inspect là một bằng chứng cấu hình runtime**, nhưng phép thử thực tế trong container vẫn quan trọng để xác nhận GPU hoạt động.
+When a `run --rm` probe exits, no container remains to inspect — that is normal. **`DeviceRequests` in inspect is evidence of runtime configuration**, yet an actual in-container test remains essential to verify GPU operation.
 
-Không coi `docker stats` CPU/memory là phép đo GPU usage hoặc VRAM. Với workload thật, dùng công cụ vendor/driver monitoring và metric exporter được tổ chức chấp thuận.
+Do not treat CPU/memory `docker stats` as a measure of GPU usage or VRAM. For real workloads, use vendor/driver monitoring tools and metric exporters approved by your organization.
 
-### 8.4. Khi GPU không hỗ trợ
+### 8.4. When GPUs Are Unsupported
 
-Đường baseline vẫn chạy mà không bật `gpu`. Một bản báo cáo phù hợp:
+The baseline path still runs without enabling `gpu`. An appropriate report looks like:
 
 ```text
 CPU_SMOKE=PASS
@@ -690,35 +690,35 @@ GPU_PROBE=SKIPPED_UNSUPPORTED
 REASON=No supported NVIDIA GPU/runtime on this Docker Engine
 ```
 
-**Không ghi GPU_PASS** chỉ vì `config --quiet` trả thành công. Trong một sản phẩm **bắt buộc GPU**, thiếu hardware phải là **FAILED/BLOCKED** trước release, không phải silently fallback CPU khiến latency/SLA bị phá vỡ. Quy tắc PASS/SKIP/FAIL phải được thống nhất theo yêu cầu ứng dụng.
+**Never record GPU_PASS** just because `config --quiet` succeeded. For a product **requiring a GPU**, missing hardware must be **FAILED/BLOCKED** before release, rather than silently falling back to CPU and breaking latency/SLAs. PASS/SKIP/FAIL rules must be agreed upon per application requirements.
 
-## 9. Thực hành C — serial device Linux có điều kiện
+## 9. Exercise C — Conditional Linux Serial Device
 
-Device serial có thể là cổng cảm biến, thiết bị công nghiệp, USB-to-UART hoặc adapter test. Vì chúng có thể điều khiển phần cứng vật lý, **lab chỉ kiểm tra device node tồn tại**, không đọc/ghi hay phát lệnh trên thiết bị.
+Serial devices can be sensor ports, industrial equipment, USB-to-UART bridges, or test adapters. Because they can drive physical hardware, **the lab checks only whether the device node exists**, without reading/writing or sending commands to the device.
 
-### 9.1. Kiểm tra phía host
+### 9.1. Host-Side Check
 
-Trên Linux Docker Engine host được ủy quyền:
+On an authorized Linux Docker Engine host:
 
 ```bash
 ls -l /dev/ttyUSB0
 ```
 
-Nếu không có device này, không tạo file rỗng để giả lập và không cố chạy `serial_probe`. Bạn có thể chọn device khác **đã được người quản trị xác nhận** và truyền qua `SERIAL_DEVICE_PATH`.
+If this device does not exist, do not create an empty dummy file to fake it and do not force `serial_probe` to run. You may pick another device **confirmed by the administrator** and pass it via `SERIAL_DEVICE_PATH`.
 
-Tìm hiểu thêm:
+Also check:
 
-- Device có được driver host tạo ra không?
-- Đường dẫn có ổn định qua lần cắm lại/reboot không? Có symlink `/dev/serial/by-id` phù hợp không?
-- User/container process cần group như `dialout` hoặc permission khác không?
-- Driver/udev/USB passthrough của host/VM đã được cấu hình chưa?
-- Có ứng dụng khác đang sử dụng device hay gửi lệnh tới phần cứng không?
+- Was the device created by a host driver?
+- Is the path stable across replugs/reboots? Is there a suitable `/dev/serial/by-id` symlink?
+- Does the user/container process need a group like `dialout` or different permissions?
+- Is host/VM driver/udev/USB passthrough configured?
+- Is another application already using the device or talking to the hardware?
 
-**Đừng chmod 666 mọi device hoặc cấp privileged trên host chia sẻ** chỉ để giải quyết lỗi permission. Nếu service cần đọc/ghi thật, thiết kế group membership/ACL/udev và giới hạn device cụ thể.
+**Never `chmod 666` arbitrary devices or grant privileged mode on a shared host** just to bypass a permission error. If a service needs real read/write access, configure group membership/ACLs/udev and narrow device scoping.
 
-### 9.2. Chạy probe không đọc/ghi dữ liệu thiết bị
+### 9.2. Run the Probe Without Reading/Writing Device Data
 
-Trên **Bash Linux host** có `/dev/ttyUSB0`:
+On a **Bash Linux host** having `/dev/ttyUSB0`:
 
 ```bash
 SERIAL_DEVICE_PATH=/dev/ttyUSB0 docker compose \
@@ -734,112 +734,112 @@ SERIAL_DEVICE_PATH=/dev/ttyUSB0 docker compose \
   --profile serial run --rm serial_probe
 ```
 
-Nếu mapping hợp lệ và device node hiện diện, probe in `SERIAL_NODE_VISIBLE`. Đây chỉ chứng minh container nhìn thấy một **character device node**, **không chứng minh device thực tế hoạt động hoặc process có thể giao tiếp đúng protocol**.
+If the mapping is valid and the device node exists, the probe prints `SERIAL_NODE_VISIBLE`. This only proves the container sees a **character device node**, **not that the device works or the process can speak its protocol**.
 
-Device path `/dev/ttyUSB0` có thể thay đổi hoặc không tồn tại trên Docker Desktop WSL2/macOS. Đừng dùng đường dẫn Windows `COM3` như thể nó là `/dev/ttyUSB0`; Windows serial ports và Linux character devices thuộc các hệ điều hành khác nhau. Trên Windows/WSL2, nếu có một cơ chế passthrough được hỗ trợ, phải kiểm tra device bên trong backend Linux **sau khi cấu hình host**, không chỉ trong Device Manager.
+`/dev/ttyUSB0` may shift or be absent on Docker Desktop WSL2/macOS. Never pass Windows paths like `COM3` as if they were `/dev/ttyUSB0`; Windows serial ports and Linux character devices belong to different operating systems. On Windows/WSL2, if a supported passthrough mechanism exists, verify the device inside the Linux backend **after host configuration**, not only in Device Manager.
 
-### 9.3. Lỗi serial thường gặp
+### 9.3. Common Serial Errors
 
-| Triệu chứng | Ý nghĩa có thể | Hướng xử lý |
+| Symptom | Possible meaning | Remediation |
 |---|---|---|
-| `SERIAL_DEVICE_PATH_is_required` | Thiếu biến nội suy của CLI. | Truyền đúng path đã được phép; không đặt trong service `environment` rồi kỳ vọng CLI đọc lại. |
-| `no such file or directory` cho `/dev/ttyUSB0` | Device node không tồn tại trên daemon host. | Xác định Docker context, driver và passthrough. |
-| `permission denied` | Cgroup, UNIX ownership/group, rootless/user namespace hoặc security policy. | Kiểm tra quyền cụ thể; không bật privileged mù quáng. |
-| `SERIAL_NODE_VISIBLE` nhưng app không giao tiếp được | Probe chỉ kiểm tra node, không kiểm tra baud/protocol/driver/hardware state. | Dùng test ứng dụng không phá thiết bị và theo runbook vendor. |
-| Mapping trên laptop remote không hoạt động | Device nằm trên laptop, Engine ở host khác. | Chuyển workload tới host có thiết bị hoặc triển khai remote gateway phù hợp. |
-| Device thay ID sau cắm lại | Enumeration của kernel/udev thay đổi. | Dùng tên/ID ổn định được host hỗ trợ và kiểm tra trước mỗi lần deploy. |
+| `SERIAL_DEVICE_PATH_is_required` | Missing CLI interpolation variable. | Supply an authorized path; do not set it in service `environment` expecting the CLI to read it back. |
+| `no such file or directory` for `/dev/ttyUSB0` | Device node absent on daemon host. | Check Docker context, drivers, and passthrough. |
+| `permission denied` | Cgroup, UNIX ownership/group, rootless/user namespace, or security policy. | Inspect specific permissions; do not enable privileged blindly. |
+| `SERIAL_NODE_VISIBLE` yet app fails to communicate | Probe checks only node presence, not baud/protocol/driver/hardware state. | Run non-destructive app test per vendor runbook. |
+| Mapping fails for laptop remote context | Device is on laptop while Engine is on another host. | Move workload to host holding the device or deploy a suitable remote gateway. |
+| Device changes ID after replug | Kernel/udev enumeration shifted. | Use host-supported persistent IDs/names and verify before every deploy. |
 
-## 10. Thiết kế portability bằng profile và override, không bằng quyền rộng
+## 10. Designing Portability with Profiles and Overrides, Not Broad Privileges
 
-Một Compose file lớn có thể chứa mọi thứ, nhưng **không nên mặc định bật mọi khả năng hardware**. Cách chia:
+A large Compose file can hold many definitions, yet **should not enable all hardware features by default**. Split it as:
 
 ```text
 compose.yaml                   # Web + cache + healthcheck + volume; CPU baseline
-overlays/gpu.yaml              # Chỉ GPU request của gpu_probe
-overlays/linux-serial.yaml     # Chỉ Linux device mapping của serial_probe
-env/local.env                  # Giá trị không bí mật cho CLI
+overlays/gpu.yaml              # Only gpu_probe's GPU request
+overlays/linux-serial.yaml     # Only serial_probe's Linux device mapping
+env/local.env                  # Non-secret values for CLI
 ```
 
-Dùng profile để chọn **service nào cần chạy** và override để mô tả **cấu hình hardware cần bổ sung**. Profile **không phải firewall**, không kiểm tra GPU và không tạo driver. File override **không tự được áp dụng** nếu quên cờ `-f`.
+Use profiles to choose **which services run** and overrides to describe **additional hardware configs**. Profiles are **not firewalls**, do not verify GPUs, and do not install drivers. Override files **are not applied automatically** if you forget `-f`.
 
-| Mục tiêu | Cách dùng | Điều không được suy ra |
+| Goal | Usage | What must not be inferred |
 |---|---|---|
-| Chạy ứng dụng cơ bản | `-f compose.yaml up -d` | Host có GPU. |
-| Chạy CPU smoke | `--profile test run --rm smoke` | Đã kiểm thử mọi backend GPU. |
-| Chạy GPU probe NVIDIA | `-f compose.yaml -f overlays/gpu.yaml --profile gpu run --rm gpu_probe` | GPU được dành riêng/đã kiểm thử framework sản xuất. |
-| Chạy Linux serial probe | `SERIAL_DEVICE_PATH=... -f ...linux-serial.yaml --profile serial run --rm serial_probe` | Device protocol có thể điều khiển an toàn. |
-| Chạy trên CI CPU-only | Chỉ baseline/test không có GPU/serial | GPU job đã PASS. |
-| Chạy trên hardware runner | Dùng override đúng vendor/host, xác minh runtime | Mọi OS/hypervisor khác đều hỗ trợ tương tự. |
+| Run basic app | `-f compose.yaml up -d` | Host has a GPU. |
+| Run CPU smoke | `--profile test run --rm smoke` | All GPU backends were tested. |
+| Run NVIDIA GPU probe | `-f compose.yaml -f overlays/gpu.yaml --profile gpu run --rm gpu_probe` | GPU is exclusively dedicated / production framework tested. |
+| Run Linux serial probe | `SERIAL_DEVICE_PATH=... -f ...linux-serial.yaml --profile serial run --rm serial_probe` | Device protocol can be controlled safely. |
+| Run on CPU-only CI | Only baseline/tests without GPU/serial | GPU job PASSED. |
+| Run on hardware runner | Use vendor/host-specific override, verify runtime | Every other OS/hypervisor has identical support. |
 
-**Không làm core service phụ thuộc vào service chỉ xuất hiện khi profile tùy chọn bật**. Trong lab, `web` không phụ thuộc `gpu_probe` hay `serial_probe`. Nếu một sản phẩm cần GPU bắt buộc, hãy thiết kế bước hardware admission/health check riêng, báo lỗi rõ khi thiếu thay vì khiến core app ở trạng thái khó hiểu.
+**Never make core services depend on services that appear only under optional profiles.** In the lab, `web` does not depend on `gpu_probe` or `serial_probe`. If a product requires a GPU, design an explicit hardware admission/health check that fails clearly when missing rather than leaving the core app in a confusing state.
 
-## 11. Những tính năng khác cũng có tính phụ thuộc nền tảng
+## 11. Other Features That Are Also Platform-Dependent
 
-GPU/USB là trường hợp dễ thấy, nhưng còn nhiều điểm khác:
+GPU/USB are obvious examples, yet many other areas also vary:
 
-| Compose/runtime feature | Điều cần chú ý |
+| Compose/runtime feature | Points to watch |
 |---|---|
-| `devices`, `device_cgroup_rules` | Phụ thuộc device nodes, cgroups và permission của Linux runtime; không áp một đường dẫn `/dev` cho Windows containers. |
-| `cap_add`, `cap_drop`, `privileged` | Chủ yếu gắn với Linux capabilities/security model; cách hỗ trợ tùy Engine/OS. Không dùng privileged để chữa lỗi chung. |
-| `user`, `group_add`, `userns_mode` | UID/GID, rootless, file sharing, remap và group device khác nhau giữa host/VM. |
-| `sysctls` và cgroup parameters | Chỉ một số sysctl được namespaced/cho phép; rootless/VM/security policy có thể chặn. |
-| `shm_size`, `ulimits`, `pids_limit` | Có thể khác hiệu lực theo kernel, VM memory, cgroup và OS/container mode. |
-| `network_mode: host` | Semantics và mức hỗ trợ khác nhau trên Linux native so với Docker Desktop/Windows; ảnh hưởng cách publish port và cô lập. |
-| Bind mount source code | Case sensitivity, permissions, symlink/file watching và hiệu năng khác nhau giữa Linux native, macOS shared filesystem và WSL2. |
-| Named volumes | Docker Engine quản lý vòng đời; vị trí lưu thực tế khác giữa host Linux và VM Docker Desktop. |
-| File-backed `configs`/`secrets` | Trên local Compose có đặc tính mount/permission khác Swarm/Kubernetes; source file vẫn cần bảo vệ trên host. |
-| `platform: linux/amd64` | Chọn image architecture; emulation có thể chậm, không tạo driver/hardware mới. |
-| `deploy.resources` | Một số fields được Compose local hỗ trợ, một số semantics cần scheduler/backend khác. Không khẳng định “tất cả bị bỏ qua” hoặc “tất cả hoạt động”. |
-| `init`/signals, PID 1 | Tín hiệu, init process và grace shutdown phụ thuộc process/runtime; quan sát thật thay vì chỉ nhìn YAML. |
+| `devices`, `device_cgroup_rules` | Depend on Linux runtime device nodes, cgroups, and permissions; never apply `/dev` paths to Windows containers. |
+| `cap_add`, `cap_drop`, `privileged` | Primarily tied to Linux capabilities/security model; support varies by Engine/OS. Never use privileged as a generic fix. |
+| `user`, `group_add`, `userns_mode` | UID/GID, rootless, file sharing, remapping, and device groups differ across host/VM. |
+| `sysctls` and cgroup parameters | Only certain sysctls are namespaced/allowed; rootless/VM/security policies can block them. |
+| `shm_size`, `ulimits`, `pids_limit` | Enforcement varies by kernel, VM memory, cgroups, and OS/container mode. |
+| `network_mode: host` | Semantics and support differ between native Linux and Docker Desktop/Windows; affects port publishing and isolation. |
+| Source code bind mounts | Case sensitivity, permissions, symlinks/file watching, and performance differ between native Linux, macOS shared filesystems, and WSL2. |
+| Named volumes | Managed by Docker Engine; physical storage location differs between Linux host and Docker Desktop VM. |
+| File-backed `configs`/`secrets` | On local Compose, mount/permission traits differ from Swarm/Kubernetes; host source files still need protection. |
+| `platform: linux/amd64` | Selects image architecture; emulation can be slow and creates no new drivers/hardware. |
+| `deploy.resources` | Some fields work in local Compose, others require a different scheduler/backend. Neither claim "all ignored" nor "all supported." |
+| `init`/signals, PID 1 | Signals, init process, and graceful shutdown depend on process/runtime; observe empirically rather than trusting YAML alone. |
 
-### Bind mount và file watching
+### Bind Mounts and File Watching
 
-Một ứng dụng hot reload trên Linux native có thể thấy event khác với khi source nằm trên filesystem Windows được share vào WSL2 hoặc thư mục macOS qua Docker Desktop. Đừng kết luận container image bị lỗi chỉ vì code watcher không thấy event; kiểm tra **vị trí source, backend file sharing, permissions, case sensitivity và watcher mode**.
+A hot-reload app on native Linux may observe file events differently from when source sits on Windows filesystems shared into WSL2 or macOS directories via Docker Desktop. Do not blame the container image just because a code watcher misses events; inspect **source location, file-sharing backend, permissions, case sensitivity, and watcher mode**.
 
-Đối với CI và release, đóng gói code vào image và dùng named volumes khi phù hợp có thể giảm khác biệt đường dẫn từ laptop. Nhưng nếu cần mount hardware device, **image bất biến vẫn không giải quyết thiếu driver**.
+For CI and releases, packaging code into the image and using named volumes where appropriate reduces laptop path differences. Yet when mounting hardware devices, **an immutable image still cannot fix missing drivers**.
 
-## 12. Bảo mật và kiểm soát phạm vi thiết bị
+## 12. Security and Device Scope Control
 
-Quyền truy cập `/dev/nvidia*`, `/dev/dri`, `/dev/video*`, `/dev/kvm`, `/dev/ttyUSB*` hoặc thiết bị khác không phải chỉ là “cho ứng dụng chạy nhanh hơn”. Một số device có thể truy cập dữ liệu từ cảm biến/camera/microphone, tương tác hạ tầng hoặc điều khiển phần cứng.
+Access to `/dev/nvidia*`, `/dev/dri`, `/dev/video*`, `/dev/kvm`, `/dev/ttyUSB*`, or other devices is not merely "making the app faster." Some devices expose sensor/camera/microphone feeds, interact with infrastructure, or actuate physical hardware.
 
-**Nguyên tắc least privilege:**
+**Least-privilege principles:**
 
-1. Chỉ map **device cụ thể** mà ứng dụng có quyền sử dụng.
-2. Tránh `privileged: true`, `pid: host`, `network_mode: host` và mount Docker socket nếu không được đánh giá/phê duyệt.
-3. Không mount cả thư mục `/dev` chỉ vì không tìm thấy một node.
-4. Dùng `user`/group ACL phù hợp và cân nhắc security profile SELinux/AppArmor/seccomp theo host.
-5. Tách worker xử lý dữ liệu nhạy cảm khỏi toolbox/diagnostics không cần thiết.
-6. Không dùng rootless/VM limitation như lý do tự vô hiệu hóa audit hoặc firewall.
-7. Không cấp secrets production cho GPU diagnostic container chỉ để chạy `nvidia-smi`.
-8. Ghi lại ai có quyền dùng thiết bị, hardware host nào, mục đích nào và khoảng thời gian nào.
-9. Với thiết bị công nghiệp, chỉ thực hiện test **không thay trạng thái thiết bị** khi chưa có quy trình an toàn vật lý.
-10. Kiểm tra host device policy sau khi nâng driver, Docker Engine hoặc đổi runtime.
+1. Map only the **specific device** the application is authorized to use.
+2. Avoid `privileged: true`, `pid: host`, `network_mode: host`, and mounting the Docker socket unless evaluated and approved.
+3. Never mount all of `/dev` just because a single node was missing.
+4. Use appropriate `user`/group ACLs and consider host SELinux/AppArmor/seccomp profiles.
+5. Separate sensitive-data workers from unnecessary toolboxes/diagnostics.
+6. Never use rootless/VM limitations as an excuse to disable auditing or firewalls.
+7. Never pass production secrets to a GPU diagnostic container just to run `nvidia-smi`.
+8. Document who has device access, on which hardware host, for what purpose, and for how long.
+9. With industrial equipment, run only **non-state-mutating tests** without physical safety procedures.
+10. Re-check host device policies after upgrading drivers, Docker Engine, or switching runtimes.
 
-**Đặc biệt với Docker socket:** mount `/var/run/docker.sock:ro` cũng **không tự làm Docker API chỉ đọc**. Socket access có thể cho phép tạo container và truy cập host tài nguyên rộng; GPU/serial probe của lab không cần socket.
+**Especially regarding the Docker socket:** mounting `/var/run/docker.sock:ro` **does not make the Docker API read-only**. Socket access can enable spawning containers and broad host access; the lab's GPU/serial probes need no socket.
 
-### Network không thay device permissions
+### Networking Does Not Replace Device Permissions
 
-Một service có `network_mode: "none"` vẫn có thể có quyền tương tác device đã được map. Ngược lại, một service bị cấm device vẫn có thể gọi API GPU của service khác qua network nếu hệ thống cung cấp endpoint như vậy. **Quyền phần cứng và quyền mạng là hai ranh giới độc lập.**
+A service with `network_mode: "none"` can still interact with a mapped device. Conversely, a service blocked from devices might still call another service's GPU API over the network if such an endpoint exists. **Hardware boundaries and network boundaries are independent.**
 
-## 13. Quan sát runtime đúng lớp để chẩn đoán
+## 13. Observing Runtime at the Right Layer to Diagnose
 
 ```mermaid
 flowchart TD
-    A["Service hardware không chạy hoặc chạy sai"] --> B{"Đúng Docker context/daemon?"}
-    B -->|"Không"| C["Chọn lại context/host phù hợp"]
-    B -->|"Có"| D{"Engine OS/arch và image phù hợp?"}
-    D -->|"Không"| E["Kiểm tra image manifest/platform"]
-    D -->|"Có"| F{"Host/VM nhận GPU/device + driver?"}
-    F -->|"Không"| G["Khắc phục hạ tầng theo runbook; không bật privileged"]
-    F -->|"Có"| H{"Compose model có GPU request/devices?"}
-    H -->|"Không"| I["Kiểm tra -f, --profile, biến path, CLI version"]
-    H -->|"Có"| J{"Runtime cấp node/driver/permission?"}
-    J -->|"Không"| K["Toolkits, cgroup, user/group, rootless/VM"]
-    J -->|"Có"| L["Chạy smoke test vendor/app thật"]
-    L --> M["Ghi PASS/FAIL/SKIP đúng khả năng"]
+    A["Hardware service fails to run or misbehaves"] --> B{"Right Docker context/daemon?"}
+    B -->|"No"| C["Select right context/host"]
+    B -->|"Yes"| D{"Compatible Engine OS/arch and image?"}
+    D -->|"No"| E["Inspect image manifest/platform"]
+    D -->|"Yes"| F{"Host/VM sees GPU/device + driver?"}
+    F -->|"No"| G["Fix infra per runbook; do not enable privileged"]
+    F -->|"Yes"| H{"Does Compose model have GPU request/devices?"}
+    H -->|"No"| I["Check -f, --profile, path vars, CLI version"]
+    H -->|"Yes"| J{"Did runtime grant node/driver/permission?"}
+    J -->|"No"| K["Toolkits, cgroups, user/group, rootless/VM"]
+    J -->|"Yes"| L["Run real vendor/app smoke test"]
+    L --> M["Record PASS/FAIL/SKIP accurately"]
 ```
 
-### Bộ lệnh đọc trạng thái thường hữu ích
+### Useful Status-Reading Commands
 
 ```bash
 docker context show
@@ -856,35 +856,35 @@ docker compose --env-file ./env/local.env \
   logs --tail=80 web cache
 ```
 
-Với service GPU, thay cặp file thành `-f compose.yaml -f overlays/gpu.yaml` và profile `gpu` khi kiểm tra model. Với serial, truyền đúng `SERIAL_DEVICE_PATH` của host và ghép override serial.
+For GPU services, swap the file pair to `-f compose.yaml -f overlays/gpu.yaml` and profile `gpu` when validating the model. For serial, pass the host's exact `SERIAL_DEVICE_PATH` and merge the serial overlay.
 
-Các công cụ vendor bổ sung tùy platform có thể gồm `nvidia-smi`, utility ROCm/Intel, `ls -l /dev/...`, driver status và các chỉ số GPU memory/compute. **Không thay runtime test bằng việc nhìn một icon GPU trong Docker Desktop UI**.
+Platform-specific vendor tools may include `nvidia-smi`, ROCm/Intel utilities, `ls -l /dev/...`, driver status, and GPU memory/compute metrics. **Never substitute looking at a GPU icon in the Docker Desktop UI for a runtime test**.
 
-### config PASS không chứng minh runtime PASS
+### `config` PASS Does Not Prove Runtime PASS
 
-Ví dụ `docker compose config --quiet` cho GPU có thể pass dù daemon hiện tại là **CPU-only**. Ngược lại, một container image chạy bằng CPU vẫn thành công dù chưa có GPU request. Chỉ khi GPU workload/probe thực sự chạy trong container mới có thể báo GPU smoke PASS; phải test tác vụ ứng dụng đúng framework để đánh giá sâu hơn.
+For example, `docker compose config --quiet` for a GPU service can pass even when the active daemon is **CPU-only**. Conversely, a container image running on CPU still succeeds without a GPU request. Only when the GPU workload/probe actually runs inside the container can you report GPU smoke PASS; test real app workloads on the right framework to evaluate deeper behavior.
 
-### HostConfig và mức độ bằng chứng
+### `HostConfig` and Levels of Evidence
 
-| Bằng chứng | Chứng minh điều gì | Chưa chứng minh |
+| Evidence | What it proves | What it does not prove |
 |---|---|---|
-| `docker compose config` có `devices` hoặc GPU request | Compose đã parse và merge cấu hình mong muốn. | Kernel/driver/hardware hoạt động. |
-| `HostConfig.Devices` hoặc `HostConfig.DeviceRequests` của container | Daemon nhận yêu cầu device mapping/request khi tạo container. | Mã ứng dụng sử dụng được và permission/framework đúng. |
-| `ls -l /dev/labserial` trong container | Device node tồn tại và có metadata. | Giao tiếp vật lý/protocol thành công. |
-| `nvidia-smi -L` trong container | Driver utility nhìn thấy GPU được expose. | ML inference/training đạt SLA, VRAM hoặc isolation đầy đủ. |
-| CUDA/ROCm/Intel framework self-test | Framework có thể thực hiện phép toán cụ thể. | Mọi workload dưới tải và mọi card đều hoạt động. |
-| `docker stats` | Tài nguyên CPU/memory/I/O của container tại thời điểm đo. | GPU utilization/VRAM hoặc tính đúng của hardware. |
+| `docker compose config` includes `devices` or GPU request | Compose parsed and merged the desired configuration. | Kernel/driver/hardware work. |
+| Container's `HostConfig.Devices` or `HostConfig.DeviceRequests` | Daemon received the device mapping/request at creation. | App code can use it and permissions/framework match. |
+| `ls -l /dev/labserial` inside container | Device node exists with metadata. | Physical/protocol communication succeeds. |
+| `nvidia-smi -L` inside container | Driver utility sees the exposed GPU. | ML inference/training meets SLA, VRAM, or isolation. |
+| CUDA/ROCm/Intel framework self-test | Framework can execute a specific operation. | Every workload under load and every card succeeds. |
+| `docker stats` | Container CPU/memory/I/O at sampling instant. | Full GPU utilization/VRAM or hardware correctness. |
 
-## 14. CI/CD: test CPU rộng, test hardware có điều kiện và rõ kết quả
+## 14. CI/CD: Broad CPU Tests, Conditional Hardware Tests, and Clear Reporting
 
-Một pipeline có thể chia thành:
+A pipeline can be split into:
 
-- **Baseline job** trên Linux Engine CPU thông thường: parse Compose, start web+Redis, chạy smoke, kiểm tra network/volume, cleanup.
-- **GPU hardware job** trên runner có driver/toolkit và GPU được quản lý: parse GPU override, chạy GPU probe rồi test framework/workload có GPU, lấy exit code thực.
-- **Serial/hardware-in-the-loop job** chỉ trên runner được phép kết nối thiết bị vật lý: mapping đúng device, test không phá, audit.
-- **Platform matrix** cho `linux/amd64`, `linux/arm64` và môi trường Desktop/Windows thích hợp: kiểm tra image/paths/permissions ở từng mục tiêu, **không giả vờ một CI runner đại diện tất cả**.
+- **Baseline job** on standard CPU Linux Engine: parse Compose, start web+Redis, run smoke, verify network/volumes, clean up.
+- **GPU hardware job** on a runner with managed drivers/toolkit and GPU: parse GPU override, run GPU probe then GPU framework/workload tests, capture real exit code.
+- **Serial/hardware-in-the-loop job** strictly on runners permitted to attach physical devices: map exact device, run non-destructive tests, audit.
+- **Platform matrix** for `linux/amd64`, `linux/arm64`, and appropriate Desktop/Windows environments: verify images/paths/permissions on each target, **never pretending one CI runner represents all**.
 
-### Mẫu báo cáo gate
+### Example Gate Report
 
 ```text
 linux_amd64_cpu_smoke=PASS
@@ -894,9 +894,9 @@ serial_linux_probe=SKIPPED_NO_DEVICE
 release_policy=GPU_NOT_REQUIRED_FOR_THIS_VARIANT
 ```
 
-Đây là **bản ghi minh họa**, không phải kết quả đã chạy. Nếu artifact bắt buộc dùng GPU, `GPU_NOT_REQUIRED...` phải đổi thành policy đúng và GPU test không được skip. **SKIP không phải PASS**.
+This is an **illustrative record**, not an executed result. If an artifact requires a GPU, `GPU_NOT_REQUIRED...` must switch to the proper policy and GPU tests must not be skipped. **SKIP is not PASS**.
 
-### Ví dụ script CI baseline có cleanup
+### Example Baseline CI Script with Cleanup
 
 ```bash
 #!/usr/bin/env bash
@@ -928,155 +928,155 @@ compose --profile test run --rm smoke
 echo "CPU_BASELINE_PASS"
 ```
 
-Cần chuẩn hóa `CI_JOB_ID` thành chuỗi hợp lệ cho Compose project name, không ghép nguyên dữ liệu không tin cậy vào tên project. Script là **khung minh họa**: CI provider cần quy trình teardown nếu runner bị kill; log phải được lọc thông tin nhạy cảm.
+Normalize `CI_JOB_ID` into a valid Compose project name string; never concatenate untrusted input directly into project names. This script is an **illustrative skeleton**: CI providers need teardown mechanisms if runners are killed, and logs must be scrubbed of sensitive information.
 
-**Cổng web `8093` trong base có thể xung đột khi nhiều job chạy cùng Engine**, dù project names khác nhau. Với pipeline thực tế, nên có **override CI bỏ host port ngay từ thiết kế base** hoặc cấp một port duy nhất cho mỗi job, hoặc chạy tests hoàn toàn trong Docker network. Trong lab, port baseline cố định nhằm thuận tiện cho developer; **không dùng đồng thời nhiều project với cùng host port**.
+**Host port `8093` in the base file can collide when multiple jobs share an Engine**, even with distinct project names. In real pipelines, have a **CI override removing host ports from the base design**, assign a unique port per job, or run tests entirely inside the Docker network. In the lab, the fixed baseline port is for developer convenience; **do not run multiple projects concurrently on the same host port**.
 
-### Đường GPU riêng không chạy trên CPU-only runner
+### Dedicated GPU Path Does Not Run on CPU-Only Runners
 
-Một GPU job phải được scheduler CI gắn vào **runner có hardware** và được cấp quyền. Có thể dùng cùng cấu hình `-f compose.yaml -f overlays/gpu.yaml --profile gpu run --rm gpu_probe`, nhưng cần chạy **GPU framework integration test thật** nếu sản phẩm phụ thuộc GPU. Nếu host không có GPU, báo **BLOCKED/FAILED** theo policy thay vì “thử thêm privileged”.
+A GPU job must be routed by the CI scheduler to an **authorized runner with hardware**. You can use the same `-f compose.yaml -f overlays/gpu.yaml --profile gpu run --rm gpu_probe` pattern, yet run a **real GPU framework integration test** if the product depends on GPUs. If a host lacks a GPU, report **BLOCKED/FAILED** per policy rather than "trying to add privileged."
 
-Không đưa registry token, model private weights hoặc dataset nhạy cảm vào container GPU diagnostic chỉ để kiểm tra device. Secrets của workload phải được cấp theo scope riêng và không xuất hiện trong output `docker compose config` công khai.
+Never pass registry tokens, private model weights, or sensitive datasets into a GPU diagnostic container just to check a device. Workload secrets must be scoped separately and never appear in public `docker compose config` output.
 
-## 15. Các vấn đề khi đổi hệ điều hành hoặc kiến trúc
+## 15. Issues When Switching Operating Systems or Architectures
 
-### 15.1. Từ Linux x86-64 sang Apple Silicon
+### 15.1. From Linux x86-64 to Apple Silicon
 
-Những điểm phải kiểm tra:
+Points to verify:
 
-1. Image có `linux/arm64` không? Nếu không, emulation có đủ tương thích/hiệu năng không?
-2. Python native extensions, `pip` wheels, binary CLI bên trong image có hỗ trợ arm64 không?
-3. Bind mount source đi qua Docker Desktop file sharing như thế nào? Có symlink/case/watch issues?
-4. GPU workload có phải CUDA/NVIDIA-specific không? Apple GPU/Metal không đồng nghĩa CUDA GPU trong Linux VM.
-5. Host USB/serial có passthrough đến Docker Engine VM không? Không tự assume.
-6. Tài nguyên VM (RAM/CPU/disk) có đủ cho container và image conversion không?
+1. Does the image have `linux/arm64`? If not, is emulation compatible and fast enough?
+2. Do Python native extensions, `pip` wheels, and CLI binaries inside the image support arm64?
+3. How do source bind mounts traverse Docker Desktop file sharing? Any symlink/case/watch issues?
+4. Is the GPU workload CUDA/NVIDIA-specific? Apple GPU/Metal does not equal a CUDA GPU inside a Linux VM.
+5. Does host USB/serial pass through to the Docker Engine VM? Do not assume so.
+6. Are VM resources (RAM/CPU/disk) sufficient for containers and image conversion?
 
-**Không dùng `platform: linux/amd64` để giải quyết thiếu NVIDIA runtime trên Mac**. Nó chỉ ảnh hưởng kiến trúc image/container, không biến Mac GPU thành card NVIDIA.
+**Never use `platform: linux/amd64` to work around a missing NVIDIA runtime on Mac.** It affects only image/container CPU architecture, not turning a Mac GPU into an NVIDIA card.
 
-### 15.2. Từ Windows Desktop sang CI Linux
+### 15.2. From Windows Desktop to Linux CI
 
-Các khác biệt phổ biến:
+Common differences:
 
-- Windows paths/drive letters, WSL2 file share và Linux host paths.
-- Permissions/UID/GID của bind mount và secret file.
-- Line endings CRLF/LF trong script `#!/bin/sh` hoặc `#!/usr/bin/env bash`.
-- Case sensitivity của file names.
-- Linux `/dev` nodes chỉ có khi backend Linux thấy device.
-- Phiên bản Compose CLI và Docker Engine có thể khác, làm `gpus` hoặc `deploy` được hỗ trợ khác.
-- Docker Desktop VM resources khác bare-metal Linux runner.
+- Windows paths/drive letters, WSL2 file sharing, and Linux host paths.
+- Bind mount and secret file permissions/UID/GID.
+- CRLF/LF line endings in `#!/bin/sh` or `#!/usr/bin/env bash` scripts.
+- Case sensitivity of filenames.
+- Linux `/dev` nodes exist only when the Linux backend sees the device.
+- Compose CLI and Docker Engine versions can differ, changing `gpus` or `deploy` support.
+- Docker Desktop VM resources differ from bare-metal Linux runners.
 
-Để giảm lỗi, CI nên build/test image có kiến trúc mục tiêu, tránh phụ thuộc host filesystem cho code runtime, kiểm tra thực tế trên Linux runner và chuẩn hóa biến môi trường.
+To reduce errors, CI should build/test images for the target architecture, avoid runtime dependencies on host filesystems, verify directly on Linux runners, and standardize environment variables.
 
-### 15.3. Remote context và device nằm ở sai máy
+### 15.3. Remote Context and Device on the Wrong Machine
 
-Khi developer chạy `docker context use remote-host`, thiết bị `/dev/ttyUSB0` trên **laptop** không tự trở thành `/dev/ttyUSB0` của **remote host**. Tương tự, một CUDA GPU trên laptop không giúp job chạy trên remote CPU-only Engine.
+When a developer runs `docker context use remote-host`, `/dev/ttyUSB0` on the **laptop** does not automatically become `/dev/ttyUSB0` on the **remote host**. Similarly, a CUDA GPU on a laptop does not help a job running on a remote CPU-only Engine.
 
-Giải pháp là chọn đúng host có device, dùng cơ chế remote device gateway/agent được thiết kế có auth/audit, hoặc chuyển workload về môi trường được hỗ trợ. **Không tự mở device qua Internet dưới dạng TCP không bảo vệ**.
+Solutions are selecting the right host holding the device, using a properly designed remote device gateway/agent with auth/auditing, or moving the workload to a supported environment. **Never expose devices over the Internet as raw unprotected TCP.**
 
-## 16. Bảng lỗi tổng hợp và cách xử lý
+## 16. Summary Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Bước xử lý phù hợp |
+| Symptom | Possible cause | Appropriate action |
 |---|---|---|
-| `docker compose config` pass nhưng GPU probe lỗi | Cấu hình hợp lệ nhưng runtime không có NVIDIA driver/toolkit hoặc GPU. | Kiểm tra context, host driver, toolkit và container test. |
-| `could not select device driver ... [[gpu]]` | Docker Engine không chọn được GPU driver cho request. | Provision toolkit/runtime đúng host; không bật privileged. |
-| `nvidia-smi` host chạy được nhưng container không thấy | GPU chưa được expose vào runtime, driver injection, permissions hoặc image không phù hợp. | Inspect device requests, runtime, image và toolkit. |
-| `no matching manifest` hoặc `exec format error` | Image architecture/OS không khớp hoặc binary sai kiến trúc. | Kiểm tra daemon OS/arch và image manifest; tránh emulation không cần thiết. |
-| `gpus: all` bị báo unknown/unsupported | Compose CLI/backend chưa hỗ trợ trường đó. | Kiểm tra version; dùng kiểu GPU reservation được backend hỗ trợ và đã test. |
-| Có GPU nhưng VRAM không đủ | GPU được expose nhưng không đủ tài nguyên hoặc đang chia sẻ. | Đo VRAM, concurrency, quota/partitioning; tối ưu workload. |
-| `SERIAL_DEVICE_PATH_is_required` | Thiếu biến ở Compose CLI. | Truyền environment đúng path khi chạy `config` và `run`. |
-| `/dev/ttyUSB0` không tồn tại | Host/VM/remote Engine không có node hoặc driver/USB passthrough. | Kiểm tra device trên daemon host và chính sách passthrough. |
-| `permission denied` với serial/GPU device | UNIX groups, cgroup, rootless, userns hoặc LSM policy. | Xác định quyền cụ thể, không chmod/cấp privileged rộng. |
-| `SERIAL_NODE_VISIBLE` nhưng đọc sensor lỗi | Probe mới xác nhận node, protocol/baud/driver/app còn sai. | Test ứng dụng/vendor an toàn trong môi trường được phép. |
-| `/runtime` ghi Linux trên macOS | Container nằm trong Linux VM. | Phân biệt OS của Engine/container và host desktop. |
-| Docker Desktop WSL2 không thấy cổng COM Windows | COM port không tự là Linux device node. | Kiểm tra giải pháp passthrough được backend hỗ trợ. |
-| GPU service chạy trên laptop nhưng CI không | CI runner CPU-only hoặc driver/runtime khác. | Tách GPU job trên hardware runner; ghi SKIP/FAIL đúng. |
-| `platform: linux/amd64` làm ứng dụng chậm | Chạy emulation trên arm64 hoặc phụ thuộc native khác. | Ưu tiên multi-arch image và benchmark trên kiến trúc thật. |
-| `docker stats` không thấy GPU usage | Stats không phải GPU telemetry đầy đủ. | Dùng vendor tools/exporters và workload metric. |
-| Redis data “mất” khi đổi project | Named volume được scope theo project, hoặc volume bị xóa. | Kiểm tra project/volume, backup dữ liệu; không dùng `down --volumes` mù quáng. |
-| Docker socket mount khiến tool có quyền host rộng | Daemon API cho phép thao tác mạnh ngoài phạm vi device. | Loại socket/privileged, dùng công cụ least privilege. |
-| CI song song xung đột port 8093 | Project name không namespace host port. | Chạy test qua network hoặc cấp port host khác. |
+| `docker compose config` passes yet GPU probe fails | Config is valid yet runtime lacks NVIDIA driver/toolkit or GPU. | Check context, host driver, toolkit, and container test. |
+| `could not select device driver ... [[gpu]]` | Docker Engine cannot select a GPU driver for the request. | Provision toolkit/runtime on host; do not enable privileged. |
+| `nvidia-smi` runs on host yet container misses it | GPU not exposed to runtime, driver injection, permissions, or incompatible image. | Inspect device requests, runtime, image, and toolkit. |
+| `no matching manifest` or `exec format error` | Image architecture/OS mismatch or wrong-arch binary. | Check daemon OS/arch and image manifest; avoid unneeded emulation. |
+| `gpus: all` reported unknown/unsupported | Compose CLI/backend does not support that field yet. | Check version; use tested backend-supported GPU reservation syntax. |
+| GPU exists yet VRAM insufficient | GPU exposed yet lacks free memory or is shared. | Measure VRAM, concurrency, quota/partitioning; optimize workload. |
+| `SERIAL_DEVICE_PATH_is_required` | Missing variable on Compose CLI. | Pass environment with valid path to both `config` and `run`. |
+| `/dev/ttyUSB0` does not exist | Host/VM/remote Engine lacks node or driver/USB passthrough. | Check device on daemon host and passthrough policy. |
+| `permission denied` on serial/GPU device | UNIX groups, cgroup, rootless, userns, or LSM policy. | Identify exact permission; avoid broad chmod/privileged. |
+| `SERIAL_NODE_VISIBLE` yet sensor reads fail | Probe confirms only node presence; protocol/baud/driver/app wrong. | Run safe app/vendor test in authorized environment. |
+| `/runtime` reports Linux on macOS | Container sits inside Linux VM. | Distinguish Engine/container OS from desktop host OS. |
+| Docker Desktop WSL2 misses Windows COM port | COM ports are not automatically Linux device nodes. | Check backend-supported passthrough solutions. |
+| GPU service works on laptop yet fails in CI | CPU-only CI runner or different driver/runtime. | Route GPU job to hardware runner; record SKIP/FAIL accurately. |
+| `platform: linux/amd64` makes app slow | Running emulated on arm64 or native dependency mismatch. | Prefer multi-arch images and benchmark on real architecture. |
+| `docker stats` shows no GPU usage | Stats is not full GPU telemetry. | Use vendor tools/exporters and workload metrics. |
+| Redis data "lost" after switching project | Named volume is project-scoped, or volume was deleted. | Check project/volumes, back up data; do not run `down --volumes` blindly. |
+| Docker socket mount grants broad host privileges | Daemon API allows powerful operations beyond device scope. | Remove socket/privileged; use least-privilege tools. |
+| Parallel CI jobs collide on port 8093 | Project names do not namespace host ports. | Test inside network or allocate distinct host ports. |
 
-### Trình tự phân tích sự cố gợi ý
+### Suggested Troubleshooting Sequence
 
-1. **Context:** Docker CLI đang nói với Engine nào, local hay remote?
-2. **Backend:** Engine là Linux/Windows containers, architecture gì, rootless hay VM?
-3. **Hardware:** Device thật có trên daemon host và có driver chưa?
-4. **Image:** Có biến thể OS/architecture và framework phù hợp không?
-5. **Compose model:** Đúng thứ tự `-f`, profile, environment và capability device request chưa?
-6. **Runtime:** Container có được cấp device node/request và quyền đọc/ghi đúng chưa?
-7. **Smoke:** Probe vendor/app có thực sự truy cập hardware thành công không?
-8. **Metrics:** Tài nguyên thực, lỗi driver, peak VRAM, latency có đạt ngưỡng không?
-9. **Security:** Có vô tình thêm privileged, Docker socket, full /dev hoặc secret không cần thiết không?
-10. **Outcome:** Ghi PASS, FAIL, BLOCKED hoặc SKIPPED rõ lý do và điều kiện được hỗ trợ.
+1. **Context:** Which Engine is Docker CLI talking to, local or remote?
+2. **Backend:** Is Engine Linux/Windows containers, which architecture, rootless or VM?
+3. **Hardware:** Does the real device exist on the daemon host with drivers?
+4. **Image:** Is there a compatible OS/architecture and framework variant?
+5. **Compose model:** Correct `-f` order, profile, environment, and device capability request?
+6. **Runtime:** Did the container receive the device node/request and proper read/write permissions?
+7. **Smoke:** Does the vendor/app probe actually access hardware successfully?
+8. **Metrics:** Do real resources, driver errors, peak VRAM, and latency meet thresholds?
+9. **Security:** Were privileged, Docker socket, full `/dev`, or unnecessary secrets accidentally added?
+10. **Outcome:** Record PASS, FAIL, BLOCKED, or SKIPPED with clear reasons and supported conditions.
 
-## 17. Checklist trước khi phát hành một Compose stack có hardware
+## 17. Pre-Release Checklist for a Compose Stack with Hardware
 
-| Hạng mục | Câu hỏi | Điều kiện đạt |
+| Item | Question | Passing condition |
 |---|---|---|
-| Host/Engine | Đúng Docker context và Engine OS/arch? | Có kết quả từ daemon đích, không chỉ laptop. |
-| Device inventory | GPU/serial/render node có thật? | Vendor tool và device path được kiểm tra trên host/VM. |
-| Driver/runtime | Host driver/toolkit và Engine có hỗ trợ device request? | Smoke test container pass trên máy đích. |
-| Image | Multiarch/OS, CUDA/ROCm/Intel version tương thích? | Image/digest đã test cho platform đích. |
-| Compose syntax | `devices`/`gpus`/`deploy.resources.reservations.devices` đúng hỗ trợ? | `config --quiet` pass và runtime nhận request. |
-| Lựa chọn GPU | Count, device_ids, capabilities hợp lệ? | Không đặt count và IDs xung đột; đúng device mục tiêu. |
-| File/path | Linux `/dev` path, bind mount và permissions đúng? | Không dùng path của máy CLI nếu Engine remote. |
-| Quyền | Có cấp privileged/full /dev/Docker socket không? | Mặc định không; chỉ device và quyền cần thiết. |
-| Profiles | Service hardware có tự start trên CPU-only host? | Không; chỉ chọn trên môi trường hỗ trợ. |
-| CPU fallback | Ứng dụng có xử lý khi thiếu GPU không? | Có fallback thực sự hoặc fail-fast đúng policy. |
-| Health/readiness | App có kiểm tra device quan trọng trước khi nhận job? | Hardware gate không bị nhầm với container running. |
-| CI matrix | CPU và hardware job có tách biệt? | SKIP/FAIL được ghi đúng; hardware-required không bị bỏ qua. |
-| Data | Volume/backup có độc lập với việc bật profile GPU? | Không xóa dữ liệu để sửa hardware mapping. |
-| Security/observability | Secrets, audit, metrics GPU, port exposure đã đánh giá? | Có quyền và bằng chứng đo được. |
+| Host/Engine | Correct Docker context and Engine OS/arch? | Verified from target daemon, not just laptop. |
+| Device inventory | Are GPU/serial/render nodes real? | Vendor tools and device paths checked on host/VM. |
+| Driver/runtime | Do host driver/toolkit and Engine support device requests? | Container smoke test passes on target host. |
+| Image | Multi-arch/OS, CUDA/ROCm/Intel version compatible? | Image/digest tested on target platform. |
+| Compose syntax | `devices`/`gpus`/`deploy.resources.reservations.devices` supported? | `config --quiet` passes and runtime receives request. |
+| GPU selection | Valid count, device_ids, capabilities? | No conflicting count and IDs; right target device. |
+| Files/paths | Linux `/dev` path, bind mounts, and permissions correct? | No CLI-machine paths used when Engine is remote. |
+| Privileges | Any privileged / full `/dev` / Docker socket? | Off by default; only needed devices and permissions. |
+| Profiles | Do hardware services auto-start on CPU-only hosts? | No; selected only on supporting environments. |
+| CPU fallback | Does the app handle missing GPU properly? | Real fallback or policy-compliant fail-fast. |
+| Health/readiness | Does the app verify critical devices before accepting jobs? | Hardware gate not confused with container running. |
+| CI matrix | Are CPU and hardware jobs separated? | SKIP/FAIL recorded accurately; hardware-required never bypassed. |
+| Data | Are volumes/backups independent of toggling GPU profiles? | Data never deleted to fix hardware mappings. |
+| Security/observability | Secrets, auditing, GPU metrics, and port exposure reviewed? | Verified privileges and measurable evidence. |
 
-## 18. Bài thực hành và câu hỏi tự kiểm tra
+## 18. Practice Exercises and Self-Check Questions
 
-**Bài 1 — Bốn lớp môi trường.** Phân biệt OS của máy chạy Docker CLI, OS/architecture của Docker Engine, image OS/architecture và device/driver nhìn từ container. Vì sao `uname -a` trong Linux container không chứng minh host desktop là Linux native?
+**Exercise 1 — Four environment layers.** Distinguish the OS running Docker CLI, Docker Engine OS/architecture, image OS/architecture, and device/driver view inside the container. Why does `uname -a` inside a Linux container not prove the desktop host is native Linux?
 
-**Bài 2 — Docker context.** Bạn có GPU trên laptop nhưng `docker context show` trỏ đến remote CPU-only Engine. GPU probe có tự dùng được GPU laptop không? Cần xác nhận ở máy nào?
+**Exercise 2 — Docker context.** You have a GPU on your laptop, yet `docker context show` points to a remote CPU-only Engine. Can the GPU probe automatically use your laptop's GPU? Which machine should you inspect?
 
-**Bài 3 — Kiểm tra CPU baseline.** Dựng web + Redis mà không bật profile GPU/serial, chạy `--profile test run --rm smoke`. Kết quả PASS chứng minh những gì và chưa chứng minh những gì?
+**Exercise 3 — CPU baseline check.** Start web + Redis without enabling GPU/serial profiles, and run `--profile test run --rm smoke`. What does PASS prove and what does it not prove?
 
-**Bài 4 — GPU capability.** Viết GPU reservation YAML có `driver: nvidia`, `count: 1` và `capabilities: [gpu]`. Tại sao không dùng đồng thời `count` với `device_ids`?
+**Exercise 4 — GPU capability.** Write GPU reservation YAML with `driver: nvidia`, `count: 1`, and `capabilities: [gpu]`. Why shouldn't `count` and `device_ids` be used together?
 
-**Bài 5 — gpus và deploy.** So sánh `gpus: all` và `deploy.resources.reservations.devices`. Vì sao cần kiểm tra Compose CLI và runtime thay vì cho rằng mọi YAML hợp lệ đều thực thi?
+**Exercise 5 — `gpus` and `deploy`.** Compare `gpus: all` and `deploy.resources.reservations.devices`. Why check Compose CLI and runtime rather than assuming every valid YAML executes?
 
-**Bài 6 — GPU thiếu runtime.** `nvidia-smi` trên host chạy được nhưng container báo không tìm được GPU driver. Hãy lập thứ tự kiểm tra toolkit, daemon, device request, image và permission; tại sao `privileged` không phải giải pháp mặc định?
+**Exercise 6 — Missing GPU runtime.** `nvidia-smi` runs on the host yet the container reports no GPU driver found. Establish an inspection sequence across toolkit, daemon, device request, image, and permissions; why is `privileged` not a default fix?
 
-**Bài 7 — GPU sharing.** Một service yêu cầu `count: 1`. Có thể kết luận GPU được dành riêng và VRAM không bao giờ tranh chấp không? Cần thêm thông tin gì về driver, MIG/scheduling và workload?
+**Exercise 7 — GPU sharing.** A service requests `count: 1`. Can you conclude the GPU is exclusively reserved and VRAM can never contend? What else must you check regarding drivers, MIG/scheduling, and workloads?
 
-**Bài 8 — Apple Silicon.** Image chỉ có `linux/amd64` chạy chậm trên Apple Silicon. `platform: linux/amd64` giải quyết được vấn đề GPU CUDA không? Vì sao?
+**Exercise 8 — Apple Silicon.** An image with only `linux/amd64` runs slowly on Apple Silicon. Does `platform: linux/amd64` solve CUDA GPU needs? Why?
 
-**Bài 9 — WSL2 device.** Một cảm biến xuất hiện là COM3 trên Windows. Có thể viết ngay `devices: ["COM3:/dev/ttyUSB0"]` cho Linux container không? Cần bước xác minh passthrough nào?
+**Exercise 9 — WSL2 device.** A sensor appears as `COM3` on Windows. Can you directly write `devices: ["COM3:/dev/ttyUSB0"]` for a Linux container? What passthrough verification steps are needed?
 
-**Bài 10 — Serial permissions.** `serial_probe` thấy `/dev/labserial` nhưng ứng dụng không đọc được. Vì sao chỉ có node chưa đủ? Cgroup, UNIX group, rootless và protocol cần được xem xét thế nào?
+**Exercise 10 — Serial permissions.** `serial_probe` sees `/dev/labserial` yet the app cannot read it. Why is having the node alone insufficient? How should cgroups, UNIX groups, rootless, and protocols be examined?
 
-**Bài 11 — Device path ổn định.** `/dev/ttyUSB0` hôm qua trở thành `/dev/ttyUSB1` sau reboot. Hãy đề xuất cách xác định device đúng theo host policy và vì sao không hard-code tên trong nhiều file không được review.
+**Exercise 11 — Stable device paths.** `/dev/ttyUSB0` yesterday became `/dev/ttyUSB1` after a reboot. Propose how to identify the right device per host policy and explain why hard-coding names across unreviewed files fails.
 
-**Bài 12 — AMD/Intel.** Vì sao `driver: nvidia` không phải cách chung cho GPU AMD/Intel? Khi nào cần `/dev/kfd` hoặc `/dev/dri/renderD*` và driver/framework riêng?
+**Exercise 12 — AMD/Intel.** Why isn't `driver: nvidia` universal for AMD/Intel GPUs? When are `/dev/kfd` or `/dev/dri/renderD*` and dedicated drivers/frameworks needed?
 
-**Bài 13 — Rootless.** CPU web chạy tốt trên Docker rootless, nhưng `devices` bị từ chối. Tại sao hai kết quả không mâu thuẫn? Bạn kiểm tra những capability/security layers nào?
+**Exercise 13 — Rootless.** The CPU web service runs fine on rootless Docker, yet `devices` is denied. Why aren't those two results contradictory? Which capability/security layers should you inspect?
 
-**Bài 14 — Platform matrix.** Lập bảng CI cho Linux x86-64, arm64, Windows WSL2 và GPU runner. Bài test nào là bắt buộc, bài nào có thể SKIP? Khi sản phẩm yêu cầu GPU, SKIP có được coi PASS không?
+**Exercise 14 — Platform matrix.** Design a CI matrix across Linux x86-64, arm64, Windows WSL2, and GPU runners. Which tests are mandatory and which may SKIP? When a product requires a GPU, can SKIP count as PASS?
 
-**Bài 15 — Port và device.** Vì sao serial/GPU probe không cần publish host port? `network_mode: none` có tự hạn chế quyền với device đã được map không?
+**Exercise 15 — Ports and devices.** Why do serial/GPU probes not need published host ports? Does `network_mode: none` automatically restrict access to mapped devices?
 
-**Bài 16 — Dữ liệu bền vững.** Tăng `/counter` của Redis trong CPU baseline rồi chạy GPU probe. Dữ liệu có cần bị reset không? Vì sao không dùng `down --volumes` để sửa GPU lỗi?
+**Exercise 16 — Persistent data.** Increment Redis `/counter` in the CPU baseline, then run the GPU probe. Should the data be reset? Why avoid `down --volumes` when fixing GPU errors?
 
-**Bài 17 — Security.** Một operator đề xuất mount `/dev:/dev`, Docker socket và bật `privileged: true` để “hỗ trợ mọi thiết bị”. Hãy đánh giá rủi ro và viết thay thế theo least privilege.
+**Exercise 17 — Security.** An operator suggests mounting `/dev:/dev`, the Docker socket, and enabling `privileged: true` to "support all devices." Evaluate the risks and write a least-privilege alternative.
 
-**Bài 18 — Observability.** So sánh `docker stats`, `HostConfig.DeviceRequests`, `nvidia-smi -L` và benchmark CUDA. Mỗi phép đo chứng minh lớp nào của khả năng GPU?
+**Exercise 18 — Observability.** Compare `docker stats`, `HostConfig.DeviceRequests`, `nvidia-smi -L`, and a CUDA benchmark. Which layer of GPU capability does each verify?
 
-**Bài 19 — Quyền thiết bị vật lý.** Vì sao lab serial chỉ dùng `test -c` và `ls -l` thay vì gửi lệnh đến cảm biến/thiết bị công nghiệp? Cần quy trình nào trước khi thử chức năng thật?
+**Exercise 19 — Physical device safety.** Why does the serial lab use only `test -c` and `ls -l` instead of sending commands to sensors/industrial hardware? What procedure is needed before testing real functions?
 
-**Bài 20 — Khả năng chạy trên Desktop.** Với macOS, Windows Docker Desktop và Linux native, hãy chỉ ra những yếu tố cần kiểm tra riêng về file sharing, driver, VM, permissions và image architecture.
+**Exercise 20 — Running on Desktop.** For macOS, Windows Docker Desktop, and native Linux, list the specific factors to verify around file sharing, drivers, VMs, permissions, and image architecture.
 
-**Bài 21 — Kiến trúc fallback.** Một worker ML có đường CPU và GPU. Làm thế nào để chọn profile/override theo host mà vẫn bảo đảm thuật toán thực sự fallback hoặc fail-fast? Vì sao profile không đủ?
+**Exercise 21 — Fallback architecture.** An ML worker has CPU and GPU paths. How do you choose profiles/overrides by host while ensuring the algorithm truly falls back or fails fast? Why are profiles alone insufficient?
 
-**Bài 22 — Release checklist.** Viết một runbook từ `docker context show`, `docker info`, kiểm tra device, `config --quiet`, GPU/serial smoke, app integration tests, ghi PASS/SKIP/FAIL và cleanup đúng project.
+**Exercise 22 — Release checklist.** Write a runbook spanning `docker context show`, `docker info`, device checks, `config --quiet`, GPU/serial smoke, app integration tests, recording PASS/SKIP/FAIL, and scoped project cleanup.
 
-### Dọn lab có kiểm soát
+### Controlled Lab Cleanup
 
-Từ root `platform-device-lab`, dùng cùng project name và file đầu vào đã chạy baseline:
+From the `platform-device-lab` root, using the same project name and input files used for the baseline:
 
 ```bash
 docker compose --env-file ./env/local.env \
@@ -1084,17 +1084,17 @@ docker compose --env-file ./env/local.env \
   --profile test down
 ```
 
-Các GPU/serial probe chạy qua `run --rm` đã bị xóa sau khi kết thúc. Nếu bạn đã dùng `up` với profile hardware và override, hãy dừng/xóa service đó theo đúng bộ `-f` và project trước khi teardown. `down` mặc định dừng/xóa container/network của project nhưng **giữ named volume `redis_data`**.
+GPU/serial probes run with `run --rm` were already removed upon exit. If you used `up` with hardware profiles and overrides, stop/remove those services using the exact `-f` set and project before teardown. Default `down` stops/removes project containers/networks while **preserving named volume `redis_data`**.
 
-Không dùng `down --volumes` chỉ để “dọn lỗi GPU”. Nếu cần xóa dữ liệu test, xác định đúng project/volume và quyền retention trước khi thao tác. Device node và driver nằm trên host/VM **không bị Docker Compose down cài/gỡ** — chúng thuộc vòng đời hạ tầng riêng.
+Never run `down --volumes` just to "clean up GPU errors." If removing test data, verify the exact project/volume and retention rights before acting. Device nodes and drivers live on the host/VM and **are not installed/uninstalled by `docker compose down`** — they belong to a separate infrastructure lifecycle.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- **Phân biệt máy chạy CLI, Docker Engine/VM, image OS/architecture và device runtime**. Path hoặc GPU trên laptop không tự có trên remote Docker Engine.
-- **`devices` dành cho device node cụ thể; GPU requests qua `deploy.resources.reservations.devices` hoặc `gpus` theo backend hỗ trợ**. Không dùng cú pháp NVIDIA mặc định cho AMD/Intel/Apple GPU.
-- **Compose config hợp lệ chưa chứng minh thiết bị hoạt động**. Phải kiểm tra host driver/toolkit, runtime, quyền và smoke test trong container.
-- **Profile và override cho phép tách hardware tùy chọn khỏi CPU baseline**, nhưng không tự tạo GPU, không cài driver và không thay ứng dụng thành CPU fallback.
-- **Windows WSL2, Docker Desktop macOS, Linux rootless và remote Engine có khả năng khác nhau** về `/dev`, GPU, file sharing, OS/architecture và cgroup. Đánh giá đúng máy đích.
-- **Không dùng privileged, full `/dev` hoặc Docker socket làm lối tắt** để vượt qua lỗi device. Cấp quyền tối thiểu, giữ audit và tránh chạm thiết bị vật lý khi chưa được phép.
-- **Đừng coi SKIPPED_UNSUPPORTED là hardware PASS**. Tách CPU job và GPU/serial job, dùng hardware runner cho tính năng bắt buộc.
-- **Dữ liệu Redis/DB và thiết bị là hai vòng đời độc lập**. Named volume không phải driver và không cần xóa để thay hardware mapping; backup và restore dữ liệu vẫn cần quy trình riêng.
+- **Distinguish CLI machine, Docker Engine/VM, image OS/architecture, and device runtime.** Paths or GPUs on your laptop do not automatically exist on a remote Docker Engine.
+- **`devices` targets specific device nodes; GPU requests use `deploy.resources.reservations.devices` or `gpus` per backend support.** Never apply NVIDIA syntax by default to AMD/Intel/Apple GPUs.
+- **Valid Compose config does not prove hardware works.** Inspect host drivers/toolkits, runtime, permissions, and run an in-container smoke test.
+- **Profiles and overrides separate optional hardware from the CPU baseline**, yet never create GPUs, install drivers, or turn an app into CPU fallback on their own.
+- **Windows WSL2, Docker Desktop macOS, Linux rootless, and remote Engines differ** in `/dev`, GPUs, file sharing, OS/architecture, and cgroups. Evaluate the actual target machine.
+- **Never use privileged, full `/dev`, or the Docker socket as shortcuts** around device errors. Grant least privilege, maintain auditing, and avoid touching physical hardware without permission.
+- **Do not treat `SKIPPED_UNSUPPORTED` as hardware PASS.** Separate CPU jobs from GPU/serial jobs, and require hardware runners for mandatory features.
+- **Redis/DB data and hardware devices have two independent lifecycles.** Named volumes are not drivers and do not need deleting when changing hardware mappings; data backup and restore still require dedicated procedures.

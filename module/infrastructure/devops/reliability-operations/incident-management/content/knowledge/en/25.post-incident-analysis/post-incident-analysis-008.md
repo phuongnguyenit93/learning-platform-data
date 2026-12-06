@@ -1,111 +1,111 @@
-# Sử dụng 5 Whys hoặc sơ đồ nguyên nhân với nhận thức về giới hạn
+# Using 5 Whys or Causal Diagrams with Awareness of Limitations
 
-## Mục tiêu học tập
+## Learning Outcomes
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích mục đích của 5 Whys và sơ đồ nguyên nhân trong phân tích sau sự cố; nhận biết chúng là công cụ tổ chức suy luận, không phải bằng chứng tự thân về nguyên nhân gốc.
-2. Xây dựng problem statement chính xác, có phạm vi, thời gian, tác động và bằng chứng quan sát được trước khi đặt câu hỏi “Tại sao?”.
-3. Thực hiện 5 Whys theo hướng hệ thống, dựa trên evidence, tránh quy lỗi cho cá nhân hoặc dừng ở triệu chứng gần nhất.
-4. Nhận biết giới hạn của chuỗi nguyên nhân tuyến tính: nhiều nhánh, nguyên nhân tương tác, feedback loop, điều kiện tiềm ẩn và các yếu tố làm tăng xác suất/tác động.
-5. Chọn sơ đồ phù hợp với câu hỏi phân tích: causal graph, fishbone, fault tree, event timeline, barrier analysis hoặc sequence diagram.
-6. Phân biệt trình tự thời gian, tương quan và quan hệ nhân quả; kiểm tra từng mũi tên trong sơ đồ bằng bằng chứng.
-7. Dùng nhiều nguồn để kiểm chứng giả thuyết: telemetry, logs, traces, change records, runbooks, customer reports, interviews và dữ liệu nghiệp vụ.
-8. Ghi rõ facts, hypotheses, assumptions, unknowns, confidence và giới hạn quan sát; cập nhật kết luận khi có evidence mới.
-9. Kết hợp 5 Whys với sơ đồ nguyên nhân để phân tích vấn đề phức tạp mà không ép buộc một “root cause” duy nhất.
-10. Chuyển các causal factors đã kiểm chứng thành remediation có owner, deadline, acceptance criteria và cách xác minh hiệu quả.
-11. Tổ chức buổi phân tích không đổ lỗi, bảo đảm người tham gia có thể mô tả bối cảnh, áp lực và thông tin họ có tại thời điểm quyết định.
-12. Viết kết luận postmortem trung thực, phân biệt nguyên nhân đã xác nhận với điều chưa thể kết luận và tránh tạo cảm giác chắc chắn giả.
+1. Explain the purpose of 5 Whys and causal diagrams in post-incident analysis, recognizing them as tools for structuring reasoning rather than proof of root cause on their own.
+2. Craft accurate problem statements with scope, timeframe, impact, and observable evidence before asking "Why?".
+3. Conduct 5 Whys systematically based on evidence, avoiding personal blame or stopping at the nearest symptom.
+4. Recognize the limits of linear causal chains: multiple branches, interacting causes, feedback loops, latent conditions, and factors increasing likelihood/impact.
+5. Select diagrams fitting the analytical question: causal graph, fishbone, fault tree, event timeline, barrier analysis, or sequence diagram.
+6. Distinguish chronology, correlation, and causation; verify every arrow in a diagram with evidence.
+7. Triangulate hypotheses across multiple sources: telemetry, logs, traces, change records, runbooks, customer reports, interviews, and business data.
+8. Clearly record facts, hypotheses, assumptions, unknowns, confidence, and observation limits; update conclusions when new evidence arrives.
+9. Combine 5 Whys with causal diagrams to analyze complex issues without forcing a single "root cause."
+10. Convert verified causal factors into remediations with owners, deadlines, acceptance criteria, and effectiveness verification.
+11. Facilitate blameless analysis sessions ensuring participants can describe context, pressures, and information available at decision time.
+12. Write honest postmortem conclusions separating confirmed causes from undetermined items and avoiding false certainty.
 
-Bài thuộc chương **Phân tích sau sự cố** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **sử dụng 5 Whys hoặc sơ đồ nguyên nhân với nhận thức về giới hạn** để hiểu các điều kiện và cơ chế góp phần tạo ra incident, từ đó cải thiện hệ thống.
+This lesson belongs to the **Post-Incident Analysis** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, and Incident Command organization to investigation, mitigation, and recovery verification, while developing emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **using 5 Whys or causal diagrams with awareness of limitations** to understand conditions and mechanisms contributing to incidents, thereby improving the system.
 
-> **Nguyên tắc:** Một sơ đồ đẹp hoặc chuỗi năm câu hỏi không tự chứng minh quan hệ nhân quả. Mỗi kết luận cần bằng chứng, phạm vi và mức độ chắc chắn. Khi có nhiều yếu tố tương tác, hãy thể hiện nhiều nhánh; khi chưa biết, ghi rõ chưa biết. Mục tiêu là học và cải thiện điều kiện vận hành, không tìm một người để quy trách nhiệm.
+> **Principle:** A neat diagram or a chain of five questions does not by itself prove causation. Every conclusion requires evidence, scope, and a confidence level. When multiple factors interact, branch out; when unknown, state it is unknown. The goal is learning and improving operational conditions, not finding someone to blame.
 
-Incident ID, dịch vụ, mốc giờ, metric, tên vai trò và ví dụ trong bài là **giả định phục vụ đào tạo**. Không xem đây là dữ kiện của một incident thật hoặc ngưỡng vận hành mặc định. Phân tích thực tế phải tuân theo chính sách lưu evidence, quyền truy cập, bảo mật, quyền riêng tư và quy trình postmortem của tổ chức.
+Incident IDs, services, timestamps, metrics, role names, and examples in this lesson are **hypothetical for training purposes**. Never treat them as facts from a real incident or default operational thresholds. Real analyses must follow organizational policies on evidence retention, access permissions, security, privacy, and postmortem processes.
 
 ---
 
-## 1. Phân tích nguyên nhân sau sự cố nhằm trả lời điều gì?
+## 1. What Does Post-Incident Causal Analysis Answer?
 
-Một incident có thể đã được giảm thiểu và dịch vụ đã phục hồi, nhưng tổ chức vẫn cần hiểu vì sao hệ thống rơi vào trạng thái đó, vì sao tác động xảy ra, vì sao phát hiện/response mất thời gian và những điều kiện nào cần thay đổi.
+An incident may have been mitigated and service restored, yet the organization still needs to understand why the system entered that state, why impact occurred, why detection/response took the time it did, and which conditions need changing.
 
-Phân tích sau sự cố giúp trả lời:
-- Sự kiện nào đã xảy ra và trong phạm vi nào?
-- Người dùng hoặc nghiệp vụ bị ảnh hưởng ra sao?
-- Những điều kiện nào tạo ra hoặc làm tăng khả năng xảy ra sự cố?
-- Vì sao các kiểm soát không ngăn chặn, phát hiện hoặc giới hạn tác động?
-- Vì sao response/mitigation có hiệu quả hoặc không hiệu quả?
-- Điều gì đã giúp nhóm phát hiện và phục hồi?
-- Bằng chứng nào hỗ trợ từng kết luận?
-- Điều gì vẫn chưa biết?
-- Cần thay đổi hệ thống, quy trình hoặc khả năng vận hành nào?
+Post-incident analysis helps answer:
+- Which events occurred and in what scope?
+- How were users or business operations affected?
+- Which conditions created or raised the likelihood of the incident?
+- Why didn't controls prevent, detect, or contain the impact?
+- Why were responses/mitigations effective or ineffective?
+- What helped the team detect and recover?
+- What evidence supports each conclusion?
+- What remains unknown?
+- Which system, process, or operational changes are needed?
 
-### 1.1. Không phải mọi incident đều có một nguyên nhân duy nhất
+### 1.1. Not Every Incident Has a Single Cause
 
-Một lỗi production thường là kết quả của nhiều điều kiện cùng xuất hiện:
-- Một thay đổi làm tăng latency.
-- Retry policy khuếch đại tải.
-- Connection pool có giới hạn không phù hợp.
-- Alert không phát hiện đúng user journey.
-- Runbook thiếu hướng dẫn khi dependency suy giảm.
-- Quyền sở hữu giữa các team không rõ.
-- Traffic pattern tại thời điểm đó khác với kiểm thử.
+A production failure usually results from multiple concurrent conditions:
+- A change increased latency.
+- Retry policies amplified load.
+- Connection pools had inadequate limits.
+- Alerts missed the actual user journey.
+- Runbooks lacked guidance for dependency degradation.
+- Cross-team ownership was unclear.
+- Traffic patterns then differed from tests.
 
-Nếu chỉ chọn một yếu tố, báo cáo có thể bỏ sót cơ chế khiến incident trở nên nghiêm trọng.
+Picking only one factor risks omitting the mechanisms that made the incident severe.
 
-### 1.2. Phân tích không phải bài tập tìm lỗi cá nhân
+### 1.2. Analysis Is Not a Blame-Finding Exercise
 
-Câu hỏi hữu ích:
-- Hệ thống và quy trình đã tạo ra những lựa chọn nào?
-- Người trực có thông tin gì ở thời điểm đó?
-- Tooling đã hiển thị điều gì?
-- Runbook có hướng dẫn gì?
-- Vì sao kiểm soát không phát hiện sớm hơn?
-- Điều kiện nào khiến một quyết định hợp lý lúc đó dẫn tới kết quả xấu?
+Useful questions:
+- What options did systems and processes present?
+- What information did on-call have at the time?
+- What did tooling display?
+- What did the runbook instruct?
+- Why didn't controls detect it earlier?
+- What conditions led a locally reasonable decision to produce a bad outcome?
 
-Câu hỏi ít hữu ích:
-- Ai làm sai?
-- Ai quên kiểm tra?
-- Vì sao người đó không biết?
-- Ai phải chịu trách nhiệm?
+Less useful questions:
+- Who made the mistake?
+- Who forgot to check?
+- Why didn't they know?
+- Who is at fault?
 
-Trách nhiệm vận hành vẫn cần rõ ràng; phân tích không đổ lỗi không có nghĩa bỏ qua ownership hoặc tiêu chuẩn công việc. Nó giúp tìm cách làm cho hệ thống an toàn hơn ngay cả khi con người mắc lỗi hoặc gặp tình huống bất ngờ.
+Operational accountability remains essential; blameless analysis does not ignore ownership or work standards. It finds ways to make systems safer even when humans err or face unexpected conditions.
 
-### 1.3. Kết luận phải gắn với hành động cải tiến
+### 1.3. Conclusions Must Connect to Improvement Actions
 
-Một phân tích chỉ có giá trị khi giúp tổ chức thay đổi:
-- Thiết kế và guardrails.
-- Monitoring và alerting.
-- Capacity và resilience.
-- Runbook và quyền quyết định.
-- Handoff và incident coordination.
-- Data validation và recovery.
-- Training, exercise và operational readiness.
+An analysis only creates value when it helps the organization change:
+- Design and guardrails.
+- Monitoring and alerting.
+- Capacity and resilience.
+- Runbooks and decision rights.
+- Handoffs and incident coordination.
+- Data validation and recovery.
+- Training, exercises, and operational readiness.
 
-Không nên kết thúc bằng một câu “nguyên nhân là con người không cẩn thận” hoặc “cần chú ý hơn”.
+Avoid concluding with "the cause was human carelessness" or "need to pay closer attention."
 
-## 2. Các khái niệm cần phân biệt trước khi dùng công cụ
+## 2. Concepts to Distinguish Before Using Tools
 
-### 2.1. Symptom, trigger, mechanism và causal factor
+### 2.1. Symptom, Trigger, Mechanism, and Causal Factor
 
-| Khái niệm | Ý nghĩa | Ví dụ giả định |
-| --- | --- | --- |
-| **Symptom** | Dấu hiệu quan sát được | Checkout request timeout. |
-| **Trigger** | Sự kiện gần thời điểm incident bắt đầu | Một dependency bắt đầu phản hồi chậm. |
-| **Mechanism** | Cơ chế kỹ thuật nối điều kiện với symptom | Connection pool bị giữ lâu và cạn slot. |
-| **Contributing factor** | Điều kiện làm incident dễ xảy ra, lan rộng hoặc kéo dài | Retry không có backoff phù hợp. |
-| **Latent condition** | Điều kiện tiềm ẩn tồn tại trước incident | Capacity model không phản ánh traffic burst. |
-| **Control gap** | Kiểm soát thiếu hoặc không hiệu quả | Không có alert theo end-to-end checkout success. |
-| **Impact amplifier** | Yếu tố làm tăng mức độ tác động | Nhiều tenant dùng chung pool. |
-| **Recovery factor** | Điều kiện giúp giảm tác động/phục hồi | Có thể chuyển traffic có kiểm soát. |
+| Concept | Meaning | Hypothetical Example |
+|---|---|---|
+| **Symptom** | Observable manifestation | Checkout requests time out. |
+| **Trigger** | Event close to incident onset | A dependency began responding slowly. |
+| **Mechanism** | Technical mechanism linking conditions to symptom | Connection pool held too long and exhausted slots. |
+| **Contributing factor** | Condition making incident likelier, wider, or longer | Retries lacked proper backoff. |
+| **Latent condition** | Underlying condition existing prior to incident | Capacity model did not account for traffic bursts. |
+| **Control gap** | Missing or ineffective control | No alert on end-to-end checkout success. |
+| **Impact amplifier** | Factor increasing impact magnitude | Multiple tenants shared one pool. |
+| **Recovery factor** | Condition aiding mitigation/recovery | Ability to shift traffic under control. |
 
-Không phải mọi contributing factor đều là root cause. Một incident có thể có nhiều causal factors và nhiều control gaps.
+Not every contributing factor is a root cause. An incident can have multiple causal factors and multiple control gaps.
 
-### 2.2. Root cause không phải lúc nào cũng là một điểm cuối
+### 2.2. Root Cause Is Not Always a Single Endpoint
 
-Thuật ngữ “root cause” dễ khiến người phân tích tin rằng phải tìm được một nguyên nhân sâu nhất và duy nhất. Trong hệ thống phức tạp, kết quả thường là một tập hợp các điều kiện có quan hệ với nhau.
+The term "root cause" can mislead analysts into believing they must find one deepest, singular cause. In complex systems, outcomes typically emerge from a network of interacting conditions.
 
-Có thể dùng các thuật ngữ chính xác hơn:
+More accurate terms include:
 - Causal factors.
 - Contributing conditions.
 - Triggering event.
@@ -113,339 +113,339 @@ Có thể dùng các thuật ngữ chính xác hơn:
 - Systemic conditions.
 - Unresolved hypotheses.
 
-Nếu tổ chức vẫn yêu cầu trường “root cause”, hãy ghi rõ đó là cơ chế chính đã được xác nhận trong phạm vi phân tích, không tuyên bố rằng mọi yếu tố khác không quan trọng.
+If your organization still requires a "root cause" field, clearly note it as the primary confirmed mechanism within the analysis scope, without claiming other factors were unimportant.
 
-### 2.3. Necessary cause và sufficient cause
+### 2.3. Necessary Cause vs. Sufficient Cause
 
-- **Necessary cause:** điều kiện cần có để một kết quả cụ thể xảy ra trong mô hình đang xét.
-- **Sufficient cause:** một tập hợp điều kiện đủ để tạo ra kết quả trong mô hình.
-- **Contributing cause:** yếu tố góp phần, nhưng một mình nó không đủ giải thích kết quả.
+- **Necessary cause:** condition required for a given outcome in the modeled system.
+- **Sufficient cause:** set of conditions enough to produce the outcome in the model.
+- **Contributing cause:** factor that contributes, yet alone does not explain the outcome.
 
-Trong thực tế vận hành, chứng minh necessary/sufficient cause có thể khó. Không gán nhãn mạnh nếu evidence chỉ cho thấy correlation hoặc contribution.
+In real operations, proving necessary/sufficient causes can be hard. Do not use strong causal labels when evidence shows only correlation or contribution.
 
-### 2.4. Fact, inference, hypothesis và assumption
+### 2.4. Fact, Inference, Hypothesis, and Assumption
 
-| Loại | Cách hiểu | Ví dụ |
-| --- | --- | --- |
-| **Fact** | Quan sát có nguồn và có thể kiểm tra | Dashboard/log ghi nhận p95 latency tăng trong khoảng thời gian xác định. |
-| **Inference** | Diễn giải dựa trên facts | Latency tăng có thể làm request giữ connection lâu hơn. |
-| **Hypothesis** | Giải thích cần kiểm tra thêm | Retry storm có thể đã làm pool cạn nhanh hơn. |
-| **Assumption** | Điều tạm giả định để tiếp tục phân tích | Mọi instance dùng cùng retry configuration. |
-| **Unknown** | Chưa có đủ evidence | Chưa xác định chính xác số transaction bị ảnh hưởng. |
+| Type | Understanding | Example |
+|---|---|---|
+| **Fact** | Sourced, verifiable observation | Dashboards/logs recorded p95 latency rising in a defined window. |
+| **Inference** | Interpretation grounded in facts | Rising latency likely caused requests to hold connections longer. |
+| **Hypothesis** | Explanation needing further checks | Retry storm may have drained the pool faster. |
+| **Assumption** | Provisional premise to continue analysis | All instances used the same retry configuration. |
+| **Unknown** | Insufficient evidence | Exact count of affected transactions undetermined. |
 
-Gắn loại cho các claim quan trọng để tránh hypothesis dần biến thành “fact” khi được lặp lại nhiều lần.
+Tag key claims by type so hypotheses do not quietly turn into "facts" through repetition.
 
-## 3. 5 Whys là gì và dùng khi nào?
+## 3. What Is 5 Whys and When to Use It?
 
-5 Whys là kỹ thuật đặt câu hỏi “Tại sao điều này xảy ra?” nhiều lần để đi từ symptom tới các điều kiện và cơ chế góp phần. Mỗi câu trả lời trở thành điểm bắt đầu cho câu hỏi tiếp theo.
+5 Whys is a technique of asking "Why did this happen?" iteratively to move from symptoms to contributing conditions and mechanisms. Each answer becomes the prompt for the next question.
 
-Nó hữu ích khi:
-- Phạm vi vấn đề tương đối rõ.
-- Có một chuỗi cơ chế cần khám phá.
-- Người phân tích có thể truy bằng chứng cho từng câu trả lời.
-- Mục tiêu là tìm điều kiện hệ thống có thể cải thiện.
-- Cần tạo một cấu trúc dễ thảo luận trong buổi postmortem.
+It works well when:
+- Problem scope is relatively clear.
+- There is a mechanism chain to explore.
+- Analysts can trace evidence for each answer.
+- The goal is uncovering improvable system conditions.
+- A simple discussion structure is needed during the postmortem.
 
-### 3.1. Con số năm không phải quy tắc cứng
+### 3.1. Five Is Not a Rigid Rule
 
-Có thể cần ba câu hỏi hoặc tám câu hỏi. Dừng khi:
-- Đã xác định được một điều kiện hệ thống có thể hành động và có bằng chứng.
-- Câu hỏi tiếp theo chỉ tạo suy đoán.
-- Nhánh phân tích cần tách ra.
-- Cần một phương pháp khác để kiểm chứng.
-- Phạm vi đã vượt khỏi incident và cần một investigation riêng.
+You might need three questions or eight. Stop when:
+- You've identified an actionable, evidence-backed system condition.
+- Further questions would produce pure speculation.
+- An analytical branch needs to split.
+- A different method is needed for verification.
+- Scope leaves the incident and requires a separate investigation.
 
-Không tiếp tục hỏi đủ năm lần chỉ để điền mẫu.
+Do not force exactly five questions just to fill out a template.
 
-### 3.2. 5 Whys không phải kỹ thuật chứng minh root cause
+### 3.2. 5 Whys Does Not Prove Root Cause
 
-Chuỗi câu hỏi có thể tạo ra một câu chuyện hợp lý nhưng sai. Mỗi câu trả lời cần được kiểm chứng bằng evidence. Nếu không, 5 Whys chỉ là cách sắp xếp ý kiến.
+A question chain can construct a plausible yet false story. Each answer must be verified with evidence. Otherwise, 5 Whys merely organizes opinions.
 
-### 3.3. Khi nào 5 Whys không đủ?
+### 3.3. When Is 5 Whys Insufficient?
 
-Không nên chỉ dùng một chuỗi tuyến tính khi:
-- Có nhiều thành phần hoặc dependency tương tác.
-- Nhiều điều kiện độc lập cùng góp phần.
-- Có feedback loop như retry làm tăng tải, tải tăng lại làm timeout.
-- Incident có nhiều phase và nhiều failure mode.
-- Có nhiều nhóm/tenant/region bị ảnh hưởng khác nhau.
-- Cần phân tích barrier/control failures.
-- Evidence chưa đủ để xác định một causal path.
+Do not rely solely on a single linear chain when:
+- Multiple components or dependencies interact.
+- Multiple independent conditions contribute together.
+- Feedback loops exist (e.g., retries raise load, load causes timeouts).
+- The incident spans multiple phases and failure modes.
+- Teams, tenants, or regions experience differing impacts.
+- Barrier/control failures must be analyzed.
+- Evidence is insufficient to isolate one causal path.
 
-Trong các trường hợp đó, kết hợp 5 Whys với causal graph, fault tree, timeline hoặc barrier analysis.
+In these cases, pair 5 Whys with causal graphs, fault trees, timelines, or barrier analysis.
 
-## 4. Chuẩn bị problem statement trước khi hỏi “Tại sao?”
+## 4. Writing a Problem Statement Before Asking "Why?"
 
-Một problem statement mơ hồ sẽ dẫn tới câu trả lời mơ hồ. Hãy mô tả hiện tượng và impact bằng ngôn ngữ quan sát được.
+A vague problem statement leads to vague answers. Describe the phenomenon and impact in observable terms.
 
-### 4.1. Thành phần của problem statement
+### 4.1. Components of a Problem Statement
 
-- **What:** hành vi hoặc symptom nào xảy ra?
-- **Where:** service/component/region/tenant nào?
-- **When:** khoảng thời gian nào?
-- **Who/what was affected:** user journey, request, transaction hoặc partner nào?
-- **Magnitude:** mức độ/khối lượng đã xác minh.
-- **Evidence:** nguồn quan sát.
-- **Boundary:** điều gì chưa nằm trong scope hoặc chưa rõ?
+- **What:** which behavior or symptom occurred?
+- **Where:** which service, component, region, or tenant?
+- **When:** which time window?
+- **Who/what was affected:** which user journey, request, transaction, or partner?
+- **Magnitude:** verified severity/volume.
+- **Evidence:** observation sources.
+- **Boundary:** what is out of scope or still unclear?
 
-### 4.2. Ví dụ problem statement yếu
+### 4.2. Weak Problem Statement Example
 
-“Checkout bị lỗi vì database quá tải.”
+"Checkout failed because the database was overloaded."
 
-Câu này đã trộn symptom, giả thuyết nguyên nhân và kết luận. Nó không cho biết scope, thời gian hoặc evidence.
+This mixes symptom, causal hypothesis, and conclusion. It omits scope, timeframe, and evidence.
 
-### 4.3. Ví dụ problem statement tốt hơn
+### 4.3. Better Problem Statement Example
 
-“Trong khoảng 09:10–09:42 UTC, một phần Checkout Mobile tại APAC có tỷ lệ timeout tăng rõ rệt. Gateway logs và synthetic tests ghi nhận request thất bại ở bước xác nhận; một số transaction có trạng thái cuối chưa xác định. Web Checkout không nằm trong cùng phạm vi lỗi theo các kiểm tra hiện có.”
+"Between 09:10 and 09:42 UTC, a subset of Mobile Checkout in APAC experienced sharply elevated timeout rates. Gateway logs and synthetic tests show failures at the confirmation step; some transactions have undetermined final states. Web Checkout did not fall within the same failure scope per current checks."
 
-Đây là mô tả quan sát được. Nguyên nhân vẫn là câu hỏi cần phân tích.
+This describes what was observed. Causes remain questions to analyze.
 
-### 4.4. Không nhồi kết luận vào problem statement
+### 4.4. Do Not Stuff Conclusions Into the Problem Statement
 
-Tránh:
-- “Deployment sai gây outage.”
-- “Kỹ sư cấu hình nhầm.”
-- “Vendor làm hỏng hệ thống.”
-- “Database là root cause.”
+Avoid:
+- "Bad deployment caused an outage."
+- "Engineer misconfigured settings."
+- "Vendor broke the system."
+- "Database was the root cause."
 
-Dùng sự kiện quan sát được, sau đó kiểm tra causal relationship.
+State observable events, then test causal relationships.
 
-## 5. Quy trình thực hiện 5 Whys dựa trên evidence
+## 5. Evidence-Based 5 Whys Workflow
 
-### 5.1. Bước 1: Chốt phạm vi và câu hỏi phân tích
+### 5.1. Step 1: Lock Scope and Analytical Questions
 
-Một incident có thể cần nhiều chuỗi 5 Whys:
-- Vì sao user journey timeout?
-- Vì sao detection chậm?
-- Vì sao mitigation đầu tiên không hiệu quả?
-- Vì sao transaction state không được xác định nhanh?
-- Vì sao customer communication sai scope?
+One incident may need multiple 5 Whys chains:
+- Why did the user journey time out?
+- Why was detection delayed?
+- Why did the first mitigation fail?
+- Why weren't transaction states resolved quickly?
+- Why did customer communications misstate scope?
 
-Không ép tất cả câu hỏi vào một chuỗi. Mỗi chuỗi nên có một outcome rõ.
+Do not cram every question into one chain. Each chain should target a clear outcome.
 
-### 5.2. Bước 2: Thu thập evidence trước khi đặt câu hỏi
+### 5.2. Step 2: Gather Evidence Before Asking Questions
 
-Nguồn có thể gồm:
-- Metrics và dashboards.
-- Logs và traces.
+Sources may include:
+- Metrics and dashboards.
+- Logs and traces.
 - Synthetic/user journey tests.
 - Deployment/config/change records.
 - Alert/paging history.
-- Queue, database và dependency telemetry.
-- Transaction/audit records theo quyền.
-- Runbook và service documentation.
-- Incident channel/decision log.
-- Support tickets và customer reports.
-- Phỏng vấn người tham gia.
+- Queue, database, and dependency telemetry.
+- Transaction/audit records per permissions.
+- Runbooks and service documentation.
+- Incident channel/decision logs.
+- Support tickets and customer reports.
+- Participant interviews.
 
-Ghi source, timestamp, timezone, scope và hạn chế của mỗi nguồn.
+Record sources, timestamps, time zones, scope, and limitations for each source.
 
-### 5.3. Bước 3: Đặt câu hỏi trung lập
+### 5.3. Step 3: Ask Neutral Questions
 
-Hỏi “Điều kiện nào khiến request timeout?” thay vì “Ai đã làm request timeout?”. Câu hỏi nên hướng tới cơ chế, thiết kế, thông tin và kiểm soát.
+Ask "What conditions caused requests to time out?" instead of "Who made requests time out?". Questions should probe mechanisms, design, information, and controls.
 
-### 5.4. Bước 4: Ghi câu trả lời và bằng chứng
+### 5.4. Step 4: Record Answers and Evidence
 
-Mỗi dòng nên có:
-- Câu hỏi “Why”.
-- Câu trả lời hiện tại.
-- Evidence hỗ trợ.
-- Evidence phản bác hoặc còn thiếu.
+Each row should include:
+- The "Why" question.
+- Current answer.
+- Supporting evidence.
+- Refuting or missing evidence.
 - Confidence.
-- Owner kiểm chứng.
-- Câu hỏi tiếp theo hoặc nhánh cần mở.
+- Verification owner.
+- Next question or branch to open.
 
-### 5.5. Bước 5: Mở nhánh khi có nhiều nguyên nhân
+### 5.5. Step 5: Branch Out When Multiple Causes Exist
 
-Nếu câu trả lời là “pool cạn vì request giữ connection lâu và retry tăng”, hãy tách:
-- Vì sao request giữ connection lâu?
-- Vì sao retry tăng?
-- Vì sao pool không có guardrail hoặc alert phù hợp?
+If the answer is "pool exhausted because requests held connections long and retries rose," split into:
+- Why did requests hold connections long?
+- Why did retries rise?
+- Why did the pool lack suitable guardrails or alerts?
 
-Không chọn một nhánh chỉ vì nó dễ sửa.
+Never pick just one branch merely because it is easiest to fix.
 
-### 5.6. Bước 6: Kiểm tra điểm dừng
+### 5.6. Step 6: Check Stopping Criteria
 
-Một chuỗi có thể dừng khi đã tìm được điều kiện hệ thống có thể cải thiện và có evidence đủ mạnh. Nếu câu trả lời tiếp theo là “vì ai đó không cẩn thận”, hãy hỏi hệ thống đã cho phép điều gì, thông tin/guardrail nào thiếu và tại sao.
+A chain can stop when it reaches an improvable system condition with strong evidence. If the next answer is "someone wasn't careful," ask what the system allowed, which info/guardrails were missing, and why.
 
-### 5.7. Bước 7: Kiểm tra causal claim và action
+### 5.7. Step 7: Test Causal Claims and Actions
 
-Với từng câu trả lời, hỏi:
-- Evidence nào chứng minh mối quan hệ?
-- Có giải thích thay thế nào?
-- Nếu điều kiện này không tồn tại, outcome có khác không?
-- Có thể kiểm tra trong test/staging hoặc qua dữ liệu lịch sử?
-- Action nào có thể giảm likelihood/impact?
-- Làm sao biết action hiệu quả?
+For each answer, ask:
+- What evidence proves this link?
+- Are there alternative explanations?
+- If this condition hadn't existed, would the outcome have changed?
+- Can this be tested in staging or historical data?
+- Which action reduces likelihood/impact?
+- How will we verify action effectiveness?
 
-## 6. Mẫu bảng 5 Whys có kiểm chứng
+## 6. Verifiable 5 Whys Table Template
 
-| Level | Câu hỏi | Câu trả lời hiện tại | Evidence | Confidence | Next step |
-| --- | --- | --- | --- | --- | --- |
-| Why 1 | Vì sao user journey timeout? | Request vượt timeout ở bước xác nhận. | Trace và synthetic result. | Confirmed | Kiểm tra dependency span. |
-| Why 2 | Vì sao bước xác nhận chậm? | Downstream response time tăng. | Dependency metrics. | Supported | Kiểm tra pool behavior. |
-| Why 3 | Vì sao pool bị giữ lâu? | Connection được giữ trong khi downstream chậm. | Trace/pool telemetry. | Supported | Kiểm tra concurrency/retry. |
-| Why 4 | Vì sao tải giữ connection tăng? | Retry và request concurrency tăng cùng thời điểm. | Gateway logs/config. | Under investigation | Phân tích retry semantics. |
-| Why 5 | Vì sao hệ thống không giới hạn tác động? | Guardrail và alert theo pool saturation chưa đủ. | Config/runbook/alert review. | Confirmed gap | Thiết kế control và test. |
+| Level | Question | Current Answer | Evidence | Confidence | Next Step |
+|---|---|---|---|---|---|
+| Why 1 | Why did the user journey time out? | Requests exceeded timeout at confirmation step. | Traces and synthetic results. | Confirmed | Check dependency spans. |
+| Why 2 | Why was confirmation slow? | Downstream response times increased. | Dependency metrics. | Supported | Check pool behavior. |
+| Why 3 | Why were pool connections held long? | Connections stayed open while waiting on downstream. | Trace/pool telemetry. | Supported | Check concurrency/retries. |
+| Why 4 | Why did connection-holding load rise? | Retries and concurrency increased together. | Gateway logs/config. | Under investigation | Analyze retry semantics. |
+| Why 5 | Why didn't the system cap impact? | Pool saturation guardrails and alerts were insufficient. | Config/runbook/alert review. | Confirmed gap | Design controls and tests. |
 
-Đây là ví dụ cấu trúc. Không coi câu trả lời là kết luận nếu chưa có evidence. Confidence phải có định nghĩa nhất quán trong tổ chức.
+This is a structural example. Do not treat answers as conclusions without evidence. Confidence labels need consistent definitions across the organization.
 
-### 6.1. Khi câu trả lời có nhiều nhánh
+### 6.1. When an Answer Has Multiple Branches
 
-Không ghi một câu ghép dài. Tạo nhiều nhánh, ví dụ:
-- Request giữ connection lâu do downstream latency.
-- Retry tăng do client timeout behavior.
-- Pool headroom thấp do capacity configuration.
-- Alert không phát hiện sớm do thiếu signal theo user journey.
+Avoid writing one long compound sentence. Create separate branches, e.g.:
+- Requests held connections long due to downstream latency.
+- Retries increased due to client timeout behavior.
+- Pool headroom was low due to capacity config.
+- Alerts missed early signs due to lacking user-journey signals.
 
-Mỗi nhánh có evidence và action riêng.
+Each branch gets its own evidence and actions.
 
-### 6.2. Khi không biết câu trả lời
+### 6.2. When the Answer Is Unknown
 
-Ghi “Unknown — cần kiểm tra…” cùng owner và phương pháp. Không điền bằng một suy đoán chỉ để chuỗi đủ năm dòng.
+Write "Unknown — needs verification..." with an owner and method. Never invent speculation just to complete five rows.
 
-## 7. Giới hạn của 5 Whys
+## 7. Limitations of 5 Whys
 
-5 Whys có giá trị khi dùng đúng, nhưng có nhiều giới hạn cần nhận thức.
+5 Whys is valuable when applied well, yet carries several limitations to keep in mind.
 
-### 7.1. Giả định một chuỗi tuyến tính
+### 7.1. Assumes a Linear Chain
 
-Một symptom thường có nhiều causal path. Một chuỗi duy nhất có thể bỏ qua:
-- Các yếu tố đồng thời.
-- Điều kiện làm tăng impact.
-- Failure của nhiều lớp kiểm soát.
-- Tác động qua lại giữa component.
-- Khác biệt giữa segment.
+One symptom often has multiple causal paths. A single chain may miss:
+- Concurrent factors.
+- Impact amplifiers.
+- Multi-layer control failures.
+- Component interactions.
+- Differences across segments.
 
-**Cách giảm rủi ro:** Mở nhánh khi có nhiều câu trả lời hợp lý; dùng causal graph hoặc fault tree cho hệ thống phức tạp.
+**Mitigation:** Branch whenever multiple plausible answers emerge; use causal graphs or fault trees for complex systems.
 
-### 7.2. Phụ thuộc vào cách đặt câu hỏi
+### 7.2. Sensitive to Question Framing
 
-Người điều phối có thể vô tình dẫn dắt nhóm tới một giả thuyết:
-- “Vì sao team không kiểm tra capacity?”
-- “Vì sao kỹ sư triển khai sai?”
-- “Vì sao vendor không phản hồi?”
+Facilitators can inadvertently steer groups toward a pet hypothesis:
+- "Why didn't the team check capacity?"
+- "Why did the engineer deploy it wrong?"
+- "Why didn't the vendor respond?"
 
-Câu hỏi đã giả định lỗi thuộc về một người/nhóm.
+These questions presume fault on a person or team.
 
-**Cách giảm rủi ro:** Dùng câu hỏi trung lập: “Thông tin capacity nào có sẵn trước thay đổi?”, “Kiểm soát nào được thiết kế để phát hiện điều kiện này?”, “Điều gì khiến quyết định đó hợp lý tại thời điểm thực hiện?”
+**Mitigation:** Use neutral questions: "What capacity information was available before the change?", "Which controls were designed to catch this condition?", "What made that decision reasonable at the time?"
 
-### 7.3. Hindsight bias
+### 7.3. Hindsight Bias
 
-Sau khi biết kết quả, các dấu hiệu trước incident có vẻ rõ ràng hơn thực tế. Người phân tích dễ nghĩ rằng người trực “đáng lẽ phải biết”.
+Once outcomes are known, earlier signs appear clearer than they were. Analysts assume on-call "should have known."
 
-**Cách giảm rủi ro:** Dựng lại bối cảnh tại thời điểm quyết định: dashboard, alert, runbook, thông tin và workload mà người trực thực sự nhìn thấy.
+**Mitigation:** Reconstruct context at decision time: dashboards, alerts, runbooks, info, and workload actually seen by on-call.
 
-### 7.4. Dừng ở human error
+### 7.4. Stopping at Human Error
 
-Chuỗi có thể kết thúc ở “người vận hành nhập sai”. Điều này không giải thích vì sao hệ thống cho phép sai sót gây tác động lớn.
+A chain may stop at "operator entered the wrong input." That fails to explain why the system let an error create major impact.
 
-**Cách giảm rủi ro:** Hỏi về validation, review, blast radius, permission, automation, feedback và khả năng undo.
+**Mitigation:** Ask about validation, reviews, blast radius, permissions, automation, feedback, and undo paths.
 
-### 7.5. Ép câu trả lời thành một nguyên nhân
+### 7.5. Forcing Answers Into a Single Cause
 
-Người điều phối có thể chọn nhánh phù hợp với ý kiến ban đầu và bỏ qua evidence trái chiều.
+Facilitators may pick the branch matching initial opinions and drop conflicting evidence.
 
-**Cách giảm rủi ro:** Ghi competing hypotheses, evidence phản bác và các nhánh chưa được kiểm tra.
+**Mitigation:** Record competing hypotheses, counter-evidence, and unchecked branches.
 
-### 7.6. Tạo cảm giác chắc chắn giả
+### 7.6. Creating False Certainty
 
-Một câu trả lời nghe hợp lý không nhất thiết là causal. Năm lần hỏi không biến correlation thành causation.
+A plausible-sounding answer is not necessarily causal. Asking five times does not turn correlation into causation.
 
-**Cách giảm rủi ro:** Gắn confidence, source, limitation và test cần thực hiện.
+**Mitigation:** Attach confidence levels, sources, limitations, and needed tests.
 
-### 7.7. Không thể hiện feedback loop hoặc tương tác
+### 7.7. Cannot Express Feedback Loops or Interactions
 
-Retry làm tải tăng; tải tăng gây timeout; timeout lại kích hoạt retry. Một chuỗi thẳng không thể mô tả đầy đủ vòng lặp.
+Retries raise load; rising load causes timeouts; timeouts trigger more retries. A straight chain cannot capture loops well.
 
-**Cách giảm rủi ro:** Dùng causal loop/graph, timeline và dependency model.
+**Mitigation:** Use causal loop/graphs, timelines, and dependency models.
 
-### 7.8. Không phù hợp để phân tích mọi loại vấn đề
+### 7.8. Unsuitable Alone for Every Problem Type
 
-Với incident liên quan nhiều team, nhiều region, security, data correctness hoặc failure modes đồng thời, 5 Whys chỉ là một phần của phương pháp. Kết hợp thêm fault tree, barrier analysis, timeline, causal graph hoặc specialist investigation.
+For incidents spanning multiple teams, regions, security, data correctness, or concurrent failure modes, 5 Whys is just one piece. Combine it with fault trees, barrier analysis, timelines, causal graphs, or specialist investigations.
 
-### 7.9. Kết luận không nhất thiết là một “root cause” có thể loại bỏ
+### 7.9. Conclusions Are Not Always Eliminable "Root Causes"
 
-Một số yếu tố là điều kiện bình thường của hệ thống phân tán: network latency, dependency outage, partial failure. Mục tiêu không phải loại bỏ mọi failure, mà tăng khả năng chịu lỗi, phát hiện, cô lập và phục hồi.
+Some factors are normal traits of distributed systems: network latency, dependency outages, partial failures. The goal is not eliminating all failures, but improving fault tolerance, detection, isolation, and recovery.
 
-## 8. Sơ đồ nguyên nhân: dùng để nhìn thấy nhiều yếu tố và quan hệ
+## 8. Causal Diagrams: Making Multiple Factors and Relationships Visible
 
-Sơ đồ nguyên nhân giúp biểu diễn các sự kiện, điều kiện và quan hệ giữa chúng. Nó hữu ích khi chuỗi 5 Whys không đủ hoặc khi nhóm cần một bức tranh tổng thể.
+Causal diagrams visualize events, conditions, and relationships. They help when a 5 Whys chain falls short or when teams need a holistic picture.
 
-### 8.1. Sơ đồ không phải bằng chứng
+### 8.1. A Diagram Is Not Proof
 
-Mũi tên trong sơ đồ là một claim về quan hệ. Nó cần evidence giống như một câu trong postmortem. Không vẽ mũi tên chỉ vì hai sự kiện xảy ra gần nhau.
+Every arrow in a diagram is a claim about a relationship. It needs evidence just like a sentence in a postmortem. Never draw an arrow simply because two events occurred close together.
 
-### 8.2. Các loại sơ đồ thường dùng
+### 8.2. Common Diagram Types
 
-| Loại sơ đồ | Dùng để | Giới hạn |
-| --- | --- | --- |
-| **Causal graph** | Biểu diễn nodes và quan hệ nhân quả, nhiều nhánh | Dễ biến giả thuyết thành sự thật nếu không gắn evidence. |
-| **Fishbone/Ishikawa** | Brainstorm nhóm yếu tố theo category | Chủ yếu tổ chức ý tưởng, không tự chứng minh causal links. |
-| **Fault tree** | Phân tích cách một top event có thể xảy ra từ các lỗi kết hợp | Cần định nghĩa logic AND/OR và scope rõ. |
-| **Event timeline** | Sắp xếp sự kiện theo thời gian | Trình tự không chứng minh nhân quả. |
-| **Barrier analysis** | Xem các lớp phòng ngừa/phát hiện/giảm thiểu thất bại ra sao | Cần xác định barrier và mục đích của từng control. |
-| **Sequence diagram** | Mô tả tương tác giữa services/actors theo thời gian | Cho thấy luồng tương tác, không tự kết luận nguyên nhân. |
-| **Causal loop diagram** | Mô tả feedback loop khuếch đại hoặc cân bằng | Quan hệ và độ trễ cần được kiểm chứng. |
+| Diagram Type | Purpose | Limitations |
+|---|---|---|
+| **Causal graph** | Shows nodes and multi-branch causal links | Easy to mistake hypotheses for facts if unsourced. |
+| **Fishbone/Ishikawa** | Brainstorms factor groups by category | Mostly organizes ideas; does not prove causal links. |
+| **Fault tree** | Analyzes how a top event arises from combined faults | Requires clear AND/OR logic and scope. |
+| **Event timeline** | Orders events chronologically | Sequence does not prove causation. |
+| **Barrier analysis** | Examines how preventive/detective/mitigating layers failed | Requires identifying each barrier and control goal. |
+| **Sequence diagram** | Shows service/actor interactions over time | Shows call flows, does not conclude root causes. |
+| **Causal loop diagram** | Illustrates reinforcing or balancing feedback loops | Links and delays still require verification. |
 
-### 8.3. Chọn sơ đồ theo câu hỏi
+### 8.3. Choosing a Diagram for the Question
 
-- Muốn brainstorm các nhóm yếu tố? Fishbone.
-- Muốn hiểu nhiều nhánh nhân quả? Causal graph.
-- Muốn biết tổ hợp failure nào dẫn tới top event? Fault tree.
-- Muốn dựng lại diễn biến? Timeline.
-- Muốn biết vì sao kiểm soát không ngăn/chặn/phát hiện? Barrier analysis.
-- Muốn xem tương tác request giữa services? Sequence diagram.
-- Muốn hiểu feedback loop? Causal loop diagram.
+- Brainstorming categories of factors? Fishbone.
+- Understanding multiple causal branches? Causal graph.
+- Knowing which fault combinations trigger a top event? Fault tree.
+- Reconstructing sequence of events? Timeline.
+- Understanding why controls didn't stop/contain/detect? Barrier analysis.
+- Tracing request interactions across services? Sequence diagram.
+- Understanding feedback loops? Causal loop diagram.
 
-Không cần dùng tất cả sơ đồ trong một postmortem. Chọn công cụ giúp trả lời câu hỏi quan trọng.
+You do not need every diagram in one postmortem. Pick the tool answering the critical questions.
 
-## 9. Fishbone: phân nhóm ý tưởng mà không kết luận vội
+## 9. Fishbone: Grouping Ideas Without Rushing to Conclusions
 
-Fishbone/Ishikawa thường đặt problem statement ở “đầu cá”, các nhánh lớn là nhóm yếu tố có thể góp phần.
+Fishbone/Ishikawa places the problem statement at the "fish head," with major bones representing candidate contributing categories.
 
-### 9.1. Các category tham khảo
+### 9.1. Reference Categories
 
-- People/roles: kỹ năng, workload, handoff, staffing, access.
-- Process: approval, change process, incident response, review.
-- Technology: code, config, architecture, dependency.
-- Data: quality, consistency, migration, transaction state.
+- People/roles: skills, workload, handoffs, staffing, access.
+- Process: approvals, change process, incident response, reviews.
+- Technology: code, config, architecture, dependencies.
+- Data: quality, consistency, migrations, transaction states.
 - Observability: metrics, logs, traces, alert coverage.
-- Environment: traffic, region, network, vendor, external events.
+- Environment: traffic, regions, network, vendors, external events.
 
-Các category là gợi ý để brainstorming, không phải danh sách đầy đủ và không có nghĩa mọi incident đều có “people cause”.
+Categories are brainstorming prompts, not a mandatory checklist—and not every incident has a "people cause."
 
-### 9.2. Cách sử dụng
+### 9.2. How to Use
 
-1. Viết problem statement ở đầu sơ đồ.
-2. Mời các nhóm đề xuất yếu tố có thể góp phần.
-3. Gắn nhãn fact/hypothesis/unknown cho từng nhánh.
-4. Gắn source hoặc câu hỏi evidence.
-5. Loại các yếu tố không có quan hệ hoặc không nằm trong scope.
-6. Chuyển các nhánh quan trọng thành causal claims cần kiểm chứng.
+1. Put the problem statement at the head.
+2. Invite teams to suggest candidate contributing factors.
+3. Label each item as fact, hypothesis, or unknown.
+4. Attach sources or evidence questions.
+5. Prune unrelated or out-of-scope factors.
+6. Convert important branches into testable causal claims.
 
-### 9.3. Giới hạn
+### 9.3. Limitations
 
-Fishbone dễ trở thành danh sách mọi thứ có thể sai. Nó không thể hiện rõ thứ tự, cơ chế hoặc độ mạnh của quan hệ. Sau brainstorm, cần chọn nhánh quan trọng và kiểm tra bằng evidence.
+Fishbones easily bloat into lists of everything that could go wrong. They obscure ordering, mechanisms, and link strength. After brainstorming, select key branches and verify with evidence.
 
-## 10. Causal graph: biểu diễn nhiều nhánh và quan hệ
+## 10. Causal Graph: Representing Multiple Branches and Links
 
-Causal graph biểu diễn các yếu tố bằng nodes và quan hệ bằng arrows. Một node có thể là event, condition, mechanism, control gap hoặc impact.
+A causal graph depicts factors as nodes and relationships as arrows. Nodes can be events, conditions, mechanisms, control gaps, or impacts.
 
-### 10.1. Quy tắc vẽ
+### 10.1. Drawing Rules
 
-- Một node mô tả một điều kiện/sự kiện cụ thể.
-- Mũi tên thể hiện claim nhân quả, không chỉ trình tự.
-- Gắn evidence/source cho node và edge.
-- Phân biệt confirmed với hypothesized.
-- Ghi điều kiện trung gian nếu cần.
-- Cho phép nhiều node cùng dẫn tới một outcome.
-- Cho phép một node ảnh hưởng nhiều outcome.
-- Không gộp nhiều causal claims vào một node dài.
+- One node describes one concrete condition/event.
+- Arrows indicate causal claims, not mere sequence.
+- Attach evidence/sources to nodes and edges.
+- Separate confirmed items from hypothesized ones.
+- Include intermediate conditions where needed.
+- Allow multiple nodes to converge on one outcome.
+- Allow one node to influence multiple outcomes.
+- Never cram multiple causal claims into one long node.
 
-### 10.2. Ví dụ causal graph
+### 10.2. Causal Graph Example
 
-Tình huống giả định: Checkout timeout khi dependency chậm, retry tăng và connection pool bị cạn.
+Hypothetical scenario: Checkout timeouts when a dependency slows, retries surge, and connection pools exhaust.
 
 ```mermaid
 flowchart TD
@@ -460,47 +460,47 @@ flowchart TD
     G --> J
 ```
 
-Sơ đồ là mô hình giả định để học cách phân nhánh. Trong incident thật, từng edge cần evidence. Ví dụ cần chứng minh latency làm connection giữ lâu hơn, retry làm concurrency tăng và việc thiếu alert thực sự kéo dài thời gian phát hiện.
+This diagram is a training model for branching. In real incidents, every edge needs evidence—for instance proving latency held connections longer, retries raised concurrency, and missing alerts actually prolonged detection.
 
-### 10.3. Phân biệt causal graph và timeline
+### 10.3. Distinguishing Causal Graphs from Timelines
 
-Timeline có thể cho thấy:
-1. Release triển khai.
-2. Dependency latency tăng.
-3. Timeout tăng.
+A timeline may show:
+1. Release deployed.
+2. Dependency latency rose.
+3. Timeouts increased.
 
-Thứ tự này chưa chứng minh release gây dependency latency. Causal graph cần evidence về cơ chế, change diff, traces hoặc test tái hiện.
+That order does not prove the release caused dependency latency. A causal graph demands evidence of mechanism, change diffs, traces, or reproduction tests.
 
-### 10.4. Ghi edge confidence
+### 10.4. Recording Edge Confidence
 
-Có thể dùng:
+Labels to use:
 - Confirmed by direct evidence.
 - Strongly supported by multiple sources.
 - Plausible but not yet verified.
 - Disproved.
 - Unknown.
 
-Đừng dùng màu sắc hoặc đường liền/nét đứt mà không có legend.
+Never use colors or solid/dashed lines without an explicit legend.
 
-## 11. Fault tree: phân tích các tổ hợp dẫn tới top event
+## 11. Fault Tree: Analyzing Combinations Leading to a Top Event
 
-Fault tree bắt đầu bằng một top event, sau đó phân rã điều kiện cần để top event xảy ra.
+A fault tree starts with a top event and decomposes necessary conditions for that top event to happen.
 
-### 11.1. Logic AND và OR
+### 11.1. AND and OR Logic
 
-- **OR gate:** chỉ cần một nhánh con xảy ra để điều kiện cha xảy ra.
-- **AND gate:** cần tất cả các nhánh con cùng xảy ra.
+- **OR gate:** any single child branch suffices for the parent condition to occur.
+- **AND gate:** all child branches must occur together.
 
-Cần xác định semantics rõ. Một sơ đồ dùng AND/OR sai có thể tạo ra kết luận sai về điều kiện đủ.
+Semantics must be clear. Misusing AND/OR gates yields false conclusions about sufficiency.
 
-### 11.2. Ví dụ đơn giản
+### 11.2. Simple Example
 
-Top event: Checkout không thể hoàn tất.
+Top event: Checkout cannot complete.
 
-Có thể mô hình hóa giả định:
-- Gateway không thể xử lý request **OR** downstream không phản hồi trong timeout.
-- Downstream không phản hồi có thể do dependency unavailable **OR** connection pool exhausted.
-- Pool exhausted có thể cần đồng thời request giữ connection lâu **AND** concurrency vượt headroom.
+Hypothetical decomposition:
+- Gateway cannot process requests **OR** downstream does not respond within timeout.
+- Downstream non-response may come from dependency unavailable **OR** connection pool exhausted.
+- Pool exhaustion may require requests holding connections long **AND** concurrency exceeding headroom.
 
 ```mermaid
 flowchart TD
@@ -512,242 +512,242 @@ flowchart TD
     O2 --> O3["OR: dependency unavailable"]
 ```
 
-Sơ đồ chỉ minh họa logic. Fault tree đầy đủ cần định nghĩa event, gate, dependency và assumption. Không dùng sơ đồ đơn giản này để ra quyết định kỹ thuật thật.
+This illustrates logic only. A rigorous fault tree requires formal event definitions, gates, dependencies, and assumptions. Never base real engineering decisions solely on a simplified sketch.
 
-### 11.3. Giới hạn của fault tree
+### 11.3. Fault Tree Limitations
 
-- Cần giả định logic rõ.
-- Có thể khó mô tả feedback/time-dependent behavior.
-- Các event có thể không độc lập.
-- Dữ liệu xác suất có thể thiếu.
-- Một mô hình tĩnh có thể bỏ qua hành vi vận hành thay đổi theo thời gian.
+- Requires clear logical assumptions.
+- Struggles to model feedback loops or time-dependent dynamics.
+- Events may not be independent.
+- Probability data may be absent.
+- Static models may miss operational behavior shifting over time.
 
-Dùng nó để làm rõ các tổ hợp failure, không tạo con số xác suất giả nếu không có dữ liệu.
+Use it to clarify fault combinations; never fabricate probabilities without data.
 
-## 12. Timeline và sequence diagram: biết điều gì xảy ra, nhưng chưa đủ để kết luận vì sao
+## 12. Timelines and Sequence Diagrams: Knowing What Happened, Not Why
 
 ### 12.1. Timeline
 
-Timeline sắp xếp:
-- Change/deployment.
-- Alert.
-- Customer report.
-- Mitigation.
+Timelines order:
+- Changes/deployments.
+- Alerts.
+- Customer reports.
+- Mitigations.
 - Recovery.
-- Handoff.
+- Handoffs.
 
-Nó giúp phát hiện khoảng trống, độ trễ và điểm cần điều tra.
+They reveal gaps, lags, and investigation points.
 
-### 12.2. Sequence diagram
+### 12.2. Sequence Diagrams
 
-Sequence diagram mô tả request/response giữa client, gateway, service, database, queue hoặc partner. Nó giúp thấy timeout, retry, dependency và nơi trạng thái không rõ.
+Sequence diagrams map requests/responses across clients, gateways, services, databases, queues, or partners. They expose timeouts, retries, dependencies, and ambiguous states.
 
-### 12.3. Giới hạn chung
+### 12.3. Shared Limitations
 
-Timeline và sequence diagram chủ yếu mô tả trình tự. Chúng không tự chứng minh một event gây ra event tiếp theo. Cần bổ sung:
+Timelines and sequence diagrams primarily depict sequence. They do not automatically prove one event caused the next. Supplement them with:
 - Trace/span evidence.
 - Config/change history.
 - Failure reproduction.
 - Control behavior.
 - Counterfactual reasoning.
-- Evidence từ nhiều nguồn độc lập.
+- Evidence from multiple independent sources.
 
-## 13. Barrier analysis: kiểm tra các lớp kiểm soát
+## 13. Barrier Analysis: Checking Control Layers
 
-Barrier analysis hỏi các lớp kiểm soát được thiết kế để ngăn, phát hiện, cô lập hoặc phục hồi đã hoạt động ra sao.
+Barrier analysis asks how controls designed to prevent, detect, isolate, or recover behaved.
 
-### 13.1. Các lớp barrier
+### 13.1. Barrier Layers
 
-| Loại barrier | Mục đích | Ví dụ |
-| --- | --- | --- |
-| Prevention | Ngăn lỗi xảy ra hoặc đi vào production | Validation, staged rollout, schema compatibility check. |
-| Detection | Nhận biết điều kiện bất thường | Alert theo end-to-end success, saturation signal. |
-| Containment | Giới hạn blast radius | Rate limit, circuit breaker, isolation. |
-| Mitigation | Giảm tác động | Traffic shift, feature degradation. |
-| Recovery | Khôi phục service/data | Failover, restore, reconciliation. |
-| Learning | Giảm khả năng tái diễn | Postmortem actions, exercises, runbook changes. |
+| Barrier Type | Purpose | Examples |
+|---|---|---|
+| Prevention | Prevent errors from occurring or reaching production | Validation, staged rollouts, schema compatibility checks. |
+| Detection | Recognize abnormal conditions | End-to-end success alerts, saturation signals. |
+| Containment | Limit blast radius | Rate limits, circuit breakers, isolation. |
+| Mitigation | Reduce impact | Traffic shifts, feature degradation. |
+| Recovery | Restore service/data | Failover, restore, reconciliation. |
+| Learning | Reduce recurrence likelihood | Postmortem actions, exercises, runbook updates. |
 
-### 13.2. Câu hỏi barrier
+### 13.2. Barrier Questions
 
-- Barrier được thiết kế để làm gì?
-- Ai sở hữu?
-- Nó đã được bật và hoạt động chưa?
-- Có evidence nào cho thấy nó hoạt động/thất bại?
-- Có thể bypass hoặc misconfigure không?
-- Barrier có làm tăng tác động phụ?
-- Có lớp dự phòng không?
-- Làm sao kiểm tra hiệu quả sau cải tiến?
+- What was the barrier designed to do?
+- Who owns it?
+- Was it enabled and running?
+- What evidence shows it succeeded or failed?
+- Could it be bypassed or misconfigured?
+- Did the barrier create unintended side effects?
+- Was there a backup layer?
+- How will effectiveness be tested post-improvement?
 
-### 13.3. Không kết luận barrier thất bại chỉ vì incident vẫn xảy ra
+### 13.3. Do Not Declare a Barrier Failed Simply Because an Incident Happened
 
-Một control có thể hoạt động đúng nhưng không đủ để ngăn mọi failure. Ví dụ rate limit giảm tải nhưng không ngăn hoàn toàn outage. Cần đánh giá mục tiêu thiết kế và outcome kỳ vọng của barrier.
+A control might work as designed yet lack scope to prevent every failure. For instance, a rate limiter reduced load yet did not completely prevent an outage. Evaluate against the barrier's design objective and expected outcome.
 
-## 14. Kiểm chứng quan hệ nhân quả
+## 14. Verifying Causal Relationships
 
-Đây là phần quan trọng nhất: một sơ đồ hoặc chuỗi 5 Whys chỉ là mô hình. Cần kiểm tra từng claim.
+This is the crucial step: diagrams and 5 Whys chains are only models. Test each claim.
 
-### 14.1. Các loại bằng chứng
+### 14.1. Types of Evidence
 
-- **Temporal evidence:** timestamps cho thấy thứ tự và độ trễ.
-- **Mechanistic evidence:** traces, logs hoặc code path cho thấy cơ chế.
-- **Configuration evidence:** config/change records cho thấy trạng thái thực.
-- **Reproduction evidence:** tái hiện trong môi trường an toàn.
-- **Comparative evidence:** so sánh trước/sau hoặc segment unaffected/affected.
-- **Operational testimony:** người tham gia mô tả điều họ thấy và làm.
-- **Business evidence:** transaction/audit records và customer impact.
-- **Control evidence:** alert, runbook, approval, guardrail và execution history.
+- **Temporal evidence:** timestamps showing ordering and lag.
+- **Mechanistic evidence:** traces, logs, or code paths demonstrating mechanisms.
+- **Configuration evidence:** config/change records proving active state.
+- **Reproduction evidence:** safe-environment reproduction.
+- **Comparative evidence:** before/after or unaffected/affected segment comparisons.
+- **Operational testimony:** participants describing what they saw and did.
+- **Business evidence:** transaction/audit records and customer impact.
+- **Control evidence:** alerts, runbooks, approvals, guardrails, and execution history.
 
-Không có một nguồn nào luôn đủ. Kết hợp nhiều nguồn phù hợp.
+No single source always suffices. Combine appropriate sources.
 
-### 14.2. Kiểm tra counterfactual
+### 14.2. Counterfactual Checks
 
-Hỏi:
-- Nếu điều kiện A không xuất hiện, incident có vẫn xảy ra không?
-- Nếu control B hoạt động, impact có nhỏ hơn không?
-- Nếu retry bị giới hạn, pool có vẫn cạn không?
-- Nếu alert C phát đúng lúc, duration có thể ngắn hơn không?
+Ask:
+- If condition A had not occurred, would the incident still have happened?
+- If control B had worked, would impact have been smaller?
+- If retries had been bounded, would the pool still have exhausted?
+- If alert C had fired on time, would duration have been shorter?
 
-Counterfactual giúp kiểm tra ý nghĩa của một yếu tố, nhưng câu trả lời thường là giả định. Cần nêu điều kiện và bằng chứng; không biến “có lẽ” thành chứng minh.
+Counterfactuals test a factor's significance, yet answers remain hypothetical. State conditions and evidence; never treat "probably" as proof.
 
-### 14.3. Kiểm tra giải thích thay thế
+### 14.3. Checking Alternative Explanations
 
-Nếu giả thuyết là deployment làm latency tăng, hãy xem:
-- Dependency latency có tăng trước deployment không?
-- Region khác có cùng change nhưng không lỗi?
-- Có traffic spike hoặc vendor event cùng thời điểm?
-- Rollback có làm metric thay đổi không?
-- Có một config khác được triển khai song song?
+If your hypothesis says a deployment raised latency, check:
+- Did dependency latency rise before the deployment?
+- Did another region receive the same change without failing?
+- Was there a traffic spike or vendor event at the same time?
+- Did rollback move the metrics?
+- Was another config change deployed concurrently?
 
-Một giải thích tốt phải xem xét evidence ủng hộ và evidence phản bác.
+A strong explanation considers both supporting and refuting evidence.
 
-### 14.4. Reproduction và thử nghiệm
+### 14.4. Reproduction and Experiments
 
-Nếu cần tái hiện:
-- Ưu tiên staging/test environment.
-- Dùng dữ liệu đã làm sạch hoặc synthetic.
-- Có scope và rollback.
-- Không replay production traffic chứa PII/secrets tùy tiện.
-- Không làm thay đổi trạng thái khách hàng.
-- Security/Data owner phê duyệt khi cần.
-- Ghi giới hạn của reproduction.
+If reproduction is needed:
+- Prefer staging/test environments.
+- Use sanitized or synthetic data.
+- Enforce scope and rollback guards.
+- Never arbitrarily replay production traffic containing PII/secrets.
+- Never alter customer state.
+- Obtain Security/Data owner approval where needed.
+- Document reproduction limits.
 
-Không phải mọi incident đều có thể tái hiện. Thiếu reproduction không tự động bác bỏ một causal hypothesis.
+Not every incident is reproducible. Inability to reproduce does not automatically disprove a causal hypothesis.
 
-### 14.5. Causal claim checklist
+### 14.5. Causal Claim Checklist
 
-Với mỗi mũi tên hoặc câu trả lời:
-- Có source nào?
-- Có cơ chế giải thích được?
-- Có evidence phản bác?
-- Có yếu tố gây nhiễu?
-- Có giải thích thay thế?
-- Claim áp dụng cho toàn scope hay chỉ segment?
-- Confidence là gì?
-- Cần test/điều tra tiếp nào?
+For each arrow or answer:
+- Which source backs it?
+- Is there an explainable mechanism?
+- Is there counter-evidence?
+- Are there confounding factors?
+- Is there an alternative explanation?
+- Does the claim apply to the whole scope or one segment?
+- What is the confidence?
+- What follow-up tests/investigations are needed?
 
-## 15. Các thiên kiến và giới hạn nhận thức cần tránh
+## 15. Cognitive Biases and Limits to Avoid
 
-### 15.1. Hindsight bias
+### 15.1. Hindsight Bias
 
-Biết kết quả rồi khiến dấu hiệu trước đó có vẻ hiển nhiên.
+Knowing the outcome makes earlier signals seem obvious.
 
-Cách giảm:
-- Dựng lại dashboard/runbook/alert tại thời điểm xảy ra.
-- Phân biệt thông tin thực sự có sẵn và thông tin biết sau này.
-- Không đánh giá quyết định bằng dữ liệu người ra quyết định không có.
+Mitigation:
+- Reconstruct dashboards/runbooks/alerts as they appeared then.
+- Separate actually available info from post-incident knowledge.
+- Never judge decisions using data the decision-maker lacked.
 
-### 15.2. Confirmation bias
+### 15.2. Confirmation Bias
 
-Nhóm chỉ tìm evidence ủng hộ giả thuyết ban đầu.
+Teams seek only evidence supporting the initial hypothesis.
 
-Cách giảm:
-- Ghi competing hypotheses.
-- Yêu cầu evidence phản bác.
-- Mời reviewer độc lập.
-- Kiểm tra segment không bị ảnh hưởng.
+Mitigation:
+- Record competing hypotheses.
+- Demand counter-evidence.
+- Invite independent reviewers.
+- Inspect unaffected segments.
 
-### 15.3. Availability bias
+### 15.3. Availability Bias
 
-Sự cố gần đây hoặc dễ nhớ được xem là nguyên nhân của mọi incident.
+Recent or memorable incidents get blamed for every new incident.
 
-Cách giảm:
-- Dùng evidence của incident hiện tại.
-- Không sao chép root cause từ postmortem cũ mà chưa kiểm chứng.
-- So sánh cơ chế cụ thể.
+Mitigation:
+- Rely on evidence from the current incident.
+- Never copy root causes from old postmortems unverified.
+- Compare specific mechanisms.
 
-### 15.4. Fundamental attribution error
+### 15.4. Fundamental Attribution Error
 
-Quy kết hành vi cho tính cách cá nhân mà bỏ qua điều kiện hệ thống.
+Attributing behavior to personal traits while ignoring system conditions.
 
-Cách giảm:
-- Xem workload, quyền, tooling, training, alert và runbook.
-- Hỏi người tham gia đã thấy gì tại thời điểm đó.
-- Tập trung vào lựa chọn và constraint.
+Mitigation:
+- Examine workload, permissions, tooling, training, alerts, and runbooks.
+- Ask participants what they saw then.
+- Focus on options and constraints.
 
-### 15.5. Outcome bias
+### 15.5. Outcome Bias
 
-Đánh giá quyết định chỉ theo kết quả cuối cùng, không xem xét thông tin có sẵn lúc quyết định.
+Judging decisions solely by final outcomes without inspecting info available at decision time.
 
-Cách giảm:
-- Ghi decision context.
-- Phân biệt quyết định hợp lý nhưng kết quả xấu với quyết định thiếu kiểm soát.
-- Xem quy trình và guardrail.
+Mitigation:
+- Record decision context.
+- Separate reasonable decisions with bad luck from uncontrolled decisions.
+- Review processes and guardrails.
 
-### 15.6. Single-cause bias
+### 15.6. Single-Cause Bias
 
-Giả định phải có một nguyên nhân duy nhất.
+Assuming there must be one singular cause.
 
-Cách giảm:
-- Mở nhiều nhánh.
-- Tách trigger, mechanism, contributing factors và control gaps.
-- Dùng sơ đồ nhân quả.
+Mitigation:
+- Open multiple branches.
+- Separate triggers, mechanisms, contributing factors, and control gaps.
+- Use causal diagrams.
 
-### 15.7. Narrative fallacy
+### 15.7. Narrative Fallacy
 
-Tạo câu chuyện mạch lạc sau sự kiện dù dữ liệu không đủ.
+Crafting a neat post-event story despite insufficient data.
 
-Cách giảm:
-- Ghi unknowns.
-- Giữ evidence phản bác.
-- Không lấp khoảng trống bằng suy đoán.
-- Nêu giới hạn trong báo cáo.
+Mitigation:
+- Record unknowns.
+- Retain counter-evidence.
+- Never fill gaps with speculation.
+- State limitations in the report.
 
-### 15.8. Blame bias
+### 15.8. Blame Bias
 
-Tập trung vào người thực hiện hành động cuối cùng.
+Focusing on the person who took the last action.
 
-Cách giảm:
-- Phân tích thiết kế, review, automation, permission và feedback.
-- Hỏi vì sao hành động đó có thể xảy ra.
-- Xem các lớp kiểm soát.
+Mitigation:
+- Analyze design, reviews, automation, permissions, and feedback.
+- Ask why that action was possible.
+- Inspect control layers.
 
-## 16. Kết hợp 5 Whys với sơ đồ nguyên nhân
+## 16. Combining 5 Whys with Causal Diagrams
 
-Hai phương pháp bổ trợ nhau:
-- 5 Whys đào sâu một nhánh hoặc cơ chế cụ thể.
-- Causal graph giúp giữ nhiều nhánh trong cùng bức tranh.
-- Fishbone giúp brainstorming trước khi có causal claims.
-- Fault tree giúp phân tích tổ hợp điều kiện.
-- Barrier analysis giúp chuyển sang kiểm soát và remediation.
+The methods complement one another:
+- 5 Whys drills deep into a specific branch or mechanism.
+- Causal graphs keep multiple branches in one picture.
+- Fishbones aid brainstorming before making causal claims.
+- Fault trees analyze combinations of conditions.
+- Barrier analysis transitions smoothly to controls and remediation.
 
-### 16.1. Quy trình kết hợp
+### 16.1. Combined Workflow
 
-1. Viết problem statement.
-2. Dùng timeline để xác định diễn tiến.
-3. Dùng fishbone/brainstorm để tạo candidate factors.
-4. Chọn nhánh quan trọng và thực hiện 5 Whys.
-5. Chuyển các câu trả lời đã kiểm chứng thành nodes.
-6. Dùng causal graph để thể hiện nhánh và quan hệ.
-7. Dùng barrier analysis để đánh giá controls.
-8. Ghi unknowns và competing hypotheses.
-9. Chọn remediation gắn với causal factors.
-10. Review độc lập trước khi chốt report.
+1. Write the problem statement.
+2. Use a timeline to establish progression.
+3. Use fishbone/brainstorming to generate candidate factors.
+4. Pick important branches and run 5 Whys.
+5. Convert verified answers into nodes.
+6. Use a causal graph to depict branches and links.
+7. Use barrier analysis to evaluate controls.
+8. Record unknowns and competing hypotheses.
+9. Select remediations tied to causal factors.
+10. Conduct independent review before finalizing the report.
 
-### 16.2. Không cần ép một công cụ làm mọi việc
+### 16.2. Do Not Force One Tool to Do Everything
 
-Một fishbone không thay timeline. Một timeline không thay causal graph. Một 5 Whys không thay investigation kỹ thuật. Chọn công cụ theo câu hỏi.
+A fishbone does not replace a timeline. A timeline does not replace a causal graph. A 5 Whys does not replace technical investigation. Pick the tool matching the question.
 
-### 16.3. Ví dụ luồng kết hợp
+### 16.3. Example Combined Flow
 
 ```mermaid
 flowchart TD
@@ -762,158 +762,158 @@ flowchart TD
     I --> J["Review and publish appropriate findings"]
 ```
 
-## 17. Facilitation: tổ chức buổi phân tích không đổ lỗi
+## 17. Facilitation: Running a Blameless Analysis Session
 
-Chất lượng phân tích phụ thuộc vào cách điều phối. Người tham gia cần có thể nói về quyết định, constraint và thông tin mà không sợ bị công kích.
+Analysis quality hinges on facilitation. Participants must feel able to discuss decisions, constraints, and information without fear of attack.
 
-### 17.1. Chuẩn bị
+### 17.1. Preparation
 
-- Problem statement đã có evidence.
-- Timeline và source references.
-- Participant list phù hợp: engineering, operations, product/business, Support, security/data nếu liên quan.
+- Evidence-backed problem statement.
+- Timeline and source references.
+- Appropriate participants: engineering, operations, product/business, Support, security/data if relevant.
 - Moderator/facilitator.
 - Scribe.
 - Ground rules.
-- Câu hỏi phân tích.
-- Quyền truy cập dữ liệu phù hợp.
+- Analytical questions.
+- Appropriate data access permissions.
 
-### 17.2. Ground rules
+### 17.2. Ground Rules
 
-- Tập trung vào sự kiện và điều kiện hệ thống.
-- Không quy kết động cơ hoặc tính cách.
-- Không biến phỏng vấn thành điều tra kỷ luật.
-- Cho phép nói “không biết”.
-- Tách fact khỏi hypothesis.
-- Ghi cả evidence trái chiều.
-- Không công bố restricted details ngoài audience.
-- Hành động cải tiến phải có owner, không phải hình phạt.
+- Focus on events and system conditions.
+- Do not impute motives or personal traits.
+- Do not turn interviews into disciplinary probes.
+- Allow saying "I don't know."
+- Separate facts from hypotheses.
+- Record conflicting evidence.
+- Do not share restricted details outside the approved audience.
+- Improvements need owners, not punishments.
 
-### 17.3. Câu hỏi phỏng vấn hữu ích
+### 17.3. Useful Interview Questions
 
-- Bạn nhận được tín hiệu nào đầu tiên?
-- Dashboard/runbook lúc đó hiển thị gì?
-- Bạn hiểu tình huống như thế nào?
-- Những lựa chọn nào có sẵn?
-- Điều gì khiến bạn chọn hành động đó?
-- Bạn kỳ vọng điều gì sẽ xảy ra?
-- Có constraint hoặc dependency nào?
-- Khi nào bạn nhận ra kết quả khác kỳ vọng?
-- Tooling hoặc thông tin nào sẽ giúp lần sau?
-- Có điều gì trong quy trình khiến bạn khó dừng/escalate?
+- What signal did you receive first?
+- What did dashboards/runbooks show then?
+- How did you understand the situation?
+- Which options were available?
+- What led you to choose that action?
+- What did you expect to happen?
+- Were there constraints or dependencies?
+- When did you realize results differed from expectations?
+- What tooling or information would help next time?
+- Did anything in the process make stopping/escalating hard?
 
-### 17.4. Không dùng “5 Whys” như cuộc hỏi cung
+### 17.4. Never Use "5 Whys" as an Interrogation
 
-Hãy đặt câu hỏi về hệ thống, không hỏi lặp đi lặp lại “tại sao bạn làm vậy?”. Nếu cần hiểu hành động, hỏi bối cảnh, mục tiêu, thông tin và giới hạn tại thời điểm đó.
+Ask about the system, not repeatedly "why did you do that?". To understand an action, ask about context, goals, information, and limits at that moment.
 
-### 17.5. Quản lý bất đồng
+### 17.5. Managing Disagreements
 
-Khi hai người đưa ra giải thích khác nhau:
-- Ghi cả hai giả thuyết.
-- Xác định evidence nào phân biệt chúng.
-- Giao owner kiểm tra.
-- Không bỏ phiếu để quyết định sự thật.
-- Nếu chưa thể kết luận, ghi unknown và follow-up.
+When two people offer different explanations:
+- Record both hypotheses.
+- Identify evidence that differentiates them.
+- Assign an owner to check.
+- Never vote to decide truth.
+- If inconclusive, record as unknown with follow-up.
 
-## 18. Từ causal factor tới remediation có hiệu quả
+## 18. From Causal Factors to Effective Remediation
 
-Phân tích cần tạo ra hành động tác động vào cơ chế hoặc kiểm soát, không chỉ nhắc con người cẩn thận.
+Analysis must produce actions changing mechanisms or controls, not telling humans to be careful.
 
-### 18.1. Map causal factors tới control
+### 18.1. Mapping Causal Factors to Controls
 
-| Causal factor/control gap | Hành động có thể cân nhắc | Cách xác minh |
-| --- | --- | --- |
-| Retry khuếch đại tải | Backoff, jitter, retry budget, circuit breaker | Load test và telemetry retry. |
-| Pool saturation không được phát hiện | Alert theo saturation và end-to-end success | Alert exercise và incident simulation. |
-| Rollout quá rộng | Canary/staged rollout và auto stop | Test rollout với failure injection an toàn. |
-| Runbook thiếu stop condition | Bổ sung trigger/owner/rollback | Tabletop exercise và review trực ca. |
-| Tenant impact không rõ | Segmented telemetry | Kiểm tra coverage và dashboard. |
-| Transaction state không rõ | Idempotency/reconciliation workflow | Test duplicate/unknown outcome scenarios. |
-| Handoff không rõ | Named owner, backup và ACK | Exercise shift handoff. |
+| Causal Factor / Control Gap | Candidate Actions | How to Verify |
+|---|---|---|
+| Retries amplified load | Backoff, jitter, retry budgets, circuit breakers | Load tests and retry telemetry. |
+| Pool saturation undetected | Saturation and end-to-end success alerts | Alert exercises and incident simulations. |
+| Rollout too wide | Canary/staged rollouts and auto-stop | Test rollout with safe failure injection. |
+| Runbook lacked stop conditions | Add triggers, owners, and rollback steps | Tabletop exercises and on-call reviews. |
+| Tenant impact unclear | Segmented telemetry | Check coverage and dashboards. |
+| Transaction state unclear | Idempotency/reconciliation workflow | Test duplicate/unknown outcome scenarios. |
+| Unclear handoffs | Named owners, backups, and ACKs | Shift-handoff exercises. |
 
-### 18.2. Tránh action yếu
+### 18.2. Avoid Weak Actions
 
-Các action yếu:
-- Nhắc mọi người cẩn thận hơn.
-- Tăng awareness.
-- Kiểm tra kỹ hơn.
-- Cải thiện monitoring.
-- Cập nhật tài liệu.
+Weak actions:
+- Remind people to be more careful.
+- Raise awareness.
+- Check more thoroughly.
+- Improve monitoring.
+- Update documentation.
 
-Chúng có thể là một phần, nhưng phải cụ thể:
-- Ai thực hiện?
-- Thay đổi gì?
-- Tới khi nào?
+They can be components, yet must specify:
+- Who executes?
+- What changes?
+- By when?
 - Acceptance criteria?
-- Bằng chứng nghiệm thu?
-- Ai xác minh?
-- Có kiểm tra hiệu quả sau một thời gian không?
+- Acceptance evidence?
+- Who verifies?
+- Is there a follow-up effectiveness check?
 
-### 18.3. Phân biệt corrective và preventive
+### 18.3. Distinguishing Corrective vs. Preventive
 
-- **Corrective:** sửa cơ chế hoặc kiểm soát đã góp phần tạo incident.
-- **Preventive:** giảm khả năng hoặc impact của failure tương tự.
-- **Detective:** phát hiện sớm hơn.
-- **Mitigative:** giới hạn blast radius.
-- **Recovery:** giúp phục hồi service/data nhanh và an toàn.
+- **Corrective:** fixes the mechanism or control that contributed to the incident.
+- **Preventive:** lowers likelihood or impact of similar failures.
+- **Detective:** detects earlier.
+- **Mitigative:** bounds blast radius.
+- **Recovery:** restores services/data quickly and safely.
 
-Một action có thể thuộc nhiều nhóm.
+One action can span multiple categories.
 
-### 18.4. Đánh giá action sau triển khai
+### 18.4. Post-Implementation Action Evaluation
 
-Đừng chỉ đóng ticket. Kiểm tra:
-- Control có hoạt động không?
-- Có tạo side effect?
-- Có giảm likelihood/impact?
-- Có được runbook/monitoring cập nhật?
-- Người trực có hiểu và dùng được?
-- Exercise có xác nhận khả năng?
-- Có cần action bổ sung?
+Do not just close tickets. Check:
+- Does the control work?
+- Did it create side effects?
+- Did likelihood/impact drop?
+- Were runbooks/monitoring updated?
+- Do on-call responders understand and use it?
+- Did exercises confirm capability?
+- Are additional actions needed?
 
-## 19. Ví dụ hoàn chỉnh: Checkout APAC timeout
+## 19. Complete Example: Checkout APAC Timeouts
 
-Tình huống **mô phỏng**: Một phần Checkout Mobile APAC timeout trong 32 phút. Gateway logs ghi nhận request timeout; downstream dependency latency tăng; connection pool saturation xuất hiện; retry traffic tăng. Một số transaction có trạng thái chưa rõ. Web Checkout không nằm trong cùng scope theo bằng chứng hiện có.
+**Simulated** scenario: A subset of Checkout Mobile APAC timed out for 32 minutes. Gateway logs show request timeouts; downstream dependency latency increased; connection pool saturation occurred; retry traffic surged. Some transactions ended in unknown states. Web Checkout fell outside the same scope per current evidence.
 
-### 19.1. Problem statement
+### 19.1. Problem Statement
 
-“Trong khoảng 09:10–09:42 UTC, một phần Checkout Mobile APAC có tỷ lệ timeout tăng. Trace/gateway evidence cho thấy lỗi tập trung ở bước gọi dependency xác nhận. Một số transaction cần reconciliation; Web Checkout không ghi nhận cùng pattern trong các kiểm tra hiện có.”
+"Between 09:10 and 09:42 UTC, a subset of Checkout Mobile APAC experienced elevated timeout rates. Trace/gateway evidence shows errors concentrated in the confirmation dependency call. Some transactions need reconciliation; Web Checkout did not show the same pattern in current checks."
 
-### 19.2. 5 Whys cho user journey timeout
+### 19.2. 5 Whys for User Journey Timeouts
 
-| Why | Câu trả lời giả định | Evidence cần kiểm tra |
-| --- | --- | --- |
-| Vì sao Checkout Mobile timeout? | Bước xác nhận không nhận response trong timeout window. | Trace spans, gateway timeout logs. |
-| Vì sao response chậm? | Downstream dependency latency tăng. | Dependency metrics/traces. |
-| Vì sao latency làm request giữ tài nguyên lâu? | Connection được giữ trong lúc chờ downstream. | Pool telemetry, code path. |
-| Vì sao pool cạn? | Request concurrency và retry tăng trong khi connection headroom thấp. | Retry metrics, pool config, traffic. |
-| Vì sao tác động lan rộng? | Retry control và pool saturation guardrails chưa giới hạn được tải. | Retry config, alert coverage, load test. |
+| Why | Hypothetical Answer | Evidence to Check |
+|---|---|---|
+| Why did Checkout Mobile time out? | Confirmation step received no response within timeout window. | Trace spans, gateway timeout logs. |
+| Why were responses slow? | Downstream dependency latency increased. | Dependency metrics/traces. |
+| Why did latency hold resources long? | Connections remained occupied waiting on downstream. | Pool telemetry, code path. |
+| Why did the pool exhaust? | Concurrency and retries surged while connection headroom was low. | Retry metrics, pool config, traffic. |
+| Why did impact spread? | Retry controls and pool saturation guardrails failed to bound load. | Retry config, alert coverage, load tests. |
 
-Bảng này là giả thuyết đào tạo. Chỉ những dòng có evidence mới được chuyển thành kết luận.
+This table represents training hypotheses. Only lines backed by evidence become conclusions.
 
-### 19.3. Mở nhánh thay vì một chuỗi duy nhất
+### 19.3. Branching Out Instead of a Single Chain
 
-Nhánh A: Dependency latency tăng.
-- Vì sao dependency chậm?
-- Có resource saturation, network issue hay vendor event?
-- Có evidence từ dependency owner?
+Branch A: Dependency latency increased.
+- Why was the dependency slow?
+- Resource saturation, network issue, or vendor event?
+- Evidence from dependency owner?
 
-Nhánh B: Retry tăng.
-- Retry được kích hoạt ở client hay gateway?
-- Có backoff/jitter?
-- Có idempotency?
-- Retry có tăng sau timeout không?
+Branch B: Retries increased.
+- Triggered by client or gateway?
+- Backoff/jitter present?
+- Idempotency present?
+- Did retries surge after timeouts?
 
-Nhánh C: Pool headroom thấp.
-- Capacity được tính theo workload nào?
-- Có connection leak hoặc giữ connection lâu?
-- Có alert/limit?
+Branch C: Low pool headroom.
+- Which workload was capacity sized for?
+- Connection leaks or long holds?
+- Alerts/limits present?
 
-Nhánh D: Detection/response.
-- Alert nào phát đầu tiên?
-- Có alert theo user journey?
-- Runbook có hướng dẫn transaction unknown?
-- Support có được brief kịp thời?
+Branch D: Detection/response.
+- Which alert fired first?
+- Any user-journey alerts?
+- Did runbooks guide unknown transactions?
+- Was Support briefed promptly?
 
-### 19.4. Causal graph minh họa
+### 19.4. Illustrative Causal Graph
 
 ```mermaid
 flowchart TD
@@ -928,40 +928,40 @@ flowchart TD
     J --> K["Impact window extends"]
 ```
 
-Mỗi edge cần evidence. Đặc biệt cần kiểm tra liệu retry có thực sự làm concurrency tăng, pool headroom có phải yếu tố giới hạn và alert gap có làm kéo dài impact.
+Each edge requires evidence. Specifically verify whether retries actually drove concurrency up, whether pool headroom was the limiting factor, and whether alert gaps prolonged impact.
 
-### 19.5. Remediation có thể rút ra
+### 19.5. Candidate Remediations
 
-- Review retry budget/backoff/idempotency.
-- Thêm saturation guardrail và alert.
-- Tăng synthetic coverage theo client/region.
-- Cập nhật runbook cho transaction unknown.
-- Kiểm tra capacity model theo burst traffic.
-- Tạo reconciliation workflow và owner.
-- Diễn tập mitigation/rollback với target-region capacity.
+- Review retry budgets, backoff, and idempotency.
+- Add saturation guardrails and alerts.
+- Expand synthetic coverage by client/region.
+- Update runbooks for unknown transactions.
+- Validate capacity models against burst traffic.
+- Build reconciliation workflows and owners.
+- Drill mitigation/rollback with target-region capacity.
 
-### 19.6. Điều chưa thể kết luận
+### 19.6. What Cannot Yet Be Concluded
 
-Nếu chưa có dependency evidence, không gọi vendor latency là root cause cuối cùng. Nếu transaction reconciliation chưa xong, không nói mọi giao dịch đã thành công/thất bại. Ghi unknown và owner điều tra.
+Without dependency evidence, do not declare vendor latency the final root cause. Until transaction reconciliation finishes, do not claim all transactions succeeded or failed. Record unknowns and investigation owners.
 
-## 20. Ví dụ thứ hai: mitigation không hiệu quả do nhiều yếu tố tương tác
+## 20. Second Example: Ineffective Mitigation Due to Interacting Factors
 
-Tình huống **mô phỏng**: Nhóm tăng queue consumers để drain backlog. Throughput tăng nhưng database saturation và API latency xấu đi.
+**Simulated** scenario: Team scaled up queue consumers to drain a backlog. Throughput rose, yet database saturation and API latency worsened.
 
-### 20.1. Problem statement
+### 20.1. Problem Statement
 
-“Sau khi tăng consumer concurrency, queue backlog giảm chậm hơn kỳ vọng và database saturation tăng, làm user-facing API latency xấu hơn.”
+"After increasing consumer concurrency, the queue backlog drained slower than expected while database saturation climbed, degrading user-facing API latency."
 
-### 20.2. Các nhánh phân tích
+### 20.2. Analysis Branches
 
-- Consumer concurrency tăng làm write load tăng.
-- Database connection pool có headroom hạn chế.
-- Batch size hoặc query pattern tạo lock/IO pressure.
-- Queue retry làm cùng một work item được xử lý nhiều lần.
-- Không có guardrail gắn queue drain với database health.
-- Dashboard tập trung queue throughput mà thiếu end-to-end customer impact.
+- Higher consumer concurrency increased write load.
+- Database connection pool had limited headroom.
+- Batch sizes or query patterns drove lock/IO pressure.
+- Queue retries reprocessed identical work items multiple times.
+- No guardrail coupled queue draining to database health.
+- Dashboards tracked queue throughput without end-to-end customer impact.
 
-### 20.3. Causal loop
+### 20.3. Causal Loop
 
 ```mermaid
 flowchart TD
@@ -974,89 +974,89 @@ flowchart TD
     F --> G["Customer impact increases"]
 ```
 
-Sơ đồ thể hiện một feedback loop: tăng concurrency làm database chậm, consumer lại xử lý chậm hơn và backlog tiếp tục tồn tại. Trong thực tế cần xác minh từng quan hệ, kể cả khả năng query/lock là bottleneck chính.
+This diagram illustrates a feedback loop: raising concurrency slows the database, which slows consumers further, perpetuating the backlog. In practice verify each link, including whether queries/locks were the primary bottleneck.
 
-### 20.4. Bài học
+### 20.4. Lessons
 
-- Không tối ưu một metric cục bộ.
-- Guardrail phải bao gồm dependency và user journey.
-- Một mitigation có thể tạo feedback loop bất lợi.
-- Reassessment cần xem toàn hệ thống, không chỉ queue.
+- Do not optimize one local metric in isolation.
+- Guardrails must cover dependencies and user journeys.
+- A mitigation can trigger an adverse feedback loop.
+- Reassessment must inspect the whole system, not just the queue.
 
-## 21. Ví dụ thứ ba: phân tích một alert không phát hiện incident
+## 21. Third Example: Analyzing an Alert That Missed an Incident
 
-Tình huống **mô phỏng**: Customer reports xuất hiện trước alert. Nhóm cho rằng “monitoring không hoạt động”.
+**Simulated** scenario: Customer reports arrived before alerts. The team assumed "monitoring is broken."
 
-### 21.1. Dùng 5 Whys
+### 21.1. Applying 5 Whys
 
-- Vì sao customer phát hiện trước monitoring? Alert không phát trước.
-- Vì sao alert không phát? Alert theo CPU/5xx không vượt threshold.
-- Vì sao user journey vẫn lỗi? Lỗi tập trung ở business response code/partial failure.
-- Vì sao không có journey alert? Monitoring được thiết kế quanh infrastructure health.
-- Vì sao coverage chưa được cập nhật? Ownership giữa product/service reliability chưa rõ.
+- Why did customers spot it before monitoring? Alerts did not fire beforehand.
+- Why didn't alerts fire? CPU/5xx alerts did not cross thresholds.
+- Why did user journeys still fail? Errors centered on business response codes / partial failures.
+- Why were there no journey alerts? Monitoring was designed around infrastructure health.
+- Why wasn't coverage updated? Ownership between product and service reliability was unclear.
 
-Mỗi câu trả lời cần kiểm tra alert definitions, telemetry, service SLO và ownership records.
+Each answer requires checking alert definitions, telemetry, service SLOs, and ownership records.
 
-### 21.2. Không kết luận monitoring “vô dụng”
+### 21.2. Do Not Conclude Monitoring Was "Useless"
 
-Có thể monitoring đã phát hiện infrastructure health tốt nhưng không đo business outcome. Kết luận chính xác hơn là coverage chưa bao gồm failure mode này.
+Monitoring may have tracked infrastructure health accurately while missing business outcomes. The accurate conclusion is that coverage omitted this failure mode.
 
 ### 21.3. Remediation
 
-- Thêm synthetic/business-level checks.
-- Xác định owner cho từng critical journey.
-- Kiểm tra alert routing và on-call actionability.
-- Diễn tập alert theo partial failure.
-- Đo time-to-detect trong lần exercise tiếp theo.
+- Add synthetic/business-level checks.
+- Assign owners for each critical journey.
+- Check alert routing and on-call actionability.
+- Drill alerts on partial failures.
+- Measure time-to-detect in the next exercise.
 
-## 22. Viết kết luận postmortem có giới hạn rõ
+## 22. Writing Postmortem Conclusions with Clear Limitations
 
-Kết luận nên tổng hợp:
+Conclusions should synthesize:
 - Problem statement.
-- Causal factors đã xác nhận.
-- Các nhánh có bằng chứng hỗ trợ.
-- Hypotheses còn mở.
+- Confirmed causal factors.
+- Branches with supporting evidence.
+- Open hypotheses.
 - Control gaps.
-- Tác động và recovery.
-- Remediation và owner.
-- Phạm vi phân tích/giới hạn.
+- Impact and recovery.
+- Remediations and owners.
+- Analysis scope/limitations.
 
-### 22.1. Mẫu kết luận
+### 22.1. Conclusion Template
 
 ```text
-Phân tích hiện tại xác nhận rằng <mechanism/factor> góp phần
-gây ra <observed impact> trong phạm vi <service/region/time>.
-Bằng chứng hỗ trợ gồm <source/evidence>. Các yếu tố <factor A/B>
-được xác định là điều kiện góp phần hoặc yếu tố khuếch đại;
-chưa có đủ bằng chứng để kết luận <open hypothesis>.
-Các hành động cải tiến tập trung vào <controls/actions>, với
-owner và tiêu chí nghiệm thu được ghi trong action register.
-Kết luận này áp dụng cho phạm vi được mô tả và sẽ được cập nhật
-nếu investigation cung cấp evidence mới.
+Current analysis confirms that <mechanism/factor> contributed to
+<observed impact> within <service/region/time>.
+Supporting evidence includes <sources/evidence>. <Factor A/B>
+were identified as contributing conditions or amplifiers;
+evidence is currently insufficient to conclude <open hypothesis>.
+Improvement actions focus on <controls/actions>, with
+owners and acceptance criteria recorded in the action register.
+This conclusion applies to the described scope and will be updated
+if further investigation yields new evidence.
 ```
 
-### 22.2. Tránh kết luận tuyệt đối
+### 22.2. Avoid Absolute Conclusions
 
-Không dùng:
-- “Nguyên nhân duy nhất là…”
-- “Incident chắc chắn không thể lặp lại.”
-- “Không có khách hàng nào bị ảnh hưởng” nếu scope chưa đầy đủ.
-- “Do con người bất cẩn.”
-- “Monitoring hoàn toàn thất bại” nếu chỉ một coverage gap.
-- “Đã fix vĩnh viễn” khi action chưa được verify.
+Never write:
+- "The sole root cause was..."
+- "This incident can never recur."
+- "No customers were affected" if scope is incomplete.
+- "Due to human carelessness."
+- "Monitoring completely failed" if it was one coverage gap.
+- "Permanently fixed" before actions are verified.
 
-### 22.3. Khi có nhiều mức confidence
+### 22.3. When Multiple Confidence Levels Exist
 
-Có thể tách:
+Separate:
 - Confirmed causal factors.
 - Strongly supported contributing factors.
 - Plausible hypotheses.
 - Disproved hypotheses.
 - Unknowns.
 
-Điều này giúp người đọc hiểu kết luận nào đã vững và phần nào còn mở.
+This shows readers which findings are solid and which remain open.
 
-## 23. Mẫu worksheet cho buổi phân tích
+## 23. Analysis Session Worksheet Template
 
 ```yaml
 postmortem_analysis:
@@ -1117,216 +1117,216 @@ postmortem_analysis:
       status: "PLANNED"
 ```
 
-Mẫu là worksheet học tập, không phải schema chuẩn của mọi tổ chức. Không lưu PII/secrets hoặc raw restricted evidence trong worksheet không có access control.
+This template is a learning worksheet, not a universal production schema. Never store PII, secrets, or raw restricted evidence in an unpermissioned worksheet.
 
-## 24. Tài liệu evidence và traceability
+## 24. Evidence Documentation and Traceability
 
-Một kết luận cần có thể truy ngược về bằng chứng mà không buộc mọi người đọc lại toàn bộ logs.
+Conclusions must be traceable to evidence without forcing readers to comb through all raw logs.
 
-### 24.1. Evidence register
+### 24.1. Evidence Register
 
-| ID | Nguồn | Câu hỏi hỗ trợ | Thời gian/scope | Giới hạn |
-| --- | --- | --- | --- | --- |
-| E1 | Gateway logs | Request timeout xảy ra ở đâu? | APAC, 09:10–09:42 UTC | Không phản ánh đầy đủ client state. |
-| E2 | Distributed traces | Dependency span nào chậm? | Sampled requests | Sampling có thể bỏ sót. |
-| E3 | Pool metrics | Pool saturation khi nào? | Instance group A | Không bao phủ mọi region. |
-| E4 | Retry metrics | Retry volume thay đổi ra sao? | Client version v5.x | Client telemetry không đầy đủ. |
-| E5 | Support tickets | Người dùng báo triệu chứng gì? | Reported cases | Không đại diện toàn population. |
+| ID | Source | Question Supported | Time / Scope | Limitations |
+|---|---|---|---|---|
+| E1 | Gateway logs | Where did timeouts occur? | APAC, 09:10–09:42 UTC | Does not fully reflect client state. |
+| E2 | Distributed traces | Which dependency spans slowed? | Sampled requests | Sampling can miss cases. |
+| E3 | Pool metrics | When did pool saturate? | Instance group A | Does not cover all regions. |
+| E4 | Retry metrics | How did retry volume shift? | Client version v5.x | Client telemetry incomplete. |
+| E5 | Support tickets | What symptoms did users report? | Reported cases | Not representative of full population. |
 
-### 24.2. Giữ evidence theo policy
+### 24.2. Preserve Evidence per Policy
 
-- Ghi source link/reference, không copy secret vào report.
-- Tuân thủ retention và access.
-- Bảo vệ PII và customer data.
-- Không sửa raw evidence.
-- Ghi timezone và data freshness.
-- Ghi limitation như sampling, missing telemetry hoặc clock skew.
+- Record source links/references; never copy secrets into reports.
+- Respect retention and access rules.
+- Protect PII and customer data.
+- Never alter raw evidence.
+- Note time zones and data freshness.
+- Document limitations like sampling, missing telemetry, or clock skew.
 
-### 24.3. Không biến screenshot thành nguồn duy nhất
+### 24.3. Do Not Make Screenshots the Sole Source
 
-Screenshot giúp minh họa nhưng có thể thiếu context, query, filter hoặc timestamp. Lưu reference tới dashboard/query hoặc evidence system có kiểm soát nếu policy cho phép.
+Screenshots illustrate well yet often lack context, queries, filters, or timestamps. Save references to controlled dashboards/queries or evidence systems where policy permits.
 
-## 25. Những phản mẫu thường gặp
+## 25. Common Anti-Patterns
 
-| Phản mẫu | Giới hạn/rủi ro | Cách làm tốt hơn |
-| --- | --- | --- |
-| Hỏi đúng năm lần rồi kết luận | Số câu hỏi không chứng minh nhân quả | Dừng theo evidence/actionability, không theo số. |
-| Một chuỗi cho toàn incident | Bỏ qua nhiều nhánh | Phân tách câu hỏi và causal graph. |
-| “Vì kỹ sư bất cẩn” | Dừng ở human action | Xem context, controls, tooling và permission. |
-| Dùng timeline làm causal proof | Trình tự bị nhầm thành nhân quả | Kiểm chứng mechanism và alternative explanations. |
-| Fishbone được coi là kết luận | Brainstorm chưa được kiểm chứng | Gắn evidence và test từng nhánh. |
-| Causal graph không có legend | Không rõ fact/hypothesis | Ghi state, confidence và evidence cho nodes/edges. |
-| Chỉ tìm evidence ủng hộ giả thuyết | Confirmation bias | Ghi evidence phản bác và competing hypotheses. |
-| Bỏ qua unknowns | Tạo cảm giác chắc chắn giả | Ghi unknown, owner và follow-up. |
-| Chỉ sửa symptom | Nguyên nhân/controls còn nguyên | Map actions tới causal factors và barriers. |
-| Chỉ đào sâu technical code | Bỏ qua process/coordination/customer impact | Phân tích detection, response và recovery. |
-| Hành động là “đào tạo lại” duy nhất | Không thay đổi điều kiện hệ thống | Ưu tiên guardrails, automation và verifiable controls. |
-| Không có action owner | Không có trách nhiệm thực hiện | Owner, due date, acceptance criteria. |
-| Coi absence of evidence là evidence of absence | Không có log bị hiểu là không có event | Ghi coverage và telemetry limitation. |
-| Bỏ qua điều kiện thành công | Chỉ tập trung lỗi | Xác định recovery factors và controls hoạt động tốt. |
+| Anti-Pattern | Limitation / Risk | Better Practice |
+|---|---|---|
+| Asking exactly five times then stopping | Question count does not prove causation | Stop on evidence/actionability, not count. |
+| Single chain for the entire incident | Misses multiple branches | Split questions and use causal graphs. |
+| "Because engineer was careless" | Stops at human action | Examine context, controls, tooling, and permissions. |
+| Using timeline as causal proof | Sequence confused with causation | Verify mechanisms and alternative explanations. |
+| Treating fishbone as conclusion | Brainstorm unverified | Attach evidence and test each branch. |
+| Causal graph without a legend | Unclear facts vs. hypotheses | Label states, confidence, and evidence on nodes/edges. |
+| Seeking only supporting evidence | Confirmation bias | Record counter-evidence and competing hypotheses. |
+| Omitting unknowns | Creates false certainty | Record unknowns, owners, and follow-ups. |
+| Fixing only symptoms | Causes/controls remain broken | Map actions to causal factors and barriers. |
+| Focusing only on technical code | Ignores process/coordination/customer impact | Analyze detection, response, and recovery. |
+| "Retrain" as the sole action | Leaves system conditions intact | Prioritize guardrails, automation, and verifiable controls. |
+| Unowned actions | No accountability for execution | Owners, due dates, acceptance criteria. |
+| Treating absence of evidence as evidence of absence | Missing logs misread as zero events | Document coverage and telemetry limits. |
+| Ignoring success conditions | Focuses solely on failures | Identify recovery factors and controls that worked. |
 
-## 26. Checklist sử dụng 5 Whys và sơ đồ nguyên nhân
+## 26. Checklist for Using 5 Whys and Causal Diagrams
 
-**Trước buổi phân tích:**
+**Before the analysis session:**
 
-- [ ] Problem statement mô tả symptom, scope, time và impact.
-- [ ] Timeline và evidence register có sẵn.
-- [ ] Fact/hypothesis/unknown được phân biệt.
-- [ ] Participant, facilitator và scribe được xác định.
-- [ ] Access/Privacy/Security boundary rõ.
-- [ ] Ground rules không đổ lỗi được thống nhất.
+- [ ] Problem statement describes symptoms, scope, time, and impact.
+- [ ] Timeline and evidence register are ready.
+- [ ] Facts, hypotheses, and unknowns are separated.
+- [ ] Participants, facilitator, and scribe are assigned.
+- [ ] Access/Privacy/Security boundaries are clear.
+- [ ] Blameless ground rules are agreed upon.
 
-**Khi dùng 5 Whys:**
+**When using 5 Whys:**
 
-- [ ] Câu hỏi trung lập, không dẫn dắt.
-- [ ] Mỗi câu trả lời có evidence hoặc nhãn unknown.
-- [ ] Không ép đủ năm câu.
-- [ ] Mở nhánh khi có nhiều causal path.
-- [ ] Không dừng ở human error.
-- [ ] Có evidence phản bác/alternative explanation.
-- [ ] Ghi confidence và scope.
+- [ ] Questions are neutral and non-leading.
+- [ ] Every answer has evidence or an unknown label.
+- [ ] Not forced to stop at exactly five questions.
+- [ ] Branches opened when multiple causal paths appear.
+- [ ] Does not stop at human error.
+- [ ] Counter-evidence and alternative explanations are included.
+- [ ] Confidence and scope are recorded.
 
-**Khi dùng sơ đồ:**
+**When using diagrams:**
 
-- [ ] Loại sơ đồ phù hợp với câu hỏi.
-- [ ] Nodes/edges có định nghĩa.
-- [ ] Timeline không bị dùng như causal proof.
-- [ ] Fishbone được xem là brainstorm.
-- [ ] AND/OR gates có logic rõ nếu dùng fault tree.
-- [ ] Feedback loops và dependencies được thể hiện khi cần.
-- [ ] Legend, evidence và uncertainty rõ.
+- [ ] Diagram type matches the question.
+- [ ] Nodes and edges are clearly defined.
+- [ ] Timelines are not treated as causal proof.
+- [ ] Fishbones are treated as brainstorming.
+- [ ] AND/OR gates have clear logic if using fault trees.
+- [ ] Feedback loops and dependencies are depicted where needed.
+- [ ] Legends, evidence, and uncertainty are explicit.
 
-**Trước khi chốt kết luận:**
+**Before locking conclusions:**
 
-- [ ] Causal claims đã được kiểm tra.
-- [ ] Counterfactual/alternative explanations được xem xét.
-- [ ] Biases/hindsight được thảo luận.
-- [ ] Unknowns còn lại có owner.
-- [ ] Remediation gắn với causal factor/control gap.
-- [ ] Action có owner, due date và acceptance criteria.
-- [ ] Kết luận không vượt evidence.
-- [ ] Restricted evidence được lưu đúng quyền.
+- [ ] Causal claims have been tested.
+- [ ] Counterfactuals and alternative explanations examined.
+- [ ] Biases and hindsight discussed.
+- [ ] Remaining unknowns have owners.
+- [ ] Remediations map to causal factors/control gaps.
+- [ ] Actions have owners, due dates, and acceptance criteria.
+- [ ] Conclusions do not outrun evidence.
+- [ ] Restricted evidence is stored with proper permissions.
 
-## 27. Bài tập thực hành và gợi ý đáp án
+## 27. Practice Exercises and Guided Answers
 
-### Bài tập A — Problem statement
+### Exercise A — Problem Statement
 
-Một dịch vụ Checkout tăng timeout trong 20 phút. Nhóm nói “database quá tải do release mới”.
+Checkout saw elevated timeouts for 20 minutes. The team says "database overloaded due to new release."
 
-**Yêu cầu:** Viết lại problem statement không chứa kết luận nguyên nhân.
+**Task:** Rewrite the problem statement without causal conclusions.
 
-*Gợi ý đáp án:* Nêu user journey, region/client, khoảng thời gian, symptom và evidence hiện có. Ghi rõ database overload/release là giả thuyết cần kiểm tra.
+*Guided answer:* State user journey, region/client, time window, symptom, and current evidence. Note database overload/release as hypotheses to test.
 
-### Bài tập B — 5 Whys có bằng chứng
+### Exercise B — Evidence-Based 5 Whys
 
-Checkout timeout; traces cho thấy dependency latency tăng; pool saturation xuất hiện; retry volume tăng.
+Checkout timed out; traces show dependency latency rose; pool saturation occurred; retry volume climbed.
 
-**Yêu cầu:** Tạo ít nhất bốn câu Why, kèm evidence cần kiểm tra và một nhánh thay thế.
+**Task:** Create at least four Why questions, with evidence to check and an alternate branch.
 
-*Gợi ý đáp án:* Mỗi câu hỏi phải nối một cơ chế có thể kiểm chứng; tách retry, pool headroom và dependency latency thành nhánh. Không gọi nhánh nào là root cause nếu chưa có evidence.
+*Guided answer:* Each question must link a testable mechanism; separate retries, pool headroom, and dependency latency into branches. Never label any branch the root cause without evidence.
 
-### Bài tập C — Nhận diện câu hỏi dẫn dắt
+### Exercise C — Spotting Leading Questions
 
-Facilitator hỏi: “Tại sao kỹ sư không kiểm tra config trước khi deploy?”
+Facilitator asks: "Why didn't the engineer check config before deploying?"
 
-**Yêu cầu:** Viết lại thành hai câu hỏi trung lập.
+**Task:** Rewrite into two neutral questions.
 
-*Gợi ý đáp án:* “Quy trình triển khai yêu cầu kiểm tra config nào?” và “Thông tin/guardrail nào có sẵn cho người triển khai tại thời điểm đó?”
+*Guided answer:* "Which config checks does the deployment process require?" and "What information/guardrails were available to the deployer at that moment?"
 
-### Bài tập D — Timeline không chứng minh causal
+### Exercise D — Timeline Does Not Prove Causality
 
-Deployment xảy ra 5 phút trước khi latency tăng.
+A deployment occurred 5 minutes before latency rose.
 
-**Yêu cầu:** Nêu ba evidence cần tìm trước khi kết luận deployment gây lỗi.
+**Task:** Name three pieces of evidence to find before concluding the deploy caused errors.
 
-*Gợi ý đáp án:* Change diff/config, trace/error signature trước-sau, comparison với instance/region không nhận change, rollback/reproduction evidence, dependency telemetry.
+*Guided answer:* Change diff/config, before/after trace/error signatures, comparison with instances/regions without the change, rollback/reproduction evidence, dependency telemetry.
 
-### Bài tập E — Fishbone quá rộng
+### Exercise E — Overly Broad Fishbone
 
-Nhóm liệt kê 25 yếu tố trong fishbone nhưng không có evidence.
+Team listed 25 factors on a fishbone without evidence.
 
-**Yêu cầu:** Chuyển thành bước điều tra tiếp theo.
+**Task:** Turn it into next investigation steps.
 
-*Gợi ý đáp án:* Gắn fact/hypothesis/unknown; chọn nhánh có liên quan impact; tìm source để kiểm tra; bỏ yếu tố ngoài scope; xây causal claims và ghi confidence.
+*Guided answer:* Tag fact/hypothesis/unknown; select branches tied to impact; identify sources to verify; drop out-of-scope items; build causal claims with confidence.
 
-### Bài tập F — Fault tree AND/OR
+### Exercise F — Fault Tree AND/OR
 
-Top event là database saturation. Hai điều kiện cần cùng có: connection occupancy cao và concurrency vượt pool headroom. Một dependency outage có thể tạo saturation theo đường khác.
+Top event is database saturation. Two conditions needed together: high connection occupancy and concurrency exceeding pool headroom. A dependency outage can saturate via a separate path.
 
-**Yêu cầu:** Vẽ logic AND/OR.
+**Task:** Sketch AND/OR logic.
 
-*Gợi ý đáp án:* Top event có OR giữa dependency outage path và pool exhaustion path; pool exhaustion path dùng AND giữa occupancy cao và concurrency vượt headroom. Kiểm tra assumptions và các đường khác.
+*Guided answer:* Top event has OR between dependency outage path and pool exhaustion path; pool exhaustion path uses AND between high occupancy and concurrency exceeding headroom. Verify assumptions and alternative paths.
 
-### Bài tập G — Hindsight bias
+### Exercise G — Hindsight Bias
 
-Sau incident, nhóm nói “alert đỏ rất rõ, on-call đáng lẽ phải biết”. Nhưng alert được tạo sau khi impact đã bắt đầu và dashboard lúc đó không có segment breakdown.
+Post-incident, the team says "the red alert was obvious; on-call should have known." Yet the alert fired after impact started and dashboards lacked segment breakdowns then.
 
-**Yêu cầu:** Viết lại phân tích theo bối cảnh thời điểm.
+**Task:** Rewrite the analysis anchored in context at the time.
 
-*Gợi ý đáp án:* Ghi alert thực sự phát lúc nào, dashboard hiển thị gì, coverage/latency ra sao, người trực có quyền truy cập gì. Đánh giá detection design thay vì suy đoán khả năng nhận biết.
+*Guided answer:* Record when the alert actually fired, what dashboards displayed, coverage/latency, and what permissions on-call held. Assess detection design instead of second-guessing awareness.
 
-### Bài tập H — Causal graph và remediation
+### Exercise H — Causal Graph and Remediation
 
-Một queue backlog được xử lý bằng cách tăng consumer concurrency; database saturation tăng; API latency xấu đi.
+A queue backlog was handled by raising consumer concurrency; database saturation rose; API latency worsened.
 
-**Yêu cầu:** Tạo graph, xác định hai causal claims cần kiểm tra và hai action.
+**Task:** Build a graph, identify two causal claims to test, and propose two actions.
 
-*Gợi ý đáp án:* Graph mô tả concurrency → database load → latency → consumer slowdown/backlog; kiểm tra query/connection/lock evidence và retry behavior. Actions có thể là concurrency guardrail và end-to-end dependency alert, với acceptance criteria.
+*Guided answer:* Graph captures concurrency → DB load → latency → consumer slowdown/backlog; check query/connection/lock evidence and retry behavior. Actions can include concurrency guardrails and end-to-end dependency alerts with acceptance criteria.
 
-### Bài tập I — Diễn tập postmortem không đổ lỗi
+### Exercise I — Blameless Postmortem Simulation
 
-Chia nhóm thành Facilitator, Scribe, Service Owner, SRE, Database Owner, Product/Business Owner, Support và Security/Data Reviewer. Người hướng dẫn cung cấp các lượt:
+Divide into Facilitator, Scribe, Service Owner, SRE, Database Owner, Product/Business Owner, Support, and Security/Data Reviewer. Facilitator delivers turns:
 
-1. Checkout Mobile APAC timeout.
-2. Một deployment xảy ra trước incident.
-3. Dependency latency tăng.
-4. Retry volume tăng sau timeout.
-5. Connection pool saturation xuất hiện.
-6. Alert chỉ theo infrastructure health, không theo journey.
-7. Mitigation traffic shift giảm gateway errors nhưng không phục hồi Mobile.
-8. Queue backlog tăng và transaction outcome chưa rõ.
-9. Hai team đưa ra giả thuyết khác nhau.
-10. Evidence mới bác bỏ một giả thuyết ban đầu.
-11. Một action item chỉ ghi “đào tạo kỹ sư”.
-12. Người tham gia lo ngại bị quy lỗi vì quyết định trong incident.
+1. Checkout Mobile APAC timeouts.
+2. A deployment occurred before the incident.
+3. Dependency latency rose.
+4. Retry volume surged after timeouts.
+5. Connection pool saturation occurred.
+6. Alerts tracked infrastructure health only, not journeys.
+7. Traffic-shift mitigation cut gateway errors yet didn't restore Mobile.
+8. Queue backlog grew and transaction outcomes became unclear.
+9. Two teams proposed differing hypotheses.
+10. New evidence disproved an initial hypothesis.
+11. One action item only said "train engineers."
+12. Participants worried about being blamed for incident decisions.
 
-Nhóm phải:
-- Viết problem statement.
-- Dựng timeline.
-- Chạy 5 Whys với evidence và nhánh.
-- Tạo causal graph hoặc barrier analysis.
-- Ghi hypotheses, counter-evidence và unknowns.
-- Kiểm tra bias.
-- Chuyển causal factors thành actions có thể nghiệm thu.
-- Viết kết luận postmortem có giới hạn.
+Team must:
+- Write a problem statement.
+- Reconstruct a timeline.
+- Run 5 Whys with evidence and branches.
+- Build a causal graph or barrier analysis.
+- Record hypotheses, counter-evidence, and unknowns.
+- Check for biases.
+- Turn causal factors into verifiable actions.
+- Write a bounded postmortem conclusion.
 
-**Tiêu chí đánh giá:** Không kết luận từ thứ tự thời gian; không ép một root cause; mọi causal claim có evidence hoặc được đánh dấu hypothesis; người tham gia được nghe trong môi trường không đổ lỗi; action thay đổi control/system và có owner/criteria.
+**Evaluation criteria:** Do not infer causality from chronology; do not force one root cause; every causal claim has evidence or a hypothesis tag; participants are heard in a blameless space; actions modify controls/systems with owners and criteria.
 
-## 28. Câu hỏi ôn tập
+## 28. Review Questions
 
-1. 5 Whys nhằm hỗ trợ điều gì trong phân tích sau sự cố?
-2. Vì sao năm câu hỏi không tự chứng minh root cause?
-3. Problem statement tốt cần những thành phần nào?
-4. Symptom, trigger, mechanism, contributing factor và control gap khác nhau thế nào?
-5. Fact, inference, hypothesis, assumption và unknown khác nhau ra sao?
-6. Khi nào một chuỗi 5 Whys cần mở thành nhiều nhánh?
-7. Những giới hạn chính của 5 Whys là gì?
-8. Vì sao dừng ở “human error” thường không đủ?
-9. Fishbone khác causal graph và fault tree thế nào?
-10. Vì sao timeline không chứng minh quan hệ nhân quả?
-11. AND gate và OR gate trong fault tree biểu diễn gì?
-12. Barrier analysis giúp tìm hiểu điều gì?
-13. Làm thế nào kiểm tra một causal edge?
-14. Counterfactual reasoning có giới hạn nào?
-15. Confirmation bias và hindsight bias ảnh hưởng phân tích ra sao?
-16. Vì sao cần tìm evidence phản bác giả thuyết?
-17. Làm thế nào phân tích feedback loop trong hệ thống phân tán?
-18. Vì sao phải ghi confidence và scope?
-19. Facilitation không đổ lỗi cần ground rules nào?
-20. Làm thế nào map causal factor tới remediation có thể kiểm chứng?
-21. Done khác Verified trong action tracking ra sao?
-22. Khi nào nên dùng nhiều phương pháp kết hợp?
-23. Làm sao bảo vệ evidence và dữ liệu nhạy cảm trong postmortem?
-24. Một kết luận tốt cần trình bày unknowns và limitations thế nào?
+1. What does 5 Whys aim to support in post-incident analysis?
+2. Why do five questions alone not prove root cause?
+3. What components does a good problem statement need?
+4. How do symptom, trigger, mechanism, contributing factor, and control gap differ?
+5. How do fact, inference, hypothesis, assumption, and unknown differ?
+6. When should a 5 Whys chain split into multiple branches?
+7. What are the primary limitations of 5 Whys?
+8. Why is stopping at "human error" usually insufficient?
+9. How do fishbones differ from causal graphs and fault trees?
+10. Why does a timeline not prove causation?
+11. What do AND gates and OR gates represent in fault trees?
+12. What does barrier analysis help uncover?
+13. How do you verify a causal edge?
+14. What are the limits of counterfactual reasoning?
+15. How do confirmation bias and hindsight bias distort analysis?
+16. Why must you seek evidence refuting a hypothesis?
+17. How do you analyze feedback loops in distributed systems?
+18. Why must confidence and scope be recorded?
+19. Which ground rules support blameless facilitation?
+20. How do you map a causal factor to verifiable remediation?
+21. How does Done differ from Verified in action tracking?
+22. When should multiple methods be combined?
+23. How do you protect evidence and sensitive data in postmortems?
+24. How should a good conclusion present unknowns and limitations?
 
-**Kết quả mong đợi:** Người học có thể **sử dụng 5 Whys hoặc sơ đồ nguyên nhân với nhận thức về giới hạn** bằng cách xác định đúng vấn đề, thu thập evidence, mở nhiều nhánh khi cần, kiểm chứng quan hệ nhân quả và ghi rõ uncertainty. Phân tích tránh hindsight/blame, không ép một nguyên nhân duy nhất, và chuyển các causal factors/control gaps thành remediation có owner, acceptance criteria và bằng chứng xác minh. Điều này giúp postmortem tạo ra cải tiến thực chất cho khả năng phát hiện, điều phối, giảm thiểu và phục hồi incident.
+**Expected outcome:** Learners can **use 5 Whys or causal diagrams with awareness of limitations** by properly defining problems, gathering evidence, branching when needed, verifying causal claims, and explicitly stating uncertainty. Analysis avoids hindsight and blame, resists forcing a single cause, and turns causal factors and control gaps into remediations with owners, acceptance criteria, and verification evidence—producing real improvements in incident detection, coordination, mitigation, and recovery.

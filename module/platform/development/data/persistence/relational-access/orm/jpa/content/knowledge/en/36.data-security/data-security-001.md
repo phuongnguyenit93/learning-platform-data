@@ -1,8 +1,8 @@
-# Tham số hóa JPQL và native SQL để tránh ghép giá trị không tin cậy
+# Parameterizing JPQL and Native SQL to Avoid Concatenating Untrusted Values
 
-Trong ứng dụng truy cập dữ liệu quan hệ qua **Jakarta Persistence (JPA)**, truy vấn thường phải nhận dữ liệu từ HTTP request, message queue, file import, CSV, cookie, header hoặc một hệ thống tích hợp. Những giá trị đó có thể là email, từ khóa tìm kiếm, mã đơn hàng, danh sách ID hay khoảng thời gian.
+In applications that access relational data through **Jakarta Persistence (JPA)**, queries often need to accept data from HTTP requests, message queues, import files, CSVs, cookies, headers, or integrated systems. Those values may be emails, search keywords, order codes, ID lists, or time ranges.
 
-Một lỗi nguy hiểm là **đặt thẳng giá trị không tin cậy vào chuỗi JPQL hoặc SQL**:
+A dangerous mistake is **putting untrusted values directly into a JPQL or SQL string**:
 
 ```java
 String jpql =
@@ -15,9 +15,9 @@ List<UserAccount> users =
       .getResultList();
 ```
 
-Nếu input chứa dấu nháy hoặc cú pháp có ý nghĩa với ngôn ngữ truy vấn, dữ liệu có thể làm thay đổi cấu trúc câu lệnh thay vì được so sánh như một giá trị thông thường. Hậu quả có thể là đọc dữ liệu ngoài dự kiến, sửa/xóa nhầm dữ liệu, bỏ qua điều kiện lọc hoặc gây lỗi và lộ thông tin.
+If the input contains quotes or syntax meaningful to the query language, the data can alter the statement structure instead of being compared as an ordinary value. The consequences can be reading unintended data, modifying/deleting the wrong data, bypassing filter conditions, or causing errors and leaking information.
 
-Cách viết đúng là dùng **tham số truy vấn (bind parameters)**:
+The right approach is to use **query parameters (bind parameters)**:
 
 ```java
 List<UserAccount> users = em.createQuery(
@@ -32,31 +32,31 @@ List<UserAccount> users = em.createQuery(
 .getResultList();
 ```
 
-Giá trị được truyền riêng khỏi cấu trúc truy vấn. Kể cả khi nó chứa dấu nháy, dấu chấm phẩy hay những từ giống từ khóa SQL, giá trị vẫn được xử lý như **dữ liệu**, không trở thành điều kiện JPQL bổ sung.
+The value is passed separately from the query structure. Even when it contains quotes, semicolons, or words resembling SQL keywords, the value is still treated as **data**, not as an additional JPQL condition.
 
-Bài học thuộc chủ đề **Data Persistence Relational Access ORM JPA**, chương **Bảo mật dữ liệu**, với đề mục trực tiếp **“Tham số hóa JPQL và native SQL để tránh ghép giá trị không tin cậy”**.
+This lesson belongs to the topic **Data Persistence Relational Access ORM JPA**, chapter **Data Security**, with the direct heading **“Parameterizing JPQL and Native SQL to Avoid Concatenating Untrusted Values”**.
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện lỗi ghép input vào JPQL/native SQL.
-2. Sử dụng named và positional parameters đúng chỗ với `EntityManager`.
-3. Phân biệt cú pháp JPQL (entity/attribute) và native SQL (table/column).
-4. Dùng Criteria API để cấu trúc động không đi qua string concatenation tùy tiện.
-5. Biết **tham số không thể thay tên bảng, tên cột, keyword hoặc hướng `ORDER BY`**.
-6. Xây dựng allowlist cho sorting, filtering và dynamic SQL structure.
-7. Escape wildcard `%`, `_` và escape character trong `LIKE`.
-8. Xử lý `IN`, danh sách rỗng, `NULL`, kiểu dữ liệu và pagination.
-9. Không nhầm query parameterization với authorization, tenant isolation hoặc validation.
-10. Thiết kế kiểm thử an toàn cho input chứa ký tự đặc biệt và các đường truy vấn thực.
-11. Hiểu tác động đến performance, statement reuse, logging và exception handling.
+1. Identify bugs where input is concatenated into JPQL/native SQL.
+2. Use named and positional parameters in the right places with `EntityManager`.
+3. Distinguish JPQL syntax (entity/attribute) and native SQL syntax (table/column).
+4. Use the Criteria API for dynamic structure without going through arbitrary string concatenation.
+5. Know that **parameters cannot replace table names, column names, keywords, or `ORDER BY` direction**.
+6. Build allowlists for sorting, filtering, and dynamic SQL structure.
+7. Escape `%`, `_` wildcards and the escape character in `LIKE`.
+8. Handle `IN`, empty lists, `NULL`, data types, and pagination.
+9. Avoid confusing query parameterization with authorization, tenant isolation, or validation.
+10. Design security tests for inputs containing special characters and real query paths.
+11. Understand impacts on performance, statement reuse, logging, and exception handling.
 
-**Nguyên tắc trung tâm:** *Giữ cấu trúc truy vấn do ứng dụng kiểm soát; truyền mọi giá trị không tin cậy qua tham số có kiểu phù hợp. Những thành phần không thể bind phải được chọn từ allowlist đóng, không được lấy trực tiếp từ input.*
+**Core principle:** *Keep the query structure under the application's control; pass every untrusted value through properly typed parameters. Components that cannot be bound must be chosen from a closed allowlist, never taken directly from input.*
 
 ---
 
-## 1. SQL injection và JPQL injection bắt đầu từ việc trộn mã với dữ liệu
+## 1. SQL injection and JPQL injection begin with mixing code and data
 
-Một câu truy vấn là một ngôn ngữ có cấu trúc:
+A query is a structured language:
 
 ```sql
 SELECT *
@@ -65,9 +65,9 @@ WHERE tenant_id = 10
   AND email = 'alice@example.com';
 ```
 
-Các từ khóa `SELECT`, `FROM`, `WHERE`, tên cột, toán tử và các dấu phân cách có **ý nghĩa cú pháp**. `alice@example.com` là **giá trị dữ liệu**.
+The keywords `SELECT`, `FROM`, `WHERE`, column names, operators, and delimiters have **syntactic meaning**. `alice@example.com` is a **data value**.
 
-Khi lập trình viên ghép giá trị vào chuỗi SQL:
+When a developer concatenates a value into a SQL string:
 
 ```java
 String sql =
@@ -76,9 +76,9 @@ String sql =
     + "'";
 ```
 
-giá trị input trở thành một phần của **nguồn SQL** trước khi database parser phân tích.
+the input value becomes part of the **SQL source** before the database parser analyzes it.
 
-Điều tương tự xảy ra với JPQL:
+The same thing happens with JPQL:
 
 ```java
 String jpql =
@@ -86,24 +86,24 @@ String jpql =
     + "WHERE u.email = '" + input + "'";
 ```
 
-JPA provider cần parse JPQL, chuyển nó thành SQL và gửi xuống database. Nếu input đã được ghép vào JPQL source, provider **không có cơ sở để phân biệt phần nào là template tin cậy và phần nào vốn là dữ liệu**.
+The JPA provider has to parse the JPQL, translate it to SQL, and send it to the database. If the input has already been concatenated into the JPQL source, the provider **has no basis to distinguish which part is the trusted template and which part was originally data**.
 
-### 1.1. Ranh giới tin cậy
+### 1.1. Trust boundary
 
-Có thể hình dung:
+This can be visualized as:
 
 ```text
 Untrusted user input
         |
-        |   Cách SAI: nối vào JPQL/SQL text
+        |   WRONG way: concatenate into JPQL/SQL text
         v
-Query source text bị thay đổi
+Query source text is altered
         |
         v
-JPQL/SQL parser xử lý input như cú pháp
+JPQL/SQL parser treats input as syntax
 ```
 
-Cách đúng:
+The right way:
 
 ```text
 Trusted query template ──────> JPQL/SQL parser
@@ -111,31 +111,31 @@ Trusted query template ──────> JPQL/SQL parser
 Untrusted input ──────────────> Bind parameter
                                       |
                                       v
-                          Execute với data value
+                          Execute with data value
 ```
 
-**Không có nghĩa dùng tham số sẽ sửa mọi lỗ hổng bảo mật.** Nó tập trung bảo vệ ranh giới **dữ liệu–cú pháp** tại query API.
+**This does not mean using parameters fixes every security vulnerability.** It focuses on protecting the **data–syntax** boundary at the query API.
 
-### 1.2. Mã từ upstream service cũng có thể không tin cậy
+### 1.2. Data from upstream services can also be untrusted
 
-“Không tin cậy” không chỉ có input do người dùng cuối gõ:
+“Untrusted” does not only mean input typed by end users:
 
-- CSV upload.
-- Header/request query string.
-- Một message trong queue.
-- Dữ liệu cũ đã lưu trong database.
-- Response từ một service khác.
-- Cấu hình do admin không chuyên kỹ thuật nhập.
-- Tên file hoặc ID được chuyển qua nhiều tầng.
-- Tham số truyền vào job/scheduler.
+- CSV uploads.
+- Headers/request query strings.
+- A message in a queue.
+- Old data already stored in the database.
+- Responses from another service.
+- Configuration entered by non-technical admins.
+- File names or IDs passed across multiple layers.
+- Parameters passed into jobs/schedulers.
 
-Một giá trị đã được lưu trong DB không tự trở thành trusted SQL fragment khi ứng dụng đọc lại và ghép vào câu query sau này. Đó có thể là **second-order injection**.
+A value already stored in the DB does not automatically become a trusted SQL fragment when the application reads it back and concatenates it into a query later. That can be **second-order injection**.
 
 ---
 
-## 2. Mô hình ví dụ xuyên suốt
+## 2. Running example model
 
-Dùng một entity tài khoản và một entity đơn hàng để minh họa.
+Use an account entity and an order entity for illustration.
 
 ### 2.1. UserAccount entity
 
@@ -264,11 +264,11 @@ public class PurchaseOrder {
 }
 ```
 
-Các entity chỉ phục vụ bài học bảo mật truy vấn. Để chạy một ứng dụng hoàn chỉnh, cần constructor/domain methods, DDL/migrations, repositories và business rules tương ứng.
+These entities only serve the query security lesson. To run a complete application, corresponding constructors/domain methods, DDL/migrations, repositories, and business rules are needed.
 
-### 2.3. Bảng database tương ứng
+### 2.3. Corresponding database tables
 
-Ví dụ DDL PostgreSQL:
+PostgreSQL DDL example:
 
 ```sql
 CREATE TABLE user_accounts (
@@ -289,15 +289,15 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-**Lưu ý quan trọng về multi-tenant:** hai bảng đều có `tenant_id`. Tham số hóa giúp không đổi cú pháp query, nhưng **không tự ngăn người dùng truy cập tenant khác**. Cần authorization/tenant scoping độc lập.
+**Important note on multi-tenancy:** both tables have `tenant_id`. Parameterization prevents altering query syntax, but **does not automatically stop users from accessing another tenant**. Independent authorization/tenant scoping is required.
 
 ---
 
-# Phần I — Tham số hóa JPQL
+# Part I — Parameterizing JPQL
 
-## 3. Lỗi ghép giá trị vào JPQL
+## 3. The mistake of concatenating values into JPQL
 
-Một phương thức dễ mắc lỗi:
+An error-prone method:
 
 ```java
 public List<UserAccount> findByEmailUnsafe(String input) {
@@ -310,19 +310,19 @@ public List<UserAccount> findByEmailUnsafe(String input) {
 }
 ```
 
-Với input bình thường, code có thể “chạy được” và khiến người viết chủ quan.
+With normal input, the code can “work” and make the author overconfident.
 
-Nhưng các giá trị có dấu nháy đơn hoặc chuỗi giống toán tử truy vấn có thể làm JPQL:
+But values with single quotes or strings resembling query operators can cause the JPQL to:
 
-- Bị lỗi cú pháp.
-- Thay đổi nghĩa của biểu thức `WHERE`.
-- Vô hiệu hóa một phần điều kiện.
-- Trả nhiều bản ghi hơn mong đợi.
-- Gây lộ dữ liệu nếu query thiếu các hàng rào authorization khác.
+- Fail with a syntax error.
+- Change the meaning of the `WHERE` expression.
+- Disable part of a condition.
+- Return more records than expected.
+- Cause data leaks if the query lacks other authorization guardrails.
 
-Không nên tự “sửa” bằng cách chặn một số từ khóa hoặc dấu nháy. Đó là chiến lược blacklist không đầy đủ.
+You should not try to “fix” it by blocking certain keywords or quotes. That is an incomplete blacklist strategy.
 
-### 3.1. Cách đúng với named parameter
+### 3.1. The right way with a named parameter
 
 ```java
 public List<UserAccount> findByEmailSafe(String input) {
@@ -339,9 +339,9 @@ public List<UserAccount> findByEmailSafe(String input) {
 }
 ```
 
-`input` được bind như một `String` value; JPA provider chịu trách nhiệm chuyển nó thành parameter value ở tầng truy vấn phù hợp.
+`input` is bound as a `String` value; the JPA provider is responsible for passing it as a parameter value at the appropriate query layer.
 
-### 3.2. Query structure là cố định
+### 3.2. Query structure is fixed
 
 ```text
 JPQL template:
@@ -351,48 +351,48 @@ Parameter:
     email = <input>
 
 Parser:
-    Parse template, không parse input thành JPQL source
+    Parses the template, does not parse input as JPQL source
 ```
 
-Tập dữ liệu trả về có thể thay đổi vì **giá trị được so sánh khác nhau**, nhưng input không được tự thêm `OR`, `JOIN`, `ORDER BY` hay `DELETE` vào cú pháp query.
+The returned dataset can change because **the compared value differs**, but the input cannot inject `OR`, `JOIN`, `ORDER BY`, or `DELETE` into the query syntax.
 
-### 3.3. Không cần tự escape dấu nháy cho equality
+### 3.3. Do not manually escape quotes for equality
 
-Khi dùng binding:
+When using binding:
 
 ```java
 .setParameter("email", "o'hara@example.test")
 ```
 
-JPA/driver xử lý value; không cần tự biến dấu `'` thành `''` bằng string replacement.
+JPA/driver handles the value; there is no need to manually turn `'` into `''` with string replacement.
 
-Tự escape thủ công trước khi bind có thể làm thay đổi dữ liệu:
+Manually escaping before binding can alter the data:
 
 ```text
 o'hara@example.test
 ```
 
-thành:
+into:
 
 ```text
 o''hara@example.test
 ```
 
-mà ứng dụng lại đi so sánh sai giá trị.
+causing the application to compare the wrong value.
 
-**Binding là giải pháp, không phải tự sanitize cú pháp SQL rồi ghép chuỗi.**
+**Binding is the solution, not manually sanitizing SQL syntax and then concatenating strings.**
 
 ---
 
-## 4. Named parameters của JPQL
+## 4. Named parameters in JPQL
 
-Named parameter có dạng:
+A named parameter has the form:
 
 ```jpql
 :parameterName
 ```
 
-Ví dụ:
+Example:
 
 ```java
 TypedQuery<UserAccount> query = em.createQuery(
@@ -411,15 +411,15 @@ query.setParameter("email", email);
 List<UserAccount> result = query.getResultList();
 ```
 
-### 4.1. Ưu điểm
+### 4.1. Advantages
 
-- Tên rõ nghĩa.
-- Tránh phụ thuộc thứ tự các vị trí.
-- Có thể sử dụng một parameter nhiều lần.
-- Dễ mở rộng truy vấn và đọc review.
-- Tách input khỏi query structure.
+- Meaningful names.
+- Avoids dependency on positional ordering.
+- Allows reusing the same parameter multiple times.
+- Easy to extend queries and read during code review.
+- Separates input from query structure.
 
-### 4.2. Lặp lại cùng parameter
+### 4.2. Repeating the same parameter
 
 ```java
 em.createQuery(
@@ -435,11 +435,11 @@ em.createQuery(
 .getResultList();
 ```
 
-Đây là equality comparison trên hai fields. Nếu cần `LIKE`, phải xử lý wildcard semantics riêng ở phần sau.
+This is an equality comparison on two fields. If `LIKE` is needed, wildcard semantics must be handled separately in a later section.
 
-### 4.3. Lỗi thường gặp
+### 4.3. Common mistakes
 
-**Quên bind:**
+**Forgetting to bind:**
 
 ```java
 var query = em.createQuery(
@@ -447,32 +447,32 @@ var query = em.createQuery(
     UserAccount.class
 );
 
-query.getResultList(); // Chưa setParameter("email", ...).
+query.getResultList(); // setParameter("email", ...) not called yet.
 ```
 
-**Bind sai tên:**
+**Binding with the wrong name:**
 
 ```java
 query.setParameter("userEmail", email);
 ```
 
-Trong khi template khai báo `:email`.
+Whereas the template declared `:email`.
 
-**Thêm dấu hai chấm vào tên khi bind:**
+**Adding a colon to the name when binding:**
 
 ```java
-query.setParameter(":email", email); // Không dùng dạng này.
+query.setParameter(":email", email); // Do not use this form.
 ```
 
-Thông thường tên truyền vào API là `"email"`, không có dấu `:`.
+Typically the name passed to the API is `"email"`, without the `:` prefix.
 
-Lỗi bind parameter là lỗi application, không nên bị dịch thành “không tìm thấy account”.
+A parameter binding mistake is an application bug, and should not be translated as “account not found”.
 
 ---
 
-## 5. Positional parameters của JPQL
+## 5. Positional parameters in JPQL
 
-JPQL cũng hỗ trợ positional parameters:
+JPQL also supports positional parameters:
 
 ```java
 List<UserAccount> users = em.createQuery(
@@ -489,40 +489,40 @@ List<UserAccount> users = em.createQuery(
 .getResultList();
 ```
 
-Ở đây `?1` là tham số vị trí số 1 và `?2` là vị trí số 2.
+Here `?1` is positional parameter 1 and `?2` is position 2.
 
-### 5.1. Chỉ số bắt đầu từ 1
+### 5.1. Indexing starts at 1
 
-Không dùng `setParameter(0, ...)` cho vị trí đầu trong JPA.
+Do not use `setParameter(0, ...)` for the first position in JPA.
 
-### 5.2. Không tự tạo positional marker từ input
+### 5.2. Do not construct positional markers from input
 
-Sai:
+Wrong:
 
 ```java
 String jpql = "SELECT u FROM UserAccount u WHERE u.id = ?"
     + requestParameterIndex;
 ```
 
-Đây là việc biến input thành **query source**. Marker và cấu trúc query phải do code quyết định.
+This turns input into **query source**. Markers and query structure must be decided by code.
 
-### 5.3. Chọn named hay positional?
+### 5.3. Choosing named or positional?
 
-| Trường hợp | Gợi ý |
+| Case | Recommendation |
 | --- | --- |
-| JPQL nhiều tham số | Named parameters dễ đọc |
-| JPQL truy vấn ngắn | Cả hai đều hợp lệ |
-| Native SQL cần khả chuyển | Kiểm tra positional marker theo JPA provider |
-| Query do Criteria API xây dựng | Dùng `ParameterExpression`/typed expressions |
-| Truy vấn động nhiều nhánh | Criteria API hoặc query builder giữ structure trusted |
+| JPQL with many parameters | Named parameters are easier to read |
+| Short JPQL queries | Both are valid |
+| Native SQL needing portability | Check positional markers per JPA provider |
+| Query built by Criteria API | Use `ParameterExpression`/typed expressions |
+| Multi-branch dynamic queries | Criteria API or query builder keeping structure trusted |
 
-Không trộn named và positional parameters bừa bãi trong cùng một query; giữ quy ước rõ để tránh lỗi/provider portability.
+Do not mix named and positional parameters haphazardly in the same query; keep a clear convention to avoid errors/provider portability issues.
 
 ---
 
-## 6. Kiểu dữ liệu là một phần của an toàn và tính đúng
+## 6. Data types are part of safety and correctness
 
-Bind parameter không có nghĩa ứng dụng bỏ qua **kiểu dữ liệu**.
+Binding parameters does not mean the application ignores **data types**.
 
 ### 6.1. Long ID
 
@@ -541,7 +541,7 @@ UserAccount account = em.createQuery(
 .getSingleResult();
 ```
 
-Đừng lấy chuỗi ID rồi ghép vào JPQL:
+Do not take an ID string and concatenate it into JPQL:
 
 ```java
 "... WHERE u.id = " + rawIdFromRequest
@@ -564,24 +564,24 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-Không dùng `double` cho tiền khi domain dùng `BigDecimal`, và không ghép chuỗi thập phân tùy locale vào SQL source.
+Do not use `double` for money when the domain uses `BigDecimal`, and do not concatenate locale-dependent decimal strings into SQL source.
 
 ### 6.3. Enum
 
-Nếu entity có:
+If the entity has:
 
 ```java
 @Enumerated(EnumType.STRING)
 private OrderStatus status;
 ```
 
-JPQL nên nhận enum value:
+JPQL should accept the enum value:
 
 ```java
 query.setParameter("status", OrderStatus.CONFIRMED);
 ```
 
-Không tự ghép tên enum vào source query.
+Do not concatenate enum names directly into the query source.
 
 ### 6.4. Instant/LocalDateTime/LocalDate
 
@@ -603,44 +603,44 @@ em.createQuery(
 .getResultList();
 ```
 
-Ưu tiên một khoảng **half-open** `[from, to)` để xử lý ranh giới thời gian rõ ràng.
+Prefer a **half-open** interval `[from, to)` to handle time boundaries clearly.
 
-Dù đã bind an toàn, vẫn cần thống nhất timezone/type mapping, kiểm tra `from < to` và không cho query range vô hạn gây quá tải.
-
----
-
-## 7. Tránh biến validation thành “chống injection giả”
-
-Validation vẫn quan trọng:
-
-- Email đúng format.
-- ID có kiểu số và thuộc range hợp lệ.
-- Từ khóa không vượt độ dài giới hạn.
-- Thời gian bắt đầu trước thời gian kết thúc.
-- Danh sách ID không vượt số lượng cho phép.
-- Kiểu enum thuộc tập được hỗ trợ.
-
-Nhưng **validation không phải thay thế cho parameter binding**.
-
-Sai về tư duy:
-
-> “Tôi đã kiểm tra input không có dấu nháy đơn nên có thể nối vào SQL.”
-
-Một blacklist ký tự không hiểu hết các biến thể của ngôn ngữ truy vấn, encoding, comment, functions hoặc driver behavior.
-
-Đúng:
-
-> “Tôi bind value để ngăn input trở thành syntax; tôi validation value để bảo đảm nghiệp vụ, tài nguyên và error messages.”
-
-### 7.1. Không yêu cầu email loại bỏ ký tự hợp lệ chỉ để tránh SQL injection
-
-Có những ký tự như dấu nháy đơn có thể xuất hiện trong dữ liệu hợp lệ tùy domain. Không ép dữ liệu trở nên khác chỉ để phù hợp với string concatenation nguy hiểm.
+Even when bound safely, timezone/type mapping must still be consistent, `from < to` must be checked, and unbounded query ranges must be disallowed to prevent overload.
 
 ---
 
-# Phần II — Native SQL
+## 7. Avoid turning validation into “fake injection defense”
 
-## 8. Native query khác JPQL ở ngôn ngữ và portability
+Validation is still important:
+
+- Email has valid format.
+- ID is numeric and within valid range.
+- Keyword does not exceed max length.
+- Start time precedes end time.
+- ID list does not exceed allowed count.
+- Enum type belongs to the supported set.
+
+But **validation is not a substitute for parameter binding**.
+
+Wrong mindset:
+
+> “I checked that the input has no single quotes, so I can concatenate it into SQL.”
+
+A character blacklist cannot anticipate all variants of query languages, encodings, comments, functions, or driver behaviors.
+
+Right:
+
+> “I bind values to prevent input from becoming syntax; I validate values to guarantee business rules, resources, and error messages.”
+
+### 7.1. Do not reject valid domain characters in email just to avoid SQL injection
+
+Characters like single quotes can appear in valid data depending on the domain. Do not distort valid data just to accommodate dangerous string concatenation.
+
+---
+
+# Part II — Native SQL
+
+## 8. Native queries differ from JPQL in language and portability
 
 JPQL:
 
@@ -664,18 +664,18 @@ em.createNativeQuery(
 .getResultList();
 ```
 
-Ở native SQL:
+In native SQL:
 
-- `user_accounts` là tên bảng DB.
-- `email` là cột SQL.
-- SQL được database/dialect hiểu trực tiếp.
-- JPA provider vẫn cung cấp parameter binding, nhưng cú pháp chi tiết có thể khác theo provider.
+- `user_accounts` is the DB table name.
+- `email` is the SQL column.
+- SQL is interpreted directly by the database/dialect.
+- The JPA provider still provides parameter binding, though detailed syntax may differ by provider.
 
-**Không trộn tên entity JPQL với table SQL.**
+**Do not mix JPQL entity names with SQL tables.**
 
-### 8.1. Native SQL cũng cần binding
+### 8.1. Native SQL also needs binding
 
-Sai:
+Wrong:
 
 ```java
 String sql =
@@ -687,7 +687,7 @@ em.createNativeQuery(sql, UserAccount.class)
     .getResultList();
 ```
 
-Đúng:
+Right:
 
 ```java
 em.createNativeQuery(
@@ -698,11 +698,11 @@ em.createNativeQuery(
 .getResultList();
 ```
 
-Đây là positional parameter minh họa. Với native SQL, hãy kiểm tra placeholder syntax và positional binding được provider/driver thực tế hỗ trợ.
+This is an illustrative positional parameter. For native SQL, verify the placeholder syntax and positional binding actually supported by your provider/driver.
 
-### 8.2. Named params trong native SQL là câu chuyện portability
+### 8.2. Named params in native SQL are a portability concern
 
-Nhiều Hibernate projects viết:
+Many Hibernate projects write:
 
 ```java
 em.createNativeQuery(
@@ -719,34 +719,34 @@ em.createNativeQuery(
 .getResultList();
 ```
 
-Cú pháp này thường được Hibernate hỗ trợ, nhưng **không được giả định mọi JPA provider/Jakarta Persistence version hỗ trợ native named parameters theo cùng cách**.
+This syntax is commonly supported by Hibernate, but **do not assume every JPA provider/Jakarta Persistence version supports native named parameters the same way**.
 
-Khi portability là ưu tiên, dùng phương án positional parameter được provider/JPA version mục tiêu hỗ trợ và có integration test.
+When portability is a priority, use the positional parameter approach supported by the target provider/JPA version and back it with integration tests.
 
-### 8.3. Positional marker giữa JDBC và JPA
+### 8.3. Positional markers between JDBC and JPA
 
-JDBC `PreparedStatement` thường dùng `?`. JPQL positional parameters là `?1`, `?2`. Native queries đi qua một provider có thể dùng `?`, `?1` hoặc những quy tắc riêng.
+JDBC `PreparedStatement` typically uses `?`. JPQL positional parameters are `?1`, `?2`. Native queries going through a provider may use `?`, `?1`, or provider-specific rules.
 
-**Đừng copy thẳng cú pháp `?1` từ JPQL vào mọi native query mà không kiểm tra provider.** Binding trên JPA API vẫn dùng vị trí 1-based khi gọi `setParameter(int, value)`.
+**Do not blindly copy `?1` syntax from JPQL into every native query without checking the provider.** Binding on the JPA API still uses 1-based positions when calling `setParameter(int, value)`.
 
-### 8.4. Những ký tự SQL đặc biệt của DB có thể tương tác với parser provider
+### 8.4. DB-specific SQL characters can interact with the provider parser
 
-Ví dụ một số dialect dùng `?` như JSON operators hoặc dùng `::` cho casts, `:name` làm named marker. Provider parser có thể nhầm với parameter marker.
+For example, some dialects use `?` as JSON operators or `::` for casts, or `:name` as named markers. The provider parser might confuse them with parameter markers.
 
-Trong các trường hợp này, cân nhắc:
+In those cases, consider:
 
-- Chuyển sang cú pháp toán tử/function tương đương được provider xử lý rõ.
-- Dùng `CAST(...)` thay vì cú pháp vendor gây mơ hồ nếu phù hợp.
-- Sử dụng JDBC PreparedStatement trực tiếp trong một adapter có kiểm soát.
-- Kiểm thử integration với đúng dialect/provider.
+- Switching to equivalent operator/function syntax clearly handled by the provider.
+- Using `CAST(...)` instead of ambiguous vendor syntax where appropriate.
+- Using a JDBC PreparedStatement directly inside a controlled adapter.
+- Running integration tests against the exact dialect/provider.
 
-**Không xử lý mơ hồ bằng cách ghép input vào SQL text.**
+**Do not resolve ambiguity by concatenating input into SQL text.**
 
 ---
 
-## 9. Native SQL cho INSERT/UPDATE/DELETE phải bind mọi dữ liệu
+## 9. Native SQL for INSERT/UPDATE/DELETE must bind all data
 
-Ví dụ UPDATE:
+UPDATE example:
 
 ```java
 int updated = em.createNativeQuery(
@@ -763,20 +763,20 @@ int updated = em.createNativeQuery(
 .executeUpdate();
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `displayName` là dữ liệu.
-- `tenantId` là dữ liệu lọc scope.
-- `accountId` là dữ liệu xác định row.
-- Cấu trúc `UPDATE`, table và columns do ứng dụng quyết định.
+- `displayName` is data.
+- `tenantId` is scope-filtering data.
+- `accountId` is row-identifying data.
+- The `UPDATE` structure, table, and columns are decided by the application.
 
-### 9.1. DML query cần transaction
+### 9.1. DML queries need a transaction
 
-`executeUpdate()` với UPDATE/DELETE thường yêu cầu transaction đang active/joined theo JPA semantics. Native query có parameterization không thay ranh giới transaction.
+`executeUpdate()` with UPDATE/DELETE normally requires an active/joined transaction under JPA semantics. Native query parameterization does not change transaction boundaries.
 
-### 9.2. Query an toàn cú pháp vẫn có thể sai quyền
+### 9.2. A syntactically safe query can still violate authorization
 
-Ví dụ:
+For example:
 
 ```sql
 UPDATE user_accounts
@@ -784,19 +784,19 @@ SET display_name = ?
 WHERE id = ?
 ```
 
-đã bind input an toàn nhưng nếu API đa tenant không thêm `tenant_id` hoặc không kiểm tra ownership, một user có thể sửa row thuộc tổ chức khác.
+binds inputs safely, but if a multi-tenant API omits `tenant_id` or fails to check ownership, a user can modify a row belonging to another organization.
 
-**Injection prevention và authorization là hai hàng rào khác nhau.**
+**Injection prevention and authorization are two separate barriers.**
 
-### 9.3. Bulk native DML có ảnh hưởng persistence context
+### 9.3. Bulk native DML affects the persistence context
 
-Native UPDATE có thể bỏ qua dirty checking và JPA entity lifecycle callbacks thông thường. Managed entities đã được load có thể stale.
+A native UPDATE can bypass dirty checking and standard JPA entity lifecycle callbacks. Already-loaded managed entities can become stale.
 
-Nếu dùng native DML, cần chiến lược rõ về `flush`, `clear`, entity versioning và cache coherence. Không lấy parameterization làm bảo đảm consistency.
+If using native DML, you need a clear strategy for `flush`, `clear`, entity versioning, and cache coherence. Do not treat parameterization as a guarantee of consistency.
 
 ---
 
-## 10. Native SQL mapping kết quả
+## 10. Native SQL result mapping
 
 JPA native query:
 
@@ -817,9 +817,9 @@ List<UserAccount> users =
     .getResultList();
 ```
 
-Native entity mapping phải cung cấp những cột mà provider cần để materialize entity phù hợp; ánh xạ thiếu hoặc alias khác có thể gây lỗi runtime.
+Native entity mapping must provide the columns the provider needs to materialize the corresponding entity; missing mappings or differing aliases can cause runtime errors.
 
-Nếu chọn scalar projection:
+If choosing a scalar projection:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -834,23 +834,23 @@ List<Object[]> rows = em.createNativeQuery(
 .getResultList();
 ```
 
-Cần map kiểu JDBC về Java types cẩn thận. Không có mối liên hệ trực tiếp giữa SQL injection safety và việc kết quả là `Object[]`, entity hay DTO; đều phải bind input đúng.
+Map JDBC types to Java types carefully. There is no direct link between SQL injection safety and whether the result is `Object[]`, an entity, or a DTO; inputs must be bound properly in all cases.
 
-### 10.1. Không lấy lỗi mapping để bỏ parameterization
+### 10.1. Do not drop parameterization because of mapping errors
 
-Một native query fail vì thiếu column/alias cần được sửa mapping. Không “đơn giản hóa” bằng cách ghép raw request string vào SQL chỉ để truy vấn chạy.
+A native query failing due to a missing column/alias must have its mapping fixed. Do not “simplify” it by concatenating raw request strings into SQL just to make the query run.
 
 ---
 
-# Phần III — Những thứ parameterization KHÔNG xử lý
+# Part III — What parameterization does NOT handle
 
-## 11. Không thể bind tên bảng, cột và keywords như values
+## 11. Table names, column names, and keywords cannot be bound as values
 
-Đây là một ranh giới quan trọng.
+This is an important boundary.
 
-Giả sử client chọn sắp xếp theo `createdAt`.
+Suppose the client chooses to sort by `createdAt`.
 
-Sai:
+Wrong:
 
 ```java
 String jpql =
@@ -858,9 +858,9 @@ String jpql =
     + sortFieldFromRequest;
 ```
 
-Nếu người dùng kiểm soát `sortFieldFromRequest`, họ đang kiểm soát **cấu trúc** truy vấn chứ không chỉ một value.
+If users control `sortFieldFromRequest`, they control the query **structure**, not just a value.
 
-Không thể “sửa” bằng:
+This cannot be “fixed” with:
 
 ```java
 String jpql =
@@ -869,29 +869,29 @@ String jpql =
 query.setParameter("sortField", "createdAt");
 ```
 
-Một bind parameter biểu diễn **giá trị**, không phải identifier/property path. Thậm chí nếu query được provider chấp nhận, nó thường không có nghĩa “sort theo cột createdAt”; có thể là một expression constant hoặc bị từ chối.
+A bind parameter represents a **value**, not an identifier/property path. Even if the query is accepted by the provider, it usually does not mean “sort by column createdAt”; it may be treated as a constant expression or rejected.
 
-### 11.1. Những phần không nên lấy thẳng từ input
+### 11.1. Parts that should not be taken directly from input
 
-- Tên entity trong JPQL.
-- Tên table, view, schema trong native SQL.
-- Tên column/property.
-- Alias SQL.
+- Entity names in JPQL.
+- Table, view, and schema names in native SQL.
+- Column/property names.
+- SQL aliases.
 - `ASC`/`DESC`.
-- Phần `NULLS FIRST`/`NULLS LAST`.
-- Toán tử so sánh `=`, `<`, `>`, `LIKE`.
-- Tên database function.
-- Raw `JOIN`, `WHERE`, `GROUP BY` hoặc `HAVING` fragments.
-- Cấu trúc JSON path có semantics riêng nếu bị ghép thành SQL source.
-- Câu lệnh DDL, database identifiers và partition names.
+- `NULLS FIRST`/`NULLS LAST` clauses.
+- Comparison operators `=`, `<`, `>`, `LIKE`.
+- Database function names.
+- Raw `JOIN`, `WHERE`, `GROUP BY`, or `HAVING` fragments.
+- JSON path structures with special semantics if concatenated into SQL source.
+- DDL statements, database identifiers, and partition names.
 
-Chúng là **query structure**, không phải giá trị được truyền vào predicate.
+These are **query structure**, not values passed into a predicate.
 
 ---
 
-## 12. Allowlist đóng cho ORDER BY
+## 12. Closed allowlist for ORDER BY
 
-Thiết kế một tập cột được phép:
+Design a set of allowed columns:
 
 ```java
 public enum AccountSortField {
@@ -901,7 +901,7 @@ public enum AccountSortField {
 }
 ```
 
-Sau đó chọn JPQL fragment từ constants do application kiểm soát:
+Then select the JPQL fragment from application-controlled constants:
 
 ```java
 private static String toJpqlOrderPath(
@@ -915,7 +915,7 @@ private static String toJpqlOrderPath(
 }
 ```
 
-Hướng sắp xếp cũng phải được parse/giới hạn:
+Sort direction must also be parsed/restricted:
 
 ```java
 public enum Direction {
@@ -924,7 +924,7 @@ public enum Direction {
 }
 ```
 
-Xây query:
+Build the query:
 
 ```java
 public List<UserAccount> searchAccounts(
@@ -955,11 +955,11 @@ public List<UserAccount> searchAccounts(
 }
 ```
 
-**Vì sao nối chuỗi ở đây chấp nhận được?** Các fragments có thể được nối đều là **constants do application sở hữu**, chỉ được lựa chọn qua enum đóng. Input không được chèn nguyên văn vào source.
+**Why is string concatenation acceptable here?** Every fragment that can be concatenated is a **constant owned by the application**, selected solely through a closed enum. Input is never inserted verbatim into the source.
 
-### 12.1. Chuyển string đầu vào thành enum đúng cách
+### 12.1. Converting input strings to enums properly
 
-Ở controller:
+In the controller:
 
 ```java
 private static AccountSortField parseSortField(
@@ -980,17 +980,17 @@ private static AccountSortField parseSortField(
 }
 ```
 
-Nếu client gửi tên property lạ, trả validation error; **không fallback sang ghép nguyên chuỗi không tin cậy**.
+If the client sends an unknown property name, return a validation error; **never fall back to concatenating the untrusted string verbatim**.
 
 ### 12.2. Stable ordering
 
-Thêm tie-breaker `u.id ASC` giúp phân trang khi nhiều rows cùng `createdAt` hoặc `displayName`.
+Adding the tie-breaker `u.id ASC` helps pagination when multiple rows share the same `createdAt` or `displayName`.
 
-Nhưng pagination còn cần xử lý concurrent inserts/updates và có thể dùng keyset pagination nếu use case yêu cầu snapshot/stability mạnh hơn.
+However, pagination still needs to handle concurrent inserts/updates and may use keyset pagination if the use case requires stronger snapshot/stability guarantees.
 
-### 12.3. Không dùng regex mở quá rộng
+### 12.3. Do not use overly broad regexes
 
-Sai về bảo mật thiết kế:
+Design-level security flaw:
 
 ```java
 if (field.matches("[a-zA-Z0-9_.]+")) {
@@ -998,15 +998,15 @@ if (field.matches("[a-zA-Z0-9_.]+")) {
 }
 ```
 
-Regex chỉ kiểm tra **hình dạng**, không giới hạn field/path/ngữ nghĩa. Dù không có ký tự SQL đặc biệt, một property hợp lệ ngoài allowlist có thể lộ thông tin hoặc gây query cost lớn.
+A regex only checks **syntax shape**, without restricting the field/path/semantics. Even without SQL special characters, a valid property outside the allowlist can leak information or cause high query cost.
 
 ---
 
-## 13. Criteria API cho truy vấn động có cấu trúc
+## 13. Criteria API for structured dynamic queries
 
-Khi search API có filters hoặc sorting động, **Criteria API** giúp biểu diễn query thành một cây biểu thức thay vì tự lắp string source.
+When a search API has dynamic filters or sorting, the **Criteria API** lets you represent the query as an expression tree rather than assembling string source manually.
 
-Ví dụ:
+Example:
 
 ```java
 public List<UserAccount> searchByTenantAndEmail(
@@ -1035,19 +1035,19 @@ public List<UserAccount> searchByTenantAndEmail(
 }
 ```
 
-Ở đây `tenantId` và `email` được đưa vào typed expression tree, không được ghép làm cú pháp JPQL do user kiểm soát.
+Here `tenantId` and `email` are placed into a typed expression tree, not concatenated as user-controlled JPQL syntax.
 
-### 13.1. Criteria API không tự thay allowlist
+### 13.1. Criteria API does not replace an allowlist
 
-Sai về chính sách:
+Policy mistake:
 
 ```java
 Path<?> sort = u.get(userSuppliedPropertyName);
 ```
 
-Dù Criteria API tránh string injection vào JPQL source, người dùng vẫn có thể chọn property/path **không được phép về quyền hoặc performance**.
+Even though the Criteria API avoids string injection into JPQL source, users can still select properties/paths **that are unauthorized or costly in performance**.
 
-Hãy dùng enum-to-path mapping:
+Use an enum-to-path mapping:
 
 ```java
 private static Path<?> sortPath(
@@ -1062,7 +1062,7 @@ private static Path<?> sortPath(
 }
 ```
 
-Và:
+And:
 
 ```java
 Path<?> path = sortPath(u, field);
@@ -1075,9 +1075,9 @@ cq.orderBy(
 );
 ```
 
-### 13.2. ParameterExpression rõ ràng
+### 13.2. Explicit ParameterExpression
 
-Có thể khai báo:
+You can declare:
 
 ```java
 ParameterExpression<String> emailParam =
@@ -1092,42 +1092,42 @@ query.setParameter("email", email);
 return query.getResultList();
 ```
 
-Mẫu này thể hiện rõ ranh giới giữa cấu trúc và value, hữu ích khi kết hợp nhiều optional predicates.
+This pattern clearly shows the boundary between structure and value, and is useful when combining multiple optional predicates.
 
-### 13.3. Static metamodel tăng type safety
+### 13.3. Static metamodel increases type safety
 
-Nếu project dùng JPA static metamodel:
+If the project uses the JPA static metamodel:
 
 ```java
 u.get(UserAccount_.email)
 ```
 
-có thể giảm typo so với `"email"`, nhưng cấu hình annotation processing/metamodel generation phụ thuộc build setup.
+it can reduce typos compared to `"email"`, though annotation processing/metamodel generation setup depends on the build configuration.
 
-Static metamodel vẫn không tự quyết định user nào được phép filter/sort theo field nào. Security policy vẫn phải được thiết kế.
+The static metamodel still does not decide which user is allowed to filter/sort by which field. Security policy must still be designed.
 
 ---
 
 ## 14. Dynamic table/partition/schema names
 
-Đôi khi native SQL cần chọn bảng theo một tập partitions hoặc một trong vài reports.
+Sometimes native SQL needs to select a table across a set of partitions or one of several reports.
 
-Không được làm:
+Do not do:
 
 ```java
 String sql =
     "SELECT COUNT(*) FROM " + tableFromRequest;
 ```
 
-Không thể bind table name như một value:
+You cannot bind a table name as a value:
 
 ```sql
 SELECT COUNT(*) FROM ?
 ```
 
-không có ý nghĩa identifier binding portable trong SQL.
+has no portable identifier-binding meaning in SQL.
 
-### 14.1. Chọn từ danh sách constants
+### 14.1. Select from a list of constants
 
 ```java
 public enum ReportTable {
@@ -1157,25 +1157,25 @@ Object result = em.createNativeQuery(sql)
     .getSingleResult();
 ```
 
-Đây là controlled structure selection. `tenantId` vẫn là bind parameter.
+This is controlled structure selection. `tenantId` remains a bind parameter.
 
-### 14.2. Còn phải kiểm soát quyền
+### 14.2. Authorization must still be checked
 
-Ngay cả khi hai bảng đều thuộc allowlist, một user không nhất thiết có quyền đọc archived orders. Allowlist **chống query-structure injection**, không thay authorization.
+Even if both tables are in the allowlist, a user does not necessarily have permission to read archived orders. An allowlist **prevents query-structure injection**, not authorization gaps.
 
-### 14.3. Identifier quoting không phải lựa chọn mặc định
+### 14.3. Identifier quoting is not the default choice
 
-Việc thêm dấu quotes quanh một arbitrary identifier có thể tránh một số parsing issues nhưng vẫn cho phép truy cập bảng/cột ngoài chính sách nếu không có allowlist.
+Adding quotes around an arbitrary identifier might avoid some parsing issues, but still permits access to unauthorized tables/columns if there is no allowlist.
 
-Đối với dynamic schema và table names, ưu tiên **thiết kế không cho user chọn identifiers tùy ý**.
+For dynamic schema and table names, prefer **designs that do not let users pick arbitrary identifiers**.
 
 ---
 
-# Phần IV — LIKE và các ký tự wildcard
+# Part IV — LIKE and wildcard characters
 
-## 15. `LIKE` có hai lớp xử lý khác nhau
+## 15. `LIKE` has two distinct layers of handling
 
-Một query có thể đã chống SQL injection:
+A query may already prevent SQL injection:
 
 ```java
 em.createQuery(
@@ -1190,31 +1190,31 @@ em.createQuery(
 .getResultList();
 ```
 
-`input` là data value, không thể tự thay cấu trúc JPQL.
+`input` is a data value and cannot alter the JPQL structure on its own.
 
-Nhưng `LIKE` có semantics riêng:
+However, `LIKE` has its own semantics:
 
-- `%` đại diện cho chuỗi ký tự có độ dài bất kỳ.
-- `_` đại diện cho một ký tự.
-- Một escape character có thể dùng để tìm `%` hoặc `_` theo nghĩa literal.
+- `%` represents a character sequence of any length.
+- `_` represents a single character.
+- An escape character can be used to search for literal `%` or `_`.
 
-Nếu search UI yêu cầu **tìm chính xác chuỗi người dùng nhập như text**, việc bind trực tiếp `%` có thể biến thành search rất rộng. Đây không phải SQL injection, mà là **wildcard injection/search semantics error**.
+If the search UI expects **matching the exact string entered by the user as text**, binding `%` directly can turn into an overly broad search. This is not SQL injection, but a **wildcard injection/search semantics bug**.
 
-### 15.1. Định nghĩa rõ search API
+### 15.1. Define the search API clearly
 
-Có hai contract khác nhau:
+There are two different contracts:
 
-**Contract A — User nhập pattern:** user cố ý có quyền dùng `%` và `_` làm wildcard.
+**Contract A — User enters a pattern:** the user is intentionally allowed to use `%` and `_` as wildcards.
 
-**Contract B — User nhập plain text:** `%` và `_` phải được tìm như các ký tự bình thường.
+**Contract B — User enters plain text:** `%` and `_` must be searched as ordinary characters.
 
-Trong phần lớn ô tìm kiếm phổ thông, Contract B thường dễ hiểu hơn.
+In most general search boxes, Contract B is easier to understand.
 
 ---
 
-## 16. Escape LIKE wildcard với ký tự `!`
+## 16. Escaping LIKE wildcards with `!`
 
-Để tránh các khác biệt phức tạp của dấu `\` trong Java string/SQL dialect, ví dụ dùng dấu `!` làm escape character.
+To avoid complex differences with `\` across Java strings/SQL dialects, this example uses `!` as the escape character.
 
 JPQL:
 
@@ -1236,9 +1236,9 @@ private static String escapeLikeLiteral(String input) {
 }
 ```
 
-Chú ý **thứ tự**: escape chính escape character (`!`) trước khi escape các wildcard.
+Note the **order**: escape the escape character itself (`!`) before escaping the wildcards.
 
-Tìm chứa chuỗi:
+Substring search:
 
 ```java
 String normalized =
@@ -1262,9 +1262,9 @@ List<UserAccount> users = em.createQuery(
 .getResultList();
 ```
 
-### 16.1. Ví dụ input và pattern
+### 16.1. Input and pattern examples
 
-| Input người dùng | Sau escape | Pattern chứa |
+| User input | After escaping | Contains pattern |
 | --- | --- | --- |
 | `Lan` | `Lan` | `%Lan%` |
 | `100%` | `100!%` | `%100!%%` |
@@ -1272,41 +1272,41 @@ List<UserAccount> users = em.createQuery(
 | `Hello!` | `Hello!!` | `%Hello!!%` |
 | `!%_` | `!!!%!_` | `%!!!%!_%` |
 
-Ví dụ trên giải thích thuật toán; pattern còn được bind như **một parameter** để chống query injection.
+The above explains the algorithm; the pattern is still bound as **a parameter** to prevent query injection.
 
-### 16.2. Lỗi thường gặp: escape sau khi thêm wildcard chủ động
+### 16.2. Common mistake: escaping after adding intentional wildcards
 
-Sai:
+Wrong:
 
 ```java
 String pattern =
     escapeLikeLiteral("%" + input + "%");
 ```
 
-Cách này escape luôn hai dấu `%` do **ứng dụng chủ động thêm**, khiến truy vấn không còn là tìm chứa chuỗi.
+This escapes the two `%` signs **intentionally added by the application**, preventing the query from performing a substring search.
 
-Đúng:
+Right:
 
 ```java
 String pattern =
     "%" + escapeLikeLiteral(input) + "%";
 ```
 
-### 16.3. `LOWER` và collation cần kiểm tra riêng
+### 16.3. `LOWER` and collation need separate testing
 
-`LOWER(u.displayName)` và `toLowerCase(Locale.ROOT)` có thể có differences với Unicode/collation/DB locale. Đây là vấn đề search semantics và index design, không phải lý do bỏ binding.
+`LOWER(u.displayName)` and `toLowerCase(Locale.ROOT)` can differ with Unicode/collation/DB locale. That is a search semantics and index design issue, not a reason to skip binding.
 
-### 16.4. Hiệu năng của `%keyword%`
+### 16.4. Performance of `%keyword%`
 
-Một pattern bắt đầu bằng `%` thường khó dùng B-tree index theo cách prefix search thông thường. Nếu data lớn, cân nhắc full-text/trigram indexes hoặc search engine phù hợp, với query parameterization tương ứng.
+A pattern starting with `%` usually cannot use a standard B-tree index as a regular prefix search. For large datasets, consider full-text/trigram indexes or an appropriate search engine, with corresponding query parameterization.
 
-Không giảm bảo mật để “giúp index hoạt động”.
+Do not weaken security just to “make the index work”.
 
 ---
 
-## 17. Native SQL LIKE cũng cần binding và escape
+## 17. Native SQL LIKE also needs binding and escaping
 
-Ví dụ SQL với cùng ý nghĩa:
+Equivalent SQL example:
 
 ```java
 String pattern =
@@ -1327,23 +1327,23 @@ List<UserAccount> users = em.createNativeQuery(
 .getResultList();
 ```
 
-**DB portability:** syntax/collation/escape semantics của `LIKE` cần được kiểm thử trên database mục tiêu. JPQL `ESCAPE` và SQL dialect implementation không nên bị coi là có behavior giống hệt trên mọi engine nếu có Unicode/collation/escape quirks.
+**DB portability:** `LIKE` syntax/collation/escape semantics must be tested on the target database. JPQL `ESCAPE` and SQL dialect implementations should not be assumed to behave identically on every engine if there are Unicode/collation/escape quirks.
 
-### 17.1. Không chỉ chặn `%` và `_`
+### 17.1. Do not merely block `%` and `_`
 
-Nếu business muốn giới hạn query cost, có thể validate độ dài keyword, số filters, number of results. Nhưng escaping wildcard để diễn đạt literal match và binding để chống injection vẫn là hai yêu cầu riêng.
+If the business wants to limit query cost, it can validate keyword length, number of filters, and number of results. But escaping wildcards for literal matching and binding to prevent injection remain two separate requirements.
 
-### 17.2. Truy vấn `ILIKE`/full-text đặc thù DB
+### 17.2. DB-specific `ILIKE`/full-text queries
 
-PostgreSQL `ILIKE` là một tính năng SQL riêng; có thể dùng bound parameters trong native SQL. Đừng ghép input chỉ vì đã chuyển khỏi JPQL.
+PostgreSQL `ILIKE` is a DB-specific SQL feature; bound parameters can be used in native SQL. Do not concatenate input just because you left JPQL.
 
 ---
 
-# Phần V — Danh sách IN, NULL và filters động
+# Part V — IN lists, NULLs, and dynamic filters
 
-## 18. `IN` với tập giá trị: không tạo danh sách bằng nối chuỗi
+## 18. `IN` with a set of values: do not build the list by concatenating strings
 
-Sai:
+Wrong:
 
 ```java
 String idsCsv = ids.stream()
@@ -1355,18 +1355,18 @@ String jpql =
     + idsCsv + ")";
 ```
 
-Với `List<Long>` được parse nghiêm ngặt, rủi ro injection trực tiếp có thể thấp hơn dữ liệu chuỗi; nhưng pattern vẫn có vấn đề:
+With a strictly parsed `List<Long>`, direct injection risk may be lower than with string data; however, the pattern still has problems:
 
-- Không tái sử dụng query structure.
-- Dễ lặp sai khi đổi sang String identifiers.
-- Dễ gặp danh sách rỗng.
-- Có giới hạn số bind values/SQL size.
-- Không có kiểm soát số phần tử/truy vấn lớn.
-- Tạo tiền lệ ghép input vào source.
+- Query structure is not reused.
+- Easy to repeat mistakenly when switching to String identifiers.
+- Prone to empty-list bugs.
+- Hits bind value/SQL size limits.
+- No control over element count/large queries.
+- Sets a precedent of concatenating input into source.
 
 ### 18.1. Spring Data derived query
 
-Ví dụ repository:
+Repository example:
 
 ```java
 public interface UserAccountRepository
@@ -1379,11 +1379,11 @@ public interface UserAccountRepository
 }
 ```
 
-Spring Data/provider xử lý parameterization tương ứng. Cần xác nhận behavior với collection rỗng trên version đang dùng.
+Spring Data/provider handles parameterization accordingly. Verify empty-collection behavior on the version in use.
 
 ### 18.2. JPQL collection parameter
 
-Trong nhiều JPA/Hibernate setups, có thể dùng:
+In many JPA/Hibernate setups, you can use:
 
 ```java
 List<UserAccount> users = em.createQuery(
@@ -1400,11 +1400,11 @@ List<UserAccount> users = em.createQuery(
 .getResultList();
 ```
 
-**Portability:** collection-valued parameter expansion và behavior cụ thể cần được xác nhận với Jakarta Persistence/provider version mục tiêu, nhất là khi dùng native SQL. Đừng suy luận `IN (?)` của JDBC sẽ tự mở rộng một Java `List` ở mọi driver.
+**Portability:** collection-valued parameter expansion and specific behavior must be verified against the target Jakarta Persistence/provider version, especially in native SQL. Do not assume JDBC `IN (?)` automatically expands a Java `List` on every driver.
 
-### 18.3. Xử lý empty list có chủ đích
+### 18.3. Handle empty lists intentionally
 
-Nếu `ids` rỗng và contract là “không chọn bản ghi nào”:
+If `ids` is empty and the contract is “select no records”:
 
 ```java
 if (ids.isEmpty()) {
@@ -1412,17 +1412,17 @@ if (ids.isEmpty()) {
 }
 ```
 
-Không xây:
+Do not build:
 
 ```sql
 WHERE id IN ()
 ```
 
-rồi mặc định mọi database chấp nhận. Cũng không bỏ điều kiện `IN` khi list rỗng vì như vậy có thể **trả toàn bộ records**.
+and assume every database accepts it. Nor should you omit the `IN` condition when the list is empty, as that could **return all records**.
 
-### 18.4. Giới hạn kích thước danh sách
+### 18.4. Limit list size
 
-Ví dụ:
+Example:
 
 ```java
 if (ids.size() > 500) {
@@ -1432,13 +1432,13 @@ if (ids.size() > 500) {
 }
 ```
 
-Con số 500 chỉ là giới hạn sản phẩm minh họa, không phải mức chuẩn của JPA. Hãy chọn theo workload, DB parameter limits, API contract và SLO.
+The number 500 is only an illustrative product limit, not a JPA standard. Choose it based on workload, DB parameter limits, API contract, and SLO.
 
 ---
 
-## 19. Native SQL `IN`: sự khác nhau với JPQL
+## 19. Native SQL `IN`: differences from JPQL
 
-Một sai lầm:
+A mistake:
 
 ```java
 em.createNativeQuery(
@@ -1448,11 +1448,11 @@ em.createNativeQuery(
 .setParameter(1, ids);
 ```
 
-Không có bảo đảm JDBC placeholder `?` **tự chuyển** `List<Long>` thành nhiều placeholders SQL.
+There is no guarantee that a JDBC `?` placeholder **automatically expands** a `List<Long>` into multiple SQL placeholders.
 
-### 19.1. Phương án explicit positional placeholders
+### 19.1. Explicit positional placeholders approach
 
-Nếu có danh sách IDs được parse thành `List<Long>` với kích thước hợp lệ:
+Given an ID list parsed into `List<Long>` with a valid size:
 
 ```java
 public List<?> findAccountsByIdsNative(
@@ -1498,17 +1498,17 @@ public List<?> findAccountsByIdsNative(
 }
 ```
 
-Ở đây code chỉ tạo một dãy **constant `?` markers theo số lượng**, không chèn values vào SQL. SQL structure thay đổi theo số lượng markers, nhưng từng giá trị vẫn bind tách biệt.
+Here the code only generates a sequence of **constant `?` markers according to the count**, without inserting values into SQL. The SQL structure changes by marker count, while each value is still bound separately.
 
-**Cần test với native placeholder syntax của provider.** Một số stack hỗ trợ named/list expansion hoặc array parameters theo extension/database dialect, nhưng không nên coi một cách là portable cho tất cả.
+**Must be tested against the provider's native placeholder syntax.** Some stacks support named/list expansion or array parameters via extensions/database dialects, but one approach should not be assumed portable across all stacks.
 
-### 19.2. Chú ý số lượng queries/plan cache
+### 19.2. Watch query count/plan cache impact
 
-Danh sách có độ dài khác nhau tạo query text khác nhau. Với tải lớn, có thể cân nhắc temporary table, table-valued parameters, native array binding hoặc join to staging table theo DB, nhưng đó là database-specific design.
+Lists of varying lengths produce distinct query texts. Under high load, consider temporary tables, table-valued parameters, native array binding, or joining a staging table depending on the DB, though that is database-specific design.
 
-### 19.3. Không chèn dữ liệu sau khi join
+### 19.3. Do not insert data after joining
 
-Sai:
+Wrong:
 
 ```java
 String sql = "WHERE email IN ('"
@@ -1516,41 +1516,41 @@ String sql = "WHERE email IN ('"
     + "')";
 ```
 
-Dù mỗi phần tử trông như email, đó vẫn là cách ghép values vào SQL source.
+Even if each item looks like an email, that is still concatenating values into SQL source.
 
 ---
 
-## 20. `NULL` không dùng toán tử equality như giá trị thông thường
+## 20. `NULL` does not use equality operators like normal values
 
-SQL ba giá trị logic có semantics riêng:
+SQL three-valued logic has specific semantics:
 
 ```sql
 email = NULL
 ```
 
-không tương đương:
+is not equivalent to:
 
 ```sql
 email IS NULL
 ```
 
-JPQL cũng phân biệt:
+JPQL also distinguishes:
 
 ```jpql
 WHERE u.email IS NULL
 ```
 
-và:
+and:
 
 ```jpql
 WHERE u.email = :email
 ```
 
-với `:email` được bind `null`.
+with `:email` bound to `null`.
 
-### 20.1. Optional filter rõ ràng
+### 20.1. Explicit optional filter
 
-Nếu null có nghĩa “không lọc”:
+If null means “do not filter”:
 
 ```java
 String jpql = """
@@ -1564,7 +1564,7 @@ if (email != null) {
 }
 ```
 
-Sau đó bind chỉ khi có predicate:
+Then bind only when the predicate is present:
 
 ```java
 TypedQuery<UserAccount> q =
@@ -1576,21 +1576,21 @@ if (email != null) {
 }
 ```
 
-Đây là **concatenation của constant query fragment**, không chèn raw value. Tuy nhiên với nhiều filters, Criteria API hoặc query builder typed thường giúp tránh lỗi hơn.
+This is **concatenation of a constant query fragment**, without inserting raw values. However, with many filters, the Criteria API or a typed query builder generally helps avoid mistakes.
 
-### 20.2. Không dùng `${input}` để thay đổi predicate
+### 20.2. Do not use `${input}` to alter predicates
 
-Một parameter binding cho `null` không thể được coi như sự thay thế portable cho việc xây đúng `IS NULL` hoặc quyết định bỏ filter. Phải định nghĩa input semantics.
+Binding `null` to a parameter cannot be treated as a portable substitute for properly constructing `IS NULL` or deciding to omit a filter. Input semantics must be defined.
 
-### 20.3. SQL NULL semantics không phải injection vulnerability
+### 20.3. SQL NULL semantics are not an injection vulnerability
 
-Một truy vấn `email = :email` trả zero rows khi `email` null có thể là logic bug, nhưng không phải bằng chứng injection. Phân biệt lỗi an toàn cú pháp với lỗi nghiệp vụ.
+A query `email = :email` returning zero rows when `email` is null may be a logic bug, not evidence of injection. Distinguish syntax safety bugs from business logic bugs.
 
 ---
 
-## 21. Optional filters bằng Criteria API
+## 21. Optional filters with the Criteria API
 
-Một phương thức tìm kiếm có tenant bắt buộc và email/displayName tùy chọn:
+A search method with mandatory tenant and optional email/displayName:
 
 ```java
 public List<UserAccount> search(
@@ -1656,9 +1656,9 @@ import java.util.List;
 import java.util.Locale;
 ```
 
-### 21.1. Tenant predicate không được tùy chọn theo input
+### 21.1. The tenant predicate must not be optional based on input
 
-Ví dụ trên luôn thêm `tenantId` vào conditions. Không thiết kế kiểu:
+The example above always adds `tenantId` to the conditions. Do not design something like:
 
 ```java
 if (tenantId != null) {
@@ -1666,19 +1666,19 @@ if (tenantId != null) {
 }
 ```
 
-nếu business yêu cầu tất cả queries bị scope theo tenant. Tenant nên được lấy từ authenticated context đã xác minh, không nhận tùy ý từ client.
+if business rules require all queries to be tenant-scoped. The tenant should come from a verified authenticated context, not arbitrarily from the client.
 
-### 21.2. Criteria API không bỏ qua authorization
+### 21.2. Criteria API does not bypass authorization
 
-Một Criteria query được xây an toàn khỏi SQL syntax injection vẫn có thể trả dữ liệu không được phép nếu repository quên tenant/ownership filter.
+A Criteria query safely built against SQL syntax injection can still return unauthorized data if the repository forgets the tenant/ownership filter.
 
 ---
 
-# Phần VI — Phân trang, sắp xếp và hiệu năng
+# Part VI — Pagination, sorting, and performance
 
-## 22. Dùng `setFirstResult` và `setMaxResults` thay vì ghép LIMIT/OFFSET
+## 22. Use `setFirstResult` and `setMaxResults` instead of concatenating LIMIT/OFFSET
 
-Với JPQL:
+With JPQL:
 
 ```java
 List<UserAccount> users = em.createQuery(
@@ -1696,7 +1696,7 @@ List<UserAccount> users = em.createQuery(
 .getResultList();
 ```
 
-### 22.1. Validate pageSize và offset
+### 22.1. Validate pageSize and offset
 
 ```java
 if (offset < 0) {
@@ -1712,72 +1712,72 @@ if (pageSize < 1 || pageSize > 100) {
 }
 ```
 
-Các giới hạn là ví dụ sản phẩm. Đặt ceiling phù hợp SLA và database.
+These bounds are product examples. Set ceilings appropriate for your SLA and database.
 
-### 22.2. Không để client tự kiểm soát SQL LIMIT fragment
+### 22.2. Do not let clients control SQL LIMIT fragments
 
-Sai:
+Wrong:
 
 ```java
 String sql = "SELECT * FROM user_accounts LIMIT "
     + limitFromRequest;
 ```
 
-Dù có thể parse số trước khi ghép để giảm injection risk, JPA API pagination là lựa chọn rõ hơn khi dùng JPA. Với native SQL đặc thù, bind LIMIT/OFFSET khi provider/DB hỗ trợ hoặc dùng API tương ứng.
+Even if you can parse the integer before concatenating to reduce injection risk, the JPA pagination API is a cleaner choice when using JPA. For specialized native SQL, bind LIMIT/OFFSET when supported by the provider/DB or use the corresponding API.
 
-### 22.3. Native query pagination cần test
+### 22.3. Native query pagination needs testing
 
-`setFirstResult`/`setMaxResults` trên native query có mức độ hỗ trợ và translation tùy provider/version/dialect, nhất là với stored procedures hoặc result set mappings. Test behavior trên DB mục tiêu.
+`setFirstResult`/`setMaxResults` on native queries has support and translation behavior dependent on provider/version/dialect, especially with stored procedures or result set mappings. Test the behavior on the target DB.
 
-### 22.4. Parameterization có thể hỗ trợ plan reuse
+### 22.4. Parameterization can help plan reuse
 
-Một query cố định với parameters giúp provider/driver/database có cơ hội tái sử dụng parse/plan. Nhưng:
+A fixed query with parameters gives the provider/driver/database an opportunity to reuse parses/plans. However:
 
-- DB optimizer có thể chọn plan theo parameter values.
-- `IN` list expansion thay đổi query text.
-- Query caching và plan caching có rules riêng.
-- Parameterization không tự làm query nhanh.
-- Parameter sniffing có thể tạo plan-quality tradeoffs tùy database.
+- The DB optimizer may choose plans based on parameter values.
+- `IN` list expansion changes the query text.
+- Query caching and plan caching have their own rules.
+- Parameterization does not automatically make queries fast.
+- Parameter sniffing can create plan-quality tradeoffs depending on the database.
 
-**Bảo mật là lý do bắt buộc; hiệu năng là lợi ích tiềm năng, không phải lời hứa tuyệt đối.**
+**Security is the mandatory reason; performance is a potential benefit, not an absolute promise.**
 
 ---
 
-## 23. `LIKE` input dài và query resource exhaustion
+## 23. Long `LIKE` inputs and query resource exhaustion
 
-Bind đúng nhưng một người dùng vẫn có thể gửi search rất tốn tài nguyên:
+Even when bound properly, a user can still send very expensive search inputs:
 
 ```text
-keyword dài hàng chục nghìn ký tự
+keyword tens of thousands of characters long
 pattern %...%
-sort trên cột không index
-pageSize rất lớn
-nhiều OR predicates
+sort on an unindexed column
+very large pageSize
+many OR predicates
 ```
 
-Parameterization chống injection, **không tự chống denial-of-service qua query cost**.
+Parameterization stops injection; **it does not automatically prevent denial-of-service via query cost**.
 
-Nên thiết kế:
+Design for:
 
 - Maximum keyword length.
 - Pagination cap.
-- Query timeout phù hợp.
+- Appropriate query timeout.
 - Allowed sorts/filters.
-- Index/plan tốt.
+- Good indexes/plans.
 - Rate limiting.
 - Auditing suspicious query patterns.
 - Tenant scoping.
-- Circuit breaker hoặc workload isolation nếu cần.
+- Circuit breakers or workload isolation if needed.
 
-Không vì performance mà nối input không tin cậy vào query string.
+Never concatenate untrusted input into the query string for performance reasons.
 
 ---
 
-# Phần VII — An toàn trong Spring Data JPA
+# Part VII — Safety in Spring Data JPA
 
-## 24. Derived query methods tự tránh cách nối JPQL nguy hiểm
+## 24. Derived query methods naturally avoid dangerous JPQL concatenation
 
-Ví dụ:
+Example:
 
 ```java
 public interface UserAccountRepository
@@ -1790,21 +1790,21 @@ public interface UserAccountRepository
 }
 ```
 
-Spring Data xây query theo property names do developer định nghĩa và bind values theo repository parameters. Khi dùng đúng, đây là một cách giảm lỗi ghép chuỗi.
+Spring Data constructs the query from developer-defined property names and binds values from repository parameters. When used properly, this reduces string-concatenation bugs.
 
-### 24.1. Derived query không bảo đảm quyền
+### 24.1. Derived queries do not guarantee authorization
 
-Nếu method là:
+If the method is:
 
 ```java
 findByEmail(email)
 ```
 
-nhưng hệ thống multi-tenant yêu cầu tenant scope, truy vấn vẫn có thể trả account từ tenant khác.
+but the multi-tenant system requires tenant scope, the query can still return an account from another tenant.
 
-Security review cần xem **phạm vi dữ liệu được phép**, không chỉ có injection hay không.
+Security review must check **the allowed data scope**, not just whether injection is present.
 
-### 24.2. Spring Data @Query dùng parameters
+### 24.2. Spring Data `@Query` uses parameters
 
 ```java
 public interface UserAccountRepository
@@ -1825,9 +1825,9 @@ public interface UserAccountRepository
 }
 ```
 
-Đây là JPQL `@Query` với named parameters.
+This is a JPQL `@Query` with named parameters.
 
-### 24.3. Native query trong Spring Data
+### 24.3. Native queries in Spring Data
 
 ```java
 @Query(
@@ -1845,30 +1845,30 @@ Optional<UserAccount> findExactNative(
 );
 ```
 
-Spring Data JPA với một provider như Hibernate có thể hỗ trợ native named params theo cấu hình đang dùng. Không coi cú pháp này là bằng chứng **portable cho mọi provider/JPA version**, và phải integration test.
+Spring Data JPA with a provider such as Hibernate can support native named params depending on the configuration in use. Do not treat this syntax as **portable proof across every provider/JPA version**, and write integration tests.
 
-### 24.4. Sort/Pageable từ client
+### 24.4. Sort/Pageable from the client
 
-Spring Data có mechanisms cho `Sort` và `Pageable`, nhưng ứng dụng vẫn nên giới hạn allowed properties:
+Spring Data has mechanisms for `Sort` and `Pageable`, yet the application should still restrict allowed properties:
 
 ```java
 private static final Set<String> ALLOWED_SORTS =
     Set.of("createdAt", "email", "displayName");
 ```
 
-Không mặc định mọi property path do client nhập là field được phép sort/filter. Một đường sort native SQL hoặc function expression có thể cần kiểm soát chặt hơn nữa.
+Do not assume every property path supplied by the client is an allowed sort/filter field. A native SQL sort path or function expression may require even tighter control.
 
-### 24.5. Đừng chuyển Spring Expression Language thành raw SQL template
+### 24.5. Do not turn Spring Expression Language into a raw SQL template
 
-Một số Spring Data features cho phép expressions trong annotations. Không biến input người dùng thành **query fragment** bằng string interpolation. Giữ phân biệt giữa **expression tính ra bound value** và **expression tạo structure SQL**.
+Some Spring Data features allow expressions in annotations. Do not turn user input into a **query fragment** via string interpolation. Keep a clear distinction between an **expression evaluating to a bound value** and an **expression building SQL structure**.
 
 ---
 
-# Phần VIII — Tenant isolation và authorization
+# Part VIII — Tenant isolation and authorization
 
-## 25. Parameter binding không thay kiểm tra quyền
+## 25. Parameter binding does not replace permission checks
 
-Hãy xét hai truy vấn đều được bind an toàn:
+Consider two queries that are both bound safely:
 
 ```java
 em.createQuery(
@@ -1879,7 +1879,7 @@ em.createQuery(
 .getSingleResult();
 ```
 
-và:
+and:
 
 ```java
 em.createQuery(
@@ -1896,76 +1896,76 @@ em.createQuery(
 .getSingleResult();
 ```
 
-Cả hai đều chống syntax injection. Nhưng trong ứng dụng multi-tenant, truy vấn đầu có thể là **IDOR/BOLA** nếu caller không được phép truy cập entity có ID đó.
+Both prevent syntax injection. Yet in a multi-tenant application, the first query can be **IDOR/BOLA** if the caller is not permitted to access the entity with that ID.
 
-### 25.1. Không lấy tenant ID tùy ý từ request
+### 25.1. Do not take an arbitrary tenant ID from the request
 
-Sai về authorization:
+Authorization mistake:
 
 ```java
 Long tenantId = request.getParameter("tenantId");
 ```
 
-rồi dùng trực tiếp như căn cứ cho quyền đọc.
+and then use it directly as the basis for read permission.
 
-Đúng về thiết kế là xác định authenticated principal, memberships, scope và tenant từ security context/authorization service đã xác minh.
+Sound design resolves the authenticated principal, memberships, scope, and tenant from a verified security context/authorization service.
 
-### 25.2. Mọi đường truy vấn phải được scope
+### 25.2. Every query path must be scoped
 
-Bao gồm:
+Including:
 
 - Normal SELECT.
 - Native SQL.
 - Batch UPDATE/DELETE.
 - JPQL bulk DML.
-- Report/export.
+- Reports/exports.
 - Count/exists endpoints.
 - Background jobs.
-- Search endpoints có dynamic filters.
+- Search endpoints with dynamic filters.
 
-Một repository method mới không thể tự thừa hưởng tenant protection nếu không có thiết kế rõ.
+A new repository method cannot automatically inherit tenant protection without explicit design.
 
-### 25.3. Database row-level security là lớp bổ sung
+### 25.3. Database row-level security is an additional layer
 
-Một số DB như PostgreSQL hỗ trợ row-level security (RLS) để áp chính sách ở tầng DB. RLS có thể bổ sung defense-in-depth, nhưng cần cấu hình role/session context và test rất kỹ.
+Some DBs such as PostgreSQL support row-level security (RLS) to enforce policies at the DB layer. RLS can add defense-in-depth, but requires careful role/session context configuration and thorough testing.
 
-Query parameterization vẫn phải được dùng; RLS **không thay bind parameters**.
+Query parameterization must still be used; RLS **does not replace bind parameters**.
 
-### 25.4. Không nhầm “đã bind ID” với “được phép xem ID”
+### 25.4. Do not confuse “ID is bound” with “allowed to view ID”
 
-Đây là một trong những nhầm lẫn quan trọng nhất về bảo mật data access.
-
----
-
-## 26. Cấu trúc câu truy vấn và quyền của database user
-
-Ngay cả khi toàn bộ giá trị được bind, tài khoản database cấp cho ứng dụng không nên có quyền không cần thiết:
-
-- Không dùng superuser credentials để phục vụ HTTP requests.
-- Hạn chế DDL/administrative permissions.
-- Chỉ cấp SELECT/INSERT/UPDATE/DELETE trên objects cần thiết.
-- Tách read-only/reporting role nếu hợp lý.
-- Quản lý secrets an toàn.
-- Kiểm soát stored procedures có quyền cao.
-- Audit quyền của batch jobs và service accounts.
-
-Đây là **least privilege** — một lớp phòng vệ nếu lỗi logic hoặc injection vẫn xuất hiện ở đường code khác.
-
-### 26.1. Parameterization không bảo vệ raw SQL nguy hiểm được gọi cố ý
-
-Nếu code có endpoint thực hiện native `DELETE` tất cả records do business logic sai, dù values đều bind, dữ liệu vẫn có thể bị xóa nhầm.
-
-Không đánh đồng chống SQL injection với đúng nghiệp vụ/quyền.
+This is one of the most important confusions in data access security.
 
 ---
 
-# Phần IX — Kiểm thử và giám sát
+## 26. Query structure and database user privileges
 
-## 27. Unit test cho phương thức tham số hóa
+Even when all values are bound, the database account granted to the application should not hold unnecessary privileges:
 
-Ta có thể kiểm tra rằng logic query builder dùng template cố định và bind giá trị.
+- Do not use superuser credentials to serve HTTP requests.
+- Restrict DDL/administrative permissions.
+- Grant SELECT/INSERT/UPDATE/DELETE only on required objects.
+- Separate a read-only/reporting role if sensible.
+- Manage secrets securely.
+- Control stored procedures with elevated privileges.
+- Audit permissions of batch jobs and service accounts.
 
-Một cách thiết kế dễ test là tách input parsing:
+This is **least privilege** — a defense layer if a logic bug or injection ever appears in another code path.
+
+### 26.1. Parameterization does not protect against intentionally called dangerous raw SQL
+
+If the code has an endpoint executing a native `DELETE` across all records due to flawed business logic, even if all values are bound, data can still be deleted erroneously.
+
+Do not equate SQL injection prevention with business/permission correctness.
+
+---
+
+# Part IX — Testing and monitoring
+
+## 27. Unit tests for parameterized methods
+
+We can verify that query builder logic uses a fixed template and binds values.
+
+One testable design separates input parsing:
 
 ```java
 record AccountSearchRequest(
@@ -1976,7 +1976,7 @@ record AccountSearchRequest(
 }
 ```
 
-Với `parseSortField`:
+With `parseSortField`:
 
 ```java
 @Test
@@ -1990,16 +1990,16 @@ void rejectsUnknownSortField() {
 }
 ```
 
-Test này chứng minh allowlist hoạt động, nhưng **không tự chứng minh JPQL thực tế được parameterize**. Cần test DAO/repository với JPA provider.
+This test proves the allowlist works, but **does not itself prove the actual JPQL is parameterized**. DAO/repository tests with the JPA provider are needed.
 
-### 27.1. Test với dấu nháy đơn
+### 27.1. Testing with single quotes
 
 ```java
 @Test
 void emailWithSingleQuoteIsUsedAsLiteralValue() {
     String email = "o'hara@example.test";
 
-    // Fixture: một account hợp lệ có email như trên.
+    // Fixture: a valid account with the email above.
     createAccountFixture(
         100L, email, "O'Hara"
     );
@@ -2012,13 +2012,13 @@ void emailWithSingleQuoteIsUsedAsLiteralValue() {
 }
 ```
 
-Các helpers minh họa (`createAccountFixture`, `service.findByEmail`) phải được triển khai trong test project.
+The illustrative helpers (`createAccountFixture`, `service.findByEmail`) must be implemented in the test project.
 
-Mục đích là dữ liệu chứa ký tự đặc biệt phải **được so khớp nguyên văn**, không gây lỗi query hoặc làm thay đổi predicate.
+The goal is that data containing special characters must **match literally**, without causing query errors or altering the predicate.
 
-### 27.2. Test strings giống SQL syntax
+### 27.2. Testing strings resembling SQL syntax
 
-Có thể dùng input test không gây hại:
+Harmless test inputs can be used:
 
 ```text
 O'Reilly
@@ -2027,42 +2027,42 @@ text -- comment-looking
 a'b
 ```
 
-Test kỳ vọng những chuỗi này được xử lý **như dữ liệu** khi bind.
+Tests expect these strings to be processed **as data** when bound.
 
-Không cần biến test thành công cụ khai thác; chỉ cần xác minh query không tự thay cấu trúc hoặc trả các rows khác.
-
----
-
-## 28. Integration test với database thực
-
-Test toàn bộ đường truy vấn:
-
-1. Tạo schema từ migrations.
-2. Insert fixture cho hai tenants.
-3. Chạy DAO methods với input bình thường và ký tự đặc biệt.
-4. Kiểm tra SQL bind behavior qua result đúng.
-5. Kiểm tra tenant scoping.
-6. Kiểm tra sorting allowlist.
-7. Kiểm tra `LIKE` wildcard literal.
-8. Kiểm tra empty `IN` list.
-9. Kiểm tra native SQL placeholder compatibility.
-10. Kiểm tra pagination limits.
-11. Kiểm tra native UPDATE/DELETE không ảnh hưởng rows ngoài scope.
-12. Chạy trên provider/driver/database mục tiêu.
-
-### 28.1. Không chỉ test return count
-
-Nếu một truy vấn thiếu tenant predicate, nó vẫn có thể trả đúng một row trong fixture đơn giản. Test cần có **rows từ tenant khác với values giống nhau** để phát hiện dữ liệu bị lộ.
-
-### 28.2. Test query mới sau khi sửa code
-
-Bảo mật là một thuộc tính của **mọi code path**. Có thể phương thức tìm kiếm đã parameterize nhưng endpoint export vẫn dùng string concatenation. Nên review/test repository layer theo route và business operation.
+Tests do not need to become exploit tools; they simply verify the query does not alter its structure or return other rows.
 
 ---
 
-## 29. Integration test LIKE literal `%` và `_`
+## 28. Integration tests against a real database
 
-Giả sử fixture:
+Test the entire query path:
+
+1. Create schema from migrations.
+2. Insert fixtures for two tenants.
+3. Run DAO methods with normal inputs and special characters.
+4. Verify SQL bind behavior through exact results.
+5. Verify tenant scoping.
+6. Verify sorting allowlist.
+7. Verify `LIKE` literal wildcards.
+8. Verify empty `IN` lists.
+9. Verify native SQL placeholder compatibility.
+10. Verify pagination limits.
+11. Verify native UPDATE/DELETE does not affect out-of-scope rows.
+12. Run against the target provider/driver/database.
+
+### 28.1. Do not test only the return count
+
+If a query lacks a tenant predicate, it can still return one row in an overly simple fixture. Tests need **rows from another tenant with identical values** to catch leaked data.
+
+### 28.2. Test new queries after code changes
+
+Security is a property of **every code path**. The search method might be parameterized while an export endpoint still uses string concatenation. Review/test the repository layer by route and business operation.
+
+---
+
+## 29. Integration tests for literal `%` and `_` in LIKE
+
+Suppose the fixture is:
 
 ```text
 Tenant 100:
@@ -2072,11 +2072,11 @@ Tenant 100:
   displayName = "AXB"
 ```
 
-Nếu người dùng tìm literal `100%`, expected chỉ chứa `"100% Complete"` khi match theo nghĩa contains.
+If the user searches for literal `100%`, the expected result contains only `"100% Complete"` under contains-matching semantics.
 
-Nếu tìm literal `A_B`, expected bao gồm `"A_B"` nhưng không tự bao gồm `"AXB"` chỉ vì `_` wildcard.
+If searching for literal `A_B`, the expected result includes `"A_B"` without automatically including `"AXB"` just because `_` is a wildcard.
 
-### 29.1. Test pseudo-code
+### 29.1. Pseudo-code test
 
 ```java
 @Test
@@ -2098,51 +2098,51 @@ void percentIsEscapedAsLiteralForPlainTextSearch() {
 }
 ```
 
-Cần fixture được commit trước test và `searchByName` dùng `escapeLikeLiteral` + `ESCAPE '!'` như phần 16.
+The fixture must be committed before the test, and `searchByName` uses `escapeLikeLiteral` + `ESCAPE '!'` as shown in section 16.
 
-### 29.2. Test escape character
+### 29.2. Testing the escape character
 
-Fixture tên `"Hello!"`, input `"Hello!"` phải được tìm đúng. Nếu quên `.replace("!", "!!")`, pattern có thể bị hiểu sai.
+With fixture name `"Hello!"`, input `"Hello!"` must be found accurately. Forgetting `.replace("!", "!!")` can cause the pattern to be misinterpreted.
 
-### 29.3. Kiểm tra trên DB đích
+### 29.3. Verify on the target DB
 
-Một test trên H2 có thể khác PostgreSQL/MySQL về collation và escape behavior. Với search semantics quan trọng, test engine/version giống production.
+A test on H2 can differ from PostgreSQL/MySQL in collation and escape behavior. For critical search semantics, test on the same engine/version as production.
 
 ---
 
-## 30. Kiểm thử ORDER BY allowlist
+## 30. Testing the ORDER BY allowlist
 
-Thử các input:
+Test these inputs:
 
-| User input | Mong đợi |
+| User input | Expected |
 | --- | --- |
-| `createdAt` | Map thành trusted `u.createdAt` |
-| `email` | Map thành trusted `u.email` |
-| `displayName` | Map thành trusted `u.displayName` |
-| `unknownField` | Bị từ chối |
-| Input có khoảng trắng/ký tự cấu trúc | Bị từ chối |
-| `null` | Dùng default đã định nghĩa |
+| `createdAt` | Maps to trusted `u.createdAt` |
+| `email` | Maps to trusted `u.email` |
+| `displayName` | Maps to trusted `u.displayName` |
+| `unknownField` | Rejected |
+| Input with spaces/structural characters | Rejected |
+| `null` | Uses defined default |
 | `direction=ASC` | Enum ASC |
 | `direction=DESC` | Enum DESC |
-| Direction khác | Bị từ chối |
+| Other direction | Rejected |
 
-### 30.1. Test structure, không chỉ test exceptions
+### 30.1. Test structure, not just exceptions
 
-Một field không thuộc allowlist phải bị từ chối **trước khi tạo query text**, không phải chỉ chờ provider báo invalid path ở runtime.
+A field outside the allowlist must be rejected **before building the query text**, rather than waiting for the provider to report an invalid path at runtime.
 
-### 30.2. Không cho client truyền JPQL snippets
+### 30.2. Do not let clients pass JPQL snippets
 
-Tránh API kiểu:
+Avoid APIs like:
 
 ```text
 sort = "u.createdAt DESC, u.email ASC"
 ```
 
-nếu nó nhận raw JPQL fragments. Nên cho client chọn discrete allowed fields/directions.
+if it accepts raw JPQL fragments. Let clients choose discrete allowed fields/directions.
 
 ---
 
-## 31. Security regression test cho native UPDATE
+## 31. Security regression test for native UPDATE
 
 Fixture:
 
@@ -2151,9 +2151,9 @@ Tenant 100: user id=1, displayName=Alice
 Tenant 200: user id=2, displayName=Bob
 ```
 
-Khi caller thuộc tenant 100, một operation cập nhật id=2 phải không ảnh hưởng tenant 200.
+When a caller in tenant 100 triggers an operation updating `id=2`, it must not affect tenant 200.
 
-Ví dụ native SQL đã scope:
+Scoped native SQL example:
 
 ```java
 int affected = em.createNativeQuery(
@@ -2170,95 +2170,58 @@ int affected = em.createNativeQuery(
 .executeUpdate();
 ```
 
-Nếu `authenticatedTenantId=100` và `targetId=2`, affected rows phải bằng 0.
+If `authenticatedTenantId=100` and `targetId=2`, affected rows must be 0.
 
-Đây là test **authorization/tenant scoping**. Mọi values vẫn parameterized.
+This tests **authorization/tenant scoping**. All values remain parameterized.
 
-### 31.1. Không chỉ xem số affected rows
+### 31.1. Do not check only the affected row count
 
-Sau transaction commit, dùng EntityManager mới để đọc tenant 200 row và xác nhận `"Bob"` không thay đổi.
+After transaction commit, use a new EntityManager to read the tenant 200 row and confirm `"Bob"` is unchanged.
 
-### 31.2. Lỗi native bulk UPDATE có thể làm L1 stale
+### 31.2. Native bulk UPDATE can leave L1 stale
 
-Test mở context mới để verify persisted data, không dựa trên managed entity của context đã thực hiện bulk SQL.
+Tests must open a new context to verify persisted data rather than relying on a managed entity in the context that executed the bulk SQL.
 
 ---
 
-## 32. Logging parameter values có thể làm lộ dữ liệu
+## 32. Logging parameter values can leak data
 
-Khi debug query, nhiều người bật SQL/bind logs. Với Hibernate 6 trong dev/test:
+When debugging queries, many developers enable SQL/bind logs. With Hibernate 6 in dev/test:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Khi TRACE, parameter values có thể được ghi log:
+At TRACE, parameter values can be logged:
 
 ```text
 binding parameter [1] as [VARCHAR] - [alice@example.test]
 ```
 
-**Dù binding đã chống injection**, log vẫn có thể tiết lộ dữ liệu cá nhân.
+**Even though binding prevents injection**, logs can still reveal personal data.
 
-### 32.1. Quy tắc logging
+### 32.1. Logging rules
 
-- Không bật bind TRACE mặc định ở production.
-- Redact emails/tokens/PII khi cần.
-- Chỉ log metadata/correlation ID phù hợp.
-- Giới hạn retention và quyền truy cập logs.
-- Không trả raw SQL/bind values trong HTTP 500.
-- Không log mật khẩu, API keys, secrets.
-- Cân nhắc hash tokenized identifiers khi theo dõi sự cố.
+- Do not enable bind TRACE by default in production.
+- Redact emails/tokens/PII when needed.
+- Log only appropriate metadata/correlation IDs.
+- Limit log retention and access permissions.
+- Do not return raw SQL/bind values in HTTP 500 responses.
+- Do not log passwords, API keys, or secrets.
+- Consider hashing tokenized identifiers when tracking incidents.
 
-### 32.2. Không dùng log có placeholder như bằng chứng chắc chắn
+### 32.2. Do not treat logs with placeholders as conclusive proof
 
-Một Hibernate SQL log có `?` là tín hiệu query có parameters, nhưng vẫn cần xem các **fragments được nối trước đó**. Một phần query structure có thể đã bị input kiểm soát, trong khi predicates khác được bind an toàn.
-
----
-
-## 33. Code review checklist cho data access
-
-Khi review một method JPA/native SQL, hãy hỏi:
-
-1. Có input nào đến từ request, file, queue hoặc DB record không?
-2. Input có được nối vào JPQL/SQL source không?
-3. Mọi values có đi qua `setParameter` hoặc API binding tương đương không?
-4. Có tên bảng/cột/sort từ client không?
-5. Structural choices có được map qua allowlist đóng không?
-6. Có raw JPQL/SQL fragment parameter nào được public API nhận không?
-7. Có dùng `CriteriaBuilder` nhưng `root.get(userInput)` không qua allowlist không?
-8. Native named parameters có được provider hỗ trợ và test không?
-9. Positional markers native/JPQL có dùng đúng cú pháp cho stack mục tiêu không?
-10. Có `LIKE` không, người dùng nhập plain text hay pattern?
-11. Có escape `%`, `_` và escape character đúng contract không?
-12. Có validate maximum keyword length không?
-13. Có xử lý danh sách `IN` rỗng không?
-14. Có giới hạn số IDs/bind parameters không?
-15. Có xử lý `NULL` semantics đúng không?
-16. Có bind đúng Java types (ID/enum/date/BigDecimal) không?
-17. Có tenant/ownership predicate bắt buộc không?
-18. Tenant ID có được lấy từ authenticated context đáng tin không?
-19. Có query nào bỏ qua filter vì một optional input rỗng không?
-20. Có native UPDATE/DELETE chạm nhiều rows không?
-21. Có giới hạn pageSize/sorting không?
-22. Có dùng SQL vendor extensions làm giảm portability không?
-23. Có plan/index phù hợp để tránh expensive searches không?
-24. DB application role có least privilege không?
-25. Có test input chứa dấu nháy và ký tự đặc biệt không?
-26. Có test wildcard `%`/`_` như literal text không?
-27. Có test user khác tenant không nhìn thấy hoặc sửa được row không?
-28. Có test native query với DB/provider thực không?
-29. Có tránh bật bind logs nhạy cảm trên production không?
-30. Có phân biệt injection risk với authorization, validation, query cost và consistency không?
+A Hibernate SQL log containing `?` signals that the query has parameters, but you still need to check **fragments concatenated earlier**. One part of the query structure could be input-controlled while other predicates are safely bound.
 
 ---
 
-# Phần X — Những ngộ nhận phổ biến
+# Part X — Common misconceptions
 
-## 34. “JPA tự chống mọi SQL injection”
+## 34. “JPA automatically prevents all SQL injection”
 
-Không đúng. JPA cung cấp parameter binding và Criteria API, nhưng developer vẫn có thể:
+False. JPA provides parameter binding and the Criteria API, yet developers can still write:
 
 ```java
 em.createQuery(
@@ -2267,67 +2230,67 @@ em.createQuery(
 );
 ```
 
-ORM không thể cứu query template đã bị input thay đổi trước khi parse.
+An ORM cannot rescue a query template already altered by input before parsing.
 
-## 35. “Chỉ cần replace dấu nháy đơn là đủ”
+## 35. “Just replacing single quotes is enough”
 
-Không đúng. Manual escaping có thể sai với driver, dialect, encoding và ngữ cảnh. Dùng bound parameters thay vì cố đoán mọi biến thể syntax.
+False. Manual escaping can fail across drivers, dialects, encodings, and contexts. Use bound parameters instead of trying to guess every syntax variation.
 
-## 36. “@Query tự động parameterize dù nối giá trị vào chuỗi”
+## 36. “`@Query` automatically parameterizes even if values are concatenated into the string”
 
-Không đúng. Một annotation `@Query` với named parameters và binding đúng là an toàn cho values. Nếu application hay framework expression tạo ra raw query fragments từ input thì rủi ro vẫn tồn tại.
+False. A `@Query` annotation with named parameters and proper binding is safe for values. If the application or a framework expression constructs raw query fragments from input, the risk remains.
 
-## 37. “Có thể bind tên cột như một String”
+## 37. “Column names can be bound as a String”
 
-Không đúng. `ORDER BY :field` không mang nghĩa chọn identifier được chỉ định bởi string parameter. Dùng enum/allowlist hoặc Criteria AST.
+False. `ORDER BY :field` does not mean selecting the identifier specified by the string parameter. Use an enum/allowlist or Criteria AST.
 
-## 38. “Regex chỉ cho chữ và số là đủ cho dynamic identifier”
+## 38. “An alphanumeric regex is enough for dynamic identifiers”
 
-Không đủ. Regex không quyết định property đó có nằm trong policy được phép hay không. Dùng allowlist cụ thể.
+Insufficient. A regex does not decide whether that property is permitted by policy. Use a specific allowlist.
 
-## 39. “Bind LIKE pattern là đủ để tìm literal text”
+## 39. “Binding a LIKE pattern is enough to search literal text”
 
-Không đúng khi `%`, `_` có wildcard semantics. Cần escape theo contract để tránh semantic overmatching, đồng thời bind pattern để chống injection.
+False when `%` and `_` have wildcard semantics. Escape according to the contract to prevent semantic overmatching, while binding the pattern to prevent injection.
 
-## 40. “Một placeholder JDBC tự mở rộng List”
+## 40. “A single JDBC placeholder automatically expands a List”
 
-Không portable. JPQL/ORM extensions và native JDBC có list binding rules khác nhau. Phải dùng collection support đã kiểm chứng hoặc tạo placeholder count và bind từng phần tử.
+Not portable. JPQL/ORM extensions and native JDBC have different list binding rules. Use verified collection support or generate the placeholder count and bind each element.
 
-## 41. “Danh sách IN rỗng thì bỏ WHERE là hợp lý”
+## 41. “Dropping WHERE for an empty IN list makes sense”
 
-Rất nguy hiểm. `IN []` thường có ý nghĩa **không bản ghi nào**, không phải tất cả bản ghi. Bỏ filter có thể gây lộ dữ liệu hàng loạt.
+Very dangerous. `IN []` usually means **no records**, not all records. Dropping the filter can cause mass data exposure.
 
-## 42. “Bind tenantId nghĩa là caller được phép đọc tenant đó”
+## 42. “Binding tenantId means the caller is allowed to read that tenant”
 
-Không đúng. Bind bảo vệ syntax; tenant scope phải lấy từ security context/authorization đã xác minh.
+False. Binding protects syntax; tenant scope must come from a verified security context/authorization.
 
-## 43. “SQL log chứa dấu ? nghĩa là query không có rủi ro injection”
+## 43. “SQL logs containing `?` mean the query has no injection risk”
 
-Không nhất thiết. Một phần query structure khác vẫn có thể nối từ input. Phải review toàn bộ query builder.
+Not necessarily. Another part of the query structure might still be concatenated from input. Review the entire query builder.
 
-## 44. “Tham số hóa giúp mọi query nhanh hơn”
+## 44. “Parameterization makes every query faster”
 
-Không có lời hứa đó. Plan quality, index, cardinality, SQL shape và DB optimizer vẫn quyết định performance.
+No such guarantee. Plan quality, indexes, cardinality, SQL shape, and the DB optimizer still determine performance.
 
-## 45. “Native SQL không thể tham số hóa”
+## 45. “Native SQL cannot be parameterized”
 
-Sai. `EntityManager.createNativeQuery(...).setParameter(...)` và JDBC `PreparedStatement` đều có cơ chế bind values. Chỉ cần biết provider/dialect limitations.
+False. `EntityManager.createNativeQuery(...).setParameter(...)` and JDBC `PreparedStatement` both provide value binding mechanisms. You just need to know provider/dialect limitations.
 
-## 46. “Validation email thay thế parameter binding”
+## 46. “Email validation replaces parameter binding”
 
-Sai. Validation bảo vệ business shape; binding bảo vệ ranh giới syntax/data.
+False. Validation protects business shape; binding protects the syntax/data boundary.
 
-## 47. “Chỉ dữ liệu nhập trực tiếp từ HTTP mới không tin cậy”
+## 47. “Only data coming directly from HTTP is untrusted”
 
-Sai. Dữ liệu lấy từ queue, CSV, external API hoặc database record cũ cũng có thể không đáng tin. Không tạo second-order injection.
+False. Data fetched from queues, CSVs, external APIs, or old database records can also be untrusted. Do not create second-order injection.
 
 ---
 
-# Phần XI — Bài tập thực hành
+# Part XI — Practice exercises
 
-## 48. Tình huống có lời giải
+## 48. Scenarios with solutions
 
-### Bài 1. Ghép email vào JPQL
+### Exercise 1. Concatenating email into JPQL
 
 ```java
 String jpql =
@@ -2335,223 +2298,223 @@ String jpql =
     + email + "'";
 ```
 
-**Lời giải:** Dùng `WHERE u.email = :email` và `.setParameter("email", email)`.
+**Solution:** Use `WHERE u.email = :email` and `.setParameter("email", email)`.
 
-### Bài 2. Ghép account ID vào SQL
+### Exercise 2. Concatenating account ID into SQL
 
 ```java
 String sql =
     "SELECT * FROM user_accounts WHERE id = " + rawId;
 ```
 
-**Lời giải:** Parse/validate ID thành `Long`; dùng positional parameter và `setParameter`. Không ghép raw input.
+**Solution:** Parse/validate ID as `Long`; use a positional parameter and `setParameter`. Do not concatenate raw input.
 
-### Bài 3. JPQL có `:email` nhưng bind tên `userEmail`
+### Exercise 3. JPQL has `:email` but binds name `userEmail`
 
-**Lời giải:** Tên binding phải trùng `email`, không có dấu hai chấm. Đây là lỗi programming, không phải row vắng mặt.
+**Solution:** The binding name must match `email`, without a colon. This is a programming bug, not a missing row.
 
-### Bài 4. JPQL positional parameters bắt đầu từ đâu?
+### Exercise 4. Where do JPQL positional parameters start?
 
-**Lời giải:** Chỉ số bắt đầu từ 1: `?1` tương ứng `setParameter(1, ...)`.
+**Solution:** Indexing starts at 1: `?1` corresponds to `setParameter(1, ...)`.
 
-### Bài 5. Native query dùng named params với Hibernate
+### Exercise 5. Native query using named params with Hibernate
 
-**Lời giải:** Có thể được Hibernate hỗ trợ, nhưng khi portability quan trọng phải kiểm tra JPA/provider/version mục tiêu. Không suy rộng cho mọi provider.
+**Solution:** It may be supported by Hibernate, but when portability matters, verify against the target JPA/provider/version. Do not generalize to every provider.
 
-### Bài 6. ORDER BY do user gửi
+### Exercise 6. User-supplied ORDER BY
 
-**Lời giải:** Không ghép trực tiếp và không bind như value. Chuyển field/direction qua enum/allowlist thành trusted fragments hoặc Criteria order expressions.
+**Solution:** Do not concatenate directly and do not bind as a value. Map field/direction via an enum/allowlist to trusted fragments or Criteria order expressions.
 
-### Bài 7. Sort field hợp regex `[A-Za-z0-9_.]+`
+### Exercise 7. Sort field matches regex `[A-Za-z0-9_.]+`
 
-**Lời giải:** Vẫn cần allowlist vì ký tự hợp lệ không chứng minh người dùng được phép sort theo field đó.
+**Solution:** An allowlist is still required because valid characters do not prove the user is authorized to sort by that field.
 
-### Bài 8. Tìm literal `100%`
+### Exercise 8. Searching for literal `100%`
 
-**Lời giải:** Escape `%` thành `!%` và dùng `ESCAPE '!'`, bind pattern. Nếu tự thêm surrounding `%`, escape input trước.
+**Solution:** Escape `%` to `!%` and use `ESCAPE '!'`, then bind the pattern. If wrapping with surrounding `%`, escape the input first.
 
-### Bài 9. Tìm literal `A_B`
+### Exercise 9. Searching for literal `A_B`
 
-**Lời giải:** Escape `_` thành `!_`, không coi `_` là wildcard.
+**Solution:** Escape `_` to `!_` so `_` is not treated as a wildcard.
 
-### Bài 10. Input có dấu `!`
+### Exercise 10. Input contains `!`
 
-**Lời giải:** Escape `!` thành `!!` trước `%` và `_` để bảo đảm pattern có nghĩa literal đúng.
+**Solution:** Escape `!` to `!!` before `%` and `_` to ensure the pattern retains exact literal meaning.
 
-### Bài 11. `IN` list rỗng
+### Exercise 11. Empty `IN` list
 
-**Lời giải:** Trả empty result hoặc xử lý theo contract. Không bỏ filter rồi trả toàn bảng.
+**Solution:** Return an empty result or handle according to contract. Do not drop the filter and return the entire table.
 
-### Bài 12. Native `IN (?)` với Java `List<Long>`
+### Exercise 12. Native `IN (?)` with Java `List<Long>`
 
-**Lời giải:** Không portable. Dùng list binding provider-supported hoặc tạo số placeholder cố định theo list length rồi bind từng value.
+**Solution:** Not portable. Use provider-supported list binding or generate a fixed number of placeholders matching the list length and bind each value.
 
-### Bài 13. User gửi 100.000 IDs
+### Exercise 13. User sends 100,000 IDs
 
-**Lời giải:** Binding không ngăn query/resource exhaustion. Áp input limit và cân nhắc staging/table-valued strategy.
+**Solution:** Binding does not prevent query/resource exhaustion. Enforce an input limit and consider a staging/table-valued strategy.
 
-### Bài 14. Filter `email = :email` với `email=null`
+### Exercise 14. Filter `email = :email` with `email=null`
 
-**Lời giải:** Dùng `IS NULL` nếu ý muốn tìm rows null, hoặc bỏ predicate nếu null nghĩa là “không lọc”. Quy tắc phải explicit.
+**Solution:** Use `IS NULL` if you intend to find null rows, or omit the predicate if null means “do not filter”. Rules must be explicit.
 
-### Bài 15. User thuộc tenant 100 gửi `tenantId=200`
+### Exercise 15. User in tenant 100 sends `tenantId=200`
 
-**Lời giải:** Không tin input làm authorization. Lấy tenant từ authenticated context và kiểm tra membership/ownership.
+**Solution:** Do not trust input for authorization. Obtain the tenant from the authenticated context and verify membership/ownership.
 
-### Bài 16. Native UPDATE đã bind tên và ID
+### Exercise 16. Native UPDATE already binds name and ID
 
-**Lời giải:** Vẫn phải thêm `tenant_id`/ownership predicate và kiểm tra affected rows; binding không thay authorization.
+**Solution:** Still must add `tenant_id`/ownership predicates and check affected rows; binding does not replace authorization.
 
-### Bài 17. @BatchSize trong Hibernate
+### Exercise 17. `@BatchSize` in Hibernate
 
-**Lời giải:** Không liên quan trực tiếp injection; cũng không tự cải thiện sự an toàn của dynamic queries.
+**Solution:** Not directly related to injection; nor does it automatically improve the safety of dynamic queries.
 
-### Bài 18. SQL logs chứa bind values
+### Exercise 18. SQL logs contain bind values
 
-**Lời giải:** Có thể lộ PII/secrets. Giới hạn TRACE, redact và không gửi raw SQL error ra client.
+**Solution:** Can leak PII/secrets. Restrict TRACE, redact, and do not send raw SQL errors to clients.
 
-### Bài 19. Native PostgreSQL JSON operator `?`
+### Exercise 19. Native PostgreSQL JSON operator `?`
 
-**Lời giải:** Có thể xung đột parameter parsing của provider. Sử dụng syntax tương thích hoặc JDBC adapter, integration test. Không ghép raw input để tránh parser.
+**Solution:** Can conflict with provider parameter parsing. Use compatible syntax or a JDBC adapter with integration tests. Do not concatenate raw input to avoid the parser.
 
-### Bài 20. Query có `LIMIT` lấy từ request
+### Exercise 20. Query has `LIMIT` taken from request
 
-**Lời giải:** Validate page size và ưu tiên `setMaxResults`/`setFirstResult` khi phù hợp. Không nối raw limit.
+**Solution:** Validate page size and prefer `setMaxResults`/`setFirstResult` where appropriate. Do not concatenate raw limits.
 
-### Bài 21. Dynamic table name của báo cáo
+### Exercise 21. Dynamic report table name
 
-**Lời giải:** Chọn từ enum/allowlist constants; không bind table name như value hoặc nhận arbitrary table name.
+**Solution:** Choose from an enum/allowlist of constants; never bind table names as values or accept arbitrary table names.
 
-### Bài 22. Input đã được lưu trong database, sau đó ghép vào SQL
+### Exercise 22. Input already stored in the database, then concatenated into SQL
 
-**Lời giải:** Vẫn là untrusted data, có thể là second-order injection. Bind dù value đến từ DB.
+**Solution:** Still untrusted data, potential second-order injection. Bind even when values come from the DB.
 
-### Bài 23. Tìm kiếm có `%keyword%` và index không được dùng
+### Exercise 23. Search has `%keyword%` and index is not used
 
-**Lời giải:** Đó là query performance. Xem full-text/trigram/index strategy; không bỏ parameterization.
+**Solution:** That is a query performance issue. Consider full-text/trigram/index strategies; do not drop parameterization.
 
-### Bài 24. `CriteriaBuilder` dùng `root.get(requestedField)`
+### Exercise 24. `CriteriaBuilder` uses `root.get(requestedField)`
 
-**Lời giải:** Không tự bảo đảm quyền/sort policy. Map input qua enum field allowlist.
+**Solution:** Does not automatically enforce permissions/sort policy. Map input through an enum field allowlist.
 
-### Bài 25. Spring Data `findByTenantIdAndEmail`
+### Exercise 25. Spring Data `findByTenantIdAndEmail`
 
-**Lời giải:** Derived query parameterize values; phải bảo đảm tenant ID thuộc authenticated context và phương thức được dùng đúng.
+**Solution:** Derived queries parameterize values; ensure the tenant ID comes from the authenticated context and the method is used properly.
 
-### Bài 26. Test chỉ dùng email `alice@example.com`
+### Exercise 26. Tests only use email `alice@example.com`
 
-**Lời giải:** Chưa đủ để phát hiện nối chuỗi nguy hiểm. Thêm ký tự đặc biệt như dấu nháy và test native/JPQL paths.
+**Solution:** Not enough to catch dangerous string concatenation. Add special characters such as quotes and test both native and JPQL paths.
 
-### Bài 27. Client gửi `sort=createdAt DESC`
+### Exercise 27. Client sends `sort=createdAt DESC`
 
-**Lời giải:** API nên nhận field/direction tách riêng hoặc parse từ allowlist; không chấp nhận raw JPQL fragment.
+**Solution:** The API should accept field/direction separately or parse from an allowlist; do not accept raw JPQL fragments.
 
-### Bài 28. Native DELETE tác động tất cả tenants
+### Exercise 28. Native DELETE affects all tenants
 
-**Lời giải:** Đó là lỗi authorization/tenant scoping, dù values đều parameterized. Thêm policy và test cross-tenant writes.
+**Solution:** This is an authorization/tenant-scoping bug, even if all values are parameterized. Add policies and test cross-tenant writes.
 
-### Bài 29. Dùng SQL string escaping rồi vẫn gọi `setParameter`
+### Exercise 29. Applying SQL string escaping and still calling `setParameter`
 
-**Lời giải:** Có thể biến đổi input sai. Đối với equality, bind nguyên giá trị; với LIKE wildcard có helper escape riêng cho pattern semantics.
+**Solution:** Can corrupt the input incorrectly. For equality, bind the original value; for LIKE wildcards, use a dedicated escape helper for pattern semantics.
 
-### Bài 30. Dùng `List<String>` email vào native SQL IN
+### Exercise 30. Passing `List<String>` emails into native SQL IN
 
-**Lời giải:** Không join với dấu nháy. Dùng placeholders/typed binding, hoặc provider-specific list parameter đã kiểm chứng.
+**Solution:** Do not join with quotes. Use placeholders/typed binding, or a verified provider-specific list parameter.
 
-### Bài 31. Một câu JPQL có tên property lấy từ cấu hình không tin cậy
+### Exercise 31. A JPQL query gets property names from untrusted configuration
 
-**Lời giải:** Config cũng có thể là untrusted input. Chỉ chấp nhận allowed paths hoặc query templates do application sở hữu.
+**Solution:** Configuration can also be untrusted input. Accept only allowed paths or application-owned query templates.
 
-### Bài 32. Query không injection nhưng vẫn trả 10 triệu rows
+### Exercise 32. Query has no injection but still returns 10 million rows
 
-**Lời giải:** Cần pagination, authorization, rate limits, query timeout và index. Parameterization không giải quyết resource exhaustion.
+**Solution:** Needs pagination, authorization, rate limits, query timeout, and indexes. Parameterization does not solve resource exhaustion.
 
-### Bài 33. Một database user có quyền tạo/xóa schema
+### Exercise 33. Database user has privileges to create/drop schemas
 
-**Lời giải:** Áp least privilege để giảm thiệt hại nếu xuất hiện lỗi ở SQL path khác.
+**Solution:** Apply least privilege to limit damage if a bug occurs in another SQL path.
 
-### Bài 34. Query `u.email = :email` đã bind an toàn, nhưng request cho ID tùy ý
+### Exercise 34. Query `u.email = :email` is safely bound, but the request provides an arbitrary ID
 
-**Lời giải:** Injection safety không thay object-level access checks. Bổ sung ownership/tenant authorization.
+**Solution:** Injection safety does not replace object-level access checks. Add ownership/tenant authorization.
 
-### Bài 35. Integration test trên H2 pass nhưng PostgreSQL LIKE khác
+### Exercise 35. Integration tests pass on H2 but PostgreSQL LIKE behaves differently
 
-**Lời giải:** Test collation, escape semantics và SQL placeholder behavior trên provider/database production tương ứng.
+**Solution:** Test collation, escape semantics, and SQL placeholder behavior on the production-equivalent provider/database.
 
 ---
 
-## 49. Checklist quyết định giải pháp
+## 49. Solution decision checklist
 
-Khi xây bất kỳ JPQL/native SQL query nào nhận dữ liệu ngoài application, hãy theo trình tự:
+When building any JPQL/native SQL query that accepts data from outside the application, follow this order:
 
-1. **Xác định structure**: phần nào do code chọn và phần nào là user value?
-2. **Giữ template tin cậy**: không nối raw input vào JPQL/SQL source.
-3. **Bind values**: dùng named/positional parameters đúng provider/version.
+1. **Identify structure**: which parts are chosen by code and which are user values?
+2. **Keep the template trusted**: never concatenate raw input into JPQL/SQL source.
+3. **Bind values**: use named/positional parameters matching the provider/version.
 4. **Allowlist structural choices**: field, direction, operator, table, function.
-5. **Validation nghiệp vụ**: format, type, size, value ranges.
-6. **LIKE semantics**: plain text cần escape wildcard, pattern search cần contract rõ.
-7. **Collection semantics**: `IN` rỗng, limit sizes, native expansion portability.
-8. **Authorization**: tenant, owner, role và object scope.
-9. **Resource safety**: pagination, timeout, rate limit, index/plan.
+5. **Business validation**: format, type, size, value ranges.
+6. **LIKE semantics**: plain text needs wildcard escaping, pattern search needs an explicit contract.
+7. **Collection semantics**: empty `IN`, size limits, native expansion portability.
+8. **Authorization**: tenant, owner, role, and object scope.
+9. **Resource safety**: pagination, timeouts, rate limits, indexes/plans.
 10. **Database correctness**: constraints, schema, transaction boundaries.
-11. **Test thực**: JPQL, native, sorting, LIKE và cross-tenant access.
-12. **Log an toàn**: không lộ SQL/bind values chứa dữ liệu nhạy cảm.
+11. **Real testing**: JPQL, native, sorting, LIKE, and cross-tenant access.
+12. **Safe logging**: do not expose SQL/bind values containing sensitive data.
 
 ---
 
-## 50. Sơ đồ ra quyết định
+## 50. Decision diagram
 
 ```text
-                 Dữ liệu đi vào query
-                           |
-                           v
-             Có phải giá trị dữ liệu?
-                  /                 \
-                Có                  Không
-                |                     |
-                v                     v
-         Dùng bind parameter     Có phải cấu trúc query:
-         + đúng Java type        identifier/keyword/operator?
-                |                     |
-                |                     v
-                |                Chỉ lấy từ allowlist
-                |                hoặc trusted templates
-                |                     |
-                +----------+----------+
-                           |
-                           v
-                Có LIKE/IN/NULL không?
-                           |
-               +-----------+------------+
-               |           |            |
-               v           v            v
-          Escape LIKE   Handle list   Define null
-           wildcards    empty/limit   semantics
-               |           |            |
-               +-----------+------------+
-                           |
-                           v
-               Apply tenant/authorization
-                           |
-                           v
-              Apply resource limits
-                           |
-                           v
-              Execute via JPA/JDBC binding
-                           |
-                           v
-              Verify results + audit safely
+                  Data entering a query
+                            |
+                            v
+               Is it a data value?
+                   /                 \
+                 Yes                  No
+                 |                     |
+                 v                     v
+          Use bind parameter      Is it query structure:
+          + proper Java type      identifier/keyword/operator?
+                 |                     |
+                 |                     v
+                 |                Take only from allowlist
+                 |                or trusted templates
+                 |                     |
+                 +----------+----------+
+                            |
+                            v
+                 Any LIKE/IN/NULL involved?
+                            |
+                +-----------+------------+
+                |           |            |
+                v           v            v
+           Escape LIKE   Handle list   Define null
+            wildcards    empty/limit   semantics
+                |           |            |
+                +-----------+------------+
+                            |
+                            v
+                Apply tenant/authorization
+                            |
+                            v
+               Apply resource limits
+                            |
+                            v
+               Execute via JPA/JDBC binding
+                            |
+                            v
+               Verify results + audit safely
 ```
 
-**Một truy vấn an toàn không chỉ tránh injection mà còn bảo vệ đúng phạm vi dữ liệu và tài nguyên.**
+**A safe query not only prevents injection, it also protects the right data scope and resources.**
 
 ---
 
-## 51. Tổng kết
+## 51. Summary
 
-Có thể cô đọng nội dung bài vào ba quy tắc không được đánh đổi:
+The lesson can be distilled into three non-negotiable rules:
 
-**Quy tắc 1 — Giá trị luôn được bind:**
+**Rule 1 — Values are always bound:**
 
 ```java
 String jpql =
@@ -2562,7 +2525,7 @@ em.createQuery(jpql, UserAccount.class)
   .getResultList();
 ```
 
-**Quy tắc 2 — Cấu trúc động phải được chọn từ tập cho phép:**
+**Rule 2 — Dynamic structure must be selected from an allowed set:**
 
 ```java
 String orderBy = switch (sortField) {
@@ -2572,26 +2535,26 @@ String orderBy = switch (sortField) {
 };
 ```
 
-**Quy tắc 3 — An toàn query source không thay policy dữ liệu:**
+**Rule 3 — Safe query source does not replace data policy:**
 
 ```jpql
 WHERE u.id = :id
   AND u.tenantId = :authenticatedTenant
 ```
 
-với `authenticatedTenant` lấy từ security context đã xác minh và business authorization logic phù hợp.
+with `authenticatedTenant` taken from a verified security context and paired with appropriate business authorization logic.
 
-Những điểm quan trọng cuối:
+Final key takeaways:
 
-- **JPQL vẫn có injection risk nếu nối input thành JPQL text**; ORM không tự sửa lỗi này.
-- **Native SQL có parameter binding**; khi portability quan trọng, kiểm tra marker/named parameter support theo provider/version.
-- **Named và positional params chỉ đại diện cho dữ liệu**, không đại diện cho table/column names hoặc SQL keywords.
-- **`ORDER BY` dynamic phải có allowlist**, ngay cả khi dùng Criteria API.
-- **`LIKE` cần escape `%`, `_` và escape character** nếu input được hiểu là plain text.
-- **`IN` list rỗng phải xử lý rõ**, không bỏ filter và vô tình đọc toàn bộ bảng.
-- **Binding không thay validation, authorization hoặc tenant isolation**.
-- **DML native/bulk được parameterize vẫn có thể làm stale JPA persistence context** và phải xử lý transaction semantics.
-- **Không đánh giá an toàn chỉ từ SQL logs có `?`**, vì một phần khác của query có thể đã bị ghép raw input.
-- **Bảo mật truy vấn cần kiểm thử trên database/provider thật**, bao gồm đặc thù `LIKE`, native parameter syntax và các request cross-tenant.
+- **JPQL still carries injection risk if input is concatenated into JPQL text**; the ORM cannot fix that mistake automatically.
+- **Native SQL supports parameter binding**; when portability matters, verify marker/named parameter support per provider/version.
+- **Named and positional params represent data only**, never table/column names or SQL keywords.
+- **Dynamic `ORDER BY` requires an allowlist**, even when using the Criteria API.
+- **`LIKE` requires escaping `%`, `_`, and the escape character** if input is interpreted as plain text.
+- **Empty `IN` lists must be handled explicitly**, never dropping the filter and accidentally reading the whole table.
+- **Binding does not replace validation, authorization, or tenant isolation**.
+- **Parameterized native/bulk DML can still leave the JPA persistence context stale** and must handle transaction semantics.
+- **Never judge safety solely from SQL logs showing `?`**, as another part of the query may still concatenate raw input.
+- **Query security must be tested on a real database/provider**, including `LIKE` specifics, native parameter syntax, and cross-tenant requests.
 
-**Tham số hóa là hàng rào bắt buộc giữa giá trị không tin cậy và cú pháp JPQL/SQL. Hãy để ứng dụng kiểm soát cấu trúc truy vấn, để JPA/JDBC bind dữ liệu, và để authorization quyết định người dùng được phép thao tác trên những bản ghi nào.**
+**Parameterization is a mandatory barrier between untrusted values and JPQL/SQL syntax. Let the application control query structure, let JPA/JDBC bind data, and let authorization decide which records a user is allowed to act upon.**

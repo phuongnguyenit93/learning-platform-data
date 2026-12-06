@@ -1,47 +1,47 @@
-# Nhận diện thuộc tính có thể sửa tại chỗ và thuộc tính yêu cầu thay thế
+# Identifying In-Place Editable Attributes vs. Attributes Requiring Replacement
 
-Khi một thuộc tính của resource thay đổi, Terraform cần quyết định có thể cập nhật đối tượng đang tồn tại hay phải xóa đối tượng cũ và tạo đối tượng mới. Quyết định này phụ thuộc vào schema và hành vi mà provider công bố, giới hạn của API bên ngoài và quan hệ phụ thuộc giữa các tài nguyên. Đọc đúng kế hoạch thay đổi giúp người vận hành dự đoán downtime, nguy cơ mất dữ liệu và phạm vi ảnh hưởng trước khi apply.
+When a resource attribute changes, Terraform must decide whether it can update the existing object or must destroy the old object and create a new one. This decision depends on the schema and behavior published by the provider, external API limitations, and dependency relationships between resources. Reading change plans accurately helps operators anticipate downtime, data loss risks, and blast radius before applying.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, resource mô tả trạng thái mong muốn của hạ tầng. Mỗi provider xác định thuộc tính nào có thể cập nhật, thuộc tính nào yêu cầu thay thế và thuộc tính nào chỉ được hệ thống đích tính toán. Bài học này tập trung nhận diện các hành vi đó qua `terraform plan`, hiểu ký hiệu update/replacement và kiểm soát vòng đời resource khi một thay đổi có thể gây gián đoạn.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, resources describe the desired state of infrastructure. Each provider determines which attributes can be updated, which require replacement, and which are only computed by the target system. This lesson focuses on recognizing those behaviors in `terraform plan`, understanding update/replacement symbols, and controlling resource lifecycles when a change may cause disruption.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt cập nhật tại chỗ (update in-place) với thay thế resource (replacement).
-- Đọc ký hiệu trong `terraform plan` để xác định hành động Terraform dự kiến.
-- Giải thích vì sao một số thuộc tính buộc provider phải tạo lại resource.
-- Nhận diện ảnh hưởng của replacement tới downtime, dữ liệu, tên định danh và resource phụ thuộc.
-- Sử dụng lifecycle meta-arguments để kiểm soát thứ tự và giới hạn thay đổi phù hợp.
-- Xem xét kế hoạch và xác minh trạng thái sau khi triển khai thay đổi.
+- Distinguish in-place updates from resource replacement.
+- Read symbols in `terraform plan` to determine Terraform's planned actions.
+- Explain why certain attributes force the provider to recreate a resource.
+- Identify the impact of replacement on downtime, data, identifiers, and dependent resources.
+- Use lifecycle meta-arguments to control ordering and constrain changes appropriately.
+- Review plans and verify state after deploying changes.
 
-## 1. Hai cách Terraform xử lý thay đổi thuộc tính
+## 1. Two ways Terraform handles attribute changes
 
-Terraform so sánh cấu hình hiện tại với state và thông tin mà provider đọc được từ hệ thống đích. Khi một thuộc tính khác với giá trị đang được quản lý, provider xác định cách thay đổi phù hợp với API và mô hình resource.
+Terraform compares the current configuration with state and information the provider reads from the target system. When an attribute differs from the managed value, the provider determines the appropriate change method based on the API and resource model.
 
-**Update in-place** xảy ra khi đối tượng hiện tại có thể được chỉnh sửa mà vẫn giữ nguyên danh tính resource. Terraform gửi yêu cầu cập nhật tới provider; provider gọi API để thay đổi thuộc tính. Resource thường giữ nguyên ID và không cần tạo một đối tượng mới.
+**Update in-place** happens when the existing object can be modified while preserving its resource identity. Terraform sends an update request to the provider; the provider calls the API to modify the attribute. The resource generally keeps its ID and does not need a new object to be created.
 
-**Replacement** xảy ra khi thay đổi không thể áp dụng lên đối tượng hiện tại theo cách provider hỗ trợ. Terraform phải tạo một đối tượng mới và loại bỏ đối tượng cũ, hoặc loại bỏ đối tượng cũ trước rồi mới tạo đối tượng mới. Resource mới có thể nhận ID, địa chỉ mạng hoặc tên định danh khác.
+**Replacement** happens when a change cannot be applied to the existing object in a way the provider supports. Terraform must create a new object and remove the old one, or remove the old object first and then create the new one. The new resource may receive a different ID, network address, or identifier.
 
 ```mermaid
 flowchart TD
-    A[Thay đổi thuộc tính trong HCL] --> B[Terraform lập plan]
-    B --> C{Provider có thể cập nhật đối tượng hiện tại?}
-    C -->|Có| D[Update in-place]
-    C -->|Không, cần thay thế| E[Replacement]
-    D --> F[Giữ resource identity, cập nhật thuộc tính]
-    E --> G[Tạo mới và xóa cũ hoặc xóa cũ rồi tạo mới]
-    F --> H[Review plan và apply]
+    A[Attribute changed in HCL] --> B[Terraform generates plan]
+    B --> C{Can provider update existing object?}
+    C -->|Yes| D[Update in-place]
+    C -->|No, replacement needed| E[Replacement]
+    D --> F[Preserve resource identity, update attribute]
+    E --> G[Create new and destroy old or destroy old then create new]
+    F --> H[Review plan and apply]
     G --> H
 ```
 
-Không có quy tắc chung rằng mọi thuộc tính có vẻ quan trọng đều yêu cầu replacement. Cũng không thể suy ra hành vi chỉ từ tên thuộc tính. Provider quyết định cách Terraform lập kế hoạch dựa trên schema, logic plan và khả năng của API. Luôn kiểm tra plan và tài liệu đúng phiên bản provider.
+There is no universal rule that every seemingly important attribute requires replacement. Nor can behavior be inferred from attribute names alone. The provider decides how Terraform plans based on schema, plan logic, and API capabilities. Always inspect the plan and the documentation for the exact provider version.
 
-## 2. Vì sao có thuộc tính sửa được tại chỗ?
+## 2. Why can some attributes be edited in place?
 
-Một API có thể cung cấp thao tác cập nhật một thuộc tính mà không cần tạo lại đối tượng. Ví dụ, một dịch vụ có thể cho phép đổi mô tả, tags, cấu hình giám sát hoặc một số tham số vận hành ngay trên resource đang tồn tại.
+An API may provide an operation to update an attribute without recreating the object. For instance, a service might allow changing descriptions, tags, monitoring settings, or certain operational parameters on an existing resource.
 
-Khi provider hỗ trợ cập nhật thuộc tính, Terraform thường hiển thị thay đổi bằng ký hiệu `~`:
+When a provider supports updating an attribute, Terraform typically displays the change with the `~` symbol:
 
 ```text
   # example_service.api will be updated in-place
@@ -52,30 +52,30 @@ Khi provider hỗ trợ cập nhật thuộc tính, Terraform thường hiển t
     }
 ```
 
-Trong ví dụ, provider cho phép sửa `description` trên service hiện tại. ID không đổi; Terraform không cần thay resource. Việc cập nhật vẫn có thể gây tác động vận hành tùy API, ví dụ dịch vụ cần reload cấu hình hoặc có một khoảng gián đoạn ngắn. Ký hiệu in-place không đồng nghĩa thao tác hoàn toàn không ảnh hưởng người dùng.
+In this example, the provider allows modifying `description` on the existing service. The ID stays unchanged; Terraform does not need to replace the resource. An update can still have operational impact depending on the API, such as requiring a service configuration reload or causing a brief interruption. The in-place symbol does not mean an operation has zero user impact.
 
-Các nhóm thuộc tính thường có khả năng được cập nhật tại chỗ, tùy từng provider:
+Groups of attributes that can often be updated in place, depending on the provider:
 
-- Tags hoặc labels dùng để phân loại và quản trị tài nguyên.
-- Mô tả, tên hiển thị hoặc metadata mà API cho phép chỉnh sửa.
-- Một số thông số hiệu năng hoặc cấu hình vận hành có API update.
-- Chính sách, rule hoặc danh sách cấu hình có thể thay đổi độc lập.
+- Tags or labels used for categorizing and governing resources.
+- Descriptions, display names, or metadata editable via the API.
+- Certain performance parameters or operational settings with an update API.
+- Policies, rules, or configuration lists that can be modified independently.
 
-Đây chỉ là nhóm ví dụ. Một thuộc tính như `name` có thể sửa được với một dịch vụ nhưng buộc thay thế với dịch vụ khác. Không áp dụng kết luận từ provider hoặc resource này sang provider khác.
+These are only examples. An attribute like `name` may be editable for one service yet force replacement for another. Do not carry over assumptions from one provider or resource to another.
 
-## 3. Vì sao có thuộc tính yêu cầu replacement?
+## 3. Why do some attributes require replacement?
 
-Một số thuộc tính xác định danh tính hoặc cấu trúc nền tảng của resource. API có thể không cung cấp thao tác đổi thuộc tính sau khi tạo, hoặc provider chọn replacement để bảo đảm trạng thái nhất quán.
+Some attributes define the identity or foundational structure of a resource. The API may not offer an operation to change the attribute after creation, or the provider chooses replacement to ensure consistent state.
 
-Các nguyên nhân phổ biến:
+Common reasons include:
 
-1. **API không hỗ trợ cập nhật:** hệ thống đích chỉ cho phép khai báo thuộc tính khi tạo đối tượng.
-2. **Thuộc tính xác định danh tính:** đổi giá trị tương đương tạo một đối tượng khác, ví dụ định danh hoặc vị trí gắn kết không thể chuyển đổi.
-3. **Giới hạn kiến trúc:** thay đổi cấu hình nền tảng có thể đòi hỏi khởi tạo lại toàn bộ đối tượng.
-4. **Quy tắc của provider:** provider đánh dấu thuộc tính cần thay thế để phản ánh đúng hành vi API và tránh cập nhật không an toàn.
-5. **Thay đổi phụ thuộc:** resource khác cần tham chiếu ID mới, khiến Terraform phải thay thế một phần đồ thị tài nguyên.
+1. **API does not support updates:** the target system only allows setting the attribute at creation time.
+2. **Identity-defining attributes:** changing the value effectively creates a different object, such as an immutable identifier or attachment point.
+3. **Architectural constraints:** changing foundational configuration may require reinitializing the entire object.
+4. **Provider rules:** the provider marks an attribute as requiring replacement to reflect actual API behavior and avoid unsafe updates.
+5. **Dependency changes:** another resource needs to reference a new ID, causing Terraform to replace part of the resource graph.
 
-Plan thường hiển thị replacement bằng `-/+` hoặc `+/-`:
+Plans typically display replacement with `-/+` or `+/-`:
 
 ```text
   # example_service.api must be replaced
@@ -86,24 +86,24 @@ Plan thường hiển thị replacement bằng `-/+` hoặc `+/-`:
     }
 ```
 
-`-/+` biểu thị xóa đối tượng cũ rồi tạo đối tượng mới. `+/-` biểu thị tạo đối tượng mới trước rồi mới xóa đối tượng cũ, thường do `create_before_destroy` tác động. Cả hai đều là replacement; khác nhau ở thứ tự thực hiện.
+`-/+` denotes destroying the old object first and then creating the new object. `+/-` denotes creating the new object first and then destroying the old object, usually driven by `create_before_destroy`. Both are replacements; they differ in execution order.
 
-Thông báo `# forces replacement` giúp chỉ ra thuộc tính dẫn tới thay thế trong plan dạng văn bản. Hãy xem toàn bộ resource block để nhận biết những thay đổi khác đi kèm, không chỉ đọc dòng có chú thích này.
+The `# forces replacement` annotation highlights the attribute triggering replacement in text plans. Inspect the entire resource block to notice other accompanying changes, not only the line with this comment.
 
-## 4. Đọc ký hiệu hành động trong terraform plan
+## 4. Reading action symbols in terraform plan
 
-Các ký hiệu phổ biến trong plan:
+Common symbols in a plan:
 
-| Ký hiệu | Ý nghĩa | Cần xem xét |
+| Symbol | Meaning | What to check |
 | --- | --- | --- |
-| `+` | Tạo resource mới | Tên, vị trí, quyền, chi phí và phụ thuộc của resource. |
-| `~` | Cập nhật tại chỗ | Thuộc tính nào thay đổi và API có thể gây gián đoạn hay không. |
-| `-` | Xóa resource | Dữ liệu hoặc dịch vụ nào sẽ mất, resource nào phụ thuộc. |
-| `-/+` | Xóa trước, tạo sau | Có khoảng trống dịch vụ; resource cũ bị loại trước khi resource mới sẵn sàng. |
-| `+/-` | Tạo trước, xóa sau | Có thể cần tài nguyên bổ sung tạm thời; kiểm tra giới hạn quota và xung đột tên. |
-| `<=` | Đọc data source | Xem dữ liệu được truy vấn và ảnh hưởng của nó tới plan. |
+| `+` | Create new resource | Resource name, location, permissions, cost, and dependencies. |
+| `~` | Update in-place | Which attributes change and whether the API can cause disruption. |
+| `-` | Destroy resource | Which data or services will be lost, and which resources depend on it. |
+| `-/+` | Destroy first, create after | Service gap exists; old resource is removed before new resource is ready. |
+| `+/-` | Create first, destroy after | Temporary extra capacity needed; check quota limits and name collisions. |
+| `<=` | Read data source | Inspect queried data and its effect on the plan. |
 
-Ví dụ plan tổng hợp:
+Composite plan example:
 
 ```text
 Plan: 1 to add, 1 to change, 1 to destroy.
@@ -126,22 +126,22 @@ Plan: 1 to add, 1 to change, 1 to destroy.
     }
 ```
 
-Plan cho biết có một cập nhật, một replacement và một resource mới. Dòng tổng kết `1 to add, 1 to change, 1 to destroy` phản ánh các hành động, không có nghĩa chỉ có ba resource bị ảnh hưởng trong mọi trường hợp: replacement đóng góp cả một thao tác add và một thao tác destroy.
+The plan shows one update, one replacement, and one new resource. The summary line `1 to add, 1 to change, 1 to destroy` reflects actions, not necessarily that only three resources are touched in all cases: a replacement contributes both one add and one destroy action.
 
-Khi cần xem xét kế hoạch trong review hoặc pipeline, có thể lưu plan:
+When a plan must be examined during review or in a pipeline, you can save the plan:
 
 ```bash
 terraform plan -out=review.tfplan
 terraform show review.tfplan
 ```
 
-Plan file chứa kế hoạch cụ thể và có thể chứa dữ liệu nhạy cảm. Bảo vệ file này như dữ liệu nhạy cảm, không commit vào Git và chỉ chia sẻ qua kênh được kiểm soát. Nếu cần xử lý tự động, có thể dùng `terraform show -json review.tfplan`, nhưng đầu ra JSON cũng có thể chứa dữ liệu nhạy cảm.
+A plan file contains the concrete execution plan and may hold sensitive data. Protect this file as sensitive data, do not commit it to Git, and share it only through controlled channels. For automated processing, you can use `terraform show -json review.tfplan`, though JSON output can also contain sensitive data.
 
-## 5. Giá trị known, unknown và computed trong plan
+## 5. Known, unknown, and computed values in a plan
 
-Không phải mọi thuộc tính đều có giá trị cuối cùng khi lập plan. Một số giá trị chỉ được provider trả về sau khi resource được tạo, ví dụ ID, endpoint hoặc địa chỉ IP được cấp tự động. Terraform hiển thị các giá trị đó là `(known after apply)`.
+Not every attribute has a final value during planning. Some values are only returned by the provider after the resource is created, such as automatically assigned IDs, endpoints, or IP addresses. Terraform displays those values as `(known after apply)`.
 
-Ví dụ:
+Example:
 
 ```text
   + resource "example_service" "api" {
@@ -151,38 +151,38 @@ Ví dụ:
     }
 ```
 
-`known after apply` không nhất thiết biểu thị lỗi hoặc replacement. Nó cho biết Terraform chưa thể biết giá trị ở thời điểm plan. Giá trị đó có thể được provider đọc hoặc tạo trong quá trình apply.
+`known after apply` does not necessarily indicate an error or replacement. It shows Terraform cannot know the value at plan time. That value may be read or generated by the provider during apply.
 
-Khi thuộc tính unknown được dùng làm đầu vào cho resource khác, dependency graph xác định thứ tự để resource phụ thuộc chỉ được xử lý sau khi giá trị cần thiết đã có. Nếu thuộc tính unknown dẫn tới thay đổi ở resource downstream, plan có thể mở rộng phạm vi hành động. Vì vậy, hãy kiểm tra các resource phụ thuộc khi một thuộc tính định danh thay đổi.
+When an unknown attribute is used as input to another resource, the dependency graph orders execution so the dependent resource is processed only after the required value exists. If an unknown attribute leads to changes in downstream resources, the plan's action scope can expand. Therefore, always inspect dependent resources when an identifying attribute changes.
 
-## 6. Quan hệ giữa thuộc tính và dependency graph
+## 6. Relationship between attributes and the dependency graph
 
-Replacement có thể ảnh hưởng tới nhiều resource hơn đối tượng được chỉnh sửa. Ví dụ, một resource mạng được thay thế sẽ tạo ID mới. Máy chủ, load balancer hoặc rule mạng tham chiếu ID cũ có thể cần cập nhật hoặc thay thế theo cách provider hỗ trợ.
+A replacement can affect more resources than just the edited object. For instance, replacing a network resource produces a new ID. Servers, load balancers, or network rules referencing the old ID may need to be updated or replaced depending on what the provider supports.
 
 ```mermaid
 flowchart TD
     A[Network resource] --> B[Subnet resource]
     B --> C[Application service]
     C --> D[Monitoring attachment]
-    A -. ID thay đổi .-> E[Plan đánh giá lại các tham chiếu]
+    A -. ID changes .-> E[Plan re-evaluates references]
     E --> B
     E --> C
     E --> D
 ```
 
-Terraform dùng tham chiếu trong biểu thức để xây dependency graph. Khi resource được thay thế, các node phụ thuộc được đánh giá lại để xác định liệu có thể cập nhật tại chỗ hay cũng cần replacement. Không phải mọi dependency đều tự động bị thay thế; hành vi cụ thể phụ thuộc vào các thuộc tính mà resource downstream nhận được và schema provider.
+Terraform uses expression references to build the dependency graph. When a resource is replaced, dependent nodes are re-evaluated to determine whether they can be updated in place or also require replacement. Not every dependency is automatically replaced; exact behavior depends on which attributes downstream resources receive and the provider schema.
 
-Có thể xem đồ thị bằng:
+You can inspect the graph using:
 
 ```bash
 terraform graph
 ```
 
-Lệnh này xuất graph ở định dạng DOT. Graph hỗ trợ hiểu quan hệ phụ thuộc, nhưng `terraform plan` vẫn là nguồn chính để xem hành động cụ thể của một lần triển khai.
+This command outputs the graph in DOT format. The graph helps understand dependency relationships, though `terraform plan` remains the primary source for viewing concrete actions of a deployment.
 
-## 7. Dùng terraform_data để quan sát update và replacement
+## 7. Using terraform_data to observe updates and replacements
 
-Terraform 1.4 trở lên có resource tích hợp `terraform_data`, hữu ích để minh họa sự khác nhau giữa cập nhật một giá trị và kích hoạt replacement mà không cần tạo tài nguyên cloud.
+Terraform 1.4 and later include the built-in `terraform_data` resource, useful for demonstrating the difference between updating a value and triggering replacement without creating cloud resources.
 
 ```hcl
 terraform {
@@ -216,23 +216,23 @@ output "service_config" {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `input` lưu giá trị đầu vào và có thể được cập nhật tại chỗ khi cấu hình thay đổi.
-- `triggers_replace` yêu cầu thay thế resource khi giá trị trong danh sách thay đổi.
-- `output` phản ánh giá trị `input` được resource lưu lại.
+- `input` stores input values and can be updated in place when configuration changes.
+- `triggers_replace` forces replacing the resource when values in the list change.
+- `output` reflects the `input` value stored by the resource.
 
-Thử đổi `description` hoặc `replicas` trong `service_config` rồi chạy plan. Terraform dự kiến cập nhật `terraform_data.service` tại chỗ. Sau đó đổi `release_revision` từ `release-001` sang `release-002`; plan sẽ đề xuất replacement vì `triggers_replace` đã thay đổi.
+Try changing `description` or `replicas` in `service_config` and running plan. Terraform plans to update `terraform_data.service` in place. Next, change `release_revision` from `release-001` to `release-002`; the plan will propose replacement because `triggers_replace` changed.
 
-`terraform_data` là công cụ minh họa và lưu dữ liệu trong state; nó không thay thế provider resource dùng để quản lý dịch vụ thực. Với resource cloud thực tế, thuộc tính nào yêu cầu replacement do schema và hành vi của provider quyết định.
+`terraform_data` is an illustrative tool that stores data in state; it does not replace provider resources used to manage real services. For real cloud resources, which attributes require replacement is decided by the provider's schema and behavior.
 
-## 8. Lifecycle meta-arguments ảnh hưởng đến replacement
+## 8. Lifecycle meta-arguments affecting replacement
 
-Khối `lifecycle` cho phép điều chỉnh một số quy tắc Terraform áp dụng khi tạo, cập nhật và xóa resource. Các meta-arguments này không biến một thuộc tính bất biến thành thuộc tính có thể cập nhật qua API; chúng thay đổi cách Terraform lập kế hoạch hoặc thực hiện vòng đời.
+The `lifecycle` block allows adjusting certain rules Terraform applies when creating, updating, and destroying resources. These meta-arguments do not turn an immutable attribute into one updatable via the API; they change how Terraform plans or executes the lifecycle.
 
 ### create_before_destroy
 
-Mặc định, khi replacement cần thiết, Terraform có thể xóa đối tượng cũ trước rồi mới tạo đối tượng mới (`-/+`). Đặt `create_before_destroy = true` để yêu cầu tạo đối tượng mới trước khi xóa đối tượng cũ:
+By default, when replacement is required, Terraform may destroy the old object first and then create the new object (`-/+`). Set `create_before_destroy = true` to instruct Terraform to create the new object before destroying the old one:
 
 ```hcl
 resource "example_service" "api" {
@@ -244,19 +244,19 @@ resource "example_service" "api" {
 }
 ```
 
-Plan có thể hiển thị `+/-`. Cách này giảm khoảng thời gian không có resource, nhưng chỉ hoạt động khi hệ thống đích cho phép hai đối tượng cùng tồn tại. Cần xem xét:
+The plan can display `+/-`. This reduces the window where the resource is absent, though it only works when the target system permits two objects to coexist. Consider:
 
-- Tên hoặc địa chỉ định danh có duy nhất toàn cục hay không.
-- Có đủ quota và capacity để tạo hai đối tượng cùng lúc không.
-- Resource phụ thuộc có thể chuyển sang đối tượng mới an toàn không.
-- Dữ liệu có cần đồng bộ hoặc chuyển đổi trước khi xóa đối tượng cũ không.
-- Chi phí tạm thời trong giai đoạn hai đối tượng cùng tồn tại.
+- Whether the name or identifier is globally unique.
+- Whether sufficient quota and capacity exist to run two objects simultaneously.
+- Whether dependent resources can safely transition to the new object.
+- Whether data needs to be synchronized or migrated before destroying the old object.
+- Temporary costs while both objects coexist.
 
-Terraform có thể truyền hành vi `create_before_destroy` tới các dependency cần thiết để giữ thứ tự an toàn. Vì vậy, thay đổi lifecycle ở một node có thể ảnh hưởng thứ tự xử lý trong phần graph liên quan.
+Terraform can propagate `create_before_destroy` behavior to necessary dependencies to maintain safe ordering. Thus, changing lifecycle on one node can affect processing order in related parts of the graph.
 
 ### prevent_destroy
 
-`prevent_destroy = true` khiến Terraform từ chối kế hoạch có hành động phá hủy resource khi lifecycle rule còn áp dụng:
+`prevent_destroy = true` causes Terraform to reject any plan that attempts to destroy the resource while the lifecycle rule remains active:
 
 ```hcl
 resource "example_database" "primary" {
@@ -268,11 +268,11 @@ resource "example_database" "primary" {
 }
 ```
 
-Đây là hàng rào bảo vệ cho tài nguyên quan trọng, nhưng không phải cơ chế sao lưu hoặc quyền kiểm soát truy cập. Nếu xóa hẳn resource block khỏi cấu hình, lifecycle rule cũng không còn để bảo vệ resource theo cách thông thường. Vẫn cần bảo vệ state, backup dữ liệu và quy trình review thay đổi.
+This is a guardrail for critical resources, not a backup mechanism or access control permission. If the resource block is deleted completely from configuration, the lifecycle rule is no longer present to protect the resource under normal operation. State protection, data backups, and change review workflows remain essential.
 
 ### ignore_changes
 
-`ignore_changes` yêu cầu Terraform bỏ qua khác biệt ở một số thuộc tính khi lập kế hoạch cập nhật:
+`ignore_changes` tells Terraform to ignore differences in specified attributes when planning updates:
 
 ```hcl
 resource "example_service" "api" {
@@ -285,53 +285,53 @@ resource "example_service" "api" {
 }
 ```
 
-Ví dụ này giả định một hệ thống bên ngoài tự cập nhật tag `LastPatchedBy`. Terraform vẫn quản lý các tag khác. Dùng `ignore_changes` có chủ đích và giới hạn phạm vi nhỏ; nếu bỏ qua quá nhiều thuộc tính, cấu hình có thể không còn phản ánh đầy đủ trạng thái mong muốn và drift sẽ khó được phát hiện.
+This example assumes an external system updates the `LastPatchedBy` tag automatically. Terraform still manages the remaining tags. Use `ignore_changes` intentionally with a narrow scope; ignoring too many attributes prevents the configuration from reflecting the desired state and makes drift harder to detect.
 
-`ignore_changes` áp dụng cho quá trình cập nhật. Nó không phải cách tổng quát để giữ resource khi người dùng xóa resource block hoặc để thay đổi một thuộc tính bất biến qua API.
+`ignore_changes` applies to updates. It is not a general way to keep a resource when someone deletes the resource block, nor a way to alter an immutable API attribute.
 
-## 9. Chủ động yêu cầu replacement bằng -replace
+## 9. Proactively requesting replacement with -replace
 
-Đôi khi cần thay mới một resource dù không có thuộc tính nào thay đổi, ví dụ nghi ngờ đối tượng hiện tại bị lỗi hoặc muốn tạo lại một thành phần không thể sửa chữa tại chỗ. Có thể yêu cầu Terraform lập plan thay thế một địa chỉ resource bằng tùy chọn `-replace`:
+Sometimes you need to replace a resource even when no attributes changed, such as suspecting the existing object is corrupted or needing to recreate a component that cannot be repaired in place. You can instruct Terraform to plan replacing a resource address using the `-replace` option:
 
 ```bash
 terraform plan -replace="terraform_data.service"
 ```
 
-Lệnh này yêu cầu plan có replacement cho resource được chỉ định. Nó không tự apply. Hãy đọc kế hoạch, kiểm tra resource phụ thuộc và chỉ thực hiện sau khi đã xác nhận replacement là cần thiết. Với nhiều địa chỉ, có thể truyền nhiều tùy chọn `-replace` theo cú pháp CLI.
+This command requests a plan containing a replacement for the specified resource. It does not apply automatically. Read the plan, inspect dependent resources, and proceed only after confirming replacement is necessary. For multiple addresses, you can pass multiple `-replace` options per CLI syntax.
 
-Tránh sử dụng `terraform taint` trong quy trình mới; tùy chọn `-replace` trên `terraform plan` thể hiện ý định rõ ràng và cho phép review trước khi triển khai.
+Avoid using `terraform taint` in new workflows; the `-replace` option on `terraform plan` states intent clearly and enables review before deployment.
 
-## 10. Đánh giá tác động trước khi chấp nhận replacement
+## 10. Assessing impact before accepting a replacement
 
-Replacement có thể có tác động lớn hơn một lần cập nhật tại chỗ. Trước khi apply, hãy trả lời các câu hỏi sau:
+A replacement can have a much larger impact than an in-place update. Before applying, answer these questions:
 
-| Khía cạnh | Câu hỏi cần kiểm tra |
+| Aspect | Questions to verify |
 | --- | --- |
-| Downtime | Dịch vụ có ngừng hoạt động trong khoảng giữa xóa và tạo không? Có thể dùng create-before-destroy hoặc blue/green không? |
-| Dữ liệu | Resource có lưu dữ liệu không? Dữ liệu được giữ lại, sao lưu hoặc di chuyển như thế nào? |
-| Identity | ID, endpoint, IP, DNS name hoặc ARN có thay đổi không? |
-| Dependency | Resource nào tham chiếu ID hoặc thuộc tính của resource bị thay thế? |
-| Quota và chi phí | Có đủ quota để tồn tại hai bản trong lúc chuyển đổi không? Có phát sinh chi phí kép không? |
-| Bảo mật | Resource mới có nhận đúng policy, role, firewall rule, encryption và secret không? |
-| Khôi phục | Nếu tạo mới thất bại, resource cũ còn tồn tại hay đã bị xóa? Có phương án phục hồi không? |
-| Vận hành | Health check, monitoring, alert và quy trình chuyển traffic có theo kịp thay đổi không? |
+| Downtime | Will the service experience downtime between destroy and create? Can create-before-destroy or blue/green be used? |
+| Data | Does the resource store data? How is data preserved, backed up, or migrated? |
+| Identity | Will the ID, endpoint, IP, DNS name, or ARN change? |
+| Dependency | Which resources reference the ID or attributes of the replaced resource? |
+| Quota and cost | Is there enough quota for two copies during transition? Will duplicate costs occur? |
+| Security | Will the new resource receive the right policies, roles, firewall rules, encryption, and secrets? |
+| Recovery | If creating the new object fails, does the old object still exist or was it already destroyed? Is there a recovery plan? |
+| Operations | Can health checks, monitoring, alerts, and traffic switching keep up with the change? |
 
-Không chỉ dựa vào số lượng `add/change/destroy` ở cuối plan. Một replacement duy nhất có thể ảnh hưởng dịch vụ quan trọng hơn nhiều resource metadata được cập nhật tại chỗ.
+Do not rely solely on the `add/change/destroy` counts at the end of the plan. A single replacement can impact critical services more severely than updating metadata on many resources in place.
 
-## 11. Quy trình đọc và review plan
+## 11. Workflow for reading and reviewing a plan
 
-Trước một thay đổi có khả năng replacement, thực hiện quy trình sau:
+Before a change that may involve replacement, follow this workflow:
 
-1. Xác nhận workspace, backend và account/region đích để chắc chắn plan đang nhắm đúng môi trường.
-2. Chạy `terraform plan` với đúng file biến và các tùy chọn của môi trường.
-3. Tìm các resource có ký hiệu `-/+`, `+/-` hoặc dòng `must be replaced`.
-4. Đọc thuộc tính có chú thích `forces replacement` và xác định thay đổi bắt nguồn từ đâu.
-5. Xem resource downstream và các tham chiếu ID có thể bị ảnh hưởng.
-6. Kiểm tra lifecycle rule, quota, dữ liệu, downtime và khả năng rollback.
-7. Lưu plan đã review nếu quy trình yêu cầu, bảo vệ plan file và dùng đúng file đó khi apply.
-8. Sau apply, kiểm tra ID, output, health check, state và hoạt động của dịch vụ.
+1. Verify the workspace, backend, and target account/region to make sure the plan targets the right environment.
+2. Run `terraform plan` with the proper variable files and environment options.
+3. Look for resources marked `-/+`, `+/-`, or `must be replaced`.
+4. Read attributes annotated with `forces replacement` and trace where the change originated.
+5. Inspect downstream resources and ID references that may be affected.
+6. Check lifecycle rules, quotas, data, downtime, and rollback feasibility.
+7. Save the reviewed plan if required by your workflow, protect the plan file, and apply that exact file.
+8. After apply, verify IDs, outputs, health checks, state, and service behavior.
 
-Ví dụ quy trình lưu và xem plan:
+Example workflow for saving and viewing a plan:
 
 ```bash
 terraform fmt -check
@@ -340,17 +340,17 @@ terraform plan -out=change.tfplan
 terraform show change.tfplan
 ```
 
-Sau khi reviewer chấp thuận đúng plan file:
+After reviewers approve that exact plan file:
 
 ```bash
 terraform apply change.tfplan
 ```
 
-Không tạo một plan mới giữa bước review và apply nếu mục tiêu là triển khai đúng kế hoạch đã được chấp thuận. Nếu state hoặc cấu hình thay đổi khiến plan không còn áp dụng được, hãy tạo lại plan và review lại.
+Do not generate a new plan between review and apply if the goal is to deploy the exact approved plan. If state or configuration changes make the plan no longer applicable, regenerate the plan and re-review it.
 
-## 12. Kiểm tra state sau replacement
+## 12. Checking state after replacement
 
-Sau khi apply thành công, state phải phản ánh resource mới. Có thể dùng:
+After apply succeeds, state must reflect the new resource. You can run:
 
 ```bash
 terraform state list
@@ -358,28 +358,28 @@ terraform state show terraform_data.service
 terraform show
 ```
 
-Kiểm tra ID hoặc thuộc tính định danh có thay đổi đúng như dự kiến không. Nếu resource mới cấp endpoint, IP hoặc ID mới, xác minh output và các resource phụ thuộc đang tham chiếu giá trị mới.
+Verify whether IDs or identifying attributes changed as expected. If the new resource receives a new endpoint, IP, or ID, verify outputs and dependent resources reference the new values.
 
-Với remote backend, state được lưu ở backend đã cấu hình; không tìm `terraform.tfstate` cục bộ để kết luận state không được cập nhật. Dùng lệnh Terraform và công cụ backend được cấp quyền để kiểm tra trạng thái.
+With a remote backend, state is stored in the configured backend; do not look for a local `terraform.tfstate` file and assume state was not updated. Use Terraform commands and authorized backend tools to inspect state.
 
-Nếu apply thất bại giữa replacement, không chỉnh sửa state bằng tay hoặc chạy lặp lại nhiều lần mà chưa hiểu trạng thái thực tế. Kiểm tra log, state, resource trên hệ thống đích và plan mới để xác định Terraform đã tạo, xóa hoặc ghi nhận được phần nào.
+If apply fails midway through replacement, do not edit state manually or rerun blindly without understanding the actual state. Inspect logs, state, resources on the target system, and a fresh plan to see what Terraform created, destroyed, or recorded.
 
-## 13. Lỗi thường gặp khi đọc hành vi thuộc tính
+## 13. Common mistakes when interpreting attribute behavior
 
-| Nhầm lẫn | Thực tế | Cách xử lý |
+| Misconception | Reality | How to handle |
 | --- | --- | --- |
-| Nghĩ mọi thuộc tính thay đổi đều là in-place | Provider có thể yêu cầu replacement cho một số thuộc tính | Đọc ký hiệu plan và dòng `forces replacement`. |
-| Nghĩ `~` đồng nghĩa không downtime | API có thể restart hoặc làm gián đoạn dù resource giữ ID | Đọc tài liệu provider và đánh giá tác động vận hành. |
-| Nghĩ `-/+` chỉ là update | Đây là xóa và tạo lại resource | Xem dữ liệu, ID, phụ thuộc và khả năng phục hồi. |
-| Nghĩ `create_before_destroy` luôn tránh downtime | Có thể bị giới hạn bởi tên duy nhất, quota hoặc khả năng chuyển traffic | Xác minh điều kiện của dịch vụ và thiết kế chuyển đổi. |
-| Dùng `ignore_changes` để che mọi thay đổi | Drift có thể bị che và cấu hình mất khả năng quản lý thuộc tính | Chỉ ignore thuộc tính do hệ thống khác quản lý và ghi rõ lý do. |
-| Nghĩ `prevent_destroy` bảo vệ resource trong mọi tình huống | Xóa resource block cũng làm mất lifecycle rule trong cấu hình | Kết hợp review, backup, quyền truy cập và bảo vệ state. |
-| Nghĩ `known after apply` là lỗi | Provider sẽ xác định giá trị khi apply hoặc refresh | Kiểm tra dependency và đầu ra sau apply. |
-| Chỉ xem summary cuối plan | Summary không thể hiện đầy đủ tác động của từng resource | Review từng block và dependency liên quan. |
+| Thinking every attribute change is in-place | Providers can require replacement for certain attributes | Read plan symbols and `forces replacement` lines. |
+| Thinking `~` guarantees zero downtime | APIs may restart or interrupt service even while keeping the ID | Read provider docs and evaluate operational impact. |
+| Thinking `-/+` is just an update | It is destroying and recreating the resource | Check data, IDs, dependencies, and recoverability. |
+| Thinking `create_before_destroy` always avoids downtime | Can be blocked by unique names, quotas, or traffic switching limits | Verify service constraints and transition design. |
+| Using `ignore_changes` to hide all changes | Drift can be masked and configuration loses control over attributes | Only ignore attributes managed by another system and document why. |
+| Thinking `prevent_destroy` protects a resource in every scenario | Removing the resource block also removes the lifecycle rule from config | Combine reviews, backups, access controls, and state protection. |
+| Thinking `known after apply` is an error | The provider determines the value during apply or refresh | Verify dependencies and post-apply outputs. |
+| Looking only at the plan summary line | The summary does not show the full impact on each resource | Review every block and related dependencies. |
 
-## 14. Bài thực hành
+## 14. Hands-on exercise
 
-Tạo một root module dùng `terraform_data` để quan sát update in-place và replacement mà không cần tài khoản cloud.
+Create a root module using `terraform_data` to observe in-place updates and replacement without needing a cloud account.
 
 ```hcl
 terraform {
@@ -413,27 +413,27 @@ output "app_state" {
 }
 ```
 
-Thực hiện các yêu cầu:
+Perform the following tasks:
 
-1. Chạy `terraform init` và `terraform plan`; xác định hành động tạo resource ban đầu.
-2. Apply trong thư mục lab, sau đó xem resource bằng `terraform state show terraform_data.app`.
-3. Đổi `description` trong `app_settings`, chạy plan và xác định đây là update hay replacement.
-4. Đổi `generation` từ `generation-1` sang `generation-2`, chạy plan và tìm ký hiệu replacement.
-5. Thêm `lifecycle { create_before_destroy = true }`, chạy plan lại và so sánh thứ tự replacement.
-6. Giải thích vì sao lifecycle thay đổi thứ tự nhưng không biến replacement thành update in-place.
-7. Thử `terraform plan -replace="terraform_data.app"` và giải thích sự khác nhau giữa thay đổi cấu hình với yêu cầu thay thế chủ động.
-8. Sau khi hoàn thành, dùng `terraform destroy` trong thư mục lab để dọn resource thử nghiệm.
+1. Run `terraform init` and `terraform plan`; identify the initial resource creation action.
+2. Apply inside the lab directory, then inspect the resource with `terraform state show terraform_data.app`.
+3. Change `description` in `app_settings`, run plan, and determine whether this is an update or replacement.
+4. Change `generation` from `generation-1` to `generation-2`, run plan, and locate the replacement symbol.
+5. Add `lifecycle { create_before_destroy = true }`, run plan again, and compare the replacement order.
+6. Explain why lifecycle changes the ordering but does not turn a replacement into an in-place update.
+7. Try `terraform plan -replace="terraform_data.app"` and explain the difference between a configuration change and a proactive replacement request.
+8. Once finished, run `terraform destroy` in the lab directory to clean up test resources.
 
-Nếu có môi trường cloud lab, chọn một resource đã được provider hỗ trợ, đọc tài liệu thuộc tính và quan sát plan khi đổi một thuộc tính có thể cập nhật tại chỗ cùng một thuộc tính buộc replacement. Không thực hiện bài thử trên resource chứa dữ liệu quan trọng hoặc môi trường production.
+If you have a cloud lab environment, pick a provider-supported resource, read its attribute documentation, and observe the plan when changing an in-place updatable attribute alongside an attribute that forces replacement. Do not perform tests on resources holding important data or in production environments.
 
-## Tự kiểm tra
+## Self-check
 
-- Update in-place khác replacement ở danh tính và vòng đời resource như thế nào?
-- Ký hiệu `~`, `-/+` và `+/-` trong plan biểu thị điều gì?
-- Vì sao một thuộc tính có thể yêu cầu replacement dù giá trị mới hợp lệ?
-- `known after apply` có nhất thiết là lỗi không?
-- `create_before_destroy` thay đổi điều gì và có những giới hạn nào?
-- `prevent_destroy` bảo vệ resource trong phạm vi nào?
-- Khi nào `ignore_changes` hữu ích và khi nào có thể che drift?
-- Vì sao replacement có thể ảnh hưởng các resource phụ thuộc?
-- Cần kiểm tra những gì trước khi chấp thuận một plan có replacement?
+- How does an in-place update differ from replacement regarding resource identity and lifecycle?
+- What do the `~`, `-/+`, and `+/-` symbols in a plan represent?
+- Why might an attribute require replacement even when the new value is valid?
+- Is `known after apply` necessarily an error?
+- What does `create_before_destroy` change and what are its limitations?
+- Within what scope does `prevent_destroy` protect a resource?
+- When is `ignore_changes` helpful and when can it mask drift?
+- Why can replacement affect dependent resources?
+- What should you check before approving a plan that includes replacement?

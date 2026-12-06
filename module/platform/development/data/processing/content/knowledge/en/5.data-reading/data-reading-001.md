@@ -1,27 +1,27 @@
-# Đọc từ collection, tệp, truy vấn hoặc nguồn sự kiện
+# Reading from a Collection, File, Query, or Event Source
 
-## 1. Mục tiêu và vị trí của bước đọc dữ liệu
+## 1. Purpose and Role of the Data Reading Step
 
-Trong một pipeline **DATA_PROCESSING**, bước đọc dữ liệu là nơi dữ liệu bên ngoài đi vào hệ thống xử lý. Cùng một logic chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp có thể nhận đầu vào từ nhiều loại nguồn:
+In a **DATA_PROCESSING** pipeline, the data reading step is where external data enters the processing system. The same normalization, filtering, transformation, grouping, join, and aggregation logic can receive input from multiple types of sources:
 
-- **Collection trong bộ nhớ**: danh sách, tập hợp, bản đồ hoặc các đối tượng đã được ứng dụng nạp sẵn.
-- **Tệp**: CSV, TSV, JSON Lines, Parquet hoặc các tệp được lưu trên ổ đĩa hay hệ thống lưu trữ đối tượng.
-- **Truy vấn dữ liệu**: cơ sở dữ liệu quan hệ thông qua JDBC, kho dữ liệu hoặc một API truy vấn.
-- **Nguồn sự kiện**: message broker, event log, change data capture (CDC) hoặc luồng phát dữ liệu liên tục.
+- **In-memory collections**: lists, sets, maps, or objects already loaded by the application.
+- **Files**: CSV, TSV, JSON Lines, Parquet, or files stored on disk or in object storage.
+- **Data queries**: relational databases via JDBC, data warehouses, or a query API.
+- **Event sources**: message brokers, event logs, change data capture (CDC), or continuous data streams.
 
-Công việc của bước đọc không đơn thuần là lấy được dữ liệu. Bộ đọc còn phải xác định **đọc cái gì, từ thời điểm nào, với phiên bản lược đồ nào, theo thứ tự nào, lặp lại có an toàn không**, và khi dữ liệu sai hoặc nguồn tạm lỗi thì xử lý như thế nào.
+The job of the reading step is not merely to fetch data. The reader must also determine **what to read, from what point in time, with which schema version, in what order, whether re-reading is safe**, and how to handle malformed data or temporary source failures.
 
-Sau bài học, người học có thể:
+After this lesson, the learner will be able to:
 
-1. Chọn cách đọc phù hợp giữa Java Collections/Stream API, tệp, truy vấn và luồng sự kiện.
-2. Phân biệt nguồn **hữu hạn** (bounded) và **không hữu hạn** (unbounded); hiểu sự khác nhau giữa thao tác đọc và xử lý theo luồng.
-3. Viết mã Java đọc dữ liệu có kiểm soát tài nguyên, kiểm tra định dạng và chuyển đổi về mô hình chung.
-4. Thiết kế đọc theo lô, đọc tăng dần và đọc theo sự kiện với các quy tắc về offset, checkpoint, retry và idempotency.
-5. Kiểm chứng số lượng và tính đúng đắn của bản ghi trước khi đưa vào các bước transform, group, join hoặc aggregate.
+1. Choose the appropriate reading approach among Java Collections/Stream API, files, queries, and event streams.
+2. Distinguish between **bounded** and **unbounded** sources; understand the difference between a read operation and stream processing.
+3. Write Java code that reads data with resource control, format validation, and conversion to a canonical model.
+4. Design batch reading, incremental reading, and event-driven reading with rules for offsets, checkpoints, retries, and idempotency.
+5. Verify record counts and correctness before passing data into transform, group, join, or aggregate steps.
 
-## 2. Đặt hợp đồng đọc trước khi chọn API
+## 2. Defining the Read Contract Before Choosing an API
 
-Giả sử hệ thống tiếp nhận giao dịch để tính tổng tiền theo khách hàng. Bất kể nguồn nào, tầng đọc cần tạo ra một mô hình nội bộ nhất quán:
+Suppose a system ingests transactions to compute total amounts per customer. Regardless of the source, the reading layer needs to produce a consistent internal model:
 
 ~~~java
 import java.math.BigDecimal;
@@ -35,51 +35,51 @@ public record Payment(
         Instant eventTime) {}
 ~~~
 
-**Hợp đồng ví dụ**: mỗi sự kiện có `eventId` duy nhất; `amount` là giá trị thập phân theo đơn vị tiền chính, không âm; `currency` là mã tiền tệ; `eventTime` là thời điểm sự kiện theo UTC. Nếu hợp đồng bên ngoài sử dụng cent, millisecond hoặc tên trường khác, tầng đọc phải chuyển đổi có chủ đích.
+**Example contract**: each event has a unique `eventId`; `amount` is a non-negative decimal value in the major currency unit; `currency` is a currency code; `eventTime` is the event timestamp in UTC. If an external contract uses cents, milliseconds, or different field names, the reading layer must convert them deliberately.
 
-| Khía cạnh hợp đồng | Câu hỏi bắt buộc |
+| Contract aspect | Required questions |
 | --- | --- |
-| Phạm vi | Toàn bộ dữ liệu, một khoảng thời gian, một partition hay thay đổi mới? |
-| Kiểu dữ liệu và schema | Trường nào bắt buộc; đơn vị, null, enum, phiên bản và mặc định được hiểu ra sao? |
-| Tính nhất quán | Có cần ảnh chụp dữ liệu tại một thời điểm hay chấp nhận bản ghi thay đổi khi đang đọc? |
-| Thứ tự | Có cần sắp xếp theo khóa/thời gian hay chỉ cần một tập bản ghi? |
-| Trùng lặp và thiếu hụt | Nguồn có thể trả lại cùng bản ghi hoặc bỏ sót bản ghi trong trường hợp nào? |
-| Giới hạn tài nguyên | Dữ liệu có thể nằm trọn trong RAM không; bộ đọc có cần phân trang/giới hạn tải? |
-| Truy vết | Ghi được tên tệp, dòng, khóa truy vấn, topic/partition/offset hoặc thời gian đọc không? |
-| Xử lý lỗi | Lỗi định dạng, lỗi tạm thời và nguồn bị ngắt được retry, cách ly hay dừng ở đâu? |
+| Scope | All data, a time range, a partition, or only new changes? |
+| Data types and schema | Which fields are required; how are units, nulls, enums, versions, and defaults interpreted? |
+| Consistency | Is a point-in-time snapshot required, or are records allowed to change while reading? |
+| Ordering | Is sorting by key/time required, or is an unordered set of records sufficient? |
+| Duplicates and gaps | Under what conditions might the source return duplicate records or omit records? |
+| Resource limits | Can the data fit entirely in RAM; does the reader need pagination or load throttling? |
+| Traceability | Can filename, line number, query key, topic/partition/offset, or read timestamp be recorded? |
+| Error handling | Where are format errors, transient errors, and source disconnections retried, quarantined, or halted? |
 
-Đọc một bản ghi thành công **chưa** bảo đảm nó sẽ được xử lý đúng một lần. Để đạt tính đúng đắn, cần xét cả phương thức ghi kết quả, khử trùng lặp và khả năng chạy lại.
+Reading a record successfully does **not** guarantee it will be processed exactly once. To achieve correctness, one must consider the output write method, deduplication, and replayability.
 
-### 2.1. Bounded, unbounded và batch, streaming
+### 2.1. Bounded, unbounded, and batch, streaming
 
-- **Nguồn bounded** có ranh giới kết thúc rõ, chẳng hạn một `List` hoặc một tệp hoàn chỉnh.
-- **Nguồn unbounded** có thể tiếp tục nhận dữ liệu không giới hạn, chẳng hạn một topic sự kiện.
-- **Batch** xử lý một tập dữ liệu theo đợt có điểm hoàn thành. Batch cũng có thể lấy dữ liệu từ nguồn unbounded bằng cách cố định một khoảng offset hoặc thời gian.
-- **Streaming** xử lý dữ liệu từng phần khi dữ liệu đến. Không phải cứ dùng `java.util.stream.Stream` là có streaming liên tục: Java Stream API thường duyệt một nguồn hữu hạn và không tự cung cấp checkpoint, watermark hay cơ chế giao nhận sự kiện.
+- **Bounded sources** have a clear ending boundary, such as a `List` or a complete file.
+- **Unbounded sources** can continue receiving data indefinitely, such as an event topic.
+- **Batch** processes a dataset in runs with a defined completion point. Batch can also read from an unbounded source by fixing an offset or time range.
+- **Streaming** processes data incrementally as it arrives. Simply using `java.util.stream.Stream` does not mean continuous streaming: the Java Stream API typically traverses a finite source and does not inherently provide checkpoints, watermarks, or event delivery guarantees.
 
 ~~~mermaid
 flowchart LR
-    A["Collection"] --> E["Đọc và giải mã"]
-    B["Tệp"] --> E
-    C["Truy vấn"] --> E
-    D["Nguồn sự kiện"] --> E
-    E --> F["Kiểm tra và chuẩn hóa"]
-    F --> G["Lọc / biến đổi / join"]
-    G --> H["Nhóm / tổng hợp / ghi kết quả"]
-    E --> I["Lỗi định dạng, lỗi nguồn"]
+    A["Collection"] --> E["Read and decode"]
+    B["File"] --> E
+    C["Query"] --> E
+    D["Event source"] --> E
+    E --> F["Validate and normalize"]
+    F --> G["Filter / transform / join"]
+    G --> H["Group / aggregate / write output"]
+    E --> I["Format errors, source errors"]
     F --> I
     I --> J["Retry / quarantine / DLQ"]
 ~~~
 
-Ranh giới giữa **đọc và chuẩn hóa** đặc biệt hữu ích: một bộ chuyển đổi phiên bản dữ liệu có thể được dùng lại cho đầu vào từ tệp lịch sử, cơ sở dữ liệu và luồng sự kiện.
+The boundary between **reading and normalization** is especially useful: a data version adapter can be reused across historical files, databases, and event streams.
 
-## 3. Đọc dữ liệu từ Java Collections
+## 3. Reading Data from Java Collections
 
-Collection là nguồn đơn giản nhất khi các đối tượng đã có trong RAM. `List` bảo toàn thứ tự phần tử; `Set` biểu diễn tập hợp không trùng theo quy tắc `equals/hashCode`; `Map` truy cập theo khóa và không tự bảo đảm cùng thứ tự giữa các kiểu triển khai.
+A Collection is the simplest source when objects are already in RAM. A `List` preserves element order; a `Set` represents a duplicate-free collection under `equals/hashCode` rules; a `Map` provides access by key and does not automatically guarantee the same iteration order across implementations.
 
-### 3.1. Duyệt và xử lý bằng Stream API
+### 3.1. Traversing and processing with the Stream API
 
-Ví dụ sử dụng Java 17 trở lên:
+Example using Java 17 or later:
 
 ~~~java
 import java.math.BigDecimal;
@@ -118,48 +118,48 @@ public class CollectionReadExample {
             ));
 
         System.out.println(totalByCustomer);
-        // {c-1=19.75, c-2=5.00} (thứ tự khóa không được bảo đảm)
+        // {c-1=19.75, c-2=5.00} (key order is not guaranteed)
     }
 }
 ~~~
 
-Luồng xử lý gồm các bước **source → filter → group → aggregate**. `stream()` chỉ tạo một cách duyệt; các thao tác như `filter`, `map` là trung gian và được thực thi khi có thao tác kết thúc như `collect`. Một `Stream` đã tiêu thụ không được tái sử dụng.
+The processing flow consists of **source → filter → group → aggregate**. `stream()` only creates a traversal; operations such as `filter` and `map` are intermediate and are executed only when a terminal operation such as `collect` is invoked. Once consumed, a `Stream` cannot be reused.
 
-Trong ví dụ trên, bộ lọc loại các giá trị âm nhằm minh họa thao tác; trong pipeline sản xuất, **giá trị không hợp lệ nên được đếm và cách ly theo chính sách**, không âm thầm bỏ qua. Nếu có nhiều loại tiền, phải nhóm theo cả **customerId** và **currency**, tránh cộng USD với EUR.
+In the example above, the filter excludes negative values to illustrate the operation; in a production pipeline, **invalid values should be counted and quarantined according to policy**, not silently dropped. If multiple currencies exist, grouping must be done by both **customerId** and **currency** to avoid adding USD and EUR together.
 
-### 3.2. Khi nào cách đọc này phù hợp?
+### 3.2. When is this reading approach appropriate?
 
-Collection thích hợp cho dữ liệu đã được tải sẵn, danh mục nhỏ, dữ liệu giả lập, unit test, batch quy mô vừa hoặc bước trung gian sau một truy vấn đã giới hạn kết quả. Nó không tự giải quyết vấn đề đọc vài chục triệu bản ghi từ một nguồn bên ngoài.
+Collections are suitable for preloaded data, small reference catalogs, mock data, unit tests, medium-sized batches, or intermediate steps after a bounded query. They do not solve the problem of reading tens of millions of records from an external source.
 
-Những điểm cần kiểm soát:
+Points to control:
 
-- **Bộ nhớ**: toàn bộ Collection thường đã ở RAM. `stream()` không làm giảm dung lượng các phần tử đã được lưu.
-- **Tính thay đổi**: nếu một luồng khác sửa `ArrayList` trong lúc duyệt, kết quả có thể không ổn định hoặc phát sinh `ConcurrentModificationException`. Cần snapshot, đồng bộ hoặc cấu trúc dữ liệu phù hợp.
-- **Tính thứ tự**: `HashMap` và `HashSet` không cam kết thứ tự duyệt ổn định. Nếu cần, sắp xếp tường minh hoặc dùng cấu trúc hỗ trợ thứ tự.
-- **Song song**: `parallelStream()` không mặc định nhanh hơn; tránh side effect trên biến dùng chung và cân nhắc thread pool, thứ tự, khối lượng công việc.
-- **Nguồn lặp**: duyệt Collection nhiều lần có thể được, nhưng kết quả thay đổi nếu Collection bị cập nhật giữa các lượt.
+- **Memory**: the entire Collection is usually already in RAM. `stream()` does not reduce the memory footprint of elements already stored.
+- **Mutability**: if another thread modifies an `ArrayList` during traversal, results may become inconsistent or raise `ConcurrentModificationException`. A snapshot, synchronization, or an appropriate data structure is required.
+- **Ordering**: `HashMap` and `HashSet` do not guarantee stable iteration order. If needed, sort explicitly or use an order-preserving structure.
+- **Parallelism**: `parallelStream()` is not faster by default; avoid side effects on shared variables and consider thread pools, ordering, and workload size.
+- **Repeated reads**: a Collection can be traversed multiple times, but results will change if the Collection is mutated between passes.
 
-Có thể tạo snapshot bằng `List.copyOf(collection)` khi không có phần tử null, song đây chỉ là **bản sao nông (shallow copy)**: đối tượng con có thể vẫn thay đổi nếu chúng có trạng thái mutable.
+A snapshot can be created with `List.copyOf(collection)` when there are no null elements, though this is only a **shallow copy**: child objects may still change if they have mutable state.
 
-## 4. Đọc dữ liệu từ tệp
+## 4. Reading Data from Files
 
-Tệp là nguồn phổ biến của batch: export CSV/TSV, nhật ký JSON Lines, dữ liệu lịch sử hoặc file ingest từ hệ thống khác. Trước khi đọc, cần biết **đường dẫn, mã hóa ký tự, định dạng, delimiter, schema, quy tắc header và liệu tệp đã ghi xong hay chưa**.
+Files are a common batch source: CSV/TSV exports, JSON Lines logs, historical data, or ingested files from external systems. Before reading, one must know **the path, character encoding, format, delimiter, schema, header rules, and whether the file has finished being written**.
 
-### 4.1. Chọn API đọc tệp trong Java
+### 4.1. Choosing a file reading API in Java
 
-| API | Phù hợp | Cần chú ý |
+| API | Suitable for | Watch out for |
 | --- | --- | --- |
-| `Files.readAllLines(path, UTF_8)` | Tệp nhỏ, mẫu thử | Nạp tất cả dòng vào bộ nhớ |
-| `Files.newBufferedReader(...)` | Đọc tuần tự, có thể gắn số dòng và xử lý lỗi từng dòng | Phải đóng reader bằng try-with-resources |
-| `Files.lines(path, UTF_8)` | Pipeline lazy qua Stream API | Stream mang tài nguyên I/O, phải đóng; lỗi I/O trong lúc duyệt có thể xuất hiện dưới dạng `UncheckedIOException` |
-| `Files.newInputStream(...)` | Dữ liệu nhị phân, giải nén hoặc thư viện parser riêng | Quản lý buffer, bộ giải mã và việc đóng stream |
-| Thư viện định dạng (CSV, Parquet, Avro, JSON) | Định dạng có quy tắc escape, schema hoặc nhị phân | Chọn parser đúng định dạng và kiểm tra tương thích schema |
+| `Files.readAllLines(path, UTF_8)` | Small files, quick prototypes | Loads all lines into memory |
+| `Files.newBufferedReader(...)` | Sequential reading, attaching line numbers and handling per-line errors | Must close the reader with try-with-resources |
+| `Files.lines(path, UTF_8)` | Lazy pipeline via Stream API | Stream holds I/O resources and must be closed; I/O errors during traversal may appear as `UncheckedIOException` |
+| `Files.newInputStream(...)` | Binary data, decompression, or custom parser libraries | Managing buffers, decoders, and closing the stream |
+| Format libraries (CSV, Parquet, Avro, JSON) | Formats with escaping rules, schemas, or binary layouts | Choose a format-compliant parser and check schema compatibility |
 
-Không dùng `String.split(",")` như một CSV parser tổng quát: dữ liệu như `"Hà Nội, Việt Nam"` hoặc trường chứa dấu xuống dòng trong dấu ngoặc kép cần parser hiểu quy tắc trích dẫn. Ví dụ tiếp theo dùng **TSV đơn giản** với hợp đồng xác nhận **không có tab hoặc xuống dòng bên trong trường**.
+Do not use `String.split(",")` as a general-purpose CSV parser: data such as `"Hà Nội, Việt Nam"` or fields containing newlines inside quotes require a parser that understands quoting rules. The next example uses a **simple TSV** whose contract guarantees **no tabs or newlines inside fields**.
 
-### 4.2. Ví dụ đọc TSV theo dòng và xử lý từng bản ghi
+### 4.2. Example: reading TSV line by line and processing each record
 
-Giả sử file `payments.tsv` có nội dung UTF-8:
+Suppose `payments.tsv` has UTF-8 content:
 
 ~~~text
 event_id	customer_id	amount	currency	event_time
@@ -168,7 +168,7 @@ p-2	c-2	5.00	USD	2026-11-29T01:01:00Z
 p-3	c-1	7.25	USD	2026-11-29T01:02:00Z
 ~~~
 
-Thay vì gom tất cả vào một `List`, phương thức sau đọc và chuyển từng dòng cho callback. Mỗi dòng cần chính xác năm trường; trường thiếu hoặc sai định dạng sẽ làm batch dừng và nêu số dòng để điều tra.
+Instead of collecting everything into a `List`, the following method reads and passes each line to a callback. Each line must have exactly five fields; missing or malformed fields fail the batch and report the line number for investigation.
 
 ~~~java
 import java.io.BufferedReader;
@@ -192,7 +192,7 @@ public class TsvReaderExample {
             Instant eventTime) {}
 
     static Payment parseRow(String line, long lineNumber) {
-        String[] fields = line.split("\t", -1); // Giữ cả trường rỗng
+        String[] fields = line.split("\t", -1); // Keep trailing empty fields
         if (fields.length != 5 ||
             fields[0].isBlank() || fields[1].isBlank() ||
             fields[3].isBlank()) {
@@ -231,7 +231,7 @@ public class TsvReaderExample {
             while ((line = reader.readLine()) != null) {
                 lineNumber++;
                 if (line.isBlank()) {
-                    continue; // Quy định của ví dụ: cho phép dòng trống
+                    continue; // Example policy: allow blank lines
                 }
                 onPayment.accept(parseRow(line, lineNumber));
             }
@@ -249,37 +249,37 @@ public class TsvReaderExample {
 }
 ~~~
 
-Đây là ví dụ **fail-fast**, thích hợp khi yêu cầu dữ liệu phải sạch tuyệt đối: lỗi xuất hiện sau vài dòng có thể khiến quá trình đã cập nhật bộ tổng hợp trong bộ nhớ nhưng chưa hoàn tất. Với pipeline có ghi ra database hoặc hệ thống khác, cần **transaction, staging hoặc sink idempotent** để việc chạy lại không gây ghi một phần hay nhân đôi kết quả.
+This is a **fail-fast** example, appropriate when data must be strictly clean: an error appearing after several lines may leave the in-memory aggregator partially updated without completing. For pipelines writing to a database or external system, **transactions, staging, or an idempotent sink** are needed so retries do not cause partial writes or duplicate results.
 
-Đối với khối lượng lớn, có thể áp dụng chính sách **quarantine theo dòng**: ghi thông tin `fileId`, `lineNumber`, lý do lỗi và bản ghi đã che dữ liệu nhạy cảm, đồng thời tăng bộ đếm lỗi. Chỉ tiếp tục khi tỷ lệ lỗi nằm trong ngưỡng nghiệp vụ cho phép. Không tự động bỏ hàng lỗi mà không có chỉ số đối soát.
+For large volumes, a **per-row quarantine** policy can be applied: record `fileId`, `lineNumber`, the error reason, and a masked record without sensitive data, while incrementing an error counter. Proceed only if the error rate remains within the permitted business threshold. Never automatically drop bad rows without reconciliation metrics.
 
-### 4.3. Tính nguyên vẹn của tệp và đọc tăng dần
+### 4.3. File completeness and incremental reading
 
-Một vấn đề độc lập với parser là **thời điểm tệp sẵn sàng**. Nếu đọc tệp trong lúc hệ thống khác còn đang ghi, chương trình có thể thấy tệp bị cắt cụt và không biết đó là lỗi hay kết thúc dữ liệu. Các cách thường dùng:
+An issue independent of the parser is **when a file is ready**. Reading a file while another system is still writing to it can expose a truncated file, making it impossible to distinguish an error from the end of data. Common approaches include:
 
-1. Writer ghi vào tên tạm, hoàn tất ghi và đóng tệp, rồi đổi tên thành tệp sẵn sàng theo quy ước của hệ thống lưu trữ.
-2. Dùng manifest hoặc marker `_SUCCESS` để liệt kê chính xác các file thuộc batch.
-3. Ghi checksum, kích thước và số bản ghi dự kiến để đối chiếu trước khi xử lý.
-4. Gắn `fileId`, thời điểm ingest và trạng thái xử lý để tránh xử lý lại cùng file ngoài ý muốn.
+1. The writer writes to a temporary name, finishes writing and closes the file, then renames it to the ready filename per storage conventions.
+2. Using a manifest or `_SUCCESS` marker to list the exact files belonging to a batch.
+3. Recording checksums, file sizes, and expected record counts for verification before processing.
+4. Attaching a `fileId`, ingest timestamp, and processing status to prevent accidentally reprocessing the same file.
 
-Với kho lưu trữ đối tượng hoặc hệ thống phân tán, quy tắc rename có thể khác filesystem cục bộ; nên dựa vào manifest/commit protocol mà nền tảng hỗ trợ.
+In object storage or distributed systems, rename semantics may differ from local filesystems; rely on the manifest or commit protocol supported by the platform.
 
-Khi đọc nhiều tệp, thứ tự `Files.list()` không mặc nhiên có ý nghĩa nghiệp vụ. Hãy dùng manifest, tên phân vùng hoặc sắp xếp theo quy tắc đã công bố. Cần định nghĩa cách xử lý tệp trùng tên, tệp đến muộn và tệp được nạp lại.
+When reading multiple files, the order returned by `Files.list()` carries no inherent business meaning. Use a manifest, partition names, or sort according to a documented rule. Define how to handle duplicate filenames, late-arriving files, and reloaded files.
 
-## 5. Đọc dữ liệu từ truy vấn
+## 5. Reading Data from Queries
 
-Truy vấn cơ sở dữ liệu phù hợp khi cần lọc theo điều kiện, truy xuất một tập dữ liệu có cấu trúc, join với bảng nguồn hoặc lấy snapshot phục vụ batch. Trong Java, **JDBC** cho phép đọc qua `Connection`, `PreparedStatement` và `ResultSet`.
+Database queries are suitable when filtering by conditions, retrieving a structured dataset, joining with source tables, or taking a snapshot for batch processing. In Java, **JDBC** enables reading via `Connection`, `PreparedStatement`, and `ResultSet`.
 
-### 5.1. Ví dụ JDBC duyệt từng hàng
+### 5.1. Example: row-by-row JDBC traversal
 
-Giả sử bảng `payments` có các cột:
+Suppose the `payments` table has columns:
 
-- `event_id`, `customer_id`: chuỗi.
-- `amount`: kiểu thập phân chính xác.
-- `currency`: chuỗi.
-- `event_time`: `TIMESTAMP WITH TIME ZONE` hoặc kiểu tương đương do JDBC driver hỗ trợ.
+- `event_id`, `customer_id`: string.
+- `amount`: exact decimal type.
+- `currency`: string.
+- `event_time`: `TIMESTAMP WITH TIME ZONE` or an equivalent type supported by the JDBC driver.
 
-Ví dụ đọc khoảng `[from, to)`, sử dụng tham số ràng buộc thay vì nối chuỗi SQL trực tiếp:
+Example reading the interval `[from, to)`, using bound parameters instead of raw SQL string concatenation:
 
 ~~~java
 import java.math.BigDecimal;
@@ -318,7 +318,7 @@ public class JdbcReaderExample {
                 OffsetDateTime.ofInstant(from, ZoneOffset.UTC));
             statement.setObject(2,
                 OffsetDateTime.ofInstant(to, ZoneOffset.UTC));
-            statement.setFetchSize(500); // Gợi ý, phụ thuộc driver
+            statement.setFetchSize(500); // Hint, driver-dependent
             try (ResultSet rs = statement.executeQuery()) {
                 while (rs.next()) {
                     BigDecimal amount = rs.getBigDecimal("amount");
@@ -339,15 +339,15 @@ public class JdbcReaderExample {
 }
 ~~~
 
-`onPayment` được gọi lần lượt cho từng hàng, nên ví dụ **không tự tạo danh sách chứa tất cả dữ liệu**. Tuy nhiên, JDBC driver vẫn có thể tải trước nhiều hàng: `setFetchSize`, cấu hình cursor, transaction và khả năng stream thực tế **phụ thuộc driver, cơ sở dữ liệu và chế độ kết nối**. Cần kiểm tra tài liệu driver đang dùng.
+`onPayment` is invoked one row at a time, so the example **does not build a list holding all rows**. However, the JDBC driver may still prefetch multiple rows: `setFetchSize`, cursor configuration, transactions, and actual streaming behavior **depend on the driver, database, and connection mode**. Check the documentation for the driver in use.
 
-`OffsetDateTime` giả định kiểu thời gian có offset hoặc khả năng ánh xạ tương đương. Nếu cột lưu thời gian địa phương không có timezone, phải định nghĩa múi giờ tại ranh giới đọc; không tự xem mọi giá trị là UTC.
+`OffsetDateTime` assumes a timestamp type with an offset or an equivalent mapping. If a column stores local time without a time zone, define the time zone at the read boundary; never assume every value is UTC.
 
-### 5.2. Giới hạn phạm vi, phân trang và đọc tăng dần
+### 5.2. Range limiting, pagination, and incremental reading
 
-Đọc toàn bảng bằng `SELECT *` mỗi lần chạy dễ gây quá tải hệ nguồn. Một chiến lược đơn giản hơn là **watermark tăng dần** theo `updated_at` hoặc `event_time`. Tuy nhiên, chỉ nhớ timestamp lớn nhất có thể **bỏ sót** các hàng trùng timestamp hoặc hàng đến muộn.
+Scanning the entire table with `SELECT *` on every run easily overloads the source system. A simpler strategy is an **incremental watermark** on `updated_at` or `event_time`. However, remembering only the maximum timestamp can **miss** rows with identical timestamps or late-arriving rows.
 
-Một kiểu **keyset pagination** với cặp khóa tăng dần có dạng (cú pháp ví dụ, tùy hệ CSDL):
+A **keyset pagination** pattern with an ascending key pair looks like (example syntax, depending on the DBMS):
 
 ~~~sql
 SELECT event_id, customer_id, amount, currency, event_time
@@ -358,31 +358,31 @@ ORDER BY event_time, event_id
 LIMIT :batch_size;
 ~~~
 
-Muốn phân trang đúng, cần bảo đảm cặp `(event_time, event_id)` xác định thứ tự ổn định và duy nhất trong phạm vi đọc. Việc đọc tăng dần qua nhiều lần chạy còn cần một **ranh giới chốt dữ liệu** và chính sách đối với bản ghi được chèn muộn hoặc cập nhật trong quá khứ. Đối với các cập nhật/xóa có ý nghĩa nghiệp vụ, chỉ quét theo `event_time` thường không đủ; cân nhắc `updated_at`, log thay đổi hoặc **CDC**.
+For pagination to be correct, ensure the `(event_time, event_id)` pair defines a stable, unique order within the read scope. Incremental reading across runs also requires a **data cutoff boundary** and a policy for backdated inserts or historical updates. When updates or deletes are business-significant, scanning solely by `event_time` is usually insufficient; consider `updated_at`, change logs, or **CDC**.
 
-| Vấn đề | Cách xử lý |
+| Issue | Mitigation |
 | --- | --- |
-| Tải quá nhiều hàng vào bộ nhớ | Duyệt `ResultSet` từng hàng, cấu hình fetch/cursor và xử lý tiếp có giới hạn |
-| Trang thay đổi trong lúc đọc | Xác định mức cô lập/snapshot hoặc giới hạn thời gian cố định |
-| `OFFSET` trên bảng lớn | Cân nhắc keyset pagination với khóa ổn định |
-| Bản ghi bị sửa hoặc xóa | Dùng mốc thay đổi đáng tin cậy hoặc CDC nếu cần phản ánh thay đổi |
-| Trùng dữ liệu khi retry | Lưu checkpoint và ghi đích idempotent theo khóa nghiệp vụ |
-| Truy vấn chậm/khóa tài nguyên | Chọn cột cần thiết, chỉ mục, batch size, timeout và đo tải nguồn |
-| SQL injection | Dùng tham số của `PreparedStatement`; không ghép input tùy ý vào SQL |
+| Loading too many rows into memory | Iterate `ResultSet` row by row, configure fetch/cursor, and process downstream with bounds |
+| Pages shifting during reading | Establish isolation level/snapshot or a fixed time boundary |
+| `OFFSET` on large tables | Consider keyset pagination with a stable key |
+| Modified or deleted records | Use reliable change markers or CDC if changes must be reflected |
+| Duplicate data on retry | Persist checkpoints and write to an idempotent sink keyed by business key |
+| Slow queries / resource locks | Select only needed columns, use indexes, batch size, timeouts, and monitor source load |
+| SQL injection | Use `PreparedStatement` parameters; never concatenate untrusted input into SQL |
 
-**Checkpoint không nên được cập nhật trước khi dữ liệu tương ứng đã được ghi thành công.** Nếu ghi checkpoint trước rồi tiến trình lỗi, hàng còn lại có thể bị bỏ sót. Nếu ghi kết quả trước rồi checkpoint lỗi, lần chạy tiếp có thể đọc lại; vì vậy sink cần idempotent hoặc có cơ chế transaction phù hợp.
+**A checkpoint should not be updated before its corresponding data has been successfully written.** If the checkpoint is saved first and the process fails, remaining rows may be skipped. If results are written first and checkpointing fails, the next run may re-read them; therefore, the sink must be idempotent or use an appropriate transaction mechanism.
 
-### 5.3. Snapshot, isolation và truy vấn kéo dài
+### 5.3. Snapshots, isolation, and long-running queries
 
-Truy vấn tại hai thời điểm khác nhau có thể thấy hai tập dữ liệu khác nhau vì các transaction đồng thời cập nhật bảng. Nếu yêu cầu một báo cáo nhất quán, cần lựa chọn transaction isolation hoặc khả năng snapshot của nguồn, đồng thời cân bằng chi phí khóa và thời lượng transaction.
+Querying at two different times can observe two different datasets because concurrent transactions update the table. When a consistent report is required, choose an appropriate transaction isolation level or source snapshot capability while balancing lock overhead and transaction duration.
 
-Tính nhất quán của một `ResultSet` và tính nhất quán của **nhiều trang truy vấn** không nhất thiết giống nhau. Cần kiểm tra theo đúng hệ quản trị dữ liệu, đặc biệt khi đọc hàng triệu dòng trong thời gian dài.
+Consistency within a single `ResultSet` and consistency across **multiple paginated queries** are not necessarily the same. Verify the behavior of the specific database management system, especially when reading millions of rows over an extended period.
 
-## 6. Đọc từ nguồn sự kiện liên tục
+## 6. Reading from Continuous Event Sources
 
-Nguồn sự kiện cung cấp các bản ghi khi sự kiện phát sinh: thanh toán thành công, thao tác người dùng, thay đổi dữ liệu hoặc tín hiệu thiết bị. Ví dụ thực tế bao gồm Kafka, RabbitMQ, log CDC và các nền tảng streaming; mỗi nền tảng có quy tắc riêng về xác nhận đã xử lý, lưu trữ, retry và thứ tự.
+Event sources deliver records as events occur: successful payments, user actions, data changes, or device signals. Practical examples include Kafka, RabbitMQ, CDC logs, and streaming platforms; each platform has its own rules for acknowledgments, retention, retries, and ordering.
 
-Một bản ghi sự kiện thường cần nhiều metadata hơn payload:
+An event record typically requires more metadata than just the payload:
 
 ~~~json
 {
@@ -395,25 +395,25 @@ Một bản ghi sự kiện thường cần nhiều metadata hơn payload:
 }
 ~~~
 
-Ngoài JSON trên, hệ thống tiếp nhận nên biết **topic/stream**, **partition**, **offset/sequence number**, **thời điểm nhận**, **khóa sự kiện**, **schema ID** (nếu có) và thông tin truy vết. `eventTime` do nguồn phát ra có thể khác xa `ingestTime` khi mạng nghẽn hoặc có replay.
+Beyond the JSON above, the ingestion system should track **topic/stream**, **partition**, **offset/sequence number**, **ingest timestamp**, **event key**, **schema ID** (if present), and tracing metadata. The source-emitted `eventTime` may differ significantly from `ingestTime` during network congestion or replays.
 
-### 6.1. Sự khác nhau giữa đọc sự kiện và đọc collection
+### 6.1. Differences between reading events and reading collections
 
-Đọc sự kiện thường không có thời điểm kết thúc tự nhiên, vì vậy một phép `collect(toList())` cho toàn luồng có thể làm tăng bộ nhớ không giới hạn. Thay vào đó, consumer cần xử lý theo **từng sự kiện hoặc một lô giới hạn**, đưa dữ liệu tới sink rồi chỉ xác nhận đã xử lý theo quy tắc giao nhận.
+Event reading typically has no natural end point, so calling `collect(toList())` across the stream can grow memory without bound. Instead, a consumer must process **event by event or in bounded batches**, deliver data to the sink, and acknowledge completion only according to delivery semantics.
 
-Các vấn đề phải giải quyết gồm:
+Concerns that must be addressed include:
 
-- **Backpressure**: khi downstream chậm hơn upstream, giới hạn tốc độ nhận, số bản ghi đang xử lý hoặc tạm dừng nhận.
-- **Delivery semantics**: at-most-once có thể mất bản ghi; at-least-once cho phép trùng; exactly-once cần hiểu rõ ranh giới bảo đảm của framework và sink.
-- **Ordering**: thứ tự có thể được giữ trong partition hoặc khóa nhất định, không mặc nhiên là thứ tự toàn cục.
-- **Checkpoint/offset**: lưu vị trí đã xử lý để tiếp tục sau khi restart; phối hợp với việc ghi đầu ra.
-- **Event time**: cửa sổ thời gian, watermark và độ trễ dữ liệu phải dựa trên hợp đồng rõ ràng.
-- **State**: join và aggregate theo cửa sổ có thể cần state có hạn sử dụng và quy tắc khôi phục.
-- **Schema version**: sự kiện v1 và v2 có thể xen kẽ; phải chọn adapter theo từng bản ghi.
+- **Backpressure**: when downstream is slower than upstream, limit fetch rates, in-flight record counts, or pause consumption.
+- **Delivery semantics**: at-most-once may lose records; at-least-once permits duplicates; exactly-once requires understanding the guarantee boundaries of both framework and sink.
+- **Ordering**: order may be preserved within a partition or a given key, not automatically globally.
+- **Checkpoint/offset**: store the processed position to resume after restarts; coordinate with output writes.
+- **Event time**: time windows, watermarks, and data lateness must follow an explicit contract.
+- **State**: windowed joins and aggregations may require state with expiration and recovery rules.
+- **Schema version**: v1 and v2 events may be interleaved; an adapter must be chosen per record.
 
-### 6.2. Minh họa backpressure bằng Java Flow
+### 6.2. Illustrating backpressure with Java Flow
 
-`java.util.concurrent.Flow` trong Java cung cấp các giao diện `Publisher`, `Subscriber` và `Subscription`. Đây là ví dụ về **mô hình yêu cầu dữ liệu theo nhu cầu**, không phải mã consumer chuyên dụng cho Kafka/RabbitMQ.
+`java.util.concurrent.Flow` in Java provides the `Publisher`, `Subscriber`, and `Subscription` interfaces. This is an example of a **demand-driven pull model**, not production consumer code for Kafka or RabbitMQ.
 
 ~~~java
 import java.util.concurrent.Flow;
@@ -437,7 +437,7 @@ public class FlowReadingExample {
         @Override
         public void onNext(T item) {
             try {
-                process.accept(item); // Minh họa xử lý đồng bộ
+                process.accept(item); // Illustrates synchronous processing
                 subscription.request(1);
             } catch (RuntimeException ex) {
                 subscription.cancel();
@@ -458,192 +458,192 @@ public class FlowReadingExample {
 }
 ~~~
 
-`request(1)` yêu cầu thêm một phần tử sau khi xử lý xong phần tử trước; một `Publisher` tuân thủ hợp đồng Flow sẽ không gửi vượt quá số lượng được yêu cầu. Tuy nhiên, ví dụ chưa thực hiện lưu checkpoint bền vững, xác nhận broker, retry hay xử lý bất đồng bộ; các bước này phải được thiết kế theo công nghệ và hợp đồng hệ thống thực tế.
+`request(1)` asks for one more item after finishing the previous one; a `Publisher` adhering to the Flow contract will not emit more items than requested. However, this example does not implement durable checkpointing, broker acknowledgments, retries, or asynchronous processing; those must be designed for the actual technology and system contract.
 
-Nếu `process.accept(item)` chỉ đưa công việc sang thread khác rồi trả về, việc gọi `request(1)` ngay lập tức **không còn giới hạn theo số công việc thật sự hoàn tất**. Khi xử lý bất đồng bộ, cần giới hạn số công việc đang chạy và yêu cầu thêm dữ liệu khi một công việc hoàn thành theo chính sách đã định.
+If `process.accept(item)` merely hands work off to another thread and returns, calling `request(1)` immediately **no longer bounds the number of truly incomplete tasks**. Under asynchronous processing, bound the number of in-flight tasks and request more items only as tasks complete according to policy.
 
-### 6.3. Từ offset đến kết quả đầu ra
+### 6.3. From offset to output result
 
-Ví dụ một consumer đọc sự kiện với chế độ **at-least-once**:
+Example of a consumer reading events in **at-least-once** mode:
 
-1. Nhận bản ghi tại partition P, offset N.
-2. Xác định phiên bản schema, kiểm tra và chuẩn hóa payload.
-3. Kiểm tra `eventId` để ngăn xử lý trùng trong phạm vi nghiệp vụ.
-4. Biến đổi, join hoặc tổng hợp; ghi kết quả an toàn vào sink.
-5. Chỉ sau khi bước ghi thành công mới đánh dấu offset/checkpoint tương ứng hoàn tất theo cơ chế được dùng.
+1. Receive a record at partition P, offset N.
+2. Identify the schema version, validate, and normalize the payload.
+3. Check `eventId` to prevent duplicate processing within the business scope.
+4. Transform, join, or aggregate; safely write results to the sink.
+5. Only after the write succeeds, mark the corresponding offset/checkpoint complete according to the chosen mechanism.
 
-Nếu tiến trình dừng giữa bước 4 và 5, bản ghi có thể được phát lại. Sink dùng **upsert theo khóa ổn định**, transaction phù hợp hoặc dedup để dữ liệu không bị nhân đôi.
+If the process stops between steps 4 and 5, the record may be replayed. The sink uses **upserts by a stable key**, appropriate transactions, or deduplication so data is not duplicated.
 
-Khi nhiều partition chạy song song, phải giữ quan hệ giữa checkpoint với các bản ghi đã xử lý xong trong **từng partition**. Không đánh dấu offset lớn nếu còn bản ghi trước đó chưa hoàn tất mà hệ thống không có cơ chế theo dõi khoảng trống an toàn.
+When multiple partitions run in parallel, maintain the mapping between checkpoints and completed records **per partition**. Do not advance a higher offset if an earlier record is still incomplete unless the system has a safe gap-tracking mechanism.
 
-### 6.4. Event time, processing time và cửa sổ
+### 6.4. Event time, processing time, and windows
 
-Giả sử cửa sổ tổng hợp là **5 phút theo event time**. Giao dịch có `eventTime = 09:02` nhưng đến hệ thống lúc `09:08` có thể thuộc cửa sổ `[09:00, 09:05)` dù lúc xử lý đã sang 09:08. Framework cần quy tắc **watermark** và cho phép hoặc loại bản ghi đến muộn theo chính sách; loại bỏ âm thầm có thể làm thiếu tiền trong báo cáo.
+Suppose an aggregation window is **5 minutes by event time**. A transaction with `eventTime = 09:02` arriving at `09:08` belongs to the `[09:00, 09:05)` window even though processing time has already passed 09:08. The framework needs **watermark** rules and must allow or drop late records according to policy; silently dropping them can cause missing amounts in reports.
 
-Thay đổi định dạng timestamp, đơn vị giây/mili giây hoặc múi giờ trong schema nguồn có thể chuyển bản ghi sang cửa sổ khác. Do đó, chuẩn hóa thời gian phải xảy ra **trước** windowing và phải được kiểm thử bằng tình huống đến muộn, out-of-order và replay.
+Changes to timestamp formats, second/millisecond units, or time zones in the source schema can shift records into the wrong window. Therefore, timestamp normalization must occur **before** windowing and be tested with late, out-of-order, and replay scenarios.
 
-## 7. Bảng so sánh lựa chọn nguồn và chiến lược đọc
+## 7. Comparison Table for Source Selection and Reading Strategies
 
-| Tiêu chí | Collection | Tệp | Truy vấn | Sự kiện |
+| Criterion | Collection | File | Query | Event |
 | --- | --- | --- | --- | --- |
-| Dữ liệu điển hình | Đã ở RAM, thường hữu hạn | Batch hữu hạn, có thể chia file | Snapshot hoặc tăng dần | Liên tục, thường không hữu hạn |
-| API Java | Collections, Stream API | NIO `Files`, reader, parser | JDBC/driver | Client broker, `Flow` hoặc framework |
-| Tiêu chí tiến độ | Số phần tử đã duyệt | File/dòng/byte, manifest | Khóa phân trang, watermark, snapshot | Topic/partition/offset, checkpoint |
-| Rủi ro tài nguyên | Dung lượng RAM | File lớn, I/O, file chưa hoàn tất | Connection, fetch/cursor, tải database | Lag, buffer, state, backpressure |
-| Rủi ro dữ liệu | Collection mutable, thứ tự | Encoding, lỗi dòng, duplicate file | Trang không ổn định, thay đổi đồng thời | Duplicate, out-of-order, đến muộn |
-| Retry | Duyệt lại snapshot | Đọc lại file/dòng theo chính sách | Chạy lại trang/khoảng | Đọc lại từ offset/checkpoint |
-| Trường hợp phù hợp | Test, bảng nhỏ, bước giữa | Import, export, backfill | Batch theo điều kiện, snapshot | Near-real-time, CDC, event-driven |
+| Typical data | Already in RAM, usually bounded | Bounded batch, possibly sharded into files | Snapshot or incremental | Continuous, usually unbounded |
+| Java API | Collections, Stream API | NIO `Files`, reader, parser | JDBC/driver | Broker client, `Flow`, or framework |
+| Progress marker | Number of traversed elements | File/line/byte, manifest | Pagination key, watermark, snapshot | Topic/partition/offset, checkpoint |
+| Resource risk | RAM capacity | Large files, I/O, incomplete files | Connections, fetch/cursor, DB load | Lag, buffers, state, backpressure |
+| Data risk | Mutable collection, ordering | Encoding, bad lines, duplicate files | Unstable pages, concurrent mutations | Duplicates, out-of-order, late arrivals |
+| Retry | Re-traverse snapshot | Re-read file/lines per policy | Re-run page/range | Re-read from offset/checkpoint |
+| Best fit | Tests, small tables, intermediate steps | Import, export, backfill | Conditional batch, snapshot | Near-real-time, CDC, event-driven |
 
-Các cách đọc có thể phối hợp trong cùng một hệ thống. Ví dụ: batch nạp dữ liệu lịch sử từ tệp, truy vấn cơ sở dữ liệu để lấy thông tin tham chiếu, rồi tiếp nhận sự kiện mới từ broker để cập nhật kết quả theo thời gian thực.
+These reading approaches can be combined within a single system. For example: a batch job loads historical data from files, queries a database for reference data, and then consumes new events from a broker to update results in real time.
 
-## 8. Thiết kế một ranh giới ingest dùng chung
+## 8. Designing a Shared Ingestion Boundary
 
-Để thay đổi nguồn mà ít ảnh hưởng logic nghiệp vụ, có thể thiết kế các thành phần:
+To switch sources with minimal impact on business logic, components can be structured as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn: Collection / File / Query / Event"] --> B["Source reader"]
-    B --> C["Envelope: vị trí nguồn + payload + schemaVersion"]
-    C --> D["Parse và validate"]
-    D -->|Hợp lệ| E["Canonical Payment"]
-    D -->|Sai| F["Quarantine / DLQ + metrics"]
+    A["Source: Collection / File / Query / Event"] --> B["Source reader"]
+    B --> C["Envelope: source position + payload + schemaVersion"]
+    C --> D["Parse and validate"]
+    D -->|Valid| E["Canonical Payment"]
+    D -->|Invalid| F["Quarantine / DLQ + metrics"]
     E --> G["Dedup / idempotency"]
     G --> H["Filter / transform / join / aggregate"]
-    H --> I["Sink / kết quả"]
-    I --> J["Checkpoint hoặc commit tiến độ"]
+    H --> I["Sink / output"]
+    I --> J["Checkpoint or commit progress"]
 ~~~
 
-**Envelope** chứa hai loại dữ liệu tách biệt:
+An **Envelope** carries two distinct kinds of data:
 
-- **Payload nghiệp vụ**: eventId, customerId, amount, currency, eventTime.
-- **Metadata nguồn**: `sourceType`, `sourceId`, `fileName + lineNumber`, `queryCursor` hoặc `topic + partition + offset`, schema version và ingest time.
+- **Business payload**: `eventId`, `customerId`, `amount`, `currency`, `eventTime`.
+- **Source metadata**: `sourceType`, `sourceId`, `fileName + lineNumber`, `queryCursor` or `topic + partition + offset`, schema version, and ingest time.
 
-Không nhất thiết mang tất cả metadata sang bảng nghiệp vụ cuối cùng, nhưng cần lưu đủ để điều tra nguồn gốc, tránh đọc trùng và tái hiện lỗi.
+Not all metadata needs to be carried into the final business table, but enough should be retained to trace origins, prevent duplicate reads, and reproduce errors.
 
-### 8.1. Chuẩn hóa và kiểm tra trước khi join/tổng hợp
+### 8.1. Normalization and validation before join/aggregation
 
-Thứ tự vận hành có thể là:
+A typical operational order is:
 
-1. **Đọc** bytes/rows/events kèm metadata.
-2. **Parse** theo định dạng và schema version.
-3. **Validate** trường bắt buộc, kiểu, miền giá trị, ràng buộc liên trường.
-4. **Normalize** tên trường, đơn vị tiền, timestamp, khóa join và mô hình `Payment`.
-5. **Dedup** theo `eventId` hoặc khóa nghiệp vụ phù hợp, xét phạm vi thời gian và nguồn.
-6. **Filter, map, join, group, aggregate** theo mục tiêu bài toán.
-7. **Ghi kết quả + cập nhật tiến độ** với cơ chế phục hồi rõ ràng.
+1. **Read** bytes/rows/events with metadata.
+2. **Parse** according to format and schema version.
+3. **Validate** required fields, types, value ranges, and cross-field constraints.
+4. **Normalize** field names, currency units, timestamps, join keys, and the canonical `Payment` model.
+5. **Dedup** by `eventId` or an appropriate business key, accounting for time scope and source.
+6. **Filter, map, join, group, aggregate** per the problem requirements.
+7. **Write output + update progress** with an explicit recovery mechanism.
 
-Các bước có thể được tổ chức và tối ưu khác nhau theo nền tảng, nhưng hợp đồng kết quả cần giữ được tính đúng đắn sau retry và replay. Đừng coi `sourceId + position` tương đương hoàn toàn với `eventId`: một sự kiện nghiệp vụ có thể được phát lại với offset khác hoặc xuất hiện ở hai nguồn khác nhau.
+Steps may be arranged and optimized differently depending on the platform, but the output contract must remain correct across retries and replays. Do not equate `sourceId + position` completely with `eventId`: a business event may be replayed at a different offset or appear across two different sources.
 
-### 8.2. Khi nào nên đọc thành Collection, khi nào nên xử lý ngay?
+### 8.2. When to collect into a Collection vs. process immediately?
 
-- **Đọc thành Collection** khi dữ liệu có giới hạn kích thước đã biết và cần truy cập ngẫu nhiên hoặc sử dụng lại.
-- **Đọc từng dòng/hàng** khi bộ dữ liệu lớn, logic có thể xử lý tăng dần và không đòi hỏi giữ toàn bộ dữ liệu.
-- **Đọc thành từng lô nhỏ** khi sink hỗ trợ batch insert, tối ưu I/O hoặc cần kiểm soát giao dịch.
-- **Dùng framework streaming** khi cần trạng thái bền vững, event-time window, checkpoint phân tán, nhiều partition và phục hồi phức tạp.
+- **Read into a Collection** when data size is known and bounded, and random access or reuse is needed.
+- **Read line by line / row by row** when the dataset is large, logic can process incrementally, and holding all data is unnecessary.
+- **Read in small batches** when the sink supports batch inserts, I/O optimization, or transaction control.
+- **Use a streaming framework** when durable state, event-time windows, distributed checkpoints, multiple partitions, and complex recovery are needed.
 
-Việc đọc theo luồng chỉ tiết kiệm bộ nhớ khi **các bước sau cũng có giới hạn bộ nhớ**. Ví dụ, nhóm hàng triệu khóa độc nhất bằng `groupingBy` trên toàn dữ liệu vẫn cần lưu trạng thái tương ứng, cho dù đầu vào được đọc tuần tự.
+Streaming reads only save memory when **downstream steps are also memory-bounded**. For instance, grouping millions of distinct keys via `groupingBy` across all data still requires storing the corresponding state, even if input is read sequentially.
 
-## 9. Lỗi đọc dữ liệu, khả năng phục hồi và kiểm soát tải
+## 9. Read Errors, Resilience, and Load Control
 
-Không phải lỗi nào cũng nên retry. Cần phân biệt **lỗi tạm thời** có thể tự hồi phục và **lỗi dữ liệu/hợp đồng** cần can thiệp hoặc cách ly.
+Not every error should be retried. Distinguish **transient errors** that can recover automatically from **data/contract errors** that require intervention or quarantine.
 
-| Tình huống | Ví dụ | Cách xử lý tham khảo |
+| Situation | Example | Reference handling |
 | --- | --- | --- |
-| Lỗi tạm thời | Timeout JDBC, broker mất kết nối | Retry có backoff, giới hạn số lần và metric |
-| Dữ liệu không hợp lệ | JSON thiếu field, số tiền sai | Quarantine/DLQ, ghi lý do và nguồn gốc |
-| Schema không hỗ trợ | Consumer gặp phiên bản tương lai | Dừng hoặc cách ly theo chính sách; cảnh báo |
-| Nguồn không toàn vẹn | Tệp còn ghi dở, thiếu file trong manifest | Chờ file được commit hoặc từ chối batch |
-| Nguồn quá nhanh | Queue lag tăng, sink chậm | Giảm số phần tử yêu cầu, hạn chế concurrency |
-| Sink tạm lỗi | Database đích không nhận ghi | Retry giới hạn, giữ tiến độ chưa commit |
-| Bản ghi trùng | Broker phát lại; batch chạy lại | Dedup hoặc upsert idempotent |
-| Dữ liệu đến muộn | Event thuộc cửa sổ đã đóng | Quy tắc lateness, cập nhật kết quả hoặc cách ly |
+| Transient error | JDBC timeout, broker disconnect | Retry with backoff, max attempts, and metrics |
+| Invalid data | JSON missing field, invalid amount | Quarantine/DLQ, record reason and origin |
+| Unsupported schema | Consumer encounters a future version | Stop or quarantine per policy; alert |
+| Incomplete source | File still being written, missing file in manifest | Wait for file commit or reject batch |
+| Source too fast | Queue lag grows, slow sink | Reduce requested items, bound concurrency |
+| Temporary sink error | Target database rejects writes | Bounded retry, keep progress uncommitted |
+| Duplicate records | Broker replay; batch rerun | Dedup or idempotent upsert |
+| Late data | Event belongs to closed window | Lateness policy, update results, or quarantine |
 
-**Quarantine** nên lưu dấu vết đủ để chạy lại sau khi sửa lỗi nhưng không in toàn bộ dữ liệu nhạy cảm ra log. Khi lỗi kéo dài, hệ thống cần có ngưỡng dừng để tránh tạo ra báo cáo sai với vẻ bề ngoài “thành công”.
+**Quarantine** should store enough lineage to reprocess after fixing errors without logging full sensitive payloads. When errors persist, the system needs a stop threshold to avoid producing an incorrect report disguised as a "success."
 
-**Backpressure** là khả năng buộc tốc độ sản xuất/đọc đầu vào phù hợp với tốc độ tiêu thụ thực tế. Với tệp, có thể xử lý từng dòng trong vòng lặp đồng bộ; với JDBC là số hàng fetch và lượng công việc đang xử lý; với broker là cơ chế pause/resume, số bản ghi poll và giới hạn nhiệm vụ đồng thời. Không nên chỉ tăng số thread để chữa mọi vấn đề lag vì có thể làm database đích quá tải hơn.
+**Backpressure** is the ability to force the production/reading rate of input to match actual consumption capacity. For files, this can be line-by-line synchronous looping; for JDBC, fetch size and in-flight work limits; for brokers, pause/resume mechanisms, poll batch size, and concurrency limits. Do not simply add more threads to cure every lag issue, as doing so can overload the target database even further.
 
-## 10. Kiểm chứng tính đúng đắn của bước đọc
+## 10. Verifying the Correctness of the Reading Step
 
-Các bộ đếm quan trọng nên được ghi theo **source**, **schemaVersion**, **partition/file** và **khoảng thời gian** khi thích hợp:
+Key counters should be recorded by **source**, **schemaVersion**, **partition/file**, and **time interval** where appropriate:
 
-- `records_read`: số bản ghi đầu vào đã tiếp nhận.
-- `records_parsed`, `records_invalid`: số parse hợp lệ và số bị từ chối.
-- `records_deduplicated`: số bản ghi bị xác định trùng theo khóa nghiệp vụ.
-- `records_processed`, `records_written`: số bản ghi qua bước transform và ghi sink.
-- `source_lag`, `read_duration`, `retry_count`: độ trễ và độ ổn định.
-- `join_match_rate`, `aggregate_total`: tín hiệu cảnh báo lỗi ngữ nghĩa khi schema hoặc khóa thay đổi.
+- `records_read`: number of input records received.
+- `records_parsed`, `records_invalid`: counts of validly parsed and rejected records.
+- `records_deduplicated`: count of records identified as duplicates by business key.
+- `records_processed`, `records_written`: counts of records passing transformation and written to sink.
+- `source_lag`, `read_duration`, `retry_count`: latency and stability indicators.
+- `join_match_rate`, `aggregate_total`: semantic anomaly signals when schemas or keys shift.
 
-Không mặc định rằng `records_read = records_written`: pipeline có thể lọc, gom nhóm, join hoặc loại bản ghi trùng. Thay vào đó, định nghĩa **phương trình đối soát phù hợp từng bước**, chẳng hạn:
+Do not assume `records_read = records_written`: a pipeline may filter, group, join, or deduplicate records. Instead, define **stage-appropriate reconciliation equations**, such as:
 
 \[
 \text{received} = \text{parsed} + \text{invalid}
 \]
 
-với điều kiện mỗi bản ghi được phân loại đúng một lần tại bước parse, rồi kiểm tra số bản ghi sau dedup và filter theo chính sách cụ thể.
+provided every record is classified into exactly one category at parse time, and then verify counts after deduplication and filtering according to policy.
 
-### 10.1. Ma trận kiểm thử cho từng nguồn
+### 10.1. Test matrix by source
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Collection rỗng | Trả kết quả rỗng hợp lệ, không lỗi chia cho 0 hoặc null |
-| Collection có phần tử trùng | Chính sách trùng rõ ràng: giữ hay dedup theo eventId |
-| Tệp đúng định dạng | Dòng đầu/cuối được đọc đủ; kết quả tổng hợp đúng |
-| Tệp có BOM, encoding khác, delimiter sai | Báo lỗi định dạng rõ ràng theo hợp đồng |
-| Tệp bị cắt cụt / được ghi dở | Batch không đánh dấu hoàn tất |
-| Tệp một triệu dòng | Bộ nhớ ổn định nhờ đọc theo dòng và sink có giới hạn |
-| Truy vấn trả 0 hàng / nhiều trang | Không bỏ sót hoặc lặp do khóa phân trang |
-| Bản ghi bị sửa trong lúc truy vấn | Kết quả phù hợp snapshot/isolation đã công bố |
-| JDBC timeout giữa chừng | Đóng tài nguyên; retry/checkpoint không tạo thiếu hụt |
-| Broker phát lại cùng eventId | Sink không nhân đôi kết quả |
-| Broker nhận out-of-order | Thứ tự/window được xử lý theo chính sách |
-| Event đến muộn qua watermark | Không tự ý tính vào cửa sổ sai |
-| Schema v1/v2 xen kẽ | Adapter chuyển đổi đúng trước khi join và aggregate |
-| Sink chậm | Giới hạn số bản ghi đang xử lý; lag được đo |
-| Restart sau khi ghi sink nhưng trước checkpoint | Kết quả vẫn idempotent và tiến độ có thể phục hồi |
+| Empty collection | Returns valid empty result, no division by zero or null errors |
+| Collection with duplicates | Explicit duplicate policy: keep or dedup by `eventId` |
+| Well-formed file | First and last lines read completely; aggregate totals match |
+| File with BOM, wrong encoding, bad delimiter | Clear format error reported per contract |
+| Truncated / partially written file | Batch is not marked complete |
+| One-million-line file | Stable memory thanks to streaming read and bounded sink |
+| Query returning 0 rows / multiple pages | No gaps or duplicates caused by pagination keys |
+| Rows modified during query | Results match the declared snapshot/isolation level |
+| Mid-stream JDBC timeout | Resources closed; retry/checkpoint leaves no gaps |
+| Broker replays same `eventId` | Sink does not double results |
+| Broker delivers out-of-order | Ordering/windows handled per policy |
+| Event arriving past watermark | Not silently placed into the wrong window |
+| Interleaved schema v1/v2 | Adapter converts properly before join and aggregate |
+| Slow sink | In-flight records bounded; lag measured |
+| Restart after sink write but before checkpoint | Results remain idempotent and progress recovers |
 
-Với xử lý tiền, hãy thêm các phép đối soát theo **currency** và tập dữ liệu chuẩn có kết quả biết trước. Ví dụ ba thanh toán USD ở mục 4.2 phải cho tổng **24.75 USD**, còn hai bản ghi của khách hàng `c-1` phải cho **19.75 USD**.
+When handling money, add reconciliation checks per **currency** and golden test datasets with known expected outputs. For example, the three USD payments in Section 4.2 must total **24.75 USD**, and customer `c-1`'s two records must total **19.75 USD**.
 
-## 11. Tình huống thực hành: hợp nhất dữ liệu lịch sử và giao dịch mới
+## 11. Practice Scenario: Merging Historical Data and Live Transactions
 
-Một ứng dụng thương mại điện tử muốn dựng bảng doanh thu theo khách hàng:
+An e-commerce application wants to build a customer revenue table:
 
-- **Tệp TSV** chứa 3 tháng giao dịch lịch sử, chia theo ngày.
-- **Database** chứa danh mục khách hàng và trạng thái hiện tại.
-- **Topic sự kiện** liên tục phát giao dịch mới với khả năng phát lại.
-- **Collection** chứa tập mã tiền tệ được chấp nhận trong phiên xử lý.
+- **TSV files** contain 3 months of historical transactions, partitioned by day.
+- **Database** holds the customer directory and current status.
+- **Event topic** continuously emits new transactions with possible replays.
+- **Collection** holds the set of accepted currency codes for the processing session.
 
-Hãy thiết kế pipeline đáp ứng việc backfill lịch sử và sau đó cập nhật liên tục.
+Design a pipeline that handles historical backfill followed by continuous updates.
 
-**Hướng triển khai tham khảo:**
+**Reference implementation approach:**
 
-1. Dùng manifest để xác định tập tệp lịch sử đã hoàn tất, ghi nhận fileId và checksum; không phụ thuộc vào thứ tự liệt kê thư mục.
-2. Dùng bộ đọc tệp và adapter để chuyển tất cả giao dịch về `Payment`; tách lỗi parse ra quarantine.
-3. Truy vấn dữ liệu tham chiếu khách hàng theo snapshot hoặc với quy tắc hiệu lực thời gian đã định; làm rõ join theo dữ liệu lịch sử hay trạng thái hiện tại.
-4. Chuẩn hóa `customerId` ở cả hai phía và tính tỷ lệ join thành công.
-5. Tính tổng từ lịch sử theo khách hàng **và currency**, có cơ chế chạy lại không nhân đôi.
-6. Xác định **điểm cắt chuyển từ lịch sử sang stream** bằng timestamp/offset/khóa được ghi nhận phù hợp hợp đồng nguồn. Nếu hai nguồn chồng lấn, dùng `eventId` để dedup; nếu tồn tại khoảng trống, phải backfill cho đủ.
-7. Tiếp nhận event mới, xử lý out-of-order và độ trễ theo quy tắc cửa sổ; chỉ commit tiến độ sau ghi kết quả thành công.
-8. Đối soát số sự kiện duy nhất, số lỗi, tỷ lệ join và tổng tiền từng ngày trước khi chấp nhận kết quả.
+1. Use a manifest to identify completed historical files, recording `fileId` and checksums; do not rely on directory listing order.
+2. Use a file reader and adapter to convert all transactions into `Payment`; route parse errors to quarantine.
+3. Query customer reference data using a snapshot or defined effective-time rules; clarify whether to join against historical attributes or current status.
+4. Normalize `customerId` on both sides and track the join match rate.
+5. Aggregate historical totals by customer **and currency**, with non-duplicating rerun support.
+6. Establish a **cutover point from history to stream** using recorded timestamps/offsets/keys consistent with the source contract. If the two sources overlap, deduplicate by `eventId`; if a gap exists, backfill completely.
+7. Consume new events, handling out-of-order and late arrivals per windowing rules; commit progress only after successful sink writes.
+8. Reconcile unique event counts, error counts, join rates, and daily totals before accepting results.
 
-Lưu ý: một tập hợp file lịch sử cộng với luồng live **không tự tạo thành ảnh chụp nhất quán**. Để không thiếu hoặc đếm trùng tại điểm chuyển giao, cần một cơ chế chốt ranh giới đáng tin cậy giữa snapshot và event log, như CDC snapshot phối hợp vị trí log hoặc khóa nghiệp vụ có thể đối chiếu.
+Note: a collection of historical files plus a live stream **does not automatically form a consistent snapshot**. To avoid missing or double-counting records at the handoff, use a reliable boundary mechanism between snapshot and event log, such as a CDC snapshot aligned with a log position or reconcilable business keys.
 
-### Bài tập mở rộng
+### Extended exercises
 
-1. Thay ví dụ TSV bằng JSON Lines; đưa `schemaVersion` vào từng bản ghi và giải mã v1/v2 về cùng `Payment`.
-2. Viết kiểm thử cho một dòng thiếu `event_time`, amount âm, và timestamp không hợp lệ; xác định chính sách fail-fast hay quarantine.
-3. Chọn chiến lược phân trang JDBC khi nhiều hàng có cùng `event_time`. Giải thích tại sao chỉ lưu `last_time` có thể bỏ sót dữ liệu.
-4. Mô phỏng một sự kiện bị phát lại hai lần và một sự kiện đến muộn 7 phút; giải thích tác động lên tổng hợp theo cửa sổ 5 phút.
-5. Thêm các chỉ số đối soát giữa bước đọc, validate, dedup, join và write. Định nghĩa khi nào phải dừng batch hoặc cảnh báo.
+1. Replace the TSV example with JSON Lines; include `schemaVersion` in each record and decode v1/v2 into the same `Payment`.
+2. Write tests for a line missing `event_time`, a negative amount, and an invalid timestamp; decide between fail-fast or quarantine policy.
+3. Choose a JDBC pagination strategy when multiple rows share the same `event_time`. Explain why storing only `last_time` can miss data.
+4. Simulate an event replayed twice and an event arriving 7 minutes late; explain the impact on a 5-minute windowed aggregation.
+5. Add reconciliation metrics across read, validate, dedup, join, and write steps. Define when the batch must fail or raise an alert.
 
-## 12. Checklist trước khi đưa bộ đọc vào vận hành
+## 12. Production Readiness Checklist for Readers
 
-- Đã xác định nguồn bounded/unbounded, phạm vi đọc và ranh giới dữ liệu.
-- Đã công bố schema, encoding, khóa nghiệp vụ, đơn vị, timezone và quy tắc null.
-- Đã lựa chọn cách duyệt giới hạn RAM, đóng tài nguyên và hạn chế tải nguồn.
-- Đã xử lý phiên bản schema, dữ liệu sai định dạng và nguồn lỗi tạm thời.
-- Đã định nghĩa tính nhất quán snapshot hoặc vị trí offset/checkpoint.
-- Đã có cơ chế tránh bỏ sót/trùng khi retry, restart, backfill và chuyển từ batch sang stream.
-- Đã kiểm tra tác động lên join, aggregation, state, window và watermark.
-- Đã có metric, đối soát đầu vào/đầu ra, test lỗi và phương án replay.
+- Bounded/unbounded source type, read scope, and data boundaries are defined.
+- Schema, encoding, business keys, units, time zone, and null rules are published.
+- Memory-bounded traversal, resource closing, and source load limits are chosen.
+- Schema versioning, malformed data, and transient source errors are handled.
+- Snapshot consistency or offset/checkpoint positioning is defined.
+- Mechanisms prevent gaps and duplicates across retries, restarts, backfills, and batch-to-stream transitions.
+- Impacts on joins, aggregations, state, windows, and watermarks are verified.
+- Metrics, input/output reconciliation, failure tests, and replay procedures are in place.
 
-**Kết luận:** Collection, tệp, truy vấn và nguồn sự kiện khác nhau về cách truy xuất, tuổi thọ dữ liệu, tài nguyên và cơ chế phục hồi. Một pipeline DATA_PROCESSING đáng tin cậy cần thống nhất hợp đồng dữ liệu tại ranh giới ingest, kiểm soát tốc độ đọc và tài nguyên, đồng thời bảo đảm khả năng đối soát và chạy lại trước khi thực hiện các phép xử lý với Java Collections, Stream API hoặc hệ thống streaming phân tán.
+**Conclusion:** Collections, files, queries, and event sources differ in access patterns, data lifetimes, resource constraints, and recovery mechanisms. A reliable DATA_PROCESSING pipeline aligns the data contract at the ingestion boundary, controls read rates and resources, and ensures reconciliation and replayability before executing transformations with Java Collections, the Stream API, or distributed streaming systems.

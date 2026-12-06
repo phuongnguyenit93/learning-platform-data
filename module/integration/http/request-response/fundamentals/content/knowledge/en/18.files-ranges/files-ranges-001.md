@@ -1,52 +1,52 @@
-# Tải lên tệp bằng nội dung nhị phân và bằng multipart/form-data
+# Uploading Files Using Raw Binary Content and multipart/form-data
 
-Khi một ứng dụng gửi tệp lên server, có hai cách tổ chức HTTP request rất phổ biến: **đặt trực tiếp các byte của tệp vào request content (raw binary)**, hoặc **gói tệp cùng các trường khác thành các phần của một body `multipart/form-data`**. Hai cách đều truyền dữ liệu qua HTTP, nhưng khác đáng kể ở cấu trúc body, cách định danh dữ liệu, cách client/server parse, giới hạn dung lượng và hợp đồng API.
+When an application sends a file to a server, there are two very common ways to structure the HTTP request: **placing the file's bytes directly into the request content (raw binary)**, or **packaging the file along with other fields as parts of a `multipart/form-data` body**. Both approaches transfer data over HTTP, but they differ significantly in body structure, data identification, client/server parsing, size limits, and API contract.
 
-Ví dụ, một ứng dụng đồng bộ ảnh có thể dùng `PUT /v1/files/f-42` với toàn bộ nội dung ảnh là body. Trong khi đó, form tạo hồ sơ thường gửi đồng thời `avatar`, `displayName` và `description` bằng `multipart/form-data`. Nếu chọn sai cách, client có thể gặp `400 Bad Request` vì thiếu boundary, `415 Unsupported Media Type` vì sai media type, hoặc server đọc cả gói multipart như thể đó là byte của tệp.
+For example, a photo-sync application might use `PUT /v1/files/f-42` with the entire image content as the body. Meanwhile, a profile creation form typically sends `avatar`, `displayName`, and `description` simultaneously using `multipart/form-data`. Choosing the wrong approach can result in `400 Bad Request` due to a missing boundary, `415 Unsupported Media Type` due to the wrong media type, or the server reading the entire multipart package as if it were raw file bytes.
 
-Bài thuộc chương **Tệp và phạm vi** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Trong hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối, hiểu hai cách upload giúp thiết kế đúng request, xử lý phản hồi, cache/redirect, content negotiation và lỗi truyền tải, đồng thời chuẩn bị nền tảng để học tải từng phạm vi byte (*Range*) và truyền tệp lớn.
+This lesson belongs to the **Files and Ranges** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. Within the HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections, understanding both upload approaches helps design requests properly, handle responses, caching/redirects, content negotiation, and transport errors, while also laying the groundwork for learning byte-range downloads (*Range*) and large file transfers.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **body nhị phân trực tiếp** với **body multipart chứa nhiều part**.
-- Đọc đúng `Content-Type`, `Content-Length`, `Content-Disposition`, `boundary`, part headers và dấu kết thúc multipart.
-- Biết dùng `curl --data-binary`/`--upload-file` hoặc `curl -F`, cũng như `fetch` với `FormData`.
-- Thiết kế API Java/Spring Boot nhận file qua input stream hoặc `MultipartFile` mà không lưu tùy tiện tên tệp do client cung cấp.
-- Áp dụng giới hạn dung lượng, xác thực, phân quyền, kiểm tra nội dung, xử lý lỗi và retry an toàn.
+- Distinguish a **raw binary body** from a **multipart body containing multiple parts**.
+- Read `Content-Type`, `Content-Length`, `Content-Disposition`, `boundary`, part headers, and the multipart closing delimiter accurately.
+- Use `curl --data-binary`/`--upload-file` or `curl -F`, as well as `fetch` with `FormData`.
+- Design Java/Spring Boot APIs that receive files via input streams or `MultipartFile` without arbitrarily storing client-supplied filenames.
+- Apply size limits, authentication, authorization, content validation, error handling, and safe retries.
 
-## 1. Cùng là upload nhưng body có thể mang hai cấu trúc
+## 1. Both Are Uploads, Yet the Body Can Have Two Structures
 
-HTTP có **method**, **target URI**, **request fields** và **content**. `Content-Type` mô tả media type của content. Nó không thay thế method hay URL; server phải xác định endpoint xử lý loại content nào dựa trên hợp đồng.
+HTTP has a **method**, **target URI**, **request fields**, and **content**. `Content-Type` describes the media type of the content. It does not replace the method or URL; the server must determine which endpoint handles which content type based on its contract.
 
-| Tiêu chí | Raw binary body | `multipart/form-data` |
+| Criterion | Raw binary body | `multipart/form-data` |
 |---|---|---|
-| Cấu trúc tổng thể | Body thường chính là byte của một tệp/biểu diễn. | Body gồm **nhiều part** phân tách bằng boundary. |
-| `Content-Type` toàn request | Thường `application/octet-stream` hoặc loại cụ thể như `image/png`. | `multipart/form-data; boundary=...`. |
-| Tên tệp và metadata | Thường ở path, query hoặc header/API metadata riêng. | Có thể nằm trong `filename` của `Content-Disposition` ở part tệp. |
-| Trường mô tả khác | Phải định nghĩa riêng: query/header/tài nguyên metadata hoặc request khác. | Có thể gửi thêm các part kiểu text, JSON, tệp khác. |
-| Parser phía server | Đọc content byte stream. | Multipart parser tách part rồi cung cấp file/field. |
-| Kích thước | Content là byte tệp (nếu không biến đổi representation). | Tổng content gồm byte tệp **và overhead của các part**. |
-| Trường hợp dùng | Thay thế nội dung file tại URI rõ ràng, stream nhị phân, upload trực tiếp. | HTML form, upload avatar kèm trường mô tả, nhiều tệp một request. |
+| Overall structure | The body is typically the bytes of a single file/representation. | The body consists of **multiple parts** separated by a boundary. |
+| Request-level `Content-Type` | Usually `application/octet-stream` or a specific type such as `image/png`. | `multipart/form-data; boundary=...`. |
+| Filename and metadata | Usually in the path, query, or separate headers/API metadata. | Can appear in `filename` of `Content-Disposition` on a file part. |
+| Other descriptive fields | Must be defined separately: query/headers/metadata resource or another request. | Can include additional parts such as text, JSON, or other files. |
+| Server-side parser | Reads the content byte stream. | Multipart parser splits parts and exposes files/fields. |
+| Size | Content equals the file bytes (if no representation transformation). | Total content equals file bytes **plus part overhead**. |
+| Use cases | Replacing file content at an explicit URI, binary streams, direct uploads. | HTML forms, uploading an avatar with descriptive fields, multiple files in one request. |
 
 ```mermaid
 flowchart TD
-    A[Client muốn upload] --> B{Body cần mang gì?}
-    B -->|Một luồng byte của tệp| C[Raw binary content]
-    B -->|Tệp cộng trường form hoặc nhiều tệp| D[multipart/form-data]
-    C --> E[Endpoint đọc InputStream / raw body]
-    D --> F[Multipart parser tách các part]
-    E --> G[Xác thực, kiểm tra quyền, kích thước, nội dung]
+    A[Client wants to upload] --> B{What does the body need to carry?}
+    B -->|A single file byte stream| C[Raw binary content]
+    B -->|File plus form fields or multiple files| D[multipart/form-data]
+    C --> E[Endpoint reads InputStream / raw body]
+    D --> F[Multipart parser splits parts]
+    E --> G[Authenticate, authorize, validate size and content]
     F --> G
-    G --> H[Lưu an toàn rồi trả final HTTP response]
+    G --> H[Store safely and return final HTTP response]
 ```
 
-**Điểm phân biệt quyết định:** server không thể dùng `@RequestBody byte[]` để tự hiểu rằng trong đó có các field `file`, `description` và `tags` của multipart. Ngược lại, nếu client gửi byte PDF thô đến endpoint chỉ nhận multipart, parser sẽ không tìm được part có tên `file`.
+**Crucial distinction:** a server cannot use `@RequestBody byte[]` and expect it to automatically understand that it contains multipart `file`, `description`, and `tags` fields. Conversely, if a client sends raw PDF bytes to an endpoint that only accepts multipart, the parser will not find a part named `file`.
 
-## 2. Upload raw binary: body chính là byte của tệp
+## 2. Raw Binary Upload: The Body Is the File Bytes
 
-### 2.1. Một request tối giản có 3 byte
+### 2.1. A Minimal 3-Byte Request
 
-Giả sử file `hello.txt` chứa đúng ba byte ASCII `ABC`. Client có thể thay thế nội dung tài nguyên tại URI `/v1/files/f-42` bằng:
+Suppose the file `hello.txt` contains exactly three ASCII bytes `ABC`. A client can replace the resource content at URI `/v1/files/f-42` with:
 
 ```http
 PUT /v1/files/f-42 HTTP/1.1
@@ -57,44 +57,44 @@ Content-Length: 3
 ABC
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `PUT` yêu cầu tạo hoặc thay thế trạng thái tài nguyên đích theo ngữ nghĩa của endpoint.
-- `/v1/files/f-42` xác định tài nguyên, **không** dựa vào tên file trong body.
-- `Content-Type: application/octet-stream` thông báo content là byte dữ liệu tổng quát; server có thể yêu cầu một loại cụ thể khác.
-- `Content-Length: 3` là **3 byte**, không phải 3 “ký tự Unicode” nói chung.
-- Body sau dòng trống là **`ABC`**, không có boundary hay part header.
+- `PUT` requests creating or replacing the state of the target resource according to the endpoint's semantics.
+- `/v1/files/f-42` identifies the resource, **not** a filename inside the body.
+- `Content-Type: application/octet-stream` indicates the content consists of generic data bytes; the server may require a more specific type.
+- `Content-Length: 3` means **3 bytes**, not 3 "Unicode characters" in general.
+- The body after the blank line is **`ABC`**, with no boundary or part headers.
 
-Nếu tài nguyên được tạo mới thành công bằng PUT, server có thể trả **`201 Created`**; nếu nội dung tài nguyên hiện có được thay thế thành công, server có thể trả **`200 OK`** hoặc **`204 No Content`** tùy response. Một ví dụ thay thế thành công:
+If the resource is newly created successfully via PUT, the server may return **`201 Created`**; if the existing resource content is replaced successfully, the server may return **`200 OK`** or **`204 No Content`** depending on the response. An example of a successful replacement:
 
 ```http
 HTTP/1.1 204 No Content
 
 ```
 
-`204` là final response **không chứa response content**. Nếu triển khai có cơ chế ETag, client có thể sử dụng validator để điều kiện hóa các lần thay đổi tiếp theo, nhưng server không được phát validator cho một PUT thành công theo cách mâu thuẫn với các điều kiện của HTTP về biến đổi biểu diễn.
+`204` is a final response **containing no response content**. If the implementation uses an ETag mechanism, the client can use the validator to make subsequent modifications conditional, though the server must not issue a validator for a successful PUT in a way that contradicts HTTP rules regarding representation transformations.
 
-> Khi xem khối HTTP ở dạng văn bản, hãy nhớ HTTP/1.1 trên wire sử dụng CRLF giữa các dòng. Ví dụ ba byte ở trên là minh họa đầy đủ về số byte content; công cụ HTTP sẽ đóng khung request đúng quy tắc thực tế.
+> When viewing HTTP blocks as plain text, remember that HTTP/1.1 on the wire uses CRLF between lines. The three-byte example above is a complete illustration of content byte count; HTTP tools will frame the request according to actual wire rules.
 
-### 2.2. Vì sao `application/octet-stream` không phải tên của mọi file?
+### 2.2. Why `application/octet-stream` Is Not the Name of Every File
 
-`application/octet-stream` là media type nhị phân chung khi không biết hoặc không công bố loại cụ thể. Nhưng nếu contract API hỗ trợ loại được xác định rõ, client có thể gửi:
+`application/octet-stream` is a generic binary media type used when a specific type is unknown or not declared. However, if the API contract supports a well-defined type, the client can send:
 
 ```http
 PUT /v1/images/i-7 HTTP/1.1
 Host: api.example.test
 Content-Type: image/png
 
-[các byte PNG thực tế, không hiển thị ở đây]
+[actual PNG bytes, not shown here]
 ```
 
-Đây là **đoạn logic lược framing**, không phải byte stream hoàn chỉnh. `Content-Type: image/png` chỉ là **lời khai của người gửi**. Server vẫn cần kiểm tra kiểu nội dung thực tế, độ an toàn và chính sách endpoint; đổi tên `virus.exe` thành `image.png` hoặc gửi header `image/png` không làm dữ liệu tự biến thành ảnh PNG.
+This is a **logical snippet omitting framing**, not a complete byte stream. `Content-Type: image/png` is merely the **sender's declaration**. The server still needs to verify the actual content type, safety, and endpoint policy; renaming `virus.exe` to `image.png` or sending an `image/png` header does not turn the data into a PNG image.
 
-Nếu client gửi media type không được endpoint hỗ trợ, server có thể trả **`415 Unsupported Media Type`**. Nếu media type phù hợp nhưng tệp bị hỏng hoặc vi phạm quy tắc nghiệp vụ, status thích hợp có thể là `400` hoặc `422` theo contract, không nhất thiết là `415`.
+If the client sends a media type not supported by the endpoint, the server may return **`415 Unsupported Media Type`**. If the media type is appropriate but the file is corrupted or violates business rules, the appropriate status may be `400` or `422` per the contract, not necessarily `415`.
 
-### 2.3. Định danh, filename, metadata nằm ở đâu?
+### 2.3. Where Do Identifiers, Filenames, and Metadata Live?
 
-Một raw body **không có trường metadata bên trong**. API phải quy định nơi chứa các thông tin khác:
+A raw body **has no embedded metadata fields**. The API must specify where other information resides:
 
 ```http
 PUT /v1/users/u-42/avatar HTTP/1.1
@@ -102,51 +102,51 @@ Host: api.example.test
 Content-Type: image/jpeg
 If-Match: "avatar-v6"
 
-[byte của ảnh JPEG]
+[JPEG image bytes]
 ```
 
-Ví dụ trên là **đoạn logic** chưa hiển thị `Content-Length`/framing. Tài nguyên là avatar của user `u-42`, media type do header mô tả, và `If-Match` là HTTP precondition để ngăn ghi đè nhầm phiên bản.
+The example above is a **logical snippet** that omits `Content-Length`/framing. The resource is user `u-42`'s avatar, the media type is described by the header, and `If-Match` is an HTTP precondition to prevent accidentally overwriting another version.
 
-Nếu ứng dụng cần tên gốc hoặc mô tả, có thể:
+If the application needs an original filename or description, it can:
 
-- Dùng một endpoint/tài nguyên metadata riêng.
-- Định nghĩa một số field/query ứng dụng cho dữ liệu ngắn, không nhạy cảm.
-- Dùng multipart thay vì raw nếu cần gửi nhiều trường đồng thời.
-- Sử dụng một hợp đồng tạo tài nguyên qua POST trước, rồi PUT byte vào URL được trả về.
+- Use a separate metadata endpoint/resource.
+- Define application-level fields/queries for short, non-sensitive data.
+- Use multipart instead of raw when multiple fields must be sent together.
+- Use a contract that creates a resource via POST first, then PUTs bytes to the returned URL.
 
-Không đưa JSON mô tả vào đầu raw byte stream rồi tự đoán vị trí kết thúc JSON trừ khi đó là **một định dạng payload riêng được tài liệu hóa rõ**. Hệ thống thông dụng sẽ không tự hiểu cách ghép ấy.
+Do not prepend JSON metadata to the start of a raw byte stream and guess where the JSON ends unless that is **an explicitly documented custom payload format**. Standard systems will not understand such concatenation automatically.
 
-### 2.4. `PUT` khác `POST` khi gửi raw binary
+### 2.4. `PUT` vs. `POST` When Sending Raw Binary
 
-**Cả PUT và POST đều có thể mang content nhị phân.** Sự khác biệt chính là **ngữ nghĩa method**, không phải “PUT là raw, POST là multipart”.
+**Both PUT and POST can carry binary content.** The main difference is **method semantics**, not "PUT is raw, POST is multipart."
 
-| Thiết kế | Ý định | Lưu ý |
+| Design | Intent | Notes |
 |---|---|---|
-| `PUT /v1/files/f-42` + raw bytes | Client biết URI và muốn tạo/thay thế tài nguyên đích. | PUT là idempotent về **hiệu ứng dự định**; cần kiểm tra quyền và precondition. |
-| `POST /v1/files` + raw bytes | Server tạo ID mới hoặc xử lý byte theo contract. | POST không mặc định idempotent; nên có cơ chế chống tạo trùng khi cần retry. |
-| `POST /v1/files` + multipart | Server nhận file và form metadata, tạo tài nguyên mới. | Phổ biến cho HTML forms, nhưng không bắt buộc với POST. |
-| `PUT /v1/files/f-42` + multipart | API thay thế/cập nhật bằng một body nhiều part theo contract. | Có thể thiết kế, nhưng phải tài liệu hóa semantics rõ. |
+| `PUT /v1/files/f-42` + raw bytes | Client knows the URI and wants to create/replace the target resource. | PUT is idempotent in its **intended effect**; requires authorization and precondition checks. |
+| `POST /v1/files` + raw bytes | Server generates a new ID or processes bytes per contract. | POST is not idempotent by default; consider deduplication mechanisms when retries are needed. |
+| `POST /v1/files` + multipart | Server receives a file and form metadata, creating a new resource. | Common for HTML forms, though not mandatory for POST. |
+| `PUT /v1/files/f-42` + multipart | API replaces/updates using a multi-part body per contract. | Can be designed, but semantics must be clearly documented. |
 
-Lưu ý rằng một request `PUT` có thể bị `412 Precondition Failed` khi `If-Match` không khớp, bất kể body raw hay multipart. **Media type không quyết định tính idempotent**.
+Note that a `PUT` request can fail with `412 Precondition Failed` when `If-Match` does not match, regardless of whether the body is raw or multipart. **Media type does not determine idempotency.**
 
-## 3. `multipart/form-data`: body gồm các part
+## 3. `multipart/form-data`: A Body Composed of Parts
 
-### 3.1. Vì sao cần multipart?
+### 3.1. Why Is Multipart Needed?
 
-Một form tạo hồ sơ có thể gồm các trường:
+A profile creation form might contain these fields:
 
-- `displayName`: tên hiển thị dạng text;
-- `avatar`: byte của ảnh JPEG;
-- `note`: lời giới thiệu;
-- `attachments`: một hoặc nhiều tệp.
+- `displayName`: display name as text;
+- `avatar`: bytes of a JPEG image;
+- `note`: an introduction;
+- `attachments`: one or more files.
 
-Thay vì yêu cầu client phát minh định dạng ghép các phần, `multipart/form-data` dùng định dạng MIME multipart với một **boundary** đã công bố trong request `Content-Type`. Mỗi part có **header riêng** (ít nhất là `Content-Disposition` theo cách dùng form-data) và nội dung riêng.
+Rather than asking clients to invent a custom format to concatenate these items, `multipart/form-data` uses the MIME multipart format with a **boundary** declared in the request `Content-Type`. Each part has its **own headers** (at minimum `Content-Disposition` per form-data usage) and its own content.
 
-### 3.2. Đọc một body multipart từng dòng
+### 3.2. Reading a Multipart Body Line by Line
 
-Ví dụ sau chỉ minh họa **cấu trúc MIME trong body**. Khi truyền HTTP/1.1 hoàn chỉnh, client còn phải đóng khung bằng `Content-Length` thích hợp hoặc cơ chế framing hợp lệ; các dấu xuống dòng trong multipart trên wire dùng CRLF.
+The following example illustrates only the **MIME structure inside the body**. In a complete HTTP/1.1 transmission, the client must also frame it with an appropriate `Content-Length` or valid framing mechanism; line breaks in multipart on the wire use CRLF.
 
-**Request header khai báo boundary:**
+**Request headers declaring the boundary:**
 
 ```http
 POST /v1/profiles HTTP/1.1
@@ -155,7 +155,7 @@ Content-Type: multipart/form-data; boundary=DemoBoundary42
 
 ```
 
-**Body tương ứng:**
+**Corresponding body:**
 
 ```text
 --DemoBoundary42
@@ -170,96 +170,96 @@ ABC
 --DemoBoundary42
 Content-Disposition: form-data; name="note"
 
-Ảnh đại diện thử nghiệm
+Test avatar image
 --DemoBoundary42--
 ```
 
-Đây là ví dụ **text và tệp text để có thể quan sát dễ dàng**. Với ảnh JPEG thật, phần content của part chứa byte nhị phân, không phải chuỗi chữ `ABC`.
+This is a **text and text-file example so it can be inspected easily**. With a real JPEG image, the part's content contains binary bytes, not the literal characters `ABC`.
 
-| Dòng/thành phần | Vai trò |
+| Line / component | Role |
 |---|---|
-| `Content-Type: multipart/form-data; boundary=DemoBoundary42` | Thông báo cách tách part cho **toàn request**. |
-| `--DemoBoundary42` | Delimiter mở đầu một part: tiền tố `--` + boundary. |
-| `Content-Disposition: form-data; name="displayName"` | Phần form có tên `displayName`. |
-| Dòng trống | Phân cách **header của part** và **content của part**. |
-| `name="avatar"; filename="photo.txt"` | Part là field `avatar` và có tên file do client khai. |
-| `Content-Type: text/plain` bên trong part | Media type **của riêng part**, không phải loại của toàn request. |
-| `--DemoBoundary42--` | Delimiter **đóng** thông báo hết multipart body. |
+| `Content-Type: multipart/form-data; boundary=DemoBoundary42` | Specifies how to split parts for the **entire request**. |
+| `--DemoBoundary42` | Opening delimiter for a part: `--` prefix + boundary. |
+| `Content-Disposition: form-data; name="displayName"` | Form part named `displayName`. |
+| Blank line | Separates the **part headers** from the **part content**. |
+| `name="avatar"; filename="photo.txt"` | Part is field `avatar` with a client-declared filename. |
+| `Content-Type: text/plain` inside a part | Media type **of that specific part**, not of the entire request. |
+| `--DemoBoundary42--` | **Closing** delimiter signaling the end of the multipart body. |
 
-Điều quan trọng là phân biệt:
+It is important to distinguish:
 
-1. **`Content-Type` của toàn request**: `multipart/form-data; boundary=...`.
-2. **`Content-Type` của part**: ví dụ `image/png` hoặc `text/plain`.
-3. **`Content-Disposition` trong part**: `form-data`, `name` và tùy trường hợp `filename`.
+1. **Request-level `Content-Type`**: `multipart/form-data; boundary=...`.
+2. **Part-level `Content-Type`**: e.g., `image/png` or `text/plain`.
+3. **Part-level `Content-Disposition`**: `form-data`, `name`, and optionally `filename`.
 
-`boundary` phải phù hợp với delimiter thực tế. Một chuỗi tùy ý trong header mà không xuất hiện đúng trong body sẽ làm multipart parser không tách được các phần.
+`boundary` must match the actual delimiters. An arbitrary string in the header that does not appear properly in the body will prevent the multipart parser from splitting the parts.
 
-### 3.3. Cú pháp boundary và kết thúc
+### 3.3. Boundary Syntax and Termination
 
-Với `boundary=DemoBoundary42`, delimiter mở part là `--DemoBoundary42`, còn delimiter cuối là `--DemoBoundary42--`. **Dấu `--` đầu dòng delimiter không nằm trong giá trị parameter `boundary`**.
+With `boundary=DemoBoundary42`, the part-opening delimiter is `--DemoBoundary42`, and the closing delimiter is `--DemoBoundary42--`. **The leading `--` on the delimiter line is not part of the `boundary` parameter value.**
 
-Boundary phải được chọn để **không vô tình xuất hiện như một delimiter hợp lệ trong content**. Client HTTP/form library thường tạo boundary đủ phù hợp và quản lý việc escape/đóng gói. Tự nối chuỗi bằng tay dễ sai CRLF, dấu gạch ngang hoặc giá trị boundary.
+The boundary must be chosen so that it **does not accidentally appear as a valid delimiter within the content**. HTTP/form client libraries usually generate suitable boundaries and handle escaping/packaging. Manually concatenating strings is error-prone with CRLF, hyphens, or boundary values.
 
-Nếu boundary có các ký tự cần quote theo cú pháp parameter, client phải dùng cú pháp `Content-Type` hợp lệ. Không nên đoán cách đặt boundary bằng việc cắt chuỗi theo dấu bằng mà bỏ qua quoted values.
+If the boundary contains characters that require quoting under parameter syntax, the client must use valid `Content-Type` syntax. Do not guess the boundary by splitting on `=` while ignoring quoted values.
 
-### 3.4. `Content-Disposition`: field name và filename
+### 3.4. `Content-Disposition`: Field Name and Filename
 
-Trong `multipart/form-data`, từng part phải có `Content-Disposition: form-data` với parameter `name`. Part chứa file thường có `filename`, ví dụ:
+In `multipart/form-data`, each part must have `Content-Disposition: form-data` with a `name` parameter. A part containing a file usually has `filename`, for example:
 
 ```text
 Content-Disposition: form-data; name="files"; filename="report.pdf"
 Content-Type: application/pdf
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `name="files"`: tên field trong **hợp đồng form/API**.
-- `filename="report.pdf"`: tên file do **client cung cấp**, thường chỉ để hiển thị hoặc lưu metadata.
-- `Content-Type: application/pdf`: kiểu media type **được khai cho part**.
+- `name="files"`: field name in the **form/API contract**.
+- `filename="report.pdf"`: filename **supplied by the client**, usually only for display or metadata storage.
+- `Content-Type: application/pdf`: media type **declared for the part**.
 
-Không được tin `filename` để tạo đường dẫn trực tiếp trên server. Một client độc hại có thể khai `filename="../../config.yml"` hoặc dùng ký tự Unicode, dấu phân cách đường dẫn, tên đặc biệt hay chuỗi rất dài. Server nên tạo **storage key riêng**, chuẩn hóa tên hiển thị, giới hạn độ dài và loại bỏ thành phần đường dẫn.
+Never trust `filename` to construct paths directly on the server. A malicious client could declare `filename="../../config.yml"` or use Unicode characters, path separators, reserved names, or excessively long strings. The server should generate its **own storage key**, sanitize/normalize the display name, cap its length, and strip path components.
 
-RFC 7578 lưu ý về mã hóa tên tệp, gồm khả năng percent-encoding và những thực tế không đồng nhất giữa các client. Riêng tham số `filename*` theo cách mở rộng của RFC 5987 **không được sử dụng trong `multipart/form-data` theo RFC 7578**; đừng xây một parser mới dựa vào giả định mọi browser sẽ gửi nó.
+RFC 7578 notes filename encoding considerations, including possible percent-encoding and inconsistent behavior across clients. In particular, the RFC 5987 `filename*` extension parameter **is not used in `multipart/form-data` per RFC 7578**; do not build a new parser assuming all browsers will send it.
 
-### 3.5. Part text, part JSON và nhiều tệp
+### 3.5. Text Parts, JSON Parts, and Multiple Files
 
-Body multipart có thể mang dữ liệu text thông thường hoặc các part khác như JSON:
+A multipart body can carry plain text data or other parts such as JSON:
 
 ```text
 --DemoBoundary42
 Content-Disposition: form-data; name="metadata"
 Content-Type: application/json
 
-{"title":"Báo cáo","category":"quarterly"}
+{"title":"Report","category":"quarterly"}
 --DemoBoundary42
 Content-Disposition: form-data; name="file"; filename="report.pdf"
 Content-Type: application/pdf
 
-[byte PDF thực tế]
+[actual PDF bytes]
 --DemoBoundary42--
 ```
 
-Đây tiếp tục là **minh họa body**, không phải luồng byte đầy đủ. Khi một part JSON có `Content-Type: application/json`, ứng dụng cần có parser và hợp đồng cho part đó; không phải framework nào cũng tự bind text part hoặc file part như nhau.
+This remains a **body illustration**, not a complete byte stream. When a JSON part has `Content-Type: application/json`, the application needs a parser and contract for that part; not every framework binds text parts and file parts the same way.
 
-**Nhiều file trong một field** thường được biểu diễn bằng **nhiều part cùng `name`**, ví dụ hai part đều có `name="files"` nhưng `filename` khác. RFC 7578 cho phép các part trùng tên; thứ tự part có thể có ý nghĩa với ứng dụng, và không nên tự động gộp làm mất phần tử. Cách đặt `files[]` là **quy ước của một số framework/client**, không phải yêu cầu bắt buộc của MIME hay HTTP.
+**Multiple files in one field** are typically represented by **multiple parts with the same `name`**, such as two parts both having `name="files"` with different `filename` values. RFC 7578 allows duplicate part names; part order may be meaningful to the application and should not be automatically collapsed in a way that drops elements. Naming a field `files[]` is a **convention of certain frameworks/clients**, not a requirement of MIME or HTTP.
 
-### 3.6. Text charset và một vài giới hạn của chuẩn
+### 3.6. Text Charsets and Some Specification Limits
 
-Với text part, `Content-Type: text/plain; charset=UTF-8` có thể giúp server diễn giải byte. RFC 7578 còn mô tả cơ chế `_charset_` cho một số tình huống đặt charset mặc định của các text parts.
+For a text part, `Content-Type: text/plain; charset=UTF-8` can help the server interpret the bytes. RFC 7578 also describes the `_charset_` mechanism for certain scenarios setting the default charset of text parts.
 
-Không nên suy ra “mọi part text đều chắc chắn UTF-8” nếu client và server chưa có contract, cũng không dùng `Content-Transfer-Encoding: base64` như một yêu cầu mặc định cho upload qua HTTP. Theo RFC 7578, `Content-Transfer-Encoding` được xem là **không còn phù hợp/deprecated** trong bối cảnh HTTP hỗ trợ truyền byte 8-bit/binary.
+Do not assume "every text part is definitely UTF-8" unless the client and server have an explicit contract, and do not use `Content-Transfer-Encoding: base64` as a default requirement for uploads over HTTP. Under RFC 7578, `Content-Transfer-Encoding` is considered **deprecated** in the context of HTTP supporting 8-bit/binary byte transmission.
 
-## 4. So sánh byte thực tế và kích thước request
+## 4. Comparing Actual Bytes and Request Size
 
-Với raw upload 3 byte:
+For a 3-byte raw upload:
 
 ```text
 Content-Type: application/octet-stream
 Body = ABC
-=> request content = 3 byte
+=> request content = 3 bytes
 ```
 
-Với multipart chứa một part file `ABC`, **request content không còn chỉ 3 byte**. Nó bao gồm:
+For multipart containing one `ABC` file part, **request content is no longer just 3 bytes**. It includes:
 
 ```text
 --DemoBoundary42
@@ -270,22 +270,22 @@ ABC
 --DemoBoundary42--
 ```
 
-Các delimiter, `Content-Disposition`, part `Content-Type`, CRLF và byte tệp đều tính vào **kích thước toàn body**. Vì vậy:
+The delimiters, `Content-Disposition`, part `Content-Type`, CRLFs, and file bytes all count toward the **total body size**. Therefore:
 
-- Giới hạn **mỗi file tối đa 5 MiB** khác giới hạn **toàn request tối đa 6 MiB**.
-- Hai file 4 MiB vượt tổng 6 MiB dù từng file đều dưới 5 MiB.
-- Nếu một tệp 5 MiB chạm đúng ngưỡng per-file, multipart body thường **lớn hơn 5 MiB** vì overhead.
-- Nếu server kiểm tra `Content-Length`, phải tính **tổng content bytes theo framing**, không chỉ kích thước file mà Java `MultipartFile.getSize()` trả về.
+- A **5 MiB per-file** limit differs from a **6 MiB total-request** limit.
+- Two 4 MiB files exceed a 6 MiB total even though each file is under 5 MiB.
+- If a 5 MiB file hits the exact per-file threshold, the multipart body is usually **larger than 5 MiB** because of overhead.
+- If the server checks `Content-Length`, it must account for **total framed content bytes**, not just the file size returned by Java's `MultipartFile.getSize()`.
 
-`Content-Length` của HTTP, nếu có, là **độ dài request content theo byte** của phần body đã được mã hóa/truyền; không phải số ký tự và không phải số phần tử. Nếu client gửi HTTP/1.1 bằng `Transfer-Encoding: chunked`, tổng content có thể được biết dần khi đọc. Với HTTP/2/HTTP/3, content được chở bởi DATA frames thay vì dùng chunked transfer coding của HTTP/1.1.
+HTTP `Content-Length`, when present, is the **byte length of the request content** of the encoded/transmitted body—not character count and not item count. If a client sends HTTP/1.1 using `Transfer-Encoding: chunked`, total content may become known incrementally while reading. With HTTP/2 and HTTP/3, content is carried by DATA frames instead of HTTP/1.1 chunked transfer coding.
 
-**Server phải giới hạn byte thực nhận khi streaming**, không chỉ tin giá trị `Content-Length` do caller khai. Nội dung nén có thể mở rộng thành dữ liệu rất lớn sau giải nén, nên cần giới hạn cả dữ liệu **trước/sau giải mã**, độ sâu, số part và số phần tử nội bộ.
+**The server must enforce limits on bytes actually received while streaming**, rather than trusting only the caller-declared `Content-Length`. Compressed content can expand into very large data upon decompression, so limits are needed for both **pre- and post-decoding** data, nesting depth, part count, and internal item count.
 
-## 5. `curl`: gửi đúng raw binary và multipart
+## 5. `curl`: Sending Raw Binary and Multipart Correctly
 
-Các lệnh bên dưới minh họa với file `./report.pdf` hoặc `./avatar.png` đã có sẵn tại máy thực hành và server thử nghiệm `http://localhost:8080`. Nếu chưa có tệp/endpoint thì lệnh có thể lỗi; mục tiêu là hiểu **request tạo ra**, không khẳng định API giả định đã được triển khai. Chỉ sử dụng token thử nghiệm và che credentials nếu chia sẻ trace.
+The commands below illustrate with `./report.pdf` or `./avatar.png` present on the local practice machine and a test server at `http://localhost:8080`. If the file or endpoint does not exist yet, the command may fail; the goal is to understand the **generated request**, not to claim a hypothetical API is already deployed. Use only test tokens and redact credentials if sharing traces.
 
-### 5.1. Raw binary bằng `--data-binary`
+### 5.1. Raw Binary with `--data-binary`
 
 ```bash
 curl --http1.1 -i -v \
@@ -295,13 +295,13 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/files/f-42'
 ```
 
-`--data-binary @./report.pdf` yêu cầu curl đọc **byte gốc của tệp** và gửi trực tiếp làm content. `-X PUT` đặt method PUT; nếu chỉ dùng `--data-binary` mà không chỉ định method, curl thường chọn POST.
+`--data-binary @./report.pdf` tells curl to read the **raw bytes of the file** and send them directly as content. `-X PUT` sets the method to PUT; if you only use `--data-binary` without specifying a method, curl typically chooses POST.
 
-Request body là byte PDF, **không có** boundary hoặc `Content-Disposition`. Phía server phải thiết kế endpoint nhận `application/pdf` hoặc raw bytes tương ứng. Nếu endpoint chỉ nhận `multipart/form-data`, cùng body này có thể bị `415`.
+The request body is the PDF bytes, **with no** boundary or `Content-Disposition`. The server must expose an endpoint accepting `application/pdf` or corresponding raw bytes. If the endpoint only accepts `multipart/form-data`, the same body may be rejected with `415`.
 
-**Đừng dùng `-d "$(cat file)"` hoặc phương thức chuyển byte qua chuỗi shell** để upload dữ liệu nhị phân. Các byte `NUL`, newline, encoding hoặc giới hạn shell có thể làm dữ liệu thay đổi.
+**Do not use `-d "$(cat file)"` or pass binary bytes via shell strings** to upload binary data. `NUL` bytes, newlines, encoding, or shell limits can alter the data.
 
-### 5.2. Raw binary bằng `--upload-file`
+### 5.2. Raw Binary with `--upload-file`
 
 ```bash
 curl --http1.1 -i -v \
@@ -310,11 +310,11 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/files/f-42'
 ```
 
-Với HTTP URL, `--upload-file` (hay `-T`) thường dùng **PUT** để gửi nội dung tệp. Khác biệt với `--data-binary` nằm ở cách curl cấu hình upload và streaming, không phải ở một media type “upload” mới trong HTTP.
+With HTTP URLs, `--upload-file` (or `-T`) typically uses **PUT** to send the file content. The difference from `--data-binary` lies in how curl configures the upload and streaming, not in any new "upload" media type in HTTP.
 
-Kiểm tra trace để xác định method, `Content-Type`, `Content-Length` hoặc framing, và final response. Không giả định mọi endpoint POST tạo file đều chấp nhận PUT.
+Inspect the trace to verify the method, `Content-Type`, `Content-Length` or framing, and final response. Do not assume every POST file-creation endpoint accepts PUT.
 
-### 5.3. Multipart bằng `-F`/`--form`
+### 5.3. Multipart with `-F`/`--form`
 
 ```bash
 curl --http1.1 -i -v \
@@ -323,17 +323,17 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/files'
 ```
 
-`-F` yêu cầu curl xây dựng một request **`multipart/form-data`**. Nó tự tạo boundary, từng part và `Content-Disposition`. `file=@./report.pdf` mang nghĩa **đọc file từ đĩa thành file part**; `type=application/pdf` gắn media type cho **part file**. `description=...` là part dạng form text.
+`-F` instructs curl to build a **`multipart/form-data`** request. It automatically generates the boundary, each part, and `Content-Disposition`. `file=@./report.pdf` means **read the file from disk as a file part**; `type=application/pdf` attaches the media type to the **file part**. `description=...` is a text form part.
 
-Không tự gắn:
+Do not manually add:
 
 ```text
 Content-Type: multipart/form-data
 ```
 
-mà bỏ mất `boundary`. Nếu tự đặt `Content-Type` tổng request không khớp boundary curl thực gửi, server có thể không parse được. Thường để `curl -F` tạo header phù hợp.
+while omitting `boundary`. Manually setting a request-level `Content-Type` that does not match the boundary curl actually sends will prevent the server from parsing it. Usually, let `curl -F` generate the appropriate header.
 
-### 5.4. Nhiều file trong cùng field
+### 5.4. Multiple Files in the Same Field
 
 ```bash
 curl --http1.1 -i \
@@ -343,9 +343,9 @@ curl --http1.1 -i \
   'http://localhost:8080/v1/files/batch'
 ```
 
-Hai `-F 'files=...'` tạo hai part có cùng `name="files"`. Nếu backend khai nhận một mảng/list `files` thì có thể xử lý cả hai, tùy framework. Nó không phải raw body gồm hai file nối liền nhau không có delimiter.
+Two `-F 'files=...'` options create two parts sharing `name="files"`. If the backend declares an array/list parameter `files`, it can process both depending on the framework. This is not a raw body consisting of two files concatenated without a delimiter.
 
-### 5.5. JSON metadata trong multipart
+### 5.5. JSON Metadata in Multipart
 
 ```bash
 curl --http1.1 -i \
@@ -354,7 +354,7 @@ curl --http1.1 -i \
   'http://localhost:8080/v1/files/with-metadata'
 ```
 
-`metadata` ở đây là một **part JSON** với `Content-Type: application/json`. Một controller có thể bind riêng part đó thành DTO. Điều này khác với:
+`metadata` here is a **JSON part** with `Content-Type: application/json`. A controller can bind that part separately to a DTO. This differs from:
 
 ```http
 POST /v1/files/with-metadata HTTP/1.1
@@ -364,28 +364,28 @@ Content-Type: application/json
 {"metadata":{},"file":"..."}
 ```
 
-Request JSON ở dưới là **một media type khác** và chỉ được hỗ trợ nếu API định nghĩa cách mã hóa file trong JSON (ví dụ base64 hoặc URI tham chiếu). Base64 làm tăng kích thước và chi phí parse; không tự xuất hiện chỉ vì có trường tên `file`.
+The JSON request below is **a different media type** and is only supported if the API defines how files are encoded inside JSON (e.g., base64 or a URI reference). Base64 increases size and parsing overhead; it does not appear automatically just because there is a field named `file`.
 
-### 5.6. Trường hợp thường gây hiểu nhầm: `--form` khác `--data-binary`
+### 5.6. A Common Source of Confusion: `--form` vs. `--data-binary`
 
-| Cách gọi | Body curl tạo ra | Endpoint cần hỗ trợ |
+| Invocation | Body curl generates | What the endpoint must support |
 |---|---|---|
-| `--data-binary @./report.pdf` | Raw byte PDF. | `application/pdf` hoặc raw byte contract. |
-| `-F 'file=@./report.pdf'` | Multipart body chứa file part `file`. | `multipart/form-data`. |
-| `-F 'file=<./report.pdf'` | File được đọc làm **giá trị field**, không phải file upload part với `filename` theo cùng cách `@`. | Form field semantics của API; không mặc định là file part. |
-| `-F 'description=Hello'` | Text form part. | Tên field `description`. |
+| `--data-binary @./report.pdf` | Raw PDF bytes. | `application/pdf` or raw byte contract. |
+| `-F 'file=@./report.pdf'` | Multipart body containing file part `file`. | `multipart/form-data`. |
+| `-F 'file=<./report.pdf'` | File is read as a **field value**, not a file upload part with `filename` in the same way `@` does. | Form field semantics of the API; not a file part by default. |
+| `-F 'description=Hello'` | Text form part. | Field name `description`. |
 
-Muốn biết server thật sự nhận gì, hãy đối chiếu `Content-Type` **toàn request**, part headers (nếu có) và cấu hình handler ở endpoint. Không chỉ nhìn tên file trên máy client.
+To know what the server actually receives, inspect the **request-level `Content-Type`**, part headers (if any), and the endpoint's handler configuration. Do not just look at the filename on the client machine.
 
-## 6. Trình duyệt: `FormData` và `fetch`
+## 6. Browsers: `FormData` and `fetch`
 
-Trên web, trình duyệt cung cấp `FormData` để tạo multipart body. Ví dụ JavaScript:
+On the web, browsers provide `FormData` to construct multipart bodies. JavaScript example:
 
 ```javascript
 const fileInput = document.querySelector("#avatar");
 const file = fileInput.files?.[0];
 if (!file) {
-  throw new Error("Chưa chọn tệp");
+  throw new Error("No file selected");
 }
 
 const form = new FormData();
@@ -398,18 +398,18 @@ const response = await fetch("/v1/profiles", {
 });
 
 if (!response.ok) {
-  throw new Error("Upload thất bại: " + response.status);
+  throw new Error("Upload failed: " + response.status);
 }
 ```
 
-**Không tự đặt `Content-Type: multipart/form-data` khi gửi `FormData` bằng `fetch`.** Browser cần tạo boundary và gắn nó vào header tương ứng; tự ghi header tổng quát mà thiếu boundary sẽ làm request và body không khớp.
+**Do not manually set `Content-Type: multipart/form-data` when sending `FormData` with `fetch`.** The browser needs to generate the boundary and append it to the header; writing a generic header without a boundary causes the request header and body to mismatch.
 
-Muốn gửi raw bytes từ browser khi API hỗ trợ:
+To send raw bytes from the browser when the API supports it:
 
 ```javascript
 const fileInput = document.querySelector("#avatar");
 const file = fileInput.files?.[0];
-if (!file) throw new Error("Chưa chọn tệp");
+if (!file) throw new Error("No file selected");
 
 const response = await fetch("/v1/users/u-42/avatar", {
   method: "PUT",
@@ -417,24 +417,24 @@ const response = await fetch("/v1/users/u-42/avatar", {
   body: file
 });
 
-if (!response.ok) throw new Error("Upload thất bại: " + response.status);
+if (!response.ok) throw new Error("Upload failed: " + response.status);
 ```
 
-Ở đây body là đối tượng `File`, được browser chuyển thành byte content; không có part `name="avatar"`. `file.type` là thuộc tính từ môi trường client, **không phải bằng chứng an toàn cho loại tệp**.
+Here the body is the `File` object, which the browser transmits as byte content; there is no `name="avatar"` part. `file.type` is a client-side property, **not reliable proof of the file's actual type**.
 
-### 6.1. CORS và credentials
+### 6.1. CORS and Credentials
 
-Khi website ở `https://app.example.test` gửi upload tới `https://api.example.test`, đây là một request **cross-origin**. Trình duyệt có thể thực hiện CORS preflight tùy method và các headers thực tế, ví dụ `PUT`, `Authorization` hoặc media type không thuộc nhóm CORS-safelisted.
+When a website at `https://app.example.test` uploads to `https://api.example.test`, this is a **cross-origin** request. The browser may perform a CORS preflight depending on the method and actual headers, such as `PUT`, `Authorization`, or media types not in the CORS-safelisted group.
 
-`multipart/form-data` không tự chứng minh request được phép đọc response cross-origin hoặc được miễn CSRF. Với cookie phiên, backend cần kiểm tra quyền và áp dụng cơ chế phòng vệ CSRF phù hợp, không dựa riêng vào CORS. `curl` có thể gửi cùng request nhưng **không thực thi CORS policy của browser**.
+`multipart/form-data` does not automatically prove that the request is allowed to read a cross-origin response or is exempt from CSRF. With session cookies, the backend must check permissions and apply appropriate CSRF protection rather than relying solely on CORS. `curl` can send the same request, yet **does not enforce browser CORS policy**.
 
-Nếu ứng dụng dùng bearer token trong `Authorization`, hãy truyền qua HTTPS và cấu hình CORS/preflight đúng; không đưa token vào tên file, URL query hoặc metadata công khai.
+If the application uses a bearer token in `Authorization`, transmit it over HTTPS and configure CORS/preflight properly; do not place tokens into filenames, URL queries, or public metadata.
 
-## 7. Java/Spring Boot: nhận raw body
+## 7. Java/Spring Boot: Receiving a Raw Body
 
-Với raw upload, một endpoint Spring MVC có thể nhận request content dưới dạng luồng thay vì bắt buộc đưa cả file vào `byte[]`. Đối với tệp lớn, **streaming** thường giúp tránh giữ trọn content trong heap.
+For raw uploads, a Spring MVC endpoint can receive request content as a stream instead of forcing the entire file into a `byte[]`. For large files, **streaming** generally avoids holding the whole content on the heap.
 
-Ví dụ minh họa việc đọc tối đa **10 MiB** theo số byte nhận thực tế:
+Example illustrating reading up to **10 MiB** based on actual received bytes:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -464,7 +464,7 @@ class RawFileController {
             @PathVariable String fileId,
             HttpServletRequest request) throws IOException {
 
-        // Giả định đã xác thực/phân quyền trước khi gọi storage.
+        // Assumes authentication/authorization already checked before calling storage.
         try (InputStream in = request.getInputStream()) {
             storage.replaceFromStream(fileId, in, MAX_BYTES);
         } catch (FileLimitExceededException ex) {
@@ -477,9 +477,9 @@ class RawFileController {
 }
 ```
 
-`FileStorage` và `FileLimitExceededException` là **thành phần ứng dụng cần tự triển khai**, không phải class của Spring. `replaceFromStream` phải **đếm byte khi đọc**, kiểm tra loại tệp và ghi vào vùng tạm an toàn, sau đó chỉ thay thế tài nguyên đích khi upload đầy đủ và hợp lệ. Nếu vượt ngưỡng hoặc bị ngắt giữa chừng, cần hủy phiên và dọn dữ liệu tạm; không để tệp nửa chừng thành tài nguyên hoàn chỉnh.
+`FileStorage` and `FileLimitExceededException` are **application-defined components**, not built-in Spring classes. `replaceFromStream` must **count bytes while reading**, verify the file type, and write to a safe staging area, replacing the target resource only once the upload is complete and valid. If the limit is exceeded or the transfer is interrupted mid-way, abort the session and clean up temporary data; never let a partial file become a completed resource.
 
-Logic đọc có giới hạn ở storage layer có thể dùng mẫu:
+Bounded reading logic in the storage layer can follow this pattern:
 
 ```java
 long total = 0;
@@ -490,22 +490,22 @@ while ((n = input.read(buffer)) != -1) {
         throw new FileLimitExceededException();
     }
     total += n;
-    // Ghi đúng n byte vào đối tượng/tệp tạm, không gom hết vào RAM.
+    // Write exactly n bytes to a staging object/temp file; do not buffer everything in RAM.
 }
-// Chỉ publish đối tượng sau khi đã kiểm tra xong.
+// Publish the object only after all checks pass.
 ```
 
-Đây là **pseudocode Java của phần xử lý luồng**, trong đó `input`, `maxBytes`, đầu ra và exception do storage layer cung cấp. Khi triển khai thật phải kết hợp transaction/atomic move, checksum, quyền truy cập, cleanup và chống race condition.
+This is **Java pseudocode for the stream-processing portion**, where `input`, `maxBytes`, the output destination, and the exception are provided by the storage layer. A real implementation must combine transactional/atomic moves, checksums, access control, cleanup, and race-condition protection.
 
-### 7.1. `@RequestBody byte[]` có dùng được không?
+### 7.1. Can `@RequestBody byte[]` Be Used?
 
-Có. Spring có thể bind một raw body thành `byte[]` khi endpoint và converter hỗ trợ. Nhưng nếu body có thể lên tới hàng chục hoặc hàng trăm MiB, cách đó dễ cấp phát lượng RAM lớn; streaming hoặc direct-to-storage có giới hạn là thiết kế phù hợp hơn.
+Yes. Spring can bind a raw body to `byte[]` when the endpoint and converter support it. However, if bodies can reach tens or hundreds of MiB, that approach easily allocates large amounts of RAM; bounded streaming or direct-to-storage is a more suitable design.
 
-**Không phải mọi request qua `HttpServletRequest.getInputStream()` đều bypass buffering ở proxy/container.** Một CDN hoặc ingress có thể đã nhận/ghi tạm toàn body; bộ đếm ở service vẫn cần thiết nhưng không thay thế hạn mức ở chặng trước.
+**Not every request going through `HttpServletRequest.getInputStream()` bypasses buffering in proxies or containers.** A CDN or ingress may already receive/spool the entire body; a byte counter in the service is still necessary, though it does not replace limits at earlier hops.
 
-## 8. Java/Spring Boot: nhận multipart với `MultipartFile`
+## 8. Java/Spring Boot: Receiving Multipart with `MultipartFile`
 
-Spring MVC hỗ trợ binding multipart khi multipart resolver/container được cấu hình thích hợp. Ví dụ:
+Spring MVC supports multipart binding when the multipart resolver/container is properly configured. Example:
 
 ```java
 import java.io.IOException;
@@ -536,8 +536,8 @@ class MultipartFileController {
             @RequestParam("description") String description)
             throws IOException {
 
-        // Tên gốc là dữ liệu không đáng tin, chỉ nên lưu metadata
-        // sau khi đã chuẩn hóa cho hiển thị.
+        // Original filename is untrusted data; only store metadata
+        // after normalizing it for display.
         String clientFilename = file.getOriginalFilename();
         UploadResult saved = storage.saveMultipart(
                 file.getInputStream(),
@@ -552,13 +552,13 @@ class MultipartFileController {
 }
 ```
 
-`FileStorage` và `UploadResult` trong ví dụ là phần hợp đồng ứng dụng. `getOriginalFilename()` có thể trả `null` hoặc giá trị chứa path/ký tự bất thường; response `originalName` chỉ nên phản ánh tên đã được chuẩn hóa an toàn. `getContentType()` phản ánh **media type do request khai**, không phải kết quả xác minh byte file.
+`FileStorage` and `UploadResult` in the example represent the application contract. `getOriginalFilename()` may return `null` or values containing paths/unusual characters; the response `originalName` should reflect only a safely sanitized name. `getContentType()` reflects the **media type declared by the request**, not the result of verifying the file bytes.
 
-**Cần bổ sung trong ứng dụng thật:** authentication/authorization, kiểm tra quota, loại file thực, malware scan, chính sách extension, metadata, lưu trữ tạm và xử lý lỗi. Đừng ghi `file.getOriginalFilename()` trực tiếp thành đường dẫn trong thư mục upload.
+**Must be added in a real application:** authentication/authorization, quota checks, real file-type verification, malware scanning, extension policy, metadata handling, temporary storage, and error handling. Never pass `file.getOriginalFilename()` directly as a path inside an upload directory.
 
-### 8.1. Phần JSON riêng với `@RequestPart`
+### 8.1. Separate JSON Part with `@RequestPart`
 
-Nếu client gửi một part `metadata` kiểu JSON cùng part file, controller có thể có dạng:
+If the client sends a JSON `metadata` part alongside a file part, the controller might look like:
 
 ```java
 record FileMetadata(String title, String category) {}
@@ -571,17 +571,17 @@ ResponseEntity<UploadResult> uploadWithMetadata(
         @RequestPart("metadata") FileMetadata metadata,
         @RequestPart("file") MultipartFile file)
         throws IOException {
-    // Sử dụng validation phù hợp cho metadata và file.
-    // Trả response sau khi lưu tệp theo quy tắc ứng dụng.
+    // Apply appropriate validation to metadata and file.
+    // Return response after saving the file per application rules.
     return storage.saveWithMetadata(metadata, file);
 }
 ```
 
-Đoạn trên là **minh họa method trong controller có `storage`**, không phải class biên dịch độc lập. Client phải gửi part `metadata` đúng `Content-Type` (thường `application/json`) để converter có thể deserialize; một text field thông thường không tự động tương đương JSON part có media type chính xác.
+The snippet above illustrates a **method inside a controller that has `storage`**, not a standalone compilable class. The client must send the `metadata` part with the proper `Content-Type` (typically `application/json`) so the converter can deserialize it; a plain text field is not automatically equivalent to a JSON part with the right media type.
 
-### 8.2. Cấu hình giới hạn multipart
+### 8.2. Configuring Multipart Limits
 
-Ví dụ Spring Boot 3:
+Spring Boot 3 example:
 
 ```yaml
 spring:
@@ -591,44 +591,44 @@ spring:
       max-request-size: 12MB
 ```
 
-Hai giới hạn này **khác nhau**: tệp có thể dưới 10 MB nhưng tổng các parts cộng overhead vượt 12 MB. Chúng **không tự đặt giới hạn tổng quát cho raw `application/octet-stream` hoặc JSON body**. Các giá trị `MB` do cấu hình DataSize diễn giải theo quy tắc của Spring; khi công bố API cần ghi rõ đơn vị và đo bằng byte ở test.
+These two limits **are different**: a file may be under 10 MB while the sum of all parts plus overhead exceeds 12 MB. They **do not automatically impose a general limit on raw `application/octet-stream` or JSON bodies**. Values like `MB` are interpreted by `DataSize` configuration according to Spring's rules; when publishing an API, state units explicitly and test using byte counts.
 
-`MaxUploadSizeExceededException` có thể xuất hiện khi xử lý multipart quá giới hạn; một handler có thể ánh xạ thành **`413 Content Too Large`**. Tuy nhiên, proxy, gateway hoặc servlet container có thể từ chối body trước khi Spring controller/advice xử lý, nên không bảo đảm mọi trường hợp đều đi qua một exception handler.
+`MaxUploadSizeExceededException` may be thrown when multipart processing exceeds limits; a handler can map it to **`413 Content Too Large`**. However, a proxy, gateway, or servlet container may reject the body before the Spring controller or advice runs, so not every case is guaranteed to pass through an exception handler.
 
-### 8.3. Bộ nhớ và lưu trữ tạm
+### 8.3. Memory and Temporary Storage
 
-`MultipartFile` không bảo đảm toàn bộ file luôn nằm trong RAM hay luôn trên đĩa; hành vi phụ thuộc multipart resolver, container và cấu hình ngưỡng/tệp tạm. Dù framework đã tách part:
+`MultipartFile` does not guarantee that the entire file always resides in RAM or always on disk; behavior depends on the multipart resolver, container, and threshold/temp-file configuration. Even after the framework splits the parts:
 
-- Tránh gọi `file.getBytes()` cho mọi file lớn nếu không cần giữ trọn byte.
-- Dùng `getInputStream()` hoặc cơ chế `transferTo` phù hợp, kết hợp kiểm soát giới hạn và quyền.
-- File có thể chỉ tồn tại trong vòng đời request; cần lưu sang kho đích trước khi request kết thúc.
-- Tệp tạm bị lỗi cần được dọn đúng cách; không được publish tệp chưa kiểm tra.
+- Avoid calling `file.getBytes()` for large files unless you truly need all bytes in memory.
+- Use `getInputStream()` or `transferTo` appropriately, combined with limit and permission controls.
+- The file may exist only for the duration of the request; persist it to the target store before the request finishes.
+- Failed temporary files must be cleaned up properly; never publish unvalidated files.
 
-## 9. Status code: upload lỗi vì điều gì?
+## 9. Status Codes: Why Did an Upload Fail?
 
-| Status | Trường hợp phù hợp | Client nên làm |
+| Status | Appropriate scenario | What the client should do |
 |---|---|---|
-| **`201 Created`** | Server tạo tài nguyên file mới thành công. | Đọc `Location`/ID, tiếp tục sử dụng URI mới. |
-| **`200 OK`** | Upload thành công và trả representation/metadata. | Đọc response theo contract. |
-| **`204 No Content`** | Thay thế/cập nhật thành công không trả content. | Không cố parse JSON body của `204`. |
-| **`202 Accepted`** | Server đã chấp nhận request để xử lý bất đồng bộ. | Theo dõi trạng thái, **chưa coi tệp đã xử lý xong**. |
-| **`400 Bad Request`** | Multipart boundary sai, body không parse được, request malformed. | Kiểm tra framing, boundary, name và cú pháp part. |
-| **`401 Unauthorized`** | Thiếu credentials hợp lệ. | Xử lý challenge/đăng nhập; không tiếp tục gửi token sai vô hạn. |
-| **`403 Forbidden`** | Không có quyền upload vào tài nguyên/thư mục. | Kiểm tra quyền; không thay header giả để vượt quyền. |
-| **`404 Not Found`** | Đường dẫn/tài nguyên đích không tồn tại hoặc bị ẩn. | Xác nhận URI. |
-| **`409 Conflict`** | Xung đột trạng thái hoặc tài nguyên đã tồn tại theo contract. | Lấy lại trạng thái, đổi tên/ID hoặc giải quyết xung đột. |
-| **`412 Precondition Failed`** | `If-Match`/điều kiện HTTP không khớp. | Đọc lại ETag và cập nhật có điều kiện. |
-| **`413 Content Too Large`** | Content vượt hạn mức của một chặng hoặc ứng dụng. | Giảm kích thước, chia upload theo contract. |
-| **`415 Unsupported Media Type`** | Request `Content-Type` không được hỗ trợ. | Đổi sang raw/multipart đúng contract, không chỉ sửa filename. |
-| **`422 Unprocessable Content`** | Content hiểu được nhưng không xử lý được chỉ dẫn, ví dụ file không đáp ứng quy tắc nghiệp vụ. | Sửa dữ liệu và đọc mã lỗi cụ thể. |
-| **`429 Too Many Requests`** | Vượt rate limit/quota tần suất. | Tôn trọng `Retry-After` khi có. |
-| **`503 Service Unavailable`** | Dịch vụ tạm thời không phục vụ được. | Retry có backoff, xét idempotency và kết quả đã thực hiện. |
+| **`201 Created`** | Server successfully created a new file resource. | Read `Location`/ID and continue using the new URI. |
+| **`200 OK`** | Upload succeeded and returns a representation/metadata. | Read the response per contract. |
+| **`204 No Content`** | Replacement/update succeeded without returning content. | Do not attempt to parse a JSON body from `204`. |
+| **`202 Accepted`** | Server accepted the request for asynchronous processing. | Poll/track status; **do not treat the file as finished yet**. |
+| **`400 Bad Request`** | Invalid multipart boundary, unparseable body, malformed request. | Check framing, boundary, part names, and part syntax. |
+| **`401 Unauthorized`** | Missing or invalid credentials. | Handle challenge/login; do not retry a bad token indefinitely. |
+| **`403 Forbidden`** | Not authorized to upload to the resource/folder. | Verify permissions; do not forge headers to bypass access control. |
+| **`404 Not Found`** | Target path/resource does not exist or is hidden. | Verify the URI. |
+| **`409 Conflict`** | State conflict or resource already exists per contract. | Fetch current state, rename/change ID, or resolve conflict. |
+| **`412 Precondition Failed`** | `If-Match`/HTTP precondition mismatch. | Re-read ETag and perform conditional update. |
+| **`413 Content Too Large`** | Content exceeds a hop or application limit. | Reduce size or split upload per contract. |
+| **`415 Unsupported Media Type`** | Request `Content-Type` is not supported. | Switch to raw/multipart per contract; do not merely rename the file. |
+| **`422 Unprocessable Content`** | Content is understood, yet instructions cannot be processed (e.g., file violates business rules). | Fix data and inspect specific error code. |
+| **`429 Too Many Requests`** | Rate limit/frequency quota exceeded. | Respect `Retry-After` when present. |
+| **`503 Service Unavailable`** | Service temporarily unable to handle requests. | Retry with backoff, considering idempotency and prior side effects. |
 
-Không nên đánh đồng `413` với `415`. Một request 100 MiB đúng media type có thể là **413**, trong khi file 1 KiB gửi raw PDF đến endpoint chỉ nhận multipart có thể là **415**. Tương tự, `202 Accepted` **không khẳng định virus scan hoặc xử lý hậu kỳ đã hoàn tất**.
+Do not conflate `413` with `415`. A 100 MiB request with the right media type may return **413**, whereas a 1 KiB raw PDF sent to a multipart-only endpoint may return **415**. Similarly, `202 Accepted` **does not confirm that virus scanning or post-processing has finished**.
 
-### 9.1. `Expect: 100-continue` cho upload lớn
+### 9.1. `Expect: 100-continue` for Large Uploads
 
-Với HTTP/1.1, client có thể gửi headers với `Expect: 100-continue`, chờ một phản hồi tạm `100 Continue` trước khi gửi body. Server/gateway có thể trả final `413` hoặc `401` sớm nếu đã biết request không thể được chấp nhận:
+With HTTP/1.1, a client can send headers with `Expect: 100-continue` and wait for an interim `100 Continue` response before sending the body. A server or gateway can return a final `413` or `401` early if it already knows the request cannot be accepted:
 
 ```http
 POST /v1/files HTTP/1.1
@@ -639,11 +639,11 @@ Expect: 100-continue
 
 ```
 
-Đoạn trên chỉ là **request headers trước body**. `100 Continue` **không phải final success**; server vẫn có thể từ chối sau khi parse multipart hoặc kiểm tra tệp. Client không được chờ `100` mãi mãi, còn server vẫn phải đếm byte thực nhận ngay cả khi `Content-Length` đã được khai.
+The block above shows only **request headers before the body**. `100 Continue` **is not final success**; the server can still reject the request after parsing multipart or inspecting the file. The client must not wait forever for `100`, and the server must still count actual received bytes even when `Content-Length` is declared.
 
-### 9.2. Problem Details để client hiểu lỗi
+### 9.2. Problem Details to Help Clients Understand Errors
 
-API có thể trả `application/problem+json` theo RFC 9457:
+An API can return `application/problem+json` per RFC 9457:
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -658,146 +658,146 @@ Content-Type: application/problem+json
 }
 ```
 
-Đây là **response logic** lược thông tin framing. `code` là **extension do API tự định nghĩa**, không phải field bắt buộc của RFC 9457. Không phản chiếu tên đường dẫn nội bộ, token, cookie hay toàn bộ dữ liệu tệp vào lỗi trả cho client.
+This is a **logical response** omitting framing details. `code` is an **API-defined extension**, not a mandatory RFC 9457 field. Do not reflect internal paths, tokens, cookies, or raw file data in errors returned to clients.
 
-## 10. An toàn khi nhận file: không chỉ là parse multipart
+## 10. Security When Receiving Files: More Than Parsing Multipart
 
-Tệp được upload là **dữ liệu không đáng tin**, ngay cả khi người dùng đã đăng nhập và request đúng `Content-Type`.
+Uploaded files are **untrusted data**, even when the user is authenticated and the request has a valid `Content-Type`.
 
-### 10.1. Tên file và đường dẫn
+### 10.1. Filenames and Paths
 
-Không viết:
+Do not write:
 
 ```java
-// KHÔNG an toàn: originalFilename do client kiểm soát.
+// UNSAFE: originalFilename is client-controlled.
 Path target = uploadDirectory.resolve(file.getOriginalFilename());
 Files.copy(file.getInputStream(), target);
 ```
 
-Thay vào đó, cần:
+Instead, you must:
 
-1. Tạo **ID/storage key** phía server, không dựa trực tiếp vào `filename`.
-2. Lưu `originalFilename` như metadata **sau khi chuẩn hóa cho hiển thị**, không dùng để điều khiển path.
-3. Áp dụng quota và quyền truy cập theo tài khoản/tenant.
-4. Lưu trong vùng không thực thi, không tự phục vụ nội dung upload dưới hostname có đặc quyền của ứng dụng.
-5. Nếu phải xử lý archive, chống **path traversal/Zip Slip**, file giải nén khổng lồ và số phần tử quá nhiều.
+1. Generate a server-side **ID/storage key** rather than relying directly on `filename`.
+2. Store `originalFilename` as metadata **after normalizing it for display**, never using it to control paths.
+3. Enforce quotas and access permissions per account/tenant.
+4. Store in a non-executable location and avoid serving uploaded content under a privileged application hostname.
+5. If processing archives, defend against **path traversal/Zip Slip**, huge decompressed files, and excessive entry counts.
 
-Không cần giữ tên gốc trong `Location` public nếu API đã có ID ổn định.
+There is no need to preserve the original filename in a public `Location` if the API already assigns a stable ID.
 
-### 10.2. Kiểm tra loại nội dung thật và giới hạn xử lý
+### 10.2. Verifying Actual Content Type and Processing Limits
 
-`Content-Type: image/png` hoặc part `Content-Type: application/pdf` chỉ là lời khai. Kiểm tra thực tế có thể bao gồm:
+`Content-Type: image/png` or a part's `Content-Type: application/pdf` is only a declaration. Actual verification can include:
 
-- Danh sách media type và extension cho phép **phù hợp nhu cầu**.
-- Chữ ký file/magic bytes, cấu trúc định dạng và khả năng parser đọc tệp.
-- Malware scan/quarantine khi loại dữ liệu và mức rủi ro yêu cầu.
-- Giới hạn **raw bytes**, **decoded bytes**, độ sâu tệp nén, số file/part, kích thước tên/metadata.
-- Quota lưu trữ theo user/tenant và tránh làm nghẽn đĩa tạm.
-- Tự động xóa các upload tạm, lỗi hoặc quá hạn.
+- An allowlist of media types and extensions **appropriate for the use case**.
+- File signatures/magic bytes, format structure, and parser readability checks.
+- Malware scanning/quarantine when required by data type and risk level.
+- Limits on **raw bytes**, **decoded bytes**, archive nesting depth, file/part count, and name/metadata sizes.
+- Per-user/per-tenant storage quotas and protection against filling temp disks.
+- Automatic cleanup of temporary, failed, or expired uploads.
 
-**Không chỉ dựa vào magic bytes**: file đa định dạng, metadata độc hại hoặc nội dung hợp lệ nhưng nguy hiểm vẫn có thể tồn tại. Nếu phục vụ lại file cho người dùng, đặt `Content-Type` phù hợp, `Content-Disposition` an toàn và chính sách `X-Content-Type-Options: nosniff` khi áp dụng để hạn chế diễn giải sai loại content.
+**Do not rely solely on magic bytes:** polyglot files, malicious metadata, or valid-yet-dangerous content can still exist. When serving files back to users, set an appropriate `Content-Type`, a safe `Content-Disposition`, and `X-Content-Type-Options: nosniff` where applicable to limit content-type misinterpretation.
 
-### 10.3. Xác thực, phân quyền, CSRF, CORS
+### 10.3. Authentication, Authorization, CSRF, and CORS
 
-Một API upload cần xác thực nếu tài nguyên không công khai và kiểm tra quyền **trên đích cụ thể**: user A không được thay avatar của user B chỉ vì biết URI. API cần kiểm tra tenant và quyền sau khi xác thực token/cookie; `X-User-Id` tự khai không đủ.
+An upload API requires authentication if the resource is not public, plus authorization checks **on the specific target**: user A must not be able to replace user B's avatar merely by knowing the URI. The API must verify the tenant and permissions after authenticating the token/cookie; a self-asserted `X-User-Id` is not sufficient.
 
-Với ứng dụng web dùng cookie phiên, upload có thể là thao tác **thay đổi trạng thái** và cần chống CSRF theo mô hình phù hợp. CORS là quy tắc để browser chia sẻ response cross-origin, **không phải cơ chế xác thực**. Cross-origin upload dùng Bearer token hoặc custom headers có thể cần preflight; server phải xử lý preflight và actual request nhất quán mà không bỏ qua phân quyền.
+For web apps using session cookies, uploads can be **state-changing** operations and need CSRF protection according to an appropriate model. CORS is a rule governing how browsers share cross-origin responses, **not an authentication mechanism**. Cross-origin uploads using Bearer tokens or custom headers may require preflight; the server must handle preflight and actual requests consistently without bypassing authorization.
 
-### 10.4. Ghi nội dung atomically và không tạo file dở
+### 10.4. Writing Content Atomically Without Creating Partial Files
 
-Một luồng xử lý bền vững:
+A resilient processing flow:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as API
-    participant T as Kho tạm / Quarantine
-    participant S as Kho chính thức
-    C->>A: Upload raw hoặc multipart
-    Note over A: Xác thực, kiểm tra quyền và quota
-    A->>T: Stream byte với giới hạn
-    Note over T: Kiểm tra hash/format/scan theo chính sách
-    alt Nội dung hợp lệ và đủ điều kiện
-        T->>S: Publish/commit đối tượng
-        A-->>C: 201 Created hoặc 200/204
-    else Nội dung không hợp lệ hoặc vượt limit
-        A->>T: Dọn tệp tạm
+    participant T as Staging / Quarantine
+    participant S as Permanent Storage
+    C->>A: Upload raw or multipart
+    Note over A: Authenticate, authorize, and check quota
+    A->>T: Stream bytes under limit
+    Note over T: Verify hash/format/scan per policy
+    alt Content is valid and eligible
+        T->>S: Publish/commit object
+        A-->>C: 201 Created or 200/204
+    else Content is invalid or exceeds limit
+        A->>T: Clean up temp file
         A-->>C: 400/413/415/422...
     end
 ```
 
-Sơ đồ thể hiện **một thiết kế tham khảo**, không bắt buộc mọi API phải dùng malware scanner hay cùng status. Nếu dùng `202 Accepted` để xử lý bất đồng bộ, client cần theo dõi **trạng thái xử lý** thay vì giả định đã publish ngay.
+The diagram illustrates a **reference design**; not every API requires a malware scanner or the exact same status codes. If `202 Accepted` is used for asynchronous processing, the client must track **processing status** rather than assuming immediate publication.
 
-### 10.5. Hash/checksum và chống sửa dữ liệu trên đường truyền
+### 10.5. Hashes/Checksums and Protecting Against In-Transit Corruption
 
-HTTPS bảo vệ dữ liệu **trên các chặng TLS** khỏi kẻ thứ ba không được phép, nhưng không thay thế việc xác nhận nội dung tệp là đúng byte mà ứng dụng cần lưu. Có thể tính SHA-256 ở client và server, hoặc sử dụng các HTTP integrity fields như **`Content-Digest`** theo RFC 9530 nếu các thành phần hỗ trợ và hợp đồng đã quy định.
+HTTPS protects data **on TLS hops** from unauthorized third parties, but it does not replace verifying that file content matches the exact bytes the application intends to store. SHA-256 can be computed on both client and server, or HTTP integrity fields such as **`Content-Digest`** per RFC 9530 can be used if supported by components and specified in the contract.
 
-Client **không được tự đặt một chuỗi hash rồi xem là đã xác minh**. Backend phải tính lại digest trên byte thực nhận/được định nghĩa rõ qua content coding, so sánh và chỉ hoàn tất tài nguyên sau khi kiểm tra. Digest giúp phát hiện byte sai khác, **không thay thế authentication hoặc digital signature** khi cần chứng thực nguồn gốc.
+The client **must not simply supply a hash string and have it treated as verified**. The backend must recompute the digest over the actually received bytes (or bytes clearly defined across content coding), compare them, and finalize the resource only after verification. Digests detect altered bytes; they **do not replace authentication or digital signatures** when origin authenticity is required.
 
-## 11. Upload file lớn: streaming, timeout và retry
+## 11. Large File Uploads: Streaming, Timeouts, and Retries
 
-### 11.1. Đừng nạp toàn bộ dữ liệu vào RAM
+### 11.1. Do Not Load All Data into RAM
 
-Khi file có thể lớn, `byte[]` hoặc đọc toàn bộ request vào chuỗi dễ gây áp lực heap và GC. Streaming giúp đọc từng chunk với bộ đệm hữu hạn, nhưng vẫn phải:
+When files can be large, `byte[]` or reading the entire request into a string creates heavy heap and GC pressure. Streaming reads chunk-by-chunk with a bounded buffer, yet you must still:
 
-- Đặt hạn mức **tổng byte nhận** ở proxy/connector và trong storage.
-- Giới hạn **byte sau giải nén** nếu có `Content-Encoding`.
-- Xử lý timeout, client ngắt mạng, disk full và cleanup.
-- Không publish đối tượng cho tới khi kiểm tra hoàn tất.
-- Kiểm soát số upload đồng thời, rate limit và quota.
+- Enforce **total received byte** limits at the proxy/connector and in storage.
+- Limit **post-decompression bytes** if `Content-Encoding` is present.
+- Handle timeouts, client disconnects, disk-full conditions, and cleanup.
+- Never publish an object until validation is complete.
+- Control concurrent uploads, rate limits, and quotas.
 
-Trong HTTP/1.1, `Transfer-Encoding: chunked` là cách **framing request content**, không phải giao thức upload có thể tiếp tục ở byte offset. HTTP/2 và HTTP/3 dùng DATA frames trên streams, cũng không tự có cơ chế **resumable upload**.
+In HTTP/1.1, `Transfer-Encoding: chunked` is a way of **framing request content**, not a protocol for resuming uploads at a byte offset. HTTP/2 and HTTP/3 use DATA frames on streams and also do not include built-in **resumable upload** semantics.
 
-### 11.2. Nếu mạng rớt giữa upload?
+### 11.2. What If the Network Drops Mid-Upload?
 
-Client gửi POST multipart, nhận lỗi kết nối trước final response. Server có thể:
+A client sends a multipart POST and gets a connection error before a final response. The server might have:
 
-- Chưa nhận đủ body và đã xóa dữ liệu tạm.
-- Đã lưu file xong nhưng final response chưa tới client.
-- Đã lưu byte vào kho tạm và đang xử lý bất đồng bộ.
+- Not received the full body and deleted the temporary data.
+- Finished saving the file while the final response failed to reach the client.
+- Saved bytes into staging and begun asynchronous processing.
 
-Vì thế **không tự retry vô hạn** một POST tạo file nếu chưa có cơ chế chống tạo trùng. Một thiết kế có thể sử dụng **idempotency key** do API định nghĩa, client-generated resource ID với PUT, endpoint truy vấn trạng thái upload, hoặc phiên upload có offset/part number và checksum.
+Therefore, **do not blindly retry indefinitely** on a file-creating POST without a deduplication mechanism. A design may use an API-defined **idempotency key**, a client-generated resource ID with PUT, an upload-status query endpoint, or an upload session with offsets/part numbers and checksums.
 
-`Range: bytes=...` chủ yếu dùng để yêu cầu **một phần biểu diễn khi tải xuống bằng GET**. Nó **không tự định nghĩa** giao thức gửi từng phần của một upload. Tương tự, việc tự gắn `Content-Range` vào PUT thường không tạo ra “partial PUT” tương thích chung; nếu cần upload từng đoạn phải dùng một giao thức/endpoint có hợp đồng riêng.
+`Range: bytes=...` is primarily for requesting **part of a representation when downloading with GET**. It **does not define** a protocol for sending parts of an upload. Similarly, attaching `Content-Range` to PUT does not create a universally interoperable "partial PUT"; chunked/resumable uploads require a dedicated protocol or endpoint contract.
 
-### 11.3. Redirect và content upload có thể phát lại
+### 11.3. Redirects and Replayable Upload Content
 
-Với `307 Temporary Redirect` hoặc `308 Permanent Redirect`, HTTP yêu cầu **giữ method** khi thực hiện redirect; việc gửi lại body lớn đòi hỏi client có nguồn dữ liệu có thể replay. Với `303 See Other` sau một POST tạo tài nguyên, client thường thực hiện GET tại URI mới để xem kết quả.
+With `307 Temporary Redirect` or `308 Permanent Redirect`, HTTP requires **preserving the method** when following the redirect; resending a large body requires the client to have a replayable data source. With `303 See Other` after a resource-creating POST, the client typically performs a GET on the new URI to view the result.
 
-Đừng tự động chuyển bearer token, cookie hoặc tệp riêng tư tới một **origin khác** khi redirect mà chưa kiểm tra destination và chính sách. Với stream chỉ đọc được một lần, client có thể không phát lại body được; cần thiết kế API và client xử lý redirect có chủ đích.
+Do not automatically forward bearer tokens, cookies, or private files to a **different origin** upon redirect without verifying the destination and policy. With a single-use stream, the client may be unable to replay the body; APIs and clients should handle redirects deliberately.
 
-## 12. Thực hành kiểm chứng ở client và server
+## 12. Verification Practices on Client and Server
 
-Một bài kiểm thử tốt phải chạy qua cả **đường đi thật** nếu có CDN/ingress, không chỉ gọi localhost. Những kịch bản nên kiểm tra:
+A good test suite should run through the **real path** if a CDN/ingress is present, not just localhost. Scenarios to test:
 
-| Test case | Raw binary | Multipart | Kết quả cần xác minh |
+| Test case | Raw binary | Multipart | What to verify |
 |---|---|---|---|
-| Tệp hợp lệ nhỏ | PUT/POST đúng endpoint | File part đúng tên | Final 200/201/204, byte lưu chính xác. |
-| Body rỗng | 0 byte | File part rỗng hoặc thiếu part | Hợp đồng xử lý rõ: cho phép hay từ chối. |
-| Sai `Content-Type` toàn request | Gửi JSON tới raw endpoint | Gửi raw tới multipart endpoint | Thường `415` nếu media type không hỗ trợ. |
-| Boundary sai hoặc thiếu | Không áp dụng | Gửi body multipart nhưng header không khớp | Thường `400`/lỗi parser; không tạo file dở. |
-| File lớn hơn quota | Byte stream vượt limit | File part hoặc tổng body vượt limit | Thường `413` và dọn dữ liệu tạm. |
-| Nhiều file cùng field | Cần contract riêng | Nhiều part `name="files"` | Số part, thứ tự và metadata được xử lý đúng. |
-| Filename độc hại | Metadata tùy API | `filename="../../x"` | Không thể ghi ngoài vùng upload. |
-| Media type giả | `Content-Type: image/png` nhưng byte khác | Part `Content-Type` không khớp byte | Validation độc lập với lời khai của client. |
-| Token không hợp lệ | Raw request | Multipart request | `401`/`403` theo lý do và không publish file. |
-| Ngắt kết nối giữa chừng | Stream dang dở | Multipart không kết thúc | Dữ liệu tạm được dọn; trạng thái rõ ràng. |
-| Cùng request lặp lại | PUT theo contract/idempotency | POST có nguy cơ tạo trùng | Retry không phá dữ liệu hoặc tạo nhiều bản ngoài ý muốn. |
+| Small valid file | PUT/POST to right endpoint | File part with right name | Final 200/201/204; bytes stored accurately. |
+| Empty body | 0 bytes | Empty file part or missing part | Clear contract handling: accepted or rejected. |
+| Wrong request `Content-Type` | Send JSON to raw endpoint | Send raw to multipart endpoint | Usually `415` if media type unsupported. |
+| Wrong or missing boundary | N/A | Send multipart body with mismatched header | Usually `400`/parser error; no partial file left behind. |
+| File exceeding quota | Byte stream over limit | File part or total body over limit | Usually `413` and temp data cleaned up. |
+| Multiple files in same field | Requires custom contract | Multiple `name="files"` parts | Part count, order, and metadata handled properly. |
+| Malicious filename | Metadata per API | `filename="../../x"` | Cannot write outside upload area. |
+| Spoofed media type | `Content-Type: image/png` with non-PNG bytes | Part `Content-Type` mismatches bytes | Validation independent of client claims. |
+| Invalid token | Raw request | Multipart request | `401`/`403` per reason and file not published. |
+| Mid-stream disconnect | Incomplete stream | Unterminated multipart | Temp data cleaned up; clear state. |
+| Repeated identical request | PUT per contract/idempotency | POST risk of duplicates | Retry does not corrupt data or create unwanted duplicates. |
 
-### 12.1. Công thức phân tích một request thất bại
+### 12.1. A Formula for Diagnosing a Failed Request
 
-1. **Xác định method/URI:** endpoint đòi `PUT` raw hay `POST` multipart?
-2. **Đọc `Content-Type` toàn request:** loại nhị phân hay `multipart/form-data; boundary=...`?
-3. **Nếu multipart, kiểm tra part:** `name` đúng với `@RequestPart`, `filename` có/không, media type part và delimiter đóng có đúng?
-4. **Xem byte và framing:** `Content-Length`, stream, tổng multipart, giới hạn từng file, limit CDN/ingress và backend.
-5. **Kiểm tra bảo mật:** credentials, quyền resource, file signature, quota và chính sách nội dung.
-6. **Đọc final status và response body:** `400`/`413`/`415`/`422`/`409`/`412` nói về nguyên nhân khác nhau.
-7. **Tìm nguồn phát lỗi:** CDN/proxy có thể trả lỗi trước khi Spring controller nhìn thấy request.
-8. **Nếu không có status:** xét DNS, TLS, timeout, reset stream/kết nối và kiểm tra trạng thái upload trước khi retry.
+1. **Check method/URI:** does the endpoint expect raw `PUT` or multipart `POST`?
+2. **Read request-level `Content-Type`:** binary type or `multipart/form-data; boundary=...`?
+3. **If multipart, inspect parts:** does `name` match `@RequestPart`, is `filename` present/absent, are part media types and closing delimiter correct?
+4. **Check bytes and framing:** `Content-Length`, streaming, total multipart size, per-file limit, and CDN/ingress/backend limits.
+5. **Check security:** credentials, resource permissions, file signature, quota, and content policy.
+6. **Read final status and response body:** `400`/`413`/`415`/`422`/`409`/`412` indicate different causes.
+7. **Locate the error source:** a CDN/proxy may return an error before the Spring controller sees the request.
+8. **If there is no status:** investigate DNS, TLS, timeouts, stream/connection resets, and check upload status before retrying.
 
-### 12.2. Log cần phản ánh những gì?
+### 12.2. What Should Logs Capture?
 
-Ví dụ log cấu trúc **do ứng dụng tự định nghĩa**:
+Example of **application-defined structured logging**:
 
 ```text
 requestId=req-501
@@ -811,11 +811,11 @@ storageObjectId=f-42
 responseStatus=201
 ```
 
-Các giá trị trên chỉ minh họa. Không ghi toàn file, token, cookie hoặc filename riêng tư không cần thiết. Nếu ứng dụng chỉ thấy file sau khi proxy parse/buffer request, cần **log từ đúng chặng** để biết giới hạn nào đã bị chạm. `verifiedMediaType` chỉ nên xuất hiện khi ứng dụng thật sự đã xác minh định dạng.
+These values are illustrative only. Do not log full files, tokens, cookies, or unnecessary private filenames. If the application only sees the file after a proxy parses/buffers the request, **log at the appropriate hop** to identify which limit was hit. `verifiedMediaType` should appear only when the application has actually verified the format.
 
-## 13. Bài tập áp dụng và đáp án
+## 13. Practice Exercises and Answers
 
-### Bài 1 — Body là file hay multipart?
+### Exercise 1 — Is the Body a File or Multipart?
 
 Request:
 
@@ -828,111 +828,111 @@ Content-Length: 3
 ABC
 ```
 
-Đây có phải multipart một part không?
+Is this a single-part multipart request?
 
-**Đáp án:** **Không.** Body chứa trực tiếp 3 byte `ABC`, không có `boundary`, `Content-Disposition` hoặc cấu trúc nhiều part.
+**Answer:** **No.** The body contains 3 raw bytes `ABC` directly, with no `boundary`, `Content-Disposition`, or multi-part structure.
 
-### Bài 2 — Tên part và tên file
+### Exercise 2 — Part Name and Filename
 
-Trong `Content-Disposition: form-data; name="avatar"; filename="photo.png"`, `avatar` và `photo.png` mang vai trò gì?
+In `Content-Disposition: form-data; name="avatar"; filename="photo.png"`, what roles do `avatar` and `photo.png` play?
 
-**Đáp án:** `avatar` là **tên form field** mà API bind; `photo.png` là **tên file do client khai**, không phải đường dẫn server được phép ghi trực tiếp.
+**Answer:** `avatar` is the **form field name** that the API binds to; `photo.png` is the **client-declared filename**, not a path the server is allowed to write to directly.
 
-### Bài 3 — Vì sao browser không nên tự đặt multipart Content-Type?
+### Exercise 3 — Why Shouldn't the Browser Set Multipart Content-Type Manually?
 
-Client sử dụng `FormData` nhưng tự đặt `Content-Type: multipart/form-data` không có boundary. Điều gì có thể xảy ra?
+A client uses `FormData` yet manually sets `Content-Type: multipart/form-data` without a boundary. What can happen?
 
-**Đáp án:** Body có delimiter được browser tạo, còn header không công bố đúng boundary, khiến server **không parse được các part**. Để browser tự thiết lập `Content-Type` khi dùng `FormData`.
+**Answer:** The body contains browser-generated delimiters, while the header fails to declare the matching boundary, preventing the server from **parsing the parts**. Let the browser set `Content-Type` automatically when using `FormData`.
 
-### Bài 4 — Cùng một file, vì sao khác kích thước?
+### Exercise 4 — Same File, Why Different Sizes?
 
-Một file PDF 5 MiB được upload qua multipart. Vì sao `Content-Length` của toàn request có thể lớn hơn 5 MiB?
+A 5 MiB PDF file is uploaded via multipart. Why can the request's total `Content-Length` exceed 5 MiB?
 
-**Đáp án:** Body multipart gồm byte file cộng **delimiter, CRLF, part headers** và các form parts khác. Giới hạn per-file khác với giới hạn total multipart request.
+**Answer:** A multipart body includes the file bytes plus **delimiters, CRLFs, part headers**, and other form parts. Per-file limits differ from total multipart request limits.
 
-### Bài 5 — `--data-binary` và `-F`
+### Exercise 5 — `--data-binary` vs. `-F`
 
-Điểm khác giữa `curl --data-binary @./report.pdf` và `curl -F 'file=@./report.pdf'` là gì?
+What is the difference between `curl --data-binary @./report.pdf` and `curl -F 'file=@./report.pdf'`?
 
-**Đáp án:** `--data-binary` gửi **raw byte** của file làm request content; `-F` tạo **multipart body** với file part tên `file`, `Content-Disposition` và boundary.
+**Answer:** `--data-binary` sends the file's **raw bytes** as request content; `-F` constructs a **multipart body** with a file part named `file`, `Content-Disposition`, and a boundary.
 
-### Bài 6 — Nhiều file
+### Exercise 6 — Multiple Files
 
-Client gửi hai `-F 'files=@...'` cùng tên `files`. Server có thể nhận hai file không?
+A client sends two `-F 'files=@...'` options both named `files`. Can the server receive both files?
 
-**Đáp án:** **Có**, nếu endpoint/framework được định nghĩa để nhận danh sách part cùng tên. RFC 7578 cho phép nhiều part cùng `name`; không buộc phải nối byte file thành một part duy nhất.
+**Answer:** **Yes**, if the endpoint/framework is defined to accept a list of parts with the same name. RFC 7578 allows multiple parts with the same `name`; there is no need to concatenate file bytes into a single part.
 
-### Bài 7 — Body JSON chứa base64 có là multipart không?
+### Exercise 7 — Is a JSON Body Containing Base64 Multipart?
 
-Client gửi `Content-Type: application/json` và `{"file":"SGVsbG8="}`. Đây có là multipart upload không?
+A client sends `Content-Type: application/json` and `{"file":"SGVsbG8="}`. Is this a multipart upload?
 
-**Đáp án:** **Không.** Đây là JSON với một giá trị string; nếu muốn hiểu string là base64 thì API phải quy định. Nó không có `multipart/form-data`, `boundary` hay file part. Base64 còn làm tăng kích thước và chi phí xử lý.
+**Answer:** **No.** This is JSON with a string value; interpreting that string as base64 requires an explicit API contract. It has no `multipart/form-data`, `boundary`, or file part. Base64 also increases size and processing cost.
 
-### Bài 8 — File JPEG giả
+### Exercise 8 — Spoofed JPEG File
 
-Client đặt `filename="avatar.jpg"`, part `Content-Type: image/jpeg` nhưng nội dung là định dạng khác. Server có nên tin đó là JPEG?
+A client sets `filename="avatar.jpg"` and part `Content-Type: image/jpeg`, yet the content is a different format. Should the server trust that it is a JPEG?
 
-**Đáp án:** **Không.** Cả filename và media type là dữ liệu do caller khai. Server cần kiểm tra byte/định dạng và chính sách nội dung trước khi lưu hoặc phục vụ lại.
+**Answer:** **No.** Both filename and media type are caller declarations. The server must inspect actual bytes/format and enforce content policies before storing or serving it back.
 
-### Bài 9 — `401` khi request đúng định dạng
+### Exercise 9 — `401` When the Request Format Is Valid
 
-Một request multipart đúng boundary và hợp lệ về schema nhưng bearer token hết hạn. Có nên trả `415` không?
+A multipart request has a valid boundary and schema, but the bearer token has expired. Should `415` be returned?
 
-**Đáp án:** **Không phải chỉ vì token sai.** Tình huống thuộc authentication, thường là `401 Unauthorized` với challenge phù hợp; `415` liên quan media type/content coding của request không được hỗ trợ.
+**Answer:** **Not merely because of an invalid token.** That is an authentication issue, typically `401 Unauthorized` with an appropriate challenge; `415` pertains to an unsupported request media type or content coding.
 
-### Bài 10 — Tệp quá lớn
+### Exercise 10 — File Too Large
 
-File 8 MiB, API giới hạn 5 MiB/tệp. `Content-Type` hợp lệ, nhưng server trả `413`. Có mâu thuẫn không?
+A file is 8 MiB and the API limits files to 5 MiB each. `Content-Type` is valid, yet the server returns `413`. Is there a contradiction?
 
-**Đáp án:** **Không.** `Content-Type` đúng không bảo đảm nội dung nằm trong quota. `413 Content Too Large` phù hợp khi request content vượt mức server cho phép; file limit và tổng body limit cần phân biệt.
+**Answer:** **No.** A valid `Content-Type` does not guarantee the content fits within quotas. `413 Content Too Large` is appropriate when request content exceeds what the server allows; per-file limits and total body limits must be distinguished.
 
-### Bài 11 — Upload ngắt giữa chừng
+### Exercise 11 — Interrupted Upload
 
-Client gửi POST tạo file rồi kết nối đứt trước final response. Có thể gửi lại POST ngay mà chắc chắn không tạo trùng không?
+A client sends a file-creating POST and the connection drops before the final response. Can it immediately resend the POST and be certain no duplicate is created?
 
-**Đáp án:** Không. Server có thể đã lưu xong dù client chưa thấy final status. Cần quy tắc **idempotency key**, kiểm tra trạng thái upload hoặc dùng một URI và PUT có contract phù hợp trước khi retry.
+**Answer:** No. The server may have already finished saving the file even though the client never saw the final status. You need an **idempotency key** rule, an upload-status check, or a dedicated URI with PUT under an appropriate contract before retrying.
 
-### Bài 12 — `Range` có thay thế resumable upload?
+### Exercise 12 — Does `Range` Replace Resumable Uploads?
 
-Client gửi `Range: bytes=0-999` trong một POST multipart và kỳ vọng server tự lưu “phần đầu” của file. Có phải HTTP quy định sẵn cách này không?
+A client sends `Range: bytes=0-999` in a multipart POST expecting the server to automatically store the "first part" of the file. Does HTTP define this out of the box?
 
-**Đáp án:** Không. `Range` thông thường dùng để yêu cầu **một phần representation khi GET**, không tự định nghĩa upload từng phần. Cần hợp đồng upload session, offset, part ID hoặc cơ chế resumable riêng.
+**Answer:** No. `Range` is normally used to request **part of a representation on GET**; it does not automatically define chunked uploads. A dedicated upload session, offset, part ID contract, or resumable mechanism is required.
 
-### Bài 13 — Hai endpoint Spring
+### Exercise 13 — Two Spring Endpoints
 
-Endpoint A dùng `@PutMapping(consumes="application/octet-stream")` và đọc `HttpServletRequest.getInputStream()`. Endpoint B dùng `@PostMapping(consumes="multipart/form-data")` và `@RequestPart("file") MultipartFile`. Client muốn upload avatar cùng `displayName` trong một request; nên chọn kiểu nào?
+Endpoint A uses `@PutMapping(consumes="application/octet-stream")` and reads `HttpServletRequest.getInputStream()`. Endpoint B uses `@PostMapping(consumes="multipart/form-data")` and `@RequestPart("file") MultipartFile`. A client wants to upload an avatar along with `displayName` in one request; which style should be chosen?
 
-**Đáp án:** **B** thường thuận tiện hơn vì client có thể gửi cả file và trường text/JSON thành các part. A chỉ phù hợp nếu ứng dụng thiết kế metadata ở vị trí khác hoặc dùng request riêng.
+**Answer:** **B** is usually more convenient because the client can send both the file and text/JSON fields as parts. A is only suitable if the application handles metadata elsewhere or in a separate request.
 
-### Bài 14 — Có nên dựa vào `getOriginalFilename()`?
+### Exercise 14 — Should You Rely on `getOriginalFilename()`?
 
-Một controller viết file lên đĩa bằng `uploadDir.resolve(file.getOriginalFilename())`. Vấn đề gì?
+A controller writes a file to disk using `uploadDir.resolve(file.getOriginalFilename())`. What is the issue?
 
-**Đáp án:** Filename do caller kiểm soát, có thể chứa dấu phân cách đường dẫn và tên đặc biệt, dẫn đến **path traversal/ghi đè ngoài ý muốn**. Tạo tên lưu trữ từ ID phía server, giữ filename đã chuẩn hóa như metadata.
+**Answer:** The filename is caller-controlled and may contain path separators or special names, leading to **path traversal or unintended overwrites**. Generate storage names from a server-side ID and keep the normalized filename as metadata.
 
-## 14. Checklist thiết kế endpoint upload
+## 14. Upload Endpoint Design Checklist
 
-| Câu hỏi | Kỳ vọng rõ ràng |
+| Question | Clear expectation |
 |---|---|
-| Endpoint nhận raw hay multipart? | Contract ghi rõ `Content-Type` và cấu trúc request. |
-| Method/URI có đúng ngữ nghĩa? | POST tạo mới, PUT thay thế/tạo ở URI xác định theo contract; retry/precondition được thiết kế. |
-| Multipart có mô tả các part? | Tên field, part media type, nhiều file, metadata, giới hạn đều rõ. |
-| Client có để thư viện tạo boundary? | Có, không tự đặt `Content-Type` không có boundary. |
-| Content length/framing được xử lý chuẩn? | Đo byte thực nhận, không tự ghép header và body bằng chuỗi tùy tiện. |
-| File size và request size có giới hạn riêng? | Có giới hạn từng file, tổng multipart, số part, raw/decoded bytes. |
-| Có xác thực và phân quyền trên đối tượng đích? | Có; không tin ID người dùng/tên file do caller tự khai. |
-| Tên file và loại nội dung có được kiểm tra? | Storage key server tạo, validation format, metadata an toàn. |
-| Upload dang dở được dọn? | Có vùng tạm/quarantine, commit sau validation và cleanup khi lỗi. |
-| Có cần xử lý virus/tệp nén độc hại? | Có chính sách phù hợp mức rủi ro, chống zip bomb/path traversal. |
-| Browser có CSRF/CORS policy đúng? | Có phân biệt browser restriction với authorization. |
-| File lớn có chiến lược streaming/resume? | Có hạn mức byte, timeout, trạng thái upload và retry an toàn. |
-| Client phân biệt các final status? | `201`/`202`/`204` khác `400`/`413`/`415`/`422`. |
-| Có test qua CDN/proxy như production? | Có, vì request có thể bị từ chối trước controller. |
+| Does the endpoint accept raw or multipart? | Contract explicitly states `Content-Type` and request structure. |
+| Do method and URI match semantics? | POST creates new resources, PUT replaces/creates at an identified URI per contract; retries/preconditions are designed. |
+| If multipart, are parts documented? | Field names, part media types, multiple files, metadata, and limits are all clear. |
+| Does the client let its library generate the boundary? | Yes; do not manually set `Content-Type` without a boundary. |
+| Are content length and framing handled properly? | Measure actual bytes received; never concatenate headers and bodies with arbitrary strings. |
+| Are file size and request size limited separately? | Limits exist for each file, total multipart body, part count, and raw/decoded bytes. |
+| Are authentication and authorization enforced on the target object? | Yes; do not trust caller-declared user IDs or filenames. |
+| Are filename and content type verified? | Server-generated storage key, format validation, safe metadata. |
+| Are incomplete uploads cleaned up? | Staging/quarantine area, commit after validation, cleanup on error. |
+| Are viruses or malicious archives handled? | Policies match risk level, protecting against zip bombs and path traversal. |
+| Are browser CSRF/CORS policies correct? | Browser restrictions are distinguished from authorization. |
+| Are large files backed by a streaming/resume strategy? | Byte limits, timeouts, upload status, and safe retries are in place. |
+| Does the client distinguish final status codes? | `201`/`202`/`204` vs. `400`/`413`/`415`/`422`. |
+| Tested through production-like CDN/proxies? | Yes, because requests may be rejected before reaching the controller. |
 
-## Ghi nhớ
+## Summary
 
-**Raw binary upload** đặt byte file trực tiếp vào HTTP request content; **`multipart/form-data`** là một media type có cấu trúc, gồm nhiều part được phân cách bằng **boundary**, mỗi part có **`Content-Disposition`** và có thể có **`Content-Type` riêng**. `Content-Type` của cả request và `Content-Type` của một part là **hai phạm vi khác nhau**.
+**Raw binary upload** places the file bytes directly into the HTTP request content; **`multipart/form-data`** is a structured media type consisting of multiple parts separated by a **boundary**, where each part has **`Content-Disposition`** and optionally its **own `Content-Type`**. Request-level `Content-Type` and part-level `Content-Type` operate at **two different scopes**.
 
-Để upload đáng tin cậy, không chỉ chọn `--data-binary` hay `-F` đúng chỗ. Client và server phải thống nhất **method, URI, media type, tên part, giới hạn byte, status và retry**, trong khi backend cần kiểm tra quyền, loại nội dung thật, tên tệp, quota và lưu trữ atomically. **`Range`, chunked framing và multipart upload không tự động tạo cơ chế resume**; nếu cần tải từng phần hoặc tiếp tục sau ngắt kết nối, phải có giao thức ứng dụng riêng.
+Reliable uploads require more than picking `--data-binary` or `-F`. Client and server must agree on **method, URI, media type, part names, byte limits, status codes, and retry behavior**, while the backend enforces authorization, real content-type verification, filename safety, quotas, and atomic storage. **`Range`, chunked framing, and multipart uploads do not automatically provide resumability**; partial or resumable uploads after disconnects require an application-level protocol.
 
-**Tài liệu chuẩn tham khảo:** RFC 7578 (*Returning Values from Forms: multipart/form-data*); RFC 9110 (*HTTP Semantics*: method, content, status code, `Range`, conditional requests); RFC 9112 (*HTTP/1.1 Message Syntax and Routing*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 9457 (*Problem Details for HTTP APIs*); RFC 9530 (*Digest Fields*). Khi triển khai Spring Boot, browser `fetch`/`FormData`, `curl` và CDN/ingress, cần kiểm tra hành vi của **đúng phiên bản phần mềm** và contract API thực tế.
+**Reference standards:** RFC 7578 (*Returning Values from Forms: multipart/form-data*); RFC 9110 (*HTTP Semantics*: methods, content, status codes, `Range`, conditional requests); RFC 9112 (*HTTP/1.1 Message Syntax and Routing*); RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); RFC 9457 (*Problem Details for HTTP APIs*); RFC 9530 (*Digest Fields*). When implementing with Spring Boot, browser `fetch`/`FormData`, `curl`, and CDNs/ingress, verify behavior against the **exact software versions** and actual API contract.

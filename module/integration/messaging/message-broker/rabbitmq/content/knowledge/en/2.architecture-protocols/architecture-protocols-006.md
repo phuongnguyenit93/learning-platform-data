@@ -1,13 +1,13 @@
-# Phương thức AMQP, frame và vòng trao đổi giữa client với broker
+# AMQP Methods, Frames, and Client–Broker Exchange Cycles
 
-> **Chương:** Kiến trúc và giao thức  
-> **Phạm vi:** RabbitMQ khi dùng **AMQP 0-9-1** qua TCP/TLS, đặc biệt với Java client (`com.rabbitmq:amqp-client`) hoặc Spring AMQP (`RabbitTemplate`, `@RabbitListener`). Bài giải thích **method của giao thức**, **frame trên wire**, **channel**, **connection**, **content header/body**, **heartbeat** và chuỗi trao đổi từ lúc bắt tay tới lúc xác nhận, xử lý và đóng kết nối.
+> **Chapter:** Architecture and Protocols  
+> **Scope:** RabbitMQ when using **AMQP 0-9-1** over TCP/TLS, especially with the Java client (`com.rabbitmq:amqp-client`) or Spring AMQP (`RabbitTemplate`, `@RabbitListener`). This lesson explains **protocol methods**, **wire frames**, **channels**, **connections**, **content headers/bodies**, **heartbeats**, and the exchange sequence from handshake through confirmation, processing, and connection closing.
 >
-> **Phân biệt ngay:** AMQP **0-9-1** và AMQP **1.0** là hai giao thức có mô hình frame, session/link và semantics khác nhau. Bài này nói về **AMQP 0-9-1**, không lấy mô hình link/delivery của AMQP 1.0 áp sang RabbitMQ Java client 5.x hoặc Spring RabbitTemplate.
+> **Distinguish immediately:** AMQP **0-9-1** and AMQP **1.0** are two protocols with different frame models, sessions/links, and semantics. This lesson covers **AMQP 0-9-1**, and you should not apply AMQP 1.0's link/delivery model to RabbitMQ Java Client 5.x or Spring `RabbitTemplate`.
 
-## 1. Tình huống mở đầu: một lệnh `basicPublish` thực sự làm gì?
+## 1. Opening Scenario: What Does a `basicPublish` Call Actually Do?
 
-Một ứng dụng Java gọi:
+A Java application calls:
 
 ```java
 channel.basicPublish(
@@ -18,36 +18,36 @@ channel.basicPublish(
         payload);
 ```
 
-Có thể hình dung sai rằng đây là “một gói TCP chứa message” rồi RabbitMQ gửi “OK” ngay. Thực tế:
+One might mistakenly picture this as “one TCP packet containing a message” followed immediately by RabbitMQ replying “OK”. In reality:
 
-1. Ứng dụng trước đó đã **mở TCP socket**, có thể thiết lập TLS, hoàn thành **AMQP connection handshake** và mở **channel**.
-2. Java client mã hóa **method `basic.publish`** thành **method frame** trên channel đó.
-3. Vì `basic.publish` mang nội dung (content-bearing), client gửi tiếp **content header frame** chứa kích thước body và properties, rồi **một hoặc nhiều content body frames**.
-4. Broker tiếp nhận các frames theo giao thức, định tuyến qua exchange/binding tới queue đích nếu có.
-5. Bản thân `basic.publish` **không có** response `basic.publish-ok`. Nếu channel bật publisher confirms, broker gửi **`basic.ack`/`basic.nack`** cho publish sequence; nếu `mandatory=true` và không route được, broker gửi **`basic.return` cùng nội dung**.
-6. Khi consumer nhận message, broker gửi **`basic.deliver` + content header + body** qua **channel của consumer**. Consumer xử lý, rồi có thể gửi **`basic.ack`** với delivery tag tương ứng.
-7. **Publisher confirm** và **consumer acknowledgement** là hai tín hiệu ở **hai đầu khác nhau của pipeline**. Không tín hiệu nào tự chứng minh database nghiệp vụ đã commit.
+1. Earlier, the application already **opened a TCP socket**, optionally set up TLS, completed the **AMQP connection handshake**, and opened a **channel**.
+2. The Java client encodes the **`basic.publish` method** into a **method frame** on that channel.
+3. Because `basic.publish` is content-bearing, the client next sends a **content header frame** containing the body size and properties, followed by **one or more content body frames**.
+4. The broker receives the frames per protocol, routing through exchanges/bindings to matching target queues if any exist.
+5. `basic.publish` itself **has no** `basic.publish-ok` response. If the channel enabled publisher confirms, the broker sends **`basic.ack`/`basic.nack`** for the publish sequence; if `mandatory=true` and unroutable, the broker sends **`basic.return` along with the content**.
+6. When a consumer receives the message, the broker sends **`basic.deliver` + content header + body** over the **consumer's channel**. The consumer processes it and may then send **`basic.ack`** with the corresponding delivery tag.
+7. **Publisher confirm** and **consumer acknowledgement** are two signals at **opposite ends of the pipeline**. Neither signal by itself proves the business database committed.
 
-Vì thế, để chẩn đoán một message “đã gửi nhưng không được xử lý”, phải xác định **frame/method nào đã đi qua ở đâu**, không chỉ xem một lời gọi Java đã trở về.
+Therefore, to diagnose a message that was “sent but never processed”, you must identify **which frame/method passed where**, not merely check whether a Java call returned.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Định nghĩa method, class, frame, connection và channel của AMQP 0-9-1.
-2. Vẽ cấu trúc một frame và đọc frame type, channel ID, payload size, frame-end.
-3. Phân biệt method frames, content header frames, content body frames và heartbeat frames.
-4. Mô tả chuỗi `Connection.Start → Start-Ok → Tune → Tune-Ok → Open → Open-Ok`.
-5. Giải thích vì sao channel multiplexing khác TCP connection và vì sao delivery tag gắn với channel.
-6. Mô tả khai báo exchange/queue/binding và các method `*-ok` tương ứng.
-7. Diễn giải chuỗi publish/return/confirm, các trường hợp routable và unroutable.
-8. Diễn giải basic.consume/deliver/ack/nack, prefetch, redelivery và flow control.
-9. Phân biệt heartbeat, TCP keepalive, application health check và connection.blocked.
-10. Đọc lỗi `channel.close` và `connection.close` không nhầm với TCP connection refused.
-11. Ánh xạ Java Client/Spring AMQP APIs sang method frames.
-12. Dùng trace/metrics/câu lệnh chẩn đoán có kiểm soát mà không tiết lộ payload hoặc secret.
+1. Define AMQP 0-9-1 methods, classes, frames, connections, and channels.
+2. Sketch the structure of a frame and read frame type, channel ID, payload size, and frame-end.
+3. Distinguish method frames, content header frames, content body frames, and heartbeat frames.
+4. Describe the sequence `Connection.Start → Start-Ok → Tune → Tune-Ok → Open → Open-Ok`.
+5. Explain why channel multiplexing differs from TCP connections and why delivery tags belong to a channel.
+6. Describe exchange/queue/binding declarations and their corresponding `*-ok` methods.
+7. Interpret publish/return/confirm sequences across routable and unroutable cases.
+8. Interpret `basic.consume`/`deliver`/`ack`/`nack`, prefetch, redelivery, and flow control.
+9. Distinguish heartbeats, TCP keepalive, application health checks, and `connection.blocked`.
+10. Read `channel.close` and `connection.close` errors without confusing them with TCP connection refused.
+11. Map Java Client/Spring AMQP APIs to wire method frames.
+12. Use tracing, metrics, and diagnostic commands safely without exposing payloads or secrets.
 
-## 2. Bốn lớp nhìn cùng một đường truyền
+## 2. Four Layers Viewing the Same Wire
 
 ```mermaid
 flowchart LR
@@ -61,47 +61,47 @@ flowchart LR
     F --> G["Business transaction / ACK"]
 ```
 
-| Lớp | Đối tượng nhìn thấy | Ví dụ |
+| Layer | Visible Objects | Examples |
 | --- | --- | --- |
-| **Ứng dụng** | Đơn hàng, message DTO, error handler | `orderService.create()`, `@RabbitListener` |
-| **Client library** | ConnectionFactory, Connection, Channel, listener callback | `channel.basicPublish(...)` |
+| **Application** | Orders, message DTOs, error handlers | `orderService.create()`, `@RabbitListener` |
+| **Client library** | `ConnectionFactory`, `Connection`, `Channel`, listener callbacks | `channel.basicPublish(...)` |
 | **AMQP 0-9-1** | Class/method, content header/body, delivery tag, channel ID | `basic.publish`, `basic.ack`, `queue.declare-ok` |
-| **TCP/TLS** | Byte stream, TCP sockets, TLS records | `host:5672`, `host:5671` |
+| **TCP/TLS** | Byte streams, TCP sockets, TLS records | `host:5672`, `host:5671` |
 
-Không có ánh xạ 1:1 bắt buộc giữa:
+There is no mandatory 1:1 mapping between:
 
-- Một method Java và một frame AMQP; Java API có thể kích hoạt nhiều method/frames hoặc xử lý asynchronous callbacks.
-- Một message và một TCP packet; message lớn có thể được chia thành nhiều body frames, rồi TCP lại phân mảnh/tập hợp bytes theo MTU và socket buffers.
-- Một frame AMQP và một TLS record; TLS có buffering/fragmentation riêng.
-- Một consumer ACK và một publisher confirm; cả hai có thể mang tên `basic.ack` nhưng sử dụng **delivery tags và hướng truyền khác nhau**.
+- One Java method and one AMQP frame; a Java API call may emit multiple methods/frames or handle asynchronous callbacks.
+- One message and one TCP packet; a large message can split across multiple body frames, and TCP further segments or coalesces bytes by MTU and socket buffers.
+- One AMQP frame and one TLS record; TLS has its own buffering and fragmentation.
+- One consumer ACK and one publisher confirm; both can carry the method name `basic.ack`, yet they use **different delivery tags and directions**.
 
-### Ngôn ngữ chính xác
+### Precise Terminology
 
-- **Message**: payload + metadata/properties được publish và đưa đến queue/consumer.
-- **Method**: lệnh hoặc tín hiệu của protocol, ví dụ `queue.declare`, `basic.publish`.
-- **Frame**: đơn vị đóng gói AMQP vận chuyển trên TCP byte stream.
-- **Channel**: phiên giao thức logic được multiplex trong một AMQP connection.
-- **Connection**: phiên AMQP chạy qua một TCP socket, sau negotiation và authentication.
-- **Exchange**: nơi broker nhận published message để route theo bindings.
-- **Queue**: nơi broker giữ/giao message theo queue type và chính sách.
-- **Delivery**: một lần broker giao message cho consumer; có thể lặp cho cùng logical message.
+- **Message**: payload + metadata/properties published and routed to queues/consumers.
+- **Method**: a protocol command or signal, such as `queue.declare` or `basic.publish`.
+- **Frame**: an AMQP encapsulation unit transported over the TCP byte stream.
+- **Channel**: a logical protocol session multiplexed inside an AMQP connection.
+- **Connection**: an AMQP session running over a TCP socket after negotiation and authentication.
+- **Exchange**: where the broker accepts published messages to route via bindings.
+- **Queue**: where the broker retains and delivers messages per queue type and policy.
+- **Delivery**: a single attempt by the broker to deliver a message to a consumer; may repeat for the same logical message.
 
-## 3. Phân biệt AMQP 0-9-1 với AMQP 1.0 và các protocol khác
+## 3. Distinguishing AMQP 0-9-1 from AMQP 1.0 and Other Protocols
 
-| Công nghệ | Protocol wire | Mô hình cần nhớ |
+| Technology | Wire Protocol | Mental Model to Keep |
 | --- | --- | --- |
-| RabbitMQ AMQP 0-9-1 Java Client (`amqp-client` 5.x) | AMQP **0-9-1** | Connection → channels; exchange/queue/binding; basic.* methods |
-| Spring RabbitTemplate, Spring `@RabbitListener` thông dụng | AMQP **0-9-1** | Trên Java client, listener container quản lý channels/ACK |
-| RabbitMQ AMQP 1.0 Java Client | AMQP **1.0** | Connection/session/link và settlement/transfer riêng |
-| RabbitMQ Streams Java Client | **Stream protocol** | Stream, offsets, publish confirms và tracking khác |
-| RabbitMQ MQTT/STOMP plugins | MQTT/STOMP | Frames/packets và QoS/ACK theo giao thức riêng |
-| Management UI/API | HTTP/HTTPS | Quản trị/metrics, **không phải AMQP 0-9-1** |
+| RabbitMQ AMQP 0-9-1 Java Client (`amqp-client` 5.x) | AMQP **0-9-1** | Connection → channels; exchanges/queues/bindings; `basic.*` methods |
+| Spring `RabbitTemplate`, standard Spring `@RabbitListener` | AMQP **0-9-1** | Built atop Java client; listener container manages channels/ACK |
+| RabbitMQ AMQP 1.0 Java Client | AMQP **1.0** | Distinct connection/session/link and settlement/transfer model |
+| RabbitMQ Streams Java Client | **Stream protocol** | Streams, offsets, distinct publish confirms and tracking |
+| RabbitMQ MQTT/STOMP plugins | MQTT/STOMP | Protocol-specific frames/packets and QoS/ACK |
+| Management UI/API | HTTP/HTTPS | Administration/metrics, **not AMQP 0-9-1** |
 
-Dù tất cả có thể cùng nối vào RabbitMQ broker, **không** lấy wire layout hoặc phương thức của AMQP 0-9-1 để giải mã AMQP 1.0/Streams/MQTT/STOMP.
+Even though all of these can connect to the same RabbitMQ broker, **do not** apply AMQP 0-9-1 wire layouts or methods to interpret AMQP 1.0, Streams, MQTT, or STOMP.
 
-**Phạm vi số liệu:** Các class IDs, method IDs và frame types trong bài thuộc AMQP 0-9-1 và extensions được RabbitMQ triển khai; khi dùng giao thức khác phải đọc tài liệu riêng.
+**Numeric scope:** Class IDs, method IDs, and frame types in this lesson belong to AMQP 0-9-1 and RabbitMQ extensions; consult separate documentation when using other protocols.
 
-## 4. Connection, channel, TCP: ba cấp khác nhau
+## 4. Connection, Channel, TCP: Three Distinct Levels
 
 ```mermaid
 flowchart TB
@@ -115,54 +115,54 @@ flowchart TB
     CH3 --> BROKER
 ```
 
-Một **connection** AMQP 0-9-1 thường dùng một TCP connection. Bên trong, nhiều **channels** được đánh số và multiplex vào cùng byte stream.
+One AMQP 0-9-1 **connection** normally uses one TCP connection. Inside it, multiple numbered **channels** are multiplexed onto the same byte stream.
 
-### Vì sao không mở TCP socket cho từng message?
+### Why Not Open a TCP Socket for Every Message?
 
-Mở TCP/TLS/auth cho từng publish tạo overhead lớn. Giữ connection sống, dùng channels hợp lý giúp giảm handshake, giảm số sockets và quản lý broker resources hiệu quả.
+Opening TCP/TLS/auth per publish creates heavy overhead. Keeping connections alive and using channels appropriately reduces handshakes, lowers socket counts, and manages broker resources efficiently.
 
-### Vì sao cũng không nhét mọi thao tác vào một channel dùng chung?
+### Why Not Cram Every Operation onto One Shared Channel Either?
 
-- Channels là protocol sessions có state, delivery tags và publisher confirm sequences riêng.
-- Một lỗi `PRECONDITION_FAILED` thường đóng **channel**, không nhất thiết đóng TCP connection.
-- Java client `Channel` **không nên được chia sẻ để publish đồng thời giữa threads**; interleaving của các publishing sequences có thể làm sai framing và gây lỗi giao thức.
-- Listener container Spring AMQP quản lý channel lifecycles; không tự lấy một channel từ listener rồi chuyển sang thread khác để ACK.
-- Số channels và connections vẫn tiêu thụ broker/client memory. Đừng tạo hàng chục nghìn channels vì “miễn phí hơn TCP”.
+- Channels are protocol sessions with independent state, delivery tags, and publisher confirm sequences.
+- A `PRECONDITION_FAILED` error typically closes the **channel**, without necessarily closing the TCP connection.
+- A Java client `Channel` **should not be shared for concurrent publishing across threads**; interleaved publishing sequences can corrupt framing and cause protocol errors.
+- Spring AMQP listener containers manage channel lifecycles; do not pull a channel from a listener and pass it to another thread to ACK.
+- Channels and connections still consume broker and client memory. Do not spawn tens of thousands of channels just because they are “cheaper than TCP”.
 
-**Quy tắc:** dùng connection pooling/caching được framework hỗ trợ, channels theo workload/thread ownership phù hợp; đo thực tế channel count và broker limits.
+**Rule:** use framework-supported connection pooling/caching and scope channels cleanly to workloads/thread ownership; measure actual channel counts and broker limits.
 
-## 5. Vì sao cần method ở cấp giao thức?
+## 5. Why Do Protocol-Level Methods Exist?
 
-Một method xác định **hành động** hoặc **sự kiện** giữa client và broker. Trong AMQP 0-9-1, method thuộc một **class** giao thức, ví dụ `Connection`, `Channel`, `Exchange`, `Queue`, `Basic`.
+A method specifies an **action** or **event** between client and broker. In AMQP 0-9-1, methods belong to a protocol **class**, such as `Connection`, `Channel`, `Exchange`, `Queue`, or `Basic`.
 
-| Method | Hướng thường gặp | Tác dụng |
+| Method | Typical Direction | Purpose |
 | --- | --- | --- |
-| `connection.start` | Broker → client | Chào và công bố mechanisms/locales |
-| `connection.start-ok` | Client → broker | Chọn auth mechanism, response, locale |
-| `connection.tune` / `tune-ok` | Broker → client / client → broker | Thỏa thuận channel/frame/heartbeat limits |
-| `connection.open` / `open-ok` | Client → broker / broker → client | Mở virtual host |
-| `channel.open` / `open-ok` | Client → broker / broker → client | Mở channel logic |
-| `exchange.declare` / `declare-ok` | Client → broker / broker → client | Khai báo exchange |
-| `queue.declare` / `declare-ok` | Client → broker / broker → client | Khai báo queue |
-| `queue.bind` / `bind-ok` | Client → broker / broker → client | Gắn binding |
-| `basic.qos` / `qos-ok` | Client → broker / broker → client | Thiết lập giới hạn prefetch |
-| `basic.consume` / `consume-ok` | Client → broker / broker → client | Đăng ký consumer |
-| `basic.publish` | Client → broker | Publish message tới exchange |
-| `basic.deliver` | Broker → client | Giao delivery tới consumer |
-| `basic.ack` | Cả hai hướng ở các ngữ cảnh khác nhau | Publisher confirm ACK **hoặc** consumer delivery ACK |
-| `basic.nack` | Cả hai hướng khi được hỗ trợ | Publisher NACK hoặc consumer NACK |
-| `basic.reject` | Client → broker | Reject một delivery |
-| `basic.return` | Broker → publisher | Trả message unroutable khi mandatory |
-| `channel.close` / `close-ok` | Hai chiều | Đóng channel |
-| `connection.close` / `close-ok` | Hai chiều | Đóng AMQP connection |
+| `connection.start` | Broker → client | Greets client and advertises auth mechanisms/locales |
+| `connection.start-ok` | Client → broker | Selects auth mechanism, sends response, locale |
+| `connection.tune` / `tune-ok` | Broker → client / client → broker | Negotiates channel/frame/heartbeat limits |
+| `connection.open` / `open-ok` | Client → broker / broker → client | Opens a virtual host |
+| `channel.open` / `open-ok` | Client → broker / broker → client | Opens a logical channel |
+| `exchange.declare` / `declare-ok` | Client → broker / broker → client | Declares an exchange |
+| `queue.declare` / `declare-ok` | Client → broker / broker → client | Declares a queue |
+| `queue.bind` / `bind-ok` | Client → broker / broker → client | Creates a binding |
+| `basic.qos` / `qos-ok` | Client → broker / broker → client | Configures prefetch limit |
+| `basic.consume` / `consume-ok` | Client → broker / broker → client | Registers a consumer |
+| `basic.publish` | Client → broker | Publishes a message to an exchange |
+| `basic.deliver` | Broker → client | Sends a delivery to a consumer |
+| `basic.ack` | Either direction in different contexts | Publisher confirm ACK **or** consumer delivery ACK |
+| `basic.nack` | Either direction when supported | Publisher NACK or consumer NACK |
+| `basic.reject` | Client → broker | Rejects a single delivery |
+| `basic.return` | Broker → publisher | Returns an unroutable message when `mandatory` |
+| `channel.close` / `close-ok` | Bidirectional | Closes a channel |
+| `connection.close` / `close-ok` | Bidirectional | Closes an AMQP connection |
 
-**Method không phải JVM method.** Cú pháp Java `channel.basicPublish(...)` là lời gọi thư viện; `basic.publish` là thực thể được mã hóa trên wire theo protocol spec.
+**A method is not a JVM method.** The Java call `channel.basicPublish(...)` is a library invocation; `basic.publish` is the protocol entity encoded onto the wire per specification.
 
-## 6. Class ID và method ID trong frame
+## 6. Class IDs and Method IDs Inside Frames
 
-AMQP 0-9-1 dùng **class ID** và **method ID** để định danh method trên wire. Ví dụ:
+AMQP 0-9-1 uses a **class ID** and **method ID** to identify methods on the wire. Examples:
 
-| Protocol class | Class ID (decimal) | Một số method ID tiêu biểu |
+| Protocol Class | Class ID (decimal) | Representative Method IDs |
 | --- | ---: | --- |
 | Connection | 10 | `start=10`, `start-ok=11`, `tune=30`, `tune-ok=31`, `open=40`, `open-ok=41` |
 | Channel | 20 | `open=10`, `open-ok=11`, `close=40`, `close-ok=41` |
@@ -172,7 +172,7 @@ AMQP 0-9-1 dùng **class ID** và **method ID** để định danh method trên 
 | Tx | 90 | `select=10`, `commit=20`, `rollback=30` |
 | Confirm (RabbitMQ extension) | 85 | `select=10`, `select-ok=11` |
 
-Trong payload của **method frame**, hai octets đầu là class ID, hai octets tiếp theo là method ID (dùng network byte order), rồi tới method arguments.
+In a **method frame** payload, the first two octets are the class ID, the next two octets are the method ID (in network byte order), followed by the method arguments.
 
 ```text
 Method frame payload for basic.publish:
@@ -181,15 +181,15 @@ Method frame payload for basic.publish:
   arguments   = ticket, exchange, routing-key, mandatory, immediate...
 ```
 
-**Không nhầm method ID với channel ID:** channel ID thuộc **frame header** và xác định phiên logic; class/method ID thuộc **method frame payload** và xác định loại hành động.
+**Do not confuse method IDs with channel IDs:** the channel ID belongs to the **frame header** and identifies the logical session; class/method IDs belong to the **method frame payload** and identify the action.
 
-### Chú ý các extensions
+### Note on Extensions
 
-RabbitMQ hỗ trợ `confirm.select` và `basic.nack` như những mở rộng AMQP 0-9-1 quan trọng. Trên các broker khác, cần kiểm tra capabilities. Field `immediate` trong `basic.publish` của AMQP 0-9-1 không được RabbitMQ hỗ trợ sử dụng như một tính năng ứng dụng; nên luôn dùng `immediate=false` qua Java API phù hợp.
+RabbitMQ supports `confirm.select` and `basic.nack` as major AMQP 0-9-1 extensions. On other brokers, verify supported capabilities. The `immediate` field on `basic.publish` in AMQP 0-9-1 is not supported by RabbitMQ as an application feature; always use `immediate=false` via the appropriate Java API.
 
-## 7. Cấu trúc một frame AMQP 0-9-1
+## 7. Structure of an AMQP 0-9-1 Frame
 
-Một frame trên wire có header cố định 7 octets, phần payload tùy độ dài và một byte kết thúc:
+A frame on the wire has a fixed 7-octet header, a variable-length payload, and a 1-byte end marker:
 
 ```text
 +----------+------------+-------------------+----------------------+-----------+
@@ -202,49 +202,49 @@ frame-end = 0xCE (206 decimal)
 total bytes = 7 + N + 1 = N + 8
 ```
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `type` | Loại frame: method, content header, content body hoặc heartbeat |
-| `channel` | Channel number (16-bit), giúp multiplex nhiều sessions |
-| `size` | Số **octets payload**, không bao gồm header 7 bytes và frame-end 1 byte |
-| `payload` | Dữ liệu cụ thể của frame type |
-| `frame-end` | Marker cố định `0xCE` |
+| `type` | Frame type: method, content header, content body, or heartbeat |
+| `channel` | Channel number (16-bit), enabling multiplexing of multiple sessions |
+| `size` | Number of **payload octets**, excluding the 7-byte header and 1-byte frame-end |
+| `payload` | Data specific to the frame type |
+| `frame-end` | Fixed marker `0xCE` |
 
-**Big-endian/network byte order** được dùng cho những integer fields của wire protocol. Một frame AMQP có thể nằm trong nhiều TCP segments hoặc nhiều frames có thể cùng một TCP segment. Khi TLS bật, wire bytes bên ngoài còn là TLS records, nên không nhìn thấy AMQP fields bằng capture TCP plaintext thông thường.
+**Big-endian/network byte order** is used for integer fields in the wire protocol. One AMQP frame may span multiple TCP segments, or multiple frames may share a single TCP segment. When TLS is enabled, the wire bytes are wrapped in TLS records, so plaintext TCP captures cannot inspect AMQP fields directly.
 
-### Ví dụ khung nhìn giả định
+### Illustrative Frame View
 
 ```text
 type = 1                 # method frame
 channel = 1              # app channel
-size = 5                 # ví dụ minh họa, không phải basic.publish thực tế
+size = 5                 # illustrative example, not an actual basic.publish
 payload = <method bytes>
 frame-end = 0xCE
 ```
 
-Không tự gán rằng `size=5` là độ dài thực của `basic.publish`; method có arguments và độ dài phụ thuộc exchange/routing-key.
+Do not assume `size=5` is the real length of `basic.publish`; the method carries arguments whose length depends on the exchange and routing key.
 
-## 8. Bốn frame types cần nhớ
+## 8. Four Frame Types to Remember
 
-| Type ID | Tên | Chức năng | Có thể chứa message body? |
+| Type ID | Name | Function | Can Contain Message Body? |
 | ---: | --- | --- | --- |
-| **1** | Method frame | Ra lệnh/sự kiện giao thức, ví dụ `basic.publish` | **Không** chứa body payload của message |
-| **2** | Content header frame | Class, body size, property flags/properties | **Không** chứa bytes body |
-| **3** | Content body frame | Một đoạn bytes của message body | **Có** |
-| **8** | Heartbeat frame | Giữ heartbeat/liveness của connection | Không |
+| **1** | Method frame | Carries protocol commands/events such as `basic.publish` | **No** message body payload |
+| **2** | Content header frame | Class, body size, property flags/properties | **No** body bytes |
+| **3** | Content body frame | A byte chunk of the message body | **Yes** |
+| **8** | Heartbeat frame | Maintains connection liveness/heartbeat | No |
 
-**Một message có content** thường đi qua **ít nhất** method frame và content header frame; với body không rỗng thì có một hoặc nhiều body frames. Không phải mọi method đều mang content. `queue.declare` hoặc `basic.ack` thường chỉ cần một **method frame**.
+**A content-bearing message** always travels through **at least** a method frame and a content header frame; with a non-empty body, one or more body frames follow. Not every method carries content: `queue.declare` or `basic.ack` normally needs only a single **method frame**.
 
-### Khác biệt giữa “method” và “content”
+### Difference Between “Method” and “Content”
 
-- `basic.publish` cho broker biết publish vào exchange, dùng routing key, mandatory.
-- Content header đi sau mô tả **body size** và metadata/properties (content-type, delivery-mode, headers…).
-- Content body frames mang bytes của payload JSON/Protobuf/nhị phân.
-- `basic.ack` là một method frame độc lập, **không có content header/body**.
+- `basic.publish` tells the broker to publish to an exchange using a routing key and `mandatory` flag.
+- The content header that follows describes **body size** and metadata/properties (`content-type`, `delivery-mode`, `headers`, etc.).
+- Content body frames carry the bytes of the JSON/Protobuf/binary payload.
+- `basic.ack` is a standalone method frame with **no content header or body**.
 
-## 9. Content header: những trường nào nằm ở đây?
+## 9. Content Header: Which Fields Live Here?
 
-Một AMQP 0-9-1 content header có thông tin:
+An AMQP 0-9-1 content header carries:
 
 ```text
 content class ID (e.g. Basic = 60)
@@ -257,7 +257,7 @@ properties present according to flags:
   timestamp, type, user-id, app-id, ...
 ```
 
-**Properties không phải method arguments.** Ví dụ:
+**Properties are not method arguments.** Example:
 
 ```text
 Method basic.publish:
@@ -275,24 +275,24 @@ Content body:
   {"orderId":"ord-42","amount":120000}
 ```
 
-### Những property hay nhầm
+### Commonly Misunderstood Properties
 
-| Property | Mục đích | Giới hạn |
+| Property | Purpose | Limitation |
 | --- | --- | --- |
-| `delivery_mode=2` | Đánh dấu persistent message | Cần durable queue và confirms để đạt bảo đảm mong muốn; không thay HA/backup |
-| `content_type` | Gợi ý cách giải mã body | Broker không tự hiểu business JSON schema |
-| `message_id` | ID do ứng dụng đặt | RabbitMQ không tự dedup mọi message theo ID |
-| `correlation_id` | Ghép request/reply hoặc trace | Không tự tạo transaction exactly-once |
-| `reply_to` | Địa chỉ/queue trả lời | Cần reply consumer và timeout/correlation |
-| `expiration` | TTL message, là chuỗi biểu diễn milliseconds theo protocol | Message có thể expire mà không được xử lý |
-| `headers` | Metadata tùy ứng dụng hoặc middleware | Giới hạn kích thước/type; không bỏ secret vào headers |
-| `priority` | Ưu tiên theo hỗ trợ của queue type/config | Không đảm bảo fairness tuyệt đối |
+| `delivery_mode=2` | Marks message persistent | Needs durable queues and confirms for desired guarantees; does not replace HA/backups |
+| `content_type` | Hints how to decode the body | Broker does not understand business JSON schemas |
+| `message_id` | Application-assigned ID | RabbitMQ does not deduplicate all messages by this ID automatically |
+| `correlation_id` | Matches request/reply or traces | Does not create exactly-once transactions on its own |
+| `reply_to` | Reply address/queue | Requires a reply consumer and timeout/correlation handling |
+| `expiration` | Message TTL, encoded as a millisecond string per protocol | Messages may expire without being processed |
+| `headers` | Application or middleware metadata | Size/type limits apply; never put secrets in headers |
+| `priority` | Priority per queue type/config support | Does not guarantee strict fairness |
 
-**Kích thước body header là số bytes** body, không phải số frame chunks. Một body có thể chia nhiều frames, nhưng header chỉ mô tả tổng kích thước.
+**The header's body size is in bytes** of the body, not the number of frame chunks. A body can span multiple frames, while the header records the total byte length.
 
-## 10. Content body có thể chia thành nhiều frames
+## 10. Content Bodies Can Split Across Multiple Frames
 
-Giả sử ứng dụng publish body JSON/nhị phân 260 KiB. Negotiated `frame-max` có thể thấp hơn tổng message, nên client phải chia body thành nhiều content body frames.
+Suppose an application publishes a 260 KiB JSON or binary body. The negotiated `frame-max` may be smaller than the message, forcing the client to split the body into multiple content body frames.
 
 ```text
 basic.publish METHOD [channel 3]
@@ -306,21 +306,21 @@ CONTENT BODY frame #2 [channel 3, chunk bytes]
 CONTENT BODY frame #3 [channel 3, remaining bytes]
 ```
 
-Ví dụ **nếu** frame-max được đàm phán là **131072 bytes tính cả frame overhead 8 bytes**, một body frame sẽ có payload tối đa **131064 bytes** theo giới hạn đó. Với 266240 bytes, tối thiểu ba body frames. Đây là phép tính **minh họa**, giới hạn thực còn tùy negotiated settings và client/broker implementation.
+For example, **if** the negotiated `frame-max` is **131072 bytes including 8 bytes of frame overhead**, each body frame carries at most **131064 payload bytes** under that limit. For 266240 bytes, at least three body frames are required. This calculation is **illustrative**; actual limits depend on negotiated settings and client/broker implementations.
 
-### Ba hệ quả
+### Three Consequences
 
-1. **Một AMQP message khác một AMQP body frame**; body lớn được chia frame.
-2. **Một body frame khác một TCP packet**, TCP có thể chia/gom bytes tùy network.
-3. **Tăng frame-max không đồng nghĩa tăng throughput vô hạn**: còn network, disk, CPU, heap, serialization, queue type, confirms và broker memory alarms.
+1. **One AMQP message is not one AMQP body frame**; large bodies are chunked across frames.
+2. **One body frame is not one TCP packet**; TCP splits or coalesces bytes per network conditions.
+3. **Increasing `frame-max` does not grant unlimited throughput**: network, disk, CPU, heap, serialization, queue type, confirms, and broker memory alarms still apply.
 
-### Nội dung và điều phối trên cùng channel
+### Content Sequencing on the Same Channel
 
-AMQP 0-9-1 yêu cầu content frames theo đúng thứ tự của content-bearing method trên channel. Nếu nhiều threads cố publish đồng thời trên **một Java Channel** mà không bảo đảm serialization, interleaving có thể làm broker không xác định được body thuộc method nào, gây protocol error hoặc message corruption. Giải pháp là channel ownership theo thread hoặc cơ chế concurrency hỗ trợ của framework, **không phải tắt publisher confirms**.
+AMQP 0-9-1 requires content frames to immediately follow their content-bearing method in order on the channel. If multiple threads try to publish concurrently on **one Java `Channel`** without synchronization, interleaving can prevent the broker from associating bodies with methods, causing protocol errors or corrupted messages. The fix is per-thread channel ownership or framework concurrency mechanisms—**not disabling publisher confirms**.
 
-## 11. Heartbeat frame: không phải business message
+## 11. Heartbeat Frames: Not Business Messages
 
-Heartbeat frames (type **8**) dùng để kiểm tra độ sống của **connection** khi đã đàm phán heartbeat. Frame heartbeat dùng **channel 0** và không mang content message.
+Heartbeat frames (type **8**) check the liveness of a **connection** when heartbeats have been negotiated. Heartbeat frames use **channel 0** and carry no message content.
 
 ```text
 TCP connection established
@@ -335,25 +335,25 @@ No traffic for negotiated timeout window
     -> peer may conclude connection lost; close/recover
 ```
 
-### Heartbeat giúp gì?
+### What Heartbeats Help With
 
-- Phát hiện kết nối mất khi TCP socket chưa báo lỗi nhanh.
-- Giữ một số network proxies/LBs không đóng connection rỗi.
-- Hỗ trợ client library phát hiện cần reconnect.
+- Detecting dead connections before the TCP socket reports an error.
+- Keeping network proxies/load balancers from closing idle connections.
+- Helping client libraries detect when to reconnect.
 
-### Heartbeat không giúp gì?
+### What Heartbeats Do Not Help With
 
-- Không phát hiện một queue mất quorum khi AMQP connection còn sống.
-- Không chứng minh publisher confirm hoặc consumer DB commit.
-- Không thay TCP connect timeout, TLS handshake timeout hoặc HTTP health check.
-- Không sửa firewall chặn TCP port trước khi bắt tay.
-- Không phải lý do để đặt giá trị quá thấp và tạo false positive khi JVM GC pause/network congestion.
+- Do not detect a queue losing quorum while the AMQP connection stays alive.
+- Do not prove a publisher confirm or consumer DB commit.
+- Do not replace TCP connect timeouts, TLS handshake timeouts, or HTTP health checks.
+- Do not fix a firewall blocking the TCP port before handshake.
+- Should not be set aggressively low, which causes false positives during JVM GC pauses or brief network congestion.
 
-Trong RabbitMQ, heartbeat được thương lượng giữa client/server; cách chọn giá trị chịu ảnh hưởng client implementation và RabbitMQ version. **Không tự suy heartbeats luôn được gửi chính xác một lần mỗi giây**.
+In RabbitMQ, heartbeats are negotiated between client and server; exact timing depends on client implementation and RabbitMQ version. **Do not assume heartbeats are always sent strictly once per second.**
 
-## 12. Đường đi chính của client: từ socket tới `connection.open-ok`
+## 12. Client Main Path: From Socket to `connection.open-ok`
 
-AMQP 0-9-1 kết nối bắt đầu bằng **protocol header 8 bytes**, trước các method frames:
+An AMQP 0-9-1 connection begins with an **8-byte protocol header** before any method frames:
 
 ```text
 ASCII:  "AMQP" + 0x00 + 0x00 + 0x09 + 0x01
@@ -361,7 +361,7 @@ Hex:    41 4D 51 50 00 00 09 01
 Meaning: AMQP protocol header for 0-9-1
 ```
 
-Sau header, broker/client trao đổi:
+After the header, broker and client exchange:
 
 ```mermaid
 sequenceDiagram
@@ -378,51 +378,50 @@ sequenceDiagram
     Note over C,B: AMQP connection established, now channels can be opened
 ```
 
-### Các bước cần hiểu
+### Steps to Understand
 
-| Bước | Ý nghĩa | Lỗi thường gặp |
+| Step | Meaning | Common Errors |
 | --- | --- | --- |
-| TCP connect | Socket tới IP:port | DNS, `ECONNREFUSED`, timeout |
-| Optional TLS | Kênh bảo mật trước AMQP | CA/SAN/cipher/protocol mismatch |
-| AMQP protocol header | Chọn protocol version | Nhầm cổng HTTP/AMQP 1.0/stream |
-| `connection.start` | Broker công bố auth mechanisms/server properties | Client không hiểu/không hỗ trợ auth |
-| `connection.start-ok` | Client gửi auth response | User/pass/mechanism sai |
-| `connection.tune`/`tune-ok` | Đàm phán limits/heartbeat | Values không tương thích |
-| `connection.open` | Yêu cầu virtual host | Vhost không tồn tại/permission |
-| `connection.open-ok` | Broker chấp nhận vhost | Kết nối AMQP sẵn để mở channels |
+| TCP connect | Socket to IP:port | DNS, `ECONNREFUSED`, timeout |
+| Optional TLS | Encrypted channel before AMQP | CA/SAN/cipher/protocol mismatch |
+| AMQP protocol header | Selects protocol version | Wrong port (HTTP/AMQP 1.0/stream) |
+| `connection.start` | Broker advertises auth mechanisms/server properties | Client does not understand/support auth |
+| `connection.start-ok` | Client sends auth response | Wrong username/password/mechanism |
+| `connection.tune`/`tune-ok` | Negotiates limits/heartbeat | Incompatible values |
+| `connection.open` | Requests virtual host | Missing vhost or permission denied |
+| `connection.open-ok` | Broker accepts vhost | AMQP connection ready to open channels |
 
-**Sự kiện nhận `connection.open-ok` mới chứng minh hoàn thành AMQP connection handshake**, không chứng minh exchange/queue nào tồn tại hoặc business flow sẵn sàng.
+**Receiving `connection.open-ok` only proves the AMQP connection handshake succeeded**; it does not prove any exchange/queue exists or that the business flow is ready.
 
+## 13. `channel 0` and the Meaning of Negotiated Limits
 
-## 13. `channel 0` và ý nghĩa của các giới hạn được đàm phán
+In AMQP 0-9-1, **connection-level methods** and heartbeats use **channel 0**. Application channels are normally numbered **1, 2, 3…** within the connection scope.
 
-Trong AMQP 0-9-1, **connection-level methods** và heartbeat sử dụng **channel 0**. Các channel ứng dụng thường được đánh số **1, 2, 3…** trong phạm vi connection.
+In `connection.tune`, the broker proposes three key values:
 
-Trong `connection.tune`, broker công bố ba giá trị quan trọng:
-
-| Tham số | Ý nghĩa | Hệ quả khi vận hành |
+| Parameter | Meaning | Operational Impact |
 | --- | --- | --- |
-| `channel-max` | Giới hạn số channel ID/độ rộng multiplex cho connection | Quá nhiều channels có thể chạm giới hạn hoặc tiêu thụ nhiều broker resources |
-| `frame-max` | Kích thước frame AMQP tối đa được đàm phán | Body lớn phải tách thành nhiều content body frames |
-| `heartbeat` | Chu kỳ/timeout heartbeat theo cơ chế protocol/client | Cần cân bằng phát hiện failure và false positives |
+| `channel-max` | Limit on channel IDs/multiplex width per connection | Too many channels can hit the limit or consume substantial broker resources |
+| `frame-max` | Maximum negotiated AMQP frame size | Larger bodies must split across multiple content body frames |
+| `heartbeat` | Heartbeat interval/timeout per protocol/client mechanism | Must balance failure detection speed against false positives |
 
-**`connection.tune-ok` là kết quả thương lượng**, không phải chỉ copy mọi giá trị của broker. Java client có thể đề xuất limits thông qua `ConnectionFactory` trước `newConnection()`.
+**`connection.tune-ok` is a negotiated outcome**, not necessarily a blind echo of broker defaults. The Java client can propose limits via `ConnectionFactory` before `newConnection()`.
 
-### Channel-max không phải consumer prefetch
+### `channel-max` Is Not Consumer Prefetch
 
-`channel-max` nói về số **channels** trong một connection; `basic.qos(prefetch-count)` nói về giới hạn số **deliveries chưa ACK** đối với consumer/channel theo cách RabbitMQ áp dụng. Hai tham số hoàn toàn khác.
+`channel-max` limits the number of **channels** on a connection; `basic.qos(prefetch-count)` limits **unacknowledged deliveries** for a consumer/channel per RabbitMQ's rules. They are completely unrelated parameters.
 
-### Frame-max không phải maximum message size
+### `frame-max` Is Not Maximum Message Size
 
-`frame-max` giới hạn từng **frame**; content body có thể đi qua nhiều frames. Broker có thể có **giới hạn message size** riêng, độc lập với frame-max. Tăng frame-max không giúp gửi message lớn vượt broker message-size limit.
+`frame-max` limits each individual **frame**; a content body can span multiple frames. The broker may enforce a separate **maximum message size** independently of `frame-max`. Raising `frame-max` will not let you exceed a broker message-size limit.
 
-### Heartbeat = 0 có nên dùng?
+### Should `heartbeat = 0` Be Used?
 
-Một số configuration cho phép heartbeat 0 để vô hiệu hóa heartbeat theo quy tắc thương lượng, nhưng **không nên dùng để che vấn đề timeout hoặc network path**. Trong mạng có LB/proxy idle timeout, tắt heartbeat có thể làm mất cơ chế phát hiện lỗi nhanh.
+Some configurations allow `heartbeat = 0` to disable heartbeats under negotiation rules, yet **you should not use it to mask timeouts or network issues**. Across networks with LB/proxy idle timeouts, disabling heartbeats removes fast dead-connection detection.
 
-## 14. Kết nối đã mở vẫn cần `channel.open`
+## 14. Once Connected, `channel.open` Is Still Needed
 
-Client có thể mở các channels logic sau `connection.open-ok`:
+The client can open logical channels after `connection.open-ok`:
 
 ```mermaid
 sequenceDiagram
@@ -440,41 +439,41 @@ sequenceDiagram
     B-->>C: basic.consume-ok (channel 2)
 ```
 
-Mỗi frame có **channel ID**. Broker biết frame của `queue.declare` thuộc channel 1 và `basic.deliver` thuộc channel 2 ngay cả khi bytes của các frames được interleave trên cùng TCP socket.
+Every frame carries a **channel ID**. The broker knows `queue.declare` frames belong to channel 1 and `basic.deliver` frames belong to channel 2 even when their bytes interleave on the same TCP socket.
 
-### Phân loại lỗi theo phạm vi
+### Classifying Errors by Scope
 
-- Sai queue declaration arguments có thể dẫn tới **channel.close** (ví dụ `PRECONDITION_FAILED`), nhưng connection còn sống và các channels khác có thể tiếp tục.
-- Authentication hoặc virtual host error xảy ra ở **connection negotiation** có thể làm **connection không mở thành công**.
-- Network/TLS failure làm socket đóng, kéo theo **mọi channels** bên trong connection mất.
-- Nếu channel bị đóng, các consumer deliveries chưa ACK trên channel đó có thể được đưa ra để giao lại theo semantics/queue type.
-- Java client automatic recovery có thể mở lại connection/channels và consumers nhưng **không “quay ngược thời gian”** cho các publish chưa được confirm. Application/outbox vẫn chịu trách nhiệm retry và idempotency.
+- Invalid queue declaration arguments can trigger **`channel.close`** (e.g., `PRECONDITION_FAILED`), while the connection stays alive and other channels keep running.
+- Authentication or virtual host errors during **connection negotiation** prevent the **connection from opening**.
+- Network/TLS failures close the socket, taking down **every channel** on that connection.
+- When a channel closes, unacknowledged consumer deliveries on that channel become eligible for redelivery per queue semantics/type.
+- Java client automatic recovery can reopen connections/channels and consumers, yet it **cannot “turn back time”** for unconfirmed publishes. The application/outbox remains responsible for retries and idempotency.
 
-## 15. Các loại method theo mô hình request–response và asynchronous
+## 15. Method Categories: Request–Response vs. Asynchronous
 
-Không phải method nào cũng có response ngay lập tức:
+Not every method has an immediate synchronous response:
 
-| Kiểu trao đổi | Ví dụ | Ý nghĩa |
+| Exchange Pattern | Example | Meaning |
 | --- | --- | --- |
-| **Synchronous request/ok** | `channel.open → open-ok` | Client đợi broker xác nhận channel |
-| **Synchronous request/ok** | `queue.declare → declare-ok` | Broker phản hồi khai báo hoặc lỗi |
-| **Synchronous request/ok** | `queue.bind → bind-ok` | Broker phản hồi binding |
-| **Asynchronous command** | `basic.publish` | Không có method `basic.publish-ok` |
-| **Asynchronous delivery** | `basic.deliver` | Broker đẩy message tới consumer |
-| **Asynchronous acknowledge** | `basic.ack` | Một chiều, không có `basic.ack-ok` |
-| **Asynchronous return** | `basic.return` | Broker trả unroutable message khi mandatory |
-| **Protocol error** | `channel.close`/`connection.close` | Peer thông báo đóng với reply code/text |
-| **Control/heartbeat** | Heartbeat frame | Không phải user business request |
+| **Synchronous request/ok** | `channel.open → open-ok` | Client waits for broker to confirm channel creation |
+| **Synchronous request/ok** | `queue.declare → declare-ok` | Broker confirms declaration or returns error |
+| **Synchronous request/ok** | `queue.bind → bind-ok` | Broker confirms binding |
+| **Asynchronous command** | `basic.publish` | There is no `basic.publish-ok` method |
+| **Asynchronous delivery** | `basic.deliver` | Broker pushes a message to a consumer |
+| **Asynchronous acknowledge** | `basic.ack` | One-way; there is no `basic.ack-ok` |
+| **Asynchronous return** | `basic.return` | Broker returns an unroutable message when `mandatory` |
+| **Protocol error** | `channel.close`/`connection.close` | Peer signals close with reply code/text |
+| **Control/heartbeat** | Heartbeat frame | Not a user business request |
 
-Một số methods có cờ `no-wait` để không đợi `*-ok`; việc bỏ đợi response **không chứng minh operation thành công**. Nếu dùng no-wait mà khai báo sai, lỗi có thể xuất hiện dưới dạng **channel.close** bất đồng bộ.
+Some methods include a `no-wait` flag to skip waiting for `*-ok`; skipping the response **does not prove the operation succeeded**. If a `no-wait` declaration is invalid, the error surfaces asynchronously via **`channel.close`**.
 
-### Không nhầm Java return value với broker confirmation
+### Do Not Mistake a Java Return Value for Broker Confirmation
 
-`channel.basicPublish(...)` thường trả về sau khi client library đã xử lý lời gọi/writes theo implementation; **không** có bảo đảm business message đã durably accepted chỉ vì method Java trả về không exception. Muốn biết broker acceptance theo protocol, dùng **publisher confirms**.
+`channel.basicPublish(...)` typically returns once the client library finishes queuing/writing the frames per its implementation; there is **no guarantee** a business message was durably accepted just because the Java method returned without throwing. To know broker acceptance at the protocol level, use **publisher confirms**.
 
-## 16. Exchange, queue, binding: chuỗi khai báo topology
+## 16. Exchanges, Queues, Bindings: Topology Declaration Sequence
 
-Một application cần exchange `orders.events` (topic), queue `orders.created.q` (durable) và binding key `orders.created`.
+Suppose an application needs a `topic` exchange `orders.events`, a durable queue `orders.created.q`, and binding key `orders.created`.
 
 ```mermaid
 sequenceDiagram
@@ -489,27 +488,27 @@ sequenceDiagram
     Note over C,B: Topology created; this did not publish any business message
 ```
 
-### Đặc điểm từng method
+### Characteristics of Each Method
 
-- `exchange.declare`: đặt tên exchange, type (`direct`/`topic`/`fanout`/`headers` hoặc plugin exchange), durability và flags.
-- `queue.declare`: khai báo queue type, durable/exclusive/auto-delete và optional arguments.
-- `queue.bind`: gắn queue với exchange theo routing key/arguments.
-- `queue.unbind`: gỡ binding; **có thể làm message đi vào đường khác hoặc không route**.
-- `exchange.delete` và `queue.delete`: thao tác **thay đổi/xóa topology**, cần ownership/data-safety gate.
+- `exchange.declare`: sets exchange name, type (`direct`/`topic`/`fanout`/`headers`, or plugin exchange), durability, and flags.
+- `queue.declare`: sets queue type, durable/exclusive/auto-delete, and optional arguments.
+- `queue.bind`: attaches a queue to an exchange by routing key/arguments.
+- `queue.unbind`: removes a binding; **can route future messages elsewhere or leave them unroutable**.
+- `exchange.delete` and `queue.delete`: **topology-altering/destructive operations** requiring ownership and data-safety checks.
 
-### Idempotent declaration có giới hạn
+### Bounded Idempotency of Declarations
 
-Khai báo lặp **cùng tên và cùng các thuộc tính tương đương** thường được chấp nhận. Nhưng khai báo durable queue cũ thành non-durable, hoặc từ classic sang quorum bằng `queue.declare` với arguments khác có thể gây `PRECONDITION_FAILED`, broker đóng channel.
+Repeating declarations with **the same name and equivalent attributes** is normally accepted. However, redeclaring an existing durable queue as non-durable, or changing classic to quorum via `queue.declare` with mismatched arguments, triggers `PRECONDITION_FAILED` and closes the channel.
 
-**Không purge/xóa queue có dữ liệu chỉ để “thử lại declaration”.** Kiểm tra topology hiện trạng, queue type, policies và phương án migration.
+**Do not purge or delete a queue holding data just to “retry a declaration”.** Inspect existing topology, queue type, policies, and plan a proper migration.
 
-### Passive declaration
+### Passive Declaration
 
-`queue.declare(passive=true)` kiểm tra queue đã tồn tại; không tạo mới. Khi queue thiếu, broker có thể đóng channel với `NOT_FOUND`. Đây là công cụ hữu ích cho canary nhưng có **side effect đóng channel** trong trường hợp lỗi, nên không nên chạy trên channel đang mang consumer deliveries quan trọng.
+`queue.declare(passive=true)` checks whether a queue exists without creating it. If missing, the broker closes the channel with `NOT_FOUND`. This is handy for canary checks, yet because failures have the **side effect of closing the channel**, avoid running it on a channel carrying active consumer deliveries.
 
-## 17. Một ví dụ gửi message hoàn chỉnh trên wire
+## 17. A Complete Message Send on the Wire
 
-Giả sử producer đã có connection, mở channel 1 và exchange/binding tồn tại:
+Suppose the producer has a connection, channel 1 open, and the exchange/binding already exist:
 
 ```text
 Client → Broker, Channel 1
@@ -523,25 +522,25 @@ FRAME type=1 (METHOD):
 
 FRAME type=2 (CONTENT HEADER):
   content-class=Basic(60)
-  body-size=27  # chỉ minh họa; cần khớp UTF-8 bytes thực tế
+  body-size=27  # illustrative only; must match actual UTF-8 bytes
   properties:
     content-type="application/json"
     delivery-mode=2
     message-id="evt-101"
 
 FRAME type=3 (CONTENT BODY):
-  bytes="{... JSON payload ...}"  # độ dài phụ thuộc body thực
+  bytes="{... JSON payload ...}"  # length depends on actual body
 
 Broker:
   exchange routing → matching queues
   queues accept according to semantics
 ```
 
-**Lưu ý độ dài:** Dòng `body-size=27` trong sơ đồ là ví dụ, không tương ứng với literal text `"{... JSON payload ...}"`. Trên wire thực, content header phải ghi **chính xác số bytes body** và body frames cộng lại đúng độ dài đó.
+**Length note:** `body-size=27` in the diagram is illustrative and does not match the literal text `"{... JSON payload ...}"`. On the real wire, the content header must declare **the exact byte length of the body**, and the body frames must sum to that exact length.
 
-### Nếu broker không route được?
+### What If the Broker Cannot Route It?
 
-Với `mandatory=true` và không có queue destination hợp lệ, broker gửi:
+With `mandatory=true` and no valid destination queue, the broker sends:
 
 ```text
 Broker → Client, same publisher channel:
@@ -553,9 +552,9 @@ If publisher confirms enabled:
   basic.ack or basic.nack for publish sequence as appropriate
 ```
 
-Đừng nghĩ `basic.return` là consumer reject hay NACK. Return nói về **routing tới queue**, không nói consumer xử lý thành công hay thất bại.
+Do not think of `basic.return` as a consumer reject or NACK. Returns report **routing to queues**, not whether a consumer succeeded or failed.
 
-## 18. `basic.publish` khác `basic.deliver` như thế nào?
+## 18. How `basic.publish` Differs from `basic.deliver`
 
 ```mermaid
 flowchart LR
@@ -566,23 +565,23 @@ flowchart LR
     EX -.->|"basic.return + header + body when mandatory/unroutable"| P
 ```
 
-| Thuộc tính | `basic.publish` | `basic.deliver` |
+| Attribute | `basic.publish` | `basic.deliver` |
 | --- | --- | --- |
-| Ai gửi method frame? | Producer client | Broker |
-| Ai nhận? | Broker exchange | Consumer client |
-| Chỉ định exchange/routing-key? | Có | Broker gửi exchange/routing-key gốc trong delivery |
-| Có content header/body? | Có | Có |
-| Có delivery tag? | Publish không dùng consumer delivery tag | Có, tag scoped theo consumer channel |
-| Có consumer tag? | Không | Có |
-| Có `redelivered` flag? | Không | Có |
-| Xác nhận? | Publisher confirms nếu bật | Consumer ACK/NACK nếu dùng manual ack |
-| Ý nghĩa business? | Phát thông điệp | Giao một delivery, chưa phải DB commit |
+| Who sends the method frame? | Producer client | Broker |
+| Who receives it? | Broker exchange | Consumer client |
+| Specifies exchange/routing-key? | Yes | Broker includes original exchange/routing-key in delivery |
+| Has content header/body? | Yes | Yes |
+| Has a delivery tag? | Publish does not use a consumer delivery tag | Yes, scoped to the consumer channel |
+| Has a consumer tag? | No | Yes |
+| Has a `redelivered` flag? | No | Yes |
+| Confirmation? | Publisher confirms if enabled | Consumer ACK/NACK if manual ack |
+| Business meaning? | Emits a message | Delivers one attempt, not a DB commit |
 
-Một message đã publish có thể route tới **nhiều queues**. Broker sẽ giao riêng tới consumers của từng queue, có **delivery tags khác nhau**. Vì thế không thể dùng publisher publish sequence hoặc consumer delivery tag làm **global business event ID**.
+One published message can route to **multiple queues**. The broker delivers separately to each queue's consumers with **different delivery tags**. Thus, neither a publisher publish sequence nor a consumer delivery tag can serve as a **global business event ID**.
 
-## 19. Publisher confirms: protocol extension giải quyết khoảng mù nào?
+## 19. Publisher Confirms: Which Blind Spot Does This Extension Close?
 
-Without confirms, nếu connection mất sau `basic.publish`, producer không biết broker đã nhận/commit message chưa. RabbitMQ hỗ trợ publisher confirms:
+Without confirms, if a connection drops after `basic.publish`, the producer cannot tell whether the broker received/committed the message. RabbitMQ provides publisher confirms:
 
 ```mermaid
 sequenceDiagram
@@ -599,29 +598,29 @@ sequenceDiagram
     B-->>P: basic.nack delivery-tag=2 (failure scenario)
 ```
 
-Sau `confirm.select-ok`, mỗi publish trên **channel đó** có sequence number theo cơ chế confirms. Broker gửi `basic.ack` hoặc `basic.nack` với `delivery-tag` để producer map tới outstanding publishes. `multiple=true` có thể xác nhận **một dải** sequence numbers.
+After `confirm.select-ok`, every publish on **that channel** receives a sequence number under confirm semantics. The broker sends `basic.ack` or `basic.nack` with `delivery-tag` so the producer correlates against outstanding publishes. `multiple=true` can confirm **a range** of sequence numbers.
 
-### Điều cần nhớ
+### Key Points to Remember
 
-- Sequence numbers dùng cho **publisher confirms trên channel xuất bản**, không phải business IDs.
-- Broker có thể xác nhận **không đồng nhất với thứ tự publish** trong các tình huống xử lý nội bộ; producer phải map đúng sequence numbers và xử lý `multiple`.
-- Confirm ACK chứng minh broker **đã chấp nhận publish** theo queue/routing/durability semantics, nhưng **không chứng minh consumer đã ACK hoặc DB commit**.
-- Confirm NACK cho biết broker không thể xác nhận publish đó; application cần giữ event để retry.
-- Timeout hoặc connection drop **không tự đồng nghĩa NACK**. Trạng thái là **IN_DOUBT**; retry cùng logical `messageId` với consumer idempotency.
-- Kết hợp `mandatory=true` và `basic.return` để phát hiện unroutable; confirm ACK **có thể đi kèm return** cho message không route.
+- Sequence numbers belong to **publisher confirms on the publishing channel**, not business IDs.
+- The broker may confirm **out of publish order** under internal scheduling; producers must track sequence numbers accurately and handle `multiple`.
+- A confirm ACK proves the broker **accepted the publish** per queue/routing/durability semantics, yet **does not prove a consumer ACKed or committed to a DB**.
+- A confirm NACK tells the producer the broker could not confirm that publish; the application must retain the event for retry.
+- Timeouts or connection drops **do not automatically mean NACK**. The outcome is **IN_DOUBT**; retry with the same logical `messageId` paired with consumer idempotency.
+- Combine `mandatory=true` and `basic.return` to detect unroutable publishes; a confirm ACK **can accompany a return** for an unroutable message.
 
-### Bẫy tên `basic.ack`
+### The `basic.ack` Naming Trap
 
-**Cùng tên method `basic.ack`, hai ngữ cảnh:**
+**Same method name `basic.ack`, two distinct contexts:**
 
-1. Broker → publisher: xác nhận publish sequence **trên publisher confirm channel**.
-2. Consumer → broker: xác nhận delivery **trên consumer channel**.
+1. Broker → publisher: confirms a publish sequence **on the publisher confirm channel**.
+2. Consumer → broker: acknowledges a delivery **on the consumer channel**.
 
-Hướng truyền, tag state và business meaning hoàn toàn khác. Khi đọc packet trace, luôn ghi **direction + channel ID + connection + tag**.
+Direction, tag state, and business meaning are completely different. When reading packet traces, always note **direction + channel ID + connection + tag**.
 
-## 20. Mandatory return và thứ tự với publisher confirm
+## 20. Mandatory Return and Ordering with Publisher Confirms
 
-Với publisher confirms và mandatory flag trên channel, RabbitMQ sẽ gửi `basic.return` cho message unroutable rồi mới gửi confirm cho publish đó.
+With publisher confirms and `mandatory=true` on a channel, RabbitMQ sends `basic.return` for an unroutable message before sending the confirm for that publish.
 
 ```mermaid
 sequenceDiagram
@@ -635,23 +634,23 @@ sequenceDiagram
     Note over P: Publish confirmed but returned: routing failed
 ```
 
-### Vì sao "confirm ACK" vẫn có thể là lỗi ứng dụng?
+### Why Can a “Confirm ACK” Still Be an Application Failure?
 
-Broker có thể xử lý một publish attempt hợp lệ về mặt giao thức và xác nhận nó đã được xem xét, dù **không có queue nhận message**. Trong tình huống mandatory return, producer phải giữ business event pending/retry sau khi sửa topology.
+The broker can process a protocol-valid publish attempt and confirm that it evaluated it, even when **no queue accepted the message**. On a mandatory return, the producer must keep the business event pending/retried after fixing topology.
 
-| Tình huống | Return | Confirm | Cách hiểu |
+| Scenario | Return | Confirm | Interpretation |
 | --- | --- | --- | --- |
-| Exchange+binding route tới queue, broker xử lý bình thường | Không | ACK | Broker-level publish accepted; chưa biết consumer outcome |
-| Không có matching queue, mandatory=true | Có | ACK có thể xảy ra | **Unroutable**, không đánh dấu business delivered |
-| Broker không thể xử lý attempt | Tùy tình huống | NACK có thể xảy ra | Retry/error investigation |
-| Connection mất trước khi confirm | Có thể chưa thấy | Không thấy | **IN_DOUBT** |
-| Không có matching queue, mandatory=false | Không | ACK có thể xảy ra | Message có thể bị drop silently theo routing semantics |
+| Exchange+binding routes to queue, broker handles normally | No | ACK | Broker-level publish accepted; consumer outcome unknown |
+| No matching queue, `mandatory=true` | Yes | ACK may occur | **Unroutable**; do not mark business-delivered |
+| Broker cannot process the attempt | Depends | NACK may occur | Retry / investigate error |
+| Connection lost before confirm | May be unseen | Unseen | **IN_DOUBT** |
+| No matching queue, `mandatory=false` | No | ACK may occur | Message may be dropped silently per routing semantics |
 
-**Khuyến nghị ứng dụng:** bật correlated publisher confirms + mandatory returns, có outbox và stable event ID; không thay thế bằng `Thread.sleep` rồi kiểm tra queue depth.
+**Application recommendation:** enable correlated publisher confirms + mandatory returns, use an outbox and stable event IDs; never replace them with `Thread.sleep` followed by checking queue depth.
 
-## 21. Consumer đăng ký qua `basic.consume`
+## 21. Consumers Subscribing via `basic.consume`
 
-Một consumer subscribe queue với `basic.consume`, broker xác nhận bằng `basic.consume-ok` (trừ trường hợp no-wait). Khi message sẵn và có credit, broker gửi asynchronous `basic.deliver`.
+A consumer subscribes to a queue with `basic.consume`, and the broker replies with `basic.consume-ok` (unless `no-wait`). When messages are available and credit permits, the broker pushes asynchronous `basic.deliver` frames.
 
 ```mermaid
 sequenceDiagram
@@ -670,62 +669,62 @@ sequenceDiagram
     C->>B: basic.nack(tag=2, multiple=false, requeue=false)
 ```
 
-### Consumer tag khác delivery tag
+### Consumer Tag vs. Delivery Tag
 
-- **Consumer tag:** tên/ID đăng ký consumer trong channel; broker dùng để xác định consumer subscription.
-- **Delivery tag:** số tăng theo **channel delivery scope** giúp client ACK/NACK đúng delivery.
-- **Message ID:** business identifier trong properties; có thể do producer set và không bắt buộc unique theo broker.
-- **Publisher sequence:** số của confirm publish trên publisher channel, tách khỏi consumer delivery tag.
+- **Consumer tag:** registration name/ID of a consumer on a channel; used by the broker to identify the consumer subscription.
+- **Delivery tag:** an incrementing number scoped to the **channel delivery scope** used by the client to ACK/NACK a specific delivery.
+- **Message ID:** business identifier in properties; set by the producer and not enforced unique by the broker.
+- **Publisher sequence:** publish confirmation sequence number on the publisher channel, separate from consumer delivery tags.
 
-Không lấy `deliveryTag=5` của channel 2 để ACK trên channel 4. Broker có thể đóng channel với `PRECONDITION_FAILED / unknown delivery tag`.
+Never take `deliveryTag=5` from channel 2 and ACK it on channel 4. The broker may close the channel with `PRECONDITION_FAILED / unknown delivery tag`.
 
-## 22. `basic.ack`, `basic.reject`, `basic.nack` của consumer
+## 22. Consumer `basic.ack`, `basic.reject`, and `basic.nack`
 
-| Method | Fields quan trọng | Ý nghĩa |
+| Method | Important Fields | Meaning |
 | --- | --- | --- |
-| `basic.ack` | `delivery-tag`, `multiple` | Xác nhận đã xử lý delivery; broker bỏ trạng thái unacked |
-| `basic.reject` | `delivery-tag`, `requeue` | Reject **một** delivery |
-| `basic.nack` (RabbitMQ extension) | `delivery-tag`, `multiple`, `requeue` | Negative acknowledge một delivery hoặc nhiều deliveries theo tag |
-| `basic.recover` | `requeue` | Yêu cầu recover outstanding unacked deliveries theo semantics |
+| `basic.ack` | `delivery-tag`, `multiple` | Confirms delivery processing; broker clears unacked state |
+| `basic.reject` | `delivery-tag`, `requeue` | Rejects **one** delivery |
+| `basic.nack` (RabbitMQ extension) | `delivery-tag`, `multiple`, `requeue` | Negatively acknowledges one or multiple deliveries by tag |
+| `basic.recover` | `requeue` | Requests recovery of outstanding unacked deliveries per semantics |
 
-### `multiple` hoạt động thế nào?
+### How Does `multiple` Work?
 
-- `multiple=false`: ACK/NACK một delivery tag.
-- `multiple=true`: ACK/NACK những outstanding deliveries có tag **tối đa tới tag được chỉ định** trên **cùng channel**.
-- Nếu nhiều worker threads cùng dùng một channel và gửi bulk ACK mà không quản lý các in-flight tasks, có thể vô tình ACK một delivery chưa xử lý xong.
+- `multiple=false`: ACKs/NACKs a single delivery tag.
+- `multiple=true`: ACKs/NACKs all outstanding deliveries **up to and including the specified tag** on the **same channel**.
+- If multiple worker threads share a channel and send bulk ACKs without coordinating in-flight tasks, you can accidentally ACK deliveries still being processed.
 
-### `requeue=false` có phải chắc chắn sang DLQ?
+### Does `requeue=false` Guarantee Delivery to a DLQ?
 
-**Không.** Nếu queue có DLX phù hợp, message có thể được dead-letter; nếu không có hoặc routing DLX thất bại, message có thể bị discard. Dead-lettering durability/transfer guarantees còn tùy queue type, version và strategy. Không dùng `basicNack(tag,false,false)` như “một lệnh retry chắc chắn”.
+**No.** If the queue has a valid DLX configured, the message may be dead-lettered; if there is none or DLX routing fails, the message may be discarded. Dead-lettering durability and transfer guarantees also depend on queue type, version, and strategy. Do not treat `basicNack(tag,false,false)` as “a guaranteed retry command”.
 
-### Manual ACK và at-least-once
+### Manual ACK and At-Least-Once
 
-Consumer nên ACK **sau khi commit local business transaction**. Nếu crash sau commit trước ACK, broker có thể redeliver; do đó ứng dụng cần inbox/idempotency để giữ **một logical business effect**, không hứa exactly-once physical delivery.
+A consumer should ACK **after committing the local business transaction**. If it crashes after commit and before ACK, the broker can redeliver; therefore the application needs an inbox/idempotency check to preserve **one logical business effect**, rather than expecting exactly-once physical delivery.
 
-## 23. `basic.get` khác `basic.consume`
+## 23. `basic.get` vs. `basic.consume`
 
-AMQP 0-9-1 có hai cách nhận:
+AMQP 0-9-1 provides two consumption modes:
 
-| Phương thức | Tính chất | Khi nên dùng |
+| Method | Behavior | When to Use |
 | --- | --- | --- |
-| `basic.consume` | Broker đẩy deliveries bất đồng bộ khi có message/credit | Consumers xử lý liên tục; recommended phần lớn workloads |
-| `basic.get` | Client hỏi một message, broker trả `basic.get-ok` + content hoặc `basic.get-empty` | Ad-hoc tools, thử nghiệm, một số diagnostic được phép |
+| `basic.consume` | Broker pushes deliveries asynchronously when messages and credit are available | Continuous consumers; recommended for most workloads |
+| `basic.get` | Client polls for one message; broker replies `basic.get-ok` + content or `basic.get-empty` | Ad-hoc tools, tests, authorized diagnostics |
 
-`basic.get` poll liên tục có thể kém hiệu quả hơn push consumer và tạo CPU/network overhead. Trong Spring AMQP, `RabbitTemplate.receive` thường liên quan basic.get; trong listener containers, broker đẩy basic.deliver.
+Continuous polling with `basic.get` is typically less efficient than a push consumer and creates CPU/network overhead. In Spring AMQP, `RabbitTemplate.receive` generally maps to `basic.get`, whereas listener containers use `basic.deliver` pushes.
 
-**Không dùng Management API “get messages” ở production như phương pháp peek vô hại**: ACK/requeue modes có tác dụng lên delivery state, thứ tự, TTL và message retention.
+**Do not use Management UI/API “get messages” in production as a harmless peek**: ACK/requeue modes affect delivery state, ordering, TTL, and message retention.
 
-## 24. Prefetch: giới hạn những deliveries chưa ACK
+## 24. Prefetch: Bounding Unacknowledged Deliveries
 
-`basic.qos(prefetch-count=N)` điều khiển lượng deliveries chưa được ACK mà broker có thể cấp cho consumer/channel theo semantics. RabbitMQ có khác biệt đáng chú ý so với cách hiểu channel-scoped thuần từ AMQP 0-9-1:
+`basic.qos(prefetch-count=N)` controls how many unacknowledged deliveries the broker may grant to a consumer/channel per its semantics. RabbitMQ has a notable difference from AMQP 0-9-1's purely channel-scoped interpretation:
 
-- Theo cách RabbitMQ áp dụng, `prefetch_count` thường được giới hạn **theo mỗi consumer mới trên channel** khi `global=false` (mặc định trong nhiều APIs).
-- Nếu bật `global=true`, RabbitMQ áp dụng **giới hạn chung ở channel** theo cách triển khai của RabbitMQ.
-- Khi có cả per-consumer và shared channel limits, broker có thể phải phối hợp để không vượt bất kỳ giới hạn nào, làm tăng overhead.
-- Tùy RabbitMQ version/config, có thể có default consumer prefetch nếu client không chỉ định.
-- Prefetch không thay concurrency count hoặc thread pool capacity trong application.
+- In RabbitMQ's standard behavior, `prefetch_count` is applied **per newly registered consumer on the channel** when `global=false` (the default in many APIs).
+- If `global=true` is enabled, RabbitMQ applies a **shared channel-level limit** per RabbitMQ's implementation.
+- When both per-consumer and shared channel limits exist, the broker must coordinate not to exceed either, adding overhead.
+- Depending on RabbitMQ version/config, a default consumer prefetch may apply if none is specified by the client.
+- Prefetch does not replace concurrency counts or thread pool sizing in the application.
 
-### Ví dụ
+### Example
 
 ```text
 Channel 2
@@ -740,34 +739,33 @@ This is NOT the same as an unconditional total of 10
 for the entire channel.
 ```
 
-**Tối ưu:** chọn prefetch theo processing latency, payload size, downstream DB capacity, consumer fairness và desired throughput. Prefetch quá lớn giữ nhiều deliveries `unacked` và có thể tạo load/duplicate spike khi consumer chết.
+**Tuning:** choose prefetch based on processing latency, payload size, downstream DB capacity, consumer fairness, and target throughput. Overly large prefetch holds too many `unacked` deliveries and can cause load/duplicate spikes if a consumer dies.
 
-## 25. `basic.cancel`, consumer cancellation và server-initiated events
+## 25. `basic.cancel`, Consumer Cancellation, and Server-Initiated Events
 
-Consumer không phải một thread blocking "đọc mãi" theo nghĩa protocol. Có các tín hiệu control:
+A consumer is not a thread blocking on a read forever in protocol terms. Control signals include:
 
-- `basic.cancel`: client yêu cầu hủy consumer registration.
-- `basic.cancel-ok`: broker trả lời yêu cầu hủy (theo semantics).
-- RabbitMQ có thể gửi **server-initiated consumer cancellation notifications**, ví dụ khi queue bị xóa hoặc không còn khả dụng. Java client cần có handler phù hợp.
-- `basic.recover` yêu cầu recover unacked deliveries; không phải một “khôi phục transaction DB”.
-- Khi connection/channel đóng, unacked deliveries cần được xử lý theo queue semantics và có thể redeliver cho consumer khác.
+- `basic.cancel`: client requests cancelling a consumer registration.
+- `basic.cancel-ok`: broker confirms the cancellation request (per semantics).
+- RabbitMQ can emit **server-initiated consumer cancellation notifications**, for instance when a queue is deleted or becomes unavailable. The Java client needs an appropriate handler.
+- `basic.recover` requests recovering unacked deliveries; it is not a “DB transaction rollback”.
+- When a connection/channel closes, unacked deliveries are handled per queue semantics and may be redelivered to another consumer.
 
-### Spring AMQP abstraction
+### Spring AMQP Abstraction
 
-`@RabbitListener` không trực tiếp cho developer thấy mọi `basic.consume-ok`, `basic.deliver`, `basic.cancel`. Listener container quản lý:
+`@RabbitListener` hides raw `basic.consume-ok`, `basic.deliver`, and `basic.cancel` calls from application code. The listener container manages:
 
-- Tạo/reconnect connection và channel.
-- Đăng ký consumers, prefetch, concurrency.
-- Gọi listener method khi nhận delivery.
-- ACK/NACK theo `AcknowledgeMode` và error handler.
-- Khôi phục consumer nếu connection bị gián đoạn.
+- Creating/reconnecting connections and channels.
+- Registering consumers, prefetch, and concurrency.
+- Invoking the listener method on delivery.
+- ACKing/NACKing according to `AcknowledgeMode` and error handlers.
+- Recovering consumers if the connection drops.
 
-Điều đó không loại bỏ wire protocol. Khi listener không xử lý message, cần nhìn log container và RabbitMQ consumer state để biết lỗi đã xảy ra ở **connection**, **channel**, **subscription**, **delivery** hay **business handler**.
+That does not eliminate the wire protocol. When a listener stops processing messages, inspect container logs and RabbitMQ consumer state to tell whether the fault occurred at **connection**, **channel**, **subscription**, **delivery**, or **business handler**.
 
+## 26. Channel Errors vs. Connection Errors: Different Close Scopes
 
-## 26. Lỗi channel và lỗi connection: phạm vi đóng khác nhau
-
-AMQP 0-9-1 có các method `channel.close` và `connection.close` cùng reply code/text. Lỗi khi khai báo một queue có thể chỉ đóng **channel đó**, trong khi lỗi socket, TLS hoặc connection-level protocol khiến mọi channels cùng mất.
+AMQP 0-9-1 defines `channel.close` and `connection.close` methods carrying reply codes and text. A queue declaration mistake may close only **that channel**, whereas socket, TLS, or connection-level protocol errors take down every channel on the connection.
 
 ```mermaid
 sequenceDiagram
@@ -781,21 +779,21 @@ sequenceDiagram
     B-->>C: channel.open-ok
 ```
 
-| Lỗi | Gợi ý nguyên nhân | Phạm vi thường gặp |
+| Error | Likely Cause | Typical Scope |
 | --- | --- | --- |
-| `404 NOT_FOUND` | Passive declare/consume queue không tồn tại | Channel close |
-| `403 ACCESS_REFUSED` | Thiếu quyền với vhost/queue/exchange | Channel hoặc connection tùy bước |
-| `405 RESOURCE_LOCKED` | Exclusive queue thuộc connection khác | Channel close |
-| `406 PRECONDITION_FAILED` | Queue arguments khác, unknown delivery tag | Channel close |
-| `connection.close` | Protocol/auth/session error | Connection và mọi channels |
-| TCP `ECONNREFUSED` | Đích không có listener/active reject | Trước AMQP handshake |
-| `SSLHandshakeException` | CA/SAN/cipher/protocol | Trước AMQP methods |
+| `404 NOT_FOUND` | Passive declare/consume on missing queue | Channel close |
+| `403 ACCESS_REFUSED` | Insufficient permissions on vhost/queue/exchange | Channel or connection depending on step |
+| `405 RESOURCE_LOCKED` | Exclusive queue owned by another connection | Channel close |
+| `406 PRECONDITION_FAILED` | Mismatched queue arguments, unknown delivery tag | Channel close |
+| `connection.close` | Protocol/auth/session error | Connection and all channels |
+| TCP `ECONNREFUSED` | No listener at destination / active reject | Before AMQP handshake |
+| `SSLHandshakeException` | CA/SAN/cipher/protocol mismatch | Before AMQP methods |
 
-**Không phải login error nào cũng xuất hiện một `connection.close` method quan sát được**: broker hoặc proxy có thể đóng socket trước/giữa handshake. Đọc cả log broker và exception chain.
+**Not every login error produces an observable `connection.close` method**: the broker or proxy may close the socket before or mid-handshake. Read both broker logs and the full exception chain.
 
-Khi channel đóng, outstanding publisher confirms có thể **IN_DOUBT**, consumer subscriptions bị hủy và unacked deliveries có thể redeliver. Không tiếp tục gọi methods trên Channel đã closed. Nếu declaration vẫn sai, tạo channel mới rồi lặp câu lệnh không làm hệ thống khỏe.
+When a channel closes, outstanding publisher confirms may become **IN_DOUBT**, consumer subscriptions are cancelled, and unacked deliveries may redeliver. Do not keep calling methods on a closed `Channel`. If a declaration is still invalid, opening a new channel and repeating the same command will not fix the system.
 
-## 27. Đóng sạch và mất TCP socket đột ngột
+## 27. Graceful Close vs. Sudden TCP Socket Loss
 
 ```mermaid
 sequenceDiagram
@@ -808,7 +806,7 @@ sequenceDiagram
     Note over C,B: TCP socket closes gracefully
 ```
 
-Ngược lại, khi process bị kill hoặc mạng đứt, **không bắt buộc có close/close-ok**:
+Conversely, when a process is killed or the network drops, **no `close/close-ok` handshake occurs**:
 
 ```text
 Process crash / TCP path failure
@@ -819,11 +817,11 @@ Process crash / TCP path failure
     -> app-level event IDs/outbox/inbox still required
 ```
 
-Graceful protocol close cũng **không chứng minh** consumer đã commit transaction. Trước shutdown, producer xử lý pending confirms/outbox và consumer cần ACK-after-commit.
+Even a graceful protocol close **does not prove** consumers committed transactions. Before shutdown, producers must drain/handle pending confirms/outbox and consumers must ACK-after-commit.
 
-## 28. Connection blocked và backpressure
+## 28. `connection.blocked` and Backpressure
 
-RabbitMQ có thể chủ động hạn chế publishers khi memory/disk resource alarm xảy ra. Extension `connection.blocked`/`connection.unblocked` và TCP flow control là những tín hiệu hữu ích.
+RabbitMQ can actively throttle publishers when memory or disk resource alarms trigger. The `connection.blocked`/`connection.unblocked` extensions and TCP flow control provide key signals.
 
 ```mermaid
 sequenceDiagram
@@ -837,15 +835,15 @@ sequenceDiagram
     B-->>P: connection.unblocked
 ```
 
-- AMQP 0-9-1 định nghĩa `channel.flow`, nhưng RabbitMQ **không nên được giả định** điều khiển publishers bằng method đó; broker dùng connection blocking/TCP backpressure.
-- `connection.blocked` **không phải** publisher `basic.nack`; còn outstanding confirms phải được theo dõi.
-- `basic.qos` là consumer delivery credit/prefetch, **không phải** publish rate limiter.
-- Khi publishers bị block, ưu tiên kiểm tra `rabbitmq-diagnostics alarms`, consumers/ACK rate, queue age, disk headroom và quorum.
-- Không purge message hoặc tắt publisher confirms chỉ để biểu đồ throughput tăng; dùng outbox, bounded in-flight và backoff.
+- AMQP 0-9-1 defines `channel.flow`, yet RabbitMQ **should not be assumed** to throttle publishers via that method; the broker uses connection blocking and TCP backpressure.
+- `connection.blocked` is **not** publisher `basic.nack`; outstanding confirms must still be tracked.
+- `basic.qos` is consumer delivery credit/prefetch, **not** a publish rate limiter.
+- When publishers are blocked, check `rabbitmq-diagnostics alarms`, consumers/ACK rates, queue age, disk headroom, and quorum first.
+- Never purge messages or disable publisher confirms just to make throughput graphs rise; use an outbox, bounded in-flight counts, and backoff.
 
-## 29. AMQP transactions khác publisher confirms và PostgreSQL transaction
+## 29. AMQP Transactions vs. Publisher Confirms vs. PostgreSQL Transactions
 
-AMQP 0-9-1 có `Tx` class với `tx.select`, `tx.commit`, `tx.rollback` và các `*-ok` methods. Nhưng:
+AMQP 0-9-1 has a `Tx` class with `tx.select`, `tx.commit`, `tx.rollback`, and `*-ok` methods. However:
 
 ```text
 PostgreSQL BEGIN / COMMIT
@@ -857,14 +855,14 @@ Publisher confirms
 Consumer basic.ack
 ```
 
-- AMQP transactions áp dụng trên **channel/protocol scope**, không tự điều phối PostgreSQL/HTTP.
-- Publisher confirms và AMQP transaction mode không nên kích hoạt cùng nhau trên một channel; chúng là những cơ chế khác nhau.
-- Dùng RabbitMQ transaction không tự giải quyết **dual-write gap** nếu DB commit thành công mà AMQP commit thất bại, hoặc ngược lại.
-- Để xây nghiệp vụ reliable, dùng **transactional outbox + publisher confirms + idempotent consumer/inbox**, tùy requirements.
+- AMQP transactions apply at **channel/protocol scope** and do not coordinate PostgreSQL or HTTP calls.
+- Publisher confirms and AMQP transaction mode should not be enabled together on the same channel; they are distinct mechanisms.
+- Using RabbitMQ transactions does not solve the **dual-write gap** if a DB commits and the AMQP commit fails, or vice versa.
+- To build reliable workflows, use **transactional outbox + publisher confirms + idempotent consumer/inbox**, per requirements.
 
-## 30. RPC qua request/reply: method frames vẫn là publish/deliver
+## 30. RPC over Request/Reply: Method Frames Are Still Publish/Deliver
 
-Một request/reply pattern thực chất cũng publish/consume thông điệp:
+A request/reply pattern still simply publishes and consumes messages:
 
 ```mermaid
 sequenceDiagram
@@ -879,11 +877,11 @@ sequenceDiagram
     R->>B: basic.ack reply if manual ACK
 ```
 
-`correlation_id` giúp requester ghép reply với request, `reply_to` chỉ đích reply. Không có "exactly-once RPC" tự động: worker có thể hoàn thành nhưng reply chậm/mất, client timeout rồi retry. Dùng server-side idempotency và timeouts được kiểm soát. Trong Spring AMQP, `RabbitTemplate.convertSendAndReceive(...)`/`AsyncRabbitTemplate` là abstractions; cần test implementation reply queue/direct reply-to theo version.
+`correlation_id` lets the requester match replies to requests, and `reply_to` specifies the reply destination. There is no automatic “exactly-once RPC”: a worker may finish while the reply is delayed or lost, causing the client to time out and retry. Use server-side idempotency and controlled timeouts. In Spring AMQP, `RabbitTemplate.convertSendAndReceive(...)` and `AsyncRabbitTemplate` provide abstractions; test reply-queue or direct reply-to behavior for your version.
 
-## 31. Giải mã một heartbeat frame và một method frame bằng hex
+## 31. Decoding a Heartbeat Frame and a Method Frame in Hex
 
-Heartbeat frame không payload, tổng cộng **8 bytes**:
+An empty-payload heartbeat frame is **8 bytes** total:
 
 ```text
 08 00 00 00 00 00 00 CE
@@ -894,7 +892,7 @@ Heartbeat frame không payload, tổng cộng **8 bytes**:
 +----------------------- type = 8 (heartbeat)
 ```
 
-Method frame `channel.open` với `out-of-band` shortstr rỗng, trên channel **1**:
+Method frame `channel.open` with an empty `out-of-band` shortstr on channel **1**:
 
 ```text
 01 00 01 00 00 00 05 00 14 00 0A 00 CE
@@ -908,21 +906,21 @@ Method frame `channel.open` với `out-of-band` shortstr rỗng, trên channel *
 +-------------------------------------- frame type=1
 ```
 
-| Offset | Bytes | Nghĩa |
+| Offset | Bytes | Meaning |
 | --- | --- | --- |
 | 0 | `01` | Method frame |
 | 1–2 | `00 01` | Channel 1 |
-| 3–6 | `00 00 00 05` | Payload dài 5 bytes |
+| 3–6 | `00 00 00 05` | 5-byte payload |
 | 7–8 | `00 14` | Class ID 20 |
 | 9–10 | `00 0A` | Method ID 10 |
 | 11 | `00` | Empty shortstr |
 | 12 | `CE` | Frame-end |
 
-**Toàn frame dài 13 bytes, payload dài 5 bytes.** Đây là framing của AMQP 0-9-1, không phải một TCP packet cố định 13 bytes.
+**Total frame length is 13 bytes, payload length is 5 bytes.** This is AMQP 0-9-1 framing, not a fixed 13-byte TCP packet.
 
-## 32. Java client: từ API tới `connection.open`/`channel.open`
+## 32. Java Client: From API Calls to `connection.open`/`channel.open`
 
-Ví dụ sử dụng `com.rabbitmq:amqp-client` (5.x), broker lab AMQPS và một vhost có quyền `configure`:
+Example using `com.rabbitmq:amqp-client` (5.x), an AMQPS lab broker, and a vhost with `configure` permission:
 
 ```java
 package lab.amqp;
@@ -965,7 +963,7 @@ public final class AmqpMethodWalkthrough {
 }
 ```
 
-| Java call | Protocol methods/steps |
+| Java Call | Protocol Methods/Steps |
 | --- | --- |
 | `factory.newConnection` | TCP/TLS, AMQP protocol header, `connection.start`, `tune`, `open` |
 | `createChannel` | `channel.open → open-ok` |
@@ -975,11 +973,11 @@ public final class AmqpMethodWalkthrough {
 | `channel.close` | `channel.close → close-ok` |
 | `connection.close` | `connection.close → close-ok` |
 
-**Bảo mật:** Đây là một lab riêng với CA/truststore đúng; `enableHostnameVerification` không tự tin CA. Production nên provision topology qua CI/Operator với identity riêng. Không dùng `guest` remote hoặc hardcode password.
+**Security:** Use an isolated lab with a valid CA/truststore; `enableHostnameVerification` does not establish CA trust on its own. Production should provision topology via CI/Operator with a dedicated identity. Never use `guest` remotely or hardcode passwords.
 
-## 33. Java publisher: confirms và mandatory returns
+## 33. Java Publisher: Confirms and Mandatory Returns
 
-Ví dụ **một message** trên một publisher channel, exchange/binding đã được provision. Không chia channel này cho nhiều publishing threads.
+Example sending **one message** on a publisher channel with pre-provisioned exchange/binding. Never share this channel across multiple publishing threads.
 
 ```java
 package lab.amqp;
@@ -1044,9 +1042,9 @@ public final class ConfirmedPublisher {
 }
 ```
 
-**Chú ý:** Đây là lab sequential/one-shot. Trong hệ thống xử lý nhiều events, cần ghép return/confirm theo correlation, map publish sequence đúng, dùng async confirms và bounded outstanding. Khi confirm timeout hoặc connection close, phải coi publish là **IN_DOUBT**; retry cùng logical `eventId` bằng outbox/idempotency.
+**Note:** This is a sequential/one-shot lab. In systems handling many events, correlate returns/confirms properly, map publish sequences accurately, and use async confirms with bounded outstanding messages. On confirm timeout or connection close, treat the publish as **IN_DOUBT** and retry with the same logical `eventId` via outbox/idempotency.
 
-### Method sequence
+### Method Sequence
 
 ```text
 confirm.select -> confirm.select-ok
@@ -1055,11 +1053,11 @@ broker basic.return + returned content (if unroutable, mandatory)
 broker basic.ack / basic.nack (publisher confirm)
 ```
 
-Lời gọi `basicPublish` **không có `basic.publish-ok`**.
+`basicPublish` **has no `basic.publish-ok`**.
 
-## 34. Java consumer: manual ACK theo delivery tag
+## 34. Java Consumer: Manual ACK by Delivery Tag
 
-Ví dụ cần queue `demo.events.q` đã có sẵn. `applyBusinessTransaction` chỉ là placeholder để diễn giải thứ tự; production bắt buộc có **transactional inbox/DB idempotency**.
+This example assumes `demo.events.q` already exists. `applyBusinessTransaction` is only a placeholder illustrating ordering; production strictly requires a **transactional inbox/DB idempotency**.
 
 ```java
 package lab.amqp;
@@ -1134,16 +1132,16 @@ public final class AckingConsumer {
 }
 ```
 
-### Những điều không được hiểu nhầm
+### Do Not Misunderstand These Details
 
-- Code trên **chưa thật sự COMMIT DB**; chỉ dùng để hiểu frame/method flow. Thay placeholder bằng service transaction và inbox độc lập trước production.
-- `deliveryTag` thuộc **consumer channel hiện tại**; không ACK qua channel khác hoặc ACK hai lần.
-- `basicNack(tag,false,false)` không chắc đưa message vào DLQ nếu chưa có DLX/route và reliability strategy.
-- Không truyền raw payload/secret vào logs.
-- Consumer may receive redelivery sau crash; stable `messageId` và unique constraint là trọng tâm idempotency.
-- `processed.await(...)` chỉ giữ process test sống, không phải lifecycle production.
+- The code above **does not actually commit to a DB**; it only illustrates frame/method flow. Replace the placeholder with a real service transaction and inbox before production.
+- `deliveryTag` belongs to the **current consumer channel**; never ACK across another channel or ACK twice.
+- `basicNack(tag,false,false)` does not guarantee routing to a DLQ without a verified DLX/route and reliability strategy.
+- Never log raw payloads or secrets.
+- A consumer may receive redeliveries after a crash; a stable `messageId` and unique constraint are the foundation of idempotency.
+- `processed.await(...)` only keeps the test process alive, not a production lifecycle.
 
-## 35. So sánh hai `basic.ack` cùng tên
+## 35. Comparing the Two `basic.ack` Signals Sharing a Name
 
 ```java
 // Producer channel: wait for broker confirmation.
@@ -1160,17 +1158,17 @@ consumer.basicAck(tag, false);
 
 | | Publisher ACK | Consumer ACK |
 | --- | --- | --- |
-| Hướng frame | Broker → producer | Consumer → broker |
+| Frame direction | Broker → producer | Consumer → broker |
 | Channel | Publish/confirm channel | Deliver/consumer channel |
 | Delivery tag | Publish confirm sequence | Consumer delivery tag |
-| Ý nghĩa | Broker chấp nhận publish | Delivery được consumer xác nhận |
-| Không đồng nghĩa | Business processing success | Producer publication succeeded end-to-end |
-| Crash window | Broker accept, client chưa thấy ACK | DB commit, consumer ACK chưa tới |
-| Bảo vệ | Outbox + stable event ID | Inbox + unique event ID |
+| Meaning | Broker accepted the publish | Delivery acknowledged by consumer |
+| Does not mean | Business processing succeeded | Producer publication succeeded end-to-end |
+| Crash window | Broker accepted, client missed ACK | DB committed, consumer ACK lost in flight |
+| Safeguard | Outbox + stable event ID | Inbox + unique event ID |
 
-**Từ khóa:** `direction + channel + tag + business eventId`. Chỉ nhìn dòng log “basic.ack received” là chưa đủ để biết ACK thuộc nghiệp vụ nào.
+**Key phrase:** `direction + channel + tag + business eventId`. Seeing a log line saying “`basic.ack` received” alone never tells you which side it belonged to.
 
-## 36. Spring AMQP: mapping lên AMQP protocol
+## 36. Spring AMQP: Mapping to the AMQP Protocol
 
 ```mermaid
 flowchart TB
@@ -1183,7 +1181,7 @@ flowchart TB
     ADM[RabbitAdmin topology] --> TO[exchange.declare / queue.declare / queue.bind]
 ```
 
-### Spring Boot 3.x lab configuration
+### Spring Boot 3.x Lab Configuration
 
 ```yaml
 spring:
@@ -1205,7 +1203,7 @@ spring:
         max-concurrency: 4
 ```
 
-Đây là **loopback lab plaintext**; production cần AMQPS/TLS, CA/hostname verification, secret manager, least privilege và version-specific Spring Boot property validation.
+This is a **loopback plaintext lab**; production requires AMQPS/TLS, CA/hostname verification, a secret manager, least privilege, and version-specific Spring Boot property validation.
 
 ```java
 @RabbitListener(queues = "orders.created.q", ackMode = "MANUAL")
@@ -1220,33 +1218,32 @@ public void onEvent(
 }
 ```
 
-**Spring `AcknowledgeMode.AUTO` khác AMQP `autoAck=true`.** Spring AUTO thường ACK sau khi listener đồng bộ hoàn tất; Spring NONE tương ứng broker auto-ACK, còn MANUAL do application ACK. Nếu listener ủy quyền async task rồi return sớm, cần cấu hình async-aware listener phù hợp để tránh ACK sớm; test crash scenarios.
+**Spring `AcknowledgeMode.AUTO` differs from AMQP `autoAck=true`.** Spring `AUTO` normally ACKs after the synchronous listener finishes; Spring `NONE` maps to broker auto-ACK, while `MANUAL` leaves ACKing to application code. If a listener delegates to an async task and returns early, configure an async-aware listener properly to avoid premature ACKs, and test crash scenarios.
 
-## 37. Bảng lỗi thường gặp: xác định tầng nào hỏng
+## 37. Common Failure Table: Pinpointing Which Layer Broke
 
-| Log/triệu chứng | Tầng | Kiểm tra |
+| Log/Symptom | Layer | What to Check |
 | --- | --- | --- |
-| `UnknownHostException` | DNS | Resolver, Service hostname |
+| `UnknownHostException` | DNS | Resolver, service hostname |
 | `ConnectException: Connection refused` | TCP | Port/listener/LB/backend |
 | `SSLHandshakeException` | TLS | Truststore/CA/SAN/cipher |
-| `ACCESS_REFUSED` khi login | AMQP connection | User/pass/vhost/auth plugin |
-| `channel.close 404` | AMQP channel | Queue/exchange chưa tồn tại |
-| `PRECONDITION_FAILED` | AMQP channel | Queue args/type mismatch hoặc ACK tag sai |
-| `AlreadyClosedException` | Channel/connection lifecycle | Tìm close reason gốc |
+| `ACCESS_REFUSED` on login | AMQP connection | User/pass/vhost/auth plugin |
+| `channel.close 404` | AMQP channel | Missing queue/exchange |
+| `PRECONDITION_FAILED` | AMQP channel | Queue args/type mismatch or wrong ACK tag |
+| `AlreadyClosedException` | Channel/connection lifecycle | Find the root close reason |
 | RPC method continuation timeout | Method request/ok | Broker load, network, channel state |
 | `basic.return` | Publish routing | Mandatory flag, exchange/bindings |
-| Confirm timeout | Publish/queue | Quorum/disk alarms/network; IN_DOUBT |
+| Confirm timeout | Publish/queue | Quorum/disk alarms/network; `IN_DOUBT` |
 | Heartbeat timeout | Existing connection | Idle proxy, network stall, GC pause |
 | `connection.blocked` | Resource protection | Broker memory/disk alarm |
 | Consumer cancellation | Subscription/queue lifecycle | Queue deleted, consumer recovery |
-| Business side effect duplicate | Application | Inbox, ACK-after-commit, event ID |
+| Duplicate business side effect | Application | Inbox, ACK-after-commit, event ID |
 
-Không chữa TCP refused bằng đổi AMQP password, không chữa `PRECONDITION_FAILED` bằng xóa/purge queue và không biến confirm timeout thành “chắc chắn chưa nhận”. Luôn ghi connection, channel, direction, timestamp và source để khoanh vùng.
+Never fix TCP connection refused by changing an AMQP password, never fix `PRECONDITION_FAILED` by deleting/purging a queue, and never treat a confirm timeout as “definitely not received”. Always record connection, channel, direction, timestamp, and source to isolate the fault.
 
+## 38. End-to-End Exchange: From Request to ACK
 
-## 38. Một vòng trao đổi end-to-end: request đến ACK
-
-Xem một đơn hàng `OrderCreated` đi qua producer, broker và consumer:
+Trace an `OrderCreated` order event passing through producer, broker, and consumer:
 
 ```mermaid
 sequenceDiagram
@@ -1273,65 +1270,65 @@ sequenceDiagram
     Note over P,C: Both ACKs share a method name, not a purpose
 ```
 
-**Đọc sơ đồ:**
+**Reading the diagram:**
 
-- `ch=1` và `ch=2` là **channel IDs**, có thể nằm trên cùng hay khác TCP connections.
-- Publisher confirm `tag=1` và consumer delivery `tag=1` tình cờ bằng số nhau; chúng **không tham chiếu cùng protocol state**.
-- Publish content và delivery content đều cần header/body vì body không nằm trong `basic.publish`/`basic.deliver` method frame.
-- Broker có thể gửi publisher confirm **trước hoặc sau khi consumer đã bắt đầu nhận** tùy queue/consumer timing và queue semantics; sơ đồ chỉ là một happy-path illustration.
-- Để chứng minh kết quả đơn hàng, kiểm tra **DB COMMIT**, không chỉ publisher hoặc consumer frame.
+- `ch=1` and `ch=2` are **channel IDs**, which may reside on the same or different TCP connections.
+- Publisher confirm `tag=1` and consumer delivery `tag=1` only happen to share the numeric value 1; they **do not reference the same protocol state**.
+- Both publish content and delivery content require headers/bodies because payloads do not live inside `basic.publish`/`basic.deliver` method frames.
+- The broker may send the publisher confirm **before or after the consumer begins receiving** depending on queue/consumer timing and queue semantics; this diagram shows one happy-path illustration.
+- To prove order processing succeeded, verify the **DB COMMIT**, not just publisher or consumer frames.
 
-### Điều gì xảy ra nếu crash giữa các bước?
+### What Happens If a Crash Occurs Mid-Sequence?
 
-| Vị trí crash | Kết quả có thể | Bảo vệ ứng dụng |
+| Crash Point | Possible Outcome | Application Safeguard |
 | --- | --- | --- |
-| Sau DB order commit nhưng trước publish | Broker chưa có message | Transactional outbox |
-| Sau broker accept, trước producer thấy confirm | `IN_DOUBT`, retry có thể duplicate | Stable messageId, inbox |
-| Sau broker confirm, trước consumer delivery | Message chờ queue nếu durable/retained đúng | Queue durability, monitoring, DR |
-| Sau consumer delivery, trước DB commit | Unacked delivery có thể redeliver | Manual ACK, local transaction |
-| Sau DB commit, trước consumer ACK | Redelivery, double application invocation | Inbox unique ID + idempotency |
-| Sau consumer ACK | Broker delivery đã xong | Business ledger đã commit trước ACK |
+| After DB order commit, before publish | Broker lacks the message | Transactional outbox |
+| After broker accepts, before producer sees confirm | `IN_DOUBT`, retry may duplicate | Stable `messageId`, inbox |
+| After broker confirms, before consumer delivery | Message waits in queue if durable/retained properly | Queue durability, monitoring, DR |
+| After consumer delivery, before DB commit | Unacked delivery may redeliver | Manual ACK, local transaction |
+| After DB commit, before consumer ACK | Redelivery, duplicate handler invocation | Inbox unique ID + idempotency |
+| After consumer ACK | Broker delivery complete | Business ledger already committed before ACK |
 
-**At-least-once delivery ≠ exactly-once physical delivery.** Phân biệt từng crash window giúp chọn đúng phương pháp.
+**At-least-once delivery ≠ exactly-once physical delivery.** Distinguishing each crash window lets you apply the right safeguard.
 
-## 39. Những điều Wireshark hoặc protocol trace có thể chứng minh
+## 39. What Wireshark or a Protocol Trace Can Prove
 
-Khi quan sát traffic **AMQP plaintext trong lab có quyền**, có thể thấy:
+When inspecting **plaintext AMQP traffic in an authorized lab**, you can observe:
 
 - AMQP 0-9-1 protocol header.
-- Connection/class methods và channel IDs.
-- Method frame type 1, header type 2, body type 3, heartbeat type 8.
+- Connection/class methods and channel IDs.
+- Frame types: method type 1, header type 2, body type 3, heartbeat type 8.
 - `queue.declare-ok`, `basic.consume-ok`, `basic.deliver`, `basic.ack`.
-- `basic.return` trong tình huống mandatory/unroutable.
-- `channel.close` reply codes khi declaration sai.
-- Độ lớn message body và số body frames.
+- `basic.return` in mandatory/unroutable scenarios.
+- `channel.close` reply codes on invalid declarations.
+- Message body size and body frame count.
 
-### Giới hạn quan sát
+### Observation Limits
 
-| Quan sát | Kết luận được | Không chứng minh |
+| Observed | Valid Conclusion | Does Not Prove |
 | --- | --- | --- |
-| TCP SYN/SYN-ACK/ACK | TCP path mở | AMQP login hoặc routing |
-| AMQP `connection.open-ok` | Broker chấp nhận vhost/connection | Queue/consumer healthy |
-| `queue.declare-ok` | Declaration request accepted | Message đã đến queue |
-| `basic.publish` frames | Client phát message attempt | Broker đã confirm |
-| `basic.return` | Mandatory route không có queue đích | Consumer đã reject |
-| Publisher `basic.ack` | Broker confirm publish attempt | Consumer DB COMMIT |
-| `basic.deliver` | Broker đã giao delivery | Consumer đã xử lý |
-| Consumer `basic.ack` | Client ACK delivery | Side effects local DB đúng |
-| Heartbeat | Connection có traffic theo negotiated rules | Quorum queue có majority |
-| `channel.close` | Protocol channel đã đóng | TCP socket cũng bắt buộc đóng |
+| TCP SYN/SYN-ACK/ACK | TCP path is open | AMQP login or routing |
+| AMQP `connection.open-ok` | Broker accepted vhost/connection | Queues/consumers are healthy |
+| `queue.declare-ok` | Declaration request accepted | Message arrived in queue |
+| `basic.publish` frames | Client emitted publish attempt | Broker confirmed it |
+| `basic.return` | Mandatory route found no target queue | Consumer rejected it |
+| Publisher `basic.ack` | Broker confirmed publish attempt | Consumer DB COMMIT |
+| `basic.deliver` | Broker sent a delivery | Consumer processed it |
+| Consumer `basic.ack` | Client ACKed the delivery | Local DB side effects are valid |
+| Heartbeat | Connection sees traffic per negotiated rules | Quorum queue has a majority |
+| `channel.close` | Protocol channel closed | TCP socket also closed |
 
-### TLS và packet capture
+### TLS and Packet Capture
 
-- Với `amqps://...:5671`, frame AMQP được mã hóa bên trong TLS. Không giải mã được bằng cách chỉ xem TCP bytes trên network.
-- Packet capture hoặc tracing ở proxy/broker có thể làm lộ **username/password, payload, headers, token và PII** nếu bật không kiểm soát.
-- Chỉ thực hiện với approval, traffic synthetic, phạm vi/cửa sổ ngắn và chính sách redaction/retention.
-- Không hướng dẫn giải mã traffic production bằng cách trích private keys hoặc lưu unencrypted payloads.
-- **Ưu tiên** RabbitMQ metrics, logs, app correlation IDs và contract tests trước khi bật tracing sâu.
+- With `amqps://...:5671`, AMQP frames are encrypted inside TLS. Inspecting raw TCP bytes on the network cannot decode them.
+- Packet captures or proxy/broker tracing can expose **usernames/passwords, payloads, headers, tokens, and PII** if enabled without controls.
+- Capture only with approval, synthetic traffic, narrow scope/window, and a redaction/retention policy.
+- Never instruct decrypting production traffic by extracting private keys or storing unencrypted payloads.
+- **Prefer** RabbitMQ metrics, logs, app correlation IDs, and contract tests before enabling deep packet tracing.
 
-## 40. Các lệnh RabbitMQ chẩn đoán không cần đọc raw payload
+## 40. RabbitMQ Diagnostic Commands Without Reading Raw Payloads
 
-Trong môi trường được cấp quyền, những lệnh read-only hữu ích:
+In an authorized environment, useful read-only commands include:
 
 ```bash
 rabbitmq-diagnostics -q status
@@ -1339,24 +1336,24 @@ rabbitmq-diagnostics -q listeners
 rabbitmq-diagnostics -q alarms
 rabbitmqctl cluster_status
 
-# Chỉ xem tên và trạng thái queue, không đọc message body.
+# View only queue names and status, without reading message bodies.
 rabbitmqctl list_queues -p lab \
   name type messages_ready messages_unacknowledged consumers
 
-# Chẩn đoán channels và connections, kiểm tra fields phù hợp release.
+# Inspect channels and connections; verify fields supported by your release.
 rabbitmqctl list_connections
 rabbitmqctl list_channels
 
-# Plugin list và feature flags, nếu phù hợp:
+# Plugin list and feature flags, when relevant:
 rabbitmq-plugins list -e
 rabbitmqctl list_feature_flags
 ```
 
-**Read-only không có nghĩa zero-cost.** Trên cluster lớn, liệt kê mọi connections/channels hoặc scrape high-cardinality per-object metrics có overhead. Giới hạn tần suất, scope và quyền.
+**Read-only does not mean zero-cost.** On large clusters, listing all connections/channels or scraping high-cardinality per-object metrics adds overhead. Limit frequency, scope, and permissions.
 
-### Trường hợp cần thông tin giao thức từ logs
+### Interpreting Protocol Details from Logs
 
-Một log có:
+A log entry shows:
 
 ```text
 channel error:
@@ -1364,67 +1361,67 @@ channel error:
   reply_code=406 PRECONDITION_FAILED
 ```
 
-Có thể suy:
+You can deduce:
 
 - Class 50 = Queue.
 - Method 10 = Declare.
-- Lỗi xảy ra ở `queue.declare`.
-- Channel bị đóng, cần tìm mismatch queue properties/arguments.
+- The error occurred in `queue.declare`.
+- The channel closed; look for mismatched queue properties/arguments.
 
-**Không nhầm lớp 50 với TCP port 50**; class ID là namespace của **AMQP method**.
+**Do not confuse class 50 with TCP port 50**; class ID is an **AMQP method** namespace.
 
-## 41. Bảo mật ở mỗi lớp protocol
+## 41. Security at Every Protocol Layer
 
-| Lớp | Rủi ro | Biện pháp |
+| Layer | Risk | Control |
 | --- | --- | --- |
-| TCP network | Port 5672/15672 bị mở quá rộng | Private networking, firewall/NetworkPolicy |
-| TLS | CA/SAN/cipher mismatch; plaintext credential lộ | AMQPS/TLS, CA trust, hostname verification |
-| Connection auth | User/password/PAM/OAuth/cert sai | Scoped identity, secrets rotation |
-| Vhost permissions | Producer/consumer có quyền vượt nhu cầu | Least privilege, isolate vhosts |
-| Channel methods | App tự delete/purge topology hoặc declare sai | Separate provisioner, controlled ACL |
-| Content header | PII/token nằm trong properties/headers | Schema validation và redaction |
-| Content body | Payload nhạy cảm được trace/log | Encryption in transit, minimum retention, controlled logging |
-| Publish routing | Message vào sai queue/vhost | Mandatory returns, ownership/contract tests |
-| Consumer ACK | ACK trước business commit gây mất nghiệp vụ | Idempotent inbox, ACK after COMMIT |
-| Management API | Admin HTTP port không liên quan AMQP data plane | TLS, RBAC, private exposure, audit |
+| TCP network | Ports 5672/15672 overly exposed | Private networking, firewall/NetworkPolicy |
+| TLS | CA/SAN/cipher mismatch; plaintext credentials exposed | AMQPS/TLS, CA trust, hostname verification |
+| Connection auth | Wrong user/password/PAM/OAuth/cert | Scoped identities, secrets rotation |
+| Vhost permissions | Producer/consumer has excessive rights | Least privilege, isolated vhosts |
+| Channel methods | Apps delete/purge topology or declare invalidly | Separate provisioner, controlled ACLs |
+| Content header | PII/tokens placed in properties/headers | Schema validation and redaction |
+| Content body | Sensitive payload traced/logged | Encryption in transit, minimal retention, controlled logging |
+| Publish routing | Messages land in wrong queue/vhost | Mandatory returns, ownership/contract tests |
+| Consumer ACK | ACK before business commit loses work | Idempotent inbox, ACK after COMMIT |
+| Management API | Admin HTTP port unrelated to AMQP data plane | TLS, RBAC, private exposure, audit |
 
-### SASL PLAIN và TLS
+### SASL PLAIN and TLS
 
-Ở AMQP 0-9-1, authentication có thể dùng cơ chế `PLAIN` trong `connection.start-ok`. Cơ chế này **không tự mã hóa credentials**; **TLS là lớp bảo vệ dữ liệu khi truyền**. Đừng capture/unredact auth frames ở môi trường thật. Không coi xác thực AMQP tương đương Erlang cookie (dành cho node/CLI distribution).
+In AMQP 0-9-1, authentication may use the `PLAIN` mechanism in `connection.start-ok`. That mechanism **does not encrypt credentials on its own**; **TLS protects credentials in transit**. Never capture unredacted auth frames in real environments. Do not equate AMQP client authentication with the Erlang cookie (used for node/CLI distribution).
 
-### Ports không nên nhầm
+### Ports Not to Confuse
 
-| Port thường gặp | Chức năng |
+| Common Port | Function |
 | ---: | --- |
-| 5672/TCP | AMQP 0-9-1 plaintext nếu bật |
-| 5671/TCP | AMQP over TLS nếu cấu hình |
-| 15672/TCP | Management UI/API HTTP, **không phải AMQP** |
-| 15671/TCP | Management HTTPS nếu cấu hình |
+| 5672/TCP | Plaintext AMQP 0-9-1 if enabled |
+| 5671/TCP | AMQP over TLS if configured |
+| 15672/TCP | Management UI/API HTTP, **not AMQP** |
+| 15671/TCP | Management HTTPS if configured |
 | 15692/TCP | Prometheus metrics plugin HTTP |
-| 4369/25672/TCP | Erlang distribution/cluster/CLI, **không phải Java AMQP client** |
+| 4369/25672/TCP | Erlang distribution/cluster/CLI, **not Java AMQP clients** |
 
-Port numbers có thể đổi qua config/proxy. Cần đọc **effective listeners** bằng `rabbitmq-diagnostics listeners`.
+Port numbers can change via config/proxy. Always check **effective listeners** with `rabbitmq-diagnostics listeners`.
 
-## 42. Performance: nhìn từ frames tới broker và business SLO
+## 42. Performance: Looking from Frames to Broker and Business SLOs
 
-Mỗi message có protocol overhead. Message nhỏ tạo nhiều method/header/body frames so với bytes payload; message lớn cần nhiều body frames và tăng memory/network pressure.
+Every message incurs protocol overhead. Small messages produce high method/header/body frame ratios relative to payload bytes; large messages require many body frames and raise memory/network pressure.
 
-### Các knobs cần phân biệt
+### Knobs to Distinguish
 
-| Knob | Ảnh hưởng | Không nên suy |
+| Knob | Effect | Do Not Infer |
 | --- | --- | --- |
-| `frame-max` | Kích thước mỗi AMQP frame | Tăng không tự tăng throughput |
-| `channel-max` | Số channels trong connection | Không bằng consumer prefetch |
-| Heartbeat | Phát hiện connection không alive | Không đo business health |
-| Prefetch | In-flight deliveries chưa ACK | Không giới hạn producer publish rate |
-| Concurrent consumers | Processing parallelism | Scale vô hạn có thể quá tải DB |
-| Publisher confirms | Publisher knows broker acceptance outcome | Confirm ACK không phải consumer ACK |
-| Batching / outstanding confirms | Amortize round trips, tăng throughput | Không được để in-flight vô hạn |
-| TCP buffers / TLS | Network throughput/latency | Không chữa queue thiếu quorum |
-| Queue type/replication | Storage/consensus overhead | Durable classic không tự HA |
-| TTL/max-length | Retention/capacity | Có thể drop dữ liệu hợp lệ |
+| `frame-max` | Max size of each AMQP frame | Raising it automatically raises throughput |
+| `channel-max` | Max channels per connection | Equal to consumer prefetch |
+| Heartbeat | Detects dead connections | Measures business health |
+| Prefetch | In-flight unacked deliveries | Throttles producer publish rate |
+| Concurrent consumers | Processing parallelism | Infinite scaling won't overload DB |
+| Publisher confirms | Publisher learns broker acceptance outcome | Confirm ACK equals consumer ACK |
+| Batching / outstanding confirms | Amortizes round trips, boosts throughput | Unlimited in-flight is safe |
+| TCP buffers / TLS | Network throughput/latency | Fixes a queue lacking quorum |
+| Queue type/replication | Storage/consensus overhead | Durable classic is automatically HA |
+| TTL/max-length | Retention/capacity | Can drop valid business data |
 
-### Ước lượng số body frames
+### Estimating Body Frame Count
 
 ```text
 body_bytes = 400,000
@@ -1439,57 +1436,57 @@ Total protocol frames per content-bearing publish:
 = 6 AMQP frames
 ```
 
-Điều kiện minh họa: không có các protocol constraints khác khiến chunk nhỏ hơn; giá trị negotiated `frame-max` phải được kiểm tra trong runtime. TCP segments/TLS records **không** nhất thiết bằng 6.
+Illustrative condition: no other protocol constraints force smaller chunks; actual negotiated `frame-max` must be verified at runtime. TCP segments or TLS records do **not** necessarily equal 6.
 
-### Tại sao không đo chỉ bằng frame count?
+### Why Not Measure by Frame Count Alone?
 
-Lượng I/O còn gồm exchange routing, queue storage, persistence/replication, disk flush, confirms, ACKs, consumer processing và downstream transactions. Một bài benchmark có ích nên báo:
+Total I/O also includes exchange routing, queue storage, persistence/replication, disk flushes, confirms, ACKs, consumer processing, and downstream transactions. A useful benchmark should report:
 
-- Payload size distribution và message body size.
-- Durable/classic/quorum/stream queue type và members.
-- Publisher concurrent channels/in-flight confirms.
-- Consumer count, prefetch, ACK mode, processing time.
-- TLS, CPU, memory, disk and network headroom.
-- Throughput và p95/p99 publish-confirm latency.
-- Oldest unprocessed event age và business commit SLO.
+- Payload size distribution and message body size.
+- Queue type (durable/classic/quorum/stream) and member layout.
+- Concurrent publisher channels and in-flight confirms.
+- Consumer count, prefetch, ACK mode, and processing time.
+- TLS, CPU, memory, disk, and network headroom.
+- Throughput and p95/p99 publish-confirm latency.
+- Oldest unprocessed event age and business commit SLO.
 
-## 43. Lab chuẩn bị: quan sát frame và method ở một vhost disposable
+## 43. Lab Setup: Observing Frames and Methods in a Disposable Vhost
 
-**Chỉ dùng RabbitMQ lab/staging riêng**, có quyền cấu hình, synthetic payload và không có thông tin cá nhân. Có thể chạy RabbitMQ trong Docker trên localhost hoặc một broker dev đã được cấp. Không truy cập/purge/extract payload của production queue.
+**Use only a dedicated lab/staging RabbitMQ** with configuration permission, synthetic payloads, and zero PII. You can run RabbitMQ in Docker on localhost or use an assigned dev broker. Never access, purge, or extract payloads from production queues.
 
-### Chuẩn bị
+### Preparation
 
-1. RabbitMQ đang chạy với listener AMQP 5672 plaintext **chỉ bind localhost ở lab**, hoặc AMQPS 5671 với CA đã cấu hình.
-2. Vhost `lab` có user `lab_user` đủ quyền thao tác trên `demo.*`.
-3. Java 17+ với thư viện `com.rabbitmq:amqp-client` 5.x được version pin.
-4. Hai terminals cho publisher và consumer.
-5. RabbitMQ Management UI để xem queue/channel metrics.
-6. Log ở INFO/DEBUG scoped, không in credentials/payload sensitive.
-7. Nếu muốn xem raw frame bytes: capture chỉ trên loopback lab plaintext, tắt ngay sau bài test.
+1. RabbitMQ running with AMQP 5672 plaintext listener **bound only to localhost in the lab**, or AMQPS 5671 with a configured CA.
+2. Vhost `lab` with user `lab_user` authorized on `demo.*`.
+3. Java 17+ with pinned `com.rabbitmq:amqp-client` 5.x library.
+4. Two terminals for publisher and consumer.
+5. RabbitMQ Management UI for queue/channel metrics.
+6. Scoped INFO/DEBUG logs, printing no credentials or sensitive payloads.
+7. If viewing raw frame bytes: capture only on plaintext lab loopback, and stop immediately after the test.
 
-### Kiểm tra môi trường
+### Environment Check
 
 ```bash
 rabbitmq-diagnostics -q listeners
 rabbitmq-diagnostics -q alarms
 rabbitmqctl list_vhosts
 
-# Nếu đã provision lab queue:
+# If the lab queue is already provisioned:
 rabbitmqctl list_queues -p lab \
   name messages_ready messages_unacknowledged consumers
 ```
 
-Không dùng `rabbitmqctl reset`, `purge_queue` hoặc delete vhost để "reset bài" nếu còn dữ liệu khác. Chỉ sử dụng queue disposable được tạo riêng cho lab với ownership rõ.
+Never run `rabbitmqctl reset`, `purge_queue`, or delete a vhost to “reset the exercise” if other data resides there. Use only disposable queues created specifically for the lab with clear ownership.
 
-## 44. Lab A — nhận diện connection/channel handshake
+## 44. Lab A — Identifying the Connection/Channel Handshake
 
-### Các bước
+### Steps
 
-1. Tạo TCP connection tới đúng AMQP endpoint qua Java `ConnectionFactory`.
-2. Ghi lại connection name, vhost và negotiated heartbeat/frame/channel settings nếu library diagnostics cho phép.
-3. Tạo channel và dùng `exchangeDeclare`/`queueDeclare`/`queueBind` trong vhost lab.
-4. Quan sát broker metrics/logs, không cần đọc message body.
-5. Nếu dùng protocol trace được phép, xác định chuỗi:
+1. Open a TCP connection to the exact AMQP endpoint via Java `ConnectionFactory`.
+2. Record the connection name, vhost, and negotiated heartbeat/frame/channel settings if client diagnostics expose them.
+3. Create a channel and run `exchangeDeclare`/`queueDeclare`/`queueBind` in the lab vhost.
+4. Observe broker metrics/logs without needing to read message bodies.
+5. If an authorized protocol trace is used, identify the sequence:
    - Protocol header `AMQP 0-9-1`.
    - `connection.start/start-ok`.
    - `connection.tune/tune-ok`.
@@ -1498,233 +1495,233 @@ Không dùng `rabbitmqctl reset`, `purge_queue` hoặc delete vhost để "reset
    - `exchange.declare/declare-ok`.
    - `queue.declare/declare-ok`.
    - `queue.bind/bind-ok`.
-6. Đóng channel/connection theo thứ tự và ghi `close/close-ok` khi có trace.
+6. Close channel and connection in order and note `close/close-ok` if tracing.
 
-### Câu hỏi nghiệm thu
+### Verification Questions
 
-- Có bao nhiêu TCP connections và bao nhiêu AMQP channels?
-- Các frames của connection methods dùng channel nào?
-- Exchange declaration có body content frame không?
-- `connection.open-ok` chứng minh những gì, còn chưa chứng minh gì?
-- Vì sao khai báo queue không cần gửi `basic.publish`?
+- How many TCP connections and how many AMQP channels were created?
+- Which channel did the connection method frames use?
+- Does an exchange declaration carry a body content frame?
+- What does `connection.open-ok` prove, and what does it not yet prove?
+- Why does declaring a queue not require sending `basic.publish`?
 
-**PASS:** giải thích đúng thứ tự frame/method và sự khác nhau giữa connection và channel.
+**PASS:** accurately explains the frame/method order and the difference between a connection and a channel.
 
-## 45. Lab B — publish/return/confirm và body frames
+## 45. Lab B — Publish/Return/Confirm and Body Frames
 
-### Test B1: routing đúng
+### Test B1: Valid Routing
 
-1. Provision `demo.events` topic exchange, `demo.events.q` và binding `demo.created`.
-2. Bật publisher confirms trên một publisher channel.
-3. Publish JSON message có `mandatory=true` và `messageId` stable.
-4. Quan sát `basic.publish` method, content header, body frame(s).
-5. Đợi publisher confirm ACK.
-6. Nếu có consumer, chờ consumer ACK sau xử lý; đó là **giai đoạn riêng**.
+1. Provision `demo.events` topic exchange, `demo.events.q`, and binding `demo.created`.
+2. Enable publisher confirms on one publisher channel.
+3. Publish a JSON message with `mandatory=true` and a stable `messageId`.
+4. Observe the `basic.publish` method, content header, and body frame(s).
+5. Wait for the publisher confirm ACK.
+6. If a consumer is attached, wait for the consumer ACK after processing; that is a **separate stage**.
 
-**PASS:** confirm ACK, không mandatory return; consumer có thể nhận message. Không kết luận business success chỉ từ confirm.
+**PASS:** confirm ACK received, no mandatory return; consumer can receive the message. Do not declare business success from confirm alone.
 
-### Test B2: routing không có queue phù hợp
+### Test B2: Routing with No Matching Queue
 
-1. Trong lab, publish routing key `demo.unbound` không có binding.
-2. Vẫn dùng `mandatory=true`.
-3. Quan sát `basic.return` và returned content trước publisher confirm.
-4. Kiểm tra publisher **không** đánh dấu event thành công chỉ vì confirm ACK.
-5. Sửa routing hoặc dùng key `demo.created` rồi retry **cùng logical eventId**.
+1. In the lab, publish with routing key `demo.unbound` that has no binding.
+2. Keep `mandatory=true`.
+3. Observe `basic.return` and returned content arriving before the publisher confirm.
+4. Verify the publisher **does not** mark the event successful merely because confirm ACK arrived.
+5. Fix routing or use key `demo.created`, then retry with **the same logical `eventId`**.
 
-**PASS:** phân biệt `returned`, `confirmed` và `processed`.
+**PASS:** distinguishes `returned`, `confirmed`, and `processed`.
 
-### Test B3: body lớn
+### Test B3: Large Body
 
-1. Tạo synthetic body trên 256 KiB, **nằm trong giới hạn broker**.
-2. Ghi negotiated frame-max.
-3. Quan sát có nhiều content body frames nếu body lớn hơn frame payload capacity.
-4. Xác nhận tổng bytes body frames bằng `body-size` trong content header.
-5. So sánh số AMQP frames với số TCP segments nếu capture được phép.
+1. Build a synthetic body over 256 KiB, **within broker limits**.
+2. Record the negotiated `frame-max`.
+3. Observe multiple content body frames when the body exceeds per-frame payload capacity.
+4. Verify the sum of body frame bytes equals `body-size` in the content header.
+5. Compare AMQP frame count with TCP segment count if capture is permitted.
 
-**PASS:** không nhầm một message với một frame hoặc một TCP packet.
+**PASS:** does not confuse a message with a frame or a TCP packet.
 
-## 46. Lab C — consume, ACK, redelivery và prefetch
+## 46. Lab C — Consume, ACK, Redelivery, and Prefetch
 
-### Test C1: manual ACK
+### Test C1: Manual ACK
 
-1. Tạo consumer `autoAck=false`, `prefetch=2`.
-2. Gửi năm synthetic messages vào queue test.
-3. Giữ processing của hai deliveries đầu chậm có kiểm soát, quan sát `messages_unacknowledged`.
-4. ACK một delivery, theo dõi broker giao delivery tiếp theo.
-5. Ghi consumer tag, delivery tag và business message ID **khác nhau như thế nào**.
+1. Create a consumer with `autoAck=false`, `prefetch=2`.
+2. Send five synthetic messages to the test queue.
+3. Delay processing of the first two deliveries in a controlled way and observe `messages_unacknowledged`.
+4. ACK one delivery and watch the broker deliver the next one.
+5. Note how consumer tag, delivery tag, and business message ID **differ**.
 
-**PASS:** số unacked được giới hạn theo prefetch trong điều kiện lab, ACK giải phóng credit.
+**PASS:** unacked count stays bounded by prefetch under lab conditions, and ACK frees credit.
 
-### Test C2: crash trước ACK
+### Test C2: Crash Before ACK
 
-1. Với một event synthetic, giả lập consumer process bị kill **sau business COMMIT** nhưng trước ACK.
-2. Khởi động consumer có inbox unique event ID.
-3. Quan sát redelivery và cùng `messageId`.
-4. Xác nhận DB effect chỉ một lần và consumer ACK duplicate.
+1. With a synthetic event, simulate killing the consumer process **after business COMMIT** and before ACK.
+2. Start a consumer backed by an inbox with a unique event ID.
+3. Observe redelivery with the same `messageId`.
+4. Verify the DB effect happened only once and the consumer ACKs the duplicate.
 
-**PASS:** nhiều delivery attempts, một logical business effect.
+**PASS:** multiple delivery attempts, single logical business effect.
 
-### Test C3: ACK sai channel
+### Test C3: ACK on the Wrong Channel
 
-Không cần cố gửi ACK sai trên production. Trong lab disposable, nếu thử `basicAck` trên channel không sở hữu delivery tag, broker có thể đóng channel với `PRECONDITION_FAILED`. Chứng minh bằng trace/log và giải thích vì sao phải dùng channel gắn với callback.
+Never test invalid ACKs on production. In a disposable lab, calling `basicAck` on a channel that does not own the delivery tag causes the broker to close the channel with `PRECONDITION_FAILED`. Verify via trace/log and explain why the callback's channel must be used.
 
-**PASS:** xác định channel-level protocol error, không quy thành broker mất TCP socket.
+**PASS:** identifies a channel-level protocol error rather than misdiagnosing a lost TCP socket.
 
-## 47. Lab D — lỗi protocol, heartbeat và broker readiness
+## 47. Lab D — Protocol Errors, Heartbeats, and Broker Readiness
 
-### Test D1: wrong declaration
+### Test D1: Wrong Declaration
 
-Trong queue test đã có durable, thử declare cùng tên với non-durable hoặc arguments khác (chỉ trong vhost disposable). Quan sát `channel.close 406 PRECONDITION_FAILED`. Tạo **channel mới** để tiếp tục, nhưng **không** purge queue để làm declaration cũ "đúng".
+Against an existing durable test queue, attempt to declare the same name as non-durable or with different arguments (only in a disposable vhost). Observe `channel.close 406 PRECONDITION_FAILED`. Open a **new channel** to continue, and **do not** purge the queue to make the mismatched declaration “fit”.
 
-### Test D2: wrong port
+### Test D2: Wrong Port
 
-- Gửi AMQP 0-9-1 tới 15672 (Management HTTP) hoặc TLS client tới plaintext 5672 trong lab để quan sát lỗi handshake/protocol.
-- Phân biệt TCP connect thành công nhưng AMQP negotiation không hoàn tất.
-- Không dùng `curl` tới 5672 như một AMQP test.
+- Point an AMQP 0-9-1 client at 15672 (Management HTTP) or a TLS client at plaintext 5672 in the lab to observe handshake/protocol failures.
+- Distinguish TCP connect succeeding while AMQP negotiation fails to complete.
+- Never use `curl` against 5672 as an AMQP test.
 
-### Test D3: heartbeat timeout
+### Test D3: Heartbeat Timeout
 
-Chỉ trên lab, mô phỏng đứt network/stop broker có kiểm soát. Quan sát connection recovery, heartbeat detection và outstanding confirms. Không tuyên bố mọi timeout có thể suy ra message mất; dùng outbox/`IN_DOUBT`.
+In the lab only, simulate a controlled network cut or broker stop. Observe connection recovery, heartbeat detection, and outstanding confirms. Never claim every timeout means message loss; rely on outbox/`IN_DOUBT`.
 
-### Test D4: resource alarm concept
+### Test D4: Resource Alarm Concept
 
-Ưu tiên mô phỏng logic bằng test harness/config riêng thay vì cố làm đầy disk của laptop. Xác minh rằng `connection.blocked`/`unblocked` (nếu có) khác publisher `basic.nack` và consumer ACK; nêu điều kiện để kiểm tra disk/memory alarms bằng metrics.
+Prefer simulating the logic with a test harness/dedicated config rather than filling up your laptop disk. Verify that `connection.blocked`/`unblocked` (when triggered) differs from publisher `basic.nack` and consumer ACK; explain how to monitor disk/memory alarms via metrics.
 
-**PASS:** xác định đúng lỗi nằm ở DNS/TCP/TLS/connection/channel/queue/business, không dùng những thao tác xóa/reset làm cách chữa mặc định.
+**PASS:** accurately pinpoints faults across DNS/TCP/TLS/connection/channel/queue/business without using delete/reset commands as default fixes.
 
-## 48. Ma trận kết quả của lab
+## 48. Lab Verification Matrix
 
-| Test | Protocol evidence | Application evidence | Tiêu chí PASS |
+| Test | Protocol Evidence | Application Evidence | PASS Criterion |
 | --- | --- | --- | --- |
-| Connection handshake | `start/start-ok/tune/open` | Java Connection created | Vhost chấp nhận, auth đúng |
-| Channel open | `channel.open-ok` | Channel usable | Không nhầm TCP socket |
-| Topology declare | `declare-ok`/`bind-ok` | Queue/binding hiện hữu | Không có conflicting arguments |
-| Publish correct route | `basic.publish` + header/body; confirm ACK | Event pending consumer | Không có mandatory return |
-| Unroutable publish | `basic.return` + content | Routing error recorded | Không mark delivered |
-| Large payload | Header body-size + multiple body frames | Body reassembled correctly | Correct bytes |
-| Consumer registration | `consume-ok` | Consumer active | Queue subscription established |
+| Connection handshake | `start/start-ok/tune/open` | Java `Connection` created | Vhost accepted, auth valid |
+| Channel open | `channel.open-ok` | Channel usable | Not confused with TCP socket |
+| Topology declare | `declare-ok`/`bind-ok` | Queue/binding present | No conflicting arguments |
+| Publish valid route | `basic.publish` + header/body; confirm ACK | Event awaiting consumer | No mandatory return |
+| Unroutable publish | `basic.return` + content | Routing error logged | Not marked delivered |
+| Large payload | Header `body-size` + multiple body frames | Body reassembled accurately | Exact byte count |
+| Consumer registration | `consume-ok` | Consumer active | Queue subscription active |
 | Manual ACK | `basic.deliver` + `basic.ack` | Business commit before ACK | No ACK-before-commit |
-| Crash after commit | Redelivery after channel close | Inbox duplicate no-op | One logical effect |
+| Crash after commit | Redelivery after channel close | Inbox duplicate no-op | Single logical effect |
 | Queue declare mismatch | `channel.close 406` | Channel replaced after fix | No purge |
-| Heartbeat/network loss | Timeout/close/reconnect | Outbox IN_DOUBT handling | No loss claims without evidence |
-| Broker pressure | Blocked/slow flow | Pending confirms monitored | No infinite retries |
+| Heartbeat/network loss | Timeout/close/reconnect | Outbox `IN_DOUBT` handling | No unverified loss claims |
+| Broker pressure | Blocked/slow flow | Pending confirms tracked | No infinite retries |
 
-**Lưu ý:** Một số protocol events không hiện đầy đủ trên Management UI. Cần kết hợp Java instrumentation, broker logs, metrics và synthetic tests; không giả định UI tự hiển thị toàn bộ wire frames.
+**Note:** Some protocol events do not appear in full in the Management UI. Combine Java instrumentation, broker logs, metrics, and synthetic tests; do not assume the UI displays every wire frame.
 
-## 49. Checklist thiết kế và troubleshooting production
+## 49. Production Design and Troubleshooting Checklist
 
-- [ ] Protocol đúng **AMQP 0-9-1**, không nhầm AMQP 1.0/Streams.
-- [ ] Host/port/vhost/TLS CA/SAN được kiểm tra trong runtime.
-- [ ] AMQP protocol header + connection negotiation thành công.
-- [ ] Channels được tái sử dụng hợp lý, không shared unsafe giữa publishing threads.
-- [ ] Queue/exchange/binding declarative topology có một owner, arguments tương thích.
-- [ ] Basic properties không chứa secrets hoặc PII trong logs/traces.
-- [ ] Publisher confirms enabled, handles ACK/NACK and IN_DOUBT.
-- [ ] Mandatory returns được xử lý cho unroutable publishes.
-- [ ] Consumer ACK/NACK dùng đúng channel và delivery tags.
-- [ ] Business DB COMMIT **trước** ACK, idempotency/unique event ID được kiểm thử.
-- [ ] Prefetch/concurrency phù hợp downstream capacity và failure recovery.
-- [ ] Heartbeat/idle LB timeout phù hợp, không tắt kiểm soát tùy tiện.
-- [ ] Broker alarms, quorum queues, confirm latency, ready/unacked/ACK rate được giám sát.
-- [ ] Không tự purge/delete queue hoặc reset node để sửa lỗi frame/channel.
-- [ ] Client library/Spring AMQP versions được kiểm chứng với RabbitMQ target release.
-- [ ] Tracing/capture ở production chỉ khi có authorization và redaction plan.
-- [ ] Incident closure dựa vào business SLO, event reconciliation, không chỉ port open.
+- [ ] Protocol is confirmed **AMQP 0-9-1**, not confused with AMQP 1.0 or Streams.
+- [ ] Host/port/vhost/TLS CA/SAN verified at runtime.
+- [ ] AMQP protocol header + connection negotiation succeeds.
+- [ ] Channels are reused sensibly, never shared unsafely across publishing threads.
+- [ ] Queue/exchange/binding declarative topology has a single owner and compatible arguments.
+- [ ] Basic properties never expose secrets or PII in logs/traces.
+- [ ] Publisher confirms enabled; handles ACK, NACK, and `IN_DOUBT`.
+- [ ] Mandatory returns handled for unroutable publishes.
+- [ ] Consumer ACK/NACK uses the owning channel and valid delivery tags.
+- [ ] Business DB COMMIT occurs **before** ACK; idempotency/unique event IDs are tested.
+- [ ] Prefetch/concurrency match downstream capacity and failure recovery.
+- [ ] Heartbeat and LB idle timeouts align; liveness checks are not disabled casually.
+- [ ] Broker alarms, quorum queues, confirm latency, ready/unacked, and ACK rates are monitored.
+- [ ] Never purge/delete queues or reset nodes to fix frame/channel errors.
+- [ ] Client library/Spring AMQP versions verified against the target RabbitMQ release.
+- [ ] Production tracing/captures occur only with authorization and a redaction plan.
+- [ ] Incident closure relies on business SLOs and event reconciliation, not merely open ports.
 
-## 50. Những sai lầm phổ biến
+## 50. Common Pitfalls
 
-| Sai lầm | Vì sao sai | Cách hiểu đúng |
+| Mistake | Why It Is Wrong | Accurate Understanding |
 | --- | --- | --- |
-| “Một publish = một TCP packet” | TCP là byte stream | Publish gồm method/header/body frames |
-| “Một message = một body frame” | Body lớn được split | Header ghi tổng body-size |
-| “Method ID là channel ID” | Hai namespace khác nhau | Channel trong frame header; class/method trong payload |
-| “Publisher `basicPublish` trả về = broker ACK” | Không có publish-ok | Cần confirms |
-| “Confirm ACK = consumer xử lý” | Broker và consumer khác tầng | Cần business COMMIT và ACK |
-| “Returned message là consumer NACK” | Return do routing | Kiểm tra binding/mandatory |
-| “Confirm ACK không thể đi cùng return” | Unroutable có thể confirm | Đánh giá cả return và confirm |
-| “Delivery tag là event ID” | Scope theo channel | Stable messageId do app định nghĩa |
-| “Có thể ACK trên channel khác” | Tag/channel state cục bộ | ACK từ channel sở hữu delivery |
-| “Auto ACK tránh mất message” | ACK sớm có thể mất task | Manual/Spring AUTO after COMMIT |
-| “NACK(false) bảo đảm vào DLQ” | Phụ thuộc DLX/topology/strategy | Verify routing/durability |
-| “Prefetch là channel-max” | Kiểm soát khác nhau | Consumer credit vs channel count |
-| “Heartbeat chứng minh queue healthy” | Chỉ connection liveness | Quorum/confirm/business SLO riêng |
-| “Tăng frame-max nghĩa message limit tăng” | Frame != message | Broker size/capacity policies riêng |
-| “channel.close = cả TCP connection chết” | Channel scope có thể độc lập | Kiểm tra close reason/scope |
-| “Mở channel mới sửa được queue args sai” | Root cause còn | Sửa topology/migrate |
-| “RabbitMQ AMQP 1.0 giống AMQP 0-9-1” | Wire/protocol models khác | Chọn đúng client |
-| “Spring AUTO = AMQP autoAck=true” | Spring container ACK khác | Phân biệt AUTO và NONE |
-| “Đóng TCP êm = không có event in-doubt” | Confirms vẫn có thể pending | Outbox/reconciliation |
-| “Thấy frame trong Wireshark tức là production trace an toàn” | Có thể lộ credentials/payload | Lab synthetic, redaction, approval |
+| “One publish = one TCP packet” | TCP is a byte stream | Publish spans method/header/body frames |
+| “One message = one body frame” | Large bodies are split | Header records total `body-size` |
+| “Method ID is channel ID” | Two separate namespaces | Channel in frame header; class/method in payload |
+| “`basicPublish` returning = broker ACK” | No `publish-ok` exists | Confirms are required |
+| “Confirm ACK = consumer processed” | Broker and consumer are separate layers | Needs business COMMIT and consumer ACK |
+| “Returned message is consumer NACK” | Return is a routing signal | Check bindings and `mandatory` |
+| “Confirm ACK cannot accompany return” | Unroutable publishes can confirm | Check both return and confirm |
+| “Delivery tag is an event ID” | Scoped to a channel | App defines a stable `messageId` |
+| “Can ACK on any channel” | Tag/channel state is local | ACK on the delivery's owning channel |
+| “Auto ACK prevents losing messages” | Early ACK can lose work | Use manual or Spring `AUTO` after COMMIT |
+| “`NACK(false)` guarantees DLQ” | Depends on DLX/topology/strategy | Verify routing and durability |
+| “Prefetch equals `channel-max`” | Different controls | Consumer credit vs. channel count |
+| “Heartbeat proves queue health” | Connection liveness only | Quorum/confirms/business SLOs are separate |
+| “Raising `frame-max` raises message limit” | Frame != message | Broker size/capacity policies are separate |
+| “`channel.close` = entire TCP connection dead” | Channel scope can be independent | Check close reason and scope |
+| “Opening a new channel fixes bad queue args” | Root cause remains | Fix topology or migrate |
+| “RabbitMQ AMQP 1.0 works like AMQP 0-9-1” | Different wire/protocol models | Pick the matching client |
+| “Spring `AUTO` = AMQP `autoAck=true`” | Spring container ACKs differently | Distinguish `AUTO` and `NONE` |
+| “Graceful TCP close = zero in-doubt events” | Confirms may still be pending | Use outbox and reconciliation |
+| “Seeing frames in Wireshark means prod capture is safe” | Can expose credentials/payloads | Use synthetic lab traffic, redaction, approval |
 
-## 51. Câu hỏi tự kiểm tra
+## 51. Self-Check Questions
 
-1. Vì sao lời gọi Java `basicPublish` không tương đương một packet TCP?
-2. Những thành phần cố định nào có trong AMQP 0-9-1 frame?
-3. Frame-end luôn có giá trị hex nào?
-4. Method frame khác content header frame ở điểm nào?
-5. Content body của message lớn bị chia như thế nào?
-6. Content header ghi body size theo đơn vị nào?
-7. Vì sao `delivery_mode` nằm ở properties thay vì method `basic.publish`?
-8. Frame types 1, 2, 3, 8 tương ứng loại nào?
-9. Frame heartbeat thường dùng channel nào?
-10. AMQP 0-9-1 protocol header có tám bytes nào?
-11. Chuỗi `Connection.Start → Start-Ok → Tune → Tune-Ok → Open → Open-Ok` làm gì?
-12. Khi nào mới được mở channel ứng dụng?
-13. Channel-max khác prefetch-count thế nào?
-14. Frame-max khác maximum message size thế nào?
-15. Vì sao có thể dùng nhiều channels trong một TCP connection?
-16. Vì sao không nên publish concurrent trên một Java Channel dùng chung?
-17. Class ID 60 và method ID 40 đại diện điều gì?
-18. Channel ID nằm ở phần nào của frame?
-19. `queue.declare-ok` có phải bằng chứng message đã route không?
-20. `basic.publish` có response `basic.publish-ok` không?
-21. Publisher confirms được bật bằng method nào?
-22. Publisher confirm `delivery-tag` gắn với scope nào?
-23. `basic.return` xảy ra trong tình huống nào?
-24. Vì sao confirm ACK có thể đi kèm mandatory return?
-25. Khi confirm timeout, producer biết chắc broker chưa nhận message không?
-26. `basic.consume-ok` là tín hiệu gì?
-27. `basic.deliver` thường mang những fields nào?
-28. Consumer tag và delivery tag khác nhau như thế nào?
-29. `basic.ack` của publisher và consumer khác gì về hướng truyền?
-30. `multiple=true` ở consumer ACK có rủi ro gì?
-31. `basic.reject` khác `basic.nack` ở đâu?
-32. `basic.nack(requeue=false)` có đảm bảo durable DLQ copy không?
-33. `basic.get` và `basic.consume` dùng vào các tình huống nào?
-34. RabbitMQ xử lý `basic.qos(global=false)` theo consumer như thế nào?
-35. `channel.close 406` thường liên quan lỗi gì?
-36. Nếu channel đóng, TCP connection có bắt buộc đóng không?
-37. Khi connection rớt, outstanding confirms phải phân loại thế nào?
-38. `connection.blocked` khác publisher NACK ra sao?
-39. Vì sao AMQP transaction không bảo đảm atomic với PostgreSQL?
-40. `reply_to` và `correlation_id` đóng vai trò gì trong RPC?
-41. Vì sao heartbeat không phải application health probe?
-42. Wireshark trên AMQPS/TLS có thấy raw AMQP payload ngay không?
-43. Vì sao capture AMQP plaintext có rủi ro bảo mật?
-44. Spring `AcknowledgeMode.AUTO` khác AMQP autoAck ra sao?
-45. Những signals nào chứng minh end-to-end business processing đã hoàn tất?
+1. Why is a Java `basicPublish` call not equivalent to a single TCP packet?
+2. Which fixed components make up an AMQP 0-9-1 frame?
+3. What hex value always marks `frame-end`?
+4. How does a method frame differ from a content header frame?
+5. How is a large message's content body split?
+6. In what unit does the content header record body size?
+7. Why does `delivery_mode` belong in properties rather than the `basic.publish` method?
+8. What types correspond to frame types 1, 2, 3, and 8?
+9. Which channel do heartbeat frames normally use?
+10. Which eight bytes form the AMQP 0-9-1 protocol header?
+11. What does the sequence `Connection.Start → Start-Ok → Tune → Tune-Ok → Open → Open-Ok` accomplish?
+12. When can application channels first be opened?
+13. How does `channel-max` differ from `prefetch-count`?
+14. How does `frame-max` differ from maximum message size?
+15. Why can multiple channels share one TCP connection?
+16. Why should you avoid publishing concurrently on a shared Java `Channel`?
+17. What do class ID 60 and method ID 40 represent?
+18. Where in a frame does the channel ID reside?
+19. Is `queue.declare-ok` proof that a message routed?
+20. Does `basic.publish` have a `basic.publish-ok` response?
+21. Which method enables publisher confirms?
+22. To which scope is a publisher confirm `delivery-tag` bound?
+23. Under what condition does `basic.return` occur?
+24. Why can a confirm ACK accompany a mandatory return?
+25. When a confirm times out, does the producer know for sure the broker never received the message?
+26. What does `basic.consume-ok` signal?
+27. Which fields does `basic.deliver` typically carry?
+28. How do consumer tag and delivery tag differ?
+29. How do publisher `basic.ack` and consumer `basic.ack` differ in direction?
+30. What risk does `multiple=true` pose on consumer ACKs?
+31. How does `basic.reject` differ from `basic.nack`?
+32. Does `basic.nack(requeue=false)` guarantee a durable DLQ copy?
+33. When should `basic.get` vs. `basic.consume` be used?
+34. How does RabbitMQ handle `basic.qos(global=false)` per consumer?
+35. What error typically triggers `channel.close 406`?
+36. If a channel closes, must the TCP connection also close?
+37. When a connection drops, how must outstanding confirms be classified?
+38. How does `connection.blocked` differ from publisher NACK?
+39. Why do AMQP transactions not guarantee atomicity with PostgreSQL?
+40. What roles do `reply_to` and `correlation_id` play in RPC?
+41. Why is a heartbeat not an application health probe?
+42. Does Wireshark over AMQPS/TLS immediately show raw AMQP payloads?
+43. Why do plaintext AMQP captures carry security risks?
+44. How does Spring `AcknowledgeMode.AUTO` differ from AMQP `autoAck`?
+45. Which signals prove end-to-end business processing completed?
 
-## 52. Ghi nhớ
+## 52. Key Takeaways
 
-**AMQP 0-9-1 là giao thức hướng method và frame, được multiplex qua channels trong một connection TCP/TLS.** Một business message không đơn giản là một “gói tin”: phương thức `basic.publish` được gửi trong method frame, content header mô tả properties/body-size, content body được truyền trong một hoặc nhiều body frames. Khi broker giao tới consumer, cấu trúc tương tự bắt đầu bằng `basic.deliver`.
+**AMQP 0-9-1 is a method- and frame-oriented protocol multiplexed across channels inside a TCP/TLS connection.** A business message is not simply one “packet”: `basic.publish` travels in a method frame, the content header describes properties and body size, and the content body travels in one or more body frames. When the broker delivers to a consumer, a matching structure begins with `basic.deliver`.
 
-Bắt tay cơ bản: **TCP → TLS (nếu cấu hình) → protocol header → `connection.start/start-ok` → `connection.tune/tune-ok` → `connection.open/open-ok` → `channel.open/open-ok`**. Sau đó mới khai báo topology, publish và consume. `channel-max`, `frame-max` và `heartbeat` có ý nghĩa riêng; không nhầm channels, frames, messages hoặc TCP packets.
+Basic handshake: **TCP → TLS (if configured) → protocol header → `connection.start/start-ok` → `connection.tune/tune-ok` → `connection.open/open-ok` → `channel.open/open-ok`**. Only then do topology declarations, publishes, and consumes occur. `channel-max`, `frame-max`, and `heartbeat` each have distinct meanings; never confuse channels, frames, messages, or TCP packets.
 
-Các điểm đáng nhớ nhất:
+Key takeaways to keep in mind:
 
-- **Không có `basic.publish-ok`**; sử dụng publisher confirms và mandatory returns.
-- **Cùng tên `basic.ack` nhưng khác hướng/state**: broker xác nhận publish, consumer xác nhận delivery.
-- **Delivery tag thuộc channel**, không phải global event ID.
-- **Manual ACK sau DB COMMIT** cùng inbox idempotency giúp chống duplicate business effects.
-- **Heartbeat và `connection.open-ok` chỉ phản ánh mức connection**, chưa chứng minh queue quorum hay kết quả nghiệp vụ.
-- **`channel.close` không nhất thiết là `connection.close`**, và TCP/TLS errors còn nằm ngoài AMQP methods.
-- **Bảo vệ payload/credentials khi trace**, không sửa sự cố bằng purge/reset vô căn cứ.
+- **There is no `basic.publish-ok`**; rely on publisher confirms and mandatory returns.
+- **Same name `basic.ack`, different directions and states**: the broker confirms publishes; the consumer acknowledges deliveries.
+- **Delivery tags belong to channels**, never global event IDs.
+- **Manual ACK after DB COMMIT** plus inbox idempotency prevents duplicate business side effects.
+- **Heartbeats and `connection.open-ok` reflect only the connection layer**, not queue quorum or business outcomes.
+- **`channel.close` is not necessarily `connection.close`**, and TCP/TLS errors happen outside AMQP methods altogether.
+- **Protect payloads and credentials during traces**, and never fix incidents with ungrounded purges or resets.
 
-Hiểu rõ ranh giới từng tín hiệu giúp bạn không tuyên bố message “thành công” quá sớm, cũng không kết luận “mất dữ liệu” chỉ vì một connection timeout.
+Understanding each signal's boundary keeps you from declaring a message “succeeded” prematurely or assuming “data loss” from a mere connection timeout.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-### AMQP 0-9-1 protocol và RabbitMQ
+### AMQP 0-9-1 Protocol and RabbitMQ
 
 - [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts)
 - [RabbitMQ — AMQP 0-9-1 Protocol Reference](https://www.rabbitmq.com/amqp-0-9-1-reference)
@@ -1742,7 +1739,7 @@ Hiểu rõ ranh giới từng tín hiệu giúp bạn không tuyên bố message
 - [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl)
 - [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring)
 
-### Java và Spring AMQP
+### Java and Spring AMQP
 
 - [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide)
 - [RabbitMQ — Java Client API Reference](https://rabbitmq.github.io/rabbitmq-java-client/api/current/)

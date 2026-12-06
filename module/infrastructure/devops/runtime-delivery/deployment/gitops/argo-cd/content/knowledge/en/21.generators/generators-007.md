@@ -1,38 +1,38 @@
-# Phát hiện repository bằng SCM Provider generator
+# Discovering Repositories with the SCM Provider Generator
 
-Khi mỗi dịch vụ có một repository, một danh sách Application viết tay dễ trở nên thiếu hoặc lỗi thời. SCM Provider generator cho phép ApplicationSet gọi API của hệ thống quản lý mã nguồn, tìm repository đáp ứng quy ước và sinh Application bằng một template chung.
+When every service has its own repository, a hand-written list of Applications quickly becomes incomplete or outdated. The SCM Provider generator lets ApplicationSet call the source control management system's API, discover repositories matching a convention, and generate Applications using a shared template.
 
-Điểm cần làm rõ là repository được phát hiện chưa chắc đã được triển khai. Còn có bộ lọc, identity Application, credential Git, project, destination và thao tác sync. Bài học dùng GitHub để quan sát từng bước với hai repository lab chỉ chứa ConfigMap.
+What needs to be clarified is that a discovered repository is not necessarily deployed yet. There are still filters, Application identity, Git credentials, project, destination, and sync actions. This lesson uses GitHub to observe each step with two lab repositories containing only ConfigMaps.
 
-## 1. SCM discovery giải quyết bài toán nào?
+## 1. What problem does SCM discovery solve?
 
-SCM Provider generator phù hợp khi **danh sách repository** là dữ liệu đầu vào, chẳng hạn mỗi dịch vụ nằm trong một repository thuộc organization. Nếu đã biết một repository và muốn tìm các thư mục bên trong, Git directory generator thường phù hợp hơn. Nếu đơn vị vòng đời là pull request, cần xem Pull Request generator.
+The SCM Provider generator fits when **a list of repositories** is the input data—for example, when each service lives in its own repository inside an organization. If you already have one known repository and want to discover directories inside it, the Git directory generator is usually more suitable. If the lifecycle unit is a pull request, look at the Pull Request generator.
 
 ```mermaid
 flowchart LR
-    SCM[API của SCM provider] --> Inventory[Repository và branch ứng viên]
-    Inventory --> Filter[Lọc tên, topic, branch và path]
-    Filter --> Params[Tham số của từng kết quả]
-    Params --> Set[Template ApplicationSet]
-    Set --> App[Application được sinh]
-    App --> Git[Repo-server đọc Git]
-    Git --> Cluster[Render và sync workload]
+    SCM[SCM provider API] --> Inventory[Candidate repositories and branches]
+    Inventory --> Filter[Filter name, topic, branch, and path]
+    Filter --> Params[Parameters for each result]
+    Params --> Set[ApplicationSet template]
+    Set --> App[Generated Application]
+    App --> Git[Repo-server reads Git]
+    Git --> Cluster[Render and sync workloads]
 ```
 
-Trong thiết kế này có hai đường truy cập tách biệt:
+This design involves two separate access paths:
 
-| Đường truy cập | Thành phần sử dụng | Mục đích |
+| Access path | Component using it | Purpose |
 | --- | --- | --- |
-| API SCM | ApplicationSet controller | Khám phá repository, branch và metadata |
-| Git clone/fetch | Thành phần repository của Argo CD | Đọc manifest tại revision của Application |
+| SCM API | ApplicationSet controller | Discover repositories, branches, and metadata |
+| Git clone/fetch | Argo CD repository component | Read manifests at the Application's revision |
 
-Token gọi API thành công không tự chứng minh clone Git thành công. Clone được cũng chưa chứng minh project hoặc quyền Kubernetes cho phép triển khai.
+A token that calls the API successfully does not prove Git cloning will succeed. Being able to clone also does not prove the project or Kubernetes permissions allow deployment.
 
-GitHub, GitLab, Gitea, Bitbucket và các provider khác có cấu hình riêng. Ví dụ GitHub quét organization; GitLab dùng group và có tùy chọn subgroup. Chọn đúng loại provider và kiểm tra các khả năng đang được phiên bản Argo CD của bạn hỗ trợ. [SCM Provider Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-SCM-Provider/).
+GitHub, GitLab, Gitea, Bitbucket, and other providers each have their own configuration. For example, GitHub scans an organization; GitLab uses a group and has subgroup options. Choose the right provider type and verify the capabilities supported by your Argo CD version. [SCM Provider Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-SCM-Provider/).
 
-## 2. Hiểu phạm vi repository và branch
+## 2. Understanding repository and branch scope
 
-Với GitHub, cấu hình tối thiểu thường cần organization và cách xác thực API:
+For GitHub, minimal configuration usually requires an organization and API authentication:
 
 ```yaml
 github:
@@ -44,31 +44,31 @@ github:
     key: token
 ```
 
-`allBranches: false` chỉ khám phá default branch của từng repository. Nó không có nghĩa tất cả repository đều dùng main. Nếu bật `allBranches: true`, một repository có thể tạo nhiều bộ tham số theo branch; cần xem lại cả filter lẫn identity Application.
+`allBranches: false` discovers only the default branch of each repository. It does not guarantee all repositories use `main`. If `allBranches: true` is enabled, a single repository can produce multiple parameter sets across branches; both filters and Application identity must be revisited.
 
-Trong lab, yêu cầu default branch là main và thêm điều kiện `branchMatch: '^main$'`. Nếu ai đổi default branch sang develop, main vẫn tồn tại nhưng không tự được chọn khi chỉ khám phá default branch.
+In this lab, the default branch is required to be `main` and an extra condition `branchMatch: '^main$'` is added. If someone switches the default branch to `develop`, `main` still exists yet is no longer discovered when scanning only the default branch.
 
-GitHub dùng **repository topics** cho label filtering. Topic `gitops-lab` trên repository khác label trên issue/pull request và khác Kubernetes label trên Application. [GitHub mode](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-SCM-Provider/#github).
+GitHub uses **repository topics** for label filtering. A `gitops-lab` topic on a repository differs from issue/pull request labels and differs from Kubernetes labels on Applications. [GitHub mode](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-SCM-Provider/#github).
 
-Một số tham số dùng trong template:
+Common parameters used in templates:
 
-| Biểu thức Go template | Ý nghĩa | Cách dùng trong bài |
+| Go template expression | Meaning | Usage in this lesson |
 | --- | --- | --- |
-| `{{ .organization }}` | Tổ chức/chủ thể chứa repository | Annotation truy vết |
-| `{{ .repository }}` | Tên repository | Thành phần identity |
-| `{{ .url }}` | Clone URL theo protocol đã chọn | `source.repoURL` |
-| `{{ .branch }}` | Branch đang được khám phá | Ghi lại nguồn khám phá |
-| `{{ .sha }}` | Commit của branch được khám phá | Pin `source.targetRevision` |
-| `{{ .labels }}` | Chuỗi labels/topics phân cách bằng dấu phẩy | Annotation mô tả |
-| `{{ .branchNormalized }}` | Branch được chuẩn hóa ký tự | Có ích khi thiết kế nhiều branch |
+| `{{ .organization }}` | Organization/owner containing repository | Traceability annotation |
+| `{{ .repository }}` | Repository name | Identity component |
+| `{{ .url }}` | Clone URL per selected protocol | `source.repoURL` |
+| `{{ .branch }}` | Discovered branch | Record discovery source |
+| `{{ .sha }}` | Commit SHA of discovered branch | Pin `source.targetRevision` |
+| `{{ .labels }}` | Comma-separated labels/topics string | Descriptive annotation |
+| `{{ .branchNormalized }}` | Character-normalized branch | Useful for multi-branch designs |
 
-Còn có repository ID và các dạng SHA rút gọn. Nên dùng SHA đầy đủ để pin source; không đưa SHA vào tên Application khi muốn giữ một đối tượng qua nhiều phiên bản. Nếu tên chứa commit, mỗi lần code đổi lại có thể trở thành một identity mới.
+Repository ID and short SHA forms are also available. Use the full SHA to pin source; do not put SHA into the Application name when wanting to keep one object across versions. If the name includes the commit, every code change can turn into a new identity.
 
-Bài này dùng `goTemplate: true` và `missingkey=error` để lộ lỗi tham chiếu khóa chưa có. Go template xử lý các trường chuỗi theo từng trường; nó không tự kiểm tra trùng tên hay destination. [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
+This lesson uses `goTemplate: true` and `missingkey=error` to surface references to missing keys. Go template processes string fields individually; it does not check duplicate names or destinations automatically. [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
 
-## 3. Thiết kế filter: AND trong một mục, OR giữa các mục
+## 3. Designing filters: AND within an item, OR across items
 
-Một filter dùng cho lab:
+A filter used for the lab:
 
 ```yaml
 filters:
@@ -81,9 +81,9 @@ filters:
       - .gitops/disabled
 ```
 
-Cùng một mục filter yêu cầu tất cả điều kiện đạt. Khi khai báo nhiều mục filter, một mục đạt có thể đủ để đưa kết quả vào tập sinh. Không có filters thì bạn chưa giới hạn tập bằng các điều kiện này. [SCM filters](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-SCM-Provider/#filters).
+Within a single filter item, all conditions must match. When declaring multiple filter items, matching any one item can admit a result into the generated set. Without `filters`, you have not constrained the set with these conditions. [SCM filters](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-SCM-Provider/#filters).
 
-Ví dụ sai với ý định “đúng tên và đúng topic”:
+Wrong example for the intent "right name AND right topic":
 
 ```yaml
 filters:
@@ -91,45 +91,45 @@ filters:
   - labelMatch: '^gitops-lab$'
 ```
 
-Đây là hai đường chọn riêng. Repository khớp tên hoặc repository khớp topic có thể lọt vào; muốn cả hai thì đặt cùng một mục.
+These are two separate selection paths. Repositories matching the name OR repositories matching the topic can enter; to require both, put them in the same item.
 
-Các trường match dùng regex, không phải glob chọn thư mục. Anchor `^` và `$` giúp giới hạn toàn bộ tên. `pathsExist`/`pathsDoNotExist` kiểm tra những đường dẫn cụ thể cần có hoặc không có; không suy luận `k8s/*.yaml` sẽ tự quét mọi file YAML.
+Match fields use regex, not directory globs. Anchors `^` and `$` bound the full string. `pathsExist`/`pathsDoNotExist` check specific paths that must exist or be absent; do not assume `k8s/*.yaml` will automatically scan all YAML files.
 
-File tồn tại chỉ là một điều kiện khám phá. Nó có thể chứa YAML lỗi, kind không được project cho phép hoặc tài nguyên trỏ sai namespace. Vì thế, preview Application vẫn phải đi cùng render/diff workload.
+File existence is only a discovery condition. The file can contain broken YAML, a kind disallowed by the project, or a resource targeting the wrong namespace. Therefore, Application preview must still be paired with workload render/diff.
 
-Topic hoặc marker file có thể hoạt động như nút tham gia/rời tập ứng dụng. Người có thể thêm topic, đổi branch hay thêm `.gitops/disabled` cũng đang thay đổi đầu vào vận hành, ngay cả khi YAML của ApplicationSet không đổi.
+A topic or marker file can act as an opt-in/opt-out switch for the application set. Someone able to add a topic, change the default branch, or add `.gitops/disabled` is also changing operational input, even without modifying the ApplicationSet YAML.
 
-## 4. Xác thực theo từng đường truy cập
+## 4. Authenticating each access path
 
-### 4.1. Credential API SCM
+### 4.1. SCM API credentials
 
-`tokenRef` tham chiếu một key trong Kubernetes Secret để controller gọi API. GitHub còn hỗ trợ GitHub App qua `appSecretName` theo định dạng được tài liệu chỉ định. Chọn cơ chế phù hợp với hệ thống cấp danh tính; lab dùng tokenRef để dễ theo dõi.
+`tokenRef` references a key in a Kubernetes Secret for the controller to call the API. GitHub also supports GitHub Apps via `appSecretName` in the documented format. Choose the mechanism suited to your identity system; the lab uses `tokenRef` for clarity.
 
-Với fine-grained GitHub token, API liệt kê repository cần Metadata read; API branch và kiểm tra nội dung/path liên quan Contents read. Phạm vi repository được cấp, chính sách organization và phê duyệt token cũng quyết định dữ liệu token nhìn thấy. Chỉ cấp quyền đọc cần thiết cho khám phá. [Organization repositories](https://docs.github.com/en/rest/repos/repos#list-organization-repositories), [Branches](https://docs.github.com/en/rest/branches/branches), [Repository contents](https://docs.github.com/en/rest/repos/contents#get-repository-content).
+With fine-grained GitHub tokens, listing repositories requires Metadata read; branch APIs and path/content checks involve Contents read. Token repository scope, organization policies, and token approval also determine what the token sees. Grant only the read permissions needed for discovery. [Organization repositories](https://docs.github.com/en/rest/repos/repos#list-organization-repositories), [Branches](https://docs.github.com/en/rest/branches/branches), [Repository contents](https://docs.github.com/en/rest/repos/contents#get-repository-content).
 
-GitHub App cũng cần đúng installation, permission và danh sách repository được cấp. Một app được cài trong organization không nhất thiết đọc mọi repository ở đó.
+A GitHub App also needs the proper installation, permissions, and granted repository list. Installing an app in an organization does not automatically grant access to every repository there.
 
-### 4.2. Credential Git
+### 4.2. Git credentials
 
-`cloneProtocol: https` chọn kiểu clone URL được đưa vào `.url`. Nó không nhúng tokenRef vào URL, cũng không tự cấu hình credential clone cho Argo CD.
+`cloneProtocol: https` selects the clone URL format placed into `.url`. It does not embed `tokenRef` into the URL, nor does it configure Argo CD clone credentials automatically.
 
-Với repository private, chuẩn bị repository credential hoặc credential template phù hợp với URL thực tế và project. Nếu dùng SSH thì cần key, known hosts và protocol nhất quán. Không đặt token vào repoURL hoặc annotation để nối hai đường truy cập. [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
+For private repositories, prepare repository credentials or a credential template matching the actual URL and project. If using SSH, you need consistent keys, known hosts, and protocol. Do not put tokens into `repoURL` or annotations to bridge the two access paths. [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
 
-Có thể tổ chức cấp danh tính cho API và Git bằng cùng một hệ thống, nhưng vẫn phải cấu hình và xác minh cả hai. Cần biết token bị thu hồi sẽ ảnh hưởng discovery, clone hay cả hai.
+An organization may issue identities for both API and Git from the same system, yet both must still be configured and verified. Know whether revoking a token affects discovery, cloning, or both.
 
-### 4.3. Quyền điều khiển và phạm vi triển khai
+### 4.3. Control permissions and deployment scope
 
-Project cần cho phép source repository, destination và resource kind. Token SCM không cấp quyền Kubernetes. Đồng thời, quyền sửa ApplicationSet là quyền sửa cơ chế phân phối: người sửa có thể thay filter, template, endpoint hoặc Secret reference.
+The project must allow the source repositories, destinations, and resource kinds. An SCM token does not grant Kubernetes permissions. At the same time, permission to edit the ApplicationSet is permission to edit distribution mechanics: editors can change filters, templates, endpoints, or Secret references.
 
-Giữ project cố định trong template lab. Không lấy project từ tên repository để tiện mở rộng trước khi thiết kế kiểm soát dữ liệu đầu vào. Quản trị viên phải kiểm soát cả manifest set lẫn nguồn dữ liệu generator. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+Keep `project` fixed in the lab template. Do not derive `project` from repository names for convenience before designing input data controls. Administrators must control both the set manifest and generator data sources. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-Một số installation tắt SCM generator, giới hạn custom API URL hoặc bật tokenRef strict mode. Với strict mode, Secret được tham chiếu phải có label `argocd.argoproj.io/secret-type: scm-creds`. Kiểm tra cấu hình hiệu lực trước khi chẩn đoán lỗi thành lỗi token. Allowlist API có phạm vi riêng, không thay thế quyền sửa manifest hoặc kiểm soát mạng. [SCM Providers secrets consideration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Appset-Any-Namespace/#scm-providers-secrets-consideration).
+Some installations disable the SCM generator, restrict custom API URLs, or enable `tokenRef` strict mode. Under strict mode, the referenced Secret must carry the label `argocd.argoproj.io/secret-type: scm-creds`. Check effective controller configuration before diagnosing failures as bad tokens. API allowlists have their own scope and do not replace manifest edit permissions or network controls. [SCM Providers secrets consideration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Appset-Any-Namespace/#scm-providers-secrets-consideration).
 
-## 5. Lab GitHub với hai repository được kiểm soát
+## 5. GitHub lab with two controlled repositories
 
-### 5.1. Chuẩn bị organization và dữ liệu
+### 5.1. Prepare organization and data
 
-Dùng organization lab thuộc phạm vi được phép quản trị. Cần Argo CD/ApplicationSet controller, CLI tương thích server, `kubectl` và `jq`. Những lệnh shell dưới đây dùng Bash; PowerShell cần đổi cú pháp gán biến, nối dòng và quote. Đây là hướng dẫn để thực hành, không phải các lệnh đã được thực thi trong môi trường của bạn.
+Use a lab organization within your authorized administrative scope. You need Argo CD / ApplicationSet controller, a server-compatible CLI, `kubectl`, and `jq`. Shell commands below use Bash; PowerShell requires adapting variable assignment, line continuation, and quoting. These are instructions for hands-on practice, not commands already executed in your environment.
 
 ```bash
 export KUBE_CONTEXT='training-lab'
@@ -139,19 +139,19 @@ argocd context
 argocd version --argocd-context "$ARGO_CONTEXT"
 ```
 
-Xác nhận management cluster và installation đúng. Destination `https://kubernetes.default.svc` là cluster nội bộ của installation, không tự lấy theo Kubernetes context đang chọn trên terminal.
+Confirm the right management cluster and installation. Destination `https://kubernetes.default.svc` is the installation's internal cluster, not automatically inferred from the terminal's active Kubernetes context.
 
-Thay `your-lab-org` bằng organization thật trong cả project và set. Alias `ghlab` trong tên Application là phạm vi SCM lab ổn định do bạn chọn.
+Replace `your-lab-org` with the real organization in both project and set. The `ghlab` alias in the Application name is a stable lab SCM scope chosen by you.
 
-Chuẩn bị ba repository:
+Prepare three repositories:
 
-| Repository | Default branch | `k8s/lab.yaml` | Topic `gitops-lab` | Marker `.gitops/disabled` | Kết quả ban đầu |
+| Repository | Default branch | `k8s/lab.yaml` | Topic `gitops-lab` | Marker `.gitops/disabled` | Initial result |
 | --- | --- | --- | --- | --- | --- |
-| scm-demo-catalog | main | Có | Có | Không | Được chọn |
-| scm-demo-checkout | main | Có | Chưa có | Không | Chưa được chọn |
-| scm-demo-docs | main | Không bắt buộc | Có thể có | Không | Không khớp tên filter |
+| `scm-demo-catalog` | `main` | Yes | Yes | No | Selected |
+| `scm-demo-checkout` | `main` | Yes | Not yet | No | Not selected yet |
+| `scm-demo-docs` | `main` | Optional | Optional | No | Does not match name filter |
 
-Hai repository workload phải có commit thật trên main. Trong scm-demo-catalog, tạo file `k8s/lab.yaml`:
+Both workload repositories must have real commits on `main`. In `scm-demo-catalog`, create `k8s/lab.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -166,18 +166,18 @@ data:
   message: discovered-from-github
 ```
 
-Trong scm-demo-checkout, dùng cùng cấu trúc nhưng đổi component ở label và data thành checkout. Không khai báo namespace cố định; destination Application sẽ chọn namespace riêng.
+In `scm-demo-checkout`, use the same structure but change `component` in label and data to `checkout`. Do not declare a fixed namespace; the Application destination selects each namespace separately.
 
-Lưu project và ApplicationSet trong vùng quản trị riêng. SCM generator sẽ khám phá các repository dịch vụ, không tự đọc lại YAML quản trị để cập nhật chính manifest set đang chạy.
+Store the project and ApplicationSet in a separate management area. The SCM generator discovers service repositories; it does not re-read management YAML to update the running set manifest itself.
 
-### 5.2. Chuẩn bị namespace và project
+### 5.2. Prepare namespaces and project
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" create namespace scm-lab-catalog
 kubectl --context "$KUBE_CONTEXT" create namespace scm-lab-checkout
 ```
 
-Nếu tên đã tồn tại, kiểm tra chủ quản và nội dung trước khi tiếp tục. Xác nhận tương tự với set/Application sẽ tạo; không dùng ghi đè để bắt đầu lại lab.
+If any name exists, check ownership and contents before proceeding. Confirm the same for the set/Applications to be created; do not overwrite as a way to restart the lab.
 
 File `scm-lab-project.yaml`:
 
@@ -203,15 +203,15 @@ spec:
       kind: ConfigMap
 ```
 
-Project chỉ cho phép hai repository đã review và hai namespace được chuẩn bị. Chưa cấp quyền tạo namespace, chưa cho phép tài nguyên cluster scope.
+The project permits only the two reviewed repositories and two prepared namespaces. It grants no namespace creation permissions and allows no cluster-scoped resources.
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" apply -f scm-lab-project.yaml
 ```
 
-### 5.3. Chuẩn bị Secret khám phá
+### 5.3. Prepare the discovery Secret
 
-Ưu tiên cấp token bằng cơ chế quản lý bí mật của tổ chức. Trong lab cục bộ có thể tạo Secret từ một file bảo vệ bên ngoài Git:
+Prefer provisioning tokens through your organization's secret management system. In a local lab you can create a Secret from a protected file outside Git:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n argocd create secret generic scm-discovery-token \
@@ -223,11 +223,11 @@ kubectl --context "$KUBE_CONTEXT" -n argocd label secret scm-discovery-token \
 kubectl --context "$KUBE_CONTEXT" -n argocd get secret scm-discovery-token --show-labels
 ```
 
-Đường dẫn file là ví dụ, phải thay bằng file thật chỉ chứa token, không BOM hoặc ký tự thừa, có quyền truy cập giới hạn. Không đặt giá trị token trên dòng lệnh, không in data Secret vào artifact review và không commit file token.
+The file path is illustrative; replace it with a real file containing only the token, without BOM or trailing characters, with restricted access permissions. Do not pass token values on the command line, do not print Secret data into review artifacts, and do not commit token files.
 
-Secret ở cùng namespace argocd với set lab. Nếu đã tồn tại, kiểm tra chủ quản trước khi cập nhật bằng cơ chế được thống nhất. Nếu dùng repository private, hoàn tất cấu hình credential Git riêng trước khi sync Application workload.
+The Secret resides in the same `argocd` namespace as the lab set. If it already exists, check ownership before updating through the agreed mechanism. If using private repositories, complete separate Git credential configuration before syncing workload Applications.
 
-### 5.4. Khai báo ApplicationSet có bộ lọc hẹp
+### 5.4. Declare an ApplicationSet with a narrow filter
 
 File `scm-lab-appset.yaml`:
 
@@ -291,38 +291,38 @@ spec:
       syncPolicy: {}
 ```
 
-Alias `ghlab` được ghi cố định ở công thức tên để phân biệt phạm vi SCM của lab. Nếu cần truyền thêm giá trị dùng chung qua `scmProvider.values`, hãy tham chiếu bằng `.values.<key>` trong template và kiểm tra đầu ra tương ứng.
+The alias `ghlab` is fixed in the naming formula to distinguish this lab's SCM scope. If additional shared values are passed via `scmProvider.values`, reference them via `.values.<key>` in the template and verify the rendered output.
 
-Tên Application dự kiến là `scm-ghlab-scm-demo-catalog`; namespace workload là `scm-lab-catalog`. Tên Application giữ ổn định qua commit; SHA được dùng làm source revision và annotation truy vết.
+The expected Application name is `scm-ghlab-scm-demo-catalog`; the workload namespace is `scm-lab-catalog`. The Application name stays stable across commits; the SHA serves as `targetRevision` and a traceability annotation.
 
-`directory.include: lab.yaml` chỉ render file lab đã chọn trong thư mục k8s của mỗi repository. Đây là cấu hình renderer workload, khác các path filter của SCM discovery. Đối với Helm/Kustomize cần thiết kế source phù hợp, không giữ cấu hình plain directory rồi mong nó tự chọn công cụ. [Directory applications](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/).
+`directory.include: lab.yaml` renders only the selected lab file inside each repository's `k8s` folder. This is a workload renderer setting, distinct from SCM discovery path filters. For Helm/Kustomize, design appropriate source fields instead of keeping plain directory settings hoping Argo CD picks the tool automatically. [Directory applications](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/).
 
-Application con chưa bật auto-sync. Controller vẫn có thể sinh/cập nhật Application, nhưng chưa tự triển khai ConfigMap. `preserveResourcesOnDeletion: true` tác động việc thêm deletion finalizer cho Application được sinh; nó không giữ mọi Application khỏi bị xóa khi tập kết quả thay đổi.
+Child Applications do not enable auto-sync. The controller can generate/update Applications without automatically deploying the ConfigMap. `preserveResourcesOnDeletion: true` affects attaching deletion finalizers to generated Applications; it does not prevent Applications from being deleted when the output set changes.
 
-### 5.5. Preview trước khi tạo set
+### 5.5. Preview before creating the set
 
-Chạy với manifest đã thay organization thật, Secret đã được cấp và provider được phép sử dụng:
+Run with the manifest updated to the real organization, Secret provisioned, and provider permitted:
 
 ```bash
 argocd appset generate scm-lab-appset.yaml -o yaml \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Ban đầu chỉ có một Application với các thuộc tính:
+Initially only one Application should appear with these attributes:
 
-| Thuộc tính | Giá trị mong đợi |
+| Attribute | Expected value |
 | --- | --- |
 | Name | `scm-ghlab-scm-demo-catalog` |
-| Source repository | HTTPS clone URL của scm-demo-catalog trong organization lab |
-| Source revision | SHA đầy đủ, không rỗng |
-| Source path | k8s |
-| Project | scm-lab |
-| Destination namespace | scm-lab-catalog |
-| Auto-sync | Chưa bật |
+| Source repository | HTTPS clone URL of `scm-demo-catalog` in the lab organization |
+| Source revision | Full SHA, non-empty |
+| Source path | `k8s` |
+| Project | `scm-lab` |
+| Destination namespace | `scm-lab-catalog` |
+| Auto-sync | Disabled |
 
-Không có checkout vì thiếu topic, không có docs vì không khớp tên. Xem toàn bộ output để phát hiện Application hoặc destination ngoài dự kiến. Preview gọi dữ liệu provider nên không phải thao tác render hoàn toàn offline.
+`checkout` is absent due to missing topic; `docs` is absent due to failing the name filter. Inspect the full output to catch unexpected Applications or destinations. Preview queries provider data and is therefore not an offline render.
 
-Có thể xem danh sách tên qua dry-run hiện hành:
+You can also inspect the name list via current dry-run:
 
 ```bash
 if ! argocd appset create scm-lab-appset.yaml --dry-run -o json \
@@ -337,13 +337,13 @@ jq '.status.resources | map(.name) as $names |
   scm-preview.json
 ```
 
-Số lượng phải bằng một và duplicates rỗng. Nếu output thiếu field, JSON lỗi hoặc API trả lỗi, dừng để kiểm tra; không biến lỗi preview thành danh sách rỗng rồi coi là hợp lệ. Lệnh dry-run không lưu ApplicationSet. Tham khảo [appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/) và [appset create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_create/).
+Count must equal one and duplicates must be empty. If output lacks fields, JSON is invalid, or the API returns an error, stop and investigate; do not convert a preview error into an empty list and treat it as valid. The dry-run command does not persist the ApplicationSet. See [appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/) and [appset create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_create/).
 
-Metadata SCM có thể thay đổi giữa hai lần preview: ai đó thêm topic hoặc push commit mới. Ghi thời điểm, danh sách kết quả và SHA được phát hiện; xem lại nếu đầu vào thay đổi trước lúc triển khai.
+SCM metadata can change between previews: someone might add a topic or push a new commit. Record timestamp, result list, and discovered SHA; re-check if inputs change before deployment.
 
-### 5.6. Tạo set và kiểm tra Application trước khi sync
+### 5.6. Create the set and inspect the Application before syncing
 
-Sau review và xác nhận inventory tên chưa xung đột:
+After review and confirming no name collisions in inventory:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" apply -f scm-lab-appset.yaml
@@ -354,11 +354,11 @@ kubectl --context "$KUBE_CONTEXT" -n argocd get applications \
   -o custom-columns='NAME:.metadata.name,REPO:.spec.source.repoURL,REVISION:.spec.source.targetRevision,DEST:.spec.destination.namespace'
 ```
 
-Chờ reconcile và kiểm tra conditions nếu Application chưa xuất hiện. Không áp dụng lại output preview dưới dạng Application do con người quản lý song song; set sẽ quản lý Application được sinh.
+Wait for reconciliation and inspect conditions if the Application has not appeared yet. Do not apply preview output as human-managed Applications in parallel; the set owns the generated Applications.
 
-Lab dùng apply để bootstrap set đã review. Nếu set thuộc một Application quản trị trong hệ thống GitOps, cập nhật qua chủ quản đó thay vì duy trì thêm đường ghi trực tiếp.
+The lab uses `apply` to bootstrap the reviewed set. If the set belongs to a management Application in a GitOps system, update through that owner instead of maintaining a direct write path.
 
-Xem Application catalog:
+Inspect the catalog Application:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n argocd \
@@ -370,9 +370,9 @@ kubectl --context "$KUBE_CONTEXT" -n argocd \
          destination: .spec.destination, syncPolicy: .spec.syncPolicy}'
 ```
 
-Owner reference phải trỏ về set hiện tại, source URL đúng HTTPS repository lab, targetRevision đúng SHA đã được phát hiện và destination đúng namespace. Dừng nếu có giá trị ngoài phạm vi; không sync để “xem có chạy không”.
+The owner reference must point to the current set, source URL must match the lab HTTPS repository, `targetRevision` must match the discovered SHA, and destination must match the namespace. Stop if any value is out of scope; do not sync just "to see if it works."
 
-### 5.7. Sync riêng workload catalog
+### 5.7. Sync the catalog workload individually
 
 ```bash
 argocd app get scm-ghlab-scm-demo-catalog --refresh \
@@ -380,7 +380,7 @@ argocd app get scm-ghlab-scm-demo-catalog --refresh \
 argocd app diff scm-ghlab-scm-demo-catalog --argocd-context "$ARGO_CONTEXT"
 ```
 
-Diff dự kiến chỉ tạo ConfigMap scm-discovery-demo ở scm-lab-catalog. Nếu renderer, repo credential hoặc project báo lỗi, sửa đúng tầng đó trước.
+The diff is expected to create only ConfigMap `scm-discovery-demo` in `scm-lab-catalog`. If renderer, repo credentials, or project reports an error, fix that specific layer first.
 
 ```bash
 argocd app sync scm-ghlab-scm-demo-catalog --argocd-context "$ARGO_CONTEXT"
@@ -398,24 +398,24 @@ argocd app get scm-ghlab-scm-demo-catalog -o json \
          operation: .status.operationState.phase}'
 ```
 
-Xác nhận ConfigMap đúng component catalog và revision sync khớp SHA desired. Discovery thành công, Application được tạo và workload được triển khai là ba bằng chứng riêng.
+Confirm the ConfigMap has `component: catalog` and synced revision matches desired SHA. Successful discovery, Application creation, and workload deployment are three separate pieces of evidence.
 
-## 6. Thêm repository vào tập bằng topic
+## 6. Adding a repository to the set via topic
 
-Giữ nguyên filter và template. Trên repository scm-demo-checkout của organization lab, thêm topic `gitops-lab` qua cơ chế quản trị GitHub được phép. Không thêm topic cho repository ngoài danh sách lab.
+Keep filter and template unchanged. On the `scm-demo-checkout` repository in the lab organization, add topic `gitops-lab` through permitted GitHub governance. Do not add the topic to repositories outside the lab list.
 
-Chạy lại preview. Tập kết quả phải tăng từ một lên hai:
+Re-run preview. The resulting set should grow from one to two:
 
 | Application | Source repository | Namespace |
 | --- | --- | --- |
-| scm-ghlab-scm-demo-catalog | scm-demo-catalog | scm-lab-catalog |
-| scm-ghlab-scm-demo-checkout | scm-demo-checkout | scm-lab-checkout |
+| `scm-ghlab-scm-demo-catalog` | `scm-demo-catalog` | `scm-lab-catalog` |
+| `scm-ghlab-scm-demo-checkout` | `scm-demo-checkout` | `scm-lab-checkout` |
 
-Đây là minh họa một thay đổi metadata SCM làm đổi tập mong muốn mà không sửa YAML ApplicationSet. Cần quy định ai được gắn topic tham gia triển khai và ghi lại thay đổi trong hồ sơ vận hành.
+This demonstrates an SCM metadata change altering the desired set without editing ApplicationSet YAML. Govern who can attach opt-in topics and record the change in operational logs.
 
-Controller sử dụng chu kỳ kiểm tra được cấu hình. Trong lab đặt `requeueAfterSeconds: 1800`, tương ứng 30 phút; đó cũng là mặc định trong mã nguồn phiên bản stable được đối chiếu. Không nhầm với khoảng mặc định ba phút của Git generator. [SCM provider polling implementation](https://github.com/argoproj/argo-cd/blob/stable/applicationset/generators/scm_provider.go).
+The controller uses its configured check interval. The lab sets `requeueAfterSeconds: 1800` (30 minutes), which is also the default in the referenced stable source. Do not confuse it with the three-minute default of the Git generator. [SCM provider polling implementation](https://github.com/argoproj/argo-cd/blob/stable/applicationset/generators/scm_provider.go).
 
-Có thể yêu cầu reconcile sớm trong lab bằng refresh annotation:
+You can request an early reconcile in the lab via the refresh annotation:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n argocd annotate applicationset scm-discovery-lab \
@@ -425,7 +425,7 @@ kubectl --context "$KUBE_CONTEXT" -n argocd get applications \
   -l governance.example.com/set-key=scm-discovery-lab
 ```
 
-Chờ controller xử lý; annotation không bảo đảm vượt được API rate limit hoặc credential lỗi. Sau khi Application checkout xuất hiện đúng spec, xem diff và sync riêng nó:
+Wait for the controller to process it; the annotation cannot bypass API rate limits or broken credentials. Once the `checkout` Application appears with the right spec, inspect its diff and sync it individually:
 
 ```bash
 argocd app get scm-ghlab-scm-demo-checkout --refresh \
@@ -439,18 +439,18 @@ kubectl --context "$KUBE_CONTEXT" -n scm-lab-checkout \
   get configmap scm-discovery-demo -o yaml
 ```
 
-Kết quả có hai ConfigMap ở hai namespace và đúng component. Không cần sync hàng loạt mọi ứng dụng trong installation để hoàn tất thay đổi này.
+The result has two ConfigMaps in two namespaces with the right components. There is no need to bulk-sync all applications in the installation to complete this change.
 
-## 7. Commit mới cập nhật revision mà giữ Application
+## 7. New commits update revision while preserving the Application
 
-Ghi UID hiện tại của Application catalog:
+Record the current UID of the catalog Application:
 
 ```bash
 CATALOG_UID_BEFORE=$(kubectl --context "$KUBE_CONTEXT" -n argocd \
   get application scm-ghlab-scm-demo-catalog -o jsonpath='{.metadata.uid}')
 ```
 
-Thay data.message của ConfigMap trong catalog, review và merge vào main. Sau reconcile SCM, source targetRevision và annotation discovered-sha phải đổi về commit mới; tên Application và namespace vẫn giữ nguyên.
+Change `data.message` of the ConfigMap in catalog, review, and merge into `main`. After SCM reconciliation, `targetRevision` and the `discovered-sha` annotation must update to the new commit; Application name and namespace stay unchanged.
 
 ```bash
 CATALOG_UID_AFTER=$(kubectl --context "$KUBE_CONTEXT" -n argocd \
@@ -458,90 +458,90 @@ CATALOG_UID_AFTER=$(kubectl --context "$KUBE_CONTEXT" -n argocd \
 test -n "$CATALOG_UID_BEFORE" && test "$CATALOG_UID_BEFORE" = "$CATALOG_UID_AFTER"
 ```
 
-Phép kiểm tra phải thành công. Nếu UID đổi, tìm thao tác delete/recreate hoặc thay identity ngoài ý định; không coi việc cuối cùng vẫn có cùng tên là đủ.
+This check must succeed. If the UID changed, look for a delete/recreate operation or unintended identity shift; do not treat ending up with the same name as sufficient.
 
-Do chưa bật auto-sync, ConfigMap live vẫn có thể giữ message cũ cho tới khi Application được sync. Xem diff rồi sync catalog để hoàn tất phiên bản mới. Dùng `.sha` giúp revision desired được ghi cụ thể; không có nghĩa mọi commit đều đã được triển khai. Nếu branch tiến nhiều lần giữa các lần poll, controller có thể thấy trạng thái mới nhất thay vì tạo một operation cho từng commit trung gian.
+Because auto-sync is not enabled, the live ConfigMap may still hold the old message until the Application is synced. Inspect the diff and sync catalog to finish rolling out the new version. Using `.sha` records the desired revision explicitly; it does not mean every commit has been deployed. If the branch advances multiple times between polls, the controller may observe the latest state instead of running an operation for every intermediate commit.
 
-## 8. Mở rộng branch cần thiết kế identity và destination lại
+## 8. Expanding to multiple branches requires redesigning identity and destination
 
-Chỉ preview trên bản cấu hình thử nghiệm, không thay trực tiếp set đang chạy: bật `allBranches: true` rồi giới hạn branch bằng regex phù hợp, ví dụ main và các branch release được tổ chức quy định.
+Preview only on a test configuration copy—do not alter the running set directly: enable `allBranches: true` and restrict branches with an appropriate regex, such as `main` and organization-defined release branches.
 
-Nếu tên chỉ phụ thuộc repository, nhiều branch sẽ tranh cùng tên Application. Một dạng minh họa là kết hợp alias provider, repository và branchNormalized. Tuy nhiên, chuẩn hóa có thể làm hai branch khác nhau cùng kết quả; tên dài còn có giới hạn. Phải kiểm tra collision trên toàn tập đầu ra và với Application đã tồn tại.
+If the name depends only on repository, multiple branches will collide on the same Application name. One illustrative pattern combines provider alias, repository, and `branchNormalized`. However, normalization can cause two different branches to produce the same result, and long names face length limits. Check for collisions across the entire output set and against existing Applications.
 
-Destination cũng phải phân biệt. Hai Application khác tên nhưng cùng triển khai ConfigMap cùng tên vào cùng namespace vẫn có thể tranh một tài nguyên. Không dùng tên khác nhau để suy luận workload đã được cô lập.
+Destinations must also be distinct. Two differently named Applications deploying identically named ConfigMaps into the same namespace still fight over one resource. Do not infer workload isolation from distinct names.
 
-Mở toàn branch làm tăng số Application, yêu cầu API, số path check và phạm vi mã được đưa vào cluster. Branch chứa thử nghiệm không nên tự nhận quyền của môi trường production. Nếu mục tiêu là preview theo PR mở/đóng, thiết kế bằng Pull Request generator có thể phù hợp hơn vòng đời branch chung.
+Enabling all branches increases Application count, API calls, path checks, and the scope of code entering the cluster. Experimental branches should not automatically inherit production permissions. If the goal is previews for open/closed PRs, the Pull Request generator may fit better than general branch lifecycles.
 
-## 9. Repository không còn khớp có thể làm Application rời tập
+## 9. Non-matching repositories can leave the Application set
 
-Các thay đổi sau đều có thể thu hẹp đầu ra:
+All of the following changes can shrink output:
 
-| Thay đổi | Tác động cần đánh giá |
+| Change | Impact to evaluate |
 | --- | --- |
-| Gỡ topic gitops-lab | Repository không đạt labelMatch |
-| Thêm marker .gitops/disabled | Không đạt pathsDoNotExist |
-| Xóa hoặc chuyển k8s/lab.yaml | Không đạt pathsExist |
-| Đổi default branch | Không còn khớp branchMatch trong lab |
-| Archive repository | Bị loại khi excludeArchivedRepos được bật |
-| Credential mất quyền nhìn repository | Tập nhìn thấy có thể thay đổi hoặc generator báo lỗi |
+| Remove `gitops-lab` topic | Repository fails `labelMatch` |
+| Add `.gitops/disabled` marker | Fails `pathsDoNotExist` |
+| Delete or move `k8s/lab.yaml` | Fails `pathsExist` |
+| Change default branch | No longer matches `branchMatch` in the lab |
+| Archive repository | Excluded when `excludeArchivedRepos` is enabled |
+| Credential loses visibility to repository | Visible set can change or generator errors |
 
-Không thực hiện thử gỡ topic/marker trên các Application đang giữ workload chỉ để quan sát xóa. Có thể preview trên môi trường riêng và so sánh danh sách trước/sau. Với vận hành thật, quyết định giữ, chuyển giao hoặc xóa workload phải được duyệt trước khi thu hẹp tập.
+Do not test removing topics/markers on Applications holding live workloads just to watch deletion. Preview in a separate environment and compare before/after lists. In real operations, decisions to keep, hand over, or delete workloads must be approved before shrinking the set.
 
-`applicationsSync: create-update` có thể ngăn ApplicationSet xóa Application do thay đổi đầu ra. Cấu hình `--policy` của controller có thể được ưu tiên nếu override chưa được cho phép; kiểm tra policy hiệu lực trước khi dựa vào field tại set. Chính sách này không khóa việc xóa set hoặc giải quyết handoff ownership. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+`applicationsSync: create-update` can prevent ApplicationSet from deleting Applications when output changes. The controller's `--policy` setting may take precedence if overrides are not enabled; verify effective policy before relying on the field on the set. This policy does not block deleting the set or solve ownership handoffs. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-Application được sinh có owner reference về set. Deletion finalizer trên Application có thể kéo theo xóa workload khi Application bị xóa. `preserveResourcesOnDeletion` không đồng nghĩa giữ Application hoặc khôi phục dữ liệu đã xóa; phải xem metadata live và inventory. [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+Generated Applications carry an owner reference to the set. Deletion finalizers on Applications can trigger workload deletion when Applications are deleted. `preserveResourcesOnDeletion` does not mean keeping Applications or restoring deleted data; inspect live metadata and inventory. [Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-Credential rotation cũng là thay đổi vận hành: kiểm tra tập repository nhìn thấy trước/sau, kiểm tra path API bằng danh tính mới và credential clone riêng. Không thay token rồi chỉ xác nhận Secret có tên đúng.
+Credential rotation is also an operational change: check visible repositories before/after, verify the API path with the new identity, and verify Git clone credentials separately. Do not swap the token and merely verify the Secret name matches.
 
-## 10. Chẩn đoán theo từng tầng
+## 10. Layer-by-layer diagnostics
 
-### 10.1. Không thấy repository mong đợi
+### 10.1. Expected repository is missing
 
-Kiểm tra lần lượt:
+Check in sequence:
 
-1. Organization/group và endpoint provider có đúng không.
-2. Danh tính SCM có quyền nhìn đúng repository không; app installation hoặc token có được cấp repository đó chưa.
-3. Repository có commit và default branch phù hợp không.
-4. Tất cả điều kiện trong filter có đạt tại branch được khám phá không.
-5. Topic được kiểm tra có phải repository topic không.
-6. Provider có bị tắt, API URL bị chặn hoặc Secret reference bị strict mode từ chối không.
+1. Are organization/group and provider endpoint right?
+2. Does the SCM identity have permission to see that repository? Has the app installation or token been granted that repository?
+3. Does the repository have commits and the expected default branch?
+4. Do all conditions in a filter pass on the discovered branch?
+5. Is the checked topic actually a repository topic?
+6. Is the provider disabled, API URL blocked, or Secret reference rejected by strict mode?
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n argocd get applicationset scm-discovery-lab -o json \
   | jq '{generation: .metadata.generation, conditions: .status.conditions}'
 ```
 
-Dùng công cụ API được tổ chức chuẩn hóa để kiểm tra bằng **cùng danh tính** với controller. Tài khoản cá nhân trên trình duyệt có thể thấy repository mà token controller không thấy. Không đưa token hoặc toàn bộ HTTP Authorization header vào ticket/log.
+Use an organization-standardized API tool to test using **the exact same identity** as the controller. A personal browser account may see repositories invisible to the controller token. Never put tokens or full HTTP Authorization headers into tickets/logs.
 
-GitHub có thể trả 404 cho tài nguyên tồn tại nhưng danh tính không được truy cập. Vì vậy, 404 chưa đủ kết luận path/repository không tồn tại; cần đối chiếu quyền cùng URL, ref và danh tính. [Troubleshooting GitHub REST API](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#404-not-found-for-an-existing-resource).
+GitHub can return 404 for an existing resource when the identity lacks access. Therefore, 404 alone is not enough to conclude a path/repository does not exist; verify permissions alongside URL, ref, and identity. [Troubleshooting GitHub REST API](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#404-not-found-for-an-existing-resource).
 
-### 10.2. Có lỗi API hoặc rate limit
+### 10.2. API errors or rate limits
 
-Nhiều repository, nhiều branch và nhiều path filter làm tăng yêu cầu API. Khi có 403/429, kiểm tra thông báo provider, response headers về rate limit và thời gian reset theo runbook. Không liên tục refresh hoặc giảm polling để xử lý lỗi rate limit. [GitHub rate limit status](https://docs.github.com/en/rest/rate-limit/rate-limit).
+More repositories, branches, and path filters increase API calls. On 403/429, inspect provider messages, rate-limit response headers, and reset times per runbook. Do not repeatedly refresh or shrink polling intervals to work around rate limits. [GitHub rate limit status](https://docs.github.com/en/rest/rate-limit/rate-limit).
 
-Với GitHub Enterprise hoặc SCM tự quản, phân biệt hostname API, hostname clone, proxy và CA của từng đường. API reachable không tự chứng minh repo-server đi được mạng Git. Sửa trust/proxy ở đúng thành phần thay vì tắt xác minh TLS như bước xử lý mặc định.
+With GitHub Enterprise or self-hosted SCM, distinguish API hostname, clone hostname, proxy, and CA for each path. A reachable API does not prove repo-server has Git network reachability. Fix trust/proxy on the right component instead of disabling TLS verification as a default workaround.
 
-Lỗi generator và tập rỗng hợp lệ là hai trạng thái khác nhau. Nếu preview thất bại, không bỏ qua exit code rồi xem file output rỗng như quyết định xóa toàn bộ ứng dụng.
+A generator error and a valid empty set are two distinct states. If preview fails, do not ignore the exit code and treat an empty output file as a decision to delete all applications.
 
-### 10.3. Có Application nhưng workload chưa đúng
+### 10.3. Application exists yet workload is wrong
 
-| Hiện tượng | Tầng cần kiểm tra |
+| Symptom | Layer to check |
 | --- | --- |
-| Repository đã được phát hiện nhưng clone thất bại | Credential Git, URL/protocol, CA và mạng repo-server |
-| Project từ chối source hoặc destination | sourceRepos, destinations và project thực tế của Application |
-| Revision không truy cập được | SHA được khám phá, quyền Git và trạng thái repository |
-| Render thiếu/lỗi manifest | Path k8s, include lab.yaml và renderer phù hợp |
-| Application OutOfSync nhưng ConfigMap chưa đổi | Template đang sync thủ công; xem diff trước sync |
-| Hai repository tạo trùng tên | Công thức tên và collision sau normalize |
-| Tên Application khác nhưng tài nguyên tranh nhau | Group/kind/namespace/name tại destination |
+| Repository discovered but clone fails | Git credentials, URL/protocol, CA, and repo-server network |
+| Project rejects source or destination | `sourceRepos`, `destinations`, and Application's actual project |
+| Revision unreachable | Discovered SHA, Git permissions, and repository state |
+| Missing/broken manifest render | `k8s` path, `include: lab.yaml`, and appropriate renderer |
+| Application OutOfSync yet ConfigMap unchanged | Template uses manual sync; inspect diff before syncing |
+| Two repositories collide on name | Naming formula and collision after normalization |
+| Different Application names yet resources clash | Group/kind/namespace/name at destination |
 
-Các bước đọc trạng thái nên chỉ in thông tin cần thiết: tên, source URL không chứa credential, revision, destination, conditions và operation error. Không yêu cầu dump toàn namespace Secret để chẩn đoán discovery.
+Status inspection steps should print only necessary fields: names, credential-free source URLs, revisions, destinations, conditions, and operation errors. Do not request dumping an entire namespace of Secrets to diagnose discovery.
 
-## 11. Dọn lab tường minh
+## 11. Explicit lab cleanup
 
-Ghi inventory hiện tại trước khi dọn: có một Application nếu chưa thêm topic checkout, hoặc hai nếu đã hoàn tất phần đó. Nếu ApplicationSet được một Application quản trị quản lý, phối hợp gỡ khỏi nguồn quản trị trước để tránh tái tạo.
+Record the current inventory before cleaning up: one Application if you skipped adding checkout's topic, or two if you completed that section. If the ApplicationSet is managed by a parent management Application, coordinate removing it from that management source first to prevent recreation.
 
-Xóa set bằng orphan để giữ Application con tạm thời:
+Delete the set with orphan to temporarily preserve child Applications:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n argocd \
@@ -551,52 +551,52 @@ kubectl --context "$KUBE_CONTEXT" -n argocd get applications \
   -l governance.example.com/set-key=scm-discovery-lab -o yaml
 ```
 
-Chờ orphan hoàn tất và xem ownerReferences/finalizers. Khi chủ đích là xóa cả ConfigMap lab, yêu cầu cascade từng Application đã xác nhận:
+Wait for orphan deletion to finish and inspect `ownerReferences`/`finalizers`. When intentionally deleting lab ConfigMaps too, request cascade on each confirmed Application:
 
 ```bash
 argocd app delete scm-ghlab-scm-demo-catalog --cascade=true \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Nếu checkout đã được sinh, xóa riêng nó:
+If `checkout` was generated, delete it separately:
 
 ```bash
 argocd app delete scm-ghlab-scm-demo-checkout --cascade=true \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-`--cascade=true` là yêu cầu xóa tài nguyên Application quản lý, kể cả khi set trước đó đã cấu hình bảo toàn workload. CLI có thể thêm deletion finalizer để thực hiện yêu cầu; không dùng tùy chọn này nếu muốn giữ workload. [argocd app delete](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_delete/).
+`--cascade=true` explicitly requests deleting resources managed by the Application, even if the set previously configured workload preservation. The CLI may add a deletion finalizer to carry out the request; do not use this flag if you want to keep workloads. [argocd app delete](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_delete/).
 
-Kiểm tra ConfigMap scm-discovery-demo không còn ở các namespace đã dùng. Chỉ gỡ project, namespace và credential riêng của lab sau khi xác nhận không có phụ thuộc khác. Thu hồi token/API app installation không còn cần qua chủ quản danh tính; xóa Secret lab không tự thu hồi token ở SCM. Không cần xóa repository để hoàn tất dọn tài nguyên Kubernetes.
+Confirm ConfigMap `scm-discovery-demo` is gone from every namespace used. Remove the lab project, namespaces, and credentials only after confirming no other dependencies remain. Revoke unneeded tokens/API app installations via the identity owner; deleting the lab Secret does not revoke the token in the SCM. You do not need to delete repositories to finish cleaning up Kubernetes resources.
 
-## 12. Tự kiểm tra hiểu biết
+## 12. Self-check questions
 
-**1. SCM Provider generator và Git directory generator khác nhau ở dữ liệu đầu vào nào?**
+**1. How do the SCM Provider generator and Git directory generator differ in input data?**
 
-SCM Provider khám phá danh sách repository qua API nhà cung cấp. Git directory generator khám phá thư mục bên trong repository đã xác định.
+SCM Provider discovers a list of repositories via the provider's API. Git directory generator discovers directories inside a specified repository.
 
-**2. Hai mục filter riêng có bắt buộc cùng đạt không?**
+**2. Must two separate filter items both match?**
 
-Không. Các điều kiện trong một mục là AND; nhiều mục có thể tạo các đường OR. Muốn tên và topic cùng đạt thì đặt cùng mục.
+No. Conditions within a single item are AND; multiple items can form OR branches. To require both name and topic, place them in the same item.
 
-**3. allBranches false có nghĩa luôn đọc main không?**
+**3. Does `allBranches: false` mean it always reads `main`?**
 
-Không. Nó đọc default branch. Lab yêu cầu default branch main và có branchMatch riêng.
+No. It reads the default branch. The lab requires `main` as default branch and also sets `branchMatch` separately.
 
-**4. Token API đọc được repository có chứng minh Application clone được Git không?**
+**4. Does an API token reading a repository prove the Application can clone Git?**
 
-Không. Cần kiểm tra credential Git của Argo CD và URL/protocol được sinh.
+No. You must verify Argo CD's Git credentials and the generated URL/protocol.
 
-**5. Vì sao không dùng SHA trong tên Application?**
+**5. Why avoid putting SHA in the Application name?**
 
-SHA thay đổi theo commit. Đưa nó vào identity có thể tạo Application mới thay vì cập nhật revision của đối tượng ổn định.
+SHA changes per commit. Putting it in identity creates new Applications instead of updating the revision on a stable object.
 
-**6. Gỡ topic gitops-lab chỉ là sửa metadata vô hại phải không?**
+**6. Is removing the `gitops-lab` topic just harmless metadata editing?**
 
-Không. Nó có thể làm repository rời tập sinh, ảnh hưởng vòng đời Application và workload theo policy/finalizer hiệu lực.
+No. It can cause the repository to leave the generated set, affecting Application and workload lifecycle per active policies and finalizers.
 
-**7. Vì sao parent/set có trạng thái tốt vẫn chưa đủ xác nhận workload?**
+**7. Why is a healthy parent/set status insufficient to verify workloads?**
 
-Cần kiểm tra Application được sinh, revision mong muốn, operation sync và tài nguyên ở destination. Discovery, render và sync là những bước cần bằng chứng riêng.
+You must verify generated Applications, desired revisions, sync operations, and resources at the destination. Discovery, rendering, and syncing each require separate evidence.
 
-Một quy trình SCM discovery rõ ràng cần giới hạn tập repository, kiểm soát ai được thay dữ liệu đầu vào, giữ identity ổn định và quan sát cả đường API lẫn đường Git. Khi mở rộng số dịch vụ, hãy kiểm tra đầu ra sinh ra và phạm vi triển khai trước khi mở thêm filter hoặc tự động sync.
+A clear SCM discovery workflow bounds the repository set, governs who can edit input data, keeps identities stable, and observes both API and Git paths. When scaling to more services, inspect generated output and deployment scope before loosening filters or enabling automated sync.

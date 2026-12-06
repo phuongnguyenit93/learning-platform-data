@@ -1,22 +1,22 @@
-# Tái sử dụng schema, response và cơ chế bảo mật trong đặc tả
+# Reusing Schemas, Responses, and Security Mechanisms in Specifications
 
-Một nền tảng đặt hàng cung cấp `GET /v1/orders/{orderId}`, `POST /v1/orders`, `GET /v1/customers/{customerId}` và `GET /v1/inventory`. Bốn endpoint có các đối tượng dùng chung như tiền tệ, thông tin phân trang, lỗi xác thực và cách gửi bearer token. Nếu tác giả sao chép nguyên schema `Money`, mã lỗi `401` và mô tả `Authorization` vào từng operation, tài liệu có thể nhanh chóng **lệch nhau**: một endpoint xem `amount` là số, endpoint khác xem là chuỗi; một nơi trả Problem Details, nơi khác trả `{"error": "..."}`; cùng một token nhưng tài liệu mô tả hai cách gửi khác nhau.
+An ordering platform exposes `GET /v1/orders/{orderId}`, `POST /v1/orders`, `GET /v1/customers/{customerId}`, and `GET /v1/inventory`. These four endpoints share common concepts such as monetary values, pagination metadata, authentication errors, and how bearer tokens are sent. If authors copy-paste the `Money` schema, the `401` error definition, and the `Authorization` description into every operation, the documentation quickly **diverges**: one endpoint treats `amount` as a number while another treats it as a string; one returns Problem Details while another returns `{"error": "..."}`; and the same token is documented with two conflicting delivery rules.
 
-OpenAPI cho phép khai báo các thành phần có thể tái sử dụng trong `components`, rồi **tham chiếu** đến chúng bằng `$ref`. Ba nhóm đặc biệt quan trọng cho một hợp đồng tích hợp nhất quán là:
+OpenAPI lets you declare reusable building blocks inside `components` and **reference** them with `$ref`. Three groups are especially vital for a consistent integration contract:
 
-- **Schema**: hình dạng, kiểu, ràng buộc và ngữ nghĩa của dữ liệu trao đổi.
-- **Response**: hợp đồng của một HTTP response theo status, gồm mô tả, headers, media type và schema body.
-- **Security scheme**: cách caller trình credential hoặc xin quyền; được operation lựa chọn bằng **security requirement**.
+- **Schemas**: shape, types, constraints, and semantics of exchanged data.
+- **Responses**: the contract of an HTTP response per status code, including description, headers, media types, and body schemas.
+- **Security schemes**: how callers present credentials or request access, selected per operation via **security requirements**.
 
-Điểm quan trọng: **tái sử dụng mô tả không tự bảo đảm runtime tuân thủ**. Server vẫn phải validate dữ liệu, áp authorization theo tài nguyên và trả đúng lỗi; client vẫn phải đọc response và quản lý credential an toàn.
+Key principle: **reusing descriptions does not guarantee runtime compliance**. The server must still validate data, enforce resource-level authorization, and return the right errors; clients must still inspect responses and handle credentials safely.
 
-Bài thuộc chương **Đặc tả và tài liệu phục vụ tích hợp** của module **INTEGRATION_API_FUNDAMENTALS**. Module xây nền tảng thiết kế API như hợp đồng giao tiếp giữa các hệ thống, từ request–response, dữ liệu trao đổi và HTTP đến lỗi, phiên bản, bảo mật, độ tin cậy và hiệu năng. Ở đây, chúng ta học cách biến các cam kết lặp lại thành **một nguồn định nghĩa rõ ràng**, nhưng vẫn giữ chỗ cho những khác biệt nghiệp vụ cần thiết.
+This lesson belongs to the chapter **Specifications and Documentation for Integration** in the **INTEGRATION_API_FUNDAMENTALS** module. The module builds the foundation of API design as a communication contract between systems, from request–response, data exchange, and HTTP to errors, versioning, security, reliability, and performance. Here, we learn how to turn repeated commitments into **one clear source of definition** while preserving space for necessary business differences.
 
-Các endpoint, token, scope, quota, URL và ID trong bài là **ví dụ minh họa**. Cú pháp chủ yếu dùng **OpenAPI 3.1** với Schema Object tương thích JSON Schema 2020-12 theo dialect mặc định của OpenAPI 3.1. Không được suy rằng các lựa chọn minh họa là cấu hình bảo mật hoặc giới hạn chuẩn cho mọi API.
+All endpoints, tokens, scopes, quotas, URLs, and IDs in this lesson are **illustrative examples**. Syntax primarily uses **OpenAPI 3.1**, whose Schema Object aligns with JSON Schema 2020-12 per the default OpenAPI 3.1 dialect. Do not assume illustrative choices represent standard security configurations or limits for every API.
 
-## 1. Lặp lại hợp đồng gây lỗi như thế nào?
+## 1. How Repeating Contracts Causes Errors
 
-Giả sử đội Order API viết riêng schema `total` trong ba endpoint:
+Suppose the Order API team writes separate `total` schemas across three endpoints:
 
 ```yaml
 # GET /v1/orders/{id}
@@ -39,34 +39,34 @@ total:
   type: string
 ```
 
-Các mô tả này không thống nhất, dù ba operation định nói về **cùng một khái niệm tiền**. Người viết client SDK phải đoán kiểu nào đúng; request validation và code generation có thể cho kết quả khác nhau.
+These descriptions contradict one another, even though all three operations refer to the **same monetary concept**. Client SDK authors are forced to guess which type is right, and request validation and code generation diverge.
 
-Tương tự, nếu mỗi endpoint chép `401`/`403` khác nhau, consumer có thể nhầm **thiếu xác thực** với **không có quyền**. Nếu token được mô tả bằng prose riêng từng trang, một đội có thể bỏ quên ràng buộc TLS hoặc cách xử lý token hết hạn.
+Similarly, if each endpoint copy-pastes `401`/`403` differently, consumers may confuse **missing authentication** with **insufficient permissions**. If token usage is described in separate prose on every page, one team may omit TLS constraints or expired-token handling.
 
-### 1.1. Ba lớp tái sử dụng khác nhau
+### 1.1. Three Distinct Reuse Layers
 
-| Lớp | Tái sử dụng gì? | Nơi thường khai báo |
+| Layer | What is reused? | Typical declaration location |
 | --- | --- | --- |
-| **Cấu trúc dữ liệu** | `Money`, `Order`, `PageInfo`, `Problem` | `components.schemas` |
-| **Hợp đồng HTTP** | `Unauthorized`, `Forbidden`, `RateLimited`, `OrderRead` | `components.responses` |
-| **Mô hình xác thực** | `bearerAuth`, `apiKeyAuth`, `oauth2` | `components.securitySchemes` |
+| **Data structures** | `Money`, `Order`, `PageInfo`, `Problem` | `components.schemas` |
+| **HTTP contracts** | `Unauthorized`, `Forbidden`, `RateLimited`, `OrderRead` | `components.responses` |
+| **Authentication models** | `bearerAuth`, `apiKeyAuth`, `oauth2` | `components.securitySchemes` |
 
-Còn có `components.parameters`, `requestBodies`, `headers`, `examples`, `links`, `callbacks` và `pathItems` tùy phiên bản, đều có thể hỗ trợ giảm lặp. Bài tập trung vào ba lớp chính nhưng sẽ chỉ cách kết hợp các thành phần còn lại khi phù hợp.
+Depending on the version, OpenAPI also supports `components.parameters`, `requestBodies`, `headers`, `examples`, `links`, `callbacks`, and `pathItems` to cut duplication. This lesson focuses on the three primary layers while showing how to combine the rest appropriately.
 
-### 1.2. Tái sử dụng quá mức cũng có hại
+### 1.2. Over-Reuse Is Harmful Too
 
-Không phải mọi object trông giống nhau đều có cùng contract:
+Not every object that looks similar shares the same contract:
 
-- `CreateOrderRequest` và `OrderResponse` có thể khác các trường server tự cấp như `id`, `createdAt` và `status`.
-- `CustomerPublic` và `CustomerInternal` có quyền hiển thị khác nhau.
-- `Money` có thể dùng lại khi cùng đơn vị, độ chính xác và semantics, nhưng không nên “dùng chung” nếu một API lưu **đồng** còn API khác lưu **xu**.
-- `201 Created` của POST có `Location`, còn `200 OK` của GET có thể không cần; dùng chung một response sẽ che mất điều đó.
+- `CreateOrderRequest` and `OrderResponse` differ on server-assigned fields like `id`, `createdAt`, and `status`.
+- `CustomerPublic` and `CustomerInternal` carry different visibility rules.
+- `Money` can be shared when units, precision, and semantics match, but must not be "shared" if one API stores **VND** while another stores **cents**.
+- `POST`'s `201 Created` carries `Location`, whereas `GET`'s `200 OK` may not; sharing one response would obscure that difference.
 
-**Chỉ gom chung khi các thành phần thực sự cùng nghĩa và cùng chính sách phát triển.** Tái sử dụng là phương tiện giữ hợp đồng nhất quán, không phải mục tiêu giảm số dòng YAML bằng mọi giá.
+**Consolidate only when components genuinely share the same meaning and evolution policy.** Reuse is a tool to keep contracts consistent—not a goal to minimize YAML lines at all costs.
 
-## 2. Cấu trúc `components` và cách `$ref` hoạt động
+## 2. Structure of `components` and How `$ref` Works
 
-Một tài liệu tối thiểu có thể tổ chức như sau:
+A minimal document can be structured as follows:
 
 ```yaml
 openapi: 3.1.0
@@ -98,13 +98,13 @@ components:
         id: {type: string}
   responses:
     OrderRead:
-      description: Đã đọc đơn hàng
+      description: Order retrieved
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Order"
     Unauthorized:
-      description: Chưa có thông tin xác thực hợp lệ
+      description: Valid authentication credentials missing
   securitySchemes:
     bearerAuth:
       type: http
@@ -113,18 +113,18 @@ security:
   - bearerAuth: []
 ```
 
-**`components` tự nó không tạo route, response hoặc ràng buộc đang hoạt động.** Một component chỉ được áp dụng tại nơi operation hoặc schema thực sự **tham chiếu hoặc sử dụng** nó. Ví dụ khai báo `bearerAuth` chưa có nghĩa API đã yêu cầu bearer token, nếu không có `security` tương ứng.
+**`components` alone does not create active routes, responses, or security constraints.** A component takes effect only where an operation or schema actually **references or applies** it. For example, declaring `bearerAuth` does not mean the API requires a bearer token unless a matching `security` requirement is applied.
 
-### 2.1. `$ref` là tham chiếu, không phải sao chép thủ công
+### 2.1. `$ref` Is a Reference, Not Manual Copy-Paste
 
 ```yaml
 schema:
   $ref: "#/components/schemas/Order"
 ```
 
-Giá trị `#/components/schemas/Order` là **JSON Pointer nội bộ** (fragment trỏ từ gốc tài liệu đến component). Nó giúp công cụ resolve đúng định nghĩa `Order`.
+`#/components/schemas/Order` is an **internal JSON Pointer** (a fragment resolving from the document root to the component). Tools resolve it to the exact `Order` definition.
 
-Các ví dụ khác:
+Other examples:
 
 ```yaml
 responses:
@@ -134,11 +134,11 @@ responses:
     $ref: "#/components/responses/Forbidden"
 ```
 
-Không tham chiếu `#/components/schemas/Unauthorized` thay cho một **Response Object** nếu mục tiêu là tái sử dụng toàn bộ response. **Schema Object** và **Response Object** có vai trò/shape khác nhau.
+Do not reference `#/components/schemas/Unauthorized` in place of a **Response Object** when reusing a full HTTP response. **Schema Object** and **Response Object** have distinct roles and shapes.
 
-### 2.2. Tên component và JSON Pointer
+### 2.2. Component Names and JSON Pointers
 
-Đặt tên dễ hiểu, có chủ sở hữu và phân biệt rõ:
+Choose readable names with clear ownership and distinctions:
 
 ```text
 components.schemas.Order
@@ -149,54 +149,54 @@ components.responses.Unauthorized
 components.securitySchemes.bearerAuth
 ```
 
-Tên component là **khóa tham chiếu**, không tự là tên class trong mọi ngôn ngữ. Tool codegen có thể dùng nó để đặt tên model, nên đổi tên component dù wire JSON không đổi có thể **ảnh hưởng mã nguồn SDK được sinh**, một dạng compatibility của tooling.
+Component names are **reference keys**, not automatically class names in every language. However, codegen tools often derive model names from them, so renaming a component even when wire JSON is unchanged can **break generated SDK source code**—a form of tooling compatibility impact.
 
-Nếu một JSON Pointer token chứa ký tự `~` hoặc `/`, phải escape theo quy tắc JSON Pointer (ví dụ `~0` cho dấu ngã, `~1` cho dấu gạch chéo). Thực tế nên dùng tên component đơn giản, ổn định để dễ đọc và ít gặp lỗi parser.
+If a JSON Pointer token contains `~` or `/`, it must be escaped per JSON Pointer rules (`~0` for tilde, `~1` for slash). In practice, keep component names simple and stable for readability and parser reliability.
 
-### 2.3. `$ref` nội bộ và tham chiếu ngoài file
+### 2.3. Internal `$ref` vs External File References
 
-Một đặc tả nhiều nhóm có thể tách `schemas/order.yaml`, `responses/errors.yaml` hoặc thư mục common. Về mặt kỹ thuật, tham chiếu có thể dùng URI tương đối, ví dụ:
+Multi-team specs often split out `schemas/order.yaml`, `responses/errors.yaml`, or a `common` directory. Technically, references can use relative URIs such as:
 
 ```yaml
 schema:
   $ref: "./schemas/order.yaml"
 ```
 
-Nhưng khi triển khai cần kiểm:
+When adopting external references, check:
 
-- Đường dẫn được resolve **tương đối với nơi chứa document hiện tại** theo quy tắc resolve URI.
-- Tool lint/codegen/bundling có hỗ trợ tham chiếu ngoài file và đúng phiên bản OpenAPI/JSON Schema không?
-- Bộ tài liệu publish có mang đủ các dependency, không tạo link tới file nội bộ không truy cập được?
-- Tất cả reference đều resolve được trong CI/offline, và version của common schema có được cố định?
-- Không để consumer vô tình tải URI bên ngoài không tin cậy khi chỉ định parse/bundle đặc tả.
+- Paths resolve **relative to the current document's location** per URI resolution rules.
+- Do your linter, codegen, and bundler tools support external references and the exact OpenAPI/JSON Schema version?
+- Does the published documentation bundle all dependencies, avoiding unreachable internal file links?
+- Can every reference resolve offline in CI, and are common schema versions pinned?
+- Are consumers protected from fetching untrusted external URIs when parsing or bundling specs?
 
-Ví dụ ngoài file chỉ trình bày cú pháp; bài này **không tạo hoặc yêu cầu đọc tệp khác**. Với một tài liệu độc lập, `#/components/...` thường dễ thử nghiệm hơn.
+External examples here only demonstrate syntax; this lesson **does not create or read external files**. For standalone documents, `#/components/...` is usually simpler to test.
 
-### 2.4. Đừng dùng `$ref` để “kế thừa” bừa
+### 2.4. Do Not Abuse `$ref` for Arbitrary "Inheritance"
 
-Phải phân biệt:
+Distinguish clearly between:
 
-- **Reference Object** trong những vị trí như response/parameter có quy tắc về các field kèm `$ref`; không được tự ý thêm mọi property rồi kỳ vọng chúng override target.
-- **Schema Object của OpenAPI 3.1** tuân khả năng của JSON Schema, trong đó `$ref` có thể kết hợp keyword schema khác theo dialect.
+- **Reference Objects** in positions like responses/parameters have strict rules on sibling fields alongside `$ref`; do not arbitrarily add properties expecting them to override the target.
+- **OpenAPI 3.1 Schema Objects** follow JSON Schema semantics, where `$ref` can combine with sibling schema keywords per the dialect.
 
-Để tránh sự khác nhau giữa tool, một thói quen rõ ràng là **tham chiếu Response Object nguyên vẹn ở status cần tái sử dụng**, còn nếu muốn đổi mô tả, headers hoặc body thì tạo component/operation response riêng thay vì dựa vào override không được hỗ trợ. Với Schema Object, chỉ ghép keyword khi đúng ý nghĩa JSON Schema và đã test validator/codegen.
+To avoid tool discrepancies, a clean habit is to **reference Response Objects intact wherever status contracts match**, and create a separate component or inline response whenever descriptions, headers, or bodies differ rather than relying on unsupported overrides. For Schema Objects, combine keywords only when JSON Schema semantics apply and you have tested your validator and codegen.
 
-### 2.5. Một tài liệu có thể hợp cú pháp nhưng `$ref` trỏ sai
+### 2.5. A Document Can Be Syntactically Valid Yet Have Broken `$ref`s
 
-Ví dụ:
+Example:
 
 ```yaml
 schema:
   $ref: "#/components/schema/Order"
 ```
 
-Sai vì đường dẫn chuẩn là `components/schemas` (số nhiều). Lỗi tương tự là tham chiếu `OrderDetail` chưa khai báo, hoặc vòng tham chiếu làm một số tool sinh SDK không xử lý được. Vì thế **lint và reference resolution** là điều kiện trước khi publish đặc tả, không phải bước tùy ý.
+This fails because the standard section is `components/schemas` (plural). Similar errors occur when referencing an undeclared `OrderDetail` or creating circular references that some SDK generators cannot handle. Thus **linting and reference resolution** are mandatory pre-publish checks, not optional steps.
 
-## 3. Tái sử dụng `components.schemas`: chọn đúng ranh giới dữ liệu
+## 3. Reusing `components.schemas`: Choosing the Right Data Boundaries
 
-Schema dùng để mô tả **kiểu, hình dạng và ràng buộc** của request/response body, parameter, event payload hoặc cấu trúc lồng nhau. Một schema tốt nên có **nghĩa ổn định**, phù hợp nhiều chỗ cần dùng lại.
+Schemas describe the **type, shape, and constraints** of request/response bodies, parameters, event payloads, or nested structures. A good schema carries **stable semantics** suited to all its reuse sites.
 
-### 3.1. Ví dụ `Money` làm schema chia sẻ
+### 3.1. Example: `Money` as a Shared Schema
 
 ```yaml
 components:
@@ -204,8 +204,8 @@ components:
     Money:
       type: object
       description: >
-        Giá trị tiền theo đơn vị tiền tệ chỉ định.
-        amount là decimal string, không phải số floating-point.
+        Monetary amount in the specified currency.
+        amount is a decimal string, not a floating-point number.
       required: [amount, currency]
       properties:
         amount:
@@ -218,9 +218,9 @@ components:
       additionalProperties: false
 ```
 
-Trong module minh họa, chỉ hỗ trợ `VND`, scale tối đa hai chữ số cho representation và có chính sách rounding/units được mô tả riêng trong contract. Một regex **không thay thế business validation**: cần quy định số tiền âm, giới hạn độ lớn và đơn vị tiền. Không sửa `Money` toàn cục để hỗ trợ ngoại tệ trước khi các endpoint sử dụng nó sẵn sàng với semantics mới.
+In this illustrative module, only `VND` is supported, with up to two fractional digits for representation and separate rounding/unit policies documented in the contract. A regex **never replaces business validation**: rules for negative amounts, upper bounds, and units are still needed. Never modify a shared `Money` globally to add foreign currencies before every endpoint referencing it supports the new semantics.
 
-`Money` có thể được tham chiếu trong nhiều schema:
+`Money` can be referenced inside multiple schemas:
 
 ```yaml
 components:
@@ -246,11 +246,11 @@ components:
             $ref: "#/components/schemas/OrderItem"
 ```
 
-Đoạn thứ hai minh họa cách đặt `$ref` bên trong property và `array.items`, **giả sử** các schema đã khai báo trong cùng tài liệu. Nó không phải hai block `components` độc lập có thể nối nguyên văn thành một YAML file nếu không hợp nhất các khóa.
+This second snippet shows placing `$ref` inside properties and `array.items`, **assuming** all schemas live in the same document. It is not two separate `components` blocks to paste verbatim without merging keys.
 
-### 3.2. Phân biệt request model và response model
+### 3.2. Separating Request Models and Response Models
 
-Không nên mặc định `Order` có thể dùng nguyên xi cho cả tạo và đọc:
+Do not assume one `Order` schema works unchanged for both creation and retrieval:
 
 ```yaml
 components:
@@ -274,11 +274,11 @@ components:
         total: {$ref: "#/components/schemas/Money"}
 ```
 
-`CreateOrderRequest` không cho caller tự chọn `id`/`status`/`createdAt`. `OrderResponse` phải mô tả những trường server cam kết cung cấp. Tách schema giúp giảm **mass-assignment** và bảo vệ business state.
+`CreateOrderRequest` prevents callers from choosing `id`, `status`, or `createdAt`. `OrderResponse` documents the fields the server guarantees to provide. Splitting schemas mitigates **mass assignment** and protects business state.
 
-Nếu hai schema có nhiều phần giống nhau, có thể dùng shared component nhỏ như `OrderItemInput`/`Money` hoặc composition có kiểm soát. **Đừng hy sinh độ rõ nghĩa của write model/read model** để dùng một class cho tất cả.
+Where two schemas overlap significantly, share small sub-components like `OrderItemInput`/`Money` or use controlled composition. **Never sacrifice clarity between write models and read models** just to reuse a single class everywhere.
 
-### 3.3. `required` là sự hiện diện, `null` là một giá trị
+### 3.3. `required` Means Presence; `null` Is a Value
 
 ```yaml
 type: object
@@ -289,29 +289,29 @@ properties:
     type: [string, "null"]
 ```
 
-Trong OpenAPI 3.1/JSON Schema, `required` yêu cầu **property tồn tại**, còn `type: [string, "null"]` cho phép **giá trị null**. Request `{"id":"ord_1042"}` không hợp schema trên, trong khi `{"id":"ord_1042","note":null}` hợp.
+In OpenAPI 3.1 / JSON Schema, `required` mandates **the property exists**, while `type: [string, "null"]` permits **a null value**. `{"id":"ord_1042"}` fails this schema, whereas `{"id":"ord_1042","note":null}` passes.
 
-Nếu `note` là optional, bỏ nó khỏi danh sách `required`; không dùng `nullable: true` kiểu OpenAPI 3.0 một cách máy móc trong tài liệu 3.1. Không dùng `default` như bằng chứng server sẽ tự chèn giá trị vì JSON Schema `default` không buộc validator thực hiện biến đổi.
+If `note` is optional, omit it from `required`; do not mechanically carry over OpenAPI 3.0's `nullable: true` into a 3.1 document. Never cite `default` as proof the server auto-populates missing values, as JSON Schema `default` does not require validators to mutate payloads.
 
-### 3.4. Schema được dùng chung có phạm vi ảnh hưởng lớn
+### 3.4. Shared Schemas Have Wide Blast Radius
 
-Nếu đổi `Money.amount` từ `string` sang `number`, tất cả request/response tham chiếu `Money` đều có thể bị ảnh hưởng. Một thay đổi nhỏ trong `components.schemas` có thể lan tới hàng chục operation.
+Changing `Money.amount` from `string` to `number` impacts every request and response referencing `Money`. A small edit in `components.schemas` can ripple across dozens of operations.
 
-Vì vậy khi thay shared schema:
+Therefore, before modifying a shared schema:
 
-1. Liệt kê **tất cả nơi tham chiếu** trực tiếp và gián tiếp.
-2. Phân loại tác động theo chiều request/response.
-3. So contract cũ/mới và điều kiện tương thích của consumer.
-4. Chạy fixture trên endpoint dùng schema; đo cả lỗi và hành vi nghiệp vụ.
-5. Version hoặc tạo component mới như `MoneyV2` nếu không thể giữ semantics cũ.
+1. List **all direct and indirect reference sites**.
+2. Classify impact separately across requests and responses.
+3. Compare old vs new contracts against consumer compatibility requirements.
+4. Run fixtures on every endpoint using the schema, checking errors and business behavior.
+5. Version or create a new component like `MoneyV2` if legacy semantics cannot be preserved.
 
-Đổi tên `Money` trong đặc tả mà wire shape không đổi cũng có thể làm tên class SDK thay đổi; cần xem tác động **developer experience/codegen**.
+Even renaming `Money` in the spec without changing wire JSON can rename SDK classes; assess **developer experience and codegen** impact.
 
-## 4. Tổ hợp schema với `allOf`, `oneOf`, `anyOf`
+## 4. Schema Composition with `allOf`, `oneOf`, and `anyOf`
 
-Tái sử dụng không phải chỉ có `$ref` trực tiếp. JSON Schema hỗ trợ composition, nhưng **ý nghĩa của các keyword khác nhau**, không phải phép “extends class” tự động.
+Reuse extends beyond direct `$ref` pointers. JSON Schema supports composition, yet **each keyword has distinct semantics** rather than acting as automatic class inheritance.
 
-### 4.1. `allOf`: phải thỏa mọi schema
+### 4.1. `allOf`: Must Satisfy Every Sub-Schema
 
 ```yaml
 components:
@@ -332,11 +332,11 @@ components:
         - $ref: "#/components/schemas/Timestamped"
 ```
 
-Một object `{"id":"ord_1042","createdAt":"2026-11-27T10:00:00Z"}` thỏa cả hai schema. Nhưng `allOf` **không merge** definitions theo kiểu copy rồi override property cùng tên; các ràng buộc áp **đồng thời**. Nếu một schema yêu cầu `status` là string và schema kia yêu cầu `status` là integer, giao của chúng có thể **không có giá trị hợp lệ**.
+`{"id":"ord_1042","createdAt":"2026-11-27T10:00:00Z"}` satisfies both sub-schemas. However, `allOf` **does not merge** definitions by copying and overriding matching properties; constraints apply **simultaneously**. If one branch requires `status` to be a string and another requires `status` to be an integer, their intersection admits **no valid values**.
 
-**Cẩn thận với `additionalProperties: false`** đặt trong schema con: nó có thể không “nhìn thấy” properties được khai báo ở nhánh `allOf` khác. JSON Schema 2020-12 có cơ chế `unevaluatedProperties` cho một số bài toán này, nhưng việc kết hợp cần validation test cụ thể và kiểm khả năng hỗ trợ của tool. Không nên giả định inheritance tự hoạt động như trong ngôn ngữ OOP.
+**Be careful with `additionalProperties: false`** inside a sub-schema: it cannot "see" properties declared in sibling `allOf` branches. JSON Schema 2020-12 provides `unevaluatedProperties` for certain cases, though combinations must be tested against your validator and checked for tool support. Never assume OOP-style inheritance.
 
-### 4.2. `oneOf`: đúng một nhánh
+### 4.2. `oneOf`: Exactly One Branch
 
 ```yaml
 components:
@@ -347,43 +347,43 @@ components:
         - $ref: "#/components/schemas/BankTransfer"
 ```
 
-Chỉ hợp lệ nếu dữ liệu thỏa **đúng một** schema con. Nếu hai nhánh quá giống nhau và cùng match, validation có thể fail. Khi dùng union có discriminator, cần định nghĩa trường phân biệt, mapping và cấu trúc schema phù hợp; không nên cho consumer đoán variant từ field ngẫu nhiên.
+Valid only if the instance matches **exactly one** sub-schema. If two branches are too similar and both match, validation fails. For discriminated unions, define an explicit discriminator property, mapping, and matching schema structure instead of forcing consumers to guess variants from incidental fields.
 
-### 4.3. `anyOf`: ít nhất một nhánh
+### 4.3. `anyOf`: At Least One Branch
 
-`anyOf` cho phép object hợp **một hoặc nhiều** nhánh. Không dùng `anyOf` khi business requirement cần **chỉ một variant**, và không dùng `oneOf` khi các nhánh dự kiến chồng lấn. Chọn keyword theo tập giá trị chấp nhận được, không theo sở thích codegen.
+`anyOf` allows an object to match **one or more** branches. Do not use `anyOf` when business rules allow **strictly one variant**, and do not use `oneOf` when variants are expected to overlap. Pick keywords by the set of valid instances, not codegen preferences.
 
-### 4.4. Phần nào nên tái sử dụng, phần nào nên viết riêng?
+### 4.4. What Should Be Reused vs Kept Separate?
 
-| Trường hợp | Hướng thiết kế thường tốt |
+| Case | Usually better design |
 | --- | --- |
-| Tiền tệ/timestamp/ID có cùng semantics ở nhiều nơi | Shared Schema Object |
-| Request tạo và response đọc có required fields khác nhau | Schema riêng, dùng shared sub-schema |
-| `200` của hai endpoint có body hoàn toàn khác | Response Object riêng |
-| Nhiều endpoint có cùng `401` với cùng header/body | Shared Response Object |
-| Endpoint GET dùng bearer nhưng webhook callback dùng HMAC riêng | Security scheme/profile riêng |
-| Hai loại event có field chung nhưng event type khác | Event envelope dùng chung + data schema theo loại |
+| Currency/timestamps/IDs sharing exact semantics | Shared Schema Object |
+| Creation request vs read response with different required fields | Separate schemas reusing shared sub-schemas |
+| Two endpoints returning completely different `200` bodies | Separate Response Objects |
+| Multiple endpoints sharing identical `401` headers and body | Shared Response Object |
+| GET endpoint using bearer auth vs webhook using HMAC | Separate security schemes/profiles |
+| Two event types sharing envelope fields with distinct payloads | Shared event envelope + per-type data schema |
 
-**Đơn vị tái sử dụng lý tưởng là thành phần có nghĩa riêng và owner rõ**, không phải mọi đoạn YAML trùng text.
+**The ideal unit of reuse is a concept with clear semantics and ownership**, not arbitrary duplicate YAML blocks.
 
-## 5. Tái sử dụng response: hơn một schema của body
+## 5. Reusing Responses: More Than Just a Body Schema
 
-Một `Response Object` không chỉ là JSON schema. Nó gồm mô tả bắt buộc và có thể gồm **headers, content, links**; khi đặt vào `components.responses`, nó đại diện cho **một phản hồi HTTP hoàn chỉnh** có thể tham chiếu theo mã status.
+A `Response Object` is more than a JSON schema. It has a mandatory description and may define **headers, content, and links**; placed in `components.responses`, it models **a complete HTTP response contract** referenced under status codes.
 
-### 5.1. Mẫu `200` với body
+### 5.1. `200` Pattern with Body
 
 ```yaml
 components:
   responses:
     OrderRead:
-      description: Đã đọc đơn hàng thuộc phạm vi được phép
+      description: Retrieved order within authorized scope
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Order"
 ```
 
-Sử dụng:
+Usage:
 
 ```yaml
 paths:
@@ -395,18 +395,18 @@ paths:
           $ref: "#/components/responses/OrderRead"
 ```
 
-**Mã `200` nằm ở operation.responses**, không phải thuộc tính cố định bên trong component tên `OrderRead`. Một Response Object có thể được đặt dưới nhiều status theo cú pháp, nhưng **không nên** tái sử dụng nếu semantics HTTP khác nhau.
+**The status code `"200"` lives under `operation.responses`**, not inside the `OrderRead` component itself. Syntactically a Response Object can sit under multiple codes, yet **should not** be reused across different HTTP semantics.
 
-### 5.2. `201 Created` có thể cần `Location`
+### 5.2. `201 Created` Often Needs `Location`
 
 ```yaml
 components:
   responses:
     OrderCreated:
-      description: Tạo đơn hàng thành công
+      description: Order created successfully
       headers:
         Location:
-          description: URI tài nguyên đơn hàng vừa tạo
+          description: URI of the newly created order resource
           schema: {type: string, format: uri-reference}
       content:
         application/json:
@@ -414,29 +414,29 @@ components:
             $ref: "#/components/schemas/Order"
 ```
 
-Không dùng `OrderRead` thay `OrderCreated` nếu cần mô tả rõ `Location` hoặc chỉ ra hành vi tạo resource. Ngược lại, không ép `Location` bắt buộc cho mọi `200 OK` chỉ vì cùng trả schema `Order`.
+Do not reuse `OrderRead` for `OrderCreated` when you need to document `Location` or resource creation semantics. Conversely, do not force `Location` onto `200 OK` responses simply because both return the `Order` schema.
 
-### 5.3. Response không có body
+### 5.3. Responses Without a Body
 
 ```yaml
 components:
   responses:
     NoContent:
-      description: Thao tác thành công, không có representation trong body
+      description: Operation succeeded with no response body representation
 ```
 
-`204 No Content` không chứa message content. Nếu response của `DELETE` dùng `204`, component nên **không khai báo `content`** chỉ để tái sử dụng schema lỗi hay JSON.
+`204 No Content` carries no message content. If `DELETE` returns `204`, the component must **omit `content`** rather than attaching JSON or error schemas.
 
-Một response dùng lại được không có nghĩa **mọi status đều có body**. Những response như `304 Not Modified` cũng có semantics đặc biệt; không thêm body JSON chỉ vì đang dùng một template chung.
+Reusable responses do not mean **every status has a body**. Statuses like `304 Not Modified` also carry specific HTTP semantics; never add a JSON body just because you are reusing a common template.
 
-### 5.4. Common errors bằng Problem Details
+### 5.4. Common Errors Using Problem Details
 
 ```yaml
 components:
   schemas:
     Problem:
       type: object
-      description: Problem Details theo RFC 9457 cùng extension code ổn định
+      description: Problem Details per RFC 9457 with stable extension code
       properties:
         type: {type: string, format: uri}
         title: {type: string}
@@ -447,26 +447,26 @@ components:
       additionalProperties: true
   responses:
     Unauthorized:
-      description: Thiếu hoặc không có thông tin xác thực hợp lệ
+      description: Missing or invalid authentication credentials
       headers:
         WWW-Authenticate:
-          description: HTTP authentication challenge phù hợp scheme
+          description: HTTP authentication challenge matching scheme
           schema: {type: string}
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     Forbidden:
-      description: Caller đã được xác thực nhưng không đủ quyền
+      description: Caller is authenticated but lacks permission
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     RateLimited:
-      description: Vượt giới hạn request theo chính sách
+      description: Request limit exceeded per policy
       headers:
         Retry-After:
-          description: Khoảng chờ hoặc thời điểm theo cú pháp HTTP
+          description: Wait duration or timestamp in HTTP syntax
           schema: {type: string}
       content:
         application/problem+json:
@@ -474,9 +474,9 @@ components:
             $ref: "#/components/schemas/Problem"
 ```
 
-**`Problem` trong ví dụ là schema rút gọn**, không yêu cầu tất cả fields phải xuất hiện trên mỗi response: RFC 9457 quy định semantics riêng, trong đó `code` là extension ứng dụng. Trong thực tế, nên dùng `type`/`code` cụ thể, quy tắc tránh lộ dữ liệu nội bộ và examples cho từng lỗi; chỉ tái sử dụng schema gốc **không đủ** để phân biệt `INVALID_TOKEN` với `INSUFFICIENT_SCOPE`.
+**`Problem` in this example is an abbreviated schema**, not requiring all fields on every response: RFC 9457 defines specific semantics, and `code` is an application extension. In practice, define concrete `type`/`code` values, rules preventing internal data leaks, and per-error examples; reusing the base schema alone **does not distinguish `INVALID_TOKEN` from `INSUFFICIENT_SCOPE`**.
 
-### 5.5. Dùng response lỗi chung ở operation
+### 5.5. Applying Shared Error Responses in an Operation
 
 ```yaml
 responses:
@@ -490,30 +490,30 @@ responses:
     $ref: "#/components/responses/RateLimited"
 ```
 
-Đây là fragment của `operation.responses`. Nó không có nghĩa mọi endpoint đều **phải** liệt kê mọi status, hay rằng `401` và `403` luôn được trả theo cùng cách bất kể chính sách ẩn tài nguyên. Endpoint thực tế cần mô tả **lỗi nó có thể phát ra**.
+This is an `operation.responses` fragment. It does not imply every endpoint **must** list all of these statuses, nor that `401` and `403` behave identically regardless of resource-hiding policies. Each endpoint must document **the errors it can actually emit**.
 
-### 5.6. Khi response cần mô tả riêng theo operation
+### 5.6. When Responses Need Operation-Specific Descriptions
 
-Một response `409 Conflict` có thể là:
+A `409 Conflict` could mean:
 
-- Order đang ở trạng thái không cho xác nhận.
-- Idempotency key đang được xử lý.
-- Business uniqueness bị vi phạm.
+- Order state forbids confirmation.
+- Idempotency key is currently in progress.
+- Business uniqueness was violated.
 
-Ba lỗi đều có thể dùng `Problem` schema nhưng **không nhất thiết cùng Response Object** nếu cần description, headers hoặc examples riêng. Có thể tạo `OrderConflict`, `IdempotencyInProgress` hoặc viết response trực tiếp ở operation, dùng lại `Problem` qua `$ref`.
+All three can share the `Problem` schema while **not necessarily sharing one Response Object** if they need distinct descriptions, headers, or examples. Create `OrderConflict`, `IdempotencyInProgress`, or inline the operation response while referencing `Problem` via `$ref`.
 
-**Reuse schema nếu body cùng shape; reuse response nếu cả HTTP response contract cùng nghĩa.**
+**Reuse the schema when body shapes match; reuse the response only when the entire HTTP response contract shares the same meaning.**
 
-## 6. Bảo mật trong OpenAPI: khai báo scheme khác yêu cầu sử dụng
+## 6. Security in OpenAPI: Declaring a Scheme vs Requiring It
 
-OpenAPI tách hai khái niệm:
+OpenAPI separates two concepts:
 
-1. **Security Scheme Object** ở `components.securitySchemes` mô tả **loại cơ chế credential**: HTTP bearer, API key, OAuth 2.0, OpenID Connect hoặc mutual TLS theo phiên bản OpenAPI hỗ trợ.
-2. **Security Requirement Object** trong mảng `security` cho biết **operation yêu cầu scheme nào và những scope nào**. `security` có thể được đặt ở cấp tài liệu để làm mặc định, hoặc ở từng operation để override.
+1. **Security Scheme Object** under `components.securitySchemes` describes **the credential mechanism**: HTTP bearer, API key, OAuth 2.0, OpenID Connect, or mutual TLS per the supported OpenAPI version.
+2. **Security Requirement Object** inside the `security` array specifies **which scheme and scopes an operation requires**. `security` can be placed at the document root as a default or on an individual operation as an override.
 
-Đây là ranh giới quan trọng nhất khi tái sử dụng bảo mật. Tạo component `bearerAuth` **chưa bảo vệ route** nếu operation không áp dụng nó, và khai báo `security` **không thay middleware xác thực/phân quyền** của server.
+This is the most critical boundary in security reuse. Defining `bearerAuth` **does not protect any route** unless operations apply it, and declaring `security` **does not replace server-side authentication/authorization middleware**.
 
-### 6.1. HTTP bearer token
+### 6.1. HTTP Bearer Token
 
 ```yaml
 components:
@@ -523,23 +523,23 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: >
-        Gửi access token trong header Authorization: Bearer <token>.
-        Chỉ qua HTTPS; token được xác minh theo issuer, audience,
-        thời hạn, chữ ký và chính sách quyền của API.
+        Send access token in Authorization: Bearer <token> header.
+        HTTPS only; token is verified for issuer, audience,
+        expiration, signature, and API permission policies.
 security:
   - bearerAuth: []
 ```
 
-Ở đây:
+Here:
 
-- `type: http` và `scheme: bearer` mô tả cơ chế HTTP bearer authentication.
-- `bearerFormat: JWT` là **gợi ý cho công cụ/tài liệu**, không phải quy tắc OpenAPI tự kiểm chữ ký JWT, và bearer token không nhất thiết phải luôn là JWT.
-- `bearerAuth: []` là **Security Requirement Object** trỏ tới tên scheme; mảng rỗng ở đây **không có nghĩa endpoint công khai**. Nó là danh sách scopes rỗng cho loại scheme không dùng OAuth scopes.
-- Dùng `Authorization: Bearer <token>` và TLS phù hợp. Không truyền token qua URL query, log hoặc ví dụ tài liệu bằng token thật.
+- `type: http` and `scheme: bearer` describe HTTP bearer authentication.
+- `bearerFormat: JWT` is a **hint for tooling and docs**, not an OpenAPI rule that automatically validates JWT signatures, and bearer tokens do not always have to be JWTs.
+- `bearerAuth: []` is a **Security Requirement Object** referencing the scheme name; the empty array here **does not mean the endpoint is public**. It is an empty scope list for a scheme that does not use OAuth scopes.
+- Send via `Authorization: Bearer <token>` over appropriate TLS. Never pass tokens in URL queries, logs, or documentation examples using live tokens.
 
-**Authentication** xác minh token/principal; **authorization** quyết định principal có được đọc `ord_1042` hay tạo đơn trong tenant này không. Schema chỉ thể hiện phần **mô tả**, không thay kiểm tra object-level authorization.
+**Authentication** verifies the token and principal; **authorization** decides whether that principal may read `ord_1042` or create orders in this tenant. Schemas only describe the **contract**; they never replace object-level authorization checks.
 
-### 6.2. API key trong header
+### 6.2. API Key in Header
 
 ```yaml
 components:
@@ -549,17 +549,17 @@ components:
       in: header
       name: X-Partner-API-Key
       description: >
-        Khóa tích hợp do hệ thống cấp cho đối tác. Phải quản lý
-        vòng đời, xoay khóa, giới hạn quyền và bảo vệ bằng HTTPS.
+        Integration key issued to partners. Must follow lifecycle
+        management, key rotation, scoped permissions, and HTTPS transport.
 security:
   - partnerApiKey: []
 ```
 
-Với `type: apiKey`, `in` xác định vị trí key: `query`, `header` hoặc `cookie`. Bài dùng **header** để tránh key lộ trong URL, browser history và nhiều hệ thống log. Các quy tắc cấp phát, giới hạn quyền, rotation, revocation và rate limit phải có hợp đồng/implementation riêng.
+With `type: apiKey`, `in` specifies key placement: `query`, `header`, or `cookie`. This example uses **header** to avoid leaking keys in URLs, browser histories, and logs. Issuance, permission scoping, rotation, revocation, and rate limits require separate contracts and implementations.
 
-Đừng nhầm `components.parameters` khai báo một header tùy ý với **security scheme**: parameter header thường mô tả dữ liệu giao thức, còn security scheme giúp công cụ hiểu **đây là credential** và hỗ trợ luồng xác thực tương ứng.
+Do not confuse an arbitrary header declared in `components.parameters` with a **security scheme**: header parameters describe protocol inputs, whereas security schemes tell tools **this is a credential** and enable appropriate auth flows.
 
-### 6.3. OAuth 2.0 client credentials và scopes
+### 6.3. OAuth 2.0 Client Credentials and Scopes
 
 ```yaml
 components:
@@ -570,18 +570,18 @@ components:
         clientCredentials:
           tokenUrl: https://auth.orders.example/oauth2/token
           scopes:
-            orders:read: Đọc đơn hàng trong phạm vi được phép
-            orders:write: Tạo và cập nhật đơn hàng được phép
-            inventory:read: Đọc tồn kho trong phạm vi được phép
+            orders:read: Read orders within authorized scope
+            orders:write: Create and update authorized orders
+            inventory:read: Read inventory within authorized scope
 ```
 
-Ví dụ dùng **client credentials** cho tích hợp server-to-server. Quyết định dùng flow nào phụ thuộc loại caller và mô hình OAuth thực tế; ứng dụng web/mobile thay mặt người dùng thường cần flow phù hợp như authorization code với PKCE, không thay bằng client secret được nhúng trong ứng dụng public.
+This example uses **client credentials** for server-to-server integration. Choosing a flow depends on caller type and your actual OAuth architecture; web/mobile apps acting on behalf of users typically need a user-facing flow such as authorization code with PKCE, never embedding client secrets inside public apps.
 
-Các chuỗi `orders:read` và `orders:write` là **scope names do authorization server/API ví dụ định nghĩa**. Từ `scope` không có nghĩa token tự động có quyền trên mọi order: server vẫn phải kiểm tenant, resource ownership, business role và trạng thái tài nguyên.
+Strings like `orders:read` and `orders:write` are **scope names defined by the illustrative authorization server/API**. Having a `scope` does not automatically grant access to every order: the server must still check tenant, resource ownership, business roles, and resource state.
 
-### 6.4. OpenID Connect và mutual TLS
+### 6.4. OpenID Connect and Mutual TLS
 
-OpenAPI 3.1 cũng mô tả các loại scheme khác. Ví dụ:
+OpenAPI 3.1 also models other scheme types. Examples:
 
 ```yaml
 components:
@@ -593,36 +593,36 @@ components:
       type: mutualTLS
 ```
 
-Đây là **định nghĩa scheme**, không phải cấu hình TLS hay hướng dẫn dùng ID token thay access token. Với OIDC cần phân biệt **đăng nhập/xác minh danh tính** và **ủy quyền gọi API**; token nào được API chấp nhận phải theo hợp đồng. Với mutual TLS, server/gateway phải thật sự yêu cầu, xác minh và ràng buộc certificate với principal phù hợp; việc có `type: mutualTLS` trong YAML không tự bật yêu cầu client certificate.
+These are **scheme definitions**, not TLS configurations or permission to swap ID tokens for access tokens. With OIDC, distinguish **login/identity verification** from **API authorization**; only accept the token type specified by the contract. With mutual TLS, the server/gateway must actually require, verify, and bind client certificates to principals; writing `type: mutualTLS` in YAML does not turn on client certificate enforcement.
 
-### 6.5. Không hardcode credential vào examples
+### 6.5. Never Hardcode Credentials in Examples
 
-Sai:
+Wrong:
 
 ```http
 Authorization: Bearer eyJhbGciOi...<real-token-copied-from-production>
 X-Partner-API-Key: live-secret-value
 ```
 
-Đúng hơn:
+Better:
 
 ```http
 Authorization: Bearer <access-token>
 X-Partner-API-Key: <redacted-api-key>
 ```
 
-Dùng placeholder rõ ràng, môi trường sandbox và data giả. Nếu credential thật từng lọt vào docs/git, cần **thu hồi/xoay khóa**, không chỉ xóa dòng khỏi file mới.
+Use clear placeholders, sandbox environments, and synthetic data. If a real credential ever leaks into docs or Git, **revoke and rotate it**—merely deleting the line in a new commit is not enough.
 
-## 7. Logic `security`: OR, AND, kế thừa và endpoint công khai
+## 7. `security` Logic: OR, AND, Inheritance, and Public Endpoints
 
-`security` là **mảng các Security Requirement Object**. Trong OpenAPI:
+`security` is an **array of Security Requirement Objects**. In OpenAPI:
 
-- **Các phần tử khác nhau của mảng = các phương án thay thế (OR)**.
-- **Nhiều scheme keys trong cùng một object = yêu cầu đồng thời (AND)**.
+- **Separate array elements = alternatives (OR)**.
+- **Multiple scheme keys inside one object = simultaneous requirements (AND)**.
 
-Nên đọc đúng semantics, vì chỉ một dấu gạch đầu dòng YAML cũng có thể đổi cách hiểu.
+Read semantics carefully, because a single YAML hyphen changes the meaning completely.
 
-### 7.1. OR: chấp nhận bearer hoặc API key
+### 7.1. OR: Accept Either Bearer or API Key
 
 ```yaml
 security:
@@ -630,9 +630,9 @@ security:
   - partnerApiKey: []
 ```
 
-Nghĩa là **một trong hai phương án** có thể đáp ứng yêu cầu bảo mật của operation. Không có nghĩa caller phải gửi cả token và key. Dùng OR chỉ khi hệ thống thực sự hỗ trợ hai hình thức tương đương theo chính sách quyền/nhóm caller; không giả định credential này tự được cấp cùng quyền credential kia.
+This means **either option** satisfies the operation's security requirement—not that callers must send both. Use OR only when the system genuinely supports equivalent credential types under aligned permission policies; never assume one credential automatically inherits the other's permissions.
 
-### 7.2. AND: yêu cầu bearer và API key đồng thời
+### 7.2. AND: Require Bearer and API Key Together
 
 ```yaml
 security:
@@ -640,23 +640,23 @@ security:
     partnerApiKey: []
 ```
 
-Hai scheme trong cùng một object nghĩa là **cùng phải được đáp ứng**. Nếu gateway chỉ kiểm `X-Partner-API-Key` mà backend kiểm bearer, cần có ranh giới tin cậy và chuyển tiếp identity rõ; đừng coi khai báo AND tự tạo ra two-factor security.
+Two schemes inside one object mean **both must be satisfied simultaneously**. If the gateway checks `X-Partner-API-Key` while the backend validates bearer tokens, establish clear trust boundaries and identity forwarding; never assume declaring AND creates true two-factor security by itself.
 
-### 7.3. OAuth 2.0 scopes trong requirement
+### 7.3. OAuth 2.0 Scopes in Requirements
 
 ```yaml
 security:
   - ordersOAuth: [orders:read]
 ```
 
-Client cần credential đáp ứng yêu cầu scheme `ordersOAuth` với scope `orders:read`. Nếu khai báo:
+The client needs a credential matching `ordersOAuth` with the `orders:read` scope. Writing:
 
 ```yaml
 security:
   - ordersOAuth: [orders:read, inventory:read]
 ```
 
-thì đây là **một phương án yêu cầu đủ cả hai scope**, không phải chọn một trong hai. Nếu business cho phép **hoặc** scope `orders:read` **hoặc** scope `orders:admin`, cần hai requirement objects:
+creates **one option requiring both scopes**, not a choice between them. If business rules allow **either** `orders:read` **or** `orders:admin`, use two separate requirement objects:
 
 ```yaml
 security:
@@ -664,20 +664,20 @@ security:
   - ordersOAuth: [orders:admin]
 ```
 
-Đồng thời phải khai báo `orders:admin` trong danh mục scopes của scheme (nếu đó là scope được provider hỗ trợ) và runtime phải hiểu quan hệ quyền. Trong API thực, scope names không nên được nghĩ ra riêng trong operation mà không có authorization-server policy.
+And ensure `orders:admin` is declared in the scheme's scope catalog (if supported by the provider) and enforced at runtime. In real APIs, never invent scope names inside operations without authorization-server policy backing them.
 
-### 7.4. Kế thừa và override
+### 7.4. Inheritance and Overrides
 
-Một đặc tả có thể đặt mặc định:
+A spec can set a document-wide default:
 
 ```yaml
 security:
   - bearerAuth: []
 ```
 
-Operation không khai báo `security` riêng sẽ **dùng mặc định này**. Nếu operation khai báo `security` ở cấp operation, nó **override toàn bộ** yêu cầu ở cấp root, không tự merge hoặc cộng thêm.
+Operations without their own `security` **inherit this default**. If an operation declares its own `security`, it **replaces the root requirement entirely**—never merging or appending automatically.
 
-Ví dụ:
+Example:
 
 ```yaml
 paths:
@@ -686,72 +686,72 @@ paths:
       security:
         - ordersOAuth: [orders:read]
       responses:
-        "200": {description: Đọc được danh sách đơn theo quyền}
+        "200": {description: Authorized order list returned}
 ```
 
-Operation GET trên **chỉ áp `ordersOAuth` theo requirement của nó**, không tự đồng thời yêu cầu bearerAuth từ root. Muốn **AND** hoặc **OR**, phải khai báo tường minh trong operation.
+This `GET` operation **requires only `ordersOAuth` per its own requirement**, without also requiring `bearerAuth` from the root. To achieve **AND** or **OR**, declare it explicitly inside the operation.
 
-### 7.5. `security: []` và `security: [{}]`
+### 7.5. `security: []` vs `security: [{}]`
 
-Hai dạng thường gây nhầm:
+Two forms commonly confused:
 
 ```yaml
-# Operation không đặt yêu cầu bảo mật theo OpenAPI
+# Operation clears OpenAPI security requirements
 security: []
 ```
 
-Mảng rỗng **loại bỏ yêu cầu security cấp root** cho operation; dùng khi endpoint thật sự không đòi credential theo đặc tả, ví dụ health check công khai đã được phê duyệt.
+An empty array **removes root-level security requirements** for that operation; use it only when an endpoint legitimately requires no credentials, such as an approved public health check.
 
 ```yaml
-# Một phương án không yêu cầu credential, có thể cùng tồn tại phương án khác
+# Anonymous access option alongside an authenticated option
 security:
   - {}
   - bearerAuth: []
 ```
 
-Object rỗng là **phương án truy cập ẩn danh**; mảng có thể chứa phương án đó và phương án bearer. Có nghĩa **authentication tùy chọn** theo hợp đồng, không phải chỉ cho user đã đăng nhập.
+An empty object represents an **anonymous access option**; the array offers both anonymous and bearer options—meaning **optional authentication** under the contract, not logged-in-only access.
 
-Ngược lại:
+By contrast:
 
 ```yaml
 security:
   - bearerAuth: []
 ```
 
-là **yêu cầu bearer authentication**, mặc dù list scope của scheme rỗng. Không được thấy dấu `[]` rồi tưởng endpoint public.
+**requires bearer authentication**, even though the scheme's scope list is empty. Never see `[]` there and assume the endpoint is public.
 
-### 7.6. Đừng dùng security scheme thay quyền dữ liệu
+### 7.6. Do Not Substitute Security Schemes for Data Permissions
 
-Ví dụ:
+Example:
 
 ```text
 GET /v1/orders/ord_1042
 Authorization: Bearer <valid-token>
 ```
 
-Token hợp lệ không có nghĩa caller được đọc `ord_1042`. Server còn phải kiểm **tenant/principal/resource/role**, có thể trả `403` hoặc `404` theo chính sách tránh lộ sự tồn tại. Cơ chế `security` của OpenAPI diễn tả yêu cầu credential/scopes ở mức operation; **không tự mô hình hóa mọi object-level authorization**.
+A valid token does not mean the caller may read `ord_1042`. The server must still check **tenant, principal, resource, and role**, returning `403` or `404` per anti-enumeration policy. OpenAPI's `security` mechanism expresses operation-level credential/scope requirements; **it does not model all object-level authorization**.
 
-## 8. Response bảo mật được tái sử dụng phải khớp runtime
+## 8. Reused Security Responses Must Match Runtime
 
-Một component `Unauthorized` mô tả `401` có `WWW-Authenticate`; nhưng có hai câu hỏi độc lập:
+An `Unauthorized` component may document `401` with `WWW-Authenticate`, leaving two independent checks:
 
-1. **Runtime có trả `401` và challenge phù hợp** khi request thiếu/không hợp lệ theo HTTP auth scheme không?
-2. **OpenAPI có mô tả đúng** status/header/body ấy không?
+1. **Does runtime actually return `401` and the right challenge** when credentials are missing or invalid under the HTTP auth scheme?
+2. **Does OpenAPI accurately describe** that status, header, and body?
 
-Nếu một operation `security: []` là công khai, đừng máy móc chèn `401` vào mọi response như thể endpoint đó luôn yêu cầu token. Nếu endpoint cho phép caller ẩn danh nhưng thay đổi nội dung theo quyền, tài liệu phải nêu behavior cụ thể.
+If a public operation declares `security: []`, do not blindly inject `401` into its responses as if a token were always required. If an endpoint permits anonymous callers yet alters responses based on credentials, document that specific behavior.
 
-### 8.1. `401` và `403`
+### 8.1. `401` and `403`
 
-| Status | Ý nghĩa thường dùng | Gợi ý contract |
+| Status | Typical meaning | Contract guidance |
 | --- | --- | --- |
-| `401 Unauthorized` | Thiếu hoặc không có credential hợp lệ cho tài nguyên yêu cầu xác thực | Authentication challenge `WWW-Authenticate` phù hợp và error body an toàn |
-| `403 Forbidden` | Server hiểu request nhưng từ chối quyền truy cập | Không khuyến khích tự retry với token y nguyên; tránh lộ tenant/resource |
-| `404 Not Found` | Resource không được tìm thấy hoặc được che theo policy | Không tiết lộ existence khi không được phép |
-| `429 Too Many Requests` | Vượt giới hạn request | Có thể có `Retry-After`, quota scope rõ |
+| `401 Unauthorized` | Missing or invalid credentials for a protected resource | Include matching `WWW-Authenticate` challenge and safe error body |
+| `403 Forbidden` | Server understood request but denies access | Discourage blind retries with the same token; avoid leaking tenant/resource info |
+| `404 Not Found` | Resource missing or hidden by visibility policy | Do not reveal existence when unauthorized |
+| `429 Too Many Requests` | Request limit exceeded | Include `Retry-After` if applicable and clear quota scope |
 
-Không giả định **mọi `401` luôn có cùng JSON code**, hoặc dùng `403` cho lỗi chữ ký token chưa hợp lệ mà không giải thích. Cần phối hợp authentication middleware, gateway, authorization service và API schema.
+Do not assume **every `401` shares the same JSON code**, or return `403` for invalid token signatures without explanation. Align authentication middleware, gateway, authorization service, and API schema.
 
-### 8.2. Ví dụ `401` với Problem Details
+### 8.2. `401` Example with Problem Details
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -761,21 +761,21 @@ Cache-Control: no-store
 
 {
   "type": "https://api.orders.example/problems/unauthorized",
-  "title": "Chưa có thông tin xác thực hợp lệ",
+  "title": "Valid authentication credentials missing",
   "status": 401,
   "code": "UNAUTHORIZED"
 }
 ```
 
-Đây là một response minh họa. Trong triển khai phải xử lý token expired/invalid/audience/scope theo chính sách, không phát thông tin chi tiết có lợi cho attacker và không ghi token vào logs.
+This is an illustrative response. Implementations must handle expired/invalid/wrong-audience/insufficient-scope tokens per policy, withhold attacker-helpful internals, and avoid logging tokens.
 
-### 8.3. Không dùng shared response để giấu khác biệt nghiệp vụ
+### 8.3. Do Not Use Shared Responses to Mask Business Differences
 
-Nếu một endpoint dùng `403` vì thiếu `orders:write`, còn endpoint khác dùng `403` vì một user không thuộc tenant sở hữu đơn, có thể cùng schema `Problem` nhưng nên có **error types/codes và mô tả** phù hợp, giúp consumer biết hành vi được phép. Tái sử dụng mức **schema** rộng hơn tái sử dụng mức **full response**.
+If one endpoint returns `403` for missing `orders:write` while another returns `403` because the user is outside the order's tenant, both may share the `Problem` schema while needing distinct **error types/codes and descriptions** so consumers know what action is permitted. Reuse at the **schema** level is broader than reuse at the **full response** level.
 
-## 9. Tái sử dụng thêm `parameters`, `requestBodies`, `headers` và `examples`
+## 9. Also Reusing `parameters`, `requestBodies`, `headers`, and `examples`
 
-Hai endpoint có cùng pagination contract không nên copy thủ công các ràng buộc `limit`/`cursor` nhiều lần:
+Two endpoints sharing the same pagination contract should not copy-paste `limit`/`cursor` constraints repeatedly:
 
 ```yaml
 components:
@@ -783,16 +783,16 @@ components:
     PageLimit:
       name: limit
       in: query
-      description: Số bản ghi tối đa trên một trang
+      description: Maximum records per page
       schema: {type: integer, minimum: 1, maximum: 100, default: 20}
     PageCursor:
       name: cursor
       in: query
-      description: Opaque cursor do server cấp
+      description: Server-issued opaque cursor
       schema: {type: string}
 ```
 
-Sử dụng:
+Usage:
 
 ```yaml
 parameters:
@@ -800,42 +800,42 @@ parameters:
   - $ref: "#/components/parameters/PageCursor"
 ```
 
-**Parameter Object** có cả `name` và `in`: hai parameter cùng tên nhưng khác vị trí không phải cùng một parameter. Parameter ở path level có thể áp cho nhiều operations; parameter ở operation level có thể override theo cặp `name`/`in` trong phạm vi quy định. Không dùng `$ref` của parameter để thay schema body tùy tiện.
+A **Parameter Object** combines `name` and `in`: two parameters with the same name in different locations are distinct parameters. Path-level parameters apply across operations; operation-level parameters override matching `(name, in)` pairs within OAS rules. Never use a parameter `$ref` as a substitute for a request body schema.
 
-### 9.1. Reusable request body
+### 9.1. Reusable Request Body
 
 ```yaml
 components:
   requestBodies:
     CreateOrder:
       required: true
-      description: Dữ liệu yêu cầu tạo một đơn hàng
+      description: Payload required to create an order
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/CreateOrderRequest"
 ```
 
-Sử dụng:
+Usage:
 
 ```yaml
 requestBody:
   $ref: "#/components/requestBodies/CreateOrder"
 ```
 
-Chú ý: component request body có `required: true` nghĩa là **request body** phải hiện diện, khác với `required` của các **properties bên trong JSON schema**. Và việc request có body không có nghĩa mọi field của body bắt buộc có.
+Note: `required: true` on a request body component requires **the request body itself to be present**, distinct from `required` on **properties inside the JSON schema**. Having a required body does not mean every property inside it is required.
 
-### 9.2. Header response dùng chung
+### 9.2. Shared Response Headers
 
 ```yaml
 components:
   headers:
     RequestId:
-      description: ID để đối chiếu request qua các hệ thống
+      description: Correlation ID for tracing requests across systems
       schema: {type: string}
 ```
 
-Tái sử dụng dưới response:
+Reused inside a response:
 
 ```yaml
 headers:
@@ -843,9 +843,9 @@ headers:
     $ref: "#/components/headers/RequestId"
 ```
 
-Header Object ở `components.headers` không tự mang tên header vì tên nằm ở key khi gắn vào `Response Object.headers`. Nếu thay đổi tên `X-Request-Id` sang một tên khác, đó là một quyết định contract riêng.
+A Header Object inside `components.headers` does not define its own header name, since the name comes from the map key inside `Response Object.headers`. Renaming `X-Request-Id` to another name is a separate contract decision.
 
-### 9.3. Example và schema phải khớp
+### 9.3. Examples and Schemas Must Align
 
 ```yaml
 content:
@@ -854,7 +854,7 @@ content:
       $ref: "#/components/schemas/Order"
     examples:
       confirmed:
-        summary: Đơn hàng đã xác nhận
+        summary: Confirmed order
         value:
           id: ord_1042
           status: confirmed
@@ -863,11 +863,11 @@ content:
             currency: VND
 ```
 
-Example giúp người tích hợp hiểu shape, nhưng **ví dụ đẹp không thay schema**. Trong CI nên kiểm example phù hợp với schema và logic field permissions. Tránh đưa email, token, đơn hàng hoặc ID thật của khách hàng vào tài liệu công khai.
+Examples clarify shape, yet **nice examples do not replace schemas**. Validate examples against schemas and field-permission logic in CI. Avoid putting real customer emails, tokens, orders, or IDs into public documentation.
 
-## 10. Ví dụ OpenAPI 3.1 đầy đủ: reuse schema, response, security
+## 10. Complete OpenAPI 3.1 Example: Reusing Schemas, Responses, and Security
 
-Ví dụ sau mô tả API có hai operation: đọc một đơn hàng và tạo đơn hàng. Đây là một **tài liệu minh họa đủ cấu trúc OpenAPI**, nhưng chưa là triển khai server. Mọi path, token URL, status/limit là lựa chọn để học.
+The example below models an API with two operations: reading an order and creating an order. It is a **structurally complete OpenAPI illustration**, not a server implementation. All paths, token URLs, statuses, and limits are chosen for study.
 
 ```yaml
 openapi: 3.1.0
@@ -875,8 +875,8 @@ info:
   title: Orders Integration API
   version: "1.0.0"
   description: >
-    API minh họa việc tái sử dụng schemas, responses,
-    parameters, requestBodies và securitySchemes.
+    API illustrating reuse of schemas, responses,
+    parameters, requestBodies, and securitySchemes.
 servers:
   - url: https://api.orders.example
 
@@ -887,7 +887,7 @@ paths:
   /v1/orders/{orderId}:
     get:
       operationId: getOrder
-      summary: Đọc một đơn hàng theo quyền
+      summary: Read an authorized order
       parameters:
         - $ref: "#/components/parameters/OrderId"
       security:
@@ -907,7 +907,7 @@ paths:
   /v1/orders:
     post:
       operationId: createOrder
-      summary: Tạo một đơn hàng
+      summary: Create an order
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -938,23 +938,23 @@ components:
         clientCredentials:
           tokenUrl: https://auth.orders.example/oauth2/token
           scopes:
-            orders:read: Đọc đơn hàng được phép
-            orders:write: Tạo đơn hàng được phép
+            orders:read: Read permitted orders
+            orders:write: Create permitted orders
 
   parameters:
     OrderId:
       name: orderId
       in: path
       required: true
-      description: ID opaque của đơn hàng
+      description: Opaque order ID
       schema: {type: string, minLength: 1}
     IdempotencyKey:
       name: Idempotency-Key
       in: header
       required: true
       description: >
-        Một key ổn định cho một logical create operation;
-        namespace, fingerprint và retention theo hợp đồng API.
+        Stable key for a logical create operation;
+        namespace, fingerprint, and retention follow the API contract.
       schema: {type: string, minLength: 1, maxLength: 128}
 
   requestBodies:
@@ -1033,66 +1033,66 @@ components:
 
   responses:
     OrderRead:
-      description: Đã đọc đơn hàng
+      description: Order retrieved
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Order"
     OrderCreated:
-      description: Tạo đơn hàng thành công
+      description: Order created successfully
       headers:
         Location:
-          description: URI của đơn hàng mới
+          description: URI of the new order
           schema: {type: string, format: uri-reference}
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Order"
     BadRequest:
-      description: Request sai cú pháp
+      description: Malformed request syntax
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     Unauthorized:
-      description: Chưa có credential hợp lệ
+      description: Valid credentials missing
       headers:
         WWW-Authenticate:
-          description: Challenge theo scheme đang được áp dụng
+          description: Challenge matching the active scheme
           schema: {type: string}
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     Forbidden:
-      description: Không đủ quyền với thao tác/tài nguyên
+      description: Insufficient permissions for the operation or resource
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     NotFound:
-      description: Không tìm thấy tài nguyên được phép xem
+      description: Visible resource not found
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     OrderConflict:
-      description: Xung đột trạng thái hoặc business uniqueness
+      description: State or business uniqueness conflict
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     UnprocessableOrder:
-      description: Dữ liệu hợp cú pháp nhưng không đáp ứng quy tắc
+      description: Syntactically valid input failing business rules
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     RateLimited:
-      description: Vượt hạn mức request
+      description: Request rate limit exceeded
       headers:
         Retry-After:
-          description: Delta-seconds hoặc HTTP-date
+          description: Delta-seconds or HTTP-date
           schema: {type: string}
       content:
         application/problem+json:
@@ -1100,7 +1100,7 @@ components:
             $ref: "#/components/schemas/Problem"
 ```
 
-### 10.1. Đọc ví dụ theo chuỗi phụ thuộc
+### 10.1. Reading the Example as a Dependency Graph
 
 ```mermaid
 flowchart TD
@@ -1123,138 +1123,138 @@ flowchart TD
     P -->|"security requirement: orders:write"| A
 ```
 
-Một thay đổi trong `Money` tác động gián tiếp đến cả `OrderRead` và `OrderCreated`. Một thay đổi trong `ordersOAuth` hoặc scopes ảnh hưởng mọi operation tham chiếu nó. Đây là **lý do tái sử dụng phải đi kèm phân tích phạm vi tác động**.
+Changing `Money` indirectly affects both `OrderRead` and `OrderCreated`. Changing `ordersOAuth` or its scopes affects every operation referencing it. That is **why reuse must always be paired with impact analysis**.
 
-### 10.2. Những điều ví dụ chưa bảo đảm
+### 10.2. What the Example Does Not Guarantee
 
-Đặc tả trên không mô tả đầy đủ:
+This specification alone does not fully describe or enforce:
 
-- Business rules tính tổng tiền từ items, thuế, chiết khấu hoặc tồn kho.
-- Cách kiểm tenant/ownership của `orderId` và `customerId`.
-- Mã lỗi ứng dụng cụ thể và mọi tình huống retry/idempotency.
-- Cấu hình TLS, OAuth authorization server, key rotation và policy phát token.
-- TTL của idempotency key, rate quotas, pagination và operational SLO.
-- Security challenge chi tiết khi bearer token/insufficient scopes.
-- Runtime validator, implementation hay bộ test thực tế.
+- Business rules computing totals from items, taxes, discounts, or inventory.
+- How tenant/ownership checks verify `orderId` and `customerId`.
+- Specific application error codes and every retry/idempotency scenario.
+- TLS settings, OAuth authorization server config, key rotation, and token issuance policies.
+- `Idempotency-Key` TTL, rate quotas, pagination, and operational SLOs.
+- Detailed security challenges for invalid bearer tokens or insufficient scopes.
+- Runtime validators, server code, or actual test suites.
 
-**Một file OpenAPI có cấu trúc tốt vẫn chỉ là đặc tả**. Để biến nó thành hợp đồng có thể tin, phải nối schema với server behavior, tests và tài liệu vận hành.
+**A well-structured OpenAPI file is still only a specification.** Turning it into a trustworthy contract requires connecting schemas to server behavior, tests, and operational docs.
 
-## 11. Tái sử dụng và quản lý thay đổi hợp đồng
+## 11. Reuse and Managing Contract Changes
 
-Một thành phần dùng chung giống một **API công khai bên trong file đặc tả**: sửa nó có thể thay đổi nhiều endpoint cùng lúc. Bởi vậy mỗi component cần **phạm vi sở hữu, semantics, phiên bản và mức ổn định**.
+A shared component acts like an **internal public API inside the spec**: editing it alters multiple endpoints simultaneously. Every component therefore needs **clear ownership, semantics, versioning, and stability expectations**.
 
-### 11.1. Khi nào sửa component, khi nào tạo component mới?
+### 11.1. When to Edit a Component vs Create a New One
 
-| Thay đổi | Phương án thường phù hợp | Lý do |
+| Change | Usually appropriate option | Rationale |
 | --- | --- | --- |
-| Sửa typo mô tả không ảnh hưởng nghĩa | Sửa shared component | Giữ nhất quán |
-| Bổ sung ví dụ hợp lệ, không đổi schema | Sửa shared component + test examples | Cải thiện tài liệu |
-| Thay `Money.amount` string thành number | Tạo `MoneyV2`/version nếu không thể giữ contract cũ | Có thể phá mọi consumer |
-| Thêm `required` vào một shared schema request | Review mọi endpoint/consumer; có thể tạo schema riêng | Request cũ từng hợp lệ bị reject |
-| Tách `403` cho nghiệp vụ đặc thù | Giữ `Problem` chung, tạo response cụ thể | Không ép các lỗi có nghĩa khác vào một response |
-| Thay bearer bằng OAuth scopes | Phân tích security requirements/rollout, có thể hỗ trợ song song theo policy | Client hiện hữu có thể mất khả năng gọi |
-| Thêm response header bắt buộc cho riêng một operation | Component response riêng hoặc khai báo trực tiếp | Tránh áp header không đúng chỗ |
+| Fix description typo without altering meaning | Edit shared component | Maintains consistency |
+| Add valid example without altering schema | Edit shared component + test examples | Improves docs |
+| Change `Money.amount` from string to number | Create `MoneyV2`/version if old contract cannot be kept | Could break every consumer |
+| Add `required` field to shared request schema | Review all endpoints/consumers; consider separate schema | Previously valid requests get rejected |
+| Separate `403` for specific business rules | Keep shared `Problem`, create dedicated response | Avoid forcing distinct errors into one response |
+| Switch bearer to OAuth scopes | Analyze security requirements/rollout; support transition per policy | Existing clients may lose access |
+| Add required response header for one operation only | Separate response component or inline | Avoid misapplying headers elsewhere |
 
-### 11.2. Cẩn thận “thay một chỗ, đổi hàng chục route”
+### 11.2. Beware "Edit One Place, Break Dozens of Routes"
 
-Ví dụ `Money.amount` ban đầu cho phép chuỗi decimal với hai chữ số lẻ, bây giờ nhóm khác muốn bắt `minimum` cho giá trị. Nếu tự sửa shared component mà không phân biệt **schema response** và **schema request**, hệ quả có thể là:
+Suppose `Money.amount` originally allowed decimal strings with two fractional digits, and another team wants to enforce a `minimum`. Editing the shared component without distinguishing **response schemas** from **request schemas** risks:
 
-- Một endpoint `GET` trả dữ liệu lịch sử không qua validation mới.
-- Một endpoint `POST` từ chối số tiền trước đây hợp lệ.
-- SDK code generation đổi type hoặc annotation.
-- Contract test đã ký với đối tác không còn tương thích.
+- A `GET` endpoint returning historical data that fails the new validation.
+- A `POST` endpoint rejecting amounts that were previously valid.
+- Generated SDKs changing types or annotations.
+- Signed partner contract tests failing compatibility checks.
 
-Giải pháp: lập **dependency map từ `$ref`**, kiểm tác động theo request/response, contract diff và phân loại breaking changes trước khi merge.
+Solution: build a **dependency map from `$ref`s**, assess request vs response impacts, run contract diffs, and classify breaking changes before merging.
 
-### 11.3. Tính nhất quán không đồng nghĩa mọi nơi giống nhau
+### 11.3. Consistency Does Not Mean Everything Looks Identical
 
-Không nên tạo một `Generic200Response` với `schema: {type: object}` rồi ép mọi endpoint dùng, vì:
+Do not create a `Generic200Response` with `schema: {type: object}` and force every endpoint onto it, because:
 
-- SDK không sinh model hữu ích.
-- API docs không nói được các trường bắt buộc.
-- Validation không bắt được lỗi shape.
-- Một lỗi nghiệp vụ có thể bị lẫn vào body `200`.
+- SDKs cannot generate useful typed models.
+- API docs cannot list required fields.
+- Validation misses shape defects.
+- Business failures risk getting buried inside `200` bodies.
 
-**Tái sử dụng một base `Problem` hoặc `Money` ổn định, nhưng để các endpoint giữ response đúng semantics** thường tốt hơn một “siêu component” chung chung.
+**Reusing stable primitives like `Problem` or `Money` while keeping semantically accurate per-endpoint responses** beats one generic "mega-component."
 
-## 12. Viết security contract mà người tích hợp thực sự dùng được
+## 12. Writing Usable Security Contracts for Integrators
 
-Một Security Scheme Object có thể đúng cú pháp nhưng chưa đủ hướng dẫn cho người triển khai. Tài liệu tích hợp cần giải thích:
+A Security Scheme Object can be syntactically valid yet give implementers too little guidance. Integration docs must clarify:
 
-| Câu hỏi của consumer | Điều tài liệu cần nói rõ |
+| Consumer question | What documentation must state clearly |
 | --- | --- |
-| Lấy credential ở đâu? | Authorization server / onboarding / client registration, chỉ dùng URL môi trường hợp lệ |
-| Scheme nào dùng cho route? | Bearer/API key/OAuth2/mTLS và điều kiện OR/AND của operation |
-| Credential mang phạm vi gì? | Scopes, audience, tenant, resource permissions theo policy |
-| Truyền credential ở đâu? | Header và cú pháp HTTP thực tế; không đặt secret vào URL/log |
-| Khi credential hết hạn? | Quy trình refresh/reissue và retry có giới hạn |
-| Khi thiếu scope? | `403`/error code phù hợp, không tự đổi identity để lách quyền |
-| Khi token bị từ chối? | `401`/challenge, không retry vô hạn với cùng token |
-| Khi xoay khóa/thu hồi? | Window, cách cập nhật, dấu hiệu lỗi và runbook |
-| Có cần TLS client certificate? | Cấu hình ngoài OpenAPI và trust/certificate rotation |
-| Có sandbox/test account? | Cách dùng dữ liệu giả, quota thử nghiệm và reset môi trường |
+| Where do I get credentials? | Authorization server / onboarding / client registration, using valid environment URLs only |
+| Which scheme applies to a route? | Bearer/API key/OAuth2/mTLS and operation OR/AND rules |
+| What scope does the credential carry? | Scopes, audience, tenant, and resource permissions per policy |
+| How is the credential sent? | Exact header and HTTP syntax; never in URLs or logs |
+| What when credentials expire? | Refresh/reissue flow and bounded retries |
+| What when scopes are missing? | `403`/appropriate error code; never switch identities to bypass checks |
+| What when a token is rejected? | `401`/challenge; never infinitely retry the same token |
+| How do key rotation/revocation work? | Transition window, update steps, error signals, runbooks |
+| Are TLS client certificates needed? | Config outside OpenAPI plus trust and certificate rotation |
+| Are sandbox/test accounts available? | Synthetic data usage, test quotas, and environment resets |
 
-**Không đưa client secret, private key hay token thật vào OpenAPI.** Những giá trị ấy thuộc hệ thống quản lý bí mật; đặc tả chỉ mô tả **giao thức và cấu hình công khai** cần thiết để kết nối.
+**Never include real client secrets, private keys, or live tokens in OpenAPI.** Those belong in secret management; specs describe only the **public protocol and configuration** needed to connect.
 
-### 12.1. Nhầm ID token với access token
+### 12.1. Confusing ID Tokens with Access Tokens
 
-Một tích hợp đăng nhập qua OpenID Connect có thể nhận cả ID token lẫn access token. ID token chứng minh thông tin về phiên xác thực **cho relying party**, không mặc nhiên là credential được phép gọi Orders API. API cần quy định **đúng loại token, issuer, audience và scopes/claims** được chấp nhận.
+An integration authenticating via OpenID Connect receives both an ID token and an access token. An ID token attests authentication session details **for the relying party**, not necessarily authorization to call Orders API. Specify **the exact token type, issuer, audience, and scopes/claims** accepted by the API.
 
-Không ghi:
+Never write:
 
 ```text
-Bearer token nào cũng được, miễn là JWT hợp lệ.
+Any valid JWT bearer token is accepted.
 ```
 
-Vì một JWT có chữ ký hợp lệ nhưng **audience sai** hoặc issuer không được tin cậy vẫn không được phép dùng để truy cập resource.
+Because a validly signed JWT with the **wrong audience** or an untrusted issuer must still be denied access to resources.
 
-### 12.2. API key không thay object-level authorization
+### 12.2. API Keys Do Not Replace Object-Level Authorization
 
-Một API key thuộc partner X không nên đọc đơn hàng của partner Y chỉ vì key hợp lệ. Dù đặc tả có:
+Partner X's API key must not read Partner Y's orders merely because the key is valid. Even when the spec declares:
 
 ```yaml
 security:
   - partnerApiKey: []
 ```
 
-backend vẫn phải kiểm `partnerId`/`tenantId` đã được xác minh và quyền theo resource, không tin tên tenant trong query/body như nguồn xác thực.
+the backend must still verify the authenticated `partnerId`/`tenantId` and resource ownership, never trusting a tenant name passed in a query or body as proof of identity.
 
-### 12.3. Tái sử dụng scheme không có nghĩa dùng chung mọi policy
+### 12.3. Reusing a Scheme Does Not Mean Sharing One Permission Policy
 
-Hai endpoint có thể cùng dùng `ordersOAuth` nhưng khác scopes:
+Two endpoints can share `ordersOAuth` while requiring different scopes:
 
 ```yaml
-# Đọc đơn
+# Read order
 security:
   - ordersOAuth: [orders:read]
 
-# Tạo đơn
+# Create order
 security:
   - ordersOAuth: [orders:write]
 ```
 
-Cơ chế cấp token giống nhau, **quyền yêu cầu khác nhau**. Thực tế authorization server/API có thể có chính sách scope hierarchy, nhưng OpenAPI không tự hiểu `orders:write` bao hàm `orders:read` nếu không được mô hình/triển khai rõ.
+The token issuance mechanism is shared, **required permissions differ**. While an authorization server or API may implement scope hierarchies, OpenAPI does not automatically assume `orders:write` implies `orders:read` unless explicitly modeled and implemented.
 
-### 12.4. Kiểm endpoint bị vô tình public khi refactor
+### 12.4. Catching Accidental Public Exposure During Refactors
 
-Một lỗi dễ xảy ra:
+An easy mistake:
 
 ```yaml
-# Ở cấp root:
+# At root level:
 security:
   - bearerAuth: []
 
-# Ở một operation sau khi copy từ health check:
+# On an operation copy-pasted from health check:
 security: []
 ```
 
-Operation thứ hai **bỏ yêu cầu auth mặc định**. Nếu người viết tưởng `[]` là “dùng kế thừa”, tài liệu báo endpoint không yêu cầu credential trong khi server vẫn bảo vệ — hoặc nguy hiểm hơn, code generator/gateway dùng đặc tả để sinh policy và route thật vô tình mở.
+The second operation **clears the default auth requirement**. If the author mistakenly thinks `[]` means "inherit," the docs claim the endpoint needs no credentials while the server still enforces auth—or worse, gateways/generators consume the spec to generate policies and accidentally open the live route.
 
-Thiết lập **lint rule** phát hiện `security: []` hoặc `security: [{}]` ở route không nằm trong public allowlist; vẫn phải review thực tế trước khi chặn vì có endpoint công khai chính đáng.
+Add a **lint rule** flagging `security: []` or `security: [{}]` on routes outside an approved public allowlist; still review manually before blocking, since legitimate public endpoints exist.
 
-## 13. Từ copy-paste sang components: một ca refactor có kiểm soát
+## 13. From Copy-Paste to Components: A Controlled Refactor
 
-Giả sử đặc tả đang có ba endpoint:
+Suppose a spec currently defines three endpoints:
 
 ```text
 GET /v1/orders/{id}
@@ -1262,15 +1262,15 @@ GET /v1/orders
 POST /v1/orders
 ```
 
-Mỗi endpoint tự khai `401`, `403`, `Problem` và cách bảo mật. Ta muốn giảm lặp nhưng không thay nghĩa.
+Each inline-defines `401`, `403`, `Problem`, and security. We want to eliminate duplication without changing meaning.
 
-### 13.1. Trước refactor: mô tả lỗi khác nhau
+### 13.1. Before Refactor: Divergent Error Descriptions
 
 ```yaml
-# Fragment ở GET /v1/orders/{id}
+# Fragment on GET /v1/orders/{id}
 responses:
   "401":
-    description: Thiếu token
+    description: Missing token
     content:
       application/json:
         schema:
@@ -1278,7 +1278,7 @@ responses:
           properties:
             message: {type: string}
 
-# Fragment ở GET /v1/orders
+# Fragment on GET /v1/orders
 responses:
   "401":
     description: Unauthorized
@@ -1290,207 +1290,207 @@ responses:
             code: {type: string}
 ```
 
-Đây có thể là **lỗi mô tả**, nhưng cũng có thể là **hai runtime contracts thực sự khác nhau**. Không nên “chuẩn hóa” đặc tả bằng cách thay tất cả thành Problem Details nếu server cũ vẫn trả `{"message":"..."}`.
+This could be a **documentation bug**, or **two genuinely different runtime contracts**. Do not "standardize" the spec by blindly switching everything to Problem Details if a legacy endpoint still returns `{"message":"..."}`.
 
-### 13.2. Refactor đúng thứ tự
+### 13.2. Refactor in the Right Order
 
-1. **Quan sát và xác nhận runtime**: status, headers, media type, body của từng endpoint.
-2. Nếu runtime khác nhau, quyết định **migration backend** hoặc giữ component riêng; không xóa khác biệt chỉ trên docs.
-3. Chọn shared schema `Problem` khi body có contract tương đương.
-4. Chọn shared Response Object `Unauthorized` khi status-specific semantics, headers và content thực sự giống nhau.
-5. Đặt `securitySchemes` dùng chung, rồi gán requirement theo operation và scope chính xác.
-6. Thay copy-paste bằng `$ref`; **so contract resolved trước/sau** thay vì chỉ so text YAML.
-7. Chạy provider/consumer tests và xem generated SDK có đổi không.
+1. **Observe and confirm runtime**: exact statuses, headers, media types, and bodies of each endpoint.
+2. If runtime differs, decide between **backend migration** or keeping separate components; never erase differences on paper alone.
+3. Extract a shared `Problem` schema where body contracts align.
+4. Extract a shared `Unauthorized` Response Object only when status semantics, headers, and content truly match.
+5. Define shared `securitySchemes`, then apply per-operation `security` requirements and exact scopes.
+6. Replace copy-paste with `$ref`; **compare resolved contracts before vs after** rather than diffing raw YAML text alone.
+7. Run provider/consumer tests and check whether generated SDKs changed.
 
-### 13.3. Sơ đồ quy trình chuẩn hóa
+### 13.3. Normalization Workflow Diagram
 
 ```mermaid
 flowchart TD
-    A["Các operation đang copy-paste"]
-    B["Kiểm runtime contract hiện tại"]
-    C{"Thật sự cùng semantics?"}
-    D["Định nghĩa shared schema / response / scheme"]
-    E["Giữ component riêng hoặc migrate API có kế hoạch"]
-    F["Thay $ref + khai báo security requirements"]
+    A["Operations with copy-pasted definitions"]
+    B["Check current runtime contracts"]
+    C{"Truly identical semantics?"}
+    D["Define shared schema / response / scheme"]
+    E["Keep separate components or plan API migration"]
+    F["Replace with $ref + declare security requirements"]
     G["Resolve refs + lint + contract tests"]
-    H{"Consumer/server behavior còn đúng?"}
-    I["Publish đặc tả có version"]
-    J["Sửa mapping/docs hoặc rollback"]
+    H{"Consumer/server behavior still valid?"}
+    I["Publish versioned specification"]
+    J["Fix mapping/docs or roll back"]
     A --> B --> C
-    C -->|"Có"| D --> F
-    C -->|"Không"| E --> G
+    C -->|"Yes"| D --> F
+    C -->|"No"| E --> G
     F --> G --> H
-    H -->|"Có"| I
-    H -->|"Không"| J --> B
+    H -->|"Yes"| I
+    H -->|"No"| J --> B
 ```
 
-### 13.4. Kiểm tính tương đương của refactor
+### 13.4. Verifying Equivalence of a Refactor
 
-Nếu mục tiêu **chỉ là tổ chức lại đặc tả**, output sau resolve nên diễn đạt **cùng API contract như trước**: cùng request/response shapes, status codes, headers, security requirements, examples và descriptions quan trọng. Việc đổi `security: []` thành bearer required trong cùng một refactor **không phải thay đổi “cosmetic”** dù người viết mong tăng bảo mật; đó là thay đổi contract cần review và rollout.
+If the goal is **purely reorganizing the spec**, the resolved output should express **the exact same API contract**: identical request/response shapes, status codes, headers, security requirements, examples, and critical descriptions. Flipping `security: []` to bearer-required inside a refactor is **not a cosmetic edit**, even if well-intentioned; it is a contract change requiring review and rollout.
 
-## 14. Kiểm tra tĩnh OpenAPI: lint, bundle và resolve reference
+## 14. Static OpenAPI Checks: Linting, Bundling, and Reference Resolution
 
-Sau khi tách components, lỗi thường gặp nhất là **tham chiếu sai**, **trùng định nghĩa không khớp** hoặc **scheme được khai báo nhưng không được áp đúng**.
+Once components are extracted, the most common bugs are **broken references**, **mismatched deduplication**, or **declared schemes left unapplied**.
 
-### 14.1. Những bước nên có trong CI
+### 14.1. Steps to Include in CI
 
-| Bước | Mục tiêu | Tình huống lỗi mẫu |
+| Step | Goal | Sample failure |
 | --- | --- | --- |
-| Parse YAML/JSON | File đúng cú pháp | Sai indentation, trùng key bị parser xử lý im lặng |
-| Validate OpenAPI structure | Object đặt đúng vị trí, field hợp version | `components.schema` thay vì `components.schemas` |
-| Resolve `$ref` | Mọi reference trỏ tới target tồn tại đúng loại | `#/components/responses/Missing` |
-| Bundle nếu đa file | Đóng gói dependency, kiểm version | `./schemas/common.yaml` bị thiếu khi publish |
-| Schema validation | Required/types/composition hợp JSON Schema dialect | `allOf` mâu thuẫn làm không có instance hợp lệ |
-| Lint conventions | Tên, `operationId`, errors, descriptions, security policy | Route public ngoài allowlist |
-| Validate examples | Ví dụ khớp schema và media type | `amount` minh họa số trong khi schema là string |
-| Check generated SDK | Model/operation names và type changes | Đổi component name làm đổi SDK type |
-| Semantic/contract tests | Runtime tuân hợp đồng | API vẫn trả JSON lỗi cũ dù docs chuyển Problem |
-| Security review | Authorization và secret handling | `security: []` làm endpoint được mô tả public sai |
+| Parse YAML/JSON | Valid syntax | Bad indentation, duplicate keys silently overwritten |
+| Validate OpenAPI structure | Objects in valid slots, version-compliant fields | `components.schema` instead of `components.schemas` |
+| Resolve `$ref` | Every pointer reaches an existing target of right type | `#/components/responses/Missing` |
+| Bundle if multi-file | Package dependencies, verify versions | `./schemas/common.yaml` missing at publish |
+| Schema validation | Required/types/composition match JSON Schema dialect | Conflicting `allOf` yielding unsatisfiable schema |
+| Lint conventions | Naming, `operationId`, errors, descriptions, security policies | Public route outside allowlist |
+| Validate examples | Examples match schemas and media types | Numeric `amount` when schema requires string |
+| Check generated SDK | Model/operation names and type changes | Component rename alters SDK type |
+| Semantic/contract tests | Runtime matches contract | API returns old error JSON despite docs switching to Problem |
+| Security review | Authorization and secret hygiene | `security: []` falsely marks endpoint public |
 
-Một linter không biết tất cả business semantics. Việc công cụ báo “valid OpenAPI” chỉ xác nhận **đặc tả có cấu trúc hợp lệ theo những rule đã kiểm**, không xác nhận endpoint đúng, hiệu năng đạt SLO hay dữ liệu có quyền.
+A linter does not know all business semantics. Seeing "valid OpenAPI" confirms only that **the spec satisfies structural rules checked by the tool**, not that endpoints behave accurately, meet SLOs, or enforce authorization.
 
-### 14.2. Quy tắc lint có thể tự đặt cho dự án
+### 14.2. Custom Project Lint Rules
 
-Ví dụ yêu cầu trong CI:
+Example CI requirements:
 
 ```text
-LINT-01: Mọi operation có operationId duy nhất, ổn định.
-LINT-02: Mọi $ref resolve được và target đúng loại.
-LINT-03: Không có response 204 với content body.
-LINT-04: Mọi operation có policy security rõ (root hoặc override).
-LINT-05: security: [] chỉ hợp lệ trên public allowlist.
-LINT-06: Không có credential thật trong examples.
-LINT-07: Mọi response lỗi có description.
-LINT-08: Các Problem responses dùng media type application/problem+json đúng.
-LINT-09: Shared components có owner/version hoặc policy thay đổi.
-LINT-10: Không có duplicate/conflicting component names sau bundle.
+LINT-01: Every operation has a unique, stable operationId.
+LINT-02: Every $ref resolves to a target of the matching object type.
+LINT-03: No 204 response declares a content body.
+LINT-04: Every operation has an explicit security policy (root or override).
+LINT-05: security: [] is allowed only on the public allowlist.
+LINT-06: No real credentials appear in examples.
+LINT-07: Every error response has a description.
+LINT-08: Problem responses use application/problem+json properly.
+LINT-09: Shared components declare an owner/version or change policy.
+LINT-10: No duplicate/conflicting component names after bundling.
 ```
 
-Đây là **bộ rule gợi ý**, không phải cú pháp config bắt buộc của một linter cụ thể. Nhiều công cụ chỉ phát hiện được một phần; cần test bổ sung. Ví dụ kiểm secret bằng pattern có thể bỏ sót token thật hoặc báo false positive, nên vẫn cần quy trình bảo mật.
+This is a **suggested ruleset**, not configuration syntax for any specific linter. Tools catch only part of what matters; pair them with tests. Pattern-based secret scanners can miss live tokens or trigger false positives, so human security workflows remain necessary.
 
-### 14.3. Validate example theo schema và semantics
+### 14.3. Validating Examples Against Schemas and Semantics
 
-Ví dụ `Money` có `amount` là string:
+Given `Money` specifies `amount` as a string:
 
 ```json
 {"amount":"299000.00","currency":"VND"}
 ```
 
-là cùng kiểu với schema minh họa, còn:
+matches the illustrative schema type, whereas:
 
 ```json
 {"amount":299000,"currency":"VND"}
 ```
 
-không khớp **kiểu** `amount`. Một ví dụ sai có thể khiến consumer copy vào code và tưởng API chấp nhận number; schema và examples cần được kiểm cùng nhau.
+mismatches `amount`'s **type**. Wrong examples lead consumers to paste broken code assuming numbers are accepted; always validate schemas and examples together.
 
-### 14.4. Không chỉ kiểm file, phải kiểm response thật
+### 14.4. Test Live Responses, Not Just Files
 
-Một API có thể mô tả `401` với `application/problem+json` nhưng gateway trả HTML `401`; hoặc API có `201` và `Location` trong docs nhưng runtime quên header. Cần smoke/contract tests qua đúng gateway/proxy, không chỉ unit test trong service.
+An API might specify `401` with `application/problem+json` while the gateway emits HTML `401`; or promise `201` with `Location` while runtime omits the header. Run smoke and contract tests through the real gateway/proxy, not solely in-process unit tests.
 
-## 15. Tái sử dụng giữa nhiều API và nhiều nhóm
+## 15. Reusing Across Multiple APIs and Teams
 
-Khi một tổ chức có nhiều API, có thể có thư viện `Problem`, `Money`, `PageInfo` và security scheme chung. Nhưng chia sẻ **một file mutable trên main branch** có thể gây thay đổi dây chuyền.
+Across a multi-API organization, teams often share libraries of `Problem`, `Money`, `PageInfo`, and common security schemes. However, referencing **a mutable file on a main branch** triggers cascading unintended changes.
 
-### 15.1. Chọn thành phần có nghĩa thật sự dùng chung
+### 15.1. Pick Concepts That Are Genuinely Shared
 
-Nên xem xét chia sẻ:
+Good candidates to share:
 
-- Primitive có semantics thống nhất: `Money` theo policy tiền tệ, `ErrorCode` namespace chung.
-- Envelope quy ước: `Problem` và pagination metadata khi các API thật sự dùng cùng contract.
-- Security scheme tích hợp với một identity provider có contract và scopes rõ.
-- Header trace/request ID/ratelimit được định nghĩa nhất quán.
+- Primitives with unified semantics: `Money` under a single currency policy, shared `ErrorCode` namespaces.
+- Standard envelopes: `Problem` and pagination metadata when APIs truly share the same contract.
+- Security schemes integrating with a shared identity provider with clear scopes.
+- Trace, request ID, and rate-limit headers defined consistently.
 
-Không nên dùng chung chỉ vì tên giống:
+Avoid sharing solely due to matching names:
 
-- `Customer` nội bộ của CRM và `Customer` công khai của Billing.
-- `status` của payment với `status` của order.
-- Error `CONFLICT` có cách retry khác nhau.
-- Schema `User` chứa PII trong endpoint chỉ cần hiển thị tên.
+- CRM's internal `Customer` vs Billing's public `Customer`.
+- Payment `status` vs order `status`.
+- `CONFLICT` errors carrying different retry rules.
+- `User` schemas containing PII on an endpoint needing only display names.
 
-### 15.2. Pin version của shared components
+### 15.2. Pin Versions of Shared Components
 
-Khi resolve `$ref` ngoài file hoặc dùng package sinh schema:
+When resolving external `$ref`s or consuming schema packages:
 
-- Gắn **version hoặc immutable artifact** của shared contracts.
-- Kiểm release notes và diff trước khi nâng dependency.
-- Không để publish hôm nay resolve cùng URI nhưng nhận schema khác ngày mai không kiểm soát.
-- Đảm bảo codegen và documentation portal dùng **cùng bộ version**.
-- Xác định owner duyệt breaking changes.
+- Pin **versions or immutable artifacts** of shared contracts.
+- Inspect release notes and diffs before upgrading dependencies.
+- Never allow today's publish to resolve the same URI and silently pull a changed schema tomorrow.
+- Ensure codegen and documentation portals consume **the exact same version**.
+- Assign owners to approve breaking changes.
 
-Version của **shared schema package** và **API public version** là hai khái niệm khác nhau; nâng package nội bộ không được ngầm thay wire contract đã cam kết với consumer.
+The version of a **shared schema package** and the **public API version** are separate concepts; bumping an internal package must never silently mutate wire contracts promised to consumers.
 
-### 15.3. Đừng tạo “component thư viện” không ai hiểu
+### 15.3. Avoid "Kitchen-Sink" Library Components
 
-Một `CommonObject` có 60 field optional và được nhúng vào mọi endpoint thường làm tài liệu **kém chính xác**:
+A `CommonObject` with 60 optional fields embedded across every endpoint makes documentation **imprecise**:
 
-- Không biết field nào thật sự trả.
-- Consumer/SDK phải xử lý quá nhiều null.
-- Security review khó phân loại field nhạy cảm.
-- Schema diff không nhận diện rõ thay đổi ở từng operation.
+- Readers cannot tell which fields are actually returned.
+- Consumers/SDKs handle excessive null checks.
+- Security reviewers struggle to classify sensitive fields.
+- Schema diffs lose precision per operation.
 
-Tốt hơn: component nhỏ có ngữ nghĩa rõ, composition vừa đủ, và **schema endpoint-specific** thể hiện đúng data contract.
+Prefer small, semantically crisp components, disciplined composition, and **endpoint-specific schemas** reflecting exact data contracts.
 
-## 16. Bảo mật của chính tài liệu và công cụ xử lý đặc tả
+## 16. Security of the Specification Artifact and Processing Tools
 
-Tệp OpenAPI có thể được đưa vào documentation portal, code generator, mock server và CI. Nó trở thành **dữ liệu đầu vào của nhiều công cụ**, nên cũng cần quản trị rủi ro.
+OpenAPI files feed documentation portals, code generators, mock servers, and CI pipelines. Because specs act as **executable inputs to downstream tooling**, manage supply-chain and data risks carefully.
 
-### 16.1. Không nhúng secret hoặc dữ liệu nhạy cảm thật
+### 16.1. Keep Secrets and Real Sensitive Data Out
 
-Đặc tả thường chứa:
+Specs frequently hold:
 
-- `servers.url` của môi trường nội bộ.
-- `tokenUrl`/OIDC discovery URL.
-- Examples có body dữ liệu khách hàng.
-- Mô tả lỗi có thể lộ topology hạ tầng.
-- External `$ref` tới các URI riêng.
+- Internal `servers.url` hostnames.
+- `tokenUrl`/OIDC discovery URLs.
+- Examples with customer payloads.
+- Error descriptions revealing infrastructure topology.
+- External `$ref`s to private URIs.
 
-Không phải mọi thông tin này đều là secret, nhưng **quyền xem tài liệu phải phù hợp môi trường**. Public docs nên dùng hostname/documentation đã được duyệt, fake data và tránh public hóa endpoint nội bộ chưa được phép.
+Not all of these are secrets, yet **access to documentation must match its environment**. Public docs should use approved hostnames, synthetic data, and never expose private internal endpoints.
 
-### 16.2. External references phải được xử lý có giới hạn tin cậy
+### 16.2. Resolve External References Within Trust Boundaries
 
-Khi build pipeline nhận một đặc tả do bên thứ ba gửi, không để công cụ tự do resolve mọi `$ref` qua mạng hoặc đọc mọi file cục bộ mà không có sandbox/policy. Cần giới hạn scheme/host/path, kiểm quyền network, giới hạn dung lượng/độ sâu để chống SSRF, file disclosure hoặc DoS qua reference graph.
+When a build pipeline ingests third-party specs, never let tools blindly fetch arbitrary remote `$ref`s over the network or read arbitrary local files without sandboxing. Enforce scheme/host/path allowlists, network controls, size limits, and recursion depth caps to mitigate SSRF, file disclosure, and DoS via reference graphs.
 
-Đây là **rủi ro xử lý tài liệu**, độc lập với `securitySchemes` dùng để bảo vệ API runtime.
+This is **document-processing security**, distinct from `securitySchemes` protecting the runtime API.
 
-### 16.3. Từ đặc tả đến gateway policy cần review
+### 16.3. Spec-to-Gateway Automation Requires Review
 
-Một số hệ thống có thể sinh gateway rules, mock responses hoặc client SDK từ OpenAPI. Nếu người viết đổi:
+Some platforms generate gateway rules, mock behaviors, or client SDKs from OpenAPI. Changing:
 
 ```yaml
 security:
   - bearerAuth: []
 ```
 
-thành:
+to:
 
 ```yaml
 security: []
 ```
 
-ở operation, các hệ thống **tự động hóa dựa trên đặc tả** có thể thay đổi cấu hình bảo vệ route. Không nên xem OpenAPI như file chỉ để đọc: mỗi change có thể cần security review, approval và test access ngoài tài liệu.
+on an operation can cause **spec-driven automation** to alter live route protection. Treat OpenAPI as configuration-grade code: changes require security review, approvals, and runtime access tests.
 
-## 17. Thay đổi phiên bản OpenAPI và khả năng tương thích của tooling
+## 17. OpenAPI Version Changes and Tooling Compatibility
 
-OpenAPI 3.0 và 3.1 có nhiều điểm gần nhau nhưng không hoàn toàn tương đương. Khi một tổ chức đang có tool dùng 3.0, không nên chỉ đổi dòng `openapi: 3.0.3` thành `openapi: 3.1.0` rồi kỳ vọng mọi validator/codegen hoạt động giống nhau.
+OpenAPI 3.0 and 3.1 look similar yet differ meaningfully. For toolchains targeting 3.0, never change `openapi: 3.0.3` to `openapi: 3.1.0` expecting every validator and codegen to behave identically.
 
-### 17.1. Một số khác biệt cần biết
+### 17.1. Key Differences to Watch
 
-| Chủ đề | OpenAPI 3.0.x | OpenAPI 3.1 |
+| Topic | OpenAPI 3.0.x | OpenAPI 3.1 |
 | --- | --- | --- |
-| Schema Object | Bộ keyword dựa trên tập con/biến thể JSON Schema, có khác biệt | Theo JSON Schema 2020-12 với dialect OAS mặc định và khả năng tương thích rộng hơn |
-| Nullable | `nullable: true` khi phối hợp type phù hợp | Dùng JSON Schema union, ví dụ `type: [string, "null"]` |
-| Schema Object `$ref` | Các pattern sibling có thể bị bỏ qua tùy ngữ cảnh/tool | Semantics JSON Schema hiện đại cho Schema Object |
-| Security Schemes | HTTP/OAuth2/API key/OpenID Connect | Các loại tương tự và có hỗ trợ `mutualTLS` |
-| `webhooks` cấp root | Không có keyword cấp root tương ứng theo cấu trúc 3.0 | Có thể mô tả webhook paths trong OpenAPI 3.1 |
+| Schema Object | Subset/variant of JSON Schema with OAS-specific quirks | Aligns with JSON Schema 2020-12 under OAS default dialect |
+| Nullable | `nullable: true` paired with single type | JSON Schema type arrays, e.g., `type: [string, "null"]` |
+| `$ref` in Schema Objects | Sibling keywords may be ignored depending on tool/context | Modern JSON Schema semantics for Schema Objects |
+| Security Schemes | HTTP/OAuth2/API key/OpenID Connect | Same types plus `mutualTLS` support |
+| Root `webhooks` | No equivalent root keyword in 3.0 structure | Native root `webhooks` support in OpenAPI 3.1 |
 
-**Không suy rằng tool chấp nhận OpenAPI 3.1 thì tự hiểu mọi đặc điểm JSON Schema 2020-12**. Cần test thực tế với `type` union, `unevaluatedProperties`, `oneOf`, external references và cách sinh SDK.
+**Never assume a tool claiming OpenAPI 3.1 support handles every JSON Schema 2020-12 feature.** Test `type` unions, `unevaluatedProperties`, `oneOf`, external references, and SDK generation directly.
 
-### 17.2. Đặt `$ref` ở đúng loại object
+### 17.2. Place `$ref` on the Right Object Type
 
-Khi `$ref` nằm trong Schema Object của OpenAPI 3.1, validator nên xử lý theo JSON Schema dialect đã chọn. Khi `$ref` là **Reference Object** thay thế Response Object, Parameter Object hoặc Request Body Object, chỉ có những field sibling được đặc tả Reference Object cho phép có nghĩa; đừng kỳ vọng thêm `content` để override một response đã tham chiếu.
+Inside an OpenAPI 3.1 Schema Object, validators apply the active JSON Schema dialect. When `$ref` acts as a **Reference Object** substituting for a Response Object, Parameter Object, or Request Body Object, only Reference Object sibling keywords allowed by the spec apply; do not expect adding `content` next to `$ref` to override a referenced response.
 
-Sai kỳ vọng:
+Misplaced expectation:
 
 ```yaml
 responses:
@@ -1501,77 +1501,77 @@ responses:
         schema: {type: object}
 ```
 
-Người viết có thể nghĩ `content` override component `OrderRead`, nhưng đó **không phải cách override response bằng Reference Object**. Nếu cần XML, định nghĩa Response Object hỗ trợ cả media type, tạo component mới hoặc viết response trực tiếp; không dựa vào một sibling `content` bị bỏ qua.
+An author might expect `content` to override `OrderRead`, yet that is **not valid Response Object overriding via Reference Object**. If XML is required, define a Response Object supporting both media types, create a dedicated component, or inline the response rather than relying on an ignored sibling `content`.
 
-### 17.3. Shared error response không được làm sai status/body
+### 17.3. Shared Error Responses Must Not Falsify Statuses or Bodies
 
-Một base `Problem` có thể được sử dụng cho `400`, `401`, `403`, `409`, `422` và `429`, nhưng:
+A base `Problem` schema works across `400`, `401`, `403`, `409`, `422`, and `429`, provided:
 
-- `status` bên trong Problem Details khi được gửi phải nhất quán với HTTP status thực tế theo semantics tương ứng.
-- Error `type` và `code` nên diễn tả lỗi cụ thể.
-- HTTP headers như `WWW-Authenticate` hoặc `Retry-After` cần được đặt ở response phù hợp.
-- `204` và `304` không nên được gắn body lỗi chung.
+- `status` inside Problem Details matches the actual HTTP status when sent.
+- Error `type` and `code` identify the specific error.
+- HTTP headers like `WWW-Authenticate` or `Retry-After` sit on the right responses.
+- `204` and `304` never get a shared JSON error body attached.
 
-Không viết một `ErrorResponse` rồi tham chiếu nó vào mọi `4xx` mà không phân tích behavior.
+Never write one `ErrorResponse` and blindly `$ref` it on every `4xx` without analyzing behavior.
 
-### 17.4. Công bố “một nguồn định nghĩa” không đồng nghĩa chỉ một file
+### 17.4. "Single Source of Truth" Does Not Mean "Single File Only"
 
-Có thể chia nhiều source files và bundle thành một OpenAPI document dùng cho release. Điều quan trọng:
+You can split sources across files and bundle into a single OpenAPI release artifact. What matters is the pipeline:
 
 ```text
-Sources đã review + versions được pin
+Reviewed sources + pinned versions
     -> resolve $ref
     -> validate/schema lint/examples
     -> generate SDK/docs/tests
     -> publish immutable contract artifact
 ```
 
-Nếu docs portal dùng một bundle, còn codegen của đối tác dùng bản source cũ hoặc resolve dependency mới hơn, **tính nhất quán đã mất**. Nên công bố một version artifact có checksum/identifier rõ và lịch sử thay đổi.
+If the docs portal renders one bundle while partners run codegen against stale sources or floating external dependencies, **consistency breaks**. Publish one versioned artifact with clear checksums/identifiers and change history.
 
-## 18. Quy trình thực hành để chọn mức tái sử dụng phù hợp
+## 18. Practical Workflow for Choosing the Right Reuse Granularity
 
-Khi nhìn thấy hai đoạn YAML giống nhau, không nên tạo component ngay. Hãy đi qua quy trình:
+When you spot two similar YAML blocks, do not extract a component immediately. Walk through this process:
 
-1. **Xác định semantics:** hai thành phần có nghĩa gì, được dùng ở request hay response, có cùng ownership không?
-2. **So behavior runtime:** hai endpoint thực sự trả cùng status, headers, media type, schema và error code không?
-3. **Đánh giá ranh giới bảo mật:** có cùng scope và field visibility không? Nếu không, tách.
-4. **Chọn mức trừu tượng:** tái sử dụng primitive/schema, response, parameter hay scheme phù hợp thay vì copy mọi thứ.
-5. **Đặt tên ổn định:** phản ánh nghĩa, ví dụ `OrderRead` chứ không phải `Response200`.
-6. **Thêm reference:** khai báo một component ở `components` và dùng `$ref` đúng loại object; với security, dùng requirement thay vì `$ref`.
-7. **Kiểm thay đổi mở rộng:** tăng/giảm ràng buộc ở component sẽ ảnh hưởng bao nhiêu operations?
-8. **Lint và test:** resolve refs, kiểm example, SDK, auth runtime và consumer contracts.
-9. **Publish/version:** bảo đảm docs, codegen và mock server dùng cùng contract artifact.
-10. **Theo dõi drift:** khi runtime hoặc schema thay đổi, chạy lại kiểm chứng thay vì chỉnh riêng một trang docs.
+1. **Check semantics:** do both definitions mean the same thing, serve request vs response identically, and share an owner?
+2. **Compare runtime behavior:** do both endpoints actually return the same status, headers, media types, schemas, and error codes?
+3. **Evaluate security boundaries:** do they share scopes and field visibility? If not, keep them separate.
+4. **Pick the right abstraction:** reuse primitives/schemas, responses, parameters, or security schemes rather than copying everything.
+5. **Choose stable names:** name by domain meaning, such as `OrderRead` instead of `Response200`.
+6. **Add references:** declare under `components` and use `$ref` on matching object types; for security, use `security` requirements instead of `$ref`.
+7. **Check blast radius:** how many operations are affected if constraints tighten or loosen later?
+8. **Lint and test:** resolve refs, validate examples, test SDKs, runtime auth, and consumer contracts.
+9. **Publish/version:** ensure docs, codegen, and mocks consume the exact same contract artifact.
+10. **Monitor drift:** when runtime or schemas change, re-run verification rather than patching one docs page alone.
 
-### 18.1. Sơ đồ quyết định nhanh
+### 18.1. Quick Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A["Hai đoạn định nghĩa giống nhau"]
-    B{"Cùng semantics và chủ sở hữu?"}
-    C{"Cùng HTTP response<br/>status/header/body?"}
-    D["Tái sử dụng schema/primitive"]
-    E["Tái sử dụng Response Object"]
-    F["Giữ riêng hoặc migrate có version"]
-    G{"Security scheme giống<br/>nhưng scopes khác?"}
-    H["Shared securityScheme<br/>requirement riêng từng operation"]
-    I["Security profile riêng"]
+    A["Two similar definition blocks"]
+    B{"Same semantics and owner?"}
+    C{"Same HTTP response<br/>status/headers/body?"}
+    D["Reuse schema/primitive"]
+    E["Reuse Response Object"]
+    F["Keep separate or versioned migration"]
+    G{"Same security scheme<br/>but different scopes?"}
+    H["Shared securityScheme<br/>per-operation requirement"]
+    I["Separate security profile"]
     A --> B
-    B -->|"Không"| F
-    B -->|"Có"| C
-    C -->|"Có"| E
-    C -->|"Không"| D
+    B -->|"No"| F
+    B -->|"Yes"| C
+    C -->|"Yes"| E
+    C -->|"No"| D
     D --> G
     E --> G
-    G -->|"Có"| H
-    G -->|"Không"| I
+    G -->|"Yes"| H
+    G -->|"No"| I
 ```
 
-Sơ đồ là gợi ý phân tích, không có nghĩa mọi shared schema bắt buộc có shared security scheme. Có những API chỉ tái sử dụng data schema, và những API chỉ tái sử dụng security scheme mà response nghiệp vụ hoàn toàn khác nhau.
+This diagram is an analysis guide, not a rule that shared schemas mandate shared security schemes. APIs frequently share data schemas with completely different security profiles, or share security schemes across completely different business responses.
 
-### 18.2. Ví dụ chuỗi kiểm tra trước publish
+### 18.2. Pre-Publish Verification Sequence
 
-Một pipeline theo tư duy:
+Conceptual pipeline:
 
 ```text
 parse(source)
@@ -1586,176 +1586,176 @@ parse(source)
   -> publishVersionedArtifact()
 ```
 
-Đây là **pseudocode kiểm soát chất lượng** chứ không phải CLI của một công cụ cụ thể. Trong code thực tế, thường dùng kết hợp validator/linter, contract tests và security checks riêng.
+This is **quality-gate pseudocode**, not CLI commands for a particular tool. Real pipelines combine validators/linters, contract tests, and security checks.
 
-### 18.3. Không để `security` của docs khác policy thực
+### 18.3. Never Let Documented `security` Diverge from Live Policy
 
-Có ba trường hợp cần theo dõi:
+Watch out for three failure states:
 
-| Tài liệu | Runtime | Rủi ro |
+| Documentation | Runtime | Risk |
 | --- | --- | --- |
-| Yêu cầu bearer | Runtime công khai | **Lỗ hổng**: docs không bảo vệ được endpoint |
-| Công khai `security: []` | Runtime yêu cầu bearer | **Đứt tích hợp**: client không biết phải gửi token |
-| Yêu cầu `orders:read` | Runtime chỉ cần token bất kỳ | **Lỗ hổng phân quyền**: scope không được enforce |
+| Requires bearer | Public at runtime | **Vulnerability**: docs cannot protect an open endpoint |
+| Public `security: []` | Requires bearer at runtime | **Broken integration**: clients fail to send tokens |
+| Requires `orders:read` | Accepts any valid token | **Authorization flaw**: scopes go unenforced |
 
-Vì thế nên có **integration tests xác thực thực** cho từng route: thiếu token, token sai, thiếu scope, sai tenant và token đủ quyền. OpenAPI giúp định nghĩa kỳ vọng; test bảo đảm thực thi.
+Always maintain **live authentication integration tests** per route: missing token, invalid token, missing scope, wrong tenant, and fully authorized token. OpenAPI defines expectations; tests verify enforcement.
 
-## 19. Ma trận kiểm thử tái sử dụng components và bảo mật
+## 19. Verification Matrix for Component Reuse and Security
 
-Khi viết test, cố định **OpenAPI release artifact**, mock/real server có quyền và token thử nghiệm, schema validator cùng phiên bản. Những test mang ID bên dưới là **đề xuất hợp đồng**, không phải kết quả đã chạy.
+When authoring tests, pin the **OpenAPI release artifact**, use isolated mock/real servers with test permissions and tokens, and match schema validator versions. The test IDs below are **contract test proposals**, not recorded test runs.
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| REUSE-01 | `OrderRead` tham chiếu `Order` | Reference resolve đúng Schema Object |
-| REUSE-02 | `Order` có property `total` tham chiếu `Money` | Property dùng chính xác kiểu/ràng buộc chung |
-| REUSE-03 | `OrderItem` dùng `array.items.$ref` | Mỗi item được validate theo schema đích |
-| REUSE-04 | `$ref` sai `components/schema` thay vì `schemas` | CI báo unresolved reference |
-| REUSE-05 | `$ref` trỏ component không tồn tại | Build/lint bị chặn |
-| REUSE-06 | `Response Object` bị nhầm thành `Schema Object` | CI báo sai loại target hoặc structure |
-| REUSE-07 | External `$ref` bị thiếu file trong bundle | Publish thất bại, không tạo artifact thiếu dependency |
-| REUSE-08 | External `$ref` trỏ URI ngoài allowlist | Build sandbox/policy không tải nguồn không tin cậy |
-| REUSE-09 | Một shared `Money` đổi type amount | Schema diff liệt kê mọi endpoint bị ảnh hưởng |
-| REUSE-10 | Đổi component name `Money` | Đánh giá impact codegen/SDK, không tự xem là cosmetic |
-| REUSE-11 | `CreateOrderRequest` không có server-owned `id` | Caller không được mass-assign id qua request |
-| REUSE-12 | `OrderResponse` có `id,status,createdAt` required | Runtime response đủ trường, đúng type |
-| REUSE-13 | `note` required nhưng nullable | Missing bị từ chối, `null` được chấp nhận theo schema |
-| REUSE-14 | Schema `allOf` có constraint mâu thuẫn | Test phát hiện instance không thể thỏa hoặc output sai |
-| REUSE-15 | Dùng `oneOf` với hai nhánh cùng match | Validator phát hiện ambiguity/invalid instance |
-| REUSE-16 | Dùng `additionalProperties: false` trong `allOf` | Test thấy đúng/hỏng theo JSON Schema semantics, không suy từ OOP |
-| REUSE-17 | `201` tham chiếu `OrderCreated` | Có mô tả `Location` và body `Order` |
-| REUSE-18 | `200` tham chiếu `OrderRead` | Body đúng schema mà không tự yêu cầu `Location` |
-| REUSE-19 | `204` dùng `NoContent` | Không gửi representation body |
-| REUSE-20 | `304` conditional request | Không nhét body JSON chỉ vì có shared response |
-| REUSE-21 | `401` dùng `Unauthorized` | Body Problem Details và `WWW-Authenticate` theo policy |
-| REUSE-22 | `403` dùng `Forbidden` | Không bị mô tả nhầm là chỉ thiếu token |
-| REUSE-23 | `429` dùng `RateLimited` | `Retry-After` đúng dạng nếu server phát theo contract |
-| REUSE-24 | Error Problem Details có `code` extension | Client xử lý code ổn định, không parse title |
-| REUSE-25 | Operation có `security` áp dụng OAuth read scope | Thiếu scope bị từ chối ở runtime |
-| REUSE-26 | `bearerAuth` được khai báo nhưng không có requirement | Lint phát hiện chỗ tưởng đã bảo vệ nhưng thực ra chưa áp |
-| REUSE-27 | `security: [{bearerAuth: []}]` | Endpoint đòi bearer, không phải public |
-| REUSE-28 | `security: []` ở operation | Override root; kiểm endpoint thuộc public allowlist |
-| REUSE-29 | `security: [{}]` | Phương án không credential được hiểu đúng, không là bearer-only |
-| REUSE-30 | Security array chứa hai requirement objects | Logic OR được hiểu đúng |
-| REUSE-31 | Một requirement object có hai scheme keys | Logic AND được hiểu đúng |
-| REUSE-32 | `ordersOAuth: [orders:read, inventory:read]` | Cần cả hai scopes nếu chọn requirement này |
-| REUSE-33 | Two requirements có `orders:read` hoặc `orders:admin` | Các lựa chọn OR được khai báo và hỗ trợ bởi auth server |
-| REUSE-34 | Root security bearer, operation security OAuth | Operation **override**, không tự cộng hai yêu cầu |
-| REUSE-35 | Client gửi bearer token sai audience | Runtime từ chối dù chữ ký token hợp lệ |
-| REUSE-36 | API key của tenant A đọc order tenant B | Bị chặn bởi object-level authorization |
-| REUSE-37 | API key đưa vào query dù scheme định nghĩa header | Không coi query value là credential hợp lệ |
-| REUSE-38 | `bearerFormat: JWT` trên docs | Không thay việc kiểm chữ ký, issuer, audience và thời hạn |
-| REUSE-39 | OpenID Connect dùng ID token sai mục đích cho API | Chỉ token được contract cho phép mới được chấp nhận |
-| REUSE-40 | `type: mutualTLS` nhưng gateway không xác minh certificate | Security test phát hiện thiếu enforcement |
-| REUSE-41 | Response `application/problem+json` thực tế thành HTML ở gateway | Contract test qua gateway phát hiện drift |
-| REUSE-42 | Example amount là số nhưng Money schema yêu cầu string | Example validation thất bại |
-| REUSE-43 | RequestBody `required: true` nhưng JSON thiếu field required | Test phân biệt hai tầng required |
-| REUSE-44 | Parameter `PageLimit` được reuse trên hai routes | Cùng giới hạn min/max/default được mô tả đúng |
-| REUSE-45 | `$ref` ở response kèm sibling `content` để override | Lint/review phát hiện pattern không hợp semantics |
-| REUSE-46 | Dữ liệu nhạy cảm xuất hiện trong example/URI | Security scan/review xử lý, không publish secret |
-| REUSE-47 | Shared component nâng version nhưng API vẫn dùng cũ | Pipeline pin artifact, không tự thay contract |
-| REUSE-48 | `OpenAPI 3.0` tool parse schema `type: [string,"null"]` của 3.1 | Compatibility test phát hiện không được hỗ trợ nếu tool cũ không hiểu |
-| REUSE-49 | Backend trả `201` nhưng thiếu `Location` mà docs đã hứa | Provider contract test phát hiện |
-| REUSE-50 | Lint báo “valid OpenAPI” nhưng route không kiểm tenant | Security test bắt lỗi; lint không được xem là đủ |
-| REUSE-51 | Đổi API security requirement từ bearer sang API key | Diff/phê duyệt ghi nhận thay đổi ảnh hưởng client |
-| REUSE-52 | Một response error dùng chung nhưng code khác theo nghiệp vụ | Body/error code thực khớp mô tả từng operation |
-| REUSE-53 | Security op-level bị xóa vô ý khi refactor | Test xác minh effective security policy không đổi |
-| REUSE-54 | Cache biến thể JSON/protobuf hoặc quyền khác nhau | Không trả nhầm representation hoặc tenant |
-| REUSE-55 | Schema source và published bundle khác version | CI kiểm checksum/version, chặn publish không nhất quán |
+| REUSE-01 | `OrderRead` references `Order` | Reference resolves to the exact Schema Object |
+| REUSE-02 | `Order.total` references `Money` | Property inherits shared types and constraints |
+| REUSE-03 | `OrderItem` uses `array.items.$ref` | Every array item validates against target schema |
+| REUSE-04 | `$ref` uses `components/schema` instead of `schemas` | CI reports unresolved reference |
+| REUSE-05 | `$ref` targets nonexistent component | Build/lint fails |
+| REUSE-06 | `Response Object` confused with `Schema Object` | CI rejects mismatched target type/structure |
+| REUSE-07 | External `$ref` misses file during bundling | Publish fails; incomplete artifact blocked |
+| REUSE-08 | External `$ref` points outside URI allowlist | Build sandbox blocks untrusted external fetch |
+| REUSE-09 | Shared `Money` changes `amount` type | Schema diff flags every affected endpoint |
+| REUSE-10 | Component `Money` renamed | Codegen/SDK impact evaluated, not treated as cosmetic |
+| REUSE-11 | `CreateOrderRequest` omits server-owned `id` | Callers cannot mass-assign IDs in requests |
+| REUSE-12 | `OrderResponse` requires `id,status,createdAt` | Runtime response includes all fields with right types |
+| REUSE-13 | `note` is required yet nullable | Missing rejected; `null` accepted per schema |
+| REUSE-14 | `allOf` branches hold conflicting constraints | Tests detect unsatisfiable schema or bad output |
+| REUSE-15 | `oneOf` matches two branches simultaneously | Validator flags ambiguity/invalid instance |
+| REUSE-16 | `additionalProperties: false` inside `allOf` | Tests reflect real JSON Schema rules, not OOP guesses |
+| REUSE-17 | `201` references `OrderCreated` | Documents `Location` and `Order` body |
+| REUSE-18 | `200` references `OrderRead` | Returns `Order` body without requiring `Location` |
+| REUSE-19 | `204` uses `NoContent` | Sends no representation body |
+| REUSE-20 | `304` conditional request | No JSON body added via shared template |
+| REUSE-21 | `401` uses `Unauthorized` | Problem Details body and `WWW-Authenticate` per policy |
+| REUSE-22 | `403` uses `Forbidden` | Not misdocumented as mere missing token |
+| REUSE-23 | `429` uses `RateLimited` | `Retry-After` formatted per contract if emitted |
+| REUSE-24 | Problem Details error uses `code` extension | Clients branch on stable `code`, not `title` |
+| REUSE-25 | Operation `security` requires OAuth read scope | Missing scope rejected at runtime |
+| REUSE-26 | `bearerAuth` declared with no `security` requirement | Lint flags endpoints falsely assumed protected |
+| REUSE-27 | `security: [{bearerAuth: []}]` | Endpoint requires bearer, not public |
+| REUSE-28 | `security: []` on operation | Overrides root; verified against public allowlist |
+| REUSE-29 | `security: [{}]` | Anonymous option recognized properly, not bearer-only |
+| REUSE-30 | Security array has two requirement objects | OR logic interpreted correctly |
+| REUSE-31 | One requirement object has two scheme keys | AND logic interpreted correctly |
+| REUSE-32 | `ordersOAuth: [orders:read, inventory:read]` | Both scopes required under that requirement |
+| REUSE-33 | Two requirements for `orders:read` or `orders:admin` | OR options declared and backed by auth server |
+| REUSE-34 | Root security bearer, operation security OAuth | Operation **overrides**, does not merge both |
+| REUSE-35 | Client sends bearer token with wrong audience | Runtime rejects despite valid signature |
+| REUSE-36 | Tenant A's API key queries Tenant B's order | Blocked by object-level authorization |
+| REUSE-37 | API key passed in query when scheme specifies header | Query value rejected as credential |
+| REUSE-38 | `bearerFormat: JWT` in docs | Does not replace signature, issuer, audience, expiry checks |
+| REUSE-39 | OIDC ID token sent instead of access token | Only contract-approved token type accepted |
+| REUSE-40 | `type: mutualTLS` without gateway cert verification | Security tests flag missing enforcement |
+| REUSE-41 | `application/problem+json` becomes gateway HTML | Contract tests through gateway catch drift |
+| REUSE-42 | Example `amount` is numeric while `Money` requires string | Example validation fails |
+| REUSE-43 | RequestBody `required: true` vs missing JSON property | Tests distinguish both required layers |
+| REUSE-44 | Shared `PageLimit` parameter across two routes | Identical min/max/default constraints verified |
+| REUSE-45 | Response `$ref` with sibling `content` override | Lint/review flags non-semantic pattern |
+| REUSE-46 | Sensitive data appears in examples or URIs | Secret scan/review blocks publish |
+| REUSE-47 | Shared component bumps while API stays pinned | Pipeline pins artifact, avoids silent contract drift |
+| REUSE-48 | OAS 3.0 tool parses 3.1 `type: [string,"null"]` | Compatibility test flags unsupported tool behavior |
+| REUSE-49 | Backend `201` omits documented `Location` | Provider contract test fails |
+| REUSE-50 | Lint passes "valid OpenAPI" yet route skips tenant check | Security test fails; lint alone is insufficient |
+| REUSE-51 | Security changes from bearer to API key | Diff/approval captures consumer-impacting change |
+| REUSE-52 | Shared error response with operation-specific codes | Live codes match per-operation docs |
+| REUSE-53 | Operation-level security accidentally dropped in refactor | Tests confirm effective security policy unchanged |
+| REUSE-54 | Caching across JSON/protobuf variants or permissions | Never serves wrong representation or tenant data |
+| REUSE-55 | Schema source and published bundle versions differ | CI checks checksum/version, blocks mismatched publish |
 
-### 19.1. Acceptance criteria dạng Given–When–Then
+### 19.1. Given–When–Then Acceptance Criteria
 
 ```text
-AC-REUSE-01: Shared schema được resolve nhất quán
-Given Money được khai báo tại components.schemas.Money
-And   Order.total và OrderCreated body tham chiếu tới Order/Money
-When  công cụ resolve toàn bộ $ref trong OpenAPI
-Then  mọi reference trỏ đúng target tồn tại
-And   Order.total.amount có kiểu string theo shared Money schema
-And   ví dụ response dùng amount dạng string
+AC-REUSE-01: Shared schemas resolve consistently
+Given Money is declared at components.schemas.Money
+And   Order.total and OrderCreated body reference Order/Money
+When  tooling resolves all $ref pointers in OpenAPI
+Then  every reference points to an existing target
+And   Order.total.amount has type string per shared Money schema
+And   response examples format amount as a string
 
-AC-REUSE-02: Response Object có đúng semantics
-Given GET order dùng OrderRead và POST create dùng OrderCreated
-When  server thực thi các operation thành công
-Then  GET có 200 với body Order theo schema
-And   POST có 201 với Location và body Order theo contract
-And   không áp nhầm header/semantics tạo resource lên GET
+AC-REUSE-02: Response Objects enforce exact semantics
+Given GET order uses OrderRead and POST create uses OrderCreated
+When  the server executes both operations successfully
+Then  GET returns 200 with Order body matching schema
+And   POST returns 201 with Location and Order body per contract
+And   resource-creation headers/semantics are not misapplied to GET
 
-AC-REUSE-03: Security requirement OR và AND
-Given hai Security Requirement Objects được khai báo trong một mảng
-When  công cụ/consumer đọc security
-Then  các object được hiểu là lựa chọn OR
-And   nhiều schemes trong cùng một object được hiểu là AND
-And   runtime phải thực thi policy tương ứng
+AC-REUSE-03: Security requirement OR and AND logic
+Given two Security Requirement Objects in a security array
+When  tools/consumers evaluate security
+Then  separate objects represent OR alternatives
+And   multiple schemes in one object represent AND requirements
+And   runtime enforces the matching policy
 
-AC-REUSE-04: Operation override không làm lộ endpoint
-Given root security yêu cầu bearerAuth
-And   POST /v1/orders yêu cầu ordersOAuth với orders:write
-When  operation áp dụng security riêng
-Then  effective requirement là ordersOAuth: [orders:write]
-And   không tự cộng bearerAuth từ root
-And   test thiếu/thiếu scope/sai tenant đều đúng policy
+AC-REUSE-04: Operation override does not accidentally expose routes
+Given root security requires bearerAuth
+And   POST /v1/orders requires ordersOAuth with orders:write
+When  the operation applies its own security
+Then  effective requirement is ordersOAuth: [orders:write]
+And   bearerAuth from root is not automatically added
+And   tests for missing token, missing scope, and wrong tenant obey policy
 
-AC-REUSE-05: Không cho public do copy-paste
-Given một endpoint có dữ liệu đơn hàng nhạy cảm
-When  người sửa đặc tả vô tình đặt security: []
-Then  lint/security review phát hiện endpoint ngoài public allowlist
-And   release không được phê duyệt nếu runtime/policy không cho phép public
+AC-REUSE-05: No accidental public access via copy-paste
+Given an endpoint exposes sensitive order data
+When  an author accidentally sets security: []
+Then  lint/security review flags the route outside the public allowlist
+And   release is blocked unless public access is authorized at runtime and by policy
 
-AC-REUSE-06: Hợp đồng lỗi chung nhưng vẫn đúng tình huống
-Given API có shared Problem schema và Unauthorized response
-When  client gửi request thiếu credential hợp lệ
-Then  server trả 401 với WWW-Authenticate phù hợp
-And   body ứng với application/problem+json đúng schema
-And   không lộ token, secret hay chi tiết nội bộ
+AC-REUSE-06: Shared error contracts stay situation-accurate
+Given the API shares Problem schema and Unauthorized response
+When  a client omits valid credentials
+Then  the server returns 401 with appropriate WWW-Authenticate
+And   the body conforms to application/problem+json schema
+And   no tokens, secrets, or internal details leak
 
-AC-REUSE-07: Refactor không đổi hợp đồng ngoài ý muốn
-Given ba operation trước đây có schema/response/security riêng
-When  đội phát triển chuyển sang components và $ref
-Then  resolved contract trước/sau giữ cùng behavior dự kiến
-And   provider và consumer contract tests vẫn đạt
-And   mọi thay đổi security/error khác biệt được review riêng
+AC-REUSE-07: Refactor preserves contract behavior
+Given three operations previously defined schemas/responses/security inline
+When  the team refactors to components and $ref
+Then  the resolved contract keeps identical expected behavior
+And   provider and consumer contract tests continue passing
+And   any intentional security/error differences are reviewed separately
 
-AC-REUSE-08: Component thay đổi phải xét toàn bộ consumers
-Given Money được 15 operation tham chiếu trực tiếp/gián tiếp
-When  tác giả đổi Money.amount từ string sang number
-Then  dependency analysis xác định đầy đủ operations bị ảnh hưởng
-And   schema diff báo breaking candidates
-And   release yêu cầu migration/versioning hoặc giữ contract cũ
+AC-REUSE-08: Shared component edits evaluate full consumer blast radius
+Given Money is referenced directly or indirectly by 15 operations
+When  an author changes Money.amount from string to number
+Then  dependency analysis identifies all affected operations
+And   schema diff flags breaking candidates
+And   release requires migration/versioning or keeping the old contract
 
-AC-REUSE-09: Public docs không chứa credential thật
-Given OpenAPI có securitySchemes và request examples
-When  tài liệu được đưa qua CI và review trước publish
-Then  examples chỉ chứa placeholder hoặc credential sandbox được phê duyệt
-And   token/private key/PII thực không được công bố
-And   credential lộ nếu có phải được thu hồi theo quy trình
+AC-REUSE-09: Public docs contain zero live credentials
+Given OpenAPI includes securitySchemes and request examples
+When  docs pass through CI and pre-publish review
+Then  examples contain only placeholders or approved sandbox credentials
+And   live tokens, private keys, and real PII are excluded
+And   any leaked secret triggers revocation per policy
 
-AC-REUSE-10: Đặc tả phát hành là một artifact nhất quán
-Given nguồn OpenAPI dùng nhiều shared schema files
-When  CI bundle và publish version 1.0.0
-Then  mọi external reference đã được resolve theo dependency version cố định
-And   docs và SDK generation dùng cùng artifact
-And   thay đổi nguồn sau publish không sửa ngầm version đã phát hành
+AC-REUSE-10: Released spec is one consistent artifact
+Given OpenAPI sources import multiple shared schema files
+When  CI bundles and publishes version 1.0.0
+Then  all external references resolve against pinned dependency versions
+And   docs and SDK generation consume the exact same artifact
+And   post-publish source edits never silently alter the released version
 ```
 
-### 19.2. Nên quan sát gì ở contract tests?
+### 19.2. What Should Contract Tests Observe?
 
-Test **không chỉ kiểm câu văn của OpenAPI**. Cần thu được:
+Tests must **check far more than OpenAPI prose**. Capture:
 
-- HTTP method/path/status, response headers, media type và body thực tế.
-- Schema validation của request và response, gồm biên `required/null/enum/number`.
-- Scope thực sự được yêu cầu và quyền với object/tenant.
-- Đường đi lỗi qua gateway/load balancer: `401`, `403`, `404`, `429`.
-- Codegen output và behavior của SDK/consumer cũ.
-- Kết quả khi gọi nhiều lần/đồng thời và vấn đề idempotency, nếu operation có side effect.
-- Khả năng resolve reference và phát hành bundle độc lập.
+- Actual HTTP methods, paths, statuses, response headers, media types, and bodies.
+- Request and response schema validation, including `required/null/enum/number` boundaries.
+- Enforced scopes and object/tenant permissions.
+- Error paths through the gateway/load balancer: `401`, `403`, `404`, `429`.
+- Codegen output and backward compatibility with legacy SDKs/consumers.
+- Repeated/concurrent calls and idempotency behavior on side-effecting operations.
+- Clean `$ref` resolution and standalone bundle publishing.
 
-Một test chỉ assert `HTTP 200` không chứng minh response có đủ field, không lộ dữ liệu và được bảo vệ đúng scheme.
+A test asserting only `HTTP 200` proves neither complete fields, data privacy, nor proper security enforcement.
 
-## 20. Tình huống thực hành và hướng giải
+## 20. Practical Troubleshooting Scenarios
 
-### Tình huống A — “Có bearerAuth trong components nên mọi route đã an toàn”
+### Scenario A — "We added `bearerAuth` to `components`, so every route is protected"
 
-Nhóm tài liệu định nghĩa:
+The team defined:
 
 ```yaml
 components:
@@ -1765,13 +1765,13 @@ components:
       scheme: bearer
 ```
 
-nhưng không đặt `security` ở root hoặc operation. Nhóm tin rằng generator sẽ tự yêu cầu token.
+without setting `security` at root or operation level, assuming generators enforce tokens automatically.
 
-**Hướng giải:** Scheme chỉ khai báo cơ chế. Cần `security: [{bearerAuth: []}]` ở nơi muốn áp; sau đó kiểm runtime xác thực/ủy quyền. Đừng tự suy security từ việc component tồn tại.
+**Resolution:** A scheme only defines the mechanism. Add `security: [{bearerAuth: []}]` where required, then verify runtime authentication and authorization. Never infer active protection merely from a component's presence.
 
-### Tình huống B — “Hai dấu gạch đầu dòng nghĩa là cần cả hai token”
+### Scenario B — "Two bullet points mean callers need both tokens"
 
-Một endpoint có:
+An endpoint defines:
 
 ```yaml
 security:
@@ -1779,118 +1779,118 @@ security:
   - partnerApiKey: []
 ```
 
-Tác giả nghĩ consumer phải gửi cả bearer token và API key.
+The author assumed callers must supply both bearer token and API key.
 
-**Hướng giải:** Hai phần tử của mảng là **OR**. Nếu thực sự cần đồng thời, viết một requirement object chứa cả hai keys; xác minh policy như vậy là chủ ý và runtime thực thi đúng.
+**Resolution:** Two array entries express **OR**. If both are truly required simultaneously, place both keys in one requirement object—and confirm that policy is intentional and enforced at runtime.
 
-### Tình huống C — “Rỗng trong bearerAuth nghĩa là public”
+### Scenario C — "Empty brackets in `bearerAuth: []` mean public"
 
-Một người review thấy `bearerAuth: []` và muốn xóa authentication middleware vì “scope list rỗng”.
+A reviewer saw `bearerAuth: []` and proposed removing auth middleware because "the scope list is empty."
 
-**Hướng giải:** Mảng rỗng ở đây là danh sách scope, không có nghĩa không cần bearer credential. Public override là `security: []`; đừng nhập nhằng chúng, đặc biệt nếu có tự động hóa gateway.
+**Resolution:** That empty array lists OAuth scopes, not absent credentials. A public override is `security: []`; never confuse the two, especially if gateways generate policies from the spec.
 
-### Tình huống D — “Thêm security ở operation để bổ sung root”
+### Scenario D — "Adding `security` on an operation appends to root security"
 
-Root yêu cầu bearer, còn một operation thêm `ordersOAuth: [orders:write]`; tác giả kỳ vọng server yêu cầu **cả hai**.
+Root requires bearer auth; one operation adds `ordersOAuth: [orders:write]`, and the author expected the server to require **both**.
 
-**Hướng giải:** Operation-level `security` **override** root. Nếu cần AND, khai báo cả schemes trong cùng một requirement object. Nếu chỉ muốn OAuth write, giữ requirement override như vậy và bảo đảm docs/runtime thống nhất.
+**Resolution:** Operation-level `security` **overrides** root. To enforce AND, declare both schemes inside one requirement object. If OAuth write alone is intended, keep the override and align docs and runtime.
 
-### Tình huống E — “Gom mọi response 200 thành một component”
+### Scenario E — "Merge every `200` response into one component"
 
-`GET /orders` trả danh sách, `GET /orders/{id}` trả một object, `GET /health` trả thông tin sức khỏe. Team định tạo `Generic200` có `type: object` cho tất cả.
+`GET /orders` returns a list, `GET /orders/{id}` returns an object, and `GET /health` returns health status. The team wants one `Generic200` with `type: object`.
 
-**Hướng giải:** Khác response schema và semantics. Dùng `OrderList`/`OrderRead`/`HealthRead` riêng; tái sử dụng `Problem`, `PageInfo` hoặc `Money` khi có nghĩa thực sự chung. Một schema quá rộng làm mất giá trị validation/codegen.
+**Resolution:** Schemas and semantics differ completely. Keep `OrderList`, `OrderRead`, and `HealthRead` distinct; reuse `Problem`, `PageInfo`, or `Money` only where concepts truly align. Overly broad schemas destroy validation and codegen value.
 
-### Tình huống F — “Dùng chung Response 401 nhưng gateway trả HTML”
+### Scenario F — "Shared 401 response says JSON, yet the gateway returns HTML"
 
-OpenAPI mô tả `application/problem+json`, còn gateway khi thiếu token trả trang HTML.
+OpenAPI declares `application/problem+json`, while the gateway returns an HTML page when tokens are missing.
 
-**Hướng giải:** Tài liệu và runtime drift. Test qua gateway thật; chuẩn hóa lỗi gateway hoặc cập nhật contract có chủ đích. Không nghĩ việc chuyển sang `$ref` đã sửa behavior.
+**Resolution:** Documentation and runtime have drifted. Test through the live gateway; standardize gateway error formatting or deliberately update the contract. Using `$ref` alone did not fix runtime behavior.
 
-### Tình huống G — “Thay Money.amount ở một nơi rồi tất cả endpoint đổi”
+### Scenario G — "Changing `Money.amount` in one place changes every endpoint"
 
-Một đội chuyển `Money.amount` từ `string` sang `number` để tiện tính toán. Hai chục operation đang tham chiếu nó.
+A team switched `Money.amount` from `string` to `number` for easier math, unaware twenty operations referenced it.
 
-**Hướng giải:** Đây là thay đổi kiểu có khả năng breaking lan rộng. Lập dependency graph, test consumer/precision, giữ `Money` cũ và tạo `MoneyV2`/contract version khi cần; không làm toàn bộ consumer parse lại chỉ vì một nhóm muốn đơn giản hóa code.
+**Resolution:** This is a wide-blast-radius breaking change. Map dependencies, check consumer precision handling, keep legacy `Money`, and introduce `MoneyV2`/API versioning rather than forcing all consumers to rewrite parsers for one team's convenience.
 
-### Tình huống H — “Dùng allOf như class extends có override”
+### Scenario H — "Using `allOf` like class inheritance with overrides"
 
-Schema con có `additionalProperties: false`, nhưng các property mới được thêm ở nhánh `allOf` khác và validation thất bại.
+A sub-schema sets `additionalProperties: false`, yet properties added in a sibling `allOf` branch fail validation.
 
-**Hướng giải:** `allOf` là giao ràng buộc, không tự merge như OOP inheritance. Kiểm JSON Schema semantics, thiết kế composition khác hoặc dùng `unevaluatedProperties` nếu tool hỗ trợ và đã test. Không chữa bằng cách bỏ mọi giới hạn unknown fields tùy tiện.
+**Resolution:** `allOf` intersects constraints rather than merging like OOP inheritance. Respect JSON Schema semantics, redesign composition, or use `unevaluatedProperties` if supported and tested by your tools—do not blindly drop unknown-field restrictions as a workaround.
 
-### Tình huống I — “Phân biệt 401 và 403 không rõ”
+### Scenario I — "`401` and `403` blur together"
 
-Một client không có token nhận `403`, còn client có token thiếu scope nhận `401`; docs dùng một component `AuthError` chung không phân biệt.
+Unauthenticated clients receive `403`, authenticated clients lacking scope receive `401`, and docs point both to one vague `AuthError` component.
 
-**Hướng giải:** Định nghĩa rõ authentication challenge và quyền bị từ chối, tái sử dụng base `Problem` nếu body cùng shape, nhưng response/status/error codes phải phản ánh thực tế và chính sách thông tin. Client không nên retry vô hạn hoặc đổi credential để vượt quyền.
+**Resolution:** Clearly separate missing/invalid credentials from denied permissions. Reuse the base `Problem` body shape if appropriate, while ensuring statuses, headers, and error codes reflect reality and visibility policy. Clients must know not to retry `403` endlessly or swap credentials to bypass access checks.
 
-### Tình huống J — “Cùng API key nhưng khác tenant vẫn đọc được đơn”
+### Scenario J — "Valid API key from another tenant still reads orders"
 
-OpenAPI dùng `partnerApiKey` chuẩn, nhưng backend chỉ kiểm key còn hiệu lực mà không kiểm tenant sở hữu `orderId`.
+OpenAPI properly configures `partnerApiKey`, yet the backend only checks key validity without verifying which tenant owns `orderId`.
 
-**Hướng giải:** Đây là lỗi object-level authorization. Security scheme không thể thay kiểm tra resource-level. Kiểm caller identity, tenant và quyền tại mọi operation; bổ sung test chéo tenant.
+**Resolution:** That is an object-level authorization vulnerability. Security schemes cannot substitute for resource ownership checks. Enforce caller identity, tenant binding, and resource permissions on every operation, backed by cross-tenant tests.
 
-### Tình huống K — “Dùng chung một schema cho request và response”
+### Scenario K — "Sharing one schema between create requests and responses"
 
-`Order` có `id,status,createdAt,total`. Team dùng cùng schema cho `POST` tạo đơn khiến caller có thể gửi `status=confirmed`.
+`Order` has `id,status,createdAt,total`. Reusing it for `POST` allows callers to pass `status=confirmed`.
 
-**Hướng giải:** Tách `CreateOrderRequest` và `OrderResponse`. Chỉ tái sử dụng sub-schemas thật sự chung, đặc biệt field đọc/ghi và permissions có thể khác.
+**Resolution:** Separate `CreateOrderRequest` and `OrderResponse`. Share only truly common sub-schemas, especially when read/write fields and permissions differ.
 
-### Tình huống L — “External $ref chạy trên máy dev nhưng docs portal lỗi”
+### Scenario L — "External `$ref` works locally, fails on the docs portal"
 
-Đặc tả tham chiếu `./schemas/order.yaml` nhưng khi xuất chỉ upload file OpenAPI chính.
+The spec references `./schemas/order.yaml`, yet publishing uploaded only the main OpenAPI file.
 
-**Hướng giải:** Resolve/bundle references trước publish, pin dependency versions, kiểm standalone artifact và link docs. Không dựa vào cấu trúc thư mục riêng của tác giả tài liệu.
+**Resolution:** Resolve/bundle references prior to publishing, pin dependency versions, and verify standalone artifacts and doc links instead of relying on local author directory layouts.
 
-### Tình huống M — “Thêm field XML vào bên cạnh $ref response”
+### Scenario M — "Adding XML `content` alongside a response `$ref`"
 
-Operation có `$ref` tới `OrderRead` rồi thêm sibling `content` để override và kỳ vọng có XML.
+An operation puts `$ref` to `OrderRead` and adds a sibling `content` block expecting XML support.
 
-**Hướng giải:** Không override Response Object bằng cách ấy. Định nghĩa Response Object cụ thể hỗ trợ XML hoặc tạo component mới; validator/linter cần phát hiện pattern sai trước publish.
+**Resolution:** You cannot override a Reference Object that way. Define a dedicated Response Object supporting XML or create a separate component; configure linters/validators to catch this invalid pattern pre-publish.
 
-### Tình huống N — “Ví dụ dùng tiền thật và access token thật”
+### Scenario N — "Examples copied real money amounts and live tokens"
 
-Một người copy request production vào trang OpenAPI public cho dễ thử.
+Someone pasted a production request into public OpenAPI docs for convenience.
 
-**Hướng giải:** Dùng dữ liệu/credential giả, không giữ token/PII trong spec. Nếu đã phát hành secret, thu hồi/xoay khóa và xử lý sự cố theo policy; chỉ xóa commit mới không đủ.
+**Resolution:** Replace with synthetic data and placeholders; never commit tokens or PII. If a live secret was published, revoke and rotate it per incident policy—deleting it from the latest commit alone is insufficient.
 
-### Tình huống O — “Sửa component chung tưởng là thay đổi không ảnh hưởng”
+### Scenario O — "Tightening a shared component silently breaks producers"
 
-`Problem` vốn cho phép `code` optional, giờ đổi thành required trong response của mọi endpoint, nhưng một số gateway lỗi sớm vẫn chưa có code.
+`Problem` previously kept `code` optional, then someone made it required across all endpoints while early-stage gateway errors still omit `code`.
 
-**Hướng giải:** Kiểm mọi producer và consumer của shared schema, xem request/response thực, thêm adapter hoặc version; không siết validation chỉ trong docs khiến runtime response vi phạm.
+**Resolution:** Audit every producer and consumer of the shared schema, inspect live outputs, add adapters or versioning, and never tighten doc schemas in ways that make valid runtime responses non-conforming.
 
-## 21. Checklist thiết kế components và tái sử dụng hợp đồng
+## 21. Component Design and Contract Reuse Checklist
 
-1. **Ngữ nghĩa chung:** hai phần định nghĩa có thực sự cùng nghĩa và cùng owner không?
-2. **Đúng loại:** cần Schema Object, Response Object, Parameter, Request Body hay Security Scheme?
-3. **Tên ổn định:** tên component phản ánh nghiệp vụ, không chỉ tên status/codegen?
-4. **`$ref` chính xác:** URI/JSON Pointer resolve được và target đúng loại?
-5. **External references:** dependency paths, host allowlist và versions được pin?
-6. **Schema shape:** `required`, null, default, enums, numbers, precision và formats được mô tả rõ?
-7. **Request/response separation:** input không cho phép mass-assign field server-owned?
-8. **Composition:** `allOf`/`oneOf`/`anyOf` được chọn theo semantics và đã test?
-9. **Closed schema:** `additionalProperties`/`unevaluatedProperties` có hành vi mong muốn?
-10. **Response body:** `200`/`201`/`202`/`204`/`304` có semantics và body phù hợp?
-11. **Headers:** `Location`, `WWW-Authenticate`, `Retry-After`, `ETag` được khai báo đúng nơi?
-12. **Problem Details:** lỗi chung có type/code ổn định, không che sự khác biệt nghiệp vụ?
-13. **Security schemes:** bearer/API key/OAuth2/OIDC/mTLS được dùng đúng loại và credential location?
-14. **Security requirements:** OR giữa objects, AND trong một object và scopes được hiểu đúng?
-15. **Override:** operation `security` thay root policy có được review đầy đủ?
-16. **Public endpoints:** `security: []`/`[{}]` chỉ dùng khi đã phê duyệt truy cập không credential?
-17. **Authn/authz:** runtime kiểm token, scopes, object ownership và tenant ở mọi request?
-18. **Credential hygiene:** không có secret/PII thật trong examples, logs, docs hoặc bundled specs?
-19. **Compatibility:** thay component có dependency map và schema diff request/response?
-20. **Tooling:** OpenAPI version, JSON Schema dialect, generator, linter và bundler tương thích?
-21. **Examples:** ví dụ đúng schema, syntax, status và dữ liệu giả?
-22. **Runtime contract:** provider/gateway thật trả đúng media type, headers, body và error code?
-23. **Consumer tests:** SDK cũ/mới, parser strict, unknown fields và error handling đã được kiểm?
-24. **Release artifact:** docs/codegen/mock/tests dùng cùng version OpenAPI được publish?
-25. **Theo dõi drift:** có owner, CI gates, security review và lộ trình deprecation cho shared components?
+1. **Shared semantics:** do the definitions truly share meaning and ownership?
+2. **Right object type:** Schema Object, Response Object, Parameter, Request Body, or Security Scheme?
+3. **Stable names:** do component names reflect domain concepts rather than HTTP status or codegen quirks?
+4. **Accurate `$ref`s:** do URIs/JSON Pointers resolve cleanly to targets of the expected type?
+5. **External references:** are dependency paths, host allowlists, and versions pinned?
+6. **Schema shape:** are `required`, nullability, defaults, enums, numeric precision, and formats clear?
+7. **Request/response separation:** are server-owned fields blocked from mass assignment in inputs?
+8. **Composition:** are `allOf`/`oneOf`/`anyOf` chosen per JSON Schema semantics and tested?
+9. **Closed schemas:** do `additionalProperties`/`unevaluatedProperties` behave as intended?
+10. **Response bodies:** do `200`/`201`/`202`/`204`/`304` follow proper body semantics?
+11. **Headers:** are `Location`, `WWW-Authenticate`, `Retry-After`, and `ETag` declared in the right places?
+12. **Problem Details:** do shared errors provide stable `type`/`code` values without hiding business distinctions?
+13. **Security schemes:** are bearer/API key/OAuth2/OIDC/mTLS typed properly with safe credential placement?
+14. **Security requirements:** are OR across objects, AND within objects, and scopes modeled accurately?
+15. **Overrides:** are operation-level `security` overrides reviewed thoroughly?
+16. **Public endpoints:** are `security: []`/`[{}]` limited strictly to approved unauthenticated routes?
+17. **Authn/authz:** does runtime verify tokens, scopes, object ownership, and tenant boundaries on every call?
+18. **Credential hygiene:** are examples, logs, docs, and bundles free of real secrets and PII?
+19. **Compatibility:** do shared component changes include dependency maps and request/response diffs?
+20. **Tooling:** are OpenAPI versions, JSON Schema dialects, generators, linters, and bundlers compatible?
+21. **Examples:** are examples syntax-valid, schema-valid, status-accurate, and synthetic?
+22. **Runtime contract:** do live servers and gateways emit the documented media types, headers, bodies, and error codes?
+23. **Consumer tests:** are old/new SDKs, strict parsers, unknown-field handling, and error branches tested?
+24. **Release artifact:** do docs, codegen, mocks, and tests pin the exact same published OpenAPI version?
+25. **Drift prevention:** are owners, CI gates, security reviews, and deprecation paths established for shared components?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tái sử dụng trong OpenAPI là tái sử dụng *ý nghĩa của hợp đồng*, không chỉ tái sử dụng YAML.** `components.schemas` giúp các endpoint dùng chung dữ liệu có shape và ràng buộc nhất quán; `components.responses` dùng lại những HTTP response thật sự có cùng status-specific semantics, headers và media type; `components.securitySchemes` định nghĩa cơ chế credential, còn `security` quyết định nơi áp dụng và logic OR/AND/scopes.
+**Reuse in OpenAPI means reusing *contract meaning*, not merely deduplicating YAML.** `components.schemas` keeps shared data shapes and constraints consistent; `components.responses` reuses HTTP responses that genuinely share status-specific semantics, headers, and media types; `components.securitySchemes` defines credential mechanisms while `security` dictates where they apply along with OR/AND/scope logic.
 
-Hãy dùng `$ref` đúng loại object, tách request và response khi quyền/field khác nhau, tránh ép mọi operation vào một generic schema. Khi shared component thay đổi, cần xác định **toàn bộ tác động lan truyền**, kiểm OpenAPI/JSON Schema version, validate examples, thử provider/consumer contracts và đối chiếu runtime authorization qua gateway. Một đặc tả tốt phải giúp người tích hợp biết **gửi dữ liệu gì, nhận response nào, cần credential/quyền gì và lỗi nào có thể xảy ra** — đồng thời vẫn cho phép API tiến hóa có kiểm soát **mà không vô tình đổi nghĩa dữ liệu hoặc mở lỗ hổng bảo mật**.
+Point `$ref` only at matching object types, separate request and response schemas when fields or permissions differ, and never force unrelated operations into one generic schema. Whenever a shared component changes, map its **full ripple impact**, verify OpenAPI/JSON Schema version compatibility, validate examples, run provider and consumer contract tests, and verify runtime authorization through the gateway. A strong specification tells integrators **what to send, what responses to expect, which credentials/permissions are required, and how errors behave**—while enabling controlled API evolution **without silently altering data meaning or opening security holes**.

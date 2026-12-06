@@ -1,69 +1,69 @@
-# Tạo `ProducerRecord` với topic, key, headers và partition
+# Creating `ProducerRecord` with Topic, Key, Headers, and Partition
 
-Trong Kafka Java Producer, `ProducerRecord` là đối tượng mô tả một bản ghi mà ứng dụng muốn gửi tới Kafka. Nó chứa tên topic, key, value và có thể kèm partition, timestamp cùng headers. Việc tạo record đúng giúp producer định tuyến dữ liệu hợp lý, giữ ordering theo thực thể nghiệp vụ, truyền metadata để truy vết và gửi bản ghi tới đúng partition khi có yêu cầu cụ thể.
+In the Kafka Java Producer, `ProducerRecord` is the object describing a record that an application wants to send to Kafka. It contains the topic name, key, value, and optionally a partition, timestamp, and headers. Constructing records properly helps the producer route data sensibly, preserve ordering per business entity, carry metadata for tracing, and send records to a specific partition when explicitly required.
 
-`ProducerRecord` chỉ mô tả bản ghi cần gửi. Việc gửi thực tế được thực hiện bởi `KafkaProducer.send(...)` hoặc `KafkaTemplate.send(...)` trong Spring Kafka. Bài viết tập trung vào cách tạo record, chọn constructor, sử dụng key/partition, thêm headers và hiểu những quyết định định tuyến có ảnh hưởng tới hệ thống.
+`ProducerRecord` only describes the record to be sent. Actual sending is performed by `KafkaProducer.send(...)` or `KafkaTemplate.send(...)` in Spring Kafka. This article focuses on how to create records, choose constructors, use keys/partitions, add headers, and understand routing decisions that affect the system.
 
-## 1. `ProducerRecord` gồm những thành phần nào?
+## 1. What components make up a `ProducerRecord`?
 
-Một Kafka record thường có các thành phần sau:
+A Kafka record typically has the following components:
 
-| Thành phần | Kiểu dữ liệu trong Java | Vai trò |
+| Component | Java Data Type | Role |
 |---|---|---|
-| `topic` | `String` | Tên topic nhận bản ghi |
-| `partition` | `Integer` hoặc `null` | Partition đích; `null` để producer partitioner quyết định |
-| `timestamp` | `Long` hoặc `null` | Thời điểm gắn với record, tính bằng milliseconds từ Unix epoch |
-| `key` | `K` hoặc `null` | Định danh dùng cho routing, grouping và compaction |
-| `value` | `V` hoặc `null` | Payload của bản ghi |
-| `headers` | `Headers` | Metadata key-value dạng byte array đi kèm record |
+| `topic` | `String` | Name of the destination topic |
+| `partition` | `Integer` or `null` | Target partition; `null` lets the producer partitioner decide |
+| `timestamp` | `Long` or `null` | Timestamp attached to the record, in milliseconds since Unix epoch |
+| `key` | `K` or `null` | Identifier used for routing, grouping, and compaction |
+| `value` | `V` or `null` | Record payload |
+| `headers` | `Headers` | Key-value byte array metadata attached to the record |
 
-Trong Java, kiểu `K` và `V` được quyết định bởi serializer mà producer sử dụng. Ví dụ `ProducerRecord<String, String>` có key và value là chuỗi; producer cần `StringSerializer` cho cả hai. Nếu value là một object nghiệp vụ, cần serializer phù hợp như JSON, Avro hoặc Protobuf.
+In Java, the types `K` and `V` are determined by the serializers used by the producer. For example, `ProducerRecord<String, String>` has string key and value; the producer needs `StringSerializer` for both. If the value is a domain object, an appropriate serializer such as JSON, Avro, or Protobuf is required.
 
-Ví dụ record đơn giản:
+Simple record example:
 
 ```java
 ProducerRecord<String, String> record =
         new ProducerRecord<>("orders.events", "order-2048", "OrderPlaced");
 ```
 
-Record trên có topic `orders.events`, key `order-2048` và value `OrderPlaced`. Partition chưa được chỉ định, timestamp cũng chưa được chỉ định và headers ban đầu rỗng.
+This record has topic `orders.events`, key `order-2048`, and value `OrderPlaced`. Neither partition nor timestamp is specified, and headers are initially empty.
 
-## 2. Các constructor thường dùng
+## 2. Commonly used constructors
 
-Kafka Java Client cung cấp nhiều constructor để tạo `ProducerRecord`. Những overload thường dùng gồm:
+The Kafka Java Client provides multiple constructors to create a `ProducerRecord`. Common overloads include:
 
 ```java
-// Chỉ có topic và value.
+// Topic and value only.
 new ProducerRecord<>(topic, value);
 
-// Topic, key và value.
+// Topic, key, and value.
 new ProducerRecord<>(topic, key, value);
 
-// Chỉ định partition cùng key và value.
+// Explicit partition with key and value.
 new ProducerRecord<>(topic, partition, key, value);
 
-// Chỉ định partition, timestamp, key và value.
+// Explicit partition, timestamp, key, and value.
 new ProducerRecord<>(topic, partition, timestamp, key, value);
 
-// Chỉ định đầy đủ cả headers.
+// Full constructor including headers.
 new ProducerRecord<>(topic, partition, timestamp, key, value, headers);
 ```
 
-Các tham số `partition` và `timestamp` có thể nhận `null` trong những overload tương ứng để producer/broker áp dụng hành vi mặc định. `topic` phải có giá trị hợp lệ; partition được chỉ định phải là số không âm và tồn tại trong topic tại thời điểm gửi.
+`partition` and `timestamp` may be `null` in their corresponding overloads to apply default producer/broker behavior. `topic` must be valid; any specified partition must be non-negative and exist in the topic at send time.
 
-### Khi nào dùng overload nào?
+### When to use which overload?
 
-- Dùng `(topic, value)` khi không cần key và muốn partitioner tự chọn partition.
-- Dùng `(topic, key, value)` khi cần routing theo key và ordering theo một thực thể.
-- Dùng overload có `partition` khi ứng dụng có quy tắc định tuyến rõ ràng và cần gửi trực tiếp tới partition cụ thể.
-- Dùng overload có `timestamp` khi ứng dụng cần cung cấp thời điểm record thay vì để producer gán thời gian gửi.
-- Dùng overload có `headers` hoặc thêm headers sau khi tạo record khi cần truyền metadata.
+- Use `(topic, value)` when no key is needed and you want the partitioner to choose the partition.
+- Use `(topic, key, value)` when key-based routing and entity-level ordering are required.
+- Use an overload with `partition` when the application has explicit routing rules and must send directly to a specific partition.
+- Use an overload with `timestamp` when the application must supply the record timestamp instead of letting the producer assign send time.
+- Use an overload with `headers`, or add headers after creating the record, when metadata propagation is needed.
 
-Không nên chỉ chọn constructor dài nhất vì nó có nhiều tham số hơn. Hãy chỉ truyền những metadata mà ứng dụng thực sự cần kiểm soát.
+Do not pick the longest constructor just because it has more parameters. Pass only the metadata that the application genuinely needs to control.
 
-## 3. Topic: nơi lưu và phân loại record
+## 3. Topic: where records are stored and categorized
 
-Topic là tên logic của luồng dữ liệu. ProducerRecord phải chỉ rõ topic đích, ví dụ:
+A topic is the logical name of a data stream. A `ProducerRecord` must specify the target topic, for example:
 
 ```java
 String topic = "orders.events";
@@ -71,20 +71,20 @@ ProducerRecord<String, String> record =
         new ProducerRecord<>(topic, "order-2048", "OrderPlaced");
 ```
 
-Topic cần tồn tại trước khi gửi nếu broker không bật cơ chế tự tạo topic hoặc ứng dụng không có quyền tạo topic. Trong môi trường production, nên quản lý topic bằng quy trình provisioning riêng thay vì phụ thuộc auto creation, vì partition count, replication factor và cleanup policy là các quyết định vận hành quan trọng.
+The topic must already exist before sending if the broker has topic auto-creation disabled or the application lacks permission to create topics. In production environments, manage topics via a dedicated provisioning workflow rather than relying on auto-creation, because partition count, replication factor, and cleanup policy are important operational decisions.
 
-Một topic có thể có nhiều partition. Topic xác định luồng logic; partition xác định log cụ thể mà record được ghi vào. ProducerRecord có thể chỉ định topic mà không chỉ định partition, để producer chọn partition theo key hoặc partitioner.
+A topic can have multiple partitions. The topic identifies the logical stream; the partition identifies the specific log to which the record is written. A `ProducerRecord` can specify the topic without specifying a partition, letting the producer choose the partition via key or partitioner.
 
-## 4. Key: định danh record và lựa chọn partition
+## 4. Key: record identity and partition selection
 
-Key thường đại diện cho thực thể nghiệp vụ mà các sự kiện liên quan cần được xử lý theo thứ tự. Ví dụ:
+The key typically represents the business entity whose related events must be processed in order. For example:
 
-- `orderId` cho các sự kiện của một đơn hàng.
-- `accountId` cho các thay đổi của tài khoản.
-- `customerId` cho các cập nhật hồ sơ khách hàng.
-- `deviceId` cho các sự kiện của một thiết bị.
+- `orderId` for events belonging to an order.
+- `accountId` for changes to an account.
+- `customerId` for updates to a customer profile.
+- `deviceId` for events from a device.
 
-Ví dụ gửi sự kiện theo `orderId`:
+Example sending an event keyed by `orderId`:
 
 ```java
 String orderId = "order-2048";
@@ -94,32 +94,32 @@ ProducerRecord<String, String> record =
         new ProducerRecord<>("orders.events", orderId, payload);
 ```
 
-Khi không chỉ định partition, partitioner sẽ chọn partition. Với partitioner mặc định của Kafka Java Producer, key khác null được dùng để tính partition; cùng key thường được định tuyến vào cùng partition khi partition count và thuật toán partitioning không thay đổi. Điều này giúp các record cùng key nằm trong một log có thứ tự.
+When no partition is specified, the partitioner selects one. With the default Kafka Java Producer partitioner, a non-null key is used to compute the partition; the same key generally routes to the same partition as long as the partition count and partitioning algorithm remain unchanged. This keeps records with the same key inside one ordered log.
 
-Key không phải là một cơ chế bảo đảm thứ tự toàn topic. Kafka bảo đảm thứ tự trong từng partition. Hai key khác nhau có thể cùng partition; hai partition khác nhau không có một thứ tự tổng duy nhất.
+Keys do not guarantee topic-wide ordering. Kafka guarantees ordering within each individual partition. Two different keys may land in the same partition, and two different partitions have no single global order across them.
 
-### Chọn key theo phạm vi ordering
+### Choosing keys by ordering scope
 
-Nếu nghiệp vụ cần thứ tự theo đơn hàng, dùng `orderId`. Nếu cần thứ tự theo tài khoản, dùng `accountId`. Dùng `customerId` chỉ khi các sự kiện của cùng khách hàng cần được xử lý theo thứ tự. Key cũng ảnh hưởng đến phân phối tải: một key có lưu lượng quá lớn có thể tạo hot partition.
+If business logic needs ordering per order, use `orderId`. If it needs ordering per account, use `accountId`. Use `customerId` only when events for the same customer must be processed in order. Keys also affect load distribution: a single key with disproportionately high traffic can create a hot partition.
 
-Tránh dùng một hằng số hoặc trường có ít giá trị như `status`, `country` hay `eventType` làm key nếu chúng không phải phạm vi ordering mong muốn. Những key này có thể gom phần lớn record vào một vài partition.
+Avoid using a constant or low-cardinality field such as `status`, `country`, or `eventType` as the key if that is not the desired ordering scope. Such keys can concentrate most records into a few partitions.
 
-### Record không có key
+### Records without a key
 
-Key có thể là `null`:
+The key may be `null`:
 
 ```java
 ProducerRecord<String, String> record =
         new ProducerRecord<>("telemetry.events", null, "temperature=28.5");
 ```
 
-Khi key null và partition không được chỉ định, producer partitioner chọn partition theo chính sách của client. Các phiên bản Kafka Java Producer hiện đại thường dùng sticky partitioning cho record null-key để gom record vào một partition trong một khoảng thời gian/batch, sau đó chuyển partition nhằm cải thiện batching. Hành vi cụ thể phụ thuộc phiên bản và partitioner được cấu hình; không nên giả định mỗi record null-key luôn được round-robin.
+When the key is `null` and no partition is specified, the producer partitioner selects a partition according to the client's policy. Modern Kafka Java Producer versions typically use sticky partitioning for null-key records—grouping records into one partition for a batch/period before switching partitions to improve batching. Exact behavior depends on the client version and configured partitioner; do not assume null-key records are always strictly round-robined per record.
 
-Null key phù hợp khi không cần ordering theo một thực thể cụ thể. Nếu cần compact topic để giữ trạng thái mới nhất theo key, record phải có key ổn định.
+Null keys are appropriate when ordering by a specific entity is unnecessary. If you need a compacted topic to retain the latest state per key, records must have a stable key.
 
-## 5. Partition: khi nào chỉ định trực tiếp?
+## 5. Partition: when to specify directly?
 
-Thông thường, nên để partitioner chọn partition dựa trên key. Tuy nhiên, `ProducerRecord` cho phép chỉ định partition cụ thể:
+Normally, you should let the partitioner choose the partition based on the key. However, `ProducerRecord` allows specifying an explicit partition:
 
 ```java
 int partition = 2;
@@ -130,21 +130,21 @@ ProducerRecord<String, String> record =
         new ProducerRecord<>("orders.events", partition, key, value);
 ```
 
-Khi `partition` khác null, producer gửi record tới partition đó và không dùng key để chọn partition. Key vẫn được lưu trong record để consumer đọc, nhưng không còn quyết định routing cho lần gửi này.
+When `partition` is non-null, the producer sends the record to that partition and does not use the key to select the partition. The key is still stored in the record for consumers to read, but it no longer determines routing for that send.
 
-Chỉ định partition trực tiếp có thể hữu ích khi:
+Specifying the partition directly can be useful when:
 
-- Ứng dụng có bảng ánh xạ hoặc quy tắc shard riêng đã được quản lý.
-- Cần đưa dữ liệu thử nghiệm vào một partition xác định để kiểm tra.
-- Một pipeline migration cần kiểm soát vị trí ghi theo kế hoạch.
+- The application maintains a custom shard mapping or managed routing table.
+- Test data needs to be written to a deterministic partition for verification.
+- A migration pipeline requires controlled write placement according to a plan.
 
-Không nên hard-code partition ID trong nghiệp vụ thông thường. Nếu topic tăng hoặc thay đổi partition, code có thể gửi tới partition không tồn tại hoặc phá vỡ quy tắc phân phối/ordering mà hệ thống mong đợi. Nếu nhiều producer cùng ghi một key nhưng một số producer chỉ định partition thủ công còn số khác dùng partitioner, cùng key có thể xuất hiện ở các partition khác nhau.
+Do not hard-code partition IDs in normal business logic. If a topic scales or changes partition count, the code may send to a nonexistent partition or break expected distribution/ordering rules. If multiple producers write the same key—some specifying partitions manually while others rely on the partitioner—the same key can end up in different partitions.
 
-Partition ID bắt đầu từ 0. Ví dụ topic có ba partition thì các ID hợp lệ là 0, 1 và 2. Constructor kiểm tra partition không âm; broker/client còn cần xác định partition đó thực sự tồn tại trong topic.
+Partition IDs start at 0. For example, a topic with three partitions has valid IDs 0, 1, and 2. The constructor checks that the partition is non-negative; the broker/client also needs that partition to actually exist in the topic.
 
-## 6. Timestamp: thời điểm gắn với record
+## 6. Timestamp: time attached to the record
 
-`timestamp` là thời gian tính bằng milliseconds kể từ Unix epoch. Ứng dụng có thể chỉ định timestamp khi tạo record:
+`timestamp` is measured in milliseconds since the Unix epoch. The application can specify a timestamp when creating the record:
 
 ```java
 long occurredAt = System.currentTimeMillis();
@@ -152,30 +152,30 @@ long occurredAt = System.currentTimeMillis();
 ProducerRecord<String, String> record =
         new ProducerRecord<>(
                 "orders.events",
-                null,          // để partitioner chọn
+                null,          // let the partitioner choose
                 occurredAt,
                 "order-2048",
                 "OrderPlaced");
 ```
 
-Nếu không chỉ định timestamp, producer gán thời gian gửi theo cơ chế của client. Giá trị timestamp cuối cùng được lưu trong record còn phụ thuộc `message.timestamp.type` của topic/broker:
+If no timestamp is specified, the producer assigns the send time according to the client's mechanism. The final timestamp stored in the record also depends on the topic/broker `message.timestamp.type`:
 
-- `CreateTime`: timestamp do producer cung cấp (hoặc producer tự gán nếu ứng dụng không truyền) được sử dụng.
-- `LogAppendTime`: broker thay timestamp bằng thời điểm broker append record vào log.
+- `CreateTime`: the timestamp supplied by the producer (or assigned by the producer if omitted by the application) is stored.
+- `LogAppendTime`: the broker overwrites the timestamp with the time the broker appended the record to the log.
 
-Timestamp không thay thế `occurredAt` trong payload nếu ứng dụng cần lưu chính xác thời điểm nghiệp vụ xảy ra. Khi event được tạo ở một hệ thống rồi gửi trễ, timestamp của Kafka record và thời điểm nghiệp vụ có thể khác nhau. Nên xác định rõ ý nghĩa từng trường thời gian.
+The Kafka timestamp does not replace an `occurredAt` field inside the payload if the application must record the exact business occurrence time. When an event is generated in one system and published later, the Kafka record timestamp and the business occurrence time may differ. Define the meaning of each timestamp field clearly.
 
-## 7. Headers: metadata đi kèm record
+## 7. Headers: metadata attached to the record
 
-Headers là tập cặp key-value mà tên header là chuỗi và value là byte array. Chúng phù hợp cho metadata như:
+Headers are key-value pairs where the header name is a string and the value is a byte array. They fit metadata such as:
 
-- `correlation-id`: liên kết các record thuộc cùng quy trình nghiệp vụ.
-- `event-type`: loại sự kiện, ví dụ `OrderPlaced`.
-- `event-version`: phiên bản hợp đồng dữ liệu.
-- `traceparent` và `tracestate`: trace context theo W3C.
-- `causation-id`: sự kiện hoặc lệnh trực tiếp gây ra sự kiện hiện tại.
+- `correlation-id`: links records belonging to the same business workflow.
+- `event-type`: event type, e.g., `OrderPlaced`.
+- `event-version`: data contract version.
+- `traceparent` and `tracestate`: W3C trace context.
+- `causation-id`: the immediate event or command that caused the current event.
 
-Thêm headers sau khi tạo record:
+Adding headers after creating a record:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -193,9 +193,9 @@ record.headers().add(
         "1".getBytes(StandardCharsets.UTF_8));
 ```
 
-Có thể tạo `ProducerRecord` với một tập headers ngay trong constructor cuối cùng bằng `Iterable<Header>`. Cách thêm sau khi tạo record thường dễ đọc hơn khi ứng dụng xây dựng metadata theo từng bước.
+You can also construct a `ProducerRecord` with headers directly using the last constructor via `Iterable<Header>`. Adding headers after construction is often easier to read when building metadata step by step.
 
-### Đọc headers ở consumer
+### Reading headers on the consumer
 
 ```java
 Header header = record.headers().lastHeader("correlation-id");
@@ -204,13 +204,13 @@ String correlationId = header == null
         : new String(header.value(), StandardCharsets.UTF_8);
 ```
 
-Một record có thể có nhiều header trùng tên. `lastHeader(name)` trả về header cuối cùng có tên đó; `headers().headers(name)` cho phép duyệt các giá trị cùng tên. Hợp đồng tích hợp cần quy định header nào được phép lặp và consumer chọn giá trị nào.
+A record may contain multiple headers with the same name. `lastHeader(name)` returns the last header with that name; `headers().headers(name)` lets you iterate over all values for the same name. Integration contracts should specify which headers may repeat and which value consumers should select.
 
-Kafka không tự diễn giải `correlation-id` hay `event-version`. Broker lưu và chuyển tiếp metadata; ứng dụng producer/consumer phải thống nhất tên, encoding, tính bắt buộc và hành vi khi header thiếu hoặc không hợp lệ. Không đưa mật khẩu, access token, dữ liệu cá nhân nhạy cảm hoặc payload lớn vào headers.
+Kafka does not interpret `correlation-id` or `event-version` itself. Brokers store and forward the metadata; producer and consumer applications must agree on header names, encoding, requiredness, and behavior when headers are missing or invalid. Do not put passwords, access tokens, sensitive personal data, or large payloads into headers.
 
-## 8. Ví dụ đầy đủ: tạo record có key, partition và headers
+## 8. Complete example: creating a record with key, partition, and headers
 
-Ví dụ sau cấu hình Kafka Producer với `StringSerializer`, tạo một record cho đơn hàng, gắn correlation ID và event metadata rồi gửi bất đồng bộ:
+The following example configures a Kafka Producer with `StringSerializer`, builds an order record, attaches correlation ID and event metadata headers, and sends it asynchronously:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -264,13 +264,13 @@ public class OrderEventPublisher {
 }
 ```
 
-Trong ví dụ, partition không được chỉ định nên producer partitioner chọn partition dựa trên key. `acks=all` và idempotent producer là cấu hình gửi của KafkaProducer; chúng không phải thuộc tính của `ProducerRecord`. Callback nhận kết quả gửi và metadata như topic, partition, offset khi request hoàn tất.
+In this example, no partition is specified, so the producer partitioner chooses the partition based on the key. `acks=all` and idempotent producer are `KafkaProducer` send settings; they are not properties of `ProducerRecord`. The callback receives the send outcome and metadata—such as topic, partition, and offset—when the request completes.
 
-Trong ứng dụng thực tế, cần xử lý lỗi theo loại lỗi, retry/backoff phù hợp và quan sát callback. `send()` là bất đồng bộ; không nên gọi `flush()` sau từng record nếu muốn giữ batching và throughput. Khi đóng producer, `close()` chờ xử lý các request còn lại theo hành vi cấu hình của client.
+In real applications, handle errors by error category, apply appropriate retry/backoff, and observe callbacks. `send()` is asynchronous; do not call `flush()` after every record if you want to preserve batching and throughput. When closing the producer, `close()` waits to complete remaining requests according to the client's configured behavior.
 
-## 9. Ví dụ chỉ định partition và timestamp
+## 9. Example specifying partition and timestamp
 
-Nếu ứng dụng có yêu cầu gửi trực tiếp tới partition 1 và gắn timestamp nghiệp vụ:
+If the application needs to send directly to partition 1 and attach a business timestamp:
 
 ```java
 long eventTime = System.currentTimeMillis();
@@ -289,11 +289,11 @@ record.headers().add("event-type",
 producer.send(record);
 ```
 
-Ở đây partition 1 được dùng trực tiếp; key `order-2048` không tham gia chọn partition. Chỉ dùng cách này nếu ứng dụng chủ động chịu trách nhiệm duy trì quy tắc định tuyến khi topic thay đổi.
+Here, partition 1 is used directly; the key `order-2048` does not participate in partition selection. Use this approach only when the application explicitly owns maintaining routing rules as the topic evolves.
 
-## 10. Gửi `ProducerRecord` bằng Spring Kafka
+## 10. Sending a `ProducerRecord` with Spring Kafka
 
-Spring Kafka `KafkaTemplate` hỗ trợ gửi trực tiếp một `ProducerRecord`:
+Spring Kafka's `KafkaTemplate` supports sending a `ProducerRecord` directly:
 
 ```java
 ProducerRecord<String, String> record =
@@ -305,19 +305,19 @@ record.headers().add("correlation-id",
 kafkaTemplate.send(record);
 ```
 
-`KafkaTemplate` chuyển record tới Kafka Producer bên dưới. Các quy tắc về key, partition, timestamp, serializer và headers vẫn là quy tắc của Kafka client. Kiểu kết quả của `send` phụ thuộc phiên bản Spring Kafka: các phiên bản hiện đại trả `CompletableFuture<SendResult<K,V>>`, còn phiên bản cũ có thể dùng `ListenableFuture`.
+`KafkaTemplate` delegates the record to the underlying Kafka Producer. Rules regarding key, partition, timestamp, serializers, and headers remain those of the Kafka client. The return type of `send` depends on the Spring Kafka version: modern versions return `CompletableFuture<SendResult<K,V>>`, while older versions may use `ListenableFuture`.
 
-Nếu dùng Spring `Message<?>`, Spring Kafka cũng hỗ trợ ánh xạ message headers sang Kafka record headers. Khi cần kiểm soát chính xác partition, timestamp hoặc headers Kafka-specific, tạo `ProducerRecord` tường minh giúp thấy rõ dữ liệu sẽ được gửi.
+If using Spring's `Message<?>`, Spring Kafka also supports mapping message headers to Kafka record headers. When exact control over partition, timestamp, or Kafka-specific headers is needed, explicitly building a `ProducerRecord` makes the exact data being sent clear.
 
-## 11. Serializer và validation trước khi gửi
+## 11. Serializers and validation before sending
 
-`ProducerRecord` giữ key/value ở kiểu Java trước khi serialization. Khi gọi `send`, Kafka Producer dùng:
+`ProducerRecord` holds the key/value as Java types prior to serialization. When `send` is called, the Kafka Producer uses:
 
-- `key.serializer` để chuyển key thành byte array.
-- `value.serializer` để chuyển value thành byte array.
-- Headers đã là byte array nên ứng dụng tự chọn encoding khi thêm chúng.
+- `key.serializer` to convert the key into a byte array.
+- `value.serializer` to convert the value into a byte array.
+- Headers, which are already byte arrays, so the application chooses the encoding when adding them.
 
-Ví dụ cấu hình serializer cho chuỗi:
+Example string serializer configuration:
 
 ```java
 props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG,
@@ -326,32 +326,32 @@ props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
         StringSerializer.class.getName());
 ```
 
-Trước khi gửi, nên kiểm tra:
+Before sending, verify:
 
-1. Topic đúng và đã được provision.
-2. Key có đúng phạm vi ordering và partitioning không.
-3. Partition được chỉ định có tồn tại không.
-4. Serializer tương thích với kiểu key/value thực tế.
-5. Header có tên, encoding và giá trị hợp lệ theo hợp đồng.
-6. Timestamp có đúng đơn vị milliseconds và đúng ý nghĩa không.
-7. Kích thước payload cùng headers không vượt giới hạn record/request của producer và broker.
+1. The topic is correct and already provisioned.
+2. The key matches the required ordering and partitioning scope.
+3. Any specified partition exists.
+4. Serializers are compatible with the actual key/value types.
+5. Header names, encoding, and values conform to the contract.
+6. The timestamp is in milliseconds and has the right semantic meaning.
+7. Payload size plus headers does not exceed producer and broker record/request limits.
 
-Key hoặc value có thể là `null` về mặt API. Tuy nhiên, ý nghĩa phụ thuộc topic và ứng dụng. Trong compacted topic, key khác null cùng value null biểu diễn tombstone. Với topic thông thường, null value là payload null; không tự động có nghĩa xóa một entity.
+Keys or values may be `null` at the API level. However, their meaning depends on the topic and application. In compacted topics, a non-null key with a `null` value represents a tombstone. In normal topics, a `null` value is simply a null payload and does not automatically imply deleting an entity.
 
-## 12. Lỗi thường gặp
+## 12. Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `SerializationException` | Serializer không hỗ trợ kiểu key/value hoặc dữ liệu không hợp lệ | Kiểm tra generic type, serializer và schema/payload |
-| `UnknownTopicOrPartitionException` | Topic hoặc partition đích không tồn tại tại thời điểm gửi | Provision topic và xác nhận partition ID |
-| Record cùng key xuất hiện ở nhiều partition | Producer chỉ định partition thủ công, custom partitioner khác nhau hoặc partition count thay đổi | Thống nhất chiến lược routing và migration partition |
-| Consumer không đọc được correlation ID | Producer không thêm header hoặc encoding/tên header không thống nhất | Kiểm tra `record.headers()` ở hai đầu và chuẩn hóa UTF-8/name |
-| Thứ tự nghiệp vụ không như mong đợi | Các record được gửi tới nhiều partition hoặc producer gửi đồng thời không theo thứ tự mong muốn | Chọn key theo entity, giữ partition mapping và kiểm soát thứ tự gửi |
-| Timestamp không như mong đợi | Broker dùng `LogAppendTime` hoặc producer truyền sai đơn vị | Kiểm tra `message.timestamp.type` và dùng milliseconds |
-| Gửi thành công ở callback nhưng nghiệp vụ downstream chưa hoàn tất | Producer acknowledgement chỉ xác nhận phía Kafka | Theo dõi consumer và trạng thái xử lý ở downstream riêng biệt |
+| `SerializationException` | Serializer does not support key/value types or data is invalid | Check generic types, serializers, and schema/payload |
+| `UnknownTopicOrPartitionException` | Target topic or partition does not exist at send time | Provision the topic and verify the partition ID |
+| Records with the same key appear in multiple partitions | Manual partition assignment, differing custom partitioners, or partition count changed | Standardize routing strategy and partition migration |
+| Consumer cannot read correlation ID | Producer omitted header or header encoding/name mismatch | Inspect `record.headers()` on both sides and standardize UTF-8/names |
+| Business ordering not as expected | Records sent across multiple partitions or concurrent sends not serialized in intended order | Key by entity, preserve partition mapping, and control send ordering |
+| Unexpected timestamp | Broker uses `LogAppendTime` or producer passed wrong units | Check `message.timestamp.type` and use milliseconds |
+| Callback reports send success, but downstream business flow is incomplete | Producer acknowledgement only confirms Kafka delivery | Monitor consumers and downstream processing state separately |
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-`ProducerRecord` là hợp đồng dữ liệu ở phía producer: `topic` xác định luồng, `key` hỗ trợ routing và ordering theo entity, `partition` có thể ghi đè lựa chọn của partitioner, `timestamp` gắn mốc thời gian và `headers` mang metadata dạng byte array. `value` chứa payload được serializer chuyển thành bytes.
+`ProducerRecord` is the producer-side data contract: `topic` identifies the stream, `key` drives routing and entity-level ordering, `partition` can override partitioner selection, `timestamp` attaches a point in time, and `headers` carry byte-array metadata. `value` holds the payload converted to bytes by the serializer.
 
-Trong phần lớn trường hợp, hãy chọn key ổn định theo phạm vi ordering nghiệp vụ và để partitioner chọn partition. Chỉ định partition trực tiếp khi có quy tắc routing được quản lý rõ ràng. Thêm headers cho metadata cần truyền qua pipeline, dùng timestamp đúng ý nghĩa và cấu hình serializer tương thích. Khi record được tạo đúng, Kafka Producer có thể gửi dữ liệu nhất quán, dễ truy vết và mở rộng theo partition.
+In most cases, choose a stable key matching your business ordering scope and let the partitioner select the partition. Specify a partition directly only when you have explicitly managed routing rules. Add headers for metadata needed across the pipeline, use timestamps with clear semantics, and configure compatible serializers. When records are constructed properly, the Kafka Producer can deliver data consistently, traceably, and scalably across partitions.

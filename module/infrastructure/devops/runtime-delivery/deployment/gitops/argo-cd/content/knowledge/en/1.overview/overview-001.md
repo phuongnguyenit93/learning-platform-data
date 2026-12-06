@@ -1,79 +1,79 @@
-# Argo CD là gì và vai trò trong triển khai Kubernetes theo GitOps
+# What Is Argo CD and Its Role in GitOps Kubernetes Deployment
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể giải thích vị trí của Argo CD trong luồng phân phối ứng dụng Kubernetes; phân biệt trạng thái mong muốn, trạng thái thực tế, đồng bộ và sức khỏe; đọc cấu hình `Application` đơn giản; nhận diện trách nhiệm của Git, CI, Argo CD và các controller Kubernetes.
+After this lesson, you will be able to explain Argo CD's position in the Kubernetes application delivery flow; distinguish between desired state, live state, sync, and health; read a simple `Application` configuration; and identify the responsibilities of Git, CI, Argo CD, and Kubernetes controllers.
 
-Bài thuộc chương **Tổng quan** của module `DEVOPS_ARGO_CD`. Trọng tâm là mô hình vận hành để học tiếp Application, ApplicationSet, Helm/Kustomize, phân quyền, drift, rollback và xử lý sự cố.
+This lesson belongs to the **Overview** chapter of the `DEVOPS_ARGO_CD` module. The focus is on the operational model to prepare for learning Application, ApplicationSet, Helm/Kustomize, RBAC, drift, rollback, and troubleshooting.
 
-## 1. Từ lệnh triển khai đến trạng thái được quản lý
+## 1. From Deployment Commands to Managed State
 
-Giả sử nhóm phát triển vận hành dịch vụ `catalog-api`. Pipeline xây dựng image mới rồi chạy lệnh triển khai lên cluster. Lệnh thành công cho biết thao tác vừa được chấp nhận, nhưng chưa trả lời những câu hỏi sau:
+Suppose the development team operates a service called `catalog-api`. The pipeline builds a new image and then runs a deploy command to the cluster. A successful command indicates that the operation was just accepted, but it does not answer the following questions:
 
-- Cluster hiện đang chạy cấu hình tương ứng với thay đổi nào đã được duyệt?
-- Ai đã sửa số replica hoặc image trực tiếp sau lần triển khai?
-- Khi cluster và cấu hình đã duyệt khác nhau, hệ thống có phát hiện và xử lý không?
-- Làm thế nào tái tạo cùng cấu hình ở một cluster khác?
+- Which approved change does the configuration currently running in the cluster correspond to?
+- Who edited the replica count or image directly after the deployment?
+- When the cluster and the approved configuration differ, does the system detect and handle it?
+- How do you reproduce the same configuration in another cluster?
 
-Argo CD là công cụ **continuous delivery theo GitOps cho Kubernetes**, hoạt động dựa trên cấu hình khai báo. Nó theo dõi nguồn cấu hình, so sánh tài nguyên thực tế và cung cấp cơ chế đưa ứng dụng về trạng thái mong muốn. Git lưu ý định đã được kiểm soát phiên bản; Argo CD nối ý định đó với Kubernetes. [Tài liệu tổng quan Argo CD](https://argo-cd.readthedocs.io/en/stable/).
+Argo CD is a **GitOps continuous delivery tool for Kubernetes** that operates based on declarative configuration. It monitors configuration sources, compares live resources, and provides mechanisms to bring the application to its desired state. Git stores version-controlled intent; Argo CD connects that intent to Kubernetes. [Argo CD Overview Documentation](https://argo-cd.readthedocs.io/en/stable/).
 
-Điểm thay đổi trong cách làm việc là: một bản phát hành trở thành thay đổi cấu hình có thể review và truy vết. Ví dụ, pull request đổi image của `catalog-api` từ bản `1.4.1` sang `1.4.2`; sau khi được merge, Argo CD dùng cấu hình mới làm đích đối soát cho môi trường tương ứng.
+The shift in workflow is that a release becomes a configuration change that can be reviewed and traced. For example, a pull request updates the `catalog-api` image from `1.4.1` to `1.4.2`; once merged, Argo CD uses the new configuration as the reconciliation target for the corresponding environment.
 
-## 2. GitOps và ý nghĩa của nguồn trạng thái mong muốn
+## 2. GitOps and the Meaning of the Source of Desired State
 
-OpenGitOps mô tả bốn nguyên tắc: trạng thái được khai báo; được lưu với lịch sử phiên bản và tính bất biến; agent tự lấy khai báo; trạng thái thực tế được quan sát và đối soát liên tục. [Các nguyên tắc OpenGitOps](https://opengitops.dev/).
+OpenGitOps defines four principles: state is declared; stored with version history and immutability; agents pull declarations automatically; and live state is continuously observed and reconciled. [OpenGitOps Principles](https://opengitops.dev/).
 
-| Nguyên tắc | Áp dụng vào ví dụ `catalog-api` |
+| Principle | Applied to the `catalog-api` example |
 | --- | --- |
-| Khai báo | Manifest mô tả Deployment, Service, image và số replica cần có |
-| Phiên bản và bất biến | Mỗi commit xác định một phiên bản cấu hình để kiểm tra lại |
-| Agent tự lấy | Argo CD đọc nguồn cấu hình đã đăng ký |
-| Đối soát liên tục | Hệ thống liên tục so sánh tài nguyên với cấu hình đích |
+| Declarative | Manifests describe the required Deployment, Service, image, and replica count |
+| Versioned and immutable | Each commit identifies a configuration version for verification |
+| Pulled automatically | Argo CD reads registered configuration sources |
+| Continuously reconciled | The system continuously compares resources against the target configuration |
 
-Trong phạm vi bài này, Git là nơi lưu cấu hình triển khai được chấp thuận. Source code ứng dụng và cấu hình triển khai có thể cùng hoặc khác repository. Image được lưu ở container registry; Git thường chỉ lưu tham chiếu tới image. Secret cần cách quản lý riêng, chẳng hạn lưu tham chiếu đến hệ thống bí mật hoặc dữ liệu đã mã hóa phù hợp; không đưa thông tin xác thực dạng rõ vào repository.
+Within the scope of this lesson, Git is where approved deployment configurations are stored. Application source code and deployment configuration can reside in the same or separate repositories. Images are stored in a container registry; Git usually only stores references to images. Secrets require dedicated management, such as storing references to a secret management system or appropriately encrypted data; do not place plaintext credentials in the repository.
 
-Một commit chỉ giúp tái tạo cấu hình nếu các đầu vào còn lại cũng xác định được. Ví dụ, manifest dùng tag `latest` có thể trỏ tới nội dung image khác vào ngày mai dù Git không đổi. Trong thực tế nên chọn digest hoặc chính sách tag bất biến, đồng thời kiểm soát phiên bản chart và các đầu vào render.
+A commit only helps reproduce a configuration if the remaining inputs are also deterministic. For example, a manifest using the `latest` tag may point to different image contents tomorrow even if Git has not changed. In practice, you should choose digests or immutable tag policies while also controlling chart versions and rendering inputs.
 
-Câu “Git là nguồn sự thật” là quy ước vận hành cho trạng thái mong muốn. Kubernetes vẫn giữ trạng thái thực tế và các trường do controller tạo ra. Git không cần chứa Pod được Deployment sinh ra hay toàn bộ trường `status` của tài nguyên.
+The phrase "Git is the source of truth" is an operational convention for desired state. Kubernetes still holds the live state and controller-generated fields. Git does not need to contain Pods spawned by a Deployment or the entire `status` field of resources.
 
-## 3. Argo CD đứng ở đâu trong chuỗi phân phối?
+## 3. Where Does Argo CD Sit in the Delivery Chain?
 
 ```mermaid
 flowchart LR
-    DEV[Nhà phát triển] --> SRC[Git mã nguồn]
-    SRC --> CI[CI: kiểm thử và build]
+    DEV[Developer] --> SRC[Source Git]
+    SRC --> CI[CI: test and build]
     CI --> REG[Container registry]
-    CI --> PR[PR cập nhật cấu hình triển khai]
-    PR --> CFG[Git cấu hình đã duyệt]
-    CFG -->|Đọc revision và render| ARGO[Argo CD]
-    ARGO -->|Đối soát và đồng bộ| API[Kubernetes API]
-    API --> CTRL[Controller Kubernetes]
-    CTRL --> POD[Pod ứng dụng]
-    REG -->|Kubelet tải image| POD
-    API -->|Trạng thái thực tế| ARGO
+    CI --> PR[PR to update deployment config]
+    PR --> CFG[Approved config Git]
+    CFG -->|Read revision and render| ARGO[Argo CD]
+    ARGO -->|Reconcile and sync| API[Kubernetes API]
+    API --> CTRL[Kubernetes controllers]
+    CTRL --> POD[Application Pods]
+    REG -->|Kubelet pulls image| POD
+    API -->|Live state| ARGO
 ```
 
-Sơ đồ biểu diễn luồng logic. Argo CD có thể chạy trong cluster đích hoặc một cluster quản lý và kết nối tới nhiều cluster đã đăng ký. Mô hình pull ở đây nói đến việc agent lấy cấu hình từ nguồn; không có nghĩa mọi thành phần bắt buộc cùng nằm trong cluster ứng dụng.
+The diagram illustrates the logical flow. Argo CD can run in the target cluster or in a management cluster connecting to multiple registered clusters. The pull model here refers to the agent fetching configuration from the source; it does not mean every component must reside inside the application cluster.
 
-| Thành phần | Trách nhiệm chính trong ví dụ |
+| Component | Primary responsibility in the example |
 | --- | --- |
-| Git mã nguồn | Lưu mã ứng dụng và lịch sử thay đổi |
-| CI | Kiểm thử, build, quét và xuất bản image; có thể tạo PR cập nhật cấu hình |
-| Git cấu hình | Lưu phiên bản image và cấu hình được chọn cho từng môi trường |
-| Argo CD | Render cấu hình, so sánh, hiển thị khác biệt và điều phối đồng bộ |
-| Kubernetes | Tiếp nhận tài nguyên; các controller và kubelet thực hiện vận hành workload |
-| Hệ thống quan sát | Đo latency, tỷ lệ lỗi, hành vi nghiệp vụ và các tín hiệu vận hành |
+| Source Git | Stores application code and change history |
+| CI | Tests, builds, scans, and publishes images; may open PRs to update configuration |
+| Config Git | Stores image versions and selected configurations per environment |
+| Argo CD | Renders configuration, compares, displays diffs, and orchestrates sync |
+| Kubernetes | Accepts resources; controllers and kubelet handle workload execution |
+| Observability system | Measures latency, error rates, business behavior, and operational signals |
 
-Với auto-sync, CI có thể kết thúc phần triển khai bằng việc cập nhật Git, không cần trực tiếp gọi API Argo CD để yêu cầu triển khai. Quyền tạo PR và merge vào repository cấu hình vẫn phải được quản lý. [Tích hợp với đồng bộ tự động](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+With auto-sync, CI can finish the deployment portion by updating Git without directly calling the Argo CD API to trigger a deployment. Permissions to create PRs and merge into the configuration repository must still be governed. [Automated Sync Integration](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Argo CD không tự build image khi source code thay đổi. Một pipeline build thành công cũng chưa làm cluster đổi phiên bản nếu cấu hình mà Application theo dõi vẫn tham chiếu image cũ.
+Argo CD does not build images automatically when source code changes. A successful build pipeline does not change the cluster version if the configuration tracked by the Application still references the old image.
 
-## 4. Mô hình đối soát: desired, live, diff và sync
+## 4. Reconciliation Model: Desired, Live, Diff, and Sync
 
-Hãy xét cấu hình mong muốn sau:
+Consider the following desired configuration:
 
 ```yaml
-# Trích đoạn Deployment trong Git
+# Deployment snippet in Git
 spec:
   replicas: 3
   template:
@@ -83,57 +83,57 @@ spec:
           image: registry.example.com/catalog-api:1.4.2
 ```
 
-Giả sử cluster đang có Deployment với `replicas: 2` và image `1.4.1`. Có hai khác biệt cần xử lý: số replica và phiên bản image.
+Suppose the cluster currently has a Deployment with `replicas: 2` and image `1.4.1`. There are two differences to address: replica count and image version.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Desired/target state | Trạng thái đích được tạo từ nguồn cấu hình của Application |
-| Live state | Tài nguyên hiện đang tồn tại trong Kubernetes |
-| Diff | Khác biệt mà quá trình so sánh phát hiện |
-| Refresh | Cập nhật phép so sánh để biết trạng thái hiện tại |
-| Sync | Thao tác đưa tài nguyên về trạng thái đích |
-| Reconciliation | Vòng lặp quan sát, so sánh và xử lý theo chính sách |
+| Desired/target state | Target state generated from the Application's configuration source |
+| Live state | Resources currently existing in Kubernetes |
+| Diff | Differences detected by the comparison process |
+| Refresh | Updates the comparison to reflect the current state |
+| Sync | Operation to bring resources to the target state |
+| Reconciliation | Loop of observing, comparing, and acting according to policy |
 
-Đây là các khái niệm nền tảng trong [Core Concepts của Argo CD](https://argo-cd.readthedocs.io/en/stable/core_concepts/).
+These are foundational concepts in [Argo CD Core Concepts](https://argo-cd.readthedocs.io/en/stable/core_concepts/).
 
-Vòng lặp có thể được hình dung như sau:
+The loop can be visualized as follows:
 
-1. Xác định revision nguồn mà Application đang theo dõi.
-2. Tạo manifest mong muốn, trực tiếp từ YAML hoặc qua công cụ render.
-3. Đọc tài nguyên thực tế từ cluster.
-4. So sánh và cập nhật trạng thái.
-5. Nếu có yêu cầu hoặc chính sách cho phép, thực hiện sync.
-6. Quan sát lại kết quả và tiếp tục đối soát.
+1. Identify the source revision tracked by the Application.
+2. Generate desired manifests, directly from YAML or via rendering tools.
+3. Read live resources from the cluster.
+4. Compare and update status.
+5. If requested or permitted by policy, perform sync.
+6. Re-observe the result and continue reconciling.
 
-Một thao tác refresh chỉ giúp biết khác biệt mới nhất; nó không đồng nghĩa đã triển khai. Sync có thể được người vận hành kích hoạt hoặc tự động hóa. Đồng bộ còn có thể thất bại vì thiếu quyền, manifest không hợp lệ hoặc API Kubernetes không truy cập được.
+A refresh operation only reveals the latest differences; it does not mean a deployment has occurred. Sync can be triggered by an operator or automated. Syncing can also fail due to insufficient permissions, invalid manifests, or an unreachable Kubernetes API.
 
-Ví dụ về drift: một người chạy lệnh scale Deployment trực tiếp từ ba lên năm replica. Nếu Git vẫn yêu cầu ba và trường này thuộc phạm vi so sánh, Argo CD có thể phát hiện chênh lệch. Việc có tự sửa lại hay không phụ thuộc chính sách. Với HPA, nhóm phải xác định rõ bên nào sở hữu `replicas` và cấu hình so sánh thích hợp, tránh hai controller liên tục ghi đè nhau.
+An example of drift: someone runs a command to scale the Deployment directly from three to five replicas. If Git still requests three and this field is within the comparison scope, Argo CD can detect the discrepancy. Whether it automatically corrects it depends on policy. With HPA, the team must clearly define which party owns `replicas` and configure comparison appropriately so two controllers do not continuously overwrite each other.
 
-## 5. Đọc đúng Sync status và Health status
+## 5. Reading Sync Status and Health Status Correctly
 
-Argo CD cung cấp thông tin về mức độ khớp cấu hình và sức khỏe tài nguyên. Hai tín hiệu trả lời hai câu hỏi riêng:
+Argo CD provides information about configuration alignment and resource health. These two signals answer two separate questions:
 
-- **Sync status:** tài nguyên được so sánh có khớp với trạng thái đích không?
-- **Health status:** tài nguyên đã đạt trạng thái sẵn sàng theo đánh giá sức khỏe chưa?
+- **Sync status:** Do the compared resources match the target state?
+- **Health status:** Have the resources reached readiness according to health assessments?
 
-| Tình huống | Cách hiểu |
+| Situation | Interpretation |
 | --- | --- |
-| `Synced` và `Healthy` | Cấu hình khớp và các kiểm tra sức khỏe đang đạt |
-| `Synced` nhưng `Progressing` | Cấu hình đã áp dụng nhưng workload có thể còn đang rollout |
-| `Synced` nhưng `Degraded` | Khai báo có thể đã áp dụng đúng, song tài nguyên đang gặp vấn đề |
-| `OutOfSync` nhưng `Healthy` | Bản hiện tại có thể vẫn chạy ổn trong khi khác cấu hình đích |
+| `Synced` and `Healthy` | Configuration matches and health checks are passing |
+| `Synced` but `Progressing` | Configuration has been applied, but the workload may still be rolling out |
+| `Synced` but `Degraded` | Manifests may have been applied properly, yet resources are encountering issues |
+| `OutOfSync` but `Healthy` | The current version may still be running fine while differing from the target configuration |
 
-Các nhãn và cách đánh giá cụ thể phụ thuộc loại tài nguyên và cấu hình health check. [Khái niệm trạng thái trong Argo CD](https://argo-cd.readthedocs.io/en/stable/core_concepts/).
+Specific labels and evaluation logic depend on the resource kind and health check configuration. [Status Concepts in Argo CD](https://argo-cd.readthedocs.io/en/stable/core_concepts/).
 
-Ví dụ, Git đã đổi image sang `1.4.2` nhưng chưa sync: ứng dụng cũ `1.4.1` vẫn trả request bình thường, trong khi cấu hình bị đánh dấu lệch. Ngược lại, manifest đã được áp dụng nhưng Pod không thể tải image: việc khai báo đúng image chưa bảo đảm tiến trình khởi động thành công.
+For example, Git has updated the image to `1.4.2` without syncing yet: the old `1.4.1` application still serves requests normally while the configuration is marked out of sync. Conversely, manifests have been applied, but Pods cannot pull the image: declaring the right image does not guarantee startup will succeed.
 
-Ngay cả `Healthy` cũng không chứng minh mọi nghiệp vụ đều đúng. Một Deployment có thể sẵn sàng nhưng API tính sai giá. Cần kiểm thử sau triển khai, metrics, logs, traces và các kiểm tra gắn với mục tiêu dịch vụ.
+Even `Healthy` does not prove all business logic is correct. A Deployment may be ready while the API calculates prices incorrectly. Post-deployment tests, metrics, logs, traces, and checks tied to service objectives are required.
 
-## 6. Application: đơn vị khai báo triển khai
+## 6. Application: The Declarative Unit of Deployment
 
-`Application` là custom resource của Argo CD, mô tả một nhóm tài nguyên Kubernetes từ nguồn cấu hình tới môi trường đích. Các trường cần đọc trước tiên là project, source, revision, path, destination và sync policy. [Tham chiếu Application](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+`Application` is an Argo CD custom resource describing a group of Kubernetes resources from a configuration source to a target environment. The primary fields to read first are project, source, revision, path, destination, and sync policy. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Ví dụ minh họa sau giả định Argo CD đã được cài trong namespace `argocd`, repository ví dụ đã được thay bằng repository thật và namespace đích `catalog-dev` đã tồn tại:
+The following illustrative example assumes Argo CD is installed in namespace `argocd`, the example repository is replaced with a real repository, and the target namespace `catalog-dev` already exists:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -153,110 +153,110 @@ spec:
   syncPolicy: {}
 ```
 
-Cách đọc cấu hình:
+How to read the configuration:
 
-- `metadata.namespace` là nơi đặt đối tượng Application, khác với namespace workload.
-- `source` yêu cầu đọc thư mục `environments/dev` tại nhánh `main` của repository.
-- `destination.server` ở ví dụ chỉ Kubernetes API của cluster nơi Argo CD đang chạy.
-- `destination.namespace` chọn namespace đích cho tài nguyên có namespace khi manifest không chỉ định namespace riêng.
-- `syncPolicy: {}` chưa bật automated sync. Người vận hành kiểm tra diff và yêu cầu sync theo quy trình.
+- `metadata.namespace` is where the Application object resides, distinct from the workload namespace.
+- `source` instructs reading the `environments/dev` directory on the `main` branch of the repository.
+- `destination.server` in this example points to the Kubernetes API of the cluster where Argo CD is running.
+- `destination.namespace` selects the target namespace for namespaced resources when manifests do not specify their own namespace.
+- `syncPolicy: {}` does not enable automated sync. Operators inspect diffs and request sync per workflow.
 
-`default` giúp ví dụ ngắn gọn; trong hệ thống nhiều nhóm nên tạo project với giới hạn nguồn và đích rõ ràng. Các quyền trên cluster, kết nối Git và sự tồn tại của thư mục nguồn là điều kiện bên ngoài manifest này.
+`default` keeps the example concise; in multi-team systems, create projects with clear source and destination restrictions. Cluster permissions, Git connectivity, and the existence of the source directory are prerequisites external to this manifest.
 
-Theo dõi `main` nghĩa là trạng thái đích có thể thay đổi khi nhánh có commit mới. Pin tới commit giúp xác định một revision cụ thể; muốn chuyển bản phát hành tiếp theo phải cập nhật revision hoặc đầu vào cấu hình tương ứng. `targetRevision` mô tả phiên bản của nguồn cấu hình, không tự đồng nghĩa với tag image của ứng dụng.
+Tracking `main` means the target state can change when new commits land on the branch. Pinning to a commit identifies a specific revision; moving to the next release requires updating the revision or corresponding configuration inputs. `targetRevision` describes the version of the configuration source, not necessarily the application's image tag.
 
-Một Application có thể gồm Deployment, Service, ConfigMap và các tài nguyên liên quan. Nó không bắt buộc tương ứng với một Pod, cũng không nhất thiết đại diện cho toàn bộ sản phẩm.
+An Application can include Deployments, Services, ConfigMaps, and related resources. It does not necessarily correspond to a single Pod, nor does it have to represent an entire product.
 
-## 7. Các thành phần chính cần biết
+## 7. Core Components to Know
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| API server | Phục vụ UI/CLI/API, xác thực, phân quyền và tiếp nhận yêu cầu vận hành |
-| Repository server | Truy cập và cache nguồn; tạo manifest từ revision, path và tham số |
-| Application controller | Theo dõi Application, so sánh với cluster và thực hiện điều phối đồng bộ |
+| API server | Serves UI/CLI/API, handles authentication, authorization, and receives operational requests |
+| Repository server | Accesses and caches sources; generates manifests from revision, path, and parameters |
+| Application controller | Monitors Applications, compares against the cluster, and orchestrates sync |
 
-Đây là phân chia trách nhiệm ở mức tổng quan theo [kiến trúc Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/).
+This is the high-level separation of responsibilities according to [Argo CD Architecture](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/).
 
-Khi gặp sự cố, phân chia này giúp đặt câu hỏi đúng. Không tạo được manifest thì kiểm tra source và bước render. Tạo manifest được nhưng không ghi lên cluster thì kiểm tra kết nối và quyền. Ghi thành công nhưng workload không sẵn sàng thì tiếp tục điều tra tài nguyên Kubernetes và ứng dụng.
+When troubleshooting, this separation helps ask the right questions. If manifests cannot be generated, check the source and rendering step. If manifests generate fine but cannot be written to the cluster, check connectivity and permissions. If writing succeeds but the workload is not ready, investigate Kubernetes resources and the application.
 
-UI là cửa sổ quan sát và thao tác. Vòng đối soát do controller đảm nhiệm; đóng trình duyệt không dừng quản lý Application.
+The UI is a window for observation and interaction. The reconciliation loop is handled by the controller; closing the browser does not stop managing the Application.
 
-## 8. ApplicationSet, Helm/Kustomize và AppProject bổ sung điều gì?
+## 8. What Do ApplicationSet, Helm/Kustomize, and AppProject Add?
 
-### ApplicationSet: quản lý nhiều Application từ khuôn mẫu
+### ApplicationSet: Managing Multiple Applications from a Template
 
-Khi có nhiều môi trường hoặc cluster, sao chép thủ công hàng chục Application dễ tạo sai khác. `ApplicationSet` kết hợp generator và template để tạo, cập nhật tập Application. Application controller tiếp tục quản lý workload của từng Application. [Giới thiệu ApplicationSet](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/).
+When dealing with many environments or clusters, manually copying dozens of Applications easily causes inconsistencies. `ApplicationSet` combines generators and templates to create and update a set of Applications. The Application controller continues managing the workloads of each Application. [ApplicationSet Introduction](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/).
 
-Ví dụ, một khuôn mẫu có thể tạo `catalog-dev`, `catalog-staging` và `catalog-prod` từ danh sách môi trường. Cần thay đổi cấu hình ở nguồn quản lý thích hợp; chỉnh trực tiếp một Application được sinh có thể bị controller ApplicationSet ghi lại.
+For example, a template can generate `catalog-dev`, `catalog-staging`, and `catalog-prod` from an environment list. Configuration changes must be made in the appropriate managing source; editing a generated Application directly may be overwritten by the ApplicationSet controller.
 
-### Helm và Kustomize: tạo manifest mong muốn
+### Helm and Kustomize: Generating Desired Manifests
 
-Helm và Kustomize giúp tổ chức hoặc biến đổi cấu hình. Sau bước tạo manifest, Argo CD mới có đầu vào để đối soát. Với tích hợp Helm, Argo CD sử dụng Helm để render chart, còn vòng đời triển khai do Argo CD quản lý. Không nên mặc định rằng mọi thao tác sẽ hiện như một Helm release được cài bằng `helm install`. [Tích hợp Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
+Helm and Kustomize help organize or transform configurations. Only after the manifest generation step does Argo CD have inputs to reconcile. With Helm integration, Argo CD uses Helm to render charts while Argo CD manages the deployment lifecycle. Do not assume operations will appear like a Helm release installed via `helm install`. [Helm Integration](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
 
-Chẳng hạn, `values-dev.yaml` và `values-prod.yaml` có thể chọn tài nguyên khác nhau; Kustomize có thể dùng base chung và overlay theo môi trường. Nhóm cần review kết quả manifest, vì cấu hình đầu vào ngắn gọn vẫn có thể sinh nhiều tài nguyên quan trọng.
+For example, `values-dev.yaml` and `values-prod.yaml` can select different resources; Kustomize can use a shared base and per-environment overlays. Teams must review rendered manifest outputs, because a concise input configuration can still generate many critical resources.
 
-### AppProject: giới hạn phạm vi triển khai
+### AppProject: Restricting Deployment Scope
 
-`AppProject` nhóm các Application và có thể giới hạn repository nguồn, cluster/namespace đích, loại tài nguyên và quyền thao tác ứng dụng. [Tài liệu Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+`AppProject` groups Applications and can restrict source repositories, target clusters/namespaces, resource types, and application operation permissions. [Projects Documentation](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Ví dụ, nhóm phụ trách catalog chỉ cần triển khai vào namespace của mình từ repository được tin cậy. Chính sách trên Git, quyền trong Argo CD và Kubernetes RBAC phải phối hợp; quyền merge cấu hình triển khai có thể tác động tới tài nguyên mà Argo CD được phép tạo.
+For instance, the catalog team only needs to deploy into its own namespaces from trusted repositories. Git policies, Argo CD permissions, and Kubernetes RBAC must work together; permission to merge deployment configurations can impact which resources Argo CD is allowed to create.
 
-## 9. Tự động hóa phải đi cùng chính sách rõ ràng
+## 9. Automation Must Go Hand in Hand with Clear Policies
 
-Ba lựa chọn thường gặp cần được hiểu riêng:
+Three common options need to be understood separately:
 
-| Lựa chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| Automated sync | Cho phép tự đồng bộ khi có thay đổi thuộc điều kiện chính sách |
-| `selfHeal` | Cho phép tự sửa chênh lệch do thay đổi live state |
-| `prune` | Cho phép xóa tài nguyên do Application quản lý khi không còn trong trạng thái đích |
+| Automated sync | Allows automatic syncing when changes meet policy conditions |
+| `selfHeal` | Allows automatically correcting discrepancies caused by live state changes |
+| `prune` | Allows deleting resources managed by the Application when they are no longer in the target state |
 
-Bật auto-sync không mặc định bật cả self-heal và prune. Đặc biệt, xóa YAML khỏi Git không đồng nghĩa tài nguyên sẽ tự bị xóa nếu chưa có chính sách prune thích hợp. Cần xem diff và tác động của thay đổi. [Chính sách automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Enabling auto-sync does not enable self-heal and prune by default. In particular, deleting YAML from Git does not mean resources are automatically deleted unless an appropriate prune policy is configured. Inspect diffs and the impact of changes. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Trong môi trường học tập, có thể bắt đầu với manual sync để thấy rõ quan hệ giữa commit, diff và thay đổi thực tế. Khi bật tự động, cần thống nhất cách duyệt PR, quản lý các field do controller khác sở hữu và quy trình can thiệp khẩn cấp.
+In a learning environment, you can start with manual sync to clearly observe the relationship between commits, diffs, and live changes. When enabling automation, agree on PR review practices, handling of fields owned by other controllers, and emergency intervention procedures.
 
-Nếu vừa sửa nóng trên cluster vừa để cơ chế tự sửa hoạt động, cấu hình sửa nóng có thể nhanh chóng bị thay lại. Cách xử lý bền vững là đưa thay đổi hợp lệ về nguồn cấu hình được quản lý và xác định rõ thời điểm khôi phục tự động hóa.
+If you hotfix directly on the cluster while self-heal remains active, the hotfix configuration can quickly be reverted. The sustainable approach is to bring valid changes back into the managed configuration source and clearly define when automation should be restored.
 
-## 10. Một bản phát hành và một lần khôi phục nhìn từ GitOps
+## 10. A Release and a Rollback Seen Through GitOps
 
-Với `catalog-api`, nhóm có thể thực hiện luồng sau:
+For `catalog-api`, the team can execute the following flow:
 
-1. CI kiểm thử, build và xuất bản image `1.4.2`.
-2. Một PR cập nhật cấu hình môi trường dev để tham chiếu image mới.
-3. Người review kiểm tra thay đổi; PR được merge.
-4. Argo CD đọc revision mới, tạo manifest và phát hiện khác biệt.
-5. Application được sync thủ công hoặc tự động theo chính sách.
-6. Nhóm kiểm tra rollout, health và tín hiệu dịch vụ trước khi quảng bá cùng image sang môi trường tiếp theo.
+1. CI tests, builds, and publishes image `1.4.2`.
+2. A PR updates the dev environment configuration to reference the new image.
+3. Reviewers inspect the change; the PR is merged.
+4. Argo CD reads the new revision, generates manifests, and detects differences.
+5. The Application is synced manually or automatically according to policy.
+6. The team verifies rollout, health, and service signals before promoting the same image to the next environment.
 
-Nếu bản `1.4.2` gây lỗi, nhóm có thể tạo commit hoàn tác cấu hình về phiên bản phù hợp rồi đồng bộ lại. Đây là cách giữ quyết định khôi phục trong lịch sử Git. Hoàn tác cấu hình cần được đánh giá cùng khả năng tương thích dữ liệu; thay image cũ không tự đảo ngược database migration hoặc dữ liệu người dùng đã thay đổi.
+If `1.4.2` causes an issue, the team can create a commit reverting the configuration to an appropriate version and re-sync. This preserves the recovery decision in Git history. Reverting configuration must be evaluated alongside data compatibility; switching back to an older image does not automatically reverse database migrations or changed user data.
 
-Argo CD có thao tác rollback theo lịch sử triển khai, nhưng tài liệu quy định không thực hiện rollback khi automated sync đang bật. Nếu cần dùng cơ chế này trong sự cố, phải điều phối chính sách và cập nhật lại nguồn mong muốn để lần đối soát sau không đưa hệ thống về bản lỗi. [Giới hạn rollback khi auto-sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Argo CD provides a rollback action based on deployment history, but documentation specifies not performing rollbacks while automated sync is enabled. If this mechanism must be used during an incident, policies must be coordinated and the desired source updated so the next reconciliation does not bring the system back to the faulty version. [Rollback Limitations with Auto-Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Nâng cấp ứng dụng được quản lý và nâng cấp chính Argo CD là hai công việc riêng. Bài này mô tả luồng ứng dụng; nâng cấp bộ điều khiển cần kiểm tra tương thích, cấu hình và hướng dẫn phiên bản tương ứng.
+Upgrading managed applications and upgrading Argo CD itself are two separate tasks. This lesson describes the application flow; upgrading the controller requires checking compatibility, configuration, and corresponding release guides.
 
-## 11. Khi nào mô hình này có ích?
+## 11. When Is This Model Useful?
 
-Argo CD đặc biệt hữu ích khi nhóm cần biết môi trường nào đang chạy revision cấu hình nào, cần review thay đổi triển khai, phát hiện cấu hình trôi dạt hoặc chuẩn hóa cách phân phối trên nhiều cluster.
+Argo CD is especially useful when teams need to know which environment is running which configuration revision, require review of deployment changes, detect configuration drift, or standardize delivery across multiple clusters.
 
-Đổi lại, nhóm cần đầu tư vào cấu trúc repository, quyền truy cập, tính xác định của manifest và khả năng quan sát. Một thay đổi Git được merge nhầm có thể được tự động triển khai rất nhanh; automation làm cho quy trình duyệt và giới hạn phạm vi càng có giá trị.
+In return, teams need to invest in repository structure, access control, manifest determinism, and observability. An erroneously merged Git change can be automatically deployed very quickly; automation makes review processes and scope restrictions even more valuable.
 
-Các giới hạn cần ghi nhớ:
+Limitations to keep in mind:
 
-- Tài nguyên nằm ngoài phạm vi quản lý và so sánh của Application không tự trở thành tài nguyên được Argo CD kiểm soát.
-- Git lưu cấu hình không thay thế sao lưu dữ liệu ứng dụng.
-- Sync thành công không thay thế kiểm thử nghiệp vụ và giám sát.
-- Triển khai canary hoặc blue/green cần thiết kế rollout, đo lường và có thể phối hợp công cụ chuyên biệt.
+- Resources outside an Application's management and comparison scope do not automatically become controlled by Argo CD.
+- Git storing configurations does not replace application data backups.
+- A successful sync does not replace business testing and monitoring.
+- Canary or blue/green deployments require rollout design, measurement, and potentially specialized tools.
 
-## 12. Bài tập tư duy
+## 12. Thought Exercise
 
-Giả sử Git khai báo ba replica với image `1.4.2`, cluster đang có năm replica với image `1.4.1`, Application chưa bật auto-sync.
+Suppose Git declares three replicas with image `1.4.2`, the cluster currently has five replicas with image `1.4.1`, and the Application does not have auto-sync enabled.
 
-1. Chỉ refresh Application có làm image thay đổi không?
-2. Cluster vẫn phục vụ request tốt có chứng minh Application đã Synced không?
-3. Nếu sync thành công nhưng Pod không tải được image, cần kiểm tra tầng nào tiếp theo?
-4. Nếu cần giữ năm replica lâu dài, nên ghi nhận quyết định ở đâu?
-5. Khi nào cấu hình HPA làm câu trả lời về số replica cần thêm điều kiện?
+1. Does merely refreshing the Application change the image?
+2. Does the cluster still serving requests well prove the Application is Synced?
+3. If sync succeeds but Pods cannot pull the image, which layer needs to be checked next?
+4. If five replicas need to be kept long-term, where should that decision be recorded?
+5. When does an HPA configuration require additional conditions in answering about replica count?
 
-Gợi ý: refresh cập nhật phép so sánh; health và sync phản ánh hai khía cạnh; lỗi tải image cần kiểm tra sự kiện Pod, tham chiếu image và quyền truy cập registry; thay đổi mong muốn cần được ghi vào nguồn quản lý thích hợp; với HPA phải xác định rõ quyền sở hữu field và chính sách so sánh.
+Hints: refresh updates the comparison; health and sync reflect two distinct aspects; image pull errors require checking Pod events, image references, and registry access permissions; desired changes must be recorded in the appropriate managed source; with HPA, field ownership and comparison policies must be clearly defined.
 
-Sau bài này, bạn cần giải thích được luồng **thay đổi được duyệt trong Git → tạo manifest → so sánh với cluster → sync theo chính sách → quan sát kết quả**. Đây là nền tảng để đọc đúng trạng thái Argo CD và thiết kế các bài thực hành vận hành tiếp theo.
+After this lesson, you should be able to explain the flow **approved change in Git → manifest generation → comparison with cluster → sync per policy → observe result**. This is the foundation for reading Argo CD states accurately and designing subsequent operational labs.

@@ -1,21 +1,21 @@
-# Khóa lạc quan bằng cột phiên bản trong SQL
+# Optimistic Locking Using a Version Column in SQL
 
-Khóa lạc quan cho phép ứng dụng đọc dữ liệu mà không giữ khóa độc quyền trong suốt thời gian người dùng hoặc code xử lý. Khi ghi, ứng dụng yêu cầu cơ sở dữ liệu chỉ cập nhật nếu phiên bản hiện tại vẫn bằng phiên bản đã đọc.
+Optimistic locking allows an application to read data without holding an exclusive lock while a user or code processes it. When writing, the application instructs the database to update only if the current version still equals the version that was read.
 
-Với MyBatis, cơ chế này thường được viết trực tiếp trong SQL: thêm điều kiện `version = expectedVersion`, đồng thời tăng version khi cập nhật thành công. Sau đó code bắt buộc kiểm tra số hàng bị tác động. Một trường `version` trong JavaBean không tự làm MyBatis tạo cơ chế bảo vệ này.
+With MyBatis, this mechanism is usually written directly in SQL: adding a `version = expectedVersion` predicate while incrementing the version on a successful update. Afterward, the code must check the affected row count. Merely having a `version` field in a JavaBean does not make MyBatis enforce this safeguard automatically.
 
-## 1. Vấn đề cần giải quyết: ghi đè từ một bản đọc cũ
+## 1. The problem to solve: overwriting from a stale read
 
-Giả sử một bài viết đang ở version 7:
+Suppose an article is currently at version 7:
 
-| Bước | Người dùng A | Người dùng B |
+| Step | User A | User B |
 |---|---|---|
-| 1 | Đọc bài viết version 7 | |
-| 2 | | Đọc bài viết version 7 |
-| 3 | Sửa tiêu đề và lưu | |
-| 4 | | Gửi lại dữ liệu dựa trên version 7 |
+| 1 | Reads article version 7 | |
+| 2 | | Reads article version 7 |
+| 3 | Edits title and saves | |
+| 4 | | Submits data based on version 7 |
 
-Nếu cả hai đều dùng:
+If both use:
 
 ```sql
 UPDATE article
@@ -23,13 +23,13 @@ SET title = #{title}, body = #{body}
 WHERE id = #{id};
 ```
 
-lần ghi của B có thể đè lên thay đổi của A. Giao dịch của mỗi người có thể hoàn toàn hợp lệ và đều commit, nhưng ý định “chỉ lưu nếu dữ liệu chưa thay đổi từ lần tôi đọc” chưa được bảo vệ.
+B's write can overwrite A's changes. Each person's transaction may be completely valid and commit, yet the intent "save only if the data has not changed since I read it" is left unprotected.
 
-Cột phiên bản biến ý định đó thành một điều kiện trong chính lệnh ghi.
+A version column turns that intent into a predicate inside the write statement itself.
 
-## 2. Phép cập nhật có kiểm tra phiên bản
+## 2. Version-checked update operation
 
-SQL cốt lõi:
+Core SQL:
 
 ```sql
 UPDATE article
@@ -40,28 +40,28 @@ WHERE id = #{id}
   AND version = #{expectedVersion};
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Nếu version vẫn là giá trị client đã đọc, cập nhật được thực hiện và version tăng.
-- Nếu đã có thay đổi làm version khác đi, điều kiện không còn khớp và statement thông thường tác động 0 hàng.
-- Việc kiểm tra và thay đổi nằm trong một statement, không có khoảng tách giữa “kiểm tra đúng version” và “ghi dữ liệu”.
+- If the version is still the value the client read, the update executes and the version increments.
+- If another change has altered the version, the predicate no longer matches and a standard statement affects 0 rows.
+- Both checking and updating happen inside a single statement, with no gap between "checking the right version" and "writing the data."
 
 ```text
-Đọc version 7
+Read version 7
       |
       v
 UPDATE ... WHERE version = 7
       |
-      +-- Khớp ----> lưu dữ liệu, version thành 8
+      +-- Matches ----> save data, version becomes 8
       |
-      +-- Không ---> 0 hàng, code xử lý xung đột/không còn dữ liệu
+      +-- Does not ---> 0 rows, code handles conflict / missing record
 ```
 
-Trong một số mức cô lập hoặc điều kiện cạnh tranh, cơ sở dữ liệu có thể báo lỗi serialization/deadlock thay vì chỉ trả 0 hàng. Ứng dụng vẫn cần quy tắc xử lý lỗi giao dịch tương ứng; không phải mọi xung đột đều có cùng hình thức.
+At certain isolation levels or under certain contention conditions, the database may raise a serialization/deadlock error instead of merely returning 0 rows. The application still needs appropriate transaction error-handling rules; not every conflict takes the same form.
 
-## 3. Schema và hợp đồng của version
+## 3. Schema and version contract
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE article (
@@ -74,20 +74,20 @@ CREATE TABLE article (
 );
 ```
 
-Một version hữu ích cần được quản lý nhất quán:
+A useful version must be managed consistently:
 
-- Không null và có giá trị khởi đầu rõ ràng.
-- Tăng theo những thay đổi mà ứng dụng muốn phát hiện.
-- Không bị reset tùy tiện bởi script hoặc tác vụ nhập dữ liệu.
-- Mọi đường ghi liên quan phải tôn trọng hợp đồng.
+- Non-null with a clear initial value.
+- Incremented on changes that the application wants to detect.
+- Never arbitrarily reset by scripts or data import jobs.
+- Respected by every relevant write path.
 
-`updated_at` phục vụ thời điểm cập nhật, nhưng không mặc định thay thế một bộ đếm phiên bản. Timestamp có thể có độ chính xác hữu hạn, bị làm tròn khi truyền hoặc được tạo từ các đồng hồ khác nhau.
+`updated_at` records the update timestamp, but it does not by default replace a version counter. Timestamps can have limited precision, get rounded during serialization, or come from different clocks.
 
-Cột phiên bản cũng không phải thời gian, số lần người dùng mở màn hình hoặc mã định danh yêu cầu. Nó biểu đạt trạng thái của bản ghi theo hợp đồng cập nhật đã chọn.
+A version column is also not a timestamp, the number of times a user opened a screen, or a request identifier. It represents the state of the record under the chosen update contract.
 
-## 4. Đọc và giữ version cùng dữ liệu
+## 4. Reading and retaining the version with the data
 
-Bean ví dụ:
+Example bean:
 
 ```java
 package example.article;
@@ -132,32 +132,32 @@ public class ArticleSnapshot {
 }
 ```
 
-Kết quả API có thể chứa:
+The API response might contain:
 
 ```json
 {
   "id": 10,
-  "title": "Tieu de ban dau",
-  "body": "Noi dung",
+  "title": "Initial title",
+  "body": "Content",
   "version": 7
 }
 ```
 
-Lần lưu cần gửi lại version của chính bản dữ liệu mà người dùng đã chỉnh sửa:
+The save request must send back the version of the exact data snapshot the user edited:
 
 ```json
 {
-  "title": "Tieu de da sua",
-  "body": "Noi dung",
+  "title": "Edited title",
+  "body": "Content",
   "expectedVersion": 7
 }
 ```
 
-Không âm thầm đọc version mới nhất ngay trước lệnh ghi rồi thay vào `expectedVersion` của request. Cách đó có thể làm lệnh ghi thành công nhưng bỏ qua việc người dùng đang lưu dựa trên một bản cũ.
+Do not silently read the latest version right before the write statement and substitute it into the request's `expectedVersion`. That makes the write succeed while ignoring that the user saved on top of a stale snapshot.
 
-Ở tầng nhận request, version là trường bắt buộc cần được kiểm tra. Nếu một giá trị mặc định như 0 làm cho việc thiếu trường không phân biệt được với version thật 0, cần thiết kế DTO/validation để nhận diện trường hợp thiếu.
+At the request-receiving layer, version is a required field that must be validated. If a default value like 0 makes a missing field indistinguishable from a genuine version 0, design the DTO/validation to detect missing fields.
 
-## 5. Mapper MyBatis đầy đủ
+## 5. Complete MyBatis Mapper
 
 Interface:
 
@@ -216,11 +216,11 @@ Mapper XML:
 </mapper>
 ```
 
-Điều kiện tenant vẫn cần thiết cho phạm vi dữ liệu của ứng dụng. Giá trị tenant phải đến từ ngữ cảnh đã được kiểm tra phù hợp; version không phải cơ chế cấp quyền.
+The tenant predicate remains necessary for the application's data scope. The tenant value must come from an appropriately verified context; version is not an authorization mechanism.
 
-`useCache=false` ở truy vấn đọc bỏ qua cache cấp hai cho statement đó. Nó không tắt cache cục bộ, và cũng không phải thành phần bắt buộc tạo ra tính nguyên tử của lệnh `UPDATE`; điều kiện version trong SQL ghi mới là cơ chế chống ghi từ phiên bản cũ.
+`useCache=false` on the read query bypasses the second-level cache for that statement. It does not disable the local cache, nor is it what makes the `UPDATE` statement atomic; the version predicate in the write SQL is the mechanism that prevents stale-version writes.
 
-## 6. Kiểm tra số hàng ở service
+## 6. Checking row count in the service
 
 ```java
 package example.article;
@@ -241,10 +241,10 @@ public class ArticleService {
     public long save(long tenantId, long id, long expectedVersion,
                      String title, String body) {
         if (expectedVersion < 0) {
-            throw new IllegalArgumentException("Phiên bản không hợp lệ");
+            throw new IllegalArgumentException("Invalid version");
         }
         if (title == null || title.isBlank() || body == null) {
-            throw new IllegalArgumentException("Nội dung bài viết không hợp lệ");
+            throw new IllegalArgumentException("Invalid article content");
         }
 
         long nextVersion = Math.addExact(expectedVersion, 1L);
@@ -254,10 +254,10 @@ public class ArticleService {
 
         if (affectedRows == 0) {
             throw new OptimisticLockingFailureException(
-                    "Không thể lưu bài viết ở phiên bản được yêu cầu");
+                    "Unable to save article at the requested version");
         }
         if (affectedRows != 1) {
-            throw new IllegalStateException("Cập nhật không đúng một bài viết");
+            throw new IllegalStateException("Update did not affect exactly one article");
         }
 
         return nextVersion;
@@ -265,33 +265,33 @@ public class ArticleService {
 }
 ```
 
-Ví dụ dùng executor thông thường như `SIMPLE`, để số hàng có ý nghĩa ngay sau lời gọi. `Math.addExact` tránh trả về một số bị tràn khi tính phiên bản tiếp theo trong Java.
+The example uses a standard executor such as `SIMPLE`, so the row count is meaningful immediately after the call. `Math.addExact` prevents returning an overflowed number when computing the next version in Java.
 
-MyBatis không tự ném optimistic locking exception chỉ vì câu update trả 0. Code kiểm tra kết quả và quyết định ngữ nghĩa lỗi.
+MyBatis does not automatically throw an optimistic locking exception merely because an update returns 0. Application code inspects the result and determines the error semantics.
 
-`OptimisticLockingFailureException` là runtime exception thuộc Spring DAO, nên theo quy tắc rollback mặc định có thể làm giao dịch rollback. Nếu cùng giao dịch còn có những thay đổi SQL khác, chúng cũng phải được xử lý theo ranh giới nghiệp vụ.
+`OptimisticLockingFailureException` is a runtime exception from Spring DAO, so under default rollback rules it can trigger a transaction rollback. If other SQL changes exist in the same transaction, they must also be handled according to the business boundary.
 
-Service trả version tiếp theo theo hợp đồng tăng đúng một đơn vị. Nếu trigger hoặc cơ chế khác cũng thay version, cách tính này không còn đúng; phải thống nhất một nơi chịu trách nhiệm hoặc lấy kết quả thực tế bằng cơ chế phù hợp.
+The service returns the next version according to a contract of incrementing by exactly one. If triggers or other mechanisms also modify the version, this calculation is no longer accurate; one responsible source must be agreed upon, or the actual result must be retrieved through an appropriate mechanism.
 
-Nếu phương thức tham gia một giao dịch ngoài đang tồn tại, việc nó trả về chưa có nghĩa toàn bộ giao dịch ngoài đã commit. Caller cần hiểu ranh giới commit thực sự.
+If the method joins an existing outer transaction, returning from it does not mean the entire outer transaction has committed. Callers must understand the actual commit boundary.
 
-## 7. 0 hàng không luôn chứng minh có người khác vừa sửa
+## 7. 0 rows does not always prove someone else just edited it
 
-Điều kiện `WHERE` của ví dụ có ID, tenant và version. 0 hàng có thể nghĩa là:
+The example's `WHERE` clause includes ID, tenant, and version. 0 rows could mean:
 
-- Version không còn khớp.
-- Bản ghi đã bị xóa.
-- ID không tồn tại trong phạm vi tenant được phép.
+- The version no longer matches.
+- The record was deleted.
+- The ID does not exist within the permitted tenant scope.
 
-Nếu thêm điều kiện trạng thái hoặc xóa mềm, 0 hàng còn có thể do điều kiện nghiệp vụ đó không còn đúng.
+If status or soft-delete conditions are added, 0 rows could also mean those business conditions no longer hold.
 
-Ứng dụng có thể trả một thông báo chung hoặc đọc kiểm tra thêm để phân biệt theo yêu cầu. Tuy nhiên, lần đọc bổ sung cũng là một quan sát mới trong môi trường đồng thời; nó không tái tạo hoàn hảo thời điểm statement trước đã chạy.
+The application can return a general message or perform an extra read to distinguish cases if required. However, that follow-up read is itself a new observation in a concurrent environment; it does not perfectly reconstruct the exact state at the moment the previous statement ran.
 
-Không loại bỏ điều kiện tenant hoặc trả thông tin về bản ghi ngoài quyền truy cập chỉ để đưa ra một thông báo xung đột chi tiết hơn.
+Do not remove the tenant condition or leak information about out-of-scope records just to provide a more detailed conflict message.
 
-## 8. Ba cách viết SQL làm mất cơ chế bảo vệ
+## 8. Three SQL patterns that break the safeguard
 
-### 8.1. Tăng version nhưng không kiểm tra version cũ
+### 8.1. Incrementing version without checking the old version
 
 ```sql
 UPDATE article
@@ -299,9 +299,9 @@ SET title = #{title}, version = version + 1
 WHERE id = #{id};
 ```
 
-Version vẫn tăng, nhưng một request cũ vẫn có thể ghi đè dữ liệu mới. Bộ đếm thay đổi không tự đồng nghĩa phát hiện stale write.
+The version still increments, yet an old request can still overwrite new data. A change counter alone does not automatically detect stale writes.
 
-### 8.2. Kiểm tra version nhưng không tăng sau khi ghi
+### 8.2. Checking version without incrementing after write
 
 ```sql
 UPDATE article
@@ -310,93 +310,93 @@ WHERE id = #{id}
   AND version = #{expectedVersion};
 ```
 
-Nếu version cứ giữ nguyên, nhiều request cùng phiên bản có thể lần lượt ghi thành công. Một lần lưu không làm các bản đọc cũ mất hiệu lực.
+If the version remains unchanged, multiple requests carrying the same version can succeed one after another. One save does not invalidate earlier reads.
 
-### 8.3. SELECT version rồi UPDATE chỉ theo ID
+### 8.3. SELECT version then UPDATE by ID only
 
 ```text
-Đọc version, thấy khớp
+Read version, observe match
        |
-Giao dịch khác cập nhật
+Another transaction updates
        |
-Ghi theo ID, không còn điều kiện version
+Write by ID, version condition omitted
 ```
 
-Đây là khoảng tách giữa kiểm tra và sử dụng. Phải giữ phép so sánh ngay trong statement ghi hoặc dùng cơ chế khóa phù hợp bảo vệ toàn bộ khoảng đó.
+This creates a time-of-check to time-of-use gap. You must keep the comparison directly inside the write statement or use an appropriate locking mechanism covering the entire interval.
 
-## 9. Khóa lạc quan vẫn có khóa ghi
+## 9. Optimistic locking still involves write locks
 
-Tên gọi “lạc quan” không có nghĩa cơ sở dữ liệu tuyệt đối không lấy khóa. Nó thường có nghĩa ứng dụng không giữ một khóa đọc độc quyền trong suốt thời gian xử lý trước khi ghi.
+The word "optimistic" does not mean the database takes zero locks whatsoever. It usually means the application does not hold an exclusive read lock throughout the processing time before writing.
 
-Lúc cập nhật, cơ sở dữ liệu vẫn phải điều phối các lệnh ghi trên cùng hàng. Một giao dịch có thể chờ giao dịch khác; sau đó điều kiện version không còn khớp hoặc có lỗi theo mức cô lập.
+At update time, the database still coordinates writes on the same row. One transaction may wait for another; afterward, the version predicate either no longer matches or an error occurs depending on the isolation level.
 
-Với PostgreSQL ở `READ COMMITTED`, một kịch bản thường gặp là A cập nhật từ 7 lên 8 rồi commit, B cập nhật với điều kiện 7 và nhận 0 hàng. Ở mức cô lập khác, cần kiểm thử hành vi xung đột thực tế thay vì mặc định luôn nhận cùng kết quả đó.
+In PostgreSQL under `READ COMMITTED`, a typical scenario is A updating from 7 to 8 and committing, while B updates with predicate 7 and receives 0 rows. Under other isolation levels, test actual conflict behavior rather than assuming the exact same outcome.
 
-Khóa lạc quan thường phù hợp khi đọc nhiều, thời gian chỉnh sửa có thể dài và xung đột đủ ít để xử lý bằng từ chối/thử lại có chủ đích. Nếu xung đột liên tục, cần xem lại độ hạt dữ liệu và thuật toán, không chỉ tăng số lần retry.
+Optimistic locking generally fits read-heavy workloads where edit durations can be long and conflicts are rare enough to handle via intentional rejection/retry. If conflicts happen constantly, revisit data granularity and the algorithm rather than merely increasing retry counts.
 
-## 10. Mọi đường ghi phải cùng tuân thủ version
+## 10. Every write path must honor the version
 
-Một mapper đã dùng điều kiện version không bảo vệ được trước một đường ghi khác tùy tiện sửa dữ liệu nhưng giữ nguyên version.
+A mapper that enforces a version check cannot protect against another write path that arbitrarily modifies data while leaving the version untouched.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE article
-SET body = 'Du lieu nhap tu tac vu nen'
+SET body = 'Data imported from background job'
 WHERE id = 10;
 ```
 
-Nếu version vẫn là 7, một client giữ bản đọc 7 có thể tiếp tục cập nhật thành công và ghi đè thay đổi của tác vụ nền mà không phát hiện.
+If the version stays 7, a client holding a version-7 read can still succeed with an update and silently overwrite the background job's change.
 
-Cần rà soát:
+You should audit:
 
-- Các mapper cập nhật từng trường.
-- Các tác vụ nền và script quản trị.
-- Luồng nhập dữ liệu hàng loạt.
-- Trigger và thủ tục trong cơ sở dữ liệu.
-- Ứng dụng khác cùng ghi bảng.
+- Mappers updating individual fields.
+- Background jobs and administrative scripts.
+- Bulk data import pipelines.
+- Database triggers and stored procedures.
+- Other applications writing to the same table.
 
-Một tác vụ có quyền ghi đè có chủ đích vẫn nên cập nhật version theo hợp đồng để các bản đọc trước đó biết dữ liệu đã thay đổi. Việc bỏ kiểm tra phiên bản ở một đường ghi đặc biệt phải là quyết định nghiệp vụ rõ ràng, không phải sơ suất.
+A job with intentional override privileges should still increment the version per the contract so prior readers know the data changed. Skipping version checks on a special write path must be an explicit business decision, not an oversight.
 
-## 11. Xử lý xung đột: từ chối, tải lại hoặc hợp nhất
+## 11. Handling conflicts: reject, reload, or merge
 
-Với chỉnh sửa tài liệu của người dùng, một phản hồi xung đột nên cho phép họ biết dữ liệu nền đã thay đổi và quyết định cách tiếp tục. Có thể tải lại, hiển thị khác biệt hoặc hợp nhất theo quy tắc nghiệp vụ.
+For user document edits, a conflict response should let them know the underlying data changed and decide how to proceed. Options include reloading, showing a diff, or merging per business rules.
 
-Không tự động đổi `expectedVersion` sang giá trị mới nhất rồi lưu lại nguyên payload cũ. Cách đó có thể biến khóa lạc quan thành một bước trì hoãn trước khi vẫn ghi đè thay đổi khác.
+Do not automatically swap `expectedVersion` to the latest value and resubmit the old payload untouched. That turns optimistic locking into a brief delay before still overwriting someone else's changes.
 
-Một số thao tác có thể retry an toàn hơn, chẳng hạn một command được định nghĩa là “tăng một lượng” thay vì “đặt toàn bộ trạng thái theo bản cũ”. Nhưng mỗi lần thử vẫn cần đọc/kiểm tra lại điều kiện phù hợp và có giới hạn retry.
+Some operations can be retried more safely, such as a command defined as "increment by an amount" rather than "replace the whole state from an old snapshot." Still, each attempt must re-read/re-check relevant conditions and enforce a retry limit.
 
-Nếu giao dịch đã lỗi hoặc rollback-only, thử lại trong một giao dịch mới hợp lệ. Giữ nguyên session/giao dịch lỗi rồi lặp câu SQL không tự khôi phục trạng thái.
+If the transaction has failed or is marked rollback-only, retry inside a fresh valid transaction. Keeping the failed session/transaction and repeating the SQL does not recover its state.
 
-Tác động bên ngoài như gửi thông báo cần được phối hợp để tránh lặp khi retry.
+External side effects like sending notifications must be coordinated to avoid duplication during retries.
 
-## 12. Version không thay idempotency
+## 12. Version does not replace idempotency
 
-Giả sử server cập nhật thành công từ 7 lên 8 nhưng client không nhận được response vì lỗi mạng. Client gửi lại request với version 7 và nhận xung đột.
+Suppose the server successfully updates from 7 to 8, but the client misses the response due to a network error. The client resends the request with version 7 and receives a conflict.
 
-Chỉ từ kết quả này, client không mặc định biết request trước đã thành công hay dữ liệu do một thao tác khác thay đổi. Nếu nghiệp vụ cần nhận diện yêu cầu lặp và trả lại kết quả cũ, cần một cơ chế idempotency phù hợp, thường gắn với mã yêu cầu và dữ liệu kết quả được quản lý nhất quán.
+From this result alone, the client cannot automatically tell whether its prior request succeeded or whether another operation modified the data. If business rules require recognizing repeated requests and returning the prior result, an appropriate idempotency mechanism is needed, typically tied to a request ID and consistently managed outcome data.
 
-Version phát hiện trạng thái không còn như bản đọc; nó không tự định danh một lần thực thi nghiệp vụ duy nhất.
+Version detects that state no longer matches what was read; it does not uniquely identify a single business execution.
 
-## 13. Cập nhật collection hoặc nhiều bảng
+## 13. Updating collections or multiple tables
 
-Nếu bài viết có các bảng con như tag hoặc bản dịch, version của hàng gốc chỉ bảo vệ toàn bộ aggregate khi mọi thay đổi liên quan đều phối hợp với version đó.
+If an article has child tables such as tags or translations, the root row's version only protects the whole aggregate when all related changes coordinate through that version.
 
-Một thiết kế có thể là:
+One possible design:
 
-1. Cập nhật/kiểm tra version ở hàng gốc.
-2. Thay đổi các bảng con cần thiết.
-3. Commit tất cả trong cùng giao dịch.
+1. Check/update the version on the root row.
+2. Modify the necessary child tables.
+3. Commit everything within the same transaction.
 
-Nếu bước sau lỗi, rollback phải hủy cả thay đổi version lẫn các dữ liệu đã ghi. Thứ tự lấy khóa và cập nhật giữa nhiều thao tác nên nhất quán để giảm deadlock.
+If a later step fails, rollback must undo both the version increment and the written data. Lock and update ordering across multiple operations should remain consistent to reduce deadlocks.
 
-Nếu một mapper sửa tag nhưng không đổi version gốc, client giữ snapshot cũ có thể không phát hiện thay đổi đó. Cần quyết định version đại diện cho riêng hàng article hay cả nhóm dữ liệu, rồi làm các đường ghi tuân thủ đúng quyết định đó.
+If a mapper modifies tags without updating the root version, a client holding an old snapshot may miss that change. You must decide whether the version represents only the article row or the entire group of data, and ensure all write paths obey that decision.
 
-## 14. Delete, rollback và trạng thái trong bộ nhớ
+## 14. Deletes, rollbacks, and in-memory state
 
-### 14.1. Xóa có kiểm tra phiên bản
+### 14.1. Version-checked deletes
 
-Có thể dùng:
+You can use:
 
 ```sql
 DELETE FROM article
@@ -405,39 +405,39 @@ WHERE tenant_id = #{tenantId}
   AND version = #{expectedVersion};
 ```
 
-Khi xóa thành công, không cần tăng version của một hàng không còn tồn tại. Vẫn kiểm tra số hàng và xử lý 0 hàng theo hợp đồng.
+Upon a successful delete, there is no need to increment the version of a row that no longer exists. Still check the row count and handle 0 rows per contract.
 
-Nếu hệ thống tái sử dụng cùng ID rồi khởi tạo lại version từ 0, một bản đọc cũ có thể vô tình khớp với một thực thể mới. Tránh tái sử dụng ID theo cách phá định danh, hoặc có thêm dấu nhận diện vòng đời phù hợp.
+If the system reuses the same ID and resets version to 0, a stale read could accidentally match a new entity. Avoid reusing IDs in ways that break identity, or include an appropriate lifecycle discriminator.
 
-### 14.2. Rollback dữ liệu không hoàn nguyên JavaBean
+### 14.2. Database rollback does not revert JavaBeans
 
-Version tăng trong SQL cũng là thay đổi của giao dịch. Nếu giao dịch rollback, việc tăng đó không được commit.
+Incrementing the version in SQL is part of the transaction's changes. If the transaction rolls back, that increment is not committed.
 
-Nhưng nếu code đã tự sửa `snapshot.setVersion(...)` hoặc nội dung bean trong Java, rollback JDBC không chạy ngược các setter. Đừng dùng trạng thái bean còn giữ trong bộ nhớ làm bằng chứng commit.
+However, if code manually mutated `snapshot.setVersion(...)` or bean properties in Java, JDBC rollback does not run setters in reverse. Do not treat bean state kept in memory as proof of a commit.
 
-Ưu tiên trả kết quả theo ranh giới rõ ràng hoặc tải lại khi cần, thay vì sửa một đối tượng đầu vào dùng chung rồi kỳ vọng rollback khôi phục nó.
+Prefer returning results across clear boundaries or reloading when needed, rather than mutating a shared input object and expecting rollback to restore it.
 
-## 15. Cache và batch cần được đánh giá riêng
+## 15. Caches and batches require separate evaluation
 
-### 15.1. Cache có thể làm tăng xung đột, không được bỏ kiểm tra để né lỗi
+### 15.1. Caches can increase conflicts; never drop checks to avoid errors
 
-Một bản đọc cũ từ cache có thể mang version cũ. Điều kiện ghi làm request thất bại thay vì ghi đè dữ liệu mới; đó là tác dụng bảo vệ cần giữ.
+A stale read from a cache can carry an old version. The write condition causes the request to fail instead of overwriting newer data; that protective effect must be preserved.
 
-Nếu sau xung đột cần đọc lại, bảo đảm đường đọc mới có mức độ mới phù hợp. `clearCache()` chỉ xóa cache cục bộ của session được gọi; không phải lệnh xóa mọi cache cấp hai hoặc snapshot giao dịch.
+If you need to re-read after a conflict, ensure the new read path has appropriate freshness. `clearCache()` only clears the local cache of the session it is called on; it does not clear all second-level caches or transaction snapshots.
 
-Không sửa lỗi “xung đột quá nhiều do cache cũ” bằng cách bỏ điều kiện version. Cần xử lý nguồn dữ liệu cũ hoặc lựa chọn cache của truy vấn.
+Do not fix "too many conflicts from stale cache" by removing the version predicate. Fix the stale data source or the query's cache configuration.
 
-### 15.2. BATCH không trả số hàng thực ngay ở mọi lời gọi
+### 15.2. BATCH does not return real row counts immediately on every call
 
-Với executor `BATCH`, giá trị trả về tức thời của phương thức update không phải số hàng cập nhật cuối cùng như ở executor thông thường. Phải kiểm tra kết quả sau flush theo khả năng driver/MyBatis hỗ trợ.
+With the `BATCH` executor, the immediate return value of an update method is not the final updated row count as with a standard executor. Results must be inspected after flush according to what the driver/MyBatis supports.
 
-JDBC có thể trả trạng thái thành công nhưng không có số lượng cụ thể cho một phần tử batch. Trạng thái đó không đủ để chứng minh từng lệnh optimistic update đã tác động đúng một hàng.
+JDBC may return a success status without a specific count for a batch item. That status is insufficient to prove each optimistic update command affected exactly one row.
 
-Nếu không thể xác định kết quả từng lệnh theo hợp đồng cần có, chọn cách thực thi khác hoặc cơ chế SQL phù hợp. Không coi mọi phần tử batch không ném lỗi là đã vượt qua kiểm tra version.
+If per-statement confirmation cannot be determined per the required contract, choose another execution mode or an appropriate SQL mechanism. Do not assume every batch item that does not throw an error passed its version check.
 
-## 16. Kiểm thử hai bản đọc cùng phiên bản
+## 16. Testing two reads of the same version
 
-Một phép thử xác định có thể dùng hai session/giao dịch riêng trên PostgreSQL ở `READ COMMITTED`. Chuẩn bị bài viết ID 10, tenant 1, version 7, cache cấp hai không tham gia truy vấn đọc như XML trong bài.
+A deterministic test can use two separate sessions/transactions on PostgreSQL at `READ COMMITTED`. Prepare article ID 10, tenant 1, version 7, with the second-level cache excluded from the read query as in this article's XML.
 
 ```java
 try (SqlSession sessionA = sqlSessionFactory.openSession(
@@ -455,42 +455,42 @@ try (SqlSession sessionA = sqlSessionFactory.openSession(
     assertEquals(7L, snapshotB.getVersion());
 
     int changedA = mapperA.updateIfVersionMatches(
-            1L, 10L, snapshotA.getVersion(), "Tieu de A", "Noi dung A");
+            1L, 10L, snapshotA.getVersion(), "Title A", "Content A");
     assertEquals(1, changedA);
     sessionA.commit();
 
     int changedB = mapperB.updateIfVersionMatches(
-            1L, 10L, snapshotB.getVersion(), "Tieu de B", "Noi dung B");
+            1L, 10L, snapshotB.getVersion(), "Title B", "Content B");
     assertEquals(0, changedB);
     sessionB.rollback();
 }
 ```
 
-Đoạn này dùng MyBatis thuần với transaction JDBC phù hợp; `SqlSession` và `TransactionIsolationLevel` thuộc MyBatis, assertion thuộc JUnit Jupiter. Không dùng các lệnh commit thủ công này trên session/template do Spring quản lý.
+This snippet uses plain MyBatis with appropriate JDBC transactions; `SqlSession` and `TransactionIsolationLevel` come from MyBatis, and assertions come from JUnit Jupiter. Do not call these manual commit methods on a session/template managed by Spring.
 
-Sau đó đọc lại độc lập để xác nhận nội dung A và version 8 đã được lưu, nội dung B không ghi đè. Hai bản đọc cùng version là điều kiện quan trọng; không cần dựa vào một `sleep` ngẫu nhiên để tạo stale snapshot.
+Afterward, perform an independent read to verify that Content A and version 8 were saved and Content B did not overwrite them. Having two reads capture the same version is the key condition; you do not need a random `sleep` to produce a stale snapshot.
 
-Với kiểm thử nhiều thread qua Spring service, mỗi worker cần giao dịch riêng và dữ liệu fixture đã được chuẩn bị/commit phù hợp. Đợi cả commit/rollback hoàn tất trước khi đọc trạng thái cuối.
+When testing across multiple threads via a Spring service, each worker needs its own transaction and fixture data must be properly prepared/committed. Wait for commits/rollbacks to finish before reading the final state.
 
-## 17. Ma trận kiểm tra bổ sung
+## 17. Additional test matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Lưu đúng version | Một hàng thay đổi và version tăng một |
-| Lưu từ version cũ | Không ghi đè dữ liệu mới; có kết quả xung đột phù hợp |
-| Bản ghi bị xóa | 0 hàng được xử lý rõ |
-| Tenant không khớp | Không cập nhật dữ liệu ngoài phạm vi |
-| Bước SQL sau update bị lỗi | Nội dung và version cùng rollback |
-| Checked exception nghiệp vụ | Quy tắc rollback đúng thiết kế |
-| Đường ghi nền | Version được quản lý nhất quán |
-| Request mất response rồi gửi lại | Không nhầm version với idempotency |
-| Batch | Kiểm tra được kết quả từng update theo yêu cầu |
-| Mức cô lập khác | Xử lý được hình thức xung đột thực tế của hệ quản trị |
+| Save with matching version | One row changes and version increments by one |
+| Save from stale version | Newer data is not overwritten; appropriate conflict outcome |
+| Record deleted | 0 rows handled explicitly |
+| Tenant mismatch | Out-of-scope data is not updated |
+| SQL step after update fails | Both content and version roll back |
+| Business checked exception | Rollback rules match design |
+| Background write path | Version is managed consistently |
+| Lost response followed by retry | Version is not confused with idempotency |
+| Batch | Individual update outcomes are verified as required |
+| Different isolation levels | Actual DBMS conflict forms are handled |
 
-Về chỉ mục, khóa chính thường đã giúp tìm hàng theo ID rồi kiểm tra version. Không mặc định cần một chỉ mục riêng chỉ chứa `version`; nó thường không khớp cách tìm một bản ghi cụ thể và còn làm tăng chi phí ghi. Hãy xem kế hoạch theo khóa thực tế, đặc biệt nếu định danh là khóa ghép tenant/ID.
+Regarding indexes, the primary key usually already locates the row by ID before checking the version. A separate index containing only `version` is not needed by default; it rarely matches how specific records are looked up and adds write overhead. Inspect execution plans against actual lookup keys, especially when identifiers are composite tenant/ID keys.
 
-## 18. Nguyên tắc áp dụng
+## 18. Rules to apply
 
-Giữ version từ cùng bản dữ liệu đã đọc, so sánh version và tăng nó ngay trong một statement ghi, rồi xử lý số hàng bị tác động. Các đường ghi khác phải tôn trọng cùng hợp đồng để cơ chế phát hiện thay đổi không có lỗ hổng.
+Keep the version from the exact data snapshot that was read, compare and increment it directly within a single write statement, and inspect the affected row count. Other write paths must obey the same contract so change detection has no gaps.
 
-Khóa lạc quan cần đi cùng ranh giới giao dịch, quy tắc xung đột và trải nghiệm tải lại/hợp nhất phù hợp. Khi các phần đó rõ ràng, MyBatis có thể thực hiện cơ chế chống ghi đè bằng SQL tường minh, dễ đọc và dễ kiểm chứng qua nhiều giao dịch.
+Optimistic locking must go hand in hand with proper transaction boundaries, conflict rules, and reload/merge experiences. When those pieces are clear, MyBatis can implement overwrite protection through explicit SQL that is easy to read and straightforward to verify across concurrent transactions.

@@ -1,17 +1,17 @@
-# @OneToOne với khóa ngoại duy nhất hoặc khóa chính dùng chung
+# @OneToOne with a unique foreign key or shared primary key
 
-Trong Hibernate ORM, `@OneToOne` biểu diễn một **quan hệ đơn trị một–một** giữa hai entity: mỗi bản ghi phía A liên hệ với tối đa một bản ghi phía B và ngược lại. Ví dụ, một tài khoản có thể có một hồ sơ cá nhân, hoặc một khách hàng có thể có một bản ghi tùy chọn thông báo.
+In Hibernate ORM, `@OneToOne` represents a **single-valued one-to-one association** between two entities: each record on side A relates to at most one record on side B, and vice versa. For example, an account can have a personal profile, or a customer can have a notification preferences record.
 
-Điều quan trọng là **quan hệ một–một trong Java không chỉ được quyết định bằng kiểu thuộc tính**. Hai entity vẫn có thể khai báo `@OneToOne` nhưng dữ liệu trong database bị trùng nếu thiếu khóa hoặc constraint thích hợp. Quan hệ một–một thường được lưu bằng một trong hai cấu trúc:
+Importantly, **a one-to-one relationship in Java is not enforced solely by the property type**. Two entities can declare `@OneToOne` while data in the database still duplicates if proper keys or constraints are missing. A one-to-one relationship is typically stored using one of two structures:
 
-- **Khóa ngoại duy nhất (unique foreign key):** bảng phụ có khóa chính riêng; cột foreign key trỏ tới bảng chính và được ràng buộc `UNIQUE`.
-- **Khóa chính dùng chung (shared primary key):** khóa chính của bảng phụ cũng chính là khóa ngoại tới bảng chính; trong JPA/Hibernate, `@MapsId` thường được dùng để ánh xạ derived identifier này.
+- **Unique foreign key:** the secondary table has its own primary key; its foreign key column points to the primary table and has a `UNIQUE` constraint.
+- **Shared primary key:** the primary key of the secondary table is also the foreign key to the primary table; in JPA/Hibernate, `@MapsId` is commonly used to map this derived identifier.
 
-Hai lựa chọn nhìn tương tự khi gọi object Java, nhưng khác nhau về schema, identity, lưu/xóa dữ liệu, khả năng thay đổi owner và hiệu năng tải association. Bài học phân tích từng cách, bắt đầu từ ràng buộc quan hệ rồi tới Hibernate mapping.
+Both choices look similar when accessing Java objects, but they differ in schema, identity, persisting/deleting data, changing owners, and association loading performance. This lesson analyzes each approach, starting from relational constraints and moving to Hibernate mapping.
 
-## 1. Quan hệ một–một thực chất được ràng buộc ở đâu?
+## 1. Where is a one-to-one relationship actually constrained?
 
-Giả sử có các bảng:
+Suppose we have these tables:
 
 ```text
 users                         user_profiles
@@ -23,28 +23,28 @@ users                         user_profiles
 +----+----------+
 ```
 
-`user_profiles.user_id` là foreign key tới `users.id`. Nếu không có `UNIQUE` trên `user_id`, database vẫn có thể chứa cả:
+`user_profiles.user_id` is a foreign key to `users.id`. Without `UNIQUE` on `user_id`, the database could still store both:
 
 | profile.id | profile.user_id |
 |---:|---:|
 | 500 | 10 |
 | 501 | 10 |
 
-Khi đó một user có hai profile, dù Java đang khai báo `@OneToOne`. Bởi vậy, khóa ngoại phải được ràng buộc duy nhất nếu muốn cấu trúc bảo đảm cardinality:
+In that case, one user has two profiles even though Java declares `@OneToOne`. Therefore, the foreign key must be constrained as unique if the structure is to guarantee cardinality:
 
 ```sql
 alter table user_profiles
 add constraint uk_user_profiles_user unique (user_id);
 ```
 
-Từ góc nhìn database:
+From the database perspective:
 
-- `FOREIGN KEY` bảo đảm giá trị `user_id` tham chiếu một user hợp lệ.
-- `UNIQUE(user_id)` bảo đảm không có hai profile cùng tham chiếu một user.
-- `NOT NULL(user_id)` bảo đảm một profile phải thuộc về một user.
-- `PRIMARY KEY(profile.id)` bảo đảm mỗi profile có một định danh riêng.
+- `FOREIGN KEY` guarantees that the `user_id` value references a valid user.
+- `UNIQUE(user_id)` guarantees that no two profiles reference the same user.
+- `NOT NULL(user_id)` guarantees that a profile must belong to a user.
+- `PRIMARY KEY(profile.id)` guarantees that each profile has its own identifier.
 
-**Khóa chính dùng chung** sẽ đạt uniqueness bằng cách để `user_id` đồng thời là `PRIMARY KEY` của profile, nên không cần thêm một khóa chính `profile.id` khác.
+A **shared primary key** achieves uniqueness by making `user_id` simultaneously the `PRIMARY KEY` of the profile, so no separate `profile.id` primary key is needed.
 
 ```mermaid
 flowchart LR
@@ -60,37 +60,37 @@ flowchart LR
     end
 ```
 
-## 2. Phân biệt owning side, inverse side và parent
+## 2. Distinguishing owning side, inverse side, and parent
 
-Trong Hibernate, quan hệ có thể có **một chiều** hoặc **hai chiều**.
+In Hibernate, relationships can be **unidirectional** or **bidirectional**.
 
-**Owning side** là phía khai báo liên kết với database, thường chứa `@JoinColumn`. Việc thay đổi tham chiếu trên owning side quyết định giá trị FK cần ghi khi flush.
+The **owning side** is the side that declares the database link, usually containing `@JoinColumn`. Changing the reference on the owning side determines the FK value written upon flush.
 
-**Inverse side** là phía khai báo `mappedBy` để Hibernate hiểu đây là mặt ngược của **cùng quan hệ**, chứ không phải một quan hệ mới. `mappedBy` chứa **tên thuộc tính Java** ở owning side, không phải tên cột SQL.
+The **inverse side** is the side that declares `mappedBy` so Hibernate understands it is the reverse view of the **same relationship**, rather than a new relationship. `mappedBy` holds the **Java property name** on the owning side, not the SQL column name.
 
-**Parent và child** phản ánh ý nghĩa nghiệp vụ và vòng đời: ví dụ account là parent, profile là child. Những từ này không tự quyết định owning side; trong các ví dụ dưới đây child sở hữu FK dù parent có thể được persist trước và cascade sang child.
+**Parent and child** reflect business meaning and lifecycle: for instance, account is the parent and profile is the child. These terms do not automatically dictate the owning side; in the examples below, the child owns the FK even though the parent may be persisted first and cascade to the child.
 
-Ba khái niệm khác cần tách:
+Other concepts to separate:
 
-| Cấu hình | Điều nó quyết định |
+| Configuration | What it determines |
 |---|---|
-| `cascade` | Truyền thao tác `persist`, `merge`, `remove`... giữa các entity |
-| `orphanRemoval` | Xóa child khi nó bị loại khỏi association theo semantics ORM |
-| `fetch` | Hibernate có tải association ngay hay cố trì hoãn |
-| `optional` | Association ở phía khai báo có được thiếu hay không |
-| `nullable` | Metadata về khả năng nhận NULL của cột FK |
-| `unique` | Metadata yêu cầu tính duy nhất của cột/schema |
+| `cascade` | Propagates `persist`, `merge`, `remove`, etc. between entities |
+| `orphanRemoval` | Deletes the child when it is removed from the association under ORM semantics |
+| `fetch` | Whether Hibernate loads the association immediately or attempts to defer it |
+| `optional` | Whether the association on the declaring side may be absent |
+| `nullable` | Metadata about whether the FK column allows NULL |
+| `unique` | Metadata requiring column/schema uniqueness |
 
-Chúng có liên quan nhưng không thể thay thế nhau. Đặc biệt, `cascade = ALL` không tạo `UNIQUE` ở database và `optional = false` không tự bảo đảm chiều parent → child luôn có row child.
+They are related but cannot substitute for one another. In particular, `cascade = ALL` does not create `UNIQUE` in the database, and `optional = false` does not automatically guarantee the parent → child direction always has a child row.
 
-## 3. Cách thứ nhất: one-to-one bằng khóa ngoại duy nhất
+## 3. First approach: one-to-one via unique foreign key
 
-Xét entity `UserAccount` và `UserProfile`. Profile có ID độc lập; mỗi profile trỏ tới đúng một tài khoản, mỗi tài khoản có tối đa một profile.
+Consider the `UserAccount` and `UserProfile` entities. The profile has an independent ID; each profile points to exactly one account, and each account has at most one profile.
 
-### 3.1. DDL mục tiêu
+### 3.1. Target DDL
 
 ```sql
--- SQL minh họa; cú pháp identity phụ thuộc DBMS.
+-- Illustrative SQL; identity syntax depends on the DBMS.
 create table user_accounts (
     id bigint generated by default as identity primary key,
     username varchar(80) not null unique
@@ -108,11 +108,11 @@ create table user_profiles (
 );
 ```
 
-Bảng `user_profiles` có **hai cột định danh với vai trò khác nhau**: `id` nhận diện profile, còn `user_id` nhận diện account mà profile thuộc về. Giá trị ID không cần bằng nhau: profile ID 500 hoàn toàn có thể thuộc account ID 10.
+The `user_profiles` table has **two identifier columns with different roles**: `id` identifies the profile, while `user_id` identifies the account the profile belongs to. The ID values do not need to match: profile ID 500 can belong to account ID 10.
 
-Đây là quan hệ **mỗi profile có đúng một account** nhưng **mỗi account có 0 hoặc 1 profile**. User không có profile vẫn hợp lệ vì database không bắt buộc mọi row trong bảng `user_accounts` phải được tham chiếu bởi `user_profiles`.
+This is a relationship where **each profile has exactly one account**, while **each account has 0 or 1 profile**. A user without a profile is still valid because the database does not force every row in `user_accounts` to be referenced by `user_profiles`.
 
-### 3.2. Java entity phía tài khoản
+### 3.2. Java entity for the account side
 
 ```java
 import jakarta.persistence.*;
@@ -138,7 +138,7 @@ public class UserAccount {
 }
 ```
 
-### 3.3. Java entity phía hồ sơ: owning side
+### 3.3. Java entity for the profile side: owning side
 
 ```java
 import jakarta.persistence.*;
@@ -183,7 +183,7 @@ public class UserProfile {
 }
 ```
 
-Ý nghĩa quan trọng:
+Key meaning:
 
 ```java
 @OneToOne(fetch = FetchType.LAZY, optional = false)
@@ -191,15 +191,15 @@ public class UserProfile {
 private UserAccount user;
 ```
 
-- `@OneToOne` nói với ORM rằng `UserProfile.user` là một association một–một.
-- `@JoinColumn(name = "user_id")` chỉ đúng cột FK trong bảng `user_profiles`.
-- `unique = true` định hướng Hibernate tạo uniqueness khi sinh schema.
-- `nullable = false` định hướng cột `NOT NULL`; `optional = false` mô tả association bắt buộc.
-- `fetch = LAZY` yêu cầu tải trì hoãn khi provider có thể đáp ứng.
+- `@OneToOne` tells the ORM that `UserProfile.user` is a one-to-one association.
+- `@JoinColumn(name = "user_id")` specifies the FK column in the `user_profiles` table.
+- `unique = true` directs Hibernate to create uniqueness when generating the schema.
+- `nullable = false` directs a `NOT NULL` column; `optional = false` describes a required association.
+- `fetch = LAZY` requests deferred loading when the provider can fulfill it.
 
-Mã Java có metadata uniqueness **không chứng minh production đã có constraint**. Nếu schema được quản lý bằng Flyway/Liquibase, cần migration tạo unique/FK tương ứng. Ngay cả khi Hibernate sinh DDL, SQL thực tế phụ thuộc dialect và cấu hình schema management.
+Java code having uniqueness metadata **does not prove production has the constraint**. If the schema is managed with Flyway/Liquibase, a migration must create the corresponding unique/FK constraints. Even when Hibernate generates DDL, the actual SQL depends on the dialect and schema management configuration.
 
-### 3.4. Persist hai entity
+### 3.4. Persisting both entities
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -223,25 +223,25 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Chưa khai báo cascade, nên ví dụ persist từng entity. Khi flush/commit, Hibernate quản lý việc ghi account và profile theo thông tin mapping, identifier generation và FK. Với `GenerationType.IDENTITY`, INSERT lấy ID có thể được thực hiện sớm hơn flush cuối transaction.
+Since no cascade is declared yet, the example persists each entity individually. Upon flush/commit, Hibernate manages writing the account and profile according to the mapping, identifier generation, and FK. With `GenerationType.IDENTITY`, the INSERT to obtain the ID may occur earlier than the end-of-transaction flush.
 
-Tại runtime, việc tạo `new UserProfile(account, ...)` chỉ tạo object Java. Nó không ngay lập tức chèn row; phải có `persist` hoặc một thao tác truyền persistence phù hợp.
+At runtime, creating `new UserProfile(account, ...)` only creates a Java object. It does not immediately insert a row; `persist` or an appropriate persistence propagation operation is required.
 
-### 3.5. Tra cứu từ profile đến account
+### 3.5. Looking up the account from the profile
 
 ```java
 UserProfile profile = session.find(UserProfile.class, 500L);
 String username = profile.getUser().getUsername();
 ```
 
-Khi đọc hàng profile, Hibernate biết `user_id` và có thể tạo reference/proxy để trì hoãn tải account. Tuy nhiên, số SQL thực tế phụ thuộc `fetch`, tình trạng persistence context, cache và các yêu cầu fetch khác. Không nên khẳng định mọi phép gọi trên tạo chính xác một SQL.
+When reading the profile row, Hibernate knows `user_id` and can create a reference/proxy to defer loading the account. However, the actual number of SQL queries depends on `fetch`, persistence context state, caching, and other fetch requests. You should not claim every call above produces exactly one SQL statement.
 
-## 4. Quan hệ hai chiều và cách dùng `mappedBy`
+## 4. Bidirectional relationship and how to use `mappedBy`
 
-Trong ví dụ trên, code chỉ đi từ `UserProfile` sang `UserAccount`. Nếu nghiệp vụ cần `account.getProfile()`, thêm inverse side trong `UserAccount`:
+In the example above, the code only navigates from `UserProfile` to `UserAccount`. If business logic needs `account.getProfile()`, add the inverse side in `UserAccount`:
 
 ```java
-// Thêm vào UserAccount:
+// Add to UserAccount:
 @OneToOne(
     mappedBy = "user",
     fetch = FetchType.LAZY,
@@ -256,36 +256,36 @@ public UserProfile getProfile() {
 
 public void attachProfile(UserProfile newProfile) {
     if (this.profile != null) {
-        throw new IllegalStateException("Account đã có profile");
+        throw new IllegalStateException("Account already has a profile");
     }
     this.profile = java.util.Objects.requireNonNull(newProfile);
     newProfile.assignUser(this);
 }
 ```
 
-`mappedBy = "user"` trỏ đến trường **`UserProfile.user`** chứ không phải cột SQL `user_id`. Hibernate biết field inverse và owning cùng mô tả một quan hệ.
+`mappedBy = "user"` points to the **`UserProfile.user`** field, not the SQL column `user_id`. Hibernate knows that the inverse and owning fields describe the same relationship.
 
-Không thêm `@JoinColumn(name = "user_id")` ở cả hai phía nếu đang cố ánh xạ **một cột FK duy nhất tại `UserProfile`**. Khi hai phía đều được cấu hình như owner, schema ORM có thể có hai quan hệ hoặc cột join không như dự kiến.
+Do not add `@JoinColumn(name = "user_id")` on both sides if you are trying to map **a single FK column on `UserProfile`**. When both sides are configured as owners, the ORM schema may end up with two relationships or unexpected join columns.
 
-### Đồng bộ hai phía trong object graph
+### Synchronizing both sides in the object graph
 
-Đây là lý do cần helper `attachProfile`:
+This is why the `attachProfile` helper is needed:
 
 ```java
 UserAccount account = new UserAccount("alice");
 UserProfile profile = new UserProfile(account, "Alice Nguyen");
 
 account.attachProfile(profile);
-session.persist(account); // CascadeType.ALL bao gồm PERSIST.
+session.persist(account); // CascadeType.ALL includes PERSIST.
 ```
 
-Khi cập nhật một quan hệ hai chiều, nên luôn giữ `account.profile` và `profile.user` nhất quán. Hibernate dùng owning side làm nguồn cập nhật FK; chỉ thay inverse side không phải cách tin cậy để ghi quan hệ.
+When updating a bidirectional relationship, always keep `account.profile` and `profile.user` consistent. Hibernate uses the owning side as the source for FK updates; changing only the inverse side is not a reliable way to persist the relationship.
 
-`CascadeType.ALL` ở parent là ví dụ phù hợp nếu profile thật sự phụ thuộc tài khoản. Đừng đặt `CascadeType.REMOVE` từ `UserProfile.user` lên `UserAccount` một cách tùy tiện: xóa profile mà xóa luôn account thường trái ý định nghiệp vụ.
+`CascadeType.ALL` on the parent is appropriate if the profile truly depends on the account. Do not casually place `CascadeType.REMOVE` from `UserProfile.user` to `UserAccount`: deleting a profile and also deleting the account is usually against business intent.
 
-## 5. `orphanRemoval` và thao tác thay profile
+## 5. `orphanRemoval` and replacing a profile
 
-Với quan hệ:
+With the relationship:
 
 ```java
 @OneToOne(
@@ -296,10 +296,10 @@ Với quan hệ:
 private UserProfile profile;
 ```
 
-`orphanRemoval = true` thể hiện rằng profile bị gỡ khỏi account sẽ được xóa theo lifecycle ORM. Helper có thể viết:
+`orphanRemoval = true` indicates that a profile detached from an account will be deleted according to ORM lifecycle semantics. A helper can be written as:
 
 ```java
-// Trong UserAccount:
+// In UserAccount:
 public void removeProfile() {
     UserProfile old = this.profile;
     if (old == null) {
@@ -311,55 +311,55 @@ public void removeProfile() {
 }
 ```
 
-Lưu ý `user_id` của profile là `NOT NULL`. Khi orphan removal hoạt động, mục tiêu là **DELETE hàng profile**, chứ không phải giữ profile với `user_id NULL`. Trạng thái trung gian trong object graph chỉ phục vụ quản lý vòng đời trước flush.
+Note that the profile's `user_id` is `NOT NULL`. When orphan removal operates, the goal is to **DELETE the profile row**, not keep a profile with `user_id NULL`. The intermediate state in the object graph only serves lifecycle management before flush.
 
-`orphanRemoval` khác với cascade REMOVE:
+`orphanRemoval` differs from cascade REMOVE:
 
-| Cơ chế | Khi nào có ý nghĩa? |
+| Mechanism | When is it meaningful? |
 |---|---|
-| `CascadeType.REMOVE` | Xóa parent và truyền xóa sang child theo mapping |
-| `orphanRemoval = true` | Child bị loại khỏi association và được xem là cần xóa |
-| `ON DELETE CASCADE` ở FK | Database tự xóa child khi parent bị DELETE theo constraint, không gọi Java callbacks |
+| `CascadeType.REMOVE` | Deletes the parent and propagates deletion to the child according to the mapping |
+| `orphanRemoval = true` | The child is removed from the association and considered due for deletion |
+| `ON DELETE CASCADE` on FK | The database automatically deletes the child when the parent is deleted per constraint, without invoking Java callbacks |
 
-Có thể cần một hoặc nhiều cơ chế tùy nghiệp vụ; chúng không tương đương và không luôn có cùng cách cập nhật cache, lifecycle callbacks hay trạng thái managed entity.
+One or more mechanisms may be needed depending on the business rules; they are not equivalent and do not always behave the same way with cache updates, lifecycle callbacks, or managed entity state.
 
-### Tại sao thay profile cũ bằng profile mới có thể lỗi?
+### Why might replacing an old profile with a new one fail?
 
-Giả sử account 10 đã có profile A. Service gỡ A rồi thêm profile B trong cùng transaction. Nếu SQL chèn B với `user_id = 10` **trước khi xóa A**, database gặp `UNIQUE(user_id)`.
+Suppose account 10 already has profile A. The service detaches A and then attaches profile B within the same transaction. If the SQL inserts B with `user_id = 10` **before deleting A**, the database hits a `UNIQUE(user_id)` violation.
 
-Thứ tự INSERT/UPDATE/DELETE khi flush phụ thuộc Hibernate và action queue, không nên giả định orphan removal tự làm mọi trường hợp thay thế thành công. Một vài lựa chọn:
+The order of INSERT/UPDATE/DELETE during flush depends on Hibernate and its action queue, so do not assume orphan removal automatically makes every replacement succeed. A few options:
 
-- Nếu về nghiệp vụ vẫn là cùng hồ sơ, **sửa entity profile A**.
-- Nếu thực sự là entity mới, thiết kế rõ trình tự xóa, flush và tạo; lưu ý rollback của toàn transaction nếu thao tác thất bại.
-- Nếu nghiệp vụ có lịch sử nhiều profile qua thời gian, cân nhắc liệu quan hệ hiện tại có thực sự là one-to-one vĩnh viễn hay cần mô hình lịch sử/active record riêng.
+- If from a business standpoint it is still the same profile, **update the existing profile A entity**.
+- If it truly must be a new entity, explicitly design the delete, flush, and create sequence; keep in mind full transaction rollback if the operation fails.
+- If the business keeps a history of multiple profiles over time, consider whether the current relationship is truly a permanent one-to-one or needs a history/active-record model instead.
 
-## 6. Những gì unique FK bảo vệ và không bảo vệ
+## 6. What a unique FK protects and what it does not protect
 
-Một FK `NOT NULL UNIQUE` từ profile sang account tạo ra:
+A `NOT NULL UNIQUE` FK from profile to account guarantees:
 
-- Mỗi profile có một account hợp lệ (nếu constraint FK đang được thi hành).
-- Không có hai profile trỏ cùng account.
-- Không có profile với `user_id NULL`.
-- Một account **vẫn có thể không có profile**.
+- Every profile has a valid account (if the FK constraint is enforced).
+- No two profiles point to the same account.
+- No profile has a `NULL` `user_id`.
+- An account **can still have no profile**.
 
-Do đó, một quan hệ one-to-one thường có **0..1** theo hướng parent → child, dù child → parent là 1.
+Therefore, a one-to-one relationship is typically **0..1** in the parent → child direction, even when child → parent is 1.
 
-Một annotation trên inverse side:
+An annotation on the inverse side:
 
 ```java
 @OneToOne(mappedBy = "user", optional = false)
 private UserProfile profile;
 ```
 
-không tự tạo một ràng buộc database yêu cầu mọi account phải có child row. Muốn **exactly one**, cần thiết kế thêm: tạo cả hai trong một transaction, thực thi quy tắc nghiệp vụ và/hoặc cơ chế database phù hợp. FK một chiều không thể tự thi hành sự tồn tại từ parent sang child.
+does not automatically create a database constraint requiring every account to have a child row. To guarantee **exactly one**, additional design is needed: creating both in one transaction, enforcing business rules, and/or using appropriate database mechanisms. A unidirectional FK cannot enforce existence from parent to child on its own.
 
-Nếu cho phép FK NULL và chỉ đặt `UNIQUE`, nhiều DBMS cho phép nhiều hàng có NULL trong cột unique; chi tiết khác nhau theo hệ quản trị. Khi đó những profile không thuộc account có thể cùng tồn tại. Nếu domain cấm, cần `NOT NULL` rõ ràng.
+If the FK is allowed to be NULL and only `UNIQUE` is set, many DBMSs permit multiple rows with NULL in a unique column; specifics vary by DBMS. In that case, profiles belonging to no account can coexist. If the domain forbids this, `NOT NULL` must be explicit.
 
-## 7. Cách thứ hai: one-to-one với khóa chính dùng chung
+## 7. Second approach: one-to-one with a shared primary key
 
-Bây giờ xét `Customer` và `CustomerSettings`. Settings chỉ tồn tại trong phạm vi một customer, không cần ID độc lập và không có ý nghĩa chuyển settings sang customer khác.
+Now consider `Customer` and `CustomerSettings`. Settings only exist within the scope of a single customer, do not need an independent ID, and make no sense transferred to another customer.
 
-Schema mong muốn:
+Desired schema:
 
 ```sql
 create table customers (
@@ -377,7 +377,7 @@ create table customer_settings (
 );
 ```
 
-`customer_settings.customer_id` vừa là **PRIMARY KEY** vừa là **FOREIGN KEY**. Nó unique vì là PK, nên không cần `UNIQUE(customer_id)` riêng. Không có `settings.id` độc lập.
+`customer_settings.customer_id` is both the **PRIMARY KEY** and the **FOREIGN KEY**. It is unique because it is the PK, so a separate `UNIQUE(customer_id)` is unnecessary. There is no independent `settings.id`.
 
 ```text
 customers:
@@ -385,14 +385,14 @@ customers:
   full_name = "An"
 
 customer_settings:
-  customer_id = 42   ← PK và FK
+  customer_id = 42   ← PK and FK
   email_enabled = true
   theme = "DARK"
 ```
 
-Cùng giá trị 42 nhận diện customer trong bảng chính và settings trong bảng con. Nhưng chúng vẫn là **hai entity khác nhau**, cùng ID số học không có nghĩa cùng Java object.
+The same value 42 identifies the customer in the main table and the settings in the child table. Yet they are still **two distinct entities**; sharing the same numeric ID does not mean they are the same Java object.
 
-### 7.1. Entity `Customer`
+### 7.1. The `Customer` entity
 
 ```java
 import jakarta.persistence.*;
@@ -418,7 +418,7 @@ public class Customer {
 }
 ```
 
-### 7.2. Entity `CustomerSettings` với `@MapsId`
+### 7.2. The `CustomerSettings` entity with `@MapsId`
 
 ```java
 import jakarta.persistence.*;
@@ -469,7 +469,7 @@ public class CustomerSettings {
 }
 ```
 
-Phần cốt lõi:
+The core part:
 
 ```java
 @Id
@@ -482,18 +482,18 @@ private Long customerId;
 private Customer customer;
 ```
 
-**`@MapsId` cho Hibernate biết ID child được dẫn xuất từ ID của association parent.** Child không cần `@GeneratedValue`, vì định danh của child đến từ `customer.id`.
+**`@MapsId` tells Hibernate that the child's ID is derived from the ID of the parent association.** The child does not need `@GeneratedValue`, because the child's identifier comes from `customer.id`.
 
-Nếu đặt `@GeneratedValue` trên `CustomerSettings.customerId`, ta lại yêu cầu child sinh ID độc lập, mâu thuẫn với mục đích dùng chung khóa.
+If you place `@GeneratedValue` on `CustomerSettings.customerId`, you are asking the child to generate an independent ID, contradicting the purpose of sharing a key.
 
-### 7.3. Persist với `@MapsId`
+### 7.3. Persisting with `@MapsId`
 
 ```java
 try (Session session = sessionFactory.openSession()) {
     Transaction tx = session.beginTransaction();
 
     try {
-        Customer customer = new Customer("Nguyễn An");
+        Customer customer = new Customer("Nguyen An");
         session.persist(customer);
 
         CustomerSettings settings =
@@ -510,43 +510,43 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Về mặt SQL, Hibernate có thể thực hiện gần tương đương:
+In terms of SQL, Hibernate may execute something roughly equivalent to:
 
 ```sql
 insert into customers (full_name)
-values ('Nguyễn An');
+values ('Nguyen An');
 
--- Giả sử DB trả id = 42.
+-- Suppose the DB returns id = 42.
 insert into customer_settings
     (customer_id, email_enabled, theme)
 values (42, true, 'DARK');
 ```
 
-Ví dụ SQL chỉ nhằm giải thích. Cách sinh ID, trả khóa và thứ tự cột thực tế phụ thuộc dialect, identifier strategy và Hibernate version.
+The SQL example is purely explanatory. Actual ID generation, key retrieval, and column order depend on the dialect, identifier strategy, and Hibernate version.
 
-Khi child được persist, Hibernate dùng association `customer` để xác định derived identifier. Không tự đặt `settings.customerId = 42` trong lúc chưa có `Customer` tương ứng chỉ để “khớp dữ liệu”.
+When the child is persisted, Hibernate uses the `customer` association to determine the derived identifier. Do not manually set `settings.customerId = 42` without a corresponding `Customer` just to "make the data match".
 
-### 7.4. Truy vấn child bằng chính ID parent
+### 7.4. Querying the child using the parent's ID directly
 
 ```java
 CustomerSettings settings =
     session.find(CustomerSettings.class, customerId);
 ```
 
-Đây là điểm mạnh của shared PK: **ID của child cũng là ID của parent**. Nếu không cần điều hướng `customer.getSettings()`, chỉ cách truy vấn này đã đủ cho nhiều service mà không cần mapping hai chiều.
+This is a key advantage of a shared PK: **the child's ID is also the parent's ID**. If you do not need to navigate `customer.getSettings()`, this query approach alone suffices for many services without requiring a bidirectional mapping.
 
 ```java
 Customer customer = settings.getCustomer();
 ```
 
-Với một settings hợp lệ, `settings.getCustomerId()` và `customer.getId()` phải chỉ cùng identifier.
+For a valid settings entity, `settings.getCustomerId()` and `customer.getId()` must refer to the same identifier.
 
-## 8. Shared primary key hai chiều
+## 8. Bidirectional shared primary key
 
-Nếu cần gọi `customer.getSettings()`, thêm inverse association trong `Customer`:
+If you need to call `customer.getSettings()`, add the inverse association in `Customer`:
 
 ```java
-// Trong Customer:
+// In Customer:
 @OneToOne(
     mappedBy = "customer",
     fetch = FetchType.LAZY,
@@ -561,102 +561,102 @@ public CustomerSettings getSettings() {
 
 public void installSettings(boolean emails, String theme) {
     if (this.settings != null) {
-        throw new IllegalStateException("Đã có settings");
+        throw new IllegalStateException("Settings already exist");
     }
     this.settings = new CustomerSettings(this, emails, theme);
 }
 ```
 
-`mappedBy = "customer"` trỏ đúng field `CustomerSettings.customer` là owning side. Khi persist parent với cascade:
+`mappedBy = "customer"` points directly to the `CustomerSettings.customer` field, which is the owning side. When persisting the parent with cascade:
 
 ```java
-Customer customer = new Customer("Nguyễn An");
+Customer customer = new Customer("Nguyen An");
 customer.installSettings(true, "DARK");
 session.persist(customer);
 ```
 
-Hibernate có thể cascade persist child và dùng `@MapsId` để đồng bộ ID. Nếu thiếu việc gán `CustomerSettings.customer`, `@MapsId` không có association để lấy identifier.
+Hibernate can cascade-persist the child and use `@MapsId` to synchronize the ID. If `CustomerSettings.customer` is not set, `@MapsId` has no association from which to derive the identifier.
 
-Việc gỡ settings khỏi customer với `orphanRemoval = true` có thể khiến settings bị DELETE lúc flush. Nếu chỉ muốn chuyển theme, hãy cập nhật entity managed hiện có thay vì tạo một settings mới mang cùng primary key.
+Detaching settings from a customer with `orphanRemoval = true` can cause the settings row to be DELETED upon flush. If you only want to change the theme, update the existing managed entity instead of creating a new settings instance with the same primary key.
 
-### Shared PK vẫn có thể là quan hệ tùy chọn
+### A shared PK can still be an optional relationship
 
-Dù `CustomerSettings.customer` bắt buộc, một row `Customer` không nhất thiết có `CustomerSettings`. DB cho phép:
+Even though `CustomerSettings.customer` is required, a `Customer` row does not necessarily have a `CustomerSettings` row. The DB allows:
 
 ```text
-customers(id = 42) tồn tại
-customer_settings(customer_id = 42) không có
+customers(id = 42) exists
+customer_settings(customer_id = 42) does not exist
 ```
 
-Đây vẫn là one-to-one kiểu parent có 0..1 child. Shared PK/FK không tự biến association thành exactly-one từ cả hai phía.
+This is still a one-to-one relationship where the parent has 0..1 child. A shared PK/FK does not automatically turn the association into exactly-one from both sides.
 
-## 9. `@MapsId` khác `@PrimaryKeyJoinColumn`
+## 9. `@MapsId` vs. `@PrimaryKeyJoinColumn`
 
-Trong các ví dụ Hibernate cũ, có thể gặp `@PrimaryKeyJoinColumn` dùng để ánh xạ join qua các cột primary key.
+In older Hibernate examples, you may encounter `@PrimaryKeyJoinColumn` used to map a join across primary key columns.
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| `@MapsId` | Nói rằng toàn bộ hoặc một phần identifier của entity được lấy từ identifier của association |
-| `@PrimaryKeyJoinColumn` | Mô tả cột join liên quan primary key, nhưng không tự thay thế toàn bộ cơ chế derived identifier của `@MapsId` |
+| `@MapsId` | Indicates that all or part of the entity's identifier is derived from the identifier of an association |
+| `@PrimaryKeyJoinColumn` | Describes a join column involving a primary key, but does not by itself replace the full derived-identifier mechanism of `@MapsId` |
 
-Với nhu cầu “child dùng chính ID của parent”, `@MapsId` thường là cách diễn đạt rõ và ít phải tự quản lý ID nhất trong Hibernate/JPA hiện đại.
+For the requirement "the child uses the parent's ID directly," `@MapsId` is generally the clearest expression and requires the least manual ID management in modern Hibernate/JPA.
 
-Với khóa chính ghép (`@EmbeddedId`), `@MapsId("attributeName")` còn có thể dùng để ánh xạ một phần identifier được dẫn xuất từ association. Bài toán đó phức tạp hơn vì phải định nghĩa embedded key, các cột và equality của identifier class. Đối với shared PK một cột như ví dụ, `@MapsId` không tham số là đủ.
+With composite primary keys (`@EmbeddedId`), `@MapsId("attributeName")` can also map a portion of the identifier derived from an association. That scenario is more complex because you must define the embedded key, its columns, and the identifier class's equality. For a single-column shared PK as in this example, `@MapsId` without arguments is sufficient.
 
-## 10. So sánh trực tiếp hai chiến lược
+## 10. Direct comparison of the two strategies
 
-| Khía cạnh | Unique foreign key | Shared primary key |
+| Aspect | Unique foreign key | Shared primary key |
 |---|---|---|
-| Bảng child có ID riêng? | Có | Không, ID lấy từ parent |
-| Cột FK | Cột riêng, ví dụ `user_id` | Chính cột PK, ví dụ `customer_id` |
-| Constraint uniqueness | `UNIQUE(fk)` | `PRIMARY KEY(fk)` |
-| Mapping chính | `@OneToOne` + `@JoinColumn(unique=true)` | `@Id` + `@MapsId` + `@OneToOne` |
-| Child ID có thể khác parent ID? | Có | Không |
-| Dùng parent ID trực tiếp để `find(child)`? | Không bảo đảm | Có |
-| Child chuyển sang parent khác? | Về cấu trúc có thể, tùy nghiệp vụ | Không phù hợp vì sẽ đổi PK |
-| Cascade theo vòng đời | Quyết định độc lập | Thường tự nhiên nếu child phụ thuộc parent |
-| Parent có thể thiếu child? | Có | Có |
-| Thích hợp khi | Child cần identity riêng | Child là phần mở rộng theo cùng identity |
+| Does the child table have its own ID? | Yes | No, ID is taken from parent |
+| FK column | Separate column, e.g. `user_id` | The PK column itself, e.g. `customer_id` |
+| Uniqueness constraint | `UNIQUE(fk)` | `PRIMARY KEY(fk)` |
+| Primary mapping | `@OneToOne` + `@JoinColumn(unique=true)` | `@Id` + `@MapsId` + `@OneToOne` |
+| Can child ID differ from parent ID? | Yes | No |
+| Use parent ID directly to `find(child)`? | Not guaranteed | Yes |
+| Move child to another parent? | Structurally possible, depending on business rules | Unsuitable because it would change the PK |
+| Lifecycle cascade | Decided independently | Often natural if child depends on parent |
+| Can parent lack a child? | Yes | Yes |
+| Best suited when | Child needs separate identity | Child is an extension sharing the same identity |
 
-Không có một chiến lược luôn tốt hơn về hiệu năng. Shared PK tiết kiệm một cột ID độc lập, nhưng unique FK có lợi nếu child cần lifecycle hoặc định danh riêng. Phải xem domain, workload, index, caching và chính sách schema.
+Neither strategy is universally faster. A shared PK saves a separate ID column, while a unique FK is advantageous if the child needs an independent lifecycle or identity. You must evaluate the domain, workload, indexes, caching, and schema policies.
 
-## 11. Default fetch của `@OneToOne` là EAGER
+## 11. The default fetch of `@OneToOne` is EAGER
 
-Trong Jakarta Persistence, `@OneToOne` mặc định có `fetch = FetchType.EAGER`. Nghĩa là khai báo:
+In Jakarta Persistence, `@OneToOne` defaults to `fetch = FetchType.EAGER`. That means declaring:
 
 ```java
 @OneToOne
 private UserProfile profile;
 ```
 
-không có nghĩa Hibernate chắc chắn sẽ chờ tới lúc gọi getter mới tải profile.
+does not mean Hibernate will wait until the getter is called to load the profile.
 
-Nhiều ứng dụng chủ động đặt:
+Many applications explicitly set:
 
 ```java
 @OneToOne(fetch = FetchType.LAZY)
 private UserProfile profile;
 ```
 
-nhưng **lazy one-to-one có các giới hạn đặc biệt**, nhất là phía inverse.
+but **lazy one-to-one has special limitations**, especially on the inverse side.
 
-### 11.1. Owning side có sẵn FK
+### 11.1. The owning side already has the FK
 
-Khi Hibernate tải `UserProfile`, row trong database có `user_id`. Nó biết association trỏ đến `UserAccount#10`, nên trong nhiều mapping có thể giữ proxy/reference và chỉ chạy SELECT user khi thực sự cần.
+When Hibernate loads `UserProfile`, the database row has `user_id`. It knows the association points to `UserAccount#10`, so in many mappings it can hold a proxy/reference and only run the user SELECT when actually needed.
 
-### 11.2. Inverse side có thể phải kiểm tra sự tồn tại
+### 11.2. The inverse side may have to check existence
 
-Khi Hibernate tải `UserAccount#10`, row account **không có cột chứa profile ID**. Hibernate không thể biết chỉ từ row parent rằng profile có tồn tại hay không. Với bidirectional `@OneToOne(mappedBy = "user")`, việc xác định null hay child có thể gây thêm SELECT, tùy Hibernate version, optionality và cơ chế bytecode enhancement.
+When Hibernate loads `UserAccount#10`, the account row **has no column containing the profile ID**. Hibernate cannot tell from the parent row alone whether a profile exists or not. With a bidirectional `@OneToOne(mappedBy = "user")`, determining whether the value is null or a child can trigger an extra SELECT, depending on the Hibernate version, optionality, and bytecode enhancement setup.
 
-Shared PK giúp biết **identifier nếu child tồn tại** (child ID bằng parent ID), nhưng không tự chứng minh child row có tồn tại. Vì vậy đừng kỳ vọng mọi trường hợp `fetch = LAZY` sẽ tự loại bỏ SELECT phụ ở inverse side.
+A shared PK lets Hibernate know **the identifier if the child exists** (child ID equals parent ID), but it does not prove that the child row exists. Therefore, do not expect `fetch = LAZY` to automatically eliminate extra SELECTs on the inverse side in every case.
 
-### 11.3. Bytecode enhancement và phiên bản Hibernate
+### 11.3. Bytecode enhancement and Hibernate versions
 
-Hibernate hỗ trợ bytecode enhancement cho một số hành vi lazy attribute và khả năng quản lý entity. Những ví dụ cũ có thể dùng annotation/hướng dẫn đặc biệt để tải inverse one-to-one lazy. Khả năng này thay đổi theo phiên bản và cấu hình; hãy đo SQL trên Hibernate thực tế đang dùng, thay vì giả định một câu giải thích áp dụng cho mọi bản.
+Hibernate supports bytecode enhancement for certain lazy attribute behaviors and entity management features. Older examples may use special annotations/instructions to lazy-load inverse one-to-one associations. These capabilities change across versions and configurations; measure the SQL on the actual Hibernate version you are using instead of assuming one explanation applies to every release.
 
-## 12. N+1 có thể xảy ra ngay cả với one-to-one
+## 12. N+1 can happen even with one-to-one
 
-Giả sử API liệt kê 100 tài khoản:
+Suppose an API lists 100 accounts:
 
 ```java
 List<UserAccount> accounts =
@@ -673,9 +673,9 @@ for (UserAccount a : accounts) {
 }
 ```
 
-Nếu mỗi lần tra cứu inverse profile phát sinh SQL riêng, ứng dụng có thể chạy 1 truy vấn lấy accounts cộng nhiều truy vấn profile. Trong một số cấu hình, những truy vấn phụ xảy ra sớm để ORM xác định association có tồn tại.
+If each inverse profile lookup issues a separate SQL query, the application can execute 1 query for accounts plus many profile queries. In some configurations, those extra queries happen early so the ORM can determine whether the association exists.
 
-### Chủ động fetch theo nhu cầu
+### Proactively fetching as needed
 
 ```java
 List<UserAccount> accounts =
@@ -688,9 +688,9 @@ List<UserAccount> accounts =
     .getResultList();
 ```
 
-`left join fetch` giữ lại tài khoản không có profile. Nếu dùng inner `join fetch`, account không có profile thường bị loại khỏi kết quả.
+`left join fetch` retains accounts without a profile. Using an inner `join fetch` would normally exclude accounts that have no profile.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 select a.id, a.username,
@@ -701,7 +701,7 @@ left join user_profiles p
 order by a.id;
 ```
 
-Do FK unique, mỗi account join tối đa một profile; không có việc nhân dòng kiểu collection one-to-many. Tuy vậy SELECT có thể vẫn đọc nhiều cột không cần thiết, nên với màn hình đơn giản có thể dùng DTO projection.
+Because the FK is unique, each account joins at most one profile; there is no row multiplication like with a one-to-many collection. Still, the SELECT might read many unnecessary columns, so for simple views you can use a DTO projection.
 
 ```java
 public record AccountCard(
@@ -721,24 +721,24 @@ List<AccountCard> cards = session.createSelectionQuery("""
     .getResultList();
 ```
 
-Record và package phải được định nghĩa thật trong dự án. DTO giúp tránh phụ thuộc vào lazy association sau khi Session đóng và giảm dữ liệu được hydrate nếu giao diện chỉ cần vài trường.
+The record and package must actually exist in the project. DTOs avoid relying on lazy associations after the Session closes and reduce hydrated data when the UI only needs a few fields.
 
-EntityGraph là lựa chọn khác khi muốn cấu hình fetch cho một use case mà không lặp `join fetch` trong các câu HQL.
+EntityGraph is another option when you want to configure fetching for a use case without repeating `join fetch` in HQL statements.
 
-## 13. Shared PK không khiến hai entity thành một
+## 13. A shared PK does not merge two entities into one
 
-`Customer#42` và `CustomerSettings#42` dùng cùng giá trị ID nhưng Hibernate vẫn quản lý chúng là hai entity identity khác nhau:
+`Customer#42` and `CustomerSettings#42` share the same ID value, yet Hibernate still manages them as two separate entity identities:
 
 ```text
 (Customer, 42)
 (CustomerSettings, 42)
 ```
 
-Cả hai có state, lifecycle callbacks, dirty checking và khả năng quản lý phiên bản riêng.
+Both have their own state, lifecycle callbacks, dirty checking, and version management.
 
-Nếu đặt `@Version` trên cả parent và child, việc sửa settings không tự bảo đảm tăng version parent trong mọi mapping. Cần thiết kế transaction, optimistic locking và các invariant liên quan nếu nghiệp vụ yêu cầu phối hợp thay đổi của cả hai.
+If `@Version` is placed on both parent and child, modifying settings does not automatically guarantee incrementing the parent's version in all mappings. You must design transactions, optimistic locking, and related invariants if business rules require coordinating changes to both.
 
-Nếu dữ liệu phụ thực sự chỉ là một nhóm cột thuộc **cùng một entity logic**, `@SecondaryTable` có thể là lựa chọn khác:
+If the supplementary data is really just a group of columns belonging to **the same logical entity**, `@SecondaryTable` can be an alternative:
 
 ```java
 @Entity
@@ -756,13 +756,13 @@ public class Customer {
 }
 ```
 
-Ở đây vẫn chỉ có **một entity `Customer`** trải trên nhiều bảng, khác với `Customer` và `CustomerSettings` là hai entity liên hệ `@OneToOne + @MapsId`. Không nên chọn hai entity chỉ vì schema hiện có hai bảng nếu phần dữ liệu thực sự không có lifecycle riêng.
+Here there is still only **one `Customer` entity** spanning multiple tables, unlike `Customer` and `CustomerSettings`, which are two entities linked via `@OneToOne + @MapsId`. Do not choose two entities merely because the schema currently has two tables if the extra data truly lacks an independent lifecycle.
 
-## 14. Xóa parent và xử lý khóa ngoại
+## 14. Deleting the parent and handling the foreign key
 
-Giả sử account có profile. Nếu database chỉ có FK thường, xóa account trước khi xóa profile có thể bị lỗi vì row child vẫn tham chiếu parent.
+Suppose an account has a profile. If the database only has a standard FK, deleting the account before deleting the profile can fail because the child row still references the parent.
 
-ORM có thể xử lý bằng cascade remove thích hợp:
+The ORM can handle this via an appropriate cascade remove:
 
 ```java
 @OneToOne(
@@ -773,15 +773,15 @@ ORM có thể xử lý bằng cascade remove thích hợp:
 private UserProfile profile;
 ```
 
-Nhưng cascade là **quy tắc object lifecycle của ORM**. Nếu một script SQL trực tiếp xóa parent, Java cascade không chạy. Muốn database tự xóa child trên thao tác SQL, FK phải có `ON DELETE CASCADE` phù hợp. Đó là cơ chế khác với `CascadeType.REMOVE` và có ảnh hưởng khác tới lifecycle callbacks/cache.
+However, cascade is an **ORM object lifecycle rule**. If a SQL script directly deletes the parent, Java cascade does not run. To have the database automatically delete the child on SQL operations, the FK must have an appropriate `ON DELETE CASCADE`. That is a different mechanism from `CascadeType.REMOVE` and has different effects on lifecycle callbacks and caches.
 
-Đừng cascade REMOVE từ child lên parent nếu profile chỉ là thành phần phụ; xóa hồ sơ mà xóa tài khoản thường là lỗi nghiêm trọng về nghiệp vụ.
+Do not cascade REMOVE from child to parent if the profile is merely a secondary component; deleting a profile and deleting the account is usually a serious business bug.
 
-Với shared PK, xóa child không đồng nghĩa phải xóa parent. Xóa parent có child vẫn chịu FK constraint như unique FK và cần chiến lược cascade/xóa phù hợp.
+With a shared PK, deleting the child does not mean deleting the parent. Deleting a parent that has a child is still subject to the FK constraint just like a unique FK and requires an appropriate cascade/deletion strategy.
 
-## 15. Khi nào shared PK gây bất tiện?
+## 15. When does a shared PK become inconvenient?
 
-Giả sử có yêu cầu chuyển profile từ user 10 sang user 20.
+Suppose there is a requirement to transfer a profile from user 10 to user 20.
 
 **Unique FK:**
 
@@ -789,12 +789,12 @@ Giả sử có yêu cầu chuyển profile từ user 10 sang user 20.
 profile.id = 500
 profile.user_id = 10
 
-chuyển thành
+becomes
 profile.id = 500
 profile.user_id = 20
 ```
 
-Về cấu trúc, có thể cập nhật FK nếu account 20 chưa có profile và domain cho phép. Profile vẫn giữ ID 500.
+Structurally, the FK can be updated if account 20 has no profile yet and the domain permits it. The profile still keeps ID 500.
 
 **Shared PK:**
 
@@ -802,11 +802,11 @@ Về cấu trúc, có thể cập nhật FK nếu account 20 chưa có profile v
 settings.customer_id = 10 (PK + FK)
 ```
 
-Muốn gắn settings với customer 20 thì phải thay primary key từ 10 sang 20. **Identifier của managed entity không được xem như một field thông thường có thể đổi tùy tiện.** Điều này có thể đòi xóa entity cũ và tạo entity mới, với những rủi ro về identity và tính toàn vẹn.
+To attach the settings to customer 20, the primary key would have to change from 10 to 20. **A managed entity's identifier must not be treated like a regular field that can be changed arbitrarily.** This may require deleting the old entity and creating a new one, with risks to identity and integrity.
 
-Vì vậy, nếu child có khả năng đổi parent, hoặc có các hệ thống bên ngoài tham chiếu ID child, unique FK với ID riêng thường linh hoạt hơn.
+Therefore, if a child might change parents, or external systems reference the child's ID, a unique FK with its own ID is usually more flexible.
 
-Ngoài ra, trong một persistence context, tạo hai instance child khác nhau cùng shared ID có thể gây conflict entity identity. Khi chỉ thay theme hoặc vài thuộc tính, cập nhật managed child hiện hữu phù hợp hơn:
+Additionally, within a persistence context, creating two different child instances with the same shared ID can cause entity identity conflicts. When only changing the theme or a few attributes, updating the existing managed child is more appropriate:
 
 ```java
 CustomerSettings settings =
@@ -817,9 +817,9 @@ if (settings != null) {
 }
 ```
 
-## 16. Concurrency: unique constraint không thể chỉ thay bằng pre-check
+## 16. Concurrency: a unique constraint cannot be replaced by a pre-check alone
 
-Giả sử hai request đồng thời muốn tạo profile cho account 10:
+Suppose two concurrent requests try to create a profile for account 10:
 
 ```mermaid
 sequenceDiagram
@@ -827,143 +827,143 @@ sequenceDiagram
     participant DB as Database
     participant B as Transaction B
     A->>DB: SELECT profile WHERE user_id=10
-    DB-->>A: Chưa có
+    DB-->>A: Not found
     B->>DB: SELECT profile WHERE user_id=10
-    DB-->>B: Chưa có
+    DB-->>B: Not found
     A->>DB: INSERT profile(user_id=10)
     B->>DB: INSERT profile(user_id=10)
-    DB-->>A: Một transaction có thể commit
-    DB-->>B: Một transaction có thể bị UNIQUE violation
+    DB-->>A: One transaction can commit
+    DB-->>B: One transaction can hit a UNIQUE violation
 ```
 
-Truy vấn “đã tồn tại chưa?” tại service chỉ giúp trả thông báo sớm, không loại race condition. Schema phải có `UNIQUE(user_id)` hoặc `PRIMARY KEY(user_id)` theo thiết kế. Nếu không có constraint thực, hai giao dịch có thể ghi ra dữ liệu trái mô hình.
+Querying "does it already exist?" in the service only helps return an early message; it does not eliminate the race condition. The schema must have `UNIQUE(user_id)` or `PRIMARY KEY(user_id)` by design. Without a real constraint, two transactions can write data that violates the model.
 
-Lỗi có thể xuất hiện khi JDBC thực hiện INSERT, lúc flush hoặc commit tùy DBMS/constraint. Sau lỗi ghi, cần rollback và kết thúc unit of work bị thất bại; không tiếp tục dùng Session như thể persistence context còn nhất quán.
+The error may occur when JDBC executes the INSERT, at flush, or at commit depending on the DBMS and constraint. After a write failure, roll back and end the failed unit of work; do not continue using the Session as if the persistence context were still consistent.
 
-Nếu dùng optimistic locking `@Version` trên account, nó có thể hỗ trợ phát hiện cập nhật cạnh tranh **trên cùng hàng account**, nhưng không thay thế uniqueness giữa hai profile độc lập.
+If optimistic locking `@Version` is used on the account, it can help detect concurrent updates **on the same account row**, but it does not replace uniqueness across two independent profiles.
 
-## 17. Debug lỗi mapping và hiệu năng
+## 17. Debugging mapping and performance issues
 
-Để chẩn đoán one-to-one, cần xem cả **entity mapping**, **DDL thực tế** và **SQL Hibernate đã chạy**.
+To diagnose a one-to-one mapping, examine the **entity mapping**, the **actual DDL**, and the **SQL Hibernate executed**.
 
-### 17.1. Bật SQL logging khi cần
+### 17.1. Enabling SQL logging when needed
 
-Với Hibernate ORM 6+ trong Spring Boot:
+With Hibernate ORM 6+ in Spring Boot:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Không nên bật bind TRACE lâu dài ở production vì dữ liệu nhạy cảm có thể xuất hiện trong log. Phiên bản Hibernate cũ có thể dùng tên logger bind khác.
+Do not leave bind TRACE enabled long-term in production because sensitive data may appear in logs. Older Hibernate versions may use a different bind logger name.
 
-### 17.2. Kiểm tra schema database
+### 17.2. Checking the database schema
 
-Với unique FK, cần xác nhận:
+With a unique FK, verify:
 
 ```text
 user_profiles.id       : PRIMARY KEY
 user_profiles.user_id  : FOREIGN KEY users(id)
 user_profiles.user_id  : UNIQUE
-user_profiles.user_id  : NOT NULL (nếu profile bắt buộc có user)
+user_profiles.user_id  : NOT NULL (if profile requires a user)
 ```
 
-Với shared PK:
+With a shared PK:
 
 ```text
 customer_settings.customer_id : PRIMARY KEY
 customer_settings.customer_id : FOREIGN KEY customers(id)
 ```
 
-Đừng dựa vào `@JoinColumn(unique = true)` để kết luận production có constraint. Nếu schema generation bị tắt, annotation chỉ là metadata Hibernate. Một migration chưa được chạy hoặc schema drift có thể phá cardinality. `hbm2ddl.auto=validate` cũng không phải công cụ kiểm toán toàn diện mọi unique/FK constraint ở mọi dialect.
+Do not rely on `@JoinColumn(unique = true)` to conclude production has the constraint. If schema generation is disabled, the annotation is only Hibernate metadata. An unapplied migration or schema drift can break cardinality. `hbm2ddl.auto=validate` is also not a comprehensive audit of every unique/FK constraint across all dialects.
 
-### 17.3. Bảng lỗi thường gặp
+### 17.3. Common error table
 
-| Triệu chứng | Giải thích khả dĩ | Điểm cần kiểm tra |
+| Symptom | Possible explanation | What to check |
 |---|---|---|
-| Một user có hai profile trong DB | Thiếu unique FK thực | DDL và migration |
-| Thêm profile báo unique constraint | User đã có profile hoặc race | Giá trị `user_id`, transaction |
-| `PropertyValueException` khi flush | Owning side null dù association bắt buộc | Helper gán child.user, nullability |
-| `TransientPropertyValueException` | Child tham chiếu parent transient chưa được persist | Thứ tự persist/cascade |
-| `@MapsId` không tạo child ID như mong đợi | Chưa gán parent hoặc mapping ID sai | `@Id`, `@MapsId`, `@JoinColumn` |
-| `LazyInitializationException` | Truy cập association sau Session đóng | Fetch plan và transaction boundary |
-| Nhiều SELECT khi đọc list account | Inverse one-to-one/fetch chưa phù hợp | SQL log, DTO, join fetch |
-| Xóa account báo FK violation | Child còn tham chiếu | Cascade/xóa child/ON DELETE |
-| Thay child gặp lỗi unique/PK | Child cũ chưa xóa hoặc trùng identity | Quy trình replace và flush |
-| SQL join tạo nhiều row hơn mong đợi | Schema đã vi phạm uniqueness hoặc join không đúng | Constraint và dữ liệu thực |
+| One user has two profiles in DB | Missing real unique FK | DDL and migrations |
+| Adding profile reports unique constraint | User already has a profile or race condition | `user_id` value, transactions |
+| `PropertyValueException` on flush | Owning side null despite required association | Helper assigning `child.user`, nullability |
+| `TransientPropertyValueException` | Child references an unpersisted transient parent | Persist order/cascade |
+| `@MapsId` does not generate child ID as expected | Parent not assigned or wrong ID mapping | `@Id`, `@MapsId`, `@JoinColumn` |
+| `LazyInitializationException` | Accessing association after Session closed | Fetch plan and transaction boundary |
+| Multiple SELECTs when listing accounts | Inverse one-to-one/fetch unsuitable | SQL log, DTO, join fetch |
+| Deleting account fails with FK violation | Child still references it | Cascade/child deletion/ON DELETE |
+| Replacing child hits unique/PK error | Old child not yet deleted or duplicate identity | Replace and flush workflow |
+| SQL join produces more rows than expected | Schema already violated uniqueness or wrong join | Constraints and actual data |
 
-Hibernate/driver/framework có thể bọc lỗi DB trong nhiều exception khác nhau. Nên xem nguyên nhân gốc, SQLSTATE và tên constraint thay vì chỉ khớp nội dung message.
+Hibernate/drivers/frameworks may wrap DB errors in various exceptions. Inspect the root cause, SQLSTATE, and constraint name instead of merely matching message text.
 
-## 18. Chọn cách thiết kế theo tình huống
+## 18. Choosing a design by scenario
 
-**Tình huống A: hồ sơ có định danh riêng.**
+**Scenario A: the profile has an independent identity.**
 
-Yêu cầu có API `/profiles/{profileId}`, lưu lịch sử độc lập, có thể chuyển profile giữa tài khoản. Chọn **unique FK**:
+Requirements include an API `/profiles/{profileId}`, independent history tracking, or moving profiles between accounts. Choose **unique FK**:
 
 ```text
 user_accounts(id PK)
 user_profiles(id PK, user_id FK UNIQUE NOT NULL)
 ```
 
-**Tình huống B: settings phụ thuộc hoàn toàn vào customer.**
+**Scenario B: settings depend completely on the customer.**
 
-Không có lý do cấp ID riêng, không chuyển settings qua customer khác; chỉ cần tải theo customer ID. Chọn **shared PK**:
+No reason to issue a separate ID, no moving settings to another customer; only needs loading by customer ID. Choose **shared PK**:
 
 ```text
 customers(id PK)
 customer_settings(customer_id PK + FK)
 ```
 
-**Tình huống C: thông tin phụ chỉ là các cột của cùng entity.**
+**Scenario C: supplementary info is just columns of the same entity.**
 
-Không cần lifecycle entity riêng, nhưng schema muốn tách một số cột. Có thể cân nhắc `@SecondaryTable` thay vì tạo một entity mới với `@OneToOne`.
+No separate entity lifecycle is needed, yet the schema splits out some columns. Consider `@SecondaryTable` instead of creating a new entity with `@OneToOne`.
 
-**Tình huống D: mỗi account có nhiều hồ sơ phiên bản lịch sử.**
+**Scenario D: each account has multiple historical profile versions.**
 
-Nếu một account được phép có profile cũ và profile mới, quan hệ toàn bộ tập hồ sơ **không còn là one-to-one**. Có thể mô hình one-to-many cho lịch sử và một tham chiếu tới hồ sơ hiện hành, hoặc một unique constraint có điều kiện trên bản ghi active tùy DBMS. Đừng áp `@OneToOne` lên một quan hệ thực chất là one-to-many theo thời gian.
+If an account is allowed to have old profiles and a new profile, the relationship across all profiles **is no longer one-to-one**. You can model a one-to-many for history plus a reference to the current profile, or a conditional unique constraint on active records depending on the DBMS. Do not force `@OneToOne` onto what is actually a one-to-many relationship over time.
 
-## 19. Quy trình thiết kế quan hệ một–một
+## 19. Workflow for designing a one-to-one relationship
 
-1. **Xác định cardinality:** mỗi parent có 0..1 hay bắt buộc 1 child? Child có bắt buộc thuộc parent?
-2. **Xác định identity:** child cần ID riêng hay dùng ID parent?
-3. **Thiết kế DDL:** unique FK hoặc shared PK/FK; thêm nullability và FK constraint đúng.
-4. **Chỉ định owning side:** nơi khai báo `@JoinColumn`; nếu hai chiều, inverse dùng `mappedBy` đúng field Java.
-5. **Thiết kế helper:** giữ cả hai reference Java đồng bộ khi tạo/gỡ quan hệ.
-6. **Chọn cascade và orphan removal:** theo vòng đời nghiệp vụ, tránh xóa ngược parent ngoài ý muốn.
-7. **Chọn fetch:** nhìn vào truy vấn thực tế và trường nào UI cần; không mặc định inverse LAZY sẽ không có SQL phụ.
-8. **Đặt transaction boundary:** persist/update/delete dưới giao dịch phù hợp; xử lý uniqueness race.
-9. **Kiểm tra schema production và SQL:** Hibernate metadata không thay thế migration.
+1. **Determine cardinality:** does each parent have 0..1 or strictly 1 child? Must the child belong to a parent?
+2. **Determine identity:** does the child need a separate ID or reuse the parent's ID?
+3. **Design DDL:** unique FK or shared PK/FK; add proper nullability and FK constraints.
+4. **Designate the owning side:** where `@JoinColumn` is declared; if bidirectional, the inverse uses `mappedBy` with the exact Java field name.
+5. **Design helpers:** keep both Java references synchronized when attaching/detaching the relationship.
+6. **Choose cascade and orphan removal:** match business lifecycle rules and avoid unintended upward deletion of the parent.
+7. **Choose fetch strategy:** look at actual queries and which fields the UI needs; do not assume inverse LAZY will avoid extra SQL.
+8. **Set transaction boundaries:** persist/update/delete under appropriate transactions; handle uniqueness races.
+9. **Verify production schema and SQL:** Hibernate metadata does not replace migrations.
 
 ```mermaid
 flowchart TD
-    A["Có cần hai entity độc lập?"] -->|Không| ST["Một entity hoặc @SecondaryTable"]
-    A -->|Có| B{"Child cần ID riêng?"}
-    B -->|Có| FK["Unique foreign key\n@OneToOne + @JoinColumn(unique=true)"]
-    B -->|Không| SPK["Shared primary key\n@Id + @MapsId + @OneToOne"]
-    FK --> M["Xác định owner / mappedBy"]
+    A["Are two independent entities needed?"] -->|No| ST["One entity or @SecondaryTable"]
+    A -->|Yes| B{"Does child need a separate ID?"}
+    B -->|Yes| FK["Unique foreign key\n@OneToOne + @JoinColumn(unique=true)"]
+    B -->|No| SPK["Shared primary key\n@Id + @MapsId + @OneToOne"]
+    FK --> M["Define owner / mappedBy"]
     SPK --> M
     M --> C["Cascade, orphanRemoval, fetch"]
-    C --> D["Migration, DB constraints và SQL thực"]
+    C --> D["Migrations, DB constraints, and actual SQL"]
 ```
 
-## 20. Những nhầm lẫn điển hình
+## 20. Typical misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Statement | Correct understanding |
 |---|---|
-| “Khai báo `@OneToOne` là database không thể có hai child.” | Cần unique FK hoặc shared primary key thực ở DB. |
-| “`mappedBy` là tên cột SQL.” | Đó là tên property Java trên owning side. |
-| “Owning side là bên gọi `persist()` trước.” | Owning side là bên ánh xạ FK; thứ tự persist không quyết định. |
-| “`optional=false` ở parent khiến mọi parent có child.” | FK một chiều không tự bảo đảm chiều tồn tại ngược lại. |
-| “`nullable=false` và `unique=true` giống nhau.” | Chúng bảo vệ hai điều khác nhau. |
-| “Shared PK cũng cần child `@GeneratedValue`.” | Child lấy ID qua `@MapsId` từ parent. |
-| “Cùng ID nghĩa là cùng entity Java.” | Identity còn bao gồm entity type; hai lớp vẫn riêng. |
-| “`CascadeType.ALL` nên đặt ở cả hai phía.” | Cascade cần theo vòng đời; xóa từ child lên parent rất nguy hiểm. |
-| “`fetch=LAZY` chắc chắn không có SELECT phụ.” | Inverse one-to-one có thể cần truy vấn xác định child. |
-| “`orphanRemoval` luôn thay child mới trong một flush an toàn.” | Thứ tự SQL có thể đụng UNIQUE hoặc PK. |
-| “Có thể đổi parent của child dùng shared PK bằng setter.” | Đổi parent làm thay identifier child, không phải cập nhật FK thường. |
-| “`@SecondaryTable` là một cách viết khác của hai entity one-to-one.” | `@SecondaryTable` vẫn chỉ có một entity trải trên nhiều bảng. |
+| "Declaring `@OneToOne` means the database cannot have two children." | A real unique FK or shared primary key is needed in the DB. |
+| "`mappedBy` is the SQL column name." | It is the Java property name on the owning side. |
+| "The owning side is whichever side calls `persist()` first." | The owning side is the side mapping the FK; persist order does not decide it. |
+| "`optional=false` on the parent ensures every parent has a child." | A unidirectional FK does not enforce existence in the reverse direction. |
+| "`nullable=false` and `unique=true` are the same." | They enforce two different things. |
+| "A shared PK also needs `@GeneratedValue` on the child." | The child obtains its ID via `@MapsId` from the parent. |
+| "Same ID means the same Java entity." | Identity also includes entity type; the two classes remain distinct. |
+| "`CascadeType.ALL` should be put on both sides." | Cascade must follow lifecycle rules; deleting upward from child to parent is very dangerous. |
+| "`fetch=LAZY` guarantees no extra SELECT." | An inverse one-to-one may need a query to determine whether a child exists. |
+| "`orphanRemoval` always replaces a child safely in one flush." | SQL execution order can hit UNIQUE or PK conflicts. |
+| "You can change the parent of a shared-PK child with a setter." | Changing the parent alters the child's identifier, not a normal FK update. |
+| "`@SecondaryTable` is just another way to write two one-to-one entities." | `@SecondaryTable` still represents a single entity spanning multiple tables. |
 
-## 21. Ghi nhớ bằng hai đoạn mapping
+## 21. Remember with two mapping snippets
 
 **Unique foreign key:**
 
@@ -980,8 +980,8 @@ class UserProfile {
 ```
 
 ```text
-user_profiles.id       = PK riêng của profile
-user_profiles.user_id  = FK tới users.id
+user_profiles.id       = profile's own PK
+user_profiles.user_id  = FK to users.id
 user_profiles.user_id  = UNIQUE
 ```
 
@@ -1001,17 +1001,17 @@ class CustomerSettings {
 ```
 
 ```text
-customer_settings.customer_id = PK của settings
-customer_settings.customer_id = FK tới customers.id
+customer_settings.customer_id = settings' PK
+customer_settings.customer_id = FK to customers.id
 ```
 
-Cách quyết định ngắn gọn:
+Concise decision rule:
 
-- Nếu child **cần identity độc lập**, dùng unique FK.
-- Nếu child **được nhận diện hoàn toàn bởi parent**, dùng shared PK với `@MapsId`.
-- Nếu quan hệ có **hai chiều**, một phía là owning side và phía còn lại dùng `mappedBy`.
-- Nếu child **phụ thuộc vòng đời** vào parent, cân nhắc cascade/orphanRemoval theo đúng hướng.
-- Nếu cần tối ưu đọc, quan sát lazy behavior và dùng join fetch/DTO khi phù hợp.
-- Trong mọi trường hợp, kiểm tra **DDL thực tế và database constraints** để bảo đảm Hibernate mapping và dữ liệu lưu trữ phản ánh cùng một quan hệ một–một.
+- If the child **needs an independent identity**, use a unique FK.
+- If the child **is identified completely by the parent**, use a shared PK with `@MapsId`.
+- If the relationship is **bidirectional**, one side is the owning side and the other uses `mappedBy`.
+- If the child **depends in lifecycle** on the parent, consider cascade/orphanRemoval in the right direction.
+- If optimizing reads, observe lazy behavior and use join fetch or DTOs where appropriate.
+- In all cases, check the **actual DDL and database constraints** to ensure the Hibernate mapping and stored data reflect the same one-to-one relationship.
 
-Một thiết kế đáng tin cậy bắt đầu từ câu hỏi nghiệp vụ: **“Phần dữ liệu phụ có định danh riêng hay nó chính là phần mở rộng của parent?”** Trả lời câu đó sẽ dẫn tới khóa ngoại duy nhất hoặc khóa chính dùng chung, rồi mới hoàn thiện annotation, transaction và chiến lược fetch tương ứng.
+A reliable design begins with a business question: **"Does the supplementary data have its own identity, or is it an extension of the parent?"** Answering that leads directly to either a unique foreign key or a shared primary key, after which you finalize the corresponding annotations, transactions, and fetch strategy.

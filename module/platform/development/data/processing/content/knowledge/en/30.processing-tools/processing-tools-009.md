@@ -1,72 +1,72 @@
-# Chọn SQL hoặc công cụ xử lý dữ liệu theo vị trí tính toán
+# Choosing SQL or Data Processing Tools by Compute Locality
 
-Trong chương **Công cụ xử lý** của module **DATA_PROCESSING**, một pipeline có thể chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp dữ liệu bằng **SQL**, **Java Collections và Stream API**, một công cụ batch như **Spring Batch**, hoặc nền tảng streaming/phân tán. Chọn công cụ không chỉ là chọn ngôn ngữ lập trình: điều quan trọng là **phép tính nên diễn ra ở đâu, dữ liệu đang nằm ở đâu và cần di chuyển bao nhiêu dữ liệu**.
+In the **Processing Tools** chapter of the **DATA_PROCESSING** module, a pipeline can normalize, filter, transform, group, join, and aggregate data using **SQL**, **Java Collections and the Stream API**, a batch tool such as **Spring Batch**, or a streaming/distributed platform. Choosing a tool is not merely picking a programming language: what matters is **where the computation should take place, where the data resides, and how much data must move**.
 
-Một quy tắc khởi đầu hữu ích là **đẩy phép lọc, chiếu cột, join và tổng hợp phù hợp đến gần nơi lưu dữ liệu**, sau đó đưa phần dữ liệu thật sự cần thiết sang ứng dụng Java để xử lý nghiệp vụ hoặc tích hợp dịch vụ ngoài. Quy tắc này không tuyệt đối: database cũng có giới hạn tài nguyên, một số bước rất khó biểu đạt bằng SQL, và pipeline đôi khi phải xử lý sự kiện liên tục hoặc dữ liệu nằm trên nhiều máy.
+A useful starting rule is to **push suitable filtering, column projection, joins, and aggregations close to where data is stored**, then bring only the truly needed data into the Java application for business logic or external service integration. This rule is not absolute: databases also have resource limits, some steps are very hard to express in SQL, and pipelines sometimes process continuous events or data spread across multiple machines.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Phân biệt **compute locality** (vị trí thực thi phép tính) và **data locality** (vị trí dữ liệu).
-- Chọn SQL, Java, công cụ batch hay nền tảng phân tán dựa trên chi phí truyền dữ liệu, tài nguyên, độ trễ, tính đúng và khả năng phục hồi.
-- Biết khi nào nên thực hiện **predicate pushdown**, **projection pushdown**, **aggregation pushdown** hoặc **join pushdown**.
-- So sánh một phép lọc và tổng hợp bằng SQL với Java Stream API trên cùng tập dữ liệu.
-- Thiết kế pipeline lai giữa DB, Java và dịch vụ ngoài, có giới hạn đồng thời, transaction và kiểm chứng kết quả.
-- Nhận diện những khác biệt về `NULL`, kiểu số, múi giờ, thứ tự, snapshot và xử lý lỗi có thể khiến hai cách triển khai cho kết quả khác nhau.
+- Distinguish **compute locality** (where computation executes) from **data locality** (where data resides).
+- Choose SQL, Java, a batch tool, or a distributed platform based on data transfer cost, resources, latency, correctness, and recoverability.
+- Know when to perform **predicate pushdown**, **projection pushdown**, **aggregation pushdown**, or **join pushdown**.
+- Compare filtering and aggregation in SQL against the Java Stream API on the same dataset.
+- Design a hybrid pipeline across DB, Java, and external services with concurrency limits, transactions, and result verification.
+- Identify differences in `NULL`, numeric types, time zones, ordering, snapshots, and error handling that can cause two implementations to return different results.
 
-## 1. Vị trí tính toán ảnh hưởng thế nào đến pipeline?
+## 1. How Does Compute Locality Affect the Pipeline?
 
-Giả sử bảng `orders` trong PostgreSQL có 20 triệu giao dịch. Một job chỉ cần tổng doanh thu theo vùng cho một ngày. Có hai hướng triển khai:
+Suppose an `orders` table in PostgreSQL has 20 million transactions. A job only needs total revenue by region for one day. There are two implementation paths:
 
-**Cách A — Chuyển nhiều dữ liệu về Java rồi tính:**
+**Approach A — Transfer lots of data to Java and compute there:**
 
 ```mermaid
 flowchart LR
-    DB1[("Database: bảng orders")] -->|Nhiều dòng qua mạng| APP1["Ứng dụng Java"]
+    DB1[("Database: orders table")] -->|Many rows over network| APP1["Java application"]
     APP1 --> F1["Stream filter / map / groupBy"]
-    F1 --> OUT1["Báo cáo theo vùng"]
+    F1 --> OUT1["Report by region"]
 ```
 
-**Cách B — Để database lọc và tổng hợp:**
+**Approach B — Let the database filter and aggregate:**
 
 ```mermaid
 flowchart LR
-    DB2[("Database: bảng orders")] --> SQL2["SQL WHERE + GROUP BY"]
-    SQL2 -->|Ít dòng kết quả| APP2["Ứng dụng Java"]
-    APP2 --> OUT2["Kiểm tra / xuất báo cáo"]
+    DB2[("Database: orders table")] --> SQL2["SQL WHERE + GROUP BY"]
+    SQL2 -->|Few result rows| APP2["Java application"]
+    APP2 --> OUT2["Validate / export report"]
 ```
 
-Cách B thường giảm đáng kể số dòng truyền qua mạng và bộ nhớ cần giữ trong ứng dụng. Tuy nhiên, nó tiêu thụ CPU, I/O và bộ nhớ bên DB. Nếu truy vấn tổng hợp quá nặng, chạy vào giờ cao điểm có thể ảnh hưởng các giao dịch trực tuyến. Khi đó, một read replica, hệ thống phân tích dữ liệu hoặc batch engine đọc dữ liệu từ một bản sao có thể phù hợp hơn.
+Approach B usually cuts network row transfer and JVM memory usage dramatically. However, it consumes DB CPU, I/O, and memory. If the aggregation query is too heavy, running it during peak hours can impact online transactions. In that case, a read replica, analytical data warehouse, or batch engine reading from a copy may be more suitable.
 
-**Điểm cốt lõi:** Tối ưu toàn pipeline, bao gồm cả nguồn, mạng, ứng dụng, hệ thống đích và yêu cầu vận hành; không chỉ tối ưu thời gian của một hàm Java hay một câu SQL.
+**Core point:** Optimize the entire pipeline, including source, network, application, target system, and operational constraints — not just the runtime of one Java function or one SQL query.
 
-## 2. Các nơi có thể thực thi phép tính
+## 2. Where Computation Can Execute
 
-| Vị trí tính toán | Công cụ tiêu biểu | Thế mạnh | Giới hạn chính |
+| Compute Location | Representative Tools | Strengths | Key Limitations |
 | --- | --- | --- | --- |
-| **Trong database** | SQL, view, stored query, analytic SQL | Lọc, join, tổng hợp gần bảng và index; giảm dữ liệu trả về | Có thể gây tải DB; một số logic nghiệp vụ khó diễn đạt |
-| **Trong JVM của ứng dụng** | Java Collections, Stream API, JDBC | Biến đổi tùy biến, tích hợp thư viện, kiểm thử nghiệp vụ, kiểm soát luồng | Phải chuyển dữ liệu về; RAM và CPU ứng dụng hữu hạn |
-| **Trong batch worker** | Spring Batch: Reader/Processor/Writer | Chunk, restart, transaction, skip/retry, quản lý job | Cần thiết kế đọc/ghi, checkpoint và idempotency |
-| **Trong engine xử lý phân tán** | Spark, Flink, engine phân tán khác | Xử lý tập lớn hoặc trạng thái phân tán vượt năng lực một máy | Chi phí shuffle, network, điều phối, checkpoint |
-| **Trong streaming pipeline** | Kafka Streams, Flink, hệ thống stream tương đương | Sự kiện liên tục, xử lý incremental, cửa sổ thời gian và trạng thái | Event time, dữ liệu đến trễ, ordering, state recovery phức tạp |
+| **In the database** | SQL, views, stored queries, analytic SQL | Filters, joins, aggregates near tables and indexes; shrinks returned data | Can load the DB; some business logic is awkward to express |
+| **In the application JVM** | Java Collections, Stream API, JDBC | Custom transformations, library integration, business testing, flow control | Must transfer data over; app RAM and CPU are finite |
+| **In a batch worker** | Spring Batch: Reader/Processor/Writer | Chunks, restarts, transactions, skip/retry, job management | Requires explicit read/write, checkpoint, and idempotency design |
+| **In a distributed engine** | Spark, Flink, other distributed engines | Handles large datasets or distributed state beyond one machine | Shuffle, network, coordination, and checkpoint overhead |
+| **In a streaming pipeline** | Kafka Streams, Flink, equivalent stream systems | Continuous events, incremental processing, time windows and state | Event time, late data, ordering, complex state recovery |
 
-Trong thực tế, **một pipeline có thể kết hợp nhiều vị trí**: DB lọc nhanh theo thời gian; Java gọi API làm giàu; batch worker chuẩn hóa và lưu staging; SQL tổng hợp trên dữ liệu đã chuẩn hóa; một job khác xuất báo cáo.
+In practice, **one pipeline can combine multiple locations**: DB filters quickly by date; Java calls APIs to enrich; a batch worker normalizes and writes staging; SQL aggregates normalized data; another job exports reports.
 
-### "Đặt tính toán gần dữ liệu" không có nghĩa "mọi thứ phải viết bằng SQL"
+### "Placing Compute Near Data" Does Not Mean "Write Everything in SQL"
 
-Chỉ nên đẩy phép tính xuống database khi nó phù hợp với khả năng thực thi và tài nguyên của DB. Ví dụ, một quy tắc phát hiện gian lận cần gọi mô hình ML nội bộ hoặc HTTP API thường phù hợp với worker Java hơn việc gọi dịch vụ ngoài từ stored procedure trong database. Ngược lại, tải toàn bộ bảng lên JVM chỉ để `WHERE status = 'PAID'` là bỏ qua khả năng lọc ngay tại nguồn.
+Only push computation to the database when it fits the DB's execution strengths and resources. For example, fraud detection rules calling an internal ML model or HTTP API usually belong in a Java worker rather than invoking external services from a database stored procedure. Conversely, loading an entire table into the JVM just to filter `WHERE status = 'PAID'` ignores filtering right at the source.
 
-## 3. Bốn kỹ thuật đẩy phép tính về nguồn dữ liệu
+## 3. Four Techniques to Push Computation Toward the Data Source
 
-### 3.1. Predicate pushdown: lọc càng sớm càng tốt
+### 3.1. Predicate Pushdown: Filter as Early as Possible
 
-Thay vì chạy:
+Instead of running:
 
 ```sql
 SELECT order_id, status, amount_vnd, region, created_at
 FROM orders;
 ```
 
-rồi dùng `stream().filter(...)` để chọn một ngày và trạng thái thanh toán, hãy gửi điều kiện lọc xuống DB:
+and using `stream().filter(...)` to pick a day and payment status, send the filter conditions down to the DB:
 
 ```sql
 SELECT order_id, amount_vnd, region
@@ -76,13 +76,13 @@ WHERE status = 'PAID'
   AND created_at <  TIMESTAMPTZ '2026-11-29 00:00:00+00';
 ```
 
-Đây là ví dụ cú pháp **PostgreSQL**. Khoảng thời gian **[bắt đầu, kết thúc)** giúp không trùng bản ghi tại ranh giới hai ngày. Một ngày nghiệp vụ theo múi giờ Việt Nam cần chuyển chính xác hai mốc ngày tại `Asia/Ho_Chi_Minh` sang `Instant`/UTC trước khi truy vấn; không được mặc định "ngày ở Việt Nam" chính là "ngày UTC".
+This example uses **PostgreSQL** syntax. The half-open interval **[start, end)** prevents duplicating records at day boundaries. A business day in Vietnam's time zone requires accurately converting both `Asia/Ho_Chi_Minh` boundaries to `Instant`/UTC before querying; never assume "a day in Vietnam" equals "a UTC day".
 
-Không phải mọi điều kiện đều được thực thi sớm: database optimizer sẽ quyết định kế hoạch thực tế. Có thể kiểm tra bằng `EXPLAIN` và chỉ số I/O.
+Not every condition is always evaluated early: the database optimizer chooses the actual plan. Verify using `EXPLAIN` and I/O metrics.
 
-### 3.2. Projection pushdown: chỉ lấy cột cần thiết
+### 3.2. Projection Pushdown: Select Only Required Columns
 
-Nếu pipeline chỉ cần `order_id`, `amount_vnd` và `region`, tránh `SELECT *`. Dù số hàng không đổi, giảm số cột giúp giảm dữ liệu truyền, chi phí giải mã JDBC và lượng dữ liệu giữ trong bộ nhớ JVM.
+If the pipeline only needs `order_id`, `amount_vnd`, and `region`, avoid `SELECT *`. Even with the same row count, selecting fewer columns reduces network bytes, JDBC decoding overhead, and JVM memory retention.
 
 ```sql
 SELECT order_id, amount_vnd, region
@@ -90,11 +90,11 @@ FROM orders
 WHERE status = 'PAID';
 ```
 
-Điều này còn giúp tránh vô tình đưa dữ liệu nhạy cảm như địa chỉ, số điện thoại hoặc thông tin thanh toán không phục vụ mục tiêu xử lý sang ứng dụng khác.
+This also helps avoid accidentally shipping sensitive fields like addresses, phone numbers, or payment details unnecessary for processing into other applications.
 
-### 3.3. Aggregation pushdown: tổng hợp ở nơi dữ liệu đang nằm
+### 3.3. Aggregation Pushdown: Aggregate Where Data Resides
 
-Khi cần số giao dịch và doanh thu theo vùng, hãy để DB thực hiện `GROUP BY`:
+When you need transaction counts and revenue by region, let the DB execute `GROUP BY`:
 
 ```sql
 SELECT region,
@@ -106,11 +106,11 @@ GROUP BY region
 ORDER BY region;
 ```
 
-DB có thể sử dụng thuật toán hash aggregation hoặc sort aggregation, chọn cách truy cập phù hợp với thống kê và index. Kết quả chuyển về chỉ còn số dòng tương ứng các nhóm, thay vì toàn bộ giao dịch. Nhưng nếu số nhóm gần bằng số dòng (ví dụ group theo ID duy nhất) thì lợi ích giảm dữ liệu sẽ nhỏ hơn.
+The DB can apply hash aggregation or sort aggregation, choosing access paths using statistics and indexes. Only the grouped rows return over the wire instead of all raw transactions. However, if group count nears row count (e.g., grouping by a unique ID), the data-reduction benefit shrinks.
 
-### 3.4. Join pushdown: ghép bảng tại nơi có thể truy cập cả hai phía
+### 3.4. Join Pushdown: Join Tables Where Both Sides Are Accessible
 
-Ví dụ DB lưu `orders` và `customers`:
+For example, the DB holds both `orders` and `customers`:
 
 ```sql
 SELECT o.order_id, o.amount_vnd, c.segment
@@ -119,15 +119,15 @@ JOIN customers c ON c.customer_id = o.customer_id
 WHERE o.status = 'PAID';
 ```
 
-Khi hai bảng cùng nằm trong DB và có khóa join phù hợp, SQL cho optimizer cơ hội chọn join strategy và giảm số vòng đi mạng. So sánh với Java thực hiện một truy vấn `SELECT customer ...` cho **mỗi đơn hàng** có thể tạo vấn đề **N+1 queries**.
+When both tables live in the same DB with proper join keys, SQL lets the optimizer choose a join strategy and eliminates network round trips. Contrast this with Java running a `SELECT customer ...` query for **each order**, which creates the **N+1 queries** problem.
 
-Nếu phía cần join nằm trong HTTP API khác, không thể giả định SQL có quyền hoặc khả năng truy cập. Khi ấy nên cân nhắc **bulk lookup**, cache có thời hạn, đồng bộ bảng tra cứu về kho dữ liệu, hoặc bước làm giàu chuyên dụng trong Java.
+If the join partner lives behind another HTTP API, SQL cannot be assumed to have access. In that case, consider **bulk lookups**, time-bounded caching, syncing lookup tables to a data store, or a dedicated enrichment step in Java.
 
-**Không pushdown bằng mọi giá:** Nếu join tạo bùng nổ số hàng do quan hệ một-nhiều, hoặc việc join qua DB khác gây truyền dữ liệu phân tán rất lớn, hãy xét lại thứ tự lọc, cardinality và nơi thực thi.
+**Do not push down blindly:** If a join causes row explosion from a one-to-many relationship, or joining across separate DB clusters transfers massive distributed data, re-evaluate filter ordering, cardinality, and execution location.
 
-## 4. Ví dụ đầy đủ: tính doanh thu theo vùng bằng SQL
+## 4. Complete Example: Calculating Regional Revenue in SQL
 
-Giả sử bài toán thống kê đơn đã thanh toán trong ngày **28/11/2026 theo UTC**. Dữ liệu mẫu có năm đơn:
+Suppose the task is to summarize paid orders on **2026-11-28 UTC**. Sample data has five orders:
 
 | order_id | region | status | amount_vnd | created_at (UTC) |
 | ---: | --- | --- | ---: | --- |
@@ -137,7 +137,7 @@ Giả sử bài toán thống kê đơn đã thanh toán trong ngày **28/11/202
 | 4 | HN | CANCELLED | 40000 | 2026-11-28 19:00 |
 | 5 | HN | PAID | 60000 | 2026-11-29 00:00 |
 
-### 4.1. Tạo dữ liệu thử bằng PostgreSQL
+### 4.1. Creating Sample Data in PostgreSQL
 
 ```sql
 CREATE TABLE orders (
@@ -158,9 +158,9 @@ VALUES
     (5, 'HN',  'PAID',       60000, '2026-11-29 00:00:00+00');
 ```
 
-Ví dụ này giả định bảng `orders` chưa tồn tại trong môi trường thực hành. Đối với database sản xuất, cần chạy truy vấn đọc trên dữ liệu có thật và tuân thủ cách quản lý schema của hệ thống.
+This example assumes `orders` does not already exist in your practice environment. Against a production database, run read queries on existing data while following system schema governance.
 
-### 4.2. Truy vấn tổng hợp tại DB
+### 4.2. Aggregation Query in the DB
 
 ```sql
 SELECT
@@ -175,7 +175,7 @@ GROUP BY region
 ORDER BY region;
 ```
 
-Kết quả:
+Output:
 
 ```text
 region | order_count | revenue_vnd
@@ -184,15 +184,15 @@ HCM    | 2           | 150000
 HN     | 1           | 100000
 ```
 
-Đơn số 4 bị loại vì trạng thái `CANCELLED`, đơn số 5 bị loại vì nằm đúng thời điểm bắt đầu ngày kế tiếp. Tổng phải là **3 đơn, 250.000 VND**.
+Order 4 is excluded because status is `CANCELLED`; order 5 is excluded because it falls exactly at the start of the next day. The total must be **3 orders, 250,000 VND**.
 
-**Ưu điểm:** Ứng dụng chỉ nhận hai dòng tổng hợp. DB đảm nhiệm lọc thời gian, nhóm và cộng số tiền với kiểu `NUMERIC` chính xác cho nghiệp vụ tiền tệ.
+**Strengths:** The application only receives two summary rows. The DB handles time filtering, grouping, and summing amounts using exact `NUMERIC` arithmetic for currency.
 
-**Giới hạn:** Nếu DB đang chịu tải OLTP nặng, toàn bộ scan/aggregation có thể tiêu thụ CPU và I/O đáng kể. Cần đánh giá execution plan và chọn thời điểm chạy hoặc hệ thống đọc phù hợp.
+**Limitations:** If the DB is under heavy OLTP load, full scans/aggregations can consume significant CPU and I/O. Evaluate execution plans and choose appropriate run windows or read systems.
 
-### 4.3. Tham số hóa khi thực thi từ JDBC
+### 4.3. Parameterization When Executing via JDBC
 
-Không nối `from`/`to` hoặc giá trị đầu vào người dùng trực tiếp vào SQL. Dùng `PreparedStatement`:
+Never concatenate `from`/`to` or user inputs directly into SQL. Use `PreparedStatement`:
 
 ```java
 String sql = """
@@ -218,7 +218,7 @@ try (Connection connection = dataSource.getConnection();
             long count = rs.getLong("order_count");
             BigDecimal revenue = rs.getBigDecimal("revenue_vnd");
             System.out.printf(
-                "%s: %d đơn, %s VND%n",
+                "%s: %d orders, %s VND%n",
                 region, count, revenue.toPlainString()
             );
         }
@@ -226,11 +226,11 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đoạn JDBC này nằm trong một phương thức có biến `dataSource`, `fromInstant`, `toInstant`, xử lý `SQLException` và các import `java.sql.*`, `java.math.BigDecimal`, `javax.sql.DataSource`. Khi thực thi `TIMESTAMPTZ`, cần làm rõ cách JDBC driver ánh xạ `Timestamp` và múi giờ; đối với thời điểm tuyệt đối, nên kiểm thử hai đầu mốc bằng `Instant` và dùng cơ chế bind kiểu thời gian phù hợp driver. Trong ứng dụng thực, không mở connection chỉ để giữ chờ HTTP API; đọc kết quả cần thiết rồi trả connection về pool.
+This JDBC snippet belongs inside a method with `dataSource`, `fromInstant`, `toInstant`, `SQLException` handling, and imports for `java.sql.*`, `java.math.BigDecimal`, and `javax.sql.DataSource`. When binding `TIMESTAMPTZ`, verify how your JDBC driver maps `Timestamp` and time zones; for absolute instants, test boundary timestamps using `Instant` and driver-appropriate temporal binding. In production apps, never hold a DB connection open waiting on an HTTP API; read needed results and return the connection to the pool.
 
-## 5. Cùng bài toán bằng Java Stream API
+## 5. Same Problem with the Java Stream API
 
-Khi toàn bộ dữ liệu đã ở trong bộ nhớ JVM, quy tắc nghiệp vụ còn tùy biến hoặc cần phối hợp các đối tượng Java khác, có thể lọc và tổng hợp với Stream API. Ví dụ **chạy được với JDK 17**, dùng cùng năm đơn hàng như SQL:
+When all data is already in JVM memory, business rules are custom, or coordination with other Java objects is needed, you can filter and aggregate with the Stream API. Example **runnable with JDK 17**, using the same five orders as SQL:
 
 ```java
 import java.math.BigDecimal;
@@ -294,7 +294,7 @@ public class RevenueByRegionExample {
 
         byRegion.forEach((region, revenue) ->
             System.out.printf(
-                "%s: %d đơn, %s VND%n",
+                "%s: %d orders, %s VND%n",
                 region,
                 revenue.orderCount(),
                 revenue.revenueVnd().toPlainString()
@@ -304,125 +304,125 @@ public class RevenueByRegionExample {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-HCM: 2 đơn, 150000 VND
-HN: 1 đơn, 100000 VND
+HCM: 2 orders, 150000 VND
+HN: 1 orders, 100000 VND
 ```
 
-Trong mã Java:
+In the Java code:
 
-- `filter` tương ứng với `WHERE` của SQL; mốc `from` được lấy, còn mốc `to` bị loại.
-- `groupingBy` tương ứng với `GROUP BY`; `Collectors.counting()` đếm phần tử mỗi nhóm.
-- `Collectors.mapping` trích số tiền, `reducing` cộng từng `BigDecimal`; `teeing` kết hợp count và sum thành một `Revenue`.
-- `TreeMap` chỉ giúp in tên vùng theo thứ tự; bản thân SQL cũng cần `ORDER BY` nếu muốn thứ tự đầu ra xác định.
-- Các record và danh sách dùng `List.of` giúp trình bày một phép biến đổi thuần túy, không sửa trạng thái chia sẻ.
+- `filter` corresponds to SQL `WHERE`; `from` is inclusive, while `to` is exclusive.
+- `groupingBy` corresponds to `GROUP BY`; `Collectors.counting()` counts elements per group.
+- `Collectors.mapping` extracts the amount and `reducing` sums each `BigDecimal`; `teeing` combines count and sum into one `Revenue`.
+- `TreeMap` merely prints region names in sorted order; SQL likewise needs `ORDER BY` for deterministic output ordering.
+- Records and `List.of` present a pure transformation without mutating shared state.
 
-**Chọn Java ở đây khi nào?** Khi đơn hàng đã nằm trong RAM (ví dụ đã nhận từ một service hoặc là một chunk nhỏ), cần viết logic nghiệp vụ không thuận tiện biểu đạt bằng SQL, hoặc cần phối hợp nhiều nguồn không cùng DB. Nếu để chạy phép tổng hợp này mà trước tiên phải tải hàng triệu dòng từ DB sang JVM, cần so sánh chi phí truyền dữ liệu và bộ nhớ với truy vấn `GROUP BY` ở DB.
+**When to choose Java here?** When orders are already in RAM (e.g., received from a service or a small chunk), when expressing business logic awkward in SQL, or when combining sources across different DBs. If executing this aggregation would first require loading millions of rows from a DB into the JVM, compare data transfer and memory cost against running `GROUP BY` in the DB.
 
-### Đặc tính khác nhau về phép tính
+### Semantic Differences in Computation
 
-Hai cách có thể trả kết quả như nhau trên dữ liệu mẫu nhưng vẫn có ngữ nghĩa khác trong dữ liệu thật:
+Both approaches can return identical results on sample data yet diverge on production data:
 
-| Khía cạnh | SQL | Java Stream API |
+| Aspect | SQL | Java Stream API |
 | --- | --- | --- |
-| `NULL` | `SUM` bỏ qua `NULL`, `COUNT(*)` đếm mọi dòng; logic `WHERE` có ba trạng thái đúng/sai/unknown | Có `null` thực sự; truy cập sai có thể ném `NullPointerException` |
-| Số tiền | `NUMERIC/DECIMAL` thích hợp phép tính chính xác | Dùng `BigDecimal`; tránh `double` cho tiền |
-| Chuỗi | Phụ thuộc collation, kiểu cột và quy tắc so sánh DB | `String.equals` phân biệt chữ hoa/thường trừ khi chuẩn hóa |
-| Thời gian | Phụ thuộc kiểu `TIMESTAMP`/`TIMESTAMPTZ`, timezone phiên kết nối | `Instant` là thời điểm UTC; timezone phải chọn rõ khi tạo mốc |
-| Thứ tự | Không mặc định bảo đảm; cần `ORDER BY` | Stream có thứ tự duyệt nếu nguồn có encounter order, nhưng `groupingBy` không mặc nhiên tạo thứ tự nhóm |
-| Lỗi / transaction | Query chạy trong transaction DB theo cấu hình isolation | Stream không tự cung cấp transaction hay checkpoint |
+| `NULL` | `SUM` ignores `NULL`, `COUNT(*)` counts all rows; `WHERE` uses three-valued logic (true/false/unknown) | Real `null` references; unguarded access can throw `NullPointerException` |
+| Monetary amounts | `NUMERIC/DECIMAL` suits exact arithmetic | Use `BigDecimal`; avoid `double` for money |
+| Strings | Depends on collation, column type, and DB comparison rules | `String.equals` is case-sensitive unless normalized |
+| Timestamps | Depends on `TIMESTAMP`/`TIMESTAMPTZ` type and session time zone | `Instant` is UTC; time zone must be specified when constructing boundaries |
+| Ordering | Not guaranteed by default; requires `ORDER BY` | Stream preserves encounter order if source has it, but `groupingBy` does not guarantee group order by default |
+| Errors / transactions | Query runs in a DB transaction per isolation level | Stream provides no built-in transactions or checkpoints |
 
-Ví dụ khi không có dòng phù hợp: truy vấn `GROUP BY region` trả **không dòng nào**, còn Java trả **map rỗng**. Nhưng một truy vấn chỉ có `SELECT SUM(amount_vnd)` mà không `GROUP BY` có thể trả **một hàng chứa `NULL`** khi tập lọc rỗng; nếu muốn 0, cân nhắc `COALESCE(SUM(amount_vnd), 0)`. Việc đối soát phải kiểm tra đúng cấu trúc kết quả và quy tắc mặc định.
+For example, when zero rows match: a `GROUP BY region` query returns **zero rows**, whereas Java returns an **empty map**. However, `SELECT SUM(amount_vnd)` without `GROUP BY` may return **one row containing `NULL`** on an empty filtered set; if you want `0`, consider `COALESCE(SUM(amount_vnd), 0)`. Reconciliation must verify exact result structure and empty-set conventions.
 
-## 6. Cân nhắc chi phí truyền dữ liệu, CPU, RAM và I/O
+## 6. Weighing Data Transfer, CPU, RAM, and I/O Costs
 
-Giả sử bảng có **2 triệu dòng**, mỗi dòng trả về từ DB trung bình khoảng **600 byte** khi truyền. Nếu tải hết sang Java, lượng dữ liệu thô ước tính:
-
-```text
-2.000.000 dòng × 600 byte ≈ 1.200.000.000 byte ≈ 1,2 GB
-```
-
-Nếu một điều kiện chọn chỉ giữ **10.000 dòng**, mỗi dòng chỉ cần ba cột với trung bình **120 byte**, phép lọc và chiếu cột ngay trong DB có thể giảm phần dữ liệu gửi về xuống:
+Suppose a table has **2 million rows**, averaging **600 bytes** per row over the wire. Loading everything into Java transfers roughly:
 
 ```text
-10.000 dòng × 120 byte ≈ 1.200.000 byte ≈ 1,2 MB
+2,000,000 rows × 600 bytes ≈ 1,200,000,000 bytes ≈ 1.2 GB
 ```
 
-Đây là con số **minh họa để so sánh bậc độ lớn**, chưa tính protocol, encoding, compression, representation của JDBC hay chi phí đọc dữ liệu trên đĩa. Nếu chỉ cần tổng hợp thành vài chục nhóm, truyền dữ liệu có thể ít hơn nữa.
-
-Một cách phân tích chi phí hữu ích:
+If a filter keeps only **10,000 rows** and only three columns averaging **120 bytes** are needed, filtering and projecting in the DB cuts transferred data down to:
 
 ```text
-Tổng thời gian pipeline ≈
-  thời gian đọc tại nguồn
-  + thời gian truyền qua mạng
-  + thời gian CPU/biến đổi
-  + thời gian ghi xuống đích
-  + thời gian chờ hàng đợi / tài nguyên
+10,000 rows × 120 bytes ≈ 1,200,000 bytes ≈ 1.2 MB
 ```
 
-Các công đoạn có thể chồng lấp nhờ streaming hoặc bất đồng bộ, vì vậy công thức là mô hình tư duy, **không phải phương trình dự báo chính xác**. Cần đo throughput, p95/p99 latency, số byte truyền, peak memory, CPU, số lượt truy vấn và thời gian chờ connection.
+These are **illustrative order-of-magnitude numbers**, omitting protocol framing, encoding, compression, JDBC object overhead, and disk scan costs. If you only need totals for a few dozen groups, data transfer shrinks even further.
 
-### Khi pushdown có thể gây hại
+A helpful cost breakdown:
 
-- DB đang phục vụ giao dịch trực tuyến, còn truy vấn group/join lớn có thể làm thiếu CPU/I/O cho request quan trọng.
-- Query dùng biểu thức hoặc `JOIN` khiến optimizer không tận dụng được index, phải scan hoặc tạo kết quả trung gian rất lớn.
-- Dữ liệu liên quan được phân tán giữa nhiều database/cluster; kéo dữ liệu qua liên kết DB-to-DB có thể tốn hơn một bước staging có kiểm soát.
-- Logic yêu cầu gọi API ngoài cho từng item, biến đổi file nhị phân hoặc dùng thư viện Java đặc thù.
-- Có yêu cầu cách ly workload phân tích với DB giao dịch, ví dụ cần read replica, kho phân tích hoặc worker xử lý định kỳ.
+```text
+Total pipeline time ≈
+  source read time
+  + network transfer time
+  + CPU/transformation time
+  + sink write time
+  + queue / resource wait time
+```
 
-**Tiêu chí thực tế:** Đẩy xuống DB phần có thể thực thi hiệu quả và an toàn; chuyển sang worker phần phù hợp với đặc tính nghiệp vụ hoặc năng lực tài nguyên khác.
+Stages can overlap via streaming or asynchrony, so this formula is a mental model, **not an exact predictive equation**. Measure throughput, p95/p99 latency, bytes transferred, peak memory, CPU, query count, and connection wait time.
 
-## 7. Chia pipeline lai theo ranh giới tính toán
+### When Pushdown Can Hurt
 
-Một pipeline thường gồm nhiều công đoạn. Ví dụ **làm giàu báo cáo giao dịch bằng phân khúc khách hàng từ API ngoài**:
+- The DB serves live online transactions, and heavy group/join queries starve critical requests of CPU/I/O.
+- Queries use expressions or `JOIN`s preventing index usage, triggering full scans or huge intermediate results.
+- Related data spans multiple databases/clusters; pulling across DB-to-DB links can cost more than a controlled staging step.
+- Logic requires calling external HTTP APIs per item, parsing binary files, or using specialized Java libraries.
+- Analytics workloads must be isolated from the transactional DB using read replicas, analytical warehouses, or scheduled workers.
+
+**Practical criterion:** Push down what executes efficiently and safely in the DB; move to workers what fits business complexity or separate resource capacity.
+
+## 7. Splitting a Hybrid Pipeline Across Compute Boundaries
+
+A pipeline often spans multiple stages. Example: **enriching a transaction report with customer segments from an external API**:
 
 ```mermaid
 flowchart TD
-    A[("DB giao dịch")] --> B["SQL: lọc ngày + trạng thái, chọn cột"]
-    B --> C["Java batch reader: đọc theo chunk"]
-    C --> D["Processor: chuẩn hóa + kiểm tra"]
+    A[("Transactional DB")] --> B["SQL: filter date + status, project columns"]
+    B --> C["Java batch reader: read by chunk"]
+    C --> D["Processor: normalize + validate"]
     D --> E["API lookup: rate/concurrency limit"]
-    E --> F["Writer: staging / upsert có transaction"]
-    F --> G[("Bảng kết quả")]
+    E --> F["Writer: staging / transactional upsert"]
+    F --> G[("Result table")]
     G --> H["SQL: group/join/aggregate"]
-    H --> I["Đối soát và xuất báo cáo"]
+    H --> I["Reconcile and export report"]
 ```
 
-Tại mỗi ranh giới, hãy đặt câu hỏi:
+At every boundary, ask:
 
-1. **Dữ liệu ở đâu?** DB chính, read replica, object storage, cache, topic sự kiện hay ứng dụng.
-2. **Phép tính cần gì?** Lọc/join SQL, parse tài liệu, thuật toán Java, gọi API, stateful window.
-3. **Phải chuyển bao nhiêu byte?** Có thể lọc, chọn cột, aggregate hoặc nén trước khi gửi không?
-4. **Ai giữ trạng thái?** Cursor, offset, chunk checkpoint, watermark, bảng staging.
-5. **Nếu lỗi ở giữa?** Có thể retry/restart mà không ghi trùng hoặc làm mất dữ liệu không?
-6. **Tài nguyên nào có hạn mức?** DB connection, API request/giây, CPU, RAM, executor queue.
+1. **Where is the data?** Primary DB, read replica, object storage, cache, event topic, or application.
+2. **What computation is needed?** SQL filter/join, document parsing, Java algorithms, API calls, stateful windows.
+3. **How many bytes must move?** Can we filter, project, aggregate, or compress before sending?
+4. **Who holds state?** Cursor, offset, chunk checkpoint, watermark, staging table.
+5. **What if it fails mid-way?** Can we retry/restart without duplicate writes or data loss?
+6. **Which resources are bounded?** DB connections, API requests/sec, CPU, RAM, executor queues.
 
-Một cách phân bổ hợp lý:
+A clean allocation:
 
-| Công đoạn | Vị trí gợi ý | Lý do |
+| Stage | Suggested Location | Reason |
 | --- | --- | --- |
-| Lọc ngày, trạng thái, cột đầu vào | SQL tại DB | Giảm lượng dữ liệu cần đọc sang worker |
-| Join hai bảng lớn cùng DB | SQL nếu kế hoạch truy vấn phù hợp | Tránh N+1, tận dụng optimizer |
-| Parse JSON tùy biến, quy tắc nghiệp vụ phức tạp | Java processor | Dễ dùng thư viện, kiểm thử, quản lý version quy tắc |
-| Lookup khách hàng qua API ngoài | Worker Java có rate/concurrency limiter | Chủ động timeout, retry, backpressure, cache |
-| Ghi kết quả từng chunk | Batch writer vào staging/DB | Có thể quản lý transaction, restart, idempotency |
-| Tổng hợp từ dữ liệu staging đã chuẩn hóa | SQL | Kết quả nhỏ, tận dụng `GROUP BY` |
-| Ghép dữ liệu khổng lồ trên nhiều máy | Engine phân tán | Chia partition, dùng shuffle có kiểm soát |
+| Filter date, status, input columns | SQL in DB | Shrinks volume transferred to workers |
+| Join two large tables in same DB | SQL if query plan is sound | Avoids N+1, leverages optimizer |
+| Parse custom JSON, complex business rules | Java processor | Easy library use, unit testing, rule versioning |
+| Look up customers via external API | Java worker with rate/concurrency limiter | Explicit timeouts, retries, backpressure, caching |
+| Write chunk results | Batch writer into staging/DB | Supports transactions, restarts, idempotency |
+| Aggregate from normalized staging data | SQL | Compact result, leverages `GROUP BY` |
+| Join massive datasets across machines | Distributed engine | Partitions data, manages controlled shuffles |
 
-### Hạn chế N+1 queries và ranh giới giao dịch
+### Avoiding N+1 Queries and Holding Open Transactions
 
-Tránh phương án Java xử lý 1 triệu item và gọi DB từng lần để lấy cùng một bảng tra cứu nếu có thể join trực tiếp hoặc prefetch theo batch. Nếu dữ liệu tham chiếu nhỏ và ít đổi, nạp thành `Map<K,V>` không thể sửa rồi tra cứu trong processor thường giảm lượt đi mạng. Nếu bảng tra cứu rất lớn, cần chọn query bulk, phân trang, staging hoặc join gần nơi dữ liệu đang lưu.
+Avoid having Java process 1 million items while querying the DB individually for the same lookup table when a direct join or batch prefetch works. If reference data is small and rarely changes, loading it into an immutable `Map<K,V>` for in-processor lookups eliminates network round trips. If the lookup table is huge, choose bulk queries, pagination, staging, or joining near the storage layer.
 
-Không giữ một DB transaction mở suốt thời gian chờ HTTP API bên ngoài: điều này có thể kéo dài khóa và chiếm connection. Nên chia rõ bước đọc/ghi và việc làm giàu bên ngoài, rồi lưu kết quả với khóa idempotency hoặc cơ chế giao dịch phù hợp. Một transaction SQL **không thể tự rollback** request HTTP đã gửi.
+Never hold a DB transaction open while waiting on an external HTTP API: doing so holds locks and ties up pool connections. Separate DB reads/writes from external enrichment, then persist outputs with idempotency keys or suitable transaction patterns. A SQL transaction **cannot automatically roll back** an already-sent HTTP request.
 
-## 8. SQL + JDBC: kéo dữ liệu về Java mà vẫn kiểm soát bộ nhớ
+## 8. SQL + JDBC: Pulling Data into Java with Bounded Memory
 
-Khi cần chuyển đổi chuyên biệt trong Java nhưng nguồn chứa hàng triệu item, không nên gọi `getResultList()` hoặc `toList()` cho toàn bộ nguồn nếu kích thước vượt khả năng RAM. Có thể đọc `ResultSet` từng dòng, xử lý từng chunk rồi ghi kết quả.
+When custom Java transformations are needed over millions of rows, do not call `getResultList()` or `toList()` on the whole result set if it exceeds RAM. Stream the `ResultSet` row by row, process in chunks, and write results incrementally.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 String sql = """
@@ -448,16 +448,16 @@ try (Connection connection = dataSource.getConnection();
             String region = rows.getString("region");
             BigDecimal amount = rows.getBigDecimal("amount_vnd");
 
-            // Chuyển từng item hoặc thêm vào buffer chunk có giới hạn.
+            // Transform each item or append to a bounded chunk buffer.
             processOne(id, region, amount);
         }
     }
 }
 ```
 
-Đoạn mã giả định đã có `DataSource`, `processOne`, hai mốc `Instant` cùng import JDBC; nó mô tả **cách dùng** chứ không phải một chương trình đầy đủ. `setFetchSize(500)` là gợi ý cho driver, **không bảo đảm** driver sẽ streaming với 500 bản ghi ở mọi chế độ. Với PostgreSQL JDBC, cơ chế cursor fetch còn phụ thuộc cấu hình transaction/autocommit, forward-only result set và các yêu cầu cụ thể của driver. Cần kiểm tra tài liệu driver đang dùng, số byte mạng và peak heap.
+This snippet assumes `DataSource`, `processOne`, two `Instant` bounds, and JDBC imports; it illustrates **usage**, not a complete program. `setFetchSize(500)` is a driver hint and **does not guarantee** cursor streaming of 500 rows in all modes. With PostgreSQL JDBC, cursor-based fetching also depends on transaction/autocommit settings, forward-only result sets, and driver-specific requirements. Check your driver documentation, network bytes, and peak heap.
 
-Nếu cần restart, không nên chỉ nhớ vị trí dòng trong kết quả SQL đang mở. Một hướng thường dễ phục hồi là **keyset pagination** theo khóa ổn định:
+If restartability is needed, do not rely solely on row position inside an open SQL cursor. A more recoverable approach is **keyset pagination** along a stable key:
 
 ```sql
 SELECT order_id, region, amount_vnd
@@ -468,82 +468,82 @@ ORDER BY order_id
 LIMIT :page_size;
 ```
 
-Cú pháp placeholder `:name` thuộc phong cách named parameter của thư viện hỗ trợ (ví dụ Spring JDBC), không phải placeholder của `java.sql.PreparedStatement` thuần. Để restart an toàn, cần lưu `last_successful_order_id` **cùng ranh giới commit thành công của output**, định nghĩa phạm vi dữ liệu snapshot và kiểm soát trường hợp đơn hàng có ID cũ bị thêm/sửa trong khi job đang chạy. Keyset chỉ dựa vào ID không tạo ra snapshot nhất quán.
+The `:name` placeholder syntax follows named-parameter libraries (such as Spring JDBC), not raw `java.sql.PreparedStatement` `?` placeholders. For safe restarts, persist `last_successful_order_id` **alongside the successful output commit boundary**, define the snapshot range, and account for rows with older IDs being inserted or updated mid-run. Keyset pagination by ID alone does not automatically guarantee a consistent snapshot.
 
-## 9. SQL, batch, streaming và phân tán: chọn theo khối lượng và dạng dữ liệu
+## 9. SQL, Batch, Streaming, and Distributed: Choosing by Volume and Shape
 
-### 9.1. Batch hữu hạn trong một DB
+### 9.1. Bounded Batch in One DB
 
-Nếu dữ liệu có sẵn trong DB và yêu cầu là báo cáo định kỳ, SQL phù hợp để lọc, join và aggregate. Khi phải qua nhiều bước với logic Java đặc thù, có thể chọn **Spring Batch** để quản lý `ItemReader`, `ItemProcessor`, `ItemWriter` theo chunk và cơ chế restart.
+If data already lives in a DB and the goal is a periodic report, SQL excels at filtering, joining, and aggregating. When multi-step custom Java logic is required, **Spring Batch** organizes `ItemReader`, `ItemProcessor`, and `ItemWriter` by chunk with restart support.
 
-Ví dụ:
+Example:
 
 ```text
 JdbcPagingItemReader
     → ItemProcessor<RawRow, NormalizedRow>
     → JdbcBatchItemWriter
-    → SQL GROUP BY từ bảng normalized
+    → SQL GROUP BY on normalized table
 ```
 
-Một chunk thành công có thể commit độc lập; khi lỗi, cần biết phần nào đã ghi bền vững để không lặp/thiếu khi chạy lại. Trong writer có tương tác DB, phải dùng transaction manager phù hợp với connection và schema.
+Each successful chunk can commit independently; on failure, know which portion persisted so re-runs neither duplicate nor skip records. In DB-backed writers, match the transaction manager to the connection and schema.
 
-### 9.2. Dữ liệu phân tán hoặc vượt khả năng một máy
+### 9.2. Distributed Data Exceeding One Machine
 
-Khi hàng TB/PB dữ liệu nằm trong object storage hoặc nhiều partition, dùng engine phân tán có thể hợp lý. Nguyên tắc đặt phép tính gần dữ liệu vẫn giữ nguyên:
+When TB/PB of data sit in object storage or across partitions, a distributed engine makes sense. The compute-near-data principle still applies:
 
-- **Partition pruning**: chỉ quét các partition theo ngày/vùng cần thiết.
-- **Column pruning / filter pushdown**: chỉ đọc cột và row group thỏa điều kiện khi format/engine hỗ trợ.
-- **Partial aggregation**: gộp cục bộ trên worker trước khi gửi kết quả qua mạng.
-- **Broadcast join**: gửi bảng nhỏ tới các worker khi đúng ngưỡng, thay vì shuffle cả hai phía.
-- **Shuffle join / repartition**: dùng khi các dữ liệu lớn phải phân phối lại theo khóa; cần theo dõi skew và network.
+- **Partition pruning**: scan only required date/region partitions.
+- **Column pruning / filter pushdown**: read only matching columns and row groups when format/engine support it.
+- **Partial aggregation**: combine locally on workers before sending over the network.
+- **Broadcast join**: ship small lookup tables to workers within thresholds instead of shuffling both sides.
+- **Shuffle join / repartition**: used when large datasets must redistribute by key; watch skew and network load.
 
-Một câu SQL chạy trong engine phân tán (Spark SQL, Trino, v.v.) **không nhất thiết chạy trong database nguồn**. Cần xem execution plan để biết filter/join được đẩy xuống connector hay data được kéo về cluster để tính. "Dùng SQL" và "tính tại DB" là hai khái niệm khác nhau.
+A SQL query running on a distributed engine (Spark SQL, Trino, etc.) **does not necessarily execute inside the source database**. Inspect the execution plan to see whether filters/joins push down to the connector or data is pulled into the cluster for compute. "Using SQL" and "computing in the source DB" are distinct concepts.
 
-### 9.3. Streaming và tính toán theo thời gian
+### 9.3. Streaming and Time-Based Computation
 
-Với sự kiện đến liên tục, tải toàn bộ lịch sử rồi tính lại định kỳ có thể không đạt yêu cầu độ trễ. Một streaming engine có thể tăng/giảm các bộ đếm theo sự kiện mới, quản lý **keyed state**, **window**, **watermark** và dữ liệu đến trễ:
+For continuously arriving events, reloading full history periodically may violate latency SLAs. A streaming engine incrementally updates counters per incoming event, managing **keyed state**, **windows**, **watermarks**, and late arrivals:
 
 ```text
-Sự kiện thanh toán
-    → partition theo customerId/region
+Payment events
+    → partition by customerId/region
     → validate/normalize
-    → window aggregate theo event time
-    → cập nhật state + checkpoint
-    → sink có idempotency/upsert
+    → event-time window aggregation
+    → update state + checkpoint
+    → idempotent/upsert sink
 ```
 
-Ví dụ tổng doanh thu theo cửa sổ 5 phút phải làm rõ dùng **event time** hay processing time, xử lý sự kiện đến trễ thế nào và có cho phép cập nhật lại kết quả đã phát hành hay không. SQL truyền thống có thể xử lý snapshot; một số streaming SQL engine có thể xử lý thay đổi liên tục, nhưng khả năng phụ thuộc nền tảng.
+For example, 5-minute revenue windows must specify **event time** vs. processing time, late-event handling, and whether published results can be revised. Traditional SQL handles snapshots; some streaming SQL engines handle continuous updates, though capabilities vary by platform.
 
-Khi xử lý phân tán, phải chọn đúng ranh giới partition và cơ chế trạng thái. Không giả định việc dùng `parallelStream()` hoặc `CompletableFuture` trong một JVM tự mang lại checkpoint, exactly-once hay khả năng tính trên nhiều máy.
+In distributed processing, pick proper partition boundaries and state mechanisms. Never assume `parallelStream()` or `CompletableFuture` inside a single JVM delivers checkpoints, exactly-once, or multi-machine execution.
 
-## 10. Cách chọn theo các yêu cầu thực tế
+## 10. Choosing Based on Practical Requirements
 
-| Bài toán | Lựa chọn khởi đầu | Khi nào đổi hướng? |
+| Problem | Initial Choice | When to Pivot? |
 | --- | --- | --- |
-| Đếm, lọc, tổng hợp dữ liệu trong một DB | SQL với `WHERE`/`GROUP BY` | DB quá tải, query không phù hợp, dữ liệu phân tán |
-| Join hai bảng cùng DB | SQL join, đo execution plan | Join nổ cardinality hoặc nguồn nằm ở nhiều hệ thống |
-| Chuẩn hóa chuỗi, parse định dạng đặc thù đã có trong RAM | Java Collections / Stream API | Dữ liệu vượt RAM hoặc cần quản lý checkpoint |
-| Đọc nhiều triệu hàng, cần biến đổi Java và ghi có restart | Spring Batch + JDBC paging/cursor + chunk writer | Tải vượt một worker, cần partition hoặc engine phân tán |
-| Gọi API cho từng item | Worker Java, bulk/cache, timeout, rate limit | Cần phối hợp quota và khả năng chịu lỗi ở nhiều instance |
-| Tổng hợp liên tục theo cửa sổ thời gian | Streaming engine có state/window | Chỉ cần báo cáo batch định kỳ từ snapshot |
-| Join/aggregate dữ liệu cực lớn trên nhiều máy | Engine SQL/phân tán với partitioning | Dữ liệu nhỏ, chi phí cluster lớn hơn lợi ích |
-| Báo cáo nặng nhưng DB giao dịch phải giữ độ trễ ổn định | Read replica / data warehouse + SQL | Replica không đủ độ mới hoặc hệ thống phân tích không đáp ứng |
+| Count, filter, aggregate data inside one DB | SQL with `WHERE`/`GROUP BY` | DB overloaded, query awkward, or data is distributed |
+| Join two tables in same DB | SQL join; inspect execution plan | Join explodes cardinality or sources span separate systems |
+| Normalize strings, parse custom formats already in RAM | Java Collections / Stream API | Data exceeds RAM or checkpoints are needed |
+| Read millions of rows, transform in Java, write with restart | Spring Batch + JDBC paging/cursor + chunk writer | Load exceeds one worker, requiring partitioning or distributed engine |
+| Call external API per item | Java worker, bulk/cache, timeouts, rate limits | Need coordinated quotas and fault tolerance across instances |
+| Continuous aggregation over time windows | Streaming engine with state/windows | Only periodic batch reports from snapshots are needed |
+| Join/aggregate massive data across machines | Distributed/SQL engine with partitioning | Data is small and cluster overhead outweighs benefits |
+| Heavy reporting while OLTP DB must hold steady latency | Read replica / data warehouse + SQL | Replica lags too far or warehouse cannot meet freshness needs |
 
-Quyết định tối ưu còn phụ thuộc SLA: cùng một phép tổng hợp có thể chạy SQL trên DB lúc nửa đêm, nhưng cần kho phân tích hoặc streaming engine để phục vụ dashboard cập nhật mỗi giây.
+The best choice also depends on SLAs: the same aggregation might run as DB SQL at midnight, yet require an analytics store or streaming engine for a 1-second dashboard.
 
-### Một chuỗi câu hỏi ra quyết định
+### A Decision Checklist of Questions
 
-1. **Đầu ra là gì?** Vài tổng số, hàng nghìn dòng chi tiết, sự kiện theo thời gian hay dữ liệu đã làm giàu?
-2. **Nguồn có thể tính trực tiếp không?** DB có hỗ trợ filter, join, aggregate và index phù hợp?
-3. **Cần chuyển bao nhiêu dữ liệu?** So sánh bytes sau pushdown với bytes khi đọc toàn bộ.
-4. **Phép tính có side effect không?** Gọi API, viết file, ghi DB phụ hay gửi sự kiện?
-5. **Có cần checkpoint/restart và đối soát không?** Một câu SQL đọc đơn giản khác một pipeline ghi nhiều đích.
-6. **Khả năng phục vụ tải?** Quota API, connection pool, CPU/RAM của DB và worker, hàng đợi.
-7. **Cần nhất quán tới mức nào?** Snapshot, read replica lag, late event, cập nhật dữ liệu trong lúc chạy.
+1. **What is the output?** A few totals, thousands of detail rows, time-series events, or enriched records?
+2. **Can the source compute directly?** Does the DB support the needed filters, joins, aggregations, and indexes?
+3. **How many bytes move?** Compare bytes transferred after pushdown vs. reading everything.
+4. **Does the computation have side effects?** Calling APIs, writing files, updating secondary DBs, or emitting events?
+5. **Are checkpoints/restarts and reconciliation needed?** A read-only SQL query differs sharply from a multi-sink pipeline.
+6. **What is the capacity budget?** API quotas, connection pools, DB/worker CPU/RAM, queues.
+7. **What consistency level is required?** Snapshots, read replica lag, late events, concurrent mutations during execution.
 
-## 11. Đo trước khi tối ưu
+## 11. Measure Before Optimizing
 
-Với PostgreSQL, có thể xem kế hoạch:
+In PostgreSQL, inspect execution plans with:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -557,15 +557,15 @@ WHERE status = 'PAID'
 GROUP BY region;
 ```
 
-`EXPLAIN (ANALYZE)` **thực thi câu SELECT thật**, nên vẫn tốn tài nguyên; chạy trên môi trường và thời điểm thích hợp. Quan sát:
+`EXPLAIN (ANALYZE)` **actually executes the SELECT query**, consuming resources; run it in an appropriate environment and window. Observe:
 
-- Số dòng dự kiến/đọc thực tế và mức độ chính xác của statistics.
-- `Seq Scan`, `Index Scan`, `Index Only Scan`, filter và số dòng bị loại.
-- `HashAggregate`/`GroupAggregate`, memory và disk spill khi dữ liệu lớn.
-- Thời gian đọc DB, network round trip, bytes truyền, thời gian transform Java và ghi đích.
-- Tải database dưới thời điểm chạy (CPU, I/O, cache hit, connection wait), đặc biệt khi có request online.
+- Estimated vs. actual row counts and statistics accuracy.
+- `Seq Scan`, `Index Scan`, `Index Only Scan`, filters, and rows removed by filter.
+- `HashAggregate`/`GroupAggregate`, memory usage, and disk spill on large data.
+- DB read duration, network round trips, bytes transferred, Java transform time, and sink write time.
+- Database load during execution (CPU, I/O, cache hit ratio, connection waits), especially alongside online traffic.
 
-Index không phải câu trả lời tự động. Ví dụ PostgreSQL có thể cân nhắc một partial index nếu phần lớn truy vấn lọc đơn đã thanh toán theo thời gian:
+Indexes are not an automatic silver bullet. In PostgreSQL, a partial index might be considered if most queries filter paid orders by time:
 
 ```sql
 CREATE INDEX idx_orders_paid_time_region
@@ -574,38 +574,38 @@ INCLUDE (amount_vnd)
 WHERE status = 'PAID';
 ```
 
-Đây là **phương án minh họa**, không phải index mặc định luôn tốt. Index chiếm dung lượng, làm tăng chi phí ghi và chỉ có ích nếu optimizer thấy phù hợp với phân bố dữ liệu, độ chọn lọc, thống kê và truy vấn cụ thể. Cần đo trước/sau; với bảng lớn, việc tạo index cũng cần kế hoạch vận hành thích hợp.
+This is an **illustrative option**, not a universally optimal default index. Indexes consume storage, slow down writes, and only help when the optimizer finds them beneficial given data distribution, selectivity, statistics, and specific queries. Measure before and after; on large tables, index creation also requires an operational rollout plan.
 
-Để so sánh công bằng SQL và Java, hãy đo **cùng dữ liệu, cùng thời điểm snapshot, cùng logic lọc và cùng kiểu dữ liệu**. Đừng so sánh riêng thời gian `stream().collect()` trong RAM với thời gian SQL phải đọc từ đĩa/qua mạng; thời gian lấy dữ liệu vào RAM cũng là chi phí của phương án Java.
+To compare SQL and Java fairly, measure **identical data, identical snapshot timing, identical filter logic, and identical data types**. Never compare in-RAM `stream().collect()` duration alone against SQL disk/network read time; loading data into RAM is part of the Java approach's cost.
 
-## 12. Kiểm chứng tính đúng ở các ranh giới tính toán
+## 12. Verifying Correctness Across Compute Boundaries
 
-Đưa logic từ SQL sang Java (hoặc ngược lại) có thể thay đổi kết quả nếu không giữ cùng ngữ nghĩa. Những tình huống cần thử:
+Moving logic from SQL to Java (or vice versa) can alter results if semantics diverge. Test these cases:
 
-| Tình huống | Rủi ro | Cách kiểm chứng |
+| Case | Risk | Verification Approach |
 | --- | --- | --- |
-| Không có bản ghi phù hợp | `SUM` trong SQL có thể là `NULL` hoặc query `GROUP BY` không trả hàng | Định nghĩa kết quả rỗng, kiểm tra cả hai cách |
-| Tiền có phần thập phân | `double` làm mất độ chính xác | Dùng SQL `NUMERIC` và Java `BigDecimal`, kiểm tra rounding |
-| Bản ghi chứa `NULL` | SQL bỏ qua `NULL` ở `SUM`; Java có thể ném lỗi | Định nghĩa kiểm tra dữ liệu đầu vào hoặc giá trị mặc định rõ ràng |
-| Múi giờ / ranh giới ngày | Lệch ngày khi quy đổi local time sang UTC | Dùng khoảng [from, to), test đúng giờ chuyển ngày |
-| Join một-nhiều | Nhân số dòng và tính trùng doanh thu | Kiểm tra cardinality, khóa duy nhất, số dòng sau join |
-| Thay đổi dữ liệu lúc chạy | Hai lượt đọc không cùng snapshot | Cấu hình isolation, snapshot hoặc watermark thích hợp |
-| Retry / restart | Ghi lại hoặc bỏ sót item | Transaction, checkpoint và idempotency theo batch ID |
-| Dữ liệu phân tán | Duplicate/late event, thứ tự không ổn định | Định nghĩa khóa, chính sách watermark/upsert và đối soát |
+| No matching records | SQL `SUM` may be `NULL` or `GROUP BY` returns zero rows | Define empty-set output contract and test both |
+| Monetary decimals | `double` loses precision | Use SQL `NUMERIC` and Java `BigDecimal`; verify rounding |
+| Records containing `NULL` | `SUM` skips `NULL`; Java may throw NPE | Define input checks or explicit defaults |
+| Time zones / day boundaries | Day shift when converting local time to UTC | Use `[from, to)` intervals and test right at midnight |
+| One-to-many joins | Multiplies rows and double-counts revenue | Check cardinality, unique keys, and post-join row counts |
+| Concurrent mutations during run | Two reads observe different snapshots | Configure isolation, snapshots, or watermarks properly |
+| Retry / restart | Duplicate writes or skipped items | Transactions, checkpoints, and batch-ID idempotency |
+| Distributed data | Duplicate/late events, unstable order | Define keys, watermark/upsert policies, and reconciliation |
 
-### Đối soát kết quả mẫu
+### Reconciling Sample Output
 
-Với bảng mẫu ở mục 4, các bất biến cần đạt:
+For the sample table in section 4, invariants to satisfy:
 
 ```text
-Tổng đơn đầu vào                         = 5
-Đơn PAID trong [2026-11-28, 2026-11-29) = 3
-Tổng order_count theo region            = 2 + 1 = 3
-Tổng revenue_vnd theo region            = 150000 + 100000 = 250000
-Không có đơn CANCELLED / đơn ngày sau trong kết quả.
+Total input orders                         = 5
+PAID orders in [2026-11-28, 2026-11-29)    = 3
+Sum of order_count by region               = 2 + 1 = 3
+Sum of revenue_vnd by region               = 150000 + 100000 = 250000
+No CANCELLED or next-day orders in results.
 ```
 
-Một kiểm chứng đối chiếu:
+A cross-check query:
 
 ```sql
 SELECT
@@ -617,37 +617,37 @@ WHERE status = 'PAID'
   AND created_at <  TIMESTAMPTZ '2026-11-29 00:00:00+00';
 ```
 
-Khi chuyển kết quả SQL sang Java, cũng cần đếm số dòng đã nhận, ghi batch ID và kiểm tra tổng item thành công + lỗi + đang chờ. Nếu kết quả tổng hợp là tài chính hoặc báo cáo quan trọng, lỗi một chunk không nên âm thầm biến thành báo cáo thiếu dữ liệu.
+When transferring SQL results to Java, count received rows, record the batch ID, and reconcile `succeeded + failed + pending`. For financial or critical reports, a chunk failure must never silently degrade into an incomplete report.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-1. **`SELECT *` rồi lọc trong Java:** Truyền nhiều cột và dòng không dùng đến; nên cân nhắc đẩy `WHERE` và projection xuống DB.
-2. **Một query cho mỗi item:** Tạo N+1 và làm cạn connection pool; ưu tiên SQL join, bulk lookup hoặc cache theo quy mô.
-3. **Đẩy mọi phép tính xuống DB:** DB giao dịch bị nghẽn bởi UDF/aggregate nặng; cần đo tải và cân nhắc kho phân tích hoặc worker.
-4. **Tải mọi thứ vào `List` rồi `parallelStream()`:** Dễ tăng peak heap, GC và không tự tạo giới hạn I/O hay checkpoint.
-5. **Cho mọi worker chia sẻ một JDBC connection/ResultSet:** Dễ gây race condition và lỗi đọc; mỗi tác vụ phải có cách sử dụng tài nguyên phù hợp với pool, transaction và thread safety.
-6. **Dựa vào `LIMIT/OFFSET` khi nguồn đang thay đổi:** Dễ bỏ sót hoặc đọc trùng; dùng snapshot hoặc chiến lược keyset theo khóa ổn định có checkpoint.
-7. **So sánh kết quả mà quên `NULL`/timezone/collation:** Hai cách có vẻ dùng cùng điều kiện nhưng thực chất khác semantics.
-8. **Retry writer mà không có idempotency:** Có thể ghi trùng hoặc nhân đôi side effect, đặc biệt khi đích là API ngoài.
-9. **Tăng số luồng khi downstream chậm:** Làm đầy queue/connection; cần concurrency limit, rate limit và backpressure.
-10. **Chỉ đo CPU của ứng dụng:** Bỏ qua network, scan DB, I/O, shuffle, GC, lỗi và chi phí vận hành toàn hệ thống.
+1. **`SELECT *` followed by filtering in Java:** Transfers unused columns and rows; push `WHERE` and projections to the DB.
+2. **One query per item:** Causes N+1 queries and exhausts connection pools; prefer SQL joins, bulk lookups, or sized caches.
+3. **Pushing all logic into the DB:** Overloads OLTP DBs with heavy UDFs/aggregations; measure load and consider analytics stores or workers.
+4. **Loading everything into a `List` then calling `parallelStream()`:** Spikes peak heap and GC while providing no I/O bounds or checkpoints.
+5. **Sharing one JDBC connection/ResultSet across workers:** Causes race conditions and read errors; align resource usage with pools, transactions, and thread safety.
+6. **Using `LIMIT/OFFSET` on a mutating source:** Risks skipping or duplicating rows; use snapshots or checkpointed keyset pagination on stable keys.
+7. **Comparing outputs while ignoring `NULL`/time zones/collation:** Two queries may look equivalent yet differ semantically.
+8. **Retrying writers without idempotency:** Risks duplicate rows or repeated external API side effects.
+9. **Adding threads when downstream is slow:** Floods queues and connections; enforce concurrency limits, rate limits, and backpressure.
+10. **Measuring only application CPU:** Ignores network, DB scans, I/O, shuffles, GC, errors, and system-wide operational cost.
 
-## 14. Bài tập tự thực hành
+## 14. Practice Exercises
 
-**Bài 1 — Hai cách tổng hợp.** Tạo bảng và dữ liệu ở mục 4, chạy SQL và Java 17. Thêm một đơn ở đúng mốc `2026-11-29T00:00:00Z`, một đơn `CANCELLED` và một đơn số tiền lớn. Kiểm chứng mọi nhóm có count và tổng giống nhau.
+**Exercise 1 — Two aggregation approaches.** Create the table and sample data from section 4, then run both SQL and Java 17. Add an order at exact boundary `2026-11-29T00:00:00Z`, one `CANCELLED` order, and one large-amount order. Verify all groups match on count and sum.
 
-**Bài 2 — Đo pushdown.** Với ít nhất 100.000 dòng mô phỏng, so sánh (a) tải toàn bảng về Java rồi lọc, (b) `WHERE` và chỉ lấy ba cột cần thiết, (c) `GROUP BY` tại DB. Ghi lại số dòng và byte truyền, thời gian query, thời gian JVM xử lý, peak heap và tải DB.
+**Exercise 2 — Measure pushdown.** With at least 100,000 simulated rows, compare (a) loading the whole table into Java and filtering, (b) `WHERE` selecting only three columns, and (c) `GROUP BY` in the DB. Record rows/bytes transferred, query time, JVM processing time, peak heap, and DB load.
 
-**Bài 3 — N+1 và bulk lookup.** Có bảng giao dịch và bảng khách hàng. Viết ba cách làm giàu: một query/customer, SQL `JOIN`, và bulk lookup theo nhóm ID. Đối chiếu kết quả, số query và khả năng chịu tải.
+**Exercise 3 — N+1 vs. bulk lookup.** Given transaction and customer tables, write three enrichment variants: one query per customer, SQL `JOIN`, and batched bulk lookup by ID lists. Compare outputs, query counts, and load resilience.
 
-**Bài 4 — Thiết kế pipeline lai.** Giả sử có 500.000 đơn/ngày, API ngoài cho 20 request/giây và tối đa 5 request đồng thời. Chỉ ra công đoạn nào dùng SQL, Java worker, batch chunk, rate limiter và staging. Tính thời gian tối thiểu lý thuyết nếu **mỗi đơn thật sự cần một request riêng**: `500000 / 20 = 25000 giây`, chưa tính lỗi và overhead. Đề xuất cache/bulk API để giảm số request thực tế.
+**Exercise 4 — Design a hybrid pipeline.** Given 500,000 orders/day and an external API capped at 20 requests/sec and 5 concurrent requests, specify which stages use SQL, Java workers, batch chunks, rate limiters, and staging. Calculate theoretical minimum runtime if **every order genuinely requires one separate request**: `500000 / 20 = 25000 seconds`, excluding errors and overhead. Propose caching or bulk APIs to reduce actual calls.
 
-**Bài 5 — Chịu lỗi và restart.** Sau khi một batch ghi được hai chunk, giả lập lỗi ở chunk thứ ba. Thiết kế checkpoint, transaction, retry và khóa duy nhất để chạy lại không làm mất hoặc nhân đôi dữ liệu. Giải thích vì sao rollback DB không hoàn tác được API ngoài đã gọi.
+**Exercise 5 — Fault tolerance and restart.** After a batch commits two chunks, simulate an error in the third chunk. Design checkpoints, transactions, retries, and unique keys so re-running neither loses nor duplicates data. Explain why a DB rollback cannot undo external API calls already sent.
 
-**Bài 6 — Streaming.** Chuyển bài toán doanh thu theo ngày thành dashboard doanh thu theo cửa sổ 5 phút cập nhật liên tục. Xác định event time, window, watermark, late event, keyed state, checkpoint và chính sách cập nhật lại kết quả; so sánh với SQL batch chạy cuối ngày.
+**Exercise 6 — Streaming.** Convert the daily revenue problem into a continuously updating 5-minute windowed dashboard. Specify event time, windows, watermarks, late events, keyed state, checkpoints, and result revision policies; compare with end-of-day batch SQL.
 
-## Ghi nhớ
+## Key Takeaways
 
-Chọn SQL hay công cụ xử lý dữ liệu là một quyết định về **vị trí tính toán và ranh giới dữ liệu**. SQL thường phù hợp để lọc, chọn cột, join và tổng hợp tại nơi dữ liệu đang lưu; Java Collections/Stream API phù hợp với biến đổi nghiệp vụ trên dữ liệu đã sẵn có trong JVM; công cụ batch giúp tổ chức reader–processor–writer, chunk, transaction và restart; engine phân tán hoặc streaming xử lý những yêu cầu về khối lượng, trạng thái và thời gian phức tạp hơn.
+Choosing SQL or a data processing tool is a decision about **compute locality and data boundaries**. SQL excels at filtering, projecting, joining, and aggregating where data already lives; Java Collections/Stream API fit custom business transformations on data in the JVM; batch tools structure reader–processor–writer, chunks, transactions, and restarts; distributed or streaming engines address larger volume, state, and complex time semantics.
 
-Với **DATA_PROCESSING**, hãy thiết kế pipeline bằng cách phân bổ đúng trách nhiệm cho từng tầng, giảm lượng dữ liệu di chuyển, bảo vệ DB/API khỏi quá tải và đối soát tính đúng ở từng ranh giới. Cần kiểm chứng bằng dữ liệu, execution plan và chỉ số thực tế, thay vì quyết định chỉ dựa trên việc quen SQL hay quen Java.
+For **DATA_PROCESSING**, design pipelines by assigning clear responsibilities to each layer, minimizing data movement, protecting DBs/APIs from overload, and reconciling correctness at every boundary. Base decisions on measured data, execution plans, and real metrics rather than mere familiarity with SQL or Java.

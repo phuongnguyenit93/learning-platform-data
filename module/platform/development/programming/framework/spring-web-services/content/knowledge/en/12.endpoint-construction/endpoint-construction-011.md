@@ -1,34 +1,34 @@
-# Ranh giới giao dịch nghiệp vụ và thời điểm tạo phản hồi
+# Business Transaction Boundaries and When Responses Are Built
 
-Trong **Spring Web Services (Spring-WS)**, endpoint là ranh giới giữa **thông điệp SOAP** và **nghiệp vụ ứng dụng**. Với thao tác có tác dụng phụ như tạo đơn hàng, câu hỏi quan trọng không chỉ là “method trả về đúng JAXB object không?”, mà còn là: **khi nào dữ liệu thực sự được commit, khi nào được phép xác nhận thành công, và điều gì xảy ra nếu client không nhận được phản hồi dù server đã xử lý xong?**
+In **Spring Web Services (Spring-WS)**, the endpoint sits at the boundary between **SOAP messages** and **application business logic**. For operations with side effects such as creating an order, the critical question is not merely "does the method return the right JAXB object?"—it is **when data is actually committed, when success may be acknowledged, and what happens if the client misses the response even though the server finished processing**.
 
-Bài học thuộc chương **Xây dựng endpoint** của module `SPRING_WEB_SERVICES`, dựa trên **contract-first**: XSD/WSDL quy định request/response; JAXB ánh xạ XML; `@Endpoint` điều phối lời gọi; application service quản lý giao dịch; Spring-WS xử lý SOAP Fault, interceptor và transport. XML security, WS-Security, chứng chỉ và kiểm thử tương thích phải gắn vào kiến trúc mà không đánh đồng **giao dịch nghiệp vụ** với **giao thức SOAP**.
+This lesson belongs to the **Endpoint Construction** chapter of the `SPRING_WEB_SERVICES` module, grounded in **contract-first** design: XSD/WSDL defines requests/responses; JAXB maps XML; `@Endpoint` orchestrates calls; application services own transactions; and Spring-WS handles SOAP Faults, interceptors, and transport. XML security, WS-Security, certificates, and interoperability testing must integrate into the architecture without conflating **business transactions** with the **SOAP protocol**.
 
-**Nguyên tắc cốt lõi:** response chỉ nên biểu đạt kết quả đã đạt đến **mốc cam kết** mà hợp đồng định nghĩa. Một `SubmitOrderResponse` được khởi tạo trong JVM không chứng minh database đã commit; transaction commit thành công cũng không chứng minh client đã nhận được SOAP response.
+**Core principle:** a response must represent only outcomes that have reached the **commitment milestone** defined in the contract. Instantiating `SubmitOrderResponse` in the JVM does not prove the database committed; nor does a database commit prove the client received the SOAP response.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt transaction DB, use case nghiệp vụ, tạo JAXB response và gửi SOAP response qua mạng.
-2. Đặt ranh giới `@Transactional` hợp lý giữa `@Endpoint`, application service và repository.
-3. Giải thích vì sao commit của Spring transaction proxy xảy ra **trước khi endpoint nhận kết quả service**, trong kiến trúc trình bày ở đây.
-4. Thiết kế ý nghĩa `ACCEPTED`, `PENDING` và `COMPLETED` theo mốc bền vững thực tế.
-5. Thiết kế idempotency, khóa duy nhất và transactional outbox để xử lý retry.
-6. Phân biệt SOAP Fault từ validation, authorization, rollback với lỗi xảy ra sau commit.
-7. Kiểm thử failure window, concurrent retry và tương thích SOAP trên đường truyền.
+1. Distinguish DB transactions, business use cases, JAXB response creation, and network delivery of SOAP responses.
+2. Place `@Transactional` boundaries cleanly across `@Endpoint`, application services, and repositories.
+3. Explain why a Spring transaction proxy commits **before the endpoint receives the service result** in this architecture.
+4. Define `ACCEPTED`, `PENDING`, and `COMPLETED` semantics against real durability milestones.
+5. Design idempotency, unique constraints, and transactional outboxes to handle retries.
+6. Distinguish SOAP Faults from validation, authorization, and rollbacks vs. post-commit failures.
+7. Test failure windows, concurrent retries, and wire-level SOAP interoperability.
 
-## 1. Bài toán: client tạo đơn hàng qua SOAP
+## 1. Scenario: Client Submits an Order via SOAP
 
-Hệ thống mua hàng gọi thao tác `SubmitOrder`. Hai bên thống nhất:
+A purchasing system calls `SubmitOrder`. Both sides agree:
 
-- Client gửi `requestId`, `buyerId` và danh sách `item`.
-- Server lưu đơn, cấp `orderId` và ghi nhận thời điểm tiếp nhận.
-- Sau khi đơn đã được lưu **bền vững**, server trả `status=ACCEPTED`.
-- Việc giao hàng/thanh toán là quy trình khác; `ACCEPTED` **không** có nghĩa đã giao hoặc thanh toán xong.
-- Nếu client không nhận được response, client có thể retry cùng `requestId` theo quy tắc chống trùng.
+- The client sends `requestId`, `buyerId`, and a list of `item`s.
+- The server persists the order, assigns `orderId`, and records the acceptance timestamp.
+- After the order is stored **durably**, the server returns `status=ACCEPTED`.
+- Fulfillment and payment are separate workflows; `ACCEPTED` does **not** mean shipped or paid.
+- If the client receives no response, it may retry with the same `requestId` per deduplication rules.
 
-Request SOAP 1.1:
+SOAP 1.1 request:
 
 ~~~xml
 <soapenv:Envelope
@@ -49,7 +49,7 @@ Request SOAP 1.1:
 </soapenv:Envelope>
 ~~~
 
-Response thành công với semantics “đã tiếp nhận bền vững”:
+Successful response with "durably accepted" semantics:
 
 ~~~xml
 <soapenv:Envelope
@@ -66,11 +66,11 @@ Response thành công với semantics “đã tiếp nhận bền vững”:
 </soapenv:Envelope>
 ~~~
 
-Ở bài này, `ACCEPTED` nghĩa là bản ghi order và ý định phát sự kiện outbox (nếu có) đã commit trong một DB transaction thành công. Một dịch vụ khác có thể định nghĩa `ACCEPTED` là “đã đưa vào durable queue”; khi đó phải công bố mốc cam kết tương ứng. Không sử dụng cùng một từ nhưng client và server lại hiểu khác nhau.
+In this lesson, `ACCEPTED` means the order record and outbox event intent (if applicable) committed inside a successful DB transaction. Another service might define `ACCEPTED` as "enqueued in a durable queue," in which case that commitment milestone must be published explicitly. Never share the same term while client and server interpret it differently.
 
-## 2. Contract-first: XSD không tự định nghĩa transaction
+## 2. Contract-First: XSD Does Not Define Transactions
 
-XSD mẫu `orders-v1.xsd`:
+Sample XSD `orders-v1.xsd`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -132,37 +132,37 @@ XSD mẫu `orders-v1.xsd`:
 </xs:schema>
 ~~~
 
-WSDL document/literal có thể công bố operation `SubmitOrder` dựa trên hai global elements `SubmitOrderRequest` và `SubmitOrderResponse`. Với `DefaultWsdl11Definition`, tên kết thúc bằng `Request`/`Response` là quy ước nhận diện; với WSDL tĩnh, `wsdl:part/@element` phải trỏ đến QName đúng.
+A document/literal WSDL can expose `SubmitOrder` using the two global elements `SubmitOrderRequest` and `SubmitOrderResponse`. With `DefaultWsdl11Definition`, `Request`/`Response` suffixes serve as naming conventions; with a static WSDL, `wsdl:part/@element` must point to the exact QNames.
 
-**XSD quy định hình dạng XML, không quy định lúc nào DB commit.** Chẳng hạn:
+**XSD governs XML shape, not when the DB commits.** For example:
 
-- `xs:dateTime` cho biết định dạng thời gian, không chứng minh đó là timestamp vật lý lúc commit. Trong ví dụ `acceptedAt` được xác định trong transaction và lưu bền vững khi commit.
-- `requestId` có đúng pattern không đồng nghĩa request đã được chống trùng; idempotency cần DB constraint và xử lý concurrency.
-- `buyerId` do client khai báo không phải bằng chứng đã được xác thực danh tính.
-- `status=ACCEPTED` là **ngữ nghĩa nghiệp vụ** được mô tả ngoài schema; nên dùng enum và mô tả trạng thái rõ trong hợp đồng thực tế.
+- `xs:dateTime` specifies timestamp formatting, not proof it is the physical commit instant. Here `acceptedAt` is captured inside the transaction and persisted upon commit.
+- A pattern-valid `requestId` does not mean deduplication is enforced; idempotency requires DB constraints and concurrency handling.
+- A client-supplied `buyerId` is not proof of authenticated identity.
+- `status=ACCEPTED` is **business semantics** specified alongside the schema; use enums and explicit state definitions in real contracts.
 
-| Quyết định hợp đồng | Ví dụ | Nơi bảo đảm |
+| Contract Decision | Example | Where Enforced |
 | --- | --- | --- |
-| Thành công nghĩa là gì? | Order + outbox record đã commit | Transactional application service |
-| Khi nào trả `ACCEPTED`? | Sau khi transactional service trả thành công | Endpoint + response mapper |
-| Client retry bằng gì? | Cùng `requestId` | Idempotency policy |
-| Phạm vi khóa chống trùng? | Buyer đã xác thực + requestId | DB unique constraint và business logic |
-| Event downstream được gửi khi nào? | Sau commit qua outbox publisher | Background process |
-| Lỗi trước commit có gì? | SOAP Fault theo loại lỗi | Exception resolver |
-| Lỗi sau commit? | DB không tự rollback, client retry/query | Recovery contract |
+| What does success mean? | Order + outbox record committed | Transactional application service |
+| When is `ACCEPTED` returned? | After transactional service returns cleanly | Endpoint + response mapper |
+| How does the client retry? | Same `requestId` | Idempotency policy |
+| Scope of deduplication key? | Authenticated buyer + `requestId` | DB unique constraint and business logic |
+| When are downstream events sent? | Post-commit via outbox publisher | Background process |
+| Pre-commit errors? | SOAP Fault per error category | Exception resolver |
+| Post-commit errors? | DB does not auto-rollback; client retries/queries | Recovery contract |
 
-## 3. Bốn ranh giới thường bị nhầm lẫn
+## 3. Four Commonly Confused Boundaries
 
-| Ranh giới | Bắt đầu/kết thúc | Bảo đảm điều gì? | Không bảo đảm điều gì? |
+| Boundary | Starts / Ends | Guarantees | Does Not Guarantee |
 | --- | --- | --- | --- |
-| **SOAP message** | Client gửi Envelope, server tạo Envelope phản hồi | Cấu trúc protocol, payload | Database đã commit |
-| **Application use case** | Xử lý `SubmitOrder` | Quy tắc nghiệp vụ và phối hợp thành phần | Client nhận được HTTP response |
-| **Database transaction** | `begin/commit/rollback` trên tài nguyên tham gia | Atomicity và durability theo DB | Hệ thống khác xử lý hoặc response đã gửi thành công |
-| **Network delivery** | Gửi bytes, nhận bytes, client parse response | Nếu nhận trọn vẹn, client biết một kết quả | Server biết chắc mọi hành động của client sau khi nhận |
+| **SOAP message** | Client sends Envelope; server builds response Envelope | Protocol and payload structure | Database committed |
+| **Application use case** | Executes `SubmitOrder` | Business rules and component orchestration | Client received HTTP response |
+| **Database transaction** | `begin/commit/rollback` on enlisted resources | Atomicity and durability per DB | External systems processed or response delivered |
+| **Network delivery** | Bytes sent, received, parsed by client | If received intact, client knows an outcome | Server knows all client actions after receipt |
 
-Một JDBC/JPA transaction **không tự bao trùm** HTTP SOAP transport hoặc hệ thống của đối tác. DB commit không chờ client xác nhận ở tầng nghiệp vụ; nếu mạng đứt sau commit, không có thao tác “rollback HTTP” làm DB quay về.
+A JDBC/JPA transaction **never spans** the HTTP SOAP transport or partner systems automatically. DB commit does not wait for business-level client acknowledgement; if the network drops post-commit, there is no "HTTP rollback" undoing the DB commit.
 
-### 3.1. Mốc thời gian khi thành công
+### 3.1. Timeline on the Happy Path
 
 ~~~mermaid
 sequenceDiagram
@@ -191,13 +191,13 @@ sequenceDiagram
     O->>O: Publish independently
 ~~~
 
-Trong mô hình **Spring declarative transactions qua proxy**, một transaction mới được bắt đầu khi gọi service qua proxy; commit xảy ra lúc phương thức transactional hoàn thành bình thường **trước khi proxy trả quyền điều khiển cho endpoint**. Vì vậy endpoint chỉ tạo `SubmitOrderResponse` **sau** `useCase.submit(command)` sẽ không tạo success response nếu việc commit giao dịch đó ném exception.
+With **Spring declarative proxy transactions**, a new transaction starts when entering the service through its proxy; commit happens as the transactional method exits normally **before the proxy returns control to the endpoint**. Hence an endpoint creating `SubmitOrderResponse` **after** `useCase.submit(command)` will not construct a success response if committing throws an exception.
 
-Điều kiện: các ghi chính đều tham gia transaction ấy, không có công việc bất đồng bộ chưa hoàn tất mà contract lại tuyên bố đã hoàn tất. Nếu service chỉ gửi một event không bền vững rồi return, `ACCEPTED` mang ý nghĩa khác.
+Prerequisite: all core writes enlist in that transaction, with no unfinished in-memory async work masquerading as completed. If the service merely publishes an unbacked event and returns, `ACCEPTED` carries weaker guarantees.
 
-## 4. Đặt `@Transactional` ở đâu?
+## 4. Where Should `@Transactional` Live?
 
-### 4.1. Application service làm transaction boundary
+### 4.1. Application Service as Transaction Boundary
 
 ~~~text
 SOAP/XML → MessageDispatcher → @Endpoint
@@ -222,31 +222,31 @@ SOAP/XML → MessageDispatcher → @Endpoint
                          SOAP XML / HTTP
 ~~~
 
-Lý do:
+Reasons:
 
-1. Transaction bắt đầu **sau bước parse/route và các kiểm tra cần có**, không giữ connection DB trong lúc nhận SOAP request qua mạng.
-2. Transaction bao trùm một **use case có nghĩa**: lưu order và outbox cùng thành công hoặc cùng rollback.
-3. Business service có thể được gọi từ SOAP, batch job hoặc message consumer mà không phụ thuộc transport.
-4. Endpoint tách mapping XML khỏi persistence, giúp dễ test và versioning.
-5. SOAP serialization và network response nằm **ngoài** transaction database, tránh giữ lock quá lâu.
+1. The transaction starts **after parsing, routing, and pre-checks**, avoiding holding DB connections while reading SOAP requests off the network.
+2. The transaction covers a **cohesive use case**: order and outbox commit or roll back together.
+3. The business service can be invoked from SOAP, batch jobs, or message consumers without transport coupling.
+4. The endpoint isolates XML mapping from persistence, simplifying tests and versioning.
+5. SOAP serialization and network I/O stay **outside** the database transaction, preventing prolonged locks.
 
-### 4.2. Vì sao không vội gắn `@Transactional` lên `@Endpoint`?
+### 4.2. Why Avoid Putting `@Transactional` on `@Endpoint`?
 
-Một số dự án có thể làm được điều đó, nhưng thường không tối ưu vì endpoint sẽ có động cơ giữ transaction quanh XML mapping, dễ nhồi business logic vào SOAP handler và gây hiểu lầm rằng transaction kéo dài đến lúc client nhận response.
+While technically possible, it is usually suboptimal: it tempts developers to hold transactions across XML mapping, pack business logic into SOAP handlers, and mistakenly assume the transaction stays open until the client receives the response.
 
-Annotation `@Transactional` chỉ có hiệu lực khi lời gọi đúng cơ chế AOP/transaction interceptor, không phải nhờ `@Endpoint`. Với Spring proxy, cần có Spring bean, method và đường gọi phù hợp. Nếu thực sự đặt transaction ở endpoint, hãy kiểm thử mốc commit/rollback và cách tương tác với endpoint adapter.
+`@Transactional` takes effect via Spring's AOP/transaction interceptor—not because of `@Endpoint`. With Spring proxies, it requires proper Spring beans, methods, and invocation paths. If you ever place transactions on an endpoint, explicitly test commit/rollback timing and interaction with endpoint adapters.
 
-### 4.3. Không giữ transaction trong lúc chờ mạng
+### 4.3. Never Hold Transactions Across Network Waits
 
-Tránh transaction DB kéo dài khi gọi SOAP/HTTP service khác, gửi email, chờ payment, chờ broker ACK không tham gia DB transaction, serialize XML lớn hoặc stream response chậm. Transaction dài tăng lock contention, deadlock và tiêu thụ tài nguyên.
+Never hold a DB transaction open while calling external SOAP/HTTP services, sending emails, waiting on payment gateways, awaiting non-transactional broker ACKs, serializing huge XML, or streaming slow responses. Long transactions amplify lock contention, deadlocks, and connection pool exhaustion.
 
-Một DB transaction không tự biến remote SOAP call thành một bước atomic. Hãy cân nhắc transactional outbox hoặc một workflow/saga có trạng thái bền vững.
+A DB transaction never makes a remote SOAP call atomic with local writes. Use a transactional outbox or a durable workflow/saga instead.
 
-## 5. Ví dụ triển khai: mapper, application service, endpoint
+## 5. Implementation Example: Mapper, Application Service, Endpoint
 
-Giả sử XJC sinh `SubmitOrderRequest`/`SubmitOrderResponse` từ các global elements với anonymous complex types, có getters/setters phù hợp. Nếu XSD/binding sinh `JAXBElement` thay vì object root trực tiếp, điều chỉnh theo `ObjectFactory` đã sinh.
+Assume XJC generated `SubmitOrderRequest`/`SubmitOrderResponse` from global elements with anonymous complex types and standard getters/setters. If your XSD/binding yields `JAXBElement` instead of direct root objects, adapt using the generated `ObjectFactory`.
 
-### 5.1. Application model không phụ thuộc SOAP
+### 5.1. SOAP-Independent Application Models
 
 ~~~java
 public record SubmitOrderLine(String sku, int quantity) {}
@@ -266,9 +266,9 @@ public record SubmissionReceipt(
         Instant acceptedAt) {}
 ~~~
 
-Đây là những khai báo khái niệm: trong Java, hãy đặt mỗi public top-level record vào tệp phù hợp và import `java.util.List` / `java.time.Instant`. Trong ứng dụng thật, `buyerId` phải được đối chiếu với principal đã xác thực; hoặc lấy buyer identity từ security context đáng tin.
+These are conceptual declarations: in Java, place each public top-level record in its own file and import `java.util.List` / `java.time.Instant`. In real applications, verify `buyerId` against the authenticated principal or derive buyer identity directly from a trusted security context.
 
-### 5.2. Mapper giữa JAXB và ứng dụng
+### 5.2. Mapper Between JAXB and Application
 
 ~~~java
 @Component
@@ -297,14 +297,14 @@ public class SubmitOrderSoapMapper {
         return response;
     }
 
-    // Helper toXmlUtcDateTime(Instant) chuyển sang
-    // XMLGregorianCalendar UTC, phù hợp xs:dateTime.
+    // Helper toXmlUtcDateTime(Instant) converts to UTC
+    // XMLGregorianCalendar suitable for xs:dateTime.
 }
 ~~~
 
-Code minh họa cần imports và helper tương ứng. `xs:positiveInteger` thường được JAXB sinh thành `BigInteger`, do đó `intValueExact()` tránh làm mất dữ liệu khi chuyển sang int. XSD validation 1..999 vẫn phải chạy; không mặc định một getter JAXB luôn trả non-null khi ai đó gọi method trực tiếp trong test.
+Illustrative code requiring matching imports and helper. `xs:positiveInteger` often maps to `BigInteger` in JAXB, so `intValueExact()` guards against overflow when converting to `int`. XSD validation (1..999) must still run; never assume a JAXB getter is non-null if a test invokes the method directly.
 
-### 5.3. Application service sở hữu transaction
+### 5.3. Application Service Owning the Transaction
 
 ~~~java
 @Service
@@ -325,9 +325,9 @@ public class SubmitOrderUseCase {
 
     @Transactional
     public SubmissionReceipt submit(SubmitOrderCommand command) {
-        // Xác minh quyền và quy tắc nghiệp vụ.
-        // Idempotency phải xử lý atomic với unique constraint;
-        // khung này giả định request đã được phân loại là mới.
+        // Verify permissions and business rules.
+        // Idempotency must be atomic via unique constraint;
+        // this outline assumes the request was classified as new.
         Instant acceptedAt = clock.instant();
         OrderEntity order = OrderEntity.acceptedFrom(
             command, acceptedAt);
@@ -343,13 +343,13 @@ public class SubmitOrderUseCase {
 }
 ~~~
 
-`OrderRepository`, `OutboxRepository`, `OrderEntity` và `OutboxEvent` là các abstraction phải được ứng dụng hiện thực; đoạn trên **không phải chương trình độc lập chạy ngay**. Giả định hai repository dùng **cùng database và transaction manager**. Nếu chúng ghi hai database khác nhau, `@Transactional` đơn lẻ không làm hai nguồn dữ liệu trở nên atomic.
+`OrderRepository`, `OutboxRepository`, `OrderEntity`, and `OutboxEvent` are application abstractions to implement; this snippet is **not a runnable standalone program**. It assumes both repositories share **the same database and transaction manager**. Writing to two separate databases makes a single `@Transactional` non-atomic across data sources.
 
-Ví dụ còn giả định `order.getId()` đã sẵn sàng khi tạo receipt, chẳng hạn vì ID do ứng dụng cấp hoặc ID từ database đã được lấy qua cơ chế persist/flush thích hợp. Nếu ID chỉ được tạo ở một bước muộn hơn, phải điều chỉnh cách cấp/lấy ID trước khi tạo receipt. **Flush không đồng nghĩa commit**: commit vẫn là ranh giới xác nhận thành công cho giao dịch này.
+The example also assumes `order.getId()` is available when constructing the receipt—either application-assigned or populated via persist/flush. If IDs are generated later, obtain the ID before building the receipt. **Flushing is not committing**: commit remains the success boundary for this transaction.
 
-`acceptedAt` được lấy **trước commit** và lưu cùng transaction; nó là mốc nghiệp vụ ghi nhận, **không phải timestamp commit vật lý**. Nếu cần timestamp commit chính xác, contract và cách tạo timestamp ở DB phải được thiết kế riêng.
+`acceptedAt` is sampled **before commit** and stored inside the transaction; it is a business-recorded timestamp, **not the physical DB commit instant**. If exact commit timestamps are required, design the contract and DB timestamp generation explicitly.
 
-### 5.4. Endpoint gọi service, rồi mới dựng response
+### 5.4. Endpoint Calls the Service First, Then Builds the Response
 
 ~~~java
 @Endpoint
@@ -374,180 +374,179 @@ public class SubmitOrderEndpoint {
 
         SubmitOrderCommand command = mapper.toCommand(request);
 
-        // Proxy transaction commit trước khi trả kết quả cho caller.
+        // Transaction proxy commits before returning control to the caller.
         SubmissionReceipt receipt = useCase.submit(command);
 
-        // Không thêm DB writes ở đây.
+        // Perform zero additional DB writes here.
         return mapper.toResponse(receipt);
     }
 }
 ~~~
 
-Trình tự thông thường:
+Typical sequence:
 
-1. Spring-WS định tuyến theo payload QName `{urn:example:orders:v1}SubmitOrderRequest`.
-2. JAXB/argument resolver đọc XML thành request object.
-3. Mapper tạo application command.
-4. Service proxy mở transaction, ghi dữ liệu và commit.
-5. Chỉ khi proxy trả kết quả thành công, endpoint nhận `SubmissionReceipt`.
-6. Mapper tạo `SubmitOrderResponse`; Spring-WS marshal, đóng SOAP Envelope và gửi HTTP response.
+1. Spring-WS routes by payload QName `{urn:example:orders:v1}SubmitOrderRequest`.
+2. JAXB/argument resolver converts XML into the request object.
+3. Mapper builds the application command.
+4. Service proxy starts a transaction, writes data, and commits.
+5. Only after the proxy returns cleanly does the endpoint receive `SubmissionReceipt`.
+6. Mapper builds `SubmitOrderResponse`; Spring-WS marshals it, wraps the SOAP Envelope, and sends the HTTP response.
 
-Nếu commit thất bại và exception nổi lên, `mapper.toResponse(...)` không chạy trong luồng thành công. Nhưng lỗi serialization hoặc network **vẫn có thể xảy ra sau khi DB đã commit**.
+If commit fails and raises an exception, `mapper.toResponse(...)` never runs on the success path. Still, serialization or network failures **can occur after the DB has already committed**.
 
-### 5.5. Không trả JPA entity trực tiếp
+### 5.5. Never Return JPA Entities Directly
 
 ~~~java
-// Anti-pattern: không trả persistence entity làm SOAP contract.
+// Anti-pattern: never return a persistence entity as a SOAP contract.
 @ResponsePayload
 public OrderEntity submit(@RequestPayload SubmitOrderRequest request) {
     return repository.save(...);
 }
 ~~~
 
-Entity dễ chứa field nội bộ, quan hệ lazy, dữ liệu nhạy cảm hoặc cấu trúc không khớp XSD. Serialization có thể chạy khi persistence context đã đóng. Dùng immutable receipt/application result rồi chuyển sang JAXB response ổn định.
+Entities often carry internal fields, lazy associations, sensitive attributes, or shapes mismatched with the XSD. Serialization can also run after the persistence context closes. Return an immutable receipt/application result and map it to a stable JAXB response.
 
-## 6. Khi nào commit, khi nào rollback?
+## 6. When Commit Happens vs. When Rollback Happens
 
-### 6.1. Spring `@Transactional` qua proxy
+### 6.1. Spring `@Transactional` via Proxy
 
-Trong mô hình phổ biến:
+In the standard model:
 
-- Method Spring-managed `public` được gọi **qua proxy** có thể được transaction interceptor bao bọc.
-- Propagation mặc định `REQUIRED`: tham gia transaction đang có hoặc mở transaction mới nếu chưa có.
-- Khi method chạy thành công, interceptor commit **transaction mà nó sở hữu** trước khi trả về caller.
-- Mặc định Spring đánh dấu rollback với `RuntimeException` / `Error`; checked exception cần xem policy hoặc cấu hình `rollbackFor` nếu muốn rollback.
-- Method body đã `return` nhưng phần interceptor vẫn có thể **flush/commit và ném exception** trước khi endpoint nhận được giá trị.
+- A Spring-managed `public` method invoked **through the proxy** is wrapped by the transaction interceptor.
+- Default propagation `REQUIRED` joins an active transaction or starts a new one if none exists.
+- Upon normal exit, the interceptor commits **the transaction it owns** before returning to the caller.
+- By default, Spring rolls back on `RuntimeException` / `Error`; checked exceptions require policy review or `rollbackFor` if rollback is desired.
+- Even after the method body executes `return`, the interceptor can still **flush/commit and throw an exception** before the endpoint receives any return value.
 
-**Điều kiện quan trọng:** nếu bên ngoài đã có transaction và service chỉ tham gia nó, commit thật có thể xảy ra ở phạm vi ngoài service. Kiến trúc bài này yêu cầu **endpoint không mở transaction ngoài** và service sở hữu transaction cho command; không được khái quát “mọi lời gọi @Transactional đều commit trước khi trở về” cho bất kỳ propagation nào.
+**Key precondition:** if an outer transaction already exists and the service joins it, the actual commit happens outside the service. This lesson's architecture requires **no outer transaction on the endpoint**, letting the service own the command transaction; never generalize "every `@Transactional` call commits before returning" across arbitrary propagations.
 
-### 6.2. Các bẫy transaction
+### 6.2. Transaction Pitfalls
 
-| Tình huống | Hệ quả có thể xảy ra | Phòng tránh |
-| --- | --- | --- |
-| `new SubmitOrderUseCase(...)` thủ công | Không gọi qua Spring proxy | Inject Spring bean |
-| Tự gọi method `@Transactional` trong cùng bean | Self-invocation có thể bypass proxy | Tách bean hoặc dùng `TransactionTemplate` |
-| Catch và nuốt exception trong service | Proxy thấy return bình thường, có thể commit | Xử lý có chủ đích/đánh dấu rollback |
-| Ném checked exception | Có thể không rollback theo mặc định | `rollbackFor` phù hợp |
-| `REQUIRES_NEW` cho ghi độc lập | Inner transaction có thể commit dù outer rollback | Chỉ dùng nếu thật sự muốn semantics đó |
-| Chạy tác vụ async trong transaction | Transaction context không tự sang thread khác | Outbox/durable workflow |
-| Ghi vào hai DB khác nhau | Local transaction không atomic xuyên DB | Kiến trúc phân tán thích hợp |
-| DB phát hiện lỗi lúc commit | Lỗi nổi lên sau khi method body đã return | Tạo success response sau proxy returns |
-| Serialize response lỗi sau commit | DB đã thay đổi, client có thể không biết | Idempotency và recovery |
+| Scenario | Possible Consequence | Prevention |
+|---|---|---|
+| Manual `new SubmitOrderUseCase(...)` | Bypasses Spring proxy | Inject the Spring bean |
+| Calling `@Transactional` method on `this` | Self-invocation can bypass proxy | Extract separate bean or use `TransactionTemplate` |
+| Catching and swallowing exceptions in service | Proxy sees normal exit and may commit | Handle deliberately / mark rollback-only |
+| Throwing checked exceptions | May not trigger rollback by default | Configure `rollbackFor` appropriately |
+| `REQUIRES_NEW` for independent writes | Inner transaction commits even if outer rolls back | Use only when that semantic is intended |
+| Launching async tasks inside a transaction | Transaction context does not cross threads | Use outbox / durable workflow |
+| Writing to two separate databases | Local transaction is non-atomic across DBs | Use appropriate distributed pattern |
+| DB raises error during commit | Exception surfaces after method body returns | Build success response only after proxy returns |
+| Serialization fails after commit | DB already mutated; client may remain unaware | Idempotency and recovery |
 
-`@Transactional(readOnly = true)` hữu ích ở một số query service nhưng thường là hint/optimization; nó **không phải authorization** và không phải bảo đảm tuyệt đối không thể ghi.
+`@Transactional(readOnly = true)` is useful on query services as a hint/optimization; it is **neither authorization** nor an absolute write barrier.
 
-### 6.3. Sơ đồ các điểm lỗi
+### 6.3. Failure-Point Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A["SOAP request đã parse/route"] --> B["Endpoint tạo command"]
+    A["Parsed/routed SOAP request"] --> B["Endpoint builds command"]
     B --> C["Service BEGIN transaction"]
-    C --> D{"Lỗi trước commit?"}
-    D -- "Có" --> E["Rollback; fault theo policy"]
-    D -- "Không" --> F["Ghi order + outbox"]
-    F --> G{"COMMIT thành công?"}
-    G -- "Không" --> H["Không trả success receipt bình thường"]
-    G -- "Có" --> I["Endpoint nhận SubmissionReceipt"]
-    I --> J["Tạo JAXB / SOAP response"]
-    J --> K{"Client nhận response?"}
-    K -- "Có" --> L["Client biết kết quả"]
-    K -- "Không" --> M["DB đã commit, kết quả chưa rõ với client"]
-    M --> N["Retry an toàn / Query status"]
+    C --> D{"Error before commit?"}
+    D -- "Yes" --> E["Rollback; fault per policy"]
+    D -- "No" --> F["Write order + outbox"]
+    F --> G{"COMMIT succeeds?"}
+    G -- "No" --> H["Do not emit normal success receipt"]
+    G -- "Yes" --> I["Endpoint receives SubmissionReceipt"]
+    I --> J["Build JAXB / SOAP response"]
+    J --> K{"Client receives response?"}
+    K -- "Yes" --> L["Client knows outcome"]
+    K -- "No" --> M["DB committed; outcome unknown to client"]
+    M --> N["Safe retry / Query status"]
 ~~~
 
-## 7. Bốn thời điểm “tạo phản hồi” khác nhau
+## 7. Four Distinct Moments of "Creating a Response"
 
-1. **Tạo dữ liệu kết quả**: service tạo `SubmissionReceipt` bên trong transaction.
-2. **Commit DB**: các ghi trở nên bền vững theo bảo đảm của database.
-3. **Tạo JAXB/XML response**: endpoint mapper và adapter chuyển receipt thành SOAP payload.
-4. **Client nhận và xử lý**: transport/client đọc toàn bộ response, unmarshalling thành công.
+1. **Creating result data:** the service constructs `SubmissionReceipt` inside the transaction.
+2. **DB commit:** writes become durable per database guarantees.
+3. **Building JAXB/XML response:** endpoint mapper and adapter convert receipt to SOAP payload.
+4. **Client receipt and parsing:** transport/client reads the entire response and unmarshals cleanly.
 
-`SubmissionReceipt` có thể được tạo **trước commit**; nhưng nhờ transaction proxy, endpoint chỉ nhận receipt **sau khi commit thành công** (theo cấu hình đã nêu). JAXB response thường được dựng ở bước tiếp theo. Không gọi “đã trả response” khi mới khởi tạo object Java trong method.
+`SubmissionReceipt` may be instantiated **before commit**; thanks to the transaction proxy, however, the endpoint receives it **only after commit succeeds** (under the described configuration). The JAXB response is built in the next step. Never claim a response was "sent" merely because a Java object was instantiated inside a method.
 
-### 7.1. Crash sau commit nhưng trước response
+### 7.1. Crash After Commit, Before Response Delivery
 
 ~~~text
-T0  SOAP request đến server
+T0  SOAP request arrives at server
 T1  DB transaction BEGIN
 T2  INSERT order, INSERT outbox
-T3  COMMIT OK              ← dữ liệu bền vững
-T4  Process crash          ← client chưa nhận response
-T5  Client timeout
-T6  Client retry cùng requestId
+T3  COMMIT OK              ← data is durable
+T4  Process crashes        ← client received no response
+T5  Client times out
+T6  Client retries with same requestId
 ~~~
 
-Nếu không chống trùng, server có thể tạo **hai đơn**. Với idempotency được thiết kế đúng, retry sẽ đọc cùng kết quả đã lưu, trả **cùng orderId** và timestamp receipt theo giao ước.
+Without deduplication, the server can create **two orders**. With properly designed idempotency, the retry reads the persisted receipt and returns **the same `orderId`** and original receipt timestamp per agreement.
 
-### 7.2. Mapper/HTTP lỗi sau commit
+### 7.2. Mapper/HTTP Failure After Commit
 
-Nếu `mapper.toResponse(receipt)` tạo `xs:dateTime` không hợp lệ, hoặc HTTP connection đứt:
+If `mapper.toResponse(receipt)` produces an invalid `xs:dateTime`, or the HTTP connection drops:
 
-- DB có thể đã commit.
-- Server **không thể tự rollback transaction đã hoàn tất**.
-- Nếu response chưa bị ghi, hạ tầng có thể tạo fault; nếu đã gửi một phần, có thể không thể gửi một SOAP Fault hoàn chỉnh.
-- Client có thể chỉ thấy timeout, lỗi transport hoặc XML thiếu.
+- The DB may already have committed.
+- The server **cannot automatically roll back an already-committed transaction**.
+- If nothing was written yet, infrastructure may return a fault; if bytes were partially flushed, emitting a clean SOAP Fault may be impossible.
+- The client may see only a timeout, transport error, or truncated XML.
 
-Đừng thực hiện thao tác xóa order ngay chỉ để “bù” lỗi marshal: side effect downstream có thể đã chạy. Hãy xây recovery qua requestId, idempotency và trạng thái.
+Never immediately delete the order just to "undo" a marshalling failure: downstream side effects may already have started. Recover through `requestId`, idempotency, and status queries.
 
-## 8. Idempotency: retry không tạo thêm tác dụng phụ
+## 8. Idempotency: Retries Must Not Create Duplicate Side Effects
 
-`requestId` là định danh cho **một ý định nghiệp vụ**, không chỉ correlation ID để log.
+`requestId` identifies **a single business intent**, not merely a log correlation ID.
 
-### 8.1. Hợp đồng retry
+### 8.1. Retry Contract
 
-| Tình huống | Hành vi đề xuất |
-| --- | --- |
-| RequestId mới, nội dung hợp lệ | Tạo order mới, lưu receipt |
-| Cùng buyer tin cậy + requestId, cùng nội dung | Trả receipt ban đầu, không tạo order/outbox mới |
-| Cùng khóa nhưng payload nghiệp vụ khác | SOAP Fault `REQUEST_ID_CONFLICT` |
-| Hai request đồng thời cùng khóa | Chỉ một hiệu ứng tạo order được commit |
-| Client dùng requestId khác | Theo hợp đồng có thể là ý định mới |
-| Key hết thời hạn lưu | Hành vi phải được quy định rõ: từ chối, tra cứu hoặc chính sách tái sử dụng |
+| Scenario | Recommended Behavior |
+|---|---|
+| New `requestId`, valid payload | Create new order, save receipt |
+| Same trusted buyer + `requestId`, identical content | Return original receipt; create no new order/outbox |
+| Same key, different business payload | SOAP Fault `REQUEST_ID_CONFLICT` |
+| Two concurrent requests with same key | At most one order-creation effect commits |
+| Client sends a different `requestId` | Treated as a new intent per contract |
+| Retention window expired for key | Explicitly specified: reject, lookup, or reuse policy |
 
-Nếu `buyerId` do client gửi tùy ý, không được dùng nó để vượt qua authorization. Khóa nên nằm trong phạm vi **principal/buyer đã xác thực**.
+If `buyerId` is client-supplied, never let it bypass authorization. Scope keys to the **authenticated principal/buyer**.
 
-### 8.2. Kiểm tra trước khi insert chưa đủ
+### 8.2. Checking Before Inserting Is Not Enough
 
 ~~~java
-// Race condition: cả hai transaction cùng thấy "chưa có".
+// Race condition: both transactions can observe "absent".
 if (repository.findByBuyerIdAndRequestId(buyerId, requestId).isEmpty()) {
     repository.save(newOrder);
 }
 ~~~
 
-Hai transaction đồng thời có thể cùng vượt qua kiểm tra. Cần **unique constraint/index** trong DB, ví dụ `UNIQUE(buyer_id, request_id)`, cùng một chiến lược xử lý xung đột.
+Two concurrent transactions can both pass the check. You need a **unique constraint/index** in the DB—such as `UNIQUE(buyer_id, request_id)`—paired with a conflict-handling strategy.
 
-Thuật toán mang tính thiết kế:
+Design-level algorithm:
 
 ~~~text
-1. Xác định buyer đã xác thực và canonical business fingerprint.
-2. Thử ghi idempotency record với khóa duy nhất trong transaction.
-3. Cùng transaction: ghi order, receipt, outbox rồi commit.
-4. Nếu bị unique conflict từ concurrent request:
-   - kết thúc/rollback transaction thất bại;
-   - đọc receipt đã commit bằng transaction/read context mới;
-   - cùng fingerprint -> trả receipt cũ;
-   - fingerprint khác -> Fault REQUEST_ID_CONFLICT.
-5. Khi transaction đối thủ chưa hiển thị, xử lý trạng thái đang
-   xử lý/retry có giới hạn theo policy.
+1. Resolve authenticated buyer and canonical business fingerprint.
+2. Insert idempotency record under unique key inside transaction.
+3. Same transaction: insert order, receipt, outbox, then commit.
+4. On unique conflict from a concurrent request:
+   - end/rollback failed transaction;
+   - read committed receipt in a fresh transaction/read context;
+   - matching fingerprint -> return original receipt;
+   - differing fingerprint -> Fault REQUEST_ID_CONFLICT.
+5. While competing transaction is still in-flight/invisible, handle in-progress
+   status or bounded retry per policy.
 ~~~
 
-**Không** bắt unique constraint exception rồi tiếp tục đọc/commit trong một transaction JPA đã bị đánh dấu rollback-only. Đường xử lý xung đột cần transaction boundary riêng.
+**Never** catch a unique-constraint exception and keep reading/committing inside a JPA transaction already marked rollback-only. Conflict recovery requires a fresh transaction boundary.
 
-### 8.3. Fingerprint phản ánh ý định, không so byte SOAP
+### 8.3. Fingerprints Reflect Intent, Not Raw SOAP Bytes
 
-XML có thể đổi prefix, whitespace hoặc Header mà giữ nguyên dữ liệu nghiệp vụ. So sánh byte-for-byte SOAP Envelope dễ coi một retry hợp lệ là request khác.
+XML can vary prefixes, whitespace, or Headers while preserving identical business data. Byte-for-byte comparison of the SOAP Envelope falsely treats valid retries as different requests.
 
-Fingerprint nên được định nghĩa từ các trường **mang ý nghĩa tạo đơn**, ví dụ buyer đã xác thực, danh sách `(sku, quantity)` và lựa chọn nghiệp vụ liên quan. Quy tắc thứ tự, normalizing, hashing và version cần nhất quán. **Business fingerprint không phải XML Signature canonicalization**.
+Derive the fingerprint from **order-defining fields**, such as the authenticated buyer, sorted/ordered `(sku, quantity)` items, and relevant business options. Keep ordering, normalization, hashing, and versioning consistent. **A business fingerprint is not XML Signature canonicalization.**
 
-### 8.4. Receipt ban đầu khác trạng thái đơn hiện tại
+### 8.4. Initial Receipt vs. Current Order State
 
-Một retry `SubmitOrder` sau một giờ vẫn có thể trả `ACCEPTED` và `acceptedAt` ban đầu, trong khi `GetOrderStatus` trả `SHIPPED`. Đó không phải mâu thuẫn: một thao tác hỏi **kết quả tiếp nhận ban đầu**, thao tác kia hỏi **trạng thái hiện tại**. Hợp đồng phải mô tả rõ điều này.
+A retried `SubmitOrder` an hour later may still return `ACCEPTED` and the original `acceptedAt`, while `GetOrderStatus` returns `SHIPPED`. That is no contradiction: one operation returns the **initial acceptance receipt**, while the other queries **current state**. Document this clearly in the contract.
 
+## 9. Transactional Outbox and DB Transaction Limits
 
-## 9. Transactional outbox và giới hạn giao dịch DB
-
-Giả sử sau khi tiếp nhận đơn phải thông báo cho hệ thống kho qua SOAP hoặc broker. Cách làm rủi ro:
+Suppose order acceptance must notify a warehouse system via SOAP or a message broker. Risky implementation:
 
 ~~~java
 @Transactional
@@ -558,16 +557,16 @@ public SubmissionReceipt submit(SubmitOrderCommand command) {
 }
 ~~~
 
-Có ít nhất bốn vấn đề:
+There are at least four problems:
 
-1. Partner có thể xử lý thông báo rồi **response thất lạc**: local server không biết cần retry hay không.
-2. Partner thành công nhưng database local **rollback**: hai hệ thống không nhất quán.
-3. Database commit nhưng notification thất bại: hệ thống thiếu dấu vết bền vững để phát lại.
-4. Chờ remote SOAP call giữ transaction/lock lâu hơn cần thiết.
+1. The partner may process the notification and **lose the response**: the local server does not know whether to retry.
+2. The partner succeeds yet the local database **rolls back**: both systems diverge.
+3. The database commits yet the notification fails: there is no durable record for replay.
+4. Waiting on the remote SOAP call holds DB transactions/locks far longer than needed.
 
-### 9.1. Mẫu transactional outbox
+### 9.1. Transactional Outbox Pattern
 
-Trong **cùng một transaction DB** với order:
+In the **exact same DB transaction** as the order:
 
 ~~~sql
 BEGIN;
@@ -579,102 +578,102 @@ INSERT INTO outbox_events (
 COMMIT;
 ~~~
 
-Đây là **pseudocode SQL** để minh họa các bản ghi phải cùng commit; placeholder `...` cần được thay bằng schema/table thực tế. Publisher độc lập sẽ đọc các outbox events đã commit và gửi đến hệ thống ngoài:
+This is **pseudocode SQL** showing which rows must commit atomically; replace `...` with your real schema/tables. An independent publisher reads committed outbox events and delivers them externally:
 
 ~~~text
 Outbox event NEW
-    → publisher lấy bản ghi
-    → gửi tới broker/partner
-    → ghi nhận kết quả gửi
-    → retry có giới hạn/backoff nếu lỗi
-    → alert/dead-letter theo quy trình nếu không thể xử lý
+    → publisher claims record
+    → delivers to broker/partner
+    → records delivery outcome
+    → bounded retry/backoff on failure
+    → alert/dead-letter per runbook if unrecoverable
 ~~~
 
-Outbox giúp không đánh mất **ý định phát sự kiện** đã commit với order, trong phạm vi một database giao dịch. Nhưng publisher có thể gửi **trùng** sau crash, vì vậy consumer/partner cũng phải idempotent theo `eventId` hoặc business key. Outbox không tự bảo đảm “exactly-once end-to-end”.
+The outbox prevents losing the **event-publishing intent** committed alongside the order within a single transactional database. However, the publisher may deliver **duplicates** after a crash, so consumers/partners must also be idempotent by `eventId` or business key. An outbox does not magically provide "exactly-once end-to-end."
 
-### 9.2. `AFTER_COMMIT` chưa đủ thay thế outbox
+### 9.2. `AFTER_COMMIT` Alone Does Not Replace an Outbox
 
-Spring có `@TransactionalEventListener(phase = AFTER_COMMIT)` để xử lý listener sau commit. Với việc cập nhật cache hoặc notification best-effort, cách này có thể phù hợp.
+Spring offers `@TransactionalEventListener(phase = AFTER_COMMIT)` to run listeners post-commit. For best-effort cache refreshes or non-critical notifications, this can work well.
 
-Tuy nhiên, nếu process crash **sau commit và trước callback**, ý định gửi chỉ nằm trong memory có thể bị mất. Nếu hợp đồng yêu cầu eventual delivery bền vững qua restart, cần lưu công việc vào DB/outbox/queue durable trước khi trả receipt thành công.
+However, if the process crashes **after commit and before the callback finishes**, an in-memory intent is lost. Whenever the contract requires durable eventual delivery across restarts, persist work into a DB/outbox/durable queue before returning a success receipt.
 
-### 9.3. Mốc cam kết giữa nhiều hệ thống
+### 9.3. Commitment Milestones Across Multiple Systems
 
-| Thiết kế | Mốc có thể xác nhận | Điều chưa được bảo đảm |
-| --- | --- | --- |
-| Order commit trong một DB | Order đã lưu | Kho biết đơn |
-| Order + outbox commit cùng DB | Order và ý định phát sự kiện đã lưu | Event đã được nhận ngoài DB |
-| Broker ACK theo cơ chế broker | Broker đã nhận theo cam kết broker | Consumer đã áp dụng nghiệp vụ |
-| Consumer lưu kết quả thành công | Bước downstream đó đã hoàn tất | Những bước downstream khác |
-| Workflow toàn bộ hoàn tất | Có thể báo trạng thái cuối | Client đã nhận response trạng thái cuối |
+| Design | Confirmed Milestone | What Is Not Yet Guaranteed |
+|---|---|---|
+| Order commits in one DB | Order persisted | Warehouse knows about order |
+| Order + outbox commit in same DB | Order and publish intent persisted | Event received outside DB |
+| Broker ACK per broker semantics | Broker accepted per its guarantees | Consumer applied business logic |
+| Consumer persists success | That downstream step finished | Other downstream steps |
+| Entire workflow finished | Final status can be reported | Client received final status response |
 
-Nếu cần một giao dịch nghiệp vụ kéo dài qua thanh toán, kho và vận chuyển, nên xây workflow/saga và trạng thái bền vững. **Không** giữ transaction DB mở chờ mọi bước remote trả lời.
+When a business process spans payment, inventory, and shipping, build a workflow/saga with durable state. **Never** keep a DB transaction open awaiting every remote reply.
 
-## 10. Đồng bộ, bất đồng bộ và ý nghĩa response status
+## 10. Synchronous, Asynchronous, and Response Status Semantics
 
-**SOAP request-response** nói về trao đổi thông điệp, không đồng nghĩa toàn bộ nghiệp vụ phải hoàn tất đồng bộ.
+**SOAP request-response** describes message exchange—not that all downstream business work finishes synchronously.
 
-### 10.1. Đồng bộ cho bước tiếp nhận
+### 10.1. Synchronous Acceptance Step
 
 ~~~text
 SOAP SubmitOrder
   → validate/authenticate/authorize
-  → transaction: lưu order + outbox
+  → transaction: save order + outbox
   → commit
   → SOAP response ACCEPTED + orderId
 ~~~
 
-Hợp đồng có thể hứa rằng order tồn tại để truy vấn ngay (tùy consistency của kiến trúc đọc), nhưng không hứa kho đã giao hàng. Nếu commit thất bại, **không trả `ACCEPTED`** như một response thành công thông thường.
+The contract may promise the order is immediately queryable (depending on read architecture consistency), without promising the warehouse has shipped it. If commit fails, **never return `ACCEPTED`** as a normal success response.
 
-### 10.2. Bất đồng bộ có trạng thái bền vững
+### 10.2. Asynchronous Processing with Durable State
 
 ~~~text
 SOAP SubmitOrder
-  → transaction: lưu order/job PENDING_REVIEW
+  → transaction: save order/job PENDING_REVIEW
   → commit
   → response PENDING_REVIEW + trackingId
-  → worker xử lý sau
-  → trạng thái APPROVED / REJECTED / COMPLETED
+  → worker processes later
+  → state becomes APPROVED / REJECTED / COMPLETED
 ~~~
 
-Ở đây `PENDING_REVIEW` chỉ có nghĩa job đã được tiếp nhận **bền vững**, không phải đã phê duyệt. Contract cần công bố operation truy vấn như `GetOrderStatus` hoặc callback/notification nếu dùng.
+Here `PENDING_REVIEW` means only that the job was **durably accepted**, not approved. The contract should expose a lookup operation such as `GetOrderStatus` or a callback/notification if used.
 
-Đừng trả `COMPLETED` ngay sau khi chỉ đẩy task vào `@Async` trên memory, vì crash có thể làm mất task. Một status phải gắn với điều kiện bền vững mà hệ thống có thể chứng minh.
+Never return `COMPLETED` right after pushing an `@Async` in-memory task, because a crash loses the task. Every returned status must correspond to a verifiable durable state.
 
-### 10.3. Một timeout có ý nghĩa gì?
+### 10.3. What Does a Timeout Mean?
 
 ~~~text
-Client thấy timeout / connection reset
+Client observes timeout / connection reset
                ≠
-Server chắc chắn chưa nhận request
+Server definitely never received the request
                ≠
-Transaction chắc chắn rollback
+Transaction definitely rolled back
 ~~~
 
-Đối với client, kết quả là **chưa biết**. Hành động đúng là retry an toàn cùng requestId, hoặc query trạng thái theo contract; không tự sinh requestId mới cho mỗi lần timeout.
+To the client, the outcome is **unknown**. The right action is safely retrying with the same `requestId` or querying status per contract—never generating a fresh `requestId` on every timeout.
 
-## 11. SOAP Fault phải phản ánh lỗi mà không nói sai trạng thái DB
+## 11. SOAP Faults Must Reflect Errors Without Misstating DB State
 
-### 11.1. Phân loại lỗi theo thời điểm
+### 11.1. Classifying Errors by Timing
 
-| Tình huống | DB transaction trong kiến trúc mẫu | Cách xử lý |
-| --- | --- | --- |
-| XML không hợp XSD | Use case chưa được gọi | SOAP Fault lỗi request |
-| WS-Security/timestamp/chữ ký thất bại | Không cho chạy nghiệp vụ | Security fault/từ chối theo policy |
-| Buyer không có quyền | Không tạo order mới | Authorization fault có kiểm soát |
-| Rule nghiệp vụ không thỏa | Rollback/không ghi mới | Business fault theo contract |
-| RequestId xung đột với payload khác | Không tạo order thứ hai | Fault `REQUEST_ID_CONFLICT` |
-| Database báo lỗi trước hoặc tại commit | Không có success receipt; cần làm rõ kết quả nếu lỗi mất kết nối xảy ra sát commit | Fault hoặc transport failure |
-| Response mapper lỗi **sau commit** | Order vẫn tồn tại | Fault hoặc connection failure, retry/query |
-| Mạng đứt sau commit | Order vẫn tồn tại | Client retry/query |
-| Outbox publisher lỗi sau commit | Order/outbox vẫn tồn tại | Publisher retry, không rollback order |
-| Downstream từ chối đơn về sau | Order vẫn đã được tiếp nhận trước đó | Cập nhật trạng thái nghiệp vụ, không viết lại receipt lịch sử |
+| Scenario | DB Transaction in Sample Architecture | Handling |
+|---|---|---|
+| XML violates XSD | Use case never invoked | Client/request SOAP Fault |
+| WS-Security/timestamp/signature fails | Business logic never runs | Security fault / rejection per policy |
+| Buyer lacks permission | No new order created | Controlled authorization fault |
+| Business rule violated | Rollback / no new writes | Contract business fault |
+| `requestId` conflicts with different payload | No second order created | Fault `REQUEST_ID_CONFLICT` |
+| Database error before or during commit | No success receipt; ambiguous if connection drops right at commit | Fault or transport failure |
+| Response mapper fails **after commit** | Order still exists | Fault or connection failure; retry/query |
+| Network drops after commit | Order still exists | Client retries/queries |
+| Outbox publisher fails post-commit | Order/outbox still exist | Publisher retries; do not roll back order |
+| Downstream rejects order later | Order was already accepted earlier | Transition business state; do not rewrite historical receipt |
 
-SOAP 1.1 dùng các faultcode như `Client` và `Server`; SOAP 1.2 dùng `Sender`/`Receiver` và cấu trúc Fault khác. Spring-WS có `EndpointExceptionResolver` để ánh xạ exception, nhưng **không tự bảo đảm** mọi exception Java trở thành fault detail mà đối tác mong muốn.
+SOAP 1.1 uses fault codes like `Client` and `Server`; SOAP 1.2 uses `Sender`/`Receiver` and a different Fault structure. Spring-WS provides `EndpointExceptionResolver` to map exceptions, though it **does not automatically ensure** every Java exception renders the exact fault detail partners expect.
 
-### 11.2. Fault có mã máy đọc được
+### 11.2. Machine-Readable Fault Codes
 
-Ví dụ SOAP 1.1 Fault khi cùng `requestId` nhưng dữ liệu khác:
+Sample SOAP 1.1 Fault when the same `requestId` carries conflicting data:
 
 ~~~xml
 <soapenv:Envelope
@@ -694,36 +693,36 @@ Ví dụ SOAP 1.1 Fault khi cùng `requestId` nhưng dữ liệu khác:
 </soapenv:Envelope>
 ~~~
 
-`OrderFault` **chưa nằm trong XSD ví dụ mục 2**. Khi dùng thực tế, phải định nghĩa schema fault detail, WSDL fault nếu cần và exception resolver tạo đúng nội dung. Client nên dựa trên stable fault code để quyết định có retry hay không, không so khớp `faultstring` mang tính diễn giải.
+`OrderFault` is **not in section 2's sample XSD**. In real deployments, define the fault detail schema, WSDL faults if required, and an exception resolver emitting exact content. Clients should switch retry decisions on stable fault codes rather than matching human-readable `faultstring` text.
 
-### 11.3. Lỗi ngay lúc commit có thể mơ hồ
+### 11.3. Errors Right at Commit Time Can Be Ambiguous
 
-Nếu DB xác nhận rollback, không trả success receipt. Tuy nhiên, trường hợp driver mất kết nối đúng lúc gửi lệnh commit có thể khiến phía ứng dụng **không biết chắc** DB đã commit hay chưa (phụ thuộc DB/driver và sự cố). Vì vậy không được hứa “mọi commit exception đều chắc chắn không có order”.
+If the DB confirms a rollback, no success receipt is returned. However, losing the connection right when sending the commit command can leave the application **uncertain** whether the DB committed (depending on DB/driver and failure mode). Never promise "every commit exception guarantees no order exists."
 
-Với trường hợp không rõ, dùng idempotency key để tra cứu kết quả durable sau khi kết nối phục hồi; nếu chưa có, retry đúng chính sách. Đây cũng là lý do fault/network recovery phải được thiết kế **ngay trong hợp đồng**.
+For ambiguous outcomes, query by idempotency key once connectivity recovers; if absent, retry per policy. This is why fault/network recovery must be designed **directly into the contract**.
 
-### 11.4. Không phải cứ HTTP lỗi là transaction rollback
+### 11.4. HTTP Error Status Does Not Always Mean Transaction Rollback
 
-HTTP 200 thường đi với SOAP success, HTTP 500 thường đi với SOAP 1.1 Fault, nhưng proxy, SOAP version và lỗi transport có thể làm hành vi khác. Client cần phân biệt:
+HTTP 200 usually accompanies SOAP success and HTTP 500 often accompanies SOAP 1.1 Faults, though proxies, SOAP versions, and transport errors vary. Clients must distinguish:
 
-- **SOAP response thành công** chứa receipt.
-- **SOAP Fault** có fault code/detail.
-- **HTTP/network failure** không có SOAP response đáng tin cậy.
+- **Successful SOAP response** carrying a receipt.
+- **SOAP Fault** carrying fault code/detail.
+- **HTTP/network failure** with no reliable SOAP response.
 
-Chỉ nhìn HTTP status không đủ kết luận DB đã commit hay chưa.
+Checking HTTP status alone never determines whether the DB committed.
 
-## 12. Validation, bảo mật và lúc bắt đầu transaction
+## 12. Validation, Security, and When Transactions Start
 
-Một đường đi điển hình:
+Typical request path:
 
 ~~~text
 TLS/mTLS, gateway/filter
        ↓
-SOAP parsing với XML parser an toàn
+SOAP parsing with secure XML parser
        ↓
 Endpoint mapping
        ↓
-WS-Security + schema validation interceptors (theo cấu hình)
+WS-Security + schema validation interceptors (as configured)
        ↓
 Endpoint mapper, authorization context
        ↓
@@ -732,32 +731,32 @@ Endpoint mapper, authorization context
 SOAP response / fault
 ~~~
 
-| Lớp | Trách nhiệm | Không được suy diễn |
-| --- | --- | --- |
-| TLS/mTLS | Kênh mã hóa, kiểm tra chain/hostname/client cert theo chính sách | Không tự chứng minh payload SOAP hợp XSD |
-| WS-Security/WSS4J (ví dụ `Wss4jSecurityInterceptor`) | Signature, timestamp, token, encryption theo policy | Không thay DB transaction |
-| XML parser an toàn | Chống XXE/external entity, giới hạn size/depth/time | Không tự kiểm quyền buyer |
-| `PayloadValidatingInterceptor` | Kiểm QName, kiểu, thứ tự, cardinality theo XSD | Không kiểm tồn kho/quyền |
-| Application authorization | Principal đáng tin được phép tạo đơn? | Không tin `buyerId` client khai báo tùy ý |
-| DB transaction | Atomicity các ghi trên tài nguyên cùng tx | Không xác nhận client đã nhận response |
+| Layer | Responsibility | Do Not Assume |
+|---|---|---|
+| TLS/mTLS | Encrypted channel, chain/hostname/client cert checks per policy | Does not prove SOAP payload matches XSD |
+| WS-Security/WSS4J (e.g., `Wss4jSecurityInterceptor`) | Signature, timestamp, token, encryption per policy | Does not replace DB transactions |
+| Secure XML parser | Blocks XXE/external entities, bounds size/depth/time | Does not authorize buyer |
+| `PayloadValidatingInterceptor` | Verifies QNames, types, order, cardinality per XSD | Does not check inventory or permissions |
+| Application authorization | Is trusted principal allowed to create order? | Never trust client-declared `buyerId` arbitrarily |
+| DB transaction | Atomicity of writes on enlisted resources | Does not confirm client received response |
 
-**Lưu ý:** `EndpointInterceptor` thường được gắn với invocation chain **sau khi tìm được endpoint**. Không thể khẳng định interceptor này bảo vệ toàn bộ HTTP path kể cả request không map được; gateway, servlet filter và transport vẫn cần chính sách riêng.
+**Note:** `EndpointInterceptor` typically sits in the invocation chain **after an endpoint is matched**. It does not protect unmapped HTTP paths on its own; gateways, servlet filters, and transport still need explicit policies.
 
-### 12.1. Phải xử lý đúng phần tử đã được ký
+### 12.1. Must Process the Exact Signed Element
 
-Với XML Signature, phải bảo đảm node được xác minh chữ ký **chính là node** được JAXB/endpoint dùng. Không tự chọn `//*[local-name()='SubmitOrderRequest']` mà bỏ qua namespace/security context; hệ thống dễ rơi vào lỗi XML signature wrapping.
+With XML Signature, verify the signed node **is the exact node** consumed by JAXB/the endpoint. Never use `//*[local-name()='SubmitOrderRequest']` ignoring namespace/security context; that invites XML signature wrapping attacks.
 
-DB transaction có thể hoàn toàn atomic nhưng vẫn commit dữ liệu sai nếu input bị giả mạo. Transaction và security là **hai trục bảo đảm độc lập**.
+A DB transaction can be 100% atomic yet still commit fraudulent data if input was spoofed. Transactions and security are **two independent assurance axes**.
 
-### 12.2. Business invariant cần được giữ trong transaction
+### 12.2. Business Invariants Must Hold Inside the Transaction
 
-Một rule như “tồn kho đủ để nhận đơn” có thể kiểm tra sớm để fail-fast. Nhưng nếu tồn kho thay đổi đồng thời, kiểm tra sớm **không đủ**. Khi commit, bất biến phải được bảo vệ bằng constraint, locking/version, atomic update hoặc cơ chế nhất quán phù hợp.
+A rule like "sufficient stock to accept order" can be checked early to fail fast. When inventory changes concurrently, however, early checks **are insufficient**. At commit time, invariants must be protected via constraints, locking/versioning, atomic updates, or proper isolation.
 
-Đừng kiểm tồn kho trước khi mở transaction, rồi cho rằng kết quả đó vẫn chính xác sau khi các request khác đã cập nhật DB.
+Never check stock before starting a transaction and assume the count stays valid after concurrent requests mutate the DB.
 
-## 13. Ranh giới transaction theo loại use case
+## 13. Transaction Boundaries by Use-Case Type
 
-### 13.1. Query chỉ đọc
+### 13.1. Read-Only Queries
 
 ~~~java
 @Service
@@ -773,9 +772,9 @@ public class GetOrderUseCase {
 }
 ~~~
 
-Ví dụ này chuyển entity thành DTO **trước khi transaction kết thúc**, tránh endpoint truy cập lazy entity ngoài persistence context. `readOnly=true` là hint/optimization, không phải rào cản ghi tuyệt đối hoặc authorization.
+This example converts the entity into a DTO **before the transaction ends**, avoiding lazy-loading access in the endpoint outside the persistence context. `readOnly=true` is a hint/optimization, neither an absolute write barrier nor authorization.
 
-### 13.2. Command all-or-nothing
+### 13.2. All-or-Nothing Commands
 
 ~~~text
 BEGIN
@@ -786,49 +785,49 @@ BEGIN
 COMMIT
 ~~~
 
-Một local transaction bảo đảm atomicity cho các ghi **tham gia cùng transactional database và transaction manager**. Nếu một bước thất bại, việc rollback phải loại bỏ toàn bộ thay đổi thuộc transaction đó.
+One local transaction guarantees atomicity for writes **sharing the same transactional database and transaction manager**. If any step fails, rollback removes every change in that transaction.
 
-### 13.3. Command phối hợp hệ thống ngoài
+### 13.3. Commands Coordinating External Systems
 
-Đối với thanh toán, kho hoặc hệ thống SOAP bên ngoài:
+For payments, inventory, or external SOAP services:
 
-- Không coi remote HTTP/SOAP call là phần của local DB transaction.
-- Tách trạng thái “order đã nhận” và “đã thanh toán/giao kho”.
-- Dùng business key idempotent ở các bước có thể retry.
-- Thiết kế workflow/saga, compensation hoặc outbox thích hợp; không hứa rollback xuyên hệ thống chỉ bằng `@Transactional`.
+- Never treat remote HTTP/SOAP calls as part of a local DB transaction.
+- Separate "order received" state from "paid/allocated" state.
+- Use idempotent business keys on retryable steps.
+- Design workflows/sagas, compensations, or outboxes—never promise cross-system rollback from `@Transactional` alone.
 
-### 13.4. Partial acceptance khác all-or-nothing
+### 13.4. Partial Acceptance vs. All-or-Nothing
 
-| Chính sách | Cách thiết kế đúng |
-| --- | --- |
-| **All-or-nothing** | Một item lỗi thì không commit đơn; SOAP Fault hoặc lỗi nghiệp vụ theo hợp đồng |
-| **Partial acceptance** | Schema response phải biểu diễn kết quả từng item, rule commit rõ ràng; không âm thầm chuyển semantics |
-| **Async batch** | Lưu durable job rồi trả trackingId và trạng thái tiếp nhận; kết quả item được cập nhật sau |
+| Policy | Proper Design |
+|---|---|
+| **All-or-nothing** | Any failing item aborts order commit; SOAP Fault or business error per contract |
+| **Partial acceptance** | Response schema expresses per-item outcomes with explicit commit rules; never change semantics silently |
+| **Async batch** | Persist durable job and return trackingId + accepted status; item results update asynchronously |
 
-Nếu yêu cầu partial success, phải thay đổi cả **hợp đồng XML**, **giao dịch** và **kiểm thử**, không chỉ catch exception trong loop.
+Supporting partial success requires updating **the XML contract**, **transaction semantics**, and **tests**—not merely catching exceptions inside a loop.
 
-## 14. Kiểm thử transaction và thời điểm gửi response
+## 14. Testing Transactions and Response Timing
 
-### 14.1. Ma trận fault injection
+### 14.1. Fault-Injection Matrix
 
-| Kịch bản | Dữ liệu order/outbox | Kết quả client có thể thấy | Mục tiêu |
-| --- | --- | --- | --- |
-| XML sai QName/XSD | Không có ghi mới | Fault/lỗi request | Validation trước business |
-| Caller không có quyền | Không có ghi mới | Từ chối | Authorization |
-| Rule nghiệp vụ sai | Không có ghi mới | Business fault | Rollback |
-| Order insert xong, outbox insert lỗi cùng tx | Cả hai rollback | Không có success receipt | Atomicity |
-| Unique constraint lỗi ở commit | Không tạo success response bình thường | Fault/transport, cần xác minh kết quả | Commit boundary |
-| Request hợp lệ, DB commit | Có order và outbox | `ACCEPTED` | Commit-before-response |
-| Client disconnect sau commit | Có order/outbox | Timeout | Recovery |
-| Retry cùng requestId và nội dung | Không tạo order thứ hai | Receipt cũ | Idempotency |
-| Retry cùng key, payload khác | Không sửa order đầu | Fault `REQUEST_ID_CONFLICT` | Fingerprint |
-| Hai request cùng key đồng thời | Chỉ một order commit | Kết quả theo retry policy | Unique index |
-| Response mapper lỗi sau commit | Order vẫn tồn tại | Fault/connection failure | Hậu commit |
-| Publisher outbox lỗi | Order/outbox vẫn còn | Receipt gốc không đảo ngược | Retry publisher |
-| Crash server sau commit | Order/outbox còn sau restart | Client có thể timeout | Durability |
-| Consumer nhận event lặp | Không tạo side effect trùng ở consumer | Không đổi receipt gốc | Downstream idempotency |
+| Scenario | Order/Outbox Data | Client-Visible Outcome | Goal |
+|---|---|---|---|
+| XML wrong QName/XSD | No new writes | Fault/request error | Pre-business validation |
+| Unauthorized caller | No new writes | Rejected | Authorization |
+| Violated business rule | No new writes | Business fault | Rollback |
+| Order inserted, outbox insert fails in same tx | Both rolled back | No success receipt | Atomicity |
+| Unique constraint error at commit | No normal success response | Fault/transport; verify status | Commit boundary |
+| Valid request, DB commits | Order and outbox exist | `ACCEPTED` | Commit-before-response |
+| Client disconnects post-commit | Order/outbox exist | Timeout | Recovery |
+| Retry with same `requestId` and content | No second order created | Original receipt | Idempotency |
+| Retry same key, different payload | First order untouched | Fault `REQUEST_ID_CONFLICT` | Fingerprint |
+| Two concurrent requests, same key | Exactly one order commits | Per retry policy | Unique index |
+| Response mapper fails post-commit | Order still exists | Fault/connection failure | Post-commit |
+| Outbox publisher fails | Order/outbox remain | Original receipt unchanged | Publisher retry |
+| Server crashes post-commit | Order/outbox survive restart | Client may time out | Durability |
+| Consumer receives duplicate event | No duplicate consumer side effect | Original receipt unchanged | Downstream idempotency |
 
-### 14.2. Unit test endpoint orchestration
+### 14.2. Unit-Testing Endpoint Orchestration
 
 ~~~java
 @Test
@@ -848,25 +847,25 @@ void createsSoapResponseAfterUseCaseReturns() {
 }
 ~~~
 
-Đây là khung JUnit/Mockito cần fixture, imports và dependency thích hợp. Vì `useCase` bị mock, test **không** kiểm chứng commit thật, transaction proxy, SOAP dispatcher hay đường truyền.
+This JUnit/Mockito outline needs fixtures, imports, and dependencies. Because `useCase` is mocked, it **does not** verify real commits, transaction proxies, SOAP dispatching, or wire behavior.
 
-### 14.3. Integration test phải nhìn thấy commit thật
+### 14.3. Integration Tests Must Observe Real Commits
 
-Một bài kiểm thử transaction cần:
+A proper transaction test must:
 
-1. Gọi **Spring service proxy thật** và database/transaction manager tương đương production.
-2. Không bọc lời gọi trong outer transaction của test nếu cần kiểm tra commit **ngay khi service trả về**.
-3. Truy vấn order/outbox từ transaction hoặc connection mới sau lời gọi.
-4. Tiêm lỗi insert outbox để xác minh order rollback.
-5. Gửi hai request đồng thời và kiểm tra unique key chỉ có một tác dụng phụ.
-6. Test retry sau restart/crash hoặc network failure ở nơi có thể kiểm soát.
-7. Kiểm tra exception lúc commit và sự khác biệt với lỗi sau commit.
+1. Invoke the **real Spring service proxy** against a production-equivalent database/transaction manager.
+2. Avoid wrapping the call in an outer test transaction when verifying commit **immediately upon service return**.
+3. Query order/outbox from a separate transaction or fresh connection afterward.
+4. Inject an outbox insert failure to prove the order rolls back.
+5. Send two concurrent requests and verify the unique key permits only one side effect.
+6. Test retries after controlled restarts/crashes or network failures.
+7. Test commit-time exceptions and distinguish them from post-commit failures.
 
-**Bẫy:** test Spring có `@Transactional` trên test method thường rollback khi test kết thúc. Service `REQUIRED` lúc đó tham gia outer transaction và không commit ngay khi method service trả về. Dùng test không có outer transaction hoặc `TestTransaction`/`TransactionTemplate` đúng mục tiêu để kiểm tra boundary.
+**Pitfall:** Spring tests annotated `@Transactional` on the test method normally roll back at test end. A `REQUIRED` service then joins the outer test transaction and does not commit when the service returns. Run without an outer transaction or use `TestTransaction`/`TransactionTemplate` deliberately when verifying boundaries.
 
-### 14.4. Kiểm thử Spring-WS
+### 14.4. Spring-WS Testing
 
-`MockWebServiceClient` giúp đưa XML payload qua hạ tầng Spring-WS test:
+`MockWebServiceClient` dispatches XML payloads through the Spring-WS test stack:
 
 ~~~java
 MockWebServiceClient client =
@@ -878,82 +877,82 @@ client.sendRequest(
         payload(new StringSource(expectedAcceptedResponseXml)));
 ~~~
 
-Ví dụ cần Spring-WS Test, imports và fixtures. Payload fixture là phần tử root `SubmitOrderRequest`, không phải cả SOAP Envelope nếu dùng `withPayload(...)`. Dùng clock cố định hoặc assertion XML/XPath hợp lý cho `acceptedAt`; không so prefix XML bằng chuỗi cứng.
+This requires Spring-WS Test, imports, and fixtures. The payload fixture is the `SubmitOrderRequest` root element (not the full SOAP Envelope) when using `withPayload(...)`. Use a fixed `Clock` or XML/XPath assertions for `acceptedAt`; never compare XML prefixes by brittle raw string matching.
 
-Ở phía client, `MockWebServiceServer` kiểm tra `WebServiceTemplate` gửi đúng QName, SOAPAction theo WSDL nếu dùng, và xử lý SOAP Fault/timeout. Kiểm thử client Java và .NET sinh từ WSDL công bố xác minh **tương thích XML trên mạng**, không chỉ object Java.
+On the client side, `MockWebServiceServer` tests that `WebServiceTemplate` sends the right QName, WSDL `SOAPAction` if used, and handles SOAP Faults/timeouts. Testing Java and .NET clients generated from the published WSDL verifies **wire XML interoperability**, not just Java objects.
 
-### 14.5. Thử crash window có chủ đích
+### 14.5. Deliberately Testing Crash Windows
 
-Trong môi trường tích hợp có kiểm soát:
+In a controlled integration environment:
 
-- Làm mất network response sau khi DB commit.
-- Restart server; gửi lại cùng requestId; xác minh không tạo đơn mới.
-- Tạm dừng outbox publisher; bảo đảm event vẫn tồn tại, sau đó giao lại khi publisher phục hồi.
-- Kiểm tra consumer nhận lặp nhưng chỉ áp dụng nghiệp vụ một lần.
+- Drop the network response after the DB commits.
+- Restart the server, resend the same `requestId`, and verify no duplicate order is created.
+- Pause the outbox publisher, confirm the event persists, then verify delivery resumes when the publisher recovers.
+- Verify consumers handle duplicate deliveries while applying business effects once.
 
-Unit test với repository mock **không đủ** chứng minh durability. Những bảo đảm đó cần DB, broker và failure injection thực tế.
+Unit tests with mocked repositories **never suffice** to prove durability. Those guarantees require a real DB, broker, and fault injection.
 
-## 15. Những lỗi thiết kế cần tránh
+## 15. Design Mistakes to Avoid
 
-| Anti-pattern | Vì sao nguy hiểm | Cách cải thiện |
-| --- | --- | --- |
-| Endpoint chứa SQL/transaction/remote SOAP | Transaction dài, tầng trách nhiệm lẫn nhau | Use case transactional riêng |
-| Trả `ACCEPTED` khi chưa commit | Client tin đã lưu dù có thể rollback | Map response sau khi commit hoàn tất |
-| Dựa vào HTTP status để kết luận DB rollback | Timeout có thể xảy ra sau commit | Idempotency/query |
-| Retry bằng requestId mới | Có thể tạo nhiều đơn | Giữ cùng requestId cho một ý định |
-| Chỉ query rồi insert, không unique constraint | Race condition | DB uniqueness + conflict recovery |
-| Đọc tiếp trong JPA transaction đã rollback-only | Recovery không tin cậy | Context/transaction mới |
-| Gọi đối tác trong DB transaction | Không atomic qua mạng, lock lâu | Outbox/saga |
-| Callback in-memory `AFTER_COMMIT` được coi là durable | Process crash có thể mất event | Outbox nếu cần delivery bền vững |
-| Mapper ghi DB sau khi service commit | Side effect ngoài boundary | Mapper thuần |
-| Trả JPA entity qua JAXB | Lộ field, lazy loading, coupling | DTO/receipt riêng |
-| Catch mọi lỗi rồi trả `success=false` | Mất SOAP Fault semantics | Resolver + stable fault detail |
-| `@Transactional` với self-invocation | Proxy có thể bị bypass | Separate bean/TransactionTemplate |
-| `readOnly=true` được dùng như authorization | Không phải cơ chế bảo mật | Principal + policy |
-| “XML hợp XSD” bị coi là “chữ ký hợp lệ” | Bỏ qua WS-Security | Interceptor xác thực đúng node |
-| Test có outer transaction mà tưởng service đã commit | Kết luận sai | Test đúng transaction boundary |
+| Anti-pattern | Why It Is Dangerous | Better Approach |
+|---|---|---|
+| Endpoint contains SQL/transactions/remote SOAP | Long transactions, tangled layers | Dedicated transactional use case |
+| Returning `ACCEPTED` before commit | Client trusts persistence despite potential rollback | Map response after commit completes |
+| Inferring DB rollback from HTTP status | Timeouts can occur post-commit | Idempotency / status lookup |
+| Retrying with a fresh `requestId` | Can create duplicate orders | Reuse the same `requestId` per intent |
+| Query-then-insert without unique constraint | Race condition | DB uniqueness + conflict recovery |
+| Continuing inside a rollback-only JPA transaction | Unreliable recovery | Fresh context/transaction |
+| Calling partners inside a DB transaction | Non-atomic across network, prolonged locks | Outbox / saga |
+| Treating in-memory `AFTER_COMMIT` callback as durable | Process crash loses events | Outbox for durable delivery |
+| Mapper writes to DB after service commits | Side effects outside boundary | Pure mapper |
+| Returning JPA entities via JAXB | Field leakage, lazy loading, tight coupling | Dedicated DTO/receipt |
+| Catching all errors and returning `success=false` | Breaks SOAP Fault semantics | Resolver + stable fault details |
+| `@Transactional` with self-invocation | Proxy can be bypassed | Separate bean / `TransactionTemplate` |
+| Using `readOnly=true` as authorization | Not a security mechanism | Principal + policy |
+| Treating "XSD-valid XML" as "valid signature" | Bypasses WS-Security | Interceptor verifying signed nodes |
+| Test with outer transaction assumed to prove service commit | False confidence | Test the real transaction boundary |
 
-## 16. Quy trình thiết kế và checklist hoàn thiện
+## 16. Design Workflow and Completion Checklist
 
 ~~~mermaid
 flowchart TD
-    A["Xác định intent và tác dụng phụ"] --> B["Chọn mốc durable cho response status"]
-    B --> C["Thiết kế XSD/WSDL, requestId, fault, retry"]
+    A["Define intent and side effects"] --> B["Pick durable milestone for response status"]
+    B --> C["Design XSD/WSDL, requestId, fault, retry"]
     C --> D["DB transaction, unique index, receipt"]
-    D --> E{"Có side effect ngoài DB?"}
-    E -- "Có" --> F["Outbox / durable workflow / saga"]
-    E -- "Không" --> G["Xây service @Transactional"]
+    D --> E{"Side effects outside DB?"}
+    E -- "Yes" --> F["Outbox / durable workflow / saga"]
+    E -- "No" --> G["Build @Transactional service"]
     F --> G
-    G --> H["Endpoint map XML ↔ command/receipt"]
+    G --> H["Endpoint maps XML ↔ command/receipt"]
     H --> I["Validation, WS-Security, authorization"]
     I --> J["Test rollback, commit, timeout, concurrency"]
-    J --> K["Interoperability SOAP clients"]
+    J --> K["SOAP client interoperability"]
 ~~~
 
-Trước khi công bố một endpoint có tác dụng phụ, hãy thống nhất các quyết định:
+Before releasing an endpoint with side effects, align on these decisions:
 
-1. `status` trong response nghĩa chính xác điều gì? Mốc commit nào phải hoàn thành?
-2. `requestId` duy nhất theo phạm vi nào và tồn tại trong bao lâu?
-3. Retry cùng khóa nhưng dữ liệu khác trả lỗi gì?
-4. Client có operation nào để query trạng thái sau timeout?
-5. Những lỗi nào chắc chắn chưa tạo order, những lỗi nào có kết quả chưa xác định?
-6. Event downstream có thể giao trùng không và consumer xử lý thế nào?
-7. Buyer/principal được xác thực, phân quyền và kiểm chữ ký ra sao?
-8. Các version XSD/WSDL/JAXB/SOAP client nào cần tương thích?
+1. What exactly does `status` in the response mean? Which commit milestone must finish?
+2. What is the uniqueness scope and retention window for `requestId`?
+3. What fault is returned when a retry reuses a key with altered payload data?
+4. Which operation lets clients query status after a timeout?
+5. Which errors guarantee no order was created, vs. leaving an ambiguous outcome?
+6. Can downstream events arrive more than once, and how do consumers handle duplicates?
+7. How are buyer/principal authentication, authorization, and signature checks enforced?
+8. Which XSD/WSDL/JAXB/SOAP client versions must interoperate?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao tạo `SubmissionReceipt` bên trong service chưa chứng minh transaction đã commit?
-2. Khi service transactional dùng `REQUIRED` và **không có outer transaction**, commit diễn ra trước hay sau lúc endpoint nhận result?
-3. Vì sao client timeout sau khi gọi `SubmitOrder` không chứng minh đơn chưa được tạo?
-4. Unique constraint giúp gì khi hai request cùng `requestId` tới đồng thời?
-5. Nếu JAXB marshal lỗi sau khi order đã commit, có thể rollback transaction cũ không? Recovery nên làm gì?
-6. Vì sao `@Transactional` không tạo atomicity xuyên HTTP SOAP call tới đối tác?
-7. `@TransactionalEventListener(AFTER_COMMIT)` khác outbox ở bảo đảm durability nào?
-8. `PENDING_REVIEW` và `COMPLETED` khác gì khi worker xử lý bất đồng bộ?
-9. Tại sao SOAP Fault business, XSD validation fault và network timeout cần retry policy khác nhau?
-10. Vì sao test service với outer `@Transactional` dễ đưa ra kết luận sai về mốc commit?
-11. Khi SOAP Body được ký số, điều gì bảo đảm endpoint dùng đúng node đã được xác minh?
-12. Nếu nghiệp vụ cho partial acceptance, những gì phải thay đổi trong response XSD, transaction và test?
+1. Why does creating `SubmissionReceipt` inside a service not prove the transaction committed?
+2. When a transactional service uses `REQUIRED` with **no outer transaction**, does commit occur before or after the endpoint receives the result?
+3. Why does a client timeout after calling `SubmitOrder` not prove no order was created?
+4. How does a unique constraint help when two requests with the same `requestId` arrive concurrently?
+5. If JAXB marshalling fails after the order committed, can you roll back that completed transaction? How should recovery work?
+6. Why does `@Transactional` not provide atomicity across an outbound HTTP SOAP call to a partner?
+7. How does `@TransactionalEventListener(AFTER_COMMIT)` differ from an outbox in durability guarantees?
+8. How do `PENDING_REVIEW` and `COMPLETED` differ when workers process asynchronously?
+9. Why do business SOAP Faults, XSD validation faults, and network timeouts need different retry policies?
+10. Why do tests wrapped in an outer `@Transactional` mislead you about commit timing?
+11. When the SOAP Body is digitally signed, what ensures the endpoint processes the exact verified node?
+12. If business rules allow partial acceptance, what must change across response XSD, transactions, and tests?
 
-**Ghi nhớ:** `@Endpoint` nên là ranh giới chuyển đổi SOAP ↔ use case, còn **application service `@Transactional` sở hữu ranh giới commit**. Với command có tác dụng phụ, response thành công chỉ được tạo sau khi mốc cam kết định nghĩa trong hợp đồng đã hoàn tất. Dù DB commit, SOAP response vẫn có thể thất lạc; **idempotency, unique constraint, outbox và kiểm thử timeout/crash** mới giúp tích hợp doanh nghiệp tin cậy.
+**Key takeaway:** `@Endpoint` should remain the SOAP ↔ use-case translation boundary, while **`@Transactional` application services own the commit boundary**. For commands with side effects, build success responses only after the contract's durability milestone has committed. Even after DB commit, SOAP responses can still get lost; **idempotency, unique constraints, outboxes, and timeout/crash testing** make enterprise integrations truly reliable.

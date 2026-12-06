@@ -1,17 +1,17 @@
-# Quản lý image cache cùng thông tin xác thực registry trong CI
+# Managing Image Cache and Registry Credentials in CI
 
-Trong chương **Kiểm thử và CI** của module **DEVOPS_DOCKER_COMPOSE**, một pipeline thường dùng Docker Compose để tạo stack kiểm thử tích hợp gồm API, Redis hoặc database, healthcheck, network và volume. Pipeline cũng cần **build image**, có thể phải **pull image riêng tư** và, sau khi vượt qua kiểm thử, **push image lên registry**. Nếu mỗi job CI chạy trên một runner mới, build lại toàn bộ từ đầu sẽ tốn thời gian. Nếu thông tin xác thực registry được quản lý không đúng, một thao tác tối ưu cache lại trở thành nguy cơ lộ token hoặc ghi đè image của môi trường khác.
+In the **Testing and CI** chapter of the **DEVOPS_DOCKER_COMPOSE** module, pipelines routinely use Docker Compose to spin up an integration test stack comprising an API, Redis or a database, healthchecks, networks, and volumes. The pipeline must also **build images**, potentially **pull private images**, and, once tests pass, **push images to a registry**. If every CI job starts on a fresh runner, rebuilding everything from scratch wastes time. Yet if registry credentials are mishandled, optimizing cache can easily expose tokens or overwrite another environment's image.
 
-Có hai bài toán liên quan nhưng phải giải quyết riêng:
+There are two related problems that must be solved separately:
 
-1. **Hiệu năng và tính tái tạo:** Tận dụng Docker/BuildKit cache để giảm việc build lại những layer không thay đổi, nhưng vẫn dùng image đúng commit, đúng nền tảng và đúng dependency.
-2. **Bảo mật và quyền truy cập:** Cho job CI đủ quyền kéo image/cache cần thiết; chỉ cấp quyền push cho pipeline đáng tin cậy, không đưa mật khẩu/token vào Dockerfile, image, log, repository hay artifact không được bảo vệ.
+1. **Performance and reproducibility:** Leverage Docker/BuildKit cache to avoid rebuilding unchanged layers while ensuring the image reflects the exact commit, target platform, and dependencies.
+2. **Security and access control:** Grant CI jobs only the permissions needed to pull required images/caches; reserve push permissions for trusted pipelines, and never put passwords/tokens into Dockerfiles, images, logs, repositories, or unprotected artifacts.
 
-Bài này giải thích cơ chế cache, cách đặt `build.cache_from`/`build.cache_to` trong Compose, lệnh `docker login --password-stdin` và việc tách quyền đọc/ghi registry. Phần thực hành xây dựng một **stack Python API + Redis + container test một lần** chạy được ở máy phát triển **không cần tài khoản registry**; sau đó thêm file override dành cho CI để dùng **remote build cache** và push image lên một registry có TLS, khi bạn có quyền truy cập phù hợp.
+This lesson explains caching mechanics, configuring `build.cache_from`/`build.cache_to` in Compose, using `docker login --password-stdin`, and separating registry read vs. write permissions. The hands-on lab builds a **Python API + Redis + one-shot test container** stack that runs on a developer machine **without a registry account**, and then adds a CI override file for **remote build cache** and pushing images to a TLS-enabled registry when appropriate access is configured.
 
-## 1. Vì sao CI cần quản lý image cache và registry?
+## 1. Why Does CI Need Image Cache and Registry Management?
 
-Với một Dockerfile phổ biến:
+Consider a common Dockerfile:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -22,89 +22,89 @@ COPY server.py ./
 CMD ["python", "server.py"]
 ```
 
-Nếu chỉ sửa `server.py`, các bước tải image nền, copy dependency manifest và cài packages **có thể** được dùng lại từ BuildKit cache. Nếu `requirements.txt` đổi hoặc base image đổi, những bước liên quan phải được tính toán/build lại.
+If only `server.py` changes, fetching the base image, copying the dependency manifest, and installing packages **can** be reused from BuildKit cache. If `requirements.txt` or the base image changes, the affected steps must be recomputed/rebuilt.
 
-Nhưng trong CI:
+In CI, however:
 
-- **Runner dùng lâu dài** có thể giữ cache image/layer cục bộ giữa các lần chạy.
-- **Runner tạm thời/ephemeral** thường bắt đầu với Docker daemon hoặc BuildKit cache trống. Chỉ dựa vào cache local của job trước sẽ không ổn định.
-- **Runner chia sẻ giữa nhiều job** có thể có cache nhanh nhưng cũng cần cách ly tenant, credentials và không xóa nhầm image/cache của job khác.
-- **Private registry** yêu cầu auth để pull runtime image hoặc đọc/ghi cache do BuildKit lưu từ xa.
+- **Long-lived runners** may keep local image/layer caches between runs.
+- **Ephemeral runners** typically start with an empty Docker daemon or BuildKit cache. Relying solely on local cache from prior jobs is unreliable.
+- **Multi-job shared runners** may enjoy warm caches yet require tenant isolation, separated credentials, and protection against wiping another job's images/caches.
+- **Private registries** require authentication to pull runtime images or read/write remote BuildKit cache.
 
-Giải pháp thực tế thường kết hợp **Dockerfile sắp xếp cache hợp lý** với **cache có thể tái sử dụng giữa các CI runs**, ví dụ BuildKit remote cache trên registry mà runner được phép đọc. Tuy nhiên, **cache chỉ là tối ưu hiệu năng**, không phải chứng cứ image đúng chức năng hay an toàn. Pipeline vẫn cần test, quét bảo mật và phát hành image theo commit/digest.
+Practical setups combine a **cache-friendly Dockerfile order** with **reusable cache across CI runs**, such as BuildKit remote cache on a registry the runner can access. Still, **caching is solely a performance optimization**, not proof that an image is functionally correct or secure. Pipelines still need tests, security scans, and commit/digest-based releases.
 
-### Sơ đồ các luồng riêng biệt
+### Diagram of Separate Flows
 
 ```mermaid
 flowchart LR
     SRC["Git commit + Dockerfile"] --> CI["CI runner"]
     CI --> BK["BuildKit builder"]
-    R[("Registry có TLS")]
-    R -->|"cache_from: đọc cache"| BK
-    BK -->|"cache_to: xuất cache"| R
+    R[("TLS Registry")]
+    R -->|"cache_from: read cache"| BK
+    BK -->|"cache_to: export cache"| R
     BK -->|"local image: ci tag"| TEST["Compose integration test"]
-    TEST -->|"pass mới cho publish"| PUSH["docker compose push"]
-    PUSH -->|"runtime image: tag bất biến"| R
-    R -->|"pull đúng image/tag/digest"| DEPLOY["Staging / deployment"]
-    SEC["CI secret store"] -->|"token ít quyền, ngắn hạn"| CI
+    TEST -->|"publish only on pass"| PUSH["docker compose push"]
+    PUSH -->|"runtime image: immutable tag"| R
+    R -->|"pull exact image/tag/digest"| DEPLOY["Staging / deployment"]
+    SEC["CI secret store"] -->|"least-privilege, short-lived token"| CI
 ```
 
-Mũi tên cache và mũi tên image **không phải cùng một thao tác**. `docker compose push` đẩy image runtime của service lên registry; cấu hình `cache_to` điều khiển việc BuildKit **xuất build cache** trong lúc build. Một tag cache chuyên dụng không được dùng như tag sản phẩm để chạy production.
+The cache arrows and image arrows are **not the same operation**. `docker compose push` pushes the service's runtime image to the registry; `cache_to` instructs BuildKit to **export build cache** during the build. A dedicated cache tag must never be deployed as a production artifact tag.
 
-## 2. Phân biệt các loại cache dễ nhầm
+## 2. Distinguishing Easily Confused Cache Concepts
 
-| Khái niệm | Nó lưu gì? | Ai sử dụng? | Lưu ý |
+| Concept | What does it store? | Who uses it? | Notes |
 |---|---|---|---|
-| **Docker/BuildKit build cache cục bộ** | Kết quả các bước build, layer và metadata tại builder/daemon. | `docker compose build`, BuildKit. | Có thể mất khi runner bị hủy hoặc cache bị dọn. |
-| **BuildKit remote cache** | Cache record/layer được xuất sang backend như registry. | `build.cache_from`, `build.cache_to`. | Cần backend/driver hỗ trợ và quyền registry thích hợp. |
-| **Runtime image** | Image đã build và gắn tag, có thể pull/chạy. | `docker compose up`, `pull`, `push`. | Image có thể pull được không đồng nghĩa có đủ cache cho mọi bước build. |
-| **Registry cache tag** | Tham chiếu chuyên dùng để lưu cache build. | BuildKit cache importer/exporter. | Không deploy tag này như image sản phẩm. |
-| **CI workspace/artifact cache** | File do công cụ CI lưu, ví dụ cache package manager. | CI provider/pipeline. | Không tự tương đương Docker layer cache; cần bảo vệ nội dung/khóa. |
-| **Named volume** | Dữ liệu runtime của database/cache/app. | Container qua `volumes`. | Không phải build cache; `down --volumes` có thể làm mất dữ liệu. |
+| **Local Docker/BuildKit build cache** | Build step results, layers, and metadata in the builder/daemon. | `docker compose build`, BuildKit. | Lost when ephemeral runners terminate or caches are pruned. |
+| **BuildKit remote cache** | Cache records/layers exported to a backend like a registry. | `build.cache_from`, `build.cache_to`. | Requires a supported backend/driver and matching registry permissions. |
+| **Runtime image** | Built and tagged image ready to pull/run. | `docker compose up`, `pull`, `push`. | Being able to pull an image does not mean full build cache is available. |
+| **Registry cache tag** | Reference dedicated to storing build cache. | BuildKit cache importer/exporter. | Never deploy this tag as a production image. |
+| **CI workspace/artifact cache** | Files cached by the CI tool, e.g., package manager cache. | CI provider/pipeline. | Not equivalent to Docker layer cache; protect contents and keys. |
+| **Named volume** | Runtime state for databases/caches/apps. | Containers via `volumes`. | Not build cache; `down --volumes` can delete data. |
 
-Ví dụ, `redis_data:/data` trong stack kiểm thử giúp Redis lưu dữ liệu khi container được tạo lại. Nó **không làm các bước `RUN pip install` build nhanh hơn**. Ngược lại, xóa BuildKit cache không tự xóa named volume Redis.
+For instance, `redis_data:/data` in a test stack lets Redis retain data across container recreations. It **does not speed up `RUN pip install` builds**. Conversely, clearing BuildKit cache does not delete Redis's named volume.
 
-### Cache hit không có nghĩa không cần kiểm thử
+### A Cache Hit Does Not Mean Testing Can Be Skipped
 
-BuildKit có thể hiển thị bước `CACHED` nếu đầu vào mà cơ chế cache theo dõi không thay đổi. Đây là kết quả của **khóa cache và dependency graph**, không phải bằng chứng rằng Python API vẫn đúng hoặc package không có lỗ hổng. Một pipeline có cache hit vẫn phải chạy cùng bộ kiểm thử, kiểm tra image provenance và chính sách phát hành cần thiết.
+BuildKit prints `CACHED` when the tracked inputs for a step have not changed. That reflects **cache keys and the dependency graph**, not proof that the Python API is bug-free or packages have no vulnerabilities. A cached build must still pass the exact same test suite, provenance checks, and release policies.
 
-## 3. Thiết kế Dockerfile để tận dụng cache có chủ đích
+## 3. Structuring Dockerfiles Deliberately for Caching
 
-Một Dockerfile tốt thường tách phần **ít đổi** và **đổi thường xuyên**:
+A well-structured Dockerfile separates **rarely changing** parts from **frequently changing** parts:
 
 ```dockerfile
 FROM python:3.12-alpine
 
 WORKDIR /app
 
-# Manifest được copy trước: sửa source không làm bước này tự bị invalidate.
+# Copy manifest first: editing source code will not invalidate this step.
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Source thay đổi thường xuyên hơn dependency manifest.
+# Source changes more often than the dependency manifest.
 COPY server.py test_api.py ./
 
 CMD ["python", "server.py"]
 ```
 
-Đối với một ứng dụng Node.js, ý tưởng tương tự là copy `package.json`/lockfile, chạy `npm ci` rồi mới copy source. Với Java/Gradle, cần cấu trúc layer phù hợp với dependency cache, build output và công cụ build.
+For Node.js apps, the same pattern copies `package.json`/lockfile, runs `npm ci`, and only then copies source code. For Java/Gradle, structure layers around dependency resolution, build outputs, and build tools.
 
-**Lưu ý về `--no-cache-dir` của pip:** Tùy chọn này tắt cache download/wheel riêng của **pip trong bước chạy đó**, **không** tương đương `docker compose build --no-cache` và không ngăn BuildKit tái sử dụng **layer của lệnh RUN** khi hợp lệ.
+**Note on pip's `--no-cache-dir`:** This flag disables **pip's own internal download/wheel cache inside that single step**; it is **not** equivalent to `docker compose build --no-cache` and does not stop BuildKit from reusing the **`RUN` layer** when valid.
 
-### Những yếu tố có thể gây cache miss
+### What Causes Cache Misses?
 
-- Đổi `requirements.txt`, lockfile hoặc các file thuộc đầu vào `COPY`.
-- Đổi Dockerfile, build args liên quan hoặc môi trường build ảnh hưởng cache key.
-- Đổi base image digest hoặc nền tảng build.
-- Đổi file source được copy vào layer trước đó.
-- Thay builder/cache backend, mất cache remote hoặc lỗi quyền đọc cache.
-- Thay version công cụ build hoặc thiết lập build khiến metadata/cache không tương thích.
+- Changing `requirements.txt`, lockfiles, or files copied by `COPY`.
+- Editing the Dockerfile, relevant build args, or build env affecting cache keys.
+- Changing the base image digest or target build platform.
+- Modifying a source file copied into an earlier layer.
+- Switching builders/cache backends, evicted remote cache, or cache read permission errors.
+- Upgrading build tools/settings such that metadata/caches become incompatible.
 
-**Không “sửa” cache miss bằng cách giữ dependency cũ mãi mãi.** Khi cần cập nhật bảo mật, phải quản lý base image/dependency có chủ đích. `docker compose build --pull` yêu cầu build cập nhật base image theo tham chiếu đang dùng khi có thể; nếu pin digest, cùng digest vẫn là cùng nội dung. `docker compose build --no-cache` buộc build lại mà không dùng cache layer cho các bước build, thường chỉ dùng để chẩn đoán hoặc khi thật sự cần, không nên đặt làm mặc định của mọi job CI.
+**Never "fix" cache misses by freezing old dependencies forever.** Manage base images and security updates deliberately. `docker compose build --pull` checks/pulls updated base images for the referenced tag when possible; if pinned by digest, the same digest always resolves to identical content. `docker compose build --no-cache` rebuilds without reusing layer cache—useful for diagnostics or special cases, not as the default for every CI job.
 
-### .dockerignore bảo vệ build context
+### `.dockerignore` Protects the Build Context
 
-Ví dụ file `app/.dockerignore` của lab:
+Example `app/.dockerignore` for the lab:
 
 ```dockerignore
 __pycache__/
@@ -120,20 +120,20 @@ dist/
 *.log
 ```
 
-Tác dụng: hạn chế file không liên quan hoặc nhạy cảm bị đưa vào build context. Nó cũng giúp tránh vô tình invalidate cache khi file sinh/log thay đổi.
+Purpose: keeps unrelated or sensitive files out of the build context, and prevents generated files or logs from accidentally invalidating cache.
 
-**.dockerignore không thay thế .gitignore, secret store hay review Dockerfile.** Nếu build script tự tải dữ liệu nhạy cảm, in token ra log hoặc copy token vào image, `.dockerignore` không thể tự sửa những sai lầm đó.
+**`.dockerignore` does not replace `.gitignore`, secret stores, or Dockerfile reviews.** If a build script fetches sensitive data, logs tokens, or copies credentials into an image, `.dockerignore` cannot undo those mistakes.
 
-## 4. Lab local: API + Redis + test một lần, không cần registry
+## 4. Local Lab: API + Redis + One-Shot Test Without a Registry
 
-Lab này cho phép kiểm tra cấu trúc Compose và việc build lại khi source đổi **trước khi** nối với registry của công ty/CI. Toàn bộ ứng dụng dùng Python built-in HTTP server và gói `redis`; Redis chạy trong container riêng. Container test dùng cùng image với API và **kết thúc với exit code 0 hoặc khác 0** để CI có thể kết luận pass/fail.
+This lab validates the Compose setup and rebuilds on source changes **before** wiring up a corporate/CI registry. The app uses Python's built-in HTTP server and the `redis` package; Redis runs in its own container. The test container reuses the API image and **exits 0 or non-zero** so CI can determine pass/fail.
 
-### 4.1. Tạo cấu trúc
+### 4.1. Creating the Structure
 
 ```text
 ci-image-cache-lab/
 ├── compose.yaml
-├── compose.ci.yaml             # Chỉ sử dụng ở mục 7 khi có registry.
+├── compose.ci.yaml             # Used only in Section 7 when a registry is available.
 └── app/
     ├── Dockerfile
     ├── .dockerignore
@@ -142,7 +142,7 @@ ci-image-cache-lab/
     └── test_api.py
 ```
 
-Bạn **chưa cần tạo `compose.ci.yaml` để chạy local**. File đó sẽ được cung cấp ở mục 7. Không đặt credential/token vào thư mục `app` hoặc Git repository.
+You **do not need `compose.ci.yaml` to run locally yet**. That file is introduced in Section 7. Never place credentials or tokens inside `app/` or the Git repository.
 
 File `app/requirements.txt`:
 
@@ -150,11 +150,11 @@ File `app/requirements.txt`:
 redis==5.2.1
 ```
 
-Đây là một bản dependency cố định làm ví dụ; với dự án thật cần quy trình khóa phụ thuộc, quản lý nguồn package và cập nhật lỗ hổng theo chính sách.
+This is a pinned dependency for the example; real projects need dependency locking, controlled package sources, and vulnerability patching policies.
 
-### 4.2. Viết Dockerfile
+### 4.2. Writing the Dockerfile
 
-Nội dung `app/Dockerfile`:
+Contents of `app/Dockerfile`:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -175,7 +175,7 @@ EXPOSE 8000
 CMD ["python", "server.py"]
 ```
 
-Nội dung `app/.dockerignore`:
+Contents of `app/.dockerignore`:
 
 ```dockerignore
 __pycache__/
@@ -190,11 +190,11 @@ dist/
 *.log
 ```
 
-Sắp xếp `COPY requirements.txt` trước `COPY server.py test_api.py` giúp cache của bước cài Redis Python client có cơ hội được dùng lại khi bạn chỉ đổi mã ứng dụng hoặc test. Nếu thay chính `requirements.txt`, bước cài dependencies cần được xét/build lại theo đầu vào mới.
+Placing `COPY requirements.txt` before `COPY server.py test_api.py` gives the Redis Python client installation step a chance to reuse cache when only app or test code changes. Changing `requirements.txt` itself invalidates and rebuilds the dependency step for the new inputs.
 
-### 4.3. Viết ứng dụng HTTP
+### 4.3. Writing the HTTP Application
 
-Nội dung `app/server.py`:
+Contents of `app/server.py`:
 
 ```python
 import json
@@ -253,7 +253,7 @@ def main():
 
     def stop(signum, frame):
         print(f"[api] received signal {signum}", flush=True)
-        # HTTPServer.shutdown cần được gọi từ thread khác với serve_forever.
+        # HTTPServer.shutdown must be called from a different thread than serve_forever.
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, stop)
@@ -271,13 +271,13 @@ if __name__ == "__main__":
     main()
 ```
 
-Endpoint `/health` kiểm tra Redis từ chính API, hữu ích để tránh chạy test trước khi kết nối service-to-service hoạt động. Endpoint `/counter` tăng một counter trong Redis, dùng để chứng minh API đọc/ghi được qua Compose network.
+`/health` pings Redis from inside the API, avoiding running tests before service-to-service connectivity works. `/counter` increments a Redis counter to verify reads/writes across the Compose network.
 
-Đây là HTTP server đơn giản cho lab, **không phải production server** có authentication, request limits, TLS hoặc xử lý lưu lượng lớn. Chỉ publish nó trên loopback của Docker host khi thực hành.
+This is a minimal lab HTTP server, **not a production server** with authentication, request limits, TLS, or high-throughput handling. Expose it only on Docker host loopback during practice.
 
-### 4.4. Viết bài integration test một lần
+### 4.4. Writing the One-Shot Integration Test
 
-Nội dung `app/test_api.py`:
+Contents of `app/test_api.py`:
 
 ```python
 import json
@@ -323,11 +323,11 @@ if __name__ == "__main__":
     main()
 ```
 
-Nếu test gặp lỗi request/JSON/assertion, tiến trình Python sẽ thoát khác 0; nếu cả hai lần tăng counter đúng, nó in `TEST_PASS` và thoát 0. Hàm `wait_ready` thử tối đa 20 lần có thời gian đợi, tránh dựa vào một `sleep 30` cố định. Trong CI nghiêm ngặt, cần giới hạn tổng timeout cả network call và có cách thu log khi test fail.
+On request/JSON/assertion errors, the Python process exits non-zero; when both increments succeed, it prints `TEST_PASS` and exits 0. `wait_ready` polls up to 20 times with a wait interval instead of relying on a fixed `sleep 30`. Strict CI should bound total network timeouts and capture logs on failure.
 
-### 4.5. Khai báo compose.yaml
+### 4.5. Declaring `compose.yaml`
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ```yaml
 name: ci-image-cache-lab
@@ -391,26 +391,26 @@ volumes:
   redis_data:
 ```
 
-Các điểm cần chú ý:
+Key points:
 
-| Khai báo | Ý nghĩa |
+| Declaration | Meaning |
 |---|---|
-| `api.image: ${API_IMAGE:-ci-cache-lab-api:dev}` | Local dùng tag `ci-cache-lab-api:dev`; trong CI có thể cung cấp image tag theo commit. |
-| `api.build.context: ./app` | Dockerfile và `.dockerignore` nằm trong thư mục context `app`. |
-| `test.image` bằng `api.image` | Test container dùng **chính image API đã build**, ghi đè command để chạy script test. |
-| `test.profiles: ["test"]` | Không tự chạy test one-shot khi `up -d` mặc định; chỉ chọn khi cần. |
-| `test.depends_on.api.condition: service_healthy` | Cho test một dấu hiệu API sẵn sàng trước khi chạy. |
-| `REDIS_HOST: cache` | Container API dùng tên service trên network, không hard-code IP. |
-| `redis_data:/data` | Named volume lưu Redis data qua recreate; **không phải build cache**. |
-| `127.0.0.1:8092:8000` | Chỉ publish API ra loopback Docker host; Redis không publish port. |
+| `api.image: ${API_IMAGE:-ci-cache-lab-api:dev}` | Local runs use `ci-cache-lab-api:dev`; CI can inject a commit-scoped image tag. |
+| `api.build.context: ./app` | Dockerfile and `.dockerignore` sit inside the `app` build context. |
+| `test.image` matches `api.image` | Test container runs the **exact built API image**, overriding `command` to execute tests. |
+| `test.profiles: ["test"]` | Omits the one-shot test from default `up -d`; selected only when needed. |
+| `test.depends_on.api.condition: service_healthy` | Signals API readiness before starting tests. |
+| `REDIS_HOST: cache` | API uses service name on the network without hardcoding IPs. |
+| `redis_data:/data` | Named volume persists Redis state across recreates; **not build cache**. |
+| `127.0.0.1:8092:8000` | Publishes API only on Docker host loopback; Redis publishes no port. |
 
-**Bảo mật:** Redis lab không đặt password, chỉ phù hợp môi trường thực hành cô lập. Trong production/CI có dữ liệu nhạy cảm phải dùng credential, secrets, network isolation và không đẩy dữ liệu thật vào queue/cache của lab.
+**Security:** Lab Redis has no password, suitable only for an isolated practice environment. In production or CI handling sensitive data, enforce credentials, secrets, network isolation, and never push real data into lab caches/queues.
 
-## 5. Chạy lab local và quan sát cache
+## 5. Running Locally and Observing Cache Behavior
 
-### 5.1. Build rồi chạy các service lâu dài
+### 5.1. Build First, Then Start Long-Running Services
 
-Ở thư mục `ci-image-cache-lab`:
+From `ci-image-cache-lab`:
 
 ```bash
 docker compose version
@@ -420,73 +420,73 @@ docker compose up -d --no-build cache api
 docker compose ps --all
 ```
 
-`docker compose build api` build image và gắn tag từ `api.image`. `up -d --no-build` dùng image đã build để khởi động service thay vì tự build lại, vì thế ranh giới giữa **build** và **run/test** rõ ràng hơn khi học cache.
+`docker compose build api` builds the image and tags it per `api.image`. `up -d --no-build` launches services from the already-built image instead of triggering implicit rebuilds, separating **build** from **run/test** clearly while learning caching.
 
-Kiểm tra từ Docker host:
+Check from the Docker host:
 
 ```bash
 curl http://127.0.0.1:8092/health
 curl http://127.0.0.1:8092/counter
 ```
 
-Nếu lần đầu Redis/API còn khởi tạo, đợi healthcheck hoàn thành rồi thử lại. Host dùng cổng 8092; container test dùng `http://api:8000` trên network.
+If Redis/API are still initializing on the first run, wait for healthchecks to pass and retry. The host uses port 8092; the test container calls `http://api:8000` over the network.
 
-### 5.2. Chạy test one-shot và kiểm tra exit code
+### 5.2. Run the One-Shot Test and Check Exit Code
 
 ```bash
 docker compose --profile test run --rm test
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 TEST_PASS: API -> Redis counter increments
 ```
 
-Container `test` chạy xong và được xóa nhờ `--rm`; `cache` và `api` vẫn là service lâu dài. Lệnh `run` phản ánh exit code của test process; nếu test thất bại, job CI phải coi đó là thất bại và **không push image như thể đã được xác minh**.
+The `test` container exits and is removed by `--rm`; `cache` and `api` stay running as long-lived services. `run` returns the test process's exit code; if tests fail, CI must treat the job as failed and **must not push the image as verified**.
 
-Nếu CLI/runner có khác biệt về xử lý startup, `test_api.py` đã có vòng đợi readiness hữu hạn. Tuy nhiên, một service `api` unhealthy cần được chẩn đoán qua `ps`/`logs`, không chỉ tăng vòng retry vô hạn.
+If CLI/runners vary in startup handling, `test_api.py` includes a bounded readiness loop. Still, an unhealthy `api` service must be investigated via `ps`/`logs`, not masked by infinite retries.
 
-### 5.3. Chạy build lần hai, xem layer CACHED
+### 5.3. Run a Second Build and Observe `CACHED` Layers
 
-Không sửa source hoặc Dockerfile, build lại:
+Without editing source or Dockerfile, rebuild:
 
 ```bash
 docker compose build api
 ```
 
-Trong output BuildKit, một số bước có thể được ghi `CACHED`. Nếu bạn sửa **chỉ `app/server.py`** rồi build lần nữa, bước `RUN pip install` có thể vẫn hit cache, còn `COPY server.py test_api.py` được thực hiện lại. Nếu sửa `app/requirements.txt`, bước cài dependencies có thể bị invalidated.
+In BuildKit output, steps should show `CACHED`. If you edit **only `app/server.py`** and rebuild, `RUN pip install` can still hit cache while `COPY server.py test_api.py` runs again. If you edit `app/requirements.txt`, the dependency installation step is invalidated.
 
-**Không cam kết mọi lần chạy đều có cache hit.** Điều đó phụ thuộc builder, image base/digest, nền tảng, phiên bản và dữ liệu cache còn hiện hữu. Lab local chỉ chứng minh cấu trúc Dockerfile có cơ hội tái sử dụng cache; nó không đo chính xác thời gian tiết kiệm trên mọi môi trường.
+**Never guarantee cache hits on every run.** Hits depend on builder, base image/digest, platform, versions, and whether cache persists. The local lab proves Dockerfile ordering allows cache reuse; it does not benchmark exact savings across every environment.
 
-### 5.4. Dọn stack mà không xóa cache toàn cục
+### 5.4. Clean Up the Stack Without Wiping Global Cache
 
 ```bash
 docker compose down
 ```
 
-`down` xóa container/network trong phạm vi project, **giữ named volume Redis theo mặc định** và không nhằm xóa toàn bộ BuildKit cache của Docker host. Không dùng `docker builder prune -a` hoặc `docker system prune -a` vô điều kiện trên runner chia sẻ: có thể làm mất cache/image của job hoặc người khác, khiến build tiếp theo chậm hơn và gây ảnh hưởng ngoài phạm vi project.
+`down` removes project-scoped containers and networks, **preserves the Redis named volume by default**, and leaves the Docker host's BuildKit cache intact. Never run `docker builder prune -a` or `docker system prune -a` blindly on shared runners: it wipes caches/images belonging to other jobs and teams, slowing subsequent builds and affecting out-of-scope projects.
 
-## 6. Đăng nhập registry trong CI: token, quyền và phạm vi
+## 6. Registry Login in CI: Tokens, Scopes, and Permissions
 
-Khi dùng registry riêng tư, job CI cần auth để thực hiện một hoặc nhiều hành động:
+With a private registry, CI jobs need authentication for one or more actions:
 
-- **Pull** image runtime, image nền riêng tư hoặc remote build cache.
-- **Push** image ứng dụng sau khi test pass.
-- **Push cache** tới một cache ref nếu dùng BuildKit registry cache exporter.
-- Có thể truy cập nhiều registry khác nhau cho base image và artifact, với các quyền khác nhau.
+- **Pull** runtime images, private base images, or remote build cache.
+- **Push** the application image after tests pass.
+- **Push cache** to a cache ref when using BuildKit's registry cache exporter.
+- Possibly access multiple registries for base images vs. published artifacts, with different credentials.
 
-**Nguyên tắc:** Cấp credential **ít quyền nhất**, phạm vi repository rõ, thời hạn ngắn, chỉ cho nhánh/job được tin cậy. Một token đọc cache không nhất thiết cần quyền ghi; job từ pull request của fork **không nên được nhận token push production**.
+**Principle:** Issue **least-privilege** credentials scoped to exact repositories with short lifetimes, restricted to trusted branches/jobs. A cache-read token need not have write privileges; pull requests from forks **must never receive production push tokens**.
 
-### 6.1. Không dùng docker login -p với token trên command line
+### 6.1. Never Pass Tokens via `docker login -p` on the Command Line
 
-Cách nên tránh:
+Avoid:
 
 ```bash
 docker login registry.example.com -u ci-user -p my-plain-text-token
 ```
 
-Token có thể xuất hiện trong shell history, process command line, log pipeline hoặc bản ghi lỗi. Trong automation, dùng **`--password-stdin`**:
+The token can appear in shell history, process command lines, pipeline logs, or crash reports. In automation, use **`--password-stdin`**:
 
 ```bash
 printf '%s' "$REGISTRY_TOKEN" |
@@ -495,15 +495,15 @@ printf '%s' "$REGISTRY_TOKEN" |
     --password-stdin
 ```
 
-Giả định `REGISTRY_TOKEN` đã được CI secret store cấp một cách an toàn, `REGISTRY_HOST` là hostname registry thật có TLS hợp lệ và `REGISTRY_USER` là account/identity được cấp quyền thích hợp.
+Assume `REGISTRY_TOKEN` was injected securely from a CI secret store, `REGISTRY_HOST` is a real registry with valid TLS, and `REGISTRY_USER` is an appropriately scoped account/identity.
 
-**Không in biến token ra terminal** để kiểm tra. Không bật `set -x` trong shell đang dùng credential; công cụ CI cần masking secret và giới hạn người đọc log. `--password-stdin` giảm rủi ro lộ token trong argument, **nhưng không làm credential biến mất khỏi Docker client config**.
+**Never print token variables to the terminal** to debug. Never enable `set -x` in a shell holding credentials; CI should mask secrets and restrict log access. `--password-stdin` prevents exposing the token in CLI arguments, **yet does not stop credentials from being written to Docker client config**.
 
-### 6.2. Cô lập DOCKER_CONFIG trên runner
+### 6.2. Isolate `DOCKER_CONFIG` per Runner Job
 
-Docker CLI lưu hoặc tham chiếu credential trong thư mục cấu hình `DOCKER_CONFIG` (mặc định thường là `~/.docker`). Tùy cấu hình credential helper/store, dữ liệu có thể được quản lý theo cách khác nhau; khi không có helper, auth có thể được lưu ở dạng mã hóa Base64 **không phải mã hóa bảo mật** trong `config.json`.
+The Docker CLI stores or reads credentials inside `DOCKER_CONFIG` (typically `~/.docker`). Depending on credential helpers/stores, auth is managed differently; without a helper, auth may be stored as Base64-encoded strings (**not encryption**) in `config.json`.
 
-Trên runner tạm thời có Bash, có thể tạo một thư mục cấu hình riêng cho job:
+On a Bash runner, create an isolated temporary config directory per job:
 
 ```bash
 CI_DOCKER_CONFIG="$(mktemp -d)"
@@ -518,23 +518,23 @@ printf '%s' "$REGISTRY_TOKEN" |
 # ... build / test / push ...
 
 docker logout "$REGISTRY_HOST"
-# Xóa thư mục tạm bằng bước cleanup được bảo vệ của CI.
+# Remove temporary folder in a guaranteed CI cleanup step.
 ```
 
-Đừng gắn `DOCKER_CONFIG` chứa token lên Docker volume dùng chung hoặc upload làm CI artifact. Với **self-hosted runner**, quan trọng hơn là tách quyền giữa các job, kiểm soát credential helper, chạy trên workspace/worker thích hợp và **cleanup kể cả khi pipeline fail**.
+Never place a token-bearing `DOCKER_CONFIG` on a shared Docker volume or upload it as a CI artifact. On **self-hosted runners**, separating permissions between jobs, configuring credential helpers, running in clean workspaces/workers, and **cleaning up even on pipeline failure** are critical.
 
-### 6.3. Không đưa token vào Dockerfile, build arg hoặc image
+### 6.3. Never Embed Tokens in Dockerfiles, Build Args, or Images
 
-Cách nguy hiểm:
+Dangerous pattern:
 
 ```dockerfile
 ARG REGISTRY_TOKEN
 RUN echo "$REGISTRY_TOKEN" > /app/token.txt
 ```
 
-Token có nguy cơ nằm trong layer, build history, cache hoặc image artifact. Đừng dùng `ARG`/`ENV` để cấp credential bí mật cho một lệnh `RUN` chỉ vì nó tiện.
+The token can persist in layers, build history, cache, or image artifacts. Never use `ARG`/`ENV` to pass secret credentials to a `RUN` instruction for convenience.
 
-Nếu build cần tải dependency private, dùng cơ chế **BuildKit secret mount** và cấu hình nguồn secret tương ứng cho builder/Compose, không copy token vào filesystem được commit thành layer. Ví dụ **minh họa một đoạn Dockerfile, không phải lệnh chạy độc lập**:
+If a build must fetch private dependencies, use **BuildKit secret mounts** and configure the secret source for the builder/Compose instead of copying tokens into committed layers. Snippet **illustrating a Dockerfile fragment, not a standalone runnable command**:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -542,11 +542,11 @@ RUN --mount=type=secret,id=private_repo_token \
     test -s /run/secrets/private_repo_token
 ```
 
-Bạn vẫn phải cấu hình nguồn `private_repo_token` cho BuildKit và quyền CI trước khi chạy. Đoạn trên chỉ xác nhận secret được mount tạm trong bước build; không mô tả cách xác thực package manager cụ thể. **Không in giá trị secret bằng cat/echo ra log**, và không copy nó sang nơi được lưu trong layer.
+You must still configure the `private_repo_token` secret source for BuildKit and CI permissions before running. This fragment only verifies a secret was mounted temporarily during build; it does not cover authenticating a specific package manager. **Never `cat`/`echo` the secret value to logs**, and never copy it into a persisted layer.
 
-## 7. Dùng registry remote cache qua Compose override
+## 7. Using Registry Remote Cache via a Compose Override
 
-Bài lab local không yêu cầu registry. Khi muốn cache được **tái sử dụng qua nhiều runner tạm thời**, tạo thêm file **`compose.ci.yaml`** ở **cùng thư mục gốc** với `compose.yaml`:
+The local lab needs no registry. When sharing cache **across ephemeral runners**, create **`compose.ci.yaml`** in the **same root directory** as `compose.yaml`:
 
 ```yaml
 services:
@@ -558,14 +558,14 @@ services:
         - "type=registry,ref=${CACHE_REF:?CACHE_REF_is_required},mode=max"
 ```
 
-Các trường `build.context` và `build.dockerfile` được kế thừa từ `compose.yaml` theo quy tắc merge khi gọi `-f compose.yaml -f compose.ci.yaml`. Không thay thế nguyên service `api` bằng đoạn override ngắn này; nó chỉ bổ sung cấu hình cache cho **build**.
+`build.context` and `build.dockerfile` are inherited from `compose.yaml` per merge rules when invoking `-f compose.yaml -f compose.ci.yaml`. Do not replace the entire `api` service with this short override; it only adds **build** cache directives.
 
-- **`cache_from`**: BuildKit thử đọc cache có sẵn tại registry ref. Lần chạy đầu, cache ref có thể chưa tồn tại; tùy builder/registry, nó có thể tiếp tục build bình thường nhưng ghi cảnh báo.
-- **`cache_to`**: Sau khi build, BuildKit xuất các record/layer cache phù hợp sang ref đó.
-- **`mode=max`**: Khi exporter hỗ trợ, xuất nhiều kết quả trung gian hơn `mode=min`, thường giúp reuse rộng hơn nhưng có thể tốn thêm dung lượng/băng thông.
-- **`CACHE_REF`**: Phải là một tham chiếu mà job có quyền đọc/ghi đúng mức, ví dụ `registry.example.com/team/ci-cache-api:buildcache`.
+- **`cache_from`**: BuildKit attempts to read existing cache from the registry ref. On the first run, the ref may not exist yet; depending on builder/registry, the build continues normally with a warning.
+- **`cache_to`**: After building, BuildKit exports eligible cache records/layers to that ref.
+- **`mode=max`**: Where supported by the exporter, exports more intermediate layers than `mode=min`, improving reuse at the cost of extra registry storage and bandwidth.
+- **`CACHE_REF`**: Must point to a reference the job is authorized to read/write appropriately, e.g. `registry.example.com/team/ci-cache-api:buildcache`.
 
-**Điều kiện môi trường:** Docker Compose CLI/BuildKit/builder driver và registry phải hỗ trợ backend `type=registry`. Một số cấu hình builder `docker` hoặc image store cũ không hỗ trợ registry cache exporter theo cách này. Trước khi tự động hóa, kiểm tra:
+**Environment requirements:** Docker Compose CLI, BuildKit, builder driver, and registry must all support `type=registry`. Some `docker` driver configs or legacy image stores do not support registry cache exports this way. Before automating, check:
 
 ```bash
 docker compose version
@@ -575,11 +575,11 @@ docker buildx inspect --bootstrap
 docker compose -f compose.yaml -f compose.ci.yaml config --quiet
 ```
 
-Nếu builder báo kiểu lỗi `cache export is not supported for the docker driver`, hãy dùng Buildx builder/BuildKit backend hỗ trợ (chẳng hạn driver `docker-container` theo chính sách runner) hoặc cơ chế cache khác được CI cung cấp. **Đừng mặc định có registry là cache exporter sẽ hoạt động**; một số registry còn có hạn chế manifest/OCI media type.
+If the builder reports `cache export is not supported for the docker driver`, switch to a supporting Buildx builder/BuildKit backend (e.g., `docker-container` driver per runner policy) or an alternative CI cache mechanism. **Never assume having a registry guarantees cache export works**; some registries also restrict manifest/OCI media types.
 
-### 7.1. Đặt image tag sản phẩm và cache ref khác nhau
+### 7.1. Keep Product Image Tags and Cache Refs Separate
 
-Ví dụ biến cho một pipeline đã được cấp registry:
+Example variables for a pipeline with an assigned registry:
 
 ```bash
 export REGISTRY_HOST=registry.example.com
@@ -590,15 +590,15 @@ export API_IMAGE="$REGISTRY_HOST/$REGISTRY_NAMESPACE/ci-cache-api:$CI_COMMIT_SHA
 export CACHE_REF="$REGISTRY_HOST/$REGISTRY_NAMESPACE/ci-cache-api:buildcache"
 ```
 
-Các giá trị `registry.example.com`, `team-example` và `replace-with-real-commit-sha` chỉ là **placeholder**. Phải thay bằng registry có TLS thật, repository được cấp quyền, commit SHA thật và credential CI đúng. Nếu không, build/push cache có thể báo auth hoặc repository not found.
+`registry.example.com`, `team-example`, and `replace-with-real-commit-sha` are **placeholders**. Substitute a real TLS registry, authorized repository, real commit SHA, and valid CI credentials. Otherwise builds/cache pushes will fail with auth or repository-not-found errors.
 
-**Vì sao không dùng `:latest` làm định danh phát hành duy nhất?** Tag dễ bị thay đổi; để truy xuất chính xác, nên dùng tag chứa commit SHA và/hoặc **image digest** được ghi nhận sau push. Một digest `sha256:...` xác định đúng nội dung image; trong quy trình release có thể pin digest để tránh “tag vẫn tên cũ nhưng trỏ tới image khác”.
+**Why not use `:latest` as the sole release identifier?** Tags can be overwritten; for exact traceability, tag by commit SHA and/or record the **image digest** printed after push. A `sha256:...` digest uniquely identifies exact image contents; release pipelines can pin digests to prevent "same tag name pointing to a different image."
 
-**`CACHE_REF=:buildcache` có thể được cập nhật nhiều lần**, vì mục tiêu là lưu cache mới nhất cho nhánh/cache scope; nó không phải artifact bất biến để deploy. Để giảm cache poisoning và xung đột giữa các nhánh, cache ref ghi được thường nên giới hạn ở nhánh tin cậy hoặc chia riêng theo scope.
+**`CACHE_REF=:buildcache` can be updated repeatedly** because it holds the latest cache for a branch/cache scope; it is not an immutable deployable artifact. To mitigate cache poisoning and cross-branch churn, restrict writable cache refs to trusted branches or scope them separately.
 
-### 7.2. Chạy build cache qua hai file Compose
+### 7.2. Running Cached Builds with Both Compose Files
 
-Với các biến trên và sau khi `docker login` thành công:
+With the variables above set and after a successful `docker login`:
 
 ```bash
 docker compose -f compose.yaml -f compose.ci.yaml config --quiet
@@ -606,38 +606,38 @@ docker compose -f compose.yaml -f compose.ci.yaml config --quiet
 docker compose -f compose.yaml -f compose.ci.yaml build --pull api
 ```
 
-Ở lần build tiếp theo trên một builder phù hợp, BuildKit có thể import cache từ `CACHE_REF` và hit những bước không thay đổi. Nếu không hit cache, hãy đọc output build để biết có lỗi đọc cache, thay digest/platform, đổi context hoặc hết retention; **đừng coi thời gian build nhanh/chậm một mình là đủ để kết luận**.
+On subsequent builds using a compatible builder, BuildKit imports cache from `CACHE_REF` and hits unchanged layers. On cache misses, read build logs to check for cache read errors, changed base digests/platforms, changed context, or expired retention; **never judge cache health solely by build duration**.
 
-Khi kiểm thử pass và pipeline đã được phép publish:
+Once tests pass and the pipeline is authorized to publish:
 
 ```bash
 docker compose -f compose.yaml -f compose.ci.yaml push api
 ```
 
-`push api` đẩy **runtime image** theo `API_IMAGE`. Việc export cache theo `cache_to` là hoạt động **trong bước build**, không phải “đẩy cache lần nữa” bằng `push`. Nếu registry cache exporter hoặc chính sách registry không hoạt động, hãy tách lỗi cache khỏi lỗi publish image.
+`push api` pushes the **runtime image** named by `API_IMAGE`. Exporting cache via `cache_to` happens **during the build step**, not as a second push via `docker compose push`. If registry cache export or retention policies misbehave, keep cache errors distinct from image publishing errors.
 
-### 7.3. Khi nào pull một image thay vì build?
+### 7.3. When to Pull an Image Instead of Building?
 
-Nếu có image theo commit/digest đã được CI khác build và publish, một job test/deploy sau đó có thể **pull đúng image**:
+If an earlier trusted CI job already built and published an image for the commit/digest, a downstream test/deploy job can **pull that exact image**:
 
 ```bash
 docker compose pull api
 docker compose up -d --no-build api cache
 ```
 
-Khi `api` có cả `build` và `image` trong YAML, cần hiểu chính sách pull/build của Compose và version CLI. `--no-build` giúp không âm thầm build lại image trong bước kiểm thử; job phải pull hoặc chuẩn bị đúng image trước. Nếu project có service `test` dùng cùng image, kiểm thử bằng đúng tag/digest đã chọn. Một pipeline nên quyết định rõ **build một lần rồi test/chạy image đó** hay **pull artifact đã được build từ pipeline tin cậy**, tránh trộn tag dễ đổi với build không kiểm soát.
+When `api` specifies both `build` and `image` in YAML, understand your Compose CLI version's pull/build rules. `--no-build` prevents silently rebuilding during testing; the job must pull or prepare the exact image beforehand. If a `test` service shares the same image, test against that exact chosen tag/digest. A pipeline should choose explicitly between **build once then test/run that image** or **pull a verified artifact built by a trusted pipeline**, avoiding mutable tags mixed with uncontrolled rebuilds.
 
-## 8. Mẫu pipeline Bash: build → integration test → push, cleanup luôn chạy
+## 8. Bash Pipeline Pattern: Build → Integration Test → Push, Always Clean Up
 
-Đoạn dưới là một **mẫu cho runner CI dùng Bash**, không phải lệnh cần chạy trên laptop khi chưa có tài khoản registry. Giả định hệ thống CI cung cấp sẵn:
+The snippet below is a **template for Bash CI runners**, not commands to run locally without registry credentials. Assume CI provides:
 
-- `CI_JOB_ID`: định danh job đã được chuẩn hóa an toàn để dùng trong project name.
-- `CI_COMMIT_SHA`: commit SHA thật.
+- `CI_JOB_ID`: safely normalized job identifier for the project name.
+- `CI_COMMIT_SHA`: real commit SHA.
 - `REGISTRY_HOST`, `REGISTRY_NAMESPACE`, `REGISTRY_USER`.
-- `REGISTRY_TOKEN`: token bí mật, cấp từ secret store, **chỉ có trên job/nhánh đáng tin cậy**.
-- `API_PORT`: một cổng loopback chưa bị chiếm, **riêng cho job** nếu nhiều job cùng Docker Engine.
+- `REGISTRY_TOKEN`: secret token from a secret store, **available only on trusted jobs/branches**.
+- `API_PORT`: an unused loopback port **unique to this job** if multiple jobs share one Docker Engine.
 
-**Không chạy job có quyền push trên pull request không tin cậy hoặc code chưa được kiểm tra quyền.** Cách cấp quyền publish nên được cấu hình ở **CI provider** (protected branch/environment, approval, read/write token scope), không dựa duy nhất vào một dòng `if` dễ bị sửa trong source của chính PR.
+**Never run push-privileged jobs on untrusted pull requests or unreviewed code.** Configure publish permissions at the **CI provider level** (protected branches/environments, approvals, scoped read/write tokens) rather than relying solely on an `if` line editable inside the PR itself.
 
 ```bash
 #!/usr/bin/env bash
@@ -651,12 +651,12 @@ set -euo pipefail
 : "${REGISTRY_TOKEN:?REGISTRY_TOKEN must come from CI secrets}"
 : "${API_PORT:?Assign a unique free host port for this CI job}"
 
-# CI_JOB_ID cần được CI cung cấp ở dạng an toàn, ví dụ chỉ [a-z0-9-].
+# CI_JOB_ID must be supplied in safe form, e.g. [a-z0-9-] only.
 PROJECT="ci-cache-${CI_JOB_ID}"
 export API_IMAGE="$REGISTRY_HOST/$REGISTRY_NAMESPACE/ci-cache-api:$CI_COMMIT_SHA"
 export CACHE_REF="$REGISTRY_HOST/$REGISTRY_NAMESPACE/ci-cache-api:buildcache"
 
-# Docker auth tách khỏi cấu hình của người dùng / job khác.
+# Isolate Docker auth from user/other-job config.
 CI_DOCKER_CONFIG="$(mktemp -d)"
 chmod 700 "$CI_DOCKER_CONFIG"
 export DOCKER_CONFIG="$CI_DOCKER_CONFIG"
@@ -665,7 +665,7 @@ compose=(docker compose -p "$PROJECT" -f compose.yaml -f compose.ci.yaml)
 
 cleanup() {
   result=$?
-  # Log ở lab không chứa secret; với sản phẩm thật phải lọc dữ liệu nhạy cảm.
+  # Lab logs contain no secrets; real pipelines must redact sensitive data.
   "${compose[@]}" ps --all || true
   "${compose[@]}" logs --no-color --tail=100 api cache || true
   "${compose[@]}" down || true
@@ -686,105 +686,105 @@ printf '%s' "$REGISTRY_TOKEN" |
 "${compose[@]}" build --pull api
 "${compose[@]}" up -d --no-build cache api
 
-# One-shot integration test: nonzero => CI fail, push không được thực hiện.
+# One-shot integration test: non-zero => CI fails, push is skipped.
 "${compose[@]}" --profile test run --rm test
 
-# Chỉ tới bước này nếu test trả exit code 0.
+# Reached only if tests exit 0.
 "${compose[@]}" push api
 echo "Published tested image: $API_IMAGE"
 ```
 
-**Đọc mẫu theo các lớp:**
+**Reading the pattern layer by layer:**
 
-1. `set -euo pipefail` giúp pipeline không tiếp tục một cách lặng lẽ khi một lệnh quan trọng thất bại; `pipefail` quan trọng với lệnh `printf | docker login`.
-2. `DOCKER_CONFIG` riêng hạn chế credential rơi vào `~/.docker/config.json` của user dùng chung trên self-hosted runner.
-3. `trap cleanup EXIT` cố gắng dừng/xóa tài nguyên đúng project ngay cả khi login, build, test hoặc push thất bại. `result=$?` giữ lại mã lỗi của pipeline.
-4. Build trước, `up --no-build` sau, test dùng **chính tag image** trong biến `API_IMAGE`; không build một image rồi kiểm thử một tag khác.
-5. `docker compose --profile test run --rm test` trả exit code của tiến trình kiểm thử. `push` chỉ diễn ra nếu các bước trước thành công.
-6. `CACHE_REF` là cache để tiết kiệm thời gian giữa các job; nó có thể được cập nhật trong bước build **trước khi test hoàn tất**. Nếu chính sách yêu cầu chỉ job tin cậy được ghi cache, điều đó phải được bảo vệ bởi permission của registry và CI.
+1. `set -euo pipefail` keeps the pipeline from silently continuing after a critical failure; `pipefail` is vital for `printf | docker login`.
+2. Isolated `DOCKER_CONFIG` prevents credentials from landing in a shared user's `~/.docker/config.json` on self-hosted runners.
+3. `trap cleanup EXIT` stops/removes the exact project's resources even if login, build, tests, or push fails. `result=$?` preserves the pipeline's failure code.
+4. Build first, `up --no-build` next, and tests run **the exact image tag** in `API_IMAGE`; never build one image and test a different tag.
+5. `docker compose --profile test run --rm test` returns the test process exit code. `push` runs only if all prior steps succeed.
+6. `CACHE_REF` speeds up subsequent builds; it may be updated during `build` **before tests complete**. If policy requires only trusted jobs to write cache, enforce that via registry and CI permissions.
 
-**Giới hạn của mẫu:** Nó dùng một host port riêng theo job; nếu hai job cùng chọn `API_PORT`, vẫn xảy ra xung đột dù project name khác nhau. Với runner có môi trường cô lập, có thể tránh publish cổng host bằng override chuyên dụng và để test giao tiếp trong Compose network. Mẫu cũng giả định builder đã được cấu hình hỗ trợ registry cache exporter trước khi chạy; nếu không, bước build có thể lỗi. Cần đưa bước cấu hình builder vào runner bootstrap theo chính sách tổ chức, thay vì chèn một `docker buildx create` ngẫu nhiên vào mọi pipeline.
+**Template limitations:** It allocates a per-job host port; if two jobs pick the same `API_PORT`, they still collide despite unique project names. In isolated runner environments, use an override omitting host ports so tests communicate strictly over the Compose network. The template also assumes the runner's builder already supports registry cache export; configure builders in runner bootstrapping per org policy rather than running ad-hoc `docker buildx create` in every pipeline.
 
-### Vì sao không push trước khi integration test?
+### Why Not Push Before Integration Tests?
 
-Nếu image lỗi được push và tag bị sử dụng ngay cho deployment, test sau đó không còn ngăn được artifact sai lọt ra môi trường. Một số quy trình tổ chức có thể push **artifact tạm/quarantine** trước khi kiểm thử bằng máy khác, sau đó mới promote digest đã pass; khi đó phải có quyền và registry repository tách biệt. Nguyên tắc vẫn là **chỉ promote artifact đã được kiểm chứng sang phạm vi phát hành**.
+If a buggy image is pushed and its tag gets deployed immediately, failing tests afterward cannot stop the bad artifact from escaping. Some org workflows push a **temporary/quarantine artifact** for testing on another machine and only then promote the passing digest; that requires separate repositories and permissions. The invariant remains **promote only verified artifacts to release scope**.
 
-### CI dùng một runner khác cho test
+### When CI Uses a Different Runner for Testing
 
-Nếu build trên runner A, test trên runner B:
+If runner A builds and runner B tests:
 
-- Runner A build và push image vào một **registry/repository trung gian đáng tin cậy**.
-- Runner B đăng nhập **read-only** và pull **chính xác image digest** đó.
-- Test thành công mới cho phép promote/tag/publish tới repository triển khai.
-- Không cho runner B tự build lại từ source rồi kết luận đã test đúng artifact của runner A.
+- Runner A builds and pushes to a **trusted intermediate registry/repository**.
+- Runner B logs in **read-only** and pulls that **exact image digest**.
+- Only upon test pass is the digest promoted/tagged/published to the deployment repository.
+- Never let runner B rebuild from source and claim it tested runner A's artifact.
 
-Ở mô hình này, build cache và registry image vẫn là hai luồng riêng: cache phục vụ lần build sau, còn image digest phục vụ truy xuất artifact đã test.
+In this model, build cache and registry images remain separate flows: cache accelerates future builds, while image digests identify exact tested artifacts.
 
-## 9. Quyền registry theo pha và theo mức độ tin cậy
+## 9. Registry Permissions by Pipeline Phase and Trust Level
 
-Một pipeline CI có thể có nhiều loại job:
+A CI pipeline can include several job types:
 
-| Job/nguồn code | Quyền registry đề xuất | Có nên có token push? |
+| Job / code source | Recommended registry permissions | Should it receive a push token? |
 |---|---|---|
-| Pull request từ fork/nguồn chưa tin cậy | Không có secret nhạy cảm; dùng image public hoặc cache read-only được phép. | **Không** cấp token push. |
-| Job build kiểm thử từ nhánh nội bộ đáng tin cậy | Read image/cache, write cache trong scope riêng nếu được phép. | Chỉ nếu chính sách cho phép; không phải quyền production mặc định. |
-| Job publish trên protected branch sau test | Read cần thiết; write vào repository artifact được kiểm soát. | **Có, với token ngắn hạn và tối thiểu quyền.** |
-| Job deploy staging/production | Read chính xác digest/tag đã promote; có thể cần quyền deploy riêng. | Thường **không cần** quyền push build artifact. |
-| Job duy trì cache | Read/write cache scope được chỉ định, retention và quota riêng. | Không cần quyền publish image production. |
+| Pull request from fork / untrusted source | No sensitive secrets; allowed public images or read-only cache. | **No** push token. |
+| Build & test job from trusted internal branch | Read images/cache, write cache in scoped ref if allowed. | Only if policy permits; never default production push rights. |
+| Publish job on protected branch after tests | Required reads; write to controlled artifact repository. | **Yes, short-lived, least-privilege token.** |
+| Staging/production deploy job | Read exact promoted digest/tag; separate deploy auth if needed. | Usually **needs no** build-artifact push rights. |
+| Cache maintenance job | Read/write assigned cache scope, retention, and quotas. | Needs no production image push rights. |
 
-**Rủi ro cache poisoning:** Nếu job không tin cậy có quyền ghi lên một cache ref được job phát hành tin cậy dùng làm `cache_from`, nó có thể làm nhiễu đầu vào build/cache theo cách không mong muốn. Cache nên được phân tách theo nhánh/nguồn tin cậy, giới hạn quyền ghi và kết hợp kiểm chứng build/provenance. **Không coi cache registry là nguồn tin cậy tuyệt đối chỉ vì nó nằm cùng registry với image chính thức.**
+**Cache poisoning risk:** If an untrusted job can write to a cache ref read via `cache_from` by a trusted release job, it can tamper with build/cache inputs undesirably. Separate caches by branch/trust tier, restrict write permissions, and enforce build/provenance checks. **Never treat a registry cache as inherently trusted merely because it lives alongside official images.**
 
-Với token có thời hạn ngắn, hãy ưu tiên token phát sinh theo job hoặc cơ chế liên kết identity từ CI (nếu registry/provider hỗ trợ) hơn là mật khẩu cá nhân sống lâu. Khi xoay token, cân nhắc phạm vi quyền read/push của cả image lẫn cache.
+Prefer short-lived job-scoped tokens or CI federated identity (OIDC, where supported by registry/provider) over long-lived personal passwords. When rotating tokens, review read/push scopes for both images and caches.
 
-### Không dùng cùng tài khoản cho mọi registry
+### Do Not Reuse One Account Across All Registries
 
-Nếu pull base image từ một registry và push sản phẩm lên registry khác, thông tin xác thực có thể khác nhau. Hãy đăng nhập **đúng hostname**, bằng credential tối thiểu cho từng nơi. Đừng chia sẻ token push production với registry chỉ cần đọc dependency hoặc image nền.
+If pulling base images from one registry and pushing products to another, credentials should be distinct. Log in to the **exact hostname** with least-privilege credentials per registry. Never share production push tokens with a registry used solely for pulling base images or dependencies.
 
-## 10. Tag, digest, platform và tính tái tạo
+## 10. Tags, Digests, Platforms, and Reproducibility
 
-### Tag có thể đổi; digest mô tả nội dung
+### Tags Are Mutable; Digests Identify Content
 
-Ví dụ:
+Examples:
 
 ```text
-registry.example.com/team/ci-cache-api:4d2e...    # tag theo commit
-registry.example.com/team/ci-cache-api@sha256:...  # digest thật sau push
-registry.example.com/team/ci-cache-api:buildcache  # cache ref, không deploy
+registry.example.com/team/ci-cache-api:4d2e...    # commit-based tag
+registry.example.com/team/ci-cache-api@sha256:...  # real digest after push
+registry.example.com/team/ci-cache-api:buildcache  # cache ref, never deploy
 ```
 
-Các chuỗi trên là ví dụ định dạng, không phải image đã tồn tại. Nếu tag được push lại, nó **có thể** trỏ đến image khác. CI nên lưu lại **digest thực tế** của artifact vừa publish, nhất là khi chuyển từ build sang test/deploy ở các runner khác nhau.
+These strings illustrate formatting, not live images. If a tag is re-pushed, it **can** point to a different image. CI should record the **actual digest** of the published artifact, especially across build/test/deploy runners.
 
-Không mặc định commit SHA tag bảo đảm image được build một lần duy nhất: người có quyền push vẫn có thể ghi đè tag đó. Registry policy như immutability, quyền push/approve và provenance hỗ trợ đảm bảo tốt hơn.
+Never assume a commit SHA tag guarantees an image was built only once: anyone with push rights can overwrite a mutable tag. Registry immutability rules, branch protections, and provenance attestations provide real guarantees.
 
-### Platform làm thay đổi cache và image tương thích
+### Platforms Affect Cache Reuse and Compatibility
 
-Image cho `linux/amd64` có thể khác `linux/arm64`; dependency có native binary cũng phụ thuộc architecture. Khi cache từ xa được tạo trên một nền tảng, BuildKit có thể không tái sử dụng tất cả layer cho nền tảng khác. Nếu CI phát hành multi-platform image, cần builder hỗ trợ và kiểm tra manifest/digest phù hợp.
+`linux/amd64` images differ from `linux/arm64`; native-compiled dependencies are architecture-specific. Remote cache built on one architecture may not satisfy layers for another. Multi-platform releases require compatible builders and verification of manifests/digests.
 
-**Không sửa lỗi cache miss do platform bằng cách cưỡng ép chạy image sai kiến trúc**. Hãy xác định target platform, builder và cách phân phối cache theo nền tảng một cách có chủ đích.
+**Never "fix" a platform cache miss by forcing an image of the wrong architecture to run.** Specify target platforms, builders, and per-platform cache layout deliberately.
 
-### Pin base image và dependency
+### Pin Base Images and Dependencies
 
-`FROM python:3.12-alpine` là tag thuận tiện cho lab, nhưng nó có thể thay đổi theo thời gian. Trong production/CI nghiêm ngặt, cân nhắc pin digest của base image đã được xét duyệt, pin dependency bằng lockfile/hash phù hợp và có quy trình cập nhật theo chu kỳ. Một image chạy được từ cache cũ không đồng nghĩa nó đã nhận bản vá mới.
+`FROM python:3.12-alpine` is convenient for labs yet changes over time. In strict CI/production, pin reviewed base image digests, lock dependencies with lockfiles/hashes, and run scheduled update cycles. An image built quickly from stale cache does not mean it has recent security patches.
 
-## 11. Kiểm tra cache hit và xử lý cache miss
+## 11. Verifying Cache Hits and Troubleshooting Cache Misses
 
-Khi build chậm bất thường, phân tách nguyên nhân:
+When builds turn unexpectedly slow, isolate the cause:
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | How to verify |
 |---|---|---|
-| Mỗi job runner mới đều cài lại dependencies | Chỉ có cache local; runner ephemeral không giữ trạng thái. | Có `cache_from/cache_to` từ backend dùng chung chưa; exporter/importer có thành công không? |
-| `cache_from` báo access denied | Token thiếu quyền pull cache ref hoặc login sai registry host. | Kiểm tra repository, token read scope và `docker login` trên runner. |
-| `cache_to` báo denied dù pull được | Token chỉ có quyền đọc, cache ref được bảo vệ hoặc registry không hỗ trợ. | Kiểm tra quyền ghi cache ref riêng, quota, registry backend. |
-| Lỗi `cache export is not supported` | Builder driver/backend không hỗ trợ exporter. | `docker buildx ls`, `inspect --bootstrap`, chọn builder phù hợp. |
-| Sửa một file source làm chạy lại `pip install` | `COPY . .` quá sớm, lockfile/manifest thay đổi hoặc layer trước bị invalidated. | Xem thứ tự Dockerfile, `.dockerignore` và output BuildKit. |
-| `CACHED` xuất hiện nhưng test fail | Cache hit không chứng minh correctness; lỗi code/logic/test vẫn có thể tồn tại. | Xem log test, reproducer, dependency versions, image digest. |
-| Cache từ nhánh khác không được dùng | Cache ref khác scope, platform khác, importer không đọc được. | Xác minh `CACHE_REF`, architecture, builder và source trust. |
-| Build cache lớn dần làm registry đầy | `mode=max` xuất nhiều layer, thiếu retention/quota. | Áp dụng retention, giới hạn scope, xoay cache refs có kiểm soát. |
-| Build đột ngột chậm sau dọn máy | Runner/shared builder bị prune cache. | Kiểm tra chính sách dọn cache, không prune bừa trên shared host. |
-| `docker compose pull` thành công nhưng build vẫn chậm | Pull runtime image khác với import build cache. | Kiểm tra `cache_from` và BuildKit, đừng coi `pull` là đủ. |
-| Cache hit nhưng image chứa package cũ | Base/tag pin lâu, dependency lock chưa cập nhật. | Quy trình cập nhật, scan và rebuild có chủ đích. |
+| Every fresh runner job reinstalls dependencies | Local cache only; ephemeral runners start empty. | Are `cache_from/cache_to` configured with a shared backend; did import/export succeed? |
+| `cache_from` reports access denied | Token lacks cache pull permission or wrong registry login. | Verify repository, token read scope, and `docker login` on the runner. |
+| `cache_to` fails denied though pull works | Read-only token, protected cache ref, or unsupported registry. | Check scoped write permissions, quotas, and registry backend. |
+| `cache export is not supported` | Builder driver/backend lacks exporter support. | Check `docker buildx ls`, `inspect --bootstrap`, pick supported builder. |
+| Editing one source file reruns `pip install` | `COPY . .` too early, lockfile changed, or earlier layer invalidated. | Check Dockerfile order, `.dockerignore`, and BuildKit output. |
+| `CACHED` appears yet tests fail | Cache hit does not prove correctness; code/logic/test bugs still happen. | Check test logs, reproducer, dependency versions, image digest. |
+| Cache from another branch is ignored | Scoped cache ref, different platform, or unreadable importer. | Check `CACHE_REF`, architecture, builder, and trust boundaries. |
+| Build cache fills up the registry | `mode=max` exports many layers without retention/quotas. | Enforce retention policies, scope limits, and controlled cache ref rotation. |
+| Builds suddenly slow after host maintenance | Shared runner/builder cache was pruned. | Check cache pruning policies; avoid indiscriminate pruning on shared hosts. |
+| `docker compose pull` succeeds yet build stays slow | Pulling a runtime image differs from importing build cache. | Check `cache_from` and BuildKit; `pull` alone is not build cache. |
+| Cache hits yet image ships outdated packages | Long-pinned base/tag or stale lockfile. | Run intentional update, scan, and rebuild workflows. |
 
-Có thể dùng các lệnh:
+Helpful diagnostic commands:
 
 ```bash
 docker compose version
@@ -795,116 +795,116 @@ docker compose -f compose.yaml -f compose.ci.yaml config --quiet
 docker compose -f compose.yaml -f compose.ci.yaml build api
 ```
 
-Đọc log BuildKit để tìm `CACHED`, thông báo import/export cache và lệnh build nào bị invalidate. Khi phân tích sự cố registry, **không copy output chứa token, auth header hay cấu hình Docker client** vào issue.
+Read BuildKit logs for `CACHED`, cache import/export messages, and which build step invalidated. When reporting registry incidents, **never paste outputs containing tokens, auth headers, or Docker client configs** into issues.
 
-### Phân biệt lệnh build/pull/push/prune
+### Distinguishing `build`, `pull`, `push`, and `prune`
 
-| Lệnh | Mục đích chính | Không nên hiểu nhầm |
+| Command | Primary purpose | Do not confuse with |
 |---|---|---|
-| `docker compose build api` | Build image API theo cấu hình Compose. | Không tự chạy test hoặc đảm bảo image đã được publish. |
-| `docker compose build --pull api` | Yêu cầu build kiểm tra/pull bản base image phù hợp khi có thể. | Không tự cập nhật dependency đã pin hay làm image an toàn. |
-| `docker compose build --no-cache api` | Build không tái sử dụng cache layer thông thường. | Không phải cách sửa mọi lỗi build; tốn thời gian. |
-| `docker compose pull api` | Pull image runtime theo cấu hình/tag và auth registry. | Không giống `build.cache_from`. |
-| `docker compose push api` | Push image runtime theo `image` tag. | Không có nghĩa đẩy cache của mọi bước build. |
-| `docker compose down` | Tháo container/network của project. | Không phải lệnh xóa toàn bộ BuildKit cache. |
-| `docker builder prune` | Dọn build cache thuộc builder. | Có thể ảnh hưởng job khác trên shared runner; cần phạm vi, policy rõ. |
+| `docker compose build api` | Builds the API image per Compose config. | Does not run tests or publish the image. |
+| `docker compose build --pull api` | Requests checking/pulling the base image when possible. | Does not update pinned app dependencies or guarantee security. |
+| `docker compose build --no-cache api` | Builds without reusing normal layer cache. | Not a universal fix for build errors; costs time. |
+| `docker compose pull api` | Pulls the runtime image per config/tag and registry auth. | Not the same as `build.cache_from`. |
+| `docker compose push api` | Pushes the runtime image tagged by `image`. | Does not mean pushing build caches for every step. |
+| `docker compose down` | Tears down project containers/networks. | Not a command to wipe all BuildKit cache. |
+| `docker builder prune` | Cleans builder build cache. | Can impact other jobs on shared runners; requires clear scope/policy. |
 
-## 12. Lỗi xác thực registry và cách chẩn đoán an toàn
+## 12. Registry Authentication Errors and Safe Diagnostics
 
-| Lỗi | Khả năng nguyên nhân | Cách xử lý |
+| Error | Likely cause | Remediation |
 |---|---|---|
-| `unauthorized: authentication required` | Chưa login, token hết hạn hoặc registry/repository riêng tư. | Xác nhận registry host, secret CI có được cấp, scope read/push phù hợp. |
-| `denied: requested access to the resource is denied` | Token không có quyền repository/tag hoặc chính sách protected registry. | Kiểm tra quyền ở registry; không nâng tất cả token lên admin. |
-| `no basic auth credentials` | Job BuildKit/Docker không nhận được credential từ client config phù hợp. | Kiểm tra `DOCKER_CONFIG` và credential helper trong **đúng process/builder context**. |
-| `x509: certificate signed by unknown authority` | Runner không tin chứng chỉ TLS/CA của registry. | Cài CA được tổ chức phê duyệt hoặc sửa TLS server; không tắt xác minh TLS tùy tiện. |
-| `manifest unknown` | Tag/digest/cache ref chưa tồn tại hoặc đã bị xóa. | Kiểm tra tên repository/tag, thứ tự publish và retention. |
-| `rate limit exceeded` | Registry có hạn mức pull/push. | Xem policy, mirror/cache hợp lệ, credentials/giới hạn song song. |
-| Cache pull thành công, push thất bại | Token chỉ có quyền đọc hoặc cache ref protected. | Phân quyền theo pha, ghi đúng scope hoặc dùng cache read-only. |
-| Token xuất hiện trong log | Script in biến, bật `set -x` hoặc dùng `-p TOKEN`. | Thu hồi/rotate credential ngay, xử lý log/artifact và sửa pipeline. |
-| Job từ fork không có token | CI bảo vệ secret khỏi code không tin cậy. | Đúng chủ đích; dùng build/test không cần credential push hoặc cache read-only được phép. |
-| Runner self-hosted còn `config.json` sau job | Không cách ly `DOCKER_CONFIG` hoặc cleanup fail. | Dùng config riêng, helper phù hợp và teardown tin cậy, kiểm tra permission. |
+| `unauthorized: authentication required` | Not logged in, expired token, or private registry/repo. | Verify registry host, CI secret injection, and read/push scopes. |
+| `denied: requested access to the resource is denied` | Token lacks repo/tag permissions or protected registry policy blocks it. | Verify registry permissions; never escalate all tokens to admin. |
+| `no basic auth credentials` | BuildKit/Docker job cannot read credentials from client config. | Inspect `DOCKER_CONFIG` and credential helper in the **exact process/builder context**. |
+| `x509: certificate signed by unknown authority` | Runner does not trust registry TLS/CA cert. | Install org-approved CA or fix server TLS; never disable TLS verification blindly. |
+| `manifest unknown` | Tag/digest/cache ref missing or evicted. | Verify repo/tag name, publish ordering, and retention. |
+| `rate limit exceeded` | Registry pull/push rate limit hit. | Review policy, approved mirrors/caches, auth tiers, concurrency limits. |
+| Cache pull works, push fails | Read-only token or protected cache ref. | Separate permissions by phase, target writable scope, or use read-only cache. |
+| Token appears in logs | Script printed env vars, enabled `set -x`, or used `-p TOKEN`. | Revoke/rotate credential immediately, scrub logs/artifacts, fix pipeline. |
+| Fork job lacks token | CI protects secrets from untrusted code. | Intended behavior; build/test without push credentials or use allowed read-only cache. |
+| Self-hosted runner retains `config.json` | Unisolated `DOCKER_CONFIG` or skipped cleanup. | Isolate config per job, use proper helpers, reliable teardown, check permissions. |
 
-**Không sửa lỗi TLS bằng `--insecure-registry` hay tắt certificate verification như biện pháp mặc định.** Nếu registry nội bộ có CA riêng, xử lý trust store đúng của Docker daemon, BuildKit builder và runner theo hướng dẫn vận hành của tổ chức.
+**Never work around TLS errors with `--insecure-registry` or disabling certificate verification by default.** If an internal registry uses a private CA, configure the trust store properly on the Docker daemon, BuildKit builder, and runner per organizational ops guidelines.
 
-### Các bước điều tra không làm lộ secret
+### Secret-Safe Investigation Steps
 
-1. Xem `docker compose version` và `docker buildx ls`; xác định builder/driver thực tế.
-2. Xác nhận registry host/repository/tag/cache ref đã được cấu hình đúng, nhưng **không in token**.
-3. Kiểm tra CI job có được phép nhận secret (nhánh protected, quyền pipeline, fork PR) không.
-4. Xác nhận token có đúng quyền **read** cho pull/cache_from và **write** riêng khi push/cache_to.
-5. Kiểm tra `DOCKER_CONFIG` của job và credential helper với quyền hạn phù hợp.
-6. Chạy build/test có kiểm soát, xem mã thoát và log importer/exporter.
-7. Khi có nghi ngờ lộ secret hoặc cache bị ghi bởi nguồn không tin cậy, **thu hồi token**, thay cache ref và điều tra image/provenance theo quy trình bảo mật.
+1. Check `docker compose version` and `docker buildx ls`; verify the active builder/driver.
+2. Confirm registry host, repository, tag, and cache ref config **without printing tokens**.
+3. Check whether the CI job is eligible to receive secrets (protected branch, pipeline permissions, fork PR).
+4. Verify the token carries **read** scope for pull/`cache_from` and separate **write** scope for push/`cache_to`.
+5. Inspect the job's `DOCKER_CONFIG` and credential helper with proper file permissions.
+6. Run a controlled build/test and inspect exit codes plus importer/exporter logs.
+7. If secret exposure or untrusted cache tampering is suspected, **revoke the token**, rotate the cache ref, and audit image provenance per security policy.
 
-## 13. Cân bằng tốc độ, tính tái tạo và độ tin cậy trong CI
+## 13. Balancing Speed, Reproducibility, and Reliability in CI
 
-Cache càng mạnh không phải lúc nào pipeline càng tốt. Cần nhìn cả **độ đúng, thời gian và rủi ro**:
+More aggressive caching does not automatically make a pipeline better. Weigh **correctness, speed, and risk**:
 
-- **Build từ cùng commit và base/dependency đã pin** để có thể tái tạo có chủ đích.
-- **Remote cache** giúp runner mới tránh build lại layer không đổi, nhưng việc import/export cũng tốn băng thông và dung lượng registry.
-- **Cache từ nhánh đáng tin cậy** nên có quyền ghi kiểm soát; job PR không tin cậy không được ghi đè cache dùng cho phát hành.
-- **Tag theo commit và digest** phân biệt artifact đã test với image tag dễ bị thay đổi.
-- **Integration tests** phải chạy với image thực sự được build/pull của commit đó, không dựa vào kết quả build từ job khác không có provenance.
-- **Read-only registry token** đủ cho job chỉ pull/test; quyền publish tách biệt và ngắn hạn.
-- **Runner cleanup** không xóa cache/volume của job khác trên shared Engine.
-- **Secret hygiene** gồm CI secret store, credential helper, `DOCKER_CONFIG` cô lập, log masking và rotation khi lộ.
-- **Observability**: đo cache hit rate, thời gian build, thời gian import/export, tỷ lệ fail và độ ổn định registry.
+- **Build from the exact commit and pinned base/dependencies** for intentional reproducibility.
+- **Remote cache** saves fresh runners from rebuilding unchanged layers, though import/export consumes bandwidth and registry storage.
+- **Cache from trusted branches** should have controlled write access; untrusted PR jobs must never overwrite release caches.
+- **Commit-based tags and digests** separate tested artifacts from mutable tags.
+- **Integration tests** must exercise the actual image built or pulled for that commit, never unverified build output from an unrelated job.
+- **Read-only registry tokens** suffice for pull/test jobs; publish rights stay separate and short-lived.
+- **Runner cleanup** must never wipe other jobs' caches or volumes on shared Engines.
+- **Secret hygiene** spans CI secret stores, credential helpers, isolated `DOCKER_CONFIG`, log masking, and rapid rotation on exposure.
+- **Observability**: track cache hit rates, build durations, import/export times, failure rates, and registry reliability.
 
-Một pipeline tốt có thể nhanh **và** an toàn nếu tối ưu đúng layer, xuất cache trong scope phù hợp và kiểm thử artifact đã build thay vì bỏ qua bước test vì “cache hit rồi”.
+A pipeline can be both fast **and** safe by ordering layers carefully, scoping cache exports properly, and always testing the built artifact instead of skipping tests after a "cache hit."
 
-## 14. Bài thực hành và câu hỏi tự kiểm tra
+## 14. Practice Exercises and Self-Check Questions
 
-**Bài 1 — Phân loại cache.** Phân biệt BuildKit local cache, BuildKit registry cache, runtime image và named volume Redis. Vì sao `docker compose down` không phải lệnh dọn toàn bộ build cache?
+**Exercise 1 — Cache classification.** Distinguish BuildKit local cache, BuildKit registry cache, runtime images, and Redis named volumes. Why is `docker compose down` not a command to clean all build cache?
 
-**Bài 2 — Dockerfile tối ưu.** Trong lab, vì sao `COPY requirements.txt` nằm trước `RUN pip install`, còn `COPY server.py test_api.py` nằm sau? Nếu chỉ sửa `server.py`, bước nào có cơ hội hit cache?
+**Exercise 2 — Dockerfile optimization.** In the lab, why does `COPY requirements.txt` precede `RUN pip install`, while `COPY server.py test_api.py` follows it? If only `server.py` changes, which steps can hit cache?
 
-**Bài 3 — Chạy test một lần.** Build API, start Redis/API rồi `docker compose --profile test run --rm test`. Vì sao test trả exit code là bằng chứng phù hợp hơn việc chỉ thấy `up -d` thành công?
+**Exercise 3 — One-shot testing.** Build the API, start Redis/API, and run `docker compose --profile test run --rm test`. Why is the test exit code better evidence than seeing `up -d` succeed?
 
-**Bài 4 — .dockerignore.** Nếu thư mục `app/.venv` hoặc `app/.env` bị đưa vào build context, những rủi ro nào xảy ra về cache, tính tương thích và bảo mật? `.dockerignore` có thay `.gitignore` được không?
+**Exercise 4 — `.dockerignore`.** If `app/.venv` or `app/.env` enters the build context, what caching, compatibility, and security risks arise? Can `.dockerignore` replace `.gitignore`?
 
-**Bài 5 — Cache remote qua runner mới.** Một runner CI bị xóa sau mỗi job. Vì sao cache local không đủ? Giải thích vai trò `cache_from` và `cache_to` trong `compose.ci.yaml`.
+**Exercise 5 — Remote cache across fresh runners.** A CI runner is destroyed after every job. Why is local cache insufficient? Explain the roles of `cache_from` and `cache_to` in `compose.ci.yaml`.
 
-**Bài 6 — Phân biệt quyền.** Một job chỉ pull image đã kiểm thử để deploy staging có cần token push image production không? Một job export `cache_to` cần thêm quyền gì so với chỉ import `cache_from`?
+**Exercise 6 — Separating permissions.** Does a job pulling a tested image to deploy to staging need a production image push token? What extra permission does exporting `cache_to` need compared to importing `cache_from`?
 
-**Bài 7 — Login an toàn.** Vì sao `docker login -p TOKEN` có rủi ro? `--password-stdin` giảm những đường lộ token nào và vì sao vẫn cần kiểm soát `DOCKER_CONFIG`?
+**Exercise 7 — Secure login.** Why is `docker login -p TOKEN` risky? Which leak vectors does `--password-stdin` close, and why must `DOCKER_CONFIG` still be controlled?
 
-**Bài 8 — Lưu credential.** Trên self-hosted runner dùng chung, nếu `~/.docker/config.json` còn credential từ job trước, điều gì có thể xảy ra? Thiết kế config directory tạm và cleanup ra sao?
+**Exercise 8 — Stored credentials.** On a shared self-hosted runner, if `~/.docker/config.json` keeps credentials from an earlier job, what can happen? Design a per-job temporary config directory and cleanup.
 
-**Bài 9 — Fail không được push.** Nếu integration test trả exit code khác 0, pipeline mẫu phải làm gì với `docker compose push api`? Có trường hợp nào cần push artifact vào repository cách ly trước test không?
+**Exercise 9 — Never push on failure.** If integration tests exit non-zero, what must the sample pipeline do with `docker compose push api`? When might an artifact be pushed to a quarantine repository prior to testing?
 
-**Bài 10 — Tag và digest.** Một tag `:latest` bị ghi đè sau khi test. Làm cách nào để deploy đúng nội dung đã kiểm thử? Vì sao tag theo commit và registry immutability tốt hơn việc dùng lại một tag chung?
+**Exercise 10 — Tags and digests.** A `:latest` tag is overwritten after testing. How do you deploy the exact tested content? Why are commit tags and registry immutability better than reusing a shared tag?
 
-**Bài 11 — Cache poisoning.** Hai nhánh, một đáng tin cậy và một từ fork, cùng được quyền ghi `:buildcache`. Rủi ro là gì? Hãy đề xuất phạm vi cache và quyền registry theo nguồn code.
+**Exercise 11 — Cache poisoning.** Two branches, one trusted and one from a fork, both have write access to `:buildcache`. What is the risk? Propose cache scoping and registry permissions by code trust level.
 
-**Bài 12 — Builder không hỗ trợ exporter.** Runner báo `cache export is not supported`. Bạn sẽ kiểm tra `docker buildx ls`, Compose CLI và backend trước khi thay đổi pipeline thế nào?
+**Exercise 12 — Unsupported exporter.** A runner reports `cache export is not supported`. How will you check `docker buildx ls`, Compose CLI, and the backend before modifying the pipeline?
 
-**Bài 13 — Platform.** Vì sao cache xây cho `linux/amd64` không bảo đảm mọi layer được dùng lại cho `linux/arm64`? Điều gì cần thay đổi nếu phát hành multi-platform image?
+**Exercise 13 — Platforms.** Why isn't cache built for `linux/amd64` guaranteed reusable for `linux/arm64`? What changes when releasing multi-platform images?
 
-**Bài 14 — Registry auth thất bại.** Phân biệt `unauthorized`, `denied`, `manifest unknown` và lỗi TLS. Vì sao không nên xử lý mọi lỗi bằng quyền admin hoặc tắt TLS?
+**Exercise 14 — Registry auth failures.** Distinguish `unauthorized`, `denied`, `manifest unknown`, and TLS errors. Why shouldn't you resolve errors by granting admin rights or disabling TLS?
 
-**Bài 15 — CI song song.** Hai job có project name khác nhau nhưng cùng publish host port 8092. Vì sao vẫn có xung đột? Đề xuất cách cấp cổng riêng hoặc chạy test trong Compose network không publish host port.
+**Exercise 15 — Parallel CI.** Two jobs use different project names yet both publish host port 8092. Why do they still collide? Propose per-job ports or running tests on the Compose network without host publishing.
 
-**Bài 16 — Giữ dữ liệu và cleanup.** Lệnh nào dọn stack test mà giữ Redis volume theo mặc định? Nếu job cần xóa dữ liệu thử nghiệm hoàn toàn, phải xác minh project/volume nào trước khi xóa?
+**Exercise 16 — Data retention and cleanup.** Which command tears down the test stack while preserving the Redis volume by default? If a job must wipe test data completely, which project/volume checks are required first?
 
-**Bài 17 — Chuỗi kiểm chứng hoàn chỉnh.** Hãy viết một checklist cho build với remote cache, test một lần, push theo commit, ghi nhận digest, cấp token ít quyền, log lỗi có kiểm soát và cleanup khi pipeline fail.
+**Exercise 17 — Full verification chain.** Write a checklist covering remote-cached builds, one-shot testing, commit-tagged push, digest recording, least-privilege tokens, safe failure logging, and cleanup on pipeline failure.
 
-### Dọn lab
+### Lab Cleanup
 
-Sau khi kiểm thử trên máy cá nhân, tại đúng thư mục `ci-image-cache-lab`:
+After practicing locally, inside `ci-image-cache-lab`:
 
 ```bash
 docker compose down
 ```
 
-Lệnh này không xóa toàn bộ image/build cache và **giữ named volume `redis_data` theo mặc định**. Nếu cần loại bỏ dữ liệu Redis thử nghiệm, hãy xác nhận đúng project và có chủ đích trước khi xóa volume; không dùng `down --volumes` để xử lý lỗi registry hoặc cache.
+This does not wipe all images/build caches and **preserves named volume `redis_data` by default**. If you need to remove test Redis data, verify the exact project intentionally before deleting volumes; never use `down --volumes` to troubleshoot registry or cache failures.
 
-Trong CI, luôn kết thúc bằng bước teardown đáng tin cậy, `docker logout` khi cần, dọn thư mục cấu hình Docker tạm và không để credential/image nhạy cảm lưu lại trong artifact ngoài phạm vi cho phép.
+In CI, always finish with reliable teardown, `docker logout` where needed, temporary Docker config cleanup, and never leave credentials or sensitive images in unauthorized artifacts.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **Build cache khác runtime image và khác volume.** BuildKit cache giúp tái sử dụng layer; `pull`/`push` xử lý image, còn volume giữ dữ liệu runtime.
-- **Runner tạm thời thường cần remote cache** nếu muốn tái sử dụng layer qua nhiều job; Compose có `build.cache_from` và `build.cache_to` khi CLI/BuildKit/registry hỗ trợ.
-- **Dockerfile và .dockerignore quyết định chất lượng cache**: copy manifest trước source, không đẩy dependencies host, tệp sinh hoặc secrets vào build context.
-- **Registry auth trong CI dùng token ngắn hạn, ít quyền và `docker login --password-stdin`**; cô lập `DOCKER_CONFIG`, không đưa token vào Dockerfile/ARG/log, không cấp quyền push cho job không tin cậy.
-- **Test đúng image/tag của commit trước khi publish**; ưu tiên digest/immutability để deploy đúng artifact, còn cache ref có thể cập nhật theo chính sách đáng tin cậy.
-- **Cache hit không chứng minh chất lượng hay an toàn**. Vẫn cần integration tests, quét image/provenance, quan sát lỗi và cleanup đúng project.
+- **Build cache differs from runtime images and volumes.** BuildKit cache reuses layers; `pull`/`push` transfer images; volumes store runtime state.
+- **Ephemeral runners usually need remote cache** to reuse layers across jobs; Compose provides `build.cache_from` and `build.cache_to` where CLI/BuildKit/registry support them.
+- **Dockerfiles and `.dockerignore` govern cache quality**: copy manifests before source code, and exclude host dependencies, generated files, and secrets from the build context.
+- **CI registry auth uses short-lived, least-privilege tokens and `docker login --password-stdin`**; isolate `DOCKER_CONFIG`, keep tokens out of Dockerfiles/`ARG`/logs, and never grant push rights to untrusted jobs.
+- **Test the exact commit's image/tag before publishing**; prefer digests/immutability to deploy verified artifacts, while updating cache refs under trusted policies.
+- **A cache hit proves neither quality nor security**. Still run integration tests, image/provenance scans, failure observability, and exact-project cleanup.

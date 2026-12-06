@@ -1,25 +1,25 @@
-# Thiết kế tên khóa, không gian tên và định danh theo tổ chức
+# Designing Key Names, Namespaces, and Organization Identifiers
 
-Một service Java lưu trạng thái đơn hàng vào Redis bằng khóa **order:42**. Hệ thống sau đó phục vụ nhiều tổ chức: tổ chức A và B đều có đơn hàng số 42. Nếu service vẫn dùng **order:42**, dữ liệu của hai tổ chức có thể ghi đè nhau. Ngay cả khi bổ sung ID tổ chức, những lỗi khác vẫn xuất hiện: dùng tên tổ chức có thể đổi làm khóa, nối chuỗi thiếu quy tắc khiến hai bộ tham số tạo cùng khóa, xóa nhầm dữ liệu môi trường production, hoặc đặt Redis Cluster hash tag làm mọi dữ liệu của một tenant tập trung vào một shard.
+A Java service stores order state in Redis using the key **order:42**. The system later serves multiple organizations: organizations A and B both have order number 42. If the service keeps using **order:42**, data from the two organizations can overwrite each other. Even after adding an organization ID, other bugs emerge: using a mutable organization name as the key, concatenating strings without rules so two parameter pairs produce the same key, accidentally deleting production environment data, or setting a Redis Cluster hash tag that forces all data of one tenant onto a single shard.
 
-**Tên khóa Redis là một phần của thiết kế dữ liệu và ranh giới truy cập, không chỉ là chuỗi để gọi GET/SET.** Một quy ước tốt phải giúp service xác định rõ dữ liệu thuộc môi trường, hệ thống, tổ chức, loại tài nguyên và phiên bản schema nào; đồng thời kiểm soát kiểu Redis, TTL, truy vấn, phân vùng và khả năng di chuyển dữ liệu.
+**A Redis key name is part of data design and access boundaries, not just a string for calling GET/SET.** A good convention must let the service clearly identify which environment, system, organization, resource type, and schema version the data belongs to, while governing Redis type, TTL, queries, partitioning, and data migration capability.
 
-Bài thuộc chương **Redis lưu trữ** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Trong phạm vi học cách ứng dụng Java truy cập NoSQL dạng document, key-value, wide-column và graph với MongoDB, Redis, Cassandra, Neo4j, bài này tập trung vào mô hình key-value của Redis và cách chọn khóa phù hợp cho cache, session, trạng thái nghiệp vụ, chỉ mục ứng dụng và thao tác đọc/ghi an toàn.
+This lesson belongs to the **Redis Storage** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. Within the scope of learning how Java applications access NoSQL document, key-value, wide-column, and graph data with MongoDB, Redis, Cassandra, and Neo4j, this lesson focuses on the Redis key-value model and how to choose appropriate keys for caches, sessions, business state, application indexes, and safe read/write operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa một **quy ước đặt tên key có version** và áp dụng thống nhất trong Java.
-- Phân biệt **organization/tenant ID** với tên hiển thị, user ID và resource ID.
-- Mã hóa từng thành phần khóa để ngăn va chạm, ký tự phân tách và pattern injection.
-- Giải thích giới hạn của prefix đối với **tenant isolation** và cơ chế Redis ACL.
-- Hiểu **hash tags, key slots và CROSSSLOT** trong Redis Cluster mà không tạo hot shard.
-- Thiết kế TTL, secondary index, scan, migration, metrics và kiểm thử theo namespace.
+- Define a **versioned key-naming convention** and apply it consistently in Java.
+- Distinguish **organization/tenant ID** from display name, user ID, and resource ID.
+- Encode individual key components to prevent collisions, delimiter conflicts, and pattern injection.
+- Explain the limits of prefixes for **tenant isolation** and Redis ACL mechanisms.
+- Understand **hash tags, key slots, and CROSSSLOT** in Redis Cluster without creating hot shards.
+- Design TTLs, secondary indexes, scans, migrations, metrics, and tests by namespace.
 
-## 1. Redis không tự hiểu ý nghĩa của dấu hai chấm trong tên khóa
+## 1. Redis Does Not Automatically Understand Colons in Key Names
 
-Redis lưu key dưới dạng chuỗi byte và có nhiều kiểu value như String, Hash, List, Set, Sorted Set, Stream. Các tên như **customer:42** và **session:abc** chỉ là quy ước do ứng dụng đặt ra. Redis không tự suy rằng dấu **:** biểu diễn cây thư mục hoặc ngăn không cho một client đọc key của tenant khác.
+Redis stores keys as byte strings and supports value types such as String, Hash, List, Set, Sorted Set, and Stream. Names like **customer:42** and **session:abc** are purely application conventions. Redis does not infer that **:** represents a directory tree or prevent a client from reading another tenant's key.
 
-Ví dụ:
+Examples:
 
 ~~~text
 order:42
@@ -27,30 +27,30 @@ user:42
 session:42
 ~~~
 
-Ba khóa này khác nhau; nhưng **order:42** chưa nói đơn đó thuộc tổ chức nào, môi trường nào, schema nào. Khi ứng dụng tăng lên nhiều service, cùng một Redis deployment có thể có các consumer ghi trùng tên. Khi đó có thể xuất hiện:
+These three keys are distinct; however, **order:42** does not indicate which organization, environment, or schema that order belongs to. As an application grows to multiple services, the same Redis deployment may have consumers writing overlapping names. When that happens, several failures can arise:
 
-| Lỗi | Kịch bản | Hậu quả |
+| Failure | Scenario | Consequence |
 | --- | --- | --- |
-| **Va chạm tenant** | Tổ chức A và B đều ghi order:42 | Dữ liệu có thể bị ghi đè hoặc lộ giữa tenant |
-| **Va chạm service** | Service payments và orders đều dùng status:42 | Hai hệ cùng sửa một key không thuộc quyền mình |
-| **Va chạm môi trường** | dev và prod dùng chung Redis, key chỉ có order:42 | Test có thể làm thay đổi dữ liệu production |
-| **Va chạm kiểu Redis** | Service A dùng SET, B dùng HSET vào cùng key | Lỗi WRONGTYPE hoặc phá cấu trúc dữ liệu |
-| **Va chạm phiên bản** | Bản v1 lưu JSON, bản v2 kỳ vọng Hash | Deserialize sai hoặc code cũ ghi đè dữ liệu mới |
-| **Nhầm đối tượng** | Dùng tên tổ chức để tạo prefix, tên được đổi | Dữ liệu cũ khó tìm; sinh thêm namespace mới |
+| **Tenant collision** | Organizations A and B both write order:42 | Data can be overwritten or leaked across tenants |
+| **Service collision** | Payments and orders services both use status:42 | Two systems modify a key they do not exclusively own |
+| **Environment collision** | dev and prod share Redis, key is only order:42 | Tests can alter production data |
+| **Redis type collision** | Service A uses SET, B uses HSET on the same key | WRONGTYPE errors or corrupted data structures |
+| **Version collision** | v1 stores JSON, v2 expects a Hash | Deserialization fails or old code overwrites new data |
+| **Entity confusion** | Organization name used in prefix, then renamed | Old data becomes hard to find; a new namespace is spawned |
 
-**Dấu phân tách chỉ hỗ trợ con người đọc và công cụ scan theo prefix.** Nó không cấp quyền, không tạo collection thực và không tạo transaction.
+**Delimiters only aid human readability and prefix-based scan tools.** They do not grant permissions, create real collections, or create transactions.
 
-## 2. Đề xuất cấu trúc khóa và ý nghĩa từng phần
+## 2. Proposed Key Structure and the Meaning of Each Segment
 
-Một mẫu khởi đầu cho hệ đa tổ chức:
+A starting template for a multi-organization system:
 
 ~~~text
 <application>:<environment>:<service>:<schema-version>:tenant:<tenant-id>:<resource-type>:<resource-id>[:<purpose>]
 ~~~
 
-Các dấu **<** và **>** trong mẫu biểu diễn chỗ thay giá trị, không phải ký tự thật trong key. Trong bài này sử dụng ký hiệu **lp** cho learning platform; tên thực tế cần ngắn, cố định và được kiểm soát.
+The **<** and **>** markers in the template indicate value placeholders, not literal characters in the key. This lesson uses **lp** for learning platform; real names should be short, fixed, and controlled.
 
-Ví dụ minh họa với các ID đã được xác thực là token an toàn:
+Illustrative examples with IDs verified as safe tokens:
 
 ~~~text
 lp:prod:orders:v1:tenant:org-42:order:order-100
@@ -60,102 +60,102 @@ lp:prod:identity:v1:tenant:org-42:session:sess-7
 lp:staging:orders:v1:tenant:org-42:order:order-100
 ~~~
 
-Trong code production, **ID động được mã hóa thành token an toàn** thay vì nối trực tiếp như ví dụ hiển thị. Phần tĩnh **lp/prod/orders/v1/tenant/order** không nên lấy tự do từ HTTP request.
+In production code, **dynamic IDs are encoded into safe tokens** instead of concatenated raw as shown for illustration. Static segments like **lp/prod/orders/v1/tenant/order** should never be taken freely from HTTP requests.
 
-| Thành phần | Ý nghĩa | Quy tắc |
+| Segment | Meaning | Rule |
 | --- | --- | --- |
-| **application** | Không gian ứng dụng sở hữu key | Tên ngắn, có tính tổ chức; tránh nhầm với ứng dụng khác |
-| **environment** | Môi trường triển khai | Giá trị cấu hình như dev, staging, prod; vẫn ưu tiên Redis deployment tách biệt cho prod |
-| **service** | Phạm vi hoặc đội sở hữu dữ liệu | Tên cố định, không theo tên class Java dễ refactor |
-| **schema-version** | Phiên bản cách biểu diễn key/value | v1, v2; tăng khi thay đổi không tương thích |
-| **tenant-id** | Định danh tổ chức/khách thuê ổn định | Lấy từ ngữ cảnh đã xác thực và được ủy quyền |
-| **resource-type** | Loại đối tượng hoặc mục đích lưu | order, cart, session, idempotency, quota, index |
-| **resource-id** | Định danh bản ghi trong phạm vi định nghĩa | Canonical ID; không dùng tên hiển thị thay ID |
-| **purpose** | Phần bổ sung khi cùng đối tượng có nhiều key | status, lock, metadata, attempts; chỉ thêm khi có nhu cầu |
+| **application** | Application space owning the key | Short, organizational name; avoid colliding with other apps |
+| **environment** | Deployment environment | Configured value like dev, staging, prod; still prefer dedicated Redis deployments for prod |
+| **service** | Owning scope or team | Fixed name, not tied to refactor-prone Java class names |
+| **schema-version** | Key/value representation version | v1, v2; increment on incompatible changes |
+| **tenant-id** | Stable organization/tenant identifier | Obtained from authenticated and authorized context |
+| **resource-type** | Object kind or storage purpose | order, cart, session, idempotency, quota, index |
+| **resource-id** | Record identifier within the defined scope | Canonical ID; do not substitute display name for ID |
+| **purpose** | Optional suffix when one object has multiple keys | status, lock, metadata, attempts; add only when needed |
 
-Mẫu này là **một hợp đồng do team chọn**, không phải cú pháp Redis bắt buộc. Có thể thay thứ tự các thành phần, nhưng phải thống nhất và có kiểm thử. Nếu có yêu cầu scan tất cả dữ liệu của một tenant, đặt tenant-id ở vị trí cố định và chuẩn bị phương án liệt kê, thay vì ghép prefix tùy chỗ.
+This template is **a team-chosen contract**, not mandatory Redis syntax. Segment order can vary, as long as it is consistent and tested. If there is a requirement to scan all data of a tenant, keep tenant-id at a fixed position and plan an enumeration approach rather than placing prefixes arbitrarily.
 
-### Có phải lúc nào cũng cần đủ tám phần?
+### Do We Always Need All Eight Segments?
 
-Không. Một hệ nhỏ dùng Redis chỉ làm cache có thể chọn **app:env:tenant:type:id**. Tuy nhiên nên giữ đủ thông tin cần để tránh đụng tên trong deployment thực. Một số key có phạm vi toàn hệ, ví dụ cấu hình feature flag dùng chung; chúng có thể thuộc namespace **global** riêng, không giả mạo tenantId như giá trị **all**.
+No. A small system using Redis strictly as a cache might choose **app:env:tenant:type:id**. Still, retain enough segments to avoid name collisions in real deployments. Some keys are system-wide, such as shared feature flag configurations; these can live in a separate **global** namespace instead of faking a tenantId such as **all**.
 
-**Nguyên tắc:** mỗi key phải có một **owner**, một loại dữ liệu, một chính sách TTL và một cách tạo/tìm/xóa có thể xác minh.
+**Principle:** every key must have one **owner**, one data type, one TTL policy, and a verifiable way to create, find, and delete it.
 
-## 3. Định danh theo tổ chức: tenant ID không phải tên tổ chức
+## 3. Organization Identifiers: Tenant ID Is Not the Organization Name
 
-Trong hệ multi-tenant, ít nhất bốn loại ID có thể cùng xuất hiện:
+In a multi-tenant system, at least four types of IDs can appear together:
 
-| Loại | Ví dụ | Có nên làm namespace tenant? |
+| Type | Example | Should it be the tenant namespace? |
 | --- | --- | --- |
-| **Organization ID / tenant ID** | org-42, UUID đã cấp | Có, nếu bất biến và duy nhất theo hợp đồng |
-| **Organization display name** | Công ty A, Company A | Không: có thể trùng, đổi tên, mang PII hoặc ký tự đặc biệt |
-| **User ID** | user-900 | Chỉ là định danh user, **không** thay thế tenant ID |
-| **Resource ID** | order-100 | Phải được đặt trong đúng phạm vi tenant, trừ khi thật sự duy nhất toàn cục |
+| **Organization ID / tenant ID** | org-42, issued UUID | Yes, if immutable and unique by contract |
+| **Organization display name** | Công ty A, Company A | No: can collide, be renamed, contain PII, or special characters |
+| **User ID** | user-900 | Identifies a user only, **does not** replace tenant ID |
+| **Resource ID** | order-100 | Must be scoped under the tenant, unless truly globally unique |
 
-Một user có thể thuộc nhiều tổ chức. Khi user chuyển workspace từ **org-A** sang **org-B**, service phải lấy **active tenant** từ ngữ cảnh đã được server xác thực/ủy quyền chứ không dùng tenantId lấy tùy ý từ query parameter.
+A user may belong to multiple organizations. When a user switches workspaces from **org-A** to **org-B**, the service must take the **active tenant** from a server-authenticated/authorized context rather than accepting an arbitrary tenantId from a query parameter.
 
 ~~~mermaid
 flowchart TD
-    U["HTTP request đã xác thực"] --> A["Kiểm tra membership và active organization"]
-    A --> T["TenantContext: orgId đã được cho phép"]
+    U["Authenticated HTTP request"] --> A["Check membership and active organization"]
+    A --> T["TenantContext: authorized orgId"]
     T --> K["RedisKeyFactory"]
-    I["Resource ID từ nghiệp vụ"] --> K
-    K --> R["Redis key có namespace tenant"]
-    X["Tên tổ chức do client nhập"] -.->|"Không dùng làm tenant identity"| K
+    I["Business Resource ID"] --> K
+    K --> R["Tenant-namespaced Redis key"]
+    X["Client-supplied organization name"] -.->|"Do not use as tenant identity"| K
 ~~~
 
-### Tại sao cần ID ổn định?
+### Why Are Stable IDs Needed?
 
-Nếu tên hiển thị đổi từ **Acme Ltd** thành **Acme Vietnam**, mọi key dựa trên tên mới sẽ khác key cũ. Hệ thống có thể đọc hụt cache, tạo state trùng hoặc để lại dữ liệu không thể tìm theo logic mới. Với tenantId bất biến, đổi tên công ty không làm đổi namespace.
+If a display name changes from **Acme Ltd** to **Acme Vietnam**, every key built from the new name differs from the old key. The system can suffer cache misses, create duplicate state, or leave data unreachable under the new logic. With an immutable tenantId, renaming the company does not alter the namespace.
 
-Ngay cả khi resourceId là UUID, prefix tenant vẫn có giá trị về **quản trị, xóa dữ liệu theo tổ chức, quan sát và giới hạn quyền**. Một UUID duy nhất toàn cục không tự cung cấp mọi thuộc tính của multi-tenancy.
+Even when resourceId is a UUID, the tenant prefix still provides value for **governance, per-organization data deletion, observability, and permission scoping**. A globally unique UUID alone does not automatically supply every property of multi-tenancy.
 
-### Tenant ID phải có một nguồn sự thật
+### Tenant ID Must Have One Source of Truth
 
-Đặt cùng một ID được cấp từ hệ quản lý tổ chức vào MongoDB, Redis, Cassandra hoặc Neo4j nếu các hệ cùng cần tham chiếu tenant; nhưng kiểm tra **mục đích và cách lưu** riêng từng engine. Không suy tenantId từ một đoạn text của displayName hoặc email domain, vì những giá trị này không phải khóa nghiệp vụ bền vững.
+Put the same ID issued by the organization management system into MongoDB, Redis, Cassandra, or Neo4j when those systems need to reference the tenant; yet verify the **purpose and storage format** per engine. Never derive tenantId from a substring of displayName or an email domain, as those values are not durable business keys.
 
-## 4. Mã hóa thành phần để ngăn key collision và pattern injection
+## 4. Component Encoding to Prevent Key Collisions and Pattern Injection
 
-Nối chuỗi trực tiếp có thể làm hai bộ tham số tạo cùng key:
+Direct string concatenation can cause two parameter pairs to produce the same key:
 
 ~~~text
 tenant = "a:b", orderId = "c"
 tenant = "a",   orderId = "b:c"
 
-Nếu key = "tenant:" + tenant + ":" + orderId
-thì cả hai có thể thành "tenant:a:b:c".
+If key = "tenant:" + tenant + ":" + orderId
+both can become "tenant:a:b:c".
 ~~~
 
-Các ký tự **:**, **{**, **}**, **\***, **?**, khoảng trắng, Unicode và ký tự điều khiển còn tạo rủi ro khi dùng tên key trong Redis Cluster hash tags, SCAN MATCH hoặc log. Đừng cố sửa vấn đề chỉ bằng cách thay mọi dấu **:** thành dấu gạch dưới: phép thay thế đó cũng có thể tạo va chạm giữa dữ liệu gốc khác nhau.
+Characters such as **:**, **{**, **}**, **\***, **?**, whitespace, Unicode, and control characters also pose risks when keys are used with Redis Cluster hash tags, SCAN MATCH, or logs. Do not try to fix this simply by replacing every **:** with an underscore: that substitution can likewise create collisions between distinct original inputs.
 
-Một cách đơn giản là **mã hóa mỗi thành phần động riêng lẻ bằng Base64 URL-safe không padding** trên byte UTF-8:
+A straightforward approach is to **encode each dynamic component individually using unpadded URL-safe Base64** over UTF-8 bytes:
 
 ~~~text
-Tenant ID --UTF-8--> bytes --Base64 URL-safe--> token tenant
-Order ID  --UTF-8--> bytes --Base64 URL-safe--> token order
+Tenant ID --UTF-8--> bytes --Base64 URL-safe--> tenant token
+Order ID  --UTF-8--> bytes --Base64 URL-safe--> order token
 
-prefix tĩnh + token tenant + prefix loại + token order
+static prefix + tenant token + type prefix + order token
 ~~~
 
-Điều này giữ khả năng phân biệt byte của các ID, không còn dấu phân tách hoặc glob wildcard từ đầu vào. Nó **không phải mã hóa bảo mật**: Base64 có thể giải ngược và không che giấu PII.
+This preserves byte-level distinguishability of the IDs while eliminating delimiters or glob wildcards from user input. It is **not security encryption**: Base64 is reversible and does not hide PII.
 
-### Chuẩn hóa đầu vào trước khi encode
+### Normalize Inputs Before Encoding
 
-Hãy chốt quy tắc cho mỗi loại ID:
+Lock down rules for each ID type:
 
-- Tenant ID dùng UUID chuẩn hoặc một ID bất biến có cú pháp được kiểm soát.
-- ID phân biệt chữ hoa/chữ thường hay không? **"Abc"** và **"abc"** có phải một đối tượng không?
-- Có được loại bỏ khoảng trắng đầu/cuối, chuẩn hóa Unicode hoặc chuyển chữ thường không? Chỉ làm khi **domain contract** quy định; không tự đổi ID đã được cấp hợp lệ.
-- Có giới hạn độ dài byte để tránh key quá dài hoặc lạm dụng bộ nhớ không?
-- ID rỗng, null, có ký tự điều khiển hoặc sai định dạng phải được từ chối ngay ở boundary.
+- Tenant ID uses a canonical UUID or an immutable ID with controlled syntax.
+- Are IDs case-sensitive? Are **"Abc"** and **"abc"** the same entity?
+- Should leading/trailing whitespace be trimmed, Unicode normalized, or lowercased? Only do so when the **domain contract** specifies it; never silently alter legitimately issued IDs.
+- Is there a byte-length limit to prevent overly long keys or memory abuse?
+- Empty, null, control-character, or malformed IDs must be rejected immediately at the boundary.
 
-**Mã hóa khóa không tự chuẩn hóa danh tính.** Nếu một hệ dùng tenant ID chữ thường còn hệ khác lưu nguyên chuỗi chữ hoa, chúng vẫn có thể tạo hai namespace khác nhau dù cùng sử dụng Base64.
+**Key encoding does not automatically normalize identity.** If one system uses lowercase tenant IDs while another preserves uppercase strings, they will still produce two distinct namespaces despite both using Base64.
 
-## 5. Java: xây dựng RedisKeyFactory tập trung
+## 5. Java: Building a Centralized RedisKeyFactory
 
-Không rải thao tác nối key trong controller, service, repository và job. Hãy đưa quy tắc vào một thành phần được kiểm thử; code nghiệp vụ không nên tự viết **"tenant:" + tenantId** mỗi nơi một kiểu.
+Do not scatter key concatenation across controllers, services, repositories, and jobs. Put the rules into one tested component; business code should never write **"tenant:" + tenantId** differently in different places.
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -173,7 +173,7 @@ public final class RedisKeyFactory {
             int schemaVersion) {
 
         if (schemaVersion < 1 || schemaVersion > 99) {
-            throw new IllegalArgumentException("schemaVersion không hợp lệ");
+            throw new IllegalArgumentException("invalid schemaVersion");
         }
         this.prefix = fixed(application)
             + ":" + fixed(environment)
@@ -203,7 +203,7 @@ public final class RedisKeyFactory {
         Objects.requireNonNull(value, "fixed segment");
         if (!value.matches("[a-z][a-z0-9-]{0,31}")) {
             throw new IllegalArgumentException(
-                "Prefix tĩnh chỉ chứa chữ thường, số và dấu -");
+                "Static prefix allows only lowercase letters, digits, and -");
         }
         return value;
     }
@@ -211,12 +211,12 @@ public final class RedisKeyFactory {
     private static String segment(String value) {
         Objects.requireNonNull(value, "dynamic segment");
         if (value.isBlank()) {
-            throw new IllegalArgumentException("ID không được rỗng");
+            throw new IllegalArgumentException("ID must not be blank");
         }
 
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_DYNAMIC_BYTES) {
-            throw new IllegalArgumentException("ID quá dài");
+            throw new IllegalArgumentException("ID is too long");
         }
         return Base64.getUrlEncoder()
             .withoutPadding()
@@ -225,16 +225,16 @@ public final class RedisKeyFactory {
 }
 ~~~
 
-**Giải thích thiết kế:**
+**Design notes:**
 
-- Prefix tĩnh chỉ nhận cấu hình triển khai do hệ thống quản lý, không nhận giá trị tự do từ request.
-- Mọi ID động được encode theo cùng một cách; ký tự **:**, **{**, **}**, **\*** từ dữ liệu người dùng không thể chen vào cấu trúc key.
-- **orderPrefix(tenantId)** được tập trung để các tác vụ duyệt/chỉ mục dùng cùng quy ước.
-- **MAX_DYNAMIC_BYTES** chặn key quá dài; đây là ví dụ cần điều chỉnh theo định dạng ID thật, không phải giới hạn Redis bắt buộc.
-- Mã này coi ID đầu vào đã ở **dạng canonical**. Nếu domain có các biến thể định danh tương đương, validate/normalize ở boundary có hợp đồng rõ ràng trước khi gọi factory.
-- Version là **phiên bản biểu diễn key/value**, không phải version binary của Redis server.
+- Static prefixes accept only system-managed deployment configuration, never arbitrary values from requests.
+- Every dynamic ID is encoded identically; characters like **:**, **{**, **}**, and **\*** from user data cannot intrude into the key structure.
+- **orderPrefix(tenantId)** is centralized so scan/index tasks follow the exact same convention.
+- **MAX_DYNAMIC_BYTES** prevents excessively long keys; this example threshold should be tuned to real ID formats rather than treated as a mandatory Redis limit.
+- This code assumes input IDs are already in **canonical form**. If the domain allows equivalent identifier variants, validate/normalize at a clearly contracted boundary before calling the factory.
+- Version refers to the **key/value representation version**, not the Redis server binary version.
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 RedisKeyFactory keys =
@@ -245,14 +245,14 @@ String idemKey = keys.idempotency("org-42", "op-999");
 
 System.out.println(orderKey);
 System.out.println(idemKey);
-// Token động là Base64 URL-safe, không chứa ':' do dữ liệu đưa vào.
+// Dynamic tokens are URL-safe Base64, containing no ':' from supplied data.
 ~~~
 
-Không nên giữ **orderKey** như một bí mật truy cập. Hình dạng key có thể quan sát được bởi vận hành hoặc client Redis có quyền. Bảo mật phải nằm ở authentication/authorization, network policy và cấu hình Redis, không phải ở việc “đoán tên key khó”.
+Do not treat **orderKey** as an access secret. Key shapes can be observed by operators or authorized Redis clients. Security must live in authentication/authorization, network policy, and Redis configuration, not in "hard-to-guess key names."
 
-## 6. Dùng StringRedisTemplate với khóa đã xây dựng
+## 6. Using StringRedisTemplate with Constructed Keys
 
-Giả sử service lưu trạng thái tạm trong Redis, còn MongoDB là nguồn dữ liệu chính cho order. Java service có thể sử dụng **StringRedisTemplate** được Spring quản lý:
+Suppose the service stores temporary state in Redis while MongoDB is the primary data source for orders. A Java service can use Spring-managed **StringRedisTemplate**:
 
 ~~~java
 import java.time.Duration;
@@ -294,13 +294,13 @@ public final class OrderStatusCache {
 }
 ~~~
 
-Đây là cache với TTL. **Không dùng Redis key có prefix tenant để thay thế bước kiểm tra quyền truy cập tổ chức**. Caller phải nhận tenantId từ ngữ cảnh đã được kiểm chứng, rồi adapter mới xây dựng key. Nếu application chấp nhận tenantId không được ủy quyền từ client, kẻ tấn công vẫn có thể đọc key của tenant khác thông qua service.
+This is a TTL-backed cache. **Never use a tenant-prefixed Redis key as a substitute for organization access checks.** Callers must obtain tenantId from a verified context before the adapter builds the key. If the application accepts an unauthorized tenantId from the client, an attacker can still read another tenant's key through the service.
 
-Ngoài ra, khi xóa cache trả **false**, điều đó có thể chỉ nghĩa là key không tồn tại. Không mặc định đây là lỗi nghiêm trọng của nghiệp vụ nếu cache miss là điều cho phép.
+Also, when cache deletion returns **false**, it may simply mean the key did not exist. Do not treat this by default as a critical business failure if cache misses are permitted.
 
-### 6.1. Create-if-absent cho khóa idempotency
+### 6.1. Create-If-Absent for Idempotency Keys
 
-Ví dụ dùng thao tác **SET NX có TTL** thông qua Spring Data Redis:
+Example using **SET NX with TTL** via Spring Data Redis:
 
 ~~~java
 import java.time.Duration;
@@ -328,80 +328,80 @@ public final class IdempotencyMarker {
 }
 ~~~
 
-**setIfAbsent(key, value, Duration)** giúp đặt marker và TTL dưới thao tác Redis phù hợp, tránh khoảng hở giữa **SETNX** và **EXPIRE**. Tuy nhiên marker này **chưa phải** cơ chế exactly-once hoàn chỉnh:
+**setIfAbsent(key, value, Duration)** sets both marker and TTL via an appropriate Redis operation, avoiding a gap between **SETNX** and **EXPIRE**. However, this marker **is not yet** a complete exactly-once mechanism:
 
-- Nếu xử lý nghiệp vụ chưa xong nhưng marker hết TTL, request trùng có thể được chạy lại.
-- Nếu marker được ghi xong nhưng service crash trước khi ghi đơn hàng, client có thể bị chặn dù chưa có kết quả.
-- Nếu Redis mất dữ liệu/eviction, marker không còn; dữ liệu nguồn chính vẫn phải có idempotency/uniqueness thích hợp.
-- Cần lưu kết quả/operationId trong nguồn dữ liệu có transaction phù hợp nếu nghiệp vụ yêu cầu chống lặp chắc chắn.
+- If business processing has not finished before the marker TTL expires, a duplicate request can run again.
+- If the marker is written but the service crashes before writing the order, the client may be blocked despite no result existing.
+- If Redis loses data or evicts the key, the marker disappears; the primary data source must still enforce proper idempotency/uniqueness.
+- Results/operationIds must be persisted in a data store with an appropriate transaction if the business requires strict deduplication.
 
-Do đó đặt namespace chính xác chỉ là **điều kiện cần**. Mức bảo đảm còn phụ thuộc cách ghi giá trị, transaction, TTL và recovery.
+Thus, proper namespacing is only a **necessary condition**. The guarantee level still depends on how values are written, transactions, TTL, and recovery.
 
-## 7. Một key nên có một kiểu dữ liệu và một owner
+## 7. One Key Should Have One Data Type and One Owner
 
-Redis trả **WRONGTYPE** khi một lệnh không phù hợp với kiểu value đang lưu, ví dụ **HGETALL** trên String.
+Redis returns **WRONGTYPE** when a command does not match the stored value type, such as **HGETALL** on a String.
 
 ~~~text
-lp:prod:orders:v1:tenant:<t>:order:<id>           -> String chứa trạng thái
-lp:prod:orders:v1:tenant:<t>:order-hash:<id>      -> Hash chứa field
+lp:prod:orders:v1:tenant:<t>:order:<id>           -> String holding status
+lp:prod:orders:v1:tenant:<t>:order-hash:<id>      -> Hash holding fields
 lp:prod:orders:v1:tenant:<t>:order-index         -> Sorted Set
 ~~~
 
-**<t>** và **<id>** trong ví dụ là placeholder cho các token được encode. Phần loại resource như **order**, **order-hash**, **order-index** cần cố định. Không sử dụng cùng một key cho cả String và Hash chỉ vì hai phiên bản ứng dụng dùng serializer khác nhau.
+**<t>** and **<id>** in the example are placeholders for encoded tokens. Resource-type segments like **order**, **order-hash**, and **order-index** should be fixed. Never reuse the same key for both String and Hash merely because two application versions use different serializers.
 
-| Loại dữ liệu | Redis command thường gặp | Tên resource nên phản ánh |
+| Data Type | Common Redis Commands | Resource Name Should Reflect |
 | --- | --- | --- |
 | String | GET, SET, SET NX | status, token, cache-value |
 | Hash | HGET, HSET, HGETALL | profile, metadata |
 | Set | SADD, SMEMBERS, SSCAN | index-members, membership |
 | Sorted Set | ZADD, ZRANGE, ZRANGEBYSCORE | timeline, leaderboard, index-time |
-| List | LPUSH, LPOP, LRANGE | queue-like list khi phù hợp |
+| List | LPUSH, LPOP, LRANGE | queue-like list when appropriate |
 | Stream | XADD, XREADGROUP | event-stream, consumer-group scope |
 
-**Tên kiểu Redis không đảm bảo serializer tương thích.** Nếu một service viết JSON còn một service khác đọc theo Jackson class khác, cả hai vẫn đang dùng String nhưng có thể deserialize lỗi. Version schema/value, owner và contract xử lý phải được xác định.
+**Redis type names do not guarantee compatible serializers.** If one service writes JSON while another reads with a different Jackson class, both still use String yet deserialization can fail. Value schema versions, ownership, and handling contracts must be specified.
 
-### Chọn một hay nhiều key cho một entity
+### Choosing One vs. Multiple Keys for an Entity
 
-Có thể lưu trạng thái/order metadata vào **một Hash** để các field có cùng vòng đời, hoặc chia thành các String key theo mục đích. Redis TTL áp cho **key**, không cho từng field Hash theo cách mặc định giống một hàng database. Nếu các field có TTL khác nhau, thiết kế nhiều key có thể phù hợp hơn; nhưng lại cần xem atomicity khi cập nhật nhiều key.
+You can store order status/metadata in **one Hash** so fields share a lifecycle, or split them into purpose-specific String keys. Redis TTL applies to the **key**, not by default to individual Hash fields like a database row. If fields require different TTLs, a multi-key design may fit better—though you must consider atomicity across multi-key updates.
 
-**Không tối ưu bằng cách chia nhỏ mọi field thành một key**: key name có overhead bộ nhớ và tăng số thao tác. Đo kích thước payload, số key, đường truy cập, TTL và chi phí cập nhật trên workload thật.
+**Do not optimize by splitting every field into its own key**: key names carry memory overhead and increase operation counts. Measure payload size, key count, access paths, TTLs, and update costs under real workloads.
 
-## 8. Redis Cluster: prefix không tự quyết định hash slot
+## 8. Redis Cluster: Prefixes Do Not Automatically Determine Hash Slots
 
-Trong Redis Cluster, key được phân vào **hash slot** theo thuật toán CRC16 với tổng cộng **16.384 slot**. Prefix đẹp không có nghĩa các key cùng tenant sẽ nằm chung node. Redis hỗ trợ **hash tag**: khi tên key chứa cặp **{...}** hợp lệ, phần bên trong dấu ngoặc được dùng để tính slot theo quy tắc hash tag.
+In Redis Cluster, keys are assigned to **hash slots** via CRC16 across **16,384 slots**. A neat prefix does not mean keys for the same tenant live on the same node. Redis supports **hash tags**: when a key name contains a valid **{...}** pair, the substring inside the braces is used to compute the slot per hash-tag rules.
 
-Ví dụ, hai key:
+For example, two keys:
 
 ~~~text
 lp:prod:orders:v1:{tenant:org42:order:100}:status
 lp:prod:orders:v1:{tenant:org42:order:100}:metadata
 ~~~
 
-có cùng nội dung hash tag nên được phân cùng slot. Điều này có ích khi muốn dùng một thao tác nhiều key có yêu cầu cùng slot (ví dụ transaction/script trong Redis Cluster).
+share the same hash tag content and therefore map to the same slot. This helps when you need a multi-key operation requiring same-slot placement (such as transactions/scripts in Redis Cluster).
 
-Ngược lại:
+Conversely:
 
 ~~~text
 lp:prod:orders:v1:tenant:org42:order:100:status
 lp:prod:orders:v1:tenant:org42:order:100:metadata
 ~~~
 
-không có lý do đảm bảo cùng slot chỉ vì hai key có chung prefix; một script nhiều key hoặc lệnh nhiều key có thể gặp lỗi **CROSSSLOT**.
+have no guarantee of landing in the same slot simply because they share a prefix; a multi-key script or command may fail with **CROSSSLOT**.
 
-### 8.1. Chọn phạm vi hash tag đúng mức
+### 8.1. Choosing the Right Hash Tag Granularity
 
-| Hash tag | Tác dụng | Nhược điểm |
+| Hash Tag | Effect | Downside |
 | --- | --- | --- |
-| **{tenant:<t>}** | Mọi key của tenant được đẩy về một slot | Tenant lớn có thể tạo **hot slot/hot shard** và hạn chế mở rộng |
-| **{tenant:<t>:order:<id>}** | Các key của cùng một order ở chung slot | Khó thao tác nguyên tử giữa các order khác nhau |
-| **{session:<id>}** | Các key cùng session ở chung slot | Nếu ID không bao tenant, phải kiểm soát va chạm/tenant scope trong toàn tên và ý nghĩa tag |
-| Không hash tag | Redis tự phân phối dựa trên toàn tên key | Không đảm bảo multi-key operation nằm cùng slot |
+| **{tenant:<t>}** | All tenant keys are pushed into one slot | Large tenants can create a **hot slot/hot shard** and limit scaling |
+| **{tenant:<t>:order:<id>}** | Keys of the same order share a slot | Hard to perform atomic operations across different orders |
+| **{session:<id>}** | Keys of the same session share a slot | If ID omits tenant, collisions/tenant scope must be controlled in the full name and tag meaning |
+| No hash tag | Redis distributes across slots based on the full key name | Multi-key operations are not guaranteed to land on the same slot |
 
-**Không mặc định chọn {tenantId} cho mọi key.** Với một tenant có hàng triệu order, việc dồn toàn bộ vào một slot có thể khiến một shard quá tải trong khi các shard khác nhàn rỗi. Hãy chọn độ hạt đủ nhỏ để phục vụ thao tác cần nguyên tử, ví dụ theo **aggregate/order**.
+**Do not default to {tenantId} for every key.** For a tenant with millions of orders, funneling everything into one slot can overload one shard while others sit idle. Choose granularity small enough to serve the operations that truly require atomicity, such as per **aggregate/order**.
 
-### 8.2. Java tạo hai key cùng slot theo aggregate
+### 8.2. Java Creating Two Same-Slot Keys per Aggregate
 
-Có thể bổ sung một builder riêng cho nhóm key cần cùng slot:
+You can add a dedicated builder for key groups that require co-location:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -410,7 +410,7 @@ import java.util.Base64;
 public final class RedisOrderClusterKeys {
     private static String enc(String value) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("ID rỗng");
+            throw new IllegalArgumentException("Blank ID");
         }
         return Base64.getUrlEncoder()
             .withoutPadding()
@@ -434,76 +434,76 @@ public final class RedisOrderClusterKeys {
 }
 ~~~
 
-Đây là ví dụ về **co-location**; code ứng dụng nên lấy prefix tĩnh từ cấu hình/factory chung thay vì hard-code **prod**. Hai key cùng một order dùng cùng tag nên chung slot; còn mỗi order khác thường phân phối sang slot khác.
+This illustrates **co-location**; application code should draw the static prefix from shared configuration/factories rather than hard-coding **prod**. Two keys for the same order share a tag and thus share a slot, while different orders generally distribute across other slots.
 
-**Lưu ý:** nội dung hash tag trong Redis là phần được hash theo thuật toán cụ thể, không phải cơ chế phân quyền. Lệnh nhiều key vẫn cần kiểm tra dữ liệu và quyền. Các thao tác chéo slot có thể không thực hiện được trong một script/transaction Redis Cluster; khi nghiệp vụ đòi hỏi giao dịch giữa các order khác slot, hãy xem lại mô hình dữ liệu hoặc workflow.
+**Note:** hash tag content in Redis is merely the substring hashed by the slot algorithm, not a permission mechanism. Multi-key commands still require data and authorization checks. Cross-slot operations may not be possible in a single Redis Cluster script/transaction; when business logic demands transactions across orders in different slots, revisit the data model or workflow.
 
-## 9. Namespace không phải tường bảo mật giữa các tổ chức
+## 9. Namespaces Are Not a Security Wall Between Organizations
 
-Một client Redis có quyền gọi GET với key của tenant B vẫn có thể đọc được key đó nếu policy Redis cho phép. Prefix **tenant:A** không tự khiến Redis kiểm tra “người dùng này thuộc A”.
+A Redis client authorized to call GET on tenant B's key can still read that key if the Redis policy allows it. The prefix **tenant:A** does not cause Redis to check "does this user belong to A?"
 
-Thiết kế nhiều lớp:
+Layered design:
 
-1. **Application authorization:** service xác thực người dùng và membership, chọn đúng tenantId tại server.
-2. **Key factory:** bắt buộc có tenantId đã được xác minh, không nhận nguyên một key tùy ý từ HTTP.
-3. **Redis access policy:** cấp credential/quyền tối thiểu cho service, hạn chế command và key pattern khi phù hợp.
-4. **Network/deployment isolation:** môi trường hoặc tổ chức có yêu cầu cao có thể cần Redis instance/cluster riêng.
-5. **Audit và observability:** phát hiện truy cập bất thường, lỗi tenant mismatch và xóa/scan trái phạm vi.
+1. **Application authorization:** the service authenticates the user and membership, selecting the right tenantId on the server.
+2. **Key factory:** requires a verified tenantId and never accepts an arbitrary key directly from HTTP.
+3. **Redis access policy:** grant least-privilege credentials/permissions per service, restricting commands and key patterns where appropriate.
+4. **Network/deployment isolation:** environments or organizations with strict requirements may need dedicated Redis instances/clusters.
+5. **Audit and observability:** detect anomalous access, tenant mismatch errors, and out-of-scope deletions/scans.
 
-Redis ACL có khả năng giới hạn command và mẫu key theo credential trong các phiên bản hỗ trợ; ví dụ mô hình **key pattern** có thể dùng một prefix service cụ thể. Tuy nhiên Redis ACL **không tự ánh xạ access token của HTTP user tới tenantId**, trừ khi ứng dụng và kiến trúc credential thật sự thiết kế như vậy.
+Redis ACLs can restrict commands and key patterns per credential in supported versions; for instance, a **key pattern** can scope credentials to a specific service prefix. However, Redis ACLs **do not automatically map an HTTP user's access token to a tenantId**, unless the application and credential architecture are explicitly built to do so.
 
-Nếu **một Redis credential dùng chung cho toàn service** và pattern cho phép mọi tenant, Redis không thể phân biệt request của tenant A hay B ở tầng Redis. Khi đó bảo vệ tenant chủ yếu nằm ở application boundary. Với dữ liệu nhạy cảm hoặc yêu cầu phân tách pháp lý, cần đánh giá triển khai tách biệt, mã hóa, quản lý khóa và kiểm toán thay vì dựa vào prefix.
+If **one shared Redis credential serves the entire service** and the pattern permits all tenants, Redis cannot distinguish tenant A's requests from tenant B's at the Redis layer. Tenant protection then rests primarily at the application boundary. For sensitive data or regulatory isolation requirements, evaluate dedicated deployments, encryption, key management, and auditing instead of relying on prefixes.
 
-### Đừng đặt bí mật/PII vào key
+### Never Put Secrets/PII Into Key Names
 
-Redis key có thể xuất hiện trong log, công cụ quản trị, memory diagnostics, backup hoặc telemetry. Không dùng nguyên email, số điện thoại, access token, OTP hoặc mật khẩu làm một đoạn key. **Base64 không ẩn nội dung**.
+Redis keys can appear in logs, admin tools, memory diagnostics, backups, or telemetry. Never use raw email addresses, phone numbers, access tokens, OTPs, or passwords as a key segment. **Base64 does not hide content.**
 
-Ưu tiên opaque ID được sinh ngẫu nhiên có ý nghĩa duy nhất. Nếu bắt buộc dẫn xuất từ thông tin nhạy cảm, cân nhắc **HMAC bằng khóa do hệ thống quản lý** thay cho hash đơn giản dễ dò; lưu ý cách xoay HMAC secret và migration key. Không xem việc băm tên key là thay thế cơ chế mã hóa/ủy quyền dữ liệu.
+Prefer randomly generated opaque IDs that are uniquely meaningful. If deriving keys from sensitive inputs is unavoidable, consider **HMAC with a system-managed key** instead of simple guessable hashes; mind HMAC secret rotation and key migration. Never treat key-name hashing as a substitute for data encryption or authorization.
 
-## 10. TTL và vòng đời gắn với từng namespace
+## 10. TTL and Lifecycles Tied to Each Namespace
 
-Key naming phải đi kèm **chính sách hết hạn**, không để mặc định mọi key sống mãi:
+Key naming must come with **expiration policies**, rather than letting every key live forever by default:
 
-| Nhóm key | Ví dụ | Chính sách tham khảo |
+| Key Group | Example | Reference Policy |
 | --- | --- | --- |
-| Cache trạng thái order | order:<id> | TTL hữu hạn, có invalidation khi source đổi |
-| Session đăng nhập | session:<id> | Idle TTL + hard expiry/revoke theo chính sách bảo mật |
-| Idempotency marker | idempotency:<op> | TTL có chủ đích; nguồn chính vẫn chống trùng |
-| Distributed lock | lock:<id> | Lease/TTL, token chủ sở hữu và quy tắc release an toàn |
-| Secondary index ứng dụng | order-index | Vòng đời phù hợp với dữ liệu thành viên, quy trình reconcile |
-| Cấu hình hệ thống | config:<id> | Có thể không expire nếu đã xác định owner và cleanup |
+| Order status cache | order:<id> | Finite TTL, invalidated when source changes |
+| Login session | session:<id> | Idle TTL + hard expiry/revocation per security policy |
+| Idempotency marker | idempotency:<op> | Purpose-built TTL; primary source still enforces dedup |
+| Distributed lock | lock:<id> | Lease/TTL, owner token, and safe release rule |
+| Application secondary index | order-index | Lifecycle aligned with member data, reconciliation process |
+| System configuration | config:<id> | May not expire if owner and cleanup are defined |
 
-Hai nguyên tắc:
+Two principles:
 
-- **SET** ghi đè giá trị Redis thường làm mất TTL hiện có nếu không dùng tùy chọn TTL hoặc **KEEPTTL** phù hợp. Một tác vụ sửa value có thể vô tình biến key tạm thành key không bao giờ hết hạn.
-- **Eviction** do thiếu bộ nhớ có thể xóa cache trước thời hạn; TTL không phải cam kết dữ liệu sống đến deadline. Tính bền vững còn phụ thuộc AOF/RDB, replication và failover.
+- **SET** overwriting a Redis value normally drops the existing TTL unless a TTL option or **KEEPTTL** is specified. A task updating a value can accidentally turn a temporary key into a non-expiring one.
+- **Eviction** due to memory pressure can delete cache entries early; TTL is not a guarantee that data survives until its deadline. Durability also depends on AOF/RDB, replication, and failover.
 
-Với session/token, đường đọc cần kiểm tra deadline/revoke theo chính sách, không chỉ dựa vào tên key. Với cache, hãy chấp nhận cache miss và có cách tái tạo từ nguồn dữ liệu chính.
+For sessions/tokens, read paths must check deadlines/revocations per policy, not rely solely on key presence. For caches, accept cache misses and be able to rebuild from the primary source.
 
-### Tách namespace trong migration và cleanup
+### Separate Namespaces During Migration and Cleanup
 
-**v1** và **v2** có thể cùng tồn tại trong một thời gian. Nếu TTL của key mới không phù hợp, old key có thể sống quá lâu. Một kế hoạch xóa namespace cũ cần ghi rõ khoảng giữ, điều kiện không còn reader/writer, khối lượng xóa và quan sát sau triển khai.
+**v1** and **v2** may coexist for a period. If new keys have improper TTLs, old keys can linger too long. A cleanup plan for an old namespace should specify retention windows, criteria confirming no readers/writers remain, deletion volume, and post-rollout monitoring.
 
-## 11. Liệt kê khóa: SCAN không phải truy vấn thứ cấp đầy đủ
+## 11. Listing Keys: SCAN Is Not a Complete Secondary Query
 
-Một quy ước đặt tên giúp tác vụ vận hành duyệt theo prefix:
+A naming convention helps operational tasks iterate by prefix:
 
 ~~~text
 SCAN 0 MATCH lp:prod:orders:v1:tenant:<encoded-tenant>:order:* COUNT 100
 ~~~
 
-Trong đó **<encoded-tenant>** là token Base64 URL-safe đã được tạo bằng cùng key factory, không phải dữ liệu client tự điền vào SCAN pattern.
+Here **<encoded-tenant>** is the URL-safe Base64 token produced by the same key factory, not raw client input interpolated into the SCAN pattern.
 
-Nhưng:
+However:
 
-- **COUNT 100** chỉ là một gợi ý lượng công việc, không phải giới hạn đúng 100 key hoặc số key tối đa của mỗi lần trả.
-- SCAN có thể trả batch rỗng với cursor **chưa kết thúc**; phải duyệt đến cursor hoàn tất hoặc dừng theo ngân sách ứng dụng.
-- SCAN có thể trả phần tử trùng và không cung cấp snapshot cố định khi keyspace thay đổi.
-- **MATCH** là glob pattern, không phải kiểm soát truy cập; một chuỗi tenant chưa encode có ký tự **\*** có thể mở rộng phạm vi quét.
-- Với Redis Cluster, phạm vi scan qua các primary node phụ thuộc client/API; không mặc định scan một node đã duyệt tất cả key toàn cluster.
-- **KEYS pattern** trên keyspace lớn có thể gây tải nghiêm trọng và không thích hợp cho luồng HTTP production.
+- **COUNT 100** is only a work-per-call hint, not an exact limit of 100 keys or a maximum per batch.
+- SCAN may return an empty batch with a **non-zero cursor**; you must iterate until the cursor completes or stop based on an application budget.
+- SCAN can return duplicate elements and does not provide a fixed snapshot when the keyspace changes.
+- **MATCH** is a glob pattern, not an access control; an unencoded tenant string containing **\*** can widen the scan scope.
+- In Redis Cluster, scanning across primary nodes depends on the client/API; never assume scanning one node covers every key in the cluster.
+- **KEYS pattern** on a large keyspace can impose severe load and is unsuitable for production HTTP paths.
 
-### 11.1. Java Spring Data Redis: duyệt prefix với ngân sách xử lý
+### 11.1. Java Spring Data Redis: Scanning a Prefix Within a Budget
 
 ~~~java
 import java.util.ArrayList;
@@ -525,7 +525,7 @@ public final class RedisOrderKeyInspector {
     public List<String> sample(
             String tenantId, int maxKeys) {
         if (maxKeys < 1 || maxKeys > 500) {
-            throw new IllegalArgumentException("maxKeys ngoài giới hạn");
+            throw new IllegalArgumentException("maxKeys out of bounds");
         }
 
         ScanOptions options = ScanOptions.scanOptions()
@@ -544,48 +544,48 @@ public final class RedisOrderKeyInspector {
 }
 ~~~
 
-Ví dụ này chỉ phục vụ **kiểm tra theo một phạm vi triển khai mà redis.scan(...) thực sự hỗ trợ**. Nó không chứng minh đã liệt kê toàn bộ keys trong cluster; không chống trùng và không nên trả keys cho người dùng cuối. Nếu cần quét chính xác toàn cluster, hãy dùng API/connection phù hợp để duyệt các primary nodes hoặc một danh mục key do ứng dụng quản lý.
+This example only serves **inspection within the deployment scope that redis.scan(...) actually supports**. It does not prove every key across a cluster was enumerated; it does not deduplicate, and keys should not be returned to end users. To scan an entire cluster accurately, use an API/connection capable of iterating all primary nodes or an application-managed key catalog.
 
-**Giới hạn maxKeys trong Java** không giới hạn toàn bộ chi phí lệnh SCAN hoặc thời gian chạy; ứng dụng còn cần deadline, giới hạn đồng thời và rate limiting. Với thao tác xóa hàng loạt, ưu tiên job nền có checkpoint, audit và xóa theo batch kiểm soát thay vì một HTTP request duyệt+xóa vô hạn.
+**The maxKeys cap in Java** does not bound the total cost of the SCAN command or runtime; the application also needs deadlines, concurrency limits, and rate limiting. For bulk deletions, prefer background jobs with checkpoints, auditing, and controlled batching over an unbounded HTTP scan-and-delete request.
 
-## 12. Secondary index theo tổ chức: đặt tên đúng chưa đủ
+## 12. Tenant Secondary Indexes: Proper Naming Alone Is Not Enough
 
-Redis không tự tạo chỉ mục theo thuộc tính giống MongoDB. Nếu service cần “liệt kê mọi đơn của org-42 theo thời gian”, cách chọn tên key **tenant:org-42:order:<id>** chưa mang lại một truy vấn có thứ tự và hiệu quả.
+Redis does not automatically index attributes like MongoDB. If a service needs to "list all orders of org-42 by time," simply naming keys **tenant:org-42:order:<id>** does not provide an ordered, efficient query.
 
-Một thiết kế có thể duy trì một **Sorted Set**:
+One design maintains a **Sorted Set**:
 
 ~~~text
-Key order chính:
+Primary order key:
   lp:prod:orders:v1:tenant:<t>:order:<id>
 
-Key chỉ mục:
+Index key:
   lp:prod:orders:v1:tenant:<t>:order-index-by-time
 
 ZADD order-index-by-time <createdAtEpochMillis> <order-id>
 ZRANGE order-index-by-time 0 49
 ~~~
 
-Đặt index key trong cùng namespace tenant giúp tránh đọc nhầm tổ chức. Tuy nhiên **SET giá trị order** và **ZADD chỉ mục** là hai thao tác riêng; nếu server hoặc Java lỗi giữa chúng, index có thể thiếu/thừa thành viên.
+Placing the index key inside the same tenant namespace prevents cross-organization reads. However, **SET of the order value** and **ZADD to the index** are two separate operations; if the server or Java fails between them, the index can miss or retain stale members.
 
-Các cách xử lý:
+Ways to handle this:
 
-- Nếu yêu cầu consistency thấp và chỉ mục có thể xây lại: chấp nhận eventual update, bổ sung reconcile job.
-- Nếu cần thao tác nguyên tử nhiều key: dùng Lua/transaction trong đúng phạm vi Redis, và với Redis Cluster các key phải cùng hash slot.
-- Nếu dùng namespace index chung theo tenant chứa rất nhiều order, cân nhắc **hot slot** và chi phí maintenance của ZSET lớn.
-- Khi order hết TTL hoặc bị xóa, phải dọn member tương ứng; TTL của key order không tự xóa phần tử khỏi Sorted Set.
-- Nếu dữ liệu nghiệp vụ quan trọng, cân nhắc để MongoDB/Cassandra/Neo4j làm nguồn truy vấn chính, Redis là cache/projection có thể phục hồi.
+- If consistency requirements are relaxed and the index can be rebuilt: accept eventual updates and add a reconciliation job.
+- If multi-key atomicity is needed: use Lua/transactions within the proper Redis scope, and in Redis Cluster ensure keys share a hash slot.
+- If a single tenant-wide index key holds huge numbers of orders, evaluate **hot-slot** effects and large-ZSET maintenance costs.
+- When an order expires by TTL or is deleted, clean up its member; order key TTL does not automatically remove elements from the Sorted Set.
+- For critical business data, consider keeping MongoDB/Cassandra/Neo4j as the primary query source, with Redis as a recoverable cache/projection.
 
-**Cảnh báo phân vùng:** không thể vừa yêu cầu một ZSET duy nhất chứa toàn bộ key/order của một tenant, vừa mặc định chia đều phép cập nhật ZSET đó trên nhiều shard. Một key Redis là một đối tượng nằm trên một slot. Muốn phân tán cần thay đổi mô hình index theo bucket hoặc phân đoạn và chấp nhận chi phí tổng hợp kết quả.
+**Partitioning warning:** you cannot simultaneously demand a single ZSET holding every key/order of a tenant and expect updates to that ZSET to distribute evenly across shards. One Redis key is one object on one slot. Distributing it requires changing to bucketed or segmented indexes and accepting result-merging overhead.
 
-## 13. Đổi namespace và di chuyển schema mà không mất dữ liệu
+## 13. Changing Namespaces and Migrating Schemas Without Data Loss
 
-Giả sử v1:
+Suppose v1 is:
 
 ~~~text
 lp:prod:orders:v1:tenant:<t>:order:<id> -> String "PAID"
 ~~~
 
-v2 cần Hash:
+and v2 needs a Hash:
 
 ~~~text
 lp:prod:orders:v2:tenant:<t>:order:<id> -> Hash
@@ -593,93 +593,93 @@ lp:prod:orders:v2:tenant:<t>:order:<id> -> Hash
   updatedAt = 2026-11-29T10:00:00Z
 ~~~
 
-**Không đổi cách deserialize tại cùng key mà bỏ qua dữ liệu cũ.** Một lộ trình migration có thể gồm:
+**Never change deserialization on the same key while ignoring old data.** A migration roadmap can include:
 
-1. **Định nghĩa v2 contract:** mẫu key, kiểu Redis, serializer, TTL, cách xác thực tenant và schema field.
-2. **Tạo writer v2:** có metrics theo version và ID ổn định; quyết định cách xử lý writer cũ vẫn còn chạy.
-3. **Đọc tương thích có giới hạn:** ưu tiên v2, fallback v1 khi có chủ đích, có kế hoạch ngừng fallback.
-4. **Backfill theo tenant/batch:** chuyển key cũ sang key mới bằng thao tác phù hợp, có checkpoint, throttling và kiểm tra giá trị kiểu.
-5. **Giữ semantics TTL:** không vô tình kéo dài session/OTP hoặc làm cache v2 bất tử. Phải đọc TTL còn lại và áp đúng policy; xử lý key đã hết hạn ngay khi chuyển.
-6. **Quan sát tính đúng:** đo cache hit/miss, key count và size theo version, record lỗi, WRONGTYPE và tỷ lệ fallback.
-7. **Dừng reader/writer v1:** chỉ khi đã xác nhận tất cả instance, job và client liên quan dùng v2.
-8. **Dọn v1 có kiểm soát:** dùng scan/checkpoint/job nền, xét Redis Cluster, backup và audit.
+1. **Define the v2 contract:** key pattern, Redis type, serializer, TTL, tenant verification, and field schema.
+2. **Deploy v2 writers:** with versioned metrics and stable IDs; decide how to handle old writers still running.
+3. **Bounded compatibility reads:** prefer v2, intentionally fall back to v1, with a plan to retire fallback.
+4. **Batch/tenant backfill:** migrate old keys to new keys using appropriate operations, checkpoints, throttling, and type checks.
+5. **Preserve TTL semantics:** do not accidentally extend sessions/OTPs or make v2 caches immortal. Read remaining TTL and apply the proper policy; handle keys that expire during migration.
+6. **Observe correctness:** track cache hit/miss, key counts and sizes by version, error logs, WRONGTYPE, and fallback rates.
+7. **Stop v1 readers/writers:** only after confirming all relevant instances, jobs, and clients use v2.
+8. **Clean up v1 safely:** use background scan/checkpoint jobs, considering Redis Cluster, backups, and audits.
 
-Một số lệnh như **RENAME** không tự giải quyết thay đổi serializer/kiểu dữ liệu và có giới hạn khi các key ở khác hash slot trong Redis Cluster. **DUMP/RESTORE** cũng không tự tạo kế hoạch migration có tính nhất quán dưới ghi đồng thời; cần hiểu TTL và overwrite semantics.
+Commands like **RENAME** do not resolve serializer/type changes and have slot restrictions in Redis Cluster when keys reside in different hash slots. **DUMP/RESTORE** likewise does not create a consistent migration plan under concurrent writes; TTL and overwrite semantics must be understood.
 
-Nếu Redis chỉ là cache, đôi khi an toàn và rẻ hơn là **đổi prefix rồi để v1 hết TTL tự nhiên**, thay vì backfill toàn bộ. Với dữ liệu không thể tái tạo, tuyệt đối không coi cache migration và durable data migration là một.
+If Redis is strictly a cache, it is often safer and cheaper to **switch prefixes and let v1 expire naturally by TTL** instead of backfilling everything. For non-reconstructible data, never equate cache migration with durable data migration.
 
-### Xóa dữ liệu một tenant
+### Deleting All Data of a Tenant
 
-Khi một tổ chức bị đóng hoặc yêu cầu xóa dữ liệu, prefix tenant giúp tìm phạm vi thao tác, nhưng **không đủ để chứng minh đã xóa toàn bộ**:
+When an organization closes or requests data deletion, the tenant prefix helps locate operation scope, yet **is not enough to prove complete deletion**:
 
-- Có thể có key ở phiên bản v1, v2 hoặc prefix của service khác.
-- SCAN dưới ghi đồng thời không phải ảnh chụp bất biến.
-- Replica/backup và log có lịch giữ dữ liệu riêng.
-- Secondary index có thể còn thành viên mồ côi.
-- Tenant có thể đang phát sinh key mới nếu writer chưa bị chặn.
+- Keys may exist in v1, v2, or other service prefixes.
+- SCAN under concurrent writes is not an immutable snapshot.
+- Replicas/backups and logs follow their own retention schedules.
+- Secondary indexes may still hold orphaned members.
+- The tenant may continue generating new keys if writers are not disabled first.
 
-Cần cơ chế **disable/revoke tenant**, inventory keyspaces, xóa theo batch, đối soát và quy trình retention. Đừng cho một API công khai nhận pattern rồi chạy **DEL/UNLINK** hàng loạt mà không có kiểm tra quyền và giới hạn.
+You need mechanisms to **disable/revoke the tenant**, inventory keyspaces, delete in batches, reconcile, and follow retention procedures. Never expose a public API that takes a pattern and runs bulk **DEL/UNLINK** without authorization checks and limits.
 
-## 14. Hiệu năng và observability theo namespace
+## 14. Performance and Observability by Namespace
 
-Key càng dài thì càng dùng nhiều byte cho tên và tăng chi phí lưu trữ/trao đổi. Tuy nhiên việc cắt ngắn quá mức làm tăng nguy cơ va chạm và giảm khả năng vận hành. Hãy đo số key, kích thước key/value, độ trễ và tải phân vùng để tìm điểm cân bằng.
+Longer keys consume more bytes for names and increase storage/network overhead. Yet over-shortening increases collision risks and reduces operability. Measure key counts, key/value sizes, latency, and partition load to find the balance.
 
-| Metric/tín hiệu | Câu hỏi |
+| Metric / Signal | Question |
 | --- | --- |
-| **Key count theo service/version/tenant bucket** | Có namespace tăng bất thường hoặc không được dọn không? |
-| **Memory usage theo key type/sample** | Có hàng triệu key quá nhỏ hoặc value lớn không? |
-| **TTL distribution** | Có key đáng lẽ expire nhưng lại trả TTL = -1 không? |
-| **Expired/evicted keys** | Dữ liệu hết hạn hay bị loại sớm do thiếu bộ nhớ? |
-| **Cache hit/miss theo logical operation** | Đổi namespace có làm tăng miss hoặc chọc thẳng vào nguồn chính không? |
-| **WRONGTYPE rate** | Hai writer có đang dùng chung key khác kiểu không? |
-| **CROSSSLOT errors** | Hash tag/transaction nhiều key có sai thiết kế không? |
-| **Hot keys/slot imbalance** | Tenant lớn có bị dồn về một slot/shard không? |
-| **Scan duration / cursor progress** | Job duyệt key có ảnh hưởng workload chính không? |
-| **Migration fallback and error counts** | Có thể dừng v1 hay chưa? |
-| **Authorization mismatch** | Có request nào cố dùng tenant không được cấp quyền? |
+| **Key count by service/version/tenant bucket** | Is a namespace growing abnormally or failing to clean up? |
+| **Memory usage by key type/sample** | Are there millions of tiny keys or overly large values? |
+| **TTL distribution** | Are keys that should expire returning TTL = -1? |
+| **Expired/evicted keys** | Is data expiring normally or evicted early from memory pressure? |
+| **Cache hit/miss by logical operation** | Did changing namespaces increase misses or hammer the primary store? |
+| **WRONGTYPE rate** | Are two writers using the same key with different types? |
+| **CROSSSLOT errors** | Are hash tags or multi-key transactions misdesigned? |
+| **Hot keys/slot imbalance** | Is a large tenant concentrated on a single slot/shard? |
+| **Scan duration / cursor progress** | Are key-scanning jobs degrading primary workloads? |
+| **Migration fallback and error counts** | Is it safe to retire v1 yet? |
+| **Authorization mismatch** | Are requests attempting to access unauthorized tenants? |
 
-Tránh gắn nguyên tenantId, orderId hoặc raw key vào **metric labels** có cardinality cao. Có thể phân loại theo service, environment, key type, version hoặc bucket kích thước; nếu cần chẩn đoán từng tenant thì dùng kênh log/audit được kiểm soát và che dữ liệu nhạy cảm.
+Avoid placing raw tenantId, orderId, or full key strings into high-cardinality **metric labels**. Categorize by service, environment, key type, version, or size bucket; for per-tenant diagnostics, use controlled logs/audits with sensitive data masked.
 
-### Một chính sách sở hữu key nên được viết thành tài liệu
+### A Key Ownership Policy Should Be Documented
 
-| Thuộc tính | Ví dụ cho cache trạng thái order |
+| Attribute | Example for Order Status Cache |
 | --- | --- |
 | Owner | Orders service |
 | Pattern | lp:prod:orders:v1:tenant:<t>:order:<id> |
-| Giá trị | String trạng thái với tập giá trị có kiểm soát |
+| Value | Status string from a controlled set of values |
 | Serializer | UTF-8 String |
-| TTL | 15 phút |
-| Read | GET theo order ID và tenant đã xác thực |
-| Write | SET có TTL sau khi nguồn chính commit |
-| Invalidate | DEL theo đúng key hoặc event có operationId |
-| Backup/restore | Cache có thể tái tạo, không là nguồn chính |
-| Migration | Bump version và để v1 tự hết hạn hoặc có kế hoạch backfill |
-| Security | Chỉ service đã được cấp quyền, không chứa PII trong key |
+| TTL | 15 minutes |
+| Read | GET by order ID and authenticated tenant |
+| Write | SET with TTL after primary source commits |
+| Invalidate | DEL by exact key or event with operationId |
+| Backup/restore | Reconstructible cache, not primary source |
+| Migration | Bump version and let v1 expire or plan backfill |
+| Security | Authorized services only, no PII in key |
 
-Hợp đồng này giúp người mới không tự phát minh một phiên bản key khác ở consumer thứ hai.
+This contract prevents newcomers from inventing an incompatible key version in a second consumer.
 
-## 15. Kiểm thử key factory và quyền tenant
+## 15. Testing the Key Factory and Tenant Access
 
-Kiểm thử không chỉ thấy **SET/GET** thành công. Cần chứng minh các bất biến của **chuỗi khóa**:
+Testing goes beyond verifying **SET/GET** succeeds. You must prove invariants of the **key strings**:
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Cùng tham số canonical, cùng version | Luôn tạo cùng key (deterministic) |
-| Tenant A và tenant B có cùng order ID | Tạo key khác |
-| Hai service khác nhau cùng dùng ID | Tạo key khác |
-| prod và staging cùng tenant/order | Tạo key khác, dù production tốt nhất là deployment riêng |
-| v1 và v2 cùng ID | Tạo key khác |
-| ID chứa dấu :, *, {, } | Không làm thay đổi cấu trúc prefix/hash tag hoặc SCAN glob |
-| Một ID có dấu phân tách và ID khác không có | Không tạo key trùng do cách nối chuỗi |
-| ID null/rỗng hoặc quá dài | Bị từ chối |
-| Thay đổi displayName của tenant | Key giữ nguyên nếu tenantId giữ nguyên |
-| User của tenant A yêu cầu đọc tenant B | Bị từ chối ở authorization boundary trước Redis |
-| Một key đang có kiểu String bị dùng HSET | Có xử lý WRONGTYPE và sửa schema, không retry vô hạn |
-| Redis Cluster multi-key | Key cần thao tác cùng phải cùng slot; không tạo hot slot quá mức |
-| SCAN theo prefix | Không lộ key tenant khác; không giả định COUNT là hard limit |
-| Migration v1/v2 | Fallback đúng, TTL phù hợp, không làm sống lại session đã hết hạn |
+| Same canonical parameters, same version | Always produces the same key (deterministic) |
+| Tenant A and tenant B with same order ID | Produces different keys |
+| Two different services using the same ID | Produces different keys |
+| prod and staging with same tenant/order | Produces different keys, though separate production deployments remain best |
+| v1 and v2 with same ID | Produces different keys |
+| IDs containing :, *, {, } | Do not alter prefix/hash-tag structure or SCAN glob |
+| One ID with delimiter and another without | Does not produce identical keys via concatenation |
+| Null/blank or overly long ID | Rejected |
+| Changing tenant displayName | Key stays unchanged if tenantId stays unchanged |
+| User of tenant A requests reading tenant B | Rejected at authorization boundary before Redis |
+| Key currently holding String receives HSET | Handles WRONGTYPE and fixes schema without infinite retries |
+| Redis Cluster multi-key | Co-operated keys share a slot without creating extreme hot slots |
+| SCAN by prefix | Does not leak other tenants' keys; does not assume COUNT is a hard limit |
+| v1/v2 migration | Proper fallback, proper TTL, does not resurrect expired sessions |
 
-### 15.1. Unit test thuần Java
+### 15.1. Pure Java Unit Tests
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -734,63 +734,63 @@ class RedisKeyFactoryTest {
 }
 ~~~
 
-Các test trên kiểm tra **quy tắc tạo key**, không khẳng định quyền tenant hay Redis Cluster đã được cấu hình đúng. Cần thêm integration test dùng Redis thật/Testcontainers cho serializer, TTL, WRONGTYPE, SCAN, retry, concurrent update và (nếu dùng Cluster) hash slots/CROSSSLOT.
+These tests verify **key construction rules**, not tenant authorization or Redis Cluster configuration. Add integration tests against real Redis/Testcontainers for serializers, TTL, WRONGTYPE, SCAN, retries, concurrent updates, and (if using Cluster) hash slots/CROSSSLOT.
 
-### 15.2. Integration test theo tenant
+### 15.2. Tenant Integration Tests
 
-Một kịch bản:
+A scenario:
 
-1. Tạo hai tenant **org-A**, **org-B**, cùng orderId **order-42**, nhưng status khác nhau.
-2. Ghi bằng **OrderStatusCache.put**, đọc lại với đúng tenant và xác nhận không đụng nhau.
-3. Xóa key của tenant A; key tenant B phải còn.
-4. Kiểm tra TTL của cả hai key không bị mất sau thao tác cập nhật.
-5. Gọi API đã xác thực với user của org-A nhưng truyền org-B: phải bị chặn trước khi xây key.
-6. Với Redis Cluster, kiểm tra hai key **status/metadata của cùng order** có cùng slot nếu thiết kế multi-key, và hai order khác được phân phối thích hợp.
-7. Chạy load test với tenant nhiều dữ liệu, đo slot distribution, memory và p95/p99 latency.
+1. Create two tenants **org-A** and **org-B**, same orderId **order-42**, but different statuses.
+2. Write via **OrderStatusCache.put**, read back with the matching tenant, and verify no collision.
+3. Delete tenant A's key; tenant B's key must remain.
+4. Verify TTLs of both keys are not lost after update operations.
+5. Call an authenticated API as a user of org-A passing org-B: must be blocked before constructing keys.
+6. With Redis Cluster, verify the **status/metadata** keys of the same order share a slot if designed for multi-key ops, while different orders distribute appropriately.
+7. Run a load test with a data-heavy tenant, measuring slot distribution, memory, and p95/p99 latency.
 
-Không dùng một **Redis instance production** để thực hiện test tạo/xóa key. Tách môi trường và giới hạn nguồn lực test.
+Never use a **production Redis instance** for test key creation/deletion. Isolate environments and bound test resources.
 
-## 16. Bài tập tình huống
+## 16. Case Exercises
 
-**Câu 1 — Va chạm tenant.** Hai tổ chức đều có orderId **42**, service lưu **order:42**. Thiết kế lại tên key theo tổ chức và giải thích kiểm tra quyền vẫn cần ở đâu.
+**Question 1 — Tenant collision.** Two organizations both have orderId **42**, and the service stores **order:42**. Redesign the key name by organization and explain where permission checks are still needed.
 
-**Câu 2 — Đổi tên tổ chức.** Namespace đang dùng **tenant:Acme Ltd**; tổ chức đổi thành **Acme Vietnam**. Điều gì xảy ra khi đọc và cách tránh?
+**Question 2 — Organization rename.** The namespace uses **tenant:Acme Ltd**; the organization renames to **Acme Vietnam**. What happens on reads and how do you avoid it?
 
-**Câu 3 — Ký tự phân tách.** Tenant ID có thể chứa **:** và resourceId cũng có **:**. Vì sao nối trực tiếp có nguy cơ va chạm? Đề xuất phép encode phù hợp.
+**Question 3 — Delimiter characters.** Tenant ID can contain **:** and resourceId can also contain **:**. Why does direct concatenation risk collisions? Propose a suitable encoding.
 
-**Câu 4 — Bảo mật.** Service dùng đúng prefix tenant nhưng nhận tenantId trực tiếp từ HTTP query mà không kiểm tra membership. Đã an toàn chưa?
+**Question 4 — Security.** A service uses the proper tenant prefix but takes tenantId directly from an HTTP query parameter without checking membership. Is this safe?
 
-**Câu 5 — Redis Cluster.** Team dùng **{tenantId}** trên mọi key của một khách hàng rất lớn. Dù data tách tenant, shard có thể gặp vấn đề gì?
+**Question 5 — Redis Cluster.** A team uses **{tenantId}** on every key of a very large customer. Even though data is tenant-separated, what problem can occur on the shard?
 
-**Câu 6 — CROSSSLOT.** Một Lua script muốn đọc hai key của cùng order nhưng khác slot trong Redis Cluster. Cần thay gì trong thiết kế key, và đánh đổi là gì?
+**Question 6 — CROSSSLOT.** A Lua script wants to read two keys of the same order that sit in different slots in Redis Cluster. What must change in key design, and what is the trade-off?
 
-**Câu 7 — Wrong type.** Version cũ dùng SET status, version mới dùng HSET cùng key không đổi version. Tình trạng nào có thể xuất hiện?
+**Question 7 — Wrong type.** The old version used SET for status, while the new version uses HSET on the same key without bumping the version. What situations can arise?
 
-**Câu 8 — TTL.** Service SET lại key session mà không truyền TTL/KEEPTTL. TTL chuyển thành **-1**. Hậu quả và cách phòng tránh?
+**Question 8 — TTL.** A service calls SET again on a session key without passing TTL/KEEPTTL. TTL becomes **-1**. What is the consequence and how do you prevent it?
 
-**Câu 9 — SCAN.** Một lần SCAN MATCH tenant-prefix:* COUNT 100 trả 0 key nhưng cursor chưa về 0. Có thể kết luận tenant không còn dữ liệu không?
+**Question 9 — SCAN.** A call to SCAN MATCH tenant-prefix:* COUNT 100 returns 0 keys while the cursor is not yet 0. Can you conclude the tenant has no remaining data?
 
-**Câu 10 — Index.** Redis có key order với prefix tenant, nhưng UI cần lấy top 50 order mới nhất của tổ chức. Có thể lấy đúng thứ tự hiệu quả chỉ bằng SCAN prefix không?
+**Question 10 — Index.** Redis holds order keys with a tenant prefix, yet the UI needs the top 50 newest orders of the organization. Can they be fetched efficiently in order using only prefix SCAN?
 
-**Câu 11 — Migration.** V1 lưu String với TTL 15 phút, v2 lưu Hash. Nhóm chỉ sửa reader v2 nhưng không đổi key và không backfill. Những lỗi nào có thể xảy ra?
+**Question 11 — Migration.** V1 stores String with a 15-minute TTL; v2 stores Hash. The team only updates the v2 reader without changing the key or backfilling. What errors can happen?
 
-**Câu 12 — Xóa dữ liệu.** Admin yêu cầu xóa toàn bộ dữ liệu tổ chức khi đóng hợp đồng. Chỉ SCAN và DEL theo prefix hiện tại đã đủ để xác nhận mọi bản sao đã bị xóa chưa?
+**Question 12 — Data deletion.** An admin requests deleting all organization data upon contract termination. Are SCAN and DEL by the current prefix enough to confirm every copy is gone?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Dùng namespace có **tenantId ổn định** và orderId được encode, ví dụ **app:env:service:v1:tenant:<t>:order:<id>**; kiểm tra user thuộc tenant và có quyền truy cập ở application trước Redis.
-2. Đọc theo tên mới sẽ không tìm được key cũ, có thể tạo state song song và để lại key mồ côi. Dùng ID tổ chức bất biến, không dùng displayName.
-3. Hai bộ input có thể được nối thành một key giống nhau. Encode **riêng từng thành phần**, ví dụ Base64 URL-safe của UTF-8, hoặc một cách mã hóa bất khả nhập nhằng khác.
-4. Chưa. Prefix không cấp quyền. Phải xác thực active tenant/membership ở server và dùng credential/ACL/network controls thích hợp.
-5. Mọi key cùng hash tag tenant có thể dồn vào một hash slot, làm một shard quá tải/hot spot. Cân nhắc hash tag theo aggregate hoặc không cố co-locate toàn tenant.
-6. Các key cần cùng hash tag theo phạm vi order có tenantId, ví dụ **{tenant:<t>:order:<id>}**; đổi lại chỉ những key cùng aggregate mới chung slot, không giải quyết giao dịch cross-order.
-7. Có thể gặp **WRONGTYPE**, dữ liệu cũ không thể deserialize bằng schema mới hoặc các writer mixed-version làm hỏng state. Cần version hóa namespace và migration.
-8. SET có thể xóa TTL hiện tại, khiến session không hết hạn theo mong đợi. Dùng thao tác có TTL hoặc KEEPTTL phù hợp, giám sát TTL=-1 và có hard-expiry policy.
-9. Không. SCAN có thể trả batch rỗng nhưng vẫn còn cursor; cần theo dõi trạng thái kết thúc và lưu ý cluster/đồng thời.
-10. Không nên dựa vào SCAN để trả danh sách có thứ tự thường xuyên. Dùng Sorted Set/index ứng dụng có reconcile, hoặc truy vấn từ datastore chính phù hợp.
-11. Reader có thể gặp WRONGTYPE hoặc mapping lỗi; dữ liệu cũ không tự chuyển. Cần version key, dual-read/backfill nếu cần, giữ TTL và chỉ dọn v1 sau khi an toàn.
-12. Chưa. Phải xét writer còn hoạt động, namespace/version khác, index mồ côi, replica, log và backup cùng chính sách retention/đối soát.
+1. Use a namespace with a **stable tenantId** and encoded orderId, such as **app:env:service:v1:tenant:<t>:order:<id>**; check user membership and access rights in the application before Redis.
+2. Reads under the new name fail to find old keys, potentially creating parallel state and leaving orphaned keys. Use immutable organization IDs, not displayNames.
+3. Two input pairs can concatenate into the exact same key string. Encode **each component separately**, such as URL-safe Base64 of UTF-8, or another unambiguous encoding.
+4. No. Prefixes do not enforce authorization. You must verify active tenant/membership on the server and use proper credentials/ACLs/network controls.
+5. Every key sharing the tenant hash tag maps to a single hash slot, causing one shard overload/hotspot. Consider per-aggregate hash tags or avoid co-locating the entire tenant.
+6. The keys need a shared hash tag scoped to the order including tenantId, such as **{tenant:<t>:order:<id>}**; in exchange, only keys of that aggregate share a slot, without solving cross-order transactions.
+7. You may encounter **WRONGTYPE**, old data failing deserialization under the new schema, or mixed-version writers corrupting state. Version namespaces and plan migrations.
+8. SET can drop the existing TTL, keeping sessions from expiring as intended. Use operations with TTL or KEEPTTL appropriately, monitor TTL=-1, and enforce a hard-expiry policy.
+9. No. SCAN can return empty batches before finishing the cursor; track completion state and consider cluster/concurrency effects.
+10. Do not rely on SCAN to return ordered lists frequently. Use a Sorted Set/application index with reconciliation, or query from an appropriate primary datastore.
+11. Readers may hit WRONGTYPE or mapping errors; old data will not convert automatically. Use versioned keys, dual-read/backfill if needed, preserve TTLs, and clean up v1 only when safe.
+12. No. Account for active writers, other namespaces/versions, orphaned indexes, replicas, logs, and backups along with retention/reconciliation policies.
 
-## Ghi nhớ
+## Remember
 
-**Một Redis key nên cho biết ai sở hữu, thuộc tổ chức nào, thuộc loại tài nguyên nào và tuân theo phiên bản dữ liệu nào.** Dùng tenantId bất biến, mã hóa từng ID động, tập trung quy tắc trong Java KeyFactory và đặt giới hạn cho độ dài key. Prefix giúp quản trị nhưng **không thay thế ủy quyền**; Redis Cluster hash tag quyết định co-location theo slot chứ không phải ranh giới bảo mật. Gắn namespace với kiểu Redis, TTL, chỉ mục, kế hoạch migration và quy trình xóa; dùng SCAN đúng semantics và tránh đẩy mọi key của tenant lớn vào một hot slot. Chỉ khi tên khóa, quyền truy cập và vòng đời dữ liệu cùng được thiết kế rõ, Redis mới có thể phục vụ hệ thống multi-tenant mà không gây va chạm, rò dữ liệu hay khó khăn khi mở rộng.
+**A Redis key should tell you who owns it, which organization it belongs to, what resource type it is, and which data version it follows.** Use immutable tenantIds, encode each dynamic ID, centralize rules in a Java KeyFactory, and bound key length. Prefixes aid governance yet **do not replace authorization**; Redis Cluster hash tags control slot co-location rather than security boundaries. Tie namespaces to Redis types, TTLs, indexes, migration plans, and deletion workflows; use SCAN according to its real semantics and avoid pushing all keys of a large tenant into one hot slot. Only when key naming, access control, and data lifecycle are designed together can Redis serve multi-tenant systems without collisions, data leaks, or scaling bottlenecks.

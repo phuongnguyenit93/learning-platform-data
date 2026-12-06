@@ -1,14 +1,14 @@
-# Quản lý releaseName, namespace và nhãn theo dõi tài nguyên
+# Managing releaseName, Namespace, and Resource Tracking Labels
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể phân biệt tên Application với Helm releaseName, xác định namespace của Application và namespace của tài nguyên được triển khai, đồng thời đọc đúng metadata dùng cho resource tracking. Bạn cũng sẽ biết cách kiểm tra selector và lập kế hoạch khi thay đổi tên hoặc namespace.
+After this lesson, you will be able to distinguish an Application name from a Helm `releaseName`, identify the Application's namespace versus deployed resources' namespaces, and read metadata used for resource tracking correctly. You will also know how to inspect selectors and plan ahead when changing names or namespaces.
 
-Bài thuộc chương **Helm** của module `DEVOPS_ARGO_CD`. Trọng tâm là định danh và quyền quản lý tài nguyên sau render. Một thay đổi có vẻ chỉ là đổi tên có thể làm xuất hiện tài nguyên mới, thay đổi selector hoặc ảnh hưởng phạm vi prune.
+This lesson belongs to the **Helm** chapter of the `DEVOPS_ARGO_CD` module. The focus is on resource identity and management authority after rendering. A change that looks like a simple rename can spawn new resources, break selectors, or alter prune scope.
 
-## 1. Có nhiều tên và namespace cùng xuất hiện
+## 1. Multiple Names and Namespaces Appear Together
 
-Xét một Application minh họa:
+Consider an illustrative Application:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -29,23 +29,23 @@ spec:
     namespace: catalog-prod
 ```
 
-Các giá trị này có vai trò riêng:
+Each value has its own role:
 
-| Vị trí | Giá trị | Ý nghĩa |
+| Location | Value | Meaning |
 | --- | --- | --- |
-| Application metadata.name | catalog-prod | Tên đối tượng Application |
-| Application metadata.namespace | argocd | Namespace chứa đối tượng Application |
-| source.helm.releaseName | catalog | Tên release đưa vào quá trình Helm render |
-| destination.namespace | catalog-prod | Namespace đích cho tài nguyên có phạm vi namespace theo cấu hình |
-| Tên tài nguyên render | Phụ thuộc chart | Có thể được tạo từ releaseName, chart name hoặc override |
+| Application `metadata.name` | `catalog-prod` | Name of the Application object |
+| Application `metadata.namespace` | `argocd` | Namespace containing the Application object |
+| `source.helm.releaseName` | `catalog` | Release name passed into Helm rendering |
+| `destination.namespace` | `catalog-prod` | Target namespace for namespaced resources per configuration |
+| Rendered resource names | Chart-dependent | Can be built from `releaseName`, chart name, or overrides |
 
-URL và project trong ví dụ là giả định, cần thay theo môi trường. `metadata.namespace: argocd` không có nghĩa mọi Pod, Service hoặc ConfigMap của ứng dụng sẽ nằm trong namespace argocd.
+URLs and projects in the example are placeholders to adapt to your environment. `metadata.namespace: argocd` does not mean all application Pods, Services, or ConfigMaps will live in the `argocd` namespace.
 
-## 2. releaseName là đầu vào template, không phải tên bắt buộc của mọi tài nguyên
+## 2. releaseName Is a Template Input, Not the Mandatory Name of Every Resource
 
-Helm cung cấp `.Release.Name` và `.Release.Namespace` cho template. Chart quyết định sử dụng những giá trị đó thế nào. [Built-in Objects](https://helm.sh/docs/chart_template_guide/builtin_objects/).
+Helm exposes `.Release.Name` and `.Release.Namespace` to templates. The chart decides how to use those values. [Built-in Objects](https://helm.sh/docs/chart_template_guide/builtin_objects/).
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
@@ -53,7 +53,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
 ```
 
-Với releaseName `catalog`, namespace render `catalog-prod`, kết quả sẽ có:
+With `releaseName` `catalog` and render namespace `catalog-prod`, the output will have:
 
 ```yaml
 metadata:
@@ -61,28 +61,28 @@ metadata:
   namespace: catalog-prod
 ```
 
-Chart khác có thể dùng helper tạo tên, key như `fullnameOverride` hoặc tên cố định. Không suy rằng đổi releaseName luôn đổi mọi tên, hoặc không có ảnh hưởng vì chart có override. Cần render trước và đọc các tài nguyên thực tế.
+Other charts may use naming helpers, keys like `fullnameOverride`, or hardcoded names. Do not assume changing `releaseName` always renames everything, or has no effect because the chart has overrides. Render first and read the actual resources.
 
-Trong Argo CD, releaseName mặc định bằng tên Application nếu không khai báo override. Việc đặt `source.helm.releaseName` cho phép hai tên khác nhau. [Helm Release Name](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-release-name).
+In Argo CD, `releaseName` defaults to the Application name if no override is declared. Setting `source.helm.releaseName` lets the two names differ. [Helm Release Name](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-release-name).
 
-Đây vẫn là luồng Helm tạo manifest cho Argo CD quản lý. Field releaseName không biến Application thành một Helm release độc lập để điều hành song song bằng Helm CLI.
+This is still the Helm-renders-manifests-for-Argo-CD flow. The `releaseName` field does not turn the Application into a standalone Helm release to operate in parallel with the Helm CLI.
 
-## 3. Phân biệt namespace quản lý, namespace render và namespace tài nguyên
+## 3. Distinguishing Management Namespace, Render Namespace, and Resource Namespace
 
-Có thể theo dõi theo chuỗi:
+You can follow the chain:
 
 ```mermaid
 flowchart TD
-    A[Application nằm trong namespace quản lý] --> D[spec.destination.namespace]
-    D --> H[Namespace mặc định đưa vào Helm render]
-    H --> M[Manifest được sinh ra]
-    M --> N[metadata.namespace của từng tài nguyên]
-    N --> K[Đích thực tế khi đồng bộ]
+    A[Application sits in management namespace] --> D[spec.destination.namespace]
+    D --> H[Default namespace passed into Helm render]
+    H --> M[Generated manifests]
+    M --> N[metadata.namespace of each resource]
+    N --> K[Actual target during sync]
 ```
 
-Theo Application Specification, destination namespace chỉ bổ sung cho tài nguyên có phạm vi namespace khi manifest chưa có metadata.namespace. Nó không ghi đè mọi namespace đã được template khai báo. Cấu hình Helm còn có namespace render riêng ở các phiên bản hỗ trợ; khi để trống, mặc định lấy destination namespace. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+According to the Application Specification, destination namespace only supplies a namespace for namespaced resources when the manifest omits `metadata.namespace`. It does not override every namespace explicitly declared by a template. Helm settings also provide a dedicated render namespace in supported versions; when left blank, it defaults to destination namespace. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Ví dụ chart hardcode:
+Example of a hardcoded chart:
 
 ```yaml
 metadata:
@@ -90,15 +90,15 @@ metadata:
   namespace: legacy
 ```
 
-Chỉ đổi destination.namespace sang `catalog-prod` không tự biến dòng `legacy` thành `catalog-prod`. Cần sửa đầu vào/template thích hợp và kiểm tra manifest cuối cùng cùng các giới hạn project/quyền cluster.
+Simply changing `destination.namespace` to `catalog-prod` will not turn `legacy` into `catalog-prod`. You must adjust the appropriate inputs/templates and verify final manifests alongside project restrictions and cluster permissions.
 
-Tài nguyên cấp cluster như ClusterRole không được đưa vào namespace bằng cách đặt destination.namespace. Phạm vi tài nguyên thuộc định nghĩa API của Kubernetes.
+Cluster-scoped resources such as ClusterRole are not placed into a namespace by setting `destination.namespace`. Resource scope belongs to Kubernetes API definitions.
 
-## 4. Namespace đích tồn tại là một điều kiện khác với render namespace
+## 4. Target Namespace Existence Differs from Render Namespace
 
-Helm có thể render chuỗi `namespace: catalog-lab` mà không tạo namespace đó trên cluster. Khi đồng bộ, namespace cần tồn tại hoặc được tạo bằng quy trình phù hợp.
+Helm can render the string `namespace: catalog-lab` without creating that namespace on the cluster. During sync, the namespace must already exist or be created through an appropriate process.
 
-Argo CD có sync option:
+Argo CD has a sync option:
 
 ```yaml
 syncPolicy:
@@ -106,15 +106,15 @@ syncPolicy:
     - CreateNamespace=true
 ```
 
-Tùy chọn này tạo namespace trong destination nếu cần và quyền cho phép. Nó không cấp quyền Kubernetes, không tạo tùy ý mọi namespace hardcode trong chart và không giải quyết xung đột namespace. [Create Namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace).
+This option creates the destination namespace if needed and permitted. It does not grant Kubernetes permissions, arbitrarily create hardcoded namespaces inside charts, or resolve namespace conflicts. [Create Namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace).
 
-Metadata của namespace có thể được quản lý bằng cơ chế khai báo tương ứng, nhưng cần xác định bên sở hữu, nhất là namespace dùng chung. Đừng gắn tracking metadata vào namespace chia sẻ chỉ để làm nó xuất hiện dưới một Application.
+Namespace metadata can be managed via corresponding declarative mechanisms, but ownership must be established, especially for shared namespaces. Do not attach tracking metadata to a shared namespace merely to make it appear under one Application.
 
-Trong bài thực hành bên dưới, namespace lab được chuẩn bị trước để tách việc quan sát tên và nhãn khỏi việc quản lý vòng đời namespace.
+In the hands-on exercise below, the lab namespace is pre-created to separate observing names and labels from managing namespace lifecycle.
 
-## 5. Nhãn mô tả, selector và tracking có ba vai trò riêng
+## 5. Descriptive Labels, Selectors, and Tracking Have Three Distinct Roles
 
-Một resource có thể có nhãn như:
+A resource can carry labels like:
 
 ```yaml
 metadata:
@@ -124,31 +124,31 @@ metadata:
     app.kubernetes.io/component: api
 ```
 
-Những key này có thể được nhiều công cụ sử dụng. Chỉ thấy một nhãn không đủ để biết nó đang được ai ghi hoặc có tham gia điều kiện chọn tài nguyên không.
+These keys can be used by multiple tools. Seeing a label alone is not enough to know who wrote it or whether it participates in resource selection criteria.
 
-| Vai trò | Câu hỏi |
+| Role | Question |
 | --- | --- |
-| Nhãn mô tả | Đây là ứng dụng/thành phần nào? |
-| Selector | Thành phần này chọn những đối tượng nào? |
-| Resource tracking | Argo CD liên hệ tài nguyên với Application nào? |
+| Descriptive label | Which application or component is this? |
+| Selector | Which objects does this component select? |
+| Resource tracking | Which Application does Argo CD associate this resource with? |
 
-Ví dụ, Service selector chọn **nhãn của Pod**, không phải chỉ nhãn metadata của Service hoặc Deployment. Kubernetes dùng label selector để xác định tập đối tượng phù hợp. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
+For example, a Service selector selects **Pod labels**, not just metadata labels on the Service or Deployment. Kubernetes uses label selectors to match target objects. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
 
-Do đó, khi điều tra Service không có backend, cần đối chiếu selector với Pod thực tế. Việc tên Application và releaseName khác nhau mới là đầu mối, chưa phải kết luận nguyên nhân.
+Therefore, when investigating a Service with no backends, compare its selector against actual Pods. Differences between Application name and `releaseName` are merely a clue, not yet proof of root cause.
 
-## 6. Biết hệ thống đang dùng phương thức tracking nào
+## 6. Know Which Tracking Method Your System Uses
 
-Argo CD có các phương thức:
+Argo CD supports these methods:
 
-| Phương thức | Dữ liệu dùng để tracking |
+| Method | Data Used for Tracking |
 | --- | --- |
-| annotation | Annotation tracking-id |
-| annotation+label | Annotation tracking-id; nhãn instance còn phục vụ thông tin |
-| label | Nhãn instance đã được cấu hình |
+| `annotation` | Tracking-ID annotation |
+| `annotation+label` | Tracking-ID annotation; instance label still serves informational use |
+| `label` | Configured instance label |
 
-Tài liệu stable hiện tại mô tả annotation là mặc định. Hệ thống cũ hoặc có cấu hình riêng có thể khác, nên kiểm tra phiên bản và cấu hình thực tế. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Current stable documentation describes `annotation` as the default. Older or customized systems may differ, so check the running version and live configuration. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Những key cần nhận diện trong argocd-cm:
+Keys to recognize in `argocd-cm`:
 
 ```yaml
 data:
@@ -156,38 +156,38 @@ data:
   application.instanceLabelKey: argocd.argoproj.io/instance
 ```
 
-Đây là ví dụ các key để đọc, không phải yêu cầu áp dụng cả khối này vào hệ thống. instanceLabelKey liên quan key nhãn khi cơ chế tương ứng dùng/ghi nhãn; đừng suy rằng chỉ đổi key này đã đổi phương thức tracking.
+These are example keys to inspect, not a directive to apply this block to your system. `instanceLabelKey` relates to the label key when the chosen mechanism reads/writes labels; do not assume changing this key alone switches the tracking method.
 
-Với quyền đọc cấu hình trên cluster quản lý Argo CD:
+With read access on the cluster managing Argo CD:
 
 ```bash
 kubectl --context management-cluster -n argocd get configmap argocd-cm -o yaml
 ```
 
-Thay context và namespace bằng giá trị thật. Nếu key vắng mặt, tra mặc định của phiên bản đang chạy; không áp dụng một mặc định nhớ từ bản khác.
+Replace context and namespace with real values. If keys are absent, look up defaults for the running version; do not apply a default remembered from another version.
 
-## 7. Vì sao releaseName khác Application có thể gây xung đột nhãn?
+## 7. Why Can a releaseName Differing from Application Cause Label Conflicts?
 
-Trong chế độ dùng nhãn, Argo CD có thể ghi nhãn instance bằng tên Application, trong khi chart dùng cùng key để thể hiện `.Release.Name`. Tài liệu Helm của Argo CD cảnh báo trường hợp override releaseName có thể ảnh hưởng selector. [Cảnh báo release name và instance label](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-release-name).
+In label-based mode, Argo CD may write the instance label using the Application name, while the chart uses that same key to reflect `.Release.Name`. Argo CD's Helm documentation warns that overriding `releaseName` can affect selectors. [Warning on release name and instance label](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-release-name).
 
-Ví dụ ý định chart:
+Example of chart intent:
 
 ```text
 Application: catalog-prod
 Helm release: catalog
-Nhãn instance chart dự định: catalog
-Nhãn instance tracking dự định: catalog-prod
+Intended chart instance label: catalog
+Intended tracking instance label: catalog-prod
 ```
 
-Một key đang mang hai ý nghĩa khác nhau. Nếu các giá trị liên quan đến selector và nhãn được chọn không còn khớp, kết nối hoặc quyền quản lý tập tài nguyên có thể sai.
+One key is carrying two different meanings. If values involved in selectors and selected labels no longer match, connectivity or resource management scope can break.
 
-Không kết luận rằng mọi Application có releaseName khác tên đều hỏng. Với annotation tracking, hoặc chart không phụ thuộc key bị thay, kết quả có thể bình thường. `annotation+label` vẫn có nhãn thông tin được ghi, nên cũng cần kiểm tra tác động thực tế của nhãn đó.
+Do not conclude every Application whose `releaseName` differs from its name is broken. Under `annotation` tracking, or when a chart does not rely on the modified key, things can work fine. `annotation+label` still writes an informational label, so inspect that label's real effect as well.
 
-Cách điều tra là đọc manifest sau xử lý và tài nguyên live, xác định key nào được ghi ở vị trí nào. Không giả định Argo CD sửa mọi nhãn nested hoặc mọi selector giống nhau trong tất cả phiên bản.
+The way to investigate is to inspect post-processed manifests and live resources, identifying which key was written where. Do not assume Argo CD modifies all nested labels or all selectors identically across every version.
 
-## 8. Selector phải khớp đúng nhãn tại đúng vị trí
+## 8. Selectors Must Match the Exact Labels in the Exact Locations
 
-Một ví dụ rút gọn:
+A concise example:
 
 ```yaml
 # Service
@@ -198,7 +198,7 @@ spec:
 ```
 
 ```yaml
-# Deployment: phần Pod template
+# Deployment: Pod template section
 spec:
   template:
     metadata:
@@ -207,40 +207,40 @@ spec:
         app.kubernetes.io/instance: catalog
 ```
 
-Hai đoạn cùng khớp là điều kiện cần để Service chọn các Pod phù hợp theo các key đó. Nếu nhãn Pod thực tế là `catalog-prod` nhưng selector vẫn đòi `catalog`, selector không chọn Pod ấy.
+Both snippets matching is necessary for the Service to select matching Pods on those keys. If actual Pod labels say `catalog-prod` while the selector still asks for `catalog`, the selector will not pick those Pods.
 
-Đọc riêng ba vị trí khi kiểm tra Deployment:
+Inspect three separate locations when checking a Deployment:
 
 ```text
-metadata.labels                     → Nhãn của Deployment
-spec.selector                       → Điều kiện Deployment chọn Pod
-spec.template.metadata.labels       → Nhãn dự định của Pod mới
+metadata.labels                     → Labels of the Deployment itself
+spec.selector                       → Condition for Deployment to select Pods
+spec.template.metadata.labels       → Intended labels of new Pods
 ```
 
-Không sửa một vị trí rồi cho rằng cả ba đã đổi. Với Deployment apps/v1, selector có giới hạn bất biến sau khi tạo; một lần thay nhãn có thể đòi hỏi kế hoạch thay thế tài nguyên, không phải patch tùy ý. [Deployment selectors](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates).
+Do not edit one location and assume all three changed. With `apps/v1` Deployments, `spec.selector` has immutability constraints after creation; changing labels may require a resource replacement plan rather than an arbitrary patch. [Deployment selectors](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates).
 
-Tránh bật Force hoặc Replace chỉ để vượt lỗi chưa hiểu. Trước tiên xác định định danh, selector và ảnh hưởng tới workload/dữ liệu.
+Avoid enabling Force or Replace just to bypass an unexplained error. Identify identities, selectors, and workload/data impacts first.
 
-## 9. Chọn cách đặt tên theo mục tiêu quản lý
+## 9. Choosing Naming Conventions Based on Management Goals
 
-Có thể cân nhắc các lựa chọn:
+Consider these options:
 
-| Nhu cầu | Thiết kế cần xem xét |
+| Need | Design to Consider |
 | --- | --- |
-| Ít khác biệt và dễ đọc | Giữ releaseName mặc định theo Application nếu chart phù hợp |
-| Tên Application chứa môi trường nhưng resource dùng tên ổn định | Override releaseName sau khi kiểm tra render và tracking |
-| Giảm va chạm giữa nhãn chart và tracking | Phương thức annotation hoặc key nhãn riêng theo chuẩn nền tảng |
-| Nhiều instance Argo CD cùng tác động một cluster | Installation identity và phạm vi quản lý rõ ràng |
+| Minimal differences and easy to read | Keep default `releaseName` matching Application if chart allows |
+| Application name includes environment while resources use stable names | Override `releaseName` after checking rendering and tracking |
+| Reduce collisions between chart labels and tracking | `annotation` method or dedicated label key per platform standard |
+| Multiple Argo CD instances acting on one cluster | Installation identity and clear management boundaries |
 
-Đổi phương thức/key tracking là cấu hình của cả hệ thống Argo CD. Không xử lý như một tùy chọn riêng của chart. Cần kế hoạch chuyển đổi metadata, quan sát ứng dụng và kiểm soát prune theo phiên bản thực tế.
+Changing the tracking method or key is an Argo CD system-wide configuration. Do not treat it as a per-chart option. You need a metadata migration plan, application monitoring, and prune controls appropriate for your version.
 
-Với nhiều Argo CD instance, cơ chế installation ID giúp phân biệt dấu vết tracking; nó không tự biến hai cấu hình cạnh tranh cùng một resource thành thiết kế hợp lệ. Vẫn cần một bên có thẩm quyền quản lý cho mỗi tài nguyên cụ thể.
+With multiple Argo CD instances, installation ID distinguishes tracking stamps; it does not turn two configs competing for the same resource into a valid design. Each resource still needs one authoritative owner.
 
-Bài lab không yêu cầu đổi argocd-cm. Mục tiêu là nhận diện cơ chế đang dùng và kiểm tra kết quả.
+The lab does not require modifying `argocd-cm`. The goal is to identify the active mechanism and inspect its output.
 
-## 10. Thực hành chart quan sát tên và namespace
+## 10. Hands-On Chart to Observe Names and Namespaces
 
-Chuẩn bị một chart nhỏ trong repository thực hành:
+Prepare a small chart in the practice repository:
 
 ```text
 charts/identity-demo/
@@ -274,29 +274,29 @@ data:
   renderNamespace: {{ .Release.Namespace | quote }}
 ```
 
-Chart chỉ tạo ConfigMap, không có selector hoặc workload. Hai field data giữ lại đầu vào render để bạn so sánh với metadata tracking mà Argo CD có thể thêm/đổi.
+The chart only creates a ConfigMap, with no selectors or workloads. The two data fields preserve render inputs so you can compare them against tracking metadata Argo CD may add or change.
 
-Render từ root repository:
+Render from the repository root:
 
 ```bash
 helm template catalog ./charts/identity-demo --namespace catalog-lab
 ```
 
-Các giá trị cần thấy:
+Values to look for:
 
 ```text
-metadata.name:            catalog-config
-metadata.namespace:       catalog-lab
-Nhãn instance từ chart:    catalog
-data.renderRelease:       catalog
-data.renderNamespace:     catalog-lab
+metadata.name:              catalog-config
+metadata.namespace:         catalog-lab
+Instance label from chart:  catalog
+data.renderRelease:         catalog
+data.renderNamespace:       catalog-lab
 ```
 
-Lệnh chỉ render local. Chưa có ConfigMap nào được tạo trong cluster bởi bước này.
+This command only renders locally. No ConfigMap has been created in the cluster by this step.
 
-## 11. Quan sát Application có tên khác releaseName
+## 11. Observing an Application Whose Name Differs from releaseName
 
-Giả định Argo CD đã hoạt động, repository đọc được, project cho phép nguồn/đích và namespace `catalog-lab` được chuẩn bị. Không có Application khác quản lý cùng ConfigMap.
+Assume Argo CD is running, the repository is readable, the project permits source/destination, and namespace `catalog-lab` is prepared. No other Application manages the same ConfigMap.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -317,7 +317,7 @@ spec:
     namespace: catalog-lab
 ```
 
-Thay URL ví dụ bằng nguồn thật; xác nhận commit thực tế khi quan sát. Ví dụ không bật automated sync để có thời điểm đọc manifest và diff trước khi áp dụng.
+Replace the example URL with a real source; verify the actual commit while observing. Automated sync is disabled so you can inspect manifests and diffs before applying.
 
 ```bash
 argocd app get catalog-identity-lab --refresh
@@ -325,36 +325,36 @@ argocd app manifests catalog-identity-lab
 argocd app diff catalog-identity-lab
 ```
 
-Kiểm tra tên và namespace của ConfigMap đúng dự kiến. Sau khi diff được chấp thuận trong lab, sync theo quy trình đang dùng và đọc tài nguyên live tại đúng context:
+Confirm ConfigMap name and namespace match expectations. After approving the diff in the lab, sync per your workflow and inspect the live resource on the right context:
 
 ```bash
 kubectl --context lab-cluster -n catalog-lab get configmap catalog-config -o yaml
 ```
 
-Thay context thật của cluster đích. So sánh:
+Substitute the actual target cluster context. Compare:
 
-- data.renderRelease có vẫn là `catalog` không?
-- data.renderNamespace có là `catalog-lab` không?
-- Có tracking annotation hay nhãn tracking nào?
-- Nhãn instance có mang giá trị chart ban đầu hay bị cơ chế đang dùng thay đổi?
+- Is `data.renderRelease` still `catalog`?
+- Is `data.renderNamespace` `catalog-lab`?
+- Which tracking annotations or tracking labels are present?
+- Does the instance label retain the original chart value or was it changed by the active mechanism?
 
-Kết quả metadata phụ thuộc cấu hình tracking. Đừng chỉnh tay annotation hoặc label để ép đầu ra giống ảnh chụp từ một hệ thống khác.
+Metadata outcomes depend on tracking configuration. Do not hand-edit annotations or labels to force output to resemble a screenshot from another system.
 
-## 12. Tracking, ownerReferences và định danh Kubernetes không thay thế nhau
+## 12. Tracking, ownerReferences, and Kubernetes Identity Are Not Interchangeable
 
-Argo CD dùng tracking để liên hệ tài nguyên với Application. Kubernetes dùng ownerReferences cho quan hệ chủ sở hữu/phụ thuộc và garbage collection, như ReplicaSet với Deployment. Nhãn theo dõi không tự tạo một ownerReference tương đương. [Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/).
+Argo CD uses tracking to link resources to an Application. Kubernetes uses `ownerReferences` for owner/dependent relationships and garbage collection, such as a ReplicaSet owned by a Deployment. Tracking labels do not create an equivalent `ownerReference`. [Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/).
 
-Khi xem phạm vi tài nguyên cần nghĩ tới cluster, loại/group tài nguyên, namespace và name. Hai ConfigMap cùng tên ở hai namespace khác nhau là hai tài nguyên khác nhau; UID còn phân biệt những lần tạo lại cùng tên. [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/).
+When evaluating resource scope, consider cluster, resource kind/group, namespace, and name. Two ConfigMaps with the same name in two different namespaces are two distinct resources; UIDs further distinguish recreations under the same name. [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/).
 
-Vì thế, cùng releaseName ở hai namespace chưa chắc xung đột tài nguyên có namespace. Nhưng chart vẫn có thể tạo ClusterRole, CRD hoặc tài nguyên tên cố định cấp cluster. Không lấy việc namespace khác nhau làm bằng chứng toàn bộ chart đã được cô lập.
+Thus, using the same `releaseName` in two namespaces does not necessarily conflict for namespaced resources. However, a chart can still create ClusterRoles, CRDs, or fixed-name cluster-scoped resources. Do not use separate namespaces as proof that the entire chart is isolated.
 
-Tương tự, nhãn instance khác nhau không làm hai Application được quyền quản lý cùng một resource có cùng định danh.
+Similarly, distinct instance labels do not authorize two Applications to manage one resource sharing the same identity.
 
-## 13. Ngăn hai Application tranh một tài nguyên
+## 13. Preventing Two Applications from Fighting Over One Resource
 
-Giả sử hai Application cùng cluster/namespace, cùng chart và cùng releaseName. Nếu template sinh cùng tên resource, chúng có thể nhắm tới cùng đối tượng dù metadata.name của Application khác nhau.
+Suppose two Applications target the same cluster/namespace, using the same chart and `releaseName`. If templates generate identical resource names, they can target the same object even though Application `metadata.name` values differ.
 
-Một tùy chọn hỗ trợ phát hiện là:
+One option that helps detect this is:
 
 ```yaml
 syncPolicy:
@@ -362,60 +362,60 @@ syncPolicy:
     - FailOnSharedResource=true
 ```
 
-Argo CD có thể làm sync thất bại khi gặp resource đã được Application khác quản lý theo cơ chế hỗ trợ. [Fail On Shared Resource](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
+Argo CD can fail the sync when encountering a resource already managed by another Application according to supported tracking. [Fail On Shared Resource](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
 
-Tùy chọn này hỗ trợ bảo vệ; thiết kế vẫn cần kiểm tra danh tính tài nguyên, nguồn sở hữu và mọi controller bên ngoài. Nó không phải cơ chế phối hợp để hai bên cùng ghi những spec cạnh tranh.
+This option acts as a safeguard; designs must still inspect resource identities, ownership sources, and external controllers. It is not a coordination mechanism allowing two owners to write competing specs.
 
-Không thử tạo Application thứ hai lên tài nguyên production chỉ để xem tracking thay đổi thế nào. Bài lab có thể dự đoán xung đột bằng cách render và so định danh trước khi đồng bộ.
+Do not create a second Application against production resources just to see how tracking changes. In the lab, you can predict conflicts by rendering and comparing identities prior to syncing.
 
-## 14. Đổi releaseName, tên Application hoặc namespace cần một kế hoạch chuyển đổi
+## 14. Changing releaseName, Application Name, or Namespace Requires a Migration Plan
 
-Mỗi thay đổi tác động khác nhau:
+Each change has a different impact:
 
-| Thay đổi | Điều phải kiểm tra |
+| Change | What Must Be Checked |
 | --- | --- |
-| releaseName | Tên resource, label, selector, reference và chart helper |
-| Tên Application | Đối tượng Application mới, tracking và nguồn sinh nó |
-| destination namespace | Manifest thực sự đổi namespace chưa; tài nguyên và dữ liệu ở đích mới |
-| Key/phương thức tracking | Phạm vi toàn hệ thống và metadata hiện có |
+| `releaseName` | Resource names, labels, selectors, references, and chart helpers |
+| Application name | New Application object, tracking, and what generates it |
+| `destination` namespace | Did manifests actually change namespace? Resources and data at the new target |
+| Tracking key/method | System-wide scope and existing metadata |
 
-Đổi releaseName có thể làm manifest sinh tài nguyên tên mới và bỏ tên cũ khỏi desired. Khi prune được phép, vòng đời tài nguyên cũ là vấn đề thực tế; khi chưa prune, tài nguyên cũ có thể còn tồn tại.
+Changing `releaseName` can make manifests generate newly named resources and drop old names from desired state. When pruning is enabled, lifecycle of the old resources becomes an operational concern; when not pruned, old resources may remain behind.
 
-Đổi namespace không di chuyển nguyên đối tượng Kubernetes sang namespace mới. Cần xét Secret, PVC/dữ liệu, cấu hình mạng, Service DNS, quyền và những reference có namespace. Tên mới cũng không tự di chuyển dữ liệu hoặc chuyển traffic.
+Changing namespaces does not migrate Kubernetes objects intact to the new namespace. Consider Secrets, PVCs/data, networking, Service DNS, permissions, and namespaced references. A new name also does not move data or shift traffic automatically.
 
-Quy trình chuẩn bị gồm render cả cấu hình cũ/mới, so danh tính và reference, xác định bên sở hữu, lập bước chuyển traffic/dữ liệu phù hợp và chỉ dọn tài nguyên cũ sau khi kiểm chứng. Với ApplicationSet hoặc Application do Git quản lý, sửa tại nguồn sở hữu đúng thay vì chỉ đổi Application con.
+Preparation includes rendering both old and new configs, comparing identities and references, identifying owners, planning traffic/data cutover steps, and cleaning up old resources only after verification. For ApplicationSets or Git-managed Applications, edit the true owning source rather than just the child Application.
 
-## 15. Điều tra theo bằng chứng cụ thể
+## 15. Investigating by Concrete Evidence
 
-| Dấu hiệu | Kiểm tra đầu tiên |
+| Symptom | First Check |
 | --- | --- |
-| Resource nằm sai namespace | metadata.namespace sau render, namespace render và destination |
-| Service không có backend mong đợi | Service selector, Pod labels, namespace và readiness |
-| Nhãn instance khác releaseName | Phương thức tracking, key đang dùng và bên ghi nhãn |
-| Có tài nguyên cũ sau đổi tên | Desired mới, tracking và chính sách prune |
-| Shared resource warning | Định danh tài nguyên và Application hiện quản lý |
-| Không tạo được namespace | Namespace đích, sync option và quyền thực tế |
-| Selector immutable | Thay đổi selector cũ/mới và kế hoạch thay thế |
+| Resource placed in wrong namespace | Post-render `metadata.namespace`, render namespace, and destination |
+| Service lacks expected backends | Service selector, Pod labels, namespace, and readiness |
+| Instance label differs from `releaseName` | Tracking method, active label key, and writer of the label |
+| Old resources linger after rename | New desired state, tracking, and prune policy |
+| Shared resource warning | Resource identity and currently owning Application |
+| Failed to create namespace | Target namespace, sync option, and actual permissions |
+| Immutable selector | Old/new selector diff and replacement plan |
 
-Nếu điều tra ứng dụng có Service và Pod trong lab, có thể xem:
+If investigating an application with Services and Pods in a lab, you can inspect:
 
 ```bash
 kubectl --context lab-cluster -n catalog-lab get service catalog -o yaml
 kubectl --context lab-cluster -n catalog-lab get pods --show-labels
 ```
 
-Những tài nguyên này không được chart ConfigMap của bài tạo; chỉ dùng lệnh khi chúng có thật trong bài thực hành riêng. Không thay releaseName hoặc key tracking theo phỏng đoán trước khi chỉ ra field nào không khớp.
+Those resources are not created by this lesson's ConfigMap chart; run these commands only when they exist in your own practice setup. Do not guess-edit `releaseName` or tracking keys before identifying which exact field mismatches.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-Một Application tên `catalog-prod` đặt releaseName `catalog` và destination namespace `catalog-prod`. Chart hardcode một ConfigMap ở namespace `legacy`, dùng nhãn instance theo release name và tạo một ClusterRole có tên cố định.
+An Application named `catalog-prod` sets `releaseName` to `catalog` and `destination` namespace to `catalog-prod`. The chart hardcodes a ConfigMap in namespace `legacy`, sets instance labels from release name, and creates a ClusterRole with a fixed name.
 
-Hãy giải thích:
+Explain:
 
-1. Namespace chứa Application có quyết định namespace ConfigMap không?
-2. Đổi destination có tự sửa namespace hardcode không?
-3. Cần đọc gì để biết nhãn instance có bị tracking tác động?
-4. Vì sao namespace khác chưa đủ cô lập ClusterRole tên cố định?
-5. Trước khi đổi releaseName, bạn phải so tên, selector và reference nào?
+1. Does the namespace holding the Application dictate the ConfigMap's namespace?
+2. Does changing `destination` automatically fix the hardcoded namespace?
+3. What must you inspect to know whether the instance label is affected by tracking?
+4. Why are separate namespaces insufficient to isolate the fixed-name ClusterRole?
+5. Before changing `releaseName`, which names, selectors, and references must you compare?
 
-Hoàn thành bài khi bạn phân biệt được **tên dùng để quản lý Application, tên đưa vào Helm render, định danh tài nguyên Kubernetes và dấu vết tracking**. Khi đó, việc đổi tên hoặc namespace có thể được đánh giá bằng manifest và vòng đời cụ thể.
+You have completed the lesson when you can distinguish **the name used to manage the Application, the name passed into Helm rendering, Kubernetes resource identities, and tracking stamps**. From there, name or namespace changes can be assessed using concrete manifests and lifecycles.

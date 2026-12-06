@@ -1,33 +1,33 @@
-# Thử nghiệm crash để xác minh phạm vi exactly-once
+# Crash Testing to Verify Exactly-Once Scope
 
-Kafka transactions cho phép một ứng dụng consume record từ topic đầu vào, xử lý dữ liệu, ghi kết quả sang topic đầu ra và commit offset đầu vào trong cùng một giao dịch. Nếu giao dịch commit, output và offset cùng có hiệu lực; nếu giao dịch abort, output transactional không được consumer ở chế độ read_committed nhìn thấy và offset đầu vào không được tiến lên. Cơ chế này tạo nền tảng cho exactly-once processing trong phạm vi Kafka-to-Kafka.
+Kafka transactions allow an application to consume records from an input topic, process data, write results to an output topic, and commit input offsets within a single transaction. If the transaction commits, output and offsets take effect together; if the transaction aborts, transactional output is not visible to consumers in `read_committed` mode and input offsets do not advance. This mechanism forms the foundation for exactly-once processing within a Kafka-to-Kafka scope.
 
-Để hiểu chính xác phạm vi đó, cần thử nghiệm các điểm crash khác nhau: trước khi gửi output, sau khi output đã được broker nhận nhưng trước commit, sau khi gửi offset vào transaction và sau khi commit thành công. Bài này xây dựng một ứng dụng Java consume-transform-produce, dùng transactional.id ổn định, gửi offset bằng sendOffsetsToTransaction và kiểm chứng kết quả bằng cả read_committed lẫn read_uncommitted.
+To understand that exact scope, you need to test different crash points: before sending output, after output has been acknowledged by brokers yet before commit, after sending offsets to the transaction, and after a successful commit. This lesson builds a Java consume-transform-produce application using a stable `transactional.id`, sending offsets via `sendOffsetsToTransaction`, and verifying results with both `read_committed` and `read_uncommitted`.
 
-Exactly-once ở đây bảo đảm kết quả Kafka-to-Kafka không bị nhân đôi khi transaction được phục hồi và xử lý lại. Nó không tự bao gồm thao tác database, REST API, email hoặc hệ thống ngoài Kafka. Những side effect đó cần inbox/outbox, idempotency hoặc cơ chế phối hợp transaction riêng.
+Exactly-once here guarantees Kafka-to-Kafka results are not duplicated when a transaction is recovered and reprocessed. It does not automatically cover database operations, REST APIs, emails, or systems outside Kafka. Those side effects require inbox/outbox, idempotency, or separate transaction coordination mechanisms.
 
-## 1. Exactly-once cần bảo vệ điều gì?
+## 1. What does exactly-once protect?
 
-Giả sử topic đầu vào có record:
+Suppose the input topic has a record:
 
 ~~~text
 orders.created: partition 0, offset 100, eventId=evt-100
 ~~~
 
-Ứng dụng đọc record, tính phí và ghi kết quả vào topic payments.processed. Một giao dịch Kafka có thể nhóm hai hành động:
+The application reads the record, calculates fees, and writes the result to the `payments.processed` topic. A Kafka transaction can group two actions:
 
-1. Ghi record kết quả vào topic đầu ra.
-2. Commit offset kế tiếp của topic đầu vào cho consumer group.
+1. Write the result record to the output topic.
+2. Commit the next offset of the input topic for the consumer group.
 
-Hai hành động này phải cùng commit hoặc cùng abort. Nếu chỉ ghi output rồi commit offset bằng hai request độc lập, crash có thể xảy ra ở giữa:
+These two actions must commit together or abort together. If you simply write output and commit offsets with two independent requests, a crash can occur in between:
 
-| Thứ tự thao tác | Crash xảy ra sau thao tác | Hệ quả nếu không dùng transaction |
+| Operation order | Crash occurs after operation | Consequence without transactions |
 |---|---|---|
-| Ghi output | Trước commit offset | Consumer đọc lại input và có thể ghi output lần hai |
-| Commit offset | Trước ghi output | Input đã được xác nhận nhưng output chưa được tạo; dữ liệu bị mất ở luồng xử lý |
-| Ghi output và commit offset độc lập | Mạng lỗi giữa hai request | Ứng dụng khó xác định một hay cả hai thao tác đã thành công |
+| Write output | Before offset commit | Consumer re-reads input and may write output a second time |
+| Commit offset | Before writing output | Input was confirmed yet output was never created; data is lost from the processing flow |
+| Independent output write and offset commit | Network failure between the two requests | Application struggles to determine whether one or both operations succeeded |
 
-Kafka transaction giải quyết khoảng trống giữa output Kafka và input offset bằng một quyết định commit duy nhất của transaction coordinator.
+Kafka transactions close the gap between Kafka output and input offsets with a single commit decision from the transaction coordinator.
 
 ~~~mermaid
 flowchart TD
@@ -42,49 +42,49 @@ flowchart TD
     I --> B
 ~~~
 
-## 2. Các thành phần tham gia giao dịch
+## 2. Components participating in the transaction
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Transactional producer | Gửi output và điều khiển begin/commit/abort |
-| transactional.id | Định danh ổn định của một logical producer để khôi phục giao dịch và fencing phiên cũ |
-| Producer ID và epoch | Nhận diện producer session; epoch mới vô hiệu hóa producer cũ cùng transactional.id |
-| Transaction coordinator | Quản lý trạng thái transaction và ghi nhận quyết định commit/abort |
-| Consumer group metadata | Xác định group/generation khi gửi offset vào transaction |
-| sendOffsetsToTransaction | Đưa offset input vào cùng transaction với output |
-| isolation.level=read_committed | Chỉ trả record transactional thuộc transaction đã commit |
+| Transactional producer | Sends output and controls begin/commit/abort |
+| `transactional.id` | Stable identifier of a logical producer for transaction recovery and fencing old sessions |
+| Producer ID and epoch | Identifies producer session; a new epoch invalidates an old producer sharing `transactional.id` |
+| Transaction coordinator | Manages transaction state and records commit/abort decisions |
+| Consumer group metadata | Identifies group/generation when sending offsets into the transaction |
+| `sendOffsetsToTransaction` | Places input offsets in the same transaction as output |
+| `isolation.level=read_committed` | Returns only transactional records belonging to committed transactions |
 
-Khi producer có transactional.id, Kafka bật idempotence cho producer. Idempotence bảo vệ việc retry gửi record trong producer protocol; transaction bổ sung khả năng commit hoặc abort một nhóm record và offset như một đơn vị.
+When a producer has `transactional.id`, Kafka enables idempotence for the producer. Idempotence protects record send retries within the producer protocol; transactions add the ability to commit or abort a group of records and offsets as a single unit.
 
-Transactional ID phải ổn định qua lần restart của cùng một logical producer shard, nhưng phải duy nhất giữa các producer đang chạy đồng thời. Nếu hai instance cùng dùng một transactional.id, instance khởi tạo sau sẽ tăng epoch và fence instance trước. Đây là cơ chế bảo vệ, không phải cách chia sẻ một producer ID giữa nhiều instance.
+The transactional ID must remain stable across restarts of the same logical producer shard, yet unique among concurrently running producers. If two instances share a `transactional.id`, the later-initialized instance increments the epoch and fences the earlier instance. This is a protective mechanism, not a way to share one producer ID across multiple instances.
 
-## 3. Luồng consume-transform-produce đúng cách
+## 3. Proper consume-transform-produce flow
 
-Một vòng xử lý transactional có trình tự:
+A transactional processing loop follows this sequence:
 
-1. Consumer poll các record đầu vào.
-2. Producer bắt đầu transaction.
-3. Ứng dụng transform và gửi các record đầu ra.
-4. Chờ các send hoàn tất hoặc xử lý lỗi gửi.
-5. Tính next offset cho từng partition từ những record đã xử lý thành công.
-6. Gọi sendOffsetsToTransaction với offset map và consumer.groupMetadata().
-7. Gọi commitTransaction.
+1. Consumer polls input records.
+2. Producer starts a transaction.
+3. Application transforms and sends output records.
+4. Wait for sends to complete or handle send errors.
+5. Compute the next offset for each partition from successfully processed records.
+6. Call `sendOffsetsToTransaction` with the offset map and `consumer.groupMetadata()`.
+7. Call `commitTransaction`.
 
-Không gọi consumer.commitSync hoặc commitAsync cho offset của batch đang được xử lý theo EOS. Nếu commit offset độc lập ngoài transaction, tính nguyên tử giữa output và offset bị phá vỡ.
+Do not call `consumer.commitSync` or `commitAsync` for offsets of a batch processed under EOS. Committing offsets independently outside the transaction breaks atomicity between output and offsets.
 
-Với mỗi partition, offset gửi vào transaction là vị trí kế tiếp cần đọc, thường là offset record cuối cùng đã xử lý thành công cộng một. Nếu batch có nhiều record, chỉ commit đến vị trí liên tục cao nhất đã xử lý xong. Không commit qua record bị lỗi hoặc chưa hoàn tất.
+For each partition, the offset sent to the transaction is the next position to read, typically the last successfully processed record's offset plus one. If a batch has multiple records, commit only up to the highest contiguously completed position. Do not commit past failed or unfinished records.
 
-## 4. Chuẩn bị môi trường lab
+## 4. Preparing the lab environment
 
-Yêu cầu:
+Requirements:
 
-- JDK 17 trở lên và Maven.
-- Kafka cluster có broker truy cập được từ ứng dụng.
-- Hai topic riêng: orders.created làm input và payments.processed làm output.
-- Một consumer group dùng riêng cho bài thử.
-- Một transactional.id cố định cho logical worker của lab.
+- JDK 17 or later and Maven.
+- A Kafka cluster with brokers reachable by the application.
+- Two separate topics: `orders.created` as input and `payments.processed` as output.
+- A dedicated consumer group for the lab test.
+- A fixed `transactional.id` for the lab's logical worker.
 
-Tạo hai topic:
+Create the two topics:
 
 ~~~bash
 kafka-topics.sh \
@@ -102,9 +102,9 @@ kafka-topics.sh \
   --replication-factor 1
 ~~~
 
-Replication factor một phù hợp cho lab một broker, nhưng không kiểm chứng khả năng chịu lỗi broker. Với cluster nhiều broker, chọn replication factor và min.insync.replicas theo chính sách durability của môi trường.
+A replication factor of one is suitable for a single-broker lab, though it does not verify broker fault tolerance. For multi-broker clusters, choose replication factor and `min.insync.replicas` per your environment's durability policy.
 
-Với Kafka lab chỉ có một broker, kiểm tra các cấu hình internal topic trước khi thử transaction. Nếu cluster chưa tạo các internal topic này, broker cần được cấu hình phù hợp với quy mô lab, ví dụ:
+For a single-broker Kafka lab, check internal topic configurations before testing transactions. If the cluster has not yet created these internal topics, brokers must be configured appropriately for lab scale, for example:
 
 ~~~properties
 offsets.topic.replication.factor=1
@@ -112,9 +112,9 @@ transaction.state.log.replication.factor=1
 transaction.state.log.min.isr=1
 ~~~
 
-Đây là cấu hình riêng cho lab một broker, không dùng làm cấu hình production. Với cluster nhiều broker, giữ replication factor và min ISR phù hợp để internal offset/transaction state có khả năng chịu lỗi.
+These are single-broker lab settings, not for production use. For multi-broker clusters, keep suitable replication factors and min ISR so internal offset/transaction state is fault-tolerant.
 
-Gửi một tập input có eventId duy nhất:
+Send an input set with unique `eventId` values:
 
 ~~~text
 eventId=evt-001, orderId=ORD-001, amount=120000
@@ -122,9 +122,9 @@ eventId=evt-002, orderId=ORD-002, amount=250000
 eventId=evt-003, orderId=ORD-003, amount=80000
 ~~~
 
-Có thể dùng producer Java hoặc console producer để chuẩn bị dữ liệu. Trong suốt một lượt thử, không tái tạo topic hoặc xóa offset group; cần giữ lại trạng thái để so sánh trước và sau crash.
+You can use a Java producer or console producer to prepare the data. During a single test run, do not recreate topics or delete group offsets; keep state intact to compare before and after the crash.
 
-Ví dụ gửi JSON có key bằng console producer:
+Example sending keyed JSON with the console producer:
 
 ~~~bash
 kafka-console-producer.sh \
@@ -134,7 +134,7 @@ kafka-console-producer.sh \
   --property key.separator=:
 ~~~
 
-Nhập từng record:
+Enter each record:
 
 ~~~text
 ORD-001:{"eventId":"evt-001","orderId":"ORD-001","amount":120000}
@@ -142,11 +142,11 @@ ORD-002:{"eventId":"evt-002","orderId":"ORD-002","amount":250000}
 ORD-003:{"eventId":"evt-003","orderId":"ORD-003","amount":80000}
 ~~~
 
-Một transaction có thể chứa nhiều record từ nhiều partition. Nếu một record trong batch không deserialize hoặc transform được và ứng dụng abort transaction, toàn bộ output của batch bị abort và offsets của batch không tiến. Khi replay, các record đã xử lý thành công trước đó trong cùng batch cũng được xử lý lại; đây là hành vi nguyên tử cần tính đến khi thiết kế batch và poison-record handling.
+A transaction can contain multiple records from multiple partitions. If one record in a batch fails to deserialize or transform and the application aborts the transaction, the entire batch's output is aborted and the batch's offsets do not advance. Upon replay, records that previously succeeded in the same batch are also reprocessed; this is the atomic behavior to account for when designing batches and poison-record handling.
 
-## 5. Cấu hình Maven và producer/consumer
+## 5. Maven and producer/consumer configuration
 
-Ví dụ dependency Kafka client trong pom.xml:
+Example Kafka client dependencies in `pom.xml`:
 
 ~~~xml
 <dependency>
@@ -166,7 +166,7 @@ Ví dụ dependency Kafka client trong pom.xml:
 </dependency>
 ~~~
 
-Chọn Kafka client tương thích với cluster và dependency management của ứng dụng. Ví dụ sử dụng JSON string để tập trung vào transaction semantics.
+Choose a Kafka client compatible with your cluster and application dependency management. The example uses JSON strings to focus on transaction semantics.
 
 Producer properties:
 
@@ -201,11 +201,11 @@ consumerProps.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
 consumerProps.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, "20");
 ~~~
 
-Với producer transactional, transactional.id là bắt buộc. Transaction timeout phải nằm trong giới hạn transaction.max.timeout.ms của broker. Tổng thời gian xử lý batch phải nằm trong transaction timeout và max.poll.interval.ms; nếu không, transaction có thể timeout hoặc consumer bị rebalance trước khi gửi offset. Không dùng cùng transactional.id cho nhiều instance đồng thời. Consumer auto commit phải tắt; input offsets được gửi bằng producer transaction.
+For a transactional producer, `transactional.id` is mandatory. Transaction timeout must stay within the broker's `transaction.max.timeout.ms`. Total batch processing time must fit within both transaction timeout and `max.poll.interval.ms`; otherwise the transaction may time out or the consumer may rebalance before sending offsets. Do not use the same `transactional.id` for multiple concurrent instances. Consumer auto commit must be disabled; input offsets are sent via the producer transaction.
 
-## 6. Mã xử lý transactional
+## 6. Transactional processing code
 
-Ví dụ event:
+Event examples:
 
 ~~~java
 public record OrderCreated(
@@ -222,9 +222,9 @@ public record PaymentProcessed(
 ) {}
 ~~~
 
-Đặt các class event, ExactlyOnceWorker, CrashInjector và EosApplication trong cùng package lab, ví dụ com.example.eos, hoặc thêm import/package tương ứng khi tách file.
+Place the event classes, `ExactlyOnceWorker`, `CrashInjector`, and `EosApplication` in the same lab package, such as `com.example.eos`, or add corresponding imports/package declarations when splitting files.
 
-Hàm xử lý batch:
+Batch processing method:
 
 ~~~java
 public final class ExactlyOnceWorker implements AutoCloseable {
@@ -310,7 +310,7 @@ public final class ExactlyOnceWorker implements AutoCloseable {
 }
 ~~~
 
-Các import cần có:
+Required imports:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -326,41 +326,41 @@ import java.time.Duration;
 import java.util.*;
 ~~~
 
-Đây là skeleton cho một batch lab. Ứng dụng thực tế cần vòng poll liên tục, shutdown có kiểm soát, xử lý rebalance, giới hạn thời gian xử lý batch và phân loại lỗi producer. Nếu lỗi là fatal như ProducerFencedException hoặc InvalidProducerEpochException, dừng worker và tạo lại producer theo lifecycle phù hợp; không tiếp tục dùng producer đã bị fence.
+This is a skeleton for a single-batch lab. A real application needs a continuous poll loop, controlled shutdown, rebalance handling, bounded batch processing time, and producer error classification. If an error is fatal like `ProducerFencedException` or `InvalidProducerEpochException`, stop the worker and recreate the producer according to the appropriate lifecycle; do not keep using a fenced producer.
 
-Offset map ở ví dụ lưu offset mới nhất đã xử lý cho mỗi partition. Vòng lặp đang xử lý tuần tự nên các offset trong partition được hoàn tất theo thứ tự. Nếu chuyển sang xử lý song song, chỉ đưa next offset liên tục cao nhất đã hoàn tất vào map; không lấy đơn giản offset lớn nhất nếu còn record trước đó chưa xong.
+The offset map in the example stores the latest processed offset for each partition. The loop processes sequentially so offsets in a partition complete in order. If switching to parallel processing, put only the highest contiguously completed next offset into the map; do not simply take the maximum offset if earlier records remain unfinished.
 
-## 7. Khởi tạo transactional producer và fencing
+## 7. Initializing the transactional producer and fencing
 
-Gọi initTransactions() trước khi bắt đầu gửi transactional record. Lệnh này đăng ký producer với transaction coordinator, lấy producer ID/epoch và hoàn tất việc xử lý transaction cũ còn dang dở của cùng transactional.id khi producer mới khởi tạo.
+Call `initTransactions()` before starting to send transactional records. This call registers the producer with the transaction coordinator, obtains the producer ID/epoch, and finishes handling any unfinished old transactions for the same `transactional.id` when the new producer initializes.
 
-Nếu một worker mới khởi động với cùng transactional.id trong khi worker cũ vẫn chạy:
+If a new worker starts with the same `transactional.id` while the old worker is still running:
 
-- Worker mới nhận epoch mới.
-- Worker cũ bị fence.
-- Các thao tác transaction tiếp theo của worker cũ có thể thất bại với ProducerFencedException hoặc lỗi epoch tương ứng.
-- Worker cũ phải dừng; không được bắt lỗi rồi tiếp tục xử lý batch như thể vẫn sở hữu transactional.id.
+- The new worker receives a new epoch.
+- The old worker is fenced.
+- Subsequent transaction operations on the old worker can fail with `ProducerFencedException` or the corresponding epoch error.
+- The old worker must stop; do not catch the error and continue processing batches as if it still owned `transactional.id`.
 
-Trong triển khai nhiều instance, cấp transactional.id theo logical shard/partition worker có tính ổn định. Ví dụ worker shard 0 luôn dùng payments-eos-worker-0 khi restart, shard 1 dùng payments-eos-worker-1. Không dùng một chuỗi chung cho tất cả replica.
+In multi-instance deployments, assign `transactional.id` stably per logical shard/partition worker. For example, shard 0 worker always uses `payments-eos-worker-0` across restarts, and shard 1 uses `payments-eos-worker-1`. Do not use one shared string for all replicas.
 
-## 8. Các điểm crash cần kiểm tra
+## 8. Crash points to test
 
-Đặt fault injection tại các điểm sau. Mỗi lần thử nên dùng một tập input có eventId riêng hoặc reset lab theo quy trình để kết quả dễ đối chiếu.
+Place fault injection at the following points. Each test run should use an input set with distinct `eventId` values or reset the lab per procedure so results are easy to compare.
 
-| Điểm crash | Thời điểm | Trạng thái transaction | Kết quả mong đợi sau recovery |
+| Crash point | Timing | Transaction state | Expected result after recovery |
 |---|---|---|---|
-| P0 | Sau poll, trước beginTransaction | Chưa có transaction output | Input chưa commit; consumer đọc lại |
-| P1 | Sau beginTransaction, trước send output | Transaction đang mở, chưa có output | Transaction được abort/timeout; input đọc lại |
-| P2 | Sau khi output send được broker ack, trước sendOffsetsToTransaction | Output đã append nhưng transaction chưa commit | Output không hiện với read_committed; input đọc lại |
-| P3 | Sau sendOffsetsToTransaction, trước commitTransaction | Output và offsets nằm trong transaction chưa commit | Cả output và offset cùng abort; input đọc lại |
-| P4 | Sau commitTransaction trả về thành công | Transaction đã commit | Output visible và input offset đã tiến; restart không xử lý lại input đã commit |
-| P5 | Commit request đã gửi nhưng client chưa nhận response | Kết quả phía client chưa rõ | Sau restart, kiểm tra trạng thái transaction; không tự kết luận commit thất bại |
+| P0 | After poll, before `beginTransaction` | No transactional output yet | Input uncommitted; consumer re-reads |
+| P1 | After `beginTransaction`, before sending output | Transaction open, no output yet | Transaction aborted/timed out; input re-read |
+| P2 | After output send is broker-acked, before `sendOffsetsToTransaction` | Output appended yet transaction uncommitted | Output invisible to `read_committed`; input re-read |
+| P3 | After `sendOffsetsToTransaction`, before `commitTransaction` | Output and offsets inside uncommitted transaction | Both output and offsets abort together; input re-read |
+| P4 | After `commitTransaction` returns successfully | Transaction committed | Output visible and input offset advanced; restart does not reprocess committed input |
+| P5 | Commit request sent yet client has not received response | Client-side outcome unknown | After restart, inspect transaction state; do not assume commit failed |
 
-P2 và P3 là hai điểm quan trọng nhất để chứng minh output và input offset được xử lý nguyên tử. P5 mô phỏng kết quả commit không rõ với client; có thể tạo bằng cách ngắt kết nối/kill process đúng lúc commit đang diễn ra. Không thể chỉ dựa vào exception phía client để biết transaction đã commit hay abort. Nếu commitTransaction ném timeout hoặc mất kết nối, không gọi abortTransaction một cách mù quáng và không phát lại batch bằng một transactional.id mới. Hãy đóng producer, khởi động lại cùng transactional.id, để initTransactions phục hồi trạng thái cũ, rồi đối chiếu output read_committed với committed offset.
+P2 and P3 are the two most important points for proving output and input offsets are handled atomically. P5 simulates an ambiguous commit outcome on the client; it can be reproduced by dropping connectivity or killing the process while commit is in progress. You cannot rely solely on client exceptions to know whether the transaction committed or aborted. If `commitTransaction` throws a timeout or loses connection, do not blindly call `abortTransaction` and do not replay the batch under a new `transactional.id`. Close the producer, restart with the same `transactional.id`, let `initTransactions` recover the old state, and compare `read_committed` output with committed offsets.
 
-## 9. Thêm crash hook cho bài lab
+## 9. Adding a crash hook for the lab
 
-Chỉ dùng crash hook trong cluster lab. Runtime.halt dừng JVM ngay lập tức và bỏ qua shutdown hook, close producer, close consumer hoặc flush ứng dụng. Đây là cách mô phỏng process crash rõ hơn System.exit, vốn có thể chạy shutdown hook.
+Only use the crash hook in a lab cluster. `Runtime.halt` terminates the JVM immediately and bypasses shutdown hooks, producer close, consumer close, or application flushes. This simulates a process crash more cleanly than `System.exit`, which can run shutdown hooks.
 
 ~~~java
 public final class CrashInjector {
@@ -376,7 +376,7 @@ public final class CrashInjector {
 }
 ~~~
 
-Đặt hook vào luồng giao dịch:
+Place hooks in the transaction flow:
 
 ~~~java
 producer.beginTransaction();
@@ -395,9 +395,9 @@ producer.commitTransaction();
 CrashInjector.crashIfRequested(crashAt, "AFTER_COMMIT");
 ~~~
 
-Để mô phỏng P5, cần gây lỗi mạng hoặc dừng tiến trình trong lúc commitTransaction đang chờ phản hồi. Nếu hook chỉ chạy sau khi commitTransaction trả về, đó là P4 (commit đã được xác nhận), không phải P5. Sau P5, trạng thái phải được xác minh từ phía Kafka bằng read_committed output và group offset.
+To simulate P5, induce a network fault or stop the process while `commitTransaction` is awaiting a response. If the hook runs only after `commitTransaction` returns, that is P4 (commit already confirmed), not P5. After P5, state must be verified from Kafka using `read_committed` output and group offsets.
 
-Ví dụ khởi chạy worker lặp qua các batch:
+Example launching the worker looping over batches:
 
 ~~~java
 package com.example.eos;
@@ -456,35 +456,35 @@ public final class EosApplication {
 }
 ~~~
 
-Đây là ứng dụng lab có thể build cùng các class event, worker và CrashInjector ở trên. Trong ứng dụng thật, vòng lặp cần xử lý shutdown, rebalance và backoff khi poll không có record. Chạy không đặt CRASH_AT để xử lý bình thường; mỗi giá trị CRASH_AT chỉ nên dùng cho một lần chạy thử.
+This is a lab application that can be built alongside the event, worker, and `CrashInjector` classes above. In a real application, the loop needs shutdown, rebalance handling, and backoff when polling yields no records. Run without setting `CRASH_AT` for normal processing; each `CRASH_AT` value should be used for only one test run.
 
-Chạy một worker với biến môi trường CRASH_AT tương ứng:
+Run a worker with the corresponding `CRASH_AT` environment variable:
 
 ~~~powershell
 $env:CRASH_AT = "AFTER_OUTPUT_ACK"
 mvn org.codehaus.mojo:exec-maven-plugin:3.5.0:java "-Dexec.mainClass=com.example.eos.EosApplication"
 ~~~
 
-Sau khi process dừng với exit code 137, xóa biến CRASH_AT rồi khởi động lại đúng logical worker với cùng transactional.id. Không đổi group ID hoặc transactional.id giữa lần chạy lỗi và lần phục hồi.
+After the process exits with code 137, clear `CRASH_AT` and restart the exact same logical worker with the same `transactional.id`. Do not change the group ID or `transactional.id` between the failing run and the recovery run.
 
 ~~~powershell
 Remove-Item Env:CRASH_AT
 mvn org.codehaus.mojo:exec-maven-plugin:3.5.0:java "-Dexec.mainClass=com.example.eos.EosApplication"
 ~~~
 
-## 10. Vì sao phải dùng cùng transactional.id khi restart?
+## 10. Why must the same transactional.id be used on restart?
 
-Khi process chết giữa transaction, transaction coordinator có thể còn thấy transaction đang mở. Lần khởi tạo producer mới bằng cùng transactional.id sẽ nhận epoch mới, fence producer session cũ và giúp coordinator phục hồi transaction trước đó theo trạng thái đã ghi.
+When a process dies mid-transaction, the transaction coordinator may still see an open transaction. Initializing a new producer with the same `transactional.id` obtains a new epoch, fences the old producer session, and lets the coordinator recover the previous transaction according to recorded state.
 
-Nếu restart bằng một transactional.id hoàn toàn mới, producer mới không đại diện cho cùng logical producer session. Nó không fence producer cũ theo ID cũ; transaction cũ vẫn được giải quyết theo transaction timeout và recovery của coordinator. Điều này làm bài thử khó xác định và không mô phỏng đúng vòng đời một shard producer.
+If you restart with a brand-new `transactional.id`, the new producer does not represent the same logical producer session. It does not fence the old producer under the old ID; the old transaction still resolves via transaction timeout and coordinator recovery. That makes the test hard to reason about and does not reflect the real lifecycle of a producer shard.
 
-Sau khi producer mới initTransactions thành công, worker tạo transaction mới và consumer tiếp tục đọc từ committed offset. Nếu transaction cũ bị abort, input record được đọc lại. Nếu transaction cũ đã commit, input offset đã tiến và record đó không được xử lý lại trong group.
+Once the new producer succeeds with `initTransactions`, the worker creates a new transaction and the consumer resumes from committed offsets. If the old transaction aborted, input records are re-read. If the old transaction committed, input offsets already advanced and those records are not reprocessed in the group.
 
-## 11. Đọc output bằng read_committed và read_uncommitted
+## 11. Reading output with read_committed and read_uncommitted
 
-Đây là bước quan sát quan trọng. Consumer read_committed chỉ thấy record thuộc transaction đã commit; consumer read_uncommitted có thể nhìn thấy record transactional chưa commit hoặc đã abort, tùy vị trí đọc và trạng thái log.
+This is an important observation step. A `read_committed` consumer sees only records belonging to committed transactions; a `read_uncommitted` consumer can see uncommitted or aborted transactional records, depending on read position and log state.
 
-Đọc output với read_committed:
+Read output with `read_committed`:
 
 ~~~bash
 kafka-console-consumer.sh \
@@ -496,7 +496,7 @@ kafka-console-consumer.sh \
   --property print.offset=true
 ~~~
 
-Đọc output với read_uncommitted:
+Read output with `read_uncommitted`:
 
 ~~~bash
 kafka-console-consumer.sh \
@@ -508,34 +508,34 @@ kafka-console-consumer.sh \
   --property print.offset=true
 ~~~
 
-Sau crash P2/P3, record output có thể đã được append vật lý vào log nhưng transaction bị abort khi phục hồi. Consumer read_uncommitted có thể nhìn thấy record aborted; read_committed không trả record đó. Offset của record đã append không được tái sử dụng, vì vậy log có thể có khoảng trống offset.
+After a P2/P3 crash, output records may have been physically appended to the log while the transaction aborted during recovery. A `read_uncommitted` consumer can see the aborted records; `read_committed` does not return those records. Offsets of appended records are never reused, so the log may have offset gaps.
 
-Read_committed dùng Last Stable Offset (LSO) làm ranh giới đọc an toàn. Một transaction đang mở ở đầu log có thể làm consumer read_committed chưa đọc được các record phía sau LSO, kể cả record non-transactional đã append sau đó. Khi transaction được commit hoặc abort, LSO có thể tiến lên.
+`read_committed` uses the Last Stable Offset (LSO) as the safe read boundary. An open transaction at the front of the log can prevent `read_committed` consumers from reading records past LSO, even non-transactional records appended later. Once the transaction commits or aborts, LSO can advance.
 
-Vì vậy, sau crash P2/P3, nếu producer cũ chết nhưng transaction chưa được coordinator giải quyết, consumer read_committed có thể tạm thời chờ ở LSO. Khởi động lại cùng transactional.id để initTransactions fence producer cũ và hoàn tất recovery, hoặc chờ transaction timeout của broker; sau đó mới kết luận record aborted không visible. Read_uncommitted có thể thấy record ngay cả khi transaction chưa được hoàn tất.
+Therefore, after a P2/P3 crash, if the old producer died yet the transaction has not been resolved by the coordinator, a `read_committed` consumer may temporarily wait at LSO. Restart with the same `transactional.id` so `initTransactions` fences the old producer and finishes recovery, or wait for the broker's transaction timeout; only then conclude that aborted records are not visible. `read_uncommitted` can see records even before the transaction finishes.
 
-Đừng so sánh số dòng console output với offset liên tục. Aborted record và control record có thể tạo khoảng trống offset; điều cần so sánh là tập eventId visible và trạng thái input offset.
+Do not compare console output line counts against contiguous offsets. Aborted records and control records can create offset gaps; what to compare is the visible `eventId` set and input offset state.
 
-Exactly-once không tự loại bỏ các input event trùng đã tồn tại ở topic nguồn. Nếu cùng eventId được producer/upstream ghi thành hai record ở hai offset khác nhau, consumer transaction sẽ xử lý cả hai offset một cách nguyên tử. Muốn deduplicate theo nghiệp vụ, vẫn cần eventId ổn định và state/inbox dedup riêng.
+Exactly-once does not automatically eliminate duplicate input events already present in the source topic. If the same `eventId` was written by an upstream producer as two records at two different offsets, the consumer transaction processes both offsets atomically. To deduplicate by business identity, you still need a stable `eventId` and separate state/inbox deduplication.
 
-## 12. Ma trận kết quả mong đợi
+## 12. Expected results matrix
 
-Giả sử một input event evt-101 tạo một output event evt-101:
+Suppose one input event `evt-101` produces one output event `evt-101`:
 
-| Kịch bản | Output read_committed | Output read_uncommitted | Input committed offset |
+| Scenario | `read_committed` output | `read_uncommitted` output | Input committed offset |
 |---|---|---|---|
-| Crash trước khi gửi output | Không có output | Không có output | Không tiến qua input event |
-| Crash sau output ack, trước commit | Không thấy output aborted | Có thể thấy output aborted | Không tiến qua input event |
-| Crash sau sendOffsetsToTransaction, trước commit | Không thấy output aborted | Có thể thấy output aborted | Không tiến qua input event |
-| Commit thành công rồi crash | Có đúng một output đã commit | Có output đã commit | Đã tiến qua input event |
-| Commit response bị mất, transaction thực tế commit | Có output đã commit | Có output đã commit | Đã tiến qua input event |
-| Commit response bị mất, transaction thực tế abort | Không có output đã commit | Có thể thấy output aborted | Không tiến qua input event |
+| Crash before sending output | No output | No output | Did not advance past input event |
+| Crash after output ack, before commit | Aborted output not seen | May see aborted output | Did not advance past input event |
+| Crash after `sendOffsetsToTransaction`, before commit | Aborted output not seen | May see aborted output | Did not advance past input event |
+| Commit succeeded then crash | Exactly one committed output | Sees committed output | Advanced past input event |
+| Commit response lost, transaction actually committed | Sees committed output | Sees committed output | Advanced past input event |
+| Commit response lost, transaction actually aborted | No committed output | May see aborted output | Did not advance past input event |
 
-Sau mỗi lần crash, hãy restart worker cùng transactional.id, chờ recovery và xử lý đến khi input group lag về 0. Tập output visible với read_committed phải có đúng một kết quả đã commit cho mỗi input event được xử lý thành công trong test. Record aborted có thể còn nhìn thấy với read_uncommitted, nhưng không được tính là output nghiệp vụ đã commit.
+After each crash, restart the worker with the same `transactional.id`, wait for recovery, and process until input group lag reaches 0. The output set visible to `read_committed` must contain exactly one committed result per successfully processed input event in the test. Aborted records may still be visible with `read_uncommitted`, yet must not be counted as committed business output.
 
-## 13. Đối chiếu offset của consumer group
+## 13. Cross-checking consumer group offsets
 
-Kiểm tra committed offset trước và sau từng kịch bản:
+Inspect committed offsets before and after each scenario:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -544,76 +544,76 @@ kafka-consumer-groups.sh \
   --group payments-eos-lab
 ~~~
 
-Ghi lại:
+Record:
 
-- Current offset của từng input partition.
+- Current offset of each input partition.
 - Log end offset.
 - Consumer lag.
-- EventId cuối cùng đã xử lý thành công.
-- Output eventId quan sát được bằng read_committed.
+- Last successfully processed `eventId`.
+- Output `eventId` values observed with `read_committed`.
 
-Sau P2/P3, offset group không được tiến qua batch chưa commit. Sau recovery, worker đọc lại batch đó và commit output + offsets cùng nhau. Sau P4, offset group đã tiến; worker restart không được phát sinh output thứ hai cho input đã commit.
+After P2/P3, group offsets must not advance past the uncommitted batch. After recovery, the worker re-reads that batch and commits output + offsets together. After P4, group offsets have advanced; restarting the worker must not produce a second output for already committed input.
 
-Không dùng kafka-consumer-groups --reset-offsets giữa một lần thử nếu mục tiêu là xác minh recovery tự nhiên. Reset offset tạo một kịch bản replay thủ công khác và có thể làm sai kết luận.
+Do not use `kafka-consumer-groups --reset-offsets` mid-test if the goal is verifying natural recovery. Resetting offsets creates a different manual replay scenario and can skew conclusions.
 
-## 14. So sánh với at-least-once không có transaction
+## 14. Comparison with at-least-once without transactions
 
-Chạy một baseline đơn giản: consumer đọc input, producer gửi output không transactional, rồi consumer commit offset bằng commitSync. Nếu process chết sau khi output đã được ack nhưng trước commit offset, input sẽ được đọc lại và output có thể được ghi lần hai.
+Run a simple baseline: consumer reads input, producer sends non-transactional output, and consumer commits offsets with `commitSync`. If the process dies after output is acknowledged yet before committing offsets, input is re-read and output can be written a second time.
 
-| Đặc điểm | At-least-once thủ công | Kafka transaction consume-transform-produce |
+| Characteristic | Manual at-least-once | Kafka transaction consume-transform-produce |
 |---|---|---|
-| Output send | Độc lập với offset commit | Nằm trong transaction |
-| Input offset | Commit riêng | Gửi vào transaction |
-| Crash sau output trước offset | Có thể tạo output trùng | Transaction abort; output không visible với read_committed |
-| Crash sau commit | Output và offset có thể lệch nếu thao tác không nguyên tử | Output và offset cùng commit |
-| Consumer output | Thường đọc record đã ghi | Cần read_committed để loại output aborted |
-| Phạm vi | Tùy cách commit và idempotency ứng dụng | Kafka-to-Kafka atomicity; không bao gồm DB/HTTP |
+| Output send | Independent of offset commit | Inside transaction |
+| Input offset | Committed separately | Sent into transaction |
+| Crash after output before offset | Can produce duplicate output | Transaction aborts; output invisible to `read_committed` |
+| Crash after commit | Output and offsets may diverge if not atomic | Output and offsets commit together |
+| Output consumer | Usually reads written records | Needs `read_committed` to exclude aborted output |
+| Scope | Depends on commit style and application idempotency | Kafka-to-Kafka atomicity; excludes DB/HTTP |
 
-Idempotent producer đơn lẻ không đủ cho EOS consume-transform-produce. Nó ngăn một số duplicate do retry protocol của producer, nhưng không nhóm output record với input offset. Cần transactional.id, beginTransaction, sendOffsetsToTransaction và commitTransaction.
+An idempotent producer alone is insufficient for consume-transform-produce EOS. It prevents certain duplicates from producer protocol retries, yet does not group output records with input offsets. You need `transactional.id`, `beginTransaction`, `sendOffsetsToTransaction`, and `commitTransaction`.
 
-## 15. Kiểm tra fencing và producer zombie
+## 15. Testing fencing and zombie producers
 
-Thử nghiệm hai process:
+Two-process experiment:
 
-1. Khởi động worker A với transactional.id payments-eos-worker-0.
-2. Giữ worker A chạy và xử lý transaction.
-3. Khởi động worker B với cùng transactional.id.
-4. Quan sát worker B gọi initTransactions và nhận epoch mới.
-5. Worker A thực hiện send/commit tiếp theo và bị fence.
-6. Xác nhận chỉ worker B tiếp tục sở hữu transactional.id.
+1. Start worker A with `transactional.id` `payments-eos-worker-0`.
+2. Keep worker A running and processing transactions.
+3. Start worker B with the same `transactional.id`.
+4. Observe worker B calling `initTransactions` and receiving a new epoch.
+5. Worker A performs the next send/commit and gets fenced.
+6. Confirm only worker B continues owning `transactional.id`.
 
-Kết quả mong đợi:
+Expected results:
 
-- Worker A không thể tiếp tục commit transaction bằng epoch cũ.
-- Transaction chưa hoàn tất của A được coordinator phục hồi theo trạng thái commit/abort.
-- Worker B tiếp tục từ committed offset của consumer group.
-- Không có hai producer đồng thời hợp lệ cùng ghi dưới một transactional.id.
+- Worker A cannot continue committing transactions with the old epoch.
+- Unfinished transactions from A are recovered by the coordinator per commit/abort state.
+- Worker B resumes from the consumer group's committed offsets.
+- No two valid producers concurrently write under the same `transactional.id`.
 
-Không chạy thử nghiệm này bằng hai process trên topic nghiệp vụ. Đây là bài lab có chủ đích làm producer cũ mất quyền hoạt động.
+Do not run this two-process experiment on business topics. This is a lab exercise intentionally revoking an old producer's authority to operate.
 
-## 16. Giới hạn exactly-once với database và dịch vụ ngoài
+## 16. Exactly-once limits with databases and external services
 
-Kafka transaction chỉ nhóm các record Kafka và consumer offsets được gửi vào transaction. Giả sử worker vừa ghi output Kafka vừa cập nhật database:
+Kafka transactions only group Kafka records and consumer offsets sent into the transaction. Suppose a worker both writes Kafka output and updates a database:
 
-1. Database commit thành công.
-2. Kafka transaction abort hoặc process crash trước commit.
-3. Input được đọc lại.
-4. Database side effect có thể chạy lần hai.
+1. Database commits successfully.
+2. Kafka transaction aborts or process crashes before commit.
+3. Input is re-read.
+4. Database side effect may run a second time.
 
-Kafka không thể rollback transaction database chỉ bằng abortTransaction. Để bảo vệ side effect ngoài Kafka, dùng một trong các mẫu:
+Kafka cannot roll back a database transaction simply via `abortTransaction`. To protect side effects outside Kafka, use one of these patterns:
 
-| Mẫu | Cách hoạt động |
+| Pattern | How it works |
 |---|---|
-| Inbox/idempotency key | Lưu eventId trong cùng transaction database với cập nhật nghiệp vụ; replay bị bỏ qua |
-| Outbox | Ghi thay đổi nghiệp vụ và outbox row trong cùng database transaction; relay phát outbox sang Kafka |
-| Transactional integration | Dùng transaction manager phối hợp nếu hệ thống thực sự hỗ trợ cùng một transaction boundary |
-| Reconciliation | Đối chiếu trạng thái Kafka và hệ thống đích, sửa sai lệch theo quy trình có kiểm soát |
+| Inbox/idempotency key | Store `eventId` in the same database transaction as the business update; replays are skipped |
+| Outbox | Write business changes and an outbox row in the same database transaction; a relay publishes outbox to Kafka |
+| Transactional integration | Use a coordinated transaction manager if systems genuinely support a shared transaction boundary |
+| Reconciliation | Reconcile Kafka and target system states and fix discrepancies via controlled procedures |
 
-Không tuyên bố một ứng dụng đạt exactly-once end-to-end chỉ vì producer dùng transactional.id. Cần nêu rõ phạm vi: Kafka input offsets và Kafka output records, hay cả side effect database/HTTP.
+Do not claim an application achieves end-to-end exactly-once simply because the producer uses `transactional.id`. Clearly state the scope: Kafka input offsets and Kafka output records, or also database/HTTP side effects.
 
-## 17. Kafka Streams và exactly-once v2
+## 17. Kafka Streams and exactly-once v2
 
-Kafka Streams có thể quản lý transaction cho input offsets, output records và state store changelog. Cấu hình processing guarantee:
+Kafka Streams can manage transactions for input offsets, output records, and state store changelogs. Processing guarantee configuration:
 
 ~~~java
 Properties streamsProps = new Properties();
@@ -623,93 +623,93 @@ streamsProps.put(StreamsConfig.PROCESSING_GUARANTEE_CONFIG,
         StreamsConfig.EXACTLY_ONCE_V2);
 ~~~
 
-Với exactly-once v2, Kafka Streams điều phối transaction và offset cho topology. Ứng dụng vẫn cần kiểm tra các side effect ngoài Kafka, state store retention, throughput và transaction timeout. Không thêm thao tác database không transactional vào processor rồi giả định Kafka Streams tự đưa nó vào transaction.
+With `exactly_once_v2`, Kafka Streams coordinates transactions and offsets for the topology. Applications still must inspect external side effects outside Kafka, state store retention, throughput, and transaction timeouts. Do not add non-transactional database operations into a processor assuming Kafka Streams automatically includes them in its transaction.
 
-## 18. Các lỗi và tình huống cần nhận biết
+## 18. Errors and situations to recognize
 
-| Lỗi/hiện tượng | Ý nghĩa | Hành động |
+| Error/symptom | Meaning | Action |
 |---|---|---|
-| ProducerFencedException | Producer session cũ bị transactional.id epoch mới fence | Dừng producer cũ; không retry bằng instance đã bị fence |
-| InvalidProducerEpochException | Epoch không còn hợp lệ | Khởi tạo producer mới theo lifecycle đúng |
-| Transaction timed out | Transaction vượt transaction.timeout.ms hoặc coordinator không thể hoàn tất | Điều tra batch duration, broker và transaction coordinator |
-| Commit timeout / mất response | Client không biết chắc kết quả commit | Restart cùng transactional.id và xác minh output/offset từ Kafka |
-| Consumer không thấy output | Output có thể aborted hoặc consumer đang ở read_committed trước LSO | Kiểm tra transaction status/recovery và LSO behavior |
-| Consumer read_uncommitted thấy record không có ở read_committed | Record thuộc transaction aborted hoặc chưa commit | Không tính record đó là output nghiệp vụ đã commit |
-| Consumer group offset không tiến | Transaction abort hoặc sendOffsetsToTransaction chưa commit | Kiểm tra lỗi transaction, group metadata và rebalance |
-| LSO không tiến | Transaction mở lâu hoặc transaction coordinator chưa hoàn tất | Tìm producer transaction bị treo, timeout và coordinator log |
-| Hai instance liên tục fence nhau | Dùng chung transactional.id không đúng cách | Cấp transactional.id duy nhất cho từng logical shard |
+| `ProducerFencedException` | Old producer session fenced by a newer `transactional.id` epoch | Stop old producer; do not retry using the fenced instance |
+| `InvalidProducerEpochException` | Epoch is no longer valid | Initialize a new producer following proper lifecycle |
+| Transaction timed out | Transaction exceeded `transaction.timeout.ms` or coordinator could not finish | Investigate batch duration, brokers, and transaction coordinator |
+| Commit timeout / lost response | Client does not know commit outcome for sure | Restart with the same `transactional.id` and verify output/offsets from Kafka |
+| Consumer sees no output | Output may be aborted or consumer is in `read_committed` before LSO | Check transaction status/recovery and LSO behavior |
+| `read_uncommitted` consumer sees records absent in `read_committed` | Records belong to aborted or uncommitted transactions | Do not count those records as committed business output |
+| Consumer group offsets do not advance | Transaction aborted or `sendOffsetsToTransaction` uncommitted | Check transaction errors, group metadata, and rebalances |
+| LSO does not advance | Long-open transaction or transaction coordinator unfinished | Find hung producer transactions, timeouts, and coordinator logs |
+| Two instances continually fence each other | Improper sharing of `transactional.id` | Assign a unique `transactional.id` per logical shard |
 
-## 19. Quan sát và metrics
+## 19. Observability and metrics
 
-Trong mỗi lần thử, thu thập:
+In each run, collect:
 
-- Số transaction bắt đầu, commit và abort.
-- Transaction duration và commit latency.
-- Producer send error, retry, timeout và fencing exception.
-- Input group committed offset theo partition.
+- Number of transactions started, committed, and aborted.
+- Transaction duration and commit latency.
+- Producer send errors, retries, timeouts, and fencing exceptions.
+- Input group committed offsets per partition.
 - Input consumer lag.
-- Output eventId visible với read_committed.
-- Output eventId visible với read_uncommitted.
-- Thời gian từ process restart đến khi transaction recovery hoàn tất.
-- Trạng thái LSO nếu có công cụ/metric broker phù hợp.
+- Output `eventId` values visible to `read_committed`.
+- Output `eventId` values visible to `read_uncommitted`.
+- Elapsed time from process restart until transaction recovery completes.
+- LSO state if suitable broker tools/metrics are available.
 
-Log ứng dụng nên chứa transaction attempt ID, transactional.id (không chứa credential), eventId, input topic/partition/offset, output topic/partition/offset và crash point. Điều này giúp nối một lần input với transaction output và offset commit.
+Application logs should contain transaction attempt ID, `transactional.id` (without credentials), `eventId`, input topic/partition/offset, output topic/partition/offset, and crash point. This helps correlate an input attempt with transaction output and offset commit.
 
-Không dùng số record read_uncommitted làm số lượng kết quả nghiệp vụ. Với transaction abort, record có thể tồn tại trong log nhưng không được xem là committed output.
+Do not use the `read_uncommitted` record count as the business result count. With aborted transactions, records may exist in the log yet not count as committed output.
 
-## 20. Quy trình chạy lab đầy đủ
+## 20. Full lab execution procedure
 
-1. Tạo hai topic input/output và một consumer group riêng; kiểm tra internal topic replication phù hợp với cluster.
-2. Gửi 10 input event có eventId duy nhất, ghi lại offset.
-3. Chạy worker với transactional.id ổn định và CRASH_AT=AFTER_OUTPUT_ACK.
-4. Xác nhận process dừng đột ngột.
-5. Đọc output bằng read_uncommitted để quan sát record đã append; ghi nhận nếu read_committed đang chờ LSO.
-6. Xóa CRASH_AT và restart cùng transactional.id để initTransactions phục hồi transaction cũ; không reset offset.
-7. Sau khi recovery hoàn tất, đọc output bằng read_committed và read_uncommitted; ghi lại khác biệt.
-8. Kiểm tra input group offset chưa tiến qua batch bị abort.
-9. Chờ worker xử lý xong và consumer lag về 0; xác nhận mỗi input event có một output committed.
-10. Lặp lại với AFTER_OFFSETS_SENT và AFTER_COMMIT.
-11. Chạy hai worker cùng transactional.id để quan sát fencing.
-12. Chạy baseline at-least-once để so sánh duplicate khi crash sau output trước offset commit.
-13. Lưu bảng kết quả và phân loại record aborted, committed, replayed và duplicate.
+1. Create two input/output topics and a dedicated consumer group; verify internal topic replication suits the cluster.
+2. Send 10 input events with unique `eventId` values and record offsets.
+3. Run the worker with a stable `transactional.id` and `CRASH_AT=AFTER_OUTPUT_ACK`.
+4. Confirm the process halts abruptly.
+5. Read output with `read_uncommitted` to observe appended records; note if `read_committed` is waiting on LSO.
+6. Clear `CRASH_AT` and restart with the same `transactional.id` so `initTransactions` recovers the old transaction; do not reset offsets.
+7. Once recovery completes, read output with `read_committed` and `read_uncommitted`; record the difference.
+8. Verify input group offsets have not advanced past the aborted batch.
+9. Wait for the worker to finish processing and consumer lag to reach 0; confirm each input event has one committed output.
+10. Repeat with `AFTER_OFFSETS_SENT` and `AFTER_COMMIT`.
+11. Run two workers with the same `transactional.id` to observe fencing.
+12. Run the at-least-once baseline to compare duplicates when crashing after output before offset commit.
+13. Save the result table and classify aborted, committed, replayed, and duplicate records.
 
-## 21. Biểu mẫu ghi kết quả
+## 21. Result recording template
 
-| Lần chạy | Crash point | Input offset trước | Output read_committed | Output read_uncommitted | Input offset sau recovery | Kết luận |
+| Run | Crash point | Input offset before | `read_committed` output | `read_uncommitted` output | Input offset after recovery | Conclusion |
 |---|---|---:|---|---|---:|---|
-| 1 | AFTER_OUTPUT_ACK | 0 |  |  |  |  |
-| 2 | AFTER_OFFSETS_SENT |  |  |  |  |  |
-| 3 | AFTER_COMMIT |  |  |  |  |  |
-| 4 | Commit response bị mất |  |  |  |  |  |
+| 1 | `AFTER_OUTPUT_ACK` | 0 |  |  |  |  |
+| 2 | `AFTER_OFFSETS_SENT` |  |  |  |  |  |
+| 3 | `AFTER_COMMIT` |  |  |  |  |  |
+| 4 | Commit response lost |  |  |  |  |  |
 
-Khi điền bảng, dùng eventId làm khóa đối chiếu. Không chỉ đếm record vì một input có thể tạo nhiều output hợp lệ trong các bài toán thực tế; với bài lab này, quy tắc là một input event tạo một output event.
+When filling out the table, use `eventId` as the reconciliation key. Do not just count records because one input can legitimately produce multiple outputs in real workloads; for this lab, the rule is one input event produces one output event.
 
-## 22. Tiêu chí hoàn thành
+## 22. Completion criteria
 
-- Giải thích được vì sao output và input offset phải nằm trong cùng Kafka transaction.
-- Cấu hình transactional.id ổn định và gọi initTransactions trước khi gửi.
-- Dùng beginTransaction, send output, sendOffsetsToTransaction và commitTransaction đúng thứ tự.
-- Tắt auto commit và không commit offset độc lập trong luồng EOS.
-- Dùng read_committed để xác định output đã commit.
-- Giải thích vì sao read_uncommitted có thể thấy record aborted.
-- Thử crash sau output ack và trước commit; chứng minh input được replay nhưng output aborted không visible với read_committed.
-- Thử crash sau commit; chứng minh offset và output đã commit cùng nhau.
-- Nhận biết ProducerFencedException và xử lý producer zombie.
-- Nêu rõ exactly-once Kafka-to-Kafka không bao gồm side effect database/HTTP.
+- Explain why output and input offsets must be in the same Kafka transaction.
+- Configure a stable `transactional.id` and call `initTransactions` before sending.
+- Use `beginTransaction`, send output, `sendOffsetsToTransaction`, and `commitTransaction` in the right order.
+- Disable auto commit and do not commit offsets independently in an EOS flow.
+- Use `read_committed` to determine committed output.
+- Explain why `read_uncommitted` can see aborted records.
+- Test crashing after output ack and before commit; prove input is replayed yet aborted output is invisible to `read_committed`.
+- Test crashing after commit; prove offsets and output committed together.
+- Recognize `ProducerFencedException` and handle zombie producers.
+- Clearly state that Kafka-to-Kafka exactly-once excludes database/HTTP side effects.
 
-## 23. Ghi nhớ
+## 23. Takeaways
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| transactional.id | Định danh logical producer qua restart và hỗ trợ fencing/recovery |
-| initTransactions | Đăng ký producer epoch và xử lý transaction cũ |
-| beginTransaction | Bắt đầu nhóm thao tác nguyên tử |
-| send | Ghi output transactional |
-| sendOffsetsToTransaction | Gộp input offsets vào transaction |
-| commitTransaction | Làm output và offsets cùng có hiệu lực |
-| abortTransaction | Hủy output và offset của transaction chưa commit |
-| read_committed | Chỉ đọc output transactional đã commit |
-| read_uncommitted | Có thể thấy record aborted/chưa commit |
-| Producer fencing | Ngăn producer cũ tiếp tục ghi bằng epoch đã lỗi thời |
+| `transactional.id` | Identifies a logical producer across restarts and supports fencing/recovery |
+| `initTransactions` | Registers producer epoch and resolves old transactions |
+| `beginTransaction` | Starts an atomic group of operations |
+| `send` | Writes transactional output |
+| `sendOffsetsToTransaction` | Includes input offsets in the transaction |
+| `commitTransaction` | Makes output and offsets take effect together |
+| `abortTransaction` | Cancels output and offsets of an uncommitted transaction |
+| `read_committed` | Reads only committed transactional output |
+| `read_uncommitted` | May see aborted/uncommitted records |
+| Producer fencing | Prevents an old producer from continuing to write with a stale epoch |
 
-Thử nghiệm crash chỉ chứng minh exactly-once khi kiểm tra đồng thời output visibility và input committed offset. Với Kafka transaction, crash trước commit làm transaction abort và input được replay; commit thành công làm output cùng offset có hiệu lực. Kết quả này áp dụng cho luồng Kafka-to-Kafka. Mọi side effect ngoài Kafka vẫn cần transaction hoặc idempotency riêng.
+Crash testing only proves exactly-once when checking both output visibility and input committed offsets simultaneously. With Kafka transactions, a crash before commit aborts the transaction and replays input; a successful commit makes output and offsets take effect together. This result applies to Kafka-to-Kafka flows. Any side effects outside Kafka still require their own transactions or idempotency.

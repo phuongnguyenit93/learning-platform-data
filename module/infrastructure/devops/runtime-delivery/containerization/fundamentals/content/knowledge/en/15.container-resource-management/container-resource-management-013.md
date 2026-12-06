@@ -1,136 +1,136 @@
-# JVM nhận diện giới hạn container và cách dành bộ nhớ ngoài Java heap
+# JVM Container Limit Awareness and Reserving Memory Outside the Java Heap
 
-Java Virtual Machine (JVM) chạy trong container phải lập kế hoạch bộ nhớ dựa trên giới hạn mà kernel áp dụng cho container, thay vì chỉ nhìn dung lượng RAM của máy host. Trên Linux, các giới hạn này thường được biểu diễn qua cgroups. Những phiên bản JVM có hỗ trợ container có thể đọc giới hạn CPU và memory từ cgroup để điều chỉnh heap mặc định, số bộ xử lý mà runtime báo cho ứng dụng và một số quyết định ergonomic khác.
+A Java Virtual Machine (JVM) running inside a container must plan memory based on the limits the kernel enforces on the container, rather than looking solely at the host machine's total RAM. On Linux, these limits are typically expressed via cgroups. Container-aware JVM versions can read CPU and memory limits from cgroups to adjust default heap sizing, the processor count the runtime reports to the application, and other ergonomic decisions.
 
-Tuy nhiên, giới hạn bộ nhớ container áp dụng cho tổng mức sử dụng được kernel tính cho cgroup, không chỉ Java heap. Ngoài heap, JVM còn cần metaspace, code cache, thread stacks, direct buffers, cấu trúc dữ liệu của garbage collector, bộ nhớ native của thư viện và các vùng ánh xạ file. Nếu đặt Xmx gần bằng memory limit, tiến trình có thể bị kernel OOM killer dừng dù heap chưa đầy. Vì vậy, cần dành một phần ngân sách cho bộ nhớ ngoài heap, đo mức sử dụng thực tế và kiểm tra cách JVM nhận diện cgroup trên đúng phiên bản JDK.
+However, a container's memory limit applies to total usage charged by the kernel to the cgroup, not just the Java heap. Beyond heap, the JVM also needs metaspace, code cache, thread stacks, direct buffers, garbage collector data structures, native library memory, and memory-mapped file regions. If Xmx is set close to the memory limit, the process can be terminated by the kernel OOM killer even before the heap fills up. Therefore, you must reserve budget for off-heap memory, measure real usage, and verify how the JVM detects cgroups on your exact JDK version.
 
-Trong chương **Giới hạn tài nguyên và đọc hành vi của cgroups**, người học tìm hiểu cách kernel phân phối tài nguyên cho container và cách quan sát giới hạn có hiệu lực. Nội dung thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nơi người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+In the chapter **Resource Limits and Reading cgroups Behavior**, learners study how the kernel allocates resources to containers and how to observe effective limits. This content belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, where learners practice building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle.
 
-## 1. JVM nhìn thấy tài nguyên của container như thế nào?
+## 1. How Does the JVM See Container Resources?
 
-Container Linux thường chạy trong các cgroup riêng. Cgroup cho phép kernel theo dõi và giới hạn mức sử dụng tài nguyên của một nhóm tiến trình. Với bộ nhớ, giới hạn có thể đặt ở memory controller; với CPU, cgroup có thể giới hạn thời gian CPU, trọng số cạnh tranh hoặc tập CPU được phép.
+Linux containers typically run inside dedicated cgroups. Cgroups allow the kernel to track and limit resource usage for a group of processes. For memory, limits can be set in the memory controller; for CPU, cgroups can restrict CPU time, contention weight, or the allowed CPU set.
 
-Trước đây, một số JVM chỉ dựa vào thông tin hệ thống host như tổng RAM và số CPU logic. Trong container, điều này có thể dẫn đến quyết định không phù hợp: JVM tưởng máy có hàng chục gigabyte RAM dù container chỉ được cấp vài gigabyte, hoặc tưởng có nhiều CPU hơn quota được phép sử dụng.
+Previously, some JVMs relied solely on host-level system information such as total RAM and logical CPU count. Inside containers, this could lead to poor decisions: the JVM assumed the machine had tens of gigabytes of RAM when the container was only given a few gigabytes, or assumed it had more CPUs than its quota permitted.
 
-Các bản OpenJDK hiện đại có khả năng nhận diện container trên Linux. Tùy phiên bản JDK, vendor, kernel và cgroup version, JVM có thể đọc:
+Modern OpenJDK builds include Linux container awareness. Depending on JDK version, vendor, kernel, and cgroup version, the JVM can read:
 
-- Giới hạn memory của cgroup để tính dung lượng RAM mà JVM xem là có thể sử dụng.
-- CPU quota và period để ước tính số CPU có sẵn.
-- Cpuset để xác định tập CPU logic mà tiến trình được phép chạy.
-- Các thông tin hệ thống liên quan khác phục vụ lựa chọn mặc định của runtime.
+- Cgroup memory limits to compute the amount of RAM the JVM treats as available.
+- CPU quota and period to estimate available CPUs.
+- Cpuset to determine the set of logical CPUs the process is allowed to run on.
+- Other system details used for runtime default selection.
 
-Trên các phiên bản hỗ trợ, tính năng container support thường được bật mặc định. Một số bản JDK cũ hoặc bản phân phối đã tùy biến có thể có hành vi khác. Cần xác minh đúng bản Java chạy trong image, không suy luận chỉ từ phiên bản Java ghi trong mã nguồn dự án.
+On supported versions, container support is typically enabled by default. Some older JDK builds or customized distributions may behave differently. Verify the exact Java build running inside the image rather than inferring solely from the Java version listed in project source code.
 
-### 1.1. Cgroup v1 và cgroup v2
+### 1.1. Cgroup v1 and Cgroup v2
 
-Linux có hai thế hệ hierarchy cgroup thường gặp:
+Linux has two common cgroup hierarchy generations:
 
-- **Cgroup v1:** các controller như memory, cpu và cpuset có thể được mount trên các hierarchy riêng.
-- **Cgroup v2:** dùng một hierarchy thống nhất, với các file điều khiển và thống kê theo từng controller.
+- **Cgroup v1:** controllers such as memory, cpu, and cpuset can be mounted on separate hierarchies.
+- **Cgroup v2:** uses a unified hierarchy, with control and statistics files per controller.
 
-Các file bộ nhớ thường được dùng để kiểm tra:
+Memory files commonly inspected:
 
-| Cgroup | File giới hạn | File mức sử dụng hoặc sự kiện |
+| Cgroup | Limit File | Usage or Event Files |
 |---|---|---|
 | v2 | memory.max | memory.current, memory.events |
 | v1 | memory.limit_in_bytes | memory.usage_in_bytes, memory.failcnt |
 
-Đường dẫn thực tế phụ thuộc cgroup mount, cgroup namespace, systemd và runtime. Container có thể chỉ nhìn thấy một phần hierarchy. Không giả định đường dẫn luôn là /sys/fs/cgroup/memory hoặc /sys/fs/cgroup của mọi hệ thống.
+Actual paths depend on cgroup mounts, cgroup namespaces, systemd, and the runtime. A container may see only part of the hierarchy. Do not assume the path is always /sys/fs/cgroup/memory or /sys/fs/cgroup across every system.
 
-### 1.2. JVM container support và phiên bản JDK
+### 1.2. JVM Container Support and JDK Versions
 
-Khả năng đọc cgroup phụ thuộc phiên bản JDK và bản build. Các JDK hiện đại đã cải thiện đáng kể việc nhận diện container và hỗ trợ cgroup v2. Một số bản Java 8 cũ có cơ chế hoặc tên tùy chọn khác với JDK mới.
+Cgroup detection capabilities depend on JDK version and build. Modern JDKs have significantly improved container detection and cgroup v2 support. Some older Java 8 builds use different mechanisms or flag names compared to newer JDKs.
 
-Khi nâng cấp hoặc thay image nền, cần kiểm tra:
+When upgrading or changing base images, check:
 
-- Phiên bản Java thực tế và nhà cung cấp JDK.
-- JVM có bật container support hay không.
-- Cgroup version trên host.
-- JVM có đọc đúng memory limit và CPU quota không.
-- Các tùy chọn ergonomic có bị ghi đè bằng Xmx, MaxRAM hoặc ActiveProcessorCount không.
+- Actual Java version and JDK vendor.
+- Whether the JVM enables container support.
+- Cgroup version on the host.
+- Whether the JVM reads the memory limit and CPU quota correctly.
+- Whether ergonomic options are overridden by Xmx, MaxRAM, or ActiveProcessorCount.
 
-Không nên copy cờ JVM từ một bài hướng dẫn cũ mà chưa xác minh cờ đó còn được hỗ trợ trong bản JDK đang chạy.
+Do not copy JVM flags from an outdated guide without verifying those flags are still supported in the running JDK build.
 
-## 2. Container memory limit không phải Java heap limit
+## 2. Container Memory Limit Is Not Java Heap Limit
 
-Memory limit của container là giới hạn ở cấp kernel/cgroup. JVM heap chỉ là một thành phần của tổng mức sử dụng bộ nhớ. Một ứng dụng Java còn tiêu thụ bộ nhớ ở nhiều vùng khác:
+A container's memory limit is a kernel/cgroup-level limit. The JVM heap is only one component of total memory usage. A Java application also consumes memory across many other regions:
 
-| Vùng bộ nhớ | Nội dung |
+| Memory Region | Contents |
 |---|---|
-| Java heap | Đối tượng Java được cấp phát và quản lý bởi garbage collector |
-| Metaspace | Metadata của class, method và cấu trúc liên quan của JVM |
-| Code cache | Mã máy được JIT compiler tạo ra |
-| Thread stacks | Stack riêng của từng thread |
-| Direct buffers | Bộ nhớ ngoài heap dùng bởi NIO và thư viện networking |
-| GC native memory | Cấu trúc quản lý heap, remembered sets, mark bitmap và dữ liệu collector |
-| JNI/native libraries | Bộ nhớ do thư viện native hoặc mã JNI cấp phát |
-| Memory-mapped files | Các vùng file được ánh xạ vào không gian địa chỉ tiến trình |
-| JVM internal | Cấu trúc runtime, symbol, compiler, class loader và dữ liệu nội bộ khác |
+| Java heap | Java objects allocated and managed by the garbage collector |
+| Metaspace | Class metadata, method metadata, and related JVM structures |
+| Code cache | Machine code compiled by the JIT compiler |
+| Thread stacks | Per-thread stacks |
+| Direct buffers | Off-heap memory used by NIO and networking libraries |
+| GC native memory | Heap management structures, remembered sets, mark bitmaps, and collector data |
+| JNI/native libraries | Memory allocated by native libraries or JNI code |
+| Memory-mapped files | File regions mapped into the process address space |
+| JVM internal | Runtime structures, symbols, compilers, class loaders, and other internal data |
 
-Kernel có thể tính nhiều loại trang bộ nhớ resident, cache và vùng native vào mức sử dụng cgroup. Chi tiết hạch toán phụ thuộc kernel và controller. Vì vậy, không thể lấy giá trị heap used trong JMX rồi coi đó là tổng RAM container đang dùng.
+The kernel can charge multiple types of resident pages, caches, and native regions toward cgroup usage. Accounting details depend on the kernel and controller. Thus, you cannot take the heap used metric from JMX and treat it as the total RAM consumed by the container.
 
-### 2.1. Heap used, heap committed và heap max
+### 2.1. Heap Used, Heap Committed, and Heap Max
 
-Ba giá trị heap cần phân biệt:
+Distinguish three heap values:
 
-- **Used:** lượng heap hiện đang chứa đối tượng đã cấp phát.
-- **Committed:** lượng heap JVM đã cam kết có thể sử dụng mà không cần xin thêm từ hệ điều hành ngay lập tức.
-- **Max:** giới hạn heap tối đa mà JVM được phép mở rộng tới.
+- **Used:** the amount of heap currently holding allocated objects.
+- **Committed:** the amount of heap the JVM has committed for use without immediately requesting more from the OS.
+- **Max:** the maximum heap size to which the JVM is allowed to expand.
 
-Heap committed có thể lớn hơn heap used. Heap max thường do Xmx hoặc ergonomic sizing quyết định. Dù heap used thấp, JVM vẫn có thể giữ vùng committed; tổng resident memory của tiến trình còn phụ thuộc native allocations và các vùng khác.
+Heap committed can exceed heap used. Heap max is typically determined by Xmx or ergonomic sizing. Even when heap used is low, the JVM may retain committed regions; total resident memory of the process also depends on native allocations and other regions.
 
-### 2.2. Vì sao Xmx bằng memory limit là cấu hình nguy hiểm?
+### 2.2. Why Is Setting Xmx Equal to Memory Limit Dangerous?
 
-Giả sử container có memory limit 1 GiB và JVM được đặt:
+Suppose a container has a 1 GiB memory limit and the JVM is launched with:
 
 ~~~bash
 java -Xmx1g -jar app.jar
 ~~~
 
-JVM có thể dùng gần 1 GiB cho heap. Khi cộng metaspace, thread stacks, direct buffers, code cache, GC metadata, thư viện native và các tiến trình phụ trong cùng cgroup, tổng memory usage có thể vượt 1 GiB. Kernel có thể kích hoạt OOM kill trước khi heap chạm Xmx.
+The JVM can consume nearly 1 GiB for heap alone. When combined with metaspace, thread stacks, direct buffers, code cache, GC metadata, native libraries, and auxiliary processes in the same cgroup, total memory usage can exceed 1 GiB. The kernel can trigger an OOM kill before the heap ever hits Xmx.
 
-Khi kernel gửi SIGKILL, JVM không có cơ hội tạo một OutOfMemoryError thông thường hoặc ghi heap dump. Vì vậy, log không nhất thiết có thông báo Java heap space dù container bị dừng vì thiếu bộ nhớ.
+When the kernel sends SIGKILL, the JVM has no chance to throw a normal OutOfMemoryError or write a heap dump. Consequently, logs may not contain any Java heap space error even though the container stopped due to memory exhaustion.
 
-## 3. JVM tính heap theo giới hạn container
+## 3. How the JVM Sizes Heap from Container Limits
 
-JVM có thể dùng thông tin memory khả dụng để chọn heap ban đầu và heap tối đa theo ergonomic defaults. Người vận hành có thể điều chỉnh bằng các tùy chọn:
+The JVM can use available memory information to select initial and maximum heap sizes via ergonomic defaults. Operators can tune this using options:
 
-- Xms: kích thước heap ban đầu hoặc tối thiểu được cam kết.
-- Xmx: kích thước heap tối đa.
-- MaxRAMPercentage: tỷ lệ phần trăm của RAM JVM nhận diện được dùng làm giới hạn heap tối đa khi không có Xmx ghi đè.
-- InitialRAMPercentage: tỷ lệ dùng để tính heap ban đầu theo ergonomic sizing.
-- MinRAMPercentage: tỷ lệ liên quan đến heap tối đa trong các trường hợp dung lượng RAM nhỏ theo quy tắc của JVM.
-- MaxRAM: giới hạn RAM mà JVM dùng làm cơ sở tính ergonomic sizing.
+- Xms: initial or minimum committed heap size.
+- Xmx: maximum heap size.
+- MaxRAMPercentage: percentage of JVM-detected RAM used as the maximum heap limit when no Xmx overrides it.
+- InitialRAMPercentage: percentage used to compute initial heap under ergonomic sizing.
+- MinRAMPercentage: percentage governing maximum heap in low-RAM scenarios per JVM rules.
+- MaxRAM: RAM ceiling used by the JVM as the basis for ergonomic calculations.
 
-Các cờ phần trăm được hỗ trợ trên nhiều JDK hiện đại; giá trị mặc định và quy tắc cụ thể có thể thay đổi theo phiên bản, kiến trúc và loại JVM. Hãy kiểm tra cờ thực tế bằng PrintFlagsFinal hoặc tài liệu của vendor.
+Percentage flags are supported on many modern JDKs; defaults and exact rules can vary by version, architecture, and JVM implementation. Verify active flags via PrintFlagsFinal or vendor documentation.
 
 ### 3.1. MaxRAMPercentage
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -XX:MaxRAMPercentage=60.0 -jar app.jar
 ~~~
 
-Nếu JVM nhận diện memory limit là 1 GiB và không có cờ khác ghi đè, MaxRAMPercentage=60.0 đặt mục tiêu heap max theo tỷ lệ 60% của dung lượng RAM được JVM dùng cho ergonomic sizing. Phần còn lại phải đủ cho non-heap/native memory và headroom.
+If the JVM detects a 1 GiB memory limit and no other flag overrides it, MaxRAMPercentage=60.0 targets a max heap equal to 60% of the RAM detected by the JVM for ergonomic sizing. The remainder must accommodate non-heap/native memory and headroom.
 
-Không có một tỷ lệ tối ưu cho mọi ứng dụng. Ứng dụng dùng nhiều direct buffer hoặc nhiều thread có thể cần tỷ lệ heap thấp hơn. Ứng dụng tạo nhiều đối tượng Java nhưng ít native memory có thể cần tỷ lệ heap cao hơn sau khi đo.
+No single percentage is optimal for all applications. Applications using heavy direct buffers or many threads may need a lower heap percentage. Applications creating many Java objects with minimal native memory may need a higher heap percentage after measuring.
 
-### 3.2. Xmx và MaxRAMPercentage
+### 3.2. Xmx and MaxRAMPercentage
 
-Nếu Xmx được chỉ định rõ, nó thường quyết định heap max thay cho giá trị tính theo MaxRAMPercentage. Vì vậy, cấu hình cả hai có thể gây nhầm lẫn. Khi cần sizing theo tỷ lệ container, thường nên dùng MaxRAMPercentage và không đặt Xmx cố định, trừ khi có lý do vận hành rõ ràng.
+If Xmx is explicitly specified, it generally determines max heap instead of the MaxRAMPercentage calculation. Configuring both can therefore cause confusion. When sizing proportionally to container limits, it is usually best to use MaxRAMPercentage without a fixed Xmx, unless an operational reason dictates otherwise.
 
-Nếu ứng dụng cần Xmx cố định, hãy tính nó từ ngân sách tổng và kiểm tra khi memory limit thay đổi. Một Xmx phù hợp với container 4 GiB có thể không phù hợp khi cùng image được chạy trong container 1 GiB.
+If the application requires a fixed Xmx, calculate it from the total budget and re-check whenever the memory limit changes. An Xmx suited for a 4 GiB container may be unsafe when the same image runs in a 1 GiB container.
 
-### 3.3. MaxRAM không phải giới hạn cgroup
+### 3.3. MaxRAM Is Not a Cgroup Limit
 
-MaxRAM cho JVM biết mức RAM tối đa cần dùng trong tính toán ergonomic. Nó không tạo memory limit cho container và không thay thế Docker memory limit hoặc cgroup configuration.
+MaxRAM tells the JVM the upper RAM bound to use in ergonomic calculations. It does not impose a memory limit on the container and does not replace Docker memory limits or cgroup configuration.
 
-Nếu cgroup không có memory limit, JVM có thể dựa trên thông tin host hoặc MaxRAM tùy phiên bản và cấu hình. Không dùng MaxRAM để thay thế việc đặt resource limit ở runtime.
+If the cgroup has no memory limit, the JVM may fall back on host memory or MaxRAM depending on version and settings. Do not use MaxRAM as a substitute for setting runtime resource limits.
 
-## 4. Dành ngân sách cho bộ nhớ ngoài Java heap
+## 4. Reserving Budget for Memory Outside the Java Heap
 
-Khi thiết kế container Java, cần tính tổng bộ nhớ theo dạng ngân sách:
+When designing a Java container, plan total memory as a budget:
 
 ~~~text
 Container memory limit
@@ -140,89 +140,89 @@ Container memory limit
   + Thread stacks
   + Direct buffers
   + GC/JVM native memory
-  + JNI và native libraries
-  + Memory-mapped pages và cache được tính vào cgroup
+  + JNI and native libraries
+  + Memory-mapped pages and cgroup-accounted cache
   + Headroom
 ~~~
 
-Đây là mô hình lập kế hoạch, không phải công thức hạch toán chính xác. Một số vùng có thể chia sẻ hoặc được kernel hạch toán theo cách khác; reserved virtual address space cũng không đồng nghĩa toàn bộ dung lượng đã trở thành resident memory.
+This is a planning model, not an exact accounting formula. Certain regions may be shared or accounted differently by the kernel; reserved virtual address space also does not mean all of it has become resident memory.
 
-### 4.1. Ví dụ ngân sách container 1 GiB
+### 4.1. Example 1 GiB Container Budget
 
-Giả sử service chạy trong container có giới hạn 1 GiB. Một cấu hình khởi đầu có thể dành khoảng 50% cho heap và giữ phần còn lại cho các vùng khác:
+Suppose a service runs in a container with a 1 GiB limit. A starting configuration might allocate about 50% to heap and keep the remainder for other regions:
 
-| Thành phần | Ngân sách minh họa |
+| Component | Illustrative Budget |
 |---|---:|
 | Java heap max | 512 MiB |
 | Direct memory cap | 128 MiB |
 | Metaspace cap | 128 MiB |
-| Thread stacks, code cache, GC, JNI/native và vùng khác | 160 MiB |
-| Headroom cho dao động, page cache và hoạt động hệ thống | 96 MiB |
-| Tổng | 1.024 MiB |
+| Thread stacks, code cache, GC, JNI/native, and other regions | 160 MiB |
+| Headroom for fluctuations, page cache, and system activity | 96 MiB |
+| Total | 1,024 MiB |
 
-Các con số chỉ minh họa cách chia ngân sách. Không phải mọi thành phần đều đạt đúng mức cap cùng lúc; một số vùng có thể cần nhiều hơn. Nếu ứng dụng có hàng trăm thread, nhiều direct buffer hoặc thư viện native lớn, phải đo lại và điều chỉnh.
+These numbers only illustrate budget breakdown. Not every component hits its cap simultaneously; some regions may require more. If an application has hundreds of threads, heavy direct buffers, or large native libraries, re-measure and adjust.
 
-Không nên cộng kích thước reserved của code cache hoặc thread stack như thể toàn bộ đã resident. Ngược lại, cũng không được bỏ qua các trang native thực tế đã được cấp phát và tính vào cgroup.
+Do not add reserved sizes of code cache or thread stacks as if they were fully resident. Conversely, do not ignore native pages that actually become allocated and charged to the cgroup.
 
-## 5. Các vùng non-heap và cách giới hạn
+## 5. Non-Heap Regions and How to Bound Them
 
 ### 5.1. Metaspace
 
-Metaspace lưu metadata của class trong native memory. Ứng dụng có nhiều class, class loader động, proxy, framework hoặc hot reload có thể dùng metaspace đáng kể.
+Metaspace stores class metadata in native memory. Applications with many classes, dynamic class loaders, proxies, frameworks, or hot reloading can consume substantial metaspace.
 
-Có thể đặt giới hạn:
+You can set a cap:
 
 ~~~bash
 -XX:MaxMetaspaceSize=128m
 ~~~
 
-Giới hạn quá thấp có thể gây OutOfMemoryError: Metaspace dù Java heap còn nhiều. Hãy quan sát metaspace used/committed và vòng đời class loader trước khi đặt cap.
+Too low a limit can trigger OutOfMemoryError: Metaspace even with plenty of Java heap free. Observe metaspace used/committed and class loader lifecycles before setting a cap.
 
-### 5.2. Direct buffers
+### 5.2. Direct Buffers
 
-NIO và nhiều thư viện networking có thể cấp phát direct ByteBuffer ngoài Java heap. Các buffer này hữu ích để giảm copy trong I/O nhưng vẫn tiêu thụ native memory và bị tính vào ngân sách container.
+NIO and many networking libraries can allocate direct ByteBuffers outside the Java heap. These buffers help reduce copying during I/O, yet still consume native memory and count against the container budget.
 
-Có thể giới hạn tổng dung lượng direct buffer được JVM quản lý bằng:
+You can cap total JVM-managed direct buffer capacity with:
 
 ~~~bash
 -XX:MaxDirectMemorySize=128m
 ~~~
 
-Giới hạn này không bao phủ mọi allocation native. Một thư viện JNI hoặc native networking có thể cấp phát ngoài cơ chế direct buffer của JVM. Nếu cap quá thấp, ứng dụng có thể gặp OutOfMemoryError: Direct buffer memory dù heap còn trống.
+This limit does not cover all native allocations. A JNI library or native networking stack may allocate outside the JVM's direct buffer mechanism. If the cap is too low, the application may hit OutOfMemoryError: Direct buffer memory even when heap has space.
 
-### 5.3. Thread stacks
+### 5.3. Thread Stacks
 
-Mỗi thread Java thường có stack riêng. Kích thước stack được điều chỉnh bằng Xss:
+Each Java thread normally has its own stack. Stack size is tuned with Xss:
 
 ~~~bash
 -Xss512k
 ~~~
 
-Giảm Xss có thể giảm ngân sách stack khi ứng dụng có nhiều thread, nhưng stack quá nhỏ có thể gây StackOverflowError trong code có call depth lớn hoặc framework dùng nhiều stack frame. Kích thước stack được reserve và commit theo cách phụ thuộc JVM/OS; không nên nhân Xss với số thread rồi coi đó là mức resident memory chính xác.
+Lowering Xss can shrink stack budget when an application has many threads, yet too small a stack can trigger StackOverflowError in deep call chains or stack-heavy frameworks. Stacks are reserved and committed depending on the JVM/OS; do not multiply Xss by thread count and treat it as exact resident memory.
 
-Tối ưu số thread thường quan trọng không kém việc giảm Xss. Thread pool không giới hạn có thể làm tăng stack memory, native thread metadata và áp lực scheduler.
+Optimizing thread count is often just as important as lowering Xss. Unbounded thread pools increase stack memory, native thread metadata, and scheduler pressure.
 
-### 5.4. Code cache
+### 5.4. Code Cache
 
-JIT compiler lưu mã máy đã biên dịch trong code cache. JVM có thể reserve một vùng địa chỉ cho code cache và commit theo nhu cầu. Có thể điều chỉnh bằng ReservedCodeCacheSize, nhưng giới hạn quá thấp có thể làm JIT không biên dịch thêm được hoặc ảnh hưởng hiệu năng.
+The JIT compiler stores compiled machine code in the code cache. The JVM may reserve an address range for code cache and commit as needed. It can be tuned via ReservedCodeCacheSize, though setting it too low can prevent further JIT compilation or hurt performance.
 
-Chỉ điều chỉnh code cache khi có số liệu và hiểu hành vi compiler. Không lấy dung lượng reserve làm mức RSS thực tế.
+Tune code cache only when you have measurements and understand compiler behavior. Do not treat reserved capacity as actual RSS.
 
-### 5.5. GC và JVM internal
+### 5.5. GC and JVM Internals
 
-Garbage collector cần các cấu trúc native để theo dõi vùng heap, marking, remembered set, card table, region metadata và các dữ liệu nội bộ khác. Mức sử dụng phụ thuộc collector, kích thước heap, số CPU và đặc tính workload.
+The garbage collector requires native structures to track heap regions, marking, remembered sets, card tables, region metadata, and other internal state. Usage depends on collector, heap size, CPU count, and workload characteristics.
 
-G1, ZGC, Shenandoah và các collector khác có đặc tính bộ nhớ khác nhau. Chuyển collector có thể làm thay đổi cả heap layout và native overhead. Khi chọn collector cho container nhỏ, cần benchmark trên đúng memory limit thay vì chỉ dựa vào heap size.
+G1, ZGC, Shenandoah, and other collectors have different memory profiles. Switching collectors can alter both heap layout and native overhead. When choosing a collector for small containers, benchmark under the exact memory limit rather than relying solely on heap size.
 
-### 5.6. JNI và thư viện native
+### 5.6. JNI and Native Libraries
 
-Thư viện native có thể cấp phát qua malloc hoặc allocator riêng, tạo thread native, ánh xạ file hoặc giữ cache ngoài heap. Những allocation này không nhất thiết xuất hiện trong chỉ số Java heap hay toàn bộ báo cáo heap dump.
+Native libraries can allocate via malloc or custom allocators, spawn native threads, map files, or hold caches off-heap. These allocations do not necessarily show up in Java heap metrics or standard heap dumps.
 
-Nếu RSS/cgroup memory cao hơn nhiều so với heap và các vùng JVM đã biết, kiểm tra JNI, native library, allocator, memory-mapped file và số thread. Không kết luận ngay đó là memory leak trong Java heap.
+If RSS/cgroup memory is much higher than heap plus known JVM regions, check JNI, native libraries, allocators, memory-mapped files, and thread counts. Do not immediately conclude it is a Java heap memory leak.
 
-## 6. Cấu hình Java container bằng Docker
+## 6. Configuring a Java Container with Docker
 
-Ví dụ chạy ứng dụng với memory limit 1 GiB và giới hạn heap theo phần trăm:
+Example running an application with a 1 GiB memory limit and percentage-based heap sizing:
 
 ~~~bash
 docker run -d \
@@ -232,11 +232,11 @@ docker run -d \
   example/orders-api:1.0
 ~~~
 
-JAVA_TOOL_OPTIONS được JVM đọc khi khởi động, giúp truyền tùy chọn mà không cần sửa command trong image. Giá trị ở ví dụ là điểm bắt đầu để minh họa ngân sách, cần điều chỉnh theo workload và JDK thực tế.
+JAVA_TOOL_OPTIONS is read by the JVM at startup, passing options without needing to modify the image's command. The example values are a starting point to illustrate budgeting; tune them to your real workload and JDK.
 
-Nếu image đã định nghĩa JAVA_TOOL_OPTIONS, hãy kiểm tra cách biến được ghép hoặc ghi đè trong môi trường triển khai. Tránh vô tình xóa các cờ cần thiết như truststore, timezone hoặc cấu hình runtime khác.
+If the image already defines JAVA_TOOL_OPTIONS, check how variables are merged or overridden in the deployment environment. Avoid accidentally overwriting essential flags such as truststores, timezones, or other runtime settings.
 
-### 6.1. Cấu hình trong Docker Compose
+### 6.1. Configuring in Docker Compose
 
 ~~~yaml
 services:
@@ -251,11 +251,11 @@ services:
     restart: unless-stopped
 ~~~
 
-mem_limit đặt giới hạn memory cho service theo khả năng Compose/runtime. Cần kiểm tra cấu hình đã render và giới hạn thực tế trong container. Nếu dùng nền tảng điều phối hoặc Compose triển khai theo Swarm, cách khai báo resource limits có thể khác.
+mem_limit sets the service's memory limit as supported by Compose/runtime. Inspect the rendered configuration and actual limits inside the container. When using an orchestrator or deploying Compose via Swarm, resource limit declarations may differ.
 
-### 6.2. Đặt heap cố định khi cần
+### 6.2. Setting a Fixed Heap When Needed
 
-Nếu vận hành yêu cầu Xmx cố định, có thể dùng:
+If operations require a fixed Xmx, use:
 
 ~~~yaml
 services:
@@ -270,35 +270,35 @@ services:
         -XX:MaxMetaspaceSize=128m
 ~~~
 
-Xmx 512 MiB không có nghĩa phần còn lại chắc chắn đủ. Cần đo stack, code cache, GC, JNI, memory-mapped pages và headroom. Khi tăng số thread hoặc thay đổi collector, ngân sách cần được đánh giá lại.
+An Xmx of 512 MiB does not guarantee the remainder is enough. Measure stacks, code cache, GC, JNI, memory-mapped pages, and headroom. Re-evaluate the budget whenever thread counts increase or the collector changes.
 
-## 7. JVM nhận diện CPU container
+## 7. JVM Awareness of Container CPU
 
-Container support không chỉ liên quan đến memory. JVM cũng có thể xem CPU quota và cpuset để quyết định số bộ xử lý khả dụng. Điều này ảnh hưởng đến:
+Container support is not limited to memory. The JVM can also inspect CPU quota and cpuset to decide the available processor count. This affects:
 
 - Runtime.availableProcessors().
-- Kích thước mặc định của một số thread pool.
-- Số worker của garbage collector.
-- Mức song song của JIT compiler và các tác vụ runtime.
-- Các thư viện tự chọn concurrency dựa trên số processor.
+- Default sizes of several thread pools.
+- Garbage collector worker counts.
+- JIT compiler parallelism and runtime tasks.
+- Libraries that auto-configure concurrency based on processor count.
 
-Nếu container được giới hạn bằng cpuset-cpus hoặc CPU quota, JVM hiện đại có thể điều chỉnh số processor mà runtime báo cho ứng dụng. Tuy nhiên, cách làm tròn quota và nhận diện cgroup phụ thuộc phiên bản JDK.
+If a container is constrained by cpuset-cpus or CPU quota, modern JVMs can adjust the processor count reported to the application. However, quota rounding and cgroup detection depend on JDK version.
 
 ### 7.1. ActiveProcessorCount
 
-Có thể ép JVM dùng số processor nhất định bằng:
+You can force the JVM to use a specific processor count via:
 
 ~~~bash
 -XX:ActiveProcessorCount=2
 ~~~
 
-Tùy chọn này hữu ích khi cần điều chỉnh số CPU mà JVM dùng cho ergonomic decisions. Nó không tạo CPU quota, không pin thread vào CPU cụ thể và không thay thế cgroup CPU limit. Kernel vẫn áp dụng quota/cpuset đã cấu hình cho container.
+This option is useful when tuning the CPU count the JVM uses for ergonomic decisions. It does not create a CPU quota, does not pin threads to specific CPUs, and does not replace cgroup CPU limits. The kernel still enforces the quota/cpuset configured on the container.
 
-Không đặt ActiveProcessorCount lớn hơn năng lực CPU thực tế chỉ để tăng thread pool. Điều đó có thể khiến JVM tạo quá nhiều worker và làm tăng tranh chấp CPU.
+Do not set ActiveProcessorCount higher than real CPU capacity merely to enlarge thread pools. Doing so can cause the JVM to spawn too many workers and increase CPU contention.
 
-### 7.2. Kiểm tra processor count trong Java
+### 7.2. Checking Processor Count in Java
 
-Một đoạn code đơn giản:
+A simple snippet:
 
 ~~~java
 public class CpuInfo {
@@ -311,42 +311,42 @@ public class CpuInfo {
 }
 ~~~
 
-Chạy trong đúng container để biết JVM đang báo bao nhiêu processor cho ứng dụng. So sánh kết quả với cpuset và CPU quota mà runtime áp dụng.
+Run inside the exact container to see how many processors the JVM reports to the application. Compare the output against the cpuset and CPU quota enforced by the runtime.
 
-## 8. Kiểm tra JVM đang nhận diện memory limit nào
+## 8. Verifying Which Memory Limit the JVM Detects
 
-Không nên chỉ nhìn file cấu hình. Cần kiểm tra từ JVM đang chạy và cgroup của container.
+Do not rely only on configuration files. Inspect from the running JVM and the container's cgroup.
 
-### 8.1. Xem thông tin hệ thống JVM
+### 8.1. Viewing JVM System Information
 
-Trên các JDK hỗ trợ:
+On supporting JDKs:
 
 ~~~bash
 java -XshowSettings:system -version
 ~~~
 
-Output có thể hiển thị provider container, memory limit, CPU quota hoặc số processor khả dụng. Các mục cụ thể phụ thuộc phiên bản JDK và nền tảng.
+Output can display the container provider, memory limit, CPU quota, or available processor count. Exact entries depend on JDK version and platform.
 
-### 8.2. Xem các JVM flags
+### 8.2. Viewing JVM Flags
 
 ~~~bash
 java -XX:+PrintFlagsFinal -version 2>&1 | grep -E 'UseContainerSupport|MaxRAM|InitialRAMPercentage|MaxRAMPercentage|MaxHeapSize|ActiveProcessorCount'
 ~~~
 
-Lệnh giúp xem giá trị cuối cùng của một số cờ. Cần đọc cả trạng thái default/command-line trong output. Một số cờ không tồn tại trên bản Java cũ hoặc có tên khác.
+This command shows final values of selected flags. Inspect both default/command-line status in the output. Some flags do not exist or have different names in older Java versions.
 
-Với tiến trình đang chạy, dùng jcmd:
+For a running process, use jcmd:
 
 ~~~bash
 jcmd 1 VM.flags
 jcmd 1 VM.info
 ~~~
 
-PID 1 chỉ đúng nếu JVM là tiến trình PID 1 trong container. Nếu ứng dụng chạy dưới supervisor hoặc shell wrapper, xác định PID JVM thực tế trước.
+PID 1 is only correct if the JVM is PID 1 inside the container. If the app runs under a supervisor or shell wrapper, locate the actual JVM PID first.
 
-### 8.3. Kiểm tra cgroup memory trực tiếp
+### 8.3. Checking Cgroup Memory Directly
 
-Trên cgroup v2, trong container có thể xem:
+On cgroup v2, inside the container you can view:
 
 ~~~bash
 cat /sys/fs/cgroup/memory.max
@@ -354,9 +354,9 @@ cat /sys/fs/cgroup/memory.current
 cat /sys/fs/cgroup/memory.events
 ~~~
 
-memory.max thể hiện giới hạn tối đa; giá trị max biểu thị không có giới hạn cứng tại cgroup đó. memory.current là mức sử dụng hiện tại được kernel hạch toán. memory.events có các bộ đếm như high, max, oom và oom_kill tùy kernel.
+memory.max displays the maximum limit; max indicates no hard limit at that cgroup. memory.current is current kernel-accounted usage. memory.events contains counters such as high, max, oom, and oom_kill depending on the kernel.
 
-Trên cgroup v1, các file thường gặp:
+On cgroup v1, common files:
 
 ~~~bash
 cat /sys/fs/cgroup/memory/memory.limit_in_bytes
@@ -364,17 +364,17 @@ cat /sys/fs/cgroup/memory/memory.usage_in_bytes
 cat /sys/fs/cgroup/memory/memory.failcnt
 ~~~
 
-Đường dẫn có thể khác theo mount layout và cgroup namespace. Nếu file không có trong container, kiểm tra từ host bằng cách xác định cgroup path tương ứng.
+Paths can vary by mount layout and cgroup namespace. If files are missing inside the container, inspect from the host by locating the corresponding cgroup path.
 
-### 8.4. Xem giới hạn qua Docker
+### 8.4. Checking Limits via Docker
 
-Có thể xem cấu hình memory của container:
+View the container's memory configuration:
 
 ~~~bash
 docker inspect -f 'memory={{.HostConfig.Memory}} memorySwap={{.HostConfig.MemorySwap}}' orders-api
 ~~~
 
-Giá trị Memory bằng 0 thường cho biết không đặt giới hạn memory ở cấu hình container; điều đó không đồng nghĩa host không có giới hạn từ cgroup cha hoặc hệ thống điều phối. Hãy đối chiếu với file cgroup hiệu lực.
+A Memory value of 0 usually means no memory limit was set in container config; that does not mean the host has no limits from a parent cgroup or orchestrator. Cross-check against effective cgroup files.
 
 Docker stats:
 
@@ -382,90 +382,90 @@ Docker stats:
 docker stats orders-api
 ~~~
 
-docker stats cung cấp góc nhìn vận hành về memory usage và giới hạn hiển thị cho container. Cách tính cache và cách trình bày có thể khác với số liệu JVM. Dùng nó cùng cgroup files và JVM metrics thay vì xem một chỉ số là nguồn duy nhất.
+docker stats gives an operational view of memory usage and displayed container limits. Cache calculations and presentation can differ from JVM metrics. Use it together with cgroup files and JVM metrics rather than treating any single metric as the sole source of truth.
 
-## 9. Đo heap và native memory trong JVM
+## 9. Measuring Heap and Native Memory in the JVM
 
-### 9.1. Heap metrics
+### 9.1. Heap Metrics
 
-JMX MemoryMXBean và các garbage collector metrics cho biết heap used, committed và max. Có thể dùng JConsole, VisualVM, JMX exporter hoặc công cụ giám sát runtime để thu thập.
+JMX MemoryMXBean and garbage collector metrics show heap used, committed, and max. You can use JConsole, VisualVM, JMX exporters, or runtime monitoring tools to collect them.
 
-Heap dump giúp phân tích đối tượng Java còn được giữ tham chiếu. Nó không mô tả đầy đủ mọi allocation native và không thay thế đo RSS/cgroup memory.
+Heap dumps help analyze retained Java objects. They do not describe all native allocations and do not replace measuring RSS/cgroup memory.
 
 ### 9.2. Native Memory Tracking
 
-HotSpot có Native Memory Tracking (NMT) để theo dõi nhiều nhóm cấp phát native nội bộ của JVM. Cần bật khi JVM khởi động:
+HotSpot includes Native Memory Tracking (NMT) to track several internal native allocation categories of the JVM. Enable at JVM startup:
 
 ~~~bash
 -XX:NativeMemoryTracking=summary
 ~~~
 
-Sau đó có thể truy vấn:
+Then query:
 
 ~~~bash
 jcmd 1 VM.native_memory summary
 ~~~
 
-Có thể dùng detail thay cho summary để thu thập thông tin sâu hơn, nhưng mức chi tiết và overhead cao hơn. NMT có overhead bộ nhớ và CPU; chỉ bật mức phù hợp với nhu cầu chẩn đoán.
+You can use detail instead of summary for deeper information, though detail and overhead are higher. NMT incurs memory and CPU overhead; enable only the level needed for diagnostics.
 
-NMT không theo dõi mọi allocation của thư viện native bên thứ ba hoặc mọi trang được kernel hạch toán. Nếu tổng cgroup memory cao hơn NMT đáng kể, tiếp tục kiểm tra JNI, native allocator, memory-mapped file, page cache và các tiến trình khác trong cùng cgroup.
+NMT does not track every allocation made by third-party native libraries or every kernel-accounted page. If total cgroup memory substantially exceeds NMT, continue checking JNI, native allocators, memory-mapped files, page cache, and other processes in the same cgroup.
 
-### 9.3. Direct buffer metrics
+### 9.3. Direct Buffer Metrics
 
-Có thể quan sát các BufferPoolMXBean để xem số lượng buffer, memory used và capacity của pool direct/mapped. Những chỉ số này giúp phát hiện direct memory tăng mà heap không tăng tương ứng.
+Observe BufferPoolMXBean to view buffer counts, memory used, and capacity of direct/mapped pools. These metrics help spot growing direct memory when heap does not grow proportionally.
 
-Nếu dùng thư viện networking như Netty, kiểm tra thêm allocator metrics riêng vì thư viện có thể quản lý pool và cache ngoài heap theo cách riêng.
+If using networking libraries such as Netty, inspect their separate allocator metrics because libraries may manage off-heap pools and caches independently.
 
-### 9.4. Thread count và stack
+### 9.4. Thread Count and Stacks
 
-Theo dõi số thread Java và native thread cùng thời gian. Một thread mới thường kéo theo stack và cấu trúc native liên quan. Số thread tăng không kiểm soát có thể làm bộ nhớ ngoài heap tăng và gây lỗi tạo native thread trước khi heap đầy.
+Track Java and native thread counts over time. Each new thread typically brings a stack and related native structures. Uncontrolled thread growth can inflate off-heap memory and cause native thread creation errors before heap fills.
 
-Các thông báo thường gặp gồm unable to create native thread hoặc OutOfMemoryError: unable to create native thread. Điều tra giới hạn PID, giới hạn user process trên host, memory dành cho stack và thread pool.
+Common messages include unable to create native thread or OutOfMemoryError: unable to create native thread. Investigate PID limits, host user process limits, stack memory budget, and thread pools.
 
-## 10. Phân biệt Java OutOfMemoryError với cgroup OOM kill
+## 10. Distinguishing Java OutOfMemoryError from Cgroup OOM Kill
 
-Không phải mọi sự cố bộ nhớ đều tạo cùng một loại lỗi:
+Not all memory incidents produce the same error type:
 
-| Triệu chứng | Ý nghĩa có thể có | Nơi kiểm tra |
+| Symptom | Possible Meaning | Where to Check |
 |---|---|---|
-| Java heap space | Không cấp phát được đối tượng trong heap | Heap metrics, heap dump, Xmx |
-| GC overhead limit exceeded | JVM dành tỷ lệ lớn thời gian cho GC nhưng thu hồi ít | Heap sizing, allocation rate, object retention |
-| Metaspace | Không đủ metadata space | Class loading, classloader leak, metaspace cap |
-| Direct buffer memory | Hết ngân sách direct buffer JVM quản lý | BufferPoolMXBean, MaxDirectMemorySize |
-| Unable to create native thread | Không tạo thêm được native thread | Thread count, PID limit, stack và native memory |
-| Container bị OOMKilled | Kernel/cgroup kết thúc tiến trình vì áp lực memory | Docker inspect, memory.events, kernel logs |
-| Exit code 137 | Tiến trình có thể đã nhận SIGKILL | Kiểm tra OOMKilled và sự kiện kernel; 137 tự nó không chứng minh OOM |
+| Java heap space | Cannot allocate objects in heap | Heap metrics, heap dumps, Xmx |
+| GC overhead limit exceeded | JVM spends most of its time in GC recovering very little | Heap sizing, allocation rate, object retention |
+| Metaspace | Insufficient metadata space | Class loading, classloader leaks, metaspace cap |
+| Direct buffer memory | Exhausted JVM-managed direct buffer budget | BufferPoolMXBean, MaxDirectMemorySize |
+| Unable to create native thread | Cannot create more native threads | Thread count, PID limit, stack and native memory |
+| Container OOMKilled | Kernel/cgroup terminated process due to memory pressure | Docker inspect, memory.events, kernel logs |
+| Exit code 137 | Process may have received SIGKILL | Check OOMKilled and kernel events; 137 alone does not prove OOM |
 
-### 10.1. OOM trong Java heap
+### 10.1. OOM in Java Heap
 
-Khi heap đạt Xmx và không thể cấp phát thêm sau GC, JVM thường ném OutOfMemoryError. Nếu cấu hình phù hợp, có thể tạo heap dump để phân tích:
+When heap reaches Xmx and cannot allocate after GC, the JVM typically throws OutOfMemoryError. When configured appropriately, a heap dump can be captured for analysis:
 
 ~~~bash
 -XX:+HeapDumpOnOutOfMemoryError
 -XX:HeapDumpPath=/var/log/java
 ~~~
 
-Heap dump có thể lớn gần bằng heap và cần dung lượng lưu trữ đủ. Nếu filesystem container chỉ đọc, phải mount một thư mục ghi riêng cho dump. Heap dump có thể chứa dữ liệu nhạy cảm trong bộ nhớ ứng dụng; cần bảo vệ quyền truy cập.
+Heap dumps can be nearly as large as the heap and require sufficient storage space. If the container filesystem is read-only, mount a dedicated writable directory for dumps. Heap dumps can contain sensitive application memory data; protect access permissions.
 
-### 10.2. Cgroup OOM kill
+### 10.2. Cgroup OOM Kill
 
-Khi cgroup vượt memory limit, kernel có thể chọn một hoặc nhiều tiến trình để kill. JVM có thể bị dừng đột ngột và không kịp ghi log, heap dump hoặc shutdown hook.
+When a cgroup exceeds its memory limit, the kernel can select one or more processes to kill. The JVM can be terminated abruptly without writing logs, heap dumps, or running shutdown hooks.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker inspect -f '{{.State.OOMKilled}} {{.State.ExitCode}}' orders-api
 ~~~
 
-Trên cgroup v2, kiểm tra memory.events để xem bộ đếm oom và oom_kill. Trên host, log kernel có thể ghi nhận tiến trình bị OOM killer chọn. Dữ liệu cần được đối chiếu với thời điểm container dừng.
+On cgroup v2, inspect memory.events for oom and oom_kill counters. On the host, kernel logs can record the process chosen by the OOM killer. Correlate data with the timestamp when the container stopped.
 
-Exit code 137 thường tương ứng SIGKILL nhưng cũng có thể do người vận hành hoặc hệ thống khác gửi tín hiệu. Không kết luận OOM chỉ dựa vào mã 137.
+Exit code 137 usually corresponds to SIGKILL, yet can also be sent by an operator or another system. Do not conclude OOM from code 137 alone.
 
-## 11. Ví dụ tính heap theo memory limit
+## 11. Example Heap Sizing from a Memory Limit
 
-Giả sử service có memory limit 1 GiB và cần chạy khoảng 100 thread, dùng NIO direct buffer và một framework có nhiều class.
+Suppose a service has a 1 GiB memory limit, runs around 100 threads, uses NIO direct buffers, and uses a framework with many classes.
 
-Một cấu hình ban đầu có thể:
+An initial configuration might be:
 
 ~~~bash
 -XX:MaxRAMPercentage=50.0
@@ -474,103 +474,103 @@ Một cấu hình ban đầu có thể:
 -Xss512k
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Heap max được tính theo 50% dung lượng RAM mà JVM nhận diện cho ergonomic sizing.
-- Direct buffer JVM quản lý bị giới hạn ở 128 MiB.
-- Metaspace có cap 128 MiB; cần xác minh ứng dụng đủ class metadata trong giới hạn này.
-- Stack mỗi thread được cấu hình 512 KiB; phải kiểm thử stack depth và số thread thực tế.
+- Max heap is calculated as 50% of the RAM the JVM detects for ergonomic sizing.
+- JVM-managed direct buffers are capped at 128 MiB.
+- Metaspace has a 128 MiB cap; verify the app fits class metadata within this limit.
+- Each thread's stack is configured at 512 KiB; test actual call stack depth and thread count.
 
-Phần còn lại phải chứa code cache, GC structures, JVM internal, native libraries, memory-mapped pages, các tiến trình cùng cgroup và headroom. Nếu số liệu thực tế cho thấy cần thêm bộ nhớ native, giảm heap percentage hoặc tăng container memory limit.
+The remaining budget must accommodate code cache, GC structures, JVM internals, native libraries, memory-mapped pages, co-located processes in the cgroup, and headroom. If real metrics show more native memory is needed, lower the heap percentage or raise the container memory limit.
 
-Không coi cấu hình trên là khuyến nghị chung cho mọi ứng dụng. Một service dùng Netty, compression, cryptography hoặc JNI có thể cần ngân sách ngoài heap lớn hơn nhiều. Một ứng dụng ít thread và ít direct buffer có thể có profile khác.
+Do not treat the configuration above as a universal recommendation. A service using Netty, compression, cryptography, or JNI may need a much larger off-heap budget. An application with few threads and minimal direct buffers will have a different profile.
 
-## 12. Quy trình sizing cho Java container
+## 12. Sizing Procedure for Java Containers
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định memory limit thật của container từ Docker, orchestrator và cgroup.
-2. Xác nhận JDK nhận diện đúng giới hạn bằng XshowSettings hoặc thông tin container của JVM.
-3. Xác định heap usage, allocation rate và heap max cần thiết dưới tải đại diện.
-4. Đo metaspace, direct buffers, thread count, code cache và NMT.
-5. Ước lượng JNI/native library, mapped files và page cache.
-6. Dành headroom cho peak load, startup, JIT warmup và GC.
-7. Chọn MaxRAMPercentage hoặc Xmx dựa trên ngân sách tổng.
-8. Đặt cap cho direct memory/metaspace/stack chỉ khi có số liệu và hiểu giới hạn của ứng dụng.
-9. Chạy load test trong container có cùng memory/cpu limits với production.
-10. Theo dõi cgroup memory, JVM metrics, GC pause và OOM events.
-11. Thử nghiệm restart, rolling update và hành vi khi memory pressure tăng.
-12. Ghi lại cấu hình theo JDK version, base image và loại host.
+1. Determine the container's real memory limit from Docker, orchestrator, and cgroups.
+2. Confirm the JDK detects the limit properly via XshowSettings or JVM container info.
+3. Determine heap usage, allocation rate, and max heap needed under representative load.
+4. Measure metaspace, direct buffers, thread counts, code cache, and NMT.
+5. Estimate JNI/native libraries, mapped files, and page cache.
+6. Reserve headroom for peak load, startup, JIT warmup, and GC.
+7. Choose MaxRAMPercentage or Xmx based on the total budget.
+8. Set caps on direct memory/metaspace/stacks only when backed by measurements and understanding of application limits.
+9. Run load tests in a container with the same memory/CPU limits as production.
+10. Monitor cgroup memory, JVM metrics, GC pauses, and OOM events.
+11. Test restarts, rolling updates, and behavior under elevated memory pressure.
+12. Document configurations per JDK version, base image, and host type.
 
-### 12.1. Đừng sizing chỉ từ startup
+### 12.1. Do Not Size Based Solely on Startup
 
-Ứng dụng Java có thể tăng memory sau startup do JIT compilation, cache warmup, tải class động, connection pool, request concurrency và direct buffer. Đo ngay sau khi process khởi động có thể đánh giá thấp peak memory.
+Java applications can grow memory after startup due to JIT compilation, cache warmup, dynamic class loading, connection pools, request concurrency, and direct buffers. Measuring right after process startup can underestimate peak memory.
 
-Hãy chạy workload đại diện đủ lâu để quan sát steady state và burst. Thu thập cả peak memory cgroup, heap committed/used, non-heap metrics và GC behavior.
+Run a representative workload long enough to observe steady state and bursts. Collect peak cgroup memory, heap committed/used, non-heap metrics, and GC behavior.
 
-### 12.2. Dành headroom cho hoạt động bất thường
+### 12.2. Reserve Headroom for Abnormal Activity
 
-Startup, redeploy, tải dữ liệu lớn, tạo heap dump hoặc xử lý request đồng thời có thể tạo peak memory. Nếu container luôn chạy sát memory limit trong điều kiện bình thường, một đợt tăng tải nhỏ có thể kích hoạt OOM kill.
+Startup, redeploys, large data loads, heap dump creation, or concurrent requests can create memory spikes. If a container constantly runs right up against its memory limit under normal conditions, a small load surge can trigger an OOM kill.
 
-Headroom cần dựa trên biến động đã đo và mức rủi ro chấp nhận được. Không dùng một con số phần trăm cố định cho mọi service.
+Headroom should be based on measured variance and acceptable risk. Do not apply one fixed percentage to every service.
 
-## 13. Chẩn đoán JVM không nhận diện đúng container
+## 13. Diagnosing When the JVM Fails to Detect the Container Properly
 
-Nếu JVM báo heap max lớn hơn nhiều so với memory limit:
+If the JVM reports a max heap far larger than the memory limit:
 
-- Kiểm tra JDK vendor và version có hỗ trợ container/cgroup hiện tại không.
-- Xác nhận UseContainerSupport được bật trên phiên bản hỗ trợ.
-- Kiểm tra cgroup v1/v2 và các file memory limit có hiển thị với tiến trình không.
-- Kiểm tra Docker hoặc orchestrator có thực sự đặt memory limit không.
-- Kiểm tra Xmx, MaxRAM hoặc các biến JAVA_TOOL_OPTIONS/JDK_JAVA_OPTIONS có ghi đè ergonomic sizing không.
-- Xác minh tiến trình đang chạy trong đúng container và đúng Docker context.
-- Kiểm tra container cgroup namespace hoặc quyền đọc file cgroup.
+- Check whether the JDK vendor and version support the active container/cgroup setup.
+- Confirm UseContainerSupport is enabled on supporting versions.
+- Check cgroup v1/v2 and whether memory limit files are visible to the process.
+- Check whether Docker or the orchestrator actually set a memory limit.
+- Check whether Xmx, MaxRAM, or JAVA_TOOL_OPTIONS/JDK_JAVA_OPTIONS variables override ergonomic sizing.
+- Verify the process is running in the intended container and Docker context.
+- Inspect the container's cgroup namespace or cgroup file read permissions.
 
-Nếu JVM báo số CPU lớn hơn mong đợi:
+If the JVM reports more CPUs than expected:
 
-- Kiểm tra cpuset-cpus, CPU quota và cgroup hierarchy.
-- Kiểm tra JDK có hỗ trợ nhận diện cgroup version của host không.
-- Xem Runtime.availableProcessors() trong chính container.
-- Kiểm tra ActiveProcessorCount hoặc cấu hình JVM do image đưa vào.
+- Inspect cpuset-cpus, CPU quota, and cgroup hierarchy.
+- Check whether the JDK supports reading the host's cgroup version.
+- Check Runtime.availableProcessors() inside the container itself.
+- Check ActiveProcessorCount or JVM configurations baked into the image.
 
-Không giải quyết bằng cách giảm Xmx hoặc ActiveProcessorCount một cách mù quáng trước khi xác định JVM đang đọc sai nguồn nào. Sửa nguyên nhân ở runtime hoặc cấu hình JVM để các môi trường tương tự có hành vi nhất quán.
+Do not blindly lower Xmx or ActiveProcessorCount before identifying which source the JVM is misreading. Fix the cause at the runtime or JVM configuration level so similar environments behave consistently.
 
-## 14. Những lỗi cấu hình thường gặp
+## 14. Common Configuration Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Xmx bằng memory limit | Non-heap làm tổng memory vượt cgroup limit | Dành ngân sách cho native/off-heap và headroom |
-| Tin rằng heap used là tổng RAM | Bỏ sót direct memory, stacks và native allocations | Kết hợp JVM metrics với cgroup memory |
-| JDK cũ không nhận diện cgroup | JVM sizing theo host hoặc thông tin sai | Nâng JDK hoặc dùng cấu hình tương thích đã xác minh |
-| Dùng MaxRAM như memory limit | Không giới hạn mức kernel cho phép | Đặt limit ở Docker/orchestrator |
-| MaxDirectMemorySize quá thấp | Lỗi Direct buffer memory | Đo direct buffers và điều chỉnh |
-| MaxMetaspaceSize quá thấp | Lỗi Metaspace khi load class | Đo metadata và classloader lifecycle |
-| Xss quá nhỏ | StackOverflowError | Kiểm tra call depth và thread stack requirement |
-| Thread pool không giới hạn | Native memory và PID tăng | Giới hạn concurrency và thread pool |
-| Coi exit 137 là bằng chứng OOM | Chẩn đoán sai nguyên nhân SIGKILL | Kiểm tra OOMKilled, memory.events và kernel log |
-| Không có headroom | Container bị kill khi peak load hoặc warmup | Benchmark peak và dành vùng dự phòng |
+| Xmx equals memory limit | Non-heap pushes total memory past cgroup limit | Reserve budget for native/off-heap and headroom |
+| Assuming heap used is total RAM | Misses direct memory, stacks, and native allocations | Combine JVM metrics with cgroup memory |
+| Old JDK unaware of cgroups | JVM sizes against host or wrong info | Upgrade JDK or use verified compatible config |
+| Using MaxRAM as a memory limit | Does not cap what kernel allows | Set limits at Docker/orchestrator |
+| MaxDirectMemorySize too low | Direct buffer memory error | Measure direct buffers and adjust |
+| MaxMetaspaceSize too low | Metaspace error on class loading | Measure metadata and classloader lifecycle |
+| Xss too small | StackOverflowError | Check call depth and thread stack needs |
+| Unbounded thread pool | Native memory and PIDs grow | Bound concurrency and thread pools |
+| Treating exit 137 as proof of OOM | Misdiagnoses SIGKILL cause | Check OOMKilled, memory.events, and kernel logs |
+| No headroom | Container killed during peak load or warmup | Benchmark peak and reserve buffer room |
 
-## 15. Checklist trước khi phát hành Java container
+## 15. Pre-Release Checklist for Java Containers
 
-- Đã xác định memory limit thực tế của cgroup/container.
-- JDK version và vendor hỗ trợ cgroup version đang dùng.
-- JVM container support được bật và đã xác minh.
-- Heap max được tính từ ngân sách tổng, không bằng toàn bộ memory limit.
-- Đã dự trù metaspace, code cache, thread stacks, direct buffers và native libraries.
-- MaxDirectMemorySize và MaxMetaspaceSize chỉ được đặt khi có số liệu.
-- Số thread và thread pool có giới hạn phù hợp.
-- CPU count mà JVM nhận diện phù hợp với quota/cpuset.
-- Đã kiểm tra bằng XshowSettings, PrintFlagsFinal hoặc jcmd.
-- Đã theo dõi cgroup memory cùng JVM heap/non-heap metrics.
-- Có khả năng phân biệt Java OutOfMemoryError và cgroup OOM kill.
-- Heap dump và log có đường dẫn ghi cùng quyền truy cập an toàn.
-- Đã load test trong container có giới hạn giống production.
-- Đã dành headroom cho startup, warmup và peak traffic.
+- Identified the actual cgroup/container memory limit.
+- JDK version and vendor support the active cgroup version.
+- JVM container support is enabled and verified.
+- Max heap is calculated from the total budget, not equal to the entire memory limit.
+- Accounted for metaspace, code cache, thread stacks, direct buffers, and native libraries.
+- MaxDirectMemorySize and MaxMetaspaceSize are set only with supporting metrics.
+- Thread counts and thread pools have appropriate bounds.
+- Processor count detected by the JVM aligns with quota/cpuset.
+- Verified with XshowSettings, PrintFlagsFinal, or jcmd.
+- Monitored cgroup memory alongside JVM heap/non-heap metrics.
+- Able to distinguish JVM OutOfMemoryError from kernel cgroup OOM kill.
+- Heap dumps and logs have writable paths with secure access permissions.
+- Load-tested in a container with production-like limits.
+- Reserved headroom for startup, warmup, and peak traffic.
 
-## 16. Nguyên tắc kết luận
+## 16. Concluding Principles
 
-JVM container awareness giúp runtime nhận diện giới hạn CPU và memory mà cgroup áp dụng, từ đó điều chỉnh heap sizing và một số quyết định ergonomic. Khả năng này phụ thuộc phiên bản JDK, vendor, kernel và cgroup v1/v2; luôn xác minh bằng chính JVM đang chạy trong container.
+JVM container awareness enables the runtime to detect CPU and memory limits enforced by cgroups, adjusting heap sizing and ergonomic defaults accordingly. This capability depends on JDK version, vendor, kernel, and cgroup v1/v2; always verify using the exact JVM running inside the container.
 
-Memory limit là ngân sách cho toàn bộ tiến trình trong cgroup. Java heap chỉ là một phần; metaspace, code cache, thread stacks, direct buffers, GC structures, JNI/native libraries và các trang được ánh xạ cũng tiêu thụ bộ nhớ. Đặt Xmx sát memory limit có thể khiến kernel OOM kill tiến trình dù heap chưa đầy.
+A memory limit is a budget for every process in the cgroup. Java heap is only one portion; metaspace, code cache, thread stacks, direct buffers, GC structures, JNI/native libraries, and mapped pages also consume memory. Setting Xmx close to the memory limit can cause the kernel to OOM kill the process even before the heap is full.
 
-Hãy đo cả heap lẫn non-heap, dành headroom theo workload, chọn MaxRAMPercentage hoặc Xmx dựa trên ngân sách tổng và xác minh bằng cgroup metrics. Khi container bị dừng, phân biệt OutOfMemoryError của JVM với OOM kill của kernel trước khi điều chỉnh cấu hình.
+Measure both heap and non-heap, reserve workload-appropriate headroom, choose MaxRAMPercentage or Xmx from the total budget, and verify with cgroup metrics. When a container stops, distinguish a JVM OutOfMemoryError from a kernel OOM kill before changing configurations.

@@ -1,22 +1,22 @@
-# Nhận chứng thư, chuỗi CA và khóa riêng khi được cấp
+# Receiving Certificates, CA Chains, and Private Keys Upon Issuance
 
-## 1. Bài toán và kết quả cần đạt
+## 1. Problem statement and target outcomes
 
-Trong **Spring Vault**, ứng dụng Java truy cập HashiCorp Vault thông qua `VaultTemplate` (giao diện `VaultOperations`), xác thực bằng danh tính workload và chỉ được gọi những endpoint mà Vault policy cho phép. **PKI secrets engine** là một ứng dụng quan trọng của mô hình này: dịch vụ xin chứng thư X.509 để dùng trong HTTPS, mTLS, kết nối cơ sở dữ liệu hoặc xác thực giữa các microservice. Bên cạnh việc **xin cấp** chứng thư, ứng dụng phải biết nhận, kiểm tra và phân phối đúng ba thành phần: **chứng thư đầu cuối (leaf certificate)**, **chuỗi chứng thư CA (CA chain)** và **khóa riêng (private key)**.
+In **Spring Vault**, a Java application accesses HashiCorp Vault through `VaultTemplate` (`VaultOperations` interface), authenticates with a workload identity, and is permitted to call only the endpoints authorized by Vault policies. The **PKI secrets engine** is a major use case of this model: a service requests an X.509 certificate for HTTPS, mTLS, database connections, or microservice-to-microservice authentication. Beyond **requesting** a certificate, the application must know how to receive, inspect, and distribute the three components properly: **leaf certificate**, **CA certificate chain**, and **private key**.
 
-Ví dụ: dịch vụ `orders.service.internal` có một workload identity hợp lệ. Vault PKI đã được nhóm nền tảng cấu hình CA và role `orders-service`. Ứng dụng cần xin chứng thư ngắn hạn, lắp vào TLS identity của tiến trình và tự thay thế trước khi hết hạn.
+Example: the service `orders.service.internal` has a valid workload identity. Vault PKI has already been configured by the platform team with a CA and the `orders-service` role. The application needs to request a short-lived certificate, install it into the process's TLS identity, and replace it automatically before expiration.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Đọc phản hồi `pki/issue/:role` và chỉ rõ dữ liệu nào là công khai, dữ liệu nào phải giữ bí mật.
-- Phân biệt `certificate`, `issuing_ca`, `ca_chain`, `private_key` và metadata cấp phát.
-- Nhận dữ liệu với `VaultPkiOperations.issueCertificate(...)` và `CertificateBundle` trong Java.
-- Chuyển chứng thư/khóa sang `KeyStore`, lựa chọn trust anchor, kiểm tra tính hợp lệ và xử lý an toàn khóa riêng.
-- Phân biệt trường hợp **Vault tạo khóa** (`issue`) với trường hợp **ứng dụng giữ khóa riêng và gửi CSR** (`sign`).
+- Read a `pki/issue/:role` response and clearly identify which data is public and which must be kept secret.
+- Distinguish `certificate`, `issuing_ca`, `ca_chain`, `private_key`, and issuance metadata.
+- Receive data with `VaultPkiOperations.issueCertificate(...)` and `CertificateBundle` in Java.
+- Convert certificates/keys into a `KeyStore`, select trust anchors, validate certificates, and handle private keys securely.
+- Distinguish the **Vault-generated key** flow (`issue`) from the **client-retained private key with CSR** flow (`sign`).
 
-> **Phạm vi:** CA, issuer và PKI role đã được quản trị viên tạo sẵn. Bài tập trung vào **nhận và sử dụng kết quả khi được cấp**, không triển khai quy trình dựng root CA, intermediate CA hoặc cấu hình toàn bộ hệ thống PKI.
+> **Scope:** The CA, issuer, and PKI role are pre-created by administrators. This lesson focuses on **receiving and using the issued result**, not implementing root CA setup, intermediate CA creation, or full PKI infrastructure configuration.
 
-## 2. Một lần cấp chứng thư diễn ra như thế nào?
+## 2. How does a certificate issuance occur?
 
 ```mermaid
 sequenceDiagram
@@ -24,74 +24,74 @@ sequenceDiagram
     participant Vault as Vault PKI
     participant TLS as TLS runtime
     App->>Vault: Authenticate (workload identity)
-    Vault-->>App: Vault token với policy phù hợp
+    Vault-->>App: Vault token with matching policy
     App->>Vault: POST /pki/issue/orders-service (CN, SAN, TTL)
-    Vault->>Vault: Kiểm tra role, tạo cặp khóa, ký leaf certificate
+    Vault->>Vault: Validate role, generate keypair, sign leaf certificate
     Vault-->>App: certificate + issuing_ca + ca_chain + private_key
-    App->>App: Kiểm tra cert/key/chain, tạo KeyStore
-    App->>TLS: Nạp TLS identity mới
+    App->>App: Validate cert/key/chain, build KeyStore
+    App->>TLS: Load new TLS identity
 ```
 
-Ở endpoint `issue`, Vault tạo cặp khóa công khai/riêng cho chứng thư **đầu cuối** rồi ký chứng thư bằng issuer được chọn theo PKI role. Trong phản hồi, **khóa riêng của leaf certificate được gửi về client một lần và Vault không lưu lại khóa riêng đó để lấy lại sau**. Nếu đánh mất private key, không thể tái tạo nó từ chứng thư công khai hay truy vấn serial number; phải xin cặp khóa và chứng thư mới.
+At the `issue` endpoint, Vault generates a public/private keypair for the **leaf** certificate and signs the certificate with the issuer selected by the PKI role. In the response, **the leaf certificate's private key is returned to the client once, and Vault does not store that private key for later retrieval**. If the private key is lost, it cannot be reconstructed from the public certificate or queried by serial number; a new keypair and certificate must be requested.
 
-Điều này khác với private key của **CA/issuer** nằm trong hệ thống quản lý PKI. Ứng dụng nhận private key của chính leaf vừa cấp, **không được nhận private key của CA**.
+This differs from the **CA/issuer** private key stored within the PKI management system. The application receives the private key of the newly issued leaf, **never the CA's private key**.
 
-### 2.1. Bốn phần dữ liệu cần hiểu
+### 2.1. Four data components to understand
 
-| Thành phần | Vai trò | Có phải bí mật? | Dùng ở đâu? |
+| Component | Role | Is it secret? | Where is it used? |
 | --- | --- | --- | --- |
-| `certificate` | Chứng thư X.509 của dịch vụ, chứa public key, subject/SAN, serial, hạn sử dụng, chữ ký của issuer | Thường không; là thông tin công khai | Gửi cho bên đối tác trong TLS handshake, cùng với chain phù hợp |
-| `private_key` | Khóa riêng ghép với public key trong `certificate`, dùng để chứng minh sở hữu danh tính | **Có, mức độ nhạy cảm cao** | Chỉ nạp vào identity/KeyStore của workload được cấp |
-| `issuing_ca` | Chứng thư của CA trực tiếp đã ký leaf | Thông thường không | Hỗ trợ bên xác minh xây dựng chuỗi chứng thư |
-| `ca_chain` | Danh sách chứng thư CA của issuer và các CA cấp trên mà Vault biết | Thông thường không | Phục vụ trình bày/kiểm tra đường dẫn chứng thực, không tự quyết định bên nào đáng tin |
+| `certificate` | Service's X.509 certificate containing public key, subject/SAN, serial, validity period, and issuer signature | Usually no; public information | Sent to the peer during the TLS handshake along with the appropriate chain |
+| `private_key` | Private key paired with the public key in `certificate`, used to prove identity ownership | **Yes, highly sensitive** | Loaded only into the issued workload's identity/KeyStore |
+| `issuing_ca` | Certificate of the CA that directly signed the leaf | Normally no | Helps the verifier build the certificate chain |
+| `ca_chain` | List of CA certificates for the issuer and upstream CAs known to Vault | Normally no | Used for presenting/building the certification path; does not decide who is trusted |
 
-Metadata thường đi cùng còn có `serial_number`, `expiration`, `private_key_type` và các trường ở lớp phản hồi Vault như `lease_id`, `lease_duration`, `renewable`. Giá trị tồn tại hay cách biểu diễn metadata phụ thuộc phiên bản Vault, format và cấu hình PKI role.
+Accompanying metadata typically includes `serial_number`, `expiration`, `private_key_type`, and Vault response-layer fields such as `lease_id`, `lease_duration`, and `renewable`. Whether values are present and how metadata is represented depends on Vault version, output format, and PKI role configuration.
 
-### 2.2. Public key không phải private key
+### 2.2. A public key is not a private key
 
-Chứng thư đầu cuối chứa public key và thông tin định danh đã được issuer ký. Private key phù hợp với public key đó phải được giữ bí mật. Trong TLS, máy chủ cần cả **chứng thư và private key** để chứng minh danh tính; phía client xác minh chuỗi tin cậy và tên máy chủ bằng thông tin trong chứng thư. Chỉ nhận `certificate` mà không có private key sẽ không đủ tạo TLS server identity.
+The leaf certificate contains the public key and identity information signed by the issuer. The private key matching that public key must remain secret. In TLS, a server needs both **the certificate and the private key** to prove its identity; the client verifies the trust chain and hostname using information in the certificate. Receiving only `certificate` without the private key is insufficient to form a TLS server identity.
 
-Ngược lại, chỉ có private key và leaf certificate mà thiếu intermediate phù hợp có thể khiến client không dựng được đường dẫn tới root CA tin cậy, dẫn đến lỗi handshake.
+Conversely, having only the private key and leaf certificate without the necessary intermediate can prevent clients from building a path to a trusted root CA, causing handshake failures.
 
-## 3. Phân biệt leaf, intermediate, root và trust anchor
+## 3. Distinguishing leaf, intermediate, root, and trust anchor
 
-Một hệ thống CA thông thường có cấu trúc:
+A typical CA hierarchy looks like:
 
 ```text
-             Root CA (trust anchor đã tin cậy từ trước)
+             Root CA (pre-trusted trust anchor)
                          |
                          v
                 Intermediate CA
                          |
                          v
       orders.service.internal (leaf certificate)
-      + private key của workload orders
+      + private key of workload orders
 ```
 
-Một lần `issue` có thể trả:
+An `issue` call might return:
 
 ```text
-certificate  = leaf của orders.service.internal
-issuing_ca   = chứng thư của Intermediate CA
-ca_chain     = [Intermediate CA, Root CA]  (minh họa)
-private_key  = private key của orders.service.internal
+certificate  = leaf for orders.service.internal
+issuing_ca   = Intermediate CA certificate
+ca_chain     = [Intermediate CA, Root CA]  (illustrative)
+private_key  = private key for orders.service.internal
 ```
 
-**Đừng nhầm “được Vault trả về” với “được tin cậy”.** Một máy khách TLS nên sở hữu trước tập CA gốc (trust anchors) đã được phê duyệt. Chuỗi CA server trình bày chỉ giúp máy khách dựng đường dẫn tới các trust anchor ấy. Không nên thêm vô điều kiện root CA nhận qua cùng response vào truststore của mọi client: như vậy đã mở rộng tập CA tin cậy theo dữ liệu do bên đối tác cung cấp.
+**Do not confuse "returned by Vault" with "trusted."** A TLS client should hold a pre-approved set of root CAs (trust anchors) in advance. The CA chain presented by the server only helps the client build a path to those trust anchors. Never unconditionally add a root CA received in the same response into every client's truststore: doing so expands the trusted CA set based on peer-supplied data.
 
-Trên các phiên bản Vault có nhiều issuer, role có thể chọn issuer cụ thể. `issuing_ca` cho biết issuer trực tiếp đã ký chứng thư vừa cấp; `ca_chain` phản ánh chain do Vault cấu hình/biết tại thời điểm cấp. Trong thực tế chain có thể gồm một hoặc nhiều CA; một số cấu hình loại root tự ký khỏi `ca_chain` bằng `remove_roots_from_chain`. Không được suy ra rằng phần tử cuối hoặc đầu của mọi chain luôn là trust anchor đúng cho tất cả hệ thống.
+On Vault versions supporting multiple issuers, a role can select a specific issuer. `issuing_ca` indicates the direct issuer that signed the newly issued certificate; `ca_chain` reflects the chain Vault has configured/knows at issuance time. In practice, the chain can include one or more CAs; some configurations omit the self-signed root from `ca_chain` via `remove_roots_from_chain`. Never assume the last or first element of every chain is always the right trust anchor for all systems.
 
-**Phân biệt các kho chứng thư Java:**
+**Distinguishing Java certificate stores:**
 
-- **Keystore của identity**: chứa private key của workload cùng leaf và certificate chain ứng với khóa đó; dùng bởi `KeyManager` của server hoặc mTLS client.
-- **Truststore**: chứa chứng thư CA đã được tổ chức quyết định tin cậy; dùng bởi `TrustManager` để xác minh **phía đối tác**. Đây là chính sách tin cậy độc lập.
-- **Certificate chain gửi trong handshake**: thường là leaf trước, tiếp theo là các intermediate cần thiết; root CA tự ký thường không cần gửi vì bên xác minh phải có root tin cậy riêng.
+- **Identity Keystore:** holds the workload's private key along with the matching leaf and certificate chain; used by the server's or mTLS client's `KeyManager`.
+- **Truststore:** holds CA certificates the organization has chosen to trust; used by `TrustManager` to verify **the peer**. This is an independent trust policy.
+- **Certificate chain sent during handshake:** typically leaf first, followed by required intermediates; the self-signed root CA usually does not need to be sent because the verifier must already hold its own trusted root.
 
-Một ứng dụng có thể đồng thời cần cả keystore (để tự giới thiệu danh tính) và truststore (để tin cậy dịch vụ khác).
+An application may need both a keystore (to present its own identity) and a truststore (to trust other services).
 
-## 4. Cấu trúc phản hồi khi gọi Vault PKI Issue API
+## 4. Response structure when calling the Vault PKI Issue API
 
-Giả sử PKI secrets engine được mount tại `pki/` và role `orders-service` cho phép cấp chứng thư cho `orders.service.internal`. Request ở mức HTTP:
+Suppose the PKI secrets engine is mounted at `pki/` and role `orders-service` allows issuing certificates for `orders.service.internal`. HTTP-level request:
 
 ```http
 POST /v1/pki/issue/orders-service HTTP/1.1
@@ -107,9 +107,9 @@ Content-Type: application/json
 }
 ```
 
-Các giá trị CN, SAN, TTL và thuật toán phải đáp ứng **PKI role policy**. Nếu role không cho phép tên hoặc thời gian yêu cầu, Vault sẽ từ chối hoặc áp giới hạn theo cấu hình. Ví dụ minh họa dùng `format=pem` để nhận các trường dạng PEM dễ quan sát; ứng dụng production nên chọn định dạng tương thích cơ chế TLS và quản lý khóa đang dùng.
+The CN, SAN, TTL, and algorithm values must satisfy the **PKI role policy**. If the role disallows the requested name or duration, Vault rejects the request or caps it per configuration. This illustrative example uses `format=pem` for human-inspectable PEM fields; production applications should select a format compatible with their TLS stack and key management mechanism.
 
-Phản hồi **rút gọn, chỉ mô tả cấu trúc**:
+Abbreviated response **showing structure only**:
 
 ```json
 {
@@ -131,39 +131,39 @@ Phản hồi **rút gọn, chỉ mô tả cấu trúc**:
 }
 ```
 
-Đây **không phải chứng thư, khóa hay timestamp thật**. Tùy cấu hình role, response có thể có `lease_id` và `lease_duration` khác giá trị minh họa. Trường `expiration` là thời điểm hết hạn dạng Unix epoch (giây) của chứng thư; nên kiểm tra thêm trực tiếp `notBefore`/`notAfter` từ X.509. Trường `serial_number` hữu ích để theo dõi hoặc thu hồi; không dùng serial để thay thế private key.
+These are **not real certificates, keys, or timestamps**. Depending on role configuration, the response may contain `lease_id` and `lease_duration` values different from the illustration. `expiration` is the certificate's Unix epoch expiration timestamp (in seconds); you should also inspect `notBefore`/`notAfter` directly from X.509. `serial_number` is useful for tracking or revocation; do not use the serial as a substitute for the private key.
 
-### 4.1. Trường nào là bắt buộc đối với ứng dụng?
+### 4.1. Which fields are mandatory for the application?
 
-Với luồng **Vault tạo khóa và cấp chứng thư** (`issue`), sau khi nhận response phải xác nhận:
+In the **Vault generates key and issues certificate** (`issue`) flow, after receiving the response you must verify:
 
-1. `certificate` hiện diện, giải mã được thành X.509 và phù hợp tên dịch vụ cần phục vụ.
-2. `private_key` hiện diện, giải mã được thành khóa phù hợp public key của leaf.
-3. `issuing_ca`/`ca_chain` đủ để dựng chain đến CA đã được tổ chức chấp nhận.
-4. Leaf còn hiệu lực, có mục đích phù hợp (ví dụ `serverAuth` cho TLS server, `clientAuth` cho mTLS client) và đúng DNS SAN/IP SAN.
-5. TTL hữu dụng đủ dài để cài đặt và vận hành đến chu kỳ cấp lại tiếp theo; ứng dụng có kế hoạch thay chứng thư trước `notAfter`.
+1. `certificate` is present, parses as X.509, and matches the service name to be served.
+2. `private_key` is present and parses as a key matching the leaf's public key.
+3. `issuing_ca`/`ca_chain` is sufficient to construct a chain to an organization-approved CA.
+4. The leaf is currently valid, has the appropriate key usage (e.g., `serverAuth` for TLS servers, `clientAuth` for mTLS clients), and has the correct DNS SAN/IP SAN.
+5. The usable TTL is long enough to install and operate until the next renewal cycle; the application has a plan to rotate the certificate before `notAfter`.
 
-Chỉ kiểm tra HTTP 200 hoặc `private_key != null` chưa đủ để khẳng định chứng thư dùng được trong TLS.
+Checking only HTTP 200 or `private_key != null` is not enough to guarantee the certificate works in TLS.
 
-### 4.2. Các format phản hồi
+### 4.2. Response formats
 
-| `format` | Đặc điểm | Gợi ý sử dụng |
+| `format` | Characteristics | Usage guidance |
 | --- | --- | --- |
-| `pem` (mặc định) | Các chứng thư và private key ở dạng văn bản PEM với header/footer tương ứng | Dễ kiểm tra bằng OpenSSL, dễ map vào Spring Vault |
-| `der` | Dữ liệu DER nhị phân được đưa qua JSON bằng Base64 | Dùng cho hệ thống yêu cầu DER; phải decode trước khi đưa vào parser |
-| `pem_bundle` | Gộp private key, leaf và CA phù hợp trong trường `certificate` | Không giả định `private_key` vẫn là trường tách riêng trong parser |
-| `pkcs12_bundle` | Bản lưu trữ PKCS#12 được Base64, gồm khóa riêng, leaf và chain của request `issue` | Thích hợp cho công cụ hỗ trợ PKCS#12; cần quản lý mật khẩu và tương thích thuật toán |
-| `jks_bundle` | Tương tự nhưng theo định dạng keystore JKS | Chủ yếu dùng khi tích hợp hệ thống Java cũ; ưu tiên PKCS#12 nếu có thể |
+| `pem` (default) | Certificates and private key in PEM text with corresponding headers/footers | Easy to inspect with OpenSSL, easy to map in Spring Vault |
+| `der` | Binary DER data passed inside JSON via Base64 | Used for systems requiring DER; must be decoded before parsing |
+| `pem_bundle` | Concatenates private key, leaf, and applicable CAs into the `certificate` field | Do not assume `private_key` remains a separate field in parsers |
+| `pkcs12_bundle` | Base64-encoded PKCS#12 archive containing private key, leaf, and chain for an `issue` request | Suitable for tools supporting PKCS#12; requires password management and algorithm compatibility |
+| `jks_bundle` | Similar, but in JKS keystore format | Mainly for integrating legacy Java systems; prefer PKCS#12 when possible |
 
-Các API tiện ích kiểu `CertificateBundle` trong Spring Vault thuận tiện nhất với format mặc định và phần tử private key tách riêng. Nếu chọn output bundle nhị phân hay `pem_bundle`, hãy xác minh cách Spring Vault version hiện tại ánh xạ dữ liệu trước khi áp dụng; không tự giả định mọi định dạng đều có `getPrivateKey()`/encoding giống nhau.
+Spring Vault convenience APIs like `CertificateBundle` work most smoothly with the default format where the private key field is separate. If choosing binary bundle outputs or `pem_bundle`, verify how your Spring Vault version maps the data before adopting it; do not assume all formats share identical `getPrivateKey()`/encoding behavior.
 
-## 5. Thực hành kiểm tra bằng Vault CLI
+## 5. Hands-on verification with the Vault CLI
 
-Để đọc phản hồi trên môi trường thử nghiệm, cần Vault đang chạy, CA/role đã được provision, và token của workload có quyền `pki/issue/orders-service`. Ví dụ dưới đây dùng Bash và `jq`:
+To inspect the response in a test environment, you need a running Vault, provisioned CA/role, and a workload token with permission on `pki/issue/orders-service`. The example below uses Bash and `jq`:
 
 ```bash
-# Chỉ chạy trong môi trường test, với dữ liệu không dùng cho production.
-# jq lọc khóa riêng ra khỏi thông tin in lên màn hình.
+# Run only in a test environment with non-production data.
+# jq filters the private key out of the terminal output.
 vault write -format=json pki/issue/orders-service \
   common_name=orders.service.internal \
   alt_names=orders.service.internal \
@@ -180,16 +180,16 @@ vault write -format=json pki/issue/orders-service \
     }'
 ```
 
-Lệnh này **thực sự phát hành một chứng thư mới**, không chỉ đọc metadata. Không gọi lặp lại trong vòng polling. Private key vẫn đi qua bộ nhớ của CLI và `jq`, dù không được in; không bật shell tracing (`set -x`), HTTP body logging hoặc lưu raw JSON vào các artifact log. Trong thực tế, nên tích hợp thẳng với Spring Vault và KeyStore trong bộ nhớ.
+This command **actually issues a new certificate**; it is not read-only metadata inspection. Never call it repeatedly inside a polling loop. The private key still passes through CLI and `jq` memory even if unprinted; do not enable shell tracing (`set -x`), HTTP body logging, or save raw JSON into log artifacts. In practice, integrate directly with Spring Vault and an in-memory `KeyStore`.
 
-Nếu nhóm vận hành đã cung cấp file chứng thư thử nghiệm (PEM không chứa bí mật), có thể kiểm tra leaf:
+If the operations team has provided a test certificate file (a PEM without secrets), you can inspect the leaf:
 
 ```bash
 openssl x509 -in leaf.pem -noout -subject -issuer -serial -dates
 openssl x509 -in leaf.pem -noout -ext subjectAltName
 ```
 
-Với trust anchor được phê duyệt trước và file CA trung gian:
+With a pre-approved trust anchor and intermediate CA file:
 
 ```bash
 openssl verify \
@@ -198,15 +198,15 @@ openssl verify \
   leaf.pem
 ```
 
-Đường dẫn PEM trên là **ví dụ của file kiểm thử đã được cấp hợp lệ**, không phải yêu cầu tạo hoặc xuất private key ra ổ đĩa. `openssl verify` kiểm tra đường dẫn chứng thư theo trust anchor được cung cấp; các kiểm tra hostname, EKU, CRL/OCSP và chính sách TLS còn phụ thuộc cách gọi và cấu hình bổ sung.
+The PEM paths above are **examples of valid issued test certificate files**, not an instruction to create or export private keys onto disk. `openssl verify` checks the certificate path against the supplied trust anchor; hostname checks, EKU, CRL/OCSP, and TLS policy depend on additional flags and configuration.
 
-## 6. Nhận certificate bundle bằng Spring Vault
+## 6. Receiving a certificate bundle with Spring Vault
 
-Spring Vault cung cấp `VaultOperations.opsForPki("pki")` để nhận `VaultPkiOperations`. Hàm `issueCertificate(roleName, request)` trả `VaultCertificateResponse`, trong đó `getRequiredData()` là `CertificateBundle`. Đây là API cấp cao giúp lấy certificate, issuer, CA chain và private key từ một lần cấp phát.
+Spring Vault provides `VaultOperations.opsForPki("pki")` to obtain `VaultPkiOperations`. `issueCertificate(roleName, request)` returns `VaultCertificateResponse`, whose `getRequiredData()` yields `CertificateBundle`. This is the high-level API for retrieving the certificate, issuer, CA chain, and private key from a single issuance.
 
-### 6.1. Ví dụ Java: đọc, kiểm tra và tạo keystore
+### 6.1. Java example: reading, validating, and building a keystore
 
-Đoạn mã giả định `VaultOperations` đã được ứng dụng cấu hình bằng HTTPS, xác thực theo workload (AppRole, Kubernetes auth hoặc cơ chế tương đương) và session/token được Spring Vault quản lý. CA và role `orders-service` đã tồn tại. Java 17+ và phiên bản Spring Vault có hỗ trợ `CertificateBundle.getCaChain()`:
+The snippet assumes `VaultOperations` is configured in the application with HTTPS, workload authentication (AppRole, Kubernetes auth, or equivalent), and session/token management handled by Spring Vault. The CA and `orders-service` role already exist. Java 17+ and a Spring Vault version supporting `CertificateBundle.getCaChain()`:
 
 ```java
 import java.security.KeyStore;
@@ -252,8 +252,8 @@ public final class OrdersPkiIssuer {
         String serial = bundle.getSerialNumber();
         List<String> caChainPem = List.copyOf(bundle.getCaChain());
 
-        // KeyStore chứa khóa riêng của leaf và certificate chain.
-        // keyPassword được cấp qua kênh bí mật, không hardcode.
+        // KeyStore holds the leaf private key and certificate chain.
+        // keyPassword is supplied via a secret channel, never hardcoded.
         KeyStore identity = bundle.createKeyStore(
                 "orders-tls", true, keyPassword);
 
@@ -276,21 +276,21 @@ public final class OrdersPkiIssuer {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `bundle.getX509Certificate()` trả leaf để kiểm tra X.509.
-- `bundle.getX509IssuerCertificate()` trả certificate của issuer trực tiếp.
-- `bundle.getCaChain()` trả các chứng thư CA dưới dạng danh sách PEM theo cấu hình của Vault.
-- `bundle.getSerialNumber()` cung cấp serial để quản lý vòng đời.
-- `bundle.createKeyStore("orders-tls", true, keyPassword)` tạo keystore chứa private key và certificate chain, phù hợp để sử dụng làm **TLS identity**.
+- `bundle.getX509Certificate()` returns the leaf for X.509 inspection.
+- `bundle.getX509IssuerCertificate()` returns the direct issuer's certificate.
+- `bundle.getCaChain()` returns the CA certificates as a PEM list per Vault configuration.
+- `bundle.getSerialNumber()` provides the serial for lifecycle tracking.
+- `bundle.createKeyStore("orders-tls", true, keyPassword)` creates a keystore containing the private key and certificate chain, suitable for use as a **TLS identity**.
 
-Đoạn mã tập trung vào **cách nhận và truy cập dữ liệu**. Trước khi đưa chứng thư vào kết nối thật, phải bổ sung kiểm tra SAN/EKU, đường dẫn tới trust anchor đã được phê duyệt, kiểm tra cặp khóa và policy phù hợp; đồng thời xác định cách cập nhật TLS runtime mà không gây gián đoạn. `getX509Certificate().checkValidity()` chỉ kiểm tra khoảng hiệu lực `notBefore`–`notAfter`, **không tự xác minh** tên DNS, chữ ký, chain hoặc trạng thái thu hồi.
+This code focuses on **how to receive and access the data**. Before using the certificate on live connections, add checks for SAN/EKU, path validation to an approved trust anchor, key pair verification, and policy compliance; also plan how to update the TLS runtime without downtime. `getX509Certificate().checkValidity()` checks only the `notBefore`–`notAfter` validity window and **does not automatically verify** DNS names, signatures, chain, or revocation status.
 
-**Lấy khóa riêng khi cần:** `CertificateBundle.getPrivateKey()` trả private key dưới dạng chuỗi PEM/DER được diễn đạt theo encoding tương ứng; `getPrivateKeySpec()` trả `KeySpec` để tích hợp JCA. Việc trả khóa về `String` tạo bản sao khó xóa khỏi Java heap. Nếu mục tiêu chỉ là cài đặt TLS identity, ưu tiên tạo `KeyStore` trực tiếp và giảm các bản sao private key trong bộ nhớ.
+**Extracting the raw private key when needed:** `CertificateBundle.getPrivateKey()` returns the private key as a PEM/DER string per encoding; `getPrivateKeySpec()` returns a `KeySpec` for JCA integration. Returning the key as a `String` creates copies hard to scrub from the Java heap. If your goal is simply installing a TLS identity, prefer creating a `KeyStore` directly and minimize private key copies in memory.
 
-### 6.2. Dùng KeyStore trong TLS của Java
+### 6.2. Using KeyStore in Java TLS
 
-Sau khi đã có keystore identity của workload và **truststore chứa CA gốc đã duyệt**, có thể kết nối với JSSE:
+Once you have the workload's identity keystore and a **truststore containing approved root CAs**, you can wire JSSE:
 
 ```java
 import java.security.KeyStore;
@@ -326,19 +326,19 @@ public final class TlsContexts {
 }
 ```
 
-`approvedTrustAnchors` phải được xây dựng từ CA gốc của tổ chức được chấp nhận **trước khi** tin cậy dịch vụ đối tác. Không dùng một trust manager chấp nhận mọi chứng thư hay bỏ hostname verification để vượt lỗi cấu hình. Với TLS server trong Spring Boot hoặc thư viện mạng cụ thể, cách nạp và thay `SSLContext` phụ thuộc server/client và cấu hình TLS đang sử dụng.
+`approvedTrustAnchors` must be constructed from the organization's approved root CAs **before** trusting peer services. Never use a trust-all manager or disable hostname verification to bypass configuration errors. For TLS servers in Spring Boot or specific networking libraries, how `SSLContext` is loaded and swapped depends on the server/client stack and active TLS configuration.
 
-### 6.3. Nếu cần lưu PKCS#12 để tích hợp hệ thống cũ
+### 6.3. If saving PKCS#12 for legacy system integration is required
 
-`KeyStore` ở ví dụ trên ban đầu có thể giữ trong bộ nhớ. Nếu buộc phải xuất sang PKCS#12, cần có giải pháp lưu trữ bí mật với quyền truy cập tối thiểu, đường dẫn thuộc vùng secret volume, kiểm soát backups và xóa/rotate file cũ. Sau khi tạo `KeyStore`, có thể ghi bằng `KeyStore.store(OutputStream, password)` ở một lớp cấu hình chuyên trách; không nên mặc định xuất ra thư mục làm việc, classpath, Git hay log của ứng dụng.
+The `KeyStore` in the example above can initially stay in memory. If exporting to PKCS#12 is unavoidable, use secret storage with minimal file permissions, paths under a secret volume, controlled backups, and cleanup/rotation of old files. Once the `KeyStore` is built, it can be written with `KeyStore.store(OutputStream, password)` in a dedicated configuration layer; never write to the working directory, classpath, Git, or application logs by default.
 
-Đối với REST API trực tiếp, `format=pkcs12_bundle` có thể trả archive được mã hóa Base64; tham số `pkcs12_password` và profile mã hóa phải tương thích runtime. Spring Vault API `CertificateBundle` ở trên được minh họa với `pem`, nên đây là **hai cách nhận dữ liệu khác nhau**, phải xử lý đúng format được chọn.
+With the direct REST API, `format=pkcs12_bundle` can return a Base64-encoded archive; `pkcs12_password` and encryption profiles must be runtime-compatible. The Spring Vault `CertificateBundle` API above is demonstrated with `pem`, so these are **two distinct ways of receiving data** and must be handled according to the chosen format.
 
-## 7. Trường hợp gửi CSR: không có khóa riêng trong phản hồi
+## 7. CSR submission case: no private key in the response
 
-Khi chính ứng dụng, HSM, Kubernetes CSR hoặc thiết bị sinh key pair và không muốn đưa private key qua mạng, nó tạo **Certificate Signing Request (CSR)** bằng khóa của mình rồi gửi tới Vault. Tại endpoint `POST /v1/pki/sign/:role`, Vault chỉ kiểm tra role/CSR và ký certificate. Phản hồi gồm `certificate`, `issuing_ca`, `ca_chain` và metadata, **không có `private_key`**; private key tiếp tục nằm ở nơi tạo CSR.
+When the application itself, an HSM, Kubernetes CSR, or a device generates the keypair and must not send the private key over the network, it creates a **Certificate Signing Request (CSR)** using its own key and submits it to Vault. At `POST /v1/pki/sign/:role`, Vault only validates the role/CSR and signs the certificate. The response includes `certificate`, `issuing_ca`, `ca_chain`, and metadata, **with no `private_key`**; the private key stays where the CSR was generated.
 
-Trong Spring Vault:
+In Spring Vault:
 
 ```java
 import org.springframework.vault.core.VaultPkiOperations;
@@ -348,7 +348,7 @@ import org.springframework.vault.support.VaultSignCertificateRequestResponse;
 
 VaultSignCertificateRequestResponse signed = pki.signCertificateRequest(
         "orders-service",
-        csrPem, // CSR PEM do workload tạo và bảo vệ private key tương ứng.
+        csrPem, // PEM CSR generated by the workload while protecting its matching private key.
         VaultCertificateRequest.create("orders.service.internal"));
 
 Certificate signedLeaf = signed.getRequiredData();
@@ -356,44 +356,44 @@ String pem = signedLeaf.getCertificate();
 String issuerPem = signedLeaf.getIssuingCaCertificate();
 ```
 
-Ở đây biến `pki` là một `VaultPkiOperations` đã cấu hình, còn `csrPem` là CSR thực. Ứng dụng phải ghép certificate được ký vào **chính private key đã tạo CSR**, không cố lấy private key từ `signedLeaf`. Mô hình CSR đặc biệt phù hợp khi khóa phải nằm trong HSM/TPM hoặc trong bộ nhớ của workload và không được truyền qua Vault.
+Here, `pki` is a configured `VaultPkiOperations`, and `csrPem` is a real CSR. The application must pair the signed certificate with **the exact private key that created the CSR**, rather than attempting to extract a private key from `signedLeaf`. The CSR model is especially suitable when keys must reside in an HSM/TPM or workload memory and never pass through Vault.
 
-| Tiêu chí | `pki/issue/:role` | `pki/sign/:role` |
+| Criterion | `pki/issue/:role` | `pki/sign/:role` |
 | --- | --- | --- |
-| Ai tạo private key của leaf? | Vault tại thời điểm issue | Workload hoặc thiết bị tạo CSR |
-| Có trường `private_key` trả về? | Có với `format=pem`/DER thông thường | **Không** |
-| Ứng dụng nhận gì? | Private key + leaf + issuer/chain | Leaf + issuer/chain; giữ khóa riêng tại chỗ |
-| Rủi ro chính | Bí mật được truyền từ Vault đến ứng dụng | Quản lý an toàn khóa và CSR ở phía ứng dụng |
-| Dùng khi | Dịch vụ cần cấp nhanh TLS identity từ Vault | Dịch vụ muốn private key không rời môi trường tạo khóa |
+| Who generates the leaf private key? | Vault at issuance time | Workload or device generating the CSR |
+| Is `private_key` returned? | Yes with standard `format=pem`/DER | **No** |
+| What does the application receive? | Private key + leaf + issuer/chain | Leaf + issuer/chain; retains private key locally |
+| Primary risk | Secret is transmitted from Vault to the application | Securely managing the key and CSR on the application side |
+| When to use | Service needs quick TLS identity issuance from Vault | Service requires private key never leave the key-generation environment |
 
-**Kết luận kỹ thuật:** Không thể sửa lỗi “`private_key` rỗng” của `sign` bằng cách gọi API lấy CA key. Đó là thiết kế đúng của luồng ký CSR.
+**Technical conclusion:** You cannot fix an "empty `private_key`" from `sign` by calling an API to fetch a CA key. That is the intended design of the CSR signing flow.
 
-## 8. Xử lý vòng đời chứng thư và vòng đời token
+## 8. Handling certificate lifecycle and token lifecycle
 
-PKI certificate, Vault token và Vault lease là ba khái niệm khác nhau:
+PKI certificate, Vault token, and Vault lease are three distinct concepts:
 
-| Thuộc tính | Mục đích | Khi hết hạn hoặc bị thu hồi |
+| Attribute | Purpose | On expiration or revocation |
 | --- | --- | --- |
-| **X.509 `notAfter`** | Giới hạn thời gian hiệu lực danh tính TLS | Cần cấp lại certificate mới; không kéo dài chứng thư đã ký bằng cách renew token |
-| **Vault token TTL** | Thời gian được phép gọi endpoint issue/sign/revoke theo policy | Cần workload auth/renew token để tiếp tục xin chứng thư |
-| **Vault lease** (nếu PKI role tạo lease) | Cơ chế Vault quản lý secret/cert đã phát hành, có thể liên quan thu hồi | Không đồng nghĩa với khả năng kéo dài `notAfter`; certificate không “gia hạn tại chỗ” |
+| **X.509 `notAfter`** | Bounds the TLS identity's validity window | A new certificate must be reissued; renewing the token does not extend an already-signed certificate |
+| **Vault token TTL** | How long calling issue/sign/revoke endpoints is authorized per policy | Workload auth/token renewal is needed to keep requesting certificates |
+| **Vault lease** (if PKI role creates leases) | Vault mechanism tracking issued secrets/certs, potentially tied to revocation | Does not imply extending `notAfter`; certificates are not "renewed in place" |
 
-Theo cấu hình PKI role, `generate_lease` có thể tắt (thường là giá trị mặc định). Khi đó, response có thể không có lease hữu ích; ứng dụng **không nên suy ra thời điểm phải thay cert từ `lease_duration`**. Thay vào đó dựa trên `notAfter` và `notBefore` của leaf, hoặc `expiration` cùng kiểm tra X.509.
+Depending on PKI role configuration, `generate_lease` may be disabled (often the default). In that case, responses may lack a useful lease; applications **must not infer certificate replacement time from `lease_duration`**. Instead, rely on the leaf's `notAfter` and `notBefore`, or `expiration` alongside X.509 inspection.
 
-Quy trình vận hành phù hợp:
+Appropriate operational workflow:
 
-1. Khi khởi tạo, xác thực workload với Vault và xin certificate theo role.
-2. Kiểm tra certificate, key, SAN, EKU, chain và hạn hiệu lực trước khi nạp.
-3. Lắp identity mới vào TLS runtime; giữ cấu hình cũ hoạt động cho đến khi identity mới đã dùng được.
-4. Chủ động cấp lại trước khi `notAfter`, có khoảng dự phòng đủ cho retry, sự cố Vault và lệch đồng hồ.
-5. Theo dõi serial, thời điểm cấp, hạn và cảnh báo gần hết hạn **mà không ghi private key vào log/metric**.
-6. Khi key lộ, certificate bị sai identity hoặc workload bị loại bỏ, thực hiện quy trình thu hồi bằng serial (nếu role lưu cert và chính sách cho phép), cập nhật CRL/OCSP và phân phối identity thay thế.
+1. At startup, authenticate the workload to Vault and request a certificate for the role.
+2. Validate the certificate, key, SANs, EKU, chain, and validity window before loading.
+3. Install the new identity into the TLS runtime; keep the old configuration active until the new identity is verified working.
+4. Proactively reissue before `notAfter`, with enough headroom for retries, Vault outages, and clock skew.
+5. Track serial, issuance time, expiry, and near-expiry alerts **without logging private keys into logs/metrics**.
+6. On key compromise, wrong certificate identity, or workload retirement, execute revocation by serial (if the role stores certs and policy permits), update CRL/OCSP, and distribute replacement identities.
 
-Thời gian certificate còn hiệu lực không đảm bảo nó chưa bị thu hồi; các client mTLS có thể cần tra CRL/OCSP tùy chính sách của hệ thống.
+A certificate still within its validity window does not guarantee it has not been revoked; mTLS clients may need to check CRL/OCSP depending on system policy.
 
-## 9. Quyền Vault và bảo vệ private key
+## 9. Vault permissions and private key protection
 
-Với ứng dụng chỉ cần `issue` certificate theo role có sẵn, Vault policy tối thiểu có thể là:
+For an application that only needs to `issue` certificates under an existing role, a minimal Vault policy can be:
 
 ```hcl
 path "pki/issue/orders-service" {
@@ -401,68 +401,68 @@ path "pki/issue/orders-service" {
 }
 ```
 
-Endpoint issue dùng HTTP POST, nên `update` là capability thường cần; không cấp `sudo`, quyền quản trị root/intermediate, quyền tạo role, hoặc quyền `pki/issuer/:issuer_ref/issue/:role` nếu workload không có lý do chọn issuer khác với role. Các thao tác đọc CA chain công khai có thể cấu hình riêng; policy cho `sign` hoặc `revoke` chỉ thêm vào workload thực sự cần.
+The issue endpoint uses HTTP POST, so `update` is the capability typically required; do not grant `sudo`, root/intermediate admin rights, role creation rights, or `pki/issuer/:issuer_ref/issue/:role` unless the workload has a reason to choose an issuer other than the role's setting. Reading public CA chains can be configured separately; policies for `sign` or `revoke` should only be added to workloads that truly need them.
 
-Đặt giới hạn `allowed_domains`, `allow_subdomains`, `allow_ip_sans`, `server_flag`, `client_flag`, TTL/max TTL và key type trên role để workload không thể xin cert cho tên không thuộc quyền quản lý. Tenant authorization và workload identity phải được kiểm soát trước khi gửi CN/SAN tới Vault.
+Set `allowed_domains`, `allow_subdomains`, `allow_ip_sans`, `server_flag`, `client_flag`, TTL/max TTL, and key type limits on the role so workloads cannot request certificates for unmanaged names. Tenant authorization and workload identity must be verified before forwarding CN/SAN values to Vault.
 
-Vì `pki/issue` trả private key:
+Because `pki/issue` returns the private key:
 
-- Không ghi nguyên HTTP response, `CertificateBundle`, `private_key`, PEM bundle hay keystore vào application logs/tracing, stdout, message queue hoặc bug report.
-- Bảo vệ đường truyền Vault bằng TLS đúng CA, xác thực workload với token ngắn hạn, tách policy theo role/mount và không nhúng root token.
-- Giảm thời gian private key nằm trong bộ nhớ, tránh truyền bí mật dưới dạng `String` qua nhiều tầng hoặc cache không có giới hạn.
-- Nếu ghi keystore ra file, dùng storage dành cho secret, quyền file chặt, không sao lưu ngoài chính sách và có phương án xoay vòng/xóa chứng thư cũ.
-- Tách **đường dẫn identity** và **đường dẫn trust**; dữ liệu từ `ca_chain` không tự cấp quyền trở thành CA tin cậy.
-- Cân nhắc luồng **CSR/sign** khi private key buộc phải tồn tại ở thiết bị tạo hoặc HSM.
+- Never write the raw HTTP response, `CertificateBundle`, `private_key`, PEM bundle, or keystore to application logs/tracing, stdout, message queues, or bug reports.
+- Protect the Vault transport with TLS using the proper CA, authenticate workloads with short-lived tokens, scope policies by role/mount, and never embed root tokens.
+- Minimize private key residency in memory, avoiding passing secrets as `String` across many layers or keeping them in unbounded caches.
+- If persisting a keystore to disk, use dedicated secret storage, strict file permissions, no out-of-policy backups, and rotate/delete old files.
+- Separate **identity paths** from **trust paths**; data in `ca_chain` does not grant itself authority to become a trusted CA.
+- Consider the **CSR/sign** flow when the private key must stay on the originating device or HSM.
 
-## 10. Những lỗi hay gặp khi nhận chứng thư
+## 10. Common errors when receiving certificates
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `403 permission denied` | Token không được cấp `update` trên đúng `pki/issue/:role` | Kiểm tra workload auth, policy, mount và role |
-| `400` về domain/SAN/TTL | `common_name`, SAN hoặc TTL vi phạm giới hạn role | Sửa request hoặc yêu cầu quản trị viên điều chỉnh role có kiểm soát |
-| Không thấy `private_key` trong response | Đã gọi `sign`/CSR hoặc dùng bundle format không tách key | Kiểm tra đúng endpoint và format; với CSR dùng private key gốc |
-| `CertificateBundle` parse lỗi | PEM/DER không khớp định dạng parser, response thiếu trường hoặc phiên bản client khác | Dùng `pem` cho ví dụ typed API; kiểm tra encoding và version Spring Vault |
-| Java không tạo được TLS identity | Thiếu private key, leaf hoặc chain; key không tương ứng leaf | Kiểm tra cặp khóa, issuer chain, alias và format keystore |
-| `PKIX path building failed` | Client không biết root tin cậy, thiếu intermediate hoặc issuer chain sai | Cài đúng approved root vào truststore, cung cấp intermediate cần thiết |
-| `No subject alternative names matching` | SAN không chứa DNS/IP thực sự dùng để kết nối | Xin cert với SAN phù hợp, giữ hostname verification |
-| `CertificateExpiredException` | Đã quá `notAfter` hoặc clock lệch đáng kể | Cấp mới sớm hơn, đồng bộ thời gian, rà soát lịch làm mới |
-| Cert còn hạn nhưng handshake bị từ chối | EKU/key usage, signature algorithm, CRL/OCSP hoặc chính sách mTLS không phù hợp | Kiểm tra mục đích cert, trust chain và quy tắc bên xác minh |
-| Sau restart không còn khóa | Response issue không được giữ an toàn; Vault không lưu lại leaf private key | Xin một cert mới và triển khai lại identity; không truy xuất private key từ serial |
+| `403 permission denied` | Token lacks `update` on exact `pki/issue/:role` | Check workload auth, policy, mount, and role |
+| `400` on domain/SAN/TTL | `common_name`, SAN, or TTL violates role constraints | Fix the request or ask an administrator for a controlled role adjustment |
+| Missing `private_key` in response | Called `sign`/CSR or used a bundle format that does not separate keys | Check exact endpoint and format; for CSR, use the original private key |
+| `CertificateBundle` parsing error | PEM/DER does not match parser format, missing response fields, or client version mismatch | Use `pem` for the typed API example; check encoding and Spring Vault version |
+| Java fails to build TLS identity | Missing private key, leaf, or chain; key does not match leaf | Verify keypair, issuer chain, alias, and keystore format |
+| `PKIX path building failed` | Client lacks trusted root, missing intermediate, or wrong issuer chain | Install the approved root in the truststore and provide necessary intermediates |
+| `No subject alternative names matching` | SAN does not include the actual DNS/IP used to connect | Request a cert with matching SANs; keep hostname verification enabled |
+| `CertificateExpiredException` | Past `notAfter` or significant clock skew | Reissue earlier, synchronize clocks, and review renewal schedule |
+| Cert valid by date but handshake rejected | Incompatible EKU/key usage, signature algorithm, CRL/OCSP, or mTLS policy | Check certificate purpose, trust chain, and verifier rules |
+| Key gone after restart | Issue response was not persisted securely; Vault does not retain leaf private keys | Request a new cert and redeploy identity; you cannot recover private key from serial |
 
-Không retry vô hạn khi `403`, sai role hoặc SAN không hợp lệ. Với lỗi mạng, Vault tạm không sẵn sàng hoặc token hết hạn, thiết kế timeout, retry có backoff và cơ chế tái xác thực; tránh cấp mới hàng loạt do vòng lặp lỗi.
+Do not retry indefinitely on `403`, wrong role, or invalid SANs. For network errors, temporary Vault unavailability, or token expiration, implement timeouts, backoff retries, and re-authentication; avoid minting certificates in tight error loops.
 
-## 11. Bài thực hành và gợi ý kiểm thử tích hợp
+## 11. Practice exercise and integration testing tips
 
-**Điều kiện:** Một Vault dev/test cô lập, PKI CA và role thử nghiệm do người quản trị chuẩn bị, Spring Vault client được xác thực bằng workload identity thử nghiệm. Không tạo chứng thư cho domain production hay sử dụng private key thật trong bài tập.
+**Prerequisites:** An isolated dev/test Vault, test PKI CA and role prepared by an administrator, and a Spring Vault client authenticated with a test workload identity. Do not generate certificates for production domains or use real private keys in the exercise.
 
-1. Gọi `pki/issue/orders-service` bằng CN/SAN hợp lệ; trong Java lấy `response.getRequiredData()` và xác minh `getCertificate()`, `getPrivateKey()`, `getIssuingCaCertificate()`, `getCaChain()` có hình thức mong đợi. **Không in giá trị private key**.
-2. Đọc `getX509Certificate()`: kiểm tra subject, SAN, serial, `notBefore`, `notAfter` và public-key algorithm; so với request và role.
-3. Dựng KeyStore bằng `createKeyStore(...)`; xác nhận tồn tại một private-key entry, chain có leaf và intermediate phù hợp. Thử nạp `KeyManagerFactory` để kiểm tra format và password.
-4. Dùng approved root CA riêng của test để kiểm tra path; thử truststore không chứa root và ghi nhận lỗi xác minh, sau đó bổ sung đúng root.
-5. Tạo CSR với key pair nội bộ, gọi `pki/sign/:role` và kiểm tra response **không trả private key**. Xác nhận certificate mới khớp public key của CSR.
-6. Thử request có CN/SAN ngoài policy hoặc TTL quá giới hạn và xác nhận Vault chặn.
-7. Thử workload token thiếu quyền issue; xác nhận `403` và ứng dụng không đưa dữ liệu nhạy cảm vào log.
-8. Dùng chứng thư thử nghiệm TTL ngắn, lên kế hoạch xin lại trước hạn; kiểm tra thay identity trong TLS runtime và việc đóng/giải phóng identity cũ.
+1. Call `pki/issue/orders-service` with a valid CN/SAN; in Java fetch `response.getRequiredData()` and verify `getCertificate()`, `getPrivateKey()`, `getIssuingCaCertificate()`, and `getCaChain()` match expected shapes. **Never print the private key value**.
+2. Inspect `getX509Certificate()`: verify subject, SAN, serial, `notBefore`, `notAfter`, and public-key algorithm; compare against request and role.
+3. Build a `KeyStore` using `createKeyStore(...)`; confirm a private-key entry exists and the chain has the leaf and expected intermediate. Test loading `KeyManagerFactory` to verify format and password.
+4. Use a separate test-approved root CA to validate the path; test a truststore without the root and observe the verification failure, then add the proper root.
+5. Generate a CSR with a local keypair, call `pki/sign/:role`, and confirm the response **returns no private key**. Verify the new certificate matches the CSR's public key.
+6. Attempt a request with an out-of-policy CN/SAN or excessive TTL and confirm Vault blocks it.
+7. Test a workload token lacking issue permission; verify `403` and ensure the app writes no sensitive data to logs.
+8. Use a short-TTL test certificate, schedule reissuance before expiry, and verify swapping the identity in the TLS runtime plus closing/releasing the old identity.
 
-Trong kiểm thử tích hợp nên kiểm tra hành vi thực của TLS handshake: server/client trình bày đúng leaf và chain, phía đối tác tin cậy root được duyệt, tên DNS đúng SAN, thời gian hiệu lực hợp lệ và private key tương ứng. **Chỉ kiểm thử object tồn tại** chưa chứng minh certificate dùng được.
+Integration tests should verify actual TLS handshake behavior: server/client present the right leaf and chain, the peer trusts the approved root, DNS matches SAN, validity dates are sound, and the private key corresponds. **Testing only that objects are non-null** does not prove a certificate works.
 
-## 12. Checklist triển khai
+## 12. Deployment checklist
 
-- [ ] PKI role giới hạn CN/SAN, TTL, key type, EKU và issuer theo chức năng workload.
-- [ ] Ứng dụng xin chứng thư qua `VaultPkiOperations.issueCertificate(...)` với token tối thiểu.
-- [ ] Phân biệt leaf, issuing CA, CA chain và private key; không nhầm private key leaf với CA key.
-- [ ] Nhận response theo đúng `format` được chọn; với PEM dùng `CertificateBundle` để tạo KeyStore.
-- [ ] Kiểm tra certificate còn hạn, DNS/IP SAN, EKU/key usage và chain đến trust anchor độc lập.
-- [ ] Identity keystore và truststore có mục đích tách biệt; root tin cậy không được lấy theo quyết định mù từ response.
-- [ ] Private key không xuất hiện trong log, trace, repo, command history hoặc bản sao lưu thiếu bảo vệ.
-- [ ] Nếu dùng CSR/sign, private key nằm tại nơi tạo CSR và không được kỳ vọng trong response.
-- [ ] Có cơ chế cấp lại và thay thế identity **trước khi** certificate hết hạn.
-- [ ] Monitoring theo serial/hạn/loại lỗi; lỗi quyền và policy không bị retry vô hạn.
+- [ ] PKI role constrains CN/SAN, TTL, key type, EKU, and issuer to the workload's function.
+- [ ] Application requests certificates via `VaultPkiOperations.issueCertificate(...)` with a least-privilege token.
+- [ ] Leaf, issuing CA, CA chain, and private key are clearly separated; leaf private keys are never confused with CA keys.
+- [ ] Responses are parsed per the chosen `format`; with PEM, `CertificateBundle` is used to build a `KeyStore`.
+- [ ] Certificate validity, DNS/IP SANs, EKU/key usage, and chain to an independent trust anchor are verified.
+- [ ] Identity keystore and truststore serve separate purposes; trusted roots are never blindly adopted from the response.
+- [ ] Private keys never appear in logs, traces, repositories, command history, or unprotected backups.
+- [ ] If using CSR/sign, the private key stays where the CSR was created and is not expected in the response.
+- [ ] Reissuance and identity replacement occur **before** certificate expiration.
+- [ ] Monitoring tracks serial/expiry/error types; permission and policy failures do not retry infinitely.
 
-## Tài liệu tham khảo
+## References
 
-- HashiCorp, [PKI secrets engine](https://developer.hashicorp.com/vault/docs/secrets/pki) — nguyên lý cấp chứng thư động.
+- HashiCorp, [PKI secrets engine](https://developer.hashicorp.com/vault/docs/secrets/pki) — dynamic certificate issuance concepts.
 - HashiCorp, [PKI HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki) — `issue`, `sign`, `certificate`, `ca_chain`, `private_key`, `format`, `generate_lease`.
-- Spring Vault, [Vault Secrets Engines — PKI](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html) — ví dụ `VaultPkiOperations` và `CertificateBundle`.
+- Spring Vault, [Vault Secrets Engines — PKI](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html) — `VaultPkiOperations` and `CertificateBundle` examples.
 - Spring Vault, [VaultPkiOperations Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultPkiOperations.html) — issue/sign/revoke.
-- Spring Vault, [CertificateBundle Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/CertificateBundle.html) và [Certificate Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Certificate.html) — đọc leaf, CA chain, private key và tạo KeyStore.
+- Spring Vault, [CertificateBundle Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/CertificateBundle.html) and [Certificate Java API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Certificate.html) — reading leaf, CA chain, private key, and building a `KeyStore`.

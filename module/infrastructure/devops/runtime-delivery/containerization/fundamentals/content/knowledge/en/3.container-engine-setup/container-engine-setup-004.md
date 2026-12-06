@@ -1,34 +1,34 @@
-# Vai trò của WSL 2 trong môi trường Docker Desktop trên Windows
+# Role of WSL 2 in the Docker Desktop Environment on Windows
 
-Trong chương **Chuẩn bị môi trường và thao tác với container engine**, WSL 2 là lớp nền tảng giúp Docker Desktop chạy Linux containers trên Windows. WSL 2 cung cấp một môi trường Linux có kernel thật bên trong một máy ảo nhẹ do Windows quản lý. Docker Desktop sử dụng môi trường này để chạy Docker Engine, còn người phát triển có thể thao tác từ PowerShell, Windows Terminal hoặc các bản phân phối Linux đã bật tích hợp WSL.
+In the **Preparing the Environment and Working with the Container Engine** chapter, WSL 2 is the foundational layer that enables Docker Desktop to run Linux containers on Windows. WSL 2 provides a Linux environment with a real kernel inside a lightweight virtual machine managed by Windows. Docker Desktop uses this environment to run Docker Engine, while developers can interact from PowerShell, Windows Terminal, or Linux distributions with WSL integration enabled.
 
-Đây là kiến thức nền tảng của **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Khi hiểu vai trò của WSL 2, người học có thể phân biệt rõ Windows host, Linux environment, Docker Engine và container; từ đó thiết lập đúng môi trường, tổ chức mã nguồn và dữ liệu, xử lý mạng, giới hạn tài nguyên và khắc phục lỗi khi phát triển ứng dụng container trên Windows.
+This is foundational knowledge for **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Understanding the role of WSL 2 lets learners clearly distinguish the Windows host, the Linux environment, Docker Engine, and containers; enabling proper environment setup, source code and data organization, networking, resource limits, and troubleshooting when developing containerized applications on Windows.
 
-## 1. WSL 2 là gì?
+## 1. What Is WSL 2?
 
-**Windows Subsystem for Linux (WSL)** cho phép chạy môi trường Linux trên Windows mà không cần người dùng tự quản lý một máy tính Linux riêng. WSL có hai thế hệ chính:
+**Windows Subsystem for Linux (WSL)** allows running a Linux environment on Windows without users having to manually manage a separate Linux computer. WSL has two main generations:
 
-- **WSL 1** chuyển đổi các lời gọi hệ thống Linux để tương tác với kernel Windows. Nó không chạy một Linux kernel thực thụ.
-- **WSL 2** chạy một Linux kernel thực bên trong một máy ảo nhẹ được Windows quản lý. Kernel được cập nhật thông qua cơ chế cập nhật WSL.
+- **WSL 1** translates Linux system calls to interact with the Windows kernel. It does not run an actual Linux kernel.
+- **WSL 2** runs a real Linux kernel inside a lightweight virtual machine managed by Windows. The kernel is updated through the WSL update mechanism.
 
-Sự khác biệt này quan trọng với container Linux. Docker cần các khả năng của kernel Linux như namespaces, cgroups, filesystem và network stack để tạo và cô lập container. WSL 2 cung cấp môi trường kernel tương thích để Docker Desktop vận hành Linux containers trên máy Windows.
+This distinction matters for Linux containers. Docker requires Linux kernel capabilities such as namespaces, cgroups, filesystems, and the network stack to create and isolate containers. WSL 2 provides a compatible kernel environment for Docker Desktop to run Linux containers on Windows machines.
 
-WSL 2 vẫn sử dụng công nghệ ảo hóa. Điểm thuận tiện là Windows quản lý máy ảo nền, tích hợp filesystem, mạng và công cụ phát triển; người dùng không phải tự cài đặt và quản trị một máy ảo Linux đầy đủ như khi dùng giải pháp ảo hóa truyền thống.
+WSL 2 still uses virtualization technology. The convenience is that Windows manages the underlying virtual machine, filesystem integration, networking, and development tooling; users do not need to install and maintain a full Linux VM as with traditional virtualization solutions.
 
-WSL 2 và Docker Engine có nhiệm vụ khác nhau:
+WSL 2 and Docker Engine have distinct responsibilities:
 
-- WSL 2 cung cấp Linux kernel và môi trường chạy Linux.
-- Docker Engine quản lý image, container, network, volume và vòng đời container.
-- Docker Desktop cài đặt, cấu hình và kết nối các thành phần Docker trên Windows với backend Linux.
-- Bản phân phối Linux như Ubuntu là môi trường làm việc mà người dùng có thể mở terminal, chạy shell, Git, compiler và công cụ phát triển.
+- WSL 2 provides the Linux kernel and Linux runtime environment.
+- Docker Engine manages images, containers, networks, volumes, and container lifecycles.
+- Docker Desktop installs, configures, and connects Docker components on Windows with the Linux backend.
+- Linux distributions such as Ubuntu serve as workspaces where users can open terminals and run shells, Git, compilers, and development tools.
 
-Vì vậy, chỉ cài WSL 2 chưa có nghĩa là đã có Docker Engine. Docker Desktop hoặc một cách cài đặt Docker Engine phù hợp vẫn cần thiết để tạo và quản lý container.
+Therefore, installing WSL 2 alone does not mean you have Docker Engine. Docker Desktop or an appropriate Docker Engine installation is still required to create and manage containers.
 
-## 2. Kiến trúc Docker Desktop khi dùng WSL 2
+## 2. Docker Desktop Architecture When Using WSL 2
 
-Khi bật WSL 2 backend, Docker Desktop dùng một môi trường Linux do chính Docker Desktop quản lý để chạy Docker Engine. Các bản phân phối Linux của người dùng có thể được bật WSL Integration để truy cập Docker Engine đó.
+When the WSL 2 backend is enabled, Docker Desktop uses a Linux environment managed by Docker Desktop itself to run Docker Engine. User Linux distributions can have WSL Integration enabled to access that Docker Engine.
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ~~~text
 Windows host
@@ -41,144 +41,144 @@ Windows host
           |
           +-- WSL 2 backend
                   |
-                  +-- Linux kernel trong lightweight VM
+                  +-- Linux kernel in lightweight VM
                   |
-                  +-- Linux environment do Docker Desktop quản lý
+                  +-- Linux environment managed by Docker Desktop
                           |
                           +-- Docker Engine
                                   |
-                                  +-- Images và container layers
-                                  +-- Networks và volumes
+                                  +-- Images and container layers
+                                  +-- Networks and volumes
                                   +-- Linux containers
 
-Ubuntu / Debian / distro WSL của người dùng
+User's Ubuntu / Debian / WSL distro
   |
-  +-- Shell, Git, compiler, editor và ứng dụng phát triển
+  +-- Shell, Git, compiler, editor, and development apps
   |
   +-- WSL Integration
           |
-          +-- Docker CLI và kết nối tới Docker Engine của Docker Desktop
+          +-- Docker CLI and connection to Docker Desktop's Docker Engine
 ~~~
 
-Cần hiểu một điểm quan trọng: Docker Engine của Docker Desktop không nhất thiết chạy bên trong bản Ubuntu mà người dùng mở terminal. Docker Desktop quản lý môi trường Linux backend riêng; WSL Integration kết nối các distro được chọn tới engine đó.
+It is important to understand one key point: Docker Desktop's Docker Engine does not necessarily run inside the Ubuntu distribution where the user opens a terminal. Docker Desktop manages its own backend Linux environment; WSL Integration connects selected distros to that engine.
 
-Một lệnh như sau có thể được chạy từ PowerShell hoặc từ một distro WSL đã bật tích hợp:
+A command like the following can be run from PowerShell or from a WSL distro with integration enabled:
 
 ~~~bash
 docker version
 ~~~
 
-Kết quả có phần Client và Server. Client là công cụ dòng lệnh mà người dùng gọi; Server phản ánh Docker Engine đang phục vụ yêu cầu. Nếu chỉ thấy Client nhưng không kết nối được Server, cần kiểm tra Docker Desktop, backend và Docker context.
+The output contains Client and Server sections. Client is the command-line tool invoked by the user; Server reflects the Docker Engine serving the request. If only Client appears and Server cannot be reached, check Docker Desktop, the backend, and the Docker context.
 
-### 2.1. Luồng xử lý khi chạy container
+### 2.1. Processing Flow When Running a Container
 
-Khi người dùng chạy:
+When a user runs:
 
 ~~~bash
 docker run --rm hello-world
 ~~~
 
-luồng xử lý khái quát như sau:
+the high-level processing flow is as follows:
 
-1. Docker CLI nhận lệnh và gửi yêu cầu tới Docker Engine.
-2. Docker Engine kiểm tra image cục bộ; nếu chưa có, engine tải image từ registry.
-3. Engine chuẩn bị các image layers và writable layer cho container.
-4. Engine yêu cầu runtime tạo tiến trình container trong môi trường Linux.
-5. Kernel Linux của WSL 2 cung cấp cơ chế cô lập tiến trình, mạng, mount và giới hạn tài nguyên cần thiết.
-6. Container chạy, trả kết quả về terminal và được xóa sau khi tiến trình kết thúc vì có tùy chọn **--rm**.
+1. The Docker CLI receives the command and sends a request to Docker Engine.
+2. Docker Engine checks local images; if absent, the engine pulls the image from the registry.
+3. The engine prepares the image layers and a writable layer for the container.
+4. The engine instructs the runtime to create the container process inside the Linux environment.
+5. The WSL 2 Linux kernel provides the process, network, mount isolation, and resource limit mechanisms needed.
+6. The container runs, returns output to the terminal, and is removed after the process finishes because of the **--rm** option.
 
-Container Linux dùng chung kernel Linux trong môi trường WSL 2. Mỗi container có filesystem, network namespace và góc nhìn tiến trình được cô lập theo cấu hình, nhưng không có một kernel riêng như một máy ảo độc lập.
+Linux containers share the Linux kernel in the WSL 2 environment. Each container has its own configured filesystem, network namespace, and process view, rather than having its own dedicated kernel like an independent virtual machine.
 
-## 3. Vì sao Docker Desktop sử dụng WSL 2?
+## 3. Why Does Docker Desktop Use WSL 2?
 
-WSL 2 giúp Docker Desktop cung cấp môi trường Linux phù hợp cho Linux containers trên Windows. Những lợi ích chính gồm:
+WSL 2 enables Docker Desktop to provide a suitable Linux environment for Linux containers on Windows. Key benefits include:
 
-**Tương thích với Linux kernel.** Docker có thể sử dụng các tính năng kernel Linux cần thiết cho container, thay vì phải mô phỏng toàn bộ hành vi Linux bằng một lớp tương thích như WSL 1.
+**Linux kernel compatibility.** Docker can use required Linux kernel features for containers instead of emulating all Linux behavior through a compatibility layer like WSL 1.
 
-**Tích hợp với công cụ phát triển trên Windows.** Người dùng có thể mở dự án bằng editor trên Windows, làm việc trong shell Linux và gọi Docker CLI từ cả hai môi trường khi đã cấu hình tích hợp.
+**Integration with Windows development tools.** Users can open projects with a Windows editor, work in a Linux shell, and invoke the Docker CLI from both environments when integration is configured.
 
-**Giảm công việc quản trị máy ảo.** Windows và Docker Desktop quản lý backend ảo hóa. Người dùng không cần tự tạo, cài hệ điều hành, cấp card mạng và bảo trì một máy ảo Linux riêng chỉ để chạy Docker.
+**Reduced VM administration.** Windows and Docker Desktop manage the virtualization backend. Users do not need to manually create, install an OS, configure virtual NICs, and maintain a separate Linux VM just to run Docker.
 
-**Môi trường gần với Linux triển khai.** Khi ứng dụng đích là Linux, việc build và chạy container trên Linux kernel giúp phát hiện sớm nhiều khác biệt về package, quyền file, shell, filesystem và hành vi tiến trình.
+**Closer parity with Linux deployment targets.** When the target platform is Linux, building and running containers on a Linux kernel helps catch differences in packages, file permissions, shells, filesystems, and process behavior early.
 
-**Hỗ trợ quy trình nhiều dịch vụ.** Docker Compose có thể khởi động API, database, cache và message broker trong cùng môi trường phát triển. WSL 2 cung cấp nền tảng Linux để các container đó chạy.
+**Support for multi-service workflows.** Docker Compose can start APIs, databases, caches, and message brokers within the same development environment. WSL 2 supplies the Linux foundation for those containers to run.
 
-WSL 2 không làm cho container trở thành máy ảo. Các container Linux vẫn chia sẻ kernel của môi trường Linux backend, trong khi mỗi máy ảo có kernel và hệ điều hành riêng. WSL 2 cung cấp một lớp máy ảo nền cho toàn bộ môi trường container Linux của Docker Desktop.
+WSL 2 does not turn containers into virtual machines. Linux containers still share the Linux backend environment's kernel, whereas each virtual machine has its own kernel and operating system. WSL 2 provides an underlying VM layer for Docker Desktop's entire Linux container environment.
 
-## 4. WSL Integration và các bản phân phối Linux
+## 4. WSL Integration and Linux Distributions
 
-WSL có thể cài nhiều bản phân phối Linux, ví dụ Ubuntu hoặc Debian. Docker Desktop cho phép bật tích hợp cho từng distro. Khi bật, terminal trong distro có thể sử dụng Docker CLI và kết nối tới Docker Engine do Docker Desktop quản lý.
+WSL can install multiple Linux distributions, such as Ubuntu or Debian. Docker Desktop lets you enable integration per distro. When enabled, terminals inside the distro can use the Docker CLI and connect to the Docker Engine managed by Docker Desktop.
 
-Quy trình cấu hình thường gồm:
+The typical setup workflow includes:
 
-1. Cài và khởi chạy WSL 2 trên Windows.
-2. Cài Docker Desktop và chọn WSL 2 làm backend cho Linux containers.
-3. Khởi chạy Docker Desktop, chờ engine sẵn sàng.
-4. Mở Settings của Docker Desktop và vào phần Resources, WSL Integration.
-5. Bật tích hợp cho distro cần dùng, ví dụ Ubuntu.
-6. Đóng và mở lại terminal của distro, sau đó kiểm tra bằng **docker version**.
+1. Install and start WSL 2 on Windows.
+2. Install Docker Desktop and select WSL 2 as the backend for Linux containers.
+3. Launch Docker Desktop and wait for the engine to become ready.
+4. Open Docker Desktop Settings and go to Resources, WSL Integration.
+5. Enable integration for the distros you need, such as Ubuntu.
+6. Close and reopen the distro terminal, then verify with **docker version**.
 
-Tên và vị trí một số mục trong Settings có thể thay đổi theo phiên bản Docker Desktop. Hãy tìm phần WSL Integration trong nhóm tài nguyên khi cấu hình.
+The names and locations of some Settings items may vary by Docker Desktop version. Look for WSL Integration under the Resources section when configuring.
 
-Có thể kiểm tra trạng thái WSL từ PowerShell:
+You can check WSL status from PowerShell:
 
 ~~~powershell
 wsl --status
 wsl --list --verbose
 ~~~
 
-Kết quả **wsl --list --verbose** hiển thị các distro và phiên bản WSL đang dùng. Distro cần chạy ở Version 2 để sử dụng môi trường WSL 2. Nếu một distro đang dùng Version 1, có thể chuyển đổi bằng lệnh:
+The output of **wsl --list --verbose** displays installed distros and their WSL versions. A distro must run on Version 2 to use the WSL 2 environment. If a distro is using Version 1, you can convert it with:
 
 ~~~powershell
 wsl --set-version Ubuntu 2
 ~~~
 
-Thay **Ubuntu** bằng đúng tên distro xuất hiện trong danh sách trên máy. Lệnh chuyển đổi có thể mất thời gian tùy dung lượng filesystem.
+Replace **Ubuntu** with the exact distro name shown in your machine's list. Conversion may take time depending on filesystem size.
 
-Để cập nhật kernel và thành phần WSL:
+To update the WSL kernel and components:
 
 ~~~powershell
 wsl --update
 ~~~
 
-Sau khi thay đổi cấu hình WSL hoặc khi backend bị kẹt, có thể tắt các instance WSL đang chạy:
+After changing WSL settings or when the backend hangs, you can shut down running WSL instances:
 
 ~~~powershell
 wsl --shutdown
 ~~~
 
-Lệnh này dừng toàn bộ distro WSL đang hoạt động. Hãy lưu công việc trong các terminal và ứng dụng Linux trước khi chạy. Sau đó mở lại Docker Desktop và distro cần dùng.
+This command stops all active WSL distros. Save work inside Linux terminals and applications before running it. Afterward, reopen Docker Desktop and the desired distros.
 
-### 4.1. Không cài hai Docker Engine độc lập một cách tùy tiện
+### 4.1. Do Not Arbitrarily Install Two Independent Docker Engines
 
-Khi đã bật WSL Integration, Docker Desktop cung cấp khả năng gọi engine của nó từ distro. Cài thêm một Docker Engine độc lập trong cùng distro có thể tạo ra hai daemon, hai bộ lưu trữ image và hai cấu hình socket khác nhau. Khi đó, lệnh **docker** có thể kết nối nhầm engine hoặc hoạt động không nhất quán.
+When WSL Integration is enabled, Docker Desktop provides the ability to call its engine from the distro. Installing another standalone Docker Engine inside the same distro can create two daemons, two image stores, and two different socket configurations. When that happens, the **docker** command may connect to the wrong engine or behave inconsistently.
 
-Trong môi trường dùng Docker Desktop, nên chọn một engine làm nơi quản lý container và dùng WSL Integration để các distro truy cập engine đó. Chỉ cài Docker Engine riêng trong distro khi có nhu cầu kiến trúc rõ ràng và đã chủ động quản lý xung đột dịch vụ, socket, context, storage cùng vòng đời daemon.
+In a Docker Desktop environment, choose one engine to manage containers and use WSL Integration so distros access that engine. Only install a separate Docker Engine inside a distro when there is a clear architectural requirement and you actively manage service, socket, context, storage, and daemon lifecycle conflicts.
 
-## 5. Mã nguồn và filesystem: nên đặt dự án ở đâu?
+## 5. Source Code and Filesystems: Where Should Projects Live?
 
-WSL 2 có filesystem Linux riêng cho từng distro. Windows có thể truy cập filesystem này thông qua đường dẫn mạng WSL, còn distro có thể truy cập ổ đĩa Windows qua các mount như **/mnt/c**.
+WSL 2 has a separate Linux filesystem for each distro. Windows can access this filesystem via the WSL network path, and the distro can access Windows drives via mounts like **/mnt/c**.
 
-Cả hai cách đều hữu ích, nhưng vị trí mã nguồn ảnh hưởng đến hiệu năng khi container truy cập file qua bind mount.
+Both approaches are useful, but source code placement affects performance when containers access files via bind mounts.
 
-Với dự án Linux được build hoặc chạy trong Linux containers, thông thường nên đặt mã nguồn trong filesystem Linux, ví dụ:
+For Linux projects built or run in Linux containers, it is usually best to place source code inside the Linux filesystem, for example:
 
 ~~~bash
 mkdir -p ~/projects/catalog-api
 cd ~/projects/catalog-api
 ~~~
 
-Nếu mã nguồn nằm trên ổ Windows, ví dụ **C:\Users\dev\projects\catalog-api**, distro thường truy cập qua đường dẫn dạng **/mnt/c/Users/dev/projects/catalog-api**. Cách này thuận tiện khi các công cụ Windows cần truy cập trực tiếp, nhưng thao tác I/O với nhiều file nhỏ có thể chậm hơn khi bind mount vào Linux containers. Các công cụ theo dõi thay đổi file cũng có thể hoạt động khác so với filesystem Linux.
+If source code resides on a Windows drive, such as **C:\Users\dev\projects\catalog-api**, the distro typically accesses it via a path like **/mnt/c/Users/dev/projects/catalog-api**. This is convenient when Windows tools need direct access, but I/O operations with many small files can be slower when bind mounted into Linux containers. File-change watchers may also behave differently compared to a Linux filesystem.
 
-Khuyến nghị thực tế:
+Practical recommendations:
 
-- Đặt mã nguồn trong **/home/<user>** hoặc thư mục Linux tương đương khi phần lớn build và chạy diễn ra trong Linux containers.
-- Dùng editor hỗ trợ mở dự án trong WSL, để editor thao tác trực tiếp với filesystem Linux.
-- Đặt file cần chia sẻ với Windows ở vị trí phù hợp, nhưng tránh chuyển toàn bộ dự án qua lại giữa hai filesystem trong mỗi lần build.
-- Không tự ý sửa quyền hoặc chủ sở hữu file hàng loạt để xử lý lỗi mount; hãy kiểm tra user chạy container và quyền của thư mục cụ thể.
-- Dùng **.dockerignore** để loại bỏ thư mục build, cache, dependency cục bộ và file không cần gửi vào build context.
+- Place source code in **/home/<user>** or an equivalent Linux directory when most builds and runs happen in Linux containers.
+- Use an editor that supports opening projects inside WSL, so the editor works directly against the Linux filesystem.
+- Keep files that must be shared with Windows in an appropriate location, but avoid copying the entire project back and forth between the two filesystems on every build.
+- Do not change file permissions or ownership en masse to work around mount errors; check the container's runtime user and the permissions of the specific directory.
+- Use **.dockerignore** to exclude build directories, caches, local dependencies, and files that do not need to be sent into the build context.
 
-Ví dụ .dockerignore:
+Example .dockerignore:
 
 ~~~text
 .git
@@ -190,20 +190,20 @@ dist
 *.log
 ~~~
 
-Nội dung cần loại trừ phụ thuộc vào ngôn ngữ và cấu trúc dự án. Không đưa file chứa mật khẩu hoặc token vào build context nếu Dockerfile không cần chúng.
+What to exclude depends on the project's language and structure. Do not include files containing passwords or tokens in the build context if the Dockerfile does not need them.
 
-## 6. WSL 2, image, container và dữ liệu Docker
+## 6. WSL 2, Images, Containers, and Docker Data
 
-Docker Desktop lưu image, writable layers và dữ liệu volume trong vùng lưu trữ do nó quản lý trên backend. Vùng lưu trữ này được quản lý tách biệt với filesystem của distro mà người dùng dùng để viết mã nguồn.
+Docker Desktop stores images, writable layers, and volume data in its managed storage area on the backend. This storage area is managed separately from the filesystem of the distro where users write source code.
 
-Điều đó có một số hệ quả:
+This has several consequences:
 
-- Xóa một container không đồng nghĩa xóa image hoặc named volume của nó.
-- Xóa distro Ubuntu không nhất thiết xóa dữ liệu Docker do Docker Desktop quản lý.
-- Xóa hoặc reset dữ liệu Docker Desktop có thể làm mất container, image và volume được lưu trong vùng dữ liệu của Docker Desktop.
-- Dữ liệu trong thư mục của distro và dữ liệu trong Docker named volume có vòng đời riêng.
+- Deleting a container does not automatically delete its image or named volumes.
+- Unregistering or deleting an Ubuntu distro does not necessarily delete Docker data managed by Docker Desktop.
+- Deleting or resetting Docker Desktop data can remove containers, images, and volumes stored in Docker Desktop's data area.
+- Data in a distro's directories and data in Docker named volumes have separate lifecycles.
 
-Với dữ liệu cần tồn tại sau khi container bị tạo lại, hãy dùng named volume hoặc một dịch vụ lưu trữ bên ngoài thay vì ghi vào writable layer. Ví dụ:
+For data that needs to persist across container recreation, use a named volume or an external storage service instead of writing to the writable layer. For example:
 
 ~~~bash
 docker volume create pgdata
@@ -215,56 +215,56 @@ docker run -d \
   postgres:17
 ~~~
 
-Named volume **pgdata** được Docker quản lý và tồn tại độc lập với container **postgres-dev**. Nếu xóa container rồi tạo lại với cùng volume, database có thể sử dụng lại dữ liệu trước đó. Trong ví dụ học tập, mật khẩu được truyền trực tiếp để minh họa cú pháp; không dùng cách này cho thông tin xác thực production hoặc commit mật khẩu vào repository.
+The **pgdata** named volume is managed by Docker and exists independently of the **postgres-dev** container. If the container is removed and recreated with the same volume, the database can reuse the previous data. In this learning example, the password is passed directly to illustrate syntax; do not use this practice for production credentials or commit passwords to repositories.
 
-Có thể kiểm tra tài nguyên lưu trữ Docker bằng:
+You can inspect Docker storage resources with:
 
 ~~~bash
 docker volume ls
 docker system df
 ~~~
 
-Named volume không phải là bản backup. Dữ liệu vẫn có thể bị xóa do thao tác nhầm, hỏng storage hoặc lỗi logic. Với dữ liệu quan trọng, cần backup ra vị trí độc lập và kiểm thử restore định kỳ.
+A named volume is not a backup. Data can still be lost due to accidental deletion, storage corruption, or logic errors. For important data, back up to an independent location and test restores periodically.
 
-Docker Desktop có thể cho phép thay đổi vị trí disk image trong Settings. Việc di chuyển hoặc sao lưu vùng dữ liệu Docker cần thực hiện theo quy trình của phiên bản Docker Desktop đang dùng; không sao chép hay chỉnh sửa file đĩa ảo khi backend đang hoạt động.
+Docker Desktop may allow changing the disk image location in Settings. Moving or backing up Docker's data area should follow the procedure for your Docker Desktop version; do not copy or edit virtual disk files while the backend is running.
 
-## 7. Mạng giữa Windows, WSL 2 và container
+## 7. Networking Between Windows, WSL 2, and Containers
 
-Docker Desktop quản lý mạng container và cơ chế chuyển tiếp cổng để ứng dụng trên Windows có thể truy cập dịch vụ trong container. Người phát triển thường không cần tự tìm địa chỉ IP của máy ảo WSL 2.
+Docker Desktop manages container networking and port forwarding so applications on Windows can reach services inside containers. Developers generally do not need to look up the WSL 2 VM's IP address manually.
 
-Ví dụ chạy một web server trong container:
+Example of running a web server in a container:
 
 ~~~bash
 docker run --rm -d --name web-demo -p 8080:80 nginx
 ~~~
 
-Tùy chọn **-p 8080:80** công bố cổng 80 trong container tại cổng 8080 trên host. Có thể mở trình duyệt trên Windows và truy cập:
+The **-p 8080:80** option publishes port 80 inside the container to port 8080 on the host. You can open a browser on Windows and visit:
 
 ~~~text
 http://localhost:8080
 ~~~
 
-Sau khi thử nghiệm xong:
+After testing:
 
 ~~~bash
 docker stop web-demo
 ~~~
 
-Một container có thể cần kết nối tới dịch vụ đang chạy trên Windows host. Với Docker Desktop, hostname **host.docker.internal** thường được dùng để container truy cập host. Ví dụ, nếu một dịch vụ phát triển trên Windows lắng nghe cổng 9000, ứng dụng trong container có thể thử kết nối tới **host.docker.internal:9000**, với điều kiện firewall và dịch vụ cho phép kết nối.
+A container may need to connect to a service running on the Windows host. With Docker Desktop, the hostname **host.docker.internal** is commonly used for containers to reach the host. For example, if a development service on Windows listens on port 9000, an application inside a container can attempt to connect to **host.docker.internal:9000**, provided the firewall and service allow the connection.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Các container cùng một Docker network có thể giao tiếp bằng tên service hoặc container theo cấu hình DNS của network.
-- Từ Windows host, dùng cổng đã publish để truy cập dịch vụ container.
-- Từ container, không mặc định dùng **localhost** để chỉ Windows host; **localhost** bên trong container là chính container đó.
-- Không phụ thuộc vào IP nội bộ của WSL 2 vì địa chỉ có thể thay đổi sau khi khởi động lại.
-- Nếu cổng đã được một ứng dụng khác sử dụng, Docker có thể không publish được cổng. Hãy chọn cổng host khác hoặc dừng dịch vụ đang chiếm cổng.
+- Containers on the same Docker network can communicate by service name or container name per the network's DNS configuration.
+- From the Windows host, use the published port to reach container services.
+- From inside a container, do not assume **localhost** refers to the Windows host; **localhost** inside a container is that container itself.
+- Do not depend on internal WSL 2 IP addresses because those addresses can change after restarts.
+- If a port is already in use by another application, Docker may fail to publish the port. Choose another host port or stop the conflicting service.
 
-## 8. CPU, bộ nhớ và tài nguyên WSL 2
+## 8. CPU, Memory, and WSL 2 Resources
 
-WSL 2 chạy trong máy ảo nhẹ và sử dụng tài nguyên của máy Windows. Docker containers tiêu thụ CPU, memory, dung lượng đĩa và I/O thông qua môi trường Linux backend. Khi chạy nhiều container, database hoặc build image lớn, việc đặt giới hạn tài nguyên giúp máy phát triển ổn định hơn.
+WSL 2 runs in a lightweight virtual machine and consumes resources from the Windows machine. Docker containers consume CPU, memory, disk space, and I/O through the Linux backend environment. When running multiple containers, databases, or large image builds, setting resource limits helps keep the development machine stable.
 
-Tùy phiên bản Windows và Docker Desktop, tài nguyên WSL 2 có thể được điều chỉnh bằng file **.wslconfig** trong thư mục hồ sơ người dùng Windows. Ví dụ:
+Depending on Windows and Docker Desktop versions, WSL 2 resources can be tuned using a **.wslconfig** file in the Windows user profile directory. For example:
 
 ~~~ini
 [wsl2]
@@ -273,85 +273,85 @@ processors=4
 swap=2GB
 ~~~
 
-Đây chỉ là cấu hình minh họa. Hãy chọn giới hạn phù hợp với RAM, CPU và nhu cầu của máy. Giới hạn quá thấp có thể khiến build thất bại hoặc database bị dừng do thiếu bộ nhớ; cấp quá nhiều cho WSL 2 có thể làm Windows và các ứng dụng khác thiếu tài nguyên.
+This is only an illustrative configuration. Choose limits suited to your machine's RAM, CPU, and needs. Setting limits too low can cause builds to fail or databases to be killed due to out-of-memory errors; allocating too much to WSL 2 can starve Windows and other applications.
 
-Sau khi sửa cấu hình WSL 2, cần dừng các instance WSL để cấu hình được áp dụng cho lần khởi động tiếp theo:
+After editing WSL 2 settings, shut down WSL instances so the configuration applies on the next startup:
 
 ~~~powershell
 wsl --shutdown
 ~~~
 
-Sau đó khởi động lại Docker Desktop và distro cần dùng. Một số thiết lập trong Docker Desktop có thể phụ thuộc backend và phiên bản; hãy kiểm tra tài liệu và giao diện Settings hiện tại trước khi thay đổi cấu hình cấp máy.
+Then restart Docker Desktop and the required distros. Some settings in Docker Desktop may depend on backend and version; check current documentation and Settings UI before changing machine-level configurations.
 
-Ngoài giới hạn của WSL 2, vẫn nên đặt giới hạn CPU và memory cho từng container khi phù hợp. Ví dụ:
+In addition to WSL 2 limits, you should still set CPU and memory limits for individual containers when appropriate. For example:
 
 ~~~bash
 docker run --rm --memory=512m --cpus=1 nginx
 ~~~
 
-Lệnh trên giới hạn container ở mức 512 MiB memory và tối đa một CPU theo cơ chế của Docker. Giới hạn container và giới hạn tổng WSL 2 giải quyết hai phạm vi khác nhau: một bên kiểm soát từng workload, bên còn lại giới hạn tài nguyên của môi trường Linux backend.
+This command limits the container to 512 MiB of memory and at most one CPU via Docker's mechanism. Container limits and total WSL 2 limits address two different scopes: one controls each workload, while the other caps the resources of the Linux backend environment.
 
-## 9. WSL 2 có thay thế được Windows containers không?
+## 9. Does WSL 2 Replace Windows Containers?
 
-WSL 2 backend của Docker Desktop chủ yếu phục vụ **Linux containers** trên Windows. Linux containers dùng Linux kernel được cung cấp bởi WSL 2 backend.
+Docker Desktop's WSL 2 backend primarily serves **Linux containers** on Windows. Linux containers use the Linux kernel provided by the WSL 2 backend.
 
-**Windows containers** cần Windows kernel và môi trường tương thích Windows container. Docker Desktop có chế độ chuyển đổi giữa Linux containers và Windows containers trên các phiên bản, cấu hình được hỗ trợ. Khi chuyển chế độ, loại image có thể chạy cũng thay đổi; một Linux image như **nginx:latest** không thể chạy trực tiếp như một Windows container chỉ vì Docker Desktop đang mở trên Windows.
+**Windows containers** require the Windows kernel and a Windows container–compatible environment. Docker Desktop includes a mode switch between Linux containers and Windows containers on supported versions and configurations. Switching modes changes which type of image can run; a Linux image like **nginx:latest** cannot run directly as a Windows container merely because Docker Desktop is open on Windows.
 
-Hãy chọn loại container theo hệ điều hành đích:
+Select the container type based on the target operating system:
 
-| Nhu cầu | Môi trường phù hợp |
+| Need | Suitable environment |
 |---|---|
-| Phát triển API Linux, web server Linux, database Linux | Docker Desktop với WSL 2 backend |
-| Kiểm thử image Linux trước khi triển khai lên máy chủ Linux | Docker Desktop với WSL 2 backend |
-| Chạy ứng dụng phụ thuộc Windows APIs hoặc Windows base image | Windows containers trên môi trường Windows được hỗ trợ |
-| Phát triển công cụ dòng lệnh và build Linux | Distro WSL 2, có thể bật Docker Desktop WSL Integration |
+| Developing Linux APIs, Linux web servers, Linux databases | Docker Desktop with WSL 2 backend |
+| Testing Linux images before deploying to Linux servers | Docker Desktop with WSL 2 backend |
+| Running apps dependent on Windows APIs or Windows base images | Windows containers on a supported Windows environment |
+| Developing Linux command-line tools and builds | WSL 2 distro, optionally with Docker Desktop WSL Integration enabled |
 
-WSL 2 không biến Windows thành Linux và cũng không làm cho Windows containers chạy trên Linux kernel. Nó cung cấp backend Linux để chạy workload Linux.
+WSL 2 does not turn Windows into Linux, nor does it make Windows containers run on a Linux kernel. It provides a Linux backend for running Linux workloads.
 
-## 10. Bảo mật khi tích hợp Docker Desktop với WSL 2
+## 10. Security When Integrating Docker Desktop with WSL 2
 
-WSL 2 tạo môi trường Linux thuận tiện, nhưng không thay thế các nguyên tắc bảo mật container. Người dùng cần quản lý quyền truy cập vào Docker Engine, distro WSL, filesystem Windows và dữ liệu được mount vào container.
+WSL 2 provides a convenient Linux environment, but it does not replace container security principles. Users must manage access permissions to Docker Engine, WSL distros, the Windows filesystem, and data mounted into containers.
 
-Một số nguyên tắc cần áp dụng:
+Principles to follow:
 
-- Chỉ bật WSL Integration cho các distro cần sử dụng và có nguồn gốc đáng tin cậy.
-- Hiểu rằng người có quyền điều khiển Docker Engine có thể tạo container mount filesystem host và truy cập dữ liệu mà tài khoản cho phép.
-- Không mount toàn bộ ổ đĩa hoặc thư mục cá nhân vào container nếu ứng dụng chỉ cần một thư mục con.
-- Không lưu mật khẩu, token hoặc khóa riêng trong Dockerfile, image layer, file cấu hình được commit hoặc command history.
-- Dùng user không phải root trong container khi ứng dụng hỗ trợ; kiểm soát quyền đọc và ghi trên volume.
-- Dùng image có nguồn gốc rõ ràng, cập nhật image nền và quét lỗ hổng theo quy trình của dự án.
-- Không coi WSL 2 hoặc container là ranh giới bảo mật thay thế cho tài khoản Windows, firewall và chính sách bảo vệ dữ liệu của máy.
+- Enable WSL Integration only for distros you need and trust.
+- Understand that anyone with control over Docker Engine can create containers that mount the host filesystem and access data permitted to the account.
+- Do not mount entire drives or personal directories into a container if the application only needs a subdirectory.
+- Do not store passwords, tokens, or private keys in Dockerfiles, image layers, committed configuration files, or command history.
+- Use non-root users inside containers when supported by the application; control read and write permissions on volumes.
+- Use images from clear sources, update base images, and scan for vulnerabilities according to project procedures.
+- Do not treat WSL 2 or containers as a security boundary replacing Windows accounts, firewalls, and machine data-protection policies.
 
-Vì các container Linux chia sẻ kernel của backend, lỗ hổng ở kernel hoặc cấu hình Docker có thể ảnh hưởng rộng hơn một container. Hãy cập nhật Windows, WSL, Docker Desktop và image nền theo chính sách bảo trì của tổ chức.
+Because Linux containers share the backend's kernel, vulnerabilities in the kernel or Docker configuration can have an impact broader than a single container. Keep Windows, WSL, Docker Desktop, and base images updated according to organizational maintenance policies.
 
-## 11. Quy trình kiểm tra và khắc phục lỗi thường gặp
+## 11. Troubleshooting Procedure for Common Issues
 
-Khi Docker Desktop không chạy hoặc distro WSL không kết nối được Docker Engine, hãy kiểm tra theo từng lớp.
+When Docker Desktop fails to run or a WSL distro cannot connect to Docker Engine, check layer by layer.
 
-### 11.1. Xác nhận WSL 2 hoạt động
+### 11.1. Verify WSL 2 Is Working
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 wsl --status
 wsl --list --verbose
 ~~~
 
-Xác nhận distro cần dùng có Version 2. Nếu WSL cần cập nhật:
+Confirm the required distro is on Version 2. If WSL needs updating:
 
 ~~~powershell
 wsl --update
 ~~~
 
-Nếu distro vẫn đang chạy Version 1 và cần chuyển sang Version 2:
+If a distro is still on Version 1 and needs converting to Version 2:
 
 ~~~powershell
 wsl --set-version Ubuntu 2
 ~~~
 
-### 11.2. Xác nhận Docker Desktop và engine
+### 11.2. Verify Docker Desktop and the Engine
 
-Mở Docker Desktop, chờ trạng thái engine sẵn sàng, rồi chạy:
+Open Docker Desktop, wait for the engine to become ready, then run:
 
 ~~~bash
 docker version
@@ -359,65 +359,65 @@ docker info
 docker run --rm hello-world
 ~~~
 
-Nếu **docker version** chỉ hiển thị thông tin Client hoặc báo lỗi kết nối Server, hãy kiểm tra Docker Desktop đã khởi động và đang dùng đúng backend hay chưa. Nếu nhiều Docker context tồn tại, kiểm tra context đang hoạt động:
+If **docker version** shows only Client information or reports a Server connection error, verify that Docker Desktop is started and using the right backend. If multiple Docker contexts exist, inspect the active context:
 
 ~~~bash
 docker context ls
 ~~~
 
-### 11.3. Kiểm tra tích hợp distro
+### 11.3. Verify Distro Integration
 
-Nếu lệnh **docker** không có trong terminal Ubuntu hoặc không kết nối được engine:
+If the **docker** command is missing in the Ubuntu terminal or cannot reach the engine:
 
-1. Kiểm tra Docker Desktop đang chạy.
-2. Mở Settings, vào Resources rồi WSL Integration.
-3. Xác nhận distro đang sử dụng được bật tích hợp.
-4. Đóng terminal distro và mở lại.
-5. Chạy lại **docker version**.
+1. Check that Docker Desktop is running.
+2. Open Settings, go to Resources, then WSL Integration.
+3. Confirm integration is enabled for the distro in use.
+4. Close the distro terminal and reopen it.
+5. Run **docker version** again.
 
-Không vội cài một daemon khác trong distro khi nguyên nhân có thể chỉ là WSL Integration chưa được bật.
+Do not rush to install another daemon inside the distro when the cause may simply be that WSL Integration is disabled.
 
-### 11.4. Khởi động lại backend WSL
+### 11.4. Restart the WSL Backend
 
-Nếu Docker Desktop hoặc distro bị kẹt, lưu công việc rồi chạy từ PowerShell:
+If Docker Desktop or a distro hangs, save your work and run from PowerShell:
 
 ~~~powershell
 wsl --shutdown
 ~~~
 
-Mở lại Docker Desktop, đợi engine sẵn sàng và mở lại distro. Nếu vấn đề vẫn còn, ghi nhận thông báo lỗi và phiên bản Windows, WSL, Docker Desktop để đối chiếu với tài liệu hỗ trợ tương ứng.
+Reopen Docker Desktop, wait for the engine to become ready, and reopen the distro. If the issue persists, record the error message along with Windows, WSL, and Docker Desktop versions to check against the corresponding support documentation.
 
-### 11.5. Xử lý build hoặc bind mount chậm
+### 11.5. Addressing Slow Builds or Bind Mounts
 
-Nếu build hoặc test chậm khi dự án nằm trên ổ Windows, thử đặt bản làm việc trong filesystem Linux của distro, ví dụ **~/projects**, rồi chạy lại lệnh build. Kiểm tra thêm build context, **.dockerignore**, số lượng file được mount và tiến trình đồng bộ file của editor.
+If builds or tests are slow when the project resides on a Windows drive, try placing a working copy in the distro's Linux filesystem, such as **~/projects**, and rerun the build command. Also check build context size, **.dockerignore**, the number of mounted files, and editor file-sync processes.
 
-### 11.6. Xử lý lỗi publish port
+### 11.6. Resolving Port Publishing Errors
 
-Nếu container không thể publish cổng, kiểm tra cổng host có bị ứng dụng khác chiếm hay không:
+If a container cannot publish a port, check whether another application is occupying the host port:
 
 ~~~powershell
 netstat -ano | findstr :8080
 ~~~
 
-Có thể chọn cổng host khác, ví dụ **-p 8081:80**, rồi truy cập **http://localhost:8081**. Nếu dịch vụ vẫn không truy cập được, kiểm tra container có đang chạy, ứng dụng có lắng nghe đúng cổng bên trong container và firewall có cho phép kết nối hay không.
+You can choose another host port, such as **-p 8081:80**, and visit **http://localhost:8081**. If the service is still unreachable, verify that the container is running, the application is listening on the expected port inside the container, and the firewall permits the connection.
 
-## 12. Checklist thiết lập môi trường phát triển
+## 12. Development Environment Setup Checklist
 
-Trước khi bắt đầu dự án container trên Windows, có thể xác nhận các điểm sau:
+Before starting a container project on Windows, you can verify the following items:
 
-- [ ] Máy đã bật yêu cầu ảo hóa phần cứng và WSL 2 hoạt động.
-- [ ] Các distro cần dùng đang chạy ở WSL Version 2.
-- [ ] Docker Desktop đã cài đặt và chọn WSL 2 backend cho Linux containers.
-- [ ] WSL Integration đã bật cho distro phát triển.
-- [ ] **docker version** hiển thị được cả Client và Server.
-- [ ] **docker run --rm hello-world** chạy thành công.
-- [ ] Mã nguồn được đặt ở filesystem phù hợp với công cụ build và bind mount.
-- [ ] Dữ liệu cần giữ được lưu trong named volume hoặc dịch vụ lưu trữ bên ngoài.
-- [ ] Cổng publish, CPU, memory và dung lượng đĩa phù hợp với workload.
-- [ ] Secrets và quyền mount filesystem được quản lý cẩn thận.
+- [ ] Hardware virtualization requirements are enabled and WSL 2 is working.
+- [ ] Target distros are running on WSL Version 2.
+- [ ] Docker Desktop is installed with the WSL 2 backend selected for Linux containers.
+- [ ] WSL Integration is enabled for the development distro.
+- [ ] **docker version** displays both Client and Server.
+- [ ] **docker run --rm hello-world** runs successfully.
+- [ ] Source code is placed on a filesystem suited for build tools and bind mounts.
+- [ ] Data that must persist is stored in named volumes or external storage services.
+- [ ] Published ports, CPU, memory, and disk space match workload needs.
+- [ ] Secrets and filesystem mount permissions are carefully managed.
 
-## 13. Kết luận về vai trò của WSL 2
+## 13. Conclusion on the Role of WSL 2
 
-WSL 2 cung cấp Linux kernel trong một máy ảo nhẹ do Windows quản lý. Docker Desktop sử dụng backend này để chạy Docker Engine và Linux containers; WSL Integration giúp các bản phân phối Linux của người dùng truy cập engine. Nhờ đó, nhà phát triển có thể dùng công cụ Windows và Linux trong cùng quy trình, đồng thời chạy ứng dụng trong môi trường gần với Linux triển khai.
+WSL 2 provides a Linux kernel inside a lightweight virtual machine managed by Windows. Docker Desktop uses this backend to run Docker Engine and Linux containers; WSL Integration allows users' Linux distributions to access the engine. As a result, developers can use both Windows and Linux tools in the same workflow while running applications in an environment close to Linux deployment targets.
 
-Khi thiết kế môi trường làm việc, hãy phân biệt rõ trách nhiệm của từng lớp: Windows cung cấp host, WSL 2 cung cấp kernel Linux, Docker Desktop quản lý backend và kết nối, Docker Engine quản lý container, còn distro WSL là nơi người dùng làm việc với shell và mã nguồn. Cách phân lớp này giúp lựa chọn đúng vị trí lưu mã nguồn và dữ liệu, hiểu đường đi của network, đặt giới hạn tài nguyên và xử lý sự cố có hệ thống.
+When designing your workspace, clearly separate the responsibilities of each layer: Windows provides the host, WSL 2 provides the Linux kernel, Docker Desktop manages the backend and connections, Docker Engine manages containers, and the WSL distro is where you work with your shell and source code. This layered understanding helps you choose where to store source code and data, trace network paths, set resource limits, and troubleshoot systematically.

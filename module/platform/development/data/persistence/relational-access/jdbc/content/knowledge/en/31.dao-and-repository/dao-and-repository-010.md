@@ -1,20 +1,20 @@
-# Giữ quy tắc nghiệp vụ ngoài mã quản lý tài nguyên JDBC
+# Keeping Business Rules Out of JDBC Resource Management Code
 
-Trong ứng dụng Java dùng **JDBC**, mã truy cập cơ sở dữ liệu thường bắt đầu rất đơn giản: mở `Connection`, tạo `PreparedStatement`, bind tham số, đọc `ResultSet` rồi đóng tài nguyên. Vấn đề xuất hiện khi cùng phương thức đó dần chứa cả quy tắc nghiệp vụ: “mỗi đơn chỉ được giữ tối đa 10 sản phẩm”, “không được bán quá lượng tồn”, “khách bị khóa không được đặt hàng”, “đơn đã thanh toán không thể hủy”. Khi chính sách và JDBC trộn lẫn, thay đổi một điều kiện kinh doanh buộc lập trình viên sửa mã SQL/transaction, kiểm thử quy tắc bằng mock driver phức tạp và dễ phát sinh các nhánh quên đóng kết nối.
+In Java applications using **JDBC**, data access code often starts simple: open a `Connection`, prepare a `PreparedStatement`, bind parameters, read a `ResultSet`, and close resources. Trouble begins when that same method gradually accumulates business rules: "each order can reserve at most 10 items," "cannot sell beyond available stock," "suspended customers cannot place orders," "paid orders cannot be canceled." Mixing policies with JDBC forces developers to edit SQL/transaction code for every business rule change, test domain logic with complex driver mocks, and easily introduce branches that leak connections.
 
-Bài thuộc chương **DAO và Repository** trong module **JDBC**. Mục tiêu là tổ chức mã theo trách nhiệm: **domain** định nghĩa quy tắc nghiệp vụ; **application/service** điều phối use case và ranh giới giao dịch; **repository port** mô tả các thao tác dữ liệu cần thiết; **JDBC adapter/DAO** ánh xạ câu SQL, tham số, hàng kết quả và tài nguyên; **transaction runner** sử dụng một `Connection` để thực hiện nhiều thao tác nguyên tử. Ta sẽ xây dựng ví dụ giữ hàng trong kho bằng các API `DataSource`, `PreparedStatement`, `ResultSet` và `Connection`, xử lý lỗi/đồng thời, rồi kiểm thử riêng luật nghiệp vụ và tích hợp DB thật.
+This lesson belongs to the **DAO and Repository** chapter of the **JDBC** module. The goal is organizing code by responsibility: the **domain** defines business rules; the **application/service** orchestrates use cases and transaction boundaries; **repository ports** declare needed data operations; **JDBC adapters/DAOs** handle SQL, parameter binding, row mapping, and local resources; and a **transaction runner** uses one `Connection` for atomic multi-step operations. We build an inventory reservation example using `DataSource`, `PreparedStatement`, `ResultSet`, and `Connection`, handle failures/concurrency, and test business rules and real-DB integration separately.
 
-Nguyên tắc xuyên suốt: **tách nơi ra quyết định nghiệp vụ khỏi nơi thực hiện I/O không có nghĩa bỏ ràng buộc an toàn dữ liệu ở database**. Quy tắc như “số lượng không âm” cần được bảo vệ bằng cập nhật nguyên tử hoặc constraint SQL, trong khi thông điệp, chính sách và luồng nghiệp vụ vẫn nằm ngoài code quản lý `Connection`.
+Guiding principle: **separating business decision-making from I/O resource code does not mean removing data-safety guards from the database**. Invariants such as "non-negative stock" still belong in atomic updates or SQL constraints, while policy thresholds, messages, and workflows stay outside `Connection`-management code.
 
-## 1. Nhận diện vấn đề: DAO đang làm quá nhiều việc
+## 1. Recognizing the problem: the DAO is doing too much
 
-Xem một ví dụ có vẻ tiện vì mọi thứ nằm trong một phương thức:
+Consider an example that looks convenient because everything sits in one method:
 
 ```java
-// Phản mẫu rút gọn: SQL, transaction, luật đơn hàng và xử lý tài nguyên lẫn nhau.
+// Condensed anti-pattern: SQL, transactions, order rules, and resources mixed together.
 public long reserve(long productId, int quantity) throws SQLException {
     if (quantity <= 0 || quantity > 10) {
-        throw new IllegalArgumentException("Mỗi đơn chỉ được giữ 1..10 sản phẩm");
+        throw new IllegalArgumentException("Each order may reserve 1..10 items");
     }
     Connection con = dataSource.getConnection();
     con.setAutoCommit(false);
@@ -23,33 +23,33 @@ public long reserve(long productId, int quantity) throws SQLException {
     check.setLong(1, productId);
     ResultSet rs = check.executeQuery();
     if (!rs.next() || rs.getInt(1) < quantity) {
-        throw new IllegalStateException("Không đủ hàng"); // Leak và transaction treo!
+        throw new IllegalStateException("Insufficient stock"); // Leak and dangling transaction!
     }
-    // ... UPDATE, INSERT, commit; dễ bỏ sót nhánh rollback/close.
+    // ... UPDATE, INSERT, commit; easy to miss rollback/close branches.
     return 0;
 }
 ```
 
-Đoạn trên có **hai loại lỗi khác nhau**:
+This snippet has **two distinct kinds of flaws**:
 
-1. **Thiết kế trách nhiệm:** luật “tối đa 10 sản phẩm” nằm trong phương thức DAO, không thể kiểm thử độc lập với JDBC và khó tái sử dụng cho API, batch job hay một giao diện khác.
-2. **An toàn dữ liệu và tài nguyên:** khi không đủ hàng, ngoại lệ thoát trước khi đóng `ResultSet`, `PreparedStatement`, `Connection` hoặc kết thúc transaction. Ngoài ra, đọc `available_qty` rồi quyết định cập nhật ở bước sau có thể gây oversell khi nhiều request chạy đồng thời.
+1. **Responsibility design:** the "max 10 items" rule lives inside a DAO method, cannot be unit-tested without JDBC, and is hard to reuse across APIs, batch jobs, or other interfaces.
+2. **Data and resource safety:** when stock is short, the exception exits before closing `ResultSet`, `PreparedStatement`, or `Connection` or ending the transaction. Furthermore, reading `available_qty` and updating afterward risks overselling under concurrent requests.
 
-Chỉ thêm `finally` để đóng connection sẽ giải quyết một phần rò rỉ, **không** giải quyết việc lẫn trách nhiệm hoặc race condition. Chỉ dời điều kiện `quantity > 10` ra một lớp `Service` cũng chưa đủ nếu mỗi repository tự mở connection riêng và hai thao tác cần được commit nguyên tử.
+Merely adding a `finally` block fixes part of the leak, **not** the mixed responsibilities or race condition. Simply moving `quantity > 10` into a `Service` is not enough either if each repository opens its own connection when two writes must commit atomically.
 
-## 2. Bản đồ trách nhiệm đề xuất
+## 2. Recommended responsibility map
 
-| Thành phần | Câu hỏi được phép trả lời | Không nên làm |
+| Component | Questions It May Answer | Should Not Do |
 | --- | --- | --- |
-| **Domain model / policy** | Số lượng hợp lệ? Trạng thái nào được chuyển? Đơn nào được hủy? | Tạo `Connection`, viết SQL, biết SQLState hoặc driver |
-| **Application service / use case** | Thao tác nào chạy trước/sau? Khi nào mở transaction? Kết quả nghiệp vụ là gì? | Tự ghép SQL, duyệt `ResultSet`, gọi `setString()` |
-| **Repository port (interface)** | Cần tìm/lưu/trừ tồn kho theo yêu cầu nào? | Đưa `SQLException`, `ResultSet`, `Connection` vào hợp đồng nếu muốn domain độc lập |
-| **JDBC repository adapter** | Câu SQL nào? Bind tham số ra sao? Kiểm tra update count và map hàng thế nào? | Tự quyết định “mỗi đơn tối đa 10” hoặc chính sách hoàn tiền |
-| **Transaction adapter / Unit of Work** | Cùng một connection thực hiện những lệnh nào, `commit/rollback` ra sao? | Quyết định một khách có quyền đặt hàng hay không |
-| **DB schema** | PK/FK, `CHECK`, `UNIQUE` và điều kiện cập nhật nguyên tử có giữ bất biến dữ liệu? | Trở thành nơi duy nhất chứa mọi chính sách sản phẩm và thông điệp người dùng |
-| **HTTP/controller/UI** | Parse input, xác thực/ủy quyền ở ranh giới, ánh xạ lỗi ra response | Điều khiển `ResultSet.next()` hay giữ connection qua thời gian tương tác của người dùng |
+| **Domain model / policy** | Is the quantity valid? Which state transitions are allowed? May this order cancel? | Open `Connection`s, write SQL, inspect SQLState or drivers |
+| **Application service / use case** | Which steps run in what order? When does the transaction open? What is the business outcome? | Build SQL strings, iterate `ResultSet`, call `setString()` |
+| **Repository port (interface)** | What find/save/stock-deduction capabilities does the app need? | Leak `SQLException`, `ResultSet`, or `Connection` if domain independence is desired |
+| **JDBC repository adapter** | What SQL runs? How are parameters bound, update counts checked, and rows mapped? | Enforce "max 10 per order" or refund policies |
+| **Transaction adapter / Unit of Work** | Which commands run on the same connection, and how are `commit/rollback` handled? | Decide whether a customer is permitted to place orders |
+| **DB schema** | Do PK/FK, `CHECK`, `UNIQUE`, and atomic updates enforce data invariants? | Act as the sole holder of product policies and user-facing messages |
+| **HTTP / controller / UI** | Parse inputs, enforce boundary auth, map outcomes to responses | Drive `ResultSet.next()` or hold connections across user wait times |
 
-Sơ đồ phụ thuộc mong muốn:
+Target dependency direction:
 
 ```mermaid
 flowchart TD
@@ -62,36 +62,36 @@ flowchart TD
     JDBC --> DB[(Relational DB)]
 ```
 
-Mũi tên phụ thuộc về phía **interface/kiểu nghiệp vụ**, không phải service gọi trực tiếp constructor của JDBC adapter. Cơ chế dependency injection hoặc composition root ở lúc khởi tạo ứng dụng sẽ nối các interface với implementation. Đây là một phương án thiết kế, **không đòi** áp dụng một framework ORM hoặc clean architecture đầy đủ cho mọi dự án.
+Dependencies point toward **business interfaces/types**, rather than having the service construct JDBC adapters directly. Dependency injection or a composition root wires interfaces to implementations at startup. This is a clean design option, **not** a requirement to force a full ORM or heavy Clean Architecture onto every project.
 
-## 3. Phân biệt quy tắc nghiệp vụ và quy tắc kỹ thuật
+## 3. Distinguishing business rules from technical rules
 
-Ranh giới không phải lúc nào cũng là “có `if` thì thuộc domain”. Hãy hỏi **vì sao điều kiện tồn tại**:
+The boundary is not simply "every `if` belongs in the domain." Ask **why a condition exists**:
 
-| Điều kiện | Nơi chính | Lý do |
+| Condition | Primary Home | Reason |
 | --- | --- | --- |
-| Một đơn chỉ được giữ 1–10 sản phẩm | Domain policy | Có thể thay đổi do sản phẩm/kinh doanh |
-| Không cho giữ hàng nếu tồn kho không đủ | Domain quyết định kết quả; SQL bảo vệ nguyên tử | Vừa là quy tắc nghiệp vụ, vừa phải chống cạnh tranh ghi |
-| `ResultSet.next()` phải trả `true` mới được đọc cột | JDBC mapper | Đặc tính API kỹ thuật |
-| Cột `owner_name` `NOT NULL` nhưng driver trả `null` | Mapper/contract dữ liệu, schema | Phát hiện sai lệch dữ liệu, không phải quyết định khuyến mãi |
-| Một transaction cần rollback khi SQL lỗi | Transaction adapter | Quản lý I/O/atomicity |
-| Có retry sau deadlock hay không | Application resilience policy dựa trên phân loại lỗi của adapter | Không gắn mã SQLState trực tiếp vào domain entity |
-| Khách bị khóa không được đặt hàng | Domain/application policy; SQL có thể thêm điều kiện bảo vệ | Là quy tắc quyền/trạng thái, không phải quy tắc cursor |
-| `SELECT` dùng `ORDER BY id` để phân trang ổn định | Repository query design | Cách truy xuất dữ liệu |
-| Không lưu mật khẩu/PII trong SQL log | Infrastructure/security policy | Cắt nguồn rò rỉ, không làm thay đổi tính đúng của nghiệp vụ |
+| Each order can reserve 1–10 items | Domain policy | Product/business rule subject to change |
+| Cannot reserve when stock is insufficient | Domain decides outcome; SQL protects atomicity | Both a business rule and a concurrent-write guard |
+| `ResultSet.next()` must be `true` before reading columns | JDBC mapper | Technical API contract |
+| `NOT NULL` column `owner_name` returns `null` from driver | Mapper / data contract, schema | Detects data corruption, not a promotional rule |
+| Transaction rolls back on SQL failure | Transaction adapter | I/O and atomicity management |
+| Whether to retry after deadlock | Application resilience policy using adapter error classification | Keeps SQLState codes out of domain entities |
+| Suspended customer cannot place orders | Domain/application policy; SQL may add extra guard | Authorization/state rule, not cursor mechanics |
+| `SELECT` uses `ORDER BY id` for stable pagination | Repository query design | Data retrieval mechanics |
+| Never write passwords/PII into SQL logs | Infrastructure/security policy | Prevents data leaks without altering business logic |
 
-**Trùng lặp có chủ đích không đồng nghĩa với trộn trách nhiệm.** Domain có thể kiểm tra `quantity > 0` để trả lỗi thân thiện, còn DB có `CHECK(quantity > 0)` để ngăn đường ghi khác làm hỏng dữ liệu. Khi SQL trả 0 hàng vì điều kiện cập nhật không đạt, adapter báo một kết quả đã được định nghĩa; application mới quyết định kết quả đó là “hết hàng” hoặc cần truy vấn thêm.
+**Intentional duplication is not mixed responsibility.** The domain can validate `quantity > 0` for friendly error reporting, while the DB enforces `CHECK(quantity > 0)` to guard against external writers. When an atomic `UPDATE` returns 0 rows, the adapter returns a defined outcome, and the application decides whether that means "out of stock" or warrants a follow-up check.
 
-## 4. Ví dụ xuyên suốt: đặt giữ hàng có transaction
+## 4. End-to-end example: transactional stock reservation
 
-Use case: người dùng yêu cầu giữ `quantity` sản phẩm có `productId`. Quy tắc minh họa:
+Use case: a user requests reserving `quantity` units of `productId`. Illustrative rules:
 
-1. `productId` phải dương; mỗi yêu cầu có từ 1 đến 10 đơn vị.
-2. Chỉ giữ hàng khi `available_qty >= quantity`.
-3. Nếu giữ thành công, tạo một dòng `reservations` tương ứng **trong cùng transaction**.
-4. Nếu không đủ hàng hoặc ghi reservation thất bại, toàn bộ thao tác **không được commit một phần**.
+1. `productId` must be positive; each request reserves 1 to 10 units.
+2. Reserve only when `available_qty >= quantity`.
+3. If reserved, insert a matching `reservations` row **in the same transaction**.
+4. If stock is insufficient or inserting the reservation fails, **no partial commit** may occur.
 
-Schema minh họa theo **PostgreSQL**:
+Illustrative **PostgreSQL** schema:
 
 ```sql
 CREATE TABLE products (
@@ -107,9 +107,9 @@ CREATE TABLE reservations (
 );
 ```
 
-`CHECK` trong DB bảo vệ dữ liệu nếu có một batch khác hoặc script ngoài ứng dụng ghi vào bảng. Quy tắc “tối đa 10” vẫn được diễn đạt rõ ở domain để ứng dụng báo lỗi đúng và có nơi duy nhất quản lý chính sách. Với DB khác, cú pháp identity, timestamp hoặc constraint có thể cần điều chỉnh.
+DB `CHECK` constraints protect data even if another batch job or script writes directly to the tables. Meanwhile, the "max 10" rule remains explicit in the domain so the app returns accurate validation errors and keeps one authoritative policy location. For other DBs, identity, timestamp, or constraint syntax may need adjustment.
 
-Trình tự mong muốn:
+Desired interaction flow:
 
 ```mermaid
 sequenceDiagram
@@ -120,11 +120,11 @@ sequenceDiagram
     participant D as JDBC repositories / DB
     C->>S: place(productId, quantity)
     S->>P: validate(request)
-    P-->>S: hợp lệ / lỗi nghiệp vụ
+    P-->>S: valid / business error
     S->>T: execute(work)
     T->>D: BEGIN transaction
     T->>D: UPDATE products ... WHERE available_qty >= ?
-    D-->>T: update count 1 hoặc 0
+    D-->>T: update count 1 or 0
     alt count = 0
         T->>D: ROLLBACK
         T-->>S: OutOfStockException
@@ -134,14 +134,14 @@ sequenceDiagram
         T->>D: COMMIT
         T-->>S: reservationId
     end
-    S-->>C: kết quả
+    S-->>C: result
 ```
 
-Trong thực tế `ROLLBACK` diễn ra ở transaction adapter khi callback ném lỗi; sơ đồ gom nhánh để dễ hiểu. Cần xử lý riêng tình huống `commit()` mất phản hồi: không thể suy ra giao dịch chắc chắn đã rollback.
+In practice, `ROLLBACK` runs in the transaction adapter when the callback throws; the diagram condenses branches for clarity. Also handle lost responses on `commit()` separately: never assume the transaction definitely rolled back.
 
-## 5. Domain: policy thuần Java, không import java.sql
+## 5. Domain: pure Java policies with no `java.sql` imports
 
-Đầu tiên tạo model và quy tắc. Mỗi đoạn `public` bên dưới có thể đặt trong **một file Java riêng** với tên lớp/interface trùng tên, trong package domain/port phù hợp.
+First define the model and policy. Each `public` type below can live in **its own `.java` file** inside a domain/port package.
 
 ```java
 // PlaceReservation.java
@@ -157,39 +157,39 @@ public final class InvalidReservationException
     }
 }
 
-// ReservationPolicy.java -- tách thành file riêng trong dự án thật.
+// ReservationPolicy.java -- split into its own file in a real project.
 public final class ReservationPolicy {
     public static final int MAX_QUANTITY_PER_REQUEST = 10;
 
     public void validate(PlaceReservation request) {
         if (request == null) {
-            throw new InvalidReservationException("Thiếu yêu cầu giữ hàng");
+            throw new InvalidReservationException("Missing reservation request");
         }
         if (request.productId() <= 0) {
-            throw new InvalidReservationException("productId phải dương");
+            throw new InvalidReservationException("productId must be positive");
         }
         if (request.quantity() < 1
                 || request.quantity() > MAX_QUANTITY_PER_REQUEST) {
             throw new InvalidReservationException(
-                    "Mỗi yêu cầu phải giữ từ 1 đến 10 sản phẩm");
+                    "Each request must reserve between 1 and 10 items");
         }
     }
 }
 ```
 
-Hai quy tắc về `productId` và `quantity` **không phụ thuộc database**. Có thể chạy test với các giá trị biên mà không cấu hình `DataSource`, không đợi container DB và không biết SQLState. Nếu sau này mức tối đa thay đổi theo hạng khách, policy có thể nhận một đối tượng `CustomerTier`/cấu hình đã kiểm chứng thay vì mở SQL trong `validate()`.
+Both rules (`productId` and `quantity`) are **database-independent**. Boundary cases can be tested without configuring a `DataSource`, starting a DB container, or knowing SQLState codes. If limits later vary by customer tier, `validate()` can accept a verified `CustomerTier` or config object instead of opening SQL inside the policy.
 
-Không đặt câu `SELECT available_qty` vào `ReservationPolicy`: tồn kho là dữ liệu bên ngoài có thể đổi ngay sau khi đọc. Quy tắc “không bán âm” phải được **thực thi nguyên tử tại nơi ghi**, sau đó application diễn giải kết quả.
+Never put `SELECT available_qty` inside `ReservationPolicy`: stock is external mutable state that can change right after reading. "No overselling" must be **enforced atomically at write time**, with the application interpreting the outcome.
 
-## 6. Repository ports: hợp đồng dữ liệu không lộ JDBC
+## 6. Repository ports: data contracts without leaking JDBC
 
-Các interface chỉ nói **ứng dụng cần** gì, không nói **dùng** `PreparedStatement` thế nào:
+These interfaces state **what the application needs**, not **how** `PreparedStatement` executes:
 
 ```java
 // StockRepository.java
 public interface StockRepository {
-    // true nếu và chỉ nếu đã trừ tồn kho cho đúng một sản phẩm.
-    // false nếu không có hàng nào thỏa điều kiện cập nhật.
+    // true iff stock was decremented for exactly one product.
+    // false if no row satisfied the update condition.
     boolean decreaseIfAvailable(long productId, int quantity);
 }
 ```
@@ -197,7 +197,7 @@ public interface StockRepository {
 ```java
 // ReservationRepository.java
 public interface ReservationRepository {
-    // Trả ID của reservation vừa ghi; lỗi lưu trữ phải ném exception.
+    // Returns ID of created reservation; storage failures must throw.
     long insert(long productId, int quantity);
 }
 ```
@@ -214,13 +214,13 @@ public interface ReservationTransactions {
 }
 ```
 
-Vì `Work.run` nhận hai **repository ports** và không có `SQLException` trong chữ ký, use case không cần biết `Connection`, `ResultSet`, JDBC driver hoặc cách commit. Điều kiện hợp đồng: hai repository được truyền vào callback **cùng sử dụng connection/transaction của một đơn vị công việc**. Nếu implementation tạo hai connection riêng, hợp đồng nguyên tử bị phá vỡ.
+Because `Work.run` receives two **repository ports** and declares no `SQLException`, the use case has no knowledge of `Connection`, `ResultSet`, JDBC drivers, or commit mechanics. Contract precondition: both repositories passed into the callback **share the same connection/transaction for one unit of work**. If an implementation opens two separate connections, atomicity breaks.
 
-Có những trường hợp port nên trả kiểu kết quả phong phú hơn `boolean`, ví dụ `NOT_FOUND`, `INSUFFICIENT_STOCK`, `CONFLICT`. Nhưng không nên cho adapter đoán nguyên nhân khi một `UPDATE` trả 0 mà không đủ thông tin. Mẫu này dùng kết quả thống nhất “không thể giữ hàng”; nếu sản phẩm đòi thông báo khác nhau, application cần một truy vấn xác minh hoặc API DB phù hợp và phải hiểu race giữa các lần đọc.
+Sometimes ports should return richer outcomes than `boolean`, such as `NOT_FOUND`, `INSUFFICIENT_STOCK`, or `CONFLICT`. Still, never let an adapter guess causes when an `UPDATE` returns 0 without sufficient facts. Here a unified "unable to reserve" boolean fits; if UI messages must distinguish causes, the application needs a diagnostic query or tailored DB API while accounting for races across reads.
 
-## 7. Application service: đặt quy tắc và điều phối ở đúng nơi
+## 7. Application service: rules and orchestration in the right place
 
-Service chỉ phụ thuộc policy và transaction port:
+The service depends solely on the policy and transaction port:
 
 ```java
 // OutOfStockException.java
@@ -247,7 +247,7 @@ public final class ReservationService {
     }
 
     public long place(PlaceReservation request) {
-        // Luật độc lập với JDBC; tránh borrow connection nếu input sai.
+        // DB-independent rules; avoid borrowing a connection on invalid input.
         policy.validate(request);
 
         return transactions.execute((stock, reservations) -> {
@@ -255,7 +255,7 @@ public final class ReservationService {
                     request.productId(), request.quantity());
             if (!reserved) {
                 throw new OutOfStockException(
-                        "Không thể giữ đủ hàng cho sản phẩm");
+                        "Insufficient stock available for product");
             }
             return reservations.insert(
                     request.productId(), request.quantity());
@@ -264,15 +264,15 @@ public final class ReservationService {
 }
 ```
 
-Đọc service từ trên xuống thấy rõ **nghiệp vụ**: validate, thử giữ tồn kho, nếu thất bại báo hết hàng, nếu thành công lưu reservation. Không có `SQLException`, `setAutoCommit(false)`, `try-with-resources`, tên bảng hay cú pháp SQL ở đây.
+Reading the service top to bottom reveals **pure business flow**: validate, try to reserve stock, throw out-of-stock if unsuccessful, otherwise save the reservation. There is no `SQLException`, `setAutoCommit(false)`, `try-with-resources`, table name, or SQL syntax here.
 
-**Vì sao policy chạy trước transaction?** Những điều kiện chỉ phụ thuộc input, không cần đọc dữ liệu thay đổi, có thể kiểm tra sớm để giảm thời gian giữ connection. Ngược lại, kiểm tra dựa trên **dữ liệu DB có thể thay đổi** phải được đồng bộ với thao tác ghi bằng atomic SQL/locking/version phù hợp; không chỉ kiểm tra một lần trước transaction rồi tin giá trị đó không đổi.
+**Why run the policy before the transaction?** Input-only validations that do not read mutable state run early to shorten connection hold times. By contrast, checks against **mutable DB state** must synchronize with the write via atomic SQL, locking, or versioning—never checked once beforehand assuming nothing changes.
 
-Nếu ứng dụng cần nhiều quy tắc (quyền truy cập, hạn mức khách, trạng thái đơn), service có thể gọi các policy domain hoặc các domain object với dữ liệu đã được repository cung cấp. Tách code không đồng nghĩa đặt mọi `if` vào một lớp `Policy` khổng lồ; **invariant của một aggregate** thường thuộc chính aggregate, còn điều phối nhiều aggregate/port thuộc application service.
+When more rules apply (permissions, customer quotas, order status), the service can invoke domain policies or domain objects loaded by repositories. Separating concerns does not mean stuffing every `if` into one giant `Policy` class: **single-aggregate invariants** belong on the aggregate itself, while cross-aggregate/port coordination belongs in the application service.
 
-## 8. JDBC adapter: chỉ ánh xạ SQL, tham số và kết quả
+## 8. JDBC adapter: mapping only SQL, parameters, and outcomes
 
-Để không ép `SQLException` vào domain, định nghĩa một ngoại lệ hạ tầng giữ nguyên `cause`:
+To avoid leaking `SQLException` into the domain, define an infrastructure exception preserving `cause`:
 
 ```java
 // PersistenceFailure.java
@@ -283,7 +283,7 @@ public class PersistenceFailure extends RuntimeException {
 }
 ```
 
-Adapter cập nhật tồn kho bằng **một câu SQL nguyên tử**:
+The adapter deducts stock with **one atomic SQL statement**:
 
 ```java
 // JdbcStockRepository.java
@@ -320,31 +320,31 @@ public final class JdbcStockRepository implements StockRepository {
             }
             if (affected != 1) {
                 throw new PersistenceFailure(
-                        "Update count bất thường khi giữ tồn kho", null);
+                        "Unexpected update count while reserving stock", null);
             }
             return true;
         } catch (SQLException error) {
             throw new PersistenceFailure(
-                    "Không cập nhật được tồn kho", error);
+                    "Unable to update inventory", error);
         }
     }
 }
 ```
 
-Ý nghĩa kỹ thuật của adapter:
+Technical details of this adapter:
 
-1. Nó nhận **connection từ transaction owner**, không tự gọi `DataSource.getConnection()` trong mỗi repository method.
-2. Dùng `PreparedStatement` và các tham số `?`, không nối input vào SQL.
-3. Dùng `try-with-resources` để đóng statement cả khi bind/execute/close lỗi.
-4. Kiểm tra `executeUpdate()` trả 0 hoặc 1 dựa trên **`PRIMARY KEY(id)`**. Nếu driver báo count không chính xác hoặc không hỗ trợ semantics mong đợi, cần kiểm thử trên hệ DB thật.
-5. Điều kiện `available_qty >= ?` thực hiện việc không bán âm **ngay trong một UPDATE**, tránh race “SELECT tồn kho rồi UPDATE sau”.
-6. Nó không quyết định mức tối đa 10, quyền khách hàng hoặc thông điệp lỗi nghiệp vụ. `false` là một kết quả kỹ thuật có hợp đồng; service chuyển thành `OutOfStockException`.
+1. Receives the **connection from the transaction owner**; never calls `DataSource.getConnection()` inside repository methods.
+2. Uses `PreparedStatement` with `?` parameters, never concatenating inputs into SQL.
+3. Uses `try-with-resources` so statements close even when bind, execute, or close errors occur.
+4. Verifies `executeUpdate()` returns 0 or 1 given **`PRIMARY KEY(id)`**. If a driver reports unexpected counts or semantics, test on the real DB.
+5. `available_qty >= ?` enforces non-negative stock **inside a single UPDATE**, avoiding the "SELECT then UPDATE" race.
+6. Knows nothing about the max-10 limit, customer permissions, or business error messages. `false` is a contractual technical signal that the service turns into `OutOfStockException`.
 
-**Lưu ý đặc biệt:** điều kiện `AND ? > 0` ở SQL là một hàng rào dữ liệu bổ sung để không vô tình **tăng** tồn kho nếu code nào đó gọi port trực tiếp với số lượng âm. Nó **không thay thế** `ReservationPolicy.validate()`: domain vẫn quyết định thông báo và giới hạn tối đa 10, còn DB bảo vệ số lượng tồn kho. Không dựa vào một lớp kiểm tra duy nhất cho bất biến dữ liệu quan trọng.
+**Special note:** `AND ? > 0` in SQL acts as an extra data guard so negative quantities cannot accidentally **increment** stock if another caller bypasses the service. It **does not replace** `ReservationPolicy.validate()`: the domain still owns error messages and the 10-item cap while the DB protects stock integrity. Never rely on a single validation layer for critical data invariants.
 
-## 9. JDBC adapter lưu reservation và đọc generated key
+## 9. JDBC adapter inserting reservations and reading generated keys
 
-Mã lưu một reservation:
+Inserting a reservation:
 
 ```java
 // JdbcReservationRepository.java
@@ -377,38 +377,38 @@ public final class JdbcReservationRepository
 
             if (ps.executeUpdate() != 1) {
                 throw new PersistenceFailure(
-                        "INSERT reservation không tác động đúng một hàng",
+                        "INSERT reservation did not affect exactly one row",
                         null);
             }
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 if (!keys.next()) {
                     throw new PersistenceFailure(
-                            "Driver không trả ID reservation", null);
+                            "Driver did not return reservation ID", null);
                 }
                 long id = keys.getLong(1);
                 if (keys.wasNull()) {
                     throw new PersistenceFailure(
-                            "ID reservation bất ngờ là NULL", null);
+                            "Reservation ID was unexpectedly NULL", null);
                 }
                 return id;
             }
         } catch (SQLException error) {
             throw new PersistenceFailure(
-                    "Không thể ghi reservation", error);
+                    "Unable to save reservation", error);
         }
     }
 }
 ```
 
-Ở đây `getGeneratedKeys()` tạo thêm một `ResultSet` cần được đóng. Câu SQL và việc lấy khóa sinh ra phù hợp với **PostgreSQL JDBC trong mô hình minh họa**; hỗ trợ khóa tự sinh, kiểu cột, thứ tự cột trả về và behavior khác nhau giữa driver. Ở DB có cú pháp `INSERT ... RETURNING`, có thể thiết kế adapter dùng tính năng riêng đã được kiểm thử.
+Here `getGeneratedKeys()` opens an additional `ResultSet` that must be closed. This SQL and generated-key retrieval fit **PostgreSQL JDBC in this illustrative setup**; auto-generated key support, column types, column order, and behavior differ across drivers. On DBs supporting `INSERT ... RETURNING`, an adapter can use that tested dialect feature instead.
 
-Không log `PreparedStatement.toString()` hoặc giá trị khách hàng khi xử lý lỗi: nhiều driver/proxy có thể hiển thị bind values. `PersistenceFailure` giữ SQL exception làm `cause` cho tầng chẩn đoán có quyền, nhưng tầng log/API cần kiểm soát việc in nguyên message/cause.
+Never log `PreparedStatement.toString()` or customer values during error handling: many drivers/proxies include bound values. `PersistenceFailure` retains the SQL exception as `cause` for authorized diagnostics, while logging/API layers must sanitize messages and causes before output.
 
-## 10. Transaction adapter: một Connection cho toàn bộ use case
+## 10. Transaction adapter: one Connection for the entire use case
 
-Đây là phần mà **JDBC quản lý tài nguyên** thực sự cần xuất hiện. `JdbcReservationTransactions` tạo một connection, tắt `autoCommit`, truyền các adapter cùng dùng connection đó, `commit` khi callback thành công, thử `rollback` khi callback/lệnh JDBC thất bại và đóng connection khi rời scope.
+Here is where **JDBC resource management** genuinely belongs. `JdbcReservationTransactions` acquires one connection, disables `autoCommit`, passes adapters sharing that connection, `commit`s when the callback succeeds, attempts `rollback` on failure, and closes the connection upon exiting scope.
 
-Ngoại lệ riêng để đánh dấu kết quả commit không rõ:
+Dedicated exception marking unknown commit outcomes:
 
 ```java
 // CommitOutcomeUnknown.java
@@ -419,7 +419,7 @@ public final class CommitOutcomeUnknown extends PersistenceFailure {
 }
 ```
 
-Triển khai:
+Implementation:
 
 ```java
 // JdbcReservationTransactions.java
@@ -474,14 +474,14 @@ public final class JdbcReservationTransactions
                     }
                 }
 
-                // COMMIT có thể đã xảy ra dù JDBC nhận SQLException.
+                // COMMIT may already have succeeded even though JDBC threw SQLException.
                 if (commitAttempted && failure instanceof SQLException) {
                     throw new CommitOutcomeUnknown(
-                            "Không xác định kết quả commit", failure);
+                            "Commit outcome unknown", failure);
                 }
                 if (failure instanceof SQLException) {
                     throw new PersistenceFailure(
-                            "Lỗi transaction JDBC", failure);
+                            "JDBC transaction error", failure);
                 }
                 if (failure instanceof Error error) {
                     throw error;
@@ -499,7 +499,7 @@ public final class JdbcReservationTransactions
                             }
                         } else {
                             throw new PersistenceFailure(
-                                    "Không khôi phục được autoCommit",
+                                    "Unable to restore autoCommit",
                                     resetError);
                         }
                     }
@@ -508,30 +508,30 @@ public final class JdbcReservationTransactions
 
         } catch (SQLException openOrCloseError) {
             throw new PersistenceFailure(
-                    "Không mở/đóng được JDBC connection", openOrCloseError);
+                    "Unable to open or close JDBC connection", openOrCloseError);
         }
     }
 }
 ```
 
-**Điều quan trọng khi đọc code:**
+**Important points when reading the code:**
 
-- `Connection` chỉ được mở và đóng tại **transaction adapter**; từng repository không tự mở connection. Nhờ vậy, `UPDATE products` và `INSERT reservations` nằm trong cùng transaction.
-- `try-with-resources` bảo đảm gọi `Connection.close()` kể cả khi service báo `OutOfStockException`, mapper ném lỗi hoặc commit thất bại.
-- Nếu `work.run(...)` ném `OutOfStockException`, adapter thử rollback và **ném lại lỗi nghiệp vụ** thay vì nuốt thành kết quả giả.
-- Khi rollback hoặc reset trạng thái thất bại, lỗi phụ được đưa vào `getSuppressed()` của lỗi gốc nếu có, để không che nguyên nhân đầu tiên.
-- Nếu rollback thất bại, `ended` không được đặt thành `true`, tránh chuyển lại `autoCommit(true)` trên transaction có thể còn dang dở. Pool/driver vẫn cần chính sách loại connection hỏng.
-- Nếu `con.commit()` ném `SQLException`, adapter bọc thành `CommitOutcomeUnknown`. Thử rollback sau lỗi **không chứng minh** DB chưa commit: caller không được retry yêu cầu ghi một cách mù quáng.
-- Nếu commit đã thành công nhưng reset state hoặc `close()` lỗi, người gọi vẫn có thể nhận ngoại lệ dù dữ liệu đã commit. Cần ID/idempotency để đối soát kết quả ở tầng nghiệp vụ quan trọng.
+- `Connection` is opened and closed solely in the **transaction adapter**; individual repositories never open connections. Thus `UPDATE products` and `INSERT reservations` share one transaction.
+- `try-with-resources` guarantees `Connection.close()` runs even when the service throws `OutOfStockException`, mapping fails, or commit throws.
+- When `work.run(...)` throws `OutOfStockException`, the adapter attempts rollback and **rethrows the business exception** instead of masking it.
+- If rollback or state restoration fails, secondary exceptions are attached via `getSuppressed()` when a primary exception exists, preserving the initial cause.
+- If rollback fails, `ended` stays `false`, avoiding resetting `autoCommit(true)` on a potentially uncommitted transaction. Pools/drivers still need policies to evict broken connections.
+- If `con.commit()` throws `SQLException`, the adapter wraps it in `CommitOutcomeUnknown`. Attempting rollback after a commit error **does not prove** the DB did not commit: callers must never blindly retry writes.
+- If commit succeeded yet restoring state or `close()` throws, the caller still sees an exception despite persisted data. Critical workflows need IDs/idempotency to reconcile outcomes.
 
-Đây là một **mẫu giảng dạy** về tách trách nhiệm và cleanup, không phải transaction framework tổng quát. Những hệ thống có connection pool, driver hoặc kết nối mạng phức tạp nên dùng helper transaction đã được kiểm thử, có thể hủy/quarantine connection khi không an toàn. Trường hợp `setAutoCommit(false)` ném lỗi sau khi trạng thái driver đã thay đổi cũng cần được xử lý theo provider; không giả định trạng thái connection luôn nguyên vẹn sau mọi `SQLException`.
+This is a **teaching pattern** for separating responsibilities and cleanup, not a general-purpose transaction framework. Production systems with connection pools, drivers, or unreliable networks should use thoroughly tested transaction helpers capable of quarantining/evicting unsafe connections. Handling `setAutoCommit(false)` throwing after driver state partially mutated also depends on your provider; never assume connection state stays pristine after every `SQLException`.
 
-## 11. Ghép các thành phần tại composition root
+## 11. Wiring components at the composition root
 
-Ở lúc ứng dụng khởi động, nơi cấu hình `DataSource` có thể ghép các implementation:
+At application startup, where `DataSource` is configured, wire the implementations together:
 
 ```java
-// dataSource là instance được cấu hình và sở hữu ở cấp ứng dụng.
+// dataSource is configured and owned at application scope.
 ReservationPolicy policy = new ReservationPolicy();
 ReservationTransactions transactions =
         new JdbcReservationTransactions(dataSource);
@@ -541,23 +541,23 @@ ReservationService service =
 long reservationId = service.place(new PlaceReservation(101L, 3));
 ```
 
-Đoạn này có thể đặt trong bootstrap/controller/service test; giả định `dataSource` đã được khai báo, có bản ghi sản phẩm `id = 101` và còn đủ số lượng. Các lớp có thể ở những package riêng; ví dụ trình bày ngắn gọn nên không kèm khai báo package và dependency injection framework.
+This can live in bootstrap code, a controller factory, or an integration test, assuming `dataSource` is initialized with `id = 101` present and sufficient stock. Classes can reside in separate packages; package declarations and DI frameworks are omitted for brevity.
 
-**Không chuyển quyền sở hữu pool xuống service.** `ReservationService` không nên gọi `dataSource.close()`; interface `DataSource` chuẩn cũng không có phương thức `close()`. Lifecycle của pool thuộc application/container. Với từng operation, `JdbcReservationTransactions` sở hữu logical connection và đóng bằng `try-with-resources`.
+**Never pass pool lifecycle ownership down to the service.** `ReservationService` must not call `dataSource.close()`; standard `DataSource` does not even declare `close()`. Pool lifecycle belongs to the application/container. Per operation, `JdbcReservationTransactions` owns the logical connection and closes it with `try-with-resources`.
 
-## 12. Tại sao không để mỗi repository tự mở Connection?
+## 12. Why not let each repository open its own Connection?
 
-Một lỗi kiến trúc phổ biến:
+A widespread architectural mistake:
 
 ```java
-// Cùng một use case, nhưng hai phương thức tự borrow hai Connection.
+// Same use case, yet two methods borrow two Connections.
 stockDao.decreaseIfAvailable(productId, quantity); // Connection A, autoCommit.
 reservationDao.insert(productId, quantity);         // Connection B, autoCommit.
 ```
 
-Nếu trừ tồn kho đã commit nhưng insert reservation lỗi, **dữ liệu không còn nhất quán**. Gọi `@Transactional` ở service cũng không đủ nếu adapter không sử dụng cơ chế transaction manager thực sự gắn cả hai repository vào **cùng một connection**.
+If deducting stock commits and inserting the reservation fails, **data becomes inconsistent**. Even adding `@Transactional` on the service fails if adapters do not pull connections from the transaction manager binding both repositories to **the same connection**.
 
-Phương án ở mục 10:
+Section 10's structure:
 
 ```text
 ReservationService.place()
@@ -566,34 +566,34 @@ ReservationService.place()
          ├─ autoCommit false
          ├─ JdbcStockRepository(C).decreaseIfAvailable(...)
          ├─ JdbcReservationRepository(C).insert(...)
-         ├─ commit / rollback trên C
+         ├─ commit / rollback on C
          └─ close C
 ```
 
-Các biến thể hợp lệ khác:
+Other valid variations:
 
-- Application service dùng một `UnitOfWork`/`TransactionManager` đã kiểm thử và lấy repository từ context transaction.
-- Framework quản lý transaction, các JDBC adapter lấy connection **theo transaction hiện hành** qua cơ chế framework phù hợp, thay vì gọi `dataSource.getConnection()` tùy tiện.
-- Đối với một câu SQL đơn, repository có thể tự mượn/đóng connection nếu hợp đồng rõ ràng không cần phối hợp nhiều thao tác.
+- Application service uses a tested `UnitOfWork`/`TransactionManager` and obtains transaction-bound repositories from its context.
+- A framework manages transactions and JDBC adapters acquire the **ambient transaction's connection** via framework mechanisms rather than raw `dataSource.getConnection()`.
+- For a single standalone SQL statement with an explicit single-operation contract, a repository can borrow and close its own connection.
 
-Điều cần giữ là **ranh giới transaction phù hợp với ranh giới nghiệp vụ**, không phải một phong cách class cụ thể.
+What matters is **aligning transaction boundaries with business boundaries**, not forcing one specific class style.
 
-## 13. Đồng thời: một phép SELECT trước UPDATE không đủ
+## 13. Concurrency: a SELECT before UPDATE is not enough
 
-Giả sử tồn kho của sản phẩm bằng 5. Hai request cùng muốn giữ 4:
+Suppose available stock is 5, and two requests simultaneously want to reserve 4:
 
 ```text
-T1: SELECT available_qty = 5  → đủ 4
-T2: SELECT available_qty = 5  → đủ 4
+T1: SELECT available_qty = 5  -> enough for 4
+T2: SELECT available_qty = 5  -> enough for 4
 T1: UPDATE available_qty = 1
-T2: UPDATE available_qty = 1 (ghi đè / lost update)
+T2: UPDATE available_qty = 1 (overwrite / lost update)
 
-Tồn kho báo 1 nhưng đã có 2 reservation, mỗi reservation 4.
+Stock shows 1, yet two reservations of 4 exist.
 ```
 
-Thực tế hành vi tùy transaction isolation và SQL được dùng, nhưng **đọc rồi ghi theo giá trị cũ** có thể làm mất cập nhật hoặc oversell. Không thể sửa lỗi chỉ bằng cách dời `if (stock >= requested)` sang domain service; vấn đề nằm ở **điều kiện ghi dưới cạnh tranh**.
+Exact behavior varies with transaction isolation and SQL, yet **reading then writing from stale reads** risks lost updates or overselling. Moving `if (stock >= requested)` into a domain service cannot fix this; the flaw lies in **write synchronization under contention**.
 
-Mẫu trong `JdbcStockRepository` sử dụng:
+`JdbcStockRepository` uses:
 
 ```sql
 UPDATE products
@@ -602,20 +602,20 @@ WHERE id = ?
   AND available_qty >= ?;
 ```
 
-Cùng một câu SQL kiểm tra điều kiện và cập nhật giá trị ở server, nên DB có thể điều phối ghi cạnh tranh theo transaction/locking semantics của nó. Với sản phẩm có khóa chính, update count thường bằng 1 khi đủ hàng hoặc 0 khi không đủ/không tồn tại. **Kiểm thử tích hợp hai transaction song song trên chính DB/driver sẽ triển khai**; đừng coi một mock `executeUpdate()` trả 1 là bằng chứng đã chống oversell thật.
+One SQL statement checks the condition and updates atomically server-side, letting the DB serialize conflicting writes under its transaction/locking rules. With a primary key, update count is 1 when sufficient stock exists or 0 when short or missing. **Integration-test two concurrent transactions on your target DB/driver**; never treat a mocked `executeUpdate()` returning 1 as proof against overselling.
 
-Những lựa chọn khác:
+Other techniques:
 
-- **Optimistic locking:** `UPDATE ... WHERE id = ? AND version = ?`, tăng version và xử lý 0 hàng như xung đột.
-- **Pessimistic locking:** `SELECT ... FOR UPDATE` trong cùng transaction nếu DB hỗ trợ và phù hợp mức khóa.
-- **DB constraint:** `CHECK (available_qty >= 0)` và khóa ngoại, không thay thế thuật toán concurrency nhưng là tuyến phòng thủ cuối.
-- **Isolation level:** tăng isolation khi nghiệp vụ yêu cầu; phải hiểu chi phí, retry và lỗi deadlock/serialization.
+- **Optimistic locking:** `UPDATE ... WHERE id = ? AND version = ?`, incrementing version and handling 0 rows as a conflict.
+- **Pessimistic locking:** `SELECT ... FOR UPDATE` in the same transaction when DB-supported and appropriate for lock contention.
+- **DB constraints:** `CHECK (available_qty >= 0)` and foreign keys—not a substitute for concurrency design, yet a vital last line of defense.
+- **Isolation level:** raise isolation when business rules require it, understanding contention, retry, and deadlock/serialization costs.
 
-Phần **domain** định nghĩa *không được đặt quá tồn kho*, còn phần **infrastructure** triển khai *cách đảm bảo điều đó dưới tải đồng thời*. Đây là sự phối hợp, không phải trộn lẫn.
+The **domain** defines *do not oversell stock*, while **infrastructure** implements *how to enforce that safely under concurrent load*. That is collaboration, not mixing concerns.
 
-## 14. Mapper có được chứa điều kiện if không?
+## 14. May mappers contain `if` statements?
 
-**Có**, nhưng chỉ cho trách nhiệm ánh xạ và kiểm tra hợp đồng dữ liệu. Ví dụ repository đọc dữ liệu:
+**Yes**, strictly for mapping and data-contract enforcement. Example read repository:
 
 ```java
 public record ProductSnapshot(
@@ -626,84 +626,84 @@ private static ProductSnapshot mapProduct(ResultSet rs)
     long id = rs.getLong("id");
     int quantity = rs.getInt("available_qty");
     if (rs.wasNull()) {
-        throw new SQLException("available_qty không được NULL");
+        throw new SQLException("available_qty must not be NULL");
     }
     long version = rs.getLong("version");
     if (rs.wasNull()) {
-        throw new SQLException("version không được NULL");
+        throw new SQLException("version must not be NULL");
     }
     return new ProductSnapshot(id, quantity, version);
 }
 ```
 
-Đoạn trên chỉ minh họa mapper đặt trong JDBC adapter; nó giả định câu `SELECT` lấy `id, available_qty, version` từ một schema có cột `version`. **Schema ở mục 4 chưa có version**: nếu dùng mapper này, phải thêm cột `version BIGINT NOT NULL DEFAULT 0` ở migration tương ứng. Mục tiêu là minh họa trách nhiệm map/NULL, không gợi ý chạy câu query thiếu cột trên schema ví dụ.
+This snippet illustrates a mapper inside a JDBC adapter; it assumes `SELECT` fetches `id, available_qty, version` from a schema having a `version` column. **Section 4's schema has no `version` column**: using this mapper requires adding `version BIGINT NOT NULL DEFAULT 0` in a migration. The goal is demonstrating mapping/`NULL` checks, not running a mismatched query on Section 4's schema.
 
-Phân biệt:
+Draw the distinction:
 
-- `if (rs.wasNull())`, kiểm tra số hàng, xác nhận cột có trong result set, chuyển `Timestamp` thành kiểu thời gian Java → **JDBC mapper**.
-- `if (product.isDiscontinued())`, `if (customer.canReserve())`, tính giá theo hạng khách, giới hạn số lượng mỗi đơn → **domain/application**.
-- `if (SQLException.getSQLState().startsWith("23"))` để phân loại constraint violation → **infrastructure error translator**, không nên lan SQLState sang domain entity.
+- `if (rs.wasNull())`, row-count checks, verifying column presence, converting `Timestamp` to Java time types → **JDBC mapper**.
+- `if (product.isDiscontinued())`, `if (customer.canReserve())`, tier pricing, per-order quantity limits → **domain/application**.
+- `if (SQLException.getSQLState().startsWith("23"))` to classify constraint violations → **infrastructure error translator**, never leaking SQLState into domain entities.
 
-Không nên đặt email gửi khách hàng, gọi payment API hoặc publish sự kiện ngoài DB vào mapper `ResultSet`. Mapper có thể được gọi hàng nghìn lần khi streaming, vì thế nên giữ nó **tập trung vào chuyển đổi dữ liệu**, ngắn, dễ test và không có tác động phụ.
+Never send customer emails, call payment APIs, or publish external events inside a `ResultSet` mapper. Mappers may run thousands of times during streaming, so keep them **focused purely on data conversion**, short, testable, and side-effect-free.
 
-## 15. Lỗi lưu trữ, lỗi nghiệp vụ và HTTP response
+## 15. Persistence errors, business errors, and HTTP responses
 
-Không phải mọi exception đều có cùng ý nghĩa:
+Not all exceptions carry the same meaning:
 
-| Loại | Ví dụ | Nguồn/điểm xử lý |
+| Category | Example | Origin / Handling Point |
 | --- | --- | --- |
-| **Validation/domain** | `InvalidReservationException` do quantity = 0 hoặc > 10 | Policy; service/controller ánh xạ thành lỗi input |
-| **Kết quả nghiệp vụ không đáp ứng** | `OutOfStockException` khi atomic UPDATE trả 0 | Service phát từ kết quả port |
-| **Lỗi SQL/driver** | Timeout, deadlock, syntax error, mất kết nối | JDBC adapter nhận `SQLException`, bọc giữ cause |
-| **Lỗi commit mơ hồ** | Mất phản hồi ngay sau gửi `commit()` | Transaction adapter báo `CommitOutcomeUnknown`; tầng nghiệp vụ đối soát |
-| **Lỗi cleanup** | `ResultSet.close()` hoặc `Connection.close()` thất bại | `try-with-resources`/suppressed; không nuốt |
-| **Lỗi hạ tầng không hỗ trợ** | Driver không hỗ trợ generated keys, batch option | Adapter/configuration, kiểm thử tích hợp |
+| **Validation/domain** | `InvalidReservationException` when quantity is 0 or > 10 | Policy; service/controller maps to bad input error |
+| **Unsatisfied business outcome** | `OutOfStockException` when atomic UPDATE returns 0 | Service throws from port outcome |
+| **SQL/driver error** | Timeout, deadlock, syntax error, connection drop | JDBC adapter catches `SQLException`, wraps preserving cause |
+| **Ambiguous commit failure** | Lost response right after sending `commit()` | Transaction adapter throws `CommitOutcomeUnknown`; business layer reconciles |
+| **Cleanup failure** | `ResultSet.close()` or `Connection.close()` fails | `try-with-resources`/suppressed; never swallow |
+| **Unsupported capability** | Driver lacks generated keys or batch option | Adapter/configuration, caught in integration tests |
 
-Không **catch `SQLException` trong service rồi giả vờ “hết hàng”**. Một lỗi không kết nối được DB không phải thiếu tồn kho; ánh xạ sai sẽ làm hệ thống đưa ra quyết định nghiệp vụ sai.
+Never **`catch SQLException` in the service and pretend "out of stock."** A DB outage is not insufficient stock; misclassifying errors leads to wrong business actions.
 
-Ngược lại, adapter không nên kiểm tra `SQLState` để tự gửi HTTP `409 Conflict` hoặc `400 Bad Request`. Tầng API biết hợp đồng HTTP và thông điệp phù hợp; domain/port chỉ chứa khái niệm nghiệp vụ. Với phân loại lỗi `UNIQUE`/`FOREIGN KEY`, infrastructure có thể dịch thành một mã lỗi lưu trữ có cấu trúc, application xem xét tình huống nghiệp vụ. Không phụ thuộc SQLState vendor trong domain policy.
+Conversely, adapters should not inspect `SQLState` to emit HTTP `409 Conflict` or `400 Bad Request` directly. The API layer owns HTTP contracts and messages; domain/ports hold only business concepts. For `UNIQUE`/`FOREIGN KEY` violations, infrastructure can translate into structured storage error codes while the application interprets the business situation. Never depend on vendor SQLState values inside domain policies.
 
-Ví dụ ánh xạ HTTP có tính minh họa:
+Illustrative HTTP mapping:
 
-| Kết quả service | HTTP thường cân nhắc | Ghi chú |
+| Service Outcome | Common HTTP Consideration | Notes |
 | --- | --- | --- |
-| Input không hợp lệ | 400 | Trả thông điệp đã kiểm soát |
-| Không thể giữ tồn kho | 409 | Có thể dùng 409 theo hợp đồng API |
-| Không truy cập được DB | 503 hoặc 500 | Không trả nguyên exception message/SQL |
-| Kết quả commit chưa rõ | Phản hồi có trạng thái chờ tra cứu hoặc mã lỗi theo thiết kế | Không retry ghi tự động và tạo reservation trùng |
+| Invalid input | 400 | Return controlled error message |
+| Unable to reserve stock | 409 | Fits 409 depending on API contract |
+| DB unreachable | 503 or 500 | Never expose raw exception message/SQL |
+| Unknown commit outcome | Pending/lookup status or designed error code | Never auto-retry writes creating duplicate reservations |
 
-Mã HTTP cụ thể phụ thuộc hợp đồng API; bảng chỉ cho thấy **tầng nào chịu trách nhiệm quyết định**.
+Exact HTTP codes depend on your API contract; the table highlights **which layer makes the decision**.
 
-## 16. Idempotency, retry và giới hạn của transaction một database
+## 16. Idempotency, retries, and single-database transaction limits
 
-Ví dụ ở các mục 4–11 đảm bảo cả hai SQL chạy trong cùng transaction khi DB hoạt động bình thường. Tuy nhiên, nó **chưa có idempotency key**. Nếu client gửi yêu cầu lần hai sau timeout nhưng lần đầu thật ra đã commit, sẽ có thể tạo **hai reservation** và trừ tồn kho hai lần.
+Sections 4–11 guarantee both SQL statements run in one transaction when the DB behaves normally. However, the design **still lacks an idempotency key**. If a client retries after a timeout whose first request actually committed, it can create **two reservations** and deduct stock twice.
 
-Trong nghiệp vụ cần chống trùng:
+When deduplication is required:
 
-1. Caller gửi một `request_id` ổn định cho **một** ý định đặt giữ hàng (không tạo ID mới khi retry cùng ý định).
-2. DB lưu `request_id` với `UNIQUE` và trạng thái/kết quả phù hợp trong transaction.
-3. Khi nhận lại cùng `request_id`, application truy vấn trạng thái đã hoàn tất hoặc đang thực hiện, không tự động trừ tồn kho lần nữa.
-4. Khi `commit()` báo lỗi, **không dùng rollback thử thành công làm kết luận** giao dịch chưa commit; tra cứu theo `request_id`.
-5. Với deadlock/serialization failure có thể retry, phải thiết kế retry **toàn bộ transaction**, với giới hạn và chính sách idempotency, không retry từng `PreparedStatement` rời rạc.
+1. Callers supply a stable `request_id` for **one** reservation intent (never generate a fresh ID when retrying the same intent).
+2. DB stores `request_id` with `UNIQUE` alongside status/result in the same transaction.
+3. Upon seeing the same `request_id`, the app queries recorded completed or in-progress state rather than deducting stock again.
+4. When `commit()` fails, **never treat an attempted rollback succeeding as proof** the transaction did not commit; look up by `request_id`.
+5. For retryable deadlocks/serialization failures, retry **the entire transaction** under bounded retries and idempotency rules—never retry an isolated `PreparedStatement`.
 
-Schema mở rộng minh họa:
+Illustrative schema extension:
 
 ```sql
--- Phần mở rộng cần được lên kế hoạch như migration riêng;
--- giả định bảng reservations đã tồn tại và request_id được backfill
--- cho dữ liệu cũ trước khi thêm NOT NULL.
+-- Extension must be planned as a dedicated migration;
+-- assumes reservations already exists and request_id is backfilled
+-- for legacy rows before enforcing NOT NULL.
 ALTER TABLE reservations ADD COLUMN request_id UUID;
 CREATE UNIQUE INDEX ux_reservations_request_id
     ON reservations(request_id);
 ```
 
-Đoạn DDL này **chưa hoàn thiện** quy trình idempotency: còn cần cách nhận request, đổi trạng thái, xử lý race giữa hai request cùng khóa và lưu kết quả; trong PostgreSQL, một lỗi `UNIQUE` có thể khiến transaction hiện tại không thể chạy tiếp trước khi rollback. Không bắt lỗi unique rồi tiếp tục dùng cùng transaction như thể chưa có gì xảy ra.
+This DDL alone **is not a full idempotency workflow**: you still need request intake, state transitions, race handling between concurrent identical keys, and result storage; on PostgreSQL, a `UNIQUE` error aborts the active transaction until rollback. Never catch a unique error and keep running statements on that same transaction as if nothing happened.
 
-Tách luật nghiệp vụ khỏi resource code cũng không biến một transaction DB thành transaction giữa DB và email/payment/message broker. Nếu phải tạo reservation rồi phát sự kiện đáng tin cậy, cân nhắc **transactional outbox**: ghi event vào bảng outbox cùng transaction và chuyển event ra ngoài theo worker idempotent.
+Separating business rules from resource code also does not turn a DB transaction into an atomic transaction across DB plus email/payments/message brokers. To emit reliable events after creating a reservation, consider a **transactional outbox**: write the event to an outbox table in the same transaction and relay externally via an idempotent worker.
 
-## 17. Không để tài nguyên JDBC vượt ra ngoài boundary
+## 17. Never let JDBC resources escape the boundary
 
-Một repository port nguy hiểm:
+A dangerous repository port:
 
 ```java
 public interface BadOrderRepository {
@@ -711,29 +711,29 @@ public interface BadOrderRepository {
 }
 ```
 
-Nó ép tầng gọi biết `SQLException`, `ResultSet.next()` và cách đóng cả `Statement`/`Connection`. Khi service return sớm hoặc ném lỗi, không rõ ai sở hữu statement và cursor. Một phiên bản khác trả `Stream<T>` bọc `ResultSet` nhưng không có close handler cũng có nguy cơ tương tự; Java stream terminal operation không tự động đóng stream.
+It forces callers to handle `SQLException`, `ResultSet.next()`, and closing both `Statement` and `Connection`. When the service returns early or throws, statement/cursor ownership breaks down. Returning a `Stream<T>` wrapping `ResultSet` without close management carries the same risk; Java stream terminal operations do not auto-close streams.
 
-Nên trả:
+Return instead:
 
-- **Entity/record/DTO thuần** khi dữ liệu nhỏ hoặc truy vấn một bản ghi.
-- **Page/seek result** chứa DTO và checkpoint khi duyệt dữ liệu lớn.
-- **Callback/visitor trong scope JDBC** nếu phải stream nhiều hàng, để adapter giữ `try-with-resources` và kết thúc đọc khi callback trả false hoặc ném lỗi.
+- **Plain entities/records/DTOs** for small datasets or single-record queries.
+- **Pages / seek results** holding DTOs and checkpoints for scanning large tables.
+- **In-scope callbacks/visitors** when streaming many rows, letting the adapter keep `try-with-resources` and stop when the callback returns false or throws.
 
-Ví dụ callback chỉ nhận dữ liệu thuần:
+Example visitor accepting plain data only:
 
 ```java
 @FunctionalInterface
 public interface ProductVisitor {
-    // false: ngừng tiêu thụ; JDBC adapter vẫn đóng mọi tài nguyên.
+    // false: stop consuming; JDBC adapter still closes all resources.
     boolean visit(ProductSnapshot product);
 }
 ```
 
-Adapter implement `withProducts(visitor)` sẽ mở/đóng `ResultSet` trong phương thức của chính nó; không cho visitor giữ `ResultSet` hay `Connection`. Với callback xử lý HTTP/network hoặc có thể chặn lâu, cần thiết kế cancel/timeout/backpressure; không giữ connection vô thời hạn chỉ vì người dùng đã ngắt kết nối.
+An adapter implementing `withProducts(visitor)` opens and closes `ResultSet` inside its own method; never let visitors capture `ResultSet` or `Connection`. For callbacks doing slow HTTP/network I/O, enforce timeouts, cancellation, and backpressure—never pin connections indefinitely when clients hang.
 
-## 18. Kiểm thử quy tắc nghiệp vụ không cần DB
+## 18. Testing business rules without a DB
 
-Vì policy là Java thuần, các trường hợp biên không cần JDBC:
+Because policies are pure Java, boundary tests need no JDBC:
 
 ```java
 // JUnit Jupiter 5
@@ -765,11 +765,11 @@ class ReservationPolicyTest {
 }
 ```
 
-Test này nhanh, ổn định, không cần PostgreSQL, driver, connection pool hay schema migration. Nếu chính sách thay đổi từ 10 thành 8 đơn vị, test cho biết chính xác điều kiện domain bị tác động.
+These tests are fast, deterministic, and require no PostgreSQL, drivers, pools, or schema migrations. If policy changes from 10 to 8 items, tests pinpoint the affected domain rule immediately.
 
-### Unit test service với fake transaction
+### Unit testing the service with a fake transaction
 
-Service có thể được test bằng một implementation fake của port:
+The service can be tested with a fake implementation of the transaction port:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -833,51 +833,51 @@ class ReservationServiceTest {
 }
 ```
 
-Các test `ReservationServiceTest` phụ thuộc **JUnit 5 + Mockito**; cần cấu hình test dependencies riêng. Fake transaction này **không commit/rollback thật**, vì mục tiêu là kiểm thử **luồng nghiệp vụ**. Nó không chứng minh hai câu SQL nguyên tử hoặc DB không bán âm: những điều đó phải kiểm thử ở tầng JDBC integration.
+`ReservationServiceTest` relies on **JUnit 5 + Mockito**; configure test dependencies accordingly. This fake transaction **does not really commit or roll back**, as it tests **business orchestration**. It does not prove both SQL statements are atomic or that the DB prevents overselling: those require JDBC integration tests.
 
-## 19. Kiểm thử JDBC adapter và transaction trên database thật
+## 19. Testing JDBC adapters and transactions on a real database
 
-Không nên dùng mock `PreparedStatement.executeUpdate()` trả 1 rồi kết luận logic chống oversell đã đúng dưới concurrent transactions. Cần kiểm thử tích hợp với DB/driver và pool tương ứng production (ví dụ **Testcontainers PostgreSQL**, **HikariCP** và JUnit Jupiter).
+Never mock `PreparedStatement.executeUpdate()` returning 1 and claim oversell protection works under concurrent transactions. Run integration tests with production-like DBs, drivers, and pools (such as **Testcontainers PostgreSQL**, **HikariCP**, and JUnit Jupiter).
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Product có 10, giữ 3 | Tồn kho còn 7, có đúng một reservation quantity 3 |
-| Product có 2, yêu cầu giữ 3 | Service báo hết hàng, tồn kho vẫn 2, không có reservation |
-| Product không tồn tại | Adapter trả 0 update count, service không tạo reservation |
-| Input quantity 0 hoặc 11 | Policy chặn trước khi borrow connection |
-| `INSERT reservations` vi phạm FK/CHECK | Rollback trừ tồn kho trong cùng transaction |
-| `PreparedStatement.executeUpdate()` ném lỗi | Connection/statement được đóng, lỗi giữ cause |
-| `getGeneratedKeys()` không trả hàng | Không commit trừ tồn kho; rollback và báo lỗi |
-| Hai request đồng thời cùng muốn giữ vượt số tồn | Chỉ request hợp lệ theo tồn kho cuối được commit; tồn kho không âm |
-| Deadlock/serialization failure | Không báo thành công giả; retry toàn transaction theo chính sách |
-| `commit()` mất kết nối | Đối soát bằng request ID, không retry ghi mù |
-| Pool connection ở trạng thái hỏng | Pool/driver không phát lại connection không an toàn |
-| Kết thúc scope service | Active borrowed connections trở về mức mong đợi, không còn transaction mở |
+| Product has 10, reserve 3 | Stock becomes 7, exactly one reservation with quantity 3 |
+| Product has 2, request 3 | Service reports out of stock, stock stays 2, no reservation created |
+| Product does not exist | Adapter returns 0 update count, service creates no reservation |
+| Input quantity 0 or 11 | Policy rejects before borrowing a connection |
+| `INSERT reservations` violates FK/CHECK | Stock deduction rolls back in the same transaction |
+| `PreparedStatement.executeUpdate()` throws | Connection/statement close, error preserves cause |
+| `getGeneratedKeys()` returns no row | Stock deduction not committed; rolls back and reports error |
+| Two concurrent requests exceeding stock | Only valid request(s) commit; stock never turns negative |
+| Deadlock/serialization failure | Never reports fake success; retries whole transaction per policy |
+| `commit()` drops connection | Reconciles via request ID, no blind write retry |
+| Broken pool connection | Pool/driver does not hand out unsafe connections |
+| Service scope completes | Active borrowed connections return to baseline, no open transactions left |
 
-Một khung kiểm thử transaction thực:
+Real transaction test outline:
 
 ```text
 Given: products(id=101, available_qty=5)
 When: service.place(productId=101, quantity=3)
-Then: available_qty=2 và reservations có 1 hàng
+Then: available_qty=2 and reservations has 1 row
 
 Given: products(id=102, available_qty=2)
 When: service.place(productId=102, quantity=3)
-Then: OutOfStockException; available_qty=2; không có reservation mới
+Then: OutOfStockException; available_qty=2; no new reservation
 
 Given: products(id=103, available_qty=5)
-When: hai transaction cùng yêu cầu quantity=4
-Then: không thể có hai reservation thành công;
-      available_qty không âm; không rò rỉ connection
+When: two transactions concurrently request quantity=4
+Then: both reservations cannot succeed;
+      available_qty stays non-negative; zero connection leaks
 ```
 
-Với bài test cạnh tranh, dùng `CountDownLatch`/barrier và timeout hữu hạn để các thread bắt đầu đồng thời thay vì dựa vào `Thread.sleep()`. Kiểm tra **dữ liệu cuối** và trạng thái active connection của pool, không chỉ số lần gọi repository. Test làm đứt kết nối/timeout chỉ nên chạy trên DB test/sandbox, không gây lỗi có chủ đích trên production.
+For concurrency tests, use `CountDownLatch`/barriers and finite timeouts so threads start together rather than relying on `Thread.sleep()`. Assert **final DB data** and active pool counts, not just repository call counts. Fault-injection tests dropping connections or forcing timeouts belong strictly in sandbox/test DBs, never production.
 
-**Cần phân biệt hai mức bằng chứng:** unit test có thể xác nhận `ResultSet.close()`, `PreparedStatement.close()` và `Connection.close()` được gọi; integration test mới quan sát được connection pool đã nhận lại logical connection, transaction thật rollback và DB không giữ lock/cursor bất thường.
+**Separate two levels of evidence:** unit tests can assert `ResultSet.close()`, `PreparedStatement.close()`, and `Connection.close()` were called; integration tests actually observe the pool reclaiming logical connections, real DB rollbacks, and zero lingering DB locks or cursors.
 
-## 20. Khi nào mô hình này là quá nặng?
+## 20. When is this model overkill?
 
-Không phải một ứng dụng hai câu SQL cũng cần hàng chục interface. Nếu hệ thống đơn giản chỉ có một truy vấn read-only, một DAO nhỏ với `try-with-resources` và mapping rõ ràng đã đủ:
+Not every two-query utility needs dozens of interfaces. For a simple read-only lookup, a concise DAO with `try-with-resources` and clear mapping is enough:
 
 ```java
 public Optional<String> findName(DataSource source, long id)
@@ -895,72 +895,72 @@ public Optional<String> findName(DataSource source, long id)
 }
 ```
 
-Đoạn minh họa nằm trong một class có import `java.sql.*`, `javax.sql.DataSource` và `java.util.Optional`. Nó chỉ đọc dữ liệu, không áp dụng policy; dùng `Optional.empty()` cho cột `name` bằng `NULL` có thể không phân biệt với việc không có hàng. Nếu schema ràng buộc `name NOT NULL`, mapper nên kiểm tra và ném lỗi khi DB trả null bất ngờ.
+This snippet assumes imports for `java.sql.*`, `javax.sql.DataSource`, and `java.util.Optional`. It merely reads data with no policies; using `Optional.empty()` when `name` is `NULL` cannot tell a missing row from a `NULL` column. If the schema enforces `name NOT NULL`, the mapper should detect unexpected nulls and throw.
 
-Tiêu chí thực dụng để tách thêm lớp:
+Pragmatic triggers for adding layers:
 
-- Một quy tắc nghiệp vụ được dùng bởi nhiều use case hoặc thay đổi thường xuyên.
-- Một transaction cần phối hợp từ hai repository trở lên.
-- Mã service đang có `SQLException`, `setLong()`, `rs.next()` hoặc `Connection`.
-- Unit test nghiệp vụ phải giả lập quá nhiều `ResultSet`/driver chỉ để kiểm tra một `if`.
-- Cần thay cơ chế lưu trữ hoặc thêm đường chạy batch/background nhưng giữ luật nghiệp vụ.
+- A business rule is shared across use cases or changes often.
+- One transaction coordinates two or more repositories.
+- Service code contains `SQLException`, `setLong()`, `rs.next()`, or `Connection`.
+- Business unit tests have to stub complex `ResultSet`/driver mocks just to test an `if`.
+- You need to swap storage or run batch/background jobs while reusing business rules.
 
-Mục đích của phân tầng là **giảm coupling và tăng độ rõ ràng**, không phải tạo interface cho mọi câu SQL bằng mọi giá.
+Layering exists to **reduce coupling and improve clarity**, not to create interfaces for every SQL query at all costs.
 
-## 21. Những phản mẫu thường gặp
+## 21. Common anti-patterns
 
-| Phản mẫu | Hậu quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Đặt luật “mỗi đơn tối đa 10” trong `JdbcStockRepository` | Domain bị gắn với SQL, khó unit test | `ReservationPolicy` thuần Java |
-| Service gọi trực tiếp `ResultSet.next()` | Rò rỉ JDBC API vào nghiệp vụ | Adapter map thành DTO/domain object |
-| Mỗi DAO tự borrow connection trong một use case đa bước | Không chung transaction, có thể commit một phần | Unit of Work dùng một connection |
-| `SELECT` tồn kho rồi `UPDATE` không có điều kiện | Race/oversell | Atomic UPDATE, version hoặc lock |
-| Bắt mọi `SQLException` thành “hết hàng” | Che outage/SQL lỗi thành kết quả nghiệp vụ | Port trả kết quả rõ, lỗi hạ tầng giữ cause |
-| Mọi policy cần DB đều chạy trước transaction | Có thể dùng dữ liệu stale | Check và ghi dưới cùng transaction/atomic SQL |
-| Domain entity biết SQLState vendor | Mất tính độc lập, test khó | Error translator ở adapter |
-| Repository phát email sau `INSERT` | Tác động ngoài DB không rollback theo transaction | Service/outbox và idempotency |
-| Trả `ResultSet`/`Stream` không close handler | Caller dừng sớm làm rò rỉ connection | DTO/page/callback scoped |
-| Dựa vào transaction mà không có PK/FK/CHECK | Đường ghi khác có thể tạo dữ liệu lỗi | Thêm constraint DB |
-| Coi `commit()` timeout là thất bại chắc chắn | Có thể retry tạo bản ghi trùng | ID ổn định và đối soát |
-| DAO tự đóng cả pool sau một lỗi SQL | Hỏng request khác | Chỉ lifecycle owner đóng pool |
-| Log toàn bộ `PreparedStatement`/bind values | Rò rỉ PII/secret | Query ID và thông tin kỹ thuật an toàn |
-| Tạo abstraction giả nhưng implementation vẫn mở connection riêng | Bề ngoài “clean” nhưng atomicity hỏng | Kiểm thử hợp đồng transaction thực |
-| Tạo 12 lớp wrapper cho một CRUD đơn giản | Tăng độ phức tạp không cần thiết | Phân tầng theo biến động và trách nhiệm thật |
+| Putting "max 10 per order" inside `JdbcStockRepository` | Domain coupled to SQL, hard to unit-test | Pure Java `ReservationPolicy` |
+| Service calling `ResultSet.next()` directly | Leaks JDBC API into business logic | Adapter maps to DTOs/domain objects |
+| Each DAO borrows its own connection in a multi-step use case | Separate transactions, partial commits | Unit of Work sharing one connection |
+| `SELECT` stock then unconditional `UPDATE` | Race / overselling | Atomic UPDATE, versioning, or locking |
+| Catching every `SQLException` as "out of stock" | Masks outages/SQL bugs as business outcomes | Ports return typed outcomes; errors retain cause |
+| Running DB-dependent policies solely before transactions | Acts on stale reads | Check and write inside same transaction / atomic SQL |
+| Domain entities inspecting vendor SQLState | Loses independence, hard to test | Error translator in adapter |
+| Repository sending email after `INSERT` | External side effects do not roll back | Service / outbox and idempotency |
+| Returning unclosed `ResultSet`/`Stream` | Early caller exit leaks connections | Scoped DTOs, pages, or callbacks |
+| Relying on transactions without PK/FK/CHECK | Other writers can corrupt data | Add DB constraints |
+| Treating `commit()` timeout as guaranteed failure | Retries can duplicate records | Stable request IDs and reconciliation |
+| DAO shutting down the entire pool after a SQL error | Breaks all other requests | Only the lifecycle owner closes the pool |
+| Logging full `PreparedStatement`/bind values | Leaks PII and secrets | Log query IDs and safe metadata |
+| Creating fake abstractions whose implementations still open separate connections | Looks "clean" while atomicity is broken | Test real transaction contracts |
+| Building 12 wrapper classes for simple CRUD | Needless complexity | Layer proportionally to change rate and real responsibilities |
 
-## 22. Bài tập thực hành
+## 22. Practice exercises
 
-**Bài 1 — Phân chia trách nhiệm.** Trong một phương thức `createOrder()` có các câu “kiểm tra khách có bị khóa”, “tối đa 10 dòng sản phẩm”, “`ps.setLong(1, id)`”, “`rs.next()`”, “rollback khi lỗi”, “tính tổng tiền sau giảm giá” và “không đủ tồn kho”. Hãy phân loại mỗi thao tác vào domain, application, repository adapter, transaction runner hoặc database constraint. Giải thích vì sao một số bất biến cần được bảo vệ ở hai tầng.
+**Exercise 1 — Classify responsibilities.** A `createOrder()` method includes "check if customer is suspended," "max 10 line items," "`ps.setLong(1, id)`," "`rs.next()`," "rollback on error," "compute discounted total," and "insufficient stock." Assign each to domain, application, repository adapter, transaction runner, or database constraint. Explain why some invariants belong in two layers.
 
-**Bài 2 — Refactor DAO lẫn policy.** Chuyển đoạn phản mẫu mục 1 thành `ReservationPolicy`, `StockRepository`, `ReservationRepository`, `ReservationService` và `JdbcReservationTransactions`. Giải thích quy tắc nào được test mà không cần DB và lệnh SQL nào bảo vệ cạnh tranh ghi.
+**Exercise 2 — Refactor a policy-mixing DAO.** Refactor Section 1's anti-pattern into `ReservationPolicy`, `StockRepository`, `ReservationRepository`, `ReservationService`, and `JdbcReservationTransactions`. Explain which rules test without a DB and which SQL guards concurrent writes.
 
-**Bài 3 — Kiểm tra atomicity.** Nếu `UPDATE products` thành công nhưng `INSERT reservations` thất bại do FK/constraint, transaction phải làm gì? Dùng integration test kiểm tra cả tồn kho và số reservation. Vì sao test Mockito chỉ xác minh `rollback()` được gọi chưa đủ?
+**Exercise 3 — Verify atomicity.** When `UPDATE products` succeeds yet `INSERT reservations` fails due to an FK/constraint error, what must the transaction do? Write an integration test verifying both stock and reservation counts. Why isn't a Mockito test verifying `rollback()` was invoked sufficient?
 
-**Bài 4 — Race tồn kho.** Hai request cùng giữ 4 sản phẩm từ tồn kho 5. Viết test cạnh tranh và mô tả vì sao `UPDATE ... WHERE available_qty >= ?` an toàn hơn việc `SELECT available_qty` rồi quyết định trong Java trước khi cập nhật.
+**Exercise 4 — Inventory race.** Two requests each reserve 4 items from stock of 5. Write a concurrency test and explain why `UPDATE ... WHERE available_qty >= ?` is safer than `SELECT available_qty` followed by a Java-side check before updating.
 
-**Bài 5 — Lỗi commit mơ hồ.** Kết nối bị mất sau khi lệnh `COMMIT` được gửi. Xây dựng API nhận `request_id` và DB constraint `UNIQUE(request_id)` để tra cứu trạng thái khi retry. Nêu ranh giới giữa giao dịch JDBC và tác động ngoài DB.
+**Exercise 5 — Ambiguous commit failure.** Connection drops after sending `COMMIT`. Design an API accepting `request_id` plus `UNIQUE(request_id)` in the DB to reconcile status on retry. Explain the boundary between JDBC transactions and external side effects.
 
-**Bài 6 — Mapper và policy.** Với `ResultSet.getBigDecimal("price")` trả `null` trái schema, quyết định xử lý nên thuộc mapper hay policy? Nếu doanh nghiệp muốn giới hạn mức giảm giá, nên đặt quy tắc vào đâu?
+**Exercise 6 — Mapper vs. policy.** If `ResultSet.getBigDecimal("price")` returns `null` contrary to schema, does handling it belong in the mapper or policy? Where does a business rule capping maximum discount belong?
 
-**Bài 7 — Stream lớn.** Repository đang trả `Stream<Order>` dùng `ResultSet`, caller dùng `findFirst()` rồi quên đóng. Thiết kế lại bằng callback/visitor trong scope JDBC, có đường dừng sớm và timeout mà không phát tán `ResultSet` ra service.
+**Exercise 7 — Large streams.** A repository returns `Stream<Order>` backed by `ResultSet`, and the caller invokes `findFirst()` and forgets to close. Redesign using an in-scope callback/visitor with early termination and timeouts without leaking `ResultSet` to the service.
 
-**Bài 8 — Đánh giá độ phức tạp.** Một batch job chỉ chạy một câu `UPDATE` mỗi ngày có cần đầy đủ repository ports và transaction adapter hay không? Trình bày tiêu chí quyết định dựa trên độ biến động nghiệp vụ, tính nguyên tử và khả năng test.
+**Exercise 8 — Evaluate complexity.** Does a daily batch job executing a single `UPDATE` need full repository ports and a transaction adapter? State decision criteria based on business volatility, atomicity needs, and testability.
 
-## 23. Checklist thiết kế DAO/Repository với JDBC
+## 23. JDBC DAO/Repository design checklist
 
-- [ ] Domain policy diễn tả **luật nghiệp vụ**, không import `java.sql` hay phụ thuộc tên driver/SQLState?
-- [ ] Application service điều phối use case thay vì duyệt `ResultSet` hoặc bind `PreparedStatement`?
-- [ ] Repository ports trả DTO/domain value hoặc kết quả nghiệp vụ rõ, không trả `Connection`/`ResultSet`?
-- [ ] JDBC adapter dùng SQL tham số hóa, map kiểu/`NULL` đúng và đóng statement/result set bằng `try-with-resources`?
-- [ ] Chỉ transaction owner mở/đóng `Connection` của một use case đa bước, các repository cùng dùng connection đó?
-- [ ] Có `commit/rollback` và giữ ngoại lệ chính/suppressed khi cleanup lỗi?
-- [ ] Không reset `autoCommit` mù quáng khi rollback thất bại hoặc connection không an toàn?
-- [ ] Cập nhật nhạy với đồng thời được bảo vệ bằng SQL nguyên tử, optimistic locking, lock hoặc isolation phù hợp?
-- [ ] Database có PK/FK/UNIQUE/CHECK cho những bất biến dữ liệu quan trọng?
-- [ ] Phân biệt rõ lỗi validation/hết hàng với `SQLException`/timeout/commit mơ hồ?
-- [ ] Khi phải retry ghi hoặc phát sự kiện, có idempotency/checkpoint/outbox theo hợp đồng?
-- [ ] Có unit tests thuần domain/service không yêu cầu DB và integration tests với driver/DB thực để kiểm tra concurrency/transaction?
-- [ ] Không ghi PII/secret vào SQL logs hoặc trả DB exception nguyên văn qua HTTP?
-- [ ] Không trả JDBC resource ra khỏi scope hay để callback async dùng sau khi connection đóng?
-- [ ] Độ phức tạp của abstraction tương xứng với số quy tắc, số repository và nhu cầu bảo trì?
+- [ ] Do domain policies express **business rules** without importing `java.sql` or depending on driver names/SQLState?
+- [ ] Does the application service orchestrate use cases rather than iterating `ResultSet` or binding `PreparedStatement`?
+- [ ] Do repository ports return DTOs/domain values or explicit outcomes rather than `Connection`/`ResultSet`?
+- [ ] Do JDBC adapters use parameterized SQL, map types/`NULL` accurately, and close statements/result sets with `try-with-resources`?
+- [ ] Does only the transaction owner open/close the `Connection` for multi-step use cases while repositories share that connection?
+- [ ] Are `commit/rollback` and primary/suppressed exception preservation handled on cleanup errors?
+- [ ] Do you avoid blindly resetting `autoCommit` when rollback failed or connection state is unsafe?
+- [ ] Are concurrency-sensitive writes guarded via atomic SQL, optimistic locking, locks, or proper isolation?
+- [ ] Does the database enforce PK/FK/UNIQUE/CHECK constraints for critical data invariants?
+- [ ] Are validation/out-of-stock outcomes cleanly separated from `SQLException`/timeouts/ambiguous commits?
+- [ ] Do write retries or event publications have contractual idempotency/checkpoints/outboxes?
+- [ ] Are there DB-free domain/service unit tests alongside real-driver/DB integration tests for concurrency and transactions?
+- [ ] Do you avoid logging PII/secrets in SQL logs or leaking raw DB exceptions over HTTP?
+- [ ] Are JDBC resources kept inside scope and never used by async callbacks after connections close?
+- [ ] Is abstraction complexity proportional to actual rule count, repository count, and maintenance needs?
 
-Trong **JDBC**, chất lượng của một DAO không chỉ nằm ở việc câu SQL đúng hoặc tài nguyên được đóng. Mã truy cập dữ liệu cần làm tốt **một nhiệm vụ hẹp**: thực thi SQL tham số hóa, chuyển đổi kiểu và kết quả, bảo vệ tài nguyên; transaction adapter quản lý `Connection` và tính nguyên tử; application/domain giữ **ý nghĩa nghiệp vụ và quyết định**. Khi ba trách nhiệm ấy rõ ràng, thay đổi luật kinh doanh ít đụng mã JDBC hơn, unit test nhanh hơn, còn integration test có thể tập trung vào những rủi ro thật sự thuộc database: đồng thời, rollback, commit mơ hồ, lỗi driver và rò rỉ kết nối.
+In **JDBC**, a DAO's quality is measured by more than valid SQL or closing resources. Data access code should do **one narrow job** well: execute parameterized SQL, convert types and outcomes, and guard local resources; the transaction adapter manages `Connection` and atomicity; the application/domain holds **business intent and decisions**. Keeping these three responsibilities distinct minimizes JDBC edits when business rules change, speeds up unit tests, and lets integration tests focus on true database risks: concurrency, rollbacks, ambiguous commits, driver quirks, and connection leaks.

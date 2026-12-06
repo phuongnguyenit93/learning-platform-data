@@ -1,40 +1,40 @@
-# ExceptionListener, JMSException và lỗi nghiệp vụ trong bộ xử lý
+# ExceptionListener, JMSException, and Business Errors in Handlers
 
-> **Chương:** Lập trình JMS  
-> **Phạm vi:** Java/JMS với Apache ActiveMQ Classic và Artemis. Bài học tập trung vào **phát hiện, phân loại và phản ứng với lỗi khi gửi/nhận message**. Ví dụ chạy được sử dụng `javax.jms` với ActiveMQ Classic 5.x; phần đối chiếu Artemis dùng `jakarta.jms` và client tương ứng.
+> **Chapter:** JMS Programming  
+> **Scope:** Java/JMS with Apache ActiveMQ Classic and Artemis. This lesson focuses on **detecting, classifying, and reacting to errors when sending/receiving messages**. Runnable examples use `javax.jms` with ActiveMQ Classic 5.x; the Artemis comparison uses `jakarta.jms` and its matching client.
 
-Khi một consumer không xử lý được message, người vận hành thường thấy cùng một triệu chứng là “job bị kẹt” hoặc “message xuất hiện trở lại”. Nhưng nguyên nhân có thể ở ba tầng hoàn toàn khác nhau: kết nối JMS hỏng bất đồng bộ, lời gọi JMS ném exception, hoặc logic nghiệp vụ không thể hoàn tất. **Tầng phát sinh quyết định nơi bắt lỗi và hành động phục hồi**. Nhầm lẫn giữa chúng dẫn đến hai lỗi nghiêm trọng: vô tình xác nhận một message chưa xử lý thành công, hoặc gửi lại mãi một message không bao giờ xử lý được.
+When a consumer fails to process a message, operators often see the same symptom: "job stuck" or "message reappearing." Yet the root cause can lie in three completely different layers: an asynchronously broken JMS connection, a JMS call throwing an exception, or business logic unable to complete. **The layer of origin determines where to catch the error and what recovery action to take.** Confusing them leads to two severe bugs: accidentally acknowledging an unprocessed message, or endlessly resending a message that can never succeed.
 
-## 1. Ba loại lỗi, ba cơ chế phản ứng
+## 1. Three error categories, three response mechanisms
 
-| Nhóm lỗi | Nơi phát hiện | Ví dụ | Cần làm gì? |
+| Error group | Where detected | Example | What to do? |
 |---|---|---|---|
-| **Lỗi kết nối bất đồng bộ** | `Connection.setExceptionListener(...)` khi provider phát hiện sự cố connection nghiêm trọng. | Broker mất kết nối đột ngột, transport của connection không còn dùng được. | Báo cho vòng đời worker/supervisor; dừng nhận công việc mới, đánh giá trạng thái kết nối và tái tạo tài nguyên theo chính sách. |
-| **Lỗi thao tác JMS đồng bộ** | Lời gọi API ném `JMSException`: `createConnection`, `send`, `receive`, `commit`, `rollback`, `close`... | Authentication thất bại, transport lỗi khi send, commit transaction không có kết quả rõ ràng. | Bắt tại lời gọi liên quan, ghi nhận context, phân loại khả năng retry và **không khẳng định thao tác đã thất bại hoàn toàn nếu trạng thái chưa xác định**. |
-| **Lỗi xử lý nghiệp vụ** | Mã bên trong `onMessage` hoặc hàm dịch vụ của ứng dụng. | Payload sai schema, hệ thống thanh toán ngoài không phản hồi, khóa nghiệp vụ đã tồn tại. | Quyết định lỗi có retry được không; **rollback** khi lỗi tạm thời, hoặc chuyển vào kênh từ chối có kiểm soát rồi **commit** khi lỗi vĩnh viễn. |
+| **Asynchronous connection error** | `Connection.setExceptionListener(...)` when the provider detects a serious connection failure. | Sudden broker disconnect, connection transport no longer usable. | Notify worker lifecycle/supervisor; stop accepting new work, assess connection health, and recreate resources per policy. |
+| **Synchronous JMS operation error** | API call throws `JMSException`: `createConnection`, `send`, `receive`, `commit`, `rollback`, `close`... | Authentication failure, transport failure during send, transaction commit with unclear outcome. | Catch at the relevant call site, log context, assess retryability, and **never assert total failure if outcome is indeterminate**. |
+| **Business processing error** | Code inside `onMessage` or application service methods. | Invalid payload schema, external payment gateway unresponsive, business key already exists. | Decide whether retryable; **roll back** on transient errors, or move to a controlled rejection channel and **commit** on permanent errors. |
 
-**`ExceptionListener` không phải là bộ bắt lỗi chung cho ứng dụng.** Nó không tự nhận exception từ `onMessage` của chính bạn, không thay cho `try/catch (JMSException)` và không phải callback cho mọi lần broker từ chối một message nghiệp vụ.
+**`ExceptionListener` is not a general-purpose error catcher for your application.** It does not automatically receive exceptions from your own `onMessage`, does not replace `try/catch (JMSException)`, and is not a callback for every time the broker rejects a business message.
 
 ```mermaid
 flowchart TD
-    A["Producer / JMS consumer"] --> B{"Lỗi xuất hiện ở đâu?"}
-    B -->|"Provider phát hiện lỗi connection<br/>bất đồng bộ"| C["ExceptionListener"]
-    B -->|"Lời gọi API JMS<br/>ném exception"| D["catch JMSException"]
-    B -->|"Xử lý payload / gọi dịch vụ<br/>thất bại"| E["Business exception"]
-    C --> F["Signal supervisor<br/>quản lý connection lifecycle"]
-    D --> G["Log context + đánh giá kết quả<br/>có thể chưa xác định"]
-    E --> H{"Lỗi có thể khắc phục bằng retry?"}
-    H -->|"Có"| I["rollback / không ack<br/>redelivery theo policy"]
-    H -->|"Không"| J["quarantine / reject record<br/>commit giao dịch JMS"]
+    A["Producer / JMS consumer"] --> B{"Where does the error occur?"}
+    B -->|"Provider detects async<br/>connection error"| C["ExceptionListener"]
+    B -->|"JMS API call<br/>throws exception"| D["catch JMSException"]
+    B -->|"Payload processing / service<br/>call fails"| E["Business exception"]
+    C --> F["Signal supervisor<br/>manage connection lifecycle"]
+    D --> G["Log context + evaluate<br/>possibly indeterminate outcome"]
+    E --> H{"Can error be fixed by retrying?"}
+    H -->|"Yes"| I["rollback / do not ack<br/>redelivery per policy"]
+    H -->|"No"| J["quarantine / reject record<br/>commit JMS transaction"]
 ```
 
-Sơ đồ minh họa luồng quyết định, không thể hiện đầy đủ các chính sách lưu bền, timeout và HA của broker. Một exception có thể đi qua nhiều tầng: chẳng hạn mất kết nối gây callback `ExceptionListener` **và** khiến `Session.commit()` ném `JMSException` gần cùng thời điểm. Không nên đếm hai dấu hiệu này như hai sự cố độc lập nếu chúng cùng một nguyên nhân.
+The diagram illustrates the decision flow and cannot show all persistence, timeout, and HA policies of a broker. One exception can cross multiple layers: for instance, a connection drop triggers the `ExceptionListener` callback **and** makes `Session.commit()` throw `JMSException` around the same moment. Do not count these two signals as two independent incidents if they share one root cause.
 
-## 2. `ExceptionListener`: tín hiệu lỗi nghiêm trọng ở cấp connection
+## 2. `ExceptionListener`: signal of a serious connection-level failure
 
-### 2.1. Khi nào callback được gọi?
+### 2.1. When is the callback invoked?
 
-JMS định nghĩa interface:
+JMS defines the interface:
 
 ```java
 import javax.jms.ExceptionListener;
@@ -50,56 +50,56 @@ ExceptionListener listener = new ExceptionListener() {
 connection.setExceptionListener(listener);
 ```
 
-Provider sử dụng callback này để báo **vấn đề nghiêm trọng với connection được phát hiện bất đồng bộ**. Đặc trưng:
+Providers invoke this callback to report **serious connection problems detected asynchronously**. Characteristics:
 
-- Callback thuộc **`Connection`**, không gắn riêng với một queue, topic, message hay một nghiệp vụ.
-- Một lỗi có thể biểu lộ ở lời gọi API đồng bộ trước khi callback chạy, hoặc callback có thể chạy khi worker đang rảnh. **Không có cam kết mọi lỗi đều đi qua callback**.
-- Provider có thể gọi từ thread do chính provider quản lý; thứ tự callback so với log và exception từ các thread khác không nên dùng làm giao thức đồng bộ.
-- **Không chờ callback để bắt lỗi từ `createConnection()`**: việc tạo connection đã có thể ném `JMSException` trước khi listener được đăng ký.
-- Callback **không có giá trị trả về** để yêu cầu broker tự rollback một nghiệp vụ hoặc đánh dấu message là “invalid”.
+- The callback belongs to **`Connection`**, not tied to a single queue, topic, message, or business unit.
+- An error may surface on a synchronous API call before the callback runs, or the callback may run while the worker is idle. **There is no guarantee every error goes through the callback.**
+- The provider may invoke it from a provider-managed thread; callback ordering relative to logs and exceptions on other threads should not be used as a synchronization protocol.
+- **Do not wait for the callback to catch errors from `createConnection()`**: creating the connection can already throw `JMSException` before a listener is registered.
+- The callback has **no return value** to tell the broker to automatically roll back a business action or mark a message "invalid."
 
-Đăng ký listener sau khi tạo connection và trước `start()`:
+Register the listener after creating the connection and before `start()`:
 
 ```java
 Connection connection = factory.createConnection();
 connection.setExceptionListener(problem -> {
     logJms("ASYNC_CONNECTION_FAILURE", problem);
-    unhealthy.set(true);  // AtomicBoolean của ứng dụng
-    stopSignal.countDown(); // CountDownLatch báo cho thread quản lý
+    unhealthy.set(true);  // Application AtomicBoolean
+    stopSignal.countDown(); // CountDownLatch signaling management thread
 });
 
-// Khởi tạo Session, Consumer, MessageListener...
+// Initialize Session, Consumer, MessageListener...
 connection.start();
 ```
 
-Hai biến `unhealthy` và `stopSignal` trong đoạn ngắn này là đối tượng thread-safe do application tạo; ví dụ chạy đầy đủ phía dưới cho thấy cách khai báo. Đoạn mã tách riêng ở đây nhằm nhấn mạnh **callback chỉ phát tín hiệu**, không tự thực hiện toàn bộ quy trình reconnect.
+`unhealthy` and `stopSignal` in this snippet are thread-safe objects created by the application; the complete runnable example below shows their declarations. This snippet is isolated here to emphasize **the callback only emits a signal**, rather than executing the entire reconnect sequence itself.
 
-### 2.2. Những việc nên tránh bên trong callback
+### 2.2. What to avoid inside the callback
 
-Không thực hiện các thao tác sau một cách tùy tiện từ `onException`:
+Do not arbitrarily perform the following inside `onException`:
 
-- Gọi `Session.commit()` hoặc `rollback()` trên session đang được thread `onMessage` sử dụng. `Session` không được thiết kế để nhiều thread gọi đồng thời.
-- Tạo vòng lặp retry vô hạn ngay trong callback; một callback bị chặn lâu có thể giữ thread quan trọng của provider.
-- Thực hiện network I/O chậm, truy vấn database, gửi email hoặc đồng bộ hóa blocking không cần thiết.
-- Giả định mọi loại connection có thể được sử dụng tiếp chỉ vì một phương thức `isClosed()` nào đó chưa báo lỗi; trạng thái giao nhận có thể đã bất định.
-- Xóa/ack một message cụ thể khi callback không hề chỉ ra message đó đã được xử lý đến đâu.
+- Calling `Session.commit()` or `rollback()` on a session currently used by an `onMessage` thread. `Session` is not designed for concurrent multi-thread calls.
+- Running an infinite retry loop directly inside the callback; a long-blocked callback can pin an essential provider thread.
+- Performing slow network I/O, database queries, sending emails, or unnecessary blocking synchronization.
+- Assuming any connection remains usable merely because an `isClosed()` method has not reported an error; delivery state may already be broken.
+- Deleting/acking a specific message when the callback does not even indicate how far that message progressed.
 
-Mô hình thường an toàn hơn là **log tối thiểu → đánh dấu worker không khỏe → thông báo cho thread quản lý → đóng tài nguyên cũ theo quy trình → tạo connection/session/consumer mới**. Nếu dùng failover transport của provider, cần hiểu rõ cơ chế tự reconnect của client để tránh hai vòng reconnect tranh nhau.
+A safer pattern is **minimal logging → mark worker unhealthy → notify management thread → close old resources cleanly → create new connection/session/consumer**. If using the provider's failover transport, understand the client's auto-reconnect behavior so two reconnect loops do not fight each other.
 
-### 2.3. `ExceptionListener` có thay cho health check không?
+### 2.3. Does `ExceptionListener` replace a health check?
 
-Không. Listener cho biết provider **phát hiện** một số sự cố connection; nó không bảo đảm phát hiện tức thì mọi tình trạng treo ứng dụng. Để quản lý thực tế, kết hợp:
+No. The listener indicates the provider **detected** certain connection incidents; it does not guarantee instant detection of every application hang. For real operations, combine:
 
-- Timeout và chính sách transport phù hợp.
-- Metric kết nối, message in-flight, độ trễ xử lý và backlog.
-- Health/readiness check kiểm chứng worker còn có khả năng nhận việc và xử lý.
-- Log theo correlation ID, message ID và connection/broker endpoint.
+- Appropriate timeouts and transport policies.
+- Connection, in-flight message, processing latency, and backlog metrics.
+- Health/readiness checks verifying the worker can still accept and process work.
+- Logging with correlation ID, message ID, and connection/broker endpoint.
 
-Một consumer vẫn kết nối nhưng mắc kẹt trong lời gọi HTTP của nghiệp vụ có thể **không tạo bất kỳ `ExceptionListener` callback nào**.
+A consumer still connected yet stuck inside a business HTTP call may **never fire any `ExceptionListener` callback**.
 
-## 3. `JMSException`: lỗi ném trực tiếp từ API JMS
+## 3. `JMSException`: errors thrown directly by the JMS API
 
-`JMSException` là checked exception của các API JMS cổ điển (`javax.jms` và các API tương ứng của `jakarta.jms`). Bạn cần bắt ở nơi gọi và bảo toàn dữ kiện phục vụ chẩn đoán:
+`JMSException` is the checked exception of classic JMS APIs (`javax.jms` and corresponding `jakarta.jms` APIs). Catch it at the call site and preserve diagnostic details:
 
 ```java
 try {
@@ -111,77 +111,77 @@ try {
     if (linked != null) {
         System.err.println("Linked exception: " + linked);
     }
-    throw ex; // Cho tầng điều phối quyết định retry hoặc dừng.
+    throw ex; // Let orchestration layer decide retry or stop.
 }
 ```
 
-`getErrorCode()` và `getLinkedException()` là nguồn thông tin chẩn đoán, có thể bằng `null`. Không phụ thuộc vào một chuỗi message hoặc error code riêng của vendor để quyết định “retry an toàn” nếu chưa biết ngữ nghĩa của lỗi đó. Các provider cũng có thể gắn nguyên nhân vào exception chain; hệ thống log nên lưu stack trace gốc.
+`getErrorCode()` and `getLinkedException()` provide diagnostic clues and may be `null`. Do not rely on vendor-specific message strings or error codes to decide "safe to retry" without understanding their semantics. Providers may also attach causes to the exception chain; logging systems should preserve original stack traces.
 
-### 3.1. Những câu hỏi phải đặt ra khi một API JMS thất bại
+### 3.1. Questions to ask when a JMS API call fails
 
-| Lời gọi | Điều gì có thể chưa biết khi ném `JMSException`? | Hành động thận trọng |
+| Call | What may remain unknown when `JMSException` is thrown? | Cautious action |
 |---|---|---|
-| `createConnection()` | Connection có thực sự được tạo/được broker chấp nhận không? | Đóng tài nguyên đã tạo được, kiểm tra endpoint/auth/TLS và thử kết nối lại có giới hạn. |
-| `producer.send()` | Broker đã chấp nhận message trước khi đường truyền lỗi chưa? | **Không gửi lại mù quáng** nếu trùng message có side effect; dùng khóa yêu cầu/idempotency. |
-| `consumer.receive()` | Connection/session đã lỗi hay chỉ timeout trả `null`? | Phân biệt `null` do timeout với exception; đánh giá sức khỏe connection. |
-| `session.commit()` | Broker đã commit nhưng phản hồi bị mất, hay chưa commit? | Xem là **kết quả chưa xác định** cho đến khi có bằng chứng; giao nhận có thể bị lặp. |
-| `session.rollback()` | Rollback đã được broker ghi nhận chưa? | Đánh dấu session không tin cậy khi lỗi, ngừng dùng session đó; để broker xử lý unacked/redelivery theo chính sách. |
-| `connection.close()` | Việc đóng hoặc giải phóng tài nguyên có hoàn tất? | Ghi nhận lỗi cleanup nhưng không che mất exception gốc. |
+| `createConnection()` | Was the connection actually created/accepted by the broker? | Close any created resource, verify endpoint/auth/TLS, and retry with limits. |
+| `producer.send()` | Did the broker accept the message before the link dropped? | **Never resend blindly** if duplicate messages cause side effects; use a request/idempotency key. |
+| `consumer.receive()` | Did the connection/session break or did timeout just return `null`? | Distinguish timeout `null` from exceptions; assess connection health. |
+| `session.commit()` | Did the broker commit and lose the response, or did it not commit? | Treat as **indeterminate outcome** until proven; delivery may repeat. |
+| `session.rollback()` | Did the broker record the rollback? | Mark the session untrusted on error and stop using it; let broker handle unacked/redelivery per policy. |
+| `connection.close()` | Did closing or resource release finish? | Log cleanup error without hiding the original exception. |
 
-**Phân biệt rất quan trọng:** `receive(timeout)` trả `null` vì không có message trong thời hạn đợi là kết quả hợp lệ, **không phải `JMSException`**. Còn exception từ `send` hay `commit` không chứng minh message chắc chắn chưa được broker chấp nhận.
+**Crucial distinction:** `receive(timeout)` returning `null` because no message arrived within the wait window is a valid result, **not a `JMSException`**. Meanwhile, an exception from `send` or `commit` does not prove the broker never accepted the message.
 
-### 3.2. Khi nào retry an toàn?
+### 3.2. When is retrying safe?
 
-Thao tác **mở connection mới** thường có thể retry với backoff và giới hạn. Thao tác **gửi message nghiệp vụ** cần một khóa idempotency để việc gửi lặp không gây thực thi lặp. Thao tác **commit** có thể ở trạng thái chưa xác định nên không thể kết luận “chưa làm gì, cứ thực hiện lại”.
+**Opening a new connection** can generally be retried with bounded backoff. **Sending a business message** needs an idempotency key so duplicate sends do not trigger duplicate execution. **Commit** can leave an uncertain state, so you cannot assume "nothing happened, just do it again."
 
-Ví dụ Order Service gửi `PaymentRequested(paymentRequestId=PAY-123)`. Nếu `send` ném lỗi sau khi broker đã chấp nhận, producer retry có thể tạo hai message. Consumer thanh toán phải chống side effect trùng bằng `paymentRequestId`, chẳng hạn unique constraint trong database hoặc một bảng idempotency được thiết kế cùng transaction nghiệp vụ. `JMSMessageID` không thay thế ổn định cho business key khi producer gửi lại tạo một message mới.
+For example, Order Service sends `PaymentRequested(paymentRequestId=PAY-123)`. If `send` throws an error after the broker already accepted it, a producer retry can create two messages. The payment consumer must guard against duplicate side effects via `paymentRequestId`, such as a database unique constraint or an idempotency table updated in the business transaction. `JMSMessageID` is not a stable substitute for a business key when producer retries create fresh messages.
 
-## 4. Lỗi nghiệp vụ trong `MessageListener.onMessage`
+## 4. Business errors inside `MessageListener.onMessage`
 
-`MessageListener` có chữ ký:
+`MessageListener` has the signature:
 
 ```java
 void onMessage(Message message);
 ```
 
-Method **không khai báo `throws JMSException`**, và một lỗi trong code nghiệp vụ không tự trở thành `JMSException`. Khi code xử lý phát sinh vấn đề, ứng dụng phải phân loại và chọn cách kết thúc lượt nhận.
+The method **does not declare `throws JMSException`**, and an error in business code does not turn into a `JMSException` automatically. When processing fails, the application must classify the failure and choose how to conclude the delivery.
 
-### 4.1. Lỗi tạm thời: rollback để được xử lý lại
+### 4.1. Transient errors: roll back for reprocessing
 
-Ví dụ gọi Payment Gateway gặp timeout hoặc database tạm thời không sẵn sàng. Nếu message còn hợp lệ và việc thử lại có khả năng thành công:
+For example, a Payment Gateway call times out or the database is temporarily unavailable. If the message is valid and retrying can succeed:
 
-1. Ghi log `messageId`, `businessId`, loại lỗi.
-2. Trong **transacted JMS session**, gọi `session.rollback()` khi session còn dùng được.
-3. Broker/client áp dụng quy tắc redelivery và delay đã cấu hình.
-4. Giới hạn số lần thử và chuyển tới **DLQ** hoặc kênh xử lý thủ công nếu vẫn không thành công.
-5. Bảo đảm xử lý lặp không gây side effect trùng.
+1. Log `messageId`, `businessId`, and error type.
+2. In a **transacted JMS session**, call `session.rollback()` while the session is still usable.
+3. Broker/client applies configured redelivery and delay rules.
+4. Cap attempt counts and move to **DLQ** or manual handling if still failing.
+5. Ensure repeated execution causes no duplicate side effects.
 
-### 4.2. Lỗi vĩnh viễn: cách ly, rồi đánh dấu hoàn tất có chủ đích
+### 4.2. Permanent errors: quarantine, then mark complete deliberately
 
-Ví dụ JSON sai schema, currency không được hỗ trợ hoặc thiếu một trường bắt buộc. Gửi lại cùng payload hàng trăm lần sẽ không tự sửa được dữ liệu. Hai chiến lược phổ biến:
+For example, malformed JSON schema, unsupported currency, or missing required field. Redelivering the same payload hundreds of times will never fix the data. Two common strategies:
 
-- **Broker-managed DLQ:** rollback/reject và để chính sách redelivery/maximum attempts đưa message vào DLQ sau giới hạn phù hợp. Hành vi chi tiết phụ thuộc Classic/Artemis và client/broker policy.
-- **Application quarantine:** ứng dụng tạo một **rejection record** ở queue riêng (ví dụ `orders.rejected`), sau đó commit việc nhận message gốc **cùng transaction JMS**. Cách này hợp lý khi đã biết chắc lỗi không thể khắc phục bằng retry và cần ghi lý do chi tiết.
+- **Broker-managed DLQ:** roll back/reject and let redelivery/max-attempts policies route the message to DLQ after an appropriate cap. Exact behavior depends on Classic/Artemis and client/broker policies.
+- **Application quarantine:** the application writes a **rejection record** to a dedicated queue (such as `orders.rejected`), then commits consumption of the original message **in the same JMS transaction**. This makes sense when an error is known to be unfixable by retry and requires recording detailed reasons.
 
-**Không vừa chuyển message sang quarantine rồi lại rollback bản gốc một cách vô ý**: khi đó cùng message có thể vừa nằm ở queue từ chối, vừa được giao lại gây trùng. Với một JMS transacted session, gửi record từ chối và acknowledge việc nhận bản gốc bằng cùng lần `commit()` giúp hai thao tác JMS là một transaction cục bộ.
+**Never accidentally send a message to quarantine and also roll back the original**: doing so places a copy in the rejection queue while the original gets redelivered, causing duplicates. With a transacted JMS session, sending the rejection record and acknowledging the original in the same `commit()` keeps both JMS actions in one local transaction.
 
-### 4.3. Lỗi lập trình không đoán trước
+### 4.3. Unpredictable programming bugs
 
-`NullPointerException`, lỗi parse không được bắt hoặc các unchecked exception khác thường biểu thị bug. Đừng mặc nhiên nuốt lỗi rồi trả về bình thường, cũng đừng giả định cứ `throw RuntimeException` từ `onMessage` là broker luôn rollback theo cùng một cách trên mọi acknowledgment mode/provider. Với transacted session, nếu còn an toàn để thao tác, có thể rollback và báo lỗi để dừng worker sau khi ghi nhận. Với lỗi liên quan connection hoặc session bị hỏng, ngừng sử dụng session và để cơ chế phục hồi xử lý trạng thái chưa xác nhận.
+`NullPointerException`, uncaught parse errors, or other unchecked exceptions usually indicate bugs. Do not silently swallow them and return normally, nor assume throwing `RuntimeException` from `onMessage` always makes the broker roll back identically across every acknowledgment mode/provider. With a transacted session, if safe to operate, you can roll back and signal to stop the worker after logging. For connection/broken-session errors, stop using the session and let recovery handle unconfirmed state.
 
-### 4.4. Sự khác nhau theo acknowledgment mode
+### 4.4. Differences by acknowledgment mode
 
-| Consumer mode | Nếu xử lý nghiệp vụ thất bại | Điều dễ làm sai |
+| Consumer mode | If business processing fails | Easy mistake |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` | Provider xác nhận theo ngữ nghĩa JMS của receive/return listener. Tùy cách handler kết thúc và provider, ứng dụng có thể không điều khiển được thời điểm retry như mong muốn. | Bắt exception rồi **return bình thường** có thể khiến message được xem là xử lý xong. |
-| `CLIENT_ACKNOWLEDGE` | Ứng dụng chủ động gọi `message.acknowledge()` sau xử lý thành công; đóng/recover session có thể dẫn tới redelivery theo quy tắc JMS. | Một lần `acknowledge()` có thể xác nhận **mọi message đã tiêu thụ trong cùng session**, không chỉ message hiện tại. |
-| **Transacted session** | `session.commit()` hoàn tất nhận/gửi JMS trong transaction; `session.rollback()` đưa lượt nhận về trạng thái có thể redeliver. | Trộn `message.acknowledge()` với transaction; tưởng commit JMS tự commit database/HTTP bên ngoài. |
+| `AUTO_ACKNOWLEDGE` | Provider confirms per JMS receive/listener-return semantics. Depending on how handler exits and provider, app may lose control over retry timing. | Catching exception and **returning normally** can treat the message as finished. |
+| `CLIENT_ACKNOWLEDGE` | App explicitly calls `message.acknowledge()` after success; closing/recovering session can trigger redelivery per JMS rules. | One `acknowledge()` can confirm **every message consumed in the same session**, not only the current message. |
+| **Transacted session** | `session.commit()` completes JMS receives/sends in transaction; `session.rollback()` returns delivery to redeliverable state. | Mixing `message.acknowledge()` with transactions; assuming JMS commit commits external databases/HTTP. |
 
-Đối với ví dụ chuyên sâu dưới đây, dùng **transacted session** để quy tắc trả lời dễ quan sát: xử lý thành công thì `commit()`; tạm thời thất bại thì `rollback()`; payload vĩnh viễn không hợp lệ thì gửi rejection record và `commit()`. Trong transacted session, tham số acknowledgment mode không phải cơ chế quyết định xác nhận.
+For the in-depth example below, we use a **transacted session** so response rules are easy to observe: success → `commit()`; transient failure → `rollback()`; permanently invalid payload → send rejection record and `commit()`. In a transacted session, the acknowledgment mode argument does not govern confirmation.
 
-## 5. Mô hình vận hành: tách connection supervisor khỏi message handler
+## 5. Operational pattern: separating the connection supervisor from the message handler
 
-Một worker có hai luồng trách nhiệm:
+A worker has two streams of responsibility:
 
 ```mermaid
 sequenceDiagram
@@ -192,48 +192,48 @@ sequenceDiagram
     participant Q as Queue orders.rejected
     B->>T: Deliver message M1
     T->>H: onMessage(M1)
-    alt Nghiệp vụ thành công
+    alt Business succeeds
         H->>T: session.commit()
         T-->>B: Confirm transaction
-    else Lỗi tạm thời
+    else Transient error
         H->>T: session.rollback()
-        T-->>B: Redelivery theo policy
-    else Payload sai vĩnh viễn
-        H->>Q: Send rejection record (cùng JMS session)
+        T-->>B: Redelivery per policy
+    else Permanently invalid payload
+        H->>Q: Send rejection record (same JMS session)
         H->>T: session.commit()
-        T-->>B: Commit nhận M1 và gửi rejection
+        T-->>B: Commit M1 receive and rejection send
     end
-    Note over B,T: Connection cũng có thể lỗi trong mọi nhánh
+    Note over B,T: Connection can also fail in any branch
     T-->>S: ExceptionListener.onException(JMSException)
-    S->>S: Đánh dấu unhealthy, kết thúc vòng worker
-    S->>T: Close / recreate connection theo chính sách
+    S->>S: Mark unhealthy, exit worker loop
+    S->>T: Close / recreate connection per policy
 ```
 
-**Connection supervisor** sở hữu vòng đời kết nối; **message handler** sở hữu quyết định commit/rollback cho một message trong phạm vi session của nó. Hai luồng chia sẻ tín hiệu thread-safe như `AtomicBoolean` hoặc `CountDownLatch`, **không chia sẻ cùng một `Session` để gọi đồng thời từ nhiều thread**.
+The **connection supervisor** owns connection lifecycle; the **message handler** owns commit/rollback decisions for a message within its session scope. Both threads share thread-safe signals like `AtomicBoolean` or `CountDownLatch`, **never sharing the same `Session` concurrently across threads**.
 
-Ba trạng thái cuối cần phân biệt:
+Three final states to distinguish:
 
-- **Committed:** JMS transaction của việc nhận/gửi đã hoàn tất. Message gốc không còn pending ở queue đầu vào vì đã được xử lý hoặc cách ly theo lựa chọn nghiệp vụ.
-- **Rolled back:** Lần nhận chưa hoàn tất; message có thể được broker redeliver, hết số lần thử hoặc đi DLQ theo policy.
-- **Unknown:** `commit()` hoặc kết nối thất bại ở thời điểm không biết broker đã ghi nhận giao dịch chưa. Không tự gắn nhãn “committed” hay “rolled back”; đóng phiên không tin cậy, quan sát broker và dựa vào idempotency để chống trùng.
+- **Committed:** The receive/send JMS transaction completed. The original message is no longer pending on the input queue because it was processed or quarantined by business choice.
+- **Rolled back:** The delivery did not complete; the message may be redelivered by the broker, exhaust attempts, or move to DLQ per policy.
+- **Unknown:** `commit()` or the connection failed at a point where it is unknown whether the broker recorded the transaction. Never label it "committed" or "rolled back"; close the untrusted session, inspect the broker, and rely on idempotency against duplicates.
 
-## 6. Ví dụ chạy được: worker JMS với ba nhánh lỗi
+## 6. Runnable example: JMS worker with three error branches
 
-Ví dụ sau dùng **ActiveMQ Classic 5.x** và `javax.jms` để chạy trên một broker local, mặc định `tcp://127.0.0.1:61616`. Hai queue riêng cho lab là:
+The example below uses **ActiveMQ Classic 5.x** and `javax.jms` against a local broker, defaulting to `tcp://127.0.0.1:61616`. Two dedicated lab queues are:
 
-- `lab.orders.in`: queue đầu vào.
-- `lab.orders.rejected`: nơi lưu rejection record cho message sai payload, được gửi **cùng JMS transaction** với việc hoàn tất nhận message gốc.
+- `lab.orders.in`: input queue.
+- `lab.orders.rejected`: stores rejection records for invalid payloads, sent **in the same JMS transaction** as completing consumption of the original message.
 
-Chương trình có hai lệnh:
+The program supports two commands:
 
-- `send` tạo ba message `ORDER|41|OK`, `ORDER|42|INVALID` và `ORDER|43|TEMP`.
-- `work` chạy asynchronous message listener trong một khoảng quan sát, đăng ký `ExceptionListener` và xử lý lỗi theo ba nhánh.
+- `send` creates three messages: `ORDER|41|OK`, `ORDER|42|INVALID`, and `ORDER|43|TEMP`.
+- `work` runs an asynchronous message listener for an observation window, registers `ExceptionListener`, and handles errors across the three branches.
 
-`TEMP` được mô phỏng là lỗi tạm thời **liên tục** để quan sát rollback và redelivery; sau khi vượt giới hạn theo cấu hình Classic client/broker, message có thể được chuyển tới DLQ theo dead-letter strategy. Không dùng nó làm một ví dụ “retry tự chữa được”: lỗi chỉ tự hết khi hệ thống phụ thuộc phục hồi hoặc điều kiện nghiệp vụ thay đổi.
+`TEMP` simulates a **persistent** transient error to observe rollback and redelivery; after exceeding the Classic client/broker limit, the message can move to DLQ per dead-letter strategy. Do not treat it as an example of "self-healing retry": errors resolve only when the dependent system recovers or business conditions change.
 
-### 6.1. Cấu hình Maven
+### 6.1. Maven configuration
 
-Tạo dự án Maven nhỏ với `pom.xml` và `src/main/java/lab/JmsFailureWorker.java`. Dependency minh họa dành cho Classic:
+Create a small Maven project with `pom.xml` and `src/main/java/lab/JmsFailureWorker.java`. Illustrative dependency for Classic:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -272,9 +272,9 @@ Tạo dự án Maven nhỏ với `pom.xml` và `src/main/java/lab/JmsFailureWork
 </project>
 ```
 
-`5.18.4` là phiên bản ví dụ để tái lập bài lab, không phải khẳng định bản mới nhất. Cần chọn client/broker tương thích với môi trường và JDK thực tế. `javax.jms` thuộc ngữ cảnh này; khi đổi sang Artemis client `jakarta.jms`, dùng dependency và package khác như phần 9.
+`5.18.4` is an example version to reproduce the lab, not a claim of the latest release. Pick client/broker versions compatible with your actual environment and JDK. `javax.jms` belongs to this context; when switching to the Artemis `jakarta.jms` client, use different dependencies and packages as shown in section 9.
 
-### 6.2. Mã nguồn Java hoàn chỉnh
+### 6.2. Complete Java source code
 
 ```java
 package lab;
@@ -302,7 +302,7 @@ public final class JmsFailureWorker {
     public static void main(String[] args) throws Exception {
         if (args.length != 1 ||
                 (!"send".equals(args[0]) && !"work".equals(args[0]))) {
-            throw new IllegalArgumentException("Dùng: send | work");
+            throw new IllegalArgumentException("Usage: send | work");
         }
 
         String brokerUrl = System.getenv("ACTIVEMQ_BROKER_URL");
@@ -312,8 +312,8 @@ public final class JmsFailureWorker {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(brokerUrl);
 
-        // Chính sách redelivery riêng của ActiveMQ Classic client.
-        // Đây không phải phương thức chuẩn của JMS API.
+        // ActiveMQ Classic client-specific redelivery policy.
+        // These are not standard JMS API methods.
         factory.getRedeliveryPolicy().setInitialRedeliveryDelay(1000L);
         factory.getRedeliveryPolicy().setMaximumRedeliveries(3);
 
@@ -325,7 +325,7 @@ public final class JmsFailureWorker {
             }
         } catch (JMSException problem) {
             logJms("SYNCHRONOUS_API_FAILURE", problem);
-            throw problem;  // Để process/supervisor biết startup thất bại.
+            throw problem;  // Notify process/supervisor that startup failed.
         }
     }
 
@@ -377,7 +377,7 @@ public final class JmsFailureWorker {
         CountDownLatch stop = new CountDownLatch(1);
         Connection connection = openConnection(factory);
         try {
-            // Callback nhận tín hiệu từ provider; không dùng Session ở đây.
+            // Callback receives signal from provider; never touch Session here.
             connection.setExceptionListener(problem -> {
                 logJms("ASYNC_CONNECTION_FAILURE", problem);
                 stop.countDown();
@@ -388,7 +388,7 @@ public final class JmsFailureWorker {
             Queue input = session.createQueue(INPUT);
             Queue rejected = session.createQueue(REJECTED);
 
-            // Producer và Consumer cùng session => cùng local JMS transaction.
+            // Producer and Consumer share session => same local JMS transaction.
             MessageProducer rejectProducer =
                     session.createProducer(rejected);
             rejectProducer.setDeliveryMode(DeliveryMode.PERSISTENT);
@@ -398,12 +398,12 @@ public final class JmsFailureWorker {
                     onDelivery(message, session, rejectProducer, stop));
 
             connection.start();
-            System.out.println("WORKER READY; theo dõi tối đa 45 giây.");
-            // Kết thúc sớm nếu transport lỗi nghiêm trọng.
+            System.out.println("WORKER READY; observing up to 45 seconds.");
+            // Exit early if transport hits a serious failure.
             stop.await(45, TimeUnit.SECONDS);
-            System.out.println("Worker kết thúc thời gian quan sát.");
+            System.out.println("Worker finished observation window.");
         } finally {
-            // Chỉ thread quản lý đóng connection; nó sở hữu session/consumer.
+            // Only management thread closes connection; it owns session/consumer.
             connection.close();
         }
     }
@@ -425,7 +425,7 @@ public final class JmsFailureWorker {
 
         } catch (PermanentBusinessException invalid) {
             try {
-                // Hoàn tất nhận bản gốc + gửi rejection trong CÙNG session.
+                // Complete original receive + send rejection in the SAME session.
                 TextMessage record = session.createTextMessage(
                         "INVALID_PAYLOAD: " + invalid.getMessage());
                 String messageId = message.getJMSMessageID();
@@ -438,7 +438,7 @@ public final class JmsFailureWorker {
                 session.commit();
                 System.out.println("REJECTED; JMS COMMIT");
             } catch (JMSException jmsFailure) {
-                // Commit có thể đã xảy ra; không phán đoán kết quả.
+                // Commit may already have occurred; do not guess outcome.
                 logJms("REJECT_OR_COMMIT_UNKNOWN", jmsFailure);
                 stop.countDown();
             }
@@ -449,14 +449,14 @@ public final class JmsFailureWorker {
             rollbackOrStop(session, stop);
 
         } catch (JMSException jmsFailure) {
-            // Lỗi API JMS, gồm trường hợp commit thành công hay chưa chưa rõ.
+            // JMS API error, including cases where commit outcome is unknown.
             logJms("JMS_API_OR_COMMIT_UNKNOWN", jmsFailure);
             stop.countDown();
 
         } catch (RuntimeException unexpected) {
             System.err.println("UNEXPECTED_HANDLER_BUG: " + unexpected);
             rollbackOrStop(session, stop);
-            // Trong hệ thống thật, cũng đánh dấu incident/đếm lỗi để giám sát.
+            // In real systems, also flag an incident/increment error metrics.
         }
     }
 
@@ -464,7 +464,7 @@ public final class JmsFailureWorker {
             Session session, CountDownLatch stop) {
         try {
             session.rollback();
-            System.out.println("JMS ROLLBACK; chờ redelivery policy");
+            System.out.println("JMS ROLLBACK; awaiting redelivery policy");
         } catch (JMSException rollbackFailure) {
             logJms("ROLLBACK_FAILED", rollbackFailure);
             stop.countDown();
@@ -476,28 +476,28 @@ public final class JmsFailureWorker {
                    RetryableBusinessException {
         if (!(message instanceof TextMessage)) {
             throw new PermanentBusinessException(
-                    "Chỉ chấp nhận TextMessage");
+                    "Only TextMessage accepted");
         }
         String body = ((TextMessage) message).getText();
         if (body == null || !body.startsWith("ORDER|")) {
-            throw new PermanentBusinessException("Sai định dạng ORDER");
+            throw new PermanentBusinessException("Invalid ORDER format");
         }
         String[] fields = body.split("\\|", -1);
         if (fields.length != 3 || fields[1].isBlank()) {
-            throw new PermanentBusinessException("Thiếu orderId/status");
+            throw new PermanentBusinessException("Missing orderId/status");
         }
         if ("INVALID".equals(fields[2])) {
             throw new PermanentBusinessException(
-                    "Payload hợp lệ về syntax nhưng sai quy tắc nghiệp vụ");
+                    "Syntactically valid payload violating business rules");
         }
         if ("TEMP".equals(fields[2])) {
             throw new RetryableBusinessException(
-                    "Mô phỏng dịch vụ phụ thuộc chưa sẵn sàng");
+                    "Simulated dependent service unavailable");
         }
         if (!"OK".equals(fields[2])) {
-            throw new PermanentBusinessException("Status không hỗ trợ");
+            throw new PermanentBusinessException("Unsupported status");
         }
-        // Demo chỉ in log; triển khai thật cần xử lý side effect idempotent.
+        // Demo only prints log; real implementation must handle side effects idempotently.
         System.out.println("PROCESSED orderId=" + fields[1]);
     }
 
@@ -526,46 +526,46 @@ public final class JmsFailureWorker {
 }
 ```
 
-**Vì sao mẫu mã này kiểm soát được lỗi tốt hơn `try/catch` rồi chỉ in log?**
+**Why does this pattern control errors better than `try/catch` that just logs?**
 
-1. `onDelivery` phân loại lỗi đúng theo ngữ nghĩa thay vì gộp tất cả vào một `Exception`.
-2. Lỗi nghiệp vụ **không thể sửa bằng retry** gửi rejection record và commit lượt nhận gốc trong cùng một **local JMS transaction**.
-3. Lỗi tạm thời rollback để message có thể được redeliver theo policy; demo không tự viết vòng lặp tái gửi message.
-4. Lỗi `JMSException` trong `commit` được ghi là **kết quả chưa xác định** và phát tín hiệu dừng; code không tiếp tục dùng session như thể vẫn bình thường.
-5. `ExceptionListener` chỉ log và báo cho thread quản lý; không đụng `Session` trong callback của provider.
-6. Toàn bộ JMS `Session`/producer/consumer của worker được thao tác từ logic listener tương ứng, không được chia sẻ để commit song song từ connection callback.
+1. `onDelivery` classifies errors semantically instead of lumping everything into a generic `Exception`.
+2. **Unfixable** business errors emit a rejection record and commit the original receive within one **local JMS transaction**.
+3. Transient errors roll back so messages can be redelivered per policy; the demo does not hand-roll a resend loop.
+4. `JMSException` on `commit` is logged as an **indeterminate outcome** and triggers stop; the code does not continue reusing the session as if healthy.
+5. `ExceptionListener` only logs and signals the management thread; it never touches `Session` inside the provider callback.
+6. All worker JMS `Session`/producer/consumer calls occur strictly within its listener flow, never shared for concurrent commits from connection callbacks.
 
-**Giới hạn cố ý của demo:** Chỉ có một consumer/session để minh họa rõ transaction; không có database bên ngoài, retry circuit breaker, readiness endpoint, JMX monitoring, graceful restart sau 45 giây hoặc hệ thống alert. Việc `close()` diễn ra trong thread quản lý có thể gặp lỗi khi connection đã hỏng; chương trình sẽ để exception đó xuất hiện, còn triển khai thật nên ghi nhận nhưng không dùng lỗi cleanup để thay thế thông tin lỗi gốc.
+**Intentional limitations of the demo:** Only one consumer/session is used to keep transactions clear; there is no external database, retry circuit breaker, readiness endpoint, JMX monitoring, graceful restart after 45 seconds, or alerting. Calling `close()` on the management thread can error if the connection is already broken; this program lets that exception surface, whereas production code should record it without letting cleanup errors overwrite original failure details.
 
-## 7. Chạy lab và đọc kết quả đúng cách
+## 7. Running the lab and reading the output properly
 
-### 7.1. Điều kiện trước khi chạy
+### 7.1. Prerequisites before running
 
-- ActiveMQ **Classic 5.x** đang chạy độc lập và chấp nhận client tại URL đã cấu hình; URL mặc định trong code là `tcp://127.0.0.1:61616`.
-- Nếu broker bật authentication, đặt biến môi trường `ACTIVEMQ_USER` và `ACTIVEMQ_PASSWORD` cho terminal chạy Java. Không hardcode credential vào mã nguồn hoặc đẩy lên Git.
-- Chỉ dùng queue `lab.orders.in` và `lab.orders.rejected` trong **broker lab**; kiểm tra chúng không có backlog từ những lần thực hành cũ. Cấu hình redelivery/DLQ phụ thuộc broker và client.
-- Không có worker khác đang tiêu thụ `lab.orders.in`. Nếu có competing consumers, kết quả quan sát sẽ bị chia cho nhiều tiến trình.
+- ActiveMQ **Classic 5.x** running standalone and accepting clients at the configured URL; default URL in code is `tcp://127.0.0.1:61616`.
+- If the broker enables authentication, set `ACTIVEMQ_USER` and `ACTIVEMQ_PASSWORD` in the terminal running Java. Never hardcode credentials in source or commit them to Git.
+- Use queues `lab.orders.in` and `lab.orders.rejected` solely in a **lab broker**; ensure they hold no backlog from previous runs. Redelivery/DLQ behavior depends on broker and client configuration.
+- No other worker is consuming `lab.orders.in`. If competing consumers exist, observed logs split across processes.
 
-Chạy worker trong terminal A:
+Run the worker in terminal A:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.JmsFailureWorker" "-Dexec.args=work"
 ```
 
-Khi thấy dòng `WORKER READY`, mở terminal B tại cùng dự án và gửi mẫu:
+Once `WORKER READY` appears, open terminal B in the same project and send the samples:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.JmsFailureWorker" "-Dexec.args=send"
 ```
 
-Các tham số `-D` được đặt trong dấu nháy kép để dùng được với PowerShell và Bash. Worker minh họa chạy tối đa **45 giây** rồi đóng connection; muốn quan sát lại cần chạy lệnh `work` lần nữa. Nếu sender chạy trước consumer, message persistent có thể chờ sẵn trong queue, vì vậy không nhất thiết là lỗi nếu thấy các log nhận ngay khi worker khởi động.
+The `-D` arguments are quoted so they work in both PowerShell and Bash. The sample worker runs up to **45 seconds** and closes the connection; to observe again, re-run `work`. If the sender runs before the consumer, persistent messages may already wait in the queue, so seeing delivery logs right when the worker starts is not necessarily an error.
 
-### 7.2. Kết quả kỳ vọng và ý nghĩa
+### 7.2. Expected output and interpretation
 
-Log có thể gần như:
+Logs may look similar to:
 
 ```text
-WORKER READY; theo dõi tối đa 45 giây.
+WORKER READY; observing up to 45 seconds.
 DELIVERY id=ID:... redelivered=false deliveryCount=1
 PROCESSED orderId=41
 BUSINESS_OK; JMS COMMIT
@@ -574,41 +574,41 @@ DELIVERY id=ID:... redelivered=false deliveryCount=1
 REJECTED; JMS COMMIT
 
 DELIVERY id=ID:... redelivered=false deliveryCount=1
-BUSINESS_RETRYABLE: Mô phỏng dịch vụ phụ thuộc chưa sẵn sàng
-JMS ROLLBACK; chờ redelivery policy
+BUSINESS_RETRYABLE: Simulated dependent service unavailable
+JMS ROLLBACK; awaiting redelivery policy
 DELIVERY id=ID:... redelivered=true deliveryCount=2
 BUSINESS_RETRYABLE: ...
-JMS ROLLBACK; chờ redelivery policy
+JMS ROLLBACK; awaiting redelivery policy
 ...
 ```
 
-`JMSXDeliveryCount` là thuộc tính chuẩn hóa có thể được provider cung cấp; nếu không có, code in `-1`. Giá trị `JMSRedelivered` và thứ tự các dòng không phải một đồng hồ tuyệt đối; timeout, prefetched messages và chính sách client có thể làm kết quả thay đổi.
+`JMSXDeliveryCount` is a standardized property that providers may supply; if absent, the code prints `-1`. `JMSRedelivered` values and line ordering are not a strict clock; timeouts, prefetched messages, and client policies can change exact output.
 
-| Message | Logic ứng dụng | Phản ứng JMS | Nơi kiểm tra |
+| Message | Application logic | JMS reaction | Where to verify |
 |---|---|---|---|
-| `ORDER|41|OK` | Xử lý thành công. | `commit()`, message gốc được hoàn tất. | `lab.orders.in` không còn bản pending này. |
-| `ORDER|42|INVALID` | Lỗi nghiệp vụ không thể sửa bằng retry. | Gửi rejection record rồi `commit()` **trong cùng session**. | `lab.orders.rejected` có record ghi lý do và JMSMessageID gốc. |
-| `ORDER|43|TEMP` | Giả lập lỗi phụ thuộc kéo dài. | `rollback()`, có thể redelivery đến khi vượt policy. | Đếm redelivery trên client, backlog hoặc DLQ được cấu hình trên broker. |
+| `ORDER|41|OK` | Processed successfully. | `commit()`, original message completed. | `lab.orders.in` no longer holds this pending item. |
+| `ORDER|42|INVALID` | Unretryable business error. | Sends rejection record then `commit()`s **in the same session**. | `lab.orders.rejected` contains record with reason and original JMSMessageID. |
+| `ORDER|43|TEMP` | Simulates sustained dependency outage. | `rollback()`, redelivered until policy cap. | Redelivery counts on client, backlog, or broker-configured DLQ. |
 
-**Quan sát DLQ:** Với ActiveMQ Classic, `RedeliveryPolicy` trong ví dụ đặt số lần redelivery tối đa là 3. Khi vượt giới hạn, cách client báo *poison message* và broker đưa vào dead-letter destination còn phụ thuộc policy/broker cụ thể. Không tự kết luận queue tên `ActiveMQ.DLQ` luôn tồn tại hoặc mọi lỗi đều chuyển đến đó; xác minh dead-letter strategy thực sự đang áp dụng.
+**DLQ observation:** With ActiveMQ Classic, `RedeliveryPolicy` in the example caps redeliveries at 3. Once exceeded, how the client reports a *poison message* and how the broker routes it to a dead-letter destination depends on specific policies/broker setup. Never assume a queue named `ActiveMQ.DLQ` always exists or receives all errors; verify the actual dead-letter strategy in force.
 
-**Quan sát quarantine:** `lab.orders.rejected` là queue do **ứng dụng** chủ động gửi record vào. Nó không tự động là DLQ do broker quản lý. Nguồn gốc, cấu trúc message và quy trình triage của hai loại queue cần được phân biệt trong metric và dashboard.
+**Quarantine observation:** `lab.orders.rejected` is a queue to which the **application** explicitly sends records. It is not automatically a broker-managed DLQ. Origin, message structure, and triage workflows of the two queues must be distinguished in metrics and dashboards.
 
-### 7.3. Cố tình tạo lỗi kết nối để thấy sự khác nhau
+### 7.3. Intentionally triggering a connection error to see the difference
 
-Trên **broker lab riêng**, sau khi worker đã kết nối, dừng broker bình thường hoặc dùng một môi trường kiểm thử lỗi đã chuẩn bị trước. Có thể xuất hiện callback:
+On a **dedicated lab broker**, once the worker connects, stop the broker normally or use a prepared fault-test environment. You may see the callback:
 
 ```text
 ASYNC_CONNECTION_FAILURE: ... | errorCode=...
 ```
 
-Hoặc một lời gọi `session.commit()` / `producer.send()` có thể ném `JMSException` trước hay gần lúc callback chạy. **Không có thứ tự cố định giữa hai tín hiệu.** Worker trong ví dụ đánh dấu dừng để thread quản lý đóng tài nguyên; nó không cố dùng lại session hỏng trong callback.
+Or a `session.commit()` / `producer.send()` call may throw `JMSException` before or around the time the callback runs. **There is no fixed order between the two signals.** The sample worker signals stop so the management thread closes resources; it never attempts to reuse the broken session inside the callback.
 
-Nếu client dùng failover transport với tự reconnect, bạn có thể quan sát hành vi khác với TCP connection trực tiếp. Cần đánh giá theo tài liệu và cấu hình của chính provider, đồng thời tránh để ứng dụng đóng/tạo connection lặp lại không cần thiết trong lúc provider đang tự phục hồi.
+If the client uses failover transport with auto-reconnect, you will observe different behavior from direct TCP connections. Evaluate against your provider's documentation and config, and avoid building an application reconnect loop that collides with the provider's built-in recovery.
 
-## 8. Các đoạn code dễ tạo lỗi mất message hoặc xử lý trùng
+## 8. Code patterns prone to losing messages or duplicating processing
 
-### 8.1. Nuốt lỗi nghiệp vụ dưới `AUTO_ACKNOWLEDGE`
+### 8.1. Swallowing business errors under `AUTO_ACKNOWLEDGE`
 
 ```java
 Session session = connection.createSession(
@@ -617,28 +617,28 @@ consumer.setMessageListener(message -> {
     try {
         chargePayment(message);
     } catch (PaymentUnavailableException problem) {
-        logger.error("Không thể thanh toán", problem);
-        // BUG: listener return bình thường dù nghiệp vụ đã thất bại.
+        logger.error("Cannot charge payment", problem);
+        // BUG: listener returns normally despite business failure.
     }
 });
 ```
 
-`chargePayment`, `PaymentUnavailableException` và `logger` là các đối tượng nghiệp vụ giả định để minh họa **lỗi thiết kế**, không phải một chương trình đầy đủ. Với asynchronous listener dùng `AUTO_ACKNOWLEDGE`, việc callback **trả về bình thường** có thể làm provider xem delivery đã hoàn tất, tùy chi tiết mode/provider. Một log lỗi tự nó **không yêu cầu redelivery**.
+`chargePayment`, `PaymentUnavailableException`, and `logger` are hypothetical business symbols illustrating a **design bug**, not a complete program. With an asynchronous listener using `AUTO_ACKNOWLEDGE`, returning **normally** from the callback can cause the provider to consider delivery complete, depending on mode/provider details. An error log alone **does not request redelivery**.
 
-Khi nghiệp vụ cần quyền chủ động quyết định hoàn tất, dùng một chiến lược acknowledgment/transaction rõ ràng, thay vì trông đợi provider suy ra “lỗi” từ nội dung log.
+When business logic needs control over completion, use an explicit acknowledgment/transaction strategy rather than expecting the provider to infer "error" from log entries.
 
-### 8.2. Cứ ném unchecked exception rồi tin broker luôn retry
+### 8.2. Throwing unchecked exceptions assuming the broker always retries
 
 ```java
 consumer.setMessageListener(message -> {
     processBusiness(message);
-    // Nếu processBusiness ném RuntimeException thì sao?
+    // What if processBusiness throws RuntimeException?
 });
 ```
 
-Không thể tuyên bố một hành vi retry thống nhất cho mọi acknowledgment mode, client, container và broker khi `onMessage` ném exception không được xử lý. Một số môi trường có cơ chế delivery lại; môi trường khác có cách xác nhận, log, đóng listener hoặc quản lý transaction riêng. **Kiểm soát rõ `commit()` / `rollback()` trong transacted session hoặc dùng transaction management của container** và kiểm thử lỗi trên stack đang sử dụng.
+You cannot claim uniform retry behavior across every acknowledgment mode, client, container, and broker when `onMessage` throws an unhandled exception. Some environments redeliver; others have distinct confirmation, logging, listener-closing, or transaction-handling behaviors. **Explicitly control `commit()` / `rollback()` in a transacted session or use container transaction management**, and test failure paths on your exact stack.
 
-### 8.3. Dùng `CLIENT_ACKNOWLEDGE` như “ack từng message”
+### 8.3. Treating `CLIENT_ACKNOWLEDGE` as "ack per message"
 
 ```java
 Message m1 = consumer.receive(1000);
@@ -648,48 +648,48 @@ if (m2 != null) {
 }
 ```
 
-Trong `CLIENT_ACKNOWLEDGE`, thao tác `acknowledge()` có thể xác nhận **những message đã tiêu thụ trước đó trong cùng session**. Nếu `m1` chưa được xử lý nghiệp vụ thành công mà code đã ack `m2`, ứng dụng có thể mất cơ hội retry `m1`. Khi cần điều khiển xác nhận theo lô, hãy thiết kế ranh giới session/transaction rõ ràng.
+In `CLIENT_ACKNOWLEDGE`, `acknowledge()` can confirm **previously consumed messages in the same session**. If `m1` has not yet finished business processing when the code acks `m2`, the application can lose the chance to retry `m1`. When batching acknowledgments, design explicit session/transaction boundaries.
 
-### 8.4. Gửi message lỗi sang queue từ chối, rồi rollback bản gốc
+### 8.4. Sending a failed message to a reject queue and rolling back the original
 
 ```java
-// Sai nếu producer này dùng session/transaction khác và không được phối hợp:
+// Wrong if this producer uses a different uncoordinated session/transaction:
 rejectedProducer.send(rejection);
 inputSession.rollback();
 ```
 
-Ở đây queue từ chối đã có bản sao trong khi message gốc có thể redeliver; ứng dụng có thể ghi từ chối nhiều lần. Trong ví dụ ở mục 6, `rejectProducer` và `consumer` **dùng cùng transacted `Session`**, rồi `commit()` một lần, nên hai thao tác JMS đi cùng nhau. Sự bảo đảm đó chỉ áp dụng trong phạm vi JMS transaction của broker; không tự mở rộng sang database ngoài.
+Here the rejection queue receives a copy while the original message can redeliver; the app can record multiple rejections. In section 6's example, `rejectProducer` and `consumer` **share the same transacted `Session`**, followed by a single `commit()`, so both JMS actions move together. That guarantee applies strictly within the broker's JMS transaction scope and does not extend automatically to external databases.
 
-### 8.5. Commit JMS và ghi database thành hai bước độc lập
+### 8.5. Treating JMS commit and database write as two independent steps
 
 ```text
-1. Cập nhật trạng thái ORDER-41 ở database: COMMITTED.
-2. session.commit() trên broker: mất kết nối / kết quả UNKNOWN.
-3. Broker giao lại message ORDER-41.
-4. Consumer khác cố cập nhật lại ORDER-41.
+1. Update ORDER-41 status in database: COMMITTED.
+2. session.commit() on broker: connection lost / outcome UNKNOWN.
+3. Broker redelivers ORDER-41 message.
+4. Another consumer tries updating ORDER-41 again.
 ```
 
-Đây là lý do mã nhận message phải **idempotent** đối với khóa nghiệp vụ như `orderId` hoặc `paymentRequestId`. JMS transacted session đảm bảo ranh giới transaction JMS (các message nhận và gửi cùng session); nó không tự bảo đảm atomicity với transaction database không được phối hợp. Có thể dùng transactional outbox/inbox, trạng thái xử lý có unique constraint, hoặc một cơ chế transaction phân tán thực sự phù hợp khi cần. Đừng dựa vào `JMSMessageID` làm business key duy nhất nếu producer retry có thể tạo message mới.
+This is why message-receiving code must be **idempotent** with respect to business keys such as `orderId` or `paymentRequestId`. A JMS transacted session guarantees the JMS transaction boundary (receives and sends within the same session); it does not automatically provide atomicity with an uncoordinated database transaction. Use transactional outbox/inbox, processing status with unique constraints, or a genuine distributed transaction mechanism when warranted. Never rely on `JMSMessageID` as a unique business key when producer retries can generate new messages.
 
-## 9. Đối chiếu ActiveMQ Classic và Artemis: API giống, redelivery policy khác
+## 9. Comparing ActiveMQ Classic and Artemis: similar API, different redelivery policy
 
-Ba lớp lỗi có ý nghĩa tương tự trên Classic và Artemis khi dùng JMS, nhưng **client package**, **phiên bản JMS** và **nơi cấu hình redelivery/DLQ** cần được kiểm tra riêng.
+The three error classes share similar meaning on Classic and Artemis under JMS, yet **client packages**, **JMS versions**, and **where redelivery/DLQ are configured** must be checked separately.
 
-| Khía cạnh | ActiveMQ Classic 5.x trong ví dụ | ActiveMQ Artemis với client Jakarta Messaging |
+| Aspect | ActiveMQ Classic 5.x in examples | ActiveMQ Artemis with Jakarta Messaging client |
 |---|---|---|
-| Java API minh họa | `javax.jms.Connection`, `javax.jms.JMSException`, `javax.jms.MessageListener`. | `jakarta.jms.Connection`, `jakarta.jms.JMSException`, `jakarta.jms.MessageListener`. |
+| Illustrative Java API | `javax.jms.Connection`, `javax.jms.JMSException`, `javax.jms.MessageListener`. | `jakarta.jms.Connection`, `jakarta.jms.JMSException`, `jakarta.jms.MessageListener`. |
 | Connection factory | `org.apache.activemq.ActiveMQConnectionFactory`. | `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory`. |
-| Maven client ví dụ | `org.apache.activemq:activemq-client:5.18.4`. | `org.apache.activemq:artemis-jakarta-client:2.38.0`. |
-| `ExceptionListener` | Gắn vào JMS connection, nhận một số lỗi async của connection. | Cùng mục đích theo JMS; hành vi callback và failover cụ thể tùy client/transport. |
-| `JMSException` | Lỗi từ API JMS đồng bộ. | Cùng kiểu checked exception trong `jakarta.jms` API tương ứng. |
-| Redelivery/DLQ | `RedeliveryPolicy` của Classic client có thể giới hạn các lần delivery lại; broker dead-letter strategy quyết định đích cuối. | Thường cấu hình qua Artemis `address-setting` như `redelivery-delay`, `max-delivery-attempts`, `dead-letter-address`. |
-| Transaction | `Session.commit()` / `rollback()` của JMS. | Cùng ngữ nghĩa local JMS transaction; không tự bao trùm DB ngoài broker. |
+| Example Maven client | `org.apache.activemq:activemq-client:5.18.4`. | `org.apache.activemq:artemis-jakarta-client:2.38.0`. |
+| `ExceptionListener` | Attached to JMS connection, receives async connection errors. | Same JMS purpose; exact callback and failover behavior depend on client/transport. |
+| `JMSException` | Error from synchronous JMS API. | Matching checked exception in `jakarta.jms` API. |
+| Redelivery/DLQ | Classic client `RedeliveryPolicy` can cap redeliveries; broker dead-letter strategy determines final destination. | Typically configured via Artemis `address-setting` such as `redelivery-delay`, `max-delivery-attempts`, `dead-letter-address`. |
+| Transaction | JMS `Session.commit()` / `rollback()`. | Same local JMS transaction semantics; does not automatically wrap external DBs. |
 
-**Đừng thay mỗi dòng Maven dependency rồi giữ nguyên import:** `javax.jms.JMSException` và `jakarta.jms.JMSException` là các kiểu Java khác nhau. Các biến, exception handler, `MessageListener` và factory phải cùng hệ API.
+**Never change only the Maven dependency line while keeping old imports:** `javax.jms.JMSException` and `jakarta.jms.JMSException` are distinct Java types. Variables, exception handlers, `MessageListener`, and factories must belong to the same API generation.
 
-### 9.1. Ví dụ khởi tạo listener trên Artemis
+### 9.1. Example of initializing a listener on Artemis
 
-Đoạn Java tối thiểu dành cho Artemis/Jakarta:
+Minimal Java snippet for Artemis/Jakarta:
 
 ```java
 import jakarta.jms.Connection;
@@ -710,15 +710,15 @@ public final class ArtemisListenerSetup {
             connection.setExceptionListener(problem -> {
                 System.err.println("ARTEMIS ASYNC CONNECTION FAILURE: "
                         + problem.getMessage());
-                // Báo lỗi cho supervisor thread-safe; không thao tác
-                // Session từ callback này.
+                // Signal thread-safe supervisor; never touch
+                // Session from this callback.
             });
 
             Session session = connection.createSession(
                     true, Session.SESSION_TRANSACTED);
             try {
-                // Tạo consumer và MessageListener ở đây.
-                // Sử dụng commit/rollback trong handler.
+                // Create consumer and MessageListener here.
+                // Use commit/rollback inside the handler.
             } finally {
                 session.close();
             }
@@ -729,13 +729,13 @@ public final class ArtemisListenerSetup {
 }
 ```
 
-Đây là ví dụ **khởi tạo và dọn dẹp tài nguyên**, chưa phải worker nhận message. Khi dùng thực tế, thêm consumer, giữ connection hoạt động trong vòng đời worker và đóng sau khi dừng listener. Cấu hình URL `tcp://127.0.0.1:61616` giả định broker Artemis lab bật acceptor phù hợp; cổng thật và bảo mật phải lấy từ instance đang chạy.
+This is a **setup and resource-cleanup** snippet, not a message-receiving worker yet. In real use, add the consumer, keep the connection alive during the worker's lifecycle, and close after stopping the listener. URL `tcp://127.0.0.1:61616` assumes the lab Artemis broker enables a matching acceptor; obtain actual ports and security settings from the running instance.
 
-Nếu broker local cho phép kết nối không xác thực và bạn không đặt biến môi trường, có thể thay `createConnection(username, password)` bằng `createConnection()`. Nếu authentication bật, cần cung cấp credential phù hợp. Không nhầm factory của Artemis với factory của Classic dù tên class cuối đều là `ActiveMQConnectionFactory`.
+If a local broker permits unauthenticated connections and you omit environment variables, you can replace `createConnection(username, password)` with `createConnection()`. With authentication enabled, supply valid credentials. Never confuse Artemis's factory with Classic's factory even though both share the simple class name `ActiveMQConnectionFactory`.
 
-### 9.2. Artemis quản lý redelivery và DLQ ở broker
+### 9.2. Artemis manages redelivery and DLQ on the broker
 
-Một ví dụ **đoạn con** của phần `<address-settings>` trong `broker.xml`:
+An example **sub-snippet** inside `<address-settings>` in `broker.xml`:
 
 ```xml
 <address-setting match="lab.orders.in">
@@ -745,97 +745,97 @@ Một ví dụ **đoạn con** của phần `<address-settings>` trong `broker.x
 </address-setting>
 ```
 
-Đoạn này **không phải toàn bộ `broker.xml`**; phải đặt vào cấu trúc `<address-settings>` hiện hữu của đúng instance Artemis. Đồng thời cấu hình/kiểm tra **address và queue nhận DLQ** (hoặc cơ chế tự tạo dead-letter resources nếu phiên bản/cấu hình hỗ trợ). Giá trị `4` mô tả chính sách số lần giao thử của Artemis, **không được so sánh trực tiếp** với `maximumRedeliveries=3` của Classic client như hai trường có cùng phép đếm.
+This snippet **is not a full `broker.xml`**; place it inside the existing `<address-settings>` element of your Artemis instance. Also configure/verify the **DLQ address and receiving queue** (or auto-creation of dead-letter resources if supported by version/config). The value `4` defines Artemis's delivery-attempt policy, and **must not be compared directly** with Classic client's `maximumRedeliveries=3` as if both counted identically.
 
-Ở ví dụ Classic, `factory.getRedeliveryPolicy()` là **extension của ActiveMQ Classic**, không tồn tại như một phương thức chuẩn trên `jakarta.jms.ConnectionFactory` nói chung. Trên Artemis, kiểm tra policy ở broker và đường đi của message đến DLQ trước khi kết luận rollback từ client sẽ có giới hạn như mong muốn.
+In the Classic example, `factory.getRedeliveryPolicy()` is an **ActiveMQ Classic extension**, not a standard method on `jakarta.jms.ConnectionFactory`. On Artemis, verify broker-side policies and message routing to DLQ before concluding client rollbacks will cap as expected.
 
-**Một khác biệt vận hành:** Khi Artemis có một address `MULTICAST` và nhiều queue subscription, lỗi xử lý, backlog và DLQ của **từng queue nhận** có thể tiến triển độc lập. Phân loại business exception vẫn nằm ở handler; routing là cơ chế xác định queue nào nhận message, không biến lỗi payload thành lỗi connection.
+**An operational difference:** When Artemis has a `MULTICAST` address with multiple subscription queues, processing failures, backlogs, and DLQs on **each receiving queue** can progress independently. Business exception classification still sits in the handler; routing determines which queues receive messages and does not turn payload bugs into connection errors.
 
-### 9.3. Khi dùng `JMSContext` thay vì `Session` cổ điển
+### 9.3. When using `JMSContext` instead of classic `Session`
 
-JMS 2.0/Jakarta Messaging còn có API đơn giản hóa `JMSContext`. Một số lỗi API kiểu này xuất hiện dưới dạng **`JMSRuntimeException`** (unchecked), thay vì `JMSException` checked ở các method cổ điển. Vì vậy:
+JMS 2.0/Jakarta Messaging also offers the simplified `JMSContext` API. Errors on those APIs surface as **`JMSRuntimeException`** (unchecked) instead of checked `JMSException` on classic methods. Therefore:
 
-- Không viết một `catch (JMSException)` duy nhất rồi cho rằng đã bao phủ mọi đường đi của `JMSContext`.
-- Vẫn cần phân biệt exception do JMS provider với **exception của nghiệp vụ**.
-- Dù dùng API tiện ích, ranh giới transaction và cơ chế tránh xử lý trùng vẫn phải được thiết kế và kiểm chứng.
+- Do not write a single `catch (JMSException)` assuming it covers every `JMSContext` path.
+- You must still distinguish JMS provider exceptions from **business exceptions**.
+- Despite the convenience API, transaction boundaries and duplicate-prevention mechanisms must still be designed and verified.
 
-Bài lab chọn `Connection`/`Session` để phân biệt chính xác `ExceptionListener`, checked `JMSException` và các business exception do ứng dụng định nghĩa.
+This lab chose `Connection`/`Session` to clearly separate `ExceptionListener`, checked `JMSException`, and application-defined business exceptions.
 
-## 10. Phân loại lỗi nghiệp vụ sao cho retry có ý nghĩa
+## 10. Classifying business errors so retries make sense
 
-Không phải mọi lỗi HTTP 5xx, lỗi database hoặc response bất thường đều có cùng chính sách retry. Quyết định phải dựa trên **khả năng việc thử lại cùng message tạo ra kết quả đúng**.
+Not every HTTP 5xx, database error, or unexpected response warrants the same retry policy. Decisions must hinge on **whether retrying the exact same message can produce a valid result**.
 
-| Tình huống trong handler | Phân loại đề xuất | Lý do | Cách xử lý |
+| Situation in handler | Recommended class | Reason | Handling |
 |---|---|---|---|
-| Schema thiếu `orderId` hoặc enum không hợp lệ | Thường **permanent** | Lặp lại cùng payload không sửa được lỗi. | Rejection record/quarantine, commit nhận bản gốc hoặc chính sách DLQ có giới hạn. |
-| Database tạm hết connection | **Retryable** | Phụ thuộc có thể sẵn sàng trở lại. | Rollback, backoff, giới hạn số lần thử, theo dõi DLQ. |
-| HTTP 503 từ dịch vụ tồn kho | Có thể retry, cần deadline | Có khả năng hồi phục nhưng có thể gây backlog. | Retry có backoff, circuit breaker, idempotency. |
-| HTTP timeout **sau khi gọi thanh toán** | **Kết quả nghiệp vụ chưa rõ** | Dịch vụ ngoài có thể đã thu tiền nhưng response bị mất. | Kiểm tra trạng thái theo paymentRequestId trước khi gọi lại; không retry mù quáng. |
-| Bản ghi đã xử lý với cùng idempotency key | Thành công logic / duplicate | Side effect đã hoàn tất trong lần trước. | Xác minh kết quả, đánh dấu message là hoàn tất theo quy trình. |
-| Thiếu quyền đối với resource cố định | Cần xác minh cấu hình | Có thể là lỗi triển khai lâu dài, không phải sự cố ngắn. | Alert vận hành; không retry vô hạn ở tốc độ cao. |
-| `NullPointerException` do bug | Lỗi triển khai | Cùng input thường tiếp tục gây lỗi cho đến khi sửa code. | Theo dõi incident, rollback có giới hạn hoặc cách ly; phát hành bản sửa. |
-| Broker connection mất trong lúc `commit()` | **JMS infrastructure / unknown** | Không biết transaction đã commit chưa. | Ngừng dùng session không tin cậy, phục hồi connection và đảm bảo idempotency. |
+| Schema missing `orderId` or invalid enum | Usually **permanent** | Repeating the same payload never fixes the error. | Rejection record/quarantine, commit original receive or capped DLQ policy. |
+| Database temporarily out of connections | **Retryable** | Dependency can recover. | Rollback, backoff, cap attempts, monitor DLQ. |
+| HTTP 503 from inventory service | Retryable with deadline | Recoverable yet risks backlog buildup. | Retry with backoff, circuit breaker, idempotency. |
+| HTTP timeout **after calling payment** | **Indeterminate business outcome** | External service may have charged while response dropped. | Query status by paymentRequestId before calling again; never retry blindly. |
+| Record already processed with same idempotency key | Logical success / duplicate | Side effect already finished previously. | Verify outcome, mark message complete per workflow. |
+| Missing permissions on static resource | Needs configuration check | Likely persistent deployment mistake, not transient blip. | Operations alert; never tight-loop retry at high speed. |
+| `NullPointerException` from bug | Implementation bug | Same input keeps failing until code is fixed. | Track incident, bounded rollback or quarantine; ship fix. |
+| Broker connection lost during `commit()` | **JMS infrastructure / unknown** | Unknown whether transaction committed. | Retire untrusted session, recover connection, rely on idempotency. |
 
-### 10.1. Lỗi “không thể retry” đôi khi là lỗi tạm thời của *hệ thống*
+### 10.1. "Unretryable" errors are sometimes transient for the *system*
 
-Ví dụ một enum mới đã được producer phát nhưng consumer chưa được nâng cấp. Handler cũ xem nó là “invalid”, nhưng sau khi triển khai bản mới payload sẽ xử lý được. Nếu loại ngay vào rejection queue, cần **quy trình reprocess** sau khi consumer được nâng cấp. Vì vậy mã lỗi/quarantine record nên lưu được dấu vết tối thiểu: lý do, schema version, business key, nguồn message, thời điểm, correlation ID và tham chiếu payload an toàn.
+Suppose a producer emits a new enum value before the consumer is upgraded. The old handler classifies it as "invalid," yet once the new version deploys the payload becomes valid. If routed to a rejection queue right away, you need a **reprocessing workflow** after upgrading the consumer. Therefore, error codes/quarantine records should preserve minimum metadata: reason, schema version, business key, message source, timestamp, correlation ID, and a safe payload reference.
 
-Không đưa nguyên payload nhạy cảm (thông tin thanh toán hoặc dữ liệu cá nhân) vào log, alert hay rejection record công khai. Quarantine cần ACL, retention và cơ chế truy cập phù hợp, giống một kho thông tin lỗi có thể chứa dữ liệu nhạy cảm.
+Never dump raw sensitive payloads (payment details or personal data) into public logs, alerts, or open rejection records. Quarantine stores need ACLs, retention policies, and access controls just like any store of potentially sensitive failure data.
 
-### 10.2. Một message có thể thất bại ở nhiều tầng
+### 10.2. A message can fail across multiple layers
 
-Ví dụ handler gọi service ngoài:
+Suppose a handler calls an external service:
 
-1. Service ngoài xử lý thành công.
-2. Handler bắt đầu `session.commit()`.
-3. Broker ghi nhận commit, nhưng response về client bị mất.
-4. `JMSException` xuất hiện; connection supervisor cũng nhận callback.
-5. Worker tái tạo connection. Nếu broker chưa ghi nhận hoàn tất, message có thể được giao lại; nếu đã ghi nhận, message sẽ không còn pending.
+1. External service processes successfully.
+2. Handler begins `session.commit()`.
+3. Broker records the commit, yet the response to the client drops.
+4. `JMSException` is raised; connection supervisor also receives callback.
+5. Worker recreates connection. If the broker never committed, the message may redeliver; if committed, it is no longer pending.
 
-Vấn đề không thể giải bằng `catch` rộng hơn: phải chấp nhận **trạng thái bất định giữa các hệ thống** và dùng idempotency/đối soát. Khi có log, luôn phân biệt “đã gửi yêu cầu”, “đã nhận response”, “đã commit JMS” và “đã xác minh side effect”.
+A broader `catch` cannot solve this: you must accept **indeterminate cross-system state** and use idempotency/reconciliation. In logs, always distinguish "request sent," "response received," "JMS committed," and "side effect verified."
 
-## 11. Quy tắc tổ chức thread, tài nguyên và vòng đời
+## 11. Rules for organizing threads, resources, and lifecycle
 
-### 11.1. Một `Session` không phải công cụ dùng chung cho mọi thread
+### 11.1. A `Session` is not a shared utility across threads
 
-Trong JMS, session cung cấp một ngữ cảnh giao nhận có quy tắc single-threaded. Khi dùng `MessageListener` trên một consumer, broker/client tổ chức callback; **đừng để `ExceptionListener` hoặc thread HTTP request khác gọi `commit()` trên chính session đang xử lý**. Hãy dùng nhiều session độc lập nếu muốn các luồng xử lý độc lập, hoặc một cơ chế điều phối chỉ để thread sở hữu session thao tác trên nó.
+In JMS, a session provides a single-threaded messaging context. When using `MessageListener` on a consumer, the broker/client orchestrates callbacks; **never let `ExceptionListener` or an external HTTP thread call `commit()` on the actively processing session**. Use separate independent sessions for concurrent workers, or an orchestrator ensuring only the session-owning thread touches it.
 
-Một connection có thể cung cấp nhiều session, nhưng lỗi nghiêm trọng ở connection ảnh hưởng các session bên dưới. Vì vậy nên quản lý connection ở tầng supervisor, từng handler/session ở tầng worker.
+One connection can host multiple sessions, yet a serious connection error affects all underlying sessions. Hence manage connections at the supervisor layer and individual handlers/sessions at the worker layer.
 
-### 11.2. Đừng đóng connection ngay trong callback xử lý lỗi transport
+### 11.2. Never close the connection directly inside the transport error callback
 
-Nếu provider gọi `ExceptionListener` khi một `MessageListener` đang thực hiện nghiệp vụ, việc đóng connection ngay trong callback có thể tranh chấp với commit/rollback đang diễn ra. Mô hình signal + supervisor trong lab giúp tách trách nhiệm, nhưng **đóng connection từ supervisor vẫn cần phối hợp với việc dừng nhận message và chờ handler kết thúc** trong hệ thống production.
+If the provider calls `ExceptionListener` while a `MessageListener` is running business logic, closing the connection directly inside the callback can race with an active commit/rollback. The lab's signal + supervisor pattern separates duties, yet in production **closing from the supervisor must still coordinate pausing reception and waiting for active handlers to exit**.
 
-Một quy trình thường dùng:
+A typical sequence:
 
-1. Đánh dấu instance **unhealthy/not ready** và ngừng nhận job mới.
-2. Cho phép các handler đang chạy hoàn tất trong giới hạn thời gian nếu connection còn hoạt động; nếu không, ghi nhận trạng thái unknown.
-3. Đóng tài nguyên theo thứ tự hợp lý và ghi lỗi cleanup.
-4. Reconnect với exponential backoff và jitter **có giới hạn**, không tạo vòng lặp reconnect dồn dập.
-5. Tạo session, consumer và listener mới; sau khi kiểm tra sẵn sàng mới bật readiness.
+1. Mark the instance **unhealthy/not ready** and stop accepting new jobs.
+2. Let active handlers complete within a bounded window if the connection still responds; otherwise record unknown outcome.
+3. Close resources in a sensible order and log cleanup errors.
+4. Reconnect with **bounded** exponential backoff and jitter—never tight-loop reconnects.
+5. Create fresh sessions, consumers, and listeners; re-enable readiness only after health verification.
 
-Nếu dùng cơ chế **failover/reconnect của provider**, cần phối hợp với nó, tránh đồng thời một vòng reconnect do ứng dụng viết và một vòng do provider điều khiển.
+If using the **provider's failover/reconnect**, coordinate with it rather than running an application reconnect loop alongside a provider-driven loop.
 
-### 11.3. Định nghĩa rõ trách nhiệm của container hoặc framework
+### 11.3. Define container or framework responsibilities clearly
 
-Trong ứng dụng dùng Spring JMS, Jakarta EE message-driven bean hoặc framework listener container, container có thể sở hữu session, transaction và recovery. Lúc đó **không tùy tiện gọi `session.commit()` hoặc tự đóng connection** nếu framework đã quản lý vòng đời. Hãy cấu hình transaction manager, error handler và retry/DLQ ở đúng lớp framework. Bài lab là ví dụ **JMS standalone** nơi ứng dụng trực tiếp sở hữu session.
+In applications using Spring JMS, Jakarta EE message-driven beans, or framework listener containers, the container may own sessions, transactions, and recovery. In that setup, **never arbitrarily call `session.commit()` or manually close the connection** if the framework manages lifecycle. Configure transaction managers, error handlers, and retry/DLQ at the framework layer. This lab is a **standalone JMS** example where the application directly owns the session.
 
-## 12. Quan sát lỗi để biết nên sửa ở client, broker hay nghiệp vụ
+## 12. Observing errors to know whether to fix client, broker, or business logic
 
-Một dòng `JMSException: connection failed` không đủ để xác định mất message. Khi phát hiện lỗi, cần liên kết **message → lần xử lý → transaction → connection/broker** bằng các trường có nghĩa.
+A single `JMSException: connection failed` line is not enough to determine whether a message was lost. On failures, link **message → processing attempt → transaction → connection/broker** with meaningful fields.
 
-| Trường log/metric | Dùng để giải thích điều gì? |
+| Log/metric field | What it helps explain |
 |---|---|
-| `stage`: `CONNECT` / `SEND` / `RECEIVE` / `COMMIT` / `ROLLBACK` / `BUSINESS` | Lỗi xuất hiện ở bước nào, có khả năng ảnh hưởng transaction nào? |
-| `exceptionClass`, `message`, `errorCode`, `linkedException` | Phân biệt JMS provider exception với business exception; tìm nguyên nhân network/auth/storage. |
-| `destination`, `brokerEndpoint`, `consumerInstance` | Client có đang kết nối đến đúng queue và broker không? |
-| `JMSMessageID` và `JMSCorrelationID` | Liên kết lần giao nhận và các bước trace; không thay thế business idempotency key. |
-| `businessKey`: `orderId`, `paymentRequestId` | Phát hiện yêu cầu được xử lý trùng xuyên qua nhiều JMS message ID. |
-| `JMSRedelivered`, `JMSXDeliveryCount` nếu có | Message có được giao lại và số lần broker/client ghi nhận là bao nhiêu? |
-| `transactionOutcome`: `COMMITTED` / `ROLLED_BACK` / `UNKNOWN` | Không ghi “ROLLBACK” khi thực tế chỉ thấy `commit()` ném lỗi. |
-| `retryPolicy`, `backoff`, `DLQCount`, `queueBacklog` | Lỗi tạm thời có tạo retry storm hoặc tích backlog không? |
+| `stage`: `CONNECT` / `SEND` / `RECEIVE` / `COMMIT` / `ROLLBACK` / `BUSINESS` | At which step did failure happen, and which transaction might be impacted? |
+| `exceptionClass`, `message`, `errorCode`, `linkedException` | Distinguishes JMS provider exceptions from business exceptions; pinpoints network/auth/storage causes. |
+| `destination`, `brokerEndpoint`, `consumerInstance` | Is the client connected to the intended queue and broker? |
+| `JMSMessageID` and `JMSCorrelationID` | Correlates delivery attempts and trace hops; never substitutes for business idempotency keys. |
+| `businessKey`: `orderId`, `paymentRequestId` | Detects duplicate request execution across different JMS message IDs. |
+| `JMSRedelivered`, `JMSXDeliveryCount` if present | Was the message redelivered, and what delivery count did broker/client record? |
+| `transactionOutcome`: `COMMITTED` / `ROLLED_BACK` / `UNKNOWN` | Never log "ROLLED_BACK" when `commit()` merely threw an error. |
+| `retryPolicy`, `backoff`, `DLQCount`, `queueBacklog` | Are transient errors triggering retry storms or growing backlog? |
 
-**Ví dụ log có cấu trúc (minh họa):**
+**Structured log example (illustrative):**
 
 ```json
 {
@@ -851,78 +851,78 @@ Một dòng `JMSException: connection failed` không đủ để xác định m�
 }
 ```
 
-Với lỗi `commit()` do mất kết nối, giá trị đúng phải là `"transactionOutcome": "UNKNOWN"` cho đến khi có bằng chứng rõ. Không đặt một trạng thái thành công/thất bại chỉ để dashboard trông đơn giản. Đồng thời không log nguyên nội dung message nhạy cảm, mật khẩu, token hay số thẻ; sử dụng business key/correlation ID và mã lỗi được phép lưu.
+When `commit()` fails from a disconnect, the accurate value is `"transactionOutcome": "UNKNOWN"` until proven otherwise. Never force a success/failure label just to make dashboards look tidy. Also never log raw sensitive bodies, passwords, tokens, or card numbers; log allowed business keys, correlation IDs, and error codes.
 
-### 12.1. Runbook chẩn đoán theo triệu chứng
+### 12.1. Symptom-based diagnostic runbook
 
-| Triệu chứng | Kiểm tra ưu tiên | Hướng xử lý |
+| Symptom | Priority checks | Remediation direction |
 |---|---|---|
-| Worker không khởi tạo được connection | Lỗi `createConnection`, host/port, TLS, credential, `JMSSecurityException` nếu có. | Sửa cấu hình, retry kết nối có backoff; listener chưa thể thay thế lỗi startup. |
-| `ExceptionListener` được gọi, nhưng log handler không báo lỗi nghiệp vụ | Transport/broker, mạng, failover setting; kiểm tra các session đang hoạt động. | Coi connection unhealthy, thu thập log, phục hồi connection theo vòng đời worker. |
-| `onMessage` báo lỗi schema liên tục | Body/schema version và validation rule; mã lỗi thuộc nghiệp vụ. | Cách ly payload có lý do, hoặc chính sách retry/DLQ có giới hạn. |
-| Message được giao lại dù dịch vụ ngoài đã trả thành công | Mất ack/commit, crash sau side effect, hoặc transactionOutcome unknown. | Dùng idempotency key và đối soát side effect; xem lại transaction boundary. |
-| Message “mất” sau khi handler chỉ log error rồi return | Ack mode đang dùng, handler có nuốt exception không? | Sửa contract commit/rollback/ack; viết test lỗi nghiệp vụ. |
-| Một lệnh `acknowledge()` làm nhiều message biến mất | Nhiều message trong cùng `CLIENT_ACKNOWLEDGE` session. | Xác định ranh giới session, chọn transaction hoặc thiết kế batching rõ. |
-| DLQ tăng nhanh sau khi API bên ngoài outage | Retry delay, max attempts, timeout, circuit breaker, khả năng xử lý trở lại. | Giảm retry storm, khôi phục dependency, chọn quy trình reprocess an toàn. |
-| Sau broker restart xuất hiện duplicated business effect | Message redelivered hoặc producer retry tạo JMS ID mới. | Unique idempotency key ở tầng nghiệp vụ và đối soát kết quả. |
+| Worker fails to initialize connection | `createConnection` error, host/port, TLS, credentials, `JMSSecurityException` if any. | Fix config, retry connect with backoff; listener cannot substitute for startup failures. |
+| `ExceptionListener` fires, yet handler logs no business errors | Transport/broker, network, failover settings; inspect active sessions. | Treat connection as unhealthy, gather logs, recover connection per worker lifecycle. |
+| `onMessage` repeatedly throws schema errors | Body/schema version and validation rules; business error codes. | Quarantine payload with reason, or apply bounded retry/DLQ policy. |
+| Message redelivered even though external service succeeded | Lost ack/commit, crash after side effect, or unknown transactionOutcome. | Use idempotency key and reconcile side effects; review transaction boundaries. |
+| Message "vanishes" after handler logs error and returns | Active ack mode, swallowed exceptions? | Fix commit/rollback/ack contract; add business-error tests. |
+| Single `acknowledge()` clears multiple messages | Multiple messages on one `CLIENT_ACKNOWLEDGE` session. | Define session boundaries, switch to transactions, or design explicit batching. |
+| DLQ grows rapidly after external API outage | Retry delay, max attempts, timeouts, circuit breaker, recovery capacity. | Throttle retry storms, restore dependency, use safe reprocessing workflow. |
+| Duplicate business effects appear after broker restart | Redelivered messages or producer retries creating new JMS IDs. | Unique business-layer idempotency key and outcome reconciliation. |
 
-### 12.2. Metric nên có
+### 12.2. Recommended metrics
 
-Một worker JMS cần ít nhất các nhóm quan sát:
+A JMS worker needs observability across at least five groups:
 
-1. **Sức khỏe kết nối:** số lần callback async, số lần tái kết nối, thời gian từ mất kết nối đến ready.
-2. **Lỗi API JMS:** số `JMSException` theo stage và broker endpoint, đặc biệt số lần `commit outcome unknown`.
-3. **Lỗi nghiệp vụ:** số payload invalid, lỗi retryable, lỗi bất ngờ theo loại và schema version.
-4. **Tiến độ xử lý:** consumer count, backlog, in-flight, throughput, processing latency và độ trễ message.
-5. **Retry/quarantine/DLQ:** lần redelivery, tỉ lệ lỗi cuối, queue rejected và DLQ tồn đọng, thời gian reprocess.
+1. **Connection health:** async callback count, reconnect count, time from disconnect to ready.
+2. **JMS API errors:** `JMSException` count by stage and broker endpoint, especially `commit outcome unknown` counts.
+3. **Business errors:** invalid payloads, retryable errors, unexpected exceptions by type and schema version.
+4. **Processing progress:** consumer count, backlog, in-flight, throughput, processing latency, and message age.
+5. **Retry/quarantine/DLQ:** redelivery count, terminal error rate, rejected queue and DLQ depth, reprocessing time.
 
-Chỉ theo dõi “process vẫn chạy” là không đủ: connection có thể lỗi hoặc consumer có thể bị kẹt trong nghiệp vụ mà JVM vẫn sống.
+Monitoring only "process is alive" is insufficient: the connection may be broken or consumers may be stuck inside business calls while the JVM stays up.
 
-## 13. Bảng kiểm thử lỗi thực hành
+## 13. Hands-on failure testing matrix
 
-Bạn có thể dùng một broker lab riêng để kiểm tra các hành vi dưới đây. Các thao tác gây lỗi hạ tầng chỉ thực hiện trên instance thử nghiệm có quyền quản lý; tránh dùng broker chia sẻ.
+You can use a dedicated lab broker to test the behaviors below. Only perform infrastructure fault tests on an isolated test instance you control; avoid shared brokers.
 
-| Kịch bản | Cách tạo tình huống | Dấu hiệu mong đợi | Tiêu chí đạt |
+| Scenario | How to reproduce | Expected signals | Pass criterion |
 |---|---|---|---|
-| Payload hợp lệ | Gửi `ORDER|41|OK`. | `BUSINESS_OK; JMS COMMIT`. | Message không còn pending sau commit. |
-| Payload không thể sửa | Gửi `ORDER|42|INVALID`. | `REJECTED; JMS COMMIT`. | Có rejection record; bản gốc hoàn tất, không retry vô hạn. |
-| Phụ thuộc tạm hỏng | Gửi `ORDER|43|TEMP`. | `ROLLBACK` và redelivery theo Classic policy. | Có giới hạn số lần thử/DLQ phù hợp, không tạo side effect trùng. |
-| Không có message | `receive(timeout)` trong ví dụ consumer đồng bộ khác trên queue rỗng. | Trả `null` khi timeout. | Không ghi `JMSException` giả. |
-| Broker dừng khi worker hoạt động | Dừng broker lab trong lúc worker kết nối. | Callback async và/hoặc lỗi JMS API tùy thời điểm. | Worker không tiếp tục coi session lỗi là healthy. |
-| Authentication sai | Đặt credential sai khi tạo connection. | Exception từ API kết nối. | Không chờ `ExceptionListener` như cơ chế duy nhất báo lỗi. |
-| Broker mất kết nối đúng lúc commit | Fault injection có kiểm soát tại boundary. | Có thể là outcome unknown. | Hệ thống không tự gắn “commit failed”; reprocess an toàn nhờ idempotency. |
-| Crash sau side effect, trước ack | Trong một test tích hợp riêng, dừng worker ở điểm đó. | Message có thể redeliver. | Business state không bị thực thi lặp nhờ khóa idempotency. |
+| Valid payload | Send `ORDER|41|OK`. | `BUSINESS_OK; JMS COMMIT`. | Message leaves pending state after commit. |
+| Unfixable payload | Send `ORDER|42|INVALID`. | `REJECTED; JMS COMMIT`. | Rejection record exists; original completes without infinite retries. |
+| Temporary dependency failure | Send `ORDER|43|TEMP`. | `ROLLBACK` and redelivery per Classic policy. | Bounded retries/DLQ work without duplicate side effects. |
+| No message | `receive(timeout)` in a separate synchronous consumer on an empty queue. | Returns `null` on timeout. | No bogus `JMSException` logged. |
+| Broker stops while worker active | Stop lab broker while worker is connected. | Async callback and/or JMS API errors depending on timing. | Worker stops treating broken session as healthy. |
+| Bad authentication | Supply wrong credentials when creating connection. | Exception from connection API. | Does not wait on `ExceptionListener` as sole error signal. |
+| Broker disconnects mid-commit | Controlled fault injection at boundary. | Outcome may be unknown. | System never labels it "commit failed"; safe reprocessing via idempotency. |
+| Crash after side effect, before ack | In an integration test, terminate worker at that point. | Message may redeliver. | Business state is not duplicated thanks to idempotency key. |
 
-Không thể kiểm chứng mọi failure mode bằng một lần dừng broker thông thường. Lỗi mất phản hồi commit, timeout khi broker đã chấp nhận send, race với callback và mất điện thường cần fault injection có kiểm soát. Bài lab trên giúp quan sát chính sách xử lý theo nhánh; nó không phải bằng chứng hệ thống đạt exactly-once hoặc HA.
+Not every failure mode can be verified with a plain broker stop. Lost commit responses, timeouts after broker accepts a send, callback races, and power loss typically require controlled fault injection. The lab above lets you observe branching error policies; it is not proof of end-to-end exactly-once or HA.
 
-## 14. Câu hỏi tình huống có đáp án
+## 14. Scenario questions with answers
 
-**Câu 1.** Producer gọi `send()` và nhận `JMSException`. Nó có thể khẳng định broker chưa nhận message không?
+**Question 1.** A producer calls `send()` and catches `JMSException`. Can it conclude the broker never received the message?
 
-**Trả lời:** Không. Broker có thể đã chấp nhận message trước khi phản hồi bị mất. Retry phải tính đến nguy cơ duplicate, dùng business idempotency key và kiểm tra kết quả nếu nghiệp vụ yêu cầu.
+**Answer:** No. The broker may have accepted the message before the response dropped. Retries must account for duplicates, use a business idempotency key, and verify state if business rules require it.
 
-**Câu 2.** `onMessage` gọi một REST API rồi API trả 503. `ExceptionListener` có được gọi để ứng dụng retry không?
+**Question 2.** `onMessage` calls a REST API and gets HTTP 503. Will `ExceptionListener` be invoked so the app retries?
 
-**Trả lời:** Không có cơ chế JMS chuẩn nào chuyển lỗi REST của nghiệp vụ thành `ExceptionListener` callback. Handler phân loại đây là lỗi có thể retry, rollback transaction hoặc dùng cơ chế retry được quản lý.
+**Answer:** No standard JMS mechanism turns a business REST error into an `ExceptionListener` callback. The handler classifies it as retryable, rolls back the transaction, or uses managed retries.
 
-**Câu 3.** Consumer có `AUTO_ACKNOWLEDGE`; handler bắt `IllegalArgumentException`, log rồi return bình thường. Message có chắc được giao lại không?
+**Question 3.** A consumer uses `AUTO_ACKNOWLEDGE`; the handler catches `IllegalArgumentException`, logs it, and returns normally. Is the message guaranteed to be redelivered?
 
-**Trả lời:** Không. Returning normally có thể khiến provider coi delivery hoàn tất trong asynchronous AUTO_ACK flow. Phải chọn acknowledgment/transaction phù hợp và kiểm thử.
+**Answer:** No. Returning normally can cause the provider to consider delivery complete in an asynchronous AUTO_ACK flow. Choose an appropriate acknowledgment/transaction mode and test it.
 
-**Câu 4.** Một message lỗi định dạng được gửi đến `orders.rejected` rồi commit bản gốc trong cùng transacted session. Có giống broker DLQ không?
+**Question 4.** A malformed message is sent to `orders.rejected` and the original is committed in the same transacted session. Is that the same as a broker DLQ?
 
-**Trả lời:** Về mục đích đều giúp cô lập message lỗi, nhưng **không giống cơ chế**. Queue rejected do ứng dụng chủ động gửi record theo classification; DLQ do broker/client redelivery policy và dead-letter strategy quản lý. Cần giám sát/retention/quy trình reprocess riêng.
+**Answer:** While both isolate bad messages, **the mechanism differs**. The rejected queue receives records explicitly written by the application per classification; a DLQ is managed by broker/client redelivery policies and dead-letter strategies. Separate monitoring, retention, and reprocessing workflows are needed.
 
-**Câu 5.** `session.commit()` ném `JMSException`; nên gọi `rollback()` lập tức và coi message chưa xử lý?
+**Question 5.** `session.commit()` throws `JMSException`; should you immediately call `rollback()` and treat the message as unprocessed?
 
-**Trả lời:** Không thể kết luận chắc transaction chưa commit. Kết quả có thể đã được broker ghi nhận. Cần coi outcome chưa xác định, ngừng dùng session không tin cậy và dùng idempotency/đối soát để xử lý khả năng giao lại.
+**Answer:** You cannot be sure the transaction never committed. The broker may already have recorded it. Treat the outcome as indeterminate, retire the untrusted session, and rely on idempotency/reconciliation to handle potential redelivery.
 
-**Câu 6.** Chuyển worker Classic sang Artemis và chỉ thay URL broker có đủ không?
+**Question 6.** When migrating a worker from Classic to Artemis, is changing only the broker URL enough?
 
-**Trả lời:** Chưa đủ. Cần chọn client factory và dependency phù hợp, thống nhất `javax.jms` hoặc `jakarta.jms`, đối chiếu redelivery/DLQ policy và kiểm chứng failover/transaction trên broker mới. Tên class `ActiveMQConnectionFactory` giống nhau không đồng nghĩa implementation tương đương.
+**Answer:** No. You must pick the right client factory and dependencies, align `javax.jms` or `jakarta.jms`, map redelivery/DLQ policies, and verify failover/transactions on the new broker. Identical `ActiveMQConnectionFactory` simple class names do not imply equivalent implementations.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-**`ExceptionListener`** là tín hiệu bất đồng bộ về vấn đề nghiêm trọng ở **connection** và nên báo cho supervisor. **`JMSException`** phát sinh trực tiếp từ thao tác **API JMS**; riêng lỗi khi `send` hoặc `commit` có thể để lại kết quả chưa xác định. **Lỗi nghiệp vụ trong `onMessage`** phải được phân loại rõ: thành công thì commit/ack; lỗi tạm thời thì rollback để retry có giới hạn; payload vĩnh viễn không hợp lệ thì cách ly có kiểm soát rồi hoàn tất bản gốc theo ranh giới transaction thích hợp.
+**`ExceptionListener`** is an asynchronous signal of a serious **connection-level** failure and should notify a supervisor. **`JMSException`** arises directly from **JMS API** calls; errors during `send` or `commit` in particular can leave indeterminate outcomes. **Business errors inside `onMessage`** must be classified explicitly: commit/ack on success; roll back for bounded retries on transient errors; quarantine permanently invalid payloads and complete the original within the right transaction boundary.
 
-Trong cả ActiveMQ Classic và Artemis, bảo vệ khỏi mất message và tránh side effect lặp cần phối hợp **acknowledgment/transaction, redelivery/DLQ, idempotency và giám sát trạng thái kết nối**. Một đoạn `try/catch` hoặc một callback lỗi riêng lẻ không đủ thay thế những ranh giới này.
+In both ActiveMQ Classic and Artemis, guarding against message loss and duplicate side effects requires combining **acknowledgments/transactions, redelivery/DLQ, idempotency, and connection-state monitoring**. A lone `try/catch` or standalone error callback never replaces these boundaries.

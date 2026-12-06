@@ -1,78 +1,78 @@
-# Khóa phiên bản và kiểm tra dependency bắc cầu
+# Locking Versions and Auditing Transitive Dependencies
 
-Trong một ứng dụng Java sử dụng **Spring Vault** để đọc KV secrets qua `VaultTemplate`, đăng nhập HashiCorp Vault bằng workload identity, quản lý token/lease hoặc gọi Transit encryption và PKI, việc viết `spring-vault-core:4.1.2` trong file build **chưa bảo đảm** runtime có một bộ thư viện đúng và an toàn. `spring-vault-core` còn phụ thuộc Spring Framework, HTTP client, JSON mapper và có thể cùng xuất hiện với Spring Cloud Vault, Reactor, Spring Data hay SDK xác thực cloud. Mỗi thư viện có đồ thị phụ thuộc riêng; một BOM, bản override hoặc rule giải quyết xung đột có thể làm phiên bản cuối cùng khác phiên bản lập trình viên nghĩ mình đã chọn.
+In a Java application using **Spring Vault** to read KV secrets via `VaultTemplate`, log in to HashiCorp Vault with workload identity, manage tokens/leases, or invoke Transit encryption and PKI, writing `spring-vault-core:4.1.2` in the build file **does not guarantee** a valid, safe set of libraries at runtime. `spring-vault-core` also depends on Spring Framework, an HTTP client, and a JSON mapper, and may coexist with Spring Cloud Vault, Reactor, Spring Data, or cloud authentication SDKs. Every library brings its own dependency graph; a BOM, an override, or a conflict resolution rule can make the final resolved version differ from what a developer thought they selected.
 
-**Chương:** Phiên bản và phụ thuộc. Bài này tập trung vào **khóa phiên bản (version pinning/locking) và kiểm tra dependency bắc cầu** khi triển khai SPRING_VAULT. Bạn sẽ học cách phân biệt dependency trực tiếp và bắc cầu, dùng Maven BOM/Enforcer hoặc Gradle platform/lockfile, xem bản đã resolve, kiểm tra patch bảo mật và đưa việc xác minh vào CI.
+**Chapter:** Versions and Dependencies. This lesson focuses on **version pinning/locking and inspecting transitive dependencies** when deploying SPRING_VAULT. You will learn to distinguish direct from transitive dependencies, use Maven BOMs/Enforcer or Gradle platforms/lockfiles, inspect resolved versions, verify security patches, and automate checks in CI.
 
-> **Mốc đối chiếu: 25/11/2026.** Các ví dụ minh họa dùng Spring Boot **4.2.0**, Spring Cloud release train **2026.0.0**, Spring Cloud Vault **5.1.0** và bản vá Spring Vault Core **4.1.2**. Đó là **bốn nhãn phiên bản khác nhau**, không phải phiên bản của cùng một artifact. Spring đã công bố vá CVE-2026-41698 ở Spring Vault **4.0.5 và 4.1.2** ngày 19/11/2026. Luôn xác nhận bản được resolve thực tế, chứ không suy phiên bản Core chỉ từ tên release train.
+> **Reference baseline: 2026-11-25.** Illustrative examples use Spring Boot **4.2.0**, Spring Cloud release train **2026.0.0**, Spring Cloud Vault **5.1.0**, and Spring Vault Core patch **4.1.2**. Those are **four distinct version labels**, not versions of the same artifact. Spring announced fixes for CVE-2026-41698 in Spring Vault **4.0.5 and 4.1.2** on 2026-11-19. Always verify the actual resolved version rather than inferring Core's version solely from the release train name.
 
-## 1. Dependency trực tiếp, bắc cầu và BOM không giống nhau
+## 1. Direct Dependencies, Transitive Dependencies, and BOMs Are Not the Same
 
-### 1.1. Đường đi từ starter đến Core
+### 1.1. Path from Starter to Core
 
-Đồ thị dưới đây là **sơ đồ khái niệm**, không phải cây phụ thuộc thực tế của một bản build cụ thể:
+The diagram below is a **conceptual illustration**, not the literal dependency tree of a specific build:
 
 ```text
-Ứng dụng Spring Boot
+Spring Boot Application
   │
   ├── Spring Boot parent/BOM
-  │      └── quản lý Spring Framework, Jackson, Reactor, HTTP client...
+  │      └── manages Spring Framework, Jackson, Reactor, HTTP client...
   │
   ├── Spring Cloud BOM (release train)
-  │      └── quản lý Spring Cloud Vault, Commons, Config...
+  │      └── manages Spring Cloud Vault, Commons, Config...
   │
   ├── spring-cloud-starter-vault-config           [direct]
   │      └── spring-cloud-vault-config            [transitive]
   │             └── spring-vault-core             [transitive]
-  │                    └── spring-web và các thư viện nền
+  │                    └── spring-web and core libraries
   │
-  ├── spring-webflux                              [chỉ khi dùng reactive]
-  ├── spring-data-keyvalue                        [chỉ khi dùng repository]
-  ├── tools.jackson.core:jackson-databind         [khi cần JSON mapper]
-  └── cloud SDK                                   [theo phương thức auth]
+  ├── spring-webflux                              [only when using reactive]
+  ├── spring-data-keyvalue                        [only when using repositories]
+  ├── tools.jackson.core:jackson-databind         [when JSON mapper is needed]
+  └── cloud SDK                                   [per auth method]
 ```
 
-**Dependency trực tiếp** là artifact khai báo trong `dependencies` của ứng dụng. **Dependency bắc cầu** được kéo vào vì một artifact khác khai báo nó. **BOM** (`Bill of Materials`) chọn/quản lý phiên bản cho một nhóm artifact nhưng **không tự thêm artifact vào classpath** chỉ vì được import.
+A **direct dependency** is an artifact declared in the application's `dependencies`. A **transitive dependency** is pulled in because another artifact declares it. A **BOM** (`Bill of Materials`) selects/manages versions for a group of artifacts, yet **does not add artifacts to the classpath automatically** merely by being imported.
 
-Ví dụ khi khai báo `spring-cloud-starter-vault-config`, `spring-vault-core` thường đến theo quan hệ bắc cầu. Không cần khai báo thêm một Core với phiên bản ngẫu nhiên chỉ để có `VaultTemplate`. Ngược lại, nếu chỉ dùng `spring-vault-core` thì **không có** cơ chế `spring.config.import: "vault://"` của Spring Cloud Vault chỉ nhờ Core.
+For example, when declaring `spring-cloud-starter-vault-config`, `spring-vault-core` usually arrives transitively. There is no need to declare Core a second time with an arbitrary version just to access `VaultTemplate`. Conversely, using `spring-vault-core` alone **does not bring in** Spring Cloud Vault's `spring.config.import: "vault://"` mechanism.
 
-### 1.2. Khái niệm nào thực sự “khóa” phiên bản?
+### 1.2. Which Mechanism Actually "Locks" Versions?
 
-| Cơ chế | Tác dụng | Điều **không** bảo đảm |
+| Mechanism | Effect | What It Does **Not** Guarantee |
 | --- | --- | --- |
-| Phiên bản trực tiếp, ví dụ `spring-vault-core:4.1.2` | Nêu một yêu cầu phiên bản cụ thể | Không tự khóa toàn bộ dependency bắc cầu |
-| Maven `dependencyManagement` / BOM | Điều phối phiên bản theo chính sách dự án | Không tạo lockfile đầy đủ và bất biến cho toàn bộ đồ thị |
-| Gradle `platform(...)` / dependency constraints | Đưa ràng buộc phiên bản vào thuật toán resolve | Không tự lưu chính xác mọi dependency bắc cầu qua các lần build |
-| Gradle `dependencyLocking` | Lưu các phiên bản đã resolve theo configuration vào `gradle.lockfile` | Không xác minh checksum hoặc tính an toàn của JAR |
-| Gradle `verification-metadata.xml` | Xác minh checksum/chữ ký artifact | Không quyết định bản vá CVE nào cần áp dụng |
-| Maven Enforcer | Có thể chặn các đồ thị phụ thuộc không hội tụ/không đúng upper bound | Không thay thế phân tích CVE, API compatibility hoặc kiểm thử Vault |
-| Dependency tree, SBOM, báo cáo scan | Cho biết cái gì thực sự có mặt và rủi ro được nhận diện | Một báo cáo đúng không tự cập nhật dependency |
+| Direct version, e.g., `spring-vault-core:4.1.2` | States one specific version requirement | Does not lock the entire transitive dependency graph |
+| Maven `dependencyManagement` / BOM | Coordinates versions according to project policy | Does not create a complete, immutable lockfile for the full graph |
+| Gradle `platform(...)` / dependency constraints | Feeds version constraints into the resolution algorithm | Does not automatically freeze every transitive dependency across builds |
+| Gradle `dependencyLocking` | Saves resolved versions per configuration into `gradle.lockfile` | Does not verify checksums or safety of JAR contents |
+| Gradle `verification-metadata.xml` | Verifies artifact checksums/signatures | Does not decide which CVE patches need to be applied |
+| Maven Enforcer | Can fail non-convergent or upper-bound-violating dependency graphs | Does not replace CVE analysis, API compatibility checks, or Vault testing |
+| Dependency tree, SBOM, scan reports | Shows what is actually present and known risks | An accurate report does not update dependencies automatically |
 
-**Nguyên tắc:** `BOM = chính sách phiên bản`, `lockfile = bản chụp phiên bản đã resolve`, `checksum/signature = kiểm tra artifact tải về`, `advisory/SBOM = dữ liệu đánh giá bảo mật`. Không thay một cơ chế bằng cơ chế khác.
+**Principle:** `BOM = version policy`, `lockfile = snapshot of resolved versions`, `checksum/signature = downloaded artifact integrity`, `advisory/SBOM = security evaluation data`. Never substitute one mechanism for another.
 
-Nguồn: [Maven – Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html), [Spring Boot – Build Systems](https://docs.spring.io/spring-boot/reference/using/build-systems.html), [Gradle – Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html).
+Sources: [Maven – Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html), [Spring Boot – Build Systems](https://docs.spring.io/spring-boot/reference/using/build-systems.html), [Gradle – Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html).
 
-## 2. Chọn cả “bộ phiên bản”, không chọn Spring Vault độc lập
+## 2. Select an Entire "Version Stack," Not Spring Vault in Isolation
 
-| Ứng dụng | Bộ Spring nên đối chiếu | Câu hỏi trước khi khóa |
+| Application | Spring Stack to Cross-Check | Questions Before Locking |
 | --- | --- | --- |
-| Spring Framework thuần, dùng `VaultTemplate` | Spring Framework **7.x** + Spring Vault **4.1.x** (hoặc thế hệ tương thích khác) | Java, Jackson, HTTP client đã đồng bộ? |
-| Spring Boot **4.2.x** + Cloud Vault starter | Spring Cloud **2026.0.x**, Spring Cloud Vault **5.1.x** | Core thực sự là **4.1.2 trở lên trong nhánh đã vá** hay bản cũ hơn? |
-| Spring Boot **4.0.x / 4.1.x** + Cloud Vault starter | Spring Cloud **2025.1.x** (ví dụ **2025.1.5**), Cloud Vault **5.0.x** | Core 4.0.x đang resolve patch nào? |
-| Spring Boot **3.5.x** / Framework **6.2.x** | Spring Vault **3.2.x** và Cloud release train phù hợp thế hệ Boot 3.5 | Dòng hỗ trợ nguồn mở và bản vá bảo mật còn khả dụng không? |
-| Nền Java 17 nhưng chưa nâng Framework 7 | Không chọn Spring Vault 4.x chỉ dựa vào JDK | Phải nâng Framework/Boot hoặc giữ dòng Vault 3.x tương thích |
+| Plain Spring Framework using `VaultTemplate` | Spring Framework **7.x** + Spring Vault **4.1.x** (or another compatible generation) | Are Java, Jackson, and HTTP client aligned? |
+| Spring Boot **4.2.x** + Cloud Vault starter | Spring Cloud **2026.0.x**, Spring Cloud Vault **5.1.x** | Is Core actually **4.1.2 or newer in a patched branch**, or an older build? |
+| Spring Boot **4.0.x / 4.1.x** + Cloud Vault starter | Spring Cloud **2025.1.x** (e.g., **2025.1.5**), Cloud Vault **5.0.x** | Which 4.0.x Core patch is resolving? |
+| Spring Boot **3.5.x** / Framework **6.2.x** | Spring Vault **3.2.x** and Cloud release train matching Boot 3.5 generation | Are OSS support and security patches still available? |
+| Java 17 runtime not yet on Framework 7 | Do not choose Spring Vault 4.x based on JDK alone | Upgrade Framework/Boot or stay on a compatible Vault 3.x line |
 
-Ví dụ **Spring Cloud 2026.0.0** công bố Spring Cloud Vault **5.1.0** và thông báo nâng nền lên dòng Spring Vault **4.1**; việc đó **không nói lên Core patch 4.1.2** đang nằm trong từng bản build. Cùng ngày 20/11/2026, release train **2025.1.5** công bố Spring Cloud Vault **5.0.4** và tương thích Boot **4.0.x/4.1.x**. Không ghép Cloud 2026.0.0 với Boot 4.1 chỉ vì đó là train mới hơn.
+For instance, **Spring Cloud 2026.0.0** ships Spring Cloud Vault **5.1.0** and notes the baseline bump to Spring Vault **4.1**; that alone **does not tell you whether Core patch 4.1.2** resolves in a given build. On the same date (2026-11-20), release train **2025.1.5** shipped Spring Cloud Vault **5.0.4** compatible with Boot **4.0.x/4.1.x**. Never pair Cloud 2026.0.0 with Boot 4.1 just because it is a newer train.
 
-Trong môi trường production, **cùng tương thích không có nghĩa cùng được hỗ trợ bảo mật**. Với dự án cũ, phải xem chính sách support và advisory của từng thế hệ, kể cả trường hợp bản vá 3.x chỉ có theo kênh thương mại. Không tự ép Core 4.1 vào Boot 3.x/Framework 6.x để sửa CVE.
+In production, **compatible does not always mean security-supported**. For older projects, verify each generation's support policy and advisories, including cases where 3.x patches are commercial-only. Never force Core 4.1 into Boot 3.x / Framework 6.x just to patch a CVE.
 
-Nguồn: [Spring Cloud – Compatibility](https://spring.io/projects/spring-cloud/), [Cloud 2026.0.0 GA](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/), [Cloud 2025.1.5 GA](https://spring.io/blog/2026/11/20/spring-cloud-2025-1-5-has-been-released/).
+Sources: [Spring Cloud – Compatibility](https://spring.io/projects/spring-cloud/), [Cloud 2026.0.0 GA](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/), [Cloud 2025.1.5 GA](https://spring.io/blog/2026/11/20/spring-cloud-2025-1-5-has-been-released/).
 
-## 3. Maven: quản lý phiên bản bằng Boot parent, Cloud BOM và dependencyManagement
+## 3. Maven: Managing Versions with Boot Parent, Cloud BOM, and `dependencyManagement`
 
-### 3.1. Ví dụ ứng dụng dùng Spring Cloud Vault
+### 3.1. Example Application Using Spring Cloud Vault
 
-Trong ví dụ sau, **Spring Boot parent 4.2.0** quản lý nền thư viện; **Spring Cloud BOM 2026.0.0** quản lý các module Cloud; một mục `dependencyManagement` của **ứng dụng** chọn Spring Vault Core **4.1.2** do yêu cầu bản vá đã công bố.
+In the following example, **Spring Boot parent 4.2.0** manages core libraries; **Spring Cloud BOM 2026.0.0** manages Cloud modules; an **application-level** `dependencyManagement` entry selects Spring Vault Core **4.1.2** due to a published patch requirement.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -98,8 +98,8 @@ Trong ví dụ sau, **Spring Boot parent 4.2.0** quản lý nền thư viện; *
 
   <dependencyManagement>
     <dependencies>
-      <!-- Chỉ giữ override khi BOM chưa chọn bản Core đã vá;
-           xác minh bằng dependency:tree và integration test. -->
+      <!-- Keep this override only while the BOM does not select the patched Core;
+           verify via dependency:tree and integration tests. -->
       <dependency>
         <groupId>org.springframework.vault</groupId>
         <artifactId>spring-vault-core</artifactId>
@@ -125,17 +125,17 @@ Trong ví dụ sau, **Spring Boot parent 4.2.0** quản lý nền thư viện; *
 </project>
 ```
 
-**Phân biệt ba vị trí:**
+**Distinguishing the three sections:**
 
-- `<parent>` kế thừa cả plugin/build configuration và dependency management của Spring Boot.
-- `<dependencyManagement>` quản lý phiên bản (và có thể một số thuộc tính khác) cho dependency được dùng trực tiếp hoặc bắc cầu. Đặt Core ở đây **không tự thêm Core** nếu chưa có đường phụ thuộc đến nó; trong ví dụ starter Cloud Vault thường kéo Core.
-- `<dependencies>` thực sự thêm starter. Phiên bản starter được Spring Cloud BOM chọn nên không cần ghi một số thủ công cho `spring-cloud-starter-vault-config`.
+- `<parent>` inherits both plugin/build configuration and Spring Boot's dependency management.
+- `<dependencyManagement>` manages versions (and potentially other attributes) for direct or transitive dependencies. Putting Core here **does not add Core** unless something depends on it; in this example, the Cloud Vault starter pulls in Core.
+- `<dependencies>` actually adds the starter. Its version is chosen by the Spring Cloud BOM, so no manual version number is written on `spring-cloud-starter-vault-config`.
 
-**Override 4.1.2 là ví dụ có điều kiện, không phải mặc định bất biến.** Nếu một bản BOM mới đã quản lý Core với bản vá phù hợp, nên bỏ override, xây dựng lại và kiểm tra cây phụ thuộc. Khi override Core, vẫn phải test với Cloud Vault 5.1, Spring Framework 7, Jackson 3, KV v1/v2, token/lease, Transit và PKI.
+**The 4.1.2 override is conditional, not a permanent default.** Once a newer BOM manages the patched Core release, remove the override, rebuild, and re-check the dependency tree. While overriding Core, you must still test against Cloud Vault 5.1, Spring Framework 7, Jackson 3, KV v1/v2, tokens/leases, Transit, and PKI.
 
-### 3.2. Nếu chỉ dùng Spring Vault Core
+### 3.2. When Using Spring Vault Core Directly
 
-Ứng dụng Spring Framework thuần hoặc không dùng Config Data chỉ cần khai báo Core và những dependency theo chức năng:
+Plain Spring Framework applications or apps not using Config Data only declare Core and feature-driven dependencies:
 
 ```xml
 <dependencies>
@@ -147,18 +147,18 @@ Trong ví dụ sau, **Spring Boot parent 4.2.0** quản lý nền thư viện; *
   <dependency>
     <groupId>tools.jackson.core</groupId>
     <artifactId>jackson-databind</artifactId>
-    <!-- Version từ Spring Boot BOM hoặc BOM tương thích đã import -->
+    <!-- Version from Spring Boot BOM or imported compatible BOM -->
   </dependency>
 </dependencies>
 ```
 
-Spring Vault 4.x **không tự kéo Jackson vào transitively** để người dùng tự chọn Jackson 3 hay Jackson 2. Nếu không có BOM, phải khai báo version cho Jackson và quản lý Spring Framework/HTTP client phù hợp. Chỉ khi dùng `ReactiveVaultTemplate` mới cần thêm WebFlux/Reactor; chỉ khi dùng `@EnableVaultRepositories` mới cần thêm Spring Data KeyValue; SDK AWS/GCP chỉ thêm theo phương thức xác thực.
+Spring Vault 4.x **does not pull Jackson in transitively**, letting users choose Jackson 3 or Jackson 2. Without a BOM, specify the Jackson version explicitly and manage Spring Framework / HTTP client consistently. Add WebFlux/Reactor only when using `ReactiveVaultTemplate`; add Spring Data KeyValue only when using `@EnableVaultRepositories`; add AWS/GCP SDKs only per authentication method.
 
-## 4. Vì sao Maven có thể chọn bản khác bạn trông đợi?
+## 4. Why Maven Can Resolve a Version Different from What You Expect
 
-Maven áp dụng **dependency mediation**: khi nhiều nhánh yêu cầu cùng một `groupId:artifactId` với version khác nhau, quy tắc mặc định ưu tiên dependency “gần” dự án hơn; nếu bằng độ sâu thì khai báo trước thắng. `dependencyManagement` trong dự án có thể điều phối phiên bản được chọn.
+Maven applies **dependency mediation**: when multiple paths request the same `groupId:artifactId` at different versions, the default rule prefers the dependency "closest" to the project in tree depth; on equal depth, the first declaration wins. Project `dependencyManagement` can override the chosen version.
 
-Đồ thị **giả lập** để hiểu thuật toán:
+**Hypothetical** graph to illustrate the algorithm:
 
 ```text
 orders-api
@@ -168,67 +168,67 @@ orders-api
        └── lib-c
             └── example:http-util:1.8
 
-Nếu không có dependencyManagement:
-example:http-util:1.4 có đường đi ngắn hơn → có thể được chọn.
+Without dependencyManagement:
+example:http-util:1.4 has a shorter path → it can be selected.
 ```
 
-**Kết luận không phải “Maven luôn chọn bản mới nhất”.** Tương tự, ghi `spring-vault-core:4.1.2` ở nhánh A không cho phép suy rằng mọi Spring component, Jackson hoặc Apache HttpComponents đều được nâng phù hợp.
+**Do not assume "Maven always picks the newest version."** Likewise, declaring `spring-vault-core:4.1.2` in branch A does not imply all Spring components, Jackson, or Apache HttpComponents get upgraded accordingly.
 
-Một số cơ chế khác thay đổi classpath:
+Other mechanisms that alter the classpath:
 
-| Cơ chế Maven | Ý nghĩa đối với Spring Vault |
+| Maven Mechanism | Impact on Spring Vault |
 | --- | --- |
-| `optional=true` | Dependency tùy chọn của thư viện **không tự truyền** vào dự án tiêu thụ; ví dụ Jackson/WebFlux/Spring Data/SDK cloud phải được thêm theo tính năng |
-| `scope=runtime` | Có trên runtime nhưng không nhất thiết có ở compile path |
-| `scope=test` | Không phải dependency runtime production; thích hợp cho JUnit/Testcontainers |
-| `provided` | Thông thường do môi trường cung cấp; không được giả định luôn có trong executable JAR |
-| `exclusions` | Bỏ một dependency từ nhánh transitive cụ thể; có thể vô tình làm thiếu JSON mapper hoặc HTTP transport |
-| `dependencyManagement` | Ghi đè phiên bản được chọn theo chính sách quản lý; không tự thêm JAR |
-| BOM import thứ tự và inheritance | Nhiều BOM cùng quản lý một artifact có thể gây khác biệt về phiên bản; cần xem effective POM và đồ thị cuối |
+| `optional=true` | A library's optional dependencies **are not passed transitively** to consumers; e.g., Jackson/WebFlux/Spring Data/cloud SDKs must be added per feature |
+| `scope=runtime` | Present at runtime, not necessarily on the compile classpath |
+| `scope=test` | Not a production runtime dependency; appropriate for JUnit/Testcontainers |
+| `provided` | Expected from the target runtime environment; do not assume it is bundled inside executable JARs |
+| `exclusions` | Drops a dependency from a specific transitive branch; can accidentally strip a JSON mapper or HTTP transport |
+| `dependencyManagement` | Overrides the resolved version per management policy; does not add the JAR by itself |
+| BOM import order and inheritance | Multiple BOMs managing the same artifact can yield different versions; inspect effective POM and the final graph |
 
-**Đặc biệt với Jackson:** `com.fasterxml.jackson.core:jackson-databind` (Jackson 2) và `tools.jackson.core:jackson-databind` (Jackson 3) **khác groupId**, có thể cùng nằm trên classpath. Maven mediation không xem chúng là cùng một artifact để chỉ giữ một bản. Spring Vault 4.x ưu tiên Jackson 3 nếu cả hai hiện diện; custom converter/serializer và DTO phải được test riêng.
+**Special note on Jackson:** `com.fasterxml.jackson.core:jackson-databind` (Jackson 2) and `tools.jackson.core:jackson-databind` (Jackson 3) have **different `groupId`s** and can coexist on the classpath. Maven mediation does not treat them as the same artifact to pick just one. Spring Vault 4.x prefers Jackson 3 when both are present; custom converters/serializers and DTOs must be tested specifically.
 
-Nguồn: [Maven – Introduction to Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html), [Spring Vault – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html).
+Sources: [Maven – Introduction to Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html), [Spring Vault – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html).
 
-## 5. Maven: xem cây phụ thuộc và chặn xung đột
+## 5. Maven: Inspecting the Dependency Tree and Blocking Conflicts
 
-### 5.1. Bộ lệnh chẩn đoán
+### 5.1. Diagnostic Commands
 
 ```bash
-# Phiên bản Java/Maven mà CI thực sự dùng
+# Java/Maven versions actually used by CI
 mvn -version
 
-# Các BOM, parent và dependency management sau kế thừa/import
+# BOMs, parent, and dependency management after inheritance/imports
 mvn help:effective-pom
 
-# Toàn đồ thị phụ thuộc; plugin có thể có nhiều định dạng output
+# Full dependency graph; the plugin supports multiple output formats
 mvn dependency:tree
 
-# Chỉ tập trung dependency dùng ở runtime
+# Focus strictly on runtime dependencies
 mvn dependency:tree -Dscope=runtime
 
-# Chỉ các Spring Vault artifact đã được resolve
+# Only resolved Spring Vault artifacts
 mvn dependency:tree -Dincludes=org.springframework.vault:*
 
-# Kiểm tra JSON converter, nơi thường có hai thế hệ Jackson
+# Check JSON converters, where two Jackson generations often appear
 mvn dependency:tree -Dincludes=tools.jackson.core:*,com.fasterxml.jackson.core:*
 
-# Khi cần cả các nút bị bỏ qua vì conflict/duplicate
+# When you also need nodes omitted due to conflicts/duplicates
 mvn dependency:tree -Dverbose
 ```
 
-`-Dincludes` là bộ lọc **hiển thị cây**, không phải chức năng đổi dependency. `-Dverbose` cho phép thấy các node bị bỏ qua do xung đột, tùy phiên bản Maven Dependency Plugin. Khi cần ghi lại đồ thị cho review, plugin còn hỗ trợ `-DoutputType=json` ở các phiên bản mới; xác minh phiên bản plugin thực tế trong build.
+`-Dincludes` filters **tree display**; it does not alter dependency resolution. `-Dverbose` reveals nodes omitted due to conflicts depending on the Maven Dependency Plugin version. When capturing graphs for review, newer plugin versions also support `-DoutputType=json`; verify the actual plugin version in your build.
 
-**Hãy kiểm tra cả chiều có và chiều không:** `spring-vault-core` bản nào? Có `spring-cloud-vault-config` thuộc train đúng không? Jackson 3 có thực sự tồn tại? Có `spring-webflux` khi dùng reactive, `spring-data-keyvalue` khi dùng repository hoặc cloud SDK phù hợp phương thức auth không? Việc không thấy một optional dependency trong cây là bình thường nếu tính năng đó không sử dụng.
+**Check both presence and absence:** which `spring-vault-core` version resolved? Is `spring-cloud-vault-config` from the right train? Is Jackson 3 genuinely present? Is `spring-webflux` present when using reactive, `spring-data-keyvalue` when using repositories, or a cloud SDK matching the auth method? Not seeing an optional dependency is normal if that feature is unused.
 
-### 5.2. Maven Enforcer: ngăn một số xung đột ngay tại CI
+### 5.2. Maven Enforcer: Catching Certain Conflicts in CI
 
-Maven Enforcer có hai rule đáng biết:
+Maven Enforcer provides two notable rules:
 
-- `requireUpperBoundDeps`: báo lỗi khi **version được chọn thấp hơn** mức phiên bản cao nhất được yêu cầu từ các nhánh được xét. Hữu ích khi một thư viện nền bị mediation về bản cũ.
-- `dependencyConvergence`: chặt hơn, yêu cầu **các nhánh yêu cầu cùng một version** cho artifact đó; có thể phát hiện đồ thị không hội tụ nhưng cũng tạo cảnh báo trong những hệ sinh thái đa BOM vì các version được *yêu cầu* khác nhau dù resolver vẫn chọn một bản.
+- `requireUpperBoundDeps`: fails when the **selected version is lower** than the highest version requested across inspected branches. Useful when a core library gets mediated down to an older version.
+- `dependencyConvergence`: stricter, requiring **all branches to request the exact same version** of an artifact; spots non-convergent graphs, though it can trigger noise in multi-BOM ecosystems where *requested* versions differ even though the resolver picks one.
 
-Ví dụ bật `requireUpperBoundDeps` trong vòng `validate` (phiên bản plugin minh họa từ tài liệu Maven):
+Example enabling `requireUpperBoundDeps` during `validate` (plugin version illustrative from Maven docs):
 
 ```xml
 <build>
@@ -253,15 +253,15 @@ Ví dụ bật `requireUpperBoundDeps` trong vòng `validate` (phiên bản plug
 </build>
 ```
 
-**Không vội thêm `dependencyConvergence` và tắt mọi cảnh báo bằng exclusions.** Hãy điều tra vì sao hai nhánh đòi version khác nhau, xác nhận BOM được hỗ trợ và sửa ở nguồn quản lý trước. Nếu có exception cần thiết, giới hạn theo artifact, ghi lý do và theo dõi lúc nâng cấp.
+**Do not blindly turn on `dependencyConvergence` and silence every warning with exclusions.** Investigate why two branches request different versions, confirm supported BOMs, and fix at the management source first. If an exception is truly necessary, scope it to the artifact, document why, and track it during upgrades.
 
-Nguồn: [Maven Enforcer – requireUpperBoundDeps](https://maven.apache.org/enforcer/enforcer-rules/requireUpperBoundDeps.html), [dependencyConvergence](https://maven.apache.org/enforcer/enforcer-rules/dependencyConvergence.html), [Maven Dependency Plugin – tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html).
+Sources: [Maven Enforcer – requireUpperBoundDeps](https://maven.apache.org/enforcer/enforcer-rules/requireUpperBoundDeps.html), [dependencyConvergence](https://maven.apache.org/enforcer/enforcer-rules/dependencyConvergence.html), [Maven Dependency Plugin – tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html).
 
-## 6. Gradle: platform, constraints và khóa cả dependency bắc cầu
+## 6. Gradle: Platforms, Constraints, and Locking Transitive Dependencies
 
-### 6.1. Cấu hình theo bộ phiên bản và một patch cụ thể
+### 6.1. Configuring a Version Stack and a Targeted Patch
 
-Gradle Kotlin DSL sau minh họa ứng dụng sử dụng starter Cloud Vault, hai BOM và một **constraint có chủ đích** cho Core. Cấu hình `dependencyLocking` lưu chính xác đồ thị được resolve ở các configuration được khóa.
+The Gradle Kotlin DSL below illustrates an app using the Cloud Vault starter, two BOMs, and an **intentional constraint** for Core. The `dependencyLocking` block persists the exact resolved graph for locked configurations.
 
 ```kotlin
 plugins {
@@ -287,7 +287,7 @@ dependencies {
             version {
                 strictly("4.1.2")
             }
-            because("Bản vá Core đã công bố cho CVE-2026-41698")
+            because("Published Core patch for CVE-2026-41698")
         }
     }
 }
@@ -298,84 +298,84 @@ dependencyLocking {
 }
 ```
 
-Đây là **ví dụ version pinning**, không tạo kết nối Vault. `LockMode.STRICT` yêu cầu có trạng thái lock cho configuration được đánh dấu khóa khi được resolve; sau khi cấu hình, cần tạo các lockfile ban đầu. `strictly("4.1.2")` ép **chính xác** Core 4.1.2; nếu một module tương lai yêu cầu phiên bản không tương thích, Gradle có thể fail resolution. Điều đó tốt cho khả năng phát hiện lệch version, nhưng phải chủ động **gỡ/nâng constraint khi BOM đã hỗ trợ patch mới**.
+This is a **version-pinning example**, not a Vault connection setup. `LockMode.STRICT` requires lock state to exist for every locked configuration when resolved; after configuring it, generate initial lockfiles. `strictly("4.1.2")` enforces **exact** Core 4.1.2; if a future module demands an incompatible version, Gradle fails resolution. That is valuable for spotting version drift, provided you proactively **remove or bump the constraint once the BOM supports a newer patch**.
 
-**Một sự khác nhau với Maven:** Gradle `platform(...)` đưa *constraints* vào thuật toán chọn version, không mặc nhiên ép cứng mọi version của BOM. `enforcedPlatform(...)` ép version cả nền BOM và có thể tạo hiệu ứng cho consumer khác khi xuất bản thư viện; dùng có chủ đích thay vì mặc định. Đối với một patch cụ thể của Core, `strictly` theo artifact thường dễ xem xét hơn là ép cả hai BOM.
+**A difference from Maven:** Gradle's `platform(...)` feeds *constraints* into version resolution without forcibly overriding everything in the BOM. `enforcedPlatform(...)` forces the entire BOM and can affect downstream consumers when publishing libraries; use it intentionally rather than by default. For a single Core patch, a per-artifact `strictly` constraint is usually cleaner to review than forcing both BOMs.
 
-### 6.2. Tạo lockfile và commit vào Git
+### 6.2. Generating Lockfiles and Committing to Git
 
 ```bash
-# Xem bản đã resolve trước khi khóa
+# Inspect resolved versions before locking
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Tạo lock state cho các configuration được resolve
+# Generate lock state for resolved configurations
 ./gradlew dependencies --write-locks
 
-# Có thể chạy build/test để resolve thêm configuration liên quan
+# Optionally run build/test to resolve additional configurations
 ./gradlew test --write-locks
 
-# Sau khi commit gradle.lockfile: CI chạy bình thường, KHÔNG ghi lại lock
+# After committing gradle.lockfile: CI runs normally WITHOUT rewriting locks
 ./gradlew clean test
 ```
 
-Gradle ghi `gradle.lockfile` ở **gốc từng project/subproject** cần khóa, chứa từng tọa độ `group:name:version` và configuration liên quan. **Commit lockfile cùng thay đổi build script**. Không sửa tay các dòng của lockfile vì có thể làm sai trạng thái resolution.
+Gradle writes `gradle.lockfile` at the **root of each project/subproject** being locked, listing each `group:name:version` coordinate and its configurations. **Commit lockfiles alongside build-script changes.** Never hand-edit lines in a lockfile, as that can corrupt resolution state.
 
-Với project đa module, `./gradlew dependencies --write-locks` ở root **không nhất thiết resolve hết configuration ở mọi subproject**; cần chạy task phù hợp tại từng module hoặc một task chuyên dụng để resolve mọi configuration cần khóa. Không kết luận đã khóa toàn repo chỉ vì thấy một `gradle.lockfile` ở root.
+In multi-module projects, `./gradlew dependencies --write-locks` at the root **does not necessarily resolve configurations in every subproject**; run the appropriate task per module or a dedicated task that resolves all configurations needing locks. Do not assume an entire repository is locked just because one `gradle.lockfile` exists at the root.
 
-**Lockfile không khóa nội dung của dependency kiểu `-SNAPSHOT` hoặc `changing`** khi tọa độ không đổi nhưng bytes có thể đổi; ưu tiên stable releases. Lockfile cũng không bao phủ mọi classpath plugin/buildscript nếu chưa bật locking tương ứng.
+**Lockfiles do not lock the contents of `-SNAPSHOT` or `changing` dependencies** where coordinates stay constant while bytes can change; prefer stable releases. Nor do lockfiles cover plugin/buildscript classpaths unless locking is enabled for them as well.
 
-### 6.3. Cập nhật chọn lọc khi có bản vá
+### 6.3. Selective Updates for Security Patches
 
-Ví dụ một PR bảo mật cần nâng Core lên 4.1.2 mà chưa thay toàn bộ BOM:
+Suppose a security PR needs to bump Core to 4.1.2 without replacing every BOM:
 
-1. Xác nhận CVE, phiên bản Core đang resolve và bộ Framework/Cloud Vault tương thích.
-2. Thay constraint/BOM thích hợp trước, tránh lockfile mâu thuẫn với yêu cầu mới.
-3. Dùng `dependencyInsight` để xem bản Core được chọn và nguyên nhân; sau đó cập nhật lock state có giới hạn:
+1. Confirm the CVE, the currently resolved Core version, and the compatible Framework/Cloud Vault stack.
+2. Update the appropriate constraint or BOM first so the lockfile does not clash with the new requirement.
+3. Run `dependencyInsight` to verify the selected Core version and why; then selectively update the lock state:
 
 ```bash
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency spring-vault-core
 
-# Chỉ mở khóa và cập nhật artifact được nêu, các nhánh liên quan
-# có thể vẫn thay đổi nếu thuật toán resolve yêu cầu.
+# Unlocks and updates only the named artifact; related branches
+# may still shift if required by resolution.
 ./gradlew dependencies --update-locks org.springframework.vault:spring-vault-core
 ```
 
-`dependencies --configuration runtimeClasspath` hiển thị **cả cây**, trong khi `dependencyInsight --dependency spring-vault-core` tập trung vào **một artifact**; không dùng `--dependency` với task `dependencies`.
+`dependencies --configuration runtimeClasspath` prints the **whole tree**, whereas `dependencyInsight --dependency spring-vault-core` focuses on **one artifact**; do not pass `--dependency` to the `dependencies` task.
 
-4. Review `gradle.lockfile`, sau đó chạy `./gradlew clean test`, integration test Vault và CI security checks.
-5. Cập nhật thêm lock state của test/runtime configuration hoặc module khác nếu sử dụng.
+4. Review `gradle.lockfile`, then run `./gradlew clean test`, Vault integration tests, and CI security checks.
+5. Also update lock states for test/runtime configurations or other modules if used.
 
-`--update-locks` chỉ điều khiển **danh sách module được phép cập nhật trong lock state**, không tự nâng version nếu BOM/constraint vẫn giữ bản cũ. Một artifact phụ thuộc liên quan vẫn có thể đổi vì lý do mediation/constraints; **xem diff và dependencyInsight**.
+`--update-locks` only controls **which modules are allowed to update in lock state**—it does not bump versions if BOMs/constraints still pin an older release. Related dependencies may still shift due to mediation/constraints; **inspect diffs and `dependencyInsight`**.
 
-Nguồn: [Gradle – Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html), [Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html), [Platforms](https://docs.gradle.org/current/userguide/platforms.html).
+Sources: [Gradle – Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html), [Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html), [Platforms](https://docs.gradle.org/current/userguide/platforms.html).
 
-## 7. Kiểm tra đúng dependency đã resolve bằng Gradle
+## 7. Verifying Exact Resolved Dependencies with Gradle
 
 ```bash
-# Danh sách runtime dependency
+# Runtime dependency list
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Vì sao Core có phiên bản này? Bị BOM, lockfile hay constraint chọn?
+# Why did Core resolve to this version? BOM, lockfile, or constraint?
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency spring-vault-core
 
-# Cùng kiểm tra Cloud Vault starter và Spring Framework
+# Also check Cloud Vault starter and Spring Framework
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency spring-cloud-vault-config
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency spring-core
 
-# Tìm mapper JSON mà Vault đang dùng
+# Find the JSON mapper Vault is using
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency jackson-databind
 
-# Nếu dùng WebFlux/ReactiveVaultTemplate
+# If using WebFlux/ReactiveVaultTemplate
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency spring-webflux
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency reactor-core
 
-# Nếu dùng Vault repositories
+# If using Vault repositories
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency spring-data-keyvalue
 ```
 
-Ở Windows dùng `gradlew.bat`. Trong kết quả `dependencies`, ký hiệu `(c)` biểu thị *constraint*, không phải chắc chắn JAR đã hiện diện; mũi tên `requested -> selected` cho thấy bản đã chọn. `dependencyInsight` chỉ ra đường nhánh kéo một module và lý do chọn version, hữu ích khi lockfile hoặc BOM làm bản cuối khác với bản bạn ghi.
+On Windows, use `gradlew.bat`. In `dependencies` output, `(c)` indicates a *constraint*, not guaranteed JAR presence; `requested -> selected` arrows show the chosen version. `dependencyInsight` reveals which paths pull a module and the selection reason—helpful when a lockfile or BOM overrides what you declared.
 
-Ví dụ **minh họa**, không phải output thực tế của repo:
+**Illustrative** example, not actual output from a repository:
 
 ```text
 org.springframework.vault:spring-vault-core:4.1.0 -> 4.1.2
@@ -386,134 +386,134 @@ spring-cloud-vault-config:5.1.0
   \--- spring-vault-core:4.1.0 -> 4.1.2
 ```
 
-Không lấy ví dụ làm bằng chứng rằng Spring Cloud Vault 5.1.0 **thực tế** yêu cầu đúng 4.1.0: điều đó phải được xác minh trên đồ thị của bản build. Khi nhiều module dùng Core/Framework khác nhau, kiểm tra thêm `compileClasspath`, `testRuntimeClasspath` và `bootJar`/artifact cuối, không chỉ một configuration.
+Do not treat this example as evidence that Spring Cloud Vault 5.1.0 **actually** requests 4.1.0: verify against your own build's graph. When multiple modules use Core/Framework differently, also inspect `compileClasspath`, `testRuntimeClasspath`, and the final `bootJar`/artifact, not just one configuration.
 
-## 8. Optional dependency, scope và artifact “trông như đã có”
+## 8. Optional Dependencies, Scopes, and Artifacts That "Look Present"
 
-Đối với Spring Vault, một số phụ thuộc chỉ xuất hiện khi dùng chức năng:
+For Spring Vault, several dependencies only appear when a feature is used:
 
-| Chức năng Spring Vault | Artifact nên tìm trên runtime classpath | Bẫy thường gặp |
+| Spring Vault Feature | Artifact to Verify on Runtime Classpath | Common Trap |
 | --- | --- | --- |
-| KV/Transit/PKI qua `VaultTemplate` | `spring-vault-core` và Spring Web/JSON mapper cần thiết | Thiếu Jackson dù Core biên dịch thành công |
-| Jackson 3 trong Framework 7 | `tools.jackson.core:jackson-databind` | Cùng có Jackson 2; custom mapper chọn sai thế hệ |
-| Reactive `ReactiveVaultTemplate` | `spring-webflux`, `reactor-core` và HTTP connector | Chỉ có Reactor Core mà thiếu WebClient |
-| Vault repositories | `spring-data-keyvalue`, `spring-data-commons` | Nhầm repository với Core-only; quên policy `list` |
-| AWS IAM auth qua API dùng SDK v2 | `software.amazon.awssdk:auth` và module liên quan | Dùng snippet SDK v1 cho chữ ký v2 |
-| GCP IAM Credentials auth | `com.google.cloud:google-cloud-iamcredentials` | Thiếu transitive GAX/gRPC/Google Auth hoặc quyền `signJwt` |
-| Spring Cloud Vault Config Data | `spring-cloud-starter-vault-config` | Có Core nhưng tưởng `vault://` tự hoạt động |
-| Integration test | `testcontainers-vault` trong `test` | Đưa container tool vào runtime production |
+| KV/Transit/PKI via `VaultTemplate` | `spring-vault-core` plus needed Spring Web / JSON mapper | Missing Jackson even though Core compiles cleanly |
+| Jackson 3 on Framework 7 | `tools.jackson.core:jackson-databind` | Jackson 2 also present; custom mapper picks wrong generation |
+| Reactive `ReactiveVaultTemplate` | `spring-webflux`, `reactor-core`, and HTTP connector | Having Reactor Core without WebClient |
+| Vault repositories | `spring-data-keyvalue`, `spring-data-commons` | Confusing repositories with Core-only; forgetting `list` policy |
+| AWS IAM auth via SDK v2 API | `software.amazon.awssdk:auth` and related modules | Copying SDK v1 snippet for v2 signatures |
+| GCP IAM Credentials auth | `com.google.cloud:google-cloud-iamcredentials` | Missing transitive GAX/gRPC/Google Auth or `signJwt` permission |
+| Spring Cloud Vault Config Data | `spring-cloud-starter-vault-config` | Having Core and expecting `vault://` to work automatically |
+| Integration testing | `testcontainers-vault` in `test` | Shipping container tooling into production runtime |
 
-**Các artifact optional không nên được thêm “cho đủ”.** Để giảm diện tích tấn công và kích thước image, chỉ khai báo JSON/repositories/reactive/cloud SDK đúng nhu cầu. Với Maven, dependency đánh dấu `optional` trong POM của thư viện không tự truyền sang consumer. Với Gradle, cách đọc metadata/variant có thể khác Maven; luôn kiểm tra classpath được resolve thực tế.
+**Optional artifacts should not be added "just in case."** To shrink attack surface and image size, declare JSON, repositories, reactive, and cloud SDKs strictly per requirement. In Maven, dependencies marked `optional` in a library's POM do not propagate to consumers. In Gradle, variant/metadata resolution can behave differently from Maven; always inspect the resolved runtime classpath.
 
-**Kiểm tra cả application packaging:** dependency xuất hiện trong `testRuntimeClasspath` nhưng thiếu trong `runtimeClasspath` có thể làm integration test chạy được nhưng production gặp `ClassNotFoundException`. Ngược lại, dependency `test` không nên lọt vào executable archive.
+**Verify application packaging too:** a dependency present in `testRuntimeClasspath` yet absent from `runtimeClasspath` lets integration tests pass while production throws `ClassNotFoundException`. Conversely, `test` dependencies must never leak into the executable archive.
 
-## 9. Khóa phiên bản chưa đủ: kiểm tra integrity, CVE và provenance
+## 9. Locking Versions Is Not Enough: Checking Integrity, CVEs, and Provenance
 
-### 9.1. Ví dụ bảo mật Spring Vault ngày 19/11/2026
+### 9.1. Spring Vault Security Example from 2026-11-19
 
-Theo advisory **CVE-2026-41698**, các phiên bản bị ảnh hưởng có thể xử lý secret path chứa traversal chưa được làm sạch trong một số KV/repository API. Spring công bố bản OSS sửa lỗi trong **4.0.5** và **4.1.2**; với các dòng cũ hơn, cần đối chiếu bản fix và kênh hỗ trợ trong advisory.
+Per advisory **CVE-2026-41698**, affected versions could process unsanitized traversal segments in secret paths in certain KV/repository APIs. Spring released OSS fixes in **4.0.5** and **4.1.2**; for older lines, check the advisory for fixed releases and support channels.
 
-Điều cần kiểm tra cho ứng dụng dùng Spring Cloud Vault:
+What to check in applications using Spring Cloud Vault:
 
-1. **Phiên bản `spring-vault-core` được resolve**, không chỉ Cloud Vault starter hoặc release train.
-2. **Cấu hình Vault Server và quyền token**: nếu token có quyền rộng, lỗ hổng path traversal có tác động nghiêm trọng hơn. Áp dụng least privilege và validate ID/path đến từ input ngoài.
-3. **Version của framework và các dependencies liên quan**, vì một override riêng Core có thể phá vỡ API binary nếu vượt thế hệ.
-4. **Integration test** với KV v1/v2, policy chặn đọc path khác keyspace, Transit/PKI, token/lease và xử lý lỗi.
+1. **The resolved `spring-vault-core` version**, not just the Cloud Vault starter or release train.
+2. **Vault Server configuration and token permissions**: overly broad tokens worsen path-traversal impact. Enforce least privilege and validate IDs/paths from external inputs.
+3. **Framework and companion dependency versions**, since overriding Core alone across generations can break binary APIs.
+4. **Integration tests** covering KV v1/v2, policies blocking reads outside the keyspace, Transit/PKI, tokens/leases, and error handling.
 
-Ví dụ một dòng trong tree mang `spring-cloud-starter-vault-config` phiên bản mới **không chứng minh** Core đã vá. CI nên kiểm tra artifact cụ thể và advisory, rồi review PR nâng BOM/override/lockfile.
+A tree line showing a recent `spring-cloud-starter-vault-config` version **does not prove** Core is patched. CI should inspect the exact artifact and advisory, then review PRs bumping BOMs/overrides/lockfiles.
 
-Nguồn: [Spring Vault 4.0.5 & 4.1.2 release announcement](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/), [Spring Vault CVE-2026-41698 advisory](https://spring.io/security/cve-2026-41698/).
+Sources: [Spring Vault 4.0.5 & 4.1.2 release announcement](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/), [Spring Vault CVE-2026-41698 advisory](https://spring.io/security/cve-2026-41698/).
 
-### 9.2. Gradle dependency verification kiểm tra bytes được tải
+### 9.2. Gradle Dependency Verification Checks Downloaded Bytes
 
-Gradle có cơ chế **dependency verification** riêng với lockfile. Có thể tạo metadata checksum:
+Gradle offers **dependency verification** separate from lockfiles. You can generate checksum metadata:
 
 ```bash
-# Thực hiện trên bộ dependency đã chọn và nguồn repository tin cậy
+# Run against a vetted dependency set and trusted repositories
 ./gradlew --write-verification-metadata sha256 help
 ```
 
-Lệnh tạo hoặc cập nhật `gradle/verification-metadata.xml`. Artifact tải về sau đó được đối chiếu checksum; có thể bổ sung chữ ký `pgp` khi upstream hỗ trợ. **Không tin mù quáng file metadata vừa sinh**: nếu nguồn ban đầu đã bị xâm nhập thì checksum sẽ khóa đúng những bytes xấu đó. Review metadata và key trust, chỉ commit sau khi xác minh nguồn và artifact quan trọng.
+This creates or updates `gradle/verification-metadata.xml`. Future artifact downloads are checked against checksums; `pgp` signatures can be added where upstream provides them. **Never blindly trust freshly generated metadata**: if the initial source was compromised, checksums will lock in those malicious bytes. Review metadata and trusted keys, and commit only after verifying critical sources and artifacts.
 
-**Phân biệt:** `gradle.lockfile` ghi **artifact version**, còn `verification-metadata.xml` kiểm tra **artifact bytes/chữ ký**. Một artifact có checksum hợp lệ vẫn có thể tồn tại lỗ hổng CVE; ngược lại một bản mới an toàn nhưng chưa có checksum được duyệt sẽ khiến CI verification fail.
+**Distinction:** `gradle.lockfile` records **artifact versions**, while `verification-metadata.xml` verifies **artifact bytes/signatures**. An artifact with a valid checksum can still contain a CVE; conversely, a safe new patch without an approved checksum will fail CI verification.
 
-Nguồn: [Gradle – Verifying Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html), [Gradle – Securing Dependencies](https://docs.gradle.org/current/userguide/securing_dependencies.html).
+Sources: [Gradle – Verifying Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html), [Gradle – Securing Dependencies](https://docs.gradle.org/current/userguide/securing_dependencies.html).
 
-### 9.3. SBOM và vulnerability scanning
+### 9.3. SBOM and Vulnerability Scanning
 
-Với hệ thống quản lý secrets, quy trình phát hành có thể tạo **SBOM** cho artifact runtime cuối cùng, đưa qua công cụ kiểm tra lỗ hổng và đối chiếu Spring Security Advisories/NVD theo chính sách tổ chức. SBOM hữu ích để xác định một CVE nằm trong **dependency bắc cầu** không hề được ghi trực tiếp trong POM.
+For secrets-handling systems, release pipelines can generate an **SBOM** for the final runtime artifact, run vulnerability scanners, and cross-check Spring Security Advisories / NVD per organizational policy. SBOMs help uncover CVEs buried in **transitive dependencies** never listed directly in the POM.
 
-Tuy nhiên:
+However:
 
-- Một scanner có thể báo sai hoặc chưa có advisory mới; xác minh version range và điều kiện khai thác trước khi quyết định.
-- Một bản Java JAR được build với BOM cũ nhưng deploy cùng thư viện từ classpath khác cần đối chiếu **runtime image thực tế**.
-- Không suy chỉ vì không có CVE công bố là an toàn tuyệt đối. Kiểm soát token, Vault ACL, TLS và đường dẫn secret vẫn bắt buộc.
+- Scanners can produce false positives or lag behind new advisories; verify affected version ranges and exploitability conditions before acting.
+- A Java JAR built with an older BOM yet deployed alongside libraries from another classpath must be checked against the **actual runtime image**.
+- Never equate zero reported CVEs with absolute safety. Token scoping, Vault ACLs, TLS, and secret path validation remain mandatory.
 
-## 10. Quy trình nâng cấp dependency an toàn trong CI
+## 10. Safe Dependency Upgrade Workflow in CI
 
-Một quy trình có thể áp dụng cho `orders-api` khi cần cập nhật Spring Vault:
+A workflow applicable to `orders-api` when updating Spring Vault:
 
-1. **Chụp trạng thái:** JDK, Boot version, Spring Cloud train, Spring Vault Core, Framework, Jackson, WebFlux, Spring Data, cloud SDK và dependency tree hiện tại. Lưu kết quả trong báo cáo build; không ghi secret vào artifact hay log.
-2. **Chọn BOM tương thích:** không nâng riêng Cloud Vault starter qua thế hệ Boot khác. Khi đổi Boot/Cloud train, so sánh release notes và các API bị deprecated/breaking.
-3. **Đánh giá advisory:** xác định phiên bản Core và patch nhỏ nhất trong **cùng thế hệ tương thích**. Với CVE-2026-41698, kiểm tra 4.0.5 hoặc 4.1.2 và điều kiện ảnh hưởng.
-4. **Cập nhật source of truth:** Maven `dependencyManagement` hoặc Gradle platform/constraint trước; không chỉnh lockfile thủ công. Giữ override chỉ khi cần vá và có lý do.
-5. **Resolve + review:** Maven `dependency:tree`/effective POM/Enforcer; Gradle `dependencyInsight`, `--update-locks` và review `gradle.lockfile`. Kiểm tra dependency bắc cầu của JSON, HTTP, Reactor, SDK.
-6. **Kiểm tra supply chain:** checksum/signature verification khi dùng Gradle, SBOM/vulnerability scan và tính tin cậy của artifact repository.
-7. **Chạy test:** unit tests cho code dùng `VaultOperations`; integration tests với Vault test server cho login theo workload, KV v1/v2, token/lease, Transit, PKI, TLS và ACL.
-8. **Canary/rollout:** theo dõi lỗi login 401/403, TLS handshake, timeout, lease renewal/rotation, HTTP 429/5xx và mức request Vault. Có kế hoạch rollback **cả BOM/lockfile/artifact** cùng nhau.
-9. **Dọn override:** khi BOM mới quản lý patch cần thiết, bỏ constraint hoặc dependencyManagement tạm và tạo lại lockfile; chạy test trước khi merge.
+1. **Snapshot state:** JDK, Boot version, Spring Cloud train, Spring Vault Core, Framework, Jackson, WebFlux, Spring Data, cloud SDKs, and the current dependency tree. Save the output in build artifacts without leaking secrets into logs or artifacts.
+2. **Choose compatible BOMs:** do not bump Cloud Vault starter alone across Boot generations. When changing Boot/Cloud trains, review release notes and deprecated/breaking APIs.
+3. **Evaluate advisories:** determine the smallest patched Core release within the **same compatible generation**. For CVE-2026-41698, check 4.0.5 or 4.1.2 and affected conditions.
+4. **Update the source of truth:** Maven `dependencyManagement` or Gradle platform/constraints first; never hand-edit lockfiles. Keep overrides only while needed for patching and document why.
+5. **Resolve + review:** Maven `dependency:tree` / effective POM / Enforcer; Gradle `dependencyInsight`, `--update-locks`, and `gradle.lockfile` diff review. Inspect transitive JSON, HTTP, Reactor, and SDK dependencies.
+6. **Verify supply chain:** checksum/signature verification with Gradle, SBOM/vulnerability scans, and trusted artifact repositories.
+7. **Run tests:** unit tests for `VaultOperations` logic; integration tests against a test Vault server covering workload login, KV v1/v2, tokens/leases, Transit, PKI, TLS, and ACLs.
+8. **Canary/rollout:** monitor 401/403 login errors, TLS handshakes, timeouts, lease renewal/rotation, HTTP 429/5xx, and Vault request rates. Keep a coordinated rollback plan for **BOM, lockfile, and artifact together**.
+9. **Clean up overrides:** once a newer BOM manages the needed patch, drop temporary constraints or `dependencyManagement` overrides, regenerate lockfiles, and re-test before merging.
 
-### Quy tắc kiểm thử đừng bỏ qua
+### Verification Tests Not to Skip
 
-| Test | Lý do |
+| Test | Why |
 | --- | --- |
-| Khởi động với bộ dependency mới | Phát hiện `NoSuchMethodError` / `NoClassDefFoundError` |
-| Đọc KV v1/v2, bao gồm path không tồn tại | Kiểm tra HTTP/JSON converter và đường dẫn `data/` |
-| Workload auth và token hết hạn | SDK/cloud identity và session manager có thể thay đổi hành vi |
-| Token có policy chỉ đọc một keyspace | Không phụ thuộc vào root token test để che thiếu ACL |
-| Transit encrypt/decrypt hoặc PKI issue | Xác nhận API domain vẫn hoạt động sau nâng Framework/HTTP |
-| Lease gia hạn, rotate hoặc revoke | Build thành công không chứng minh client đang dùng credential mới |
-| Lỗi TLS/timeout/HTTP 403 | Xác định fail-fast, retry có giới hạn và log không chứa secret |
+| Startup with the new dependency set | Catches `NoSuchMethodError` / `NoClassDefFoundError` |
+| KV v1/v2 reads, including nonexistent paths | Verifies HTTP/JSON converters and `data/` path handling |
+| Workload auth and expired token recovery | Cloud identity SDKs and session managers can change behavior |
+| Token with policy restricted to one keyspace | Avoids root-token tests masking missing ACLs |
+| Transit encrypt/decrypt or PKI issue | Confirms domain APIs work after Framework/HTTP upgrades |
+| Lease renewal, rotation, or revocation | A green build does not prove clients adopt new credentials |
+| TLS/timeout/HTTP 403 errors | Confirms fail-fast, bounded retries, and secret-free logs |
 
-## 11. Bảng xử lý sự cố version resolution
+## 11. Version Resolution Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| Bản trong `pom.xml` khác `dependency:tree` | BOM, `dependencyManagement`, mediation | Xem `effective-pom`, tree có `-Dverbose` và rule version |
-| Gradle chọn bản khác khai báo | Platform/constraint, conflict resolution hoặc lockfile | `dependencyInsight` để xem “selection reasons” |
-| Gradle build fail vì lock state | Build script/BOM thay đổi nhưng lock chưa cập nhật | Review thay đổi, chạy `--update-locks` hoặc `--write-locks` đúng configuration |
-| CI và local dùng Core khác nhau | Lockfile chưa commit, khác Gradle/Maven settings, repository hoặc JDK | So sánh wrapper, BOM, lockfile, metadata, runtime classpath |
-| `NoSuchMethodError` Spring Framework | Trộn Spring Framework 6.x với Vault 4.x/Framework 7 | Chọn lại cả Boot/Framework/Vault cùng thế hệ |
-| Jackson class/mapping lỗi | Thiếu Jackson 3, cả Jackson 2/3, module mismatch | Kiểm tra hai groupId và converter thực |
-| `ClassNotFoundException` WebClient | WebFlux optional không có trên runtime | Thêm `spring-webflux` khi dùng `ReactiveVaultTemplate` |
-| Repository không khởi tạo | Thiếu Spring Data KeyValue/Commons hoặc scan sai | Xem tree và `@EnableVaultRepositories` |
-| SDK AWS/GCP auth lỗi | Thiếu SDK tùy chọn hoặc khác API thế hệ | So chữ ký Javadoc và cây dependency của SDK |
-| CVE vẫn bị scanner báo sau khi “nâng Cloud” | Core vẫn resolve bản cũ hoặc BOM override | Kiểm tra artifact `org.springframework.vault:spring-vault-core` thực tế |
-| Maven Enforcer fail nhiều artifact | Nhánh phụ thuộc không hội tụ; BOM/override xung đột | Điều tra từng artifact, không exclude hàng loạt |
-| Build thành công nhưng Vault trả 403 | Workload identity/policy/namespace sai | Kiểm tra Vault role và ACL, không mặc định sửa dependency |
+| Version in `pom.xml` differs from `dependency:tree` | BOM, `dependencyManagement`, mediation | Check `effective-pom`, tree with `-Dverbose`, and version rules |
+| Gradle picks a different version than declared | Platform/constraint, conflict resolution, or lockfile | Run `dependencyInsight` to inspect "selection reasons" |
+| Gradle build fails on lock state | Build script/BOM changed without updating locks | Review changes, run `--update-locks` or `--write-locks` on the right configuration |
+| CI and local resolve different Core versions | Uncommitted lockfile, differing Maven/Gradle settings, repos, or JDK | Compare wrappers, BOMs, lockfiles, metadata, and runtime classpaths |
+| `NoSuchMethodError` in Spring Framework | Mixing Spring Framework 6.x with Vault 4.x / Framework 7 | Re-align Boot/Framework/Vault to the same generation |
+| Jackson class/mapping failures | Missing Jackson 3, mixed Jackson 2/3, module mismatch | Inspect both `groupId`s and active converters |
+| `ClassNotFoundException` for `WebClient` | Optional WebFlux missing at runtime | Add `spring-webflux` when using `ReactiveVaultTemplate` |
+| Repository fails to initialize | Missing Spring Data KeyValue/Commons or wrong scan package | Check dependency tree and `@EnableVaultRepositories` |
+| AWS/GCP auth SDK errors | Missing optional SDK or mismatched API generation | Compare Javadoc signatures and SDK dependency tree |
+| Scanner still flags CVE after "upgrading Cloud" | Core still resolves to old release or BOM override | Inspect resolved `org.springframework.vault:spring-vault-core` |
+| Maven Enforcer fails many artifacts | Non-convergent branches; clashing BOMs/overrides | Investigate per artifact rather than blanket exclusions |
+| Build passes yet Vault returns 403 | Wrong workload identity, policy, or namespace | Check Vault roles and ACLs before blaming dependencies |
 
-## 12. Checklist chốt phiên bản trước khi phát hành
+## 12. Pre-Release Version-Locking Checklist
 
-- [ ] Đã chọn **một bộ** Boot/Framework/Cloud Vault/Spring Vault có hỗ trợ tương thích và được vá.
-- [ ] Tồn tại một nguồn quản lý phiên bản rõ ràng: Maven parent/BOM/`dependencyManagement` hoặc Gradle platforms/constraints.
-- [ ] Dependency bắc cầu đã được xem tại **runtimeClasspath** thực tế, không chỉ đọc direct dependencies.
-- [ ] `spring-vault-core`, Jackson, HTTP client, Reactor/WebFlux, Spring Data và cloud SDK đúng theo tính năng ứng dụng.
-- [ ] Gradle lockfile được tạo, review và commit cho từng module cần khóa; Maven dùng Enforcer/report hoặc quy trình kiểm soát tương đương.
-- [ ] Không dùng wildcard/range/`-SNAPSHOT` tùy tiện cho release production; phiên bản cuối có thể tái lập được.
-- [ ] Có quy trình kiểm tra checksum/signature và vulnerability/SBOM, hiểu rằng lockfile **không** kiểm tra artifact bytes/CVE.
-- [ ] Bản vá Spring Vault đã đối chiếu advisory (gồm CVE-2026-41698 khi thuộc nhánh ảnh hưởng).
-- [ ] Test xác thực theo workload, KV secrets, token/lease, Transit encryption, PKI, xử lý lỗi và TLS đã chạy.
-- [ ] Override bản vá có lý do, chủ sở hữu và kế hoạch gỡ khi BOM cập nhật.
+- [ ] A single **compatible and patched stack** of Boot / Framework / Cloud Vault / Spring Vault is selected.
+- [ ] One clear source of version management exists: Maven parent/BOM/`dependencyManagement` or Gradle platforms/constraints.
+- [ ] Transitive dependencies have been audited on the actual **`runtimeClasspath`**, not just direct declarations.
+- [ ] `spring-vault-core`, Jackson, HTTP client, Reactor/WebFlux, Spring Data, and cloud SDKs match actual application features.
+- [ ] Gradle lockfiles are generated, reviewed, and committed for each locked module; Maven uses Enforcer/reports or equivalent controls.
+- [ ] No wildcards, version ranges, or `-SNAPSHOT` dependencies appear in production releases; builds are reproducible.
+- [ ] Checksum/signature verification and vulnerability/SBOM scanning are in place, recognizing lockfiles do **not** verify artifact bytes or CVEs.
+- [ ] Spring Vault patch level has been checked against advisories (including CVE-2026-41698 when on affected branches).
+- [ ] Tests for workload auth, KV secrets, tokens/leases, Transit encryption, PKI, error handling, and TLS have run and passed.
+- [ ] Any patch override has a documented reason, owner, and removal plan once the BOM updates.
 
-**Ghi nhớ:** **đọc BOM để biết bản được đề xuất, đọc dependency tree để biết bản được chọn, dùng lockfile để giữ ổn định đồ thị, dùng verification để xác minh bytes và đọc advisory để biết bản nào phải vá**. Với Spring Vault, kiểm chứng cuối cùng vẫn là ứng dụng chạy với **Vault token giới hạn quyền**, secret engines cấu hình đúng và vòng đời token/lease được kiểm thử.
+**Key takeaway:** **read the BOM to see recommended versions, inspect the dependency tree to see resolved versions, use lockfiles to stabilize the graph, use verification to validate artifact bytes, and read advisories to know what must be patched.** With Spring Vault, final validation still comes from running the app with a **least-privilege Vault token**, properly configured secrets engines, and tested token/lease lifecycles.
 
-### Tài liệu tham khảo
+### References
 
 1. [Spring Vault – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html)
 2. [Spring Boot – Build Systems and Dependency Management](https://docs.spring.io/spring-boot/reference/using/build-systems.html)
 3. [Spring Cloud – Boot Compatibility](https://spring.io/projects/spring-cloud/)
-4. [Spring Cloud 2026.0.0 GA (20/11/2026)](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/)
-5. [Spring Cloud 2025.1.5 GA (20/11/2026)](https://spring.io/blog/2026/11/20/spring-cloud-2025-1-5-has-been-released/)
+4. [Spring Cloud 2026.0.0 GA (2026-11-20)](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/)
+5. [Spring Cloud 2025.1.5 GA (2026-11-20)](https://spring.io/blog/2026/11/20/spring-cloud-2025-1-5-has-been-released/)
 6. [Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 7. [Maven Dependency Plugin – dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)
 8. [Maven Enforcer – requireUpperBoundDeps](https://maven.apache.org/enforcer/enforcer-rules/requireUpperBoundDeps.html)
@@ -522,5 +522,5 @@ Một quy trình có thể áp dụng cho `orders-api` khi cần cập nhật Sp
 11. [Gradle – Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html)
 12. [Gradle – Platforms](https://docs.gradle.org/current/userguide/platforms.html)
 13. [Gradle – Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html)
-14. [Spring Vault 4.0.5/4.1.2 released (19/11/2026)](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)
+14. [Spring Vault 4.0.5/4.1.2 released (2026-11-19)](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)
 15. [CVE-2026-41698 – Spring Security Advisory](https://spring.io/security/cve-2026-41698/)

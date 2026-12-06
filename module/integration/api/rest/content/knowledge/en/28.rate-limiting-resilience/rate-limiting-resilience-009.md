@@ -1,18 +1,18 @@
-# Backpressure, hàng chờ hữu hạn và từ chối sớm
+# Backpressure, bounded queues, and early rejection
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **backpressure**, **admission control**, **bounded queue** và **load shedding** trong một REST API, đồng thời phân biệt chúng với rate limiting.
-- Dùng tốc độ đến, năng lực xử lý, số request đang chạy, thời gian chờ và định luật Little để ước lượng vì sao hàng chờ dài làm tăng độ trễ.
-- Thiết kế chính sách **từ chối sớm** trước khi hệ thống hết thread, connection, heap hoặc quota downstream; lựa chọn đúng `429`, `503` và `Retry-After`.
-- Tạo giới hạn đồng thời và hàng chờ hữu hạn trong Java/Spring, hiểu sự khác nhau giữa Spring MVC và WebFlux.
-- Kiểm thử quá tải, quan sát metric và phối hợp timeout, retry, idempotency để tránh hiệu ứng khuếch đại lỗi.
+- Explain **backpressure**, **admission control**, **bounded queues**, and **load shedding** in a REST API, and distinguish them from rate limiting.
+- Use arrival rate, processing capacity, active request counts, wait times, and Little's Law to explain why long queues inflate latency.
+- Design **early rejection** policies before exhausting threads, connections, heap, or downstream quotas; choose `429`, `503`, and `Retry-After` properly.
+- Implement concurrency limits and bounded queues in Java/Spring, understanding differences between Spring MVC and WebFlux.
+- Test overload conditions, monitor metrics, and coordinate timeouts, retries, and idempotency to avoid error amplification.
 
-## 1. Bài toán: API vẫn nhận request nhưng không kịp xử lý
+## 1. The problem: the API keeps accepting requests it cannot finish in time
 
-Giả sử một REST API đặt hàng có đường đi:
+Suppose an ordering REST API follows this path:
 
 ```text
 Browser/mobile client
@@ -22,141 +22,141 @@ Browser/mobile client
     → Database, payment service
 ```
 
-Vào ngày bình thường, API xử lý được khoảng 100 request/giây. Khi chiến dịch quảng cáo bắt đầu, 250 request/giây đổ vào, trong khi database vẫn chỉ chịu được khoảng 100 request/giây. Nếu tiếp tục **nhận mọi request rồi đẩy vào hàng chờ không giới hạn**, hệ thống có thể gặp chuỗi sự cố:
+On a typical day, the API completes around 100 requests/second. When a promotional campaign starts, 250 requests/second arrive while the database still sustains only ~100 requests/second. If the system keeps **accepting every request into an unbounded queue**, a chain of failures unfolds:
 
-1. Số request chờ tăng nhanh; latency ở `p95/p99` cao dù CPU chưa chắc luôn 100%.
-2. Thread chờ connection, connection chờ database; các deadline của client hết hạn.
-3. Client retry tạo thêm request, khiến hàng chờ lại dài hơn.
-4. Heap, socket, thread hoặc pool cạn kiệt; cả request hợp lệ và health check đều bị ảnh hưởng.
+1. Queued requests grow rapidly; `p95/p99` latency spikes even when CPU is not necessarily at 100%.
+2. Threads wait on connections, connections wait on the database, and client deadlines expire.
+3. Client retries generate even more requests, lengthening the queue further.
+4. Heap, sockets, threads, or pools exhaust; both valid requests and health checks fail.
 
-**Mục tiêu của resilience không phải xử lý vô hạn request.** Mục tiêu là giữ hệ thống trong vùng có thể phục vụ với thời gian phản hồi dự đoán được, từ chối phần vượt khả năng **càng sớm càng tốt**, và báo cho client cách ứng xử hợp lý.
+**The goal of resilience is not processing infinite requests.** The goal is keeping the system inside a serviceable region with predictable response times, rejecting excess work **as early as possible**, and signaling clients how to behave reasonably.
 
-## 2. Bốn khái niệm dễ bị lẫn
+## 2. Four easily confused concepts
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| **Backpressure** | Bên xử lý chậm làm cách nào báo ngược để bên phát giảm tốc hoặc tạm dừng? | Reactive Streams dùng tín hiệu `request(n)`; consumer đọc từng phần khi sẵn sàng |
-| **Bounded queue** | Có bao nhiêu phần việc được phép chờ? | Executor có 8 worker và tối đa 32 task đang đợi |
-| **Admission control / load shedding** | Khi nào từ chối request mới để giữ dịch vụ sống? | Khi 16 request đang chạy, trả `503` thay vì đợi vô hạn |
-| **Rate limiting** | Mỗi client/tenant được sử dụng bao nhiêu lượt trong một khoảng thời gian? | Mỗi API key tối đa 60 request/phút; vượt hạn mức trả `429` |
+| **Backpressure** | How does a slow consumer signal the producer to slow down or pause? | Reactive Streams uses `request(n)`; consumers pull items when ready |
+| **Bounded queue** | How many work items may wait in line? | Executor with 8 workers and at most 32 queued tasks |
+| **Admission control / load shedding** | When should new requests be rejected to keep the service alive? | When 16 requests are active, return `503` instead of waiting indefinitely |
+| **Rate limiting** | How many calls may each client/tenant make over a time interval? | Max 60 requests/minute per API key; excess returns `429` |
 
-Các cơ chế này có thể phối hợp. Một tenant dù **chưa vượt quota** vẫn có thể nhận `503` khi backend quá tải toàn hệ thống. Ngược lại, backend còn rảnh nhưng một client vượt quota thì vẫn trả `429`. **Rate limit theo thời gian không thay thế concurrency limit**, vì một request chậm có thể chiếm tài nguyên lâu bất thường.
+These mechanisms work together. A tenant **within its quota** can still receive `503` when the backend is globally overloaded. Conversely, an idle backend still returns `429` to a client exceeding its quota. **Time-based rate limits do not replace concurrency limits**, because a single slow request can hold resources unusually long.
 
-Trong HTTP request/response truyền thống, server không có tín hiệu Reactive Streams `request(n)` để điều khiển trực tiếp mọi client ngoài Internet. Vì vậy backpressure ở ranh giới API thường là sự kết hợp của giới hạn kết nối/đồng thời, hàng chờ ngắn, phản hồi quá tải, timeout và hướng dẫn retry. TCP flow control chỉ điều tiết byte trên một kết nối; **không tự bảo vệ** số giao dịch nghiệp vụ đang chạy.
+In traditional HTTP request/response, servers have no Reactive Streams `request(n)` signal to throttle arbitrary Internet clients directly. Thus API-boundary backpressure usually combines connection/concurrency caps, short queues, overload responses, timeouts, and retry guidance. TCP flow control only paces bytes on a single connection; **it does not protect** the number of active business transactions.
 
-## 3. Mô hình tốc độ đến và năng lực xử lý
+## 3. Modeling arrival rate and processing capacity
 
-Ký hiệu:
+Notation:
 
-- `λ` (lambda): tốc độ request đến, đơn vị request/giây.
-- `μ` (mu): tốc độ hoàn thành tối đa bền vững, đơn vị request/giây.
-- `L`: số request trung bình có mặt trong hệ thống (đang xử lý **và** đang chờ).
-- `W`: thời gian trung bình một request ở trong hệ thống.
+- `λ` (lambda): request arrival rate, in requests/second.
+- `μ` (mu): maximum sustainable completion rate, in requests/second.
+- `L`: average number of requests present in the system (both running **and** waiting).
+- `W`: average time a request spends in the system.
 
-Với hệ thống ở **trạng thái ổn định**, định luật Little cho biết:
+In a **steady-state** system, Little's Law states:
 
 \[
 L = \lambda \times W
 \]
 
-Ở trạng thái ổn định, `λ` trong công thức là **tốc độ thông lượng thực tế qua hệ thống**; không được dùng tốc độ request đến cao hơn năng lực hoàn thành khi hàng chờ vẫn đang tăng vô hạn.
+In steady state, `λ` in this formula is the **effective throughput leaving the system**; do not plug in an arrival rate above completion capacity when the queue is growing unboundedly.
 
-Ví dụ khi hệ thống xử lý ổn định 80 request/giây và thời gian trong hệ thống trung bình 0,25 giây:
+For example, when the system steadily serves 80 requests/second with an average residence time of 0.25 seconds:
 
 \[
-L = 80 \times 0{,}25 = 20\ \text{request}
+L = 80 \times 0{,}25 = 20\ \text{requests}
 \]
 
-Nếu 20 request đang chạy/chờ và muốn giảm thời gian lưu trú, cần giảm thời gian xử lý, giảm thời gian chờ hoặc giảm tải vào hệ thống. Chỉ tăng hàng chờ không tăng năng lực của database.
+With 20 requests running/waiting, reducing residence time requires faster processing, shorter queuing, or lower input load. Merely enlarging queues never increases database capacity.
 
-### Khi `λ > μ` trong một đợt đột biến
+### When `λ > μ` during a traffic spike
 
-Giả sử API có năng lực thực tế `μ = 100` request/giây, còn tải đến `λ = 180` request/giây. Nếu nhận mọi việc, backlog tăng xấp xỉ:
+Suppose the API has sustainable capacity `μ = 100` requests/second, while arrivals hit `λ = 180` requests/second. Accepting everything grows the backlog at roughly:
 
 \[
 \Delta Q \approx (\lambda - \mu)\times t = 80t
 \]
 
-Sau 5 giây, khoảng 400 request có thể tích tụ thêm nếu không giới hạn hoặc từ chối. Với hàng chờ tối đa **40 request**, nó có thể đầy trong khoảng `40/80 = 0,5` giây tính từ lúc hàng chờ trống (ước tính bỏ qua biến động ngẫu nhiên và giới hạn tầng khác).
+After 5 seconds, ~400 extra requests accumulate unless capped or rejected. With a max queue of **40 requests**, the queue fills from empty in roughly `40/80 = 0.5` seconds (ignoring random variance and other layer caps).
 
-Nếu backlog đạt 40 và năng lực xử lý 100 request/giây, request cuối hàng chờ có thể phải đợi khoảng `40/100 = 0,4` giây **chỉ để bắt đầu được xử lý**, chưa tính service time và các pool downstream. Queue còn gây **head-of-line blocking**: một công việc rất chậm làm những công việc phía sau đợi lâu.
+Once the backlog hits 40 at 100 requests/second capacity, the last queued request waits roughly `40/100 = 0.4` seconds **just to begin processing**, excluding service time and downstream pools. Queues also suffer **head-of-line blocking**: one very slow task stalls every task behind it.
 
-### Chọn queue từ ngân sách độ trễ
+### Sizing a queue from a latency budget
 
-Nếu SLA đặt ngân sách chờ trong queue tối đa khoảng 200 ms và tốc độ rút hàng chờ bền vững chỉ 100 request/giây, một ước lượng ban đầu:
+If your SLA permits at most ~200 ms of queue wait and sustainable drain rate is 100 requests/second, a rough upper bound is:
 
 \[
 B \lesssim \mu \times W_{\text{queue budget}}
-  = 100 \times 0{,}2 = 20\ \text{request}
+  = 100 \times 0{,}2 = 20\ \text{requests}
 \]
 
-Đây **không phải** công thức bảo đảm `p99` hay kích thước queue tối ưu. Thời gian xử lý, tải nhiều loại request, phân phối đuôi dài và burstiness đều làm kết quả thực tế thay đổi. Hãy bắt đầu với queue ngắn, đo queue wait và tail latency dưới tải thật, rồi điều chỉnh.
+This is **not** a formula guaranteeing `p99` or optimal queue size. Service-time variance, mixed request classes, heavy tails, and burstiness shift real behavior. Start with a short queue, measure queue wait and tail latency under realistic load, and tune accordingly.
 
-## 4. Hàng chờ nằm ở nhiều tầng
+## 4. Queues exist at multiple layers
 
-Một hệ thống có thể có nhiều queue dù nhóm phát triển “không tạo queue” trong code:
+A system can harbor many queues even if developers “never created a queue” in code:
 
-| Tầng | Ví dụ chỗ tích tụ | Rủi ro khi quá lớn |
+| Layer | Example accumulation point | Risk when too large |
 | --- | --- | --- |
-| Gateway/load balancer | Request chưa được chuyển tới backend | Client đợi lâu, deadline hết trước khi ứng dụng thấy request |
-| Web server/Servlet container | Kết nối chờ và request chờ worker thread | Tomcat thread bận, request khác bị kẹt; backlog TCP không đồng nghĩa business queue |
-| Executor trong ứng dụng | `BlockingQueue` của worker pool | Task xếp hàng lâu, tốn bộ nhớ, làm trễ hoặc hết hạn request |
-| HTTP client tới downstream | Pending connection acquisition / connection pool | Thread giữ request nhưng chỉ đang chờ connection |
-| Database/JDBC pool | Chờ kết nối và chờ lock/query | Chậm lan sang mọi endpoint dùng chung pool |
-| Broker/job queue | Message pending/consumer lag | Dữ liệu cũ, chi phí lưu trữ và độ trễ xử lý tăng |
+| Gateway/load balancer | Requests not yet forwarded to backend | Long client waits; deadlines expire before the app ever sees the request |
+| Web server/Servlet container | Pending connections and requests waiting for worker threads | Tomcat threads saturate, blocking other endpoints; TCP backlog is not a business queue |
+| Application executor | Worker pool's `BlockingQueue` | Tasks wait too long, eat RAM, delay or expire requests |
+| Outbound HTTP client | Pending connection acquisition / connection pool | Request threads sit idle just waiting for sockets |
+| Database/JDBC pool | Waiting for connections and locks/queries | Slowness spreads to every endpoint sharing the pool |
+| Broker/job queue | Pending messages/consumer lag | Stale data, rising storage cost, and higher processing delay |
 
-Các tham số như Tomcat `maxThreads`, `maxConnections`, `acceptCount` hoặc HikariCP `maximumPoolSize` có ý nghĩa riêng; **không tham số nào tự là giới hạn đồng thời cho toàn bộ nghiệp vụ**. Ví dụ tăng `maximumPoolSize` từ 20 lên 200 có thể khiến database quá tải mạnh hơn.
+Settings like Tomcat `maxThreads`, `maxConnections`, `acceptCount`, or HikariCP `maximumPoolSize` each serve distinct roles; **no single setting automatically bounds whole-business concurrency**. Raising `maximumPoolSize` from 20 to 200, for instance, can crush the database faster.
 
-Với chuỗi nhiều tầng, cần đặt **ngân sách đồng thời, queue và deadline** cho từng đoạn. Một queue hữu hạn ở executor sẽ có ít tác dụng nếu gateway đã giữ hàng nghìn request trong vài chục giây trước khi chuyển tiếp.
+Across a multi-layer chain, set **concurrency, queue, and deadline budgets** at each hop. A bounded executor queue helps little if the gateway already buffered thousands of requests for tens of seconds before forwarding.
 
-## 5. Ba hành động khi sắp quá tải
+## 5. Three actions when approaching overload
 
-### 5.1. Giảm tốc bằng backpressure khi bên phát hợp tác
+### 5.1. Slowing down with backpressure when producers cooperate
 
-Trong pipeline có khả năng hiểu nhu cầu tiêu thụ, producer giảm phát hoặc dừng đọc trong khi consumer chưa sẵn sàng. Mô hình này tự nhiên với Reactive Streams, nhiều consumer/message broker và một số giao thức streaming.
+In demand-aware pipelines, producers throttle or pause reading whenever consumers are busy. This fits Reactive Streams, message-broker consumers, and certain streaming protocols naturally.
 
 ```mermaid
 flowchart LR
-    P["Producer"] -->|"Phát theo demand"| Q["Buffer hữu hạn"]
+    P["Producer"] -->|"Emits per demand"| Q["Bounded buffer"]
     Q --> C["Consumer"]
-    C -->|"request(n) / ack / tín hiệu lưu lượng"| P
+    C -->|"request(n) / ack / flow signal"| P
 ```
 
-Điều kiện quan trọng: **tín hiệu điều tiết phải đi được tới nguồn sinh tải**. Nếu hệ thống gửi `429`/`503` nhưng client lập tức retry hàng loạt, đó chưa phải backpressure hiệu quả. Nếu upstream là nguồn phát sự kiện nóng không tuân theo demand, vẫn phải có giới hạn buffer và chính sách tràn phù hợp.
+Critical condition: **throttling signals must actually reach the load source**. If the system emits `429`/`503` yet clients immediately retry in bulk, that is not effective backpressure. If upstream is a hot event source ignoring demand, enforce buffer bounds and explicit overflow policies anyway.
 
-### 5.2. Hàng chờ hữu hạn cho burst nhỏ
+### 5.2. Bounded queues for small bursts
 
-Một queue **ngắn** có ích để hấp thụ burst thoáng qua khi thông lượng trung bình vẫn thấp hơn năng lực xử lý. Queue nên có:
+A **short** queue helps absorb brief bursts when average throughput stays below capacity. A queue should have:
 
-- Kích thước tối đa và ranh giới sở hữu rõ ràng.
-- Ngưỡng cảnh báo, metric queue length/queue wait.
-- **Thời hạn chờ**: request đã hết deadline nên bị hủy/loại bỏ trước khi bắt đầu xử lý.
-- Chính sách tràn: từ chối request mới, hoặc bỏ dữ liệu theo quy tắc nghiệp vụ đã được xác định (chỉ an toàn với một số loại stream có thể mất dữ liệu).
+- Explicit maximum capacity and clear ownership boundaries.
+- Alert thresholds and metrics for queue length/wait time.
+- **Wait deadlines**: expired requests should be dropped/canceled before starting work.
+- Overflow policy: reject new requests, or drop data per defined business rules (safe only for loss-tolerant streams).
 
-**Không dùng queue bộ nhớ như bằng chứng “đã tiếp nhận đơn hàng”.** Nếu nghiệp vụ cần chấp nhận lệnh bất đồng bộ, hãy ghi bền vững vào database/outbox/broker được bảo đảm phù hợp, rồi mới trả `202 Accepted`. Trả `202` trước khi lưu bền vững có thể làm mất tác vụ sau restart.
+**Never use an in-memory queue as proof of “order accepted.”** When business logic requires async acceptance, persist durably to a database/outbox/guaranteed broker before returning `202 Accepted`. Returning `202` before durable storage risks losing tasks on restart.
 
-### 5.3. Từ chối sớm khi hết ngân sách
+### 5.3. Rejecting early when budget is exhausted
 
-Khi đã dùng hết slot xử lý, queue hoặc deadline, tốt hơn nên trả thông báo quá tải **trước khi thực hiện side effect**, thay vì nhận request để chờ rồi thất bại muộn.
+Once execution slots, queue space, or deadlines are spent, returning an overload error **before executing side effects** beats queuing requests only to fail late.
 
 ```mermaid
 flowchart TD
-    A["Request đến API"] --> B["Xác thực và lọc cơ bản"]
-    B --> C{"Vượt quota client?"}
-    C -- "Có" --> R["429 + Retry-After nếu phù hợp"]
-    C -- "Không" --> D{"Còn capacity/slot và deadline?"}
-    D -- "Không" --> S["503 + hướng dẫn retry"]
-    D -- "Có" --> E["Thực thi nghiệp vụ"]
-    E --> F["Trả kết quả, giải phóng slot"]
+    A["Request arrives at API"] --> B["Authenticate and basic validation"]
+    B --> C{"Client quota exceeded?"}
+    C -- "Yes" --> R["429 + Retry-After if appropriate"]
+    C -- "No" --> D{"Capacity/slot and deadline left?"}
+    D -- "No" --> S["503 + retry guidance"]
+    D -- "Yes" --> E["Execute business logic"]
+    E --> F["Return result, release slot"]
 ```
 
-Thứ tự chính xác phụ thuộc kiến trúc: gateway có thể rate-limit trước khi chuyển tới backend để tránh chi phí xác thực nặng; ứng dụng vẫn phải **xác thực và phân quyền** request đã được nhận. Điều quan trọng là các bước tốn nhiều tài nguyên và side effect không chạy khi request đã được quyết định từ chối.
+Exact ordering depends on architecture: gateways may rate-limit before forwarding to backends to avoid heavy auth cost; applications must still **authenticate and authorize** accepted requests. The key invariant is that expensive work and side effects never run once rejection is decided.
 
-## 6. Thiết kế phản hồi HTTP khi quá tải
+## 6. Designing HTTP responses on overload
 
-### `429 Too Many Requests`: vượt chính sách của client/tenant
+### `429 Too Many Requests`: client/tenant policy exceeded
 
-`429` phù hợp khi client vượt số request cho phép theo API key, user, IP hoặc tenant:
+`429` fits when a caller exceeds allowed request limits by API key, user, IP, or tenant:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -168,15 +168,15 @@ Cache-Control: no-store
   "type": "https://api.example.com/problems/rate-limit",
   "title": "Too Many Requests",
   "status": 429,
-  "detail": "Bạn đã vượt số lượt gọi API được phép."
+  "detail": "You have exceeded the allowed number of API calls."
 }
 ```
 
-`Retry-After` có thể là **số giây chờ** hoặc **ngày HTTP hợp lệ**. Client nên dùng exponential backoff có jitter và giới hạn tổng số lần thử; không dùng `Retry-After: 5` như lời hứa rằng request chắc chắn thành công sau đúng 5 giây.
+`Retry-After` can be **wait seconds** or a **valid HTTP date**. Clients should apply exponential backoff with jitter and cap total attempts; do not treat `Retry-After: 5` as a guarantee the call will succeed in exactly 5 seconds.
 
-### `503 Service Unavailable`: service đang quá tải hoặc tạm không sẵn sàng
+### `503 Service Unavailable`: service overloaded or temporarily down
 
-`503` là lựa chọn phổ biến khi không còn capacity nhận request vì pool/downstream/queue bão hòa:
+`503` is the standard choice when capacity is exhausted across saturated pools, downstreams, or queues:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -188,27 +188,27 @@ Cache-Control: no-store
   "type": "https://api.example.com/problems/overloaded",
   "title": "Service Unavailable",
   "status": 503,
-  "detail": "Dịch vụ đang quá tải, hãy thử lại sau."
+  "detail": "Service is overloaded, please try again later."
 }
 ```
 
-Không phải `503` nào cũng nên tự động retry: client phải tính **deadline**, độ idempotent và ngân sách retry. Header `Retry-After` là tùy chọn; nếu server không biết thời gian hồi phục, tránh đưa ra số giây giả chính xác. Đặc biệt, phản hồi overload phải đơn giản, ít tốn tài nguyên và không lộ cấu trúc hệ thống nội bộ.
+Not every `503` should auto-retry: clients must factor in **deadlines**, idempotency, and retry budgets. `Retry-After` is optional; if the server cannot predict recovery time, avoid fabricating false precision. Keep overload responses lightweight and free of internal topology details.
 
-### Các status không nên tráo đổi
+### Statuses you should not swap
 
-| Mã | Dùng khi nào | Không nên dùng để |
+| Code | When to use | Never use to |
 | --- | --- | --- |
-| `429` | Client/tenant vượt hạn mức | Thay cho mọi lỗi database chung |
-| `503` | Server tạm không sẵn sàng do overload/bảo trì | Che giấu lỗi validation/authorization |
-| `504` | Gateway/proxy không nhận được phản hồi upstream kịp hạn | Chủ động từ chối một request chưa được xếp xử lý |
-| `408` | Server timeout khi nhận request từ client | Báo hàng chờ nghiệp vụ đầy |
-| `202` | Tác vụ thực sự đã được **chấp nhận để xử lý sau** | Báo thành công khi task mới nằm trong RAM và có thể mất |
+| `429` | Client/tenant exceeded limit | Replace general database errors |
+| `503` | Server temporarily unavailable from overload/maintenance | Hide validation/authorization failures |
+| `504` | Gateway/proxy did not get upstream response in time | Proactively reject an unqueued request |
+| `408` | Server timed out receiving client's request | Signal a full business queue |
+| `202` | Task was genuinely **accepted for deferred processing** | Signal success while task sits volatile in RAM |
 
-Nếu frontend cần thông tin lỗi có cấu trúc, nên áp dụng **Problem Details** (`application/problem+json`, RFC 9457) theo hợp đồng OpenAPI. Một `503` trả về bởi gateway cũng cần có CORS header thích hợp nếu browser hợp lệ phải đọc response; tránh để client chỉ thấy lỗi CORS mơ hồ.
+When frontends need structured errors, use **Problem Details** (`application/problem+json`, RFC 9457) per OpenAPI contract. Gateway-emitted `503`s also need proper CORS headers if browser clients must read them, rather than surfacing opaque CORS errors.
 
-## 7. Java/Spring MVC: giới hạn đồng thời và trả `503` ngay
+## 7. Java/Spring MVC: limiting concurrency and returning `503` immediately
 
-Một cơ chế đơn giản để bảo vệ một endpoint blocking là **`Semaphore.tryAcquire()` không chờ**. Mỗi request đã được nhận chiếm một slot trong thời gian xử lý; hết slot thì trả `503`. Ví dụ Spring MVC:
+A straightforward guard for a blocking endpoint is **non-blocking `Semaphore.tryAcquire()`**. Each admitted request holds one permit during execution; if none remain, return `503`. Spring MVC example:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -237,7 +237,7 @@ public class ReportController {
         if (!slots.tryAcquire()) {
             ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.SERVICE_UNAVAILABLE,
-                "Capacity xử lý báo cáo đã đầy."
+                "Report processing capacity is full."
             );
             problem.setTitle("Service Unavailable");
 
@@ -257,21 +257,21 @@ public class ReportController {
 }
 ```
 
-Ví dụ giả định đã có `ReportService` và `ReportDto`, cùng Spring Boot/Spring Framework hỗ trợ `ProblemDetail`. Việc ánh xạ `404` nếu báo cáo không tồn tại vẫn cần xử lý theo hợp đồng endpoint. Thời gian `Retry-After: 2` chỉ là giá trị minh họa; nên dựa trên chính sách/cơ chế phục hồi thực tế.
+Assumes `ReportService` and `ReportDto` exist and Spring Boot/Framework supports `ProblemDetail`. Still map `404` when a report does not exist per endpoint contract. `Retry-After: 2` is illustrative; base it on real recovery policies.
 
-**Vì sao dùng `tryAcquire()` thay vì `acquire()`?** `acquire()` chặn worker thread cho tới khi có slot; nhiều request mới vẫn có thể chất đống, làm cạn thread pool. `tryAcquire()` trả ngay nếu không còn năng lực; `finally` giúp trả slot cả khi nghiệp vụ ném exception.
+**Why `tryAcquire()` instead of `acquire()`?** `acquire()` blocks worker threads waiting for a slot; incoming requests keep piling up and exhaust the thread pool. `tryAcquire()` fails fast when out of capacity; `finally` releases the slot even if business logic throws.
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- `Semaphore` là **trên một instance JVM/controller singleton**. Nếu chạy 5 replica, mỗi replica 16 slot thì tổng có thể đạt khoảng 80 request đồng thời. Muốn giới hạn toàn cụm hoặc theo tenant, cần cơ chế ở gateway/distributed limiter hoặc chia ngân sách theo replica.
-- Slot chỉ kiểm soát công việc **sau khi request vào controller**; Tomcat, ingress hoặc connection pool có thể đã tích tụ request ở phía trước. Bảo vệ đầu vào còn cần cấu hình queue/connection ở những tầng đó.
-- Với endpoint bất đồng bộ, không được giải phóng permit ngay khi trả `CompletableFuture` hoặc bắt đầu publisher: phải giải phóng **khi công việc thật hoàn tất/cancel**, đúng một lần. Mẫu `try/finally` ở trên dành cho xử lý blocking đồng bộ.
-- Đặt limit theo tài nguyên đắt nhất: nếu phần lớn request chờ JDBC, concurrency budget phải xét `maximumPoolSize`, query time và downstream quota; 16 chỉ là số minh họa.
-- Tiếp tục áp dụng authentication, authorization và idempotency; giới hạn đồng thời không phải cơ chế bảo mật thay thế.
+- `Semaphore` is **scoped to one JVM/controller singleton**. Across 5 replicas with 16 slots each, cluster concurrency reaches ~80. Cluster-wide or per-tenant limits require gateways, distributed limiters, or per-replica budget splitting.
+- Slots only guard work **after entering the controller**; Tomcat, ingress, or connection pools can already queue upstream. Configure queue/connection limits at those layers too.
+- On async endpoints, never release the permit upon returning `CompletableFuture` or starting a publisher: release **once when the real work finishes/cancels**. The `try/finally` above fits synchronous blocking execution only.
+- Size limits around the scarcest resource: if requests block mostly on JDBC, concurrency budgets must respect `maximumPoolSize`, query times, and downstream quotas; 16 is purely illustrative.
+- Continue enforcing authentication, authorization, and idempotency; concurrency limits are not security replacements.
 
-### Hàng chờ hữu hạn trong executor Java
+### Bounded queues in Java executors
 
-Với công việc có thể chờ ngắn, `ThreadPoolExecutor` cho phép đặt số worker và `BlockingQueue` giới hạn:
+For tasks tolerating brief waits, `ThreadPoolExecutor` lets you cap workers and provide a bounded `BlockingQueue`:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -288,22 +288,22 @@ ThreadPoolExecutor pool = new ThreadPoolExecutor(
 try {
     pool.execute(() -> processJob());
 } catch (RejectedExecutionException overloaded) {
-    // Chuyển thành tín hiệu từ chối phù hợp ở ranh giới HTTP.
-    // Không khẳng định job đã được chấp nhận khi submit thất bại.
+    // Translate into an appropriate rejection at the HTTP boundary.
+    // Never claim the job was accepted if submission failed.
 }
 ```
 
-`8` worker + `32` phần việc chờ nghĩa là tại một thời điểm pool này thường chứa tối đa khoảng 40 task được nhận (không tính lớp khác). `AbortPolicy` **ném `RejectedExecutionException`** khi pool đã hết chỗ hoặc bị shutdown. Handler phải chuyển lỗi này thành outcome có ý nghĩa; tránh để rơi thành `500` khó hiểu.
+`8` workers + `32` queued items means this pool holds at most ~40 accepted tasks at once (excluding outer layers). `AbortPolicy` **throws `RejectedExecutionException`** when full or shut down. Handlers must map this to a meaningful outcome rather than letting an obscure `500` leak out.
 
-**Cảnh báo:** `Executors.newFixedThreadPool(8)` mặc định dùng queue **không giới hạn hữu hạn do ứng dụng đặt**, dễ khiến hàng chờ tăng lâu dài. `CallerRunsPolicy` khiến thread gửi việc tự chạy task khi pool đầy, đôi khi tạo backpressure trong pipeline nội bộ nhưng có thể chặn servlet thread và khiến toàn API bị kéo chậm. `DiscardPolicy`/`DiscardOldestPolicy` có thể âm thầm làm mất việc; chỉ dùng nếu nghiệp vụ cho phép bỏ dữ liệu và có khả năng quan sát rõ.
+**Warning:** `Executors.newFixedThreadPool(8)` defaults to an **application-unbounded queue**, allowing unbounded backlog growth. `CallerRunsPolicy` forces the submitting thread to execute the task when full—creating backpressure in internal pipelines, yet potentially blocking servlet threads and stalling the entire API. `DiscardPolicy`/`DiscardOldestPolicy` silently drop work; use only if data loss is acceptable and well-monitored.
 
-Khi dùng Spring `ThreadPoolTaskExecutor`, đặt `corePoolSize`, `maxPoolSize`, `queueCapacity` và rejected execution handler một cách chủ đích. Nếu dùng `@Async`, xử lý `TaskRejectedException` ở nơi nhận request, không trả `202` nếu task chưa được lưu bền vững. Hàng chờ hữu hạn trong JVM dùng cho công việc tạm có thể thất bại khi restart, vì vậy không thay thế broker/database cho tác vụ cần bảo đảm xử lý.
+With Spring's `ThreadPoolTaskExecutor`, explicitly set `corePoolSize`, `maxPoolSize`, `queueCapacity`, and rejected-execution handler. With `@Async`, handle `TaskRejectedException` at request entry and never return `202` unless durably stored. In-JVM bounded queues suit transient work that can tolerate restart loss, never replacing durable brokers/databases for guaranteed tasks.
 
-## 8. Reactive Streams/WebFlux: backpressure đến đâu?
+## 8. Reactive Streams/WebFlux: how far does backpressure go?
 
-Reactive Streams có thể truyền `demand` từ subscriber về publisher để nguồn phát **chỉ cấp thêm dữ liệu khi phía nhận còn khả năng tiêu thụ**. Với `Flux` hoặc `Mono` trên WebFlux, điều này hữu ích khi xử lý luồng sự kiện, streaming response hoặc downstream có hỗ trợ reactive.
+Reactive Streams propagates `demand` from subscriber to publisher so producers **emit items only as fast as consumers can process them**. With `Flux` or `Mono` in WebFlux, this helps event streams, streaming responses, and reactive downstreams.
 
-Ví dụ với một nguồn sự kiện nhanh hơn người đọc:
+Example with a source faster than its reader:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -312,42 +312,42 @@ Flux<Event> bounded = eventSource
     .onBackpressureBuffer(128);
 ```
 
-Ở đây `eventSource` là một `Flux<Event>` đã được định nghĩa. Bộ đệm có giới hạn **128 phần tử**; nếu producer phát vượt khả năng tiêu thụ và buffer đầy, toán tử có thể phát tín hiệu overflow error, **không** tạo bộ đệm vô hạn. `onBackpressureError()` là lựa chọn khác khi không muốn đệm thêm.
+Here `eventSource` is an existing `Flux<Event>`. The buffer caps at **128 elements**; if the producer outruns consumption and fills it, the operator signals an overflow error **rather than** buffering infinitely. `onBackpressureError()` is an alternative when zero buffering is desired.
 
-Nhưng cần hiểu ba ranh giới:
+Understand three boundaries:
 
-1. **Publisher hợp tác** với `request(n)` có thể tự giảm tốc; một “hot source” không tuân theo demand có thể gây overflow dù đã dùng reactive operator.
-2. WebFlux **không tự giới hạn số HTTP request mới** chỉ vì bên trong dùng `Flux`; vẫn cần admission control, timeout, connection limit và ngân sách downstream.
-3. Nếu gọi JPA/JDBC blocking bên trong event-loop WebFlux, backpressure của Flux không biến lời gọi đó thành non-blocking; phải dùng driver/phương pháp phù hợp hoặc tách blocking work sang scheduler có giới hạn.
+1. **Cooperating publishers** honoring `request(n)` can throttle; a “hot source” ignoring demand can still overflow despite reactive operators.
+2. WebFlux **does not automatically cap inbound HTTP requests** just because handlers use `Flux`; you still need admission control, timeouts, connection limits, and downstream budgets.
+3. Calling blocking JPA/JDBC inside WebFlux event loops prevents `Flux` backpressure from making them non-blocking; use reactive drivers or isolate blocking work on a bounded scheduler.
 
-Khi server đã bắt đầu streaming response, có thể không còn cơ hội trả một response HTTP `503` hoàn chỉnh. Hãy **kiểm tra capacity trước khi commit response**, và định nghĩa rõ cách kết thúc stream hoặc báo lỗi trong giao thức khi overflow xảy ra giữa chừng.
+Once the server begins streaming a response, sending a clean HTTP `503` may no longer be possible. **Check capacity before committing responses**, and define how mid-stream overflows terminate or report protocol-level errors.
 
-## 9. Deadline, retry và idempotency phải phối hợp
+## 9. Deadlines, retries, and idempotency must work together
 
-**Timeout** là giới hạn thời gian; **queue capacity** là giới hạn số công việc được phép chờ; **concurrency capacity** là giới hạn số công việc cùng xử lý. Ba giới hạn phục vụ các mục tiêu khác nhau và nên được phối hợp.
+**Timeout** caps time; **queue capacity** caps waiting tasks; **concurrency capacity** caps active tasks. All three address distinct dimensions and must align.
 
-Ví dụ một request có deadline tổng 800 ms:
+Example request with an 800 ms total deadline:
 
-| Phần việc | Ngân sách minh họa |
+| Phase | Illustrative budget |
 | --- | ---: |
-| Gateway, xác thực, routing | 80 ms |
-| Chờ slot/queue ngắn | 100 ms |
+| Gateway, auth, routing | 80 ms |
+| Short slot/queue wait | 100 ms |
 | REST service + database/downstream | 550 ms |
-| Dự phòng network/serialize | 70 ms |
-| **Tổng** | **800 ms** |
+| Network/serialization slack | 70 ms |
+| **Total** | **800 ms** |
 
-Nếu request đã đợi 650 ms trong queue, tiếp tục xử lý một nghiệp vụ mất 500 ms thường vô ích đối với client có deadline 800 ms. Hệ thống nên loại bỏ request hết hạn trước side effect nếu có thể; khi phải hủy thao tác đang chạy, cần hiểu giới hạn cancellation của JDBC/HTTP client và ranh giới transaction.
+If a request waited 650 ms in a queue, starting a 500 ms business flow is usually futile against an 800 ms client deadline. Drop expired requests before side effects wherever possible; when canceling running work, know JDBC/HTTP cancellation limits and transaction boundaries.
 
-### Retry storm
+### Retry storms
 
-Giả sử 1.000 client cùng nhận `503 Retry-After: 2` rồi đồng loạt thử lại đúng 2 giây sau. Spike mới có thể tệ như spike cũ. Client cần:
+Suppose 1,000 clients get `503 Retry-After: 2` and all retry together exactly 2 seconds later. The new spike can rival the original one. Clients must enforce:
 
-- **Exponential backoff có jitter**, đồng thời tuân thủ hướng dẫn `Retry-After` khi được cung cấp.
-- Số lần thử tối đa, **deadline tổng**, giới hạn lượng retry trên mỗi tầng.
-- Chỉ retry khi method/operation an toàn hoặc đã có cơ chế **idempotency** được backend bảo đảm.
-- Không retry ồ ạt ở cả gateway, service A và service B cho cùng một request.
+- **Exponential backoff with jitter**, while honoring `Retry-After` when provided.
+- Max attempts, **overall deadline**, and per-layer retry limits.
+- Retrying only safe methods/operations or endpoints with backend-guaranteed **idempotency**.
+- Never multiplying retries across gateway, Service A, and Service B for one request.
 
-Ví dụ `GET /api/products` là request an toàn theo chuẩn HTTP và thường có thể thử lại trong ngân sách hợp lý. Với `POST /api/orders`, timeout có thể xảy ra **sau khi đơn hàng được tạo nhưng trước khi response tới client**. Nếu retry không có khóa idempotency, server có thể tạo hai đơn.
+For example, `GET /api/products` is HTTP-safe and normally retryable within budget. With `POST /api/orders`, a timeout can occur **after order creation but before the response reaches the client**. Retrying without an idempotency key can create two orders.
 
 ```http
 POST /api/orders HTTP/1.1
@@ -357,40 +357,40 @@ Idempotency-Key: 8a1b5db1-8e62-4d0b-9304-96cb8ca9dc40
 {"productId":42,"quantity":1}
 ```
 
-Backend cần quy định phạm vi khóa (user/tenant + key), thời hạn lưu, kiểm tra payload tương ứng và lưu kết quả atomically với side effect hoặc cơ chế tương đương. Header `Idempotency-Key` chỉ có tác dụng khi **API thực sự triển khai semantics** này. Ưu tiên từ chối sớm khi chưa thực hiện side effect; một khi nghiệp vụ đã bắt đầu, cần biết rõ kết quả/khả năng replay.
+The backend must scope keys (user/tenant + key), enforce retention TTLs, verify payload equivalence, and persist results atomically with side effects or via an equivalent guarantee. `Idempotency-Key` headers only work when **the API actually implements those semantics**. Prefer rejecting early before side effects; once business execution begins, track clear status/replayability.
 
-## 10. Quan sát, vận hành và xác minh
+## 10. Observability, operations, and verification
 
-Giới hạn nào cũng cần metric và alert để phân biệt “đã bảo vệ thành công” với “không phục vụ đủ nhu cầu”:
+Every limit needs metrics and alerts to tell “successfully protected” apart from “under-provisioned”:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Request arrival rate, completion rate | Biết tải đến có vượt thông lượng bền vững không |
-| In-flight requests theo endpoint/tenant | Có gần hết concurrency budget không |
-| Queue depth, queue wait `p50/p95/p99` | Độ trễ bị giấu ở hàng chờ bao lâu |
-| Rejection count/rate `429`, `503` theo nguyên nhân | Thiếu quota của client hay overload thực |
-| Request latency `p95/p99` theo cả thành công/thất bại | Đánh giá chất lượng trả lời, tránh chỉ nhìn trung bình |
-| Pool active/idle/pending (HTTP/JDBC/executor) | Tìm nút thắt thực sự |
-| Timeout, cancellation, retry attempts, downstream errors | Phát hiện hiệu ứng khuếch đại lỗi |
-| Accepted async jobs, completed jobs, age/lag | Với `202`, biết hàng đợi công việc có được xử lý hay không |
+| Request arrival rate, completion rate | Shows whether incoming load exceeds sustainable throughput |
+| In-flight requests by endpoint/tenant | Shows proximity to concurrency budgets |
+| Queue depth, queue wait `p50/p95/p99` | Reveals how much latency hides in queues |
+| `429`, `503` rejection counts/rates by cause | Distinguishes client quota limits from true overload |
+| Request latency `p95/p99` split by success/failure | Evaluates real response quality beyond averages |
+| Pool active/idle/pending (HTTP/JDBC/executor) | Pinpoints the true bottleneck |
+| Timeouts, cancellations, retry attempts, downstream errors | Detects failure amplification |
+| Accepted async jobs, completed jobs, age/lag | For `202`, confirms queued jobs actually drain |
 
-Đừng chỉ tăng queue khi thấy `503` nhiều. Hãy kiểm tra throughput thực, nguyên nhân nghẽn (CPU, database, lock, third-party, connection pool) rồi chọn tăng capacity, giảm service time, áp dụng caching, chia tải, giảm lưu lượng hoặc giới hạn tenant. Nếu giới hạn quá thấp thì từ chối không cần thiết; nếu quá cao thì latency và lỗi dây chuyền tăng. Cần đo đường cong **latency - throughput - rejection** dưới tải có kiểm soát.
+Do not blindly enlarge queues when `503`s rise. Inspect actual throughput and bottlenecks (CPU, database, locks, third parties, connection pools), then scale capacity, cut service time, cache, shard load, shed traffic, or throttle tenants. Limits set too low trigger needless rejections; set too high, latency and cascading errors spike. Measure the **latency–throughput–rejection** curve under controlled load.
 
-### Kịch bản kiểm thử HTTP và tải
+### HTTP and load test scenarios
 
-1. **Tải dưới ngưỡng:** endpoint hoạt động bình thường, không phát `429/503` vô cớ, `p95` đạt mục tiêu.
-2. **Burst ngắn:** queue không vượt kích thước đã đặt; latency tăng trong ngân sách, rồi phục hồi khi burst hết.
-3. **Tải kéo dài > capacity:** in-flight và queue dừng tăng tại giới hạn, có phản hồi `503` sớm; không cạn heap/thread.
-4. **Client vượt quota nhưng hệ thống rảnh:** trả `429` đúng đối tượng; tenant khác vẫn phục vụ.
-5. **Downstream chậm hoặc không phản hồi:** timeout và circuit/bulkhead policy giới hạn ảnh hưởng; request hết deadline không tiếp tục chờ mãi.
-6. **Retry và idempotency:** nhiều lần thử cùng `Idempotency-Key` không tạo side effect trùng; retry không vượt budget.
-7. **Nhiều replica:** đo tổng concurrency thực và mức cân bằng; local semaphore không tự tạo hạn mức toàn cluster.
+1. **Sub-capacity load:** endpoint stays healthy, emits zero spurious `429/503`, `p95` meets target.
+2. **Short burst:** queue stays within configured bounds; latency stays in budget and recovers after the burst.
+3. **Sustained load > capacity:** in-flight and queue plateau at limits with fast `503` responses; no heap/thread exhaustion.
+4. **One client over quota while system is idle:** `429` targets only the offending caller; other tenants stay unaffected.
+5. **Slow or unresponsive downstream:** timeouts and circuit/bulkhead policies contain damage; expired requests stop waiting.
+6. **Retries and idempotency:** repeated attempts with the same `Idempotency-Key` create zero duplicate side effects; retries stay within budget.
+7. **Multiple replicas:** measure total cluster concurrency and load balance; local semaphores do not create cluster-wide caps.
 
-`curl` hữu ích để kiểm tra status và header nhưng **không phải công cụ đo tải đồng thời**. Hãy dùng k6/Gatling/JMeter hoặc công cụ tương đương với kịch bản có ramp-up, spike và soak; báo cáo cả tỉ lệ từ chối lẫn latency phía client. Không nhầm việc trả nhiều `503` nhanh với tăng thông lượng phục vụ thành công.
+`curl` helps check status codes and headers, yet is **not a concurrent load-testing tool**. Use k6/Gatling/JMeter or equivalents with ramp-up, spike, and soak profiles, reporting both rejection rates and client-side latency. Never mistake fast `503` rejections for successful business throughput.
 
-### Unit test: chứng minh queue hữu hạn từ chối task thứ ba
+### Unit test: proving a bounded queue rejects the third task
 
-Ví dụ JUnit 5 sau kiểm tra hành vi thật của `ThreadPoolExecutor`: một task đang chạy, một task nằm trong queue có dung lượng 1, task thứ ba bị từ chối.
+This JUnit 5 example verifies real `ThreadPoolExecutor` behavior: one running task, one task waiting in a capacity-1 queue, and the third task rejected.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -424,9 +424,9 @@ class BoundedQueueTest {
             });
             assertTrue(started.await(5, TimeUnit.SECONDS));
 
-            pool.execute(() -> { /* task thứ hai đang chờ */ });
+            pool.execute(() -> { /* second task waiting in queue */ });
             assertThrows(RejectedExecutionException.class,
-                () -> pool.execute(() -> { /* task thứ ba */ }));
+                () -> pool.execute(() -> { /* third task */ }));
         } finally {
             release.countDown();
             pool.shutdownNow();
@@ -435,25 +435,25 @@ class BoundedQueueTest {
 }
 ```
 
-Test này chứng minh cơ chế bounded queue tại cấp JDK; nó **không** chứng minh API trả `503` hay nhanh dưới tải. Ở mức tích hợp Spring, cần kiểm tra handler chuyển rejection đúng thành `503`, không có side effect khi bị từ chối và không rò permit khi service ném lỗi. Nếu kiểm thử concurrency thực, dùng latch/controllable fake downstream để tạo tải có thể lặp lại thay vì chỉ `Thread.sleep()`.
+This proves bounded queuing at the JDK level; it does **not** prove the HTTP API returns `503` or stays fast under load. At the Spring integration level, verify handlers map rejections to `503`, rejected calls cause zero side effects, and failing services never leak permits. For concurrency tests, use latches and controllable fake downstreams for repeatability rather than relying solely on `Thread.sleep()`.
 
-## 11. Bài tập thực hành
+## 11. Practice exercises
 
-**Bài 1 — Tính backlog.** Một endpoint hoàn thành bền vững 60 request/giây, nhưng tải đến là 150 request/giây liên tục trong 4 giây. Nếu nhận tất cả, backlog tăng xấp xỉ bao nhiêu? Nếu đặt queue tối đa 45, bao lâu queue đầy từ mức trống (bỏ qua biến động ngẫu nhiên)? Nếu ngân sách chờ là 300 ms, ước lượng queue budget theo tốc độ rút hàng chờ là bao nhiêu?
+**Exercise 1 — Calculating backlog.** An endpoint sustains 60 requests/second while arriving load holds at 150 requests/second for 4 seconds. If all requests are accepted, roughly how much backlog accumulates? With a max queue of 45, how fast does it fill from empty (ignoring random jitter)? With a 300 ms wait budget, what queue size does the drain rate suggest?
 
-*Gợi ý đáp án:* Backlog tăng `(150 - 60) × 4 = 360` request; queue 45 đầy trong khoảng `45/90 = 0,5` giây; ngân sách chờ 300 ms gợi ý `B ≲ 60 × 0,3 = 18` request, cần kiểm chứng bằng load test.
+*Answer hints:* Backlog grows by `(150 - 60) × 4 = 360` requests; a queue of 45 fills in ~`45/90 = 0.5` seconds; a 300 ms budget suggests `B ≲ 60 × 0.3 = 18` requests, to be validated via load testing.
 
-**Bài 2 — Chọn HTTP status.** Hãy phân loại từng tình huống: (a) API key đã vượt 100 request/phút, (b) toàn bộ connection tới database đang bão hòa, (c) gateway không nhận phản hồi từ service phụ trợ trước timeout, (d) tác vụ export đã được ghi bền vững để chạy sau. Với mỗi trường hợp, xác định status, header quan trọng và hành vi client phù hợp.
+**Exercise 2 — Choosing HTTP status.** Classify each case: (a) API key exceeded 100 requests/minute, (b) all database connections are saturated, (c) gateway receives no response from helper service before timeout, (d) export task was durably persisted for deferred execution. Specify status, key headers, and proper client behavior.
 
-*Gợi ý đáp án:* (a) `429`, (b) `503`, (c) `504`, (d) `202` kèm đường dẫn theo dõi trạng thái công việc nếu API thiết kế job resource.
+*Answer hints:* (a) `429`, (b) `503`, (c) `504`, (d) `202` with a job status tracking URI if the API models job resources.
 
-**Bài 3 — Bảo vệ Spring REST API.** Dùng `Semaphore` giới hạn tối đa 8 request tạo báo cáo đồng thời. Request thứ chín trả `503` ngay khi không có slot; mọi đường đi thành công hoặc exception đều giải phóng slot đúng một lần. Viết test bao gồm downstream giả lập bị chặn và kiểm tra rằng request bị từ chối không gọi service.
+**Exercise 3 — Protecting a Spring REST API.** Use `Semaphore` to cap concurrent report-generation requests at 8. The 9th immediately returns `503` when no slot is free; both success and exception paths release the slot once. Write a test with a latched fake downstream verifying rejected requests never invoke the service.
 
-**Bài 4 — Tránh retry storm.** Client gọi `POST /api/orders` qua gateway, đôi lúc nhận timeout và `503`. Đề xuất chính sách retry theo deadline, exponential backoff + jitter, `Retry-After` và `Idempotency-Key`. Nêu nơi lưu kết quả idempotency và xử lý khi payload khác nhau nhưng sử dụng cùng key.
+**Exercise 4 — Avoiding retry storms.** A client calls `POST /api/orders` through a gateway, occasionally hitting timeouts and `503`. Propose a retry policy using deadlines, exponential backoff + jitter, `Retry-After`, and `Idempotency-Key`. State where idempotency records live and how to handle mismatched payloads reusing the same key.
 
-**Tiêu chí tự đánh giá:** Bạn giải thích được vì sao **hàng chờ có giới hạn + từ chối sớm** thường bảo vệ trải nghiệm tốt hơn queue không giới hạn; chọn đúng status HTTP; đặt limit theo bottleneck thật; kiểm chứng bằng metric, load test và test idempotency.
+**Self-assessment criteria:** You can explain why **bounded queues + early rejection** protect user experience better than unbounded queues, choose accurate HTTP statuses, size limits around real bottlenecks, and verify with metrics, load tests, and idempotency tests.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 9110 — HTTP Semantics (503, Retry-After)](https://www.rfc-editor.org/rfc/rfc9110)
 - [RFC 6585 — Additional HTTP Status Codes (429)](https://www.rfc-editor.org/rfc/rfc6585)

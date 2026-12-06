@@ -1,30 +1,30 @@
-# Chọn cột cần thiết thay vì lấy dữ liệu không dùng
+# Selecting Only Necessary Columns Instead of Fetching Unused Data
 
-> **Chương:** Hiệu năng  
-> **Phạm vi:** Ứng dụng Java truy cập cơ sở dữ liệu quan hệ bằng **JDBC**, `DataSource`, `PreparedStatement` và `ResultSet`. Ví dụ dùng Java 17+ và PostgreSQL để minh họa; nguyên tắc chọn cột áp dụng rộng rãi, còn kế hoạch thực thi và cách driver truyền dữ liệu phụ thuộc DBMS/phiên bản.
+> **Chapter:** Performance  
+> **Scope:** Java applications accessing relational databases with **JDBC**, `DataSource`, `PreparedStatement`, and `ResultSet`. Examples use Java 17+ and PostgreSQL for illustration; the column-selection principle applies broadly, while exact execution plans and how drivers transfer data depend on the DBMS and version.
 
-Trang danh sách sản phẩm chỉ cần **mã, tên và giá**. Tuy nhiên, câu truy vấn đang dùng `SELECT *` nên database có thể trả cả mô tả dài, thông tin nội bộ và một cột tài liệu PDF vài megabyte. DAO chỉ gọi ba getter trên `ResultSet`, nhưng điều đó **không đồng nghĩa** các cột còn lại chưa được truy vấn, chưa được truyền về hoặc không dùng tài nguyên.
+A product listing page only needs **ID, name, and price**. However, the query uses `SELECT *`, so the database may also return long descriptions, internal notes, and a multi-megabyte PDF manual column. The DAO only calls three getters on `ResultSet`, yet that **does not mean** the remaining columns were not queried, not transferred over the wire, or consumed no resources.
 
-Tối ưu đầu tiên không nhất thiết là thêm connection pool, tăng `fetchSize` hay viết code Java phức tạp. Hãy hỏi: **use case thực sự cần những cột nào?** Chọn đúng các cột đó trong SQL (*projection*) giúp giảm dữ liệu trung gian, giảm ràng buộc giữa tầng dữ liệu và schema, đồng thời tạo cơ hội để DBMS dùng kế hoạch truy vấn hiệu quả hơn.
+The first optimization is not necessarily enlarging the connection pool, raising `fetchSize`, or writing complex Java code. Ask: **which columns does the use case actually need?** Selecting only those columns in SQL (*projection*) reduces intermediate data, weakens coupling between the data layer and table schema, and gives the DBMS an opportunity to choose a more efficient query plan.
 
-Bài học đi từ cách đọc `ResultSet` đến thiết kế truy vấn list/detail/download, phân tích chi phí mạng–bộ nhớ–DBMS, đối chiếu với phân trang và batch, rồi xây dựng phép đo công bằng trước khi kết luận tối ưu.
+This lesson moves from reading a `ResultSet` to designing list/detail/download queries, analyzing network–memory–DBMS costs, contrasting with pagination and batching, and building a fair benchmark before claiming an optimization.
 
-## 1. Projection trong SQL: chọn hàng và chọn cột là hai việc khác nhau
+## 1. SQL Projection: Selecting Rows and Selecting Columns Are Separate Choices
 
-Một câu truy vấn có ít nhất hai quyết định về lượng dữ liệu:
+Every query makes at least two decisions about data volume:
 
-- **Chọn hàng:** `WHERE`, `LIMIT`, điều kiện theo khóa, join, phân trang. Ví dụ lấy 20 sản phẩm đang bán.
-- **Chọn cột:** danh sách biểu thức sau `SELECT`. Ví dụ chỉ lấy `product_id`, `name` và `price`.
+- **Row selection:** `WHERE`, `LIMIT`, key predicates, joins, pagination. For example, fetching 20 active products.
+- **Column selection:** the list of expressions after `SELECT`. For example, fetching only `product_id`, `name`, and `price`.
 
 ```sql
--- Lấy mọi cột của những hàng khớp điều kiện.
+-- Fetches every column of matching rows.
 SELECT *
 FROM product_catalog
 WHERE active = TRUE
 ORDER BY product_id
 LIMIT 20;
 
--- Lấy đúng những cột màn hình danh sách sử dụng.
+-- Fetches only the columns used by the listing screen.
 SELECT product_id, name, price
 FROM product_catalog
 WHERE active = TRUE
@@ -32,11 +32,11 @@ ORDER BY product_id
 LIMIT 20;
 ```
 
-Hai câu SQL cùng giới hạn **số hàng**, nhưng khác số cột và lượng dữ liệu mỗi hàng. Khi một hàng có cột rất lớn, sự khác biệt này quan trọng ngay cả với trang chỉ có 20 hàng.
+Both SQL queries limit the **row count**, yet differ in column count and data volume per row. When rows contain very large columns, this difference matters even for a 20-row page.
 
-**`SELECT *` không có nghĩa DBMS luôn đọc toàn bộ dữ liệu vật lý theo cùng cách ở mọi trường hợp.** DBMS có thể tối ưu lưu trữ, cache và biểu thức, còn driver có thể truyền/buffer theo chiến lược riêng. Điều đáng tin cậy là: câu `SELECT *` **yêu cầu mọi cột có thể xuất hiện trong kết quả**; nếu muốn không yêu cầu cột, phải bỏ nó khỏi danh sách `SELECT`.
+**`SELECT *` does not mean the DBMS always reads physical data identically in every scenario.** The DBMS can optimize storage, caching, and expressions, and the driver may transfer or buffer according to its own strategy. What is reliable is that `SELECT *` **requests every column that can appear in the result**; if you do not want to request a column, omit it from the `SELECT` list.
 
-### Không nhầm `SELECT *` với `COUNT(*)`
+### Do Not Confuse `SELECT *` with `COUNT(*)`
 
 ```sql
 SELECT COUNT(*)
@@ -44,11 +44,11 @@ FROM product_catalog
 WHERE active = TRUE;
 ```
 
-`COUNT(*)` là biểu thức tổng hợp đếm **hàng**, không phải yêu cầu trả mọi cột cho mỗi hàng. Đây là cách dùng dấu `*` hợp lệ và hoàn toàn khác bài toán `SELECT *`. Không thay `COUNT(*)` bằng danh sách cột chỉ vì muốn tránh “star”.
+`COUNT(*)` is an aggregate expression counting **rows**, not a request to return all columns of every row. This use of `*` is valid and completely different from the `SELECT *` problem. Do not replace `COUNT(*)` with a column list simply to avoid the asterisk.
 
-## 2. Xây dựng schema để thấy vấn đề
+## 2. Building a Schema to See the Problem
 
-Giả sử PostgreSQL có bảng sản phẩm:
+Suppose PostgreSQL has a product table:
 
 ```sql
 CREATE TABLE product_catalog (
@@ -73,40 +73,40 @@ INSERT INTO product_catalog (
      'Thực hành truy cập cơ sở dữ liệu', 'Nguồn nhập nội bộ');
 ```
 
-Trong dữ liệu thật, `description` có thể dài nhiều kilobyte, còn `manual_pdf` có thể chứa tài liệu rất lớn. Với trang danh sách, UI chỉ hiển thị:
+In real data, `description` can be many kilobytes long, and `manual_pdf` can hold very large documents. On the listing page, the UI displays only:
 
-| Trường trên giao diện | Cột cần đọc |
+| UI Field | Column Needed |
 |---|---|
-| ID liên kết đến trang chi tiết | `product_id` |
-| Tên sản phẩm | `name` |
-| Giá hiển thị | `price` |
+| ID linking to the detail page | `product_id` |
+| Product name | `name` |
+| Displayed price | `price` |
 
-Trường `internal_notes` là dữ liệu nội bộ, không nên xuất hiện trong phản hồi danh sách. `manual_pdf` chỉ cần khi khách hàng nhấn tải tài liệu; nó không thuộc luồng lấy danh sách.
+`internal_notes` is internal data and should not appear in the listing response. `manual_pdf` is only needed when a customer clicks to download the manual; it does not belong in the listing flow.
 
-**Hãy tách hợp đồng dữ liệu theo mục đích sử dụng:** danh sách, chi tiết sản phẩm và tải tài liệu là ba use case có dữ liệu cần thiết khác nhau.
+**Separate data contracts by purpose:** listing, product detail, and document download are three use cases with different required fields.
 
-## 3. Vì sao chọn thừa cột có thể làm chậm ứng dụng?
+## 3. Why Can Selecting Extra Columns Slow Down the Application?
 
-Chi phí có thể xuất hiện trên nhiều tầng:
+Costs can appear across multiple layers:
 
 ```mermaid
 flowchart LR
-    A["DBMS: đọc và tạo hàng kết quả"] --> B["Driver/protocol: truyền cột đã SELECT"]
-    B --> C["JDBC ResultSet: nhận/giải mã/buffer"]
-    C --> D["Java DAO: ánh xạ đối tượng"]
-    D --> E["API: serialize và gửi tới client"]
+    A["DBMS: read and materialize result rows"] --> B["Driver/protocol: transfer SELECTed columns"]
+    B --> C["JDBC ResultSet: receive/decode/buffer"]
+    C --> D["Java DAO: map objects"]
+    D --> E["API: serialize and send to client"]
 ```
 
-| Tầng | Khi query yêu cầu nhiều cột hơn mức cần |
+| Layer | When the Query Requests More Columns Than Needed |
 |---|---|
-| **DBMS** | Có thể phải đọc dữ liệu cột lớn, xử lý TOAST/LOB hoặc materialize hàng rộng; kế hoạch truy vấn có thể cần nhiều I/O hơn |
-| **Mạng DB ↔ Java** | Có thể chuyển thêm byte dù Java không gọi getter cho cột đó, tùy driver và giao thức |
-| **Driver JDBC** | Có thể buffer nhiều dữ liệu/metadata hơn, gây tăng heap hoặc native memory |
-| **DAO/mapper** | Nếu mapper thực sự lấy mọi cột, phát sinh thêm object, `String`, `byte[]` và GC |
-| **API/UI** | Nếu phản hồi chứa các trường thừa, tăng JSON serialization, băng thông và thời gian tải trên client |
-| **Schema và bảo mật** | Khó nhận biết dữ liệu nào được cho phép đưa ra ngoài; thêm cột mới có thể làm query rộng hơn mà code cũ không cần |
+| **DBMS** | May have to read large column values, process TOAST/LOB storage, or materialize wide rows; query plan may need more I/O |
+| **DB ↔ Java Network** | May transfer extra bytes even if Java never calls a getter for that column, depending on driver and protocol |
+| **JDBC Driver** | May buffer more data/metadata, increasing heap or native memory usage |
+| **DAO/mapper** | If the mapper actually reads all columns, allocates extra objects, `String`, `byte[]`, and GC work |
+| **API/UI** | If the response carries extra fields, increases JSON serialization, bandwidth, and client load time |
+| **Schema and security** | Harder to see what data is permitted externally; adding a new table column silently widens queries that old code does not need |
 
-**Lưu ý về getter:** đoạn Java dưới đây *chỉ đọc ba cột từ API*:
+**Note on getters:** the Java snippet below *reads only three columns through the API*:
 
 ```java
 long id = rs.getLong("product_id");
@@ -114,15 +114,15 @@ String name = rs.getString("name");
 BigDecimal price = rs.getBigDecimal("price");
 ```
 
-Nhưng nếu SQL đang là `SELECT *`, việc Java không gọi `getBytes("manual_pdf")` **không phải bằng chứng** cột BLOB chưa được database/driver xử lý hoặc truyền qua mạng. Điều này phải được xác nhận theo DBMS, driver và cách thực thi.
+However, if the SQL is `SELECT *`, the fact that Java omits `getBytes("manual_pdf")` is **not proof** that the database/driver did not process or transmit the BLOB column over the wire. That must be verified per DBMS, driver, and execution mode.
 
-### Ước lượng độ lớn để chọn ưu tiên tối ưu
+### Order-of-Magnitude Estimate to Prioritize Optimization
 
-Giả sử một đợt đọc **1.000 hàng**, mỗi hàng có tài liệu thô cỡ **512 KiB**. Nếu toàn bộ tài liệu được truyền, riêng payload tài liệu đã vào khoảng **500 MiB**, chưa kể các cột còn lại. Nếu trang danh sách chỉ cần tổng cộng khoảng 160 byte/hàng, dữ liệu thô tương ứng khoảng **156 KiB** trước khi tính giao thức/metadata.
+Suppose one read fetches **1,000 rows**, each carrying a raw manual around **512 KiB**. If all manuals are transmitted, the manual payload alone is roughly **500 MiB**, excluding all other columns. If the listing page only needs roughly 160 bytes/row, the corresponding raw data is around **156 KiB** before protocol/metadata overhead.
 
-Đây là **ước lượng minh họa** để thấy quy mô, không phải kết quả benchmark của PostgreSQL hay driver nào. Tỷ lệ thực tế còn phụ thuộc dữ liệu NULL, nén, lưu trữ LOB, giao thức, cache, chỉ mục và số hàng.
+This is an **illustrative estimate** to convey scale, not a benchmark result for PostgreSQL or any driver. Actual ratios depend on NULL frequency, compression, LOB storage, protocol, caching, indexes, and row count.
 
-## 4. Ví dụ JDBC chưa tối ưu: `SELECT *` dù mapper chỉ dùng ba cột
+## 4. Unoptimized JDBC Example: `SELECT *` Even Though the Mapper Uses Three Columns
 
 ```java
 import java.math.BigDecimal;
@@ -162,15 +162,15 @@ List<ProductCard> listCardsWrong(DataSource dataSource) throws SQLException {
 }
 ```
 
-Đoạn này có một số điểm tốt: dùng JDBC API chuẩn, giới hạn số hàng, đóng tài nguyên bằng `try-with-resources` và không đưa `internal_notes` vào object trả về. Nhưng **truy vấn vẫn yêu cầu toàn bộ cột**.
+This snippet has several good practices: it uses standard JDBC APIs, caps row count, closes resources via `try-with-resources`, and omits `internal_notes` from the returned object. Yet **the query still requests every column**.
 
-Với bảng có BLOB/LOB lớn, đây là lãng phí có thể đáng kể. Tối ưu không phải là “bỏ getter cho BLOB” vì mapper vốn đã không gọi getter đó; tối ưu là **sửa SQL projection**.
+On tables with large BLOB/LOB columns, this waste can be substantial. The fix is not "skip the BLOB getter" because the mapper already skips it; the fix is **changing the SQL projection**.
 
-## 5. Viết repository chọn đúng cột cho từng use case
+## 5. Writing a Repository That Selects Exact Columns per Use Case
 
-Thiết kế API tầng dữ liệu rõ nghĩa hơn khi trả về những kiểu dữ liệu tương ứng với mục đích sử dụng: `ProductCard` dành cho danh sách; `ProductDetail` dành cho màn hình chi tiết; phương thức stream PDF dành cho tải tài liệu.
+A data-layer API becomes clearer when each use case returns a matching type: `ProductCard` for listings; `ProductDetail` for the detail view; a PDF streaming method for downloads.
 
-### 5.1. Danh sách có phân trang: chỉ ID, tên và giá
+### 5.1. Paginated Listing: Only ID, Name, and Price
 
 ```java
 import java.math.BigDecimal;
@@ -238,7 +238,7 @@ public final class ProductCatalogRepository {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 ProductCatalogRepository repository =
@@ -250,19 +250,19 @@ long nextAfterId = firstPage.isEmpty()
     ? 0L
     : firstPage.get(firstPage.size() - 1).id();
 
-// Nếu trang đầy và người dùng yêu cầu xem tiếp:
+// If the page is full and the user requests the next page:
 List<ProductCard> secondPage = repository.listPage(nextAfterId, 20);
 ```
 
-**Điểm chính:** SQL chỉ yêu cầu `product_id`, `name` và `price`, đúng với các getter và record. `WHERE` và `LIMIT` vẫn giới hạn số hàng. `product_id > ? ORDER BY product_id` là **keyset pagination** theo khóa tăng dần, phù hợp với việc xem trang tiếp theo.
+**Key point:** the SQL requests only `product_id`, `name`, and `price`, matching the getters and record. `WHERE` and `LIMIT` still bound row count. `product_id > ? ORDER BY product_id` is ascending **keyset pagination**, suited for advancing to the next page.
 
-Hạn chế: khi dữ liệu thay đổi giữa các lần tải trang, mỗi request có thể nhìn thấy snapshot khác; nếu yêu cầu một bản export nhất quán, cần thiết kế isolation/snapshot hoặc watermark tương ứng. Nếu ID không có tính dương hoặc không dùng khóa `BIGINT`, hãy thiết kế cursor/token thay cho `afterId = 0`.
+Limitation: if data changes between page loads, each request can see a different snapshot; if a consistent export is required, design appropriate isolation/snapshot or watermark handling. If IDs are not positive or not `BIGINT` keys, design an explicit cursor/token instead of `afterId = 0`.
 
-### 5.2. Trang chi tiết: chọn thêm cột có ích, nhưng không tự lấy PDF
+### 5.2. Detail Page: Select Additional Useful Columns, Without Eagerly Fetching PDF
 
-Dữ liệu cho màn hình chi tiết có thể cần `sku`, `description` và `stock`, nhưng vẫn chưa cần `manual_pdf` hoặc `internal_notes`.
+The detail view may need `sku`, `description`, and `stock`, yet still does not need `manual_pdf` or `internal_notes`.
 
-Bổ sung một record:
+Add a record:
 
 ```java
 record ProductDetail(
@@ -275,7 +275,7 @@ record ProductDetail(
 ) {}
 ```
 
-Bổ sung phương thức trong `ProductCatalogRepository`:
+Add a method to `ProductCatalogRepository`:
 
 ```java
 public Optional<ProductDetail> findDetail(long productId)
@@ -310,13 +310,13 @@ public Optional<ProductDetail> findDetail(long productId)
 }
 ```
 
-Import `java.util.Optional` cho phương thức này. Bảng mẫu quy định `stock NOT NULL`, nên `getInt("stock")` không cần `wasNull()`. Nếu schema cho phép NULL, nên dùng `getObject(..., Integer.class)` khi driver hỗ trợ hoặc kiểm tra `rs.wasNull()` sau getter.
+Import `java.util.Optional` for this method. The sample table declares `stock NOT NULL`, so `getInt("stock")` does not require `wasNull()`. If a schema allows NULL, use `getObject(..., Integer.class)` when supported by the driver or check `rs.wasNull()` after the getter.
 
-**Không cần một DTO duy nhất có mọi cột của bảng** rồi trả một phần trường cho UI. Hai projection/record khác nhau giúp ranh giới dữ liệu hiển nhiên hơn, hạn chế vô tình truy cập dữ liệu nhạy cảm hoặc LOB.
+**There is no need for a single DTO containing every table column** where only a subset of fields goes to the UI. Separate projections/records make data boundaries explicit and reduce accidental access to sensitive fields or LOBs.
 
-### 5.3. Download PDF: chỉ chọn cột BLOB khi người dùng yêu cầu
+### 5.3. Downloading PDF: Select the BLOB Column Only When Requested
 
-Chỉ khi khách hàng yêu cầu tải manual, mới chạy một truy vấn khác để lấy `manual_pdf`:
+Only when a customer requests the manual should a separate query retrieve `manual_pdf`:
 
 ```java
 import java.io.IOException;
@@ -352,7 +352,7 @@ public boolean writeManual(long productId, OutputStream destination)
                      rs.getBinaryStream("manual_pdf")) {
 
                 if (source == null) {
-                    return false; // Không có tài liệu đính kèm.
+                    return false; // No attached manual.
                 }
 
                 byte[] buffer = new byte[64 * 1024];
@@ -368,29 +368,29 @@ public boolean writeManual(long productId, OutputStream destination)
 }
 ```
 
-Phương thức này dự kiến được đặt **bên trong `ProductCatalogRepository`**. Nó **không đóng `destination`** vì `OutputStream` thuộc caller/HTTP framework, nhưng đóng `InputStream`, `ResultSet`, `PreparedStatement` và `Connection` theo scope.
+This method is intended to live **inside `ProductCatalogRepository`**. It **does not close `destination`** because the `OutputStream` belongs to the caller/HTTP framework, while closing `InputStream`, `ResultSet`, `PreparedStatement`, and `Connection` within scope.
 
-**Cảnh báo:** `getBinaryStream()` tránh việc ứng dụng gọi `getBytes()` để giữ một mảng lớn, nhưng không bảo đảm driver không buffer toàn bộ BLOB ở phía trong. Khi tải tài liệu hàng trăm MB, cần kiểm thử memory và có thể chọn giải pháp LOB/object storage riêng. Nếu `destination.write()` thất bại giữa chừng, dữ liệu đã gửi ra ngoài không được rollback bởi JDBC; caller phải xử lý tệp/HTTP response dở.
+**Warning:** `getBinaryStream()` avoids having the application call `getBytes()` and hold a huge array, yet does not guarantee the driver avoids buffering the whole BLOB internally. For documents hundreds of megabytes in size, test memory usage and consider dedicated LOB or object storage solutions. If `destination.write()` fails mid-stream, already-written bytes cannot be rolled back by JDBC; the caller must handle partial files or HTTP responses.
 
-## 6. Chọn cột cũng giúp giảm rủi ro thay đổi schema
+## 6. Column Selection Also Reduces Schema Evolution Risk
 
-Giả sử phiên bản đầu bảng có 8 cột. Sau đó migration thêm `supplier_contract BYTEA` hoặc `internal_cost NUMERIC`.
+Suppose version 1 of the table has 8 columns. Later a migration adds `supplier_contract BYTEA` or `internal_cost NUMERIC`.
 
-Với:
+With:
 
 ```sql
 SELECT * FROM product_catalog;
 ```
 
-kết quả của query tự động mở rộng theo schema. Những tác động có thể gồm:
+the query result automatically expands with the schema. Potential impacts include:
 
-- Payload nhiều hơn, thời gian truyền hoặc heap tăng.
-- Mapper dựa vào **vị trí cột** (`rs.getString(3)`) bị lệch khi cấu trúc/cách query thay đổi.
-- Thư viện “map mọi cột thành JSON” có thể vô tình xuất dữ liệu nội bộ mới.
-- Cùng một query có latency thay đổi dù màn hình không dùng trường mới.
-- Kiểm thử và hợp đồng API khó xác định cột nào là thiết yếu.
+- Larger payloads, increased transfer time, or higher heap usage.
+- Mappers relying on **column position** (`rs.getString(3)`) break when structure or query order changes.
+- Libraries that "map every column to JSON" may accidentally expose new internal data.
+- The same query changes latency even though the screen does not use the new field.
+- Tests and API contracts struggle to clarify which columns are essential.
 
-Với:
+With:
 
 ```sql
 SELECT product_id, name, price
@@ -398,20 +398,20 @@ FROM product_catalog
 WHERE active = TRUE;
 ```
 
-projection của câu truy vấn không tự thay đổi chỉ vì bảng được bổ sung cột khác. Điều này giúp ổn định hợp đồng dữ liệu, **nhưng không miễn nhiễm với mọi migration**: đổi tên/xóa cột đang chọn, đổi kiểu hoặc chính sách quyền vẫn có thể làm SQL lỗi.
+the query projection does not silently change just because another column was added to the table. This stabilizes the data contract, **though it is not immune to all migrations**: renaming or deleting selected columns, changing types, or altering permissions can still break the SQL.
 
-### Tránh ánh xạ bằng vị trí khi không cần
+### Avoid Positional Mapping When Unnecessary
 
 ```java
-// Dễ đọc hơn nếu query được chỉnh sửa cột hoặc thêm join.
+// Easier to read if columns are reordered or joins are added.
 long id = rs.getLong("product_id");
 String name = rs.getString("name");
 BigDecimal price = rs.getBigDecimal("price");
 ```
 
-Đọc theo **column label** thay vì ordinal giúp tránh nhầm khi thứ tự danh sách `SELECT` thay đổi. Nhưng dùng label cũng có yêu cầu: cột được chọn phải có label rõ ràng và **không bị trùng**.
+Reading by **column label** instead of ordinal prevents bugs when `SELECT` order changes. However, using labels has a requirement: selected columns must have clear, **non-duplicate** labels.
 
-Ví dụ join:
+Join example:
 
 ```sql
 SELECT p.product_id AS product_id,
@@ -421,13 +421,13 @@ FROM product_catalog AS p
 JOIN categories AS c ON c.category_id = p.category_id;
 ```
 
-Câu SQL trên là ví dụ khi schema mở rộng thêm `categories` và `category_id`; bảng mẫu ở mục 2 **chưa có** hai đối tượng này. Điểm cần học là dùng alias khác nhau cho hai cột cùng tên `name`. Với `SELECT p.*, c.*`, kết quả có thể có label trùng, khiến `rs.getString("name")` khó đoán đang lấy cột nào.
+The SQL above illustrates an extended schema with `categories` and `category_id`; the sample table in section 2 **does not have** those two objects yet. The lesson is to assign distinct aliases when two columns share the name `name`. With `SELECT p.*, c.*`, duplicate labels can appear, making `rs.getString("name")` ambiguous.
 
-## 7. Tối ưu database: projection có thể mở cơ hội dùng index-only scan
+## 7. Database Optimization: Projection Can Unlock Index-Only Scans
 
-Chọn ít cột có thể cho phép database đáp ứng query chỉ từ chỉ mục, nếu các cột được chọn và điều kiện truy vấn được chỉ mục bao phủ, cùng các điều kiện của DBMS.
+Selecting fewer columns can allow the database to satisfy a query purely from an index, provided both the selected columns and query predicates are covered by the index along with DBMS-specific conditions.
 
-Ví dụ trong PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE INDEX idx_product_active_id_cover
@@ -435,7 +435,7 @@ ON product_catalog (active, product_id)
 INCLUDE (name, price);
 ```
 
-Query list:
+Listing query:
 
 ```sql
 SELECT product_id, name, price
@@ -445,16 +445,16 @@ ORDER BY product_id
 LIMIT ?;
 ```
 
-Về mặt cấu trúc, chỉ mục trên chứa các cột liên quan đến điều kiện, thứ tự và giá trị trả về. PostgreSQL **có thể** chọn một **index-only scan** nếu điều kiện visibility/map, thống kê, kích thước dữ liệu và cost model cho phép. Tuy nhiên:
+Structurally, the index above contains the columns needed for filtering, ordering, and output. PostgreSQL **may** pick an **index-only scan** if visibility-map conditions, statistics, data size, and the cost model align. However:
 
-- **Không có bảo đảm** tạo covering index thì truy vấn luôn index-only. PostgreSQL có thể vẫn cần heap fetch để xác nhận visibility của tuple.
-- Chỉ mục với `INCLUDE` làm tăng dung lượng lưu và chi phí cập nhật/insert, đặc biệt nếu chứa cột rộng.
-- Không nên thêm `description`/`manual_pdf` vào chỉ mục chỉ nhằm phục vụ một query ít gặp; kích thước và giới hạn index key/tuple của DBMS có thể thành vấn đề.
-- Lợi ích còn phụ thuộc số hàng lọc, bộ nhớ cache, lượng bản ghi và cách optimizer chọn kế hoạch.
+- **There is no guarantee** that creating a covering index makes a query always index-only. PostgreSQL may still perform heap fetches to verify tuple visibility.
+- Indexes with `INCLUDE` increase storage size and `INSERT`/`UPDATE` overhead, especially when wide columns are included.
+- Avoid putting `description`/`manual_pdf` into an index just for a rare query; index size and DBMS index-key/tuple limits can become issues.
+- Actual benefit depends on filtered row count, cache state, data volume, and optimizer choices.
 
-Với `SELECT *`, chỉ mục nhỏ chỉ chứa vài cột có thể **không đủ để tạo toàn bộ hàng kết quả**. Nhưng bỏ `*` không tự động làm query nhanh hơn: phải đo thực tế.
+With `SELECT *`, a narrow index containing just a few columns may be **insufficient to produce the full result row**. Still, dropping `*` does not automatically make a query faster: you must measure.
 
-### Đọc kế hoạch trên database thử nghiệm
+### Reading the Plan on a Test Database
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -465,7 +465,7 @@ ORDER BY product_id
 LIMIT 20;
 ```
 
-So sánh với:
+Compare against:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -476,48 +476,48 @@ ORDER BY product_id
 LIMIT 20;
 ```
 
-`EXPLAIN (ANALYZE, BUFFERS)` là cú pháp **PostgreSQL**; nó thực thi truy vấn để thu số liệu runtime. Trong ví dụ `SELECT` là read-only, nhưng không chạy `EXPLAIN ANALYZE` tùy tiện với DML trên production. Ghi nhận scan type, actual rows, heap fetches, buffer hits/reads, execution time và thay đổi kế hoạch; các con số thay đổi theo kích thước dữ liệu và cache.
+`EXPLAIN (ANALYZE, BUFFERS)` is **PostgreSQL** syntax; it executes the query to gather runtime statistics. Here `SELECT` is read-only, yet never run `EXPLAIN ANALYZE` carelessly on DML in production. Record scan type, actual rows, heap fetches, buffer hits/reads, execution time, and plan differences; numbers vary with data size and cache state.
 
-## 8. Giảm byte truyền và giảm heap là hai phép đo khác nhau
+## 8. Reducing Bytes Transferred and Reducing Heap Are Different Measurements
 
-Nếu một truy vấn `SELECT *` lấy 20 hàng, driver có thể tải nhiều byte qua mạng nhưng DAO chỉ map ba trường. Heap có thể tăng ít hơn hoặc nhiều hơn tùy implementation. Ngược lại, query chỉ chọn ba cột nhưng ứng dụng lưu cả triệu kết quả vào `List` vẫn có thể dùng rất nhiều heap.
+If a `SELECT *` query fetches 20 rows, the driver may transfer many bytes over the network even though the DAO maps only three fields. Heap usage may rise slightly or significantly depending on the implementation. Conversely, a query selecting only three columns while storing a million results in a `List` still consumes huge heap.
 
-Cần tách ít nhất bốn loại chi phí:
+Separate at least four cost dimensions:
 
-| Chi phí | Ví dụ phép đo | Đừng suy diễn |
+| Cost | Example Measurement | What Not to Infer |
 |---|---|---|
-| **DBMS** | `EXPLAIN ANALYZE`, buffers, I/O, CPU, query latency | Bớt cột luôn giảm CPU bằng cùng một tỷ lệ |
-| **Mạng DB–Java** | Byte nhận, network throughput, driver metrics/packet capture trong test | Không gọi getter đồng nghĩa không có byte truyền |
-| **JVM** | Allocation, peak heap, GC, JFR/profiler | `TYPE_FORWARD_ONLY` luôn đảm bảo streaming |
-| **End-to-end** | p50/p95 latency, thời gian render API, kích thước JSON, pool occupancy | Query nhanh hơn luôn khiến tổng request nhanh hơn tương ứng |
+| **DBMS** | `EXPLAIN ANALYZE`, buffers, I/O, CPU, query latency | Fewer columns always cut CPU proportionally |
+| **DB–Java Network** | Bytes received, network throughput, driver metrics/packet capture in test | Not calling a getter means zero bytes transferred |
+| **JVM** | Allocations, peak heap, GC, JFR/profiler | `TYPE_FORWARD_ONLY` always guarantees streaming |
+| **End-to-end** | p50/p95 latency, API render time, JSON size, pool occupancy | Faster query always speeds up total request proportionally |
 
-Trong JDBC, `Statement.setFetchSize(n)` chỉ là **gợi ý** cách fetch hàng, không phải giới hạn số cột, số hàng tối đa hay byte tải. `setMaxRows(n)` hoặc `LIMIT` giới hạn **số hàng**, còn projection giới hạn **cột**. Ba cách giải quyết các chiều khác nhau của khối lượng dữ liệu.
+In JDBC, `Statement.setFetchSize(n)` is only a **hint** for row-fetching batch size, not a limit on column count, maximum rows, or transferred bytes. `setMaxRows(n)` or `LIMIT` caps **row count**, while projection limits **columns**. The three mechanisms address orthogonal dimensions of data volume.
 
-**Chiến lược đầy đủ:** chọn đúng hàng, chọn đúng cột, đóng resource đúng hạn, và chỉ sau đó điều chỉnh fetch size/pooling dựa trên đo lường.
+**Complete strategy:** choose the right rows, choose the right columns, close resources promptly, and only then tune fetch size/pooling based on measurements.
 
-## 9. Đừng chọn quá ít cột rồi tạo N+1 query
+## 9. Do Not Over-Trim Columns and Cause N+1 Queries
 
-Projection cần cân bằng với số lần round-trip tới database.
+Projection must be balanced against database round-trips.
 
-Ví dụ cách không nên làm:
+Example anti-pattern:
 
 ```text
 SELECT product_id, name FROM product_catalog ... LIMIT 50
   ↓
-50 sản phẩm
+50 products
   ↓
-Với mỗi sản phẩm: SELECT price FROM product_catalog WHERE product_id = ?
+For each product: SELECT price FROM product_catalog WHERE product_id = ?
   ↓
-51 query để hiển thị một danh sách cần cả name và price
+51 queries to render a single list that needs both name and price
 ```
 
-Ở đây việc chỉ chọn `product_id, name` ban đầu **không phù hợp yêu cầu** vì trang còn cần `price`. Nên lấy `product_id, name, price` **trong cùng query**.
+Here, initially selecting only `product_id, name` **did not match the requirement** because the page also needs `price`. Fetch `product_id, name, price` **in the same query**.
 
-Nếu cần dữ liệu liên quan từ bảng khác cho tất cả 50 hàng, cân nhắc join đúng mục tiêu hoặc một truy vấn batch theo danh sách ID, thay vì N+1 câu SQL. Tuy nhiên join có quan hệ một-nhiều có thể nhân số hàng và lặp lại dữ liệu; đo tổng số hàng và số byte trả về trước khi chọn.
+If related data from another table is needed for all 50 rows, consider a well-scoped join or a batch query by ID list instead of N+1 SQL statements. Keep in mind that one-to-many joins can multiply rows and repeat parent data; measure total rows and returned bytes before choosing.
 
-**Nguyên tắc:** chọn **đủ cột cần dùng cho một use case trong số lượt truy vấn hợp lý**, không phải cố tối thiểu hóa số cột của từng câu SQL bất kể hậu quả.
+**Principle:** select **all columns needed for one use case in a reasonable number of queries**, rather than blindly minimizing column count per SQL statement regardless of consequences.
 
-### List → detail → attachment là cách tách theo nhu cầu
+### List → Detail → Attachment Splits Data by Demand
 
 ```text
 GET /products
@@ -530,31 +530,31 @@ GET /products/{id}/manual
     -> SELECT manual_pdf ...
 ```
 
-Sơ đồ là ý tưởng thiết kế endpoint, không phải hợp đồng HTTP cố định. Nếu người dùng chỉ xem danh sách, ứng dụng không hề cần yêu cầu BLOB. Nếu click detail, phần mô tả chỉ được tải lúc đó. Nếu không tải PDF, SQL không đọc nó cho mục đích này.
+The diagram illustrates endpoint design, not a fixed HTTP contract. If users only browse the list, the app never asks for the BLOB. When clicking details, the description loads then. If no manual is downloaded, SQL never reads it for that purpose.
 
-Điểm đánh đổi là thêm một lượt database khi người dùng chuyển từ list sang detail, nhưng **không tải trước tất cả dữ liệu ít sử dụng của mọi hàng**. Quyết định thực tế phụ thuộc tỷ lệ người dùng mở detail/download, latency mạng, cache và yêu cầu UI.
+The trade-off is an extra database round-trip when a user moves from list to detail, avoiding **eagerly fetching rarely used data for every row**. The practical choice depends on detail/download click-through rates, network latency, caching, and UI requirements.
 
-## 10. Projection và an toàn dữ liệu
+## 10. Projection and Data Safety
 
-Một query trả về cột nội bộ không đồng nghĩa nó đã lộ cho client, vì DAO có thể không serialize trường đó. Tuy nhiên yêu cầu **dữ liệu tối thiểu cần dùng** vẫn hữu ích:
+Returning an internal column from a query does not automatically expose it to the client, because the DAO may omit it during serialization. Nevertheless, requesting the **minimum necessary data** helps:
 
-- Hạn chế đưa `internal_notes`, token, email, cost hoặc dữ liệu nhạy cảm tới những tầng không cần.
-- Giảm nguy cơ debug log/mapper tự động/serialization vô tình ghi lại trường mới.
-- Làm code review dễ thấy use case đang đọc những trường nào.
-- Hỗ trợ tách quyền đọc cột hoặc view ở DBMS nếu yêu cầu bảo mật cần bảo đảm mạnh hơn.
+- Limits passing `internal_notes`, tokens, emails, costs, or sensitive data into layers that do not need them.
+- Lowers the risk of debug logging, auto-mappers, or serialization accidentally leaking a new field.
+- Makes it easier in code review to see which fields a use case reads.
+- Supports column-level privileges or DBMS views when stronger security enforcement is required.
 
-**Projection không thay thế ủy quyền.** Một người không có quyền đọc giá nội bộ vẫn cần được kiểm soát bằng authentication, authorization, database privileges hoặc view/policy phù hợp. Chỉ bỏ một trường khỏi câu SQL ở một endpoint không bảo đảm nó không thể bị truy cập qua endpoint khác.
+**Projection does not replace authorization.** A user lacking permission to view internal costs still needs authentication, authorization, database privileges, or appropriate views/policies. Omitting a field from one endpoint's SQL does not stop access through another endpoint.
 
-### Tên cột động không được bind như giá trị
+### Dynamic Column Names Cannot Be Bound as Values
 
-`PreparedStatement` tham số hóa **giá trị**, không phải tên cột hoặc một mảnh SQL tùy ý:
+`PreparedStatement` parameterizes **values**, not column names or arbitrary SQL fragments:
 
 ```java
-// Sai về mục đích: '?' không thay thế được định danh cột.
+// Wrong for the intent: '?' cannot replace a column identifier.
 String sql = "SELECT ? FROM product_catalog";
 ```
 
-Nếu UI cho phép chọn trường tìm kiếm/sắp xếp, phải dùng **danh sách cho phép**:
+If the UI lets users choose search/sort fields, enforce an **allowlist**:
 
 ```java
 String orderColumn = switch (requestedSort) {
@@ -577,20 +577,20 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-Ở ví dụ này, `requestedSort` là một `String` đã nhận từ tầng giao diện. Các giá trị SQL nối vào query chỉ lấy từ **hằng do ứng dụng kiểm soát**, không đưa nguyên văn input vào SQL. Với kết quả cần phân trang ổn định, phải bổ sung tie-breaker duy nhất (ví dụ `ORDER BY name, product_id` hoặc `ORDER BY price, product_id`) và cơ chế cursor tương ứng.
+In this example, `requestedSort` is a `String` received from the UI layer. SQL text concatenated into the query comes solely from **application-controlled constants**, never directly from raw user input. For stable pagination, add a unique tie-breaker (such as `ORDER BY name, product_id` or `ORDER BY price, product_id`) and corresponding cursor logic.
 
-Mặc dù nội dung chính của bài là chọn cột, nguyên tắc allowlist cũng áp dụng khi xây **projection động**. Không dùng danh sách tên cột do client gửi rồi nối thẳng vào `SELECT`.
+Although this lesson focuses on column selection, the same allowlist principle applies when building **dynamic projections**. Never take a client-supplied list of column names and concatenate it directly into `SELECT`.
 
-## 11. Đo hiệu năng: so sánh `SELECT *` với projection công bằng
+## 11. Measuring Performance: Fairly Comparing `SELECT *` Against Projection
 
-Một tuyên bố “projection nhanh hơn 10 lần” chỉ có ý nghĩa nếu xác định **đo cái gì**, dùng data/driver nào và điều kiện benchmark ra sao.
+A claim that "projection is 10x faster" is meaningless without specifying **what is measured**, which data/driver is used, and the benchmark conditions.
 
-### 11.1. Giữ nguyên điều kiện ngoài danh sách cột
+### 11.1. Keep Everything Fixed Except the Column List
 
-So sánh hai SQL:
+Compare two SQL statements:
 
 ```sql
--- A: lấy thừa cột.
+-- A: fetches excess columns.
 SELECT *
 FROM product_catalog
 WHERE active = TRUE AND product_id > ?
@@ -599,7 +599,7 @@ LIMIT ?;
 ```
 
 ```sql
--- B: chỉ cột cho card.
+-- B: only columns needed for the card.
 SELECT product_id, name, price
 FROM product_catalog
 WHERE active = TRUE AND product_id > ?
@@ -607,9 +607,9 @@ ORDER BY product_id
 LIMIT ?;
 ```
 
-Cùng filter, cùng `ORDER BY`, cùng page size, cùng record count. Mapper Java trong cả hai trường hợp **chỉ đọc ba cột mà giao diện thực sự sử dụng**, để so đúng sự khác biệt do **SQL projection**. Nếu phiên bản A đọc thêm PDF vào `byte[]` còn phiên bản B không làm vậy, bạn đã thay đổi **hai yếu tố**: query lẫn cách mapping.
+Same filter, same `ORDER BY`, same page size, same record count. In both cases, the Java mapper **reads only the three columns actually used by the UI**, isolating the difference caused by **SQL projection**. If version A also reads the PDF into a `byte[]` while version B does not, you have changed **two variables**: both the query and the mapping work.
 
-### 11.2. Khung benchmark đọc hết `ResultSet`
+### 11.2. Benchmark Harness Consuming the Full `ResultSet`
 
 ```java
 import java.sql.Connection;
@@ -643,7 +643,7 @@ static QuerySample scanCards(
 
         try (ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                // Giữ workload mapper tương đương ở cả hai SQL.
+                // Keep mapper work identical for both SQL variants.
                 long id = rs.getLong("product_id");
                 String name = rs.getString("name");
                 BigDecimal price = rs.getBigDecimal("price");
@@ -660,28 +660,28 @@ static QuerySample scanCards(
 }
 ```
 
-`consumeCard(...)` là hàm ứng dụng dùng để xử lý kết quả, nên có công việc giống nhau cho hai phép đo và không giữ toàn bộ dữ liệu trong heap nếu muốn đo query+mapping. Có thể thay bằng việc tính một checksum hoặc ghi ra sink kiểm thử, nhưng tránh để JIT tối ưu bỏ hoàn toàn phần xử lý khi benchmark.
+`consumeCard(...)` is an application method performing identical work in both measurements without holding everything on the heap when timing query + mapping. It can compute a checksum or write to a test sink, avoiding letting JIT optimize away the loop work during benchmarking.
 
-`trustedSql` chỉ được cung cấp từ hai chuỗi SQL **hằng do developer định nghĩa**; không xây SQL tùy ý từ input người dùng. Import bổ sung `java.math.BigDecimal`.
+`trustedSql` must only come from the two **developer-defined constant SQL strings**; never build arbitrary SQL from user input. Also import `java.math.BigDecimal`.
 
-**Quan trọng:** đồng hồ bắt đầu trước `prepareStatement()` và kết thúc sau khi đóng result set/statement. Như vậy phép đo bao gồm chuẩn bị statement, thực thi, fetch, mapping và đóng statement trong cùng connection, nhưng **không** bao gồm thời gian lấy `Connection` từ pool. Nếu muốn đo end-to-end HTTP request, phải đo riêng ở tầng gọi.
+**Important:** the timer starts before `prepareStatement()` and stops after closing the result set and statement. Thus it covers statement preparation, execution, fetching, mapping, and statement cleanup on the same connection, while **excluding** pool `Connection` borrow time. To measure an end-to-end HTTP request, time separately at the caller layer.
 
-### 11.3. Quy trình đo đáng tin hơn
+### 11.3. A More Reliable Measurement Process
 
-1. Chuẩn bị bảng có số hàng/cỡ BLOB tương tự workload sản xuất. Chỉ một vài dòng mẫu sẽ không thể hiện ảnh hưởng của payload rộng.
-2. Dùng **cùng JDBC driver, database, machine và connection configuration**.
-3. Chạy warm-up cả hai cách, sau đó đổi thứ tự chạy để giảm bias do JIT, cache và DB buffer.
-4. Đảm bảo query cùng filter, thứ tự, phân trang và số hàng.
-5. Đo nhiều lần: median, p95/p99 nếu đủ mẫu, phân phối latency và số byte nhận qua mạng nếu có công cụ hỗ trợ.
-6. Ghi peak heap/allocation/GC bằng JFR/profiler; xem execution plan và DB buffers.
-7. Kiểm tra dữ liệu trả về giống nhau ở ba trường card và không phát sinh N+1 query.
-8. Kiểm tra hiệu năng khi tỷ lệ PDF NULL cao/thấp, dữ liệu có/không cache, cold/warm runs và dưới tải đồng thời.
+1. Seed a table with row counts and BLOB sizes resembling production workloads. A handful of sample rows will not reveal wide-payload effects.
+2. Use the **same JDBC driver, database, machine, and connection configuration**.
+3. Warm up both variants, then alternate run order to reduce bias from JIT, caches, and DB buffers.
+4. Ensure both queries use the same filters, ordering, pagination, and row counts.
+5. Run many iterations: record median, p95/p99 given enough samples, latency distribution, and network bytes received if tooling permits.
+6. Capture peak heap/allocation/GC via JFR/profiler; inspect execution plans and DB buffers.
+7. Verify returned data matches across all three card fields and generates no N+1 queries.
+8. Test with high/low PDF NULL ratios, cached/uncached data, cold/warm runs, and concurrent load.
 
-**Không kết luận từ một lần `System.nanoTime()`.** CPU scheduler, network, pool, cache, checkpoint và query plan có thể tạo dao động đáng kể. Cũng không dùng heap usage trước/sau đơn lẻ để suy ra peak allocation; Java GC có thể chạy ở thời điểm bất kỳ.
+**Never conclude from a single `System.nanoTime()` measurement.** CPU scheduling, network, pool, caches, checkpoints, and query plans introduce notable variance. Likewise, never subtract before/after heap usage alone to infer peak allocation; Java GC can run at any time.
 
-## 12. `ResultSetMetaData`: phát hiện query trả nhiều cột hơn mong đợi
+## 12. `ResultSetMetaData`: Detecting Queries Returning More Columns Than Expected
 
-Trong test, có thể dùng metadata để xác minh shape của câu truy vấn:
+In tests, metadata can verify the shape of a query result:
 
 ```java
 import java.sql.ResultSetMetaData;
@@ -709,60 +709,60 @@ static void assertCardColumns(ResultSet rs) throws SQLException {
 }
 ```
 
-Gọi `assertCardColumns(rs)` ngay sau `executeQuery()` trong integration test để phát hiện code vô tình đổi query thành `SELECT *` hoặc thêm trường không thuộc hợp đồng card. Đây là **test về projection/schema**, không phải benchmark trực tiếp.
+Call `assertCardColumns(rs)` right after `executeQuery()` in an integration test to catch accidental changes to `SELECT *` or extra fields outside the card contract. This is a **projection/schema test**, not a direct benchmark.
 
-Các lưu ý:
+Notes:
 
-- Vị trí cột trong `ResultSetMetaData` bắt đầu từ **1**.
-- `getColumnLabel(i)` chịu ảnh hưởng alias `AS`; có thể khác `getColumnName(i)`.
-- Việc so chính xác 3 nhãn cột là chính sách của **API card cụ thể**, không phải yêu cầu chung của mọi query.
-- Metadata không tự chứng minh không bị lộ dữ liệu ở endpoint khác và không đo lượng byte thực sự truyền.
+- Column indices in `ResultSetMetaData` start at **1**.
+- `getColumnLabel(i)` respects `AS` aliases; it may differ from `getColumnName(i)`.
+- Checking those exact 3 column labels is a policy of **this specific card API**, not a general rule for every query.
+- Metadata alone does not prove data is safe from exposure on other endpoints and does not measure bytes actually transferred.
 
-## 13. Các trường hợp nên hoặc có thể dùng `SELECT *`
+## 13. Cases Where `SELECT *` May Be Appropriate
 
-Không cần biến `SELECT *` thành điều cấm tuyệt đối. Nó có thể hợp lý trong:
+There is no need to turn `SELECT *` into an absolute taboo. It can be reasonable for:
 
-- Truy vấn tương tác để **khám phá schema** tại môi trường phát triển.
-- Công cụ migration, sao lưu hoặc kiểm thử có yêu cầu lấy **mọi cột** của một quan hệ, với quyền và giới hạn rõ.
-- Một bảng rất nhỏ, schema ổn định, query ít gọi và **mọi cột đều cần dùng**.
-- Đoạn kiểm thử chủ động xác nhận hình dạng toàn bộ hàng, không phải API production.
+- Interactive queries to **explore a schema** in development environments.
+- Migration, backup, or test tooling meant to fetch **all columns** of a relation under explicit permissions and bounds.
+- A very small table with a stable schema, rarely executed query, where **every column is genuinely used**.
+- Explicit test assertions validating the full shape of a row, rather than production APIs.
 
-Dù vậy, khi viết **DAO phục vụ một màn hình/API có hợp đồng trường rõ ràng**, danh sách cột tường minh thường tốt hơn. `SELECT *` kết hợp với join nhiều bảng, BLOB lớn và mapper trả JSON tự động là dấu hiệu đáng xem xét.
+Even so, when writing a **DAO serving a screen/API with a defined field contract**, an explicit column list is usually better. `SELECT *` combined with multi-table joins, large BLOBs, and automatic JSON mappers is a red flag worth inspecting.
 
-### Có khi projection không cải thiện đáng kể?
+### When Might Projection Not Yield Noticeable Gains?
 
-Có. Nếu bảng chỉ ba cột nhỏ và màn hình cần cả ba, `SELECT *` và `SELECT id, name, price` có thể gần tương đương về payload. Nếu thời gian chủ yếu là network round-trip, lock wait hoặc I/O của predicate không dùng chỉ mục, lợi ích giảm vài byte trên mỗi hàng có thể không đáng kể.
+Yes, there are cases. If a table only has three small columns and the UI needs all three, `SELECT *` and `SELECT id, name, price` may transfer nearly identical payloads. If time is dominated by network round-trips, lock waits, or unindexed-predicate I/O, trimming a few bytes per row may be negligible.
 
-Vẫn có lý do dùng projection tường minh cho **tính ổn định schema và khả năng review**, nhưng **không nên quảng cáo chắc chắn cải thiện latency** khi chưa đo.
+Explicit projection is still valuable for **schema stability and code reviewability**, though you **should not promise latency improvements** without measuring.
 
-## 14. Checklist review một truy vấn JDBC
+## 14. Review Checklist for a JDBC Query
 
-| Câu hỏi | Tín hiệu cần kiểm tra |
+| Question | Signal to Check |
 |---|---|
-| Use case thật sự hiển thị/trả về trường gì? | DTO/record/API contract |
-| SQL có `SELECT *`, `alias.*` hoặc nhiều cột không được mapper dùng không? | Danh sách `SELECT` đối chiếu các getter |
-| Cột nào chứa `TEXT`, `BYTEA`, `BLOB`, JSON lớn hoặc dữ liệu nội bộ? | Schema và phân phối kích thước thực tế |
-| Có giới hạn số **hàng** và thứ tự ổn định không? | `WHERE`, `ORDER BY`, `LIMIT`/keyset |
-| Query dùng `PreparedStatement` bind giá trị chưa? | Không nối trực tiếp giá trị người dùng vào SQL |
-| Có N+1 query do projection quá hẹp không? | Query count theo một request, trace/metrics |
-| Kết quả có được trả thành DTO chỉ chứa dữ liệu cần thiết? | Không đưa raw `ResultSet`/`Map` mọi cột lên API |
-| Mọi `ResultSet`/statement/connection được đóng đúng scope? | `try-with-resources` và transaction ownership |
-| Driver có buffer LOB dù mapper không đọc không? | Integration benchmark, network/heap measurement |
-| Có cơ hội index-only scan không, và giá phải trả? | `EXPLAIN`, heap fetch, kích thước chỉ mục và write cost |
-| Khi thêm cột mới, projection và API có ổn định không? | Contract test/`ResultSetMetaData` |
-| Tối ưu đã được đo trong workload đại diện chưa? | p50/p95, network bytes, allocation, DB buffers |
+| What fields does the use case actually display/return? | DTO/record/API contract |
+| Does the SQL have `SELECT *`, `alias.*`, or columns unused by the mapper? | `SELECT` list compared against getters |
+| Which columns hold `TEXT`, `BYTEA`, `BLOB`, large JSON, or internal data? | Schema and actual size distribution |
+| Is row count bounded and ordering deterministic? | `WHERE`, `ORDER BY`, `LIMIT`/keyset |
+| Does the query bind values via `PreparedStatement`? | No direct concatenation of user input into SQL |
+| Did overly narrow projection cause N+1 queries? | Query count per request, traces/metrics |
+| Are results mapped to DTOs with only required fields? | No raw `ResultSet`/`Map` of all columns exposed to API |
+| Are all `ResultSet`/statement/connection objects closed in proper scope? | `try-with-resources` and transaction ownership |
+| Does the driver buffer LOBs even when the mapper skips reading them? | Integration benchmark, network/heap measurements |
+| Is an index-only scan possible, and at what write cost? | `EXPLAIN`, heap fetches, index size and write cost |
+| Do projection and API stay stable when new columns are added? | Contract tests/`ResultSetMetaData` |
+| Was the optimization measured under a representative workload? | p50/p95, network bytes, allocations, DB buffers |
 
-## 15. Bài thực hành
+## 15. Practice Exercises
 
-1. **Tạo dữ liệu:** chuẩn bị bảng `product_catalog` như mục 2. Nạp thêm dữ liệu mô phỏng cho `description` và `manual_pdf` ở môi trường test, với giới hạn kích thước phù hợp tài nguyên.
-2. **So sánh projection:** chạy `SELECT *` và `SELECT product_id, name, price` với cùng `WHERE`/`ORDER BY`/`LIMIT`. Dùng `ResultSetMetaData` để so số cột, rồi đo kích thước dữ liệu và latency.
-3. **Cải tiến DAO:** thay `listCardsWrong()` bằng `ProductCatalogRepository.listPage()`. Chứng minh UI vẫn nhận đúng ID, tên và giá mà không cần trường thừa.
-4. **List/detail/manual:** cài đặt ba phương thức lấy danh sách, lấy chi tiết và stream tài liệu. Xác nhận query list không yêu cầu `manual_pdf`/`internal_notes`.
-5. **N+1 anti-pattern:** ban đầu chỉ lấy `id, name` rồi query giá từng hàng; đo số lần gọi SQL và sửa lại bằng projection đủ `id, name, price` trong một lần.
-6. **Schema evolution:** thêm cột `supplier_contract BYTEA` bằng migration thử nghiệm. So sánh số cột của `SELECT *` với query projection; viết contract test để bảo vệ DTO card.
-7. **Index-only scan:** thử chỉ mục có `INCLUDE (name, price)` của PostgreSQL, so sánh `EXPLAIN (ANALYZE, BUFFERS)` cho projection và `SELECT *`. Nêu vì sao index-only scan không được bảo đảm và chỉ mục làm tăng chi phí ghi.
-8. **Benchmark:** dùng `scanCards()` trên ít nhất hai kích thước dữ liệu; ghi driver, DBMS, số hàng, số lần đo, warm-up, p50/p95, peak heap và các yếu tố có thể gây sai lệch.
-9. **Bảo mật:** xác minh `internal_notes` không được yêu cầu trong query list và không có trong response; giải thích vì sao vẫn cần authorization riêng.
-10. **Tối ưu tổng thể:** so sánh lợi ích của giảm cột, giảm hàng (pagination), giảm lượt query (tránh N+1) và xử lý streaming BLOB. Chọn thứ tự triển khai dựa trên kết quả đo.
+1. **Create data:** set up `product_catalog` as in section 2. Load simulated data for `description` and `manual_pdf` in a test environment within safe resource limits.
+2. **Compare projections:** run `SELECT *` and `SELECT product_id, name, price` with the same `WHERE`/`ORDER BY`/`LIMIT`. Use `ResultSetMetaData` to compare column counts, then measure data volume and latency.
+3. **Improve the DAO:** replace `listCardsWrong()` with `ProductCatalogRepository.listPage()`. Show the UI still gets accurate ID, name, and price without excess fields.
+4. **List/detail/manual:** implement three methods for listing, details, and streaming the manual. Confirm the listing query does not request `manual_pdf`/`internal_notes`.
+5. **N+1 anti-pattern:** initially select only `id, name` and query price per row; measure SQL call counts and fix by projecting `id, name, price` in one query.
+6. **Schema evolution:** add a `supplier_contract BYTEA` column via a test migration. Compare column counts between `SELECT *` and the explicit projection; write a contract test protecting the card DTO.
+7. **Index-only scan:** test a PostgreSQL index with `INCLUDE (name, price)` and compare `EXPLAIN (ANALYZE, BUFFERS)` for explicit projection vs. `SELECT *`. Explain why index-only scans are not guaranteed and how indexes raise write cost.
+8. **Benchmark:** run `scanCards()` across at least two dataset sizes; record driver, DBMS, row count, sample count, warm-up, p50/p95, peak heap, and potential sources of bias.
+9. **Security:** verify `internal_notes` is absent from the listing query and response; explain why separate authorization is still required.
+10. **Holistic optimization:** compare the gains of reducing columns, limiting rows (pagination), reducing query count (avoiding N+1), and streaming BLOBs. Prioritize implementation order using measurement results.
 
-**Tiêu chí hoàn thành:** người học giải thích được vì sao `SELECT *` có thể tạo chi phí không cần thiết khi ứng dụng chỉ dùng vài cột; biết chọn projection theo từng use case, viết DAO JDBC và mapper khớp danh sách cột, tách dữ liệu lớn khỏi truy vấn danh sách; phân biệt giảm cột với giảm hàng/fetch size, tránh N+1 và lộ dữ liệu; đồng thời thiết kế được benchmark và kiểm thử schema/driver để xác minh lợi ích hiệu năng trước khi đưa vào production.
+**Completion criteria:** learners can explain why `SELECT *` creates unnecessary cost when the app uses only a few columns; choose projections per use case, write JDBC DAOs and mappers matching the column list, and isolate large payloads from list queries; distinguish column reduction from row limits/fetch size, avoid N+1 and data leaks; and design benchmarks plus schema/driver tests to verify performance gains before production rollout.

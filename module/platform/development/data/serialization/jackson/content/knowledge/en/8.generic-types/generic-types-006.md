@@ -1,17 +1,17 @@
-# Ánh xạ kiểu phản hồi có tham số như trang kết quả
+# Mapping Parameterized Response Types Such as Paginated Results
 
-Trong các API Java, dữ liệu trả về thường được bọc trong những cấu trúc tổng quát. Một endpoint có thể trả về `ApiResponse<StudentDto>`, endpoint khác trả về `ApiResponse<OrderDto>`. Với API phân trang, kiểu dữ liệu còn lồng nhau, chẳng hạn `ApiResponse<PageResponse<StudentDto>>`, trong đó `PageResponse<T>` chứa danh sách phần tử kiểu `T` cùng thông tin trang.
+In Java APIs, returned data is often wrapped inside generic structures. One endpoint might return `ApiResponse<StudentDto>`, while another returns `ApiResponse<OrderDto>`. For paginated APIs, types are even nested, such as `ApiResponse<PageResponse<StudentDto>>`, where `PageResponse<T>` holds a list of elements of type `T` along with page information.
 
-Java hỗ trợ generic để mô tả những cấu trúc này ở thời điểm biên dịch. Nhưng khi chạy chương trình, Java sử dụng type erasure: phần lớn thông tin tham số kiểu không còn được giữ như một `Class` thông thường. Vì vậy, nếu chỉ truyền `PageResponse.class` cho Jackson, thư viện biết kiểu lớp ngoài nhưng không biết phần tử trong `content` phải là `StudentDto`, `OrderDto` hay một kiểu khác.
+Java supports generics to describe these structures at compile time. However, when running the program, Java uses type erasure: most type parameter information is no longer retained as an ordinary `Class`. Therefore, if you pass only `PageResponse.class` to Jackson, the library knows the outer class type, but does not know whether elements in `content` should be `StudentDto`, `OrderDto`, or another type.
 
-Để ánh xạ đúng kiểu phản hồi có tham số, Jackson cung cấp hai cơ chế quan trọng:
+To map parameterized response types accurately, Jackson provides two key mechanisms:
 
-- `TypeReference<T>`: giữ thông tin kiểu tổng quát thông qua lớp con ẩn danh.
-- `JavaType` và `TypeFactory`: xây dựng mô tả kiểu ở thời gian chạy, phù hợp khi kiểu phần tử chỉ được xác định động.
+- `TypeReference<T>`: preserves generic type information via an anonymous subclass.
+- `JavaType` and `TypeFactory`: builds type descriptions at runtime, suitable when element types are determined dynamically.
 
-## 1. Hiểu cấu trúc phản hồi có tham số
+## 1. Understanding Parameterized Response Structures
 
-Giả sử một API trả về danh sách học viên theo trang. JSON có thể có dạng:
+Suppose an API returns a paginated list of students. The JSON might look like:
 
 ```json
 {
@@ -36,7 +36,7 @@ Giả sử một API trả về danh sách học viên theo trang. JSON có th�
 }
 ```
 
-Ở đây có hai lớp generic lồng nhau:
+Here there are two nested generic layers:
 
 ```text
 ApiResponse<PageResponse<StudentDto>>
@@ -52,9 +52,9 @@ ApiResponse<PageResponse<StudentDto>>
               +-- totalPages: int
 ```
 
-`ApiResponse<T>` là envelope dùng chung cho nhiều loại dữ liệu. `PageResponse<T>` là cấu trúc trang có thể chứa `StudentDto`, `OrderDto`, `ProductDto` hoặc kiểu khác. Cả hai lớp đều không cần biết trước kiểu cụ thể của `T`.
+`ApiResponse<T>` is a shared envelope for many kinds of data. `PageResponse<T>` is a page structure that can contain `StudentDto`, `OrderDto`, `ProductDto`, or other types. Neither class needs to know the concrete type of `T` in advance.
 
-Ví dụ mô hình Java:
+Java model example:
 
 ```java
 public class ApiResponse<T> {
@@ -91,7 +91,7 @@ public class ApiResponse<T> {
 }
 ```
 
-Lớp biểu diễn trang:
+The page representation class:
 
 ```java
 import java.util.ArrayList;
@@ -149,7 +149,7 @@ public class PageResponse<T> {
 }
 ```
 
-Kiểu phần tử có thể là DTO thông thường:
+The element type can be a regular DTO:
 
 ```java
 public class StudentDto {
@@ -177,34 +177,34 @@ public class StudentDto {
 }
 ```
 
-Khi khai báo trong code nghiệp vụ, kiểu đầy đủ có thể viết như sau:
+When declared in business code, the full type can be written as:
 
 ```java
 ApiResponse<PageResponse<StudentDto>> response;
 ```
 
-Khai báo này giúp compiler kiểm tra kiểu khi chương trình sử dụng `response`. Nhưng để Jackson tạo đúng kiểu lồng nhau từ JSON, cần cung cấp thông tin generic ở thời điểm đọc.
+This declaration helps the compiler type-check when the program uses `response`. However, for Jackson to instantiate the right nested types from JSON, generic information must be supplied at read time.
 
-## 2. Vì sao PageResponse.class không đủ?
+## 2. Why Is PageResponse.class Not Enough?
 
-Java generic được triển khai chủ yếu bằng type erasure. Ví dụ:
+Java generics are primarily implemented using type erasure. For example:
 
 ```java
 PageResponse<StudentDto> studentPage;
 PageResponse<OrderDto> orderPage;
 ```
 
-Ở thời gian chạy, cả hai đều có class runtime là `PageResponse.class`. Tham số `StudentDto` và `OrderDto` không được biểu diễn bằng hai đối tượng `Class` riêng biệt.
+At runtime, both have the runtime class `PageResponse.class`. The parameters `StudentDto` and `OrderDto` are not represented by two distinct `Class` objects.
 
-Nếu đọc JSON như sau:
+If reading JSON as follows:
 
 ```java
 PageResponse page = mapper.readValue(json, PageResponse.class);
 ```
 
-Jackson chỉ nhận được kiểu lớp thô (raw type). Nó biết trường `content` là một danh sách, nhưng không biết phần tử của danh sách phải được ánh xạ thành `StudentDto`. Với JSON object, các phần tử có thể được tạo thành `LinkedHashMap`; giá trị số và chuỗi vẫn là các kiểu Java cơ bản tương ứng.
+Jackson only receives the raw type. It knows the `content` field is a list, but does not know that list elements must be mapped to `StudentDto`. For JSON objects, elements may be created as `LinkedHashMap`; numbers and strings remain their corresponding basic Java types.
 
-Ví dụ lỗi thường gặp:
+Example of a common mistake:
 
 ```java
 PageResponse page = mapper.readValue(json, PageResponse.class);
@@ -213,21 +213,21 @@ Object first = page.getContent().get(0);
 System.out.println(first.getClass());
 ```
 
-Kết quả có thể là `LinkedHashMap`, không phải `StudentDto`. Nếu code ép kiểu trực tiếp:
+The result may be `LinkedHashMap`, not `StudentDto`. If the code casts directly:
 
 ```java
 StudentDto student = (StudentDto) page.getContent().get(0);
 ```
 
-ứng dụng có thể gặp `ClassCastException`.
+the application may hit a `ClassCastException`.
 
-Vấn đề nằm ở chỗ kiểu generic đã bị mất khi chỉ truyền `PageResponse.class`. Cần truyền một mô tả kiểu đầy đủ như `PageResponse<StudentDto>` cho Jackson.
+The problem is that generic type information was lost when passing only `PageResponse.class`. A complete type description such as `PageResponse<StudentDto>` must be passed to Jackson.
 
-## 3. Dùng TypeReference cho kiểu generic đã biết
+## 3. Using TypeReference for Known Generic Types
 
-`TypeReference<T>` là cách thuận tiện khi kiểu đích được biết ngay tại vị trí gọi. Jackson dùng thông tin generic trong lớp con ẩn danh để lấy kiểu tổng quát.
+`TypeReference<T>` is convenient when the target type is known right at the call site. Jackson uses generic information in the anonymous subclass to obtain the generic type.
 
-Đọc một trang học viên:
+Reading a page of students:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -244,17 +244,17 @@ StudentDto firstStudent = page.getContent().get(0);
 System.out.println(firstStudent.getName());
 ```
 
-Điểm quan trọng là `TypeReference` phải được tạo với kiểu cụ thể đầy đủ. Biểu thức:
+The key point is that `TypeReference` must be created with the full concrete type. The expression:
 
 ```java
 new TypeReference<PageResponse<StudentDto>>() {}
 ```
 
-giữ được thông tin `StudentDto` trong kiểu generic mà lớp con ẩn danh khai báo.
+retains the `StudentDto` information in the generic type declared by the anonymous subclass.
 
-### 3.1. Đọc envelope chứa trang kết quả
+### 3.1. Reading an Envelope Containing Paginated Results
 
-Nếu JSON có thêm lớp `ApiResponse<T>`, cần mô tả cả hai tầng generic:
+If the JSON also has the `ApiResponse<T>` layer, both generic levels must be described:
 
 ```java
 TypeReference<ApiResponse<PageResponse<StudentDto>>> responseType =
@@ -267,9 +267,9 @@ PageResponse<StudentDto> page = response.getData();
 StudentDto firstStudent = page.getContent().get(0);
 ```
 
-Jackson biết `data` là `PageResponse<StudentDto>`, rồi biết `content` là `List<StudentDto>`. Mỗi phần tử trong danh sách được ánh xạ thành DTO tương ứng.
+Jackson knows `data` is `PageResponse<StudentDto>`, and then knows `content` is `List<StudentDto>`. Each element in the list is mapped to the corresponding DTO.
 
-`TypeReference` đặc biệt hữu ích cho những kiểu có cấu trúc lồng nhau như:
+`TypeReference` is especially useful for nested structures such as:
 
 ```java
 new TypeReference<ApiResponse<List<StudentDto>>>() {};
@@ -278,15 +278,15 @@ new TypeReference<Map<String, List<OrderDto>>>() {};
 new TypeReference<PageResponse<Map<String, Object>>>() {};
 ```
 
-Không cần tạo lớp wrapper riêng chỉ để giữ một tham số generic nếu kiểu đích đã có thể mô tả bằng `TypeReference`.
+There is no need to create a separate wrapper class just to hold a generic parameter if the target type can already be described with `TypeReference`.
 
-## 4. Dùng JavaType và TypeFactory khi kiểu được xác định lúc chạy
+## 4. Using JavaType and TypeFactory When Types Are Determined at Runtime
 
-`TypeReference` phù hợp khi code biết kiểu cụ thể tại thời điểm viết. Nhưng đôi khi kiểu phần tử được lựa chọn theo cấu hình hoặc theo loại endpoint ở runtime. Trong trường hợp đó, Jackson cung cấp `JavaType` và `TypeFactory`.
+`TypeReference` fits when the code knows the concrete type at writing time. Sometimes, however, the element type is chosen by configuration or by endpoint kind at runtime. In that case, Jackson provides `JavaType` and `TypeFactory`.
 
-`JavaType` là mô tả kiểu mà Jackson hiểu được, bao gồm lớp raw và các tham số generic. `TypeFactory` xây dựng mô tả này từ `Class`, `JavaType` hoặc các kiểu thành phần khác.
+`JavaType` is a type description Jackson understands, including the raw class and generic arguments. `TypeFactory` builds this description from `Class`, `JavaType`, or other component types.
 
-Ví dụ xây dựng `PageResponse<StudentDto>`:
+Example constructing `PageResponse<StudentDto>`:
 
 ```java
 import com.fasterxml.jackson.databind.JavaType;
@@ -304,11 +304,11 @@ JavaType pageType = typeFactory.constructParametricType(
 PageResponse<StudentDto> page = mapper.readValue(json, pageType);
 ```
 
-`constructParametricType` nhận lớp generic và kiểu của các tham số. Với `PageResponse<T>`, có một tham số nên truyền `StudentDto.class`.
+`constructParametricType` takes the generic class and the types of its parameters. For `PageResponse<T>`, there is one parameter, so `StudentDto.class` is passed.
 
-### 4.1. Xây dựng kiểu generic lồng nhau
+### 4.1. Building Nested Generic Types
 
-Với `ApiResponse<PageResponse<StudentDto>>`, cần xây dựng kiểu trong cùng trước, rồi dùng nó làm tham số của lớp ngoài:
+For `ApiResponse<PageResponse<StudentDto>>`, build the innermost type first, then use it as the parameter for the outer class:
 
 ```java
 TypeFactory typeFactory = mapper.getTypeFactory();
@@ -327,7 +327,7 @@ ApiResponse<PageResponse<StudentDto>> response =
     mapper.readValue(json, responseType);
 ```
 
-Có thể hình dung quá trình tạo kiểu:
+You can visualize the type creation process:
 
 ```text
 StudentDto.class
@@ -339,11 +339,11 @@ PageResponse<StudentDto>
 ApiResponse<PageResponse<StudentDto>>
 ```
 
-Việc xây dựng từ trong ra ngoài giúp từng lớp generic nhận đúng kiểu tham số.
+Building from the inside out ensures each generic layer receives the right parameter type.
 
-### 4.2. Dùng JavaType cho collection
+### 4.2. Using JavaType for Collections
 
-Jackson cũng có các phương thức tiện ích để tạo kiểu collection:
+Jackson also has convenience methods for creating collection types:
 
 ```java
 JavaType studentListType = typeFactory.constructCollectionType(
@@ -354,7 +354,7 @@ JavaType studentListType = typeFactory.constructCollectionType(
 List<StudentDto> students = mapper.readValue(json, studentListType);
 ```
 
-Với map:
+For maps:
 
 ```java
 JavaType studentMapType = typeFactory.constructMapType(
@@ -367,7 +367,7 @@ Map<String, StudentDto> studentsByCode =
     mapper.readValue(json, studentMapType);
 ```
 
-Với cấu trúc lồng nhau, có thể truyền `JavaType` đã tạo làm tham số của một kiểu khác:
+For nested structures, you can pass a created `JavaType` as a parameter to another type:
 
 ```java
 JavaType studentMapType = typeFactory.constructMapType(
@@ -385,25 +385,25 @@ List<Map<String, StudentDto>> result =
     mapper.readValue(json, listOfMapsType);
 ```
 
-Các kiểu như `Map<String, List<StudentDto>>` hoặc `ApiResponse<List<OrderDto>>` cũng có thể được xây dựng bằng cách ghép các `JavaType` theo từng tầng.
+Types like `Map<String, List<StudentDto>>` or `ApiResponse<List<OrderDto>>` can also be constructed by composing `JavaType` instances layer by layer.
 
-## 5. Chọn TypeReference hay JavaType?
+## 5. Choosing TypeReference or JavaType?
 
-Hai cơ chế đều cung cấp thông tin kiểu generic cho Jackson, nhưng phù hợp với cách tổ chức code khác nhau.
+Both mechanisms provide generic type information to Jackson, but suit different code organization styles.
 
-| Tiêu chí | `TypeReference<T>` | `JavaType` / `TypeFactory` |
+| Criterion | `TypeReference<T>` | `JavaType` / `TypeFactory` |
 |---|---|---|
-| Kiểu đích đã biết tại vị trí gọi | Rất thuận tiện | Dùng được nhưng dài hơn |
-| Kiểu phần tử xác định ở runtime | Không thuận tiện nếu chỉ có `Class<T>` | Phù hợp |
-| Kiểu generic lồng nhau | Dễ đọc bằng cú pháp Java | Xây dựng từng tầng rõ ràng |
-| API nhận tham số kiểu động | Cần truyền một `TypeReference` cụ thể | Có thể truyền trực tiếp `JavaType` |
-| Tái sử dụng kiểu đã xây dựng | Có thể giữ đối tượng reference | Có thể giữ và tái sử dụng `JavaType` |
+| Target type known at call site | Very convenient | Usable, though more verbose |
+| Element type determined at runtime | Not convenient if only `Class<T>` is available | Suitable |
+| Nested generic types | Easy to read in Java syntax | Built clearly layer by layer |
+| API accepting dynamic type parameters | Needs a concrete `TypeReference` passed | Can pass `JavaType` directly |
+| Reusing constructed types | Can hold the reference object | Can hold and reuse `JavaType` |
 
-Nếu code biết rõ `ApiResponse<PageResponse<StudentDto>>`, `TypeReference` thường dễ đọc nhất. Nếu một registry chọn `StudentDto`, `OrderDto` hoặc `ProductDto` từ cấu hình runtime, `JavaType` giúp xây dựng kiểu đích mà không cần tạo lớp con ẩn danh cho từng trường hợp.
+If the code clearly knows `ApiResponse<PageResponse<StudentDto>>`, `TypeReference` is usually easiest to read. If a registry selects `StudentDto`, `OrderDto`, or `ProductDto` from runtime configuration, `JavaType` helps construct the target type without creating an anonymous subclass for every case.
 
-## 6. Type erasure trong phương thức generic
+## 6. Type Erasure in Generic Methods
 
-Một lỗi tinh vi thường xuất hiện khi viết helper generic. Ví dụ:
+A subtle bug often appears when writing a generic helper. For example:
 
 ```java
 public <T> PageResponse<T> readPage(
@@ -417,9 +417,9 @@ public <T> PageResponse<T> readPage(
 }
 ```
 
-Đoạn code trông có vẻ hợp lý, nhưng `T` ở đây là tham số kiểu của phương thức và đã bị type erasure khi chạy. Lớp con ẩn danh không thể tự biết `T` thực tế là `StudentDto` hay `OrderDto`. Kết quả có thể vẫn là kiểu chưa xác định hoặc Jackson ánh xạ phần tử thành cấu trúc map chung, tùy tình huống.
+The code looks reasonable, but `T` here is a method type parameter and has been erased at runtime. The anonymous subclass cannot know on its own whether the actual `T` is `StudentDto` or `OrderDto`. The result may remain an unresolved type or Jackson may map elements into generic map structures, depending on the situation.
 
-Một helper generic cần nhận thông tin kiểu từ caller. Có thể truyền `Class<T>` nếu phần tử là kiểu không generic:
+A generic helper must receive type information from the caller. You can pass `Class<T>` if the element is a non-generic type:
 
 ```java
 public static <T> PageResponse<T> readPage(
@@ -434,7 +434,7 @@ public static <T> PageResponse<T> readPage(
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 PageResponse<StudentDto> students =
@@ -444,7 +444,7 @@ PageResponse<OrderDto> orders =
     readPage(json, OrderDto.class, mapper);
 ```
 
-Nếu kiểu phần tử cũng là generic, `Class<T>` không đủ. Hãy nhận `JavaType`:
+If the element type is also generic, `Class<T>` is not enough. Accept `JavaType`:
 
 ```java
 public static <T> PageResponse<T> readPage(
@@ -459,7 +459,7 @@ public static <T> PageResponse<T> readPage(
 }
 ```
 
-Caller có thể xây dựng kiểu phần tử trước:
+The caller can build the element type first:
 
 ```java
 JavaType itemType = mapper.getTypeFactory().constructParametricType(
@@ -472,7 +472,7 @@ PageResponse<KeyValueDto<String, Integer>> page =
     readPage(json, itemType, mapper);
 ```
 
-Một lựa chọn khác là nhận `TypeReference<T>` do caller tạo:
+Another option is to accept a `TypeReference<T>` created by the caller:
 
 ```java
 public static <T> T decode(
@@ -483,7 +483,7 @@ public static <T> T decode(
 }
 ```
 
-Gọi helper với kiểu đầy đủ tại nơi biết kiểu:
+Call the helper with the full type where the type is known:
 
 ```java
 ApiResponse<PageResponse<StudentDto>> response = decode(
@@ -493,11 +493,11 @@ ApiResponse<PageResponse<StudentDto>> response = decode(
 );
 ```
 
-Điểm mấu chốt: generic helper không thể tự khôi phục thông tin tham số kiểu đã bị xóa. Caller phải truyền một type token hoặc `JavaType` mang đủ thông tin.
+Key point: a generic helper cannot recover erased type argument information on its own. Callers must pass a type token or `JavaType` carrying complete information.
 
-## 7. Dùng ObjectReader với kiểu phản hồi có tham số
+## 7. Using ObjectReader with Parameterized Response Types
 
-Khi cùng một loại phản hồi được đọc nhiều lần, có thể tạo `ObjectReader` với `JavaType` đã xây dựng:
+When the same kind of response is read repeatedly, you can create an `ObjectReader` with the constructed `JavaType`:
 
 ```java
 JavaType responseType = mapper.getTypeFactory()
@@ -515,18 +515,18 @@ ApiResponse<PageResponse<StudentDto>> response =
     studentPageReader.readValue(json);
 ```
 
-Reader giữ kiểu đích và có thể được tái sử dụng. Cách này phù hợp với adapter chuyên xử lý một hợp đồng đối tác hoặc một endpoint có cấu trúc ổn định.
+The reader holds the target type and can be reused. This approach fits adapters dedicated to handling a partner contract or an endpoint with a stable structure.
 
-Nếu mỗi request chọn một kiểu phần tử khác nhau, hãy tạo reader từ `JavaType` tương ứng. Không thay đổi mapper dùng chung để đáp ứng từng request.
+If each request selects a different element type, create a reader from the corresponding `JavaType`. Do not mutate a shared mapper to accommodate individual requests.
 
-## 8. Ánh xạ kiểu phản hồi phân trang
+## 8. Mapping Paginated Response Types
 
-Một page response thường chứa hai nhóm dữ liệu:
+A page response typically contains two groups of data:
 
-1. **Nội dung trang:** danh sách các phần tử có kiểu `T`.
-2. **Metadata phân trang:** số trang hiện tại, kích thước trang, tổng số bản ghi và tổng số trang.
+1. **Page content:** the list of elements of type `T`.
+2. **Pagination metadata:** current page number, page size, total records, and total pages.
 
-Ví dụ:
+Example:
 
 ```java
 public class PageResponse<T> {
@@ -536,15 +536,15 @@ public class PageResponse<T> {
     private long totalElements;
     private int totalPages;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 ```
 
-Khi JSON có `content` là array object, Jackson cần biết `T` để tạo đúng kiểu từng phần tử. Metadata là kiểu cụ thể (`int`, `long`) nên không có vấn đề generic.
+When JSON has `content` as an array of objects, Jackson needs to know `T` to create each element with the right type. Metadata consists of concrete types (`int`, `long`), so there are no generic issues.
 
-### 8.1. Phân biệt trang rỗng và trang cuối
+### 8.1. Distinguishing Empty Pages and the Last Page
 
-Một trang hợp lệ có thể không có phần tử:
+A valid page may have no elements:
 
 ```json
 {
@@ -556,27 +556,27 @@ Một trang hợp lệ có thể không có phần tử:
 }
 ```
 
-Khi ánh xạ, `content` vẫn là `List<StudentDto>` nhưng rỗng. Không nên suy luận kiểu phần tử từ phần tử đầu tiên vì trang rỗng không có phần tử để suy ra. Chính `JavaType` hoặc `TypeReference` cung cấp thông tin kiểu, kể cả khi array rỗng.
+When mapped, `content` is still `List<StudentDto>`, just empty. You should not infer the element type from the first element because an empty page has no element to infer from. It is `JavaType` or `TypeReference` that provides the type information, even when the array is empty.
 
-Hợp đồng phân trang cần quy định rõ:
+The pagination contract should clearly define:
 
-- `pageNumber` bắt đầu từ 0 hay 1.
-- `pageSize` là số phần tử tối đa hay số phần tử thực tế.
-- `totalElements` là tổng số bản ghi phù hợp bộ lọc hay tổng số bản ghi toàn hệ thống.
-- `totalPages` được tính thế nào khi không có phần tử hoặc page size bằng 0.
-- Có trả về thông tin sắp xếp, filter, next/previous link hay cursor không.
+- Whether `pageNumber` starts from 0 or 1.
+- Whether `pageSize` is the maximum number of elements or the actual number of elements.
+- Whether `totalElements` is the total matching records for the filter or total records across the system.
+- How `totalPages` is calculated when there are no elements or page size is 0.
+- Whether sorting, filtering, next/previous links, or cursors are returned.
 
-Jackson chỉ ánh xạ các giá trị vào field. Nó không tự xác minh rằng `totalPages` phù hợp với `totalElements` và `pageSize`, hoặc `content.size()` không vượt giới hạn trang. Các quy tắc nhất quán này thuộc validation của ứng dụng.
+Jackson only maps values into fields. It does not automatically verify that `totalPages` aligns with `totalElements` and `pageSize`, or that `content.size()` does not exceed the page limit. Those consistency rules belong to application validation.
 
-### 8.2. Không nhất thiết deserialize trực tiếp Spring Data Page
+### 8.2. No Need to Deserialize Spring Data Page Directly
 
-Trong Spring Data, `Page<T>` là interface mang hành vi và metadata phân trang. Nó không đơn thuần là một DTO JSON có constructor rõ ràng. Cố deserialize trực tiếp một interface hoặc implementation nội bộ như `PageImpl` có thể phụ thuộc vào chi tiết constructor, phiên bản hoặc module hỗ trợ.
+In Spring Data, `Page<T>` is an interface carrying behavior and pagination metadata. It is not merely a JSON DTO with a straightforward constructor. Trying to directly deserialize an interface or an internal implementation like `PageImpl` can depend on constructor details, versions, or supporting modules.
 
-Đối với API công khai, thường nên tạo `PageResponse<T>` riêng với các trường ổn định. Ở chiều trả dữ liệu, chuyển từ `Page<T>` của Spring Data sang DTO response; ở chiều nhận, dùng DTO page tương ứng nếu giao thức thực sự yêu cầu. Cách này tránh để hợp đồng JSON phụ thuộc cấu trúc nội bộ của framework persistence.
+For public APIs, it is generally better to create a dedicated `PageResponse<T>` with stable fields. When returning data, convert from Spring Data's `Page<T>` to the response DTO; when receiving, use the corresponding page DTO if the protocol genuinely requires it. This avoids coupling the JSON contract to internal structures of the persistence framework.
 
-## 9. Kiểu generic lồng nhiều tầng
+## 9. Multi-Level Nested Generic Types
 
-Các API thực tế thường bọc dữ liệu qua nhiều lớp:
+Real-world APIs often wrap data across multiple layers:
 
 ```java
 ApiResponse<PageResponse<StudentDto>>
@@ -585,7 +585,7 @@ ApiResponse<Map<String, List<ProductDto>>>
 PageResponse<Map<String, Object>>
 ```
 
-Với `TypeReference`, có thể mô tả trực tiếp:
+With `TypeReference`, you can describe it directly:
 
 ```java
 TypeReference<ApiResponse<Map<String, List<ProductDto>>>> type =
@@ -595,7 +595,7 @@ ApiResponse<Map<String, List<ProductDto>>> response =
     mapper.readValue(json, type);
 ```
 
-Với `JavaType`, xây dựng từ trong ra ngoài:
+With `JavaType`, build from the inside out:
 
 ```java
 TypeFactory types = mapper.getTypeFactory();
@@ -620,11 +620,11 @@ ApiResponse<Map<String, List<ProductDto>>> response =
     mapper.readValue(json, responseType);
 ```
 
-Xây dựng kiểu theo từng tầng giúp tránh nhầm thứ tự tham số generic và dễ kiểm tra khi cấu trúc trở nên phức tạp.
+Building types layer by layer helps avoid mixing up generic parameter order and makes complex structures easier to verify.
 
-## 10. Serialize kiểu generic
+## 10. Serializing Generic Types
 
-Khi serialize một đối tượng đã được tạo với dữ liệu cụ thể, Jackson thường có thể nhận diện kiểu runtime của các phần tử trong collection. Ví dụ, `PageResponse<StudentDto>` có `content` chứa các instance `StudentDto`, vì vậy mapper có thể ghi các thuộc tính của chúng.
+When serializing an object already constructed with concrete data, Jackson can usually recognize the runtime type of elements inside collections. For example, `PageResponse<StudentDto>` has `content` holding `StudentDto` instances, so the mapper can write their properties.
 
 ```java
 PageResponse<StudentDto> page = new PageResponse<>();
@@ -633,7 +633,7 @@ page.setContent(List.of(student1, student2));
 String json = mapper.writeValueAsString(page);
 ```
 
-Tuy nhiên, kiểu generic vẫn có ý nghĩa trong một số trường hợp: collection rỗng không cung cấp phần tử để suy ra kiểu; thuộc tính khai báo qua generic base class có thể cần thông tin kiểu tĩnh; custom serializer hoặc polymorphic type handling có thể phụ thuộc kiểu đích. Khi cần xác định rõ kiểu đầu ra, tạo `JavaType` và writer:
+However, generic types still matter in some cases: empty collections provide no elements to infer types from; properties declared via a generic base class may need static type information; custom serializers or polymorphic type handling may depend on the target type. When you need to explicitly specify the output type, create a `JavaType` and a writer:
 
 ```java
 JavaType pageType = mapper.getTypeFactory()
@@ -643,13 +643,13 @@ ObjectWriter pageWriter = mapper.writerFor(pageType);
 String json = pageWriter.writeValueAsString(page);
 ```
 
-Về mặt JSON, tham số `T` không được ghi như một phần tử generic đặc biệt. JSON chỉ chứa object, array và các giá trị. `JavaType` giúp Jackson chọn cách serialize theo kiểu Java đã khai báo; nó không tự thêm tên lớp hoặc metadata kiểu vào JSON nếu không có cấu hình polymorphic tương ứng.
+In terms of JSON, the `T` parameter is not written as a special generic element. JSON only contains objects, arrays, and values. `JavaType` helps Jackson choose how to serialize according to the declared Java type; it does not automatically add class names or type metadata to JSON without corresponding polymorphic configuration.
 
-## 11. Xử lý trường hợp kiểu phần tử phức tạp
+## 11. Handling Complex Element Types
 
-Nếu phần tử trang không phải một DTO đơn giản mà là kiểu generic khác, hãy xây dựng kiểu đầy đủ.
+If the page element is not a simple DTO but another generic type, construct the full type.
 
-Ví dụ `PageResponse<KeyValueDto<String, Integer>>`:
+Example `PageResponse<KeyValueDto<String, Integer>>`:
 
 ```java
 public class KeyValueDto<K, V> {
@@ -677,7 +677,7 @@ public class KeyValueDto<K, V> {
 }
 ```
 
-Xây dựng kiểu phần tử rồi dùng làm tham số của page:
+Construct the element type and use it as the page parameter:
 
 ```java
 TypeFactory types = mapper.getTypeFactory();
@@ -697,13 +697,13 @@ PageResponse<KeyValueDto<String, Integer>> page =
     mapper.readValue(json, pageType);
 ```
 
-Nếu `T` là `List<Map<String, ProductDto>>`, có thể tạo `JavaType` cho map, sau đó collection, rồi page. Mỗi lớp generic cần nhận đủ kiểu tham số của nó.
+If `T` is `List<Map<String, ProductDto>>`, you can construct a `JavaType` for the map, then the collection, then the page. Every generic layer must receive all of its type parameters.
 
-## 12. Kiểm tra kiểu và dữ liệu sau khi ánh xạ
+## 12. Validating Types and Data After Mapping
 
-Truyền đúng generic type giúp Jackson tạo đúng loại đối tượng, nhưng không tự bảo đảm dữ liệu hợp lệ về nghiệp vụ.
+Passing the right generic type helps Jackson instantiate the right object types, but does not automatically guarantee business-valid data.
 
-Ví dụ, JSON có thể chứa:
+For example, JSON might contain:
 
 ```json
 {
@@ -717,36 +717,36 @@ Ví dụ, JSON có thể chứa:
 }
 ```
 
-Jackson có thể ánh xạ những giá trị số này vào các field tương ứng vì chúng đúng kiểu `int` hoặc `long`. Nhưng metadata phân trang không hợp lệ. Ứng dụng cần kiểm tra:
+Jackson can map these numeric values into the corresponding fields because they match `int` or `long`. However, the pagination metadata is invalid. The application should check:
 
-- `pageNumber` không âm nếu API dùng đánh số từ 0.
-- `pageSize` nằm trong giới hạn được phép và lớn hơn 0 theo hợp đồng.
-- `totalElements` không âm.
-- `totalPages` phù hợp với tổng số phần tử và quy tắc tính trang.
-- `content` không null nếu hợp đồng yêu cầu danh sách luôn tồn tại.
-- Số phần tử thực tế không vượt `pageSize` nếu đó là giới hạn của API.
+- `pageNumber` is non-negative if the API uses 0-based numbering.
+- `pageSize` is within allowed limits and greater than 0 per the contract.
+- `totalElements` is non-negative.
+- `totalPages` is consistent with total elements and page calculation rules.
+- `content` is non-null if the contract requires the list to always be present.
+- Actual element count does not exceed `pageSize` if that is an API limit.
 
-Có thể dùng Bean Validation hoặc hàm kiểm tra chuyên biệt. Đừng đặt các quy tắc này vào custom deserializer chỉ vì dữ liệu được đọc bằng Jackson; chúng là quy tắc của hợp đồng ứng dụng và có thể cần áp dụng cho dữ liệu đến từ nhiều nguồn.
+You can use Bean Validation or a dedicated validation function. Do not put these rules inside a custom deserializer just because the data is read by Jackson; they are application contract rules and may need to apply to data coming from multiple sources.
 
-## 13. Những lỗi thường gặp khi ánh xạ kiểu phản hồi generic
+## 13. Common Mistakes When Mapping Generic Response Types
 
-### 13.1. Dùng raw type
+### 13.1. Using a Raw Type
 
 ```java
 PageResponse page = mapper.readValue(json, PageResponse.class);
 ```
 
-Jackson không có thông tin `T`, nên phần tử object có thể trở thành `LinkedHashMap`. Hãy dùng `TypeReference<PageResponse<StudentDto>>` hoặc `JavaType`.
+Jackson lacks information about `T`, so object elements may become `LinkedHashMap`. Use `TypeReference<PageResponse<StudentDto>>` or `JavaType`.
 
-### 13.2. Dùng `List.class` rồi ép kiểu
+### 13.2. Using `List.class` and Then Casting
 
 ```java
 List<StudentDto> students = mapper.readValue(json, List.class);
 ```
 
-Kiểu trả về thực tế chỉ là danh sách object tổng quát. Generic type ở vế trái không truyền ngược thông tin cho Jackson. Hãy cung cấp `TypeReference<List<StudentDto>>` hoặc `constructCollectionType`.
+The actual return type is only a generic list of objects. The generic type on the left-hand side does not propagate information backward to Jackson. Provide `TypeReference<List<StudentDto>>` or `constructCollectionType`.
 
-### 13.3. Tạo TypeReference<T> bên trong generic helper
+### 13.3. Creating TypeReference<T> Inside a Generic Helper
 
 ```java
 public <T> T decode(String json) throws IOException {
@@ -754,19 +754,19 @@ public <T> T decode(String json) throws IOException {
 }
 ```
 
-`T` đã bị type erasure; helper không thể tự biết kiểu cụ thể. Nhận `TypeReference<T>`, `JavaType` hoặc `Class<T>` từ caller.
+`T` has been erased; the helper cannot know the concrete type on its own. Accept `TypeReference<T>`, `JavaType`, or `Class<T>` from the caller.
 
-### 13.4. Chỉ truyền Class<T> khi T cũng là generic
+### 13.4. Passing Only Class<T> When T Is Also Generic
 
-`Class<PageResponse>` không thể biểu diễn `PageResponse<StudentDto>`. `Class<T>` chỉ đủ khi kiểu đích không cần tham số generic. Với kiểu lồng nhau, dùng `JavaType` hoặc `TypeReference`.
+`Class<PageResponse>` cannot represent `PageResponse<StudentDto>`. `Class<T>` is sufficient only when the target type needs no generic parameters. For nested types, use `JavaType` or `TypeReference`.
 
-### 13.5. Nhầm lẫn giữa JSON hợp lệ và page hợp lệ
+### 13.5. Confusing Valid JSON with a Valid Page
 
-Jackson có thể parse được `pageSize: 0` hoặc `pageNumber: -1`. Parse thành công chỉ cho biết dữ liệu có thể ánh xạ về kiểu Java; ứng dụng vẫn phải kiểm tra ràng buộc phân trang.
+Jackson can parse `pageSize: 0` or `pageNumber: -1`. Successful parsing only indicates the data can be mapped to Java types; the application must still check pagination constraints.
 
-## 14. Ví dụ helper tổng quát cho page response
+## 14. Example Generic Helper for Page Responses
 
-Nếu nhiều adapter cần đọc trang có kiểu phần tử khác nhau, có thể tạo helper nhận `Class<T>`:
+If multiple adapters need to read pages with different element types, you can create a helper accepting `Class<T>`:
 
 ```java
 public final class PageResponseReader {
@@ -788,7 +788,7 @@ public final class PageResponseReader {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 PageResponse<StudentDto> studentPage =
@@ -798,7 +798,7 @@ PageResponse<OrderDto> orderPage =
     pageReader.read(orderJson, OrderDto.class);
 ```
 
-Nếu kiểu phần tử có tham số generic, cung cấp `JavaType` thay vì `Class<T>`:
+If the element type has generic parameters, provide `JavaType` instead of `Class<T>`:
 
 ```java
 public <T> PageResponse<T> read(
@@ -812,24 +812,24 @@ public <T> PageResponse<T> read(
 }
 ```
 
-Không cần viết helper tổng quát nếu chỉ có một endpoint. `TypeReference` trực tiếp tại vị trí gọi có thể dễ đọc hơn. Chỉ tạo abstraction khi nhiều luồng thực sự chia sẻ cùng cách xử lý.
+There is no need to write a generic helper if there is only one endpoint. Direct `TypeReference` at the call site can be more readable. Only introduce an abstraction when multiple flows genuinely share the same handling.
 
-## 15. Lựa chọn giữa TypeReference, JavaType và DTO cụ thể
+## 15. Choosing Between TypeReference, JavaType, and Concrete DTOs
 
-| Tình huống | Cách tiếp cận |
+| Scenario | Approach |
 |---|---|
-| Một endpoint luôn trả `PageResponse<StudentDto>` | `TypeReference<PageResponse<StudentDto>>` |
-| Một endpoint luôn trả `ApiResponse<PageResponse<StudentDto>>` | `TypeReference<ApiResponse<PageResponse<StudentDto>>>` |
-| Kiểu phần tử chọn từ cấu hình runtime | `TypeFactory` xây dựng `JavaType` |
-| Helper generic nhận kiểu phần tử không generic | Nhận `Class<T>` rồi tạo `JavaType` |
-| Helper generic nhận kiểu phần tử có generic | Nhận `JavaType` hoặc `TypeReference<T>` từ caller |
-| Nhiều endpoint có cấu trúc khác nhau nhưng ít dùng chung | Khai báo kiểu cụ thể tại từng adapter |
-| API cần hợp đồng ổn định, metadata trang rõ ràng | Dùng `PageResponse<T>` DTO riêng |
+| One endpoint always returns `PageResponse<StudentDto>` | `TypeReference<PageResponse<StudentDto>>` |
+| One endpoint always returns `ApiResponse<PageResponse<StudentDto>>` | `TypeReference<ApiResponse<PageResponse<StudentDto>>>` |
+| Element type selected from runtime configuration | `TypeFactory` building `JavaType` |
+| Generic helper receiving a non-generic element type | Accept `Class<T>` and build `JavaType` |
+| Generic helper receiving a generic element type | Accept `JavaType` or `TypeReference<T>` from caller |
+| Multiple endpoints with different structures and little sharing | Declare concrete types in each adapter |
+| API needing a stable contract and clear page metadata | Use a dedicated `PageResponse<T>` DTO |
 
-Nếu ứng dụng dùng Spring Data, không nhất thiết deserialize trực tiếp vào `Page<T>` hoặc implementation nội bộ của framework. `Page<T>` là abstraction có hành vi và metadata; nó không đơn thuần là một DTO có constructor ổn định. Với API công khai, thường nên chuyển sang `PageResponse<T>` do ứng dụng định nghĩa để tránh phụ thuộc cấu trúc serialization của phiên bản Spring Data.
+If the application uses Spring Data, you do not necessarily need to deserialize directly into `Page<T>` or internal framework implementations. `Page<T>` is an abstraction with behavior and metadata; it is not simply a DTO with a stable constructor. For public APIs, it is usually better to convert to an application-defined `PageResponse<T>` to avoid depending on the serialization structure of a specific Spring Data version.
 
-## 16. Tổng kết
+## 16. Summary
 
-Để Jackson ánh xạ đúng kiểu phản hồi có tham số, cần cung cấp đầy đủ thông tin generic tại thời điểm đọc. `PageResponse.class` hoặc `List.class` không đủ để chỉ ra kiểu phần tử vì Java type erasure. Khi kiểu đích đã biết, `TypeReference<T>` là cách ngắn gọn và dễ đọc. Khi kiểu được chọn động hoặc cần xây dựng nhiều tầng generic, `JavaType` và `TypeFactory` cho phép ghép kiểu từ trong ra ngoài.
+For Jackson to map parameterized response types properly, full generic information must be provided at read time. `PageResponse.class` or `List.class` is not enough to indicate the element type due to Java type erasure. When the target type is already known, `TypeReference<T>` is concise and readable. When types are selected dynamically or multiple generic layers must be built, `JavaType` and `TypeFactory` let you compose types from the inside out.
 
-Với phản hồi phân trang, hãy mô tả rõ `content` cùng metadata như `pageNumber`, `pageSize`, `totalElements` và `totalPages`. Truyền đúng kiểu giúp Jackson tạo DTO đúng, nhưng ứng dụng vẫn cần xác thực tính hợp lệ và nhất quán của metadata. Khi thiết kế helper generic, luôn nhận type token hoặc `JavaType` từ caller thay vì mong đợi phương thức tự khôi phục tham số kiểu đã bị xóa. Điều đó giúp quá trình đọc JSON có kiểu rõ ràng, an toàn và dễ bảo trì.
+For paginated responses, clearly describe `content` along with metadata such as `pageNumber`, `pageSize`, `totalElements`, and `totalPages`. Passing the right type lets Jackson instantiate the right DTOs, but the application still needs to validate the validity and consistency of metadata. When designing generic helpers, always accept a type token or `JavaType` from the caller instead of expecting the method to recover erased type arguments. That keeps JSON reading clearly typed, safe, and easy to maintain.

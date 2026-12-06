@@ -1,20 +1,20 @@
-# Tạo serializer theo ngữ cảnh thuộc tính
+# Creating a Serializer Contextual to Property Metadata
 
-Một kiểu Java có thể xuất hiện ở nhiều thuộc tính nhưng cần được biểu diễn khác nhau trong từng ngữ cảnh. Ví dụ, một giá trị Money có thể được ghi thành object gồm amount và currency trong response chi tiết, nhưng chỉ ghi thành number trong một báo cáo mà currency đã được xác định ở cấp cha. Một ngày có thể cần format khác nhau ở hai field; một giá trị nhạy cảm có thể cần được che ở DTO công khai nhưng giữ nguyên ở bản ghi nội bộ.
+A Java type may appear on multiple properties yet require a different representation in each context. For instance, a `Money` value might be written as an object containing `amount` and `currency` in a detailed response, but written solely as a number in a report where currency is already defined at the parent level. A date might need different formats on two fields; a sensitive value might need to be masked in a public DTO while kept intact in an internal record.
 
-Nếu viết một serializer chỉ dựa vào kiểu Java, mọi thuộc tính cùng kiểu thường nhận chung một cách biểu diễn. Để thay đổi hành vi theo thuộc tính đang được serialize, Jackson cung cấp interface **ContextualSerializer**. Serializer triển khai interface này có thể đọc metadata của property thông qua BeanProperty trong phương thức createContextual(), sau đó trả về một serializer đã được cấu hình riêng cho property đó.
+If you write a serializer based solely on the Java type, all properties of that type usually receive the same representation. To vary behavior according to the property being serialized, Jackson provides the **ContextualSerializer** interface. A serializer implementing this interface can inspect property metadata via `BeanProperty` inside `createContextual()`, then return a serializer configured specifically for that property.
 
-Cơ chế này giúp tái sử dụng logic serialize theo kiểu dữ liệu trong khi vẫn giữ được khác biệt giữa các field. Điểm quan trọng là cấu hình theo ngữ cảnh phải được tạo thành instance serializer bất biến; không sửa trạng thái dùng chung của serializer trong lúc xử lý từng property.
+This mechanism lets you reuse type-level serialization logic while preserving per-field differences. The key requirement is that contextual configuration must produce an immutable serializer instance; never mutate shared serializer state while processing individual properties.
 
-## 1. Vì sao serializer cần biết ngữ cảnh thuộc tính?
+## 1. Why does a serializer need property context?
 
-Giả sử ứng dụng có kiểu Money:
+Suppose an application has a `Money` type:
 
 ~~~java
 public record Money(BigDecimal amount, String currency) {}
 ~~~
 
-Cùng một kiểu Money được dùng ở nhiều nơi:
+The same `Money` type is used in multiple places:
 
 ~~~java
 public class InvoiceResponse {
@@ -24,37 +24,37 @@ public class InvoiceResponse {
 }
 ~~~
 
-Một API có thể cần:
+An API might require:
 
-- subtotal được ghi thành object để consumer biết cả số tiền và đơn vị tiền tệ.
-- tax được ghi thành number vì currency đã được quy định ở cấp invoice.
-- total được ghi thành string theo format dành cho màn hình hiển thị.
+- `subtotal` written as an object so consumers know both the amount and currency unit.
+- `tax` written as a number because currency is already fixed at the invoice level.
+- `total` written as a string formatted for screen display.
 
-Nếu serializer chỉ nhận Money, nó không biết giá trị hiện tại thuộc property subtotal, tax hay total. Nó chỉ nhìn thấy amount và currency.
+If the serializer only receives `Money`, it does not know whether the current value belongs to `subtotal`, `tax`, or `total`. It only sees `amount` and `currency`.
 
-Có thể viết ba kiểu wrapper riêng, nhưng điều đó làm domain model phình to và lặp logic. Contextual serializer giải quyết vấn đề bằng cách nhận metadata của property trước khi serialize giá trị.
+You could write three separate wrapper types, but that bloats the domain model and duplicates logic. A contextual serializer solves this by receiving property metadata before serializing the value.
 
 ~~~text
-                 Kiểu Java: Money
+                 Java Type: Money
                        |
-             Serializer dùng chung
+                Shared Serializer
                        |
-            createContextual(...)
+             createContextual(...)
                        |
           +------------+------------+
           |            |            |
        subtotal       tax          total
           |            |            |
-       cấu hình A   cấu hình B   cấu hình C
+       config A     config B     config C
           |            |            |
         object       number       string
 ~~~
 
-Context ở đây là metadata của property trong mô hình Jackson, không phải toàn bộ HTTP request, user session hay trạng thái nghiệp vụ đang chạy. Nếu cần serialize khác nhau theo người dùng hoặc request context, cần một thiết kế rõ ràng khác; không nên lưu trạng thái request vào serializer dùng chung.
+Context here refers to property metadata in Jackson's model, not the entire HTTP request, user session, or runtime business state. If serialization needs to vary per user or request context, a different explicit design is needed; do not store request state inside a shared serializer.
 
-## 2. ContextualSerializer là gì?
+## 2. What is ContextualSerializer?
 
-ContextualSerializer thuộc package com.fasterxml.jackson.databind.ser. Interface này định nghĩa phương thức createContextual():
+`ContextualSerializer` belongs to package `com.fasterxml.jackson.databind.ser`. This interface defines `createContextual()`:
 
 ~~~java
 public interface ContextualSerializer {
@@ -65,55 +65,55 @@ public interface ContextualSerializer {
 }
 ~~~
 
-Jackson gọi phương thức này khi chuẩn bị serializer cho một vị trí cụ thể trong object graph. Serializer có thể:
+Jackson invokes this method when preparing a serializer for a specific location in the object graph. The serializer can:
 
-- Đọc tên và kiểu của property.
-- Đọc annotation trên field hoặc getter.
-- Đọc metadata liên quan đến property.
-- Chọn format hoặc quy tắc ghi phù hợp.
-- Trả về chính instance hiện tại nếu không cần thay đổi.
-- Trả về một instance serializer mới đã chứa cấu hình riêng.
+- Read the property's name and type.
+- Read annotations on the field or getter.
+- Read metadata associated with the property.
+- Choose the appropriate format or writing rule.
+- Return `this` if no change is required.
+- Return a new serializer instance carrying its own configuration.
 
-Hai tham số quan trọng:
+Two key parameters:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 |---|---|
-| SerializerProvider | Cung cấp context serialization, cấu hình và các tiện ích của Jackson |
-| BeanProperty | Mô tả property mà serializer đang phục vụ, có thể là field hoặc getter trong bean |
+| `SerializerProvider` | Provides serialization context, configuration, and Jackson utilities |
+| `BeanProperty` | Describes the property the serializer is serving, which may be a field or getter on a bean |
 
-BeanProperty cung cấp một số thông tin hữu ích:
+`BeanProperty` offers several useful methods:
 
-| Phương thức | Thông tin |
+| Method | Information |
 |---|---|
-| getName() | Tên property theo mô hình Jackson |
-| getType() | JavaType của property |
-| getMember() | Thành viên Java đại diện cho property nếu có |
-| getAnnotation(Class) | Annotation trực tiếp liên quan đến property |
-| getContextAnnotation(Class) | Annotation từ context bao quanh, nếu có |
+| `getName()` | Property name in Jackson's model |
+| `getType()` | `JavaType` of the property |
+| `getMember()` | Java member representing the property, if any |
+| `getAnnotation(Class)` | Annotation directly associated with the property |
+| `getContextAnnotation(Class)` | Annotation from the enclosing context, if any |
 
-Không phải mọi lần contextualization đều có một BeanProperty cụ thể. Khi serializer được dùng cho root value, property có thể là null. Code phải xử lý trường hợp này bằng cấu hình mặc định.
+Not every contextualization call has a concrete `BeanProperty`. When the serializer is used for a root value, `property` can be `null`. Your code must handle this case with a default configuration.
 
-### 2.1. createContextual() cấu hình serializer trước khi ghi value
+### 2.1. createContextual() configures the serializer before writing values
 
-Luồng xử lý có thể hình dung:
+The processing flow can be visualized as:
 
-1. Jackson xác định kiểu của property.
-2. Jackson tìm serializer cho kiểu đó.
-3. Nếu serializer triển khai ContextualSerializer, Jackson gọi createContextual() với BeanProperty phù hợp.
-4. Serializer trả về instance đã cấu hình.
-5. Jackson gọi serialize(value, generator, provider) trên instance đó.
+1. Jackson determines the property's type.
+2. Jackson looks up a serializer for that type.
+3. If the serializer implements `ContextualSerializer`, Jackson calls `createContextual()` with the appropriate `BeanProperty`.
+4. The serializer returns the configured instance.
+5. Jackson calls `serialize(value, generator, provider)` on that instance.
 
-createContextual() không phải nơi ghi token JSON. Việc ghi JSON vẫn nằm trong serialize(). Hãy dùng createContextual() để đọc metadata và chuẩn bị cấu hình; dùng serialize() để ghi giá trị.
+`createContextual()` is not the place to write JSON tokens. Writing JSON stays inside `serialize()`. Use `createContextual()` to read metadata and prepare configuration; use `serialize()` to write values.
 
-### 2.2. Contextualization không phải tạo serializer cho từng object
+### 2.2. Contextualization does not mean creating a serializer per object instance
 
-Jackson có thể cache và tái sử dụng serializer. Contextualization nhằm tạo cấu hình cho vị trí property, không có nghĩa mỗi lần serialize một object đều phải tạo một serializer mới.
+Jackson can cache and reuse serializers. Contextualization configures a serializer for a property site—it does not mean a new serializer must be created every time an object is serialized.
 
-Không nên dựa vào số lần createContextual() được gọi. Hãy viết phương thức sao cho an toàn nếu Jackson gọi nhiều lần và serializer được tái sử dụng.
+Do not rely on how many times `createContextual()` is called. Write the method so it remains safe if Jackson invokes it multiple times and reuses the returned serializer.
 
-## 3. Phân biệt serializer thông thường và contextual serializer
+## 3. Distinguishing regular serializers and contextual serializers
 
-Serializer thông thường chỉ cần triển khai serialize():
+A regular serializer only needs to implement `serialize()`:
 
 ~~~java
 public class MoneySerializer extends JsonSerializer<Money> {
@@ -129,9 +129,9 @@ public class MoneySerializer extends JsonSerializer<Money> {
 }
 ~~~
 
-Serializer này ghi mọi Money thành number. Nó không biết property đang được xử lý và không có chỗ nhận cấu hình riêng theo field.
+This serializer writes every `Money` as a number. It does not know which property is being processed and has nowhere to receive per-field configuration.
 
-Contextual serializer bổ sung createContextual():
+A contextual serializer adds `createContextual()`:
 
 ~~~java
 public class MoneySerializer
@@ -143,7 +143,7 @@ public class MoneySerializer
         SerializerProvider provider,
         BeanProperty property
     ) throws JsonMappingException {
-        // Đọc cấu hình của property và trả serializer phù hợp.
+        // Read property configuration and return the appropriate serializer.
         return this;
     }
 
@@ -153,16 +153,16 @@ public class MoneySerializer
         JsonGenerator generator,
         SerializerProvider provider
     ) throws IOException {
-        // Ghi value theo cấu hình đã nhận.
+        // Write the value according to the received configuration.
     }
 }
 ~~~
 
-Trong ví dụ khung trên, trả this chỉ đúng nếu serializer không cần cấu hình khác nhau. Nếu cần scale, shape hoặc policy riêng cho từng property, hãy trả về instance mới chứa cấu hình đó.
+In the skeleton above, returning `this` is only valid if the serializer needs no differing configuration. When per-property scale, shape, or policy is needed, return a new instance holding that configuration.
 
-## 4. Tạo annotation để khai báo format theo property
+## 4. Creating an annotation to declare per-property format
 
-Một cách rõ ràng là tạo annotation riêng cho quy tắc serialize Money.
+A clean approach is creating a dedicated annotation for `Money` serialization rules.
 
 ~~~java
 import java.lang.annotation.Retention;
@@ -190,14 +190,14 @@ public @interface MoneyOutput {
 }
 ~~~
 
-Annotation cho phép mỗi property khai báo:
+The annotation lets each property declare:
 
-- OBJECT: ghi cả amount và currency.
-- NUMBER: chỉ ghi amount dưới dạng JSON number.
-- scale: số chữ số thập phân.
-- rounding: quy tắc làm tròn BigDecimal.
+- `OBJECT`: write both `amount` and `currency`.
+- `NUMBER`: write only `amount` as a JSON number.
+- `scale`: number of decimal places.
+- `rounding`: `BigDecimal` rounding rule.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public class InvoiceResponse {
@@ -222,13 +222,13 @@ public class InvoiceResponse {
 }
 ~~~
 
-Annotation nằm trên field. Nếu mô hình Jackson lấy property từ getter, hãy đặt annotation trên accessor được dùng hoặc kiểm tra quy tắc hợp nhất annotation của class. Điều quan trọng là BeanProperty mà serializer nhận phải nhìn thấy annotation cần đọc.
+The annotation is on the field. If Jackson's model discovers the property via the getter, place the annotation on the accessor being used or check the class's annotation merging rules. What matters is that the `BeanProperty` passed to the serializer can see the annotation to be read.
 
-Không cần đưa các tùy chọn serialize này vào chính class Money. Money vẫn là một value object biểu diễn số tiền và currency; cách xuất JSON thuộc hợp đồng của từng DTO/property.
+There is no need to put these serialization options onto the `Money` class itself. `Money` remains a value object representing an amount and currency; JSON output formatting belongs to each DTO/property contract.
 
-## 5. Triển khai contextual serializer cho Money
+## 5. Implementing a contextual serializer for Money
 
-Serializer dưới đây nhận cấu hình từ MoneyOutput trong createContextual(), sau đó giữ cấu hình đó trong các field final.
+The serializer below receives configuration from `MoneyOutput` inside `createContextual()`, then keeps that configuration in `final` fields.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -323,23 +323,23 @@ public final class MoneySerializer
 }
 ~~~
 
-Có ba điểm quan trọng trong implementation:
+There are three key points in this implementation:
 
-1. Constructor không tham số cung cấp cấu hình mặc định để Jackson có thể khởi tạo serializer.
-2. createContextual() đọc MoneyOutput từ BeanProperty và tạo instance mới chứa shape, scale, rounding.
-3. serialize() chỉ đọc cấu hình bất biến và ghi token bằng JsonGenerator.
+1. The no-argument constructor supplies a default configuration so Jackson can instantiate the serializer.
+2. `createContextual()` reads `MoneyOutput` from `BeanProperty` and creates a new instance holding `shape`, `scale`, and `rounding`.
+3. `serialize()` only reads immutable configuration and writes tokens with `JsonGenerator`.
 
-Serializer không sửa các field cấu hình sau khi được tạo. Nhờ vậy, serializer cho subtotal không thể vô tình thay đổi cấu hình của serializer cho tax.
+The serializer never modifies configuration fields after construction. As a result, the serializer for `subtotal` cannot accidentally alter the configuration of the serializer for `tax`.
 
-Ví dụ trên giả định Money đã bảo đảm amount và currency không null bằng constructor hoặc validation domain. Nếu kiểu cho phép null, hãy định nghĩa rõ chính sách null trước khi serialize; không để NullPointerException trở thành cách xử lý hợp đồng.
+The example assumes `Money` already ensures `amount` and `currency` are non-null via constructor or domain validation. If the type permits nulls, define an explicit null policy before serializing; do not let `NullPointerException` become your contract handling.
 
-## 6. Đăng ký serializer với ObjectMapper
+## 6. Registering the serializer with ObjectMapper
 
-Có hai cách phổ biến để Jackson sử dụng serializer.
+There are two common ways for Jackson to use the serializer.
 
-### 6.1. Đăng ký serializer qua module
+### 6.1. Registering the serializer via a module
 
-Nếu muốn mọi property kiểu Money đều đi qua serializer này, đăng ký serializer với SimpleModule:
+If every `Money` property should go through this serializer, register it with `SimpleModule`:
 
 ~~~java
 SimpleModule moneyModule = new SimpleModule("money-module");
@@ -350,13 +350,13 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Jackson tìm MoneySerializer cho kiểu Money. Khi serializer được dùng tại một property, cơ chế contextualization cho phép nó đọc annotation MoneyOutput của property đó.
+Jackson looks up `MoneySerializer` for `Money`. When the serializer is used on a property, contextualization allows it to read that property's `MoneyOutput` annotation.
 
-Cách này phù hợp khi muốn có một serializer chung cho kiểu Money và để từng DTO quyết định cách xuất.
+This approach fits when you want one shared serializer for `Money` while letting each DTO decide its output format.
 
-### 6.2. Chỉ định serializer trên property
+### 6.2. Specifying the serializer on a property
 
-Nếu không muốn đăng ký toàn cục, có thể chỉ định serializer trực tiếp:
+If you do not want global registration, you can specify the serializer directly:
 
 ~~~java
 public class InvoiceResponse {
@@ -371,23 +371,23 @@ public class InvoiceResponse {
 }
 ~~~
 
-Jackson tạo serializer được chỉ định cho property và contextualize nó với metadata tương ứng.
+Jackson instantiates the specified serializer for the property and contextualizes it with the corresponding metadata.
 
-Cách này thích hợp khi chỉ một số property cần logic đặc biệt. Nếu dùng cả module registration và @JsonSerialize(using = ...), hãy xác định rõ serializer nào được chọn theo annotation và cấu hình thực tế; thông thường không cần khai báo cả hai cho cùng một property.
+This approach fits when only certain properties need special logic. If you use both module registration and `@JsonSerialize(using = ...)`, make sure you know which serializer wins under annotations and active configuration; normally you do not need to declare both for the same property.
 
-### 6.3. So sánh hai cách đăng ký
+### 6.3. Comparing the two registration approaches
 
-| Cách | Phạm vi | Điểm phù hợp |
+| Approach | Scope | Where it fits |
 |---|---|---|
-| SimpleModule.addSerializer() | Kiểu Money trong mapper | Có một implementation chung, nhiều property cấu hình khác nhau |
-| @JsonSerialize(using = ...) | Property được đánh dấu | Chỉ một số field cần serializer tùy biến |
-| Serializer mặc định của Jackson | Các kiểu còn lại | Không cần logic đặc biệt |
+| `SimpleModule.addSerializer()` | `Money` type in the mapper | One shared implementation, multiple properties configured differently |
+| `@JsonSerialize(using = ...)` | Annotated properties | Only a few fields need custom serialization |
+| Jackson's default serializer | Remaining types | No special logic needed |
 
-Có thể kết hợp module và annotation cấu hình riêng như MoneyOutput. Module quyết định serializer dùng cho kiểu; annotation cung cấp tham số theo property.
+You can combine a module with custom configuration annotations such as `MoneyOutput`. The module selects the serializer for the type; the annotation supplies per-property parameters.
 
-## 7. Kết quả serialize khác nhau theo từng property
+## 7. Different serialization results per property
 
-Với InvoiceResponse có subtotal và tax như ví dụ, giả sử:
+With `InvoiceResponse` having `subtotal` and `tax` as in the example, suppose:
 
 ~~~java
 InvoiceResponse invoice = new InvoiceResponse(
@@ -396,9 +396,9 @@ InvoiceResponse invoice = new InvoiceResponse(
 );
 ~~~
 
-Serializer cho subtotal dùng OBJECT và scale 2. Serializer cho tax dùng NUMBER và scale 0.
+The serializer for `subtotal` uses `OBJECT` and scale 2. The serializer for `tax` uses `NUMBER` and scale 0.
 
-JSON kết quả:
+Resulting JSON:
 
 ~~~json
 {
@@ -410,15 +410,15 @@ JSON kết quả:
 }
 ~~~
 
-Cùng một class Money nhưng mỗi property có representation riêng.
+The same `Money` class gets a distinct representation for each property.
 
-Lưu ý rằng tax chỉ xuất number nên currency không còn nằm trong chính giá trị đó. Cách biểu diễn này chỉ hợp lý khi currency đã được xác định rõ ở cấp invoice hoặc trong hợp đồng bao quanh. Nếu consumer cần biết currency độc lập, hãy dùng OBJECT hoặc một cấu trúc khác có đủ thông tin.
+Note that `tax` only outputs a number, so currency is no longer inside that value itself. That representation only makes sense when currency is already clearly defined at the invoice level or in the surrounding contract. If consumers need currency independently, use `OBJECT` or another structure carrying complete information.
 
-## 8. Dùng BeanProperty để đọc nhiều loại metadata
+## 8. Using BeanProperty to read various kinds of metadata
 
-Contextual serializer không bắt buộc chỉ đọc annotation tự tạo. Nó có thể đọc thông tin property để chọn hành vi.
+A contextual serializer is not restricted to reading custom-built annotations. It can inspect property information to choose behavior.
 
-Ví dụ:
+For example:
 
 ~~~java
 @Override
@@ -434,29 +434,29 @@ public JsonSerializer<?> createContextual(
     String propertyName = property.getName();
     JavaType propertyType = property.getType();
 
-    // Có thể đọc annotation hoặc dựa trên metadata đã được công bố.
-    // Trả về serializer phù hợp với property này.
+    // Can read annotations or rely on published metadata.
+    // Return a serializer tailored to this property.
     return this;
 }
 ~~~
 
-Các ứng dụng thường gặp:
+Common applications:
 
-- Đọc annotation format tùy biến.
-- Chọn cách biểu diễn dựa trên kiểu generic của property.
-- Kiểm tra property có thuộc một nhóm DTO nhất định không.
-- Đọc tên property để đưa vào thông báo lỗi.
-- Kết hợp metadata của field/getter với cấu hình serializer.
+- Reading custom formatting annotations.
+- Choosing representation based on the property's generic type.
+- Checking whether the property belongs to a specific DTO group.
+- Reading the property name to include in error messages.
+- Combining field/getter metadata with serializer configuration.
 
-Không nên dùng tên property làm quy tắc ngầm nếu có thể khai báo annotation rõ ràng. Ví dụ, logic "nếu tên field là total thì ghi số" rất dễ hỏng khi property được đổi tên. Annotation mô tả ý định trực tiếp và dễ review hơn.
+Avoid relying on property names as implicit rules if you can declare explicit annotations. For instance, logic like "if field name is `total`, write a number" breaks easily when a property is renamed. Annotations state intent directly and are easier to review.
 
-## 9. @JsonFormat và các annotation có sẵn
+## 9. @JsonFormat and built-in annotations
 
-Trước khi viết annotation riêng, hãy xem Jackson đã có annotation đáp ứng nhu cầu chưa.
+Before writing a custom annotation, check whether Jackson already has an annotation that fits your need.
 
-@JsonFormat thường được các serializer chuẩn hỗ trợ để điều chỉnh hình dạng hoặc định dạng, chẳng hạn date/time, number hoặc một số kiểu container.
+`@JsonFormat` is commonly supported by standard serializers to adjust shape or format, such as dates/times, numbers, or certain container types.
 
-Ví dụ:
+For example:
 
 ~~~java
 public class Report {
@@ -465,32 +465,32 @@ public class Report {
 }
 ~~~
 
-Nếu chỉ cần đổi định dạng ngày, không cần viết ContextualSerializer mới. Serializer của kiểu LocalDate trong module Java Time có thể đọc cấu hình format theo property.
+If you only need to change date formatting, there is no need to write a new `ContextualSerializer`. The `LocalDate` serializer in the Java Time module can read per-property format configuration.
 
-Dùng ContextualSerializer khi:
+Use `ContextualSerializer` when:
 
-- Quy tắc không được annotation chuẩn hỗ trợ.
-- Cần đọc annotation nghiệp vụ riêng.
-- Cần chọn cấu trúc JSON khác nhau cho cùng một kiểu Java.
-- Cần kết hợp nhiều metadata để tạo serializer đã cấu hình.
+- The rule is not supported by standard annotations.
+- You need to read custom business annotations.
+- You need to choose different JSON structures for the same Java type.
+- You need to combine multiple pieces of metadata to build a configured serializer.
 
-Không nên sao chép lại các tính năng format mà Jackson đã cung cấp, vì custom code làm tăng số trường hợp phải kiểm thử và bảo trì.
+Avoid duplicating formatting features Jackson already provides, because custom code increases what must be tested and maintained.
 
-## 10. Annotation trên field, getter và MixIn
+## 10. Annotations on fields, getters, and MixIns
 
-BeanProperty đại diện cho property theo cách Jackson introspect class, không nhất thiết tương ứng duy nhất với một field Java.
+`BeanProperty` represents a property according to how Jackson introspects the class, not necessarily a single Java field.
 
-Một property có thể được mô tả bởi:
+A property may be described by:
 
 - Field.
 - Getter.
 - Setter.
 - Constructor parameter.
-- Record component trong các phiên bản Java/Jackson hỗ trợ.
+- Record component in supported Java/Jackson versions.
 
-Nếu annotation nằm ở field nhưng Jackson đang dùng getter, khả năng nhìn thấy annotation phụ thuộc quy tắc hợp nhất annotation và visibility configuration.
+If an annotation is placed on the field while Jackson uses the getter, annotation visibility depends on annotation merging and visibility configuration.
 
-Ví dụ:
+For example:
 
 ~~~java
 public class InvoiceResponse {
@@ -504,9 +504,9 @@ public class InvoiceResponse {
 }
 ~~~
 
-Có thể đặt annotation trực tiếp trên getter được Jackson dùng để serialize.
+You can place the annotation directly on the getter Jackson uses for serialization.
 
-Nếu không thể sửa class nguồn, Jackson MixIn có thể bổ sung annotation cho property hoặc kiểu:
+If the source class cannot be modified, a Jackson MixIn can add annotations to a property or type:
 
 ~~~java
 abstract class InvoiceResponseMixIn {
@@ -517,17 +517,17 @@ abstract class InvoiceResponseMixIn {
 }
 ~~~
 
-Đăng ký MixIn:
+Register the MixIn:
 
 ~~~java
 mapper.addMixIn(InvoiceResponse.class, InvoiceResponseMixIn.class);
 ~~~
 
-MixIn hữu ích khi tích hợp thư viện bên ngoài hoặc giữ domain model độc lập với Jackson annotation. Hãy kiểm tra rằng BeanProperty nhận được đúng annotation từ MixIn trong cấu hình mapper thực tế.
+MixIns are useful when integrating third-party libraries or keeping domain models independent of Jackson annotations. Verify in tests that `BeanProperty` receives the expected annotation from the MixIn in your real mapper configuration.
 
-## 11. Serializer contextual cho collection và Map
+## 11. Contextual serializers for collections and Maps
 
-Một property có thể chứa nhiều giá trị cùng kiểu:
+A property may contain multiple values of the same type:
 
 ~~~java
 public class InvoiceResponse {
@@ -535,7 +535,7 @@ public class InvoiceResponse {
 }
 ~~~
 
-Nếu cần serializer riêng cho phần tử collection, có thể dùng contentUsing:
+If collection elements need a custom serializer, you can use `contentUsing`:
 
 ~~~java
 public class InvoiceResponse {
@@ -546,43 +546,43 @@ public class InvoiceResponse {
 }
 ~~~
 
-Contextual serializer của phần tử có thể nhận metadata property chứa collection. Vì vậy, annotation trên property collection có thể được dùng như cấu hình chung cho các phần tử, tùy cách serializer được contextualize trong cấu trúc đó. Hãy kiểm tra chính xác hành vi bằng test với phiên bản Jackson của dự án.
+A contextual element serializer can receive metadata of the property holding the collection. Thus, an annotation on the collection property can serve as shared configuration for its elements, depending on how serializers are contextualized in that structure. Verify the exact behavior with tests on your project's Jackson version.
 
-Các annotation liên quan:
+Related annotations:
 
-| Thuộc tính của @JsonSerialize | Mục đích |
+| `@JsonSerialize` attribute | Purpose |
 |---|---|
-| using | Serializer cho chính property |
-| contentUsing | Serializer cho phần tử collection hoặc value của Map |
-| keyUsing | Serializer cho key của Map |
-| nullsUsing | Serializer cho giá trị null của property |
+| `using` | Serializer for the property itself |
+| `contentUsing` | Serializer for collection elements or Map values |
+| `keyUsing` | Serializer for Map keys |
+| `nullsUsing` | Serializer for null values of the property |
 
-Nếu key của Map cần ngữ cảnh riêng, Jackson có interface contextual dành cho key serializer, thường được triển khai bằng ContextualKeySerializer. Đây là cơ chế riêng cho key serialization; không giả định rằng serializer value có thể xử lý key của Map.
+If `Map` keys need separate context, Jackson has a contextual interface for key serializers, typically implemented via `ContextualKeySerializer`. That is a dedicated mechanism for key serialization; do not assume a value serializer can handle `Map` keys.
 
-### 11.1. Context của container và context của phần tử
+### 11.1. Container context vs. element context
 
-Một property List<Money> là một property có kiểu List<Money>. Serializer của Money được dùng cho từng phần tử, nhưng BeanProperty có thể đại diện cho property chứa danh sách chứ không phải một field riêng cho từng phần tử.
+A `List<Money>` property is a property of type `List<Money>`. The `Money` serializer is used for each element, yet `BeanProperty` may represent the property holding the list rather than a separate field per element.
 
-Vì vậy, nếu annotation mô tả cách serialize toàn bộ danh sách, đừng vô tình áp dụng cùng quy tắc cho từng Money. Hãy phân biệt:
+Therefore, if an annotation describes how to serialize the entire list, do not accidentally apply the same rule to each `Money`. Distinguish:
 
-- using: serialize chính giá trị của property.
-- contentUsing: serialize từng phần tử hoặc value.
-- keyUsing: serialize key của Map.
+- `using`: serialize the property value itself.
+- `contentUsing`: serialize each element or value.
+- `keyUsing`: serialize `Map` keys.
 
-Khi cần metadata riêng cho từng phần tử, cân nhắc kiểu wrapper, serializer cho container hoặc DTO có cấu trúc rõ ràng.
+When individual elements need distinct metadata, consider a wrapper type, a container serializer, or an explicitly structured DTO.
 
-## 12. Serializer contextual và serializer cho null
+## 12. Contextual serializers and null serializers
 
-Jackson thường xử lý null bằng null serializer của SerializerProvider; method serialize() của serializer cho kiểu Money thông thường không được gọi với một giá trị null như một object bình thường.
+Jackson normally handles null via `SerializerProvider`'s null serializer; `serialize()` on a regular `Money` serializer is not called with a null value the way it is for a normal object.
 
-Do đó, nếu property Money là null, không nên kỳ vọng code kiểm tra null trong MoneySerializer.serialize() sẽ quyết định output.
+Consequently, when a `Money` property is null, do not expect null checks inside `MoneySerializer.serialize()` to determine the output.
 
-Nếu cần null policy riêng cho property, có thể dùng nullsUsing trong @JsonSerialize hoặc các cơ chế null serialization tương ứng. Hãy tách hai câu hỏi:
+If a property needs a custom null policy, you can use `nullsUsing` in `@JsonSerialize` or the corresponding null serialization mechanisms. Separate the two questions:
 
-- Property có giá trị Money: MoneySerializer quyết định cách ghi.
-- Property có giá trị null: null serializer/policy quyết định cách ghi.
+- Property has a `Money` value: `MoneySerializer` decides how to write it.
+- Property is null: null serializer/policy decides how to write it.
 
-Ví dụ annotation:
+Annotation example:
 
 ~~~java
 @JsonSerialize(
@@ -592,13 +592,13 @@ Ví dụ annotation:
 private Money optionalAmount;
 ~~~
 
-CustomNullSerializer phải triển khai serializer cho kiểu phù hợp và ghi JSON token theo hợp đồng, ví dụ null, chuỗi placeholder hoặc một cấu trúc đặc biệt. Tránh dùng placeholder nếu nó khiến consumer nhầm null với một giá trị tiền thật.
+`CustomNullSerializer` must implement a serializer for the appropriate type and write JSON tokens matching the contract, such as null, a placeholder string, or a special structure. Avoid placeholders if they could cause consumers to confuse null with a real monetary value.
 
-## 13. Không sửa serializer dùng chung trong createContextual()
+## 13. Do not mutate shared serializers in createContextual()
 
-Đây là nguyên tắc quan trọng nhất khi viết contextual serializer.
+This is the single most important rule when writing a contextual serializer.
 
-Không nên:
+Avoid:
 
 ~~~java
 public JsonSerializer<?> createContextual(
@@ -610,9 +610,9 @@ public JsonSerializer<?> createContextual(
 }
 ~~~
 
-Nếu Jackson dùng chung instance serializer cho nhiều property, cấu hình của property cuối cùng có thể ghi đè cấu hình trước đó. Trong môi trường nhiều request hoặc nhiều thread, hành vi có thể trở nên không xác định.
+If Jackson shares the serializer instance across multiple properties, the configuration of the last property can overwrite earlier ones. In multi-request or multi-threaded environments, behavior becomes nondeterministic.
 
-Cách đúng là dùng field final và trả instance mới:
+The right pattern is using `final` fields and returning a new instance:
 
 ~~~java
 public JsonSerializer<?> createContextual(
@@ -629,11 +629,11 @@ public JsonSerializer<?> createContextual(
 }
 ~~~
 
-Serializer contextual đã tạo chỉ chứa cấu hình bất biến. Không lưu BeanProperty, request, user hoặc dữ liệu của object đang serialize vào field mutable.
+The created contextual serializer holds only immutable configuration. Never store `BeanProperty`, request, user, or the object being serialized in mutable fields.
 
-### 13.1. Khi nào trả về this?
+### 13.1. When to return this?
 
-Nếu property không có annotation hoặc cấu hình giống hệt instance hiện tại, có thể trả về this:
+If the property has no annotation or has the exact same configuration as the current instance, you can return `this`:
 
 ~~~java
 if (config == null) {
@@ -641,42 +641,42 @@ if (config == null) {
 }
 ~~~
 
-Nếu annotation có cùng giá trị với cấu hình hiện tại, có thể kiểm tra và trả this để giảm instance không cần thiết. Đây là tối ưu nhỏ; ưu tiên code rõ và đúng trước.
+If the annotation carries the same values as the current configuration, you can check and return `this` to avoid allocating unnecessary instances. This is a minor optimization; prioritize clear and correct code first.
 
-### 13.2. Không lưu trạng thái giữa các lần serialize
+### 13.2. Do not store state across serializations
 
-Không đặt các thông tin sau vào field mutable của serializer:
+Do not put any of the following into mutable fields of a serializer:
 
-- Giá trị đang serialize.
-- Tên property vừa xử lý.
-- User hiện tại.
+- The value currently being serialized.
+- The name of the property just processed.
+- Current user.
 - Request ID.
-- Locale thay đổi theo request.
-- JsonGenerator đang sử dụng.
-- SerializerProvider của một lần gọi.
+- Locale varying per request.
+- Active `JsonGenerator`.
+- `SerializerProvider` from a single call.
 
-Serializer có thể được tái sử dụng và chạy đồng thời. Cấu hình bất biến theo property là phù hợp; trạng thái theo từng lần gọi phải nằm trong biến cục bộ hoặc được truyền qua cơ chế context có lifecycle rõ.
+Serializers can be reused and run concurrently. Per-property immutable configuration is appropriate; per-invocation state must stay in local variables or be passed through a context mechanism with an explicit lifecycle.
 
-## 14. ContextualSerializer và ContextualDeserializer
+## 14. ContextualSerializer and ContextualDeserializer
 
-Hai interface giải quyết hai chiều khác nhau:
+The two interfaces address two different directions:
 
-| Interface | Chiều | Mục đích |
+| Interface | Direction | Purpose |
 |---|---|---|
-| ContextualSerializer | Java object → JSON | Chọn cách ghi theo property |
-| ContextualDeserializer | JSON → Java object | Chọn cách đọc theo property |
+| `ContextualSerializer` | Java object -> JSON | Choose writing behavior per property |
+| `ContextualDeserializer` | JSON -> Java object | Choose reading behavior per property |
 
-Ví dụ, Money được serialize thành number ở field tax và object ở field subtotal. Nếu muốn deserialize hai hình dạng này trở lại cùng kiểu Money, custom deserializer cũng cần biết property đang được đọc để diễn giải number hoặc object theo hợp đồng tương ứng.
+For example, `Money` is serialized as a number on `tax` and as an object on `subtotal`. To deserialize both shapes back into the same `Money` type, the custom deserializer also needs to know which property is being read so it can interpret a number or an object according to the corresponding contract.
 
-ContextualDeserializer có phương thức createContextual() nhận DeserializationContext và BeanProperty. Nó có thể đọc cùng annotation MoneyOutput hoặc một annotation input riêng, rồi trả về deserializer đã cấu hình.
+`ContextualDeserializer` has a `createContextual()` method accepting `DeserializationContext` and `BeanProperty`. It can read the same `MoneyOutput` annotation or a separate input annotation, then return a configured deserializer.
 
-Không nên giả định @JsonValue hoặc ContextualSerializer tự tạo ra chiều deserialize. Hai chiều cần được thiết kế và kiểm thử riêng, nhất là khi một kiểu Java có nhiều JSON representation.
+Do not assume `@JsonValue` or `ContextualSerializer` automatically generates deserialization. Both directions must be designed and tested separately, especially when one Java type has multiple JSON representations.
 
-## 15. Dùng serializer theo context cho che dữ liệu
+## 15. Using contextual serializers for data masking
 
-Một ứng dụng có thể cần cùng kiểu dữ liệu nhưng mức hiển thị khác nhau. Ví dụ EmailAddress đầy đủ trong event nội bộ, nhưng che một phần trong response công khai.
+An application may need different visibility levels for the same data type. For example, a full `EmailAddress` in internal events, but partially masked in public responses.
 
-Có thể tạo annotation:
+You can define an annotation:
 
 ~~~java
 @Target({FIELD, METHOD})
@@ -686,7 +686,7 @@ public @interface EmailView {
 }
 ~~~
 
-Serializer contextual đọc annotation và trả instance có cấu hình masked:
+The contextual serializer reads the annotation and returns an instance configured with `masked`:
 
 ~~~java
 public final class EmailSerializer
@@ -758,30 +758,30 @@ public class UserResponse {
 }
 ~~~
 
-Ví dụ này chỉ minh họa cơ chế theo property. Không dùng annotation serialize làm cơ chế authorization hoặc bảo vệ dữ liệu duy nhất. DTO công khai nên chỉ chứa dữ liệu được phép công bố; việc che dữ liệu cần được kiểm thử và kiểm soát ở tầng API phù hợp.
+This example only illustrates the per-property mechanism. Do not rely on serialization annotations as your sole authorization or data-protection mechanism. Public DTOs should contain only data permitted for exposure; data masking should be tested and enforced at the appropriate API layer.
 
-## 16. Khi cần thông tin runtime thay đổi theo request
+## 16. When runtime information varies per request
 
-ContextualSerializer phù hợp với metadata ổn định của property như annotation, kiểu dữ liệu và cấu hình mapper. Nó không phải cơ chế mặc định để đọc user hiện tại hoặc quyền của request.
+`ContextualSerializer` fits static property metadata such as annotations, data types, and mapper settings. It is not the default mechanism for reading the current user or request permissions.
 
-Ví dụ, cùng một property có thể cần che email tùy quyền của người gọi. Không nên tạo serializer mutable rồi cập nhật field masked theo từng request. Serializer có thể được cache và dùng đồng thời.
+For instance, the same property might need email masking depending on the caller's permissions. Do not create a mutable serializer and update a `masked` field per request. Serializers can be cached and used concurrently.
 
-Các lựa chọn phù hợp hơn:
+Better options include:
 
-- Tạo DTO khác nhau cho response công khai và nội bộ.
-- Chuẩn bị giá trị đã che trước khi serialize.
-- Dùng một cơ chế provider/context có lifecycle rõ ràng nếu kiến trúc thực sự cần serialization theo request.
-- Dùng custom serializer có truy cập context được thiết kế và kiểm soát, đồng thời bảo đảm không lưu trạng thái request vào instance dùng chung.
+- Creating separate DTOs for public vs. internal responses.
+- Preparing masked values before serialization.
+- Using a provider/context mechanism with an explicit lifecycle if the architecture truly requires per-request serialization.
+- Using a custom serializer that accesses a properly designed and controlled context, while ensuring no request state is stored in shared instances.
 
-Nếu chỉ khác nhau giữa hai API, hai response DTO thường dễ hiểu và an toàn hơn một serializer phụ thuộc quyền người dùng.
+If differences only exist between two APIs, two response DTOs are usually clearer and safer than a serializer that depends on user permissions.
 
-## 17. Xử lý lỗi trong contextualization và serialize()
+## 17. Error handling in contextualization and serialize()
 
-createContextual() có thể ném JsonMappingException nếu metadata không hợp lệ. Ví dụ scale âm hoặc annotation xung đột.
+`createContextual()` can throw `JsonMappingException` if metadata is invalid—for example, a negative scale or conflicting annotations.
 
-serialize() có thể ném IOException/JsonMappingException nếu giá trị không thể biểu diễn hoặc generator gặp lỗi.
+`serialize()` can throw `IOException`/`JsonMappingException` if a value cannot be represented or the generator encounters an error.
 
-Nên tạo thông báo lỗi có tên property khi có thể:
+Include the property name in error messages whenever possible:
 
 ~~~java
 if (config.scale() < 0) {
@@ -792,24 +792,24 @@ if (config.scale() < 0) {
 }
 ~~~
 
-Không nên âm thầm fallback sang format khác nếu cấu hình sai. Fallback có thể tạo JSON hợp lệ về cú pháp nhưng sai hợp đồng.
+Do not silently fall back to another format when configuration is invalid. Silent fallback can produce syntactically valid JSON that violates the contract.
 
-Một số lỗi thường gặp:
+Common errors:
 
-- Annotation không được BeanProperty nhìn thấy.
-- Serializer không có constructor phù hợp để Jackson khởi tạo.
-- createContextual() sửa instance dùng chung.
-- Serializer được gán cho kiểu không tương thích.
-- Property root không có BeanProperty nhưng code giả định luôn khác null.
-- Null serializer bị nhầm với serializer cho value.
-- Annotation trên collection bị hiểu nhầm là annotation của từng phần tử.
-- Serializer gọi lại ObjectMapper trên chính value hiện tại gây đệ quy.
+- Annotation not visible to `BeanProperty`.
+- Serializer missing a suitable constructor for Jackson to instantiate.
+- `createContextual()` mutating a shared instance.
+- Serializer assigned to an incompatible type.
+- Root serialization having no `BeanProperty`, while code assumes it is always non-null.
+- Confusing a null serializer with a value serializer.
+- Mistaking a collection annotation for a per-element annotation.
+- Serializer calling `ObjectMapper` recursively on the current value.
 
-## 18. Kiểm thử contextual serializer
+## 18. Testing contextual serializers
 
-Cần kiểm tra cùng một kiểu Java nhưng các property khác nhau thực sự tạo JSON khác nhau theo annotation.
+Verify that the same Java type on different properties actually produces different JSON according to annotations.
 
-Ví dụ cấu hình mapper qua module:
+Example module configuration on the mapper:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -846,11 +846,11 @@ void serializesSameTypeDifferentlyByProperty() throws Exception {
 }
 ~~~
 
-Test này chứng minh annotation của từng property ảnh hưởng đến serializer.
+This test proves that per-property annotations affect the serializer.
 
-### 18.1. Test property không có annotation
+### 18.1. Testing properties without annotations
 
-Nếu property không có MoneyOutput, serializer phải dùng default đã định nghĩa:
+If a property lacks `MoneyOutput`, the serializer must use the defined defaults:
 
 ~~~java
 @Test
@@ -869,11 +869,11 @@ void usesDefaultConfigurationWithoutPropertyAnnotation() throws Exception {
 }
 ~~~
 
-Root value không có BeanProperty nên serializer dùng cấu hình mặc định. Nếu root cần format khác, hãy cung cấp writer/serializer riêng hoặc bọc giá trị trong DTO có annotation.
+Root values have no `BeanProperty`, so the serializer uses default configuration. If a root value needs a different format, provide a separate writer/serializer or wrap the value in an annotated DTO.
 
-### 18.2. Test serializer không rò cấu hình giữa các property
+### 18.2. Testing that serializer configuration does not leak across properties
 
-Serialize một DTO có hai property cùng kiểu nhưng cấu hình khác nhau nhiều lần:
+Serialize a DTO having two properties of the same type with different configurations repeatedly:
 
 ~~~java
 @Test
@@ -893,53 +893,52 @@ void contextualConfigurationDoesNotLeakBetweenProperties()
 }
 ~~~
 
-Test này giúp phát hiện lỗi serializer mutable làm cấu hình property này ghi đè property khác.
+This test helps catch mutable serializer bugs where one property's configuration overwrites another's.
 
-### 18.3. Các trường hợp cần test thêm
+### 18.3. Additional cases to test
 
-- Annotation trên field và getter.
-- MixIn bổ sung annotation.
-- Property root với property null context.
-- Giá trị null và nullsUsing.
-- Money nằm trong List hoặc Map.
-- contentUsing và keyUsing.
-- BigDecimal rounding, scale và giá trị âm.
-- Property không có annotation.
-- Hai property cùng kiểu nhưng format khác nhau.
-- Nhiều request serialize đồng thời.
-- JSON output đúng schema và không mất currency ngoài ý muốn.
+- Annotations on fields and getters.
+- MixIns adding annotations.
+- Root values with a null `property` context.
+- Null values and `nullsUsing`.
+- `Money` inside `List` or `Map`.
+- `contentUsing` and `keyUsing`.
+- `BigDecimal` rounding, scale, and negative values.
+- Properties without annotations.
+- Two properties of the same type with different formats.
+- Multiple concurrent serialization requests.
+- Ensuring JSON output matches the schema and does not unintentionally drop currency.
 
-Không chỉ kiểm tra serializer được gọi. Hãy assert cấu trúc JSON và giá trị cuối cùng mà consumer nhận được.
+Do not only assert that the serializer was called. Assert the final JSON structure and values consumers receive.
 
-## 19. Quy trình triển khai contextual serializer
+## 19. Process for implementing a contextual serializer
 
-1. Xác định cùng một kiểu Java có cần nhiều representation theo property hay không.
-2. Kiểm tra @JsonFormat hoặc serializer chuẩn có đáp ứng được không.
-3. Thiết kế annotation riêng chỉ chứa các tùy chọn thực sự cần thiết.
-4. Triển khai JsonSerializer<T> và ContextualSerializer.
-5. Đọc annotation qua BeanProperty trong createContextual().
-6. Trả instance mới với các field cấu hình final; không sửa serializer dùng chung.
-7. Xử lý property null context bằng cấu hình mặc định.
-8. Ghi token trong serialize() bằng JsonGenerator.
-9. Đăng ký qua SimpleModule hoặc @JsonSerialize(using = ...).
-10. Phân biệt serializer cho property, content serializer, key serializer và null serializer.
-11. Test cùng một kiểu ở nhiều property, root value, collection và trường hợp null.
-12. Kiểm tra JSON output là hợp đồng ổn định mà consumer mong đợi.
+1. Determine whether the same Java type requires multiple representations per property.
+2. Check if `@JsonFormat` or standard serializers already cover the need.
+3. Design a custom annotation containing only the options actually needed.
+4. Implement `JsonSerializer<T>` and `ContextualSerializer`.
+5. Read annotations from `BeanProperty` inside `createContextual()`.
+6. Return a new instance with `final` configuration fields; never mutate a shared serializer.
+7. Handle a null `property` context with default configuration.
+8. Write tokens in `serialize()` using `JsonGenerator`.
+9. Register via `SimpleModule` or `@JsonSerialize(using = ...)`.
+10. Distinguish property serializers, content serializers, key serializers, and null serializers.
+11. Test the same type across multiple properties, root values, collections, and null cases.
+12. Verify the JSON output is the stable contract consumers expect.
 
-## 20. Nguyên tắc nên giữ
+## 20. Principles to keep
 
-- Dùng ContextualSerializer khi cách ghi phụ thuộc metadata của property.
-- Đọc annotation và kiểu property trong createContextual(), ghi JSON trong serialize().
-- Xử lý trường hợp BeanProperty là null khi serialize root value.
-- Dùng field final và instance serializer mới cho mỗi cấu hình khác nhau.
-- Không sửa trạng thái serializer dùng chung.
-- Không lưu request, user hoặc object đang serialize vào field mutable.
-- Dùng @JsonFormat nếu annotation chuẩn đã đáp ứng yêu cầu.
-- Dùng @JsonSerialize(using), contentUsing, keyUsing đúng vị trí.
-- Tách null serialization khỏi value serialization.
-- Không nhầm metadata của container với metadata riêng của từng phần tử.
-- Dùng DTO riêng nếu format phụ thuộc authorization hoặc mục đích API.
-- Test JSON thực tế, nhiều property cùng kiểu và việc cấu hình không rò rỉ.
+- Use `ContextualSerializer` when output depends on property metadata.
+- Read annotations and property types in `createContextual()`, write JSON in `serialize()`.
+- Handle `BeanProperty` being null when serializing root values.
+- Use `final` fields and a new serializer instance for each distinct configuration.
+- Do not mutate shared serializer state.
+- Do not store request, user, or serialized object data in mutable fields.
+- Use `@JsonFormat` when standard annotations already satisfy requirements.
+- Place `@JsonSerialize(using)`, `contentUsing`, and `keyUsing` appropriately.
+- Separate null serialization from value serialization.
+- Do not confuse container metadata with per-element metadata.
+- Use separate DTOs if formatting depends on authorization or API purpose.
+- Test real JSON output, multiple properties of the same type, and absence of configuration leakage.
 
-Contextual serializer cho phép Jackson điều chỉnh cách serialize một kiểu Java dựa trên property đang chứa nó. BeanProperty cung cấp annotation và metadata; createContextual() tạo serializer đã cấu hình; serialize() ghi giá trị theo cấu hình đó. Khi giữ serializer bất biến, phân biệt rõ property với container content và kiểm thử các representation khác nhau, ứng dụng có thể tái sử dụng logic serialize mà vẫn giữ được hợp đồng JSON riêng cho từng thuộc tính.
-
+A contextual serializer lets Jackson tailor how a Java type is serialized based on the property holding it. `BeanProperty` supplies annotations and metadata; `createContextual()` builds a configured serializer; `serialize()` writes the value using that configuration. By keeping serializers immutable, clearly separating properties from container contents, and testing different representations, applications can reuse serialization logic while preserving per-property JSON contracts.

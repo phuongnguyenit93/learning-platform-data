@@ -1,13 +1,13 @@
-# Phân biệt kế thừa Java và kế thừa trong mô hình lưu trữ
+# Distinguishing Java Inheritance from Inheritance in the Persistence Model
 
-> **Chủ đề:** Data Persistence – Relational Access, ORM, JPA  
-> **Nhóm kiến thức:** Kế thừa
+> **Topic:** Data Persistence – Relational Access, ORM, JPA  
+> **Knowledge Group:** Inheritance
 
-Trong Java, **kế thừa** là quan hệ giữa các **kiểu dữ liệu**: lớp con kế thừa thuộc tính, phương thức, có thể ghi đè hành vi và được dùng qua tham chiếu lớp cha. Trong cơ sở dữ liệu quan hệ, dữ liệu được tổ chức bằng **bảng, cột, hàng, khóa chính, khóa ngoại và ràng buộc**. Database không tự suy ra rằng hai bảng có quan hệ kế thừa chỉ vì hai class Java có từ khóa **extends**.
+In Java, **inheritance** is a relationship between **data types**: a subclass inherits attributes and methods, can override behavior, and can be used through a superclass reference. In a relational database, data is organized using **tables, columns, rows, primary keys, foreign keys, and constraints**. The database does not automatically infer that two tables have an inheritance relationship just because two Java classes have the **extends** keyword.
 
-Khi dùng Jakarta Persistence (JPA), một lớp Java kế thừa lớp khác **chưa đủ để xác định dữ liệu được lưu ở đâu**. Ta còn cần chọn **cách ánh xạ**: chỉ tái sử dụng metadata với **@MappedSuperclass**, hoặc thiết lập một **entity inheritance hierarchy** với **SINGLE_TABLE**, **JOINED** hay **TABLE_PER_CLASS**.
+When using Jakarta Persistence (JPA), having one Java class extend another **is not enough to determine where the data is stored**. We also need to choose **how to map it**: merely reusing metadata with **@MappedSuperclass**, or establishing an **entity inheritance hierarchy** with **SINGLE_TABLE**, **JOINED**, or **TABLE_PER_CLASS**.
 
-Ví dụ mô hình Java:
+Example Java model:
 
 ~~~java
 public abstract class Payment {
@@ -23,35 +23,35 @@ public class BankTransferPayment extends Payment {
 }
 ~~~
 
-Những class ấy có thể dẫn tới các kiểu lưu trữ rất khác nhau:
+Those classes can lead to very different storage layouts:
 
 ~~~text
-A. @MappedSuperclass: tái sử dụng mapping, không có entity root
+A. @MappedSuperclass: reuses mapping, no entity root
    card_payments                 bank_transfer_payments
    id, amount, last_four_digits  id, amount, bank_reference
 
-B. SINGLE_TABLE: một bảng cho cả phân cấp
+B. SINGLE_TABLE: one table for the entire hierarchy
    payments
    id, payment_kind, amount, last_four_digits, bank_reference
 
-C. JOINED: một bảng root và bảng cho từng subtype
+C. JOINED: one root table and a table for each subtype
    payments(id, amount, created_at)
        ├── card_payments(payment_id, last_four_digits)
        └── bank_transfer_payments(payment_id, bank_reference)
 
-D. TABLE_PER_CLASS: bảng cho từng concrete entity
+D. TABLE_PER_CLASS: a table for each concrete entity
    card_payments                 bank_transfer_payments
    id, amount, last_four_digits  id, amount, bank_reference
-   (nhưng Payment vẫn là entity root để query đa hình)
+   (but Payment remains an entity root for polymorphic queries)
 ~~~
 
-Cách A và D có thể tạo các bảng trông giống nhau, nhưng **ngữ nghĩa persistence khác nhau**. Với **@MappedSuperclass**, lớp cha không phải entity nên không có truy vấn JPQL root qua lớp cha. Với **TABLE_PER_CLASS**, lớp cha là entity trong một phân cấp JPA, cho phép query tất cả subtype từ root.
+Approaches A and D can produce tables that look similar, but **their persistence semantics differ**. With **@MappedSuperclass**, the superclass is not an entity, so there is no root JPQL query through the superclass. With **TABLE_PER_CLASS**, the superclass is an entity in a JPA hierarchy, allowing queries over all subtypes from the root.
 
-Bài học này giúp phân biệt **kế thừa ngôn ngữ Java** với **kế thừa trong mô hình ORM**, hiểu schema/SQL của từng chiến lược, lựa chọn giải pháp theo query và ràng buộc dữ liệu thực tế, cũng như tránh những lỗi thường gặp khi phát triển hoặc migration hệ thống.
+This lesson helps distinguish **Java language inheritance** from **inheritance in the ORM model**, understand the schema/SQL of each strategy, choose a solution based on actual queries and data constraints, and avoid common mistakes during development or system migration.
 
-## 1. Kế thừa trong Java làm được những gì?
+## 1. What can inheritance in Java do?
 
-### 1.1. is-a, thuộc tính và đa hình
+### 1.1. is-a, attributes, and polymorphism
 
 ~~~java
 public abstract class Payment {
@@ -101,7 +101,7 @@ public final class BankTransferPayment extends Payment {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 Payment payment = new CardPayment(
@@ -110,25 +110,25 @@ Payment payment = new CardPayment(
 System.out.println(payment.methodCode()); // CARD
 ~~~
 
-**Payment** là kiểu tham chiếu; instance thực sự là **CardPayment**. Java chọn hành vi override theo runtime type, gọi là **polymorphism**.
+**Payment** is the reference type; the actual instance is **CardPayment**. Java selects the overridden behavior based on the runtime type, known as **polymorphism**.
 
-Từ khóa **extends** giúp:
+The **extends** keyword helps:
 
-- Tái sử dụng state và method có thể truy cập từ superclass.
-- Khai báo/ghi đè hành vi của subclass.
-- Xử lý nhiều subtype qua một type chung.
-- Mô hình hóa quan hệ **CardPayment is-a Payment**.
-- Áp dụng các quy tắc về constructor, access modifier, abstract/final và method dispatch của Java.
+- Reuse accessible state and methods from the superclass.
+- Declare/override behavior of the subclass.
+- Handle multiple subtypes through a common type.
+- Model the **CardPayment is-a Payment** relationship.
+- Apply Java's rules on constructors, access modifiers, abstract/final, and method dispatch.
 
-Nó **không** tự chọn tên bảng, cột discriminator, cấu trúc khóa chính hay SQL để lưu object. Chương trình Java không có JPA vẫn sử dụng kế thừa bình thường.
+It does **not** automatically choose table names, discriminator columns, primary key structures, or SQL for storing objects. A Java program without JPA still uses inheritance normally.
 
-### 1.2. Kế thừa khác composition
+### 1.2. Inheritance differs from composition
 
 ~~~java
 class CardPayment extends Payment { }
 ~~~
 
-là quan hệ **is-a**, còn:
+is an **is-a** relationship, whereas:
 
 ~~~java
 class Order {
@@ -136,11 +136,11 @@ class Order {
 }
 ~~~
 
-là quan hệ **has-a**: Order **chứa** Address, không phải một loại Address. Với value object như địa chỉ, tiền tệ hoặc tọa độ, JPA có **@Embeddable/@Embedded**; không phải cứ muốn tái sử dụng class thì tạo entity inheritance.
+is a **has-a** relationship: Order **contains** Address, it is not a type of Address. For value objects such as address, currency, or coordinates, JPA provides **@Embeddable/@Embedded**; we should not create entity inheritance just to reuse a class.
 
-Quy tắc thiết kế: chỉ dùng kế thừa khi subtype thực sự có thể thay thế superclass theo ý nghĩa miền dữ liệu, thay vì chọn kế thừa chỉ để giảm trùng vài dòng khai báo field.
+Design rule: only use inheritance when a subtype can genuinely substitute the superclass in domain meaning, rather than choosing inheritance just to avoid repeating a few field declarations.
 
-### 1.3. Interface không tự tạo entity hierarchy
+### 1.3. An interface does not automatically create an entity hierarchy
 
 ~~~java
 public interface Payable {
@@ -151,11 +151,11 @@ public class Invoice implements Payable { /* ... */ }
 public class SubscriptionFee implements Payable { /* ... */ }
 ~~~
 
-Hai class cùng **implements Payable** có hợp đồng Java chung, nhưng JPA không vì vậy tự cung cấp một entity root Payable để query tất cả Invoice và SubscriptionFee. Một interface không thay thế **@Entity**, **@Inheritance** hay metadata persistence của các concrete classes.
+Two classes that both **implements Payable** share a common Java contract, but JPA does not thereby automatically provide a Payable entity root to query all Invoices and SubscriptionFees. An interface does not replace **@Entity**, **@Inheritance**, or the persistence metadata of the concrete classes.
 
-### 1.4. Kế thừa lớp không đồng nghĩa kế thừa bảng
+### 1.4. Class inheritance does not mean table inheritance
 
-Trong SQL, hai bảng có cùng cột:
+In SQL, two tables with the same columns:
 
 ~~~sql
 CREATE TABLE card_payments (
@@ -171,39 +171,39 @@ CREATE TABLE bank_transfer_payments (
 );
 ~~~
 
-không tự có quan hệ “bank_transfer_payments extends card_payments”. Truy vấn **card_payments** không tự trả các row của bảng còn lại. Muốn đọc cả hai bằng SQL có thể dùng **UNION ALL**, view hoặc một mô hình bảng gốc/bảng con được thiết kế rõ ràng.
+do not automatically have a "bank_transfer_payments extends card_payments" relationship. Querying **card_payments** does not automatically return rows from the other table. To read both in SQL, you can use **UNION ALL**, a view, or an explicitly designed parent/child table model.
 
-Một số RDBMS có tính năng table inheritance đặc thù, nhưng không nên đồng nhất với các chiến lược kế thừa chuẩn JPA. Khi nói “kế thừa trong cơ sở dữ liệu” ở bài này, ta đang nói **cách ORM biểu diễn một hierarchy Java trong schema quan hệ**, không giả định RDBMS hỗ trợ Java-style inheritance.
+Some RDBMSs have specific table inheritance features, but these should not be equated with standard JPA inheritance strategies. When we say "inheritance in the database" in this lesson, we mean **how an ORM represents a Java hierarchy in a relational schema**, without assuming the RDBMS supports Java-style inheritance.
 
-## 2. Ba câu hỏi độc lập phải trả lời
+## 2. Three independent questions that must be answered
 
-| Câu hỏi | Lớp chịu trách nhiệm | Ví dụ |
+| Question | Responsible layer | Example |
 |---|---|---|
-| CardPayment có phải một Payment? | Java type system | CardPayment extends Payment |
-| CardPayment được lưu trong bảng nào? | JPA mapping + DB schema | SINGLE_TABLE/JOINED/TABLE_PER_CLASS |
-| Query Payment có trả CardPayment? | JPA entity inheritance | Có khi Payment là entity root |
-| Có query được superclass dùng chung metadata? | JPA managed type | Không nếu chỉ là @MappedSuperclass |
-| Tham chiếu Payment bằng FK được không? | Entity mapping + DB schema | Dễ hơn khi có bảng Payment chung |
-| Bảng có UNIQUE/CHECK/FK thật không? | Database migration | Phải tạo và kiểm tra tại DB |
+| Is CardPayment a Payment? | Java type system | CardPayment extends Payment |
+| Which table is CardPayment stored in? | JPA mapping + DB schema | SINGLE_TABLE/JOINED/TABLE_PER_CLASS |
+| Does querying Payment return CardPayment? | JPA entity inheritance | Yes when Payment is an entity root |
+| Can a superclass sharing metadata be queried? | JPA managed type | No if it is only @MappedSuperclass |
+| Can Payment be referenced by a FK? | Entity mapping + DB schema | Easier when there is a shared Payment table |
+| Do the tables actually have UNIQUE/CHECK/FK? | Database migration | Must be created and verified in the DB |
 
-Một file Java compile thành công không chứng minh mapping JPA hợp lệ, và một mapping JPA hợp lệ không chứng minh các constraint đã có trong database production. Cần hiểu **Java type**, **ORM entity model**, **physical relational model** là ba tầng có mối liên hệ nhưng không đồng nhất.
+A Java file compiling successfully does not prove the JPA mapping is valid, and a valid JPA mapping does not prove the constraints exist in the production database. You must understand that **Java type**, **ORM entity model**, and **physical relational model** are three related but non-identical layers.
 
-## 3. Những lựa chọn trong JPA
+## 3. Options in JPA
 
-| Cơ chế | Annotation | Lớp cha là entity? | Lưu trữ thường gặp | Truy vấn đa hình từ lớp cha? |
+| Mechanism | Annotation | Is superclass an entity? | Typical storage | Polymorphic query from superclass? |
 |---|---|---|---|---|
-| Tái sử dụng mapping | @MappedSuperclass | Không | Field cha lặp trong bảng entity con | Không |
-| Một bảng chung | @Entity + @Inheritance(SINGLE_TABLE) | Có | Một bảng, cột discriminator | Có |
-| Bảng cha/con | @Entity + @Inheritance(JOINED) | Có | Bảng root và bảng subtype nối PK | Có |
-| Một bảng cho mỗi concrete class | @Entity + @Inheritance(TABLE_PER_CLASS) | Có | Mỗi bảng concrete chứa inherited fields | Có, thường UNION |
-| Nhúng giá trị | @Embeddable/@Embedded | Không | Field giá trị trong bảng owner | Không như entity độc lập |
-| Một entity dùng nhiều bảng | @SecondaryTable | Một entity | Các cột của một entity nằm ở nhiều bảng | Không tự tạo hierarchy |
+| Mapping reuse | @MappedSuperclass | No | Parent fields repeated in child entity tables | No |
+| Single shared table | @Entity + @Inheritance(SINGLE_TABLE) | Yes | One table, discriminator column | Yes |
+| Parent/child tables | @Entity + @Inheritance(JOINED) | Yes | Root table and subtype tables joined by PK | Yes |
+| One table per concrete class | @Entity + @Inheritance(TABLE_PER_CLASS) | Yes | Each concrete table contains inherited fields | Yes, usually UNION |
+| Embedded value | @Embeddable/@Embedded | No | Value fields in the owner table | Not as an independent entity |
+| One entity using multiple tables | @SecondaryTable | One entity | Columns of one entity spread across multiple tables | Does not create a hierarchy |
 
-**abstract class** không quyết định mapping. Một superclass abstract có thể chỉ là class Java bình thường, có thể đánh dấu **@MappedSuperclass**, hoặc có thể là **@Entity** làm root được truy vấn đa hình.
+**abstract class** does not determine the mapping. An abstract superclass can just be a plain Java class, can be marked **@MappedSuperclass**, or can be an **@Entity** acting as a root for polymorphic queries.
 
-### 3.1. Mặc định entity inheritance
+### 3.1. Default entity inheritance
 
-Nếu một entity extends một entity khác và root không chỉ định **@Inheritance**, chiến lược mặc định theo JPA là **SINGLE_TABLE**. Nên khai báo rõ trên root để tránh cấu trúc lưu trữ quan trọng bị phụ thuộc vào việc người đọc nhớ default:
+If an entity extends another entity and the root does not specify **@Inheritance**, the default strategy according to JPA is **SINGLE_TABLE**. It is best to declare it explicitly on the root so that an important storage structure does not depend on the reader remembering the default:
 
 ~~~java
 @Entity
@@ -213,13 +213,13 @@ public abstract class Payment {
 }
 ~~~
 
-Không thể tùy ý chọn SINGLE_TABLE cho một subclass và JOINED cho subclass khác trong cùng một hierarchy chuẩn mà mong provider áp dụng mỗi nhánh riêng; chiến lược áp dụng cho cả entity inheritance hierarchy.
+You cannot arbitrarily choose SINGLE_TABLE for one subclass and JOINED for another subclass in the same standard hierarchy and expect the provider to apply each branch separately; the strategy applies to the entire entity inheritance hierarchy.
 
-## 4. @MappedSuperclass: tái sử dụng mapping, không tạo entity root
+## 4. @MappedSuperclass: reusing mapping without creating an entity root
 
-Nhiều entity không liên quan đều cần **id, createdAt, updatedAt**. Ví dụ Customer và Product đều được tạo/sửa theo thời gian, nhưng Product không phải một loại Customer và không có nhu cầu query mọi “BaseRecord”.
+Many unrelated entities need **id, createdAt, updatedAt**. For example, Customer and Product are both created/updated over time, but Product is not a type of Customer and there is no need to query every "BaseRecord".
 
-### 4.1. Lớp cha chỉ giữ metadata
+### 4.1. Superclass holding only metadata
 
 ~~~java
 package com.example.common;
@@ -259,7 +259,7 @@ public abstract class BaseRecord {
 }
 ~~~
 
-Hai entity độc lập:
+Two independent entities:
 
 ~~~java
 @Entity
@@ -283,7 +283,7 @@ public class Product extends BaseRecord {
 }
 ~~~
 
-Schema có thể là:
+The schema can be:
 
 ~~~sql
 CREATE TABLE customers (
@@ -301,36 +301,36 @@ CREATE TABLE products (
 );
 ~~~
 
-Không có bảng **base_records**. JPA dùng mapping định nghĩa trong BaseRecord để ánh xạ từng concrete entity. Hai bảng có thể tự tăng ID độc lập vì chúng **không thuộc chung một entity inheritance hierarchy**.
+There is no **base_records** table. JPA uses the mapping defined in BaseRecord to map each concrete entity. The two tables can auto-increment IDs independently because they **do not belong to the same entity inheritance hierarchy**.
 
-### 4.2. Không truy vấn trực tiếp BaseRecord như một entity
+### 4.2. BaseRecord cannot be queried directly as an entity
 
 ~~~java
-// Không hợp lệ như root JPQL chuẩn khi BaseRecord chỉ là @MappedSuperclass.
+// Invalid as a standard JPQL root when BaseRecord is only @MappedSuperclass.
 em.createQuery("select b from BaseRecord b", BaseRecord.class);
 ~~~
 
-Và:
+And:
 
 ~~~java
-// Không thể dùng một @MappedSuperclass làm đích entity association chung.
+// A @MappedSuperclass cannot be used as a generic entity association target.
 @ManyToOne
 private BaseRecord target;
 ~~~
 
-Vì **BaseRecord không phải @Entity**, nó không có identity/entity name độc lập để JPA query hoặc làm target association. Dù Java cho phép:
+Because **BaseRecord is not an @Entity**, it has no independent identity/entity name for JPA to query or use as an association target. Even though Java allows:
 
 ~~~java
 BaseRecord record = new Product();
 ~~~
 
-câu lệnh **select b from BaseRecord b** không tự có nghĩa “UNION customers và products”.
+the statement **select b from BaseRecord b** does not automatically mean "UNION customers and products".
 
-Đây là khác biệt rất dễ nhầm: **đa hình trong Java** vẫn tồn tại, nhưng **truy vấn đa hình trong JPA** chỉ có khi có entity root được mapping phù hợp.
+This is a very easy difference to confuse: **polymorphism in Java** still exists, while **polymorphic queries in JPA** only exist when there is a properly mapped entity root.
 
-### 4.3. Override mapping kế thừa
+### 4.3. Overriding inherited mappings
 
-Một entity legacy muốn đổi cột createdAt:
+A legacy entity wants to rename the createdAt column:
 
 ~~~java
 @Entity
@@ -348,24 +348,24 @@ public class LegacyCustomer extends BaseRecord {
 }
 ~~~
 
-**@AttributeOverride** chỉ thay metadata cột của thuộc tính basic. Khi định nghĩa override, nên nêu đầy đủ cấu hình quan trọng như **nullable**, **updatable**, length/precision/scale nếu có. Nếu superclass chứa association cần override join mapping, dùng **@AssociationOverride** ở vị trí thích hợp.
+**@AttributeOverride** only replaces the column metadata of a basic attribute. When defining an override, you should specify all important settings such as **nullable**, **updatable**, length/precision/scale if applicable. If the superclass contains an association whose join mapping needs overriding, use **@AssociationOverride** where appropriate.
 
-Mapped superclass có thể dùng chung **@Id**, **@Version**, lifecycle callback và mapping được phép. Không nên đưa quá nhiều hành vi không liên quan vào một superclass chỉ vì nhiều entity cần một vài cột giống nhau.
+A mapped superclass can share **@Id**, **@Version**, lifecycle callbacks, and permitted mappings. You should not put too much unrelated behavior into a superclass just because multiple entities need a few similar columns.
 
-### 4.4. Trường hợp phù hợp
+### 4.4. Suitable use cases
 
-Chọn **@MappedSuperclass** khi chỉ cần chia sẻ mapping và logic nền như audit timestamps, ID hoặc version, còn các entity:
+Choose **@MappedSuperclass** when you only need to share mappings and foundational logic such as audit timestamps, ID, or version, while the entities:
 
-- có bảng và vòng đời độc lập;
-- không cần truy vấn qua một root entity;
-- không cần association tới lớp cha;
-- không thực sự là các subtype cùng một khái niệm nghiệp vụ.
+- have independent tables and lifecycles;
+- do not need to be queried through a root entity;
+- do not need associations pointing to the superclass;
+- are not genuinely subtypes of the same business concept.
 
-Chú ý nếu thay đổi một field trong superclass, migration có thể phải cập nhật **nhiều bảng con**; dùng chung mã không có nghĩa schema tự đồng bộ.
+Note that if you change a field in the superclass, migrations may have to update **multiple child tables**; sharing code does not mean schemas stay synchronized automatically.
 
-## 5. @Entity ở superclass: thiết lập một entity hierarchy
+## 5. @Entity on the superclass: establishing an entity hierarchy
 
-Giả sử Payment thực sự là một khái niệm trong miền nghiệp vụ, CardPayment và BankTransferPayment là các loại cụ thể. Ứng dụng cần:
+Suppose Payment is genuinely a domain concept, and CardPayment and BankTransferPayment are concrete types. The application needs:
 
 ~~~java
 List<Payment> payments = em.createQuery(
@@ -373,7 +373,7 @@ List<Payment> payments = em.createQuery(
 ).getResultList();
 ~~~
 
-và muốn entity khác tham chiếu một Payment bất kể loại:
+and wants another entity to reference any Payment regardless of type:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -381,9 +381,9 @@ và muốn entity khác tham chiếu một Payment bất kể loại:
 private Payment payment;
 ~~~
 
-Đây là trường hợp cân nhắc **@Entity ở superclass**. Root có thể **abstract** để không tạo Payment “chung chung”, nhưng vẫn là managed entity type để truy vấn đa hình.
+This is the case for considering **@Entity on the superclass**. The root can be **abstract** so that a "generic" Payment cannot be instantiated, while still being a managed entity type for polymorphic queries.
 
-### 5.1. Ví dụ root Payment với SINGLE_TABLE
+### 5.1. Example Payment root with SINGLE_TABLE
 
 ~~~java
 package com.example.billing;
@@ -426,7 +426,7 @@ public abstract class Payment {
         Objects.requireNonNull(amount);
         Objects.requireNonNull(createdAt);
         if (amount.signum() < 0) {
-            throw new IllegalArgumentException("Số tiền không được âm");
+            throw new IllegalArgumentException("Amount must not be negative");
         }
         this.amount = amount;
         this.createdAt = createdAt;
@@ -440,7 +440,7 @@ public abstract class Payment {
 }
 ~~~
 
-Subclass:
+Subclasses:
 
 ~~~java
 @Entity
@@ -455,7 +455,7 @@ public class CardPayment extends Payment {
             BigDecimal amount, Instant createdAt, String digits) {
         super(amount, createdAt);
         if (digits == null || !digits.matches("[0-9]{4}")) {
-            throw new IllegalArgumentException("Cần đúng bốn chữ số");
+            throw new IllegalArgumentException("Exactly four digits required");
         }
         this.lastFourDigits = digits;
     }
@@ -480,7 +480,7 @@ public class BankTransferPayment extends Payment {
             BigDecimal amount, Instant createdAt, String reference) {
         super(amount, createdAt);
         if (reference == null || reference.isBlank()) {
-            throw new IllegalArgumentException("Thiếu mã giao dịch");
+            throw new IllegalArgumentException("Missing transaction reference");
         }
         this.bankReference = reference;
     }
@@ -492,9 +492,9 @@ public class BankTransferPayment extends Payment {
 }
 ~~~
 
-Ví dụ này dùng **GenerationType.SEQUENCE** với sequence được định nghĩa ở DB, để minh họa một nguồn ID chung và có thể so sánh với TABLE_PER_CLASS. Với DB không hỗ trợ sequence, cần chọn chiến lược ID khác thích hợp và đảm bảo provider hỗ trợ. Đây là mã dùng để hiểu cấu trúc mapping; mỗi chiến lược được trình bày ở các phần sau là **biến thể thay thế**, không đăng ký ba biến thể cùng lúc trong một persistence unit.
+This example uses **GenerationType.SEQUENCE** with a sequence defined in the DB to illustrate a shared ID source and allow comparison with TABLE_PER_CLASS. For DBs that do not support sequences, you need to choose another suitable ID strategy and ensure provider support. This code is used to understand the mapping structure; each strategy presented in subsequent sections is an **alternative variant**—do not register all three variants simultaneously in one persistence unit.
 
-### 5.2. Root abstract vẫn query được
+### 5.2. An abstract root can still be queried
 
 ~~~java
 Payment payment = em.find(Payment.class, paymentId);
@@ -504,13 +504,13 @@ List<Payment> payments = em.createQuery(
 ).getResultList();
 ~~~
 
-Payment là abstract nên không thể **new Payment(...)**, nhưng là **@Entity**, nên JPA có thể truy vấn polymorphic root. Những object được trả về có concrete type là CardPayment hoặc BankTransferPayment tùy dữ liệu.
+Payment is abstract so you cannot call **new Payment(...)**, but it is an **@Entity**, so JPA can query the polymorphic root. The returned objects have concrete type CardPayment or BankTransferPayment depending on the data.
 
-Entity inheritance còn cho phép association tới root Payment, điều mà @MappedSuperclass không làm được với tư cách target entity chung.
+Entity inheritance also allows associations to the Payment root, which @MappedSuperclass cannot do as a generic target entity.
 
-## 6. SINGLE_TABLE: một bảng cho toàn bộ hierarchy
+## 6. SINGLE_TABLE: one table for the entire hierarchy
 
-SINGLE_TABLE lưu inherited attributes và mọi subtype-specific attributes vào cùng một bảng. Một cột **discriminator** cho biết mỗi hàng thuộc subtype nào.
+SINGLE_TABLE stores inherited attributes and all subtype-specific attributes in the same table. A **discriminator** column indicates which subtype each row belongs to.
 
 ### 6.1. Mapping
 
@@ -538,9 +538,9 @@ public class CardPayment extends Payment { /* lastFourDigits ... */ }
 public class BankTransferPayment extends Payment { /* bankReference ... */ }
 ~~~
 
-Discriminator value nên được đặt rõ để bảo đảm tương thích với dữ liệu và deployment, tránh phụ thuộc tên class tự động khi refactor.
+Discriminator values should be set explicitly to ensure compatibility with data and deployments, avoiding reliance on automatic class names when refactoring.
 
-### 6.2. Schema và dữ liệu
+### 6.2. Schema and data
 
 ~~~sql
 CREATE SEQUENCE payment_id_seq START WITH 1 INCREMENT BY 1;
@@ -576,18 +576,18 @@ CREATE TABLE payments (
 );
 ~~~
 
-DDL là ví dụ PostgreSQL nhằm giải thích cấu trúc. Dữ liệu:
+The DDL is a PostgreSQL example to explain the structure. Data:
 
 | id | payment_kind | amount | last_four_digits | bank_reference |
 |---:|---|---:|---|---|
 | 101 | CARD | 150000.00 | 1234 | NULL |
 | 102 | TRANSFER | 420000.00 | NULL | TXN-A7 |
 
-Một hàng CARD không có bankReference, và một hàng TRANSFER không có lastFourDigits. Vì thế **các cột chỉ thuộc subtype phải thường cho phép NULL ở mức bảng**, trong khi nghiệp vụ có thể yêu cầu không null **khi subtype tương ứng được chọn**.
+A CARD row does not have bankReference, and a TRANSFER row does not have lastFourDigits. Therefore, **columns belonging only to a subtype must typically allow NULL at the table level**, whereas business logic may require non-null **when the corresponding subtype is selected**.
 
-Nếu đặt **@Column(nullable=false)** trực tiếp cho field CardPayment.lastFourDigits trong SINGLE_TABLE và provider tạo DDL không có điều kiện, bảng chung có thể không lưu nổi BankTransferPayment. Phải thiết kế **CHECK phụ thuộc discriminator** và validation theo subtype, thay vì chỉ đặt NOT NULL vô điều kiện.
+If you put **@Column(nullable=false)** directly on CardPayment.lastFourDigits in SINGLE_TABLE and the provider generates unconditional DDL, the shared table might not be able to store BankTransferPayment. You must design **discriminator-dependent CHECK constraints** and subtype-level validation rather than simply placing unconditional NOT NULL.
 
-### 6.3. SQL minh họa
+### 6.3. Illustrative SQL
 
 Persist:
 
@@ -597,7 +597,7 @@ Payment p = new CardPayment(
 em.persist(p);
 ~~~
 
-SQL có thể tương tự:
+SQL may look like:
 
 ~~~sql
 INSERT INTO payments (
@@ -606,7 +606,7 @@ INSERT INTO payments (
 VALUES (?, 'CARD', 150000.00, ?, '1234');
 ~~~
 
-Query root:
+Root query:
 
 ~~~sql
 SELECT id, payment_kind, amount, created_at,
@@ -615,33 +615,33 @@ FROM payments
 ORDER BY created_at DESC;
 ~~~
 
-Provider dựa trên **payment_kind** để dựng concrete subtype. Không cần JOIN các bảng subtype vì chúng không tồn tại.
+The provider relies on **payment_kind** to instantiate the concrete subtype. There is no need to JOIN subtype tables because they do not exist.
 
-### 6.4. Ưu điểm và nhược điểm
+### 6.4. Pros and cons
 
-**Ưu điểm:** một bảng và một ID namespace chung; polymorphic SELECT đơn giản; FK từ Order/Refund tới Payment có thể trỏ thẳng **payments(id)**; ghi một Payment thường chỉ cần một hàng; thuận tiện nếu các subtype chia sẻ nhiều field và hệ thống thường query mọi Payment.
+**Pros:** one table and one shared ID namespace; simple polymorphic SELECT; FKs from Order/Refund to Payment can point directly to **payments(id)**; writing a Payment usually requires only one row; convenient if subtypes share many fields and the system frequently queries all Payments.
 
-**Nhược điểm:** nhiều cột NULL khi subtype có field riêng; constraint đặc thù subtype khó biểu diễn bằng NOT NULL đơn thuần; bảng có thể rất rộng; schema chung bị ảnh hưởng khi thêm subtype; discriminator trở thành dữ liệu quan trọng phải migration khi đổi mã loại; workload/retention của các subtype có thể rất khác nhau nhưng chia sẻ một bảng.
+**Cons:** many NULL columns when subtypes have their own fields; subtype-specific constraints are hard to express with plain NOT NULL; the table can become very wide; the shared schema is affected when adding a subtype; the discriminator becomes critical data requiring migration when type codes change; workloads/retention of subtypes may differ significantly while sharing one table.
 
-### 6.5. Khi nào chọn?
+### 6.5. When to choose it?
 
-SINGLE_TABLE phù hợp nếu:
+SINGLE_TABLE is suitable if:
 
-- Phần lớn field/hành vi chung có ý nghĩa thật.
-- Polymorphic query và polymorphic FK tới root là nhu cầu lớn.
-- Số subclass và số field riêng được kiểm soát.
-- Có thể dùng CHECK/validation để bảo vệ subtype-specific rules.
-- Độ đơn giản của truy vấn chung quan trọng hơn phân tách vật lý các subtype.
+- Most shared fields/behaviors are genuinely meaningful.
+- Polymorphic queries and polymorphic FKs to the root are major requirements.
+- The number of subclasses and subtype-specific fields is kept under control.
+- CHECK/validation can be used to protect subtype-specific rules.
+- Simplicity of shared queries outweighs physical separation of subtypes.
 
-Không chọn chỉ vì đây là default nếu schema sẽ thành một bảng rất rộng, nhiều loại khác biệt và constraint khó bảo trì.
+Do not choose it merely because it is the default if the schema will become a very wide table with many distinct types and hard-to-maintain constraints.
 
-## 7. JOINED: bảng gốc và các bảng subtype
+## 7. JOINED: root table and subtype tables
 
-Với **JOINED**, các field khai báo ở entity root được lưu trong bảng gốc. Field riêng của mỗi subclass nằm trong bảng phụ của subclass. Một concrete object được biểu diễn bằng **một row root + một row subtype**, dùng cùng giá trị khóa chính.
+With **JOINED**, fields declared on the root entity are stored in the root table. Fields specific to each subclass reside in the subclass's auxiliary table. A concrete object is represented by **one root row + one subtype row**, sharing the same primary key value.
 
-### 7.1. Mapping JPA
+### 7.1. JPA Mapping
 
-Đổi cấu hình root so với SINGLE_TABLE:
+Change the root configuration compared to SINGLE_TABLE:
 
 ~~~java
 @Entity
@@ -652,7 +652,7 @@ public abstract class Payment {
 }
 ~~~
 
-Các subclass:
+The subclasses:
 
 ~~~java
 @Entity
@@ -676,9 +676,9 @@ public class BankTransferPayment extends Payment {
 }
 ~~~
 
-Đây là **mapping thay thế** cho ví dụ SINGLE_TABLE: không khai báo đồng thời hai bộ entity có cùng tên trong một persistence unit. **@PrimaryKeyJoinColumn** chỉ tên PK/FK của bảng subclass tham chiếu bảng root. Nếu default name phù hợp, annotation này có thể được lược bỏ; khai báo tường minh giúp kiểm soát schema.
+This is an **alternative mapping** to the SINGLE_TABLE example: do not declare two sets of entities with the same names simultaneously in one persistence unit. **@PrimaryKeyJoinColumn** specifies the PK/FK column name of the subclass table referencing the root table. If the default name is suitable, this annotation can be omitted; explicit declaration helps control the schema.
 
-Với JOINED, discriminator có thể được sử dụng tùy cấu hình và provider nhưng không phải cách phân biệt duy nhất như SINGLE_TABLE: sự tồn tại hàng ở bảng subtype có thể là cơ sở xác định concrete type.
+With JOINED, a discriminator may be used depending on configuration and provider, but it is not the sole way to distinguish types as in SINGLE_TABLE: the presence of a row in a subtype table can serve as the basis for determining the concrete type.
 
 ### 7.2. Relational schema
 
@@ -708,7 +708,7 @@ CREATE TABLE bank_transfer_payments (
 );
 ~~~
 
-Dữ liệu tương ứng:
+Corresponding data:
 
 ~~~text
 payments
@@ -725,11 +725,11 @@ payment_id   bank_reference
 102          TXN-A7
 ~~~
 
-Một **CardPayment** là **một entity JPA**, dù dữ liệu nằm trên hai hàng của hai bảng. Đây không phải hai entity độc lập có quan hệ @OneToOne. Đối tượng Java vẫn có một ID và một identity trong persistence context.
+A **CardPayment** is **one JPA entity**, even though its data resides across two rows in two tables. This is not two independent entities with a @OneToOne relationship. The Java object still has one ID and one identity in the persistence context.
 
-### 7.3. INSERT/SELECT minh họa
+### 7.3. Illustrative INSERT/SELECT
 
-Persist CardPayment có thể dẫn đến:
+Persisting CardPayment can result in:
 
 ~~~sql
 INSERT INTO payments (id, amount, created_at)
@@ -739,9 +739,9 @@ INSERT INTO card_payments (payment_id, last_four_digits)
 VALUES (101, '1234');
 ~~~
 
-Hai INSERT thuộc **một transaction**; nếu INSERT subtype thất bại, transaction cần rollback để tránh root row không đầy đủ.
+Both INSERTs belong to **one transaction**; if the subtype INSERT fails, the transaction must roll back to avoid an incomplete root row.
 
-Query CardPayment bằng ID:
+Querying CardPayment by ID:
 
 ~~~sql
 SELECT p.id, p.amount, p.created_at,
@@ -751,27 +751,27 @@ JOIN card_payments cp ON cp.payment_id = p.id
 WHERE p.id = 101;
 ~~~
 
-Query root **select p from Payment p** có thể yêu cầu JOIN các bảng subtype hoặc một SQL strategy khác của provider để xác định type và lấy subclass fields. SQL thực tế phụ thuộc JPA provider, dialect, fetch plan, discriminator và hierarchy; hai statement trên chỉ nhằm giải thích cấu trúc.
+The root query **select p from Payment p** may require JOINing subtype tables or another provider SQL strategy to determine the type and fetch subclass fields. Actual SQL depends on the JPA provider, dialect, fetch plan, discriminator, and hierarchy; the two statements above are only for explaining the structure.
 
-### 7.4. Điểm mạnh
+### 7.4. Strengths
 
-- Field chung được chuẩn hóa vào một bảng root.
-- Field riêng của subtype có bảng riêng, nên **NOT NULL** và **CHECK** đơn giản hơn.
-- Có một **payments.id** chung để FK từ Order/Refund tham chiếu mọi loại Payment.
-- Bổ sung field chung thường sửa bảng root, field riêng sửa bảng con.
-- Bảng con có thể có index, constraint và chiến lược vận hành phù hợp subtype.
-- Hệ thống có nhiều nghiệp vụ dùng entity root vẫn có một identity chung.
+- Shared fields are normalized into one root table.
+- Subtype-specific fields have their own table, making **NOT NULL** and **CHECK** simpler.
+- There is a common **payments.id** so FKs from Order/Refund can reference any Payment type.
+- Adding a shared field usually modifies the root table; a subtype field modifies the child table.
+- Child tables can have indexes, constraints, and operational strategies tailored to the subtype.
+- A system with many business operations using the root entity still maintains a single shared identity.
 
-### 7.5. Điểm yếu và giới hạn DB constraints
+### 7.5. Weaknesses and DB constraint limitations
 
-- Query subtype và polymorphic query thường đắt hơn vì JOIN.
-- INSERT/DELETE có thể cần thao tác trên nhiều bảng.
-- Hierarchy nhiều tầng làm join chain sâu hơn.
-- Schema/migration phức tạp hơn một bảng chung.
-- Foreign key từ bảng con đến root chỉ bảo đảm **bảng con không tham chiếu root không tồn tại**; nó không tự bảo đảm mỗi root luôn có đúng một row ở một bảng con.
-- Nếu SQL ngoài ORM có quyền, có thể cố tình tạo cùng root ID ở hai bảng subtype. Muốn DB chặn trạng thái đó cần thêm policy/discriminator consistency/trigger hoặc giới hạn đường ghi.
+- Subtype queries and polymorphic queries are usually more expensive due to JOINs.
+- INSERT/DELETE may require operating on multiple tables.
+- Multi-level hierarchies create deeper join chains.
+- Schema/migration is more complex than a single shared table.
+- Foreign keys from child tables to the root only guarantee **that a child row does not reference a non-existent root**; they do not automatically guarantee every root always has exactly one row in a child table.
+- If SQL outside the ORM has write permissions, it could intentionally create the same root ID in two subtype tables. Preventing that state at the DB level requires additional policies/discriminator consistency/triggers or restricting write paths.
 
-Ví dụ dữ liệu về mặt FK vẫn có thể hợp lệ nhưng trái với mô hình subtype:
+Example of data that is still FK-valid yet violates the subtype model:
 
 ~~~text
 payments.id = 101
@@ -779,21 +779,21 @@ card_payments.payment_id = 101
 bank_transfer_payments.payment_id = 101
 ~~~
 
-JPA coi một instance có một concrete class; schema với hai FK độc lập không tự thực thi “đúng một subtype”. Đây là minh họa rõ về khoảng cách giữa **entity hierarchy** và **toàn vẹn quan hệ vật lý**.
+JPA treats an instance as having one concrete class; a schema with two independent FKs does not automatically enforce "exactly one subtype". This clearly illustrates the gap between **entity hierarchy** and **physical relational integrity**.
 
-### 7.6. Khi chọn JOINED?
+### 7.6. When to choose JOINED?
 
-Phù hợp khi:
+Suitable when:
 
-- Nhiều field chung thực sự thuộc một root domain entity.
-- Có nhiều field subtype-specific bắt buộc.
-- Cần FK đa hình tới một bảng root ổn định.
-- Muốn tách các thuộc tính subtype khỏi bảng dữ liệu chung.
-- Sẵn sàng trả chi phí JOIN và migration nhiều bảng.
+- Many shared fields genuinely belong to a root domain entity.
+- There are many required subtype-specific fields.
+- A polymorphic FK to a stable root table is needed.
+- You want to separate subtype attributes from the shared data table.
+- You are willing to pay the cost of JOINs and multi-table migrations.
 
-## 8. TABLE_PER_CLASS: bảng theo concrete class nhưng có entity hierarchy
+## 8. TABLE_PER_CLASS: a table per concrete class, yet with an entity hierarchy
 
-**TABLE_PER_CLASS** lưu inherited fields cùng với field riêng trong **mỗi bảng concrete subtype**, nhưng **root vẫn là @Entity**. Vì vậy query JPA có thể chạy qua root Payment.
+**TABLE_PER_CLASS** stores inherited fields together with subtype-specific fields in **each concrete subtype table**, while **the root remains an @Entity**. Thus, JPA queries can still run through the Payment root.
 
 ### 8.1. Mapping
 
@@ -843,9 +843,9 @@ public class BankTransferPayment extends Payment {
 }
 ~~~
 
-Trong ví dụ **Payment là abstract**, nên về ý tưởng các bản ghi Payment concrete nằm ở hai bảng con. Những chi tiết DDL khi lớp root abstract phụ thuộc provider và metadata khác; không lấy ví dụ này làm script tự động có thể chạy trên mọi RDBMS.
+In this example **Payment is abstract**, so conceptually concrete Payment records reside in the two child tables. DDL details when the root class is abstract depend on the provider and other metadata; do not treat this example as a script that runs automatically on every RDBMS.
 
-### 8.2. Schema minh họa
+### 8.2. Illustrative schema
 
 ~~~sql
 CREATE SEQUENCE payment_id_seq START WITH 1 INCREMENT BY 1;
@@ -865,9 +865,9 @@ CREATE TABLE bank_transfer_payments (
 );
 ~~~
 
-Không cần discriminator trên từng bảng: tên bảng giúp xác định loại concrete trong SQL đọc trực tiếp. Nhưng query **Payment** phải hợp nhất các bảng.
+No discriminator is needed on each table: the table name identifies the concrete type in direct SQL reads. However, querying **Payment** must combine the tables.
 
-### 8.3. Query đa hình có thể cần UNION
+### 8.3. Polymorphic queries may require UNION
 
 ~~~java
 List<Payment> payments = em.createQuery(
@@ -876,7 +876,7 @@ List<Payment> payments = em.createQuery(
 ).getResultList();
 ~~~
 
-SQL ý tưởng:
+Conceptual SQL:
 
 ~~~sql
 SELECT id, amount, created_at,
@@ -894,9 +894,9 @@ SELECT id, amount, created_at,
 FROM bank_transfer_payments;
 ~~~
 
-Đây là SQL minh họa; provider có thể sinh thêm lớp query lồng ngoài, ép kiểu NULL, thêm alias, điều kiện, phân trang hoặc cách truy vấn khác. Khi có nhiều subtype, query root ngày càng phải hợp nhất nhiều nguồn.
+This is illustrative SQL; a provider may generate an outer nested query wrapper, cast NULLs, add aliases, conditions, pagination, or another query approach. When there are many subtypes, root queries increasingly have to merge many sources.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~java
 List<CardPayment> cards = em.createQuery(
@@ -904,76 +904,76 @@ List<CardPayment> cards = em.createQuery(
 ).getResultList();
 ~~~
 
-thường chỉ cần bảng **card_payments** và không join root.
+usually only needs the **card_payments** table and does not join a root.
 
-### 8.4. Identity trên toàn hierarchy
+### 8.4. Identity across the entire hierarchy
 
-Nếu hai bảng đều dùng IDENTITY/sequence riêng:
+If both tables use independent IDENTITY/sequences:
 
 ~~~text
 card_payments.id = 7
 bank_transfer_payments.id = 7
 ~~~
 
-hai bản ghi có thể dùng cùng giá trị ID nhưng thuộc subtype khác nhau. Với một hierarchy cần query polymorphic, persist qua root và quan hệ tới root, **chiến lược identity nên được xác định ở phạm vi hierarchy**; một nguồn ID chung như sequence/UUID có thể tránh xung đột.
+two records can share the same ID value while belonging to different subtypes. For a hierarchy that needs polymorphic queries, persisting through the root, and relations to the root, **the identity strategy should be defined at the hierarchy level**; a shared ID source such as a sequence/UUID can prevent collisions.
 
-**GenerationType.IDENTITY** trên từng concrete table không được hỗ trợ/tương thích giống nhau với TABLE_PER_CLASS ở các provider, bởi nó không bảo đảm không gian ID chung. Cần chọn generator và version provider dựa trên khả năng thực tế. Ví dụ dùng sequence chung để minh họa.
+**GenerationType.IDENTITY** on each concrete table is not supported/compatible identically for TABLE_PER_CLASS across providers, because it does not guarantee a shared ID space. Choose the generator and provider version based on actual capabilities. The example uses a shared sequence for illustration.
 
-### 8.5. FK đa hình là vấn đề lớn
+### 8.5. Polymorphic FKs are a major issue
 
-Với SINGLE_TABLE và JOINED, một bảng **payments(id)** chung làm đích FK:
+With SINGLE_TABLE and JOINED, a common **payments(id)** table serves as the FK target:
 
 ~~~text
 orders.payment_id → payments.id
 ~~~
 
-Với TABLE_PER_CLASS, nếu không có bảng payments vật lý chứa mọi ID, một khóa ngoại chuẩn:
+With TABLE_PER_CLASS, if there is no physical payments table containing all IDs, a standard foreign key:
 
 ~~~sql
 FOREIGN KEY (payment_id) REFERENCES payments(id)
 ~~~
 
-không tự có đích tồn tại. DB không thể dùng một FK đơn giản trỏ tùy ý tới **card_payments** hoặc **bank_transfer_payments** dựa trên type.
+does not automatically have an existing target. The DB cannot use a simple FK pointing arbitrarily to **card_payments** or **bank_transfer_payments** based on type.
 
-Muốn một Order tham chiếu Payment đa hình và bảo vệ bằng FK, có thể cần đổi chiến lược inheritance, tách các FK theo subtype, hoặc thiết kế reference+type/registry riêng với validation/constraint thích hợp. Không dựa vào mapping Java để giả định DB có thể tạo một FK trỏ vào nhiều bảng.
+If an Order needs to reference a polymorphic Payment and be protected by a FK, you may need to change the inheritance strategy, split FKs per subtype, or design a separate reference+type/registry with appropriate validation/constraints. Do not rely on Java mappings to assume the DB can create a FK pointing to multiple tables.
 
-### 8.6. Ưu điểm và nhược điểm
+### 8.6. Pros and cons
 
-**Ưu điểm:** bảng concrete có đủ cột riêng, dễ đặt NOT NULL; query subtype thường gọn; mỗi bảng có thể tối ưu index/retention riêng.
+**Pros:** concrete tables have all their own columns, making NOT NULL easy to set; subtype queries are usually clean; each table can optimize its own indexes/retention.
 
-**Nhược điểm:** inherited fields lặp trong nhiều schema; migration chung phải chạy trên nhiều bảng; root query thường UNION; FK đa hình khó; identity cần quản lý chung; nhiều subtype khiến query root phức tạp hơn.
+**Cons:** inherited fields are repeated across multiple schemas; shared migrations must run across multiple tables; root queries often use UNION; polymorphic FKs are difficult; identity requires shared management; many subtypes make root queries more complex.
 
-TABLE_PER_CLASS có thể hợp lý khi dữ liệu của các subtype vận hành tương đối độc lập và **ít cần query/association polymorphic**. Nếu root Payment là trung tâm giao dịch và nhiều module cần tham chiếu, thường phải cân nhắc kỹ hai chiến lược còn lại.
+TABLE_PER_CLASS can make sense when subtype data operates relatively independently and **polymorphic queries/associations are rarely needed**. If the Payment root is central to transactions and many modules need to reference it, you usually must carefully consider the other two strategies.
 
-## 9. Bảng so sánh toàn diện
+## 9. Comprehensive comparison table
 
-| Tiêu chí | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
+| Criterion | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
 |---|---|---|---|
-| Bảng vật lý | Một bảng chung | Root + bảng subtype | Bảng cho mỗi concrete subtype |
-| Nơi lưu inherited fields | Bảng chung | Root | Lặp trong mỗi bảng concrete |
-| Field subtype | Cột trong bảng chung | Bảng subtype | Bảng concrete |
-| Đọc subtype | Lọc discriminator | JOIN root + subtype | Thường một bảng |
-| Đọc root đa hình | Thường một bảng | JOIN/SQL kế thừa của provider | Thường UNION |
-| Ghi một subtype | Thường một row | Root + row subtype | Một row concrete |
-| Constraint subtype-specific | CHECK theo loại | NOT NULL ở bảng subtype | NOT NULL ở bảng concrete |
-| FK tới root Payment | Đơn giản qua bảng chung | Đơn giản qua bảng root | Khó nếu không có bảng root |
-| Thêm field chung | Một bảng | Root | Nhiều bảng |
-| Thêm subtype mới | Thêm cột trong bảng chung | Tạo bảng subtype | Tạo bảng concrete |
-| ID chung | Tự nhiên | Root cung cấp | Cần thiết kế generator/global uniqueness |
-| Khả năng phân tách vận hành | Hạn chế | Trung bình | Cao hơn giữa các subtype |
-| Độ đơn giản của query đa hình | Thường tốt | Trung bình | Thường phức tạp hơn |
+| Physical tables | One shared table | Root + subtype tables | One table per concrete subtype |
+| Where inherited fields are stored | Shared table | Root | Repeated in each concrete table |
+| Subtype fields | Columns in shared table | Subtype table | Concrete table |
+| Reading a subtype | Filter by discriminator | JOIN root + subtype | Usually one table |
+| Polymorphic root read | Usually one table | Provider's inheritance JOIN/SQL | Usually UNION |
+| Writing a subtype | Usually one row | Root + subtype row | One concrete row |
+| Subtype-specific constraints | CHECK by type | NOT NULL on subtype table | NOT NULL on concrete table |
+| FK to Payment root | Simple via shared table | Simple via root table | Difficult without root table |
+| Adding a shared field | One table | Root | Multiple tables |
+| Adding a new subtype | Add columns to shared table | Create subtype table | Create concrete table |
+| Shared ID | Natural | Provided by root | Requires generator/global uniqueness design |
+| Operational separation | Limited | Moderate | Higher between subtypes |
+| Simplicity of polymorphic queries | Usually good | Moderate | Usually more complex |
 
-Đây là **trade-off khái niệm**, không phải benchmark hiệu năng. Query thật chịu ảnh hưởng index, cardinality, provider, database, cache, số subtype, phân trang và thống kê tối ưu truy vấn.
+These are **conceptual trade-offs**, not performance benchmarks. Real queries are affected by indexes, cardinality, provider, database, cache, number of subtypes, pagination, and query optimizer statistics.
 
-### 9.1. Một API, ba SQL patterns
+### 9.1. One API, three SQL patterns
 
-Một service có thể gọi:
+A service may call:
 
 ~~~java
 Payment payment = em.find(Payment.class, paymentId);
 ~~~
 
-nhưng cách thực thi có thể là:
+but execution may be:
 
 ~~~text
 SINGLE_TABLE:
@@ -984,7 +984,7 @@ JOINED:
     LEFT JOIN card_payments ...
     LEFT JOIN bank_transfer_payments ...
     WHERE p.id = ?
-    (hoặc SQL provider chọn tương đương)
+    (or equivalent SQL chosen by the provider)
 
 TABLE_PER_CLASS:
     SELECT ... FROM (
@@ -992,14 +992,14 @@ TABLE_PER_CLASS:
         UNION ALL
         SELECT ... FROM bank_transfer_payments
     ) p WHERE p.id = ?
-    (hoặc SQL provider chọn tương đương)
+    (or equivalent SQL chosen by the provider)
 ~~~
 
-Java API không nói lên chi phí SQL. Muốn tối ưu, cần hiểu mapping và đo trên database thật.
+The Java API does not reveal the SQL cost. To optimize, you must understand the mapping and measure on a real database.
 
-## 10. Phân biệt @MappedSuperclass và TABLE_PER_CLASS
+## 10. Distinguishing @MappedSuperclass from TABLE_PER_CLASS
 
-Đây là cặp gây nhầm nhiều nhất vì **schema có thể trông giống nhau**.
+This pair causes the most confusion because **their schemas can look identical**.
 
 ~~~java
 @MappedSuperclass
@@ -1015,7 +1015,7 @@ class CardPayment extends BasePayment { ... }
 class BankTransferPayment extends BasePayment { ... }
 ~~~
 
-so với:
+versus:
 
 ~~~java
 @Entity
@@ -1032,23 +1032,23 @@ class CardPayment extends Payment { ... }
 class BankTransferPayment extends Payment { ... }
 ~~~
 
-Sự khác biệt:
+Differences:
 
 | | @MappedSuperclass | TABLE_PER_CLASS |
 |---|---|---|
-| Root có @Entity | Không | Có |
-| Root là managed entity type | Không | Có |
-| Query **select p from Root p** | Không phải JPQL entity root hợp lệ | Có, truy vấn polymorphic |
-| Entity khác có thể association tới root | Không qua root mapped superclass | Có ở mô hình JPA, nhưng FK DB có thể khó |
-| Root có entity identity | Không | Có |
-| Field inherited lưu ở từng bảng concrete | Có thể có | Có |
-| Mục đích | Chia sẻ mapping | Biểu diễn hierarchy entity |
+| Root has @Entity | No | Yes |
+| Root is a managed entity type | No | Yes |
+| Query **select p from Root p** | Not a valid JPQL entity root | Yes, polymorphic query |
+| Other entities can have association to root | Not via mapped superclass root | Yes in JPA model, though DB FK can be hard |
+| Root has entity identity | No | Yes |
+| Inherited fields stored in each concrete table | Can be | Yes |
+| Purpose | Share mapping | Represent an entity hierarchy |
 
-Nếu mục tiêu chỉ là chia sẻ **id, createdAt** giữa những class khác loại, **@MappedSuperclass** là công cụ đúng và đơn giản hơn. Nếu mục tiêu là **truy vấn mọi Payment**, cần entity hierarchy thực sự.
+If the goal is only to share **id, createdAt** among disparate classes, **@MappedSuperclass** is the right and simpler tool. If the goal is to **query all Payments**, a true entity hierarchy is needed.
 
-## 11. Polymorphic JPQL, TYPE và truy vấn subtype
+## 11. Polymorphic JPQL, TYPE, and subtype queries
 
-### 11.1. Query root trả nhiều concrete types
+### 11.1. Root query returning multiple concrete types
 
 ~~~java
 List<Payment> payments = em.createQuery(
@@ -1064,7 +1064,7 @@ List<Payment> payments = em.createQuery(
 .getResultList();
 ~~~
 
-Nếu Payment là entity root, result có thể chứa nhiều concrete subtype. Khi gọi:
+If Payment is an entity root, the result can contain multiple concrete subtypes. When calling:
 
 ~~~java
 for (Payment p : payments) {
@@ -1072,9 +1072,9 @@ for (Payment p : payments) {
 }
 ~~~
 
-Java dispatch tới implementation của CardPayment/BankTransferPayment theo runtime type. Đây là chỗ **Java polymorphism** và **JPA polymorphic query** kết hợp với nhau.
+Java dispatches to CardPayment/BankTransferPayment implementations based on runtime type. This is where **Java polymorphism** and **JPA polymorphic queries** come together.
 
-### 11.2. Query một subclass cụ thể
+### 11.2. Querying a specific subclass
 
 ~~~java
 List<CardPayment> cards = em.createQuery(
@@ -1089,9 +1089,9 @@ List<CardPayment> cards = em.createQuery(
 .getResultList();
 ~~~
 
-Query subtype có thể được tối ưu khác tùy strategy. Với SINGLE_TABLE, provider lọc discriminator; với JOINED có thể join bảng root; với TABLE_PER_CLASS thường đọc bảng subtype.
+Subtype queries may be optimized differently depending on the strategy. With SINGLE_TABLE, the provider filters by discriminator; with JOINED it may join the root table; with TABLE_PER_CLASS it usually reads the subtype table.
 
-### 11.3. TYPE để lọc subtype
+### 11.3. TYPE for filtering subtypes
 
 ~~~java
 List<Payment> onlyCards = em.createQuery(
@@ -1104,13 +1104,13 @@ List<Payment> onlyCards = em.createQuery(
 ).getResultList();
 ~~~
 
-**TYPE(p)** trong JPQL diễn đạt kiểu entity cụ thể của p. Nó không yêu cầu bạn so sánh một chuỗi discriminator hard-code như “CARD” trong domain query. Provider chuyển expression sang SQL tùy inheritance strategy.
+**TYPE(p)** in JPQL expresses the concrete entity type of p. It does not require comparing a hard-coded discriminator string like "CARD" in domain queries. The provider translates the expression to SQL depending on the inheritance strategy.
 
-Với type hierarchy mở rộng nhiều tầng, điều kiện type equality khác với việc chọn mọi descendant của một nhánh; cần xác định chính xác ý nghĩa nghiệp vụ và entity types mong muốn.
+With multi-level type hierarchies, a type equality condition differs from selecting all descendants of a branch; you need to clearly determine the business meaning and desired entity types.
 
-### 11.4. TREAT để truy cập thuộc tính của subtype
+### 11.4. TREAT for accessing subtype attributes
 
-Khi đã có alias root Payment mà cần dùng field chỉ thuộc CardPayment, JPA có cơ chế **TREAT** để downcast expression sang entity subtype:
+When you already have a Payment root alias and need to use a field belonging only to CardPayment, JPA provides **TREAT** to downcast the expression to an entity subtype:
 
 ~~~java
 List<Payment> matching = em.createQuery(
@@ -1125,23 +1125,23 @@ List<Payment> matching = em.createQuery(
 .getResultList();
 ~~~
 
-Syntax và tối ưu SQL cụ thể cần tương thích với phiên bản JPA/provider đang dùng. Trong bài toán đơn giản, query thẳng **from CardPayment c** như phần trước dễ đọc hơn. TREAT hữu ích khi query phức tạp bắt đầu từ root/association polymorphic.
+Specific syntax and SQL optimization need to be compatible with the JPA/provider version in use. In simple problems, querying directly **from CardPayment c** as in the previous section is easier to read. TREAT is useful when complex queries start from a polymorphic root/association.
 
-### 11.5. Entity inheritance không có nghĩa mọi truy vấn phải dùng root
+### 11.5. Entity inheritance does not mean every query must use the root
 
-Nếu màn hình chỉ hiện thanh toán chuyển khoản:
+If a screen only shows bank transfer payments:
 
 ~~~java
 select t from BankTransferPayment t
 ~~~
 
-thì query trực tiếp subclass phù hợp hơn **select p from Payment p** rồi dùng **instanceof** để lọc trong Java. Đẩy điều kiện xuống DB giúp tránh tải dữ liệu thừa và tận dụng index.
+querying the subclass directly is more suitable than **select p from Payment p** followed by filtering with **instanceof** in Java. Pushing conditions down to the DB avoids loading unnecessary data and takes advantage of indexes.
 
-Đồng thời, không nên trả entity graph trực tiếp cho API JSON nếu có lazy associations hoặc thông tin nhạy cảm; dùng DTO/projection với field đã được chọn.
+At the same time, you should not return the entity graph directly to a JSON API if there are lazy associations or sensitive information; use a DTO/projection with selected fields.
 
-## 12. Association tới superclass và ràng buộc FK
+## 12. Associations to the superclass and FK constraints
 
-Giả sử Order lưu Payment:
+Suppose Order stores Payment:
 
 ~~~java
 @Entity
@@ -1159,7 +1159,7 @@ public class Order {
 }
 ~~~
 
-Nhờ Payment là entity root, code có thể:
+Because Payment is an entity root, code can do:
 
 ~~~java
 Order order = em.find(Order.class, orderId);
@@ -1170,7 +1170,7 @@ if (payment instanceof CardPayment card) {
 }
 ~~~
 
-Nhưng physical FK khác nhau giữa các chiến lược.
+However, physical FKs differ across strategies.
 
 ### 12.1. SINGLE_TABLE
 
@@ -1180,75 +1180,75 @@ ALTER TABLE orders
     FOREIGN KEY (payment_id) REFERENCES payments(id);
 ~~~
 
-Một FK có thể tham chiếu mọi subtype vì chúng nằm chung bảng payments.
+One FK can reference every subtype because they reside in the same payments table.
 
 ### 12.2. JOINED
 
-Tương tự, bảng root payments giữ tất cả ID; FK tới **payments(id)** bảo vệ việc Order phải có Payment tồn tại. Khi load subtype, ORM có thể cần join thêm bảng con.
+Similarly, the root payments table holds all IDs; a FK to **payments(id)** protects that Order must have an existing Payment. When loading a subtype, the ORM may need to join the child table as well.
 
 ### 12.3. TABLE_PER_CLASS
 
-Không có một bảng root vật lý chứa mọi payment ID trong schema mẫu, nên FK chuẩn tới Payment polymorphic không đơn giản. **JPA association biểu diễn được mong muốn object-oriented**, nhưng **DB schema vẫn cần lời giải riêng** cho referential integrity.
+There is no physical root table containing all payment IDs in the sample schema, so a standard FK to a polymorphic Payment is not straightforward. **The JPA association expresses the object-oriented intent**, but **the DB schema still needs a separate solution** for referential integrity.
 
-Nếu nghiệp vụ có nhiều quan hệ tham chiếu root, đây có thể là lý do quan trọng để tránh TABLE_PER_CLASS.
+If the domain has many relationships referencing the root, this can be an important reason to avoid TABLE_PER_CLASS.
 
-### 12.4. @MappedSuperclass không làm target association
+### 12.4. @MappedSuperclass cannot serve as an association target
 
 ~~~java
 @MappedSuperclass
 abstract class BaseRecord { ... }
 ~~~
 
-Không thể dùng **@ManyToOne BaseRecord** như một quan hệ entity polymorphic, vì BaseRecord không phải entity. Nếu các concrete classes không thực sự thuộc một domain hierarchy, nên để nhiều association rõ ràng hoặc mô hình hóa một entity chung khác, thay vì thêm @Entity lên BaseRecord chỉ để làm FK.
+You cannot use **@ManyToOne BaseRecord** as a polymorphic entity relationship, because BaseRecord is not an entity. If concrete classes do not truly belong to a domain hierarchy, you should keep multiple explicit associations or model another shared entity, instead of adding @Entity to BaseRecord just to make a FK.
 
-## 13. Ràng buộc dữ liệu thật và chiến lược kế thừa
+## 13. Real data constraints and inheritance strategies
 
-JPA annotation không thay thế được constraints thực sự đã tạo trong DB. Mỗi strategy thay đổi **constraint nào có thể đặt tự nhiên**.
+JPA annotations cannot replace constraints actually created in the DB. Each strategy changes **which constraints can be placed naturally**.
 
-### 13.1. Điều kiện NOT NULL khác nhau
+### 13.1. Different NOT NULL conditions
 
-Với SINGLE_TABLE, thuộc tính riêng của subtype như **last_four_digits** phải nullable cho hàng TRANSFER. Nếu muốn CardPayment luôn có lastFourDigits, dùng CHECK dựa trên **payment_kind**.
+With SINGLE_TABLE, subtype-specific attributes like **last_four_digits** must be nullable for TRANSFER rows. If you want CardPayment to always have lastFourDigits, use a CHECK based on **payment_kind**.
 
-Với JOINED hoặc TABLE_PER_CLASS, lastFourDigits nằm trong bảng card_payments nên NOT NULL có thể áp dụng trực tiếp.
+With JOINED or TABLE_PER_CLASS, lastFourDigits resides in the card_payments table, so NOT NULL can be applied directly.
 
-### 13.2. Unique trên inherited business key
+### 13.2. Unique on an inherited business key
 
-Giả sử mọi Payment có **externalReference**, và yêu cầu unique **trên toàn hierarchy**:
+Suppose every Payment has an **externalReference**, required to be unique **across the entire hierarchy**:
 
-- **SINGLE_TABLE:** một unique constraint trên cột chung có thể bảo vệ cả hierarchy.
-- **JOINED:** unique constraint trên bảng root bảo vệ cả hierarchy.
-- **TABLE_PER_CLASS:** unique riêng trên mỗi bảng subtype **không tự cấm** cùng externalReference ở subtype khác. Cần cơ chế chung như registry/bảng riêng hoặc thiết kế khác.
+- **SINGLE_TABLE:** a unique constraint on the shared column can protect the entire hierarchy.
+- **JOINED:** a unique constraint on the root table protects the entire hierarchy.
+- **TABLE_PER_CLASS:** separate unique constraints on each subtype table **do not prevent** the same externalReference in another subtype. A shared mechanism such as a registry/separate table or another design is needed.
 
-Đây là lý do lựa chọn inheritance strategy là quyết định về **data integrity**, không chỉ hiệu năng.
+This is why choosing an inheritance strategy is a decision about **data integrity**, not just performance.
 
-### 13.3. CHECK và enum không phải discriminator
+### 13.3. CHECK and enum are not discriminators
 
-Một field nghiệp vụ:
+A business field:
 
 ~~~java
 @Enumerated(EnumType.STRING)
 private PaymentStatus status;
 ~~~
 
-khác với discriminator dùng xác định **concrete entity type**. **status=COMPLETED** là trạng thái của Payment; **payment_kind=CARD** là loại entity. Không nên nhập hai khái niệm này làm một nếu chúng có lifecycle khác nhau.
+is different from the discriminator used to determine the **concrete entity type**. **status=COMPLETED** is the state of a Payment; **payment_kind=CARD** is the entity type. You should not merge these two concepts into one if they have different lifecycles.
 
-### 13.4. Cập nhật subtype không đồng nghĩa thay type
+### 13.4. Updating a subtype does not mean changing the type
 
-Không nên làm:
+Do not do:
 
 ~~~java
 payment.setPaymentKind("TRANSFER");
 ~~~
 
-và nghĩ rằng một instance CardPayment tự biến thành BankTransferPayment. **Concrete Java class** được xác định khi tạo object; đổi discriminator trực tiếp bằng native SQL hoặc cập nhật cột bằng code sai có thể làm database không còn tương thích với các field đã lưu.
+and think a CardPayment instance automatically turns into a BankTransferPayment. The **concrete Java class** is determined when the object is created; changing the discriminator directly via native SQL or updating the column with bad code can make the database incompatible with the stored fields.
 
-Nếu nghiệp vụ yêu cầu đổi “phương thức thanh toán”, thường nên tạo một Payment subtype mới hoặc đưa **payment method** thành value object/association thay vì biến đổi identity và Java class của entity cũ. Cần giữ rõ luật audit, lịch sử, khóa ngoại và transaction.
+If the domain requires changing the "payment method", it is usually better to create a new Payment subtype or model **payment method** as a value object/association rather than mutating the identity and Java class of the old entity. Keep audit rules, history, foreign keys, and transactions clear.
 
-## 14. Transaction, @Version và entity identity
+## 14. Transactions, @Version, and entity identity
 
-Dù chọn inheritance strategy nào, JPA vẫn quản lý trạng thái của **một entity object** trong persistence context. Một CardPayment không trở thành hai entity chỉ vì JOINED dùng hai bảng.
+Regardless of which inheritance strategy is chosen, JPA still manages the state of **one entity object** in the persistence context. A CardPayment does not become two entities just because JOINED uses two tables.
 
-### 14.1. Persist một instance, transaction ghi nhiều bảng nếu cần
+### 14.1. Persisting one instance, transaction writes to multiple tables if needed
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -1271,31 +1271,31 @@ try {
 }
 ~~~
 
-Với resource-local EntityManager, **commit** kết thúc transaction. Với JTA/container, transaction do manager điều phối. Số lượng câu SQL phụ thuộc strategy, nhưng các thao tác ghi của một Payment cần nằm trong transaction thích hợp để giữ nhất quán.
+With a resource-local EntityManager, **commit** ends the transaction. With JTA/container, the manager coordinates the transaction. The number of SQL statements depends on the strategy, but the write operations for one Payment must reside within an appropriate transaction to maintain consistency.
 
-### 14.2. Một ID và một persistence identity
+### 14.2. One ID and one persistence identity
 
-Trong JOINED:
+In JOINED:
 
 ~~~text
 payments.id = 101
 card_payments.payment_id = 101
 ~~~
 
-đó vẫn là **CardPayment id=101**, không phải Payment id=101 và CardPayment id=101 độc lập. Không tạo repository riêng để persist “hai nửa” của cùng object bằng hai EntityManager khác nhau.
+that is still **CardPayment id=101**, not an independent Payment id=101 and CardPayment id=101. Do not create separate repositories to persist "two halves" of the same object using two different EntityManagers.
 
-Trong SINGLE_TABLE, một row tương ứng một entity. Trong TABLE_PER_CLASS, mỗi row subtype là một entity nhưng hierarchy chung làm việc định danh/query polymorphic cần thiết kế rõ.
+In SINGLE_TABLE, one row corresponds to one entity. In TABLE_PER_CLASS, each subtype row is an entity, but the shared hierarchy makes identity/polymorphic queries require clear design.
 
-### 14.3. @Version trong hierarchy
+### 14.3. @Version in a hierarchy
 
-Root có thể khai báo:
+The root can declare:
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-Các subtype kế thừa version mapping. Provider dùng version để phát hiện cập nhật đồng thời xung đột theo semantics optimistic locking:
+Subtypes inherit the version mapping. The provider uses the version to detect conflicting concurrent updates according to optimistic locking semantics:
 
 ~~~sql
 UPDATE payments
@@ -1303,22 +1303,22 @@ SET amount = ?, version = ?
 WHERE id = ? AND version = ?;
 ~~~
 
-Ví dụ SQL thuộc trường hợp version nằm ở bảng root. Với SINGLE_TABLE, version nằm bảng chung; với JOINED, phần inherited version thường nằm root; với TABLE_PER_CLASS, cột version lặp trong các bảng concrete.
+This SQL example is for the case where version resides in the root table. With SINGLE_TABLE, version is in the shared table; with JOINED, the inherited version is usually in the root; with TABLE_PER_CLASS, the version column is repeated in the concrete tables.
 
-Không đặt mỗi subclass một @Version riêng cho cùng một entity hierarchy như thể đó là những entity không liên quan. Và **@Version không tự bảo vệ bất biến nhiều hàng** hoặc những bulk SQL/native SQL nằm ngoài optimistic locking của entity provider.
+Do not place a separate @Version on each subclass for the same entity hierarchy as if they were unrelated entities. And **@Version does not automatically protect multi-row invariants** or bulk SQL/native SQL outside the entity provider's optimistic locking.
 
-### 14.4. Dirty checking vẫn hoạt động theo concrete type
+### 14.4. Dirty checking still works according to the concrete type
 
 ~~~java
 CardPayment card = em.find(CardPayment.class, id);
 card.changeSomeBusinessField(...);
 ~~~
 
-Nếu CardPayment đang managed trong transaction, provider nhận biết sự thay đổi và phát UPDATE theo mapping. Ví dụ class ở trên cố tình chưa expose setter cho lastFourDigits; cần cung cấp một domain method nếu field được phép sửa.
+If CardPayment is managed in a transaction, the provider detects changes and issues an UPDATE according to the mapping. The example class above intentionally did not expose a setter for lastFourDigits; you must provide a domain method if the field is allowed to be modified.
 
-Trong JOINED, thay field inherited **amount** thường cập nhật bảng root; thay field subtype **lastFourDigits** thường cập nhật bảng con. Trong SINGLE_TABLE, cả hai cùng nằm bảng chung. Trong TABLE_PER_CLASS, cả hai thuộc bảng concrete.
+In JOINED, changing an inherited field like **amount** usually updates the root table; changing a subtype field like **lastFourDigits** usually updates the child table. In SINGLE_TABLE, both are in the shared table. In TABLE_PER_CLASS, both belong to the concrete table.
 
-### 14.5. Bulk updates có thể bỏ qua vòng đời entity
+### 14.5. Bulk updates can bypass the entity lifecycle
 
 ~~~java
 em.createQuery(
@@ -1326,15 +1326,15 @@ em.createQuery(
 ).executeUpdate();
 ~~~
 
-Đây là dạng minh họa (cần thuộc tính thực tế và parameter tương ứng). JPQL bulk DML không giống dirty checking từng entity, có thể không đồng bộ các managed instances đã load và có quy tắc xử lý version/callback khác. Khi cần bulk update, phải cân nhắc clear/refresh, transaction boundary, concurrency và inheritance strategy. SQL UPDATE subtype trong JOINED/TABLE_PER_CLASS còn có thêm giới hạn về khả năng cập nhật nhiều bảng của dialect/provider.
+This is an illustrative form (requires an actual attribute and corresponding parameter). JPQL bulk DML is not the same as per-entity dirty checking; it may not synchronize already loaded managed instances and has different version/callback handling rules. When a bulk update is needed, you must consider clear/refresh, transaction boundaries, concurrency, and the inheritance strategy. SQL subtype UPDATEs in JOINED/TABLE_PER_CLASS also have additional limitations regarding multi-table updates depending on the dialect/provider.
 
-Không xem các field read-only trong mapping hay callback JPA là cơ chế bảo vệ khỏi mọi SQL bên ngoài ứng dụng.
+Do not treat read-only fields in mappings or JPA callbacks as a defense against all SQL executed outside the application.
 
-## 15. Những cơ chế giống kế thừa nhưng phục vụ mục đích khác
+## 15. Mechanisms that resemble inheritance but serve different purposes
 
-### 15.1. @Embedded là composition, không phải subtype
+### 15.1. @Embedded is composition, not a subtype
 
-Giả sử Payment có địa chỉ người thanh toán:
+Suppose Payment has a payer billing address:
 
 ~~~java
 @Embeddable
@@ -1352,18 +1352,18 @@ public class CardPayment extends Payment {
 }
 ~~~
 
-**BillingAddress** là value object **nằm trong** CardPayment. Nó không phải một subclass của Payment, không có entity ID riêng và không thể **em.find(BillingAddress.class, id)**.
+**BillingAddress** is a value object **inside** CardPayment. It is not a subclass of Payment, has no separate entity ID, and cannot be retrieved via **em.find(BillingAddress.class, id)**.
 
-Trong schema SINGLE_TABLE, các cột address có thể nằm trong bảng payments. Với JOINED, field được khai báo ở subtype có thể nằm trong bảng card_payments. Với TABLE_PER_CLASS, field nằm trong bảng concrete. Đây là hai trục khác nhau:
+In a SINGLE_TABLE schema, the address columns can reside in the payments table. With JOINED, fields declared on the subtype can reside in card_payments. With TABLE_PER_CLASS, fields reside in the concrete table. These are two orthogonal axes:
 
-- **Inheritance:** CardPayment **là một loại** Payment.
-- **Composition:** CardPayment **có** một BillingAddress.
+- **Inheritance:** CardPayment **is a type of** Payment.
+- **Composition:** CardPayment **has a** BillingAddress.
 
-Một thiết kế có thể dùng cả inheritance và composition, nhưng nên chọn đúng quan hệ nghiệp vụ thay vì ép toàn bộ mô hình thành cây class.
+A design can use both inheritance and composition, but you should choose the right business relationship rather than forcing the entire model into a class tree.
 
-### 15.2. @SecondaryTable là chia cột của một entity, không phải tạo subtype
+### 15.2. @SecondaryTable splits columns of one entity, not creating subtypes
 
-Giả sử Customer có nhiều trường ít truy cập và muốn tách thành bảng phụ mà không có các subclass:
+Suppose Customer has many rarely accessed fields and you want to separate them into an auxiliary table without subclasses:
 
 ~~~java
 @Entity
@@ -1384,43 +1384,43 @@ public class Customer {
 }
 ~~~
 
-Đây vẫn là **một Customer entity**; bảng phụ chứa các thuộc tính của cùng một entity, không có cột type để phân biệt subclass. JOINED inheritance cũng dùng bảng root và các bảng mở rộng, nhưng **mỗi bảng con biểu diễn một Java subtype**, còn @SecondaryTable chỉ mở rộng thông tin của entity đó.
+This is still **one Customer entity**; the auxiliary table holds attributes of the same entity, with no type column to distinguish subclasses. JOINED inheritance also uses a root table and extension tables, but **each child table represents a Java subtype**, whereas @SecondaryTable merely extends information for that single entity.
 
-Nếu các subclass khác nhau chỉ vì cần tách dữ liệu “hiếm dùng” về mặt vật lý, không có hành vi is-a thực, **@SecondaryTable** hoặc composition có thể hợp lý hơn inheritance.
+If subclasses differ only because you want to physically separate "rarely used" data without true is-a behavior, **@SecondaryTable** or composition may be more appropriate than inheritance.
 
-### 15.3. Nhiều class cùng kế thừa một Java class không nhất thiết là một hierarchy JPA
+### 15.3. Multiple classes extending the same Java class do not necessarily form a JPA hierarchy
 
-Hai entity đều có:
+Two entities both have:
 
 ~~~java
 public class CardPayment extends CommonFields { }
 public class BankTransferPayment extends CommonFields { }
 ~~~
 
-nếu **CommonFields** không phải @Entity và cũng không được khai báo metadata JPA phù hợp, không có query Payment chung chỉ vì code giống nhau. Nếu CommonFields là **@MappedSuperclass**, mapping inherited fields được tái sử dụng, nhưng class ấy vẫn không là entity root.
+if **CommonFields** is neither an @Entity nor declared with appropriate JPA metadata, there is no shared Payment query just because the code looks similar. If CommonFields is **@MappedSuperclass**, the inherited field mappings are reused, but the class itself is still not an entity root.
 
-Khi muốn query chung nhiều loại, cần thực sự cân nhắc một **@Entity root** thay vì dựa vào tên hoặc hình thức cây Java.
+When you want to query multiple types together, you really need to consider an **@Entity root** rather than relying on naming or the appearance of a Java tree.
 
-### 15.4. Dùng class inheritance không thay thế phân quyền
+### 15.4. Class inheritance does not replace authorization
 
-Có thể dùng subclass **AdminUser extends User**, nhưng quyền admin thay đổi theo thời gian thường là **role/permission assignment**, không phải một lần chuyển concrete Java class của một hàng dữ liệu. Nếu một người dùng có thể được cấp hoặc gỡ nhiều role, mô hình association **UserRole** có thể phù hợp hơn entity inheritance. Đây là ví dụ quan trọng về quyết định **model theo domain**, không theo sự thuận tiện của annotation.
+You might use a subclass **AdminUser extends User**, but admin privileges changing over time are usually **role/permission assignments**, not a one-time switch of a data row's concrete Java class. If a user can be granted or revoked multiple roles, a **UserRole** association model may be more suitable than entity inheritance. This is an important example of deciding to **model by domain**, not by annotation convenience.
 
-## 16. Kế thừa field, association và access type
+## 16. Inherited fields, associations, and access types
 
-### 16.1. Inherited basic fields được quản lý như thuộc tính entity
+### 16.1. Inherited basic fields are managed as entity attributes
 
-Trong entity inheritance, các field được khai báo ở Payment vẫn thuộc state của CardPayment:
+In entity inheritance, fields declared on Payment still belong to the state of CardPayment:
 
 ~~~java
 Payment p = em.find(Payment.class, id);
 System.out.println(p.getAmount());
 ~~~
 
-**amount** không trở thành một entity con hay association. Cách đặt cột amount do inheritance strategy quy định, nhưng ở Java đó vẫn là basic property được kế thừa.
+**amount** does not become a child entity or association. Where the amount column is placed is determined by the inheritance strategy, but in Java it remains an inherited basic property.
 
-### 16.2. Association định nghĩa ở root được kế thừa
+### 16.2. Associations defined on the root are inherited
 
-Ví dụ mỗi Payment liên quan tới một Order:
+For example, each Payment relates to an Order:
 
 ~~~java
 @Entity
@@ -1434,15 +1434,15 @@ public abstract class Payment {
 }
 ~~~
 
-Association này áp dụng cho các subtype. Với JOINED, cột **order_id** thường thuộc root payments; với SINGLE_TABLE thuộc bảng chung; với TABLE_PER_CLASS được đưa vào mỗi bảng concrete theo mapping.
+This association applies to subtypes. With JOINED, the **order_id** column usually belongs to the payments root; with SINGLE_TABLE it belongs to the shared table; with TABLE_PER_CLASS it is placed into each concrete table according to the mapping.
 
-Ràng buộc FK ở database phải theo đúng **bảng thực tế chứa cột**, không theo class Java có chứa field trong source code.
+Database FK constraints must follow the **actual table containing the column**, not the Java class containing the field in source code.
 
-### 16.3. AttributeOverride và AssociationOverride
+### 16.3. AttributeOverride and AssociationOverride
 
-Nếu subclass hoặc concrete entity cần đổi mapping inherited property trong trường hợp mà JPA cho phép, có thể dùng **@AttributeOverride** cho basic attribute, **@AssociationOverride** cho association mapping.
+If a subclass or concrete entity needs to change the mapping of an inherited property where JPA allows it, you can use **@AttributeOverride** for basic attributes and **@AssociationOverride** for association mappings.
 
-Ví dụ với @MappedSuperclass:
+Example with @MappedSuperclass:
 
 ~~~java
 @MappedSuperclass
@@ -1464,62 +1464,62 @@ public class ExternalDocument extends LegacyBase {
 }
 ~~~
 
-Đừng sử dụng override để ép hai subtype trong SINGLE_TABLE có **hai cột khác nhau cho cùng một inherited field** khi chúng được định nghĩa là **một property persistence chung** của hierarchy; schema và semantics phải được xem xét theo strategy. Override giúp điều chỉnh mapping trong những tình huống được hỗ trợ, không thay đổi quy tắc cơ bản của một entity hierarchy.
+Do not use overrides to force two subtypes in SINGLE_TABLE to have **two different columns for the same inherited field** when they are defined as **one shared persistence property** of the hierarchy; schema and semantics must be evaluated according to the strategy. Overrides help adjust mappings in supported situations, not alter the fundamental rules of an entity hierarchy.
 
-### 16.4. Field access và property access
+### 16.4. Field access and property access
 
 ~~~java
 @Id
 private Long id;
 ~~~
 
-thường dẫn đến **field access**. Nếu annotation @Id nằm trên getter, JPA thường dùng **property access**. Khi kế thừa giữa các class, cần nhất quán kiểu access hoặc dùng **@Access(AccessType.FIELD/PROPERTY)** rõ ràng.
+usually leads to **field access**. If the @Id annotation is on the getter, JPA usually uses **property access**. When inheriting across classes, keep the access type consistent or use **@Access(AccessType.FIELD/PROPERTY)** explicitly.
 
-Trộn annotation trên field ở superclass rồi getter ở subclass một cách tùy tiện có thể khiến thuộc tính bị bỏ qua, ánh xạ trùng hoặc có tên property không như mong đợi. Với @MappedSuperclass, field được kế thừa vẫn tuân theo access strategy đã chọn.
+Arbitrarily mixing annotations on fields in the superclass and getters in the subclass can cause attributes to be ignored, mapped twice, or have unexpected property names. With @MappedSuperclass, inherited fields still follow the chosen access strategy.
 
-### 16.5. Constructor và khả năng mở rộng class
+### 16.5. Constructors and class extensibility
 
-Entity JPA cần constructor không tham số public/protected theo quy tắc của JPA. Subclass cần gọi được constructor superclass thích hợp. Vì provider có thể sử dụng proxy/enhancement để hỗ trợ lazy loading, không nên mặc định thiết kế entity class final, method final và record theo cách thuần Java mà bỏ qua giới hạn của JPA provider đang dùng.
+A JPA entity requires a public/protected no-arg constructor according to JPA rules. Subclasses must be able to invoke the appropriate superclass constructor. Because providers may use proxies/enhancement to support lazy loading, you should not default to designing entity classes as final, final methods, or records in a pure-Java style while ignoring the limitations of your JPA provider.
 
-Các ví dụ Java thuần ở phần 1 dùng final fields/class để minh họa value semantics; khi chuyển sang entity, đã đổi sang **protected no-arg constructor** và field có thể được provider quản lý. Đây là một khác biệt giữa “class Java có thể kế thừa” và “class được một ORM quản lý” cần chủ động chấp nhận.
+The plain Java examples in Section 1 used final fields/classes to illustrate value semantics; when moving to entities, we switched to **protected no-arg constructors** and fields manageable by the provider. This is a difference between a "Java class that can be inherited" and a "class managed by an ORM" that must be deliberately accepted.
 
-## 17. equals, hashCode, proxy và subtype identity
+## 17. equals, hashCode, proxies, and subtype identity
 
-### 17.1. Entity equality khác value-object equality
+### 17.1. Entity equality differs from value-object equality
 
-Hai object CardPayment trong Java có thể cùng **amount**, nhưng không vì thế là cùng một Payment. Entity được phân biệt bằng **identity**, thường là primary key và ngữ cảnh kiểu entity, không chỉ bằng giá trị field nghiệp vụ.
+Two CardPayment objects in Java may have the same **amount**, but that does not make them the same Payment. Entities are distinguished by **identity**, usually the primary key and entity type context, not merely by business field values.
 
-Không dùng Lombok **@Data** trực tiếp lên entity hierarchy để tự động đưa mọi field và association vào equals/hashCode, vì:
+Do not apply Lombok **@Data** directly to an entity hierarchy to automatically include all fields and associations in equals/hashCode, because:
 
-- Có thể gây vòng đệ quy qua quan hệ hai chiều.
-- Có thể vô tình tải lazy association.
-- Field mutable đổi làm hashCode đổi khi object đang trong HashSet.
-- ID được sinh sau persist có thể đổi từ null thành số thật.
-- Cách so sánh class thực tế có thể gặp proxy do provider.
+- It can cause infinite recursion across bidirectional relationships.
+- It can inadvertently trigger loading of lazy associations.
+- Changing mutable fields alters hashCode while the object is in a HashSet.
+- An ID generated after persist can change from null to an actual number.
+- Comparing actual classes can run into provider-generated proxies.
 
-### 17.2. Có nên dùng getClass hay instanceof?
+### 17.2. Should you use getClass or instanceof?
 
-Với một inheritance hierarchy thực, nếu so sánh **CardPayment** và **BankTransferPayment** theo ID, cần ngữ nghĩa nhất quán giữa subtype, root và proxy. Dùng **instanceof Payment** có thể cho phép so sánh hai subtype có cùng id dù chúng khác loại; dùng **getClass()** tuyệt đối có thể gặp khác biệt do proxy.
+In a real inheritance hierarchy, if comparing **CardPayment** and **BankTransferPayment** by ID, consistent semantics across subtypes, root, and proxies are needed. Using **instanceof Payment** could allow two subtypes with the same ID to compare equal even if they are different types; using strict **getClass()** can encounter differences due to proxies.
 
-Không có một template equals/hashCode phù hợp mọi provider và mọi ID strategy. Quy tắc thực dụng:
+There is no single equals/hashCode template suitable for every provider and every ID strategy. Pragmatic rules:
 
-- Xác định identity từ domain và database.
-- Không đưa collection/association mutable vào equality.
-- Với ID generated, không phụ thuộc hashCode thay đổi sau persist.
-- Thử nghiệm với proxy, detached object và nhiều persistence context.
-- Không dùng equality làm thay thế unique constraint trong DB.
+- Define identity from the domain and database.
+- Do not include mutable collections/associations in equality.
+- With generated IDs, do not rely on hashCode changing after persist.
+- Test with proxies, detached objects, and multiple persistence contexts.
+- Do not use equality as a substitute for unique constraints in the DB.
 
 ### 17.3. Same row, same persistence context
 
-JPA identity map đảm bảo một managed entity có database identity tương ứng được quản lý nhất quán trong cùng persistence context. Với JOINED, root và subclass rows thuộc **một entity**, nên không được hiểu là hai instances độc lập. Một query root và query concrete subtype có thể cùng hướng về đối tượng managed đó theo provider và entity identity.
+The JPA identity map ensures a managed entity with a corresponding database identity is managed consistently within the same persistence context. With JOINED, root and subclass rows belong to **one entity**, so they must not be treated as two independent instances. A root query and a concrete subtype query can both resolve to that same managed object depending on the provider and entity identity.
 
-Khi làm việc với hai EntityManager khác nhau, hai Java references có thể đại diện cùng row DB nhưng không dùng **==** để suy ra đó là cùng object. Vấn đề này độc lập với chiến lược lưu bảng.
+When working with two different EntityManagers, two Java references can represent the same DB row, but you cannot use **==** to deduce they are the same object. This issue is independent of the table storage strategy.
 
-## 18. Hiệu năng: một hierarchy không đồng nghĩa một SQL plan
+## 18. Performance: one hierarchy does not mean one SQL plan
 
-### 18.1. Polymorphic query có chi phí khác nhau
+### 18.1. Polymorphic queries have different costs
 
-Một màn hình báo cáo “100 Payment mới nhất”:
+A report screen for "100 most recent Payments":
 
 ~~~java
 List<Payment> recent = em.createQuery(
@@ -1536,11 +1536,11 @@ List<Payment> recent = em.createQuery(
 .getResultList();
 ~~~
 
-Với SINGLE_TABLE, DB có thể lọc **payments.created_at** trên một bảng. Với JOINED, provider có thể cần đọc thêm bảng subtype để biết concrete type/field. Với TABLE_PER_CLASS, có thể phải hợp nhất nhiều concrete tables trước khi sắp xếp và giới hạn 100 bản ghi.
+With SINGLE_TABLE, the DB can filter **payments.created_at** on one table. With JOINED, the provider may need to read subtype tables as well to determine concrete types/fields. With TABLE_PER_CLASS, it may have to union multiple concrete tables before sorting and limiting to 100 records.
 
-Điều này không có nghĩa SINGLE_TABLE chắc chắn nhanh hơn mọi trường hợp. Một query chỉ đọc các CardPayment với field đặc thù và index tốt trên card_payments có thể có kết quả khác.
+This does not mean SINGLE_TABLE is guaranteed to be faster in every case. A query reading only CardPayments with subtype-specific fields and good indexes on card_payments may yield different results.
 
-### 18.2. Index phải phù hợp kiểu query
+### 18.2. Indexes must match the query pattern
 
 SINGLE_TABLE:
 
@@ -1555,7 +1555,7 @@ JOINED:
 CREATE INDEX idx_payments_created
     ON payments(created_at);
 
--- PK ở card_payments.payment_id đã được index theo cách DB triển khai PK.
+-- The PK on card_payments.payment_id is already indexed according to how the DB implements PKs.
 ~~~
 
 TABLE_PER_CLASS:
@@ -1568,45 +1568,45 @@ CREATE INDEX idx_transfer_payments_created
     ON bank_transfer_payments(created_at);
 ~~~
 
-Không thêm tất cả các index trên mọi bảng theo công thức cố định. Dùng thống kê DB, **EXPLAIN/EXPLAIN ANALYZE** khi phù hợp, hiểu chiều phân bố dữ liệu và selectivity. Index hỗ trợ đọc nhưng làm tăng chi phí INSERT/UPDATE và lưu trữ.
+Do not add all indexes on every table by a fixed formula. Use DB statistics, **EXPLAIN/EXPLAIN ANALYZE** where appropriate, and understand data distribution and selectivity. Indexes assist reads but increase INSERT/UPDATE overhead and storage.
 
-### 18.3. N+1 từ association không biến mất vì inheritance
+### 18.3. N+1 from associations does not disappear because of inheritance
 
-Nếu Payment có association tới Order hoặc Customer:
+If Payment has an association to Order or Customer:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ~~~
 
-thì duyệt nhiều Payment và truy cập **payment.getCustomer().getName()** có thể gây N+1, bất kể SINGLE_TABLE, JOINED hay TABLE_PER_CLASS.
+iterating over many Payments and accessing **payment.getCustomer().getName()** can cause N+1 queries regardless of SINGLE_TABLE, JOINED, or TABLE_PER_CLASS.
 
-Dùng projection, join fetch/entity graph có kiểm soát, batch fetching theo provider, hoặc viết query phục vụ use case. Đừng dùng inheritance strategy để giải quyết lỗi fetch plan và đừng dùng fetch EAGER cho mọi association để “né” lazy loading.
+Use projections, controlled join fetch/entity graphs, provider batch fetching, or write queries tailored to the use case. Do not use an inheritance strategy to solve a fetch plan mistake, and do not set EAGER fetch on every association to "dodge" lazy loading.
 
-### 18.4. Cache và đối tượng đa hình
+### 18.4. Caching and polymorphic objects
 
-Một hierarchy có thể được cache ở mức entity/persistence context. Với SINGLE_TABLE, discriminator cùng dữ liệu hàng giúp xác định subtype; với JOINED/TABLE_PER_CLASS, provider quản lý metadata nhiều bảng. Cache cấp 2 và cách invalidation phụ thuộc cấu hình provider, đặc biệt khi database còn bị cập nhật từ native SQL/batch job.
+A hierarchy can be cached at the entity/persistence context level. With SINGLE_TABLE, the discriminator alongside row data helps identify the subtype; with JOINED/TABLE_PER_CLASS, the provider manages multi-table metadata. Second-level caching and invalidation depend on provider configuration, especially when the database is also updated via native SQL/batch jobs.
 
-Không suy từ “chung superclass” rằng mọi subtype phải có cùng chính sách cache hoặc rằng cache sẽ tự đồng bộ nếu một ứng dụng khác sửa bảng.
+Do not infer from "shared superclass" that all subtypes must share the same cache policy or that the cache will automatically synchronize if another application modifies a table.
 
-### 18.5. Khi nào tránh inheritance vì hiệu năng và độ phức tạp?
+### 18.5. When to avoid inheritance for performance and complexity reasons?
 
-Nếu có hàng chục loại sự kiện rất khác nhau, mỗi loại có hàng chục field riêng và nhu cầu query chung chỉ để hiển thị một dòng log, có thể dùng:
+If there are dozens of very different event types, each with dozens of distinct fields, and shared queries are only needed to display a log line, you can use:
 
-- Một entity **EventRecord** chung với các cột metadata chuẩn + payload phù hợp;
-- Một entity root với các loại được quản lý theo enum/type và composition;
-- Các bảng entity độc lập cùng một service/query read model;
-- Một hierarchy JPA nếu đa hình và ràng buộc vẫn thật sự đáng giá.
+- A shared **EventRecord** entity with standard metadata columns + an appropriate payload;
+- One root entity with types managed via enum/type and composition;
+- Independent entity tables alongside a service/query read model;
+- A JPA hierarchy if polymorphism and constraints are still genuinely worthwhile.
 
-Không nên mặc định rằng một cây class 100 subclass là cách tốt nhất để biểu diễn 100 biến thể dữ liệu cần phân tích thống kê.
+Do not assume a 100-subclass class tree is the best way to represent 100 data variants that need statistical analysis.
 
-## 19. Migration khi thay đổi chiến lược lưu trữ
+## 19. Migration when changing the storage strategy
 
-Chuyển chiến lược JPA trên ứng dụng có dữ liệu production **không phải chỉ đổi một enum**. Schema, ID, FK, dữ liệu và query cũ đều phải được di chuyển có kế hoạch.
+Switching a JPA strategy in an application with production data **is not just changing an enum**. Schemas, IDs, FKs, existing data, and legacy queries must all be migrated according to a plan.
 
-### 19.1. SINGLE_TABLE sang JOINED
+### 19.1. SINGLE_TABLE to JOINED
 
-Ban đầu:
+Initially:
 
 ~~~text
 payments(
@@ -1615,7 +1615,7 @@ payments(
 )
 ~~~
 
-Mục tiêu:
+Target:
 
 ~~~text
 payments(id, amount, created_at)
@@ -1623,17 +1623,17 @@ card_payments(payment_id, last_four_digits)
 bank_transfer_payments(payment_id, bank_reference)
 ~~~
 
-Các công việc cần thiết:
+Necessary tasks:
 
-1. Tạo bảng subtype và constraint FK/PK phù hợp.
-2. Backfill các row subtype từ bảng payments dựa trên payment_kind.
-3. Đối chiếu counts, IDs, NULL/invalid states và toàn vẹn từng subtype.
-4. Chuyển code mới sang **@Inheritance(JOINED)** và cập nhật query/DAO phụ thuộc cột cũ.
-5. Điều phối việc hai phiên bản ứng dụng có thể chạy đồng thời trong giai đoạn rollout.
-6. Chỉ xóa các cột subtype cũ khỏi payments sau khi không còn đường ghi/đọc cũ.
-7. Kiểm tra hiệu năng query polymorphic sau khi dữ liệu được phân tách.
+1. Create subtype tables and appropriate FK/PK constraints.
+2. Backfill subtype rows from the payments table based on payment_kind.
+3. Reconcile counts, IDs, NULL/invalid states, and integrity per subtype.
+4. Switch new code to **@Inheritance(JOINED)** and update queries/DAOs depending on old columns.
+5. Coordinate two application versions potentially running concurrently during rollout.
+6. Drop the old subtype columns from payments only after no old write/read paths remain.
+7. Verify polymorphic query performance after data is separated.
 
-Backfill minh họa:
+Illustrative backfill:
 
 ~~~sql
 INSERT INTO card_payments (payment_id, last_four_digits)
@@ -1647,74 +1647,74 @@ FROM payments
 WHERE payment_kind = 'TRANSFER';
 ~~~
 
-Đây chỉ là hai bước minh họa: cần xử lý row có dữ liệu null, trùng ID, các subtype khác, và vấn đề nhất quán nếu ứng dụng vẫn ghi trong khi backfill. Không chạy nguyên xi trên production nếu chưa có phương án khóa/dual-write/cutover, backup và test tương thích.
+These are only two illustrative steps: you must handle rows with null data, duplicate IDs, other subtypes, and consistency issues if the application keeps writing during backfill. Do not run verbatim in production without locking/dual-write/cutover plans, backups, and compatibility testing.
 
-### 19.2. JOINED sang SINGLE_TABLE
+### 19.2. JOINED to SINGLE_TABLE
 
-Chiều ngược lại yêu cầu:
+The reverse direction requires:
 
-- Thêm discriminator và các cột subtype vào bảng root.
-- Backfill từ bảng con bằng JOIN theo root ID.
-- Thiết lập CHECK dựa trên discriminator để bảo vệ subtype-specific invariants.
-- Thay đổi entity mapping và query.
-- Sau khi cutover an toàn, mới loại bỏ các bảng subtype cũ.
+- Adding discriminator and subtype columns to the root table.
+- Backfilling from child tables via JOIN on root ID.
+- Establishing discriminator-based CHECK constraints to protect subtype-specific invariants.
+- Changing entity mappings and queries.
+- Dropping old subtype tables only after safe cutover.
 
-Khi hai subtype dùng cột cùng tên nhưng **ý nghĩa hoặc kiểu dữ liệu khác**, không nên tự động gộp vào một cột mà chưa thiết kế ngữ nghĩa chung. Cột **reference** của Transfer có thể khác với reference của Card; tên giống nhau không làm chúng trở thành cùng một property.
+When two subtypes have columns with the same name but **different meanings or data types**, do not automatically merge them into one column without designing shared semantics. The **reference** column of Transfer may differ from Card's reference; having the same name does not make them the same property.
 
-### 19.3. TABLE_PER_CLASS sang JOINED
+### 19.3. TABLE_PER_CLASS to JOINED
 
-Cần tạo root payments và phân bổ/copy toàn bộ các ID. Nếu hai bảng concrete có cùng ID, phải giải quyết va chạm **trước** khi thiết lập root PK; những FK hoặc API đã lưu ID cũ có thể cần bản đồ chuyển đổi. Đây là ví dụ tại sao **ID generation** phải được xem xét ngay khi chọn TABLE_PER_CLASS.
+You need to create the payments root and allocate/copy all IDs. If two concrete tables share the same IDs, collisions must be resolved **before** establishing the root PK; FKs or APIs storing old IDs may need a translation map. This illustrates why **ID generation** must be considered as soon as TABLE_PER_CLASS is chosen.
 
-### 19.4. Đổi @MappedSuperclass thành @Entity không phải thay annotation đơn giản
+### 19.4. Changing @MappedSuperclass to @Entity is not a simple annotation swap
 
-Nếu Customer và Product cùng extends BaseRecord, sau đó đổi:
+If Customer and Product both extend BaseRecord, and then you change:
 
 ~~~java
 @MappedSuperclass
 abstract class BaseRecord { ... }
 ~~~
 
-thành:
+to:
 
 ~~~java
 @Entity
 abstract class BaseRecord { ... }
 ~~~
 
-bạn đã thay đổi **persistence model**, không chỉ thêm khả năng query. JPA giờ coi Customer và Product thuộc một entity hierarchy, và áp dụng inheritance strategy. Schema, ID, association và truy vấn có thể thay đổi rất lớn. Nếu Customer và Product không phải cùng domain entity type, không nên làm vậy chỉ để tạo repository BaseRecord chung.
+you have changed the **persistence model**, not just added queryability. JPA now treats Customer and Product as belonging to one entity hierarchy and applies an inheritance strategy. Schemas, IDs, associations, and queries can change drastically. If Customer and Product are not the same domain entity type, do not do this merely to create a shared BaseRecord repository.
 
-### 19.5. Rename class và discriminator
+### 19.5. Renaming classes and discriminators
 
-Khi dùng SINGLE_TABLE, cần ổn định **@DiscriminatorValue**:
+When using SINGLE_TABLE, keep **@DiscriminatorValue** stable:
 
 ~~~java
 @DiscriminatorValue("CARD")
 public class CardPayment extends Payment { ... }
 ~~~
 
-Nếu đổi class thành **CreditCardPayment** nhưng giữ discriminator CARD, dữ liệu cũ có thể tiếp tục dùng mapping mới sau migration/test phù hợp. Nếu discriminator dựa vào tên class mặc định, việc rename dễ làm dữ liệu có giá trị discriminator cũ không còn match.
+If you rename the class to **CreditCardPayment** while keeping the CARD discriminator, old data can continue using the new mapping after appropriate migration/testing. If the discriminator relied on the default class name, renaming easily causes rows with old discriminator values to stop matching.
 
-Nên coi các discriminator code đã lưu như một phần **hợp đồng dữ liệu**, có migration khi đổi, không chỉ là nhãn hiển thị.
+Stored discriminator codes should be treated as part of the **data contract**, migrated when changed, not merely display labels.
 
-### 19.6. Migration và nhiều phiên bản ứng dụng cùng chạy
+### 19.6. Migration and multiple application versions running concurrently
 
-Khi rolling deployment, app cũ và mới có thể tạm thời dùng mapping khác nhau. Ví dụ app cũ ghi card field vào payments, app mới ghi vào card_payments. Chỉ thêm bảng con chưa đồng nghĩa cả hai nguồn ghi đồng bộ.
+During a rolling deployment, old and new apps may temporarily use different mappings. For example, the old app writes card fields to payments, while the new app writes to card_payments. Merely adding a child table does not mean both write paths stay synchronized.
 
-Một kế hoạch **expand → backfill → cutover → contract** cần xác định:
-- ai là nguồn ghi chính tại từng giai đoạn;
-- có cần tạm dừng write hoặc dual-write đáng tin cậy không;
-- xử lý replay/backfill liên tục như thế nào;
-- khi nào an toàn đổi đọc sang schema mới;
-- thời điểm xóa cột/bảng cũ;
-- cách rollback deployment mà không làm mất dữ liệu.
+An **expand → backfill → cutover → contract** plan needs to specify:
+- who is the primary write source at each stage;
+- whether writes must be paused or reliable dual-write is needed;
+- how continuous replay/backfill is handled;
+- when it is safe to switch reads to the new schema;
+- when to drop old columns/tables;
+- how to roll back deployment without losing data.
 
-Không dùng **hibernate.hbm2ddl.auto=create** trên dữ liệu cần giữ. Quản lý schema bằng migration có kiểm soát và xác minh bằng integration tests trên loại DB thật.
+Do not use **hibernate.hbm2ddl.auto=create** on data that must be preserved. Manage schemas with controlled migrations and verify with integration tests on the real DB type.
 
-## 20. Chọn kế thừa hay các thiết kế khác?
+## 20. Choosing inheritance or alternative designs?
 
-### 20.1. Ví dụ Product–DigitalProduct–PhysicalProduct
+### 20.1. Product–DigitalProduct–PhysicalProduct example
 
-Có thể có:
+You might have:
 
 ~~~text
 Product
@@ -1722,86 +1722,86 @@ Product
  └── PhysicalProduct(weight, dimensions)
 ~~~
 
-Nếu tất cả Product đều có SKU, name, price và hệ thống tìm kiếm thường hiển thị cùng một catalog, entity inheritance có thể hợp lý.
+If all Products have SKU, name, price and the search system normally displays a unified catalog, entity inheritance may make sense.
 
-Nhưng nếu PhysicalProduct lại có inventory, shipping, batch và DigitalProduct có licensing, fulfillment riêng biệt, cần xem:
-- Bao nhiêu field chung?
-- Query chung hay query riêng thường xuyên hơn?
-- Các subtype có cùng identity, lifecycle, owner và retention?
-- Có Product FK chung từ OrderLine?
-- Có cần chuyển một Product từ digital sang physical khi kinh doanh thay đổi không?
+But if PhysicalProduct also has inventory, shipping, batches and DigitalProduct has separate licensing and fulfillment, check:
+- How many shared fields are there?
+- Are shared queries or subtype-specific queries more frequent?
+- Do subtypes share the same identity, lifecycle, owner, and retention?
+- Is there a shared Product FK from OrderLine?
+- Could a Product ever need to switch from digital to physical if the business changes?
 
-Nếu “digital/physical” là một **thuộc tính có thể thay đổi** thay vì một kiểu entity cố định, có thể dùng một Product entity với component hoặc association tới thông tin fulfillment phù hợp, tránh khó khăn khi phải “chuyển concrete Java class” của entity.
+If "digital/physical" is a **mutable attribute** rather than a fixed entity type, you can use a single Product entity with a component or association to the appropriate fulfillment info, avoiding the difficulty of having to "change the concrete Java class" of an entity.
 
-### 20.2. Ví dụ AuditRecord–LoginEvent–PaymentEvent
+### 20.2. AuditRecord–LoginEvent–PaymentEvent example
 
-Nếu hệ thống chỉ cần đọc tất cả event theo thời gian và subtype có metadata rất khác, SINGLE_TABLE có thể trở nên cực rộng. Một bảng log chuẩn có **eventType, occurredAt, actorId, payload** cũng là lựa chọn; query thống kê subtype-specific có thể sử dụng bảng chuyên biệt. Không có mặc định inheritance tốt nhất cho hệ thống event lớn.
+If the system only needs to read all events chronologically and subtypes have vastly different metadata, SINGLE_TABLE can become extremely wide. A standard log table with **eventType, occurredAt, actorId, payload** is also an option; subtype-specific analytical queries can use specialized tables. There is no single best inheritance default for large event systems.
 
-### 20.3. Ví dụ nhân sự PermanentEmployee/Contractor
+### 20.3. HR PermanentEmployee/Contractor example
 
-Nếu PermanentEmployee và Contractor có cùng employment identity và nhiều quy trình chung, hierarchy có thể phù hợp. Nhưng nếu một người chuyển từ contractor sang permanent mà vẫn giữ hồ sơ, lịch sử, quyền truy cập, việc đổi Java subtype/row strategy không tự thực hiện quy trình chuyển đổi đó.
+If PermanentEmployee and Contractor share the same employment identity and many common workflows, a hierarchy may fit. But if a person transitions from contractor to permanent while retaining their profile, history, and access rights, changing the Java subtype/row strategy does not execute that transition workflow automatically.
 
-Một mô hình **Employee** với **EmploymentContract** hoặc lịch sử **ContractAssignment** thường diễn đạt chuyển trạng thái theo thời gian tốt hơn. Chọn class inheritance khi đó thực sự là phân loại bản chất ổn định, không chỉ trạng thái nghiệp vụ tạm thời.
+An **Employee** model with **EmploymentContract** or **ContractAssignment** history usually expresses state transitions over time better. Choose class inheritance when it is genuinely a stable classification of essence, not just a temporary business state.
 
-### 20.4. Decision matrix theo câu hỏi nghiệp vụ
+### 20.4. Decision matrix by business question
 
-| Câu hỏi | Nếu “có” | Gợi ý |
+| Question | If "yes" | Suggestion |
 |---|---|---|
-| Các class chỉ dùng chung id/timestamp? | Có | @MappedSuperclass |
-| Các class thực sự is-a cùng một entity type? | Có | Cân nhắc @Entity inheritance |
-| Query root polymorphic thường xuyên? | Có | SINGLE_TABLE hoặc JOINED thường phù hợp hơn TABLE_PER_CLASS |
-| Nhiều FK trỏ root type? | Có | Ưu tiên chiến lược có bảng root chung |
-| Subtype có nhiều field bắt buộc riêng? | Có | JOINED hoặc TABLE_PER_CLASS có lợi về NOT NULL |
-| Concrete subtype gần như độc lập? | Có | TABLE_PER_CLASS hoặc entity độc lập |
-| Một biến thể có thể thay đổi trong lifecycle? | Có | Cân nhắc composition/state thay vì subtype |
-| Chỉ cần chứa value object có cấu trúc? | Có | @Embedded, không phải inheritance |
-| Muốn tách cột phụ nhưng không có subtype? | Có | @SecondaryTable hoặc mô hình khác |
-| Cần một ID chung xuyên mọi subtype? | Có | SINGLE_TABLE/JOINED thuận tiện hơn |
+| Do the classes only share id/timestamps? | Yes | @MappedSuperclass |
+| Are the classes genuinely is-a of the same entity type? | Yes | Consider @Entity inheritance |
+| Are polymorphic root queries frequent? | Yes | SINGLE_TABLE or JOINED usually fits better than TABLE_PER_CLASS |
+| Do many FKs point to the root type? | Yes | Prefer a strategy with a shared root table |
+| Do subtypes have many required subtype-specific fields? | Yes | JOINED or TABLE_PER_CLASS is advantageous for NOT NULL |
+| Are concrete subtypes almost independent? | Yes | TABLE_PER_CLASS or independent entities |
+| Can a variant change during its lifecycle? | Yes | Consider composition/state instead of subtype |
+| Only need to embed a structured value object? | Yes | @Embedded, not inheritance |
+| Want to split auxiliary columns without subtypes? | Yes | @SecondaryTable or another model |
+| Need a shared ID across all subtypes? | Yes | SINGLE_TABLE/JOINED are more convenient |
 
-## 21. Lỗi phổ biến khi làm việc với inheritance mapping
+## 21. Common pitfalls when working with inheritance mapping
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng giải quyết |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Query root trả lỗi “not an entity” | Superclass chỉ là @MappedSuperclass | Dùng @Entity hierarchy hoặc query từng concrete entity |
-| Bảng chung có rất nhiều NULL | SINGLE_TABLE với subtype-specific fields | Dùng CHECK phù hợp hoặc cân nhắc JOINED |
-| Subclass insert lỗi NOT NULL ở field subtype khác | SINGLE_TABLE có NOT NULL vô điều kiện | Đổi DDL, dùng conditional CHECK |
-| JOINED query chậm | JOIN nhiều subtype/root, index thiếu | Xem SQL plan, projection, index, cân nhắc chiến lược |
-| TABLE_PER_CLASS query root phức tạp | Phải hợp nhất các concrete tables | Query subtype khi có thể hoặc đổi strategy |
-| Cannot resolve discriminator value | Dữ liệu type cũ không match mapping | Migration discriminator, ổn định @DiscriminatorValue |
-| @ManyToOne BaseRecord không hợp lệ | BaseRecord là @MappedSuperclass | Target phải là @Entity |
-| FK Order.payment_id không tạo được với TABLE_PER_CLASS | Không có bảng root chung | Thiết kế lại association/schema/strategy |
-| Cùng ID ở nhiều concrete tables | ID generator độc lập trong TABLE_PER_CLASS | Dùng strategy ID chung và migrate collision |
-| Update “payment kind” không đổi Java subtype | Discriminator không phải business setter | Tạo entity mới hoặc mô hình trạng thái khác |
-| Lombok equals/toString đệ quy | Auto include inherited fields/associations | Cài equality/toString có chủ đích |
-| Mapping bị trùng cột | Override/hierarchy metadata sai | Kiểm tra access type, @AttributeOverride và bảng thực |
-| Entity class final gây vấn đề lazy proxy | Proxy/enhancement có giới hạn | Tuân theo yêu cầu của provider/JPA |
-| Dữ liệu cũ mất sau đổi annotation | Đổi inheritance strategy không migration | Expand/backfill/cutover/contract |
-| Unique ở subtype nhưng vẫn trùng xuyên hierarchy | TABLE_PER_CLASS chỉ unique từng bảng | Registry/constraint chung hoặc đổi chiến lược |
-| N+1 khi duyệt subtype associations | Fetch plan không phù hợp | Join fetch, projection, batching |
-| Một row root JOINED không có subtype hợp lệ | SQL ngoài ORM ghi sai/incomplete | Constraint, giao dịch, kiểm soát đường ghi |
-| Query API trả field không phù hợp subtype | Đọc entity trực tiếp thay vì DTO | DTO/type-specific projection |
-| Schema thật khác annotations | Migration chưa áp dụng | Kiểm tra metadata DB, script và deployment |
-| Tự dùng class name làm type DB | Rename class thay discriminator | Dùng code discriminator ổn định |
+| Root query throws "not an entity" | Superclass is only @MappedSuperclass | Use an @Entity hierarchy or query concrete entities individually |
+| Shared table has very many NULLs | SINGLE_TABLE with subtype-specific fields | Use appropriate CHECKs or consider JOINED |
+| Subclass insert fails NOT NULL on another subtype's field | SINGLE_TABLE has unconditional NOT NULL | Change DDL, use conditional CHECKs |
+| JOINED query is slow | Joining many subtypes/root, missing indexes | Inspect SQL plan, projections, indexes, consider strategy |
+| TABLE_PER_CLASS root query is complex | Must merge concrete tables | Query subtypes when possible or change strategy |
+| Cannot resolve discriminator value | Old type data does not match mapping | Migrate discriminator, stabilize @DiscriminatorValue |
+| @ManyToOne BaseRecord is invalid | BaseRecord is @MappedSuperclass | Target must be @Entity |
+| FK Order.payment_id cannot be created with TABLE_PER_CLASS | No shared root table | Redesign association/schema/strategy |
+| Same ID in multiple concrete tables | Independent ID generators in TABLE_PER_CLASS | Use shared ID strategy and migrate collisions |
+| Updating "payment kind" does not change Java subtype | Discriminator is not a business setter | Create new entity or use a different state model |
+| Lombok equals/toString recursion | Auto-including inherited fields/associations | Implement equality/toString deliberately |
+| Duplicate column mapping | Incorrect override/hierarchy metadata | Check access type, @AttributeOverride, and actual tables |
+| Final entity class causes lazy proxy issues | Proxy/enhancement limitations | Follow provider/JPA requirements |
+| Old data lost after changing annotations | Changing inheritance strategy without migration | Expand/backfill/cutover/contract |
+| Unique on subtype still duplicates across hierarchy | TABLE_PER_CLASS is unique per table only | Shared registry/constraint or change strategy |
+| N+1 when traversing subtype associations | Unsuitable fetch plan | Join fetch, projections, batching |
+| A JOINED root row has no valid subtype | Out-of-ORM SQL wrote bad/incomplete data | Constraints, transactions, write-path controls |
+| Query API returns fields unsuitable for subtype | Reading entities directly instead of DTOs | DTO/type-specific projections |
+| Actual schema differs from annotations | Migration not applied | Verify DB metadata, scripts, and deployment |
+| Using class name directly as DB type | Renaming class changes discriminator | Use stable discriminator codes |
 
-### 21.1. Khi lỗi xuất hiện ở đâu?
+### 21.1. Where do errors appear?
 
-Lỗi mapping/metadata có thể xuất hiện lúc bootstrap EntityManagerFactory. Lỗi SQL constraint có thể xuất hiện khi provider gửi statement ở flush hoặc khi transaction commit, tùy thời điểm DB kiểm tra constraint. Một service chỉ gọi **persist** chưa chứng minh dữ liệu đã được commit thành công.
+Mapping/metadata errors can appear when bootstrapping EntityManagerFactory. SQL constraint errors can appear when the provider sends statements at flush or at transaction commit, depending on when the DB checks constraints. A service merely calling **persist** does not prove the data was committed successfully.
 
-Khi chẩn đoán, bắt đầu từ:
-1. JPA root và subclass annotations;
-2. entity classes được persistence unit quản lý;
-3. SQL/schema thực tế;
-4. discriminator và ID generator;
+When diagnosing, start from:
+1. JPA root and subclass annotations;
+2. entity classes managed by the persistence unit;
+3. actual SQL/schema;
+4. discriminator and ID generator;
 5. transaction/flush timing;
-6. query plan và ràng buộc DB.
+6. query plan and DB constraints.
 
-Không “sửa” bằng cách bật tự tạo schema phá dữ liệu.
+Do not "fix" by enabling destructive automatic schema generation.
 
-## 22. Bài tập thực hành
+## 22. Practice exercises
 
-### Bài 1. Phân biệt hai kiểu kế thừa
+### Exercise 1. Distinguish two kinds of inheritance
 
-Cho:
+Given:
 
 ~~~java
 @MappedSuperclass
@@ -1817,17 +1817,17 @@ class Customer extends AuditedRecord { }
 class Product extends AuditedRecord { }
 ~~~
 
-**Câu hỏi:**
-1. Có bảng AuditedRecord không?
-2. Query **select a from AuditedRecord a** có hợp lệ như entity root không?
-3. Java có thể giữ Customer trong biến AuditedRecord không?
-4. @ManyToOne AuditedRecord có phải target entity hợp lệ không?
+**Questions:**
+1. Is there an AuditedRecord table?
+2. Is the query **select a from AuditedRecord a** valid as an entity root?
+3. Can Java hold a Customer in an AuditedRecord variable?
+4. Is @ManyToOne AuditedRecord a valid entity target?
 
-**Gợi ý:** Java cho phép tham chiếu superclass; JPA chỉ áp dụng metadata kế thừa vào bảng Customer/Product. AuditedRecord không phải managed entity root và không hỗ trợ JPQL/association polymorphic trực tiếp.
+**Hint:** Java allows superclass references; JPA only applies inherited metadata into Customer/Product tables. AuditedRecord is not a managed entity root and does not directly support polymorphic JPQL/associations.
 
-### Bài 2. Dự đoán bảng khi dùng SINGLE_TABLE
+### Exercise 2. Predict the table when using SINGLE_TABLE
 
-Cho:
+Given:
 
 ~~~java
 @Entity
@@ -1851,11 +1851,11 @@ class Device extends Asset {
 }
 ~~~
 
-Vẽ bảng SQL gồm **id, asset_type, code, isbn, serial_no** và hai hàng thuộc BOOK/DEVICE. Vì sao không thể đặt **isbn NOT NULL** vô điều kiện cho mọi hàng? Hãy đề xuất CHECK theo asset_type.
+Draw the SQL table containing **id, asset_type, code, isbn, serial_no** and two rows for BOOK/DEVICE. Why can't **isbn NOT NULL** be set unconditionally for all rows? Propose a CHECK constraint based on asset_type.
 
-### Bài 3. Dự đoán SQL cho JOINED
+### Exercise 3. Predict SQL for JOINED
 
-Với:
+With:
 
 ~~~text
 Asset(id, code)
@@ -1863,11 +1863,11 @@ Asset(id, code)
   └── Device(serialNo)
 ~~~
 
-và JOINED, hãy vẽ ba bảng, nêu PK/FK, và hai INSERT cần thiết khi persist Book. Giải thích tại sao root Asset và Book không trở thành hai entity Java độc lập.
+and JOINED, draw the three tables, state PK/FK, and the two INSERTs needed when persisting Book. Explain why root Asset and Book do not become two independent Java entities.
 
-### Bài 4. Query đa hình với TABLE_PER_CLASS
+### Exercise 4. Polymorphic query with TABLE_PER_CLASS
 
-Bạn có ba concrete subtype cùng kế thừa Payment:
+You have three concrete subtypes extending Payment:
 
 ~~~text
 CardPayment
@@ -1875,62 +1875,62 @@ BankTransferPayment
 CashPayment
 ~~~
 
-Hãy giải thích:
-1. Query **select p from Payment p** cần đọc bảng nào?
-2. Vì sao provider có thể phải dùng UNION?
-3. Vì sao **@ManyToOne Payment** có thể khó bảo đảm FK ở DB?
-4. Một sequence chung có lợi thế gì so với IDENTITY độc lập mỗi bảng?
+Explain:
+1. Which tables must the query **select p from Payment p** read?
+2. Why might the provider have to use UNION?
+3. Why can **@ManyToOne Payment** be difficult to enforce with a DB FK?
+4. What advantage does a shared sequence have over independent IDENTITY per table?
 
-### Bài 5. Đổi subtype trong vòng đời
+### Exercise 5. Changing subtype during the lifecycle
 
-Hệ thống dùng CardPayment và BankTransferPayment subclasses. Khi khách đổi phương thức thanh toán, developer muốn:
+A system uses CardPayment and BankTransferPayment subclasses. When a customer changes payment method, a developer wants:
 
 ~~~java
 payment.setKind(PaymentKind.TRANSFER);
 ~~~
 
-Hãy chỉ ra vì sao một enum setter không thể biến runtime class CardPayment thành BankTransferPayment, và phân biệt **payment status** với **entity discriminator**. Đề xuất tạo Payment mới hoặc thiết kế Payment chứa PaymentMethod nếu phương thức cần thay đổi.
+Show why an enum setter cannot turn a runtime CardPayment class into BankTransferPayment, and distinguish **payment status** from **entity discriminator**. Propose creating a new Payment or designing Payment to contain a PaymentMethod if the method needs to change.
 
-### Bài 6. Chọn mapping phù hợp
+### Exercise 6. Choose the appropriate mapping
 
-Ba trường hợp:
-- **A:** Customer và Product chỉ chung id, createdAt;
-- **B:** CardPayment và BankTransferPayment chung amount, status, thường được thống kê chung, Refund cần FK tới Payment;
-- **C:** EventA/EventB rất khác nhau, mỗi loại xử lý ở bảng riêng, hiếm query chung.
+Three cases:
+- **A:** Customer and Product only share id, createdAt;
+- **B:** CardPayment and BankTransferPayment share amount, status, are often aggregated together, and Refund needs a FK to Payment;
+- **C:** EventA/EventB are very different, each processed in its own table, rarely queried together.
 
-Hãy chọn giữa @MappedSuperclass, SINGLE_TABLE, JOINED, TABLE_PER_CLASS hoặc entity độc lập, giải thích bằng query, identity và constraint thay vì chỉ bằng số dòng Java code.
+Choose among @MappedSuperclass, SINGLE_TABLE, JOINED, TABLE_PER_CLASS, or independent entities, explaining via queries, identity, and constraints rather than just lines of Java code.
 
-**Định hướng:** A thường @MappedSuperclass; B thường SINGLE_TABLE/JOINED tùy số field riêng; C cần cân nhắc TABLE_PER_CLASS hoặc entities độc lập, không áp đặt một lựa chọn duy nhất.
+**Guidance:** A usually fits @MappedSuperclass; B usually fits SINGLE_TABLE/JOINED depending on the number of subtype fields; C should consider TABLE_PER_CLASS or independent entities, without imposing a single choice.
 
-### Bài 7. Unique constraint xuyên hierarchy
+### Exercise 7. Unique constraint across hierarchy
 
-Một businessRef phải duy nhất trên tất cả subtype Payment. Với SINGLE_TABLE, JOINED và TABLE_PER_CLASS, unique sẽ đặt ở đâu? Vì sao unique riêng từng concrete table không bảo đảm không trùng xuyên toàn bộ hierarchy?
+A businessRef must be unique across all Payment subtypes. With SINGLE_TABLE, JOINED, and TABLE_PER_CLASS, where will the unique constraint be placed? Why does a separate unique constraint per concrete table not guarantee no duplicates across the entire hierarchy?
 
-### Bài 8. Migration SINGLE_TABLE sang JOINED
+### Exercise 8. Migrating SINGLE_TABLE to JOINED
 
-Bảng hiện tại:
+Current table:
 
 ~~~text
 payments(id, payment_kind, amount, last_four_digits, bank_reference)
 ~~~
 
-Hãy viết kế hoạch:
-1. Tạo bảng card_payments và bank_transfer_payments;
-2. Backfill row theo discriminator;
-3. Kiểm tra lỗi dữ liệu/subtype không xác định;
-4. Điều phối đường ghi khi app cũ và mới cùng chạy;
-5. Chuyển mapping;
-6. Sau khi ổn định mới drop cột cũ.
+Write a plan to:
+1. Create card_payments and bank_transfer_payments tables;
+2. Backfill rows by discriminator;
+3. Check for data errors/unknown subtypes;
+4. Coordinate write paths while old and new apps run concurrently;
+5. Switch the mapping;
+6. Drop old columns only after stabilization.
 
-Nêu nguy cơ nếu chỉ đổi **@Inheritance(SINGLE_TABLE)** thành **JOINED** mà không migration.
+State the risk if you only change **@Inheritance(SINGLE_TABLE)** to **JOINED** without migrating.
 
-### Bài 9. So sánh @Embedded và @Inheritance
+### Exercise 9. Compare @Embedded and @Inheritance
 
-Một PurchaseOrder có shippingAddress, billingAddress; không có nhu cầu lưu Address riêng hoặc truy vấn Address bằng ID. Đây có phải là quan hệ **PurchaseOrder extends Address** không? Hãy giải thích vì sao **@Embedded** là mô hình tự nhiên hơn và cách override tên cột khi nhúng Address hai lần.
+A PurchaseOrder has shippingAddress and billingAddress; there is no need to store Address separately or query Address by ID. Is this a **PurchaseOrder extends Address** relationship? Explain why **@Embedded** is a more natural model and how to override column names when embedding Address twice.
 
-### Bài 10. Entity equality và proxy
+### Exercise 10. Entity equality and proxies
 
-Một hệ thống có CardPayment dùng ID generated sau persist và được thêm vào HashSet trước persist. Developer viết:
+A system has CardPayment using a post-persist generated ID and added to a HashSet before persist. A developer writes:
 
 ~~~java
 @Override
@@ -1939,79 +1939,76 @@ public int hashCode() {
 }
 ~~~
 
-Thảo luận nguy cơ khi ID từ null thành số thật sau persist. Vì sao dùng tất cả subclass fields và associations trong equals/hashCode cũng có thể gặp lỗi? Nêu chiến lược thiết kế equality ổn định và kiểm thử cùng JPA proxy đang dùng.
+Discuss the risk when the ID changes from null to an actual number after persist. Why can using all subclass fields and associations in equals/hashCode also cause errors? State a strategy for designing stable equality and testing with the JPA proxies in use.
 
-### Bài 11. Polymorphic query và TYPE
+### Exercise 11. Polymorphic queries and TYPE
 
-Viết JPQL:
-- Lấy tất cả Payment có amount lớn hơn 100000;
-- Chỉ lấy CardPayment;
-- Chỉ lấy Payment có concrete type CardPayment dùng TYPE;
-- Chọn những CardPayment có lastFourDigits bằng “1234”.
+Write JPQL to:
+- Fetch all Payments with amount greater than 100000;
+- Fetch only CardPayments;
+- Fetch only Payments with concrete type CardPayment using TYPE;
+- Select CardPayments with lastFourDigits equal to "1234".
 
-Giải thích query root khác query subtype thế nào về số lượng loại entity và SQL strategy.
+Explain how root queries differ from subtype queries in terms of the number of entity types and SQL strategy.
 
-### Bài 12. Thực nghiệm so sánh ba chiến lược
+### Exercise 12. Experiment comparing the three strategies
 
-Tạo ba biến thể project JPA độc lập với cùng hierarchy Payment, mỗi biến thể chọn một inheritance strategy. Với mỗi biến thể:
+Create three independent JPA project variants with the same Payment hierarchy, each variant choosing one inheritance strategy. For each variant:
 
-1. Tạo schema phù hợp bằng migration.
-2. Persist một CardPayment và một BankTransferPayment.
-3. Gọi **flush**, sau đó **clear**, nạp Payment bằng root class.
-4. Query tất cả Payment.
-5. Quan sát SQL INSERT/SELECT.
-6. Xem schema tables, FK và constraints.
-7. So sánh query root/subtype và đo EXPLAIN khi có đủ dữ liệu.
+1. Create the appropriate schema via migration.
+2. Persist one CardPayment and one BankTransferPayment.
+3. Call **flush**, then **clear**, and load Payment by the root class.
+4. Query all Payments.
+5. Observe SQL INSERT/SELECT.
+6. Inspect schema tables, FKs, and constraints.
+7. Compare root/subtype queries and measure EXPLAIN once there is sufficient data.
 
-Đừng cùng lúc khai báo ba biến thể mapping vào một persistence unit với class/entity name trùng; làm thí nghiệm riêng hoặc đổi tên entity/schema rõ ràng.
+Do not simultaneously declare all three mapping variants in a single persistence unit with duplicate class/entity names; run separate experiments or rename entities/schemas clearly.
 
-## 23. Quy trình lựa chọn mô hình kế thừa
+## 23. Process for choosing an inheritance model
 
-Khi gặp nhiều class Java trông giống nhau, hãy xác định theo trình tự:
+When encountering multiple Java classes that look alike, determine in order:
 
-1. **Đúng quan hệ domain chưa?** Đây có thực sự là is-a, hay chỉ has-a/composition hoặc các entity tình cờ chung field?
-2. **Có cần một root entity không?** Có query mọi subtype, repository polymorphic hoặc FK tới superclass?
-3. **Nếu chỉ cần code/mapping chung:** cân nhắc @MappedSuperclass, không tự thêm @Entity.
-4. **Nếu cần entity hierarchy:** xác định số subtype, mức độ khác nhau của field và yêu cầu ràng buộc dữ liệu.
-5. **Đo trọng tâm query:** root polymorphic thường xuyên hay subtype-specific chiếm đa số?
-6. **Kiểm tra FK:** entity khác có cần tham chiếu một Payment bất kể subtype không?
-7. **Thiết kế ID:** một namespace chung hay các bảng độc lập? IDENTITY/sequence/UUID có tương thích strategy không?
-8. **Thiết kế constraint:** NOT NULL cho subtype, UNIQUE trên root, CHECK discriminator, FK và các bất biến xuyên hàng.
-9. **Chọn strategy:** SINGLE_TABLE cho polymorphism truy cập đơn giản; JOINED cho subtype constraints và root FK; TABLE_PER_CLASS khi concrete tables độc lập và root query ít.
-10. **Đảm bảo Java object lifecycle:** constructor, access type, proxy, equals/hashCode, transaction, version, lazy fetch.
-11. **Lập migration:** schema thực tế phải tương thích mapping và dữ liệu hiện hữu, không chỉ thêm annotation.
-12. **Kiểm chứng bằng integration test:** persist, flush/clear, query root/subtype, FK, constraints và SQL plan.
+1. **Is the domain relationship right?** Is this genuinely is-a, or just has-a/composition or entities that happen to share fields?
+2. **Is a root entity needed?** Are there queries across all subtypes, polymorphic repositories, or FKs to the superclass?
+3. **If only shared code/mapping is needed:** consider @MappedSuperclass, do not automatically add @Entity.
+4. **If an entity hierarchy is needed:** determine the number of subtypes, how much fields differ, and data constraint requirements.
+5. **Measure query focus:** are polymorphic root queries frequent or are subtype-specific queries the majority?
+6. **Check FKs:** do other entities need to reference any Payment regardless of subtype?
+7. **Design IDs:** a single shared namespace or independent tables? Are IDENTITY/sequence/UUID compatible with the strategy?
+8. **Design constraints:** NOT NULL for subtypes, UNIQUE on root, discriminator CHECKs, FKs, and cross-row invariants.
+9. **Choose the strategy:** SINGLE_TABLE for simple polymorphic access; JOINED for subtype constraints and root FKs; TABLE_PER_CLASS when concrete tables are independent and root queries are rare.
+10. **Ensure Java object lifecycle:** constructors, access type, proxies, equals/hashCode, transactions, version, lazy fetch.
+11. **Plan migrations:** the actual schema must be compatible with mappings and existing data, not just adding annotations.
+12. **Verify with integration tests:** persist, flush/clear, root/subtype queries, FKs, constraints, and SQL plans.
 
-Một bảng ghi nhớ nhanh:
+A quick cheat sheet:
 
 ~~~text
 Java extends
-    → quan hệ giữa kiểu Java; không tự xác định table.
+    → relationship between Java types; does not automatically determine tables.
 
 @MappedSuperclass
-    → tái sử dụng metadata; superclass không phải entity.
+    → reuses metadata; superclass is not an entity.
 
 @Entity + @Inheritance(SINGLE_TABLE)
-    → một bảng, discriminator, query polymorphic đơn giản,
-      subtype-specific constraint cần lưu ý.
+    → one table, discriminator, simple polymorphic queries,
+      subtype-specific constraints need attention.
 
 @Entity + @Inheritance(JOINED)
-    → bảng root + bảng subtype, chung PK,
-      query thường có JOIN, FK tới root rõ ràng.
+    → root table + subtype tables, shared PK,
+      queries usually have JOINs, FKs to root are clear.
 
 @Entity + @Inheritance(TABLE_PER_CLASS)
-    → mỗi concrete entity một bảng,
-      polymorphic query thường UNION,
-      ID chung và FK tới root cần cân nhắc.
+    → one table per concrete entity,
+      polymorphic queries usually UNION,
+      shared IDs and FKs to root need careful consideration.
 
 @Embedded
-    → object giá trị nằm trong owner, không phải subclass.
+    → value object inside owner, not a subclass.
 
 @SecondaryTable
-    → một entity trải cột qua nhiều bảng, không phải inheritance.
+    → one entity spreading columns across multiple tables, not inheritance.
 ~~~
 
-**Kết luận:** **kế thừa Java** giải quyết quan hệ kiểu và đa hình trong chương trình, còn **kế thừa lưu trữ** là quyết định ánh xạ giữa một entity hierarchy và các bảng quan hệ. **@MappedSuperclass** chỉ dùng chung mapping; **@Entity/@Inheritance** tạo một hệ thống entity có thể truy vấn đa hình. SINGLE_TABLE, JOINED và TABLE_PER_CLASS đem lại những lựa chọn khác nhau về số bảng, constraint, FK, ID, SQL và chi phí vận hành. Chọn đúng cần xuất phát từ **ngữ nghĩa domain, cách truy vấn dữ liệu và tính toàn vẹn database**, rồi mới tối ưu sự tiện lợi của Java code.
-
-
-
+**Conclusion:** **Java inheritance** solves type relationships and polymorphism in the program, whereas **storage inheritance** is a mapping decision between an entity hierarchy and relational tables. **@MappedSuperclass** only shares mappings; **@Entity/@Inheritance** creates an entity system capable of polymorphic querying. SINGLE_TABLE, JOINED, and TABLE_PER_CLASS offer different trade-offs in table count, constraints, FKs, IDs, SQL, and operational costs. Choosing properly must start from **domain semantics, data access patterns, and database integrity**, and only then optimize Java code convenience.

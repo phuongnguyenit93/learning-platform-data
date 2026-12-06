@@ -1,32 +1,32 @@
-# Tổng số bản ghi, chi phí đếm và kỳ vọng độ chính xác
+# Total Record Counts, Counting Costs, and Accuracy Expectations
 
-Một API trả về 20 đơn hàng trong một trang không có nghĩa chỉ tồn tại 20 đơn hàng. Để làm giao diện phân trang hoặc đồng bộ dữ liệu, client thường muốn biết **còn trang tiếp theo hay không**, **đang xem bao nhiêu phần tử**, thậm chí **tổng cộng bao nhiêu phần tử khớp truy vấn**. Nhưng những câu hỏi này có chi phí và mức độ chính xác rất khác nhau.
+An API returning 20 orders on a page does not mean only 20 orders exist. To build paginated UIs or sync data, clients often want to know **whether another page exists**, **how many items are currently shown**, or even **how many total items match the query**. Yet each of those questions carries vastly different costs and accuracy guarantees.
 
-Trong chương **Thiết kế truy vấn, tập hợp và phân trang** thuộc module **INTEGRATION_API_FUNDAMENTALS**, chúng ta xem API là hợp đồng giữa các hệ thống. Bài học tập trung vào cách diễn đạt **tổng số bản ghi**, lựa chọn **đếm chính xác, đếm ước lượng hoặc không cung cấp tổng số**, và quản lý kỳ vọng khi bộ lọc phức tạp hoặc dữ liệu đang thay đổi. Các ví dụ dùng API đơn hàng để minh họa, nhưng nguyên tắc cũng áp dụng cho tìm kiếm sản phẩm, báo cáo giao dịch và truy vấn hồ sơ lớn.
+In the chapter **Designing Queries, Collections, and Pagination** of the **INTEGRATION_API_FUNDAMENTALS** module, we treat APIs as contracts between systems. This lesson focuses on expressing **total record counts**, choosing between **exact counting, estimated counting, or omitting totals**, and managing expectations when filters are complex or data mutates. Examples use an orders API, though the same principles apply to product search, transaction reporting, and large profile queries.
 
-## 1. Cần phân biệt “số bản ghi của trang” và “tổng số bản ghi”
+## 1. Distinguish "Page Item Count" from "Total Record Count"
 
-Giả sử client yêu cầu:
+Suppose a client requests:
 
 ~~~http
 GET /v1/orders?status=paid&limit=20 HTTP/1.1
 Accept: application/json
 ~~~
 
-Có ít nhất bốn khái niệm cần tách riêng:
+At least four distinct concepts must be separated:
 
-| Khái niệm | Ví dụ | Phạm vi và ý nghĩa |
+| Concept | Example | Scope and Meaning |
 | --- | --- | --- |
-| **page size / limit** | **20** | Số phần tử tối đa client yêu cầu hoặc server thực tế áp dụng cho một trang |
-| **returned_count** | **20** | Số phần tử *thực tế* trong mảng dữ liệu của trang hiện tại |
-| **has_more** | **true** | Tín hiệu có thể đi đến trang tiếp theo theo cơ chế phân trang đã công bố |
-| **total_count** | **18.342** | Số tài nguyên khớp bộ lọc trong **toàn tập kết quả**, theo phạm vi, thời điểm và phương pháp đếm xác định |
+| **page size / limit** | **20** | Maximum items requested by client or applied by server for one page |
+| **returned_count** | **20** | *Actual* items in the data array of the current page |
+| **has_more** | **true** | Signal that a next page can be fetched per published pagination rules |
+| **total_count** | **18,342** | Matching resources across the **entire result set**, under a defined scope, point in time, and counting method |
 
-Ví dụ: **returned_count = 20** và **has_more = true** không cho biết **total_count** là 21, 10.000 hay 1.000.000. Tương tự, **limit = 20** không có nghĩa server chắc chắn trả đúng 20 phần tử: trang cuối có thể ít hơn, còn giới hạn và chính sách phân trang phải được tài liệu hóa.
+For instance, **returned_count = 20** and **has_more = true** do not tell you whether **total_count** is 21, 10,000, or 1,000,000. Similarly, **limit = 20** does not mean the server always returns 20 items: the final page can have fewer, and limits/policies must be documented.
 
-**Tổng số được tính trên tập nào?** Với URI trên, một định nghĩa hữu ích là: “số *đơn hàng duy nhất*, có **status = paid**, mà người gọi được quyền xem, sau khi áp dụng các bộ lọc khác, tại một thời điểm hoặc ảnh chụp nhất định”. Nếu định nghĩa thiếu bộ lọc, tenant hoặc quyền truy cập, client sẽ hiểu sai kết quả và có thể nhận thông tin không được phép biết.
+**Over what set is the total computed?** For the URI above, a useful definition is: "count of *distinct orders* with **status = paid** that the caller is authorized to view, after applying all other filters, as of a defined point in time or snapshot." Omitting filters, tenant, or permissions from that definition leads clients to misread results or learn unauthorized info.
 
-### 1.1. Ví dụ phản hồi có phân trang nhưng không cần tổng số
+### 1.1. Paginated Response Example Without Total Count
 
 ~~~json
 {
@@ -48,27 +48,27 @@ Ví dụ: **returned_count = 20** và **has_more = true** không cho biết **to
 }
 ~~~
 
-Trong ví dụ này, client có thể tiếp tục đồng bộ theo **links.next** mà **không cần biết tổng số bản ghi**. Đây thường là nhu cầu thực tế quan trọng nhất của các ứng dụng lấy dữ liệu theo từng đợt. Cursor là token **opaque**: client không nên giải mã hoặc tự tạo cursor từ các ID bên trong.
+Here the client can continue syncing via **links.next** **without knowing the total record count**. That covers the primary operational need of batch-fetching applications. Cursors are **opaque** tokens: clients must not decode them or craft cursors from internal IDs.
 
-**has_more** có thể được xác định bằng cách lấy tối đa **limit + 1** phần tử theo thứ tự phân trang ổn định: trả tối đa **limit** phần tử và dùng phần tử dư để biết có trang tiếp theo. Cách này có thể tránh phải đếm toàn bộ tập kết quả. Nó vẫn cần truy vấn và kiểm tra quyền đúng; bản thân **has_more** không bảo đảm toàn bộ các trang tương lai là một ảnh chụp bất biến.
+**has_more** can be determined by fetching up to **limit + 1** items in stable pagination order: return up to **limit** items and use the extra item to detect whether more exist. This often avoids counting the entire result set. It still requires proper query filtering and authorization, and **has_more** itself does not guarantee future pages belong to an immutable snapshot.
 
-## 2. Ba mức cam kết về tổng số
+## 2. Three Commitment Levels for Total Counts
 
-Không phải API nào cũng nên hứa **total_count** luôn chính xác và sẵn có. Người thiết kế cần chọn một mức cam kết có thể duy trì khi dữ liệu tăng và hệ thống phân tán:
+Not every API should promise **total_count** is always exact and always present. Designers must pick a commitment sustainable as data grows and systems distribute:
 
-| Mức cam kết | Ý nghĩa | Tình huống phù hợp |
+| Commitment Level | Meaning | Suitable Use Cases |
 | --- | --- | --- |
-| **Chính xác (exact)** | Số lượng phần tử khớp tiêu chí trong phạm vi và thời điểm xác định | Báo cáo kiểm toán, đối soát, số liệu dùng để quyết định nghiệp vụ |
-| **Ước lượng (estimated)** | Một giá trị xấp xỉ từ thống kê, lấy mẫu, chỉ mục tìm kiếm hoặc dữ liệu tổng hợp | Trang tìm kiếm lớn, hiển thị quy mô tương đối, giao diện khám phá |
-| **Không cung cấp (unavailable/omitted)** | API không cam kết có số đếm tại truy vấn này | Duyệt dữ liệu bằng cursor, danh sách có bộ lọc tốn kém hoặc chi phí đếm không tương xứng |
+| **Exact** | Count of items matching criteria within defined scope and point in time | Audit reports, reconciliation, figures driving business decisions |
+| **Estimated** | Approximate value from statistics, sampling, search indexes, or aggregates | Large search pages, relative scale indicators, exploratory UIs |
+| **Unavailable / omitted** | API does not commit to providing a count on this query | Cursor traversal, costly filters, or disproportionate counting cost |
 
-Một mức bổ sung thường hữu ích là **cận dưới (lower bound)**, ví dụ “có ít nhất 10.000 bản ghi”. Con số này không phải ước lượng thống kê cũng không phải tổng chính xác. Nếu dùng, hợp đồng phải nói rõ giá trị là cận dưới; tuyệt đối không trả nó như **total_count = 10.000** mà không có định nghĩa.
+An additional useful level is a **lower bound**, e.g., "at least 10,000 records." That is neither a statistical estimate nor an exact total. If used, explicitly mark it as a lower bound; never return it unlabeled as **total_count = 10,000**.
 
-Độ chính xác không đồng nghĩa độ mới: một số đếm **chính xác tại 09:00** có thể đã cũ khi client đọc lúc 09:05; một số đếm **ước lượng vừa được tạo** có thể mới hơn nhưng kém chính xác hơn về mặt số học.
+Accuracy differs from freshness: an **exact count at 09:00** can be stale by 09:05; a **freshly generated estimate** can be newer yet arithmetically imprecise.
 
-### 2.1. Công bố mức chính xác trong response
+### 2.1. Declaring Accuracy Level in the Response
 
-Một quy ước minh họa cho endpoint có hỗ trợ số đếm:
+An illustrative convention for count-capable endpoints:
 
 ~~~json
 {
@@ -95,9 +95,9 @@ Một quy ước minh họa cho endpoint có hỗ trợ số đếm:
 }
 ~~~
 
-**count.kind** là quy ước của API này, không phải thuộc tính mặc định của JSON, HTTP hay OpenAPI. Trường **computed_at** chỉ thời điểm phép đếm được thực hiện/hoàn tất theo hợp đồng; **nó không tự chứng minh dữ liệu của trang và phép đếm được đọc từ cùng một snapshot**. Nếu có yêu cầu cùng snapshot, API phải thực thi cơ chế nhất quán tương ứng và công bố ranh giới rõ ràng.
+**count.kind** is a convention of this API, not a built-in property of JSON, HTTP, or OpenAPI. **computed_at** marks when counting ran/finished per contract; **it does not prove the page data and count came from the exact same snapshot**. If same-snapshot consistency is required, enforce an appropriate mechanism and document the boundary explicitly.
 
-Trong một phản hồi khác, API có thể trả ước lượng:
+In another response, the API may return an estimate:
 
 ~~~json
 {
@@ -111,9 +111,9 @@ Trong một phản hồi khác, API có thể trả ước lượng:
 }
 ~~~
 
-Giá trị **18.000** chỉ minh họa số ước lượng. Client nên hiển thị như “Khoảng 18.000 kết quả”, không viết thành “Chính xác 18.000 kết quả” hoặc dùng nó làm ràng buộc nghiệp vụ.
+**18,000** merely illustrates an estimated count. Clients should display "About 18,000 results," not "Exactly 18,000 results," and never enforce business assertions on it.
 
-Khi không thể tính:
+When unavailable:
 
 ~~~json
 {
@@ -126,9 +126,9 @@ Khi không thể tính:
 }
 ~~~
 
-**null** có nghĩa là **không có thông tin đếm**, khác hoàn toàn với **0** là *đã đếm và xác định không có bản ghi*. API cũng có thể bỏ hẳn **count** nếu hợp đồng quy định trường này tùy chọn; cần thống nhất một cách để client không suy đoán.
+**null** means **no count available**, completely distinct from **0** (*counted and confirmed zero records*). An API can also omit **count** entirely if optional in the contract; pick one convention so clients never guess.
 
-Một schema đơn giản cho các biến thể trên:
+A simple JSON Schema for these variants:
 
 ~~~json
 {
@@ -164,16 +164,16 @@ Một schema đơn giản cho các biến thể trên:
 }
 ~~~
 
-Schema minh họa xác định sự kết hợp giữa **kind** và kiểu của **value**; chưa khóa mọi trường bổ sung hoặc mọi mối quan hệ với phần phân trang. Hợp đồng thực tế cần mô tả rõ khi nào count được yêu cầu, có thể thiếu, và bộ lọc nào được áp dụng. Với trường **format: date-time**, cần bật kiểm tra format nếu công cụ JSON Schema không kiểm tra mặc định.
+This illustrative schema enforces pairings between **kind** and **value** types; it does not lock extra fields or pagination relationships. Production contracts must specify when counts are required, optional, and which filters apply. For **format: date-time**, enable format validation if your JSON Schema validator does not validate formats by default.
 
-## 3. Vì sao đếm có thể đắt hơn lấy một trang?
+## 3. Why Can Counting Be Far More Expensive Than Fetching One Page?
 
-Giả sử client chỉ cần **20 đơn hàng mới nhất** thỏa bộ lọc **status=paid**. Cơ sở dữ liệu có thể sử dụng chỉ mục phù hợp để truy cập một vùng nhỏ dữ liệu, đọc 21 bản ghi và trả về 20 bản ghi đầu. Nhưng để biết **tổng số đơn hàng khớp bộ lọc**, hệ thống có thể phải kiểm tra lượng dữ liệu lớn hơn nhiều.
+Suppose a client only needs the **20 newest orders** matching **status=paid**. The database can use a matching index to touch a narrow slice, read 21 rows, and return the first 20. Yet computing **how many total orders match the filter** may require examining far more data.
 
-Ví dụ minh họa SQL cho một hệ quản trị quan hệ:
+Illustrative RDBMS SQL:
 
 ~~~sql
--- Lấy một trang với 1 phần tử dư để xác định has_more.
+-- Fetch one page plus 1 lookahead row to determine has_more.
 SELECT id, status, created_at
 FROM orders
 WHERE tenant_id = :tenant_id
@@ -183,7 +183,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit_plus_one;
 ~~~
 
-Để lấy số đếm chính xác trên *cùng định nghĩa tập kết quả*:
+To obtain an exact count over the *same result-set definition*:
 
 ~~~sql
 SELECT COUNT(*) AS total_count
@@ -193,128 +193,128 @@ WHERE tenant_id = :tenant_id
   AND deleted_at IS NULL;
 ~~~
 
-Các giá trị **:tenant_id**, **:status** và giới hạn phải được truyền bằng cơ chế tham số hóa phù hợp, không nối trực tiếp chuỗi nhập của người dùng vào SQL. Hai truy vấn phải dùng cùng quy tắc lọc về mặt ngữ nghĩa và phân quyền. Trong hệ thống có row-level security hoặc kiểm soát quyền ở tầng ứng dụng, việc áp dụng các quy tắc này cho phép đếm cần được kiểm tra kỹ.
+**:tenant_id**, **:status**, and limits must use proper parameterization, never raw string concatenation from user input. Both queries must share identical semantic filters and authorization rules. In systems with row-level security or application-level access checks, carefully verify how those rules apply to counts.
 
-### 3.1. Những yếu tố làm tăng chi phí count
+### 3.1. Factors Increasing Count Cost
 
-| Tình huống | Vì sao có thể tốn kém? |
+| Scenario | Why Can It Be Costly? |
 | --- | --- |
-| **Bộ dữ liệu rất lớn** | Phải xem xét nhiều bản ghi hoặc mục chỉ mục phù hợp để tính chính xác |
-| **Bộ lọc có độ chọn lọc thấp** | Phần lớn bản ghi khớp; đếm vẫn cần xác định số lượng dù chỉ trả ít phần tử |
-| **Join nhiều bảng** | Có thể phát sinh phép nối lớn, cần loại bản ghi trùng hoặc tính tổng trên tài nguyên duy nhất |
-| **Tìm kiếm toàn văn/đa điều kiện** | Bộ máy tìm kiếm có thể ưu tiên lấy top kết quả hơn là tính toàn bộ số khớp chính xác |
-| **Phân quyền theo từng dòng** | Count chỉ được tính trên tài nguyên caller có quyền thấy; điều kiện quyền có thể phức tạp |
-| **Sharding hoặc nhiều service** | Cần gom kết quả từ nhiều phân vùng, chịu độ trễ mạng và ranh giới nhất quán |
-| **Nguồn dữ liệu thay đổi liên tục** | Phải quyết định phép đếm phản ánh thời điểm nào, và có cần snapshot nhất quán không |
-| **Nhiều request cùng yêu cầu exact count** | Chi phí lặp lại có thể tiêu thụ CPU/I/O, gây tranh chấp tài nguyên và tăng độ trễ truy vấn khác |
+| **Very large datasets** | Must inspect many rows or index entries for an exact count |
+| **Low-selectivity filters** | Most rows match; counting must enumerate them despite returning few items |
+| **Multi-table joins** | Large joins may require deduplicating or counting distinct primary resources |
+| **Full-text / multi-condition search** | Search engines optimize top-K retrieval rather than exact total match counts |
+| **Row-level authorization** | Counts must include only caller-authorized items; rules can be complex |
+| **Sharding or multiple services** | Must aggregate across partitions, incurring network latency and consistency limits |
+| **Continuously mutating sources** | Must decide which instant counts reflect and whether snapshots are needed |
+| **Concurrent exact-count requests** | Repeated counts burn CPU/I/O, causing contention and slowing other queries |
 
-**Không nên khẳng định COUNT(*) lúc nào cũng quét toàn bộ bảng.** Tùy cơ sở dữ liệu, điều kiện, loại chỉ mục, thống kê và dữ liệu đang nằm trong cache, phép đếm có thể chạy khá nhanh hoặc tận dụng index-only scan/cơ chế tối ưu khác. Tuy nhiên, trả về 20 dòng thường có khả năng **dừng sớm**, còn exact count phải chứng minh số phần tử của toàn tập khớp điều kiện; với truy vấn khó, chi phí có thể lớn hơn nhiều.
+**Never claim `COUNT(*)` always runs a full table scan.** Depending on the DB, predicates, index types, statistics, and buffer cache, counting can be fast or leverage index-only scans. Still, returning 20 rows allows **early termination**, whereas exact counts must account for the entire matching set; for hard queries, cost can be substantially higher.
 
-Đặc biệt, nếu một đơn hàng có ba dòng hàng và phép nối tạo ba dòng SQL, **COUNT(*)** trên kết quả join có thể đếm **ba dòng**, trong khi yêu cầu nghiệp vụ là **một đơn hàng duy nhất**. Cần thiết kế truy vấn đếm tương đương với tài nguyên được trả về, có thể dùng **COUNT(DISTINCT orders.id)** hoặc cấu trúc truy vấn khác khi phù hợp.
+Specifically, if one order has three line items and a join produces three SQL rows, **`COUNT(*)`** over the join counts **three rows**, whereas business semantics require **one distinct order**. Design count queries to match the primary resource cardinality—using **`COUNT(DISTINCT orders.id)`** or another query structure where needed.
 
-### 3.2. Khác biệt giữa độ trễ trang và độ trễ count
+### 3.2. Page Latency vs. Count Latency
 
-Một endpoint trả dữ liệu trang kèm exact count có thể bị giới hạn bởi bước chậm nhất:
+An endpoint returning both a page and an exact count can be bottlenecked by its slowest step:
 
 ~~~text
-Truy vấn trang: lấy tối đa 21 phần tử theo chỉ mục phù hợp
-Truy vấn count: kiểm tra toàn bộ tập khớp bộ lọc
-API response: phụ thuộc cả hai nếu buộc phải có exact count
+Page query:  fetch up to 21 items via matching index
+Count query: evaluate entire filter-matching set
+API response: bounded by both if exact count is mandatory
 ~~~
 
-Trong thực tế, độ trễ phải được **đo bằng workload và dữ liệu thật**: phân phối số bản ghi, bộ lọc phổ biến, thời gian cao điểm, cache, phân quyền và kế hoạch truy vấn. Không thể suy ra một ngưỡng “đếm luôn rẻ” chỉ từ tổng số dòng của bảng.
+In practice, latency must be **measured under real workloads and data**: row distributions, common filters, peak traffic, caching, permissions, and query plans. Never assume a fixed row-count threshold below which "counting is always cheap."
 
-## 4. Count phải phản ánh đúng bộ lọc và phạm vi quyền
+## 4. Counts Must Reflect Exact Filters and Permission Scopes
 
-Một số đếm chỉ hữu ích nếu client biết chính xác nó đang đếm cái gì. Với:
+A count is useful only when the client knows precisely what it counts. For:
 
 ~~~http
 GET /v1/orders?status=paid&from=2026-11-01&to=2026-11-30&limit=50 HTTP/1.1
 ~~~
 
-**total_count** có thể được định nghĩa là số đơn hàng *khớp cả ba điều kiện* **status**, **from**, **to** mà caller được xem. Nó **không** phải tổng tất cả đơn hàng của công ty, không phải tổng số của riêng trang và không phải tổng số trên tất cả các tenant.
+**total_count** can be defined as the number of orders *matching all three criteria* **status**, **from**, **to** that the caller may view. It is **not** all orders across the company, not just the current page's count, and not all tenants combined.
 
-Cần làm rõ:
+Clarify:
 
-1. **Bộ lọc:** count có áp dụng đầy đủ filter, search term, tình trạng soft-delete và phạm vi ngày không?
-2. **Phạm vi quyền:** count có loại những bản ghi caller không được xem và dữ liệu của tenant khác không?
-3. **Đơn vị đếm:** số *tài nguyên duy nhất*, số dòng kết quả SQL, số nhóm aggregate, hay số sự kiện?
-4. **Thời gian:** count dựa trên dữ liệu hiện hành, replica có độ trễ, snapshot cố định hay bản tổng hợp định kỳ?
-5. **Loại bản ghi:** bản nháp, bản lưu trữ, bản hủy hoặc bản đã xóa mềm có được tính không?
+1. **Filters:** does the count apply all filters, search terms, soft-delete states, and date bounds?
+2. **Permission scope:** does the count exclude unauthorized records and other tenants' data?
+3. **Counting unit:** *distinct resources*, SQL join rows, aggregate groups, or events?
+4. **Point in time:** live primary data, lagging replica, fixed snapshot, or periodic rollup?
+5. **Record types:** are drafts, archived, cancelled, or soft-deleted records counted?
 
-Thậm chí một con số tổng cũng có thể tiết lộ thông tin. Ví dụ người gọi không được xem đơn hàng của tenant khác nhưng nhận được tổng số đơn hàng của toàn bộ hệ thống: đây có thể là **rò rỉ thông tin qua metadata**. Các phép đếm phải tuân thủ kiểm soát quyền như chính tập tài nguyên được truy vấn.
+Even a single total can leak information. If a caller unauthorized for other tenants receives the system-wide order count, that is **metadata information leakage**. Counts must obey identical access controls as the queried resources.
 
-Với thống kê ước lượng dựa trên toàn bộ bảng, cũng không được lấy ước lượng toàn cục rồi gắn nhãn như thể đó là tổng số **đã lọc theo quyền caller**.
+Likewise, with table-wide statistical estimates, never expose a global table estimate disguised as a **caller-scoped filtered count**.
 
-## 5. “Exact” là chính xác tại *thời điểm nào*?
+## 5. "Exact" Means Exact as of *What Time*?
 
-Khi dữ liệu cập nhật liên tục, total count ở hai request có thể khác nhau mà không có lỗi. Một đơn hàng mới được tạo, một đơn hàng đổi trạng thái, hoặc quyền truy cập thay đổi đều có thể khiến số khớp bộ lọc biến động.
+When data mutates continuously, two consecutive requests can legitimately report different total counts. A new order created, a status updated, or permissions changed all alter the matching count.
 
-### 5.1. Trang và count có thể thuộc hai thời điểm khác nhau
+### 5.1. Page and Count Can Reflect Two Different Instants
 
-Giả sử server:
+Suppose the server:
 
-1. Đọc một trang 20 đơn hàng tại thời điểm **T1**.
-2. Một giao dịch khác tạo thêm đơn hàng thỏa bộ lọc.
-3. Thực hiện **COUNT(*)** tại **T2** rồi trả response.
+1. Reads a page of 20 orders at **T1**.
+2. Another transaction inserts a matching order.
+3. Runs **`COUNT(*)`** at **T2** and returns the response.
 
-Con số tại T2 có thể chính xác tại T2, nhưng không nhất thiết biểu diễn cùng ảnh chụp với trang đã lấy tại T1. **Hai truy vấn chạy trong cùng một request HTTP không tự động có cùng snapshot đọc.** Nếu nghiệp vụ yêu cầu nhất quán, server cần dùng cơ chế đọc nhất quán thích hợp (ví dụ một transaction với snapshot isolation phù hợp trong hệ quản trị hỗ trợ) hoặc kiến trúc ảnh chụp dữ liệu tương đương.
+The count at T2 is accurate for T2, yet does not necessarily reflect the same snapshot as the page read at T1. **Two queries inside one HTTP request do not automatically share a read snapshot.** If consistency is required, use appropriate isolation (e.g., a snapshot-isolation transaction in supporting DBMSs) or equivalent snapshot architecture.
 
-Trong hệ thống phân tán, **một transaction ở một database không bảo đảm snapshot nhất quán xuyên nhiều service**. Các nguồn có đồng hồ, độ trễ sao chép và chính sách ghi khác nhau; API cần công bố phạm vi nhất quán thực sự mà nó hỗ trợ.
+In distributed systems, **a single-database transaction does not guarantee a consistent snapshot across services**. Sources have independent clocks, replication lag, and write policies; publish only the consistency scope genuinely supported.
 
-### 5.2. Qua nhiều trang, tổng số không phải cam kết tập cố định
+### 5.2. Across Multiple Pages, Totals Do Not Lock the Set
 
-Ngay cả khi trang đầu có **count.kind = exact**, client dùng cursor để tải các trang tiếp theo trong nhiều phút vẫn có thể gặp:
+Even when page 1 reports **count.kind = exact**, a client paging with cursors over several minutes can still observe:
 
-- Đơn hàng mới xuất hiện trong tập truy vấn.
-- Đơn hàng rời khỏi tập khi trạng thái thay đổi.
-- Bản ghi bị xóa hoặc không còn quyền xem.
-- Khóa sắp xếp thay đổi, gây nguy cơ lặp hoặc bỏ sót nếu thứ tự/cursor không được thiết kế cẩn thận.
+- New orders entering the set.
+- Orders leaving the set via status changes.
+- Records deleted or losing permissions.
+- Mutating sort keys risking duplicates or skips unless ordering/cursors are carefully designed.
 
-**Exact count của trang đầu không chứng minh rằng tải đủ số lượng đó qua nhiều trang sẽ thấy đúng từng ấy ID duy nhất.** Muốn có tập cố định, API cần cung cấp cơ chế như snapshot token, phiên bản truy vấn, dữ liệu xuất tại một điểm thời gian hoặc chính sách nhất quán khác; và phải nêu rõ thời hạn, giới hạn của cơ chế đó.
+**An exact count on page 1 does not prove paging to the end yields that exact number of unique IDs.** Locking a set requires snapshot tokens, query versioning, point-in-time exports, or explicit consistency policies—with documented lifetimes and limits.
 
-### 5.3. “Exact” khác “fresh”
+### 5.3. "Exact" Differs from "Fresh"
 
-| Dạng count | Điều có thể cam kết | Điều không thể tự suy ra |
+| Count Form | What Can Be Promised | What Cannot Be Inferred |
 | --- | --- | --- |
-| Exact count từ database chính | Chính xác cho tập và snapshot đọc được xác định | Tập kết quả không thay đổi sau thời điểm đó |
-| Exact count từ read replica | Chính xác cho trạng thái replica tại điểm đọc tương ứng | Đồng nhất tức thì với dữ liệu vừa ghi ở database chính |
-| Estimated count từ thống kê | Ước lượng theo thuật toán hoặc nguồn dữ liệu cụ thể | Độ sai lệch cố định nếu chưa công bố và kiểm chứng |
-| Count trong cache | Là con số đã được tính và lưu ở một thời điểm | Luôn phản ánh ngay các cập nhật mới |
+| Exact count from primary DB | Accurate for the defined set and read snapshot | That the set won't change afterward |
+| Exact count from read replica | Accurate for replica state at that read | Immediate parity with recent primary writes |
+| Estimated count from statistics | Approximate per specific algorithm or source | Fixed error margin unless documented and verified |
+| Cached count | Computed and stored at an earlier instant | Immediate reflection of recent mutations |
 
-Nếu có trường **computed_at**, cần phân biệt thời điểm tính toán với **as_of** (mốc dữ liệu mà phép đếm thực sự phản ánh) và **cache_updated_at** (thời điểm cache được làm mới). Không nên tự gọi chúng là “snapshot time” nếu hệ thống không có snapshot tương ứng.
+If **computed_at** is exposed, distinguish computation time from **as_of** (the data timestamp the count actually reflects) and **cache_updated_at** (when cache refreshed). Avoid calling them "snapshot time" unless a real snapshot backs them.
 
-## 6. Đếm ước lượng và cách công bố sai số
+## 6. Estimated Counts and Communicating Error Margins
 
-Các nền tảng tìm kiếm lớn đôi khi ưu tiên độ trễ thấp và dùng ước lượng để hiển thị “khoảng N kết quả”. Giá trị ước lượng có thể đến từ thống kê chỉ mục, dữ liệu lấy mẫu, bảng tổng hợp, hoặc phép đếm được giới hạn tới một ngưỡng.
+Large search platforms sometimes favor low latency, using estimates to display "about N results." Estimates can come from index stats, sampling, summary tables, or capped counting.
 
-### 6.1. Ước lượng không chỉ là làm tròn số chính xác
+### 6.1. Estimation Is Not Merely Rounding an Exact Number
 
-**Làm tròn** số đếm chính xác 18.342 thành “khoảng 18.000” là lựa chọn trình bày. **Ước lượng** là con số được suy ra từ một phương pháp có khả năng sai lệch so với giá trị thật. Hai trường hợp cần ghi nhãn phù hợp:
+**Rounding** an exact count of 18,342 to "about 18,000" is a presentation choice. **Estimation** derives a figure via a method that can diverge from ground truth. Label both accurately:
 
-- Có giá trị exact nhưng UI chủ động làm tròn: server có thể vẫn trả **count.kind = exact** và client chỉ làm tròn khi hiển thị, theo chính sách sản phẩm.
-- Chỉ có số liệu lấy mẫu hoặc chỉ mục chưa cập nhật hết: server trả **count.kind = estimated**.
+- Exact count exists, UI rounds for display: server may return **count.kind = exact** while the client rounds visually per product design.
+- Only sampled stats or stale index estimates exist: server returns **count.kind = estimated**.
 
-Ví dụ, một hệ thống ước lượng 18.000 trong khi count chính xác tại cùng snapshot là 18.342. Sai số tuyệt đối là **342**, sai số tương đối khi đối chiếu với exact là khoảng **1,86%**. Đây chỉ là phép tính minh họa, **không phải bảo đảm rằng phương pháp ước lượng luôn sai số dưới 2%**.
+For example, if a system estimates 18,000 when exact count at the same snapshot is 18,342, absolute error is **342**, and relative error is about **1.86%**. That is solely an arithmetic example, **not a guarantee that estimation always stays under 2%**.
 
-### 6.2. Công bố kỳ vọng chính xác theo nhu cầu sử dụng
+### 6.2. Align Accuracy Expectations with Use Cases
 
-Nếu sản phẩm sử dụng ước lượng, cần trả lời:
+If using estimates, answer:
 
-| Câu hỏi | Tác động tới contract |
+| Question | Contract Impact |
 | --- | --- |
-| Ước lượng phục vụ mục đích gì? | Chỉ để gợi ý quy mô, hay còn phục vụ quyết định nghiệp vụ? |
-| Có cho biết phương pháp tính không? | Có thể công bố nguồn/method khi có ích; tránh hứa những tính chất không được đo |
-| Có biết sai số không? | Nếu có đánh giá đáng tin, công bố phạm vi, điều kiện và độ tin cậy theo thuật toán thực tế |
-| Có biết độ mới không? | Công bố mốc dữ liệu/cập nhật và giới hạn trễ nếu có |
-| Có áp dụng đủ bộ lọc và quyền không? | Count phải dùng ngữ nghĩa truy vấn được mô tả |
-| Khi không có ước lượng đáng tin thì sao? | Trả **unavailable** hoặc bỏ count theo hợp đồng; không đoán thành 0 |
+| What purpose does the estimate serve? | Rough scale cue only, or business decisions? |
+| Is the calculation method disclosed? | Share source/method when helpful; avoid unmeasured claims |
+| Are error bounds known? | If reliably measured, publish range, conditions, and confidence per real algorithm |
+| Is freshness known? | Publish data timestamp/lag bounds if any |
+| Are all filters and permissions applied? | Counts must honor described query semantics |
+| What if no reliable estimate exists? | Return **unavailable** or omit count per contract; never guess 0 |
 
-Không nên tự thêm **confidence = 95%** hoặc **error <= 5%** cho một phép đếm ước lượng nếu chưa có phương pháp thống kê và phép đo thực sự biện minh cho con số đó. Ước lượng từ thống kê cơ sở dữ liệu có thể lệch rất khác nhau theo bộ lọc, độ lệch dữ liệu và thời gian cập nhật thống kê.
+Never slap **confidence = 95%** or **error <= 5%** onto an estimate without real statistical methodology and measurements backing those figures. Database optimizer estimates can vary dramatically with filters, data skew, and stale statistics.
 
-### 6.3. Cận dưới khi dừng đếm sau một ngưỡng
+### 6.3. Lower Bounds When Stopping Past a Threshold
 
-Một API tìm kiếm có thể dừng kiểm tra tổng sau khi biết **ít nhất 10.000** kết quả. Nếu công bố cận dưới:
+A search API may halt counting once it confirms **at least 10,000** matches. Expressing a lower bound:
 
 ~~~json
 {
@@ -327,11 +327,11 @@ Một API tìm kiếm có thể dừng kiểm tra tổng sau khi biết **ít nh
 }
 ~~~
 
-Client có thể hiển thị **“10.000+ kết quả”**. Đừng hiển thị **“10.000 kết quả”** hoặc suy ra có chính xác 500 trang khi kích thước trang là 20. Nếu hỗ trợ **at_least**, schema và danh sách giá trị của **kind** phải được mở rộng có chủ đích, đồng thời client cũ cần fallback cho giá trị mới.
+Clients can render **"10,000+ results"**. Never render **"10,000 results"** or assume exactly 500 pages of size 20. If adding **at_least**, deliberately extend schemas and enum docs, ensuring older clients have a safe fallback for new `kind` values.
 
-## 7. Thiết kế API để client chủ động chọn nhu cầu đếm
+## 7. Letting Clients Choose Counting Behavior
 
-Thay vì luôn chạy truy vấn exact count, một API có thể cho phép:
+Instead of running exact counts unconditionally, an API may support:
 
 ~~~http
 GET /v1/orders?status=paid&limit=50&count=none HTTP/1.1
@@ -339,51 +339,51 @@ GET /v1/orders?status=paid&limit=50&count=estimated HTTP/1.1
 GET /v1/orders?status=paid&limit=50&count=exact HTTP/1.1
 ~~~
 
-Đây là **thiết kế minh họa**, không phải tham số chuẩn của HTTP. Hợp đồng cần mô tả:
+This is an **illustrative design**, not standard HTTP parameters. Document:
 
-| Tham số | Dữ liệu trả về | Chi phí/kỳ vọng |
+| Parameter | Returned Data | Cost / Expectation |
 | --- | --- | --- |
-| **count=none** | Trang dữ liệu, **has_more**, cursor; không yêu cầu tổng số | Phù hợp mặc định cho đồng bộ hoặc cuộn vô hạn |
-| **count=estimated** | Có thể kèm số ước lượng và metadata độ mới | Ưu tiên phản hồi nhanh, không dùng như chứng cứ exact |
-| **count=exact** | Đếm chính xác theo phạm vi và snapshot được công bố | Có thể tăng độ trễ, sử dụng tài nguyên nhiều hơn hoặc cần giới hạn truy vấn |
+| **count=none** | Data page, **has_more**, cursor; no total requested | Good default for sync or infinite scroll |
+| **count=estimated** | May include estimate and freshness metadata | Favors fast response; not exact evidence |
+| **count=exact** | Exact count within published scope and snapshot | Higher latency, more resources, or stricter query bounds |
 
-Nếu tham số **count=exact** không được hỗ trợ ở một bộ lọc đặc biệt, server cần **trả lỗi rõ theo hợp đồng** hoặc cung cấp cách lấy kết quả tương ứng. Không được lặng lẽ thay exact thành estimated nhưng vẫn gắn **kind = exact**.
+If **count=exact** is unsupported on a special filter, return a **clear contractual error** or offer an async path. Never silently downgrade exact to estimated while still tagging **kind = exact**.
 
-Trong API cần count phục vụ báo cáo phức tạp, có thể tách thành:
+For complex reporting counts, split endpoints:
 
 ~~~http
 GET /v1/orders?status=paid&limit=50
 GET /v1/orders/count?status=paid
 ~~~
 
-Hoặc API cung cấp tác vụ đếm/báo cáo bất đồng bộ: nhận yêu cầu, trả **202 Accepted** nếu chưa hoàn tất, cung cấp tài nguyên theo dõi và kết quả cuối cùng với mốc dữ liệu rõ ràng. Với mô hình này, phân trang để hiển thị không phải chờ phép đếm nặng.
+Or provide an async counting/reporting job: return **202 Accepted** if unfinished, expose a status resource, and return final results with an explicit data timestamp. Interactive paging is never blocked by heavy counts.
 
-**Lưu ý khi tách endpoint:** hai request độc lập thường không có cùng snapshot mặc định. Không nên so sánh chặt chẽ count từ endpoint riêng với trang đầu nếu không có giao thức snapshot hoặc cùng mốc dữ liệu.
+**Note when splitting endpoints:** two independent requests do not share a snapshot by default. Never strictly compare a separate `/count` response against page 1 without a snapshot protocol or shared data timestamp.
 
-### 7.1. Quy tắc giá trị mặc định và giới hạn
+### 7.1. Defaults and Limits
 
-Nếu hỗ trợ **count**, hãy xác định giá trị mặc định rõ ràng. Chẳng hạn **count=none** để hạn chế chi phí bất ngờ. Ngoài ra:
+If **count** is supported, define a clear default—for example **count=none** to avoid surprise costs. Also:
 
-- Tài liệu hóa phạm vi count, độ chính xác, thời gian xử lý và các giới hạn với bộ lọc nặng.
-- Nêu rõ **limit** tối đa và cách server xử lý giá trị vượt giới hạn.
-- Quy định phản hồi khi yêu cầu tham số không hợp lệ, ví dụ **400 Bad Request**.
-- Áp dụng rate limit, timeout, giới hạn chi phí hoặc tác vụ nền đối với exact count đắt tiền.
-- Thực thi cùng phân quyền và điều kiện lọc cho cả endpoint dữ liệu và endpoint count.
-- Không thay đổi mặc định từ **none** sang **exact** chỉ để thêm metadata, vì điều này có thể làm tăng độ trễ của client hiện hữu.
+- Document count scope, accuracy, processing latency, and heavy-filter restrictions.
+- State maximum **limit** and over-limit handling.
+- Define invalid-parameter responses, e.g., **400 Bad Request**.
+- Apply rate limits, timeouts, cost caps, or background jobs for expensive exact counts.
+- Enforce identical authorization and filters on both data and count endpoints.
+- Never switch defaults from **none** to **exact** just to enrich metadata, as that increases latency for existing clients.
 
-### 7.2. Cache và bảng tổng hợp
+### 7.2. Caching and Precomputed Summaries
 
-Nếu số đếm cho một bộ lọc phổ biến được yêu cầu rất thường xuyên, cache hoặc dữ liệu tổng hợp trước có thể giảm tải. Nhưng cần xác định **khóa cache** gồm những gì: tenant, bộ lọc, phạm vi quyền, phiên bản dữ liệu và các tham số ảnh hưởng tới tập kết quả.
+When counts for popular filters are requested repeatedly, caching or pre-aggregated tables can offload work. Specify every dimension in the **cache key**: tenant, filters, permission scope, data version, and any parameter affecting membership.
 
-Ví dụ cache chỉ theo **status=paid** mà bỏ **tenant_id** có thể trả tổng của tenant khác. Ngược lại, cache trên từng tổ hợp filter tùy ý có thể tạo quá nhiều khóa và lợi ích thấp. Cần đo tải thực tế trước khi chọn chiến lược cache.
+Caching solely by **status=paid** without **tenant_id** leaks another tenant's total. Conversely, caching every arbitrary filter permutation explodes key cardinality with low hit rates. Measure real workloads first.
 
-Nếu số đếm được duy trì bằng counter cập nhật theo sự kiện, cần xử lý event trùng/mất/thứ tự sai và đồng bộ lại khi phát hiện lệch. Đừng tự gắn nhãn **exact** cho counter cuối cùng nhất quán (eventually consistent) nếu nó có thể thiếu cập nhật tại thời điểm trả lời.
+If maintaining event-driven counters, handle duplicate, dropped, and out-of-order events plus periodic reconciliation. Never label an eventually consistent counter **exact** if it can lag behind live updates.
 
-## 8. Phân trang và tổng số: đừng biến count thành điểm dừng duy nhất
+## 8. Pagination and Totals: Do Not Make Counts the Sole Stopping Condition
 
-### 8.1. Cursor pagination
+### 8.1. Cursor Pagination
 
-Với cursor, client nên theo **links.next** hoặc **next_cursor** đến khi endpoint báo hết trang. Không nên tự suy ra số lần gọi bằng công thức **ceil(total_count / limit)**, vì count có thể vắng mặt, ước lượng, khác thời điểm hoặc thay đổi khi đang duyệt.
+With cursors, follow **links.next** or **next_cursor** until the endpoint signals completion. Never compute loop iterations as **ceil(total_count / limit)**, because counts may be absent, estimated, from another instant, or stale mid-traversal.
 
 ~~~typescript
 type Page<T> = {
@@ -414,95 +414,95 @@ async function consumePages<T>(
     if (!page.meta.pagination.has_more) break;
     const next = page.meta.pagination.next_cursor;
     if (!next || next === cursor) {
-      throw new Error("Thiếu cursor hợp lệ để tiếp tục phân trang");
+      throw new Error("Missing valid cursor to continue pagination");
     }
     cursor = next;
   }
 }
 ~~~
 
-Đoạn TypeScript minh họa giả định API hỗ trợ cursor và đặt **has_more**, **next_cursor** nhất quán. Trong ứng dụng thật cần thêm giới hạn số trang, timeout, xử lý retry/idempotency ở **processItem**, xác thực cursor và xử lý bản ghi trùng nếu tập thay đổi. **total_count** chỉ là metadata; nó không được dùng để quyết định có lấy trang kế tiếp hay không trong ví dụ này.
+This TypeScript snippet assumes cursor support with consistent **has_more** and **next_cursor**. Production apps need max-page caps, timeouts, retry/idempotency inside **processItem**, cursor validation, and duplicate handling on mutating sets. **total_count** is strictly metadata here, never controlling pagination termination.
 
-Nếu cursor có thời hạn hiệu lực, cần công bố cách phục hồi khi hết hạn, chẳng hạn truy vấn lại từ điểm đồng bộ đã lưu hoặc một cơ chế snapshot khác.
+When cursors expire, document recovery—such as restarting from a saved sync point or using snapshots.
 
-### 8.2. Offset pagination
+### 8.2. Offset Pagination
 
-Với offset/limit, client có thể muốn hiển thị **trang 1/10** và nút đi thẳng tới một trang bất kỳ. **total_pages** có thể tính bằng:
+With offset/limit, clients may render **"Page 1/10"** and jump buttons. **total_pages** is:
 
 \[
 \text{total\_pages} = \left\lceil \frac{\text{total\_count}}{\text{page\_size}} \right\rceil
 \]
 
-Điều này chỉ có ý nghĩa chặt chẽ khi **total_count là exact**, **page_size** được xác định, và tập dữ liệu phù hợp với phép đếm. Nếu **total_count = 0**, tổng số trang dữ liệu có thể là **0** theo hợp đồng; UI có thể vẫn hiển thị một màn hình rỗng, nhưng không nên đánh tráo thành một trang có dữ liệu.
+This holds strictly only when **total_count is exact**, **page_size** is fixed, and the set supports exact counting. When **total_count = 0**, total data pages may be **0** per contract; UIs can render an empty screen rather than pretending a populated page exists.
 
-**Offset pagination** vẫn có thể bỏ sót hoặc lặp bản ghi khi có thêm/xóa dữ liệu trước vị trí đang đọc, kể cả khi tổng ban đầu chính xác. Count không giải quyết vấn đề này; cần cân nhắc sắp xếp ổn định, cursor hoặc snapshot khi duyệt dữ liệu dài.
+**Offset pagination** can still duplicate or skip items when inserts/deletes happen ahead of the read position, even if the initial count was exact. Counting does not fix offset drift; consider stable sorting, cursors, or snapshots for long traversals.
 
-### 8.3. Những cách dùng count dễ dẫn đến lỗi
+### 8.3. Count Usage Mistakes That Cause Bugs
 
-| Cách dùng | Rủi ro | Cách phù hợp hơn |
+| Misuse | Risk | Better Approach |
 | --- | --- | --- |
-| **returned_count = 20** nên “còn đúng 20 bản ghi” | Nhầm kích thước trang thành tổng | Dùng **has_more** để xác định trang kế tiếp |
-| **estimated = 18.000** nên có đúng 900 trang | Đánh đồng ước lượng với exact | Hiển thị “khoảng 18.000”, không khóa điều hướng theo nó |
-| **count = null** được ép thành **0** | Báo sai dữ liệu trống | Phân biệt unknown/unavailable với zero |
-| Dùng count của trang đầu làm điều kiện kết thúc đồng bộ | Dữ liệu có thể biến động giữa các trang | Theo cursor/link; dùng snapshot nếu cần tập cố định |
-| Count lấy từ toàn hệ thống cho client chỉ thấy một tenant | Rò rỉ thông tin và sai semantics | Áp dụng đầy đủ quyền và bộ lọc |
-| Count từ cache cũ nhưng công bố chính xác tại thời điểm hiện tại | Client ra quyết định dựa trên thông tin lỗi thời | Công bố độ mới/mốc dữ liệu hoặc không cam kết exact hiện hành |
+| "`returned_count = 20` means exactly 20 exist" | Confuses page size with total | Use **has_more** to check for next pages |
+| "`estimated = 18,000` means exactly 900 pages" | Treats estimate as exact | Display "About 18,000"; never lock navigation to it |
+| Coercing **`count = null`** to **`0`** | Falsely reports empty data | Distinguish unknown/unavailable from zero |
+| Using page-1 count to terminate sync | Dataset mutates between pages | Follow cursors/links; use snapshots for fixed sets |
+| Returning global count to single-tenant caller | Info leak and wrong semantics | Enforce full permissions and filters |
+| Serving stale cached count labeled as live exact | Clients act on outdated figures | Publish freshness/timestamp or drop exact live claim |
 
-## 9. Kỳ vọng độ chính xác theo tình huống nghiệp vụ
+## 9. Accuracy Expectations by Business Scenario
 
-Không phải người dùng nào cũng cần tổng số, và không phải tổng số nào cũng cần chính xác đến từng bản ghi.
+Not every consumer needs a total count, and not every count needs item-level precision.
 
-| Tình huống | Yêu cầu chính | Mức count phù hợp |
+| Scenario | Primary Requirement | Appropriate Count Level |
 | --- | --- | --- |
-| Đồng bộ đơn hàng theo lô | Không bỏ sót, có thể tiếp tục khi gián đoạn | Thường **không cần count**; cần cursor/điểm đồng bộ bền vững |
-| Danh sách sản phẩm trong ứng dụng | Hiển thị nhanh và biết còn kết quả | **has_more** là đủ; ước lượng nếu cần cảm nhận quy mô |
-| Tìm kiếm toàn văn hàng triệu tài liệu | Phản hồi nhanh, có xấp xỉ số kết quả | **estimated** hoặc **at_least** với nhãn phù hợp |
-| Xuất danh sách đối soát kế toán | Xác định số dòng xuất và bảo đảm đủ dữ liệu | **exact tại một snapshot** hoặc một kết quả xuất có đối chiếu |
-| Báo cáo tổng kết theo ngày | Số liệu dùng để quyết định/kiểm toán | **exact** với quy tắc ngày, múi giờ và mốc dữ liệu rõ |
-| Dashboard vận hành thời gian gần thực | Quan sát xu hướng nhanh | Có thể dùng tổng hợp/ước lượng; công bố độ trễ |
+| Batch order synchronization | Zero skips, resumable after interruption | Often **no count needed**; durable cursor/checkpoint |
+| In-app product listing | Fast display and knowing more items exist | **has_more** suffices; optional estimate for scale |
+| Full-text search over millions of docs | Fast response, rough result count | **estimated** or **at_least** clearly labeled |
+| Accounting reconciliation export | Known exported row count and completeness | **exact on a snapshot** or verified export output |
+| Daily summary report | Decision/audit numbers | **exact** with clear date, timezone, and cutoff rules |
+| Near-real-time ops dashboard | Quick trend visibility | Aggregates/estimates; publish lag |
 
-**Ví dụ: đối soát 10.000 giao dịch.** Nếu hệ thống cần chứng minh đủ 10.000 giao dịch được xuất tại mốc chốt sổ, số đếm chính xác phải gắn với **cùng tập dữ liệu được xuất**. Một phép COUNT(*) riêng chạy trước khi xuất không tự bảo đảm file xuất có đúng từng ấy bản ghi nếu trong lúc xuất có cập nhật. Cách tốt hơn là xuất từ snapshot nhất quán, gắn phiên bản/batch ID và đối chiếu số dòng thực tế của file theo hợp đồng.
+**Example: Reconciling 10,000 transactions.** To prove all 10,000 transactions were exported at period close, the exact count must belong to **the exact exported dataset**. A separate `COUNT(*)` before export cannot guarantee the file matches if updates occur mid-export. Export from a consistent snapshot, tag with version/batch ID, and reconcile actual file row counts per contract.
 
-**Ví dụ: tìm kiếm sản phẩm.** Nếu giao diện chỉ cần cho người dùng duyệt kết quả và nhấn “Xem thêm”, một query count chính xác cho hàng triệu sản phẩm có thể không đem lại giá trị tương xứng. Tín hiệu **has_more** và độ trễ phản hồi ổn định có thể hữu ích hơn.
+**Example: Product search.** When users just browse and click "Load more," an exact count across millions of products rarely justifies its cost. Reliable **has_more** and predictable latency matter more.
 
-## 10. Kiểm thử count: đếm đúng *và* đếm với chi phí phù hợp
+## 10. Testing Counts: Correct *and* Affordable
 
-Một API có thể trả count chính xác trong bộ dữ liệu thử nghiệm nhỏ nhưng quá chậm dưới tải thật. Vì vậy cần kiểm tra cả **ngữ nghĩa**, **độ chính xác**, **nhất quán** và **chi phí**.
+An API may count accurately on tiny test fixtures yet stall under production load. Verify **semantics**, **accuracy**, **consistency**, and **cost**.
 
-| Trường hợp kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Bộ lọc không khớp bản ghi | Exact count là **0**; trang trả **[]**; phân biệt với unavailable |
-| Có đúng một bản ghi | **returned_count = 1**, exact count = 1 khi yêu cầu exact |
-| Có nhiều bản ghi nhưng trang giới hạn 20 | **returned_count** tối đa 20; **total_count** theo toàn bộ tập được lọc |
-| Hai tenant có dữ liệu khác nhau | Count và trang chỉ gồm dữ liệu tenant được phép xem |
-| Soft-delete hoặc phân quyền thay đổi | Count và truy vấn trang thống nhất phạm vi |
-| Join nhân bản dòng SQL | Count tài nguyên duy nhất thay vì số dòng join nếu hợp đồng yêu cầu |
-| Server trả **count=estimated** | **kind** đúng; client không coi là exact |
-| Không thể có count | **null/unavailable** hoặc bỏ trường theo hợp đồng, không biến thành 0 |
-| Trang đầu và count đọc ở thời điểm khác nhau | Response không hứa cùng snapshot nếu chưa triển khai cơ chế |
-| Dữ liệu bị chèn/xóa khi client tải nhiều trang | Client đi theo cursor, có hành vi xử lý trùng/mất theo hợp đồng |
-| Bộ lọc đắt, lưu lượng cao | Đo latency, I/O, CPU và ảnh hưởng lên các truy vấn khác |
-| Yêu cầu exact với bộ lọc không được hỗ trợ | Phản hồi theo lỗi/luồng bất đồng bộ đã công bố, không đổi sang estimated âm thầm |
+| Filter matches zero records | Exact count is **0**; page returns **[]**; distinct from unavailable |
+| Exactly one record | **returned_count = 1**, exact count = 1 when requested |
+| Many records, page capped at 20 | **returned_count** at most 20; **total_count** covers full filtered set |
+| Two tenants with differing data | Count and page reflect only caller's authorized tenant |
+| Soft-delete or permission changes | Count and page enforce identical scope |
+| SQL join multiplying rows | Counts distinct primary resources rather than join rows if contract requires |
+| Server returns **count=estimated** | Correct **kind**; clients never treat as exact |
+| Count unavailable | **null/unavailable** or omitted per contract, never coerced to 0 |
+| Page 1 and count read at different instants | Response does not claim same snapshot unless implemented |
+| Inserts/deletes while paging | Client follows cursors and handles dupes/skips per contract |
+| Expensive filters, high traffic | Measure latency, I/O, CPU, and contention on other queries |
+| Exact requested on unsupported filter | Returns published error/async flow, never silently falls back to estimated |
 
-**Đo độ trễ theo phân vị** (ví dụ p50, p95, p99) trên workload thật, kết hợp quan sát số dòng/index entry đọc, mức sử dụng CPU/I/O, độ trễ replica và tỷ lệ cache hit. So sánh riêng đường **count=none**, **estimated**, **exact** để thấy chi phí tăng thêm. Nếu exact count làm suy giảm hiệu năng chung, có thể giới hạn truy vấn, tối ưu index, dùng bảng tổng hợp phù hợp hoặc chuyển sang tác vụ báo cáo.
+**Measure percentile latency** (p50, p95, p99) under realistic workloads alongside rows/index entries scanned, CPU/I/O, replica lag, and cache hit rate. Benchmark **count=none**, **estimated**, and **exact** paths separately to isolate counting overhead. If exact counting degrades shared performance, tighten query bounds, tune indexes, add summary tables, or offload to async reports.
 
-Về bảo mật, cần kiểm thử count qua các tổ hợp vai trò và bộ lọc; ngay cả khi API không trả các dòng dữ liệu, count vẫn có thể tiết lộ sự tồn tại hoặc quy mô của dữ liệu nhạy cảm.
+For security, test counts across role and filter combinations; even without returning rows, counts can disclose the existence or scale of sensitive records.
 
-## 11. Câu hỏi thực hành: thiết kế hợp đồng cho danh sách giao dịch
+## 11. Practice Exercise: Designing a Transaction List Contract
 
-Một API phục vụ hai nhóm client:
+An API serves two client groups:
 
-- **Ứng dụng bán hàng** hiển thị đơn hàng theo trạng thái, mỗi lần 30 đơn và nút “Xem thêm”; người dùng muốn giao diện nhanh.
-- **Hệ thống kế toán** xuất toàn bộ giao dịch của một ngày và yêu cầu đối soát số dòng xuất chính xác.
+- **Sales app:** shows orders by status, 30 at a time with "Load more"; users prioritize snappy UI.
+- **Accounting system:** exports a full day's transactions and requires exact exported row-count reconciliation.
 
-Kho dữ liệu có hàng chục triệu đơn hàng, các bản ghi liên tục cập nhật trạng thái. Hãy thiết kế hai luồng truy vấn:
+The database holds tens of millions of orders continuously changing status. Design both query flows:
 
-1. Với ứng dụng bán hàng, có cần exact count trong mọi request không? Hãy xác định response tối thiểu, cách báo còn trang, và khi nào có thể dùng ước lượng.
-2. Với hệ thống kế toán, count chính xác cần gắn với tập kết quả nào và mốc thời gian nào? Làm sao bảo đảm số đã đếm khớp số được xuất?
-3. Nếu một người dùng không có quyền xem đơn hàng của chi nhánh khác, server phải tính count trên dữ liệu nào?
-4. Nếu phép đếm chạy lâu, bạn sẽ thay đổi hợp đồng API như thế nào để thao tác tải trang không bị chặn?
-5. Khi phép đếm trả về **null**, **0**, **estimated 18.000** và **exact 18.342**, client nên trình bày khác nhau ra sao?
+1. For the sales app, is an exact count needed on every request? Define the minimal response, next-page signal, and when estimates fit.
+2. For accounting, which result set and timestamp must the exact count bind to? How do you guarantee the counted total matches the exported rows?
+3. If a user lacks permission to view other branches' orders, over which data must the server compute counts?
+4. When counting runs slowly, how would you evolve the API contract so interactive paging isn't blocked?
+5. When counts return **null**, **0**, **estimated 18,000**, and **exact 18,342**, how should clients present each differently?
 
-**Hướng giải tham khảo:** Ứng dụng bán hàng thường chỉ cần **data**, **has_more**, **next_cursor**; ước lượng là tùy chọn cho hiển thị. Hệ thống kế toán cần cơ chế xuất/đếm trên **cùng snapshot hoặc batch cố định**, kiểm tra tổng số dòng thực tế và ghi nhận mốc dữ liệu. Mọi phép đếm áp dụng đầy đủ bộ lọc và quyền truy cập. Với count đắt, ưu tiên tách tác vụ, cho chọn chế độ count hoặc báo cáo bất đồng bộ. Client không bao giờ được hiểu **unavailable** là **0**, hay ước lượng là con số kiểm toán chính xác.
+**Reference guidance:** The sales app generally needs only **data**, **has_more**, and **next_cursor**; estimates are optional display sugar. Accounting needs export/counting over **the same snapshot or fixed batch**, verifying actual exported rows and recording the data cutoff. All counts enforce full filters and access permissions. For costly counts, decouple tasks via optional count modes or async reports. Clients must never treat **unavailable** as **0** or estimates as exact audit figures.
 
-**Điểm cần ghi nhớ:** **returned_count** cho biết trang vừa nhận có bao nhiêu phần tử; **has_more** cho biết có thể tiếp tục lấy trang; **total_count** cho biết quy mô *toàn bộ tập khớp truy vấn* nhưng chỉ có ý nghĩa khi gắn với **phạm vi, thời điểm và mức chính xác**. Một hợp đồng API tốt không mặc định buộc mọi truy vấn phải đếm chính xác: nó lựa chọn mức cam kết cần thiết, nói rõ chi phí và giúp client hoạt động đúng ngay cả khi tổng số chưa biết.
+**Key takeaway:** **returned_count** tells how many items are on the current page; **has_more** tells whether traversal can continue; **total_count** indicates the size of the *entire matching set* yet has meaning only when bound to **scope, point in time, and accuracy level**. A sound API contract does not force exact counts on every query: it picks the commitment level needed, exposes costs honestly, and keeps clients working smoothly even when totals are unknown.

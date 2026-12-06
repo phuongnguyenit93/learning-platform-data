@@ -1,29 +1,29 @@
-# Scatter-gather và theo dõi các phản hồi cùng yêu cầu
+# Scatter-gather and tracking replies for the same request
 
-> **Chương:** RPC và mẫu tích hợp  
-> **Phạm vi:** RabbitMQ với AMQP 0-9-1, Java/Spring Boot, Spring AMQP; xử lý một yêu cầu gửi tới nhiều dịch vụ và tập hợp nhiều phản hồi bất đồng bộ.
+> **Chapter:** RPC and integration patterns  
+> **Scope:** RabbitMQ with AMQP 0-9-1, Java/Spring Boot, Spring AMQP; sending one request to multiple services and aggregating multiple asynchronous replies.
 
-## 1. Bài toán và mục tiêu học tập
+## 1. The problem and learning objectives
 
-Một hệ thống báo giá cần trả về kết quả tổng hợp cho đơn hàng. Để tính một báo giá, ba dịch vụ độc lập cùng tham gia:
+A quoting system needs to return an aggregated result for an order. To calculate a quote, three independent services participate:
 
-- **Shipping:** tính phí vận chuyển.
-- **Tax:** tính thuế.
-- **Risk:** đánh giá rủi ro giao dịch.
+- **Shipping:** calculates shipping cost.
+- **Tax:** calculates taxes.
+- **Risk:** assesses transaction risk.
 
-Nếu gọi các dịch vụ lần lượt, độ trễ có thể gần bằng tổng thời gian xử lý của chúng. Mẫu **scatter-gather** giúp gửi một yêu cầu tới nhiều bên xử lý song song (**scatter**) rồi thu các phản hồi thuộc **cùng yêu cầu** để đưa ra kết quả chung (**gather**).
+If these services are called sequentially, latency can approach the sum of their processing times. The **scatter-gather** pattern sends a single request to multiple processors in parallel (**scatter**) and collects the replies belonging to **the same request** to produce one combined result (**gather**).
 
-Ví dụ: yêu cầu có mã `req-7` được gửi tới ba dịch vụ. Shipping phản hồi sau 80 ms, Risk sau 130 ms, Tax sau 500 ms. Aggregator phải biết ba phản hồi thuộc `req-7`, chờ đủ những dịch vụ bắt buộc hoặc hết thời hạn, rồi phát hành đúng **một kết quả tổng hợp** cho người gọi.
+For example: request `req-7` is sent to all three services. Shipping replies in 80 ms, Risk in 130 ms, and Tax in 500 ms. The aggregator must recognize that all three replies belong to `req-7`, wait for the required services or until a deadline expires, and emit **one aggregated result** to the caller.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **scatter-gather** với RPC một request–một reply và publish/subscribe thông thường.
-2. Thiết kế exchange, queue, `replyTo`, `correlationId`, `responderId` và chính sách kết thúc một nhóm phản hồi.
-3. Cài đặt aggregator với `RabbitTemplate`, `@RabbitListener`, `ConcurrentHashMap`, `CompletableFuture` và deadline.
-4. Xử lý phản hồi thiếu, trùng, đến muộn, sai correlation và race giữa timeout với phản hồi cuối.
-5. Đánh giá tác động của retry, acknowledgement, publisher confirm, scale nhiều replica và khôi phục sau restart.
+1. Distinguish **scatter-gather** from one-request–one-reply RPC and standard publish/subscribe.
+2. Design exchanges, queues, `replyTo`, `correlationId`, `responderId`, and completion policies for a reply group.
+3. Implement an aggregator with `RabbitTemplate`, `@RabbitListener`, `ConcurrentHashMap`, `CompletableFuture`, and deadlines.
+4. Handle missing, duplicate, late, or miscorrelated replies, plus races between timeouts and the final reply.
+5. Evaluate the impact of retries, acknowledgements, publisher confirms, multi-replica scaling, and restart recovery.
 
-## 2. Cách hoạt động và các thành phần
+## 2. How it works and its components
 
 ```mermaid
 flowchart LR
@@ -38,16 +38,16 @@ flowchart LR
     T -->|"replyTo + correlationId"| QR
     R -->|"replyTo + correlationId"| QR
     QR --> G["Reply collector / Aggregator"]
-    G -->|"đủ điều kiện hoặc deadline"| A
+    G -->|"criteria met or deadline"| A
 ```
 
-Có hai đường di chuyển dữ liệu:
+There are two data paths:
 
-**Đường request:** Publisher gửi một message tới fanout exchange. RabbitMQ chuyển một **bản sao** vào mỗi queue đã bind. Mỗi dịch vụ nhận từ queue riêng của mình; nếu có ba replica cùng consume một queue của Shipping thì thông thường chỉ **một replica** xử lý mỗi delivery, chứ không phải cả ba đều tạo phản hồi.
+**Request path:** The publisher sends one message to a fanout exchange. RabbitMQ delivers one **copy** to each bound queue. Each service reads from its own queue; if three replicas consume Shipping's queue, normally only **one replica** processes each delivery rather than all three sending replies.
 
-**Đường reply:** Mỗi dịch vụ gửi một AMQP message phản hồi tới địa chỉ `replyTo` của request. Aggregator đọc queue phản hồi, tra `correlationId` để tìm nhóm cần cập nhật và dùng `responderId` để quyết định bên nào đã trả lời.
+**Reply path:** Each service publishes an AMQP reply message to the request's `replyTo` address. The aggregator reads the reply queue, looks up `correlationId` to find the group to update, and uses `responderId` to track which service responded.
 
-Một chuỗi thời gian minh họa:
+An illustrative timeline:
 
 ```mermaid
 sequenceDiagram
@@ -57,7 +57,7 @@ sequenceDiagram
     participant T as Tax
     participant R as Risk
     C->>X: publish request (corr=req-7, replyTo=quote.replies.demo)
-    par Ba queue riêng
+    par Three separate queues
         X->>S: request req-7
         X->>T: request req-7
         X->>R: request req-7
@@ -68,70 +68,70 @@ sequenceDiagram
     X-->>C: risk result
     T-->>X: reply (corr=req-7, responder=tax)
     X-->>C: tax result
-    Note over C: Đủ ba responder duy nhất → hoàn thành
+    Note over C: All three unique responders received → complete
 ```
 
-**Điểm cốt lõi:** Broker chỉ chuyển message theo exchange/binding/routing. RabbitMQ **không tự biết** yêu cầu nào đòi ba phản hồi, không tự đếm số dịch vụ bắt buộc và không tự gộp kết quả. Chính aggregator hoặc một framework tích hợp phải quản lý trạng thái đó.
+**Core point:** The broker only routes messages via exchanges, bindings, and routing rules. RabbitMQ **does not know** which request expects three replies, does not count required services, and does not merge results. The aggregator or an integration framework manages that state.
 
-## 3. Scatter-gather khác gì các mẫu gần giống?
+## 3. How does scatter-gather differ from similar patterns?
 
-| Mẫu | Ai được nhận request? | Bên gọi chờ điều gì? | Cách theo dõi |
+| Pattern | Who receives the request? | What does the caller wait for? | How it is tracked |
 | --- | --- | --- | --- |
-| RPC thông thường | Một service xử lý một request | Thường một reply | Một correlation ID → một reply |
-| Competing consumers | Nhiều replica cùng đọc **một queue** | Một worker trong nhóm xử lý mỗi delivery | Không tạo N phản hồi chỉ vì có N replica |
-| Publish/subscribe | Nhiều subscriber được phát bản sao | Thường không chờ phản hồi | Event ID phục vụ xử lý độc lập |
-| **Scatter-gather** | Nhiều service/queue cần tham gia | N phản hồi, tập bắt buộc, quorum hoặc deadline | Một correlation ID → một **nhóm phản hồi** |
+| Standard RPC | One service handles one request | Usually one reply | One correlation ID → one reply |
+| Competing consumers | Multiple replicas read **one queue** | One worker in the group handles each delivery | Does not produce N replies just because N replicas exist |
+| Publish/subscribe | Multiple subscribers receive copies | Usually waits for no reply | Event ID supports independent processing |
+| **Scatter-gather** | Multiple services/queues must participate | N replies, required set, quorum, or deadline | One correlation ID → a **reply group** |
 
-Với Spring AMQP, `RabbitTemplate.sendAndReceive(...)`, `convertSendAndReceive(...)` và `AsyncRabbitTemplate` giải quyết request/reply thông dụng theo quan hệ **một yêu cầu – một phản hồi được tương quan**. Chúng không mặc nhiên tập hợp ba reply thành một danh sách. Nếu dùng cùng một request để gửi tới nhiều worker mà chờ bằng một lời gọi `convertSendAndReceive`, phản hồi đầu tiên có thể làm thao tác hoàn tất; các phản hồi sau không biến thành một aggregate.
+In Spring AMQP, `RabbitTemplate.sendAndReceive(...)`, `convertSendAndReceive(...)`, and `AsyncRabbitTemplate` handle standard **one-request–one-correlated-reply** RPC. They do not automatically aggregate three replies into a list. If you send one request to multiple workers and wait via a single `convertSendAndReceive` call, the first reply completes the call; later replies do not form an aggregate.
 
-Tương tự, `amq.rabbitmq.reply-to` (Direct Reply-to) được tối ưu cho RPC reply nhanh, có đặc tính delivery khác queue thường. Với nhiều reply, yêu cầu timeout và chính sách xử lý trễ rõ ràng, ví dụ này dùng **queue phản hồi có tên** và một listener chuyên thu thập.
+Similarly, `amq.rabbitmq.reply-to` (Direct Reply-To) is optimized for fast single-reply RPCs and has different delivery properties than regular queues. For multiple replies with explicit timeouts and late-arrival policies, this example uses a **named reply queue** and a dedicated collector listener.
 
-Nếu có Spring Integration, bạn cũng có thể kết hợp `scatter-gather`, `Aggregator`, `CorrelationStrategy`, `ReleaseStrategy` và `MessageGroupStore`. Dù dùng framework đó hay tự viết, vẫn cần định nghĩa rõ số lượng/định danh responder mong đợi và chính sách cho reply thiếu hoặc đến trễ.
+If using Spring Integration, you can combine `scatter-gather`, `Aggregator`, `CorrelationStrategy`, `ReleaseStrategy`, and `MessageGroupStore`. Whether using that framework or writing it yourself, you must clearly define the expected responder set/count and policies for missing or late replies.
 
-## 4. Hợp đồng request/reply: không chỉ có correlation ID
+## 4. Request/reply contract: more than just correlation ID
 
-Cấu trúc hợp đồng đơn giản cho thí nghiệm:
+Simple contract structure for the experiment:
 
-| Field | Vị trí | Ví dụ | Ý nghĩa |
+| Field | Location | Example | Meaning |
 | --- | --- | --- | --- |
-| `correlationId` | AMQP message property | `req-7` | ID chung để **ghép các reply với một lần request** |
-| `replyTo` | AMQP message property trên request | `quote.replies.demo` | Queue nơi worker gửi trả kết quả |
-| `messageId` | AMQP message property | `req-7` / `reply-123` | ID của từng message để log và dedup ở tầng thích hợp |
-| `responderId` | Header trên reply | `shipping` | Nhận diện dịch vụ tham gia; một dịch vụ được tính một lần |
-| `deadlineEpochMs` | Header trên request | `...` | Thời điểm kết thúc yêu cầu; worker có thể bỏ xử lý quá hạn |
-| Body | Payload | `order-42` / `shipping=45000` | Dữ liệu nghiệp vụ, phải có schema thống nhất |
+| `correlationId` | AMQP message property | `req-7` | Shared ID to **group replies belonging to one request** |
+| `replyTo` | AMQP message property on request | `quote.replies.demo` | Queue where workers send results |
+| `messageId` | AMQP message property | `req-7` / `reply-123` | Individual message ID for logging and layer-appropriate dedup |
+| `responderId` | Header on reply | `shipping` | Identifies participating service; each service counts once |
+| `deadlineEpochMs` | Header on request | `...` | Request expiration timestamp; workers may skip overdue work |
+| Body | Payload | `order-42` / `shipping=45000` | Business data, requiring a consistent schema |
 
-Hai ID dễ nhầm:
+Two easily confused IDs:
 
-- `correlationId` là khóa nhóm. **Cả ba reply** cho một request phải giữ **cùng** giá trị này.
-- `messageId` có thể khác nhau ở mỗi reply. Nó không thay cho responder ID và cũng không đủ để đếm số dịch vụ đã phản hồi.
+- `correlationId` is the group key. **All three replies** for one request must keep **this exact same** value.
+- `messageId` can differ per reply. It does not substitute for `responderId` and cannot count distinct services that replied.
 
-Trong hệ thống sản xuất, nên có body có version, ví dụ JSON chứa `requestId`, `responderId`, `status`, `amount`, `currency`, `errorCode` và `completedAt`. Đừng ghép chuỗi bằng ký tự phân cách nếu dữ liệu có thể chứa chính ký tự đó; ví dụ ở dưới dùng chuỗi ngắn để tập trung vào cơ chế AMQP.
+In production systems, use a versioned body—such as JSON containing `requestId`, `responderId`, `status`, `amount`, `currency`, `errorCode`, and `completedAt`. Avoid delimiter-joined strings if data might contain the delimiter; the examples below use short strings to focus on AMQP mechanics.
 
-**Bảo mật:** `replyTo` và các header do bên gửi/worker khai báo không tự có tính xác thực. Chỉ chấp nhận responder ID thuộc tập dự kiến, giới hạn quyền write vào reply queue, xác minh nguồn theo biên tin cậy; nếu một worker nhận request từ nguồn không tin cậy, cần giới hạn địa chỉ `replyTo` hợp lệ để tránh bị lợi dụng gửi dữ liệu ra ngoài.
+**Security:** `replyTo` and headers supplied by senders/workers are not inherently authenticated. Accept only `responderId` values from the expected set, restrict write permissions on the reply queue, and verify origins across trust boundaries; if a worker receives requests from untrusted callers, restrict valid `replyTo` addresses to avoid data exfiltration.
 
-## 5. Thiết kế khi nào nhóm phản hồi hoàn thành?
+## 5. Designing when a reply group completes
 
-Đây là một **quyết định nghiệp vụ**, không phải thuộc tính tự có của RabbitMQ:
+This is a **business decision**, not a built-in RabbitMQ feature:
 
-| Chính sách | Điều kiện release | Khi nên dùng |
+| Policy | Release condition | When to use |
 | --- | --- | --- |
-| All | Đủ **mọi responder bắt buộc** | Báo giá chỉ hợp lệ khi cả ba cấu phần được tính |
-| Quorum | Nhận ít nhất K **responder duy nhất** | Quyết định tổng hợp có thể chấp nhận thiếu một số nguồn |
-| Mandatory + optional | Có đủ tập bắt buộc; optional có thể trả trước deadline | Risk là bắt buộc, gợi ý bổ sung là tùy chọn |
-| First successful | Một responder thành công hợp lệ là đủ | Nhiều nguồn thay thế cùng cung cấp một khả năng |
-| Deadline/partial | Hết thời hạn, trả kết quả đã có và danh sách thiếu | UX ưu tiên giới hạn độ trễ |
-| Deadline/error | Hết thời hạn nhưng không đủ bắt buộc → thất bại | Kết quả thiếu sẽ làm sai quyết định nghiệp vụ |
+| All | All **required responders** arrived | Quote is valid only when all three components are computed |
+| Quorum | At least K **unique responders** received | Aggregate decision tolerates missing some sources |
+| Mandatory + optional | All mandatory arrived; optional accepted before deadline | Risk is required; extra suggestions are optional |
+| First successful | One valid successful reply suffices | Multiple interchangeable providers offering one capability |
+| Deadline/partial | Deadline reached; return partial results + missing list | UX prioritizes bounded latency |
+| Deadline/error | Deadline reached without required responders → fail | Missing results would corrupt the business decision |
 
-**Không dùng `replies.size() == 3` nếu chưa deduplicate theo `responderId`.** Nếu Shipping gửi cùng reply ba lần do redelivery, đó vẫn là **một responder**.
+**Do not check `replies.size() == 3` without deduplicating by `responderId`.** If Shipping sends the same reply three times due to redelivery, that is still **one responder**.
 
-Mỗi request cần có thời hạn riêng, ví dụ 2,5 giây; không giữ vô hạn các entry trong `ConcurrentHashMap`. Hết hạn phải giải phóng state và tránh trả hai kết quả khi timeout trùng thời điểm reply cuối cùng đến.
+Every request needs a bounded deadline, e.g., 2.5 seconds; never retain entries in `ConcurrentHashMap` forever. Expiration must free state and prevent emitting two results if timeout races with the final reply.
 
-## 6. Chuẩn bị dự án và topology RabbitMQ
+## 6. Project setup and RabbitMQ topology
 
-Ví dụ dưới đây triển khai trong **một ứng dụng Spring Boot** để chạy thử; khi triển khai thật, các listener Shipping/Tax/Risk có thể nằm ở những service khác nhau. Yêu cầu Java 17+ và Spring AMQP AMQP 0-9-1. Với Spring Boot 3.x, dùng starter `org.springframework.boot:spring-boot-starter-amqp`; với dòng Spring Boot 4.x, chọn starter RabbitMQ đúng phiên bản (Boot 4.2+ là `spring-boot-starter-rabbitmq`).
+The example below runs inside **one Spring Boot application** for local testing; in real deployments, Shipping/Tax/Risk listeners can live in separate services. Requires Java 17+ and Spring AMQP (AMQP 0-9-1). With Spring Boot 3.x, use `org.springframework.boot:spring-boot-starter-amqp`; with Spring Boot 4.x, select the version-appropriate RabbitMQ starter (Boot 4.2+ uses `spring-boot-starter-rabbitmq`).
 
-Chạy broker phục vụ thực hành:
+Start a practice broker:
 
 ```bash
 docker run -d --name rabbit-scatter-demo \
@@ -139,7 +139,7 @@ docker run -d --name rabbit-scatter-demo \
   rabbitmq:4-management
 ```
 
-Cổng AMQP là `5672`, Management UI là `http://localhost:15672`; tài khoản `guest/guest` chỉ dùng ở môi trường local. Ví dụ `application.yml`:
+AMQP port is `5672` and Management UI is `http://localhost:15672`; `guest/guest` is for local use only. Example `application.yml`:
 
 ```yaml
 spring:
@@ -154,7 +154,7 @@ spring:
         default-requeue-rejected: false
 ```
 
-Định nghĩa một fanout exchange, ba queue nhận request và một queue gom reply. Lớp `QuoteTopology.java`:
+Declare one fanout exchange, three request queues, and one reply collector queue. Class `QuoteTopology.java`:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -222,13 +222,13 @@ public class QuoteTopology {
 }
 ```
 
-Fanout exchange bỏ qua routing key. Một publish tới `quote.requests` sẽ được sao tới **mỗi queue đã bind**, chứ không bảo đảm mỗi service đã hoàn tất xử lý. Queue `quote.replies.demo` chỉ nhận phản hồi qua **default exchange** (`""`) với routing key bằng tên queue.
+A fanout exchange ignores routing keys. One publish to `quote.requests` is copied to **every bound queue**, which does not guarantee each service finished processing. `quote.replies.demo` receives replies via the **default exchange** (`""`) with routing key equal to the queue name.
 
-**Giới hạn của topology demo:** `quote.replies.demo` được dùng bởi **một instance aggregator** có state trong RAM. Nếu chạy hai instance aggregator cùng consume queue này, RabbitMQ có thể gửi reply tới instance không giữ correlation ID tương ứng; chúng sẽ đánh rơi reply như “unknown”. Mục 11 trình bày cách triển khai nhiều instance an toàn hơn.
+**Demo topology limitation:** `quote.replies.demo` is consumed by **a single aggregator instance** holding state in RAM. Running two aggregator instances on this same queue lets RabbitMQ send a reply to an instance without that correlation ID, which will drop it as "unknown." Section 11 presents safer multi-instance designs.
 
-## 7. Worker gửi phản hồi giữ nguyên correlation ID
+## 7. Workers sending replies while preserving correlation ID
 
-Ba responder nhận request qua queue riêng rồi gửi reply về `replyTo`. Mọi reply cần sao chép `correlationId` và cung cấp `responderId`.
+Three responders receive requests on separate queues and reply to `replyTo`. Every reply must copy `correlationId` and provide `responderId`.
 
 ```java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -270,7 +270,7 @@ public class QuoteResponders {
                     "Request lacks replyTo or correlationId");
         }
 
-        // Với hệ thống thực: kiểm tra replyTo thuộc tập địa chỉ cho phép.
+        // In real systems: verify replyTo belongs to allowed targets.
         rabbitTemplate.convertAndSend("", replyTo, payload, response -> {
             var p = response.getMessageProperties();
             p.setCorrelationId(correlationId);
@@ -281,15 +281,15 @@ public class QuoteResponders {
 }
 ```
 
-Đây là dữ liệu **mô phỏng**; ba service thật sẽ có thuật toán, permission và runtime riêng. `@RabbitListener` ở chế độ `AUTO` ACK request khi method chạy thành công. Việc `convertAndSend` của reply trả về bình thường **không tự bảo đảm broker đã xác nhận reply**, vì publisher confirm có thể tới sau. Với phản hồi có giá trị cao, cần xử lý publisher confirm hoặc outbox trước khi coi công việc của responder hoàn tất.
+These are **simulated** payloads; real services have separate logic, permissions, and runtimes. `@RabbitListener` in `AUTO` mode ACKs the request when the method finishes normally. Normal return of `convertAndSend` for the reply **does not prove the broker confirmed the reply**, because publisher confirms can arrive later. For high-value replies, await publisher confirms or use an outbox before treating the responder's job as done.
 
-**Vì sao worker không dùng `return "..."` của `@RabbitListener`?** Spring AMQP có hỗ trợ gửi reply tự động qua return value, phù hợp RPC một reply. Ở ví dụ này gửi bằng `RabbitTemplate` tường minh giúp thấy rõ `replyTo`, `correlationId` và `responderId`; tránh nhầm việc ba reply được Spring tự gộp lại.
+**Why don't workers use `@RabbitListener`'s `return "..."`?** Spring AMQP supports automatic replies via return values, which fits single-reply RPC. Here, explicitly sending with `RabbitTemplate` highlights `replyTo`, `correlationId`, and `responderId`, avoiding the misconception that Spring merges three replies automatically.
 
-## 8. Aggregator quản lý nhiều request đồng thời
+## 8. Aggregator managing multiple concurrent requests
 
-### 8.1. Cấu trúc trạng thái
+### 8.1. State structure
 
-Một aggregator không được dùng biến toàn cục như `int repliesReceived` cho tất cả request. Nó cần một **nhóm trạng thái riêng** cho từng correlation ID:
+An aggregator must not use a global counter like `int repliesReceived` across all requests. It needs a **dedicated state bucket** per correlation ID:
 
 ```text
 pending:
@@ -297,27 +297,27 @@ pending:
     expected = [shipping, tax, risk]
     replies = {shipping: "...", risk: "..."}
     deadline = T + 2500 ms
-    future = chưa hoàn tất
+    future = not yet completed
 
   req-8:
     expected = [shipping, tax, risk]
     replies = {tax: "..."}
     deadline = T + 2500 ms
-    future = chưa hoàn tất
+    future = not yet completed
 ```
 
-Quy tắc xử lý một reply:
+Rules for handling a reply:
 
-1. Lấy `correlationId` từ AMQP property; thiếu thì ghi metric và xử lý theo chính sách malformed reply.
-2. Lấy `responderId`; chỉ chấp nhận nếu nằm trong tập expected của **request đó**.
-3. Tìm nhóm pending theo `correlationId`; nếu đã kết thúc/không tồn tại, ghi nhận late/unknown rồi bỏ qua.
-4. Nếu responder đã có reply, bỏ qua bản trùng; không tăng số lượng.
-5. Nếu đủ điều kiện release, đóng nhóm đúng một lần và hoàn thành future.
-6. Nếu deadline đến trước, trả kết quả partial hoặc lỗi theo hợp đồng và xóa state.
+1. Read `correlationId` from AMQP properties; if missing, record a metric and handle per malformed-reply policy.
+2. Read `responderId`; accept only if it belongs to the expected set for **that request**.
+3. Look up the pending bucket by `correlationId`; if already closed or absent, log late/unknown and ignore.
+4. If this responder already replied, ignore the duplicate; do not increment the count.
+5. If release criteria are met, close the bucket exactly once and complete the future.
+6. If the deadline expires first, emit a partial or error result per contract and clean up state.
 
-### 8.2. Scheduler dành cho deadline
+### 8.2. Deadline scheduler
 
-Trong cấu hình `QuoteGathererConfig.java`:
+In `QuoteGathererConfig.java`:
 
 ```java
 import java.util.concurrent.Executors;
@@ -334,11 +334,11 @@ public class QuoteGathererConfig {
 }
 ```
 
-Scheduler có nhiệm vụ dọn state quá hạn. `CompletableFuture.orTimeout(...)` có thể làm future hết hạn, nhưng **tự nó không xóa entry trong map**; cần lifecycle cleanup rõ ràng.
+The scheduler cleans up expired state. `CompletableFuture.orTimeout(...)` fails the future on timeout, but **does not remove the entry from the map**; explicit lifecycle cleanup is required.
 
-### 8.3. Dịch vụ gather dùng map theo correlation ID
+### 8.3. Gather service using a correlation-ID map
 
-`QuoteGatherer.java` — ví dụ tối thiểu có thể triển khai với Spring Boot, chính sách **all-or-partial-after-timeout**:
+`QuoteGatherer.java` — minimal runnable Spring Boot example with an **all-or-partial-after-timeout** policy:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -394,15 +394,15 @@ public class QuoteGatherer {
         long deadline = System.currentTimeMillis() + WAIT_MS;
         Pending bucket = new Pending();
 
-        // Đăng ký trạng thái TRƯỚC khi publish để không bỏ lỡ reply nhanh.
+        // Register state BEFORE publishing to avoid missing fast replies.
         pending.put(id, bucket);
         try {
             bucket.timeoutTask = scheduler.schedule(
                     () -> expire(id, bucket), WAIT_MS, TimeUnit.MILLISECONDS);
             rabbitTemplate.convertAndSend(
                     QuoteTopology.REQUEST_EXCHANGE,
-                    "",                  // fanout bỏ qua routing key
-                    orderId,             // String payload cho demo
+                    "",                  // fanout ignores routing key
+                    orderId,             // String payload for demo
                     message -> {
                         var props = message.getMessageProperties();
                         props.setCorrelationId(id);
@@ -418,7 +418,7 @@ public class QuoteGatherer {
         return bucket.future;
     }
 
-    // Được gọi bởi listener của queue phản hồi.
+    // Invoked by the reply queue listener.
     public void acceptReply(Message reply) {
         String id = reply.getMessageProperties().getCorrelationId();
         Object header = reply.getMessageProperties()
@@ -426,13 +426,13 @@ public class QuoteGatherer {
 
         if (id == null || !(header instanceof String responder)
                 || !EXPECTED.contains(responder)) {
-            // Malformed / unauthorized reply: ghi metric và ACK hoặc cách ly.
+            // Malformed / unauthorized reply: record metric and ACK or quarantine.
             return;
         }
 
         Pending bucket = pending.get(id);
         if (bucket == null) {
-            // Reply đến trễ, correlation lạ hoặc request đã hết hạn.
+            // Late reply, unknown correlation, or expired request.
             return;
         }
 
@@ -444,7 +444,7 @@ public class QuoteGatherer {
                 return;
             }
             if (bucket.responses.putIfAbsent(responder, payload) != null) {
-                return; // Cùng responder đã được tính.
+                return; // Same responder already counted.
             }
 
             if (bucket.responses.size() == EXPECTED.size()) {
@@ -499,13 +499,13 @@ public class QuoteGatherer {
 }
 ```
 
-**Vì sao dùng cả `ConcurrentHashMap` và `synchronized (bucket)`?** Map ngoài bảo đảm tìm/đăng ký các request đồng thời, còn lock riêng cho từng request bảo đảm phản hồi cuối và timer **không thể cùng đóng một bucket**. Nếu không có bước nguyên tử này, hai thread có thể đều nhìn thấy nhóm đủ điều kiện và phát hai kết quả. `Map.copyOf` tạo snapshot bất biến để callback khác không còn sửa dữ liệu đã trả cho người gọi.
+**Why use both `ConcurrentHashMap` and `synchronized (bucket)`?** The outer map handles concurrent registration and lookup across requests, while the per-request lock ensures the final reply and the timeout timer **cannot both close the same bucket**. Without this atomic check, two threads could both observe the completion condition and emit two results. `Map.copyOf` produces an immutable snapshot so no later callback can mutate data already returned to the caller.
 
-Ví dụ này dùng deadline tương đối tính ở phía aggregator. Header `deadlineEpochMs` để worker tham khảo; **TTL trên queue không thay thế deadline ứng dụng**, vì TTL chủ yếu kiểm soát message đang đợi trong broker, không dừng một worker đã nhận request và đang xử lý. Ở production, cần xét chênh lệch đồng hồ giữa service, clock skew, network delay và ngân sách thời gian của API đầu vào.
+This example uses a relative deadline computed at the aggregator. The `deadlineEpochMs` header is advisory for workers; **queue TTL does not replace application deadlines**, because TTL mainly governs messages waiting inside the broker and does not stop a worker already processing a request. In production, account for clock skew across services, network latency, and the ingress API's time budget.
 
-**Giới hạn demo:** State chỉ nằm trong RAM; ứng dụng restart sẽ mất những request đang đợi. Mã chưa giới hạn số pending tối đa, chưa lưu durable correlation state, chưa xử lý publisher confirm/return bất đồng bộ và chưa có DLQ/metric. Các chức năng đó được phân tích ở các mục tiếp theo.
+**Demo limitations:** state resides only in RAM; restarting the application loses in-flight requests. The code does not cap maximum pending entries, persist correlation state durably, await asynchronous publisher confirms/returns, or implement DLQs/metrics. Those capabilities are analyzed in subsequent sections.
 
-### 8.4. Listener tập hợp reply
+### 8.4. Reply collector listener
 
 `QuoteReplyListener.java`:
 
@@ -529,9 +529,9 @@ public class QuoteReplyListener {
 }
 ```
 
-Listener này nhận **tất cả reply** thuộc mọi request trong instance demo. Khi `acceptReply` trở về bình thường, container với `AcknowledgeMode.AUTO` ACK delivery. Việc bỏ qua reply không rõ correlation, quá hạn hoặc trùng là quyết định có chủ đích cho **demo**; môi trường thực cần đếm metric, có thể lưu audit hoặc đưa malformed reply vào nơi cách ly theo chính sách. Không nên ném lỗi rồi requeue vô hạn đối với phản hồi đã quá hạn.
+This listener receives **all replies** for all requests in the demo instance. When `acceptReply` returns normally, the container in `AcknowledgeMode.AUTO` ACKs the delivery. Ignoring unknown, expired, or duplicate replies is deliberate for the **demo**; production needs metrics, optional audit storage, or quarantine for malformed replies. Never throw and infinitely requeue expired replies.
 
-### 8.5. Gọi thử từ một runner
+### 8.5. Triggering via a runner
 
 ```java
 import org.springframework.boot.ApplicationRunner;
@@ -548,15 +548,15 @@ public class ScatterGatherDemo {
 }
 ```
 
-Khi ba listener cùng hoạt động và trả lời kịp thời, dự kiến nhận một `GatherResult` có ba key `shipping`, `tax`, `risk`; `missing` rỗng, `timedOut=false`. Thứ tự các reply **không được bảo đảm**, vì vậy dùng map theo responder thay vì phụ thuộc thứ tự nhận.
+When all three listeners are active and respond in time, you should see a `GatherResult` with keys `shipping`, `tax`, and `risk`; empty `missing`; and `timedOut=false`. Reply arrival order **is not guaranteed**, so map by responder rather than relying on receipt order.
 
-Lớp ví dụ nằm trong cùng package hoặc khai báo `package`/`import` tương ứng cấu trúc dự án. Không cần REST endpoint để chạy thí nghiệm.
+Keep the example classes in the same package or add appropriate `package`/`import` declarations matching your project structure. No REST endpoint is required to run the experiment.
 
-## 9. Diễn giải các tình huống lỗi
+## 9. Interpreting failure scenarios
 
-### 9.1. Thiếu phản hồi và deadline
+### 9.1. Missing replies and deadlines
 
-Nếu Shipping và Risk về sau 100 ms, Tax bị treo đến 4 giây, aggregator không thể chờ vô hạn chỉ vì expected có ba phần tử. Sau 2,5 giây, nó trả:
+If Shipping and Risk return in 100 ms while Tax stalls for 4 seconds, the aggregator cannot wait forever simply because three responders were expected. After 2.5 seconds, it returns:
 
 ```json
 {
@@ -570,132 +570,132 @@ Nếu Shipping và Risk về sau 100 ms, Tax bị treo đến 4 giây, aggregato
 }
 ```
 
-Đây là **ví dụ cấu trúc**; `GatherResult` thực tế tạo UUID ngẫu nhiên và tập `missing` không có thứ tự cố định. Ứng dụng đầu cuối phải quyết định trả HTTP 206/202/504, dùng fallback, hay báo “chưa thể báo giá” tùy hợp đồng. Chỉ vì đã nhận 2/3 phản hồi không có nghĩa kết quả đủ hợp lệ nếu Risk hoặc Tax là bắt buộc.
+This is an **illustrative JSON structure**; the actual `GatherResult` uses a generated UUID and an unordered `missing` set. The edge application must decide whether to return HTTP 206/202/504, apply a fallback, or report "quote unavailable" per contract. Receiving 2 of 3 replies does not make a result valid if Risk or Tax is mandatory.
 
-### 9.2. Một responder gửi reply hai lần
+### 9.2. One responder replies twice
 
 ```text
 req-7:
-  shipping trả lần 1 -> thêm shipping
-  shipping trả lần 2 -> thấy responderId=shipping đã có, bỏ qua
-  risk trả              -> thêm risk
-  tax trả               -> thêm tax, hoàn thành
+  shipping replies 1st time -> add shipping
+  shipping replies 2nd time -> responderId=shipping already present, ignore
+  risk replies              -> add risk
+  tax replies               -> add tax, complete
 
 unique responder count = 3
 raw reply message count = 4
 ```
 
-Duplicate có thể xuất hiện khi worker gửi reply thành công nhưng crash **trước khi ACK request**, khiến broker redeliver request và worker gửi reply lần nữa. Vì vậy cả responder lẫn aggregator nên idempotent. Trong ví dụ, aggregator giữ reply đầu tiên; nếu các phiên bản phản hồi của một responder có thể khác nhau, phải xây dựng chính sách version/sequence hợp lệ thay vì luôn lấy bản đầu tiên.
+Duplicates happen when a worker publishes a reply and crashes **before ACKing the request**, causing the broker to redeliver the request and the worker to reply again. Hence both responders and aggregators must be idempotent. Here, the aggregator keeps the first reply; if different versions of a responder's reply could occur, enforce an explicit version/sequence policy instead of always keeping the first arrival.
 
-### 9.3. Reply đến muộn
+### 9.3. Late replies
 
-Khi timer đã xóa `pending[req-7]`, Tax trả về. Collector không tìm được nhóm và bỏ qua, rồi ACK message. Điều này tránh hồi sinh nhóm cũ làm kết quả bị trả lần thứ hai. Nếu cần lưu lịch sử/kết quả muộn, ghi vào audit hoặc database tách biệt; **đừng tự tạo lại nhóm chỉ vì nhận một reply lạ**.
+Once the timer removes `pending[req-7]`, Tax replies. The collector finds no group, ignores it, and ACKs the message. This prevents resurrecting a closed group and emitting a second result. To record late history, log to an audit store or separate database; **never recreate a closed group just because a stray reply arrived**.
 
-### 9.4. Sai correlation hoặc responder ID
+### 9.4. Mismatched correlation or responder IDs
 
-Một reply có `correlationId=req-8` không được tính cho `req-7`, cho dù payload có cùng `orderId`. Một reply có `responderId=shipping` trong tập expected `{shipping,tax,risk}` được tính tối đa một lần. Một reply tự nhận là `unknown-service` phải bị cách ly hoặc bỏ qua theo chính sách.
+A reply with `correlationId=req-8` must never count toward `req-7`, even if the payload shares the same `orderId`. A reply with `responderId=shipping` in the expected set `{shipping,tax,risk}` counts at most once. A reply claiming `unknown-service` must be quarantined or ignored per policy.
 
-Nếu hệ thống nhận từ nhiều tenant, chỉ mỗi correlation ID có thể chưa đủ: cần kiểm tra tenant/account, reply destination và quyền của người gửi để tránh trộn dữ liệu xuyên miền tin cậy.
+In multi-tenant systems, correlation ID alone may be insufficient: verify tenant/account context, reply destination, and sender permissions to avoid mixing data across trust boundaries.
 
-### 9.5. Timer chạy đồng thời với reply cuối
+### 9.5. Timer racing with the final reply
 
-Hai thread có thể tới gần nhau:
+Two threads can arrive almost simultaneously:
 
 ```text
 Thread A: acceptReply(tax)      Thread B: expire(req-7)
             \                  /
              synchronized(bucket)
                     |
-             đúng một thread đóng bucket
+             exactly one thread closes bucket
                     |
-           một CompletableFuture được hoàn thành
+           one CompletableFuture completed
 ```
 
-Race được giải quyết bằng trạng thái `closed` đặt dưới lock. Nếu timeout thắng, phản hồi cuối bị coi là muộn; nếu reply thắng trước deadline, nhóm đủ ba responder. Đây là chính sách ranh giới thời gian cần nhất quán và đo đạc được.
+The race is resolved by the `closed` flag guarded under the lock. If the timeout wins, the late reply is treated as overdue; if the reply wins before the deadline, all three responders succeed. This boundary policy must be consistent and measurable.
 
-## 10. Publisher confirm, acknowledgement và độ tin cậy
+## 10. Publisher confirms, acknowledgements, and reliability
 
-Scatter-gather tạo **nhiều chặng** có thể lỗi độc lập:
+Scatter-gather introduces **multiple hops** that can fail independently:
 
 ```mermaid
 flowchart LR
     P["Request publisher"] -->|"publish"| X["Request exchange"]
-    X -->|"3 bản sao"| Q["3 request queues"]
+    X -->|"3 copies"| Q["3 request queues"]
     Q --> W["3 workers"]
     W -->|"reply publish"| R["Reply queue"]
     R --> A["Reply collector"]
     A --> G["Aggregate result"]
 ```
 
-| Tín hiệu | Nó xác nhận điều gì? | Nó **không** xác nhận điều gì? |
+| Signal | What does it confirm? | What does it **NOT** confirm? |
 | --- | --- | --- |
-| Request publisher confirm ACK | Broker xử lý publish theo mức bảo đảm của queue/exchange | Mọi worker đã xử lý và reply |
-| Publisher return với `mandatory=true` | Request không định tuyến được tới **bất kỳ queue nào** | Thiếu một trong ba queue vẫn có thể publish thành công |
-| Worker consumer ACK | Request delivery của worker được xác nhận | Reply đã được caller nhận/aggregate |
-| Reply publisher confirm ACK | Broker xử lý publish reply | Aggregator đã đưa reply vào kết quả |
-| Collector consumer ACK | Delivery reply đã được xác nhận | Kết quả đã được caller nhận và lưu bền vững |
+| Request publisher confirm ACK | Broker processed publish per queue/exchange guarantees | That all workers processed and replied |
+| Publisher return with `mandatory=true` | Request could not route to **any queue** | A missing queue among the three can still publish without returning |
+| Worker consumer ACK | Worker's request delivery settled | That the reply reached or was aggregated by the caller |
+| Reply publisher confirm ACK | Broker handled reply publish | That the aggregator merged the reply into the result |
+| Collector consumer ACK | Reply delivery settled | That the caller received and durably saved the result |
 
-**Đặc biệt với fanout:** Nếu chỉ có hai trong ba queue bind với exchange, request vẫn có thể route được đến hai queue. `mandatory` publisher return không báo “thiếu responder thứ ba”; cần xác minh topology và phát hiện thiếu qua expected set/deadline/metrics.
+**Especially with fanout:** If only two of the three queues are bound to the exchange, the request still routes to those two queues. `mandatory` publisher returns will not warn "third responder missing"; validate topology and detect omissions via the expected set, deadlines, and metrics.
 
-Các failure mode quan trọng:
+Key failure modes:
 
-- **Publisher mất confirm:** không biết chắc request đã tới broker hay chưa. Publish lại cùng request có thể dẫn đến bản trùng ở ba queue.
-- **Worker chết sau xử lý nhưng trước ACK:** broker có thể redeliver request, tạo reply trùng. Xử lý nghiệp vụ bên worker cần idempotency theo request ID.
-- **Worker ACK request trước khi reply được lưu chắc chắn:** mất reply có thể khiến aggregator timeout dù nghiệp vụ đã thực hiện.
-- **Collector ACK reply nhưng process chết trước khi lưu aggregate state:** state trong RAM mất; khi restart không thể tiếp tục nhóm đang dở.
-- **Queue reply tồn tại nhưng không có listener:** phản hồi tích tụ; deadline vẫn hết ở ứng dụng, phần reply còn trong queue dễ trở thành reply quá hạn.
+- **Publisher loses confirm:** uncertain whether the request reached the broker. Republishing the same request can generate duplicates across all three queues.
+- **Worker dies after processing but before ACK:** broker can redeliver the request, creating a duplicate reply. Worker business logic needs idempotency by request ID.
+- **Worker ACKs request before the reply is safely sent/stored:** lost reply can make the aggregator time out even though business logic ran.
+- **Collector ACKs reply then crashes before saving aggregate state:** in-memory state is lost; on restart, the partial group cannot resume.
+- **Reply queue exists with no listener:** replies accumulate; application deadlines still expire, turning remaining replies into late replies.
 
-Với nghiệp vụ cần khôi phục qua restart, một phương án bền vững là **lưu trạng thái nhóm vào database** trước publish: `requestId`, tập responder mong đợi, deadline, status và các reply đã nhận. Collector ghi mỗi responder với unique constraint như `(request_id, responder_id)`, cập nhật trạng thái nhóm trong transaction, rồi mới ACK delivery. Sau restart, worker có thể khôi phục nhóm chưa hết hạn và xử lý message redelivery. Cần thêm quy trình hoàn tất một lần (compare-and-set trạng thái) và cleanup lịch sử.
+When operations must survive restarts, a durable approach is **persisting the group state in a database** before publishing: `requestId`, expected responders, deadline, status, and received replies. The collector inserts each responder with a unique constraint like `(request_id, responder_id)`, updates group status in the transaction, and only then ACKs the delivery. After a restart, workers can resume unexpired groups and handle redeliveries. Add a compare-and-set state transition for single completion plus historical cleanup.
 
-RabbitMQ không cung cấp transaction nguyên tử chung với database. Mục tiêu thực tế thường là **at-least-once delivery + idempotency**, không phải hứa hẹn exactly once end-to-end.
+RabbitMQ provides no atomic distributed transaction spanning the broker and your database. The practical target is **at-least-once delivery + idempotency**, not claiming end-to-end exactly-once.
 
-## 11. Scale nhiều instance mà không đánh rơi reply
+## 11. Scaling multiple instances without dropping replies
 
-Một điểm rất dễ mắc lỗi là chạy hai aggregator replica, cả hai chia sẻ `quote.replies.demo` nhưng **mỗi replica giữ một `ConcurrentHashMap` riêng**:
+A classic mistake is running two aggregator replicas sharing `quote.replies.demo` while **each replica holds a separate in-memory `ConcurrentHashMap`**:
 
 ```text
-replica A gửi req-7, chỉ A có pending[req-7]
-reply cho req-7 nằm trong quote.replies.demo
-RabbitMQ giao reply cho replica B (competing consumer)
-B không biết req-7, bỏ qua và ACK
-A đợi đến timeout dù reply đã tới broker
+replica A sends req-7; only A has pending[req-7]
+reply for req-7 arrives in quote.replies.demo
+RabbitMQ delivers reply to replica B (competing consumer)
+B does not recognize req-7, ignores and ACKs
+A waits until timeout even though the reply reached the broker
 ```
 
-Có ba hướng thiết kế:
+There are three architectural solutions:
 
-| Hướng | Cách làm | Đánh đổi |
+| Approach | How it works | Trade-offs |
 | --- | --- | --- |
-| Reply queue riêng **mỗi replica** | Mỗi instance có queue trả lời và `replyTo` riêng, listener chỉ đọc queue của mình | Quản lý vòng đời queue và xử lý request mất state khi replica chết |
-| Reply queue chung + **shared durable store** | Mọi replica đọc reply, ghi kết quả nhóm vào Redis/DB với khóa correlation và thao tác nguyên tử | Cần tránh hoàn thành trùng, thiết kế timeout, TTL và recovery |
-| Orchestrator/workflow service | Một dịch vụ chuyên quản lý group state bền vững, deadline và kết quả | Thêm thành phần vận hành và chi phí tích hợp |
+| Dedicated reply queue **per replica** | Each instance has its own reply queue and `replyTo`, consuming only its own queue | Manage queue lifecycles and handle lost in-flight state if a replica dies |
+| Shared reply queue + **shared durable store** | Any replica consumes replies and writes group results to Redis/DB keyed by correlation with atomic operations | Must prevent duplicate completion and design timeouts, TTLs, and recovery |
+| Orchestrator/workflow service | A dedicated service persistently manages group state, deadlines, and outcomes | Extra operational component and integration overhead |
 
-Đối với queue riêng mỗi replica, có thể dùng queue tạm/exclusive/auto-delete trong vòng đời instance hoặc queue đặt tên riêng, tùy yêu cầu độ bền. Không đặt cùng tên queue exclusive cho nhiều replica. Với queue riêng nhưng state chỉ trong RAM, những reply tới sau khi instance chết cũng không được tự động kết hợp vào request cũ.
+With per-replica queues, you can use temporary/exclusive/auto-delete queues scoped to instance lifetime or explicitly named queues depending on durability needs. Never give multiple replicas the same exclusive queue name. With dedicated queues and RAM-only state, replies arriving after an instance crashes cannot automatically merge into the old request.
 
-**Không dùng request ID đơn độc làm khóa ở distributed store nếu có nhiều tenant hoặc có nguy cơ trùng ID.** Thường cần khóa chứa tenant + request ID hoặc UUID toàn cục, cùng unique constraint và chính sách bảo vệ truy cập.
+**Do not use a bare request ID as the key in a distributed store if multiple tenants exist or IDs might collide.** Keys usually need tenant + request ID or a global UUID, backed by unique constraints and access controls.
 
-## 12. Chọn deadline, backpressure và tài nguyên
+## 12. Choosing deadlines, backpressure, and resources
 
-Giả sử hệ thống nhận 800 request/giây, mỗi request tối đa đợi 2,5 giây. Ở trạng thái ổn định có thể có khoảng `800 × 2,5 = 2.000` nhóm đang chờ; mỗi nhóm chứa map reply, future và timer. Nếu lưu thêm payload rất lớn hoặc timeout bị bỏ quên, RAM tăng nhanh.
+Suppose the system receives 800 requests/second, each waiting up to 2.5 seconds. At steady state, roughly `800 × 2.5 = 2,000` pending groups exist concurrently; each holds a reply map, future, and timer. If large payloads are kept or timeouts are forgotten, RAM usage climbs rapidly.
 
-Kiểm soát theo nhiều lớp:
+Enforce controls at every layer:
 
-| Thành phần | Cần giới hạn/giám sát |
+| Component | What to cap/monitor |
 | --- | --- |
-| API/producer | Số request scatter-gather đồng thời; reject/throttle khi quá tải |
-| Pending registry | Số nhóm sống, kích thước reply, TTL, cleanup, số timeout |
-| RabbitMQ | Queue depth, unacked, số consumer, routing/binding, memory/disk alarms |
-| Responder | Prefetch, concurrency, deadline, xử lý idempotent, circuit breaker |
-| Reply collector | Tốc độ nhận reply, duplicate, unknown/late, DLQ, exception |
-| Database/state store | Unique constraint, throughput ghi reply, timeout eviction |
-| Client | Deadline end-to-end, điều kiện partial/full, ngữ nghĩa retry |
+| API/producer | Concurrent scatter-gather requests; reject/throttle on overload |
+| Pending registry | Live group count, reply payload size, TTL, cleanup, timeout rate |
+| RabbitMQ | Queue depth, unacked count, consumer count, routing/bindings, memory/disk alarms |
+| Responders | Prefetch, concurrency, deadlines, idempotency, circuit breakers |
+| Reply collector | Reply intake rate, duplicates, unknown/late replies, DLQ, exceptions |
+| Database/state store | Unique constraints, reply write throughput, timeout eviction |
+| Client | End-to-end deadline, partial/full rules, retry semantics |
 
-Không nên đặt timeout bằng một giá trị lớn cố định chỉ để giảm tỷ lệ partial. Lựa chọn dựa vào p95/p99 của **từng responder**, thời gian mạng/queue và latency budget của API. Một responder chậm có thể khiến phần lớn nhóm đợi dù các dịch vụ khác rất nhanh. Thử nghiệm riêng chính sách quorum hoặc mandatory+optional trước khi thay đổi deadline.
+Do not set a large arbitrary timeout just to reduce partial-result rates. Choose based on **each responder's** p95/p99, network/queue transit, and the API latency budget. One slow responder forces most groups to wait even when other services are fast. Test quorum or mandatory+optional policies before extending deadlines.
 
-Worker nhận được header `deadlineEpochMs` có thể bỏ yêu cầu đã quá hạn để giảm tải; nhưng đây chỉ là **tín hiệu ứng dụng**. Ngay cả khi worker bỏ qua, aggregator vẫn phải tự quản lý timeout. Không dựa vào message TTL để hủy công việc đang chạy.
+Workers receiving `deadlineEpochMs` can drop already-expired work to shed load, though this is only an **application hint**. Even if workers skip overdue requests, the aggregator must still manage timeouts itself. Never rely on message TTL to abort in-progress work.
 
-## 13. Xử lý lỗi nghiệp vụ theo từng responder
+## 13. Handling per-responder business errors
 
-Không phải reply nào cũng là thành công. Ví dụ Risk có thể từ chối, Shipping có thể báo không hỗ trợ khu vực, Tax có thể timeout. Nên quy định response có **trạng thái rõ ràng**:
+Not every reply represents success. Risk might reject, Shipping might not cover a region, or Tax might time out. Standardize replies with an **explicit status**:
 
 ```json
 {
@@ -708,77 +708,77 @@ Không phải reply nào cũng là thành công. Ví dụ Risk có thể từ ch
 }
 ```
 
-Cần phân biệt:
+Distinguish:
 
-- **Responder trả về kết quả thất bại có chủ đích:** vẫn là một reply hợp lệ được ghi nhận cho responder đó; aggregator quyết định có kết thúc sớm hoặc chuyển lỗi lên client không.
-- **Responder không thể publish reply:** có thể retry publish theo chính sách, dùng outbox, hoặc để request redeliver; cần idempotency.
-- **Responder chết không phản hồi:** aggregator không nhận được response và sẽ áp dụng deadline/fallback.
-- **Reply không thể parse:** collector không được tính là phản hồi thành công; nên log metric và chuyển DLQ hoặc cách ly, tránh infinite requeue.
+- **Responder returns an intentional failure result:** still a valid reply recorded for that responder; the aggregator decides whether to short-circuit early or surface the error to the client.
+- **Responder fails to publish reply:** can retry publishing per policy, use an outbox, or allow request redelivery; requires idempotency.
+- **Responder crashes without replying:** aggregator receives no response and applies its deadline/fallback.
+- **Unparseable reply:** collector must not count it as a valid reply; increment metrics and move to DLQ or quarantine, avoiding infinite requeue.
 
-Một lỗi ở Tax không nên tự động làm xóa các reply Shipping/Risk đã có. Đổi trạng thái request từ pending sang completed/failed/partial là quyết định cuối cùng của aggregator, cần được thực hiện nguyên tử khi có nhiều consumer/instance.
+An error from Tax should not automatically wipe out valid replies already received from Shipping and Risk. Transitioning the request from pending to completed/failed/partial is the aggregator's final decision and must execute atomically across concurrent consumers/instances.
 
-## 14. Scatter-gather bằng Spring Integration
+## 14. Scatter-gather with Spring Integration
 
-Khi ứng dụng đã dùng Spring Integration, có thể dùng endpoint **scatter-gather** để phát message đến nhiều recipient/channel rồi dùng **aggregator** để gộp kết quả. Các khái niệm tương ứng:
+When an application already uses Spring Integration, the **scatter-gather** endpoint can fan out messages to recipients/channels and use an **aggregator** to combine results. Mapping of concepts:
 
-| Khái niệm | Trong bài tự cài đặt | Spring Integration |
+| Concept | Manual implementation in this lesson | Spring Integration |
 | --- | --- | --- |
-| Xác định nhóm | `correlationId` làm khóa `pending` | `CorrelationStrategy` / header correlation |
-| Quy tắc đủ kết quả | So expected responder IDs | `ReleaseStrategy` |
-| Lưu phản hồi | `Map<requestId, Pending>` trong RAM | `MessageGroupStore` (in-memory hoặc persistent) |
-| Quá hạn | `ScheduledExecutorService` | Group timeout/expiry, reaper |
-| Partial result | `GatherResult.missing` + `timedOut` | `sendPartialResultOnExpiry` và release policy |
-| Reply đến muộn | Không tạo lại nhóm đã đóng | Nhóm đã hoàn tất, discard channel hoặc store policy |
+| Grouping | `correlationId` keying `pending` | `CorrelationStrategy` / correlation header |
+| Completion rule | Check expected responder IDs | `ReleaseStrategy` |
+| Storing replies | In-memory `Map<requestId, Pending>` | `MessageGroupStore` (in-memory or persistent) |
+| Expiration | `ScheduledExecutorService` | Group timeout/expiry, reaper |
+| Partial results | `GatherResult.missing` + `timedOut` | `sendPartialResultOnExpiry` and release policy |
+| Late replies | Do not reopen closed group | Completed group, discard channel, or store policy |
 
-Spring Integration thường quản lý thêm header `sequenceNumber` / `sequenceSize` và các tiêu chí release theo sequence. Tuy nhiên, với message đi qua RabbitMQ hoặc các service độc lập, **không tự giả định mọi responder đều có sequence header chính xác hoặc đều sẽ trả lời**. Trên hệ thống phân tán, cần thiết lập correlation, expected responders và chính sách expiry phù hợp ngay từ đầu.
+Spring Integration often uses `sequenceNumber` / `sequenceSize` headers and sequence-based release strategies. Across RabbitMQ and independent services, however, **never assume every responder supplies accurate sequence headers or will always reply**. In distributed systems, configure correlation, expected responders, and expiry policies explicitly from the start.
 
-Lưu ý rằng một aggregator có thể giữ metadata của nhóm đã hoàn tất để nhận diện reply muộn; việc giữ vô hạn có thể làm tràn store. Cần lịch dọn theo thời gian lưu giữ và yêu cầu audit.
+Note that an aggregator may keep metadata for completed groups to recognize late replies; retaining those forever can fill the store. Schedule cleanup aligned with retention and audit requirements.
 
-## 15. Kiểm chứng qua các thí nghiệm
+## 15. Verification experiments
 
-Các thí nghiệm dùng topology và code mục 6–8; chạy trên broker test. Mỗi kết quả phải được kiểm tra qua **correlation ID** và **responder ID**, không chỉ qua số lượng dòng log.
+Experiments use the topology and code from sections 6–8 on a test broker. Verify each outcome by **correlation ID** and **responder ID**, not merely by counting log lines.
 
-1. **Đủ ba reply:** bật cả Shipping, Tax, Risk. Gửi `order-42`. Kiểm tra ba key unique, `missing=[]`, `timedOut=false` và chỉ một kết quả tổng hợp.
-2. **Thiếu một responder:** tắt riêng listener Tax, gửi request mới. Sau khoảng 2,5 giây, kiểm tra `timedOut=true` và `missing` có `tax`. Bật lại Tax; reply muộn không được làm future cũ hoàn thành lần hai.
-3. **Reply trùng:** cho Shipping gửi lại cùng reply hoặc mô phỏng request bị redeliver. Kiểm tra số message reply có thể tăng nhưng `replies` trong kết quả chỉ có một entry `shipping`.
-4. **Hai request đồng thời:** gọi `requestQuote("order-42")` và `requestQuote("order-43")` trước khi reply về. Ghi hai correlation ID và xác minh mọi reply được ghép vào nhóm riêng của nó, dù thứ tự đến xen kẽ.
-5. **Sai correlation:** gửi một message vào `quote.replies.demo` với `correlationId` chưa tồn tại. Kiểm tra collector không đưa reply vào nhóm khác; có metric/audit thích hợp.
-6. **Race deadline:** làm Tax trả sát thời hạn. Lặp test nhiều lần, kiểm tra mỗi request chỉ có một lần finalization; kết quả có thể full hoặc partial tùy thread nào tới trước nhưng không bị sửa sau finalization.
-7. **Missing binding:** tháo một binding trong môi trường thử nghiệm. Quan sát publisher confirm có thể vẫn ACK vì các queue khác nhận được, nhưng aggregator cuối cùng ghi nhận thiếu responder tương ứng.
-8. **Nhiều replica:** chạy hai aggregator cùng đọc một reply queue để mô phỏng lỗi; sau đó thiết kế lại bằng reply queue riêng hoặc store chung và kiểm tra không mất reply.
+1. **All three replies:** start Shipping, Tax, and Risk. Send `order-42`. Verify three unique keys, `missing=[]`, `timedOut=false`, and exactly one aggregated output.
+2. **One responder missing:** stop only the Tax listener and send a new request. After ~2.5 seconds, confirm `timedOut=true` and `missing` contains `tax`. Restart Tax; the late reply must not complete the old future a second time.
+3. **Duplicate reply:** have Shipping send the same reply twice or simulate request redelivery. Verify raw reply count can increase while `replies` in the result has only one `shipping` entry.
+4. **Two concurrent requests:** invoke `requestQuote("order-42")` and `requestQuote("order-43")` before replies return. Record both correlation IDs and confirm replies land in their respective groups regardless of interleaved arrival order.
+5. **Wrong correlation:** publish a message to `quote.replies.demo` with a nonexistent `correlationId`. Confirm the collector does not add it to another group and handles metrics/audit appropriately.
+6. **Deadline race:** make Tax respond right near the deadline. Repeat multiple times and confirm each request finalizes only once; results may be full or partial depending on thread timing, never mutated after finalization.
+7. **Missing binding:** remove one binding in the test environment. Observe that publisher confirm can still ACK because other queues match, while the aggregator eventually reports that responder missing.
+8. **Multiple replicas:** run two aggregators sharing one reply queue to reproduce the bug; then redesign with per-replica reply queues or a shared store and confirm no replies are lost.
 
-**Tiêu chí hoàn thành:** Học viên chứng minh được một request có thể có N reply, mô tả chính xác cách định danh nhóm và responder duy nhất, trả kết quả partial đúng hạn, bỏ qua duplicate/late reply và giải thích rủi ro khi scale nhiều aggregator.
+**Completion criteria:** learners demonstrate that one request can produce N replies, accurately describe group and unique-responder identification, return partial results on deadline, ignore duplicate/late replies, and explain scaling risks across multiple aggregator instances.
 
-## 16. Các lỗi thường gặp và hướng điều tra
+## 16. Common issues and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | Check |
 | --- | --- | --- |
-| Chỉ thấy một reply dù có ba service | Dùng `convertSendAndReceive` cho nhiều reply hoặc các service cùng consume **một queue** | Chữ ký RPC và topology/binding |
-| Thỉnh thoảng timeout dù RabbitMQ có reply | Hai replica chung reply queue nhưng state riêng; reply đến nhầm instance | Consumer của reply queue và vị trí pending state |
-| Kết thúc sau ba reply Shipping | Đếm raw message thay vì responder ID unique | Set/map theo `responderId` |
-| Reply nằm ở queue quá lâu | Không có reply listener, nghẽn prefetch hoặc worker publish quá nhanh | Consumer count, ready, unacked |
-| Request thành công nhưng thiếu Tax | Tax queue chưa bind hoặc worker lỗi; publisher confirm vẫn ACK | Binding, queue depth, worker log |
-| Reply muộn làm thay đổi kết quả đã trả | Không có `closed`/deadline cleanup | State transition nguyên tử, timeout task |
-| RAM tăng liên tục | Pending không bị remove khi timeout/cancel hoặc store giữ nhóm vô hạn | In-flight gauge, expiry/reaper |
-| Chỉ fail khi broker restart | State in-memory mất, redelivery và confirm không chắc chắn | Durable group store, idempotency, outbox |
-| Timeout gây retry request hàng loạt | Client retry không giới hạn, fanout tăng tải lên ba worker | Rate limit, backoff, requestId và deadline |
+| Only one reply seen despite three services | Used `convertSendAndReceive` for multi-reply, or services consume **the same queue** | RPC signature and topology/bindings |
+| Occasional timeouts despite replies on RabbitMQ | Two replicas share a reply queue with separate RAM state; reply hits wrong instance | Reply queue consumers and pending state location |
+| Finishes after three Shipping replies | Counting raw messages instead of unique responder IDs | Set/map keyed by `responderId` |
+| Replies sit in queue too long | No reply listener, prefetch bottleneck, or workers publish faster than collector drains | Consumer count, ready, unacked |
+| Request succeeds but Tax is missing | Tax queue unbound or worker errored; publisher confirm still ACKed | Bindings, queue depth, worker logs |
+| Late reply mutates already-returned result | Missing `closed`/deadline cleanup | Atomic state transition, timeout task |
+| RAM grows continuously | Pending entries not removed on timeout/cancel, or store retains groups forever | In-flight gauge, expiry/reaper |
+| Fails only on broker restart | In-memory state lost, uncertain redeliveries and confirms | Durable group store, idempotency, outbox |
+| Timeouts trigger cascading retry storms | Unbounded client retries; fanout amplifies load across three workers | Rate limits, backoff, requestId, deadlines |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Vì sao một request gửi qua fanout exchange tới ba queue có thể nhận 0, 1, 2 hoặc nhiều hơn 3 **message reply**, nhưng nhiều nhất là 3 **responder duy nhất** trong ví dụ?
-2. `correlationId` và `responderId` giải quyết hai câu hỏi khác nhau nào?
-3. Vì sao ba replica cùng consume một queue Shipping không tương đương ba service Shipping/Tax/Risk trả lời?
-4. `RabbitTemplate.convertSendAndReceive` có tự tập hợp nhiều reply không? Nếu không, thiết kế gì cần thêm?
-5. Nếu reply của Risk tới ngay sau deadline, có nên mở lại một nhóm đã hoàn tất không? Khi nào cần lưu riêng dữ liệu đến muộn?
-6. Nếu hai thread timeout và reply cuối cùng chạy đồng thời, cần bảo đảm bất biến gì?
-7. Tại sao publisher confirm ACK không chứng minh ba responder đã nhận hoặc xử lý?
-8. Vì sao shared reply queue với hai aggregator chỉ giữ state trong RAM có thể làm mất kết quả dù không mất message ở broker?
-9. Quorum 2/3 có đủ để tạo báo giá nếu Risk là responder bắt buộc không? Hãy viết release strategy phù hợp.
-10. Nếu worker đã gửi reply nhưng chưa ACK request rồi bị crash, những tình huống duplicate nào có thể xuất hiện?
-11. Cơ chế nào giúp khôi phục nhóm scatter-gather dở dang sau khi aggregator restart?
-12. Nếu kết quả gửi cho API caller đã hoàn tất, cần đo gì để phát hiện reply trễ, phản hồi thiếu và quá tải hệ thống?
+1. Why can a request sent via a fanout exchange to three queues produce 0, 1, 2, or more than 3 **reply messages**, yet at most 3 **unique responders** in the example?
+2. Which two distinct questions do `correlationId` and `responderId` answer?
+3. Why are three replicas consuming one Shipping queue not equivalent to Shipping/Tax/Risk all replying?
+4. Does `RabbitTemplate.convertSendAndReceive` aggregate multiple replies automatically? If not, what design is needed?
+5. If Risk's reply arrives right after the deadline, should a completed group be reopened? When should late data be recorded separately?
+6. If the timeout thread and final-reply thread run simultaneously, what invariant must be guaranteed?
+7. Why does a publisher confirm ACK not prove all three responders received or processed the request?
+8. Why can a shared reply queue with two in-memory aggregators lose results even when the broker loses no messages?
+9. Is a 2/3 quorum enough to issue a quote if Risk is a mandatory responder? Sketch an appropriate release strategy.
+10. If a worker sends a reply and crashes before ACKing the request, what duplicate scenarios can arise?
+11. What mechanism enables recovering in-progress scatter-gather groups after an aggregator restart?
+12. Once the API caller receives a completed result, what metrics must be monitored to detect late replies, missing responders, and system overload?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AMQP — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html)
 - [Spring AMQP — Reply Management for @RabbitListener](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html)

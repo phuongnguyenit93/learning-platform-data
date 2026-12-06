@@ -1,80 +1,80 @@
-# Kiểm soát đường dẫn và dữ liệu thực thi trong custom action
+# Controlling Paths and Execution Data in Custom Actions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
-1. Mô tả luồng dữ liệu từ template parameters đến custom action handler, workspace, output và log.
-2. Xác thực input ở backend bằng schema trước khi thực thi.
-3. Giới hạn thao tác file trong workspace bằng resolveSafeChildPath.
-4. Ngăn path traversal, Zip Slip, command injection và SSRF.
-5. Bảo vệ secrets, output, log và quyền thực thi.
-6. Kiểm thử custom action với các trường hợp tấn công và retry.
+After this lesson, you will be able to:
+1. Describe the data flow from template parameters to the custom action handler, workspace, outputs, and logs.
+2. Validate inputs on the backend using a schema before execution.
+3. Confine file operations to the workspace using `resolveSafeChildPath`.
+4. Prevent path traversal, Zip Slip, command injection, and SSRF.
+5. Protect secrets, outputs, logs, and execution permissions.
+6. Test custom actions against attack scenarios and retries.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Developer portal kết hợp Software Catalog, metadata ownership, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời tích hợp công cụ DevOps, quản lý danh tính và triển khai an toàn. Custom action có thể tạo repository, ghi file cấu hình, cấp tài nguyên cloud hoặc gọi pipeline. Vì action chạy ở backend và có thể sử dụng credential của tổ chức, kiểm soát đường dẫn và dữ liệu thực thi là một phần của ranh giới bảo mật của portal.
+> **DEVOPS_BACKSTAGE Context:** The developer portal combines the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience while integrating DevOps tools, identity management, and secure deployment. Custom actions can create repositories, write configuration files, provision cloud resources, or trigger pipelines. Because actions run on the backend and can use organizational credentials, controlling paths and execution data is part of the portal's security boundary.
 
-## 1. Custom action nằm ở đâu trong luồng thực thi?
+## 1. Where Do Custom Actions Fit in the Execution Flow?
 
-Software Template mô tả form parameters, các bước và input cho từng action. Người dùng nhập dữ liệu ở frontend; Scaffolder backend dựng step input, tìm action theo ID và gọi handler tương ứng.
+A Software Template defines form parameters, steps, and inputs for each action. Users enter data in the frontend; the Scaffolder backend constructs step inputs, looks up the action by ID, and invokes the corresponding handler.
 
 ```mermaid
 flowchart TD
-    USER[Người dùng điền form] --> PARAM[Template parameters]
-    PARAM --> TEMPLATE[Template steps và expressions]
+    USER[User fills out form] --> PARAM[Template parameters]
+    PARAM --> TEMPLATE[Template steps and expressions]
     TEMPLATE --> TASK[Scaffolder task]
     TASK --> ACTION[Custom action handler]
     ACTION --> INPUT[ctx.input]
-    ACTION --> WS[ctx.workspacePath và filesystem]
+    ACTION --> WS[ctx.workspacePath and filesystem]
     ACTION --> EXT[API / Git / cloud / process]
     ACTION --> OUT[ctx.output]
-    ACTION --> LOG[ctx.logger và task events]
+    ACTION --> LOG[ctx.logger and task events]
 ```
 
-Các vùng dữ liệu có mức tin cậy khác nhau:
+Different data sources carry different trust levels:
 
-| Nguồn | Ví dụ | Cách xử lý |
+| Source | Example | How to handle |
 | --- | --- | --- |
-| Người dùng | Tên service, namespace, repository, file path | Xem là untrusted input; validate ở backend |
-| Template author | Action ID, step input, biểu thức Nunjucks | Chỉ cho người được tin cậy tạo và cập nhật template |
-| Template source | File skeleton, script, metadata | Chỉ đọc từ SCM/source đã được kiểm soát |
-| Backend configuration | Host allowlist, credential reference, policy | Bảo vệ integrity; chỉ operator được thay đổi |
-| Secret | Git token, cloud token, registry credential | Chỉ cấp cho action cần dùng; không log hoặc output |
-| External response | API response, archive, file tải về | Xem là dữ liệu không tin cậy; kiểm tra trước khi ghi hoặc xử lý |
+| User | Service name, namespace, repository, file path | Treat as untrusted input; validate on backend |
+| Template author | Action ID, step inputs, Nunjucks expressions | Allow only trusted personnel to create and update templates |
+| Template source | Skeleton files, scripts, metadata | Read only from controlled SCM/sources |
+| Backend configuration | Host allowlists, credential references, policies | Protect integrity; modifiable only by operators |
+| Secret | Git token, cloud token, registry credential | Provide only to actions needing it; never log or output |
+| External response | API responses, archives, downloaded files | Treat as untrusted data; validate before writing or processing |
 
-Một giá trị có kiểu string hợp lệ vẫn có thể chứa path traversal, command fragment hoặc URL nguy hiểm. Schema xác nhận hình dạng dữ liệu; logic của action phải kiểm tra thêm phạm vi và ý nghĩa nghiệp vụ.
+A syntactically valid string can still contain path traversal, command fragments, or dangerous URLs. Schemas validate data shape; action logic must additionally validate scope and business semantics.
 
-## 2. Threat model của Scaffolder và custom action
+## 2. Threat Model of Scaffolder and Custom Actions
 
-Theo Backstage Threat Model, scaffolding jobs mặc định thực thi trực tiếp trên host machine, bao gồm cả custom action. Scaffolder thường có credential đủ quyền tạo repository hoặc thay đổi tài nguyên ở hệ thống bên ngoài. Template input do người dùng cung cấp có thể khiến hành động phá hủy tài nguyên do lỗi hoặc cố ý.
+According to the Backstage Threat Model, scaffolding jobs execute directly on the host machine by default, including custom actions. Scaffolder often holds credentials with privileges to create repositories or modify resources in external systems. User-supplied template inputs can cause an action to destroy resources accidentally or maliciously.
 
-Điều này dẫn tới ba nguyên tắc:
+This leads to three principles:
 
-1. Custom action là mã backend có quyền của tiến trình Scaffolder; không xem nó như một sandbox riêng.
-2. Template, module và package action phải được review như mã có thể thực thi.
-3. Quyền của backend phải được giới hạn và action phải kiểm tra từng resource/action trước khi tạo side effect.
+1. Custom actions are backend code holding the privileges of the Scaffolder process; do not treat them as an isolated sandbox.
+2. Templates, modules, and action packages must be reviewed like executable code.
+3. Backend privileges must be scoped down, and actions must validate every resource/action before causing side effects.
 
-Backstage dùng một closed interpreter cho biểu thức template Nunjucks để không cho template truy cập trực tiếp Node.js process. Điều đó không biến custom action thành mã an toàn tự động: handler vẫn chạy trong backend process và có thể dùng filesystem, network, config hoặc credential được inject.
+Backstage uses a closed interpreter for Nunjucks template expressions to prevent templates from directly accessing the Node.js process. That does not automatically make custom actions safe: handlers still run inside the backend process and can use the filesystem, network, configuration, or injected credentials.
 
-Nếu cần cách ly mạnh hơn, cân nhắc chạy Scaffolder worker trong container hoặc workload riêng với filesystem mount, network egress và service account giới hạn. Tách deployment giảm phạm vi ảnh hưởng; nó không thay thế việc validate input và kiểm tra quyền trong action.
+If stronger isolation is required, consider running Scaffolder workers in dedicated containers or workloads with restricted filesystem mounts, network egress, and service accounts. Separating deployments reduces blast radius; it does not replace input validation and permission checks inside actions.
 
-## 3. Xác thực input ở backend
+## 3. Validating Input on the Backend
 
-### 3.1. Form schema không phải hàng rào bảo mật duy nhất
+### 3.1. Form Schemas Are Not the Only Security Barrier
 
-Template parameters thường dùng JSON Schema để dựng form. Các thuộc tính như required, enum, minLength, maxLength và ui:options giúp trải nghiệm nhập liệu tốt hơn. Nhưng dữ liệu cuối cùng vẫn cần được kiểm tra ở action handler.
+Template parameters typically use JSON Schema to render forms. Properties such as `required`, `enum`, `minLength`, `maxLength`, and `ui:options` improve the input experience. However, final data must still be validated in the action handler.
 
-Lý do:
+Reasons:
 
-- Template có thể được gọi qua API hoặc dry-run.
-- Template author có thể thay đổi step input.
-- Nhiều template có thể gọi cùng một action.
-- Giá trị có thể được tạo bởi expression hoặc step output, không nhất thiết do người dùng gõ trực tiếp.
-- Một action có thể được gọi từ template khác sau này.
+- Templates can be invoked via API or dry-run.
+- Template authors can modify step inputs.
+- Multiple templates can call the same action.
+- Values can be produced by expressions or step outputs rather than typed directly by users.
+- An action may be reused by other templates in the future.
 
-Vì vậy, custom action phải tự định nghĩa schema.input và kiểm tra quy tắc nghiệp vụ trong handler.
+Therefore, custom actions must define their own `schema.input` and enforce business rules inside the handler.
 
-### 3.2. Schema với Zod
+### 3.2. Schemas with Zod
 
-Backstage hỗ trợ Zod schema cho input và output của custom action. Ví dụ action tạo một file cấu hình YAML bên trong workspace:
+Backstage supports Zod schemas for custom action inputs and outputs. Example action creating a YAML configuration file inside the workspace:
 
 ```ts
 import { resolveSafeChildPath } from '@backstage/backend-plugin-api';
@@ -119,45 +119,45 @@ export const createConfigFileAction = () =>
   });
 ```
 
-Ví dụ này kết hợp nhiều lớp kiểm soát:
+This example combines several layers of control:
 
-- Action chỉ chấp nhận file nằm dưới thư mục config.
-- Path có giới hạn độ dài và phần mở rộng YAML.
-- Các segment rỗng, dấu chấm và dấu hai chấm traversal bị từ chối.
-- resolveSafeChildPath kiểm tra path con nằm trong workspace.
-- writeFile với flag wx từ chối ghi đè file đã tồn tại.
-- Output chỉ trả relative path, không trả nội dung file hoặc secret.
+- The action accepts only files under the `config` directory.
+- Paths have length limits and YAML extensions.
+- Empty segments, single-dot, and double-dot traversal segments are rejected.
+- `resolveSafeChildPath` verifies the child path resides inside the workspace.
+- `writeFile` with flag `wx` refuses to overwrite existing files.
+- Output returns only the relative path, not file contents or secrets.
 
-Schema là một hợp đồng input có kiểu dữ liệu. Các điều kiện như quyền tạo file, thư mục được phép, tên namespace hoặc quyền publish vẫn cần được kiểm tra trong handler.
+A schema is a typed input contract. Conditions such as file creation permissions, allowed directories, namespace names, or publishing rights still need enforcement in the handler.
 
-### 3.3. Allowlist thay vì blacklist
+### 3.3. Allowlists Over Blacklists
 
-Ưu tiên định nghĩa giá trị hợp lệ:
+Prefer defining permitted values:
 
-- Namespace chỉ thuộc danh sách namespace được quản trị.
-- Environment chỉ gồm development, staging hoặc production đã cấu hình.
-- Repository host chỉ nằm trong SCM integration được phê duyệt.
-- File path chỉ nằm trong thư mục action cần quản lý.
-- Resource type chỉ gồm loại mà action thực sự hỗ trợ.
+- Namespaces restricted to an admin-managed list.
+- Environments restricted to configured `development`, `staging`, or `production`.
+- Repository hosts restricted to approved SCM integrations.
+- File paths restricted to the directory managed by the action.
+- Resource types restricted to those genuinely supported by the action.
 
-Không dựa vào một danh sách blacklist các chuỗi như ../, ;, && hoặc $(). Những chuỗi nguy hiểm có nhiều cách mã hóa và biểu diễn khác nhau.
+Do not rely on a blacklist of strings such as `../`, `;`, `&&`, or `$()`. Dangerous strings have many alternative encodings and representations.
 
-### 3.4. Giới hạn kích thước và độ phức tạp
+### 3.4. Size and Complexity Limits
 
-Input string có thể quá lớn, object có thể có quá nhiều phần tử và archive có thể giải nén thành hàng triệu file. Hãy giới hạn độ dài string, số phần tử array, kích thước file, số entry và tổng dung lượng sau giải nén, độ sâu thư mục, timeout và concurrency. Từ chối dữ liệu vượt giới hạn trước khi cấp phát bộ nhớ lớn hoặc tạo process; với dữ liệu streaming, áp dụng giới hạn trong lúc đọc chứ không chỉ kiểm tra sau khi tải xong.
+Input strings can be oversized, objects can hold excessive items, and archives can unpack millions of files. Bound string lengths, array item counts, file sizes, entry counts, total uncompressed sizes, directory depths, timeouts, and concurrency. Reject oversized data before allocating large buffers or spawning processes; for streaming data, enforce limits while reading rather than checking only after download completes.
 
-## 4. Bảo vệ filesystem và workspace path
+## 4. Protecting the Filesystem and Workspace Paths
 
-### 4.1. Luôn dùng resolveSafeChildPath
+### 4.1. Always Use `resolveSafeChildPath`
 
-Không nối path bằng string hoặc chỉ dùng path.join:
+Never concatenate paths with strings or rely solely on `path.join`:
 
 ```ts
-// Không an toàn: input có thể chứa ../../ hoặc path tuyệt đối.
+// Unsafe: input may contain ../../ or an absolute path.
 const targetPath = ctx.workspacePath + '/' + ctx.input.filename;
 ```
 
-Dùng helper của Backstage:
+Use Backstage's helper:
 
 ```ts
 import { resolveSafeChildPath } from '@backstage/backend-plugin-api';
@@ -168,83 +168,83 @@ const targetPath = resolveSafeChildPath(
 );
 ```
 
-Helper này được thiết kế để bảo vệ thao tác file khỏi path traversal ra ngoài thư mục gốc. Hãy dùng nó cho mọi path lấy từ input, template parameter, external response hoặc archive entry. Các thao tác read, copy, move, delete, chmod và extract cũng cần giới hạn trong workspace hoặc thư mục được cho phép.
+This helper is designed to protect file operations against path traversal outside the root directory. Use it for every path derived from input, template parameters, external responses, or archive entries. Read, copy, move, delete, chmod, and extract operations must also stay confined to the workspace or permitted directories.
 
-### 4.2. Không tin path đã qua frontend
+### 4.2. Do Not Trust Frontend-Validated Paths
 
-| Input | Rủi ro |
+| Input | Risk |
 | --- | --- |
 | `../../etc/passwd` | Relative path traversal |
 | `/etc/passwd` | Absolute path |
 | `C:\Windows\win.ini` | Windows drive path |
 | `\\server\share\file` | UNC path |
-| `config/../../outside.yml` | Traversal ở segment giữa |
-| `%2e%2e/%2e%2e/file` | Encoded traversal nếu decode không đúng cách |
-| `config/link/file.yml` | Symlink trong workspace có thể trỏ ra ngoài |
-| `config/new-link.yml` | Dangling symlink có thể trỏ tới file ngoài chưa tồn tại |
+| `config/../../outside.yml` | Traversal in middle segment |
+| `%2e%2e/%2e%2e/file` | Encoded traversal if decoded improperly |
+| `config/link/file.yml` | Symlink inside workspace may point outside |
+| `config/new-link.yml` | Dangling symlink may point to non-existent external file |
 
-Không decode input nhiều lần hoặc normalize ở nhiều tầng theo các quy tắc khác nhau. Xác định một dạng canonical, validate và chỉ sau đó mới chuyển thành filesystem path.
+Do not decode inputs multiple times or normalize across multiple layers with differing rules. Establish one canonical form, validate it, and only then convert it to a filesystem path.
 
-### 4.3. Symlink và hard link
+### 4.3. Symlinks and Hard Links
 
-Path traversal không chỉ đến từ dấu ../. Một thư mục hoặc file trong workspace có thể là symbolic link trỏ ra ngoài. Nếu action ghi vào đường dẫn con thông qua symlink, thao tác có thể tác động tới file ngoài workspace.
+Path traversal does not come solely from `../`. A directory or file inside the workspace can be a symbolic link pointing outside. If an action writes to a child path through a symlink, the operation can affect files outside the workspace.
 
-Cần:
+Ensure you:
 
-- Dùng phiên bản Backstage đã bao gồm bản vá cho resolveSafeChildPath.
-- Kiểm tra symlink và dangling symlink trong workspace trước các thao tác nhạy cảm.
-- Không tạo symlink từ input người dùng.
-- Không cho phép action ghi vào thư mục chứa symlink do nguồn template không tin cậy tạo ra.
-- Với thao tác ghi có rủi ro cao, cân nhắc workspace/container dùng một lần và filesystem mount chỉ cho phép vùng cần thiết.
-- Test path có symlink chain, dangling symlink và hard link trên nền tảng triển khai thực tế.
+- Use a Backstage version containing the patches for `resolveSafeChildPath`.
+- Check for symlinks and dangling symlinks inside the workspace before sensitive operations.
+- Never create symlinks from user input.
+- Never let actions write into directories containing symlinks created by untrusted template sources.
+- For high-risk write operations, consider single-use workspaces/containers and filesystem mounts restricted strictly to required areas.
+- Test paths containing symlink chains, dangling symlinks, and hard links on the actual deployment OS.
 
-Một advisory của Backstage năm 2026 mô tả lỗi symlink-chain và dangling-symlink bypass trong resolveSafeChildPath (CVE-2026-24047, GHSA-2p49-45hj-7mc9). Metadata advisory liệt kê @backstage/cli-common phiên bản đến 0.1.16 bị ảnh hưởng và từ 0.1.17 đã vá; phần mô tả cũng nói tới helper được dùng trong backend-plugin-api. Vì package resolution phụ thuộc Backstage release, hãy kiểm tra advisory và dependency tree thực tế để bảo đảm bản vá được đưa vào dependency đang chạy. Không coi việc gọi helper là đủ nếu lockfile còn phiên bản bị ảnh hưởng.
+A 2026 Backstage advisory described a symlink-chain and dangling-symlink bypass in `resolveSafeChildPath` (`CVE-2026-24047`, `GHSA-2p49-45hj-7mc9`). Advisory metadata lists `@backstage/cli-common` versions up to `0.1.16` as affected and `0.1.17` onward as patched; the description also mentions the helper used in `backend-plugin-api`. Because package resolution depends on the Backstage release, check the advisory and your actual dependency tree to confirm the patch is included in running dependencies. Do not treat calling the helper as sufficient if the lockfile still pins an affected version.
 
-### 4.4. Archive extraction và Zip Slip
+### 4.4. Archive Extraction and Zip Slip
 
-Nếu action tải hoặc giải nén ZIP/TAR, mỗi archive entry là dữ liệu không tin cậy. Một entry có tên ../../outside.txt có thể ghi file ra ngoài thư mục đích nếu thư viện extract không kiểm tra.
+If an action downloads or extracts ZIP/TAR archives, every archive entry is untrusted data. An entry named `../../outside.txt` can write files outside the target directory if the extraction library fails to validate it.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Đặt giới hạn kích thước archive nén và tổng kích thước sau giải nén.
-2. Giới hạn số entry và độ sâu thư mục.
-3. Từ chối absolute path, drive path, UNC path và segment .. trong entry.
-4. Dùng resolveSafeChildPath cho từng entry trước khi ghi.
-5. Từ chối symlink, hard link, device file và entry đặc biệt nếu use case không cần.
-6. Kiểm tra duplicate path và file ghi đè.
-7. Giải nén trong workspace/container tạm với quyền filesystem tối thiểu.
-8. Chỉ chuyển file sang vị trí tiếp theo sau khi xác nhận kết quả.
+1. Cap compressed archive size and total uncompressed size.
+2. Cap entry counts and directory depth.
+3. Reject absolute paths, drive paths, UNC paths, and `..` segments in entries.
+4. Run `resolveSafeChildPath` on each entry before writing.
+5. Reject symlinks, hard links, device files, and special entries unless required by the use case.
+6. Check for duplicate paths and file overwrites.
+7. Extract inside a temporary workspace/container with minimal filesystem permissions.
+8. Move files to the next location only after validating the outcome.
 
-Không giả định thư viện giải nén đã an toàn chỉ vì nó tự động loại bỏ một số path traversal pattern. Hãy kiểm tra phiên bản, cấu hình và hành vi với archive thử nghiệm.
+Never assume an extraction library is safe simply because it strips certain path traversal patterns automatically. Verify version, configuration, and behavior using test archives.
 
-### 4.5. Không để input chọn tùy ý file hệ thống
+### 4.5. Do Not Let Inputs Pick Arbitrary Host Paths
 
-Custom action không nên nhận sourcePath hoặc destinationPath tùy ý rồi đọc/ghi trên toàn host. Thay vào đó:
+Custom actions should not accept arbitrary `sourcePath` or `destinationPath` values and read/write across the host. Instead:
 
-- Chọn thư mục gốc cố định từ cấu hình backend.
-- Chỉ cho phép các thư mục con có tên nằm trong allowlist.
-- Dùng workspace hoặc temporary directory của action khi có thể.
-- Mount thư mục chứa credential, socket, SSH key và config host ở chế độ không truy cập được.
-- Không trả file hệ thống hoặc nội dung secret qua action output.
+- Choose a fixed root directory from backend configuration.
+- Allow only subdirectories listed in an allowlist.
+- Use the action's workspace or temporary directory whenever possible.
+- Mount directories holding credentials, sockets, SSH keys, and host configs so they are inaccessible.
+- Never return host files or secret contents via action outputs.
 
-ctx.workspacePath là thư mục làm việc của một template run; createTemporaryDirectory có thể tạo thư mục tạm cho dữ liệu trung gian. Temporary directory cũng cần được quản lý vòng đời và giới hạn dung lượng.
+`ctx.workspacePath` is the working directory of a single template run; `createTemporaryDirectory` can create temporary directories for intermediate data. Temporary directories also require lifecycle management and storage limits.
 
-## 5. Kiểm soát command và process execution
+## 5. Controlling Command and Process Execution
 
-Một custom action có thể cần chạy CLI như git, kubectl, helm hoặc công cụ nội bộ. Nếu nối input vào command string rồi chạy qua shell, action có nguy cơ command injection.
+A custom action may need to invoke CLIs such as `git`, `kubectl`, `helm`, or internal tools. Interpolating input into a command string and running it via a shell exposes the action to command injection.
 
-### 5.1. Không nội suy input vào shell command
+### 5.1. Do Not Interpolate Input into Shell Commands
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```ts
-// Không dùng input người dùng trong shell command string.
+// Never put user input into a shell command string.
 exec('kubectl apply -f ' + ctx.input.manifest);
 ```
 
-Nếu input chứa dấu nháy, shell metacharacter hoặc command substitution, nó có thể thay đổi ý nghĩa lệnh.
+If input contains quotes, shell metacharacters, or command substitutions, it can alter command execution.
 
-Nếu phải chạy process, ưu tiên API nhận executable và argv riêng như execFile hoặc spawn với shell tắt:
+When running processes, prefer APIs accepting the executable and `argv` separately, such as `execFile` or `spawn` with `shell` disabled:
 
 ```ts
 import { execFile } from 'node:child_process';
@@ -268,48 +268,48 @@ await execFileAsync(
 );
 ```
 
-Ví dụ vẫn cần validate namespace theo allowlist và xác nhận manifest path hợp lệ. execFile tách argv khỏi shell parsing, nhưng không làm cho executable hoặc mọi tham số tự động an toàn.
+This example still requires validating `namespace` against an allowlist and confirming `manifestPath` is valid. `execFile` separates `argv` from shell parsing, but it does not automatically make arbitrary executables or arguments safe.
 
-### 5.2. Quy tắc khi chạy process
+### 5.2. Rules When Spawning Processes
 
-- Ưu tiên SDK/API thay vì gọi shell.
-- Executable phải cố định hoặc nằm trong allowlist.
-- Không cho người dùng nhập executable, script path hoặc command string tùy ý.
-- Truyền arguments dưới dạng array.
-- Đặt shell false.
-- Đặt timeout, maxBuffer và giới hạn concurrency.
-- Chỉ truyền biến môi trường cần thiết.
-- Không truyền token trong command line vì có thể xuất hiện trong process listing hoặc diagnostic.
-- Đặt cwd trong workspace đã xác minh.
-- Kiểm tra exit code và chuẩn hóa lỗi trả về.
-- Không log stdout/stderr nguyên văn nếu có thể chứa credential hoặc dữ liệu nhạy cảm.
+- Prefer SDKs/APIs over invoking shells.
+- The executable must be fixed or in an allowlist.
+- Never allow users to input arbitrary executables, script paths, or command strings.
+- Pass arguments as an array.
+- Set `shell: false`.
+- Set `timeout`, `maxBuffer`, and concurrency limits.
+- Pass only required environment variables.
+- Never pass tokens on the command line, as they can appear in process listings or diagnostics.
+- Set `cwd` inside a verified workspace.
+- Check exit codes and normalize returned errors.
+- Do not log raw stdout/stderr if it could contain credentials or sensitive data.
 
-Nếu CLI có hỗ trợ stdin để nhận secret, ưu tiên cách đó hơn command argument. Dù vậy, vẫn phải giới hạn quyền của process và môi trường chạy.
+If a CLI supports reading secrets from `stdin`, prefer that over command arguments. Even then, restrict process privileges and the execution environment.
 
-### 5.3. Tránh chạy script từ template không tin cậy
+### 5.3. Avoid Running Scripts from Untrusted Templates
 
-Không cho action tự động chạy script mà người dùng có thể tải lên hoặc tạo trong workspace nếu chưa review. Một script có thể đọc file cấu hình, lấy credential từ environment hoặc mở network connection.
+Never let an action automatically run scripts uploaded or generated in the workspace by users without review. A script can read configuration files, harvest environment credentials, or open network connections.
 
-Nếu use case cần build/test mã nguồn do người dùng tạo, hãy chạy trong build worker riêng, container không đặc quyền; không mount Docker socket/host filesystem; dùng service account tối thiểu; hạn chế network egress, thời gian chạy và retention workspace.
+If a use case requires building/testing user-generated code, run it in an isolated build worker inside an unprivileged container; do not mount Docker sockets or host filesystems; use a least-privilege service account; and constrain network egress, runtime duration, and workspace retention.
 
-## 6. Kiểm soát URL, network và SSRF
+## 6. Controlling URLs, Networking, and SSRF
 
-Custom action có thể nhận repository URL, webhook URL, artifact URL hoặc endpoint của hệ thống nội bộ. Nếu cho phép URL tùy ý, action có thể bị lợi dụng để gọi localhost, private network hoặc cloud metadata endpoint.
+Custom actions may accept repository URLs, webhook URLs, artifact URLs, or internal system endpoints. Allowing arbitrary URLs enables actions to be abused to hit `localhost`, private networks, or cloud metadata endpoints.
 
-### 6.1. Allowlist host và protocol
+### 6.1. Host and Protocol Allowlists
 
-Với action gọi API ngoài:
+For actions calling external APIs:
 
-- Chỉ chấp nhận HTTPS trừ khi có ngoại lệ được duyệt.
-- Parse URL bằng URL API, không kiểm tra bằng prefix string.
-- So sánh hostname với allowlist chính xác.
-- Giới hạn port theo dịch vụ.
-- Không chấp nhận username/password nhúng trong URL.
-- Không tự động theo redirect tới host chưa được kiểm tra.
-- Kiểm tra mọi redirect và địa chỉ IP đích.
-- Chặn loopback, link-local, private ranges và cloud metadata endpoints nếu use case không cần.
+- Accept HTTPS only unless an approved exception exists.
+- Parse URLs with the `URL` API, not prefix string checks.
+- Match hostnames against an exact allowlist.
+- Restrict ports per service.
+- Reject URLs with embedded usernames/passwords.
+- Never automatically follow redirects to unvalidated hosts.
+- Validate all redirects and destination IP addresses.
+- Block loopback, link-local, private ranges, and cloud metadata endpoints unless required by the use case.
 
-Ví dụ kiểm tra ban đầu:
+Initial check example:
 
 ```ts
 const url = new URL(ctx.input.endpoint);
@@ -324,21 +324,21 @@ if (
 }
 ```
 
-Đây mới là bước allowlist cơ bản. Với hệ thống nhạy cảm, cần kiểm soát DNS resolution, redirect và network egress ở tầng hạ tầng để giảm DNS rebinding và SSRF.
+This is only the initial allowlist step. For sensitive systems, control DNS resolution, redirects, and network egress at the infrastructure layer to mitigate DNS rebinding and SSRF.
 
-### 6.2. Dùng integration và URL Reader đã cấu hình
+### 6.2. Use Configured Integrations and URL Reader
 
-Nếu action cần đọc SCM hoặc tài liệu, ưu tiên Backstage integrations và UrlReaderService với allowlist provider đã cấu hình thay vì tự fetch URL bất kỳ. Kiểm tra host, repo, branch, path và quyền truy cập trước khi chuyển URL vào HTTP client, git clone hoặc archive extractor.
+If an action needs to read SCM or documentation, prefer Backstage integrations and `UrlReaderService` with configured provider allowlists over fetching arbitrary URLs. Validate host, repo, branch, path, and access permissions before passing URLs to HTTP clients, `git clone`, or archive extractors.
 
-## 7. Bảo vệ secrets, outputs và logs
+## 7. Protecting Secrets, Outputs, and Logs
 
-### 7.1. Secrets không phải template parameters thông thường
+### 7.1. Secrets Are Not Ordinary Template Parameters
 
-Không yêu cầu người dùng dán token vào form parameter nếu có thể dùng secret management hoặc credential của user.
+Do not ask users to paste tokens into form parameters when secret management or user credentials can be used.
 
-Backstage hỗ trợ scaffolder.defaultEnvironment.secrets. Secret được resolve từ environment variables và truy cập trong action step qua expression environment.secrets. Chúng chỉ có ở backend action, không hiển thị trong frontend form; Backstage tự động mask secret trong log.
+Backstage supports `scaffolder.defaultEnvironment.secrets`. Secrets are resolved from environment variables and accessed in action steps via the `environment.secrets` expression. They exist only in backend actions, do not appear in frontend forms, and Backstage automatically masks them in logs.
 
-Ví dụ:
+Example:
 
 ```yaml
 scaffolder:
@@ -348,7 +348,7 @@ scaffolder:
       DEPLOY_TOKEN: ${DEPLOY_TOKEN}
 ```
 
-Template chuyển secret cho action cần sử dụng:
+The template passes the secret to the action that needs it:
 
 ```yaml
 steps:
@@ -360,20 +360,20 @@ steps:
       artifactName: ${{ parameters.artifactName }}
 ```
 
-Trong handler, token sẽ xuất hiện trong input đã được khai báo schema. Hãy xử lý nó như secret ngay từ đầu.
+In the handler, `token` appears in the schema-declared input. Treat it as a secret from the start.
 
-### 7.2. Không log secret hoặc raw input
+### 7.2. Do Not Log Secrets or Raw Input
 
-Không viết:
+Avoid writing:
 
 ```ts
 ctx.logger.info('Action input', ctx.input);
 ctx.logger.info('Token', ctx.input.token);
 ```
 
-Masking giúp giảm rủi ro log lộ giá trị secret đã nhận diện, nhưng không thay thế việc tránh log. Secret có thể bị biến đổi, encode, cắt chuỗi hoặc đưa vào error message khiến cơ chế masking không nhận diện được.
+Masking reduces the risk of logs leaking recognized secret values, but does not replace avoiding logging them altogether. Secrets can be transformed, encoded, truncated, or embedded in error messages where masking fails to recognize them.
 
-Nên log metadata an toàn:
+Log safe metadata instead:
 
 ```ts
 ctx.logger.info('Publishing artifact', {
@@ -382,100 +382,100 @@ ctx.logger.info('Publishing artifact', {
 });
 ```
 
-Không ghi token, password, private key, authorization header, connection string hoặc payload nhạy cảm.
+Never log tokens, passwords, private keys, authorization headers, connection strings, or sensitive payloads.
 
-### 7.3. Outputs là dữ liệu có thể được truyền tiếp
+### 7.3. Outputs Are Data Passed Downstream
 
-ctx.output đưa dữ liệu của action vào step output để template hoặc step sau sử dụng. Vì vậy, không output:
+`ctx.output` passes action data to template outputs or subsequent steps. Therefore, never output:
 
-- Access token hoặc refresh token.
-- Private key hoặc password.
-- Nội dung file cấu hình có secret.
-- HTTP response chứa credential.
-- Error stack hoặc command line có secret.
+- Access tokens or refresh tokens.
+- Private keys or passwords.
+- Contents of configuration files containing secrets.
+- HTTP responses containing credentials.
+- Error stacks or command lines containing secrets.
 
-Chỉ output dữ liệu cần thiết, ví dụ repository URL, entity reference, resource ID hoặc relative path. Định nghĩa schema.output và giới hạn output size.
+Output only required data, such as repository URLs, entity references, resource IDs, or relative paths. Define `schema.output` and cap output size.
 
-### 7.4. Task recovery và secret retention
+### 7.4. Task Recovery and Secret Retention
 
-Khi bật task recovery, Scaffolder giữ secrets cho đến khi task ở trạng thái terminal (completed/failed) để có thể tiếp tục xử lý sau restart. Step outputs cũng được khôi phục cho step tiếp theo. Vì vậy:
+When task recovery is enabled, Scaffolder retains secrets until a task reaches a terminal state (`completed`/`failed`) so execution can resume after a restart. Step outputs are also restored for subsequent steps. Therefore:
 
-- Không output secret để tránh đưa secret vào luồng dữ liệu step.
-- Giới hạn người được đọc task và task logs.
-- Xác định thời gian retention của task/event và workspace.
-- Không bật workspace serialization nếu chưa cần.
-- Dùng credential ngắn hạn và quyền hẹp.
-- Đảm bảo task thất bại cuối cùng được cleanup và secret hết vòng đời.
+- Never output secrets so secrets do not enter step data streams.
+- Restrict who can read tasks and task logs.
+- Define retention periods for tasks/events and workspaces.
+- Do not enable workspace serialization unless needed.
+- Use short-lived, narrowly scoped credentials.
+- Ensure failed tasks are eventually cleaned up and secrets expire cleanly.
 
-Workspace serialization là tính năng cấu hình riêng; task recovery không tự động lưu filesystem workspace nếu chưa cài workspace provider.
+Workspace serialization is configured separately; task recovery does not automatically persist workspace filesystems unless a workspace provider is configured.
 
-## 8. Authorization cho template và action
+## 8. Authorization for Templates and Actions
 
-### 8.1. Giới hạn ai được tạo hoặc sửa Template
+### 8.1. Restrict Who Can Create or Edit Templates
 
-Backstage Threat Model khuyến nghị kiểm soát quyền tạo/cập nhật template cho nhóm đáng tin cậy. Template chứa các action chạy trên backend host; một thay đổi nhỏ trong step input có thể làm action tạo hoặc xóa tài nguyên.
+The Backstage Threat Model recommends restricting template creation/updates to trusted groups. Templates contain actions executed on the backend host; a minor change in step inputs can cause an action to create or delete resources.
 
-Với DEVOPS_BACKSTAGE:
+For DEVOPS_BACKSTAGE:
 
-- Chỉ ingest Template từ repository hoặc entity provider được tin cậy.
-- Hạn chế quyền đăng ký, sửa và xóa Template.
-- Không cho phép người dùng tùy ý đăng ký Template entity từ nguồn không kiểm soát.
-- Review mọi thay đổi action, input, credential mapping và publish target.
-- Gắn owner rõ ràng cho từng template.
+- Ingest Templates only from trusted repositories or entity providers.
+- Restrict Template registration, editing, and deletion permissions.
+- Do not allow users to register arbitrary Template entities from uncontrolled sources.
+- Review every change to actions, inputs, credential mappings, and publish targets.
+- Assign a clear owner to every template.
 
-### 8.2. Dùng Scaffolder Permission Framework
+### 8.2. Use the Scaffolder Permission Framework
 
-Scaffolder cung cấp permission để kiểm soát task creation, task read/cancel, template parameter/step read và action execution. Có thể dùng actionExecutePermission để hạn chế action theo ID hoặc theo input condition.
+Scaffolder provides permissions controlling task creation, task read/cancel, template parameter/step reads, and action execution. `actionExecutePermission` can restrict actions by ID or by input conditions.
 
-Trong cấu hình mặc định, tất cả internal users được phép execute template. Nếu chính sách của tổ chức yêu cầu giới hạn người dùng, operator cần bật và cấu hình Permission Framework ở backend; không giả định action nhạy cảm tự bị chặn chỉ vì template không hiển thị trên frontend.
+In default configuration, all internal users are permitted to execute templates. If organizational policy requires restricting users, operators must enable and configure the Permission Framework on the backend; do not assume sensitive actions are blocked merely because a template is hidden on the frontend.
 
-Ví dụ về chính sách:
+Example policy rules:
 
-- Developer có thể chạy action tạo repository trong namespace được cấp quyền.
-- Chỉ Platform Engineering được chạy action tạo production resource.
-- Action xóa hoặc cập nhật resource hiện hữu cần nhóm quyền riêng.
-- Một số parameter/step được đánh dấu tag secret và chỉ người có quyền mới đọc được.
-- Task read/cancel được giới hạn theo creator hoặc nhóm vận hành.
+- Developers may run actions creating repositories in approved namespaces.
+- Only Platform Engineering may run actions provisioning production resources.
+- Actions deleting or updating existing resources require a separate permission group.
+- Certain parameters/steps tagged `secret` are readable only by authorized roles.
+- Task read/cancel is restricted to creators or operations teams.
 
-Một số permission/action condition được tài liệu Backstage hiện hành export từ alpha entry point. Kiểm tra API stage và version của Backstage trước khi sử dụng trong production.
+Some permissions/action conditions in current Backstage documentation are exported from alpha entry points. Check the API stage and Backstage version before using them in production.
 
-Không chỉ ẩn button hoặc template card ở frontend. Permission phải được cấu hình trong backend policy. Lọc giao diện chỉ ảnh hưởng khả năng khám phá template, không phải authorization.
+Do not rely on hiding buttons or template cards on the frontend. Permissions must be configured in backend policy. UI filtering affects template discoverability, not authorization.
 
-### 8.3. requireScmUserCredentials không bảo vệ mọi custom action
+### 8.3. `requireScmUserCredentials` Does Not Protect Every Custom Action
 
-Backstage có cấu hình scaffolder.requireScmUserCredentials cho một số built-in GitHub, GitLab, Bitbucket và Azure DevOps actions. Cấu hình này yêu cầu các action được hỗ trợ dùng credential do user cung cấp.
+Backstage provides `scaffolder.requireScmUserCredentials` for certain built-in GitHub, GitLab, Bitbucket, and Azure DevOps actions. This setting requires supported actions to use user-provided credentials.
 
-Tài liệu Backstage nêu rõ custom action và SCM reader không nhận user token không bị ảnh hưởng bởi tùy chọn đó. Vì vậy, custom action phải tự thiết kế credential model và authorization phù hợp; không giả định bật requireScmUserCredentials đã bảo vệ tất cả custom action.
+Backstage documentation notes that custom actions and SCM readers not accepting user tokens are unaffected by this option. Therefore, custom actions must design their own credential models and authorization; do not assume enabling `requireScmUserCredentials` protects all custom actions.
 
-### 8.4. Phân biệt identity và quyền ở hệ thống đích
+### 8.4. Distinguish Identity from Target System Permissions
 
-Backstage permission xác định người dùng được gọi action nào. Nó không tự động giới hạn OAuth token hoặc service account mà action dùng tại Git, cloud hoặc Kubernetes.
+Backstage permissions determine which users can invoke which actions. They do not automatically constrain OAuth tokens or service accounts used by the action against Git, cloud, or Kubernetes.
 
-Ví dụ, user có quyền chạy action deploy development nhưng backend token có quyền quản trị toàn bộ production. Nếu action không kiểm tra environment và resource scope, token backend có thể biến một thao tác được phép thành hành động vượt quyền.
+For instance, a user has permission to run a development deploy action, while the backend token holds full production admin privileges. If the action does not check environment and resource scope, the backend token can turn a permitted operation into privilege escalation.
 
-Hãy kiểm tra cả hai lớp:
+Verify both layers:
 
-1. Backstage policy: ai được chạy action, với input/resource nào?
-2. Provider IAM/OAuth: credential của action được phép thao tác trên project, repository, namespace và environment nào?
+1. Backstage policy: who can run the action, with which inputs/resources?
+2. Provider IAM/OAuth: which projects, repositories, namespaces, and environments can the action's credential operate on?
 
-## 9. Side effect, retry và idempotency
+## 9. Side Effects, Retries, and Idempotency
 
-Custom action có thể tạo repository, cấp cloud resource, mở pull request hoặc trigger deployment. Những thao tác này có side effect bên ngoài workspace.
+Custom actions may create repositories, provision cloud resources, open pull requests, or trigger deployments. These operations have side effects outside the workspace.
 
-Task có thể được retry thủ công hoặc recovery sau khi worker restart. Một action có thể chạy lại nếu side effect đã thành công nhưng task chưa kịp ghi nhận step hoàn tất.
+Tasks can be retried manually or recovered after a worker restart. An action may run again if a side effect succeeded before the task persisted step completion.
 
-Do đó:
+Therefore:
 
-- Thiết kế action idempotent.
-- Dùng idempotency key hoặc resource name ổn định.
-- Kiểm tra resource đã tồn tại trước khi tạo.
-- Dùng ctx.checkpoint cho thao tác cần tránh chạy lại khi task recovery.
-- Lưu resource ID cần thiết để cleanup hoặc resume.
-- Xác định hành vi khi step sau thất bại.
-- Có action bù trừ/cleanup nếu template tạo nhiều tài nguyên.
-- Không coi retry là một lần chạy mới chắc chắn chưa tạo side effect.
+- Design actions to be idempotent.
+- Use idempotency keys or deterministic resource names.
+- Check whether a resource already exists before creating it.
+- Use `ctx.checkpoint` for operations that must not re-run during task recovery.
+- Persist resource IDs needed for cleanup or resumption.
+- Define behavior when a subsequent step fails.
+- Provide compensating/cleanup actions if a template provisions multiple resources.
+- Never assume a retry is a fresh run guaranteed to have caused no prior side effects.
 
-Ví dụ khái quát dùng checkpoint:
+Conceptual checkpoint example:
 
 ```ts
 const result = await ctx.checkpoint?.({
@@ -492,15 +492,15 @@ const result = await ctx.checkpoint?.({
 ctx.output('resourceId', result?.id);
 ```
 
-Checkpoint cần key duy nhất trong phạm vi task. Nếu thay đổi cấu trúc dữ liệu được lưu, hãy version key để tránh đọc lại kết quả checkpoint có shape cũ.
+Checkpoints require unique keys within a task scope. If the stored data shape changes, version the key to avoid reading cached checkpoint results with an obsolete shape.
 
-## 10. Kiểm thử security cho custom action
+## 10. Security Testing for Custom Actions
 
-### 10.1. Unit test với mock action context
+### 10.1. Unit Testing with Mock Action Context
 
-Backstage cung cấp createMockActionContext từ @backstage/plugin-scaffolder-node-test-utils. Có thể tạo workspace tạm bằng createMockDirectory từ @backstage/backend-test-utils.
+Backstage provides `createMockActionContext` from `@backstage/plugin-scaffolder-node-test-utils`. Temporary workspaces can be created with `createMockDirectory` from `@backstage/backend-test-utils`.
 
-Ví dụ:
+Example:
 
 ```ts
 import { createMockDirectory } from '@backstage/backend-test-utils';
@@ -541,9 +541,9 @@ describe('devops:config:create', () => {
 });
 ```
 
-### 10.2. Kiểm thử path traversal
+### 10.2. Testing Path Traversal
 
-Các test cần xác nhận input traversal bị từ chối và không có file nào được tạo bên ngoài workspace:
+Tests must verify traversal inputs are rejected and no files are created outside the workspace:
 
 ```ts
 it.each([
@@ -565,136 +565,136 @@ it.each([
 });
 ```
 
-Tùy nền tảng, một số path Windows có thể không được xem là absolute trên Unix. Hãy chạy test trên OS/container production hoặc kiểm tra chéo cả dạng separator slash và backslash.
+Depending on the OS, some Windows paths may not be treated as absolute on Unix. Run tests on the production target OS/container or cross-check both forward-slash and backslash separators.
 
-### 10.3. Bộ test bảo mật cần có
+### 10.3. Essential Security Test Suite
 
-| Nhóm | Test case |
+| Category | Test cases |
 | --- | --- |
-| Input | Thiếu field, sai kiểu, chuỗi quá dài, array quá lớn |
-| Path | ../, absolute path, drive path, UNC, encoded traversal |
-| Symlink | Symlink chain, dangling symlink, symlink trong parent directory |
-| Archive | Zip Slip, absolute entry, symlink entry, archive bomb |
-| File | Ghi đè file, file đặc biệt, permission denied, disk full |
-| Process | Shell metacharacter, command substitution, timeout, output quá lớn |
-| URL | HTTP thay vì HTTPS, host ngoài allowlist, redirect, private IP |
-| Secret | Token không xuất hiện trong log, output, exception hoặc task result |
-| Permission | User không được phép gọi action, production input bị từ chối |
-| Retry | Action chạy lại không tạo resource trùng |
-| Failure | Provider timeout, partial success, cleanup thất bại |
+| Input | Missing fields, wrong types, oversized strings, oversized arrays |
+| Path | `../`, absolute paths, drive paths, UNC, encoded traversal |
+| Symlink | Symlink chains, dangling symlinks, symlinks in parent directories |
+| Archive | Zip Slip, absolute entries, symlink entries, archive bombs |
+| File | Overwriting existing files, special files, permission denied, disk full |
+| Process | Shell metacharacters, command substitution, timeouts, oversized output |
+| URL | HTTP instead of HTTPS, non-allowlisted hosts, redirects, private IPs |
+| Secret | Tokens absent from logs, outputs, exceptions, or task results |
+| Permission | Unauthorized user invoking action, production input rejected |
+| Retry | Re-running action does not create duplicate resources |
+| Failure | Provider timeouts, partial success, cleanup failure |
 
-Không chỉ test đường đi thành công. Hãy test mọi ranh giới nơi dữ liệu rời khỏi Scaffolder hoặc gây side effect.
+Do not test only the happy path. Test every boundary where data leaves Scaffolder or triggers side effects.
 
-## 11. Audit và quan sát
+## 11. Auditing and Observability
 
-Scaffolder backend phát audit event cho các hoạt động như:
+The Scaffolder backend emits audit events for operations such as:
 
-- Truy xuất template parameter schema.
-- Truy xuất danh sách installed actions.
-- Tạo, đọc, hủy và retry task.
-- Đọc task event/log stream.
-- Dry-run.
-- Bắt đầu và hoàn thành thực thi task.
+- Fetching template parameter schemas.
+- Fetching installed action lists.
+- Creating, reading, canceling, and retrying tasks.
+- Streaming task events/logs.
+- Dry-runs.
+- Starting and completing task execution.
 
-Với custom action có side effect, nên ghi audit metadata bổ sung theo hệ thống của tổ chức:
+For custom actions with side effects, log additional organizational audit metadata:
 
 - Actor/user identity.
-- Template name và task ID.
-- Action ID và version.
-- Resource target và environment.
+- Template name and task ID.
+- Action ID and version.
+- Resource target and environment.
 - Operation type.
-- Outcome, duration và correlation ID.
-- Resource ID được tạo hoặc thay đổi.
+- Outcome, duration, and correlation ID.
+- Created or modified resource ID.
 
-Không đưa secret, token hoặc nội dung nhạy cảm vào audit event. Audit log cần được lưu ở hệ thống có quyền đọc giới hạn và retention phù hợp.
+Never put secrets, tokens, or sensitive content into audit events. Audit logs must be stored in systems with restricted read access and appropriate retention.
 
-Theo dõi các dấu hiệu bất thường:
+Monitor for anomalous signals:
 
-- Tăng đột biến số task hoặc action execution.
-- Một user gọi action nhạy cảm với tần suất cao.
-- Nhiều lần path validation hoặc permission failure.
-- Action chạy lâu, timeout hoặc tạo output quá lớn.
-- Tài nguyên production được tạo/xóa ngoài lịch triển khai.
-- Template hoặc action thay đổi ngoài quy trình review.
+- Spikes in task or action execution volume.
+- A user invoking sensitive actions at high frequency.
+- Repeated path validation or permission failures.
+- Long-running actions, timeouts, or oversized outputs.
+- Production resources created/deleted outside deployment windows.
+- Templates or actions modified outside the review process.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Mistakes and Fixes
 
-| Lỗi | Rủi ro | Cách xử lý |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Nối workspacePath với input bằng string | Path traversal | Dùng resolveSafeChildPath và schema allowlist |
-| Chỉ validate path ở frontend | Gọi API trực tiếp vượt validation | Validate trong action schema và handler |
-| Tin rằng helper path an toàn ở mọi version | Symlink bypass trên dependency cũ | Kiểm tra advisory và resolved dependency version |
-| Giải nén archive mà không kiểm tra entry | Zip Slip, symlink traversal | Validate từng entry và giới hạn archive |
-| Dùng exec với command string | Command injection | Dùng execFile/spawn với argv cố định, shell false |
-| Nhận URL tùy ý | SSRF và truy cập metadata/private network | Allowlist host, kiểm tra redirect/IP và egress |
-| Log toàn bộ ctx.input | Lộ token hoặc dữ liệu nhạy cảm | Log metadata an toàn, redact |
-| Đưa secret vào ctx.output | Lộ secret qua step hoặc task output | Chỉ output resource ID/URL không nhạy cảm |
-| Chỉ ẩn action ở frontend | Endpoint vẫn có thể được gọi | Cấu hình actionExecutePermission ở backend |
-| Dùng một service token có quyền admin | Privilege escalation qua input | Scope credential và kiểm tra resource/action |
-| Không thiết kế idempotency | Retry tạo tài nguyên trùng | Checkpoint hoặc idempotency key |
-| Cài template từ nguồn bất kỳ | Template thay đổi hành vi backend | Chỉ ingest từ SCM được tin cậy và review owner |
-| Dùng workspace làm nơi lưu dữ liệu lâu dài | Rò rỉ hoặc tồn đọng file | Cleanup và retention policy |
-| Tin requireScmUserCredentials bảo vệ custom action | Custom action không chịu ảnh hưởng mặc định | Tự thiết kế credential model và kiểm tra quyền |
+| Concatenating `workspacePath` with input strings | Path traversal | Use `resolveSafeChildPath` and schema allowlists |
+| Validating paths only on the frontend | Direct API calls bypass validation | Validate in action schema and handler |
+| Assuming path helper is safe across all versions | Symlink bypass in older dependencies | Check advisories and resolved dependency versions |
+| Extracting archives without checking entries | Zip Slip, symlink traversal | Validate every entry and cap archive limits |
+| Using `exec` with command strings | Command injection | Use `execFile`/`spawn` with fixed `argv`, `shell: false` |
+| Accepting arbitrary URLs | SSRF and metadata/private network access | Allowlist hosts, validate redirects/IPs, enforce egress |
+| Logging entire `ctx.input` | Token or sensitive data exposure | Log safe metadata, redact |
+| Putting secrets into `ctx.output` | Secret exposure via step or task outputs | Output only non-sensitive resource IDs/URLs |
+| Hiding actions only in frontend | Endpoint remains callable | Configure `actionExecutePermission` on backend |
+| Using one admin service token | Privilege escalation via inputs | Scope credentials and validate resources/actions |
+| Neglecting idempotency | Retries create duplicate resources | Use checkpoints or idempotency keys |
+| Installing templates from arbitrary sources | Templates alter backend behavior | Ingest only from trusted SCM and review owners |
+| Using workspaces for persistent storage | File leakage or accumulation | Enforce cleanup and retention policies |
+| Assuming `requireScmUserCredentials` protects custom actions | Custom actions are unaffected by default | Design custom credential model and permission checks |
 
-## 13. Quy trình review trước khi đưa custom action vào production
+## 13. Pre-Production Review Workflow for Custom Actions
 
-1. Xác định action cần tạo, đọc, cập nhật hoặc xóa tài nguyên nào.
-2. Ghi rõ nguồn dữ liệu: user input, template source, config, secret hoặc external API.
-3. Định nghĩa input/output schema và giới hạn kích thước.
-4. Xác định path root, thư mục được phép và file extension allowlist.
-5. Dùng resolveSafeChildPath cho tất cả file path từ dữ liệu bên ngoài.
-6. Kiểm tra dependency version và advisory liên quan đến path resolution.
-7. Kiểm tra symlink, archive extraction và filesystem permissions.
-8. Review process execution, executable allowlist, argv, timeout và environment.
-9. Review URL allowlist, redirect, DNS/IP và network egress.
-10. Xác định credential, IAM scope, secret lifecycle và cách rotate.
-11. Cấu hình Scaffolder permissions cho template, action và task.
-12. Chỉ cho phép Template từ nguồn SCM và maintainer được tin cậy.
-13. Kiểm thử traversal, injection, SSRF, secret leakage và retry.
-14. Bật audit event, dashboard và alert cho action có side effect.
-15. Chạy staging/canary với credential test có quyền tối thiểu.
-16. Có phương án rollback, cleanup và thu hồi credential.
+1. Identify which resources the action creates, reads, updates, or deletes.
+2. Document data sources: user input, template source, config, secrets, or external APIs.
+3. Define input/output schemas and size limits.
+4. Define path root, allowed directories, and file extension allowlists.
+5. Use `resolveSafeChildPath` for all external-data-derived file paths.
+6. Check dependency versions and advisories related to path resolution.
+7. Review symlinks, archive extraction, and filesystem permissions.
+8. Review process execution, executable allowlists, `argv`, timeouts, and environment.
+9. Review URL allowlists, redirects, DNS/IP, and network egress.
+10. Define credentials, IAM scopes, secret lifecycles, and rotation procedures.
+11. Configure Scaffolder permissions for templates, actions, and tasks.
+12. Allow Templates only from trusted SCM sources and maintainers.
+13. Test traversal, injection, SSRF, secret leakage, and retries.
+14. Enable audit events, dashboards, and alerts for actions with side effects.
+15. Run staging/canary tests with least-privilege test credentials.
+16. Maintain rollback, cleanup, and credential revocation plans.
 
-### Checklist trước production
+### Pre-Production Checklist
 
-- [ ] Input được validate ở backend bằng schema.
-- [ ] Có allowlist cho path, host, namespace, environment và operation.
-- [ ] Mọi filesystem path đều được giới hạn trong workspace hoặc root được duyệt.
-- [ ] resolveSafeChildPath và dependency liên quan đã được cập nhật bản vá.
-- [ ] Symlink, archive entry và file overwrite được kiểm soát.
-- [ ] Không nhận command string hoặc executable tùy ý từ user.
-- [ ] Process chạy với timeout, maxBuffer, shell false và environment tối thiểu.
-- [ ] URL và redirect được kiểm soát; network egress bị giới hạn.
-- [ ] Secret không xuất hiện trong log, output hoặc error message.
-- [ ] Action permission và template ownership đã được cấu hình.
-- [ ] Credential có scope tối thiểu và không dùng token admin chung.
-- [ ] Action idempotent hoặc có checkpoint phù hợp.
-- [ ] Unit/integration security tests bao gồm trường hợp lỗi.
-- [ ] Có audit, monitoring, cleanup và rollback.
+- [ ] Inputs are validated on the backend with schemas.
+- [ ] Allowlists exist for paths, hosts, namespaces, environments, and operations.
+- [ ] All filesystem paths are confined to the workspace or approved roots.
+- [ ] `resolveSafeChildPath` and related dependencies are patched.
+- [ ] Symlinks, archive entries, and file overwrites are controlled.
+- [ ] No arbitrary command strings or executables are accepted from users.
+- [ ] Processes run with timeouts, `maxBuffer`, `shell: false`, and minimal environments.
+- [ ] URLs and redirects are controlled; network egress is restricted.
+- [ ] Secrets do not appear in logs, outputs, or error messages.
+- [ ] Action permissions and template ownership are configured.
+- [ ] Credentials are minimally scoped without shared admin tokens.
+- [ ] Actions are idempotent or protected by appropriate checkpoints.
+- [ ] Unit/integration security tests cover failure cases.
+- [ ] Auditing, monitoring, cleanup, and rollback are in place.
 
-## 14. Bài thực hành: custom action tạo file cấu hình an toàn
+## 14. Hands-On Exercise: Safe Config File Creation Custom Action
 
-**Bối cảnh:** DEVOPS_BACKSTAGE cung cấp template tạo service mới. Custom action devops:config:create ghi file service.yaml vào workspace trước khi publish repository. Người dùng được nhập tên service và nội dung mô tả; action có quyền ghi file và sau đó template có thể publish lên SCM.
+**Context:** DEVOPS_BACKSTAGE provides a template to create a new service. Custom action `devops:config:create` writes `service.yaml` into the workspace prior to publishing the repository. Users enter the service name and description; the action has file-write capability and the template subsequently publishes to SCM.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo scaffolder backend module để đăng ký custom action.
-2. Định nghĩa schema input cho relativePath và contents.
-3. Chỉ cho phép file YAML dưới thư mục config.
-4. Giới hạn độ dài path và contents.
-5. Dùng resolveSafeChildPath với ctx.workspacePath.
-6. Từ chối path traversal, absolute path và path chứa segment không hợp lệ.
-7. Ghi file bằng cơ chế từ chối overwrite ngoài ý muốn.
-8. Output chỉ relative path, không output nội dung file.
-9. Không log toàn bộ ctx.input.
-10. Viết unit test với createMockActionContext và createMockDirectory.
-11. Test ../, absolute path, Windows path và symlink.
-12. Thêm permission policy để chỉ nhóm Platform Engineering có thể chạy action publish production.
-13. Kiểm tra action không thể gọi host path hoặc endpoint ngoài allowlist.
-14. Bật audit và xác nhận task có actor, action ID, resource và outcome.
-15. Viết phương án rollback nếu file generation hoặc publish thất bại.
+1. Create a scaffolder backend module to register the custom action.
+2. Define input schemas for `relativePath` and `contents`.
+3. Permit only YAML files under the `config` directory.
+4. Bound path length and contents size.
+5. Use `resolveSafeChildPath` with `ctx.workspacePath`.
+6. Reject path traversal, absolute paths, and paths with invalid segments.
+7. Write files using a mechanism rejecting unintended overwrites.
+8. Output only the relative path, never file contents.
+9. Never log the entire `ctx.input`.
+10. Write unit tests using `createMockActionContext` and `createMockDirectory`.
+11. Test `../`, absolute paths, Windows paths, and symlinks.
+12. Add a permission policy so only the Platform Engineering group can execute production publish actions.
+13. Verify the action cannot invoke host paths or endpoints outside the allowlist.
+14. Enable auditing and confirm tasks record actor, action ID, resource, and outcome.
+15. Write a rollback plan if file generation or publishing fails.
 
-Mẫu ghi chép:
+Review template:
 
 ```markdown
 # Custom Action Security Review
@@ -754,43 +754,42 @@ Mẫu ghi chép:
 - Credential rotation:
 ```
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-- Mô tả đúng luồng dữ liệu đến custom action handler.
-- Xem user input và template source là dữ liệu không tin cậy.
-- Validate input bằng backend schema.
-- Dùng resolveSafeChildPath và kiểm soát symlink/archive.
-- Hiểu rủi ro CVE-2026-24047 và dependency patching.
-- Tránh command injection và SSRF.
-- Bảo vệ secret, log và action output.
-- Dùng permission framework và template source governance.
-- Thiết kế action idempotent khi retry/recovery.
-- Có test âm tính, audit, monitoring và rollback.
+- Accurately describe data flow into custom action handlers.
+- Treat user inputs and template sources as untrusted data.
+- Validate inputs using backend schemas.
+- Use `resolveSafeChildPath` and control symlinks/archives.
+- Understand `CVE-2026-24047` risks and dependency patching.
+- Prevent command injection and SSRF.
+- Protect secrets, logs, and action outputs.
+- Apply the permission framework and template source governance.
+- Design idempotent actions across retries/recovery.
+- Have negative tests, auditing, monitoring, and rollback.
 
-## 15. Kết nối với các năng lực DEVOPS_BACKSTAGE
+## 15. Connecting to DEVOPS_BACKSTAGE Capabilities
 
-Kiểm soát custom action bảo vệ các luồng tự phục vụ của developer portal:
+Custom action controls safeguard the developer portal's self-service workflows:
 
-- **Software Templates:** input và action được validate, giới hạn quyền tạo repository và tài nguyên.
-- **Software Catalog:** chỉ ingest Template từ nguồn tin cậy, tránh người dùng tự đưa template thực thi vào Catalog.
-- **Software Catalog ownership:** action sử dụng owner/resource đã được xác thực thay vì tin owner string do form gửi.
-- **TechDocs:** file tài liệu sinh ra được giới hạn trong workspace và không ghi đè file ngoài ý muốn.
-- **CI/CD:** process, pipeline và deployment action dùng credential có scope hẹp, timeout và audit.
-- **Cloud integrations:** URL, namespace, project và environment được allowlist; tránh SSRF và privilege escalation.
-- **Identity và Permission:** policy xác định ai được chạy action nào, trên resource nào.
-- **Platform governance:** template/action có owner, review, versioning, audit và quy trình thu hồi.
+- **Software Templates:** inputs and actions are validated, bounding repository and resource creation rights.
+- **Software Catalog:** Templates are ingested only from trusted sources, preventing users from introducing arbitrary executable templates into the Catalog.
+- **Software Catalog ownership:** actions use verified owners/resources instead of trusting form-submitted owner strings.
+- **TechDocs:** generated documentation files stay confined to the workspace without unintended file overwrites.
+- **CI/CD:** processes, pipelines, and deployment actions use narrowly scoped credentials, timeouts, and auditing.
+- **Cloud integrations:** URLs, namespaces, projects, and environments are allowlisted; preventing SSRF and privilege escalation.
+- **Identity and Permissions:** policies determine who can execute which actions on which resources.
+- **Platform governance:** templates/actions have owners, reviews, versioning, auditing, and revocation processes.
 
-Custom action là điểm giao giữa dữ liệu do người dùng cung cấp và quyền backend của tổ chức. Khi path, input, process, URL, secret và permission đều có giới hạn rõ ràng, DEVOPS_BACKSTAGE có thể cung cấp trải nghiệm tự phục vụ mà vẫn kiểm soát được tác động của mỗi lần thực thi.
+Custom actions are the intersection between user-supplied data and organizational backend privileges. When paths, inputs, processes, URLs, secrets, and permissions all have clear boundaries, DEVOPS_BACKSTAGE can provide a self-service experience while controlling the impact of every execution.
 
-## Tài liệu tham khảo
+## References
 
-Tài liệu chính thức của Backstage và các advisory liên quan:
+Official Backstage documentation and related advisories:
 
-- [Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/): createTemplateAction, schema input/output, handler context và resolveSafeChildPath.
-- [Backstage Threat Model](https://backstage.io/docs/overview/threat-model/): Scaffolder chạy trên backend host, template trust và operator responsibilities.
-- [Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/): actionExecutePermission, task permission và parameter/step authorization.
-- [Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/): defaultEnvironment secrets, secret masking, task recovery và requireScmUserCredentials.
-- [Writing Tests for Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/): createMockActionContext, createMockDirectory và kiểm thử custom action.
-- [Scaffolder Audit Events](https://backstage.io/docs/features/software-templates/audit-events/): audit event cho template, action và task.
-- [Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): parameters, steps, action inputs và template expressions.
-- [GHSA-2p49-45hj-7mc9 / CVE-2026-24047](https://github.com/backstage/backstage/security/advisories/GHSA-2p49-45hj-7mc9): resolveSafeChildPath symlink-chain và dangling-symlink bypass.
+- [Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/): `createTemplateAction`, input/output schemas, handler context, and `resolveSafeChildPath`.
+- [Backstage Threat Model](https://backstage.io/docs/overview/threat-model/): Scaffolder execution on backend host, template trust, and operator responsibilities.
+- [Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/): `actionExecutePermission`, task permissions, and parameter/step authorization.
+- [Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/): `defaultEnvironment` secrets, secret masking, task recovery, and `requireScmUserCredentials`.
+- [Writing Tests for Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/): `createMockActionContext`, `createMockDirectory`, and custom action testing.
+- [Scaffolder Audit Events](https://backstage.io/docs/features/software-templates/audit-events/): task, step, action, and dry-run audit events.
+- [GHSA-2p49-45hj-7mc9 / CVE-2026-24047](https://github.com/backstage/backstage/security/advisories/GHSA-2p49-45hj-7mc9): `resolveSafeChildPath` symlink-chain and dangling-symlink bypass.

@@ -1,253 +1,253 @@
-# Tối ưu fetch, poll và kích thước lô consumer
+# Optimizing Consumer Fetch, Poll, and Batch Size
 
-## Tăng throughput mà vẫn kiểm soát độ trễ và rebalance
+## Increasing Throughput While Controlling Latency and Rebalances
 
-Kafka consumer nhận dữ liệu theo các request Fetch. Broker trả record theo record batch, client giữ dữ liệu đã fetch trong bộ nhớ và API poll() đưa record cho ứng dụng theo từng đợt. Ứng dụng xử lý record, quản lý offset rồi tiếp tục gọi poll().
+Kafka consumers receive data through Fetch requests. Brokers return records in record batches, the client keeps fetched data in memory, and the `poll()` API delivers records to the application in batches. The application processes records, manages offsets, and calls `poll()` again.
 
-Muốn tối ưu consumer cần phân biệt ba lớp:
+Optimizing a consumer requires distinguishing three layers:
 
-- **Fetch:** lượng byte broker trả về trong một request, theo giới hạn từng partition và toàn request.
-- **Poll batch:** số record ứng dụng nhận trong một lần poll().
-- **Processing batch:** số record ứng dụng thực sự xử lý cùng lúc và thời gian xử lý trước lần poll() tiếp theo.
+- **Fetch:** the number of bytes the broker returns in one request, subject to per-partition and total-request limits.
+- **Poll batch:** the number of records the application receives in one `poll()` call.
+- **Processing batch:** the number of records the application actually processes at once and how long processing takes before the next `poll()`.
 
-Ba lớp liên quan nhưng không thay thế nhau. Tăng max.poll.records không làm broker fetch nhiều byte hơn; tăng fetch.max.bytes không bảo đảm ứng dụng xử lý nhanh hơn; tăng max.poll.interval.ms chỉ kéo dài thời gian giữa các lần poll được phép, không làm giảm thời gian xử lý.
+These three layers are related but do not substitute for one another. Increasing `max.poll.records` does not make the broker fetch more bytes; increasing `fetch.max.bytes` does not guarantee faster application processing; increasing `max.poll.interval.ms` only extends the allowed interval between polls without reducing processing time.
 
-## 1. Consumer nhận dữ liệu như thế nào?
+## 1. How Consumers Receive Data
 
-### 1.1 Fetch và poll là hai bước khác nhau
+### 1.1 Fetch and Poll Are Two Distinct Steps
 
-Consumer gửi Fetch request đến broker leader của các partition được gán. Một fetch request có thể chứa nhiều partition. Broker trả record batch theo giới hạn byte; consumer lưu các batch đã nhận vào vùng đệm nội bộ.
+The consumer sends Fetch requests to the leader brokers of assigned partitions. One fetch request can cover multiple partitions. The broker returns record batches within byte limits; the consumer stores received batches in an internal buffer.
 
-Khi ứng dụng gọi poll(), consumer trả về một tập ConsumerRecords lấy từ dữ liệu đã có trong cache. Nếu cache còn record, poll() có thể trả dữ liệu ngay mà không cần chờ một fetch mới. Nếu chưa có dữ liệu, consumer tiếp tục chờ hoặc thực hiện fetch theo cơ chế nội bộ.
+When the application calls `poll()`, the consumer returns a `ConsumerRecords` batch drawn from data already in its cache. If the cache still holds records, `poll()` can return immediately without waiting for a new fetch. If no data is cached, the consumer waits or performs a fetch via its internal mechanism.
 
 ```mermaid
 flowchart TD
-    A[Consumer được assign partition] --> B[Fetch request đến broker]
-    B --> C[Broker trả record batches]
+    A[Consumer assigned partitions] --> B[Fetch request to broker]
+    B --> C[Broker returns record batches]
     C --> D[Consumer fetch cache]
-    D --> E[Application gọi poll]
-    E --> F[Trả tối đa max.poll.records]
-    F --> G[Ứng dụng xử lý batch]
-    G --> H[Commit offset theo policy]
+    D --> E[Application calls poll]
+    E --> F[Return up to max.poll.records]
+    F --> G[Application processes batch]
+    G --> H[Commit offset per policy]
     H --> E
-    D -->|Cache còn record| E
+    D -->|Cache still has records| E
 ```
 
-Vì vậy, khi nhìn thấy poll() trả về 100 record, không thể kết luận consumer chỉ fetch 100 record. Một fetch response có thể đã chứa nhiều record hơn; các lần poll tiếp theo sẽ lấy dần từ cache.
+Therefore, seeing `poll()` return 100 records does not imply the consumer fetched only 100 records. A fetch response may already have contained many more records; subsequent `poll()` calls drain them gradually from the cache.
 
-### 1.2 Ba lớp giới hạn
+### 1.2 Three Layers of Limits
 
-| Lớp | Cấu hình chính | Đơn vị |
+| Layer | Primary Config | Unit |
 |---|---|---|
-| Tổng dữ liệu trong fetch response | fetch.max.bytes | Byte/request |
-| Dữ liệu mỗi partition trong fetch | max.partition.fetch.bytes | Byte/partition |
-| Số record ứng dụng nhận mỗi poll | max.poll.records | Record/poll |
+| Total data in a fetch response | `fetch.max.bytes` | Bytes/request |
+| Data per partition in a fetch | `max.partition.fetch.bytes` | Bytes/partition |
+| Records received per poll | `max.poll.records` | Records/poll |
 
-fetch.min.bytes và fetch.max.wait.ms điều khiển broker chờ bao lâu và cần tích lũy bao nhiêu dữ liệu trước khi trả fetch response. max.poll.interval.ms điều khiển thời gian tối đa giữa các lần poll() khi consumer dùng group management.
+`fetch.min.bytes` and `fetch.max.wait.ms` control how long the broker waits and how much data it accumulates before returning a fetch response. `max.poll.interval.ms` controls the maximum time between `poll()` calls when the consumer uses group management.
 
-## 2. Các cấu hình fetch quan trọng
+## 2. Key Fetch Configurations
 
-Các giá trị mặc định dưới đây theo Kafka 4.2. Khi dùng phiên bản khác, hãy đối chiếu cấu hình của đúng client version.
+The default values below reflect Kafka 4.2. When using a different version, verify settings against your exact client version.
 
-### 2.1 fetch.min.bytes: kích thước tối thiểu mong muốn
+### 2.1 `fetch.min.bytes`: Minimum Desired Fetch Size
 
-fetch.min.bytes là lượng dữ liệu tối thiểu broker cố gắng tích lũy trước khi trả một Fetch response. Mặc định là 1 byte, vì vậy broker có thể trả ngay khi có dữ liệu.
+`fetch.min.bytes` is the minimum amount of data the broker attempts to accumulate before returning a Fetch response. The default is 1 byte, allowing the broker to respond as soon as data is available.
 
-Tăng giá trị này có thể gom nhiều dữ liệu hơn vào một response, giảm số request và cải thiện throughput. Đổi lại, broker có thể phải chờ dữ liệu mới đến, làm tăng latency khi traffic thấp hoặc rải mỏng.
+Raising this value packs more data into a single response, reducing request count and improving throughput. In return, the broker may wait for new data to arrive, increasing latency when traffic is low or sparse.
 
-Ví dụ:
+Examples:
 
-- Consumer đọc topic có throughput cao, nhiều record liên tục: có thể thử fetch.min.bytes lớn hơn 1.
-- Consumer xử lý event tương tác, cần nhận record nhanh: giữ giá trị thấp.
-- Topic ít traffic: tăng quá cao có thể khiến mỗi fetch thường xuyên chờ đến fetch.max.wait.ms.
+- Consumer reading a high-throughput topic with continuous records: try `fetch.min.bytes` greater than 1.
+- Consumer handling interactive events needing fast delivery: keep the value low.
+- Low-traffic topic: setting it too high may cause every fetch to frequently wait up to `fetch.max.wait.ms`.
 
-Không hiểu fetch.min.bytes là cam kết response luôn đạt đúng số byte đó. Giới hạn theo partition và giới hạn response vẫn có thể làm dữ liệu trả về thấp hơn.
+Do not assume `fetch.min.bytes` guarantees the response always reaches that exact byte count. Per-partition and response limits can still result in fewer bytes being returned.
 
-### 2.2 fetch.max.wait.ms: thời gian broker chờ
+### 2.2 `fetch.max.wait.ms`: Broker Wait Time
 
-fetch.max.wait.ms là thời gian tối đa broker chờ trước khi trả fetch request khi chưa đủ fetch.min.bytes. Mặc định Kafka 4.2 là 500 ms.
+`fetch.max.wait.ms` is the maximum time the broker waits before answering a fetch request when `fetch.min.bytes` has not yet been met. The Kafka 4.2 default is 500 ms.
 
-Hai cấu hình này cần được cân bằng:
+These two settings must be balanced:
 
-| Cấu hình | Tăng lên sẽ |
+| Config | Increasing It Will |
 |---|---|
-| fetch.min.bytes | Yêu cầu tích lũy nhiều byte hơn trước khi trả response |
-| fetch.max.wait.ms | Cho broker thêm thời gian chờ dữ liệu tích lũy |
+| `fetch.min.bytes` | Require accumulating more bytes before returning a response |
+| `fetch.max.wait.ms` | Give the broker more time to wait for data accumulation |
 
-Tăng cả hai có thể giảm số fetch request và tăng kích thước response ở workload throughput cao. Với workload latency-sensitive, thời gian chờ dài có thể làm event mới đến phải chờ lâu hơn.
+Raising both can lower fetch request count and enlarge response sizes in high-throughput workloads. For latency-sensitive workloads, longer waits can delay newly arrived events.
 
-Lưu ý: trong Kafka 4.2, fetch.max.wait.ms áp dụng cho local log fetch. Với remote fetch từ tiered storage, thời gian chờ tối đa còn liên quan đến cấu hình broker remote.fetch.max.wait.ms.
+Note: in Kafka 4.2, `fetch.max.wait.ms` applies to local log fetches. For remote fetches from tiered storage, maximum wait time also relates to the broker setting `remote.fetch.max.wait.ms`.
 
-### 2.3 max.partition.fetch.bytes: giới hạn theo partition
+### 2.3 `max.partition.fetch.bytes`: Per-Partition Limit
 
-max.partition.fetch.bytes giới hạn số byte broker trả cho một partition trong fetch response. Mặc định Kafka 4.2 là 1 MiB.
+`max.partition.fetch.bytes` limits how many bytes the broker returns for a single partition in a fetch response. The Kafka 4.2 default is 1 MiB.
 
-Nếu consumer được assign nhiều partition, tổng dữ liệu nhận có thể lớn hơn giới hạn của một partition. Cấu hình này đặc biệt quan trọng khi:
+If a consumer is assigned many partitions, total received data can exceed a single partition's limit. This config is especially important when:
 
-- Record batch lớn.
-- Consumer nhận nhiều partition.
-- Một partition có throughput cao hơn hẳn các partition khác.
-- Ứng dụng cần kiểm soát lượng dữ liệu fetch trước khi xử lý.
+- Record batches are large.
+- A consumer reads many partitions.
+- One partition has significantly higher throughput than others.
+- The application must bound fetched data before processing.
 
-Có một ngoại lệ quan trọng để tránh consumer không thể tiến lên: nếu record batch đầu tiên của partition không rỗng trong fetch lớn hơn max.partition.fetch.bytes, broker vẫn trả batch đó. Kích thước batch tối đa được broker chấp nhận chịu ảnh hưởng bởi message.max.bytes hoặc topic config max.message.bytes.
+There is an important exception to prevent consumer starvation: if the first record batch in the first non-empty partition of the fetch is larger than `max.partition.fetch.bytes`, the broker still returns that batch. Maximum batch size accepted by the broker is governed by `message.max.bytes` or topic config `max.message.bytes`.
 
-Do đó, đây không phải giới hạn cứng tuyệt đối cho mọi trường hợp. Khi thay đổi kích thước record batch ở producer hoặc broker, cần kiểm tra cả consumer fetch limit.
+Thus, this is not an absolute hard cap in all cases. Whenever changing record batch sizes at the producer or broker, check consumer fetch limits as well.
 
-### 2.4 fetch.max.bytes: giới hạn response theo request
+### 2.4 `fetch.max.bytes`: Per-Request Response Limit
 
-fetch.max.bytes giới hạn lượng dữ liệu broker nên trả về cho một fetch request, tính trên nhiều partition trong request. Mặc định Kafka 4.2 là 50 MiB.
+`fetch.max.bytes` limits how much data a broker should return for a single fetch request across multiple partitions in that request. The Kafka 4.2 default is 50 MiB.
 
-Consumer có thể thực hiện nhiều fetch song song đến các broker khác nhau, vì vậy không xem fetch.max.bytes là giới hạn cứng cho toàn bộ bộ nhớ consumer. Ngoài ra, nếu record batch đầu tiên ở partition không rỗng lớn hơn giá trị này, batch vẫn được trả để consumer có thể tiếp tục tiến lên.
+A consumer can issue multiple parallel fetches to different brokers, so do not treat `fetch.max.bytes` as a hard cap on total consumer memory. Furthermore, if the first record batch in the first non-empty partition exceeds this value, the batch is still returned so the consumer can make progress.
 
-Khi tăng fetch.max.bytes, cân nhắc:
+When increasing `fetch.max.bytes`, consider:
 
-- Số partition đang được assign.
-- Số broker mà consumer fetch đồng thời.
-- Kích thước record batch.
-- Bộ nhớ heap và mức tăng kích thước sau deserialize.
-- Thời gian xử lý batch và khả năng gọi poll() đúng hạn.
+- Number of assigned partitions.
+- Number of brokers fetched concurrently by the consumer.
+- Record batch size.
+- Heap memory and object size expansion after deserialization.
+- Batch processing time and ability to call `poll()` on schedule.
 
-Tăng fetch limit mà không có đủ memory hoặc năng lực xử lý có thể chuyển bottleneck từ network sang heap, GC và thời gian xử lý ứng dụng.
+Raising fetch limits without sufficient memory or processing capacity can shift the bottleneck from network to heap, GC, and application processing time.
 
-## 3. max.poll.records: kích thước lô trả cho ứng dụng
+## 3. `max.poll.records`: Batch Size Returned to the Application
 
-### 3.1 Ý nghĩa
+### 3.1 Meaning
 
-max.poll.records giới hạn số record tối đa được trả trong một lần gọi poll(). Mặc định Kafka 4.2 là 500.
+`max.poll.records` caps the maximum number of records returned in a single `poll()` call. The Kafka 4.2 default is 500.
 
-Đây là giới hạn số record ứng dụng nhận trong một poll, không phải giới hạn byte và không điều khiển underlying fetch. Consumer vẫn fetch và cache record; các lần poll tiếp theo lấy dần từ cache.
+This caps the number of records delivered to the application per poll—not a byte limit, and it does not govern underlying fetches. The consumer still fetches and caches records; subsequent polls draw gradually from the cache.
 
-Ví dụ:
+Example:
 
 ```properties
 max.poll.records=200
 ```
 
-Ứng dụng nhận tối đa 200 record trong một lần poll. Nếu fetch cache đang có 700 record, consumer có thể trả thành nhiều batch poll liên tiếp.
+The application receives at most 200 records in one poll. If the fetch cache holds 700 records, the consumer can serve them across multiple consecutive poll batches.
 
-### 3.2 Vì sao cần điều chỉnh?
+### 3.2 Why Tune It?
 
-Batch quá lớn:
+Batch too large:
 
-- Một lần xử lý có thể kéo dài, làm lần poll() kế tiếp đến muộn.
-- Tăng số object sống đồng thời sau deserialize.
-- Tăng áp lực heap và garbage collection.
-- Nếu một record lỗi, việc quản lý retry/commit cả batch phức tạp hơn.
+- One processing iteration can drag on, delaying the next `poll()`.
+- Increases live objects simultaneously in memory after deserialization.
+- Increases heap and garbage collection pressure.
+- If one record fails, managing retries/commits for the whole batch gets harder.
 
-Batch quá nhỏ:
+Batch too small:
 
-- Tăng số vòng lặp xử lý và số lần gọi poll().
-- Tăng overhead ở tầng ứng dụng.
-- Có thể giảm hiệu quả xử lý theo batch ở database hoặc downstream.
-- Tăng số lần commit nếu ứng dụng commit theo từng poll.
+- Increases processing loop iterations and `poll()` calls.
+- Adds application-layer overhead.
+- May reduce batching efficiency at databases or downstream services.
+- Increases commit count if committing per poll.
 
-Chọn kích thước batch theo thời gian xử lý và bộ nhớ, không chỉ theo số record. 100 record nhỏ có thể nhẹ hơn 10 record lớn.
+Choose batch size based on processing time and memory, not record count alone. 100 tiny records can be lighter than 10 large records.
 
-### 3.3 Ước lượng processing budget
+### 3.3 Estimating Processing Budget
 
-Nếu xử lý tuần tự, có thể ước lượng sơ bộ:
+For sequential processing, a rough estimate is:
 
 \[
 T_{batch} \approx N \times T_{record}
 \]
 
-Trong đó:
+Where:
 
-- N là số record nhận mỗi poll.
-- T_record là thời gian xử lý trung bình hoặc p95/p99 mỗi record.
-- T_batch là thời gian cần để xử lý batch.
+- $N$ is the number of records returned per poll.
+- $T_{record}$ is the average or p95/p99 processing time per record.
+- $T_{batch}$ is the time required to process the batch.
 
-Ví dụ, nếu một record mất 8 ms và batch có 200 record, thời gian xử lý tuần tự xấp xỉ 1.6 giây, chưa tính deserialize, commit và các bước phụ.
+For example, if one record takes 8 ms and a batch has 200 records, sequential processing takes roughly 1.6 seconds, excluding deserialization, commits, and auxiliary steps.
 
-Đây chỉ là ước lượng. Thời gian thực tế còn phụ thuộc kích thước record, I/O, cache, downstream, GC và phân bố độ trễ. Khi thiết kế batch, dùng p95/p99 processing time và chừa biên an toàn so với max.poll.interval.ms.
+This is only an estimate. Actual time depends on record size, I/O, caches, downstream dependencies, GC, and latency distribution. When sizing batches, use p95/p99 processing time and leave safety margin below `max.poll.interval.ms`.
 
-## 4. max.poll.interval.ms và nguy cơ rebalance
+## 4. `max.poll.interval.ms` and Rebalance Risk
 
-### 4.1 Consumer phải gọi poll đúng hạn
+### 4.1 Consumers Must Call Poll on Time
 
-max.poll.interval.ms là khoảng thời gian tối đa giữa hai lần gọi poll() khi dùng consumer group management. Mặc định Kafka 4.2 là 300000 ms, tương đương 5 phút.
+`max.poll.interval.ms` is the maximum interval between two `poll()` calls when using consumer group management. The Kafka 4.2 default is 300,000 ms (5 minutes).
 
-Nếu ứng dụng xử lý batch quá lâu và không gọi poll() trước khi hết thời gian này, consumer bị xem là không còn tiến triển. Group có thể rebalance và partition được giao cho member khác.
+If the application spends too long processing a batch and does not invoke `poll()` before this interval expires, the consumer is considered stalled. The group may rebalance and reassign its partitions to other members.
 
-Điều này khác với session.timeout.ms:
+This differs from `session.timeout.ms`:
 
-- max.poll.interval.ms theo dõi mức độ thường xuyên ứng dụng gọi poll().
-- session.timeout.ms theo dõi heartbeat/session của consumer khi dùng Classic group protocol.
+- `max.poll.interval.ms` monitors how often the application calls `poll()`.
+- `session.timeout.ms` monitors consumer heartbeats/sessions under the Classic group protocol.
 
-Với group.protocol=consumer, heartbeat interval và session timeout được quản lý theo cấu hình broker tương ứng; không áp dụng máy móc các cấu hình heartbeat của Classic protocol.
+With `group.protocol=consumer`, heartbeat intervals and session timeouts are managed via corresponding broker settings; do not mechanically apply Classic protocol heartbeat settings.
 
-### 4.2 Vì sao batch lớn có thể gây rebalance?
+### 4.2 Why Can Large Batches Trigger Rebalances?
 
-Giả sử:
+Suppose:
 
-- max.poll.interval.ms = 300000 ms.
-- max.poll.records = 1000.
-- Mỗi record mất 400 ms để gọi dịch vụ ngoài.
+- `max.poll.interval.ms` = 300,000 ms.
+- `max.poll.records` = 1,000.
+- Each record takes 400 ms calling an external service.
 
-Nếu xử lý tuần tự, thời gian lý thuyết có thể lên đến 400 giây, vượt 5 phút. Consumer có thể mất quyền tham gia group trong lúc vẫn đang xử lý batch.
+Sequentially, theoretical processing time could reach 400 seconds, exceeding 5 minutes. The consumer can lose group membership while still processing the batch.
 
-Khi rebalance xảy ra:
+When a rebalance occurs:
 
-- Partition có thể được giao cho consumer khác.
-- Record chưa commit có thể được đọc lại.
-- Downstream có thể nhận side effect trùng nếu xử lý không idempotent.
-- Throughput toàn group giảm do pause/reassign/rejoin.
+- Partitions may be handed to other consumers.
+- Uncommitted records can be re-read.
+- Downstream systems may receive duplicate side effects if processing is not idempotent.
+- Group-wide throughput drops due to pauses/reassignment/rejoining.
 
-### 4.3 Cách xử lý
+### 4.3 How to Handle It
 
-- Giảm max.poll.records để giới hạn thời gian xử lý mỗi batch.
-- Tối ưu xử lý record và giảm latency downstream.
-- Dùng pause() khi hàng đợi xử lý nội bộ đầy, nhưng tiếp tục gọi poll() định kỳ.
-- Chuyển công việc nặng sang worker pool có bounded queue; consumer thread vẫn duy trì poll và quản lý offset.
-- Tăng max.poll.interval.ms chỉ khi processing time hợp lệ và đã đo p99/p99.9.
+- Lower `max.poll.records` to cap processing duration per batch.
+- Optimize record processing and reduce downstream latency.
+- Call `pause()` when internal processing queues fill, while continuing to call `poll()` periodically.
+- Offload heavy work to a worker pool with a bounded queue; the consumer thread keeps polling and managing offsets.
+- Increase `max.poll.interval.ms` only when processing times are legitimate and p99/p99.9 has been measured.
 
-Không tăng max.poll.interval.ms vô hạn để che giấu consumer bị treo. Điều đó làm chậm quá trình phát hiện một consumer thực sự không còn hoạt động.
+Do not raise `max.poll.interval.ms` arbitrarily to mask a hung consumer. Doing so delays detection of a genuinely dead consumer.
 
-## 5. Tối ưu theo từng loại workload
+## 5. Tuning by Workload Type
 
-### 5.1 Throughput cao, record nhỏ
+### 5.1 High Throughput, Small Records
 
-Mục tiêu là giảm số request và tăng lượng record xử lý mỗi vòng.
+Goal: reduce request count and raise records processed per cycle.
 
-- Tăng fetch.min.bytes từ từ để broker gom dữ liệu tốt hơn.
-- Thử fetch.max.wait.ms phù hợp với latency budget.
-- Tăng max.poll.records nếu ứng dụng xử lý batch nhanh.
-- Điều chỉnh fetch.max.bytes và max.partition.fetch.bytes nếu response đang bị giới hạn.
-- Theo dõi heap, GC và p99 processing time.
+- Gradually increase `fetch.min.bytes` so brokers accumulate more data.
+- Test `fetch.max.wait.ms` within your latency budget.
+- Increase `max.poll.records` if the application processes batches fast.
+- Adjust `fetch.max.bytes` and `max.partition.fetch.bytes` if responses are hitting caps.
+- Monitor heap, GC, and p99 processing time.
 
-### 5.2 Latency thấp, event đến rải rác
+### 5.2 Low Latency, Sparse Events
 
-Mục tiêu là lấy record sớm:
+Goal: fetch records early:
 
-- Giữ fetch.min.bytes thấp.
-- Không đặt fetch.max.wait.ms cao hơn mức cần thiết.
-- Dùng max.poll.records vừa phải để ứng dụng không giữ batch quá lâu.
-- Theo dõi fetch-latency, thời gian giữa poll và end-to-end event latency.
+- Keep `fetch.min.bytes` low.
+- Do not set `fetch.max.wait.ms` higher than needed.
+- Use moderate `max.poll.records` so the application does not hold batches too long.
+- Monitor `fetch-latency`, time between polls, and end-to-end event latency.
 
-### 5.3 Record lớn hoặc payload nặng
+### 5.3 Large Records or Heavy Payloads
 
-Mục tiêu là tránh fetch bị giới hạn quá thấp và tránh áp lực memory:
+Goal: prevent overly restrictive fetch caps and memory pressure:
 
-- Kiểm tra max.partition.fetch.bytes so với record batch lớn nhất.
-- Kiểm tra fetch.max.bytes và số partition được assign.
-- Đối chiếu giới hạn consumer với broker message.max.bytes và topic max.message.bytes.
-- Đo kích thước object sau deserialize, không chỉ kích thước byte trên wire.
-- Giảm max.poll.records nếu xử lý payload nặng kéo dài.
+- Check `max.partition.fetch.bytes` against the largest record batch.
+- Check `fetch.max.bytes` and assigned partition count.
+- Cross-check consumer limits against broker `message.max.bytes` and topic `max.message.bytes`.
+- Measure object size after deserialization, not just wire bytes.
+- Lower `max.poll.records` if heavy payload processing takes longer.
 
-### 5.4 Xử lý database theo batch
+### 5.4 Batch Database Processing
 
-Nếu downstream hỗ trợ insert/update theo batch:
+If downstream supports batch inserts/updates:
 
-- Chọn max.poll.records gần với batch size database có thể xử lý ổn định.
-- Đảm bảo thời gian xử lý database nằm trong poll interval budget.
-- Commit offset sau khi transaction database thành công.
-- Với batch lỗi một phần, xác định rõ record nào đã hoàn tất trước khi commit offset.
+- Pick `max.poll.records` close to a batch size the database handles steadily.
+- Ensure database processing time stays within the poll interval budget.
+- Commit offsets after the database transaction succeeds.
+- On partial batch failures, determine accurately which records succeeded before committing offsets.
 
-Không commit offset cao nhất của partition nếu còn record offset thấp hơn chưa xử lý thành công. Offset commit biểu thị vị trí tiếp theo cần đọc, nên xử lý song song phải quản lý thứ tự completion theo partition.
+Never commit the highest partition offset if any lower-offset record has not finished processing successfully. A committed offset marks the next position to read, so parallel processing must track completion order per partition.
 
-## 6. Cấu hình mẫu theo hướng throughput cân bằng
+## 6. Example Balanced-Throughput Configuration
 
-Ví dụ cho consumer xử lý event nhỏ đến vừa, có khả năng xử lý batch:
+Example for a consumer processing small-to-medium events capable of batch handling:
 
 ```properties
 group.id=order-projection
@@ -263,9 +263,9 @@ max.poll.records=200
 max.poll.interval.ms=300000
 ```
 
-Đây là cấu hình khởi điểm để benchmark, không phải giá trị tối ưu mặc định. Với topic ít traffic hoặc cần latency thấp, fetch.min.bytes=65536 có thể làm broker chờ lâu hơn; hãy giảm về 1 hoặc một giá trị nhỏ nếu latency tăng. Nếu mỗi record xử lý chậm, 200 record có thể quá nhiều; giảm batch và đo lại.
+This is a starting point for benchmarking, not a default optimal config. For low-traffic topics or low-latency needs, `fetch.min.bytes=65536` can force the broker to wait longer; lower it to 1 or a small value if latency increases. If per-record processing is slow, 200 records may be too many; shrink the batch and re-measure.
 
-### 6.1 Ví dụ poll loop với manual commit
+### 6.1 Example Poll Loop with Manual Commit
 
 ```java
 Properties props = new Properties();
@@ -299,142 +299,142 @@ try (KafkaConsumer<String, OrderEvent> consumer =
 }
 ```
 
-Ví dụ giả định xử lý tuần tự và chỉ commit sau khi toàn bộ batch thành công. Production cần xử lý exception, shutdown, rebalance callback và commit offset theo từng partition khi có partial failure. Không dùng cách commit cả batch nếu một phần record đã thất bại nhưng phần sau vẫn hoàn tất.
+The example assumes sequential processing and commits only after the entire batch succeeds. Production code must handle exceptions, shutdown, rebalance callbacks, and per-partition offset commits on partial failures. Do not commit the whole batch if some records failed while later ones succeeded.
 
-### 6.2 Giữ poll đều khi có worker pool
+### 6.2 Maintaining Regular Polls with a Worker Pool
 
-Nếu xử lý record bằng worker pool:
+When processing records via a worker pool:
 
-1. Consumer thread gọi poll() và chuyển record vào bounded queue.
-2. Khi queue đạt ngưỡng, gọi pause() cho các partition đang được assign.
-3. Vẫn tiếp tục gọi poll() để duy trì group management.
-4. Khi queue giảm, gọi resume() để tiếp tục fetch.
-5. Chỉ commit offset của các record đã xử lý thành công liên tục theo thứ tự trong từng partition.
+1. The consumer thread calls `poll()` and pushes records into a bounded queue.
+2. When the queue hits its threshold, call `pause()` on assigned partitions.
+3. Continue calling `poll()` to maintain group management.
+4. Once the queue drains, call `resume()` to continue fetching.
+5. Commit offsets only for contiguously completed records in order within each partition.
 
-KafkaConsumer không thread-safe. Giữ các thao tác consumer như poll, pause, resume, commit và close trên một thread điều khiển; worker thread chỉ xử lý record và trả kết quả về consumer thread.
+`KafkaConsumer` is not thread-safe. Keep all consumer operations such as `poll`, `pause`, `resume`, `commit`, and `close` on one control thread; worker threads only process records and report completion back to the consumer thread.
 
-## 7. Consumer metrics để đánh giá tuning
+## 7. Consumer Metrics for Evaluating Tuning
 
-Kafka Java consumer cung cấp metrics qua JMX và consumer.metrics(). Các metric thường dùng trong Kafka 4.2:
+The Kafka Java consumer exposes metrics via JMX and `consumer.metrics()`. Common metrics in Kafka 4.2:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| fetch-size-avg/max | Byte trung bình/lớn nhất nhận được trong mỗi fetch request |
-| fetch-latency-avg/max | Thời gian fetch request hoàn tất |
-| fetch-rate | Số fetch request mỗi giây |
-| fetch-throttle-time-avg/max | Thời gian broker throttle fetch |
-| records-per-request-avg | Số record trung bình trong mỗi fetch request |
-| bytes-consumed-rate | Tốc độ byte consumer đọc |
-| records-consumed-rate | Tốc độ record consumer đọc |
-| records-lag-max | Lag lớn nhất theo record giữa consumer position và log end theo metric |
-| time-between-poll-avg/max | Khoảng thời gian trung bình/lớn nhất giữa các lần poll |
-| last-poll-seconds-ago | Số giây kể từ lần poll gần nhất |
-| poll-idle-ratio-avg | Tỷ lệ thời gian poll idle so với thời gian ứng dụng xử lý record |
-| assigned-partitions | Số partition đang được assign cho consumer |
-| commit-latency-avg/max | Thời gian commit offset |
+| `fetch-size-avg`/`max` | Average/maximum bytes received per fetch request |
+| `fetch-latency-avg`/`max` | Time for fetch requests to complete |
+| `fetch-rate` | Fetch requests per second |
+| `fetch-throttle-time-avg`/`max` | Time broker throttled fetches |
+| `records-per-request-avg` | Average records per fetch request |
+| `bytes-consumed-rate` | Consumer byte consumption rate |
+| `records-consumed-rate` | Consumer record consumption rate |
+| `records-lag-max` | Maximum record lag between consumer position and log end per metric |
+| `time-between-poll-avg`/`max` | Average/maximum interval between polls |
+| `last-poll-seconds-ago` | Seconds since the most recent poll |
+| `poll-idle-ratio-avg` | Fraction of time poll is idle vs. application processing records |
+| `assigned-partitions` | Number of partitions currently assigned to consumer |
+| `commit-latency-avg`/`max` | Offset commit latency |
 
-records-lag-max dựa trên current consumer position, không phải committed offset. Khi so sánh với lag từ công cụ quản trị group, cần hiểu hai phép đo có thể khác nhau.
+`records-lag-max` is based on the current consumer position, not the committed offset. When comparing against lag reported by group admin tools, note that the two measurements can differ.
 
-### 7.1 Cách đọc tổ hợp metric
+### 7.1 Interpreting Metric Combinations
 
-- fetch-size-avg thấp, fetch-rate cao, records-per-request-avg thấp: request có thể quá nhỏ; xem fetch.min.bytes, fetch.max.wait.ms, throughput từng partition.
-- fetch-size-avg cao, records-consumed-rate thấp, lag tăng: consumer có thể fetch nhanh hơn khả năng xử lý; xem max.poll.records, processing time, GC và downstream.
-- fetch-latency cao cùng fetch-throttle-time cao: kiểm tra quota hoặc broker throttling.
-- time-between-poll-max tiến gần max.poll.interval.ms: giảm batch hoặc processing time, xem xét worker pool/pause-resume.
-- poll-idle-ratio-avg thấp kéo dài: ứng dụng dành nhiều thời gian xử lý record giữa các poll; có thể đang bị giới hạn bởi CPU hoặc downstream.
-- poll-idle-ratio-avg cao nhưng lag vẫn tăng: consumer có thể không fetch đủ nhanh, bị throttle, ít partition được assign hoặc không có đủ consumer capacity.
+- Low `fetch-size-avg`, high `fetch-rate`, low `records-per-request-avg`: requests may be too small; inspect `fetch.min.bytes`, `fetch.max.wait.ms`, and per-partition throughput.
+- High `fetch-size-avg`, low `records-consumed-rate`, rising lag: consumer fetches faster than it processes; check `max.poll.records`, processing time, GC, and downstream.
+- High `fetch-latency` with high `fetch-throttle-time`: check quotas or broker throttling.
+- `time-between-poll-max` approaching `max.poll.interval.ms`: shrink batch or processing time, consider worker pool/pause-resume.
+- Sustained low `poll-idle-ratio-avg`: application spends most time processing between polls; likely CPU-bound or downstream-bound.
+- High `poll-idle-ratio-avg` yet lag still grows: consumer cannot fetch fast enough, is throttled, has few assigned partitions, or lacks consumer capacity.
 
-Không kết luận chỉ từ một metric. Luôn so sánh với throughput đầu vào, lag từng partition, broker Fetch request metrics, CPU, GC và thời gian downstream.
+Do not conclude from a single metric. Always compare with input throughput, per-partition lag, broker Fetch request metrics, CPU, GC, and downstream durations.
 
-## 8. Dashboard và cảnh báo
+## 8. Dashboards and Alerts
 
-Dashboard consumer nên có các nhóm:
+Consumer dashboards should include these groups:
 
 **Fetch**
 
 - Fetch size avg/max.
 - Fetch latency avg/max.
-- Fetch rate và fetch throttle time.
-- Bytes consumed rate và records consumed rate.
+- Fetch rate and fetch throttle time.
+- Bytes consumed rate and records consumed rate.
 - Records per request.
 
-**Poll và xử lý**
+**Poll and processing**
 
 - Time between poll avg/max.
 - Last poll seconds ago.
 - Poll idle ratio.
 - Application processing time p50/p95/p99.
-- Số record xử lý mỗi poll và số record lỗi.
+- Records processed per poll and failed record count.
 
-**Group và tiến độ**
+**Group and progress**
 
 - Assigned partitions.
-- Records lag max và lag theo partition.
+- `records-lag-max` and per-partition lag.
 - Commit latency avg/max.
 - Rebalance rate/count.
 
-Gợi ý cảnh báo:
+Suggested alerts:
 
-- time-between-poll-max duy trì gần max.poll.interval.ms.
-- last-poll-seconds-ago tăng bất thường.
-- Lag tăng liên tục trong khi input rate lớn hơn consume rate.
-- Fetch throttle tăng kéo dài.
-- Processing p99 vượt ngân sách trước lần poll tiếp theo.
-- Commit latency hoặc rebalance rate tăng đột biến.
+- `time-between-poll-max` stays near `max.poll.interval.ms`.
+- `last-poll-seconds-ago` spikes abnormally.
+- Lag grows continuously while input rate exceeds consume rate.
+- Fetch throttling rises over a sustained period.
+- Processing p99 exceeds the budget before the next poll.
+- Commit latency or rebalance rate spikes suddenly.
 
-Đặt ngưỡng theo baseline và SLA của từng workload. Một consumer idle vì topic không có dữ liệu không phải sự cố; cần kết hợp lag và input rate để tránh alert sai.
+Set thresholds based on each workload's baseline and SLA. An idle consumer on an empty topic is not an incident; combine lag and input rate to avoid false alarms.
 
-## 9. Chẩn đoán các vấn đề thường gặp
+## 9. Diagnosing Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Action to Take |
 |---|---|---|
-| Fetch request nhiều nhưng fetch size nhỏ | Traffic rải mỏng, fetch.min.bytes thấp hoặc wait ngắn | Thử tăng min bytes/wait nếu latency budget cho phép |
-| Consumer latency tăng sau khi tăng min bytes | Broker chờ tích lũy dữ liệu | Giảm fetch.min.bytes hoặc fetch.max.wait.ms |
-| Record batch lớn không đọc được | max.partition.fetch.bytes thấp hơn batch thường gặp hoặc broker/topic limit không tương thích | Kiểm tra record batch size và các giới hạn broker/topic/client |
-| Heap/GC tăng sau khi tăng fetch limit | Nhiều dữ liệu được cache hoặc object deserialize lớn | Giảm fetch limits, kiểm tra số partition và payload |
-| Poll xử lý quá lâu, group rebalance | Batch lớn hoặc downstream chậm | Giảm max.poll.records, tối ưu xử lý, bounded worker pool |
-| Lag tăng dù fetch rate cao | Consumer lấy dữ liệu nhưng xử lý/commit không theo kịp | Xem processing p99, CPU, downstream, GC và commit |
-| Lag tăng, fetch rate thấp | Consumer không fetch đủ nhanh hoặc bị throttle | Kiểm tra broker, network, assigned partitions và fetch wait |
-| Commit latency tăng | Coordinator/network quá tải hoặc commit quá thường xuyên | Kiểm tra coordinator, commit strategy và rebalance |
-| Một partition lag lớn hơn nhiều | Hot partition hoặc key skew | Kiểm tra key distribution, xử lý partition và partition count |
-| Duplicate sau rebalance | Offset chưa commit nhưng side effect đã chạy | Dùng idempotent processing và commit sau side effect |
+| Many fetch requests with small fetch sizes | Sparse traffic, low `fetch.min.bytes`, or short wait | Try raising min bytes/wait if latency budget permits |
+| Consumer latency increases after raising min bytes | Broker waits to accumulate data | Lower `fetch.min.bytes` or `fetch.max.wait.ms` |
+| Large record batch fails to read | `max.partition.fetch.bytes` lower than typical batch or incompatible broker/topic limits | Check record batch sizes and broker/topic/client limits |
+| Heap/GC spikes after raising fetch limits | More cached data or large deserialized objects | Lower fetch limits; inspect partition count and payloads |
+| Poll processing takes too long, group rebalances | Oversized batch or slow downstream | Lower `max.poll.records`, optimize processing, bounded worker pool |
+| Lag grows despite high fetch rate | Consumer pulls data but processing/commit lags | Check processing p99, CPU, downstream, GC, and commits |
+| Lag grows, low fetch rate | Consumer cannot fetch fast enough or is throttled | Check brokers, network, assigned partitions, and fetch wait |
+| Commit latency rises | Overloaded coordinator/network or overly frequent commits | Check coordinator, commit strategy, and rebalances |
+| One partition lags far behind others | Hot partition or key skew | Inspect key distribution, partition handling, and partition count |
+| Duplicates after rebalance | Uncommitted offsets while side effects ran | Use idempotent processing and commit after side effects |
 
-## 10. Quy trình tuning có kiểm soát
+## 10. Controlled Tuning Workflow
 
-1. Ghi baseline: input rate, consume rate, lag, fetch size, fetch latency, processing p99, heap và GC.
-2. Xác định mục tiêu: throughput, latency, memory hay ổn định poll/rebalance.
-3. Kiểm tra partition assignment và phân bố lag trước khi thay đổi fetch config.
-4. Điều chỉnh fetch.min.bytes/fetch.max.wait.ms để cân bằng request rate với latency.
-5. Kiểm tra max.partition.fetch.bytes và fetch.max.bytes theo record batch size, số partition và memory.
-6. Điều chỉnh max.poll.records dựa trên thời gian xử lý p95/p99 và kích thước record.
-7. Bảo đảm thời gian từ poll đến poll tiếp theo có biên an toàn so với max.poll.interval.ms.
-8. Thử một thay đổi mỗi lần với cùng traffic profile.
-9. So sánh throughput, p99, lag, heap, GC, fetch size và rebalance.
-10. Giữ cấu hình nếu đạt SLO mà không làm tăng lỗi hoặc áp lực tài nguyên.
+1. Record baseline: input rate, consume rate, lag, fetch size, fetch latency, processing p99, heap, and GC.
+2. Define the goal: throughput, latency, memory, or poll/rebalance stability.
+3. Verify partition assignments and lag distribution before modifying fetch configs.
+4. Tune `fetch.min.bytes`/`fetch.max.wait.ms` to balance request rate against latency.
+5. Check `max.partition.fetch.bytes` and `fetch.max.bytes` against record batch size, partition count, and memory.
+6. Tune `max.poll.records` based on p95/p99 processing duration and record size.
+7. Ensure poll-to-poll duration keeps a safe margin below `max.poll.interval.ms`.
+8. Test one change at a time under the same traffic profile.
+9. Compare throughput, p99, lag, heap, GC, fetch size, and rebalances.
+10. Keep the configuration if it meets SLOs without raising errors or resource pressure.
 
-## 11. Checklist production
+## 11. Production Checklist
 
-- Phân biệt rõ fetch byte limit và poll record limit.
-- Hiểu fetch.min.bytes và fetch.max.wait.ms tác động latency/throughput.
-- max.partition.fetch.bytes đủ lớn cho record batch hợp lệ.
-- fetch.max.bytes phù hợp với số partition, số broker fetch song song và memory.
-- Không xem các fetch byte limit là hard cap trong trường hợp first batch cần được trả để consumer tiến lên.
-- max.poll.records phù hợp với processing p99 và kích thước payload.
-- Processing batch hoàn tất trước max.poll.interval.ms với biên an toàn.
-- Consumer tiếp tục poll khi dùng pause() và worker pool.
-- Commit offset chỉ sau khi side effect tương ứng thành công.
-- Xử lý partial batch failure và commit theo partition đúng thứ tự offset.
-- Theo dõi fetch size/rate/latency, records per request, lag và poll interval.
-- Correlate consumer metrics với broker Fetch request, throttle, CPU, GC và downstream.
-- Đã benchmark với kích thước record và traffic gần production.
+- Clearly distinguish fetch byte limits from poll record limits.
+- Understand how `fetch.min.bytes` and `fetch.max.wait.ms` impact latency/throughput.
+- Ensure `max.partition.fetch.bytes` suffices for valid record batches.
+- Match `fetch.max.bytes` to partition count, parallel broker fetches, and memory.
+- Do not treat fetch byte limits as hard caps when the first batch must be returned for progress.
+- Align `max.poll.records` with processing p99 and payload sizes.
+- Ensure processing batches finish before `max.poll.interval.ms` with safety margin.
+- Keep polling when using `pause()` and a worker pool.
+- Commit offsets only after corresponding side effects succeed.
+- Handle partial batch failures and commit per partition in offset order.
+- Monitor fetch size/rate/latency, records per request, lag, and poll intervals.
+- Correlate consumer metrics with broker Fetch requests, throttling, CPU, GC, and downstream systems.
+- Benchmark with record sizes and traffic close to production.
 
-## Kết luận
+## Conclusion
 
-Tối ưu consumer cần điều chỉnh đồng thời fetch, poll và processing batch. fetch.min.bytes cùng fetch.max.wait.ms quyết định mức độ broker gom dữ liệu trước khi trả; max.partition.fetch.bytes và fetch.max.bytes giới hạn byte theo partition và request; max.poll.records giới hạn số record ứng dụng nhận mỗi poll. max.poll.interval.ms đặt ngân sách thời gian giữa hai lần poll và ảnh hưởng trực tiếp đến khả năng tránh rebalance.
+Optimizing consumers requires tuning fetch, poll, and processing batches together. `fetch.min.bytes` and `fetch.max.wait.ms` govern how much data the broker accumulates before responding; `max.partition.fetch.bytes` and `fetch.max.bytes` bound bytes per partition and per request; `max.poll.records` caps how many records the application receives per poll. `max.poll.interval.ms` sets the time budget between two polls and directly affects rebalance avoidance.
 
-Hãy bắt đầu bằng baseline và xác định đúng bottleneck. Nếu request quá nhỏ, điều chỉnh fetch batching; nếu ứng dụng xử lý quá lâu, giảm poll batch hoặc tối ưu xử lý; nếu heap tăng, xem tổng dữ liệu fetch/cache và kích thước object sau deserialize. Kết hợp fetch metrics, poll metrics, lag và processing latency để chọn cấu hình phù hợp với workload KAFKA thay vì tăng mọi giới hạn cùng lúc.
+Start with a baseline and identify the true bottleneck. If requests are too small, tune fetch batching; if the application processes too slowly, shrink poll batches or optimize processing; if heap grows, examine total fetched/cached data and deserialized object sizes. Combine fetch metrics, poll metrics, lag, and processing latency to choose configs suited to your Kafka workload rather than raising every limit at once.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka 4.2 Consumer Configs: https://kafka.apache.org/42/configuration/consumer-configs/
 - Apache Kafka 4.2 Monitoring: https://kafka.apache.org/42/operations/monitoring/

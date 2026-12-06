@@ -1,14 +1,14 @@
-# Thiết lập working_dir, user và init theo nhu cầu tiến trình
+# Configuring `working_dir`, `user`, and `init` Based on Process Needs
 
-## 1. Ba thuộc tính điều khiển cách một service chạy
+## 1. Three Attributes Controlling How a Service Runs
 
-Trong **Docker Compose**, service không chỉ định nghĩa image, cổng, network hay volume. Mỗi service còn có thể điều chỉnh **ngữ cảnh thực thi** của tiến trình bên trong container:
+In **Docker Compose**, a service defines more than just its image, ports, networks, or volumes. Each service can also adjust the **execution context** of the process inside the container:
 
-- `working_dir`: tiến trình bắt đầu làm việc ở **thư mục nào trong container**.
-- `user`: tiến trình chạy với **danh tính người dùng/nhóm nào trong container**.
-- `init`: Docker có đặt một **tiến trình init nhỏ làm PID 1** để chuyển tiếp tín hiệu và thu gom tiến trình con đã kết thúc hay không.
+- `working_dir`: **which directory inside the container** the process starts in.
+- `user`: **which user/group identity inside the container** the process runs under.
+- `init`: whether Docker places a **tiny init process as PID 1** to forward signals and reap exited child processes.
 
-Ba thuộc tính này nằm **trực tiếp dưới từng service** trong `compose.yaml`:
+These three attributes sit **directly under each service** in `compose.yaml`:
 
 ```yaml
 services:
@@ -20,33 +20,33 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Chúng phục vụ các nhu cầu khác nhau. `working_dir` giải quyết đường dẫn tương đối, `user` giải quyết quyền của tiến trình, còn `init` giúp quản lý vòng đời của cây tiến trình. **Chúng không thay thế nhau:** đổi thư mục không cấp quyền ghi; chạy non-root không tự sửa ownership của volume; bật init không biến một ứng dụng thành service có healthcheck hoặc cơ chế retry.
+They serve distinct needs. `working_dir` handles relative paths, `user` handles process permissions, and `init` helps manage the lifecycle of the process tree. **They do not substitute for one another:** changing directories does not grant write permission; running non-root does not automatically fix volume ownership; enabling `init` does not give an application a healthcheck or retry logic.
 
-Trong chương **Khai báo service** của module **DEVOPS_DOCKER_COMPOSE**, bài này giúp bạn lựa chọn ba giá trị phù hợp khi xây dựng stack nhiều container có service, network, volume, biến môi trường, healthcheck và secrets. Những quyết định tưởng nhỏ này ảnh hưởng trực tiếp tới khả năng tái tạo môi trường phát triển/kiểm thử, dữ liệu bền vững và việc dừng ứng dụng sạch sẽ.
+In the **Service Definitions** chapter of the **DEVOPS_DOCKER_COMPOSE** module, this lesson helps you choose appropriate values for these three settings when building multi-container stacks with services, networks, volumes, environment variables, healthchecks, and secrets. These seemingly small choices directly affect dev/test reproducibility, persistent data, and clean application shutdown.
 
-### Mục tiêu sau bài học
+### Learning Objectives
 
-Bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Giải thích thứ tự kế thừa và ghi đè giữa Dockerfile, image và Compose đối với thư mục làm việc và user.
-2. Chọn `working_dir` phù hợp cho ứng dụng sử dụng đường dẫn tương đối.
-3. Chọn `user` không có quyền thừa, đồng thời chuẩn bị quyền cho bind mount, named volume, file cấu hình và secrets.
-4. Hiểu PID 1, tín hiệu dừng, zombie process và trường hợp nên bật `init: true`.
-5. Xác minh hành vi thực tế bằng `docker compose config`, `exec`, `logs` và công cụ quan sát tiến trình.
+1. Explain the inheritance and override order across Dockerfile, image, and Compose for working directory and user.
+2. Choose an appropriate `working_dir` for applications using relative paths.
+3. Choose a least-privilege `user` while preparing permissions for bind mounts, named volumes, config files, and secrets.
+4. Understand PID 1, stop signals, zombie processes, and when to enable `init: true`.
+5. Verify actual behavior with `docker compose config`, `exec`, `logs`, and process-inspection tools.
 
-## 2. Vị trí trong Compose Specification và sự khác nhau với Dockerfile
+## 2. Location in the Compose Specification and Differences from Dockerfile
 
-Dockerfile mô tả **cách tạo image và các giá trị mặc định được đóng gói trong image**. Compose mô tả **cách chạy container của một service**; một vài trường trong Compose có thể ghi đè những giá trị mặc định từ image.
+A Dockerfile describes **how to build an image and the defaults packaged inside it**. Compose describes **how to run a service's container**; certain Compose fields override defaults coming from the image.
 
-| Nhu cầu | Trong Dockerfile | Trong Compose | Ý nghĩa |
+| Need | In Dockerfile | In Compose | Meaning |
 |---|---|---|---|
-| Thư mục làm việc | `WORKDIR /app` | `working_dir: /workspace` | Compose ghi đè thư mục làm việc mặc định khi chạy container. |
-| Danh tính tiến trình | `USER app` | `user: "10001:10001"` | Compose ghi đè user/group mặc định của image. |
-| Lệnh chạy chính | `CMD ["python", "app.py"]` | `command: ["python", "app.py"]` | Compose có thể ghi đè lệnh mặc định. |
-| Điểm vào tiến trình | `ENTRYPOINT [...]` | `entrypoint: [...]` | Thay đổi cách tiến trình chính được khởi tạo. |
-| Init nhỏ làm PID 1 | Không phải chỉ thị Dockerfile tương ứng trực tiếp | `init: true` | Yêu cầu runtime gắn init vào cây tiến trình của container. |
+| Working directory | `WORKDIR /app` | `working_dir: /workspace` | Compose overrides the default working directory when running the container. |
+| Process identity | `USER app` | `user: "10001:10001"` | Compose overrides the image's default user/group. |
+| Main run command | `CMD ["python", "app.py"]` | `command: ["python", "app.py"]` | Compose can override the default command. |
+| Process entry point | `ENTRYPOINT [...]` | `entrypoint: [...]` | Changes how the main process is launched. |
+| Tiny init as PID 1 | No direct Dockerfile directive equivalent | `init: true` | Instructs the runtime to attach an init process to the container's process tree. |
 
-Ví dụ một image có Dockerfile:
+Example image with a Dockerfile:
 
 ```dockerfile
 FROM python:3.12-slim
@@ -55,7 +55,7 @@ USER 10001:10001
 CMD ["python", "-m", "http.server", "8000"]
 ```
 
-Nếu service chỉ khai báo:
+If a service declares only:
 
 ```yaml
 services:
@@ -63,20 +63,20 @@ services:
     build: .
 ```
 
-tiến trình mặc định kế thừa `WORKDIR /opt/app` và `USER 10001:10001` từ image. Nếu Compose thêm `working_dir: /tmp` và `user: "20000:20000"`, các giá trị đó áp dụng cho **container của service** nhưng **không sửa lại các lớp image**.
+the process inherits `WORKDIR /opt/app` and `USER 10001:10001` from the image by default. If Compose adds `working_dir: /tmp` and `user: "20000:20000"`, those values apply to the **service container** but **do not modify the image layers**.
 
-Ngược lại, việc thêm `working_dir` vào Compose không làm các lệnh `RUN` hay `COPY` trong Dockerfile đổi đường dẫn build. Để cấu hình công đoạn build, sử dụng các chỉ thị Dockerfile thích hợp.
+Conversely, adding `working_dir` in Compose does not alter the build paths used by `RUN` or `COPY` in the Dockerfile. To configure the build stage, use the appropriate Dockerfile instructions.
 
-Một cách đọc đúng:
+A helpful mental model:
 
 ```mermaid
 flowchart TD
     Dockerfile["Dockerfile<br/>WORKDIR, USER, CMD, ENTRYPOINT"]
-    Image["Image chứa các giá trị mặc định"]
+    Image["Image holding default values"]
     Compose["services.worker<br/>working_dir, user, init"]
-    Engine["Docker Engine tạo container"]
-    PID["PID 1: init nhỏ nếu bật init"]
-    App["Tiến trình chính chạy với<br/>cwd và UID/GID đã chọn"]
+    Engine["Docker Engine creates container"]
+    PID["PID 1: tiny init if init enabled"]
+    App["Main process runs with<br/>chosen cwd and UID/GID"]
     Dockerfile --> Image
     Image --> Engine
     Compose --> Engine
@@ -84,11 +84,11 @@ flowchart TD
     PID --> App
 ```
 
-Nếu không bật init, tiến trình được image/Compose khởi chạy có thể trực tiếp mang PID 1 trong namespace PID của container. Sơ đồ trên minh họa trường hợp `init: true`.
+If `init` is not enabled, the process started by the image/Compose can hold PID 1 directly in the container's PID namespace. The diagram above illustrates the `init: true` case.
 
-## 3. `working_dir`: thư mục hiện hành của tiến trình
+## 3. `working_dir`: The Process's Current Working Directory
 
-### 3.1. Cú pháp và tác dụng
+### 3.1. Syntax and Effect
 
 ```yaml
 services:
@@ -98,13 +98,13 @@ services:
     command: ["python", "main.py"]
 ```
 
-`working_dir: /app` đặt **current working directory (cwd)** cho tiến trình trong container. Khi Python mở `main.py` theo đường dẫn tương đối, nó tìm trong `/app`, không phải thư mục chứa `compose.yaml` trên host.
+`working_dir: /app` sets the **current working directory (cwd)** for the process inside the container. When Python opens `main.py` using a relative path, it looks inside `/app`, not the directory containing `compose.yaml` on the host.
 
-Docker có thể tạo thư mục làm việc nếu nó chưa tồn tại khi container được tạo; nhưng **việc thư mục tồn tại không bảo đảm user chạy ứng dụng có quyền ghi vào thư mục đó**. Trên Linux, quyền ghi vẫn phụ thuộc owner, group, mode và cơ chế mount.
+Docker can create the working directory if it does not already exist when creating the container; however, **the directory existing does not guarantee the application user has write permission there**. On Linux, write permissions still depend on owner, group, mode, and mount configuration.
 
-### 3.2. Phân biệt bốn loại đường dẫn thường bị nhầm
+### 3.2. Distinguishing Four Commonly Confused Paths
 
-Giả sử cấu trúc dự án:
+Suppose the project layout is:
 
 ```text
 inventory/
@@ -114,7 +114,7 @@ inventory/
     └── main.py
 ```
 
-Một service có:
+And a service declares:
 
 ```yaml
 services:
@@ -127,26 +127,26 @@ services:
     command: ["python", "main.py"]
 ```
 
-| Đường dẫn | Thuộc phạm vi | Ý nghĩa |
+| Path | Scope | Meaning |
 |---|---|---|
-| `./api` trong `build.context` | Máy/thư mục nguồn phía build | Build context dùng để đọc Dockerfile và tài nguyên build. |
-| `./api` ở phần đầu `volumes` | Thư mục nguồn bind mount | Thư mục dự án được mount từ phía host/runtime; với remote Engine phải kiểm tra giới hạn đường dẫn. |
-| `/app` trong `volumes` | Filesystem container | Điểm mount nơi source xuất hiện trong container. |
-| `/app` trong `working_dir` | Filesystem container | Nơi tiến trình bắt đầu thực thi; không tự mount source code vào đây. |
-| `main.py` trong `command` | Đường dẫn tương đối trong container | Được giải quyết dựa trên cwd `/app`. |
+| `./api` in `build.context` | Build-side host/source directory | Build context used to read the Dockerfile and build resources. |
+| `./api` on left side of `volumes` | Bind-mount source directory | Project directory mounted from host/runtime side; verify path constraints for remote Engines. |
+| `/app` in `volumes` | Container filesystem | Mount point where the source appears inside the container. |
+| `/app` in `working_dir` | Container filesystem | Where the process starts executing; does not automatically mount source code there. |
+| `main.py` in `command` | Relative path inside container | Resolved relative to cwd `/app`. |
 
-Nếu bỏ `volumes` và image cũng không có `/app/main.py`, đặt `working_dir: /app` **không làm xuất hiện tệp main.py**. Image phải chứa tệp thông qua Dockerfile hoặc bạn phải mount nó vào container.
+If you remove `volumes` and the image does not contain `/app/main.py` either, setting `working_dir: /app` **does not make `main.py` appear**. The image must contain the file via its Dockerfile, or you must mount it into the container.
 
-### 3.3. Khi nào nên ghi đè WORKDIR từ image?
+### 3.3. When Should You Override the Image's `WORKDIR`?
 
-- Một image đa dụng chạy nhiều tác vụ tại các thư mục khác nhau, chẳng hạn lệnh kiểm thử ở `/workspace/tests`.
-- Một service cần chạy script theo đường dẫn tương đối từ thư mục đã mount.
-- Một container dùng cùng image nhưng mỗi service thao tác trên một thư mục riêng.
-- Một công cụ CLI trong container luôn phải chạy từ root của workspace.
+- A general-purpose image runs multiple tasks in different directories, such as test commands in `/workspace/tests`.
+- A service needs to run scripts using relative paths from a mounted directory.
+- Multiple services share the same image but each operates in a separate directory.
+- A containerized CLI tool must always run from the root of a workspace.
 
-Nếu image ứng dụng đã khai báo `WORKDIR` phù hợp, thường có thể **để Compose kế thừa**. Việc tùy tiện ghi đè thư mục có thể làm hỏng đường dẫn tương đối của script, config hoặc entrypoint mà image dựa vào.
+If an application image already declares a suitable `WORKDIR`, you can usually **let Compose inherit it**. Arbitrarily overriding the directory can break relative paths to scripts, configs, or entrypoints that the image expects.
 
-### 3.4. Kiểm tra working directory thật
+### 3.4. Verifying the Actual Working Directory
 
 ```bash
 docker compose config --quiet
@@ -155,19 +155,19 @@ docker compose exec api pwd
 docker compose exec api sh -c 'pwd; ls -la'
 ```
 
-Các lệnh `exec` trên giả định service `api` đang chạy và image có `pwd`/`sh`. Image tối giản hoặc distroless có thể không chứa shell; khi đó dùng công cụ có sẵn trong image, hoặc kiểm tra metadata container qua Docker.
+The `exec` commands above assume `api` is running and the image includes `pwd`/`sh`. Minimal or distroless images may lack a shell; in those cases, use tools present in the image or inspect container metadata through Docker.
 
-Bạn cũng có thể dùng tùy chọn `-w` cho **một lệnh exec cụ thể**, không làm thay đổi cấu hình service:
+You can also pass `-w` for **one specific `exec` command** without altering service configuration:
 
 ```bash
 docker compose exec -w /tmp api pwd
 ```
 
-Lệnh này cho biết cwd của **lệnh exec**, không có nghĩa tiến trình chính đã đổi cwd từ `/app` sang `/tmp`.
+This shows the cwd of the **`exec` command**, not that the main process changed its cwd from `/app` to `/tmp`.
 
-## 4. `user`: danh tính chạy của tiến trình
+## 4. `user`: The Process's Execution Identity
 
-### 4.1. Cú pháp và cách kế thừa
+### 4.1. Syntax and Inheritance
 
 ```yaml
 services:
@@ -176,7 +176,7 @@ services:
     user: "10001:10001"
 ```
 
-`user` ghi đè danh tính mặc định do image xác định qua `USER`. Trên Linux containers, các hình thức thường dùng gồm:
+`user` overrides the default identity defined by the image's `USER`. On Linux containers, common forms include:
 
 ```yaml
 services:
@@ -193,28 +193,28 @@ services:
     user: "10001:10001"
 ```
 
-Đoạn trên là ví dụ **cú pháp**, không phải stack ba service cần chạy chung. Với `user: app`, user tên `app` phải tồn tại trong cơ sở dữ liệu user của image/container. Với UID/GID dạng số, kernel sử dụng ID số; ứng dụng yêu cầu lookup tên user, thư mục home hoặc shell login có thể gặp vấn đề nếu image không chứa bản ghi `/etc/passwd` phù hợp.
+This snippet shows **syntax examples**, not a three-service stack to run together. With `user: app`, a user named `app` must exist in the image/container user database. With numeric UID/GID, the kernel uses the numeric IDs directly; applications that require looking up the username, home directory, or login shell may hit issues if the image lacks a matching `/etc/passwd` entry.
 
-Một image có thể đã cấu hình user không phải root. Nếu không đặt `user` trong Compose, hãy kiểm tra image đó trước khi quyết định ghi đè.
+An image might already configure a non-root user. If you omit `user` in Compose, inspect the image before deciding to override it.
 
-### 4.2. Vì sao thường chọn non-root?
+### 4.2. Why Is Non-Root Usually Preferred?
 
-Chạy ứng dụng với UID không phải 0 giúp giảm quyền hạn của tiến trình bên trong container so với chạy bằng root, nhất là khi ứng dụng bị khai thác hoặc vô tình sửa nhầm tệp hệ thống trong container. Tuy vậy, **`user` không phải ranh giới bảo mật đầy đủ**: quyền thật còn phụ thuộc Docker daemon, host mounts, capabilities, namespace mapping, network và chính sách triển khai.
+Running an application under a non-zero UID reduces process privileges inside the container compared to running as root, especially if the application is exploited or accidentally modifies system files inside the container. Even so, **`user` is not a complete security boundary**: actual privileges still depend on the Docker daemon, host mounts, capabilities, namespace mapping, networking, and deployment policies.
 
-Những giá trị cần cân nhắc:
+Values to consider:
 
-| Cấu hình | Hành vi | Cân nhắc |
+| Setting | Behavior | Considerations |
 |---|---|---|
-| Không đặt `user` | Kế thừa `USER` từ image; nếu image không khai báo thì thường là root | Kiểm tra cấu hình image, đừng mặc định mọi image đều chạy root. |
-| `user: app` | Dùng tài khoản tên `app` trong image | Cần user tồn tại và có quyền thư mục. |
-| `user: "10001:10001"` | Chạy dưới UID 10001, GID 10001 | Phù hợp môi trường kiểm soát bằng numeric ID; kiểm tra volume/secret và ứng dụng có cần lookup user. |
-| `user: "0:0"` | Chạy root trong container | Chỉ dùng khi có nhu cầu hợp lệ; có thể tạo file root-owned trên bind mount. |
+| Omitting `user` | Inherits `USER` from image; if unset in image, typically root | Inspect image config; do not assume every image runs as root. |
+| `user: app` | Uses account named `app` in the image | User must exist and have directory permissions. |
+| `user: "10001:10001"` | Runs under UID 10001, GID 10001 | Fits environments controlled by numeric IDs; check volume/secret permissions and whether app needs user lookup. |
+| `user: "0:0"` | Runs as root inside container | Use only with valid justification; may create root-owned files on bind mounts. |
 
-Trên Linux, UID/GID trong container được dùng trong việc kiểm tra quyền của filesystem; nhưng trong Docker Desktop, rootless Docker hoặc user namespace mapping, cách ánh xạ với host có thêm lớp ảo hóa. Vì thế không nên suy ra chắc chắn quyền file trên host chỉ từ con số `id -u` trong container.
+On Linux, container UID/GID are used for filesystem permission checks; however, in Docker Desktop, rootless Docker, or user namespace mapping, host mappings add a virtualization/translation layer. So do not infer host file permissions solely from the `id -u` number inside a container.
 
-### 4.3. Tương tác với bind mount và named volume
+### 4.3. Interaction with Bind Mounts and Named Volumes
 
-Xét cấu hình:
+Consider:
 
 ```yaml
 services:
@@ -227,19 +227,19 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Nếu `./project` trên host không cho UID/GID tương ứng ghi, tiến trình có thể đọc được tệp nhưng khi tạo file sẽ gặp `Permission denied`. `working_dir: /work` chỉ chọn cwd; **nó không thực hiện `chmod` hoặc `chown`**.
+If `./project` on the host does not allow that UID/GID to write, the process can read files but hits `Permission denied` when creating files. `working_dir: /work` only selects the cwd; **it does not run `chmod` or `chown`**.
 
-Với named volume, cũng cần kiểm tra owner/mode tại đường dẫn mount. Volume mới, volume đã tồn tại hoặc mount được khởi tạo từ filesystem của image có thể cho kết quả quyền khác nhau; không được giả định rằng `user: "10001:10001"` sẽ tự động có quyền ghi.
+With named volumes, you also need to verify owner/mode at the mount path. A brand-new volume, an existing volume, or a mount initialized from the image filesystem can yield different permissions; never assume `user: "10001:10001"` will automatically have write access.
 
-Những cách xử lý tùy tình huống:
+Situation-specific approaches:
 
-1. **Chuẩn bị ownership trong image** nếu đường dẫn thuộc image và bạn kiểm soát Dockerfile: tạo thư mục, cấp quyền cần thiết, rồi mới `USER` non-root.
-2. **Chuẩn bị quyền thư mục host** một cách có kiểm soát trước khi bind mount; đối chiếu UID/GID, quyền nhóm và nền tảng đang chạy.
-3. **Dùng shared group** trong những tình huống nhiều service cần cùng truy cập dữ liệu; có thể cân nhắc `group_add` và ownership/group permissions.
-4. **Khởi tạo volume bằng thao tác quản trị riêng** khi thật sự cần; tránh sửa quyền bằng `chmod -R 777` hoặc luôn chạy ứng dụng dưới root.
-5. **Giảm phạm vi ghi:** nếu container chỉ đọc source/config, dùng mount `:ro` và cấp một thư mục ghi riêng cho logs, cache hoặc dữ liệu ứng dụng.
+1. **Prepare ownership inside the image** if the path belongs to the image and you control the Dockerfile: create directories, assign required permissions, then switch to the non-root `USER`.
+2. **Prepare host directory permissions** in a controlled way before bind-mounting; check UID/GID, group permissions, and host platform.
+3. **Use a shared group** when multiple services need access to the same data; consider `group_add` and group ownership/permissions.
+4. **Initialize the volume via a dedicated administrative step** when genuinely needed; avoid fixing permissions with `chmod -R 777` or always running as root.
+5. **Shrink writable scope:** if the container only reads source/config, mount `:ro` and provide a separate writable directory for logs, cache, or app data.
 
-Ví dụ image chuẩn bị sẵn quyền cho UID 10001:
+Example image preparing permissions for UID 10001:
 
 ```dockerfile
 FROM python:3.12-slim
@@ -255,11 +255,11 @@ USER 10001:10001
 CMD ["python", "app.py"]
 ```
 
-Ví dụ này minh họa **mẫu cấu hình Dockerfile**, giả định `app.py` đã tồn tại và có logic ứng dụng. `RUN` chuẩn bị thư mục trong lúc build; `USER` thiết lập mặc định runtime. Khi mount một bind mount hoặc volume bên ngoài lên `/opt/app` hoặc `/var/lib/myapp`, quyền của nội dung được mount vẫn cần kiểm tra riêng.
+This illustrates a **Dockerfile pattern**, assuming `app.py` exists and holds application logic. `RUN` prepares directories during build; `USER` sets the runtime default. When mounting an external bind mount or volume onto `/opt/app` or `/var/lib/myapp`, permissions on the mounted content still need separate verification.
 
-### 4.4. UID/GID theo môi trường phát triển
+### 4.4. UID/GID in Development Environments
 
-Trên một số máy Linux, người dùng muốn tệp do container tạo trên bind mount có ownership phù hợp với user của host. Có thể nội suy UID/GID từ môi trường:
+On some Linux machines, developers want files created by containers on bind mounts to match the host user's ownership. You can interpolate UID/GID from the environment:
 
 ```yaml
 services:
@@ -272,7 +272,7 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Trên Bash, người dùng có thể tự đặt:
+In Bash, you can set them manually:
 
 ```bash
 export APP_UID="$(id -u)"
@@ -281,28 +281,28 @@ docker compose config --quiet
 docker compose up -d
 ```
 
-Hoặc khai báo `APP_UID`/`APP_GID` trong tệp cấu hình phát triển cục bộ. Đây là **biến phục vụ nội suy Compose**, không nhất thiết trở thành biến môi trường bên trong container. Không dùng mặc định này để khẳng định nó sẽ hoạt động hệt nhau trên Windows, macOS, rootless hoặc remote Docker Engine.
+Or declare `APP_UID`/`APP_GID` in a local dev config file. These are **variables for Compose interpolation**, not necessarily environment variables inside the container. Do not assume this default works identically on Windows, macOS, rootless Docker, or a remote Docker Engine.
 
-Nếu thư mục trên host không tồn tại, người vận hành nên tạo và kiểm soát quyền của nó **trước khi chạy**. Việc runtime tự tạo thư mục mount có thể để lại ownership không mong muốn.
+If the host directory does not exist yet, operators should create it and verify its permissions **before running**. Letting the runtime auto-create a mount directory can leave unwanted ownership.
 
-### 4.5. Tác động đến secrets, config và healthcheck
+### 4.5. Impact on Secrets, Configs, and Healthchecks
 
-- **Secrets/configs:** service chạy non-root cần quyền đọc các file được mount vào container, ví dụ `/run/secrets/db_password`. Docker Compose có các tùy chọn quyền file trong cú pháp dài của secrets/configs, nhưng mức hỗ trợ thay đổi theo loại nguồn và nền tảng. Với nguồn secret là file local được mount, đừng giả định mọi tùy chọn đổi UID/GID đều được áp dụng như mong đợi; hãy xác minh quyền truy cập thực tế.
-- **Healthcheck:** nếu healthcheck cần đọc file, chạy chương trình hoặc kết nối tài nguyên bị giới hạn quyền, việc đổi user của service có thể khiến healthcheck thất bại. Kiểm tra bằng `docker compose ps` và `docker inspect` rồi xử lý quyền cụ thể.
-- **Cổng mạng:** ứng dụng chạy non-root có thể bị hạn chế bind cổng thấp trong một số cấu hình Linux; nên cân nhắc để ứng dụng lắng nghe cổng không đặc quyền như 8080 bên trong container, sau đó dùng `ports` để publish cổng host theo nhu cầu.
-- **Khởi tạo dữ liệu:** các image database có entrypoint cần quyền thực hiện thao tác khởi tạo/đổi ownership trước khi hạ quyền. Ghi đè `user` một cách mù quáng có thể làm startup thất bại. Đọc hướng dẫn của image, nhất là PostgreSQL, MySQL và các image có bước khởi tạo.
+- **Secrets/configs:** a non-root service needs read permission on files mounted into the container, such as `/run/secrets/db_password`. Docker Compose provides file-permission options in the long syntax of secrets/configs, though support varies by source type and platform. With local file-mounted secrets, do not assume every UID/GID change option applies as expected; verify actual access permissions.
+- **Healthcheck:** if a healthcheck reads files, runs tools, or connects to permission-restricted resources, changing the service's `user` can break the healthcheck. Check with `docker compose ps` and `docker inspect`, then adjust the specific permissions.
+- **Network ports:** non-root applications may be restricted from binding low ports on certain Linux configurations; consider having the app listen on an unprivileged port like 8080 inside the container and publishing the desired host port with `ports`.
+- **Data initialization:** database images have entrypoints that need privileges to initialize directories and adjust ownership before dropping privileges. Blindly overriding `user` can break startup. Read the image's documentation, especially for PostgreSQL, MySQL, and images with init steps.
 
-Lưu ý thêm: mật khẩu trong `environment` không tự được bảo vệ bởi `user`. Hãy quản lý secrets theo cách phù hợp, tránh đưa secret vào Dockerfile, Git hay output kiểm tra cấu hình được chia sẻ.
+Note also: passwords in `environment` are not protected by `user`. Manage secrets appropriately and avoid placing secrets in Dockerfiles, Git, or shared config-check outputs.
 
-## 5. `init`: quản lý PID 1, signal và tiến trình con
+## 5. `init`: Managing PID 1, Signals, and Child Processes
 
-### 5.1. PID 1 trong container có gì đặc biệt?
+### 5.1. What Is Special About PID 1 in a Container?
 
-Trong một Linux container, tiến trình có **PID 1** trong PID namespace đóng vai trò đầu mối quản lý một số tín hiệu và tiến trình con. Khác với nhiều tiến trình thông thường, hành vi xử lý mặc định của một số tín hiệu ở PID 1 có quy tắc đặc biệt; ứng dụng không được lập trình xử lý tín hiệu có thể không dừng như mong đợi.
+In a Linux container, the process with **PID 1** in the PID namespace acts as the root coordinator for certain signals and child processes. Unlike ordinary processes, default handling of some signals at PID 1 follows special rules; an application not programmed to handle signals may fail to stop as expected.
 
-Một vấn đề khác là **zombie process**: tiến trình con đã kết thúc nhưng thông tin trạng thái của nó vẫn chờ tiến trình cha gọi `wait()` để thu hồi. Nếu tiến trình cha thoát và tiến trình con được nhận làm con nuôi, PID 1 cần thực hiện việc thu gom thích hợp. Những ứng dụng tạo nhiều subprocess có thể phát sinh vấn đề này nếu PID 1 không xử lý.
+Another issue is **zombie processes**: child processes that have exited whose status info still waits for a parent process to call `wait()` to reap them. If the parent exits and the child is reparented to PID 1, PID 1 needs to reap it properly. Applications spawning many subprocesses can run into this if PID 1 does not reap them.
 
-### 5.2. Bật init cho một service
+### 5.2. Enabling `init` for a Service
 
 ```yaml
 services:
@@ -312,41 +312,41 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Khi `init: true`, runtime đặt một **init nhỏ** làm PID 1 của container. Với Docker Engine thông thường, cơ chế này dựa trên `docker-init`/Tini. Init giúp:
+With `init: true`, the runtime puts a **tiny init** as PID 1 of the container. On standard Docker Engine, this uses `docker-init`/Tini. Init helps:
 
-- Chuyển tiếp tín hiệu dừng tới tiến trình con chính.
-- Thu gom (reap) các tiến trình con đã kết thúc và được nhận làm con nuôi, tránh tích lũy zombie.
-- Cải thiện vòng đời tiến trình khi container chạy công cụ CLI, worker hoặc ứng dụng tự sinh các subprocess.
+- Forward stop signals to the main child process.
+- Reap exited and reparented child processes, preventing zombie accumulation.
+- Improve process lifecycle handling when containers run CLI tools, workers, or apps spawning subprocesses.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart TD
-    Stop["docker compose stop<br/>Docker Engine gửi SIGTERM"]
+    Stop["docker compose stop<br/>Docker Engine sends SIGTERM"]
     Init["PID 1: docker-init / Tini"]
-    App["PID 2: tiến trình ứng dụng"]
-    Child["Tiến trình con của ứng dụng"]
-    Reap["Thu gom tiến trình con đã kết thúc"]
+    App["PID 2: application process"]
+    Child["Application child process"]
+    Reap["Reaps exited child processes"]
     Stop --> Init
     Init -->|"Forward signal"| App
     App --> Child
-    Child -->|"Exit; khi được nhận làm con nuôi"| Reap
+    Child -->|"Exits; once reparented"| Reap
     Init --> Reap
 ```
 
-PID cụ thể của ứng dụng không nhất thiết luôn là 2; sơ đồ chỉ minh họa vai trò PID 1 và cây tiến trình.
+The application's exact PID is not guaranteed to always be 2; the diagram simply illustrates PID 1's role and the process tree.
 
-### 5.3. `init: true` không tự sửa mọi lỗi dừng ứng dụng
+### 5.3. `init: true` Does Not Automatically Fix Every Shutdown Issue
 
-Init **không** thay cho:
+Init does **not** replace:
 
-- Handler `SIGTERM` và logic shutdown sạch của chính ứng dụng.
-- Việc truyền tín hiệu đúng trong script entrypoint nhiều lớp.
-- `healthcheck` và `depends_on` để kiểm soát readiness/dependency.
-- Chính sách `restart` khi tiến trình thoát.
-- Cơ chế chạy migration, bootstrap database hoặc các init container chuyên biệt của hệ thống điều phối.
+- A `SIGTERM` handler and clean shutdown logic inside the application itself.
+- Proper signal propagation across multi-layer entrypoint scripts.
+- `healthcheck` and `depends_on` for readiness/dependency control.
+- `restart` policies when a process exits.
+- Running migrations, database bootstrapping, or dedicated init containers in orchestration systems.
 
-Đặc biệt, nếu `command` dùng shell wrapper:
+In particular, if `command` uses a shell wrapper:
 
 ```yaml
 services:
@@ -356,7 +356,7 @@ services:
     command: ["sh", "-c", "sleep 3600"]
 ```
 
-init thường chuyển tín hiệu tới **shell trực tiếp**, nhưng shell không phải lúc nào cũng chuyển tiếp tín hiệu đầy đủ tới tiến trình `sleep` con. Có thể cải thiện bằng `exec` trong shell:
+init typically forwards signals **directly to the shell**, yet the shell does not always forward signals cleanly to the child `sleep` process. You can improve this using `exec` in the shell:
 
 ```yaml
 services:
@@ -366,7 +366,7 @@ services:
     command: ["sh", "-c", "exec sleep 3600"]
 ```
 
-Hoặc sử dụng trực tiếp **exec form** dạng danh sách nếu không cần xử lý shell:
+Or use **exec form** directly as a list if shell processing is unnecessary:
 
 ```yaml
 services:
@@ -376,9 +376,9 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Đây là ba **biến thể minh họa**, không phải lời khuyên phải chạy ba service cùng lúc. Khi ứng dụng thực có entrypoint script, nên dùng `exec "$@"` sau bước chuẩn bị để tiến trình ứng dụng thay thế shell wrapper nếu phù hợp.
+These are three **illustrative variants**, not advice to run three services together. When a real application uses an entrypoint script, use `exec "$@"` after setup so the app process replaces the shell wrapper when appropriate.
 
-### 5.4. Tín hiệu dừng và thời gian graceful shutdown
+### 5.4. Stop Signals and Graceful Shutdown Duration
 
 ```yaml
 services:
@@ -389,36 +389,36 @@ services:
     stop_grace_period: 20s
 ```
 
-Ví dụ giả định image `your-api-image:stable` đã tồn tại và ứng dụng bên trong có handler dừng thích hợp.
+This example assumes `your-api-image:stable` exists and the app inside has an appropriate stop handler.
 
-Khi gọi `docker compose stop api` hoặc `docker compose down`, Engine yêu cầu container dừng. Với cấu hình thường dùng, tín hiệu `SIGTERM` được gửi trước, ứng dụng có thời gian giải phóng tài nguyên; sau khoảng grace period, runtime có thể buộc kết thúc nếu tiến trình vẫn chưa dừng.
+When running `docker compose stop api` or `docker compose down`, the Engine requests the container to stop. Under standard settings, `SIGTERM` is sent first so the app has time to release resources; after the grace period, the runtime can force-terminate it if still running.
 
-- `stop_signal` chọn tín hiệu yêu cầu dừng; mặc định thường là SIGTERM nếu image không đặt `STOPSIGNAL` khác.
-- `stop_grace_period` quyết định thời gian chờ ứng dụng dừng trước khi bị kết thúc cưỡng bức.
-- `init: true` giúp tín hiệu đi tới tiến trình con chính; ứng dụng vẫn phải xử lý shutdown, đóng kết nối và flush dữ liệu nếu cần.
-- Trường hợp host mất điện, runtime crash hoặc tiến trình bị `SIGKILL`, không có bảo đảm shutdown handler được chạy.
+- `stop_signal` chooses the stop signal; default is typically SIGTERM unless the image sets another `STOPSIGNAL`.
+- `stop_grace_period` controls how long to wait for the app to exit before forcing termination.
+- `init: true` helps signals reach the main child process; the app still has to handle shutdown, close connections, and flush data as needed.
+- On host power loss, runtime crash, or `SIGKILL`, there is no guarantee shutdown handlers will run.
 
-Dùng grace period đủ cho việc đang xử lý, nhưng đừng coi kéo dài thời gian chờ là giải pháp cho tiến trình chặn vô hạn hoặc không nhận signal.
+Set a grace period long enough for in-flight work, but do not treat extending the timeout as a fix for a process that hangs indefinitely or ignores signals.
 
-### 5.5. Khi nào cần init, khi nào có thể không cần?
+### 5.5. When Is `init` Needed vs. Optional?
 
-| Loại workload | Cân nhắc `init: true` | Vì sao |
+| Workload type | Consider `init: true` | Why |
 |---|---|---|
-| Worker dùng Python `subprocess`, Node.js `child_process`, công cụ biên dịch | Thường có ích | Dễ có cây tiến trình và tiến trình con cần thu gom. |
-| Dev container chạy script/shell/tooling | Thường có ích | Shell và các công cụ gọi thêm child process; cần stop ổn định. |
-| Ứng dụng server có handler signal, không sinh nhiều process | Tùy thiết kế | Có thể chạy trực tiếp; init nhỏ vẫn là lựa chọn hợp lý nếu muốn PID 1 quản lý chuẩn. |
-| Image đã có init/supervisor riêng được thiết kế đúng | Cần kiểm tra trước | Thêm init có thể dư thừa; phải hiểu process tree và cách forward signal. |
-| Tác vụ chạy một lần rồi thoát | Tùy việc có tạo subprocess hay không | Init không biến tác vụ ngắn hạn thành service dài hạn. |
+| Workers using Python `subprocess`, Node.js `child_process`, build tools | Often helpful | Likely to create process trees and child processes needing reaping. |
+| Dev containers running scripts/shells/tooling | Often helpful | Shells and tools spawn child processes; needs reliable stopping. |
+| Server apps with signal handlers that spawn few/no subprocesses | Depends on design | Can run directly; tiny init is still a reasonable choice for standard PID 1 management. |
+| Images with their own properly designed init/supervisor | Inspect first | Adding init can be redundant; understand the process tree and signal forwarding. |
+| One-shot tasks that exit immediately | Depends on whether subprocesses are spawned | Init does not turn a short-lived task into a long-running service. |
 
-Không nên bật `privileged: true` hoặc chạy root chỉ để giải quyết lỗi PID 1. Hai chủ đề này độc lập.
+Never enable `privileged: true` or run as root just to work around a PID 1 issue. Those topics are unrelated.
 
-## 6. Bài thực hành tối giản: kiểm chứng cả ba thuộc tính
+## 6. Minimal Lab: Verifying All Three Attributes
 
-Bài lab dưới đây dùng image Alpine có sẵn, **không cần viết Dockerfile**, không cần database và không mở cổng ra host. Nhờ đó bạn có thể trực tiếp kiểm tra cwd, UID/GID và PID 1 trước khi áp dụng vào stack API–DB thật.
+The lab below uses the prebuilt Alpine image, **requires no Dockerfile**, no database, and publishes no host ports. This lets you directly verify cwd, UID/GID, and PID 1 before applying them to a real API–DB stack.
 
-### 6.1. Tạo compose.yaml
+### 6.1. Create `compose.yaml`
 
-Trong một thư mục trống dành cho bài lab, tạo `compose.yaml`:
+In an empty lab directory, create `compose.yaml`:
 
 ```yaml
 name: process-lab
@@ -432,14 +432,14 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Lý do chọn cấu hình này:
+Why these values were chosen:
 
-- `/tmp` đã tồn tại trong image Alpine và được phép ghi cho các user thông thường (với điều kiện quyền image không bị thay đổi).
-- `10001:10001` minh họa UID/GID dạng số, không đòi hỏi tài khoản tên `app` có sẵn trong image.
-- `sleep 3600` giữ service hoạt động đủ lâu để kiểm tra bằng `exec`.
-- `init: true` cho phép quan sát init làm PID 1 thay vì đặt `sleep` trực tiếp làm PID 1.
+- `/tmp` already exists in the Alpine image and is writable by regular users (assuming image permissions were not altered).
+- `10001:10001` illustrates numeric UID/GID, requiring no pre-existing `app` account in the image.
+- `sleep 3600` keeps the service alive long enough to inspect via `exec`.
+- `init: true` lets you observe init acting as PID 1 instead of `sleep` directly holding PID 1.
 
-### 6.2. Kiểm tra và chạy
+### 6.2. Validate and Run
 
 ```bash
 docker compose version
@@ -449,9 +449,9 @@ docker compose up -d
 docker compose ps
 ```
 
-`docker compose config --quiet` kiểm tra cấu hình Compose trước khi tạo container; nó chưa kiểm chứng quyền filesystem hay vòng đời tiến trình thực tế. `docker compose up -d` mới yêu cầu Docker Engine tạo và chạy service.
+`docker compose config --quiet` checks Compose configuration before creating containers; it does not verify filesystem permissions or actual process lifecycles. `docker compose up -d` is what tells Docker Engine to create and start the service.
 
-### 6.3. Quan sát working_dir và user thực tế
+### 6.3. Observe Actual `working_dir` and `user`
 
 ```bash
 docker compose exec worker pwd
@@ -459,64 +459,64 @@ docker compose exec worker id
 docker compose exec worker sh -c 'pwd; id; ls -ld /tmp'
 ```
 
-Kết quả dự kiến có các ý chính:
+Expected output includes:
 
 ```text
 /tmp
 uid=10001 gid=10001 ...
 ```
 
-Tên group/user có thể không được hiển thị vì UID/GID không có bản ghi tên trong image. Điều này không làm UID/GID số trở nên không hợp lệ.
+Group/user names may not be displayed because those UID/GID have no named entries in the image. That does not make numeric UID/GID invalid.
 
-Kiểm tra quyền ghi thực tế tại `/tmp`:
+Test actual write permission in `/tmp`:
 
 ```bash
 docker compose exec worker sh -c 'touch /tmp/compose-permission-test && rm /tmp/compose-permission-test && echo write-ok'
 ```
 
-Nếu thành công, bạn thấy `write-ok`. Kết quả chứng minh **user đang chạy có quyền ghi tại đúng thư mục đó**, không chứng minh user sẽ ghi được ở mọi volume hay đường dẫn khác.
+If it succeeds, you see `write-ok`. This proves **the running user has write permission in that specific directory**, not that it can write to every other volume or path.
 
-### 6.4. Quan sát cây tiến trình và init
+### 6.4. Observe the Process Tree and `init`
 
 ```bash
 docker compose exec worker ps
 ```
 
-Trên Linux container dùng Docker Engine thông thường, danh sách process sẽ cho thấy một tiến trình init nhỏ mang PID 1 và tiến trình `sleep` là con của nó. Tên hoặc đường dẫn init có thể khác nhau theo platform/daemon; điều cần xác nhận là **vai trò PID 1 và tiến trình ứng dụng**, không phải khớp cứng chuỗi tên.
+On a Linux container running on standard Docker Engine, the process list will show a tiny init process with PID 1 and the `sleep` process as its child. The init name or path can vary by platform/daemon; what to verify is **PID 1's role and the application process**, not exact string matching on the name.
 
-Dừng service:
+Stop the service:
 
 ```bash
 docker compose stop worker
 docker compose ps -a
 ```
 
-Sau đó tạo lại trạng thái chạy và thu dọn:
+Then bring it back up and clean up:
 
 ```bash
 docker compose up -d
 docker compose down
 ```
 
-Vì ví dụ không khai báo volume, không có dữ liệu database hay named volume cần bảo vệ. Trong stack thực tế, `down` có thể xóa container và network nhưng không xóa named volume theo mặc định; `down -v` có thể xóa dữ liệu trong named volume.
+Because the example declares no volumes, there is no database or named-volume data to protect. In real stacks, `down` removes containers and networks while preserving named volumes by default; `down -v` can delete data in named volumes.
 
-### 6.5. Bài kiểm tra từng thay đổi
+### 6.5. Testing Individual Changes
 
-Thử sửa riêng từng thuộc tính trong `compose.yaml` rồi chạy `docker compose up -d --force-recreate` để áp dụng cấu hình mới:
+Try modifying each attribute individually in `compose.yaml`, then run `docker compose up -d --force-recreate` to apply the new configuration:
 
-| Thay đổi | Điều nên quan sát |
+| Change | What to observe |
 |---|---|
-| `working_dir: /` | `docker compose exec worker pwd` chuyển sang `/`. |
-| `user: "0:0"` | `id` cho thấy UID/GID 0; không dùng root làm cấu hình lâu dài chỉ để lab. |
-| `init: false` | `ps` có thể thấy tiến trình ứng dụng giữ PID 1 trực tiếp; khác cơ chế forward signal/reap. |
+| `working_dir: /` | `docker compose exec worker pwd` changes to `/`. |
+| `user: "0:0"` | `id` shows UID/GID 0; do not keep root as a permanent setting outside the lab. |
+| `init: false` | `ps` can show the app process holding PID 1 directly; signal forwarding/reaping behavior differs. |
 
-Sau mỗi lần thử, trả tệp về cấu hình gốc rồi chạy lại `up -d --force-recreate` nếu muốn so sánh. `--force-recreate` là lựa chọn có chủ đích để bắt buộc tạo lại container; tránh dùng trong stack giữ trạng thái trên filesystem container chưa được persist.
+After each test, restore the file to its original configuration and run `up -d --force-recreate` if you want to compare. `--force-recreate` is an intentional flag to force container recreation; avoid using it on stacks holding unpersisted state in the container filesystem.
 
-## 7. Áp dụng vào stack thực tế có API, volume và secrets
+## 7. Applying to a Real Stack with API, Volumes, and Secrets
 
-Một ứng dụng web có thể có API, database và worker xử lý việc nền. Không nhất thiết áp dụng cùng cấu hình `user`/`working_dir`/`init` cho tất cả service.
+A web application may have an API, a database, and a background worker. You do not have to apply the same `user`/`working_dir`/`init` settings to every service.
 
-Ví dụ **mẫu thiết kế**, yêu cầu bạn tự cung cấp các image, Dockerfile và nguồn secret phù hợp:
+Example **design pattern** (you must supply suitable images, Dockerfiles, and secret sources):
 
 ```yaml
 services:
@@ -563,20 +563,20 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-**Các điều kiện để mẫu có thể vận hành:**
+**Conditions for this pattern to run:**
 
-1. Image build cho `api` phải có `/app/app.py`, Python cùng các thư viện cần thiết; tài khoản 10001 cần đọc được mã và ghi được `/var/lib/api` nếu ứng dụng lưu dữ liệu.
-2. API phải biết đọc `/run/secrets/api_token`, vì khai báo `secrets` không tự đẩy giá trị vào biến môi trường hoặc cấu hình ứng dụng.
-3. Không nên ép `user` của image PostgreSQL thành UID bất kỳ: entrypoint của image có quy trình chuẩn bị thư mục dữ liệu và thường tự quản lý user; việc ghi đè có thể làm khởi tạo database lỗi.
-4. `depends_on: condition: service_healthy` chỉ làm tốt hơn bước chờ startup; API/worker vẫn phải xử lý mất kết nối DB về sau.
-5. Named volumes bảo vệ dữ liệu khỏi vòng đời container thông thường, nhưng `working_dir` và `user` không tự cấp quyền thích hợp cho volume mới hay đã tồn tại.
-6. Các file trong `./secrets` phải được cấp nguồn an toàn và không commit. File-based Compose secrets phù hợp nhiều bài lab, song không tự thay thế secret manager ở môi trường triển khai nhạy cảm.
+1. The built `api` image must contain `/app/app.py`, Python, and required libraries; account 10001 needs read access to the code and write access to `/var/lib/api` if the app stores data there.
+2. The API must know to read `/run/secrets/api_token`, because declaring `secrets` does not automatically push values into environment variables or app configuration.
+3. Do not force the PostgreSQL image's `user` to an arbitrary UID: the image entrypoint runs data-directory preparation and normally manages users itself; overriding it can break database initialization.
+4. `depends_on: condition: service_healthy` only improves startup waiting; API/worker still need to handle subsequent DB disconnections.
+5. Named volumes protect data across normal container lifecycles, but `working_dir` and `user` do not automatically grant proper permissions on new or existing volumes.
+6. Files in `./secrets` must be provisioned securely and never committed. File-based Compose secrets suit many labs, though they do not replace a dedicated secret manager in sensitive deployment environments.
 
-**Không coi đoạn YAML này là stack chạy ngay:** ví dụ nhấn mạnh cách đặt các thuộc tính runtime cho API bên cạnh database, healthcheck và secrets; bạn phải bổ sung source/image, đường dẫn và quyền file theo ứng dụng thực.
+**Do not treat this YAML snippet as a ready-to-run stack:** it highlights how to place runtime attributes for an API alongside a database, healthcheck, and secrets; you must provide source/images, paths, and file permissions matching your real app.
 
-### Vì sao không đặt `user` hoặc `init` ở root?
+### Why Not Put `user` or `init` at the Root Level?
 
-Sai:
+Wrong:
 
 ```yaml
 services:
@@ -588,9 +588,9 @@ init: true
 working_dir: /tmp
 ```
 
-Ba khóa này là **thuộc tính cấu hình container/service**, không phải section cấp cao được áp dụng tự động cho mọi service.
+These three keys are **container/service configuration attributes**, not top-level sections automatically applied to every service.
 
-Đúng:
+Right:
 
 ```yaml
 services:
@@ -602,22 +602,22 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Nếu có nhiều service, cấu hình từng service riêng để đáp ứng quyền và quy trình chạy của image tương ứng.
+If there are multiple services, configure each service individually to match the permissions and runtime process of its image.
 
-## 8. Chẩn đoán khi container khởi động nhưng hoạt động sai
+## 8. Diagnosing Containers That Start but Misbehave
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra / hướng xử lý |
+| Symptom | Possible cause | Check / remediation |
 |---|---|---|
-| `python: can't open file 'app.py'` | `working_dir` sai; mã chưa được COPY/mount vào image/container | `docker compose exec api pwd`; kiểm tra file trong container; Dockerfile `WORKDIR` và `COPY`. |
-| `Permission denied` khi tạo log/cache/data | UID/GID không có quyền tại đường dẫn; volume/bind mount ownership không phù hợp | `docker compose exec api id`; kiểm tra `ls -ld` tại mount; sửa quyền nguồn/image theo nguyên nhân. |
-| Tài khoản tên `app` không tồn tại | `user: app` nhưng image không có user `app` | Kiểm tra image; tạo user ở Dockerfile hoặc dùng UID/GID hợp lệ và chuẩn bị môi trường tương ứng. |
-| Bind mount tạo file owner lạ trên host | UID/GID và user namespace mapping khác kỳ vọng | Kiểm tra UID/GID host/container, cơ chế Docker Desktop/rootless/remote và quyền mount. |
-| App nhận tín hiệu dừng muộn / không thoát | PID 1 không xử lý signal; shell wrapper không forward; app không có shutdown handler | Dùng exec form, `exec` trong script, `init: true` và xử lý SIGTERM trong app. |
-| Có nhiều zombie process | Tiến trình cha không `wait()`; cây subprocess không có reaper phù hợp | Quan sát `ps`, rà soát subprocess, cân nhắc `init: true`. |
-| Healthcheck báo unhealthy sau khi đổi `user` | Script healthcheck không đọc được file hoặc thực thi thiếu quyền | Kiểm tra healthcheck, `id`, filesystem/secret, network và log lỗi. |
-| Container bị kill sau thời gian dừng | App không thoát trước grace period | Kiểm tra `SIGTERM`, tiến trình con, `stop_grace_period` và log trước khi dừng. |
+| `python: can't open file 'app.py'` | Wrong `working_dir`; code not COPIED/mounted into image/container | `docker compose exec api pwd`; inspect files in container; Dockerfile `WORKDIR` and `COPY`. |
+| `Permission denied` creating logs/cache/data | UID/GID lacks permission at path; mismatched volume/bind-mount ownership | `docker compose exec api id`; check `ls -ld` on mount; fix permissions at source/image per root cause. |
+| Account `app` does not exist | `user: app` set, but image lacks user `app` | Inspect image; create user in Dockerfile or use a valid UID/GID and prepare environment accordingly. |
+| Bind mount creates files with unexpected owner on host | UID/GID and user namespace mapping differ from expectations | Check host/container UID/GID, Docker Desktop/rootless/remote mechanisms, and mount permissions. |
+| App receives stop signal late / fails to exit | PID 1 ignores signals; shell wrapper fails to forward; app lacks shutdown handler | Use exec form, `exec` in scripts, `init: true`, and handle SIGTERM in the app. |
+| Many zombie processes | Parent does not `wait()`; subprocess tree lacks a proper reaper | Inspect `ps`, review subprocesses, consider `init: true`. |
+| Healthcheck reports unhealthy after changing `user` | Healthcheck script cannot read file or lacks execution permission | Check healthcheck, `id`, filesystem/secrets, network, and error logs. |
+| Container gets killed after stop timeout | App did not exit within grace period | Check `SIGTERM`, child processes, `stop_grace_period`, and logs before stopping. |
 
-Một chuỗi lệnh điều tra an toàn trên stack đang chạy:
+A safe investigation command sequence on a running stack:
 
 ```bash
 docker compose config --quiet
@@ -628,59 +628,59 @@ docker compose exec api id
 docker compose exec api ps
 ```
 
-Các lệnh `exec` yêu cầu container còn chạy và có công cụ tương ứng. Với container đã thoát, hãy dùng `docker compose ps -a`, `docker compose logs` và `docker inspect` để xem cấu hình, exit code và nguyên nhân có thể.
+`exec` commands require the container to still be running and include the relevant tools. For exited containers, use `docker compose ps -a`, `docker compose logs`, and `docker inspect` to inspect configuration, exit code, and probable causes.
 
-Để đối chiếu người dùng, cwd và init ở **metadata container**, có thể lấy ID từ:
+To cross-check user, cwd, and init in **container metadata**, obtain the ID with:
 
 ```bash
 docker compose ps -q api
 ```
 
-rồi dùng `docker inspect <container-id>` để xem các thuộc tính liên quan. Không cần giả định tên container được Compose sinh ra giống nhau ở mọi phiên bản.
+and run `docker inspect <container-id>` to view the relevant attributes. Do not assume Compose generates identical container names across every version.
 
-## 9. Checklist chọn cấu hình phù hợp
+## 9. Checklist for Choosing the Right Configuration
 
-Trước khi quyết định thêm hoặc sửa ba trường trong một service, hãy tự hỏi:
+Before deciding to add or modify these three fields on a service, ask yourself:
 
-1. **Thư mục chạy:** ứng dụng có cần đường dẫn tương đối không? Dockerfile `WORKDIR` đã đủ chưa? Code/config có thực sự tồn tại tại đường dẫn đó trong container không?
-2. **Danh tính:** image đã đặt `USER` gì? Có thể chạy non-root mà không phá vỡ startup/entrypoint không? Có yêu cầu lookup username/home directory không?
-3. **Quyền dữ liệu:** những đường dẫn nào cần ghi? Bind mount, named volume, cache, log, tmpfs và file secret hiện có owner/mode phù hợp chưa?
-4. **Vòng đời:** tiến trình chính có sinh subprocess, xử lý SIGTERM và đợi child process đúng cách không? Bật `init: true` có giải quyết nhu cầu reaping/forwarding không?
-5. **Dừng sạch:** `stop_grace_period` có phù hợp thời gian xử lý việc đang chạy và đóng kết nối không?
-6. **Phụ thuộc:** service có cần `depends_on` và `healthcheck` không? Có cần retry khi database/network lỗi sau startup không?
-7. **Kiểm chứng:** đã chạy `docker compose config --quiet` và kiểm tra thực tế bằng `exec`, `logs` hoặc `inspect` trên **đúng Docker Engine/context** chưa?
+1. **Working directory:** Does the app need relative paths? Is the Dockerfile `WORKDIR` sufficient? Do the code/configs actually exist at that path inside the container?
+2. **Identity:** What `USER` does the image already set? Can it run non-root without breaking startup/entrypoint? Does it require username/home-directory lookup?
+3. **Data permissions:** Which paths need write access? Do bind mounts, named volumes, caches, logs, tmpfs, and secret files already have suitable owner/mode?
+4. **Lifecycle:** Does the main process spawn subprocesses, handle SIGTERM, and wait on child processes properly? Does enabling `init: true` address reaping/forwarding needs?
+5. **Clean shutdown:** Is `stop_grace_period` long enough to finish in-flight work and close connections?
+6. **Dependencies:** Does the service need `depends_on` and `healthcheck`? Does it need retries if the database/network fails after startup?
+7. **Verification:** Have you run `docker compose config --quiet` and verified behavior via `exec`, `logs`, or `inspect` against **the exact Docker Engine/context**?
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-### Câu 1 — Phân biệt build và runtime
+### Question 1 — Distinguishing Build vs. Runtime
 
-Dockerfile có `WORKDIR /opt/app`. Compose lại có `working_dir: /workspace`. Khi chạy `docker compose exec api pwd` trên service đã khởi động thành công, cwd mặc định dự kiến là gì? Các lệnh `RUN` của Dockerfile có tự chuyển sang `/workspace` không?
+A Dockerfile has `WORKDIR /opt/app`. Compose specifies `working_dir: /workspace`. When running `docker compose exec api pwd` on the started service, what is the expected default cwd? Do `RUN` commands in the Dockerfile automatically switch to `/workspace`?
 
-**Đáp án:** Cwd runtime mặc định là `/workspace`. Các lệnh `RUN` trong giai đoạn build vẫn dùng ngữ cảnh Dockerfile, không bị `working_dir` của Compose thay đổi.
+**Answer:** Expected default runtime cwd is `/workspace`. `RUN` commands during the build stage still use the Dockerfile context and are not changed by Compose's `working_dir`.
 
-### Câu 2 — Quyền ghi volume
+### Question 2 — Volume Write Permissions
 
-Container chạy `user: "10001:10001"` và mount một thư mục host vào `/data`. Ứng dụng báo `Permission denied` khi tạo `/data/out.log`. Thêm `working_dir: /data` có sửa được không?
+A container runs with `user: "10001:10001"` and mounts a host directory to `/data`. The application reports `Permission denied` when creating `/data/out.log`. Will adding `working_dir: /data` fix it?
 
-**Đáp án:** Không. `working_dir` chỉ đặt cwd. Cần kiểm tra quyền sở hữu/mode hoặc cơ chế mount trên host/container, đảm bảo UID/GID tiến trình được phép ghi hoặc điều chỉnh thiết kế storage hợp lệ.
+**Answer:** No. `working_dir` only sets the cwd. You need to inspect ownership/mode or mount behavior on host/container, ensure the process UID/GID is allowed to write, or adjust the storage design properly.
 
-### Câu 3 — Vai trò của init
+### Question 3 — Role of `init`
 
-Service có `init: true` và `command: ["sh", "-c", "sleep 3600"]`. Tại sao việc dừng vẫn có thể không theo mong đợi? Có cách viết nào tốt hơn nếu không cần shell?
+A service has `init: true` and `command: ["sh", "-c", "sleep 3600"]`. Why might stopping still behave unexpectedly? What is a better way to write this if a shell is not needed?
 
-**Đáp án:** Init forward tín hiệu đến shell, nhưng shell có thể không forward tín hiệu tới `sleep` con. Có thể dùng `command: ["sleep", "3600"]` trực tiếp, hoặc thêm `exec` nếu cần wrapper shell. Ứng dụng thực phải có cơ chế xử lý SIGTERM phù hợp.
+**Answer:** Init forwards signals to the shell, but the shell may not forward signals to the child `sleep` process. You can use `command: ["sleep", "3600"]` directly, or add `exec` if a shell wrapper is required. Real applications must still handle SIGTERM properly.
 
-### Câu 4 — Khác biệt giữa UID và tên user
+### Question 4 — Difference Between Numeric UID and Username
 
-Vì sao `user: "10001:10001"` có thể chạy được trong Alpine dù `id` không hiển thị username, còn `user: app` có thể thất bại?
+Why can `user: "10001:10001"` run in Alpine even though `id` displays no username, whereas `user: app` can fail?
 
-**Đáp án:** UID/GID là danh tính số mà Linux kernel dùng để kiểm tra quyền; tên `app` phải được giải quyết thành user có tồn tại trong image/container. Một số ứng dụng vẫn cần thông tin user/home dù UID số chạy được.
+**Answer:** UID/GID are numeric identities used by the Linux kernel for permission checks; the name `app` must resolve to an existing user in the image/container. Some apps still require user/home metadata even when a numeric UID runs.
 
-### Câu 5 — Chọn thuộc tính theo tình huống
+### Question 5 — Choosing Attributes for a Scenario
 
-Một worker xử lý file trong `/workspace`, tạo nhiều subprocess và chỉ được phép ghi vào volume `/data`. Hãy đề xuất ba trường và một bước chuẩn bị quan trọng.
+A worker processes files in `/workspace`, spawns multiple subprocesses, and is only allowed to write to the `/data` volume. Propose the three fields and one important preparation step.
 
-**Gợi ý đáp án:**
+**Suggested Answer:**
 
 ```yaml
 services:
@@ -696,15 +696,15 @@ volumes:
   worker_data: {}
 ```
 
-Cần chuẩn bị trong image/môi trường để UID/GID tương ứng **đọc được nội dung `/workspace` và ghi được `/data`**. `init` hỗ trợ reaping/forward signal nhưng worker vẫn phải xử lý shutdown và phụ thuộc theo thiết kế.
+You must prepare the image/environment so that the corresponding UID/GID **can read `/workspace` and write to `/data`**. `init` assists with reaping/signal forwarding, while the worker must still handle shutdown and dependencies as designed.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
 - [Docker Docs — Compose container specification: `working_dir`, `user`, `init`](https://docs.docker.com/reference/compose-file/container-spec/)
 - [Docker Docs — Dockerfile reference: `WORKDIR`, `USER`, `ENTRYPOINT`, `CMD`](https://docs.docker.com/reference/dockerfile/)
 - [Docker Docs — Running containers: users and working directory](https://docs.docker.com/engine/containers/run/)
 - [Docker Docs — `docker container run`: `--init` and signal handling](https://docs.docker.com/reference/cli/docker/container/run/)
 
-**Ghi nhớ:** `working_dir` quyết định **chạy ở đâu**, `user` quyết định **chạy với quyền nào**, còn `init` giúp tiến trình trong container **nhận tín hiệu và được thu gom đúng cách**. Chọn ba thuộc tính theo yêu cầu của từng service; kiểm tra chúng cùng Dockerfile, volume, secrets, healthcheck và hành vi thực tế trước khi đưa một stack Docker Compose vào môi trường phát triển hoặc kiểm thử tích hợp.
+**Key takeaway:** `working_dir` decides **where it runs**, `user` decides **under which permissions it runs**, and `init` helps container processes **receive signals and be reaped properly**. Choose these three attributes according to each service's requirements; verify them alongside the Dockerfile, volumes, secrets, healthchecks, and real runtime behavior before putting a Docker Compose stack into development or integration-test environments.

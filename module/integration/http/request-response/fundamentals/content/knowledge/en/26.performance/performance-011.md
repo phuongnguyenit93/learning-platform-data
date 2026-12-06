@@ -1,40 +1,40 @@
-# Đo trước khi tối ưu và phân biệt nút thắt mạng với nút thắt xử lý
+# Measure Before Optimizing and Separate Network vs. Processing Bottlenecks
 
-Một ứng dụng gọi API và phàn nàn: “Request mất gần 2 giây, phải tối ưu backend.” Nhóm phát triển định thêm cache, tăng số thread, thậm chí đổi HTTP/1.1 sang HTTP/2. Nhưng khi đo lại, họ thấy:
+An application calls an API and complains: "The request takes nearly 2 seconds; we need to optimize the backend." The team plans to add caching, increase thread counts, or even switch from HTTP/1.1 to HTTP/2. Yet upon measuring again, they see:
 
 ~~~text
 Request A: GET https://api.example.com/reports
 
 DNS lookup             25 ms
-TCP connection         95 ms (tính từ sau DNS)
-TLS handshake         125 ms (sau TCP)
-Từ lúc gửi request
-đến byte đầu phản hồi 115 ms
-Đọc body 8 MB       1.520 ms
+TCP connection         95 ms (measured after DNS)
+TLS handshake         125 ms (after TCP)
+From sending request
+to first response byte 115 ms
+Reading 8 MB body    1,520 ms
 --------------------------------
-Tổng                 ~1.880 ms
+Total                ~1,880 ms
 ~~~
 
-Trong ví dụ minh họa này, **phần lớn thời gian nằm ở truyền body**, không nằm ở việc tính toán trước phản hồi. Nếu chỉ tối ưu SQL từ 80 ms xuống 40 ms, người dùng có thể hầu như không cảm nhận khác biệt. Ngược lại, có request body chỉ vài kilobyte nhưng **TTFB 2 giây** vì server đang xếp hàng chờ connection database. **Cùng một tổng thời gian chậm, nguyên nhân và phương án xử lý hoàn toàn khác.**
+In this illustrative example, **most of the time lies in transferring the body**, not computing before responding. Shaving SQL from 80 ms down to 40 ms would barely be noticed by users. Conversely, another request has a body of only a few kilobytes yet **TTFB is 2 seconds** because the server is queued waiting for a database connection. **With the exact same slow total time, the root cause and fix can be completely different.**
 
-Bài học **“Đo trước khi tối ưu và phân biệt nút thắt mạng với nút thắt xử lý”** thuộc chương **Hiệu năng**, trong module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Từ hành trình URL → kết nối → HTTP method/header/body → status/cache/redirect/content negotiation → phản hồi, mục tiêu là biết **đo ở đâu, đọc số liệu thế nào và đưa ra giả thuyết có thể kiểm chứng**, thay vì tối ưu theo cảm giác.
+The lesson **"Measure Before Optimizing and Separate Network vs. Processing Bottlenecks"** belongs to the **Performance** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Across the URL → connection → HTTP method/headers/body → status/cache/redirect/content negotiation → response journey, the goal is knowing **where to measure, how to read the numbers, and how to form testable hypotheses** rather than optimizing by guesswork.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân rã latency thành **DNS, kết nối TCP/QUIC, TLS, gửi request, chờ phản hồi, truyền response, client processing**.
-- Giải thích đúng **TTFB, total response time, throughput, p50/p95/p99, error rate, request rate, concurrency**.
-- Nhận ra những **chỉ dấu có thể** gợi ý nút thắt mạng, server CPU, database, queue, cache, payload hoặc client.
-- Đo bằng **curl --write-out**, Browser DevTools, Java HttpClient, **Server-Timing**, tracing và application metrics.
-- Thiết kế thực nghiệm có **baseline, warm-up, control variables, repeated measurements, so sánh định lượng**.
-- Tránh suy luận sai từ một con số duy nhất, benchmark chạy trên localhost, cache không đồng nhất hoặc tải vượt năng lực hệ thống.
-- Chọn tối ưu dựa vào bằng chứng, rồi **đo lại** tác động trên latency, throughput, errors và tài nguyên.
+- Decompose latency into **DNS, TCP/QUIC connection, TLS, request send, response wait, response transfer, and client processing**.
+- Explain **TTFB, total response time, throughput, p50/p95/p99, error rate, request rate, and concurrency** accurately.
+- Spot **likely indicators** suggesting bottlenecks in the network, server CPU, database, queues, caching, payloads, or client.
+- Measure using **`curl --write-out`**, Browser DevTools, Java HttpClient, **`Server-Timing`**, tracing, and application metrics.
+- Design experiments with **baselines, warm-ups, control variables, repeated measurements, and quantitative comparisons**.
+- Avoid wrong conclusions from a single number, localhost benchmarks, mixed cache states, or tests exceeding system capacity.
+- Choose optimizations backed by evidence, then **re-measure** impacts on latency, throughput, errors, and resources.
 
-## 1. Nguyên tắc gốc: đo trước, đặt giả thuyết, thử, đo lại
+## 1. Core Principle: Measure First, Hypothesize, Test, Re-Measure
 
-Hiệu năng HTTP không phải một thuộc tính đơn lẻ của server. Người dùng thấy độ trễ **đầu-cuối (end-to-end)**; mỗi lớp có thể cộng thêm thời gian:
+HTTP performance is not a single property of the server alone. Users experience **end-to-end latency**, where every layer can add time:
 
 ~~~text
-Ứng dụng client
+Client application
      |
      | [DNS, TCP/QUIC, TLS, proxy, network RTT]
      v
@@ -54,78 +54,78 @@ Serialization + compression
      |
      | [response headers, body transfer, client parsing/render]
      v
-Người dùng nhận kết quả
+User sees the result
 ~~~
 
-### 1.1. “Chậm” phải được chuyển thành một phép đo
+### 1.1. "Slow" Must Be Turned Into a Measurement
 
-Thay vì:
+Instead of:
 
-> API này chậm.
+> This API is slow.
 
-hãy đặt câu hỏi có thể kiểm chứng:
+ask a testable question:
 
-> Trong giờ cao điểm, POST /checkout từ một vùng người dùng nhất định có **p95 end-to-end latency** vượt ngưỡng mục tiêu, trong khi body nhỏ và p95 chờ DB connection tăng mạnh. Ta sẽ đo từng lớp, tìm nút thắt và kiểm tra sau thay đổi.
+> During peak hours, `POST /checkout` from a specific user region has **p95 end-to-end latency** above the target threshold, while the body is small and p95 DB connection wait spikes. We will measure each layer, locate the bottleneck, and verify after changing it.
 
-Các thông tin quan trọng:
+Key details to capture:
 
-| Câu hỏi | Ví dụ dữ liệu cần biết |
+| Question | Example Data Needed |
 |---|---|
-| Endpoint và method nào? | GET /products hay POST /orders |
-| Ai bị ảnh hưởng? | Một quốc gia, một ISP, mọi vùng hay chỉ mobile |
-| Chậm ở thời điểm nào? | Bình thường, sau deploy, lúc traffic tăng |
-| Đo ở đâu? | Browser, máy chủ gọi API, gateway, application |
-| Body lớn không? | 2 KB JSON hay 50 MB file |
-| Có bao nhiêu requests đồng thời? | 10, 100, 1.000 |
-| Có cache/redirect không? | 200 từ origin, 304, 302 nhiều hop, CDN HIT |
-| Mức độ lan rộng? | 1 request, p95 của một giờ, lỗi cho cả tenant |
-| KPI đích là gì? | p95 dưới ngưỡng, error rate, RPS bền vững |
+| Which endpoint and method? | `GET /products` or `POST /orders` |
+| Who is affected? | One country, one ISP, all regions, or mobile only |
+| When is it slow? | Normal hours, post-deploy, during traffic spikes |
+| Where is it measured? | Browser, calling server, gateway, application |
+| Is the body large? | 2 KB JSON or 50 MB file |
+| How many concurrent requests? | 10, 100, 1,000 |
+| Any cache or redirects? | 200 from origin, 304, multi-hop 302, CDN HIT |
+| How widespread? | 1 request, 1-hour p95, failing for an entire tenant |
+| What is the target KPI? | p95 under threshold, error rate, sustainable RPS |
 
-### 1.2. Vòng lặp tối ưu có bằng chứng
+### 1.2. Evidence-Based Optimization Loop
 
 ~~~text
-1. Xác định SLI/SLO hoặc triệu chứng cụ thể
+1. Define concrete SLI/SLO or symptom
                   |
                   v
-2. Đo baseline trên cùng luồng request
+2. Measure baseline on the same request flow
                   |
                   v
-3. Phân rã latency và xác định giả thuyết
+3. Break down latency and form a hypothesis
                   |
                   v
-4. Chỉ đổi một hoặc một nhóm biến được kiểm soát
+4. Change one variable or controlled set
                   |
                   v
-5. Đo lại với workload và môi trường so sánh được
+5. Re-measure under comparable workload and environment
                   |
                   v
-6. Tính lợi ích, kiểm tra lỗi/tài nguyên/regression
+6. Quantify gains, check errors/resources/regressions
                   |
             +-----+------+
             |            |
-          Đạt          Chưa đạt
+          Met          Not met
             |            |
-       Ghi kết quả     Cập nhật giả thuyết
+     Record result   Update hypothesis
 ~~~
 
-### 1.3. Đừng tối ưu chỉ vì một request lẻ
+### 1.3. Never Optimize Based on a Single Isolated Request
 
-Một sample có thể chịu:
+One sample can reflect:
 
-- DNS lookup và TLS handshake **cold start**.
-- TCP/QUIC connection mới thay vì connection reuse.
-- JVM JIT warm-up hoặc class loading.
-- Cache MISS.
-- GC pause ngẫu nhiên.
-- Server neighbor noisy.
-- Network congestion hoặc retransmission thoáng qua.
-- Browser scheduling, extension hoặc tab nền.
+- **Cold-start** DNS lookups and TLS handshakes.
+- Opening a fresh TCP/QUIC connection instead of connection reuse.
+- JVM JIT warm-up or class loading.
+- A cache MISS.
+- A random GC pause.
+- A noisy server neighbor.
+- Transient network congestion or retransmission.
+- Browser scheduling, extensions, or background tabs.
 
-Một số sự kiện này quan trọng với người dùng thật, nhưng **một lần đo không mô tả được phân phối tổng thể**. Muốn quyết định, hãy lấy nhiều mẫu và phân tách **cold/warm, cache HIT/MISS, network vùng, traffic level**.
+Some of these affect real users too, yet **a single measurement never describes the overall distribution**. Collect multiple samples and separate **cold/warm, cache HIT/MISS, regional networks, and traffic levels**.
 
-## 2. Phân rã vòng đời request-response theo thời gian
+## 2. Breaking Down the Request–Response Lifecycle Over Time
 
-Một phép đo HTTP cần có **điểm bắt đầu và điểm kết thúc rõ ràng**.
+An HTTP measurement needs **explicit start and end milestones**.
 
 ~~~text
 Client                         Network                         Server
@@ -133,7 +133,7 @@ Client                         Network                         Server
   |-- DNS lookup -----------------|                               |
   |-- TCP/QUIC connect ---------->|                               |
   |-- TLS handshake =============>|                               |
-  |-- gửi request headers/body ------------------------------->    |
+  |-- send request headers/body ------------------------------->  |
   |                               |                       Queue / auth
   |                               |                       Handler / DB
   |                               |                       Serialize
@@ -141,26 +141,26 @@ Client                         Network                         Server
   |<------------------------ response body -------------------    |
   |-- parse JSON / render UI -->|                                 |
   |                               |                               |
- total HTTP transfer ở client?      user-visible completion?
+ client total HTTP transfer?       user-visible completion?
 ~~~
 
-### 2.1. Những đại lượng cần phân biệt
+### 2.1. Quantities That Must Be Separated
 
-| Đại lượng | Điều đo được | Không thể kết luận chỉ từ số đó |
+| Quantity | What It Measures | What Cannot Be Concluded From It Alone |
 |---|---|---|
-| **DNS time** | Thời gian client phân giải hostname theo đo lường của client | “DNS server” duy nhất chậm; kết quả có thể cache/đa bước |
-| **Connect time** | Thời gian thiết lập kết nối theo công cụ/protocol | Toàn bộ thời gian server xử lý |
-| **TLS handshake** | Thời gian đàm phán bảo mật khi có kết nối mới | Mỗi request đều mất như vậy khi connection reuse |
-| **TTFB (time to first byte)** | Thời gian tới byte đầu response từ góc nhìn client | Đúng bằng application CPU time |
-| **Response body transfer** | Thời gian nhận body sau khi bắt đầu response | Chỉ do bandwidth mạng; server có thể stream chậm |
-| **Total transfer time** | Thời gian tổng theo ranh giới đo HTTP client | Luôn bằng UI time-to-interactive hoặc business completion |
-| **Server processing time** | Thời gian trong một span/handler được instrument | Toàn bộ network+proxy+client overhead |
-| **CPU time** | Thời gian thực sự tiêu thụ CPU trong scope được đo | Wall time chờ I/O, locks, DB pool |
-| **Queue wait** | Thời gian request chờ tới lượt được phục vụ | DNS/RTT của client |
+| **DNS time** | Time client spent resolving hostname per client tool | Only "DNS server" is slow; caching/multi-step resolution may apply |
+| **Connect time** | Time to establish connection per tool/protocol | Total server processing time |
+| **TLS handshake** | Security negotiation duration on a new connection | That every request pays this cost when connections reuse |
+| **TTFB (time to first byte)** | Time to first response byte from client's perspective | Equal to application CPU time |
+| **Response body transfer** | Time receiving the body after response starts | Only network bandwidth; server may stream slowly |
+| **Total transfer time** | Total time across the HTTP client's measurement boundary | Always equal to UI time-to-interactive or business completion |
+| **Server processing time** | Time inside an instrumented span/handler | Full network + proxy + client overhead |
+| **CPU time** | Time actively consuming CPU within the measured scope | Wall time waiting on I/O, locks, or DB pools |
+| **Queue wait** | Time a request waits before being served | Client DNS/RTT |
 
-### 2.2. Một mô hình xấp xỉ hữu ích
+### 2.2. A Useful Approximation Model
 
-Với **một request không redirect**, không cache HIT phía client và kết nối mới, có thể mô tả:
+For a **non-redirecting request** with no client-side cache HIT and a new connection, you can model:
 
 \[
 T_{\mathrm{client,total}}
@@ -174,35 +174,35 @@ T_{\mathrm{client,total}}
 + T_{\mathrm{receive}}
 \]
 
-Đây là **mô hình tư duy**, không phải công thức để cộng thẳng các trường thời gian của mọi công cụ. Nhiều giá trị đo là **mốc tích lũy từ đầu**, hoặc có các pha **chồng lấn/pipelining/connection reuse**. HTTP/2/3 và browser scheduling còn có thể làm giản đồ khác hẳn.
+This is a **mental model**, not a rule to blindly sum every timing field reported by tools. Many tool fields are **cumulative milestones from start**, or phases **overlap via pipelining or connection reuse**. HTTP/2/3 and browser scheduling change timelines even further.
 
-### 2.3. Phần trước TTFB không chỉ là backend
+### 2.3. Pre-TTFB Time Is Not Just the Backend
 
-Giả sử client thấy **TTFB = 900 ms**. Nó có thể bao gồm:
+Suppose a client observes **TTFB = 900 ms**. That can include:
 
-- Đợi connection trong pool của client.
-- DNS/TCP/TLS.
-- Gửi request headers và body (nếu endpoint đợi nhận xong).
-- Network RTT tới gateway/origin.
-- Proxy queue, WAF/authentication.
-- Backend queue.
-- Thời gian truy vấn DB, gọi service khác, CPU/GC.
-- Thời gian response headers đi về client.
+- Waiting in the client's connection pool.
+- DNS/TCP/TLS setup.
+- Uploading request headers and body (if the endpoint reads the full body before answering).
+- Network RTT to gateway/origin.
+- Proxy queue, WAF, and authentication.
+- Backend request queue.
+- DB queries, downstream service calls, CPU, and GC.
+- Response headers traveling back to the client.
 
-Do đó **TTFB cao không tự chứng minh CPU chậm**. Cần đo **server-side spans/metrics** và phân tách connection/setup.
+Therefore **high TTFB does not automatically prove slow CPU**. Measure **server-side spans/metrics** and isolate connection/setup overhead.
 
-### 2.4. Response nhỏ nhưng mất nhiều thời gian
+### 2.4. Small Response Yet Long Duration
 
 ~~~text
 GET /config
 Body: 1 KB
-TTFB: 1.800 ms
+TTFB: 1,800 ms
 Body download: 2 ms
 ~~~
 
-Rõ ràng không nên ưu tiên tối ưu nén 1 KB body. Hãy kiểm tra **DNS/connect/TLS, proxy/server queue, DB/external I/O, locks, GC và retry**.
+Clearly you should not prioritize compressing a 1 KB body. Inspect **DNS/connect/TLS, proxy/server queues, DB/external I/O, locks, GC, and retries**.
 
-### 2.5. Response lớn và TTFB thấp
+### 2.5. Large Response with Low TTFB
 
 ~~~text
 GET /export.csv
@@ -211,66 +211,66 @@ TTFB: 120 ms
 Total: 12 s
 ~~~
 
-Server có thể trả headers sớm, sau đó stream dữ liệu từ DB/disk hoặc giới hạn outbound bandwidth. Cần phân biệt **network throughput**, **server streaming generation**, **client receive speed** và **backpressure**. Không kết luận “mạng chậm” chỉ từ khoảng cách giữa TTFB và total.
+The server may send headers immediately and then stream rows from DB/disk or hit an outbound bandwidth cap. Distinguish **network throughput**, **server streaming generation**, **client receive speed**, and **backpressure**. Never conclude "the network is slow" purely from the gap between TTFB and total.
 
-### 2.6. Redirect và cache làm thay đổi ranh giới một phép đo
+### 2.6. Redirects and Caching Shift Measurement Boundaries
 
 ~~~text
 GET /old     -> 308 /new
 GET /new     -> 200 JSON
 ~~~
 
-“Total request time” của client có auto-follow có thể bao gồm **cả hai request**. Một phép đo application server trên **/new** chỉ đo **hop cuối**, bỏ qua DNS/TLS/cache và redirect đầu.
+A client with auto-follow enabled includes **both requests** in "total request time". An application server measurement on **/new** covers only the **final hop**, missing DNS/TLS/cache and the initial redirect.
 
-Với **304 Not Modified**, body có thể rất nhỏ nhưng client vẫn cần cache validation request; với **CDN HIT** backend có thể hoàn toàn không nhìn thấy request.
+With **`304 Not Modified`**, the body is absent yet the client still runs a cache validation request; with a **CDN HIT**, the backend may never see the request at all.
 
-## 3. Nút thắt mạng và nút thắt xử lý: dấu hiệu, không phải định kiến
+## 3. Network Bottlenecks vs. Processing Bottlenecks: Indicators, Not Prejudices
 
-**Nút thắt (bottleneck)** là tài nguyên hoặc thành phần đang giới hạn hiệu năng quan sát được tại workload hiện tại. Một request có thể chậm vì mạng, backend, cả hai, hoặc một tầng thứ ba như client/proxy.
+A **bottleneck** is the resource or component limiting observed performance at the current workload. A request can be slowed by the network, the backend, both, or a third layer such as the client or proxy.
 
-### 3.1. Những tình huống nghiêng về mạng hoặc kết nối
+### 3.1. Patterns Pointing Toward Network or Connectivity
 
-| Quan sát | Giả thuyết hợp lý | Cách kiểm chứng |
+| Observation | Reasonable Hypothesis | How to Verify |
 |---|---|---|
-| Chậm chủ yếu ở vùng địa lý xa | RTT/peering/routing khác | So cùng endpoint từ nhiều vùng, kiểm soát CDN |
-| DNS timing tăng bất thường | Resolver, cache miss, DNS config | Đo DNS riêng, so cache/cold và resolver được phép |
-| TCP/TLS setup tăng, keep-alive nhanh | Cost kết nối mới, RTT/loss/TLS | So cold vs reused connection |
-| Body lớn tải lâu, TTFB thấp | Bandwidth, congestion, server stream throttling | So bytes/sec, interface stats, server stream spans |
-| RTT và retransmissions tăng | Mất gói/congestion | Network telemetry/tcpinfo từ môi trường được phép |
-| Chỉ chậm trên mobile/ISP cụ thể | Radio/network quality, routing | RUM phân đoạn network type/region, test đối chứng |
-| HTTP/1.1 nhiều resources bị nối đuôi | Connection limits/head-of-line tại client | Waterfall, so HTTP/2/3 cùng conditions |
+| Slow mainly in distant geographic regions | Different RTT / peering / routing | Test same endpoint from multiple regions, check CDN routing |
+| DNS timing spikes unusually | Resolver, cache misses, DNS config | Measure DNS separately across cached vs. cold and authorized resolvers |
+| TCP/TLS setup high, keep-alive fast | New-connection cost, RTT/loss/TLS | Compare cold vs. reused connections |
+| Large body downloads slowly, low TTFB | Bandwidth, congestion, server stream throttling | Measure bytes/sec, interface stats, server stream spans |
+| RTT and retransmissions increase | Packet loss / congestion | Check network telemetry / tcpinfo in authorized environment |
+| Slow only on mobile or a specific ISP | Radio/network quality, routing | Segment RUM by network type/region, run controlled comparisons |
+| HTTP/1.1 resources queue sequentially | Client connection limits / head-of-line | Inspect waterfall, compare HTTP/2/3 under identical conditions |
 
-**Lưu ý:** Một slow response body cũng có thể do server tạo nội dung từng chunk rất chậm, không phải bandwidth. DNS nhanh không tự chứng minh toàn mạng khỏe.
+**Note:** A slow response body can also happen because the server generates chunks slowly, not due to bandwidth. Fast DNS alone does not prove the rest of the network is healthy.
 
-### 3.2. Những tình huống nghiêng về backend hoặc xử lý
+### 3.2. Patterns Pointing Toward Backend or Processing
 
-| Quan sát | Giả thuyết hợp lý | Cách kiểm chứng |
+| Observation | Reasonable Hypothesis | How to Verify |
 |---|---|---|
-| App span lớn, CPU gần bão hòa | CPU compute/serialization | CPU profile, CPU utilization, run queue |
-| App span lớn, CPU thấp | Chờ DB/network, locks, thread pool | Traces, thread dumps, DB pool wait |
-| p95 tăng mạnh khi RPS tăng | Queue/capacity saturation | Load test có kiểm soát, queue depth và concurrency |
-| DB queries chậm, connection pool wait cao | Nút thắt DB/pool | DB metrics, query plan, pool metrics |
-| Thỉnh thoảng spike dài | GC, lock contention, neighbor noise | JVM GC logs/metrics, profiler, system metrics |
-| Cache MISS chậm, HIT nhanh | Dữ liệu/compute phía sau cache | So cache status và spans, không gộp 2 nhóm |
-| JSON encode chiếm thời gian | CPU serialization hoặc payload quá lớn | Profiler, body bytes, encode/decode duration |
-| Nhiều lần gọi downstream nối tiếp | Chờ external services | Distributed tracing, dependency timings |
+| Long app span, CPU near saturation | CPU computation / serialization | CPU profiling, per-core utilization, run queues |
+| Long app span, low CPU | Waiting on DB/network, locks, thread pools | Traces, thread dumps, DB pool wait |
+| p95 climbs sharply as RPS grows | Queue / capacity saturation | Controlled load tests, queue depth, concurrency |
+| Slow DB queries, high connection pool wait | DB/pool bottleneck | DB metrics, query plans, pool stats |
+| Occasional long spikes | GC pauses, lock contention, noisy neighbor | JVM GC logs/metrics, profiler, system metrics |
+| Cache MISS slow, HIT fast | Backend data/compute behind cache | Separate metrics by cache status; never mix both groups |
+| JSON encoding dominates duration | Serialization CPU or oversized payload | Profiler, body byte counts, encode/decode timings |
+| Many sequential downstream calls | Waiting on external services | Distributed tracing, dependency timings |
 
-**CPU utilization thấp không đồng nghĩa server không có bottleneck.** Một thread có thể đợi DB connection/lock, hoặc một lõi CPU bị bão hòa trong khi toàn máy còn nhiều lõi rảnh.
+**Low CPU utilization does not mean the server has no bottleneck.** Threads may be blocked on DB connections/locks, or a single CPU core may be pinned while other cores sit idle.
 
-### 3.3. Một bảng phân biệt quan trọng
+### 3.3. A Key Diagnostic Matrix
 
-| Đầu cuối chậm | Server handler chậm | Điều có thể suy ra |
+| End-to-End Slow | Server Handler Slow | What Can Be Inferred |
 |---|---|---|
-| Có | Có | Có phần chi phí nằm trong backend; cần phân rã tiếp |
-| Có | Không | Xem network, proxy, queue trước handler, cache/redirect, body transfer, client |
-| Không | Có | Có thể kết quả đến từ cache, request khác, clocks/trace sai hoặc đo không cùng mẫu |
-| Không | Không | Hiện tại không có triệu chứng; vẫn cần xem tail latency và tải cao điểm |
+| Yes | Yes | Part of the cost sits in the backend; break down further |
+| Yes | No | Check network, proxy, pre-handler queues, cache/redirects, body transfer, client |
+| No | Yes | Client may have hit a cache, measured a different request, hit clock/trace skew, or sampled differently |
+| No | No | No current symptom; still watch tail latency and peak load |
 
-Phải **liên kết đúng một request** khi so số liệu client và server. Nếu client đo request qua CDN HIT còn server span đến từ một request MISS khác, phép so sánh là vô nghĩa.
+Always **correlate the exact same request** when comparing client and server numbers. Comparing a client CDN HIT against a server span from a different MISS request is meaningless.
 
-### 3.4. “Mạng” không chỉ là Internet giữa người dùng và server
+### 3.4. "Network" Includes More Than the Internet Between User and Server
 
-Backend có thể chờ network nội bộ:
+The backend may wait on internal networks:
 
 ~~~text
 Client -> API gateway -> Order service -> DB
@@ -280,7 +280,7 @@ Client -> API gateway -> Order service -> DB
                                +--> Inventory service
 ~~~
 
-Trường hợp TTFB cao do payment service chờ 1.5 giây không nhất thiết là **network của người dùng**. Phải phân biệt:
+High TTFB caused by the payment service taking 1.5 seconds is not the **end user's network**. Separate:
 
 - **Client-to-edge network**.
 - **Edge-to-origin network**.
@@ -288,109 +288,109 @@ Trường hợp TTFB cao do payment service chờ 1.5 giây không nhất thiế
 - **Database/third-party I/O latency**.
 - **Application computation/queueing**.
 
-Distributed tracing giúp đặt thời gian chờ ở đúng đoạn, nhưng vẫn cần metrics hạ tầng để biết **mạng chậm hay downstream tự xử lý chậm**.
+Distributed tracing places waits on the right hop, though infrastructure metrics are still needed to tell whether **the internal network was slow or the downstream service itself ran slowly**.
 
-### 3.5. Bottleneck có thể đổi theo workload
+### 3.5. Bottlenecks Shift with Workload
 
-Ở **10 RPS**, hệ thống chậm vì RTT giữa hai vùng. Ở **300 RPS**, CPU serialization có thể bão hòa; ở **600 RPS**, DB connection pool có thể thành giới hạn. Một “nút thắt chính” ở một thời điểm không phải chân lý bất biến.
+At **10 RPS**, the system may be limited by cross-region RTT. At **300 RPS**, JSON serialization CPU may saturate; at **600 RPS**, the DB connection pool may become the cap. A "main bottleneck" at one load level is never permanent truth.
 
-### 3.6. Câu hỏi chẩn đoán ban đầu
+### 3.6. Initial Diagnostic Questions
 
-Khi nhận phản ánh “API chậm”, hãy hỏi theo thứ tự:
+When someone reports "the API is slow", ask in order:
 
-1. Chậm với **tất cả requests** hay chỉ p95/p99?
-2. **Cold connection** hay **reused connection**?
-3. Chậm trước **TTFB** hay sau **TTFB**?
-4. **Server spans** cho cùng request có dài không?
-5. Đang **CPU-bound, I/O-bound, queue-bound** hay chưa đủ bằng chứng?
-6. Có **redirect, cache HIT/MISS, 304, compression** thay đổi workload không?
-7. Có **TLS/DNS/packet loss** khác thường theo vùng/client không?
-8. Khi thay một yếu tố được kiểm soát, kết quả có chuyển theo giả thuyết không?
+1. Is it slow for **all requests** or only p95/p99?
+2. **Cold connections** or **reused connections**?
+3. Slow before **TTFB** or after **TTFB**?
+4. Are **server spans** for that same request long?
+5. Is it **CPU-bound, I/O-bound, queue-bound**, or lacking evidence yet?
+6. Did **redirects, cache HIT/MISS, 304s, or compression** alter the workload?
+7. Are **TLS/DNS/packet loss** unusual for a specific region or client?
+8. When you change one controlled variable, do metrics move as predicted?
 
-## 4. Đo đại lượng đúng: latency, throughput, error và concurrency
+## 4. Measuring the Right Quantities: Latency, Throughput, Errors, and Concurrency
 
-Một ứng dụng không chỉ có “response time”. Chỉ số nên gắn với trải nghiệm và khả năng phục vụ.
+An application has more than one "response time". Metrics must tie to user experience and serving capacity.
 
 ### 4.1. Latency
 
-**Latency** là thời gian hoàn thành một tác vụ theo ranh giới cụ thể. Các ví dụ:
+**Latency** is the duration to finish an operation across an explicit boundary. Examples:
 
-- **HTTP response latency**: từ khi client bắt đầu tác vụ đến lúc nhận response body theo cách đo.
-- **TTFB**: đến byte đầu response.
-- **Handler latency**: từ khi handler bắt đầu đến khi kết thúc phần xử lý được instrument.
-- **User-perceived latency**: từ thao tác người dùng đến khi UI hiển thị kết quả hữu ích.
+- **HTTP response latency**: from client call start until response body arrives per measurement definition.
+- **TTFB**: until the first response byte arrives.
+- **Handler latency**: from entering the server handler until the instrumented block finishes.
+- **User-perceived latency**: from user action until the UI renders useful results.
 
-Không dùng các tên này thay thế cho nhau mà không nói rõ scope.
+Never use these terms interchangeably without stating the exact scope.
 
-### 4.2. Percentile: p50, p95, p99
+### 4.2. Percentiles: p50, p95, p99
 
-Một hệ thống có 100 request hoàn tất với độ trễ phân bố khác nhau:
+Suppose 100 requests finish with varying latencies:
 
 ~~~text
-50 request: ~100 ms
-45 request: ~200 ms
- 4 request: ~1.000 ms
- 1 request : ~5.000 ms
+50 requests: ~100 ms
+45 requests: ~200 ms
+ 4 requests: ~1,000 ms
+ 1 request : ~5,000 ms
 ~~~
 
-Trung bình có thể trông chấp nhận được trong khi **request chậm nhất và tail latency** gây trải nghiệm rất xấu.
+The mean may look acceptable while **the slowest requests and tail latency** ruin user experience.
 
-- **p50**: khoảng 50% requests có latency không lớn hơn ngưỡng này.
-- **p95**: khoảng 95% requests không lớn hơn ngưỡng p95.
-- **p99**: khoảng 99% requests không lớn hơn ngưỡng p99.
+- **p50**: ~50% of requests have latency no greater than this threshold.
+- **p95**: ~95% of requests have latency no greater than p95.
+- **p99**: ~99% of requests have latency no greater than p99.
 
-Quy tắc tính percentile (nearest-rank, interpolation, histogram approximation) khác theo công cụ. Khi so kết quả, dùng **cùng cách tính và cùng tập mẫu**.
+Percentile calculation rules (nearest-rank, interpolation, histogram approximation) vary by tool. When comparing results, keep **calculation method and sample population consistent**.
 
-### 4.3. RPS / throughput
+### 4.3. RPS / Throughput
 
-**Request rate (RPS)** là số request xử lý trong một giây. **Throughput** có thể nói đến:
+**Request rate (RPS)** is requests handled per second. **Throughput** can refer to:
 
 - Requests/s.
-- Responses/s hoàn tất.
-- Bytes/s truyền qua mạng.
-- Transactions/s nghiệp vụ hoàn thành.
+- Completed responses/s.
+- Bytes/s transferred over the network.
+- Completed business transactions/s.
 
-Không suy 100 RPS đồng nghĩa 100 giao dịch thành công/s, vì có thể có **4xx/5xx, retries, redirects, cache và background processing**.
+Never equate 100 RPS with 100 successful business transactions/s, because **4xx/5xx errors, retries, redirects, cache hits, and async jobs** may be mixed in.
 
-### 4.4. Error rate là rào chắn cho benchmark
+### 4.4. Error Rate Is a Guardrail for Every Benchmark
 
-Một phiên test đo **p95=80 ms** nhưng tỷ lệ **503=30%** không thể được xem là “tối ưu thành công” nếu các failed requests kết thúc nhanh. Phải công bố cả:
+A test showing **p95 = 80 ms** alongside **30% 503s** cannot be called a "successful optimization" when failed requests abort quickly. Always report:
 
 ~~~text
 Request rate
 Success rate
 4xx/5xx rate
 Timeouts / connection errors
-Latency của successful requests
-Latency của failed requests
+Latency of successful requests
+Latency of failed requests
 Resource utilization
 ~~~
 
-### 4.5. Concurrency và Little's Law
+### 4.5. Concurrency and Little's Law
 
-Trong hệ ổn định, giả thiết phù hợp, **Little's Law**:
+In a stable system under appropriate assumptions, **Little's Law** states:
 
 \[
 L = \lambda W
 \]
 
-trong đó:
+where:
 
-- \(L\): số công việc trung bình trong hệ thống.
-- \(\lambda\): tốc độ đến/hoàn thành trung bình (trên trạng thái ổn định).
-- \(W\): thời gian trung bình một công việc ở trong hệ thống.
+- \(L\): average tasks inside the system.
+- \(\lambda\): average arrival/completion rate (in steady state).
+- \(W\): average time a task spends inside the system.
 
-Ví dụ **100 requests/s** và mỗi request ở trong hệ thống trung bình **0,2 s** thì số request đồng thời trung bình trong scope đó xấp xỉ:
+For example, at **100 requests/s** with an average stay of **0.2 s**, average concurrent requests inside that scope are roughly:
 
 \[
 L = 100 \times 0.2 = 20
 \]
 
-**Cảnh báo:** Đây là mô hình thống kê cho một hệ ổn định và ranh giới đo nhất quán; không phải công thức dự báo chính xác p99 hay khả năng chịu tải khi hàng đợi tăng vô hạn.
+**Warning:** This is a statistical relationship for a stable system with a consistent boundary; it is not a formula to predict p99 or capacity when queues grow without bound.
 
-### 4.6. Saturation và queueing
+### 4.6. Saturation and Queueing
 
-Giả sử worker pool có thể hoàn thành tối đa xấp xỉ **120 requests/s** với workload hiện tại. Khi gửi **110 RPS**, queue có thể còn kiểm soát được; khi liên tục gửi **150 RPS**, request đến nhanh hơn tốc độ phục vụ và queue tăng, gây timeout và tail latency.
+Suppose a worker pool sustainably finishes up to ~**120 requests/s** on the current workload. At **110 RPS**, queues stay manageable; at a sustained **150 RPS**, arrivals outpace completions, queues grow, and timeouts and tail latency climb.
 
 ~~~text
 Arrival rate (RPS)
@@ -404,35 +404,35 @@ Arrival rate (RPS)
        completion
 ~~~
 
-Không nên “sửa p99” bằng cách tăng timeout vô hạn. Cần điều chỉnh capacity, concurrency, backpressure, queueing hoặc công việc mỗi request, dựa trên metrics.
+Never "fix p99" by raising timeouts indefinitely. Adjust capacity, concurrency, backpressure, queueing, or per-request work guided by metrics.
 
-### 4.7. SLO và error budget
+### 4.7. SLOs and Error Budgets
 
-Một mục tiêu minh họa:
+An illustrative target:
 
 ~~~text
-99% GET /products thành công trong < 300 ms
-trên một cửa sổ đo xác định,
-không tính các requests chủ động bị hủy theo contract.
+99% of GET /products succeed in < 300 ms
+over a defined measurement window,
+excluding requests intentionally cancelled by caller per contract.
 ~~~
 
-Để không tạo SLO đánh lừa, phải nói rõ:
+To prevent misleading SLOs, specify:
 
-- Mốc bắt đầu/kết thúc latency.
-- Phạm vi endpoints/methods/regions/tenants.
-- Cách tính failed requests/timeouts.
-- Có bao gồm redirects và connection setup không.
-- Nguồn metrics: RUM/client, gateway hoặc server.
+- Latency start and end milestones.
+- Included endpoints, methods, regions, and tenants.
+- How failures and timeouts are counted.
+- Whether redirects and connection setup are included.
+- Metric source: RUM/client, gateway, or server.
 
-**Không tự đặt mục tiêu p95 “càng thấp càng tốt” mà bỏ qua lỗi, chi phí và workload.**
+**Never set a vague "lowest p95 possible" goal** ignoring error rates, cost, and workload mix.
 
-## 5. curl --write-out: đo DNS, connect, TLS, TTFB và total
+## 5. `curl --write-out`: Measuring DNS, Connect, TLS, TTFB, and Total
 
-**curl** là công cụ tốt để bắt đầu vì nó giúp phân biệt response HTTP với những mốc thời gian ở client.
+**`curl`** is a great starting tool because it separates HTTP responses from client-side timing milestones.
 
-Chỉ dùng các URL của môi trường **bạn sở hữu hoặc được phép kiểm thử**. Các hostname **example.com** trong bài là minh họa, không phải cam kết endpoints đang hoạt động.
+Target only URLs you **own or have permission to test**. Hostnames like **`example.com`** here are illustrative, with no guarantee of live endpoints.
 
-### 5.1. Lệnh cơ bản
+### 5.1. Basic Command
 
 ~~~bash
 curl -sS -o /dev/null \
@@ -440,30 +440,30 @@ curl -sS -o /dev/null \
   'https://api.example.com/reports'
 ~~~
 
-Các con số thời gian curl báo thường ở **giây** (với phần thập phân); throughput ở **bytes/s** theo cách công cụ đo.
+curl timing values are normally reported in **seconds** (fractional); speed is reported in **bytes/s** as measured by curl.
 
-Trong Bash, **-o /dev/null** bỏ body trên màn hình nhưng vẫn **tải/nhận response** để đo transfer. Trên Windows dùng **curl.exe** và **-o NUL** khi thích hợp.
+In Bash, **`-o /dev/null`** suppresses printing the body while still **downloading/receiving the response** to time the transfer. On Windows, use **`curl.exe`** and **`-o NUL`** as appropriate.
 
-### 5.2. Các trường thời gian curl là mốc tích lũy
+### 5.2. curl Timing Variables Are Cumulative Milestones
 
-| Biến curl | Khái niệm chính | Cách đọc |
+| curl Variable | Core Concept | How to Read It |
 |---|---|---|
-| **time_namelookup** | Đến lúc phân giải tên xong | Không phải riêng thời gian DNS server xử lý |
-| **time_connect** | Đến lúc TCP connection thiết lập xong | Mốc tích lũy từ đầu transfer, nếu có kết nối mới |
-| **time_appconnect** | Đến khi TLS/SSL handshake hoàn tất | Mốc tích lũy với HTTPS; không nhất thiết có trong mọi tình huống |
-| **time_pretransfer** | Đến lúc sẵn sàng bắt đầu transfer | Tích lũy, bao gồm các bước protocol setup thích hợp |
-| **time_starttransfer** | Đến byte đầu response | **TTFB** từ góc nhìn curl |
-| **time_total** | Đến cuối transfer | Tổng theo ranh giới curl |
-| **size_download** | Số bytes tải theo curl | Không phải kích thước DOM/render cuối |
-| **speed_download** | Tốc độ tải trung bình theo curl | Có thể bị ảnh hưởng bởi server streaming, không chỉ mạng |
-| **response_code** | HTTP status cuối được nhận | Không đủ kết luận thành công nếu curl exit code khác 0 |
-| **url_effective** | URI hiệu lực ở điểm kết thúc | Có thể khác URL đầu khi follow redirect |
+| **time_namelookup** | Until name resolution finished | Not solely DNS server processing time |
+| **time_connect** | Until TCP connection completed | Cumulative from transfer start, if a new connection opened |
+| **time_appconnect** | Until TLS/SSL handshake finished | Cumulative for HTTPS; not always applicable in every case |
+| **time_pretransfer** | Until ready to start transfer | Cumulative, including relevant protocol setup |
+| **time_starttransfer** | Until first response byte | **TTFB** from curl's viewpoint |
+| **time_total** | Until end of transfer | Total across curl's boundary |
+| **size_download** | Downloaded bytes per curl | Not final DOM/rendered size |
+| **speed_download** | Average download rate per curl | Can reflect slow server streaming, not just network |
+| **response_code** | Final HTTP status received | Insufficient to prove success if curl exit code is nonzero |
+| **url_effective** | Effective URI at completion | May differ from initial URL when following redirects |
 
-**Quan trọng:** Không cộng trực tiếp **time_namelookup + time_connect + time_appconnect + time_starttransfer**. Các biến này chủ yếu là **mốc thời gian tích lũy**, nên phép cộng sẽ đếm trùng.
+**Important:** Never directly sum **`time_namelookup + time_connect + time_appconnect + time_starttransfer`**. These variables are primarily **cumulative timestamps**, so adding them double-counts earlier phases.
 
-### 5.3. Ví dụ đọc mốc tích lũy
+### 5.3. Example Reading Cumulative Milestones
 
-Giả sử một request cold connection có kết quả minh họa:
+Suppose a cold-connection request outputs these illustrative figures:
 
 ~~~text
 time_namelookup    = 0.030 s
@@ -474,30 +474,30 @@ time_starttransfer = 0.420 s
 time_total         = 1.920 s
 ~~~
 
-Trong tình huống tuần tự đơn giản này có thể lấy chênh lệch xấp xỉ:
+In this simple sequential case, approximate deltas are:
 
-| Phần | Tính minh họa | Kết quả |
+| Phase | Illustrative Calculation | Result |
 |---|---|---|
 | DNS | 0.030 | 30 ms |
-| TCP sau DNS | 0.120 − 0.030 | 90 ms |
-| TLS sau TCP | 0.250 − 0.120 | 130 ms |
-| Setup sau TLS | 0.260 − 0.250 | 10 ms |
-| Từ pretransfer đến byte đầu | 0.420 − 0.260 | 160 ms |
-| Từ byte đầu đến transfer xong | 1.920 − 0.420 | 1.500 ms |
+| TCP after DNS | 0.120 − 0.030 | 90 ms |
+| TLS after TCP | 0.250 − 0.120 | 130 ms |
+| Setup after TLS | 0.260 − 0.250 | 10 ms |
+| Pretransfer to first byte | 0.420 − 0.260 | 160 ms |
+| First byte to transfer end | 1.920 − 0.420 | 1,500 ms |
 
-**Chênh lệch không phải CPU time hay server processing time thuần túy.** Đoạn 160 ms có thể gồm gửi request, network RTT, proxy/queue/backend. Đoạn 1.500 ms có thể gồm server streaming và network/client receive. Với connection reuse, proxy, redirect, HTTP/2/3 hoặc các sự kiện chồng lấn, bảng xấp xỉ cần được diễn giải lại.
+**Deltas are not pure CPU time or pure server processing time.** The 160 ms interval includes sending the request, network RTT, proxy/queueing, and backend work. The 1,500 ms interval can include server streaming plus network/client reading. With connection reuse, proxies, redirects, HTTP/2/3, or overlapping phases, this simple table must be reinterpreted carefully.
 
-### 5.4. Phân biệt connect time và TTFB
+### 5.4. Separating Connect Time from TTFB
 
-**time_connect** và **time_starttransfer** không đo cùng một việc:
+**`time_connect`** and **`time_starttransfer`** measure different things:
 
-- Connect chậm thường gợi ý vấn đề network establishment hoặc proxy connection.
-- TTFB chậm có thể là kết nối hoặc **chờ server**.
-- Total chậm so với TTFB thường yêu cầu xem **body transfer**.
+- Slow connect points to network establishment or proxy connection issues.
+- Slow TTFB can be connection setup or **waiting on the server**.
+- High total relative to TTFB points toward **body transfer**.
 
-Nếu TTFB ≈ total, phần chuyển body sau byte đầu nhỏ. Nhưng đó **không chứng minh CPU chậm**, vì body nhỏ và kết nối chậm cũng có thể tạo kết quả tương tự.
+If TTFB ≈ total, post-first-byte transfer is small. Even so, that **does not prove high CPU**, because a tiny body over a slow connection looks the same.
 
-### 5.5. Đo một URL nhiều lần
+### 5.5. Measuring One URL Multiple Times
 
 ~~~bash
 for i in 1 2 3 4 5; do
@@ -507,11 +507,11 @@ for i in 1 2 3 4 5; do
 done
 ~~~
 
-Mỗi lần gọi **một process curl** thường là **một quá trình kết nối riêng**, không đại diện cho keep-alive reuse trong một client lâu sống. Vì vậy cần ghi rõ đây là **cold-ish connection experiment**, có thể vẫn có DNS/TLS session caches ở tầng khác.
+Each new **`curl` process** typically performs a **separate connection flow**, unrepresentative of keep-alive reuse inside a long-lived client. Label this explicitly as a **cold-ish connection experiment**, noting OS DNS/TLS session caches may still persist.
 
-Nếu muốn kiểm tra reuse, hãy dùng **cùng một client/process** thực hiện nhiều requests tuần tự và đo **num_connects** hoặc connection trace, không chỉ lặp shell process.
+To test reuse, run multiple sequential requests inside **the same client/process** and inspect **`num_connects`** or connection traces rather than looping shell invocations.
 
-### 5.6. Xem redirect chain
+### 5.6. Inspecting a Redirect Chain
 
 ~~~bash
 curl -L -v \
@@ -522,9 +522,9 @@ curl -L -v \
   'https://api.example.com/old'
 ~~~
 
-**-L** bật follow theo chính sách curl. **time_total** khi theo redirects phản ánh tác vụ lớn hơn một request cuối. Nếu muốn phân tích từng hop, xem verbose trace hoặc **tắt -L** để đo từng URL riêng trong môi trường kiểm soát.
+**`-L`** enables following redirects per curl's rules. **`time_total`** then covers the whole chain, not just the final request. To inspect each hop, check verbose traces or **omit `-L`** and time each URL separately in a controlled test.
 
-### 5.7. Giữ status và errors trong báo cáo
+### 5.7. Keeping Statuses and Errors in Reports
 
 ~~~bash
 curl -sS -o /dev/null \
@@ -532,11 +532,11 @@ curl -sS -o /dev/null \
   'https://api.example.com/reports'
 ~~~
 
-Mặc định curl có thể trả exit code 0 với nhiều HTTP 4xx/5xx vì transfer đã hoàn tất về mặt giao thức. Nếu muốn coi HTTP error status là lỗi của lệnh, có thể dùng **--fail** hoặc **--fail-with-body** tùy nhu cầu và phiên bản curl.
+By default curl exits 0 on many HTTP 4xx/5xx responses because the protocol transfer succeeded. To treat HTTP error statuses as command failures, use **`--fail`** or **`--fail-with-body`** depending on need and curl version.
 
-**Không loại các requests thất bại khỏi thống kê mà không công bố cách lọc.** Timeout/retry/error rate là tín hiệu hệ thống bão hòa hoặc mạng bất ổn.
+**Never omit failed requests from statistics without documenting the filter.** Timeout, retry, and error rates are key signals of saturation or network instability.
 
-### 5.8. Nén và kích thước response
+### 5.8. Compression and Response Size
 
 ~~~bash
 curl --compressed -sS -o /dev/null \
@@ -544,29 +544,29 @@ curl --compressed -sS -o /dev/null \
   'https://api.example.com/large-json'
 ~~~
 
-**--compressed** yêu cầu loại nén curl hỗ trợ và giải nén response phù hợp; cần hiểu **size_download** đo bytes trên transfer theo curl, khác kích thước representation sau decode và memory object sau JSON parse.
+**`--compressed`** requests codings curl supports and decompresses eligible responses; remember **`size_download`** reflects curl's reported transfer bytes, distinct from decoded size and parsed JSON objects in memory.
 
-Khi so hai lần đo, giữ cố định **Accept-Encoding**, response body và cache state. Không so một response nén với một response không nén rồi kết luận server code nhanh hơn.
+When comparing runs, hold **`Accept-Encoding`**, response body, and cache state constant. Never compare a compressed response against an uncompressed one and credit server code speed.
 
-### 5.9. Những điều curl không tự cho biết
+### 5.9. What curl Alone Does Not Tell You
 
-Một lệnh curl từ laptop không trực tiếp cho bạn:
+A curl command from a laptop never directly reveals:
 
-- CPU time của handler.
-- Thời gian đợi database connection.
-- SQL query plan.
-- Số worker threads đang chờ.
-- Tỷ lệ cache HIT tại gateway nếu không có metadata.
-- User interface render time trong browser.
-- Độ trễ từ tất cả người dùng/ISP.
+- Handler CPU time.
+- Database connection wait time.
+- SQL query execution plans.
+- Queued worker threads.
+- Gateway cache HIT rates when unexposed in headers.
+- Browser UI rendering time.
+- Latency across all real users and ISPs.
 
-Vì vậy, curl là **một nguồn quan sát đầu-cuối**, không phải profiler backend.
+Therefore `curl` is **one end-to-end observation tool**, not a backend profiler.
 
-## 6. Browser DevTools: waterfall của nhiều requests
+## 6. Browser DevTools: Multi-Request Waterfalls
 
-Một trang web thường tải **HTML, CSS, JavaScript, fonts, images, API requests** và còn xử lý/render ở client. Waterfall DevTools giúp nhìn **thời điểm và phụ thuộc giữa resources**, điều mà một curl GET đơn không thể tái hiện.
+Web pages load **HTML, CSS, JavaScript, fonts, images, and API calls**, plus run client rendering. The DevTools Waterfall visualizes **timing and dependencies across resources**, which a single curl GET cannot replicate.
 
-### 6.1. Các pha thường thấy
+### 6.1. Common Phases
 
 ~~~text
 Resource A: |Queue|DNS|Connect|TLS|Request| Waiting TTFB |Download|
@@ -575,9 +575,9 @@ Resource C:                          |Queue| Request |Waiting|DL|
 Timeline:  ------------------------------------------------------->
 ~~~
 
-Các nhãn thực tế tùy browser và HTTP version:
+Exact labels vary by browser and HTTP version:
 
-- **Queueing/Stalled/Blocked**: có thể là scheduling hoặc chờ resources/connection.
+- **Queueing/Stalled/Blocked**: scheduling or waiting for resources/connections.
 - **DNS Lookup**.
 - **Initial connection / TCP**.
 - **SSL/TLS**.
@@ -585,13 +585,13 @@ Các nhãn thực tế tùy browser và HTTP version:
 - **Waiting (TTFB)**.
 - **Content Download**.
 
-Không nhất thiết mọi request đều có đầy đủ các pha: kết nối có thể **reuse**, DNS có cache, HTTP/2 multiplexing chia sẻ connection, service worker/CDN cache có thể ảnh hưởng.
+Not every request shows every phase: connections may **reuse**, DNS may be cached, HTTP/2 multiplexing shares connections, and service workers or CDN caches alter paths.
 
-### 6.2. Một waterfall không đồng nghĩa backend chain
+### 6.2. A Waterfall Is Not Automatically a Backend Chain
 
-Nhiều resources có thể được tải **song song**, còn JavaScript có thể tự tạo request sau khi HTML/CSS đã xong. Một request API xuất hiện muộn không chắc là do network chậm; có thể bị **client scheduling, render hoặc dependency graph**.
+Resources can load in **parallel**, while JavaScript can fire API calls only after HTML/CSS finish. An API call starting late in the waterfall is not necessarily slow on the network; it may be delayed by **client scheduling, rendering, or dependency chains**.
 
-Ví dụ:
+Example:
 
 ~~~text
 DOMContentLoaded at 700 ms
@@ -600,11 +600,11 @@ Then fetch /recommendations starts at 1.3 s
 API transfer only 80 ms
 ~~~
 
-Với trường hợp này, tối ưu API từ 80 ms xuống 60 ms không giải quyết phần chờ JavaScript 600 ms.
+Here, shaving the API from 80 ms to 60 ms does nothing for the 600 ms of JavaScript blocking.
 
-### 6.3. Performance API và Resource Timing
+### 6.3. Performance API and Resource Timing
 
-Browser hỗ trợ các API timing như:
+Browsers expose timing APIs such as:
 
 ~~~javascript
 const entries = performance.getEntriesByType("resource");
@@ -624,27 +624,27 @@ for (const entry of entries) {
 }
 ~~~
 
-**Không phải mọi timing field đều luôn có giá trị hữu ích**, nhất là response cross-origin, cached resources hoặc transports đặc thù. Các timestamps là tương đối với origin thời gian của performance timeline.
+**Not every timing field always holds useful values**, especially for cross-origin responses, cached assets, or special transports. Timestamps are relative to the performance timeline origin.
 
-### 6.4. Timing-Allow-Origin cho cross-origin đo lường
+### 6.4. `Timing-Allow-Origin` for Cross-Origin Measurements
 
-Với cross-origin resources, browser có thể hạn chế chi tiết Resource Timing nếu server không cho phép qua **Timing-Allow-Origin**.
+For cross-origin resources, browsers restrict detailed Resource Timing unless permitted via **`Timing-Allow-Origin`**.
 
-Ví dụ do server được phép đo kiểm:
+Example on a server authorized for timing inspection:
 
 ~~~http
 Timing-Allow-Origin: https://app.example.com
 ~~~
 
-Đây **không phải** header thay thế **Access-Control-Allow-Origin**. Timing-Allow-Origin kiểm soát việc lộ một số timing details; CORS kiểm soát quyền truy cập response của JavaScript trong trường hợp tương ứng.
+This is **not** a substitute for **`Access-Control-Allow-Origin`**. `Timing-Allow-Origin` governs exposing detailed timing metrics; CORS governs whether JavaScript can read the response itself.
 
-Không mở rộng Timing-Allow-Origin hoặc Server-Timing cho toàn bộ origins mà chưa xem rủi ro lộ thông tin nội bộ.
+Never open `Timing-Allow-Origin` or `Server-Timing` to all origins without reviewing internal timing leakage risks.
 
-### 6.5. Cache và Service Worker
+### 6.5. Cache and Service Workers
 
-Một resource tải từ **memory cache** có thể có network timings bằng 0 hoặc không giống request mạng. Service worker có thể trả response từ cache hoặc tự fetch.
+A resource served from **memory cache** can report zero network timing or behave unlike a network fetch. Service workers can also intercept and serve cached responses or re-fetch.
 
-Khi chẩn đoán, tách các nhóm:
+When diagnosing, separate cohorts:
 
 ~~~text
 Network transfer
@@ -654,40 +654,40 @@ CDN HIT
 Origin MISS
 ~~~
 
-Đừng gộp chúng thành một phân phối mà rồi suy backend xử lý trung bình bao nhiêu.
+Never lump all of them into one distribution to estimate average backend processing time.
 
-### 6.6. Nút thắt frontend không nằm trong HTTP transfer
+### 6.6. Frontend Bottlenecks Outside HTTP Transfer
 
-Sau khi nhận JSON, browser còn có thể:
+After receiving JSON, the browser still may:
 
-- Parse JSON và xử lý dữ liệu.
-- Thực hiện React/Vue rendering, layout, paint.
-- Chạy JavaScript main-thread tasks.
-- Giải mã hình ảnh.
-- Đợi user interaction/callback.
+- Parse JSON and transform structures.
+- Run React/Vue rendering, layout, and paint.
+- Execute main-thread JavaScript tasks.
+- Decode images.
+- Wait on user interaction callbacks.
 
-Nếu **Network duration 120 ms** nhưng UI cập nhật sau **1.2 s**, cần dùng **Performance panel / client metrics** bên cạnh Network panel.
+If **Network duration is 120 ms** while UI updates take **1.2 s**, inspect the **Performance panel / client metrics** alongside the Network panel.
 
-### 6.7. RUM so với synthetic testing
+### 6.7. RUM vs. Synthetic Testing
 
-**Real User Monitoring (RUM)** phản ánh những điều kiện mạng và thiết bị người dùng thật, còn **synthetic testing** chủ động chạy các luồng được thiết kế trước với môi trường kiểm soát.
+**Real User Monitoring (RUM)** captures real user networks and devices, whereas **synthetic testing** executes scripted flows in controlled environments.
 
-| Phương pháp | Ưu điểm | Cảnh báo |
+| Approach | Strength | Caveat |
 |---|---|---|
-| **RUM** | Thấy phân bố thực tế theo địa lý/device/network | Sampling, privacy, bias về phiên dùng ứng dụng |
-| **Synthetic** | Lặp lại cùng bước, dễ so trước/sau | Không đại diện mọi ISP/device/cache state |
-| **Lab local** | Dễ cô lập server logic | Độ trễ mạng cực thấp, không dự báo WAN |
-| **Load test** | Xem saturation, queue, p95 theo throughput | Có thể gây tải; cần môi trường/quyền kiểm thử |
+| **RUM** | Shows real distributions across regions/devices/networks | Sampling, privacy rules, active-session bias |
+| **Synthetic** | Repeatable steps, clean before/after comparison | Does not represent every ISP, device, or cache state |
+| **Local lab** | Isolates server logic easily | Near-zero latency; does not predict WAN behavior |
+| **Load test** | Reveals saturation, queues, and p95 vs. throughput | Can disrupt systems; needs authorized environments |
 
-Khi đủ nguồn, so **RUM → synthetic → server metrics/traces** để tìm nguyên nhân, không chỉ chọn một nguồn thuận tiện.
+When available, correlate **RUM → synthetic → server metrics/traces** instead of picking whichever single source is easiest.
 
-## 7. Đo phía server: Server-Timing, metrics và distributed tracing
+## 7. Measuring Server-Side: `Server-Timing`, Metrics, and Distributed Tracing
 
-Tại client, TTFB có thể bao gồm network, proxy và backend. Muốn biết **server đã làm gì**, cần instrumentation bên trong service hoặc các hệ thống upstream.
+At the client, TTFB mixes network, proxies, and backend. To see **what the server actually did**, instrument inside the service and upstream layers.
 
-### 7.1. Server-Timing: thông tin bổ sung, không phải đồng hồ tuyệt đối
+### 7.1. `Server-Timing`: Supplementary Insight, Not an Absolute Clock
 
-Một response có thể chứa:
+A response may carry:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -696,19 +696,19 @@ Server-Timing: app;dur=84.2, db;dur=57.9, cache;desc="MISS"
 Content-Length: 1024
 ~~~
 
-**Server-Timing** là HTTP response header mà server dùng để công bố metrics/timing cho client tools hỗ trợ, theo Server Timing specification.
+**`Server-Timing`** is an HTTP response header used by servers to expose timing/metrics to supporting client tools per the Server Timing specification.
 
-Trong ví dụ:
+In the example:
 
-- **app;dur=84.2**: ứng dụng công bố một duration 84,2 ms.
-- **db;dur=57.9**: duration khác do ứng dụng chọn đo.
-- **cache;desc="MISS"**: mô tả một cache outcome.
+- **`app;dur=84.2`**: application-reported duration of 84.2 ms.
+- **`db;dur=57.9`**: another duration the app chose to report.
+- **`cache;desc="MISS"`**: descriptive cache outcome.
 
-**Không cộng 84,2 + 57,9 = 142,1 ms** nếu db time là **một phần nằm trong app time**. Cũng không mặc định app duration = CPU time.
+**Never add `84.2 + 57.9 = 142.1 ms`** if DB time sits **inside** app time. Nor should you assume app duration equals CPU time.
 
-### 7.2. Định nghĩa scope cho từng metric
+### 7.2. Define Scope for Every Metric
 
-Server nên tài liệu hóa:
+Servers should document:
 
 ~~~text
 app.duration:
@@ -724,11 +724,11 @@ gateway.duration:
   end   = gateway writes response headers
 ~~~
 
-Nếu ghi nhãn **serverTime** nhưng không biết mốc bắt đầu/kết thúc, không thể so với client TTFB một cách chính xác.
+Logging a generic **`serverTime`** without documented start/end points makes comparisons with client TTFB inaccurate.
 
-### 7.3. Spring MVC minh họa đo phần tạo body
+### 7.3. Spring MVC Example Measuring Body Construction
 
-Ví dụ dùng **Spring Boot 3 / Spring MVC**, với scope rất hẹp: chỉ đo thời gian trong handler đến khi tạo xong String response.
+Using **Spring Boot 3 / Spring MVC**, with a narrow scope: timing only inside the handler up to building the String response.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -748,7 +748,7 @@ public class TimingDemoController {
     public ResponseEntity<String> report() throws InterruptedException {
         long start = System.nanoTime();
 
-        // Giả lập chờ một dependency; KHÔNG phải CPU computation.
+        // Simulates waiting on a dependency; NOT CPU computation.
         Thread.sleep(80);
         String body = "{\"status\":\"ok\",\"items\":[1,2,3]}";
 
@@ -767,13 +767,13 @@ public class TimingDemoController {
 }
 ~~~
 
-**Điểm học thuật quan trọng:** Con số **app;dur=...** trên chỉ đo **Thread.sleep + tạo String + phần mã trong handler được đặt giữa hai mốc**. Nó **không đo** thời gian chờ trong servlet container trước khi vào handler, HTTP response serialization/writing, TLS, network hay browser rendering.
+**Crucial technical point:** **`app;dur=...`** above measures only **`Thread.sleep` + String construction + handler code between those two lines**. It **excludes** waiting in the servlet container before entering the handler, HTTP response serialization/socket writes, TLS, networking, and browser rendering.
 
-Đồng thời, **Thread.sleep(80)** là *chờ* khoảng 80 ms, **không tiêu thụ 80 ms CPU time**.
+Likewise, **`Thread.sleep(80)`** *waits* ~80 ms without burning 80 ms of CPU time.
 
-### 7.4. Vì sao không đặt Server-Timing sau khi response đã gửi?
+### 7.4. Why Not Add `Server-Timing` After Sending the Response?
 
-Một số người viết filter:
+Some developers write a filter:
 
 ~~~text
 start = now
@@ -781,30 +781,30 @@ filterChain.doFilter(request, response)
 response.addHeader("Server-Timing", elapsed)
 ~~~
 
-Nhưng khi **response đã committed** trong quá trình doFilter, việc thêm header sau có thể **không đến được client**. Cần instrumentation thích hợp để tính thời gian trước khi headers được gửi, hoặc dùng trailers khi protocol/stack hỗ trợ và client hiểu (không mặc định).
+Once the **response is already committed** inside `doFilter`, adding headers afterward may **never reach the client**. Compute timing before headers commit, or use HTTP trailers only when supported by the stack and understood by clients (never assume by default).
 
-Đối với tổng thời gian server tới cuối response streaming, nên ghi **metrics/log/traces** riêng, không gượng ép một Server-Timing header đã gửi trước body.
+To record full server duration through the end of response streaming, emit **metrics, logs, or traces** separately rather than trying to cram post-body timings into pre-body `Server-Timing` headers.
 
-### 7.5. Cần thêm backend metrics nào?
+### 7.5. What Additional Backend Metrics Are Needed?
 
-| Nhóm | Những metric hữu ích |
+| Group | Helpful Metrics |
 |---|---|
-| HTTP server | Request rate, active requests, duration histogram, status count |
+| HTTP server | Request rate, active requests, duration histogram, status counts |
 | Thread pool | Active, queued, rejected, wait time |
-| CPU | CPU usage, CPU time, run queue, CPU throttling |
-| JVM | GC pause, heap use, allocations, safepoints |
+| CPU | CPU usage, CPU time, run queues, CPU throttling |
+| JVM | GC pauses, heap usage, allocation rate, safepoints |
 | Database pool | Active/idle, pending, acquire wait, timeouts |
-| Database | Query latency, slow queries, locks, connection count |
-| Cache | Hit ratio, miss latency, eviction, refresh cost |
-| Dependencies | Client outbound duration, error rate, retries |
+| Database | Query latency, slow queries, locks, connection counts |
+| Cache | Hit ratio, miss latency, evictions, refresh cost |
+| Dependencies | Outbound call duration, error rate, retries |
 | Network | Retransmissions, RTT, socket errors, throughput |
-| Proxy/gateway | Upstream connect time, response time, queue, cache status |
+| Proxy/gateway | Upstream connect time, response time, queues, cache status |
 
-Chỉ dùng metrics mà stack của bạn thực sự cung cấp; tên cụ thể (ví dụ Micrometer, HikariCP, NGINX variables) phụ thuộc phiên bản và cấu hình.
+Use only metrics actually exposed by your stack; exact names (e.g., Micrometer, HikariCP, NGINX variables) vary by version and configuration.
 
-### 7.6. HTTP request duration ở server khác client duration
+### 7.6. Server HTTP Request Duration Differs from Client Duration
 
-Một application metric có thể bắt đầu khi **server framework nhận request**, kết thúc khi handler hoàn thành. Nếu request đã chờ ở gateway 400 ms, metric app có thể chỉ báo 50 ms.
+An application metric may start when the **server framework dispatches the handler** and stop when it returns. If the request queued for 400 ms in the gateway, the app metric might report only 50 ms.
 
 ~~~text
 Client total: 500 ms
@@ -813,11 +813,11 @@ App handler: 50 ms
 Network and other: ~50 ms
 ~~~
 
-Các số trên là ví dụ giả định, không phải phép đo có thể suy trực tiếp bằng cách trừ hai timestamp của hai máy khác clock.
+These numbers are hypothetical; never derive network latency blindly by subtracting wall-clock timestamps from two unsynchronized machines.
 
-### 7.7. Distributed tracing và context propagation
+### 7.7. Distributed Tracing and Context Propagation
 
-Trong một request xuyên nhiều services:
+Across a multi-service request:
 
 ~~~text
 traceId=abc
@@ -833,25 +833,25 @@ Client request
                      +--- Cache span: 30 ms
 ~~~
 
-Traces giúp thấy **span nào chiếm thời gian**, quan hệ cha-con và thời điểm xảy ra. HTTP thường truyền context bằng các headers chuẩn như **traceparent** (W3C Trace Context), nhưng việc sử dụng/phát sinh IDs phải tuân chính sách tin cậy và bảo mật.
+Traces show **which span took time**, parent-child relationships, and ordering. HTTP typically propagates context via standard headers like **`traceparent`** (W3C Trace Context), subject to trust and security policies when generating or accepting IDs.
 
-**Không cộng các spans cha-con** để lấy tổng: DB span thường nằm **bên trong** App span, App span nằm trong Gateway span.
+**Never add parent and child spans together** for a total: the DB span sits **inside** the App span, which sits inside the Gateway span.
 
-### 7.8. Spans không luôn nói rõ tại sao chậm
+### 7.8. Spans Do Not Always Explain *Why* Something Was Slow
 
-Một span **db.query 500 ms** có thể do:
+A **`db.query 500 ms`** span might stem from:
 
-- DB chờ lock.
-- Query scan dữ liệu lớn.
-- DB connection pool wait bị gộp vào span.
-- Network giữa app và DB.
-- Truy vấn đang thực thi nhưng I/O disk nghẽn.
+- DB lock waits.
+- A full-table scan over large data.
+- DB connection pool wait folded into the span.
+- Network latency between app and DB.
+- Query execution hitting disk I/O bottlenecks.
 
-Sau khi tracing tìm đúng dependency, cần kết hợp **database metrics, query plan, locks, pool stats và network telemetry** để biết nguyên nhân.
+Once tracing points to a dependency, combine **database metrics, query plans, lock stats, pool metrics, and network telemetry** to find the root cause.
 
-### 7.9. Correlation ID và trace ID
+### 7.9. Correlation IDs and Trace IDs
 
-Nên liên kết:
+Correlate across layers:
 
 ~~~text
 Client:
@@ -871,11 +871,11 @@ Dependency:
   db_ms=550
 ~~~
 
-**Các IDs giúp gắn đúng request**, nhưng đừng coi giá trị header do client cung cấp là hoàn toàn đáng tin hoặc log nguyên token nhạy cảm. Nên tạo/chuẩn hóa request IDs theo policy.
+**IDs link logs for the same request**, though never blindly trust client-supplied header values or log raw sensitive tokens. Generate or sanitize request IDs per policy.
 
-### 7.10. Wall-clock versus monotonic time
+### 7.10. Wall-Clock vs. Monotonic Time
 
-Để đo duration **trong một process Java**:
+To measure duration **within one Java process**:
 
 ~~~java
 long start = System.nanoTime();
@@ -884,168 +884,168 @@ long durationNs = System.nanoTime() - start;
 double durationMs = durationNs / 1_000_000.0;
 ~~~
 
-Dùng **monotonic elapsed time** thay vì lấy chênh lệch **System.currentTimeMillis()** cho microbenchmark/duration, vì wall clocks có thể được điều chỉnh.
+Use **monotonic elapsed time** rather than subtracting **`System.currentTimeMillis()`** for durations, since wall clocks can jump backward or forward.
 
-Để so timestamps **giữa nhiều máy**, cần đồng bộ clock và hiểu các sai số. Distributed tracing có thể dùng timestamp hiệu chỉnh/quan hệ span; không nên lấy hai wall-clock timestamps bất kỳ rồi coi chênh lệch là network RTT chính xác.
+Comparing timestamps **across separate hosts** requires clock synchronization and accounting for skew. Distributed tracing tools adjust or anchor spans, yet you should never subtract two arbitrary host timestamps and call it exact one-way network RTT.
 
-### 7.11. Rủi ro lộ thông tin từ timing
+### 7.11. Timing Information-Leakage Risks
 
-Server-Timing hoặc logs có thể vô tình tiết lộ cache state, tên database, cấu trúc hệ thống, tenant identifiers hoặc thời gian xử lý của hoạt động nhạy cảm.
+`Server-Timing` or exposed logs can inadvertently leak cache state, database names, internal topology, tenant identifiers, or timing of sensitive checks.
 
-Không đưa raw SQL, token, customer IDs hoặc internal topology tùy tiện vào header client-visible. Kiểm soát **CORS/Timing-Allow-Origin, access policy, sampling** và cardinality của metrics.
+Never expose raw SQL, tokens, customer IDs, or internal topology in client-visible headers. Control **`CORS`/`Timing-Allow-Origin`, access policies, sampling**, and metric cardinality.
 
-## 8. Chẩn đoán mạng: RTT, bandwidth, loss và connection reuse
+## 8. Diagnosing Network Issues: RTT, Bandwidth, Loss, and Connection Reuse
 
-Một request HTTP có thể chậm vì việc **thiết lập kết nối**, **độ trễ đường truyền** hoặc **khả năng vận chuyển byte**. Ba vấn đề này cần những phép đo khác nhau.
+An HTTP request can be slow due to **connection setup**, **propagation delay**, or **byte transfer throughput**. Each requires different measurements.
 
-### 8.1. RTT: thời gian khứ hồi
+### 8.1. RTT: Round-Trip Time
 
-**RTT (round-trip time)** là thời gian một tín hiệu đi từ điểm A tới điểm B và phản hồi quay lại theo một mô hình đo thích hợp. Khoảng cách địa lý, routing, congestion, radio scheduling và processing của thiết bị mạng đều có thể ảnh hưởng.
+**RTT (round-trip time)** is the time for a signal to travel from A to B and a reply to return under an appropriate measurement method. Geographic distance, routing, congestion, radio scheduling, and network-gear processing all contribute.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
-Client trong cùng vùng với server: RTT ~10 ms
-Client ở lục địa khác:            RTT ~180 ms
+Client in same region as server: RTT ~10 ms
+Client on another continent:      RTT ~180 ms
 ~~~
 
-Các giá trị **chỉ là minh họa**, không đại diện hạ tầng thực tế. Với nhiều chuyến khứ hồi bắt buộc, độ trễ tăng dù backend code giống nhau.
+Numbers are **illustrative only**, not universal infrastructure numbers. Whenever multiple round trips are required, latency grows even if backend code is unchanged.
 
-### 8.2. Cold connection và reused connection
+### 8.2. Cold Connections vs. Reused Connections
 
 ~~~text
 Cold HTTPS connection:
-  DNS (nếu chưa cache)
-  TCP hoặc QUIC establishment
+  DNS (if not cached)
+  TCP or QUIC establishment
   TLS authentication/negotiation
   HTTP request
 
 Reused HTTPS connection:
-  HTTP request trên connection đã có
-  không lặp đủ DNS/TCP/TLS setup
+  HTTP request on existing connection
+  skips full DNS/TCP/TLS setup
 ~~~
 
-Nếu request đầu chậm hơn request thứ hai rất nhiều, **đừng vội kết luận JIT hoặc cache server**; có thể là connection establishment. Cần đo **cùng client process** và quan sát connection reuse.
+If the first request is far slower than the second, **do not immediately blame JIT or server caches**; it may be connection establishment. Measure within **the same client process** and track connection reuse.
 
-### 8.3. TLS handshake và certificate validation
+### 8.3. TLS Handshakes and Certificate Validation
 
-TLS thiết lập bảo mật và xác minh peer. Handshake có thể bị ảnh hưởng bởi:
+TLS secures the channel and authenticates the peer. Handshake time depends on:
 
-- RTT và transport.
-- TLS version/negotiation.
-- Connection/session resumption.
-- Certificate chain và trust checks.
-- Proxy/middlebox và network loss.
+- RTT and transport.
+- TLS version and negotiation.
+- Session resumption.
+- Certificate chains and trust checks.
+- Proxies/middleboxes and packet loss.
 
-Không nên “tối ưu TLS” bằng cách **bỏ certificate validation**. Việc đó gây mất bảo mật, không phải cải thiện hiệu năng hợp lệ.
+Never "optimize TLS" by **disabling certificate verification**. That destroys security and is not a valid performance optimization.
 
-### 8.4. Bandwidth và giới hạn truyền dữ liệu
+### 8.4. Bandwidth and Data Transfer Limits
 
-Một response **10 MiB** qua một liên kết thực tế chỉ tải được **5 MiB/s** cần tối thiểu khoảng **2 giây truyền bytes**, chưa kể setup, server generation, congestion và overhead:
+A **10 MiB** response over a link achieving **5 MiB/s** effective throughput takes at least ~**2 seconds for bytes alone**, before setup, server generation, congestion, and framing overhead:
 
 \[
 T_{\mathrm{data,ideal}}\approx\frac{\mathrm{payload\ size}}{\mathrm{effective\ throughput}}
 \]
 
-Điều này giúp kiểm tra xem tốc độ tải body có phù hợp với giới hạn truyền dữ liệu không. Nhưng **effective throughput** của một HTTP transfer không nhất thiết bằng tốc độ danh nghĩa Wi-Fi/4G hay link NIC.
+This sanity check shows whether body transfer aligns with link limits. Remember **effective throughput** of an HTTP transfer rarely equals nominal Wi-Fi/4G or NIC link speed.
 
-### 8.5. Mất gói và retransmission
+### 8.5. Packet Loss and Retransmissions
 
-Packet loss, congestion, retransmission hoặc radio handoff có thể làm tăng latency, nhất là các transfers dài hoặc kết nối phải phục hồi. Để xác định, dùng network telemetry phù hợp như TCP retransmission counters, connection RTT hoặc công cụ tracing tại môi trường được phép.
+Packet loss, congestion, retransmissions, or cellular handoffs inflate latency, especially on long transfers or recovering connections. Verify using appropriate network telemetry such as TCP retransmission counters, connection RTT stats, or authorized tracing tools.
 
-**Một lệnh ping có RTT thấp không chứng minh HTTP nhanh**, vì ping có thể đi qua path/policy khác, chưa có TLS, chưa chạm gateway/backend và thường không tải body lớn.
+**Low `ping` RTT does not prove HTTP will be fast**, because ICMP `ping` can take different paths/policies, involves no TLS, skips gateways/backends, and transfers tiny payloads.
 
-### 8.6. Bandwidth-delay product (BDP)
+### 8.6. Bandwidth-Delay Product (BDP)
 
-Một khái niệm mạng hữu ích:
+A helpful network concept:
 
 \[
 BDP=\mathrm{bandwidth}\times RTT
 \]
 
-Ví dụ đường truyền có bandwidth lý tưởng **100 Mbit/s**, RTT **0,1 s**, thì:
+For a link with ideal **100 Mbit/s** bandwidth and **0.1 s** RTT:
 
 \[
 BDP=100\,\mathrm{Mbit/s}\times0.1\,\mathrm{s}
 =10\,\mathrm{Mbit}\approx1.25\,\mathrm{MB}
 \]
 
-Đó là lượng dữ liệu xấp xỉ cần “đang bay trên đường” để tận dụng đầy đủ bandwidth trong điều kiện lý tưởng. TCP congestion/window control, application writes và receiver limits có thể làm throughput thấp hơn.
+That is roughly how much data must be "in flight" to saturate the link under ideal conditions. TCP congestion/window limits, application write patterns, and receiver limits can yield lower throughput.
 
-**BDP không phải giá trị phải đặt trực tiếp thành một buffer size duy nhất** mà không xét transport/client/server.
+**BDP is not a magic number to hardcode into one single buffer size** without considering transport, client, and server mechanics.
 
-### 8.7. Một response nhỏ có thể vẫn bị RTT chi phối
+### 8.7. Even Tiny Responses Can Be Dominated by RTT
 
-Ngay cả **200 bytes** body, request có thể mất hàng trăm ms nếu:
+Even with a **200-byte** body, a request can take hundreds of milliseconds if:
 
-- DNS chưa cache.
-- Phải thiết lập TCP và TLS.
-- Client/server cách xa.
-- Có redirect nhiều hops.
-- Authentication cần thêm round trips.
+- DNS is uncached.
+- TCP and TLS handshakes must run.
+- Client and server are geographically far apart.
+- Multiple redirect hops occur.
+- Auth requires extra round trips.
 
-Với trường hợp này, nén 200 bytes hầu như không giúp. Cần xem **connection reuse, giảm redirect/auth round trips, CDN/edge, protocol** tùy bằng chứng.
+Compressing 200 bytes helps virtually nothing here. Focus on **connection reuse, cutting redirect/auth round trips, CDNs/edges, and protocol choice** as supported by measurements.
 
-### 8.8. Giảm payload có cải thiện tất cả không?
+### 8.8. Does Shrinking Payload Fix Everything?
 
-Nếu response bị giới hạn bởi **server CPU tạo JSON**, giảm số fields có thể giảm cả CPU time và bytes. Nếu mạng là nút thắt, nén/pagination/caching có thể giúp.
+If the response is limited by **server CPU building JSON**, trimming fields cuts both CPU time and wire bytes. If the network is the bottleneck, compression, pagination, or caching can help.
 
-Nhưng compression cũng tiêu thụ CPU:
+Still, compression spends CPU too:
 
 ~~~text
-Trước nén:
-  8 MB body; 0 ms compression CPU; transfer chậm
+Before compression:
+  8 MB body; 0 ms compression CPU; slow transfer
 
-Sau nén:
-  1 MB body; 40 ms compression CPU; transfer nhanh hơn
+After compression:
+  1 MB body; 40 ms compression CPU; faster transfer
 ~~~
 
-Phải đo **tổng lợi ích**, không chỉ bytes giảm. Với response vốn rất nhỏ, compression overhead thậm chí có thể tăng latency.
+Measure **net total benefit**, not just bytes saved. For tiny responses, compression overhead can increase total latency.
 
-### 8.9. HTTP/1.1, HTTP/2 và HTTP/3
+### 8.9. HTTP/1.1, HTTP/2, and HTTP/3
 
-| Phiên bản | Điểm liên quan hiệu năng | Cảnh báo |
+| Version | Performance-Relevant Traits | Caveat |
 |---|---|---|
-| **HTTP/1.1** | Keep-alive, nhiều connections, request/response tuần tự theo connection theo cách phổ biến | Browser concurrency/connection pool có thể giới hạn |
-| **HTTP/2** | Multiplexing nhiều streams trên một connection, header compression | Packet loss trên TCP vẫn có thể ảnh hưởng nhiều streams |
-| **HTTP/3** | HTTP semantics trên QUIC, stream-level transport khác HTTP/2/TCP | Không bảo đảm nhanh hơn ở mọi mạng/workload |
+| **HTTP/1.1** | Keep-alive, multiple connections, typically sequential per connection | Browser concurrency / connection pools can throttle |
+| **HTTP/2** | Multiplexes streams on one connection, header compression | TCP packet loss can stall multiple streams |
+| **HTTP/3** | HTTP semantics over QUIC, stream-level transport differs from TCP | Not guaranteed faster on every network/workload |
 
-Chuyển HTTP/1.1 → HTTP/2/3 có thể giúp khi waterfall cho thấy nhiều resources cạnh tranh connections/RTT; nhưng nếu **DB query p99=2 giây**, đổi protocol không giải quyết nguyên nhân chính.
+Moving from HTTP/1.1 to HTTP/2/3 helps when waterfalls show resources fighting for connections or RTT rounds; if **DB query p99 is 2 seconds**, switching protocols will not fix the primary cause.
 
-### 8.10. Proxy và service mesh cũng là network hops
+### 8.10. Proxies and Service Meshes Are Network Hops Too
 
-Một service mesh sidecar hoặc gateway có thể thêm:
+A service mesh sidecar or API gateway can add:
 
-- Chặng connection riêng.
-- Queueing hoặc circuit breaker.
-- TLS/mTLS handshake.
+- Extra connection hops.
+- Queueing or circuit breaking.
+- TLS/mTLS handshakes.
 - Retry logic.
-- Compression/transform.
-- Logging/authentication checks.
+- Compression or payload transformation.
+- Logging and authentication checks.
 
-Một phép đo chỉ ở app handler bỏ qua chi phí đó. Cần đồng thời metrics ở proxy và client.
+Measuring only inside the app handler misses all of that. Collect metrics at both proxies and clients.
 
-## 9. Chẩn đoán xử lý: CPU, I/O, pool wait, locks và GC
+## 9. Diagnosing Processing Bottlenecks: CPU, I/O, Pool Wait, Locks, and GC
 
-Khi xác định thời gian **phía server** là thành phần lớn, bước tiếp theo là tìm **server đang tiêu thụ CPU, chờ tài nguyên hay xếp hàng**.
+Once **server-side** time dominates, determine whether the server is **burning CPU, waiting on I/O/resources, or queueing**.
 
-### 9.1. CPU-bound
+### 9.1. CPU-Bound
 
-Các ví dụ CPU-bound:
+CPU-bound examples:
 
-- Chuyển đổi dữ liệu phức tạp.
-- Encode/decode JSON payload lớn.
-- Mã hóa/nén/giải nén.
-- Tính checksum/hash.
-- Kết xuất report hoặc xử lý hình ảnh.
+- Complex data transformations.
+- Encoding/decoding huge JSON payloads.
+- Encryption, compression, and decompression.
+- Computing hashes/checksums.
+- Rendering reports or processing images.
 
-Chỉ dấu: CPU profile có nhiều samples ở code liên quan, CPU utilization/run queue tăng theo RPS, thời gian handler tăng khi CPU tranh chấp.
+Indicators: CPU profiler shows hot samples in application code, CPU utilization / run queues climb with RPS, and handler duration rises under CPU contention.
 
-**Không tự dùng Task Manager “CPU chỉ 20%” để phủ định CPU-bound**: một core có thể bão hòa trên máy nhiều core, hoặc container bị CPU quota/throttling.
+**Never look at Task Manager showing "20% total CPU" and dismiss CPU-bound bottlenecks**: one core may be pegged at 100% on a multi-core machine, or a container may be hitting CPU quota throttling.
 
-### 9.2. I/O-bound
+### 9.2. I/O-Bound
 
-Các ví dụ:
+Examples:
 
 ~~~text
 Handler total: 800 ms
@@ -1054,13 +1054,13 @@ Handler total: 800 ms
   App code:     50 ms
 ~~~
 
-Ở đây tăng CPU cores có thể không cải thiện nhiều nếu phần chờ DB/remote service không giảm. Cần kiểm tra **query plans, indexes, dependency latency, connection pool, network nội bộ**.
+Adding CPU cores barely helps if DB/remote wait times stay fixed. Inspect **query plans, indexes, dependency latency, connection pools, and internal networks**.
 
-Lưu ý: Các spans có thể **chồng lấn**, ví dụ DB và remote API gọi song song; không được cộng bừa nếu timings không tuần tự.
+Note: Spans may **overlap**, such as calling DB and remote APIs in parallel; never blindly add non-sequential span durations.
 
-### 9.3. Queue-bound
+### 9.3. Queue-Bound
 
-Một request có thể đợi trước khi handler bắt đầu:
+A request can wait before the handler even starts:
 
 ~~~text
 Gateway receives request
@@ -1075,30 +1075,30 @@ App worker available
 Handler 70 ms
 ~~~
 
-Server handler metric có thể chỉ báo **70 ms**; client/gateway thấy hơn **370 ms**. Nếu chỉ profile handler, bạn sẽ không nhìn thấy 300 ms queue.
+Server handler metrics report **70 ms**, while the client/gateway sees **>370 ms**. Profiling only the handler completely misses that 300 ms queue.
 
-Nguồn queue:
+Queue sources:
 
-- API gateway/ingress worker/connection pool.
-- Servlet container request queue.
-- Executor/thread pool.
-- DB pool acquire queue.
-- External worker/message queue.
+- API gateway / ingress worker and connection pools.
+- Servlet container request queues.
+- Executor / thread pools.
+- DB pool acquire queues.
+- External worker / message queues.
 
-### 9.4. Thread pool: không phải tăng càng nhiều càng tốt
+### 9.4. Thread Pools: More Is Not Always Better
 
-Tăng worker threads có thể giảm queue khi tải I/O-bound và còn tài nguyên. Nhưng quá nhiều threads có thể:
+Adding worker threads can shrink queues for I/O-bound work when downstream headroom exists. Too many threads, however, can:
 
-- Tăng context switching.
-- Tăng memory/stack overhead.
-- Tạo nhiều requests đồng thời đến DB đang bão hòa.
-- Làm tail latency và timeouts tệ hơn.
+- Increase context switching.
+- Inflate memory/stack overhead.
+- Flood a saturated DB with concurrent queries.
+- Worsen tail latency and timeouts.
 
-Hãy đo **active/queued/rejected** và downstream capacity. Có thể dùng backpressure, bulkheads hoặc giới hạn concurrency phù hợp thay vì tăng thread pool vô hạn.
+Monitor **active/queued/rejected** counts alongside downstream capacity. Use backpressure, bulkheads, or bounded concurrency rather than unbounded thread pools.
 
-### 9.5. Database connection pool
+### 9.5. Database Connection Pools
 
-Giả sử:
+Suppose:
 
 ~~~text
 App HTTP request: 700 ms
@@ -1107,56 +1107,56 @@ App HTTP request: 700 ms
   - Other app logic:              160 ms
 ~~~
 
-Nếu chỉ xem SQL query plan thấy 40 ms, bạn có thể bỏ lỡ **500 ms pool wait**. Cần theo dõi acquire duration/pending connections và số requests đồng thời giữ connection.
+Checking only the SQL query plan shows 40 ms and misses the **500 ms pool wait**. Track acquire duration, pending requests, and how long code holds connections.
 
-### 9.6. Lock contention
+### 9.6. Lock Contention
 
-Nhiều requests cùng tranh một lock:
+Multiple requests contend for one lock:
 
 ~~~java
-// Minh họa một critical section có thể serialize requests.
+// Illustrates a critical section that can serialize requests.
 synchronized (sharedLock) {
     updateSharedState();
 }
 ~~~
 
-Nếu critical section lâu, requests chờ dù CPU tổng máy thấp. Thread dumps/profiler có thể cho thấy blocked threads và lock owner.
+If the critical section is slow, requests stall even while total machine CPU is low. Thread dumps and profilers reveal blocked threads and lock owners.
 
-**Không thay synchronized bừa** nếu cần bảo toàn tính nhất quán; tối ưu phải giữ correctness.
+**Never remove `synchronized` recklessly** when consistency depends on it; optimizations must preserve correctness.
 
-### 9.7. Garbage collection và allocation
+### 9.7. Garbage Collection and Allocation
 
-Một JVM có thể có p99 spike do GC hoặc allocation pressure. Để chứng minh, so:
+A JVM can suffer p99 spikes from GC pauses or allocation pressure. Verify by correlating:
 
-- GC pause events theo thời gian.
-- Allocation rate.
-- Heap usage/GC frequency.
+- GC pause events over time.
+- Allocation rates.
+- Heap occupancy and GC frequency.
 - p95/p99 request latency.
-- CPU/memory pressure và container limits.
+- CPU/memory pressure and container limits.
 
-Không kết luận GC là thủ phạm chỉ vì thấy JVM process dùng nhiều RAM.
+Never blame GC solely because the JVM process uses a lot of RAM.
 
-### 9.8. Cache HIT/MISS phân tách workload
+### 9.8. Cache HIT/MISS Splitting Workloads
 
 ~~~text
 GET /products/42 cache HIT  -> handler 10 ms
 GET /products/42 cache MISS -> handler 220 ms
 ~~~
 
-Nếu 90% HIT và 10% MISS, p50 có thể thấp trong khi p95 tăng. Muốn biết cache có giải quyết đúng nút thắt, cần đo:
+With 90% HIT and 10% MISS, p50 stays low while p95 spikes. To judge whether caching solves the bottleneck, measure:
 
-- Hit/miss ratio.
+- Hit/miss ratios.
 - Miss backend latency.
-- Eviction/thrashing.
+- Eviction and thrashing rates.
 - Key cardinality.
-- Freshness/invalidation correctness.
-- Cold/warm cache behavior.
+- Freshness and invalidation correctness.
+- Cold vs. warm cache behavior.
 
-**Cache tăng tốc không được đánh đổi tính đúng của dữ liệu hoặc security**, nhất là response chứa user-specific credentials.
+**Speeding up via caching must never break data correctness or security**, especially on responses carrying user-specific credentials.
 
-### 9.9. N+1 queries và downstream fan-out
+### 9.9. N+1 Queries and Downstream Fan-Out
 
-Một endpoint:
+An endpoint:
 
 ~~~text
 GET /orders/42
@@ -1165,38 +1165,38 @@ GET /orders/42
   -> total 101 queries
 ~~~
 
-có thể chậm vì nhiều round trips DB hơn là một query lớn. Trace/query counters giúp thấy pattern.
+can be slow from excessive DB round trips rather than any single heavy query. Traces and query counters expose this pattern quickly.
 
-Tương tự, một request gọi **20 microservices nối tiếp** có thể chịu tổng latency lớn dù mỗi service đơn lẻ nhanh.
+Likewise, a request making **20 sequential microservice calls** builds high total latency even if each service responds quickly.
 
-### 9.10. Serialization và body generation
+### 9.10. Serialization and Body Generation
 
-Nếu server mất **500 ms** để tạo JSON trước khi trả byte đầu, TTFB sẽ cao dù network tốt. Nhưng nếu server stream JSON dần, TTFB có thể thấp còn transfer kéo dài.
+If the server spends **500 ms** building JSON before writing the first byte, TTFB climbs despite a fast network. If the server streams JSON incrementally, TTFB stays low while body transfer stretches out.
 
-Vì vậy cần phân biệt:
+Therefore separate:
 
-- Time to prepare representation.
+- Time to prepare the representation.
 - Time to first write/flush.
-- Time to complete writes.
+- Time to finish writing.
 - Bytes produced.
 - Compression/encoding CPU cost.
 
-Chỉ một TTFB không đủ biết server đã hoàn tất response body hay mới gửi headers.
+TTFB alone never tells you whether the server finished generating the body or only sent headers.
 
-## 10. Thực nghiệm đối chứng: thay một biến để kiểm chứng giả thuyết
+## 10. Controlled Experiments: Change One Variable to Test a Hypothesis
 
-Điều quan trọng nhất sau khi đo baseline là **thử một thay đổi có chủ đích**. Chỉ sửa code rồi thấy request nhanh hơn chưa đủ để kết luận; có thể môi trường đồng thời thay đổi.
+After measuring the baseline, the crucial step is **testing one deliberate change**. Modifying code and observing faster requests proves little if external conditions shifted simultaneously.
 
-### 10.1. Thiết kế cặp đối chứng
+### 10.1. Designing Paired Experiments
 
-Một thử nghiệm tốt ghi lại:
+A solid experiment records:
 
 ~~~text
 Question:
-  Có phải connection setup chiếm phần lớn latency?
+  Does connection setup dominate latency?
 
 Control:
-  Cùng client, cùng server, cùng endpoint, cùng body.
+  Same client, same server, same endpoint, same body.
 
 Variable:
   Cold new connection vs reused connection.
@@ -1205,66 +1205,66 @@ Measurements:
   p50/p95 total, connect/TLS times, status, body size.
 
 Prediction:
-  Reuse connection giảm setup portion, không đổi app processing.
+  Reusing connections cuts the setup portion without changing app processing.
 
 Result:
-  Đánh giá bằng nhiều mẫu và mức độ ổn định.
+  Evaluate across multiple samples and stability metrics.
 ~~~
 
-### 10.2. Thử body nhỏ so với body lớn
+### 10.2. Testing Small vs. Large Bodies
 
-Giữ cùng vùng mạng và server:
+Hold network region and server constant:
 
 ~~~text
 /tiny  -> 1 KB
 /large -> 4 MB
 ~~~
 
-Nếu:
+If:
 
 ~~~text
 TTFB tiny  = 90 ms
 TTFB large = 95 ms
 Total tiny = 100 ms
-Total large= 1.100 ms
+Total large= 1,100 ms
 ~~~
 
-thì **có một phần chi phí lớn sau TTFB liên quan body**. Giả thuyết có thể là bandwidth, server streaming hoặc receive overhead.
+then **a major cost after TTFB correlates with body size**. Hypotheses include bandwidth, server streaming speed, or client receive overhead.
 
-Để phân biệt, tiếp tục kiểm tra **server write duration, bytes/s, network telemetry, cùng file tải từ vị trí gần và xa**. Chỉ hai số này **chưa chứng minh bandwidth**.
+To distinguish them, check **server write duration, bytes/sec, network telemetry, and downloading the same file from nearby vs. distant locations**. Two numbers alone **do not prove bandwidth**.
 
-### 10.3. Thử cùng body nhưng thay vùng client
+### 10.3. Same Body Across Client Regions
 
 ~~~text
-Vùng A gần origin: RTT 15 ms, total 120 ms
-Vùng B xa origin:  RTT 200 ms, total 520 ms
+Region A near origin: RTT 15 ms, total 120 ms
+Region B far origin:  RTT 200 ms, total 520 ms
 ~~~
 
-Nếu server handler metrics của cùng loại request tương đương, phần khác biệt có thể nằm ở mạng, TLS hoặc routing. Cần kiểm tra CDN mapping, cache và consistency của backend instance để tránh nhầm.
+If server handler metrics for the same request type match, the gap likely sits in networking, TLS, or routing. Verify CDN mapping, cache hits, and backend instance parity before concluding.
 
-### 10.4. Thử cache HIT/MISS
+### 10.4. Testing Cache HIT vs. MISS
 
 ~~~text
-Case 1: CDN HIT, app không nhận request, total 25 ms
+Case 1: CDN HIT, app receives no request, total 25 ms
 Case 2: CDN MISS, app + DB query, total 240 ms
 ~~~
 
-Điều này **chứng minh cache path có tác động lớn với workload thử**, không chứng minh rằng mọi requests sau này sẽ HIT hoặc cache là giải pháp hợp lệ cho dữ liệu có tính riêng tư.
+This **proves the cache path strongly impacts the test workload**, not that all future traffic will HIT or that caching is valid for private user data.
 
-### 10.5. Thử CPU pressure
+### 10.5. Testing CPU Pressure
 
-Khi nghi CPU:
+When suspecting CPU:
 
-- Chạy cùng workload ở mức concurrency thấp rồi tăng dần trong môi trường được phép.
-- Ghi **CPU usage theo core, CPU throttling, p95/p99, RPS, queue depth**.
-- Profile stack/hotspots ở thời điểm chậm.
-- Nếu tối ưu serialization hoặc thuật toán, so **cùng input data** và kiểm tra output đúng.
+- Run the same workload at low concurrency and step upward in an authorized environment.
+- Record **per-core CPU usage, CPU throttling, p95/p99, RPS, and queue depth**.
+- Profile stacks/hotspots during slow intervals.
+- When optimizing serialization or algorithms, test on **identical input data** and verify output equivalence.
 
-Nếu latency tăng cùng CPU run queue và handler CPU profiles tập trung tại một function, giả thuyết CPU-bound có thêm bằng chứng.
+If latency climbs alongside CPU run queues and handler profiles cluster on one hotspot function, the CPU-bound hypothesis gains strong evidence.
 
-### 10.6. Thử DB pool wait
+### 10.6. Testing DB Pool Wait
 
-Khi nghi chờ DB connection:
+When suspecting DB connection wait:
 
 ~~~text
 Pool size = 10
@@ -1272,11 +1272,11 @@ Concurrent DB operations = 50
 Acquisition queue grows
 ~~~
 
-Đừng chỉ tăng pool lên 100; DB có thể không chịu được 100 queries đồng thời. Thử giảm thời gian giữ connection, tối ưu queries/transactions hoặc giới hạn concurrency trước; đo **acquire wait, DB CPU/IO/lock wait và errors**.
+Do not blindly jump the pool to 100; the DB may collapse under 100 concurrent queries. Try shortening connection hold times, tuning queries/transactions, or capping concurrency first; measure **acquire wait, DB CPU/IO/lock waits, and errors**.
 
-### 10.7. Warm-up có kiểm soát
+### 10.7. Controlled Warm-Up
 
-Một Java application có thể thay đổi hiệu năng trong phút đầu:
+A Java app shifts performance during its first minute due to:
 
 - Class loading.
 - JIT compilation.
@@ -1284,86 +1284,86 @@ Một Java application có thể thay đổi hiệu năng trong phút đầu:
 - DB connection establishment.
 - TLS session/cache state.
 
-Nên báo cáo **cold-start results** riêng nếu đó là trải nghiệm quan trọng, và đo **steady-state** sau warm-up có thể tái lập. Không lặng lẽ loại cold starts khỏi báo cáo nếu người dùng thật vẫn thường gặp.
+Report **cold-start results** separately when relevant to user experience, and measure **steady-state** after reproducible warm-up. Never silently omit cold starts if real users hit them often.
 
-### 10.8. Paired runs và noise
+### 10.8. Paired Runs and Noise
 
-Nếu thử trước/sau deploy cách nhau một tuần, kết quả có thể bị ảnh hưởng bởi traffic, CDN, region, bản database, payload hoặc thời tiết mạng. Tốt hơn có:
+Comparing pre/post-deploy metrics a week apart can be skewed by traffic, CDNs, regions, database growth, payloads, or network weather. Prefer:
 
-- A/B hoặc canary cùng thời điểm khi hợp lệ.
-- Workload cố định.
-- Thời lượng thử đủ dài.
-- Cùng cách tính metrics.
-- Baseline và rollback criteria rõ.
+- Concurrent A/B or canary tests where valid.
+- Fixed workloads.
+- Adequate test duration.
+- Identical metric definitions.
+- Clear baselines and rollback criteria.
 
-**Không dùng phép thử tải cao trên production ngoài phạm vi được phê duyệt.**
+**Never run high-load tests in production outside approved scopes.**
 
-## 11. Các bẫy đo lường làm chẩn đoán sai
+## 11. Measurement Traps That Lead to Wrong Diagnoses
 
-### 11.1. Cold và warm connection bị trộn
+### 11.1. Mixing Cold and Warm Connections
 
-Một curl process mới thường chịu thêm chi phí connection. Một Java client lâu sống có connection pool lại không chịu như vậy ở mọi request.
+A fresh `curl` process pays full connection setup. A long-lived Java client with connection pooling skips it on warm calls.
 
-Nếu benchmark curl từ terminal rồi suy user backend p95 cũng như thế, kết luận có thể sai.
+Running `curl` in a terminal loop and claiming it predicts backend-to-backend Java p95 yields misleading conclusions.
 
-### 11.2. Cache không đồng nhất
+### 11.2. Inconsistent Cache States
 
 ~~~text
 Request 1: CDN MISS -> 300 ms
 Request 2: CDN HIT  -> 20 ms
 ~~~
 
-Mức giảm không nhất thiết do code tối ưu. Ghi **cache status**, query/body và headers phù hợp; không nghĩ thêm tham số cache-busting vô hại nếu nó thay routing hoặc backend logic.
+The drop does not prove a code speedup. Record **cache status**, queries/bodies, and headers; never assume adding a cache-busting parameter is harmless if it alters routing or backend work.
 
-### 11.3. Response khác nhau
+### 11.3. Different Response Payloads
 
-Hai URLs cùng route nhưng:
+Two URLs on the same route:
 
 ~~~text
 User A: 10 records, 2 KB JSON
-User B: 10000 records, 8 MB JSON
+User B: 10,000 records, 8 MB JSON
 ~~~
 
-Không thể so latency mà bỏ qua **payload size, số bản ghi, auth path và query complexity**.
+Never compare latencies while ignoring **payload size, record count, auth paths, and query complexity**.
 
-### 11.4. Compression và content negotiation
+### 11.4. Compression and Content Negotiation
 
-Client gửi:
+A client sending:
 
 ~~~http
 Accept-Encoding: gzip, br
 Accept: application/json
 ~~~
 
-có thể nhận representation khác client không hỗ trợ nén. **Content-Encoding**, **Vary**, **Content-Type**, kích thước bytes và CPU compression cần được giữ cố định hoặc tách thành nhóm.
+receives a different representation from a client without compression. Hold **`Content-Encoding`**, **`Vary`**, **`Content-Type`**, byte counts, and codec CPU constant or group them separately.
 
-### 11.5. Browser extension/client-side CPU
+### 11.5. Browser Extensions and Client-Side CPU
 
-DevTools trên máy yếu, browser extensions, background tabs hoặc main thread bận có thể làm timeline lệch. Đừng coi duration giữa click và render là hoàn toàn do HTTP.
+DevTools running on a slow laptop, browser extensions, background tabs, or busy main threads skew timelines. Never attribute the entire click-to-render duration to HTTP.
 
-### 11.6. Test generator là nút thắt
+### 11.6. Load Generator Is the Bottleneck
 
-Máy chạy load test có thể bị CPU/network giới hạn trước server:
+The load-test driver can saturate CPU or network before the server does:
 
 ~~~text
 Load generator CPU: 100%
 Target CPU:         20%
-Reported RPS:       thấp
+Reported RPS:       low
 ~~~
 
-Trong trường hợp này không thể kết luận target chỉ chịu được RPS thấp. Cần đo cả load generator utilization, network, client timeouts và số requests thực được phát.
+Here you cannot conclude the server caps at that low RPS. Monitor generator CPU/network, client timeouts, and actual sent RPS.
 
-### 11.7. Closed-loop test có thể che tail latency
+### 11.7. Closed-Loop Tests Can Hide Tail Latency
 
-Trong **closed-loop load test**, mỗi virtual user gửi request mới sau khi request trước hoàn thành. Khi server chậm, tốc độ request tự giảm.
+In a **closed-loop load test**, each virtual user waits for the prior request to finish before sending the next. When the server slows, the send rate drops automatically.
 
-Trong **open-loop/arrival-rate test**, hệ thống nhận requests theo lịch đến mục tiêu và có thể lộ rõ queue buildup khi bão hòa.
+In an **open-loop / arrival-rate test**, requests arrive on an independent schedule, exposing queue buildup clearly under saturation.
 
-**Coordinated omission** xảy ra khi benchmark không ghi nhận đầy đủ thời gian chờ mà người dùng sẽ trải nghiệm vì client không phát request trong khoảng hệ thống đang chậm. Công cụ/thiết kế test cần được chọn để tránh bóp méo tail latency.
+**Coordinated omission** happens when benchmarks fail to record wait times users would experience because the driver paused launches while the system stalled. Choose tools and test designs that do not mask tail latency.
 
-### 11.8. Ứng dụng chỉ đo successful requests
+### 11.8. Measuring Only Successful Requests
 
-Nếu 40% requests timeout nhưng dashboard latency chỉ tính 60% thành công, biểu đồ có thể nhìn “nhanh hơn” khi service bị lỗi nhiều hơn. Cần báo cáo:
+If 40% of requests time out while dashboards plot only the 60% that succeeded, charts can look "faster" as the service fails harder. Report:
 
 ~~~text
 Total attempted
@@ -1374,11 +1374,11 @@ Latency distribution including timeout semantics
 Sustained throughput
 ~~~
 
-### 11.9. Mốc đo khác nhau
+### 11.9. Mismatched Measurement Boundaries
 
-Một nhóm đo **từ lúc client gọi send() đến full body**, nhóm khác đo **từ lúc server vào controller đến khi trả object**. Hai duration khác scope.
+One team measures **from client `send()` to full body**, while another measures **from controller entry to object return**. Those durations measure different scopes.
 
-Đặt tên metrics rõ ràng:
+Name metrics explicitly:
 
 ~~~text
 client.fullResponseMs
@@ -1389,47 +1389,47 @@ db.connectionAcquireMs
 db.queryMs
 ~~~
 
-### 11.10. Overhead của instrumentation
+### 11.10. Instrumentation Overhead
 
-Quá nhiều logging/trace sampling nặng hoặc profiler cấu hình sai có thể làm hệ thống chậm hơn. Khi profiling production, theo dõi overhead và chọn sampling/rate giới hạn; không log body/credentials.
+Excessive logging, 100% trace sampling, or misconfigured profilers can slow the system itself. When profiling production, watch overhead, cap sampling/rates, and never log bodies or credentials.
 
-### 11.11. Clock skew giữa servers
+### 11.11. Clock Skew Across Servers
 
-Không lấy timestamp wall-clock từ hai servers chưa đồng bộ rồi trừ để suy **one-way latency** chính xác. NTP/PTP và tracing tooling hỗ trợ nhưng vẫn có sai số.
+Never subtract wall-clock timestamps from two unsynchronized servers to infer exact **one-way latency**. NTP/PTP and tracing tools help, yet residual skew remains.
 
-Trong một process, dùng **monotonic clock** để đo duration.
+Inside one process, use a **monotonic clock** to measure durations.
 
-### 11.12. Cải thiện trung bình nhưng làm xấu p99
+### 11.12. Improving Average While Hurting p99
 
-Một cache hoặc batching technique có thể giảm p50 và tăng p99 vì cache stampede/lock contention. Báo cáo cả phân phối và error/resource impacts.
+Caching or batching can shrink p50 while spiking p99 due to cache stampedes or lock contention. Report the full distribution plus error and resource impacts.
 
-### 11.13. Tối ưu vi mô khi bottleneck ở nơi khác
+### 11.13. Micro-Optimizing While the Bottleneck Lies Elsewhere
 
-Nếu app serialization chỉ **5 ms**, giảm xuống 2 ms không giải quyết response **2 giây** do third-party API. Quy tắc gần với Amdahl's Law: phần không được cải thiện sẽ giới hạn lợi ích tổng.
+If JSON serialization takes **5 ms**, cutting it to 2 ms will not fix a **2-second** response caused by a third-party API. By Amdahl's Law, the unoptimized portion bounds total speedup.
 
-Ví dụ tổng 1.000 ms, có 50 ms CPU:
+Example out of 1,000 ms total with 50 ms CPU:
 
 ~~~text
-Trước:  50 ms CPU + 950 ms phần khác = 1000 ms
-Sau:    5 ms CPU + 950 ms phần khác = 955 ms
+Before: 50 ms CPU + 950 ms other = 1,000 ms
+After:   5 ms CPU + 950 ms other =   955 ms
 ~~~
 
-Dù CPU code nhanh gấp **10 lần**, end-to-end chỉ giảm khoảng **4,5%** trong mô hình tuần tự này.
+Even making CPU code **10× faster** improves end-to-end latency by only ~**4.5%** in this sequential model.
 
-## 12. Java lab: một HTTP server có bốn kiểu workload
+## 12. Java Lab: An HTTP Server with Four Workload Types
 
-Để hiểu khác biệt giữa **chờ** và **tính toán**, ta tạo một server Java dùng **JDK HttpServer**, chỉ nghe ở **127.0.0.1:8080**. Mục tiêu là minh họa, không phải xây server production.
+To separate **waiting** from **computing**, build a Java server using **JDK `HttpServer`**, listening strictly on **`127.0.0.1:8080`**. Its goal is illustration, not building a production server.
 
-| Endpoint | Hành vi | Giả thuyết cần quan sát |
+| Endpoint | Behavior | Hypothesis to Observe |
 |---|---|---|
-| **/demo/fast** | Trả body nhỏ ngay | Mốc latency gần baseline local |
-| **/demo/wait** | Sleep ~250 ms | Wall time cao, CPU work thấp |
-| **/demo/cpu** | Tính SHA-256 nhiều lần | Có CPU work đo được |
-| **/demo/bytes** | Trả ~4 MiB | Body transfer chiếm nhiều bytes |
+| **`/demo/fast`** | Returns tiny body immediately | Near-baseline local latency |
+| **`/demo/wait`** | Sleeps ~250 ms | High wall time, low CPU work |
+| **`/demo/cpu`** | Computes SHA-256 many times | Measurable CPU work |
+| **`/demo/bytes`** | Returns ~4 MiB | Heavy body transfer byte volume |
 
-### 12.1. Mã đầy đủ
+### 12.1. Complete Code
 
-Lưu class dưới tên **PerfProbeServer.java** trong một project thử nghiệm riêng do học viên tạo. Nội dung sau nằm **trong bài học**, không yêu cầu chỉnh sửa các file của module:
+Save as **`PerfProbeServer.java`** in your own separate test project. This code lives **inside the lesson** and requires no edits to module files:
 
 ~~~java
 import com.sun.net.httpserver.Headers;
@@ -1540,16 +1540,16 @@ public class PerfProbeServer {
 }
 ~~~
 
-### 12.2. Chạy trong JDK 17+
+### 12.2. Running on JDK 17+
 
 ~~~bash
 javac --add-modules jdk.httpserver PerfProbeServer.java
 java --add-modules jdk.httpserver PerfProbeServer
 ~~~
 
-Nếu port **8080** đang được dùng, hãy điều chỉnh cả Java server và commands trong bài. JDK **jdk.httpserver** là server đơn giản phục vụ ví dụ; không cung cấp mặc định TLS, authentication, production rate limiting hoặc observability toàn diện.
+If port **8080** is already in use, adjust both the Java server and the commands below. JDK **`jdk.httpserver`** is a simple server for examples; it does not provide built-in TLS, auth, production rate limiting, or full observability.
 
-### 12.3. Đo cả bốn endpoints
+### 12.3. Measuring All Four Endpoints
 
 ~~~bash
 for path in fast wait cpu bytes; do
@@ -1560,18 +1560,18 @@ for path in fast wait cpu bytes; do
 done
 ~~~
 
-**Các giả thuyết cần kiểm tra:**
+**Hypotheses to verify:**
 
-| Endpoint | Dự kiến quan sát | Không thể kết luận |
+| Endpoint | Expected Observation | Cannot Conclude |
 |---|---|---|
-| **fast** | Body nhỏ, server prep thấp | Latency WAN production |
-| **wait** | prep khoảng 250 ms, TTFB tăng | CPU đã chạy 250 ms |
-| **cpu** | prep và CPU activity tăng theo số vòng | Thuật toán thật của production cũng vậy |
-| **bytes** | size_download khoảng 4 MiB, transfer nhiều hơn | Internet bandwidth bottleneck chỉ từ localhost |
+| **fast** | Small body, low server prep | Production WAN latency |
+| **wait** | prep ~250 ms, higher TTFB | That CPU ran for 250 ms |
+| **cpu** | prep and CPU activity grow with loop count | That real production algorithms behave identically |
+| **bytes** | `size_download` ~4 MiB, heavier transfer | Internet bandwidth bottlenecks from localhost alone |
 
-Thời gian thực tế thay đổi theo CPU, JIT, OS, tải máy, Java version và cách curl chạy. **Không khẳng định giá trị cụ thể cho mọi máy.**
+Actual times vary with CPU, JIT, OS, host load, Java version, and curl invocation. **Do not assume identical fixed numbers across all machines.**
 
-### 12.4. So Header Server-Timing với curl
+### 12.4. Comparing `Server-Timing` Header with curl
 
 ~~~bash
 curl -i -sS -o /dev/null \
@@ -1579,7 +1579,7 @@ curl -i -sS -o /dev/null \
   'http://127.0.0.1:8080/demo/wait'
 ~~~
 
-**Lưu ý:** Với **-o /dev/null**, headers thường không xuất hiện như ý nếu cấu hình output khác nhau; muốn xem headers đồng thời với timing có thể dùng:
+**Note:** With **`-o /dev/null`**, headers may not display as expected depending on output configuration; to print headers alongside timing, use:
 
 ~~~bash
 curl -sS -D - -o /dev/null \
@@ -1587,7 +1587,7 @@ curl -sS -D - -o /dev/null \
   'http://127.0.0.1:8080/demo/wait'
 ~~~
 
-Nhìn:
+Look for:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1595,30 +1595,30 @@ Server-Timing: prep;dur=250.XX
 Cache-Control: no-store
 ~~~
 
-Giá trị **250.XX** chỉ là ví dụ. **prep** đo *trước khi gửi response headers*, nên **không bao gồm thời gian thực sự ghi body vào socket**. Nó cũng không tính waiting queue trước khi handler chạy.
+The **`250.XX`** value is illustrative. **`prep`** measures *before sending response headers*, so it **excludes the actual socket write of the body**. It also excludes queue wait before entering the handler.
 
-### 12.5. Test CPU khác waiting qua concurrency
+### 12.5. Distinguishing CPU vs. Waiting Under Concurrency
 
-Trong môi trường local test được phép, có thể gửi một nhóm requests đồng thời tới **/demo/wait** và **/demo/cpu** bằng một load generator có giới hạn, rồi xem:
+In an authorized local test environment, send a small concurrent batch to **`/demo/wait`** and **`/demo/cpu`** with a bounded load generator and observe:
 
-- CPU utilization theo core.
-- RPS và p95.
-- Thread pool active/queued.
+- Per-core CPU utilization.
+- RPS and p95.
+- Thread pool active/queued counts.
 - Prep duration.
 
-Với **/demo/wait**, các thread ngủ có thể làm đầy pool dù CPU thấp. Với **/demo/cpu**, CPU contention có thể tăng và làm p95 cao hơn khi concurrency vượt số core hiệu dụng.
+On **`/demo/wait`**, sleeping threads can fill the pool even while CPU stays low. On **`/demo/cpu`**, CPU contention rises and pushes p95 higher once concurrency exceeds available cores.
 
-Không chạy load test quá cao hoặc để mở ra ngoài Internet. Server demo cố ý chỉ bind loopback.
+Never run massive load tests or expose the server to the Internet. The demo server intentionally binds to loopback only.
 
-### 12.6. Test payload lớn trên localhost có giới hạn gì?
+### 12.6. Limits of Testing Large Payloads on Localhost
 
-**/demo/bytes** gửi 4 MiB qua loopback, thường nhanh hơn nhiều so với Internet. Dùng nó để hiểu **body size và thời gian đọc body**; không dùng kết quả để ước lượng tốc độ tải của người dùng qua 4G/ISP ở quốc gia khác.
+**`/demo/bytes`** sends 4 MiB over loopback, much faster than the public Internet. Use it to see **body size and body read duration**, not to estimate download speeds for users over 4G/ISPs in other countries.
 
-Nếu muốn nghiên cứu mạng WAN, cần test từ client thực tế hoặc synthetic probes được phép ở nhiều vùng, không công bố server demo thiếu auth ra Internet.
+To study WAN behavior, measure from real clients or authorized synthetic probes across regions—never expose an unauthenticated demo server to the Internet.
 
-### 12.7. Một server chỉ đo prep chưa đủ để chẩn đoán queue
+### 12.7. Measuring Only `prep` on the Server Misses Queueing
 
-Trong code:
+In the code:
 
 ~~~text
 HttpServer executor queue wait
@@ -1633,17 +1633,17 @@ prep;dur calculated
 headers/body written
 ~~~
 
-Nếu executor chỉ có 8 threads và 100 requests tới cùng lúc, request có thể **chờ trước khi vào handler**. Server-Timing prep **không thấy queue wait**; curl total/TTFB vẫn tăng.
+If the executor has only 8 threads and 100 requests arrive at once, requests **queue before entering the handler**. `Server-Timing` `prep` **never sees that queue wait**, whereas curl total/TTFB still climbs.
 
-Để đo queue, cần instrumentation ở accept/dispatch/worker-pool hoặc metrics từ framework/server phù hợp.
+To measure queue wait, instrument accept/dispatch/worker-pool boundaries or use framework/server metrics.
 
-## 13. Java HttpClient: đo thời gian nhận headers và đọc body
+## 13. Java HttpClient: Measuring Headers Ready vs. Body Read
 
-Một client backend dùng **java.net.http.HttpClient** có thể đo thời gian của một request bằng **System.nanoTime()**. Nhưng phải phân biệt **thời điểm nhận headers** với **thời điểm đọc hết body**.
+A backend client using **`java.net.http.HttpClient`** can time a request via **`System.nanoTime()`**. Always separate **when headers become available** from **when the full body finishes reading**.
 
-### 13.1. Ví dụ đọc headers trước, body sau
+### 13.1. Reading Headers First, Body Second
 
-Đoạn code dưới đây dùng **HttpResponse.BodyHandlers.ofInputStream()**, áp dụng cho demo local Java server:
+The snippet below uses **`HttpResponse.BodyHandlers.ofInputStream()`** against the local Java demo server:
 
 ~~~java
 import java.io.InputStream;
@@ -1701,22 +1701,22 @@ public class ClientTimingProbe {
 }
 ~~~
 
-### 13.2. headersReady không phải phép đo TTFB chuẩn tuyệt đối
+### 13.2. `headersReady` Is Not an Exact Wire TTFB Measurement
 
-Với **BodyHandlers.ofInputStream()**, Java HttpClient có thể trả về HttpResponse khi body stream sẵn sàng sau xử lý headers. **headersReadyMs** là mốc gần với *headers available at application*, không nhất thiết trùng **first-byte-on-the-wire** theo curl hoặc Browser Resource Timing.
+With **`BodyHandlers.ofInputStream()`**, Java `HttpClient` returns `HttpResponse` once headers are processed and the body stream is ready. **`headersReadyMs`** is roughly *headers available to the application*, not necessarily identical to *first-byte-on-the-wire* from curl or Browser Resource Timing.
 
-Nó có thể bao gồm:
+It can include:
 
-- Thời gian client queue/send.
+- Client queue/send time.
 - Connection establishment.
-- Request travel.
-- Server/proxy processing trước response.
-- Response headers về client.
-- Scheduling/overhead của Java library.
+- Request transit.
+- Server/proxy work prior to responding.
+- Response headers returning to the client.
+- Java library scheduling and overhead.
 
-**bodyReadMs** đo từ lúc code nhận response object đến khi đọc hết InputStream. Nó cũng gồm client processing/copy memory và có thể bị server streaming hoặc network flow control.
+**`bodyReadMs`** spans from receiving the response object until reading the `InputStream` completes. It includes client memory copying and can reflect server streaming or network flow control.
 
-### 13.3. Vì sao không dùng BodyHandlers.ofString() để phân tách hai pha?
+### 13.3. Why Not Use `BodyHandlers.ofString()` to Separate Those Two Phases?
 
 ~~~java
 HttpResponse<String> response = client.send(
@@ -1725,17 +1725,17 @@ HttpResponse<String> response = client.send(
 );
 ~~~
 
-Với **ofString()**, HTTP client hoàn thành body handling/decoding trước khi trả response cho caller. Lấy một timestamp sau send() chỉ cho **thời gian tổng đến body được decode**, không tách được mốc headers ready so với body.
+With **`ofString()`**, the HTTP client finishes consuming and decoding the entire body before returning. Taking one timestamp after `send()` gives only **total time until the body is decoded**, without separating headers-ready from body transfer.
 
-### 13.4. Không mặc định readAllBytes() cho response Internet tùy ý
+### 13.4. Never Call `readAllBytes()` Blindly on Arbitrary Internet Responses
 
-Trong demo, body cố định **4 MiB** nên đọc toàn bộ là dễ hiểu. Nhưng với file vài gigabyte hoặc URL do người dùng nhập, **readAllBytes() có thể tiêu thụ memory lớn**.
+In the demo, the body is a fixed **4 MiB**, so buffering everything is fine. Against multi-gigabyte files or user-supplied URLs, **`readAllBytes()` can exhaust memory**.
 
-Trong ứng dụng thực, hãy streaming body, áp size limit, cancellation/timeouts và backpressure. Phép đo cũng cần phân biệt client decompression/JSON parsing khỏi transport.
+In production code, stream the body with byte caps, cancellation/timeouts, and backpressure. Measurements should also separate client decompression and JSON parsing from transport.
 
-### 13.5. Tái sử dụng HttpClient
+### 13.5. Reusing `HttpClient`
 
-Để đo connection reuse, giữ cùng instance:
+To observe connection reuse, keep the same instance:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -1743,16 +1743,16 @@ HttpClient client = HttpClient.newBuilder()
     .build();
 
 for (int i = 0; i < 20; i++) {
-    // Gửi cùng endpoint qua cùng HttpClient instance.
-    // Ghi số đo từng request; không chỉ giữ lần cuối.
+    // Call the same endpoint through the same HttpClient instance.
+    // Record timings for every request; do not keep only the final one.
 }
 ~~~
 
-**Không tạo HttpClient mới cho mỗi request trong production** nếu muốn tận dụng pooling theo thư viện. Nhưng cũng không suy rằng connection chắc chắn được reuse: server có thể đóng, idle timeout, DNS/proxy hoặc HTTP version có thể thay đổi.
+**Never create a new `HttpClient` per request in production** when you want library pooling. Still, never assume reuse is guaranteed: servers may close connections, idle timeouts fire, or DNS/proxy/HTTP versions shift.
 
-### 13.6. Đặt timeout
+### 13.6. Setting Timeouts
 
-Trong Java HttpClient:
+In Java `HttpClient`:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -1765,11 +1765,11 @@ HttpRequest req = HttpRequest.newBuilder(uri)
     .build();
 ~~~
 
-Connection timeout và request timeout không đồng nghĩa; deadline toàn **multi-request workflow, retries và redirects** cần được xử lý theo contract nếu một lần thử có thể tạo nhiều request.
+Connect timeout and request timeout are distinct; deadlines spanning **multi-request workflows, retries, and redirects** must be managed explicitly per contract whenever one operation issues multiple requests.
 
-### 13.7. Java client không tự cho biết server CPU
+### 13.7. A Java Client Cannot Directly See Server CPU
 
-Client có thể đo request end-to-end nhưng không biết server đang **sleep, tính toán, chờ DB connection hay chờ lock**. Muốn biết cần:
+The client measures end-to-end request time, yet cannot tell whether the server is **sleeping, computing, waiting on a DB connection, or blocked on a lock**. Combine:
 
 ~~~text
 client total + headersReady
@@ -1781,13 +1781,13 @@ thread/CPU/pool/database metrics
 distributed tracing
 ~~~
 
-### 13.8. Không so nanoseconds từ hai JVM khác nhau
+### 13.8. Never Compare Nanoseconds Across Two Separate JVMs
 
-**System.nanoTime()** là nguồn thời gian để tính elapsed duration trong một JVM/process, không phải timestamp toàn cục có thể dùng chung giữa máy client và server. Không lấy **nanoTime client − nanoTime server**.
+**`System.nanoTime()`** measures elapsed time inside one JVM/process, not a global wall-clock timestamp shared between client and server machines. Never compute **`client nanoTime − server nanoTime`**.
 
-### 13.9. Đo body decoding riêng nếu cần
+### 13.9. Measure Body Decoding Separately If Needed
 
-Một response JSON có thể hoàn tất transfer sau 150 ms nhưng Jackson parser mất thêm 200 ms để dựng object phức tạp. Để tách:
+A JSON response might finish network transfer in 150 ms while Jackson spends another 200 ms building a complex object graph. To separate them:
 
 ~~~text
 network/body read complete
@@ -1802,92 +1802,92 @@ parse JSON end
 business processing
 ~~~
 
-Ghi timestamps đúng ranh giới, không gộp JSON parsing vào network RTT.
+Capture timestamps at each boundary instead of folding JSON parsing into network RTT.
 
-## 14. Phân tích số liệu giả lập theo từng ca
+## 14. Case-by-Case Analysis of Simulated Numbers
 
-Các bảng sau là **số liệu minh họa** để luyện suy luận. Chúng **không phải số đo từ môi trường đang chạy** và không đủ làm kết luận khi chưa có metrics đối chứng.
+The tables below hold **illustrative figures** for reasoning practice. They are **not live measurements** and are insufficient for final conclusions without corroborating metrics.
 
-### 14.1. Ca A — Chi phí kết nối lạnh
+### 14.1. Case A — Cold Connection Cost
 
-| Chỉ số | Cold request | Reused connection |
+| Metric | Cold Request | Reused Connection |
 |---|---:|---:|
-| DNS | 30 ms | Gần 0 ms trong sample |
-| TCP/TLS setup | 220 ms | Gần 0 ms trong sample |
+| DNS | 30 ms | Near 0 ms in sample |
+| TCP/TLS setup | 220 ms | Near 0 ms in sample |
 | App handler | 35 ms | 35 ms |
-| Total client | 315 ms | 65 ms |
+| Client total | 315 ms | 65 ms |
 | Body size | 2 KB | 2 KB |
 
-**Giả thuyết:** Setup là phần khác biệt lớn, không phải handler. **Kiểm tra tiếp:** kết nối reuse thật hay cache khác, region/RTT, TLS version, client pool, keep-alive.
+**Hypothesis:** Setup accounts for the big gap, not the handler. **Verify next:** actual connection reuse vs. cache differences, region/RTT, TLS version, client pool, keep-alive.
 
-**Hướng tối ưu nếu được chứng minh:** Reuse connections, giảm redirects/chuyển hosts không cần thiết, TLS/session/edge tối ưu đúng policy.
+**Optimization if confirmed:** Reuse connections, eliminate unnecessary redirects/host hops, tune TLS/session/edge setup per policy.
 
-### 14.2. Ca B — Body transfer chi phối
+### 14.2. Case B — Body Transfer Dominates
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 |---|---:|
 | TTFB | 100 ms |
-| Total | 5.100 ms |
+| Total | 5,100 ms |
 | Body | 25 MiB |
 | App prep | 45 ms |
-| Client receive | Phần đáng kể sau TTFB |
+| Client receive | Substantial portion after TTFB |
 
-**Giả thuyết:** Bytes transfer, server streaming hoặc throughput giới hạn. **Kiểm tra:** server write duration, bytes/sec, mạng các vùng, compression, content negotiation, tải cùng body từ origin/edge.
+**Hypothesis:** Byte transfer, server streaming speed, or throughput limit. **Verify:** server write duration, bytes/sec, regional networks, compression, content negotiation, and fetching the same body from origin vs. edge.
 
-**Không kết luận:** CPU backend chắc chắn khỏe, vì nó có thể tiếp tục tính toán/chờ I/O trong quá trình stream.
+**Do not assume:** Backend CPU is definitely healthy, because the server may continue computing or waiting on I/O while streaming.
 
-### 14.3. Ca C — Server handler chậm vì DB
+### 14.3. Case C — Server Handler Slow Because of DB
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 |---|---:|
-| Client total | 1.250 ms |
-| App handler | 1.110 ms |
+| Client total | 1,250 ms |
+| App handler | 1,110 ms |
 | DB span | 980 ms |
 | Network setup | 30 ms |
 | Body | 3 KB |
 
-**Giả thuyết:** DB dependency chiếm phần lớn thời gian. **Kiểm tra:** query plan, locks, pool acquire, DB CPU/IO, DB network và kết quả cache.
+**Hypothesis:** DB dependency accounts for most of the time. **Verify:** query plans, locks, pool acquisition, DB CPU/IO, DB network, and cache behavior.
 
-**Không nên ưu tiên:** Tối ưu gzip của 3 KB JSON trước.
+**Do not prioritize:** Tuning gzip on a 3 KB JSON response first.
 
-### 14.4. Ca D — Queue trước handler
+### 14.4. Case D — Queue Ahead of the Handler
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 |---|---:|
-| Client TTFB | 1.020 ms |
+| Client TTFB | 1,020 ms |
 | Gateway queue | 800 ms |
 | Handler | 80 ms |
-| CPU app | Trung bình 25% |
-| Requests rejected | Bắt đầu tăng |
+| App CPU | Average 25% |
+| Requests rejected | Beginning to climb |
 
-**Giả thuyết:** Gateway/worker capacity hoặc downstream concurrency limitation. **Kiểm tra:** ingress queue, active workers, rate limits, connection pool và error rate.
+**Hypothesis:** Gateway/worker capacity or downstream concurrency limit. **Verify:** ingress queues, active workers, rate limits, connection pools, and error rates.
 
-**Không kết luận:** App nên tăng CPU cores chỉ vì client TTFB cao.
+**Do not conclude:** App needs more CPU cores solely because client TTFB is high.
 
-### 14.5. Ca E — CPU bão hòa
+### 14.5. Case E — CPU Saturation
 
-| Load | CPU utilization | p50 | p99 | Error |
+| Load | CPU Utilization | p50 | p99 | Errors |
 |---|---:|---:|---:|---:|
 | 20 RPS | 25% | 60 ms | 120 ms | 0% |
 | 100 RPS | 90% | 95 ms | 600 ms | 0% |
-| 150 RPS | ~100% | 450 ms | 2.500 ms | 4% |
+| 150 RPS | ~100% | 450 ms | 2,500 ms | 4% |
 
-**Giả thuyết:** Bão hòa CPU tại workload cao. **Kiểm tra:** CPU throttling/cores, profiler, request mix, queue depth; thử giảm work/request hoặc mở rộng capacity có kiểm soát.
+**Hypothesis:** CPU saturation under higher workload. **Verify:** CPU throttling/cores, profiler hotspots, request mix, queue depth; cut per-request work or scale capacity carefully.
 
-**Không kết luận:** Tỷ lệ CPU 100% tự chứng minh chỉ có một function gây chậm; cần profile.
+**Do not conclude:** 100% CPU proves a single function is to blame; profile first.
 
-### 14.6. Ca F — Chỉ một khu vực chậm
+### 14.6. Case F — Only One Region Is Slow
 
-| Vùng client | App handler | Client total | Loss/RTT quan sát |
+| Client Region | App Handler | Client Total | Observed Loss / RTT |
 |---|---:|---:|---|
-| Vùng gần | 70 ms | 120 ms | Thấp |
-| Vùng xa | 72 ms | 700 ms | RTT/loss cao hơn |
+| Nearby region | 70 ms | 120 ms | Low |
+| Distant region | 72 ms | 700 ms | Higher RTT / loss |
 
-**Giả thuyết:** Network path/edge placement khác; cần so CDN routing, TLS setup, geographic RTT/packet loss.
+**Hypothesis:** Different network path or edge placement; inspect CDN routing, TLS setup, geographic RTT, and packet loss.
 
-**Không kết luận:** Đổi query DB chắc chắn không có lợi ở mọi workload; chỉ là nó không giải thích **chênh lệch theo vùng** trong ví dụ.
+**Do not conclude:** Rewriting a DB query will never help anywhere; rather, it does not explain the **regional gap** in this case.
 
-### 14.7. Ca G — Response cuối 200 nhưng trải nghiệm chậm
+### 14.7. Case G — Final Response Is 200, Yet Experience Feels Slow
 
 ~~~text
 GET /api/data    120 ms
@@ -1895,21 +1895,21 @@ JSON parsing     180 ms
 Main-thread work 500 ms
 UI render        300 ms
 -----------------------
-Total click→UI ~1100 ms
+Total click→UI ~1,100 ms
 ~~~
 
-**Giả thuyết:** Frontend processing/render chiếm phần lớn, không chỉ API transfer. **Kiểm tra:** browser Performance panel, JS profiling, React/Vue render metrics.
+**Hypothesis:** Frontend processing/rendering dominates, not just API transfer. **Verify:** browser Performance panel, JS profiling, React/Vue render metrics.
 
-### 14.8. Ca H — Cache che backend
+### 14.8. Case H — Caching Masks Backend Slowness
 
 ~~~text
 90% CDN HIT: 15 ms
 10% CDN MISS: 900 ms
 ~~~
 
-Nếu dashboard chỉ báo **p50 = 15 ms**, người dùng nằm trong nhóm MISS vẫn có thể chịu gần 1 giây. Theo dõi **p95/p99 theo cache status**, cache warming và correctness.
+If dashboards report only **p50 = 15 ms**, users hitting MISSes still wait nearly 1 second. Monitor **p95/p99 broken down by cache status**, cache warming, and correctness.
 
-### 14.9. Ca I — Redirect làm latency tăng
+### 14.9. Case I — Redirects Inflate Latency
 
 ~~~text
 GET http://example.com/old
@@ -1918,161 +1918,161 @@ GET http://example.com/old
   -> 200
 ~~~
 
-**Giả thuyết:** Nhiều RTT, hostname/connection setup và cache lookups trước khi đến resource cuối. **Kiểm tra:** từng hop của curl -L -v, Server-Timing, canonical URL và HSTS state.
+**Hypothesis:** Extra RTTs, hostname/connection setups, and cache lookups before reaching the final resource. **Verify:** each hop via `curl -L -v`, `Server-Timing`, canonical URLs, and HSTS state.
 
-**Hướng cải thiện:** Cung cấp final HTTPS URL ngay từ frontend/API, giảm redirects không cần thiết; vẫn giữ canonicalization đúng hợp đồng.
+**Remedy:** Emit the final HTTPS URL directly from frontend/API to eliminate redundant redirects while preserving valid canonicalization contracts.
 
-### 14.10. Ca J — POST chậm khi bị retry
+### 14.10. Case J — POST Slow Due to Retries
 
 ~~~text
 POST /orders #1 -> timeout
 retry POST #2  -> 201 Created
 ~~~
 
-Client thấy total > 2 giây, nhưng backend metrics có thể ghi **hai requests khác nhau**. Nếu chỉ đo request thứ hai, dễ bỏ qua timeout/circuit breaker/connection problems của lần đầu.
+The client sees >2 seconds total, while backend logs record **two separate requests**. Inspecting only the second request hides the timeout, circuit breaker, or connection issue on the first attempt.
 
-**Cần đo:** retry count, attempt latency, overall workflow duration, idempotency và transaction outcome.
+**Measure:** retry counts, per-attempt latency, overall workflow duration, idempotency, and transaction outcomes.
 
-## 15. Chọn tối ưu theo nút thắt đã được đo
+## 15. Choosing Optimizations Based on Measured Bottlenecks
 
-Không có một mẹo “tăng tốc HTTP” nào tối ưu mọi endpoint. Sau khi đã phân loại nguồn chi phí, chọn thay đổi có tác động lớn nhất **mà không phá correctness, security hoặc reliability**.
+No single "HTTP speedup trick" fits every endpoint. Once you classify the dominant cost, pick the highest-impact change **without breaking correctness, security, or reliability**.
 
-### 15.1. Khi DNS/connect/TLS chiếm phần đáng kể
+### 15.1. When DNS / Connect / TLS Dominates
 
-**Có thể cân nhắc:**
+**Consider:**
 
-- Reuse connections và HTTP client có connection pool đúng.
-- Tránh tạo client/process mới cho mỗi request.
-- Giảm redirects qua nhiều hostname.
-- Dùng public HTTPS URL cuối ngay từ đầu.
-- Kiểm tra DNS TTL/resolver và endpoint placement.
-- Tối ưu TLS setup, session resumption và edge routing theo hạ tầng.
+- Reusing connections and using a pooled HTTP client properly.
+- Avoiding creating a new client/process per request.
+- Cutting redirects across multiple hostnames.
+- Using the canonical final public HTTPS URL upfront.
+- Checking DNS TTLs/resolvers and endpoint placement.
+- Tuning TLS setup, session resumption, and edge routing per infrastructure.
 
-**Không nên:** Tắt TLS certificate verification, bỏ HTTPS hoặc hard-code IP không xét certificates/DNS policy chỉ để giảm thời gian.
+**Avoid:** Disabling TLS certificate verification, dropping HTTPS, or hardcoding IPs ignoring certs/DNS policies just to shave milliseconds.
 
-### 15.2. Khi RTT là nguyên nhân chủ yếu
+### 15.2. When RTT Dominates
 
-**Có thể cân nhắc:**
+**Consider:**
 
-- Đặt edge/CDN gần người dùng nếu nội dung phù hợp caching.
-- Giảm số request nối tiếp.
-- Batching các requests phù hợp.
-- Tránh redirect/authorization round trips không cần thiết.
-- Giảm dependency depth trên critical path.
-- Kiểm thử HTTP/2/3 ở mạng phù hợp.
+- Serving cacheable content from edge/CDN closer to users.
+- Reducing sequential request chains.
+- Sensibly batching chatty requests.
+- Eliminating unnecessary redirect or auth round trips.
+- Flattening dependency depth on the critical path.
+- Testing HTTP/2/3 on suitable networks.
 
-**Cảnh báo:** Batching có thể tăng payload và làm xấu tail latency nếu gộp những requests cần hoàn thành độc lập. Hãy đo cả throughput, p95/p99 và lỗi.
+**Warning:** Batching can bloat payloads and worsen tail latency when bundling requests that need independent completion. Measure throughput, p95/p99, and errors.
 
-### 15.3. Khi body transfer là giới hạn
+### 15.3. When Body Transfer Dominates
 
-**Có thể cân nhắc:**
+**Consider:**
 
-- Response pagination/filtering, chỉ lấy fields cần thiết.
-- Compression phù hợp **Accept-Encoding, Content-Encoding, Vary**.
-- CDN caching với dữ liệu được phép cache.
-- Streaming/resumable transfer.
-- Hình ảnh định dạng/kích thước phù hợp.
-- Client parsing theo stream khi contract cho phép.
+- Pagination, filtering, and selecting only required fields.
+- Compression aligned with **`Accept-Encoding`, `Content-Encoding`, `Vary`**.
+- CDN caching for cache-eligible content.
+- Streaming and resumable transfers.
+- Right-sized, modern media formats.
+- Streaming parsers on the client where contracts allow.
 
-**Không nên:** Cắt bỏ trường dữ liệu bắt buộc, cache thông tin người dùng qua shared cache trái policy hoặc nén payload vốn đã nén khiến CPU tốn vô ích.
+**Avoid:** Dropping mandatory contract fields, caching private user data in shared caches, or compressing already-compressed payloads and wasting CPU.
 
-### 15.4. Khi CPU-bound
+### 15.4. When CPU-Bound
 
-**Có thể cân nhắc:**
+**Consider:**
 
-- Profiling CPU để tìm hot path thật.
-- Giảm dữ liệu tính toán lặp lại.
-- Cải thiện thuật toán/độ phức tạp.
-- Cache các kết quả có tính đúng và freshness phù hợp.
-- Điều chỉnh batch/vectorization khi có bằng chứng.
-- Giảm allocation/serialization work.
-- Mở rộng CPU capacity khi workload biện minh.
+- Profiling CPU to locate real hot paths.
+- Eliminating redundant computation.
+- Improving algorithm/complexity.
+- Caching computed results when correctness and freshness allow.
+- Tuning batching/vectorization backed by evidence.
+- Cutting object allocations and serialization work.
+- Scaling CPU capacity when justified by workload.
 
-**Không nên:** Tối ưu “hotspot” do profiler nhầm hoặc đổi thuật toán mà chưa kiểm chứng output.
+**Avoid:** Optimizing guessed "hotspots" or swapping algorithms without verifying exact output equivalence.
 
-### 15.5. Khi DB/downstream I/O chiếm thời gian
+### 15.5. When DB / Downstream I/O Dominates
 
-**Có thể cân nhắc:**
+**Consider:**
 
-- SQL query plan/index phù hợp.
-- Giảm N+1 queries.
-- Cải thiện connection pool use và transaction duration.
-- Giảm gọi downstream nối tiếp.
-- Batching/parallel calls nếu các thao tác độc lập và capacity cho phép.
-- Caching tại mức hợp lý.
-- Timeouts/circuit breakers để tránh chờ vô hạn.
+- Optimizing SQL query plans and indexes.
+- Eliminating N+1 queries.
+- Improving connection pool usage and shortening transactions.
+- Cutting sequential downstream calls.
+- Parallelizing/batching independent calls where downstream capacity allows.
+- Layering appropriate caching.
+- Enforcing timeouts and circuit breakers to prevent unbounded waiting.
 
-**Không nên:** Parallelize 100 DB queries gây thêm tải và làm p99 tệ hơn nếu DB đã bão hòa.
+**Avoid:** Firing 100 DB queries in parallel and worsening p99 when the DB is already saturated.
 
-### 15.6. Khi queueing/saturation là giới hạn
+### 15.6. When Queueing / Saturation Dominates
 
-**Có thể cân nhắc:**
+**Consider:**
 
-- Backpressure/admission control.
-- Giới hạn concurrency ở các dependencies.
-- Kiểm soát queue sizes và thời gian chờ.
-- Scaling workers/instances theo năng lực thật.
-- Giảm work/request trên critical path.
-- Rate limiting và workload shaping có contract rõ.
+- Backpressure and admission control.
+- Bounding concurrency to downstream dependencies.
+- Capping queue sizes and wait times.
+- Scaling workers/instances aligned with downstream capacity.
+- Trimming critical-path per-request work.
+- Rate limiting and workload shaping with explicit contracts.
 
-**Không nên:** Chỉ tăng request timeout hoặc worker pool đến mức DB/CPU bị bão hòa nặng hơn.
+**Avoid:** Raising request timeouts or worker pools blindly until DB/CPU collapse harder.
 
-### 15.7. Khi frontend processing chiếm phần lớn
+### 15.7. When Frontend Processing Dominates
 
-**Có thể cân nhắc:**
+**Consider:**
 
-- Giảm JSON size/complexity.
-- Tránh parse/transform dữ liệu trùng lặp.
-- Giảm main-thread blocking work.
-- Virtualization danh sách lớn.
-- Chia nhỏ rendering tasks khi UX cho phép.
-- Đo từ interaction đến UI completion riêng với HTTP duration.
+- Shrinking JSON size and structural complexity.
+- Avoiding duplicate client parsing/transformations.
+- Reducing main-thread blocking work.
+- Virtualizing large lists.
+- Breaking up rendering tasks where UX allows.
+- Measuring interaction-to-UI completion separately from HTTP duration.
 
-**Không nên:** Dồn toàn bộ công việc lên server mà bỏ qua network/payload trade-off.
+**Avoid:** Pushing every computation onto the server without weighing network and payload trade-offs.
 
-### 15.8. Khi cache HIT và MISS khác biệt lớn
+### 15.8. When Cache HIT vs. MISS Diverges Sharply
 
-**Có thể cân nhắc:**
+**Consider:**
 
-- Prewarming có kiểm soát.
-- Eviction/freshness tuning.
-- Tránh cache stampede.
-- Query tối ưu cho MISS.
-- Phân nhóm metrics theo HIT/MISS và data shape.
+- Controlled cache prewarming.
+- Tuning eviction and freshness policies.
+- Preventing cache stampedes.
+- Optimizing queries on the MISS path.
+- Segmenting metrics by HIT/MISS and data shape.
 
-**Không nên:** Kéo TTL đến mức dữ liệu sai hoặc lộ representation theo user/Authorization.
+**Avoid:** Extending TTLs until data turns stale or leaking per-user/Authorization representations.
 
-### 15.9. Khi redirects/retries là nguồn chi phí
+### 15.9. When Redirects / Retries Are Costly
 
-**Có thể cân nhắc:**
+**Consider:**
 
-- Cập nhật client sử dụng canonical final URI.
-- Loại bỏ vòng canonical host/scheme/path không cần thiết.
-- Giới hạn redirects và retries, đặt operation deadline.
-- Không retry request không idempotent nếu contract không bảo vệ.
-- Dùng idempotency key khi API hỗ trợ, không tự phát minh semantics.
+- Updating clients to call the canonical final URI directly.
+- Removing redundant canonical host/scheme/path hops.
+- Bounding redirects and retries with operation deadlines.
+- Never retrying non-idempotent requests unless protected by contract.
+- Using idempotency keys where supported by the API without inventing semantics.
 
-**Không nên:** Bỏ kiểm tra TLS/Authorization, tự động copy POST body tới host ngoài hoặc tăng số hops vô hạn.
+**Avoid:** Skipping TLS/Authorization checks, blindly replaying POST bodies to external hosts, or permitting infinite hops.
 
-### 15.10. Sau tối ưu: phải đo bằng cùng workload
+### 15.10. After Optimizing: Re-Measure Under the Same Workload
 
-Một thay đổi có thể:
+A change might:
 
 ~~~text
-Giảm p50:   100 -> 70 ms
-Tăng p99:  1000 -> 1500 ms
-Tăng 5xx:  0.1% -> 1.0%
+Lower p50:  100 -> 70 ms
+Raise p99: 1000 -> 1500 ms
+Raise 5xx: 0.1% -> 1.0%
 ~~~
 
-Không gọi đây là chiến thắng chỉ vì p50 đẹp. Quyết định còn phụ thuộc **SLO, cost, error budgets, user segments và correctness**.
+Never declare victory from a prettier p50 alone. Judge against **SLOs, cost, error budgets, user segments, and correctness**.
 
-## 16. Thiết kế một phép load test HTTP có kiểm soát
+## 16. Designing a Controlled HTTP Load Test
 
-**Load test** giúp quan sát throughput/latency dưới tải, nhưng cũng có thể làm gián đoạn hệ thống. Chỉ chạy trong **môi trường bạn được phép tải thử**, với giới hạn RPS/duration và kế hoạch dừng.
+**Load testing** reveals throughput and latency under pressure, yet can also disrupt live systems. Run only in **authorized test environments**, with RPS/duration caps and stop plans.
 
-### 16.1. Trước khi test: mô tả workload
+### 16.1. Before Testing: Specify the Workload
 
-Một hợp đồng test minh họa:
+Illustrative test contract:
 
 ~~~yaml
 environment: staging
@@ -2098,9 +2098,9 @@ report:
   - retries_and_timeouts
 ~~~
 
-Đây là **kịch bản minh họa**, không phải cấu hình trực tiếp của một load-generator cụ thể. Test phải dùng dữ liệu giả không chứa thông tin cá nhân, không kích hoạt thanh toán/gửi email hay side effects ngoài dự kiến.
+This is an **illustrative spec**, not direct config for a specific load generator. Use synthetic test data with no PII, and never trigger live payments, emails, or unintended side effects.
 
-### 16.2. Ramp-up và steady state
+### 16.2. Ramp-Up and Steady State
 
 ~~~text
 RPS
@@ -2113,59 +2113,59 @@ RPS
          ramp-up     steady intervals
 ~~~
 
-Đừng nhảy ngay lên mức tải lớn nếu chưa có safeguards. Ở mỗi mức tải, theo dõi errors và resource utilization; dừng nếu vi phạm tiêu chí an toàn.
+Never jump straight to high load without safeguards. At each step, watch errors and resource usage; abort if safety criteria trip.
 
-### 16.3. Tách warm-up khỏi phép đo chính
+### 16.3. Separate Warm-Up from Main Measurements
 
-Ghi rõ khi nào bắt đầu:
+Define phase boundaries clearly:
 
 ~~~text
 Preparation: preload test data
 Warm-up: JVM JIT / connections / caches
 Measurement window: steady-state metrics
-Cooldown: giảm tải
+Cooldown: drain load
 ~~~
 
-Nếu cold start là hành vi cần tối ưu, có **một test riêng cho cold start**, không xóa nó khỏi câu chuyện.
+If cold start itself needs optimization, run **a dedicated cold-start test** instead of erasing it from analysis.
 
-### 16.4. Kịch bản open-loop và closed-loop
+### 16.4. Open-Loop vs. Closed-Loop Scenarios
 
-**Closed-loop:** N users gửi request mới sau khi request trước hoàn thành; throughput có thể tự giảm khi server chậm.
+**Closed-loop:** `N` virtual users start a new request only after the previous finishes; throughput falls automatically if the server slows.
 
-**Open-loop:** Phát requests theo tốc độ đến được cấu hình độc lập hơn với response completion; queue buildup dễ lộ rõ.
+**Open-loop:** Dispatches requests at a configured arrival schedule independent of response completion; exposes queue buildup clearly under saturation.
 
-Cả hai có chỗ dùng; cần biết mục tiêu là mô phỏng user sessions hay đánh giá arrival-rate saturation. Khi báo cáo p99, kiểm tra **coordinated omission** và missing attempts.
+Both have valid uses depending on whether you model interactive user sessions or fixed arrival rates. When reporting p99, check for **coordinated omission** and missed launches.
 
-### 16.5. Đo đúng tải thực tới server
+### 16.5. Measure Actual Load Reaching the Server
 
-Nếu load generator dự kiến 200 RPS nhưng thực tế chỉ phát 80 RPS vì chính nó bão hòa, benchmark 80 RPS là tất cả những gì bạn đã đo.
+If a load generator targets 200 RPS yet emits only 80 RPS because it saturated itself, 80 RPS is all you tested.
 
-Đồng thời cần đo:
+Measure concurrently:
 
-- Requests attempted/s.
-- Requests actually sent/s.
-- Responses completed/s.
+- Attempted requests/s.
+- Actually sent requests/s.
+- Completed responses/s.
 - Timeouts/cancellations.
-- Queue trong load generator.
-- CPU/network của máy phát tải.
+- Queue depth inside the load generator.
+- CPU/network usage on the load-generator hosts.
 
-### 16.6. Không chỉ đo endpoint 200
+### 16.6. Never Test Only `200` Happy-Path Endpoints
 
-Với workload thực tế cần bao gồm:
+Realistic workloads should cover:
 
-- Authorization paths và 401/403 khi phù hợp.
-- Errors và slow dependencies.
-- Cache HIT/MISS.
-- Các payload sizes.
+- Auth paths and 401/403 where relevant.
+- Error paths and slow dependencies.
+- Cache HIT/MISS mixes.
+- Representative payload sizes.
 - Pagination/filtering cases.
-- Redirects/304 validation nếu clients thực dùng.
-- Connection churn và keep-alive.
+- Redirects and 304 validation if real clients use them.
+- Connection churn and keep-alive.
 
-Nếu chỉ test **GET /health** trả body 2 bytes, kết quả không dự báo hiệu năng **POST /checkout**.
+Testing only **`GET /health`** with a 2-byte body does not predict **`POST /checkout`** performance.
 
-### 16.7. Chọn ngưỡng dừng và rollback
+### 16.7. Define Stop Conditions and Rollback Triggers
 
-Ví dụ:
+Example:
 
 ~~~text
 Stop test if:
@@ -2176,11 +2176,11 @@ Stop test if:
   production-like dependencies show unsafe pressure
 ~~~
 
-Ngưỡng số cụ thể phải do đội vận hành xác định theo hạ tầng, **không có một ngưỡng universal**. Cần người có quyền phê duyệt load test và khả năng dừng nhanh.
+Exact numerical thresholds must be set by operations for the specific environment—there is **no universal threshold**. Ensure authorized approval and quick abort controls exist.
 
-### 16.8. Báo cáo sau test
+### 16.8. Post-Test Report
 
-Một báo cáo hữu ích:
+A useful report records:
 
 ~~~text
 Build/version:
@@ -2201,46 +2201,46 @@ Findings and confidence:
 Suggested next controlled experiment:
 ~~~
 
-### 16.9. Đừng lấy RPS tối đa làm một con số marketing
+### 16.9. Never Treat Peak RPS as a Marketing Number
 
-Nếu service xử lý 1.000 RPS với 20% errors và p99=30 giây, đó không phải capacity sử dụng được cho ứng dụng có SLO chặt. **Sustainable throughput** phải gắn với latency, error, tải ổn định và mức tài nguyên được chấp nhận.
+A service hitting 1,000 RPS with 20% errors and 30-second p99 is not usable capacity for tight SLOs. **Sustainable throughput** must align with acceptable latency, error rates, steady load, and resource headroom.
 
-## 17. Runbook điều tra khi “API chậm”
+## 17. Investigation Runbook When "The API Is Slow"
 
-Runbook này là **thứ tự điều tra**, không phải danh sách phải làm đủ mọi bước cho mọi sự cố.
+This runbook is an **investigation order**, not a checklist forcing every step on every incident.
 
-### 17.1. Bước 1 — Xác định triệu chứng có thể đo
+### 17.1. Step 1 — Quantify Measurable Symptoms
 
-Ghi lại:
+Record:
 
 ~~~text
 API: GET /reports
-Thời gian: 10:00–10:30 UTC
-Vùng bị ảnh hưởng: mobile users tại region X
-Latency: p95 2.4 s, bình thường 0.4 s
-Error: 503 tăng từ 0.1% lên 3%
+Window: 10:00–10:30 UTC
+Affected segment: mobile users in region X
+Latency: p95 2.4 s, baseline 0.4 s
+Errors: 503 rose from 0.1% to 3%
 Body: ~5 KB
-Trace IDs: có một số examples
+Trace IDs: several examples
 ~~~
 
-Đây là ví dụ giả định. Không gộp các request types khác nhau nếu chúng có workload hoàn toàn khác.
+These are hypothetical values. Never mix completely different request types into one aggregate.
 
-### 17.2. Bước 2 — Xác định dữ liệu client và network
+### 17.2. Step 2 — Check Client and Network Telemetry
 
-Quan sát curl/DevTools/RUM:
+Inspect curl, DevTools, and RUM:
 
-- TTFB và total.
+- TTFB and total.
 - DNS/TCP/TLS setup.
-- Thời gian nhận body.
+- Body receive duration.
 - HTTP status, redirect count, final URL.
-- Response size, Content-Encoding, cache status.
-- Region/device/network type khi được phép và đủ dữ liệu.
+- Response size, `Content-Encoding`, cache status.
+- Region/device/network type where permitted and sufficient.
 
-Nếu request chậm **trước khi gửi tới backend**, cần điều tra DNS/edge/gateway/connection chứ không ưu tiên SQL.
+If requests stall **before reaching the backend**, investigate DNS, edge, gateway, and connections before tuning SQL.
 
-### 17.3. Bước 3 — Liên kết request tới gateway và app
+### 17.3. Step 3 — Correlate Request Through Gateway and App
 
-Tìm cùng requestId/traceId:
+Match the same `requestId`/`traceId`:
 
 ~~~text
 Client total:       2400 ms
@@ -2248,11 +2248,11 @@ Gateway duration:   2200 ms
 App handler:         120 ms
 ~~~
 
-Đây là dấu hiệu cần xem **gateway queue, upstream connection, proxy retries, response streaming** và đo lường scope. Không lấy 2200 − 1200 = network time nếu các metrics không cùng mốc; trong ví dụ app 120 ms, phần còn lại là **khoảng thời gian cần tiếp tục phân rã**.
+This signals checking **gateway queues, upstream connections, proxy retries, response streaming**, and metric scope alignment. Never compute `2200 − 1200` as network time if scopes differ; here app handler was 120 ms, leaving the remaining gap **to decompose further**.
 
-### 17.4. Bước 4 — Nếu app span dài, phân rã dependency
+### 17.4. Step 4 — If App Span Is Long, Decompose Dependencies
 
-Ví dụ:
+Example:
 
 ~~~text
 App handler: 1850 ms
@@ -2262,54 +2262,54 @@ Remote service:  200 ms
 Other:           ...
 ~~~
 
-Ưu tiên kiểm tra DB connection pool và số concurrent operations. Đừng tăng pool size bất kỳ khi chưa xem năng lực DB.
+Prioritize checking the DB connection pool and concurrent operations. Never inflate pool size blindly without checking DB capacity.
 
-### 17.5. Bước 5 — Kiểm tra saturation và tail
+### 17.5. Step 5 — Check Saturation and Tail Behavior
 
-Một graph p95 tăng đồng thời với queue depth/CPU throttling hoặc pool wait là bằng chứng tốt hơn một snapshot CPU.
+A chart showing p95 climbing alongside queue depth, CPU throttling, or pool wait is stronger evidence than a single CPU snapshot.
 
-Kiểm tra:
+Inspect:
 
-- Arrival vs completion rate.
-- Requests in flight.
-- Queue length/wait.
-- Rejection/timeouts.
-- CPU per core/container throttling.
-- DB pool active/pending.
-- GC pause và lock wait.
+- Arrival vs. completion rates.
+- In-flight requests.
+- Queue length and wait times.
+- Rejections and timeouts.
+- Per-core CPU and container throttling.
+- Active/pending DB pool stats.
+- GC pauses and lock waits.
 
-### 17.6. Bước 6 — Kiểm soát các nguyên nhân đánh lừa
+### 17.6. Step 6 — Rule Out Confounders
 
-Trước khi sửa code, hỏi:
+Before editing code, ask:
 
-| Có điều gì thay đổi? | Vì sao cần biết |
+| What Changed? | Why It Matters |
 |---|---|
-| CDN cache HIT/MISS | Có thể làm p50 thay đổi mạnh |
-| Payload/query parameters | Body/compute khác |
-| HTTP version | Connection/multiplexing thay đổi |
-| TLS/hostname/certificate | Setup và connection path khác |
-| Redirect chain | Thêm network hops |
-| Client retries | Một tác vụ gồm nhiều attempts |
-| Upstream deployment | Dependency mới chậm |
-| Region/ISP routing | Network path khác |
-| Browser Service Worker | Response có thể không đến origin |
-| Auth/content negotiation | Response khác representation |
+| CDN cache HIT/MISS | Can swing p50 dramatically |
+| Payload / query parameters | Changes body size and compute |
+| HTTP version | Alters connections and multiplexing |
+| TLS / hostname / certificate | Changes setup and connection paths |
+| Redirect chain | Adds network hops |
+| Client retries | One user action executes multiple attempts |
+| Upstream deployment | Dependency slowed down |
+| Region / ISP routing | Network path shifted |
+| Browser Service Worker | Responses may skip origin |
+| Auth / content negotiation | Different representation returned |
 
-### 17.7. Bước 7 — Nêu giả thuyết có dự đoán rõ
+### 17.7. Step 7 — State a Falsifiable Hypothesis with Clear Predictions
 
-Không chỉ ghi:
+Never write merely:
 
-> Database chậm.
+> The database is slow.
 
-Mà:
+Write:
 
-> Khi concurrent DB operations vượt 20, pool wait tăng lên hơn 500 ms, trong khi query execution vẫn khoảng 40 ms. Nếu giảm thời gian giữ connection hoặc áp concurrency limit có kiểm soát, pool wait và p95 client phải giảm ở cùng workload, không làm tăng error rate.
+> When concurrent DB operations exceed 20, pool wait climbs past 500 ms while SQL execution stays ~40 ms. Shortening connection hold time or enforcing a bounded concurrency cap will cut pool wait and client p95 at the same workload without increasing error rate.
 
-Giả thuyết cần **có thể bị chứng minh sai**. Nếu thay đổi không làm metrics dự đoán chuyển động, quay lại phân tích.
+A hypothesis must be **falsifiable**. If predicted metrics do not move after the change, revisit the analysis.
 
-### 17.8. Bước 8 — Đo lại và đánh giá chi phí
+### 17.8. Step 8 — Re-Measure and Evaluate Trade-Offs
 
-So baseline và change:
+Compare baseline vs. change:
 
 ~~~text
 Before:
@@ -2321,95 +2321,95 @@ After:
   error=0.2%, CPU=70%
 ~~~
 
-Nếu workload, traffic và sampling so sánh được, đây là cải thiện đáng chú ý. Nhưng vẫn cần kiểm chứng correctness, chi phí, hệ quả cache/consistency và khả năng tái lập.
+When workload, traffic, and sampling are comparable, this is a clear improvement. Still verify correctness, cost, caching/consistency effects, and reproducibility.
 
-### 17.9. Bước 9 — Ghi kết luận theo mức độ chắc chắn
+### 17.9. Step 9 — Document Findings with Appropriate Certainty
 
-Một báo cáo có thể nói:
+A good summary states:
 
-> Trong test staging với cùng payload, cùng mức 100 RPS, pool wait p95 giảm từ 700 ms xuống 100 ms sau khi giải quyết connection leak; client p95 cũng giảm đáng kể. Không thấy tăng 5xx. Cần quan sát thêm trong canary và region thực tế.
+> In staging tests with identical payloads at 100 RPS, p95 DB pool wait dropped from 700 ms to 100 ms after fixing the connection leak; client p95 also fell substantially with no rise in 5xxs. Further canary and regional monitoring is needed.
 
-Tránh phát biểu tuyệt đối kiểu **“Đã chứng minh mọi request chậm đều do database”**.
+Avoid absolute claims like **"Proved all slow requests come from the database."**
 
-## 18. Checklist dùng ngay trước và sau tối ưu
+## 18. Quick Pre- and Post-Optimization Checklist
 
-### 18.1. Trước khi đo
+### 18.1. Before Measuring
 
-- Định nghĩa **endpoint, method, payload, headers, auth, cache, redirects**.
-- Ghi **vùng, client type, HTTP version, TLS, proxy**.
-- Ghi rõ **cold/warm** connection và application.
-- Chọn metric đầu-cuối có ranh giới bắt đầu/kết thúc.
-- Chọn phân vị **p50/p95/p99**, error rate và throughput.
-- Bảo đảm quyền kiểm thử và giới hạn tải.
-- Không đưa secrets/user data vào test logs.
+- Define **endpoint, method, payload, headers, auth, cache, and redirects**.
+- Document **region, client type, HTTP version, TLS, and proxies**.
+- Note **cold vs. warm** connections and application state.
+- Pick an end-to-end metric with explicit start/end boundaries.
+- Track **p50/p95/p99**, error rate, and throughput.
+- Confirm test authorization and load caps.
+- Keep secrets and user PII out of test logs.
 
-### 18.2. Trong lúc đo
+### 18.2. While Measuring
 
-- Đo **DNS, connect, TLS, TTFB, total, bytes** khi phù hợp.
-- Đo **server handler, queue, CPU, DB, dependencies, GC**.
-- Dùng **requestId/traceId** để gắn đúng các lớp.
-- Ghi **response code, Content-Type, Content-Encoding, Cache-Control, Location** khi có ý nghĩa.
-- Kiểm tra requests thất bại/timeout, không chỉ thành công.
-- Phân biệt **cache HIT/MISS**, redirects và retries.
-- Ghi actual traffic/workload mà load generator gửi được.
+- Capture **DNS, connect, TLS, TTFB, total, and bytes** where applicable.
+- Capture **server handler, queues, CPU, DB, dependencies, and GC**.
+- Correlate layers using **`requestId`/`traceId`**.
+- Record **response code, `Content-Type`, `Content-Encoding`, `Cache-Control`, and `Location`** when relevant.
+- Inspect failed/timed-out requests, not just successes.
+- Separate **cache HIT/MISS**, redirects, and retries.
+- Verify the actual load emitted by the load generator.
 
-### 18.3. Khi phân tích
+### 18.3. When Analyzing
 
-- Không cộng các **curl cumulative timestamps**.
-- Không coi TTFB = server CPU.
-- Không coi body download time = network thuần túy.
-- Không coi CPU thấp = server rảnh hoàn toàn.
-- Không so **handler duration** với **full client latency** như hai đại lượng đồng nhất.
-- Không so một request cold với một request warm rồi tự suy tối ưu code.
-- Không loại errors/timeouts khỏi báo cáo một cách im lặng.
-- Không so percentiles có phạm vi/cách tính khác nhau.
+- Never sum **curl cumulative timestamps**.
+- Never equate TTFB with server CPU time.
+- Never assume body download time is purely network speed.
+- Never assume low CPU means the server is idle.
+- Never compare **handler duration** directly against **full client latency**.
+- Never compare a cold request against a warm request and claim a code optimization.
+- Never silently omit errors and timeouts from reports.
+- Never compare percentiles computed over different scopes or methods.
 
-### 18.4. Khi tối ưu
+### 18.4. When Optimizing
 
-- Chọn thành phần chiếm **phần thời gian/tải lớn nhất có thể tác động**.
-- Ghi rõ hypothesis, variable thay đổi và expected metric.
-- Ưu tiên sửa **root cause**, không chỉ tăng timeout/thread pool.
-- Không bỏ TLS, auth, caching correctness hoặc idempotency vì tốc độ.
-- Giữ request/response contract đúng.
-- Dùng canary/rollback phù hợp rủi ro.
+- Target the **largest addressable time/load contributor**.
+- State hypothesis, changed variable, and expected metric shift upfront.
+- Fix the **root cause** rather than blindly raising timeouts or thread pools.
+- Never sacrifice TLS, auth, cache correctness, or idempotency for speed.
+- Preserve request/response contracts.
+- Roll out with canary and rollback plans suited to risk.
 
-### 18.5. Sau khi tối ưu
+### 18.5. After Optimizing
 
-- Đo lại **cùng workload** và phân phối payload tương đương.
-- So **p50/p95/p99, RPS, errors, memory/CPU/DB**.
-- Kiểm tra các vùng/users bị ảnh hưởng.
-- Kiểm tra cold start, cache MISS và tail.
-- Ghi kết quả và giới hạn kết luận.
-- Tạo alert/dashboard cho triệu chứng đã xử lý.
+- Re-measure under the **same workload** and payload distribution.
+- Compare **p50/p95/p99, RPS, errors, memory, CPU, and DB**.
+- Verify affected regions and user cohorts.
+- Check cold starts, cache MISSes, and tail percentiles.
+- Document findings and conclusion bounds.
+- Add alerts/dashboards for the resolved symptom.
 
-### 18.6. Bảng tra nhanh theo triệu chứng
+### 18.6. Quick Symptom-to-Action Lookup Table
 
-| Triệu chứng | Đo đầu tiên | Không nên sửa ngay |
+| Symptom | Measure First | Do Not Jump To |
 |---|---|---|
-| TTFB cao, body nhỏ | curl phases + server/gateway spans | Compression |
-| Total cao, TTFB thấp, body lớn | Bytes/s, server writes, client receive | SQL index nếu chưa có bằng chứng |
-| Chỉ request đầu chậm | DNS/TCP/TLS, JIT, cache cold | Tăng thread pool |
-| Chỉ vùng xa chậm | RTT/ISP/edge placement | Đổi Java algorithm |
-| Chậm khi RPS tăng | CPU, queue, DB pool, errors | Chỉ tăng timeout |
-| CPU thấp, handler lâu | DB/remote I/O, locks, pool wait | Thêm CPU ngay |
-| p99 spike ngẫu nhiên | GC, locks, network loss, noisy neighbor | Kết luận từ một sample |
-| Browser click chậm, API nhanh | JS profiling, render, client scheduling | Tăng server instances |
-| 200 HTML thay vì JSON | Redirect/login/content negotiation | JSON parser trước |
-| Cached request nhanh, MISS chậm | Hit ratio và origin MISS spans | Tăng TTL vô điều kiện |
-| Có nhiều 301/302 hops | Redirect chain/final URL | Bỏ HTTPS/auth checks |
-| POST timeout/retry | Attempts, idempotency, body replay | Retry vô hạn |
+| High TTFB, small body | curl phases + server/gateway spans | Compression |
+| High total, low TTFB, large body | Bytes/s, server writes, client receive | Adding SQL indexes without evidence |
+| Only the first request is slow | DNS/TCP/TLS, JIT, cold cache | Raising thread pool |
+| Only a distant region is slow | RTT/ISP/edge placement | Rewriting Java algorithms |
+| Slows as RPS climbs | CPU, queues, DB pool, errors | Raising timeouts alone |
+| Low CPU, slow handler | DB/remote I/O, locks, pool wait | Adding CPU immediately |
+| Random p99 spikes | GC, locks, packet loss, noisy neighbor | Concluding from one sample |
+| Slow browser click, fast API | JS profiling, rendering, client scheduling | Adding server instances |
+| 200 HTML instead of JSON | Redirects/login/content negotiation | Debugging JSON parser first |
+| Cached fast, MISS slow | Hit ratio and origin MISS spans | Raising TTL unconditionally |
+| Many 301/302 hops | Redirect chain / final URL | Stripping HTTPS/auth checks |
+| POST timeout/retry | Attempts, idempotency, body replay | Unlimited retries |
 
-## 19. Bài tập thực hành có đáp án
+## 19. Practice Exercises with Answers
 
-Các câu dưới đây dùng **dữ liệu giả định**. Mục tiêu là chọn **phép đo tiếp theo và giả thuyết kiểm chứng**, không gán một nguyên nhân chắc chắn chỉ từ một chỉ số.
+Questions below use **hypothetical data**. The objective is picking the **next measurement and testable hypothesis**, rather than declaring a single certain cause from one number.
 
-### Bài 1 — TTFB cao có luôn là CPU?
+### Exercise 1 — Is High TTFB Always CPU?
 
-Client thấy **TTFB 1,5 giây**, response body 2 KB. Có thể kết luận CPU server là nút thắt không?
+A client sees **TTFB of 1.5 seconds** on a 2 KB response body. Can you conclude server CPU is the bottleneck?
 
-**Đáp án:** **Không.** TTFB có thể gồm DNS/connect/TLS, proxy, request upload, queue, DB/remote I/O, CPU và network. Cần đo **server/gateway spans, CPU, pool wait và curl timing phases**.
+**Answer:** **No.** TTFB can include DNS/connect/TLS, proxies, request upload, queues, DB/remote I/O, CPU, and network RTT. Measure **server/gateway spans, CPU, pool wait, and curl timing phases**.
 
-### Bài 2 — Tổng thời gian sau TTFB
+### Exercise 2 — Post-TTFB Transfer Time
 
 ~~~text
 TTFB = 0.2 s
@@ -2417,11 +2417,11 @@ Total = 4.2 s
 Body = 20 MiB
 ~~~
 
-Khoảng thời gian sau first byte bao nhiêu? Bước đo tiếp theo?
+How long was the post-first-byte interval, and what should be measured next?
 
-**Đáp án:** **4,0 giây**. Kiểm tra bytes/s, server streaming/write duration, network throughput/loss và client receive. Không tự kết luận chỉ do mạng vì server có thể stream chậm.
+**Answer:** **4.0 seconds**. Check bytes/s, server streaming/write duration, network throughput/loss, and client receive speed. Do not blame the network alone since the server may stream slowly.
 
-### Bài 3 — Các giá trị curl có cộng được không?
+### Exercise 3 — Can curl Values Be Summed?
 
 ~~~text
 time_namelookup = 0.02
@@ -2431,175 +2431,175 @@ time_starttransfer = 0.35
 time_total = 0.90
 ~~~
 
-Có đúng tổng là 0.02 + 0.11 + 0.23 + 0.35 + 0.90 giây không?
+Is total time `0.02 + 0.11 + 0.23 + 0.35 + 0.90` seconds?
 
-**Đáp án:** **Không.** Đây là các mốc thời gian chủ yếu tích lũy từ đầu transfer. Trong mô hình tuần tự đơn giản, TCP sau DNS xấp xỉ **0,09 s**, TLS sau TCP **0,12 s**, phần sau first byte **0,55 s**.
+**Answer:** **No.** These values are primarily cumulative milestones from transfer start. Under a simple sequential model, TCP after DNS is ~**0.09 s**, TLS after TCP is **0.12 s**, and post-first-byte is **0.55 s**.
 
-### Bài 4 — Tỷ lệ 200 nhưng p95 xấu
+### Exercise 4 — All 200s Yet Bad p95
 
-API p50=60 ms và p95=1.000 ms. Có thể nói “mọi người dùng đều nhận phản hồi 60 ms” không?
+An API has p50 = 60 ms and p95 = 1,000 ms. Can we tell stakeholders "everyone gets 60 ms responses"?
 
-**Đáp án:** **Không.** p50 là trung vị; gần 5% requests có thể chậm hơn p95 tùy phân phối và cách tính. Cần xem p95/p99 theo endpoint, vùng, payload và lỗi.
+**Answer:** **No.** p50 is only the median; roughly 5% of requests can exceed p95 depending on distribution and quantile definition. Inspect p95/p99 by endpoint, region, payload, and errors.
 
-### Bài 5 — Một request đầu chậm
+### Exercise 5 — First Request Slow
 
-Request đầu mất 500 ms; 20 requests sau cùng endpoint mất 60 ms. Hãy nêu ba giả thuyết.
+The first request takes 500 ms; the next 20 requests to the same endpoint take 60 ms. Name three plausible hypotheses.
 
-**Đáp án:** **Cold DNS/TCP/TLS**, JVM JIT/class loading, cache/database connection warm-up hoặc CDN MISS rồi HIT. Kiểm tra connection reuse, cache status và server spans trước khi kết luận.
+**Answer:** **Cold DNS/TCP/TLS**, JVM JIT/class loading, cache or DB connection warm-up, or CDN MISS followed by HIT. Check connection reuse, cache status, and server spans before concluding.
 
-### Bài 6 — Server handler 40 ms, client 800 ms
+### Exercise 6 — Server Handler 40 ms, Client 800 ms
 
-Cùng requestId cho thấy handler 40 ms, client total 800 ms. Có phải 760 ms còn lại chính là network RTT?
+For the same `requestId`, handler took 40 ms while client total was 800 ms. Is the remaining 760 ms guaranteed to be network RTT?
 
-**Đáp án:** **Không.** Còn có gateway queue, TLS, upload, response transfer, serialization ngoài handler, proxy retries, client processing và scope đo. Cần phân rã thêm, không coi phép trừ là RTT.
+**Answer:** **No.** Gateway queues, TLS, upload, response transfer, serialization outside the handler, proxy retries, client processing, and scope differences may all contribute. Break it down further instead of calling the subtraction RTT.
 
-### Bài 7 — CPU thấp nhưng p99 cao
+### Exercise 7 — Low CPU Yet High p99
 
-App CPU trung bình 20%, p99 client 2 giây. Nêu bốn khả năng backend vẫn là nút thắt.
+Average app CPU is 20% while client p99 is 2 seconds. Name four ways the backend can still be the bottleneck.
 
-**Đáp án:** Đợi DB connection, slow query/remote I/O, locks, thread-pool queue, GC pause, hoặc một CPU core/container throttling. CPU tổng trung bình thấp không phủ định những vấn đề đó.
+**Answer:** DB connection wait, slow queries/remote I/O, lock contention, thread-pool queues, GC pauses, or single-core / container CPU throttling. Low machine-average CPU does not rule out any of these.
 
-### Bài 8 — Database pool wait
+### Exercise 8 — Database Pool Wait
 
-Request total trong app 800 ms, trong đó **pool acquire 600 ms**, query 30 ms. Tối ưu query từ 30→15 ms có thể giảm tối đa bao nhiêu trong mô hình tuần tự và những phần khác giữ nguyên?
+Total app duration is 800 ms, of which **pool acquire is 600 ms** and query is 30 ms. Cutting the query from 30→15 ms yields at most what speedup in a sequential model with everything else constant?
 
-**Đáp án:** Khoảng **15 ms**, từ 800→785 ms, tương đương **1,875%**. Ưu tiên điều tra connection acquire wait và concurrency/resource leaks hơn là chỉ query micro-optimization.
+**Answer:** About **15 ms**, from 800→785 ms (**1.875%**). Prioritize investigating connection acquire wait and concurrency/resource leaks rather than query micro-optimization alone.
 
-### Bài 9 — Little's Law
+### Exercise 9 — Little's Law
 
-Một dịch vụ ổn định nhận/hoàn tất trung bình **200 requests/s**, thời gian trung bình trong scope là **0,25 s**. Số requests in flight trung bình xấp xỉ?
+A steady service receives/completes an average of **200 requests/s**, averaging **0.25 s** inside the measured scope. Roughly how many requests are in flight on average?
 
-**Đáp án:** \(L=\lambda W=200\times0.25=\mathbf{50}\). Chỉ đúng với scope và giả thiết ổn định; không dùng để dự báo p99 trực tiếp.
+**Answer:** \(L=\lambda W=200\times0.25=\mathbf{50}\). Holds only for matching scope and steady state; never use it to predict p99 directly.
 
-### Bài 10 — Queue tăng dưới tải
+### Exercise 10 — Queue Growth Under Load
 
-Server có khả năng hoàn thành bền vững **100 RPS** ở workload hiện tại, nhưng arrival rate liên tục **140 RPS**. Điều gì có khả năng xảy ra?
+A server sustains **100 RPS** on the current workload, while arrival rate remains **140 RPS**. What is likely to happen?
 
-**Đáp án:** Nếu không có admission control và capacity không đổi, queue tăng, tail latency/timeout/rejections xuất hiện. Cần đo actual arrivals/completions, queue depth và capacity; không chỉ tăng timeout.
+**Answer:** Without admission control or extra capacity, queues grow and tail latency, timeouts, and rejections rise. Measure actual arrivals/completions, queue depth, and capacity rather than raising timeouts.
 
-### Bài 11 — Browser UI chậm
+### Exercise 11 — Slow Browser UI
 
-API GET hoàn thành trong 90 ms nhưng từ click đến UI hiển thị mất 1,2 giây. Có nên lập tức tăng server CPU không?
+The GET API finishes in 90 ms, yet click-to-UI update takes 1.2 seconds. Should you immediately scale up server CPU?
 
-**Đáp án:** **Không.** Dùng Browser Performance panel đo JavaScript parse/render/scheduling và network waterfall. Có thể bottleneck ở client.
+**Answer:** **No.** Use the Browser Performance panel to measure JS parsing, rendering, scheduling, and the network waterfall. The bottleneck may sit in the client.
 
-### Bài 12 — Cache HIT vs MISS
+### Exercise 12 — Cache HIT vs. MISS
 
-90% requests là CDN HIT 20 ms, 10% MISS 900 ms. Vì sao p50 thấp chưa đủ?
+90% of requests are 20 ms CDN HITs and 10% are 900 ms MISSes. Why is low p50 insufficient?
 
-**Đáp án:** Tail requests trong nhóm MISS vẫn rất chậm; cần phân tách metrics theo cache status và kiểm tra p95/p99, hit ratio, origin cost và cache correctness.
+**Answer:** Tail requests on the MISS path remain very slow; segment metrics by cache status and monitor p95/p99, hit ratio, origin cost, and cache correctness.
 
-### Bài 13 — Cache-Control no-store
+### Exercise 13 — `Cache-Control: no-store`
 
-Một endpoint trả **Cache-Control: no-store**. Có thể dùng test HIT/MISS CDN của endpoint đó theo cách thông thường không?
+An endpoint returns **`Cache-Control: no-store`**. Can you run standard CDN HIT/MISS tests on it?
 
-**Đáp án:** Không nên mặc định có shared-cache HIT. Cần xem thực tế các caching layers có tuân policy không, và chỉ đo caching trên resource được phép cache; no-store có mục đích bảo vệ representation khỏi lưu trữ không mong muốn.
+**Answer:** You should not expect shared-cache HITs. Verify whether caching layers respect the policy and benchmark caching only on cache-eligible resources; `no-store` intentionally prevents storing representations.
 
-### Bài 14 — Server-Timing app và db
+### Exercise 14 — `Server-Timing` app and db
 
-Response có:
+A response carries:
 
 ~~~http
 Server-Timing: app;dur=200, db;dur=150
 ~~~
 
-Có nên cộng thành server total 350 ms không?
+Should you add them to get 350 ms server total?
 
-**Đáp án:** **Không mặc định.** DB span thường nằm trong app duration, nên cộng sẽ đếm trùng. Phải biết scope và nested/parallel relationship.
+**Answer:** **Not by default.** The DB span usually runs inside the app span, so summing double-counts. Know exact scopes and nested vs. parallel execution.
 
-### Bài 15 — Thread.sleep và CPU
+### Exercise 15 — `Thread.sleep` and CPU
 
-Java handler dùng **Thread.sleep(250)**, client thấy TTFB tăng khoảng 250 ms. Có nghĩa Java đã dùng 250 ms CPU cho request không?
+A Java handler calls **`Thread.sleep(250)`**, and the client observes ~250 ms higher TTFB. Did Java burn 250 ms of CPU for that request?
 
-**Đáp án:** **Không.** Thread.sleep mô phỏng wall-clock waiting, không phải CPU-intensive computation. Cần CPU profiling/process metrics để đo CPU thật.
+**Answer:** **No.** `Thread.sleep` models wall-clock waiting, not CPU-intensive computation. Use CPU profiling and process metrics to measure real CPU consumption.
 
-### Bài 16 — Monotonic time
+### Exercise 16 — Monotonic Time
 
-Trong Java, vì sao đo duration bằng **System.nanoTime()** thường thích hợp hơn lấy chênh lệch **System.currentTimeMillis()**?
+In Java, why is **`System.nanoTime()`** generally better for measuring durations than subtracting **`System.currentTimeMillis()`**?
 
-**Đáp án:** nanoTime phù hợp để đo elapsed time trong process và tránh phụ thuộc vào wall-clock adjustments. Không dùng nanoTime như timestamp chung giữa hai máy.
+**Answer:** `nanoTime` measures monotonic elapsed time within the process and avoids wall-clock adjustments. Never use `nanoTime` as a shared timestamp across two machines.
 
-### Bài 17 — Client headers vs body
+### Exercise 17 — Client Headers vs. Body
 
-Java HttpClient dùng **BodyHandlers.ofInputStream()** và đo trước/sau khi đọc body. Phép đo đến khi **send()** trả về có nhất thiết là TTFB trên wire chính xác không?
+Java `HttpClient` uses **`BodyHandlers.ofInputStream()`** and times before and after reading the body. Is the time until **`send()`** returns guaranteed to match exact wire TTFB?
 
-**Đáp án:** **Không.** Nó biểu thị thời gian đến khi headers/response object sẵn sàng cho Java application, có overhead của library/scheduling. Có thể gần phase nhận headers nhưng không đồng nhất với curl TTFB.
+**Answer:** **No.** It measures until headers/response objects are ready for the Java app, including library and scheduling overhead. It approximates header reception, not curl's exact TTFB.
 
-### Bài 18 — BodyHandlers.ofString()
+### Exercise 18 — `BodyHandlers.ofString()`
 
-Khi Java **client.send(..., BodyHandlers.ofString())** trả về, có thể dùng timestamp đó như thời gian đến response headers mà chưa nhận body không?
+When Java **`client.send(..., BodyHandlers.ofString())`** returns, can that timestamp serve as header-arrival time excluding the body?
 
-**Đáp án:** **Không.** ofString() hoàn thành body handling/decoding trước khi trả response, nên thời gian đo bao gồm cả body transfer và decode.
+**Answer:** **No.** `ofString()` finishes receiving and decoding the entire body before returning, so the elapsed time includes body transfer and decoding.
 
-### Bài 19 — Byte lớn và RTT
+### Exercise 19 — Large Bytes and Throughput
 
-Response 16 MiB, effective throughput 4 MiB/s. Bỏ qua setup/overhead, giới hạn lý tưởng thời gian truyền body là bao lâu?
+A 16 MiB response over 4 MiB/s effective throughput: ignoring setup/overhead, what is the ideal lower bound on body transfer time?
 
-**Đáp án:** Khoảng **4 giây**. Trên thực tế có thể lâu hơn do server streaming, network loss, flow control và client receive.
+**Answer:** Roughly **4 seconds**. Real transfers can take longer due to server streaming, packet loss, flow control, and client read speed.
 
-### Bài 20 — Bandwidth-delay product
+### Exercise 20 — Bandwidth-Delay Product
 
-Một đường truyền có bandwidth lý tưởng **80 Mbit/s**, RTT **0,05 s**. BDP xấp xỉ bao nhiêu?
+A link has ideal **80 Mbit/s** bandwidth and **0.05 s** RTT. Roughly what is the BDP?
 
-**Đáp án:** \(80\times0.05=4\,\mathrm{Mbit}\), khoảng **0,5 MB** (decimal). Đây là khái niệm lý tưởng về lượng dữ liệu in flight, không phải lời khuyên đặt buffer duy nhất.
+**Answer:** \(80\times0.05=4\,\mathrm{Mbit}\), roughly **0.5 MB** (decimal). This is an ideal in-flight data concept, not a directive to set one fixed buffer size.
 
-### Bài 21 — HTTP/2 có chữa DB query chậm?
+### Exercise 21 — Can HTTP/2 Fix a Slow DB Query?
 
-API GET body 5 KB có DB query p95=2 s, network setup thấp. Đổi HTTP/1.1 sang HTTP/2 có chắc giảm p95 còn 100 ms không?
+A 5 KB GET API has a DB query p95 of 2 s and minimal network setup. Will switching HTTP/1.1 to HTTP/2 definitely drop p95 to 100 ms?
 
-**Đáp án:** **Không.** HTTP/2 có thể cải thiện multiplexing/connection use ở workload phù hợp, nhưng không tự rút ngắn DB query. Phải tối ưu DB/dependencies nếu số đo xác nhận.
+**Answer:** **No.** HTTP/2 improves multiplexing and connection efficiency for suitable workloads, not slow DB queries. Optimize DB/dependencies once metrics confirm them.
 
-### Bài 22 — HTTP/3 có luôn nhanh nhất?
+### Exercise 22 — Is HTTP/3 Always Fastest?
 
-Có đúng “HTTP/3 luôn nhanh hơn HTTP/2 trên mọi mạng, mọi request” không?
+Is it true that "HTTP/3 is always faster than HTTP/2 on every network and every request"?
 
-**Đáp án:** **Không.** Kết quả phụ thuộc network loss/RTT, implementation, QUIC/TCP connection reuse, workload và hỗ trợ hạ tầng. Cần benchmark thực tế dưới cùng điều kiện.
+**Answer:** **No.** Results depend on packet loss/RTT, implementation, QUIC/TCP reuse, workload shape, and infrastructure support. Benchmark under identical conditions.
 
-### Bài 23 — Redirect làm tăng latency
+### Exercise 23 — Redirects Inflating Latency
 
-Một browser theo **HTTP→HTTPS→canonical host→resource**. Có thể giảm latency bằng cách nào mà không bỏ HTTPS?
+A browser follows **HTTP → HTTPS → canonical host → resource**. How can you cut latency without dropping HTTPS?
 
-**Đáp án:** Cung cấp final canonical HTTPS URL ngay trong HTML/API/client, tối ưu redirect rules để giảm hops, dùng HSTS khi phù hợp. Kiểm tra cache/credentials/URL semantics trước khi thay đổi.
+**Answer:** Emit the final canonical HTTPS URL directly in HTML/API/clients, streamline redirect rules to cut hops, and use HSTS where appropriate. Check cache, credential, and URL semantics before changing.
 
-### Bài 24 — Compression có trade-off gì?
+### Exercise 24 — Compression Trade-Offs
 
-Nén response 8 MB thành 1 MB nhưng tốn 60 ms CPU. Làm sao biết có lợi?
+Compressing an 8 MB response to 1 MB costs 60 ms CPU. How do you know whether it helps?
 
-**Đáp án:** Đo tổng response time, body bytes, CPU cost và throughput ở nhiều network conditions. Nếu tiết kiệm truyền nhiều hơn overhead và không làm CPU bão hòa, có thể có lợi. Không chỉ nhìn kích thước giảm.
+**Answer:** Measure total response time, body bytes, CPU cost, and throughput across realistic network profiles. If transfer savings exceed overhead without saturating CPU, it helps. Never look at byte savings alone.
 
-### Bài 25 — Load generator bị bão hòa
+### Exercise 25 — Saturated Load Generator
 
-Tool đặt mục tiêu 500 RPS nhưng máy chạy tool CPU 100%, server chỉ thấy 150 RPS. Có thể nói server chịu tối đa 150 RPS không?
+A load tool targets 500 RPS, hits 100% CPU on the generator host, and the server sees only 150 RPS. Can you conclude the server maxes out at 150 RPS?
 
-**Đáp án:** **Không.** Load generator có thể là nút thắt. Cần đo actual arrivals và tăng/điều chỉnh năng lực tool trong môi trường test được phép trước khi kết luận server capacity.
+**Answer:** **No.** The load generator itself may be the bottleneck. Measure actual sent RPS and scale up or tune the generator in an authorized test environment before concluding server capacity.
 
-### Bài 26 — Coordinated omission
+### Exercise 26 — Coordinated Omission
 
-Vì sao một closed-loop test có thể báo p99 thấp hơn trải nghiệm của hệ thống khi server tắc nghẽn?
+Why can a closed-loop test report a lower p99 than real users experience when the server stalls?
 
-**Đáp án:** Client không phát requests mới trong lúc chờ request cũ hoàn thành, làm giảm observed arrival rate và có thể bỏ sót khoảng chờ mà một arrival-rate workload thực phải chịu. Cần hiểu coordinated omission và chọn load model phù hợp.
+**Answer:** The client stops issuing new requests while waiting for the stalled one, dropping the observed arrival rate and omitting waits an arrival-rate workload would suffer. Account for coordinated omission and pick a matching load model.
 
-### Bài 27 — Chỉ tính latency thành công
+### Exercise 27 — Measuring Only Successful Latencies
 
-Trước sửa: p95 800 ms, timeout 0%. Sau sửa: p95 300 ms nhưng timeout 20%, dashboard bỏ timeouts. Có thể kết luận thành công không?
+Before a fix: p95 = 800 ms, timeouts = 0%. After a fix: p95 = 300 ms, timeouts = 20%, and the dashboard omits timeouts. Can you declare success?
 
-**Đáp án:** **Không.** Metric có thể đẹp giả vì requests thất bại bị loại. Phải báo cáo error/timeout rate, attempted requests và cách tính latency, rồi đánh giá SLO.
+**Answer:** **No.** Metrics look artificially better because slow failed requests were excluded. Report error/timeout rates, attempted requests, and latency definitions together against SLOs.
 
-### Bài 28 — Backend slow nhưng client nhanh do cache
+### Exercise 28 — Slow Backend, Fast Client via Cache
 
-DB report handler mất 900 ms trên origin; user client thấy 30 ms từ CDN HIT. Có mâu thuẫn không?
+The origin DB handler takes 900 ms; a user client sees 30 ms from a CDN HIT. Is there a contradiction?
 
-**Đáp án:** **Không.** User request có thể không tới origin. Phải phân biệt cache HIT/MISS và liên kết đúng request, không so hai tập mẫu khác nhau.
+**Answer:** **No.** The user's request never hit the origin. Separate cache HIT vs. MISS and correlate exact requests rather than comparing mismatched sample sets.
 
-### Bài 29 — Test cải thiện CPU theo Amdahl
+### Exercise 29 — Testing CPU Improvement via Amdahl's Law
 
-Một request tổng 1.000 ms, trong đó 100 ms CPU, 900 ms I/O. Tối ưu CPU nhanh gấp 2 lần, các phần khác giữ nguyên. Total mới xấp xỉ?
+A 1,000 ms request spends 100 ms in CPU and 900 ms in I/O. Speeding up CPU 2× with everything else unchanged yields roughly what new total?
 
-**Đáp án:** \(50+900=950\) ms, cải thiện **50 ms = 5%**. Đừng suy từ CPU code nhanh 2 lần rằng whole request cũng nhanh 2 lần.
+**Answer:** \(50+900=950\) ms, a **50 ms = 5%** improvement. Never assume 2× faster CPU code makes the whole HTTP request 2× faster.
 
-### Bài 30 — Đề xuất kế hoạch điều tra
+### Exercise 30 — Proposing an Investigation Plan
 
-Bạn nhận số liệu:
+You receive:
 
 ~~~text
 GET /orders p95 client = 2.2 s
@@ -2610,37 +2610,37 @@ App handler p95 ~1.8 s
 CPU utilization ~25%
 DB pool acquire p95 ~1.4 s
 SQL execution p95 ~60 ms
-Error rate tăng lúc tải cao
+Error rate rises under high load
 ~~~
 
-Hãy nêu giả thuyết, ít nhất ba metric cần xác minh và một thực nghiệm an toàn.
+State a hypothesis, at least three metrics to verify, and one safe experiment.
 
-**Đáp án:** Giả thuyết mạnh là **chờ DB connection pool** chi phối handler; CPU thấp và SQL execution ngắn hỗ trợ nhưng chưa chứng minh nguyên nhân. Cần đo **DB pool active/pending/acquire wait**, app concurrency/request queue, DB connections/locks/CPU và error/timeouts theo cùng traffic. Thực nghiệm có kiểm soát: giảm thời gian giữ DB connection hoặc điều chỉnh concurrency/transactions trên staging, giữ cùng request mix và arrival rate, đo lại **p95/p99 end-to-end, pool wait, errors và DB load**. Không tăng pool size vô hạn hay tối ưu compression 3 KB trước khi xác nhận.
+**Answer:** The strongest hypothesis is **DB connection pool wait** dominating the handler; low CPU and short SQL execution align with this, though they do not prove root cause alone. Measure **active/pending/acquire-wait DB pool metrics**, app concurrency and request queues, DB connections/locks/CPU, and errors/timeouts under the same traffic. Controlled experiment: shorten DB connection hold times or tune concurrency/transactions in staging while holding request mix and arrival rate constant, and re-measure **end-to-end p95/p99, pool wait, errors, and DB load**. Do not blindly inflate pool size or optimize compression on 3 KB before confirming.
 
-## 20. Tổng kết
+## 20. Summary
 
 ~~~text
-                    "HTTP API chậm"
+                    "HTTP API is slow"
                            |
                            v
-                Xác định SLI và scope
+                 Define SLI and scope
                            |
                            v
-                    Đo nhiều mẫu
-                  p50 / p95 / p99
-              status / RPS / errors
+                   Measure many samples
+                   p50 / p95 / p99
+               status / RPS / errors
                            |
                            v
-                Phân rã thời gian:
+                 Decompose timing:
        DNS + connect + TLS + TTFB + body + client
                            |
                            v
-             Đối chiếu request/traceId
+              Correlate request/traceId
                            |
           +----------------+----------------+
           |                                 |
-    Client chậm,                       Server span dài
-    server span ngắn                         |
+     Slow client,                      Long server span
+     short server span                      |
           |                                 v
           v                      CPU / queue / DB / locks
    Network / proxy / body         GC / cache / dependencies
@@ -2649,63 +2649,51 @@ Hãy nêu giả thuyết, ít nhất ba metric cần xác minh và một thực 
           +----------------+----------------+
                            |
                            v
-               Đặt giả thuyết đo được
+               Form testable hypothesis
                            |
                            v
-                 Thực nghiệm có đối chứng
+                 Controlled experiment
                            |
                            v
-              So sánh latency + throughput
+              Compare latency + throughput
                  + errors + resources
                            |
                            v
-                  Giữ / rollback / lặp
+                 Keep / rollback / iterate
 ~~~
 
-**Tám nguyên tắc quan trọng nhất:**
+**Eight core principles:**
 
-1. **Đo trước khi tối ưu.** Biến “chậm” thành SLI có phạm vi, đơn vị và workload cụ thể.
-2. **TTFB không đồng nghĩa server CPU time.** Nó chứa nhiều pha client/network/proxy/server khác nhau.
-3. **Không cộng các mốc curl tích lũy.** Hãy lấy chênh lệch đúng và hiểu tác động của connection reuse, redirects, HTTP versions.
-4. **Phân biệt mạng với xử lý bằng phép đo ở nhiều tầng.** Đối chiếu curl/DevTools với gateway, server spans, CPU/DB/queue/network telemetry.
-5. **Đọc phân phối và lỗi, không chỉ trung bình.** p95/p99, RPS, saturation và timeouts quyết định khả năng phục vụ thực tế.
-6. **Cache, nén, redirects, retries, content negotiation và payload size** có thể khiến hai requests trông giống nhau nhưng chi phí khác hẳn.
-7. **Thử một giả thuyết có đối chứng**, giữ workload/môi trường so sánh được, đo lại hiệu quả cùng correctness/security/cost.
-8. **Tối ưu đúng bottleneck hiện tại**, sau đó đo lại vì bottleneck có thể chuyển sang thành phần khác.
+1. **Measure before optimizing.** Turn "slow" into an SLI with an explicit scope, unit, and workload.
+2. **TTFB does not equal server CPU time.** It mixes client, network, proxy, and server phases.
+3. **Never sum cumulative curl timestamps.** Subtract properly and account for connection reuse, redirects, and HTTP versions.
+4. **Separate network from processing using multi-layer measurements.** Cross-check curl/DevTools against gateway, server spans, and CPU/DB/queue/network telemetry.
+5. **Read distributions and errors, not averages alone.** p95/p99, RPS, saturation, and timeouts determine real serving ability.
+6. **Caching, compression, redirects, retries, content negotiation, and payload sizes** can make similar-looking requests cost vastly different amounts.
+7. **Test one hypothesis under controlled conditions**, holding workload and environment comparable, and re-measure alongside correctness, security, and cost.
+8. **Fix today's actual bottleneck**, then measure again because the bottleneck often shifts elsewhere.
 
-Mục tiêu cuối cùng không phải làm một con số benchmark đẹp hơn. Đó là làm cho **người dùng và hệ thống thực sự hoàn thành tác vụ HTTP nhanh hơn, ổn định hơn và đúng ngữ nghĩa**, với đầy đủ bằng chứng về độ trễ, lỗi và tài nguyên.
+The ultimate goal is not prettier benchmark numbers. It is making **users and systems complete HTTP operations faster, more reliably, and with accurate semantics**, backed by hard evidence on latency, errors, and resources.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): request/response, representation, content negotiation, 3xx, 304.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): freshness, validation, 304, Cache-Control và Vary.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message framing và connection-related behavior.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): multiplexing và HTTP/2 stream semantics.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics trên QUIC.
-- [curl — Everything curl: time measurements](https://everything.curl.dev/usingcurl/verbose/writeout.html): write-out và timing variables.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): request/response, representations, content negotiation, 3xx, 304.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): freshness, validation, 304, Cache-Control, and Vary.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message framing and connection-related behavior.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): multiplexing and HTTP/2 stream semantics.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP semantics over QUIC.
+- [curl — Everything curl: time measurements](https://everything.curl.dev/usingcurl/verbose/writeout.html): write-out and timing variables.
 - [curl manual](https://curl.se/docs/manpage.html): time_namelookup/time_connect/time_appconnect/time_starttransfer/time_total, size_download, speed_download, redirect count.
-- [W3C Server Timing](https://www.w3.org/TR/server-timing/): Server-Timing response header, metric durations.
-- [W3C Resource Timing](https://www.w3.org/TR/resource-timing-2/): Resource Timing API và privacy restrictions.
+- [W3C Server Timing](https://www.w3.org/TR/server-timing/): Server-Timing response header and metric durations.
+- [W3C Resource Timing](https://www.w3.org/TR/resource-timing-2/): Resource Timing API and privacy restrictions.
 - [W3C Navigation Timing](https://www.w3.org/TR/navigation-timing-2/): navigation performance timestamps.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): traceparent và distributed trace propagation.
-- [OpenTelemetry Concepts](https://opentelemetry.io/docs/concepts/): traces, metrics, spans và observability.
-- [Java SE 21 — java.net.http.HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client APIs và request execution.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): traceparent and distributed trace propagation.
+- [OpenTelemetry Concepts](https://opentelemetry.io/docs/concepts/): traces, metrics, spans, and observability.
+- [Java SE 21 — java.net.http.HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client APIs and request execution.
 - [Java SE 21 — HttpResponse.BodyHandlers](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): ofInputStream, ofString, body handling.
 - [Java SE 21 — System.nanoTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()): monotonic elapsed-time measurement.
 - [Java SE 21 — jdk.httpserver](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.httpserver/module-summary.html): lightweight built-in HTTP server for experiments.
-- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html): response headers và status.
+- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html): response headers and statuses.
 - [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): application metrics/tracing concepts.
 - [MDN — Resource Timing API](https://developer.mozilla.org/en-US/docs/Web/API/Performance_API/Resource_timing): browser resource timing.
 - [MDN — Server-Timing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Server-Timing): server-provided timing metadata.
-
-
-
-
-
-
-
-
-
-
-
-

@@ -1,75 +1,75 @@
-# Xử lý lỗi trước commit, trong commit và sau commit
+# Handling Errors Before Commit, During Commit, and After Commit
 
-Trong một ứng dụng có **persistence**, lỗi của giao dịch không chỉ được phân loại theo loại ngoại lệ. **Thời điểm xảy ra lỗi so với `COMMIT`** quyết định ứng dụng biết chắc điều gì về dữ liệu đã được lưu, liệu `ROLLBACK` còn ý nghĩa hay không và có thể thử lại thao tác nào một cách an toàn.
+In an application with **persistence**, transaction errors are not classified solely by exception type. **When an error occurs relative to `COMMIT`** determines what the application knows for sure about persisted data, whether `ROLLBACK` still has meaning, and which operations can be safely retried.
 
-Đây là bài học thuộc chương **Giao dịch** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Mô-đun hướng đến việc hiểu nguyên lý lưu trữ dữ liệu bền vững, thiết kế lược đồ, truy vấn, chỉ mục, giao dịch, cô lập và kiểm soát đồng thời; đồng thời xây dựng ranh giới persistence cho Java, xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng. Trong phạm vi bài này, ta tập trung vào vòng đời **một giao dịch cơ sở dữ liệu**, các lỗi quanh ranh giới commit và cách phối hợp chúng với ứng dụng Java.
+This lesson belongs to the **Transactions** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module aims to build understanding of durable data storage principles, schema design, queries, indexes, transactions, isolation, and concurrency control; as well as building Java persistence boundaries, handling connection errors, schema evolution, security, backups, and performance tuning. Within this lesson, we focus on the lifecycle of **a single database transaction**, failures around the commit boundary, and coordinating them with Java applications.
 
-Các ví dụ sử dụng SQL và JDBC theo cách thực hành phổ biến; phần minh họa hành vi cụ thể lấy **PostgreSQL** làm tham chiếu. Chi tiết về SQLSTATE, savepoint, khóa, độ bền và xác nhận commit có thể khác giữa các hệ quản trị và cấu hình vận hành.
+Examples use SQL and JDBC in common practical styles; specific behavior illustrations reference **PostgreSQL**. Details of SQLSTATE, savepoints, locks, durability, and commit acknowledgments may vary across DBMSs and operational configurations.
 
-## 1. Vì sao phải phân biệt ba thời điểm lỗi?
+## 1. Why Must Three Error Timings Be Distinguished?
 
-Xét API `POST /orders` tạo một đơn hàng và một bản ghi yêu cầu gửi thông báo. Hai bản ghi được thêm trong cùng giao dịch:
+Consider the API `POST /orders` creating an order and a notification request record. Both rows are inserted within the same transaction:
 
 ```text
 BEGIN
   INSERT orders(...)
   INSERT outbox_events(...)
 COMMIT
-  -> trả kết quả cho caller
-  -> tiến trình khác gửi thông báo từ outbox
+  -> return response to caller
+  -> another process dispatches notification from outbox
 ```
 
-Có ba nhóm tình huống khác nhau:
+There are three distinct scenario groups:
 
-| Thời điểm | Ví dụ | Điều ứng dụng có thể biết | Hướng xử lý chính |
+| Timing | Example | What the Application Can Know | Primary Handling Direction |
 |---|---|---|---|
-| **Trước commit** | Kiểm tra dữ liệu thất bại, lỗi SQL, deadlock khi cập nhật | Nếu chưa phát lệnh `COMMIT`, các thay đổi của giao dịch này chưa được commit bởi tiến trình đó | `ROLLBACK` hoặc để giao dịch được hủy, sửa nguyên nhân; chỉ retry khi phù hợp |
-| **Trong commit** | Ràng buộc hoãn kiểm tra thất bại; mất kết nối lúc chờ xác nhận `COMMIT` | Có thể **biết bị từ chối**, hoặc **không biết kết quả cuối cùng**, tùy phản hồi thực tế | Phân biệt thất bại xác định với kết quả không xác định; đối soát trước khi retry |
-| **Sau commit thành công đã được xác nhận** | Gửi HTTP response thất bại, gửi sự kiện lỗi, dựng DTO lỗi | DB đã xác nhận commit theo ngữ nghĩa và cấu hình độ bền của hệ | Không rollback được giao dịch đã commit; tiếp tục hoặc bù trừ theo nghiệp vụ |
+| **Before commit** | Data validation failure, SQL error, deadlock during update | Since `COMMIT` was never issued, changes from this transaction have not been committed by this process | `ROLLBACK` or let the transaction abort, fix the cause; retry only when appropriate |
+| **During commit** | Deferred constraint check fails; connection drops while awaiting `COMMIT` acknowledgment | May **know it was rejected**, or **not know the final outcome**, depending on the actual response | Distinguish confirmed rejection from indeterminate outcome; reconcile before retrying |
+| **After a confirmed successful commit** | Sending HTTP response fails, emitting event fails, building DTO fails | DB confirmed commit per system semantics and durability configuration | Cannot roll back an already committed transaction; continue or compensate per business rules |
 
-**Hai tình huống dễ nhầm**: (1) một lỗi được ném ra từ `connection.commit()` không luôn chứng minh giao dịch đã rollback; (2) một lỗi xảy ra trong mã Java *sau khi* `commit()` trả về thành công không biến giao dịch đã commit thành thất bại.
+**Two easily confused situations**: (1) an exception thrown from `connection.commit()` does not always prove the transaction rolled back; (2) an error occurring in Java code *after* `commit()` returns successfully does not turn the committed transaction into a failed one.
 
-## 2. Mô hình trạng thái: thực tế ở DB và điều caller biết
+## 2. State Model: Reality in the DB vs. What the Caller Knows
 
-Khi thiết kế lỗi, cần tách **trạng thái thật trong DB** khỏi **mức độ chắc chắn của ứng dụng**.
+When designing error handling, separate **actual state in the DB** from **the application's level of certainty**.
 
 ```mermaid
 flowchart TD
-    A[BEGIN: giao dịch đang mở] --> B[Thực thi các câu SQL]
-    B -->|Lỗi trước COMMIT| C[ROLLBACK hoặc hủy giao dịch]
-    B -->|Hoàn tất các câu SQL| D[Gửi COMMIT]
-    D -->|DB xác nhận thành công| E[COMMITTED]
-    D -->|DB xác nhận từ chối| F[NOT COMMITTED]
-    D -->|Mất xác nhận hoặc đứt kết nối| G[OUTCOME UNKNOWN ở caller]
-    G --> H[Đối soát theo operation ID]
-    H -->|Tìm thấy kết quả đã commit| E
-    H -->|Xác minh không commit| F
-    H -->|Chưa đủ bằng chứng| I[Giữ trạng thái chờ xử lý]
-    E --> J[Thao tác sau commit]
-    J -->|Lỗi| K[Khôi phục theo quy trình sau commit]
+    A[BEGIN: open transaction] --> B[Execute SQL statements]
+    B -->|Error before COMMIT| C[ROLLBACK or abort transaction]
+    B -->|SQL statements complete| D[Send COMMIT]
+    D -->|DB confirms success| E[COMMITTED]
+    D -->|DB confirms rejection| F[NOT COMMITTED]
+    D -->|Lost confirmation or connection drop| G[OUTCOME UNKNOWN at caller]
+    G --> H[Reconcile by operation ID]
+    H -->|Found committed result| E
+    H -->|Verified not committed| F
+    H -->|Insufficient evidence| I[Keep pending reconciliation state]
+    E --> J[Post-commit operations]
+    J -->|Error| K[Recover via post-commit workflow]
 ```
 
-`OUTCOME UNKNOWN` là **trạng thái nhận thức của caller**, không phải trạng thái thứ ba mà DB bắt buộc lưu trên đĩa. Giao dịch cục bộ cuối cùng hoặc được commit hoặc không; vấn đề là ứng dụng có thể chưa nhận được bằng chứng đáng tin cậy. Trong các hệ sử dụng **distributed transaction/2PC**, khái niệm *in-doubt* còn có ý nghĩa riêng; không nên đồng nhất nó với một kết nối JDBC đơn giản bị timeout.
+`OUTCOME UNKNOWN` is **the caller's epistemic state**, not a third state the DB must persist on disk. A local transaction ultimately either committed or did not; the issue is that the application may not have received reliable proof. In systems using **distributed transactions/2PC**, the concept of *in-doubt* has its own specific meaning; do not equate it with a simple JDBC connection timing out.
 
-Từ đây có ba nguyên tắc nền tảng:
+From this follow three foundational principles:
 
-1. **Chưa gửi `COMMIT`** và biết giao dịch đang được giữ trong `autoCommit=false` thì ứng dụng có thể chủ động rollback phần công việc chưa commit.
-2. **Đã gửi `COMMIT` nhưng không có phản hồi chắc chắn** thì `rollback()` trên kết nối cũ, việc đóng kết nối hoặc HTTP 500 đều **không phải bằng chứng** rằng commit chưa xảy ra.
-3. **Đã nhận xác nhận commit thành công** thì việc xử lý lỗi kế tiếp cần dựa trên giao dịch mới, thao tác có thể lặp lại hoặc một nghiệp vụ bù trừ; không thể đảo ngược commit cũ bằng `ROLLBACK`.
+1. **Before `COMMIT` is sent**, knowing the transaction is held under `autoCommit=false`, the application can proactively roll back uncommitted work.
+2. **After `COMMIT` is sent without a definitive reply**, calling `rollback()` on the old connection, closing the connection, or returning HTTP 500 is **not proof** that commit did not occur.
+3. **Once successful commit confirmation is received**, subsequent error handling must rely on a new transaction, idempotent operations, or a compensating business action; you cannot reverse the prior commit with `ROLLBACK`.
 
-## 3. Lỗi trước commit: hủy phần công việc chưa hoàn tất
+## 3. Errors Before Commit: Discarding Unfinished Work
 
-### 3.1. Những nguyên nhân điển hình
+### 3.1. Typical Causes
 
-Lỗi trước commit có thể phát sinh từ đầu vào hoặc từ hệ thống:
+Pre-commit errors can arise from inputs or from the system:
 
-- **Vi phạm ràng buộc ngay khi thực thi:** khóa ngoại, `NOT NULL`, `CHECK`, `UNIQUE` (khi không hoãn kiểm tra).
-- **Xung đột đồng thời:** deadlock hoặc lỗi serialization; đôi khi phải hủy toàn bộ giao dịch và thử lại từ đầu.
-- **Lỗi truy vấn:** sai cú pháp, kiểu tham số sai, câu lệnh vượt giới hạn tài nguyên hoặc bị timeout.
-- **Lỗi ở tầng ứng dụng:** xác thực nghiệp vụ thất bại, Java ném exception khi ánh xạ hoặc kiểm tra dữ liệu.
-- **Mất kết nối trước commit:** các thay đổi chưa commit trên kết nối cũ không trở thành một giao dịch đã commit chỉ vì ứng dụng mất kết nối; DB thường hủy giao dịch còn mở khi phiên kết thúc, dù thời điểm giải phóng tài nguyên có thể trễ.
+- **Immediate constraint violations:** foreign keys, `NOT NULL`, `CHECK`, `UNIQUE` (when not deferred).
+- **Concurrency conflicts:** deadlocks or serialization failures; sometimes the entire transaction must be aborted and retried from the start.
+- **Query errors:** syntax errors, wrong parameter types, statements exceeding resource limits, or timeouts.
+- **Application-layer errors:** business validation failures, Java exceptions thrown while mapping or checking data.
+- **Connection loss before commit:** uncommitted changes on the old connection do not become a committed transaction merely because the application lost connectivity; the DB usually aborts an open transaction when the session ends, though resource release timing may lag.
 
-Ví dụ, chuyển tiền giữa hai tài khoản cần diễn ra trong cùng một giao dịch:
+For example, transferring money between two accounts must happen within the same transaction:
 
 ```sql
 BEGIN;
@@ -78,52 +78,52 @@ UPDATE accounts
 SET balance = balance - 500000
 WHERE id = 101 AND balance >= 500000;
 
--- Ứng dụng phải kiểm tra affected rows = 1.
+-- Application must check affected rows = 1.
 UPDATE accounts
 SET balance = balance + 500000
 WHERE id = 202;
 
--- Nếu bất kỳ bước nào không hợp lệ, ROLLBACK thay vì COMMIT.
+-- If any step is invalid, ROLLBACK instead of COMMIT.
 COMMIT;
 ```
 
-Nếu phép trừ trả về `0` dòng, ứng dụng phải coi điều kiện số dư không được đáp ứng và **dừng trước commit**. Ngoài ra cần bảo đảm tài khoản đích có tồn tại và số dòng cập nhật đúng kỳ vọng; không nên hiểu rằng SQL chạy không ném exception là toàn bộ nghiệp vụ đã đúng.
+If the debit returns `0` rows, the application must treat the balance condition as unmet and **stop before commit**. Also ensure the destination account exists and affected row counts match expectations; never assume that SQL running without throwing an exception means the entire business logic succeeded.
 
-### 3.2. Rollback và trạng thái giao dịch sau lỗi
+### 3.2. Rollback and Transaction State After an Error
 
-Trong PostgreSQL, một lỗi câu lệnh thông thường bên trong transaction block có thể đưa giao dịch vào trạng thái *aborted*: các câu SQL tiếp theo sẽ bị từ chối cho đến khi `ROLLBACK`, hoặc `ROLLBACK TO SAVEPOINT` phù hợp. Quy tắc này **không giống hoàn toàn** mọi DBMS.
+In PostgreSQL, an ordinary statement error inside a transaction block can put the transaction into an *aborted* state: subsequent SQL statements are rejected until `ROLLBACK`, or a suitable `ROLLBACK TO SAVEPOINT`. This rule is **not identical** across all DBMSs.
 
 ```sql
 BEGIN;
 SAVEPOINT before_optional_change;
 
--- Một thao tác tùy chọn có thể vi phạm ràng buộc.
+-- An optional operation that may violate a constraint.
 INSERT INTO customers (id, email) VALUES (7, 'duplicate@example.com');
 
--- Nếu câu INSERT lỗi, ứng dụng có thể thực thi:
+-- If the INSERT fails, the application can execute:
 ROLLBACK TO SAVEPOINT before_optional_change;
 
--- Sau đó tiếp tục các thao tác hợp lệ rồi COMMIT,
--- hoặc ROLLBACK toàn bộ nếu lỗi ảnh hưởng tính đúng đắn nghiệp vụ.
+-- Then continue valid operations and COMMIT,
+-- or ROLLBACK everything if the error affects business correctness.
 ```
 
-`SAVEPOINT` có thể giữ phần giao dịch đã làm trước mốc lưu, nhưng **không tự quyết định** việc tiếp tục có hợp lệ về mặt nghiệp vụ hay không. Với thao tác nguyên tử như chuyển tiền, xử lý lỗi bằng cách bỏ qua phần bị lỗi và vẫn commit thường là sai; hãy rollback toàn bộ nếu không bảo toàn được bất biến.
+`SAVEPOINT` can preserve work done before the marker, yet **does not itself decide** whether continuing is business-valid. For atomic operations such as money transfers, handling errors by skipping the failed part and committing anyway is usually wrong; roll back everything if invariants cannot be preserved.
 
-### 3.3. Retry trước commit cần lặp lại đơn vị nào?
+### 3.3. What Unit Must Pre-Commit Retries Repeat?
 
-Một số lỗi có tính tạm thời, chẳng hạn `serialization_failure` (PostgreSQL SQLSTATE `40001`) hoặc `deadlock_detected` (`40P01`). Với các lỗi này, thông thường cần **thực hiện lại toàn bộ giao dịch**, gồm các phép đọc và quyết định nghiệp vụ có phụ thuộc trạng thái DB, trên một giao dịch mới. Chỉ chạy lại câu `UPDATE` cuối cùng có thể dùng thông tin cũ và vi phạm bất biến.
+Certain errors are transient, such as `serialization_failure` (PostgreSQL SQLSTATE `40001`) or `deadlock_detected` (`40P01`). For these errors, you normally must **re-execute the entire transaction**, including reads and business decisions depending on DB state, in a fresh transaction. Re-running only the final `UPDATE` statement may use stale data and break invariants.
 
-Ngược lại, lỗi `23505` (vi phạm `UNIQUE`) hoặc dữ liệu đầu vào sai không trở thành hợp lệ chỉ nhờ retry. Khi `23505` xuất hiện trên khóa idempotency, cần tra cứu kết quả của yêu cầu gốc và kiểm tra payload có trùng khớp, thay vì coi mọi trùng khóa đều là thất bại nghiệp vụ.
+Conversely, error `23505` (`UNIQUE` violation) or invalid input data will not become valid simply by retrying. When `23505` occurs on an idempotency key, look up the original request's outcome and verify matching payloads rather than treating every key collision as a business failure.
 
-Áp dụng **giới hạn số lần thử**, backoff có jitter và deadline của request. Mỗi lần thử lại phải dùng giao dịch mới; tránh một vòng lặp vô hạn làm tăng tranh chấp hoặc gây quá tải DB.
+Apply a **retry attempt cap**, backoff with jitter, and request deadlines. Each retry must use a new transaction; avoid infinite loops that amplify contention or overload the DB.
 
-## 4. Lỗi trong commit: khi kết quả có thể không xác định
+## 4. Errors During Commit: When Outcomes Can Be Indeterminate
 
-`COMMIT` không chỉ là một lệnh "bật cờ" ở client. Hệ quản trị có thể phải kiểm tra ràng buộc được hoãn, chốt giao dịch, ghi thông tin commit vào log phục hồi và gửi phản hồi theo cấu hình độ bền của nó. Vì vậy, lỗi quanh commit cần phân hai trường hợp.
+`COMMIT` is not just "flipping a flag" on the client. The DBMS may have to validate deferred constraints, finalize the transaction, write commit records to recovery logs, and send confirmation per its durability configuration. Therefore, errors around commit fall into two cases.
 
-### 4.1. DB xác nhận từ chối commit
+### 4.1. DB Explicitly Rejects Commit
 
-Ví dụ PostgreSQL cho phép ràng buộc khóa ngoại **DEFERRABLE INITIALLY DEFERRED**. Truy vấn có thể chạy được trong giao dịch nhưng lỗi ràng buộc chỉ được báo khi `COMMIT`:
+For example, PostgreSQL supports **DEFERRABLE INITIALLY DEFERRED** foreign-key constraints. Queries can run inside the transaction, while constraint errors are reported only at `COMMIT`:
 
 ```sql
 CREATE TABLE departments (
@@ -138,73 +138,73 @@ CREATE TABLE employees (
 
 BEGIN;
 INSERT INTO employees (id, department_id) VALUES (1, 999);
--- Chưa có departments.id = 999.
-COMMIT; -- Lỗi kiểm tra khóa ngoại: giao dịch không được commit.
+-- departments.id = 999 does not exist yet.
+COMMIT; -- Foreign-key check fails: transaction is not committed.
 ```
 
-Nếu DB **trả về lỗi ràng buộc xác định** và ứng dụng nhận được phản hồi đó, ứng dụng có cơ sở xem giao dịch vừa bị từ chối. Các lỗi serialization cũng có thể được phát hiện tại commit tùy DBMS và mức cô lập. Cần phân loại theo **thông tin trả về thực tế**; không chỉ dựa vào việc ngoại lệ phát sinh từ phương thức `commit()`.
+If the DB **returns a definitive constraint error** and the application receives that response, the application has grounds to treat the transaction as rejected. Serialization errors can also be detected at commit depending on DBMS and isolation level. Classify based on the **actual returned information**, not solely on the fact that the exception came from `commit()`.
 
-### 4.2. Mất kết nối hoặc hết thời gian chờ lúc commit
+### 4.2. Connection Drop or Timeout During Commit
 
-Giả sử luồng giao tiếp là:
+Consider this communication flow:
 
 ```text
-Ứng dụng                           Database
+Application                          Database
     |  COMMIT -----------------------> |
-    |                                | Ghi commit thành công
-    |               X  <------------- | Phản hồi bị mất do đứt kết nối
-    |  nhận SQLException/timeout      |
+    |                                | Commit recorded successfully
+    |               X  <------------- | Response lost due to connection drop
+    |  receives SQLException/timeout |
 ```
 
-Ở phía ứng dụng, kết quả nhìn thấy giống một trường hợp khác:
+From the application's perspective, the observable result looks identical to a different case:
 
 ```text
-Ứng dụng                           Database
+Application                          Database
     |  COMMIT ----X                   |
-    |  kết nối hỏng trước khi DB      | Không nhận COMMIT
-    |  nhận lệnh                      | Giao dịch chưa commit
+    |  connection breaks before DB    | Never receives COMMIT
+    |  receives command               | Transaction not committed
 ```
 
-Trong cả hai trường hợp, caller có thể chỉ thấy `SQLException`, lỗi mạng hoặc timeout. **Không thể từ ngoại lệ đó suy ra chắc chắn** DB đã commit hay chưa. Việc gọi `rollback()` sau khi `commit()` có thể đã được xử lý không làm mất một commit đã hoàn tất; kết nối có thể đã hỏng nên cũng không thể gửi lệnh rollback.
+In both cases, the caller may only see an `SQLException`, network error, or timeout. **You cannot conclude with certainty from that exception** whether the DB committed or not. Calling `rollback()` after `commit()` may have already been processed does not undo a completed commit; the connection may already be broken so it cannot even send a rollback command.
 
-Trạng thái đúng để báo lên tầng nghiệp vụ lúc này là **chưa xác định / cần đối soát**. Không được tự động tạo lại một đơn hàng hoặc chuyển tiền lần hai bằng một định danh mới chỉ vì yêu cầu đầu tiên timeout.
+The accurate status to report up to the business layer at this moment is **indeterminate / pending reconciliation**. Never automatically create a second order or issue a second transfer under a new identifier simply because the first request timed out.
 
-### 4.3. Giới hạn của xác nhận commit và tính bền vững
+### 4.3. Limits of Commit Confirmation and Durability
 
-Thông thường, một xác nhận `COMMIT` thành công từ DB cho biết giao dịch đã commit theo bảo đảm của DB và **cấu hình độ bền hiện hành**. Ví dụ, PostgreSQL với `synchronous_commit=off` có thể trả xác nhận trước khi bản ghi commit được flush bền vững; sự cố máy chủ ngay sau đó có thể làm mất giao dịch đã được báo thành công. Các cấu hình replication và failover cũng ảnh hưởng khả năng quan sát kết quả.
+Normally, a successful `COMMIT` confirmation from the DB indicates the transaction committed per DB guarantees and **current durability configuration**. For instance, PostgreSQL with `synchronous_commit=off` can return confirmation before the commit record is durably flushed; a server crash right afterward can lose a transaction that was reported as successful. Replication and failover configurations also affect result observability.
 
-Vì thế, "commit thành công" là khẳng định dựa trên hợp đồng và cấu hình hệ thống, không nên mở rộng thành lời hứa tuyệt đối về mọi kiểu mất mát dữ liệu. Với nghiệp vụ tài chính hoặc điều kiện độ bền cao, cần xác định và kiểm thử rõ chính sách WAL, đồng bộ hóa và khôi phục của DB.
+Therefore, "commit succeeded" is an assertion grounded in system contracts and configuration, not an absolute promise against every possible form of data loss. For financial workflows or high-durability requirements, explicitly verify and test WAL, synchronization, and DB recovery policies.
 
-## 5. Lỗi sau commit: dữ liệu đã được chốt, phần việc tiếp theo cần khôi phục
+## 5. Errors After Commit: Data Is Finalized, Subsequent Work Must Recover
 
-Sau khi `commit()` đã trả về thành công, một số thao tác vẫn có thể lỗi:
+After `commit()` returns successfully, several operations can still fail:
 
-- API không gửi được HTTP response cho client; client thấy timeout dù đơn hàng đã tạo.
-- Tiến trình gửi email, cập nhật hệ thống tìm kiếm hoặc phát sự kiện thất bại.
-- Mã ứng dụng tạo DTO, ghi log, gửi metric hoặc chạy callback sau commit bị exception.
-- Ứng dụng ngừng chạy giữa commit và bước tiếp theo.
+- The API fails to send the HTTP response to the client; the client sees a timeout even though the order was created.
+- Sending an email, updating a search index, or publishing an event fails.
+- Application code building a DTO, writing logs, emitting metrics, or running post-commit callbacks throws an exception.
+- The application process crashes between commit and the next step.
 
-Các lỗi trên **không thay đổi kết quả commit đã xác nhận**. `ROLLBACK` tại thời điểm này không xóa được bản ghi đã commit; nếu nghiệp vụ phải đảo tác động đã lưu, cần một **giao dịch bù trừ** mới, có quy tắc kiểm soát đồng thời và audit riêng.
+These errors **do not change the confirmed commit outcome**. `ROLLBACK` at this point cannot delete already committed records; if business rules require reversing the stored effect, a new **compensating transaction** is needed, with its own concurrency controls and audit trail.
 
-Ví dụ: đơn hàng đã tạo nhưng chưa gửi được email. Một cách xử lý kém tin cậy là:
+Example: an order was created, yet sending the email failed. An unreliable handling pattern is:
 
 ```text
-commit order thành công
-send email -> lỗi
-trả API 500, client retry -> tạo thêm order
+commit order succeeded
+send email -> error
+return API 500, client retries -> creates another order
 ```
 
-Cách an toàn hơn là lưu **ý định gửi email** vào bảng outbox trong cùng transaction tạo đơn. Sau commit, một worker đọc và gửi thông báo. Nếu việc gửi thất bại, worker có thể thử lại mà không tạo đơn hàng mới.
+A safer approach is storing the **intent to send email** in an outbox table inside the same order-creation transaction. After commit, a worker reads and sends notifications. If sending fails, the worker can retry without creating a new order.
 
-Phân biệt giao dịch DB và hệ thống ngoài DB: **một `COMMIT` cục bộ không bao trùm email, HTTP request, broker hay dịch vụ thanh toán**. Nếu cần kết hợp nhiều hệ, phải thiết kế giao thức nhất quán, idempotency và khôi phục; không giả định `@Transactional` trong Spring sẽ tự rollback tác dụng đã xảy ra ở hệ thống khác.
+Distinguish DB transactions from systems outside the DB: **a local `COMMIT` does not encompass emails, HTTP requests, brokers, or payment gateways**. If coordinating across multiple systems is required, design consistency protocols, idempotency, and recovery; never assume Spring `@Transactional` will automatically roll back effects already applied in external systems.
 
-## 6. Idempotency: nền tảng để xử lý commit không xác định
+## 6. Idempotency: The Foundation for Handling Indeterminate Commits
 
-**Idempotency** ở mức nghiệp vụ nghĩa là nhiều lần gửi *cùng một yêu cầu logic* không tạo ra tác động mới ngoài tác động đầu tiên. Nó quan trọng hơn việc biết lỗi thuộc lớp ngoại lệ nào, vì client có thể retry do mất kết nối ngay cả sau commit thành công.
+**Idempotency** at the business level means submitting *the same logical request* multiple times produces no new side effects beyond the first execution. It matters more than knowing which exception class was thrown, because clients can retry after connection loss even following a successful commit.
 
-### 6.1. Dùng operation ID ổn định cho một yêu cầu logic
+### 6.1. Using a Stable Operation ID per Logical Request
 
-Client sinh một `operation_id` duy nhất, chẳng hạn UUID, và **giữ nguyên ID** qua mọi lần retry của cùng yêu cầu. Server lưu ID này với ràng buộc duy nhất trong cùng transaction tạo dữ liệu nghiệp vụ.
+The client generates a unique `operation_id`, such as a UUID, and **keeps the same ID** across every retry of that request. The server stores this ID with a unique constraint inside the same transaction that writes business data.
 
 ```sql
 CREATE TABLE orders (
@@ -240,17 +240,17 @@ VALUES (
 COMMIT;
 ```
 
-Các tham số `:operation_id`, `:request_hash` là ký hiệu minh họa; khi dùng JDBC thuần, hãy chuyển thành placeholder `?` và bind đúng kiểu.
+Parameters `:operation_id`, `:request_hash` are illustrative notation; in plain JDBC, convert them to `?` placeholders and bind proper types.
 
-`request_hash` giúp phát hiện client tái sử dụng ID nhưng gửi **payload khác**. Cần tạo hash từ biểu diễn chuẩn hóa ổn định của các trường có ý nghĩa nghiệp vụ; tùy hệ thống có thể lưu thêm bản yêu cầu để kiểm tra và audit. Không chấp nhận một ID cũ với nội dung khác chỉ vì có bản ghi tồn tại.
+`request_hash` helps detect clients reusing an ID while sending a **different payload**. Compute the hash from a canonical, stable representation of business-significant fields; depending on the system, you can also store the request copy for verification and auditing. Never accept an old ID with different content merely because a record exists.
 
-Ràng buộc `UNIQUE (operation_id)` giúp ngăn hai giao dịch đồng thời cùng tạo bản ghi nghiệp vụ cho một ID. Nếu lần retry gặp xung đột, server phải đọc lại bản ghi gốc, xác thực `request_hash` và trả lại kết quả phù hợp, thay vì lập tức tạo operation ID khác.
+The `UNIQUE (operation_id)` constraint prevents two concurrent transactions from both creating a business record for the same ID. If a retry hits a collision, the server must read back the original record, verify `request_hash`, and return the appropriate outcome rather than immediately generating a new operation ID.
 
-**Phạm vi đảm bảo:** một khóa duy nhất trong một DB chỉ bảo đảm không có hai hàng cùng khóa ở DB đó. Nó chưa chứng minh mọi thao tác bên ngoài DB cũng diễn ra đúng một lần. Nếu thao tác đòi hỏi nhiều bản ghi hoặc nhiều hệ thống, hãy làm rõ ranh giới transaction và cơ chế khử trùng lặp của từng nơi.
+**Scope of guarantee:** a unique key in one DB only guarantees no two rows share that key in that DB. It does not prove every operation outside the DB happened exactly once. If an operation requires multiple records or multiple systems, clarify transaction boundaries and deduplication mechanisms for each participant.
 
-### 6.2. Đối soát kết quả sau timeout
+### 6.2. Reconciling Outcomes After Timeout
 
-Khi không nhận được xác nhận commit, client/server có thể tra cứu theo `operation_id` ở nguồn dữ liệu có thẩm quyền:
+When commit confirmation is not received, client/server can look up by `operation_id` on the authoritative data source:
 
 ```sql
 SELECT id, operation_id, request_hash, status
@@ -258,49 +258,49 @@ FROM orders
 WHERE operation_id = :operation_id;
 ```
 
-Nếu thấy đơn hàng đã commit với **cùng request hash**, trả kết quả của thao tác ban đầu. Nếu thấy cùng ID với hash khác, trả lỗi xung đột yêu cầu. Nếu chưa thấy bản ghi, **không vội kết luận** giao dịch ban đầu chắc chắn thất bại: giao dịch đó có thể còn đang xử lý, kết quả chưa visible hoặc việc đọc replica bị trễ.
+If an already committed order is found with the **same request hash**, return the result of the original operation. If the same ID is found with a different hash, return a request-conflict error. If no record is found yet, **do not rush to conclude** the original transaction definitely failed: that transaction might still be in flight, results might not yet be visible, or a replica read might be lagging.
 
-Cách xây dựng an toàn là phối hợp ràng buộc `UNIQUE` với một quy trình retry giữ nguyên ID. Thao tác ghi lần nữa có thể phải chờ giao dịch cạnh tranh kết thúc hoặc nhận lỗi trùng khóa, nhưng không tạo hai bản ghi cùng `operation_id`. Nếu các hệ còn đang bất định (network partition, failover), giữ trạng thái chờ đối soát, giới hạn thời gian và chuyển xử lý thủ công khi cần. Với những nghiệp vụ khó đảo ngược, **không dùng sự vắng mặt của một lần `SELECT` đơn lẻ** làm bằng chứng để phát lại tác dụng ngoài DB.
+A safe approach combines a `UNIQUE` constraint with a retry workflow that preserves the ID. Writing again may wait for a competing transaction to finish or receive a unique-key error, yet will never create two records with the same `operation_id`. If systems remain uncertain (network partition, failover), hold in a reconciliation-pending state, enforce time limits, and escalate to manual handling when needed. For hard-to-reverse operations, **never use the absence of a single `SELECT` row** as proof to replay external side effects.
 
-Nên truy vấn primary hoặc nguồn đọc có tính nhất quán phù hợp; một replica trễ có thể chưa phản ánh dữ liệu đã commit. Cần quản lý thời hạn lưu khóa idempotency theo khả năng retry thực tế: xóa khóa quá sớm khiến một retry đến muộn trở thành yêu cầu mới.
+Query the primary or a read source with suitable consistency; a lagging replica may not reflect newly committed data. Manage idempotency-key retention according to practical retry windows: purging keys too early turns a late retry into a fresh request.
 
-## 7. Tổ chức xử lý lỗi trong JDBC và Spring
+## 7. Structuring Error Handling in JDBC and Spring
 
-### 7.1. Thứ tự kiểm soát một giao dịch JDBC
+### 7.1. Control Flow of a JDBC Transaction
 
-Đối với transaction cục bộ, logic có thể mô tả bằng giả mã sau:
+For a local transaction, the logic can be described with the following pseudocode:
 
 ```text
-operationId = ID ổn định của yêu cầu logic
-connection = mở kết nối mới
+operationId = stable ID of logical request
+connection = open new connection
 setAutoCommit(false)
 
 try:
-    ghi business rows + outbox rows trong cùng transaction
-catch lỗi TRƯỚC khi gọi commit:
-    rollback nếu connection còn dùng được
-    phân loại lỗi: dữ liệu sai / xung đột / lỗi tạm thời
-    trả kết quả tương ứng; retry có giới hạn nếu được phép
+    write business rows + outbox rows in the same transaction
+catch error BEFORE calling commit:
+    roll back if connection is still usable
+    classify error: bad data / conflict / transient error
+    return matching result; bounded retry if permitted
 
 try:
     commit()
-catch lỗi TRONG commit:
-    nếu DB trả chứng cứ từ chối xác định -> NOT_COMMITTED
-    nếu không thể xác nhận kết quả -> UNKNOWN
-    đối soát operationId trước khi quyết định retry
+catch error DURING commit:
+    if DB returns definitive rejection evidence -> NOT_COMMITTED
+    if outcome cannot be confirmed -> UNKNOWN
+    reconcile operationId before deciding to retry
 
-nếu commit() trả về thành công:
-    ghi nhận COMMITTED
-    trả kết quả hoặc tiếp tục tác vụ sau commit
-    nếu tác vụ sau commit lỗi -> khôi phục riêng, không rollback
+if commit() returns success:
+    record COMMITTED
+    return response or proceed to post-commit work
+    if post-commit work fails -> recover separately, do not roll back
 
 finally:
-    đóng/thu hồi connection, ghi nhận lỗi dọn tài nguyên riêng
+    close/reclaim connection; log resource cleanup errors separately
 ```
 
-Trong Java, `setAutoCommit(false)` là điều kiện thiết yếu khi muốn điều phối nhiều câu SQL trong một transaction. Nếu bỏ qua, JDBC thường bật autocommit; mỗi câu lệnh có thể commit độc lập, làm mất ý nghĩa "trước commit" của toàn bộ nghiệp vụ.
+In Java, `setAutoCommit(false)` is essential when coordinating multiple SQL statements in one transaction. If omitted, JDBC normally enables auto-commit; each statement can commit independently, defeating the "before commit" meaning for the overall business operation.
 
-Ví dụ ranh giới commit dưới đây dùng phương thức `writeBusinessAndOutbox` (các câu lệnh `INSERT` đã bind đúng kiểu, dùng cùng connection) để tập trung vào cách phân loại kết quả:
+The commit-boundary example below uses `writeBusinessAndOutbox` (properly typed `INSERT` statements sharing the same connection) to focus on outcome classification:
 
 ```java
 import java.sql.Connection;
@@ -338,14 +338,14 @@ public class OrderTransaction {
                 }
                 return new TxAttempt(TxState.NOT_COMMITTED, failure);
             }
-            // Bảo thủ: chưa có chứng cứ commit thành công hay bị từ chối.
+            // Conservative: no proof of commit success or rejection yet.
             return new TxAttempt(TxState.UNKNOWN, failure);
         } finally {
-            // Không biến lỗi đóng connection thành bằng chứng rollback.
+            // Do not turn connection-closing errors into proof of rollback.
             try {
                 connection.close();
             } catch (SQLException closeFailure) {
-                // Ghi log/metric qua logger thực tế của ứng dụng.
+                // Log/emit metric via the application's actual logger.
             }
         }
     }
@@ -353,43 +353,43 @@ public class OrderTransaction {
     private void writeBusinessAndOutbox(
             Connection connection, UUID operationId, long customerId)
             throws SQLException {
-        // Các PreparedStatement ghi orders và outbox_events,
-        // cùng kiểm tra mọi ràng buộc nghiệp vụ cần thiết.
+        // PreparedStatements writing orders and outbox_events,
+        // along with checking all required business constraints.
     }
 }
 ```
 
-Đây là **ví dụ minh họa xử lý trạng thái**, không phải lớp repository hoàn chỉnh: phần ghi dữ liệu được rút gọn; mã production phải xử lý cả lỗi `RuntimeException`, xác thực `operationId`/payload, lỗi hoàn trả connection về pool, deadline, log, metric, và phân loại lỗi commit đã được DB xác nhận từ chối. Trong ví dụ, mọi `SQLException` sau khi bắt đầu `commit()` được gắn `UNKNOWN` theo hướng bảo thủ, dù một số lỗi thực tế đủ chứng cứ để kết luận `NOT_COMMITTED`. `NOT_COMMITTED` ở nhánh trước commit nói về **lần thử hiện tại**; nó không phủ nhận khả năng một lần thử trước với cùng `operationId` đã thành công.
+This is an **illustrative state-handling example**, not a complete repository class: data writes are abbreviated; production code must also handle `RuntimeException`, `operationId`/payload validation, pool return errors, deadlines, logging, metrics, and classifying commit errors explicitly rejected by the DB. In the example, every `SQLException` after starting `commit()` is conservatively labeled `UNKNOWN`, though certain errors in practice carry enough evidence to conclude `NOT_COMMITTED`. `NOT_COMMITTED` in the pre-commit branch refers to the **current attempt**; it does not rule out that an earlier attempt with the same `operationId` succeeded.
 
-Với connection pool, phải bảo đảm kết nối được trả về trong trạng thái sạch theo hợp đồng của pool; tránh để transaction đang mở lan sang request khác. Một lỗi khi `close()` sau commit thành công cần được ghi nhận như lỗi dọn tài nguyên, **không được đảo nhãn kết quả giao dịch đã xác nhận**.
+With connection pools, ensure connections are returned clean per pool contracts; avoid leaking an open transaction to another request. An error during `close()` after a successful commit should be recorded as a resource-cleanup failure, **never changing the label of a confirmed transaction outcome**.
 
-### 7.2. Spring `@Transactional` và sự giới hạn của rollback tự động
+### 7.2. Spring `@Transactional` and Limits of Automatic Rollback
 
 ```java
 @Transactional
 public OrderReceipt placeOrder(CreateOrderCommand command) {
-    // Lưu order và outbox trong cùng transaction.
-    // Khi method trả về, transaction interceptor mới thực hiện commit.
+    // Save order and outbox in the same transaction.
+    // When the method returns, the transaction interceptor performs commit.
     return orderRepository.saveWithOutbox(command);
 }
 ```
 
-Trong mô hình transaction quản lý bằng proxy của Spring, **commit thường diễn ra sau khi thân method trả về**, trong transaction interceptor. Vì vậy, `try/catch` nằm *bên trong* `placeOrder` không nhất thiết bắt được lỗi xảy ra khi interceptor commit. Tầng gọi bên ngoài ranh giới proxy có thể nhận ngoại lệ commit và cần đánh giá kết quả của thao tác theo operation ID.
+In Spring's proxy-managed transaction model, **commit usually happens after the method body returns**, inside the transaction interceptor. Consequently, a `try/catch` *inside* `placeOrder` will not catch exceptions thrown when the interceptor commits. Callers outside the proxy boundary receive the commit exception and must evaluate the operation's outcome by operation ID.
 
-Theo mặc định phổ biến của Spring, `RuntimeException` và `Error` đánh dấu rollback, còn checked exception không luôn gây rollback nếu chưa cấu hình `rollbackFor` hoặc quy tắc tương ứng. Rollback cũng có thể được đánh dấu do một phương thức con thất bại và dẫn đến `UnexpectedRollbackException` khi tầng ngoài cố commit. Hãy kiểm tra transaction manager đang dùng, propagation, các lời gọi qua proxy và cấu hình rollback thực tế.
+Under Spring's common defaults, `RuntimeException` and `Error` mark rollback, whereas checked exceptions do not always trigger rollback unless `rollbackFor` or equivalent rules are configured. Rollback can also be marked by a failing child method, resulting in `UnexpectedRollbackException` when the outer layer attempts to commit. Verify your active transaction manager, propagation, proxy calls, and actual rollback configuration.
 
-Không gọi dịch vụ thanh toán bên ngoài, gửi email hay publish trực tiếp tới broker rồi trông chờ `@Transactional` rollback tác dụng đó khi SQL thất bại. Khi cần kết nối thế giới ngoài DB, dùng outbox và idempotency hoặc một giao thức điều phối phù hợp.
+Do not call external payment services, send emails, or publish directly to a broker expecting `@Transactional` to roll back those effects if SQL fails. When connecting to the world outside the DB, use an outbox and idempotency or an appropriate coordination protocol.
 
-## 8. Transactional outbox và xử lý lỗi bên ngoài DB
+## 8. Transactional Outbox and Handling Errors Outside the DB
 
-Vấn đề **dual write** xuất hiện khi ứng dụng cố ghi DB và publish sự kiện thành hai thao tác độc lập:
+The **dual write** problem arises when an application attempts to write to a DB and publish an event as two independent operations:
 
 ```text
-Trường hợp A: ghi DB thành công -> crash trước khi publish -> thiếu sự kiện
-Trường hợp B: publish thành công -> DB rollback -> sự kiện không có dữ liệu gốc
+Case A: DB write succeeds -> crash before publish -> missing event
+Case B: publish succeeds -> DB rolls back -> event has no source data
 ```
 
-**Transactional outbox** giải quyết khoảng trống giữa dữ liệu nghiệp vụ và *ý định phát sự kiện* bằng cách lưu cả hai trong một transaction của DB:
+**Transactional outbox** bridges the gap between business data and *intent to emit an event* by storing both in a single DB transaction:
 
 ```mermaid
 flowchart LR
@@ -402,58 +402,58 @@ flowchart LR
     G --> H[Inbox/dedupe key]
 ```
 
-Worker có thể gặp lỗi sau khi broker nhận thông điệp nhưng trước khi cập nhật `published_at`; lúc khởi động lại, nó có thể **phát cùng sự kiện lần nữa**. Do đó outbox thường mang tính *at-least-once*, và consumer cần xử lý lặp bằng `event_id` hoặc `operation_id` có ràng buộc duy nhất trong transaction của consumer.
+The worker can fail after the broker receives the message and before updating `published_at`; on restart, it may **re-emit the same event**. Therefore, outboxes typically provide *at-least-once* delivery, and consumers must handle duplicates via `event_id` or `operation_id` with a unique constraint inside the consumer's transaction.
 
-Ngay cả khi consumer đã khử trùng lặp, nếu nó gọi một dịch vụ ngoài DB thì dịch vụ đó cũng cần cơ chế idempotency tương ứng. Không khẳng định "exactly once" xuyên nhiều hệ thống chỉ vì đã dùng outbox.
+Even if a consumer deduplicates, calling an external service outside the DB still requires matching idempotency on that target service. Never claim "exactly once" across multiple systems merely because an outbox is used.
 
-Tại ranh giới nghiệp vụ sau commit, hãy xác định rõ cái gì đã hoàn thành: `order persisted`, `event queued`, `event published`, `customer notified`. Mỗi mốc có bằng chứng và chính sách retry khác nhau. Trả HTTP 201 có thể phù hợp khi hợp đồng API là *đơn hàng đã được lưu*, không nhất thiết có nghĩa thông báo đã được gửi.
+At the post-commit business boundary, clearly define what is complete: `order persisted`, `event queued`, `event published`, `customer notified`. Each milestone has different evidence and retry policies. Returning HTTP 201 may fit when the API contract means *the order has been saved*, not necessarily that the notification was already sent.
 
-## 9. Bảng quyết định khi gặp lỗi
+## 9. Decision Table When Errors Occur
 
-| Tình huống | Kết luận có thể đưa ra | Hành động đề xuất |
+| Scenario | Conclusion That Can Be Drawn | Recommended Action |
 |---|---|---|
-| Java kiểm tra dữ liệu và dừng trước khi gọi SQL | Không có giao dịch ghi từ thao tác này | Trả lỗi đầu vào; không retry tự động |
-| SQL vi phạm `CHECK`/`FOREIGN KEY` trước commit | Transaction hiện tại chưa commit | Rollback; sửa dữ liệu hoặc quy tắc nghiệp vụ |
-| Deadlock/serialization failure đã được DB xác nhận hủy giao dịch | Lần thử đó không commit | Retry **toàn bộ transaction** có giới hạn, giữ cùng operation ID |
-| DB phản hồi rõ lỗi ràng buộc tại `COMMIT` | Giao dịch bị từ chối | Không xem là đã commit; xử lý lỗi gốc |
-| `commit()` timeout/mất kết nối, không nhận xác nhận | **UNKNOWN** | Không tạo operation ID mới; đối soát bằng khóa idempotency và trạng thái authoritative |
-| `commit()` trả thành công, sau đó ghi response lỗi | Đã commit theo hợp đồng độ bền DB | Client retry cùng ID sẽ nhận lại kết quả đã lưu |
-| Commit thành công, phát sự kiện lỗi | Dữ liệu và outbox vẫn đã commit | Worker retry publish; consumer khử trùng lặp |
-| Commit thành công nhưng phát hiện dữ liệu nghiệp vụ cần hoàn tác | Giao dịch cũ đã hoàn tất | Tạo giao dịch bù trừ/audit; không gọi rollback cho giao dịch cũ |
+| Java validates data and stops before running SQL | No write transaction from this operation | Return input error; do not auto-retry |
+| SQL violates `CHECK`/`FOREIGN KEY` before commit | Current transaction did not commit | Roll back; fix data or business rules |
+| Deadlock/serialization failure aborted by DB | That attempt did not commit | Bounded retry of the **entire transaction**, keeping the same operation ID |
+| DB explicitly returns constraint error at `COMMIT` | Transaction rejected | Do not treat as committed; handle root cause |
+| `commit()` times out/drops connection, no confirmation received | **UNKNOWN** | Do not generate new operation ID; reconcile via idempotency key and authoritative state |
+| `commit()` returns success, then writing response fails | Committed per DB durability contract | Client retrying same ID receives the stored result |
+| Commit succeeds, event publishing fails | Data and outbox remain committed | Worker retries publish; consumer deduplicates |
+| Commit succeeds, then business data is found to need reversal | Old transaction is finished | Create compensating/audit transaction; do not call rollback on old transaction |
 
-Lưu ý: SQLSTATE và loại exception là **tín hiệu để phân loại**, không thay cho ngữ cảnh giao tiếp. Ví dụ PostgreSQL dùng lớp `08` cho lỗi kết nối, `40001` cho serialization failure, `40P01` cho deadlock, `23505` cho unique violation. Một lỗi kết nối xảy ra *trước khi gọi commit* và lỗi kết nối xảy ra *khi đang chờ phản hồi commit* có ý nghĩa rất khác nhau.
+Note: SQLSTATE and exception types are **signals for classification**, not substitutes for communication context. For example, PostgreSQL uses class `08` for connection errors, `40001` for serialization failure, `40P01` for deadlock, and `23505` for unique violation. A connection error occurring *before calling commit* and one occurring *while waiting for a commit reply* have very different meanings.
 
-## 10. Vận hành: làm sao truy vết và đối soát sau sự cố?
+## 10. Operations: How to Trace and Reconcile After an Incident?
 
-Hệ thống cần có dấu vết đủ để trả lời: "Yêu cầu logic nào đã xảy ra, giao dịch DB có dấu vết thành công không, và bước nào đang chờ tiếp tục?"
+The system must maintain enough audit trail to answer: "Which logical request occurred, does the DB transaction have a success trace, and which step is awaiting continuation?"
 
-**Gắn định danh xuyên suốt:** `operation_id` dùng cho idempotency; thêm `trace_id`/`request_id` để ghép log của API, repository, outbox và consumer. Đừng dùng `trace_id` tự sinh mới ở mỗi lần retry thay cho khóa idempotency nghiệp vụ.
+**Propagate identifiers end-to-end:** use `operation_id` for idempotency; add `trace_id`/`request_id` to correlate logs across API, repository, outbox, and consumer. Never use a freshly generated `trace_id` on each retry in place of a business idempotency key.
 
-**Đo các trạng thái khác nhau:** số lỗi trước commit, số commit không xác định, số giao dịch phải đối soát, độ trễ outbox, số lần retry, số sự kiện trùng và số giao dịch bù trừ. Log nguyên nhân exception và thời điểm tương đối với `COMMIT`, nhưng tránh ghi mật khẩu, token, PII hoặc toàn bộ payload nhạy cảm.
+**Measure distinct states:** pre-commit errors, indeterminate commits, transactions requiring reconciliation, outbox lag, retry counts, duplicate events, and compensating transactions. Log exception causes and timing relative to `COMMIT`, while avoiding logging passwords, tokens, PII, or full sensitive payloads.
 
-**Có đường xử lý sự cố:** người vận hành cần tra cứu theo operation ID, request hash, bản ghi nghiệp vụ và outbox; nhận diện kết quả `COMMITTED`, `NOT_COMMITTED` hay `UNKNOWN`; và có cơ chế tạm giữ, retry có kiểm soát hoặc chuyển xử lý thủ công. Với thao tác tiền hoặc tài sản, đối chiếu sổ cái/bản ghi bất biến và tuyệt đối không phát lại tác động chỉ vì một metric báo timeout.
+**Provide incident resolution paths:** operators need lookup by operation ID, request hash, business records, and outbox; identification of `COMMITTED`, `NOT_COMMITTED`, or `UNKNOWN` outcomes; and mechanisms to hold, retry under control, or escalate to manual handling. For money or asset operations, reconcile immutable ledgers/records and never replay effects solely because a metric reported a timeout.
 
-**Kiểm thử các cửa sổ lỗi:** giả lập lỗi ràng buộc trước commit; ràng buộc hoãn ở commit; ngắt kết nối khi chờ commit; crash ngay sau commit nhưng trước response; worker publish xong rồi crash trước khi đánh dấu đã gửi. Kiểm tra số hàng có cùng operation ID, bất biến số dư, khả năng đối soát và hiệu quả retry trên tải song song. Không thể tái hiện mọi lỗi mạng bằng một unit test đơn giản; dùng integration test và fault injection khi phù hợp.
+**Test failure windows:** simulate pre-commit constraint errors; deferred constraints at commit; connection drops while awaiting commit; crashes right after commit before response; worker publishing then crashing before marking sent. Verify row counts per operation ID, balance invariants, reconciliation capability, and retry effectiveness under concurrent load. Not all network faults can be reproduced in a simple unit test; use integration tests and fault injection where appropriate.
 
-## 11. Tình huống tổng hợp: thanh toán bị timeout
+## 11. Synthesis Scenario: Payment Times Out
 
-Một client gửi yêu cầu tạo thanh toán với `operation_id = A`, server ghi bản ghi thu tiền và outbox trong một transaction. Ngay lúc `commit()`, kết nối bị đứt; API trả trạng thái *chưa xác định* cho request đó. Client gửi lại cùng operation ID.
+A client submits a payment creation request with `operation_id = A`; the server inserts a payment record and an outbox entry in one transaction. Right at `commit()`, the connection drops; the API returns an *indeterminate* status for that request. The client resends the same operation ID.
 
-Luồng xử lý đúng:
+Correct handling flow:
 
-1. Tra cứu `A` từ nguồn dữ liệu có thẩm quyền, kiểm tra request hash và trạng thái; nếu bản ghi đã commit, trả kết quả trước đó.
-2. Nếu chưa quan sát thấy `A`, kiểm tra khả năng giao dịch đầu còn đang tiến hành hoặc failover/replication chưa ổn định; giữ thao tác ở trạng thái chờ đối soát khi chưa đủ bằng chứng.
-3. Nếu được phép thử ghi lại, **giữ nguyên `A`** và để ràng buộc duy nhất bảo vệ thao tác DB; với thanh toán bên ngoài DB cũng phải dùng khóa idempotency do nhà cung cấp hỗ trợ hoặc cơ chế đối soát riêng.
-4. Sau khi xác định kết quả, tiếp tục xử lý outbox và ghi nhận thông tin quan sát; không thực hiện lại thanh toán bằng ID mới một cách mù quáng.
+1. Look up `A` from the authoritative data source, checking request hash and status; if the record already committed, return the prior result.
+2. If `A` is not yet observed, check whether the initial transaction might still be in progress or failover/replication has not stabilized; keep the operation pending reconciliation while evidence is insufficient.
+3. If writing again is permitted, **preserve `A`** and let the unique constraint protect the DB write; for external payment providers, also use provider-supported idempotency keys or dedicated reconciliation mechanisms.
+4. Once the outcome is determined, continue outbox processing and record observability metrics; never blindly re-run payment with a new ID.
 
-Đối với hệ thống tạo đơn hàng thông thường, một retry tự động có thể chấp nhận được sau khi có thiết kế khử trùng lặp. Với chuyển tiền, thanh toán hoặc thay đổi không thể đảo ngược, việc đối soát và ngăn tác động lặp phải là một phần của **hợp đồng API và mô hình dữ liệu** ngay từ đầu.
+For standard order-creation systems, automated retries may be acceptable after deduplication design is in place. For transfers, payments, or irreversible changes, reconciliation and duplicate-effect prevention must be built into the **API contract and data model** from the start.
 
-## 12. Nguyên tắc cần nhớ
+## 12. Principles to Remember
 
-- **Trước commit:** có thể hủy giao dịch đang mở; đánh giá lỗi nghiệp vụ và khả năng retry toàn bộ transaction.
-- **Trong commit:** phân biệt lỗi DB xác nhận từ chối với lỗi mất xác nhận; `SQLException` không tự nói giao dịch đã commit hay chưa.
-- **Sau commit thành công:** không rollback được tác động đã commit; xử lý công việc còn lại bằng retry, outbox, idempotency hoặc giao dịch bù trừ.
-- **Ở mọi giai đoạn:** gắn một `operation_id` bền vững cho yêu cầu logic; đối soát khi kết quả không xác định và không phát lại tác dụng bên ngoài DB một cách mù quáng.
-- **Trong Java:** đặt ranh giới transaction rõ ràng, phân biệt lỗi SQL với lỗi kết nối, quản lý tài nguyên JDBC/Spring và kiểm chứng hành vi dưới sự cố thật.
+- **Before commit:** the open transaction can be discarded; evaluate business errors and whether the entire transaction can be retried.
+- **During commit:** distinguish explicit DB rejection from lost confirmation; `SQLException` alone does not tell whether the transaction committed.
+- **After a successful commit:** committed effects cannot be rolled back; handle remaining work via retries, outbox, idempotency, or compensating transactions.
+- **At every stage:** attach a durable `operation_id` to the logical request; reconcile when outcomes are indeterminate and never blindly replay side effects outside the DB.
+- **In Java:** establish clear transaction boundaries, distinguish SQL errors from connection errors, manage JDBC/Spring resources cleanly, and verify behavior under real faults.
 
-Xử lý lỗi giao dịch đúng nghĩa là giữ được **tính đúng đắn của nghiệp vụ khi ứng dụng không còn biết chắc điều gì đã xảy ra**. Commit là ranh giới quan trọng của persistence; thiết kế idempotency, cơ chế đối soát và khôi phục sau commit làm cho ranh giới đó trở nên an toàn trước timeout, lỗi mạng và sự cố tiến trình.
+Proper transaction error handling means preserving **business correctness when the application no longer knows for sure what happened**. Commit is a critical persistence boundary; idempotency design, reconciliation mechanisms, and post-commit recovery make that boundary resilient against timeouts, network failures, and process crashes.

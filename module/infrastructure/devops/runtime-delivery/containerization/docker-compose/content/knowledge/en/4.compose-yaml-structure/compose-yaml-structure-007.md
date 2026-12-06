@@ -1,29 +1,29 @@
-# Sử dụng YAML anchor, alias và extension field `x-*` để giảm lặp
+# Using YAML Anchors, Aliases, and `x-*` Extension Fields to Reduce Duplication
 
-## Mục tiêu và tình huống sử dụng
+## Objectives and Use Cases
 
-Trong chương **Cấu trúc Compose YAML** của module **DEVOPS_DOCKER_COMPOSE**, ta khai báo các `services`, `networks`, `volumes`, biến môi trường, healthcheck và phụ thuộc giữa nhiều container. Khi stack có nhiều service cùng dùng image, chính sách restart, biến môi trường hoặc logging, sao chép các đoạn YAML giống nhau dễ tạo ra lỗi: sửa một service nhưng quên các service còn lại.
+In the **Compose YAML Structure** chapter of the **DEVOPS_DOCKER_COMPOSE** module, we declare `services`, `networks`, `volumes`, environment variables, healthchecks, and multi-container dependencies. When a stack has multiple services sharing the same image, restart policy, environment variables, or logging configuration, copying identical YAML blocks easily introduces bugs: updating one service while forgetting the others.
 
-Compose hỗ trợ các tính năng tái sử dụng của YAML và **extension field** để giảm lặp trong **cùng một tệp Compose**. Bài này tập trung vào bốn ký hiệu:
+Compose supports YAML's reuse features and **extension fields** to reduce duplication within **the same Compose file**. This lesson focuses on four constructs:
 
-- `&ten`: khai báo **anchor** (đặt tên cho một giá trị hoặc khối YAML).
-- `*ten`: dùng **alias** để tham chiếu giá trị đã đặt anchor.
-- `<<: *ten`: **merge mapping**, chèn các cặp khóa–giá trị của mapping chung vào mapping hiện tại.
-- `x-...`: **extension field**, nơi lưu cấu hình phụ trợ được Compose chấp nhận nhưng không trực tiếp dùng làm cấu hình dịch vụ.
+- `&name`: declares an **anchor** (naming a YAML value or block).
+- `*name`: uses an **alias** to reference the anchored value.
+- `<<: *name`: **merge mapping**, inserting key–value pairs from a shared mapping into the current mapping.
+- `x-...`: **extension field**, a place to store auxiliary configuration accepted by Compose without directly serving as service configuration.
 
-Sau bài học, bạn sẽ biết cách viết cấu hình lặp một lần, cho từng service bổ sung hoặc ghi đè đúng phần cần thiết, kiểm tra YAML sau khi Compose xử lý và nhận diện các trường hợp cách dùng anchor gây hiểu nhầm.
+After this lesson, you will know how to write shared configuration once, add or override only what each service needs, inspect the YAML after Compose processes it, and recognize situations where anchor usage causes confusion.
 
-## 1. Phân biệt anchor, alias, merge và extension
+## 1. Distinguishing Anchors, Aliases, Merges, and Extensions
 
-| Thành phần | Cú pháp | Công dụng | Do ai xử lý? |
+| Element | Syntax | Purpose | Processed by? |
 | --- | --- | --- | --- |
-| Anchor | `&common` | Đặt tên cho một node YAML | YAML parser |
-| Alias | `*common` | Tái sử dụng node đã đặt tên | YAML parser |
-| Merge key | `<<: *common` | Nhập các khóa từ một **mapping** vào mapping khác | YAML parser với hỗ trợ merge |
-| Extension field | `x-common:` | Để cấu hình dùng chung ở vị trí hợp lệ, không tạo tài nguyên | Compose |
-| Service | `services.web:` | Định nghĩa container/service cần chạy | Compose |
+| Anchor | `&common` | Names a YAML node | YAML parser |
+| Alias | `*common` | Reuses a named node | YAML parser |
+| Merge key | `<<: *common` | Merges keys from one **mapping** into another mapping | YAML parser with merge support |
+| Extension field | `x-common:` | Holds shared configuration in a valid position without creating resources | Compose |
+| Service | `services.web:` | Defines a container/service to run | Compose |
 
-Ví dụ ngắn nhất:
+Shortest example:
 
 ~~~yaml
 x-common-env: &common-env
@@ -46,7 +46,7 @@ services:
       APP_ROLE: worker
 ~~~
 
-Ở đây, `x-common-env` chứa mapping môi trường dùng chung. `&common-env` đặt tên cho mapping đó. Mỗi service sử dụng `<<: *common-env` để nhận `APP_ENV`, `LOG_LEVEL`, rồi thêm `APP_ROLE` riêng. Sau khi xử lý merge, kết quả có ý nghĩa tương đương:
+Here, `x-common-env` holds the shared environment mapping. `&common-env` names that mapping. Each service uses `<<: *common-env` to inherit `APP_ENV` and `LOG_LEVEL`, then adds its own `APP_ROLE`. After merge processing, the result is semantically equivalent to:
 
 ~~~yaml
 services:
@@ -67,11 +67,11 @@ services:
       APP_ROLE: worker
 ~~~
 
-Ví dụ đầu gọn hơn khi có nhiều service hoặc nhiều trường chung. `x-common-env` **không phải một service**, không tạo container và không tự đưa biến vào container nào; chỉ những service thực sự tham chiếu `*common-env` mới nhận các giá trị này.
+The first example is cleaner when there are many services or shared fields. `x-common-env` **is not a service**, creates no containers, and does not automatically inject variables into any container; only services that explicitly reference `*common-env` receive these values.
 
-## 2. Anchor `&` và alias `*`: dùng lại nguyên giá trị
+## 2. Anchor `&` and Alias `*`: Reusing Values Verbatim
 
-Anchor được gắn vào **giá trị ở phía sau** ký hiệu `&`; alias `*ten` tham chiếu lại giá trị đó.
+An anchor is attached to **the value following** the `&` symbol; an alias `*name` references that value again.
 
 ~~~yaml
 x-app-image: &app-image "python:3.12-alpine"
@@ -86,7 +86,7 @@ services:
     command: ["python", "-c", "print('worker started')"]
 ~~~
 
-Cả hai service lấy cùng một chuỗi image, nên khi cần nâng phiên bản image bạn sửa một chỗ. Tương tự, alias có thể tái sử dụng cả mapping hoặc sequence:
+Both services use the same image string, so bumping the image version only requires editing one place. Similarly, an alias can reuse an entire mapping or sequence:
 
 ~~~yaml
 x-common-dns: &common-dns
@@ -100,19 +100,19 @@ services:
     dns: *common-dns
 ~~~
 
-Trong ví dụ DNS, `*common-dns` thay thế **toàn bộ** danh sách ở trường `dns`; đây là **tham chiếu nguyên sequence**, chưa phải thao tác ghép thêm phần tử.
+In the DNS example, `*common-dns` substitutes the **entire** list on the `dns` field; this is a **whole-sequence reference**, not an operation that appends items.
 
-Các quy tắc quan trọng:
+Important rules:
 
-1. Tên anchor viết liền sau ký hiệu `&` và tên alias viết liền sau `*`: `&env`, `*env`.
-2. Anchor phải được **định nghĩa trước khi alias sử dụng** trong cùng tài liệu YAML.
-3. Anchor và alias là tính năng YAML, không phải một kiểu biến có thể truy cập từ tiến trình trong container.
-4. Tên anchor chỉ có hiệu lực trong tài liệu YAML đang được phân tích; không thể tham chiếu trực tiếp một anchor từ tệp Compose khác.
-5. Compose giải quyết anchor/alias **trước nội suy biến môi trường**. Không dùng `${TEN_BIEN}` để động hóa **tên** anchor hoặc alias; biến môi trường vẫn có thể xuất hiện trong các giá trị YAML thông thường.
+1. The anchor name immediately follows `&`, and the alias name immediately follows `*`: `&env`, `*env`.
+2. An anchor must be **defined before an alias uses it** within the same YAML document.
+3. Anchors and aliases are YAML features, not variables accessible to processes inside containers.
+4. Anchor names are scoped only to the YAML document being parsed; you cannot directly reference an anchor from another Compose file.
+5. Compose resolves anchors/aliases **before environment variable interpolation**. Do not use `${VAR_NAME}` to dynamically construct anchor or alias **names**; environment variables can still appear inside ordinary YAML values.
 
-## 3. Merge `<<`: nhận mặc định và ghi đè theo service
+## 3. Merge `<<`: Inheriting Defaults and Overriding per Service
 
-Khi cần kế thừa một số thuộc tính nhưng đặt thêm thuộc tính riêng, dùng merge key `<<`.
+When you need to inherit several properties while adding service-specific properties, use the `<<` merge key.
 
 ~~~yaml
 x-common-service: &common-service
@@ -133,15 +133,15 @@ services:
     restart: "no"
 ~~~
 
-Sau merge:
+After merging:
 
-- `web` nhận `image`, `restart: unless-stopped`, `init: true`, rồi thêm `command` và `ports`.
-- `worker` cũng nhận `image` và `init`, nhưng **ghi đè** `restart` thành `"no"`.
-- `<<` hoạt động trên **các khóa cùng cấp** của mapping. Khóa được khai báo trực tiếp tại service có ưu tiên hơn khóa có cùng tên đến từ anchor.
+- `web` receives `image`, `restart: unless-stopped`, and `init: true`, plus `command` and `ports`.
+- `worker` also receives `image` and `init`, yet **overrides** `restart` to `"no"`.
+- `<<` operates on **keys at the same level** of the mapping. Keys declared directly on the service take precedence over identically named keys from the anchor.
 
-### Không có deep merge tự động cho mapping lồng nhau
+### No Automatic Deep Merge for Nested Mappings
 
-Đây là lỗi dễ gặp khi đưa `environment`, `healthcheck`, `labels` hoặc `depends_on` vào khối dùng chung.
+This is a common pitfall when putting `environment`, `healthcheck`, `labels`, or `depends_on` inside a shared block.
 
 ~~~yaml
 x-defaults: &defaults
@@ -158,9 +158,9 @@ services:
       APP_ROLE: worker
 ~~~
 
-**Kết quả:** `worker.environment` chỉ có `APP_ROLE: worker`; `APP_ENV` và `LOG_LEVEL` **không tự giữ lại**. Bởi vì merge ở cấp service nhìn thấy khóa `environment` do service tự khai báo và thay **toàn bộ giá trị mapping** được đưa vào từ `x-defaults`.
+**Result:** `worker.environment` only contains `APP_ROLE: worker`; `APP_ENV` and `LOG_LEVEL` **are not preserved**. Because merging at the service level sees the `environment` key declared on the service and replaces the **entire mapping value** brought in from `x-defaults`.
 
-Cách đúng khi muốn **thêm một biến mà vẫn giữ các biến chung** là đặt anchor riêng ở cấp mapping `environment` và merge ngay tại cấp đó:
+The right way when you want to **add a variable while keeping shared variables** is to place a separate anchor at the `environment` mapping level and merge right at that level:
 
 ~~~yaml
 x-env: &env
@@ -180,9 +180,9 @@ services:
       APP_ROLE: worker
 ~~~
 
-Kết quả môi trường cuối cùng gồm `APP_ENV`, `LOG_LEVEL`, `APP_ROLE`. Đây là **merge tường minh ở từng cấp**, không phải deep merge tự động.
+The final environment contains `APP_ENV`, `LOG_LEVEL`, and `APP_ROLE`. This is **explicit merging at each level**, not automatic deep merging.
 
-### Ghi đè một khóa trong mapping đã merge
+### Overriding a Key in a Merged Mapping
 
 ~~~yaml
 x-env: &env
@@ -198,11 +198,11 @@ services:
       LOG_LEVEL: debug
 ~~~
 
-`web` nhận `APP_ENV: development` và `LOG_LEVEL: debug`. Việc ghi đè khóa hiện ngay dưới `environment` giúp người đọc nhận ra ngoại lệ của service.
+`web` receives `APP_ENV: development` and `LOG_LEVEL: debug`. Placing the key override directly under `environment` helps readers spot the service's exception immediately.
 
-### Merge từ nhiều mapping
+### Merging from Multiple Mappings
 
-Compose chấp nhận cấu trúc merge nhiều nguồn:
+Compose accepts merging from multiple sources:
 
 ~~~yaml
 x-env-base: &env-base
@@ -221,18 +221,18 @@ services:
       APP_ROLE: web
 ~~~
 
-Nên thiết kế các mapping nguồn **không trùng khóa** để dễ đọc. Khi trùng khóa, thứ tự merge YAML có quy tắc ưu tiên riêng; các khóa khai báo trực tiếp tại service vẫn có ưu tiên cao nhất. Nếu cấu hình phức tạp, xem kết quả `docker compose config` để xác nhận giá trị thực tế.
+Design source mappings with **non-overlapping keys** for readability. When keys overlap, YAML merge order follows specific precedence rules; keys declared directly on the service always have the highest priority. For complex configurations, inspect `docker compose config` output to confirm the effective values.
 
-## 4. Giới hạn: merge chỉ áp dụng cho mapping, không ghép list
+## 4. Limitation: Merge Applies Only to Mappings, Not List Concatenation
 
-YAML có hai kiểu cấu trúc chính:
+YAML has two primary collection types:
 
-- **Mapping:** các cặp `KEY: value`, ví dụ `environment: { LOG_LEVEL: info }`.
-- **Sequence:** danh sách có dấu `-`, ví dụ `ports: ["8080:80"]`.
+- **Mapping:** `KEY: value` pairs, e.g., `environment: { LOG_LEVEL: info }`.
+- **Sequence:** `-`-prefixed lists, e.g., `ports: ["8080:80"]`.
 
-**`<<` chỉ merge mapping.** Không thể dùng `<<` để tự nối các phần tử của `ports`, `volumes`, `command`, `dns` hoặc các danh sách khác.
+**`<<` only merges mappings.** You cannot use `<<` to automatically append elements to `ports`, `volumes`, `command`, `dns`, or other lists.
 
-Ví dụ không hợp lệ về ý định ghép danh sách:
+Invalid attempt at concatenating lists:
 
 ~~~yaml
 x-common-ports: &common-ports
@@ -242,11 +242,11 @@ services:
   web:
     image: nginx:alpine
     ports:
-      <<: *common-ports  # Sai: ports phải là sequence, << không ghép list
+      <<: *common-ports  # Wrong: ports must be a sequence, << does not merge lists
       - "8443:443"
 ~~~
 
-Kể cả khi bạn có thể dùng alias để **thay nguyên danh sách**:
+Even though you can use an alias to **substitute an entire list**:
 
 ~~~yaml
 x-common-dns: &common-dns
@@ -259,15 +259,15 @@ services:
     dns: *common-dns
 ~~~
 
-bạn vẫn không thể viết `dns: [*common-dns, 9.9.9.9]` để tự động trải phẳng danh sách: alias nằm trong một sequence khác, dẫn đến **sequence lồng nhau**, không đúng loại mà trường `dns` cần.
+you still cannot write `dns: [*common-dns, 9.9.9.9]` to flatten lists automatically: the alias sits inside another sequence, resulting in a **nested sequence**, which is not the type `dns` expects.
 
-Tùy yêu cầu, có thể khai báo từng list rõ ràng ở service hoặc dùng cơ chế **hợp nhất nhiều Compose file** (ví dụ `-f compose.yaml -f compose.dev.yaml`). Cơ chế hợp nhất nhiều file có quy tắc riêng của Compose, **khác** hoàn toàn với YAML merge key `<<`.
+Depending on your requirements, declare each list explicitly on the service or use Compose's **multi-file merge** mechanism (e.g., `-f compose.yaml -f compose.dev.yaml`). Multi-file merging follows Compose's own rules, which are **completely different** from the YAML merge key `<<`.
 
-**Lưu ý riêng về `environment`:** trường này chấp nhận cả dạng mapping (`FOO: bar`) và dạng danh sách (`- FOO=bar`). Muốn dùng `<<` để thừa kế từng biến, hãy chọn **dạng mapping**, không dùng dạng danh sách.
+**Special note on `environment`:** this field accepts both mapping form (`FOO: bar`) and list form (`- FOO=bar`). To use `<<` for inheriting individual variables, choose the **mapping form**, not the list form.
 
-## 5. Extension field `x-*`: nơi đặt các mảnh cấu hình tái sử dụng
+## 5. `x-*` Extension Fields: Where Reusable Configuration Fragments Live
 
-Trong Compose, các khóa không được nhận diện thường gây lỗi kiểm tra cấu hình. Riêng những khóa có tiền tố **`x-`** được phép dùng làm extension field, ở cấp trên cùng hoặc ở những vị trí phù hợp trong cấu trúc Compose. Compose **bỏ qua chính các field này** khi diễn giải cấu hình ứng dụng.
+In Compose, unrecognized keys normally trigger configuration validation errors. Keys prefixed with **`x-`** are permitted as extension fields at the top level or at supported positions in the Compose structure. Compose **ignores these fields themselves** when interpreting application configuration.
 
 ~~~yaml
 x-team-owner: platform-team
@@ -279,41 +279,41 @@ services:
   web:
     <<: *app-defaults
     image: nginx:alpine
-    x-documentation: "Phục vụ giao diện dev"
+    x-documentation: "Serves dev UI"
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `x-team-owner` và `x-documentation` là metadata tùy ý, không tự làm thay đổi hành vi container.
-- `x-app-defaults` là nơi lưu mapping chung. Vì `web` **chủ động** đưa `*app-defaults` vào bằng `<<`, `restart` và `init` trở thành thuộc tính thực của `web`.
-- Nếu chỉ khai báo `x-app-defaults` mà **không có service nào tham chiếu**, chính sách restart sẽ không tự áp dụng cho service nào cả.
+- `x-team-owner` and `x-documentation` are arbitrary metadata that do not alter container behavior on their own.
+- `x-app-defaults` holds a shared mapping. Because `web` **explicitly** pulls in `*app-defaults` via `<<`, `restart` and `init` become real properties of `web`.
+- If `x-app-defaults` is declared without **any service referencing it**, the restart policy is not automatically applied to any service.
 
-Cách đặt tên giúp file dễ đọc là `x-app-env`, `x-common-service`, `x-logging`, `x-healthcheck-redis`. Đây là tên do nhóm dự án tự chọn, **không phải khóa cấu hình Compose có tác dụng riêng**.
+Helpful naming conventions include `x-app-env`, `x-common-service`, `x-logging`, and `x-healthcheck-redis`. These are names chosen by your team, **not Compose configuration keys with built-in behavior**.
 
-Có thể dùng extension field cho metadata của công cụ ngoài Docker, nhưng cần kiểm tra tài liệu của công cụ đó trước khi dựa vào chúng. Với Docker Compose thuần, `x-*` không phải nơi khai báo thay thế cho `secrets`, `volumes` hay `networks`.
+Extension fields can hold metadata for external tools, though you should check that tool's documentation before relying on them. In plain Docker Compose, `x-*` is not a substitute declaration site for `secrets`, `volumes`, or `networks`.
 
-## 6. Bài thực hành đầy đủ: web, worker, cache dùng chung cấu hình
+## 6. Full Lab: `web`, `worker`, and `cache` Sharing Configuration
 
-Mục tiêu của lab là dựng stack có **3 service**, mặc định mạng nội bộ của Compose, named volume, biến môi trường và healthcheck:
+The goal of this lab is to run a **3-service** stack with Compose's default internal network, a named volume, environment variables, and a healthcheck:
 
-- `web` chạy HTTP server thử nghiệm bằng Python.
-- `worker` chạy tiến trình nền và in thông tin từ biến môi trường.
-- `cache` chạy Redis có healthcheck và lưu dữ liệu trong named volume.
+- `web` runs a test HTTP server using Python.
+- `worker` runs a background process and prints information from environment variables.
+- `cache` runs Redis with a healthcheck and stores data in a named volume.
 
-`web` và `worker` chia sẻ image, restart policy và `depends_on`, nhưng có `command`, `APP_ROLE` và `LOG_LEVEL` riêng. Không cần tạo Dockerfile hay viết mã ứng dụng ngoài tệp Compose.
+`web` and `worker` share the image, restart policy, and `depends_on`, while having separate `command`, `APP_ROLE`, and `LOG_LEVEL` settings. No Dockerfile or external application code is needed outside the Compose file.
 
-### Bước 1: Tạo tệp `compose.yaml`
+### Step 1: Create `compose.yaml`
 
 ~~~yaml
 name: compose-anchor-lab
 
-# Mapping biến môi trường dùng chung.
+# Shared environment variable mapping.
 x-app-env: &app-env
   APP_ENV: development
   CACHE_HOST: cache
   LOG_LEVEL: info
 
-# Các thuộc tính dùng chung cho web và worker.
+# Properties shared by web and worker.
 x-app-defaults: &app-defaults
   image: python:3.12-alpine
   restart: unless-stopped
@@ -321,7 +321,7 @@ x-app-defaults: &app-defaults
     cache:
       condition: service_healthy
 
-# Mảnh cấu hình healthcheck.
+# Healthcheck configuration fragment.
 x-redis-health: &redis-health
   test: ["CMD", "redis-cli", "ping"]
   interval: 5s
@@ -361,11 +361,11 @@ volumes:
   cache_data:
 ~~~
 
-Trong YAML trên, các mảnh `x-*` nằm **trước** `services:` để các alias được định nghĩa trước khi sử dụng. Điều này không có nghĩa extension phải luôn đặt đầu file, nhưng cách bố trí đó dễ đọc và tránh lỗi chưa định nghĩa anchor.
+In the YAML above, the `x-*` fragments appear **before** `services:` so that anchors are defined before they are used. This does not mean extensions must always go at the top of a file, but this layout is easy to read and avoids undefined-anchor errors.
 
-### Bước 2: Kiểm tra và xem kết quả mở rộng
+### Step 2: Validate and Inspect the Expanded Result
 
-Đảm bảo Docker Engine đang chạy và Compose khả dụng:
+Ensure Docker Engine is running and Compose is available:
 
 ~~~bash
 docker compose version
@@ -374,19 +374,19 @@ docker compose config
 docker compose config --services
 ~~~
 
-`config --quiet` kiểm tra cấu hình, còn `config` in cấu hình đã được Compose phân tích và chuẩn hóa. Hãy tìm:
+`config --quiet` validates the configuration, while `config` prints the configuration parsed and normalized by Compose. Look for:
 
-| Service | Giá trị cần nhìn thấy trong cấu hình đã phân tích |
+| Service | Values to verify in the parsed configuration |
 | --- | --- |
 | `web` | `image: python:3.12-alpine`, `restart: unless-stopped`, `CACHE_HOST: cache`, `APP_ROLE: web`, `LOG_LEVEL: debug` |
-| `worker` | Cùng image và restart policy, `APP_ROLE: worker`, `LOG_LEVEL: info` |
-| `cache` | Image Redis, `healthcheck.test` dùng `redis-cli ping`, volume `cache_data` |
+| `worker` | Same image and restart policy, `APP_ROLE: worker`, `LOG_LEVEL: info` |
+| `cache` | Redis image, `healthcheck.test` using `redis-cli ping`, volume `cache_data` |
 
-Lệnh `config --services` liệt kê **ba service `web`, `worker`, `cache`**. Không có service tên `x-app-env` hay `x-app-defaults`, vì các khóa đó chỉ là extension field.
+`config --services` lists **three services: `web`, `worker`, `cache`**. There are no services named `x-app-env` or `x-app-defaults`, because those keys are purely extension fields.
 
-**Giới hạn của kiểm tra:** `docker compose config` xác thực cấu trúc và nội suy giá trị, nhưng không kiểm tra cổng host có trống, image có tải được hoặc ứng dụng có chạy khỏe hay không. Với dữ liệu nhạy cảm, không dán đầu ra `config` lên nơi công khai vì có thể chứa giá trị môi trường đã được nội suy.
+**Validation limits:** `docker compose config` validates structure and variable interpolation, yet does not verify whether host ports are free, images can be pulled, or applications run cleanly. With sensitive data, never paste `config` output publicly because it may include interpolated environment values.
 
-### Bước 3: Khởi động và quan sát
+### Step 3: Start and Observe
 
 ~~~bash
 docker compose up -d
@@ -399,20 +399,20 @@ docker compose exec worker printenv CACHE_HOST
 docker compose exec cache redis-cli PING
 ~~~
 
-Kết quả kỳ vọng:
+Expected results:
 
-- Log `worker` có dòng bắt đầu bằng `worker ready, cache=cache`.
-- `web` có `LOG_LEVEL=debug` và `APP_ROLE=web`.
-- `worker` có `LOG_LEVEL=info` và `CACHE_HOST=cache`.
-- Redis trả `PONG`, sau đó `web` và `worker` được Compose khởi động khi `cache` đạt trạng thái healthy theo điều kiện `depends_on`.
+- `worker` logs include a line starting with `worker ready, cache=cache`.
+- `web` has `LOG_LEVEL=debug` and `APP_ROLE=web`.
+- `worker` has `LOG_LEVEL=info` and `CACHE_HOST=cache`.
+- Redis responds `PONG`, after which Compose starts `web` and `worker` once `cache` reaches the healthy state per `depends_on`.
 
-Trong trình duyệt, `http://localhost:8088` có thể hiển thị trang liệt kê thư mục trống do HTTP server của Python phục vụ `/tmp`. Cổng 8088 cần chưa bị ứng dụng khác chiếm; nếu đã sử dụng, đổi vế trái trong `"8088:8080"` thành cổng trống.
+In a browser, `http://localhost:8088` may display an empty directory listing served by Python's HTTP server from `/tmp`. Port 8088 must be free; if already in use, change the left side of `"8088:8080"` to an available port.
 
-**Giới hạn ví dụ:** `CACHE_HOST=cache` là cấu hình hostname trên network Compose; `worker` trong lab chỉ in biến này, chưa chứa mã kết nối và đọc/ghi Redis. Healthcheck của Redis chứng minh Redis trả lời `PING`, không chứng minh một ứng dụng bất kỳ đã thực hiện thành công mọi nghiệp vụ với cache.
+**Example scope:** `CACHE_HOST=cache` is the hostname configured on the Compose network; `worker` in this lab only prints that variable and does not yet include code to connect to or read/write Redis. Redis's healthcheck proves Redis responds to `PING`, not that an application successfully performs business operations against the cache.
 
-### Bước 4: Thử ghi đè một biến để thấy hiệu quả merge
+### Step 4: Try Overriding a Variable to See Merge Behavior
 
-Sửa trong service `worker`:
+Edit service `worker`:
 
 ~~~yaml
 environment:
@@ -421,7 +421,7 @@ environment:
   LOG_LEVEL: warning
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose config
@@ -430,25 +430,25 @@ docker compose exec worker printenv LOG_LEVEL
 docker compose exec web printenv LOG_LEVEL
 ~~~
 
-Kết quả mong đợi là `worker` nhận `warning` còn `web` giữ `debug`. Các biến khác vẫn được nhận từ anchor chung. Khi sửa cấu hình, `docker compose up -d` sẽ tạo lại container cần thiết để áp dụng thay đổi; `docker compose start` không thay thế bước này.
+The expected result is `worker` receives `warning` while `web` keeps `debug`. Other variables are still inherited from the shared anchor. When configuration changes, `docker compose up -d` recreates the necessary container to apply the update; `docker compose start` does not replace this step.
 
-### Bước 5: Dọn tài nguyên lab
+### Step 5: Clean Up Lab Resources
 
 ~~~bash
 docker compose down
 ~~~
 
-`down` gỡ container/network của project nhưng giữ named volume `cache_data`. Chỉ nếu **chắc chắn không cần dữ liệu thí nghiệm**, dùng:
+`down` removes the project's containers and networks while preserving the named volume `cache_data`. Only if you are **sure you no longer need the experimental data**, run:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-`-v` còn xóa named volume do project quản lý. Tùy tình trạng container, thao tác thứ hai có thể không còn gì cần xóa ngoài volume; với stack thực tế cần xác nhận project và dữ liệu trước khi chạy.
+`-v` also deletes named volumes managed by the project. Depending on container state, the second command may have nothing left to remove besides the volume; for real stacks, confirm the project and data before running it.
 
-## 7. Ba tình huống thường gây lỗi
+## 7. Three Common Error Scenarios
 
-### Tình huống A: Alias dùng trước anchor
+### Scenario A: Alias Used Before Anchor
 
 ~~~yaml
 services:
@@ -458,9 +458,9 @@ services:
 x-app-image: &app-image "nginx:alpine"
 ~~~
 
-YAML parser sẽ báo alias chưa được định nghĩa. Đặt `x-app-image` **trước** `services`, hoặc định nghĩa anchor ở một nơi xuất hiện trước alias.
+The YAML parser will report an undefined alias. Place `x-app-image` **before** `services`, or define the anchor at a position that precedes the alias.
 
-### Tình huống B: Ghi đè một mapping lồng nhau làm mất cấu hình
+### Scenario B: Overwriting a Nested Mapping Drops Shared Config
 
 ~~~yaml
 x-service: &service
@@ -477,69 +477,69 @@ services:
       APP_ROLE: worker
 ~~~
 
-`worker` **không còn** `APP_ENV` và `LOG_LEVEL`. Cần anchor riêng cho `environment` và merge bằng `<<: *env` **bên trong** `environment`, như ở phần 3.
+`worker` **loses** `APP_ENV` and `LOG_LEVEL`. Define a separate anchor for `environment` and merge with `<<: *env` **inside** `environment`, as shown in section 3.
 
-### Tình huống C: Muốn dùng anchor xuyên hai file Compose
+### Scenario C: Trying to Use an Anchor Across Two Compose Files
 
-Giả sử `compose.yaml` khai báo:
+Suppose `compose.yaml` declares:
 
 ~~~yaml
 x-app-common: &app-common
   restart: unless-stopped
 ~~~
 
-Bạn **không thể** ở file `compose.dev.yaml` viết:
+You **cannot** write in `compose.dev.yaml`:
 
 ~~~yaml
 services:
   web:
-    <<: *app-common  # Alias không tồn tại trong tài liệu YAML này
+    <<: *app-common  # Alias does not exist in this YAML document
 ~~~
 
-Kể cả khi chạy `docker compose -f compose.yaml -f compose.dev.yaml config`, Compose vẫn phải phân tích YAML của từng tệp, nên alias của một tệp không tự xuất hiện trong tệp còn lại. Nếu cần tái sử dụng **giữa nhiều file**, hãy tìm hiểu `-f` để hợp nhất model Compose hoặc `extends`/`include` theo trường hợp sử dụng. **Đừng đồng nhất** merge mapping của YAML (`<<`) với merge nhiều file do Compose thực hiện.
+Even when running `docker compose -f compose.yaml -f compose.dev.yaml config`, Compose still parses each file's YAML individually, so an anchor from one file does not exist inside the other. To reuse configuration **across multiple files**, look into `-f` for merging Compose models or `extends`/`include` depending on your use case. **Do not conflate** YAML mapping merge (`<<`) with Compose multi-file merging.
 
-## 8. Checklist khi thiết kế cấu hình tái sử dụng
+## 8. Checklist When Designing Reusable Configurations
 
-| Cần kiểm tra | Cách xử lý |
+| What to check | How to handle it |
 | --- | --- |
-| Khối nào thật sự lặp lại? | Chỉ đưa những thuộc tính giống nhau, ổn định vào `x-* &anchor`. |
-| Khối dùng chung là mapping hay sequence? | Dùng `<<` cho mapping; dùng alias nguyên khối cho sequence. |
-| Service có ghi đè `environment`, `healthcheck`, `labels`? | Nhớ YAML merge ở cấp cha chỉ ghi đè nguyên khóa; muốn thêm khóa con phải merge bên trong mapping con. |
-| Có đặt anchor trước alias? | Đặt mảnh chung ở đầu file hoặc trước nơi được dùng. |
-| Có đặt alias trong file khác? | Không tham chiếu xuyên file; dùng cơ chế nhiều-file Compose thích hợp. |
-| Có nhầm extension thành cấu hình thực? | `x-*` không có hiệu lực nếu không được tham chiếu vào trường Compose hợp lệ. |
-| Có giá trị `${VAR}` trong khối chung? | Nội suy vẫn diễn ra trên giá trị; kiểm tra biến trước khi `up`. |
-| Có dùng `x-*` để cất mật khẩu thật? | Không; `x-*` không mã hóa và không phải secret store. Ưu tiên cơ chế `secrets` và quản lý bí mật phù hợp. |
-| Có quá nhiều tầng alias khiến khó đọc? | Giữ các fragment nhỏ, tên rõ nghĩa, ghi chú khi cần; xem kết quả `docker compose config`. |
+| Which blocks truly repeat? | Put only identical, stable properties into `x-* &anchor`. |
+| Is the shared block a mapping or a sequence? | Use `<<` for mappings; use a whole-node alias for sequences. |
+| Does a service override `environment`, `healthcheck`, or `labels`? | Remember parent-level YAML merge replaces the whole key; to add child keys, merge inside the child mapping. |
+| Are anchors placed before aliases? | Put shared fragments at the top of the file or before where they are used. |
+| Are aliases referenced from another file? | Do not reference across files; use appropriate Compose multi-file mechanisms. |
+| Are extensions mistaken for active config? | `x-*` has no effect unless referenced by a valid Compose field. |
+| Are there `${VAR}` values inside shared blocks? | Interpolation still runs on values; check variables before `up`. |
+| Is `x-*` used to store real passwords? | No; `x-*` is not encrypted and is not a secret store. Prefer `secrets` and proper secret management. |
+| Are too many alias layers hurting readability? | Keep fragments small, name them clearly, comment where needed, and verify with `docker compose config`. |
 
-Một vài lưu ý bổ sung về YAML:
+A few extra YAML reminders:
 
-- Với biến môi trường dạng mapping, giá trị như `true`, `false`, `yes`, `no` nên được đặt trong dấu nháy khi muốn chúng là **chuỗi**, ví dụ `FEATURE_ENABLED: "true"`.
-- Các giá trị `${VAR}` có thể nội suy từ môi trường shell hoặc `.env` theo quy tắc Compose, nhưng `.env` không tự tương đương trường `environment:` của service.
-- Tái sử dụng YAML chỉ giúp quản lý **cấu hình tĩnh**, không thay thế việc kiểm tra các image, network, phụ thuộc và healthcheck khi stack thực sự chạy.
+- In mapping-form environment variables, values such as `true`, `false`, `yes`, and `no` should be quoted when meant as **strings**, e.g., `FEATURE_ENABLED: "true"`.
+- `${VAR}` values can interpolate from the shell environment or `.env` per Compose rules, though `.env` is not automatically equivalent to a service's `environment:` field.
+- YAML reuse only manages **static configuration**; it does not replace checking images, networks, dependencies, and healthchecks when the stack actually runs.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1:** Vai trò của `x-app-defaults` là gì?  
-**Trả lời:** Là extension field chứa mảnh cấu hình; bản thân nó không tạo container. Khi service dùng `<<: *app-defaults`, các khóa trong mapping chung được áp dụng vào service.
+**Question 1:** What is the role of `x-app-defaults`?  
+**Answer:** It is an extension field holding a configuration fragment; by itself it creates no containers. When a service uses `<<: *app-defaults`, the keys from the shared mapping are applied to that service.
 
-**Câu 2:** `&base`, `*base` và `<<: *base` khác nhau thế nào?  
-**Trả lời:** `&base` đặt tên, `*base` dùng lại nguyên giá trị, còn `<<: *base` nhập các khóa của một mapping vào mapping hiện tại.
+**Question 2:** How do `&base`, `*base`, and `<<: *base` differ?  
+**Answer:** `&base` defines a name, `*base` reuses the entire value as-is, and `<<: *base` merges keys from a mapping into the current mapping.
 
-**Câu 3:** Service nhận `environment` mặc định từ anchor service, nhưng tự khai báo lại `environment`. Các biến cũ có tự giữ không?  
-**Trả lời:** Không. Đó là ghi đè nguyên khóa `environment`; cần merge riêng ở cấp mapping `environment` nếu muốn giữ các khóa cũ.
+**Question 3:** A service inherits default `environment` from a service anchor, yet declares its own `environment`. Are the inherited variables kept automatically?  
+**Answer:** No. That overwrites the entire `environment` key; you must merge separately inside the `environment` mapping to retain the shared keys.
 
-**Câu 4:** Có thể dùng `<<` để nối hai danh sách `ports` không?  
-**Trả lời:** Không. YAML merge key chỉ dùng cho mapping; alias có thể tái sử dụng **toàn bộ** sequence.
+**Question 4:** Can `<<` concatenate two `ports` lists?  
+**Answer:** No. The YAML merge key only works on mappings; an alias can only reuse an **entire** sequence.
 
-**Câu 5:** Có thể dùng `*common` trong `compose.dev.yaml` để trỏ đến `&common` khai báo trong `compose.yaml` không?  
-**Trả lời:** Không. Anchor/alias có phạm vi của tài liệu YAML; muốn tái sử dụng qua các file, dùng chức năng hợp nhất hoặc kế thừa của Compose.
+**Question 5:** Can `*common` in `compose.dev.yaml` point to `&common` declared in `compose.yaml`?  
+**Answer:** No. Anchors/aliases are scoped to a single YAML document; to share across files, use Compose's file merging or inheritance features.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Fragments: YAML anchors và aliases](https://docs.docker.com/reference/compose-file/fragments/): ký hiệu `&`, `*`, merge key và thứ tự nội suy.
-- Docker Docs — [Extensions `x-*`](https://docs.docker.com/reference/compose-file/extension/): nơi lưu cấu hình dùng chung, kết hợp anchor với extension.
-- Docker Docs — [Compose file reference](https://docs.docker.com/reference/compose-file/): cấu trúc `services`, `volumes`, `networks`, `secrets` và các thuộc tính.
-- Docker Docs — [Merge Compose files](https://docs.docker.com/reference/compose-file/merge/): cơ chế ghép **nhiều file**, tách biệt với YAML merge key.
-- Docker Docs — [Use multiple Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/): `-f`, `extends`, `include` theo nhu cầu.
-- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): xác minh cấu hình sau khi Compose phân tích.
+- Docker Docs — [Fragments: YAML anchors and aliases](https://docs.docker.com/reference/compose-file/fragments/): `&`, `*`, merge keys, and interpolation order.
+- Docker Docs — [Extensions `x-*`](https://docs.docker.com/reference/compose-file/extension/): storing shared configuration, combining anchors with extensions.
+- Docker Docs — [Compose file reference](https://docs.docker.com/reference/compose-file/): structure of `services`, `volumes`, `networks`, `secrets`, and properties.
+- Docker Docs — [Merge Compose files](https://docs.docker.com/reference/compose-file/merge/): **multi-file** merging mechanism, separate from YAML merge keys.
+- Docker Docs — [Use multiple Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/): `-f`, `extends`, and `include` as needed.
+- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): verifying configuration after Compose parses it.

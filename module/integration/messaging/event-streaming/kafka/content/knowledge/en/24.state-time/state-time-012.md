@@ -1,24 +1,24 @@
-# Reset ứng dụng Streams và hậu quả đối với dữ liệu, trạng thái
+# Resetting a Streams Application and Consequences for Data and State
 
-Reset một Kafka Streams application có thể khiến dữ liệu đầu vào được đọc lại, state store được dựng lại và output được ghi thêm lần nữa. Vì vậy, reset là một thao tác thay đổi trạng thái xử lý trên nhiều nơi: Kafka input topics, consumer offsets, internal topics, state directory cục bộ và các hệ thống downstream.
+Resetting a Kafka Streams application can cause input data to be re-read, state stores to be rebuilt, and outputs to be written again. Therefore, a reset is an operation that modifies processing state across multiple places: Kafka input topics, consumer offsets, internal topics, local state directories, and downstream systems.
 
-Không có một lệnh duy nhất xóa sạch mọi dấu vết của ứng dụng. Kafka Streams cung cấp công cụ reset offset và internal topics; local state trên từng máy phải được xử lý riêng; output topics và side effect bên ngoài cần kế hoạch riêng.
+There is no single command that wipes every trace of an application. Kafka Streams provides tools to reset offsets and internal topics; local state on each machine must be handled separately; output topics and external side effects require their own plans.
 
-Bài học này phân biệt restart thông thường, xóa local state, reset toàn bộ ứng dụng và đổi application ID. Sau đó, bài hướng dẫn chọn công cụ đúng theo rebalance protocol, đánh giá hậu quả đối với dữ liệu và thực hiện reset có kiểm soát.
+This lesson distinguishes between a normal restart, clearing local state, a full application reset, and changing the application ID. It then guides you through choosing the right tool by rebalance protocol, evaluating data consequences, and performing controlled resets.
 
-## 1. Reset Kafka Streams thực sự có nghĩa gì?
+## 1. What Does Resetting Kafka Streams Actually Mean?
 
-Kafka Streams application được nhận diện bằng application ID. Giá trị này được dùng làm consumer group ID, prefix của internal topics và thư mục con trong state directory. Tất cả instance của cùng một logical application phải dùng chung application ID.
+A Kafka Streams application is identified by its `application.id`. This value serves as the consumer group ID, the prefix for internal topics, and the subdirectory inside the state directory. All instances of the same logical application must share the same `application.id`.
 
-Một ứng dụng stateful thường sử dụng các tài nguyên sau:
+A stateful application typically uses the following resources:
 
-- **Input topics:** chứa event đầu vào mà topology đọc.
-- **Output topics:** chứa kết quả mà topology phát ra.
-- **Intermediate topics:** topic người dùng dùng làm điểm trung gian giữa các phần pipeline, nếu có.
-- **Internal topics:** changelog topics lưu thay đổi của state store và repartition topics dùng để phân vùng lại dữ liệu.
-- **Committed offsets:** vị trí xử lý đã xác nhận cho input partitions.
-- **Local state directory:** state store trên disk của từng instance, thường dùng RocksDB hoặc store implementation khác.
-- **External systems:** database, HTTP API, object storage hoặc dịch vụ khác mà processor có thể gọi.
+- **Input topics:** hold input events read by the topology.
+- **Output topics:** hold results emitted by the topology.
+- **Intermediate topics:** user-managed topics serving as intermediate hops between pipeline stages, if any.
+- **Internal topics:** changelog topics storing state store updates and repartition topics used to redistribute data.
+- **Committed offsets:** confirmed processing positions for input partitions.
+- **Local state directory:** state stores on each instance's disk, typically using RocksDB or another store implementation.
+- **External systems:** databases, HTTP APIs, object storage, or other services that processors may invoke.
 
 ~~~mermaid
 flowchart TB
@@ -33,55 +33,55 @@ flowchart TB
     I["Committed input offsets"] --> B
 ~~~
 
-Reset có thể tác động đến một số tài nguyên trong sơ đồ nhưng không tự động xóa tất cả. Trước khi chạy lệnh, phải xác định chính xác muốn thay đổi offset, state store, internal topics hay cả output.
+A reset can affect several resources in the diagram, yet it does not automatically wipe all of them. Before running any command, determine precisely whether you intend to change offsets, state stores, internal topics, or outputs as well.
 
-## 2. Phân biệt restart, local cleanup và full reset
+## 2. Distinguishing Restart, Local Cleanup, and Full Reset
 
-Các thao tác dưới đây có hậu quả khác nhau.
+The following operations have distinct consequences.
 
-| Thao tác | Input offsets | Internal topics | Local state | Output topics |
+| Operation | Input Offsets | Internal Topics | Local State | Output Topics |
 |---|---|---|---|---|
-| Restart process bình thường | Giữ nguyên | Giữ nguyên | Giữ lại và tiếp tục dùng | Giữ nguyên |
-| KafkaStreams.cleanUp() | Không reset | Giữ nguyên | Xóa local state của application | Giữ nguyên |
-| Application Reset Tool kiểu classic | Reset input offsets theo lựa chọn và xóa internal topics | Xóa | Không tự xóa | Không xóa |
-| Streams Groups CLI | Reset input offsets; có thể xóa internal topics khi được chỉ định | Tùy chọn | Không tự xóa | Không xóa |
-| Đổi application.id | Tạo group/resource namespace mới | Topic cũ còn tồn tại; app mới tạo topic riêng | Dùng thư mục state riêng | Giữ nguyên |
-| Xóa output topic thủ công | Không thay đổi | Không thay đổi | Không thay đổi | Topic được chọn bị xóa |
+| Normal process restart | Preserved | Preserved | Retained and reused | Preserved |
+| `KafkaStreams.cleanUp()` | Not reset | Preserved | Deletes application local state | Preserved |
+| Classic Application Reset Tool | Resets input offsets per option and deletes internal topics | Deleted | Not automatically deleted | Not deleted |
+| Streams Groups CLI | Resets input offsets; can delete internal topics when specified | Optional | Not automatically deleted | Not deleted |
+| Changing `application.id` | Creates new group/resource namespace | Old topics remain; new app creates its own topics | Uses separate state directory | Preserved |
+| Manual output topic deletion | Unchanged | Unchanged | Unchanged | Selected topic deleted |
 
-### 2.1. Restart thông thường
+### 2.1. Normal Restart
 
-Khi process dừng rồi khởi động lại với cùng application ID:
+When a process stops and restarts with the same `application.id`:
 
-- Kafka Streams đọc committed offsets hiện có.
-- Internal changelog và repartition topics vẫn tồn tại.
-- Local state store có thể được tái sử dụng.
-- Nếu local state không còn hoặc task được giao sang máy khác, state có thể được phục hồi từ changelog.
-- Output tiếp tục được ghi theo processing flow.
+- Kafka Streams reads existing committed offsets.
+- Internal changelog and repartition topics remain intact.
+- Local state stores can be reused.
+- If local state is missing or tasks move to another host, state can be restored from changelogs.
+- Output continues writing along the processing flow.
 
-Restart không phải reset. Đây là thao tác vận hành thường ngày khi deploy bản vá hoặc khởi động lại process.
+Restarting is not resetting. It is a routine operational action when deploying patches or bouncing processes.
 
-### 2.2. Chỉ xóa local state
+### 2.2. Deleting Only Local State
 
-KafkaStreams.cleanUp() xóa local state store trong state directory của application. Nó không reset committed input offsets và không xóa changelog topics trên broker.
+`KafkaStreams.cleanUp()` deletes the application's local state stores inside the state directory. It does not reset committed input offsets and does not delete changelog topics on brokers.
 
-Khi application chạy lại, state store có thể được restore từ changelog. Vì vậy, xóa local state thường làm tăng thời gian khởi động và state restoration, nhưng không có nghĩa toàn bộ input topic được đọc lại từ đầu.
+When the application runs again, state stores can be restored from changelogs. Consequently, deleting local state usually increases startup and state restoration time, yet does not mean input topics are re-read from the beginning.
 
-### 2.3. Reset toàn bộ trạng thái xử lý
+### 2.3. Resetting Full Processing State
 
-Một full reset thường cần phối hợp nhiều bước:
+A full reset usually requires coordinating multiple steps:
 
-1. Dừng tất cả application instances.
-2. Reset input offsets đến vị trí mong muốn.
-3. Xóa internal topics chứa state/repartition theo kế hoạch.
-4. Xóa local state directory trên tất cả máy hoặc volume đã chạy instance.
-5. Quyết định cách xử lý output topics và downstream consumers.
-6. Khởi động lại application và theo dõi quá trình rebuild.
+1. Stop all application instances.
+2. Reset input offsets to the desired position.
+3. Delete internal topics holding state/repartition data as planned.
+4. Delete local state directories across all hosts or volumes that ran instances.
+5. Decide how to handle output topics and downstream consumers.
+6. Restart the application and monitor the rebuild process.
 
-Nếu bỏ sót local state, application có thể dùng dữ liệu cục bộ cũ. Nếu xóa internal topics nhưng giữ input offsets ở vị trí hiện tại, state store sẽ được dựng lại chỉ từ các event mới sau vị trí đó, dẫn đến trạng thái không đầy đủ.
+Missing local state can leave the application using stale local data. Deleting internal topics while leaving input offsets at current positions will rebuild state stores only from new events arriving after that position, leading to incomplete state.
 
-## 3. application.id liên kết những tài nguyên nào?
+## 3. Which Resources Does `application.id` Tie Together?
 
-Ví dụ:
+Example:
 
 ~~~properties
 application.id=orders-enrichment-v1
@@ -89,193 +89,193 @@ bootstrap.servers=kafka-1:9092,kafka-2:9092
 state.dir=/var/lib/kafka-streams
 ~~~
 
-Với cấu hình trên, application ID được dùng làm:
+With this configuration, `application.id` serves as:
 
-- Consumer group ID để phối hợp xử lý.
-- Prefix cho client IDs mặc định.
-- Prefix cho tên internal topics.
-- Tên thư mục con dưới state.dir.
+- The consumer group ID coordinating processing.
+- The prefix for default client IDs.
+- The prefix for internal topic names.
+- The subdirectory name under `state.dir`.
 
-Các tài nguyên được tách biệt theo application ID. Nếu đổi ID thành orders-enrichment-v2, Kafka Streams xem đây là một logical application khác.
+Resources are isolated by `application.id`. Changing the ID to `orders-enrichment-v2` causes Kafka Streams to treat it as a separate logical application.
 
-Điều đó không xóa tài nguyên cũ. Internal topics có prefix orders-enrichment-v1 vẫn có thể nằm trên broker, output topic cũ vẫn tồn tại và state directory cũ có thể còn trên disk.
+Doing so does not delete old resources. Internal topics prefixed with `orders-enrichment-v1` can remain on brokers, old output topics remain, and old state directories may linger on disk.
 
-Khi đổi application ID, ứng dụng mới chưa có committed offsets. Kafka Streams mặc định dùng auto.offset.reset=earliest cho consumer nội bộ. Nếu input data vẫn còn, ứng dụng mới có thể đọc lại từ earliest available offset và phát lại kết quả. Đây là nguyên nhân phổ biến tạo output trùng sau khi đổi ID.
+Upon changing `application.id`, the new application has no committed offsets yet. Kafka Streams defaults to `auto.offset.reset=earliest` for its internal consumer. If input data remains, the new application may read from the earliest available offset and re-emit outputs. This is a common cause of duplicate outputs after an ID change.
 
-Chỉ đổi application ID khi muốn tạo một logical application riêng hoặc cần tách biệt state/topology theo một kế hoạch migration rõ ràng. Đừng dùng đổi ID như một lệnh reset đơn giản.
+Only change `application.id` when you intentionally want a separate logical application or need state/topology isolation under a clear migration plan. Do not use an ID change as a casual reset command.
 
-## 4. Hậu quả đối với input topics và offsets
+## 4. Consequences for Input Topics and Offsets
 
-Input topic chứa lịch sử event mà Streams application dùng để xây dựng kết quả và state.
+Input topics hold the event history Streams applications use to compute results and build state.
 
-### 4.1. Reset về earliest
+### 4.1. Resetting to Earliest
 
-Reset offset về earliest khiến application đọc lại từ offset sớm nhất còn tồn tại của mỗi partition.
+Resetting offsets to `earliest` makes the application re-read from the earliest remaining offset of each partition.
 
-Earliest available offset không nhất thiết bằng 0. Nếu retention đã xóa segment cũ, hoặc compaction đã loại bỏ phiên bản cũ của key, dữ liệu lịch sử có thể không còn đầy đủ.
+The earliest available offset is not necessarily `0`. If retention has purged older segments, or compaction has removed older key versions, historical data may no longer be complete.
 
-Ví dụ:
+Example:
 
-| Partition | Offset đầu tiên từng có | Earliest hiện tại | Latest |
+| Partition | First Ever Offset | Current Earliest | Latest |
 |---|---:|---:|---:|
 | 0 | 0 | 120 | 950 |
-| 1 | 0 | 85 | 1.120 |
+| 1 | 0 | 85 | 1,120 |
 | 2 | 0 | 210 | 870 |
 
-Reset về earliest sẽ bắt đầu từ 120, 85 và 210 tương ứng. Không thể dựng lại state cần event trước các offset này nếu không có bản lưu khác.
+Resetting to earliest starts from 120, 85, and 210 respectively. State requiring events prior to these offsets cannot be rebuilt without another archive.
 
-### 4.2. Reset về latest
+### 4.2. Resetting to Latest
 
-Reset về latest khiến application bỏ qua backlog hiện có và bắt đầu nhận record mới được ghi sau thời điểm reset.
+Resetting to `latest` skips existing backlogs and starts consuming only new records written after the reset.
 
-Cách này hữu ích khi cố ý bỏ lịch sử và chỉ xử lý event mới, nhưng có thể làm mất kết quả cần thiết cho aggregate hoặc bảng trạng thái. Nếu state store được tạo mới nhưng input offset ở cuối topic, state sẽ chỉ phản ánh event đến sau reset.
+This is useful when intentionally ignoring history and processing only new events, though it can omit data needed for aggregates or state tables. If state stores are recreated empty while input offsets point to the end of the topic, state reflects only post-reset events.
 
-### 4.3. Reset theo timestamp hoặc offset cụ thể
+### 4.3. Resetting to a Specific Timestamp or Offset
 
-Có thể chọn vị trí bắt đầu bằng:
+Starting positions can be chosen using:
 
 - Earliest available offset.
 - Latest offset.
-- Một offset cụ thể.
-- Timestamp cụ thể.
-- Một khoảng thời gian tính từ hiện tại.
-- Dịch offset hiện tại lên hoặc xuống.
-- File CSV chứa offset theo partition.
+- An explicit offset.
+- An explicit timestamp.
+- A duration relative to now.
+- Shifting current offsets forward or backward.
+- A CSV file mapping offsets per partition.
 
-Chỉ chọn một chiến lược offset trong một lần reset. Trước khi áp dụng, kiểm tra từng partition để bảo đảm không có partition bắt đầu quá muộn hoặc quá sớm so với yêu cầu nghiệp vụ.
+Select only one offset strategy per reset execution. Before applying, inspect each partition to verify no partition starts too late or too early for business requirements.
 
-### 4.4. Retention và compaction giới hạn khả năng replay
+### 4.4. Retention and Compaction Bound Replayability
 
-Reset offset không khôi phục dữ liệu đã bị Kafka xóa.
+Resetting offsets does not recover data already deleted by Kafka.
 
-Với topic retention theo thời gian/kích thước, event cũ có thể đã bị xóa. Với topic compacted, nhiều phiên bản cũ của cùng key có thể đã được loại bỏ; dữ liệu còn lại thường đại diện trạng thái mới nhất theo key, không phải toàn bộ lịch sử thay đổi.
+On time/size-retained topics, older events may already be purged. On compacted topics, older versions of a key may have been removed; remaining data typically reflects the latest state per key rather than full change history.
 
-Nếu cần dựng lại một kết quả lịch sử chính xác, phải xác nhận input topic còn đủ dữ liệu hoặc có nguồn snapshot/backup khác.
+To reconstruct exact historical results, verify input topics retain adequate data or have another snapshot/backup source.
 
-## 5. Hậu quả đối với internal topics và state store
+## 5. Consequences for Internal Topics and State Stores
 
-Kafka Streams có thể tạo các internal topics như:
+Kafka Streams can create internal topics such as:
 
-- Changelog topic: lưu thay đổi state store.
-- Repartition topic: phân vùng lại record theo key cần thiết cho phép group/join.
-- Các internal resources khác theo topology và phiên bản runtime.
+- Changelog topics: store state store changes.
+- Repartition topics: redistribute records by keys needed for grouping/joining.
+- Other internal resources depending on topology and runtime version.
 
-### 5.1. Xóa changelog topic
+### 5.1. Deleting Changelog Topics
 
-Changelog topic là nguồn để phục hồi local state store. Nếu xóa changelog, state backup trên broker mất đi.
+Changelog topics are the source for restoring local state stores. Deleting a changelog removes broker-side backup state.
 
-Nếu input offsets được reset về vị trí phù hợp và input history còn đủ, Kafka Streams có thể dựng lại state bằng cách xử lý lại event. Nếu offsets không được reset, state mới có thể chỉ phản ánh phần dữ liệu đến sau vị trí hiện tại.
+If input offsets are reset to a suitable position and sufficient input history remains, Kafka Streams can rebuild state by reprocessing events. If offsets are not reset, new state may reflect only events arriving after the current position.
 
-### 5.2. Xóa repartition topic
+### 5.2. Deleting Repartition Topics
 
-Repartition topic là dữ liệu trung gian do topology tạo ra. Sau khi xóa, Streams cần tạo lại và tái xử lý pipeline theo topology. Không xóa topic này trong khi application đang chạy.
+Repartition topics hold intermediate data created by the topology. After deletion, Streams must recreate them and reprocess the pipeline per topology. Never delete these topics while the application is running.
 
-Nếu topic trung gian do người dùng quản lý hoặc có consumer ngoài ứng dụng đọc, cần xử lý riêng và xác nhận ảnh hưởng trước khi xóa.
+If intermediate topics are user-managed or read by external consumers, handle them separately and confirm impact before deleting.
 
-### 5.3. Internal topics không phải output topics
+### 5.3. Internal Topics Are Not Output Topics
 
-Internal topics phục vụ runtime và state của Streams. Output topics là contract dữ liệu mà downstream consumers có thể đang sử dụng.
+Internal topics serve Streams runtime and state. Output topics are data contracts consumed by downstream applications.
 
-Không được xóa output topics chỉ vì muốn reset internal state. Output có thể là lịch sử nghiệp vụ, dữ liệu phục vụ audit hoặc nguồn cho nhiều consumer khác.
+Never delete output topics merely to reset internal state. Outputs may serve as business history, audit logs, or sources for multiple other consumers.
 
-## 6. Hậu quả đối với output và downstream
+## 6. Consequences for Outputs and Downstream Systems
 
-Đây là phần dễ bị bỏ sót nhất khi reset.
+This is the easiest area to overlook during a reset.
 
-Application Reset Tool không xóa output topics. Nếu reset input offset về earliest, application có thể phát lại các output đã từng được ghi.
+The Application Reset Tool does not delete output topics. Resetting input offsets to earliest can cause the application to re-emit outputs that were already written previously.
 
-Ví dụ:
+Example:
 
-| Lần chạy | Input | Output |
+| Run | Input | Output |
 |---|---|---|
-| Lần đầu | OrderCreated tại offset 10 | OrderEnriched được ghi |
-| Reset | Input offset trở về earliest | Output cũ vẫn còn |
-| Chạy lại | OrderCreated được đọc lại | OrderEnriched mới được ghi thêm |
+| Initial run | `OrderCreated` at offset 10 | `OrderEnriched` written |
+| Reset | Input offset moved to earliest | Old output still exists |
+| Rerun | `OrderCreated` re-read | New `OrderEnriched` written again |
 
-Downstream consumer có thể đọc output cũ một lần và sau đó nhận thêm output replay. Exactly-once trong Kafka transaction không tự loại bỏ duplicate được tạo bởi một lần replay có chủ đích ở thời điểm khác.
+Downstream consumers may have read the old output once and then receive replayed outputs afterward. Kafka transactions under exactly-once do not automatically eliminate duplicates created by an intentional replay at a later time.
 
-### 6.1. Ba chiến lược với output
+### 6.1. Three Output Strategies
 
-| Chiến lược | Khi phù hợp | Việc cần làm |
+| Strategy | When Appropriate | Required Actions |
 |---|---|---|
-| Giữ output topic và chấp nhận replay | Output là event log, downstream có idempotency | Giữ event ID ổn định và deduplicate |
-| Tạo output topic version mới | Cần xây dựng lại kết quả nhưng không muốn trộn với lịch sử cũ | Ghi sang topic v2, kiểm tra kết quả rồi chuyển downstream |
-| Xóa và tạo lại output topic | Môi trường lab hoặc có kế hoạch migration được phê duyệt | Dừng/điều phối downstream, kiểm tra retention/ACL và offset group |
+| Keep output topic and accept replay | Output is an event log; downstream is idempotent | Keep event IDs stable and deduplicate |
+| Create new versioned output topic | Need to rebuild results without mixing with old history | Write to `v2` topic, validate results, then cut over downstream |
+| Delete and recreate output topic | Lab environment or approved migration plan | Coordinate/stop downstream; verify retention/ACLs and consumer offsets |
 
-Không xóa output topic nếu chưa kiểm kê tất cả downstream consumers. Việc xóa topic có thể làm mất dữ liệu lịch sử, phá vỡ offset đã lưu và ảnh hưởng các ứng dụng khác.
+Never delete output topics without inventorying all downstream consumers. Deleting topics can erase historical data, break stored offsets, and disrupt other applications.
 
-### 6.2. Downstream offsets không tự reset
+### 6.2. Downstream Offsets Do Not Reset Automatically
 
-Reset một Streams application không reset consumer groups của các ứng dụng downstream.
+Resetting a Streams application does not reset consumer groups of downstream applications.
 
-Nếu downstream đã đọc output đến offset 500, việc upstream replay và ghi thêm record tại offset 501 trở đi sẽ khiến downstream tiếp tục nhận chúng. Nếu mục tiêu là dựng lại toàn bộ downstream state, cần có kế hoạch reset riêng cho downstream group và output dataset.
+If downstream already read output up to offset 500, upstream replaying and appending records from offset 501 onward will cause downstream to keep consuming them. If the goal is rebuilding all downstream state, plan separate resets for downstream consumer groups and output datasets.
 
-## 7. Hậu quả đối với external side effects
+## 7. Consequences for External Side Effects
 
-Exactly-once processing của Kafka Streams bảo đảm atomicity giữa input offsets, output records và state store trong phạm vi Kafka transaction mà Streams quản lý.
+Kafka Streams exactly-once processing guarantees atomicity among input offsets, output records, and state stores within the Kafka transactions managed by Streams.
 
-Nó không hoàn tác các thao tác đã thực hiện ở hệ thống ngoài Kafka.
+It does not roll back actions executed against external systems outside Kafka.
 
-Ví dụ processor gọi API để gửi email hoặc cập nhật database:
+For example, a processor calls an API to send an email or updates a database:
 
-1. Event được đọc và API đã thực hiện side effect.
-2. Application bị dừng trước khi Kafka commit hoàn tất.
-3. Sau reset, event được xử lý lại.
-4. API có thể nhận yêu cầu lần thứ hai.
+1. An event is read and the API executes the side effect.
+2. The application stops before the Kafka commit completes.
+3. After reset, the event is reprocessed.
+4. The API may receive a second request.
 
-Do đó, reset có thể tạo side effect trùng dù application dùng exactly_once_v2.
+Hence, resetting can trigger duplicate side effects even when the application uses `exactly_once_v2`.
 
-Các biện pháp cần có:
+Required safeguards:
 
-- Dùng event ID ổn định làm idempotency key.
-- Lưu processed-event ID trong database với unique constraint.
-- Dùng inbox/outbox pattern khi cần phối hợp database và Kafka.
-- Phân biệt replay để dựng lại state với hành động nghiệp vụ cần thực hiện lại.
-- Nếu side effect không thể lặp an toàn, chạy chế độ replay chỉ ghi output nội bộ hoặc tắt side effect theo một cơ chế được kiểm soát.
+- Use stable event IDs as idempotency keys.
+- Store processed event IDs in a database with a unique constraint.
+- Use the inbox/outbox pattern when coordinating databases and Kafka.
+- Distinguish replays meant to rebuild state from business actions meant to re-execute.
+- If side effects cannot safely repeat, run a replay mode that writes only internal outputs or disables side effects through a controlled mechanism.
 
-Không dựa vào Kafka transaction để bảo đảm một REST API hoặc database bên ngoài chỉ được gọi đúng một lần.
+Never rely on Kafka transactions to guarantee an external REST API or database is called only once.
 
-## 8. Hậu quả đối với windowed state và event time
+## 8. Consequences for Windowed State and Event Time
 
-State store có thể chứa aggregate theo cửa sổ thời gian, session hoặc trạng thái theo key.
+State stores may contain time-window aggregates, sessions, or keyed state.
 
-Khi reset và replay:
+During a reset and replay:
 
-- Event cũ có thể được xử lý lại theo timestamp ban đầu.
-- Window aggregate có thể được phát ra lại.
-- Grace period và retention của window store vẫn ảnh hưởng event nào được chấp nhận.
-- Event-time result có thể khác nếu timestamp extractor hoặc topology đã thay đổi.
-- Nếu input history không còn đủ, window state lịch sử không thể được dựng lại chính xác.
+- Old events may be reprocessed using their original timestamps.
+- Window aggregates may be re-emitted.
+- Window store grace periods and retention still govern which events are accepted.
+- Event-time results may differ if the timestamp extractor or topology changed.
+- If input history is incomplete, historical window state cannot be rebuilt accurately.
 
-Ví dụ ứng dụng tính doanh thu theo ngày. Reset từ earliest available offset chỉ dựng lại tổng doanh thu từ phần event còn tồn. Nếu các event của tháng trước đã hết retention, kết quả tháng trước sẽ thiếu.
+Suppose an application computes daily revenue. Resetting to the earliest available offset rebuilds revenue totals only from remaining events. If last month's events already aged out of retention, last month's results will be incomplete.
 
-Nếu topology mới đổi cách trích timestamp hoặc quy tắc window, replay cùng input có thể tạo ra kết quả khác. Đây là một lần rebuild dữ liệu theo logic mới, không đơn thuần là khởi động lại.
+If a new topology changes timestamp extraction or window rules, replaying the same inputs can produce different outputs. This is a data rebuild under new logic, not simply a restart.
 
-## 9. Các công cụ reset theo rebalance protocol
+## 9. Reset Tools by Rebalance Protocol
 
-Kafka 4.4 có hai cách quản lý reset tùy group protocol.
+Kafka 4.4 provides two ways to manage resets depending on the group protocol.
 
-| Rebalance protocol | Công cụ |
+| Rebalance Protocol | Tool |
 |---|---|
-| Classic protocol | kafka-streams-application-reset.sh |
-| Streams Rebalance Protocol, cấu hình group.protocol=streams | kafka-streams-groups.sh |
+| Classic protocol | `kafka-streams-application-reset.sh` |
+| Streams Rebalance Protocol, configured with `group.protocol=streams` | `kafka-streams-groups.sh` |
 
-Streams Rebalance Protocol được hỗ trợ từ Kafka 4.2. Với protocol mới, dùng Streams Groups CLI. Không dùng classic reset tool cho một Streams group theo protocol mới.
+The Streams Rebalance Protocol is supported from Kafka 4.2 onward. For the new protocol, use the Streams Groups CLI. Never use the classic reset tool on a Streams group running the new protocol.
 
-Trước mọi thao tác thay đổi offset hoặc xóa internal topics:
+Before modifying offsets or deleting internal topics:
 
-1. Dừng tất cả instance của application.
-2. Xác nhận group không còn member hoạt động.
-3. Xác định chính xác application ID và input topics.
-4. Chạy dry-run để xem phạm vi thay đổi.
-5. Kiểm tra output/downstream và local state.
-6. Chỉ execute khi kết quả preview đúng.
+1. Stop all instances of the application.
+2. Confirm the group has no active members.
+3. Identify the exact `application.id` and input topics.
+4. Run a dry-run to inspect the scope of changes.
+5. Check outputs/downstream and local state.
+6. Execute only after verifying the preview output is accurate.
 
-## 10. Reset với classic rebalance protocol
+## 10. Resetting with the Classic Rebalance Protocol
 
-Với ứng dụng dùng classic protocol, chạy script kafka-streams-application-reset.sh trong thư mục Kafka distribution.
+For applications using the classic protocol, run `kafka-streams-application-reset.sh` from the Kafka distribution directory.
 
-Ví dụ preview reset input topics về earliest:
+Example preview resetting input topics to earliest:
 
 ~~~bash
 bin/kafka-streams-application-reset.sh \
@@ -286,7 +286,7 @@ bin/kafka-streams-application-reset.sh \
   --dry-run
 ~~~
 
-Nếu preview đúng, áp dụng:
+If the preview looks right, apply:
 
 ~~~bash
 bin/kafka-streams-application-reset.sh \
@@ -297,10 +297,10 @@ bin/kafka-streams-application-reset.sh \
   --execute
 ~~~
 
-Một số lựa chọn offset:
+Several offset options:
 
 ~~~bash
-# Reset đến latest
+# Reset to latest
 bin/kafka-streams-application-reset.sh \
   --application-id orders-enrichment-v1 \
   --bootstrap-server localhost:9092 \
@@ -308,7 +308,7 @@ bin/kafka-streams-application-reset.sh \
   --to-latest \
   --dry-run
 
-# Reset đến timestamp
+# Reset to timestamp
 bin/kafka-streams-application-reset.sh \
   --application-id orders-enrichment-v1 \
   --bootstrap-server localhost:9092 \
@@ -316,7 +316,7 @@ bin/kafka-streams-application-reset.sh \
   --to-datetime 2026-11-01T00:00:00.000 \
   --dry-run
 
-# Dịch offset lùi 500 record
+# Shift offset back 500 records
 bin/kafka-streams-application-reset.sh \
   --application-id orders-enrichment-v1 \
   --bootstrap-server localhost:9092 \
@@ -325,32 +325,32 @@ bin/kafka-streams-application-reset.sh \
   --dry-run
 ~~~
 
-Các tham số trên chỉ minh họa cú pháp. Hãy kiểm tra help của đúng Kafka distribution và xác nhận timestamp/offset có tồn tại trong từng partition.
+These flags illustrate syntax only. Check `--help` for your exact Kafka distribution and verify timestamps/offsets exist in every partition.
 
-### 10.1. Tool classic làm gì?
+### 10.1. What Does the Classic Tool Do?
 
-Theo tài liệu Kafka 4.4, application reset tool:
+Per Kafka 4.4 documentation, the application reset tool:
 
-- Reset committed offsets của các input topics theo vị trí được chọn; nếu không chọn vị trí, mặc định là earliest.
-- Xóa internal topics thuộc application.
-- Không xóa output topics.
-- Không xóa local state directory trên các máy chạy instance.
+- Resets committed offsets for input topics to the chosen position; if no position is specified, defaults to earliest.
+- Deletes internal topics belonging to the application.
+- Does not delete output topics.
+- Does not delete local state directories on machines running instances.
 
-Không truyền nhầm topic của ứng dụng khác. Một application ID sai hoặc input topic list sai có thể ảnh hưởng consumer group và topic không thuộc ứng dụng mục tiêu.
+Do not accidentally pass topics belonging to another application. A wrong application ID or input topic list can disrupt unrelated consumer groups and topics.
 
-### 10.2. Reset internal state nhưng không replay input
+### 10.2. Resetting Internal State Without Replaying Input
 
-Nếu muốn tạo internal state mới nhưng không đọc lại input lịch sử, không truyền tùy chọn input topics cho reset tool. Khi đó, cần hiểu rõ hậu quả: state store bị xóa nhưng input offsets không được đưa về đầu.
+To start fresh internal state without re-reading historical inputs, omit the input-topic flags when running the reset tool. Understand the consequence: state stores are wiped while input offsets stay unchanged.
 
-Ứng dụng chỉ xử lý event đến sau offset hiện tại. Các aggregate hoặc bảng trạng thái phụ thuộc lịch sử có thể bắt đầu từ trạng thái rỗng và thiếu dữ liệu cũ.
+The application processes only events arriving after current offsets. Aggregates or state tables relying on history will start empty and miss older data.
 
-Đây chỉ là lựa chọn phù hợp khi nghiệp vụ chấp nhận khởi tạo trạng thái mới từ các event tương lai hoặc có nguồn snapshot để nạp lại state.
+This is only suitable when business rules allow initializing fresh state from future events or reloading state from a snapshot source.
 
-## 11. Reset với Streams Rebalance Protocol
+## 11. Resetting with the Streams Rebalance Protocol
 
-Với Kafka 4.2 trở lên và ứng dụng dùng group.protocol=streams, dùng kafka-streams-groups.sh.
+For Kafka 4.2+ applications using `group.protocol=streams`, use `kafka-streams-groups.sh`.
 
-Preview reset toàn bộ input topics về earliest:
+Preview resetting all input topics to earliest:
 
 ~~~bash
 bin/kafka-streams-groups.sh \
@@ -362,7 +362,7 @@ bin/kafka-streams-groups.sh \
   --dry-run
 ~~~
 
-Áp dụng sau khi đã kiểm tra preview:
+Apply after verifying the preview:
 
 ~~~bash
 bin/kafka-streams-groups.sh \
@@ -374,7 +374,7 @@ bin/kafka-streams-groups.sh \
   --execute
 ~~~
 
-Có thể chọn một input topic:
+You can target a single input topic:
 
 ~~~bash
 bin/kafka-streams-groups.sh \
@@ -386,7 +386,7 @@ bin/kafka-streams-groups.sh \
   --dry-run
 ~~~
 
-Trước tiên, preview phạm vi offset bằng lệnh reset không kèm tùy chọn xóa internal topics. Khi đã xác nhận đúng và thực sự muốn rebuild state từ input, thực thi reset cùng tùy chọn xóa internal topics:
+First, preview offset scope by running the reset command without the flag to delete internal topics. Once verified and when you truly want to rebuild state from inputs, execute the reset along with deleting internal topics:
 
 ~~~bash
 bin/kafka-streams-groups.sh \
@@ -399,13 +399,13 @@ bin/kafka-streams-groups.sh \
   --execute
 ~~~
 
-Tùy chọn xóa internal topics chỉ nên xuất hiện trong lệnh execute sau khi đã kiểm tra preview offset. Việc xóa các topic này loại bỏ state backing topics và buộc application dựng lại state.
+The internal-topic deletion flag should appear only in the execute command after verifying the offset preview. Deleting these topics wipes state-backing topics and forces the application to rebuild state.
 
-### 11.1. Xóa Streams group
+### 11.1. Deleting a Streams Group
 
-Streams Groups CLI có thể xóa metadata phía broker của group. Có thể chỉ xóa metadata hoặc chọn xóa thêm internal topics.
+The Streams Groups CLI can delete broker-side group metadata. You can delete only metadata or also delete internal topics.
 
-Ví dụ xóa group và internal topics:
+Example deleting group and internal topics:
 
 ~~~bash
 bin/kafka-streams-groups.sh \
@@ -415,11 +415,11 @@ bin/kafka-streams-groups.sh \
   --delete-all-internal-topics
 ~~~
 
-Thao tác này có tác động rộng hơn reset offset. Chỉ dùng khi muốn xóa broker-side Streams metadata và state backing topics của application. Output topics vẫn cần được quản lý riêng.
+This has a broader impact than resetting offsets. Use it only when removing broker-side Streams metadata and the application's state-backing topics. Output topics still require separate management.
 
-### 11.2. Kiểm tra group trước và sau reset
+### 11.2. Inspecting the Group Before and After Reset
 
-Xem trạng thái group:
+Inspect group state:
 
 ~~~bash
 bin/kafka-streams-groups.sh \
@@ -430,7 +430,7 @@ bin/kafka-streams-groups.sh \
   --verbose
 ~~~
 
-Xem input offsets và lag:
+Inspect input offsets and lag:
 
 ~~~bash
 bin/kafka-streams-groups.sh \
@@ -440,17 +440,17 @@ bin/kafka-streams-groups.sh \
   --offsets
 ~~~
 
-Xác nhận group đã inactive/empty trước khi reset và kiểm tra lại offset sau khi ứng dụng chạy lại.
+Confirm the group is inactive/empty prior to resetting, and re-verify offsets after the application restarts.
 
-## 12. Xóa local state directory
+## 12. Deleting the Local State Directory
 
-Application reset tool không xóa local state trên các máy hoặc container đã chạy application. Phải xử lý từng local state directory.
+The application reset tool does not delete local state on machines or containers that ran the application. Each local state directory must be handled individually.
 
-### 12.1. Dùng KafkaStreams.cleanUp()
+### 12.1. Using `KafkaStreams.cleanUp()`
 
-API cleanUp() xóa local state của application. Chỉ gọi khi KafkaStreams instance chưa start hoặc đã close.
+`cleanUp()` deletes the application's local state. Call it only when the `KafkaStreams` instance has not started or has already closed.
 
-Ví dụ gọi trước start trong môi trường kiểm thử:
+Example calling before `start()` in a test environment:
 
 ~~~java
 KafkaStreams streams = new KafkaStreams(topology, props);
@@ -459,293 +459,293 @@ streams.cleanUp();
 streams.start();
 ~~~
 
-Nếu instance đã chạy, hãy đóng trước:
+If the instance has already started, close it first:
 
 ~~~java
 streams.close(Duration.ofSeconds(30));
 streams.cleanUp();
 ~~~
 
-Không gọi cleanUp() trong khi stream threads đang xử lý record.
+Never call `cleanUp()` while stream threads are actively processing records.
 
-### 12.2. Hành vi cleanUp() trong Kafka 4.4
+### 12.2. `cleanUp()` Behavior in Kafka 4.4
 
-Từ Kafka 4.4, cleanUp() có thể giữ lại application state directory nếu bên trong chỉ còn các file metadata hợp lệ như:
+Starting in Kafka 4.4, `cleanUp()` may preserve the application state directory if it contains only valid metadata files such as:
 
-- kafka-streams-process-metadata
-- .lock
+- `kafka-streams-process-metadata`
+- `.lock`
 
-Điều đó không có nghĩa local state store chưa được xóa. Kafka giữ metadata này để duy trì process identity và quản lý lock.
+This does not mean local state stores failed to delete. Kafka preserves this metadata to retain process identity and manage locking.
 
-Nếu cần full local reset bao gồm metadata, hãy đóng KafkaStreams instance rồi xóa thủ công thư mục application bên dưới state.dir.
+If a full local reset including metadata is required, close the `KafkaStreams` instance and manually delete the application directory under `state.dir`.
 
-### 12.3. Xóa local state trên mọi instance
+### 12.3. Deleting Local State Across Every Instance
 
-Ví dụ state.dir:
+Example `state.dir`:
 
 ~~~properties
 state.dir=/var/lib/kafka-streams
 application.id=orders-enrichment-v1
 ~~~
 
-Thư mục application thường nằm tại:
+The application directory usually resides at:
 
 ~~~text
 /var/lib/kafka-streams/orders-enrichment-v1
 ~~~
 
-Nếu không cấu hình state.dir, Kafka Streams dùng thư mục dưới java.io.tmpdir, theo dạng kafka-streams/<application.id>. Hãy kiểm tra giá trị state.dir thực tế của service thay vì giả định mọi host đều dùng cùng một đường dẫn.
+If `state.dir` is unconfigured, Kafka Streams uses a folder under `java.io.tmpdir`, formatted as `kafka-streams/<application.id>`. Inspect each service's actual `state.dir` rather than assuming all hosts share the same path.
 
-Nếu application từng chạy trên 3 host hoặc 3 persistent volumes, phải kiểm tra cả 3 nơi. Xóa state ở một host không xóa state ở host khác.
+If the application previously ran on 3 hosts or 3 persistent volumes, check all 3 locations. Deleting state on one host does not delete state on others.
 
-Trong Kubernetes:
+In Kubernetes:
 
-- Với emptyDir, local state thường mất khi pod bị xóa.
-- Với persistent volume, dữ liệu có thể vẫn tồn tại sau khi pod thay thế.
-- Mỗi replica phải có vùng local state riêng.
-- Không để hai process cùng sử dụng một state directory.
-- Chỉ xóa volume sau khi xác định đúng application ID và pod đã dừng.
+- With `emptyDir`, local state is usually deleted when a pod is deleted.
+- With persistent volumes, data can persist across pod replacements.
+- Each replica must have its own dedicated local state area.
+- Never allow two processes to share one state directory.
+- Delete volumes only after verifying the exact `application.id` and confirming pods have stopped.
 
-Không xóa toàn bộ state.dir nếu thư mục đó chứa state của nhiều Kafka Streams application khác.
+Never delete the entire shared `state.dir` if that parent directory holds state for other Kafka Streams applications.
 
-## 13. Đổi application.id có phải là reset không?
+## 13. Is Changing `application.id` a Reset?
 
-Đổi application ID tạo một logical application mới, không phải thao tác cleanup application cũ.
+Changing `application.id` creates a new logical application rather than cleaning up the old application.
 
-Ví dụ:
+Example:
 
 ~~~properties
-# Trước
+# Before
 application.id=orders-enrichment-v1
 
-# Sau
+# After
 application.id=orders-enrichment-v2
 ~~~
 
-Hậu quả:
+Consequences:
 
-- Consumer group mới được tạo.
-- Internal topics mới được tạo theo prefix mới.
-- Local state nằm trong thư mục khác.
-- Không sử dụng committed offsets của application ID cũ.
-- Kafka Streams mặc định bắt đầu từ earliest khi group mới chưa có offset.
-- Output topics cũ không bị xóa.
-- Internal topics cũ và local state cũ có thể còn tồn tại.
+- A new consumer group is created.
+- New internal topics are created under the new prefix.
+- Local state lives in a separate directory.
+- Committed offsets of the old `application.id` are not used.
+- Kafka Streams defaults to `earliest` when a new group has no offsets.
+- Old output topics are not deleted.
+- Old internal topics and old local state may remain.
 
-Nếu v2 ghi vào cùng output topic với v1, downstream có thể nhận dữ liệu replay hoặc dữ liệu được tính lại từ đầu. Nếu muốn chạy song song để so sánh, nên dùng output topic version mới và consumer group downstream riêng.
+If `v2` writes to the same output topic as `v1`, downstream may receive replayed or recalculated data from the start. To run side-by-side for comparison, use a new versioned output topic and separate downstream consumer group.
 
-Khi migration hoàn tất, cần có kế hoạch thu hồi tài nguyên của application cũ sau khi đã xác nhận không còn consumer hoặc operator phụ thuộc chúng.
+Once migration completes, plan to decommission the old application's resources after confirming no consumers or operators still depend on them.
 
-## 14. Reset và exactly-once semantics
+## 14. Reset and Exactly-Once Semantics
 
-Exactly-once v2 bảo đảm input offsets, output records và state updates của một processing transaction được commit nguyên tử trong Kafka.
+`exactly_once_v2` guarantees that input offsets, output records, and state updates within a processing transaction commit atomically inside Kafka.
 
-Nó không ngăn việc cùng input được xử lý lại sau một reset có chủ đích.
+It does not prevent the same inputs from being reprocessed after an intentional reset.
 
-Ví dụ:
+Example:
 
-1. Lần chạy đầu ghi output cho order-100.
-2. Application reset về earliest.
-3. Input order-100 được đọc lại.
-4. Application ghi output mới cho order-100.
-5. Output topic có thể chứa hai lần biểu diễn kết quả.
+1. First run writes output for `order-100`.
+2. Application resets to earliest.
+3. Input `order-100` is re-read.
+4. Application writes new output for `order-100`.
+5. The output topic may hold two representations of the result.
 
-Hai output không phải lỗi transaction. Chúng đến từ hai lần chạy hợp lệ của application.
+Two outputs are not a transaction bug. They stem from two valid runs of the application.
 
-Nếu downstream không muốn xử lý lặp, cần event ID ổn định, deduplication hoặc output topic version mới. Với database/API ngoài Kafka, cần idempotency riêng.
+If downstream should avoid duplicate processing, maintain stable event IDs, deduplication, or a new versioned output topic. For external databases/APIs, separate idempotency is required.
 
-## 15. Reset khi thay đổi topology hoặc sửa bug
+## 15. Resetting After Topology Changes or Bug Fixes
 
-Reset thường được cân nhắc trong các trường hợp:
+Resets are commonly considered in scenarios such as:
 
-- Bug trong aggregation khiến state store sai.
-- Thay đổi logic join hoặc grouping key.
-- Thay đổi Serde hoặc schema làm state cũ không còn đọc được.
-- Thay đổi timestamp extractor hoặc window logic.
-- Cần tái tạo kết quả từ lịch sử event.
-- Thay đổi cấu trúc topology làm task/state mapping không còn phù hợp.
+- A bug in an aggregation corrupted state stores.
+- Changing join logic or grouping keys.
+- Changing Serdes or schemas so old state can no longer be read.
+- Changing timestamp extractors or window logic.
+- Needing to regenerate results from event history.
+- Altering topology structure so task/state mappings no longer match.
 
-Không phải mọi thay đổi code đều cần reset. Nếu thay đổi chỉ ở phần xử lý stateless và tương thích với state hiện có, có thể rolling deploy theo kế hoạch.
+Not every code change requires a reset. If changes are purely stateless and compatible with existing state, a planned rolling deploy can be used.
 
-Nếu thay đổi state schema hoặc topology không tương thích, có thể cần application ID mới để cô lập state mới. Tuy nhiên, phải đánh giá replay input, output duplication, internal topic cleanup và thời gian rebuild.
+If state schemas or topology changes are incompatible, a new `application.id` may be needed to isolate new state. However, evaluate input replay, output duplication, internal topic cleanup, and rebuild duration.
 
-Khi nâng Kafka Streams version, đọc upgrade guide trước. Một số bản nâng cấp có thể thay đổi task ID hoặc state store mapping và tự restore state từ changelog; điều đó không đồng nghĩa cần reset toàn bộ application.
+When upgrading Kafka Streams versions, read the upgrade guide first. Some upgrades alter task IDs or state store mappings and restore state automatically from changelogs; that does not mean a full application reset is required.
 
-## 16. Runbook reset an toàn
+## 16. Safe Reset Runbook
 
-Một runbook đầy đủ nên được thực hiện theo thứ tự sau.
+A complete runbook should be executed in the following order.
 
-### Bước 1: Xác định mục tiêu
+### Step 1: Define the Objective
 
-Trả lời rõ:
+Clearly answer:
 
-- Có cần đọc lại toàn bộ input không?
-- Có cần dựng lại state store không?
-- Có cần xóa internal topics không?
-- Output topic sẽ giữ, version mới hay xóa?
-- Downstream consumers có cần reset không?
-- External side effects có thể được gọi lại không?
+- Must all inputs be re-read?
+- Must state stores be rebuilt?
+- Must internal topics be deleted?
+- Will output topics be kept, versioned, or deleted?
+- Do downstream consumers require resets?
+- Can external side effects be re-invoked safely?
 
-Không bắt đầu bằng lệnh reset trước khi trả lời các câu hỏi này.
+Never start with reset commands before answering these questions.
 
-### Bước 2: Kiểm kê tài nguyên
+### Step 2: Inventory Resources
 
-Ghi lại:
+Record:
 
-- application.id và group.protocol.
-- Input, output và intermediate topics.
+- `application.id` and `group.protocol`.
+- Input, output, and intermediate topics.
 - Internal changelog/repartition topics.
-- Committed offsets theo partition.
-- Local state.dir trên từng instance.
-- Consumer groups downstream.
-- Database/API có thể nhận side effect.
+- Committed offsets by partition.
+- Local `state.dir` on each instance.
+- Downstream consumer groups.
+- Databases/APIs that may receive side effects.
 
-Lưu cấu hình topic, offset snapshot và thông tin incident để đối soát.
+Save topic configs, offset snapshots, and incident details for reconciliation.
 
-### Bước 3: Dừng application
+### Step 3: Stop the Application
 
-Dừng tất cả instance và đợi shutdown hoàn tất. Xác nhận group đã empty/inactive bằng CLI phù hợp.
+Stop all instances and wait for shutdown to finish. Verify the group is empty/inactive using the appropriate CLI.
 
-Không chạy reset khi còn instance đang xử lý. Nếu có member cũ chưa hết session timeout, chỉ cân nhắc force removal sau khi đã xác nhận toàn bộ process thực sự dừng.
+Never run a reset while instances are still processing. If stale members have not timed out yet, consider forced removal only after confirming all processes have genuinely stopped.
 
-### Bước 4: Preview reset
+### Step 4: Preview the Reset
 
-Chọn công cụ theo group protocol. Chạy dry-run và kiểm tra:
+Choose the tool matching the group protocol. Run `--dry-run` and verify:
 
-- Đúng application ID.
-- Đúng input topics.
-- Đúng partition/offset/timestamp.
-- Đúng internal topics dự kiến xóa.
-- Không tác động group/topic khác.
+- Correct `application.id`.
+- Correct input topics.
+- Correct partitions/offsets/timestamps.
+- Correct internal topics slated for deletion.
+- No unintended impact on other groups/topics.
 
-Nếu bất kỳ mục nào sai, dừng và sửa tham số.
+If anything is wrong, stop and fix parameters.
 
-### Bước 5: Xử lý local state
+### Step 5: Handle Local State
 
-Xóa local state của đúng application trên tất cả host hoặc volume. Nếu cần full reset Kafka 4.4, đóng instance rồi xóa cả application directory còn metadata.
+Delete local state for the exact application across all hosts or volumes. For a full reset on Kafka 4.4, close instances and delete the application directory containing metadata too.
 
-### Bước 6: Xử lý output và downstream
+### Step 6: Handle Outputs and Downstream
 
-Chọn chiến lược giữ output, output version mới hoặc xóa/recreate theo kế hoạch. Xác định downstream sẽ tiếp tục từ offset cũ hay đọc lại.
+Follow your plan to keep outputs, use a new output version, or delete/recreate. Determine whether downstream will continue from existing offsets or re-read.
 
-Nếu replay có thể tạo side effect trùng, bật deduplication hoặc chạy một chế độ rebuild không gọi side effect.
+If replays could trigger duplicate side effects, enable deduplication or run a rebuild mode that suppresses side effects.
 
-### Bước 7: Execute và khởi động lại
+### Step 7: Execute and Restart
 
-Thực thi reset sau khi preview pass. Khởi động một instance canary trước nếu có thể, theo dõi state restoration và output. Sau đó mới mở rộng đủ số instance.
+Execute the reset after the preview passes. Start a canary instance first if possible, watching state restoration and outputs. Then scale up to the full instance count.
 
-### Bước 8: Đối soát
+### Step 8: Reconcile
 
-Kiểm tra:
+Verify:
 
-- Input offsets bắt đầu đúng vị trí.
-- Internal topics được tạo lại.
-- State store restore/rebuild thành công.
-- Output count và business aggregate đúng.
-- Downstream không bị duplicate ngoài dự kiến.
-- External side effects không bị thực hiện lặp ngoài policy.
-- Consumer lag và processing latency ổn định.
+- Input offsets start at the expected position.
+- Internal topics are recreated.
+- State stores restore/rebuild cleanly.
+- Output counts and business aggregates match expectations.
+- Downstream experiences no unexpected duplicates.
+- External side effects do not repeat outside policy.
+- Consumer lag and processing latency stabilize.
 
-## 17. Metrics và dấu hiệu cần theo dõi sau reset
+## 17. Metrics and Signals to Monitor After Reset
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Input consumer lag | Khối lượng dữ liệu còn phải replay |
-| Records consumed rate | Tốc độ xử lý input |
-| State restoration duration | Thời gian phục hồi local state từ changelog |
-| Changelog restore lag | Mức độ còn phải đọc để phục hồi state |
-| Rebalance count/duration | Số lần và thời gian phân phối lại task |
-| Output records rate | Tốc độ ghi kết quả sau reset |
-| Transaction abort/commit | Tình trạng xử lý Kafka transaction |
-| Processing exception count | Lỗi phát sinh trong quá trình replay |
-| External API/database error | Side effect ngoài Kafka bị lỗi hoặc bị gọi lặp |
-| Disk usage | Dung lượng local state/RocksDB và internal topics |
+| Input consumer lag | Volume of data remaining to replay |
+| Records consumed rate | Input processing throughput |
+| State restoration duration | Time to recover local state from changelogs |
+| Changelog restore lag | Remaining records to read to recover state |
+| Rebalance count/duration | Frequency and duration of task redistributions |
+| Output records rate | Rate of emitted results after reset |
+| Transaction abort/commit | Health of Kafka transaction processing |
+| Processing exception count | Errors arising during replay |
+| External API/database errors | Failing or repeatedly invoked external side effects |
+| Disk usage | Local state/RocksDB and internal topic storage |
 
-Nếu reset từ earliest, consumer lag có thể tăng rất lớn. Cần kiểm tra capacity broker, disk, network và downstream trước khi cho application chạy hết tốc độ.
+When resetting to earliest, consumer lag can become huge. Verify broker, disk, network, and downstream capacity before letting the application run at full throttle.
 
-## 18. Lab: quan sát hậu quả của ba kiểu reset
+## 18. Lab: Observing Consequences of Three Reset Types
 
-Mục tiêu: phân biệt restart bình thường, local cleanup và full reset.
+Objective: distinguish normal restarts, local cleanup, and full resets.
 
-### Bước 1: Tạo input topic
+### Step 1: Create Input Topic
 
-Tạo topic orders với 3 partition. Gửi một số event có key order ID.
+Create topic `orders` with 3 partitions. Send several events keyed by order ID.
 
-### Bước 2: Tạo topology stateful
+### Step 2: Create Stateful Topology
 
-Xây dựng topology đọc orders, group theo customer ID, aggregate tổng số đơn và ghi kết quả sang customer-order-counts.
+Build a topology reading `orders`, grouping by customer ID, aggregating total orders, and writing results to `customer-order-counts`.
 
-### Bước 3: Chạy application
+### Step 3: Run Application
 
-Đặt application.id=orders-count-lab. Chờ application xử lý input và tạo state store/changelog. Ghi lại input offsets, state value và output records.
+Set `application.id=orders-count-lab`. Wait for the application to process inputs and create state stores/changelogs. Record input offsets, state values, and output records.
 
-### Bước 4: Restart bình thường
+### Step 4: Normal Restart
 
-Dừng process và khởi động lại cùng application ID, cùng state directory. Xác nhận input offsets được giữ và application tiếp tục xử lý event mới.
+Stop the process and restart with the same `application.id` and same state directory. Confirm input offsets are preserved and the application continues processing new events.
 
-### Bước 5: Xóa local state
+### Step 5: Delete Local State
 
-Dừng application. Gọi cleanUp() hoặc xóa đúng local application directory. Giữ nguyên input offsets và internal changelog topics. Khởi động lại và quan sát state restoration từ changelog.
+Stop the application. Call `cleanUp()` or delete the exact local application directory. Keep input offsets and internal changelog topics untouched. Restart and observe state restoration from the changelog.
 
-### Bước 6: Full reset
+### Step 6: Full Reset
 
-Dừng mọi instance. Chạy reset tool theo group protocol, preview offset reset về earliest và internal topic cleanup. Xóa local state trên các máy đã chạy application.
+Stop all instances. Run the reset tool matching your group protocol, preview resetting offsets to earliest and internal topic cleanup. Delete local state across all hosts that ran the application.
 
-### Bước 7: Quan sát output
+### Step 7: Observe Outputs
 
-Khởi động lại và xác nhận input được đọc lại, state được dựng lại và output có thể được ghi thêm. So sánh output trước/sau reset.
+Restart and verify inputs are re-read, state is rebuilt, and outputs may be emitted again. Compare outputs before and after reset.
 
-### Bước 8: Thử downstream
+### Step 8: Test Downstream
 
-Tạo một consumer group đọc customer-order-counts. Xác nhận group downstream không tự reset khi upstream reset và có thể nhận thêm các output replay.
+Create a consumer group reading `customer-order-counts`. Confirm the downstream group does not reset automatically when upstream resets and can receive replayed outputs.
 
-### Bước 9: Thử đổi application.id
+### Step 9: Try Changing `application.id`
 
-Chạy ứng dụng với application ID mới và quan sát group/internal topics mới. Kiểm tra dữ liệu input được đọc theo auto.offset.reset và output topic cũ vẫn còn.
+Run the application with a new `application.id` and observe the new group/internal topics. Check that inputs are read per `auto.offset.reset` and the old output topic remains intact.
 
-### Bước 10: Ghi kết quả
+### Step 10: Record Results
 
-Ghi lại từng thao tác đã thực hiện, offsets trước/sau, internal topics, local state, output records và trạng thái downstream.
+Document every operation executed, offsets before/after, internal topics, local state, output records, and downstream status.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Nghĩ restart là reset | State và offsets cũ vẫn được dùng | Phân biệt lifecycle với reset |
-| Chỉ xóa local state | State được restore lại từ changelog | Reset đúng cả broker-side state khi cần |
-| Chỉ xóa internal topics | Local state cũ có thể còn trên disk | Xử lý state directory trên mọi instance |
-| Reset input nhưng giữ output | Output replay có thể bị downstream xử lý trùng | Dùng dedupe hoặc output version mới |
-| Đổi application.id để reset | Tạo group/internal topics mới, tài nguyên cũ còn tồn tại | Quản lý vòng đời cả ID cũ và mới |
-| Reset khi instance còn chạy | Group rebalance hoặc application state không hợp lệ | Dừng toàn bộ instance và xác nhận group empty |
-| Không chạy dry-run | Có thể reset nhầm topic hoặc group | Preview trước khi execute |
-| Reset về earliest nhưng input đã hết retention | Không dựng lại được toàn bộ state lịch sử | Kiểm tra earliest offset và backup |
-| Xóa state nhưng giữ input offset cuối | State mới không phản ánh lịch sử | Đồng bộ offset với chiến lược rebuild |
-| Tin EOS ngăn duplicate sau replay | Output và side effect vẫn có thể lặp giữa hai lần chạy | Idempotency và deduplication |
-| Xóa toàn bộ state.dir dùng chung | Mất state của application khác | Chỉ xóa thư mục đúng application ID |
-| Dùng classic reset tool cho Streams protocol | Công cụ không quản lý đúng loại group | Chọn Streams Groups CLI khi group.protocol=streams |
+| Thinking restart equals reset | Old state and offsets remain in use | Distinguish lifecycle from reset |
+| Deleting only local state | State restores right back from changelog | Reset broker-side state properly when needed |
+| Deleting only internal topics | Old local state may linger on disk | Clean state directories on every instance |
+| Resetting input while keeping outputs | Replayed outputs may be double-processed downstream | Use deduplication or versioned output topics |
+| Changing `application.id` to reset | Creates new group/internal topics while old resources linger | Manage lifecycles of both old and new IDs |
+| Resetting while instances still run | Group rebalance or invalid application state | Stop all instances and verify group is empty |
+| Skipping `--dry-run` | Risk resetting the wrong topic or group | Always preview before executing |
+| Resetting to earliest after input retention expired | Cannot reconstruct full historical state | Check earliest offset and backups |
+| Deleting state while keeping latest input offset | New state misses historical data | Align offsets with rebuild strategy |
+| Relying on EOS to prevent duplicates across replays | Outputs and side effects can still repeat across runs | Implement idempotency and deduplication |
+| Deleting entire shared `state.dir` | Wipes state for other applications | Delete only the subdirectory matching `application.id` |
+| Using classic reset tool for Streams protocol | Tool does not manage the new group type properly | Use Streams Groups CLI when `group.protocol=streams` |
 
-## 20. Checklist trước khi reset production
+## 20. Pre-Production Reset Checklist
 
-- [ ] Xác định mục tiêu reset và phạm vi dữ liệu cần xử lý lại.
-- [ ] Ghi nhận application.id và group.protocol.
-- [ ] Kiểm kê input, output, intermediate và internal topics.
-- [ ] Lưu offset snapshot theo partition.
-- [ ] Kiểm tra retention và earliest available offset của input.
-- [ ] Kiểm kê local state directory trên mọi instance/volume.
-- [ ] Kiểm kê downstream consumer groups và external side effects.
-- [ ] Dừng toàn bộ application instances.
-- [ ] Xác nhận group empty/inactive.
-- [ ] Chọn đúng reset tool theo rebalance protocol.
-- [ ] Chạy dry-run và xác minh toàn bộ topic/offset scope.
-- [ ] Có kế hoạch output replay, deduplication hoặc output version mới.
-- [ ] Xóa local state đúng application trên tất cả host.
-- [ ] Chỉ xóa internal topics khi thật sự muốn rebuild state.
-- [ ] Không xóa output topics khi chưa điều phối downstream.
-- [ ] Khởi động canary và theo dõi restore/lag/output.
-- [ ] Đối soát state và business results sau reset.
-- [ ] Lưu audit record và kết quả reset.
+- [ ] Defined reset objective and scope of data to reprocess.
+- [ ] Recorded `application.id` and `group.protocol`.
+- [ ] Inventoried input, output, intermediate, and internal topics.
+- [ ] Saved offset snapshots per partition.
+- [ ] Checked input retention and earliest available offsets.
+- [ ] Inventoried local state directories across all instances/volumes.
+- [ ] Inventoried downstream consumer groups and external side effects.
+- [ ] Stopped all application instances.
+- [ ] Confirmed group is empty/inactive.
+- [ ] Selected the right reset tool for the rebalance protocol.
+- [ ] Ran `--dry-run` and verified full topic/offset scope.
+- [ ] Prepared plan for output replay, deduplication, or versioned output topics.
+- [ ] Deleted local state for the exact application across all hosts.
+- [ ] Deleted internal topics only when truly rebuilding state.
+- [ ] Avoided deleting output topics without downstream coordination.
+- [ ] Started canary instance and monitored restore/lag/output.
+- [ ] Reconciled state and business results post-reset.
+- [ ] Archived audit logs and reset outcomes.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
 - [Apache Kafka 4.4 – Application Reset Tool](https://kafka.apache.org/44/streams/developer-guide/app-reset-tool/)
 - [Apache Kafka 4.4 – Kafka Streams Groups Tool](https://kafka.apache.org/44/streams/developer-guide/kafka-streams-group-sh/)
@@ -754,4 +754,4 @@ Ghi lại từng thao tác đã thực hiện, offsets trước/sau, internal to
 - [Apache Kafka 4.4 – KafkaStreams Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/streams/KafkaStreams.html)
 - [Apache Kafka 4.4 – Upgrade Guide](https://kafka.apache.org/44/streams/upgrade-guide/)
 
-Reset Kafka Streams là thao tác đồng bộ giữa input offsets, internal topics, local state và output/downstream. Hãy dừng toàn bộ instance, xác định group protocol, preview thay đổi, xử lý local state trên mọi máy và chuẩn bị cách đối soát output trước khi chạy lại. Chỉ khi hiểu rõ dữ liệu nào được đọc lại, state nào được dựng lại và side effect nào có thể lặp, mới có thể reset ứng dụng an toàn trong production.
+Resetting Kafka Streams is a coordinated operation across input offsets, internal topics, local state, and outputs/downstream consumers. Stop all instances, identify the group protocol, preview changes, clean local state on every host, and prepare output reconciliation before restarting. Only when you understand clearly which data gets re-read, which state gets rebuilt, and which side effects may repeat can you safely reset an application in production.

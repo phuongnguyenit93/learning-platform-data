@@ -1,33 +1,33 @@
-# Kernel dùng chung và giới hạn cô lập của container so với máy ảo
+# Shared Kernel and Isolation Limits of Containers Compared to Virtual Machines
 
-> **Chương:** Nền tảng container hóa và lựa chọn mô hình triển khai
+> **Chapter:** Containerization Fundamentals and Choosing Deployment Models
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, các lớp image, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Để lựa chọn mô hình triển khai đúng, cần hiểu một đặc điểm kiến trúc quan trọng: **container Linux chia sẻ kernel với hệ điều hành đang chạy container, còn mỗi máy ảo thông thường có kernel của hệ điều hành khách riêng**.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, image layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. To choose the right deployment model, it is essential to understand a key architectural characteristic: **Linux containers share the kernel with the operating system running the containers, whereas each virtual machine typically has its own guest operating system kernel**.
 
-Khác biệt này ảnh hưởng trực tiếp đến mức cô lập, bề mặt tấn công, cách quản lý tài nguyên và loại workload phù hợp. Container tạo ra môi trường thực thi riêng cho tiến trình, nhưng không tạo ra một kernel độc lập như máy ảo.
+This difference directly affects the isolation level, attack surface, resource management, and suitable workload types. Containers create a separate execution environment for processes, but they do not create an independent kernel like virtual machines.
 
-## 1. Container thực thi như thế nào?
+## 1. How do containers execute?
 
-Một container Linux về bản chất là một hoặc nhiều tiến trình chạy trên kernel Linux của máy chủ. Runtime như containerd, CRI-O hoặc Docker Engine chuẩn bị môi trường cho tiến trình bằng cách cấu hình filesystem, namespace, giới hạn tài nguyên và các chính sách bảo mật. Tiến trình vẫn gọi system call đến kernel đang quản lý máy chủ.
+A Linux container is essentially one or more processes running on the host's Linux kernel. A runtime such as containerd, CRI-O, or Docker Engine prepares the environment for the process by configuring the filesystem, namespaces, resource limits, and security policies. The process still makes system calls to the kernel managing the host.
 
-Image cung cấp root filesystem cho ứng dụng: chương trình, thư viện, cấu hình và các tệp cần thiết. Image thường được ghép từ nhiều layer. Khi tạo container, runtime dùng các layer đó làm nền và gắn thêm lớp ghi có thể thay đổi trong suốt vòng đời container. Những layer filesystem này giúp đóng gói và phân phối ứng dụng nhất quán; chúng không phải là một hệ điều hành khách có kernel riêng.
+An image provides the root filesystem for the application: programs, libraries, configurations, and necessary files. Images are typically assembled from multiple layers. When creating a container, the runtime uses those layers as a base and attaches a writable layer that can change over the container's lifecycle. These filesystem layers help package and distribute applications consistently; they are not a guest operating system with its own kernel.
 
-Có thể hình dung luồng thực thi trên Linux như sau:
+The execution flow on Linux can be visualized as follows:
 
 ```mermaid
 flowchart TB
-    HW["Phần cứng / máy chủ"]
-    K["Linux kernel của host"]
+    HW["Hardware / Host"]
+    K["Host Linux kernel"]
     R["Container runtime"]
     subgraph C1["Container A"]
-      P1["Tiến trình ứng dụng A"]
-      F1["Root filesystem từ image A"]
-      N1["Namespaces và chính sách riêng"]
+      P1["Application process A"]
+      F1["Root filesystem from image A"]
+      N1["Dedicated namespaces and policies"]
     end
     subgraph C2["Container B"]
-      P2["Tiến trình ứng dụng B"]
-      F2["Root filesystem từ image B"]
-      N2["Namespaces và chính sách riêng"]
+      P2["Application process B"]
+      F2["Root filesystem from image B"]
+      N2["Dedicated namespaces and policies"]
     end
     HW --> K
     R --> K
@@ -35,136 +35,136 @@ flowchart TB
     K --> P2
     F1 --> P1
     F2 --> P2
-    N1 -. cấu hình phạm vi nhìn thấy .-> P1
-    N2 -. cấu hình phạm vi nhìn thấy .-> P2
+    N1 -. configures visibility scope .-> P1
+    N2 -. configures visibility scope .-> P2
 ```
 
-Hai container có thể nhìn thấy các tiến trình, giao diện mạng, điểm gắn filesystem và tên host khác nhau. Tuy nhiên, các tiến trình đó vẫn được cùng kernel lập lịch và phục vụ system call. Đây là nền tảng giúp container khởi động nhanh và dùng tài nguyên hiệu quả, đồng thời cũng là giới hạn cô lập quan trọng nhất của mô hình.
+Two containers can see different processes, network interfaces, filesystem mount points, and hostnames. However, those processes are still scheduled and have their system calls served by the same kernel. This is the basis for containers' fast startup and efficient resource usage, and it is also the model's most important isolation limit.
 
-## 2. Kernel dùng chung có ý nghĩa gì?
+## 2. What does a shared kernel mean?
 
-Kernel là thành phần trung tâm quản lý tiến trình, bộ nhớ, thiết bị, filesystem, mạng, quyền truy cập và system call. Trên máy Linux chạy container theo mô hình native:
+The kernel is the central component managing processes, memory, devices, filesystems, networking, access permissions, and system calls. On a Linux machine running containers natively:
 
-- Host và các container dùng chung một phiên bản kernel đang hoạt động.
-- Container không tự mang theo kernel riêng trong image.
-- Khi ứng dụng trong container gọi system call, yêu cầu được xử lý bởi kernel của host.
-- Một lỗi nghiêm trọng trong kernel có thể ảnh hưởng đến host và nhiều container cùng chạy trên kernel đó.
-- Việc cập nhật kernel thường được thực hiện ở tầng host; cập nhật image ứng dụng không thay thế việc vá kernel.
+- The host and containers share a single active kernel version.
+- Containers do not carry their own kernel inside the image.
+- When an application in a container makes a system call, the request is handled by the host's kernel.
+- A severe vulnerability in the kernel can affect the host and multiple containers running on that kernel.
+- Kernel updates are typically performed at the host layer; updating an application image does not replace kernel patching.
 
-Ví dụ, một image Alpine hoặc Ubuntu có thể cung cấp user space và thư viện khác nhau cho từng container. Nhưng nếu cả hai container cùng chạy trực tiếp trên một Linux host, chúng vẫn dựa vào kernel của host. Lệnh `uname -r` chạy trong container Linux native thường hiển thị phiên bản kernel mà host đang dùng.
+For example, an Alpine or Ubuntu image can provide different user spaces and libraries for each container. Yet if both containers run directly on the same Linux host, they still rely on the host's kernel. Running `uname -r` inside a native Linux container typically displays the kernel version the host is running.
 
 ```bash
-# Trên Linux host
+# On the Linux host
 uname -r
 
-# Trong một container Linux native
+# Inside a native Linux container
 docker run --rm alpine uname -r
 ```
 
-Hai kết quả thường giống nhau trong trường hợp container dùng trực tiếp kernel Linux của host. Đây là phép kiểm tra minh họa, không phải một bài kiểm tra đầy đủ về mức cô lập.
+The two outputs are usually identical when containers directly use the host's Linux kernel. This is an illustrative check, not a complete test of isolation level.
 
-Cần lưu ý môi trường desktop và môi trường ảo hóa. Trên macOS hoặc Windows, Docker Desktop thường chạy một máy ảo Linux làm môi trường backend; container Linux chia sẻ kernel của máy ảo Linux đó, chứ không chia sẻ kernel macOS hoặc Windows. Vì vậy, khi phân tích kiến trúc, phải xác định kernel mà runtime thực sự sử dụng.
+Note desktop and virtualized environments. On macOS or Windows, Docker Desktop typically runs a Linux virtual machine as its backend environment; Linux containers share the kernel of that Linux VM, rather than sharing the macOS or Windows kernel. Therefore, when analyzing architecture, you must identify the kernel the runtime actually uses.
 
-## 3. Namespace và cgroups tạo ra ranh giới container ra sao?
+## 3. How do namespaces and cgroups establish container boundaries?
 
-Kernel dùng chung không có nghĩa mọi container đều nhìn thấy cùng một môi trường. Linux cung cấp các cơ chế cô lập ở cấp tiến trình. Runtime kết hợp các cơ chế này để tạo ra góc nhìn riêng cho từng container.
+A shared kernel does not mean every container sees the same environment. Linux provides process-level isolation mechanisms. The runtime combines these mechanisms to create an isolated view for each container.
 
-### 3.1. Namespaces giới hạn những gì tiến trình nhìn thấy
+### 3.1. Namespaces restrict what processes see
 
-Namespace tạo ra các phạm vi riêng cho một nhóm tài nguyên. Tiến trình trong namespace chỉ nhìn thấy hoặc thao tác trên phần tài nguyên được kernel trình bày trong phạm vi đó, tùy loại namespace và cấu hình.
+A namespace creates separate scopes for a group of resources. Processes inside a namespace only see or operate on the resources presented by the kernel within that scope, depending on the namespace type and configuration.
 
-| Namespace | Phạm vi được cô lập | Ý nghĩa trong container |
+| Namespace | Isolated scope | Meaning in a container |
 |---|---|---|
-| Mount | Các điểm gắn filesystem | Container có cây thư mục và mount riêng |
-| PID | Không gian định danh tiến trình | Tiến trình có thể thấy PID 1 và các tiến trình thuộc namespace của mình |
-| Network | Thiết bị mạng, địa chỉ, route, port và firewall liên quan | Container có network stack riêng hoặc được cấu hình chia sẻ |
-| IPC | Cơ chế giao tiếp liên tiến trình | Hạn chế việc nhìn thấy và sử dụng một số tài nguyên IPC |
-| UTS | Hostname và domain name | Có thể đặt hostname riêng cho container |
-| User | UID/GID và ánh xạ định danh | Có thể ánh xạ root trong container sang UID không đặc quyền trên host |
-| Cgroup | Góc nhìn về hệ thống phân cấp cgroup | Có thể giới hạn cách tiến trình nhìn thấy cây cgroup |
-| Time | Một số đồng hồ hệ thống | Có thể tạo góc nhìn thời gian riêng trong các kernel hỗ trợ |
+| Mount | Filesystem mount points | Container has its own directory tree and mounts |
+| PID | Process identifier space | Processes can see PID 1 and processes belonging to their own namespace |
+| Network | Network devices, addresses, routes, ports, and related firewalling | Container has its own network stack or is configured to share one |
+| IPC | Inter-process communication mechanisms | Restricts visibility and usage of certain IPC resources |
+| UTS | Hostname and domain name | Allows setting a distinct hostname for the container |
+| User | UID/GID and identity mapping | Can map root inside the container to an unprivileged UID on the host |
+| Cgroup | View of the cgroup hierarchy | Can restrict how processes see the cgroup tree |
+| Time | Certain system clocks | Can provide an isolated time view on supported kernels |
 
-Namespace thay đổi phạm vi nhìn thấy và định danh tài nguyên. Nó không tạo một kernel mới, cũng không tự động bảo vệ mọi system call khỏi lỗi trong kernel.
+Namespaces change resource visibility and identifiers. They do not create a new kernel, nor do they automatically protect all system calls from bugs inside the kernel.
 
-### 3.2. Cgroups kiểm soát mức sử dụng tài nguyên
+### 3.2. Cgroups control resource usage
 
-Control groups (cgroups) cho phép kernel phân nhóm tiến trình, theo dõi và áp dụng giới hạn tài nguyên. Runtime thường dùng cgroups để kiểm soát các container.
+Control groups (cgroups) allow the kernel to group processes, monitor them, and enforce resource limits. Runtimes typically use cgroups to control containers.
 
-Các tài nguyên thường được quản lý gồm:
+Commonly managed resources include:
 
-- **CPU:** giới hạn hoặc phân bổ thời gian CPU cho nhóm tiến trình.
-- **Memory:** đặt giới hạn bộ nhớ và theo dõi mức sử dụng; vượt giới hạn có thể khiến tiến trình bị kernel kết thúc.
-- **PIDs:** giới hạn số lượng tiến trình hoặc thread được tạo trong nhóm.
-- **I/O:** kiểm soát băng thông hoặc mức ưu tiên I/O trên các thiết bị được hỗ trợ.
+- **CPU:** limits or allocates CPU time for the process group.
+- **Memory:** sets memory limits and tracks usage; exceeding the limit can cause processes to be terminated by the kernel.
+- **PIDs:** limits the number of processes or threads created within the group.
+- **I/O:** controls I/O bandwidth or priority on supported devices.
 
-Cgroups giúp một container không dễ dàng chiếm toàn bộ tài nguyên của host, nhưng hiệu quả phụ thuộc vào giới hạn thực tế, phiên bản kernel, cấu hình runtime và loại tài nguyên. Cgroups là cơ chế quản lý tài nguyên, không phải ranh giới bảo mật tương đương một hypervisor. Một giới hạn CPU hoặc memory được đặt đúng không thể tự ngăn một khai thác kernel.
+Cgroups help prevent one container from easily consuming all host resources, though effectiveness depends on actual limits, kernel version, runtime configuration, and resource type. Cgroups are a resource management mechanism, not a security boundary equivalent to a hypervisor. Properly set CPU or memory limits cannot by themselves prevent a kernel exploit.
 
-### 3.3. Các lớp bảo vệ bổ sung
+### 3.3. Additional protection layers
 
-Namespace và cgroups thường được kết hợp với những cơ chế khác:
+Namespaces and cgroups are typically combined with other mechanisms:
 
-- **Linux capabilities:** chia nhỏ quyền đặc biệt của root thành các nhóm quyền. Có thể loại bỏ những capability ứng dụng không cần, thay vì cấp toàn bộ quyền.
-- **Seccomp:** lọc system call mà tiến trình được phép gọi. Profile phù hợp giúp thu hẹp bề mặt tấn công mà ứng dụng có thể tiếp cận.
-- **Linux Security Modules (LSM):** các cơ chế như AppArmor hoặc SELinux áp dụng chính sách kiểm soát truy cập bổ sung.
-- **User namespace:** ánh xạ UID/GID trong container sang định danh khác trên host, giúp giảm tác động khi tiến trình có quyền root bên trong container.
-- **Filesystem chỉ đọc và mount có giới hạn:** giảm khả năng sửa đổi hệ thống tệp và ngăn container tiếp cận những đường dẫn nhạy cảm của host.
-- **Chạy rootless:** chạy runtime hoặc container dưới tài khoản không đặc quyền khi kiến trúc và workload cho phép.
+- **Linux capabilities:** divide root's special privileges into granular capability groups. You can drop capabilities the application does not need instead of granting full privileges.
+- **Seccomp:** filters the system calls a process is permitted to invoke. Appropriate profiles help narrow the attack surface reachable by the application.
+- **Linux Security Modules (LSM):** mechanisms such as AppArmor or SELinux enforce additional access control policies.
+- **User namespaces:** map UID/GID inside the container to different identifiers on the host, reducing the impact when a process has root privileges inside the container.
+- **Read-only filesystems and restricted mounts:** reduce the ability to modify the filesystem and prevent the container from accessing sensitive host paths.
+- **Rootless execution:** runs the runtime or containers under an unprivileged account when architecture and workload allow.
 
-Mức cô lập thực tế là kết quả của toàn bộ cấu hình. Chỉ nhìn thấy một container đang chạy không đủ để kết luận nó đã được giới hạn quyền an toàn.
+The actual isolation level is the result of the entire configuration. Simply seeing a container running is not enough to conclude it has been safely restricted in privileges.
 
-## 4. Giới hạn cô lập của container
+## 4. Isolation limits of containers
 
-Container cung cấp nhiều lớp phân tách hữu ích, nhưng vẫn có những giới hạn xuất phát từ việc dùng chung kernel và từ cấu hình triển khai.
+Containers provide several useful separation layers, yet still have limitations stemming from sharing the kernel and from deployment configuration.
 
-### 4.1. Lỗ hổng kernel có thể vượt qua ranh giới container
+### 4.1. Kernel vulnerabilities can cross container boundaries
 
-Mọi container native trên cùng host đều phụ thuộc vào kernel đó. Nếu tiến trình khai thác được lỗ hổng kernel có thể truy cập từ container, kẻ tấn công có thể tìm cách vượt khỏi namespace hoặc leo thang quyền trên host. Khi đó, phạm vi ảnh hưởng có thể mở rộng sang những container khác.
+Every native container on the same host depends on that kernel. If a process exploits a kernel vulnerability reachable from a container, an attacker may attempt to break out of namespaces or escalate privileges on the host. When that happens, the blast radius can extend to other containers.
 
-Namespace làm giảm những gì tiến trình nhìn thấy; seccomp, capabilities và LSM giảm những thao tác được phép. Các lớp này giúp thu hẹp đường tấn công nhưng không loại bỏ rủi ro từ lỗi kernel. Vì vậy, host kernel cần được cập nhật bảo mật và cấu hình runtime cần được duy trì an toàn.
+Namespaces reduce what a process sees; seccomp, capabilities, and LSMs reduce what operations are allowed. These layers help narrow attack paths, but do not eliminate risks from kernel bugs. Therefore, the host kernel must receive security updates and the runtime configuration must be kept secure.
 
-### 4.2. Quyền root trong container cần được kiểm soát
+### 4.2. Root privileges inside a container must be controlled
 
-UID 0 trong container không mặc nhiên đồng nghĩa với quyền quản trị toàn bộ host. Tuy vậy, cũng không nên xem root trong container là vô hại. Tác động phụ thuộc vào user namespace, capabilities, các mount được cấp, chế độ privileged và những namespace mà container chia sẻ.
+UID 0 inside a container does not inherently equal full host administrative privilege. However, root inside a container should not be treated as harmless either. The impact depends on user namespaces, capabilities, granted mounts, privileged mode, and shared namespaces.
 
-Một số cấu hình làm suy yếu đáng kể ranh giới cô lập:
+Several configurations significantly weaken isolation boundaries:
 
-- Chạy container với `--privileged`, khiến container nhận nhiều quyền và thiết bị hơn mức ứng dụng thông thường cần.
-- Mount các thư mục nhạy cảm của host vào container với quyền ghi.
-- Mount Docker socket hoặc socket điều khiển runtime vào container. Tiến trình có quyền điều khiển socket có thể yêu cầu runtime tạo workload với quyền rất cao trên host.
-- Dùng chung host PID, network hoặc các namespace khác mà không có lý do rõ ràng.
-- Cấp các Linux capabilities quá rộng.
-- Chạy ứng dụng không cần thiết dưới UID 0.
+- Running a container with `--privileged`, which grants the container far more permissions and devices than a typical application needs.
+- Mounting sensitive host directories into a container with write permissions.
+- Mounting the Docker socket or runtime control socket into a container. A process able to control the socket can instruct the runtime to create workloads with very high privileges on the host.
+- Sharing host PID, network, or other namespaces without a clear reason.
+- Granting overly broad Linux capabilities.
+- Unnecessarily running applications under UID 0.
 
-Các tùy chọn này đôi khi được dùng cho tác vụ quản trị hoặc hệ thống đặc biệt. Chúng cần được đánh giá như quyền mở rộng của workload, không nên trở thành mặc định cho mọi container.
+These options are sometimes used for administrative tasks or specialized system workloads. They should be evaluated as elevated workload privileges, never as defaults for every container.
 
-### 4.3. Tài nguyên và kernel vẫn là tài nguyên dùng chung
+### 4.3. Resources and the kernel remain shared
 
-Các container cùng host cạnh tranh CPU, bộ nhớ, băng thông lưu trữ, băng thông mạng và các tài nguyên kernel. Cgroups giúp đặt giới hạn, nhưng cấu hình thiếu hoặc không phù hợp có thể gây ảnh hưởng dây chuyền: một container tiêu thụ quá nhiều bộ nhớ, tạo quá nhiều tiến trình hoặc tạo tải I/O lớn có thể làm giảm chất lượng dịch vụ của workload khác.
+Containers on the same host compete for CPU, memory, storage bandwidth, network bandwidth, and kernel resources. Cgroups help set limits, yet missing or improper configuration can cause cascading effects: one container consuming excessive memory, spawning too many processes, or generating heavy I/O load can degrade service quality for other workloads.
 
-Một số tài nguyên và đường xử lý nằm ở kernel chung. Vì vậy, giới hạn tài nguyên cần được thiết kế cùng với giám sát, cảnh báo và kế hoạch dự phòng cho host. Không nên giả định mỗi container có một phần tài nguyên vật lý hoàn toàn độc lập.
+Some resources and processing paths reside in the shared kernel. Therefore, resource limits must be designed alongside monitoring, alerting, and host capacity planning. Do not assume each container has a completely independent slice of physical resources.
 
-### 4.4. Container phụ thuộc vào kernel mà host cung cấp
+### 4.4. Containers depend on the kernel provided by the host
 
-Image có thể mang theo user space của một bản phân phối Linux, nhưng không thể tự mang một kernel Linux khác để thay thế kernel host trong container native. Workload cần kernel module riêng, phiên bản kernel đặc thù hoặc quyền truy cập phần cứng đặc biệt có thể không phù hợp với cách chạy container thông thường.
+An image can carry the user space of a Linux distribution, but cannot carry a different Linux kernel to replace the host kernel in a native container. Workloads needing custom kernel modules, a specific kernel version, or special hardware access may not be suitable for standard container execution.
 
-Đây là khác biệt quan trọng giữa image và máy ảo: image đóng gói môi trường ứng dụng; máy ảo có thể khởi động một hệ điều hành khách với kernel và cấu hình hệ thống riêng.
+This is an important distinction between an image and a virtual machine: an image packages an application environment; a virtual machine can boot a guest operating system with its own kernel and system configuration.
 
-## 5. Máy ảo tạo ranh giới cô lập khác container như thế nào?
+## 5. How do virtual machines create different isolation boundaries from containers?
 
-Máy ảo (virtual machine, VM) mô phỏng hoặc trình bày phần cứng ảo cho một hệ điều hành khách. Hypervisor quản lý việc chia sẻ CPU, bộ nhớ, thiết bị và các tài nguyên vật lý. Mỗi VM thông thường khởi động kernel của hệ điều hành khách riêng.
+A virtual machine (VM) emulates or presents virtual hardware to a guest operating system. A hypervisor manages the sharing of CPU, memory, devices, and physical resources. Each VM typically boots its own guest OS kernel.
 
 ```mermaid
 flowchart TB
-    HW["Phần cứng vật lý"]
+    HW["Physical hardware"]
     H["Hypervisor"]
-    subgraph VM1["Máy ảo A"]
+    subgraph VM1["Virtual Machine A"]
       K1["Guest kernel A"]
-      A["Ứng dụng và user space A"]
+      A["Application and user space A"]
       K1 --> A
     end
-    subgraph VM2["Máy ảo B"]
+    subgraph VM2["Virtual Machine B"]
       K2["Guest kernel B"]
-      B["Ứng dụng và user space B"]
+      B["Application and user space B"]
       K2 --> B
     end
     HW --> H
@@ -172,100 +172,99 @@ flowchart TB
     H --> K2
 ```
 
-Trong mô hình này, ứng dụng của VM A gửi system call đến guest kernel A; ứng dụng của VM B gửi system call đến guest kernel B. Hai VM có thể dùng các phiên bản kernel, bản phân phối và cấu hình hệ điều hành khác nhau. Hypervisor điều phối việc sử dụng phần cứng giữa các VM.
+In this model, VM A's application sends system calls to guest kernel A; VM B's application sends system calls to guest kernel B. The two VMs can use different kernel versions, distributions, and OS configurations. The hypervisor coordinates hardware usage between the VMs.
 
-VM thường tạo ranh giới cô lập mạnh hơn container native vì workload có kernel khách riêng và được phân tách qua lớp ảo hóa. Tuy nhiên, VM không phải ranh giới tuyệt đối: lỗi hypervisor, cấu hình thiết bị ảo không an toàn, chia sẻ thư mục hoặc kênh điều khiển thiếu kiểm soát vẫn có thể tạo rủi ro. Host và hypervisor cũng cần được cập nhật, cấu hình và giám sát.
+VMs generally establish a stronger isolation boundary than native containers because workloads have their own guest kernel and are separated via the virtualization layer. However, VMs are not an absolute boundary: hypervisor bugs, insecure virtual device configurations, shared folders, or uncontrolled management channels can still introduce risk. The host and hypervisor also require updates, configuration, and monitoring.
 
-| Tiêu chí | Container Linux native | Máy ảo thông thường |
+| Criterion | Native Linux container | Standard virtual machine |
 |---|---|---|
-| Kernel | Dùng chung kernel của host | Mỗi VM có guest kernel riêng |
-| Đơn vị đóng gói | Image chứa ứng dụng và user space | Đĩa máy ảo chứa hệ điều hành khách và ứng dụng |
-| Khởi động | Thường nhanh vì khởi chạy tiến trình | Thường lâu hơn vì khởi động hệ điều hành khách |
-| Mức sử dụng tài nguyên | Thường nhẹ hơn, mật độ triển khai cao | Có thêm chi phí cho guest OS và thiết bị ảo |
-| Hệ điều hành | Phụ thuộc kernel host; user space có thể khác | Có thể chạy guest OS và kernel khác, trong phạm vi hypervisor hỗ trợ |
-| Ranh giới cô lập | Dựa trên namespace, cgroups và các cơ chế bảo mật của kernel chung | Dựa trên ranh giới VM do hypervisor cung cấp |
-| Tình huống phù hợp | Triển khai dịch vụ, mở rộng replica, môi trường phát triển nhất quán | Workload cần kernel riêng, hệ điều hành khác hoặc ranh giới VM rõ hơn |
+| Kernel | Shares the host kernel | Each VM has its own guest kernel |
+| Packaging unit | Image containing application and user space | Virtual disk containing guest OS and application |
+| Startup | Typically fast because it launches a process | Typically slower because it boots a guest OS |
+| Resource utilization | Typically lighter, high deployment density | Additional overhead for guest OS and virtual devices |
+| Operating system | Depends on host kernel; user space can differ | Can run a different guest OS and kernel, within hypervisor support |
+| Isolation boundary | Relies on namespaces, cgroups, and shared kernel security mechanisms | Relies on the VM boundary provided by the hypervisor |
+| Suitable scenarios | Service deployment, replica scaling, consistent dev environments | Workloads needing a dedicated kernel, different OS, or clearer VM boundary |
 
-So sánh trên mô tả mô hình phổ biến. Các công nghệ như microVM, sandbox runtime hoặc cơ chế cô lập tăng cường có thể thay đổi chi phí và ranh giới bảo mật cụ thể của từng giải pháp.
+The comparison above describes common models. Technologies such as microVMs, sandbox runtimes, or hardened isolation mechanisms can alter the specific overhead and security boundaries of each solution.
 
-## 6. Chọn container hay máy ảo?
+## 6. Choosing containers or virtual machines?
 
-Quyết định nên dựa trên mức tin cậy của workload, yêu cầu kernel, mức cô lập, mật độ triển khai và năng lực vận hành.
+The decision should be based on workload trust level, kernel requirements, isolation needs, deployment density, and operational capability.
 
-**Container phù hợp khi:**
+**Containers are suitable when:**
 
-- Các dịch vụ thuộc cùng một tổ chức hoặc cùng miền tin cậy, có quy trình xây dựng và kiểm soát image rõ ràng.
-- Ứng dụng cần đóng gói nhất quán giữa môi trường phát triển, kiểm thử và production.
-- Cần khởi động nhanh, triển khai nhiều replica và tự động mở rộng.
-- Workload có thể dùng kernel host và không cần quyền truy cập đặc biệt vào hệ thống.
-- Nền tảng có thể áp dụng giới hạn tài nguyên, chính sách bảo mật và cập nhật host thường xuyên.
+- Services belong to the same organization or trust domain, with clear image building and verification processes.
+- Applications need consistent packaging across dev, testing, and production environments.
+- Fast startup, deploying multiple replicas, and auto-scaling are required.
+- Workloads can use the host kernel and do not require special system access.
+- The platform can enforce resource limits, security policies, and regular host updates.
 
-**Máy ảo phù hợp khi:**
+**Virtual machines are suitable when:**
 
-- Workload cần kernel hoặc hệ điều hành khách riêng.
-- Cần phân tách các miền tin cậy mạnh hơn, chẳng hạn chạy mã không tin cậy hoặc workload của nhiều khách hàng độc lập.
-- Ứng dụng cần cấu hình hệ thống, module kernel hoặc driver không phù hợp với kernel host.
-- Chính sách bảo mật yêu cầu ranh giới VM và quy trình quản trị guest OS riêng.
+- Workloads require a dedicated kernel or guest OS.
+- Stronger separation of trust domains is needed, such as running untrusted code or multi-tenant workloads from independent customers.
+- Applications need system configurations, kernel modules, or drivers unsuitable for the host kernel.
+- Security policies mandate VM boundaries and separate guest OS administration procedures.
 
-**Kết hợp VM và container** là cách triển khai phổ biến. Hạ tầng có thể chạy nhiều VM để phân chia miền tin cậy hoặc nhóm máy chủ; bên trong mỗi VM, container runtime quản lý các dịch vụ. Cách này giữ được lợi ích đóng gói và điều phối của container, đồng thời tạo thêm một lớp phân tách ở cấp VM. Đổi lại, đội vận hành phải quản lý cả guest OS, kernel, hypervisor và nền tảng container.
+**Combining VMs and containers** is a common deployment pattern. Infrastructure can run multiple VMs to partition trust domains or host groups; inside each VM, a container runtime manages services. This retains the packaging and orchestration benefits of containers while adding a VM-level separation layer. In return, operations teams must manage the guest OS, kernel, hypervisor, and container platform.
 
-Với mã không tin cậy, có thể cân nhắc VM chuyên dụng, microVM hoặc sandbox runtime như một lớp thực thi bổ sung. Việc chọn giải pháp cụ thể cần dựa trên mô hình đe dọa, mức tương thích ứng dụng và bằng chứng kiểm thử của nền tảng.
+For untrusted code, dedicated VMs, microVMs, or sandbox runtimes can be considered as an additional execution layer. Selecting a specific solution should be based on the threat model, application compatibility, and verified platform testing evidence.
 
-## 7. Thực hành giảm rủi ro khi chạy container
+## 7. Practices to reduce risk when running containers
 
-Một cấu hình an toàn bắt đầu từ nguyên tắc cấp đúng quyền và tài nguyên mà ứng dụng thực sự cần.
+A secure configuration starts with the principle of granting only the privileges and resources the application truly needs.
 
-1. **Dùng image đáng tin cậy và có thể truy xuất nguồn gốc.** Ưu tiên image tối giản, cố định phiên bản hoặc digest, quét lỗ hổng và cập nhật dependency.
-2. **Chạy bằng người dùng không đặc quyền.** Khai báo `USER` trong Dockerfile hoặc truyền UID/GID khi chạy container. Dùng user namespace hoặc rootless khi phù hợp.
-3. **Giảm Linux capabilities.** Loại bỏ các capability mặc định mà ứng dụng không cần; chỉ cấp lại quyền cụ thể khi có yêu cầu đã được xác minh.
-4. **Giữ seccomp và LSM ở chế độ bảo vệ.** Dùng profile phù hợp với workload; tránh vô hiệu hóa chính sách bảo mật để xử lý lỗi ứng dụng mà chưa tìm nguyên nhân.
-5. **Hạn chế quyền ghi.** Dùng root filesystem chỉ đọc nếu ứng dụng hỗ trợ; chỉ mount volume cần thiết và cấp quyền ghi ở đúng đường dẫn.
-6. **Không cấp quyền host tùy tiện.** Tránh `--privileged`, Docker socket, host PID/network và mount thư mục hệ thống của host nếu workload không có yêu cầu rõ ràng.
-7. **Đặt giới hạn tài nguyên.** Cấu hình CPU, memory, PIDs và I/O phù hợp; giám sát mức dùng thực tế để điều chỉnh.
-8. **Cập nhật host và runtime.** Theo dõi bản vá kernel, container runtime và nền tảng điều phối; có quy trình khởi động lại hoặc thay thế node sau cập nhật.
-9. **Phân đoạn mạng và quản lý bí mật.** Chỉ mở kết nối cần thiết, giới hạn luồng giữa các dịch vụ và đưa secret vào cơ chế quản lý bí mật phù hợp thay vì đóng cứng trong image.
-10. **Tăng mức cô lập cho workload rủi ro cao.** Đánh giá chạy workload trong VM, microVM hoặc sandbox runtime khi mã không đáng tin cậy hay ranh giới tenant cần mạnh hơn.
+1. **Use trusted, traceable images.** Prefer minimal images, pin versions or digests, scan for vulnerabilities, and update dependencies.
+2. **Run as an unprivileged user.** Declare `USER` in the Dockerfile or pass UID/GID when running the container. Use user namespaces or rootless mode where appropriate.
+3. **Drop Linux capabilities.** Remove default capabilities the application does not need; add back specific capabilities only for verified requirements.
+4. **Keep seccomp and LSMs in enforcing/protective mode.** Use profiles tailored to the workload; avoid disabling security policies to troubleshoot app errors without finding the root cause.
+5. **Restrict write access.** Use a read-only root filesystem if the application supports it; mount only required volumes and grant write permissions strictly to the right paths.
+6. **Do not grant host privileges arbitrarily.** Avoid `--privileged`, the Docker socket, host PID/network namespaces, and mounting host system directories unless the workload has a clear requirement.
+7. **Set resource limits.** Configure appropriate CPU, memory, PIDs, and I/O; monitor actual usage to tune them.
+8. **Update the host and runtime.** Track patches for the kernel, container runtime, and orchestration platform; maintain procedures to reboot or replace nodes after updates.
+9. **Segment networks and manage secrets.** Open only necessary connections, restrict inter-service flows, and supply secrets via proper secret management mechanisms rather than hardcoding them in images.
+10. **Increase isolation for high-risk workloads.** Evaluate running workloads in VMs, microVMs, or sandbox runtimes when dealing with untrusted code or stronger tenant boundaries.
 
-Ví dụ lệnh dưới đây minh họa một số giới hạn cơ bản khi chạy image ứng dụng bằng Docker:
+The command example below illustrates basic restrictions when running an application image with Docker:
 
 ```bash
 docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=128 --memory=256m --cpus=1 --user=10001:10001 my-app:1.0
 ```
 
-Lệnh này yêu cầu filesystem gốc chỉ đọc, bỏ các Linux capabilities, ngăn tiến trình lấy thêm quyền qua cơ chế nâng quyền, giới hạn số PID, bộ nhớ, CPU và chạy dưới UID/GID không đặc quyền. Ứng dụng thực tế có thể cần một số capability, thư mục ghi, cổng hoặc quyền truy cập cụ thể; hãy cấp đúng phần cần thiết sau khi xác định yêu cầu. Các tùy chọn cũng cần được kiểm tra theo phiên bản runtime và nền tảng triển khai.
+This command requests a read-only root filesystem, drops all Linux capabilities, prevents processes from gaining additional privileges, limits PID count, memory, and CPU, and runs under an unprivileged UID/GID. Real-world applications may require certain capabilities, writable directories, ports, or specific access rights; grant exactly what is needed after identifying requirements. Options must also be verified against the runtime version and deployment platform.
 
-## 8. Cách kiểm tra và diễn giải ranh giới cô lập
+## 8. How to inspect and interpret isolation boundaries
 
-Khi đánh giá một container, không nên chỉ kiểm tra trạng thái `running`. Cần xem cấu hình runtime và các quyền mà workload thực sự nhận được.
+When evaluating a container, do not check only the `running` status. Inspect the runtime configuration and the actual privileges the workload receives.
 
-Một quy trình kiểm tra cơ bản có thể gồm:
+A basic inspection workflow may include:
 
-- Xem image, command, user, mount, network và các tùy chọn bảo mật mà runtime áp dụng.
-- Kiểm tra container có chạy privileged hay không, có chia sẻ namespace của host hay không, và có mount socket điều khiển runtime không.
-- Xác nhận giới hạn CPU, memory, PIDs và I/O đã được áp dụng ở tầng cgroups.
-- Xác nhận seccomp, AppArmor hoặc SELinux đang hoạt động theo chính sách dự kiến.
-- Kiểm tra filesystem có quyền ghi ở đâu và secret được cung cấp bằng cách nào.
-- Đối chiếu phiên bản kernel của host với chính sách cập nhật bảo mật của nền tảng.
+- Inspecting the image, command, user, mounts, network, and security options applied by the runtime.
+- Checking whether the container runs privileged, shares host namespaces, or mounts a runtime control socket.
+- Confirming that CPU, memory, PIDs, and I/O limits are applied at the cgroups layer.
+- Confirming that seccomp, AppArmor, or SELinux is active under the expected policy.
+- Checking where the filesystem is writable and how secrets are supplied.
+- Cross-checking the host kernel version against the platform's security patching policy.
 
-Ví dụ, có thể dùng `docker inspect <container>` để xem cấu hình container. Kết quả cần được đọc theo từng trường và đối chiếu với cấu hình mong muốn; một trường cấu hình đơn lẻ không chứng minh toàn bộ hệ thống đã an toàn.
+For example, `docker inspect <container>` can be used to examine container configuration. Results should be read field by field and compared against the intended configuration; a single configuration field does not prove the entire system is secure.
 
-Khi kiểm tra `uname -r`, cần nhớ kết quả cho biết kernel mà môi trường container đang sử dụng. Trên Linux native, đó thường là kernel host. Trên Docker Desktop, đó thường là kernel của máy ảo Linux backend. Không nên diễn giải kết quả này như bằng chứng rằng container có kernel độc lập.
+When checking `uname -r`, remember that the output shows the kernel the container environment is using. On native Linux, this is usually the host kernel. On Docker Desktop, it is usually the kernel of the backend Linux VM. Do not interpret this output as proof that the container has an independent kernel.
 
-## 9. Những hiểu nhầm thường gặp
+## 9. Common misconceptions
 
-**“Mỗi container là một máy ảo nhỏ.”** Container có filesystem và góc nhìn tiến trình riêng, nhưng container Linux native không khởi động guest kernel riêng.
+**"Every container is a small virtual machine."** A container has its own filesystem and process view, but a native Linux container does not boot its own guest kernel.
 
-**“Container có root filesystem riêng nên filesystem hoàn toàn tách biệt.”** Root filesystem mặc định được tách theo cấu hình mount, nhưng bind mount hoặc volume có thể đưa dữ liệu của host vào container. Quyền truy cập phụ thuộc vào cách mount và quyền hệ thống tệp.
+**"Containers have their own root filesystem so the filesystem is completely isolated."** The default root filesystem is separated per mount configuration, yet bind mounts or volumes can expose host data inside the container. Access depends on how mounts and filesystem permissions are configured.
 
-**“Cgroups bảo vệ container khỏi mọi tấn công.”** Cgroups chủ yếu quản lý và giới hạn tài nguyên. Chúng không thay thế namespace, seccomp, capabilities, LSM hay ranh giới hypervisor.
+**"Cgroups protect containers from all attacks."** Cgroups primarily manage and limit resources. They do not replace namespaces, seccomp, capabilities, LSMs, or hypervisor boundaries.
 
-**“Root trong container luôn là root của host.”** Điều này không đúng trong mọi cấu hình, đặc biệt khi có user namespace. Tuy nhiên, root trong container vẫn có thể gây rủi ro lớn nếu được cấp quyền rộng, mount nhạy cảm hoặc chạy privileged.
+**"Root in a container is always root on the host."** This is not true in all configurations, especially with user namespaces. However, root inside a container can still pose major risks if granted broad privileges, sensitive mounts, or privileged mode.
 
-**“VM an toàn tuyệt đối.”** VM có ranh giới riêng qua hypervisor và guest kernel, nhưng vẫn phụ thuộc vào bảo mật hypervisor, thiết bị ảo, kênh quản trị và cấu hình chia sẻ tài nguyên.
+**"VMs are 100% secure."** VMs have separate boundaries via the hypervisor and guest kernel, but still depend on hypervisor security, virtual devices, management channels, and resource-sharing configurations.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Container và máy ảo giải quyết hai nhu cầu liên quan nhưng khác nhau. Container đóng gói ứng dụng và tạo môi trường tiến trình riêng bằng các cơ chế của kernel chung; máy ảo cung cấp môi trường phần cứng ảo và guest kernel riêng. Kernel dùng chung giúp container nhẹ, nhanh và dễ mở rộng, nhưng khiến bảo mật của host kernel và cấu hình runtime trở thành yếu tố quyết định đối với mức cô lập.
+Containers and virtual machines address two related but different needs. Containers package applications and create isolated process environments using mechanisms of a shared kernel; virtual machines provide virtual hardware environments and dedicated guest kernels. A shared kernel makes containers lightweight, fast, and easy to scale, while making host kernel security and runtime configuration decisive factors for isolation strength.
 
-Khi triển khai, hãy xác định workload thuộc miền tin cậy nào, có cần kernel riêng hay không, cần giới hạn tài nguyên ra sao và hậu quả sẽ thế nào nếu một tiến trình bị chiếm quyền. Dựa trên câu trả lời đó để chọn container, VM hoặc kết hợp cả hai, rồi kiểm chứng cấu hình thực tế của nền tảng.
-
+When deploying, identify which trust domain the workload belongs to, whether a dedicated kernel is needed, what resource limits are required, and what the impact would be if a process were compromised. Use those answers to choose containers, VMs, or a combination of both, and verify the actual configuration of the platform.

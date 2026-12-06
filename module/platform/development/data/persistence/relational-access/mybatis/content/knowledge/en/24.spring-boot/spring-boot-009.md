@@ -1,51 +1,51 @@
-# Đăng ký interceptor và thành phần tùy biến trong Spring
+# Registering Interceptors and Custom Components in Spring
 
-MyBatis Spring Boot starter có thể lấy các thành phần phù hợp từ Spring context và đưa chúng vào `SqlSessionFactory` được tự cấu hình. Nhờ đó, interceptor, TypeHandler và một số điểm tùy chỉnh có thể được khai báo bằng bean, có constructor injection và dùng chung cách quản lý cấu hình của ứng dụng.
+The MyBatis Spring Boot starter can collect eligible components from the Spring context and wire them into the auto-configured `SqlSessionFactory`. As a result, interceptors, TypeHandlers, and certain customization hooks can be declared as beans with constructor injection, following the application's standard configuration management.
 
-Điều cần làm rõ là thành phần đó mở rộng MyBatis ở tầng nào, được đăng ký vào factory nào và có bị đăng ký lặp hay không. Một bean tồn tại trong Spring chưa đủ để kết luận mọi factory thủ công đều sử dụng nó.
+What must be made clear is which MyBatis layer the component extends, which factory it is registered into, and whether it is registered more than once. A bean existing in Spring is not enough to conclude that every manual factory uses it.
 
-## 1. Phân biệt các điểm mở rộng
+## 1. Distinguishing Extension Points
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `org.apache.ibatis.plugin.Interceptor` | Chặn các phương thức hỗ trợ plugin của MyBatis |
-| `TypeHandler<T>` | Chuyển đổi giữa giá trị Java và giá trị JDBC |
-| `LanguageDriver` | Xử lý ngôn ngữ/script tạo SQL theo hợp đồng MyBatis |
-| `DatabaseIdProvider` | Xác định database ID để lựa chọn statement theo hệ quản trị |
-| `ConfigurationCustomizer` | Tùy chỉnh cấu hình lõi trong đường tạo cấu hình phù hợp của starter |
-| `SqlSessionFactoryBeanCustomizer` | Tùy chỉnh factory bean trước khi xây sản phẩm |
+| `org.apache.ibatis.plugin.Interceptor` | Intercepts MyBatis plugin-supported methods |
+| `TypeHandler<T>` | Converts between Java values and JDBC values |
+| `LanguageDriver` | Processes SQL generation language/scripts per MyBatis contract |
+| `DatabaseIdProvider` | Resolves database IDs to select vendor-specific statements |
+| `ConfigurationCustomizer` | Customizes core configuration in the starter's eligible config path |
+| `SqlSessionFactoryBeanCustomizer` | Customizes the factory bean before building the factory |
 
-Interceptor MyBatis khác với interceptor HTTP của Spring MVC hoặc một aspect AOP thông thường. Chúng hoạt động ở các điểm chặn khác nhau và có hợp đồng khác nhau.
+MyBatis interceptors differ from Spring MVC HTTP interceptors or ordinary AOP aspects. They operate at different interception points and follow different contracts.
 
 ```text
 HTTP request
-  -> Spring MVC interceptor, nếu có
-  -> Service / giao dịch Spring
+  -> Spring MVC interceptor, if present
+  -> Service / Spring transaction
   -> Mapper proxy
-  -> Các điểm plugin MyBatis
+  -> MyBatis plugin interception points
   -> JDBC
 ```
 
-Một `HandlerInterceptor` của Spring MVC không thể được truyền trực tiếp vào `setPlugins` của MyBatis chỉ vì cùng mang tên “interceptor”.
+A Spring MVC `HandlerInterceptor` cannot be passed directly to MyBatis's `setPlugins` merely because both share the name "interceptor."
 
-## 2. Điều kiện áp dụng trong Spring Boot
+## 2. Prerequisites in Spring Boot
 
-Ví dụ giả định:
+Examples assume:
 
-- Ứng dụng dùng MyBatis Spring Boot starter tương thích với bộ phiên bản của dự án.
-- Starter đang tạo `SqlSessionFactory` và hạ tầng mapper tương ứng.
-- Datasource, mapper scan và các tài nguyên SQL đã được cấu hình.
-- Các lớp cấu hình chứa bean tùy biến được Spring nạp.
+- The application uses a MyBatis Spring Boot starter compatible with the project's versions.
+- The starter is creating `SqlSessionFactory` and corresponding mapper infrastructure.
+- Datasource, mapper scan, and SQL resources are configured.
+- Configuration classes containing custom beans are loaded by Spring.
 
-Trong đường tự cấu hình thông thường, starter nhận các bean MyBatis như interceptor và TypeHandler rồi đưa chúng vào factory. Nếu ứng dụng tự tạo một factory khác, việc áp dụng các bean đó phải được thực hiện trong code cấu hình factory đó.
+In the standard auto-configuration path, the starter picks up MyBatis beans like interceptors and TypeHandlers and wires them into the factory. If the application creates another factory manually, applying those beans must be handled inside that factory's configuration code.
 
-Đặc biệt, nhiều factory không tự chia nhau các interceptor theo package của bean. Cần xác định rõ factory nào có thành phần nào.
+In particular, multiple factories do not automatically partition interceptors by bean package. Make explicit which factory receives which components.
 
-## 3. Ví dụ interceptor đo thời gian lời gọi Executor
+## 3. Example Interceptor Measuring Executor Call Timing
 
-MyBatis chỉ cho phép plugin ở các hợp đồng hỗ trợ, gồm những nhóm như `Executor`, `StatementHandler`, `ParameterHandler` và `ResultSetHandler`. Chọn điểm chặn theo câu hỏi cần quan sát.
+MyBatis only permits plugins at supported interfaces, including `Executor`, `StatementHandler`, `ParameterHandler`, and `ResultSetHandler`. Choose the interception point based on what needs to be observed.
 
-Ví dụ dưới đây đo thời gian đường gọi truy vấn và cập nhật ở `Executor`:
+The example below times query and update calls at `Executor`:
 
 ```java
 package com.example.shop.persistence.plugin;
@@ -88,7 +88,7 @@ public class StatementTimingInterceptor implements Interceptor {
 
     public StatementTimingInterceptor(long slowCallMillis) {
         if (slowCallMillis < 0) {
-            throw new IllegalArgumentException("Ngưỡng thời gian không được âm");
+            throw new IllegalArgumentException("Threshold must not be negative");
         }
         this.slowCallNanos = TimeUnit.MILLISECONDS.toNanos(slowCallMillis);
     }
@@ -123,30 +123,30 @@ public class StatementTimingInterceptor implements Interceptor {
 
     @Override
     public void setProperties(Properties properties) {
-        // Ví dụ dùng constructor injection từ Spring nên không đọc thuộc tính XML.
+        // Uses constructor injection from Spring, so does not read XML properties.
     }
 }
 ```
 
-### 3.1. Các chi tiết quan trọng
+### 3.1. Important Details
 
-- `@Signature` phải khớp chính xác kiểu, tên và danh sách kiểu tham số của phương thức cần chặn.
-- `invocation.proceed()` gọi phần xử lý tiếp theo; ví dụ gọi đúng một lần và trả nguyên kết quả.
-- `finally` giúp đo cả đường thành công và đường ném lỗi.
-- `System.nanoTime()` phù hợp để đo khoảng thời gian, không dùng làm thời điểm lịch.
-- Ngưỡng thời gian được giữ trong trường `final`; mỗi lần gọi có biến thời gian riêng.
+- `@Signature` must match the exact type, method name, and parameter type list of the target method.
+- `invocation.proceed()` invokes the next handler in the chain; the example calls it once and returns the result untouched.
+- `finally` ensures both successful paths and exception paths are measured.
+- `System.nanoTime()` is suitable for measuring elapsed intervals, not wall-clock timestamps.
+- The threshold is stored in a `final` field; each invocation uses local timing variables.
 
-Không nuốt ngoại lệ SQL hoặc biến lỗi thành một giá trị “thành công” chỉ để interceptor không làm hỏng request. Làm vậy có thể thay đổi quy tắc rollback của giao dịch Spring.
+Do not swallow SQL exceptions or convert failures into a "success" return value just so an interceptor does not break a request. Doing so can alter Spring transaction rollback behavior.
 
-### 3.2. Đây không phải số đo thuần thời gian cơ sở dữ liệu
+### 3.2. This Is Not a Pure Database Execution Time Measurement
 
-`Executor.query` có thể trả kết quả từ cache và còn bao gồm công việc của MyBatis. Vì vậy, log trên là thời gian lời gọi ở tầng Executor, không phải thời gian server cơ sở dữ liệu thực thi riêng câu SQL.
+`Executor.query` can return cached results and includes MyBatis work. Therefore, the log above measures call duration at the Executor layer, not database server SQL execution time alone.
 
-Với `BATCH`, lời gọi `update` có thể chỉ thêm thao tác vào batch; SQL thực tế chạy ở bước flush hoặc commit. Muốn đo lượt JDBC thực sự, cần chọn điểm đo ở tầng statement/datasource phù hợp và hiểu cả `query`, `update`, batch cũng như quá trình xử lý kết quả.
+With `BATCH`, `update` calls may merely queue operations into a batch; actual SQL runs during flush or commit. To measure real JDBC round-trips, choose an appropriate statement/datasource measurement point and account for `query`, `update`, batching, and result processing.
 
-Một chữ ký query trong ví dụ không có nghĩa bao phủ mọi dạng lời gọi hoặc mọi đường xử lý nội bộ. Hãy xác định phạm vi metric trước khi dùng nó làm chỉ số vận hành.
+One query signature in the example does not mean every call form or internal path is covered. Define the metric's scope before using it as an operational indicator.
 
-## 4. Đăng ký interceptor bằng bean
+## 4. Registering an Interceptor as a Bean
 
 ```java
 package com.example.shop.config;
@@ -179,79 +179,79 @@ mybatis:
   mapper-locations: classpath*:mybatis/mapper/**/*.xml
 ```
 
-Ngưỡng 200 ms là giá trị minh họa do ứng dụng lựa chọn, không phải mặc định của MyBatis. Tên thuộc tính nằm dưới `app` vì đây là cấu hình riêng cho interceptor của dự án.
+The `200` ms threshold is an application-chosen illustrative value, not a MyBatis default. The property sits under `app` because it configures this project-specific interceptor.
 
-Với factory do starter tự cấu hình, bean `Interceptor` được nhận vào danh sách plugin phù hợp. Không cần đồng thời thêm class này vào `<plugins>` chỉ để nó có hiệu lực lần nữa.
+For an auto-configured factory, the `Interceptor` bean is picked up into the plugin list automatically. Do not also add the class to `<plugins>` just to make it take effect again.
 
-Có thể dùng `@Component` trực tiếp trên class interceptor thay cho phương thức `@Bean` nếu cách tiêm constructor và cấu hình phù hợp. Chọn một cách đăng ký để tránh tạo hai instance cùng mục đích.
+You can place `@Component` directly on the interceptor class instead of a `@Bean` method if constructor injection and configuration fit. Pick one registration style to avoid creating two instances for the same purpose.
 
-## 5. Tránh đăng ký plugin lặp
+## 5. Avoiding Duplicate Plugin Registration
 
-Một interceptor có thể bị đưa vào cùng factory qua nhiều đường:
-
-```text
-Bean Spring ------------------+
-                              |
-<plugins> trong XML -----------+--> cùng danh sách plugin
-                              |
-factoryBean.setPlugins(...) --+
-```
-
-Nếu cùng chức năng bị đăng ký nhiều lần, một lời gọi có thể bị đo, sửa hoặc ghi log nhiều lần. Với plugin thay đổi SQL, hậu quả có thể là điều kiện hoặc phân trang được áp dụng chồng.
-
-Đặc biệt, khai báo class trong XML có thể tạo một instance theo cơ chế của MyBatis, khác với bean đã được Spring tiêm phụ thuộc. Việc class có mặt trong Spring không tự làm mọi instance do XML tạo ra được quản lý giống bean đó.
-
-Nên có một nơi sở hữu việc đăng ký mỗi plugin. Nếu chuyển từ XML sang bean, bỏ khai báo cũ và kiểm tra danh sách interceptor trên factory.
-
-## 6. Thứ tự plugin là thứ tự bao quanh lời gọi
-
-MyBatis xây chuỗi proxy theo danh sách plugin. Nếu danh sách đưa vào là `[A, B]`, B được bao ngoài A:
+An interceptor can enter the same factory via multiple paths:
 
 ```text
-Caller -> B.before -> A.before -> xử lý gốc
-Caller <- B.after  <- A.after  <- kết quả
+Spring bean -------------------+
+                               |
+<plugins> in XML --------------+--> same plugin list
+                               |
+factoryBean.setPlugins(...) ---+
 ```
 
-Do đó, thứ tự trong danh sách và thứ tự đoạn code “trước proceed” chạy không cùng chiều trực giác của một danh sách tuần tự đơn giản.
+If the same behavior is registered multiple times, a single call can be timed, modified, or logged multiple times. For SQL-rewriting plugins, this can apply filters or pagination twice.
 
-Cơ chế sắp xếp bean của Spring, chẳng hạn `@Order` trong các điểm thu thập có hỗ trợ thứ tự, có thể ảnh hưởng thứ tự cung cấp interceptor. Tuy nhiên, cần kiểm tra danh sách cuối cùng tại factory và chuỗi thực thi, không chỉ đọc số `@Order` rồi kết luận plugin nào chạy trước.
+In particular, declaring a class in XML creates an instance through MyBatis's mechanism, distinct from a Spring-injected bean. Having the class as a Spring bean does not cause XML-created instances to be managed like that bean.
 
-Thứ tự có ý nghĩa khi phối hợp:
+Keep one registration owner per plugin. When migrating from XML to a bean, remove the old XML declaration and inspect the factory's interceptor list.
 
-- Plugin thêm điều kiện tenant và plugin thay đổi phân trang.
-- Plugin tạo cache key hoặc thay đổi SQL/tham số.
-- Plugin đo thời gian bao quanh plugin khác.
-- Plugin kiểm tra hoặc ghi nhận thông tin statement.
+## 6. Plugin Order Is Proxy Wrapping Order
 
-Nếu correctness phụ thuộc thứ tự, hãy có kiểm thử hành vi với cả chuỗi. Tránh nhiều plugin cùng sửa một phần SQL mà không có hợp đồng phối hợp rõ ràng.
+MyBatis builds a proxy chain from the plugin list. Given list `[A, B]`, `B` wraps around `A`:
 
-## 7. An toàn luồng và vòng phụ thuộc
+```text
+Caller -> B.before -> A.before -> original target
+Caller <- B.after  <- A.after  <- result
+```
 
-Các interceptor bean thường được dùng lại cho nhiều lời gọi đồng thời. Không đặt các giá trị của một request trong trường mutable dùng chung:
+Consequently, list order and the order in which "before proceed" code executes run in opposite directions from naive sequential intuition.
+
+Spring bean ordering mechanisms, such as `@Order` where ordered collection is supported, can influence the order interceptors are supplied. Still, inspect the final list on the factory and the execution chain rather than guessing from `@Order` numbers alone.
+
+Ordering matters when combining plugins:
+
+- A tenant-filtering plugin and a pagination plugin.
+- Plugins altering cache keys or rewriting SQL/parameters.
+- Timing plugins wrapping other plugins.
+- Plugins auditing or capturing statement metadata.
+
+If correctness depends on order, write behavioral tests covering the entire chain. Avoid multiple plugins modifying the same SQL region without a clear coordination contract.
+
+## 7. Thread Safety and Circular Dependencies
+
+Interceptor beans are typically reused across concurrent calls. Do not store per-request values in shared mutable fields:
 
 ```java
-// Không phù hợp cho interceptor dùng chung nhiều luồng.
+// Unsafe for an interceptor shared across threads.
 private long startedAt;
 private Object currentParameter;
 ```
 
-Dùng biến cục bộ cho trạng thái từng lần gọi. Nếu cần dữ liệu theo ngữ cảnh, phải hiểu vòng đời và cách dọn dẹp, đặc biệt khi dùng thread pool.
+Use local variables for per-call state. If contextual data is required, understand its lifecycle and cleanup, especially with thread pools.
 
-Cũng tránh vòng phụ thuộc:
+Also avoid circular dependencies:
 
 ```text
-SqlSessionFactory cần danh sách interceptor
-    -> interceptor cần một mapper
-        -> mapper cần SqlSessionFactory
+SqlSessionFactory needs interceptor list
+    -> interceptor needs a mapper
+        -> mapper needs SqlSessionFactory
 ```
 
-Một interceptor dùng mapper để tự ghi nhật ký còn có thể gọi lại chính đường SQL đang bị chặn, tạo đệ quy hoặc thay đổi giao dịch ngoài ý muốn.
+An interceptor calling a mapper to write its own logs can re-enter the very SQL path being intercepted, causing recursion or unintended transaction side effects.
 
-Nên để interceptor phụ thuộc vào các thành phần độc lập như cấu hình bất biến hoặc bộ ghi metric phù hợp. Nếu cần lưu dữ liệu quan sát sang nơi khác, thiết kế đường ghi và xử lý lỗi riêng, không mặc định một lời gọi mapper lồng sẽ luôn an toàn.
+Keep interceptor dependencies limited to independent components such as immutable config or an appropriate metrics recorder. If observation data must be persisted elsewhere, design a separate write and error-handling path rather than assuming nested mapper calls are always safe.
 
-## 8. Đăng ký TypeHandler như bean Spring
+## 8. Registering a TypeHandler as a Spring Bean
 
-TypeHandler phù hợp khi cần ánh xạ nhất quán một kiểu Java sang giá trị JDBC. Ví dụ trạng thái nghiệp vụ lưu bằng mã chuỗi:
+`TypeHandler` fits when a Java type needs consistent mapping to a JDBC value. Example of a business status stored as a string code:
 
 ```java
 package com.example.shop.domain;
@@ -279,7 +279,7 @@ public enum TaskStatus {
                 return status;
             }
         }
-        throw new IllegalArgumentException("Mã trạng thái không hợp lệ: " + code);
+        throw new IllegalArgumentException("Invalid status code: " + code);
     }
 }
 ```
@@ -331,7 +331,7 @@ public class TaskStatusTypeHandler extends BaseTypeHandler<TaskStatus> {
 }
 ```
 
-Đăng ký bean trong một lớp cấu hình được Spring nạp:
+Register the bean in a Spring-loaded configuration class:
 
 ```java
 @Bean
@@ -340,30 +340,30 @@ public TaskStatusTypeHandler taskStatusTypeHandler() {
 }
 ```
 
-Trong đường auto-configuration phù hợp của starter, bean TypeHandler được đưa vào registry của factory. Các annotation mapping thể hiện kiểu Java/JDBC mà handler phụ trách; đây là vấn đề khác với annotation `@Mapper` trên interface truy vấn.
+In the starter's eligible auto-configuration path, the `TypeHandler` bean is added to the factory's registry. Mapping annotations express which Java/JDBC types the handler serves; this is separate from `@Mapper` on query interfaces.
 
-`includeNullJdbcType=true` ở annotation đăng ký hỗ trợ lựa chọn handler trong trường hợp registry tra theo kiểu Java mà chưa có JDBC type cụ thể. Nó không có nghĩa mọi tham số Java `null` được xử lý như một giá trị enum bình thường; null binding vẫn theo cơ chế của MyBatis và JDBC.
+`includeNullJdbcType=true` assists handler selection when the registry looks up by Java type without a specific JDBC type. It does not mean Java `null` parameters are handled like normal enum values; null binding still follows MyBatis and JDBC mechanics.
 
-Nên kiểm tra cả ghi mã `P`/`D`, đọc mã hợp lệ, SQL `NULL` và dữ liệu mã không được nhận diện. Đừng biến mã không hợp lệ thành `null` một cách im lặng nếu điều đó làm mất ý nghĩa dữ liệu.
+Test writing `P`/`D`, reading valid codes, SQL `NULL`, and unrecognized codes. Do not silently turn invalid codes into `null` if that hides data corruption.
 
-## 9. Bean TypeHandler khác quét package TypeHandler
+## 9. TypeHandler Bean vs. TypeHandler Package Scanning
 
-Một lựa chọn khác là:
+Another option is:
 
 ```yaml
 mybatis:
   type-handlers-package: com.example.shop.persistence.typehandler
 ```
 
-Quét package phù hợp khi handler có thể được tạo và đăng ký theo cơ chế MyBatis mà không cần constructor injection đặc biệt từ Spring.
+Package scanning works well when handlers can be instantiated and registered via MyBatis without special Spring constructor injection.
 
-Nếu handler cần một phụ thuộc do Spring quản lý, tạo bean tường minh giúp mối liên hệ rõ hơn. Không mặc định mọi handler được tìm qua package đều nhận đầy đủ cơ chế tiêm phụ thuộc của một bean Spring thông thường.
+If a handler needs a Spring-managed dependency, explicit bean declaration makes the relationship clear. Do not assume every handler discovered via package scan receives full Spring dependency injection like a normal bean.
 
-Tránh đăng ký cùng một mapping qua nhiều nguồn mà không xác định instance nào sẽ được dùng. Với TypeHandler, đăng ký lặp có thể dẫn tới ghi đè lựa chọn trong registry; đó không hoàn toàn giống việc interceptor chạy hai lần.
+Avoid registering the same mapping through multiple sources without knowing which instance is used. For `TypeHandler`s, duplicate registration can overwrite registry entries, which is different from an interceptor executing twice.
 
-## 10. ConfigurationCustomizer cho cấu hình lõi
+## 10. ConfigurationCustomizer for Core Configuration
 
-Với cấu hình lõi được starter tạo theo nhánh phù hợp, có thể khai báo:
+With core configuration created by the starter on the eligible path, you can declare:
 
 ```java
 package com.example.shop.config;
@@ -385,7 +385,7 @@ public class MyBatisSettingsConfig {
 }
 ```
 
-Đối với các thiết lập đơn giản, YAML thường đã đủ:
+For simple settings, YAML is usually enough:
 
 ```yaml
 mybatis:
@@ -394,17 +394,17 @@ mybatis:
     default-statement-timeout: 30
 ```
 
-Hai đoạn này minh họa hai nơi có thể biểu đạt thiết lập. Không nên duy trì hai giá trị cạnh tranh ở YAML và code chỉ để dựa vào thứ tự ghi đè.
+These two snippets illustrate two places to express settings. Do not maintain competing values in YAML and Java just to rely on override order.
 
-Nếu dùng `mybatis.config-location` để nạp XML, không mặc định `ConfigurationCustomizer` cho nhánh cấu hình Java sẽ luôn sửa XML theo cùng cách. Hãy xác định đường tạo cấu hình đang dùng và kiểm tra giá trị trên factory cuối cùng.
+If using `mybatis.config-location` to load XML, do not assume a `ConfigurationCustomizer` meant for Java configuration will always modify XML identically. Know which configuration path is active and inspect values on the final factory.
 
-## 11. SqlSessionFactoryBeanCustomizer và DatabaseIdProvider
+## 11. SqlSessionFactoryBeanCustomizer and DatabaseIdProvider
 
-`SqlSessionFactoryBeanCustomizer` là điểm tùy chỉnh factory bean trước khi nó xây `SqlSessionFactory`. Nó phù hợp khi cần tác động ở mức thuộc tính của factory bean thay vì chỉ sửa một setting lõi.
+`SqlSessionFactoryBeanCustomizer` customizes the factory bean before it builds `SqlSessionFactory`. It fits when you need to act on factory bean properties rather than only mutating a core setting.
 
-Cần đọc rõ tác dụng của setter được gọi: một setter danh sách như `setPlugins` hoặc `setMapperLocations` có thể thay thế danh sách đã được chuẩn bị. Nếu customizer ghi đè các interceptor tự thu thập từ Spring, bean vẫn tồn tại nhưng không còn xuất hiện trong factory như dự kiến.
+Read the semantics of each setter carefully: list setters such as `setPlugins` or `setMapperLocations` can replace lists already prepared. If a customizer overwrites interceptors collected automatically from Spring, the beans still exist in the context yet disappear from the factory.
 
-Một ví dụ thành phần khác được khai báo bằng bean là `DatabaseIdProvider`:
+Another component declared as a bean is `DatabaseIdProvider`:
 
 ```java
 @Bean
@@ -418,15 +418,15 @@ public DatabaseIdProvider databaseIdProvider() {
 }
 ```
 
-Các kiểu provider thuộc `org.apache.ibatis.mapping`, còn `Properties` thuộc `java.util`. Provider dùng thông tin hệ quản trị để chọn database ID, phục vụ những mapped statement có `databaseId` tương ứng.
+Provider types belong to `org.apache.ibatis.mapping`, and `Properties` belongs to `java.util`. The provider uses database vendor metadata to determine the database ID for mapped statements carrying matching `databaseId` attributes.
 
-Đây không phải cơ chế tự định tuyến giữa nhiều datasource. Nó xác định biến thể statement cho cấu hình/factory đang được xây dựng.
+This is not an automatic router between multiple datasources. It selects statement variants for the configuration/factory being built.
 
-Tương tự, một `LanguageDriver` tùy chỉnh có thể được đưa vào hạ tầng hỗ trợ tương ứng, nhưng không nên thêm driver mới nếu SQL XML hoặc annotation hiện tại đã đáp ứng yêu cầu. Mỗi điểm mở rộng đều cần một mục đích cụ thể và kiểm thử riêng.
+Similarly, a custom `LanguageDriver` can be wired into the corresponding infrastructure, though you should not add a new driver if standard XML SQL or annotations already meet requirements. Every extension point needs a specific purpose and its own tests.
 
-## 12. Khi ứng dụng tự tạo SqlSessionFactory
+## 12. When the Application Creates SqlSessionFactory Manually
 
-Nếu tự khai báo factory, truyền các thành phần cần dùng vào chính factory đó:
+If declaring a factory manually, pass the required components directly to that factory:
 
 ```java
 @Bean
@@ -442,15 +442,15 @@ public SqlSessionFactoryBean ordersSqlSessionFactory(
 }
 ```
 
-Đoạn này tập trung vào việc truyền thành phần; cấu hình thực tế còn phải nạp mapper XML, settings và các thành phần khác của nhóm đơn hàng. Đây không phải một factory đầy đủ cho mọi ứng dụng chỉ với ba setter.
+This snippet focuses on passing components; real configuration must also load mapper XMLs, settings, and remaining parts of the orders group. Three setters alone do not make a complete factory for every application.
 
-Nếu có nhiều interceptor, truyền danh sách đã được chọn và sắp xếp có chủ đích. Nếu có nhiều factory, có thể dùng chung plugin độc lập với nguồn dữ liệu, hoặc tách instance/configuration khi hành vi phải khác nhau.
+With multiple interceptors, pass an intentionally chosen and ordered list. With multiple factories, data-source-independent plugins may be shared, or instances/configurations separated when behavior must differ.
 
-Không tự động áp một plugin viết lại SQL theo một hệ quản trị lên mọi factory nếu chúng dùng các hệ quản trị khác nhau.
+Do not automatically apply a plugin rewriting SQL for one database vendor to every factory if they target different database engines.
 
-## 13. Kiểm chứng thành phần đã được áp dụng
+## 13. Verifying Applied Components
 
-Trước tiên, kiểm tra cấu hình cuối cùng:
+First, inspect the final configuration:
 
 ```java
 org.apache.ibatis.session.Configuration configuration =
@@ -465,48 +465,48 @@ assertTrue(configuration.getTypeHandlerRegistry()
         .hasTypeHandler(TaskStatus.class));
 ```
 
-Các assertion là của JUnit Jupiter. Nếu ứng dụng có nhiều factory, chọn đúng bean bằng qualifier.
+Assertions are from JUnit Jupiter. With multiple factories, select the right bean via qualifier.
 
-Tuy nhiên, `hasTypeHandler(TaskStatus.class)` chỉ cho biết có handler phù hợp được nhận diện, không tự chứng minh mapping mã `P`/`D` đang dùng đúng instance tùy chỉnh. Một handler enum mặc định cũng có thể làm phép kiểm tra chung trả kết quả có vẻ hợp lệ. Cần kiểm thử dữ liệu thực tế.
+However, `hasTypeHandler(TaskStatus.class)` only shows that some handler is registered for the type; it does not prove `P`/`D` code mapping uses your custom instance. A default enum handler could also make that generic check appear valid. Real data tests are required.
 
-### 13.1. Kiểm thử interceptor
+### 13.1. Testing Interceptors
 
-Nên kiểm tra:
+Verify that:
 
-- Một truy vấn thông thường vẫn trả đúng kết quả.
-- Ngoại lệ từ tầng dưới vẫn được truyền ra.
-- Plugin được đăng ký đúng một lần theo thiết kế.
-- Các lời gọi đồng thời không trộn trạng thái thời gian/tham số.
-- Metric hoặc log có đúng phạm vi đo được công bố.
-- Chuỗi nhiều plugin có thứ tự và kết quả đúng.
+- Normal queries still return accurate results.
+- Lower-layer exceptions propagate properly.
+- The plugin is registered exactly once as designed.
+- Concurrent calls do not mix timing or parameter state.
+- Metrics or logs match their documented scope.
+- Multi-plugin chains have the right order and results.
 
-Để kiểm thử quan sát, có thể tiêm một thành phần ghi metric có thể kiểm soát thay vì viết assertion phụ thuộc nội dung log văn bản. Nếu cần bộ đếm trong kiểm thử đa luồng, dùng cấu trúc an toàn luồng.
+To test observability, inject a controllable metrics recorder rather than asserting on raw log text. If using counters in multi-threaded tests, use thread-safe structures.
 
-### 13.2. Kiểm thử TypeHandler
+### 13.2. Testing TypeHandlers
 
-Chuẩn bị cột `VARCHAR` và dữ liệu có mã `P`, `D`, `NULL`; ghi và đọc qua mapper để xác nhận chuyển đổi hai chiều. Có thêm trường hợp mã không hợp lệ để kiểm tra quy tắc lỗi.
+Prepare a `VARCHAR` column with codes `P`, `D`, and `NULL`; write and read through the mapper to confirm bidirectional conversion. Include an invalid code case to verify error handling.
 
-Không chỉ gọi trực tiếp phương thức helper `fromCode` rồi kết luận registry MyBatis đã liên kết đúng handler với cột và tham số.
+Do not merely call `fromCode` directly and conclude MyBatis's registry binds the handler properly to columns and parameters.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Bean interceptor tồn tại nhưng không chạy | Factory thủ công chưa nhận plugin hoặc chữ ký `@Signature` không khớp |
-| Log xuất hiện hai lần | Plugin có thể được đăng ký qua nhiều nguồn hoặc truy vấn thực sự chạy nhiều đường |
-| Mapper lỗi sau khi thêm plugin | Kiểm tra kiểu tham số, kết quả trả và số lần gọi `proceed` |
-| Mọi truy vấn có vẻ chậm sau plugin | Quan sát chi phí code plugin, ghi log và các tác vụ đồng bộ của chính nó |
-| Giao dịch không rollback như trước | Interceptor có thể nuốt hoặc thay đổi ngoại lệ |
-| Handler bean có nhưng dữ liệu vẫn lưu tên enum | Kiểm tra registry, mapping cụ thể và factory thực sự được mapper sử dụng |
-| Vòng phụ thuộc khi khởi động | Plugin/handler đang phụ thuộc mapper hoặc service cần chính factory |
-| Chỉ một nhóm mapper có plugin | Thành phần chưa được áp dụng cho factory còn lại |
-| Thứ tự plugin không như mong đợi | Kiểm tra danh sách cuối cùng và chiều bao proxy |
-| Cấu hình YAML mất hiệu lực | Bean tùy chỉnh có thể thay thế hoặc ghi đè thiết lập đã bind |
+| Interceptor bean exists, but does not run | Manual factory did not receive plugin or `@Signature` does not match |
+| Log appears twice | Plugin registered through multiple sources or query actually runs multiple paths |
+| Mapper fails after adding plugin | Check parameter types, return value, and `proceed` call count |
+| Every query slows down after adding plugin | Inspect plugin overhead, logging, and its own synchronous work |
+| Transactions stop rolling back as before | Interceptor may be swallowing or altering exceptions |
+| Handler bean exists, but data still stores enum names | Check registry, specific mapping, and actual factory used by mapper |
+| Circular dependency on startup | Plugin/handler depends on a mapper or service requiring the same factory |
+| Only one mapper group has the plugin | Component was not applied to the other factory |
+| Plugin order differs from expected | Inspect final list and proxy wrapping direction |
+| YAML settings lose effect | Custom bean may be replacing or overriding bound settings |
 
-Khi lỗi xuất hiện ở lúc tạo `sqlSessionFactory`, đọc nguyên nhân sâu nhất. Một bean phụ thuộc vòng, một handler không khởi tạo được hoặc một signature không hợp lệ có thể được bọc dưới lỗi tạo bean ở ngoài.
+When an error occurs while creating `sqlSessionFactory`, read the deepest root cause. A circular dependency, failing handler initialization, or invalid signature may be wrapped in an outer bean creation exception.
 
-## 15. Nguyên tắc áp dụng
+## 15. Principles to Follow
 
-Đăng ký thành phần tùy biến bằng Spring bean khi cần quản lý vòng đời và phụ thuộc rõ ràng, đồng thời xác nhận factory thực sự nhận chúng. Mỗi interceptor nên có phạm vi nhỏ, giữ nguyên kết quả/ngoại lệ khi nhiệm vụ chỉ là quan sát và không lưu trạng thái từng request trong trường dùng chung.
+Register custom components as Spring beans when explicit lifecycle and dependency management are needed, and confirm the factory actually receives them. Keep each interceptor narrowly scoped, preserve results/exceptions when only observing, and never store per-request state in shared fields.
 
-Giữ một nguồn đăng ký cho mỗi thành phần, kiểm soát thứ tự plugin và kiểm thử cả đường thành công lẫn lỗi. Khi cần sửa SQL hoặc ánh xạ kiểu dữ liệu, hãy chọn đúng điểm mở rộng và kiểm chứng bằng truy vấn thật để tránh một cấu hình khởi động được nhưng thay đổi hành vi dữ liệu ngoài ý muốn.
+Keep one registration owner per component, control plugin order, and test both success and failure paths. When altering SQL or data type mapping, choose the right extension point and verify with real queries so a startup-clean configuration does not silently alter data behavior.

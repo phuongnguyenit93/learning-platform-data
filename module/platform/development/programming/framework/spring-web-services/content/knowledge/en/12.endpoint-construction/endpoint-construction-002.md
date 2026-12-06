@@ -1,18 +1,18 @@
-# @RequestPayload, @ResponsePayload và chữ ký phương thức xử lý
+# @RequestPayload, @ResponsePayload, and Handler Method Signatures
 
-Trong **Spring Web Services (Spring-WS)**, một SOAP endpoint không hoạt động giống REST controller thông thường. Phương thức xử lý nhận **payload XML nằm bên trong SOAP Body**, được chọn bởi cơ chế endpoint mapping và được chuyển đổi từ/đến Java nhờ endpoint adapter. Hai annotation thường xuất hiện trên chữ ký phương thức là **`@RequestPayload`** và **`@ResponsePayload`**.
+In **Spring Web Services (Spring-WS)**, a SOAP endpoint does not operate like a typical REST controller. A handler method receives the **XML payload inside the SOAP Body**, is selected by the endpoint mapping mechanism, and is converted to and from Java by an endpoint adapter. The two annotations most commonly seen on the method signature are **`@RequestPayload`** and **`@ResponsePayload`**.
 
-Để xây dựng dịch vụ SOAP **contract-first** ổn định, cần phân biệt rõ ba câu hỏi:
+To build a reliable **contract-first** SOAP service, you need to distinguish three separate questions:
 
-1. **Method nào được gọi?** Ví dụ `@PayloadRoot` định tuyến theo QName của phần tử đầu tiên trong SOAP Body.
-2. **Tham số method được lấy từ đâu?** `@RequestPayload` yêu cầu Spring-WS giải payload XML của request thành kiểu tham số Java tương thích.
-3. **Kết quả trả về được đưa vào đâu?** `@ResponsePayload` cho biết giá trị trả về của method cần được ghi thành payload XML trong SOAP Body của response.
+1. **Which method is invoked?** For example, `@PayloadRoot` routes based on the QName of the first element in the SOAP Body.
+2. **Where does the method parameter come from?** `@RequestPayload` instructs Spring-WS to resolve the request's XML payload into a compatible Java parameter type.
+3. **Where does the return value go?** `@ResponsePayload` indicates that the method's return value should be written as the XML payload inside the response's SOAP Body.
 
-Chương **Xây dựng endpoint** này hướng dẫn cách thiết kế **chữ ký phương thức** dựa trên XSD/WSDL, chọn `JAXB` hoặc XML API, xử lý SOAP Fault và interceptor, đồng thời kiểm tra tính tương thích với SOAP client. Ví dụ minh họa sử dụng **SOAP 1.1, Spring-WS annotation endpoint và JAXB trong hệ Jakarta**; tên class chính xác và hỗ trợ tham số phụ thuộc phiên bản Spring-WS, JAXB generator và endpoint adapter thực tế.
+This **Endpoint Construction** lesson explains how to design **method signatures** based on XSD/WSDL, choose `JAXB` or XML APIs, handle SOAP Faults and interceptors, and verify interoperability with SOAP clients. The examples use **SOAP 1.1, Spring-WS annotated endpoints, and Jakarta JAXB**; exact class names and parameter support depend on your Spring-WS version, JAXB generator, and actual endpoint adapter.
 
-## 1. Xác định vai trò của từng annotation
+## 1. Clarifying the Role of Each Annotation
 
-Ví dụ một endpoint có chữ ký:
+Consider an endpoint signature:
 
 ~~~java
 @Endpoint
@@ -25,25 +25,25 @@ public class OrdersEndpoint {
     public CreateOrderResponse createOrder(
             @RequestPayload CreateOrderRequest request) {
 
-        // Chuyển request sang nghiệp vụ và tạo response.
+        // Translate the request to business logic and build the response.
         return new CreateOrderResponse();
     }
 }
 ~~~
 
-Có bốn vai trò riêng:
+There are four distinct roles:
 
-| Annotation / thành phần | Đặt ở đâu? | Công việc | Không làm gì? |
+| Annotation / Component | Where Is It Placed? | Job | What It Does Not Do |
 | --- | --- | --- | --- |
-| `@Endpoint` | Class | Đánh dấu bean là SOAP endpoint để Spring-WS phát hiện. | Không tự mở URL HTTP hay công bố WSDL. |
-| `@PayloadRoot` | Method | Chọn handler bằng **QName** của payload request: namespace URI + local name. | Không serialize/unmarshal DTO; không đồng nghĩa SOAPAction hoặc URL. |
-| `@RequestPayload` | Tham số method | Đánh dấu tham số lấy từ payload XML của SOAP request qua method argument resolver. | Không lấy toàn bộ HTTP body như `@RequestBody` của Spring MVC; không tự bật XSD validation. |
-| `@ResponsePayload` | Method | Đánh dấu giá trị trả về cần được xử lý thành XML payload của SOAP response. | Không trực tiếp quyết định HTTP status, SOAP Fault hoặc namespace của XML root. |
-| Endpoint adapter, converter/marshaller | Spring-WS runtime | Đọc/ghi XML hoặc JAXB và thực hiện method. | Không tự bảo đảm mọi ràng buộc nghiệp vụ được kiểm tra. |
+| `@Endpoint` | Class | Marks the bean as a SOAP endpoint for Spring-WS discovery. | Does not expose HTTP URLs or publish WSDL on its own. |
+| `@PayloadRoot` | Method | Selects the handler via the request payload's **QName**: namespace URI + local name. | Does not serialize/unmarshal DTOs; is not synonymous with SOAPAction or URL. |
+| `@RequestPayload` | Method parameter | Marks the parameter populated from the SOAP request's XML payload via a method argument resolver. | Does not read the entire HTTP body like Spring MVC's `@RequestBody`; does not enable XSD validation automatically. |
+| `@ResponsePayload` | Method | Marks the return value to be processed into the SOAP response's XML payload. | Does not directly decide the HTTP status, SOAP Fault, or root XML namespace. |
+| Endpoint adapter, converter/marshaller | Spring-WS runtime | Reads/writes XML or JAXB and invokes the method. | Does not guarantee all business constraints are checked. |
 
-**Cốt lõi:** `@PayloadRoot` là tiêu chí **chọn method**; `@RequestPayload` và `@ResponsePayload` là tiêu chí **liên kết tham số và kết quả**. Có annotation đúng nhưng thiếu adapter/marshaller hỗ trợ kiểu dữ liệu vẫn có thể không gọi được method hoặc không marshal được response.
+**Core principle:** `@PayloadRoot` is the criterion for **selecting the method**; `@RequestPayload` and `@ResponsePayload` are the criteria for **binding parameters and the return value**. Having the right annotations without an adapter/marshaller supporting the data types can still prevent the method from being invoked or the response from being marshalled.
 
-### 1.1. Sơ đồ từ request tới response
+### 1.1. Diagram from Request to Response
 
 ~~~mermaid
 sequenceDiagram
@@ -54,23 +54,23 @@ sequenceDiagram
     participant A as MethodEndpointAdapter
     participant E as OrdersEndpoint
     C->>S: HTTP POST + SOAP Envelope
-    S->>M: Tìm QName trong SOAP Body
-    M-->>S: Method có @PayloadRoot phù hợp
-    S->>I: Xử lý security, validation, logging
-    I->>A: Payload request hợp lệ
+    S->>M: Find QName in SOAP Body
+    M-->>S: Method with matching @PayloadRoot
+    S->>I: Process security, validation, logging
+    I->>A: Valid request payload
     A->>A: @RequestPayload → JAXB/XML argument
     A->>E: createOrder(request)
     E-->>A: CreateOrderResponse
     A->>A: @ResponsePayload → XML Body
-    A-->>S: SOAP response hoặc Fault
+    A-->>S: SOAP response or Fault
     S-->>C: HTTP + SOAP Envelope
 ~~~
 
-Thứ tự chính xác giữa mapping, interceptor, security và validation có thể phụ thuộc cấu hình/phiên bản. Sơ đồ chỉ giúp phân biệt **định tuyến**, **giải payload**, **nghiệp vụ**, **ghi phản hồi**, không phải lời cam kết rằng mọi request luôn đi qua cùng interceptor.
+The exact ordering among mapping, interceptors, security, and validation can depend on configuration/version. This diagram helps distinguish **routing**, **payload resolution**, **business logic**, and **writing the response**, rather than guaranteeing that every request always passes through the exact same interceptors.
 
-## 2. XSD contract-first quyết định chữ ký có ý nghĩa gì
+## 2. What Does It Mean That the Contract-First XSD Determines the Signature?
 
-Một schema XSD 1.0 tự chứa cho nghiệp vụ tạo đơn hàng:
+A self-contained XSD 1.0 schema for order creation:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -109,13 +109,13 @@ Một schema XSD 1.0 tự chứa cho nghiệp vụ tạo đơn hàng:
 </xs:schema>
 ~~~
 
-Ở ví dụ này, `CreateOrderRequest` và `CreateOrderResponse` là **global elements**, mỗi element chứa một **anonymous complex type**. Một JAXB generator phù hợp thường tạo lớp theo tên global element, ví dụ `CreateOrderRequest` và `CreateOrderResponse`, với metadata `@XmlRootElement`. Đây là một thiết kế giúp code mẫu dưới đây trực quan; nếu XSD thay bằng *named complex type* được tham chiếu từ element, JAXB có thể sinh lớp `...Type` và `ObjectFactory` trả `JAXBElement` thay vì cùng hình thức.
+In this example, `CreateOrderRequest` and `CreateOrderResponse` are **global elements**, each containing an **anonymous complex type**. A standard JAXB generator typically creates classes named after the global elements—such as `CreateOrderRequest` and `CreateOrderResponse`—with `@XmlRootElement` metadata. This design keeps the sample code below straightforward; if the XSD instead uses a *named complex type* referenced by an element, JAXB may generate `...Type` classes and an `ObjectFactory` returning `JAXBElement` instead of this exact shape.
 
-**Không tự suy Java class từ tên method**: phải sinh hoặc xác nhận class từ **XSD thực tế**. XSD quy định QName XML, thứ tự element và kiểu dữ liệu; WSDL quy định operation, message, binding và SOAP address; còn `@RequestPayload` chỉ dùng những khả năng mapping mà endpoint adapter cung cấp.
+**Do not guess Java classes from method names**: generate or verify classes from the **actual XSD**. The XSD defines XML QNames, element ordering, and data types; the WSDL defines operations, messages, bindings, and the SOAP address; and `@RequestPayload` only uses the mapping capabilities provided by the endpoint adapter.
 
-### 2.1. Payload XML được gửi trong SOAP Body
+### 2.1. The XML Payload Sent in the SOAP Body
 
-Một SOAP 1.1 request có phần Body tương ứng:
+A SOAP 1.1 request with the corresponding Body:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -133,7 +133,7 @@ Một SOAP 1.1 request có phần Body tương ứng:
 </soap:Envelope>
 ~~~
 
-Phần tử đầu trong Body có QName:
+The first element in the Body has QName:
 
 ~~~text
 namespace URI = urn:example:orders:v1
@@ -141,9 +141,9 @@ local part    = CreateOrderRequest
 QName         = {urn:example:orders:v1}CreateOrderRequest
 ~~~
 
-Do đó, `@PayloadRoot(namespace="urn:example:orders:v1", localPart="CreateOrderRequest")` khớp. Prefix `ord` chỉ là cách viết XML; client có thể thay `ord` thành `o` hoặc dùng default namespace mà **không đổi QName**.
+Therefore, `@PayloadRoot(namespace="urn:example:orders:v1", localPart="CreateOrderRequest")` matches. The `ord` prefix is merely XML syntax; a client can replace `ord` with `o` or use a default namespace **without changing the QName**.
 
-Một response hợp lệ theo schema ví dụ có dạng:
+A valid response conforming to the sample schema looks like:
 
 ~~~xml
 <soap:Envelope
@@ -158,11 +158,11 @@ Một response hợp lệ theo schema ví dụ có dạng:
 </soap:Envelope>
 ~~~
 
-Method trả về object Java không tự đặt SOAP Body element là `CreateOrderResponse`. **JAXB root metadata hoặc XML Source/Result được trả về** mới quyết định QName của payload khi serialize; `@ResponsePayload` đánh dấu việc ghi kết quả đó vào response.
+A method returning a Java object does not automatically set the SOAP Body element to `CreateOrderResponse`. **JAXB root metadata or the returned XML Source/Result** determines the payload's QName when serialized; `@ResponsePayload` marks that result to be written into the response.
 
-## 3. Chữ ký JAXB điển hình: một request, một response
+## 3. Typical JAXB Signature: One Request, One Response
 
-Khi đã sinh Java source từ schema ở mục 2 và đặt trong package, ví dụ `com.example.orders.contract`, mẫu endpoint hoàn chỉnh về mặt luồng có thể là:
+Once Java sources are generated from the schema in section 2 and placed in a package such as `com.example.orders.contract`, a structurally complete endpoint might look like:
 
 ~~~java
 package com.example.orders.endpoint;
@@ -208,32 +208,32 @@ public class OrdersEndpoint {
 }
 ~~~
 
-Giả định: `OrderApplicationService` là một bean nghiệp vụ do dự án tự cung cấp (không phải API Spring-WS), với method trả về `String`; các getter/setter của JAXB classes khớp schema/generator; runtime có endpoint adapter và JAXB converter phù hợp. Đây là **ví dụ contract-first theo thành phần**, không đại diện cho toàn bộ project Spring Boot có thể chạy độc lập.
+Assumptions: `OrderApplicationService` is a project-provided business bean (not a Spring-WS API) with a method returning `String`; the JAXB class getters/setters match the schema/generator; and the runtime has an appropriate endpoint adapter and JAXB converter. This is a **component-level contract-first example**, not a standalone runnable Spring Boot project.
 
-Trong code này:
+In this code:
 
-1. Spring tạo bean `OrdersEndpoint` qua `@Endpoint` và component scan/registration tương ứng.
-2. Mapping chọn `createOrder(...)` dựa trên QName payload.
-3. `@RequestPayload` cho phép adapter chuyển XML thành `CreateOrderRequest`.
-4. Method gọi lớp nghiệp vụ, thay vì tự chứa transaction, SQL hoặc HTTP logic.
-5. Trả `CreateOrderResponse` với JAXB root đúng contract; `@ResponsePayload` đưa nó vào SOAP Body.
-6. `MessageDispatcherServlet` và SOAP message factory đảm nhiệm Envelope, HTTP và transport.
+1. Spring creates the `OrdersEndpoint` bean via `@Endpoint` and corresponding component scan/registration.
+2. Mapping selects `createOrder(...)` based on the payload QName.
+3. `@RequestPayload` lets the adapter convert XML into `CreateOrderRequest`.
+4. The method delegates to the business layer rather than embedding transactions, SQL, or HTTP logic.
+5. It returns `CreateOrderResponse` with the contract-compliant JAXB root; `@ResponsePayload` places it into the SOAP Body.
+6. `MessageDispatcherServlet` and the SOAP message factory handle the Envelope, HTTP, and transport.
 
-### 3.1. Phân biệt kiểu JAXB với tên element
+### 3.1. Distinguishing JAXB Types from Element Names
 
-Lớp Java `CreateOrderRequest` là kiểu tham số trong mã nguồn, còn QName `{urn:example:orders:v1}CreateOrderRequest` thuộc hợp đồng XML. Hai tên thường tương tự nhưng không phải đồng nhất bắt buộc.
+The Java class `CreateOrderRequest` is a parameter type in source code, while the QName `{urn:example:orders:v1}CreateOrderRequest` belongs to the XML contract. The two names are often similar, though not strictly required to be identical.
 
-Nếu `package-info.java` hoặc `@XmlRootElement(namespace=...)` có namespace sai, bạn có thể tạo được object Java nhưng khi marshal lại sinh XML root khác QName mà WSDL/XSD quy định. Lỗi điển hình là endpoint mapping không thấy handler hoặc phía client không unmarshal response.
+If `package-info.java` or `@XmlRootElement(namespace=...)` has the wrong namespace, you can still instantiate the Java object, yet marshalling will produce an XML root with a different QName than the WSDL/XSD specifies. Typical symptoms include endpoint mapping failing to find a handler or the client failing to unmarshal the response.
 
-### 3.2. Điều gì không nên đưa vào chữ ký?
+### 3.2. What Should Not Appear in the Signature?
 
-Không dùng `@RequestBody` hay `@RestController` cho một endpoint Spring-WS SOAP thông thường, vì chúng thuộc mô hình Spring MVC HTTP/JSON. Spring-WS `@RequestPayload` không phải bản sao của `@RequestBody`; nó thao tác ở **tầng payload SOAP** và phụ thuộc `MethodEndpointAdapter` tương ứng.
+Do not use `@RequestBody` or `@RestController` on a standard Spring-WS SOAP endpoint, because they belong to Spring MVC's HTTP/JSON model. Spring-WS `@RequestPayload` is not a clone of `@RequestBody`; it operates at the **SOAP payload layer** and relies on the corresponding `MethodEndpointAdapter`.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~java
-// Sai mong đợi: @RequestBody là annotation của Spring MVC,
-// không phải cơ chế JAXB payload binding của Spring-WS.
+// Wrong expectation: @RequestBody is a Spring MVC annotation,
+// not Spring-WS's JAXB payload binding mechanism.
 @PayloadRoot(namespace = NAMESPACE, localPart = "CreateOrderRequest")
 public CreateOrderResponse create(
         @RequestBody CreateOrderRequest request) {
@@ -241,29 +241,29 @@ public CreateOrderResponse create(
 }
 ~~~
 
-Dù code Java compile khi import Spring MVC, điều đó không chứng minh endpoint adapter Spring-WS có thể resolve argument. Với SOAP, dùng `@RequestPayload` cùng mapping/adapter thích hợp.
+Even if the Java code compiles when Spring MVC is on the classpath, that does not prove the Spring-WS endpoint adapter can resolve the argument. For SOAP, use `@RequestPayload` alongside the proper mapping/adapter.
 
-## 4. `@RequestPayload`: chọn kiểu tham số để đọc SOAP Body
+## 4. `@RequestPayload`: Choosing Parameter Types to Read the SOAP Body
 
-`@RequestPayload` đánh dấu **tham số mang payload**. Spring-WS không đưa cả `soap:Envelope`, `soap:Header` và HTTP headers vào tham số này. Nó lấy phần nội dung Body mà endpoint adapter có thể chuyển thành kiểu Java đã khai báo.
+`@RequestPayload` marks **the parameter carrying the payload**. Spring-WS does not pass the entire `soap:Envelope`, `soap:Header`, and HTTP headers into this parameter. It extracts the Body content that the endpoint adapter can convert into the declared Java type.
 
-### 4.1. Những kiểu tham số thường gặp
+### 4.1. Common Parameter Types
 
-| Chữ ký minh họa | Khi nào nên dùng | Điều cần xác nhận |
+| Sample Signature | When to Use | What to Verify |
 | --- | --- | --- |
-| `@RequestPayload CreateOrderRequest request` | JAXB DTO sinh từ XSD, có root metadata thích hợp. | JAXB adapter, `@XmlRootElement`/QName, mapping schema đúng version. |
-| `@RequestPayload JAXBElement<CreateOrderRequestType> root` | JAXB model tách named complexType và global element. | Method adapter của Spring-WS version hiện tại hỗ trợ `JAXBElement`; `ObjectFactory` có đúng QName. |
-| `@RequestPayload Source payload` | Muốn xử lý bằng XML transformer, XPath hoặc custom parser. | `Source` có thể không đọc lại được nếu dựa trên stream; bảo vệ parser và transform. |
-| `@RequestPayload Element element` | Muốn thao tác DOM theo element. | Adapter có DOM processing phù hợp; chi phí dựng cây với payload lớn. |
-| `MessageContext context` (không phải payload argument) | Cần truy cập SOAP message, Header hoặc response ở mức thấp. | Không nhầm với JAXB Body; tránh sửa các phần security đã ký. |
+| `@RequestPayload CreateOrderRequest request` | JAXB DTO generated from XSD with appropriate root metadata. | JAXB adapter, `@XmlRootElement`/QName, schema mapping matches version. |
+| `@RequestPayload JAXBElement<CreateOrderRequestType> root` | JAXB model separates named complexType and global element. | Method adapter in your Spring-WS version supports `JAXBElement`; `ObjectFactory` has the exact QName. |
+| `@RequestPayload Source payload` | Need to process via XML transformer, XPath, or custom parser. | `Source` may not be re-readable if stream-backed; secure the parser and transform. |
+| `@RequestPayload Element element` | Need to manipulate DOM by element. | Adapter supports DOM processing; heap cost of building the tree for large payloads. |
+| `MessageContext context` (not a payload argument) | Need low-level access to the SOAP message, Headers, or response. | Do not confuse with JAXB Body; avoid altering signed security sections. |
 
-Danh sách không có nghĩa mọi biến thể đều hoạt động ở mọi release hoặc mọi adapter. Hãy kiểm tra `DefaultMethodEndpointAdapter`, các `MethodArgumentResolver` có trong Spring-WS version, cấu hình JAXB hoặc XML converter, và viết test với payload thật trước khi chốt chữ ký.
+This list does not imply every variant works in every release or with every adapter. Check `DefaultMethodEndpointAdapter`, the `MethodArgumentResolver`s available in your Spring-WS version, and your JAXB or XML converter configuration, and write tests with real payloads before finalizing signatures.
 
-**Không dùng `@RequestPayload` hai lần cho hai trường XML con** rồi mong Spring-WS tự ánh xạ từng field:
+**Do not place `@RequestPayload` twice on two child XML fields** expecting Spring-WS to bind each field individually:
 
 ~~~java
-// Sai về kỳ vọng binding: @RequestPayload không hoạt động
-// giống nhiều tham số query/form của Spring MVC.
+// Wrong binding expectation: @RequestPayload does not work
+// like multiple Spring MVC query/form parameters.
 public CreateOrderResponse create(
         @RequestPayload String clientOrderId,
         @RequestPayload BigDecimal amount) {
@@ -271,11 +271,11 @@ public CreateOrderResponse create(
 }
 ~~~
 
-Đối với XML gồm `clientOrderId` và `amount`, chữ ký JAXB nên nhận **một root object** chứa các field tương ứng. Hoặc dùng `@XPathParam` với namespace context và một method signature được adapter hỗ trợ trong trường hợp cần truy xuất giá trị XML đơn lẻ; cách đó là một chiến lược khác với unmarshalling JAXB full payload.
+For XML containing `clientOrderId` and `amount`, a JAXB signature should accept **a single root object** containing those fields. Alternatively, use `@XPathParam` with a namespace context and an adapter-supported method signature when extracting individual XML values; that is a different strategy from full-payload JAXB unmarshalling.
 
-### 4.2. Chữ ký dựa trên `Source`: xử lý XML mà không phụ thuộc JAXB DTO
+### 4.2. `Source`-Based Signatures: Processing XML Without JAXB DTOs
 
-Nếu contract biến động hoặc endpoint cần xử lý XML với API mức thấp, có thể dùng `javax.xml.transform.Source`. Một chữ ký **minh họa**, với helper XML do ứng dụng tự triển khai:
+If the contract varies frequently or the endpoint needs low-level XML APIs, `javax.xml.transform.Source` can be used. An **illustrative** signature with an application-implemented XML helper:
 
 ~~~java
 import javax.xml.transform.Source;
@@ -289,19 +289,19 @@ import org.springframework.ws.server.endpoint.annotation.ResponsePayload;
 )
 @ResponsePayload
 public Source createOrderXml(@RequestPayload Source requestXml) {
-    // Helper phải parse XML an toàn và tạo Source
-    // có root QName là CreateOrderResponse.
+    // Helper must parse XML safely and produce a Source
+    // whose root QName is CreateOrderResponse.
     return orderXmlProcessor.createResponse(requestXml);
 }
 ~~~
 
-Ví dụ giả định `orderXmlProcessor` đã có, method adapter hỗ trợ `Source`. `Source` là giao diện Java SE cho nguồn XML, có thể bọc DOM, SAX, stream hoặc StAX tùy runtime. Nó **không phải chuỗi XML** và không tự xác thực XSD. Khi dùng `StreamSource`, đọc một lần có thể tiêu thụ stream; khi dùng DOM, chi phí giữ cây XML trong heap có thể lớn hơn.
+This example assumes `orderXmlProcessor` exists and the method adapter supports `Source`. `Source` is a Java SE interface for an XML source that may wrap DOM, SAX, streams, or StAX depending on the runtime. It is **not an XML string** and does not perform XSD validation automatically. With `StreamSource`, reading once can consume the stream; with DOM, keeping the XML tree in heap can cost more memory.
 
-Vì `Source` không tạo Java DTO domain-friendly, hãy dùng nó khi có yêu cầu XML chuyên biệt thực sự. Với hợp đồng doanh nghiệp có XSD rõ ràng, JAXB thường dễ bảo trì hơn, nhất là khi schema thay đổi có thể được phát hiện trong bước regenerate và kiểm thử.
+Because `Source` does not yield domain-friendly Java DTOs, reserve it for genuinely specialized XML requirements. For enterprise contracts with clear XSDs, JAXB is usually easier to maintain, especially since schema changes are caught during regeneration and testing.
 
-### 4.3. Chữ ký dùng `JAXBElement` với named complexType
+### 4.3. Signatures Using `JAXBElement` with Named `complexType`
 
-Không phải XSD nào cũng cho class có `@XmlRootElement`. Xét cấu trúc:
+Not every XSD produces classes with `@XmlRootElement`. Consider:
 
 ~~~xml
 <xs:complexType name="CreateOrderRequestType">
@@ -314,7 +314,7 @@ Không phải XSD nào cũng cho class có `@XmlRootElement`. Xét cấu trúc:
             type="ord:CreateOrderRequestType"/>
 ~~~
 
-XJC có thể sinh `CreateOrderRequestType` và `ObjectFactory#createCreateOrderRequest(...)` trả `JAXBElement<CreateOrderRequestType>`. Chữ ký endpoint tham khảo:
+XJC can generate `CreateOrderRequestType` and `ObjectFactory#createCreateOrderRequest(...)` returning `JAXBElement<CreateOrderRequestType>`. Reference endpoint signature:
 
 ~~~java
 import jakarta.xml.bind.JAXBElement;
@@ -335,13 +335,13 @@ public JAXBElement<CreateOrderResponseType> createOrder(
 }
 ~~~
 
-Giả định các kiểu `...Type`, factory, `orderService` và adapter JAXB hỗ trợ `JAXBElement` trong version được sử dụng; đây là **ví dụ về chữ ký**, không phải file Java độc lập hoàn chỉnh. Khi xây contract thật, phải có global `CreateOrderResponse` và `ObjectFactory` tương ứng. **Không ép bỏ `JAXBElement`** nếu nó là phương tiện giữ đúng root QName.
+This assumes the `...Type` classes, factory, `orderService`, and a JAXB adapter supporting `JAXBElement` in your version; it is a **signature example**, not a complete standalone Java file. In a real contract, you must have a global `CreateOrderResponse` element and corresponding `ObjectFactory`. **Do not force-remove `JAXBElement`** if it is the mechanism preserving the exact root QName.
 
-Một số model được sinh tạo `@XmlRootElement` trực tiếp, nên có thể trả `CreateOrderResponse` thay vì `JAXBElement`. Hai cách biểu diễn khác nhau ở metadata JAXB, không phải hai giao thức SOAP khác nhau.
+Some generated models attach `@XmlRootElement` directly, allowing `CreateOrderResponse` to be returned instead of `JAXBElement`. The two representations differ in JAXB metadata, not in the underlying SOAP protocol.
 
-## 5. `@ResponsePayload`: chuyển giá trị trả về thành XML Body
+## 5. `@ResponsePayload`: Turning Return Values into XML Body
 
-Thông thường, `@ResponsePayload` được đặt **trên method**, không đặt trên tham số. Nó đánh dấu rằng giá trị trả về của handler sẽ được ghi vào SOAP Body thông qua `MethodReturnValueHandler` tương ứng.
+Typically, `@ResponsePayload` is placed **on the method**, not on a parameter. It indicates that the handler's return value will be written to the SOAP Body through the corresponding `MethodReturnValueHandler`.
 
 ~~~java
 @PayloadRoot(
@@ -356,19 +356,19 @@ public CreateOrderResponse createOrder(
 }
 ~~~
 
-Spring-WS tạo/điều phối SOAP response thông qua message factory; `@ResponsePayload` không tự tạo `soap:Envelope` bằng String concatenation và cũng không chọn QName từ tên method `createOrder`.
+Spring-WS constructs/coordinates the SOAP response via the message factory; `@ResponsePayload` does not build `soap:Envelope` via string concatenation, nor does it infer the QName from the method name `createOrder`.
 
-### 5.1. Kiểu trả về phải tương thích adapter và hợp đồng
+### 5.1. Return Types Must Match the Adapter and Contract
 
-| Kiểu trả về | Cơ chế ghi kết quả | Bẫy thường gặp |
+| Return Type | Serialization Mechanism | Common Pitfall |
 | --- | --- | --- |
-| JAXB root object | Marshaller dùng `@XmlRootElement`/context để sinh XML root. | Root namespace hoặc localName sai. |
-| `JAXBElement<T>` | Marshaller lấy QName từ `JAXBElement`. | Factory từ XSD khác version; QName sai. |
-| `Source` hoặc DOM element được hỗ trợ | XML adapter ghi XML source/node vào payload. | Tạo nhầm toàn bộ SOAP Envelope làm nội dung Body; XML không hợp lệ. |
-| `void` | Không có payload object từ method để ghi. | Không nhất thiết phù hợp WSDL request-response; xem hợp đồng một chiều. |
-| DTO không được JAXB biết đến | Không có handler/marshaller phù hợp. | Trả về POJO tùy ý rồi mong Spring-WS tự biến thành XML. |
+| JAXB root object | Marshaller uses `@XmlRootElement`/context to emit the XML root. | Wrong root namespace or localName. |
+| `JAXBElement<T>` | Marshaller takes the QName from `JAXBElement`. | Factory from a different XSD version; wrong QName. |
+| Supported `Source` or DOM element | XML adapter writes the XML source/node to payload. | Accidentally wrapping a full SOAP Envelope inside Body; invalid XML. |
+| `void` | No payload object returned by the method to write. | Not necessarily valid for WSDL request-response; check one-way contract. |
+| DTO unknown to JAXB | No matching handler/marshaller. | Returning an arbitrary POJO expecting Spring-WS to turn it into XML automatically. |
 
-Không thể dựa vào kiểu Java `String` rồi mặc nhiên coi nó là XML document hợp đồng. Đặc biệt, một response như:
+You cannot rely on a Java `String` return type and assume it acts as a contract XML document. In particular, a response like:
 
 ~~~java
 @ResponsePayload
@@ -377,11 +377,11 @@ public String createOrder(@RequestPayload CreateOrderRequest request) {
 }
 ~~~
 
-**không phải thiết kế contract-first chuẩn để khẳng định chạy được**: `String` có thể không được handler xử lý như một XML payload, và nếu có cơ chế transform tùy chỉnh thì vẫn có nguy cơ sai namespace, escaping và schema. Hãy trả class JAXB hoặc `Source` có chủ đích, thay vì lắp XML bằng chuỗi.
+is **not a standard contract-first design you can assume will work**: `String` may not be handled as an XML payload, and even with custom transformation there are risks around namespaces, escaping, and schema compliance. Return a JAXB class or an intentional `Source` instead of assembling XML strings.
 
-### 5.2. Method không trả payload: khi nào dùng `void`?
+### 5.2. Methods Returning No Payload: When to Use `void`?
 
-Một chữ ký một chiều có thể biểu diễn như sau:
+A one-way signature can look like:
 
 ~~~java
 @PayloadRoot(
@@ -393,13 +393,13 @@ public void notifyOrder(@RequestPayload NotifyOrderRequest request) {
 }
 ~~~
 
-Trường hợp này **chỉ hợp lý nếu contract và cơ chế request/response phù hợp**. WSDL one-way operation không khai báo `wsdl:output`; ở transport HTTP, vẫn có response ở mức protocol/transport tùy SOAP version, runtime và binding. Không giả định cứ trả `void` là client được HTTP `202`, không có Envelope hoặc server sẽ không bao giờ gửi SOAP Fault.
+This case is **only appropriate if the contract and request/response mechanism align**. A WSDL one-way operation declares no `wsdl:output`; over HTTP transport, protocol/transport-level responses still occur depending on SOAP version, runtime, and binding. Do not assume returning `void` guarantees clients receive HTTP `202`, no Envelope, or that the server will never return a SOAP Fault.
 
-Ngược lại, với WSDL đã định nghĩa operation `CreateOrder` **request-response** có output element `CreateOrderResponse`, method trả `void` sẽ khiến hợp đồng thực thi không phù hợp yêu cầu client. Tùy adapter và framework, Spring-WS có thể gửi một response không có payload hoặc lỗi; cần giữ đúng kiểu phản hồi contract quy định.
+Conversely, when a WSDL defines a **request-response** `CreateOrder` operation with output element `CreateOrderResponse`, a `void` method causes runtime execution to diverge from client expectations. Depending on the adapter and framework, Spring-WS may send a payload-less response or error; keep the return type aligned with the contract.
 
-### 5.3. Không dùng `@ResponsePayload` thay cho SOAP Fault
+### 5.3. Do Not Use `@ResponsePayload` Instead of a SOAP Fault
 
-Một method nghiệp vụ gặp lỗi không nên tự ý tạo:
+A business method encountering an error should not fabricate:
 
 ~~~xml
 <ord:CreateOrderResponse xmlns:ord="urn:example:orders:v1">
@@ -407,23 +407,23 @@ Một method nghiệp vụ gặp lỗi không nên tự ý tạo:
 </ord:CreateOrderResponse>
 ~~~
 
-nếu XSD yêu cầu thêm `orderId` hoặc hợp đồng quy định lỗi protocol bằng SOAP Fault. Có hai loại lỗi cần phân biệt:
+when the XSD requires `orderId` or the contract represents protocol errors as SOAP Faults. Distinguish two categories of failure:
 
-- **Kết quả nghiệp vụ hợp lệ:** response schema cho phép trạng thái từ chối, ví dụ `REJECTED` và đầy đủ các element.
-- **Lỗi SOAP protocol/validation/security hoặc exception được map:** dùng SOAP Fault theo binding và exception resolver tương ứng, không coi mọi lỗi đều là response thành công.
+- **Valid business outcome:** the response schema explicitly permits a rejection status such as `REJECTED` alongside all required elements.
+- **SOAP protocol/validation/security failure or mapped exception:** use a SOAP Fault per the binding and exception resolver, rather than treating all errors as success responses.
 
-`@ResponsePayload` chỉ liên quan tới **giá trị return thành công** mà adapter serialize; SOAP Fault thường do exception mapping và SOAP runtime xử lý.
+`@ResponsePayload` only applies to **successful return values** serialized by the adapter; SOAP Faults are normally handled by exception mappings and the SOAP runtime.
 
-## 6. Định tuyến handler là việc của `@PayloadRoot`, không phải URL WSDL
+## 6. Handler Routing Is `@PayloadRoot`'s Job, Not the WSDL URL
 
-Với bean WSDL tên `orders` và servlet mapping `/ws/*`, client có thể:
+With a WSDL bean named `orders` and servlet mapping `/ws/*`, clients may do:
 
 ~~~text
-GET  /ws/orders.wsdl   → tải hợp đồng
-POST /ws               → gửi SOAP Envelope
+GET  /ws/orders.wsdl   → fetch contract
+POST /ws               → send SOAP Envelope
 ~~~
 
-Ở POST, Spring-WS có thể có nhiều endpoint cùng dùng đường dẫn `/ws`, ví dụ:
+On POST, Spring-WS can have multiple endpoints sharing the `/ws` path, for instance:
 
 ~~~java
 @PayloadRoot(namespace = NS, localPart = "CreateOrderRequest")
@@ -436,11 +436,11 @@ public CancelOrderResponse cancelOrder(...)
 public GetOrderResponse getOrder(...)
 ~~~
 
-Các ví dụ trên rút gọn để thể hiện mapping; trong code chạy thực tế còn cần `@ResponsePayload`, kiểu tham số, import và chú thích JAXB/XML tương ứng. **URL HTTP là một cửa vào**, còn QName payload giúp chọn method. Tên method Java `createOrder` có thể khác tên operation WSDL; điểm bắt buộc là XML input/output và binding hợp đồng phải nhất quán.
+These examples are abbreviated to show routing; runnable code also needs `@ResponsePayload`, parameter types, imports, and JAXB/XML annotations. **The HTTP URL is a single entry point**, while the payload QName selects the method. The Java method name `createOrder` may differ from the WSDL operation name; what is mandatory is that XML inputs/outputs and contract bindings remain consistent.
 
-### 6.1. QName gồm namespace URI và localPart
+### 6.1. QName Consists of Namespace URI and `localPart`
 
-Nếu client gửi:
+If a client sends:
 
 ~~~xml
 <x:CreateOrderRequest xmlns:x="urn:example:orders:v1">
@@ -448,7 +448,7 @@ Nếu client gửi:
 </x:CreateOrderRequest>
 ~~~
 
-thì prefix `x` khác `ord` **không ảnh hưởng mapping**. Nhưng:
+then using prefix `x` instead of `ord` **does not affect mapping**. However:
 
 ~~~xml
 <x:CreateOrderRequest xmlns:x="urn:example:orders:v2">
@@ -456,23 +456,23 @@ thì prefix `x` khác `ord` **không ảnh hưởng mapping**. Nhưng:
 </x:CreateOrderRequest>
 ~~~
 
-có QName khác với hợp đồng v1 và không khớp method đang chờ `urn:example:orders:v1`. Tương tự, `createOrderRequest` khác `CreateOrderRequest` do phân biệt chữ hoa/thường của local name.
+has a different QName from the v1 contract and will not match a method expecting `urn:example:orders:v1`. Likewise, `createOrderRequest` differs from `CreateOrderRequest` because local names are case-sensitive.
 
-Cẩn thận `elementFormDefault="qualified"`: nội dung payload có root QName đúng nhưng các element con sai namespace vẫn có thể bị XSD validation từ chối, dù routing đã chọn được method.
+Watch out for `elementFormDefault="qualified"`: a payload with the right root QName whose child elements have the wrong namespace can still be rejected by XSD validation, even though routing matched the method.
 
-### 6.2. Một QName không nên được đăng ký cho hai handler cùng điều kiện
+### 6.2. One QName Should Not Be Registered to Two Handlers Under the Same Conditions
 
-Nếu hai bean hoặc hai method đều khai báo cùng một `@PayloadRoot(namespace, localPart)` và cùng độ ưu tiên mapping, hệ thống có thể xung đột hoặc chọn handler không như mong đợi. Không xem việc đổi tên method Java là một cách phân biệt operation khi QName giống nhau.
+If two beans or two methods declare the exact same `@PayloadRoot(namespace, localPart)` with the same mapping precedence, the system can conflict or choose an unexpected handler. Do not treat renaming the Java method as a way to distinguish operations with identical QNames.
 
-Khi cần phiên bản song song, dùng namespace hoặc contract strategy rõ ràng; khi cần routing theo SOAPAction thay vì Body, Spring-WS cũng có `@SoapAction` và mapping tương ứng, nhưng phải bảo đảm SOAPAction có mặt/khớp WSDL và version hỗ trợ. Không trộn tùy tiện hai chiến lược mapping mà không kiểm tra thứ tự/ưu tiên endpoint mappings.
+When parallel versions are needed, use distinct namespaces or an explicit contract versioning strategy; when routing by `SOAPAction` instead of the Body, Spring-WS also provides `@SoapAction` and corresponding mappings, provided `SOAPAction` is present/matches the WSDL and your version supports it. Do not mix two routing strategies arbitrarily without checking endpoint mapping order and precedence.
 
-## 7. Một method có thể cần dữ liệu ngoài payload
+## 7. A Method May Need Data Outside the Payload
 
-Không phải mọi thông tin đều nằm trong `soap:Body`. Hệ thống doanh nghiệp thường mang correlation ID, timestamp, chữ ký, thông tin chứng thực hoặc WS-Addressing trong `soap:Header`. Khi thiết kế chữ ký, cần tách **tham số nghiệp vụ** và **metadata protocol**.
+Not all information lives inside `soap:Body`. Enterprise systems frequently carry correlation IDs, timestamps, signatures, authentication tokens, or WS-Addressing metadata in `soap:Header`. When designing signatures, separate **business parameters** from **protocol metadata**.
 
-### 7.1. Nhận SOAP Header qua `@SoapHeader` khi cần
+### 7.1. Reading a SOAP Header via `@SoapHeader` When Needed
 
-Spring-WS có annotation `@SoapHeader` để đánh dấu header element muốn đưa vào tham số handler tương ứng. Ví dụ về **chữ ký**:
+Spring-WS provides `@SoapHeader` to bind a header element to a handler parameter. **Signature** example:
 
 ~~~java
 import org.springframework.ws.soap.SoapHeaderElement;
@@ -488,14 +488,14 @@ public CreateOrderResponse createOrder(
         @SoapHeader("{urn:example:headers:v1}CorrelationId")
         SoapHeaderElement correlationHeader) {
 
-    // Xử lý request, lấy metadata nếu cần.
+    // Process request, extract metadata if needed.
     return orderService.createResponse(request);
 }
 ~~~
 
-Đoạn này giả định SOAP request có một header `CorrelationId` thuộc namespace `urn:example:headers:v1` và adapter của phiên bản Spring-WS hỗ trợ chữ ký tương ứng. Việc header thiếu, rỗng hoặc nhiều bản sao cần chính sách xử lý rõ ràng. Không được tự coi `correlationHeader` là bằng chứng xác thực chỉ vì nó được client gửi; correlation ID chỉ dùng theo dõi, còn danh tính và tính toàn vẹn cần được xác minh bởi tầng security.
+This snippet assumes the SOAP request contains a `CorrelationId` header in namespace `urn:example:headers:v1` and that your Spring-WS version's adapter supports this parameter signature. Missing, empty, or duplicate headers need an explicit handling policy. Never treat `correlationHeader` as authentication proof just because the client sent it; correlation IDs are for tracing, whereas identity and integrity must be verified by the security layer.
 
-SOAP request ví dụ:
+Sample SOAP request:
 
 ~~~xml
 <soap:Envelope
@@ -515,11 +515,11 @@ SOAP request ví dụ:
 </soap:Envelope>
 ~~~
 
-`@RequestPayload` trong cùng method chỉ xử lý phần `ord:CreateOrderRequest` ở Body; `@SoapHeader` không biến `CorrelationId` thành một field của JAXB request.
+`@RequestPayload` in the same method only processes `ord:CreateOrderRequest` in the Body; `@SoapHeader` does not turn `CorrelationId` into a field on the JAXB request.
 
-### 7.2. Sử dụng `MessageContext` khi cần thao tác SOAP ở mức thấp
+### 7.2. Using `MessageContext` for Low-Level SOAP Operations
 
-Một số endpoint cần đọc message context, header, attachment hoặc các thông tin thấp tầng khác. Spring-WS có kiểu `org.springframework.ws.context.MessageContext` mà endpoint adapter có thể hỗ trợ làm tham số, không đánh dấu bằng `@RequestPayload`:
+Some endpoints need access to the message context, headers, attachments, or other low-level details. Spring-WS provides `org.springframework.ws.context.MessageContext`, which endpoint adapters can pass as a parameter without `@RequestPayload`:
 
 ~~~java
 @PayloadRoot(
@@ -531,20 +531,20 @@ public CreateOrderResponse createOrder(
         @RequestPayload CreateOrderRequest request,
         MessageContext messageContext) {
 
-    // Có thể truy cập request/response message nếu cần.
+    // Access request/response messages if needed.
     return orderService.createResponse(request);
 }
 ~~~
 
-Ví dụ rút gọn, giả định import và `orderService` đã có. Không nên dùng `MessageContext` để tự parse lại Body khi JAXB đã xử lý đầy đủ: có thể tăng chi phí, làm hỏng cơ chế streaming hoặc vô tình bỏ qua validation/interceptor. Với MTOM/attachment, phải xem cơ chế SOAP message/attachment API tương ứng, **không giả định `@RequestPayload` tự chuyển mọi MIME attachment thành một field byte[] trong mọi trường hợp**.
+Abbreviated example, assuming imports and `orderService` are present. Avoid using `MessageContext` to re-parse the Body manually when JAXB already handles it: doing so can add overhead, break streaming, or inadvertently bypass validation/interceptors. For MTOM/attachments, inspect the corresponding SOAP message/attachment APIs—**do not assume `@RequestPayload` automatically binds every MIME attachment into a `byte[]` field in all cases**.
 
-## 8. Vai trò của endpoint adapter và JAXB configuration
+## 8. Role of the Endpoint Adapter and JAXB Configuration
 
-Một `@Endpoint` bean có thể được phát hiện qua component scan, nhưng handler còn cần endpoint mapping và endpoint adapter. Trong thiết lập Spring-WS phổ biến, `DefaultMethodEndpointAdapter` cùng những method argument resolvers/return value handlers hỗ trợ các kiểu JAXB và XML nhất định.
+An `@Endpoint` bean can be discovered via component scanning, but the handler also requires endpoint mappings and endpoint adapters. In typical Spring-WS setups, `DefaultMethodEndpointAdapter` along with method argument resolvers/return value handlers supports specific JAXB and XML types.
 
-### 8.1. Method signature hợp lệ không chỉ phụ thuộc cú pháp Java
+### 8.1. Valid Method Signatures Depend on More Than Java Syntax
 
-Ví dụ cùng annotation nhưng khác kiểu:
+Example with identical annotations but different types:
 
 ~~~java
 @PayloadRoot(namespace = NS, localPart = "CreateOrderRequest")
@@ -555,17 +555,17 @@ public UnknownResponse create(
 }
 ~~~
 
-Java compiler có thể chấp nhận nếu `UnknownRequest`/`UnknownResponse` tồn tại, nhưng Spring-WS chỉ xử lý được khi endpoint adapter có converter/resolver tương thích. Một POJO không mang JAXB metadata và không có marshaller tùy chỉnh **không tự trở thành SOAP payload**. Vì vậy hãy đặt câu hỏi:
+The Java compiler accepts this if `UnknownRequest`/`UnknownResponse` exist, yet Spring-WS can only execute it if the endpoint adapter has compatible converters/resolvers. A POJO without JAXB metadata and without a custom marshaller **does not become a SOAP payload on its own**. Ask yourself:
 
-1. Object Java được sinh bởi công cụ XJC/JAXB từ XSD nào?
-2. Class có `@XmlRootElement` hay phải dùng `JAXBElement`?
-3. JAXB context có biết package/class đó không?
-4. Endpoint adapter xử lý kiểu tham số và kiểu return trên phiên bản đang chạy không?
-5. Serializer tạo đúng namespace, localName và thứ tự element theo XSD không?
+1. Which XSD was used by XJC/JAXB to generate these Java objects?
+2. Does the class have `@XmlRootElement`, or is `JAXBElement` required?
+3. Does the JAXB context know about this package/class?
+4. Does the endpoint adapter support the parameter and return types on the active version?
+5. Does the serializer produce the exact namespace, localName, and element order specified by the XSD?
 
-### 8.2. `Jaxb2Marshaller`: cấu hình khi cần marshalling rõ ràng
+### 8.2. `Jaxb2Marshaller`: Configuring Explicit Marshalling When Needed
 
-Với Spring-WS, một cấu hình client hoặc adapter tùy chỉnh có thể dùng `Jaxb2Marshaller`:
+In Spring-WS, a client or custom adapter configuration may use `Jaxb2Marshaller`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -579,21 +579,21 @@ public Jaxb2Marshaller orderMarshaller() {
 }
 ~~~
 
-`setContextPath` là **tên package chứa JAXB metadata/factory**, không phải WSDL URL và không phải `src/main/resources/xsd/orders.xsd`. Chỉ khai báo bean này **không bảo đảm** mọi endpoint adapter sẽ tự động chọn nó; tùy Spring-WS version, có thể cần đăng ký converter/adapter hoặc dùng JAXB2 payload processor được framework cấu hình mặc định. Đối với endpoint đơn giản dùng annotation JAXB root class, Spring-WS có thể sử dụng bộ xử lý JAXB mà không yêu cầu gắn thủ công một bean `Jaxb2Marshaller` riêng.
+`setContextPath` takes the **package name containing JAXB metadata/factories**, not a WSDL URL and not `src/main/resources/xsd/orders.xsd`. Simply declaring this bean **does not guarantee** every endpoint adapter will automatically pick it up; depending on the Spring-WS version, you may need to register converters/adapters or rely on the default JAXB2 payload processor configured by the framework. For simple endpoints using annotated JAXB root classes, Spring-WS can use its built-in JAXB processor without requiring a separate `Jaxb2Marshaller` bean wired manually.
 
-Khi đổi XSD, hãy regenerate JAXB model thay vì sửa mã generated. Đặc biệt, khi nâng cấp từ `javax.xml.bind.*` sang `jakarta.xml.bind.*`, phải bảo đảm framework, generator, JAXB runtime và các classes được sinh cùng thế hệ. Riêng `javax.xml.namespace.QName` vẫn là Java SE API có tên `javax`.
+When changing an XSD, regenerate the JAXB model rather than editing generated code. In particular, when upgrading from `javax.xml.bind.*` to `jakarta.xml.bind.*`, ensure the framework, generator, JAXB runtime, and generated classes all match the same generation. Note that `javax.xml.namespace.QName` remains in the `javax` Java SE API.
 
-### 8.3. Tại sao `@RequestPayload` không tự validate mọi XSD facet?
+### 8.3. Why `@RequestPayload` Does Not Automatically Validate Every XSD Facet
 
-JAXB unmarshalling thường chuyển XML thành object, nhưng **không mặc định có nghĩa toàn bộ XSD được validate**. Ví dụ:
+JAXB unmarshalling converts XML into objects, but **does not by default mean full XSD validation is performed**. For instance:
 
 ~~~xml
 <ord:clientOrderId>abc</ord:clientOrderId>
 ~~~
 
-Có thể deserialize thành `String`, dù `OrderCodeType` trong XSD yêu cầu pattern ba chữ hoa, dấu nối, tám chữ số, dấu nối, bốn chữ số. Muốn từ chối input sai contract, cần cấu hình schema validation thật sự.
+may deserialize into a `String`, even though `OrderCodeType` in the XSD requires three uppercase letters, a hyphen, eight digits, a hyphen, and four digits. To reject contract-invalid input, configure genuine schema validation.
 
-Trong Spring-WS, `PayloadValidatingInterceptor` là một lựa chọn server-side để kiểm tra request payload dựa trên XSD, độc lập với việc method đang nhận JAXB object hay `Source`.
+In Spring-WS, `PayloadValidatingInterceptor` is a server-side option to validate request payloads against an XSD, regardless of whether the endpoint method accepts a JAXB object or a `Source`.
 
 ~~~java
 import org.springframework.core.io.ClassPathResource;
@@ -608,11 +608,11 @@ validating.setValidateRequest(true);
 validating.setValidateResponse(true);
 ~~~
 
-Đây là một đoạn tạo interceptor; **phải đăng ký nó vào interceptor chain** của Spring-WS (ví dụ qua `WsConfigurer#addInterceptors`) để nó có tác dụng. Bật `setValidateResponse(true)` hữu ích trong test/điều kiện cần kiểm soát response; cân nhắc chi phí và tình huống response Fault theo môi trường. Đừng nhầm với việc dùng Bean Validation `@Valid`/`@NotNull` của Java: các constraint ấy không tự nhiên đồng nhất với XSD validation, và `@RequestPayload` không có cơ chế `required=false` như `@RequestBody` của Spring MVC.
+This snippet creates the interceptor; **it must be registered in the Spring-WS interceptor chain** (for example via `WsConfigurer#addInterceptors`) to take effect. Enabling `setValidateResponse(true)` is useful in tests and environments requiring strict response checks; weigh its overhead and Fault behavior per environment. Do not confuse this with Java Bean Validation `@Valid`/`@NotNull`: those constraints do not automatically align with XSD validation, and `@RequestPayload` has no `required=false` mechanism like Spring MVC's `@RequestBody`.
 
-## 9. Request hợp lệ và request sai hợp đồng sẽ đi qua những gì?
+## 9. What Do Valid Requests vs. Contract-Invalid Requests Go Through?
 
-Giả sử request có Body:
+Suppose a request has Body:
 
 ~~~xml
 <ord:CreateOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -622,36 +622,36 @@ Giả sử request có Body:
 </ord:CreateOrderRequest>
 ~~~
 
-Quy trình logic:
+Logical flow:
 
-1. SOAP parser xác nhận Envelope/Body well-formed và đúng SOAP version.
-2. Endpoint mapping tìm `@PayloadRoot` khớp QName request.
-3. Các interceptor được cấu hình kiểm tra security/validation/logging theo thứ tự áp dụng.
-4. Adapter chuyển payload thành tham số `CreateOrderRequest` (nếu hỗ trợ).
-5. Method gọi business service và trả `CreateOrderResponse`.
-6. Return value handler ghi XML payload vào SOAP response.
-7. HTTP sender trả dữ liệu về client theo binding và trạng thái thực tế.
+1. The SOAP parser verifies the Envelope/Body are well-formed and match the SOAP version.
+2. Endpoint mapping finds the `@PayloadRoot` matching the request QName.
+3. Configured interceptors perform security/validation/logging in order.
+4. The adapter converts the payload into a `CreateOrderRequest` parameter (if supported).
+5. The method calls the business service and returns `CreateOrderResponse`.
+6. The return value handler writes the XML payload into the SOAP response.
+7. The HTTP sender returns the data to the client per binding and actual status.
 
-Nếu thay `clientOrderId` thành `bad`, QName root **vẫn đúng**: endpoint mapping có thể chọn đúng method. Nhưng `PayloadValidatingInterceptor` nên từ chối vì vi phạm XSD pattern nếu interceptor đã được đăng ký và chạy đúng. Vì thế **mapping thành công không đồng nghĩa payload hợp lệ**.
+If `clientOrderId` is changed to `bad`, the root QName **is still right**: endpoint mapping may still pick the correct method. However, `PayloadValidatingInterceptor` should reject it for violating the XSD pattern if the interceptor is registered and active. Hence **successful mapping does not imply a valid payload**.
 
-### 9.1. Lỗi kiểu dữ liệu so với lỗi nghiệp vụ
+### 9.1. Data Type Errors vs. Business Errors
 
-| Ví dụ lỗi | Tầng phát hiện điển hình | Cách xử lý mong muốn |
+| Example Error | Typical Detection Layer | Desired Handling |
 | --- | --- | --- |
-| SOAP Envelope sai namespace | SOAP parser/message factory | SOAP protocol error/Fault tùy stack. |
-| Root payload sai namespace | EndpointMapping | Không tìm thấy handler phù hợp; phản hồi tùy resolver. |
-| `amount=ABC` | Schema validator hoặc JAXB unmarshaller | Lỗi hợp đồng/type; từ chối request phù hợp. |
-| `clientOrderId=bad` | Schema validator nếu bật pattern validation | Lỗi XSD facet, không nhất thiết JAXB tự chặn. |
-| `orderId` đã tồn tại | Business service | Lỗi nghiệp vụ/response hoặc Fault theo hợp đồng. |
-| Header WS-Security sai chữ ký | Security interceptor/runtime | Từ chối trước business logic; SOAP Fault/security failure. |
-| Lỗi DB timeout | Business/infrastructure | Exception được map sang Fault hoặc xử lý nghiệp vụ phù hợp. |
-| JAXB response thiếu element bắt buộc | Response validator/client validation | Phát hiện server sinh payload trái XSD. |
+| SOAP Envelope has wrong namespace | SOAP parser/message factory | SOAP protocol error/Fault depending on stack. |
+| Root payload has wrong namespace | EndpointMapping | No matching handler found; response depends on resolver. |
+| `amount=ABC` | Schema validator or JAXB unmarshaller | Contract/type error; reject request appropriately. |
+| `clientOrderId=bad` | Schema validator when pattern validation is enabled | XSD facet error, not necessarily blocked by JAXB alone. |
+| `orderId` already exists | Business service | Business error/response or Fault per contract. |
+| WS-Security Header has invalid signature | Security interceptor/runtime | Reject before business logic; SOAP Fault/security failure. |
+| DB timeout error | Business/infrastructure | Exception mapped to Fault or handled by business logic. |
+| JAXB response missing required element | Response validator/client validation | Detects server emitting XSD-noncompliant payload. |
 
-Không có quy tắc chung rằng mọi lỗi schema sẽ trở thành một `faultcode`, HTTP status hay message giống nhau. **Exception resolver và SOAP version** quyết định cách ánh xạ Fault; tránh viết client dựa trên chuỗi lỗi mặc định của một bản Spring-WS cụ thể.
+There is no universal rule that every schema error produces the exact same `faultcode`, HTTP status, or message. **The exception resolver and SOAP version** determine Fault mapping; avoid writing clients that depend on default error strings from one specific Spring-WS release.
 
-### 9.2. SOAP Fault không phải `@ResponsePayload`
+### 9.2. A SOAP Fault Is Not `@ResponsePayload`
 
-Với SOAP 1.1, một phản hồi lỗi có thể trông như:
+In SOAP 1.1, an error response might look like:
 
 ~~~xml
 <soap:Envelope
@@ -659,7 +659,7 @@ Với SOAP 1.1, một phản hồi lỗi có thể trông như:
   <soap:Body>
     <soap:Fault>
       <faultcode>soap:Client</faultcode>
-      <faultstring>Request payload không hợp lệ</faultstring>
+      <faultstring>Invalid request payload</faultstring>
       <detail>
         <errorCode>INVALID_ORDER_REQUEST</errorCode>
       </detail>
@@ -668,17 +668,17 @@ Với SOAP 1.1, một phản hồi lỗi có thể trông như:
 </soap:Envelope>
 ~~~
 
-Ví dụ chỉ minh họa Fault khi server mapping lỗi thành SOAP 1.1 Client Fault; định dạng `detail`, namespace tùy hợp đồng và resolver thực tế. SOAP 1.2 dùng cấu trúc Code/Reason/Detail khác. Không nên dùng JAXB `CreateOrderResponse` để lắp một `soap:Fault` thủ công bằng return value khi exception resolver và SOAP runtime được giao trách nhiệm đó.
+This example only illustrates a Fault when the server maps an error to a SOAP 1.1 Client Fault; exact `detail` formatting and namespaces depend on your contract and resolver. SOAP 1.2 uses a different Code/Reason/Detail structure. Do not use a JAXB `CreateOrderResponse` to assemble a manual `soap:Fault` return value when exception resolvers and the SOAP runtime are responsible for that.
 
-Với Spring-WS, có các cơ chế như `SoapFaultMappingExceptionResolver` và `SoapFaultAnnotationExceptionResolver` (tùy version/config) để ánh xạ exception nghiệp vụ/kỹ thuật sang Fault. Không trả thẳng stack trace, token, SQL hoặc private key trong `faultstring`/`detail`.
+Spring-WS provides mechanisms such as `SoapFaultMappingExceptionResolver` and `SoapFaultAnnotationExceptionResolver` (depending on version/configuration) to map business/technical exceptions to Faults. Never expose raw stack traces, tokens, SQL, or private keys in `faultstring`/`detail`.
 
-## 10. Viết endpoint an toàn: security, trạng thái và khả năng chịu tải
+## 10. Writing Safe Endpoints: Security, State, and Resilience
 
-Một chữ ký `@RequestPayload`/`@ResponsePayload` đơn giản không có nghĩa xử lý SOAP trong production chỉ gồm deserialize rồi gọi service. Các tích hợp doanh nghiệp còn cần xác thực, ủy quyền, chống replay, giới hạn kích thước và phản hồi lỗi đúng chuẩn.
+A simple `@RequestPayload`/`@ResponsePayload` signature does not mean production SOAP handling is just deserializing and calling a service. Enterprise integrations also require authentication, authorization, replay protection, size limits, and standardized error responses.
 
-### 10.1. Không xử lý WS-Security như field nghiệp vụ trong Body
+### 10.1. Do Not Treat WS-Security as Business Fields in the Body
 
-WS-Security thường nằm trong **SOAP Header**, có thể gồm UsernameToken, timestamp, XML Signature, encryption và thông tin chứng chỉ. Những dữ liệu đó không phải field JAXB của `CreateOrderRequest` trừ khi hợp đồng nghiệp vụ định nghĩa một field khác với mục đích khác.
+WS-Security normally resides in the **SOAP Header**, potentially containing a UsernameToken, timestamp, XML Signature, encryption, and certificate details. Those are not JAXB fields on `CreateOrderRequest` unless a business contract defines a separate field for a different purpose.
 
 ~~~text
 HTTP + TLS / client certificate
@@ -687,24 +687,24 @@ HTTP + TLS / client certificate
   → EndpointMapping / XSD validation / other interceptors
   → @RequestPayload JAXB object
   → business service, authorization, transaction
-  → @ResponsePayload JAXB response hoặc SOAP Fault
+  → @ResponsePayload JAXB response or SOAP Fault
 ~~~
 
-Thứ tự tương đối giữa mapping, validation và security phụ thuộc cấu hình thực tế; yêu cầu an toàn là kiểm tra quyền và dữ liệu đáng tin cậy **trước thao tác nghiệp vụ nhạy cảm**. Chỉ có `@RequestPayload` không làm Spring-WS tự xác minh XML Signature hoặc chứng chỉ.
+The relative order of mapping, validation, and security depends on actual configuration; the security requirement is verifying permissions and trusted data **before sensitive business actions**. `@RequestPayload` alone does not cause Spring-WS to verify XML Signatures or certificates.
 
-Một số dự án dùng `Wss4jSecurityInterceptor` để kiểm tra header bảo mật. Không tin `username` hoặc correlation ID do client gửi nếu chưa xác thực. Sau khi signature được xác minh, tránh sửa tùy tiện các XML nodes đã ký vì có thể làm thay đổi dữ liệu được bảo vệ.
+Many projects use `Wss4jSecurityInterceptor` to validate security headers. Never trust a client-supplied `username` or correlation ID unless verified. Once a signature is verified, avoid arbitrarily mutating signed XML nodes, as that can alter protected data.
 
-### 10.2. XML security và giới hạn tài nguyên
+### 10.2. XML Security and Resource Limits
 
-Đầu vào XML không tin cậy có thể khai thác parser nếu external entity/DTD, entity expansion hoặc schema resolution không được kiểm soát. Cần cấu hình an toàn parser/transformer, kiểm soát schema import, giới hạn kích thước HTTP request, timeout và concurrency.
+Untrusted XML input can exploit parsers if external entities/DTDs, entity expansion, or schema resolution are left unconstrained. Configure secure parser/transformer settings, control schema imports, and enforce HTTP request size limits, timeouts, and concurrency bounds.
 
-Một SOAP Body lớn có thể tăng heap vì parser, JAXB model, DOM, logging hoặc validation. `Source` có thể hỗ trợ xử lý kiểu luồng, nhưng **không mặc định stream đọc lại được**. Với Apache Axiom và `payloadCaching=false` trong những phiên bản hỗ trợ, một số mapping/interceptor đọc Body trước adapter có thể tiêu thụ stream, khiến `@RequestPayload` không còn payload để xử lý. Phải kiểm tra compatibility toàn pipeline trước khi bật.
+A large SOAP Body can spike heap usage due to parsing, JAXB models, DOM trees, logging, or validation. `Source` can support streaming processing, though **streams are not guaranteed to be re-readable**. With Apache Axiom and `payloadCaching=false` in supported versions, mappings or interceptors that read the Body before the adapter can consume the stream, leaving `@RequestPayload` with no payload to process. Test compatibility across the entire pipeline before enabling it.
 
-Đừng tối ưu hiệu năng bằng cách vô hiệu hóa validation, chữ ký số hoặc audit bắt buộc. Nên đo workload thực, chọn buffering hợp lý và cân nhắc MTOM cho dữ liệu nhị phân nếu hợp đồng cho phép.
+Do not optimize performance by disabling mandatory validation, digital signatures, or auditing. Measure real workloads, choose sensible buffering, and consider MTOM for binary data if permitted by the contract.
 
-### 10.3. Endpoint thường là bean singleton
+### 10.3. Endpoints Are Normally Singleton Beans
 
-Một endpoint Spring thông thường có thể phục vụ **nhiều SOAP request đồng thời**. Vì vậy dùng field cho dependency dài hạn và biến cục bộ cho dữ liệu từng request:
+A typical Spring endpoint serves **many concurrent SOAP requests**. Therefore, use fields for long-lived dependencies and local variables for per-request data:
 
 ~~~java
 @Endpoint
@@ -716,36 +716,36 @@ public class OrdersEndpoint {
         this.orderService = orderService;
     }
 
-    // Request/response được giữ trong biến cục bộ của method.
+    // Request/response are held in method local variables.
 }
 ~~~
 
-Không đặt `CreateOrderRequest currentRequest` hay `CreateOrderResponse lastResponse` làm field mutable dùng chung; điều đó có thể làm trộn dữ liệu giữa các request. Lớp business service được inject cũng cần có chiến lược thread safety và transaction phù hợp.
+Never store `CreateOrderRequest currentRequest` or `CreateOrderResponse lastResponse` in shared mutable fields; doing so can mix data across requests. Injected business services must also have appropriate thread-safety and transaction strategies.
 
-## 11. Kiểm thử hợp đồng: không chỉ gọi Java method trực tiếp
+## 11. Contract Testing: Calling the Java Method Directly Is Not Enough
 
-Một unit test gọi thẳng `endpoint.createOrder(new CreateOrderRequest())` có thể kiểm tra business mapping, nhưng **không chứng minh** `@PayloadRoot` được định tuyến, XML được unmarshal hoặc `@ResponsePayload` serialize thành đúng QName. Cần kiểm thử từ payload XML.
+A unit test calling `endpoint.createOrder(new CreateOrderRequest())` directly can verify business mapping, but **does not prove** `@PayloadRoot` routes properly, XML unmarshals, or `@ResponsePayload` serializes to the right QName. You must test from XML payloads.
 
-### 11.1. Ma trận các ca thử thiết yếu
+### 11.1. Essential Test Case Matrix
 
-| Ca thử | Điều cần xác nhận | Tầng |
+| Test Case | What to Verify | Layer |
 | --- | --- | --- |
-| Request hợp lệ, đúng QName | Đúng handler, response đúng XSD. | Mapping/adapter/JAXB. |
-| Prefix XML đổi từ `ord` sang `x` | Vẫn chọn handler nếu namespace URI không đổi. | QName mapping. |
-| Namespace đổi v1 sang v2 | Không bị xử lý nhầm bằng endpoint v1. | Routing/versioning. |
-| Root localName sai chữ hoa/thường | Không match handler ngoài ý muốn. | Routing. |
-| Sai thứ tự element hoặc thiếu phần tử bắt buộc | Bị schema validation từ chối khi bật. | XSD validation. |
-| `amount=abc` | Không thực thi nghiệp vụ thành công. | JAXB/type validation. |
-| `clientOrderId=bad` | Bị từ chối theo XSD pattern nếu validator bật. | Facet validation. |
-| Response không có root JAXB metadata | Lỗi marshalling được phát hiện. | Return value handler. |
-| Business service gặp mã đơn trùng | Response/Fault đúng hợp đồng. | Business/exception resolver. |
-| WS-Security thiếu chữ ký hoặc token | Bị từ chối trước xử lý nhạy cảm. | Security. |
-| SOAP version không khớp binding | Không bị coi là request hợp lệ. | Protocol. |
-| Client Java/.NET gọi và đọc response/Fault | Tương thích schema/binding/headers. | Interoperability. |
+| Valid request, correct QName | Correct handler, XSD-valid response. | Mapping/adapter/JAXB. |
+| XML prefix changed from `ord` to `x` | Still selects handler if namespace URI is unchanged. | QName mapping. |
+| Namespace changed from v1 to v2 | Not mistakenly handled by v1 endpoint. | Routing/versioning. |
+| Root localName has wrong casing | Does not accidentally match handler. | Routing. |
+| Wrong element order or missing required element | Rejected by schema validation when enabled. | XSD validation. |
+| `amount=abc` | Does not execute business logic successfully. | JAXB/type validation. |
+| `clientOrderId=bad` | Rejected by XSD pattern if validator is enabled. | Facet validation. |
+| Response lacks JAXB root metadata | Marshalling error is caught. | Return value handler. |
+| Business service encounters duplicate order ID | Contract-compliant response/Fault. | Business/exception resolver. |
+| WS-Security missing signature or token | Rejected before sensitive processing. | Security. |
+| SOAP version mismatches binding | Not accepted as a valid request. | Protocol. |
+| Java/.NET client calls and reads response/Fault | Compatible schemas/bindings/headers. | Interoperability. |
 
-### 11.2. Kiểm thử với `MockWebServiceClient`
+### 11.2. Testing with `MockWebServiceClient`
 
-Spring-WS Test có `MockWebServiceClient` để gửi payload XML qua cấu hình server trong môi trường kiểm thử mà không phải chạy một HTTP server đầy đủ:
+Spring-WS Test provides `MockWebServiceClient` to dispatch XML payloads through server configuration in tests without running a full HTTP server:
 
 ~~~java
 import org.springframework.ws.test.server.MockWebServiceClient;
@@ -754,7 +754,7 @@ import org.springframework.xml.transform.StringSource;
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
 import static org.springframework.ws.test.server.ResponseMatchers.noFault;
 
-// applicationContext đã chứa endpoint, mapping, adapter và service test.
+// applicationContext contains endpoint, mapping, adapter, and test service.
 MockWebServiceClient client =
         MockWebServiceClient.createClient(applicationContext);
 
@@ -770,44 +770,44 @@ client.sendRequest(withPayload(new StringSource(requestXml)))
       .andExpect(noFault());
 ~~~
 
-Code giả định các dependency Spring-WS Test và test context phù hợp. `noFault()` chỉ xác nhận không xuất hiện SOAP Fault; vẫn cần assertion đối với payload response và kết quả nghiệp vụ, đồng thời các ca test invalid XML để kiểm tra schema/security. Khi service trả order ID ngẫu nhiên, dùng stub hoặc assertion phù hợp để test ổn định.
+This code assumes Spring-WS Test dependencies and an appropriate test context. `noFault()` only confirms no SOAP Fault occurred; you still need assertions on the response payload and business outcome, as well as invalid-XML tests for schema/security checks. When the service returns randomized order IDs, use stubs or flexible assertions for stable tests.
 
-### 11.3. Kiểm tra HTTP SOAP thực tế
+### 11.3. Testing Real HTTP SOAP Calls
 
-Khi ứng dụng test chạy ở `localhost:8080`, có servlet mapping `/ws/*`, `soap:address` là `http://localhost:8080/ws`, lưu SOAP Envelope ở mục 2 vào file `request.xml` UTF-8 rồi gửi:
+When the test app runs on `localhost:8080` with servlet mapping `/ws/*` and `soap:address` `http://localhost:8080/ws`, save the SOAP Envelope from section 2 as UTF-8 in `request.xml` and send:
 
 ~~~powershell
 curl.exe --include --request POST --header 'Content-Type: text/xml; charset=utf-8' --header 'SOAPAction: "urn:example:orders:v1/CreateOrder"' --data-binary '@request.xml' "http://localhost:8080/ws"
 ~~~
 
-`SOAPAction` ở đây là **giá trị giả định** từ một hợp đồng WSDL minh họa; phải đối chiếu `soap:operation` thực tế trước khi dùng. `@PayloadRoot` định tuyến theo Body QName, không tự đặt SOAPAction. URL tải WSDL có thể là `/ws/orders.wsdl` **nếu** server có bean WSDL tên `orders` dưới servlet mapping `/ws/*`; URL tải WSDL và URL POST SOAP không đồng nhất.
+`SOAPAction` here is an **assumed value** from an illustrative WSDL contract; check the actual `soap:operation` before using it. `@PayloadRoot` routes by Body QName and does not automatically set `SOAPAction`. The WSDL URL may be `/ws/orders.wsdl` **if** the server defines a WSDL bean named `orders` under `/ws/*`; the WSDL download URL and SOAP POST URL are not identical.
 
-Sau khi gửi, kiểm tra HTTP status, SOAP Envelope, QName của response, SOAP Fault nếu có, XSD validity, TLS/auth và log correlation. **HTTP 200 không tự chứng minh response đúng hợp đồng**; HTTP lỗi có thể chứa SOAP Fault chuẩn hoặc chỉ là lỗi proxy/transport không có SOAP XML.
+After sending, inspect HTTP status, SOAP Envelope, response QName, any SOAP Fault, XSD validity, TLS/auth, and correlation logs. **HTTP 200 alone does not prove the response matches the contract**; HTTP error statuses may carry a standard SOAP Fault or be proxy/transport errors without SOAP XML.
 
-## 12. Các lỗi thường gặp khi thiết kế chữ ký endpoint
+## 12. Common Pitfalls When Designing Endpoint Signatures
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `@Endpoint` không được gọi | Bean chưa được scan, servlet mapping sai hoặc QName không khớp. | Bean registration, `MessageDispatcherServlet`, `@PayloadRoot`. |
-| Method bị báo không hỗ trợ | Adapter thiếu argument resolver/return handler cho kiểu Java. | `DefaultMethodEndpointAdapter` và kiểu tham số/return. |
-| Không unmarshal request | JAXB context thiếu class, element name khác XSD. | Generated classes, `@XmlRootElement`/`JAXBElement`. |
-| Mapping đúng nhưng validation fail | Element con sai namespace, thứ tự `xs:sequence`, enum/pattern. | Validate payload riêng bằng XSD. |
-| Response sinh root sai | Class/factory JAXB mang QName khác `CreateOrderResponse`. | Xem XML trên wire và JAXB metadata. |
-| Trả `String` nhưng không ra XML đúng | Return handler không phù hợp, XML thiếu namespace. | Dùng JAXB root/`JAXBElement` hoặc `Source` được hỗ trợ. |
-| `@RequestBody` không hoạt động | Nhầm annotation Spring MVC với Spring-WS. | Kiểm tra imports và endpoint framework. |
-| Client báo thiếu response | Method trả `void` nhưng WSDL có output bắt buộc. | So method với `wsdl:operation`. |
-| SOAP Fault không đúng contract | Thiếu exception resolver/fault mapping. | Kiểm tra mapping Fault của SOAP version. |
-| Header không được xử lý | Chỉ đọc Body qua `@RequestPayload`. | `@SoapHeader`/`MessageContext` và security interceptor. |
-| Trộn `javax`/`jakarta` | JAXB code sinh từ tool khác thế hệ runtime. | Kiểm tra imports, generator, dependency tree. |
-| Thất bại khi dùng Axiom non-caching | Stream bị mapping/validation/logging đọc nhiều lần. | Kiểm tra `payloadCaching` và interceptor chain. |
+| `@Endpoint` is not invoked | Bean not scanned, wrong servlet mapping, or QName mismatch. | Bean registration, `MessageDispatcherServlet`, `@PayloadRoot`. |
+| Method reported as unsupported | Adapter lacks argument resolver/return handler for the Java type. | `DefaultMethodEndpointAdapter` and parameter/return types. |
+| Fails to unmarshal request | JAXB context missing class, element name differs from XSD. | Generated classes, `@XmlRootElement`/`JAXBElement`. |
+| Mapping succeeds but validation fails | Child element wrong namespace, `xs:sequence` order, enum/pattern. | Validate payload directly against XSD. |
+| Response emits wrong root | JAXB class/factory carries a QName other than `CreateOrderResponse`. | Inspect wire XML and JAXB metadata. |
+| Returning `String` produces malformed XML | Improper return handler, XML lacks namespace. | Use JAXB root/`JAXBElement` or a supported `Source`. |
+| `@RequestBody` does not work | Confusing Spring MVC annotation with Spring-WS. | Check imports and endpoint framework. |
+| Client reports missing response | Method returns `void` despite required WSDL output. | Compare method with `wsdl:operation`. |
+| SOAP Fault breaks contract | Missing exception resolver/fault mapping. | Check Fault mapping for your SOAP version. |
+| Header is ignored | Only reading Body via `@RequestPayload`. | `@SoapHeader`/`MessageContext` and security interceptors. |
+| Mixing `javax`/`jakarta` | JAXB classes generated for a different runtime generation. | Check imports, generator, dependency tree. |
+| Fails under non-caching Axiom | Stream read multiple times by mapping/validation/logging. | Check `payloadCaching` and interceptor chain. |
 
-**Quy trình debug:** bắt đầu với raw HTTP/SOAP → xác nhận SOAP version → so QName root → kiểm tra endpoint mapping → xem interceptor/validation → thử JAXB argument → chạy method → xem JAXB return → đọc response/Fault. Hãy ghi rõ tầng cuối cùng thành công thay vì sửa annotation ngẫu nhiên.
+**Debugging workflow:** start with raw HTTP/SOAP → confirm SOAP version → compare root QName → check endpoint mapping → inspect interceptors/validation → test JAXB argument → run method → inspect JAXB return → read response/Fault. Note the last successful layer instead of tweaking annotations at random.
 
-## 13. Bài thực hành: chọn đúng chữ ký
+## 13. Practice Exercises: Choosing the Right Signature
 
-### Tình huống A — Đúng tên class, sai namespace
+### Scenario A — Right Class Name, Wrong Namespace
 
-Handler chờ QName `{urn:example:orders:v1}CreateOrderRequest` nhưng client gửi:
+The handler expects QName `{urn:example:orders:v1}CreateOrderRequest`, but the client sends:
 
 ~~~xml
 <x:CreateOrderRequest xmlns:x="urn:example:orders:v2">
@@ -817,53 +817,52 @@ Handler chờ QName `{urn:example:orders:v1}CreateOrderRequest` nhưng client g�
 </x:CreateOrderRequest>
 ~~~
 
-**Câu hỏi:** lỗi xảy ra ở mapping hay business? **Đáp án:** trước tiên là mapping theo QName. Namespace v2 khác v1; không sửa Java class name hay localPart để chữa sai namespace tùy tiện.
+**Question:** does the error occur at mapping or business logic? **Answer:** first at QName mapping. Namespace v2 differs from v1; do not arbitrarily change Java class names or `localPart` to mask a namespace mismatch.
 
-### Tình huống B — JAXB dùng named complex type
+### Scenario B — JAXB Uses a Named `complexType`
 
-XSD có `xs:element name="CreateOrderRequest" type="ord:CreateOrderRequestType"`. XJC sinh `ObjectFactory#createCreateOrderRequest(...)` trả `JAXBElement<CreateOrderRequestType>`. Method nhận trực tiếp `CreateOrderRequestType` nhưng adapter không xử lý được.
+The XSD has `xs:element name="CreateOrderRequest" type="ord:CreateOrderRequestType"`. XJC generates `ObjectFactory#createCreateOrderRequest(...)` returning `JAXBElement<CreateOrderRequestType>`. The method accepts `CreateOrderRequestType` directly, and the adapter cannot handle it.
 
-**Đáp án:** kiểm tra JAXB root metadata, generator và resolvers của phiên bản Spring-WS. Có thể cần `@RequestPayload JAXBElement<CreateOrderRequestType>`, và return `JAXBElement<CreateOrderResponseType>` tương ứng. Không tự thêm `@XmlRootElement` sai QName vào file generated.
+**Answer:** inspect JAXB root metadata, the generator, and your Spring-WS version's resolvers. You may need `@RequestPayload JAXBElement<CreateOrderRequestType>` and return `JAXBElement<CreateOrderResponseType>` accordingly. Do not manually add an incorrect `@XmlRootElement` to generated files.
 
-### Tình huống C — Thiếu return value
+### Scenario C — Missing Return Value
 
-WSDL khai báo input `CreateOrderRequest` và output `CreateOrderResponse`, nhưng method là `public void createOrder(...)`.
+The WSDL declares input `CreateOrderRequest` and output `CreateOrderResponse`, yet the method is `public void createOrder(...)`.
 
-**Đáp án:** chữ ký không phản ánh output mà contract yêu cầu. Trả đúng response object với `@ResponsePayload` hoặc thiết kế lại WSDL thành operation một chiều nếu nghiệp vụ và đối tác cho phép; không dùng `void` để che lỗi marshalling.
+**Answer:** the signature fails to reflect the output required by the contract. Return the proper response object with `@ResponsePayload`, or redesign the WSDL as a one-way operation if business requirements and partners permit; do not use `void` to hide marshalling issues.
 
-### Tình huống D — XML hợp cú pháp nhưng sai pattern
+### Scenario D — Syntactically Valid XML Violating a Pattern
 
-Client gửi `clientOrderId=bad`. JAXB đọc được `String`, còn schema yêu cầu `[A-Z]{3}-[0-9]{8}-[0-9]{4}`.
+A client sends `clientOrderId=bad`. JAXB reads it as a `String`, while the schema requires `[A-Z]{3}-[0-9]{8}-[0-9]{4}`.
 
-**Đáp án:** bật và đăng ký XSD validation, kiểm tra request invalid bị từ chối. `@RequestPayload` không tự enforce pattern/facet.
+**Answer:** enable and register XSD validation, and verify invalid requests are rejected. `@RequestPayload` does not enforce patterns/facets on its own.
 
-### Tình huống E — Chữ ký WS-Security trong SOAP Header
+### Scenario E — WS-Security Signature in the SOAP Header
 
-Lập trình viên muốn thêm field `signature` vào `CreateOrderRequest` để kiểm tra WS-Security trực tiếp trong endpoint.
+A developer wants to add a `signature` field inside `CreateOrderRequest` to verify WS-Security directly inside the endpoint.
 
-**Đáp án:** XML Signature của WS-Security thuộc SOAP Header/chính sách bảo mật, không phải payload nghiệp vụ. Cấu hình security interceptor/runtime và trust theo hợp đồng; chỉ xử lý business sau khi xác minh thành công.
+**Answer:** WS-Security XML Signatures belong to the SOAP Header/security policy, not the business payload. Configure security interceptors/runtime and trust per the contract; execute business logic only after successful verification.
 
-## 14. Checklist và ghi nhớ
+## 14. Checklist and Key Takeaways
 
-| Câu hỏi | Điều kiện đạt |
+| Question | Passing Condition |
 | --- | --- |
-| Handler có được phát hiện? | Class có `@Endpoint`, bean được scan/đăng ký đúng. |
-| Root QName của request đúng? | `@PayloadRoot` khớp namespace URI + localPart trong XSD/WSDL. |
-| Payload parameter đúng kiểu? | `@RequestPayload` và adapter hỗ trợ JAXB/Source/DOM tương ứng. |
-| JAXB root metadata hợp lệ? | `@XmlRootElement` hoặc `JAXBElement` mang QName chính xác. |
-| Operation có output? | `@ResponsePayload` và return type đúng contract request-response. |
-| Response XML đúng XSD? | Namespace, thứ tự, required elements, kiểu và giá trị phù hợp. |
-| Header/security được xử lý riêng? | SOAP Header, TLS, WS-Security ở tầng phù hợp. |
-| XSD validation hoạt động? | Interceptor/schema validator được đăng ký khi cần. |
-| Business logic có tách khỏi endpoint? | Endpoint chuyển dữ liệu, gọi service, trả response/Fault rõ ràng. |
-| Fault mapping nhất quán? | Có exception resolver và không lộ thông tin nhạy cảm. |
-| Có kiểm thử cả SOAP XML? | Định tuyến, marshalling, validation, WSDL và client interoperability. |
-| Dependencies có tương thích? | Spring-WS, JAXB, JDK và `javax`/`jakarta` đồng bộ. |
+| Is the handler discovered? | Class has `@Endpoint`, bean is scanned/registered properly. |
+| Is the request root QName right? | `@PayloadRoot` matches namespace URI + localPart in XSD/WSDL. |
+| Is the payload parameter type right? | `@RequestPayload` and adapter support the JAXB/Source/DOM type. |
+| Is JAXB root metadata valid? | `@XmlRootElement` or `JAXBElement` carries the exact QName. |
+| Does the operation produce output? | `@ResponsePayload` and return type fit the request-response contract. |
+| Is response XML XSD-valid? | Namespace, order, required elements, types, and values comply. |
+| Are headers/security handled separately? | SOAP Headers, TLS, and WS-Security sit in their proper layers. |
+| Is XSD validation active? | Interceptor/schema validator is registered when required. |
+| Is business logic separated from the endpoint? | Endpoint translates data, calls service, returns clear response/Fault. |
+| Is Fault mapping consistent? | Exception resolver configured without exposing sensitive info. |
+| Are SOAP XML tests in place? | Routing, marshalling, validation, WSDL, and client interoperability tested. |
+| Are dependencies compatible? | Spring-WS, JAXB, JDK, and `javax`/`jakarta` versions aligned. |
 
-**Ghi nhớ:** `@PayloadRoot` **chọn method** theo QName SOAP Body; `@RequestPayload` **liên kết input XML** với tham số Java; `@ResponsePayload` **ghi return value** thành SOAP response payload. Ba annotation liên quan nhưng không thay thế lẫn nhau.
+**Key takeaway:** `@PayloadRoot` **selects the method** by SOAP Body QName; `@RequestPayload` **binds XML input** to a Java parameter; `@ResponsePayload` **writes the return value** as the SOAP response payload. These three annotations work together, but none replaces the others.
 
-**Thiết kế đúng chữ ký không đủ nếu bỏ qua hợp đồng.** Luôn kiểm tra XSD/WSDL, JAXB root QName, endpoint adapter, interceptor/WS-Security và SOAP Fault trên các bản tin XML thực tế. Đây là nền tảng để dịch vụ Spring-WS contract-first tích hợp ổn định và dễ phát hiện sai khác giữa client và server.
-
+**Getting the signature right is not enough if you ignore the contract.** Always verify XSD/WSDL, JAXB root QNames, endpoint adapters, interceptors/WS-Security, and SOAP Faults against actual XML messages. That is the foundation for reliable contract-first Spring-WS services and early detection of client-server mismatches.
 
 
 

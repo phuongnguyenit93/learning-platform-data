@@ -1,27 +1,27 @@
-# Khai báo schema đầu vào, đầu ra và mô tả action
+# Declaring Input Schemas, Output Schemas, and Action Descriptions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của custom action trong Scaffolder và phân biệt action contract với form parameters của Software Template.
-2. Khai báo `schema.input` bằng Zod để mô tả kiểu dữ liệu, trường bắt buộc, trường tùy chọn và validation.
-3. Khai báo `schema.output` để công bố các giá trị action trả về cho những step tiếp theo.
-4. Viết `description` và `examples` giúp người tạo template hiểu đúng cách sử dụng action.
-5. Triển khai `handler(ctx)`, đọc `ctx.input`, ghi log và phát hành output bằng `ctx.output`.
-6. Đăng ký custom action trong Scaffolder backend module và đưa module vào backend.
-7. Kiểm thử schema, handler, output, dry run và các quy tắc permission cần thiết.
+1. Explain the role of custom actions in Scaffolder and distinguish the action contract from Software Template form parameters.
+2. Declare `schema.input` with Zod to describe data types, required fields, optional fields, and validation.
+3. Declare `schema.output` to publish values returned by the action for subsequent steps.
+4. Write `description` and `examples` that help template authors use the action correctly.
+5. Implement `handler(ctx)`, read `ctx.input`, write logs, and emit outputs via `ctx.output`.
+6. Register a custom action in a Scaffolder backend module and add the module to the backend.
+7. Test schemas, handlers, outputs, dry runs, and necessary permission rules.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Developer portal kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời tích hợp công cụ DevOps, quản lý danh tính và triển khai an toàn. Custom action là điểm mở rộng để template thực hiện những thao tác đặc thù của tổ chức, chẳng hạn tạo metadata service, yêu cầu môi trường triển khai, đăng ký một hệ thống nội bộ hoặc gọi API nền tảng. Schema rõ ràng giúp các nhóm dùng lại action mà không phải đoán cấu trúc input/output.
+> **DEVOPS_BACKSTAGE Context:** The developer portal combines Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience, while integrating DevOps tooling, identity management, and safe deployments. Custom actions are the extension point enabling templates to execute organization-specific operations—such as generating service metadata, requesting deployment environments, registering in an internal system, or calling platform APIs. Clear schemas allow teams to reuse actions without guessing input/output structures.
 
-## 1. Custom action là hợp đồng giữa template và backend
+## 1. Custom Actions as a Contract Between Templates and the Backend
 
-Software Template mô tả các bước của một quy trình. Mỗi phần tử trong `spec.steps` gọi một action bằng ID và truyền dữ liệu qua `input`:
+A Software Template describes the steps of a workflow. Each entry in `spec.steps` calls an action by ID and passes data through `input`:
 
 ```yaml
 steps:
   - id: writeCatalog
-    name: Tạo Catalog descriptor
+    name: Create Catalog descriptor
     action: devops:service:write-catalog
     input:
       componentName: payment-api
@@ -29,66 +29,66 @@ steps:
       lifecycle: production
 ```
 
-Action có trách nhiệm nhận dữ liệu, kiểm tra và thực hiện công việc. Nó có thể tạo file trong workspace, gọi API bên ngoài, tạo resource hoặc trả về thông tin cho step tiếp theo.
+The action is responsible for receiving data, validating it, and performing the work. It may create files in the workspace, call external APIs, provision resources, or return information for subsequent steps.
 
-Một custom action được tạo bằng `createTemplateAction`. Cấu hình action mô tả:
+A custom action is created using `createTemplateAction`. The action configuration defines:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `id` | Tên duy nhất mà template dùng trong `action` |
-| `description` | Mô tả ngắn mục đích của action |
-| `schema.input` | Hợp đồng dữ liệu đầu vào |
-| `schema.output` | Hợp đồng dữ liệu đầu ra |
-| `examples` | Các ví dụ template sử dụng action |
-| `handler` | Logic thực thi action |
-| `supportsDryRun` | Cho biết action có hỗ trợ mô phỏng hay không |
+| `id` | Unique name used by templates in `action` |
+| `description` | Short description of the action's purpose |
+| `schema.input` | Input data contract |
+| `schema.output` | Output data contract |
+| `examples` | Sample templates demonstrating how to use the action |
+| `handler` | Execution logic for the action |
+| `supportsDryRun` | Indicates whether the action supports simulation |
 
-`schema.input` và `schema.output` là hợp đồng ở backend. Chúng giúp action có kiểu dữ liệu rõ ràng, kiểm tra dữ liệu và cung cấp metadata cho hệ thống Scaffolder. Template có thể dùng output của một step bằng biểu thức `${{ steps.<stepId>.output.<field> }}`.
+`schema.input` and `schema.output` form the backend contract. They give the action explicit data types, validate inputs, and supply metadata to the Scaffolder system. Templates can consume a step's output using the expression `${{ steps.<stepId>.output.<field> }}`.
 
-## 2. Phân biệt template parameters và action schema
+## 2. Distinguishing Template Parameters from Action Schemas
 
-Hai lớp schema thường bị nhầm lẫn:
+Two schema layers are frequently confused:
 
-| Nội dung | Template parameters | Custom action schema |
+| Aspect | Template parameters | Custom action schema |
 | --- | --- | --- |
-| Khai báo ở đâu | `spec.parameters` của Template | `schema.input` và `schema.output` trong TypeScript |
-| Mục đích | Thu thập dữ liệu từ người dùng qua form | Quy định dữ liệu action nhận và trả |
-| Công nghệ | JSON Schema và UI schema | Zod trong API hiện hành |
-| Ai sử dụng | Scaffolder frontend và template workflow | Scaffolder backend, action handler và action documentation |
-| Ví dụ | `componentName`, `owner`, `repoUrl` | `componentName`, `ownerRef`, `entityRef`, `catalogInfoPath` |
+| Where declared | Template `spec.parameters` | `schema.input` and `schema.output` in TypeScript |
+| Purpose | Collect data from users through a form | Define data the action accepts and returns |
+| Technology | JSON Schema and UI schema | Zod in the current API |
+| Consumers | Scaffolder frontend and template workflow | Scaffolder backend, action handler, and action documentation |
+| Examples | `componentName`, `owner`, `repoUrl` | `componentName`, `ownerRef`, `entityRef`, `catalogInfoPath` |
 
-Ví dụ, form có thể thu thập tên service và owner bằng `spec.parameters`. Một action sau đó nhận hai giá trị này qua `schema.input`, ghi file `catalog-info.yaml` và trả về `entityRef` trong `schema.output`.
+For example, a form can collect a service name and owner via `spec.parameters`. An action then receives those two values via `schema.input`, writes `catalog-info.yaml`, and returns `entityRef` in `schema.output`.
 
-Template parameters không thay thế action schema. Ngược lại, action schema không tự tạo form nhập liệu cho người dùng. Cần định nghĩa cả hai lớp và bảo đảm dữ liệu được ánh xạ đúng.
+Template parameters do not replace action schemas. Conversely, action schemas do not automatically generate user input forms. Both layers must be defined and data must be mapped accurately between them.
 
-### 2.1. Zod schema trong API hiện hành
+### 2.1. Zod Schemas in the Current API
 
-Các phiên bản Backstage hiện hành dùng Zod để khai báo input/output của `createTemplateAction`. Ví dụ import type:
+Current Backstage versions use Zod to declare `createTemplateAction` inputs and outputs. Example type import:
 
 ```ts
 import { type z } from 'zod/v3';
 ```
 
-Schema được khai báo bằng callback nhận Zod instance:
+Schemas are declared via callbacks receiving the Zod instance:
 
 ```ts
 schema: {
   input: {
     componentName: z =>
-      z.string({ description: 'Tên Component trong Catalog' }),
+      z.string({ description: 'Component name in the Catalog' }),
   },
 }
 ```
 
-Backstage chuyển đổi Zod schema sang JSON Schema để dùng trong hệ thống. Cách này giữ được kiểu dữ liệu TypeScript và giúp metadata của action được công bố nhất quán.
+Backstage converts Zod schemas into JSON Schema for internal use. This preserves TypeScript type safety while ensuring action metadata is published consistently.
 
-Một số dự án Backstage cũ có thể còn dùng định dạng JSON Schema trực tiếp hoặc API Zod cũ. Hãy đối chiếu phiên bản `@backstage/plugin-scaffolder-node` trong dự án trước khi sao chép ví dụ. API Zod hiện hành và định dạng cũ không nên trộn trong cùng một định nghĩa action.
+Some older Backstage projects may still use direct JSON Schema definitions or legacy Zod APIs. Verify your project's `@backstage/plugin-scaffolder-node` version before copying examples. Current Zod APIs and legacy formats should not be mixed in the same action definition.
 
-## 3. Khai báo schema đầu vào
+## 3. Declaring the Input Schema
 
-`schema.input` mô tả những giá trị mà handler có thể đọc qua `ctx.input`. Mỗi field cần có tên ổn định, kiểu dữ liệu và mô tả ngắn.
+`schema.input` describes the values the handler can read via `ctx.input`. Each field should have a stable name, data type, and short description.
 
-Ví dụ:
+Example:
 
 ```ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -97,13 +97,13 @@ import { type z } from 'zod/v3';
 export const createValidateServiceAction = () =>
   createTemplateAction({
     id: 'devops:service:validate',
-    description: 'Kiểm tra metadata đầu vào của một service mới.',
+    description: 'Validate incoming metadata for a new service.',
     schema: {
       input: {
         componentName: z =>
           z
             .string({
-              description: 'Tên Component theo quy ước kebab-case.',
+              description: 'Component name following kebab-case conventions.',
             })
             .min(3)
             .max(40)
@@ -111,7 +111,7 @@ export const createValidateServiceAction = () =>
 
         ownerRef: z =>
           z.string({
-            description: 'Entity reference của Group sở hữu, ví dụ group:default/payments.',
+            description: 'Entity reference of the owning Group, e.g. group:default/payments.',
           }),
 
         lifecycle: z =>
@@ -144,21 +144,21 @@ export const createValidateServiceAction = () =>
   });
 ```
 
-Trong ví dụ, action nhận ba trường bắt buộc và một trường tùy chọn. Zod định nghĩa kiểu dữ liệu và một số quy tắc kiểm tra ngay ở ranh giới action.
+In this example, the action accepts three required fields and one optional field. Zod defines the data types and enforces basic validation rules right at the action boundary.
 
-### 3.1. Kiểu dữ liệu thường dùng
+### 3.1. Commonly Used Data Types
 
-| Kiểu | Zod | Trường hợp sử dụng |
+| Type | Zod | Use case |
 | --- | --- | --- |
-| String | `z.string()` | Tên, URL, entity reference |
-| Number | `z.number()` | Timeout, quota, số lượng |
-| Integer | `z.number().int()` | Replica, port, số lần retry |
-| Boolean | `z.boolean()` | Bật/tắt tùy chọn |
-| Enum | `z.enum([...])` | Lifecycle, môi trường, trạng thái |
-| Array | `z.array(z.string())` | Danh sách tag hoặc môi trường |
-| Object | `z.object({...})` | Cấu hình có nhiều trường con |
+| String | `z.string()` | Names, URLs, entity references |
+| Number | `z.number()` | Timeouts, quotas, counts |
+| Integer | `z.number().int()` | Replicas, ports, retry counts |
+| Boolean | `z.boolean()` | Feature toggles |
+| Enum | `z.enum([...])` | Lifecycle, environment, status |
+| Array | `z.array(z.string())` | Lists of tags or environments |
+| Object | `z.object({...})` | Configuration with nested subfields |
 
-Có thể kết hợp các validator:
+Validators can be chained together:
 
 ```ts
 schema: {
@@ -181,68 +181,68 @@ schema: {
 }
 ```
 
-### 3.2. Required, optional và default
+### 3.2. Required, Optional, and Default
 
-- Trường không có `optional()` hoặc `default()` thường là trường bắt buộc trong input object.
-- `optional()` cho phép trường không được truyền.
-- `default(value)` cung cấp giá trị mặc định khi dữ liệu đầu vào là `undefined`.
-- `nullable()` cho phép giá trị `null`; điều này khác với bỏ qua trường.
+- Fields without `optional()` or `default()` are normally required in the input object.
+- `optional()` allows the field to be omitted.
+- `default(value)` provides a fallback value when the input is `undefined`.
+- `nullable()` permits `null`; this differs from omitting the field.
 
-Không dùng `default` để che giấu một trường bắt buộc về mặt nghiệp vụ. Nếu action không thể hoạt động khi thiếu owner hoặc môi trường, hãy để schema yêu cầu field đó và trả lỗi có thể hiểu được.
+Do not use `default` to mask a field that is mandatory from a business perspective. If an action cannot operate without an owner or environment, require that field in the schema and return an understandable error.
 
-### 3.3. Validation cấu trúc và validation nghiệp vụ
+### 3.3. Structural Validation vs. Business Validation
 
-Zod phù hợp để kiểm tra cấu trúc tĩnh như:
+Zod is well suited for static structural checks such as:
 
-- Chuỗi không rỗng, độ dài và pattern.
-- Số nguyên nằm trong khoảng.
-- Giá trị thuộc một enum.
-- Object có đủ field.
-- Array không vượt quá số phần tử cho phép.
+- Non-empty strings, lengths, and patterns.
+- Integers within a range.
+- Values belonging to an enum.
+- Objects containing required fields.
+- Arrays not exceeding an item count limit.
 
-Những điều kiện cần tra cứu hệ thống ngoài phải được kiểm tra trong handler hoặc service mà handler gọi, ví dụ:
+Conditions that require querying external systems must be checked inside the handler or a service called by the handler, such as:
 
-- Group owner có thực sự tồn tại trong Catalog không?
-- Service name đã được dùng trong namespace đó chưa?
-- Người chạy template có quyền tạo môi trường production không?
-- Repository có thuộc organization được tổ chức phê duyệt không?
+- Does the owner Group actually exist in the Catalog?
+- Is the service name already taken in that namespace?
+- Is the user running the template authorized to create a production environment?
+- Does the repository belong to an approved organization?
 
-Schema hợp lệ chỉ chứng minh dữ liệu có hình dạng phù hợp. Nó không tự chứng minh người dùng được phép thực hiện hành động hoặc tài nguyên bên ngoài tồn tại.
+A valid schema only proves the data has the expected shape. It does not prove the user is authorized to perform the action or that external resources exist.
 
-## 4. Khai báo schema đầu ra
+## 4. Declaring the Output Schema
 
-`schema.output` mô tả những giá trị mà action phát hành bằng `ctx.output`. Đây là hợp đồng để các step tiếp theo tham chiếu.
+`schema.output` describes the values an action emits via `ctx.output`. This serves as the contract for downstream steps to reference.
 
-Ví dụ:
+Example:
 
 ```ts
 schema: {
   input: {
     componentName: z =>
-      z.string({ description: 'Tên Component cần đăng ký.' }),
+      z.string({ description: 'Component name to register.' }),
   },
   output: {
     entityRef: z =>
-      z.string({ description: 'Entity reference của Component vừa tạo.' }),
+      z.string({ description: 'Entity reference of the newly created Component.' }),
 
     catalogInfoPath: z =>
-      z.string({ description: 'Đường dẫn descriptor trong workspace.' }),
+      z.string({ description: 'Path to the descriptor inside the workspace.' }),
   },
 },
 ```
 
-Trong handler:
+Inside the handler:
 
 ```ts
 ctx.output('entityRef', 'component:default/payment-api');
 ctx.output('catalogInfoPath', 'catalog-info.yaml');
 ```
 
-Tên field truyền vào `ctx.output` phải khớp với key đã khai báo trong `schema.output`. Giá trị thực tế phải phù hợp với kiểu được mô tả.
+Field names passed to `ctx.output` must match keys declared in `schema.output`. Actual emitted values must match the declared types.
 
-### 4.1. Dùng output trong step tiếp theo
+### 4.1. Consuming Outputs in Subsequent Steps
 
-Nếu step có ID `writeCatalog`, template có thể đọc output bằng:
+If a step has ID `writeCatalog`, the template can read its output using:
 
 ```yaml
 steps:
@@ -259,36 +259,36 @@ steps:
       message: ${{ steps.writeCatalog.output.entityRef }}
 ```
 
-Output schema giúp người viết template biết action có thể trả về những gì. Hãy giữ output ổn định và có tên rõ nghĩa; template không nên phụ thuộc vào một giá trị ngầm mà action không công bố.
+Output schemas let template authors know what an action can return. Keep outputs stable and clearly named; templates should never depend on implicit values that the action does not declare.
 
-Nếu action không cần trả dữ liệu cho step tiếp theo, có thể bỏ `schema.output` và không gọi `ctx.output`. Nếu có output, hãy khai báo đầy đủ những field mà template cần sử dụng.
+If an action does not need to return data to subsequent steps, `schema.output` can be omitted and `ctx.output` does not need to be called. If outputs exist, declare every field that templates need to consume.
 
-## 5. Mô tả action và ví dụ sử dụng
+## 5. Action Descriptions and Usage Examples
 
-### 5.1. Action-level description
+### 5.1. Action-Level Description
 
-Thuộc tính `description` mô tả mục đích tổng quát của action:
+The `description` property summarizes the overall purpose of the action:
 
 ```ts
 createTemplateAction({
   id: 'devops:service:write-catalog',
   description:
-    'Ghi Catalog descriptor cho Component vào workspace của Scaffolder.',
-  // schema và handler
+    'Write a Component Catalog descriptor into the Scaffolder workspace.',
+  // schema and handler
 });
 ```
 
-Mô tả action xuất hiện trong danh sách action ở `/create/actions`. Hãy viết một câu ngắn trả lời ba ý:
+Action descriptions appear in the action directory at `/create/actions`. Write a concise sentence answering three questions:
 
-- Action làm gì?
-- Nó tác động tới hệ thống hoặc tài nguyên nào?
-- Người viết template nên dùng action trong tình huống nào?
+- What does the action do?
+- Which system or resource does it affect?
+- When should a template author use this action?
 
-Tránh mô tả chung chung như “Run custom logic” hoặc “Handle service”. Mô tả nên đủ cụ thể để người khác chọn đúng action.
+Avoid vague descriptions such as "Run custom logic" or "Handle service." Descriptions should be specific enough for others to select the right action.
 
-### 5.2. Field-level descriptions
+### 5.2. Field-Level Descriptions
 
-Mô tả của từng field giúp người viết template hiểu input/output:
+Individual field descriptions help template authors understand inputs and outputs:
 
 ```ts
 schema: {
@@ -296,31 +296,31 @@ schema: {
     ownerRef: z =>
       z.string({
         description:
-          'Entity reference của Group chịu trách nhiệm, ví dụ group:default/platform-engineering.',
+          'Entity reference of the responsible Group, e.g. group:default/platform-engineering.',
       }),
   },
   output: {
     entityRef: z =>
       z.string({
         description:
-          'Entity reference chuẩn của Component được tạo trong Catalog.',
+          'Canonical entity reference of the Component created in the Catalog.',
       }),
   },
 }
 ```
 
-Nên mô tả format, đơn vị hoặc ví dụ nếu field có quy ước riêng. Ví dụ, `timeoutSeconds` rõ nghĩa hơn `timeout` vì thể hiện đơn vị.
+Document formats, units, or examples when a field follows a specific convention. For instance, `timeoutSeconds` is clearer than `timeout` because it communicates the unit.
 
-### 5.3. Template examples
+### 5.3. Template Examples
 
-Thuộc tính `examples` cung cấp các ví dụ template sử dụng action. Ví dụ được hiển thị trong trang `/create/actions` để developer có thể tham khảo.
+The `examples` property provides sample template snippets demonstrating how to use the action. Examples are displayed on `/create/actions` for developers to reference.
 
 ```ts
 import yaml from 'yaml';
 
 const examples = [
   {
-    description: 'Tạo descriptor cho một backend service.',
+    description: 'Create a descriptor for a backend service.',
     example: yaml.stringify({
       steps: [
         {
@@ -339,15 +339,15 @@ const examples = [
 ];
 ```
 
-Sau đó truyền `examples` vào `createTemplateAction`:
+Then pass `examples` into `createTemplateAction`:
 
 ```ts
 return createTemplateAction({
   id: 'devops:service:write-catalog',
-  description: 'Ghi Catalog descriptor cho một Component.',
+  description: 'Write a Catalog descriptor for a Component.',
   examples,
   schema: {
-    // input và output
+    // input and output
   },
   async handler(ctx) {
     // action logic
@@ -355,24 +355,24 @@ return createTemplateAction({
 });
 ```
 
-Nên cung cấp các ví dụ đại diện cho cách dùng phổ biến, trường tùy chọn và các tổ hợp input hợp lệ. Ví dụ phải chạy được với action đã đăng ký; không đưa input giả định hoặc field chưa có trong schema.
+Provide examples representing common usages, optional fields, and valid input combinations. Examples must work against the registered action; never include hypothetical inputs or fields absent from the schema.
 
-## 6. Viết handler và phát hành output
+## 6. Writing the Handler and Emitting Outputs
 
-Handler là nơi thực thi logic của action. Context hiện hành cung cấp một số thông tin thường dùng:
+The handler executes the action's logic. The current context provides several commonly used properties:
 
-| Context | Mục đích |
+| Context | Purpose |
 | --- | --- |
-| `ctx.input` | Input đã được kiểm tra theo schema |
-| `ctx.output` | Ghi giá trị output theo schema |
-| `ctx.logger` | Ghi log trong quá trình thực thi |
-| `ctx.workspacePath` | Đường dẫn workspace của task |
-| `ctx.baseUrl` | Vị trí nguồn template |
-| `ctx.metadata` | Metadata của template, có tên template |
-| `ctx.checkpoint` | Hỗ trợ bỏ qua công việc đã hoàn thành khi task recovery |
-| `createTemporaryDirectory` | Tạo thư mục tạm cho dữ liệu trung gian |
+| `ctx.input` | Input validated against the schema |
+| `ctx.output` | Emit output values matching the schema |
+| `ctx.logger` | Write logs during execution |
+| `ctx.workspacePath` | Path to the task workspace |
+| `ctx.baseUrl` | Source location of the template |
+| `ctx.metadata` | Template metadata, including template name |
+| `ctx.checkpoint` | Supports skipping completed work during task recovery |
+| `createTemporaryDirectory` | Create a temporary directory for intermediate data |
 
-Ví dụ action ghi descriptor vào workspace:
+Example action writing a descriptor into the workspace:
 
 ```ts
 import { resolveSafeChildPath } from '@backstage/backend-plugin-api';
@@ -384,19 +384,19 @@ import { type z } from 'zod/v3';
 export const createServiceCatalogAction = () =>
   createTemplateAction({
     id: 'devops:service:write-catalog',
-    description: 'Ghi Catalog descriptor cho một Component vào workspace.',
+    description: 'Write a Component Catalog descriptor into the workspace.',
     schema: {
       input: {
         componentName: z =>
           z
-            .string({ description: 'Tên Component theo kebab-case.' })
+            .string({ description: 'Component name in kebab-case.' })
             .min(3)
             .max(40)
             .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/),
 
         ownerRef: z =>
           z.string({
-            description: 'Entity reference của Group sở hữu.',
+            description: 'Entity reference of the owning Group.',
           }),
 
         lifecycle: z =>
@@ -404,10 +404,10 @@ export const createServiceCatalogAction = () =>
       },
       output: {
         entityRef: z =>
-          z.string({ description: 'Entity reference của Component.' }),
+          z.string({ description: 'Entity reference of the Component.' }),
 
         catalogInfoPath: z =>
-          z.string({ description: 'Đường dẫn descriptor đã ghi.' }),
+          z.string({ description: 'Path of the descriptor written.' }),
       },
     },
     async handler(ctx) {
@@ -444,30 +444,30 @@ export const createServiceCatalogAction = () =>
   });
 ```
 
-Ví dụ cho thấy một handler hoàn chỉnh:
+This example shows a complete handler:
 
-1. Đọc input đã được schema kiểm tra.
-2. Tạo entity descriptor.
-3. Dùng `resolveSafeChildPath` để giới hạn file trong workspace.
-4. Ghi descriptor vào file.
-5. Phát hành output có tên và kiểu đã khai báo.
-6. Ghi log kết quả không chứa dữ liệu nhạy cảm.
+1. Reads inputs already validated by the schema.
+2. Constructs the entity descriptor.
+3. Uses `resolveSafeChildPath` to keep the file inside the workspace.
+4. Writes the descriptor to a file.
+5. Emits outputs with the declared names and types.
+6. Logs the outcome without sensitive data.
 
-Trong hệ thống thực tế, nếu action gọi Catalog hoặc API DevOps, hãy inject service/client cần thiết vào factory của action. Không tạo client tùy tiện trong mỗi lần handler chạy nếu client cần cấu hình, connection pooling hoặc quản lý credential.
+In a real system, if an action calls the Catalog or DevOps APIs, inject the needed service/client into the action factory. Do not instantiate clients ad hoc on every handler invocation when the client needs configuration, connection pooling, or credential management.
 
-## 7. Đăng ký custom action trong backend module
+## 7. Registering Custom Actions in a Backend Module
 
-Với backend system mới, cách phổ biến là tạo một `scaffolder-backend-module` và đăng ký action qua `scaffolderActionsExtensionPoint`.
+In the New Backend System, the standard approach is creating a `scaffolder-backend-module` and registering actions through `scaffolderActionsExtensionPoint`.
 
-Có thể tạo bộ khung bằng Backstage CLI:
+You can scaffold the module using the Backstage CLI:
 
 ```bash
 yarn backstage-cli new
 ```
 
-Chọn `scaffolder-backend-module`, đặt tên package theo quy ước repository và đặt action trong thư mục `src/actions`.
+Select `scaffolder-backend-module`, name the package following repository conventions, and place actions in `src/actions`.
 
-Ví dụ module đăng ký action:
+Example module registering an action:
 
 ```ts
 import { createBackendModule } from '@backstage/backend-plugin-api';
@@ -490,7 +490,7 @@ export const scaffolderModule = createBackendModule({
 });
 ```
 
-Thêm module đã tạo vào backend entry point:
+Add the created module to the backend entry point:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -502,13 +502,13 @@ backend.add(import('@internal/plugin-scaffolder-backend-module-devops'));
 backend.start();
 ```
 
-Tên package trong `import` phải khớp package thực tế được tạo bởi CLI. Đảm bảo backend đã có Scaffolder plugin và module được khởi tạo trong backend deployment.
+The package name in `import` must match the actual package created by the CLI. Ensure the backend includes the Scaffolder plugin and the module is initialized in the backend deployment.
 
-**Lưu ý tương thích phiên bản:** Trong một số phiên bản cũ, `scaffolderActionsExtensionPoint` được import từ `@backstage/plugin-scaffolder-node/alpha`. Ở các phiên bản mới hơn, extension point đã chuyển sang export chính. Hãy kiểm tra export của package đang cài; không copy import path từ một phiên bản khác mà chưa đối chiếu.
+**Version compatibility note:** In some older versions, `scaffolderActionsExtensionPoint` was imported from `@backstage/plugin-scaffolder-node/alpha`. In newer versions, the extension point moved to the main export. Verify the exports of your installed package; never copy an import path from another version without checking.
 
-### 7.1. Inject core services
+### 7.1. Injecting Core Services
 
-Nếu action cần config, cache hoặc service khác, hãy nhận dependency ở backend module rồi truyền vào factory:
+If an action needs config, cache, or other services, receive those dependencies in the backend module and pass them into the factory:
 
 ```ts
 import { coreServices } from '@backstage/backend-plugin-api';
@@ -527,19 +527,19 @@ env.registerInit({
 });
 ```
 
-Cách này giúp tách logic action khỏi cách tạo dependency. Khi kiểm thử, có thể truyền ConfigReader hoặc cache mock vào factory mà không cần khởi động toàn bộ backend.
+This separates action logic from dependency instantiation. In tests, you can pass a `ConfigReader` or mock cache directly into the factory without booting the entire backend.
 
-## 8. Dry run, idempotency và lỗi thực thi
+## 8. Dry Run, Idempotency, and Execution Errors
 
-### 8.1. Hỗ trợ dry run
+### 8.1. Supporting Dry Run
 
-Nếu action có thể mô phỏng mà không tạo side effect thật, khai báo:
+If an action can simulate its execution without creating real side effects, declare:
 
 ```ts
 supportsDryRun: true,
 ```
 
-Trong handler, kiểm tra `ctx.isDryRun` trước khi thực hiện thao tác ghi hoặc gọi API tạo tài nguyên:
+Inside the handler, check `ctx.isDryRun` before performing writes or calling resource-creation APIs:
 
 ```ts
 async handler(ctx) {
@@ -548,17 +548,17 @@ async handler(ctx) {
     return;
   }
 
-  // Thực hiện thao tác thật sau khi dry-run đã được xử lý.
+  // Perform the real operation after dry-run has been handled.
 }
 ```
 
-Chỉ bật `supportsDryRun` khi handler thực sự ngăn side effect trong chế độ mô phỏng. Đặt flag mà vẫn tạo repository, deploy hoặc gọi API ghi dữ liệu sẽ làm dry run gây tác động ngoài dự kiến.
+Only enable `supportsDryRun` when the handler genuinely prevents side effects in simulation mode. Setting the flag while still creating repositories, deploying, or calling write APIs will cause dry runs to produce unexpected real-world effects.
 
-### 8.2. Idempotency và task recovery
+### 8.2. Idempotency and Task Recovery
 
-Action gọi API ngoài có thể gặp timeout sau khi hệ thống đích đã tạo tài nguyên. Khi Scaffolder retry, nếu action tạo lại cùng tài nguyên thì có thể phát sinh bản ghi trùng.
+An action calling an external API may time out after the target system has already created the resource. When Scaffolder retries, recreating the same resource can cause duplicate records.
 
-Giả sử `deploymentClient` đã được inject vào factory của action. `ctx.checkpoint` có thể lưu kết quả của một đoạn công việc đã chạy thành công để task recovery không thực hiện lại đoạn đó:
+Assuming `deploymentClient` has been injected into the action factory, `ctx.checkpoint` can save the result of a completed unit of work so task recovery does not re-execute it:
 
 ```ts
 const createDeployment = () =>
@@ -577,11 +577,11 @@ const result = ctx.checkpoint
 ctx.output('deploymentId', result.deploymentId);
 ```
 
-Checkpoint key cần ổn định trong phạm vi task. Khi thay đổi cấu trúc hoặc kiểu dữ liệu kết quả checkpoint, hãy đổi key/version để tránh khôi phục dữ liệu cũ không tương thích. Đây là cơ chế hỗ trợ recovery; action vẫn nên dùng idempotency key hoặc cơ chế chống trùng phù hợp ở hệ thống đích.
+Checkpoint keys must be stable within the task scope. When changing the structure or data types of the checkpoint return value, change the key/version to avoid restoring incompatible old data. This is a recovery aid; the action should still use an idempotency key or duplicate-prevention mechanism on the target system.
 
-### 8.3. Xử lý lỗi
+### 8.3. Error Handling
 
-Khi handler không thể hoàn thành công việc, hãy ném lỗi với thông tin đủ để người vận hành hiểu bước nào thất bại:
+When a handler cannot complete its work, throw an error with enough information for operators to understand which step failed:
 
 ```ts
 if (!deploymentId) {
@@ -589,56 +589,56 @@ if (!deploymentId) {
 }
 ```
 
-Thông báo lỗi nên:
+Error messages should:
 
-- Nêu tài nguyên hoặc thao tác bị lỗi.
-- Giải thích điều kiện cần sửa nếu có thể.
-- Không chứa access token, secret, password hoặc dữ liệu nhạy cảm.
-- Giữ nguyên nguyên nhân kỹ thuật cần thiết cho log nội bộ.
-- Không bắt lỗi rồi tiếp tục như thể action đã thành công.
+- Identify the failed resource or operation.
+- Explain what condition needs fixing if possible.
+- Never contain access tokens, secrets, passwords, or sensitive data.
+- Preserve technical causes needed for internal logs.
+- Never catch an error and continue as though the action succeeded.
 
-Không phát hành output thành công trước khi thao tác quan trọng hoàn tất. Nếu action thất bại sau khi tạo tài nguyên một phần, cần có chiến lược cleanup hoặc recovery phù hợp.
+Never emit success outputs before critical operations complete. If an action fails after partially creating resources, have an appropriate cleanup or recovery strategy.
 
-## 9. Bảo mật và permission cho custom action
+## 9. Security and Permissions for Custom Actions
 
-Custom action thường có quyền gọi hệ thống bên ngoài, tạo repository hoặc triển khai hạ tầng. Vì vậy, schema tốt cần đi cùng authorization và kiểm tra nghiệp vụ.
+Custom actions often have permissions to call external systems, create repositories, or deploy infrastructure. Therefore, good schemas must be paired with authorization and business validation.
 
-### 9.1. Input là dữ liệu không đáng tin cậy
+### 9.1. Input Is Untrusted Data
 
-Ngay cả khi template UI có validation, client vẫn có thể gọi Scaffolder API trực tiếp. Handler phải kiểm tra lại các điều kiện quan trọng:
+Even when the template UI validates inputs, clients can still call the Scaffolder API directly. The handler must re-verify critical conditions:
 
-- Entity reference có đúng định dạng và tồn tại không?
-- Người dùng có quyền trên Group, Component hoặc environment đích không?
-- SCM host, repository hoặc cloud project có thuộc phạm vi cho phép không?
-- Các giá trị có thể gây path traversal, command injection hoặc SSRF không?
-- Tài nguyên đã tồn tại hay đang được quản lý bởi một workflow khác?
+- Is the entity reference well-formed and does it exist?
+- Does the user have permission on the target Group, Component, or environment?
+- Is the SCM host, repository, or cloud project within permitted boundaries?
+- Could any values cause path traversal, command injection, or SSRF?
+- Does the resource already exist or is it managed by another workflow?
 
-Schema kiểm tra hình dạng dữ liệu. Handler và service được inject chịu trách nhiệm kiểm tra quy tắc nghiệp vụ và quyền.
+Schemas validate data shape. The handler and injected services are responsible for enforcing business rules and permissions.
 
-### 9.2. Permission framework
+### 9.2. Permission Framework
 
-Scaffolder tích hợp với Backstage permission framework. Có thể dùng `actionExecutePermission` và điều kiện `scaffolderActionConditions.hasActionId` để giới hạn ai được chạy một action nhất định.
+Scaffolder integrates with the Backstage permission framework. You can use `actionExecutePermission` and the `scaffolderActionConditions.hasActionId` condition to restrict who can run a specific action.
 
-Ví dụ, tổ chức có thể giới hạn action tạo production deployment cho nhóm Platform Engineering. Hãy thực thi quyết định này ở permission policy phía backend; ẩn action trong frontend hoặc không đưa nó vào template không phải cơ chế authorization.
+For example, an organization may restrict a production deployment action to the Platform Engineering team. Enforce this decision in a backend permission policy; hiding the action on the frontend or omitting it from a template is not an authorization mechanism.
 
-Ngoài quyền thực thi action, cần kiểm soát quyền tạo task, xem task, đọc parameters/steps và quyền của hệ thống đích. Quyền chạy một action trong Backstage cũng không tự cấp quyền trong Git, CI/CD hoặc cloud.
+In addition to action execution permissions, control task creation, task viewing, parameter/step reading, and target system permissions. Permission to run an action in Backstage does not automatically grant permissions in Git, CI/CD, or the cloud.
 
-### 9.3. Quản lý credential và output
+### 9.3. Managing Credentials and Outputs
 
-- Dùng credential/service được backend quản lý hoặc secret manager.
-- Không yêu cầu developer truyền token dài hạn qua input thông thường.
-- Không ghi secret vào `ctx.logger`.
-- Không phát hành secret qua `ctx.output`.
-- Không ghi secret vào file workspace, Catalog metadata hoặc URL output.
-- Chỉ truyền các ID, URL không nhạy cảm hoặc trạng thái cần thiết cho step tiếp theo.
+- Use backend-managed credentials/services or a secret manager.
+- Never require developers to pass long-lived tokens through regular inputs.
+- Never log secrets to `ctx.logger`.
+- Never emit secrets through `ctx.output`.
+- Never write secrets into workspace files, Catalog metadata, or output URLs.
+- Only pass IDs, non-sensitive URLs, or statuses needed by subsequent steps.
 
-Nếu action cần quyền theo người dùng, hãy dùng cơ chế credentials/auth được thiết kế cho Backstage backend và hệ thống đích. Không tin một trường input như `requestedBy` để xác định người gọi.
+If an action needs per-user permissions, use a credentials/auth mechanism designed for the Backstage backend and target system. Never trust an input field like `requestedBy` to identify the caller.
 
-## 10. Kiểm thử custom action
+## 10. Testing Custom Actions
 
-Backstage cung cấp package `@backstage/plugin-scaffolder-node-test-utils` với helper `createMockActionContext` để kiểm thử handler.
+Backstage provides the `@backstage/plugin-scaffolder-node-test-utils` package with the `createMockActionContext` helper for testing handlers.
 
-Ví dụ:
+Example:
 
 ```ts
 import { createMockDirectory } from '@backstage/backend-test-utils';
@@ -682,64 +682,64 @@ describe('devops:service:write-catalog', () => {
 });
 ```
 
-Nếu action ghi file trong workspace, có thể truyền `workspacePath` riêng vào mock context hoặc dùng `createMockDirectory` từ `@backstage/backend-test-utils` để tạo workspace tạm.
+If an action writes files into the workspace, pass a dedicated `workspacePath` to the mock context or use `createMockDirectory` from `@backstage/backend-test-utils` to create a temporary workspace.
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test Matrix
 
-| Nhóm | Trường hợp | Kết quả mong muốn |
+| Group | Case | Expected outcome |
 | --- | --- | --- |
-| Input hợp lệ | Đủ field và đúng kiểu | Handler chạy thành công |
-| Required input | Thiếu field bắt buộc | Schema từ chối trước khi xử lý |
-| Type validation | Truyền string thay cho number | Schema từ chối |
-| Boundary | Giá trị nhỏ hơn min hoặc lớn hơn max | Schema từ chối |
-| Business validation | Owner hoặc project không tồn tại | Handler báo lỗi rõ ràng |
-| Output | Handler phát hành output | Key và value khớp schema.output |
-| Failure | API bên ngoài lỗi | Task thất bại với thông báo phù hợp |
-| Dry run | `ctx.isDryRun` là true | Không tạo side effect thật |
-| Recovery | Task được retry | Không tạo trùng tài nguyên |
-| Permission | User không có quyền chạy action | Backend permission policy từ chối |
+| Valid input | All fields present and valid types | Handler executes successfully |
+| Required input | Missing required field | Schema rejects before processing |
+| Type validation | Passing a string instead of a number | Schema rejects |
+| Boundary | Value below min or above max | Schema rejects |
+| Business validation | Owner or project does not exist | Handler throws a clear error |
+| Output | Handler emits output | Keys and values match `schema.output` |
+| Failure | External API errors | Task fails with an appropriate message |
+| Dry run | `ctx.isDryRun` is true | No real side effects occur |
+| Recovery | Task is retried | No duplicate resources are created |
+| Permission | User lacks permission to run action | Backend permission policy denies |
 
-Nên kiểm thử cả handler unit test và một luồng Scaffolder integration để xác minh action được đăng ký, schema hiển thị đúng trong `/create/actions` và template có thể đọc output.
+Test both handler unit tests and a Scaffolder integration flow to verify the action is registered, the schema appears properly in `/create/actions`, and templates can read its outputs.
 
-## 11. Lỗi thường gặp khi khai báo action
+## 11. Common Mistakes When Declaring Actions
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Action ID không có namespace | Dễ xung đột với action khác hoặc action built-in | Dùng dạng `provider:entity:verb` |
-| Description quá chung chung | Người viết template không hiểu action làm gì | Mô tả mục đích, tài nguyên và use case |
-| Thiếu input schema | Input không được công bố rõ và khó kiểm tra | Khai báo từng field cùng kiểu và description |
-| Nhầm template parameters với action input | Template gửi sai key hoặc sai kiểu | So khớp `spec.parameters` với `schema.input` |
-| Handler đọc field chưa khai báo | TypeScript/schema contract không nhất quán | Bổ sung field vào input schema |
-| Gọi ctx.output với key không có trong output schema | Output contract không đầy đủ | Khai báo key trong `schema.output` |
-| Output schema không phản ánh handler | Step sau nhận dữ liệu thiếu hoặc sai kiểu | Đồng bộ schema và mọi lệnh ctx.output |
-| Chỉ kiểm tra input ở frontend | API trực tiếp có thể gửi dữ liệu không hợp lệ | Validate lại ở backend |
-| Bật supportsDryRun nhưng vẫn ghi dữ liệu | Dry run tạo side effect thật | Xử lý `ctx.isDryRun` trước thao tác ghi |
-| Action retry tạo tài nguyên trùng | Sinh resource/repository trùng | Dùng idempotency key hoặc checkpoint |
-| Log token hoặc secret | Rò rỉ credential qua task log | Redact và không log dữ liệu nhạy cảm |
-| Quên đăng ký backend module | Template báo action không tồn tại | Thêm module vào backend entry point |
+| Unnamespaced action ID | Easy collision with other or built-in actions | Use `provider:entity:verb` format |
+| Overly generic description | Template authors do not understand what the action does | Describe purpose, target resource, and use case |
+| Missing input schema | Inputs are undocumented and hard to validate | Declare every field with type and description |
+| Confusing template parameters with action input | Template sends wrong keys or types | Align `spec.parameters` with `schema.input` |
+| Handler reads undeclared fields | Inconsistent TypeScript/schema contract | Add the field to the input schema |
+| Calling `ctx.output` with a key absent from output schema | Incomplete output contract | Declare the key in `schema.output` |
+| Output schema does not match handler | Downstream steps receive missing or wrong-typed data | Keep schema and all `ctx.output` calls in sync |
+| Validating input only on the frontend | Direct API calls can submit invalid data | Re-validate on the backend |
+| Enabling `supportsDryRun` while still writing data | Dry run creates real side effects | Handle `ctx.isDryRun` before write operations |
+| Action retry creates duplicate resources | Duplicate resources/repositories created | Use an idempotency key or checkpoint |
+| Logging tokens or secrets | Credential leaks via task logs | Redact and never log sensitive data |
+| Forgetting to register backend module | Template reports action does not exist | Add module to backend entry point |
 
-## 12. Bài thực hành: xây dựng action ghi Catalog descriptor
+## 12. Lab Exercise: Building a Catalog Descriptor Writer Action
 
-**Bối cảnh:** DEVOPS_BACKSTAGE cần một action dùng chung để các Software Template ghi descriptor Component theo chuẩn metadata của tổ chức. Action nhận tên Component, owner và lifecycle; ghi file `catalog-info.yaml`; trả về entity reference và đường dẫn file.
+**Context:** DEVOPS_BACKSTAGE needs a shared action for Software Templates to write Component descriptors conforming to organizational metadata standards. The action takes a Component name, owner, and lifecycle; writes `catalog-info.yaml`; and returns the entity reference and file path.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo package bằng Backstage CLI với loại `scaffolder-backend-module`.
-2. Đặt action ID `devops:service:write-catalog`.
-3. Viết action-level description nêu rõ tác dụng của action.
-4. Khai báo input schema cho `componentName`, `ownerRef`, `lifecycle` và `tags`.
-5. Thêm validation cho tên Component theo kebab-case, lifecycle theo enum và tags theo array.
-6. Khai báo output schema cho `entityRef` và `catalogInfoPath`.
-7. Viết handler tạo descriptor và ghi vào workspace bằng safe child path.
-8. Gọi `ctx.output` cho tất cả output được khai báo.
-9. Thêm một TemplateExample có input hợp lệ và đăng ký example vào action.
-10. Tạo backend module đăng ký action bằng `scaffolderActionsExtensionPoint`.
-11. Viết unit test với `createMockActionContext`, kiểm tra file và output.
-12. Thử input thiếu field, tên sai pattern, lifecycle không hợp lệ, lỗi ghi file và permission bị từ chối.
-13. Thêm dry-run nếu action cần hỗ trợ mô phỏng và chứng minh không có side effect.
-14. Dùng action trong một Software Template và tham chiếu `steps.writeCatalog.output.entityRef`.
+1. Create a package using Backstage CLI of type `scaffolder-backend-module`.
+2. Set the action ID to `devops:service:write-catalog`.
+3. Write an action-level description clearly stating what the action does.
+4. Declare input schemas for `componentName`, `ownerRef`, `lifecycle`, and `tags`.
+5. Add validation for kebab-case Component names, enum lifecycle values, and array tags.
+6. Declare output schemas for `entityRef` and `catalogInfoPath`.
+7. Write a handler that constructs the descriptor and writes it to the workspace using a safe child path.
+8. Call `ctx.output` for all declared outputs.
+9. Add a `TemplateExample` with valid inputs and attach it to the action.
+10. Create a backend module that registers the action via `scaffolderActionsExtensionPoint`.
+11. Write unit tests with `createMockActionContext` checking the generated file and outputs.
+12. Test missing fields, invalid name patterns, invalid lifecycles, file write errors, and denied permissions.
+13. Add dry-run support if the action should support simulation and prove no side effects occur.
+14. Use the action in a Software Template and reference `steps.writeCatalog.output.entityRef`.
 
-Mẫu ghi chép:
+Notes template:
 
 ```markdown
 # Custom action contract
@@ -781,37 +781,37 @@ Tests:
 - Failure and recovery: ...
 ```
 
-### Tiêu chí tự đánh giá
+### Self-Evaluation Criteria
 
-- Action ID duy nhất và theo quy ước namespace.
-- Description nêu đúng mục đích và cách dùng.
-- Input schema mô tả đủ kiểu, required, optional và validation.
-- Output schema khớp với các lệnh `ctx.output`.
-- Handler không tin input và không để lộ secret.
-- Action được đăng ký đúng backend module.
-- Có examples và unit test.
-- Permission, dry run và idempotency được xử lý theo side effect thực tế.
+- Action ID is unique and follows the namespacing convention.
+- Description accurately states purpose and usage.
+- Input schema specifies all types, required/optional flags, and validations.
+- Output schema matches `ctx.output` calls.
+- Handler does not trust inputs blindly and does not leak secrets.
+- Action is registered in the proper backend module.
+- Includes examples and unit tests.
+- Permissions, dry run, and idempotency match actual side effects.
 
-## 13. Kết nối với các năng lực DEVOPS_BACKSTAGE
+## 13. Connecting to DEVOPS_BACKSTAGE Capabilities
 
-Custom actions giúp nối Software Templates với quy trình vận hành nội bộ:
+Custom actions connect Software Templates with internal operational workflows:
 
-- **Software Catalog:** ghi descriptor, chuẩn hóa metadata và đăng ký entity.
-- **Ownership:** xác thực owner reference và áp dụng quy tắc tổ chức.
-- **Repository và CI/CD:** tạo repository, cấu hình pipeline hoặc yêu cầu release.
-- **Hạ tầng:** tạo môi trường, cấp resource hoặc gửi yêu cầu triển khai.
-- **TechDocs:** chuẩn bị metadata và file tài liệu trong skeleton.
-- **Bảo mật:** áp dụng permission, credential management, dry run và audit cho các thao tác có side effect.
+- **Software Catalog:** write descriptors, normalize metadata, and register entities.
+- **Ownership:** validate owner references and enforce organizational rules.
+- **Repositories and CI/CD:** create repositories, configure pipelines, or request releases.
+- **Infrastructure:** create environments, provision resources, or submit deployment requests.
+- **TechDocs:** prepare metadata and documentation files inside skeletons.
+- **Security:** enforce permissions, credential management, dry runs, and auditing for operations with side effects.
 
-Schema input/output là hợp đồng công khai giữa action và các template sử dụng nó. Khi hợp đồng được đặt tên rõ, mô tả đầy đủ, kiểm tra đúng kiểu và có ví dụ chạy được, Platform Engineering có thể xây một bộ action dùng lại cho nhiều golden path mà vẫn giữ được khả năng bảo trì và kiểm soát.
+The input/output schema is the public contract between an action and the templates that use it. When contracts are clearly named, thoroughly described, strongly typed, and backed by runnable examples, Platform Engineering can build a reusable set of actions across many golden paths while keeping them maintainable and well-governed.
 
-## Tài liệu tham khảo
+## References
 
-Tài liệu chính thức của Backstage:
+Official Backstage documentation:
 
-- [Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/): `createTemplateAction`, Zod input/output schema, description, examples, handler context, core services và checkpoint.
-- [Writing Tests For Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/): `createMockActionContext`, workspace và mock core services.
-- [Authorizing Scaffolder tasks, parameters, steps, and actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/): permission cho action, parameters, steps và task.
-- [Dry Run Testing](https://backstage.io/docs/features/software-templates/dry-run-testing/): `supportsDryRun`, `ctx.isDryRun` và kiểm thử dry run.
-- [New Backend System](https://backstage.io/docs/plugins/new-backend-system/): backend modules và extension points.
-- [Backstage v1.37 release notes](https://backstage.io/docs/releases/v1.37.0/): native Zod schemas cho `createTemplateAction`.
+- [Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/): `createTemplateAction`, Zod input/output schemas, descriptions, examples, handler context, core services, and checkpoints.
+- [Writing Tests For Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/): `createMockActionContext`, workspace, and mock core services.
+- [Authorizing Scaffolder tasks, parameters, steps, and actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/): permissions for actions, parameters, steps, and tasks.
+- [Dry Run Testing](https://backstage.io/docs/features/software-templates/dry-run-testing/): `supportsDryRun`, `ctx.isDryRun`, and dry-run testing.
+- [New Backend System](https://backstage.io/docs/plugins/new-backend-system/): backend modules and extension points.
+- [Backstage v1.37 release notes](https://backstage.io/docs/releases/v1.37.0/): native Zod schemas for `createTemplateAction`.

@@ -1,28 +1,28 @@
-# MultipartFile, Resource và phản hồi tải tệp
+# MultipartFile, Resource, and File Download Responses
 
-## 1. Bài toán: nhận tệp, lưu an toàn và trả đúng bytes
+## 1. Problem: Receiving Files Safely and Serving Accurate Bytes
 
-Ứng dụng upload PDF qua `POST /orders/{id}/attachments` và tải lại qua `GET /orders/{id}/attachments/{attachmentId}/content`. Có ba ranh giới:
+An application uploads PDFs via `POST /orders/{id}/attachments` and downloads them via `GET /orders/{id}/attachments/{attachmentId}/content`. Three boundaries exist:
 
-1. **HTTP request** chứa tệp và metadata dưới dạng `multipart/form-data`.
-2. **Server** kiểm tra người gọi, giới hạn, nội dung rồi lưu metadata và bytes vào nơi có kiểm soát.
-3. **HTTP response** trả đúng bytes được lưu với `Content-Type`, `Content-Disposition`, kích thước, validator và chính sách cache.
+1. **HTTP request** carries file bytes and metadata as `multipart/form-data`.
+2. **Server** checks caller permissions, limits, and content, then stores metadata and bytes in a controlled location.
+3. **HTTP response** returns the stored bytes with `Content-Type`, `Content-Disposition`, length, validators, and cache policy.
 
-Trong Spring MVC, `MultipartFile` đại diện cho **part tệp trong request**, còn `Resource` là abstraction để **đọc nguồn dữ liệu** từ bộ nhớ, filesystem, classpath hoặc nơi khác. Chúng không tự bảo đảm an toàn, lưu trữ bền, idempotency hay quyền truy cập.
+In Spring MVC, `MultipartFile` represents an **uploaded file part in a request**, whereas `Resource` is an abstraction for **reading a data source** from memory, filesystem, classpath, or elsewhere. Neither automatically guarantees safety, durable storage, idempotency, or access control.
 
-Bài thuộc chương **Spring MVC** của `INTEGRATION_API_REST`, kết hợp thiết kế resource/URI, HTTP methods/status, hợp đồng dữ liệu, cache, xác thực/phân quyền, idempotency, OpenAPI và kiểm thử REST API Java/Spring.
+This lesson belongs to the **Spring MVC** chapter of `INTEGRATION_API_REST`, combining resource/URI design, HTTP methods/statuses, data contracts, caching, authentication/authorization, idempotency, OpenAPI, and Java/Spring REST API testing.
 
-Sau bài, người học cần có thể:
+After this lesson, learners should be able to:
 
-- Tạo endpoint upload với `MultipartFile`, dùng `@RequestPart` cho JSON metadata và `@RequestParam` khi phù hợp.
-- Hiểu vòng đời tệp tạm, khác nhau giữa `getBytes()`, `getInputStream()` và `transferTo()`.
-- Trả download bằng `ResponseEntity<Resource>`, stream hiệu quả và đặt headers chính xác.
-- Phân biệt 200/201/202/206/304/413/415/422 cùng chính sách lỗi.
-- Bảo vệ filename, MIME, kích thước, malware, tenant, cache, retention; kiểm thử **bytes thực** qua HTTP.
+- Build upload endpoints with `MultipartFile`, using `@RequestPart` for JSON metadata and `@RequestParam` where fitting.
+- Understand temp file lifecycles and the differences among `getBytes()`, `getInputStream()`, and `transferTo()`.
+- Serve downloads via `ResponseEntity<Resource>`, stream efficiently, and set headers accurately.
+- Distinguish 200/201/202/206/304/413/415/422 alongside error policies.
+- Protect filenames, MIME types, sizes, malware scanning, tenants, caches, and retention; test **actual bytes** over HTTP.
 
-## 2. Multipart/form-data trên đường truyền
+## 2. Multipart/form-data on the Wire
 
-Một request multipart gồm nhiều **parts**; mỗi part có headers và body riêng, được tách bằng boundary. Ví dụ gửi file PDF cùng JSON metadata:
+A multipart request contains multiple **parts**, each with its own headers and body separated by a boundary. Example sending a PDF alongside JSON metadata:
 
 ```http
 POST /orders/ord-42/attachments HTTP/1.1
@@ -34,23 +34,23 @@ Content-Type: multipart/form-data; boundary=upload_demo_7
 Content-Disposition: form-data; name="metadata"
 Content-Type: application/json
 
-{"category":"INVOICE","description":"Hóa đơn tháng 11"}
+{"category":"INVOICE","description":"November invoice"}
 --upload_demo_7
 Content-Disposition: form-data; name="file"; filename="invoice.pdf"
 Content-Type: application/pdf
 
-[%PDF-1.7 ... bytes nhị phân ...]
+[%PDF-1.7 ... binary bytes ...]
 --upload_demo_7--
 ```
 
-Đây là ví dụ **minh họa**: body thực dùng CRLF và bytes nhị phân chính xác; chuỗi trong ngoặc vuông không phải một PDF thực. `Content-Type` của cả request phải có boundary trùng với body.
+This is an **illustrative** snippet: real wire payloads use CRLF line endings and exact binary bytes; the bracketed placeholder is not a real PDF. The request-level `Content-Type` boundary must match the body.
 
-Trong browser, `FormData` thường sinh boundary tự động:
+In browsers, `FormData` generates the boundary automatically:
 
 ```javascript
 const form = new FormData();
 form.append("metadata", new Blob(
-  [JSON.stringify({category: "INVOICE", description: "Hóa đơn tháng 11"})],
+  [JSON.stringify({category: "INVOICE", description: "November invoice"})],
   {type: "application/json"}
 ));
 form.append("file", selectedFile, selectedFile.name);
@@ -60,24 +60,24 @@ const response = await fetch("/orders/ord-42/attachments", {
   body: form,
   credentials: "include"
 });
-if (!response.ok) throw new Error("Tải lên thất bại");
+if (!response.ok) throw new Error("Upload failed");
 ```
 
-**Không tự đặt `Content-Type: multipart/form-data` trong fetch này**; browser phải thêm boundary. Khi dùng bearer token, cần quản lý `Authorization` đúng cách; ví dụ chỉ thể hiện cookie/session.
+**Do not set `Content-Type: multipart/form-data` manually in this `fetch` call**; the browser must append the boundary. When using bearer tokens, handle `Authorization` appropriately; this snippet illustrates cookie/session usage.
 
-| Thành phần | Ý nghĩa | Giới hạn tin cậy |
+| Component | Meaning | Trust Boundary |
 | --- | --- | --- |
-| `Content-Type: multipart/form-data; boundary=...` | Định dạng toàn request | Boundary sai có thể khiến parser lỗi |
-| `Content-Disposition: form-data; name="file"` | Tên part để Spring binding | Caller có thể tự đặt tên part |
-| `filename="invoice.pdf"` | Tên tệp do client gửi | **Không phải storage path tin cậy** |
-| `Content-Type: application/pdf` của file part | MIME do client khai báo | **Không chứng minh bytes là PDF** |
-| `Content-Type: application/json` của metadata part | Chỉ converter đọc JSON | Cần validate cả DTO sau deserialize |
+| `Content-Type: multipart/form-data; boundary=...` | Whole-request format | Invalid boundary breaks parsing |
+| `Content-Disposition: form-data; name="file"` | Part name for Spring binding | Caller can pick arbitrary part names |
+| `filename="invoice.pdf"` | Client-supplied filename | **Not a trusted storage path** |
+| `Content-Type: application/pdf` on file part | Client-declared MIME | **Does not prove bytes are PDF** |
+| `Content-Type: application/json` on metadata part | Selects JSON converter | DTO must still be validated after deserialization |
 
-`multipart/form-data` là định dạng một request chứa nhiều parts; **không** đồng nghĩa upload chia nhỏ qua nhiều request có resume (như chunk protocol hoặc object storage multipart upload).
+`multipart/form-data` is a single request carrying multiple parts; it does **not** provide multi-request resumable chunk uploads (such as chunk protocols or object-storage multipart uploads).
 
-## 3. @RequestParam, @RequestPart và MultipartFile
+## 3. @RequestParam, @RequestPart, and MultipartFile
 
-Khi chỉ nhận một file:
+When receiving a single file:
 
 ```java
 @PostMapping(path = "/files",
@@ -85,12 +85,12 @@ Khi chỉ nhận một file:
 ResponseEntity<Void> uploadSimple(
     @RequestParam("file") MultipartFile file
 ) {
-    // Xử lý tệp đồng bộ hoặc lưu bền trước khi trả response.
+    // Process synchronously or persist durably before responding.
     return ResponseEntity.accepted().build();
 }
 ```
 
-Với part JSON có media type riêng:
+With a JSON part carrying its own media type:
 
 ```java
 record AttachmentMetadata(
@@ -108,28 +108,28 @@ ResponseEntity<?> upload(
     @RequestPart("file") MultipartFile file,
     Authentication caller
 ) {
-    // Gọi service: xác thực quyền, quota, lưu bền và tạo resource.
+    // Call service: verify permissions, quota, persist durably, create resource.
     return ResponseEntity.accepted().build();
 }
 ```
 
-`@RequestParam` phù hợp field form cơ bản hoặc file. `@RequestPart` đặc biệt hữu ích khi dùng `HttpMessageConverter` để deserialize JSON part thành DTO. Part `metadata` nên khai `Content-Type: application/json`; gửi chuỗi JSON như `text/plain` có thể bị từ chối tùy converter/config, không tự suy rằng Spring biết parse.
+`@RequestParam` fits simple form fields or files. `@RequestPart` is especially helpful when using `HttpMessageConverter` to deserialize a JSON part into a DTO. The `metadata` part should declare `Content-Type: application/json`; sending JSON as `text/plain` may be rejected depending on converter/config—never assume Spring guesses JSON automatically.
 
-| API của MultipartFile | Tác dụng | Điểm cần kiểm soát |
+| MultipartFile API | Purpose | What to Control |
 | --- | --- | --- |
-| `isEmpty()` | Part rỗng/không có nội dung | Tệp rỗng có hợp lệ với nghiệp vụ không? |
-| `getSize()` | Kích thước đã nhận theo bytes | Kiểm tra thêm gateway, container và quota |
-| `getOriginalFilename()` | Filename từ client | Có thể null, path hoặc ký tự nguy hiểm |
-| `getContentType()` | MIME được khai báo | Không thay xác minh signature/format |
-| `getInputStream()` | Đọc bytes dạng stream | Dùng try-with-resources khi có thể |
-| `getBytes()` | Nạp toàn bộ tệp vào byte array | Dễ làm cạn bộ nhớ nếu file lớn |
-| `transferTo(...)` | Copy/move ra đích | Tùy implementation; phải cấp path an toàn |
+| `isEmpty()` | Empty/zero-content part | Are empty files valid for your domain? |
+| `getSize()` | Received size in bytes | Also enforce gateway, container, and quota limits |
+| `getOriginalFilename()` | Client-provided filename | May be null, contain paths, or dangerous characters |
+| `getContentType()` | Declared MIME type | Never substitutes for magic-byte/format verification |
+| `getInputStream()` | Stream bytes | Use try-with-resources whenever possible |
+| `getBytes()` | Loads entire file into a `byte[]` | Easily exhausts memory on large files |
+| `transferTo(...)` | Copy/move to destination | Implementation-dependent; pass a safe server path |
 
-**Vòng đời:** nội dung `MultipartFile` có thể ở RAM hoặc tệp tạm của Servlet container/multipart resolver. Nội dung tạm có thể được dọn sau request. **Không giữ object `MultipartFile` trong queue hoặc `@Async` để đọc sau khi controller trả response.** Muốn xử lý nền, lưu bytes vào kho bền trước, chỉ gửi một file/job ID cho worker.
+**Lifecycle:** `MultipartFile` backing data may reside in RAM or a Servlet container/multipart resolver temp file. Temporary files can be deleted once the request finishes. **Never pass `MultipartFile` into a queue or `@Async` method to read after the controller returns.** For background processing, persist bytes durably first and pass only a file/job ID to the worker.
 
-## 4. Giới hạn dung lượng và lỗi từ lớp hạ tầng
+## 4. Size Limits and Infrastructure-Layer Errors
 
-Với Spring Boot sử dụng Servlet multipart handling:
+With Spring Boot Servlet multipart handling:
 
 ```yaml
 spring:
@@ -139,25 +139,25 @@ spring:
       max-file-size: 15MB
       max-request-size: 18MB
       file-size-threshold: 0B
-      # location: /thu-muc-tam-do-server-quan-ly
+      # location: /server-managed-temp-dir
 ```
 
-Các con số chỉ là ví dụ. `max-file-size` áp dụng từng file; `max-request-size` cho **toàn request**, kể cả metadata và multipart framing. `file-size-threshold` ảnh hưởng lưu RAM hay file tạm, không phải quy tắc kiểm tra độ tin cậy của tệp. Nếu có proxy/gateway, cần đặt limit ở **mọi lớp** và kiểm tra hành vi thực từ client.
+Numbers are illustrative. `max-file-size` applies per file; `max-request-size` caps the **entire request**, including metadata and multipart framing. `file-size-threshold` governs RAM vs. temp-file spooling, not file safety. Behind a proxy/gateway, configure limits at **every layer** and test actual client behavior.
 
-| Tình huống | Status thường phù hợp |
+| Situation | Appropriate Status |
 | --- | --- |
-| Gateway/container chặn request quá lớn | **413 Content Too Large** |
-| Endpoint chỉ nhận multipart nhưng request gửi application/json | **415 Unsupported Media Type** |
-| Thiếu part, boundary sai, JSON metadata không parse được | **400 Bad Request** |
-| Metadata hợp lệ về cú pháp nhưng không thỏa rule | **422 Unprocessable Content** nếu hợp đồng chọn |
-| Người dùng không có quyền thêm tệp vào order | **403** hoặc 404 theo chính sách |
-| Quota/rate limit tạm thời | **429 Too Many Requests** nếu phù hợp |
+| Gateway/container blocks oversized request | **413 Content Too Large** |
+| Endpoint accepts multipart only, client sends `application/json` | **415 Unsupported Media Type** |
+| Missing part, bad boundary, unparseable JSON metadata | **400 Bad Request** |
+| Syntactically valid metadata violating domain rules | **422 Unprocessable Content** if contract chooses |
+| User lacks permission to attach files to order | **403** or 404 per policy |
+| Temporary quota/rate limit exceeded | **429 Too Many Requests** where applicable |
 
-Nếu gateway từ chối trước khi request tới Spring, `@RestControllerAdvice` **không thể** viết response cho tình huống đó. Chỉ kiểm tra `file.getSize()` trong controller cũng quá muộn để bảo vệ temp disk và parser trước một upload cực lớn.
+If a gateway rejects a request before it reaches Spring, `@RestControllerAdvice` **cannot** format that error response. Checking `file.getSize()` solely inside the controller is also too late to protect temp disk and parsers against giant uploads.
 
-## 5. HTTP contract: tạo attachment và tải bytes
+## 5. HTTP Contract: Creating Attachments and Downloading Bytes
 
-Khi bytes đã được lưu bền và đã đủ điều kiện tải, API có thể trả:
+Once bytes are durably stored and eligible for download, the API can return:
 
 ```http
 HTTP/1.1 201 Created
@@ -179,39 +179,39 @@ Cache-Control: no-store
 }
 ```
 
-`201` nói attachment đã được tạo, `Location` trỏ **metadata resource mới**. Nếu cần quét malware bất đồng bộ, có thể chọn `202 Accepted` hoặc `201` với state `PENDING_SCAN` theo contract, nhưng **không trả AVAILABLE khi nội dung chưa được phép tải**.
+`201` indicates the attachment was created; `Location` points to the **new metadata resource**. If asynchronous malware scanning is needed, choose `202 Accepted` or `201` with state `PENDING_SCAN` per contract, yet **never report `AVAILABLE` before content is cleared for download**.
 
-`POST` không tự idempotent. Khi upload thành công nhưng response bị mất, retry có thể tạo attachment thứ hai. Có thể dùng `Idempotency-Key` với scope theo caller/operation, fingerprint payload, unique constraint và TTL; với file lớn cần checksum được xác minh trong quá trình stream. Một tên file trùng nhau **không** chứng minh cùng ý định.
+`POST` is not inherently idempotent. If an upload succeeds and the response is lost, a retry can create a second attachment. Use `Idempotency-Key` scoped by caller/operation, payload fingerprinting, unique constraints, and TTLs; for large files, include a streaming-verified checksum. Identical filenames alone **do not** prove identical intent.
 
-Nên tách:
+Separate endpoints:
 
 ```text
-GET    /orders/ord-42/attachments/att-91         -> metadata JSON
+GET    /orders/ord-42/attachments/att-91         -> JSON metadata
 GET    /orders/ord-42/attachments/att-91/content -> bytes
-DELETE /orders/ord-42/attachments/att-91         -> xóa theo policy
+DELETE /orders/ord-42/attachments/att-91         -> delete per policy
 ```
 
-Không nhúng file lớn dưới dạng JSON Base64 nếu không có lý do rõ ràng: Base64 tăng kích thước và chi phí encode/decode.
+Never embed large files as Base64 inside JSON without compelling justification: Base64 inflates payload size and encode/decode overhead.
 
-## 6. Pipeline lưu trữ: quarantine trước khi công bố
+## 6. Storage Pipeline: Quarantine Before Publishing
 
 ```mermaid
 flowchart TD
-    A["POST multipart/form-data"] --> B["Xác thực, quyền, quota"]
-    B --> C["Parser giới hạn kích thước; validate metadata"]
-    C --> D["Stream vào quarantine với storage key do server sinh"]
-    D --> E["Kiểm tra file signature, format, malware"]
-    E --> F{"Đạt policy?"}
-    F -- "Không" --> G["Xóa/quarantine; trả lỗi hoặc state FAILED"]
-    F -- "Có" --> H["Publish artifact bền + metadata/checksum"]
-    H --> I["201 + Location hoặc cập nhật job state"]
+    A["POST multipart/form-data"] --> B["Auth, permissions, quota"]
+    B --> C["Size-limited parser; validate metadata"]
+    C --> D["Stream to quarantine with server-generated storage key"]
+    D --> E["Verify file signature, format, malware"]
+    E --> F{"Passes policy?"}
+    F -- "No" --> G["Delete/quarantine; return error or FAILED state"]
+    F -- "Yes" --> H["Publish durable artifact + metadata/checksum"]
+    H --> I["201 + Location or update job state"]
 ```
 
-Không dùng filename từ client làm đường dẫn, và không lưu file ở web root công khai. Một pipeline production phải tính đến lỗi DB/storage một phần: metadata `PENDING_SCAN/AVAILABLE/FAILED`, cleanup file mồ côi, retry có giới hạn, audit.
+Never use a client filename as a storage path, and never store uploads in a public web root. Production pipelines must handle partial DB/storage failures: `PENDING_SCAN/AVAILABLE/FAILED` states, orphan cleanup, bounded retries, and auditing.
 
-### Java: lưu tệp tạm an toàn bằng stream
+### Java: Streaming Safely to Temporary Storage
 
-Đoạn code chỉ minh họa **thư mục do server quản lý, khóa ngẫu nhiên và giới hạn bytes**; chưa thay antivirus, transaction, object store:
+The snippet illustrates only **a server-managed directory, random keys, and byte capping**; it does not replace antivirus scanning, transactions, or object storage:
 
 ```java
 @Service
@@ -251,27 +251,27 @@ class QuarantineStorage {
 record StoredTemp(Path path, long sizeBytes) {}
 ```
 
-Các imports, exceptions và cấu hình đường dẫn phụ thuộc dự án. Khóa tạm do `Files.createTempFile` sinh trong kho được quản lý, **không dùng `getOriginalFilename()`**. Thư mục quarantine cần quyền filesystem hạn chế, quota, chống thực thi tệp và cleanup. Không chuyển trạng thái `AVAILABLE` trước khi artifact đã được kiểm tra và lưu bền. DB và filesystem/object store **không có transaction chung mặc định**, nên cần compensation/reconciliation khi một phần thao tác thất bại.
+Imports, exceptions, and path configuration depend on your project. Temporary keys are generated by `Files.createTempFile` inside a managed directory—**never use `getOriginalFilename()`**. The quarantine directory needs restricted filesystem permissions, quotas, no-exec mounts, and cleanup. Never flip state to `AVAILABLE` before the artifact is verified and durably stored. Databases and filesystems/object stores **share no distributed transaction by default**, requiring compensation/reconciliation on partial failures.
 
-## 7. Bảo mật upload: filename, MIME và quyền nghiệp vụ
+## 7. Upload Security: Filenames, MIME Types, and Business Permissions
 
-| Rủi ro | Kiểm soát |
+| Risk | Control |
 | --- | --- |
-| IDOR/tenant | Kiểm tra quyền upload vào order cụ thể, không chỉ đăng nhập |
-| Path traversal/symlink | Sinh storage key nội bộ, không ghép tên file user với path |
-| MIME spoofing | Không chỉ tin `getContentType()` hay đuôi `.pdf`; đọc signature và parse định dạng |
-| Malware/active content | Quarantine, scan, loại file allowlist, sanitize khi thích hợp |
-| Zip bomb/ảnh kích thước lớn | Giới hạn bytes, số entry, unpacked size, pixels, CPU và thời gian |
-| Temp disk exhaustion | Gateway/container/service limits, quota, concurrency, cleanup |
-| Filename injection | Làm sạch tên hiển thị, không chứa CR/LF; dựng response header bằng builder |
-| Mass assignment | DTO giới hạn field, không bind tất cả form data vào entity |
-| Sensitive files | Encryption at rest, quyền xem, audit, TTL/retention và xóa theo policy |
+| IDOR/tenant | Verify permission to upload to the specific order, not just login |
+| Path traversal/symlinks | Generate internal storage keys; never concatenate user filenames into paths |
+| MIME spoofing | Never trust `getContentType()` or `.pdf` extension alone; check magic bytes and parse format |
+| Malware/active content | Quarantine, scan, allowlist file types, sanitize where appropriate |
+| Zip bombs/giant images | Cap compressed/unpacked bytes, entry counts, pixel dimensions, CPU, and time |
+| Temp disk exhaustion | Gateway/container/service limits, quotas, concurrency caps, cleanup |
+| Filename injection | Sanitize display names, strip CR/LF; build download headers via builders |
+| Mass assignment | DTO field allowlists; never bind raw form data onto entities |
+| Sensitive files | Encryption at rest, read ACLs, audit logs, TTL/retention, and policy-driven deletion |
 
-Vài bytes đầu có chuỗi `%PDF` **không chứng minh PDF an toàn hoặc hợp lệ toàn bộ**. Với tài liệu nhạy cảm, antivirus/scan và giới hạn resource tiêu thụ là yêu cầu vận hành riêng. Với nhiều file, giới hạn **số parts, từng tệp, tổng request**; hàng trăm file nhỏ vẫn có thể làm cạn file handles và CPU.
+Leading bytes matching `%PDF` **do not prove a PDF is safe or structurally valid**. For sensitive documents, antivirus scanning and resource consumption limits are mandatory operational controls. For multi-file requests, bound **part counts, per-file size, and total request size**; hundreds of tiny files can still exhaust file descriptors and CPU.
 
-## 8. Upload nhiều file và resumable upload
+## 8. Multi-File and Resumable Uploads
 
-Có thể bind nhiều parts cùng tên:
+Multiple parts sharing a name can be bound as a list:
 
 ```java
 @PostMapping(path = "/batch-uploads",
@@ -279,32 +279,32 @@ Có thể bind nhiều parts cùng tên:
 ResponseEntity<?> uploadBatch(
     @RequestPart("files") List<MultipartFile> files
 ) {
-    // Giới hạn số file, tổng bytes và chọn policy rollback/partial success.
+    // Cap file count and total bytes; pick all-or-nothing vs. partial policy.
     return ResponseEntity.accepted().build();
 }
 ```
 
-Hợp đồng batch phải nói rõ **tất cả thành công hoặc tất cả thất bại**, hay kết quả từng item, và cách xóa tệp tạm khi giữa chừng gặp lỗi.
+Batch contracts must specify **all-or-nothing vs. per-item results** and how temp files are cleaned up on mid-batch failure.
 
-Một `MultipartFile` không cung cấp tính năng **resume qua nhiều request**. Với tệp hàng GB, cần protocol riêng: upload session, chunk index/offset và hash, commit, session TTL và xử lý các chunk gửi lặp; hoặc signed URLs/multipart upload của object storage. Không tự ghép nhiều request nếu không có version, checksum và overwrite rules.
+`MultipartFile` provides no **cross-request resumability**. For multi-GB uploads, use an explicit protocol: upload session, chunk index/offset and hashes, commit step, session TTL, and duplicate chunk handling—or object-storage signed URLs / multipart uploads. Never stitch multiple requests manually without versioning, checksums, and overwrite rules.
 
-## 9. Resource: abstraction đọc bytes cho HTTP response
+## 9. Resource: Byte-Reading Abstraction for HTTP Responses
 
-| Loại Spring Resource | Nguồn | Khi dùng |
+| Spring Resource Type | Source | When to Use |
 | --- | --- | --- |
-| `ByteArrayResource` | `byte[]` trong RAM | File nhỏ đã tạo sẵn |
-| `FileSystemResource` | File trên đĩa | Artifact bất biến, biết size |
-| `PathResource` | `java.nio.file.Path` | Thuận tiện với NIO |
-| `ClassPathResource` | Resource gói cùng ứng dụng | File tĩnh/template |
-| `UrlResource` | URL | Chỉ từ nguồn tin cậy; tránh SSRF và redirect bất ngờ |
-| `InputStreamResource` | Stream đọc một lần | Không mặc nhiên `contentLength()`/retry hoặc range |
+| `ByteArrayResource` | In-memory `byte[]` | Small pre-built payloads |
+| `FileSystemResource` | File on disk | Immutable artifacts with known length |
+| `PathResource` | `java.nio.file.Path` | Convenient with NIO |
+| `ClassPathResource` | Bundled app resource | Static files/templates |
+| `UrlResource` | URL | Trusted sources only; guard against SSRF and surprise redirects |
+| `InputStreamResource` | Single-read stream | No default `contentLength()`/retry or range support |
 
-**Ưu tiên:** file đã lưu trong kho và có path ổn định thì dùng `FileSystemResource`/`PathResource`; tránh `getBytes()` và `ByteArrayResource` với file lớn. `InputStreamResource` có thể chỉ đọc một lần, không nên gọi `contentLength()` tùy tiện vì có thể tiêu thụ stream. Với object storage, dùng stream được quản lý hoặc trả signed download URL ngắn hạn khi bảo mật cho phép.
+**Preference:** for durably stored files with stable paths, use `FileSystemResource`/`PathResource`; avoid `getBytes()` and `ByteArrayResource` for large files. `InputStreamResource` is single-use—never call `contentLength()` casually as it may drain the stream. With object storage, use managed streams or issue short-lived signed download URLs when security allows.
 
-## 10. ResponseEntity<Resource>: download an toàn
+## 10. ResponseEntity<Resource>: Safe Downloads
 
-Sau khi attachment đã AVAILABLE, GET tải tệp có thể trả:
- 
+Once an attachment is `AVAILABLE`, a download GET can return:
+
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/pdf
@@ -314,13 +314,13 @@ ETag: "attachment-att-91-v1"
 Cache-Control: private, no-cache
 X-Content-Type-Options: nosniff
 
-[483621 byte PDF]
+[483621 PDF bytes]
 ```
 
-`Content-Type` là format bytes do server xác nhận; `Content-Disposition` gợi ý tải về và tên hiển thị; `Content-Length` là độ dài response body. `Resource` phải gắn với artifact bất biến/có version phù hợp, không dùng path hoặc tên file từ request.
+`Content-Type` reflects the server-verified byte format; `Content-Disposition` suggests download behavior and display name; `Content-Length` matches the response body size. `Resource` must point to an immutable/properly versioned artifact, never a path or filename taken from the request.
 
-Ví dụ Java 17+/Spring MVC, `DownloadService` thực thi order/tenant authorization, trạng thái AVAILABLE và retention:
- 
+Java 17+/Spring MVC example where `DownloadService` enforces order/tenant authorization, `AVAILABLE` state, and retention:
+
 ```java
 record DownloadObject(
     Resource resource, String safeName, String mediaType,
@@ -363,17 +363,17 @@ class AttachmentDownloadController {
 }
 ```
 
-Đây là phác thảo có DI/imports/service riêng. Tên tải xuống cần được làm sạch và giới hạn độ dài, không chứa path/CRLF; dùng `ContentDisposition` builder hỗ trợ Unicode. Tránh `inline` cho HTML/SVG hay nội dung thực thi nếu chưa có sandbox phù hợp. Với file nhạy cảm không được lưu trong client cache, dùng `Cache-Control: no-store` thay vì private/no-cache.
+This sketch assumes DI/imports/service implementations. Download filenames must be sanitized and length-bounded without paths or CR/LF; use `ContentDisposition` builders supporting Unicode. Avoid `inline` for HTML/SVG or executable formats without proper sandboxing. For sensitive files that must not reside in client caches, use `CacheControl.noStore()` instead of `private, no-cache`.
 
-Spring MVC có khả năng hỗ trợ Range khi trả `ResponseEntity<Resource>` với resource thích hợp; **phải test theo loại Resource/Spring version và proxy thực tế**, đặc biệt với `InputStreamResource` đọc một lần. Đừng đặt Content-Length toàn file lên response 206 chứa ít bytes hơn; đừng đọc cả file vào RAM.
+Spring MVC supports `Range` requests with `ResponseEntity<Resource>` on suitable resource types; **test against your exact `Resource`, Spring version, and proxies**, especially avoiding single-read `InputStreamResource`. Never put the full file's `Content-Length` on a `206` response carrying fewer bytes; never load entire files into RAM.
 
-## 11. HEAD, ETag, Range và content coding
+## 11. HEAD, ETag, Range, and Content Coding
 
-`HEAD` trả metadata tương ứng GET (Content-Type/Length, ETag khi có) nhưng **không có response body**; kiểm thử cùng custom converters và filters. `If-None-Match` trên GET có thể dẫn đến `304 Not Modified` không body khi validator khớp; **kiểm tra authorization trước khi đánh giá validator**.
+`HEAD` returns headers matching GET (`Content-Type`/Length, `ETag` when present) with **no response body**; test alongside custom converters and filters. `If-None-Match` on GET can yield `304 Not Modified` without a body when the validator matches; **enforce authorization before evaluating validators**.
 
-`Cache-Control: private, no-cache` cho phép private cache lưu rồi phải revalidate, còn `no-store` yêu cầu không lưu. Không cho CDN chia sẻ file riêng nếu không phân tách quyền/cache key đúng.
+`Cache-Control: private, no-cache` lets private caches store and revalidate, whereas `no-store` prohibits storage. Never let CDNs share private files without proper permission isolation/cache keys.
 
-Tải tiếp tệp 1.000 byte:
+Resuming a 1,000-byte file:
 
 ```http
 GET /orders/ord-42/attachments/att-91/content HTTP/1.1
@@ -386,32 +386,32 @@ Content-Length: 500
 Accept-Ranges: bytes
 ETag: "attachment-att-91-v1"
 
-[500 byte cuối]
+[final 500 bytes]
 ```
 
-Range dùng offset byte từ 0, điểm cuối gồm cả hai đầu. `If-Range` với strong ETag bảo đảm chỉ ghép bytes cùng một representation. Nếu validator đã đổi, server bỏ Range và trả **200 toàn bộ**, client phải thay dữ liệu cũ, **không append**. Range không thỏa có thể nhận **416** với `Content-Range: bytes */1000`. `multipart/byteranges` là response nhiều đoạn, khác request `multipart/form-data`; mỗi part có Content-Range riêng.
+Ranges use 0-based byte offsets, inclusive on both ends. `If-Range` with a strong ETag ensures bytes are only stitched from the same representation. If the validator changed, the server ignores `Range` and returns **full 200**, and the client must replace prior data rather than **appending**. Unsatisfiable ranges receive **416** with `Content-Range: bytes */1000`. `multipart/byteranges` is a multi-range response, distinct from `multipart/form-data` requests; each part carries its own `Content-Range`.
 
-**Nén:** nếu CDN gzip động, offsets liên quan tới representation được mã hóa và có thể không trùng bytes gốc. Với file lớn cần resume, ưu tiên artifact bất biến, `Accept-Encoding: identity` và policy proxy không biến đổi; nếu hỗ trợ nhiều content codings, validator mạnh và `Vary: Accept-Encoding` phải phù hợp từng selected representation. Hash SHA-256 đã được server tính và công bố theo contract có thể giúp client xác minh file hoàn chỉnh; ETag không mặc nhiên là checksum.
+**Compression:** if a CDN applies dynamic gzip, byte offsets refer to the encoded representation and may not align with raw file bytes. For resumable large downloads, prefer immutable artifacts, `Accept-Encoding: identity`, and non-transforming proxy policies; if multiple content codings are supported, strong validators and `Vary: Accept-Encoding` must align per selected representation. A server-computed SHA-256 checksum published in the contract lets clients verify complete files; ETags are not guaranteed to be checksums.
 
-## 12. Lỗi API và Problem Details
+## 12. API Errors and Problem Details
 
-HTTP status cần phân biệt lỗi request, bảo mật và trạng thái file:
- 
-| Status | Tình huống |
+HTTP statuses must distinguish request errors, security rejections, and file states:
+
+| Status | Situation |
 | --- | --- |
-| **201/202** | Đã tạo attachment / chỉ nhận xử lý, chưa AVAILABLE |
-| **200/206/304** | Full download / byte range / conditional GET không đổi |
-| **400** | Thiếu part, multipart boundary hoặc JSON sai |
-| **401/403/404** | Xác thực, quyền và resource không tồn tại/được che giấu |
-| **409/410** | File chưa sẵn sàng / hết retention theo hợp đồng |
-| **413** | File hoặc toàn request vượt giới hạn |
-| **415** | Multipart/media type không được hỗ trợ |
-| **416** | Range không thể thỏa, gửi Content-Range nếu biết size |
-| **422** | Metadata/bytes đã parse nhưng không đạt validation theo policy |
-| **5xx** | Lỗi storage/stream/server, không phải do client gửi sai |
+| **201/202** | Attachment created / accepted for processing, not yet `AVAILABLE` |
+| **200/206/304** | Full download / byte range / unchanged conditional GET |
+| **400** | Missing part, invalid multipart boundary, or invalid JSON |
+| **401/403/404** | Authentication, permissions, and missing/concealed resource |
+| **409/410** | File not ready yet / retention expired per contract |
+| **413** | File or total request exceeds size limits |
+| **415** | Unsupported multipart/media type |
+| **416** | Unsatisfiable range; include `Content-Range` when size is known |
+| **422** | Metadata/bytes parsed yet failed policy validation |
+| **5xx** | Storage/stream/server failure, not client input error |
 
-Ví dụ Spring xử lý ngoại lệ kích thước; dùng `HttpStatusCode.valueOf(413)` để tránh phụ thuộc tên enum:
- 
+Spring example handling size exceptions; use `HttpStatusCode.valueOf(413)` to avoid enum name coupling:
+
 ```java
 @RestControllerAdvice
 class AttachmentErrors {
@@ -421,7 +421,7 @@ class AttachmentErrors {
     ) {
         HttpStatusCode status = HttpStatusCode.valueOf(413);
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
-            status, "Dung lượng upload vượt giới hạn.");
+            status, "Upload size exceeds the allowed limit.");
         p.setType(URI.create(
             "https://api.example.test/problems/upload-too-large"));
         p.setProperty("code", "upload.too_large");
@@ -432,12 +432,12 @@ class AttachmentErrors {
 }
 ```
 
-Cần handler/contract cho `MissingServletRequestPartException`, `MethodArgumentNotValidException`, `HttpMediaTypeNotSupportedException`, quyền, scan và storage errors. `code` là extension riêng của RFC 9457 Problem Details; không lộ stack trace, path nội bộ, tên bucket hoặc file nhạy cảm. Khi gateway chặn upload trước Spring, error body có thể khác advice, nên kiểm thử từ client.
+Provide handlers/contracts for `MissingServletRequestPartException`, `MethodArgumentNotValidException`, `HttpMediaTypeNotSupportedException`, authorization, scan failures, and storage errors. `code` is a custom extension on RFC 9457 Problem Details; never expose stack traces, internal paths, bucket names, or sensitive file details. When gateways block oversized uploads before Spring, error bodies may differ from Advice—test from the client perspective.
 
-## 13. OpenAPI 3.0.3 cho upload multipart và download binary
+## 13. OpenAPI 3.0.3 for Multipart Uploads and Binary Downloads
 
-Schema cần khai part JSON riêng và file binary, không mô tả file như JSON Base64. Trích đoạn cho PDF:
- 
+The schema must declare separate JSON parts and binary files instead of modeling files as Base64 JSON. Snippet for PDFs:
+
 ```yaml
 openapi: 3.0.3
 info: {title: Attachments API, version: 1.0.0}
@@ -464,12 +464,12 @@ paths:
               file: {contentType: application/pdf}
       responses:
         '201':
-          description: Attachment đã tạo
+          description: Attachment created
           headers:
             Location: {schema: {type: string}}
-        '413': {description: Request/file quá lớn}
-        '415': {description: Media type không hỗ trợ}
-        '422': {description: Nội dung không hợp lệ}
+        '413': {description: Request/file too large}
+        '415': {description: Unsupported media type}
+        '422': {description: Invalid content}
   /orders/{orderId}/attachments/{attachmentId}/content:
     get:
       parameters:
@@ -495,14 +495,14 @@ paths:
             application/pdf:
               schema: {type: string, format: binary}
         '206':
-          description: Vùng byte nếu được hỗ trợ
+          description: Byte range if supported
           headers:
             Content-Range: {schema: {type: string}}
           content:
             application/pdf:
               schema: {type: string, format: binary}
-        '304': {description: Conditional GET không đổi}
-        '416': {description: Range không thỏa}
+        '304': {description: Unchanged conditional GET}
+        '416': {description: Unsatisfiable range}
 components:
   schemas:
     AttachmentMetadata:
@@ -513,12 +513,12 @@ components:
         description: {type: string, maxLength: 200}
 ```
 
-`encoding.metadata.contentType` giúp client tạo đúng JSON part, `format: binary` là bytes trên wire. Hợp đồng thực cần security schemes, 400/401/403/404, scan pending, max size, retention và checksum; nếu server không hỗ trợ Range thì **không khai 206**. Với ảnh/file khác PDF, dùng media types thực thay vì mặc định PDF.
+`encoding.metadata.contentType` guides clients in setting the JSON part header, and `format: binary` represents wire bytes. Production contracts also specify security schemes, 400/401/403/404, pending scan states, size limits, retention, and checksums; if the server does not support Range, **do not declare 206**. For non-PDF images/files, declare actual media types rather than defaulting to PDF.
 
-## 14. MockMvc: chứng minh bytes, headers và quyền
+## 14. MockMvc: Proving Bytes, Headers, and Permissions
 
-Một test upload phải xác minh file **đã lưu bền**, không chỉ nhận 201. `MockMultipartFile` mô phỏng cả JSON metadata và file part:
- 
+Upload tests must prove the file was **durably persisted**, not just that 201 returned. `MockMultipartFile` simulates both JSON metadata and file parts:
+
 ```java
 @Test
 void multipartUploadStoresExpectedBytes() throws Exception {
@@ -539,8 +539,8 @@ void multipartUploadStoresExpectedBytes() throws Exception {
 }
 ```
 
-GET kiểm tra headers và so sánh mảng bytes, không decode nhị phân thành chuỗi:
- 
+Download GET checks headers and compares byte arrays directly without decoding binary bytes as strings:
+
 ```java
 @Test
 void returnsAuthorizedFileBytes() throws Exception {
@@ -558,55 +558,55 @@ void returnsAuthorizedFileBytes() throws Exception {
 }
 ```
 
-Test dùng fixture PDF hợp lệ, ID/tenant setup nhất quán; helpers không phải thư viện có sẵn. Nếu dùng `StreamingResponseBody`, cần `asyncDispatch` trước khi đọc bytes. Khi bật Spring Security và dùng session, `csrf()` cần cho upload POST.
+Tests require valid PDF fixtures and consistent ID/tenant setup; helper methods are not built-in library functions. With `StreamingResponseBody`, perform `asyncDispatch` before reading bytes. When Spring Security with sessions is active, upload POSTs require `csrf()`.
 
-| Ca âm/tích hợp | Kỳ vọng |
+| Negative / Integration Case | Expectation |
 | --- | --- |
-| Thiếu part, sai boundary, JSON part sai | 400/415 theo contract |
-| File rỗng, MIME giả, metadata vi phạm | 422 hoặc lỗi phù hợp |
-| Vượt max-file/max-request, nhiều parts | 413/giới hạn, temp cleanup |
-| Filename có path, CRLF, Unicode dài | Không ghi path tùy ý; header download an toàn |
-| Tenant khác upload/download | 403/404; không lộ bytes |
-| GET/HEAD, ETag/If-None-Match | 200/304, HEAD không body |
-| Range/If-Range, file thay version | 206/416/200, đúng Content-Range và bytes |
-| Scanner chưa xong hoặc file hết hạn | Không AVAILABLE; 409/410 theo hợp đồng |
-| Timeout và retry upload cùng key | Không tạo hai attachment |
-| Lỗi storage giữa commit | Không công bố file hỏng, cleanup được |
+| Missing part, bad boundary, invalid JSON part | 400/415 per contract |
+| Empty file, spoofed MIME, invalid metadata | 422 or matching error |
+| Exceeds max-file/max-request, too many parts | 413/limit error, temp cleanup |
+| Filename with path, CR/LF, long Unicode | No arbitrary path writes; safe download header |
+| Different tenant uploads/downloads | 403/404; zero byte leakage |
+| GET/HEAD, ETag/`If-None-Match` | 200/304, bodyless HEAD |
+| `Range`/`If-Range`, version changed | 206/416/200, exact `Content-Range` and bytes |
+| Scanner pending or file expired | Not `AVAILABLE`; 409/410 per contract |
+| Timeout and retry upload with same key | No duplicate attachments created |
+| Storage error mid-commit | Broken file unpublished, cleaned up |
 
-Với `ResponseEntity<Resource>`, kiểm thử range trên **phiên bản Spring và Resource thực tế** và qua proxy nếu có; không chỉ assert 206 mà còn xác minh byte offset. Kiểm tra signed URL hết hạn/không đúng scope nếu dùng object storage.
+With `ResponseEntity<Resource>`, test Range behavior on your **actual Spring version and `Resource` type** and through proxies if present; assert exact byte offsets, not just 206. Test expired/out-of-scope signed URLs when using object storage.
 
-## 15. Hiệu năng và quan sát vận hành
+## 15. Performance and Operational Observability
 
-Với tệp lớn, **không dùng `getBytes()` rồi giữ cả file trong RAM**; xử lý theo stream/buffer, đặt giới hạn concurrent uploads/downloads, connection timeout, I/O timeout và temp disk quota. Nếu download từ object store, cân nhắc signed URL ngắn hạn để tránh đẩy toàn bộ băng thông qua application pod, nhưng chỉ khi quyền và scope được kiểm soát.
+For large files, **never call `getBytes()` and hold entire files in RAM**; stream/buffer payloads, cap concurrent uploads/downloads, and set connection timeouts, I/O timeouts, and temp disk quotas. When serving from object storage, consider short-lived signed URLs to avoid routing all bandwidth through application pods, provided access control and scopes remain strict.
 
-Theo dõi `upload_size_bytes`, `upload_duration`, tỷ lệ 413/415/422, thời gian quét malware, `download_bytes`, 206/416, timeout, dung lượng temp và lượng artifact orphaned. Ghi trace/job/attachment ID trong log có hạn chế truy cập; **không** dùng filename, tenant ID từng người, ETag hoặc token tải file làm metric label có cardinality cao. Audit cần phân biệt người tải, resource và thời điểm nhưng phải tuân thủ bảo vệ dữ liệu.
+Track `upload_size_bytes`, `upload_duration`, 413/415/422 rates, malware scan duration, `download_bytes`, 206/416 rates, timeouts, temp disk usage, and orphaned artifacts. Record trace/job/attachment IDs in access-restricted logs; **never** put filenames, per-user tenant IDs, ETags, or download tokens into high-cardinality metric labels. Audit logs must record uploader, resource, and timestamp while honoring data-protection rules.
 
-Một tệp đã được tải lên thành công có thể vẫn **không được công bố** nếu scanner chưa xác nhận; tiêu chí SLO nên đo từ nhận request đến `AVAILABLE` và tỷ lệ artifact tải thành công, không chỉ đếm HTTP 201/202.
+A successfully uploaded file may remain **unpublished** until scanning completes; SLOs should measure request receipt to `AVAILABLE` and successful artifact download rates, not merely HTTP 201/202 counts.
 
-## 16. Bài thực hành và tự kiểm tra
+## 16. Practice Exercise and Self-Check
 
-**Đề bài:** API hóa đơn cho `ord-42`. Chỉ chủ đơn/nhân viên được phân quyền có thể upload/tải PDF tối đa 10 MiB, metadata JSON bắt buộc `category`, scan malware trước khi AVAILABLE, retention 30 ngày.
+**Prompt:** Invoice API for `ord-42`. Only order owners/authorized staff may upload/download PDFs up to 10 MiB; JSON metadata requires `category`; malware scan required before `AVAILABLE`; 30-day retention.
 
-**Nhiệm vụ:**
- 
-1. Viết POST multipart với part `metadata` (application/json) và `file` (application/pdf), client browser không tự tạo boundary.
-2. Dùng Spring `@RequestPart` + `MultipartFile`, cấu hình max-file/max-request, phân loại 400/413/415/422.
-3. Lưu file theo key server sinh, kiểm tra quyền theo order/tenant, file type, scan, checksum và state `PENDING_SCAN/AVAILABLE/FAILED`.
-4. Trả 201 + Location và GET bằng `ResponseEntity<Resource>` với `Content-Type/Disposition/Length`, cache, ETag.
-5. Viết OpenAPI, MockMvc upload/download bytes và negative tests: traversal, MIME giả, file lớn, tenant khác, pending scan, retry trùng.
-6. Nếu hỗ trợ resume, test Range/If-Range, 200/206/416 và ghép bytes cùng representation.
+**Tasks:**
 
-**Tự kiểm tra:**
- 
-1. `@RequestParam` và `@RequestPart` khác nhau như thế nào với JSON part?
-2. Vì sao `getOriginalFilename()` và `getContentType()` không đáng tin?
-3. Vì sao không giữ `MultipartFile` cho `@Async` sau khi request kết thúc?
-4. `getBytes()` và `getInputStream()` ảnh hưởng RAM ra sao?
-5. Khi nào dùng `FileSystemResource` thay vì `InputStreamResource`?
-6. `Content-Disposition` có tác dụng khác `Content-Type` thế nào?
-7. Với response 206, Content-Length mô tả gì? Khi If-Range cũ thì client làm gì với body 200?
-8. Bảo mật tải tệp riêng khác CORS như thế nào?
-9. Test nào chứng minh file chưa scan xong không được tải?
-10. Vì sao DB transaction không tự bảo vệ bước ghi object storage?
+1. Write a multipart POST with `metadata` (`application/json`) and `file` (`application/pdf`), with browser clients omitting manual boundaries.
+2. Use Spring `@RequestPart` + `MultipartFile`, configure max-file/max-request, and classify 400/413/415/422.
+3. Store files under server-generated keys, enforcing order/tenant permissions, file type checks, scanning, checksums, and `PENDING_SCAN/AVAILABLE/FAILED` states.
+4. Return `201 + Location` and serve GET via `ResponseEntity<Resource>` with `Content-Type`/`Disposition`/`Length`, caching, and ETag.
+5. Write OpenAPI, MockMvc upload/download byte checks, and negative tests: traversal, spoofed MIME, oversized file, cross-tenant, pending scan, and duplicate retry.
+6. If supporting resume, test `Range`/`If-Range`, 200/206/416, and stitching bytes from the same representation.
 
-**Điểm cần nhớ:** `MultipartFile` nhận **part tệp trong request multipart**; `Resource` trả **artifact đã lưu**. Cần giới hạn kích thước, kiểm tra nội dung, storage bền, phân quyền, headers đúng, streaming và kiểm thử bytes thực.
+**Self-check:**
+
+1. How do `@RequestParam` and `@RequestPart` differ for JSON parts?
+2. Why are `getOriginalFilename()` and `getContentType()` untrustworthy?
+3. Why must `MultipartFile` not be passed to `@Async` after the request ends?
+4. How do `getBytes()` and `getInputStream()` affect RAM?
+5. When should `FileSystemResource` be preferred over `InputStreamResource`?
+6. How does `Content-Disposition` differ from `Content-Type`?
+7. On a `206` response, what does `Content-Length` describe? When `If-Range` is stale, what must the client do with the 200 body?
+8. How does securing private file downloads differ from CORS?
+9. Which test proves an unscanned file cannot be downloaded?
+10. Why does a DB transaction not automatically protect object storage writes?
+
+**Key takeaway:** `MultipartFile` receives **uploaded file parts in multipart requests**; `Resource` serves **stored artifacts**. Enforce size limits, content verification, durable storage, authorization, accurate headers, streaming, and byte-level tests.

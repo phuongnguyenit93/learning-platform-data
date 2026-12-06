@@ -1,18 +1,18 @@
-# Tombstone và ý nghĩa xóa theo key
+# Tombstones and key-based deletion semantics
 
-Trong Apache Kafka, một record có thể mang **key** và **value**. Với topic bật log compaction, tổ hợp **key khác null và value bằng null** có ý nghĩa đặc biệt: đó là một *tombstone* (bản ghi đánh dấu xóa). Tombstone thông báo rằng trạng thái hiện tại của key tương ứng đã bị xóa. Kafka dùng dấu này khi dọn log compacted; consumer cũng có thể dùng nó để xóa key khỏi bảng trạng thái hoặc kho dữ liệu cục bộ.
+In Apache Kafka, a record can carry a **key** and a **value**. For a topic with log compaction enabled, the combination of a **non-null key and a null value** has a special meaning: it is a *tombstone* (a deletion marker record). A tombstone signals that the current state of the corresponding key has been deleted. Kafka uses this marker when cleaning compacted logs; consumers can also use it to remove the key from their state tables or local data stores.
 
-Tombstone thường xuất hiện trong các topic lưu trạng thái mới nhất theo key, chẳng hạn trạng thái khách hàng, tài khoản hoặc cấu hình. Để hiểu đúng hành vi này, cần phân biệt ba việc: ứng dụng phát một dấu xóa, consumer áp dụng dấu xóa vào trạng thái của mình, và Kafka dọn các record cũ khỏi log. Ba việc có liên quan nhưng không xảy ra đồng thời.
+Tombstones commonly appear in topics storing the latest state per key, such as customer state, account state, or configuration. To understand this behavior accurately, distinguish three separate actions: the application emitting a deletion marker, the consumer applying the deletion to its own state, and Kafka cleaning older records from the log. These three actions are related but do not happen simultaneously.
 
-## 1. Tombstone là record có key và value null
+## 1. A tombstone is a record with a key and a null value
 
-Một tombstone là Kafka record có:
+A tombstone is a Kafka record with:
 
-- **Key khác null:** xác định thực thể hoặc mục dữ liệu cần xóa, ví dụ customer-42.
-- **Value bằng null:** biểu thị thao tác xóa key đó trong ngữ cảnh topic compacted.
-- **Metadata của record:** vẫn có thể có timestamp, headers, partition và offset như những record khác.
+- **Non-null key:** identifies the entity or data entry to delete, such as `customer-42`.
+- **Null value:** indicates deletion of that key in the context of a compacted topic.
+- **Record metadata:** can still have timestamp, headers, partition, and offset just like any other record.
 
-Ví dụ, topic customers.state lưu trạng thái mới nhất của khách hàng theo customerId. Một record thông thường có thể là:
+For example, the `customers.state` topic stores the latest customer state by `customerId`. A normal record might look like:
 
 ~~~text
 topic:     customers.state
@@ -22,7 +22,7 @@ partition: 1
 offset:    105
 ~~~
 
-Khi khách hàng bị xóa khỏi trạng thái hiện tại, producer gửi một record mới với cùng key và value null:
+When the customer is removed from current state, the producer sends a new record with the same key and a null value:
 
 ~~~text
 topic:     customers.state
@@ -32,31 +32,31 @@ partition: 1
 offset:    132
 ~~~
 
-Record ở offset 132 là tombstone. Nó không chứa một đối tượng khách hàng có trường deleted=true; bản thân value null là dấu hiệu xóa trong compacted topic. Khi consumer đọc đến tombstone, consumer hiểu rằng key customer-42 cần được loại khỏi trạng thái đang duy trì.
+The record at offset 132 is a tombstone. It does not contain a customer object with `deleted=true`; the null value itself serves as the deletion signal in a compacted topic. When a consumer reads the tombstone, it understands that key `customer-42` should be removed from its maintained state.
 
-Điều kiện về key rất quan trọng. Kafka compaction đối chiếu record theo key trong từng partition. Nếu key là null, broker không có định danh để xác định mục dữ liệu nào cần xóa. Một record có key null và value null không thể thay thế tombstone theo key.
+The key requirement is crucial. Kafka compaction matches records by key within each partition. If the key is null, the broker has no identifier to know which entry to delete. A record with a null key and a null value cannot substitute for a key-based tombstone.
 
-## 2. Tombstone khác với value rỗng hoặc chuỗi "null"
+## 2. Tombstone vs. empty value or the string `"null"`
 
-Không phải mọi payload trông có vẻ rỗng đều là tombstone. Kafka phân biệt value null với value có dữ liệu nhưng biểu diễn một nội dung rỗng:
+Not every payload that looks empty is a tombstone. Kafka distinguishes a null value from a non-null value representing empty content:
 
-| Value được gửi | Ý nghĩa ở cấp Kafka record | Là tombstone? |
+| Sent value | Meaning at Kafka record level | Is it a tombstone? |
 |---|---|---|
-| null | Không có payload value | Có, nếu key khác null và topic dùng compaction |
-| Chuỗi rỗng ("") | Value có độ dài 0 sau serialization | Không |
-| Mảng byte rỗng (byte[0]) | Value tồn tại nhưng có 0 byte | Không |
-| Chuỗi "null" | Payload chứa bốn ký tự null | Không |
-| JSON {"deleted":true} | Payload JSON bình thường có trường deleted | Không |
+| null | No payload value | Yes, if key is non-null and topic uses compaction |
+| Empty string (`""`) | Value of length 0 after serialization | No |
+| Empty byte array (`byte[0]`) | Value exists but has 0 bytes | No |
+| String `"null"` | Payload contains four characters `null` | No |
+| JSON `{"deleted":true}` | Normal JSON payload with a `deleted` field | No |
 
-Ví dụ, JSON null được serializer mã hóa thành các byte ký tự n, u, l, l; đó vẫn là một value có dữ liệu. Nó khác với ProducerRecord có value Java null.
+For example, JSON `null` is encoded by the serializer into the character bytes `n`, `u`, `l`, `l`; that is still a non-null value with data. It differs from a `ProducerRecord` with a Java `null` value.
 
-Sự phân biệt này ảnh hưởng trực tiếp đến logic consumer. Với Java consumer, kiểm tra record.value() == null để nhận diện tombstone. Không dùng isEmpty() hoặc so sánh chuỗi với "null" để thay thế kiểm tra này.
+This distinction directly affects consumer logic. In a Java consumer, check `record.value() == null` to detect a tombstone. Do not use `isEmpty()` or compare strings with `"null"` as a replacement for this check.
 
-## 3. Log compaction sử dụng tombstone như thế nào?
+## 3. How does log compaction use tombstones?
 
-**Log compaction** là cơ chế dọn log của Kafka để giữ lại trạng thái mới nhất theo key trong mỗi partition. Nó phù hợp với topic biểu diễn trạng thái hiện tại, nơi ứng dụng cần biết giá trị mới nhất của mỗi thực thể thay vì giữ mọi phiên bản thay đổi trong bản log compacted.
+**Log compaction** is Kafka's log cleaning mechanism for retaining the latest state per key in each partition. It suits topics representing current state, where applications need the latest value of each entity rather than keeping every historical version of changes in the compacted log.
 
-Giả sử topic customers.state nhận các record sau cho cùng key:
+Suppose the `customers.state` topic receives the following records for the same key:
 
 ~~~text
 offset  key           value
@@ -66,48 +66,48 @@ offset  key           value
 132     customer-42   null
 ~~~
 
-Trước khi cleaner chạy, log có thể chứa cả ba record. Khi compaction xử lý các segment phù hợp, Kafka nhận ra record tại offset 132 là trạng thái mới nhất cho key customer-42; các phiên bản cũ hơn của cùng key có thể được loại khỏi log. Tombstone được giữ lại trong một khoảng thời gian để consumer có cơ hội nhận biết việc xóa. Sau khi thời gian giữ tombstone hết hạn và các điều kiện dọn log phù hợp được đáp ứng, chính tombstone cũng có thể bị loại bỏ.
+Before the cleaner runs, the log may contain all three records. When compaction processes eligible segments, Kafka recognizes the record at offset 132 as the latest state for key `customer-42`; older versions of the same key can be removed from the log. The tombstone is retained for a period of time so consumers have a chance to observe the deletion. After the tombstone retention period expires and log cleaning conditions are met, the tombstone itself can also be removed.
 
 ~~~mermaid
 flowchart TD
-    P["Producer gửi key=customer-42<br/>value=null"] --> T["Topic compacted<br/>customers.state"]
+    P["Producer sends key=customer-42<br/>value=null"] --> T["Compacted topic<br/>customers.state"]
     T --> L["Partition log<br/>offset 100: value SILVER<br/>offset 105: value GOLD<br/>offset 132: tombstone"]
-    L --> C["Log cleaner chạy compaction"]
-    C --> R["Loại các phiên bản cũ<br/>theo key"]
-    R --> D["Giữ tombstone trong<br/>delete.retention.ms"]
-    D --> X["Tombstone có thể được dọn<br/>sau khi hết thời gian giữ"]
-    T --> U["Consumer đọc tombstone"]
-    U --> S["Xóa customer-42 khỏi<br/>state store / bảng trạng thái"]
+    L --> C["Log cleaner runs compaction"]
+    C --> R["Remove older versions<br/>per key"]
+    R --> D["Retain tombstone for<br/>delete.retention.ms"]
+    D --> X["Tombstone can be cleaned<br/>after retention period expires"]
+    T --> U["Consumer reads tombstone"]
+    U --> S["Delete customer-42 from<br/>state store / state table"]
 ~~~
 
-Có một số điểm cần hiểu rõ:
+Several points need to be understood clearly:
 
-- **Compaction chạy bất đồng bộ.** Gửi tombstone không làm Kafka xóa ngay các record cũ khỏi đĩa. Log cleaner xử lý các segment theo lịch và điều kiện của broker.
-- **Compaction diễn ra theo partition.** Kafka không hợp nhất cùng một key ở các partition khác nhau. Producer và partitioner cần định tuyến ổn định để các record của cùng key đi vào cùng partition.
-- **Offset không được đánh số lại.** Sau compaction có thể xuất hiện khoảng trống offset vì record cũ đã bị loại bỏ. Offset vẫn là vị trí trong lịch sử partition, không phải số thứ tự liên tục của các record còn nhìn thấy.
-- **Tombstone không tồn tại vô thời hạn.** Kafka giữ dấu xóa trong khoảng thời gian cấu hình; sau đó cleaner có thể loại tombstone khỏi log.
-- **Compaction không phải thao tác xóa toàn topic.** Tombstone chỉ đánh dấu xóa dữ liệu của key tương ứng trong log compacted.
+- **Compaction runs asynchronously.** Sending a tombstone does not make Kafka delete old records from disk immediately. The log cleaner processes segments according to broker schedules and conditions.
+- **Compaction operates per partition.** Kafka does not merge the same key across different partitions. Producers and partitioners must route consistently so records of the same key go to the same partition.
+- **Offsets are not renumbered.** After compaction, offset gaps can appear because older records have been removed. An offset remains a position in partition history, not a contiguous sequence number of remaining visible records.
+- **Tombstones do not remain indefinitely.** Kafka retains the deletion marker for a configured period; afterward, the cleaner can remove the tombstone from the log.
+- **Compaction is not a whole-topic delete.** A tombstone only marks data for the corresponding key as deleted in the compacted log.
 
-## 4. Cấu hình topic compacted
+## 4. Configuring a compacted topic
 
-Để tombstone có ý nghĩa xóa theo key trong cơ chế compaction, topic phải bật chính sách compact trong cleanup.policy.
+For a tombstone to carry key-deletion semantics in compaction, the topic must enable the `compact` policy in `cleanup.policy`.
 
-Ví dụ cấu hình ý nghĩa:
+Example meaningful configuration:
 
 ~~~properties
 cleanup.policy=compact
 delete.retention.ms=86400000
 ~~~
 
-cleanup.policy=compact bật log compaction. delete.retention.ms xác định khoảng thời gian Kafka giữ các tombstone trước khi chúng đủ điều kiện bị dọn. Giá trị 86.400.000 ms trong ví dụ tương đương một ngày; hãy chọn khoảng thời gian dựa trên thời gian tối đa mà consumer cần để bắt kịp và nhận dấu xóa.
+`cleanup.policy=compact` enables log compaction. `delete.retention.ms` determines how long Kafka retains tombstones before they become eligible for removal. The value `86,400,000` ms in the example equals one day; choose a duration based on the maximum time consumers need to catch up and observe deletions.
 
-Một số topic có thể dùng cả compact và delete trong cleanup.policy. Khi đó, compaction vẫn giữ trạng thái mới nhất theo key, đồng thời chính sách retention theo thời gian hoặc dung lượng có thể loại bỏ các segment cũ. Cần đánh giá cả hai cơ chế khi thiết kế khả năng khôi phục trạng thái.
+Some topics may combine both `compact` and `delete` in `cleanup.policy`. In that case, compaction still keeps the latest state per key while time- or size-based retention policies can remove old segments. Evaluate both mechanisms when designing state recovery capabilities.
 
-delete.retention.ms có ý nghĩa đặc biệt với consumer duy trì state cục bộ. Nếu consumer đã đọc một giá trị cũ, sau đó ngừng hoạt động lâu hơn thời gian tombstone được giữ, consumer đó có thể bỏ lỡ dấu xóa khi quay lại. Consumer đang duy trì trạng thái cần có kế hoạch bắt kịp, dựng lại state hoặc đồng bộ lại khi không bảo đảm được thời gian xử lý.
+`delete.retention.ms` is especially important for consumers maintaining local state. If a consumer already read an old value and then stops running longer than the tombstone retention period, that consumer may miss the deletion marker when it resumes. Stateful consumers must plan for timely catch-up, state rebuilding, or resynchronization when processing windows cannot be guaranteed.
 
-## 5. Producer gửi tombstone bằng Java
+## 5. Producer sending a tombstone in Java
 
-Với Kafka Java Producer, gửi tombstone bằng cách tạo ProducerRecord có key hợp lệ và value Java null. Ví dụ sau dùng StringSerializer cho cả key và value:
+With the Kafka Java Producer, send a tombstone by creating a `ProducerRecord` with a valid key and a Java `null` value. The following example uses `StringSerializer` for both key and value:
 
 ~~~java
 import java.util.Properties;
@@ -147,20 +147,20 @@ public class CustomerStatePublisher {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- customers.state là topic đã được cấu hình compaction.
-- customer-42 là key của mục dữ liệu cần xóa.
-- null là value null thực sự, tạo tombstone.
-- send(...).get() chờ broker xác nhận kết quả gửi để ví dụ dễ quan sát; ứng dụng thực tế có thể dùng callback hoặc xử lý bất đồng bộ và cần xử lý lỗi gửi.
+- `customers.state` is a topic configured with compaction.
+- `customer-42` is the key of the entry to delete.
+- `null` is a true null value, creating a tombstone.
+- `send(...).get()` waits for the broker's acknowledgment so the example is easy to observe; real applications may use callbacks or asynchronous handling and must handle send errors.
 
-Nếu dùng serializer tùy chỉnh, cần bảo đảm serializer giữ đúng ngữ nghĩa null thay vì biến null thành chuỗi "null" hoặc một payload đánh dấu riêng. Consumer cũng cần nhận được value null từ deserializer để nhận diện tombstone.
+If using a custom serializer, ensure it preserves null semantics rather than converting null into the string `"null"` or a custom marker payload. Consumers must also receive a null value from the deserializer to recognize the tombstone.
 
-## 6. Consumer áp dụng tombstone vào trạng thái
+## 6. Consumer applying tombstones to state
 
-Consumer đọc compacted topic thường duy trì một bản đồ trạng thái theo key. Khi nhận record có value khác null, consumer thêm mới hoặc cập nhật giá trị. Khi nhận tombstone, consumer xóa key khỏi bản đồ.
+Consumers reading a compacted topic typically maintain a state map by key. When receiving a record with a non-null value, the consumer inserts or updates the value. When receiving a tombstone, the consumer deletes the key from the map.
 
-Ví dụ logic xử lý:
+Example processing logic:
 
 ~~~java
 import java.util.Map;
@@ -173,8 +173,8 @@ static void applyRecord(
     String value = record.value();
 
     if (key == null) {
-        // Không thể xác định thực thể theo key.
-        // Xử lý theo quy ước riêng của ứng dụng.
+        // Cannot identify entity by key.
+        // Handle according to the application's own convention.
     } else if (value == null) {
         stateStore.remove(key);
     } else {
@@ -183,15 +183,15 @@ static void applyRecord(
 }
 ~~~
 
-Đoạn mã nhận record đã được poll và một Map đại diện cho state store của ứng dụng. Nếu consumer ghi state ra cơ sở dữ liệu, cần phối hợp cập nhật dữ liệu và tiến độ offset phù hợp để tránh tình huống đã commit offset nhưng chưa xóa dữ liệu, hoặc đã xóa dữ liệu nhưng xử lý lại record.
+This snippet receives a polled record and a `Map` representing the application's state store. If the consumer persists state to a database, coordinate data updates and offset progress properly to avoid scenarios where an offset is committed before deleting the data, or the data is deleted and the record is reprocessed.
 
-Trong Kafka Streams, tombstone được biểu diễn bằng null value của một key. Với KTable, record có value null được hiểu là xóa key khỏi bảng. Các phép biến đổi và phép join trên bảng cần tính đến khả năng key biến mất sau khi nhận tombstone.
+In Kafka Streams, a tombstone is represented by a null value for a key. For a `KTable`, a record with a null value is interpreted as deleting the key from the table. Transformations and joins on the table must account for the possibility of keys disappearing after receiving a tombstone.
 
-Consumer không nên giả định rằng mỗi key chỉ xuất hiện một lần. Trước khi compaction hoàn tất, nó có thể đọc nhiều phiên bản của cùng key rồi mới đến tombstone. Logic dựng trạng thái cần áp dụng record theo thứ tự offset trong từng partition và chấp nhận cập nhật lặp theo cách an toàn.
+Consumers should not assume each key appears only once. Before compaction completes, a consumer may read multiple versions of the same key before encountering the tombstone. State-building logic must apply records in offset order within each partition and handle repeated updates safely.
 
-## 7. Tombstone không giống sự kiện nghiệp vụ xóa
+## 7. Tombstones are not business deletion events
 
-Cần phân biệt tombstone với một sự kiện nghiệp vụ như CustomerDeleted.
+Distinguish a tombstone from a business event such as `CustomerDeleted`.
 
 ~~~text
 CustomerDeleted event:
@@ -203,34 +203,33 @@ key   = customer-42
 value = null
 ~~~
 
-CustomerDeleted là một sự kiện có payload, mô tả việc khách hàng đã bị xóa theo nghiệp vụ. Nó có thể mang lý do, thời điểm, người thực hiện và các thông tin cần cho kiểm toán. Nếu được lưu trong topic lịch sử sự kiện không compaction, sự kiện này là một phần của lịch sử.
+`CustomerDeleted` is an event with a payload describing that a customer was deleted in business terms. It can carry the reason, timestamp, actor, and information needed for auditing. If stored in a non-compacted event history topic, this event remains part of history.
 
-Tombstone là dấu xóa của một key trong topic compacted. Nó phục vụ việc duy trì trạng thái mới nhất và cho phép cleaner loại các phiên bản cũ của key. Sau thời gian giữ tombstone, chính dấu xóa có thể biến mất khỏi log.
+A tombstone is a deletion marker for a key in a compacted topic. It serves to maintain latest state and allows the cleaner to remove older versions of the key. After the tombstone retention period, the deletion marker itself can disappear from the log.
 
-Vì vậy, nếu cần lịch sử nghiệp vụ hoặc bằng chứng kiểm toán, không nên chỉ dựa vào tombstone trong compacted topic. Có thể phát sự kiện CustomerDeleted vào topic sự kiện nghiệp vụ và đồng thời phát tombstone vào topic trạng thái đã compact để các consumer dựng projection biết cần loại key.
+Therefore, if business history or audit evidence is needed, do not rely solely on tombstones in a compacted topic. You can emit a `CustomerDeleted` event to the business event topic while simultaneously emitting a tombstone to the compacted state topic so projection consumers know to remove the key.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Gửi value là chuỗi "null" | Consumer nhận payload văn bản, cleaner không xem đó là tombstone | Gửi value null thực sự |
-| Gửi value rỗng hoặc JSON null | Record vẫn có payload, không có ngữ nghĩa tombstone | Phân biệt null ở cấp Kafka record với dữ liệu JSON |
-| Gửi tombstone với key null | Không xác định được key cần xóa | Luôn cung cấp key khác null |
-| Topic không bật cleanup.policy=compact | Không có hành vi compaction theo key như mong đợi | Kiểm tra cấu hình topic |
-| Cùng một key bị định tuyến sang nhiều partition | Compaction từng partition không xóa phiên bản ở partition khác | Dùng partitioning ổn định theo key |
-| Consumer bỏ lỡ tombstone | State cục bộ có thể giữ dữ liệu đã bị xóa | Bắt kịp trong thời gian giữ tombstone hoặc dựng lại state |
-| Dùng tombstone làm lịch sử kiểm toán duy nhất | Dấu xóa có thể bị dọn sau thời gian retention | Lưu sự kiện nghiệp vụ ở nguồn lịch sử phù hợp |
+| Sending value as the string `"null"` | Consumers receive a text payload; cleaner does not treat it as a tombstone | Send a true null value |
+| Sending an empty value or JSON `null` | Record still has a payload and lacks tombstone semantics | Distinguish Kafka record-level null from JSON data |
+| Sending a tombstone with a null key | Cannot identify which key to delete | Always provide a non-null key |
+| Topic does not enable `cleanup.policy=compact` | Key-based compaction does not occur as expected | Check topic configuration |
+| Same key routed to multiple partitions | Per-partition compaction does not remove versions in other partitions | Use stable key-based partitioning |
+| Consumer misses the tombstone | Local state may retain deleted data | Catch up within tombstone retention or rebuild state |
+| Using tombstones as the sole audit history | Deletion markers can be cleaned after retention expires | Store business events in an appropriate historical source |
 
-Khi kiểm tra một lỗi xóa key, hãy xác minh lần lượt: key thực tế của record, value có null thật hay không, topic có bật compaction không, record nằm ở partition nào, consumer có đọc đến offset tombstone chưa và thời gian giữ tombstone có đủ cho consumer không.
+When troubleshooting a key deletion issue, verify in order: the record's actual key, whether the value is truly null, whether compaction is enabled on the topic, which partition the record landed in, whether the consumer has read up to the tombstone offset, and whether tombstone retention is long enough for the consumer.
 
-## 9. Tự kiểm tra cách hiểu
+## 9. Check your understanding
 
-1. Tombstone có cấu trúc thế nào? — Một record có key khác null và value null.
-2. Value là chuỗi "null" có phải tombstone không? — Không, đó là payload chứa ký tự.
-3. Tombstone có xóa dữ liệu trên đĩa ngay khi producer gửi không? — Không. Log cleaner thực hiện compaction bất đồng bộ.
-4. Compaction có hợp nhất cùng key trên tất cả partition của topic không? — Không. Compaction xử lý từng partition.
-5. Vì sao cần delete.retention.ms? — Để giữ dấu xóa đủ lâu cho consumer có cơ hội nhận và áp dụng nó.
-6. Tombstone có thay thế sự kiện CustomerDeleted trong lịch sử nghiệp vụ không? — Không. Tombstone phục vụ xóa trạng thái theo key trong compacted log; sự kiện nghiệp vụ có payload và ý nghĩa lịch sử riêng.
+1. What is the structure of a tombstone? — A record with a non-null key and a null value.
+2. Is a value of the string `"null"` a tombstone? — No, that is a payload containing characters.
+3. Does a tombstone delete data on disk as soon as the producer sends it? — No. The log cleaner performs compaction asynchronously.
+4. Does compaction merge the same key across all partitions of a topic? — No. Compaction processes each partition independently.
+5. Why is `delete.retention.ms` needed? — To keep the deletion marker long enough for consumers to receive and apply it.
+6. Does a tombstone replace a `CustomerDeleted` event in business history? — No. Tombstones serve key-based state deletion in a compacted log; business events carry payloads and distinct historical meaning.
 
-Khi dùng Kafka để lưu trạng thái mới nhất theo key, tombstone là tín hiệu quan trọng giúp cả log compacted và các consumer duy trì cùng một cách hiểu về việc một mục dữ liệu đã bị xóa. Hãy bảo đảm key được định tuyến ổn định, value null được giữ nguyên qua serializer, topic bật compaction và consumer xử lý dấu xóa trong khoảng thời gian cấu hình.
-
+When using Kafka to store latest state by key, a tombstone is a critical signal enabling both the compacted log and consumers to maintain a shared understanding that an entry has been deleted. Ensure keys are routed consistently, null values are preserved through serializers, compaction is enabled on the topic, and consumers process deletion markers within the configured retention window.

@@ -1,27 +1,27 @@
-# Đồng bộ context trước hoặc sau thao tác SQL ngoài cơ chế theo dõi thực thể
+# Synchronizing the Context Before or After SQL Outside Entity Tracking
 
-## 1. Vấn đề: database đã đổi nhưng entity trong Java chưa đổi
+## 1. The Problem: The Database Changed, But the Entity in Java Has Not
 
-Trong Hibernate ORM/Jakarta Persistence (JPA), phần lớn thao tác thông thường được thực hiện trên **managed entity**:
+In Hibernate ORM/Jakarta Persistence (JPA), most routine operations run through **managed entities**:
 
 ~~~java
 InventoryItem item = entityManager.find(InventoryItem.class, itemId);
 item.reserve(3);
 ~~~
 
-Khi entity được quản lý trong **persistence context**, Hibernate theo dõi trạng thái và phát sinh SQL UPDATE lúc `flush`. Người viết code không nhất thiết gọi SQL UPDATE trực tiếp.
+When an entity is managed in the **persistence context**, Hibernate tracks its state and emits SQL UPDATEs on `flush`. The application code does not necessarily call SQL UPDATE directly.
 
-Tuy nhiên, ứng dụng còn có thể thay đổi database bằng những con đường **ngoài cơ chế dirty checking từng entity**:
+However, an application can also modify the database through paths **outside per-entity dirty checking**:
 
 - `EntityManager.createNativeQuery(...).executeUpdate()`: native SQL UPDATE/DELETE/INSERT.
-- `Session.createNativeMutationQuery(...)` hoặc native-query API tương ứng trong Hibernate version.
-- `Session.doWork(...)` hoặc JDBC thuần.
-- `JdbcTemplate`/jOOQ/MyBatis chạy SQL trong ứng dụng.
-- Stored procedure, database trigger, FK `ON DELETE CASCADE`.
+- `Session.createNativeMutationQuery(...)` or the corresponding native-query API in your Hibernate version.
+- `Session.doWork(...)` or plain JDBC.
+- `JdbcTemplate`/jOOQ/MyBatis executing SQL in the application.
+- Stored procedures, database triggers, FK `ON DELETE CASCADE`.
 - JPQL/HQL **bulk** UPDATE/DELETE.
-- Một transaction khác hoặc hệ thống khác sửa cùng bản ghi.
+- Another transaction or another system modifying the same record.
 
-Sau những thao tác này, hai thế giới có thể khác nhau:
+After such operations, the two worlds can diverge:
 
 ~~~text
 Java / Hibernate Session
@@ -31,8 +31,8 @@ Java / Hibernate Session
     | InventoryItem#42.version=5   |
     +------------------------------+
                    |
-                   | native UPDATE trực tiếp,
-                   | không cập nhật managed object
+                   | direct native UPDATE,
+                   | does not update managed object
                    v
 Database transaction
     +------------------------------+
@@ -41,64 +41,64 @@ Database transaction
     +------------------------------+
 ~~~
 
-Hibernate không thể suy luận tùy ý mọi thay đổi dữ liệu do SQL ngoại lai gây ra rồi tự sửa tất cả Java objects đang managed. Vì vậy phải phân biệt hai hướng đồng bộ:
+Hibernate cannot arbitrarily infer every data change made by external SQL and automatically patch all managed Java objects. Therefore, distinguish two synchronization directions:
 
-1. **Trước khi chạy SQL ngoài cơ chế theo dõi thực thể:** cân nhắc `flush()` để đẩy những thay đổi pending trong persistence context xuống database, bảo đảm SQL kế tiếp đọc/ghi dựa trên trạng thái đã được ghi vào transaction.
-2. **Sau khi SQL đã thay đổi database:** cân nhắc `refresh()`, `clear()`, `detach()` hoặc context/transaction mới để không tiếp tục dùng trạng thái managed đã lỗi thời.
+1. **Before running SQL outside entity tracking:** consider `flush()` to push pending persistence-context changes to the database so subsequent SQL reads/writes against state already written in the transaction.
+2. **After SQL has modified the database:** consider `refresh()`, `clear()`, `detach()`, or a fresh context/transaction so stale managed state is not reused.
 
-**Nguyên tắc nhớ nhanh: `flush` là Java → database; `refresh` là database → một entity managed; `clear` làm persistence context ngừng quản lý tất cả entity hiện tại.** Ba thao tác không thay thế cho nhau.
+**Quick rule of thumb: `flush` is Java -> database; `refresh` is database -> one managed entity; `clear` stops the persistence context from managing all current entities.** These three operations are not interchangeable.
 
-Bài này nằm trong chương **SQL gốc** của module **Data Persistence Relational Access ORM Hibernate**, tập trung vào ranh giới giữa native/JDBC SQL và persistence context.
+This lesson belongs to the **Native SQL** chapter of the **Data Persistence Relational Access ORM Hibernate** module, focusing on the boundary between native/JDBC SQL and the persistence context.
 
-## 2. Ba tầng trạng thái cần phân biệt
+## 2. Three Layers of State to Distinguish
 
-### 2.1. Persistence context: first-level cache và identity map
+### 2.1. Persistence Context: First-Level Cache and Identity Map
 
-Persistence context nằm trong `EntityManager` hoặc Hibernate `Session`. Với cùng một entity type và identifier, thông thường nó giữ một managed instance trong context:
+The persistence context lives inside `EntityManager` or Hibernate `Session`. For a given entity type and identifier, it normally keeps one managed instance within the context:
 
 ~~~java
 InventoryItem first = entityManager.find(InventoryItem.class, 42L);
 InventoryItem second = entityManager.find(InventoryItem.class, 42L);
 
-System.out.println(first == second); // true trong cùng persistence context
+System.out.println(first == second); // true in the same persistence context
 ~~~
 
-Lần `find` thứ hai có thể lấy lại object đã quản lý mà không truy vấn database lần nữa. Đây là hành vi hữu ích cho identity, dirty checking và nhất quán graph nội bộ; nó cũng giải thích tại sao database đổi nhưng một entity đã nạp vẫn có thể giữ giá trị cũ.
+The second `find` can return the already-managed object without querying the database again. This is useful for identity, dirty checking, and internal graph consistency; it also explains why a loaded entity can keep old values after the database changes.
 
-Persistence context không phải một cơ chế tự động nhận mọi thay đổi database. Nó chỉ biết những thay đổi đi qua entity lifecycle hoặc những thao tác đồng bộ mà ứng dụng/provider thực hiện.
+The persistence context does not automatically detect every database change. It only knows about changes flowing through the entity lifecycle or synchronization calls made by the application/provider.
 
-### 2.2. Database transaction và SQL thực thi
+### 2.2. Database Transaction and Executed SQL
 
-Database quản lý các hàng, foreign keys, locks, isolation level, triggers và commit/rollback.
+The database manages rows, foreign keys, locks, isolation levels, triggers, and commit/rollback.
 
-Khi Hibernate gọi `flush()`, SQL pending được gửi đi trong transaction, nhưng **chưa có nghĩa đã commit**. Transaction khác có nhìn thấy thay đổi hay không còn phụ thuộc isolation/commit.
+When Hibernate calls `flush()`, pending SQL is sent within the transaction, but **that does not mean it has committed**. Whether another transaction sees those changes depends on isolation/commit.
 
-Ngược lại, khi native SQL UPDATE chạy trong **cùng transaction**, database đã thay đổi hàng theo câu SQL đó, nhưng persistence context có thể vẫn chứa entity state cũ.
+Conversely, when a native SQL UPDATE runs in the **same transaction**, the database has modified the row per that SQL statement, while the persistence context may still hold stale entity state.
 
-### 2.3. Second-level cache và query cache
+### 2.3. Second-Level Cache and Query Cache
 
-Ngoài first-level context, dự án có thể bật:
+Beyond the first-level context, a project may enable:
 
-- **Second-level cache (L2):** cache dữ liệu entity/collection giữa các Session.
-- **Query cache:** cache kết quả/truy vấn theo cơ chế Hibernate.
+- **Second-level cache (L2):** caches entity/collection data across Sessions.
+- **Query cache:** caches query results per Hibernate's caching mechanism.
 
-`entityManager.clear()` chỉ dọn **first-level persistence context hiện tại**, không mặc định xóa tất cả entry trong L2 hay query cache. Khi dữ liệu bị thay đổi bằng một JDBC client độc lập, stored procedure hoặc hệ thống ngoài ORM, cache dùng chung có thể cần chính sách invalidation riêng.
+`entityManager.clear()` clears only the **current first-level persistence context**; it does not automatically clear all entries in L2 or query caches. When data is altered by an independent JDBC client, stored procedure, or non-ORM system, shared caches may need a dedicated invalidation policy.
 
-### 2.4. Cùng một row có thể có nhiều “giá trị hiện tại”
+### 2.4. The Same Row Can Have Multiple “Current Values”
 
-| Nơi quan sát | Giá trị có thể thấy | Lý do |
+| Where Observed | Value Visible | Reason |
 |---|---|---|
-| Getter của managed entity | Snapshot/biến Java hiện tại | Entity đã được nạp trước native UPDATE |
-| `EntityManager.find` trong cùng context | Chính managed instance cũ | Identity map/L1 |
-| Native scalar SELECT trên cùng connection/transaction | Giá trị database sau SQL đã thực thi | SQL đọc trực tiếp DB |
-| `refresh(managedEntity)` | State DB phù hợp với transaction visibility | ORM nạp lại entity |
-| EntityManager/Session mới | State được DB/cache trả về theo transaction | Context mới, nhưng L2/cache policy vẫn quan trọng |
+| Managed entity getter | Current Java snapshot/field | Entity was loaded before native UPDATE |
+| `EntityManager.find` in same context | Same stale managed instance | Identity map/L1 |
+| Native scalar SELECT on same connection/transaction | Database value after SQL execution | SQL reads DB directly |
+| `refresh(managedEntity)` | DB state per transaction visibility | ORM reloads entity |
+| Fresh EntityManager/Session | State returned by DB/cache per transaction | New context, though L2/cache policy still matters |
 
-Không tự kết luận “getter của entity là sự thật cuối cùng trong database” sau khi vừa thực hiện một câu native SQL.
+Never conclude “the entity getter is the final truth in the database” right after running a native SQL statement.
 
-## 3. Ví dụ xuyên suốt: tồn kho và SQL cập nhật trực tiếp
+## 3. Running Example: Inventory and Direct SQL Updates
 
-Giả sử một bảng lưu tồn kho:
+Suppose a table stores inventory:
 
 ~~~sql
 CREATE TABLE inventory_items (
@@ -158,19 +158,19 @@ public class InventoryItem {
 }
 ~~~
 
-Trong ví dụ, hãy giả định ID `42` đã tồn tại và `available_quantity = 10`, `version = 3`.
+In the examples, assume ID `42` exists with `available_quantity = 10` and `version = 3`.
 
-### 3.1. Cập nhật bằng managed entity
+### 3.1. Updating via Managed Entity
 
 ~~~java
 InventoryItem item = entityManager.find(InventoryItem.class, 42L);
 item.restock(5);
 
-// Hibernate chưa bắt buộc gửi UPDATE ngay tại lời gọi restock().
+// Hibernate is not required to send UPDATE immediately during restock().
 entityManager.flush();
 ~~~
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 UPDATE inventory_items
@@ -180,9 +180,9 @@ WHERE id = 42
   AND version = 3;
 ~~~
 
-SQL chính xác phụ thuộc mapping/version/dialect. Với `@Version`, Hibernate thường dùng version trong điều kiện optimistic locking của entity-level update.
+Exact SQL depends on mapping/version/dialect. With `@Version`, Hibernate typically includes the version in the optimistic locking condition of entity-level updates.
 
-### 3.2. Cập nhật bằng native SQL
+### 3.2. Updating via Native SQL
 
 ~~~java
 int count = entityManager.createNativeQuery(
@@ -200,15 +200,15 @@ int count = entityManager.createNativeQuery(
 .executeUpdate();
 ~~~
 
-Câu SQL được database thực thi trực tiếp. Nó không gọi `item.restock()` và không tự sửa fields của một `InventoryItem` đang managed.
+The SQL runs directly on the database. It does not invoke `item.restock()` and does not automatically modify fields of a managed `InventoryItem`.
 
-SQL ví dụ có tăng version **tường minh** để những giao dịch optimistic locking khác không lặng lẽ ghi đè. Nhưng việc có tăng version hay không phải được thiết kế theo nghiệp vụ, không phải quy tắc tự động cho mọi native UPDATE.
+The example SQL increments `version` **explicitly** so other optimistic-locking transactions do not silently overwrite it. Whether to increment version must be designed per business rules; it is not automatic for arbitrary native UPDATEs.
 
-Nếu `count == 0`, có thể không tìm thấy bản ghi hoặc tồn kho không đủ; ứng dụng cần trả kết quả nghiệp vụ đúng và không giả định chắc chắn row đã được đổi.
+If `count == 0`, either the record does not exist or inventory is insufficient; the application must return the appropriate business outcome and never assume the row was definitely updated.
 
-## 4. Vấn đề A: chưa flush mà SQL cần đọc các thay đổi pending
+## 4. Problem A: Unflushed Context When SQL Needs to Read Pending Changes
 
-Xét một transaction thực hiện:
+Consider a transaction performing:
 
 ~~~java
 @Transactional
@@ -228,9 +228,9 @@ public BigDecimal updateAndReadTotal(Long itemId) {
 }
 ~~~
 
-Chỗ cần lưu ý: `item.restock(5)` thay đổi Java object. Việc Hibernate có flush tự động trước native SELECT hay không **phụ thuộc API, flush mode, synchronization information và phiên bản**. Không thể suy luận một câu native SELECT chắc chắn thấy state mới chỉ từ việc setter vừa chạy.
+Key detail: `item.restock(5)` mutates the Java object. Whether Hibernate auto-flushes before the native SELECT **depends on the API, flush mode, synchronization info, and version**. You cannot assume a native SELECT is guaranteed to see new state simply because the setter ran.
 
-### 4.1. Flush tường minh khi cần thứ tự chắc chắn
+### 4.1. Explicit Flush When Ordering Must Be Guaranteed
 
 ~~~java
 @Transactional
@@ -241,7 +241,7 @@ public int restockAndReadFromSql(Long itemId, int amount) {
 
     item.restock(amount);
 
-    // Đưa các thay đổi pending xuống DB trong transaction hiện tại.
+    // Push pending changes to the DB within the current transaction.
     entityManager.flush();
 
     Number quantity = (Number) entityManager.createNativeQuery(
@@ -253,50 +253,50 @@ public int restockAndReadFromSql(Long itemId, int amount) {
 }
 ~~~
 
-Đây là cách **diễn đạt rõ thứ tự**: thay đổi entity → flush → native SELECT.
+This **explicitly expresses the order**: modify entity -> flush -> native SELECT.
 
-Lưu ý:
-- `flush()` không commit.
-- `flush()` cần transaction phù hợp khi gửi thay đổi dữ liệu.
-- Nếu entity có constraint/optimistic-locking error, lỗi có thể xuất hiện ngay ở flush.
-- `flush()` có thể gửi **nhiều** SQL pending trong context, không chỉ SQL cho `item`.
-- Nếu native SQL sử dụng **connection/transaction khác**, flush trên context hiện tại không đảm bảo transaction khác nhìn thấy thay đổi chưa commit.
+Notes:
+- `flush()` does not commit.
+- `flush()` requires an appropriate active transaction when sending data modifications.
+- If an entity has constraint or optimistic-locking errors, the exception can surface right at flush.
+- `flush()` can send **all** pending SQL in the context, not only the SQL for `item`.
+- If the native SQL uses a **different connection/transaction**, flushing the current context does not ensure the other transaction sees uncommitted changes.
 
-### 4.2. Timeline khi SQL cần phụ thuộc pending entity changes
+### 4.2. Timeline When SQL Depends on Pending Entity Changes
 
 ~~~text
 T0: DB quantity = 10
 T1: em.find(Item#42)                Java quantity = 10
-T2: item.restock(5)                Java quantity = 15; DB vẫn có thể = 10
-T3: em.flush()                     UPDATE thực thi; DB trong transaction = 15
-T4: native SELECT quantity         thấy 15 trên cùng transaction/connection
-T5: transaction commit             dữ liệu được xác nhận bền vững
+T2: item.restock(5)                Java quantity = 15; DB may still = 10
+T3: em.flush()                     UPDATE executes; DB in transaction = 15
+T4: native SELECT quantity         sees 15 on same transaction/connection
+T5: transaction commit             changes durably committed
 ~~~
 
-Nếu bỏ T3, auto-flush có thể xảy ra hoặc không tùy cơ chế. Khi correctness phụ thuộc SQL thấy dữ liệu mới, yêu cầu explicit flush hoặc cấu hình synchronization được xác nhận qua test.
+If T3 is omitted, auto-flush may or may not happen depending on the mechanism. Whenever correctness requires SQL to see fresh changes, mandate an explicit flush or synchronization verified by tests.
 
-### 4.3. Auto-flush qua EntityManager và Hibernate Session khác nhau thế nào?
+### 4.3. How Does Auto-Flush Differ Between `EntityManager` and Hibernate `Session`?
 
-Với `FlushModeType.AUTO`, JPA yêu cầu các thay đổi ảnh hưởng kết quả query được phản ánh phù hợp trước khi query thực thi, nhưng provider được chọn cách đảm bảo.
+With `FlushModeType.AUTO`, JPA requires changes affecting query results to be appropriately reflected before the query executes, though the provider chooses how to ensure it.
 
-Hibernate có sự khác biệt theo API/version:
-- Native SQL chạy qua **JPA EntityManager** trong chế độ AUTO thường kích hoạt flush trước query theo cách tích hợp của Hibernate.
-- Native SQL chạy qua **Hibernate Session** có thể không tự flush nếu Hibernate chưa biết query phụ thuộc vào bảng nào và chưa có synchronization information.
-- `COMMIT`, `MANUAL` hoặc các flush modes khác làm thay đổi thời điểm flush và có thể dẫn đến kết quả query cũ nếu lập trình viên giả định AUTO.
-- Hibernate cung cấp native-query synchronization APIs để khai báo query spaces/entities cho một số đường thực thi.
+Hibernate exhibits API/version differences:
+- Native SQL run via **JPA `EntityManager`** in `AUTO` mode often triggers a pre-query flush through Hibernate's JPA integration.
+- Native SQL run via **Hibernate `Session`** may not auto-flush if Hibernate does not know which tables the query depends on and lacks synchronization metadata.
+- `COMMIT`, `MANUAL`, or other flush modes alter flush timing and can yield stale query results if developers assume `AUTO`.
+- Hibernate offers native-query synchronization APIs to declare query spaces/entities for certain execution paths.
 
-Vì vậy, thay vì học thuộc “native SQL luôn auto-flush” hoặc “native SQL không bao giờ auto-flush”, hãy **kiểm tra đúng phiên bản/API/flush mode** và dùng `flush()` tường minh khi thứ tự là điều kiện correctness.
+Therefore, rather than memorizing “native SQL always auto-flushes” or “native SQL never auto-flushes,” **check your exact version/API/flush mode** and call `flush()` explicitly whenever ordering is a correctness requirement.
 
-## 5. Vấn đề B: native UPDATE xong nhưng entity vẫn stale
+## 5. Problem B: Entity Remains Stale After Native UPDATE
 
-Xét đoạn sau trong cùng persistence context:
+Consider the following in the same persistence context:
 
 ~~~java
 InventoryItem item = entityManager.find(
     InventoryItem.class, 42L
 );
 
-int before = item.getAvailableQuantity();  // Ví dụ: 10
+int before = item.getAvailableQuantity();  // Example: 10
 
 entityManager.createNativeQuery(
     """
@@ -312,42 +312,42 @@ entityManager.createNativeQuery(
 int after = item.getAvailableQuantity();
 ~~~
 
-**Không được mặc định `after == 8`.** Getter có thể vẫn trả `10` vì native UPDATE không đi qua setter/dirty checking của Java object đã nạp. Kể cả một `find(InventoryItem.class, 42L)` nữa trong cùng context có thể trả chính instance ấy.
+**Never assume `after == 8`.** The getter can still return `10` because native UPDATE bypasses setters/dirty checking on the loaded Java object. Even another `find(InventoryItem.class, 42L)` in the same context can return that same instance.
 
-### 5.1. refresh đúng một managed entity
+### 5.1. Refreshing a Single Managed Entity
 
 ~~~java
 entityManager.refresh(item);
 
-int quantity = item.getAvailableQuantity(); // Dựa trên state được nạp lại.
+int quantity = item.getAvailableQuantity(); // Based on reloaded state.
 long version = item.getVersion();
 ~~~
 
-`refresh` yêu cầu entity còn managed và row vẫn tồn tại/được nhìn thấy theo transaction isolation. Nó tải lại state từ database và cập nhật object. Nhưng chú ý:
+`refresh` requires the entity to still be managed and the row to still exist/be visible under transaction isolation. It reloads state from the database and updates the object. Note:
 
-- Những thay đổi Java **chưa flush** trên entity được refresh có thể bị **ghi đè**.
-- Nếu row đã bị xóa ngoài ORM, refresh có thể ném exception.
-- Nếu một transaction khác sửa dữ liệu nhưng isolation hiện tại giữ snapshot cũ, refresh **không bảo đảm** thấy mọi thay đổi vừa được transaction khác commit.
-- Refresh một entity không mặc định cập nhật mọi DTO, mọi object khác hoặc mọi collection cache độc lập.
+- **Unflushed** Java changes on the refreshed entity can be **overwritten**.
+- If the row was deleted outside the ORM, `refresh` may throw an exception.
+- If another transaction modified data while current isolation preserves an old snapshot, `refresh` is **not guaranteed** to see commits from the other transaction.
+- Refreshing one entity does not automatically update DTOs, other objects, or independent collection caches.
 
-### 5.2. Timeline khi SQL thay đổi DB sau khi entity đã load
+### 5.2. Timeline When SQL Modifies the DB After an Entity Was Loaded
 
 ~~~text
 T0: DB quantity = 10, version = 3
 T1: em.find(Item#42)              managed Item quantity=10, version=3
 T2: native UPDATE -2, version+1   DB quantity=8, version=4
-T3: item.getAvailableQuantity()   có thể vẫn =10 (stale)
+T3: item.getAvailableQuantity()   may still =10 (stale)
 T4: em.refresh(item)              managed Item quantity=8, version=4
 T5: item.getAvailableQuantity()   8
-T6: commit                        chấp nhận thay đổi DB trong transaction
+T6: commit                        commits DB changes in transaction
 ~~~
 
-### 5.3. clear toàn context khi có nhiều entity bị ảnh hưởng
+### 5.3. Clearing the Whole Context When Many Entities Are Affected
 
-Nếu native SQL sửa hàng nghìn rows, refresh từng entity không thực tế. Có thể chọn context boundary:
+If native SQL modifies thousands of rows, refreshing each entity individually is impractical. You can use context boundaries:
 
 ~~~java
-entityManager.flush(); // Nếu có các thay đổi managed cần giữ.
+entityManager.flush(); // If there are managed changes to preserve.
 int affected = entityManager.createNativeQuery(
     "update inventory_items set available_quantity = 0 where id in (?,?,?)"
 )
@@ -362,11 +362,11 @@ InventoryItem reloaded =
     entityManager.find(InventoryItem.class, 101L);
 ~~~
 
-Sau `clear()`, tất cả managed entities trước đó trở thành **detached**. Bất kỳ reference Java đang giữ tới object cũ không tự cập nhật; cần dùng object được load lại.
+After `clear()`, all previously managed entities become **detached**. Any Java references held to old objects do not update automatically; you must use the newly loaded instances.
 
-`clear()` có phạm vi rất rộng: không chỉ detach những item vừa cập nhật. Nếu có thay đổi chưa flush cần giữ, clear có thể khiến thay đổi không được persisted. Thiết kế service nên tách ranh giới transaction/context thay vì gọi clear tùy tiện trong một nghiệp vụ dài.
+`clear()` has a very wide blast radius: it detaches not only the items just updated. If there are unflushed changes to keep, clearing can prevent them from being persisted. Service designs should separate transaction/context boundaries rather than calling `clear` arbitrarily inside a long business flow.
 
-### 5.4. detach một entity riêng lẻ
+### 5.4. Detaching a Single Entity
 
 ~~~java
 entityManager.detach(item);
@@ -375,27 +375,27 @@ InventoryItem fresh =
     entityManager.find(InventoryItem.class, item.getId());
 ~~~
 
-`detach()` chỉ đưa entity cụ thể ra khỏi persistence context (với các tác động cascade detach nếu mapping có). Nó **không** tự cập nhật object cũ. Trong một context khác hoặc dưới cache configuration cụ thể, `find` có thể đi qua L2 cache; nếu cập nhật ngoài Hibernate, cần cân nhắc invalidation của L2.
+`detach()` removes only that specific entity from the persistence context (plus cascade-detach if mapped). It does **not** update the old object. Under another context or specific cache configuration, `find` may hit the L2 cache; if updated outside Hibernate, consider L2 invalidation.
 
-## 6. Bộ công cụ đồng bộ: flush, refresh, clear, detach
+## 6. Synchronization Toolkit: `flush`, `refresh`, `clear`, `detach`
 
-| Công cụ | Hướng tác động | Khi nào nên dùng | Điều KHÔNG làm |
+| Tool | Direction of Effect | When to Use | What It Does NOT Do |
 |---|---|---|---|
-| `entityManager.flush()` | Managed changes → DB trong transaction | Trước SQL cần đọc/ghi dựa trên pending changes | Không commit, không reload managed objects |
-| `entityManager.refresh(entity)` | DB → entity managed | Sau native update/trigger, cần state mới của một entity | Không refresh toàn context, có thể mất local pending changes |
-| `entityManager.clear()` | Detach mọi managed entity khỏi L1 | Sau bulk/native SQL ảnh hưởng nhiều row, muốn bắt đầu đọc lại | Không commit, không xóa L2; có thể bỏ pending changes |
-| `entityManager.detach(entity)` | Detach một object | Muốn ngừng quản lý một entity và load lại sau | Không sửa database, không reload object cũ |
-| Đóng context và mở context mới | Chấm dứt identity map cũ | Ranh giới use case/transaction rõ ràng | Không tự làm L2 cache luôn mới |
-| L2/query cache eviction | Xóa cache dùng chung có chọn lọc | Dữ liệu bị sửa bên ngoài Hibernate cache tracking | Không thay state managed trong L1 đang mở |
+| `entityManager.flush()` | Managed changes -> DB in transaction | Before SQL that must read/write based on pending changes | Does not commit, does not reload managed objects |
+| `entityManager.refresh(entity)` | DB -> one managed entity | After native update/trigger when fresh state of one entity is needed | Does not refresh whole context; may overwrite local pending changes |
+| `entityManager.clear()` | Detach all managed entities from L1 | After bulk/native SQL affecting many rows, to start reading fresh | Does not commit, does not clear L2; may discard pending changes |
+| `entityManager.detach(entity)` | Detach one object | Stop managing a single entity and reload later | Does not modify database, does not reload old object |
+| Close context and open a new one | End old identity map | Clear use-case/transaction boundaries | Does not automatically make L2 cache fresh |
+| L2/query cache eviction | Selectively clear shared caches | Data modified outside Hibernate cache tracking | Does not change managed state in open L1 contexts |
 
-**Không dùng `refresh` khi muốn “flush”. Không dùng `flush` khi muốn “reload”. Không dùng `clear` như một lệnh commit.**
+**Do not call `refresh` when you mean “flush.” Do not call `flush` when you mean “reload.” Do not treat `clear` like a commit.**
 
-### 6.1. Quy tắc thứ tự phổ biến
+### 6.1. Common Ordering Rule
 
-Khi kết hợp entity update và native SQL trong **cùng transaction**:
+When combining entity updates and native SQL in the **same transaction**:
 
 ~~~text
-[Managed changes cần giữ]
+[Managed changes to keep]
            |
            v
        em.flush()
@@ -405,26 +405,27 @@ Khi kết hợp entity update và native SQL trong **cùng transaction**:
            |
            v
      +-----------------+
-     | Cần entity mới? |
+     | Need fresh      |
+     | entities?       |
      +-----------------+
          |         |
-    một entity     nhiều entity / bulk
+    one entity    many entities / bulk
          |         |
          v         v
    em.refresh(x)  em.clear()
          |         |
          v         v
-    dùng x mới   load lại khi cần
+    use fresh x   reload as needed
            |
            v
-  Commit/rollback theo transaction manager
+  Commit/rollback via transaction manager
 ~~~
 
-Không phải mọi query cần cả ba thao tác. Nếu code chỉ chạy native SELECT trên database chưa có pending changes, không cần `clear`. Nếu sau native UPDATE không tiếp tục dùng entity trong context cũ, có thể kết thúc transaction/context ngay thay vì refresh dư thừa.
+Not every query needs all three steps. If code only executes a native SELECT on a database with no pending changes, `clear` is unnecessary. If after a native UPDATE no old context entities are used further, end the transaction/context normally instead of doing redundant refreshes.
 
-## 7. Một service thực tế: kiểm tra lượng cập nhật và nạp lại
+## 7. A Practical Service: Checking Update Count and Reloading
 
-Ví dụ method Spring-managed, với một SQL giảm tồn kho có điều kiện:
+Spring-managed method example with a conditional inventory-decrement SQL statement:
 
 ~~~java
 package com.example.inventory;
@@ -446,8 +447,8 @@ public class InventoryService {
             throw new IllegalArgumentException("quantity must be > 0");
         }
 
-        // Nếu context có pending changes mà native SQL phụ thuộc,
-        // đảm bảo DB trong transaction hiện tại thấy chúng trước.
+        // If the context has pending changes that native SQL depends on,
+        // ensure the DB in the current transaction sees them first.
         em.flush();
 
         int affected = em.createNativeQuery(
@@ -465,17 +466,17 @@ public class InventoryService {
         .executeUpdate();
 
         if (affected != 1) {
-            // Có thể không tồn tại item hoặc không đủ tồn kho.
-            // Service phải chọn exception/result đúng contract nghiệp vụ.
+            // Item may not exist or inventory may be insufficient.
+            // Service must throw/return per the business contract.
             throw new IllegalStateException(
                 "Item not found or insufficient inventory"
             );
         }
 
-        // Đã cập nhật DB nhưng có thể có InventoryItem managed stale.
-        // Nếu service này không cần giữ bất kỳ managed state hiện có,
-        // có thể chọn clear. Trong service khác có nhiều state pending,
-        // không nên clear mù quáng.
+        // DB updated, though managed InventoryItem may be stale.
+        // If this service does not need to keep existing managed state,
+        // it may clear. In another service with pending state,
+        // do not clear blindly.
         em.clear();
 
         return affected;
@@ -483,13 +484,13 @@ public class InventoryService {
 }
 ~~~
 
-Ví dụ làm rõ **semantics**, không phải nguyên tắc rằng service nào cũng nên `flush() + clear()`. `flush()` có thể là overhead dư thừa nếu transaction chỉ thực hiện đúng một native UPDATE. `clear()` có thể làm hỏng một unit of work lớn nếu caller đã tạo/sửa nhiều managed entities còn dùng sau đó.
+This example clarifies **semantics**, not a rule that every service should `flush() + clear()`. `flush()` may be unnecessary overhead if the transaction only runs one native UPDATE. `clear()` can break a larger unit of work if the caller created/modified managed entities still needed afterward.
 
-Đặc biệt, trong Spring, transaction `@Transactional` có thể tham gia transaction bên ngoài. Một repository/service gọi `clear()` ảnh hưởng cả persistence context được chia sẻ trong transaction ấy. Vì vậy cần **quyết định phạm vi giao dịch và ownership context**, không chỉ lắp hai lệnh vào tất cả method.
+Especially in Spring, a `@Transactional` method can join an outer transaction. A repository/service calling `clear()` affects the shared persistence context for that entire transaction. Therefore, **design transaction scope and context ownership**, rather than pasting those two calls into every method.
 
-### 7.1. Chỉ refresh một Item đã load
+### 7.1. Refreshing Only a Single Loaded Item
 
-Nếu caller cần tiếp tục dùng object cụ thể:
+If the caller needs to keep using a specific object:
 
 ~~~java
 @Transactional
@@ -499,7 +500,7 @@ public InventoryItem reserveAndRead(Long itemId, int quantity) {
         throw new IllegalArgumentException("Item not found");
     }
 
-    em.flush();  // Nếu có pending entity changes cần đồng bộ.
+    em.flush();  // If there are pending entity changes to synchronize.
 
     int affected = em.createNativeQuery(
         """
@@ -518,16 +519,16 @@ public InventoryItem reserveAndRead(Long itemId, int quantity) {
         throw new IllegalStateException("Insufficient inventory");
     }
 
-    em.refresh(item);  // Nạp lại quantity và version.
+    em.refresh(item);  // Reload quantity and version.
     return item;
 }
 ~~~
 
-Nếu entity có local changes chưa flush **sau** khi native UPDATE mà `refresh` được gọi, những thay đổi đó có thể bị mất. Quy trình an toàn là không trộn sửa entity và SQL trực tiếp lên cùng row nếu chưa định nghĩa rõ thứ tự và conflict behavior.
+If the entity has unflushed local changes made **after** the native UPDATE and `refresh` is called, those changes can be lost. The safe rule is not mixing entity mutations and direct SQL on the same row unless ordering and conflict behavior are explicitly defined.
 
-### 7.2. Read response sau khi kết thúc transaction
+### 7.2. Returning a Read Response After the Transaction Ends
 
-Không nên trả một managed entity trực tiếp ra ngoài chỉ để biến thành JSON nếu có lazy associations, graph quá lớn hoặc trạng thái entity không phải contract API. Có thể chuyển thành DTO ngay trong transaction:
+Do not return a managed entity directly just to serialize it to JSON when lazy associations, oversized graphs, or entity state do not match the API contract. Convert to a DTO inside the transaction:
 
 ~~~java
 public record InventoryView(
@@ -538,7 +539,7 @@ public record InventoryView(
 
 @Transactional
 public InventoryView reserveAndView(Long itemId, int quantity) {
-    // Giả định reserveAndRead đã được triển khai trong cùng transaction.
+    // Assumes reserveAndRead runs within the same transaction.
     InventoryItem item = reserveAndRead(itemId, quantity);
 
     return new InventoryView(
@@ -549,12 +550,13 @@ public InventoryView reserveAndView(Long itemId, int quantity) {
 }
 ~~~
 
-Nếu các method ở cùng một Spring bean và dùng self-invocation, `@Transactional` trên method được gọi nội bộ có thể không được proxy intercept; trong ví dụ, method gọi ngoài phải thực sự mở transaction. Không nhân đôi SQL chỉ để đưa dữ liệu về response; chọn boundary phù hợp.
-+## 8. Native SELECT: khi dữ liệu SQL khác trạng thái pending hoặc L1
+When methods reside in the same Spring bean using self-invocation, `@Transactional` on the inner method is typically not intercepted by the proxy; in the example, the outer entry point must actually open the transaction. Do not duplicate SQL just to build a response; choose clean boundaries.
 
-Native SQL không chỉ là UPDATE/DELETE. Ngay cả một SELECT cũng có thể làm lộ sự khác nhau giữa persistence context và database.
+## 8. Native SELECT: When SQL Data Differs from Pending State or L1
 
-### 8.1. SELECT scalar đi thẳng đến database
+Native SQL is not limited to UPDATE/DELETE. Even a SELECT can expose divergence between the persistence context and the database.
+
+### 8.1. Scalar SELECT Goes Directly to the Database
 
 ~~~java
 InventoryItem item = em.find(InventoryItem.class, itemId);
@@ -566,9 +568,9 @@ Number dbQuantity = (Number) em.createNativeQuery(
  .getSingleResult();
 ~~~
 
-`dbQuantity` được lấy từ SQL query, còn `item.getAvailableQuantity()` được lấy từ Java object. Nếu không có flush trước SELECT và API không auto-flush theo điều kiện, kết quả hai bên có thể khác.
+`dbQuantity` comes from the SQL query, while `item.getAvailableQuantity()` comes from the Java object. Without flushing before the SELECT and when the API does not auto-flush under those conditions, the two values can differ.
 
-Giải pháp nếu SELECT phải dựa trên entity changes:
+Fix if SELECT must observe entity changes:
 
 ~~~java
 em.flush();
@@ -579,11 +581,11 @@ Number dbQuantity = (Number) em.createNativeQuery(
  .getSingleResult();
 ~~~
 
-Không nên ép `clear()` trước SELECT để “cho chắc”: nếu context còn changes chưa flush, clear có thể làm mất chúng. Trình tự flush trước, và chỉ clear khi thực sự cần loại bỏ state managed cũ.
+Do not force `clear()` before a SELECT “just to be safe”: if the context holds unflushed changes, `clear` can discard them. Flush first, and clear only when stale managed state genuinely needs to be discarded.
 
-### 8.2. Native query trả entity cũng có thể dùng instance đã managed
+### 8.2. Native Queries Returning Entities Can Still Reuse Managed Instances
 
-Ví dụ:
+Example:
 
 ~~~java
 InventoryItem item = em.find(InventoryItem.class, itemId);
@@ -600,30 +602,30 @@ InventoryItem queried = (InventoryItem) em.createNativeQuery(
  .getSingleResult();
 ~~~
 
-Khi query result được map thành entity và persistence context đã có entity cùng identity, Hibernate có thể trả chính managed instance hiện hữu:
+When the query result is mapped as an entity and the persistence context already holds an entity with that identity, Hibernate may return the existing managed instance:
 
 ~~~java
-System.out.println(queried == item); // Có thể là true.
+System.out.println(queried == item); // Can be true.
 ~~~
 
-Đừng cho rằng việc native SELECT trả `InventoryItem.class` chắc chắn cập nhật fields cũ của `item`. Đó vẫn là entity result, chịu identity map và state handling của ORM.
+Do not assume a native SELECT returning `InventoryItem.class` refreshes old fields on `item`. It is still an entity result subject to the ORM identity map and state handling.
 
-Nếu muốn dữ liệu mới từ DB:
-- `em.refresh(item)` khi entity còn tồn tại và cần tiếp tục dùng chính instance.
-- `em.clear()` và query/find lại khi chấp nhận detach tất cả.
-- Scalar/DTO projection riêng nếu chỉ cần giá trị đọc, không cần entity managed.
+To get fresh data from the DB:
+- `em.refresh(item)` when the entity still exists and you need to keep using the same instance.
+- `em.clear()` and re-query/`find` when detaching everything is acceptable.
+- A separate scalar/DTO projection if you only need read values rather than managed entities.
 
-### 8.3. DTO/scalar đọc trực tiếp không tự đồng bộ managed object
+### 8.3. Direct DTO/Scalar Reads Do Not Synchronize Managed Objects
 
-Giả sử native scalar SELECT đã trả 99, còn `item.getAvailableQuantity()` vẫn 10. Điều này không mâu thuẫn: một bên đến từ database, bên kia là managed Java state. Việc convert kết quả scalar thành DTO không tác động lên `item`.
+Suppose a native scalar SELECT returns `99`, while `item.getAvailableQuantity()` is still `10`. There is no contradiction: one comes from the database, the other is managed Java state. Converting scalar results into a DTO does not touch `item`.
 
-Không dùng “cùng transaction” làm lý do khẳng định hai object view phải tự cập nhật; transaction chỉ xác định phạm vi atomicity/isolation ở DB, không đồng bộ state trong bộ nhớ Java.
+Do not cite “same transaction” as proof that two in-memory object views automatically synchronize; a transaction defines DB atomicity/isolation, not Java memory synchronization.
 
-## 9. Hibernate Session và NativeQuery synchronization
+## 9. Hibernate `Session` and `NativeQuery` Synchronization
 
-Hibernate có cơ chế **query spaces** (bảng hoặc vùng dữ liệu query phụ thuộc) để xác định sự liên quan giữa pending entity updates và native SQL query. Khi biết query liên quan tới entity/bảng nào, Hibernate có thể quyết định auto-flush và xử lý một số khía cạnh cache synchronization phù hợp.
+Hibernate uses **query spaces** (tables or data regions a query depends on) to determine overlap between pending entity updates and native SQL queries. Knowing which entities/tables a query touches allows Hibernate to trigger auto-flush and handle certain cache synchronization aspects.
 
-### 9.1. Native SELECT qua Hibernate Session
+### 9.1. Native SELECT via Hibernate `Session`
 
 ~~~java
 import org.hibernate.Session;
@@ -638,13 +640,13 @@ NativeQuery<?> query = session.createNativeQuery(
 Object count = query.getSingleResult();
 ~~~
 
-Đây là API Hibernate native; kết quả scalar có thể là Number/Long/BigInteger tùy driver/provider/mapping. Không cast cứng khi chưa biết kiểu thực tế.
+This is the native Hibernate API; scalar results can be `Number`/`Long`/`BigInteger` depending on driver/provider/mapping. Do not hard-cast without knowing the runtime type.
 
-Với Hibernate Session, việc native query có tự flush pending changes dưới AUTO hay không liên quan tới synchronization metadata và hành vi của version. Không suy luận giống hệt đường thực thi qua EntityManager.
+With Hibernate `Session`, whether a native query auto-flushes pending changes under `AUTO` mode depends on synchronization metadata and version behavior. Do not assume identical behavior to the `EntityManager` execution path.
 
-### 9.2. addSynchronizedEntityClass()
+### 9.2. `addSynchronizedEntityClass()`
 
-Khi query tham chiếu bảng của entity cụ thể:
+When a query references a specific entity's table:
 
 ~~~java
 NativeQuery<?> query = session.createNativeQuery(
@@ -656,13 +658,13 @@ query.addSynchronizedEntityClass(InventoryItem.class);
 Number count = (Number) query.getSingleResult();
 ~~~
 
-`addSynchronizedEntityClass(InventoryItem.class)` thông báo dependency của native query tới entity mapping tương ứng. Hibernate có thể dùng thông tin này cho auto-flush checking và query-cache synchronization/invalidation theo contract phiên bản.
+`addSynchronizedEntityClass(InventoryItem.class)` declares the native query's dependency on that entity's mapping. Hibernate can use this information for auto-flush checks and query-cache synchronization/invalidation per the version's contract.
 
-Nếu query phụ thuộc nhiều bảng/entity, khai báo đầy đủ những vùng dữ liệu có liên quan; chỉ khai báo một entity không thể mô tả một query đọc join sang nhiều bảng khác.
+If a query depends on multiple tables/entities, declare all relevant data spaces; declaring only one entity does not describe a query joining across several other tables.
 
-### 9.3. addSynchronizedQuerySpace()
+### 9.3. `addSynchronizedQuerySpace()`
 
-Khi cần khai báo tên query space/bảng:
+When specifying a query space/table name directly:
 
 ~~~java
 NativeQuery<?> query = session.createNativeQuery(
@@ -674,36 +676,36 @@ query.addSynchronizedQuerySpace("inventory_items");
 Number count = (Number) query.getSingleResult();
 ~~~
 
-Tên query space liên quan mapping và bảng thực tế; phải kiểm tra đúng version và cách naming/schema được sử dụng. Đừng ghép một tên không tồn tại rồi nghĩ Hibernate tự hiểu tất cả câu SQL.
+Query space names correspond to mappings and physical tables; verify the exact Hibernate version and naming/schema conventions in use. Never pass a nonexistent name assuming Hibernate inspects all SQL automatically.
 
-### 9.4. Cơ chế này KHÔNG làm gì?
+### 9.4. What Does This Mechanism NOT Do?
 
-Dù query có được khai báo synchronized query spaces, **nó không có nghĩa Hibernate tự phân tích từng giá trị đã bị native UPDATE thay đổi và cập nhật managed InventoryItem objects**.
+Even when synchronized query spaces are declared on a query, **it does not mean Hibernate inspects every value changed by a native UPDATE and patches managed `InventoryItem` objects**.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Trước native query:** synchronization metadata có thể làm Hibernate flush pending changes liên quan.
-- **Sau native DML:** persistence context vẫn có thể giữ state cũ; phải refresh/clear/context boundary tùy tình huống.
+- **Before a native query:** synchronization metadata can prompt Hibernate to flush related pending changes.
+- **After native DML:** the persistence context can still hold stale state; use `refresh`, `clear`, or context boundaries as appropriate.
 
-Query-space registration không thay thế `refresh`, `clear` hoặc chính sách cache khi thay đổi dữ liệu từ hệ thống bên ngoài không đi qua ORM.
+Query-space registration does not replace `refresh`, `clear`, or caching policies when data changes externally outside the ORM.
 
-### 9.5. Explicit flush vẫn hữu ích ở ranh giới cần tính đúng đắn
+### 9.5. Explicit Flush Remains Valuable at Correctness Boundaries
 
-Nếu một nghiệp vụ kết hợp entity update và SQL có dependency phức tạp, explicit `em.flush()` trước native SQL thường dễ hiểu, rõ contract và ít phụ thuộc chi tiết AUTO flush. Đổi lại, nó có thể gửi nhiều SQL sớm hơn và ảnh hưởng batching. Không lạm dụng flush trên từng entity/iteration nếu không cần.
+If a business operation mixes entity updates and SQL with complex dependencies, an explicit `em.flush()` before native SQL is usually clearer, self-documenting, and less reliant on `AUTO` flush subtleties. Trade-off: it may send SQL earlier and affect batching. Avoid calling flush needlessly after every setter or loop iteration.
 
-### 9.6. @Synchronize và entity ánh xạ tới view/subselect
+### 9.6. `@Synchronize` and Entities Mapped to Views/Subselects
 
-Hibernate có extension `@Synchronize` cho một số entity mapping (ví dụ entity đọc từ `@Subselect`) để khai báo các bảng cơ sở mà entity phụ thuộc nhằm hỗ trợ flush synchronization. Đây là cơ chế ở mức mapping, không đồng nghĩa `NativeQuery.addSynchronizedEntityClass` ở từng câu query.
+Hibernate has the `@Synchronize` extension for certain entity mappings (such as entities reading from `@Subselect`) to list underlying tables that the entity depends on for flush synchronization. That is a mapping-level mechanism, distinct from per-query `NativeQuery.addSynchronizedEntityClass`.
 
-Nếu đã có một entity ánh xạ tới subselect/view, cần đối chiếu Hibernate documentation và xác nhận bảng được đồng bộ phù hợp. Đừng thêm annotation mà không xác định chính xác những bảng mà view/subselect đọc.
+If an entity maps to a subselect/view, consult Hibernate documentation and ensure the synchronized tables match accurately. Never add the annotation without verifying every table read by the view/subselect.
 
-## 10. JDBC thuần, JdbcTemplate và Session.doWork
+## 10. Plain JDBC, `JdbcTemplate`, and `Session.doWork`
 
-Khi SQL chạy ngoài `EntityManager.createNativeQuery`, các vấn đề về connection và transaction còn quan trọng hơn.
+When SQL runs outside `EntityManager.createNativeQuery`, connection and transaction ownership become even more critical.
 
-### 10.1. Thực thi JDBC bằng connection của Session
+### 10.1. Running JDBC on the Session's Connection
 
-Hibernate hỗ trợ `Session.doWork` để thực hiện JDBC work trên connection liên quan đến Session:
+Hibernate provides `Session.doWork` to execute JDBC work on the connection associated with the Session:
 
 ~~~java
 import java.sql.PreparedStatement;
@@ -711,7 +713,7 @@ import org.hibernate.Session;
 
 Session session = em.unwrap(Session.class);
 
-em.flush(); // Nếu JDBC SQL phụ thuộc pending entity state.
+em.flush(); // If JDBC SQL depends on pending entity state.
 
 session.doWork(connection -> {
     try (PreparedStatement ps = connection.prepareStatement(
@@ -727,16 +729,16 @@ session.doWork(connection -> {
     }
 });
 
-em.refresh(item); // Nếu item là managed entity cần state mới.
+em.refresh(item); // If item is a managed entity needing fresh state.
 ~~~
 
-Ví dụ giả định `item` đã được load và vẫn là managed entity cùng row, còn connection tham gia đúng transaction của Session.
+The example assumes `item` is already loaded and still managed for the same row, and the connection participates in the Session's transaction.
 
-**Đừng gọi `connection.commit()`, `rollback()` hoặc `close()` bên trong `doWork` khi connection thuộc lifecycle do Hibernate/transaction manager quản lý.** Để transaction manager xử lý ranh giới commit/rollback; chỉ đóng JDBC resources mà code tự tạo như PreparedStatement/ResultSet.
+**Never call `connection.commit()`, `rollback()`, or `close()` inside `doWork` when the connection lifecycle is owned by Hibernate or the transaction manager.** Let the transaction manager control commit/rollback boundaries; close only JDBC resources created by your code such as `PreparedStatement`/`ResultSet`.
 
-### 10.2. Dùng JdbcTemplate trong Spring
+### 10.2. Using `JdbcTemplate` in Spring
 
-Một Spring service có thể đồng thời dùng JPA EntityManager và JdbcTemplate:
+A Spring service may use both JPA `EntityManager` and `JdbcTemplate`:
 
 ~~~java
 @Service
@@ -755,7 +757,7 @@ public class InventoryAdjustmentService {
     public void adjust(Long id, int delta) {
         InventoryItem item = em.find(InventoryItem.class, id);
 
-        em.flush(); // Nếu có pending JPA changes cần JDBC thấy.
+        em.flush(); // If there are pending JPA changes that JDBC must see.
 
         int updated = jdbcTemplate.update(
             """
@@ -776,32 +778,32 @@ public class InventoryAdjustmentService {
 }
 ~~~
 
-Code minh họa giả định `JdbcTemplate` và JPA tham gia **cùng** transaction/connection resource theo cấu hình Spring của ứng dụng. Điều đó không tự được bảo đảm chỉ vì method có `@Transactional`: cần kiểm tra transaction manager, DataSource, routing, XA/JTA hay resource-local setup thực tế.
+This snippet assumes `JdbcTemplate` and JPA share **the same** transaction/connection resource under the application's Spring configuration. That is not guaranteed solely by `@Transactional`: verify the transaction manager, `DataSource`, routing, and XA/JTA vs. resource-local setup.
 
-Nếu JdbcTemplate dùng một DataSource khác/connection độc lập, flush của EntityManager có thể không hiển thị với JDBC transaction đó trước commit. Và hai thao tác có thể không commit/rollback cùng nhau.
+If `JdbcTemplate` uses a different `DataSource` or independent connection, `EntityManager` flushes may be invisible to that JDBC transaction before commit, and the two operations may not commit or roll back together.
 
-### 10.3. Connection khác đồng nghĩa có thể là transaction khác
+### 10.3. Different Connection Can Mean Different Transaction
 
 ~~~text
-EntityManager / Session       JDBC connection khác
+EntityManager / Session       Separate JDBC connection
        |                              |
   update entity (pending)              |
        |                              |
      flush()                           |
-       |  (chưa commit)                |
+       |  (uncommitted)                |
        |--------------?--------------> SELECT
        |                              |
-  DB isolation có thể                 không thấy change
-  che giá trị chưa commit             của transaction kia
+  DB isolation may                   does not see uncommitted
+  hide uncommitted values            changes from the other tx
        |
      commit()
 ~~~
 
-Giữ mọi thao tác thuộc cùng một unit of work trong transaction resource đúng; đừng cố chữa thiếu transaction sharing bằng `refresh()` hoặc `clear()`. Hai thao tác context này không làm transaction khác thấy dữ liệu chưa commit.
+Keep all operations of a single unit of work on the right shared transaction resource; never try to fix missing transaction sharing with `refresh()` or `clear()`. Those context operations cannot expose another transaction's uncommitted data.
 
-### 10.4. PreparedStatement thay vì nối SQL string
+### 10.4. `PreparedStatement` Instead of String Concatenation
 
-SQL ngoài ORM vẫn phải parameterized:
+SQL outside the ORM must still be parameterized:
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -813,13 +815,13 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ~~~
 
-Không nối input từ người dùng vào câu SQL; đồng bộ context không giải quyết nguy cơ SQL injection.
+Never concatenate user input into SQL strings; context synchronization does not protect against SQL injection.
 
-## 11. Bulk JPQL/HQL cũng bỏ qua dirty checking theo entity
+## 11. Bulk JPQL/HQL Also Bypasses Per-Entity Dirty Checking
 
-Người học thường cho rằng chỉ **native SQL** mới có nguy cơ stale. Thực tế, JPQL/HQL bulk UPDATE/DELETE cũng là một dạng **set-based DML** thực thi tại DB, không qua cơ chế cập nhật từng managed entity.
+Learners often think only **native SQL** creates stale state. In reality, JPQL/HQL bulk UPDATE/DELETE is also **set-based DML** executing at the DB without updating individual managed entities.
 
-### 11.1. JPQL bulk UPDATE
+### 11.1. JPQL Bulk UPDATE
 
 ~~~java
 InventoryItem item = em.find(InventoryItem.class, itemId);
@@ -835,23 +837,23 @@ int count = em.createQuery(
 .executeUpdate();
 
 int quantity = item.getAvailableQuantity();
-// Có thể vẫn là giá trị đã load trước bulk update.
+// May still be the value loaded before the bulk update.
 ~~~
 
-Sau bulk DML, nếu cần dùng entity hiện tại:
+After bulk DML, if the current entity is still needed:
 
 ~~~java
 em.refresh(item);
 ~~~
 
-Nếu cập nhật số lượng lớn và không còn cần object graph cũ:
+If updating large numbers of rows and the old object graph is no longer needed:
 
 ~~~java
 em.clear();
-// Sau đó query hoặc find lại.
+// Then re-query or find as needed.
 ~~~
 
-### 11.2. Bulk DELETE và entity đã bị xóa
+### 11.2. Bulk DELETE and Deleted Entities
 
 ~~~java
 InventoryItem item = em.find(InventoryItem.class, itemId);
@@ -862,11 +864,11 @@ int deleted = em.createQuery(
  .executeUpdate();
 ~~~
 
-Entity `item` có thể vẫn tồn tại dưới dạng managed reference trong Java dù row đã bị DB xóa. Sau DELETE, `refresh(item)` không phải một cách đáng tin để “làm entity biến mất”; có thể ném exception vì row không còn. Nếu không cần giữ state, clear/detach và không sử dụng lại reference cũ là cách rõ ràng.
+The `item` reference can still exist as a managed Java object even though its DB row was deleted. After a DELETE, `refresh(item)` is not a reliable way to “make the entity disappear”; it may throw an exception because the row is gone. If state does not need to be retained, clear/detach and stop using the old reference.
 
-### 11.3. Bulk DML không gọi lifecycle/cascade như remove từng entity
+### 11.3. Bulk DML Does Not Trigger Lifecycle/Cascades Like Per-Entity Remove
 
-Không nhầm:
+Do not confuse:
 
 ~~~java
 for (InventoryItem item : items) {
@@ -874,7 +876,7 @@ for (InventoryItem item : items) {
 }
 ~~~
 
-với:
+with:
 
 ~~~java
 em.createQuery(
@@ -885,17 +887,17 @@ em.createQuery(
 ~~~
 
 Bulk DELETE:
-- Không tự gọi entity lifecycle callback (ví dụ `@PreRemove`) cho từng row theo cách `remove(entity)`.
-- Không tự cascade REMOVE/orphanRemoval qua Java graph.
-- Có thể bị foreign key constraints của DB chặn.
-- Không tự đồng bộ các managed entity/collection đang có.
-- Không bảo đảm cơ chế `@Version` trên từng entity như entity-level update.
+- Does not invoke entity lifecycle callbacks (e.g., `@PreRemove`) per row the way `remove(entity)` does.
+- Does not automatically cascade `REMOVE`/`orphanRemoval` through the Java object graph.
+- Can be blocked by DB foreign key constraints.
+- Does not automatically synchronize existing managed entities/collections.
+- Does not enforce per-entity `@Version` checks the way entity-level updates do.
 
-Những vấn đề này gần với native SQL, dù câu lệnh được viết bằng JPQL/HQL.
+These characteristics closely match native SQL, even though the statement is written in JPQL/HQL.
 
-### 11.4. Hibernate MutationQuery
+### 11.4. Hibernate `MutationQuery`
 
-Hibernate 6 có `MutationQuery` cho bulk HQL mutation:
+Hibernate 6 introduces `MutationQuery` for bulk HQL mutations:
 
 ~~~java
 import org.hibernate.Session;
@@ -917,15 +919,15 @@ int count = query
     .executeUpdate();
 ~~~
 
-`MutationQuery` thể hiện rõ ý định sửa dữ liệu nhưng vẫn là **bulk mutation**: không tự refresh managed object sau khi thực thi.
+`MutationQuery` expresses mutation intent cleanly, yet it remains a **bulk mutation**: it does not automatically refresh managed objects after execution.
 
-Đối với các entity cần domain invariants, entity callbacks, optimistic locking theo từng row hoặc cascade, có thể phải load entity và gọi domain methods thay vì bulk DML.
+For entities requiring domain invariants, entity callbacks, per-row optimistic locking, or cascades, you may need to load entities and invoke domain methods instead of bulk DML.
 
-## 12. Spring Data JPA @Modifying: hai cờ flushAutomatically và clearAutomatically
+## 12. Spring Data JPA `@Modifying`: `flushAutomatically` and `clearAutomatically`
 
-Spring Data JPA hỗ trợ annotation `@Modifying` cho repository query thay đổi dữ liệu.
+Spring Data JPA supports `@Modifying` for data-modifying repository queries.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface InventoryRepository
@@ -951,72 +953,72 @@ public interface InventoryRepository
 }
 ~~~
 
-Ý nghĩa theo Spring Data JPA:
-- `flushAutomatically = true`: flush EntityManager **trước** khi chạy modifying query.
-- `clearAutomatically = true`: clear EntityManager **sau** khi chạy modifying query.
+Meaning in Spring Data JPA:
+- `flushAutomatically = true`: flushes `EntityManager` **before** running the modifying query.
+- `clearAutomatically = true`: clears `EntityManager` **after** running the modifying query.
 
-Đây là hai lựa chọn độc lập, không mặc định bật trong mọi phiên bản; phải xem đúng Spring Data JPA version.
+These are two independent options, not enabled by default across all versions; verify your exact Spring Data JPA version.
 
-### 12.1. Vì sao clearAutomatically không luôn an toàn?
+### 12.1. Why `clearAutomatically` Is Not Always Safe
 
-Nếu trong transaction có nhiều entity được caller sửa mà chưa flush, clear có thể làm mất pending changes. Bật `flushAutomatically` trước `clearAutomatically` giúp bảo vệ những thay đổi đang chờ ghi trong cùng context, nhưng cũng có thể flush **nhiều** entity khác sớm hơn mong muốn.
+If the caller modified other entities in the transaction without flushing, clearing can discard pending changes. Enabling `flushAutomatically` before `clearAutomatically` protects pending changes in the same context, though it can flush **other** entities earlier than expected.
 
-Ngoài ra, clear ảnh hưởng toàn EntityManager trong transaction, không chỉ InventoryItem liên quan tới một query. Một repository method nhỏ có thể khiến caller bất ngờ nhận các detached entities.
+Moreover, clearing affects the entire `EntityManager` in the transaction, not just `InventoryItem`s touched by one query. A small repository method can unexpectedly leave the caller holding detached entities.
 
-### 12.2. Một lựa chọn khác: chỉ refresh entity cần dùng
+### 12.2. An Alternative: Refresh Only the Entity Needed
 
-Nếu chỉ cập nhật một row và caller cần một managed instance được nạp lại, có thể chạy `@Modifying(flushAutomatically = true)` rồi để service `em.refresh(item)` sau query. Điều này giữ các entity khác trong context. Tuy nhiên, refresh sẽ ghi đè local modifications chưa flush trên chính entity được refresh, nên thứ tự vẫn quan trọng.
+If updating a single row and the caller needs the reloaded managed instance, run `@Modifying(flushAutomatically = true)` and let the service call `em.refresh(item)` afterward. This keeps other entities in the context intact. However, `refresh` overwrites unflushed local changes on that refreshed entity itself, so ordering still matters.
 
-### 12.3. Spring Data @Modifying không phải transaction boundary
+### 12.3. Spring Data `@Modifying` Is Not a Transaction Boundary
 
-`@Modifying` phân loại modifying query của repository; nó không thay thế `@Transactional` khi cần transaction ghi. Đặt transaction boundary ở service hoặc repository theo thiết kế.
+`@Modifying` classifies a repository query as a mutation; it does not replace `@Transactional` when a write transaction is required. Place transaction boundaries on the service or repository as designed.
 
-Một transaction rollback thì những database writes trong cùng transaction cũng rollback; flush/clear không làm commit độc lập.
+If a transaction rolls back, database writes in that transaction roll back too; flush/clear do not commit independently.
 
-## 13. Optimistic locking: native SQL không tự thực hiện @Version
+## 13. Optimistic Locking: Native SQL Does Not Enforce `@Version` Automatically
 
-Một entity có:
+An entity has:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Khi Hibernate thực hiện **entity-level update** thông thường, version có thể được đưa vào điều kiện WHERE và tăng theo mapping để phát hiện cập nhật cạnh tranh.
+When Hibernate performs a normal **entity-level update**, `version` can be included in the `WHERE` predicate and incremented per mapping to detect concurrent modifications.
 
-Native SQL hoặc JDBC UPDATE **không tự áp dụng** logic đó.
+Native SQL or JDBC UPDATEs **do not automatically apply** that logic.
 
-### 13.1. Nguy cơ: SQL thay dữ liệu nhưng giữ nguyên version
+### 13.1. Risk: SQL Modifies Data While Leaving Version Unchanged
 
-Giả sử DB ban đầu:
+Suppose initial DB state is:
 
 ~~~text
 id=42, quantity=10, version=7
 ~~~
 
-Transaction A load entity:
+Transaction A loads the entity:
 
 ~~~java
 InventoryItem item = em.find(InventoryItem.class, 42L);
 // quantity=10, version=7
 ~~~
 
-Trong khi đó, một native SQL/JDBC operation (cùng hoặc khác transaction) thực hiện:
+Meanwhile, a native SQL/JDBC operation (same or different transaction) runs:
 
 ~~~sql
 UPDATE inventory_items
 SET available_quantity = 2
 WHERE id = 42;
--- version vẫn 7
+-- version stays 7
 ~~~
 
-Sau đó entity cũ được sửa bằng dirty checking và flush. Vì version chưa đổi, một optimistic update dựa trên version=7 có thể vẫn thành công và ghi đè dữ liệu native SQL, tùy state/entity mapping và thứ tự transaction.
+Later the old entity is modified via dirty checking and flushed. Because the version never changed, an optimistic update checking `version=7` can still succeed and overwrite the native SQL change, depending on state/mapping and transaction ordering.
 
-**Không kết luận `@Version` bảo vệ được mọi thay đổi khi một nguồn ghi bỏ qua version.**
+**Never conclude `@Version` protects against every write when another writer ignores version.**
 
-### 13.2. Tăng version tường minh cùng native UPDATE
+### 13.2. Incrementing Version Explicitly in Native UPDATE
 
-Một phương án là nâng version trong SQL:
+One option is incrementing version in SQL:
 
 ~~~sql
 UPDATE inventory_items
@@ -1026,9 +1028,9 @@ UPDATE inventory_items
    AND available_quantity >= ?;
 ~~~
 
-Khi một managed entity cũ đang giữ version trước đó, entity-level update về sau có thể bị optimistic-lock failure thay vì lặng lẽ ghi đè.
+When an older managed entity still holds the previous version, a subsequent entity-level update can fail with an optimistic lock failure rather than silently overwriting.
 
-Nhưng đây chưa hẳn là đầy đủ: nếu muốn native operation cũng phát hiện conflict dựa trên phiên bản mà application đã đọc, cần version predicate:
+However, that alone may not be complete: if the native operation itself should detect conflicts against a version previously read by the application, add a version predicate:
 
 ~~~sql
 UPDATE inventory_items
@@ -1039,23 +1041,23 @@ UPDATE inventory_items
    AND available_quantity >= ?;
 ~~~
 
-Đọc số affected rows để biết thao tác có thành công. Với một số database/statement, affected-row semantics cần được kiểm tra, nhưng khi UPDATE theo primary key và predicate cụ thể, 0 thường có nghĩa row không thỏa điều kiện.
+Check the affected row count to verify success. While affected-row semantics should be verified for unusual statements/databases, when updating by primary key with an explicit predicate, `0` normally means the row did not satisfy the condition.
 
-### 13.3. Không trộn hai cơ chế tăng version không kiểm soát
+### 13.3. Do Not Mix Two Uncoordinated Version-Increment Mechanisms
 
-Nếu một use case vừa thay managed entity vừa chạy native UPDATE trên cùng row và mỗi bên tăng version, có thể gặp:
+If a use case both mutates a managed entity and executes a native UPDATE on the same row—each incrementing version—you can encounter:
 
-- Optimistic lock failure hợp lệ vì state đã khác.
-- Local entity giữ version cũ nên getter stale.
-- Flush order không mong muốn.
-- Dữ liệu “last writer wins” nếu native SQL không dùng version predicate.
-- Số version tăng nhiều lần trong một transaction nếu có nhiều cập nhật riêng.
+- Legitimate optimistic lock failures because state diverged.
+- Local entities holding old versions so getters are stale.
+- Unexpected flush ordering.
+- “Last writer wins” overwrites if native SQL omits the version predicate.
+- Multiple version increments within a single transaction from separate updates.
 
-Cần thiết kế chính sách rõ: native SQL là con đường cập nhật chính cho row đó, hay entity-level update là con đường chính? Nếu phải kết hợp, flush trước để đảm bảo thứ tự, thực thi SQL có conflict check, sau đó refresh hoặc kết thúc context phù hợp.
+Define a clear ownership policy: is native SQL the primary write path for that row, or is entity-level update? If both must combine, flush first to fix ordering, run SQL with a conflict check, then refresh or end the context appropriately.
 
-### 13.4. SQL tăng version không thay thế refresh
+### 13.4. Incrementing Version in SQL Does Not Replace Refresh
 
-Sau:
+After:
 
 ~~~sql
 UPDATE inventory_items
@@ -1063,22 +1065,22 @@ SET version = version + 1, available_quantity = 8
 WHERE id = 42;
 ~~~
 
-Java object đang managed vẫn có thể giữ `version = 7` và quantity cũ. `@Version` không phải một kênh thông báo đẩy dữ liệu từ DB vào object. Dùng `refresh` hoặc context mới khi cần state mới.
+a managed Java object may still hold `version = 7` and the old quantity. `@Version` is not a push channel notifying Java objects of DB updates. Use `refresh` or a fresh context when current state is needed.
 
-## 14. Stored procedure, trigger và side effects của database
+## 14. Stored Procedures, Triggers, and Database Side Effects
 
-Một câu SQL nhìn có vẻ chỉ sửa một cột, nhưng database có thể làm nhiều hơn:
+A SQL statement may appear to update only one column, yet the database can do much more:
 
-- Trigger tự cập nhật `updated_at`.
-- Trigger thêm một audit row.
-- Stored procedure cập nhật bảng liên quan.
-- FK `ON DELETE CASCADE` xóa hàng ở bảng con.
-- DB computed/generated column thay đổi.
-- Một job ngoài ứng dụng cập nhật trạng thái theo lịch.
+- A trigger updates `updated_at`.
+- A trigger inserts an audit row.
+- A stored procedure updates related tables.
+- FK `ON DELETE CASCADE` deletes child table rows.
+- DB computed/generated columns change.
+- An external scheduled job updates status.
 
-### 14.1. Trigger thay đổi field của managed entity
+### 14.1. Triggers Modifying Fields of a Managed Entity
 
-Giả sử trigger luôn gán `updated_at = CURRENT_TIMESTAMP` sau UPDATE.
+Suppose a trigger always sets `updated_at = CURRENT_TIMESTAMP` after UPDATE.
 
 ~~~java
 InventoryItem item = em.find(InventoryItem.class, itemId);
@@ -1089,15 +1091,15 @@ em.createNativeQuery(
  .setParameter(2, itemId)
  .executeUpdate();
 
-// updatedAt và availableQuantity trong item có thể chưa phản ánh DB.
+// updatedAt and availableQuantity in item may not reflect the DB yet.
 em.refresh(item);
 ~~~
 
-Nếu Hibernate mapping một cột generated/on-update có metadata provider-specific, Hibernate có thể nạp lại một số giá trị sau SQL **do chính Hibernate quản lý**, tùy annotation/version. Nhưng không suy luận provider tự biết mọi trigger trong một SQL tùy ý hoặc stored procedure.
+If Hibernate maps a generated/on-update column with provider-specific metadata, Hibernate can reload certain values after SQL **managed by Hibernate itself**, depending on annotations/version. Never assume the provider knows about triggers affected by arbitrary native SQL or stored procedures.
 
-### 14.2. Stored procedure cập nhật nhiều bảng
+### 14.2. Stored Procedures Updating Multiple Tables
 
-Ví dụ một stored procedure xử lý quyết toán đơn:
+For example, a stored procedure settling monthly accounts:
 
 ~~~java
 StoredProcedureQuery procedure = em.createStoredProcedureQuery(
@@ -1111,36 +1113,36 @@ procedure.setParameter(1, cutoffDate);
 procedure.execute();
 ~~~
 
-Nếu procedure thay đổi bảng `purchase_orders`, `invoices` và `account_balances`, những entity đã managed tương ứng có thể stale.
+If the procedure modifies `purchase_orders`, `invoices`, and `account_balances`, managed entities for those tables in the context can become stale.
 
-Sau procedure:
-- Nếu chỉ cần một entity cụ thể, refresh entity đó.
-- Nếu nhiều loại entity bị ảnh hưởng, cân nhắc clear/context boundary.
-- Nếu L2 cache liên quan dữ liệu có thể stale, dùng invalidation policy thích hợp.
-- Kiểm tra procedure tham gia đúng transaction và quyền commit/rollback do ai quản lý.
-- Đừng cho rằng flush tự động xảy ra trước mọi stored procedure invocation trong mọi API/version.
+After the procedure:
+- If only one specific entity is needed, refresh that entity.
+- If many entity types are affected, consider `clear`/a fresh context boundary.
+- If L2 cache holds potentially stale data, apply an appropriate invalidation policy.
+- Verify the procedure joins the right transaction and who controls commit/rollback.
+- Never assume auto-flush always runs before every stored procedure call across all APIs/versions.
 
-### 14.3. ON DELETE CASCADE không gọi entity callbacks
+### 14.3. `ON DELETE CASCADE` Does Not Trigger Entity Callbacks
 
-Nếu SQL DELETE parent khiến database cascade xóa child:
+If a SQL DELETE on a parent causes the database to cascade-delete children:
 
 ~~~sql
 DELETE FROM purchase_orders WHERE id = 42;
 ~~~
 
-Hibernate không tự gọi `@PreRemove` trên từng child chỉ vì database FK đã xóa child. Những child entity đã được load trong context có thể còn tồn tại trong memory; refresh một child đã bị xóa có thể gây exception.
+Hibernate does not invoke `@PreRemove` on each child simply because the database FK deleted the child. Child entities already loaded in the context can remain in memory; refreshing a deleted child can throw an exception.
 
-Nên dùng entity-level remove/cascade khi lifecycle callbacks/domain semantics là yêu cầu thiết yếu; khi dùng DB cascade, thiết kế cache/context invalidation và audit theo database.
+Use entity-level `remove`/cascading when lifecycle callbacks or domain semantics are essential; when using DB cascades, design cache/context invalidation and auditing at the database level.
 
-### 14.4. Một DB trigger không thay thế sự đồng bộ application state
+### 14.4. A DB Trigger Does Not Replace Application State Synchronization
 
-Trigger có thể bảo đảm ràng buộc dữ liệu dưới database, nhưng nếu application tiếp tục trả JSON từ managed object đã cũ, người dùng vẫn nhìn thấy giá trị chưa cập nhật. Quyết định read model phải dựa trên snapshot mới/refresh, không chỉ tin rằng “trigger đã chạy”.
+Triggers enforce data invariants inside the database, but if the application serializes JSON from a stale managed object, users still see outdated values. Read models must rely on fresh snapshots/refreshes, not merely assuming “the trigger ran.”
 
-## 15. Second-level cache và query cache: clear không đủ
+## 15. Second-Level Cache and Query Cache: `clear` Is Not Enough
 
-Giả sử ứng dụng bật L2 cache cho InventoryItem. A mở Session và load Item#42; B dùng JDBC độc lập để UPDATE row mà Hibernate không biết; C mở Session mới và gọi find.
+Suppose L2 cache is enabled for `InventoryItem`. A opens a Session and loads `Item#42`; B uses independent JDBC to UPDATE the row without Hibernate knowing; C opens a new Session and calls `find`.
 
-Khả năng cần xem xét:
+Scenario to anticipate:
 
 ~~~text
 External JDBC / Script
@@ -1148,116 +1150,116 @@ External JDBC / Script
        v
   DB row changed
        |
-       | (Không tự gửi invalidation tới Hibernate cache)
+       | (Does not automatically notify Hibernate cache)
        v
-L2 cache có thể giữ entry cũ
+L2 cache may still hold stale entry
        |
        v
-Session mới vẫn có nguy cơ nhận stale data
+New Session still risks reading stale data
 ~~~
 
-### 15.1. Vì sao em.clear() chỉ xử lý L1?
+### 15.1. Why Does `em.clear()` Handle Only L1?
 
-`em.clear()` detach các managed entities của **một** persistence context. Nó không tự bảo đảm evict entries trong shared L2 cache/query cache của `EntityManagerFactory` hoặc `SessionFactory`.
+`em.clear()` detaches managed entities in **one** persistence context. It does not guarantee evicting entries from the shared L2 cache or query cache of `EntityManagerFactory` or `SessionFactory`.
 
-Nếu dữ liệu bị sửa ngoài đường đi có cache integration, application cần:
-- Xác định các entities, collections và query results liên quan.
-- Sử dụng cơ chế cache invalidation/eviction phù hợp.
-- Hoặc không bật L2/query cache cho dữ liệu được nhiều hệ thống chỉnh sửa mà không có protocol invalidation.
-- Thiết kế TTL/event-driven invalidation hoặc cache ownership rõ ràng khi nhiều ứng dụng cùng ghi.
+When data is modified outside cache-aware paths, the application must:
+- Identify affected entities, collections, and query results.
+- Use appropriate cache invalidation/eviction mechanisms.
+- Or disable L2/query caching for data mutated by multiple systems without an invalidation protocol.
+- Design TTLs, event-driven invalidation, or clear cache ownership when multiple writers exist.
 
 ### 15.2. JPA Cache API
 
-Jakarta Persistence có Cache API ở mức EntityManagerFactory:
+Jakarta Persistence provides a `Cache` API on `EntityManagerFactory`:
 
 ~~~java
 Cache cache = entityManagerFactory.getCache();
 
-// Evict cache entry cho InventoryItem#42 (khi provider/cache hỗ trợ).
+// Evict cache entry for InventoryItem#42 (when supported by provider/cache).
 cache.evict(InventoryItem.class, 42L);
 
-// Hoặc toàn bộ InventoryItem cache entries.
+// Or all InventoryItem cache entries.
 cache.evict(InventoryItem.class);
 ~~~
 
-`Cache.evictAll()` có phạm vi lớn và chi phí rõ ràng; không dùng như phản xạ mặc định sau mọi native UPDATE.
+`Cache.evictAll()` has a wide impact and clear performance cost; do not use it as a knee-jerk reaction after every native UPDATE.
 
-Evict L2 **không** làm managed Item#42 trong context hiện tại tự đổi giá trị. Nếu vẫn giữ reference đó, phải refresh/clear/detach theo mục tiêu.
+Evicting L2 **does not** magically update a managed `Item#42` already sitting in an active context. If you still hold that reference, refresh/clear/detach as appropriate.
 
-### 15.3. Hibernate cache và query synchronization
+### 15.3. Hibernate Cache and Query Synchronization
 
-Hibernate có các API cache riêng của `SessionFactory` và native query synchronization (ví dụ `addSynchronizedEntityClass`/`addSynchronizedQuerySpace`) tùy version. Những cơ chế này giúp Hibernate quản lý invalidation khi mutation/query đi qua đường tích hợp thích hợp và các query spaces được khai báo.
+Hibernate provides `SessionFactory` cache APIs and native query synchronization (`addSynchronizedEntityClass`/`addSynchronizedQuerySpace`) depending on version. These help Hibernate manage invalidation when mutations/queries flow through properly integrated paths and declared query spaces.
 
-Đừng nhầm với một JDBC connection/ETL bên ngoài: nếu Hibernate **không nhận được thông tin thay đổi**, nó không thể tự invalidation cache đúng lúc.
+Do not confuse this with external JDBC connections or ETL jobs: if Hibernate **receives no notification of the change**, it cannot invalidate caches on time.
 
-### 15.4. Không có một lệnh duy nhất giải quyết tất cả
+### 15.4. No Single Command Solves Everything
 
-| Vấn đề | Lệnh/cơ chế có thể phù hợp |
+| Problem | Potentially Appropriate Command/Mechanism |
 |---|---|
-| Managed entity trong L1 stale | `refresh` hoặc `clear`/context mới |
-| L2 entity entry stale | Cache eviction/invalidation |
-| Cached query result stale | Query cache synchronization/invalidation theo provider |
-| DB khác transaction chưa commit | Transaction visibility/isolation; không phải clear |
-| Entity pending changes chưa ghi DB | `flush` |
-| UI giữ DTO cũ sau commit | Fetch lại hoặc update client/read-model cache |
+| Stale managed entity in L1 | `refresh`, or `clear`/new context |
+| Stale L2 entity entry | Cache eviction/invalidation |
+| Stale cached query result | Query cache synchronization/invalidation per provider |
+| Uncommitted changes in another DB transaction | Transaction visibility/isolation; not `clear` |
+| Unwritten pending entity changes | `flush` |
+| UI holding stale DTO after commit | Refetch or update client/read-model cache |
 
-Mỗi tầng có lifecycle riêng; đồng bộ một tầng không có nghĩa các tầng khác tự đồng bộ.
+Each layer has its own lifecycle; synchronizing one layer does not automatically synchronize the others.
 
-## 16. Transaction và isolation: refresh không phá luật MVCC
+## 16. Transactions and Isolation: `refresh` Does Not Break MVCC Rules
 
-### 16.1. Cùng transaction nhưng object vẫn stale
+### 16.1. Same Transaction, Yet Object Is Stale
 
-Giả sử JPA và native SQL dùng cùng transaction:
+Suppose JPA and native SQL share the same transaction:
 
 ~~~text
 T1: em.find(Item#42)       -> Java quantity=10
-T2: native UPDATE          -> DB quantity=5, cùng transaction
-T3: item.getQuantity()     -> Java có thể vẫn =10
+T2: native UPDATE          -> DB quantity=5, same transaction
+T3: item.getQuantity()     -> Java may still =10
 T4: em.refresh(item)       -> Java quantity=5
-T5: commit                 -> DB commit quantity=5
+T5: commit                 -> DB commits quantity=5
 ~~~
 
-Ở đây refresh đọc state DB trong transaction hiện tại (giả định row tồn tại). Không có mâu thuẫn với ACID: database state và Java state là hai lớp khác nhau.
+Here `refresh` reads DB state within the active transaction (assuming the row exists). There is no conflict with ACID: database state and Java state are simply two distinct layers.
 
-### 16.2. Khác transaction và isolation level
+### 16.2. Different Transactions and Isolation Levels
 
-Transaction A đã load Item#42; B cập nhật và commit row.
+Transaction A loaded `Item#42`; B updates and commits the row.
 
-Trong A:
-- Getter của managed entity vẫn có thể trả state cũ do L1.
-- Nếu A gọi refresh, nó chỉ nhận dữ liệu DB mà isolation/snapshot của transaction A cho phép nhìn thấy.
-- Dưới một số implementation của `REPEATABLE READ`/snapshot isolation, A có thể tiếp tục thấy snapshot cũ dù B đã commit.
-- Dưới `READ COMMITTED`, câu đọc mới thường có thể thấy bản commit mới, nhưng phải xét locks, DB version và concurrency.
-- Không chắc mỗi database đặt tên isolation giống nhau có hành vi giống hệt ở mọi trường hợp.
+Inside A:
+- The managed entity getter can still return stale L1 state.
+- If A calls `refresh`, it sees only what A's transaction isolation/snapshot permits.
+- Under some implementations of `REPEATABLE READ`/snapshot isolation, A may continue seeing its old snapshot even after B commits.
+- Under `READ COMMITTED`, a fresh read can normally see the newly committed row, subject to locks, DB versions, and concurrency.
+- Do not assume databases sharing an isolation level name behave identically in every edge case.
 
-Đừng cố “ép thấy bản mới” bằng vòng lặp `clear()`/`refresh()` vô hạn trong cùng snapshot transaction. Nếu nghiệp vụ cần trạng thái sau commit mới, hãy dùng transaction boundary phù hợp.
+Never try to “force seeing the new version” via endless `clear()`/`refresh()` loops in the same snapshot transaction. When business logic needs newly committed state, use a fresh transaction boundary.
 
-### 16.3. Refresh có thể xóa local state
+### 16.3. `refresh` Can Discard Local State
 
 ~~~java
 InventoryItem item = em.find(InventoryItem.class, id);
-item.restock(5);           // Thay đổi chưa flush.
+item.restock(5);           // Unflushed change.
 
-em.refresh(item);          // Có thể ghi đè thay đổi restock().
+em.refresh(item);          // May overwrite restock().
 ~~~
 
-Nếu mục tiêu là ghi `restock` xuống DB rồi đọc thêm field do trigger tạo, thường phải flush trước refresh (và sau đó refresh theo mapping/DB behavior). Nếu đang cần loại bỏ thay đổi không hợp lệ, refresh có thể là thao tác chủ ý. **Không dùng refresh theo phản xạ mà không biết local modifications nào sẽ bị ghi đè.**
+If the goal is persisting `restock` to the DB and then reading trigger-populated fields, you normally flush before refreshing (and refresh per mapping/DB behavior). If discarding invalid local edits is intentional, `refresh` can serve that purpose. **Never call `refresh` reflexively without knowing which local modifications will be overwritten.**
 
-### 16.4. Clear bỏ pending state không tự rollback DB SQL đã chạy
+### 16.4. `clear` Discards Pending State Without Rolling Back Executed DB SQL
 
-Giả sử native UPDATE đã thực thi, sau đó `em.clear()`:
-- Native UPDATE đã gửi DB và vẫn nằm trong transaction; clear không rollback SQL ấy.
-- Managed changes chưa được flush có thể bị bỏ.
-- Khi transaction commit, SQL đã thực thi có thể commit bình thường.
-- Khi transaction rollback, cả SQL đã thực thi và flush trong cùng transaction sẽ rollback theo DB transaction semantics.
+Suppose a native UPDATE ran, followed by `em.clear()`:
+- The native UPDATE has already been sent to the DB and remains inside the transaction; `clear` does not roll it back.
+- Unflushed managed changes may be discarded.
+- When the transaction commits, the executed SQL normally commits.
+- When the transaction rolls back, both the executed SQL and any flushed writes in that transaction roll back per DB transaction semantics.
 
-`clear()` là quản lý object graph, không phải transaction control.
+`clear()` manages the object graph, not transaction control.
 
-## 17. Trình tự đặc biệt khi trộn entity changes và SQL trên cùng row
+## 17. Special Ordering When Mixing Entity Changes and SQL on the Same Row
 
-Đây là trường hợp rủi ro nhất vì cả ORM và native SQL đều muốn ghi một row.
+This is the highest-risk scenario because both ORM and native SQL write to the same row.
 
-### 17.1. Sai hướng: native UPDATE rồi để entity cũ flush sau
+### 17.1. Wrong Direction: Native UPDATE Followed by Flushing an Old Entity
 
 ~~~java
 InventoryItem item = em.find(InventoryItem.class, id);
@@ -1268,19 +1270,19 @@ em.createNativeQuery(
 ).setParameter(1, id)
  .executeUpdate();
 
-// Nếu managed update được flush sau native SQL,
-// giá trị cuối có thể không còn như ứng dụng kỳ vọng.
+// If the managed update flushes after the native SQL,
+// the final value may no longer match expectations.
 ~~~
 
-Với `@Version`, việc native SQL có/không cập nhật version còn làm kết quả khác (success/stale exception). Không thể coi thứ tự source code luôn tương đương thứ tự SQL được thực thi.
+With `@Version`, whether native SQL updates the version changes the outcome further (success vs. stale-state exception). Source-code order cannot blindly be assumed equal to SQL execution order.
 
-### 17.2. Một thứ tự có kiểm soát
+### 17.2. A Controlled Sequence
 
 ~~~java
 InventoryItem item = em.find(InventoryItem.class, id);
 
 item.restock(5);
-em.flush();  // SQL của entity-level update chạy trước.
+em.flush();  // Entity-level update SQL runs first.
 
 int affected = em.createNativeQuery(
     """
@@ -1300,20 +1302,20 @@ if (affected != 1) {
     throw new IllegalStateException("Cannot reserve inventory");
 }
 
-em.refresh(item); // Đồng bộ quantity/version cho object còn managed.
+em.refresh(item); // Sync quantity/version for the still-managed object.
 ~~~
 
-Đây là một mô hình có thể hiểu được:
-1. Managed changes được flush.
-2. Native mutation chạy trên DB state đã được ghi trong transaction.
-3. Refresh đọc lại DB state.
-4. Commit bởi transaction manager.
+This is an understandable flow:
+1. Managed changes are flushed.
+2. Native mutation runs against DB state already written in the transaction.
+3. `refresh` reads back the updated DB state.
+4. Transaction manager commits.
 
-Nó không chứng minh rằng nên chia nghiệp vụ thành hai kiểu update. Nếu có thể viết toàn bộ theo entity domain method hoặc một SQL atomic update duy nhất, giải pháp đó thường dễ reasoning hơn.
+This does not prove an operation *should* be split into two update styles. If the entire operation can be written via an entity domain method or a single atomic SQL update, that single path is usually easier to reason about.
 
-### 17.3. SQL atomic update trong concurrency
+### 17.3. Atomic SQL Update Under Concurrency
 
-Bài toán giữ quantity không âm thường có thể xử lý bằng một SQL:
+Keeping quantity non-negative can often be solved in one SQL statement:
 
 ~~~sql
 UPDATE inventory_items
@@ -1323,30 +1325,29 @@ UPDATE inventory_items
    AND available_quantity >= :delta;
 ~~~
 
-Điều kiện `available_quantity >= :delta` được database kiểm tra khi thực thi UPDATE theo locking/isolation semantics, thay vì:
-1. Query quantity từ Java.
-2. Kiểm tra trong Java.
-3. UPDATE không có predicate.
+`available_quantity >= :delta` is evaluated atomically by the database during UPDATE execution under its locking/isolation semantics, rather than:
+1. Querying quantity in Java.
+2. Checking in Java.
+3. Running an unpredicated UPDATE.
 
-Cách hai bước không có lock/optimistic check có thể race khi nhiều request đồng thời. Tuy vậy, SQL atomic UPDATE vẫn phải kết hợp đúng transaction, affected-row handling và context invalidation sau đó.
+The two-step approach without locking or optimistic checks can race under concurrent requests. Still, an atomic SQL UPDATE must be paired with proper transactions, affected-row checking, and subsequent context invalidation.
 
-### 17.4. Nếu có trigger/constraint, cần kiểm tra DB thực tế
+### 17.4. With Triggers/Constraints, Test Against the Real DB
 
-SQL UPDATE có thể:
-- Bị CHECK constraint từ chối.
-- Kích hoạt trigger làm thay đổi field khác.
-- Bị optimistic version predicate từ chối.
-- Bị deadlock/lock timeout và cần retry có kiểm soát.
-- Cập nhật row nhưng application chưa thấy do L1 stale.
+A SQL UPDATE can:
+- Be rejected by a `CHECK` constraint.
+- Fire a trigger that modifies other fields.
+- Be rejected by an optimistic version predicate.
+- Hit deadlocks/lock timeouts requiring controlled retries.
+- Update the row while the application misses it due to stale L1 state.
 
-Đồng bộ context chỉ là một phần trong thiết kế concurrency/data integrity.
+Context synchronization is only one piece of concurrency and data integrity design.
 
-
-## 18. Native INSERT và DELETE: context không tự biết row đã sinh ra hoặc biến mất
+## 18. Native INSERT and DELETE: The Context Does Not Know Rows Appeared or Vanished
 
 ### 18.1. Native INSERT
 
-Giả sử SQL insert một inventory item mới:
+Suppose SQL inserts a new inventory item:
 
 ~~~java
 int inserted = em.createNativeQuery(
@@ -1361,15 +1362,15 @@ int inserted = em.createNativeQuery(
 .executeUpdate();
 ~~~
 
-`INSERT` đi thẳng tới database. Hibernate không tự tạo `InventoryItem` managed cho ID 501 chỉ vì SQL được thực thi qua EntityManager. Nếu cần entity mới:
+`INSERT` goes straight to the database. Hibernate does not automatically create a managed `InventoryItem` for ID 501 merely because the SQL ran via `EntityManager`. If the new entity is needed:
 
 ~~~java
 InventoryItem loaded = em.find(InventoryItem.class, 501L);
 ~~~
 
-Lệnh find có thể tải row mới (theo transaction/isolation/cache phù hợp), nhưng nếu trước đó context đã quản lý một entity với ID này trong một trạng thái không nhất quán, phải giải quyết xung đột identity/state trước.
+`find` can load the new row (per transaction/isolation/cache rules), though if the context already held an entity with that ID in an inconsistent state, resolve that identity/state conflict first.
 
-Native insert cũng không tự áp dụng `@PrePersist` hoặc `CascadeType.PERSIST` trên Java graph. Các default/generated values của DB phải được đọc lại nếu cần đưa vào response.
+Native inserts also skip `@PrePersist` and `CascadeType.PERSIST` on the Java graph. DB default or generated values must be read back if needed in responses.
 
 ### 18.2. Native DELETE
 
@@ -1382,134 +1383,134 @@ int deleted = em.createNativeQuery(
  .executeUpdate();
 ~~~
 
-Row ở DB có thể đã bị xóa, nhưng `item` vẫn là Java object đã được tạo và nạp trước đó. Đừng tiếp tục sửa `item` rồi mong Hibernate biết nó không còn trong DB.
+The DB row may be gone, yet `item` remains the Java object loaded earlier. Do not keep mutating `item` expecting Hibernate to know it no longer exists in the DB.
 
-Cách xử lý:
-- Nếu xóa entity theo domain workflow, ưu tiên `em.remove(item)` khi cần callbacks/cascade.
-- Nếu bulk/native DELETE đã được chọn, dùng `em.clear()` hoặc `em.detach(item)` và bỏ reference cũ.
-- Không dựa vào `refresh(item)` sau khi row đã bị delete; refresh có thể thất bại vì row không còn.
-- Nếu DB cascade xóa thêm child, cân nhắc invalidate những entity/collection/cache khác bị ảnh hưởng.
+How to handle:
+- For domain-workflow entity deletion, prefer `em.remove(item)` when callbacks/cascades are needed.
+- If bulk/native DELETE is chosen, call `em.clear()` or `em.detach(item)` and stop using the old reference.
+- Do not rely on `refresh(item)` after the row was deleted; `refresh` can fail because the row is missing.
+- If a DB cascade also deleted children, consider invalidating affected entities/collections/caches.
 
-### 18.3. Entity lifecycle và SQL trực tiếp không thay thế nhau
+### 18.3. Entity Lifecycle and Direct SQL Are Not Equivalent
 
-| Hành động | Đi qua managed entity lifecycle? | Có thể làm L1 stale? |
+| Action | Goes Through Managed Entity Lifecycle? | Can Make L1 Stale? |
 |---|---|---|
-| `em.persist(newEntity)` | Có | ORM quản lý graph theo mapping |
-| `em.remove(managedEntity)` | Có | ORM quản lý remove; reference Java vẫn cần dùng cẩn thận |
-| `em.createNativeQuery("insert ...")` | Không tạo entity instance | Có, nếu ID/graph đã được load |
-| `em.createNativeQuery("delete ...")` | Không remove entity objects theo lifecycle | Có |
-| `em.createQuery("delete from Entity ...")` bulk | Không remove từng managed instance | Có |
-| JDBC/Procedure/Trigger | Ngoài managed entity lifecycle | Có |
+| `em.persist(newEntity)` | Yes | ORM manages graph per mapping |
+| `em.remove(managedEntity)` | Yes | ORM manages removal; handle Java references carefully |
+| `em.createNativeQuery("insert ...")` | Does not create entity instance | Yes, if ID/graph already loaded |
+| `em.createNativeQuery("delete ...")` | Does not remove entity objects via lifecycle | Yes |
+| `em.createQuery("delete from Entity ...")` bulk | Does not remove individual managed instances | Yes |
+| JDBC/Procedure/Trigger | Outside managed entity lifecycle | Yes |
 
-## 19. Quy trình chọn cách đồng bộ theo nhu cầu thực tế
+## 19. Choosing Synchronization Based on Real Need
 
-Không có một công thức bắt buộc luôn `flush(); nativeSql(); clear();`. Hãy đặt câu hỏi để chọn đúng phạm vi và giảm chi phí.
+There is no mandatory formula to always call `flush(); nativeSql(); clear();`. Ask questions to pick the right scope and avoid unnecessary cost.
 
-### 19.1. Sơ đồ quyết định
+### 19.1. Decision Flow
 
 ~~~text
-Bắt đầu: sắp chạy SQL ngoài entity lifecycle
+Start: about to run SQL outside entity lifecycle
                      |
                      v
-       SQL có cần thấy thay đổi
-       pending trong persistence context?
+       Does SQL need to see pending
+       changes in persistence context?
                 /             \
-              CÓ              KHÔNG
+              YES              NO
               |                 |
-       flush trước SQL      Không flush thừa
+       flush before SQL     No redundant flush
               |                 |
               +--------+--------+
                        |
                        v
-            Thực thi SQL trong
-           transaction/connection đúng
+            Execute SQL in right
+           transaction/connection
                        |
                        v
-           SQL có thay đổi row được
-           managed trong context?
+           Did SQL modify rows managed
+           in the current context?
                  /           \
-               CÓ            KHÔNG
+               YES            NO
                |               |
-        Cần dùng state mới?  Không cần reset
-          /           \        context
-        CÓ            KHÔNG
+        Need fresh state?   No context reset
+          /           \        needed
+        YES            NO
         |               |
-   Một entity?     Có thể kết thúc
-     /    \        context bình thường
-   CÓ     NHIỀU
+   Single entity?   End context normally
+     /    \
+   YES     MANY
    |        |
- refresh  clear / context mới
-  hoặc    nếu không làm mất pending state
+ refresh  clear / new context
+  or      if no pending state lost
  detach
                        |
                        v
-         Kiểm tra L2/query cache nếu
-         thay đổi ngoài Hibernate tracking
+         Check L2/query cache if
+         changed outside Hibernate tracking
                        |
                        v
-       Commit / rollback bởi transaction manager
+       Commit / rollback via transaction manager
 ~~~
 
-Trong một số trường hợp, cần refresh nhiều entity riêng lẻ để tránh clear toàn context; hoặc cần tách transaction thành các pha đọc/ghi để giảm risk.
+In some cases, refreshing a handful of individual entities avoids clearing the whole context; in others, splitting transactions into read/write phases lowers risk.
 
-### 19.2. Bảng quyết định nhanh
+### 19.2. Quick Decision Table
 
-| Tình huống | Thao tác phù hợp | Vì sao |
+| Situation | Appropriate Action | Why |
 |---|---|---|
-| Có entity pending changes; native SELECT phải đọc chúng | `flush()` trước SELECT | Đẩy update vào DB cùng transaction |
-| SQL UPDATE một row đã load và cần dùng entity ngay | `refresh(item)` sau UPDATE | Cập nhật state Java từ DB |
-| Bulk UPDATE nhiều rows; không cần giữ managed entities hiện tại | `flush()` nếu cần, rồi DML, sau đó `clear()` | Tránh stale graph, bảo vệ pending changes |
-| Bulk DELETE các rows đã load | Detach/clear, ngừng dùng object cũ | Deleted row không thể refresh như row còn tồn tại |
-| Native SQL update qua Session và muốn auto-flush đúng query space | `addSynchronizedEntityClass` / `addSynchronizedQuerySpace` | Khai báo dependency, tùy Hibernate version |
-| JdbcTemplate/JPA không cùng transaction | Sửa transaction management | Flush/refresh không làm hai transactions gắn kết |
-| SQL ngoài hệ thống sửa entity có L2 cache | Cache eviction/invalidation policy | L2 không tự biết external write |
-| Trigger cập nhật timestamp của một entity | `refresh` hoặc mapping generated phù hợp | Giá trị DB có thể khác state Java |
-| Chỉ SELECT scalar và không pending changes | Không cần clear | Tránh detach/flush thừa |
-| Cần cập nhật business invariant theo entity lifecycle | Dùng managed entity operations | Native SQL bỏ qua callbacks/domain rules |
-| Muốn SQL UPDATE atomic chống overselling | Predicate UPDATE/row count/version & transaction | Context synchronization không thay concurrency control |
+| Pending entity changes exist; native SELECT must read them | `flush()` before SELECT | Pushes updates to DB in same transaction |
+| SQL UPDATE modifies one loaded row needed immediately as entity | `refresh(item)` after UPDATE | Updates Java state from DB |
+| Bulk UPDATE touches many rows; existing managed entities not needed | `flush()` if needed, DML, then `clear()` | Avoids stale graph while protecting pending changes |
+| Bulk DELETE removes already-loaded rows | Detach/clear, discard old references | Deleted rows cannot be refreshed like live rows |
+| Native SQL update via Session needing auto-flush per query space | `addSynchronizedEntityClass` / `addSynchronizedQuerySpace` | Declares dependency, per Hibernate version |
+| `JdbcTemplate`/JPA not sharing transaction | Fix transaction management | Flush/refresh cannot bridge separate transactions |
+| External SQL modifies L2-cached entity | Cache eviction/invalidation policy | L2 does not auto-detect external writes |
+| Trigger updates an entity's timestamp | `refresh` or proper generated mapping | DB value may differ from Java state |
+| Only scalar SELECT and no pending changes | No `clear` needed | Avoids unnecessary detach/flush |
+| Business invariants require entity lifecycle | Use managed entity operations | Native SQL bypasses callbacks/domain rules |
+| Need atomic SQL UPDATE against overselling | Predicated UPDATE, row count/version & transaction | Context sync does not replace concurrency control |
 
-### 19.3. Chọn giữa refresh và clear
+### 19.3. Choosing Between `refresh` and `clear`
 
-**Ưu tiên refresh** khi:
-- Chỉ một vài managed entities liên quan.
-- Các object khác trong transaction vẫn cần tiếp tục managed.
-- Những entities được refresh còn tồn tại.
-- Không có local changes cần giữ trên entities đó, hoặc đã flush có chủ đích.
+**Prefer `refresh`** when:
+- Only a few managed entities are affected.
+- Other objects in the transaction must remain managed.
+- The refreshed entities still exist.
+- There are no unsaved local changes to preserve on those entities, or they were intentionally flushed.
 
-**Ưu tiên clear/context mới** khi:
-- Bulk SQL sửa rất nhiều entity.
-- Không cần tiếp tục sử dụng managed graph cũ.
-- Đã flush những pending changes cần giữ.
-- Cần ranh giới rõ cho một phase xử lý dữ liệu lớn.
+**Prefer `clear`/a new context** when:
+- Bulk SQL modifies a large number of entities.
+- The old managed object graph is no longer needed.
+- Necessary pending changes have already been flushed.
+- A clean boundary is desired for a large data-processing phase.
 
-**Không dùng clear** khi:
-- Caller còn unflushed changes quan trọng.
-- Caller trông đợi các reference hiện tại vẫn managed để tiếp tục dirty checking.
-- Chưa rõ transaction/context là shared với những service/repository nào.
+**Do not use `clear`** when:
+- The caller holds important unflushed changes.
+- The caller expects current references to stay managed for dirty checking.
+- It is unclear which services/repositories share the transaction/context.
 
-## 20. Thiết kế transaction để giảm nhu cầu “sửa context”
+## 20. Designing Transactions to Minimize “Context Fixing”
 
-Một cách hiệu quả để tránh stale state là **đặt SQL ngoại lai ở một transaction/use-case có context ngắn**, thay vì xen kẽ entity changes và native DML liên tục.
+An effective way to prevent stale state is **placing external SQL in a short-context transaction/use case**, instead of repeatedly interleaving entity mutations and native DML.
 
-### 20.1. Cách khó reasoning
+### 20.1. Hard-to-Reason Pattern
 
 ~~~text
-Transaction dài:
+Long transaction:
   load A, B, C
-  sửa A
-  native SQL sửa A, B
-  sửa B
-  procedure sửa B, C
+  modify A
+  native SQL modifies A, B
+  modify B
+  procedure modifies B, C
   query DTO
   refresh A
   native DELETE C
-  sửa A lần nữa
+  modify A again
   commit
 ~~~
 
-Rất khó xác định state nào là nguồn sự thật, flush/refresh xảy ra lúc nào và entity nào stale. Optimistic locking/callbacks cũng trở nên khó kiểm soát.
+It becomes very hard to tell which state is the source of truth, when flush/refresh runs, and which entities are stale. Optimistic locking and callbacks also become hard to predict.
 
-### 20.2. Cách rõ ràng hơn
+### 20.2. Clearer Pattern
 
 ~~~text
 Use case 1:
@@ -1517,17 +1518,17 @@ Use case 1:
 
 Use case 2:
   transaction -> native bulk DML -> commit
-  (không giữ entity graph cũ)
+  (no stale entity graph held)
 
 Use case 3:
-  transaction -> đọc DTO mới -> return
+  transaction -> read fresh DTO -> return
 ~~~
 
-Tách transaction giúp giảm trạng thái cần đồng bộ, nhưng phải cân nhắc atomicity nghiệp vụ. Không tách một thao tác cần atomic thành nhiều transaction độc lập chỉ để code đơn giản nếu điều đó tạo rủi ro dữ liệu không nhất quán.
+Separating transactions reduces state synchronization needs, though business atomicity must be weighed. Never split an operation requiring atomicity into independent transactions just for simpler code if doing so introduces inconsistency risks.
 
-### 20.3. Nếu bắt buộc phối hợp trong một transaction
+### 20.3. When Coordinating Within One Transaction Is Unavoidable
 
-Ví dụ vừa cập nhật entity, vừa gọi stored procedure:
+Example updating an entity and calling a stored procedure:
 
 ~~~java
 @Transactional
@@ -1544,22 +1545,22 @@ public void performWorkflow(Long id) {
 
     em.refresh(item);
 
-    // Nếu procedure còn sửa nhiều entity khác đã managed,
-    // cần xử lý chúng hoặc dùng context boundary.
+    // If the procedure modified other already-managed entities,
+    // handle them or use a context boundary.
 }
 ~~~
 
-Ví dụ chỉ minh họa thứ tự. Stored procedure có thể có parameter, result sets hoặc transaction semantics cần được đăng ký đúng API. Không giả định mọi DB/procedure đều hoạt động giống nhau.
+This example illustrates ordering only. Stored procedures may have parameters, result sets, or transaction semantics requiring proper API registration. Never assume all DBs/procedures behave identically.
 
-## 21. Cách kiểm chứng bằng integration test
+## 21. Verifying with Integration Tests
 
-Vì flush mode, native query synchronization và transaction behavior phụ thuộc provider/version/configuration, cần kiểm chứng trên database mục tiêu khi logic dựa vào chúng.
+Because flush mode, native query synchronization, and transaction behavior depend on provider/version/configuration, verify them on the target database whenever logic relies on them.
 
-Các thử nghiệm nên dùng **transaction rõ ràng** và **hai quan sát**: managed getter vs DB scalar query.
+Tests should use **explicit transactions** and **two observations**: managed getters vs. DB scalar queries.
 
-### 21.1. Test stale managed entity sau native UPDATE
+### 21.1. Testing Stale Managed Entity After Native UPDATE
 
-Ý tưởng:
+Idea:
 
 ~~~java
 @Transactional
@@ -1579,7 +1580,7 @@ void nativeUpdateDoesNotMagicallyChangeManagedObject() {
     .setParameter(2, 42L)
     .executeUpdate();
 
-    // Không dựa vào getter item như nguồn dữ liệu DB mới.
+    // Do not rely on item's getter as the fresh DB value.
 
     em.refresh(item);
 
@@ -1587,28 +1588,28 @@ void nativeUpdateDoesNotMagicallyChangeManagedObject() {
 }
 ~~~
 
-`assertEquals` thuộc JUnit; ví dụ giả định fixture Item#42 tồn tại và transaction/test setup đúng. Không gọi `refresh` trên entity đã bị xóa.
+`assertEquals` is from JUnit; the example assumes fixture `Item#42` exists and transaction/test setup is valid. Never call `refresh` on a deleted entity.
 
-### 21.2. Test flush trước native SELECT
+### 21.2. Testing Flush Before Native SELECT
 
-Để kiểm tra thứ tự:
-1. Load managed Item.
-2. Thay đổi quantity bằng domain method.
-3. Gọi explicit flush.
-4. Native scalar SELECT lại quantity trên cùng transaction/connection.
-5. Assert giá trị đúng.
+To verify ordering:
+1. Load managed `Item`.
+2. Change quantity via domain method.
+3. Call explicit `flush()`.
+4. Run native scalar SELECT for quantity on the same transaction/connection.
+5. Assert the updated value.
 
-Điều này kiểm chứng đường xử lý có explicit ordering. Để khảo sát auto-flush, dùng test riêng theo EntityManager/Session và flush mode/version, không trộn vào contract chính của service.
+This verifies the explicit-ordering path. To study auto-flush, write separate tests for `EntityManager`/`Session` and flush mode/version rather than baking it into the service contract.
 
-### 21.3. Test clear và detach
+### 21.3. Testing `clear` and `detach`
 
-- Load Item trước DML.
-- Gọi native UPDATE rồi clear.
-- Kiểm tra `em.contains(oldItem) == false`.
-- Load lại Item và kiểm tra giá trị DB.
-- Kiểm tra object cũ không trở thành managed lại chỉ vì một find mới.
+- Load `Item` before DML.
+- Run native UPDATE then `clear`.
+- Assert `em.contains(oldItem) == false`.
+- Reload `Item` and assert DB value.
+- Verify the old object does not magically become managed again just because of a new `find`.
 
-Ví dụ:
+Example:
 
 ~~~java
 InventoryItem oldItem = em.find(InventoryItem.class, 42L);
@@ -1623,144 +1624,144 @@ InventoryItem fresh = em.find(InventoryItem.class, 42L);
 assertNotSame(oldItem, fresh);
 ~~~
 
-Những assertions này cần fixture và cache configuration phù hợp; test không được giữ một context ngoài ý muốn qua setup steps.
+These assertions require proper fixtures and cache configuration; tests must not leak an unintended context across setup steps.
 
-### 21.4. Test shared transaction với JDBC
+### 21.4. Testing Shared Transactions with JDBC
 
-Khi cùng workflow dùng JdbcTemplate và JPA:
+When one workflow uses both `JdbcTemplate` and JPA:
 
-- Xác nhận cả hai đi vào cùng DataSource/transaction resources.
-- Thực hiện pending entity change → flush → JDBC SELECT và kiểm chứng dữ liệu.
-- Thực hiện JDBC UPDATE → refresh entity → kiểm chứng giá trị.
-- Ném exception để xác nhận cả các thay đổi JDBC và JPA rollback cùng nhau.
-- Nếu test dùng hai DataSources, không giả định một local transaction manager bao quát cả hai.
+- Verify both share the same `DataSource`/transaction resources.
+- Perform pending entity change -> `flush` -> JDBC SELECT and assert data.
+- Perform JDBC UPDATE -> `refresh` entity -> assert value.
+- Throw an exception to verify both JDBC and JPA changes roll back together.
+- If tests use two `DataSource`s, never assume a local transaction manager covers both.
 
-### 21.5. Test version conflict
+### 21.5. Testing Version Conflicts
 
-Nếu native SQL cần optimistic locking:
-- Load entity version V ở transaction A.
-- Native SQL cập nhật row và tăng version ở B theo strategy.
-- Cho A thử flush entity update trên version V.
-- Xác nhận conflict được phát hiện theo DB/provider semantics.
+If native SQL participates in optimistic locking:
+- Load entity at version `V` in transaction A.
+- Native SQL updates the row and increments version in B per strategy.
+- Have A attempt to flush an entity update against version `V`.
+- Assert the conflict is detected per DB/provider semantics.
 
-Đừng mock EntityManager rồi kết luận optimistic locking hoạt động; cần DB constraint/SQL thật.
+Do not mock `EntityManager` and conclude optimistic locking works; real DB constraints and SQL are required.
 
-### 21.6. Query logging và thống kê
+### 21.6. Query Logging and Statistics
 
-Có thể bật logging phù hợp Hibernate/Spring test configuration để xem:
-- Khi nào UPDATE xuất hiện trước native SELECT.
-- Native DML có xảy ra trước hay sau flush.
-- Có query mới sau refresh không.
-- Có L1 cache hit hay SQL mới khi find lại không.
-- Version predicate/tăng version có được đưa vào SQL entity update không.
+Enable appropriate Hibernate/Spring test logging to inspect:
+- When UPDATE appears relative to native SELECT.
+- Whether native DML runs before or after flush.
+- Whether a new query runs after `refresh`.
+- Whether subsequent `find` hits L1 cache or issues SQL.
+- Whether version predicates/increments appear in entity update SQL.
 
-Không để logging bind parameters chứa dữ liệu nhạy cảm bật ở production mà không có cơ chế bảo vệ.
+Never leave bind-parameter logging containing sensitive data enabled in production without protection.
 
-## 22. Bảng lỗi thường gặp và cách xử lý
+## 22. Common Errors and Resolutions Table
 
-| Hiện tượng | Nguyên nhân có thể | Hướng giải quyết |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Native SELECT trả số cũ sau setter | Entity change chưa flush, auto-flush không xảy ra | Flush trước SQL khi cần |
-| `find()` trả entity cũ sau native UPDATE | Entity đã có trong L1 identity map | Refresh/clear/context mới |
-| Native SELECT scalar thấy mới, getter thấy cũ | Hai lớp state khác nhau | Refresh managed entity nếu cần |
-| `clear()` khiến cập nhật entity không được lưu | Pending changes chưa flush | Flush trước clear hoặc thay đổi transaction design |
-| `refresh()` làm mất thay đổi Java vừa sửa | Refresh ghi đè local pending state | Flush/đổi thứ tự hoặc tránh refresh |
-| Refresh sau native DELETE ném exception | Row đã bị xóa | Không refresh row đã mất; detach/clear |
-| Version vẫn cũ sau native UPDATE | SQL bỏ qua `@Version` | Tăng version/predicate tường minh, refresh |
-| Entity stale update đè dữ liệu SQL | Native update không làm optimistic check | Thiết kế locking/version strategy |
-| Native UPDATE khác transaction không thấy JPA flush | Không cùng connection/resource hoặc isolation | Sửa transaction sharing/commit boundaries |
-| `JdbcTemplate` commit nhưng JPA rollback | Transaction managers/resources không phối hợp | Kiểm tra DataSource/JTA/XA/config |
-| Trigger đổi timestamp nhưng entity vẫn cũ | Hibernate không tự reread external SQL effects | Refresh hoặc mapping generated phù hợp |
-| Native DELETE làm child managed còn trong graph | DB cascade không sync Java context | Clear/detach, reload graph |
-| Bulk JPQL không gọi `@PreRemove` | Bulk DML bypass lifecycle callbacks | Dùng entity operations nếu cần |
-| `@Modifying(clearAutomatically=true)` gây detached objects | Clear toàn persistence context | Cân nhắc refresh/call boundary và flushAutomatically |
-| Session native query không auto-flush như kỳ vọng | Thiếu synchronization info hoặc flush mode | Explicit flush/query spaces theo version |
-| EntityManager native query flush sớm | FlushMode.AUTO và provider behavior | Hiểu contract, sắp transaction/SQL |
-| L2 cache vẫn stale sau clear | Clear chỉ xóa L1 | L2/query cache invalidation |
-| Refresh không thấy transaction B đã commit | Isolation/snapshot vẫn giữ dữ liệu cũ | Dùng transaction mới hoặc isolation đúng |
-| SQL UPDATE fail FK/CHECK constraint | DB bảo vệ referential/integrity | Sửa dữ liệu/schema/logic, không chỉ flush |
-| Native UPDATE affectedRows = 0 | Predicate không thỏa hoặc thiếu row | Kiểm tra logic và trả lỗi nghiệp vụ đúng |
-| SQL chạy sai thứ tự giữa pending changes và DML | Flush timing chưa được kiểm soát | Flush rõ ràng và tránh cùng-row dual writes |
-| Session dùng sau khi close | Entity references detached/Session unavailable | Lifecycle/context boundary đúng |
+| Native SELECT returns old value after setter | Entity change not flushed, auto-flush did not occur | Flush before SQL when needed |
+| `find()` returns old entity after native UPDATE | Entity already in L1 identity map | `refresh`/`clear`/new context |
+| Native scalar SELECT sees new value, getter sees old | Two different state layers | Refresh managed entity if needed |
+| `clear()` causes entity updates not to be saved | Pending changes were unflushed | Flush before clear or revise transaction design |
+| `refresh()` loses recent Java edits | Refresh overwrites local pending state | Flush/reorder or avoid refresh |
+| Refresh after native DELETE throws exception | Row was deleted | Never refresh deleted rows; detach/clear |
+| Version stays old after native UPDATE | SQL ignored `@Version` | Increment/check version explicitly, refresh |
+| Stale entity update overwrites SQL data | Native update omitted optimistic check | Design locking/version strategy |
+| Native UPDATE in other tx misses JPA flush | Separate connection/resource or isolation | Fix transaction sharing/commit boundaries |
+| `JdbcTemplate` commits while JPA rolls back | Uncoordinated transaction managers/resources | Check `DataSource`/JTA/XA/config |
+| Trigger updates timestamp, entity stays old | Hibernate does not auto-reread external SQL effects | Refresh or use proper generated mapping |
+| Native DELETE leaves managed children in graph | DB cascade does not sync Java context | Clear/detach, reload graph |
+| Bulk JPQL skips `@PreRemove` | Bulk DML bypasses lifecycle callbacks | Use entity operations when needed |
+| `@Modifying(clearAutomatically=true)` detaches objects | Clears entire persistence context | Review refresh/call boundaries and `flushAutomatically` |
+| Session native query does not auto-flush as expected | Missing synchronization info or flush mode | Explicit flush/query spaces per version |
+| `EntityManager` native query flushes early | `FlushMode.AUTO` and provider behavior | Understand contract, order transaction/SQL |
+| L2 cache stays stale after `clear` | `clear` clears only L1 | L2/query cache invalidation |
+| Refresh misses committed tx B changes | Isolation/snapshot retains old view | Use new transaction or suitable isolation |
+| SQL UPDATE fails FK/CHECK constraint | DB enforces referential/data integrity | Fix data/schema/logic, not just flush |
+| Native UPDATE affectedRows = 0 | Predicate unmet or missing row | Verify logic and return proper business error |
+| SQL runs out of order between pending changes and DML | Uncontrolled flush timing | Explicit flush and avoid dual writes on same row |
+| Session used after close | Detached references/Session unavailable | Enforce proper lifecycle/context boundaries |
 
-## 23. Bài tập tự luyện
+## 23. Practice Exercises
 
-### Bài 1 — Nhận biết hai chiều đồng bộ
+### Exercise 1 — Recognizing the Two Sync Directions
 
-Một entity đã sửa trong Java nhưng SQL SELECT cần nhìn trạng thái mới.
+An entity was modified in Java, and a SQL SELECT must see the new state.
 
-**Câu hỏi:** dùng `flush()`, `refresh()` hay `clear()`?
+**Question:** use `flush()`, `refresh()`, or `clear()`?
 
-**Đáp án:** thường cần `flush()` trước SQL (cùng transaction phù hợp), vì đó là chiều managed state → database.
+**Answer:** normally `flush()` before the SQL (within the right transaction), because the direction is managed state -> database.
 
-### Bài 2 — Native UPDATE và stale entity
+### Exercise 2 — Native UPDATE and Stale Entity
 
-Code đã load Item#42, sau đó native SQL đổi quantity từ 10 thành 8, getter vẫn 10.
+Code loaded `Item#42`, then native SQL changed quantity from 10 to 8, while the getter still returns 10.
 
-**Câu hỏi:** đây là lỗi database hay L1 state?
+**Question:** is this a database bug or L1 state?
 
-**Đáp án:** có thể là persistence context giữ managed state cũ. Dùng refresh hoặc clear/load lại tùy phạm vi.
+**Answer:** likely the persistence context holding old managed state. Use `refresh` or `clear`/reload depending on scope.
 
-### Bài 3 — Refresh mất pending changes
+### Exercise 3 — Refresh Losing Pending Changes
 
 ~~~java
 item.restock(10);
 em.refresh(item);
 ~~~
 
-**Câu hỏi:** `restock(10)` có được bảo toàn không?
+**Question:** is `restock(10)` guaranteed to be preserved?
 
-**Định hướng:** không chắc; refresh có thể ghi đè local changes chưa flush. Đổi thứ tự theo mục tiêu nghiệp vụ.
+**Guidance:** unlikely; `refresh` can overwrite unflushed local changes. Reorder according to business intent.
 
-### Bài 4 — Clear sau bulk SQL
+### Exercise 4 — Clear After Bulk SQL
 
-Bulk SQL sửa 10.000 Items; service không cần dùng các entity managed cũ.
+Bulk SQL updates 10,000 items; the service no longer needs the old managed entities.
 
-**Câu hỏi:** refresh 10.000 entities hay clear?
+**Question:** refresh 10,000 entities or clear?
 
-**Định hướng:** clear/context mới thường hợp lý hơn, nhưng phải xử lý pending changes trước khi clear và hiểu tác động lên toàn context.
+**Guidance:** `clear`/a fresh context is usually better, after handling pending changes and understanding the impact on the whole context.
 
-### Bài 5 — Truy vấn EntityManager vs Session
+### Exercise 5 — Querying via `EntityManager` vs. `Session`
 
-Native SELECT chạy sau managed changes ở chế độ AUTO, behavior khác giữa EntityManager và Session.
+A native SELECT runs after managed changes in `AUTO` mode; behavior differs between `EntityManager` and `Session`.
 
-**Câu hỏi:** có thể khẳng định mọi native query luôn auto-flush không?
+**Question:** can we claim every native query always auto-flushes?
 
-**Đáp án:** không. Kiểm tra API/version/flush mode/query synchronization; dùng explicit flush nếu correctness phụ thuộc thứ tự.
+**Answer:** no. Check API/version/flush mode/query synchronization; use explicit flush if correctness depends on order.
 
-### Bài 6 — Version không được tăng
+### Exercise 6 — Version Not Incremented
 
-Native SQL cập nhật quantity nhưng giữ nguyên version. Một managed entity cũ sau đó ghi lại row.
+Native SQL updates quantity while leaving version unchanged. An older managed entity later writes the row back.
 
-**Câu hỏi:** `@Version` chắc chắn ngăn lost update không?
+**Question:** does `@Version` reliably prevent lost updates here?
 
-**Đáp án:** không. Native write phải tham gia chiến lược version/locking phù hợp.
+**Answer:** no. Native writes must participate in an appropriate version/locking strategy.
 
-### Bài 7 — JDBC không cùng connection
+### Exercise 7 — JDBC on a Different Connection
 
-JPA transaction A đã flush nhưng JdbcTemplate dùng connection/transaction B chưa nhìn thấy dữ liệu mới.
+JPA transaction A flushed, while `JdbcTemplate` on connection/transaction B cannot see the new data.
 
-**Câu hỏi:** có nên gọi thêm `refresh` hoặc `clear` không?
+**Question:** should we call `refresh` or `clear` more?
 
-**Đáp án:** không giải quyết transaction visibility. Cần kiểm tra DataSource/transaction manager/isolation và commit boundaries.
+**Answer:** that will not fix transaction visibility. Inspect `DataSource`/transaction manager/isolation and commit boundaries.
 
-### Bài 8 — Stored procedure cập nhật bảng khác
+### Exercise 8 — Stored Procedure Updating Other Tables
 
-Procedure sửa Orders, Invoices và Balances. Service trước đó load một Invoice và một Balance.
+A procedure modifies Orders, Invoices, and Balances. The service had previously loaded an Invoice and a Balance.
 
-**Câu hỏi:** entity getters có tự phản ánh dữ liệu mới không?
+**Question:** will entity getters automatically reflect the new values?
 
-**Đáp án:** không được mặc định. Refresh từng entity cần dùng hoặc clear/context mới; xử lý cache ngoài L1 nếu có.
+**Answer:** never assume so. Refresh individual entities needed or `clear`/use a fresh context; handle non-L1 caches if present.
 
-### Bài 9 — SQL DELETE
+### Exercise 9 — SQL DELETE
 
-Native SQL xóa Item#42, còn managed Item#42 nằm trong context.
+Native SQL deletes `Item#42` while managed `Item#42` sits in the context.
 
-**Câu hỏi:** refresh entity này có phải giải pháp chuẩn không?
+**Question:** is refreshing this entity the right fix?
 
-**Đáp án:** không. Row đã bị xóa; refresh có thể ném exception. Detach/clear và không dùng reference cũ.
+**Answer:** no. The row is deleted; `refresh` can throw an exception. Detach/clear and stop using the old reference.
 
-### Bài 10 — Spring Data @Modifying
+### Exercise 10 — Spring Data `@Modifying`
 
 ~~~java
 @Modifying(clearAutomatically = true)
@@ -1768,88 +1769,88 @@ Native SQL xóa Item#42, còn managed Item#42 nằm trong context.
 int resetAll();
 ~~~
 
-**Câu hỏi:** có rủi ro nào khi caller còn entity changes pending?
+**Question:** what risk exists if the caller still has pending entity changes?
 
-**Định hướng:** clear có thể bỏ pending changes. Cân nhắc `flushAutomatically = true`, explicit flush hoặc transaction design; không bật cờ mù quáng.
+**Guidance:** `clear` can discard pending changes. Consider `flushAutomatically = true`, explicit flush, or transaction design rather than enabling flags blindly.
 
-### Bài 11 — Caches
+### Exercise 11 — Caches
 
-External ETL sửa DB trong khi L2 cache bật. Service mở EntityManager mới, `find()` có thể nhận dữ liệu cũ.
+External ETL updates the DB while L2 cache is enabled. A service opens a new `EntityManager` and `find()` returns stale data.
 
-**Câu hỏi:** vì sao `clear()` ở EntityManager cũ chưa đủ?
+**Question:** why wasn't `clear()` on the old `EntityManager` enough?
 
-**Đáp án:** clear chỉ xử lý L1. Cần invalidation L2/query cache hoặc chính sách ownership phù hợp.
+**Answer:** `clear` affects only L1. L2/query cache invalidation or an appropriate cache-ownership policy is needed.
 
-### Bài 12 — READ COMMITTED vs snapshot
+### Exercise 12 — `READ COMMITTED` vs. Snapshot
 
-Transaction A refresh entity nhưng vẫn thấy giá trị cũ sau khi B commit.
+Transaction A refreshes an entity yet still sees the old value after B commits.
 
-**Câu hỏi:** có thể là do Hibernate lỗi không?
+**Question:** is this necessarily a Hibernate bug?
 
-**Định hướng:** chưa đủ kết luận; phải kiểm tra DB isolation/snapshot semantics và context state. Transaction A có thể không nhìn thấy commit mới theo isolation level.
+**Guidance:** not enough evidence; inspect DB isolation/snapshot semantics and context state. Transaction A may be isolated from seeing newer commits under its isolation level.
 
-### Bài 13 — Atomic UPDATE
+### Exercise 13 — Atomic UPDATE
 
-Hai request cùng muốn trừ 7 đơn vị từ tồn kho 10.
+Two requests simultaneously try to subtract 7 units from stock of 10.
 
-**Câu hỏi:** phương án SELECT quantity trong Java rồi UPDATE không predicate có an toàn không?
+**Question:** is selecting quantity in Java followed by an unpredicated UPDATE safe?
 
-**Đáp án:** không mặc định. Dùng SQL atomic UPDATE với `available_quantity >= :delta`, affected rows và version/locking strategy phù hợp.
+**Answer:** not by default. Use an atomic SQL UPDATE with `available_quantity >= :delta`, affected row count checks, and a suitable version/locking strategy.
 
-### Bài 14 — Query spaces
+### Exercise 14 — Query Spaces
 
-Hibernate Session native query đọc bảng inventory_items, nhưng code vừa sửa entity InventoryItem chưa flush.
+A Hibernate `Session` native query reads `inventory_items` right after code modified an `InventoryItem` entity without flushing.
 
-**Câu hỏi:** `addSynchronizedEntityClass(InventoryItem.class)` giúp gì?
+**Question:** what does `addSynchronizedEntityClass(InventoryItem.class)` help with?
 
-**Định hướng:** cung cấp dependency metadata để Hibernate xét auto-flush và query cache synchronization theo version. Nó không tự refresh managed entity sau SQL DML.
+**Guidance:** it supplies dependency metadata so Hibernate can consider auto-flush and query-cache synchronization per version. It does not auto-refresh managed entities after SQL DML.
 
-### Bài 15 — Chọn thao tác tối thiểu
+### Exercise 15 — Choosing Minimal Synchronization
 
-Service chỉ chạy native SELECT scalar, không có entity changes pending và không giữ managed graph cần làm mới.
+A service only runs a scalar native SELECT with no pending entity changes and holds no managed graph to refresh.
 
-**Câu hỏi:** có cần `flush(); clear();` không?
+**Question:** is `flush(); clear();` needed?
 
-**Đáp án:** không cần như một công thức bắt buộc. Chỉ thực hiện đồng bộ khi có dependency hay stale state cần xử lý.
+**Answer:** not as a mandatory ritual. Synchronize only when there is a real dependency or stale state to resolve.
 
-### Bài 16 — Native INSERT
+### Exercise 16 — Native INSERT
 
-JDBC INSERT một row mới, code gọi `em.find` sau đó.
+JDBC INSERTs a new row, and code calls `em.find` afterward.
 
-**Câu hỏi:** Hibernate có tự gọi `@PrePersist` cho row này không?
+**Question:** does Hibernate automatically invoke `@PrePersist` for this row?
 
-**Đáp án:** không. SQL INSERT trực tiếp bypass Java entity persist lifecycle. Find chỉ nạp row theo mapping/transaction visibility.
+**Answer:** no. Direct SQL INSERT bypasses the Java entity persist lifecycle. `find` simply loads the row per mapping and transaction visibility.
 
-### Bài 17 — Hai nguồn ghi một row
+### Exercise 17 — Two Writers on One Row
 
-Trong transaction, managed Item được sửa, rồi native SQL cũng sửa quantity. Không có explicit flush order.
+Inside a transaction, a managed `Item` is modified, and then native SQL also modifies quantity without explicit flush ordering.
 
-**Câu hỏi:** rủi ro lớn nhất?
+**Question:** what is the biggest risk?
 
-**Định hướng:** SQL execution order có thể khác giả định; stale entity/optimistic conflicts/ghi đè. Thiết kế một nguồn ghi chính hoặc explicit flush → SQL → refresh và version checking.
+**Guidance:** SQL execution order may differ from assumptions; stale entities, optimistic conflicts, or overwrites can occur. Design a single primary write path or explicit `flush -> SQL -> refresh` with version checks.
 
-## 24. Tổng kết
+## 24. Summary
 
-Khi SQL chạy ngoài cơ chế quản lý từng entity của Hibernate, hãy tách hai vấn đề:
+When SQL runs outside Hibernate's per-entity tracking, separate two concerns:
 
-**Trước SQL:** có pending entity changes mà SQL cần thấy không? Nếu có, `flush()` trong transaction phù hợp để đưa thay đổi xuống database.
+**Before SQL:** are there pending entity changes that the SQL needs to see? If so, `flush()` inside the active transaction to push changes to the database.
 
-**Sau SQL:** câu SQL có thay đổi row mà Hibernate đang quản lý không? Nếu có, state Java có thể stale. Dùng `refresh(entity)` khi cần làm mới một entity còn tồn tại; dùng `clear()` hoặc context mới khi bulk SQL ảnh hưởng nhiều entity và không cần giữ managed graph cũ. `detach(entity)` là lựa chọn phạm vi nhỏ khi muốn loại một entity khỏi context.
+**After SQL:** did the SQL modify rows that Hibernate currently manages? If so, Java state can be stale. Use `refresh(entity)` to reload a single live entity; use `clear()` or a fresh context when bulk SQL affects many entities and the old managed graph is no longer needed. `detach(entity)` is a narrow-scope option to evict one entity from the context.
 
-Những ghi nhớ quan trọng:
+Key takeaways:
 
-1. Persistence context là **identity map/first-level cache**, không phải database snapshot tự đồng bộ mọi thay đổi ngoài ORM.
-2. `flush` khác `commit`: SQL đã thực thi không có nghĩa transaction đã commit.
-3. `refresh` có thể ghi đè thay đổi Java chưa flush.
-4. `clear` detach toàn bộ managed objects và có thể làm mất pending changes; không dùng tùy tiện trong shared transaction.
-5. Native SQL, JDBC, stored procedures, DB triggers, FK cascades và JPQL/HQL bulk DML đều có thể tạo stale state.
-6. `@Version` không tự bảo vệ những câu native UPDATE bỏ qua version strategy.
-7. Hibernate NativeQuery query-space synchronization hỗ trợ auto-flush/cache coordination, **không** là lệnh reload Java objects.
-8. `EntityManager.clear()` không mặc định evict second-level cache/query cache.
-9. Transaction isolation có thể ngăn refresh nhìn thấy cập nhật từ transaction khác; context refresh không phá quy tắc MVCC.
-10. Đặt rõ transaction/connection boundary và ưu tiên thiết kế ít nguồn ghi vào cùng row trong một unit of work.
+1. The persistence context is an **identity map/first-level cache**, not a database snapshot that automatically syncs external writes.
+2. `flush` differs from `commit`: SQL having executed does not mean the transaction has committed.
+3. `refresh` can overwrite unflushed Java edits.
+4. `clear` detaches all managed objects and can discard pending changes; never use it casually in shared transactions.
+5. Native SQL, JDBC, stored procedures, DB triggers, FK cascades, and JPQL/HQL bulk DML can all produce stale state.
+6. `@Version` does not automatically protect native UPDATEs that ignore the version strategy.
+7. Hibernate `NativeQuery` query-space synchronization aids auto-flush and cache coordination, **not** reloading Java objects.
+8. `EntityManager.clear()` does not automatically evict second-level or query caches.
+9. Transaction isolation can prevent `refresh` from seeing updates from other transactions; context refresh does not bypass MVCC rules.
+10. Establish clear transaction/connection boundaries and prefer designs with one write path per row inside a unit of work.
 
-Một cách nhớ cuối cùng:
+One final visual reminder:
 
 ~~~text
               FLUSH
@@ -1857,22 +1858,22 @@ Managed entity -------> Database
        ^                   |
        |                   |
        +------ REFRESH ----+
-            một entity
+            one entity
 
-CLEAR:     ngừng quản lý tất cả entity hiện có trong context.
-DETACH:    ngừng quản lý một entity.
-COMMIT:    xác nhận transaction, KHÔNG thay thế refresh/clear.
-EVICT L2:  giải quyết cache dùng chung, KHÔNG thay thế refresh L1.
+CLEAR:     stop managing all entities currently in the context.
+DETACH:    stop managing one entity.
+COMMIT:    commit the transaction; does NOT replace refresh/clear.
+EVICT L2:  clear shared cache; does NOT replace L1 refresh.
 ~~~
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — persistence context, flush mode, refresh, clear, detach, native queries và bulk DML.
-- [Jakarta Persistence API](https://jakarta.ee/specifications/persistence/) — `EntityManager`, `FlushModeType`, `Cache` và lifecycle contracts.
-- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — Session, persistence context, flushing, native SQL, synchronizations và cache theo phiên bản.
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — phần flushing, native SQL queries, synchronization và bulk update/delete.
-- [Hibernate ORM 6.6 NativeQuery Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/NativeQuery.html) — `addSynchronizedEntityClass`, `addSynchronizedQuerySpace` và native query APIs.
-- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — repository modifying queries và transaction.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — persistence context, flush mode, refresh, clear, detach, native queries, and bulk DML.
+- [Jakarta Persistence API](https://jakarta.ee/specifications/persistence/) — `EntityManager`, `FlushModeType`, `Cache`, and lifecycle contracts.
+- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — Session, persistence context, flushing, native SQL, synchronizations, and caching by version.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — flushing, native SQL queries, synchronization, and bulk update/delete sections.
+- [Hibernate ORM 6.6 NativeQuery Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/NativeQuery.html) — `addSynchronizedEntityClass`, `addSynchronizedQuerySpace`, and native query APIs.
+- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/) — repository modifying queries and transactions.
 - [Spring Data JPA @Modifying Javadoc](https://docs.spring.io/spring-data/jpa/reference/api/java/org/springframework/data/jpa/repository/Modifying.html) — `flushAutomatically`, `clearAutomatically`.
 
-> Những đoạn code minh họa giả định API/driver/schema tương ứng. Hành vi auto-flush của native query, query-space synchronization, result type và cache invalidation có thể khác giữa Hibernate 5/6/7, EntityManager/Session và flush modes. Khi triển khai thực tế, xác nhận bằng integration test trên đúng database, Hibernate version, Spring transaction manager và cache configuration của dự án.
+> Illustrative code assumes matching APIs, drivers, and schemas. Auto-flush behavior for native queries, query-space synchronization, result types, and cache invalidation can vary across Hibernate 5/6/7, `EntityManager`/`Session`, and flush modes. In real deployments, verify with integration tests on your project's exact database, Hibernate version, Spring transaction manager, and cache configuration.

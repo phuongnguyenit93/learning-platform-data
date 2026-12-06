@@ -1,72 +1,72 @@
-# Quay lui bằng đổi tuyến đường, thay instance hoặc khôi phục cấu hình
+# Rolling Back via Route Switching, Instance Replacement, or Configuration Restore
 
-## 1. Ba cách quay lui và mục tiêu của từng cách
+## 1. Three rollback mechanisms and their objectives
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; đồng thời thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; while practicing traffic shifting, health checks, release observation, ensuring data compatibility, and rolling back on Kubernetes or cloud.
 
-Khi bản phát hành gặp lỗi, từ “rollback” có thể chỉ nhiều hành động khác nhau. Ba cách phổ biến là:
+When a release fails, "rollback" can refer to several different actions. Three common mechanisms are:
 
-1. **Đổi tuyến đường (route rollback):** chuyển request từ phiên bản đang lỗi về một backend hoặc pool phiên bản ổn định.
-2. **Thay instance (instance rollback):** thay các Pod/VM/container đang chạy bản lỗi bằng artifact của phiên bản trước.
-3. **Khôi phục cấu hình (configuration rollback):** đưa cấu hình ứng dụng hoặc hạ tầng về một phiên bản đã biết là tốt.
+1. **Route rollback:** shifting requests away from a failing version back to a stable backend or version pool.
+2. **Instance rollback:** replacing Pods/VMs/containers running the faulty version with the previous release's artifact.
+3. **Configuration rollback:** reverting application or infrastructure configuration to a previously known-good version.
 
-Mỗi cách tác động vào một lớp khác nhau. Route rollback thay đổi nơi request được xử lý. Instance rollback thay đổi code đang chạy. Configuration rollback thay đổi các tham số điều khiển hành vi của ứng dụng hoặc hạ tầng.
+Each mechanism acts on a different layer. Route rollback changes where requests are handled. Instance rollback changes the running code. Configuration rollback changes parameters controlling application or infrastructure behavior.
 
-Ba cách có thể kết hợp trong một incident. Ví dụ, với Blue-Green, có thể chuyển traffic về pool Blue trước, sau đó giữ Green để điều tra. Với Rolling Update, có thể dùng Deployment revision để thay Pod candidate bằng image cũ. Nếu lỗi do feature flag hoặc route policy, khôi phục cấu hình có thể đủ mà không cần thay image.
+All three can be combined during an incident. For instance, with Blue-Green, traffic can be routed back to Blue first while keeping Green for investigation. With Rolling Update, Deployment revisions can replace candidate Pods with the old image. If a bug is caused by a feature flag or routing policy, restoring configuration alone may suffice without replacing images.
 
-Không có cách nào tự động hoàn tác mọi tác động đã xảy ra. Request đã hoàn tất, giao dịch đã ghi, event đã phát, session đã đổi schema và side effect ở hệ thống ngoài vẫn cần được đánh giá riêng.
+None of these mechanisms automatically undoes effects that have already happened. Completed requests, written transactions, emitted events, migrated sessions, and external system side effects must still be evaluated separately.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt route rollback, instance rollback và configuration rollback.
-2. Chọn phương án quay lui theo chiến lược triển khai và loại lỗi.
-3. Chuyển traffic về backend ổn định bằng load balancer, ingress hoặc service mesh.
-4. Thay image/instance bằng artifact bất biến và đã được xác minh.
-5. Khôi phục cấu hình ứng dụng, feature flag và hạ tầng theo phiên bản.
-6. Phối hợp health check, capacity, sticky session và connection draining.
-7. Kiểm tra tương thích database, event, cache và session trước khi rollback.
-8. Xác minh kết quả bằng telemetry và business metric.
-9. Viết runbook quay lui có thứ tự, owner và điều kiện dừng.
+1. Distinguish route rollback, instance rollback, and configuration rollback.
+2. Choose a rollback mechanism based on deployment strategy and fault type.
+3. Shift traffic back to a stable backend using load balancers, ingress, or service mesh.
+4. Replace images/instances using immutable, verified artifacts.
+5. Restore versioned application configurations, feature flags, and infrastructure settings.
+6. Coordinate health checks, capacity, sticky sessions, and connection draining.
+7. Verify database, event, cache, and session compatibility before rolling back.
+8. Verify outcomes using telemetry and business metrics.
+9. Write a rollback runbook with ordering, owners, and stop conditions.
 
-## 2. Route rollback: chuyển request về backend ổn định
+## 2. Route rollback: shifting requests to a stable backend
 
-### 2.1. Cách hoạt động
+### 2.1. How it works
 
-Route rollback thay đổi quy tắc định tuyến để request mới đi tới một backend khác. Backend cũ có thể vẫn đang chạy và sẵn sàng phục vụ; thao tác rollback chủ yếu thay đổi traffic policy.
+Route rollback changes routing rules so new requests go to a different backend. The old backend may still be running and ready to serve; the rollback primarily modifies traffic policy.
 
-Ví dụ Blue-Green:
+Blue-Green example:
 
-- Blue đang phục vụ production.
-- Green là phiên bản mới, đã warm-up và được kiểm thử.
-- Sau cutover, Green nhận 100% traffic.
-- Phát hiện lỗi ở Green.
-- Router chuyển traffic về Blue.
-- Green được giữ lại để điều tra hoặc sửa lỗi.
+- Blue is serving production.
+- Green is the new version, warmed up and tested.
+- After cutover, Green receives 100% of traffic.
+- Errors are detected in Green.
+- The router shifts traffic back to Blue.
+- Green is retained for investigation or fixing.
 
-Ví dụ Canary:
+Canary example:
 
-- Stable nhận 95% traffic.
-- Candidate nhận 5%.
-- Candidate vi phạm error-rate guardrail.
-- Giảm candidate weight về 0 và chuyển toàn bộ traffic về stable.
-- Giữ candidate ở trạng thái không nhận traffic cho tới khi quyết định tiếp theo.
+- Stable receives 95% of traffic.
+- Candidate receives 5%.
+- Candidate breaches an error-rate guardrail.
+- Reduce candidate weight to 0 and route all traffic back to stable.
+- Keep candidate idle with zero traffic until the next decision.
 
-Route rollback thường nhanh khi pool ổn định vẫn còn hoạt động, đủ capacity và đã được kiểm tra health. Nó đặc biệt hữu ích khi hai phiên bản chạy song song.
+Route rollback is typically fast when the stable pool is still running, has enough capacity, and passes health checks. It is especially useful when both versions run concurrently.
 
-### 2.2. Các lớp có thể thực hiện route rollback
+### 2.2. Layers where route rollback can be executed
 
-| Lớp định tuyến | Cách quay lui | Điểm cần chú ý |
+| Routing layer | How to roll back | Points to watch |
 |---|---|---|
-| Cloud load balancer | Đổi target group hoặc backend weight | Target cũ phải healthy và còn capacity |
-| Ingress controller | Đổi service backend hoặc traffic weight | Cần chờ controller và proxy cập nhật |
-| Service mesh | Đổi VirtualService/route policy hoặc subset weight | Cấu hình có thể phân phối không đồng thời tới mọi proxy |
-| Kubernetes Service | Đổi selector hoặc endpoint target | EndpointSlice và data plane cần thời gian hội tụ |
-| API gateway | Đổi upstream, route hoặc version mapping | Kiểm tra cache cấu hình và kết nối keep-alive |
-| DNS | Đổi record về endpoint cũ | Resolver/client có thể cache theo TTL; không phù hợp cutover tức thời |
+| Cloud load balancer | Switch target group or backend weights | Old targets must be healthy and have sufficient capacity |
+| Ingress controller | Change service backend or traffic weights | Wait for controller and proxies to update |
+| Service mesh | Change VirtualService/route policy or subset weights | Config may propagate asynchronously across proxies |
+| Kubernetes Service | Change selector or endpoint targets | EndpointSlices and data plane need convergence time |
+| API gateway | Switch upstream, route, or version mapping | Check config caches and keep-alive connections |
+| DNS | Point record back to old endpoint | Resolvers/clients may cache per TTL; unsuitable for instant cutover |
 
-### 2.3. Route rollback bằng weighted routing
+### 2.3. Route rollback using weighted routing
 
-Ví dụ policy minh họa cho gateway:
+Illustrative gateway policy example:
 
 ~~~yaml
 routes:
@@ -79,103 +79,103 @@ routes:
         weight: 0
 ~~~
 
-Đây là cấu trúc giả định để giải thích ý tưởng, không phải schema chuẩn của một ingress hoặc service mesh cụ thể. Trong công cụ thật, cần kiểm tra đúng trường weight, thứ tự route, policy mặc định và thời gian propagation.
+This is a hypothetical structure to illustrate the concept, not the exact schema of a specific ingress or service mesh. In real tools, check exact weight fields, route ordering, default policies, and propagation delays.
 
-Nếu dùng weight 0, cần xác minh backend candidate thực sự không còn nhận request mới. Một số connection đã mở hoặc request đã được proxy chọn trước thời điểm cập nhật có thể tiếp tục tới candidate.
+When setting weight to 0, verify the candidate backend actually stops receiving new requests. Already-open connections or requests chosen by proxies prior to the update may still reach the candidate.
 
-### 2.4. Ưu điểm
+### 2.4. Advantages
 
-- Có thể chuyển traffic nhanh nếu backend ổn định vẫn sẵn sàng.
-- Không cần build hoặc khởi động lại toàn bộ instance cũ.
-- Phù hợp với Blue-Green và Canary.
-- Có thể quay lui theo route, tenant, region hoặc cohort nếu routing hỗ trợ.
-- Giữ candidate để thu thập log, trace và điều tra.
-- Có thể giảm blast radius trước khi quyết định thay image.
+- Traffic can shift quickly if the stable backend is already ready.
+- No need to rebuild or restart all old instances.
+- Well suited for Blue-Green and Canary.
+- Can roll back by route, tenant, region, or cohort if routing supports it.
+- Preserves the candidate to collect logs, traces, and investigate.
+- Can reduce blast radius before deciding whether to replace images.
 
-### 2.5. Giới hạn
+### 2.5. Limitations
 
-- Cần duy trì hai pool hoặc backend tương thích trong thời gian chuyển tiếp.
-- Phiên bản cũ có thể không còn đủ capacity nếu đã scale down.
-- Session hoặc dữ liệu trong memory của candidate không tự chuyển sang stable.
-- Connection đang mở có thể tiếp tục tới backend candidate.
-- Cấu hình routing có độ trễ hội tụ.
-- Request đã được xử lý bởi candidate không thể được “chuyển ngược” về stable.
-- Database hoặc event đã bị candidate ghi vẫn tồn tại.
+- Requires maintaining two pools or compatible backends during transition.
+- The old version may lack capacity if scaled down.
+- Sessions or in-memory data on the candidate do not automatically transfer to stable.
+- Open connections may continue flowing to the candidate backend.
+- Routing updates have convergence latency.
+- Requests already processed by the candidate cannot be "re-routed retroactively" to stable.
+- Database writes or events emitted by the candidate still persist.
 
-Route rollback chỉ đổi nơi xử lý request mới. Nó không đưa database, queue, cache hay side effect về trạng thái trước release.
+Route rollback only changes where new requests are processed. It does not revert databases, queues, caches, or side effects to their pre-release state.
 
-## 3. Điều kiện cần trước khi chuyển traffic về backend cũ
+## 3. Prerequisites before shifting traffic back to the old backend
 
-Trước khi chuyển traffic, xác minh:
+Before shifting traffic, verify:
 
-1. Backend cũ vẫn tồn tại và có đúng artifact đã được phê duyệt.
-2. Readiness và health check của backend cũ đang đạt.
-3. Backend cũ có đủ capacity cho lượng traffic sẽ nhận.
-4. Schema database hiện tại vẫn tương thích với code cũ.
-5. Event/message mới phát ra vẫn được consumer cũ xử lý an toàn.
-6. Session, cookie, token và cache format tương thích.
-7. Route policy không tạo vòng lặp hoặc đưa traffic sang vùng lỗi.
-8. TLS certificate, secret và network policy của backend cũ còn hợp lệ.
-9. Có metric phân biệt stable và candidate.
-10. Có kế hoạch drain candidate sau khi ngừng nhận request mới.
+1. The old backend still exists and runs the exact approved artifact.
+2. Old backend readiness and health checks pass.
+3. Old backend has enough capacity for the incoming traffic load.
+4. Current database schema remains compatible with old code.
+5. Newly emitted events/messages can still be safely handled by old consumers.
+6. Sessions, cookies, tokens, and cache formats are compatible.
+7. Route policies do not create loops or send traffic into a failing zone.
+8. Old backend TLS certificates, secrets, and network policies remain valid.
+9. Metrics distinguish between stable and candidate.
+10. A plan exists to drain the candidate once it stops receiving new requests.
 
-Nếu backend cũ đã bị dừng hoặc image không còn trong registry, route rollback không thể hoàn tất chỉ bằng đổi weight. Khi đó cần khôi phục instance trước hoặc dùng phương án khác.
+If the old backend has been stopped or its image is no longer in the registry, route rollback cannot complete by changing weights alone. Restore instances first or choose another approach.
 
-### 3.1. Kiểm tra capacity
+### 3.1. Checking capacity
 
-Giả sử stable ban đầu phục vụ 100% traffic với 6 replica. Trong quá trình Blue-Green, stable đã scale xuống còn 2 replica để tiết kiệm tài nguyên. Nếu chuyển 100% traffic về stable ngay lập tức, CPU, connection pool hoặc database có thể quá tải.
+Suppose stable originally served 100% traffic with 6 replicas. During Blue-Green, stable scaled down to 2 replicas to save resources. Shifting 100% of traffic back to stable immediately may overload CPUs, connection pools, or the database.
 
-Trước cutover ngược:
+Before reversing cutover:
 
-- Kiểm tra số replica và node capacity.
-- Tăng capacity nếu cần.
-- Chờ Pod mới Ready và backend healthy.
-- Kiểm tra autoscaler có thể scale trong thời gian cần thiết không.
-- Đánh giá connection pool và downstream capacity.
-- Sau đó mới chuyển traffic theo mức phù hợp.
+- Check replica count and node capacity.
+- Scale up capacity if needed.
+- Wait for new Pods to become Ready and backend targets healthy.
+- Verify whether the autoscaler can scale fast enough.
+- Check connection pools and downstream capacity.
+- Only then shift traffic at an appropriate pace.
 
-Không nên dùng route rollback như một thao tác tức thời nếu backend đích chưa đủ sức nhận tải.
+Never treat route rollback as instantaneous if the destination backend lacks capacity for the load.
 
-### 3.2. Kiểm tra state và compatibility
+### 3.2. Checking state and compatibility
 
-Nếu candidate đã ghi dữ liệu theo schema mới, stable phải có khả năng đọc dữ liệu đó. Những vùng cần kiểm tra:
+If the candidate wrote data under a new schema, stable must be able to read that data. Areas to check:
 
-- Database schema và dữ liệu mới.
-- Event đã phát tới broker.
-- Session và token.
-- Cache key hoặc serialization format.
-- File/object đã tạo.
-- Job và workflow đang chạy.
-- Side effect ở payment hoặc hệ thống bên ngoài.
+- Database schema and new records.
+- Events published to brokers.
+- Sessions and tokens.
+- Cache keys or serialization formats.
+- Created files/objects.
+- Running jobs and workflows.
+- Side effects in payment or external systems.
 
-Nếu stable không thể hiểu trạng thái hiện tại, route rollback có thể khiến lỗi lan rộng hơn. Khi đó cần roll forward, adapter hoặc chuyển đổi dữ liệu có kiểm soát.
+If stable cannot understand the current state, route rollback can spread errors further. Roll forward, add an adapter, or perform controlled data conversion instead.
 
-## 4. DNS rollback và giới hạn của cache
+## 4. DNS rollback and cache limitations
 
-DNS có thể được dùng để chuyển một hostname về endpoint cũ, nhưng không nên xem DNS như một công tắc rollback tức thời.
+DNS can point a hostname back to an older endpoint, but DNS should not be treated as an instant rollback switch.
 
-Các vấn đề thường gặp:
+Common pitfalls:
 
-- Resolver có thể cache record tới hết TTL.
-- Client hoặc proxy có thể giữ DNS cache riêng.
-- Một số connection tiếp tục dùng IP đã resolve trước đó.
-- DNS propagation khác nhau giữa mạng và khu vực.
-- TTL thấp không bảo đảm mọi client lập tức cập nhật.
-- Chuyển DNS có thể ảnh hưởng cả hostname dùng chung nhiều route.
+- Resolvers may cache records until TTL expires.
+- Clients or proxies may hold their own DNS caches.
+- Connections may keep using previously resolved IPs.
+- DNS propagation varies across networks and regions.
+- Low TTLs do not guarantee every client refreshes immediately.
+- Switching DNS can affect every route sharing that hostname.
 
-Nếu yêu cầu rollback nhanh và có kiểm soát theo request, thường nên dùng load balancer, gateway hoặc service mesh. DNS phù hợp hơn cho failover ở mức endpoint/region khi đã thiết kế health-aware routing và chấp nhận thời gian hội tụ.
+When fast, per-request controlled rollback is required, use load balancers, gateways, or service meshes instead. DNS fits endpoint/region failover when health-aware routing is designed and convergence time is acceptable.
 
-Khi dùng DNS failover, cần kiểm thử TTL thực tế, resolver behavior, connection reuse và khả năng quay về endpoint cũ.
+When using DNS failover, test actual TTLs, resolver behavior, connection reuse, and failback capability.
 
-## 5. Instance rollback: thay phiên bản đang chạy bằng artifact trước
+## 5. Instance rollback: replacing running instances with the previous artifact
 
-### 5.1. Cách hoạt động
+### 5.1. How it works
 
-Instance rollback thay Pod, container, VM hoặc package đang chạy candidate bằng artifact của release trước đó.
+Instance rollback replaces candidate Pods, containers, VMs, or packages with the previous release's artifact.
 
-Trong Kubernetes Deployment, mỗi thay đổi Pod template có thể tạo một ReplicaSet revision. Có thể xem lịch sử và quay về revision trước nếu revision còn được lưu.
+In a Kubernetes Deployment, each Pod template change can create a ReplicaSet revision. You can inspect history and revert to a prior revision if still retained.
 
-Ví dụ:
+Example:
 
 ~~~bash
 kubectl rollout history deployment/orders-api
@@ -183,11 +183,11 @@ kubectl rollout undo deployment/orders-api
 kubectl rollout status deployment/orders-api
 ~~~
 
-Các lệnh trên là ví dụ thao tác. Trước khi chạy trong production, cần xác định đúng context, namespace, Deployment và revision mục tiêu. **rollout undo** khôi phục Pod template của revision trước; nó không tự hoàn tác database migration, ConfigMap/Secret độc lập, ingress route hoặc side effect bên ngoài.
+These commands are operational examples. Before running them in production, confirm the exact context, namespace, Deployment, and target revision. **`rollout undo`** restores the previous revision's Pod template; it does not automatically undo database migrations, standalone ConfigMaps/Secrets, ingress routes, or external side effects.
 
-### 5.2. Rollback bằng image digest
+### 5.2. Rollback by image digest
 
-Nên tham chiếu artifact bằng digest bất biến:
+Reference artifacts by immutable digest:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -202,102 +202,102 @@ spec:
           image: registry.example.com/orders-api@sha256:PREVIOUS_APPROVED_DIGEST
 ~~~
 
-Digest giúp xác định chính xác nội dung image. Tag như *stable*, *previous* hoặc *latest* có thể bị thay đổi và không đủ để chứng minh đang deploy lại đúng artifact.
+Digests pinpoint exact image contents. Tags like *stable*, *previous*, or *latest* can mutate and cannot prove the exact artifact is being redeployed.
 
-Cần giữ artifact cũ trong registry theo thời gian rollback cần thiết. Nếu registry đã garbage-collect image, revision cũ có thể tồn tại trong Deployment history nhưng Pod mới không pull được image.
+Retain old artifacts in the registry for the required rollback window. If the registry garbage-collected the image, the old revision may exist in Deployment history while new Pods fail to pull the image.
 
 ### 5.3. Rolling rollback
 
-Khi dùng Rolling Update, rollback về image cũ thường cũng là một rollout mới theo chiều ngược:
+With Rolling Update, rolling back to an old image is itself a new rollout in reverse:
 
-1. Cập nhật Pod template về image digest cũ.
-2. Tạo Pod cũ mới.
-3. Chờ startup và readiness.
-4. Đưa Pod cũ vào Service.
-5. Giảm dần Pod candidate.
-6. Drain request và connection.
-7. Xác nhận toàn bộ replica đã chạy artifact cũ.
+1. Update the Pod template back to the old image digest.
+2. Create new Pods running the old image.
+3. Wait for startup and readiness.
+4. Register old Pods in the Service.
+5. Gradually scale down candidate Pods.
+6. Drain requests and connections.
+7. Confirm all replicas run the old artifact.
 
-Điều này có thể mất thời gian tương tự một rollout bình thường. Nếu candidate đang gây lỗi nghiêm trọng, cần kết hợp pause rollout, route policy hoặc giới hạn traffic để giảm tác động trong lúc instance rollback diễn ra.
+This can take as long as a normal rollout. If the candidate is causing severe failures, combine it with pausing the rollout, routing policies, or traffic caps to limit impact while instance rollback completes.
 
 ### 5.4. Recreate rollback
 
-Với Recreate, phiên bản cũ có thể đã bị dừng hoàn toàn. Cần tạo lại instance từ artifact cũ, chờ warm-up và readiness rồi mới mở traffic. Downtime có thể kéo dài trong thời gian khởi động.
+With Recreate, the old version may have stopped completely. Instances must be recreated from the old artifact, warmed up, and readied before opening traffic. Downtime may persist during startup.
 
-Cần chuẩn bị:
+Prepare:
 
-- Artifact cũ.
-- Cấu hình và secret tương thích.
+- Old artifact.
+- Compatible configuration and secrets.
 - Database/schema compatibility.
-- Capacity để khởi động.
-- Health check và warm-up.
-- Kế hoạch thông báo downtime nếu cần.
+- Capacity to start up.
+- Health checks and warm-up.
+- Downtime notification plan if needed.
 
 ### 5.5. Blue-Green rollback
 
-Trong Blue-Green, nếu Blue vẫn còn hoạt động, route rollback thường là cách nhanh nhất. Instance rollback chỉ cần thiết khi pool Blue đã bị xóa, không còn healthy hoặc cần dựng lại từ artifact cũ.
+In Blue-Green, if Blue is still running, route rollback is usually fastest. Instance rollback is needed only if Blue was deleted, is unhealthy, or must be rebuilt from the old artifact.
 
-Giữ Blue trong rollback window có thể tốn tài nguyên nhưng rút ngắn thời gian phục hồi. Thời gian giữ pool cũ cần được quyết định theo mức độ quan trọng, chi phí và khả năng khôi phục khác.
+Keeping Blue throughout the rollback window costs resources but shortens recovery time. Retention duration for the old pool should balance criticality, cost, and alternative recovery capabilities.
 
-### 5.6. StatefulSet và workload có persistent data
+### 5.6. StatefulSets and workloads with persistent data
 
-Rollback StatefulSet cần thận trọng hơn Deployment:
+Rolling back a StatefulSet requires greater caution than a Deployment:
 
-- Pod ordinal và identity ổn định.
-- PersistentVolumeClaim có thể giữ dữ liệu đã được phiên bản mới thay đổi.
-- Image cũ có thể không đọc được format trên volume đã được nâng cấp.
-- Partitioned rolling update có thể để một số ordinal ở phiên bản mới.
-- Stateful application có thể yêu cầu quorum hoặc thứ tự upgrade/downgrade riêng.
+- Pod ordinals and identities are stable.
+- PersistentVolumeClaims may hold data modified by the new version.
+- The old image may fail to read upgraded volume formats.
+- Partitioned rolling updates may leave certain ordinals on the new version.
+- Stateful applications may require quorum or specific upgrade/downgrade ordering.
 
-Không giả định rollback Pod template sẽ rollback dữ liệu trên persistent volume. Cần kiểm tra compatibility của file format, database engine, replication protocol và state đã ghi.
+Never assume rolling back a Pod template rolls back data on persistent volumes. Check file format, database engine, replication protocol, and written-state compatibility.
 
-### 5.7. Job, worker và consumer
+### 5.7. Jobs, workers, and consumers
 
-Rollback web Deployment không tự rollback background worker hoặc Job. Cần xác định:
+Rolling back a web Deployment does not automatically roll back background workers or Jobs. Check:
 
-- Worker nào đang chạy image candidate.
-- CronJob có thể tạo Job mới bằng image nào.
-- Job đang chạy có thể tiếp tục hay cần dừng.
-- Message được consume theo schema mới có thể xử lý lại bằng worker cũ không.
-- Offset, checkpoint và idempotency có được giữ đúng không.
+- Which workers are running the candidate image.
+- Which image CronJobs will spawn for upcoming Jobs.
+- Whether running Jobs can continue or must be stopped.
+- Whether messages consumed under the new schema can be reprocessed by old workers.
+- Whether offsets, checkpoints, and idempotency remain intact.
 
-Một release thường có nhiều workload; rollback cần bao phủ toàn bộ thành phần tham gia vào cùng thay đổi.
+A release often spans multiple workloads; rollback must cover every component participating in the same change.
 
-## 6. Configuration rollback: khôi phục cấu hình đã biết là tốt
+## 6. Configuration rollback: restoring a known-good configuration
 
-### 6.1. Cấu hình có thể làm thay đổi hành vi release
+### 6.1. Configuration can alter release behavior
 
-Cấu hình bao gồm nhiều lớp:
+Configuration spans multiple layers:
 
-- Environment variables và application config.
-- ConfigMap và Secret trong Kubernetes.
-- Feature flag và experiment assignment.
-- Ingress, Gateway API hoặc service mesh route policy.
-- Resource requests/limits và autoscaling.
-- Timeout, retry, circuit breaker và connection pool.
-- IAM/RBAC, network policy và security settings.
-- Cloud load balancer target group hoặc health check policy.
+- Environment variables and application config.
+- Kubernetes ConfigMaps and Secrets.
+- Feature flags and experiment assignments.
+- Ingress, Gateway API, or service mesh route policies.
+- Resource requests/limits and autoscaling.
+- Timeouts, retries, circuit breakers, and connection pools.
+- IAM/RBAC, network policies, and security settings.
+- Cloud load balancer target groups or health check policies.
 
-Một release có thể lỗi vì code mới hoặc vì config thay đổi cùng lúc. Nếu nguyên nhân là cấu hình, khôi phục config có thể phục hồi mà không cần thay image.
+A release can fail due to new code or an accompanying configuration change. If config is the cause, restoring config may recover service without changing images.
 
-### 6.2. Cấu hình cần được version hóa
+### 6.2. Configurations must be versioned
 
-Mỗi thay đổi cấu hình quan trọng nên có:
+Every critical configuration change should record:
 
-- Version hoặc revision.
-- Người/automation tạo thay đổi.
-- Thời điểm áp dụng.
-- Environment và phạm vi.
+- Version or revision.
+- Author/automation making the change.
+- Application timestamp.
+- Environment and scope.
 - Schema validation.
-- Diff trước/sau.
-- Cách quay về revision trước.
+- Before/after diff.
+- How to revert to the prior revision.
 - Audit trail.
 
-Không chỉnh sửa trực tiếp cấu hình production mà không lưu lại trạng thái trước đó. Nếu dùng GitOps, thay đổi nên được thể hiện bằng commit có thể revert và controller sẽ reconcile desired state.
+Never edit production configuration directly without saving prior state. Under GitOps, changes should be represented as revertible commits reconciled by the controller.
 
-### 6.3. Khôi phục ConfigMap hoặc Secret
+### 6.3. Restoring ConfigMaps or Secrets
 
-Ví dụ dùng ConfigMap có tên gắn version:
+Example using a version-named ConfigMap:
 
 ~~~yaml
 apiVersion: v1
@@ -309,449 +309,448 @@ data:
   ENABLE_NEW_CHECKOUT: "false"
 ~~~
 
-Pod template tham chiếu ConfigMap version cụ thể. Khi rollback, có thể khôi phục Pod template tham chiếu tới ConfigMap revision trước đã được kiểm thử.
+The Pod template references a specific ConfigMap version. During rollback, revert the Pod template to reference the previously tested ConfigMap revision.
 
-Với Secret, không ghi giá trị nhạy cảm vào release record hoặc log. Chỉ lưu version/reference và metadata cần thiết. Cần bảo đảm Secret cũ vẫn tồn tại, quyền truy cập hợp lệ và rotation policy cho phép dùng lại trong khoảng thời gian rollback.
+For Secrets, never log or write sensitive values into release records. Store only version/reference and metadata. Ensure old Secrets still exist, permissions remain valid, and rotation policies permit reuse within the rollback window.
 
-Nếu ConfigMap được sửa tại chỗ bằng cùng tên, Pod đang chạy có thể nhận file mới sau một khoảng thời gian tùy cách mount, nhưng biến môi trường không tự cập nhật. Ứng dụng có thể cần reload hoặc restart. Dùng tên versioned/immutable và Pod template checksum giúp rollout cấu hình có thể kiểm soát hơn.
+If a ConfigMap is edited in place under the same name, running Pods may eventually receive updated mounted files depending on mount type, while environment variables will not update automatically. Applications may require a reload or restart. Using versioned/immutable names and Pod template checksums makes configuration rollouts more controllable.
 
 ### 6.4. Feature flag rollback
 
-Feature flag thường là cách giảm blast radius nhanh:
+Feature flags are often the fastest way to reduce blast radius:
 
-- Tắt một tính năng mới.
-- Trả cohort về stable behavior.
-- Giới hạn tính năng theo tenant/region.
-- Tắt một code path có vấn đề trong khi giữ release.
+- Disable a new feature.
+- Return a cohort to stable behavior.
+- Restrict a feature by tenant/region.
+- Turn off a problematic code path while keeping the release.
 
-Tuy nhiên, tắt flag không xóa dữ liệu đã được tạo bởi tính năng đó. Nếu flag mới đã ghi schema/data không tương thích, cần xử lý dữ liệu và compatibility riêng.
+However, disabling a flag does not delete data already created by that feature. If the new flag wrote an incompatible schema/data, handle data and compatibility separately.
 
-Feature flag cần có:
+Feature flags require:
 
 - Owner.
-- Default value an toàn.
-- Phạm vi bật.
+- Safe default value.
+- Rollout scope.
 - Audit log.
-- Kill switch đã thử.
-- Thời hạn dọn flag cũ.
-- Quy tắc khi flag service không truy cập được.
+- Tested kill switch.
+- Expiration/cleanup timeline for stale flags.
+- Fallback behavior when the flag service is unreachable.
 
-### 6.5. Cấu hình hạ tầng và routing policy
+### 6.5. Infrastructure configuration and routing policies
 
-Một thay đổi timeout, retry hoặc weight sai có thể gây sự cố dù code không đổi. Configuration rollback cần kiểm tra tác động:
+A bad timeout, retry, or weight change can cause an incident even when code stays unchanged. Configuration rollback must assess impact:
 
-- Retry policy cũ có tạo retry storm không?
-- Timeout cũ có quá ngắn với workload hiện tại không?
-- Health check path cũ còn hợp lệ không?
-- Ingress route cũ có trỏ tới backend đã xóa không?
-- Autoscaling target cũ có phù hợp tải không?
-- Network policy cũ có mở quá nhiều quyền không?
+- Will the old retry policy trigger a retry storm?
+- Is the old timeout too short for current workloads?
+- Is the old health check path still valid?
+- Does the old ingress route point to a deleted backend?
+- Do old autoscaling targets fit current load?
+- Does the old network policy expose overly broad permissions?
 
-Khôi phục cấu hình không phải lúc nào cũng an toàn chỉ vì đó là bản trước. Dependency, traffic và code có thể đã thay đổi sau đó.
+Restoring an older config is not automatically safe just because it came before. Dependencies, traffic, and code may have changed since.
 
-## 7. GitOps và quản lý desired state
+## 7. GitOps and managing desired state
 
-Trong GitOps, Git lưu trạng thái mong muốn. Controller liên tục so sánh trạng thái cluster với desired state và reconcile khi có khác biệt.
+In GitOps, Git stores desired state. Controllers continuously compare cluster state against desired state and reconcile differences.
 
-Để rollback:
+To roll back:
 
-1. Xác định commit chứa cấu hình đã biết là tốt.
-2. Tạo revert commit hoặc chọn revision trước theo quy trình.
-3. Review diff và các tài nguyên bị ảnh hưởng.
-4. Merge/publish thay đổi theo quyền.
-5. Chờ controller reconcile.
-6. Kiểm tra trạng thái thực tế trong cluster.
-7. Chạy health/smoke test.
-8. Lưu release/incident record.
+1. Identify the commit containing the known-good configuration.
+2. Create a revert commit or select the prior revision per procedure.
+3. Review the diff and affected resources.
+4. Merge/publish the change under proper authority.
+5. Wait for controller reconciliation.
+6. Verify actual state inside the cluster.
+7. Run health/smoke tests.
+8. Save the release/incident record.
 
-Không nên chỉnh tay resource trong cluster rồi giả định thay đổi sẽ tồn tại. GitOps controller có thể ghi đè lại trạng thái đó theo Git. Nếu cần break-glass, phải ghi nhận và đồng bộ thay đổi trở lại desired state.
+Do not manually edit resources in the cluster and assume the change will stick. The GitOps controller can overwrite it back to Git state. If break-glass is required, document it and sync the change back into desired state.
 
-### 7.1. Phân biệt rollback code và rollback config trong GitOps
+### 7.1. Separating code rollback and config rollback in GitOps
 
-Một commit có thể thay cả image tag và ConfigMap. Revert toàn commit có thể đưa cả hai về phiên bản cũ, nhưng nếu chỉ một phần gây lỗi, có thể cần revert có chọn lọc. Trước khi revert, kiểm tra dependency giữa code và config.
+A single commit might modify both an image tag and a ConfigMap. Reverting the whole commit reverts both, yet if only one piece caused the bug, a selective revert may be needed. Before reverting, inspect dependencies between code and config.
 
-Nếu code V2 yêu cầu config key mới, rollback config trước khi rollback code có thể làm V2 crash. Ngược lại, code V1 có thể không hiểu giá trị config mới. Thứ tự phải dựa trên compatibility matrix.
+If code V2 requires a new config key, rolling back config before code can crash V2. Conversely, code V1 may not understand new config values. Ordering must follow the compatibility matrix.
 
-### 7.2. Không dùng mutable tag làm nguồn desired state duy nhất
+### 7.2. Never rely on mutable tags as the sole source of desired state
 
-Nếu Git chỉ tham chiếu tag có thể thay đổi, controller có thể kéo nội dung khác nhau theo thời điểm hoặc node cache. Dùng image digest hoặc quy trình promotion artifact bất biến để bảo đảm rollback tái tạo đúng binary.
+If Git only references mutable tags, controllers may pull different contents depending on timing or node caches. Use image digests or immutable artifact promotion so rollbacks reproduce the exact binary.
 
-## 8. Chọn phương án theo chiến lược triển khai
+## 8. Choosing a mechanism by deployment strategy
 
-| Chiến lược | Cách rollback thường dùng | Tốc độ tương đối | Điều kiện quan trọng |
+| Strategy | Common rollback mechanism | Relative speed | Key conditions |
 |---|---|---|---|
-| Recreate | Thay instance bằng image cũ; khôi phục config nếu cần | Chậm hơn do phải tạo lại instance và warm-up | Chấp nhận downtime, artifact và schema cũ còn tương thích |
-| Rolling Update | Rollout ngược về image/revision cũ | Trung bình; Pod được thay theo batch | Đủ capacity và mixed-version compatibility |
-| Blue-Green | Đổi route về pool cũ | Nhanh nếu pool cũ còn healthy | Giữ pool cũ và state tương thích |
-| Canary | Đưa candidate weight về 0 hoặc route cohort về stable | Thường nhanh ở lớp routing | Stable đủ capacity; assignment và session được xử lý đúng |
+| Recreate | Replace instances with old image; restore config if needed | Slower due to recreating instances and warm-up | Downtime tolerated; old artifact and schema remain compatible |
+| Rolling Update | Roll rollout backward to old image/revision | Moderate; Pods replaced in batches | Sufficient capacity and mixed-version compatibility |
+| Blue-Green | Switch route back to old pool | Fast if old pool stays healthy | Old pool retained and state compatible |
+| Canary | Set candidate weight to 0 or route cohorts to stable | Usually fast at the routing layer | Stable has capacity; assignment and sessions handled properly |
 
 ### 8.1. Recreate
 
-Recreate dừng bản cũ trước khi khởi chạy bản mới. Nếu release mới lỗi, phải tạo lại instance cũ. Có thể cần downtime trong quá trình khởi động và warm-up.
+Recreate stops the old version before launching the new one. If the new release fails, old instances must be recreated. Downtime may occur during startup and warm-up.
 
-Phương án:
+Approach:
 
-- Chuẩn bị image cũ và config cũ.
-- Kiểm tra schema hiện tại có hỗ trợ image cũ.
-- Dừng hoặc cô lập instance lỗi.
-- Tạo instance mới từ artifact cũ.
-- Chờ readiness, backend registration và smoke test.
-- Mở traffic.
-- Kiểm tra business metric.
+- Prepare old image and old config.
+- Verify current schema supports the old image.
+- Stop or isolate failing instances.
+- Create new instances from the old artifact.
+- Wait for readiness, backend registration, and smoke tests.
+- Open traffic.
+- Monitor business metrics.
 
 ### 8.2. Rolling Update
 
-Rolling Update thay Pod theo batch. Rollback là một rollout ngược. Cần kiểm tra mỗi batch và có thể pause khi lỗi xuất hiện.
+Rolling Update replaces Pods in batches. Rollback is a reverse rollout. Check each batch and pause if errors appear.
 
-Phương án:
+Approach:
 
-- Dừng promote thêm candidate.
-- Chọn revision/image digest cũ.
-- Thực hiện rollout ngược.
-- Chờ Pod cũ Ready và endpoint cập nhật.
-- Theo dõi error rate/latency.
-- Xác minh tất cả replica đúng release.
+- Stop promoting the candidate further.
+- Select the old revision/image digest.
+- Execute the reverse rollout.
+- Wait for old Pods to become Ready and endpoints to converge.
+- Monitor error rate/latency.
+- Verify all replicas run the intended release.
 
-Nếu candidate đang tạo lỗi trên toàn traffic, có thể giảm route hoặc bật feature flag kill switch trước khi rollout ngược hoàn tất.
+If the candidate is failing across all traffic, reduce routes or engage a feature flag kill switch before the reverse rollout completes.
 
 ### 8.3. Blue-Green
 
-Blue-Green có thể chuyển traffic giữa hai pool. Đây là trường hợp route rollback rõ ràng nhất.
+Blue-Green switches traffic between two pools. This is the clearest route rollback scenario.
 
-Phương án:
+Approach:
 
-- Xác nhận Blue còn healthy và đủ capacity.
-- Chuyển route/weight về Blue.
-- Xác minh request mới thực sự tới Blue.
-- Drain kết nối candidate.
-- Giữ Green để điều tra.
-- Chỉ xóa Green sau khi incident được xử lý và rollback window đóng.
+- Confirm Blue is healthy and has sufficient capacity.
+- Switch routes/weights back to Blue.
+- Verify new requests actually reach Blue.
+- Drain candidate connections.
+- Retain Green for investigation.
+- Delete Green only after the incident is resolved and the rollback window closes.
 
 ### 8.4. Canary
 
-Canary giới hạn candidate vào một tỷ lệ hoặc cohort. Khi có lỗi:
+Canary restricts the candidate to a percentage or cohort. Upon failure:
 
-- Đặt candidate weight về 0.
-- Chuyển assignment cohort về stable.
-- Tắt feature flag liên quan nếu phù hợp.
-- Kiểm tra request đang chạy và connection dài.
-- Xác minh stable chịu được traffic trở lại.
-- Giữ candidate để điều tra.
+- Set candidate weight to 0.
+- Move cohort assignments back to stable.
+- Disable related feature flags if appropriate.
+- Check in-flight requests and long-lived connections.
+- Verify stable handles the returning traffic.
+- Retain candidate for investigation.
 
-Không chỉ thay weight mà bỏ qua sticky cookie hoặc connection pool; một phần request có thể tiếp tục đi tới candidate cho tới khi connection đóng hoặc affinity hết hạn.
+Do not merely change weights while ignoring sticky cookies or connection pools; a fraction of requests may keep reaching the candidate until connections close or affinity expires.
 
-## 9. Ma trận chọn hành động theo loại lỗi
+## 9. Action selection matrix by failure symptom
 
-| Dấu hiệu | Hành động đầu tiên để đánh giá | Vì sao |
+| Symptom | First action to evaluate | Why |
 |---|---|---|
-| Candidate có 5xx cao, stable vẫn khỏe | Route rollback hoặc đưa canary weight về 0 | Giảm traffic tới code lỗi nhanh |
-| Một feature flag gây lỗi | Configuration rollback/kill switch | Tắt code path mà không thay image |
-| Image mới crash hoặc lỗi logic trên mọi Pod | Instance rollback | Thay artifact bằng bản đã biết là tốt |
-| Route/weight trỏ sai backend | Configuration rollback routing policy | Sửa đường đi của request |
-| Pod mới không Ready do config sai | Khôi phục config hoặc instance rollback tùy nguyên nhân | Chỉ đổi image có thể không sửa được config |
-| Schema mới không tương thích code cũ | Roll forward hoặc adapter | Rollback code có thể làm lỗi nặng hơn |
-| Database đã ghi dữ liệu mới hợp lệ | Giữ schema và đánh giá code/config rollback | Không drop dữ liệu chỉ để quay về binary cũ |
-| Session V2 không đọc được bởi V1 | Roll forward reader hoặc converter | Route về V1 không phục hồi session format |
-| Một region lỗi nhưng region khác khỏe | Route/failover region nếu dữ liệu và capacity cho phép | Cô lập blast radius |
-| Cấu hình retry gây tải dây chuyền | Khôi phục retry/timeout có kiểm soát | Tránh retry storm tiếp tục khuếch đại lỗi |
+| High 5xx on candidate while stable is healthy | Route rollback or set canary weight to 0 | Rapidly cuts traffic to buggy code |
+| A feature flag causes errors | Configuration rollback / kill switch | Disables the code path without swapping images |
+| New image crashes or fails logic across all Pods | Instance rollback | Replaces artifact with a known-good one |
+| Route/weight points to wrong backend | Configuration rollback of routing policy | Fixes request routing |
+| New Pods not Ready due to bad config | Restore config or instance rollback depending on cause | Swapping image alone may not fix config |
+| New schema incompatible with old code | Roll forward or adapter | Code rollback could worsen failures |
+| Database already has valid new writes | Keep schema and evaluate code/config rollback | Do not drop data just to revert binary |
+| V2 sessions unreadable by V1 | Roll forward reader or converter | Routing to V1 will not fix session format |
+| One region fails while another is healthy | Regional route/failover if data and capacity allow | Isolates blast radius |
+| Retry config triggers cascading load | Controlled restore of retry/timeout | Prevents retry storms from amplifying faults |
 
-Ma trận là hướng dẫn ban đầu. Incident commander cần đánh giá nguyên nhân, phạm vi và trạng thái dữ liệu trước khi quyết định.
+This matrix is an initial guide. The incident commander must assess root cause, scope, and data state before deciding.
 
-## 10. Trình tự quay lui trong incident
+## 10. Incident rollback sequence
 
-Một runbook quay lui cần được chuẩn bị trước release. Khi sự cố xảy ra, trình tự tổng quát:
+A rollback runbook must be prepared before release. When an incident occurs, the general sequence is:
 
-1. **Xác nhận sự cố:** xác định release, service, region, route và metric bị ảnh hưởng.
-2. **Dừng mở rộng:** pause rollout hoặc ngừng tăng candidate weight.
-3. **Giới hạn tác động:** tắt feature flag hoặc route candidate về 0 nếu stable còn healthy.
-4. **Xác minh đích quay lui:** kiểm tra backend/image/config cũ và capacity.
-5. **Kiểm tra compatibility:** database, event, session, cache và external side effect.
-6. **Thực hiện hành động:** route rollback, instance rollback hoặc config rollback theo nguyên nhân.
-7. **Drain có kiểm soát:** ngừng request mới, xử lý request/connection đang chạy.
-8. **Xác minh runtime:** Pod Ready, backend registered, route đúng và smoke test đạt.
-9. **Xác minh nghiệp vụ:** error rate, latency, transaction success và data integrity.
-10. **Giữ bằng chứng:** lưu log, trace, release metadata và cấu hình trước/sau.
-11. **Đóng incident hoặc chuyển sang forward fix:** chỉ khi tiêu chí phục hồi đạt.
+1. **Confirm the incident:** identify affected release, service, region, routes, and metrics.
+2. **Stop expansion:** pause rollout or halt candidate weight increases.
+3. **Contain impact:** disable feature flags or set candidate route to 0 if stable is healthy.
+4. **Verify rollback target:** check old backend/image/config and capacity.
+5. **Check compatibility:** database, events, sessions, cache, and external side effects.
+6. **Execute action:** route rollback, instance rollback, or config rollback per cause.
+7. **Controlled drain:** stop new requests, finish in-flight requests/connections.
+8. **Verify runtime:** Pods Ready, backends registered, routes accurate, smoke tests pass.
+9. **Verify business:** error rate, latency, transaction success, and data integrity.
+10. **Preserve evidence:** save logs, traces, release metadata, and before/after configs.
+11. **Close incident or move to forward fix:** only once recovery criteria are met.
 
-Không nên thực hiện nhiều thay đổi lớn cùng lúc nếu chưa biết hành động nào có tác dụng. Thay image, route, config và schema đồng thời làm khó xác định nguyên nhân và có thể tạo trạng thái mới khó phục hồi.
+Do not apply multiple major changes simultaneously without knowing which one helps. Changing images, routes, configs, and schemas all at once obscures root cause and can create an even harder-to-recover state.
 
-### 10.1. Điều kiện dừng
+### 10.1. Stop conditions
 
-Tạm dừng thao tác quay lui nếu:
+Halt rollback actions if:
 
-- Backend cũ không healthy hoặc không đủ capacity.
-- Schema/data hiện tại không tương thích với code cũ.
-- Cấu hình cũ chứa secret đã hết hạn hoặc quyền đã bị thu hồi.
-- Route rollback tạo loop hoặc đưa traffic tới region đang lỗi.
-- Không xác định được artifact/revision chính xác.
-- Có nguy cơ làm mất dữ liệu hoặc side effect chưa được đối chiếu.
+- The old backend is unhealthy or lacks capacity.
+- Current schema/data is incompatible with old code.
+- Old config references expired secrets or revoked permissions.
+- Route rollback creates a routing loop or sends traffic to a failing region.
+- The exact artifact/revision cannot be identified.
+- Data loss risk or unreconciled side effects exist.
 
-Trong trường hợp này, cô lập candidate, giữ traffic ở mức an toàn và lập phương án roll forward hoặc phục hồi chuyên biệt.
+In these cases, isolate the candidate, keep traffic at a safe level, and devise a roll-forward or specialized recovery plan.
 
-## 11. Drain, session và connection khi đổi route
+## 11. Draining, sessions, and connections during route changes
 
-Route policy có thể được cập nhật nhanh, nhưng request và connection đang tồn tại cần thời gian kết thúc.
+Routing policies can update quickly, but active requests and connections need time to finish.
 
-Cần xử lý:
+Handle:
 
-- HTTP keep-alive connection.
-- HTTP/2 và gRPC stream.
-- WebSocket.
-- Sticky session cookie.
-- Session state nằm trong memory.
-- Background task được khởi tạo từ request.
-- Request ghi database đang chạy.
+- HTTP keep-alive connections.
+- HTTP/2 and gRPC streams.
+- WebSockets.
+- Sticky session cookies.
+- In-memory session state.
+- Request-triggered background tasks.
+- Active database write requests.
 
-Quy trình thường gồm:
+Typical workflow:
 
-1. Đưa candidate vào trạng thái không nhận request mới.
-2. Cập nhật route/weight.
-3. Chờ proxy/LB cập nhật và xác minh traffic mới đã chuyển.
-4. Drain request đang chạy.
-5. Gửi reconnect signal cho WebSocket/gRPC nếu cần.
-6. Flush state và kết thúc process.
-7. Giữ candidate instance hoặc log để điều tra.
+1. Place candidate into a state rejecting new requests.
+2. Update routes/weights.
+3. Wait for proxies/LBs to update and confirm new traffic has shifted.
+4. Drain in-flight requests.
+5. Send reconnect signals to WebSockets/gRPC if needed.
+6. Flush state and terminate processes.
+7. Retain candidate instances or logs for investigation.
 
-Không xóa pool candidate ngay khi dashboard hiển thị weight 0. Cần kiểm tra active connection, request count và deregistration state.
+Do not delete the candidate pool the instant a dashboard displays weight 0. Inspect active connections, request counts, and deregistration state.
 
-### 11.1. Sticky session có thể trì hoãn route rollback
+### 11.1. Sticky sessions can delay route rollback
 
-Nếu load balancer cấp cookie affinity, user có thể tiếp tục được pin vào candidate dù weight đã đổi. Cần biết hành vi khi target bị đánh dấu unhealthy, cookie hết hạn hoặc backend bị deregister.
+If the load balancer issues affinity cookies, users may remain pinned to the candidate despite weight updates. Know how the LB behaves when a target is marked unhealthy, cookies expire, or backends deregister.
 
-Không nên xóa cookie session ứng dụng để xử lý affinity. Hai loại cookie có mục đích khác nhau. Nếu cần reset affinity cookie, phải dùng cơ chế của gateway/LB và bảo đảm không làm mất authentication session.
+Never clear application session cookies to work around affinity. The two cookies serve different purposes. If affinity cookies must be reset, use gateway/LB mechanisms without breaking user authentication sessions.
 
-### 11.2. Reconnect và resume
+### 11.2. Reconnect and resume
 
-Với WebSocket/gRPC, client cần có cơ chế:
+For WebSockets/gRPC, clients need mechanisms to:
 
-- Reconnect với backoff và jitter.
-- Gửi session/token hợp lệ.
-- Resume từ cursor/sequence nếu hỗ trợ.
-- Deduplicate message hoặc thao tác lặp.
-- Phát hiện phiên bản/route mới nếu cần.
+- Reconnect with backoff and jitter.
+- Present valid session/token credentials.
+- Resume from a cursor/sequence if supported.
+- Deduplicate repeated messages or operations.
+- Discover the new version/route if needed.
 
-Route rollback không tự chuyển một connection đang mở sang backend khác.
+Route rollback does not transparently migrate an already-open connection to a different backend.
 
-## 12. Database, event và side effect không quay lui cùng route/code
+## 12. Databases, events, and side effects do not roll back with routes or code
 
-Đây là giới hạn quan trọng của mọi phương án rollback.
+This is a fundamental limitation of every rollback mechanism.
 
-### 12.1. Database
+### 12.1. Databases
 
-Candidate có thể đã thêm cột, ghi dữ liệu mới hoặc cập nhật trạng thái. Route rollback về stable vẫn để database ở trạng thái hiện tại.
+The candidate may have added columns, written new data, or updated state. Rolling routes back to stable leaves the database in its current state.
 
-Trước khi đưa stable trở lại, kiểm tra:
+Before bringing stable back:
 
-- Schema mới có backward compatible không?
-- Stable có đọc được dữ liệu candidate đã ghi không?
-- Trigger/default/constraint có làm code cũ thất bại không?
-- Migration có destructive operation không?
-- Có cần forward fix hoặc data repair không?
+- Is the new schema backward compatible?
+- Can stable read data written by the candidate?
+- Do triggers/defaults/constraints break old code?
+- Did the migration contain destructive operations?
+- Is a forward fix or data repair needed?
 
-Không chạy down migration chỉ vì đã route về phiên bản cũ.
+Never run a down migration simply because traffic routed back to the old version.
 
-### 12.2. Event và queue
+### 12.2. Events and queues
 
-Event đã publish không biến mất khi rollback code. Consumer stable có thể nhận event mới được candidate phát trước đó.
+Published events do not vanish when code rolls back. Stable consumers may receive new events emitted earlier by the candidate.
 
-Cần kiểm tra:
+Check:
 
-- Event schema có tương thích không?
-- Consumer cũ có xử lý unknown field/type không?
-- Event có gây side effect lặp khi replay không?
-- Có cần adapter hoặc consumer roll forward không?
-- Có thể pause consumer trong khi điều tra không?
+- Is the event schema compatible?
+- Do old consumers ignore unknown fields/types?
+- Would replaying events cause duplicate side effects?
+- Is an adapter or consumer roll-forward needed?
+- Can consumers be paused during investigation?
 
-### 12.3. Session và cache
+### 12.3. Sessions and caches
 
-Session mới hoặc cache key mới có thể không tương thích với code cũ. Cần giữ reader tương thích, converter hoặc roll forward. Không flush toàn bộ Redis/cache để “làm sạch” candidate nếu việc đó làm mất session và dữ liệu dùng chung.
+New sessions or cache keys may be incompatible with old code. Keep compatible readers, converters, or roll forward. Never flush an entire Redis/cache cluster to "clean up" candidate data if it wipes shared sessions and state.
 
-### 12.4. External side effect
+### 12.4. External side effects
 
-Payment, email, webhook, file và workflow ngoài database cần reconciliation hoặc compensation. Ví dụ, nếu candidate đã gửi yêu cầu thanh toán, route rollback không hoàn tác giao dịch đó. Cần dùng idempotency key và đối soát với provider.
+Payments, emails, webhooks, files, and off-database workflows require reconciliation or compensation. For example, if the candidate submitted a payment request, route rollback does not reverse that transaction. Use idempotency keys and reconcile against the provider.
 
-## 13. GitOps, Helm và lịch sử release
+## 13. GitOps, Helm, and release history
 
 ### 13.1. Helm rollback
 
-Helm lưu revision của release. Có thể xem lịch sử và rollback về revision trước theo quy trình vận hành:
+Helm tracks release revisions. History can be inspected and rolled back per operational procedure:
 
 ~~~bash
 helm history orders-api -n production
 helm rollback orders-api 12 -n production --wait
 ~~~
 
-Đây là ví dụ; revision 12 chỉ là số giả định. Cần xác nhận chart revision, values, hook và resource ownership. Helm rollback có thể chạy hook hoặc thay Kubernetes resource, nhưng không tự đảo database migration hoặc dữ liệu ứng dụng.
+This is an example; revision 12 is illustrative. Verify chart revision, values, hooks, and resource ownership. Helm rollback may execute hooks or modify Kubernetes resources, but does not automatically reverse database migrations or application data.
 
 ### 13.2. GitOps revert
 
-Với GitOps, rollback thường là revert commit cấu hình hoặc khôi phục desired state về revision trước. Sau khi controller reconcile, cần xác minh cluster đã hội tụ.
+With GitOps, rollback usually means reverting the configuration commit or restoring desired state to a previous revision. After controller reconciliation, confirm the cluster has converged.
 
-Không được giả định revert commit đồng nghĩa tất cả resource đã quay về ngay. Reconciliation, health check, image pull và readiness vẫn cần thời gian.
+Never assume a revert commit instantaneously reverts all resources. Reconciliation, health checks, image pulls, and readiness still take time.
 
-### 13.3. Giữ lịch sử đủ lâu
+### 13.3. Retaining history long enough
 
-Đảm bảo retention của:
+Ensure retention for:
 
-- Container image/package.
-- Deployment/ReplicaSet revision.
+- Container images/packages.
+- Deployment/ReplicaSet revisions.
 - Helm release history.
-- Git commit và tag.
-- ConfigMap/Secret version reference.
-- Route policy.
-- Migration artifact và release record.
+- Git commits and tags.
+- ConfigMap/Secret version references.
+- Route policies.
+- Migration artifacts and release records.
 
-Nếu một thành phần bị dọn sớm, runbook rollback có thể không còn đủ đầu vào để thực hiện.
+If any element is purged early, the rollback runbook may lack the inputs needed to execute.
 
-## 14. Quan sát và xác minh sau rollback
+## 14. Observing and verifying after rollback
 
-Rollback chỉ được xem là thành công khi request và nghiệp vụ đã phục hồi. Cần quan sát:
+Rollback is considered successful only once requests and business workflows have recovered. Observe:
 
-| Nhóm | Chỉ số/bằng chứng | Điều cần xác nhận |
+| Area | Metrics/evidence | What to confirm |
 |---|---|---|
-| Routing | Backend weight, route version, target health | Request mới đi tới đúng backend |
-| Instance | Image digest, replica availability, restart count | Đúng artifact cũ đang chạy |
-| Config | Config revision, flag value, controller sync | Cấu hình mong muốn đã hội tụ |
-| Health | 5xx, timeout, latency, readiness | Runtime ổn định |
-| Capacity | CPU, memory, pool, queue lag | Backend đích chịu được traffic |
-| Session | Login reset, session miss, deserialize error | Phiên người dùng tiếp tục được |
-| Data | Transaction consistency, reconciliation | Dữ liệu không sai lệch thêm |
-| Events | Publish/consume, retry, DLQ | Message tồn đọng được xử lý đúng |
-| Business | Checkout/payment/order success | Kết quả nghiệp vụ đã phục hồi |
+| Routing | Backend weights, route versions, target health | New requests hit the intended backend |
+| Instance | Image digest, replica availability, restart counts | Exact old artifact is running |
+| Config | Config revision, flag values, controller sync | Desired configuration converged |
+| Health | 5xx, timeouts, latency, readiness | Runtime is stable |
+| Capacity | CPU, memory, pools, queue lag | Target backend handles traffic |
+| Session | Login resets, session misses, deserialize errors | User sessions continue working |
+| Data | Transaction consistency, reconciliation | No further data drift |
+| Events | Publish/consume, retries, DLQ | Backlogged messages processed properly |
+| Business | Checkout/payment/order success | Business outcomes recovered |
 
-### 14.1. So sánh với baseline
+### 14.1. Comparing against baseline
 
-Không chỉ xác nhận metric quay về “màu xanh”. So sánh với baseline trước release:
+Do not just confirm metrics look "green." Compare against pre-release baseline:
 
-- Error rate theo route và version.
+- Error rate by route and version.
 - p95/p99 latency.
 - Throughput.
-- Tỷ lệ nghiệp vụ thành công.
-- Queue lag và thời gian xử lý.
-- Tỷ lệ session reset.
+- Business success rate.
+- Queue lag and processing time.
+- Session reset rate.
 - Resource saturation.
 
-Nếu error rate giảm nhưng business success vẫn thấp, rollback chưa hoàn tất.
+If error rate drops while business success stays low, rollback is incomplete.
 
-### 14.2. Giữ candidate để điều tra
+### 14.2. Retaining candidate for investigation
 
-Sau route rollback, có thể giữ candidate không nhận traffic để thu thập:
+After a route rollback, keep the candidate out of traffic to gather:
 
-- Log và trace.
-- Heap/core dump nếu được phép.
-- Runtime metric.
-- Config snapshot.
+- Logs and traces.
+- Heap/core dumps if permitted.
+- Runtime metrics.
+- Config snapshots.
 - Release metadata.
-- Thời điểm request bắt đầu lỗi.
+- Exact timestamps when errors began.
 
-Trước khi giữ instance lâu, đánh giá chi phí và bảo mật dữ liệu. Nếu cần dừng candidate, hãy lưu bằng chứng cần thiết trước.
+Before keeping instances up long-term, weigh cost and data security. If the candidate must be stopped, capture required evidence first.
 
-## 15. Bài thực hành: quay lui bằng route, instance và config
+## 15. Lab exercise: rolling back by route, instance, and config
 
-### Mục tiêu
+### Objectives
 
-Mô phỏng dịch vụ orders-api triển khai Blue-Green và Rolling Update. Người học phải xử lý ba sự cố khác nhau và chọn cách quay lui phù hợp, sau đó xác minh request và nghiệp vụ đã phục hồi.
+Simulate `orders-api` deployed via Blue-Green and Rolling Update. Learners handle three distinct failures, choose the appropriate rollback mechanism, and verify requests and business metrics recover.
 
-### Chuẩn bị
+### Prerequisites
 
-- Kubernetes cluster hoặc môi trường cloud thử nghiệm.
-- Artifact stable V1 và candidate V2 có image digest riêng.
-- Hai Deployment hoặc hai pool backend.
-- Gateway/Ingress có thể thay đổi route weight.
-- ConfigMap/feature flag có version.
-- Dashboard phân biệt release và backend.
-- Synthetic checkout dùng dữ liệu thử nghiệm.
-- Database có schema tương thích V1/V2.
-- Runbook và release record mẫu.
+- Kubernetes cluster or cloud test environment.
+- Stable artifact V1 and candidate V2 with separate image digests.
+- Two Deployments or two backend pools.
+- Gateway/Ingress capable of adjusting route weights.
+- Versioned ConfigMaps/feature flags.
+- Dashboards distinguishing releases and backends.
+- Synthetic checkout using test data.
+- Database with schema compatible across V1/V2.
+- Sample runbook and release record.
 
-### Kịch bản A — Candidate lỗi, Blue vẫn healthy
+### Scenario A — Candidate fails while Blue stays healthy
 
-1. Deploy Blue V1 và Green V2.
-2. Xác minh cả hai pool Ready, registered và có đủ capacity.
-3. Chuyển 10% traffic sang Green.
-4. Mô phỏng 5xx tăng ở Green.
-5. Pause promotion và đưa Green weight về 0.
-6. Xác minh request mới đi tới Blue.
-7. Theo dõi active connection và drain Green.
-8. Chạy synthetic checkout và kiểm tra business metric.
-9. Giữ Green để điều tra.
+1. Deploy Blue V1 and Green V2.
+2. Verify both pools are Ready, registered, and have sufficient capacity.
+3. Shift 10% of traffic to Green.
+4. Simulate rising 5xx errors on Green.
+5. Pause promotion and set Green weight to 0.
+6. Verify new requests go to Blue.
+7. Monitor active connections and drain Green.
+8. Run synthetic checkout and inspect business metrics.
+9. Keep Green for investigation.
 
-Câu hỏi: Vì sao route rollback phù hợp hơn việc dựng lại Blue trong tình huống này?
+Question: Why is route rollback preferable to rebuilding Blue in this situation?
 
-### Kịch bản B — Rolling Update dùng image lỗi
+### Scenario B — Rolling Update uses a faulty image
 
-1. Deploy V2 qua Rolling Update.
-2. Mô phỏng lỗi logic xuất hiện trên mọi Pod V2.
-3. Pause rollout.
-4. Xác định revision và digest V1 đã được phê duyệt.
-5. Kiểm tra schema và dữ liệu có tương thích V1 không.
-6. Thực hiện rollout undo hoặc cập nhật Pod template về digest V1.
-7. Chờ Pod V1 Ready và endpoint hội tụ.
-8. Kiểm tra toàn bộ replica, error rate và latency.
-9. Xác minh background worker cũng đã về phiên bản tương thích.
+1. Deploy V2 via Rolling Update.
+2. Simulate a logic bug across all V2 Pods.
+3. Pause the rollout.
+4. Identify the approved V1 revision and digest.
+5. Check whether schema and data are compatible with V1.
+6. Run `rollout undo` or update the Pod template to the V1 digest.
+7. Wait for V1 Pods to become Ready and endpoints to converge.
+8. Check all replicas, error rate, and latency.
+9. Verify background workers also reverted to a compatible version.
 
-Câu hỏi: Vì sao rollout undo không tự hoàn tác migration database?
+Question: Why doesn't `rollout undo` automatically revert database migrations?
 
-### Kịch bản C — Feature flag hoặc config gây lỗi
+### Scenario C — Feature flag or config causes failure
 
-1. Deploy image V2 đã qua kiểm thử.
-2. Bật feature flag mới cho một cohort.
-3. Mô phỏng lỗi checkout chỉ xuất hiện khi flag bật.
-4. Tắt flag hoặc khôi phục config revision trước.
-5. Xác minh V2 xử lý lại request theo behavior ổn định.
-6. Kiểm tra config controller đã reconcile.
-7. Đánh giá dữ liệu được ghi trong thời gian flag bật.
-8. Nếu config rollback không đủ, lập phương án instance rollback hoặc forward fix.
+1. Deploy tested image V2.
+2. Enable a new feature flag for one cohort.
+3. Simulate checkout errors occurring only when the flag is ON.
+4. Turn off the flag or restore the previous config revision.
+5. Verify V2 handles requests under stable behavior again.
+6. Confirm the config controller reconciled.
+7. Assess data written while the flag was ON.
+8. If config rollback is insufficient, plan instance rollback or forward fix.
 
-Câu hỏi: Vì sao tắt feature flag không tự xóa dữ liệu được tạo khi tính năng bật?
+Question: Why doesn't turning off a feature flag delete data created while the feature was enabled?
 
-### Bảng ghi kết quả
+### Result log table
 
-| Kịch bản | Hành động chọn | Trạng thái trước | Kết quả sau | Bằng chứng |
+| Scenario | Selected action | State before | Outcome after | Evidence |
 |---|---|---|---|---|
-| A: Green lỗi | Route rollback |  |  |  |
-| B: Image V2 lỗi | Instance rollback |  |  |  |
-| C: Flag/config lỗi | Configuration rollback |  |  |  |
+| A: Green fails | Route rollback |  |  |  |
+| B: Image V2 fails | Instance rollback |  |  |  |
+| C: Flag/config fails | Configuration rollback |  |  |  |
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Phân biệt được ba cách rollback.
-- Route rollback xác minh được backend đích healthy và đủ capacity.
-- Instance rollback dùng đúng artifact digest/revision.
-- Config rollback khôi phục đúng revision và có audit.
-- Kiểm tra compatibility database, event, session và cache.
-- Có xử lý connection drain và sticky session.
-- Smoke test và business metric đạt sau rollback.
-- Có release record nêu rõ quyết định và bằng chứng.
+- Can distinguish the three rollback mechanisms.
+- Route rollback verifies target backend health and capacity.
+- Instance rollback uses exact artifact digest/revision.
+- Config rollback restores exact revision with audit.
+- Checked database, event, session, and cache compatibility.
+- Handled connection draining and sticky sessions.
+- Smoke tests and business metrics pass after rollback.
+- Release record clearly states decision and evidence.
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-release checklist
 
-- [ ] Có backend stable hoặc artifact cũ đã biết là tốt.
-- [ ] Artifact cũ được giữ trong registry theo rollback window.
-- [ ] Image/package được tham chiếu bằng digest hoặc version bất biến.
-- [ ] Backend cũ có thể được khởi động và warm-up.
-- [ ] Capacity stable đủ nhận traffic sau route rollback.
-- [ ] Route/weight policy có thể được khôi phục và đã thử.
-- [ ] DNS không bị dùng như công tắc tức thời nếu TTL/cache chưa được kiểm chứng.
-- [ ] ConfigMap/Secret/feature flag có version và audit.
-- [ ] GitOps/Helm history đủ để khôi phục desired state.
-- [ ] Code cũ tương thích với schema và dữ liệu hiện tại.
-- [ ] Event/message mới có consumer tương thích.
-- [ ] Session/token/cache format có reader tương thích.
-- [ ] WebSocket/gRPC và connection dài có drain/reconnect.
-- [ ] Có runbook cho route, instance và config rollback.
-- [ ] Có điều kiện dừng nếu backend đích không healthy hoặc dữ liệu không tương thích.
-- [ ] Có smoke test và business check sau rollback.
-- [ ] Có metric phân biệt release, backend, route và config revision.
-- [ ] Candidate được giữ đủ lâu để thu thập bằng chứng nếu cần.
-- [ ] Side effect và giao dịch đã phát sinh có phương án reconciliation.
-- [ ] Rollback đã được diễn tập trong môi trường tương đương production.
+- [ ] A known-good stable backend or old artifact exists.
+- [ ] Old artifacts are retained in the registry across the rollback window.
+- [ ] Images/packages are referenced by immutable digest or version.
+- [ ] The old backend can start and warm up.
+- [ ] Stable capacity can absorb traffic after route rollback.
+- [ ] Route/weight policies can be restored and have been tested.
+- [ ] DNS is not relied upon as an instant switch unless TTL/caches are verified.
+- [ ] ConfigMaps/Secrets/feature flags are versioned and audited.
+- [ ] GitOps/Helm history suffices to restore desired state.
+- [ ] Old code is compatible with current schema and data.
+- [ ] New events/messages have compatible consumers.
+- [ ] Session/token/cache formats have compatible readers.
+- [ ] WebSockets/gRPC and long-lived connections have drain/reconnect handling.
+- [ ] Runbooks exist for route, instance, and config rollback.
+- [ ] Stop conditions exist if the target backend is unhealthy or data is incompatible.
+- [ ] Post-rollback smoke tests and business checks exist.
+- [ ] Metrics distinguish release, backend, route, and config revision.
+- [ ] Candidate is kept long enough to collect evidence if needed.
+- [ ] Side effects and emitted transactions have reconciliation plans.
+- [ ] Rollback has been rehearsed in a production-equivalent environment.
 
-## 17. Tự đánh giá
+## 17. Self-assessment
 
-Người học hoàn thành bài khi có thể nhận diện lỗi nằm ở routing, instance hay configuration và chọn hành động quay lui tương ứng. Người học cần chứng minh backend đích còn healthy, artifact/config revision chính xác, dữ liệu tương thích và traffic thực tế đã chuyển về trạng thái ổn định.
+Learners complete this lesson when they can diagnose whether a fault lies in routing, instances, or configuration and choose the matching rollback action. Learners must prove the target backend is healthy, artifact/config revisions are exact, data is compatible, and actual traffic has returned to a stable state.
 
-**Sai lầm cần tránh:** đổi route về backend cũ đã bị scale down; dùng mutable image tag; nghĩ Deployment rollback sẽ đảo migration; revert config trước khi code tương thích; xóa candidate ngay khi weight về 0; bỏ qua sticky session và connection dài; hoặc kết luận thành công chỉ dựa trên Pod Ready.
+**Mistakes to avoid:** routing back to a scaled-down old backend; using mutable image tags; assuming Deployment rollback reverses migrations; reverting config before compatible code is running; deleting the candidate the moment weight hits 0; ignoring sticky sessions and long-lived connections; or declaring success based solely on Pod Ready.
 
-Kết quả cuối cùng là một runbook quay lui có thể thực thi: biết khi nào đổi route, khi nào thay instance, khi nào khôi phục cấu hình; xác minh compatibility trước hành động; drain kết nối; theo dõi runtime và business outcome; và giữ đủ bằng chứng để tiếp tục điều tra hoặc roll forward.
-
+The final deliverable is an executable rollback runbook: knowing when to switch routes, when to replace instances, and when to restore configuration; verifying compatibility before acting; draining connections; monitoring runtime and business outcomes; and preserving enough evidence to continue investigating or roll forward.

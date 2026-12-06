@@ -1,53 +1,53 @@
-# Xây dựng hồ sơ vận hành gồm cấu hình, chỉ số, cảnh báo và quy trình khôi phục
+# Building an Operations Profile with Configuration, Metrics, Alerts, and Recovery Procedures
 
-> **Chương:** Bài tập tổng hợp  
-> **Mô-đun:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — tìm hiểu Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ bằng queue, topic, routing và JMS; thực hành producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Sản phẩm cần hoàn thành:** Một hồ sơ vận hành có thể bàn giao cho đội on-call, gồm kiến trúc và mục tiêu dịch vụ, cấu hình broker đã kiểm soát, danh mục metric, bộ cảnh báo, runbook xử lý sự cố và bằng chứng khôi phục đã diễn tập.
+> **Chapter:** Hands-on Exercises  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — exploring Apache ActiveMQ Classic and Artemis in asynchronous communication using queues, topics, routing, and JMS; practicing Java producers/consumers, acknowledgments, transactions, redelivery, DLQ, security, and reliable broker operations.  
+> **Deliverable:** An operations profile ready to hand over to an on-call team, covering architecture and service objectives, controlled broker configuration, metrics catalog, alert suite, incident runbooks, and drilled recovery evidence.
 
-## 1. Bài toán và tiêu chí hoàn thành
+## 1. Problem Statement and Completion Criteria
 
-Một hệ thống đặt hàng gửi event qua broker tới các service thanh toán, kho và thông báo. Khi broker gặp sự cố, người trực cần trả lời được trong vài phút:
+An ordering system sends events through a broker to payment, inventory, and notification services. When the broker has an incident, the on-call engineer needs to answer within minutes:
 
-- Broker nào đang active, broker nào là backup? Client đang kết nối qua endpoint nào?
-- Message có được ghi bền không? Queue nào đang tăng backlog? Consumer nào không còn hoạt động?
-- Disk, memory, journal, paging, network hay JVM đang tạo áp lực?
-- Cảnh báo nào cần page ngay, cảnh báo nào chỉ cần ticket?
-- Nếu broker dừng, node mất kết nối, disk gần đầy hoặc message vào DLQ, cần làm gì theo thứ tự nào?
-- Có thể khôi phục dữ liệu đến thời điểm nào, mất tối đa bao nhiêu dữ liệu và cần bao lâu để phục hồi?
+- Which broker is active and which is backup? Which endpoint are clients connecting through?
+- Are messages persisted durably? Which queue has a growing backlog? Which consumers are no longer active?
+- Is pressure coming from disk, memory, journal, paging, network, or the JVM?
+- Which alerts require immediate paging versus opening a ticket?
+- If a broker stops, a node loses connectivity, disk nears capacity, or messages hit the DLQ, what must be done and in what order?
+- Up to what point in time can data be recovered, what is the maximum potential data loss, and how long does recovery take?
 
-Bài thực hành yêu cầu tạo **hồ sơ vận hành (operational profile)** cho một cụm lab. Hồ sơ không phải tập hợp screenshot dashboard. Mỗi metric phải có nguồn, ý nghĩa, cách diễn giải và hành động; mỗi alert phải có điều kiện, thời gian giữ, severity và runbook; mỗi quy trình khôi phục phải có điều kiện dừng và bằng chứng xác nhận thành công.
+This exercise asks you to create an **operational profile** for a lab cluster. A profile is not a collection of dashboard screenshots. Every metric must specify its source, meaning, interpretation, and action; every alert must specify condition, hold duration, severity, and runbook; every recovery procedure must specify stop conditions and verification evidence.
 
-### 1.1. Kết quả bàn giao
+### 1.1. Deliverables
 
-Tạo một thư mục làm việc riêng trong môi trường lab, ví dụ `broker-operations-profile/`, và chuẩn bị các mục sau:
+Create a dedicated working directory in the lab environment, e.g., `broker-operations-profile/`, and prepare the following items:
 
-| Tệp bàn giao | Nội dung bắt buộc |
+| Deliverable File | Required Contents |
 | --- | --- |
-| `service-profile.md` | Sơ đồ, owner, endpoint, SLO, RTO/RPO, dependency và ranh giới trách nhiệm |
-| `broker-config/` | Bản cấu hình đã loại secret, ghi rõ broker/version và checksum |
-| `metrics-catalog.md` | Metric, nguồn, đơn vị, tần suất, chiều dữ liệu, ngưỡng và cách xử lý |
-| `alerts.yml` | Alert rules hoặc cấu hình tương đương của nền tảng giám sát |
-| `runbooks.md` | Các bước triage, khôi phục, rollback, verify và escalation |
-| `recovery-evidence.md` | Thời gian diễn tập, dữ liệu trước/sau, RTO/RPO thực tế, lỗi và kết luận |
+| `service-profile.md` | Diagrams, owners, endpoints, SLOs, RTO/RPO, dependencies, and responsibility boundaries |
+| `broker-config/` | Scrubbed configuration files with secrets removed, specifying broker/version and checksums |
+| `metrics-catalog.md` | Metrics, sources, units, scrape intervals, dimensions, thresholds, and remediation |
+| `alerts.yml` | Alert rules or equivalent configuration for the monitoring platform |
+| `runbooks.md` | Triage, recovery, rollback, verification, and escalation steps |
+| `recovery-evidence.md` | Drill timestamps, before/after data, measured RTO/RPO, failures, and conclusions |
 
-Các tên tệp trên là cấu trúc gợi ý để người học tạo trong workspace lab; bài học này chỉ cung cấp nội dung và mẫu, không yêu cầu ghi các tệp đó vào thư mục source của module.
+These filenames are a suggested structure for learners to create in their lab workspace; this lesson provides the content and templates without requiring those files to be committed inside the module's source directory.
 
-### 1.2. Tiêu chí nghiệm thu
+### 1.2. Acceptance Criteria
 
-| Tiêu chí | Bằng chứng đạt |
+| Criterion | Passing Evidence |
 | --- | --- |
-| Có baseline cấu hình | Broker name, version, persistence, journal/store, address policy, security và HA được ghi |
-| Có khả năng quan sát | Có metrics broker, queue, JVM, OS, network và synthetic probe |
-| Có cảnh báo dùng được | Alert có severity, `for`, owner, action và link tới runbook |
-| Có runbook thực thi được | Mỗi bước nêu lệnh/thao tác, điều kiện tiếp tục/dừng và kết quả mong đợi |
-| Có recovery evidence | Đã diễn tập ít nhất broker restart và một tình huống HA/restore trong lab |
-| Có giới hạn và giả định | RTO/RPO, ngưỡng, version, loại storage và điều chưa được kiểm chứng được nêu rõ |
+| Configuration baseline | Broker name, version, persistence, journal/store, address policies, security, and HA documented |
+| Observability | Broker, queue, JVM, OS, network metrics, and synthetic probes in place |
+| Actionable alerts | Alerts include severity, `for` duration, owner, action, and runbook link |
+| Executable runbooks | Every step specifies commands/actions, continue/stop conditions, and expected results |
+| Recovery evidence | Drilled at least broker restart and one HA/restore scenario in the lab |
+| Limitations and assumptions | RTO/RPO, thresholds, versions, storage types, and unverified areas explicitly stated |
 
-## 2. Dựng bối cảnh lab và đặt mục tiêu dịch vụ
+## 2. Setting Up the Lab Context and Service Objectives
 
-### 2.1. Kiến trúc tham chiếu
+### 2.1. Reference Architecture
 
-Dùng một workload đại diện: producer gửi `orders.created` vào broker; queue `orders.payment` và `orders.inventory` nhận message theo routing đã thiết kế; consumer xử lý và ACK sau khi hoàn tất công việc.
+Use a representative workload: a producer sends `orders.created` to the broker; queues `orders.payment` and `orders.inventory` receive messages per the designed routing; consumers process and ACK after completing work.
 
 ```mermaid
 flowchart LR
@@ -65,46 +65,46 @@ flowchart LR
     B -. "journal / KahaDB backup" .-> R["Backup storage"]
 ```
 
-Hồ sơ cần ghi rõ một trong hai chế độ triển khai:
+The profile must explicitly state one of two deployment modes:
 
-- **Single broker lab:** dùng để học metrics, alert, restart và restore. Không được tuyên bố HA chỉ vì process tự khởi động lại.
-- **HA lab:** Artemis live/backup hoặc Classic failover topology đã được cấu hình và diễn tập. Ghi rõ shared store/replication hoặc cơ chế master/backup thực tế; không suy ra HA từ hai broker độc lập cùng chạy.
+- **Single broker lab:** used for learning metrics, alerts, restarts, and restores. Do not claim HA merely because a process auto-restarts.
+- **HA lab:** a configured and drilled Artemis live/backup or Classic failover topology. Specify the actual shared store/replication or master/backup mechanism; never infer HA from two independent running brokers.
 
-Có thể thực hành trên Artemis hoặc Classic. Nếu tổ chức đang dùng cả hai, hãy ghi hai profile riêng vì metric, persistence, management API và failover semantics khác nhau.
+You may practice on Artemis or Classic. If an organization runs both, maintain two separate profiles because metrics, persistence, management APIs, and failover semantics differ.
 
-### 2.2. Viết SLO trước khi chọn alert threshold
+### 2.2. Writing SLOs Before Choosing Alert Thresholds
 
-Đặt các mục tiêu mẫu rồi điều chỉnh theo workload. Ví dụ:
+Define sample targets and adjust them to the workload. For example:
 
-| SLI/SLO | Mục tiêu lab minh họa | Cách đo |
+| SLI/SLO | Illustrative Lab Target | How Measured |
 | --- | --- | --- |
-| Broker availability | 99,9% trong tháng | Synthetic connect/send/receive hoặc health signal |
-| Publish-to-ack latency | p95 dưới 1 giây, p99 dưới 3 giây | Event ID và timestamp ở producer/consumer |
-| Queue backlog | Không tăng liên tục quá 10 phút | Message added rate so với acknowledged rate |
-| Oldest-message age | Dưới 2 phút cho queue thanh toán | Timestamp nghiệp vụ hoặc synthetic probe |
-| DLQ | Không có message mới không được triage | DLQ count/rate và tuổi message |
-| Recovery time | RTO mục tiêu 15 phút | Từ lúc phát hiện đến lúc consumer xử lý ổn định |
-| Recovery point | RPO mục tiêu 0 cho persistent commit đã xác nhận trong lab | So sánh event ID đã commit trước sự cố với dữ liệu sau recovery |
+| Broker availability | 99.9% monthly | Synthetic connect/send/receive or health signal |
+| Publish-to-ack latency | p95 under 1 second, p99 under 3 seconds | Event ID and timestamps at producer/consumer |
+| Queue backlog | Not growing continuously for more than 10 minutes | Message added rate vs. acknowledged rate |
+| Oldest-message age | Under 2 minutes for the payment queue | Business timestamp or synthetic probe |
+| DLQ | No untriaged new messages | DLQ count/rate and message age |
+| Recovery time | Target RTO 15 minutes | From detection until consumer processing stabilizes |
+| Recovery point | Target RPO 0 for confirmed persistent commits in lab | Compare pre-incident committed event IDs with post-recovery data |
 
-Các con số trên chỉ là **mục tiêu minh họa**, không phải bảo đảm của Artemis/Classic. SLO phải phù hợp với business deadline, tải, persistence mode, storage và thiết kế HA.
+These figures are **illustrative targets**, not Artemis/Classic guarantees. SLOs must match business deadlines, load, persistence mode, storage, and HA design.
 
-Phân biệt:
+Distinguish:
 
-- **Availability:** client có thể sử dụng dịch vụ hay không.
-- **Latency:** message đi từ publish tới xử lý/ACK mất bao lâu.
-- **Durability:** message đã được broker xác nhận có sống sót qua loại sự cố đã cam kết hay không.
-- **RTO:** thời gian tối đa để đưa dịch vụ về trạng thái phục vụ.
-- **RPO:** lượng dữ liệu tối đa có thể mất theo mốc thời gian hoặc theo số event.
+- **Availability:** whether clients can use the service.
+- **Latency:** how long a message takes from publish to processing/ACK.
+- **Durability:** whether broker-confirmed messages survive the committed failure classes.
+- **RTO:** maximum time to restore the service to an operational state.
+- **RPO:** maximum data loss measured by time window or event count.
 
-Không gọi `send()` thành công là bằng chứng duy nhất về RPO. Với transacted send, xác định ranh giới commit; với async send, hiểu completion callback có ý nghĩa gì theo provider; với HA, chỉ dữ liệu được ghi bền theo cấu hình mới có thể được bảo vệ qua failover.
+Do not treat a successful `send()` call as sole proof of RPO. For transacted sends, define commit boundaries; for async sends, understand what completion callbacks signify per provider; for HA, only data durably written per configuration can survive failover.
 
-## 3. Lập baseline cấu hình broker
+## 3. Establishing a Broker Configuration Baseline
 
-Baseline phải đủ để người khác biết broker đang chạy với semantics nào. Không sao chép cấu hình lab thành production mà không sizing lại.
+The baseline must make clear which semantics the broker is running with. Never copy lab configuration into production without re-sizing.
 
-### 3.1. Artemis: metrics, paging, DLQ và expiry
+### 3.1. Artemis: Metrics, Paging, DLQ, and Expiry
 
-Trong `broker.xml` hiện có, gộp các phần tương ứng vào `<core>`; không tạo `<core>` thứ hai:
+In the existing `broker.xml`, merge the corresponding elements into `<core>`; do not create a second `<core>`:
 
 ```xml
 <core>
@@ -139,22 +139,22 @@ Trong `broker.xml` hiện có, gộp các phần tương ứng vào `<core>`; kh
 </core>
 ```
 
-Đây là ví dụ cấu hình lab, cần đối chiếu schema với đúng Artemis release:
+This is a lab configuration example; validate the schema against your exact Artemis release:
 
-- `<jvm-gc>`, `<jvm-threads>`, `<netty-pool>` và một số nhóm metric là optional; bật khi cần giám sát và đánh giá overhead.
-- `LoggingMetricsPlugin` ghi metrics vào log để minh họa tích hợp Micrometer. Nó **không tự tạo Prometheus HTTP endpoint**. `SimpleMetricsPlugin` dùng trong test và chỉ lưu in-memory.
-- Muốn đưa metrics vào hệ thống giám sát, cài plugin `ActiveMQMetricsPlugin` tạo `MeterRegistry` phù hợp exporter, hoặc thu qua JMX exporter/giải pháp monitoring đã được vận hành. Phải kiểm chứng endpoint, auth, TLS và metric names thực tế.
-- `PAGE` giữ message trên paging store khi address vượt memory limit; nó không phải TTL và không tự xóa backlog.
-- DLQ và expiry address cần có queue, quyền truy cập, retention và người chịu trách nhiệm.
-- `max-size-bytes`, `page-size-bytes`, redelivery và expiry scan là tham số cần sizing/đo trong lab; không dùng các con số này làm mặc định production.
+- `<jvm-gc>`, `<jvm-threads>`, `<netty-pool>`, and several metric groups are optional; enable as needed for monitoring and evaluate overhead.
+- `LoggingMetricsPlugin` writes metrics to logs to demonstrate Micrometer integration. It **does not create a Prometheus HTTP endpoint**. `SimpleMetricsPlugin` is for tests and stores metrics in memory only.
+- To export metrics into a monitoring stack, install an `ActiveMQMetricsPlugin` creating a `MeterRegistry` suited to your exporter, or collect via a JMX exporter/operated monitoring agent. Verify actual endpoints, auth, TLS, and metric names.
+- `PAGE` keeps messages in the paging store when an address exceeds its memory limit; it is not a TTL and does not delete backlogs.
+- DLQ and expiry addresses need provisioned queues, access permissions, retention, and clear ownership.
+- `max-size-bytes`, `page-size-bytes`, redelivery, and expiry scan intervals are parameters that require sizing/measurement in the lab; do not treat these values as production defaults.
 
-Trong hồ sơ ghi thêm đường dẫn thực tế của `journal-directory`, `paging-directory`, `large-messages-directory`, `bindings-directory`, loại journal NIO/ASYNCIO/MAPPED, sync semantics và volume chứa chúng. Không lưu password hoặc truststore private key vào hồ sơ bàn giao.
+In the profile, also record the actual paths for `journal-directory`, `paging-directory`, `large-messages-directory`, `bindings-directory`, journal type NIO/ASYNCIO/MAPPED, sync semantics, and underlying volumes. Never store passwords or truststore private keys in handover profiles.
 
-### 3.2. Artemis: HA policy cần được ghi như một phần của baseline
+### 3.2. Artemis: HA Policy Must Be Documented as Part of the Baseline
 
-Nếu lab dùng replication, hồ sơ cần mô tả primary và backup, group name, cluster connection, connector/acceptor và cách client biết backup. Nếu dùng shared store, ghi filesystem chung, lock/fencing và yêu cầu độ sẵn sàng của storage.
+If the lab uses replication, the profile must describe primary and backup, group name, cluster connections, connectors/acceptors, and how clients locate the backup. If using shared store, document the shared filesystem, locking/fencing, and storage availability requirements.
 
-Mẫu cấu trúc HA minh họa cho primary dùng shared store:
+Illustrative HA structure for a shared-store primary:
 
 ```xml
 <ha-policy>
@@ -166,7 +166,7 @@ Mẫu cấu trúc HA minh họa cho primary dùng shared store:
 </ha-policy>
 ```
 
-Backup tương ứng dùng:
+The corresponding backup uses:
 
 ```xml
 <ha-policy>
@@ -176,13 +176,13 @@ Backup tương ứng dùng:
 </ha-policy>
 ```
 
-Đây chỉ là phần HA policy; cấu hình thực tế còn phải dùng chung các thư mục dữ liệu trên shared storage, cluster connection và network connector đúng thiết kế. Không đưa hai broker lên cùng data directory nếu không phải shared-store HA được cấu hình đúng.
+This is only the HA policy section; an actual configuration must also share the data directories on shared storage, plus properly designed cluster connections and network connectors. Never point two brokers at the same data directory unless it is a properly configured shared-store HA setup.
 
-Nếu dùng replication, hai node có data directory riêng và đồng bộ dữ liệu qua mạng. Backup chỉ sẵn sàng thay primary sau khi hoàn tất initial synchronization. Ghi metric/management signal xác nhận replica sync; không đánh dấu backup healthy chỉ vì process đang chạy.
+If using replication, the two nodes have separate data directories and synchronize over the network. The backup is eligible to replace the primary only after completing initial synchronization. Record the metric/management signal confirming replica sync; never mark a backup healthy merely because its process is running.
 
-### 3.3. Classic: JMX, KahaDB và system usage
+### 3.3. Classic: JMX, KahaDB, and System Usage
 
-Trong `activemq.xml` hiện có, một baseline lab có thể dùng cấu trúc sau:
+In an existing `activemq.xml`, a lab baseline can use the following structure:
 
 ```xml
 <broker brokerName="orders-classic" useJmx="true" persistent="true">
@@ -208,17 +208,17 @@ Trong `activemq.xml` hiện có, một baseline lab có thể dùng cấu trúc 
 </broker>
 ```
 
-Đây là phần trích để gộp vào root `<broker>` hiện có. Các điểm phải ghi trong profile:
+This is a snippet to merge into the existing root `<broker>`. Items to document in the profile:
 
-- `useJmx="true"` bật management MBeans; JMX local thuận tiện cho lab.
-- Remote JMX không được mở mặc định trong cấu hình Classic vì lý do bảo mật. Nếu cần remote management, chỉ bật qua mạng quản trị riêng, có authentication/TLS và giới hạn nguồn truy cập.
-- KahaDB là persistence adapter file-based mặc định phổ biến của Classic. Ghi đường dẫn data directory, volume, dung lượng, backup policy và quyền filesystem.
-- `memoryUsage`, `storeUsage`, `tempUsage` là giới hạn tài nguyên và flow-control; không thay thế monitoring filesystem thật.
-- Không xóa journal/index file thủ công để giải phóng disk. Dùng management/runbook và persistence recovery đúng tài liệu.
+- `useJmx="true"` enables management MBeans; local JMX is convenient for lab use.
+- Remote JMX is not open by default in Classic configurations for security reasons. If remote management is required, expose it only over a dedicated management network with authentication/TLS and source access restrictions.
+- KahaDB is Classic's common default file-based persistence adapter. Document data directory path, volume, capacity, backup policy, and filesystem permissions.
+- `memoryUsage`, `storeUsage`, and `tempUsage` are resource and flow-control limits; they do not replace real filesystem monitoring.
+- Never manually delete journal/index files to free disk space. Use management/runbooks and documented persistence recovery procedures.
 
-### 3.4. Bảng cấu hình bắt buộc trong hồ sơ
+### 3.4. Mandatory Configuration Table in the Profile
 
-| Hạng mục | Artemis | Classic |
+| Category | Artemis | Classic |
 | --- | --- | --- |
 | Identity | Broker name, node ID, cluster/group | Broker name, broker ID |
 | Endpoint | Acceptor, protocol, port, TLS | Transport connector, OpenWire/port, TLS |
@@ -226,119 +226,119 @@ Trong `activemq.xml` hiện có, một baseline lab có thể dùng cấu trúc 
 | Capacity | Address memory, PAGE/BLOCK/DROP/FAIL, disk store | Memory/store/temp usage, producer flow control |
 | Delivery | Redelivery delay, max attempts, DLQ | Redelivery policy, dead-letter strategy |
 | Expiry | Expiry address, scan period | TTL, expire scan, destination policy |
-| HA | Shared store hoặc replication, backup sync | Master/Slave hoặc failover URI/topology |
+| HA | Shared store or replication, backup sync | Master/Slave or failover URI/topology |
 | Management | JMX/Jolokia/Core management/Web Console | JMX MBeans/Web Console |
 | Security | Users/roles, address permissions, TLS | JAAS/auth plugin, destination authorization, TLS |
-| Backup | Journal, bindings, paging, large messages theo cơ chế backup | Snapshot/backup KahaDB nhất quán |
+| Backup | Journal, bindings, paging, large messages per backup mechanism | Consistent KahaDB snapshot/backup |
 
-Đính kèm checksum/hash của bản cấu hình đã triển khai và timestamp release. Không ghi secret vào Git hoặc `service-profile.md`; tham chiếu tới secret manager/path được bảo vệ.
+Attach checksums/hashes of the deployed configuration and a release timestamp. Never put secrets into Git or `service-profile.md`; reference a protected secret manager/path instead.
 
-## 4. Thiết kế danh mục metric
+## 4. Designing the Metrics Catalog
 
-Metric phải trả lời câu hỏi vận hành cụ thể. Một metric không có owner hoặc hành động tiếp theo thường chỉ làm dashboard thêm nhiễu.
+Metrics must answer specific operational questions. A metric with no owner or follow-up action usually only adds noise to dashboards.
 
-### 4.1. Nhóm metric broker và queue
+### 4.1. Broker and Queue Metric Group
 
-| Mục tiêu | Artemis metric/nguồn | Classic JMX metric/nguồn | Cách đọc |
+| Objective | Artemis Metric/Source | Classic JMX Metric/Source | How to Read |
 | --- | --- | --- | --- |
-| Broker connection | `artemis.connection.count` | Broker `TotalConnectionsCount` | So với baseline; giảm đột ngột có thể là client/network failure |
-| Broker active | `artemis.active` | Broker `Health.CurrentStatus` và process/connector | Phân biệt process sống với broker nhận traffic |
-| Store pressure | `artemis.disk.store.usage` và filesystem metrics | Broker `StorePercentUsage`, filesystem metrics | Đọc cùng disk free/IOPS; không chỉ nhìn một gauge |
-| Address memory | `artemis.address.memory.usage`, `artemis.address.memory.usage.percentage` | Broker/destination `MemoryPercentUsage` | Phát hiện memory pressure và paging/flow control |
-| Queue backlog | `message.count` (tag address/queue) | Destination `QueueSize` | Đo snapshot và tốc độ tăng |
-| Persistent backlog size | `persistent.size` | KahaDB/persistence adapter `Size` và store usage | Ước lượng storage demand |
-| Delivering | `delivering.message.count` | `InFlightCount` | Phát hiện consumer chậm hoặc stuck |
-| Scheduled | `scheduled.message.count` | Theo destination/JMX/provider tooling | Message đang chờ lịch, không phải backlog ready |
-| Consumer count | `consumer.count` | Destination `ConsumerCount` | Đối chiếu với số replica consumer mong đợi |
-| Enqueue/ACK | `messages.added`, `messages.acknowledged` | `EnqueueCount`, `DequeueCount` | Tính rate bằng delta/rate, không đọc counter tuyệt đối |
-| Expired/DLQ | `messages.expired`, `messages.killed`, DLQ queue count | `ExpiredCount`, DLQ QueueSize | Theo dõi lỗi và message bị loại |
-| Auth failures | `artemis.authentication.count`/`authorization.count` theo result | Security logs/plugin metrics | Phân biệt credential lỗi với traffic bất thường |
+| Broker connections | `artemis.connection.count` | Broker `TotalConnectionsCount` | Compare to baseline; sudden drop may indicate client/network failure |
+| Broker active | `artemis.active` | Broker `Health.CurrentStatus` and process/connector | Distinguish live process from traffic-serving broker |
+| Store pressure | `artemis.disk.store.usage` and filesystem metrics | Broker `StorePercentUsage`, filesystem metrics | Read alongside disk free/IOPS; never rely on a single gauge |
+| Address memory | `artemis.address.memory.usage`, `artemis.address.memory.usage.percentage` | Broker/destination `MemoryPercentUsage` | Detect memory pressure and paging/flow control |
+| Queue backlog | `message.count` (address/queue tags) | Destination `QueueSize` | Measure snapshot and growth rate |
+| Persistent backlog size | `persistent.size` | KahaDB/persistence adapter `Size` and store usage | Estimate storage demand |
+| Delivering | `delivering.message.count` | `InFlightCount` | Detect slow or stuck consumers |
+| Scheduled | `scheduled.message.count` | Per destination/JMX/provider tooling | Scheduled/delayed messages, not ready backlog |
+| Consumer count | `consumer.count` | Destination `ConsumerCount` | Compare against expected consumer replica count |
+| Enqueue/ACK | `messages.added`, `messages.acknowledged` | `EnqueueCount`, `DequeueCount` | Compute rates via delta/rate, not raw monotonic counters |
+| Expired/DLQ | `messages.expired`, `messages.killed`, DLQ queue count | `ExpiredCount`, DLQ QueueSize | Track failures and discarded messages |
+| Auth failures | `artemis.authentication.count`/`authorization.count` by result | Security logs/plugin metrics | Distinguish bad credentials from anomalous traffic |
 
-Trong Artemis, metric broker được prefix `artemis.`; metric address/queue có tag tương ứng và tên thường không có prefix đó. Ví dụ `message.count` được phân biệt bằng tag `broker`, `address`, `queue`. Không tự thêm prefix vào mọi metric.
+In Artemis, broker-level metrics are prefixed with `artemis.`; address/queue metrics carry corresponding tags and typically omit that prefix. For example, `message.count` is distinguished by tags `broker`, `address`, and `queue`. Do not arbitrarily prepend prefixes to every metric.
 
-Metric names khi đi qua Prometheus registry có thể được chuẩn hóa (dấu chấm thành dấu gạch dưới, counter có hậu tố `_total`, tên tag thành label). **Kiểm tra exposition thực tế** trước khi copy query trong bài vào alert manager.
+Metric names exported through a Prometheus registry may be normalized (dots converted to underscores, `_total` suffix on counters, tag names converted to labels). **Inspect the live exposition** before copying queries from examples into an alert manager.
 
-### 4.2. Nhóm JVM, OS và network
+### 4.2. JVM, OS, and Network Metric Group
 
-| Lớp | Metric | Dấu hiệu cần chú ý |
+| Layer | Metric | Warning Signs |
 | --- | --- | --- |
-| JVM heap | Used/committed/max, heap after GC | Live heap sau GC tăng liên tục |
-| GC | Pause count/time, allocation/promotion rate | Pause p95/p99 tăng cùng message latency |
-| Native memory | Direct buffer, Netty allocator, thread stack, RSS | Heap ổn nhưng container memory gần limit |
-| CPU | Process CPU, system CPU, per-core utilization, run queue | Một core/event loop bão hòa hoặc CPU quota throttling |
-| Disk | IOPS, read/write throughput, await, queue depth, filesystem free | Commit p99 tăng cùng disk await hoặc volume gần đầy |
-| Network | RTT, retransmit, drops, bytes/s, socket state | Remote client chậm, packet loss, reconnect storm |
-| Process | Restart count, uptime, file descriptors, open sockets | Restart loop hoặc cạn file descriptor |
-| Container | CPU/memory throttling, OOMKilled, volume usage | Host còn tài nguyên nhưng cgroup đã chạm limit |
+| JVM heap | Used/committed/max, heap after GC | Live heap after GC climbing steadily |
+| GC | Pause count/time, allocation/promotion rate | p95/p99 pauses rising alongside message latency |
+| Native memory | Direct buffer, Netty allocator, thread stacks, RSS | Heap stable while container memory nears limit |
+| CPU | Process CPU, system CPU, per-core utilization, run queue | Single core/event loop saturated or CPU quota throttling |
+| Disk | IOPS, read/write throughput, await, queue depth, filesystem free | Commit p99 rising with disk await or volume filling up |
+| Network | RTT, retransmits, drops, bytes/s, socket states | Slow remote clients, packet loss, reconnect storms |
+| Process | Restart count, uptime, file descriptors, open sockets | Restart loops or file descriptor exhaustion |
+| Container | CPU/memory throttling, OOMKilled, volume usage | Host has headroom while cgroup hits limits |
 
-Đối với queue age, nếu broker/exporter không cung cấp metric oldest-message-age theo cách bạn cần, tạo **synthetic probe** hoặc instrument ứng dụng bằng event timestamp. Không suy queue age từ queue depth: 100 message mới có thể ít nghiêm trọng hơn 2 message đã chờ quá deadline.
+For queue age, if the broker/exporter does not expose oldest-message-age in the way you need, build a **synthetic probe** or instrument applications with event timestamps. Never infer queue age from queue depth: 100 fresh messages can be far less severe than 2 messages stuck past their deadline.
 
-### 4.3. Chọn tần suất và cardinality
+### 4.3. Choosing Scrape Intervals and Cardinality
 
-Một cấu hình khởi đầu cho lab:
+A starting lab configuration:
 
-- Broker/queue metrics: scrape mỗi 15 giây.
-- OS/container metrics: 15–30 giây.
-- Synthetic end-to-end probe: 30–60 giây.
-- Alert evaluation: 15–30 giây.
-- Dashboard history: tối thiểu 24 giờ cho lab, dài hơn theo retention monitoring của tổ chức.
+- Broker/queue metrics: scrape every 15 seconds.
+- OS/container metrics: 15–30 seconds.
+- Synthetic end-to-end probe: 30–60 seconds.
+- Alert evaluation: 15–30 seconds.
+- Dashboard history: at least 24 hours for lab, longer per organizational monitoring retention.
 
-Tránh tạo label có cardinality cao như `messageId`, `correlationId`, customer ID, payload value hoặc exception text. Những giá trị đó nên nằm trong log/trace có kiểm soát; metrics chỉ dùng label ổn định như broker, address, queue, environment và result.
+Avoid high-cardinality labels such as `messageId`, `correlationId`, customer ID, payload values, or exception text. Put those values into controlled logs/traces; metrics should use only bounded labels like broker, address, queue, environment, and result.
 
-## 5. Thu metrics cho từng broker
+## 5. Collecting Metrics per Broker
 
-### 5.1. Artemis qua Micrometer
+### 5.1. Artemis via Micrometer
 
-Artemis tích hợp Micrometer và cung cấp `ActiveMQMetricsPlugin` để khởi tạo `MeterRegistry`. Broker có `LoggingMetricsPlugin` để minh họa và `SimpleMetricsPlugin` cho test; cả hai không phải giải pháp export metrics production.
+Artemis integrates with Micrometer and provides `ActiveMQMetricsPlugin` to initialize a `MeterRegistry`. The broker ships `LoggingMetricsPlugin` for illustration and `SimpleMetricsPlugin` for testing; neither is a production metrics export solution.
 
-Để đưa metrics sang hệ thống giám sát:
+To export metrics to a monitoring system:
 
-1. Chọn registry/exporter được tổ chức hỗ trợ.
-2. Cài plugin triển khai `ActiveMQMetricsPlugin` vào classpath broker.
-3. Trong `init(Map<String,String>)`, tạo registry và đọc options đã cấu hình.
-4. Trả registry từ `getRegistry()`.
-5. Cung cấp cơ chế exposition/scrape phù hợp với registry, có network/auth/TLS.
-6. Xác minh metric names và labels bằng cách xem dữ liệu thực tế.
-7. Kiểm tra plugin không làm broker startup fail nếu monitoring endpoint tạm thời unavailable.
+1. Select a registry/exporter supported by your organization.
+2. Place a plugin implementing `ActiveMQMetricsPlugin` on the broker classpath.
+3. In `init(Map<String,String>)`, instantiate the registry and read configured options.
+4. Return the registry from `getRegistry()`.
+5. Expose/scrape the endpoint suited to that registry with network controls, auth, and TLS.
+6. Verify actual metric names and labels by inspecting live scraped output.
+7. Ensure the plugin does not crash broker startup if the monitoring endpoint is temporarily unavailable.
 
-Nếu dùng JMX exporter, cấu hình mapping MBeans và bảo vệ endpoint. Không mở JMX/Jolokia không xác thực ra Internet hoặc mạng người dùng.
+If using a JMX exporter, configure MBean mappings and secure the endpoint. Never expose unauthenticated JMX/Jolokia to the Internet or user networks.
 
-### 5.2. Classic qua JMX
+### 5.2. Classic via JMX
 
-Classic có MBeans cho broker, destination, connector, connection, persistence adapter và health. Dùng JConsole trên cùng host trong lab:
+Classic exposes MBeans for broker, destinations, connectors, connections, persistence adapters, and health. Use JConsole on the same host in the lab:
 
 ```text
 jconsole
 ```
 
-Trong JConsole chọn process broker, mở MBeans và ghi lại các ObjectName/attribute cần thiết. Những thuộc tính hữu ích gồm:
+In JConsole, select the broker process, open MBeans, and record the required ObjectNames/attributes. Useful attributes include:
 
 - Broker: `TotalEnqueueCount`, `TotalDequeueCount`, `TotalConnectionsCount`, `MemoryPercentUsage`, `StorePercentUsage`, `TempPercentUsage`.
 - Queue/Topic: `EnqueueCount`, `DequeueCount`, `ConsumerCount`, `InFlightCount`, `QueueSize`, `ExpiredCount`.
-- Persistence adapter: `Size`, `Transactions` nếu adapter/version expose.
+- Persistence adapter: `Size`, `Transactions` if exposed by the adapter/version.
 - Health: `CurrentStatus`.
 
-Remote JMX cần cấu hình riêng. Chỉ đưa vào profile khi có network segmentation, credentials, TLS và rotation. Nếu scrape JMX bằng exporter, lưu mapping rules cùng version và test khi nâng broker.
+Remote JMX requires explicit configuration. Include it in the profile only with network segmentation, credentials, TLS, and rotation. When scraping JMX via an exporter, version mapping rules alongside the broker and test on upgrades.
 
-### 5.3. Synthetic probe cho end-to-end latency
+### 5.3. Synthetic Probe for End-to-End Latency
 
-Metrics broker có thể cho thấy queue đang có message nhưng không chứng minh ứng dụng thực hiện đúng business flow. Tạo probe riêng:
+Broker metrics can show messages in a queue without proving applications complete the business flow. Build a dedicated probe:
 
-1. Mỗi 30–60 giây, producer gửi một message có `probeId` duy nhất vào queue lab.
-2. Consumer probe nhận, xác nhận payload và ghi timestamp.
-3. Consumer ACK/commit sau khi hoàn tất.
-4. Tính `receivedAt - sentAt` và phát metric `messaging_probe_end_to_end_seconds`.
-5. Nếu không nhận được trong deadline, đánh dấu probe failure và lưu event ID để điều tra.
+1. Every 30–60 seconds, a producer sends a message with a unique `probeId` to a lab queue.
+2. The probe consumer receives it, validates payload, and records timestamp.
+3. The consumer ACKs/commits upon completion.
+4. Compute `receivedAt - sentAt` and emit metric `messaging_probe_end_to_end_seconds`.
+5. If not received within the deadline, flag a probe failure and record the event ID for investigation.
 
-Probe phải dùng destination riêng, payload không chứa dữ liệu cá nhân và quyền SEND/CONSUME giới hạn. Không dùng message probe trong queue nghiệp vụ có thể kích hoạt side effect.
+The probe must use a dedicated destination, contain no personal data in its payload, and have restricted SEND/CONSUME permissions. Never inject probe messages into business queues that trigger real side effects.
 
-## 6. Xây alert rules có hành động rõ ràng
+## 6. Building Actionable Alert Rules
 
-Các ngưỡng dưới đây là ví dụ để lab có thể chạy; hãy hiệu chỉnh bằng baseline và SLO. Mỗi alert cần có `summary`, `description`, `severity`, `owner`, `runbook_url` và `for`.
+The thresholds below are runnable lab examples; calibrate them using your baseline and SLOs. Every alert must include `summary`, `description`, `severity`, `owner`, `runbook_url`, and `for`.
 
-### 6.1. Alert rules minh họa cho Prometheus
+### 6.1. Illustrative Alert Rules for Prometheus
 
-Các tên `message_count`, `consumer_count`, `messages_added_total` và `messages_acknowledged_total` dưới đây là tên đã được exporter chuẩn hóa. Trước khi dùng, xác nhận chúng bằng endpoint exposition hoặc mapping của JMX exporter.
+Names `message_count`, `consumer_count`, `messages_added_total`, and `messages_acknowledged_total` below assume exporter-normalized names. Before deploying, verify them against live exposition or JMX exporter mappings.
 
 ```yaml
 groups:
@@ -351,8 +351,8 @@ groups:
           severity: critical
           owner: messaging-platform
         annotations:
-          summary: "Không scrape được broker"
-          description: "Kiểm tra process, network, exporter và broker health."
+          summary: "Cannot scrape broker"
+          description: "Check process, network, exporter, and broker health."
           runbook_url: "https://runbooks.example.invalid/broker-down"
 
   - name: activemq-queue
@@ -367,8 +367,8 @@ groups:
           severity: critical
           owner: payments
         annotations:
-          summary: "Queue thanh toán có backlog nhưng không có consumer"
-          description: "Kiểm tra deployment, consumer connection và quyền CONSUME."
+          summary: "Payment queue has backlog with no consumers"
+          description: "Check deployment, consumer connections, and CONSUME permissions."
           runbook_url: "https://runbooks.example.invalid/queue-no-consumer"
 
       - alert: QueueBacklogGrowing
@@ -381,8 +381,8 @@ groups:
           severity: warning
           owner: payments
         annotations:
-          summary: "Producer đang vượt tốc độ ACK"
-          description: "Kiểm tra consumer throughput, downstream latency và prefetch."
+          summary: "Producer is outpacing ACK rate"
+          description: "Check consumer throughput, downstream latency, and prefetch."
           runbook_url: "https://runbooks.example.invalid/queue-backlog"
 
       - alert: DeadLetterQueueNotEmpty
@@ -392,8 +392,8 @@ groups:
           severity: warning
           owner: messaging-platform
         annotations:
-          summary: "Có message mới trong DLQ"
-          description: "Triage lỗi trước khi replay hoặc discard."
+          summary: "New messages in DLQ"
+          description: "Triage failures before replaying or discarding."
           runbook_url: "https://runbooks.example.invalid/dlq"
 
   - name: activemq-host
@@ -408,115 +408,115 @@ groups:
           severity: critical
           owner: infrastructure
         annotations:
-          summary: "Volume dữ liệu broker còn dưới 15%"
-          description: "Kiểm tra journal, paging, large messages, log và tốc độ tăng."
+          summary: "Broker data volume below 15% free"
+          description: "Check journal, paging, large messages, logs, and growth rate."
           runbook_url: "https://runbooks.example.invalid/disk-pressure"
 ```
 
-Các URL `.invalid` là placeholder; thay bằng địa chỉ runbook thực trước khi triển khai. Nếu exporter đổi tên metric, sửa query theo exposition thực tế. Với Classic, các query cần metric do JMX exporter map ra; không giả định tên series giống Artemis.
+`.invalid` URLs are placeholders; replace them with real runbook URLs before deployment. If your exporter renames metrics, update queries to match live exposition. For Classic, queries require JMX exporter-mapped metric names; do not assume series names match Artemis.
 
-### 6.2. Bổ sung alert không thể chỉ dựa trên queue depth
+### 6.2. Additional Alerts Beyond Queue Depth Alone
 
-Tạo alert hoặc dashboard panel cho:
+Create alerts or dashboard panels for:
 
-| Alert | Điều kiện mẫu | Severity | Hành động đầu tiên |
+| Alert | Sample Condition | Severity | First Action |
 | --- | --- | --- | --- |
-| Oldest message age vượt deadline | Synthetic probe p99 hoặc app oldest age vượt SLO 5 phút | Critical | Kiểm tra consumer, downstream và backlog |
-| Disk store pressure | Store usage tăng nhanh hoặc filesystem free dưới 15% | Critical | Kiểm tra volume, paging, journal, producer rate |
-| Address memory pressure | Artemis address memory percentage trên ngưỡng đã đo | Warning/Critical | Kiểm tra PAGE/BLOCK, consumer throughput và memory |
-| JVM GC pause | Pause p99 tăng liên tục và ảnh hưởng latency | Warning | Xem heap after GC, allocation, JFR |
-| Authentication failure burst | Failure count tăng bất thường trong 5 phút | Warning/Security | Kiểm tra credential rotation và client rollout |
-| Replica not synchronized | HA backup chưa sync hoặc management state không healthy | Critical | Không tuyên bố HA ready; điều tra replication/storage |
-| Restart loop | Restart count tăng nhiều lần trong cửa sổ ngắn | Critical | Xem startup log, OOM, config và disk |
-| DLQ growth rate | DLQ count/rate tăng đột ngột | Warning/Critical theo queue | Dừng retry storm, triage exception |
+| Oldest message age exceeds deadline | Synthetic probe p99 or app oldest age breaches SLO for 5m | Critical | Check consumers, downstream, and backlog |
+| Disk store pressure | Store usage rising fast or filesystem free below 15% | Critical | Check volume, paging, journal, producer rate |
+| Address memory pressure | Artemis address memory percentage above measured threshold | Warning/Critical | Check PAGE/BLOCK, consumer throughput, and memory |
+| JVM GC pause | Pause p99 climbing steadily and hurting latency | Warning | Inspect post-GC heap, allocation, JFR |
+| Authentication failure burst | Failure count spikes abnormally within 5 minutes | Warning/Security | Check credential rotation and client rollouts |
+| Replica not synchronized | HA backup out of sync or management state unhealthy | Critical | Do not claim HA ready; investigate replication/storage |
+| Restart loop | Restart count increments repeatedly in short window | Critical | Inspect startup logs, OOM, config, and disk |
+| DLQ growth rate | Sudden spike in DLQ count/rate | Warning/Critical per queue | Stop retry storms, triage exceptions |
 
-Không page chỉ vì queue depth vượt một con số nếu queue đó được thiết kế để tích lũy theo batch. Kết hợp backlog, tuổi message, tốc độ enqueue/ACK, consumer count và deadline nghiệp vụ.
+Do not page solely because queue depth exceeds a static number if the queue is designed for batch accumulation. Combine backlog, message age, enqueue/ACK rates, consumer count, and business deadlines.
 
-### 6.3. Severity và routing
+### 6.3. Severity and Routing
 
-- **Critical/page:** broker không phục vụ, disk sắp đầy, queue quan trọng không có consumer, RPO/HA guarantee bị suy giảm, backlog vượt deadline.
-- **Warning/ticket:** DLQ có message mới, backlog tăng nhưng chưa vi phạm deadline, GC hoặc connection bất thường chưa ảnh hưởng SLO.
-- **Info/dashboard:** queue tạm tăng trong batch window, maintenance, failback đã được lên lịch.
+- **Critical/page:** broker down, disk nearly full, critical queue with zero consumers, degraded RPO/HA guarantees, backlog breaching deadlines.
+- **Warning/ticket:** new DLQ messages, growing backlog not yet breaching deadlines, anomalous GC or connections not yet impacting SLOs.
+- **Info/dashboard:** temporary queue growth during batch windows, maintenance, scheduled failbacks.
 
-Mỗi alert phải có người nhận và hành động. Alert không có owner hoặc runbook chỉ làm tăng alert fatigue.
+Every alert must have an owner and an action. Alerts without owners or runbooks only increase alert fatigue.
 
-## 7. Viết runbook: từ tín hiệu đến hành động
+## 7. Writing Runbooks: From Signal to Action
 
-Mỗi runbook sử dụng cùng cấu trúc:
+Every runbook follows the same structure:
 
-1. **Trigger:** Alert hoặc triệu chứng kích hoạt.
-2. **Impact:** Service/queue/customer bị ảnh hưởng.
-3. **Triage:** Lệnh/metric/log cần xem trước khi thay đổi.
-4. **Decision:** Cây quyết định và điều kiện dừng.
-5. **Action:** Thao tác an toàn theo thứ tự.
-6. **Verify:** Bằng chứng dịch vụ đã ổn định.
-7. **Escalation:** Khi nào gọi storage/network/application/platform owner.
-8. **Record:** Incident ID, thời gian, số message, quyết định dữ liệu.
+1. **Trigger:** Alert or symptom activating the runbook.
+2. **Impact:** Affected services, queues, and customers.
+3. **Triage:** Commands, metrics, and logs to inspect before making changes.
+4. **Decision:** Decision tree and stop conditions.
+5. **Action:** Safe ordered steps.
+6. **Verify:** Evidence confirming service stability.
+7. **Escalation:** When to page storage, network, application, or platform owners.
+8. **Record:** Incident ID, timestamps, message counts, and data decisions.
 
-### 7.1. Runbook A — Broker không nhận kết nối
+### 7.1. Runbook A — Broker Not Accepting Connections
 
-**Trigger:** Synthetic probe fail, scrape target down hoặc client reconnect liên tục.
+**Trigger:** Synthetic probe fails, scrape target down, or clients reconnect continuously.
 
 **Triage:**
 
 ```bash
-# Linux: kiểm tra process
+# Linux: check process
 ps -ef | grep -E 'artemis|activemq' | grep -v grep
 
-# Kiểm tra port broker (đổi port theo acceptor/connector thực tế)
+# Check broker port (adjust port per actual acceptor/connector)
 ss -lntp | grep ':61616'
 
-# Kiểm tra filesystem
+# Check filesystem
 df -h
 
-# Kiểm tra log gần nhất
+# Check latest logs
 tail -n 200 /var/log/artemis/artemis.log
 ```
 
-Với Classic, thay log path theo installation; với Windows, dùng Task Manager/PowerShell và log directory tương ứng.
+For Classic, adjust the log path to your installation; on Windows, use Task Manager/PowerShell and the corresponding log directory.
 
 **Decision:**
 
-- Process không chạy: xem exit code, startup log, OOM, config parse và quyền data directory.
-- Process chạy nhưng port không listen: xem broker startup state, acceptor bind, port conflict và TLS configuration.
-- Port listen nhưng client không connect: xem firewall, route, DNS, TLS handshake, authentication và protocol mismatch.
-- Broker active nhưng queue không xử lý: chuyển sang runbook backlog/consumer.
+- Process not running: inspect exit code, startup logs, OOM, config parsing, and data directory permissions.
+- Process running, port not listening: inspect broker startup state, acceptor binding, port conflicts, and TLS configuration.
+- Port listening, clients cannot connect: check firewalls, routing, DNS, TLS handshake, authentication, and protocol mismatches.
+- Broker active, queues not draining: switch to the backlog/consumer runbook.
 
 **Action:**
 
-1. Xác nhận node này có phải primary/live đang được client dùng không.
-2. Nếu có HA, xác nhận backup active/passive và không có split-brain trước khi restart.
-3. Chỉ restart đúng node theo quy trình; không khởi động broker thứ hai trên cùng data directory.
-4. Sau khi process lên, kiểm tra management state, acceptor, auth và synthetic probe.
-5. Kiểm tra client reconnect, duplicate event và queue backlog.
+1. Confirm whether this node is the primary/live node used by clients.
+2. If HA is enabled, verify backup active/passive status and ensure no split-brain before restarting.
+3. Restart only the intended node per procedure; never start a second broker on the same data directory.
+4. After startup, verify management state, acceptors, authentication, and synthetic probe.
+5. Verify client reconnects, duplicate events, and queue backlogs.
 
-**Verify:** Probe gửi/nhận/ACK thành công liên tục trong ít nhất 5 phút; connection count ổn định; queue age và error rate trở về baseline.
+**Verify:** Probe sends/receives/ACKs continuously for at least 5 minutes; connection count stabilizes; queue age and error rates return to baseline.
 
-### 7.2. Runbook B — Queue backlog tăng liên tục
+### 7.2. Runbook B — Queue Backlog Growing Continuously
 
-**Trigger:** `messages.added` rate vượt `messages.acknowledged` rate hoặc oldest-message-age vi phạm SLO.
+**Trigger:** `messages.added` rate exceeds `messages.acknowledged` rate or oldest-message-age breaches SLO.
 
 **Triage:**
 
-- Xác định queue/address cụ thể, routing type và owner.
-- So sánh producer rate, ACK rate, consumer count, delivering count và scheduled count.
-- Xem exception consumer, DB/API latency, thread pool, connection pool và downstream saturation.
-- Kiểm tra prefetch/window, redelivery storm và DLQ growth.
+- Identify the specific queue/address, routing type, and owner.
+- Compare producer rate, ACK rate, consumer count, delivering count, and scheduled count.
+- Inspect consumer exceptions, DB/API latency, thread pools, connection pools, and downstream saturation.
+- Check prefetch/window settings, redelivery storms, and DLQ growth.
 
 **Action:**
 
-1. Nếu downstream đang lỗi, khắc phục hoặc giảm producer rate theo business policy.
-2. Nếu consumer chết, khôi phục deployment và xác nhận quyền CONSUME.
-3. Chỉ scale consumer khi downstream có capacity và xử lý idempotent.
-4. Tăng concurrency theo từng bước; theo dõi DB pool, CPU, disk và duplicate side effect.
-5. Không purge queue để làm dashboard về 0.
-6. Nếu cần move message, dùng filter/management API và đối chiếu event ID trước/sau.
+1. If downstream is failing, repair it or throttle producer rate per business policy.
+2. If consumers died, restore deployments and verify CONSUME permissions.
+3. Scale consumers only when downstream has capacity and processing is idempotent.
+4. Increase concurrency incrementally; monitor DB pools, CPU, disk, and duplicate side effects.
+5. Never purge a queue just to clear a dashboard back to 0.
+6. If moving messages is necessary, use filters/management APIs and reconcile event IDs before and after.
 
-**Verify:** ACK rate bằng hoặc cao hơn enqueue rate đủ lâu để backlog giảm; oldest age trở lại SLO; không có duplicate business effect; DLQ không tăng ngoài dự kiến.
+**Verify:** ACK rate equals or exceeds enqueue rate long enough for backlog to decline; oldest age returns within SLO; zero duplicate business effects; no unexpected DLQ growth.
 
-### 7.3. Runbook C — Disk pressure hoặc paging tăng
+### 7.3. Runbook C — Disk Pressure or Rising Paging
 
-**Trigger:** Filesystem free dưới ngưỡng, store usage tăng, paging tăng hoặc broker bắt đầu block producer.
+**Trigger:** Filesystem free space below threshold, store usage rising, paging rising, or broker blocking producers.
 
 **Triage:**
 
@@ -527,159 +527,159 @@ iostat -xz 1
 pidstat -d -p "$BROKER_PID" 1
 ```
 
-Với Classic, xem KahaDB directory, broker `StorePercentUsage`, `TempPercentUsage` và `PersistenceAdapter.Size`.
+For Classic, check the KahaDB directory, broker `StorePercentUsage`, `TempPercentUsage`, and `PersistenceAdapter.Size`.
 
 **Action:**
 
-1. Xác định directory/volume tăng: journal, paging, large messages, bindings, log hay backup.
-2. Tìm queue backlog lớn nhất và producer/consumer rate.
-3. Giảm hoặc tạm dừng producer theo runbook nghiệp vụ nếu cần bảo vệ disk.
-4. Khôi phục consumer/downstream để drain backlog có kiểm soát.
-5. Archive/delete log hoặc backup cũ theo retention đã duyệt.
-6. Kiểm tra paging và journal cleanup theo cơ chế broker.
-7. Mở rộng volume nếu đó là biện pháp đã chuẩn bị trong capacity plan.
+1. Identify which directory/volume is growing: journal, paging, large messages, bindings, logs, or backups.
+2. Identify the largest backlog queues and producer/consumer rates.
+3. Throttle or pause producers per business runbook if needed to protect disk.
+4. Restore consumers/downstream to drain the backlog cleanly.
+5. Archive/delete old logs or backups per approved retention.
+6. Verify paging and journal cleanup per broker mechanisms.
+7. Expand the volume if planned in capacity procedures.
 
-**Không làm:**
+**Do Not:**
 
-- Không xóa journal file, KahaDB log hoặc paging file bằng `rm`/Explorer.
-- Không xóa file đang được broker sử dụng.
-- Không tắt persistence hoặc journal sync để tránh disk-full.
-- Không purge queue nếu chưa có quyết định business data-loss.
+- Never delete journal files, KahaDB logs, or paging files using `rm` or File Explorer.
+- Never delete files currently held open by the broker.
+- Never disable persistence or journal sync to avoid disk-full errors.
+- Never purge queues without an explicit business data-loss decision.
 
-**Verify:** Disk free tăng ổn định, store usage không tiếp tục tăng bất thường, broker không block producer, queue drain và message sample vẫn đọc/ACK được.
+**Verify:** Disk free space climbs steadily, store usage stabilizes, broker unblocks producers, queues drain, and sample messages still read/ACK cleanly.
 
-### 7.4. Runbook D — DLQ tăng đột biến
+### 7.4. Runbook D — DLQ Spike
 
-**Trigger:** DLQ có message mới hoặc growth rate vượt baseline.
+**Trigger:** New DLQ messages or growth rate above baseline.
 
-**Triage:** Lấy mẫu có kiểm soát, ghi original address/queue, event ID, delivery count, exception category và release version của consumer.
+**Triage:** Sample safely, recording original address/queue, event ID, delivery count, exception category, and consumer release version.
 
 **Action:**
 
-1. Phân nhóm lỗi transient, schema, permission, poison payload hoặc business validation.
-2. Nếu lỗi do release mới, cân nhắc rollback consumer trước khi replay.
-3. Sửa nguyên nhân và xác nhận test trên message đại diện.
-4. Replay theo batch nhỏ, giữ event ID để deduplicate.
-5. Theo dõi message quay lại DLQ và business side effects.
-6. Archive/discard chỉ theo policy và approval.
+1. Classify errors: transient, schema, permissions, poison payload, or business validation.
+2. If caused by a recent release, consider rolling back the consumer before replaying.
+3. Fix root cause and test on a representative message.
+4. Replay in small batches, preserving event ID for deduplication.
+5. Monitor for messages returning to DLQ and verify business side effects.
+6. Archive/discard only per policy and approval.
 
-**Verify:** DLQ growth rate về 0 hoặc baseline; message được replay/đóng trạng thái; audit có số lượng và event ID; consumer không tạo retry storm.
+**Verify:** DLQ growth rate returns to 0 or baseline; messages are replayed/closed out; audit records counts and event IDs; consumers do not trigger retry storms.
 
-### 7.5. Runbook E — Broker failover
+### 7.5. Runbook E — Broker Failover
 
-**Trigger:** Primary mất kết nối hoặc HA monitor báo backup active.
+**Trigger:** Primary disconnects or HA monitor reports backup active.
 
 **Artemis:**
 
-1. Xác định HA policy là shared store hay replication.
-2. Xác nhận backup đã activate và management state cho biết node đang active.
-3. Xác nhận client reconnect tới endpoint backup; kiểm tra DNS/load balancer/discovery.
-4. Đo khoảng gián đoạn, event ID đã commit và message redelivery.
-5. Không khởi động primary cũ như một broker độc lập trên data copy cũ.
-6. Khi primary trở lại, tuân theo failback policy và chờ đồng bộ hoàn tất.
+1. Identify whether HA policy is shared store or replication.
+2. Confirm backup activated and management state reports the node active.
+3. Confirm clients reconnected to the backup endpoint; check DNS/load balancer/discovery.
+4. Measure interruption duration, committed event IDs, and message redeliveries.
+5. Do not start the old primary as a standalone broker on stale data copies.
+6. When the primary returns, follow the failback policy and wait for sync completion.
 
 **Classic:**
 
-1. Xác nhận failover transport/topology đã cấu hình trên client.
-2. Kiểm tra broker thay thế đang active và client reconnect.
-3. Đối chiếu store/master-slave state và message delivery.
-4. Không cho hai broker ghi cùng store nếu cơ chế HA không cho phép.
+1. Confirm failover transport/topology is configured on clients.
+2. Verify the replacement broker is active and clients reconnected.
+3. Reconcile store/master-slave state and message deliveries.
+4. Never let two brokers write to the same store unless supported by the HA mechanism.
 
-**Verify:** Client publish/consume trở lại; transaction in-flight được đối soát; message persistent đã commit được kiểm tra bằng event ID; consumer idempotency xử lý redelivery.
+**Verify:** Clients resume publishing/consuming; in-flight transactions are reconciled; committed persistent messages are checked by event ID; consumer idempotency handles redeliveries.
 
-### 7.6. Runbook F — Restore từ backup
+### 7.6. Runbook F — Restore from Backup
 
-Backup không thay thế HA. HA giảm downtime; backup giúp phục hồi sau lỗi dữ liệu, thao tác nhầm, corruption hoặc mất toàn bộ cụm.
+Backups do not replace HA. HA minimizes downtime; backups recover from data errors, operator mistakes, corruption, or total cluster loss.
 
-**Trình tự lab an toàn:**
+**Safe lab sequence:**
 
-1. Chọn backup đã hoàn tất và ghi timestamp, broker version, data path, checksum, retention.
-2. Dừng broker restore target; cô lập network để client production không kết nối nhầm.
-3. Chuẩn bị volume/data directory sạch theo runbook.
-4. Restore đúng bộ dữ liệu nhất quán theo hướng dẫn persistence của broker.
-5. Giữ quyền sở hữu file và permission đúng cho service account.
-6. Khởi động broker trong môi trường cô lập; đọc startup log và kiểm tra store/journal recovery.
-7. Kiểm tra queue/address, message count, scheduled, DLQ, durable subscriptions và sample payload.
-8. Chạy consumer test với destination lab và đối chiếu event ID.
-9. Chỉ chuyển traffic khi owner chấp thuận và đã xác nhận RPO/RTO.
+1. Select a completed backup and record timestamp, broker version, data path, checksum, and retention.
+2. Stop the target restore broker; isolate network access so production clients cannot connect by mistake.
+3. Prepare a clean volume/data directory per runbook.
+4. Restore the complete consistent dataset per the broker's persistence guide.
+5. Preserve file ownership and permissions for the service account.
+6. Start the broker in isolation; read startup logs and verify store/journal recovery.
+7. Inspect queues/addresses, message counts, scheduled messages, DLQ, durable subscriptions, and sample payloads.
+8. Run a test consumer against lab destinations and reconcile event IDs.
+9. Shift traffic only once approved by owners and after verifying RPO/RTO.
 
-**Artemis:** HA shared store cần toàn bộ data directories liên quan (journal, bindings, paging, large messages) trên shared storage; replication giữ bản sao trên backup node. Backup ngoài cụm vẫn cần snapshot/copy nhất quán theo quy trình được hỗ trợ. Không coi chỉ copy journal directory là bản backup đầy đủ.
+**Artemis:** Shared-store HA requires all relevant data directories (journal, bindings, paging, large messages) on shared storage; replication keeps copies on the backup node. Off-cluster backups still require consistent snapshots/copies via supported procedures. Never treat copying only the journal directory as a complete backup.
 
-**Classic/KahaDB:** tài liệu KahaDB yêu cầu snapshot nhất quán; cách được mô tả là freeze filesystem chứa database trước khi backup để bảo đảm journal snapshot đồng bộ. Với lab đơn giản, dừng broker sạch rồi backup toàn bộ data directory là cách dễ kiểm soát. Không copy một thư mục KahaDB đang ghi tùy tiện rồi tuyên bố backup hợp lệ.
+**Classic/KahaDB:** KahaDB documentation requires a consistent snapshot; the documented approach freezes the filesystem hosting the database before taking the backup so the journal snapshot is synchronized. For a simple lab, cleanly stopping the broker and backing up the entire data directory is easy to control. Never copy a live KahaDB directory casually and declare the backup valid.
 
-**Verify RPO:** So sánh tập event ID đã được xác nhận commit trước sự cố với tập ID còn sau restore. Phân loại missing, duplicate và redelivered. Không chỉ so tổng message count vì hai tập dữ liệu khác nhau vẫn có thể có cùng số lượng.
+**Verify RPO:** Compare the set of event IDs confirmed committed before the incident against the set present after restore. Classify missing, duplicate, and redelivered items. Never compare total message count alone, since two different datasets can have the exact same count.
 
-## 8. Diễn tập sự cố có kiểm soát
+## 8. Controlled Incident Drills
 
-Chỉ chạy fault injection trên broker lab và dữ liệu giả. Không dừng process, làm đầy disk hoặc cắt mạng trên môi trường production.
+Run fault injection only on lab brokers with synthetic data. Never kill processes, fill disks, or sever networks in production.
 
-### 8.1. Bài diễn tập 1 — Consumer dừng, backlog tăng
+### 8.1. Drill 1 — Consumer Stops, Backlog Grows
 
-1. Khởi chạy producer gửi 50 message/giây trong 5 phút.
-2. Khởi chạy consumer và xác nhận ACK rate gần bằng enqueue rate.
-3. Dừng consumer lab trong 3 phút.
-4. Quan sát `message.count`, `consumer.count`, enqueue/ACK rate và alert `QueueHasBacklogWithoutConsumer`.
-5. Khởi động consumer lại.
-6. Đo thời gian drain và oldest-message-age.
-7. Ghi số message gửi, ACK, redelivery, thời gian phát hiện và thời gian phục hồi.
+1. Start a producer sending 50 messages/second for 5 minutes.
+2. Start the consumer and confirm ACK rate roughly matches enqueue rate.
+3. Stop the lab consumer for 3 minutes.
+4. Observe `message.count`, `consumer.count`, enqueue/ACK rates, and the `QueueHasBacklogWithoutConsumer` alert.
+5. Restart the consumer.
+6. Measure drain time and oldest-message-age.
+7. Record sent, ACKed, redelivered counts, detection time, and recovery time.
 
-**Đạt khi:** alert kích hoạt đúng thời gian `for`, runbook xác định queue/owner, consumer hồi phục và backlog giảm mà không purge.
+**PASS when:** alert fires after its `for` duration, runbook identifies queue/owner, consumer recovers, and backlog drains without purging.
 
-### 8.2. Bài diễn tập 2 — Disk pressure có giới hạn
+### 8.2. Drill 2 — Bounded Disk Pressure
 
-Không làm đầy filesystem. Trên lab riêng, đặt giới hạn address/store thấp có chủ đích hoặc dùng volume nhỏ đã dành cho thử nghiệm.
+Do not fill the host filesystem. In an isolated lab, intentionally set low address/store limits or use a small dedicated test volume.
 
-1. Gửi persistent message theo tốc độ cố định.
-2. Tăng backlog bằng cách tạm dừng consumer.
-3. Theo dõi paging/store usage và disk free.
-4. Xác nhận alert threshold phát hiện trước khi volume cạn.
-5. Khôi phục consumer hoặc giảm producer rate.
-6. Xác nhận producer unblock và queue drain.
+1. Send persistent messages at a steady rate.
+2. Grow the backlog by pausing the consumer.
+3. Monitor paging/store usage and disk free space.
+4. Verify alert thresholds trigger before the volume runs out of space.
+5. Restore the consumer or lower the producer rate.
+6. Verify producers unblock and the queue drains.
 
-**Đạt khi:** alert không đến sau khi filesystem đã đầy; on-call xác định đúng volume và queue; không xóa file persistence thủ công.
+**PASS when:** alerts arrive before the filesystem fills up; on-call identifies the exact volume and queue; no persistence files are deleted manually.
 
-### 8.3. Bài diễn tập 3 — Broker restart
+### 8.3. Drill 3 — Broker Restart
 
-1. Gửi một batch persistent message và commit.
-2. Lưu event ID của batch đã commit.
-3. Dừng broker theo cách được chọn (graceful restart trong lượt đầu).
-4. Khởi động lại cùng data directory.
-5. Xác nhận broker recovery và queue state.
-6. Consume/ACK batch; đối chiếu event ID và duplicate.
+1. Send a batch of persistent messages and commit.
+2. Save the committed batch's event IDs.
+3. Stop the broker as chosen (graceful restart in the first pass).
+4. Start it back up against the same data directory.
+5. Confirm broker recovery and queue state.
+6. Consume/ACK the batch; reconcile event IDs and duplicates.
 
-Có thể chạy một lượt crash test riêng trong lab sau khi đã có backup và kế hoạch phục hồi. Ghi rõ loại crash; kết quả graceful restart không chứng minh khả năng chịu power loss.
+You may run a separate crash-test pass in the lab once backups and recovery plans exist. Document the crash method; a graceful restart does not prove resilience to power loss.
 
-**Đạt khi:** message đã commit và được bảo đảm theo persistence configuration còn tồn tại; consumer xử lý đúng; mọi redelivery/duplicate được giải thích.
+**PASS when:** messages committed under persistence settings survive; consumers process accurately; every redelivery/duplicate is accounted for.
 
-### 8.4. Bài diễn tập 4 — HA failover
+### 8.4. Drill 4 — HA Failover
 
-Chỉ làm nếu đã dựng live/backup đúng cấu hình.
+Run only if a properly configured live/backup pair has been built.
 
-1. Xác nhận backup đã sync/ready.
-2. Gửi batch persistent message có event ID.
-3. Dừng/crash primary theo kịch bản lab.
-4. Ghi thời điểm backup activate và client reconnect.
-5. Kiểm tra message đã commit, message in-flight và redelivery.
-6. Khôi phục primary theo failback policy.
-7. Xác nhận không có hai node cùng nhận vai trò active ngoài thiết kế.
+1. Confirm the backup is synced/ready.
+2. Send a batch of persistent messages with event IDs.
+3. Stop/crash the primary per the lab scenario.
+4. Record backup activation and client reconnect timestamps.
+5. Inspect committed messages, in-flight messages, and redeliveries.
+6. Restore the primary per the failback policy.
+7. Confirm no two nodes simultaneously claim the active role outside design.
 
-**Đạt khi:** thời gian failover nằm trong RTO lab; backup chỉ nhận vai trò active khi điều kiện HA đáp ứng; event ID và transaction uncertainty được đối soát.
+**PASS when:** failover time meets lab RTO; backup activates only when HA conditions are met; event IDs and transaction uncertainty are reconciled.
 
-### 8.5. Bài diễn tập 5 — Restore backup
+### 8.5. Drill 5 — Backup Restore
 
-1. Tạo queue với 100 event ID khác nhau.
-2. Commit và dừng broker sạch.
-3. Tạo backup nhất quán theo quy trình của broker.
-4. Khởi động lại, thêm 20 event mới rồi tạo một incident giả định cần restore.
-5. Cô lập broker restore target và phục hồi từ backup.
-6. Kiểm tra 100 event tại thời điểm backup; xác định 20 event sau backup có nằm ngoài RPO hay không.
-7. Ghi RTO thực tế và quy trình chuyển traffic trở lại.
+1. Populate a queue with 100 distinct event IDs.
+2. Commit and cleanly stop the broker.
+3. Take a consistent backup per the broker's procedure.
+4. Restart, add 20 new events, and simulate an incident requiring restore.
+5. Isolate the target restore broker and restore from backup.
+6. Verify the 100 events from backup time; verify whether the 20 post-backup events fall outside the RPO.
+7. Record actual RTO and the procedure to route traffic back.
 
-**Đạt khi:** người trực biết chính xác dữ liệu nào được phục hồi, dữ liệu nào nằm ngoài recovery point, và không nhầm backup cũ với dữ liệu hiện tại.
+**PASS when:** the on-call engineer knows precisely which data was recovered, which data falls outside the recovery point, and never confuses an old backup with current state.
 
-## 9. Mẫu hồ sơ vận hành hoàn chỉnh
+## 9. Complete Operational Profile Template
 
-Dùng mẫu sau làm khung bàn giao; thay mọi giá trị ví dụ bằng dữ liệu thật từ lab hoặc môi trường triển khai.
+Use the following template as a handover skeleton; replace every placeholder with real measurements from your lab or deployment environment.
 
 ```markdown
 # Operational Profile — Orders Messaging
@@ -742,119 +742,119 @@ Dùng mẫu sau làm khung bàn giao; thay mọi giá trị ví dụ bằng dữ
 - Follow-up actions:
 ```
 
-Mẫu trên là tài liệu sống. Mỗi release thay đổi broker/client, storage, TLS, destination policy hoặc HA topology phải cập nhật profile và chạy lại các kiểm tra liên quan.
+This template is a living document. Every release changing broker/client versions, storage, TLS, destination policies, or HA topology must update the profile and re-run relevant checks.
 
-## 10. Quy trình vận hành thường kỳ
+## 10. Routine Operations Schedule
 
-| Chu kỳ | Kiểm tra | Bằng chứng |
+| Cadence | Checks | Evidence |
 | --- | --- | --- |
-| Mỗi ca trực | Broker active, target scrape, critical alerts, queue age, DLQ | Dashboard/alert review |
-| Hàng ngày | Backlog trend, enqueue/ACK rate, expiry, auth failure, disk free | Daily operations note |
-| Hàng tuần | Consumer distribution, slow queue, JVM/GC, journal/paging growth | Capacity/health review |
-| Hàng tháng | Restore test, backup integrity, credential/certificate expiry, alert ownership | Recovery evidence/change record |
-| Sau mỗi release | Client reconnect, transaction, redelivery, TLS, destination policy, metrics names | Release checklist |
-| Sau incident | Timeline, impact, RTO/RPO, event reconciliation, alert quality | Post-incident review |
+| Every shift | Broker active, scrape targets, critical alerts, queue age, DLQ | Dashboard/alert review |
+| Daily | Backlog trends, enqueue/ACK rates, expiry, auth failures, disk free | Daily operations note |
+| Weekly | Consumer distribution, slow queues, JVM/GC, journal/paging growth | Capacity/health review |
+| Monthly | Restore test, backup integrity, credential/certificate expiry, alert ownership | Recovery evidence/change record |
+| After every release | Client reconnect, transactions, redelivery, TLS, destination policies, metric names | Release checklist |
+| Post-incident | Timeline, impact, RTO/RPO, event reconciliation, alert quality | Post-incident review |
 
-Không đặt lịch backup mà không thử restore. Một backup job báo success chỉ chứng minh thao tác copy/snapshot đã chạy; chỉ restore test mới chứng minh bộ backup có thể dùng được.
+Never schedule backups without testing restores. A backup job reporting success proves only that the copy/snapshot ran; only a restore test proves the backup is usable.
 
-## 11. Phân tích tình huống tổng hợp
+## 11. Integrated Scenario Analysis
 
-### Tình huống A — Producer vẫn gửi nhưng ACK rate bằng 0
+### Scenario A — Producer Keeps Sending, ACK Rate Is 0
 
-Dashboard cho thấy `messages.added` tăng đều, `messages.acknowledged` gần như không tăng, consumer count giảm từ 4 xuống 0, disk free còn 35%.
+Dashboards show `messages.added` rising steadily, `messages.acknowledged` nearly flat, consumer count dropped from 4 to 0, and disk free at 35%.
 
-**Yêu cầu:** Chọn alert ưu tiên, xác định runbook và giải thích vì sao chưa cần mở rộng disk.
+**Prompt:** Select the priority alert, identify the runbook, and explain why disk expansion is not yet needed.
 
-*Định hướng:* Queue critical có backlog mà không có consumer cần page. Kiểm tra deployment/connection/auth/permission và downstream. Disk chưa phải triệu chứng đầu tiên; theo dõi tốc độ tăng để dự báo thời điểm áp lực storage.
+*Guidance:* A critical queue with a backlog and zero consumers requires paging. Inspect deployments, connections, auth/permissions, and downstream health. Disk is not yet the primary symptom; monitor growth rate to forecast when storage pressure would occur.
 
-### Tình huống B — Broker active nhưng backup chưa sync
+### Scenario B — Broker Active, Backup Not Synced
 
-Primary hoạt động bình thường, backup process đang chạy nhưng metric/state replica sync chưa hoàn tất.
+Primary operates normally, backup process is running, yet the replica sync metric/state has not finished.
 
-**Yêu cầu:** Trạng thái HA có được ghi healthy không? On-call phải làm gì?
+**Prompt:** Can HA status be marked healthy? What must on-call do?
 
-*Định hướng:* Không đánh dấu HA ready chỉ dựa vào process uptime. Kiểm tra network/replication throughput, storage và initial sync; giữ nguyên primary, không tự promote backup khi dữ liệu chưa được xác nhận đồng bộ.
+*Guidance:* Never mark HA ready based solely on process uptime. Inspect network/replication throughput, storage, and initial sync; keep the primary serving and never force backup promotion while data sync is unconfirmed.
 
-### Tình huống C — Disk free còn 8%, queue backlog tăng
+### Scenario C — Disk Free at 8%, Queue Backlog Growing
 
-Broker đang PAGE message, consumer DB timeout, disk gần đầy.
+The broker is paging messages, consumer DB is timing out, and disk is nearly full.
 
-**Yêu cầu:** Xác định thứ tự hành động để ngăn mất dữ liệu.
+**Prompt:** Determine the order of actions to prevent data loss.
 
-*Định hướng:* Giảm/điều tiết producer, khôi phục downstream/consumer, đánh giá volume và paging growth, mở rộng storage theo kế hoạch. Không xóa journal/paging thủ công và không tắt persistence.
+*Guidance:* Throttle/rate-limit the producer, restore downstream/consumers, evaluate volume and paging growth, and expand storage per plan. Never delete journal/paging files manually and never disable persistence.
 
-### Tình huống D — Restore có cùng message count nhưng thiếu event
+### Scenario D — Restore Has Matching Message Count, Missing Events
 
-Backup chứa 10.000 message. Sau restore queue vẫn có 10.000 message, nhưng đối chiếu event ID cho thấy thiếu 50 event cũ và có 50 event khác.
+The backup held 10,000 messages. After restore, the queue still shows 10,000 messages, yet event ID reconciliation reveals 50 older events missing and 50 different events present.
 
-**Yêu cầu:** Vì sao count không đủ chứng minh restore đúng? Cần evidence nào?
+**Prompt:** Why is count insufficient to prove a valid restore? What evidence is needed?
 
-*Định hướng:* So sánh event ID/checksum/business key, transaction boundary, duplicate/redelivery và thời điểm backup. Báo RPO thực tế bằng dữ liệu bị mất, không chỉ bằng số lượng.
+*Guidance:* Compare event IDs/checksums/business keys, transaction boundaries, duplicates/redeliveries, and backup timestamp. Report actual RPO by lost data, not solely by count.
 
-### Tình huống E — Classic remote JMX không truy cập được
+### Scenario E — Classic Remote JMX Unreachable
 
-Broker local JConsole xem được MBeans; monitoring server không kết nối được remote JMX.
+Local JConsole on the broker host can view MBeans; the monitoring server cannot reach remote JMX.
 
-**Yêu cầu:** Có nên mở port JMX ra mọi interface? Hồ sơ cần bổ sung gì?
+**Prompt:** Should JMX be opened on all interfaces? What must be added to the profile?
 
-*Định hướng:* Remote JMX không được bật mặc định; cần thiết kế mạng quản trị, authentication/TLS, firewall allowlist, credentials rotation và exporter mapping. Không mở JMX không bảo vệ.
+*Guidance:* Remote JMX is disabled by default; it requires management-network design, authentication/TLS, firewall allowlists, credential rotation, and exporter mappings. Never expose unprotected JMX.
 
-### Tình huống F — Alert backlog kích hoạt liên tục trong batch window
+### Scenario F — Backlog Alert Fires Repeatedly During Batch Window
 
-Queue `reports.daily` tích lũy message ban ngày và consumer xử lý theo lịch lúc 23:00.
+Queue `reports.daily` accumulates messages during the day, and consumers process them on schedule at 23:00.
 
-**Yêu cầu:** Điều chỉnh alert thế nào để tránh false positive nhưng vẫn phát hiện consumer hỏng?
+**Prompt:** How should the alert be tuned to avoid false positives while still catching broken consumers?
 
-*Định hướng:* Gắn lịch vận hành vào alert window, theo dõi oldest age và expected consumer schedule; alert nếu vượt deadline hoặc backlog không drain sau batch window, không chỉ dựa trên queue count.
+*Guidance:* Align alert windows with operational schedules, monitor oldest age and expected consumer schedule; alert when deadlines are breached or backlogs fail to drain after the batch window, rather than on queue count alone.
 
-## 12. Checklist nghiệm thu hồ sơ
+## 12. Profile Acceptance Checklist
 
-### Cấu hình
+### Configuration
 
-- [ ] Broker name/version, endpoint, protocol và TLS được ghi.
-- [ ] Persistence adapter/journal type, sync semantics và data paths được ghi.
-- [ ] Capacity/flow-control, paging, expiry, redelivery và DLQ policy được ghi.
-- [ ] HA mode, primary/backup state, sync condition và client reconnect được ghi.
-- [ ] Management interface được bảo vệ; không có secret trong hồ sơ.
+- [ ] Broker name/version, endpoints, protocols, and TLS documented.
+- [ ] Persistence adapter/journal type, sync semantics, and data paths documented.
+- [ ] Capacity/flow-control, paging, expiry, redelivery, and DLQ policies documented.
+- [ ] HA mode, primary/backup state, sync conditions, and client reconnect documented.
+- [ ] Management interfaces secured; zero secrets in the profile.
 
-### Metrics và alert
+### Metrics and Alerts
 
-- [ ] Có metric broker, queue, JVM, OS, disk, network và application probe.
-- [ ] Có enqueue/ACK rate, backlog, oldest age, consumer count, delivering và DLQ.
-- [ ] Có exporter mapping và metric names đã kiểm chứng.
-- [ ] Alert có severity, `for`, owner, action và runbook link.
-- [ ] Có cảnh báo backup chưa sync và filesystem pressure.
-- [ ] Ngưỡng được hiệu chỉnh theo baseline/SLO, không copy máy móc ví dụ.
+- [ ] Broker, queue, JVM, OS, disk, network, and application probe metrics defined.
+- [ ] Enqueue/ACK rates, backlog, oldest age, consumer count, delivering, and DLQ covered.
+- [ ] Exporter mappings and verified metric names documented.
+- [ ] Alerts specify severity, `for`, owner, action, and runbook link.
+- [ ] Alerts exist for unsynchronized backups and filesystem pressure.
+- [ ] Thresholds calibrated from baselines/SLOs rather than copied blindly from examples.
 
-### Runbook và recovery
+### Runbooks and Recovery
 
-- [ ] Runbook broker down, backlog, disk pressure, DLQ, failover và restore.
-- [ ] Mỗi runbook có trigger, triage, decision, action, verify và escalation.
-- [ ] Có điều kiện dừng khi HA state/ownership/dữ liệu chưa rõ.
-- [ ] Backup có timestamp, checksum, retention và restore evidence.
-- [ ] Có diễn tập broker restart và restore; HA failover nếu topology hỗ trợ.
-- [ ] RTO/RPO thực tế và missing/duplicate event IDs đã được ghi.
+- [ ] Runbooks for broker down, backlog, disk pressure, DLQ, failover, and restore.
+- [ ] Every runbook includes trigger, triage, decision, action, verify, and escalation.
+- [ ] Stop conditions defined when HA state, ownership, or data state is unclear.
+- [ ] Backups include timestamp, checksum, retention, and restore evidence.
+- [ ] Drilled broker restart and restore; HA failover if supported by topology.
+- [ ] Measured RTO/RPO and missing/duplicate event IDs recorded.
 
-## 13. Bài tập mở rộng
+## 13. Extended Exercises
 
-1. **Capacity forecast:** từ enqueue rate trung bình/đỉnh, payload size và thời gian consumer outage dự kiến, ước tính dung lượng queue/paging cần có; thêm overhead journal và headroom.
-2. **Alert tuning:** lấy số liệu 24 giờ, điều chỉnh `for`, threshold và severity để phân biệt batch window bình thường với backlog vi phạm deadline.
-3. **Provider comparison:** lập hai profile Artemis và Classic, chỉ ra khác biệt metrics, management API, persistence và HA.
-4. **Failure game day:** cho một người làm incident commander, một người vận hành broker và một người ghi timeline; diễn tập broker down và disk pressure.
-5. **Recovery review:** người khác trong nhóm thực hiện restore chỉ dựa vào hồ sơ đã bàn giao. Nếu phải hỏi người viết mới hoàn tất được, runbook còn thiếu thông tin.
+1. **Capacity forecast:** given average/peak enqueue rate, payload size, and expected consumer outage duration, estimate required queue/paging capacity; add journal overhead and headroom.
+2. **Alert tuning:** using 24 hours of metrics, tune `for`, thresholds, and severities to separate normal batch windows from deadline-breaching backlogs.
+3. **Provider comparison:** draft two profiles (Artemis and Classic), highlighting differences in metrics, management APIs, persistence, and HA.
+4. **Failure game day:** assign one incident commander, one broker operator, and one scribe; drill broker down and disk pressure.
+5. **Recovery review:** have a teammate execute a restore using only the handed-over profile. Anywhere they have to ask the author for help indicates missing runbook detail.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-1. Apache ActiveMQ Artemis — [Metrics](https://artemis.apache.org/components/artemis/documentation/latest/metrics.html): Micrometer plugin contract, broker/address/queue metrics và optional JVM metrics.
-2. Apache ActiveMQ Artemis — [Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): JMX, Jolokia, Core/JMS management API và resource inspection.
-3. Apache ActiveMQ Artemis — [High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): shared store, replication, backup synchronization, failover và failback.
-4. Apache ActiveMQ Artemis — [Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal, bindings, paging, large messages và persistence behavior.
-5. Apache ActiveMQ Artemis — [Using the Server](https://artemis.apache.org/components/artemis/documentation/latest/using-server.html): server configuration, data directory và operational commands.
-6. Apache ActiveMQ Classic — [JMX](https://activemq.apache.org/components/classic/documentation/jmx): Broker, Destination, Connection, PersistenceAdapter và Health MBeans.
-7. Apache ActiveMQ Classic — [KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): journal files, persistence settings và recovery.
-8. Apache ActiveMQ Classic — [How do I back-up KahaDB](https://activemq.apache.org/components/classic/documentation/how-do-i-back-up-kahadb): filesystem freeze và consistent snapshot.
-9. Apache ActiveMQ Classic — [Automatic Reconnection](https://activemq.apache.org/components/classic/documentation/how-do-i-configure-automatic-reconnection): failover transport và client reconnect.
-10. Prometheus — [Recording rules and alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/): rule groups, `for`, labels và annotations.
-11. Prometheus — [Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, range vectors và counter analysis.
+1. Apache ActiveMQ Artemis — [Metrics](https://artemis.apache.org/components/artemis/documentation/latest/metrics.html): Micrometer plugin contract, broker/address/queue metrics, and optional JVM metrics.
+2. Apache ActiveMQ Artemis — [Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): JMX, Jolokia, Core/JMS management APIs, and resource inspection.
+3. Apache ActiveMQ Artemis — [High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): shared store, replication, backup synchronization, failover, and failback.
+4. Apache ActiveMQ Artemis — [Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal, bindings, paging, large messages, and persistence behavior.
+5. Apache ActiveMQ Artemis — [Using the Server](https://artemis.apache.org/components/artemis/documentation/latest/using-server.html): server configuration, data directories, and operational commands.
+6. Apache ActiveMQ Classic — [JMX](https://activemq.apache.org/components/classic/documentation/jmx): Broker, Destination, Connection, PersistenceAdapter, and Health MBeans.
+7. Apache ActiveMQ Classic — [KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): journal files, persistence settings, and recovery.
+8. Apache ActiveMQ Classic — [How do I back-up KahaDB](https://activemq.apache.org/components/classic/documentation/how-do-i-back-up-kahadb): filesystem freeze and consistent snapshots.
+9. Apache ActiveMQ Classic — [Automatic Reconnection](https://activemq.apache.org/components/classic/documentation/how-do-i-configure-automatic-reconnection): failover transport and client reconnect.
+10. Prometheus — [Recording rules and alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/): rule groups, `for`, labels, and annotations.
+11. Prometheus — [Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, range vectors, and counter analysis.
 
-> **Kết quả cuối cùng của bài lab:** Một người trực khác có thể xác định broker nào đang phục vụ, queue nào đang bị nghẽn, dữ liệu đang được bảo vệ ở mức nào, alert nào cần hành động và cách phục hồi theo thứ tự an toàn. Hồ sơ chỉ được xem là hoàn tất khi các ngưỡng được kiểm chứng, runbook đã diễn tập và RTO/RPO được ghi bằng bằng chứng thực tế.
+> **Final Lab Outcome:** Another on-call engineer can identify which broker is serving, which queue is congested, how well data is protected, which alert requires action, and how to recover in a safe order. The profile is considered complete only once thresholds are validated, runbooks are drilled, and RTO/RPO are backed by measured evidence.

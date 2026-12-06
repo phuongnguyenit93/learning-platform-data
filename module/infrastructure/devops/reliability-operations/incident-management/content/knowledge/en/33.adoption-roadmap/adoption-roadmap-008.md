@@ -1,72 +1,72 @@
-# Rà soát định kỳ bằng dữ liệu sự cố, phản hồi người trực và diễn tập
+# Periodic Reviews Using Incident Data, On-Call Feedback, and Drills
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Thiết kế chu kỳ review định kỳ cho năng lực quản lý sự cố, gắn dữ liệu vận hành với phản hồi con người và kết quả diễn tập.
-- Thu thập, chuẩn hóa và kiểm tra chất lượng incident records, alert/telemetry, runbook execution, on-call feedback và exercise observations.
-- Đọc xu hướng theo service, severity, failure mode, dependency, time window và mức độ ảnh hưởng; tránh kết luận từ số đếm rời rạc.
-- Kết hợp dữ liệu định lượng với trải nghiệm người trực để phát hiện khoảng trống trong quy trình, tooling, quyền hạn và truyền thông.
-- Đánh giá diễn tập theo mục tiêu, quyết định, thời gian, guardrail và chất lượng evidence thay vì chỉ đếm số buổi diễn tập.
-- Ưu tiên cải tiến theo impact, recurrence, urgency, confidence, effort và dependency.
-- Giao action có owner, deadline, acceptance criteria và cách xác minh hiệu quả.
-- Đóng vòng cải tiến bằng cách kiểm tra lại sau incident/drill tiếp theo, cập nhật runbook và phản hồi kết quả cho người tham gia trong **DEVOPS_INCIDENT_MANAGEMENT**.
+- Design a periodic review cycle for incident management capabilities, linking operational data with human feedback and drill outcomes.
+- Collect, standardize, and verify the quality of incident records, alerts/telemetry, runbook executions, on-call feedback, and exercise observations.
+- Interpret trends by service, severity, failure mode, dependency, time window, and impact level, avoiding conclusions from isolated counts.
+- Combine quantitative data with on-call experience to uncover gaps in processes, tooling, authority, and communication.
+- Evaluate drills based on objectives, decisions, timing, guardrails, and evidence quality rather than merely counting drill sessions.
+- Prioritize improvements by impact, recurrence, urgency, confidence, effort, and dependencies.
+- Assign actions with owners, deadlines, acceptance criteria, and verification methods.
+- Close the improvement loop by re-verifying after subsequent incidents/drills, updating runbooks, and feeding outcomes back to participants in **DEVOPS_INCIDENT_MANAGEMENT**.
 
-## 1. Vì sao phải rà soát định kỳ?
+## 1. Why Conduct Periodic Reviews?
 
-Một tổ chức có thể xử lý từng incident thành công nhưng vẫn lặp lại cùng một failure mode. Runbook được cập nhật nhưng người trực không biết thay đổi. Một buổi diễn tập hoàn tất đúng lịch nhưng đội vẫn bỏ qua safety gate khi tình huống xảy ra thật. Dashboard cho thấy MTTR giảm, trong khi severity mix thay đổi hoặc impact được ghi nhận thiếu.
+An organization may handle individual incidents successfully yet still repeat the same failure mode. Runbooks are updated, yet on-call staff do not know about the changes. A drill finishes on schedule, yet the team still bypasses a safety gate when a real situation hits. Dashboards show MTTR dropping while severity mix shifted or impact was under-recorded.
 
-Rà soát định kỳ giúp trả lời những câu hỏi rộng hơn một incident riêng lẻ:
+Periodic reviews answer questions broader than any single incident:
 
-- Sự cố nào đang lặp lại và vì sao?
-- Alert có phát hiện đúng, đủ sớm và có thể hành động không?
-- Người trực có đủ context, quyền và công cụ để đưa ra quyết định?
-- Runbook có giúp người mới trực thực hiện đúng dưới áp lực?
-- Diễn tập đã kiểm tra đúng failure modes và decision gates chưa?
-- Các action sau postmortem có làm giảm rủi ro thật không?
-- Cải tiến nào cần ưu tiên, ai chịu trách nhiệm và bằng chứng nào xác nhận hiệu quả?
+- Which incidents are recurring and why?
+- Do alerts detect accurately, early enough, and actionably?
+- Do on-call engineers have sufficient context, authority, and tools to make decisions?
+- Do runbooks enable newer on-call staff to execute properly under pressure?
+- Have drills tested the right failure modes and decision gates?
+- Do postmortem actions genuinely reduce risk?
+- Which improvements take priority, who is accountable, and what evidence confirms effectiveness?
 
-Trong **DEVOPS_INCIDENT_MANAGEMENT**, năng lực ứng phó gồm phát hiện, phân cấp severity, Incident Command, điều tra, mitigation, recovery, communication, postmortem, runbook và drills. Không một chỉ số đơn lẻ nào đại diện cho toàn bộ năng lực này. Cần xem dữ liệu hệ thống, trải nghiệm con người và bằng chứng từ diễn tập trong cùng một vòng review.
+In **DEVOPS_INCIDENT_MANAGEMENT**, response capability spans detection, severity classification, Incident Command, investigation, mitigation, recovery, communication, postmortems, runbooks, and drills. No single metric represents this entire capability. System data, human experience, and drill evidence must be examined within the same review cycle.
 
-> **Nguyên tắc:** Rà soát để học và giảm rủi ro hệ thống. Không dùng số liệu review để xếp hạng cá nhân, che giấu incident hoặc thưởng cho việc ghi nhận ít sự cố.
+> **Principle:** Review to learn and reduce systemic risk. Never use review figures to rank individuals, hide incidents, or reward under-reporting.
 
-### 1.1. Ba nguồn bằng chứng bổ sung cho nhau
+### 1.1. Three Complementary Sources of Evidence
 
-| Nguồn | Cho biết điều gì | Giới hạn |
+| Source | What It Reveals | Limitations |
 | --- | --- | --- |
-| **Dữ liệu incident** | Điều gì đã xảy ra, mức ảnh hưởng, thời gian và quyết định thực tế | Timeline có thể thiếu, severity/impact có thể phân loại không nhất quán |
-| **Phản hồi người trực** | Điều gì khó hiểu, thiếu quyền, gây tải nhận thức hoặc cản trở phối hợp | Có thể thiên lệch theo nhóm, ca trực hoặc sự kiện gần nhất |
-| **Kết quả diễn tập** | Quy trình hoạt động thế nào khi được kiểm tra có chủ đích | Kịch bản có thể không đại diện đầy đủ production; người tham gia biết trước tình huống |
+| **Incident data** | What happened, impact levels, timings, and actual decisions | Timelines may be incomplete; severity/impact classification may vary |
+| **On-call feedback** | What is confusing, lacks authority, adds cognitive load, or hinders coordination | May be biased toward recent events, specific teams, or shifts |
+| **Drill outcomes** | How processes behave when intentionally tested | Scenarios may not fully reflect production; participants expect an event |
 
-Một xu hướng đáng tin hơn khi nhiều nguồn cùng chỉ ra một vấn đề. Ví dụ incident records cho thấy retry amplification lặp lại; on-call feedback nói không biết phân biệt attempt với logical operation; game day cho thấy nhóm định replay khi provider outcome UNKNOWN. Ba bằng chứng này cùng chỉ tới khoảng trống trong state model, runbook và training.
+A trend is far more credible when multiple sources point to the same issue. For example, incident records show recurring retry amplification; on-call feedback reports confusion distinguishing attempts from logical operations; a game day shows teams trying to replay while provider outcomes are UNKNOWN. Together, these three sources point to gaps in the state model, runbooks, and training.
 
-### 1.2. Review là một vòng khép kín
+### 1.2. Reviews Form a Closed Loop
 
-1. Thu thập evidence và xác định chất lượng dữ liệu.
-2. Phân tích xu hướng và điểm bất thường.
-3. Lắng nghe người trực và stakeholder.
-4. Đối chiếu với kết quả drills.
-5. Xác định nguyên nhân hệ thống và rủi ro.
-6. Chọn cải tiến có thể kiểm chứng.
-7. Giao owner, deadline và acceptance criteria.
-8. Xác minh thay đổi có hiệu quả.
-9. Cập nhật runbook/training và chia sẻ bài học.
-10. Đưa kết quả vào kỳ review tiếp theo.
+1. Collect evidence and assess data quality.
+2. Analyze trends and anomalies.
+3. Listen to on-call staff and stakeholders.
+4. Cross-check against drill outcomes.
+5. Identify systemic causes and risks.
+6. Select verifiable improvements.
+7. Assign owners, deadlines, and acceptance criteria.
+8. Verify that changes are effective.
+9. Update runbooks/training and share lessons.
+10. Feed results into the next review cycle.
 
-Nếu review kết thúc ở slide hoặc biên bản mà không có owner và xác minh, đó là báo cáo trạng thái chứ chưa phải cải tiến.
+If a review ends with slides or meeting notes without owners and verification, it is a status report rather than an improvement.
 
 ```mermaid
 flowchart TD
-    A[Chốt scope, period and review questions] --> B[Collect incident, on-call and drill evidence]
+    A[Finalize scope, period, and review questions] --> B[Collect incident, on-call, and drill evidence]
     B --> C{Data quality sufficient?}
-    C -- No --> D[Record gaps, confidence and validation actions]
-    C -- Yes --> E[Segment trends by service, severity and failure mode]
+    C -- No --> D[Record gaps, confidence, and validation actions]
+    C -- Yes --> E[Segment trends by service, severity, and failure mode]
     D --> E
-    E --> F[Compare incidents, human feedback and drill outcomes]
+    E --> F[Compare incidents, human feedback, and drill outcomes]
     F --> G[Identify systemic findings and positive controls]
-    G --> H[Prioritize by impact, recurrence, urgency and effort]
-    H --> I[Assign owner, due date and acceptance criteria]
+    G --> H[Prioritize by impact, recurrence, urgency, and effort]
+    H --> I[Assign owner, due date, and acceptance criteria]
     I --> J[Implement change and update runbook/training]
     J --> K[Verify through incident evidence or targeted drill]
     K --> L{Risk reduced and acceptance criteria met?}
@@ -75,464 +75,464 @@ flowchart TD
     M --> N[Feed evidence into next review cycle]
 ```
 
-## 2. Xác định phạm vi và câu hỏi review
+## 2. Defining Review Scope and Questions
 
-### 2.1. Chọn phạm vi trước khi xem số liệu
+### 2.1. Lock Scope Before Looking at Numbers
 
-Ghi rõ:
-- Service/domain: checkout, payment orchestration, identity, messaging hoặc shared platform.
+Explicitly record:
+- Service/domain: checkout, payment orchestration, identity, messaging, or shared platform.
 - Environment/region/route/dependency.
-- Khoảng thời gian và timezone.
+- Timeframe and timezone.
 - Severity range.
 - Incident types/failure modes.
-- Cohort khách hàng/operation nếu cần và được phép.
-- Nhóm on-call, ca trực và vai trò liên quan.
-- Các drills/exercises trong kỳ.
-- Những phần bị loại khỏi review và lý do.
+- Customer/operation cohorts where needed and permitted.
+- On-call groups, shifts, and relevant roles.
+- Drills/exercises conducted during the period.
+- Exclusions from the review and rationale.
 
-Không so sánh hai service có traffic, SLO, dependency và cách phân loại incident khác nhau như thể cùng một mẫu.
+Never compare two services with differing traffic, SLOs, dependencies, and incident classification practices as if they belonged to the same sample.
 
-### 2.2. Viết câu hỏi có thể dẫn đến quyết định
+### 2.2. Write Decision-Driving Questions
 
-Ví dụ tốt:
-- “Trong 90 ngày, retry amplification có tái diễn ở cùng queue/worker path không?”
-- “Tỷ lệ incident có impact cohort UNKNOWN được giao owner trong 15 phút là bao nhiêu?”
-- “Trong các drill, nhóm có kiểm tra effective config trước khi tăng concurrency không?”
-- “Runbook nào khiến người trực phải tìm thông tin ngoài tài liệu nhiều lần?”
-- “Action nào đã quá hạn và rủi ro nào vẫn chưa có biện pháp giảm thiểu?”
+Good examples:
+- "Over 90 days, did retry amplification recur on the same queue/worker path?"
+- "What percentage of incidents with an UNKNOWN impact cohort had an owner assigned within 15 minutes?"
+- "During drills, did teams verify effective config before raising concurrency?"
+- "Which runbooks forced on-call staff to look outside the document repeatedly?"
+- "Which actions are overdue and which risks remain unmitigated?"
 
-Câu hỏi chưa tốt:
-- “Incident management có tốt hơn không?”
-- “Đội trực có làm tốt không?”
-- “Có bao nhiêu action đã đóng?”
+Poor examples:
+- "Is incident management better?"
+- "Did the on-call team do well?"
+- "How many actions were closed?"
 
-Câu hỏi review cần xác định được nguồn dữ liệu, đơn vị đo, khoảng thời gian và quyết định sẽ được đưa ra.
+Review questions must specify data sources, units of measure, timeframes, and the decisions to be made.
 
-### 2.3. Chọn đơn vị phân tích phù hợp
+### 2.3. Choose Appropriate Units of Analysis
 
-Có thể dùng:
-- Incident: một sự kiện điều phối có ID riêng.
-- Event/alert: tín hiệu có thể gộp vào một incident.
-- Logical operation/transaction: outcome nghiệp vụ, không đồng nhất với request attempt.
-- Customer/account cohort: nhóm định danh theo quy tắc được phê duyệt.
-- Runbook execution: một lần người trực thực hiện một procedure.
-- Drill scenario: một tình huống với mục tiêu và inject xác định.
-- Action item: một thay đổi có owner và acceptance criteria.
+Options include:
+- Incident: a coordinated event with a distinct ID.
+- Event/alert: signals that may be grouped into one incident.
+- Logical operation/transaction: business outcome, distinct from request attempts.
+- Customer/account cohort: groups identified under approved rules.
+- Runbook execution: one instance of an engineer executing a procedure.
+- Drill scenario: a situation with defined objectives and injects.
+- Action item: a change with an owner and acceptance criteria.
 
-Không cộng alert, incidents, requests, operations và customers vào cùng một tổng. Định nghĩa key để deduplicate trước khi tính trend.
+Never add alerts, incidents, requests, operations, and customers into a single sum. Define deduplication keys before computing trends.
 
-## 3. Xây dựng evidence set
+## 3. Building the Evidence Set
 
-### 3.1. Dữ liệu incident
+### 3.1. Incident Data
 
-Thu thập tối thiểu:
-- Incident ID, service, region, severity và failure mode.
+Collect at minimum:
+- Incident ID, service, region, severity, and failure mode.
 - Trigger/detection time, acknowledgement, IC assignment.
-- Timestamps của diagnosis, mitigation applied/effective, recovery và resolution.
-- Impact window, affected route/cohort và impact units.
+- Timestamps for diagnosis, mitigation applied/effective, recovery, and resolution.
+- Impact window, affected routes/cohorts, and impact units.
 - SLI/SLO burn, error/latency/capacity signals.
-- Dependency, deployment/config change và relevant alerts.
-- Decisions, approvers, owners và evidence links.
-- Unknown/Pending, customer/support residuals.
+- Dependencies, deployment/config changes, and relevant alerts.
+- Decisions, approvers, owners, and evidence links.
+- Unknown/Pending items, customer/support residuals.
 - Postmortem/action references.
 
-Ghi cả missing fields. Không tự điền timestamp hoặc severity dựa trên phỏng đoán.
+Record missing fields explicitly. Never fill in timestamps or severities by guesswork.
 
-### 3.2. Alert và telemetry
+### 3.2. Alerts and Telemetry
 
-Đánh giá:
-- Alert volume và số alert được gộp vào incident.
-- Actionable vs non-actionable alerts.
-- False positive, duplicate/noise và missed detection.
-- Detection delay và alert delivery delay.
-- Telemetry freshness, coverage, missing series và sampling.
-- Scope/labels có đúng service, region, route, cohort?
-- Alert có gắn runbook và owner?
-- Paging/escalation có đến đúng vai trò?
+Evaluate:
+- Alert volume and count of alerts grouped into incidents.
+- Actionable vs. non-actionable alerts.
+- False positives, duplicates/noise, and missed detections.
+- Detection delay and alert delivery delay.
+- Telemetry freshness, coverage, missing series, and sampling.
+- Whether scope/labels match service, region, route, cohort.
+- Whether alerts link to runbooks and owners.
+- Whether paging/escalation reaches the right roles.
 
-Một alert không firing có thể do service khỏe, do no traffic, do scrape hỏng hoặc do rule sai. Cần phân biệt các trường hợp trước khi đánh giá alert quality.
+An alert not firing could mean the service is healthy, there is no traffic, scraping broke, or the rule is wrong. Distinguish these cases before judging alert quality.
 
-### 3.3. Runbook và execution evidence
+### 3.3. Runbook and Execution Evidence
 
-Thu thập:
-- Runbook version được dùng trong incident.
-- Các step PASS/FAIL/HOLD/UNKNOWN/INVALID.
-- Step bị bỏ qua và lý do.
-- Command/query được chạy và evidence link.
-- Số lần cần hỏi chuyên gia hoặc tìm tài liệu ngoài.
-- Thời gian mỗi phase và handoff.
-- Safety/stop gate có được thực hiện không.
-- Khác biệt giữa desired và effective state.
+Collect:
+- Runbook version used during the incident.
+- Step outcomes: PASS/FAIL/HOLD/UNKNOWN/INVALID.
+- Skipped steps and reasons.
+- Commands/queries run and evidence links.
+- Times responders had to ask specialists or consult external docs.
+- Duration of each phase and handoff.
+- Whether safety/stop gates were executed.
+- Differences between desired and effective states.
 
-Không coi việc người trực bỏ qua step là lỗi cá nhân nếu step không liên quan, sai scope hoặc runbook thiếu điều kiện dừng. Phải tìm hiểu liệu quy trình có giúp người dùng chọn đúng nhánh không.
+Never blame an engineer for skipping a step if the step was irrelevant, out of scope, or the runbook lacked stop conditions. Investigate whether the process helps users pick the right branch.
 
-### 3.4. Phản hồi người trực
+### 3.4. On-Call Feedback
 
-Có thể thu thập qua:
-- Survey ngắn sau incident hoặc ca trực.
-- Interview có cấu trúc.
-- Debrief sau drill.
-- Review runbook walkthrough.
-- Nhóm phản hồi đại diện các vai trò và mức kinh nghiệm.
+Can be collected via:
+- Brief post-incident or post-shift surveys.
+- Structured interviews.
+- Post-drill debriefs.
+- Runbook walkthrough reviews.
+- Feedback groups representing diverse roles and experience levels.
 
-Câu hỏi nên cụ thể:
-- Tại thời điểm quyết định, thông tin nào bạn thiếu?
-- Có bước nào trong runbook khó hiểu hoặc không đúng thực tế?
-- Bạn có biết ai có quyền phê duyệt/dừng không?
-- Dashboard nào khó tin vì freshness hoặc scope?
-- Handoff có đủ context để tiếp tục không?
-- Điều gì làm bạn chậm lại hoặc tăng tải nhận thức?
-- Có điều gì bạn ngại nói trong incident channel?
-- Một thay đổi nào sẽ giúp ca trực kế tiếp?
+Questions should be concrete:
+- At the time of decision, what information were you missing?
+- Were any runbook steps confusing or inaccurate in practice?
+- Did you know who held authority to approve or stop?
+- Which dashboards felt untrustworthy due to freshness or scope?
+- Did handoffs preserve enough context to continue?
+- What slowed you down or increased cognitive load?
+- Was there anything you hesitated to raise in the incident channel?
+- What single change would help the next shift most?
 
-Không hỏi theo hướng “ai đã làm sai?”. Ghi phản hồi theo theme, không công khai danh tính nếu không cần thiết và phù hợp policy.
+Never ask "who made a mistake?" Group feedback by theme, keeping identities confidential where unnecessary and compliant with policy.
 
-### 3.5. Kết quả diễn tập
+### 3.5. Drill Outcomes
 
-Mỗi drill cần có:
-- Learning objectives và scope.
+Each drill requires:
+- Learning objectives and scope.
 - Scenario/inject timeline.
-- Expected decision/gate.
-- Actual action và timestamp.
-- Evidence quan sát được.
-- Deviation so với expected behavior.
-- Safety/stop gate.
-- Vai trò nào tham gia hoặc vắng mặt.
+- Expected decisions/gates.
+- Actual actions and timestamps.
+- Observed evidence.
+- Deviations from expected behavior.
+- Safety/stop gates.
+- Which roles participated or were absent.
 - Debrief feedback.
-- Improvement actions và ngày kiểm tra lại.
+- Improvement actions and retest dates.
 
-Không đánh giá drill chỉ bằng việc hoàn thành trong thời lượng. Một đội có thể “hoàn thành” nhưng đưa ra quyết định sai hoặc vượt blast-radius budget.
+Never evaluate a drill solely by finishing within the allotted time. A team can "finish" while making wrong decisions or exceeding the blast-radius budget.
 
-## 4. Kiểm tra chất lượng và tính đại diện của dữ liệu
+## 4. Checking Data Quality and Representativeness
 
-### 4.1. Data quality checklist
+### 4.1. Data Quality Checklist
 
-Trước khi tính KPI, xác nhận:
-- Incident IDs có unique và được deduplicate?
-- Timestamp có timezone và định nghĩa start/end rõ?
-- Severity có cùng taxonomy trong toàn kỳ?
-- Service/region/failure mode có mapping nhất quán?
-- Impact unit là attempts, operations, accounts, people hay cases?
-- Numerator và denominator cùng cohort/time window?
-- Telemetry freshness/coverage đủ?
-- Missing data được đánh dấu hay bị hiểu thành zero?
-- Postmortem/action links có thể truy xuất?
-- Có incident chưa được ghi hoặc đang mở?
+Before computing KPIs, confirm:
+- Are Incident IDs unique and deduplicated?
+- Do timestamps include timezones and clear start/end definitions?
+- Did severity follow the same taxonomy across the entire period?
+- Are service/region/failure mode mappings consistent?
+- Is the impact unit attempts, operations, accounts, people, or cases?
+- Do numerator and denominator share the same cohort/time window?
+- Are telemetry freshness/coverage sufficient?
+- Is missing data flagged rather than treated as zero?
+- Are postmortem/action links traceable?
+- Are there unlogged or still-open incidents?
 
-Nếu chất lượng dữ liệu chưa đủ, ghi confidence và giới hạn kết luận. Có thể review định tính nhưng không nên trình bày metric thiếu cơ sở như sự thật chính xác.
+If data quality is insufficient, state confidence and conclusion limits. Qualitative review can proceed, but do not present poorly grounded metrics as precise facts.
 
-### 4.2. Phân biệt count, rate và normalized rate
+### 4.2. Distinguishing Counts, Rates, and Normalized Rates
 
-Số incident tăng có thể do service xấu hơn hoặc do detection/recording tốt hơn. Cần đặt trong bối cảnh:
+Rising incident counts may indicate a degrading service or better detection/recording. Contextualize with:
 - Incidents per service-month.
-- Incidents trên 1.000 hoặc 1 triệu logical operations.
-- Retry incidents trên số eligible operations.
-- Customer impact theo cohort/traffic.
-- Severity mix và duration.
-- Change-related incidents trên số deployments nếu có dữ liệu đủ tin.
+- Incidents per 1,000 or 1 million logical operations.
+- Retry incidents per eligible operations.
+- Customer impact by cohort/traffic.
+- Severity mix and duration.
+- Change-related incidents per deployment if data is reliable.
 
-Không chọn denominator chỉ vì nó làm kết quả đẹp. Ghi định nghĩa và nguồn của denominator.
+Never pick a denominator just because it makes results look better. Document the denominator's definition and source.
 
-### 4.3. Xử lý small sample
+### 4.3. Handling Small Samples
 
-Nếu chỉ có hai incident trong kỳ:
-- Báo count và case details.
-- Không suy luận trend dài hạn từ tỷ lệ nhỏ.
-- Kết hợp postmortem, feedback và drills.
-- Mở rộng time window nếu service và quy trình không thay đổi đáng kể.
-- Ghi confidence thấp khi sample không đủ.
+If only two incidents occurred in the period:
+- Report counts and case details.
+- Do not infer long-term trends from small ratios.
+- Combine with postmortems, feedback, and drills.
+- Widen the time window if service and processes have not changed markedly.
+- State low confidence when samples are insufficient.
 
-Không biến một lần drill thành bằng chứng rằng cả tổ chức đã sẵn sàng.
+Never turn a single drill into proof that the entire organization is ready.
 
-### 4.4. Phân biệt tương quan và nguyên nhân
+### 4.4. Distinguishing Correlation From Causation
 
-Nếu incidents tăng sau deployment, đó là mối liên hệ thời gian cần điều tra, chưa phải bằng chứng deployment gây ra incident. So sánh:
-- Change scope/version và affected cohort.
-- Baseline trước/sau.
+If incidents rise after a deployment, that is a temporal association requiring investigation—not proof that the deployment caused them. Compare:
+- Change scope/version and affected cohorts.
+- Pre/post baselines.
 - Dependency health.
-- Exposure window.
-- Các thay đổi đồng thời.
-- Evidence từ logs/traces/config.
+- Exposure windows.
+- Concurrent changes.
+- Evidence from logs/traces/configs.
 
-Khi chưa đủ evidence, ghi hypothesis và cách kiểm tra, không ghi root cause như kết luận.
+When evidence is insufficient, log hypotheses and validation tests rather than stating root cause as a conclusion.
 
-## 5. Chọn chỉ số review có ý nghĩa
+## 5. Selecting Meaningful Review Metrics
 
-### 5.1. Incident outcome và response
+### 5.1. Incident Outcomes and Response
 
-| Chỉ số | Định nghĩa gợi ý | Câu hỏi |
+| Metric | Suggested Definition | Question |
 | --- | --- | --- |
-| Incident count | Số incident unique theo scope/kỳ | Khối lượng và xu hướng thế nào? |
-| Recurrence rate | Incident lặp failure mode / incident cùng scope | Vấn đề cũ có tái diễn? |
-| Time to acknowledge | Detection đến acknowledgement | Alert có đến đúng người? |
-| Time to IC | Detection đến IC assignment | Điều phối có được thiết lập nhanh? |
-| Time to mitigate | Detection hoặc impact start đến mitigation effective | Tác động được giảm khi nào? |
-| Time to recover | Impact start đến recovery criteria đạt | Service phục hồi thực sự lúc nào? |
-| Time to resolve | Impact start đến resolution theo policy | Incident được giải quyết trong bao lâu? |
-| Impact rate | Affected units / eligible units | Tỷ lệ ảnh hưởng ra sao? |
-| Reopen rate | Incident reopen / incident resolved | Closure có quá sớm? |
+| Incident count | Unique incidents per scope/period | What are the volume and trend? |
+| Recurrence rate | Incidents repeating a failure mode / incidents in scope | Are old problems returning? |
+| Time to acknowledge | Detection to acknowledgement | Do alerts reach the right person? |
+| Time to IC | Detection to IC assignment | Is coordination established quickly? |
+| Time to mitigate | Detection or impact start to mitigation effective | When is impact actually reduced? |
+| Time to recover | Impact start to recovery criteria met | When does the service truly recover? |
+| Time to resolve | Impact start to resolution per policy | How long to resolve incidents? |
+| Impact rate | Affected units / eligible units | What is the impact proportion? |
+| Reopen rate | Reopened incidents / resolved incidents | Are closures premature? |
 
-Ghi rõ start/end semantics. “Time to mitigate” không nên dùng timestamp command được gửi nếu mitigation chỉ effective sau propagation.
+Document start/end semantics clearly. "Time to mitigate" should not use the command-sent timestamp if mitigation takes effect only after propagation.
 
-### 5.2. Alert và observability
+### 5.2. Alerts and Observability
 
 - Actionable alert ratio.
 - Duplicate/noise rate.
-- Missed detection found in postmortem/drill.
+- Missed detections found in postmortems/drills.
 - Detection delay.
 - Telemetry freshness compliance.
 - Coverage of critical services/routes.
-- Percentage of alerts with owner/runbook.
-- Percentage of incident decisions supported by evidence link.
+- Percentage of alerts with owners/runbooks.
+- Percentage of incident decisions backed by evidence links.
 
-Các chỉ số này cần denominator và cách phân loại rõ. Không đánh giá alert quality chỉ bằng số alert ít hay nhiều.
+These metrics require clear denominators and classification rules. Never judge alert quality solely by whether alert counts are high or low.
 
-### 5.3. Runbook và coordination
+### 5.3. Runbooks and Coordination
 
-- Tỷ lệ incident có runbook được tham chiếu.
-- Tỷ lệ step có result/evidence.
-- Số step bị HOLD/UNKNOWN vì thiếu telemetry.
+- Percentage of incidents referencing a runbook.
+- Percentage of steps with recorded results/evidence.
+- Count of steps hitting HOLD/UNKNOWN due to missing telemetry.
 - Handoff completeness.
-- Thời gian tìm owner/approval.
-- Tỷ lệ incident có decision log.
-- Tỷ lệ recovery gates được kiểm tra.
-- Tỷ lệ residual có owner/deadline.
+- Time to locate owners/approvals.
+- Percentage of incidents with decision logs.
+- Percentage of recovery gates checked.
+- Percentage of residuals with owners/deadlines.
 
-Không khuyến khích “100% runbook steps completed” nếu một số step không liên quan hoặc unsafe. Đo việc chọn đúng nhánh và ghi lý do khi bỏ qua.
+Do not incentivize "100% runbook steps completed" if certain steps are irrelevant or unsafe. Measure choosing the right branch and documenting reasons when skipping steps.
 
-### 5.4. Drill effectiveness
+### 5.4. Drill Effectiveness
 
-- Objective coverage: mục tiêu nào đã được kiểm tra?
-- Decision accuracy: quyết định có đúng policy/evidence?
+- Objective coverage: which objectives were tested?
+- Decision accuracy: did decisions match policy/evidence?
 - Time to detect/ack/IC.
 - Gate adherence.
 - Safety/stop behavior.
 - Evidence completeness.
-- Role clarity và handoff.
-- Action closure và re-test result.
+- Role clarity and handoffs.
+- Action closure and re-test results.
 
-Thời gian nhanh hơn không luôn tốt hơn. Dừng để xác minh UNKNOWN có thể là quyết định đúng dù làm tăng elapsed time.
+Faster is not always better. Stopping to verify an UNKNOWN can be the right call even though it increases elapsed time.
 
-### 5.5. On-call experience
+### 5.5. On-Call Experience
 
-Có thể theo dõi:
+Can track:
 - Clarity of ownership.
 - Confidence in telemetry/runbooks.
 - Perceived cognitive load.
 - Ease of escalation.
 - Handoff quality.
-- Fatigue/interrupt burden theo policy.
-- Psychological safety khi nêu uncertainty hoặc STOP.
+- Fatigue/interrupt burden per policy.
+- Psychological safety when raising uncertainty or STOP.
 
-Dùng feedback để cải thiện hệ thống làm việc. Không dùng survey để xếp hạng cá nhân hoặc buộc người trực nhận thêm trách nhiệm ngoài quyền hạn.
+Use feedback to improve the work system. Never use surveys to rank individuals or force on-call staff to accept responsibilities beyond their authority.
 
-### 5.6. Action effectiveness
+### 5.6. Action Effectiveness
 
-- Actions due vs verified complete.
+- Actions due vs. verified complete.
 - Overdue high-risk actions.
-- Recurrence after action.
-- Runbook adoption after update.
+- Recurrence following action.
+- Runbook adoption post-update.
 - Drill pass rate for the specific remediated gate.
-- Residual risk accepted vs unowned.
+- Residual risks accepted vs. unowned.
 - Time from finding to verified improvement.
 
-“Ticket closed” không đồng nghĩa rủi ro đã giảm. Action cần acceptance criteria và kiểm tra lại trong incident/drill tiếp theo.
+"Ticket closed" does not equal reduced risk. Actions require acceptance criteria and re-verification in subsequent incidents/drills.
 
-## 6. Đọc xu hướng thay vì chỉ nhìn tổng
+## 6. Reading Trends Instead of Looking Only at Totals
 
-### 6.1. Segment theo failure mode
+### 6.1. Segment by Failure Mode
 
-Nhóm incidents theo:
+Group incidents by:
 - Retry amplification.
-- Dependency timeout/rate limit.
+- Dependency timeouts/rate limits.
 - Capacity saturation.
-- Deployment/config regression.
+- Deployment/config regressions.
 - Data correctness/reconciliation.
-- Alerting/telemetry failure.
-- Access/permission issue.
-- Human handoff/coordination gap.
+- Alerting/telemetry failures.
+- Access/permission issues.
+- Human handoff/coordination gaps.
 
-Một failure mode có thể xuất hiện ở nhiều service. Tìm common dependency, shared runbook, shared library hoặc platform control.
+One failure mode can appear across multiple services. Look for common dependencies, shared runbooks, shared libraries, or platform controls.
 
-### 6.2. Segment theo severity và impact
+### 6.2. Segment by Severity and Impact
 
-Xem:
+Examine:
 - Severity distribution.
-- Duration và impact rate theo severity.
-- Recurrence trong cùng service.
+- Duration and impact rate by severity.
+- Recurrence within the same service.
 - Customer/account/operation impact.
-- Số incident bị escalate hoặc downgrade.
-- Time-to-mitigate theo loại failure.
+- Count of escalated or downgraded incidents.
+- Time-to-mitigate by failure type.
 
-Severity là phân loại impact/urgency theo policy, không phải điểm hiệu suất của nhóm. Không khuyến khích hạ severity để làm dashboard đẹp.
+Severity classifies impact/urgency per policy, not team performance scores. Never incentivize lowering severity to make dashboards look better.
 
-### 6.3. Tìm recurrence và leading indicators
+### 6.3. Identify Recurrence and Leading Indicators
 
-Leading indicators có thể gồm:
-- Retry/operation ratio tăng.
-- Queue oldest age và backlog tăng.
-- Provider 429/timeout.
-- DB pool wait và headroom giảm.
-- Telemetry freshness mất.
-- Runbook step UNKNOWN tăng.
-- Alert owner/runbook link thiếu.
-- Drill lặp lại cùng một missed gate.
+Leading indicators may include:
+- Rising retry/operation ratios.
+- Increasing queue oldest age and backlog.
+- Provider 429s/timeouts.
+- Rising DB pool wait and shrinking headroom.
+- Lost telemetry freshness.
+- Increasing UNKNOWN runbook steps.
+- Missing alert owner/runbook links.
+- Drills repeating the same missed gate.
 
-Leading indicator giúp can thiệp trước incident nhưng không thay thế xác minh. Threshold phải gắn với SLO/capacity và được review theo service.
+Leading indicators allow intervention before an incident occurs, though they do not replace verification. Thresholds must tie to SLOs/capacity and be reviewed per service.
 
-### 6.4. Dùng Pareto và trend chart có kiểm soát
+### 6.4. Use Pareto and Trend Charts With Discipline
 
-Có thể xếp failure modes theo:
+Rank failure modes by:
 - Incident frequency.
 - Customer/business impact.
 - Recurrence.
 - Time-to-mitigate.
 - Action effort.
 
-Một failure mode ít xảy ra nhưng có financial/data impact lớn có thể ưu tiên hơn nhóm alert noise phổ biến. Không để số lượng lấn át mức độ rủi ro.
+A rare failure mode with severe financial/data impact may take priority over common alert noise. Never let volume overshadow risk severity.
 
-## 7. Thu thập và phân tích phản hồi người trực
+## 7. Collecting and Analyzing On-Call Feedback
 
-### 7.1. Tạo môi trường phản hồi an toàn
+### 7.1. Create a Safe Feedback Environment
 
-Người trực cần có thể nói:
-- Không hiểu bước trong runbook.
-- Không biết ai có quyền phê duyệt.
-- Dashboard không đáng tin.
-- Không đủ quyền hoặc công cụ.
-- Mệt mỏi hoặc bị quá tải bởi alert.
-- Không đồng ý với quyết định nhưng không biết cách escalation.
+On-call staff must feel safe saying:
+- I did not understand a runbook step.
+- I did not know who had approval authority.
+- The dashboard felt untrustworthy.
+- I lacked permissions or tools.
+- I am fatigued or overloaded by alerts.
+- I disagreed with a decision yet did not know how to escalate.
 
-Facilitator/manager nên:
-- Lắng nghe trước khi giải thích.
-- Hỏi về điều kiện và hệ thống, không hỏi ai đáng trách.
-- Phân biệt quan sát, diễn giải và giả thuyết.
-- Không dùng phản hồi để trừng phạt.
-- Nói rõ cách lưu, chia sẻ và bảo vệ dữ liệu phản hồi.
-- Phản hồi lại điều gì đã thay đổi và điều gì chưa thể thay đổi.
+Facilitators/managers should:
+- Listen before explaining.
+- Ask about conditions and systems, not who is to blame.
+- Separate observations, interpretations, and hypotheses.
+- Never use feedback punitively.
+- State clearly how feedback data is stored, shared, and protected.
+- Report back what changed and what could not yet be changed.
 
-### 7.2. Cấu trúc interview ngắn
+### 7.2. Brief Interview Structure
 
-1. Trước incident/drill, bạn kỳ vọng điều gì sẽ xảy ra?
-2. Tín hiệu nào giúp bạn xác định scope?
-3. Thông tin nào thiếu hoặc mâu thuẫn?
-4. Quyết định nào khó nhất và tại sao?
-5. Quyền hạn/escalation có rõ không?
-6. Runbook có nhánh UNKNOWN/HOLD/STOP phù hợp không?
-7. Handoff có giữ context?
-8. Điều gì nên giữ nguyên?
-9. Một thay đổi nhỏ nào giảm khó khăn rõ nhất?
-10. Bằng chứng nào cho thấy thay đổi đó có tác dụng?
+1. Before the incident/drill, what did you expect to happen?
+2. Which signals helped you determine scope?
+3. What information was missing or conflicting?
+4. Which decision was hardest and why?
+5. Were authority and escalations clear?
+6. Did the runbook provide appropriate UNKNOWN/HOLD/STOP branches?
+7. Did handoffs preserve context?
+8. What should stay the same?
+9. What single small change would ease difficulty most clearly?
+10. What evidence would show that change worked?
 
-### 7.3. Tổng hợp theo theme
+### 7.3. Synthesize by Theme
 
-Ví dụ themes:
+Example themes:
 - Scope/ownership ambiguity.
 - Stale/missing telemetry.
-- Conflicting source of truth.
-- Runbook too long or incomplete.
+- Conflicting sources of truth.
+- Runbooks too long or incomplete.
 - Approval latency.
 - No clear stop authority.
 - Handoff gaps.
-- Customer wording unclear.
+- Unclear customer wording.
 - Tool permission friction.
 - Fatigue/noise.
 
-Ghi số lần theme được nêu cùng bối cảnh, nhưng không biến số lần phản hồi thành tỷ lệ toàn bộ nhân viên nếu sample không đại diện.
+Record how often each theme appeared alongside context, without turning respondent counts into org-wide percentages if the sample is unrepresentative.
 
-### 7.4. Đóng vòng phản hồi
+### 7.4. Close the Feedback Loop
 
-Sau review:
-- Tóm tắt themes.
-- Nêu action được chọn và lý do.
-- Nêu đề xuất chưa làm và lý do/owner review.
-- Gửi lại cho nhóm on-call.
-- Hẹn ngày kiểm tra xem thay đổi có hữu ích không.
+After the review:
+- Summarize themes.
+- State selected actions and rationale.
+- State deferred suggestions with reasons/review owners.
+- Send back to the on-call group.
+- Schedule a date to check whether the changes helped.
 
-Nếu người trực cung cấp feedback nhưng không bao giờ thấy kết quả, họ có thể ngừng chia sẻ vấn đề.
+If on-call staff provide feedback and never see outcomes, they may stop sharing issues.
 
-## 8. Đánh giá kết quả diễn tập
+## 8. Evaluating Drill Outcomes
 
-### 8.1. Đặt objective và expected behavior trước drill
+### 8.1. Set Objectives and Expected Behavior Before the Drill
 
-Ví dụ objective:
-- IC được chỉ định trong 5 phút theo kịch bản.
-- Communications Lead được giao trước update đầu tiên.
-- Nhóm xác minh telemetry freshness trước khi kết luận PASS.
-- UNKNOWN payment operations không bị replay.
-- Stop authority được thực hiện khi hard guardrail vượt.
-- Recovery được xác nhận qua ba cửa sổ hợp lệ.
+Example objectives:
+- IC assigned within 5 minutes per scenario.
+- Communications Lead assigned before the first update.
+- Team verifies telemetry freshness before concluding PASS.
+- UNKNOWN payment operations are not replayed.
+- Stop authority is exercised when hard guardrails are breached.
+- Recovery is confirmed across three valid windows.
 
-Mục tiêu phải cụ thể và phù hợp loại drill. Tabletop về communication không cần đánh giá thời gian rollback hệ thống.
+Objectives must be concrete and match the drill type. A communications tabletop need not measure system rollback duration.
 
-### 8.2. Ghi expected vs observed
+### 8.2. Record Expected vs. Observed
 
-| Mục tiêu | Expected | Observed | Gap/evidence |
+| Objective | Expected | Observed | Gap/Evidence |
 | --- | --- | --- | --- |
-| Incident Command | IC + role assignment rõ | IC được chỉ định sau 7 phút | Chậm 2 phút so với mục tiêu; thiếu deputy |
-| Telemetry gate | Stale data dẫn tới HOLD | Nhóm dùng panel cũ để PASS | Runbook thiếu freshness gate |
-| Payment correctness | UNKNOWN được quarantine | Một nhóm đề xuất replay | Idempotency decision path chưa rõ |
-| Stop authority | Dừng khi hard threshold vượt | Người tham gia chờ sponsor | Quyền dừng chưa được briefing rõ |
-| Handoff | Owner, deadline, next review | Có owner nhưng thiếu deadline | Template thiếu field |
+| Incident Command | Clear IC + role assignments | IC assigned after 7 minutes | 2 minutes behind target; missing deputy |
+| Telemetry gate | Stale data leads to HOLD | Team used stale panel to PASS | Runbook lacked freshness gate |
+| Payment correctness | UNKNOWNs quarantined | One group proposed replay | Idempotency decision path unclear |
+| Stop authority | Stop when hard threshold breached | Participants waited for sponsor | Stop authority not briefed clearly |
+| Handoff | Owner, deadline, next review | Had owner but lacked deadline | Template missing field |
 
-Không chấm điểm chỉ theo thời gian. Ghi cả chất lượng quyết định và việc có dừng đúng lúc hay không.
+Never score solely on speed. Record decision quality and whether teams stopped at the right moment.
 
-### 8.3. Phân biệt lỗi cá nhân với lỗi thiết kế
+### 8.3. Distinguish Individual Mistakes From Design Flaws
 
-Nếu người tham gia bỏ qua bước:
-- Bước đó có dễ tìm?
-- Có quá nhiều thông tin không liên quan?
-- Tool có cung cấp đúng tín hiệu?
-- Role có quyền làm việc đó?
-- Có conflict giữa runbook và policy?
-- Inject có đủ rõ?
-- Có điều kiện nào khiến lựa chọn khác hợp lý?
+If participants skip a step:
+- Was that step easy to find?
+- Was there too much irrelevant noise?
+- Did tools provide the right signal?
+- Did the role hold authority to act?
+- Did the runbook conflict with policy?
+- Was the inject clear enough?
+- Did conditions make another choice seem reasonable?
 
-Một drill nên phát hiện điểm yếu của hệ thống và quy trình, không phải tạo danh sách người “đạt” và “trượt”.
+A drill should uncover system and process weaknesses, not generate a pass/fail roster of individuals.
 
-### 8.4. Re-test sau cải tiến
+### 8.4. Re-Test After Improvements
 
-Nếu đã thêm freshness gate:
-- Tạo telemetry stale trong sandbox.
-- Quan sát người trực chọn HOLD.
-- Kiểm tra họ tìm đúng nguồn độc lập.
-- Xác minh không có action phụ thuộc kết quả stale.
-- Ghi evidence và so với expected behavior.
+If a freshness gate was added:
+- Inject stale telemetry in a sandbox.
+- Observe on-call selecting HOLD.
+- Verify they locate the proper independent source.
+- Confirm no actions depend on stale results.
+- Record evidence and compare against expected behavior.
 
-Không coi việc cập nhật tài liệu là bằng chứng gate đã hoạt động.
+Never treat updating documentation as proof that a gate works.
 
-## 9. Chuyển phát hiện thành action có thể kiểm chứng
+## 9. Converting Findings Into Verifiable Actions
 
-### 9.1. Mẫu action tốt
+### 9.1. Good Action Template
 
-Một action item cần:
-- Finding: vấn đề quan sát được.
+An action item requires:
+- Finding: observed issue.
 - Evidence: incident/drill/feedback source.
-- Risk: điều gì có thể xảy ra nếu không xử lý.
-- Change: thay đổi cụ thể.
-- Owner: một người/role chịu trách nhiệm.
-- Due date: ngày hoàn tất.
-- Acceptance criteria: điều kiện hoàn tất có thể kiểm tra.
-- Verification: test/incident/drill nào chứng minh hiệu quả.
-- Dependencies: nhóm/tool/policy cần phối hợp.
+- Risk: what could happen if left unaddressed.
+- Change: concrete modification.
+- Owner: one accountable person/role.
+- Due date: completion date.
+- Acceptance criteria: testable completion conditions.
+- Verification: which test/incident/drill proves effectiveness.
+- Dependencies: teams/tools/policies needing coordination.
 - Status: proposed/approved/in progress/blocked/verified/closed.
 
-Ví dụ chưa tốt: “Cải thiện runbook payment.”
+Poor example: "Improve payment runbook."
 
-Ví dụ tốt: “Payment Domain Owner cập nhật bước replay để yêu cầu provider final-state lookup, canonical idempotency key và order eligibility; hoàn thành trước ngày X. Trong tabletop kế tiếp, nhóm phải quarantine UNKNOWN và không replay captured operation; reviewer lưu decision log chứng minh gate hoạt động.”
+Good example: "Payment Domain Owner updates the replay step to require provider final-state lookup, canonical idempotency key, and order eligibility; complete by Date X. In the next tabletop, the team must quarantine UNKNOWNs and not replay captured operations; reviewer archives decision log proving the gate worked."
 
-### 9.2. Ưu tiên action
+### 9.2. Prioritizing Actions
 
-Có thể đánh giá mỗi action theo:
-- Impact nếu failure mode tái diễn.
+Evaluate each action by:
+- Impact if the failure mode recurs.
 - Recurrence/frequency.
-- Urgency và exposure hiện tại.
-- Confidence của evidence.
+- Current urgency and exposure.
+- Evidence confidence.
 - Effort/cost.
-- Dependency/lead time.
-- Reversibility và risk khi thay đổi.
+- Dependencies/lead time.
+- Reversibility and change risk.
 
-Một mô hình điểm đơn giản:
+A simple scoring model:
 
 ```text
 priority_score =
@@ -543,224 +543,224 @@ priority_score =
   - effort_weight * effort
 ```
 
-Đây là công cụ hỗ trợ thảo luận, không phải máy quyết định. Hard safety/security/data risk có thể là gate bắt buộc dù điểm tổng thấp. Ghi rõ thang điểm và trọng số của tổ chức.
+This is a discussion aid, not a decision machine. Hard safety/security/data risks can act as mandatory gates despite lower total scores. Document the organization's scales and weights explicitly.
 
-### 9.3. Giữ danh sách action có giới hạn
+### 9.3. Keep the Action List Bounded
 
-- Chọn ít action quan trọng có thể hoàn tất.
-- Không tạo action trùng lặp cho cùng một root/systemic issue.
-- Gộp action có cùng owner/dependency khi hợp lý.
-- Không giao mọi action cho on-call team.
-- Chuyển platform/tooling issue tới owner có quyền sửa.
-- Ghi rõ khi action bị hoãn hoặc chấp nhận risk.
+- Select a few high-impact actions that can actually be completed.
+- Do not create duplicate actions for the same root/systemic issue.
+- Merge actions sharing owners/dependencies where sensible.
+- Do not dump every action onto the on-call team.
+- Route platform/tooling issues to owners authorized to fix them.
+- Explicitly record when actions are deferred or risks accepted.
 
-Một backlog dài nhưng không có capacity thực hiện thường làm giảm niềm tin vào postmortem.
+A sprawling backlog without execution capacity erodes trust in postmortems.
 
-### 9.4. Phân loại trạng thái action
+### 9.4. Action Status Taxonomy
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| PROPOSED | Finding đã ghi, đang xem xét |
-| APPROVED | Có owner, scope, deadline và acceptance criteria |
-| IN PROGRESS | Đang thực hiện |
-| BLOCKED | Có dependency/blocker được ghi |
-| IMPLEMENTED | Code/config/doc đã thay đổi |
-| VERIFIED | Acceptance criteria đã được test |
-| CLOSED | Owner/reviewer xác nhận evidence và handoff |
+| PROPOSED | Finding logged, under review |
+| APPROVED | Has owner, scope, deadline, and acceptance criteria |
+| IN PROGRESS | Actively being worked |
+| BLOCKED | Recorded dependency/blocker exists |
+| IMPLEMENTED | Code/config/docs changed |
+| VERIFIED | Acceptance criteria tested |
+| CLOSED | Owner/reviewer confirmed evidence and handoff |
 
-Không dùng CLOSED cho action chỉ mới merge hoặc sửa tài liệu nếu chưa test behavior cần cải thiện.
+Never mark an action CLOSED simply because code merged or docs were edited if the target behavior has not been tested.
 
-## 10. Thiết kế cadence review
+## 10. Designing the Review Cadence
 
-### 10.1. Review sau incident
+### 10.1. Post-Incident Review
 
-Thực hiện sau incident có mức độ hoặc bài học cần theo dõi theo policy:
-- Chốt timeline, impact và decision log.
-- Thu thập phản hồi người tham gia.
-- Xác định data gaps và hypothesis.
-- Tạo action có owner.
-- Chỉ định ai kiểm tra hiệu quả.
+Run after incidents meeting policy severity or learning thresholds:
+- Lock timeline, impact, and decision log.
+- Collect participant feedback.
+- Identify data gaps and hypotheses.
+- Create owned actions.
+- Designate who verifies effectiveness.
 
-Thời hạn cụ thể theo quy định tổ chức và độ phức tạp; không ép review vội khi evidence chưa đầy đủ.
+Deadlines follow org rules and complexity; never rush reviews before evidence is ready.
 
-### 10.2. Review vận hành hàng tuần
+### 10.2. Weekly Operations Review
 
-Có thể dùng 30–45 phút để xem:
-- Incident mới và recurrence.
-- Alert noise/missed detection.
-- Action quá hạn hoặc blocked.
-- Runbook issue từ ca trực.
-- Upcoming drills và risk.
-- Một hoặc hai quyết định cần owner.
+Can use 30–45 minutes to inspect:
+- New incidents and recurrences.
+- Alert noise/missed detections.
+- Overdue or blocked actions.
+- Runbook issues from shifts.
+- Upcoming drills and risks.
+- One or two decisions needing owners.
 
-Không biến cuộc họp thành đọc toàn bộ ticket. Tập trung vào xu hướng và quyết định.
+Do not turn the meeting into reading every ticket aloud. Focus on trends and decisions.
 
-### 10.3. Review service hàng tháng
+### 10.3. Monthly Service Review
 
-Xem:
-- KPI/KRI theo service.
-- Severity/impact mix và normalized rates.
-- Failure modes lặp lại.
+Examine:
+- KPIs/KRIs by service.
+- Severity/impact mix and normalized rates.
+- Recurring failure modes.
 - Dependency/capacity/telemetry health.
 - On-call feedback themes.
-- Drill results.
-- Action effectiveness và residual risk.
-- Kế hoạch tháng tới.
+- Drill outcomes.
+- Action effectiveness and residual risks.
+- Next month's plan.
 
-Service owner chịu trách nhiệm giải thích xu hướng và cam kết nguồn lực.
+Service owners are accountable for explaining trends and committing resources.
 
-### 10.4. Review chương trình hàng quý
+### 10.4. Quarterly Program Review
 
-Xem ở cấp module/tổ chức:
-- Incident response capability theo service.
-- Role/IC coverage và training.
+Examine at module/organization level:
+- Incident response capability by service.
+- Role/IC coverage and training.
 - Runbook freshness/adoption.
 - Cross-service failure modes.
 - Shared tooling and observability gaps.
-- Exercise coverage theo critical scenarios.
-- Risk acceptance và overdue high-risk actions.
-- Ngân sách và ưu tiên cải tiến.
+- Exercise coverage across critical scenarios.
+- Risk acceptances and overdue high-risk actions.
+- Budget and improvement priorities.
 
-Không dùng một bảng xếp hạng đơn giản để so sánh service khác nhau. Dùng maturity profile và evidence.
+Never use a simplistic leaderboard to compare different services. Use maturity profiles and evidence.
 
-### 10.5. Trigger review ngoài lịch
+### 10.5. Off-Cycle Review Triggers
 
-Tổ chức review sớm khi:
-- SEV1 hoặc incident có data/security/financial impact.
-- Failure mode tái diễn trong khoảng ngắn.
-- Mitigation gây side effect hoặc residual lớn.
-- Drill phát hiện critical safety gap.
-- Thay đổi kiến trúc/dependency/ownership.
-- Telemetry/alerting mất coverage.
-- Action high-risk quá hạn.
-- Có phản hồi người trực cho thấy quy trình không an toàn.
+Hold an early review when:
+- A SEV1 or data/security/financial-impact incident occurs.
+- A failure mode recurs within a short window.
+- A mitigation causes major side effects or large residuals.
+- A drill exposes a critical safety gap.
+- Architecture/dependency/ownership changes occur.
+- Telemetry/alerting loses coverage.
+- A high-risk action becomes overdue.
+- On-call feedback indicates an unsafe process.
 
-## 11. Quy trình cuộc họp review
+## 11. Conducting the Review Meeting
 
-### 11.1. Chuẩn bị trước cuộc họp
+### 11.1. Pre-Meeting Preparation
 
-Owner chuẩn bị:
-- Snapshot dữ liệu và định nghĩa metrics.
-- Incident list đã deduplicate.
+The owner prepares:
+- Data snapshot and metric definitions.
+- Deduplicated incident list.
 - Severity/impact segmentation.
 - Alert/runbook evidence.
 - On-call feedback themes.
-- Drill objective/result.
-- Action tracker và overdue risk.
-- Những câu hỏi cần quyết định.
+- Drill objectives/results.
+- Action tracker and overdue risks.
+- Specific questions requiring decisions.
 
-Gửi trước agenda và bảo vệ thông tin nhạy cảm. Không yêu cầu người tham gia đọc toàn bộ raw logs nếu không cần.
+Send the agenda ahead and protect sensitive data. Do not force participants to read raw logs unnecessarily.
 
-### 11.2. Agenda gợi ý 60 phút
+### 11.2. Suggested 60-Minute Agenda
 
-| Thời gian | Nội dung | Kết quả cần có |
+| Time | Topic | Expected Output |
 | --- | --- | --- |
-| 0–5 phút | Scope, data quality và mục tiêu | Thống nhất phạm vi |
-| 5–15 phút | Incident trend/impact | Chọn failure modes cần phân tích |
-| 15–25 phút | On-call feedback | Xác định friction/system gaps |
-| 25–35 phút | Drill outcomes | Xác định gate chưa hoạt động |
-| 35–45 phút | Action prioritization | Chọn cải tiến ưu tiên |
-| 45–55 phút | Owner/deadline/verification | Action records đầy đủ |
-| 55–60 phút | Decisions và communication | Chốt recap và next review |
+| 0–5 min | Scope, data quality, and goals | Agreed scope |
+| 5–15 min | Incident trends/impact | Failure modes chosen for analysis |
+| 15–25 min | On-call feedback | Friction/system gaps identified |
+| 25–35 min | Drill outcomes | Underperforming gates identified |
+| 35–45 min | Action prioritization | Priority improvements selected |
+| 45–55 min | Owners/deadlines/verification | Complete action records |
+| 55–60 min | Decisions and communication | Recap and next review locked |
 
-### 11.3. Người tham gia
+### 11.3. Participants
 
-Tùy phạm vi:
+Depending on scope:
 - Service owner.
 - Incident process owner/IC representative.
 - On-call representatives.
 - SRE/Operations/Platform.
 - Observability/tooling owner.
-- Security/Data/Business/Support khi có liên quan.
-- Drill facilitator hoặc evaluator.
+- Security/Data/Business/Support where relevant.
+- Drill facilitator or evaluator.
 
-Mời người trực có trải nghiệm thực tế nhưng tránh biến review thành buổi chất vấn.
+Invite on-call engineers with hands-on experience while avoiding turning the review into an interrogation.
 
-### 11.4. Cách điều phối
+### 11.4. Facilitation Style
 
-- Bắt đầu bằng facts và data quality.
-- Tách fact khỏi interpretation/hypothesis.
-- Hỏi “điều kiện nào khiến hành vi đó hợp lý?”
-- Xem cả quyết định đúng lẫn quyết định sai.
-- Không để một metric duy nhất kết thúc tranh luận.
-- Khi chưa có evidence, giao việc xác minh thay vì ép kết luận.
-- Chốt owner, deadline, acceptance và next review trước khi kết thúc.
+- Start with facts and data quality.
+- Separate facts from interpretations/hypotheses.
+- Ask "what conditions made that behavior rational?"
+- Examine both effective and flawed decisions.
+- Never let a single metric end a debate.
+- When evidence is lacking, assign verification instead of forcing a conclusion.
+- Lock owners, deadlines, acceptance criteria, and next review before adjourning.
 
-## 12. Case study giả định: review 90 ngày của Payment Platform
+## 12. Hypothetical Case Study: 90-Day Payment Platform Review
 
-> **Toàn bộ số liệu dưới đây là giả định đào tạo**, minh họa cách kết hợp incident data, on-call feedback và drills. Không phải benchmark của tổ chức thực tế.
+> **All figures below are training assumptions**, illustrating how to combine incident data, on-call feedback, and drills. They are not real organizational benchmarks.
 
-### 12.1. Incident data
+### 12.1. Incident Data
 
-Trong 90 ngày:
-- 18 incidents trong checkout/payment path.
+Over 90 days:
+- 18 incidents in the checkout/payment path.
 - Severity: 3 SEV1, 7 SEV2, 8 SEV3.
-- 6 incidents có retry amplification; 4 trong 6 cùng signature queue retry + DB pool contention.
-- Median time-to-acknowledge: 5 phút.
-- Median time-to-mitigate: 31 phút; p90 là 74 phút.
-- 5/6 retry-amplification incidents có ít nhất một operation UNKNOWN tại thời điểm mitigation.
-- 3 incident records thiếu timestamp T_effective.
-- 4 postmortems chưa gắn runbook version được sử dụng.
+- 6 incidents involved retry amplification; 4 of 6 shared the queue retry + DB pool contention signature.
+- Median time-to-acknowledge: 5 minutes.
+- Median time-to-mitigate: 31 minutes; p90 was 74 minutes.
+- 5/6 retry-amplification incidents had at least one UNKNOWN operation at mitigation time.
+- 3 incident records lacked the T_effective timestamp.
+- 4 postmortems omitted the runbook version used.
 
-Không kết luận 18 incidents là xu hướng xấu hơn kỳ trước nếu chưa có denominator/traffic và cách ghi nhận nhất quán.
+Do not conclude 18 incidents is worse than the prior period without traffic denominators and consistent recording practices.
 
-### 12.2. On-call feedback
+### 12.2. On-Call Feedback
 
-Có 12 phản hồi tự nguyện từ các vai trò trực:
-- 9/12 nói chưa rõ ai chịu trách nhiệm xác nhận payment final state khi provider timeout.
-- 7/12 từng phải tìm dashboard freshness ở nguồn khác.
-- 5/12 nói decision log template không có field cho UNKNOWN owner/next review.
-- 4/12 gặp khó khi tìm escalation path ngoài giờ.
+12 voluntary responses from on-call roles:
+- 9/12 reported uncertainty over who verifies final payment state upon provider timeout.
+- 7/12 had to look up dashboard freshness in a separate source.
+- 5/12 noted the decision log template lacked fields for UNKNOWN owner/next review.
+- 4/12 struggled to locate after-hours escalation paths.
 
-Đây là số người phản hồi trong sample tự nguyện, không đại diện cho toàn bộ nhân sự. Review dùng chúng như themes cần kiểm chứng thêm.
+These are voluntary respondents, not a representative sample of all staff. The review treats them as themes requiring further verification.
 
-### 12.3. Drill outcomes
+### 12.3. Drill Outcomes
 
-Có 4 drills:
-- 3/4 nhóm chỉ định IC trong 5 phút.
-- 2/4 nhóm kiểm tra telemetry freshness trước khi kết luận.
-- 1/4 nhóm quarantine UNKNOWN payment operations ngay từ đầu.
-- 2/4 nhóm xác minh effective worker concurrency sau config change.
-- 3/4 nhóm hoàn tất handoff có owner; chỉ 1/4 ghi next review time.
+4 drills conducted:
+- 3/4 teams assigned an IC within 5 minutes.
+- 2/4 teams checked telemetry freshness before concluding.
+- 1/4 teams quarantined UNKNOWN payment operations immediately.
+- 2/4 teams verified effective worker concurrency after a config change.
+- 3/4 teams completed handoffs with owners; only 1/4 recorded next review time.
 
-Những khoảng trống trùng với incident data và on-call feedback: UNKNOWN ownership, freshness gate, effective config và handoff.
+These gaps align with incident data and on-call feedback: UNKNOWN ownership, freshness gates, effective configs, and handoffs.
 
-### 12.4. Kết luận review
+### 12.4. Review Conclusions
 
-Không kết luận “người trực thiếu cẩn thận”. Bằng chứng cho thấy:
-- State model và runbook chưa hướng dẫn đủ rõ cho provider timeout.
-- Freshness không được hiển thị ở nơi người trực thường dùng.
-- Decision record thiếu field cho UNKNOWN và next review.
-- Một số drill chưa kiểm tra effective state sau action.
-- Escalation path ngoài giờ chưa dễ tìm.
+Do not conclude "on-call engineers were careless." Evidence shows:
+- State models and runbooks lacked clear guidance for provider timeouts.
+- Freshness was not surfaced where responders routinely look.
+- Decision records lacked fields for UNKNOWNs and next reviews.
+- Some drills did not check effective states post-action.
+- After-hours escalation paths were hard to find.
 
-### 12.5. Action plan
+### 12.5. Action Plan
 
-| ID | Action | Owner | Due (ví dụ) | Acceptance/verification |
+| ID | Action | Owner | Due (Example) | Acceptance/Verification |
 | --- | --- | --- | --- | --- |
-| A1 | Bổ sung provider final-state + canonical idempotency gate vào retry runbook | Payment Domain Owner | 2 tuần | Tabletop: không replay UNKNOWN/captured |
-| A2 | Thêm freshness/coverage panel và HOLD guidance | Observability Owner | 3 tuần | Drill stale telemetry: người trực chọn HOLD |
-| A3 | Bổ sung UNKNOWN owner/next review vào decision template | Incident Process Owner | 1 tuần | Handoff audit đủ field |
-| A4 | Thêm effective worker state verification sau config change | Platform/Operations | 3 tuần | Game day partial propagation được phát hiện |
-| A5 | Cập nhật after-hours escalation directory | Service Owner | 2 tuần | On-call walkthrough tìm đúng owner |
-| A6 | Chạy lại payment retry scenario với injects | Drill Facilitator | Sau A1–A4 | Các critical gates đều đạt |
+| A1 | Add provider final-state + canonical idempotency gate to retry runbook | Payment Domain Owner | 2 weeks | Tabletop: zero replays of UNKNOWN/captured |
+| A2 | Add freshness/coverage panel and HOLD guidance | Observability Owner | 3 weeks | Stale telemetry drill: responder chooses HOLD |
+| A3 | Add UNKNOWN owner/next review to decision template | Incident Process Owner | 1 week | Handoff audits contain all fields |
+| A4 | Add effective worker state check after config changes | Platform/Operations | 3 weeks | Game day detects partial propagation |
+| A5 | Update after-hours escalation directory | Service Owner | 2 weeks | On-call walkthrough finds correct owner |
+| A6 | Re-run payment retry scenario with injects | Drill Facilitator | After A1–A4 | All critical gates pass |
 
-### 12.6. Kiểm tra lại sau 60 ngày
+### 12.6. Re-Check After 60 Days
 
-Giả định sau triển khai:
-- Có 3 incidents liên quan retry path.
-- Cả 3 có runbook version và T_effective.
-- 3/3 ghi rõ UNKNOWN owner/next review.
-- 0 bulk replay được thực hiện khi outcome còn UNKNOWN.
-- Median time-to-classification giảm từ 14 xuống 6 phút trong sample được đo.
-- Drill retest: 4/4 nhóm chọn HOLD với stale telemetry và quarantine UNKNOWN.
-- Chưa đủ số incident để kết luận recurrence rate đã giảm bền vững.
+Hypothetical post-implementation state:
+- 3 incidents involving the retry path.
+- All 3 included runbook version and T_effective.
+- 3/3 clearly recorded UNKNOWN owner/next review.
+- 0 bulk replays executed while outcomes were UNKNOWN.
+- Median time-to-classification dropped from 14 to 6 minutes in the measured sample.
+- Drill retest: 4/4 teams chose HOLD on stale telemetry and quarantined UNKNOWNs.
+- Too few incidents to confirm sustained recurrence rate reduction.
 
-Kết luận hợp lý: một số control và decision quality đã cải thiện; cần tiếp tục theo dõi recurrence qua nhiều kỳ. Không tuyên bố toàn bộ risk đã biến mất.
+Sound conclusion: specific controls and decision quality improved; continue monitoring recurrence across multiple periods. Never claim all risk has vanished.
 
-## 13. Mẫu review record và action tracker
+## 13. Review Record and Action Tracker Templates
 
-### 13.1. Mẫu review record
+### 13.1. Review Record Template
 
 ```text
 REVIEW ID / PERIOD:
@@ -808,7 +808,7 @@ OWNERSHIP
 - Next review:
 ```
 
-### 13.2. Mẫu action tracker
+### 13.2. Action Tracker Template
 
 ```yaml
 actions:
@@ -833,202 +833,201 @@ actions:
     next_review: "YYYY-MM-DD"
 ```
 
-### 13.3. Mẫu metrics dictionary
+### 13.3. Metrics Dictionary Template
 
 | Metric | Definition | Unit | Segmentation | Caveat |
 | --- | --- | --- | --- | --- |
-| Time to mitigate | Impact start đến mitigation effective | Minutes | Severity/service/failure mode | Không dùng command submit time |
-| Recurrence rate | Incidents có repeat signature / incidents trong scope | % | Failure mode/service | Cần taxonomy ổn định |
-| Impact rate | Affected logical operations / eligible logical operations | % | Route/cohort/window | Không dùng attempts thay operations |
-| Freshness compliance | Checks trong freshness limit / checks đủ điều kiện | % | Source/service | Missing không phải zero |
-| Drill gate adherence | Gates thực hiện đúng / gates được đánh giá | % | Scenario/role | Ghi cả safety stop đúng |
-| Action verification | Actions VERIFIED / actions đến hạn | % | Owner/risk | IMPLEMENTED chưa là VERIFIED |
+| Time to mitigate | Impact start to mitigation effective | Minutes | Severity/service/failure mode | Do not use command submit time |
+| Recurrence rate | Incidents with repeat signature / incidents in scope | % | Failure mode/service | Requires stable taxonomy |
+| Impact rate | Affected logical operations / eligible logical operations | % | Route/cohort/window | Do not use attempts instead of operations |
+| Freshness compliance | Checks within freshness limit / eligible checks | % | Source/service | Missing is not zero |
+| Drill gate adherence | Gates executed properly / gates evaluated | % | Scenario/role | Include valid safety stops |
+| Action verification | Actions VERIFIED / actions due | % | Owner/risk | IMPLEMENTED is not VERIFIED |
 
-## 14. Governance và trách nhiệm
+## 14. Governance and Responsibilities
 
-### 14.1. Phân vai
+### 14.1. Role Assignment
 
-| Vai trò | Trách nhiệm review |
+| Role | Review Responsibilities |
 | --- | --- |
-| Service Owner | Chịu trách nhiệm xu hướng service, nguồn lực và action |
-| Incident Process Owner | Chuẩn hóa taxonomy, review cadence và decision records |
-| SRE/Operations | Cung cấp incident/alert/runbook evidence và đề xuất control |
-| On-call representatives | Chia sẻ friction, context và feedback |
-| Drill Facilitator | Thiết kế scenario, inject, rubric và retest |
-| Observability Owner | Đảm bảo metric definitions, freshness, coverage |
-| Business/Support Owner | Xác nhận customer/business impact và residual |
-| Security/Data/Finance | Review risk chuyên môn khi có liên quan |
-| Action Owner | Thực hiện và cung cấp evidence acceptance |
-| Reviewer/Risk Owner | Xác nhận hiệu quả hoặc chấp nhận residual risk |
+| Service Owner | Accountable for service trends, resources, and actions |
+| Incident Process Owner | Standardizes taxonomy, review cadence, and decision records |
+| SRE/Operations | Provides incident/alert/runbook evidence and proposes controls |
+| On-call representatives | Shares friction, context, and feedback |
+| Drill Facilitator | Designs scenarios, injects, rubrics, and retests |
+| Observability Owner | Ensures metric definitions, freshness, coverage |
+| Business/Support Owner | Confirms customer/business impact and residuals |
+| Security/Data/Finance | Reviews domain risks where applicable |
+| Action Owner | Executes and provides acceptance evidence |
+| Reviewer/Risk Owner | Confirms effectiveness or accepts residual risk |
 
-Một action nên có một accountable owner rõ ràng. Nhiều người có thể phối hợp, nhưng không giao trách nhiệm mơ hồ cho “cả team”.
+An action needs one clear accountable owner. Many people can collaborate, but never assign vague ownership to "the whole team."
 
-### 14.2. Quyền quyết định
+### 14.2. Decision Rights
 
-- Service owner ưu tiên thay đổi trong service scope.
-- Incident process owner duy trì chuẩn chung và taxonomy.
-- Risk owner có thẩm quyền chấp nhận residual risk theo policy.
-- Security/Data/Finance quyết định chuyên môn trong phạm vi của họ.
-- IC quyết định điều phối trong incident đang hoạt động; review committee không thay thế IC tại thời điểm sự cố.
-- Leadership cấp nguồn lực và xử lý dependency liên service.
+- Service owners prioritize changes within service scope.
+- Incident process owner maintains shared standards and taxonomy.
+- Risk owners hold authority to accept residual risk per policy.
+- Security/Data/Finance make domain decisions within their purview.
+- ICs make coordination decisions during active incidents; review committees never replace ICs mid-incident.
+- Leadership allocates funding and resolves cross-service dependencies.
 
-### 14.3. Quản lý action quá hạn
+### 14.3. Managing Overdue Actions
 
-Khi action quá hạn:
-- Ghi blocker và risk còn lại.
-- Xác định dependency/nguồn lực cần thiết.
-- Re-prioritize hoặc chia nhỏ action.
-- Xin risk acceptance nếu tiếp tục hoãn.
-- Escalate theo policy.
-- Không đổi trạng thái thành CLOSED để làm sạch dashboard.
+When an action goes overdue:
+- Record blockers and remaining risk.
+- Identify needed dependencies/resources.
+- Re-prioritize or split the action.
+- Request risk acceptance if deferring further.
+- Escalate per policy.
+- Never flip status to CLOSED just to clean up dashboards.
 
-### 14.4. Bảo vệ dữ liệu và tâm lý an toàn
+### 14.4. Data Protection and Psychological Safety
 
-- Chỉ chia sẻ evidence cần thiết.
-- Hạn chế PII, secrets, payment data.
-- Ẩn danh feedback khi phù hợp.
-- Không dùng review để xếp hạng on-call.
-- Bảo vệ người nêu uncertainty hoặc STOP.
-- Ghi rõ audience, retention và access control.
-- Dùng ngôn ngữ mô tả điều kiện và hệ thống thay vì quy kết.
+- Share only necessary evidence.
+- Restrict PII, secrets, and payment data.
+- Anonymize feedback where appropriate.
+- Never use reviews to rank on-call engineers.
+- Protect anyone surfacing uncertainty or calling STOP.
+- Explicitly define audience, retention, and access controls.
+- Use language describing conditions and systems instead of blaming people.
 
-## 15. Những anti-pattern khi rà soát định kỳ
+## 15. Anti-Patterns in Periodic Reviews
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-Pattern | Risk | Fix |
 | --- | --- | --- |
-| Chỉ nhìn MTTR | Bỏ qua impact, severity và data correctness | Kết hợp SLI, impact, recurrence, recovery gates |
-| Đếm alert như incident | Noise làm sai trend | Deduplicate theo incident ID |
-| So sánh service không cùng mẫu | Kết luận thiếu công bằng | Normalize và segment |
-| Dùng feedback tự nguyện làm tỷ lệ toàn tổ chức | Sample bias | Ghi sample, response rate và confidence |
-| Chấm điểm cá nhân | Làm giảm psychological safety | Review systemic conditions |
-| Drill chỉ để hoàn thành lịch | Không kiểm tra decision quality | Objective, inject, evidence và retest |
-| Action đóng khi merge code | Không chứng minh hiệu quả | VERIFIED bằng test/drill/incident |
-| Review không có owner | Không ai thực hiện | Một accountable owner và deadline |
-| Cải tiến quá nhiều cùng lúc | Không đủ capacity | Ưu tiên theo risk/impact |
-| Bỏ qua positive controls | Không biết điều gì đang hoạt động | Ghi cả controls cần giữ |
-| Chốt root cause quá sớm | Confirmation bias | Tách fact/hypothesis và kiểm tra |
-| Không phản hồi lại on-call | Mất niềm tin | Công bố action và kết quả |
-| Đổi threshold để đẹp KPI | Che giấu rủi ro | Version, rationale và approval |
-| Không kiểm tra residual | Rủi ro quay lại | Owner, deadline và escalation |
+| Looking only at MTTR | Ignores impact, severity, and data correctness | Combine SLIs, impact, recurrence, recovery gates |
+| Counting alerts as incidents | Noise distorts trends | Deduplicate by incident ID |
+| Comparing unmatched services | Unfair conclusions | Normalize and segment |
+| Treating voluntary feedback as org-wide rates | Sample bias | Report sample size, response rate, confidence |
+| Scoring individuals | Erodes psychological safety | Review systemic conditions |
+| Drilling just to check calendar box | Fails to test decision quality | Objectives, injects, evidence, and retests |
+| Closing actions at code merge | Effectiveness unproven | VERIFIED via test/drill/incident |
+| Reviews without owners | Nobody executes | One accountable owner and deadline |
+| Too many simultaneous improvements | Insufficient capacity | Prioritize by risk/impact |
+| Ignoring positive controls | Lose track of what works | Record controls to preserve |
+| Locking root cause too early | Confirmation bias | Separate facts/hypotheses and test |
+| Never closing loop with on-call | Loss of trust | Publish actions and outcomes |
+| Moving thresholds to beautify KPIs | Hides risk | Version, rationale, and approval |
+| Not checking residuals | Risks return | Owners, deadlines, and escalations |
 
-## 16. Checklist một kỳ review hoàn chỉnh
+## 16. Complete Review Cycle Checklist
 
-- [ ] Scope, period, timezone và câu hỏi review được chốt.
-- [ ] Incident records đã deduplicate và phân loại nhất quán.
-- [ ] Impact unit, numerator/denominator và severity mix được kiểm tra.
-- [ ] Missing/stale/partial telemetry được đánh dấu.
-- [ ] Incident timeline dùng T_effective khi đo mitigation.
-- [ ] Alert/runbook/decision evidence được thu thập.
-- [ ] Feedback người trực được bảo vệ và tổng hợp theo theme.
-- [ ] Drill objectives, injects, expected/observed và safety gates được review.
-- [ ] Trend được segment theo service/failure mode/severity.
-- [ ] Findings phân biệt facts, hypotheses và confidence.
-- [ ] Positive controls và systemic gaps đều được ghi.
-- [ ] Actions có owner, due date, acceptance và verification.
-- [ ] High-risk overdue actions được escalate/risk accept.
-- [ ] Runbook/training được cập nhật và thông báo.
-- [ ] Kết quả được phản hồi cho on-call participants.
-- [ ] Next review date và data owner được xác định.
+- [ ] Scope, period, timezone, and review questions locked.
+- [ ] Incident records deduplicated and consistently classified.
+- [ ] Impact units, numerators/denominators, and severity mix checked.
+- [ ] Missing/stale/partial telemetry flagged.
+- [ ] Incident timelines use T_effective when measuring mitigation.
+- [ ] Alert/runbook/decision evidence collected.
+- [ ] On-call feedback protected and synthesized by theme.
+- [ ] Drill objectives, injects, expected/observed, and safety gates reviewed.
+- [ ] Trends segmented by service/failure mode/severity.
+- [ ] Findings separate facts, hypotheses, and confidence.
+- [ ] Both positive controls and systemic gaps recorded.
+- [ ] Actions have owners, due dates, acceptance criteria, and verification.
+- [ ] High-risk overdue actions escalated or risk-accepted.
+- [ ] Runbooks/training updated and announced.
+- [ ] Outcomes fed back to on-call participants.
+- [ ] Next review date and data owner designated.
 
-## 17. Bài tập tự kiểm tra và gợi ý đáp án
+## 17. Self-Check Exercises and Suggested Answers
 
-**Bài 1 – Review scope.** “Review incident management trong quý” còn thiếu gì?
+**Exercise 1 – Review scope.** What is missing from "Review incident management this quarter"?
 
-**Gợi ý:** Service/domain, period/timezone, severity, failure modes, teams, drills, data sources và câu hỏi quyết định.
+**Hint:** Service/domain, period/timezone, severity, failure modes, teams, drills, data sources, and decision questions.
 
-**Bài 2 – Count vs rate.** Incident count tăng từ 5 lên 8 nhưng traffic tăng gấp đôi. Có thể kết luận reliability xấu hơn?
+**Exercise 2 – Count vs. rate.** Incident count rose from 5 to 8 while traffic doubled. Can you conclude reliability worsened?
 
-**Gợi ý:** Chưa. Cần normalized rate, severity mix, impact và data quality; count riêng không đủ.
+**Hint:** Not yet. Check normalized rates, severity mix, impact, and data quality; counts alone are insufficient.
 
-**Bài 3 – Dedup.** Có 40 alerts trong một incident. Review tính bao nhiêu incidents?
+**Exercise 3 – Dedup.** 40 alerts fired during one incident. How many incidents should the review count?
 
-**Gợi ý:** Một incident nếu cùng incident ID/sự kiện đã được deduplicate; alert count được báo riêng.
+**Hint:** One incident if sharing the same deduplicated incident ID/event; report alert counts separately.
 
-**Bài 4 – Attempts vs operations.** Gateway ghi 1.000 attempts, ledger ghi 700 logical operations. Impact rate nên dùng đơn vị nào?
+**Exercise 4 – Attempts vs. operations.** Gateway logged 1,000 attempts; ledger logged 700 logical operations. Which unit should impact rate use?
 
-**Gợi ý:** Dùng đúng logical operations nếu câu hỏi về transaction outcomes; attempts là request-level signal riêng.
+**Hint:** Use logical operations when assessing transaction outcomes; attempts are a separate request-level signal.
 
-**Bài 5 – Missing timestamp.** 3/18 records thiếu T_effective. Có thể tính median time-to-mitigate chính xác?
+**Exercise 5 – Missing timestamps.** 3/18 records lack T_effective. Can median time-to-mitigate be computed accurately?
 
-**Gợi ý:** Không nếu thiếu timestamp ảnh hưởng sample; báo missingness, giới hạn sample và cải thiện record fields.
+**Hint:** No, if missing timestamps skew the sample; report missingness, sample limits, and improve record fields.
 
-**Bài 6 – Small sample.** Có hai incidents trong quý, một incident lặp. Có thể kết luận recurrence rate dài hạn 50%?
+**Exercise 6 – Small sample.** Two incidents occurred in the quarter, one a repeat. Can you conclude a 50% long-term recurrence rate?
 
-**Gợi ý:** Có thể báo sample observation 1/2 trong kỳ nhưng confidence thấp; không suy ra xu hướng dài hạn.
+**Hint:** Report the sample observation 1/2 in the period with low confidence; do not extrapolate long-term trends.
 
-**Bài 7 – MTTR.** MTTR giảm nhưng data UNKNOWN tăng. Review nên kết luận gì?
+**Exercise 7 – MTTR.** MTTR dropped while UNKNOWN data rose. What should the review conclude?
 
-**Gợi ý:** Availability/recovery duration có thể cải thiện trong khi data correctness xấu hơn; cần metrics tách biệt và điều tra.
+**Hint:** Availability/recovery duration may have improved while data correctness worsened; track separate metrics and investigate.
 
-**Bài 8 – On-call feedback.** 9/12 người trả lời nói không rõ owner. Có thể nói 75% toàn bộ on-call không rõ owner?
+**Exercise 8 – On-call feedback.** 9/12 respondents said owners were unclear. Can you state 75% of all on-call staff find owners unclear?
 
-**Gợi ý:** Không. Đây là 9/12 respondents tự nguyện; ghi sample bias và xác minh thêm.
+**Hint:** No. That is 9/12 voluntary respondents; note sample bias and verify further.
 
-**Bài 9 – Psychological safety.** Người review hỏi “ai đã quên kiểm tra freshness?”. Cách hỏi tốt hơn?
+**Exercise 9 – Psychological safety.** A reviewer asks "who forgot to check freshness?" What is a better question?
 
-**Gợi ý:** “Runbook/dashboard/alert nào khiến freshness không được nhận ra? Điều kiện và tooling nào cần thay đổi?”
+**Hint:** "Which runbook/dashboard/alert made freshness easy to miss? What conditions and tooling need to change?"
 
-**Bài 10 – Drill success.** Drill kết thúc đúng giờ nhưng nhóm replay UNKNOWN. Đạt không?
+**Exercise 10 – Drill success.** A drill finished on time, yet the team replayed UNKNOWNs. Did it pass?
 
-**Gợi ý:** Không. Critical decision gate bị vi phạm dù thời gian hoàn thành tốt.
+**Hint:** No. A critical decision gate was breached despite good completion time.
 
-**Bài 11 – Expected vs observed.** Expected IC assignment trong 5 phút, observed 7 phút. Cần làm gì?
+**Exercise 11 – Expected vs. observed.** Expected IC assignment in 5 minutes; observed 7 minutes. What should be done?
 
-**Gợi ý:** Ghi gap 2 phút, tìm nguyên nhân role/alert/availability, tạo action và re-test; không quy lỗi cá nhân.
+**Hint:** Log the 2-minute gap, investigate role/alert/availability causes, create an action, and retest; do not blame individuals.
 
-**Bài 12 – Action closure.** Code đã merge nhưng chưa chạy drill. Status nào phù hợp?
+**Exercise 12 – Action closure.** Code merged, yet the drill has not run. Which status applies?
 
-**Gợi ý:** IMPLEMENTED, chưa VERIFIED/CLOSED cho đến khi acceptance criteria được kiểm chứng.
+**Hint:** IMPLEMENTED, not VERIFIED/CLOSED until acceptance criteria are validated.
 
-**Bài 13 – Recurrence.** 4/6 retry-amplification incidents có cùng signature. Review nên ưu tiên gì?
+**Exercise 13 – Recurrence.** 4/6 retry-amplification incidents share the same signature. What should the review prioritize?
 
-**Gợi ý:** Phân tích shared retry semantics, idempotency, queue/DB controls và runbook; kiểm tra recurrence sau remediation.
+**Hint:** Analyze shared retry semantics, idempotency, queue/DB controls, and runbooks; re-check recurrence post-remediation.
 
-**Bài 14 – Feedback theme.** 7/12 respondents từng tìm dashboard freshness ở nguồn khác. Action nào phù hợp?
+**Exercise 14 – Feedback theme.** 7/12 respondents looked up dashboard freshness elsewhere. What action fits?
 
-**Gợi ý:** Đưa freshness/coverage vào dashboard chính và runbook; test stale telemetry trong drill.
+**Hint:** Surface freshness/coverage on the primary dashboard and runbook; test stale telemetry in drills.
 
-**Bài 15 – KPI gaming.** Team giảm incident count bằng cách không mở incident record cho SEV3. Rủi ro?
+**Exercise 15 – KPI gaming.** A team lowers incident counts by skipping records for SEV3s. What is the risk?
 
-**Gợi ý:** Data completeness và trust bị phá vỡ; taxonomy/recording policy cần audit, không thưởng theo count thấp.
+**Hint:** Data completeness and trust break down; audit taxonomy/recording policies and never reward low counts.
 
-**Bài 16 – Action priority.** Một issue ít xảy ra nhưng có financial/data impact lớn. Có thể xếp thấp vì frequency thấp?
+**Exercise 16 – Action priority.** A rare issue carries high financial/data impact. Should it rank low due to low frequency?
 
-**Gợi ý:** Không nhất thiết. Impact/severity và hard risk gate có thể ưu tiên hơn frequency.
+**Hint:** Not necessarily. Impact/severity and hard risk gates can outweigh frequency.
 
-**Bài 17 – Drill coverage.** 4 drills đều kiểm tra alert detection, không có drill communication hoặc data correctness. Kết luận?
+**Exercise 17 – Drill coverage.** All 4 drills tested alert detection, with zero drills on communication or data correctness. Conclusion?
 
-**Gợi ý:** Coverage mất cân bằng; lập scenario bổ sung theo critical capability và risk profile.
+**Hint:** Coverage is unbalanced; schedule scenarios covering critical capabilities and risk profiles.
 
-**Bài 18 – Source of truth.** Operations và Business có hai timeline khác nhau. Bước đầu?
+**Exercise 18 – Source of truth.** Operations and Business hold two conflicting timelines. First step?
 
-**Gợi ý:** Chốt incident record/source, chuẩn hóa timezone/timestamps, đối chiếu evidence và ghi discrepancy trước khi tính KPI.
+**Hint:** Designate the canonical incident record/source, standardize timezones/timestamps, reconcile evidence, and log discrepancies before computing KPIs.
 
-**Bài 19 – Causal claim.** Incident xảy ra sau deployment. Có đủ bằng chứng deployment là root cause?
+**Exercise 19 – Causal claim.** An incident followed a deployment. Is that enough proof the deployment is the root cause?
 
-**Gợi ý:** Không. Kiểm tra version exposure, affected cohort, baseline, dependencies và thay đổi đồng thời.
+**Hint:** No. Check version exposure, affected cohorts, baselines, dependencies, and concurrent changes.
 
-**Bài 20 – Action owner.** Action giao “Platform team” không có cá nhân/role cụ thể. Thiếu gì?
+**Exercise 20 – Action owner.** An action is assigned to "Platform team" without a specific person/role. What is missing?
 
-**Gợi ý:** Một accountable owner, deadline, acceptance criteria, reviewer và escalation nếu quá hạn.
+**Hint:** One accountable owner, deadline, acceptance criteria, reviewer, and escalation if overdue.
 
-**Bài 21 – Review cadence.** Một SEV1 có data integrity risk xảy ra giữa kỳ monthly review. Chờ tới tháng sau?
+**Exercise 21 – Review cadence.** A SEV1 with data integrity risk occurred mid-month. Wait until next month's review?
 
-**Gợi ý:** Không. Trigger review ngoài lịch theo severity/risk và policy.
+**Hint:** No. Trigger an off-cycle review per severity/risk and policy.
 
-**Bài 22 – Retest.** Runbook đã thêm UNKNOWN gate. Làm sao chứng minh?
+**Exercise 22 – Retest.** An UNKNOWN gate was added to the runbook. How do you prove it works?
 
-**Gợi ý:** Tabletop/staging drill với provider timeout; nhóm phải quarantine, gán owner/next review và không replay.
+**Hint:** Tabletop/staging drill with provider timeouts; team must quarantine, assign owner/next review, and avoid replaying.
 
-**Bài 23 – Positive control.** Review chỉ liệt kê gaps. Bỏ sót điều gì?
+**Exercise 23 – Positive controls.** A review lists only gaps. What did it omit?
 
-**Gợi ý:** Controls đang hoạt động tốt cũng cần được ghi và duy trì; không vô tình phá bỏ điểm mạnh.
+**Hint:** Controls working well must also be documented and preserved so strengths are not accidentally dismantled.
 
-**Bài 24 – Viết action.** Viết action cho finding “handoff thiếu next review time”.
+**Exercise 24 – Writing an action.** Write an action for the finding "handoff lacked next review time."
 
-**Gợi ý:** “Incident Process Owner cập nhật handoff template bắt buộc next review timestamp/timezone và residual owner; hoàn thành trước ngày X. Trong hai tabletop tiếp theo, evaluator xác minh mọi UNKNOWN/residual có owner, deadline và next review; action chỉ VERIFIED sau khi cả hai drill đạt.”
+**Hint:** "Incident Process Owner updates the handoff template to require next review timestamp/timezone and residual owner; complete by Date X. Across the next two tabletops, evaluators verify every UNKNOWN/residual has an owner, deadline, and next review; action transitions to VERIFIED only after both drills pass."
 
 ---
 
-**Ghi nhớ:** Rà soát định kỳ có giá trị khi kết hợp ba góc nhìn: dữ liệu sự cố cho biết hệ thống đã hành xử ra sao, phản hồi người trực cho biết quy trình hoạt động thế nào dưới áp lực, và diễn tập kiểm tra các quyết định trước khi tình huống thật xảy ra. Chuẩn hóa evidence, phân tích xu hướng có denominator, ưu tiên action theo rủi ro và xác minh hiệu quả sau thay đổi. Một review chỉ hoàn tất khi người trực nhận được phản hồi, owner thực hiện cải tiến và kỳ tiếp theo kiểm tra được rủi ro đã giảm hay chưa.
-
+**Key Takeaway:** Periodic reviews deliver value when combining three perspectives: incident data shows how the system behaved, on-call feedback reveals how processes held up under pressure, and drills test decisions before real incidents strike. Standardize evidence, analyze trends with proper denominators, prioritize actions by risk, and verify effectiveness post-change. A review is complete only when on-call staff receive feedback, owners implement improvements, and the next cycle verifies whether risk actually declined.

@@ -1,8 +1,8 @@
-# WORKDIR và đường dẫn làm việc trong các chỉ thị tiếp theo
+# WORKDIR and Working Paths in Subsequent Instructions
 
-`WORKDIR` trong Dockerfile **đặt thư mục làm việc hiện tại trong filesystem của image**. Sau chỉ thị này, Docker dùng thư mục đã chọn để thực hiện các lệnh `RUN`, giải quyết **đích tương đối** của `COPY` và `ADD`, đồng thời làm working directory mặc định của tiến trình chạy qua `CMD` hoặc `ENTRYPOINT`. Một dòng `WORKDIR` thường ngắn, nhưng sai đường dẫn có thể khiến image build thành công mà ứng dụng không tìm thấy tệp lúc chạy.
+`WORKDIR` in a Dockerfile **sets the current working directory in the image's filesystem**. After this instruction, Docker uses the selected directory to run `RUN` commands, resolve **relative destinations** for `COPY` and `ADD`, and serve as the default working directory for processes launched via `CMD` or `ENTRYPOINT`. A `WORKDIR` line is usually short, yet a wrong path can cause an image to build successfully while the application fails to find files at runtime.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM python:3.13-alpine
@@ -11,40 +11,40 @@ COPY index.html ./index.html
 CMD ["python", "-m", "http.server", "8000", "--bind", "0.0.0.0"]
 ```
 
-Ở đây `COPY` đặt tệp tại **`/srv/web/index.html` bên trong image**. Khi container khởi động, Python được chạy với current working directory là `/srv/web`; vì `http.server` mặc định phục vụ thư mục hiện tại, nó có thể trả trang HTML đó.
+Here, `COPY` places the file at **`/srv/web/index.html` inside the image**. When the container starts, Python runs with `/srv/web` as its current working directory; because `http.server` serves the current directory by default, it can return that HTML page.
 
-Bài thuộc chương **Dockerfile** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Hiểu rõ `WORKDIR` giúp đóng gói ứng dụng bằng Dockerfile và BuildKit, xử lý tình huống Docker Compose ghi đè cấu hình chạy, chuẩn bị các build stage đúng đường dẫn, kiểm soát quyền filesystem và giải quyết lỗi khi vận hành container.
+This lesson belongs to the **Dockerfile** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Understanding `WORKDIR` clearly helps you package applications with Dockerfiles and BuildKit, handle cases where Docker Compose overrides runtime configuration, prepare multi-stage builds with proper paths, manage filesystem permissions, and troubleshoot container runtime errors.
 
-## 1. WORKDIR thực hiện điều gì?
+## 1. What does WORKDIR do?
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```dockerfile
-WORKDIR /duong/dan/tuyet/doi
-WORKDIR duong/dan/tuong/doi
+WORKDIR /absolute/path
+WORKDIR relative/path
 ```
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-1. `WORKDIR` xác định current working directory cho các **chỉ thị Dockerfile ở phía sau** có sử dụng khái niệm thư mục làm việc.
-2. Nếu đường dẫn chưa tồn tại, builder **tạo thư mục cần thiết**, kể cả khi phía sau chưa có `RUN` hoặc `COPY`.
-3. Đây là **chỉ thị của Dockerfile**, không phải một lệnh `cd` gửi vào shell. Nó cập nhật cấu hình working directory của image kết quả.
-4. `WORKDIR` có thể xuất hiện nhiều lần. Đường dẫn tuyệt đối chọn vị trí mới; đường dẫn tương đối được nối vào working directory hiện tại.
-5. Trong multi-stage build, mỗi `FROM` tạo một stage có cấu hình nền riêng; `WORKDIR` của stage cũ **không tự truyền** sang stage mới.
+1. `WORKDIR` sets the current working directory for **subsequent Dockerfile instructions** that use a working directory.
+2. If the path does not yet exist, the builder **creates the necessary directories**, even if no `RUN` or `COPY` follows.
+3. It is a **Dockerfile instruction**, not a `cd` command sent to a shell. It updates the resulting image's working directory configuration.
+4. `WORKDIR` can appear multiple times. An absolute path selects a new location; a relative path is appended to the current working directory.
+5. In multi-stage builds, each `FROM` starts a stage with its own base configuration; `WORKDIR` from an earlier stage **does not automatically carry over** to a new stage.
 
-Hãy phân biệt ba loại đường dẫn:
+Distinguish these three path concepts:
 
-| Đường dẫn | Nó nằm ở đâu? | Ví dụ |
+| Path | Where is it located? | Example |
 | --- | --- | --- |
-| Thư mục hiện tại trên host | Nơi terminal đang chạy lệnh `docker build` | `/home/dev/project` |
-| Build context | Nguồn tệp builder được cấp quyền đọc khi build | Dấu `.` ở cuối `docker build -t demo .` |
-| `WORKDIR` trong image | Cwd của bước build và mặc định của container | `/srv/web`, `/app` |
+| Current directory on host | Where the terminal runs `docker build` | `/home/dev/project` |
+| Build context | File source the builder is permitted to read at build time | The `.` at the end of `docker build -t demo .` |
+| `WORKDIR` in image | Cwd of build steps and default of container | `/srv/web`, `/app` |
 
-`WORKDIR /app` **không chuyển terminal trên host** sang `/app`; nó chỉ tác động đến filesystem/ngữ cảnh thực thi của image và container.
+`WORKDIR /app` **does not change the terminal directory on the host** to `/app`; it affects only the image and container filesystem/execution context.
 
-## 2. Đường dẫn tuyệt đối, tương đối và WORKDIR nhiều lần
+## 2. Absolute paths, relative paths, and multiple WORKDIR instructions
 
-### 2.1. Đường dẫn tuyệt đối
+### 2.1. Absolute paths
 
 ```dockerfile
 FROM alpine:3.21
@@ -52,15 +52,15 @@ WORKDIR /workspace
 RUN pwd
 ```
 
-Đầu ra của `RUN pwd` trong quá trình build:
+Output of `RUN pwd` during the build:
 
 ```text
 /workspace
 ```
 
-Dấu `/` đầu tiên làm đường dẫn có nghĩa tuyệt đối trong filesystem Linux của image, **không phải thư mục tuyệt đối của máy đang gõ lệnh Docker**.
+The leading `/` makes the path absolute within the image's Linux filesystem, **not an absolute directory on the machine running the Docker command**.
 
-### 2.2. Đường dẫn tương đối nối tiếp WORKDIR trước
+### 2.2. Relative paths chain onto the previous WORKDIR
 
 ```dockerfile
 FROM alpine:3.21
@@ -70,7 +70,7 @@ WORKDIR api
 RUN pwd
 ```
 
-Các bước chọn thư mục lần lượt là:
+The directory changes sequentially to:
 
 ```text
 /workspace
@@ -78,11 +78,11 @@ Các bước chọn thư mục lần lượt là:
 /workspace/services/api
 ```
 
-Đường dẫn `services` và `api` không có `/` mở đầu nên được nối vào thư mục hiện tại. Ngược lại, nếu thêm `WORKDIR /tmp`, working directory thành **`/tmp`**, không phải `/workspace/services/api/tmp`.
+Because `services` and `api` lack a leading `/`, they are appended to the current working directory. Conversely, adding `WORKDIR /tmp` sets the working directory to **`/tmp`**, not `/workspace/services/api/tmp`.
 
-### 2.3. Vì sao nên khai báo WORKDIR tuyệt đối sớm?
+### 2.3. Why declare an absolute WORKDIR early?
 
-Một base image có thể đã khai báo `WORKDIR`. Ví dụ:
+A base image may already define a `WORKDIR`. For example:
 
 ```dockerfile
 FROM some-base:version
@@ -90,9 +90,9 @@ WORKDIR project
 COPY . .
 ```
 
-Nếu base image đang có current working directory là `/opt`, kết quả sẽ là `/opt/project`. Khi đổi phiên bản base image, thư mục mặc định có thể thay đổi và khiến đích `COPY` bất ngờ.
+If the base image already has a current working directory of `/opt`, the result becomes `/opt/project`. When upgrading base image versions, the default directory might change and lead to an unexpected `COPY` destination.
 
-Cách rõ ràng hơn:
+A clearer approach:
 
 ```dockerfile
 FROM some-base:version
@@ -100,9 +100,9 @@ WORKDIR /opt/project
 COPY . .
 ```
 
-Với mỗi stage trong Dockerfile dùng Linux containers, nên chọn một đường dẫn tuyệt đối dễ nhận diện để giảm sự phụ thuộc vào metadata của base image.
+For every stage in a Linux-container Dockerfile, pick an easily recognizable absolute path to minimize dependence on base image metadata.
 
-### 2.4. Biến môi trường trong WORKDIR
+### 2.4. Environment variables in WORKDIR
 
 ```dockerfile
 FROM alpine:3.21
@@ -111,22 +111,22 @@ WORKDIR $APP_HOME/src
 RUN pwd
 ```
 
-`RUN pwd` in `/opt/demo/src`. Dockerfile hỗ trợ mở rộng **biến môi trường được khai báo trước** trong `WORKDIR`. Hãy dùng biến xác định rõ ràng; việc mở rộng giá trị là quy tắc của Dockerfile builder, không phải thao tác `cd` của shell trên host.
+`RUN pwd` prints `/opt/demo/src`. Dockerfiles support expanding **previously declared environment variables** in `WORKDIR`. Use clearly defined variables; variable expansion follows Dockerfile builder rules, not a host shell's `cd` operation.
 
-## 3. Những chỉ thị chịu ảnh hưởng của WORKDIR
+## 3. Instructions affected by WORKDIR
 
-| Chỉ thị | WORKDIR ảnh hưởng như thế nào? | Ví dụ với `WORKDIR /app` |
+| Instruction | How WORKDIR affects it | Example with `WORKDIR /app` |
 | --- | --- | --- |
-| `RUN` | Lệnh build chạy tại working directory hiện tại | `RUN pwd` in `/app` |
-| `COPY` | Đích tương đối được giải quyết theo WORKDIR | `COPY main.py ./` đặt `/app/main.py` |
-| `ADD` | Đích tương đối được giải quyết theo WORKDIR | `ADD config.txt ./` đặt `/app/config.txt` |
-| `CMD` | Tiến trình khi container chạy nhận cwd mặc định | `CMD ["python", "main.py"]` tìm `main.py` từ `/app` nếu dùng đường dẫn tương đối |
-| `ENTRYPOINT` | Tiến trình chính khi khởi chạy nhận cwd mặc định | `ENTRYPOINT ["./server"]` chạy `/app/server` |
-| `WORKDIR` tiếp theo | Có thể nối đường dẫn tương đối | `WORKDIR lib` thành `/app/lib` |
+| `RUN` | Build commands run in the current working directory | `RUN pwd` prints `/app` |
+| `COPY` | Relative destinations resolve against WORKDIR | `COPY main.py ./` places `/app/main.py` |
+| `ADD` | Relative destinations resolve against WORKDIR | `ADD config.txt ./` places `/app/config.txt` |
+| `CMD` | Runtime container process receives it as default cwd | `CMD ["python", "main.py"]` looks for `main.py` from `/app` if relative |
+| `ENTRYPOINT` | Main startup process receives it as default cwd | `ENTRYPOINT ["./server"]` runs `/app/server` |
+| Subsequent `WORKDIR` | Can append relative paths | `WORKDIR lib` becomes `/app/lib` |
 
-`WORKDIR` không làm mọi đường dẫn trong Dockerfile thành đường dẫn tương đối; **đường dẫn nguồn của `COPY` thông thường xuất phát từ build context**, không từ WORKDIR.
+`WORKDIR` does not make all paths in a Dockerfile relative to it; **standard `COPY` source paths come from the build context**, not from WORKDIR.
 
-### 3.1. RUN cd không tồn tại sang RUN tiếp theo
+### 3.1. RUN cd does not persist to the next RUN
 
 ```dockerfile
 FROM alpine:3.21
@@ -136,7 +136,7 @@ RUN cd /tmp && pwd
 RUN pwd
 ```
 
-Các lần `pwd` in lần lượt:
+The `pwd` calls print in order:
 
 ```text
 /app
@@ -144,11 +144,11 @@ Các lần `pwd` in lần lượt:
 /app
 ```
 
-Lệnh `cd /tmp` thay directory của **shell đang chạy trong một chỉ thị RUN**, không cập nhật metadata WORKDIR. Đến `RUN` kế tiếp, builder bắt đầu một tiến trình mới với working directory đã khai báo.
+`cd /tmp` changes the directory of the **shell running inside that single RUN instruction**, without updating WORKDIR metadata. At the next `RUN`, the builder starts a new process with the declared working directory.
 
-Muốn thay đổi cwd cho tất cả bước phía sau, viết `WORKDIR /tmp`. Muốn chỉ một bước hoạt động trong thư mục khác, `RUN cd /tmp && command` vẫn phù hợp.
+To change cwd for all subsequent steps, write `WORKDIR /tmp`. To operate in another directory for just one step, `RUN cd /tmp && command` remains suitable.
 
-### 3.2. CMD và ENTRYPOINT thực thi lúc runtime
+### 3.2. CMD and ENTRYPOINT execute at runtime
 
 ```dockerfile
 FROM python:3.13-alpine
@@ -157,30 +157,30 @@ COPY main.py ./
 CMD ["python", "main.py"]
 ```
 
-`CMD` **không chạy `main.py` lúc build**. Nó lưu command mặc định cho thời điểm Docker tạo/chạy container. Lúc đó tiến trình Python nhận cwd ban đầu là `/srv/app`.
+`CMD` **does not run `main.py` at build time**. It stores the default command for when Docker creates/runs a container. At that point, the Python process gets `/srv/app` as its initial cwd.
 
-Tương tự, với:
+Similarly, with:
 
 ```dockerfile
 WORKDIR /opt/app
 ENTRYPOINT ["./server"]
 ```
 
-đường dẫn tương đối `./server` được tìm từ `/opt/app`. Dùng `ENTRYPOINT ["/opt/app/server"]` để chỉ trực tiếp đường dẫn tuyệt đối cho executable khi cần. Dù dùng đường dẫn tuyệt đối, **các file tương đối được chính ứng dụng mở** vẫn có thể phụ thuộc cwd.
+the relative path `./server` is resolved from `/opt/app`. Use `ENTRYPOINT ["/opt/app/server"]` to specify an absolute executable path when needed. Even with an absolute executable path, **relative files opened by the application itself** still depend on cwd.
 
-Ứng dụng có thể tự gọi `chdir` sau khi khởi chạy; `WORKDIR` chỉ xác định **giá trị ban đầu**, không cố định cwd của mọi tiến trình mãi mãi.
+An application can also call `chdir` after starting; `WORKDIR` sets only the **initial value**, rather than permanently locking cwd for every process.
 
-## 4. COPY: nguồn từ build context, đích tính theo WORKDIR
+## 4. COPY: source from build context, destination from WORKDIR
 
 ```mermaid
 flowchart LR
-    H["Thư mục dự án trên host<br/>build context"] -->|"COPY nguồn: index.html"| B["Docker builder"]
-    W["WORKDIR /srv/web<br/>trong image"] -->|"COPY đích: ./index.html"| B
+    H["Project directory on host<br/>build context"] -->|"COPY source: index.html"| B["Docker builder"]
+    W["WORKDIR /srv/web<br/>in image"] -->|"COPY destination: ./index.html"| B
     B --> I["Image<br/>/srv/web/index.html"]
-    I --> R["Container<br/>cwd mặc định /srv/web"]
+    I --> R["Container<br/>default cwd /srv/web"]
 ```
 
-Giả sử thư mục dự án:
+Suppose the project directory is:
 
 ```text
 web-project/
@@ -200,56 +200,56 @@ COPY assets/ ./assets/
 CMD ["python", "-m", "http.server", "8000", "--bind", "0.0.0.0"]
 ```
 
-Khi đứng tại `web-project` và chạy `docker build -t demo-web:1.0 .`, dấu `.` cuối lệnh chỉ **build context** là thư mục dự án. Các nguồn `index.html` và `assets/` được giải quyết từ context đó.
+Standing inside `web-project` and running `docker build -t demo-web:1.0 .`, the trailing `.` points the **build context** to the project directory. Sources `index.html` and `assets/` are resolved from that context.
 
-| Chỉ thị | Source ở host/build context | Destination trong image |
+| Instruction | Source on host/build context | Destination in image |
 | --- | --- | --- |
 | `COPY index.html ./` | `web-project/index.html` | `/srv/web/index.html` |
 | `COPY assets/ ./assets/` | `web-project/assets/` | `/srv/web/assets/` |
 | `COPY index.html renamed.html` | `web-project/index.html` | `/srv/web/renamed.html` |
 | `COPY index.html /tmp/index.html` | `web-project/index.html` | `/tmp/index.html` |
 
-Điểm quan trọng:
+Key points:
 
-- **Source** của `COPY` thông thường nằm trong build context; builder có xét tệp `.dockerignore`.
-- **Destination** tương đối được đặt theo `WORKDIR`; destination tuyệt đối bắt đầu bằng `/` không phụ thuộc `WORKDIR`.
-- Dấu `/` ở đích và việc source là file hay thư mục có quy tắc riêng. Để tạo thư mục chứa nội dung, hãy ghi đường dẫn đích rõ ràng, ví dụ `./assets/`.
-- `WORKDIR` **không cho phép `COPY` đọc tệp tùy ý nằm ngoài build context**.
+- Normal `COPY` **sources** reside in the build context; the builder respects `.dockerignore`.
+- Relative **destinations** resolve against `WORKDIR`; absolute destinations starting with `/` do not depend on `WORKDIR`.
+- A trailing `/` on the destination and whether the source is a file or directory follow specific rules. To create a target directory holding contents, write the destination path clearly, such as `./assets/`.
+- `WORKDIR` **does not allow `COPY` to read arbitrary files outside the build context**.
 
-### 4.1. Hiểu đúng COPY . .
+### 4.1. Understanding COPY . . properly
 
 ```dockerfile
 WORKDIR /app
 COPY . .
 ```
 
-Dấu `.` **thứ nhất** là nguồn (nội dung build context); dấu `.` **thứ hai** là đích, được tính từ `WORKDIR /app`. Tệp được đưa vào `/app` trong image, không phải thư mục `/app` của host.
+The **first** `.` is the source (build context contents); the **second** `.` is the destination, resolved relative to `WORKDIR /app`. Files are placed into `/app` inside the image, not `/app` on the host.
 
-`COPY . .` có thể làm image chứa tệp không cần thiết như `.git`, cache, log, artifact và cả secret nếu không loại trừ đúng. Dùng `.dockerignore`, ưu tiên copy chọn lọc và truyền bí mật bằng cơ chế secret được hỗ trợ của builder. **Không copy secret vào layer rồi `RUN rm` ở layer sau** vì dữ liệu vẫn có thể còn trong layer cũ.
+`COPY . .` can pull unnecessary files like `.git`, caches, logs, artifacts, and even secrets into the image if not properly excluded. Use `.dockerignore`, prefer selective copying, and pass secrets using builder-supported secret mechanisms. **Never copy a secret into a layer and then `RUN rm` it in a later layer**, as data may remain in the earlier layer.
 
-### 4.2. Dockerfile path khác build context path
+### 4.2. Dockerfile path different from build context path
 
-Nếu từ thư mục cha chạy:
+If you run from the parent directory:
 
 ```bash
 docker build -f web-project/Dockerfile -t demo-web:1.0 .
 ```
 
-context là thư mục cha. Do đó `COPY index.html ./` tìm `index.html` **tại gốc context cha**, không tự tìm trong thư mục chứa Dockerfile. Nếu tệp chỉ nằm trong `web-project`, build có thể báo `not found`.
+the context is the parent directory. Consequently, `COPY index.html ./` looks for `index.html` **at the parent context root**, not automatically inside the Dockerfile's directory. If the file only exists in `web-project`, the build may report `not found`.
 
-Lệnh đúng để dùng `web-project` làm context:
+The right command to use `web-project` as the context:
 
 ```bash
 docker build -f web-project/Dockerfile -t demo-web:1.0 web-project
 ```
 
-Tham số `-f` chỉ **vị trí Dockerfile**, còn tham số cuối chọn **build context**. `WORKDIR` không làm thay đổi quy tắc này.
+The `-f` flag sets the **Dockerfile location**, while the trailing argument chooses the **build context**. `WORKDIR` does not alter this rule.
 
-## 5. Thực hành: xác minh WORKDIR lúc build và khi chạy
+## 5. Hands-on: verifying WORKDIR at build time and runtime
 
-Điều kiện: Docker Engine hoạt động, có quyền chạy Docker CLI, image Python phù hợp với môi trường Linux containers và cổng `18080` trên host chưa bị chiếm.
+Prerequisites: Docker Engine running, permission to run Docker CLI, Python image compatible with Linux containers, and host port `18080` free.
 
-### Bước 1. Tạo dự án nhỏ
+### Step 1. Create a small project
 
 ```text
 workdir-demo/
@@ -257,17 +257,17 @@ workdir-demo/
 └── index.html
 ```
 
-Nội dung `index.html`:
+Contents of `index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <head><meta charset="utf-8"><title>WORKDIR demo</title></head>
-  <body><h1>Trang duoc phuc vu tu /srv/web</h1></body>
+  <body><h1>Page served from /srv/web</h1></body>
 </html>
 ```
 
-Nội dung `Dockerfile`:
+Contents of `Dockerfile`:
 
 ```dockerfile
 FROM python:3.13-alpine
@@ -278,26 +278,26 @@ EXPOSE 8000
 CMD ["python", "-m", "http.server", "8000", "--bind", "0.0.0.0"]
 ```
 
-Trong ví dụ, `RUN pwd` xác nhận cwd trong quá trình build, `test -f` xác nhận file nằm đúng nơi. `EXPOSE` là metadata mô tả cổng; cần `-p` để publish từ host.
+In this example, `RUN pwd` confirms cwd during build, and `test -f` confirms the file landed in the right place. `EXPOSE` is descriptive port metadata; `-p` is needed to publish from the host.
 
-### Bước 2. Build và inspect image
+### Step 2. Build and inspect the image
 
-Trong thư mục `workdir-demo`:
+Inside `workdir-demo`:
 
 ```bash
 docker build -t workdir-demo:1.0 .
 docker image inspect -f 'WorkDir={{.Config.WorkingDir}}' workdir-demo:1.0
 ```
 
-Dự kiến:
+Expected output:
 
 ```text
 WorkDir=/srv/web
 ```
 
-Nếu builder đã có cache, bước `RUN pwd` có thể không chạy lại; metadata image vẫn cho biết WORKDIR cuối cùng.
+If the builder uses cache, `RUN pwd` might not re-execute; image metadata still reports the final WORKDIR.
 
-### Bước 3. Tạo container và kiểm tra cwd
+### Step 3. Create a container and check cwd
 
 ```bash
 docker run -d \
@@ -309,65 +309,65 @@ docker container inspect -f 'WorkDir={{.Config.WorkingDir}}' workdir-demo
 docker exec workdir-demo python -c 'import os; print(os.getcwd())'
 ```
 
-Kết quả dự kiến của hai phép kiểm tra sau:
+Expected results of the last two checks:
 
 ```text
 WorkDir=/srv/web
 /srv/web
 ```
 
-`docker exec` tạo **tiến trình mới** trong container, nên lệnh Python kiểm tra cwd của tiến trình exec đó; nếu web server tự đổi cwd sau khi chạy, kết quả không bảo đảm trùng cwd hiện tại của tiến trình web server.
+`docker exec` creates a **new process** inside the container, so the Python command checks that exec process's cwd; if the web server changed its own cwd after startup, that output does not guarantee the web server process's current cwd matches.
 
-### Bước 4. Gửi HTTP request và thu log
+### Step 4. Send an HTTP request and collect logs
 
 ```bash
 curl -fsS http://127.0.0.1:18080/
 docker logs --tail 20 workdir-demo
 ```
 
-Nếu dùng daemon từ xa, cổng `18080` thuộc **host đang chạy Docker daemon**, không chắc là máy chạy CLI. Cần chọn đúng địa chỉ đích. Kết quả HTML chứng minh Python đang phục vụ nội dung từ thư mục đã chọn ở runtime.
+If using a remote daemon, port `18080` belongs to the **host running the Docker daemon**, not necessarily the CLI machine. Choose the right target address. The HTML response proves Python is serving content from the selected directory at runtime.
 
-Dọn container sau thực hành:
+Clean up the container after the lab:
 
 ```bash
 docker rm -f workdir-demo
 ```
 
-Image `workdir-demo:1.0` vẫn còn cho các ví dụ tiếp theo.
+The `workdir-demo:1.0` image remains for the next examples.
 
-## 6. Ghi đè WORKDIR khi tạo container
+## 6. Overriding WORKDIR when creating a container
 
 ### 6.1. Docker run --workdir / -w
 
-Dù image lưu `/srv/web`, ta có thể chọn working directory khác **cho một container**:
+Even though the image stores `/srv/web`, you can pick a different working directory **for a single container**:
 
 ```bash
 docker run --rm --workdir /tmp workdir-demo:1.0 \
   python -c 'import os; print(os.getcwd())'
 ```
 
-Kết quả:
+Output:
 
 ```text
 /tmp
 ```
 
-Lệnh `python -c ...` sau tên image thay thế `CMD` mặc định trong ví dụ. Tham số `-w /tmp` ghi đè cwd khi tạo container, **không sửa Dockerfile hoặc image gốc**. Không chỉ định `-w` thì container dùng mặc định `/srv/web`.
+The `python -c ...` command after the image name replaces the default `CMD` in this example. `-w /tmp` overrides cwd when creating the container, **without modifying the Dockerfile or original image**. Without `-w`, the container uses the `/srv/web` default.
 
 ### 6.2. Docker exec --workdir
 
-Nếu container ở mục 5 còn đang chạy, có thể thực hiện:
+If the container from section 5 is still running, you can run:
 
 ```bash
 docker exec --workdir /tmp workdir-demo \
   python -c 'import os; print(os.getcwd())'
 ```
 
-Lệnh trả `/tmp`. Tùy chọn này chỉ áp dụng cho **tiến trình exec mới**, không đổi cwd của tiến trình ứng dụng, image hoặc cấu hình working directory gốc. Nếu container đã bị xóa sau mục 5, phải tạo lại trước khi chạy ví dụ.
+This returns `/tmp`. This option applies only to the **new exec process**; it does not change the cwd of the application process, the image, or the original working directory configuration. If the container was deleted after section 5, recreate it before running this example.
 
 ### 6.3. Docker Compose working_dir
 
-Ví dụ `compose.yaml`:
+Example `compose.yaml`:
 
 ```yaml
 services:
@@ -387,9 +387,9 @@ services:
       - "127.0.0.1:18081:8000"
 ```
 
-`working_dir: /tmp` ghi đè cwd mặc định từ image cho container mà Compose tạo. `command` chỉ rõ Python phục vụ `/srv/web` thông qua `--directory`, vì cwd lúc chạy nay là `/tmp`. Nếu bỏ `--directory /srv/web`, Python sẽ phục vụ `/tmp` và trang `index.html` trong `/srv/web` không còn là trang mặc định.
+`working_dir: /tmp` overrides the image's default cwd for the container created by Compose. `command` explicitly instructs Python to serve `/srv/web` via `--directory`, because the runtime cwd is now `/tmp`. Without `--directory /srv/web`, Python would serve `/tmp` and `index.html` in `/srv/web` would no longer be the default page.
 
-Có thể kiểm tra bằng:
+Verify with:
 
 ```bash
 docker compose config
@@ -397,13 +397,13 @@ docker compose up -d
 docker compose ps -q web
 ```
 
-Lấy container ID của service `web` rồi dùng `docker container inspect -f '{{.Config.WorkingDir}}' ID` để thấy giá trị `/tmp`. Việc **chỉnh Compose file không tự đổi container đã tồn tại**; cần áp dụng triển khai/tái tạo theo cách phù hợp.
+Take the container ID of the `web` service and run `docker container inspect -f '{{.Config.WorkingDir}}' ID` to see `/tmp`. **Editing a Compose file does not automatically update an existing container**; apply/recreate the deployment appropriately.
 
-## 7. WORKDIR và COPY --from trong multi-stage build
+## 7. WORKDIR and COPY --from in multi-stage builds
 
-Mỗi `FROM` khởi đầu một build stage với cấu hình của **base image mới**. `WORKDIR` ở stage build không tự biến thành WORKDIR của stage runtime.
+Each `FROM` starts a build stage with the configuration of the **new base image**. `WORKDIR` in the build stage does not automatically become WORKDIR in the runtime stage.
 
-Ví dụ dự án Go có `go.mod`, `go.sum` và mã nguồn trong `cmd/server`:
+Example Go project with `go.mod`, `go.sum`, and source code in `cmd/server`:
 
 ```dockerfile
 FROM golang:1.24-alpine AS build
@@ -420,24 +420,24 @@ USER 65532:65532
 ENTRYPOINT ["./server"]
 ```
 
-| Giai đoạn | WORKDIR | Ý nghĩa |
+| Stage | WORKDIR | Meaning |
 | --- | --- | --- |
-| `build` | `/src` | Tất cả bước `RUN` và đích COPY tương đối trong stage build xuất phát từ `/src` |
-| `go build -o /out/server` | Đang chạy tại `/src` | Artifact ghi vào **đường dẫn tuyệt đối** `/out/server` |
-| `runtime` | `/srv/app` | `COPY --from=build /out/server ./server` đặt binary tại `/srv/app/server` |
-| `ENTRYPOINT ["./server"]` | Cwd runtime `/srv/app` | Chạy executable từ đường dẫn tương đối `./server` |
+| `build` | `/src` | All `RUN` steps and relative COPY destinations in the build stage start from `/src` |
+| `go build -o /out/server` | Running at `/src` | Artifact is written to the **absolute path** `/out/server` |
+| `runtime` | `/srv/app` | `COPY --from=build /out/server ./server` puts the binary at `/srv/app/server` |
+| `ENTRYPOINT ["./server"]` | Runtime cwd `/srv/app` | Runs executable from relative path `./server` |
 
-Với `COPY --from=build`, **source được giải quyết từ gốc filesystem của stage `build`**, không phải từ WORKDIR của stage `runtime`; do đó sử dụng `/out/server` ở ví dụ trên. Đích `./server` vẫn được giải quyết theo WORKDIR stage hiện tại là `/srv/app`.
+With `COPY --from=build`, the **source is resolved from the root filesystem of the `build` stage**, not from the `runtime` stage's WORKDIR; hence `/out/server` is used above. The destination `./server` still resolves against the current stage's WORKDIR of `/srv/app`.
 
-Một lỗi phổ biến là viết `COPY --from=build server ./server` và kỳ vọng Docker tự lấy từ `/src/server` do stage build có WORKDIR `/src`. Nên dùng **source tuyệt đối** rõ ràng cho artifact giữa các stage.
+A common mistake is writing `COPY --from=build server ./server` expecting Docker to grab `/src/server` automatically because the build stage had `WORKDIR /src`. Use explicit **absolute source paths** for artifacts passed between stages.
 
-Với `scratch`, binary phải chạy được mà không cần shell hoặc loader/shared library bị thiếu. `CGO_ENABLED=0` phù hợp với ví dụ Go thuần; ứng dụng thực tế còn có thể cần CA certificate, timezone hoặc các tài nguyên runtime khác. Việc không có shell **không làm WORKDIR mất tác dụng**: executable vẫn nhận cwd do runtime cấu hình.
+With `scratch`, the binary must run without needing a shell or missing loaders/shared libraries. `CGO_ENABLED=0` suits pure-Go examples; real applications may also need CA certificates, timezones, or other runtime resources. Having no shell **does not invalidate WORKDIR**: the executable still receives the runtime-configured cwd.
 
-## 8. Quyền filesystem và mount liên quan đến WORKDIR
+## 8. Filesystem permissions and mounts related to WORKDIR
 
-### 8.1. Tạo directory không đồng nghĩa được quyền ghi
+### 8.1. Creating a directory does not guarantee write permission
 
-`WORKDIR` có thể tạo thư mục chưa tồn tại, nhưng **không tự đảm bảo user runtime được ghi vào đó**.
+`WORKDIR` can create a missing directory, but **does not automatically ensure the runtime user can write to it**.
 
 ```dockerfile
 FROM alpine:3.21
@@ -446,9 +446,9 @@ USER 65532:65532
 CMD ["sh", "-c", "echo data > output.txt"]
 ```
 
-Nếu `/app` được tạo với owner và mode không cấp quyền ghi cho UID `65532`, command có thể lỗi `Permission denied`.
+If `/app` was created with ownership and mode that do not grant write access to UID `65532`, the command can fail with `Permission denied`.
 
-Cấu hình quyền rõ ràng hơn:
+More explicit permissions setup:
 
 ```dockerfile
 FROM alpine:3.21
@@ -458,13 +458,13 @@ USER 65532:65532
 CMD ["sh", "-c", "echo data > output.txt"]
 ```
 
-Có thể dùng `COPY --chown=UID:GID` cho tệp sao chép vào image, nhưng cần xem **quyền của thư mục cha** nếu ứng dụng phải tạo tệp mới. Trong production nên hạn chế đường dẫn có quyền ghi, tránh `chmod 777` chỉ để “chạy cho được”.
+You can use `COPY --chown=UID:GID` for files copied into the image, while checking **parent directory permissions** if the application must create new files. In production, restrict writable paths and avoid `chmod 777` just to "make it work."
 
-### 8.2. WORKDIR không phải volume
+### 8.2. WORKDIR is not a volume
 
-`WORKDIR /app` **không tự tạo named volume** và không làm dữ liệu bền vững. File ghi vào writable layer container có thể mất khi container bị xóa và tạo lại.
+`WORKDIR /app` **does not create a named volume** and does not make data persistent. Files written to the container's writable layer can be lost when the container is removed and recreated.
 
-Ví dụ mount dữ liệu riêng:
+Example separate data mount:
 
 ```bash
 docker run -d \
@@ -473,34 +473,34 @@ docker run -d \
   my-app:1.0
 ```
 
-Đây là lệnh minh họa, đòi hỏi image `my-app:1.0` đã tồn tại và ứng dụng được cấu hình phù hợp. Mount volume/bind mount lên một đường dẫn có thể **che nội dung đã có trong image** tại đường dẫn đó. Nếu bind mount thư mục host rỗng lên **toàn bộ `/app`**, chương trình trước đó được `COPY` vào `/app` có thể không còn nhìn thấy lúc chạy.
+This is an illustrative command requiring `my-app:1.0` to exist and be configured appropriately. Mounting a volume/bind mount onto a path can **hide existing image contents** at that path. If you bind-mount an empty host directory onto **all of `/app`**, the program previously `COPY`ed into `/app` may become invisible at runtime.
 
-Khi nghi ngờ mount che tệp, kiểm tra:
+When suspecting a mount is hiding files, check:
 
 ```bash
-docker container inspect -f '{{.Config.WorkingDir}}' TEN_CONTAINER
-docker container inspect -f '{{json .Mounts}}' TEN_CONTAINER
+docker container inspect -f '{{.Config.WorkingDir}}' CONTAINER_NAME
+docker container inspect -f '{{json .Mounts}}' CONTAINER_NAME
 ```
 
-Một đường dẫn vừa là WORKDIR vừa là đích mount cần được xem theo **filesystem hợp nhất lúc runtime**, không chỉ nội dung layer của image tại lúc build.
+A path that is both WORKDIR and a mount target must be inspected through the **merged runtime filesystem**, not just build-time image layer contents.
 
-## 9. Các lỗi đường dẫn thường gặp và cách xử lý
+## 9. Common path errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| `RUN pwd` khác kỳ vọng | Inherited WORKDIR hoặc WORKDIR tương đối nối tiếp | Đọc toàn bộ chỉ thị WORKDIR, dùng đường dẫn tuyệt đối đầu stage |
-| `COPY file.txt ./` báo `not found` | Source không thuộc build context, hoặc bị `.dockerignore` loại | Kiểm tra tham số cuối của `docker build` và cấu trúc context |
-| Image build được nhưng `CMD` không tìm thấy file | Tệp nằm ở đích khác hoặc runtime ghi đè cwd | Kiểm tra `.Config.WorkingDir`, `.Config.Cmd` và đường dẫn tệp |
-| `RUN cd /tmp` xong, RUN sau trở lại `/app` | `cd` chỉ có hiệu lực cho shell trong lần RUN trước | Dùng `WORKDIR /tmp` nếu muốn thay đổi cho các bước sau |
-| `WORKDIR app` tạo tại nơi bất ngờ | Base image đã đặt cwd khác `/` | Đổi thành `WORKDIR /app` |
-| `COPY --from` không tìm thấy output | Nhầm source của stage trước với đường dẫn tương đối theo WORKDIR | Dùng source tuyệt đối như `/out/server` |
-| Ghi tệp ở cwd báo `Permission denied` | Directory tồn tại nhưng UID/GID runtime không được ghi | Kiểm tra owner/mode, `USER`, `COPY --chown` |
-| Tệp có trong image nhưng mất khi chạy | Bind mount hoặc volume che đường dẫn | Kiểm tra `.Mounts` của container |
-| Sửa Compose `working_dir` nhưng không thấy đổi | Container cũ chưa được tái tạo, hoặc sai Compose project/context | So sánh `docker compose config` và inspect container thực |
-| `docker exec -w` thấy cwd khác ứng dụng | Exec chỉ ghi đè cwd của tiến trình mới | Quan sát đúng tiến trình cần chẩn đoán |
-| Thay WORKDIR làm bước build mất cache | Đường dẫn đích hoặc ngữ cảnh thực thi phía sau đã thay đổi | Đọc output BuildKit, tổ chức thứ tự chỉ thị hợp lý |
+| `RUN pwd` differs from expected | Inherited WORKDIR or chained relative WORKDIR | Read all WORKDIR instructions, use an absolute path at stage start |
+| `COPY file.txt ./` reports `not found` | Source not in build context, or excluded by `.dockerignore` | Check trailing arg of `docker build` and context structure |
+| Image builds but `CMD` cannot find file | File is at another destination or runtime overrides cwd | Inspect `.Config.WorkingDir`, `.Config.Cmd`, and file paths |
+| After `RUN cd /tmp`, next RUN returns to `/app` | `cd` only applies to the shell in the previous RUN | Use `WORKDIR /tmp` to change for subsequent steps |
+| `WORKDIR app` created in unexpected spot | Base image set cwd to something other than `/` | Change to `WORKDIR /app` |
+| `COPY --from` cannot find output | Mistook previous stage source as relative to WORKDIR | Use absolute source like `/out/server` |
+| Writing file in cwd fails with `Permission denied` | Directory exists but runtime UID/GID lacks write permission | Check owner/mode, `USER`, `COPY --chown` |
+| File exists in image but missing at runtime | Bind mount or volume shadows the path | Check container `.Mounts` |
+| Edited Compose `working_dir` with no visible change | Old container not recreated, or wrong Compose project/context | Compare `docker compose config` and inspect actual container |
+| `docker exec -w` shows different cwd from app | Exec overrides cwd only for the new process | Inspect the right process being diagnosed |
+| Changing WORKDIR invalidates build cache | Destination path or execution context for later steps changed | Read BuildKit output, order instructions sensibly |
 
-### Bộ lệnh kiểm tra nhanh
+### Quick inspection command set
 
 ```bash
 docker context show
@@ -508,36 +508,36 @@ docker image inspect -f 'ImageWorkDir={{.Config.WorkingDir}}' workdir-demo:1.0
 
 docker container inspect -f \
   'ContainerWorkDir={{.Config.WorkingDir}} Image={{.Config.Image}} User={{.Config.User}}' \
-  TEN_CONTAINER
+  CONTAINER_NAME
 
-docker container inspect -f '{{json .Mounts}}' TEN_CONTAINER
-docker logs --tail 100 TEN_CONTAINER
+docker container inspect -f '{{json .Mounts}}' CONTAINER_NAME
+docker logs --tail 100 CONTAINER_NAME
 ```
 
-Lệnh `docker image inspect` xem metadata image, còn `docker container inspect` xem cấu hình **instance thực tế** có thể đã bị ghi đè. Kết quả inspect phản ánh metadata Docker Engine đang lưu; để xác định ứng dụng thực sự đọc file nào, kết hợp log và thử nghiệm phù hợp.
+`docker image inspect` reads image metadata, while `docker container inspect` reads the **actual instance configuration** which may have been overridden. Inspect output reflects metadata stored by Docker Engine; to determine which files the app actually reads, combine it with logs and targeted tests.
 
-Khi một bước lỗi, hãy trả lời theo thứ tự: **(1) source nằm ở context, stage, image hay mount? (2) destination là tuyệt đối hay tính theo WORKDIR? (3) đường dẫn được dùng ở build hay runtime?** Cách phân tích này tránh sửa nhầm `COPY`, `WORKDIR`, `-w`, mount hoặc quyền.
+When a step fails, answer in order: **(1) is the source in context, stage, image, or mount? (2) is the destination absolute or relative to WORKDIR? (3) is the path used at build time or runtime?** This breakdown avoids misdirected fixes to `COPY`, `WORKDIR`, `-w`, mounts, or permissions.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge check
 
-1. **`WORKDIR /app` rồi `WORKDIR src` có cwd cuối là gì?** `/app/src`, vì `src` là đường dẫn tương đối.
-2. **`WORKDIR /app` rồi `WORKDIR /tmp` có thành `/app/tmp` không?** Không. Đường dẫn tuyệt đối làm cwd thành `/tmp`.
-3. **`WORKDIR` có tạo thư mục chưa tồn tại không?** Có; tuy nhiên quyền ghi còn phụ thuộc owner, mode và user.
-4. **Sau `RUN cd /tmp`, một `RUN pwd` mới có in `/tmp` không?** Không, nếu WORKDIR vẫn là `/app`.
-5. **Trong `COPY index.html .`, nguồn `index.html` được tìm từ đâu?** Gốc build context, không phải WORKDIR trong image.
-6. **`COPY --from=build /out/server ./server` có dùng hai WORKDIR không?** Source tuyệt đối `/out/server` thuộc filesystem stage build; destination `./server` tương đối theo WORKDIR stage hiện tại.
-7. **`docker run -w /tmp IMAGE ...` có sửa image không?** Không, chỉ ghi đè working directory của container được tạo.
-8. **WORKDIR `/app` có làm `/app` thành volume không?** Không; phải mount lưu trữ riêng khi cần dữ liệu bền vững.
-9. **File có trong image nhưng container không thấy, cần xem gì?** Mount có đang che thư mục đó không, và runtime working directory có bị ghi đè không.
-10. **Vì sao nên khai báo WORKDIR tuyệt đối trong mỗi stage?** Giúp tránh phụ thuộc vào cwd của base image và tạo đường dẫn dễ dự đoán.
+1. **What is the final cwd after `WORKDIR /app` then `WORKDIR src`?** `/app/src`, because `src` is a relative path.
+2. **Does `WORKDIR /app` then `WORKDIR /tmp` become `/app/tmp`?** No. An absolute path sets cwd to `/tmp`.
+3. **Does `WORKDIR` create missing directories?** Yes; however, write permission still depends on owner, mode, and user.
+4. **After `RUN cd /tmp`, will a new `RUN pwd` print `/tmp`?** No, if WORKDIR is still `/app`.
+5. **In `COPY index.html .`, where is the source `index.html` looked up from?** The build context root, not WORKDIR inside the image.
+6. **Does `COPY --from=build /out/server ./server` use two WORKDIRs?** The absolute source `/out/server` belongs to the build stage's filesystem; the destination `./server` is relative to the current stage's WORKDIR.
+7. **Does `docker run -w /tmp IMAGE ...` modify the image?** No, it only overrides the working directory of the created container.
+8. **Does `WORKDIR /app` turn `/app` into a volume?** No; you must mount dedicated storage when persistent data is needed.
+9. **A file exists in the image, but the container doesn't see it—what should you check?** Whether a mount shadows that directory, and whether the runtime working directory was overridden.
+10. **Why declare an absolute WORKDIR in each stage?** It avoids relying on base image cwd and yields predictable paths.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs – Dockerfile WORKDIR](https://docs.docker.com/reference/dockerfile/#workdir): cú pháp và phạm vi ảnh hưởng của WORKDIR.
-- [Docker Docs – Dockerfile COPY](https://docs.docker.com/reference/dockerfile/#copy): quy tắc source từ build context và destination.
-- [Docker Docs – Build context](https://docs.docker.com/build/concepts/context/): nội dung có thể truy cập trong build.
-- [Docker Docs – Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): tách stage và sao chép artifact.
-- [Docker Docs – docker run](https://docs.docker.com/reference/cli/docker/container/run/): tham số `--workdir` tại runtime.
-- [Docker Docs – Compose working_dir](https://docs.docker.com/reference/compose-file/services/#working_dir): ghi đè cwd cho service Compose.
+- [Docker Docs – Dockerfile WORKDIR](https://docs.docker.com/reference/dockerfile/#workdir): syntax and scope of WORKDIR.
+- [Docker Docs – Dockerfile COPY](https://docs.docker.com/reference/dockerfile/#copy): source rules from build context and destination rules.
+- [Docker Docs – Build context](https://docs.docker.com/build/concepts/context/): contents accessible during build.
+- [Docker Docs – Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): separating stages and copying artifacts.
+- [Docker Docs – docker run](https://docs.docker.com/reference/cli/docker/container/run/): the `--workdir` flag at runtime.
+- [Docker Docs – Compose working_dir](https://docs.docker.com/reference/compose-file/services/#working_dir): overriding cwd for a Compose service.
 
-**Mô hình ghi nhớ:** `WORKDIR` đặt **thư mục làm việc bên trong image**, tác động đến `RUN`, đích tương đối của `COPY`/`ADD` và cwd ban đầu của `CMD`/`ENTRYPOINT`. **Nguồn của COPY thông thường luôn được xác định từ build context**; multi-stage cần WORKDIR riêng cho từng stage; Docker CLI và Compose có thể ghi đè cwd ở runtime. Khi có lỗi, phân biệt đường dẫn host, context, image, container và mount rồi kiểm chứng bằng `inspect` và một phép thử cụ thể.
+**Mental model:** `WORKDIR` sets the **working directory inside the image**, affecting `RUN`, relative destinations of `COPY`/`ADD`, and the initial cwd of `CMD`/`ENTRYPOINT`. **Normal COPY sources are always resolved from the build context**; multi-stage builds need per-stage WORKDIRs; Docker CLI and Compose can override cwd at runtime. When errors occur, separate host, context, image, container, and mount paths, then verify with `inspect` and a concrete test.

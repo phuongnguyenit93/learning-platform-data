@@ -1,20 +1,20 @@
-# Đặt hostname, nhãn và thông tin nhận diện container
+# Setting Hostname, Labels, and Container Identification
 
-Trong một Docker Engine, nhiều container có thể dùng cùng image, chạy cùng chương trình nhưng phục vụ những môi trường hoặc vai trò khác nhau. Để vận hành chính xác, cần phân biệt **container ID**, **tên container**, **hostname bên trong container**, **nhãn (labels)** và **tên dùng để tìm nhau qua mạng**. Những thông tin này giải quyết các nhu cầu khác nhau: xác định đúng đối tượng để quản trị, mô tả chức năng/nguồn gốc, định tuyến kết nối và liên kết log với bản triển khai.
+Within a single Docker Engine, multiple containers may share the same image and run the same program while serving different environments or roles. To operate accurately, you must distinguish **container ID**, **container name**, **hostname inside the container**, **labels**, and **names used for network discovery**. These identifiers serve different needs: pinpointing the exact administrative object, describing function or origin, routing network traffic, and correlating logs with deployments.
 
-Bài học thuộc chương **Cấu hình chạy** trong module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Các khái niệm này bổ trợ cho kiến trúc Docker Engine, image, container, mạng, volume và các công cụ Dockerfile, BuildKit, Compose. Chúng cũng giúp quản lý nhiều phiên bản khi triển khai, lọc container để xử lý sự cố và gắn metadata phục vụ quan sát, quản lý tài nguyên và bảo mật chuỗi cung ứng.
+This lesson belongs to the **Runtime Configuration** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. These concepts support Docker Engine architecture, images, containers, networking, volumes, and tools like Dockerfile, BuildKit, and Compose. They also help manage multiple instances during deployment, filter containers during incident response, and attach metadata for observability, resource governance, and supply chain security.
 
-## 1. Năm dạng thông tin nhận diện cần phân biệt
+## 1. Five Identification Forms to Distinguish
 
-| Thuộc tính | Thuộc về đâu? | Thiết lập/tra cứu | Mục đích chính |
+| Property | What does it belong to? | How to set/query | Primary purpose |
 | --- | --- | --- | --- |
-| **Container ID** | Đối tượng container do Docker Engine tạo | Tự sinh; `docker inspect --format '{{.Id}}' ...` | Nhận diện đối tượng chính xác trong Engine |
-| **Container name** | Tên Docker quản lý container | `docker run --name ...`; `docker rename ...` | Gọi lệnh quản trị bằng tên dễ nhớ |
-| **Hostname** | Tên nút máy mà tiến trình bên trong container nhìn thấy | `docker run --hostname ...`; `hostname` | Nhận diện môi trường chạy ở cấp hệ điều hành ứng dụng |
-| **Container labels** | Metadata dạng khóa/giá trị gắn với container | `docker run --label ...`; `docker inspect` | Phân loại, tìm kiếm, quản trị và quan sát |
-| **Network alias / service name** | Tên phân giải trong phạm vi mạng Docker được cấu hình | `--network-alias`, Compose service name, network aliases | Các container tìm đến nhau qua DNS/mạng |
+| **Container ID** | Container object created by Docker Engine | Auto-generated; `docker inspect --format '{{.Id}}' ...` | Unambiguously identify the object in the Engine |
+| **Container name** | Administrative name managed by Docker | `docker run --name ...`; `docker rename ...` | Run management commands with a memorable name |
+| **Hostname** | Host node name seen by processes inside the container | `docker run --hostname ...`; `hostname` | Identify runtime host at the application OS level |
+| **Container labels** | Key/value metadata attached to the container | `docker run --label ...`; `docker inspect` | Categorize, search, manage, and observe |
+| **Network alias / service name** | Name resolved within a configured Docker network | `--network-alias`, Compose service name, network aliases | Allow containers to locate one another over DNS/network |
 
-Ngoài ra, **image name/tag/digest** chỉ gói image dùng để tạo container; chúng không phải tên riêng của một container đang chạy. Chẳng hạn, hai container `api-a` và `api-b` có thể cùng dùng `nginx:alpine`, nhưng sở hữu **hai container ID** và các hostname khác nhau.
+In addition, **image name/tag/digest** identifies the image used to create containers; it is not the unique name of a running container. For example, two containers `api-a` and `api-b` can both use `nginx:alpine`, while having **two different container IDs** and distinct hostnames.
 
 ```mermaid
 flowchart LR
@@ -25,48 +25,48 @@ flowchart LR
     A --> AL["Labels: team, env, role"]
     B --> BN["Docker name: api-b"]
     B --> BH["Hostname: node-b"]
-    A --> NA["Docker network: tên / alias"]
+    A --> NA["Docker network: name / alias"]
     B --> NA
 ```
 
-**Điểm cần ghi nhớ:** một tên Docker, một hostname và một tên DNS có thể tình cờ giống nhau, nhưng không nên coi chúng là một thuộc tính duy nhất.
+**Key takeaway:** a Docker name, a hostname, and a DNS name may happen to match by coincidence, yet they should never be treated as a single property.
 
-## 2. Container ID: danh tính do Engine cấp
+## 2. Container ID: Engine-Assigned Identity
 
-Khi tạo container, Docker sinh một ID đủ dài để nhận diện đối tượng. Trong kết quả `docker ps`, cột `CONTAINER ID` thường hiển thị **dạng rút gọn** để dễ đọc; `docker inspect` có thể hiển thị ID đầy đủ.
+When creating a container, Docker generates a long identifier for the object. In `docker ps`, the `CONTAINER ID` column normally shows a **shortened prefix** for readability; `docker inspect` can display the full ID.
 
 ```bash
 docker ps
 docker ps -a
 
-# Xem ID đầy đủ của container có tên app-demo
+# View full ID of container named app-demo
 docker inspect --format '{{.Id}}' app-demo
 ```
 
-Một số điểm quan trọng:
+Important points:
 
-- ID thuộc về **đối tượng container**, không thuộc image. Một image có thể tạo nhiều container với ID khác nhau.
-- `docker stop`, `docker start` và `docker restart` vẫn thao tác với **cùng đối tượng container** nên ID không đổi.
-- Xóa container rồi tạo container mới, kể cả dùng lại **cùng tên và cùng image**, sẽ tạo **ID mới**.
-- `docker rename` đổi tên mà không đổi ID.
-- ID chỉ nên được so sánh trong bối cảnh Engine/container liên quan; không lấy vài ký tự đầu làm mã định danh nghiệp vụ lâu dài.
+- The ID belongs to the **container object**, not the image. One image can instantiate many containers with different IDs.
+- `docker stop`, `docker start`, and `docker restart` operate on the **same container object**, so the ID does not change.
+- Removing a container and creating a new one—even reusing **the same name and image**—produces a **new ID**.
+- `docker rename` changes the name without changing the ID.
+- IDs should only be compared within the relevant Engine/container context; do not adopt the first few characters as a long-term business identifier.
 
-Khi lưu log vận hành, có thể ghi **container ID + thời gian + Engine/context + service hoặc bản phát hành**. Chỉ ghi ID rút gọn mà thiếu thông tin môi trường có thể khó truy vết về sau, đặc biệt khi container thường xuyên được tạo lại.
+When recording operational logs, include **container ID + timestamp + Engine/context + service or release**. Logging only a short ID without environment details makes later tracing difficult, especially when containers are recreated frequently.
 
-### Phân biệt ID của container với ID/digest của image
+### Distinguishing container ID from image ID/digest
 
 ```bash
 docker inspect --format 'container_id={{.Id}} image_id={{.Image}}' app-demo
 docker image inspect --format '{{.Id}}' nginx:alpine
 ```
 
-Trường `.Image` ở object container thường chỉ image ID mà container dùng khi tạo. Trong khi đó `.Config.Image` biểu thị tham chiếu image gắn với cấu hình khởi tạo, ví dụ `nginx:alpine`. Image tag có thể được cập nhật để trỏ đến image mới, còn container hiện có không vì thế tự chuyển sang image mới.
+The `.Image` field on a container object refers to the image ID used when the container was created. Meanwhile, `.Config.Image` holds the image reference recorded in startup configuration, such as `nginx:alpine`. An image tag can later be updated to point to a new image, while existing containers do not automatically switch to that new image.
 
-## 3. Container name: tên quản trị trong Docker Engine
+## 3. Container Name: Administrative Name in Docker Engine
 
-Container name là chuỗi tên Docker CLI và Docker Engine sử dụng để tham chiếu một container mà không cần gõ ID.
+A container name is the string Docker CLI and Docker Engine use to reference a container without typing its ID.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d --name api-gateway nginx:alpine
@@ -74,39 +74,39 @@ docker ps --filter "name=^/api-gateway$"
 docker inspect --format '{{.Name}}' api-gateway
 ```
 
-Trong `.Name` từ Docker inspect, tên thường có dấu `/` đứng trước, ví dụ `/api-gateway`. Đó là cách Docker trình bày trong kết quả API; khi dùng CLI, bạn nhập `api-gateway`.
+In `.Name` from `docker inspect`, the name typically has a leading `/`, such as `/api-gateway`. That is how Docker formats it in API responses; on the CLI, enter `api-gateway`.
 
-Nếu không dùng `--name`, Docker thường tự cấp tên ngẫu nhiên dễ đọc. Tên tự cấp có thể thuận tiện cho thử nghiệm nhưng không nên dùng làm cơ sở cấu hình hệ thống cần dự đoán chính xác tên.
+If `--name` is omitted, Docker automatically assigns a readable random name. Auto-generated names are handy for quick tests, yet should not be relied upon for systems requiring predictable names.
 
-### Quy tắc về tên
+### Naming rules
 
-- Trong một Docker Engine, hai container **không thể cùng sở hữu một container name** tại cùng thời điểm. Container đã dừng nhưng chưa xóa vẫn giữ tên.
-- Có thể dùng container ID hoặc tên container trong nhiều lệnh như `docker logs`, `docker stop`, `docker exec` và `docker inspect`.
-- Tên container thuộc phạm vi **Engine đang chọn**; hai Docker Engine khác nhau có thể đều có container tên `api-gateway`.
-- Nên đặt tên ngắn, nhất quán, dễ tra cứu; tránh nhúng secret hoặc dữ liệu cá nhân vào tên.
+- Within a single Docker Engine, two containers **cannot share the same container name** simultaneously. Stopped containers that have not been deleted still retain their names.
+- Either container ID or container name works in most commands like `docker logs`, `docker stop`, `docker exec`, and `docker inspect`.
+- Container names are scoped to the **targeted Engine**; two separate Docker Engines can each have a container named `api-gateway`.
+- Choose short, consistent, easily searchable names; avoid embedding secrets or personal data in names.
 
-Nếu tạo container mới trùng tên:
+Creating a new container with a conflicting name produces:
 
 ```text
 Conflict. The container name "/api-gateway" is already in use ...
 ```
 
-Giải pháp là kiểm tra container hiện có rồi quyết định dừng/xóa, đổi tên hoặc đặt tên khác. Không tự động `docker rm -f` nếu chưa đánh giá container hiện có đang được sử dụng cho công việc gì.
+Inspect the existing container first, then decide whether to stop/remove it, rename it, or pick a different name. Never run `docker rm -f` blindly without checking what workload the existing container is performing.
 
-### Đổi tên container hiện có
+### Renaming an existing container
 
 ```bash
 docker rename api-gateway api-gateway-blue
 docker inspect --format 'id={{.Id}} name={{.Name}} hostname={{.Config.Hostname}}' api-gateway-blue
 ```
 
-`docker rename` đổi **tên quản trị**; nó **không tự thay container ID, hostname đã cấu hình hoặc labels**. Các hệ thống giám sát, cấu hình DNS hay phần mềm ngoài Docker dùng tên cũ có thể cần cập nhật. Không giả định đổi tên sẽ đổi toàn bộ cách ứng dụng được phát hiện trên mạng.
+`docker rename` changes the **administrative name**; it **does not automatically alter the container ID, configured hostname, or labels**. Monitoring systems, DNS entries, or external scripts referencing the old name may need updating. Do not assume renaming changes how the application is discovered over the network.
 
-Việc đổi một thuộc tính nhận diện không đồng nghĩa phát hành phiên bản mới: Docker vẫn chạy cùng các tiến trình, image và cấu hình khác của container.
+Changing an identification attribute does not mean deploying a new version: Docker keeps running the same processes, image, and remaining container configuration.
 
-## 4. Hostname: tên mà tiến trình bên trong nhìn thấy
+## 4. Hostname: Name Seen by Processes Inside
 
-Trong Linux, hostname là thuộc tính thuộc phạm vi **UTS namespace**. Docker thường cung cấp UTS namespace riêng cho container và cho phép khai báo tên nút máy qua `--hostname` (`-h`).
+On Linux, hostname belongs to the **UTS namespace**. Docker normally gives each container its own UTS namespace and allows specifying the node name with `--hostname` (`-h`).
 
 ```bash
 docker run -d \
@@ -114,40 +114,40 @@ docker run -d \
   --hostname report-node-01 \
   alpine:3.21 sleep 600
 
-# Quan sát hostname từ bên trong container
+# Observe hostname from inside the container
 docker exec reporting-api hostname
 
-# Xem hostname trong cấu hình container do Docker lưu
+# View hostname stored in Docker container config
 docker inspect --format '{{.Config.Hostname}}' reporting-api
 ```
 
-Trong ví dụ, lệnh `hostname` dự kiến in `report-node-01`. Nếu không chỉ định `--hostname`, Docker sẽ sử dụng giá trị mặc định do runtime thiết lập, thường liên quan đến ID rút gọn của container trên Linux; **không nên dựa vào hình thức mặc định này trong logic ứng dụng**.
+In this example, `hostname` is expected to print `report-node-01`. If `--hostname` is not specified, Docker uses a runtime default, commonly related to the container's short ID on Linux; **do not depend on this default format in application logic**.
 
-Hostname có thể xuất hiện trong log, prompt shell, đầu ra công cụ hệ điều hành hoặc ứng dụng muốn hiển thị thông tin về nút đang chạy. Tuy nhiên:
+The hostname can appear in logs, shell prompts, OS utility outputs, or applications displaying the current node name. However:
 
-- Hostname **không phải container name**: `reporting-api` và `report-node-01` có nhiệm vụ khác nhau.
-- Hostname **không phải image name** và không chỉ ra phiên bản image.
-- Hostname **không tự là DNS công khai**, không đồng nghĩa một service khác ở bất kỳ mạng nào cũng có thể phân giải tên đó.
-- Giá trị `.Config.Hostname` là cấu hình đã được ghi nhận; nếu ứng dụng có đủ quyền thay hostname trong UTS namespace khi đang chạy, kết quả `hostname` thực tế và cấu hình inspect có thể khác nhau.
-- Đối với Linux container trên Docker Desktop, UTS namespace thuộc môi trường Linux của Engine, thường nằm trong Linux VM; không phải hostname hệ điều hành macOS/Windows của máy người dùng.
+- Hostname **is not the container name**: `reporting-api` and `report-node-01` serve different roles.
+- Hostname **is not the image name** and does not indicate the image version.
+- Hostname **is not automatically a public DNS entry** and does not imply another service on any network can resolve it.
+- `.Config.Hostname` reflects the recorded configuration; if a running application has sufficient privileges to alter the hostname inside its UTS namespace, live `hostname` output and `inspect` config may diverge.
+- For Linux containers on Docker Desktop, the UTS namespace belongs to the Engine's Linux environment, typically inside a Linux VM—not the user's macOS/Windows host OS hostname.
 
-### Hostname và domain name khác nhau như thế nào?
+### How do hostname and domain name differ?
 
-Docker có thể nhận một domain name qua tùy chọn `--domainname` trong các cấu hình hỗ trợ. Tuy nhiên, **UTS domain name** của Linux không đồng nhất với việc đăng ký một bản ghi DNS có thể tìm được trên mạng. Muốn ứng dụng truy cập nhau bằng một hostname cụ thể, cần cấu hình Docker network, alias và/hoặc dịch vụ DNS phù hợp.
+Docker can accept a domain name via `--domainname` in supported configurations. However, a Linux **UTS domain name** is not equivalent to registering a searchable DNS record on the network. For applications to reach one another using a specific hostname, configure Docker networks, aliases, and/or an appropriate DNS service.
 
-Ví dụ, đặt `--hostname api-node-1` không tạo ra bản ghi DNS toàn mạng như `api-node-1.example.com` trên DNS của tổ chức. Hệ thống cấp chứng chỉ TLS cũng cần tên miền được định nghĩa và xác minh riêng, không thể suy ra tính hợp lệ của chứng chỉ từ hostname trong container.
+For instance, setting `--hostname api-node-1` does not create a network-wide DNS record like `api-node-1.example.com` in your organization's DNS. TLS certificate issuance also requires separately defined and validated domain names; certificate validity cannot be inferred from a container's hostname.
 
-### Chia sẻ UTS namespace có làm hostname độc lập không?
+### Does sharing the UTS namespace make hostnames independent?
 
-Thông thường mỗi Linux container có UTS namespace riêng. Khi tùy chọn runtime cho phép chia sẻ namespace UTS, những tiến trình tham gia **cùng UTS namespace** có thể nhìn thấy cùng hostname. Điều này cho thấy hostname là thuộc tính của không gian kernel mà tiến trình sử dụng, chứ không phải một chuỗi tên được gắn riêng cho mọi process.
+Normally each Linux container gets its own UTS namespace. When runtime options share a UTS namespace, processes in **the same UTS namespace** see the same hostname. This shows that hostname is a property of the kernel namespace used by processes, rather than a private string attached per process.
 
-Đối với ứng dụng vận hành bình thường, nên để runtime quản lý UTS namespace và chỉ đặt hostname tường minh khi có nhu cầu; đừng cấp đặc quyền chỉ để thay hostname sau khi container đã chạy.
+For ordinary workloads, let the runtime manage the UTS namespace and only set an explicit hostname when needed; never grant elevated privileges just to change the hostname after startup.
 
-## 5. Labels: metadata có cấu trúc để phân loại và truy vấn
+## 5. Labels: Structured Metadata for Classification and Querying
 
-Docker labels là các cặp **`key=value`** (metadata kiểu chuỗi) có thể gắn với image, container và một số đối tượng Docker khác như network, volume. Với container, chúng hữu ích để mô tả team, môi trường, ứng dụng, thành phần, phiên bản triển khai hoặc mã tham chiếu phát hành.
+Docker labels are **`key=value` pairs** (string metadata) that can be attached to images, containers, and other Docker objects like networks or volumes. On containers, they are useful for describing team, environment, application, component, deployment version, or release reference.
 
-Ví dụ tạo container với labels:
+Example creating a container with labels:
 
 ```bash
 docker run -d \
@@ -159,11 +159,11 @@ docker run -d \
   alpine:3.21 sleep 600
 ```
 
-Các nhãn ở ví dụ là metadata tự chọn; chúng **không thay đổi quyền truy cập, không đặt CPU/memory limit và không tự cấu hình mạng**. Muốn dùng chúng cho automation, hệ thống hoặc script phải đọc và diễn giải nhãn theo quy ước đã thiết kế.
+These example labels are arbitrary metadata; they **do not change access permissions, set CPU/memory limits, or configure networking**. To use them in automation, systems or scripts must read and interpret labels according to an agreed convention.
 
-### Quy ước đặt khóa label
+### Label key naming conventions
 
-Trong môi trường nhiều nhóm, nên dùng tiền tố **reverse-DNS** do tổ chức quản lý để giảm xung đột khóa. Ví dụ:
+In multi-team environments, use an organization-controlled **reverse-DNS prefix** to avoid key collisions. For example:
 
 ```text
 com.example.team=platform
@@ -172,33 +172,33 @@ com.example.service=payment-api
 com.example.owner=team-infra
 ```
 
-Nên chọn khóa dễ hiểu, có danh mục giá trị nhất quán và phân biệt metadata khai báo với trạng thái động. Nhãn `com.example.environment=production` chỉ là khai báo; nó không xác minh container thực sự thuộc production nếu người tạo container có thể gán nhãn tùy ý.
+Choose clear keys, consistent value catalogs, and separate declarative metadata from dynamic runtime state. A label `com.example.environment=production` is purely declarative; it does not prove the container actually belongs to production if anyone creating containers can assign arbitrary labels.
 
-Tránh dùng tiền tố `com.docker.*` hoặc `io.docker.*` cho nhãn tự tạo vì dành cho metadata mà Docker sử dụng. Khi dùng Compose, các khóa `com.docker.compose.*` được Compose quản lý. Các nhãn theo chuẩn OCI như `org.opencontainers.image.version` có mục đích mô tả artifact/image; không nên gán ý nghĩa chứng thực nguồn gốc cho một chuỗi do người dùng tự nhập.
+Avoid `com.docker.*` or `io.docker.*` prefixes for custom labels because they are reserved for Docker's internal metadata. With Compose, `com.docker.compose.*` keys are managed by Compose. Standard OCI labels such as `org.opencontainers.image.version` describe artifacts/images; do not treat user-supplied strings as cryptographic provenance proof.
 
-### Đọc và lọc bằng label
+### Reading and filtering by label
 
 ```bash
-# Xem toàn bộ label của một container dưới dạng JSON
+# View all labels of a container as JSON
 docker inspect --format '{{json .Config.Labels}}' audit-worker
 
-# Liệt kê container có nhãn môi trường khớp chính xác
+# List containers matching an exact environment label
 docker ps -a --filter "label=com.example.environment=lab"
 
-# Chọn container có khóa nhãn, bất kể giá trị
+# Select containers having a label key regardless of value
 docker ps -a --filter "label=com.example.team"
 
-# Hiển thị ID, tên và các nhãn để đối chiếu
+# Display ID, name, and labels for comparison
 docker ps -a --format "table {{.ID}}\t{{.Names}}\t{{.Labels}}"
 ```
 
-`docker ps` mặc định chỉ liệt kê container đang chạy. Thêm `-a` nếu cần tìm cả container đã dừng; nếu không, bạn có thể kết luận sai rằng nhãn không tồn tại.
+By default, `docker ps` lists only running containers. Add `-a` when searching stopped containers too; otherwise you may wrongly conclude a label is absent.
 
-Docker filter labels giúp chọn tập đối tượng từ **Engine hiện được CLI kết nối**. Cùng nhãn có thể tồn tại ở nhiều Engine. Vì vậy, việc lọc theo nhãn là hỗ trợ quản trị, không thay thế kiểm tra Docker context và container ID trước khi thực hiện thao tác có ảnh hưởng.
+Docker label filters query objects from **the Engine currently targeted by the CLI**. Identical labels can exist on multiple Engines. Therefore, filtering by label is an administrative aid, not a substitute for verifying Docker context and container IDs before executing impactful actions.
 
-### Tạo label từ file
+### Setting labels from a file
 
-Khi có nhiều nhãn dùng chung, Docker CLI hỗ trợ `--label-file`. Ví dụ tệp `labels.txt`:
+When many shared labels apply, the Docker CLI supports `--label-file`. Example `labels.txt`:
 
 ```text
 com.example.team=platform
@@ -206,7 +206,7 @@ com.example.environment=lab
 com.example.component=batch
 ```
 
-Dùng:
+Usage:
 
 ```bash
 docker run -d \
@@ -215,17 +215,17 @@ docker run -d \
   alpine:3.21 sleep 600
 ```
 
-Tệp trên được Docker CLI đọc ở **máy chạy CLI** khi tạo container. Các giá trị trong file sẽ trở thành metadata container và có thể được xem bằng lệnh inspect; không lưu mật khẩu hoặc token trong label file dùng theo cách này.
+This file is read by the Docker CLI on **the CLI machine** when creating the container. Values from the file become container metadata visible via `inspect`; never store passwords or tokens in label files used this way.
 
-### Có thể sửa labels của một container đang chạy không?
+### Can you edit labels of a running container?
 
-Các nhãn container thuộc metadata được thiết lập khi **tạo container**. Docker CLI không cung cấp cơ chế chung `docker update --label` để sửa những nhãn này trên object đang tồn tại. Nếu cần thay `team`, `environment` hoặc phiên bản metadata theo quy trình quản lý, thông thường phải **tạo container mới** với cấu hình mong muốn.
+Container labels are metadata set at **container creation time**. The Docker CLI provides no general `docker update --label` command to modify labels on an existing object. To update `team`, `environment`, or metadata versions under a managed workflow, you normally **create a new container** with the desired configuration.
 
-`docker rename` không đổi labels; `docker restart` cũng không đọc lại labels từ Dockerfile hoặc Compose config mới. Trong quy trình triển khai, hãy cập nhật mô tả nguồn rồi tạo lại container khi cần.
+`docker rename` does not alter labels; `docker restart` also does not re-read labels from an updated Dockerfile or Compose config. In deployment workflows, update the source definition and recreate the container when needed.
 
-## 6. Phân biệt image labels và container labels
+## 6. Distinguishing Image Labels from Container Labels
 
-Dockerfile có chỉ thị `LABEL` để thêm metadata vào **image**:
+Dockerfile has the `LABEL` instruction to add metadata to an **image**:
 
 ```dockerfile
 FROM alpine:3.21
@@ -237,33 +237,33 @@ LABEL org.opencontainers.image.title="example-worker" \
 CMD ["sleep", "600"]
 ```
 
-Khi build, các label này trở thành phần metadata của image:
+Upon building, these labels become part of the image's metadata:
 
 ```bash
 docker build -t example-worker:1.0 .
 docker image inspect --format '{{json .Config.Labels}}' example-worker:1.0
 ```
 
-Khi một container được tạo từ image, các image labels thường có trong cấu hình label của container; có thể bổ sung hoặc ghi đè giá trị cùng khóa thông qua `docker run --label` khi tạo container. Cần phân biệt:
+When a container is created from an image, image labels are normally inherited into the container's label configuration; you can add or override same-key values with `docker run --label` at container creation. Distinguish:
 
-| Vị trí | Lệnh thao tác | Vòng đời |
+| Location | Commands | Lifecycle |
 | --- | --- | --- |
-| **Image label** | Dockerfile `LABEL`; `docker image inspect` | Gắn với một image đã build; thay đổi nguồn cần build image mới |
-| **Container label** | `docker run --label` hoặc `--label-file`; `docker inspect` | Gắn với container khi tạo; tạo lại container nếu muốn đổi metadata |
-| **Compose service labels** | `services.<name>.labels` trong `compose.yaml` | Dùng để tạo metadata container khi Compose tạo service |
-| **Compose deployment labels** | `services.<name>.deploy.labels` (khi có ngữ cảnh hỗ trợ) | Phục vụ cấp service của nền tảng triển khai; không đồng nghĩa label của container trong mọi cơ chế |
+| **Image label** | Dockerfile `LABEL`; `docker image inspect` | Attached to a built image; changing source requires building a new image |
+| **Container label** | `docker run --label` or `--label-file`; `docker inspect` | Attached to a container on creation; recreate container to change metadata |
+| **Compose service labels** | `services.<name>.labels` in `compose.yaml` | Applied as container metadata when Compose creates the service |
+| **Compose deployment labels** | `services.<name>.deploy.labels` (where supported) | Targets platform service level; not equivalent to container labels in every runtime |
 
-`LABEL` **không đặt hostname**, **không đổi container name** và **không mã hóa bảo mật image**. Các khóa OCI hoặc nhãn nội bộ có thể hỗ trợ truy vết source/version, nhưng nguồn gốc đáng tin cậy còn cần biện pháp khác như chữ ký artifact, SBOM, kiểm tra digest và chính sách registry.
+`LABEL` **does not set the hostname**, **does not change the container name**, and **does not cryptographically secure the image**. OCI keys or internal labels help trace source/version, yet trustworthy provenance requires measures such as artifact signing, SBOMs, digest verification, and registry policies.
 
-Với BuildKit, có thể truyền phiên bản hay revision từ pipeline build theo cách được kiểm soát, rồi thêm vào image metadata. Các thông tin đó là dữ liệu phục vụ truy vết, không nên chứa bí mật.
+With BuildKit, build pipelines can inject version or revision metadata in a controlled manner into image metadata. That information serves traceability and should never contain secrets.
 
-## 7. Tên mạng, network alias và service discovery
+## 7. Network Names, Network Aliases, and Service Discovery
 
-Docker network quyết định hai container có thể giao tiếp và phân giải tên nhau như thế nào. Việc đặt hostname chỉ ảnh hưởng tên trong môi trường hệ điều hành của container; việc tìm container khác qua tên thuộc **hạ tầng mạng và DNS**.
+Docker networking governs how two containers communicate and resolve each other's names. Setting a hostname affects only the name inside the container's OS environment; finding another container by name belongs to **network and DNS infrastructure**.
 
-### Trên user-defined bridge network
+### On a user-defined bridge network
 
-Các container trên cùng một **user-defined bridge network** thường có thể phân giải tên container/alias bằng Docker embedded DNS. Ví dụ:
+Containers on the same **user-defined bridge network** can generally resolve container names and aliases via Docker's embedded DNS. Example:
 
 ```bash
 docker network create app-net
@@ -280,29 +280,29 @@ docker run -d \
   --network app-net \
   alpine:3.21 sleep 600
 
-# Từ container caller, tra cứu tên trên mạng app-net
+# From the caller container, resolve names on app-net
 docker exec caller nslookup api-backend
 docker exec caller nslookup internal-api
 ```
 
-Trong ví dụ:
+In this example:
 
-- `api-backend` là tên container do Docker quản lý.
-- `node-a` là hostname mà tiến trình bên trong `api-backend` nhìn thấy.
-- `internal-api` là **network alias** được cấu hình để các container cùng mạng có thể truy vấn.
-- `caller` chỉ cần tên Docker hoặc alias phù hợp trong mạng; ứng dụng không cần biết ID container dài.
+- `api-backend` is the Docker-managed container name.
+- `node-a` is the hostname seen by processes inside `api-backend`.
+- `internal-api` is the **network alias** configured so containers on the same network can query it.
+- `caller` only needs the Docker name or matching alias on the network; the application does not need to know long container IDs.
 
-Mạng bridge mặc định (`bridge`) và mạng bridge **do người dùng tạo** có hành vi phân giải tên khác nhau; không nên suy luận ví dụ service discovery này sẽ hoạt động hệt trên mọi chế độ mạng. Docker có thể cho một container tham gia nhiều mạng và mang alias khác nhau trên từng mạng. Một alias được dùng chung cho nhiều container cũng có thể trả về nhiều địa chỉ; không coi kết quả là ổn định theo thứ tự.
+The default `bridge` network and **user-defined** bridge networks differ in name-resolution behavior; do not assume this service discovery example works identically across every network mode. Docker lets a container join multiple networks with different aliases per network. A shared alias across multiple containers can also return multiple addresses; do not rely on a fixed ordering.
 
-### Hostname không phải một hợp đồng DNS
+### Hostname is not a DNS contract
 
-Nếu có yêu cầu một service gọi API bằng `internal-api`, hãy cấu hình alias hoặc dùng tên service do Compose quản lý. Đừng chỉ đặt `--hostname internal-api` rồi giả định mọi container hoặc client ngoài Docker đều truy cập được bằng tên đó.
+If a service needs to call an API as `internal-api`, configure an alias or use a Compose-managed service name. Never just set `--hostname internal-api` and assume any container or client outside Docker can resolve that name.
 
-Địa chỉ IP container có thể đổi khi tạo lại container. Đối với dịch vụ lâu dài, nên dựa vào **tên service/alias ổn định**, healthcheck, service discovery và cơ chế cân bằng tải phù hợp thay vì ghi cứng IP vào code.
+Container IP addresses can change when containers are recreated. For long-lived services, rely on **stable service names/aliases**, healthchecks, service discovery, and appropriate load balancing rather than hardcoding IPs in code.
 
-## 8. Cấu hình trong Docker Compose
+## 8. Configuration in Docker Compose
 
-Compose quản lý nhiều container theo service và project. Các thuộc tính dưới đây minh họa sự khác biệt giữa hostname, labels và network alias:
+Compose manages multiple containers by service and project. The properties below illustrate the difference among hostname, labels, and network aliases:
 
 ```yaml
 services:
@@ -332,18 +332,18 @@ networks:
   app: {}
 ```
 
-Ý nghĩa của từng thành phần:
+Role of each element:
 
-| Cấu hình | Phạm vi tác dụng |
+| Setting | Scope of effect |
 | --- | --- |
-| `services.api.hostname` | Hostname bên trong container API |
-| `services.api.labels` | Labels trên container được Compose tạo cho service API |
-| `services.api.networks.app.aliases` | Tên `internal-api` có thể phân giải trong mạng `app` tương ứng |
-| `services.worker.command` | Lệnh chính để giữ worker minh họa chạy; không phải thông tin nhận diện |
-| Service name `api` | Tên logic để Compose quản lý và để service khác tìm đến qua DNS trong mạng Compose |
-| `com.docker.compose.project`, `com.docker.compose.service` | Metadata do Compose tự quản lý để liên kết container với project/service |
+| `services.api.hostname` | Hostname inside the API container |
+| `services.api.labels` | Labels on containers Compose creates for the `api` service |
+| `services.api.networks.app.aliases` | `internal-api` name resolvable within the `app` network |
+| `services.worker.command` | Main command keeping the demo worker alive; not an identifier |
+| Service name `api` | Logical name managed by Compose for other services to reach via DNS on Compose networks |
+| `com.docker.compose.project`, `com.docker.compose.service` | Compose-managed metadata linking containers to project/service |
 
-Để chạy trong thư mục chứa `compose.yaml`:
+To run from the directory containing `compose.yaml`:
 
 ```bash
 docker compose config
@@ -355,11 +355,11 @@ docker compose exec worker nslookup internal-api
 docker compose down
 ```
 
-`docker compose config` giúp xem cấu hình Compose đã được hợp nhất và nội suy trước khi tạo container. `docker compose down` dừng/xóa các container và mạng do project tạo theo quy tắc Compose; trong ví dụ không cần volume lâu dài. Chỉ chạy `down` với project thực hành mà bạn quản lý.
+`docker compose config` previews the merged and interpolated Compose configuration before creating containers. `docker compose down` stops and removes containers and networks created by the project per Compose rules; this example requires no persistent volumes. Run `down` only on practice projects you manage.
 
-### Có nên đặt `container_name` trong Compose?
+### Should you set `container_name` in Compose?
 
-Có thể khai báo:
+You can declare:
 
 ```yaml
 services:
@@ -368,17 +368,17 @@ services:
     container_name: my-fixed-api
 ```
 
-Tuy nhiên `container_name` buộc tên đối tượng Docker cố định, dễ xung đột với project khác hoặc phiên chạy cũ, và **hạn chế khả năng scale nhiều bản sao cùng service bằng Compose**. Nếu muốn triển khai nhiều replica của `api`, thường nên bỏ `container_name`, để Compose đặt tên container riêng cho từng bản sao và sử dụng **service name** để kết nối.
+However, `container_name` forces a fixed Docker object name, easily collides with other projects or stale runs, and **prevents scaling multiple replicas of the same service with Compose**. If you want to deploy multiple replicas of `api`, omit `container_name`, let Compose name each replica container, and connect via the **service name**.
 
-`hostname` cũng không nên cố gắng thay service discovery: một service có nhiều container có thể cần tên hostname khác nhau để quan sát, trong khi các client vẫn gọi một tên service logic chung.
+Likewise, `hostname` should not try to replace service discovery: multiple containers of a service may benefit from distinct hostnames for observability, while clients still call one logical service name.
 
-## 9. Thực hành trọn quy trình với Docker CLI
+## 9. End-to-End Practice with Docker CLI
 
-Bài tập này cho thấy container ID, tên, hostname, labels và network alias thay đổi ra sao. Các lệnh dài dùng cú pháp tiếp dòng Bash/sh; với PowerShell có thể gộp thành một dòng hoặc điều chỉnh ký tự tiếp dòng theo PowerShell. Yêu cầu: Docker Engine hoặc Docker Desktop đang chạy, có quyền tạo container/network và có thể tải image `alpine:3.21`.
+This exercise demonstrates how container ID, name, hostname, labels, and network alias behave. Long commands use Bash/sh line continuation; in PowerShell, combine onto a single line or adjust continuation characters for PowerShell. Prerequisites: running Docker Engine or Docker Desktop, permission to create containers/networks, and ability to pull `alpine:3.21`.
 
-Các tên `identity-lab-net`, `identity-api`, `identity-api-renamed` và `identity-client` dành riêng cho bài tập. Trước khi chạy, kiểm tra không có container hay network quan trọng cùng tên.
+The names `identity-lab-net`, `identity-api`, `identity-api-renamed`, and `identity-client` are reserved for this exercise. Before running, verify no critical containers or networks share those names.
 
-### Bước 1 — Tạo mạng và container có danh tính tường minh
+### Step 1 — Create a network and containers with explicit identity
 
 ```bash
 docker network create identity-lab-net
@@ -399,9 +399,9 @@ docker run -d \
   alpine:3.21 sleep 600
 ```
 
-Không dùng `-p` trong bài tập, vì chỉ cần kiểm tra giao tiếp giữa hai container trong cùng mạng. Mỗi container chạy `sleep 600` để tồn tại đủ lâu cho thực hành; nếu hết 600 giây và container đã `exited`, cần tạo lại container thử nghiệm theo nhu cầu.
+`-p` is omitted here because only container-to-container communication on the same network is tested. Each container runs `sleep 600` to stay active long enough for practice; if 600 seconds elapse and a container exits, recreate the test container as needed.
 
-### Bước 2 — Quan sát từng loại thông tin
+### Step 2 — Inspect each type of information
 
 ```bash
 docker ps --filter "name=identity-"
@@ -416,14 +416,14 @@ docker inspect --format '{{json .Config.Labels}}' identity-api
 docker ps --filter "label=com.example.environment=training"
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
-- `docker exec identity-api hostname` in `api-node-01`.
-- Docker inspect cho biết ID đầy đủ, tên `/identity-api` và hostname `api-node-01`.
-- Labels hiển thị ba khóa tự tạo của bài tập (và có thể có image labels đi kèm).
-- Bộ lọc môi trường `training` tìm ra `identity-api`; `identity-client` không có nhãn này do bạn chưa gán.
+- `docker exec identity-api hostname` prints `api-node-01`.
+- `docker inspect` displays the full ID, name `/identity-api`, and hostname `api-node-01`.
+- Labels show the three custom exercise keys (alongside any image labels present).
+- Filtering by environment `training` finds `identity-api`; `identity-client` lacks this label because none was assigned.
 
-### Bước 3 — Phân biệt hostname và tên DNS/alias
+### Step 3 — Distinguish hostname from DNS/alias names
 
 ```bash
 docker exec identity-client nslookup identity-api
@@ -431,13 +431,13 @@ docker exec identity-client nslookup api-endpoint
 docker exec identity-api hostname
 ```
 
-Trên user-defined bridge network, Docker DNS thường phân giải `identity-api` và `api-endpoint` đến địa chỉ container API trong mạng. Trong khi đó hostname nội bộ vẫn là `api-node-01`. Đây là hai cơ chế liên quan nhưng độc lập về mục đích.
+On a user-defined bridge network, Docker DNS typically resolves `identity-api` and `api-endpoint` to the API container's address on that network, while the internal hostname remains `api-node-01`. These are related mechanisms serving independent purposes.
 
-Nếu `nslookup` không sẵn trong image được chọn, dùng một công cụ DNS tương đương trên container client phù hợp. Không thay kết quả bài tập bằng giả định rằng đặt hostname đồng nghĩa đăng ký DNS toàn mạng.
+If `nslookup` is unavailable in a chosen image, use an equivalent DNS tool in an appropriate client container. Never substitute the exercise result with an assumption that setting a hostname automatically registers network-wide DNS.
 
-### Bước 4 — Đổi tên, dừng và chạy lại
+### Step 4 — Rename, stop, and restart
 
-Ghi nhớ ID, sau đó đổi tên:
+Note the ID, then rename:
 
 ```bash
 docker inspect --format '{{.Id}}' identity-api
@@ -452,9 +452,9 @@ docker exec identity-api-renamed hostname
 docker inspect --format '{{json .Config.Labels}}' identity-api-renamed
 ```
 
-Bạn sẽ thấy ID và hostname không đổi, nhãn còn nguyên, chỉ tên quản trị khác trước. Khi cần truy cập qua mạng sau khi đổi tên, phải kiểm tra bản ghi DNS/alias thực tế thay vì dựa vào tên quản trị cũ.
+You will observe that ID and hostname stay unchanged, labels remain intact, and only the administrative name changed. When accessing over the network after renaming, verify actual DNS/alias records rather than assuming the old administrative name still works.
 
-Tiếp tục:
+Continue:
 
 ```bash
 docker stop identity-api-renamed
@@ -465,35 +465,35 @@ docker inspect --format \
   identity-api-renamed
 ```
 
-Sau `stop`/`start`, container vẫn giữ ID, tên, cấu hình hostname và labels. Tên, ID và nhãn chỉ thay đổi theo cơ chế được thiết kế, không tự thay mỗi lần ứng dụng khởi động lại.
+After `stop`/`start`, the container keeps its ID, name, configured hostname, and labels. Name, ID, and labels change only via explicit mechanisms, not automatically on every application restart.
 
-### Bước 5 — Dọn dẹp tài nguyên của bài tập
+### Step 5 — Clean up exercise resources
 
 ```bash
 docker rm -f identity-client identity-api-renamed
 docker network rm identity-lab-net
 ```
 
-Lệnh `rm -f` chỉ nên áp dụng cho **đúng hai container thử nghiệm**. Nếu đã đổi tên khác so với hướng dẫn, hãy xác minh bằng `docker ps -a` và xóa đúng đối tượng; không dùng câu lệnh xóa hàng loạt theo một bộ lọc label trong môi trường có dữ liệu thật.
+`rm -f` should target **only these two test containers**. If you picked different names from the guide, verify with `docker ps -a` and delete only the right objects; never run bulk deletion by label filters in environments holding real data.
 
-## 10. Chẩn đoán khi thông tin nhận diện không đúng như mong đợi
+## 10. Troubleshooting Unexpected Identification Behavior
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xác minh và xử lý |
+| Symptom | Possible cause | How to verify and resolve |
 | --- | --- | --- |
-| `docker run --name ...` báo tên đã tồn tại | Container khác, kể cả container đang `exited`, còn giữ tên | `docker ps -a`; tìm đúng ID, đổi tên hoặc xử lý vòng đời theo quy trình |
-| `docker exec NAME hostname` trả tên khác `NAME` | Container name và hostname là hai thuộc tính độc lập | `docker inspect --format '{{.Config.Hostname}}' NAME` |
-| `docker ps --filter label=...` không thấy container | Filter chọn nhầm Engine, khóa/giá trị sai, container dừng hoặc label không được gán khi tạo | `docker context show`, `docker ps -a`, inspect `.Config.Labels` |
-| Đổi hostname nhưng ứng dụng khác không truy cập được bằng hostname đó | Hostname không tự đăng ký bản ghi DNS trên mọi mạng | Kiểm tra user-defined network, service name và `--network-alias` |
-| Trùng `container_name` khi chạy hai project Compose | Container name có phạm vi duy nhất trên cùng Engine | Để Compose tự đặt tên theo project/service |
-| `docker restart` vẫn báo label cũ | Labels được gắn khi tạo container; restart không cập nhật metadata mới | Cập nhật cấu hình và tạo lại container |
-| Xóa/tạo lại container làm ID thay đổi | Container mới là một object khác | Dùng service identity/labels để nhóm triển khai, ID để theo dõi instance |
-| Container có label `production` nhưng thực tế nằm ở test | Label là metadata do người tạo khai báo | Đối chiếu context, Engine, pipeline và quyền thực tế |
-| Hai Docker Engine cùng có container tên `api` | Tên chỉ duy nhất trong phạm vi từng Engine | Luôn xác nhận Docker context/daemon trước thao tác |
-| Image label được sửa trong Dockerfile nhưng container cũ không đổi | Container cũ không được tự tạo lại sau khi build image mới | Build rồi triển khai container mới theo phiên bản mong muốn |
+| `docker run --name ...` reports name already in use | Another container, including an `exited` one, holds the name | `docker ps -a`; locate exact ID, rename, or manage lifecycle per procedure |
+| `docker exec NAME hostname` returns a name other than `NAME` | Container name and hostname are independent attributes | `docker inspect --format '{{.Config.Hostname}}' NAME` |
+| `docker ps --filter label=...` finds no container | Filter targeting wrong Engine, typo in key/value, stopped container, or label not applied at creation | `docker context show`, `docker ps -a`, inspect `.Config.Labels` |
+| Changed hostname yet other apps cannot connect by that hostname | Hostname does not automatically register DNS records across all networks | Check user-defined network, service name, and `--network-alias` |
+| `container_name` conflict when running two Compose projects | Container names must be unique per Engine | Let Compose auto-name containers by project/service |
+| `docker restart` still shows old labels | Labels are set at container creation; restart does not update metadata | Update configuration and recreate the container |
+| Deleting/recreating a container changes the ID | New container is a separate object | Use service identity/labels to group deployments; use ID to track instances |
+| Container has label `production` yet actually runs in test | Labels are user-declared metadata | Cross-check context, Engine, pipeline, and actual permissions |
+| Two Docker Engines both have a container named `api` | Names are unique only within each Engine | Always confirm Docker context/daemon before taking action |
+| Image label edited in Dockerfile yet old container unchanged | Old container is not automatically recreated after building a new image | Build and deploy a new container from the desired version |
 
-**Ví dụ phân tích:** nếu đội vận hành thấy log ghi `host=api-node-01`, họ chưa thể biết đó là container nào trên toàn hệ thống. Cần bổ sung Engine hoặc cluster, service/project, container ID, thời gian ghi log và metadata phiên bản. Container name/hostname riêng lẻ không đủ để truy vết qua nhiều lần triển khai.
+**Analysis example:** if operators see `host=api-node-01` in a log, they still cannot tell which container produced it system-wide. Add Engine or cluster, service/project, container ID, timestamp, and release metadata. Container name or hostname alone is insufficient to trace across multiple deployments.
 
-### Các lệnh đọc nhanh khi điều tra
+### Quick read commands during investigation
 
 ```bash
 docker context show
@@ -505,44 +505,44 @@ docker inspect --format '{{json .Config.Labels}}' identity-api
 docker inspect --format '{{json .NetworkSettings.Networks}}' identity-api
 ```
 
-Thay `identity-api` bằng **tên hoặc ID container có thật**; các lệnh đọc có thể thất bại nếu container đã bị xóa hoặc tên đã được đổi. `docker inspect` phản ánh metadata và network của object mà daemon quản lý, còn lệnh `hostname` chạy trong container cho thấy giá trị kernel mà tiến trình đang nhìn thấy.
+Replace `identity-api` with an **actual container name or ID**; read commands will fail if the container has already been deleted or renamed. `docker inspect` reflects metadata and network state managed by the daemon, whereas running `hostname` inside the container reveals the kernel value seen by processes.
 
-## 11. Quy ước danh tính và metadata khi vận hành
+## 11. Naming and Metadata Conventions in Operations
 
-Đối với một hệ thống có nhiều ứng dụng, môi trường và pipeline, nên thiết kế một **quy ước đặt tên và gắn labels** trước khi triển khai hàng loạt.
+For systems spanning multiple applications, environments, and pipelines, design a **naming and labeling convention** before scaling deployments.
 
-Ví dụ bộ metadata có thể gồm:
+Example metadata set:
 
-| Thuộc tính | Giá trị minh họa | Giá trị sử dụng |
+| Attribute | Illustrative value | Operational use |
 | --- | --- | --- |
-| `com.example.service` | `orders-api` | Liên kết instance với dịch vụ |
-| `com.example.environment` | `staging` | Phân loại môi trường |
-| `com.example.team` | `platform` | Đơn vị sở hữu |
-| `com.example.release` | `2026.11.30-rc1` | Nhóm theo đợt triển khai |
-| `org.opencontainers.image.revision` | Mã commit phát hành | Truy vết nguồn bản dựng nếu được cấp từ pipeline đáng tin |
-| Container ID | Docker tự cấp | Nhận diện instance chính xác |
-| Hostname | `orders-node-2` | Giá trị ứng dụng hiển thị trong container |
-| Compose service | `api` | Tên logic để các container trong project kết nối |
+| `com.example.service` | `orders-api` | Associates instances with a service |
+| `com.example.environment` | `staging` | Classifies environment |
+| `com.example.team` | `platform` | Owning unit |
+| `com.example.release` | `2026.11.30-rc1` | Groups by rollout batch |
+| `org.opencontainers.image.revision` | Release commit hash | Traces build source when populated by trusted pipeline |
+| Container ID | Assigned by Docker | Exact instance identification |
+| Hostname | `orders-node-2` | Value displayed by apps inside container |
+| Compose service | `api` | Logical name for containers in project to connect |
 
-Những khóa trên chỉ là ví dụ quy ước. Các lựa chọn thực tế cần phù hợp hệ thống logging, registry, CI/CD và cơ chế điều phối đang sử dụng. Không đặt dữ liệu bí mật, token, mật khẩu, khóa riêng hoặc thông tin cá nhân vào labels, hostname hay container name: các trường này có thể xuất hiện trong `docker inspect`, báo cáo vận hành và hệ thống giám sát.
+These keys are illustrative conventions. Real choices must align with your logging stack, registry, CI/CD, and orchestrator. Never place secrets, tokens, passwords, private keys, or personal data in labels, hostnames, or container names: these fields can appear in `docker inspect`, operational reports, and monitoring tools.
 
-Labels có thể giúp tìm đúng nhóm instance, nhưng **không nên dùng nhãn tự khai báo làm bằng chứng tin cậy về quyền truy cập hoặc nguồn gốc image**. Với bảo mật chuỗi cung ứng, hãy đối chiếu image digest, nguồn registry, chữ ký, chứng thực build và chính sách cấp quyền. Với kiểm soát tài nguyên, dùng cgroups và cấu hình `--cpus`, `--memory` hoặc tùy chọn Compose phù hợp; label chỉ mô tả chứ không áp giới hạn.
+Labels help locate groups of instances, yet **self-declared labels must not be treated as trusted proof of access rights or image provenance**. For supply chain security, verify image digests, registry origins, signatures, build provenance attestations, and authorization policies. For resource governance, use cgroups and `--cpus`, `--memory`, or equivalent Compose settings; labels describe rather than enforce limits.
 
-Khi tự động hóa, hạn chế dựa vào tên ngẫu nhiên hoặc ID rút gọn; ưu tiên một tên logic ổn định để định tuyến như Compose service, còn container ID để theo dấu từng instance. Trước khi dừng/xóa, lọc theo nhãn xong vẫn phải đối chiếu **context, danh sách ID và phạm vi ảnh hưởng**.
+In automation, avoid relying on random names or truncated IDs; prefer a stable logical name for routing such as Compose service, and full container IDs for tracking individual instances. Before stopping or removing containers filtered by label, double-check **context, exact ID list, and blast radius**.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Container ID và tên container khác nhau thế nào về cách tạo, khả năng thay đổi và phạm vi duy nhất?
-2. Một image `nginx:alpine` có thể tạo hai container khác nhau về hostname, tên và labels không? Vì sao?
-3. Sau khi `docker rename` một container, những thuộc tính nào dự kiến giữ nguyên?
-4. `--hostname web-01` có tự tạo bản ghi DNS công khai để client bên ngoài Docker tìm thấy container không?
-5. Vì sao tên container và `--network-alias` thường hữu ích hơn IP tĩnh cho các container trên user-defined network?
-6. `docker ps` và `docker ps -a` khác nhau thế nào khi lọc container theo label?
-7. Label được khai báo trong Dockerfile khác label của container ở đâu? Thay Dockerfile LABEL có cập nhật container cũ không?
-8. Vì sao `docker restart` không phải cách sửa một nhãn hoặc image version đã thay trong cấu hình?
-9. Trong Compose, vì sao `container_name` cố định có thể gây khó khăn khi scale service?
-10. Tại sao không được dùng `com.example.environment=production` làm bằng chứng duy nhất rằng container đang chạy trong production?
-11. Nếu ứng dụng ghi hostname vào log, cần thêm thông tin gì để truy vết instance sau nhiều lần triển khai?
-12. Khi thấy lỗi trùng container name, vì sao phải kiểm tra daemon/context trước khi xóa container cũ?
+1. How do container ID and container name differ in creation, mutability, and uniqueness scope?
+2. Can one `nginx:alpine` image produce two containers with different hostnames, names, and labels? Why?
+3. After running `docker rename` on a container, which attributes are expected to remain unchanged?
+4. Does `--hostname web-01` automatically create a public DNS record so clients outside Docker can reach the container?
+5. Why are container names and `--network-alias` usually better than static IPs for containers on user-defined networks?
+6. How do `docker ps` and `docker ps -a` differ when filtering containers by label?
+7. How does a label declared in a Dockerfile differ from a container label? Does changing a Dockerfile `LABEL` update old containers?
+8. Why is `docker restart` not the way to apply an updated label or image version in configuration?
+9. In Compose, why can setting a fixed `container_name` make scaling a service difficult?
+10. Why should `com.example.environment=production` never be used as the sole proof that a container is running in production?
+11. If an application logs its hostname, what additional details should be included to trace instances across deployments?
+12. When encountering a duplicate container name error, why must you verify the daemon/context before deleting the existing container?
 
-**Ghi nhớ:** **container ID** nhận diện đối tượng Docker chính xác; **container name** giúp quản trị; **hostname** là tên mà tiến trình nhìn thấy trong môi trường chạy; **labels** mô tả và phân loại metadata; còn **service name/network alias** giúp các container tìm nhau trên mạng đã cấu hình. Kết hợp đúng các thuộc tính này giúp triển khai nhất quán, quan sát rõ ràng và tránh thao tác nhầm khi vận hành Docker.
+**Key points to remember:** **container ID** identifies the exact Docker object; **container name** supports administration; **hostname** is the name seen by processes at runtime; **labels** describe and classify metadata; and **service name/network alias** lets containers discover one another on configured networks. Combining these attributes properly enables consistent deployments, clear observability, and fewer operational mistakes in Docker.

@@ -1,32 +1,32 @@
-# Ánh xạ DATE, TIME và TIMESTAMP theo ngữ nghĩa dữ liệu
+# Mapping DATE, TIME, and TIMESTAMP by Data Semantics
 
-Khi làm việc với cơ sở dữ liệu quan hệ qua **JDBC**, chọn kiểu ngày giờ không chỉ là chọn cách hiển thị `dd/MM/yyyy` hay `HH:mm:ss`. Kiểu dữ liệu quyết định **thông tin nào được lưu**, thông tin nào bị mất và liệu hai hệ thống ở hai múi giờ có hiểu cùng một giá trị hay không. `PreparedStatement` và `ResultSet` giúp truyền, nhận các giá trị đã có kiểu; phần quan trọng nhất là chọn đúng cặp kiểu **SQL ↔ Java** theo ý nghĩa nghiệp vụ.
+When working with relational databases via **JDBC**, choosing date and time types is not merely about choosing display formats like `dd/MM/yyyy` or `HH:mm:ss`. The data type determines **what information is stored**, what information is lost, and whether two systems in different timezones interpret the same value identically. `PreparedStatement` and `ResultSet` pass and retrieve typed values; the most important part is choosing the right **SQL ↔ Java** type pair according to business meaning.
 
-Trong bài này, ta phân biệt ba kiểu phổ biến `DATE`, `TIME`, `TIMESTAMP`, sử dụng API `java.time` với JDBC 4.2 trở lên và xem khi nào cần đến `TIMESTAMP WITH TIME ZONE` hoặc lưu thêm mã vùng giờ. Các ví dụ dùng `DataSource` để lấy kết nối, câu lệnh SQL tham số hóa và `try-with-resources` để đóng tài nguyên đúng cách.
+In this lesson, we distinguish the three common types `DATE`, `TIME`, and `TIMESTAMP`, use the `java.time` API with JDBC 4.2 and above, and examine when `TIMESTAMP WITH TIME ZONE` or storing an additional timezone identifier is needed. The examples use `DataSource` to obtain connections, parameterized SQL statements, and `try-with-resources` to close resources properly.
 
-## 1. Một giá trị ngày giờ có thể mang những ý nghĩa khác nhau
+## 1. A Date-Time Value Can Carry Different Meanings
 
-Hãy xét bốn thông tin:
+Consider four pieces of information:
 
-- **Ngày sinh** của khách hàng: `2000-04-12`. Ta quan tâm ngày trên lịch, không cần giờ hay múi giờ.
-- **Giờ mở cửa hằng ngày**: `08:30`. Ta quan tâm giờ trên đồng hồ, chưa xác định ngày cụ thể.
-- **Lịch hẹn theo giờ địa phương**: `2026-12-24 09:15` tại Thành phố Hồ Chí Minh. Ta có ngày và giờ, nhưng cần biết vùng giờ của địa điểm để xác định thời điểm toàn cầu.
-- **Thời điểm giao dịch xảy ra**: `2026-12-24T02:15:00Z`. Ta cần xác định một *thời điểm duy nhất* trên dòng thời gian, bất kể người xem ở đâu.
+- A customer's **birth date**: `2000-04-12`. We care about the date on the calendar, with no need for time or timezone.
+- **Daily opening time**: `08:30`. We care about the time on a clock, without specifying a particular date yet.
+- **Appointment in local time**: `2026-12-24 09:15` in Ho Chi Minh City. We have a date and time, but need the location's timezone to determine the global instant.
+- **Instant when a transaction occurred**: `2026-12-24T02:15:00Z`. We need to identify a *unique point* on the timeline, regardless of where the viewer is located.
 
-Không nên ép tất cả các tình huống trên vào `TIMESTAMP`. Làm vậy dễ khiến chương trình tự gán giờ `00:00:00`, phụ thuộc múi giờ mặc định của máy chủ hoặc diễn giải nhầm một giờ địa phương thành một thời điểm tuyệt đối.
+You should not force all of the scenarios above into `TIMESTAMP`. Doing so easily leads the program to attach an artificial `00:00:00` time, depend on the server's default timezone, or misinterpret a local time as an absolute instant.
 
-| Ý nghĩa dữ liệu | Kiểu SQL phù hợp | Kiểu Java nên dùng | Có ngày? | Có giờ? | Tự xác định thời điểm tuyệt đối? |
+| Data meaning | Appropriate SQL type | Recommended Java type | Has date? | Has time? | Uniquely identifies an absolute instant? |
 |---|---|---|---|---|---|
-| Ngày trên lịch, ví dụ ngày sinh | `DATE` | `LocalDate` | Có | Không | Không |
-| Giờ trên đồng hồ, ví dụ giờ mở cửa | `TIME` (không múi giờ) | `LocalTime` | Không | Có | Không |
-| Ngày + giờ địa phương, ví dụ lịch hẹn | `TIMESTAMP` (không múi giờ) | `LocalDateTime` | Có | Có | Không |
-| Thời điểm có thông tin độ lệch UTC | `TIMESTAMP WITH TIME ZONE` nếu hệ CSDL hỗ trợ | `OffsetDateTime` | Có | Có | Có, sau khi quy đổi về `Instant` |
+| Calendar date, e.g., birth date | `DATE` | `LocalDate` | Yes | No | No |
+| Clock time, e.g., opening time | `TIME` (without time zone) | `LocalTime` | No | Yes | No |
+| Local date + time, e.g., appointment | `TIMESTAMP` (without time zone) | `LocalDateTime` | Yes | Yes | No |
+| Instant with UTC offset information | `TIMESTAMP WITH TIME ZONE` if DBMS supports it | `OffsetDateTime` | Yes | Yes | Yes, after converting to `Instant` |
 
-> **Quy tắc cốt lõi:** `LocalDateTime` **không** chứa múi giờ hay độ lệch UTC. Hai giá trị `2026-12-24T09:15` giống hệt nhau ở Hà Nội và Paris chỉ cùng *giờ trên đồng hồ*, không cùng *thời điểm*.
+> **Core rule:** `LocalDateTime` does **not** contain a timezone or UTC offset. Two identical `2026-12-24T09:15` values in Hanoi and Paris only share the same *clock time*, not the same *instant*.
 
-## 2. `DATE` ↔ `LocalDate`: chỉ có ngày trên lịch
+## 2. `DATE` ↔ `LocalDate`: Calendar Date Only
 
-`DATE` phù hợp với ngày sinh, ngày cấp chứng chỉ, ngày hết hạn theo lịch hoặc ngày bắt đầu áp dụng chính sách. Với JDBC 4.2 và driver có hỗ trợ, ánh xạ trực tiếp sang `java.time.LocalDate`:
+`DATE` fits birth dates, certificate issue dates, calendar expiration dates, or policy effective dates. With JDBC 4.2 and a supporting driver, it maps directly to `java.time.LocalDate`:
 
 ```java
 import java.time.LocalDate;
@@ -35,16 +35,16 @@ import java.sql.ResultSet;
 
 LocalDate birthday = LocalDate.of(2000, 4, 12);
 
-// Ghi vào cột DATE:
+// Write to a DATE column:
 ps.setObject(1, birthday);
 
-// Đọc từ cột DATE:
+// Read from a DATE column:
 LocalDate savedBirthday = rs.getObject("birthday", LocalDate.class);
 ```
 
-`LocalDate` không có giờ, độ lệch UTC hay `ZoneId`. Do đó, không có lý do nghiệp vụ để chuyển ngày sinh thành `Instant` hoặc cộng/trừ giờ khi người dùng thay đổi múi giờ. Nếu giao diện cần hiển thị `12/04/2000`, hãy định dạng **sau khi đọc**, chẳng hạn bằng `DateTimeFormatter`; định dạng hiển thị không quyết định kiểu cột hay cách bind tham số JDBC.
+`LocalDate` has no time of day, UTC offset, or `ZoneId`. Consequently, there is no business reason to convert a birth date to an `Instant` or add/subtract hours when a user changes timezones. If the UI needs to display `12/04/2000`, format it **after reading**, for example using `DateTimeFormatter`; display formatting does not dictate the column type or how JDBC binds parameters.
 
-Trong SQL, ví dụ:
+In SQL, for example:
 
 ```sql
 CREATE TABLE customer (
@@ -53,33 +53,33 @@ CREATE TABLE customer (
 );
 ```
 
-Đừng dùng `TIMESTAMP` cho ngày sinh rồi lưu `00:00:00`: giá trị giả định đó có thể bị chuyển ngày khi một hệ thống khác diễn giải nó theo múi giờ riêng.
+Do not use `TIMESTAMP` for a birth date and store `00:00:00`: that assumed value can shift to another day when another system interprets it in its own timezone.
 
-## 3. `TIME` ↔ `LocalTime`: giờ trong một ngày
+## 3. `TIME` ↔ `LocalTime`: Time Within a Day
 
-`TIME` không có thông tin ngày, phù hợp với giờ mở cửa, giờ bắt đầu ca trực cố định hoặc mốc giờ lặp lại hằng ngày. JDBC 4.2 ánh xạ kiểu `TIME` không múi giờ với `LocalTime`:
+`TIME` has no date information and suits opening hours, fixed shift start times, or daily recurring clock times. JDBC 4.2 maps `TIME` without time zone to `LocalTime`:
 
 ```java
 import java.time.LocalTime;
 
 LocalTime openingTime = LocalTime.of(8, 30);
-ps.setObject(1, openingTime); // Cột TIME
+ps.setObject(1, openingTime); // TIME column
 
 LocalTime savedOpeningTime = rs.getObject("opening_time", LocalTime.class);
 ```
 
-`08:30` tự nó chưa nói được đó là `08:30` ở Việt Nam hay ở châu Âu. Nếu lịch mở cửa thuộc một chi nhánh cụ thể, vùng giờ thường nằm ở dữ liệu của **chi nhánh**, không nằm trong `LocalTime`.
+`08:30` on its own does not state whether it is `08:30` in Vietnam or in Europe. If an opening schedule belongs to a specific branch, the timezone usually resides in the **branch** data, not inside `LocalTime`.
 
-Hai điểm dễ bỏ sót:
+Two easily overlooked details:
 
-1. Khoảng giờ `22:00–02:00` **đi qua nửa đêm**. Chỉ so sánh `endTime.isAfter(startTime)` sẽ cho kết quả sai nếu nghiệp vụ cho phép ca làm qua ngày.
-2. `TIME` biểu diễn *giờ trong ngày*, không phải độ dài. Một thời lượng `90 phút` nên dùng `Duration` trong Java và chọn cách lưu phù hợp như số giây/phút; không lưu nó như `TIME '01:30:00'`.
+1. A time window like `22:00–02:00` **crosses midnight**. Simply comparing `endTime.isAfter(startTime)` yields the wrong result if business rules allow overnight shifts.
+2. `TIME` represents *time of day*, not duration. A duration of `90 minutes` should use `Duration` in Java and be stored appropriately as seconds or minutes; do not store it as `TIME '01:30:00'`.
 
-Một số CSDL có `TIME WITH TIME ZONE`, nhưng mức hỗ trợ và ý nghĩa giữa các hệ quản trị khác nhau. Đừng mặc định mọi cột `TIME` đều giữ hoặc tự áp dụng múi giờ.
+Some databases have `TIME WITH TIME ZONE`, but support levels and semantics vary across DBMSs. Do not assume every `TIME` column preserves or automatically applies a timezone.
 
-## 4. `TIMESTAMP` ↔ `LocalDateTime`: ngày và giờ **không có múi giờ**
+## 4. `TIMESTAMP` ↔ `LocalDateTime`: Date and Time **Without Time Zone**
 
-`TIMESTAMP` theo nghĩa SQL thông thường (*timestamp without time zone*) lưu ngày + giờ, ví dụ `2026-12-24 09:15:00`. Trong Java, kiểu tương ứng là `LocalDateTime`:
+`TIMESTAMP` in the standard SQL sense (*timestamp without time zone*) stores date + time, such as `2026-12-24 09:15:00`. In Java, the corresponding type is `LocalDateTime`:
 
 ```java
 import java.time.LocalDateTime;
@@ -87,19 +87,19 @@ import java.time.LocalDateTime;
 LocalDateTime appointmentLocal =
         LocalDateTime.of(2026, 12, 24, 9, 15);
 
-ps.setObject(1, appointmentLocal); // Cột TIMESTAMP không múi giờ
+ps.setObject(1, appointmentLocal); // TIMESTAMP column without time zone
 
 LocalDateTime savedLocal =
         rs.getObject("appointment_local", LocalDateTime.class);
 ```
 
-Kiểu này phù hợp khi nghiệp vụ định nghĩa ngày giờ theo *đồng hồ tại một địa điểm*: lịch học lúc 09:15 tại văn phòng, giờ hẹn của cơ sở dịch vụ, giờ bắt đầu một chương trình truyền hình theo địa phương. Tuy nhiên, nếu cần đổi sang một `Instant`, phải biết vùng giờ của địa điểm đó và quy tắc xử lý thời gian chuyển mùa nếu có.
+This type is suitable when business logic defines date and time by a *clock at a location*: class schedules at 09:15 at an office, service center appointments, or local broadcast start times for a TV program. However, if you need to convert it to an `Instant`, you must know that location's timezone and any seasonal transition rules if applicable.
 
-Chỉ có `LocalDateTime` thì không thể biết `2026-12-24 09:15` tương ứng UTC mấy giờ. `LocalDateTime.now()` cũng chỉ trả về giờ địa phương của môi trường đang chạy, không có thông tin vùng giờ được giữ lại trong đối tượng.
+With only `LocalDateTime`, you cannot know what UTC time `2026-12-24 09:15` corresponds to. `LocalDateTime.now()` also only returns the local time of the running environment, with no timezone information retained in the object.
 
-### Ví dụ JDBC hoàn chỉnh: lưu và đọc đúng ba kiểu
+### Complete JDBC Example: Storing and Reading All Three Types Properly
 
-Giả sử hệ thống JDBC quản lý ngày phục vụ, giờ mở cửa và lịch hẹn tại một chi nhánh. Với SQL được CSDL hỗ trợ:
+Suppose a JDBC system manages service dates, opening times, and appointments at a branch. Using SQL supported by the DBMS:
 
 ```sql
 CREATE TABLE service_schedule (
@@ -111,9 +111,9 @@ CREATE TABLE service_schedule (
 );
 ```
 
-`zone_id` giữ **mã vùng giờ IANA** của chi nhánh, ví dụ `Asia/Ho_Chi_Minh`. Đây là dữ liệu riêng, vì cột `TIMESTAMP` không tự chứa mã vùng giờ.
+`zone_id` holds the branch's **IANA timezone ID**, such as `Asia/Ho_Chi_Minh`. This is separate data because a `TIMESTAMP` column does not inherently carry a timezone ID.
 
-Đoạn Java sau giả định ứng dụng đã cấu hình `javax.sql.DataSource dataSource`. Việc sử dụng tham số `?` giúp JDBC bind giá trị theo kiểu, không phải tự ghép chuỗi hoặc tự định dạng ngày giờ để tạo SQL:
+The following Java code assumes the application has already configured `javax.sql.DataSource dataSource`. Using `?` placeholders allows JDBC to bind values by type rather than concatenating strings or manually formatting dates/times to build SQL:
 
 ```java
 import javax.sql.DataSource;
@@ -126,7 +126,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 
-// dataSource do tầng cấu hình ứng dụng cung cấp.
+// dataSource is provided by the application configuration layer.
 LocalDate serviceDay = LocalDate.of(2026, 12, 24);
 LocalTime openingTime = LocalTime.of(8, 30);
 LocalDateTime appointmentLocal =
@@ -143,7 +143,7 @@ try (Connection connection = dataSource.getConnection();
     ps.setObject(2, serviceDay);       // DATE -> LocalDate
     ps.setObject(3, openingTime);      // TIME -> LocalTime
     ps.setObject(4, appointmentLocal); // TIMESTAMP -> LocalDateTime
-    ps.setString(5, zoneId);          // Vùng giờ lưu riêng
+    ps.setString(5, zoneId);          // Timezone stored separately
     ps.executeUpdate();
 }
 
@@ -162,22 +162,22 @@ try (Connection connection = dataSource.getConnection();
                     rs.getObject("appointment_local", LocalDateTime.class);
             ZoneId zone = ZoneId.of(rs.getString("zone_id"));
 
-            System.out.println("Ngày phục vụ: " + day);
-            System.out.println("Mở cửa: " + opens);
-            System.out.println("Lịch hẹn: " + local + " tại " + zone);
+            System.out.println("Service day: " + day);
+            System.out.println("Opening time: " + opens);
+            System.out.println("Appointment: " + local + " at " + zone);
         }
     }
 }
 ```
 
-Với JDBC, truy vấn và thời điểm commit là vấn đề riêng. Nếu ghi nhiều bảng cần thành công hoặc thất bại cùng nhau, dùng transaction qua `Connection`; việc chọn đúng kiểu ngày giờ không thay thế quản lý transaction.
+With JDBC, querying and commit timing are separate concerns. If writes across multiple tables must succeed or fail together, use transactions via `Connection`; choosing the right date-time types does not replace transaction management.
 
-## 5. Khi dữ liệu biểu diễn một *thời điểm*, dùng gì?
+## 5. When Data Represents an *Instant*, What Should You Use?
 
-Một sự kiện như "thanh toán được xác nhận" cần được sắp xếp và so sánh trên cùng một dòng thời gian. Trong Java, `Instant` thể hiện chính xác nhu cầu này. Khi CSDL và driver hỗ trợ `TIMESTAMP WITH TIME ZONE`, JDBC 4.2 chuẩn hóa ánh xạ với `OffsetDateTime`:
+An event such as "payment confirmed" needs to be ordered and compared on a single timeline. In Java, `Instant` expresses this requirement precisely. When the DBMS and driver support `TIMESTAMP WITH TIME ZONE`, JDBC 4.2 standardizes mapping with `OffsetDateTime`:
 
 ```sql
--- Cú pháp và cách lưu thực tế cần kiểm tra theo hệ quản trị CSDL.
+-- Actual syntax and storage behavior must be verified against the DBMS.
 CREATE TABLE audit_event (
     id BIGINT PRIMARY KEY,
     occurred_at TIMESTAMP WITH TIME ZONE NOT NULL
@@ -192,22 +192,22 @@ import java.time.ZoneOffset;
 Instant occurredAt = Instant.now();
 OffsetDateTime utcValue = occurredAt.atOffset(ZoneOffset.UTC);
 
-// PreparedStatement của câu INSERT, cột đích là TIMESTAMP WITH TIME ZONE:
+// PreparedStatement for INSERT, target column is TIMESTAMP WITH TIME ZONE:
 ps.setObject(1, utcValue);
 
-// ResultSet của câu SELECT:
+// ResultSet for SELECT:
 OffsetDateTime dbValue =
         rs.getObject("occurred_at", OffsetDateTime.class);
 Instant sameInstant = dbValue.toInstant();
 ```
 
-`OffsetDateTime` chứa độ lệch với UTC (ví dụ `+07:00`), đủ để suy ra một `Instant`. Nhưng **độ lệch UTC không phải vùng giờ**: `+07:00` không mang toàn bộ quy tắc lịch sử hoặc chuyển giờ của `Asia/Ho_Chi_Minh`. Nhiều CSDL chỉ lưu một thời điểm đã chuẩn hóa và có thể trả về độ lệch khác độ lệch ban đầu; đừng giả định cột `TIMESTAMP WITH TIME ZONE` giữ nguyên offset hoặc tên vùng giờ mà người dùng nhập.
+`OffsetDateTime` contains a UTC offset (for example `+07:00`), which is enough to derive an `Instant`. However, **a UTC offset is not a timezone region**: `+07:00` does not carry all historical or transition rules of `Asia/Ho_Chi_Minh`. Many DBMSs store only a normalized instant and may return a different offset than the original one; do not assume a `TIMESTAMP WITH TIME ZONE` column preserves the user-entered offset or timezone name.
 
-Nếu nghiệp vụ cần biết *người dùng đã chọn vùng giờ nào*, lưu thêm cột `zone_id` như `Europe/Paris` hay `Asia/Ho_Chi_Minh`. Với lịch hẹn tương lai, thường cần lưu cả `LocalDateTime` dự kiến và `ZoneId` để quy tắc giờ địa phương vẫn rõ ràng. Khi cần phát thông báo hoặc thực thi tại một thời điểm cụ thể, ứng dụng giải quyết cặp này thành `Instant` theo chính sách nghiệp vụ.
+If business logic needs to know *which timezone the user chose*, store an additional `zone_id` column such as `Europe/Paris` or `Asia/Ho_Chi_Minh`. For future appointments, you typically need to store both the intended `LocalDateTime` and the `ZoneId` so local clock rules remain clear. When a notification needs to be sent or an action executed at a specific moment, the application resolves that pair to an `Instant` according to business policy.
 
-### Chuyển giờ địa phương thành thời điểm thực tế
+### Converting Local Time to an Actual Instant
 
-Trong vùng có đổi giờ mùa hè (DST), cùng một `LocalDateTime` có thể không tồn tại hoặc xảy ra hai lần. Có thể kiểm tra trước khi quy đổi:
+In regions with daylight saving time (DST), the same `LocalDateTime` may not exist or may occur twice. You can check before converting:
 
 ```java
 import java.time.Instant;
@@ -222,43 +222,43 @@ List<ZoneOffset> validOffsets =
         branchZone.getRules().getValidOffsets(chosenLocal);
 
 if (validOffsets.isEmpty()) {
-    throw new IllegalArgumentException("Giờ địa phương không tồn tại do DST");
+    throw new IllegalArgumentException("Local time does not exist due to DST");
 }
 if (validOffsets.size() > 1) {
-    throw new IllegalArgumentException("Giờ địa phương bị lặp: phải chọn offset");
+    throw new IllegalArgumentException("Local time is repeated: must select offset");
 }
 
 Instant appointmentInstant =
         chosenLocal.atOffset(validOffsets.get(0)).toInstant();
 ```
 
-Quy tắc kiểm tra này cố ý từ chối các giờ không rõ ràng. Ứng dụng thực tế có thể cho người dùng chọn một trong hai độ lệch khi giờ bị lặp, hoặc đề xuất giờ khác khi giờ không tồn tại. `LocalDateTime.atZone(zone)` có quy tắc tự giải quyết trường hợp DST; chỉ nên dùng mặc định đó nếu chính sách nghiệp vụ chấp nhận.
+This validation rule intentionally rejects ambiguous times. A real application may let the user choose one of the two offsets when the time repeats, or suggest another time when the time does not exist. `LocalDateTime.atZone(zone)` has a built-in rule to resolve DST cases automatically; use that default only if business policy accepts it.
 
-## 6. Hỗ trợ của từng CSDL và driver JDBC
+## 6. Support Across Databases and JDBC Drivers
 
-Tên cột giống nhau không đảm bảo các hệ quản trị có cùng hành vi:
+Identical column names do not guarantee identical behavior across DBMSs:
 
-| Hệ quản trị / loại cột | Điểm cần lưu ý |
+| DBMS / column type | Points to note |
 |---|---|
-| PostgreSQL `DATE`, `TIME`, `TIMESTAMP WITHOUT TIME ZONE` | Phân biệt rõ ngày, giờ và ngày-giờ địa phương; bộ kiểu `LocalDate`, `LocalTime`, `LocalDateTime` tương ứng về ngữ nghĩa. |
-| PostgreSQL `TIMESTAMP WITH TIME ZONE` (`timestamptz`) | Lưu một thời điểm, không giữ nguyên tên múi giờ đã nhập; hiển thị giá trị chịu ảnh hưởng của thiết lập múi giờ phiên. |
-| MySQL `DATETIME` | Lưu giá trị ngày-giờ địa phương, thường phù hợp với ngữ nghĩa `LocalDateTime` hơn `Instant`. |
-| MySQL `TIMESTAMP` | Có cơ chế chuyển đổi dựa trên múi giờ phiên khi ghi/đọc; không nên mặc định xem như `TIMESTAMP` không múi giờ của mọi hệ quản trị. |
-| Các driver JDBC khác | Không phải driver nào cũng hỗ trợ đầy đủ `setObject(java.time...)` và `getObject(..., Class<T>)`, hoặc cùng độ chính xác phần giây. |
+| PostgreSQL `DATE`, `TIME`, `TIMESTAMP WITHOUT TIME ZONE` | Clearly separates date, time, and local date-time; `LocalDate`, `LocalTime`, and `LocalDateTime` match semantically. |
+| PostgreSQL `TIMESTAMP WITH TIME ZONE` (`timestamptz`) | Stores an instant, does not retain the input timezone name; displayed values depend on the session timezone setting. |
+| MySQL `DATETIME` | Stores local date-time values, generally matching `LocalDateTime` semantics rather than `Instant`. |
+| MySQL `TIMESTAMP` | Converts based on the session timezone on write/read; should not be assumed equivalent to a timezone-less `TIMESTAMP` in every DBMS. |
+| Other JDBC drivers | Not every driver fully supports `setObject(java.time...)` and `getObject(..., Class<T>)`, or the same fractional-second precision. |
 
-Các ví dụ SQL trong bài minh họa kiểu chuẩn và không bảo đảm chạy nguyên xi trên mọi hệ CSDL. Khi chọn driver, hãy kiểm tra phiên bản JDBC, kiểu SQL cụ thể, vùng giờ phiên và hành vi chuyển đổi được tài liệu của hệ quản trị xác nhận. Đặc biệt cần xác minh nếu dùng kiểu có chữ `TIMESTAMP` vì tên này có thể đại diện hai ngữ nghĩa khác nhau giữa các hệ.
+The SQL examples in this article illustrate standard types and are not guaranteed to run verbatim on every DBMS. When choosing a driver, verify the JDBC version, exact SQL types, session timezone, and conversion behavior documented by the vendor. In particular, verify any type named `TIMESTAMP` because that name can represent two different semantics across systems.
 
-## 7. API cũ `java.sql.Date`, `Time`, `Timestamp` và các vấn đề dễ gặp
+## 7. Legacy `java.sql.Date`, `Time`, `Timestamp` APIs and Common Pitfalls
 
-Trước JDBC 4.2, chương trình thường sử dụng các lớp `java.sql.*`:
+Before JDBC 4.2, programs commonly used the `java.sql.*` classes:
 
-| Cột SQL | Kiểu cũ | Cách chuyển đổi rõ ràng với `java.time` |
+| SQL Column | Legacy Type | Explicit Conversion with `java.time` |
 |---|---|---|
 | `DATE` | `java.sql.Date` | `Date.valueOf(localDate)`; `sqlDate.toLocalDate()` |
 | `TIME` | `java.sql.Time` | `Time.valueOf(localTime)`; `sqlTime.toLocalTime()` |
 | `TIMESTAMP` | `java.sql.Timestamp` | `Timestamp.valueOf(localDateTime)`; `sqlTimestamp.toLocalDateTime()` |
 
-Ví dụ với driver chưa hỗ trợ ánh xạ `LocalDate` trực tiếp:
+Example with a driver that does not yet support direct `LocalDate` mapping:
 
 ```java
 LocalDate date = LocalDate.of(2026, 12, 24);
@@ -268,13 +268,13 @@ java.sql.Date fromDb = rs.getDate("service_day");
 LocalDate restored = (fromDb == null) ? null : fromDb.toLocalDate();
 ```
 
-Các API cũ có di sản biểu diễn dựa trên mili giây và có thể liên quan đến múi giờ mặc định hoặc cách driver chuyển đổi. `java.sql.Time` còn không phải lựa chọn phù hợp nếu cần bảo toàn phần giây lẻ độ chính xác cao. Vì vậy, với driver hỗ trợ chuẩn JDBC 4.2, nên bind/đọc bằng `java.time` và kiểm tra thực tế khả năng *round-trip* của CSDL.
+The legacy APIs carry millisecond-based representations and can involve the default timezone or driver-specific conversion behavior. `java.sql.Time` is also unsuitable if high-precision fractional seconds must be preserved. Therefore, with drivers supporting JDBC 4.2, bind and read using `java.time` and test actual database *round-trip* behavior.
 
-Khi gặp API `setTimestamp(..., Calendar)` hay `getTimestamp(..., Calendar)`, hãy hiểu rằng `Calendar` chỉ cung cấp ngữ cảnh múi giờ cho một số phép chuyển đổi cũ; nó **không biến** một cột `TIMESTAMP` không múi giờ thành kiểu dữ liệu chứa `ZoneId`.
+When encountering `setTimestamp(..., Calendar)` or `getTimestamp(..., Calendar)`, understand that `Calendar` only provides timezone context for certain legacy conversions; it does **not turn** a timezone-less `TIMESTAMP` column into a data type containing a `ZoneId`.
 
-### Giá trị `NULL`
+### `NULL` Values
 
-`ResultSet.getObject("service_day", LocalDate.class)` trả về `null` nếu ô SQL là `NULL`. Khi bind một giá trị null có kiểu xác định, có thể dùng:
+`ResultSet.getObject("service_day", LocalDate.class)` returns `null` if the SQL cell is `NULL`. When binding a typed null value, you can use:
 
 ```java
 import java.sql.Types;
@@ -284,13 +284,13 @@ ps.setNull(2, Types.TIME);
 ps.setNull(3, Types.TIMESTAMP);
 ```
 
-Các cột `NOT NULL` trong ví dụ `service_schedule` đòi hỏi giá trị không null. Việc kiểm soát `NULL` là quyết định của schema và nghiệp vụ; đừng tự thay bằng ngày `1970-01-01` hoặc giờ `00:00` nếu chúng không thực sự có nghĩa.
+The `NOT NULL` columns in the `service_schedule` example require non-null values. Controlling `NULL` is a schema and business decision; do not substitute `1970-01-01` or `00:00` if they have no real meaning.
 
-## 8. Độ chính xác, truy vấn và tính nhất quán
+## 8. Precision, Queries, and Consistency
 
-`LocalTime` và `LocalDateTime` có thể chứa nanosecond, nhưng cột SQL và driver có thể chỉ giữ đến độ chính xác giây hoặc một số chữ số thập phân. Ví dụ một giá trị có đuôi `.123456789` có thể bị làm tròn hoặc cắt khi đi qua cột `TIMESTAMP(3)` chỉ lưu mili giây. Cú pháp xác định độ chính xác như `TIME(p)` và `TIMESTAMP(p)` còn phụ thuộc hệ quản trị.
+`LocalTime` and `LocalDateTime` can hold nanoseconds, whereas SQL columns and drivers may only keep seconds or a certain number of decimal places. For example, a value ending in `.123456789` can be rounded or truncated when passing through a `TIMESTAMP(3)` column that only stores milliseconds. Precision syntax such as `TIME(p)` and `TIMESTAMP(p)` also depends on the DBMS.
 
-Khi lọc theo khoảng thời gian, ưu tiên khoảng **nửa mở** `[start, end)` để tránh phải tự dựng thời điểm cuối ngày với phần giây tối đa:
+When filtering by a time range, prefer a **half-open** interval `[start, end)` to avoid manually constructing an end-of-day timestamp with maximum fractional seconds:
 
 ```java
 LocalDate day = LocalDate.of(2026, 12, 24);
@@ -312,57 +312,57 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đoạn truy vấn này lọc theo **ngày địa phương được lưu trong cột `appointment_local`**. Nếu cột chứa *thời điểm tuyệt đối*, phải xác định ngày theo vùng giờ cần báo cáo, rồi chuyển **cả hai ranh giới ngày** thành các `Instant` tương ứng trước khi truy vấn; không mặc định mỗi ngày tại mọi vùng giờ đều có đúng 24 giờ vì DST.
+This query filters by the **local date stored in the `appointment_local` column**. If the column holds an *absolute instant*, you must determine the date in the reporting timezone and then convert **both day boundaries** into their corresponding `Instant` values before querying; do not assume every day in every timezone has exactly 24 hours because of DST.
 
-Khi cần tái hiện lỗi chênh ngày hoặc lệch giờ, hãy kiểm tra đồng thời: `ZoneId.systemDefault()` của JVM, múi giờ phiên kết nối CSDL, kiểu cột thực tế, phiên bản driver và quy tắc chuyển đổi được driver áp dụng. Không nên sửa bằng cách cộng cố định `7 giờ` trong ứng dụng: một độ lệch UTC không thay thế được `ZoneId`, đặc biệt ở vùng có lịch sử đổi giờ.
+When reproducing a date-shift or hour-shift bug, check simultaneously: the JVM's `ZoneId.systemDefault()`, the DB connection's session timezone, the actual column type, the driver version, and the conversion rules applied by the driver. Do not fix it by hardcoding `+ 7 hours` in the application: a UTC offset cannot replace a `ZoneId`, especially in regions with historical timezone changes.
 
-## 9. Lỗi phổ biến và cách tránh
+## 9. Common Mistakes and How to Avoid Them
 
-| Cách làm có vấn đề | Vì sao sai hoặc rủi ro | Cách xử lý |
+| Problematic Approach | Why It Is Wrong or Risky | How to Handle |
 |---|---|---|
-| Lưu ngày sinh vào `TIMESTAMP` | Tạo giờ giả, dễ chuyển ngày nếu bị hiểu theo vùng giờ khác. | `DATE` ↔ `LocalDate`. |
-| Dùng `TIME` để lưu thời lượng | Giờ trên đồng hồ khác độ dài thời gian. | `Duration` ở Java; lưu số giây/phút hoặc kiểu duration được hỗ trợ. |
-| Xem `LocalDateTime` là thời điểm UTC | Không có offset hay vùng giờ, không xác định được `Instant`. | Lưu thêm `ZoneId` cho giờ địa phương, hoặc dùng kiểu lưu thời điểm. |
-| Dùng `TIMESTAMP WITH TIME ZONE` và trông chờ giữ tên vùng `Asia/Ho_Chi_Minh` | Kiểu này có thể chỉ lưu thời điểm đã chuẩn hóa. | Cần tên vùng thì lưu `zone_id` riêng. |
-| Nối chuỗi SQL như `... VALUES ('" + date + "')` | Phụ thuộc định dạng literal, dễ lỗi và không dùng được bind tham số an toàn. | `PreparedStatement#setObject(...)`. |
-| Đổi ngày giờ sang `String` rồi parse lại tại mỗi tầng | Dễ phụ thuộc locale/định dạng và vô tình mất phần giây. | Giữ `LocalDate`, `LocalTime`, `LocalDateTime` hoặc `OffsetDateTime` xuyên qua tầng truy cập dữ liệu. |
-| Giả định tất cả driver có cùng hành vi `TIMESTAMP` | CSDL có quy tắc múi giờ và precision khác nhau. | Test với đúng driver, schema, cấu hình phiên trong môi trường triển khai. |
+| Storing birth date in `TIMESTAMP` | Creates a fake time of day; can shift dates if interpreted in another timezone. | `DATE` ↔ `LocalDate`. |
+| Using `TIME` to store a duration | Clock time differs from elapsed duration. | `Duration` in Java; store seconds/minutes or a supported duration type. |
+| Treating `LocalDateTime` as a UTC instant | Has no offset or timezone; cannot determine an `Instant`. | Store `ZoneId` alongside local time, or use a column type that stores instants. |
+| Using `TIMESTAMP WITH TIME ZONE` and expecting `Asia/Ho_Chi_Minh` to be preserved | This type may only store a normalized instant. | Store `zone_id` separately if the region name is needed. |
+| Concatenating SQL strings like `... VALUES ('" + date + "')` | Depends on literal formatting, error-prone, and bypasses safe parameter binding. | `PreparedStatement#setObject(...)`. |
+| Converting date-time to `String` and re-parsing at every layer | Locale/format dependent and can accidentally lose fractional seconds. | Keep `LocalDate`, `LocalTime`, `LocalDateTime`, or `OffsetDateTime` through the data access layer. |
+| Assuming all drivers have the same `TIMESTAMP` behavior | DBMSs have different timezone rules and precisions. | Test with the exact driver, schema, and session configuration in the deployment environment. |
 
-## 10. Thực hành kiểm chứng với JDBC
+## 10. Verification Practice with JDBC
 
-Khi xây dựng repository/DAO, hãy kiểm tra thực tế một chu trình **ghi → đọc → so sánh** trên đúng CSDL sẽ dùng. Nên chọn dữ liệu thử phản ánh ý nghĩa nghiệp vụ thay vì chỉ thử `now()`:
+When building a repository/DAO, actually test a **write → read → compare** cycle on the target database. Choose test data that reflects business semantics rather than testing only `now()`:
 
-1. **`DATE`:** ngày thường và ngày nhuận như `2024-02-29`; đọc lại bằng `LocalDate` phải giữ nguyên ngày, kể cả khi môi trường ứng dụng chạy ở múi giờ khác.
-2. **`TIME`:** giờ `00:00`, `23:59:59` và giờ có phần giây lẻ nếu schema hỗ trợ; xác định rõ precision mong đợi.
-3. **`TIMESTAMP`:** `2026-12-24T09:15` phải được đọc lại đúng giờ địa phương đã lưu, không tự trừ/cộng độ lệch UTC.
-4. **Thời điểm tuyệt đối:** cùng `Instant` ghi với những offset khác nhau, nếu hệ CSDL lưu *instant* thì so sánh theo `toInstant()` thay vì so sánh chuỗi hoặc mong offset nguyên bản.
-5. **DST:** với chi nhánh dùng vùng giờ có thay đổi giờ mùa hè, thử một giờ bị lặp và một giờ không tồn tại, rồi kiểm tra ứng dụng xử lý đúng chính sách.
-6. **`NULL` và phần giây:** xác nhận quy tắc xử lý thiếu dữ liệu, làm tròn và cắt precision của driver/schema.
+1. **`DATE`:** normal dates and leap dates like `2024-02-29`; reading back as `LocalDate` must keep the exact date even when the application runs in a different timezone.
+2. **`TIME`:** `00:00`, `23:59:59`, and times with fractional seconds if the schema supports them; clearly specify expected precision.
+3. **`TIMESTAMP`:** `2026-12-24T09:15` must be read back as the exact stored local time, without adding or subtracting a UTC offset.
+4. **Absolute instants:** the same `Instant` written with different offsets—if the DBMS stores an *instant*, compare via `toInstant()` rather than comparing strings or expecting the original offset verbatim.
+5. **DST:** for branches using timezones with daylight saving transitions, test one repeated hour and one nonexistent hour, and verify the application enforces the proper policy.
+6. **`NULL` and fractional seconds:** verify missing-data handling, rounding, and precision truncation by the driver/schema.
 
-Khi cần kiểm tra một lớp chuyển đổi cụ thể, có thể phát biểu tiêu chí bằng Java:
+When verifying a specific mapper, you can express the assertion in Java:
 
 ```java
 LocalDate expectedDate = LocalDate.of(2024, 2, 29);
-// Sau khi INSERT rồi SELECT qua đúng JDBC driver:
+// After INSERT then SELECT through the target JDBC driver:
 LocalDate actualDate = rs.getObject("service_day", LocalDate.class);
 if (!expectedDate.equals(actualDate)) {
-    throw new AssertionError("DATE không round-trip đúng");
+    throw new AssertionError("DATE did not round-trip accurately");
 }
 ```
 
-Đây là mảnh kiểm chứng đặt bên trong một `ResultSet` đã được mở và trỏ đến bản ghi thử; nó không thay cho một bài test tích hợp đầy đủ.
+This is a verification snippet placed inside an open `ResultSet` positioned on a test row; it does not replace a full integration test.
 
-## 11. Chọn kiểu trước khi viết SQL
+## 11. Choose the Type Before Writing SQL
 
-Đặt câu hỏi **"Giá trị này là ngày, giờ trên đồng hồ, lịch hẹn địa phương hay một thời điểm tuyệt đối?"** trước khi chọn kiểu cột:
+Ask **"Is this value a date, a clock time, a local appointment, or an absolute instant?"** before picking the column type:
 
 ```text
-Chỉ là ngày trên lịch?             -> DATE                  -> LocalDate
-Chỉ là giờ trong một ngày?         -> TIME                  -> LocalTime
-Ngày + giờ theo đồng hồ địa phương?-> TIMESTAMP             -> LocalDateTime
-    Cần biết địa điểm/múi giờ?     -> Lưu thêm zone_id       -> ZoneId
-Một thời điểm duy nhất?            -> Kiểu SQL lưu instant  -> OffsetDateTime / Instant
-    Có TIMESTAMP WITH TIME ZONE?   -> Dùng sau khi xác minh hành vi driver
+Calendar date only?                -> DATE                  -> LocalDate
+Time of day only?                  -> TIME                  -> LocalTime
+Date + time on local clock?        -> TIMESTAMP             -> LocalDateTime
+    Need location/timezone?        -> Store zone_id too     -> ZoneId
+Single point in time?              -> SQL instant-type      -> OffsetDateTime / Instant
+    Have TIMESTAMP WITH TIME ZONE? -> Use after verifying driver behavior
 ```
 
-Trong JDBC, `setObject()` và `getObject(..., Class<T>)` giúp giữ ý nghĩa của kiểu `java.time` rõ ràng; `PreparedStatement` xử lý giá trị tham số và `ResultSet` trả dữ liệu đã có kiểu. Sự đúng đắn cuối cùng vẫn phụ thuộc vào **schema**, **hành vi của CSDL/driver** và **quy tắc múi giờ của nghiệp vụ**. Khi ba yếu tố này nhất quán, ứng dụng Java có thể xử lý ngày giờ mà không cần quy đổi hoặc định dạng tùy tiện trong tầng truy cập dữ liệu.
+In JDBC, `setObject()` and `getObject(..., Class<T>)` keep `java.time` semantics clear; `PreparedStatement` handles parameter values and `ResultSet` returns typed data. Final correctness still depends on **the schema**, **DBMS/driver behavior**, and **business timezone rules**. When these three factors align, a Java application can handle dates and times without arbitrary conversions or formatting in the data access layer.

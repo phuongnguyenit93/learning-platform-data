@@ -1,117 +1,117 @@
-# Phân biệt thực hiện nhiều lệnh với một giao dịch có bảo đảm
+# Distinguishing Executing Multiple Commands From a Guaranteed Transaction
 
-Một ứng dụng Java cần chuyển 100.000 đồng từ ví A sang ví B. Lập trình viên lần lượt gọi hai lệnh: **trừ tiền A** rồi **cộng tiền B**. Cả hai lệnh đều hợp lệ, nhưng nếu ứng dụng bị ngắt giữa chừng thì A đã bị trừ còn B chưa nhận tiền. Nếu hai request chuyển tiền chạy đồng thời, chúng cũng có thể cùng đọc số dư cũ và làm hỏng bất biến **số dư không được âm**. Việc viết hai câu lệnh cạnh nhau trong một method **không tự biến chúng thành một giao dịch**.
+A Java application needs to transfer 100,000 VND from wallet A to wallet B. A developer sequentially invokes two commands: **debit A**, then **credit B**. Both commands are valid, yet if the application is interrupted partway through, A has been debited while B has not received the funds. If two transfer requests run concurrently, they can also read the same old balance and break the invariant that **balances must never be negative**. Writing two statements next to each other in one method **does not automatically turn them into a transaction**.
 
-Bài thuộc chương **Giao dịch và đồng thời** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Phạm vi là cách ứng dụng Java truy cập NoSQL theo mô hình document, key-value, wide-column và graph thông qua MongoDB, Redis, Apache Cassandra và Neo4j. Mỗi engine có những cơ chế ghi nguyên tử, kiểm soát đồng thời và bảo đảm bền vững riêng; mục tiêu của bài là phân biệt **gửi nhiều lệnh** với **thực hiện nhiều thay đổi dưới một hợp đồng giao dịch đã được xác định**.
+This lesson belongs to the **Transactions and Concurrency** chapter of module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Its scope covers how Java applications access NoSQL stores across document, key-value, wide-column, and graph models through MongoDB, Redis, Apache Cassandra, and Neo4j. Each engine provides its own atomic write mechanisms, concurrency controls, and durability guarantees; the goal of this lesson is to distinguish **sending multiple commands** from **executing multiple changes under a well-defined transactional contract**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao chuỗi lệnh, batch, pipeline hoặc một method Java không đồng nghĩa với transaction.
-- Phân tích các bảo đảm **atomicity**, **isolation**, **consistency** và **durability** trong phạm vi một datastore.
-- Phân biệt cập nhật đơn đối tượng, compare-and-set/conditional write và giao dịch nhiều thao tác.
-- Áp dụng MongoDB multi-document transactions, Redis MULTI/EXEC/WATCH, Cassandra BATCH/LWT và Neo4j transactions theo đúng giới hạn.
-- Nhận diện lost update, write skew, cạnh tranh tạo trùng, timeout khi commit và tác dụng phụ bị thực hiện hai lần.
-- Chọn phương án phù hợp khi thao tác trải qua nhiều hệ NoSQL hoặc message broker.
+- Explain why a sequence of commands, a batch, a pipeline, or a Java method is not synonymous with a transaction.
+- Analyze **atomicity**, **isolation**, **consistency**, and **durability** guarantees within the scope of a single datastore.
+- Distinguish single-object updates, compare-and-set/conditional writes, and multi-operation transactions.
+- Apply MongoDB multi-document transactions, Redis MULTI/EXEC/WATCH, Cassandra BATCH/LWT, and Neo4j transactions within their proper limits.
+- Recognize lost updates, write skew, duplicate-creation races, commit timeouts, and twice-executed side effects.
+- Choose an appropriate approach when an operation spans multiple NoSQL systems or message brokers.
 
-## 1. Ví dụ nền tảng: hai lệnh đúng vẫn có thể tạo trạng thái sai
+## 1. Foundational Example: Two Valid Commands Can Still Produce an Invalid State
 
-Giả sử có hai bản ghi:
+Suppose there are two records:
 
 ~~~text
 wallet:A = 500000
 wallet:B = 100000
-Yêu cầu: chuyển 100000 từ A sang B
-Bất biến: A + B = 600000, A >= 0, B >= 0
+Requirement: transfer 100000 from A to B
+Invariant: A + B = 600000, A >= 0, B >= 0
 ~~~
 
-Luồng chương trình không có transaction:
+Program flow without a transaction:
 
 ~~~java
 void transfer(String from, String to, long amount) {
-    walletStore.decrease(from, amount);  // Lệnh 1
-    walletStore.increase(to, amount);    // Lệnh 2
+    walletStore.decrease(from, amount);  // Command 1
+    walletStore.increase(to, amount);    // Command 2
 }
 ~~~
 
-Hãy xem các điểm có thể xảy ra lỗi:
+Look at the points where failures can occur:
 
-| Thời điểm | Trạng thái có thể xuất hiện | Vấn đề |
+| Point in time | State that can appear | Problem |
 | --- | --- | --- |
-| Trước lệnh 1 | A=500000, B=100000 | Chưa chuyển |
-| Sau lệnh 1, trước lệnh 2 | A=400000, B=100000 | Tổng chỉ còn 500000, bất biến bị phá vỡ |
-| Ứng dụng crash ngay sau lệnh 1 | A=400000, B=100000 có thể tồn tại lâu | Không có cơ chế tự hoàn tác do hai lệnh thuộc hai đơn vị riêng |
-| Hai lệnh đều xong | A=400000, B=200000 | Có thể đúng, nếu không có cập nhật cạnh tranh khác |
-| Lệnh 2 xong nhưng phản hồi mất | Java không biết kết quả cuối | Retry có thể cộng B lần nữa |
+| Before command 1 | A=500000, B=100000 | Not yet transferred |
+| After command 1, before command 2 | A=400000, B=100000 | Sum is only 500000; invariant is broken |
+| Application crashes right after command 1 | A=400000, B=100000 may persist indefinitely | No automatic undo because the two commands belong to two separate units |
+| Both commands finish | A=400000, B=200000 | May be correct, assuming no other concurrent updates |
+| Command 2 finishes but response is lost | Java does not know the final outcome | A retry may credit B a second time |
 
-**Không có transaction**, các thay đổi trung gian có thể trở nên quan sát được và thao tác sau có thể thất bại dù thao tác trước đã được ghi nhận. **Có transaction hỗ trợ đúng phạm vi**, hoặc toàn bộ thay đổi của giao dịch được commit theo hợp đồng, hoặc các thay đổi chưa commit không được công bố như kết quả cuối cùng theo quy tắc rollback/isolation của engine.
+**Without a transaction**, intermediate changes can become observable and a later operation can fail even though the earlier one was already persisted. **With a transaction supporting the right scope**, either all changes in the transaction commit per the contract, or uncommitted changes are not exposed as final results according to the engine's rollback/isolation rules.
 
 ~~~mermaid
 sequenceDiagram
     participant J as Java Service
     participant DB as Database
-    J->>DB: Lệnh 1: trừ ví A
-    DB-->>J: Thành công
-    Note over J,DB: Bất biến tạm thời sai và có thể bị quan sát
-    J-xDB: Crash trước lệnh 2
-    Note over J,DB: Không có transaction bao hai lệnh: không tự rollback lệnh 1
+    J->>DB: Command 1: debit wallet A
+    DB-->>J: Success
+    Note over J,DB: Invariant is temporarily wrong and may be observed
+    J-xDB: Crash before command 2
+    Note over J,DB: No transaction wrapping both commands: command 1 is not auto-rolled back
 ~~~
 
-Trong bài học này, ví dụ ví tiền dùng để dễ nhìn thấy lỗi. Hệ thống tài chính thật đòi hỏi thêm sổ cái, chống trùng giao dịch, kiểm toán, đối soát, bảo mật và quy trình bù trừ; không nên triển khai chuyển tiền chỉ bằng hai phép cộng/trừ đơn giản.
+In this lesson, the wallet example is used to make errors easy to see. Real financial systems also require ledgers, transaction deduplication, auditing, reconciliation, security, and compensation workflows; money transfers should not be implemented with just two simple add/subtract operations.
 
-## 2. Năm khái niệm thường bị trộn lẫn
+## 2. Five Concepts That Are Often Mixed Up
 
-| Khái niệm | Giải quyết vấn đề | Có tự bảo đảm all-or-nothing không? |
+| Concept | Problem solved | Automatically guarantees all-or-nothing? |
 | --- | --- | --- |
-| **Gửi nhiều lệnh tuần tự** | Tổ chức logic theo thứ tự trong Java | Không |
-| **Pipeline** | Giảm round-trip bằng cách gửi nhiều lệnh liên tiếp mà không chờ từng phản hồi | Không; chủ yếu tối ưu mạng |
-| **Batch / bulk** | Nhóm nhiều mutation hoặc request; semantics theo API và engine | Không thể kết luận nếu chưa đọc hợp đồng cụ thể |
-| **Thao tác đơn nguyên tử** | Một operation được xử lý không bị chia nhỏ ngoài phạm vi atomicity của engine | Có, nhưng chỉ trong **phạm vi** của operation đó |
-| **Giao dịch nhiều thao tác** | Nhóm những thao tác thành đơn vị commit, rollback và isolation theo mức hỗ trợ | Có thể, nếu engine hỗ trợ và giao dịch bao đúng toàn bộ thao tác |
+| **Sending sequential commands** | Organizes logic sequentially in Java | No |
+| **Pipeline** | Reduces round-trips by sending multiple commands consecutively without waiting for each reply | No; primarily a network optimization |
+| **Batch / bulk** | Groups multiple mutations or requests; semantics depend on API and engine | Cannot conclude without reading the specific contract |
+| **Single atomic operation** | One operation processed without being split beyond the engine's atomicity scope | Yes, but only within the **scope** of that operation |
+| **Multi-operation transaction** | Groups operations into a unit of commit, rollback, and isolation per supported level | Potentially, if the engine supports it and the transaction covers all operations |
 
-Một phương thức Java chạy trong cùng thread hoặc dùng cùng client vẫn có thể gọi nhiều lệnh độc lập. Ngược lại, một câu lệnh update có điều kiện có thể đủ để đáp ứng yêu cầu nghiệp vụ mà không cần multi-statement transaction.
+A Java method running in the same thread or using the same client can still issue multiple independent commands. Conversely, a single conditional update statement may suffice to satisfy a business requirement without needing a multi-statement transaction.
 
-### ACID cần được hiểu theo phạm vi
+### ACID Must Be Understood by Scope
 
-- **Atomicity (nguyên tử):** các thay đổi trong phạm vi giao dịch có thể commit như một đơn vị, thay vì công bố kết quả dở dang.
-- **Consistency (nhất quán theo bất biến):** giao dịch đúng cách phải đưa dữ liệu từ trạng thái hợp lệ sang trạng thái hợp lệ. Engine hỗ trợ constraint và isolation; ứng dụng vẫn phải viết điều kiện và quy tắc nghiệp vụ đúng.
-- **Isolation (cô lập):** mức độ các giao dịch đồng thời quan sát hoặc ảnh hưởng lẫn nhau được quy định. Các mức isolation và ngoại lệ khác nhau theo engine.
-- **Durability (bền vững):** commit thành công được bảo vệ trước những loại lỗi nào, theo write concern, replication, journal/commit log/persistence và topology.
+- **Atomicity:** Changes within the transaction scope can commit as one unit, rather than exposing partial results.
+- **Consistency (by invariants):** A properly written transaction must transition data from one valid state to another valid state. Engines provide constraints and isolation; the application must still write the right conditions and business rules.
+- **Isolation:** Defines how concurrent transactions observe or affect one another. Isolation levels and exceptions vary by engine.
+- **Durability:** Defines which failure types a successful commit survives, according to write concern, replication, journal/commit log/persistence, and topology.
 
-**ACID không phải một công tắc bật/tắt giống nhau cho mọi NoSQL.** Cần hỏi rõ **transaction gồm bao nhiêu document/key/partition/node, được đọc từ đâu, khi nào commit được xác nhận và điều gì xảy ra khi mất kết nối**.
+**ACID is not a uniform on/off switch across all NoSQL systems.** You must explicitly ask **how many documents/keys/partitions/nodes a transaction covers, where reads come from, when a commit is acknowledged, and what happens on disconnect**.
 
-## 3. Atomicity không đồng nghĩa isolation, durability hay idempotency
+## 3. Atomicity Does Not Imply Isolation, Durability, or Idempotency
 
-Một thao tác nguyên tử có thể bảo đảm không có ai thấy trạng thái của chính thao tác đó bị chia đôi, nhưng chưa chắc bảo vệ các thao tác cạnh tranh hoặc tồn tại sau mọi sự cố.
+An atomic operation can guarantee no one sees that operation itself split in half, yet it may not protect against concurrent operations or survive every kind of failure.
 
-| Tình huống | Thuộc tính cần quan tâm |
+| Scenario | Property to examine |
 | --- | --- |
-| Trừ ví A thành công, cộng ví B thất bại | Atomicity của **cả hai thay đổi** |
-| Hai worker cùng đọc số dư 500 rồi ghi lại 400, khiến một lần trừ bị mất | Isolation / optimistic concurrency / atomic update |
-| Server báo commit xong rồi mất điện | Durability theo journaling/replication và loại sự cố |
-| Timeout ngay sau commit, client chạy lại yêu cầu chuyển tiền | Idempotency và xác minh outcome |
-| Đọc từ replica sau khi ghi primary vẫn thấy giá trị cũ | Read consistency / visibility |
+| Debit wallet A succeeds, credit wallet B fails | Atomicity of **both changes together** |
+| Two workers both read balance 500 and write 400, losing one debit | Isolation / optimistic concurrency / atomic update |
+| Server reports commit complete, then loses power | Durability per journaling/replication and failure type |
+| Timeout immediately after commit, client re-sends transfer request | Idempotency and outcome verification |
+| Reading from replica after primary write still sees old value | Read consistency / visibility |
 
-Idempotency là tính chất **lặp lại cùng yêu cầu không làm thay đổi kết quả nghiệp vụ ngoài ý muốn**. Nó không tự xuất hiện nhờ transaction: hai transaction thành công đều có thể tạo hai đơn hàng nếu mỗi lần retry dùng ID mới.
+Idempotency is the property that **repeating the same request does not cause unintended changes to the business outcome**. It does not come automatically from transactions: two successful transactions can still create two orders if each retry uses a new ID.
 
-## 4. Cạnh tranh ghi: lost update và kiểm tra điều kiện
+## 4. Write Contention: Lost Updates and Conditional Checks
 
-Xét hai request cùng giảm tồn kho từ 5 xuống 4:
+Consider two requests concurrently decrementing inventory from 5 to 4:
 
 ~~~text
-Worker 1: đọc stock=5
-Worker 2: đọc stock=5
-Worker 1: ghi stock=4
-Worker 2: ghi stock=4
-Kết quả: stock=4 dù đã bán 2 sản phẩm; đúng ra stock=3
+Worker 1: read stock=5
+Worker 2: read stock=5
+Worker 1: write stock=4
+Worker 2: write stock=4
+Result: stock=4 even though 2 items were sold; should be stock=3
 ~~~
 
-Vấn đề là cách triển khai **read-modify-write** không có bảo vệ đồng thời. Thường có ba hướng xử lý:
+The problem is a **read-modify-write** implementation without concurrency control. There are generally three approaches:
 
-1. **Atomic update có điều kiện:** một lệnh ghi cùng kiểm tra điều kiện, ví dụ trừ tồn kho chỉ khi **stock >= quantity**.
-2. **Optimistic locking:** lưu **version**; update chỉ thành công nếu version không đổi, nếu xung đột thì xử lý lại từ trạng thái mới.
-3. **Transaction với isolation/locking phù hợp:** đưa nhiều thao tác có liên quan vào cùng đơn vị commit; vẫn cần kiểm tra bất biến và khả năng có conflict/retry.
+1. **Conditional atomic update:** A single write command combined with a condition check, e.g., deduct stock only when **stock >= quantity**.
+2. **Optimistic locking:** Store a **version**; the update succeeds only if the version has not changed, and on conflict, re-evaluate from the new state.
+3. **Transaction with appropriate isolation/locking:** Put related operations in the same commit unit; invariants and conflict/retry behavior still need checking.
 
-Ví dụ MongoDB cập nhật nguyên tử một document mà không cần transaction nhiều document:
+MongoDB example atomically updating a single document without needing a multi-document transaction:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -123,7 +123,7 @@ import static com.mongodb.client.model.Filters.eq;
 import static com.mongodb.client.model.Filters.gte;
 import static com.mongodb.client.model.Updates.inc;
 
-// products là MongoCollection<Document> dùng chung.
+// products is a shared MongoCollection<Document>.
 long quantity = 2;
 UpdateResult result = products.updateOne(
     and(eq("_id", "sku-42"), gte("stock", quantity)),
@@ -131,21 +131,21 @@ UpdateResult result = products.updateOne(
 );
 
 if (!result.wasAcknowledged()) {
-    throw new IllegalStateException("Chưa có xác nhận ghi");
+    throw new IllegalStateException("Write was not acknowledged");
 }
 if (result.getMatchedCount() == 0) {
-    // Sản phẩm không tồn tại hoặc không đủ hàng.
-    throw new IllegalStateException("Không thể trừ tồn kho");
+    // Product does not exist or insufficient stock.
+    throw new IllegalStateException("Cannot deduct stock");
 }
 ~~~
 
-Giả sử **stock** lưu bằng kiểu số nguyên đủ rộng và dữ liệu có giá trị hợp lệ. Điều kiện **gte** và **inc** nằm trong **cùng một lệnh**; update một document trong MongoDB có tính nguyên tử. Nếu toàn bộ nghiệp vụ chỉ cần bảo vệ tồn kho của một document, đây thường là giải pháp đơn giản và phù hợp hơn transaction nhiều document. Nếu nghiệp vụ còn phải tạo đơn hàng ở collection khác như một đơn vị, cần thiết kế transaction hoặc workflow tương ứng.
+Assume **stock** is stored in a sufficiently wide integer type and the data has valid values. The **gte** condition and **inc** are in **the same command**; updating a single document in MongoDB is atomic. If the entire business logic only needs to protect stock on one document, this is usually simpler and more appropriate than a multi-document transaction. If the logic must also create an order in another collection as a single unit, a transaction or corresponding workflow must be designed.
 
-## 5. MongoDB: từ cập nhật một document tới transaction nhiều document
+## 5. MongoDB: From Single-Document Updates to Multi-Document Transactions
 
-MongoDB cung cấp atomicity cho thao tác ghi trên **một document**. Với nhiều document hoặc collection cần cùng commit, MongoDB hỗ trợ transaction trong các môi trường triển khai phù hợp như replica set và sharded cluster, theo các giới hạn phiên bản, cấu hình và tải.
+MongoDB provides atomicity for write operations on **a single document**. When multiple documents or collections must commit together, MongoDB supports transactions in suitable deployment topologies such as replica sets and sharded clusters, subject to version, configuration, and load limits.
 
-### 5.1. Hai lệnh độc lập qua cùng client không phải một transaction
+### 5.1. Two Independent Commands Over the Same Client Are Not a Transaction
 
 ~~~java
 accounts.updateOne(
@@ -154,11 +154,11 @@ accounts.updateOne(
     eq("_id", "wallet-B"), inc("balance", 100_000L));
 ~~~
 
-Hai lệnh chạy theo thứ tự nhưng không được bao bởi một **ClientSession transaction**. Nếu lệnh 2 thất bại, lệnh 1 không tự rollback. Nếu cần kiểm tra số dư và bảo đảm hai mutation cùng thành công, phải triển khai điều kiện và ranh giới giao dịch rõ ràng.
+The two commands execute sequentially, but are not wrapped in a **ClientSession transaction**. If command 2 fails, command 1 does not auto-rollback. If balance verification and joint success of both mutations are required, explicit conditions and transaction boundaries must be implemented.
 
-### 5.2. Ví dụ Java Driver: hai cập nhật trong cùng transaction
+### 5.2. Java Driver Example: Two Updates in the Same Transaction
 
-Ví dụ giả định collection **accounts** có document **_id** là String và **balance** là số nguyên đơn vị tiền nhỏ nhất, không phải double. **MongoClient** được tạo một lần ở cấp ứng dụng; trong đoạn dưới, **accounts** lấy từ client đó.
+The example assumes the **accounts** collection has String **_id** documents and **balance** as an integer in the smallest currency unit, not a double. **MongoClient** is created once at the application level; in the snippet below, **accounts** comes from that client.
 
 ~~~java
 import com.mongodb.ReadConcern;
@@ -184,7 +184,7 @@ void transfer(
         long amount) {
 
     if (amount <= 0 || from.equals(to)) {
-        throw new IllegalArgumentException("Yêu cầu chuyển không hợp lệ");
+        throw new IllegalArgumentException("Invalid transfer request");
     }
 
     TransactionOptions options = TransactionOptions.builder()
@@ -202,7 +202,7 @@ void transfer(
             );
             if (debit.getMatchedCount() != 1) {
                 throw new IllegalStateException(
-                    "Ví nguồn không tồn tại hoặc không đủ tiền");
+                    "Source wallet does not exist or has insufficient funds");
             }
 
             UpdateResult credit = accounts.updateOne(
@@ -212,7 +212,7 @@ void transfer(
             );
             if (credit.getMatchedCount() != 1) {
                 throw new IllegalStateException(
-                    "Ví đích không tồn tại");
+                    "Destination wallet does not exist");
             }
             return null;
         }, options);
@@ -220,40 +220,40 @@ void transfer(
 }
 ~~~
 
-**Những điều quan trọng trong ví dụ:**
+**Important points in this example:**
 
-- Cả hai lệnh **updateOne** nhận cùng **ClientSession**, và lambda nằm trong **withTransaction(...)**.
-- Nếu ví nguồn không đủ tiền hoặc ví đích không tồn tại, code ném exception để transaction không commit các thay đổi như một giao dịch thành công.
-- Nếu commit thành công, MongoDB công bố thay đổi theo semantics transaction thay vì hai lần ghi độc lập. Mức bền vững còn phụ thuộc **write concern**, journaling và topology.
-- **withTransaction** có thể retry callback/commit khi gặp một số lỗi transient theo cơ chế driver. Không gửi email, gọi cổng thanh toán hoặc publish message như tác dụng phụ không idempotent trực tiếp trong callback.
-- Mã giả định số dư không vượt giới hạn số nguyên và các bất biến khác đã được xác định; sản phẩm thật cần **operationId/idempotency**, audit và kiểm tra chính xác hơn.
-- Session thuộc một đơn vị công việc, không được chia sẻ tùy tiện giữa nhiều thread; client mới là tài nguyên dài hạn.
+- Both **updateOne** calls receive the same **ClientSession**, and the lambda runs inside **withTransaction(...)**.
+- If the source wallet has insufficient funds or the destination wallet does not exist, the code throws an exception so the transaction does not commit the changes as a successful transaction.
+- Upon successful commit, MongoDB exposes the changes according to transaction semantics rather than as two independent writes. Durability still depends on **write concern**, journaling, and topology.
+- **withTransaction** may retry the callback/commit on certain transient errors per driver mechanics. Do not send emails, call payment gateways, or publish messages as non-idempotent side effects directly inside the callback.
+- The code assumes balances do not overflow integer limits and other invariants are established; real production systems need **operationId/idempotency**, auditing, and stricter validation.
+- A session belongs to one unit of work and must not be shared arbitrarily across multiple threads; the client is the long-lived resource.
 
-Một transaction không thể kéo dài vô hạn: thời hạn transaction, dữ liệu phải giữ trong snapshot, write conflict và giới hạn môi trường có thể làm nó abort. Giữ transaction **ngắn, ít tương tác bên ngoài và chỉ bao những gì cần commit cùng nhau**.
+A transaction cannot stay open indefinitely: transaction lifetime limits, data retained in snapshots, write conflicts, and environment constraints can cause it to abort. Keep transactions **short, free of external interactions, and scoped only to what must commit together**.
 
-### 5.3. Cạnh tranh và transaction retry
+### 5.3. Contention and Transaction Retries
 
-Nếu hai transaction đồng thời cập nhật cùng document, một transaction có thể gặp **write conflict** và bị abort/retry tùy lỗi. Transaction không có nghĩa cả hai request sẽ luôn thành công ngay lần đầu.
+If two transactions concurrently update the same document, one can hit a **write conflict** and abort/retry depending on the error. Having transactions does not mean both requests will always succeed on the first attempt.
 
-Khi commit trả timeout hoặc không nhận được phản hồi, **không thể mặc định transaction chưa được commit**. MongoDB driver có cơ chế xử lý những lỗi như **UnknownTransactionCommitResult**; ứng dụng phải tôn trọng quy tắc retry của driver và thiết kế thao tác nghiệp vụ có khả năng kiểm tra/deduplicate.
+When a commit times out or receives no response, **you cannot assume the transaction did not commit**. The MongoDB driver has handling for errors like **UnknownTransactionCommitResult**; applications must respect the driver's retry rules and design business operations that can be inspected/deduplicated.
 
-Đừng tự mở transaction mới và thực hiện lại chuyển tiền bằng **operationId mới** chỉ vì HTTP client timeout. Đó có thể là lần chuyển thứ hai, không phải hoàn tất lần chuyển đầu.
+Do not open a new transaction and re-execute the transfer with a **new operationId** just because an HTTP client timed out. That could become a second transfer, not the completion of the first one.
 
-## 6. Redis: MULTI/EXEC là nhóm lệnh nguyên tử về lịch thực thi, không phải rollback kiểu SQL
+## 6. Redis: MULTI/EXEC Groups Commands Atomically in Execution Order, Not SQL-Style Rollback
 
-Redis hỗ trợ **MULTI** để xếp các lệnh vào hàng đợi và **EXEC** để thực thi chúng. Trong quá trình thực thi EXEC, các lệnh của giao dịch không bị lệnh từ client khác chen vào giữa theo semantics Redis. Tuy nhiên, **Redis MULTI/EXEC không cung cấp rollback cho các lệnh đã chạy nếu một lệnh gặp lỗi runtime**. Đây là khác biệt cốt lõi so với suy nghĩ “chỉ cần bọc nhiều lệnh thì lỗi sẽ hoàn tác tất cả”.
+Redis supports **MULTI** to queue commands and **EXEC** to execute them. During EXEC execution, commands from other clients do not interleave inside the transaction per Redis semantics. However, **Redis MULTI/EXEC does not provide rollback for already-executed commands if one command hits a runtime error**. This is the core difference from thinking "just wrap multiple commands and an error will undo everything."
 
-### 6.1. MULTI/EXEC khác pipeline
+### 6.1. MULTI/EXEC Differs From Pipeline
 
-| Cách | Ý nghĩa | Rủi ro cần nhớ |
+| Approach | Meaning | Risks to remember |
 | --- | --- | --- |
-| **Hai lệnh GET/SET riêng** | Mỗi lệnh chạy độc lập | Client khác có thể thay đổi key giữa hai lệnh |
-| **Pipeline** | Gom lệnh để giảm round-trip | Không tự tạo transaction, không bảo đảm không interleave theo hợp đồng pipeline |
-| **MULTI ... EXEC** | Queue lệnh rồi chạy như một nhóm không bị chen lệnh khác vào lúc EXEC | Không rollback các lệnh đã thành công nếu lệnh khác lỗi khi thực thi |
-| **WATCH + MULTI/EXEC** | Optimistic concurrency: hủy việc thực thi khi key được theo dõi thay đổi trước EXEC | Phải theo dõi đúng key, trên cùng connection, và xử lý conflict/retry |
-| **Lua script / Redis Functions** | Logic nhiều bước chạy nguyên tử trong ngữ cảnh thực thi server theo semantics của Redis | Script error không phải rollback giao dịch SQL; cần giới hạn độ phức tạp và kiểm tra persistence |
+| **Two separate GET/SET commands** | Each command runs independently | Another client can modify the key between commands |
+| **Pipeline** | Batches commands to reduce round-trips | Does not create a transaction; does not guarantee non-interleaving by pipeline contract |
+| **MULTI ... EXEC** | Queues commands then runs them as a group without interleaving during EXEC | Does not roll back succeeded commands if another errors at execution time |
+| **WATCH + MULTI/EXEC** | Optimistic concurrency: cancels execution if a watched key changes before EXEC | Must watch the exact keys, on the same connection, and handle conflict/retry |
+| **Lua script / Redis Functions** | Multi-step logic running atomically in server execution context per Redis semantics | Script errors are not SQL transactional rollbacks; must bound complexity and check persistence |
 
-Ví dụ một chuỗi Redis:
+Example of a Redis sequence:
 
 ~~~text
 MULTI
@@ -262,11 +262,11 @@ INCRBY wallet:B 100000
 EXEC
 ~~~
 
-Nếu **wallet:A** chứa một giá trị không phải số nguyên và lệnh DECRBY gặp lỗi trong khi **wallet:B** hợp lệ, thao tác với B có thể vẫn thực hiện. Redis sẽ trả kết quả/lỗi tương ứng từng lệnh trong EXEC; **không tự hoàn tác** lệnh thành công. Vì vậy ví dụ này **chưa đủ** để triển khai chuyển tiền với bảo đảm all-or-nothing/không âm.
+If **wallet:A** holds a non-integer value and DECRBY errors while **wallet:B** is valid, the operation on B may still execute. Redis returns the respective result/error for each command in EXEC; **it does not automatically undo** the succeeded command. Thus, this example is **not sufficient** for implementing a money transfer with all-or-nothing/non-negative guarantees.
 
-### 6.2. WATCH để tránh ghi đè do đọc trạng thái cũ
+### 6.2. WATCH to Avoid Overwriting Based on Stale Reads
 
-Một ví dụ Java với Jedis (pool đã được khởi tạo bởi ứng dụng) minh họa **optimistic check** trên một key trước khi thay đổi:
+A Java example with Jedis (pool initialized by the application) demonstrating an **optimistic check** on a single key before modifying it:
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -277,7 +277,7 @@ import java.util.List;
 boolean withdraw(
         JedisPool pool, String walletKey, long amount) {
     if (amount <= 0) {
-        throw new IllegalArgumentException("Số tiền phải dương");
+        throw new IllegalArgumentException("Amount must be positive");
     }
 
     try (Jedis jedis = pool.getResource()) {
@@ -298,30 +298,30 @@ boolean withdraw(
         tx.decrBy(walletKey, amount);
         List<Object> replies = tx.exec();
 
-        // Một số API/phiên bản biểu diễn WATCH conflict bằng
-        // null/empty hoặc exception; kiểm tra hợp đồng thư viện.
+        // Some APIs/versions represent a WATCH conflict with
+        // null/empty or an exception; check the library contract.
         return replies != null && !replies.isEmpty();
     }
 }
 ~~~
 
-Điều kiện **balance >= amount** ở trên được kiểm tra trước khi MULTI. **WATCH** làm EXEC không áp dụng nhóm lệnh nếu **walletKey** đã bị thay đổi bởi client khác trong khoảng thời gian theo dõi. Kết quả conflict không phải lỗi hệ thống cố định: có thể trả cho caller thử lại với giới hạn hoặc báo xung đột.
+The **balance >= amount** condition above is checked before MULTI. **WATCH** causes EXEC not to apply the command group if **walletKey** was modified by another client during the watch window. A conflict outcome is not a permanent system failure: it can be returned to the caller for bounded retry or reported as a conflict.
 
-Đây là ví dụ trên **một key số nguyên**, không phải giao dịch chuyển giữa hai ví. Giá trị sai kiểu, tràn số, server restart, replication và kết quả ghi khi timeout cần xử lý riêng. Nếu chỉ cần cập nhật đơn key với điều kiện, một **Lua script/Redis Function** hoặc cách biểu diễn thích hợp có thể giúp kiểm tra và thay đổi nguyên tử mà không phải round-trip GET/WATCH nhiều lần.
+This example operates on **a single integer key**, not a transfer between two wallets. Wrong value types, integer overflow, server restarts, replication, and write outcomes on timeout must be handled separately. If you only need a conditional single-key update, a **Lua script/Redis Function** or suitable representation can check and modify atomically without multiple GET/WATCH round-trips.
 
-**Cùng connection:** WATCH, GET, MULTI, EXEC phải diễn ra trên đúng kết nối theo semantics Redis. Không để adapter mượn một connection cho WATCH rồi vô tình phát EXEC trên connection khác. Với Redis Cluster, thao tác nhiều key có thể bị giới hạn bởi **hash slot**; không mặc định MULTI trên hai key bất kỳ khác slot sẽ hoạt động.
+**Same connection:** WATCH, GET, MULTI, and EXEC must take place on the exact same connection per Redis semantics. Do not let an adapter borrow one connection for WATCH and accidentally issue EXEC on another. With Redis Cluster, multi-key operations can be restricted by **hash slots**; do not assume MULTI over two arbitrary keys in different slots will work.
 
-### 6.3. Redis persistence khác transaction execution
+### 6.3. Redis Persistence Differs From Transaction Execution
 
-Việc EXEC trả thành công không tự chứng minh dữ liệu đã được ghi bền vững trên các replica hoặc fsync vào đĩa. Redis có cấu hình **RDB**, **AOF**, **replication** và các lệnh liên quan đến chờ xác nhận như **WAIT/WAITAOF** trên phiên bản hỗ trợ. Các cơ chế đó giải quyết **mức bền vững**, không thay thế việc kiểm tra business invariant và không biến lỗi runtime trong MULTI thành rollback.
+EXEC returning success does not prove data has been durably written to replicas or fsynced to disk. Redis provides **RDB**, **AOF**, **replication** settings, and acknowledgment-waiting commands like **WAIT/WAITAOF** on supported versions. Those mechanisms address **durability**, do not replace business invariant checks, and do not turn runtime errors inside MULTI into rollbacks.
 
-## 7. Cassandra: BATCH không phải transaction nhiều hàng với isolation kiểu SQL
+## 7. Cassandra: BATCH Is Not a Multi-Row Transaction With SQL-Style Isolation
 
-Cassandra được thiết kế dựa trên partitioning và replication. Trong CQL, **BATCH** gom nhiều mutation; **logged batch** hỗ trợ bảo đảm atomicity của các mutation theo semantics Cassandra qua phục hồi eventual khi có lỗi. Tuy nhiên BATCH **không cung cấp isolation đầy đủ cho nhiều partition như một SQL transaction**, cũng không tự kiểm tra điều kiện số dư hoặc ngăn mọi update cạnh tranh.
+Cassandra is designed around partitioning and replication. In CQL, **BATCH** groups multiple mutations; a **logged batch** provides atomicity guarantees for the mutations per Cassandra semantics via eventual recovery on failure. However, BATCH **does not provide full isolation across multiple partitions like a SQL transaction**, nor does it check balance conditions or prevent concurrent updates.
 
-### 7.1. Không dùng BATCH làm phím tắt cho chuyển tiền
+### 7.1. Do Not Use BATCH as a Shortcut for Transfers
 
-Ví dụ cú pháp:
+Syntax example:
 
 ~~~sql
 BEGIN LOGGED BATCH
@@ -335,15 +335,15 @@ BEGIN LOGGED BATCH
 APPLY BATCH;
 ~~~
 
-Câu lệnh này **không đọc số dư hiện tại và không xác thực** rằng số tiền chuyển có sẵn. Hai giá trị balance còn được tính từ trạng thái giả định; nếu một request khác đồng thời thay đổi ví A hoặc B thì có thể xảy ra lost update. Việc gói chúng vào **logged batch** không tạo cơ chế compare-and-set tự động hoặc isolation mạnh cho cả hai partition.
+This statement **neither reads the current balance nor verifies** that the transfer amount is available. The two balance values are also computed from an assumed state; if another concurrent request updates wallet A or B, a lost update can occur. Wrapping them in a **logged batch** does not create automatic compare-and-set or strong isolation across both partitions.
 
-Ngoài ra, logged batch trải rộng nhiều partition có thể gây chi phí coordinator/batchlog và không phải công cụ tăng throughput mặc định. Chọn batch dựa trên semantics và giới hạn thực sự; ưu tiên thiết kế theo partition/access pattern, cân nhắc mô hình dữ liệu khác khi yêu cầu giao dịch không phù hợp.
+Moreover, logged batches spanning multiple partitions incur coordinator/batchlog overhead and are not a default throughput optimization tool. Choose batches based on actual semantics and limits; prefer partition/access-pattern-driven design, and consider another data model when transactional requirements do not fit.
 
-### 7.2. LWT cho cập nhật có điều kiện trong phạm vi hỗ trợ
+### 7.2. LWT for Conditional Updates Within Supported Scope
 
-Cassandra hỗ trợ **Lightweight Transactions (LWT)**/conditional statements với **IF**, dùng cơ chế đồng thuận để kiểm tra điều kiện khi cập nhật.
+Cassandra supports **Lightweight Transactions (LWT)** / conditional statements with **IF**, using consensus to verify conditions during updates.
 
-Giả sử bảng:
+Suppose the table is:
 
 ~~~sql
 CREATE TABLE wallet.account_by_id (
@@ -352,7 +352,7 @@ CREATE TABLE wallet.account_by_id (
 );
 ~~~
 
-Một cập nhật compare-and-set Java:
+A Java compare-and-set update:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -360,7 +360,7 @@ import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.ResultSet;
 import java.util.UUID;
 
-// session là CqlSession dùng chung.
+// session is a shared CqlSession.
 UUID walletId = UUID.fromString(
     "11111111-1111-4111-8111-111111111111");
 long expectedBalance = 500000L;
@@ -376,23 +376,23 @@ ResultSet result = session.execute(
 );
 
 if (result.wasApplied()) {
-    System.out.println("Điều kiện đã áp dụng");
+    System.out.println("Condition applied");
 } else {
-    System.out.println("Bản ghi đã đổi hoặc điều kiện không khớp");
+    System.out.println("Record changed or condition did not match");
 }
 ~~~
 
-**wasApplied()** cho biết lệnh có điều kiện được áp dụng hay không; đây không phải một transaction nguyên tử bao hai ví ở hai partition khác nhau. Ví dụ cũng giả định **expectedBalance** được lấy từ đường đọc có semantics phù hợp; logic phải đọc lại và quyết định nếu xung đột. LWT có chi phí cao hơn ghi thông thường và cần xem consistency/serial consistency theo phiên bản/triển khai.
+**wasApplied()** indicates whether the conditional statement was applied; this is not an atomic transaction spanning two wallets in two different partitions. The example also assumes **expectedBalance** was obtained from a read path with appropriate semantics; logic must re-read and decide on conflict. LWT incurs higher overhead than regular writes and requires reviewing consistency/serial consistency per version and deployment.
 
-Nếu cần chuyển tiền giữa hai tài khoản ở hai partition, có thể cân nhắc mô hình sổ cái/ledger và trạng thái chuyển tiền **PENDING → COMMITTED/FAILED**, áp dụng workflow có idempotency/đối soát. Không nên hứa “hai CQL UPDATE trong một BATCH là transaction ACID giống RDBMS”.
+If transfers between two accounts in two partitions are needed, consider a ledger model and transfer states **PENDING → COMMITTED/FAILED**, applying a workflow with idempotency/reconciliation. Do not promise that "two CQL UPDATEs inside a BATCH form an RDBMS-like ACID transaction."
 
-## 8. Neo4j: transaction cho các thao tác trong cùng graph database
+## 8. Neo4j: Transactions for Operations Within the Same Graph Database
 
-Neo4j Java Driver có session và API transaction. Một lệnh Cypher riêng được thực thi trong transaction riêng theo chế độ auto-commit; gửi hai lệnh auto-commit liên tiếp **không có nghĩa chúng được rollback cùng nhau** nếu lệnh thứ hai thất bại. Muốn commit như một đơn vị, sử dụng managed hoặc explicit transaction thích hợp.
+The Neo4j Java Driver provides session and transaction APIs. An individual Cypher statement executes in its own auto-commit transaction; sending two consecutive auto-commit statements **does not mean they roll back together** if the second statement fails. To commit as a unit, use managed or explicit transactions appropriately.
 
-### 8.1. Ví dụ hai thao tác trong cùng managed transaction
+### 8.1. Example: Two Operations in the Same Managed Transaction
 
-Giả sử graph có constraint duy nhất trên **Person.id**:
+Assume the graph has a uniqueness constraint on **Person.id**:
 
 ~~~cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -429,37 +429,37 @@ void createConnection(Driver driver, String fromId, String toId) {
 }
 ~~~
 
-Hai lệnh **tx.run(...)** chạy trong cùng transaction do **executeWrite(...)** quản lý. Nếu transaction commit thành công, cả hai thay đổi được commit theo semantics Neo4j; nếu transaction abort trước commit, các thay đổi chưa commit được rollback. Dùng **MERGE** và constraint phù hợp có thể giảm việc tạo trùng node/relationship, nhưng phải kiểm tra ràng buộc uniqueness, chiều cạnh, concurrency và tính đúng đắn của Cypher.
+Both **tx.run(...)** statements run inside the same transaction managed by **executeWrite(...)**. If the transaction commits successfully, both changes commit per Neo4j semantics; if the transaction aborts before commit, uncommitted changes roll back. Using **MERGE** with proper constraints can reduce duplicate nodes/relationships, but uniqueness constraints, edge direction, concurrency, and Cypher correctness must still be verified.
 
-**Lưu ý quan trọng:** callback của managed transaction có thể được driver retry với một số lỗi transient. Không gọi API thu tiền, gửi email hoặc publish message không idempotent ngay trong callback. Giao dịch này thuộc **một graph database** theo giới hạn Neo4j; nó không bao cả MongoDB hay Redis.
+**Important note:** Managed transaction callbacks can be retried by the driver on certain transient errors. Do not call payment APIs, send emails, or publish non-idempotent messages directly inside the callback. This transaction belongs to **a single graph database** within Neo4j's limits; it does not cover MongoDB or Redis.
 
-### 8.2. Đảm bảo transaction không tự giải quyết mọi xung đột
+### 8.2. Transaction Guarantees Do Not Automatically Solve Every Conflict
 
-Transaction cung cấp ranh giới commit và cơ chế isolation của Neo4j, nhưng ứng dụng vẫn phải chọn khóa nghiệp vụ, index/constraint, cách khóa/cập nhật và xử lý concurrent writer. Ví dụ hai request muốn tạo hai node có cùng ID nên có constraint duy nhất; chỉ kiểm tra bằng MATCH trước CREATE không đủ an toàn khi chạy đồng thời.
+Transactions provide commit boundaries and Neo4j's isolation mechanisms, yet applications must still choose business keys, indexes/constraints, locking/update strategies, and concurrent-writer handling. For instance, two requests creating nodes with the same ID should have a uniqueness constraint; simply checking via MATCH before CREATE is unsafe under concurrency.
 
-Nếu câu Cypher có traversal lớn hoặc transaction giữ lock lâu, throughput và độ trễ có thể giảm. Hãy giới hạn đơn vị công việc, dùng điểm bắt đầu được index và đo **EXPLAIN/PROFILE** cùng thời gian giữ transaction.
+If a Cypher query performs large traversals or a transaction holds locks for too long, throughput and latency can degrade. Keep units of work small, use indexed starting points, and measure **EXPLAIN/PROFILE** alongside transaction hold times.
 
-## 9. Bảng so sánh: bảo đảm thực sự nằm ở đâu?
+## 9. Comparison Table: Where Do the Guarantees Actually Live?
 
-| Hệ / cơ chế | Đơn vị nguyên tử hoặc điều kiện | Isolation và concurrency | Những gì **không** tự được bảo đảm |
+| System / mechanism | Atomic or conditional unit | Isolation and concurrency | What is **not** automatically guaranteed |
 | --- | --- | --- | --- |
-| **MongoDB updateOne** | Ghi nguyên tử một document | Điều kiện filter áp cùng update; có thể dùng version/CAS | Hai document/collection khác nhau cùng commit |
-| **MongoDB transaction** | Nhiều document/operation qua cùng ClientSession | Transaction isolation theo cơ chế MongoDB, xử lý write conflict | Giao dịch qua Redis/Neo4j/Cassandra, exactly-once HTTP retry |
-| **Redis lệnh đơn** | Từng lệnh theo semantics Redis | Thực thi lệnh nguyên tử trên server theo phạm vi tương ứng | Nhiều lệnh GET → SET tự động là transaction |
-| **Redis MULTI/EXEC** | Nhóm lệnh không bị chen khi EXEC | WATCH giúp optimistic check trước EXEC | Rollback lệnh đã thành công nếu lệnh sau lỗi runtime; durability mặc định |
-| **Redis Lua/Function** | Logic chạy nguyên tử theo model thực thi Redis | Có thể kiểm tra và sửa nhiều key thích hợp trong script | Rollback kiểu SQL, transaction xuyên kho, khả năng không mất dữ liệu mọi trường hợp |
-| **Cassandra UPDATE thường** | Mutation theo khóa, upsert semantics | Consistency level quyết định điều kiện đọc/ghi; cập nhật cạnh tranh cần xử lý | MatchedCount, CAS hoặc isolation nhiều hàng như SQL |
-| **Cassandra logged BATCH** | Nhóm mutation có atomicity theo semantics batch Cassandra | Không phải isolation đầy đủ giữa nhiều partition | Transaction nhiều partition bảo toàn mọi business invariant |
-| **Cassandra LWT/IF** | Ghi có điều kiện theo phạm vi được hỗ trợ | Compare-and-set qua đồng thuận; có chi phí và serial consistency | Transaction SQL tổng quát qua nhiều partition |
-| **Neo4j transaction** | Nhiều Cypher operation trong cùng transaction | Neo4j transaction/locking/constraint; có thể gặp conflict | Giao dịch xuyên engine, không lặp callback có tác dụng phụ |
+| **MongoDB updateOne** | Atomic single-document write | Filter condition applied with update; can use version/CAS | Two different documents/collections committing together |
+| **MongoDB transaction** | Multiple documents/operations via the same ClientSession | Transaction isolation per MongoDB mechanics, write conflict handling | Transactions across Redis/Neo4j/Cassandra, exactly-once HTTP retries |
+| **Redis single command** | Per command per Redis semantics | Atomic command execution on server within corresponding scope | Multiple GET → SET commands automatically forming a transaction |
+| **Redis MULTI/EXEC** | Group of commands without interleaving during EXEC | WATCH provides optimistic check prior to EXEC | Rollback of succeeded commands if a later command errors at runtime; default durability |
+| **Redis Lua/Function** | Logic executes atomically per Redis execution model | Can inspect and modify suitable multiple keys in a script | SQL-style rollback, cross-store transactions, zero data loss in all cases |
+| **Cassandra regular UPDATE** | Keyed mutation, upsert semantics | Consistency level governs read/write conditions; concurrent updates need handling | MatchedCount, CAS, or SQL-like multi-row isolation |
+| **Cassandra logged BATCH** | Group of mutations with atomicity per Cassandra batch semantics | Not full isolation across multiple partitions | Multi-partition transactions preserving all business invariants |
+| **Cassandra LWT/IF** | Conditional write within supported scope | Consensus-based compare-and-set; has overhead and serial consistency | General SQL transactions across multiple partitions |
+| **Neo4j transaction** | Multiple Cypher operations within one transaction | Neo4j transaction/locking/constraints; conflicts can occur | Cross-engine transactions, non-repeating callbacks with side effects |
 
-Không nên xem bảng này như đặc tả thay thế tài liệu phiên bản cụ thể. Khi triển khai, xác minh API driver/engine và tính năng của gói managed đang dùng. **Tính nguyên tử, tính cô lập và tính bền vững phải được đánh giá riêng** cùng với quy mô và loại lỗi thực tế.
+Do not treat this table as a specification replacing version-specific documentation. During implementation, verify driver/engine APIs and features of the managed tier in use. **Atomicity, isolation, and durability must be evaluated separately** alongside real scale and failure modes.
 
-## 10. Spring @Transactional có đủ để biến mọi lệnh thành một giao dịch?
+## 10. Is Spring @Transactional Enough to Turn Any Commands Into One Transaction?
 
-Trong Spring, annotation **@Transactional** khai báo ranh giới giao dịch cho một **transaction manager** được cấu hình. Hiệu lực phụ thuộc datastore, client/session và cách lời gọi đi qua Spring proxy hoặc cơ chế transaction tương ứng.
+In Spring, the **@Transactional** annotation declares a transaction boundary for a configured **transaction manager**. Its effectiveness depends on the datastore, client/session, and how calls pass through Spring proxies or the corresponding transaction mechanism.
 
-Ví dụ sai lầm thường gặp:
+Common mistake example:
 
 ~~~java
 @org.springframework.transaction.annotation.Transactional
@@ -470,50 +470,50 @@ public void checkout(Order order) {
 }
 ~~~
 
-**Không thể kết luận** hai thao tác trên được commit/rollback nguyên tử chỉ vì method có @Transactional. Một MongoDB transaction manager, nếu cấu hình, quản lý transaction MongoDB; thao tác Redis không tự tham gia cùng commit nguyên tử. Trong hệ Spring hỗ trợ nhiều transaction manager, cần chỉ rõ manager và hiểu giới hạn của từng resource.
+**You cannot conclude** that the two operations above commit/roll back atomically merely because the method has @Transactional. A MongoDB transaction manager, if configured, manages MongoDB transactions; the Redis operation does not automatically join the same atomic commit. In Spring systems with multiple transaction managers, you must specify the manager and understand the limits of each resource.
 
-Tương tự, Spring Data Cassandra repository, RedisTemplate và Neo4j repository **không mặc nhiên chia sẻ một transaction toàn cục**. Sự khác biệt nằm ở engine, cách wiring và cơ chế tham gia transaction, không chỉ cú pháp annotation.
+Similarly, Spring Data Cassandra repositories, RedisTemplate, and Neo4j repositories **do not inherently share a global transaction**. Differences lie in the engines, wiring, and transaction enlistment mechanisms, not just annotation syntax.
 
-Với một engine có transaction được hỗ trợ, @Transactional có thể giúp truyền transaction context qua repository/template, nhưng phải kiểm tra **transaction manager**, propagation, exception/rollback rule, việc gọi method trong cùng bean, reactive context nếu dùng reactive và các thư viện truy cập dữ liệu tham gia đúng resource.
+For a single engine with transaction support, @Transactional can help propagate transaction context across repositories/templates, but you must verify the **transaction manager**, propagation, exception/rollback rules, same-bean self-invocation, reactive context if using reactive stacks, and that the data-access libraries enlist the resource properly.
 
-## 11. Khi có hai database: không tồn tại một rollback chung mặc định
+## 11. When Two Databases Are Involved: There Is No Default Shared Rollback
 
-Giả sử service Java lưu đơn hàng trong MongoDB, sau đó xóa cache Redis:
+Suppose a Java service saves an order in MongoDB, then deletes a Redis cache entry:
 
 ~~~text
-Bước 1: MongoDB commit đơn hàng mới     -> thành công
-Bước 2: Redis DEL cache key             -> timeout
+Step 1: MongoDB commits new order       -> success
+Step 2: Redis DEL cache key             -> timeout
 ~~~
 
-Không có transaction đa engine mặc định để rollback MongoDB khi Redis không phản hồi. Nếu cache là dữ liệu có thể tái tạo, một chiến lược hợp lý là **MongoDB làm nguồn dữ liệu chính**, sau commit lên lịch invalidation/retry; đường đọc phải chịu được cache chưa cập nhật hoặc đọc lại source khi cần.
+There is no default multi-engine transaction to roll back MongoDB when Redis does not respond. If the cache is reconstructible data, a sensible strategy is **MongoDB as the primary data source**, scheduling invalidation/retry after commit; the read path must tolerate an un-updated cache or re-read the source when necessary.
 
-Nếu bước thứ hai không phải cache mà là một thao tác nghiệp vụ không thể tái tạo, cần thiết kế **workflow nhiều trạng thái**, **outbox** hoặc **saga** với bước bù trừ và idempotency. Bù trừ không có nghĩa có thể hoàn tác tuyệt đối tác dụng đã lộ ra bên ngoài (ví dụ email đã gửi hoặc giao dịch ở bên thứ ba).
+If the second step is not a cache but a non-reconstructible business action, you must design a **multi-state workflow**, **outbox**, or **saga** with compensation steps and idempotency. Compensation does not mean absolute reversal of externally exposed effects (e.g., sent emails or third-party transactions).
 
-### 11.1. Transactional outbox: gắn thay đổi và sự kiện trong một nguồn dữ liệu
+### 11.1. Transactional Outbox: Binding Changes and Events in One Data Source
 
-Một thiết kế thường dùng:
+A common design:
 
-1. Trong **transaction MongoDB**, ghi đơn hàng và một bản ghi **outbox event** trong cùng database.
-2. Sau commit, worker đọc outbox chưa gửi và publish lên message broker.
-3. Khi broker xác nhận, đánh dấu event đã gửi hoặc tiến trình sẽ thử lại.
-4. Consumer xử lý event theo **eventId/idempotencyKey** để chống tác dụng hai lần.
+1. Within a **MongoDB transaction**, write the order and an **outbox event** record in the same database.
+2. After commit, a worker reads unsent outbox records and publishes them to a message broker.
+3. Once the broker acknowledges, mark the event as sent or the process will retry.
+4. Consumers process events by **eventId/idempotencyKey** to prevent double application.
 
 ~~~mermaid
 flowchart LR
-    API["Java API"] --> TX["Transaction trong một database"]
+    API["Java API"] --> TX["Single-database transaction"]
     TX --> ORD["Order document"]
     TX --> OUT["Outbox event"]
     OUT --> W["Publisher worker"]
     W --> MQ["Message broker"]
-    MQ --> C["Consumer idempotent"]
-    C --> TARGET["Kho dữ liệu / projection khác"]
+    MQ --> C["Idempotent consumer"]
+    C --> TARGET["Other data store / projection"]
 ~~~
 
-Outbox giải quyết khoảng trống **ghi dữ liệu thành công nhưng publish event bị bỏ lỡ** bằng cách lưu sự kiện cùng transaction nguồn. Tuy nhiên publisher có thể gửi lại event nếu đã publish nhưng chưa kịp đánh dấu; vì vậy consumer **phải idempotent**. Đây không phải distributed ACID transaction xuyên broker và database đích.
+Outbox closes the gap where **writing data succeeds but publishing the event is missed** by storing the event in the same source transaction. However, the publisher can still resend an event if it published before marking it sent; therefore consumers **must be idempotent**. This is not a distributed ACID transaction across the broker and target database.
 
-### 11.2. Saga và trạng thái bù trừ
+### 11.2. Sagas and Compensation States
 
-Với quy trình trải qua nhiều service, có thể mô hình hóa trạng thái:
+For processes spanning multiple services, state can be modeled as:
 
 ~~~text
 REQUESTED -> RESERVED -> CONFIRMED
@@ -521,137 +521,137 @@ REQUESTED -> RESERVED -> CONFIRMED
                +-> FAILED -> COMPENSATING -> COMPENSATED
 ~~~
 
-Mỗi bước có một commit cục bộ, lưu **operationId** và kết quả; khi bước sau thất bại, bước bù trừ cố gắng khôi phục một bất biến nghiệp vụ được chấp nhận. Quy trình này không giống rollback không thể quan sát: trạng thái trung gian có thể đã được nhìn thấy, và các thao tác bù trừ cũng có thể thất bại cần retry/đối soát.
+Each step has a local commit, storing an **operationId** and result; when a later step fails, compensation steps attempt to restore an acceptable business invariant. This process is not an unobservable rollback: intermediate states may already have been seen, and compensation operations themselves can fail and require retry/reconciliation.
 
-## 12. Timeout tại thời điểm commit: kết quả chưa rõ
+## 12. Timeout at Commit Time: Indeterminate Outcome
 
-Một tình huống điển hình:
+A typical scenario:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Java Service
     participant D as Driver
     participant S as Database
-    A->>D: Yêu cầu commit
+    A->>D: Request commit
     D->>S: COMMIT
-    S->>S: Commit thành công
-    S--xD: Mất phản hồi
+    S->>S: Commit succeeds
+    S--xD: Response lost
     D-->>A: Timeout / unknown outcome
-    Note over A,S: Không thể suy rằng chưa commit chỉ vì client không thấy ACK
+    Note over A,S: Cannot infer uncommitted merely because client missed ACK
 ~~~
 
-Nếu service mở **một giao dịch mới với ID mới** để làm lại toàn bộ thao tác, nó có thể thực hiện nghiệp vụ lần thứ hai. Phương án tốt hơn:
+If the service opens **a new transaction with a new ID** to redo the whole operation, it may execute the business action a second time. Better approaches:
 
-- Sử dụng **operationId** ổn định cho một yêu cầu và áp dụng uniqueness/deduplication phù hợp tại nguồn dữ liệu chính.
-- Theo quy tắc retry chính thức của driver khi commit có kết quả chưa rõ; không tự trộn retry ở nhiều tầng mà không kiểm soát số lần.
-- Có khả năng **tra cứu trạng thái nghiệp vụ theo operationId** sau timeout để quyết định trả kết quả hoặc tiếp tục.
-- Thiết kế **deadline, backoff, số lần retry tối đa**, phân loại lỗi transient so với lỗi cấu hình, xung đột nghiệp vụ.
-- Ghi log/tracing và metric để biết số lần commit không rõ outcome, số lần conflict, transaction abort, thời gian giữ lock và lượng request retry.
+- Use a stable **operationId** per request and apply appropriate uniqueness/deduplication at the primary data source.
+- Follow the driver's official retry rules when a commit has an unknown outcome; do not layer uncontrolled retries across multiple tiers.
+- Support **looking up business state by operationId** after a timeout to decide whether to return the result or proceed.
+- Design **deadlines, backoff, max retries**, and separate transient errors from configuration errors and business conflicts.
+- Record logs/tracing and metrics to track unknown commit outcomes, conflict counts, transaction aborts, lock hold times, and retried requests.
 
-**Atomicity không đồng nghĩa exactly-once.** Một transaction bảo đảm tính nguyên tử trong engine không tự bảo đảm client HTTP chỉ gửi một lần, message chỉ giao một lần, hay callback không được retry.
+**Atomicity does not equal exactly-once.** A transaction guaranteeing atomicity inside an engine does not automatically ensure the HTTP client sends only once, a message is delivered only once, or a callback is never retried.
 
-## 13. Chọn công cụ tối thiểu đáp ứng bất biến
+## 13. Picking the Minimal Tool That Satisfies the Invariant
 
-| Nhu cầu | Cách bắt đầu thường phù hợp | Vì sao |
+| Need | Typically appropriate starting point | Why |
 | --- | --- | --- |
-| Trừ tồn kho một document MongoDB nếu đủ hàng | **updateOne với điều kiện stock >= amount** | Một lệnh nguyên tử, ít overhead hơn transaction nhiều document |
-| Ghi đơn hàng và record outbox cùng MongoDB | **Transaction nhiều document** | Hai document phải cùng commit hoặc abort |
-| Gán key Redis chỉ khi chưa tồn tại | **SET với NX** | Một lệnh có điều kiện; không cần GET rồi SET |
-| Cập nhật Redis key nếu giá trị chưa đổi | **WATCH + MULTI/EXEC** hoặc logic nguyên tử thích hợp | Phát hiện xung đột của optimistic concurrency |
-| Nhiều command Redis có lỗi runtime có thể xảy ra | **Thiết kế lại logic**, kiểm tra kiểu và cân nhắc Lua/Function | MULTI/EXEC không rollback lệnh đã thành công |
-| Cassandra cập nhật một hàng khi version đúng | **LWT IF version = ?** | CAS trong phạm vi phù hợp, chấp nhận overhead |
-| Cassandra ghi nhiều partition với kỳ vọng ACID | **Xem lại mô hình dữ liệu hoặc workflow** | BATCH không cung cấp isolation SQL tổng quát |
-| Neo4j tạo node và quan hệ cùng commit | **Managed transaction** | Nhiều câu Cypher thuộc một transaction graph |
-| MongoDB + Redis hoặc broker | **Outbox, idempotency, reconciliation** | Không có một commit/rollback đa engine mặc định |
+| Deduct stock on one MongoDB document if sufficient | **updateOne with condition stock >= amount** | Single atomic command, lower overhead than a multi-document transaction |
+| Write order and outbox record in the same MongoDB | **Multi-document transaction** | Both documents must commit or abort together |
+| Set a Redis key only if absent | **SET with NX** | Single conditional command; no need for GET then SET |
+| Update a Redis key if value unchanged | **WATCH + MULTI/EXEC** or appropriate atomic logic | Detects optimistic concurrency conflicts |
+| Multiple Redis commands with possible runtime errors | **Redesign logic**, validate types, and consider Lua/Functions | MULTI/EXEC does not roll back succeeded commands |
+| Cassandra single-row update when version matches | **LWT IF version = ?** | CAS in supported scope, accepting overhead |
+| Cassandra multi-partition writes expecting ACID | **Revisit data model or workflow** | BATCH does not provide general SQL isolation |
+| Neo4j creating nodes and relationships in one commit | **Managed transaction** | Multiple Cypher statements belong to one graph transaction |
+| MongoDB + Redis or broker | **Outbox, idempotency, reconciliation** | No default cross-engine commit/rollback |
 
-Đừng mặc định transaction càng lớn càng an toàn. Transaction dài dễ giữ tài nguyên/lock lâu, tăng conflict, giảm throughput và làm failover phức tạp. Hãy xác định **bất biến cần bảo vệ**, gom tối thiểu dữ liệu phải commit cùng nhau, rồi dùng cơ chế nhỏ nhất đáp ứng đúng bảo đảm.
+Do not assume bigger transactions are safer. Long transactions hold resources/locks longer, increase conflicts, reduce throughput, and complicate failovers. Identify the **invariants to protect**, group the minimal set of data that must commit together, and use the smallest mechanism meeting those exact guarantees.
 
-## 14. Kiểm thử giao dịch: cần tạo lỗi ở đúng thời điểm
+## 14. Testing Transactions: Inject Faults at the Right Moments
 
-| Trường hợp | Mục tiêu kiểm chứng |
+| Case | Verification goal |
 | --- | --- |
-| Lỗi trước lệnh đầu | Không có thay đổi ngoài ý muốn |
-| Lỗi sau lệnh 1 nhưng trước lệnh 2 trong code không transaction | Chứng minh có thể tồn tại trạng thái dở dang |
-| Lỗi trong transaction trước commit | Các thay đổi chưa commit không trở thành một kết quả giao dịch thành công |
-| Hai request cùng trừ tồn kho | Không oversell hoặc lost update khi có điều kiện/version |
-| Hai worker cùng tạo bản ghi có business ID giống nhau | Constraint/conditional write ngăn duplicate |
-| MongoDB write conflict / transaction retry | Callback không phát ra tác dụng phụ không idempotent; có deadline/retry limit |
-| Redis MULTI có một lệnh lỗi runtime | Xác nhận lệnh khác có thể đã được thực hiện; không giả định rollback |
-| Redis WATCH conflict | EXEC không áp dụng nhóm lệnh theo dõi; code xử lý conflict |
-| Cassandra LWT điều kiện không thỏa | **wasApplied=false** được xử lý đúng, không coi là timeout |
-| Cassandra BATCH nhiều partition | Không giả định có isolation của transaction đa hàng |
-| Neo4j lỗi một câu trong transaction | Khi transaction abort, không xuất hiện trạng thái dở dang như các auto-commit độc lập |
-| Mất phản hồi sau commit | Đối soát theo operationId, không thực thi lại nghiệp vụ lần hai |
-| MongoDB commit thành công, publish event thất bại | Outbox worker có thể gửi lại, consumer idempotent |
-| Failover hoặc node crash | Bảo đảm persistence/replication được đo theo RPO/RTO đã xác định |
+| Error before first command | No unintended changes |
+| Error after command 1 before command 2 in non-transactional code | Prove partial state can exist |
+| Error inside transaction before commit | Uncommitted changes do not become a successful transaction result |
+| Two requests deducting stock concurrently | No oversell or lost update when condition/version is present |
+| Two workers creating records with the same business ID | Constraints/conditional writes prevent duplicates |
+| MongoDB write conflict / transaction retry | Callback does not emit non-idempotent side effects; deadline/retry limit enforced |
+| Redis MULTI with one command hitting a runtime error | Confirm other commands may have executed; do not assume rollback |
+| Redis WATCH conflict | EXEC does not apply queued commands; code handles conflict |
+| Cassandra LWT condition not met | **wasApplied=false** handled properly, not treated as a timeout |
+| Cassandra multi-partition BATCH | Do not assume multi-row transactional isolation |
+| Neo4j failure on one statement in a transaction | When transaction aborts, no partial state appears as with independent auto-commits |
+| Lost response after commit | Reconcile by operationId, do not execute the business logic a second time |
+| MongoDB commit succeeds, event publish fails | Outbox worker can resend, consumer is idempotent |
+| Failover or node crash | Persistence/replication guarantees measured against defined RPO/RTO |
 
-Unit test với mock repository có thể xác minh luồng gọi, nhưng **không chứng minh** atomicity, lock, write concern hay transaction isolation thật. Cần integration test với engine phù hợp, chủ động tạo lỗi và chạy nhiều tác vụ đồng thời để kiểm tra bất biến.
+Unit tests with mock repositories can verify call flows, but **do not prove** real atomicity, locking, write concern, or transaction isolation. Integration tests against real engines are needed, actively injecting faults and running concurrent tasks to verify invariants.
 
-### Một bài test đồng thời đơn giản
+### A Simple Concurrency Test
 
-Giả sử 100 request cùng giảm một sản phẩm có **stock = 10** xuống 1 đơn vị mỗi request:
+Suppose 100 requests concurrently decrement a product with **stock = 10** by 1 unit each:
 
-1. Khởi tạo tồn kho 10.
-2. Cho 100 worker gọi atomic conditional update cùng lúc.
-3. Chỉ tối đa 10 thao tác được xác nhận thành công; số tồn kho cuối không được âm.
-4. Với các thao tác nhận timeout, không đếm ngay là thất bại chắc chắn; đối soát theo operationId hoặc kết quả ghi.
-5. Lặp lại dưới failover và tải cao; đo số conflict, retry và latency p95/p99.
+1. Initialize stock to 10.
+2. Have 100 workers invoke the atomic conditional update simultaneously.
+3. At most 10 operations are confirmed successful; final stock must never be negative.
+4. For operations receiving timeouts, do not immediately count them as definite failures; reconcile by operationId or persisted writes.
+5. Repeat under failover and high load; measure conflicts, retries, and p95/p99 latency.
 
-Test này giúp chứng minh điều kiện ghi một document được triển khai phù hợp. Nó **không thay thế** test chuyển tiền nhiều bản ghi hay workflow đa hệ.
+This test helps verify that single-document write conditions are properly implemented. It **does not replace** tests for multi-record transfers or multi-system workflows.
 
-## 15. Những nhầm lẫn cần tránh
+## 15. Misconceptions to Avoid
 
-**“Hai câu lệnh nằm trong cùng method Java nên có chung transaction.”** Sai. Transaction phải được mở/commit theo engine và các lệnh phải tham gia đúng transaction context.
+**"Two statements are inside the same Java method, so they share a transaction."** False. Transactions must be opened/committed per engine and commands must participate in the right transaction context.
 
-**“Pipeline làm các lệnh nguyên tử.”** Sai. Pipeline chủ yếu tối ưu trao đổi mạng, không tạo rollback/isolation.
+**"Pipelines make commands atomic."** False. Pipelines primarily optimize network round-trips, without creating rollback or isolation.
 
-**“Redis MULTI/EXEC lỗi một lệnh thì các lệnh còn lại sẽ hoàn tác.”** Sai. Lỗi runtime không rollback các lệnh thành công khác trong EXEC.
+**"If one command in Redis MULTI/EXEC errors, the remaining commands undo."** False. Runtime errors do not roll back other successful commands in EXEC.
 
-**“Cassandra BATCH giống giao dịch ACID nhiều hàng của RDBMS.”** Sai. BATCH có semantics atomicity riêng nhưng không cung cấp isolation đa partition tương đương một transaction SQL tổng quát.
+**"Cassandra BATCH acts like an RDBMS multi-row ACID transaction."** False. BATCH has its own atomicity semantics but does not provide multi-partition isolation equivalent to a general SQL transaction.
 
-**“MongoDB có transaction nên không cần unique constraint hoặc kiểm tra số dư.”** Sai. Transaction không thay thế bất biến nghiệp vụ; vẫn cần điều kiện cập nhật, schema/index và handling conflict.
+**"MongoDB has transactions, so unique constraints or balance checks aren't needed."** False. Transactions do not replace business invariants; update conditions, schemas/indexes, and conflict handling are still required.
 
-**“Có @Transactional nghĩa là MongoDB và Redis cùng rollback.”** Sai. Cần hiểu transaction manager và resource; không có cơ chế commit chung mặc định.
+**"Having @Transactional means MongoDB and Redis roll back together."** False. You must understand transaction managers and resources; there is no default shared commit mechanism.
 
-**“Đã commit thành công một lần thì request retry chắc chắn không gây trùng.”** Sai. Phải có operationId/deduplication và kiểm tra kết quả chưa rõ.
+**"Once committed successfully, a retried request is guaranteed not to cause duplicates."** False. You need operationId/deduplication and unknown-outcome checks.
 
-**“Giao dịch bao càng nhiều service càng tốt.”** Không. Một transaction thường chỉ bao phạm vi một engine hoặc resource được hỗ trợ; giữ transaction dài qua HTTP hoặc message broker có thể làm giảm hiệu năng và không tạo distributed ACID.
+**"Transactions should wrap as many services as possible."** No. A transaction typically covers only one supported engine or resource; holding transactions open across HTTP or message brokers degrades performance and does not create distributed ACID.
 
-## 16. Bài tập áp dụng
+## 16. Practice Exercises
 
-**Tình huống 1 — MongoDB.** Service gọi updateOne để trừ tiền A, sau đó gọi updateOne để cộng tiền B qua cùng MongoClient. Lệnh thứ hai timeout. Có thể nói hai lệnh tự rollback không? Nếu dùng withTransaction, có những thay đổi nào về cách truyền session và xử lý retry?
+**Scenario 1 — MongoDB.** A service calls updateOne to debit account A, then updateOne to credit account B using the same MongoClient. The second command times out. Can you say both commands automatically roll back? If using withTransaction, what changes in how the session is passed and how retries are handled?
 
-**Tình huống 2 — Tồn kho.** Hai worker cùng đọc stock=1, rồi cùng ghi stock=0. Cả hai đều báo bán thành công. Đề xuất một thao tác MongoDB đơn lẻ để bảo vệ invariant stock không âm.
+**Scenario 2 — Inventory.** Two workers both read stock=1, then both write stock=0. Both report a successful sale. Propose a single MongoDB operation to protect the non-negative stock invariant.
 
-**Tình huống 3 — Redis.** Một transaction MULTI/EXEC gồm DECRBY wallet:A và INCRBY wallet:B. wallet:A là chuỗi không thể chuyển sang số nguyên, wallet:B hợp lệ. Điều gì có thể xảy ra và vì sao không gọi đây là rollback all-or-nothing?
+**Scenario 3 — Redis.** A MULTI/EXEC transaction contains DECRBY wallet:A and INCRBY wallet:B. wallet:A is a string that cannot be parsed as an integer, while wallet:B is valid. What can happen, and why is this not called an all-or-nothing rollback?
 
-**Tình huống 4 — WATCH.** Worker 1 WATCH key, đọc phiên bản cũ và chuẩn bị update. Worker 2 thay đổi key trước EXEC. Worker 1 cần xử lý kết quả như thế nào?
+**Scenario 4 — WATCH.** Worker 1 WATCHes a key, reads the old version, and prepares an update. Worker 2 modifies the key before EXEC. How should Worker 1 handle the result?
 
-**Tình huống 5 — Cassandra.** Nhóm bọc hai UPDATE thuộc hai partition khác nhau trong BEGIN LOGGED BATCH và tuyên bố hai tài khoản sẽ không bao giờ bị quan sát ở trạng thái trung gian. Phần khẳng định nào không được BATCH bảo đảm?
+**Scenario 5 — Cassandra.** A team wraps two UPDATEs on two different partitions in BEGIN LOGGED BATCH and claims the two accounts can never be observed in an intermediate state. Which part of that claim is not guaranteed by BATCH?
 
-**Tình huống 6 — LWT.** CQL UPDATE ... IF version=7 trả **wasApplied=false**. Đây có phải lỗi mất kết nối không? Có được tăng version lên 8 và ghi tiếp không cần đọc lại không?
+**Scenario 6 — LWT.** CQL UPDATE ... IF version=7 returns **wasApplied=false**. Is this a dropped-connection error? Can you increment the version to 8 and keep writing without re-reading?
 
-**Tình huống 7 — Neo4j.** Một Java service chạy hai session.run độc lập: tạo Person rồi tạo relationship. Lệnh thứ hai lỗi. Làm thế nào để ràng buộc hai thao tác trong một transaction? Vì sao cần unique constraint cho Person.id?
+**Scenario 7 — Neo4j.** A Java service executes two independent session.run calls: creating a Person, then creating a relationship. The second fails. How do you bind both operations in one transaction? Why is a unique constraint needed for Person.id?
 
-**Tình huống 8 — Spring.** Phương thức @Transactional gọi MongoRepository.save và StringRedisTemplate.opsForValue().set. Redis lỗi sau MongoDB commit. Có thể mong MongoDB tự rollback không?
+**Scenario 8 — Spring.** A @Transactional method calls MongoRepository.save and StringRedisTemplate.opsForValue().set. Redis fails after MongoDB commits. Can you expect MongoDB to roll back automatically?
 
-**Tình huống 9 — Outbox.** Worker publish một sự kiện thành công nhưng crash trước khi đánh dấu outbox là SENT. Sau khi khởi động lại worker gửi lại. Consumer cần bảo đảm gì?
+**Scenario 9 — Outbox.** A worker publishes an event successfully but crashes before marking the outbox record SENT. After restarting, the worker sends it again. What must the consumer guarantee?
 
-**Tình huống 10 — Commit timeout.** Một giao dịch tạo order đã commit ở server nhưng Java nhận timeout. Client gửi lại yêu cầu với ID mới. Những lỗi nghiệp vụ nào có thể xảy ra?
+**Scenario 10 — Commit timeout.** An order-creation transaction commits on the server, yet Java receives a timeout. The client resends the request with a new ID. What business errors can occur?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Hai lệnh độc lập không tự rollback. Với MongoDB transaction phải dùng một ClientSession cho mọi thao tác thuộc giao dịch, commit/abort theo API, xử lý write conflict và trường hợp commit outcome chưa rõ; không gắn tác dụng phụ ngoài DB vào callback có thể retry.
-2. Dùng **updateOne** với filter vừa khớp sản phẩm vừa yêu cầu **stock >= 1**, và phép **inc("stock", -1)**; chỉ báo thành công nếu ghi được xác nhận và matchedCount phù hợp.
-3. DECRBY có thể lỗi vì sai kiểu, còn INCRBY vẫn có thể thành công trong EXEC; Redis không rollback lệnh đã thực thi vì một lệnh khác lỗi runtime.
-4. WATCH conflict khiến EXEC không áp dụng các lệnh đã queue theo semantics; worker cần đọc lại trạng thái rồi retry có giới hạn hoặc trả conflict, không coi như đã cập nhật.
-5. BATCH không cung cấp isolation nhiều partition kiểu SQL, không tự kiểm soát số dư hoặc lost update; logged batch không phải một transfer transaction tổng quát.
-6. Đó là điều kiện không khớp, thường do trạng thái/version đã thay đổi. Cần đọc lại và quyết định nghiệp vụ trước khi retry theo dữ liệu mới.
-7. Dùng cùng Neo4j session với executeWrite/explicit transaction, các lệnh đều chạy trên transaction đó. Constraint ngăn tạo nhiều node cùng business ID dưới concurrency.
-8. Không. @Transactional không mặc định tạo atomic commit xuyên MongoDB và Redis. Cần nguồn dữ liệu chính, invalidation/retry hoặc workflow phù hợp.
-9. Consumer phải deduplicate/idempotent theo eventId hoặc operationId, vì outbox publisher có thể phát ít nhất một lần và gửi lặp.
-10. Có thể tạo hai order hoặc hai tác dụng phụ. Cần idempotencyKey cố định, uniqueness và tra cứu outcome trước khi thực hiện lại.
+1. Two independent commands do not roll back automatically. With a MongoDB transaction, you must pass one ClientSession to all operations in the transaction, handle commit/abort per API, handle write conflicts and unknown commit outcomes, and avoid placing external non-DB side effects inside callbacks that may retry.
+2. Use **updateOne** with a filter matching both the product and **stock >= 1**, plus **inc("stock", -1)**; report success only if the write is acknowledged and matchedCount matches.
+3. DECRBY may error due to wrong type, while INCRBY can still succeed in EXEC; Redis does not roll back executed commands because another command hit a runtime error.
+4. A WATCH conflict causes EXEC not to apply the queued commands per semantics; the worker must re-read state and perform a bounded retry or return conflict, rather than treating it as updated.
+5. BATCH does not provide SQL-style multi-partition isolation, automatic balance checks, or lost-update protection; a logged batch is not a general transfer transaction.
+6. That is a condition mismatch, usually because state/version changed. Re-read and apply business decisions before retrying with fresh data.
+7. Use the same Neo4j session with executeWrite/explicit transaction so all statements run on that transaction. Constraints prevent creating multiple nodes with the same business ID under concurrency.
+8. No. @Transactional does not create an atomic commit across MongoDB and Redis by default. You need a primary data source, invalidation/retry, or an appropriate workflow.
+9. The consumer must deduplicate/be idempotent by eventId or operationId, because an outbox publisher delivers at-least-once and can send duplicates.
+10. Two orders or two side effects may be created. You need a fixed idempotencyKey, uniqueness, and outcome lookup before re-executing.
 
-## Ghi nhớ
+## Takeaway
 
-**Nhiều lệnh cùng chạy không đồng nghĩa một giao dịch có bảo đảm.** Hãy xác định trước bất biến cần giữ, phạm vi tài nguyên phải commit cùng nhau và loại xung đột cần ngăn. MongoDB hỗ trợ multi-document transaction với session; Redis phân biệt pipeline, MULTI/EXEC, WATCH và durability; Cassandra phân biệt BATCH với LWT; Neo4j có transaction cho nhiều thao tác graph. Khi hành vi trải qua nhiều kho dữ liệu, cần outbox/saga, idempotency và đối soát thay vì giả định có rollback chung. Transaction chỉ thực sự đáng tin khi được đặt đúng ranh giới, hiểu đúng isolation/durability và được kiểm thử dưới cạnh tranh, lỗi mạng và timeout commit.
+**Running multiple commands together does not equal a guaranteed transaction.** First identify the invariants to preserve, the scope of resources that must commit together, and the types of conflicts to prevent. MongoDB supports multi-document transactions with sessions; Redis distinguishes pipelines, MULTI/EXEC, WATCH, and durability; Cassandra distinguishes BATCH from LWT; Neo4j has transactions for multiple graph operations. When behavior spans multiple data stores, use outbox/sagas, idempotency, and reconciliation instead of assuming a shared rollback. Transactions are truly reliable only when scoped at the right boundary, backed by a proper understanding of isolation/durability, and tested under contention, network faults, and commit timeouts.

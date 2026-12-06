@@ -1,17 +1,17 @@
-# Phân biệt khóa nghiệp vụ và tên trường động
+# Distinguishing Business Keys from Dynamic Field Names
 
-Khi thiết kế JSON, một object có thể chứa các property đã biết trước hoặc một tập khóa thay đổi theo dữ liệu. Hai khái niệm dễ bị nhầm là **khóa nghiệp vụ** và **tên trường động**.
+When designing JSON, an object may contain predefined properties or a set of keys that vary with the data. Two concepts that are easily confused are **business keys** and **dynamic field names**.
 
-- **Khóa nghiệp vụ** là định danh có ý nghĩa trong miền nghiệp vụ, ví dụ mã sản phẩm, mã vùng, mã tiền tệ hoặc mã chỉ số. Nó có quy tắc hợp lệ, cách chuẩn hóa và ý nghĩa ổn định.
-- **Tên trường động** là tên property trong JSON không được khai báo cố định trong DTO. Tên đó có thể thay đổi theo đối tác, cấu hình hoặc phần mở rộng của schema.
+- **A business key** is a meaningful identifier within the business domain, such as a product code, region code, currency code, or metric code. It has validation rules, normalization rules, and stable semantics.
+- **A dynamic field name** is a JSON property name not statically declared in a DTO. That name may vary by partner, configuration, or schema extensions.
 
-Một khóa nghiệp vụ đôi khi được đặt ở vị trí tên property của JSON object, ví dụ mã vùng trong một Map. Khi đó nó vừa là tên property ở cấp cú pháp JSON, vừa mang ý nghĩa khóa nghiệp vụ. Jackson chuyển tên property thành key của Map; domain model vẫn cần xác thực ý nghĩa của key.
+A business key is sometimes placed in the property-name position of a JSON object, such as a region code in a Map. In that case, it is both a property name at the JSON syntax level and a business key semantically. Jackson turns the property name into a Map key; the domain model still needs to validate the key's meaning.
 
-Bài học này giải thích cách phân biệt các trường hợp đó và lựa chọn giữa DTO, Map, @JsonAnySetter, @JsonAnyGetter, key serializer/deserializer và cấu trúc array các entry.
+This lesson explains how to distinguish those cases and choose among DTOs, Maps, @JsonAnySetter, @JsonAnyGetter, key serializers/deserializers, and entry array structures.
 
-## 1. Hai khái niệm nằm ở hai lớp khác nhau
+## 1. Two Concepts at Different Layers
 
-JSON object được tạo bởi các cặp tên property và giá trị:
+A JSON object is composed of property name and value pairs:
 
 ```json
 {
@@ -21,9 +21,9 @@ JSON object được tạo bởi các cặp tên property và giá trị:
 }
 ```
 
-Trong ví dụ trên, sku, name và stock là tên property. SKU-1001 là giá trị của property sku, đồng thời là khóa nghiệp vụ vì nó định danh sản phẩm theo quy tắc của hệ thống. Tên property sku thường cố định trong schema; giá trị SKU thay đổi theo từng sản phẩm nhưng không làm schema có thêm property mới.
+In the example above, sku, name, and stock are property names. SKU-1001 is the value of the sku property, and also a business key because it identifies a product under the system's rules. The property name sku is usually fixed in the schema; the SKU value changes per product without introducing new properties into the schema.
 
-Một JSON object khác có thể dùng chính mã SKU làm tên property:
+Another JSON object might use the SKU code itself as the property name:
 
 ```json
 {
@@ -38,9 +38,9 @@ Một JSON object khác có thể dùng chính mã SKU làm tên property:
 }
 ```
 
-Ở đây, SKU-1001 và SKU-1002 là các tên property động theo cú pháp JSON. Về ý nghĩa nghiệp vụ, chúng cũng là mã sản phẩm. Mỗi key có thể được ánh xạ thành một phần tử trong Map<BusinessKey, ProductStock>.
+Here, SKU-1001 and SKU-1002 are dynamic property names in JSON syntax. In business terms, they are also product codes. Each key can be mapped to an entry in Map<BusinessKey, ProductStock>.
 
-Một trường hợp khác:
+Another case:
 
 ```json
 {
@@ -52,22 +52,22 @@ Một trường hợp khác:
 }
 ```
 
-Các tên x-partner-trace, customColor và vendorFlag là property mở rộng mà DTO hiện tại chưa biết. Chúng là tên trường động. Chúng không nhất thiết là khóa nghiệp vụ; có thể chỉ là metadata do nguồn dữ liệu bổ sung.
+The names x-partner-trace, customColor, and vendorFlag are extension properties unknown to the current DTO. They are dynamic field names. They are not necessarily business keys; they may simply be metadata added by a data source.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 | --- | --- | --- |
-| Tên property cố định | Schema quy định trường nào? | sku, eventId, createdAt |
-| Giá trị khóa nghiệp vụ | Giá trị nào định danh một thực thể/nhóm? | SKU-1001, VN, USD |
-| Tên trường động | Payload có thể thêm tên property nào chưa biết? | x-partner-trace, customColor |
-| Key của Map | Mỗi entry trong dictionary được định danh bằng gì? | Map<BusinessKey, BigDecimal> |
+| Fixed property name | Which fields does the schema define? | sku, eventId, createdAt |
+| Business key value | Which value identifies an entity/group? | SKU-1001, VN, USD |
+| Dynamic field name | What unknown property names can the payload add? | x-partner-trace, customColor |
+| Map key | What identifies each entry in a dictionary? | Map<BusinessKey, BigDecimal> |
 
-Không nên coi mọi tên property thay đổi là khóa nghiệp vụ. Cũng không nên coi mọi khóa nghiệp vụ là một property động. Ý nghĩa phụ thuộc vào hợp đồng dữ liệu và vị trí của giá trị trong JSON.
+Do not treat every varying property name as a business key. Likewise, do not treat every business key as a dynamic property. Meaning depends on the data contract and the value's position in JSON.
 
-## 2. Nhận diện đúng hình dạng JSON trước khi chọn kiểu Java
+## 2. Identifying the JSON Shape Before Choosing a Java Type
 
-Ba payload dưới đây có thể trông gần nhau nhưng biểu diễn ba hợp đồng khác nhau.
+The three payloads below may look similar, yet they represent three different contracts.
 
-### 2.1. Khóa nghiệp vụ là giá trị của property cố định
+### 2.1. Business Key as the Value of a Fixed Property
 
 ```json
 {
@@ -76,7 +76,7 @@ Ba payload dưới đây có thể trông gần nhau nhưng biểu diễn ba h�
 }
 ```
 
-Đây là object có schema cố định. Mã SKU nằm trong value của property sku. DTO/record là lựa chọn tự nhiên:
+This is an object with a fixed schema. The SKU code sits inside the value of the sku property. A DTO/record is the natural choice:
 
 ```java
 public record StockItem(
@@ -85,9 +85,9 @@ public record StockItem(
 ) {}
 ```
 
-Jackson không cần Map key serializer hoặc @JsonAnySetter cho trường hợp này.
+Jackson does not need a Map key serializer or @JsonAnySetter for this case.
 
-### 2.2. Khóa nghiệp vụ được dùng làm key của dictionary
+### 2.2. Business Key Used as a Dictionary Key
 
 ```json
 {
@@ -96,7 +96,7 @@ Jackson không cần Map key serializer hoặc @JsonAnySetter cho trường hợ
 }
 ```
 
-Đây là một JSON object dùng các mã SKU làm tên property. Nếu tất cả value có cùng ý nghĩa và kiểu, mô hình Map phù hợp:
+This is a JSON object using SKU codes as property names. If all values share the same meaning and type, a Map model fits:
 
 ```java
 Map<String, Integer> stockBySku = mapper.readValue(
@@ -105,9 +105,9 @@ Map<String, Integer> stockBySku = mapper.readValue(
 );
 ```
 
-Nếu muốn domain model kiểm soát định dạng SKU, có thể dùng key type riêng và đăng ký key deserializer.
+If you want the domain model to enforce SKU formatting, you can use a dedicated key type and register a key deserializer.
 
-### 2.3. Payload có property mở rộng chưa biết trước
+### 2.3. Payload with Unknown Extension Properties
 
 ```json
 {
@@ -118,13 +118,13 @@ Nếu muốn domain model kiểm soát định dạng SKU, có thể dùng key t
 }
 ```
 
-Đây là object có một phần schema cố định và một phần property mở rộng. @JsonAnySetter có thể nhận các property chưa được khai báo vào Map; @JsonAnyGetter có thể xuất Map đó trở lại thành property ở cấp object.
+This is an object with a fixed schema portion and an extension property portion. @JsonAnySetter can receive undeclared properties into a Map; @JsonAnyGetter can emit that Map back as properties at the object level.
 
-Không nên đưa tất cả trường hợp vào một Map<String, Object> chỉ vì chúng đều xuất hiện dưới dạng tên property trong JSON. Hãy chọn kiểu Java theo ý nghĩa và quy tắc của dữ liệu.
+Do not put all cases into a Map<String, Object> merely because they all appear as JSON property names. Choose the Java type based on the data's semantics and rules.
 
-## 3. Khi nào dùng DTO và property cố định?
+## 3. When to Use DTOs and Fixed Properties?
 
-Nếu tên trường là một phần ổn định của hợp đồng, khai báo nó trong DTO/record:
+If a field name is a stable part of the contract, declare it in a DTO/record:
 
 ```java
 public record ProductDto(
@@ -135,15 +135,15 @@ public record ProductDto(
 ) {}
 ```
 
-Ưu điểm:
+Advantages:
 
-- Compiler kiểm tra kiểu dữ liệu.
-- IDE hỗ trợ điều hướng và đổi tên.
-- Có thể áp dụng validation cho từng property.
-- Hợp đồng JSON dễ đọc và dễ tạo tài liệu.
-- Lỗi thiếu hoặc sai kiểu có thể được phát hiện khi deserialize hoặc validate.
+- The compiler checks data types.
+- IDEs support navigation and refactoring.
+- Per-property validation can be applied.
+- The JSON contract is easy to read and document.
+- Missing or wrongly typed fields can be caught during deserialization or validation.
 
-Dùng @JsonProperty khi tên JSON khác tên component/field Java:
+Use @JsonProperty when the JSON name differs from the Java component/field name:
 
 ```java
 public record ProductDto(
@@ -152,9 +152,9 @@ public record ProductDto(
 ) {}
 ```
 
-Ở đây product_code vẫn là tên property cố định. sku là tên component Java. Annotation không biến property thành trường động.
+Here product_code is still a fixed property name. sku is the Java component name. The annotation does not turn the property into a dynamic field.
 
-@JsonAlias có thể nhận nhiều tên đầu vào tương thích:
+@JsonAlias can accept multiple compatible input names:
 
 ```java
 public record ProductDto(
@@ -164,13 +164,13 @@ public record ProductDto(
 ) {}
 ```
 
-Alias là các tên thay thế đã biết trước cho cùng một property. Nó không có nghĩa DTO có thể nhận mọi tên property mới.
+Aliases are predefined alternative names for the same property. They do not mean the DTO can accept arbitrary new property names.
 
-Nếu một tên trường được định nghĩa bởi hợp đồng API, hãy khai báo tường minh bằng DTO, @JsonProperty hoặc naming strategy. Không dùng cơ chế dynamic field để che giấu một schema thực ra đã cố định.
+If a field name is defined by the API contract, declare it explicitly via a DTO, @JsonProperty, or naming strategy. Do not use dynamic field mechanisms to hide a schema that is actually fixed.
 
-## 4. Khóa nghiệp vụ trong Map
+## 4. Business Keys in a Map
 
-Một JSON object có thể được dùng như dictionary khi mọi entry cùng tuân theo một quy tắc:
+A JSON object can be used as a dictionary when every entry follows the same rule:
 
 ```json
 {
@@ -180,9 +180,9 @@ Một JSON object có thể được dùng như dictionary khi mọi entry cùng
 }
 ```
 
-Các key có thể là mã tiền tệ. Value là tỷ giá theo một quy ước đã định nghĩa.
+The keys can be currency codes. The values are exchange rates following a defined convention.
 
-Mô hình Java:
+Java model:
 
 ```java
 Map<String, BigDecimal> rates = mapper.readValue(
@@ -191,9 +191,9 @@ Map<String, BigDecimal> rates = mapper.readValue(
 );
 ```
 
-Tên property trong JSON luôn là string. Vì vậy, Map<String, ...> là cách ánh xạ trực tiếp nhất.
+Property names in JSON are always strings. Therefore, Map<String, ...> is the most direct mapping.
 
-Nếu key có kiểu domain riêng, ví dụ CurrencyCode, nên thể hiện kiểu đó trong Java để xác thực và tránh truyền nhầm chuỗi tùy ý:
+If the key has its own domain type, such as CurrencyCode, represent that type in Java to validate and avoid passing arbitrary strings by mistake:
 
 ```java
 public record CurrencyCode(String value) {
@@ -209,17 +209,17 @@ public record CurrencyCode(String value) {
 }
 ```
 
-Sau đó có thể khai báo:
+Then you can declare:
 
 ```java
 Map<CurrencyCode, BigDecimal> rates;
 ```
 
-Nhưng Jackson cần biết cách chuyển tên property dạng String thành CurrencyCode. Đây là nhiệm vụ của key deserializer.
+However, Jackson needs to know how to convert a String property name into CurrencyCode. This is the job of a key deserializer.
 
-### 4.1. Không nhầm key của Map với value của Map
+### 4.1. Do Not Confuse Map Keys with Map Values
 
-Với JSON:
+With JSON:
 
 ```json
 {
@@ -228,9 +228,9 @@ Với JSON:
 }
 ```
 
-USD và EUR là key; 1.0 và 0.92 là value. Key không phải một object JSON độc lập và không thể chứa nhiều property. Nếu một khóa cần thêm metadata, ví dụ mã, tên hiển thị, nguồn và thời điểm hiệu lực, object JSON keyed by code có thể không còn là cấu trúc phù hợp.
+USD and EUR are keys; 1.0 and 0.92 are values. A key is not an independent JSON object and cannot hold multiple properties. If a key needs additional metadata, such as code, display name, source, and effective timestamp, a JSON object keyed by code may no longer be the right structure.
 
-Khi key có metadata riêng, cân nhắc array các entry:
+When keys carry their own metadata, consider an array of entries:
 
 ```json
 {
@@ -249,33 +249,33 @@ Khi key có metadata riêng, cân nhắc array các entry:
 }
 ```
 
-Lúc này currency là một property có kiểu rõ ràng trong mỗi phần tử. Cấu trúc array linh hoạt hơn khi mỗi entry cần nhiều thông tin ngoài key và value.
+Here currency is a strongly typed property inside each element. An array structure is more flexible when each entry requires more information than just a key and a value.
 
-### 4.2. Kiểm tra tính duy nhất và chuẩn hóa business key
+### 4.2. Checking Uniqueness and Normalizing Business Keys
 
-Một khóa nghiệp vụ cần quy tắc chuẩn hóa rõ ràng. Ví dụ các chuỗi usd, USD và có khoảng trắng xung quanh có thể được xem là cùng một mã sau khi trim/uppercase.
+A business key needs clear normalization rules. For example, the strings usd, USD, and whitespace-padded variants might be considered the same code after trimming/uppercasing.
 
-Nếu ứng dụng chuẩn hóa key khi đọc, cần phát hiện va chạm:
+If the application normalizes keys while reading, it must detect collisions:
 
-- usd và USD cùng chuẩn hóa thành USD.
-- Hai entry khác nhau trong JSON có thể ghi đè nhau sau chuẩn hóa.
-- Một key rỗng hoặc sai định dạng không nên âm thầm trở thành key hợp lệ.
+- usd and USD both normalize to USD.
+- Two distinct entries in JSON could overwrite each other after normalization.
+- A blank or malformed key should not silently become a valid key.
 
-Không nên dùng Map.put để ghi đè một key đã tồn tại sau chuẩn hóa mà không có chính sách. Hãy từ chối dữ liệu trùng hoặc định nghĩa rõ quy tắc ưu tiên.
+Do not use Map.put to overwrite an already existing post-normalization key without a policy. Reject duplicate data or explicitly define precedence rules.
 
-Ngoài ra, parser có thể được cấu hình phát hiện duplicate JSON property name ở tầng Core. Việc đó phát hiện cùng một tên key lặp trong văn bản JSON. Nó không thay thế kiểm tra va chạm sau khi ứng dụng chuẩn hóa hai chuỗi key khác nhau thành cùng một business key.
+Additionally, the parser can be configured to detect duplicate JSON property names at the Core layer. That catches repeated identical key names in JSON text. It does not replace collision checks after the application normalizes two different key strings into the same business key.
 
-## 5. Key serializer và key deserializer
+## 5. Key Serializers and Key Deserializers
 
-Jackson Databind dùng serializer/deserializer riêng cho key của Map vì key JSON object luôn được ghi ở vị trí tên property, không phải value thông thường.
+Jackson Databind uses dedicated serializers/deserializers for Map keys because JSON object keys are always written in property-name position, not as regular values.
 
-- JsonSerializer dùng cho value thông thường.
-- Key serializer ghi tên property của Map.
-- KeyDeserializer chuyển tên property từ JSON thành kiểu key Java.
+- JsonSerializer is used for regular values.
+- A key serializer writes Map property names.
+- KeyDeserializer converts a property name from JSON into a Java key type.
 
-Với Map<CurrencyCode, BigDecimal>, cần định nghĩa cách ghi CurrencyCode thành tên property và cách đọc tên property thành CurrencyCode.
+For Map<CurrencyCode, BigDecimal>, you need to define how to write CurrencyCode as a property name and how to read a property name into CurrencyCode.
 
-### 5.1. Tạo key deserializer
+### 5.1. Creating a Key Deserializer
 
 ```java
 public final class CurrencyCodeKeyDeserializer
@@ -299,11 +299,11 @@ public final class CurrencyCodeKeyDeserializer
 }
 ```
 
-Deserializer nhận key dưới dạng String vì JSON object property name là text. Nó tạo domain key sau khi constructor xác thực định dạng.
+The deserializer receives the key as a String because JSON object property names are text. It creates the domain key after the constructor validates the format.
 
-Nếu key không hợp lệ, báo lỗi mapping với thông tin key thay vì trả về một giá trị mặc định hoặc bỏ qua entry.
+If the key is invalid, raise a mapping error with key details instead of returning a default value or skipping the entry.
 
-### 5.2. Tạo key serializer
+### 5.2. Creating a Key Serializer
 
 ```java
 public final class CurrencyCodeKeySerializer
@@ -320,9 +320,9 @@ public final class CurrencyCodeKeySerializer
 }
 ```
 
-Key serializer phải ghi field name bằng writeFieldName. Không dùng writeString vì nó tạo một JSON string value, không phải tên property của object.
+A key serializer must write the field name using writeFieldName. Do not use writeString because that writes a JSON string value, not an object property name.
 
-### 5.3. Đăng ký serializer và deserializer bằng SimpleModule
+### 5.3. Registering Serializers and Deserializers with SimpleModule
 
 ```java
 SimpleModule module = new SimpleModule();
@@ -341,7 +341,7 @@ ObjectMapper mapper = new ObjectMapper()
     .registerModule(module);
 ```
 
-Sau khi đăng ký, Jackson có thể đọc:
+After registration, Jackson can read:
 
 ```java
 Map<CurrencyCode, BigDecimal> rates = mapper.readValue(
@@ -350,13 +350,13 @@ Map<CurrencyCode, BigDecimal> rates = mapper.readValue(
 );
 ```
 
-Và serialize lại Map thành object có tên property là mã tiền tệ:
+And serialize the Map back into an object whose property names are currency codes:
 
 ```java
 String output = mapper.writeValueAsString(rates);
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
@@ -365,11 +365,11 @@ Kết quả:
 }
 ```
 
-Hãy đăng ký module trên đúng ObjectMapper mà ứng dụng sử dụng. Trong Spring Boot, mapper dùng cho HTTP có thể được cấu hình qua builder/customizer; một mapper mới được tạo riêng trong service không tự động nhận module của mapper framework.
+Register the module on the exact ObjectMapper the application uses. In Spring Boot, the mapper used for HTTP may be configured via a builder/customizer; a newly instantiated mapper created in a service does not automatically inherit the framework mapper's modules.
 
-### 5.4. Key serializer/deserializer ở cấp property
+### 5.4. Property-Level Key Serializer/Deserializer
 
-Nếu chỉ một Map property cần quy tắc riêng, có thể cấu hình ngay trên property:
+If only one Map property needs custom rules, you can configure it directly on the property:
 
 ```java
 public record ExchangeRates(
@@ -379,13 +379,13 @@ public record ExchangeRates(
 ) {}
 ```
 
-Cách này giới hạn quy tắc vào một property thay vì áp dụng cho mọi Map có key kiểu CurrencyCode. Chọn module toàn cục khi quy tắc là quy ước chung của kiểu key; chọn annotation khi từng property có hợp đồng riêng.
+This scopes the rule to a single property instead of applying it to every Map keyed by CurrencyCode. Choose a global module when the rule is a shared convention for the key type; choose annotations when individual properties have distinct contracts.
 
-## 6. Tên trường động với @JsonAnySetter
+## 6. Dynamic Field Names with @JsonAnySetter
 
-Một DTO có thể chứa các property cố định và nhận thêm property chưa biết trước. @JsonAnySetter cho phép Jackson chuyển các property còn lại vào một method hoặc field phù hợp.
+A DTO can contain fixed properties and accept additional properties not known in advance. @JsonAnySetter lets Jackson route remaining properties to an appropriate method or field.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -397,7 +397,7 @@ Ví dụ payload:
 }
 ```
 
-DTO có thể giữ các field chuẩn riêng và lưu phần mở rộng vào Map:
+The DTO can keep standard fields separate and store extensions in a Map:
 
 ```java
 public class PartnerEvent {
@@ -436,19 +436,19 @@ public class PartnerEvent {
 }
 ```
 
-Khi deserialize:
+During deserialization:
 
-- eventId được gán vào property cố định.
-- eventType được gán vào property cố định.
-- Những property chưa được nhận diện như x-partner-trace, customColor và vendorFlag được chuyển vào extensions.
+- eventId is assigned to the fixed property.
+- eventType is assigned to the fixed property.
+- Unrecognized properties such as x-partner-trace, customColor, and vendorFlag are passed into extensions.
 
-JsonNode giữ hình dạng JSON của từng giá trị động. Một extension có thể là string, number, boolean, null, array hoặc object mà không cần ép tất cả thành String.
+JsonNode preserves the JSON shape of each dynamic value. An extension can be a string, number, boolean, null, array, or object without forcing everything into a String.
 
-Nếu cấu trúc dynamic đã biết chỉ chứa scalar đơn giản, có thể dùng Map<String, Object>. Nếu payload có cấu trúc lồng nhau hoặc cần kiểm tra kiểu chính xác, Map<String, JsonNode> thường thuận tiện hơn.
+If the dynamic structure is known to contain only simple scalars, Map<String, Object> can be used. If payloads have nested structures or require exact type checks, Map<String, JsonNode> is usually more convenient.
 
-### 6.1. @JsonAnySetter không phải một property Map thông thường
+### 6.1. @JsonAnySetter Is Not a Regular Map Property
 
-Nếu khai báo:
+If you declare:
 
 ```java
 public class PartnerEvent {
@@ -456,7 +456,7 @@ public class PartnerEvent {
 }
 ```
 
-Jackson sẽ xem extensions là một property thông thường nếu có accessor và cấu hình visibility phù hợp. JSON có thể phải có wrapper:
+Jackson treats extensions as a regular property if appropriate accessors and visibility configuration exist. The JSON would have to contain a wrapper:
 
 ```json
 {
@@ -468,15 +468,15 @@ Jackson sẽ xem extensions là một property thông thường nếu có access
 }
 ```
 
-Còn @JsonAnySetter nhận các property không biết ở cùng cấp với eventId. Nó không cần một property tên extensions trong JSON.
+Meanwhile, @JsonAnySetter captures unknown properties at the same level as eventId. It does not require a property named extensions in JSON.
 
-Đây là khác biệt quan trọng giữa Map lồng trong một property và Map chứa các property động của chính object.
+This is a crucial distinction between a nested Map under a property and a Map holding dynamic properties of the object itself.
 
-## 7. Xuất tên trường động bằng @JsonAnyGetter
+## 7. Emitting Dynamic Field Names with @JsonAnyGetter
 
-@JsonAnyGetter cho phép Jackson ghi các entry của Map thành property ở cấp object hiện tại.
+@JsonAnyGetter enables Jackson to write Map entries as properties at the current object level.
 
-Với class ở phần trước, các extension được serialize thành:
+With the class from the previous section, extensions serialize as:
 
 ```json
 {
@@ -488,9 +488,9 @@ Với class ở phần trước, các extension được serialize thành:
 }
 ```
 
-Map không xuất hiện như một property có tên extensions. Các entry của Map được trải phẳng vào object.
+The Map does not appear as a property named extensions. Its entries are flattened into the object.
 
-Nếu không muốn trải phẳng, hãy bỏ @JsonAnyGetter và khai báo Map như một property bình thường:
+If you do not want flattening, omit @JsonAnyGetter and declare the Map as a normal property:
 
 ```java
 public record PartnerEvent(
@@ -499,7 +499,7 @@ public record PartnerEvent(
 ) {}
 ```
 
-JSON khi đó có wrapper extensions:
+The JSON then has an extensions wrapper:
 
 ```json
 {
@@ -510,19 +510,19 @@ JSON khi đó có wrapper extensions:
 }
 ```
 
-Chọn hình dạng dựa trên hợp đồng. Object phẳng phù hợp khi property động thực sự là các property mở rộng của cùng một object. Wrapper rõ ràng phù hợp khi phần mở rộng là một nhóm dữ liệu riêng.
+Choose the shape based on the contract. A flat object fits when dynamic properties are genuinely extension properties of the same object. An explicit wrapper fits when extensions form a separate data group.
 
-### 7.1. Tránh xung đột với property cố định
+### 7.1. Avoiding Collisions with Fixed Properties
 
-Nếu Map dynamic chứa key trùng tên với property cố định như eventId, khi serialize có thể tạo tên property trùng lặp hoặc output khó dự đoán.
+If the dynamic Map contains a key matching a fixed property name like eventId, serialization may produce duplicate property names or unpredictable output.
 
-Hãy quy định một vùng tên cho dynamic property, ví dụ:
+Define a namespace for dynamic properties, such as:
 
-- x-... cho extension do đối tác cung cấp.
-- custom... cho thuộc tính cấu hình.
-- Một prefix riêng cho metadata do ứng dụng quản lý.
+- x-... for partner-supplied extensions.
+- custom... for configuration attributes.
+- A dedicated prefix for application-managed metadata.
 
-Có thể kiểm tra key trước khi thêm:
+You can validate keys before adding them:
 
 ```java
 private static final Set<String> RESERVED_NAMES =
@@ -540,19 +540,19 @@ public void addExtension(String name, JsonNode value) {
 }
 ```
 
-Cũng cần quyết định có phân biệt chữ hoa/chữ thường hay không. Nếu hệ thống chuẩn hóa tên property thành lowercase, hai tên khác nhau có thể va chạm sau chuẩn hóa.
+Also decide whether names are case-sensitive. If the system normalizes property names to lowercase, two distinct names may collide after normalization.
 
-## 8. @JsonAnySetter, ignoreUnknown và Map khác nhau thế nào?
+## 8. How Do @JsonAnySetter, ignoreUnknown, and Map Differ?
 
-Ba cách có mục tiêu khác nhau:
+The three mechanisms serve different purposes:
 
-| Cơ chế | Hành vi khi gặp property chưa biết | Có giữ dữ liệu không? |
+| Mechanism | Behavior on Unknown Property | Retains Data? |
 | --- | --- | --- |
-| @JsonAnySetter | Chuyển property vào method/Map được chỉ định | Có |
-| @JsonIgnoreProperties(ignoreUnknown = true) | Bỏ qua property chưa biết | Không |
-| Map<String, JsonNode> là property thông thường | Chỉ đọc các entry bên trong property Map có tên đã biết | Có, nhưng cần wrapper trong JSON |
+| @JsonAnySetter | Passes property into designated method/Map | Yes |
+| @JsonIgnoreProperties(ignoreUnknown = true) | Ignores unknown property | No |
+| Map<String, JsonNode> as a regular property | Only reads entries inside a known Map property | Yes, but requires a wrapper in JSON |
 
-Ví dụ ignoreUnknown:
+Example of ignoreUnknown:
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -562,15 +562,15 @@ public record SimpleEvent(
 ) {}
 ```
 
-Payload có thêm x-partner-trace vẫn được đọc, nhưng extension đó bị bỏ đi. Nếu cần forward dữ liệu, ghi lại payload hoặc xử lý extension sau này, hãy dùng @JsonAnySetter thay vì bỏ qua.
+Payloads with an extra x-partner-trace are still read, but that extension is discarded. If you need to forward data, log payloads, or process extensions later, use @JsonAnySetter instead of ignoring them.
 
-FAIL_ON_UNKNOWN_PROPERTIES thường có thể được bật để phát hiện field lạ. Khi class có any-setter, các property chưa biết được chuyển đến any-setter nên không bị xem là lỗi unknown thông thường. Điều này cho phép ứng dụng vừa giữ schema chặt cho field chuẩn vừa mở rộng có kiểm soát cho phần dynamic.
+FAIL_ON_UNKNOWN_PROPERTIES can generally remain enabled to detect unexpected fields. When a class has an any-setter, unknown properties are routed to the any-setter and are not treated as standard unknown errors. This lets the application keep a strict schema for standard fields while allowing controlled extensibility for dynamic parts.
 
-## 9. Phân biệt dynamic field với business key bằng ví dụ thực tế
+## 9. Distinguishing Dynamic Fields from Business Keys with Practical Examples
 
-Xét ba cấu trúc:
+Consider three structures:
 
-### 9.1. Mã vùng là giá trị property cố định
+### 9.1. Region Code as a Fixed Property Value
 
 ```json
 {
@@ -579,7 +579,7 @@ Xét ba cấu trúc:
 }
 ```
 
-regionCode là property cố định; VN là business key ở dạng value. Dùng DTO:
+regionCode is a fixed property; VN is a business key in value form. Use a DTO:
 
 ```java
 public record RegionTax(
@@ -588,7 +588,7 @@ public record RegionTax(
 ) {}
 ```
 
-### 9.2. Mã vùng là Map key
+### 9.2. Region Code as a Map Key
 
 ```json
 {
@@ -598,15 +598,15 @@ public record RegionTax(
 }
 ```
 
-Mỗi mã vùng là key của một entry. Dùng:
+Each region code is an entry key. Use:
 
 ```java
 Map<String, BigDecimal> taxRateByRegion;
 ```
 
-Nếu mã vùng cần xác thực theo danh mục domain, dùng RegionCode cùng key deserializer.
+If region codes must be validated against a domain catalog, use RegionCode with a key deserializer.
 
-### 9.3. Tên extension do đối tác tự định nghĩa
+### 9.3. Partner-Defined Extension Names
 
 ```json
 {
@@ -619,24 +619,24 @@ Nếu mã vùng cần xác thực theo danh mục domain, dùng RegionCode cùng
 }
 ```
 
-Các tên partnerRegionLabel và x-tenant-context là property mở rộng. Chúng không tự động là business key. Có thể nhận bằng @JsonAnySetter và giữ value dạng JsonNode.
+The names partnerRegionLabel and x-tenant-context are extension properties. They are not automatically business keys. They can be accepted via @JsonAnySetter with values stored as JsonNode.
 
-Bảng quyết định:
+Decision table:
 
-| Dữ liệu | Nên mô hình hóa bằng |
+| Data | How to Model |
 | --- | --- |
-| Mã định danh nằm trong một field cố định | DTO property có kiểu |
-| Tập mã cùng loại dùng để tra cứu value | Map với key type rõ ràng |
-| Field bổ sung chưa biết trước trên object | @JsonAnySetter / @JsonAnyGetter |
-| Field lạ không cần lưu | ignoreUnknown = true nếu hợp đồng cho phép |
-| Key cần nhiều metadata riêng | Array các entry DTO |
-| Schema hoàn toàn động | JsonNode hoặc Map có validation |
+| Identifier inside a fixed field | Strongly typed DTO property |
+| Set of same-kind codes used to look up values | Map with explicit key type |
+| Additional fields unknown ahead of time on an object | @JsonAnySetter / @JsonAnyGetter |
+| Unfamiliar fields that do not need storing | ignoreUnknown = true if contract permits |
+| Keys requiring substantial dedicated metadata | Array of entry DTOs |
+| Completely dynamic schema | JsonNode or validated Map |
 
-## 10. Khi nào nên dùng array các entry thay cho tên property động?
+## 10. When Should You Use an Array of Entries Instead of Dynamic Property Names?
 
-JSON object phù hợp khi key là chuỗi đơn giản và mỗi entry có cùng cấu trúc value. Nhưng nếu key có nhiều thuộc tính hoặc cần metadata trên từng entry, array các object thường rõ ràng hơn.
+A JSON object fits when keys are simple strings and every entry shares the same value structure. However, if keys have multiple attributes or require per-entry metadata, an array of objects is usually clearer.
 
-Dạng dictionary:
+Dictionary form:
 
 ```json
 {
@@ -645,7 +645,7 @@ Dạng dictionary:
 }
 ```
 
-Dạng entry list:
+Entry list form:
 
 ```json
 {
@@ -664,27 +664,27 @@ Dạng entry list:
 }
 ```
 
-Dạng entry list có các lợi thế:
+The entry list form has advantages:
 
-- Có thể khai báo kiểu rõ ràng cho từng field.
-- Có thể thêm metadata như ngày hiệu lực, nguồn hoặc trạng thái.
-- Có thể validate key như một property bình thường.
-- Không phụ thuộc key phải chuyển thành tên property JSON.
-- Dễ biểu diễn key phức tạp hoặc nhiều phần.
+- Each field can have an explicit declared type.
+- Metadata such as effective date, source, or status can be added.
+- Keys can be validated like regular properties.
+- Does not depend on converting keys into JSON property names.
+- Easy to represent composite or multi-part keys.
 
-Đổi lại, truy cập một entry theo key có thể cần duyệt hoặc xây dựng Map ở tầng ứng dụng. Hãy chọn theo cách consumer truy cập dữ liệu và hợp đồng trao đổi.
+In return, looking up an entry by key may require iterating or building a Map in the application layer. Choose based on how consumers access data and the interchange contract.
 
-## 11. Map key không phải lúc nào cũng là String trong Java
+## 11. Map Keys Are Not Always String in Java
 
-JSON object property name luôn là chuỗi, nhưng key trong Java Map có thể là nhiều kiểu:
+JSON object property names are always strings, yet Java Map keys can be many types:
 
 - String
 - Integer, Long
 - Enum
-- Kiểu value object như CurrencyCode
-- Kiểu tùy chỉnh có key serializer/deserializer
+- Value object types such as CurrencyCode
+- Custom types with key serializers/deserializers
 
-Ví dụ Map enum:
+Enum Map example:
 
 ```java
 public enum Environment {
@@ -696,11 +696,11 @@ public enum Environment {
 Map<Environment, String> endpoints;
 ```
 
-Jackson có hỗ trợ key enum theo tên enum trong nhiều trường hợp. Nếu hệ thống dùng code khác tên enum, ví dụ P cho production, cần mapping tường minh thay vì dựa vào tên hoặc ordinal mặc định.
+Jackson supports enum keys by enum name in many cases. If the system uses codes differing from enum names, such as P for production, use explicit mapping rather than relying on default names or ordinals.
 
-Không nên dùng ordinal số làm key nghiệp vụ vì thứ tự enum có thể thay đổi. Hãy dùng code ổn định được quy định rõ.
+Do not use numeric ordinals as business keys because enum declaration order can change. Use clearly specified stable codes.
 
-Với key số:
+With numeric keys:
 
 ```json
 {
@@ -709,7 +709,7 @@ Với key số:
 }
 ```
 
-Có thể đọc thành:
+Can be read into:
 
 ```java
 Map<Long, String> names = mapper.readValue(
@@ -718,11 +718,11 @@ Map<Long, String> names = mapper.readValue(
 );
 ```
 
-Jackson dùng key deserializer để chuyển text "1001" thành Long. Nếu tên property không parse được thành Long, thao tác mapping sẽ thất bại.
+Jackson uses a key deserializer to convert text "1001" into Long. If a property name cannot parse as Long, mapping fails.
 
-## 12. Tên property động và các ký tự đặc biệt
+## 12. Dynamic Property Names and Special Characters
 
-Tên property JSON có thể chứa khoảng trắng, dấu chấm, dấu gạch ngang hoặc ký tự Unicode nếu được quote đúng quy tắc JSON:
+JSON property names can contain spaces, dots, hyphens, or Unicode characters if properly quoted under JSON rules:
 
 ```json
 {
@@ -732,33 +732,33 @@ Tên property JSON có thể chứa khoảng trắng, dấu chấm, dấu gạch
 }
 ```
 
-Jackson xử lý escaping tên property khi serialize. Không tự nối chuỗi JSON bằng cách chèn tên dynamic vào giữa dấu ngoặc kép:
+Jackson handles escaping property names during serialization. Never manually concatenate JSON strings by interpolating dynamic names between quotes:
 
 ```java
-// Không nên tự ghép tên field và value thành JSON.
+// Do not manually concatenate field names and values into JSON.
 String json = "{\"" + dynamicName + "\":\"" + dynamicValue + "\"}";
 ```
 
-Nếu dynamicName chứa dấu ngoặc kép, dấu gạch chéo ngược hoặc ký tự điều khiển, chuỗi có thể sai cú pháp hoặc thay đổi ý nghĩa. Hãy dùng Map, @JsonAnyGetter, JsonGenerator.writeFieldName(...) hoặc API Databind để Jackson escape đúng cách.
+If dynamicName contains double quotes, backslashes, or control characters, the string can become syntactically invalid or alter its meaning. Use Map, @JsonAnyGetter, JsonGenerator.writeFieldName(...), or Databind APIs so Jackson escapes properly.
 
-Tên property động cũng cần giới hạn về độ dài, ký tự, namespace và số lượng. Một nguồn bên ngoài có thể gửi hàng nghìn tên field ngẫu nhiên làm tăng bộ nhớ, kích thước payload hoặc độ phức tạp xử lý.
+Dynamic property names should also be constrained in length, character set, namespace, and count. An external source could send thousands of random field names, inflating memory usage, payload size, or processing complexity.
 
-## 13. Kiểm soát schema mở và bảo vệ hợp đồng dữ liệu
+## 13. Controlling Open Schemas and Protecting Data Contracts
 
-Mở rộng schema không có nghĩa là chấp nhận mọi property không giới hạn.
+Extending a schema does not mean accepting unbounded properties.
 
-Với dynamic field, cần xác định:
+For dynamic fields, define:
 
-- Prefix hoặc namespace nào được phép?
-- Tên field tối đa dài bao nhiêu?
-- Có giới hạn số lượng extension không?
-- Value có thể là object/array lồng sâu đến mức nào?
-- Có cấm các tên trùng với property chuẩn không?
-- Có giữ lại extension khi serialize lại hay chỉ dùng trong thời gian xử lý?
-- Có cần forward extension đến hệ thống khác không?
-- Có cần loại bỏ field nhạy cảm hoặc field không được phép?
+- Which prefixes or namespaces are allowed?
+- What is the maximum field name length?
+- Is there a limit on the number of extensions?
+- How deeply can object/array values nest?
+- Are names matching standard properties forbidden?
+- Should extensions be retained when re-serializing or used only during processing?
+- Should extensions be forwarded to other systems?
+- Must sensitive or unpermitted fields be stripped?
 
-Ví dụ kiểm tra tên extension:
+Example of validating extension names:
 
 ```java
 private static final Pattern ALLOWED_EXTENSION =
@@ -782,18 +782,18 @@ public void addExtension(String name, JsonNode value) {
 }
 ```
 
-Đây là ví dụ chính sách đơn giản. Trong ứng dụng thực tế, lỗi từ any-setter nên được chuyển thành lỗi mapping/API phù hợp; giới hạn kích thước payload và độ sâu lồng nhau cũng cần được kiểm soát ở tầng parser hoặc HTTP server.
+This is a simple policy example. In real applications, errors from an any-setter should be translated into appropriate mapping/API errors; payload size and nesting depth limits should also be enforced at the parser or HTTP server layer.
 
-Với business key, validation phải dựa trên quy tắc domain: định dạng, tồn tại trong danh mục, trạng thái hoạt động, tenant ownership hoặc quyền truy cập. Một key đúng cú pháp vẫn có thể không hợp lệ về nghiệp vụ.
+For business keys, validation must follow domain rules: format, catalog existence, active status, tenant ownership, or access permissions. A syntactically valid key can still be invalid in business terms.
 
-## 14. Kiểm tra duplicate key và collision
+## 14. Checking for Duplicate Keys and Collisions
 
-Có hai dạng trùng cần phân biệt:
+Two forms of duplication must be distinguished:
 
-1. **Trùng tên property trong JSON text**: payload chứa cùng một tên key nhiều lần trong cùng object.
-2. **Va chạm sau chuyển đổi/chuẩn hóa**: hai tên khác nhau trở thành cùng một business key sau khi parse hoặc chuẩn hóa.
+1. **Duplicate property names in JSON text**: the payload contains the same key name multiple times in the same object.
+2. **Post-conversion/normalization collisions**: two different names become the same business key after parsing or normalization.
 
-Ví dụ JSON trùng tên:
+Example of duplicate-name JSON:
 
 ```json
 {
@@ -802,7 +802,7 @@ Ví dụ JSON trùng tên:
 }
 ```
 
-Có thể bật phát hiện duplicate key ở parser:
+Duplicate key detection can be enabled on the parser:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -812,7 +812,7 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Ví dụ va chạm sau chuẩn hóa:
+Example of post-normalization collision:
 
 ```json
 {
@@ -821,18 +821,18 @@ Ví dụ va chạm sau chuẩn hóa:
 }
 ```
 
-Parser không xem đây là duplicate vì tên property khác nhau. Nếu CurrencyCode tự chuyển mọi key thành uppercase, hai key có thể trở thành cùng một giá trị. Key deserializer hoặc lớp chuyển đổi cần phát hiện và từ chối trường hợp này.
+The parser does not treat this as a duplicate because the property names differ. If CurrencyCode automatically uppercases all keys, both keys collapse to the same value. The key deserializer or conversion layer must detect and reject this case.
 
-Với dynamic field, cũng cần phát hiện tên bị trùng sau khi áp dụng chính sách lowercase, Unicode normalization hoặc alias. Đừng âm thầm ghi đè Map entry nếu điều đó có thể làm mất dữ liệu.
+For dynamic fields, also detect duplicate names after applying lowercase rules, Unicode normalization, or aliases. Do not silently overwrite a Map entry if doing so can cause data loss.
 
-## 15. Kiểm thử Map key và dynamic property
+## 15. Testing Map Keys and Dynamic Properties
 
-Nên kiểm thử riêng hai đường đi:
+Test the two paths separately:
 
-- JSON property name → Java Map key hoặc extension name.
-- Java Map key hoặc extension name → JSON property name.
+- JSON property name → Java Map key or extension name.
+- Java Map key or extension name → JSON property name.
 
-### 15.1. Test business key trong Map
+### 15.1. Testing Business Keys in a Map
 
 ```java
 @Test
@@ -856,7 +856,7 @@ void readsBusinessKeysIntoTypedMap() throws Exception {
 }
 ```
 
-### 15.2. Test key sai định dạng
+### 15.2. Testing Malformed Keys
 
 ```java
 @Test
@@ -877,7 +877,7 @@ void rejectsInvalidBusinessKey() {
 }
 ```
 
-### 15.3. Test dynamic fields được giữ lại
+### 15.3. Testing Retained Dynamic Fields
 
 ```java
 @Test
@@ -901,62 +901,62 @@ void capturesUnknownFieldsAndWritesThemBack() throws Exception {
 }
 ```
 
-### 15.4. Test collision với tên reserved
+### 15.4. Testing Collisions with Reserved Names
 
-Tạo test để xác nhận extension không thể dùng tên đã dành cho field cố định. Nếu có cơ chế normalize tên, test thêm các trường hợp khác chữ hoa/chữ thường và Unicode tương đương.
+Write tests confirming that extensions cannot use names reserved for fixed fields. If name normalization exists, also test casing differences and Unicode equivalents.
 
-### 15.5. Test round-trip
+### 15.5. Testing Round-Trip
 
-Với Map có key domain riêng, kiểm tra:
+For a Map with a custom domain key, verify:
 
-1. Đọc JSON thành Map typed key.
-2. Ghi Map trở lại JSON.
-3. Đọc JSON lần nữa.
-4. So sánh key/value sau round-trip.
+1. Read JSON into a typed-key Map.
+2. Write the Map back to JSON.
+3. Read the JSON again.
+4. Compare keys/values after round-tripping.
 
-Với any-setter/any-getter, kiểm tra extension lồng nhau, null, array, object và thứ tự nếu thứ tự có ý nghĩa với consumer.
+With any-setter/any-getter, test nested extensions, nulls, arrays, objects, and ordering if ordering matters to consumers.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| Map key vẫn là String dù muốn kiểu domain | Chưa đăng ký key deserializer hoặc generic type chưa rõ | Dùng Map<BusinessKey, V> cùng key deserializer |
-| Serialize Map key sai hình dạng | Chỉ tạo value serializer, chưa tạo key serializer | Dùng addKeySerializer hoặc keyUsing |
-| Key serializer ghi ra string value trong object | Dùng writeString thay vì writeFieldName | Ghi tên key bằng writeFieldName |
-| Unknown property gây lỗi | DTO không có any-setter và unknown-property failure đang bật | Khai báo any-setter hoặc quyết định bỏ qua/từ chối |
-| Extension bị mất sau deserialize | Dùng ignoreUnknown = true hoặc không lưu property | Dùng @JsonAnySetter với Map |
-| JSON xuất hiện object extensions ngoài ý muốn | Map được khai báo như property thường | Dùng any-getter nếu cần trải phẳng, hoặc giữ wrapper theo hợp đồng |
-| JSON có tên property trùng lặp | Dynamic Map chứa key trùng field cố định | Dành reserved names và validate trước khi serialize |
-| Hai business key ghi đè nhau | Chuẩn hóa key tạo collision | Phát hiện duplicate sau chuẩn hóa |
-| Key có dấu hoặc ký tự đặc biệt làm JSON lỗi | Tự ghép chuỗi JSON | Dùng Jackson serializer/generator |
-| Map key không chuyển được sang kiểu số/enum | Text key không hợp lệ theo key deserializer | Xác thực format và báo lỗi rõ ràng |
-| Payload có quá nhiều field động | Không giới hạn extension | Quy định namespace, số lượng, độ dài và kích thước value |
+| Map key stays String despite wanting domain type | Key deserializer not registered or generic type unclear | Use Map<BusinessKey, V> with a key deserializer |
+| Map key serializes in wrong shape | Created value serializer only, missing key serializer | Use addKeySerializer or keyUsing |
+| Key serializer writes a string value inside object | Used writeString instead of writeFieldName | Write key name using writeFieldName |
+| Unknown property causes error | DTO lacks any-setter and unknown-property failure is enabled | Declare any-setter or decide to ignore/reject |
+| Extensions lost after deserialization | Using ignoreUnknown = true or not storing properties | Use @JsonAnySetter with a Map |
+| JSON contains unwanted extensions object | Map declared as a regular property | Use any-getter if flattening is needed, or keep wrapper per contract |
+| JSON has duplicate property names | Dynamic Map contains key matching fixed field | Reserve names and validate before serializing |
+| Two business keys overwrite each other | Key normalization causes collision | Detect duplicates after normalization |
+| Accented or special-character keys break JSON | Manual JSON string concatenation | Use Jackson serializer/generator |
+| Map key fails conversion to number/enum | Text key invalid for key deserializer | Validate format and return clear error |
+| Payload has too many dynamic fields | No extension limits | Enforce namespace, count, length, and value size limits |
 
-Khi debug, xác định lỗi nằm ở tên property của JSON, key conversion của Map, any-setter hay validation nghiệp vụ. Các lớp này có trách nhiệm khác nhau.
+When debugging, identify whether the fault lies in JSON property names, Map key conversion, any-setter handling, or business validation. These layers have distinct responsibilities.
 
-## 17. Quy trình chọn mô hình
+## 17. Model Selection Workflow
 
-Khi thiết kế một payload có key thay đổi:
+When designing a payload with varying keys:
 
-1. Xác định tên property có được định nghĩa cố định trong hợp đồng hay không.
-2. Nếu tên cố định, dùng DTO/record và @JsonProperty khi cần.
-3. Nếu object là dictionary với các key cùng ý nghĩa và value cùng shape, dùng Map.
-4. Nếu key mang ý nghĩa domain, tạo kiểu key riêng và key deserializer/serializer để xác thực.
-5. Nếu object có field chuẩn cộng với extension chưa biết, dùng @JsonAnySetter và @JsonAnyGetter.
-6. Nếu field lạ không cần lưu, cân nhắc ignoreUnknown = true; nếu cần phát hiện sai schema, giữ strict unknown-property policy.
-7. Nếu mỗi key cần metadata riêng hoặc key không thể biểu diễn gọn bằng string, dùng array các entry DTO.
-8. Định nghĩa quy tắc duplicate, chuẩn hóa, reserved name và giới hạn số lượng.
-9. Kiểm thử serialize, deserialize, round-trip và dữ liệu sai.
+1. Determine whether property names are statically defined in the contract.
+2. If names are fixed, use a DTO/record and @JsonProperty when needed.
+3. If the object is a dictionary with keys sharing the same meaning and values sharing the same shape, use a Map.
+4. If keys carry domain meaning, create a dedicated key type and key deserializer/serializer to validate them.
+5. If the object has standard fields plus unknown extensions, use @JsonAnySetter and @JsonAnyGetter.
+6. If unfamiliar fields do not need storing, consider ignoreUnknown = true; if schema mistakes must be caught, keep strict unknown-property policy.
+7. If each key needs dedicated metadata or cannot be represented cleanly as a string, use an array of entry DTOs.
+8. Define rules for duplicates, normalization, reserved names, and count limits.
+9. Test serialization, deserialization, round-tripping, and malformed inputs.
 
-Một thiết kế tốt làm rõ phần nào là hợp đồng ổn định, phần nào là dictionary theo khóa nghiệp vụ và phần nào là extension có thể thay đổi.
+A sound design clarifies what belongs to the stable contract, what is a business-keyed dictionary, and what is an evolving extension.
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive Practice Exercise
 
-Xây dựng payload cho hệ thống tồn kho và sự kiện đối tác.
+Build payloads for an inventory and partner-event system.
 
-### Phần A — Property cố định và business key dạng value
+### Part A — Fixed Properties and Value-Form Business Key
 
-Tạo record:
+Create a record:
 
 ```java
 public record ProductStock(
@@ -965,54 +965,54 @@ public record ProductStock(
 ) {}
 ```
 
-Đọc JSON có sku và quantity. Kiểm tra SKU bằng validation hoặc value object. Xác nhận sku là value của property cố định, không phải tên field động.
+Read JSON containing sku and quantity. Validate SKU via validation or a value object. Confirm that sku is the value of a fixed property, not a dynamic field name.
 
-### Phần B — Dictionary keyed by business key
+### Part B — Dictionary Keyed by Business Key
 
-Tạo BusinessKey hoặc CurrencyCode, sau đó:
+Create BusinessKey or CurrencyCode, then:
 
-1. Viết KeyDeserializer để đọc key từ JSON property name.
-2. Viết KeySerializer để ghi key trở lại.
-3. Đăng ký bằng SimpleModule.
-4. Đọc Map<BusinessKey, Integer>.
-5. Từ chối key sai định dạng.
-6. Kiểm tra va chạm sau chuẩn hóa.
+1. Write a KeyDeserializer to read keys from JSON property names.
+2. Write a KeySerializer to write keys back.
+3. Register them via SimpleModule.
+4. Read Map<BusinessKey, Integer>.
+5. Reject malformed keys.
+6. Check for post-normalization collisions.
 
-### Phần C — Extension field
+### Part C — Extension Fields
 
-Tạo PartnerEvent với eventId, eventType và Map extension.
+Create PartnerEvent with eventId, eventType, and an extension Map.
 
-1. Dùng @JsonAnySetter để nhận field chưa biết.
-2. Lưu value dạng JsonNode.
-3. Dùng @JsonAnyGetter để ghi extension ở cùng cấp.
-4. Từ chối reserved name.
-5. Giới hạn prefix và số lượng extension.
-6. Round-trip payload có string, number, boolean, null, array và object.
+1. Use @JsonAnySetter to receive unknown fields.
+2. Store values as JsonNode.
+3. Use @JsonAnyGetter to write extensions at the same level.
+4. Reject reserved names.
+5. Limit prefixes and extension count.
+6. Round-trip payloads with strings, numbers, booleans, nulls, arrays, and objects.
 
-### Phần D — So sánh cấu trúc
+### Part D — Structure Comparison
 
-Biểu diễn cùng dữ liệu theo hai dạng:
+Represent the same data in two forms:
 
-- JSON object dùng business key làm tên property.
-- JSON array chứa các entry có property key, value và metadata.
+- A JSON object using business keys as property names.
+- A JSON array containing entries with key, value, and metadata properties.
 
-So sánh khả năng validation, mở rộng schema, truy cập theo key và khả năng tương thích của consumer.
+Compare validation capability, schema extensibility, key lookup, and consumer compatibility.
 
-Bài thực hành hoàn thành khi có thể giải thích tại sao một tên JSON có thể là property cố định, Map key mang ý nghĩa nghiệp vụ hoặc extension động, và chọn đúng cơ chế Jackson cho từng trường hợp.
+The exercise is complete when you can explain why a JSON name can be a fixed property, a business-meaningful Map key, or a dynamic extension, and pick the right Jackson mechanism for each case.
 
-## 19. Nguyên tắc ghi nhớ
+## 19. Key Takeaways
 
-- Tên property JSON và khóa nghiệp vụ là hai khái niệm khác nhau; một chuỗi có thể đóng cả hai vai trò tùy vị trí.
-- Business key cần quy tắc định dạng, chuẩn hóa, uniqueness và validation domain.
-- Property cố định nên được khai báo bằng DTO/record, @JsonProperty hoặc naming strategy.
-- Dictionary dùng Map khi các entry có cùng cấu trúc; key type có thể cần KeySerializer và KeyDeserializer.
-- @JsonAnySetter nhận property chưa biết vào Map/method; @JsonAnyGetter xuất Map thành property ở cấp object.
-- ignoreUnknown = true bỏ dữ liệu lạ; any-setter giữ dữ liệu để xử lý hoặc forward.
-- Map lồng như property extensions khác với any-getter trải phẳng extension vào object cha.
-- JSON object key luôn là text; key phức tạp hoặc cần nhiều metadata nên được biểu diễn bằng array các entry.
-- Không tự ghép tên field/value thành JSON; để Jackson escape tên và serialize value.
-- Phát hiện duplicate JSON key và collision sau chuẩn hóa là hai việc riêng.
-- Giới hạn namespace, độ dài, số lượng và kích thước dynamic field từ nguồn bên ngoài.
-- Kiểm thử round-trip, key sai định dạng, reserved name và collision.
+- JSON property names and business keys are two distinct concepts; a string can serve both roles depending on position.
+- Business keys need formatting rules, normalization, uniqueness, and domain validation.
+- Fixed properties should be declared via DTO/record, @JsonProperty, or naming strategies.
+- Dictionaries use Maps when entries share the same structure; key types may require KeySerializer and KeyDeserializer.
+- @JsonAnySetter captures unknown properties into a Map/method; @JsonAnyGetter emits a Map as properties at the object level.
+- ignoreUnknown = true discards unfamiliar data; an any-setter retains data for processing or forwarding.
+- A nested Map as an extensions property differs from an any-getter flattening extensions into the parent object.
+- JSON object keys are always text; complex keys or keys needing rich metadata should be represented as an array of entries.
+- Never manually concatenate field names/values into JSON; let Jackson escape names and serialize values.
+- Detecting duplicate JSON keys and post-normalization collisions are two separate tasks.
+- Constrain namespace, length, count, and size of dynamic fields from external sources.
+- Test round-tripping, malformed keys, reserved names, and collisions.
 
-Khi phân biệt khóa nghiệp vụ và tên trường động, hãy bắt đầu từ ý nghĩa domain và hợp đồng JSON: business key định danh dữ liệu theo quy tắc nghiệp vụ; dynamic field mở rộng tên property của schema. Sau đó chọn DTO, Map hoặc any-setter/any-getter và cấu hình key conversion tương ứng để dữ liệu được đọc, xác thực và ghi lại đúng nghĩa.
+When distinguishing business keys from dynamic field names, start from domain semantics and the JSON contract: business keys identify data under business rules; dynamic fields extend the schema's property names. Then choose a DTO, Map, or any-setter/any-getter and configure the corresponding key conversion so data is read, validated, and written back faithfully.

@@ -1,12 +1,12 @@
-# Tiêm Mapper vào dịch vụ nghiệp vụ
+# Injecting Mappers into Business Services
 
-Trong ứng dụng Java tích hợp MyBatis với Spring, service nên nhận mapper qua dependency injection thay vì tự mở `SqlSession` hoặc tự tạo đối tượng truy cập dữ liệu. Spring quản lý mapper như một bean proxy; proxy chuyển lời gọi phương thức Java sang mapped statement rồi thực thi qua `SqlSessionTemplate`.
+In a Java application integrating MyBatis with Spring, services should receive mappers via dependency injection rather than opening a `SqlSession` manually or instantiating data-access objects themselves. Spring manages a mapper as a proxy bean; the proxy translates Java method calls into mapped statement invocations and executes them through `SqlSessionTemplate`.
 
-Cách tổ chức này giúp service tập trung vào quy tắc nghiệp vụ và ranh giới giao dịch, còn mapper tập trung vào SQL, tham số và ánh xạ kết quả. Constructor injection làm quan hệ phụ thuộc rõ ràng và cho phép kiểm thử service mà không cần khởi động cơ sở dữ liệu cho mọi tình huống.
+This organization lets services focus on business rules and transaction boundaries, while mappers focus on SQL, parameters, and result mapping. Constructor injection makes dependencies explicit and allows testing services without starting a database for every scenario.
 
-## 1. Mapper được tiêm thực chất là gì?
+## 1. What Is an Injected Mapper Really?
 
-Giả sử có interface:
+Suppose you have an interface:
 
 ```java
 public interface ProductMapper {
@@ -14,23 +14,23 @@ public interface ProductMapper {
 }
 ```
 
-Ứng dụng không cần tự viết `ProductMapperImpl`. MyBatis-Spring tạo mapper proxy và đăng ký nó vào Spring container khi cấu hình scan đúng.
+The application does not need to write `ProductMapperImpl` manually. MyBatis-Spring creates a mapper proxy and registers it in the Spring container when scanning is configured properly.
 
 ```mermaid
 flowchart LR
-    Request[Yêu cầu ứng dụng] --> Service[Service nghiệp vụ]
-    Service --> Proxy[Mapper proxy do Spring quản lý]
+    Request[Application Request] --> Service[Business Service]
+    Service --> Proxy[Spring-Managed Mapper Proxy]
     Proxy --> Template[SqlSessionTemplate]
-    Template --> Session[SqlSession phù hợp với giao dịch]
-    Session --> SQL[Mapped statement và JDBC]
-    SQL --> DB[Cơ sở dữ liệu]
+    Template --> Session[Transaction-Bound SqlSession]
+    Session --> SQL[Mapped Statement and JDBC]
+    SQL --> DB[Database]
 ```
 
-Service chỉ cần biết hợp đồng của interface. Cơ chế session, ánh xạ statement và kết nối được quản lý ở tầng tích hợp.
+The service only needs to know the interface contract. Session mechanics, statement mapping, and connections are handled at the integration layer.
 
-Điều này cũng giải thích vì sao một interface Java đơn thuần chưa đủ để inject: phải có bước đăng ký mapper bean, và mapper phải được gắn với factory/template phù hợp.
+This also explains why a plain Java interface alone is not enough to inject: there must be a mapper bean registration step, and the mapper must be bound to an appropriate factory or template.
 
-## 2. Constructor injection là cách dùng mặc định nên chọn
+## 2. Constructor Injection Is the Default Choice to Prefer
 
 ```java
 @org.springframework.stereotype.Service
@@ -51,22 +51,22 @@ public class ProductQueryService {
 }
 ```
 
-Với một constructor duy nhất trong cách cấu hình Spring thông thường, không cần thêm `@Autowired` chỉ để Spring chọn constructor đó.
+With a single constructor in standard Spring configuration, there is no need to add `@Autowired` just for Spring to select that constructor.
 
-Lợi ích cụ thể:
+Specific benefits:
 
-- Đối tượng service không thể được tạo mà thiếu mapper bắt buộc.
-- Field có thể là `final`, tránh thay phụ thuộc sau khi khởi tạo.
-- Người đọc nhìn ngay được service phụ thuộc những thành phần nào.
-- Unit test có thể truyền mapper giả lập qua constructor.
+- The service object cannot be instantiated without its required mapper.
+- Fields can be `final`, preventing dependency changes after initialization.
+- Readers immediately see which components the service depends on.
+- Unit tests can pass mock mappers through the constructor.
 
-Field injection như `@Autowired private ProductMapper mapper;` vẫn có thể hoạt động, nhưng làm việc tạo service trong test và thể hiện phụ thuộc kém trực tiếp hơn. Không cần kết hợp nhiều kiểu injection cho cùng một phụ thuộc.
+Field injection such as `@Autowired private ProductMapper mapper;` can still work, but it makes instantiating the service in tests and expressing dependencies less direct. There is no need to mix multiple injection styles for the same dependency.
 
-Quan trọng hơn, đừng viết `new ProductQueryService(...)` ở controller trong ứng dụng thực rồi kỳ vọng Spring áp dụng `@Transactional` hoặc các interceptor lên service tự tạo. Các thành phần cần cơ chế Spring nên được lấy từ container qua dependency injection.
+More importantly, do not write `new ProductQueryService(...)` in a real application controller and expect Spring to apply `@Transactional` or interceptors to a manually created service. Components requiring Spring mechanisms must be obtained from the container via dependency injection.
 
-## 3. Đăng ký mapper để Spring tìm thấy
+## 3. Registering Mappers So Spring Can Find Them
 
-Một cấu hình scan rõ ràng:
+A clear scan configuration:
 
 ```java
 @org.springframework.context.annotation.Configuration
@@ -78,9 +78,9 @@ public class MapperRegistrationConfig {
 }
 ```
 
-Các interface trong package được chọn sẽ được đăng ký theo cơ chế mapper scan. Với cách này, không cần gắn `@Mapper` lên từng interface chỉ để lặp lại cùng nhiệm vụ scan.
+Interfaces in the selected package are registered via the mapper scan mechanism. With this approach, there is no need to annotate every interface with `@Mapper` just to repeat the same scanning job.
 
-Một lựa chọn khác trong ứng dụng có hạ tầng tự cấu hình phù hợp, chẳng hạn MyBatis Spring Boot Starter, là dùng `@Mapper` cho từng interface để cơ chế scan tự động nhận biết:
+Another option in applications with suitable auto-configuration infrastructure, such as the MyBatis Spring Boot Starter, is placing `@Mapper` on individual interfaces so automatic scanning discovers them:
 
 ```java
 @org.apache.ibatis.annotations.Mapper
@@ -89,20 +89,20 @@ public interface ProductMapper {
 }
 ```
 
-Không nên giả định `@Mapper` một mình sẽ cấu hình mọi hạ tầng trong một Spring context bất kỳ. Vẫn cần MyBatis-Spring và cơ chế đăng ký mapper phù hợp.
+Do not assume `@Mapper` alone configures all infrastructure in an arbitrary Spring context. MyBatis-Spring and an appropriate mapper registration mechanism are still required.
 
-Nên chọn một chiến lược scan nhất quán, giới hạn package đúng chỗ, tránh đăng ký cùng mapper nhiều lần qua các cấu hình chồng nhau. Đồng thời, component scan phải tìm thấy các class `@Service`; mapper scan không thay thế component scan của service.
+Choose one consistent scanning strategy, scope packages cleanly, and avoid registering the same mapper multiple times across overlapping configurations. At the same time, component scanning must find `@Service` classes; mapper scanning does not replace component scanning for services.
 
-## 4. Ví dụ nghiệp vụ: tạo đơn và trừ tồn kho
+## 4. Business Example: Creating an Order and Deducting Stock
 
-Ví dụ dùng hai mapper:
+The example uses two mappers:
 
-- `InventoryMapper` thực hiện cập nhật tồn kho có điều kiện.
-- `PurchaseOrderMapper` ghi đơn hàng.
+- `InventoryMapper` performs a conditional stock update.
+- `PurchaseOrderMapper` inserts the order.
 
-Service chịu trách nhiệm kiểm tra đầu vào, phối hợp hai thao tác và bảo đảm chúng thành một giao dịch khi nghiệp vụ yêu cầu.
+The service is responsible for validating inputs, coordinating both operations, and ensuring they form a single transaction when business rules require it.
 
-Giả định bảng `stock` có một dòng cho mỗi `product_id`, và `purchase_order` có khóa chính `id`.
+Assume the `stock` table has one row per `product_id`, and `purchase_order` has primary key `id`.
 
 ```sql
 CREATE TABLE stock (
@@ -117,9 +117,9 @@ CREATE TABLE purchase_order (
 );
 ```
 
-Schema minh họa có thể bổ sung constraint, khóa ngoại và các trường nghiệp vụ theo hệ quản trị cơ sở dữ liệu thực tế. Mã đơn hàng trong ví dụ do bên gọi cung cấp để không phụ thuộc cơ chế lấy khóa tự sinh.
+The illustrative schema can add constraints, foreign keys, and business columns depending on the actual database system. Order IDs in the example are supplied by the caller so the example does not depend on auto-generated key mechanisms.
 
-### 4.1. Interface của các mapper
+### 4.1. Mapper Interfaces
 
 ```java
 package com.example.shop.persistence;
@@ -144,9 +144,9 @@ public interface PurchaseOrderMapper {
 }
 ```
 
-`@Param` làm tên tham số dùng trong XML rõ ràng, không phụ thuộc việc trình biên dịch có giữ tên tham số Java hay không.
+`@Param` makes parameter names used in XML explicit, independent of whether the compiler preserves Java parameter names.
 
-### 4.2. SQL của InventoryMapper
+### 4.2. SQL for InventoryMapper
 
 ```xml
 <mapper namespace="com.example.shop.persistence.InventoryMapper">
@@ -159,11 +159,11 @@ public interface PurchaseOrderMapper {
 </mapper>
 ```
 
-Dấu `>` được escape thành `&gt;` trong ví dụ XML. Giá trị tham số dùng `#{...}` để MyBatis bind qua JDBC, không ghép trực tiếp vào chuỗi SQL.
+The `>` operator is escaped as `&gt;` in the XML example. Parameter values use `#{...}` so MyBatis binds them via JDBC rather than concatenating them directly into the SQL string.
 
-Điều kiện cập nhật nằm ngay trong câu SQL. Cách này tránh mô hình đọc tồn kho rồi quyết định trừ dựa trên một kết quả có thể đã cũ khi nhiều giao dịch chạy đồng thời.
+The update condition sits right inside the SQL statement. This avoids the pattern of reading stock first and deciding to deduct based on a value that may already be stale when multiple transactions run concurrently.
 
-### 4.3. SQL của PurchaseOrderMapper
+### 4.3. SQL for PurchaseOrderMapper
 
 ```xml
 <mapper namespace="com.example.shop.persistence.PurchaseOrderMapper">
@@ -174,18 +174,18 @@ Dấu `>` được escape thành `&gt;` trong ví dụ XML. Giá trị tham số
 </mapper>
 ```
 
-Tên `namespace` phải trùng tên đầy đủ của mapper interface; ID statement phải khớp phương thức. Inject được mapper bean không tự chứng minh các statement XML đã được nạp đúng.
+The `namespace` must match the fully qualified name of the mapper interface; the statement ID must match the method. Successfully injecting the mapper bean does not by itself prove that XML statements have been loaded correctly.
 
-## 5. Service nhận cả hai mapper qua constructor
+## 5. Service Receiving Both Mappers via Constructor
 
-Exception nghiệp vụ:
+Business exception:
 
 ```java
 package com.example.shop.service;
 
 public class OutOfStockException extends RuntimeException {
     public OutOfStockException(long productId) {
-        super("Không thể giữ đủ tồn kho cho sản phẩm " + productId);
+        super("Unable to reserve sufficient stock for product " + productId);
     }
 }
 ```
@@ -214,7 +214,7 @@ public class CheckoutService {
     @Transactional(transactionManager = "shopTransactionManager")
     public void placeOrder(long orderId, long productId, int quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải lớn hơn 0");
+            throw new IllegalArgumentException("quantity must be greater than 0");
         }
 
         int reserved = inventoryMapper.reserve(productId, quantity);
@@ -224,29 +224,29 @@ public class CheckoutService {
 
         int inserted = orderMapper.insert(orderId, productId, quantity);
         if (inserted != 1) {
-            throw new IllegalStateException("Không ghi được đúng một đơn hàng");
+            throw new IllegalStateException("Failed to insert exactly one order");
         }
     }
 }
 ```
 
-Ví dụ giả định executor thông thường, chẳng hạn `ExecutorType.SIMPLE`, nơi số dòng ảnh hưởng được nhận khi thực thi DML. Không áp dụng nguyên logic kiểm tra `int` này cho BATCH executor: mapper batch có thể trả giá trị đánh dấu trước khi JDBC thực thi thật.
+The example assumes a regular executor, such as `ExecutorType.SIMPLE`, where affected row counts are returned immediately upon DML execution. Do not apply this exact `int` checking logic unchanged to a BATCH executor: a batch mapper may return a sentinel value before JDBC actually executes.
 
-Phân chia trách nhiệm:
+Division of responsibilities:
 
-| Phần việc | Nơi thực hiện |
+| Task | Where It Belongs |
 |---|---|
-| Số lượng đầu vào có hợp lệ không? | Service |
-| SQL trừ tồn kho có điều kiện | Inventory mapper |
-| Không giữ đủ tồn kho thì biểu đạt lỗi gì? | Service |
-| SQL chèn đơn và ánh xạ tham số | Order mapper |
-| Hai thao tác cùng commit hay rollback | Ranh giới giao dịch service và transaction manager |
+| Is the input quantity valid? | Service |
+| Conditional stock deduction SQL | Inventory mapper |
+| How to signal insufficient stock? | Service |
+| Order insert SQL and parameter mapping | Order mapper |
+| Both operations committing or rolling back together | Service transaction boundary and transaction manager |
 
-Nếu insert đơn thất bại vì trùng khóa, exception runtime được truyền ra và Spring rollback phần giữ tồn kho theo quy tắc mặc định. Nếu hết tồn kho, mapper đơn không được gọi.
+If inserting the order fails due to a duplicate key, the runtime exception propagates out and Spring rolls back the stock reservation under default rules. If stock is insufficient, the order mapper is never called.
 
-## 6. Hạ tầng để ví dụ dùng đúng session và giao dịch
+## 6. Infrastructure for the Example to Use Proper Sessions and Transactions
 
-Cấu hình trực tiếp dưới đây giả định đã có một bean `DataSource` và chỉ dùng một datasource cho ví dụ:
+The direct configuration below assumes a `DataSource` bean already exists and uses a single data source for the example:
 
 ```java
 package com.example.shop.config;
@@ -303,47 +303,47 @@ public class ShopPersistenceConfig {
 }
 ```
 
-Hai file XML ví dụ được đặt trong resources theo mẫu `mybatis/shop/*.xml`. Không dùng đồng thời cấu hình scan rút gọn ở phần trước và cấu hình đầy đủ này như hai nguồn đăng ký trùng nhau; chúng là các cách minh họa cùng quan hệ wiring.
+The two example XML files are placed in resources matching `mybatis/shop/*.xml`. Do not use both the abbreviated scan configuration from the earlier section and this full configuration at the same time as two duplicate registration sources; they illustrate the same wiring relationships.
 
-Nếu Spring Boot Starter đã cung cấp factory, template và transaction manager phù hợp, có thể tái sử dụng chúng thay vì khai báo lại. Dù theo cách nào, factory và transaction manager phải dùng đúng cùng tài nguyên datasource để các mapper tham gia giao dịch dự kiến.
+If the Spring Boot Starter already provides a suitable factory, template, and transaction manager, reuse them rather than redeclaring them. Either way, the factory and transaction manager must use the exact same data source resource so mappers participate in the expected transaction.
 
-Một controller hoặc application service khác cần inject `CheckoutService` rồi gọi bean đó. Trong mô hình proxy Spring thông thường, lời gọi nội bộ `this.placeOrder(...)` không tự đi qua proxy giao dịch.
+A controller or another application service must inject `CheckoutService` and call that bean. In the standard Spring proxy model, an internal call `this.placeOrder(...)` does not automatically pass through the transaction proxy.
 
-## 7. Tại sao không mở SqlSession trong service này?
+## 7. Why Not Open a SqlSession Inside This Service?
 
-Không cần viết thêm:
+Do not add:
 
 ```java
-// Không thêm mô hình quản lý session thủ công vào service đã dùng mapper bean.
+// Do not add manual session management into a service that already uses mapper beans.
 SqlSession session = sqlSessionFactory.openSession();
 ProductMapper mapper = session.getMapper(ProductMapper.class);
 ```
 
-Khi mapper đã được Spring quản lý qua template, tự mở session tạo thêm một con đường truy cập dữ liệu với vòng đời khác. Điều này làm việc xác định session nào thuộc giao dịch trở nên khó khăn và có thể tách thao tác ra khỏi đơn vị công việc mong muốn.
+When a mapper is already managed by Spring through a template, opening a session manually introduces a separate data-access path with a different lifecycle. This makes it harder to know which session belongs to the transaction and can detach an operation from the intended unit of work.
 
-Service cũng không gọi `commit()`, `rollback()` hoặc `close()` trên `SqlSessionTemplate`. Template không cho application code tự quản lý những thao tác này; Spring và MyBatis-Spring chịu trách nhiệm theo vòng đời giao dịch.
+The service must also not call `commit()`, `rollback()`, or `close()` on `SqlSessionTemplate`. The template does not allow application code to manage these operations manually; Spring and MyBatis-Spring handle them according to the transaction lifecycle.
 
-Với mapper bean dùng đúng template, service chỉ gọi các phương thức đã được định nghĩa trong hợp đồng mapper. Trường hợp cần thao tác chuyên biệt như flush batch phải được thiết kế rõ ràng với template và executor phù hợp, không rải việc mở/đóng session vào từng nhánh nghiệp vụ.
+With mapper beans using the right template, the service simply invokes methods defined on the mapper contract. Specialized operations such as flushing batches must be designed explicitly around the proper template and executor, rather than scattering session open/close calls across business branches.
 
-## 8. Ranh giới giữa quy tắc nghiệp vụ và SQL
+## 8. Boundaries Between Business Rules and SQL
 
-Không có nghĩa mọi điều kiện đều phải nằm trong Java hoặc mọi điều kiện đều phải nằm trong SQL. Cần đặt từng phần ở nơi bảo đảm đúng nhất.
+It is neither true that every condition belongs in Java nor that every condition belongs in SQL. Place each part where correctness is best guaranteed.
 
-Trong ví dụ:
+In the example:
 
-- `quantity > 0` là kiểm tra đầu vào mà service có thể thực hiện sớm.
-- `available_quantity >= quantity` là điều kiện phải được kiểm tra cùng lúc cập nhật để chống cạnh tranh.
-- “Nếu không giữ được tồn kho thì không tạo đơn” là quyết định phối hợp của service.
+- `quantity > 0` is an input check that the service can perform early.
+- `available_quantity >= quantity` is a condition that must be checked atomically alongside the update to prevent race conditions.
+- "If stock cannot be reserved, do not create the order" is a coordination decision belonging to the service.
 
-Service không nên nhận chuỗi SQL tùy ý từ controller rồi chuyển cho mapper. Hợp đồng mapper nên thể hiện thao tác dữ liệu có tên rõ ràng, tham số có kiểu và kết quả có ý nghĩa.
+Services should not accept arbitrary SQL strings from controllers and forward them to mappers. A mapper contract should express named data operations with typed parameters and meaningful return values.
 
-Mapper cũng không nên trở thành nơi gọi HTTP, gửi email hoặc quyết định toàn bộ luồng checkout. Những tác dụng phụ đó cần ranh giới riêng; chúng không tự rollback chỉ vì transaction JDBC thất bại.
+Mappers should likewise not become places that make HTTP calls, send emails, or orchestrate the entire checkout flow. Such side effects need their own boundaries; they do not automatically roll back simply because a JDBC transaction fails.
 
-Với hệ thống lớn, có thể đặt một repository hoặc một cổng truy cập dữ liệu giữa service và mapper nếu kiến trúc yêu cầu. Trong ứng dụng MyBatis trực tiếp, inject mapper vào service là lựa chọn hợp lệ; không cần thêm một lớp chỉ chuyển tiếp mọi phương thức mà không mang trách nhiệm rõ ràng.
+In large systems, you can introduce a repository or data-access gateway between services and mappers if the architecture demands it. In direct MyBatis applications, injecting mappers into services is a valid choice; there is no need to add a layer that merely forwards every method without adding clear responsibility.
 
-## 9. Tiêm nhiều mapper và vấn đề định danh bean
+## 9. Injecting Multiple Mappers and Bean Identification Issues
 
-Một service có thể nhận nhiều mapper qua constructor như ví dụ checkout. Nếu ứng dụng có nhiều bean cùng kiểu Java, Spring cần biết bean nào được chọn.
+A service can receive multiple mappers via its constructor as in the checkout example. If the application has multiple beans of the same Java type, Spring needs to know which bean to pick.
 
 ```java
 public SomeService(
@@ -353,11 +353,11 @@ public SomeService(
 }
 ```
 
-`reportMapper` phải là tên hoặc qualifier thực sự được cấu hình cho mapper bean. Viết một qualifier tùy ý không tự tạo hay đổi tên mapper.
+`reportMapper` must be a name or qualifier actually configured on a mapper bean. Writing an arbitrary qualifier does not automatically create or rename a mapper.
 
-Trong ứng dụng nhiều datasource, nên tổ chức package mapper theo tài nguyên và cấu hình mỗi `@MapperScan` với đúng `sqlSessionTemplateRef` hoặc `sqlSessionFactoryRef`. Tránh để một package bị nhiều scan bắt vào các factory khác nhau.
+In multi-datasource applications, organize mapper packages by resource and configure each `@MapperScan` with the exact `sqlSessionTemplateRef` or `sqlSessionFactoryRef`. Avoid letting one package be picked up by multiple scans pointing to different factories.
 
-Một sơ đồ wiring cần đọc được:
+A readable wiring diagram looks like:
 
 ```text
 CheckoutService
@@ -367,30 +367,30 @@ CheckoutService
   -> shop DataSource
 
 @Transactional("shopTransactionManager")
-  -> transaction manager quản lý đúng shop DataSource
+  -> transaction manager governing the exact shop DataSource
 ```
 
-Inject thành công chỉ chứng minh Spring tìm được bean. Nó chưa chứng minh mapper đang truy cập đúng database hoặc cùng giao dịch với mapper khác. Cần kiểm tra cả đường wiring và kiểm thử tích hợp.
+Successful injection only proves Spring found a bean. It does not prove the mapper accesses the right database or shares a transaction with another mapper. Verify both the wiring path and integration tests.
 
-## 10. Vòng đời service không phải vòng đời session
+## 10. Service Lifecycle Is Not Session Lifecycle
 
-Service thường là singleton, mapper proxy và template cũng có thể dùng chung như bean. Session thực tế được MyBatis-Spring lấy theo ngữ cảnh giao dịch.
+Services are usually singletons, and mapper proxies and templates can also be shared as beans. Actual sessions are obtained by MyBatis-Spring according to transaction context.
 
-Vì vậy, không giữ dữ liệu của một request trong field service:
+Therefore, do not store per-request data in service fields:
 
 ```java
-// Không dùng field dùng chung để giữ trạng thái của từng đơn.
+// Do not use shared fields to hold per-order state.
 private long currentOrderId;
 private int currentQuantity;
 ```
 
-Hãy giữ chúng trong tham số và biến cục bộ. Việc mapper proxy an toàn để dùng chung không làm các field nghiệp vụ có thể thay đổi của service trở nên an toàn giữa nhiều luồng.
+Keep them in method parameters and local variables. The fact that a mapper proxy is safe to share does not make mutable business fields on a service thread-safe.
 
-Tương tự, transaction JDBC thông thường không tự truyền qua `CompletableFuture`, `parallelStream()` hoặc `@Async`. Nếu tách việc giữ tồn kho và ghi đơn sang các luồng riêng, ví dụ giao dịch chung ở trên không còn được giữ nguyên chỉ nhờ cả hai đều dùng mapper bean.
+Similarly, standard JDBC transactions do not automatically propagate across `CompletableFuture`, `parallelStream()`, or `@Async`. If stock reservation and order insertion are split onto separate threads, the shared transaction shown above no longer holds merely because both threads use mapper beans.
 
-## 11. Kiểm thử unit cho quyết định nghiệp vụ
+## 11. Unit Testing Business Decisions
 
-Constructor injection cho phép test service bằng mapper mock mà không cần Spring context:
+Constructor injection enables testing services with mock mappers without a Spring context:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -417,47 +417,47 @@ class CheckoutServiceTest {
 }
 ```
 
-Các import của lớp service và mapper trong ví dụ test được bổ sung theo package dự án. Test này kiểm tra một hợp đồng có ý nghĩa: khi không giữ được tồn kho, service không tạo đơn.
+Imports for the service and mapper classes in the test example follow the project's packages. This test verifies a meaningful contract: when stock cannot be reserved, the service does not create an order.
 
-Có thể kiểm tra thêm đầu vào không hợp lệ và kết quả bất thường từ mapper. Không cần mock `SqlSessionFactory` hay `SqlSessionTemplate` chỉ để test quyết định nghiệp vụ của service khi nó chỉ phụ thuộc mapper interface.
+You can also test invalid inputs and unexpected mapper results. There is no need to mock `SqlSessionFactory` or `SqlSessionTemplate` just to test business decisions of a service that only depends on mapper interfaces.
 
-Việc dùng `new CheckoutService(...)` trong unit test là có chủ đích để kiểm tra logic thuần. Annotation `@Transactional` không được áp dụng trong test này. Vì vậy, test trên không chứng minh rollback hoặc SQL thực tế hoạt động.
+Using `new CheckoutService(...)` in a unit test is intentional for testing pure logic. `@Transactional` is not active in this test. Consequently, the test above does not prove that rollback or real SQL works.
 
-## 12. Kiểm thử tích hợp cho wiring và giao dịch
+## 12. Integration Testing Wiring and Transactions
 
-Kiểm thử tích hợp cần Spring context thật, mapper XML thật và cơ sở dữ liệu thử nghiệm phù hợp.
+Integration tests require a real Spring context, real mapper XML, and an appropriate test database.
 
-Một kịch bản quan trọng:
+An important scenario:
 
-1. Chuẩn bị tồn kho của sản phẩm là 5.
-2. Chuẩn bị một đơn có `id = 9001` để lần insert sau bị trùng khóa.
-3. Gọi `CheckoutService.placeOrder(9001, productId, 2)` qua bean Spring.
-4. Xác nhận lời gọi thất bại.
-5. Đọc bằng giao dịch/connection mới và xác nhận tồn kho vẫn là 5.
+1. Prepare stock for the product at 5.
+2. Prepare an existing order with `id = 9001` so the subsequent insert hits a duplicate key.
+3. Call `CheckoutService.placeOrder(9001, productId, 2)` through the Spring bean.
+4. Assert that the call fails.
+5. Read using a fresh transaction/connection and verify stock is still 5.
 
-Kịch bản này chứng minh mapper tồn kho và mapper đơn cùng tham gia giao dịch được rollback, thay vì chỉ chứng minh cả hai phương thức đã được gọi.
+This scenario proves that the inventory mapper and order mapper share a rolled-back transaction, rather than merely proving both methods were invoked.
 
-Nên có thêm ca thành công và ca thiếu tồn kho. Nếu ứng dụng có nhiều datasource, kiểm tra dữ liệu ở đúng datasource đích để phát hiện mapper bị gắn nhầm factory.
+Include success and out-of-stock cases as well. If the application has multiple data sources, check data in the exact target data source to catch a mapper bound to the wrong factory.
 
-Tránh để giao dịch tự động của test che khuất giao dịch service. Một test `@Transactional` có thể khiến service `REQUIRED` tham gia transaction test và chỉ rollback khi test kết thúc. Để kiểm tra ranh giới commit/rollback của chính service, có thể gọi từ test không có transaction bao ngoài hoặc chủ động điều khiển vòng đời giao dịch test.
+Avoid letting an automatic test transaction mask the service transaction. A `@Transactional` test can make a `REQUIRED` service join the test transaction and only roll back when the test finishes. To verify the service's own commit/rollback boundary, invoke it from a test without an outer transaction or explicitly manage test transaction lifecycles.
 
-## 13. Chẩn đoán lỗi tiêm mapper thường gặp
+## 13. Diagnosing Common Mapper Injection Errors
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to Check |
 |---|---|
-| Không có bean của kiểu mapper | Package chưa được scan, cấu hình chưa được import, thiếu hạ tầng MyBatis-Spring |
-| Không có bean service | Component scan không tìm thấy package service hoặc service được tạo bằng `new` |
-| Có nhiều bean phù hợp | Đăng ký trùng, nhiều factory cùng tạo mapper, thiếu qualifier phù hợp |
-| `Invalid bound statement` | XML chưa được nạp, sai namespace, sai ID phương thức hoặc đường resource |
-| Inject thành công nhưng SQL chạy nhầm database | Mapper scan tham chiếu nhầm factory/template |
-| Lỗi mapper thứ hai nhưng thay đổi đầu vẫn còn | Thiếu transaction thực sự, self-invocation, chọn sai transaction manager hoặc mapper ngoài tài nguyên đó |
-| Test mock pass nhưng ứng dụng lỗi | Unit test chưa kiểm tra wiring, XML, TypeHandler hoặc database thật |
-| Dùng BATCH rồi số dòng trả về bất thường | Đang dùng kết quả đánh dấu trước khi batch thực thi thay vì update count cuối cùng |
+| No bean of mapper type | Package not scanned, config not imported, missing MyBatis-Spring infrastructure |
+| No service bean | Component scan misses service package or service instantiated via `new` |
+| Multiple matching beans | Duplicate registration, multiple factories creating the same mapper, missing qualifier |
+| `Invalid bound statement` | XML not loaded, wrong namespace, wrong method ID, or resource path issue |
+| Injected successfully, but SQL hits wrong database | Mapper scan references wrong factory/template |
+| Second mapper fails, yet first change remains | Missing real transaction, self-invocation, wrong transaction manager, or mapper outside that resource |
+| Mock tests pass, but application fails | Unit tests do not verify wiring, XML, TypeHandlers, or real database behavior |
+| Unexpected row counts when using BATCH | Inspecting sentinel return value before batch execution instead of final update counts |
 
-Không sửa các lỗi này bằng cách thêm `@Autowired` ở mọi chỗ. Hãy lần theo quan hệ service → mapper bean → template/factory → datasource và kiểm tra statement tương ứng.
+Do not fix these errors by adding `@Autowired` everywhere. Trace the path service -> mapper bean -> template/factory -> data source and check the corresponding statements.
 
-## 14. Nguyên tắc sử dụng
+## 14. Principles to Apply
 
-Tiêm mapper qua constructor làm service có phụ thuộc rõ ràng, dễ kiểm thử và không phải sở hữu session thủ công. Mapper scan cùng cấu hình template/factory bảo đảm interface trở thành bean truy cập dữ liệu; transaction ở service bảo đảm các thao tác phối hợp đúng đơn vị nghiệp vụ.
+Injecting mappers via constructors gives services explicit dependencies, makes them easy to test, and avoids manual session ownership. Mapper scanning together with template/factory configuration ensures interfaces become data-access beans; service-level transactions ensure operations coordinate as proper business units.
 
-Khi thêm một mapper vào service, hãy xác định hợp đồng tham số/kết quả, datasource mà mapper sử dụng và giao dịch mà lời gọi sẽ tham gia. Ba thông tin đó quan trọng hơn việc chỉ làm cho Spring khởi động hết lỗi injection.
+Whenever adding a mapper to a service, identify its parameter/result contract, which data source the mapper uses, and which transaction the call will join. Those three details matter more than merely getting Spring to boot without injection errors.

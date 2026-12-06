@@ -1,14 +1,14 @@
-# Máy chủ gốc (origin server) và nơi xử lý yêu cầu cuối cùng
+# Origin Server and the Final Request Handler
 
-Trong mô hình HTTP request–response, **client** khởi tạo yêu cầu đến một tài nguyên, còn **origin server (máy chủ gốc)** là thành phần có thẩm quyền tạo ra phản hồi cho tài nguyên đích đó. Khi người dùng mở một trang web, dữ liệu trả về có thể đến từ một máy chủ ứng dụng; khi ứng dụng gọi API, origin server có thể chạy một dịch vụ xử lý nghiệp vụ.
+In the HTTP request–response model, the **client** initiates a request for a resource, while the **origin server** is the component authoritative for generating the response for that target resource. When a user opens a web page, the returned data may come from an application server; when an app calls an API, the origin server may run a service handling business logic.
 
-Trong thực tế, giữa client và origin server thường có CDN, reverse proxy, API gateway hoặc load balancer. Vì vậy, để hiểu hành trình HTTP từ URL đến response, cần phân biệt **server có thẩm quyền đối với tài nguyên** với **server trực tiếp trả dữ liệu qua kết nối tới client**. Hai vai trò này có thể trùng nhau hoặc khác nhau.
+In practice, CDNs, reverse proxies, API gateways, or load balancers often sit between the client and the origin server. Therefore, to understand the HTTP journey from URL to response, it is necessary to distinguish **the server authoritative for the resource** from **the server directly returning data over the connection to the client**. These two roles may coincide or differ.
 
-## 1. Origin server là gì?
+## 1. What Is an Origin Server?
 
-Một **origin server** là chương trình có khả năng tạo **phản hồi có thẩm quyền** cho một *target resource* (tài nguyên mà HTTP request hướng đến). Phản hồi đó có thể là nội dung thành công, thông báo tài nguyên không tồn tại, kết quả xác thực/ủy quyền, redirect, kết quả kiểm tra cache hoặc một lỗi trong quá trình xử lý.
+An **origin server** is a program capable of generating an **authoritative response** for a *target resource* (the resource to which an HTTP request is directed). That response can be successful content, a resource-not-found notice, an authentication/authorization result, a redirect, a cache validation result, or an error during processing.
 
-Ví dụ, client gửi:
+For example, the client sends:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -17,7 +17,7 @@ Accept: application/json
 
 ```
 
-Với URL đầy đủ `https://api.example.test/v1/products/42`, hệ thống phụ trách tài nguyên này có thể tạo phản hồi:
+With the full URL `https://api.example.test/v1/products/42`, the system responsible for this resource might produce the response:
 
 ```http
 HTTP/1.1 200 OK
@@ -27,30 +27,30 @@ Cache-Control: public, max-age=60
 {"id":42,"name":"Bình giữ nhiệt","priceVnd":250000}
 ```
 
-Ở góc nhìn này, origin server là bên **xác định ý nghĩa và biểu diễn của `/v1/products/42`**, áp dụng quy tắc nghiệp vụ và quyết định trả `200`, `404` hay một status phù hợp khác. Origin server không nhất thiết là máy đang lưu toàn bộ dữ liệu: nó có thể đọc database, dùng cache nội bộ hoặc gọi dịch vụ khác để hoàn thiện câu trả lời.
+From this perspective, the origin server is the party that **defines the meaning and representation of `/v1/products/42`**, applies business rules, and decides whether to return `200`, `404`, or another appropriate status. An origin server is not necessarily the machine storing all data: it can read a database, use an internal cache, or call other services to assemble the answer.
 
-### “Origin” trong URL khác với “origin server”
+### "Origin" in a URL Differs from "Origin Server"
 
-Hai khái niệm có liên hệ nhưng không đồng nghĩa:
+The two concepts are related but not synonymous:
 
-- **Web origin** là bộ ba **scheme + host + port** của URL. Chẳng hạn `https://api.example.test:443` và `https://app.example.test:443` là hai origin khác nhau. Trong ngữ cảnh trình duyệt, khái niệm này đặc biệt quan trọng với same-origin policy và CORS.
-- **Origin server** là **vai trò của phần mềm HTTP** có thẩm quyền tạo phản hồi cho tài nguyên đích. Nhiều tiến trình hoặc máy chủ vật lý có thể cùng đảm nhiệm vai trò origin server cho cùng một dịch vụ.
+- **Web origin** is the **scheme + host + port** triplet of a URL. For example, `https://api.example.test:443` and `https://app.example.test:443` are two different origins. In a browser context, this concept is especially important for the same-origin policy and CORS.
+- **Origin server** is the **role of HTTP software** authoritative for generating responses for a target resource. Multiple processes or physical servers can jointly act as the origin server for the same service.
 
-Vì thế không nên suy ra rằng “một origin = một máy chủ vật lý”, “origin luôn là database”, hoặc “origin server luôn trực tiếp kết nối với trình duyệt”.
+Therefore, do not assume that "one origin = one physical server," "origin is always the database," or "the origin server always connects directly to the browser."
 
-> **Cốt lõi:** Origin server là bên tạo phản hồi có thẩm quyền đối với tài nguyên đích. “Nơi xử lý yêu cầu cuối cùng” ở đây nói về **trách nhiệm xử lý ở tầng HTTP**; ứng dụng tại origin vẫn có thể ủy nhiệm công việc cho database hoặc các dịch vụ khác.
+> **Core idea:** The origin server is the party that produces the authoritative response for the target resource. "Final request handler" here refers to **processing responsibility at the HTTP layer**; the application at the origin may still delegate work to a database or other services.
 
-## 2. Vị trí của origin trong hành trình HTTP
+## 2. Where the Origin Sits in the HTTP Journey
 
-Một hệ thống phổ biến có chuỗi thành phần như sau:
+A common system has a chain of components like this:
 
 ```mermaid
 flowchart LR
-    C["Client\nTrình duyệt / Mobile / Service"] --> E["CDN / Reverse proxy\nCó thể có cache"]
-    E --> G["Load balancer / API gateway\nĐịnh tuyến, kiểm soát truy cập"]
-    G --> O["Origin server\nHTTP handler + nghiệp vụ"]
-    O --> D[("Database / Cache nội bộ")]
-    O --> S["Dịch vụ downstream"]
+    C["Client\nBrowser / Mobile / Service"] --> E["CDN / Reverse proxy\nMay have cache"]
+    E --> G["Load balancer / API gateway\nRouting, access control"]
+    G --> O["Origin server\nHTTP handler + business logic"]
+    O --> D[("Database / Internal cache")]
+    O --> S["Downstream service"]
     D --> O
     S --> O
     O --> G
@@ -58,12 +58,12 @@ flowchart LR
     E --> C
 ```
 
-Sơ đồ minh họa một kiến trúc có thể gặp; **không phải mọi hệ thống đều có tất cả thành phần**. Ngoài ra, mạng thực tế có thể có nhiều origin instance, nhiều tầng proxy hoặc một tiến trình đảm nhận nhiều vai trò.
+The diagram illustrates one possible architecture; **not every system has all of these components**. In addition, real networks may have multiple origin instances, multiple proxy layers, or a single process fulfilling multiple roles.
 
-Có hai khả năng quan trọng:
+There are two important possibilities:
 
-1. **Request đến origin:** proxy chuyển tiếp request, origin xử lý và tạo response, rồi response quay ngược qua các trung gian về client.
-2. **Request không đến origin:** cache tại CDN/proxy đã có biểu diễn còn dùng được và trả response trực tiếp; hoặc gateway chặn request từ trước vì không hợp lệ/không được phép. Origin không nhất thiết biết request này tồn tại.
+1. **The request reaches the origin:** proxies forward the request, the origin processes it and creates a response, and the response travels back through the intermediaries to the client.
+2. **The request does not reach the origin:** a cache at the CDN/proxy already holds a usable representation and returns the response directly; or a gateway blocks the request beforehand because it is invalid/unauthorized. The origin does not necessarily know this request existed.
 
 ```mermaid
 sequenceDiagram
@@ -72,50 +72,50 @@ sequenceDiagram
     participant O as Origin server
 
     C->>P: GET /v1/products/42
-    alt Cache HIT, response còn fresh
-        P-->>C: 200 OK (bản sao đã cache)
-        Note over O: Origin không nhận request lần này
-    else Cache MISS hoặc cần kiểm tra lại
+    alt Cache HIT, response still fresh
+        P-->>C: 200 OK (cached copy)
+        Note over O: Origin does not receive this request
+    else Cache MISS or needs revalidation
         P->>O: GET /v1/products/42
-        O-->>P: 200 OK + dữ liệu hoặc 304
-        P-->>C: Response phù hợp với cache / client
+        O-->>P: 200 OK + data or 304
+        P-->>C: Appropriate response for cache / client
     end
 ```
 
-**Response do client nhận** có thể được tạo nguyên thủy ở origin, lấy lại từ cache hoặc do proxy/gateway tạo. Nhìn vào status `200` một mình không đủ để khẳng định request vừa chạy tới ứng dụng origin.
+**The response received by the client** may have been generated originally at the origin, retrieved from a cache, or generated by a proxy/gateway. Looking at status `200` alone is not enough to assert that the request just hit the origin application.
 
-## 3. Phân biệt origin server với các thành phần trung gian
+## 3. Distinguishing the Origin Server from Intermediaries
 
-| Thành phần | Vai trò chính | Có thể trả response mà không gọi origin? |
+| Component | Primary role | Can return a response without calling the origin? |
 | --- | --- | --- |
-| **Client** | Tạo HTTP request và tiêu thụ HTTP response | Không phải bên phục vụ tài nguyên trong lượt gọi đang xét |
-| **Forward proxy** | Đại diện phía client, chuyển request đến server đích | Có thể, ví dụ từ cache hoặc khi từ chối yêu cầu |
-| **Reverse proxy** | Đứng trước một hoặc nhiều backend; nhận request rồi định tuyến | Có thể, từ cache, redirect, lỗi định tuyến hoặc trang lỗi |
-| **CDN edge** | Phục vụ nội dung gần client, thường có cache và quy tắc edge | Có thể, đặc biệt khi cache HIT |
-| **Load balancer** | Phân phối lưu lượng tới các server đáp ứng yêu cầu | Có thể trả lỗi riêng khi không có backend khả dụng |
-| **API gateway** | Định tuyến API; có thể xác thực, kiểm tra quota, chuyển đổi request | Có thể trả `401`, `403`, `429` và các lỗi khác trước origin |
-| **Origin server** | Tạo phản hồi có thẩm quyền cho tài nguyên đích | Là nơi xử lý có thẩm quyền, có thể gọi thêm tài nguyên downstream |
+| **Client** | Creates HTTP requests and consumes HTTP responses | Not the party serving the resource in the call under consideration |
+| **Forward proxy** | Acts on behalf of the client side, forwarding requests to target servers | Yes, e.g. from cache or when rejecting a request |
+| **Reverse proxy** | Sits in front of one or more backends; receives requests and routes them | Yes, from cache, redirects, routing errors, or error pages |
+| **CDN edge** | Serves content close to clients, typically with caching and edge rules | Yes, especially on a cache HIT |
+| **Load balancer** | Distributes traffic across servers capable of handling requests | Can return its own error when no backend is available |
+| **API gateway** | Routes APIs; can authenticate, enforce quotas, transform requests | Can return `401`, `403`, `429`, and other errors before the origin |
+| **Origin server** | Generates authoritative responses for target resources | Is the authoritative handler; may call downstream resources |
 
-Tên gọi mô tả **vai trò đối với một request cụ thể**. Ví dụ, `Order Service` là origin server của `GET /orders/123`; khi nó gửi `GET /stock/42` đến `Inventory Service`, nó trở thành **client** của request mới và `Inventory Service` là origin server đối với tài nguyên tồn kho.
+These names describe **roles for a specific request**. For example, `Order Service` is the origin server for `GET /orders/123`; when it sends `GET /stock/42` to `Inventory Service`, it becomes the **client** of the new request, and `Inventory Service` is the origin server for the inventory resource.
 
-Cũng cần phân biệt **ứng dụng có logic nghiệp vụ** với **vai trò origin server ở giao thức HTTP**. Một API gateway có thể thực sự tự xử lý và tạo dữ liệu cuối cùng cho một tài nguyên, thay vì chỉ chuyển tiếp; khi đó chính nó có thể thực hiện vai trò origin server cho tài nguyên ấy.
+It is also necessary to distinguish **an application with business logic** from **the origin server role in the HTTP protocol**. An API gateway might actually process and generate the final data for a resource itself instead of merely forwarding; in that case, it can itself fulfill the origin server role for that resource.
 
-## 4. Origin server được chọn thế nào từ URL?
+## 4. How Is the Origin Server Selected from a URL?
 
-Client thường bắt đầu bằng URL:
+A client typically starts with a URL:
 
 ```text
 https://api.example.test:443/v1/products/42?locale=vi
 └─scheme─┘└────host──────┘ port └────path─────┘└query┘
 ```
 
-- **Scheme** `https` yêu cầu giao tiếp bảo mật qua TLS; `http` không bảo vệ nội dung bằng TLS theo mặc định.
-- **Host** xác định tên đích. DNS có thể phân giải host thành địa chỉ của CDN, proxy, load balancer hoặc server trực tiếp, chứ không nhất thiết là IP của tiến trình origin.
-- **Port** chỉ đầu mối kết nối; port mặc định là `443` cho HTTPS và `80` cho HTTP.
-- **Path** `/v1/products/42` xác định tài nguyên trong phạm vi dịch vụ.
-- **Query** `locale=vi` truyền tham số cho việc xử lý hoặc chọn biểu diễn. Phần fragment `#...` không được gửi trong HTTP request.
+- **Scheme** `https` requests secure communication over TLS; `http` does not protect content with TLS by default.
+- **Host** identifies the target name. DNS can resolve the host to the address of a CDN, proxy, load balancer, or direct server—not necessarily the IP of the origin process.
+- **Port** specifies the connection endpoint; default ports are `443` for HTTPS and `80` for HTTP.
+- **Path** `/v1/products/42` identifies the resource within the service scope.
+- **Query** `locale=vi` passes parameters for processing or selecting a representation. The `#...` fragment is not sent in an HTTP request.
 
-Với HTTP/1.1, request thông thường đến origin thường thể hiện path/query tại *request target* cùng header `Host`:
+In HTTP/1.1, a normal request to an origin usually expresses the path/query in the *request target* along with the `Host` header:
 
 ```http
 GET /v1/products/42?locale=vi HTTP/1.1
@@ -124,52 +124,52 @@ Accept: application/json
 
 ```
 
-Đối với HTTP/2 hoặc HTTP/3, thông tin tương đương được truyền qua các trường như `:method`, `:scheme`, `:authority` và `:path` trong cơ chế framing của giao thức. Ta không đọc một dòng mở đầu `GET ... HTTP/1.1` trên đường truyền HTTP/2/3 như trong ví dụ văn bản.
+For HTTP/2 or HTTP/3, equivalent information is conveyed via fields such as `:method`, `:scheme`, `:authority`, and `:path` in the protocol's framing mechanism. We do not read a text start line `GET ... HTTP/1.1` on an HTTP/2/3 wire connection as in the text example.
 
-Trong HTTPS, **SNI** trong giai đoạn TLS thường hỗ trợ chọn chứng chỉ/đích TLS, còn **Host** hoặc **`:authority`** giúp HTTP server định tuyến theo authority của request. Chúng có chức năng khác nhau. Reverse proxy phải xác định cách tin cậy và kiểm tra các giá trị định tuyến, tránh mặc nhiên dùng mọi header do client gửi làm căn cứ cho URL nhạy cảm.
+In HTTPS, **SNI** during the TLS phase typically helps select the TLS certificate/target, while **Host** or **`:authority`** helps the HTTP server route by the request's authority. They serve different functions. A reverse proxy must define how to trust and validate routing values, avoiding blindly relying on arbitrary client-sent headers as the basis for sensitive URLs.
 
-### Minh họa định tuyến tại gateway
+### Illustration of Routing at a Gateway
 
-Giả sử gateway tiếp nhận `api.example.test`:
+Suppose a gateway accepts `api.example.test`:
 
-| Điều kiện request | Backend được chọn | Thành phần có thẩm quyền với tài nguyên |
+| Request condition | Selected backend | Authoritative component for the resource |
 | --- | --- | --- |
 | `GET /v1/products/42` | Product Service | Product Service |
 | `POST /v1/orders` | Order Service | Order Service |
 | `GET /v1/inventory/42` | Inventory Service | Inventory Service |
-| `GET /unknown` | Gateway tự trả `404` nếu không có route | Không tới backend tương ứng |
+| `GET /unknown` | Gateway itself returns `404` if no route matches | Does not reach a corresponding backend |
 
-Bảng chỉ là cấu hình giả định. Quy tắc định tuyến có thể dựa trên host, path, method, version, header và chính sách triển khai. Điều quan trọng là **client có thể thấy cùng một hostname** trong khi phía sau có nhiều origin service phục vụ các tài nguyên khác nhau.
+This table is a hypothetical configuration. Routing rules can depend on host, path, method, version, headers, and deployment policies. What matters is that **the client may see a single hostname** while behind it multiple origin services serve different resources.
 
-## 5. Những bước xử lý thực tế tại origin
+## 5. Practical Processing Steps at the Origin
 
-Xét một API `GET /v1/products/42`. Tại lớp origin (hoặc phần nào ở gateway, tùy kiến trúc), ứng dụng thường đi qua các bước:
+Consider an API `GET /v1/products/42`. At the origin layer (or partly at the gateway, depending on architecture), the application typically goes through these steps:
 
-1. **Nhận request:** HTTP server đọc method, target URI, header và body nếu có; kiểm tra thông điệp có hợp lệ ở mức giao thức hay không.
-2. **Xác định route:** kết hợp host/path/method để chọn handler. Không tìm được tài nguyên có thể trả `404 Not Found`; route tồn tại nhưng method không được hỗ trợ có thể trả `405 Method Not Allowed` với header `Allow`.
-3. **Xác thực và phân quyền:** kiểm tra session, bearer token hoặc phương án phù hợp. Thường dùng `401` cho yêu cầu cần thông tin xác thực hợp lệ; `403` khi hiểu yêu cầu nhưng từ chối thực hiện. Cần có chính sách tránh tiết lộ sự tồn tại của tài nguyên nhạy cảm.
-4. **Kiểm tra định dạng và dữ liệu đầu vào:** đọc `Content-Type` của request body, parse JSON nếu có, kiểm tra schema và ràng buộc; có thể trả `400`, `413`, `415` hoặc `422` theo loại lỗi và hợp đồng API.
-5. **Thực hiện nghiệp vụ:** đọc hoặc cập nhật dữ liệu, giao tiếp database hay các dịch vụ khác; các phụ thuộc này không làm thay đổi vai trò origin đối với request ban đầu.
-6. **Chọn biểu diễn:** xem `Accept`, `Accept-Language`, `Accept-Encoding` và khả năng của server; quyết định định dạng và nội dung trả về.
-7. **Tạo response:** đặt status code, các header phù hợp và body nếu status/method cho phép; ví dụ `200` + JSON, `201` + `Location`, hoặc `204` không có body.
-8. **Gửi response:** dữ liệu đi về client, có thể qua các trung gian. Server/proxy quyết định cách quản lý kết nối, luồng và truyền dữ liệu theo phiên bản HTTP.
+1. **Receive the request:** the HTTP server reads the method, target URI, headers, and body if present; checks whether the message is valid at the protocol level.
+2. **Resolve the route:** combines host/path/method to select a handler. If no resource is found, it may return `404 Not Found`; if the route exists but the method is unsupported, it may return `405 Method Not Allowed` with an `Allow` header.
+3. **Authenticate and authorize:** checks session, bearer token, or appropriate scheme. Typically uses `401` when valid authentication credentials are required; `403` when the request is understood but refused. Policies should avoid leaking the existence of sensitive resources.
+4. **Validate format and input data:** reads the request body's `Content-Type`, parses JSON if present, validates schema and constraints; may return `400`, `413`, `415`, or `422` depending on error type and API contract.
+5. **Execute business logic:** reads or updates data, communicates with databases or other services; these dependencies do not change the origin role for the initial request.
+6. **Select representation:** checks `Accept`, `Accept-Language`, `Accept-Encoding`, and server capabilities; decides the returned format and content.
+7. **Build response:** sets the status code, appropriate headers, and body if permitted by status/method; for example `200` + JSON, `201` + `Location`, or `204` with no body.
+8. **Send response:** data travels back to the client, possibly through intermediaries. The server/proxy determines connection, stream, and data transfer handling according to the HTTP version.
 
-Không có thứ tự cứng áp dụng cho mọi framework; bước xác thực hoặc chọn route có thể chạy ở gateway, middleware hoặc origin. **Trách nhiệm cuối cùng về dữ liệu và quyền truy cập phải được xác định rõ**, tránh mặc nhiên cho rằng gateway đã kiểm tra tất cả.
+There is no rigid order imposed on all frameworks; authentication or route selection may run at a gateway, middleware, or the origin. **Final responsibility for data and access control must be clearly defined**, avoiding the assumption that the gateway already checked everything.
 
-### Kết quả “xử lý cuối cùng” không nhất thiết là JSON
+### "Final Processing" Result Is Not Necessarily JSON
 
-Origin có thể trả HTML, ảnh, file tải về, byte stream, JSON, XML hoặc chỉ header. Nó cũng có thể tạo phản hồi *không có representation body*, ví dụ:
+The origin can return HTML, images, downloadable files, byte streams, JSON, XML, or headers only. It can also produce responses *without a representation body*, for example:
 
-- `204 No Content` sau khi cập nhật thành công mà không cần trả body.
-- `304 Not Modified` cho yêu cầu có điều kiện: client/cache có thể dùng lại biểu diễn đang lưu.
-- Response đối với method `HEAD`: header tương ứng với `GET`, nhưng **không có body**.
-- Một status lỗi, như `404 Not Found` hoặc `503 Service Unavailable`.
+- `204 No Content` after a successful update when no body needs to be returned.
+- `304 Not Modified` for a conditional request: the client/cache can reuse the stored representation.
+- A response to the `HEAD` method: headers matching `GET`, but **no body**.
+- An error status, such as `404 Not Found` or `503 Service Unavailable`.
 
-Vì vậy “origin xử lý xong” nghĩa là đã **quyết định response có ý nghĩa đối với tài nguyên**, không phải lúc nào cũng “truy vấn database rồi trả 200 JSON”.
+Thus "the origin finished processing" means it has **decided on a meaningful response for the resource**, not always "queried the database and returned 200 JSON."
 
-## 6. Đọc request và response được tạo tại origin
+## 6. Reading Requests and Responses Produced at the Origin
 
-### Trường hợp A: Lấy tài nguyên thành công
+### Case A: Retrieving a Resource Successfully
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -190,24 +190,24 @@ Vary: Accept-Language
 {"id":42,"name":"Bình giữ nhiệt","priceVnd":250000}
 ```
 
-Phân tích:
+Breakdown:
 
-| Thành phần | Điều origin quyết định |
+| Component | What the origin decides |
 | --- | --- |
-| Method `GET` | Lấy biểu diễn tài nguyên; về mặt ngữ nghĩa HTTP, GET là method **safe** và **idempotent** |
-| `Accept: application/json` | Chọn biểu diễn JSON nếu hỗ trợ; không thể thỏa mãn có thể trả `406 Not Acceptable` |
-| `Content-Type` | Thông báo kiểu dữ liệu của response body |
-| `Content-Language` | Mô tả ngôn ngữ của biểu diễn đã chọn |
-| `ETag` | Cung cấp validator để client/cache kiểm tra phiên bản biểu diễn |
-| `Cache-Control` | Đưa ra quy tắc cache; `public, max-age=60` phù hợp dữ liệu công khai có thể chia sẻ trong ví dụ này |
-| `Vary` | Báo cho cache rằng header `Accept-Language` ảnh hưởng đến biến thể phản hồi |
-| Body | Biểu diễn tài nguyên, ở đây là JSON |
+| Method `GET` | Retrieve resource representation; in HTTP semantics, GET is **safe** and **idempotent** |
+| `Accept: application/json` | Choose JSON representation if supported; if unable to satisfy, may return `406 Not Acceptable` |
+| `Content-Type` | Announces the media type of the response body |
+| `Content-Language` | Describes the language of the selected representation |
+| `ETag` | Provides a validator so client/cache can check representation version |
+| `Cache-Control` | Specifies cache rules; `public, max-age=60` fits shareable public data in this example |
+| `Vary` | Tells caches that the `Accept-Language` header affects the response variant |
+| Body | The resource representation—here, JSON |
 
-Trong trường hợp sản phẩm có giá riêng theo từng người dùng hoặc thông tin nhạy cảm, quy tắc `public` có thể **không phù hợp**; origin cần chọn chỉ thị cache đáp ứng đúng yêu cầu riêng tư, chẳng hạn `private` hoặc `no-store` tùy trường hợp.
+If a product has user-specific pricing or sensitive information, `public` may be **inappropriate**; the origin must choose cache directives matching privacy requirements, such as `private` or `no-store` depending on the case.
 
-### Trường hợp B: Tạo tài nguyên mới
+### Case B: Creating a New Resource
 
-Client gửi:
+The client sends:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -218,7 +218,7 @@ Accept: application/json
 {"productId":42,"quantity":1}
 ```
 
-Nếu xử lý thành công, origin có thể trả:
+If processing succeeds, the origin might return:
 
 ```http
 HTTP/1.1 201 Created
@@ -228,24 +228,24 @@ Content-Type: application/json
 {"id":123,"status":"created"}
 ```
 
-`Content-Type` trong **request** mô tả body client gửi; `Accept` thông báo dạng response muốn nhận. `201 Created` xác nhận một hoặc nhiều tài nguyên đã được tạo; `Location` thường chỉ định tài nguyên chính mới tạo. API thực tế còn cần xác thực, phân quyền, chống tạo trùng khi retry và kiểm tra tính hợp lệ của dữ liệu.
+`Content-Type` in the **request** describes the body the client sends; `Accept` communicates the desired response format. `201 Created` confirms that one or more resources were created; `Location` typically identifies the primary newly created resource. A real API also needs authentication, authorization, duplicate-creation prevention on retries, and data validation.
 
-### Trường hợp C: Request hợp lệ về HTTP nhưng không được đáp ứng
+### Case C: Request Is Valid HTTP, but Cannot Be Fulfilled
 
-Origin có thể phản hồi:
+The origin might respond with:
 
-- `404 Not Found` nếu tài nguyên đích không có hoặc chính sách không muốn tiết lộ rằng nó tồn tại.
-- `405 Method Not Allowed` khi method không được cho phép đối với tài nguyên đích, kèm `Allow`.
-- `406 Not Acceptable` nếu không có biểu diễn phù hợp với các ưu tiên `Accept` mà origin có thể cung cấp.
-- `415 Unsupported Media Type` nếu định dạng của request body không được hỗ trợ, chẳng hạn client gửi XML trong khi endpoint chỉ nhận JSON.
-- `422 Unprocessable Content` khi cú pháp và media type được hiểu nhưng dữ liệu không thể xử lý theo quy tắc của endpoint.
-- `500 Internal Server Error` khi xảy ra sự cố không mong đợi tại thành phần xử lý.
+- `404 Not Found` if the target resource does not exist or policy avoids revealing its existence.
+- `405 Method Not Allowed` when the method is not permitted for the target resource, accompanied by `Allow`.
+- `406 Not Acceptable` if no representation matches the `Accept` preferences that the origin can provide.
+- `415 Unsupported Media Type` if the request body format is not supported—for example, the client sends XML while the endpoint only accepts JSON.
+- `422 Unprocessable Content` when syntax and media type are understood, but the data cannot be processed under the endpoint's rules.
+- `500 Internal Server Error` when an unexpected failure occurs in the processing component.
 
-**Các mã này là HTTP response**, cho thấy request đã được một thành phần HTTP xử lý đủ để sinh ra thông điệp trả lời. Không nên nhầm với lỗi DNS, lỗi TLS hoặc mất kết nối khi **chưa có HTTP response**.
+**These codes are HTTP responses**, showing that the request was processed by an HTTP component far enough to generate a reply message. Do not confuse them with DNS errors, TLS errors, or dropped connections where **no HTTP response exists yet**.
 
-## 7. Ví dụ Java: viết một origin endpoint đơn giản
+## 7. Java Example: Writing a Simple Origin Endpoint
 
-Trong ứng dụng sử dụng Spring Boot/Spring Web, lớp controller có thể là điểm xử lý cuối cùng ở tầng HTTP cho tài nguyên sản phẩm. Ví dụ sau là minh họa chạy trong một dự án **đã có dependency Spring Web**:
+In an application using Spring Boot/Spring Web, a controller class can act as the final HTTP-layer handler for a product resource. The following example illustrates running in a project that **already has the Spring Web dependency**:
 
 ```java
 import java.util.Map;
@@ -283,38 +283,38 @@ public class ProductController {
 }
 ```
 
-Khi HTTP request `GET /v1/products/42` được định tuyến tới controller, handler đọc dữ liệu và trả `200` cùng JSON (Spring chuyển đối tượng `Product` thành JSON khi bộ chuyển đổi JSON phù hợp được cấu hình). Với ID không có trong `products`, handler trả `404`. `Cache-Control` cho phép cache công khai trong 60 giây đối với dữ liệu minh họa không chứa thông tin cá nhân.
+When the HTTP request `GET /v1/products/42` is routed to the controller, the handler reads the data and returns `200` with JSON (Spring converts the `Product` object to JSON when an appropriate JSON converter is configured). For an ID not present in `products`, the handler returns `404`. `Cache-Control` permits public caching for 60 seconds for illustrative data containing no personal information.
 
-Ở sản phẩm thực tế, dữ liệu thường đến từ repository/service thay cho `Map` trong bộ nhớ. Auth, validation, exception handling, metrics và cấu hình cache có thể nằm ở middleware hoặc tầng khác. Controller không tự điều khiển việc thiết lập TCP/TLS hoặc lựa chọn HTTP/1.1–HTTP/2–HTTP/3; web server/framework và hạ tầng đảm nhiệm những phần đó.
+In production systems, data usually comes from a repository/service instead of an in-memory `Map`. Auth, validation, exception handling, metrics, and cache configuration may reside in middleware or other layers. The controller does not directly manage TCP/TLS setup or HTTP/1.1–HTTP/2–HTTP/3 selection; the web server/framework and infrastructure handle those parts.
 
-### Quan sát request bằng curl
+### Observing Requests with curl
 
-Sử dụng địa chỉ minh họa; thay bằng host API thực tế khi thực hành:
+Using illustrative addresses; replace with an actual API host when practicing:
 
 ```bash
-# Hiện response status, header và body
+# Show response status, headers, and body
 curl --include https://api.example.test/v1/products/42
 
-# Gửi yêu cầu thương lượng nội dung
+# Send a content negotiation request
 curl --include \
   --header 'Accept: application/json' \
   --header 'Accept-Language: vi' \
   https://api.example.test/v1/products/42
 
-# Xem thêm trao đổi ở mức client và kết nối (không ghi log token)
+# Inspect additional client- and connection-level exchange (do not log tokens)
 curl --verbose https://api.example.test/v1/products/42
 
-# Kiểm tra redirect: chỉ tự theo redirect khi chủ động thêm --location
+# Check redirect: only follow redirects automatically when explicitly passing --location
 curl --include --location https://api.example.test/old-path
 ```
 
-`curl --include` giúp quan sát status/header; `curl --verbose` cung cấp thông tin về kết nối và giao thức được dùng. Tránh chia sẻ đầu ra có `Authorization`, cookie hoặc thông tin nhạy cảm.
+`curl --include` helps inspect status/headers; `curl --verbose` provides information on the connection and protocol used. Avoid sharing output containing `Authorization`, cookies, or sensitive information.
 
-## 8. Vai trò origin trong cache và xác thực lại (revalidation)
+## 8. The Origin's Role in Caching and Revalidation
 
-Khi origin trả response cacheable với `ETag`, client hoặc shared cache có thể giữ representation đó và sử dụng lại trong giới hạn chính sách. Hết thời gian fresh không nhất thiết đòi tải lại toàn bộ body: cache có thể gửi *conditional request*.
+When an origin returns a cacheable response with an `ETag`, a client or shared cache can keep that representation and reuse it within policy limits. Expiring freshness does not necessarily require downloading the entire body again: a cache can send a *conditional request*.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -323,7 +323,7 @@ If-None-Match: "p42-v7"
 
 ```
 
-Nếu biểu diễn hiện tại vẫn khớp với điều kiện đối với `GET`, origin có thể trả:
+If the current representation still matches the condition for `GET`, the origin can return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -332,42 +332,42 @@ Cache-Control: public, max-age=60
 
 ```
 
-`304 Not Modified` **không có response body**. Cache có thể cập nhật metadata và tái sử dụng body đã lưu trước đó. Nếu nội dung đã thay đổi, origin thường trả `200 OK` cùng representation mới và validator phù hợp.
+`304 Not Modified` **has no response body**. The cache can update metadata and reuse the previously stored body. If the content has changed, the origin typically returns `200 OK` with the new representation and an appropriate validator.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant K as Cache trung gian
+    participant K as Intermediate cache
     participant O as Origin
     C->>K: GET /v1/products/42
-    Note over K: Có body đã lưu nhưng cần revalidate
+    Note over K: Has stored body but needs revalidation
     K->>O: GET + If-None-Match: "p42-v7"
     O-->>K: 304 Not Modified
-    Note over K: Giữ body cũ, cập nhật metadata
-    K-->>C: 200 OK + body từ cache
+    Note over K: Keep old body, update metadata
+    K-->>C: 200 OK + body from cache
 ```
 
-Ở ví dụ này, **origin trả `304` nhưng client có thể nhìn thấy `200` với body hoàn chỉnh** do cache tái sử dụng biểu diễn cũ. Cách trao đổi chính xác còn tùy vào việc client có gửi conditional request hay không và các quy tắc cache áp dụng.
+In this example, **the origin returned `304`, yet the client can see `200` with the full body** because the cache reused the old representation. The exact exchange also depends on whether the client sends a conditional request itself and the applicable caching rules.
 
-Các header cần nắm:
+Headers to know:
 
-| Header | Tác động đối với origin/cache |
+| Header | Impact on origin/cache |
 | --- | --- |
-| `Cache-Control: public, max-age=60` | Cho phép dùng lại bản sao công khai trong điều kiện phù hợp trong 60 giây |
-| `Cache-Control: private` | Shared cache không được lưu response; private cache có thể lưu theo các điều kiện áp dụng |
-| `Cache-Control: no-store` | Yêu cầu cache không lưu request/response theo chỉ thị này |
-| `ETag` và `If-None-Match` | Xác định/kiểm tra phiên bản biểu diễn |
-| `Last-Modified` và `If-Modified-Since` | Cơ chế kiểm tra thay đổi dựa trên mốc thời gian, với các giới hạn độ chính xác |
-| `Vary` | Tách biệt các biến thể dựa trên header request được chỉ định |
-| `Age` | Thông tin tuổi của response theo mô hình cache, hữu ích khi quan sát bản sao qua trung gian |
+| `Cache-Control: public, max-age=60` | Allows reusing a public copy under appropriate conditions for 60 seconds |
+| `Cache-Control: private` | Shared caches must not store the response; private caches may store under applicable conditions |
+| `Cache-Control: no-store` | Instructs caches not to store the request/response per this directive |
+| `ETag` and `If-None-Match` | Identifies/validates representation version |
+| `Last-Modified` and `If-Modified-Since` | Change-checking mechanism based on timestamps, with resolution limitations |
+| `Vary` | Separates variants based on specified request headers |
+| `Age` | Age information of the response under the caching model, useful when observing cached copies via intermediaries |
 
-**Điểm quan trọng:** client không thể suy ra rằng origin đã chạy nghiệp vụ chỉ vì nhận được response. Cache HIT có thể kết thúc request tại CDN. Ngược lại, nhận `304` từ origin cho thấy origin đã được hỏi để xác thực lại, nhưng không cần gửi body mới.
+**Important point:** a client cannot deduce that the origin executed business logic merely because it received a response. A cache HIT can terminate the request at the CDN. Conversely, receiving `304` from the origin indicates the origin was consulted to revalidate, without needing to send a new body.
 
-## 9. Redirect, content negotiation và response “do ai quyết định?”
+## 9. Redirects, Content Negotiation, and Responses: "Who Decides?"
 
-### Redirect
+### Redirects
 
-Origin có thể chủ động trả:
+An origin can explicitly return:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -375,13 +375,13 @@ Location: https://api.example.test/v2/products/42
 
 ```
 
-Client có thể phát sinh request mới tới URL trong `Location`. Với `307 Temporary Redirect` và `308 Permanent Redirect`, client tự chuyển hướng phải **giữ nguyên method và body**; `303 See Other` thường đưa client tới URI khác bằng `GET` (ngoại trừ trường hợp `HEAD`). `301` và `302` có hành vi tương thích lịch sử cho một số client, đặc biệt khi đổi `POST` thành `GET`; không giả định mọi redirect đều giữ nguyên method.
+The client may issue a new request to the URL in `Location`. With `307 Temporary Redirect` and `308 Permanent Redirect`, a client automatically redirecting must **preserve the method and body**; `303 See Other` typically directs the client to retrieve the other URI using `GET` (except for `HEAD`). `301` and `302` have historical compatibility behaviors in some clients, especially changing `POST` to `GET`; do not assume every redirect preserves the method.
 
-Redirect có thể được quyết định **ở origin hoặc tại reverse proxy/CDN** (chẳng hạn quy tắc chuyển HTTP sang HTTPS hoặc đổi tên miền). Khi phân tích lỗi redirect vòng lặp, cần kiểm tra cả cấu hình proxy và ứng dụng; không suy từ `3xx` rằng origin chắc chắn đã xử lý.
+Redirects can be decided **at the origin or at a reverse proxy/CDN** (such as rules redirecting HTTP to HTTPS or changing domain names). When debugging redirect loops, inspect both proxy and application configurations; do not assume from a `3xx` that the origin definitely handled it.
 
-### Content negotiation
+### Content Negotiation
 
-Client có thể gửi:
+A client might send:
 
 ```http
 GET /v1/reports/7 HTTP/1.1
@@ -391,37 +391,37 @@ Accept-Language: vi
 
 ```
 
-Origin (hoặc thành phần phụ trách tài nguyên) quyết định có thể tạo PDF tiếng Việt hay không. Nếu hỗ trợ, nó trả `Content-Type: application/pdf`, có thể kèm `Content-Language: vi`. Nếu không có biểu diễn phù hợp với `Accept`, origin có thể trả `406`; tùy chiến lược, server cũng có thể chọn một phản hồi mặc định được phép theo HTTP.
+The origin (or the component responsible for the resource) decides whether it can produce a Vietnamese PDF. If supported, it returns `Content-Type: application/pdf`, possibly accompanied by `Content-Language: vi`. If no representation matches `Accept`, the origin may return `406`; depending on strategy, the server may also pick a default response permitted by HTTP.
 
-Đừng nhầm `Accept` của request với `Content-Type` của **request body**: `Accept` đề xuất media type mong muốn cho response; `Content-Type` nói loại nội dung client đang gửi. Nếu `POST` gửi body có media type mà endpoint không nhận, `415` thường phù hợp hơn `406`.
+Do not confuse request `Accept` with the `Content-Type` of a **request body**: `Accept` proposes the desired media type for the response; `Content-Type` states the kind of content the client is sending. If a `POST` sends a body with a media type the endpoint does not accept, `415` is usually more appropriate than `406`.
 
-## 10. Các loại lỗi ở origin và ở đường đi
+## 10. Types of Errors at the Origin and Along the Path
 
-Một request có thể thất bại ở nhiều tầng:
+A request can fail at multiple layers:
 
-| Tình huống | Nơi xảy ra / xử lý | Điều client thường quan sát |
+| Scenario | Where it occurs / is handled | What the client typically observes |
 | --- | --- | --- |
-| DNS không phân giải được host | Trước khi kết nối HTTP | Lỗi DNS, **không có HTTP status** |
-| TLS handshake thất bại | Khi thiết lập kết nối bảo mật | Lỗi TLS, có thể **không có HTTP response** |
-| CDN/cache trả trang lỗi hoặc chặn request | Trung gian | Một HTTP status như `403`, `429` hoặc `503` |
-| Gateway không kết nối được upstream, hoặc nhận response upstream không hợp lệ | Gateway/proxy | Có thể là `502 Bad Gateway` |
-| Gateway chờ upstream quá lâu | Gateway/proxy | Có thể là `504 Gateway Timeout` |
-| Origin đang quá tải/đang bảo trì | Origin hoặc tầng điều phối | Có thể là `503 Service Unavailable`; `Retry-After` nếu được cung cấp |
-| Endpoint không tồn tại | Origin hoặc gateway không có route | Có thể là `404 Not Found` |
-| Handler lỗi không mong muốn | Origin | Có thể là `500 Internal Server Error` |
-| Mạng đứt sau khi origin xử lý nhưng trước khi client nhận đủ response | Đường truyền | Client có thể thấy lỗi truyền tải; kết quả nghiệp vụ tại server có thể **đã xảy ra** |
+| DNS cannot resolve host | Before HTTP connection | DNS error, **no HTTP status** |
+| TLS handshake fails | While establishing secure connection | TLS error, potentially **no HTTP response** |
+| CDN/cache returns an error page or blocks the request | Intermediary | An HTTP status such as `403`, `429`, or `503` |
+| Gateway cannot connect to upstream, or receives invalid upstream response | Gateway/proxy | Possibly `502 Bad Gateway` |
+| Gateway waits too long for upstream | Gateway/proxy | Possibly `504 Gateway Timeout` |
+| Origin overloaded / under maintenance | Origin or orchestration layer | Possibly `503 Service Unavailable`; `Retry-After` if provided |
+| Endpoint does not exist | Origin or gateway has no matching route | Possibly `404 Not Found` |
+| Handler throws unexpected error | Origin | Possibly `500 Internal Server Error` |
+| Network drops after origin processes but before client receives full response | Transport path | Client may see a transport error; business outcome on the server **may already have occurred** |
 
-`502` hoặc `504` thường gợi ý lỗi ở đường kết nối tới upstream, nhưng **status code không chứng minh duy nhất vị trí phát sinh lỗi**. Proxy cũng có thể chuyển tiếp chính status do origin tạo, tùy cấu hình.
+`502` or `504` typically suggests a problem on the connection path to upstream, but **the status code alone does not uniquely prove where the error originated**. Proxies may also forward the exact status generated by the origin, depending on configuration.
 
-### Vì sao timeout đặc biệt quan trọng với thao tác ghi?
+### Why Timeouts Are Especially Critical for Write Operations
 
-Giả sử client gửi `POST /v1/payments` rồi mất kết nối trong khi chờ response. Origin **có thể đã ghi nhận thanh toán thành công**, hoặc chưa. Việc client không nhận được `201` không chứng minh thao tác chưa xảy ra.
+Suppose a client sends `POST /v1/payments` and loses connection while waiting for the response. The origin **might already have recorded the payment successfully**, or not. The client not receiving `201` does not prove the operation never happened.
 
-Với thao tác có tác dụng phụ, API thường cần cơ chế **idempotency key** hoặc đối soát trạng thái. Client nên retry có giới hạn theo hợp đồng của endpoint thay vì gửi lại `POST` tùy tiện. Ở chiều server–server, origin của một request có thể đồng thời đóng vai client của request downstream; timeout downstream có thể tiếp tục ảnh hưởng lên response upstream.
+For operations with side effects, APIs typically need an **idempotency key** mechanism or status reconciliation. Clients should perform bounded retries per the endpoint's contract rather than resending `POST` arbitrarily. On the server-to-server side, an origin for one request can simultaneously act as a client for a downstream request; a downstream timeout can propagate and affect the upstream response.
 
-## 11. HTTP version, kết nối và thông tin proxy
+## 11. HTTP Versions, Connections, and Proxy Information
 
-Khi có nhiều chặng, **mỗi chặng có thể dùng phiên bản HTTP và kết nối khác nhau**:
+When multiple hops exist, **each hop can use a different HTTP version and connection**:
 
 ```text
 Client            CDN / Gateway           Origin
@@ -431,17 +431,17 @@ Client            CDN / Gateway           Origin
   |<-- HTTP/3 resp --|                      |
 ```
 
-Ví dụ này minh họa rằng client nói HTTP/3 với CDN còn CDN nói HTTP/2 với origin. Trong kiến trúc khác, chặng giữa proxy và origin có thể dùng HTTP/1.1. Việc phía client dùng HTTP/3 **không đồng nghĩa origin cũng dùng HTTP/3**.
+This example illustrates the client speaking HTTP/3 to the CDN while the CDN speaks HTTP/2 to the origin. In another architecture, the hop between proxy and origin might use HTTP/1.1. The client using HTTP/3 **does not imply the origin also uses HTTP/3**.
 
-HTTPS có thể được kết thúc tại edge/proxy, rồi mở kết nối TLS mới tới origin; điều này tạo hai phiên bảo mật riêng biệt. Nếu kiến trúc sử dụng HTTP không mã hóa trên chặng nội bộ, phải đánh giá và bảo vệ chặng đó phù hợp với môi trường và dữ liệu truyền tải.
+HTTPS can be terminated at the edge/proxy, which then opens a new TLS connection to the origin; this creates two separate security sessions. If an architecture uses unencrypted HTTP on an internal hop, that hop must be evaluated and secured appropriately for the environment and transmitted data.
 
-Các header liên quan đến **một kết nối cụ thể** (hop-by-hop) cần được xử lý theo quy tắc của phiên bản HTTP khi proxy chuyển tiếp; không thể giả định mọi header đều đi nguyên vẹn từ client tới origin. HTTP/2 và HTTP/3 có quy tắc riêng về các field liên quan kết nối. Mặt khác, header ứng dụng như `Accept` hay `Content-Type` thường vẫn mang ngữ nghĩa đầu cuối qua các trung gian, trừ khi một intermediary được cấu hình biến đổi chúng.
+Headers tied to **a specific connection** (hop-by-hop) must be handled according to the HTTP version's rules when a proxy forwards them; one cannot assume every header passes unchanged from client to origin. HTTP/2 and HTTP/3 have their own rules for connection-related fields. On the other hand, application headers like `Accept` or `Content-Type` usually retain end-to-end semantics through intermediaries unless an intermediary is configured to transform them.
 
-Để origin biết thông tin ở client gốc, proxy có thể dùng header tiêu chuẩn `Forwarded` hoặc các header phổ biến `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`. **Không tin các giá trị đó một cách mặc định**: client có thể giả mạo header; chỉ chấp nhận/chuẩn hóa chúng từ proxy đã tin cậy. Sai cấu hình có thể gây ghi sai địa chỉ client, xác định sai HTTPS, tạo URL độc hại hoặc làm yếu kiểm soát truy cập.
+To let the origin know information about the original client, proxies can use the standard `Forwarded` header or common headers `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host`. **Do not trust these values by default**: clients can spoof headers; only accept/normalize them from trusted proxies. Misconfiguration can cause wrong client IP logging, wrong HTTPS detection, malicious URL generation, or weakened access controls.
 
-## 12. Kịch bản tổng hợp: từ client đến origin rồi quay về
+## 12. Combined Scenario: From Client to Origin and Back
 
-Giả sử người dùng xem một sản phẩm và tạo đơn hàng:
+Suppose a user views a product and creates an order:
 
 ```mermaid
 sequenceDiagram
@@ -454,47 +454,47 @@ sequenceDiagram
 
     C->>E: GET /v1/products/42
     E->>P: GET /v1/products/42 (cache MISS)
-    P->>D: Đọc sản phẩm
-    D-->>P: Thông tin sản phẩm
+    P->>D: Read product
+    D-->>P: Product details
     P-->>E: 200 OK + JSON + Cache-Control
     E-->>C: 200 OK + JSON
 
     C->>E: POST /v1/orders (JSON)
-    E->>O: Chuyển request đã xác thực
-    O->>D: Ghi đơn hàng theo nghiệp vụ
-    D-->>O: Đơn hàng #123
+    E->>O: Forward authenticated request
+    O->>D: Write order per business rules
+    D-->>O: Order #123
     O-->>E: 201 Created + Location
     E-->>C: 201 Created + Location
 ```
 
-Những điểm cần đọc đúng trong sơ đồ:
+Key points to read accurately in the diagram:
 
-1. Cùng hostname public có thể được định tuyến đến **hai origin service khác nhau** theo path.
-2. Response `GET` có thể được cache theo chính sách; request `POST` tạo đơn hàng không thể tùy tiện dùng lại response cũ như GET.
-3. Origin **quyết định kết quả tài nguyên/ nghiệp vụ** nhưng có thể gọi database và phụ thuộc khác.
-4. Response phải quay lại qua proxy, vì vậy mỗi chặng có thể phát sinh lỗi kết nối, timeout hoặc chuyển đổi giao thức.
-5. Chặng `GET` lần sau có thể là cache HIT, khi đó `Product origin` hoàn toàn không tham gia request mới.
+1. The same public hostname can be routed to **two different origin services** by path.
+2. `GET` responses can be cached according to policy; a `POST` request creating an order cannot arbitrarily reuse an old response like `GET`.
+3. The origin **decides the resource/business outcome** while potentially calling a database and other dependencies.
+4. The response must travel back through the proxy, so each hop can incur connection errors, timeouts, or protocol conversion.
+5. A subsequent `GET` might be a cache HIT, in which case `Product origin` does not participate in the new request at all.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Một client gửi `GET /images/logo.png` và CDN trả `200 OK` từ cache mà không gọi backend. Origin server có nhận request này không? Tài nguyên có nhất thiết được tạo mới ở origin lần này không?
+**Question 1.** A client sends `GET /images/logo.png` and the CDN returns `200 OK` from cache without calling the backend. Does the origin server receive this request? Is the resource necessarily generated anew at the origin this time?
 
-**Câu 2.** Gateway nhận `POST /v1/orders` rồi chuyển tới Order Service; Order Service gọi Inventory Service để kiểm tra tồn kho. Thành phần nào là origin server đối với `/v1/orders`, và ai là HTTP client của Inventory Service?
+**Question 2.** The gateway receives `POST /v1/orders` and forwards it to Order Service; Order Service calls Inventory Service to check stock. Which component is the origin server for `/v1/orders`, and who is the HTTP client of Inventory Service?
 
-**Câu 3.** Client nhìn thấy `504 Gateway Timeout`. Có thể khẳng định ngay Order Service bị lỗi code không? Cần tìm hiểu những chặng nào?
+**Question 3.** The client sees `504 Gateway Timeout`. Can we immediately assert that Order Service has a code bug? Which hops need to be investigated?
 
-**Câu 4.** Cùng một request `GET`, lần đầu client nhận `200` từ origin và lần sau cache nhận `304` khi revalidate. Vì sao client vẫn có thể nhận `200` cùng body ở lần thứ hai?
+**Question 4.** For the same `GET` request, the client receives `200` from the origin the first time, and on the next attempt the cache receives `304` when revalidating. Why can the client still receive `200` with a body on the second attempt?
 
-**Câu 5.** Trình duyệt giao tiếp HTTP/3 với CDN. Có thể kết luận máy chủ origin sử dụng HTTP/3 không? Vì sao?
+**Question 5.** The browser communicates over HTTP/3 with the CDN. Can we conclude that the origin server uses HTTP/3? Why or why not?
 
-### Gợi ý đáp án
+### Reference Answers
 
-1. Không. Với cache HIT còn hợp lệ, CDN có thể trả bản sao đã lưu mà không gọi origin; lần đó origin không bắt buộc tạo lại tài nguyên hay response.
-2. Order Service là origin server cho tài nguyên đơn hàng trong kiến trúc này; khi gọi Inventory Service, Order Service là **HTTP client** của request mới.
-3. Chưa thể khẳng định. Cần xem thời gian chờ và log ở gateway, kết nối tới upstream, trạng thái origin và các dịch vụ phụ thuộc; `504` biểu thị gateway/proxy không nhận được phản hồi upstream kịp thời.
-4. Origin xác nhận biểu diễn chưa đổi bằng `304` không có body; cache tái sử dụng body của bản `200` đã lưu và trả representation hoàn chỉnh cho client.
-5. Không. Phiên bản HTTP được thương lượng theo từng chặng; CDN có thể nói HTTP/3 với browser và HTTP/2 hoặc HTTP/1.1 với origin.
+1. No. With a valid cache HIT, the CDN can return the stored copy without calling the origin; on that request the origin does not need to regenerate the resource or response.
+2. Order Service is the origin server for the order resource in this architecture; when calling Inventory Service, Order Service is the **HTTP client** of the new request.
+3. Not yet. We must check timeouts and logs at the gateway, upstream connectivity, origin status, and dependent services; `504` indicates the gateway/proxy did not receive a timely upstream response.
+4. The origin confirms the representation is unchanged with a bodyless `304`; the cache reuses the body of the stored `200` and returns the complete representation to the client.
+5. No. The HTTP version is negotiated per hop; the CDN can speak HTTP/3 to the browser and HTTP/2 or HTTP/1.1 to the origin.
 
 ---
 
-**Ghi nhớ:** Trong HTTP request–response, origin server là **bên có thẩm quyền tạo phản hồi cho tài nguyên đích**, không nhất thiết là máy chủ vật lý duy nhất hay điểm mạng trực tiếp nối với client. CDN, reverse proxy và gateway có thể đáp ứng request trước origin; khi request đến origin, server xác định ngữ nghĩa method, tài nguyên, biểu diễn, status code, header và body, đồng thời có thể gọi các hệ thống downstream. Hiểu ranh giới trách nhiệm của mỗi chặng giúp chẩn đoán chính xác cache, redirect, content negotiation, lỗi HTTP và lỗi truyền tải.
+**Remember:** In HTTP request–response, the origin server is **the party authoritative for producing the response for the target resource**, not necessarily a single physical server or the network endpoint directly connected to the client. CDNs, reverse proxies, and gateways can fulfill requests before the origin; when a request reaches the origin, the server determines method semantics, resource, representation, status code, headers, and body, while potentially calling downstream systems. Understanding each hop's responsibility boundaries helps accurately diagnose caching, redirects, content negotiation, HTTP errors, and transport failures.

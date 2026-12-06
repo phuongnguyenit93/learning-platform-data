@@ -1,14 +1,14 @@
-# PATCH và điều kiện dùng định dạng bản vá
+# PATCH and conditions for using patch formats
 
-Trong module **INTEGRATION_API_REST**, thiết kế phương thức HTTP luôn đi cùng resource, URI và hợp đồng dữ liệu. Bài này tập trung vào một tình huống: người dùng chỉ sửa một phần hồ sơ khách hàng, trong khi hệ thống vẫn phải bảo vệ các trường còn lại, quyền chỉnh sửa và dữ liệu vừa được người khác cập nhật.
+In the **INTEGRATION_API_REST** module, HTTP method design always pairs with resources, URIs, and data contracts. This lesson focuses on one scenario: a user updates only part of a customer profile while the system must protect the remaining fields, edit permissions, and data recently updated by someone else.
 
-Sau bài học, bạn có thể chọn giữa JSON Merge Patch và JSON Patch, mô tả chính xác ý nghĩa của trường vắng mặt và `null`, thiết kế PATCH có điều kiện, và tổ chức việc áp dụng bản vá trong Java/Spring. Những ví dụ dưới đây là hợp đồng minh hoạ cho một API quản lý khách hàng; các giới hạn nghiệp vụ được nêu rõ để có thể thay bằng quy tắc của hệ thống thực tế.
+After this lesson, you can choose between JSON Merge Patch and JSON Patch, specify the exact meaning of absent fields and `null`, design conditional PATCH, and organize patch application in Java/Spring. The examples below are illustrative contracts for a customer management API; business limits are stated explicitly so they can be replaced with your real system's rules.
 
-## 1. PATCH gửi yêu cầu thay đổi như thế nào?
+## 1. How does PATCH request changes?
 
-`PATCH /customers/42` yêu cầu áp dụng một bản vá lên resource khách hàng số 42. Body là tài liệu mô tả thay đổi; **định dạng bản vá quyết định cách diễn giải body**. PUT mang biểu diễn thay thế, còn PATCH mang chỉ dẫn sửa đổi. PATCH không mặc nhiên an toàn hay idempotent; server phải áp dụng bản vá nguyên tử, tránh trạng thái chỉ hoàn tất một phần. Các đặc điểm này được quy định trong [RFC 5789, mục 2](https://www.rfc-editor.org/rfc/rfc5789.html#section-2).
+`PATCH /customers/42` requests applying a patch to customer resource 42. The body is a document describing changes; **the patch format determines how the body is interpreted**. PUT carries a replacement representation, whereas PATCH carries modification instructions. PATCH is neither inherently safe nor inherently idempotent; the server must apply the patch atomically, avoiding partially completed states. These characteristics are specified in [RFC 5789, Section 2](https://www.rfc-editor.org/rfc/rfc5789.html#section-2).
 
-Giả sử GET trả về:
+Suppose GET returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -27,7 +27,7 @@ ETag: "customer-42-v8"
 }
 ```
 
-Người dùng chỉ muốn đổi tên hiển thị. Với hợp đồng JSON Merge Patch, request có thể là:
+The user wants to change only the display name. Under a JSON Merge Patch contract, the request can be:
 
 ```http
 PATCH /customers/42 HTTP/1.1
@@ -42,43 +42,43 @@ If-Match: "customer-42-v8"
 }
 ```
 
-Ở đây URI xác định khách hàng; `Content-Type` xác định cách hiểu bản vá; `Accept` nói về định dạng phản hồi; `If-Match` gắn việc sửa với phiên bản đã đọc.
+Here the URI identifies the customer; `Content-Type` determines how the patch is understood; `Accept` specifies the response format; `If-Match` ties the edit to the read version.
 
-Không thể chỉ ghi “nhận JSON” trong hợp đồng rồi mong mọi client hiểu giống nhau. Một client có thể cho rằng `null` là xoá, client khác muốn lưu giá trị null; một client muốn thay cả mảng, client khác muốn nối thêm phần tử. Những khác biệt này phải được giải quyết ngay khi chọn định dạng.
+You cannot simply write "accepts JSON" in the contract and expect every client to interpret it identically. One client may assume `null` means delete while another wants to store null; one client wants to replace an entire array while another wants to append an item. These differences must be resolved when choosing the format.
 
-### Phân biệt nhu cầu cập nhật với thao tác nghiệp vụ
+### Distinguishing update needs from business operations
 
-| Nhu cầu của màn hình | Thiết kế minh hoạ | Lý do lựa chọn |
+| Screen requirement | Illustrative design | Reason for choice |
 | --- | --- | --- |
-| Thay toàn bộ cấu hình thông báo do người dùng quản lý | `PUT /customers/42/notification-preferences` | Client sở hữu biểu diễn đầy đủ của cấu hình |
-| Sửa tên và địa chỉ đang hiển thị | `PATCH /customers/42` | Các thay đổi có thể diễn tả trực tiếp trên dữ liệu hồ sơ |
-| Thêm một đăng ký nhận tin có danh tính riêng | `POST /customers/42/subscriptions` | Tạo một resource con có vòng đời riêng |
-| Yêu cầu hoàn tiền cho một thanh toán | `POST /payments/81/refund-requests` | Có kiểm tra, phê duyệt và trạng thái xử lý riêng |
+| Replace entire user-managed notification configuration | `PUT /customers/42/notification-preferences` | Client owns the complete representation of the configuration |
+| Edit displayed name and address | `PATCH /customers/42` | Changes can be expressed directly on profile data |
+| Add a newsletter subscription with its own identity | `POST /customers/42/subscriptions` | Creates a child resource with its own lifecycle |
+| Request a refund for a payment | `POST /payments/81/refund-requests` | Has its own checks, approval, and processing states |
 
-Đây là lựa chọn mô hình của ví dụ, không phải quy tắc ép mọi hành động phải dùng cùng một URI. Nếu “đổi một trường” thực chất khởi động thanh toán, phê duyệt hoặc phát hành tài liệu, hãy thiết kế theo ý nghĩa nghiệp vụ thay vì cho client sửa tuỳ ý trạng thái nội bộ.
+These are modeling choices for the example, not rigid rules forcing every action onto one URI pattern. If "changing a field" actually triggers payment, approval, or document issuance, design around the business meaning instead of letting clients arbitrarily edit internal status fields.
 
-## 2. Chốt hợp đồng trước khi chọn thư viện
+## 2. Finalize the contract before picking a library
 
-Với API hồ sơ trong bài, nhóm phát triển thống nhất:
+For the profile API in this lesson, the development team agrees:
 
-- Chỉ nhận PATCH cho khách hàng đã tồn tại; không tạo mới bằng PATCH.
-- `id`, chủ sở hữu và quyền hệ thống do server quản lý.
-- Người dùng được sửa `displayName`, `phone`, `address` và `tags` trong phạm vi được cấp quyền.
-- `displayName` là chuỗi không trắng, tối đa 100 ký tự; không được xoá.
-- `phone` là tuỳ chọn; thao tác xoá làm thuộc tính này vắng mặt trong biểu diễn trả về.
-- Khi có `address`, địa chỉ phải có `city` hợp lệ; thay đổi thành phố có thể kéo theo kiểm tra mã bưu chính.
-- Mỗi cập nhật cần phiên bản đã đọc. Bản vá sai hoặc xung đột không được làm thay đổi dữ liệu.
-- Phản hồi thành công trả biểu diễn đã lưu cùng ETag mới.
+- Accept PATCH only for existing customers; do not create new customers via PATCH.
+- `id`, owner, and system roles are server-managed.
+- Users may edit `displayName`, `phone`, `address`, and `tags` within granted permissions.
+- `displayName` is a non-blank string, max 100 characters; it cannot be deleted.
+- `phone` is optional; deleting it makes the property absent from the returned representation.
+- When `address` is present, it must have a valid `city`; changing the city may trigger postal code validation.
+- Every update requires the read version. Invalid or conflicting patches must not alter data.
+- A successful response returns the persisted representation along with the new ETag.
 
-Việc thống nhất các điểm này giúp tách hai câu hỏi: “bản vá có hợp lệ theo định dạng không?” và “trạng thái sau khi vá có được nghiệp vụ chấp nhận không?”. Một thư viện có thể trả về cây JSON hoàn toàn hợp lệ nhưng cây đó vẫn thiếu tên bắt buộc hoặc chứa trường vượt quyền.
+Agreeing on these points separates two questions: "is the patch valid according to the format?" and "is the post-patch state accepted by business rules?" A library may return a completely valid JSON tree that still lacks a required name or contains an unauthorized field.
 
-## 3. JSON Merge Patch: diễn tả giá trị muốn thay đổi
+## 3. JSON Merge Patch: expressing values to change
 
-Media type của JSON Merge Patch là `application/merge-patch+json`. Với object, thuộc tính vắng mặt được giữ lại; giá trị `null` yêu cầu xoá thuộc tính; object được xử lý đệ quy. Mảng được thay cả giá trị. Bản vá không phải object thay toàn bộ giá trị đích, nên chuẩn không giới hạn bản vá ở object. Xem [RFC 7396, mục 2](https://www.rfc-editor.org/rfc/rfc7396.html#section-2).
+The media type for JSON Merge Patch is `application/merge-patch+json`. For objects, absent properties are preserved; `null` requests removing the property; objects are processed recursively. Arrays are replaced in whole. A non-object patch replaces the entire target value, so the standard does not restrict patches to objects. See [RFC 7396, Section 2](https://www.rfc-editor.org/rfc/rfc7396.html#section-2).
 
-### 3.1. Ví dụ cập nhật nhiều trường
+### 3.1. Example updating multiple fields
 
-Áp dụng lên hồ sơ ở phần 1:
+Applied to the profile from Section 1:
 
 ```json
 {
@@ -90,7 +90,7 @@ Media type của JSON Merge Patch là `application/merge-patch+json`. Với obje
 }
 ```
 
-Kết quả ứng viên trước khi kiểm tra nghiệp vụ:
+Candidate result before business validation:
 
 ```json
 {
@@ -104,37 +104,37 @@ Kết quả ứng viên trước khi kiểm tra nghiệp vụ:
 }
 ```
 
-Ví dụ cho thấy một vấn đề quan trọng của ứng dụng: mã bưu chính cũ vẫn còn. Nếu mã này không phù hợp thành phố mới, server cần từ chối và yêu cầu người dùng gửi thêm thông tin. Không nên tự coi “merge thành công” là “địa chỉ hợp lệ”.
+The example reveals an important application concern: the old postal code remains. If that code does not match the new city, the server must reject the request and ask the user to supply additional details. Do not equate "merge succeeded" with "address is valid."
 
-### 3.2. Bảng phân biệt trường vắng mặt, null và rỗng
+### 3.2. Table distinguishing absent, null, and empty fields
 
-Trong hợp đồng hồ sơ đang xét:
+Under the profile contract in question:
 
-| Body gửi tới server | Kết quả ứng viên | Kiểm tra tiếp theo |
+| Body sent to server | Candidate result | Next check |
 | --- | --- | --- |
-| `{}` | Hồ sơ hiện tại được giữ nguyên | API phải quy định phản hồi khi không có thay đổi |
-| `{"phone": null}` | Bỏ thuộc tính `phone` | Cho phép vì điện thoại là tuỳ chọn |
-| `{"phone": ""}` | Điện thoại thành chuỗi rỗng | Từ chối nếu chuỗi rỗng không phải số điện thoại hợp lệ |
-| `{"displayName": null}` | Tên hiển thị bị bỏ | Từ chối vì tên bắt buộc |
-| `{"tags": []}` | Danh sách nhãn trở thành rỗng | Cho phép nếu người dùng có quyền xoá các nhãn |
-| `{"address": {}}` | Địa chỉ object hiện tại được giữ nguyên | Không coi đây là lệnh xoá địa chỉ |
-| `{"address": null}` | Địa chỉ bị bỏ | Chấp nhận hay từ chối theo quy tắc hồ sơ |
+| `{}` | Current profile preserved | API must specify response for no-op changes |
+| `{"phone": null}` | `phone` property removed | Allowed because phone is optional |
+| `{"phone": ""}` | Phone becomes empty string | Reject if empty string is not a valid phone number |
+| `{"displayName": null}` | Display name removed | Reject because name is required |
+| `{"tags": []}` | Tag list becomes empty | Allowed if user has permission to clear tags |
+| `{"address": {}}` | Current address object preserved | Do not treat this as a command to delete address |
+| `{"address": null}` | Address removed | Accept or reject per profile rules |
 
-Không chuyển ngay request vào DTO mà cả “không gửi trường” và “gửi null” đều biến thành cùng một giá trị Java `null`. Sau bước đó, service không còn đủ thông tin để quyết định giữ nguyên hay xoá.
+Do not deserialize the request straight into a DTO where both "field omitted" and "field set to null" collapse into the same Java `null`. After that step, the service no longer has enough information to decide whether to preserve or delete.
 
-### 3.3. Khi nào nên chọn Merge Patch?
+### 3.3. When should you choose Merge Patch?
 
-Một màn hình sửa hồ sơ nhỏ phù hợp với Merge Patch khi người dùng chỉnh các giá trị scalar hoặc object, ít phải thao tác từng phần tử mảng. Nhóm client có thể dựng body từ những trường người dùng thực sự đã sửa.
+A small profile edit screen fits Merge Patch well when users adjust scalar values or nested objects with little need to manipulate individual array items. Client teams can build the body from only the fields the user actually edited.
 
-Nếu miền dữ liệu cần phân biệt rõ “thuộc tính tồn tại với giá trị JSON null” và “thuộc tính không tồn tại”, nên cân nhắc JSON Patch. Với danh sách lớn, việc gửi lại toàn bộ `tags` cũng gây khó cho client và làm tăng nguy cơ ghi đè thay đổi của người khác.
+If the domain must strictly distinguish "property exists with JSON null value" from "property does not exist," consider JSON Patch. For large lists, resending all of `tags` is also awkward for clients and increases the risk of overwriting someone else's changes.
 
-API hồ sơ có thể giới hạn root của bản vá phải là object để bảo vệ cấu trúc hồ sơ. Khi đó request body `null`, một mảng hoặc một chuỗi bị từ chối theo hợp đồng ứng dụng, dù chúng là giá trị JSON và có ngữ nghĩa trong chuẩn Merge Patch.
+The profile API may restrict the patch root to an object to protect the profile's shape. Then a body of `null`, an array, or a string is rejected per the application contract, even though they are valid JSON values with defined semantics in the Merge Patch spec.
 
-## 4. JSON Patch: diễn tả các thao tác cụ thể
+## 4. JSON Patch: expressing concrete operations
 
-JSON Patch dùng media type `application/json-patch+json`. Body là mảng thao tác được thực hiện tuần tự; thao tác sau nhìn thấy kết quả thao tác trước. Sáu thao tác chuẩn gồm `add`, `remove`, `replace`, `move`, `copy`, `test`. Lỗi ở một thao tác làm bản vá không hoàn tất thành công. Xem [RFC 6902, mục 3–5](https://www.rfc-editor.org/rfc/rfc6902.html#section-3).
+JSON Patch uses the media type `application/json-patch+json`. The body is an array of operations executed sequentially; each later operation sees the result of earlier ones. The six standard operations are `add`, `remove`, `replace`, `move`, `copy`, and `test`. Failure in any operation prevents the patch from completing successfully. See [RFC 6902, Sections 3–5](https://www.rfc-editor.org/rfc/rfc6902.html#section-3).
 
-Ví dụ trên một bản hồ sơ vẫn còn số điện thoại:
+Example on a profile that still has a phone number:
 
 ```http
 PATCH /customers/42 HTTP/1.1
@@ -150,48 +150,48 @@ If-Match: "customer-42-v8"
 ]
 ```
 
-| Thao tác | Ý nghĩa cần nhớ |
+| Operation | Meaning to remember |
 | --- | --- |
-| `add` | Thêm thành viên object hoặc chèn phần tử mảng; thành viên object có sẵn có thể bị thay |
-| `remove` | Xoá giá trị tại đường dẫn đang tồn tại |
-| `replace` | Thay giá trị tại đường dẫn đang tồn tại |
-| `move` | Lấy giá trị từ `from`, xoá ở nguồn và thêm tại `path` |
-| `copy` | Sao chép giá trị từ `from` tới `path` |
-| `test` | So sánh giá trị tại `path` với `value`; không khớp thì thất bại |
+| `add` | Adds an object member or inserts an array element; an existing object member may be replaced |
+| `remove` | Removes the value at an existing location |
+| `replace` | Replaces the value at an existing location |
+| `move` | Takes the value from `from`, removes the source, and adds it at `path` |
+| `copy` | Copies the value from `from` to `path` |
+| `test` | Compares the value at `path` with `value`; fails if unequal |
 
-Khi thay một thuộc tính đang tồn tại bằng `{"op":"replace","path":"/phone","value":null}`, kết quả là giá trị null. Điều này khác thao tác `remove`.
+When replacing an existing property with `{"op":"replace","path":"/phone","value":null}`, the result is a null value. That differs from `remove`.
 
-### 4.1. Đọc đường dẫn đúng cách
+### 4.1. Reading paths accurately
 
-`path` và `from` dùng JSON Pointer: `/address/city` trỏ tới thành phố; `/tags/0` trỏ tới phần tử đầu tiên. Ký tự `~` trong tên thuộc tính được mã hoá thành `~0`, còn `/` thành `~1`. Ví dụ tên thuộc tính `a/b` được trỏ bằng `/a~1b`. Chuỗi pointer rỗng trỏ tới toàn bộ tài liệu. Xem [RFC 6901, mục 3–4](https://www.rfc-editor.org/rfc/rfc6901.html#section-3).
+`path` and `from` use JSON Pointer: `/address/city` points to city; `/tags/0` points to the first element. Inside property names, `~` is encoded as `~0`, and `/` as `~1`. For example, a property named `a/b` is addressed by `/a~1b`. An empty pointer string points to the whole document. See [RFC 6901, Sections 3–4](https://www.rfc-editor.org/rfc/rfc6901.html#section-3).
 
-Trong JSON Patch, `/tags/-` được dùng làm đích của `add` để thêm vào cuối mảng. Khi xoá phần tử thứ 0, các chỉ số phía sau dịch chuyển. Do đó danh sách thao tác của client phải được đánh giá theo thứ tự, không thể tự sắp xếp lại “cho dễ tối ưu”.
+In JSON Patch, `/tags/-` is used as an `add` target to append to the end of an array. When element 0 is removed, subsequent indices shift. Therefore, the client's operation list must be evaluated in order rather than reordered "to optimize."
 
-### 4.2. Khi nào nên chọn JSON Patch?
+### 4.2. When should you choose JSON Patch?
 
-Một trình biên tập tài liệu cần xoá, chèn hoặc di chuyển từng mục có thể hưởng lợi từ JSON Patch. Một client đồng bộ thay đổi cũng có thể biểu diễn rõ thao tác thay vì gửi lại toàn bộ cấu trúc.
+A document editor that needs to delete, insert, or move individual entries can benefit from JSON Patch. A sync client can also express explicit operations instead of resending the entire structure.
 
-Đổi lại, client phải hiểu đường dẫn và trạng thái nền. Nếu `/tags/1` từng là nhãn `priority` nhưng người khác vừa xoá phần tử đầu, chỉ số 1 có thể chỉ sang nhãn khác. Với phần tử có danh tính nghiệp vụ, API như `/customers/42/subscriptions/{subscriptionId}` thường giúp client diễn đạt ý định ổn định hơn.
+In return, the client must understand paths and base state. If `/tags/1` used to be the `priority` tag but someone else just deleted element 0, index 1 now points to a different tag. For items with business identity, an API like `/customers/42/subscriptions/{subscriptionId}` often lets clients express intent more stably.
 
-`test` phù hợp khi client muốn nêu điều kiện trên một trường. Nó không tự bảo vệ các trường khác khỏi cập nhật đồng thời; việc kiểm tra và ghi dữ liệu vẫn cần nằm trong một cơ chế kiểm soát cạnh tranh.
+`test` is useful when a client wants to state a precondition on a field. It does not by itself protect other fields from concurrent updates; checking and writing data still need a concurrency control mechanism.
 
-## 5. Chọn định dạng theo dữ liệu và client
+## 5. Choosing a format based on data and clients
 
-| Câu hỏi thiết kế | Merge Patch | JSON Patch |
+| Design question | Merge Patch | JSON Patch |
 | --- | --- | --- |
-| Form chỉ sửa một vài giá trị | Body dễ dựng từ các trường đã sửa | Cần chuyển thay đổi thành danh sách thao tác |
-| Muốn lưu JSON null như một giá trị | Không biểu đạt trực tiếp việc gán null cho thành viên object | Có thể dùng `add` hoặc `replace` với `value: null` |
-| Muốn sửa từng phần tử mảng | Gửi lại cả mảng | Có thao tác theo chỉ số |
-| Muốn nêu điều kiện trên giá trị cũ | Xử lý qua điều kiện HTTP hoặc quy tắc ứng dụng | Có thêm thao tác `test` |
-| Client ít hiểu cấu trúc nội bộ | Có thể cung cấp schema cập nhật nhỏ, rõ | Cần tài liệu và giới hạn đường dẫn cẩn thận |
+| Form only edits a few values | Easy to build body from modified fields | Must translate changes into an operation list |
+| Need to store JSON null as a value | Cannot directly express setting an object member to null | Can use `add` or `replace` with `value: null` |
+| Need to edit individual array elements | Resends whole array | Has index-based operations |
+| Need precondition on an old value | Handled via HTTP preconditions or app rules | Has the `test` operation |
+| Client knows little of internal structure | Can expose a small, clear update schema | Requires careful documentation and path restrictions |
 
-Đối với hồ sơ trong bài, có thể bắt đầu bằng **chỉ Merge Patch** và thêm JSON Patch khi có nhu cầu thao tác đủ cụ thể. Hỗ trợ đồng thời hai định dạng làm tăng số hợp đồng, kiểm tra quyền và tình huống kiểm thử cần duy trì.
+For the profile in this lesson, you can start with **Merge Patch only** and add JSON Patch when specific operation needs warrant it. Supporting both formats simultaneously doubles the contracts, permission checks, and test scenarios to maintain.
 
-Nếu API định nghĩa một body cập nhật riêng dưới `application/json`, phải mô tả chính xác các quy tắc của body đó. Không gọi nó là JSON Merge Patch nếu cách xử lý null hoặc mảng khác chuẩn.
+If an API defines a custom update body under `application/json`, it must document that body's exact rules. Do not call it JSON Merge Patch if its handling of null or arrays differs from the standard.
 
-### Công bố định dạng hỗ trợ
+### Advertising supported formats
 
-API có thể trả lời OPTIONS như sau:
+The API can respond to OPTIONS as follows:
 
 ```http
 HTTP/1.1 204 No Content
@@ -199,33 +199,33 @@ Allow: GET, HEAD, PATCH, OPTIONS
 Accept-Patch: application/merge-patch+json, application/json-patch+json
 ```
 
-`Allow` công bố phương thức, còn `Accept-Patch` công bố media type bản vá mà resource chấp nhận. Khi từ chối định dạng bằng 415, phản hồi có thể kèm `Accept-Patch` để client biết lựa chọn phù hợp. Xem [RFC 5789, mục 2.2 và 3](https://www.rfc-editor.org/rfc/rfc5789.html#section-3).
+`Allow` advertises methods, while `Accept-Patch` advertises the patch media types the resource accepts. When rejecting a format with 415, the response can include `Accept-Patch` so clients know valid options. See [RFC 5789, Sections 2.2 and 3](https://www.rfc-editor.org/rfc/rfc5789.html#section-3).
 
-Danh sách trên chỉ phù hợp khi server thực sự triển khai cả hai định dạng. Nếu sản phẩm mới nhận Merge Patch thì chỉ quảng bá media type tương ứng. Với trình duyệt gọi khác origin, cấu hình CORS cũng phải cho phép PATCH cùng các request header cần dùng, và expose `ETag` nếu JavaScript cần đọc header này.
+The list above is appropriate only when the server actually implements both formats. If the product initially accepts Merge Patch, advertise only the corresponding media type. For cross-origin browser calls, CORS configuration must also permit PATCH along with required request headers, and expose `ETag` if JavaScript needs to read it.
 
-## 6. Ngăn ghi đè bằng If-Match và lưu có điều kiện
+## 6. Preventing overwrites with If-Match and conditional saves
 
-Giả sử hai người cùng đọc khách hàng ở phiên bản v8:
+Suppose two users both read customer v8:
 
-1. Người A sửa số điện thoại, server lưu thành v9.
-2. Người B đổi thành phố dựa trên dữ liệu v8.
-3. Nếu B gửi lại cả địa chỉ cũ mà server chấp nhận vô điều kiện, một thay đổi mới có thể bị ghi đè.
+1. User A updates the phone number; the server saves v9.
+2. User B changes the city based on v8 data.
+3. If B resends the old address and the server accepts unconditionally, a newer change can be overwritten.
 
-`If-Match` dùng phép so sánh ETag mạnh. Validator yếu như `W/"customer-42-v8"` không thoả phép so sánh mạnh; `If-Match: *` chỉ kiểm tra tồn tại, không khóa một phiên bản cụ thể. Khi điều kiện phiên bản không còn đúng, server thường trả `412 Precondition Failed`. Xem [RFC 9110, mục 13.1.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1).
+`If-Match` uses strong ETag comparison. A weak validator like `W/"customer-42-v8"` does not satisfy strong comparison; `If-Match: *` only checks existence and does not lock onto a specific version. When the version precondition no longer holds, servers typically return `412 Precondition Failed`. See [RFC 9110, Section 13.1.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1).
 
-Với hợp đồng của bài, B gửi:
+Under this lesson's contract, B sends:
 
 ```http
 If-Match: "customer-42-v8"
 ```
 
-Server đang ở v9 nên từ chối. Client đọc lại dữ liệu, hiển thị khác biệt nếu cần, rồi dựng một bản vá mới dựa trên phiên bản hiện tại. Không tự thay header bằng ETag mới và gửi lại bản vá cũ mà chưa xem xét ý định người dùng.
+The server is at v9 and rejects the request. The client re-reads the data, shows differences if needed, and constructs a new patch against the current version. Do not automatically swap the header for the new ETag and resend the old patch without reviewing the user's intent.
 
-Nếu API bắt buộc request có điều kiện, thiếu điều kiện có thể nhận `428 Precondition Required`, được định nghĩa trong [RFC 6585, mục 3](https://www.rfc-editor.org/rfc/rfc6585.html#section-3). Đây là chính sách API được công bố trước, không phải yêu cầu bắt buộc cho mọi endpoint PATCH.
+If the API requires conditional requests, omitting the condition can return `428 Precondition Required`, defined in [RFC 6585, Section 3](https://www.rfc-editor.org/rfc/rfc6585.html#section-3). This is a published API policy, not a mandatory rule for every PATCH endpoint.
 
-### 6.1. Chỉ so ETag ở controller là chưa đủ
+### 6.1. Comparing ETag in the controller alone is not enough
 
-Hai request có thể đồng thời vượt qua phép so sánh v8 ở tầng Java trước khi request nào ghi xuống cơ sở dữ liệu. Cần bảo vệ cả thời điểm commit:
+Two requests can concurrently pass a v8 comparison in Java before either writes to the database. Commit time must also be protected:
 
 ```sql
 UPDATE customers
@@ -235,68 +235,68 @@ WHERE id = :customerId
   AND version = :expectedVersion;
 ```
 
-Ví dụ này giả định mọi thay đổi của hồ sơ đều tăng cùng cột `version`. Nếu update ảnh hưởng 0 dòng do phiên bản đã đổi, service không được báo thành công. Sau khi phân loại nguyên nhân, service trả lỗi phù hợp với điều kiện request; với ETag cũ của ví dụ là 412.
+This example assumes every profile change increments the same `version` column. If the update affects 0 rows because the version changed, the service must not report success. After classifying the cause, the service returns the error matching the request's preconditions; for the stale ETag in the example, that is 412.
 
-Có thể dùng optimistic locking của tầng lưu trữ hoặc khoá phù hợp. Dù chọn cách nào, phép kiểm tra phiên bản và phép ghi phải cùng bảo vệ một trạng thái resource. Một transaction chỉ bao quanh câu lệnh `save` trong khi đọc và kiểm tra ở ngoài vẫn có thể để lọt cập nhật cạnh tranh.
+You can use storage-layer optimistic locking or appropriate locks. Whichever you choose, the version check and the write must protect the same resource state together. A transaction wrapping only a `save` call while reading and checking outside it can still let concurrent updates slip through.
 
-ETag minh hoạ trong bài chỉ hợp lệ như validator mạnh nếu server bảo đảm phiên bản thay đổi mỗi khi biểu diễn được chọn thay đổi. Các biến thể biểu diễn hoặc cơ chế tính ETag khác cần được thiết kế nhất quán.
+The ETag illustrated in this lesson is valid as a strong validator only if the server ensures the version changes whenever the selected representation changes. Representation variants or alternative ETag calculation schemes must be designed consistently.
 
-## 7. Nguyên tử, idempotency và retry là ba vấn đề riêng
+## 7. Atomicity, idempotency, and retries are three separate issues
 
-Giả sử bản vá gồm đổi tên, xoá điện thoại và thêm nhãn. Nếu thao tác cuối thất bại, tên và điện thoại cũng phải giữ trạng thái trước request. Cách tổ chức phù hợp cho ví dụ:
+Suppose a patch includes renaming, removing phone, and adding a tag. If the final operation fails, name and phone must also keep their pre-request state. A suitable flow for the example:
 
 ```text
-Xác thực và kiểm tra quyền truy cập resource
-  -> Kiểm tra media type và cấu trúc bản vá
-  -> Đọc trạng thái + phiên bản
-  -> Kiểm tra điều kiện If-Match
-  -> Kiểm tra quyền với các trường/đường dẫn liên quan
-  -> Áp dụng toàn bộ bản vá lên bản sao
-  -> Kiểm tra schema và nghiệp vụ trên kết quả cuối
-  -> Lưu có điều kiện trong transaction
-  -> Commit rồi trả biểu diễn + ETag
+Authenticate and check resource access permission
+  -> Check media type and patch structure
+  -> Read state + version
+  -> Check If-Match precondition
+  -> Check permissions for affected fields/paths
+  -> Apply entire patch to a copy
+  -> Validate schema and business rules on final result
+  -> Perform conditional save inside transaction
+  -> Commit and return representation + ETag
 ```
 
-Không sửa trực tiếp entity đang được ORM quản lý trước khi bản vá được chấp nhận. Một exception bị bắt sai hoặc flush ngoài dự kiến có thể khiến một phần dữ liệu bị lưu.
+Do not mutate an ORM-managed entity directly before the patch is accepted. A swallowed exception or unexpected flush can persist partial data.
 
-Về retry, hãy xem ý nghĩa của thao tác:
+Regarding retries, consider what the operation means:
 
-- Gán `displayName` thành cùng một giá trị thường giữ nguyên trạng thái khi áp dụng lặp lại, nếu không có quy tắc nghiệp vụ làm phát sinh thay đổi khác.
-- `add` một nhãn vào `/tags/-` có thể nối cùng nhãn nhiều lần nếu request được áp dụng nhiều lần.
-- Gửi lại request với ETag cũ sau khi lần đầu đã commit sẽ thường bị 412 theo chính sách của ví dụ. Lỗi đó không cho client biết chắc lần đầu đã thành công hay một người khác đã cập nhật.
+- Setting `displayName` to the same value usually preserves the same state when reapplied, assuming no business rule triggers additional changes.
+- `add` of a tag to `/tags/-` can append the same tag multiple times if applied repeatedly.
+- Resending a request with the old ETag after the first commit will normally receive 412 under the example policy. That error does not tell the client for certain whether its own first request succeeded or another user updated in between.
 
-Nếu client mất kết nối sau khi gửi, nó cần đối chiếu trạng thái hiện tại hoặc dùng cơ chế theo dõi request mà API thiết kế. Một hợp đồng `Idempotency-Key` bổ sung, nếu có, phải quy định phạm vi key, thời gian lưu, cách phát hiện cùng key khác payload và cách phát lại kết quả. Chỉ thêm tên header vào tài liệu chưa tạo ra khả năng chống thực thi lặp.
+If a client loses connectivity after sending, it must reconcile current state or use a request-tracking mechanism designed by the API. An additional `Idempotency-Key` contract, if provided, must define key scope, retention window, how same-key different-payload is detected, and how results are replayed. Adding a header name to documentation alone does not create duplicate-execution protection.
 
-Nếu đổi hồ sơ kéo theo gửi sự kiện, ví dụ có thể ghi sự kiện vào outbox trong cùng transaction. Bộ phát sự kiện và bên nhận vẫn cần xử lý trùng. Transaction cơ sở dữ liệu không tự biến việc gửi email hoặc gọi hệ thống khác thành thao tác nguyên tử.
+If updating a profile triggers emitting events, for example, events can be written to an outbox table in the same transaction. Publishers and consumers still need duplicate handling. Database transactions do not automatically make sending emails or calling external systems atomic.
 
-## 8. Kiểm tra quyền trên từng thay đổi
+## 8. Checking permissions per change
 
-Có quyền PATCH hồ sơ không có nghĩa là được sửa mọi thuộc tính JSON.
+Permission to PATCH a profile does not mean permission to edit every JSON property.
 
-Với Merge Patch, server kiểm tra các trường được yêu cầu thay đổi và những trường bị tác động bởi việc thay cả object hoặc mảng. Với JSON Patch, server kiểm tra cả `path` và `from`. Ví dụ `copy` từ một trường riêng tư sang trường được phép sửa vẫn có thể làm lộ dữ liệu nếu chỉ kiểm tra đích.
+With Merge Patch, the server checks requested fields as well as fields affected by replacing an entire object or array. With JSON Patch, the server checks both `path` and `from`. For example, `copy` from a private field to an editable field can leak data if only the destination is checked.
 
-Một chính sách cho API hồ sơ:
+A policy for the profile API:
 
-| Vùng dữ liệu | Chính sách minh hoạ |
+| Data area | Illustrative policy |
 | --- | --- |
-| `/displayName`, `/phone` | Chủ hồ sơ hoặc nhân viên được uỷ quyền |
-| `/address` và các trường con được khai báo | Kiểm tra quyền chỉnh địa chỉ và tính hợp lệ của địa chỉ cuối |
-| `/tags` | Giới hạn nhãn nào từng nhóm người dùng được thay đổi |
-| `/id`, `/ownerId`, `/roles` | Không cho sửa qua endpoint hồ sơ |
-| Đường dẫn root | Từ chối thay toàn bộ tài liệu trong hợp đồng này |
-| Trường hồ sơ chưa được khai báo | Từ chối để tránh nhận nhầm thay đổi |
+| `/displayName`, `/phone` | Profile owner or authorized staff |
+| `/address` and declared subfields | Check address edit permission and validity of final address |
+| `/tags` | Restrict which tags each user group may modify |
+| `/id`, `/ownerId`, `/roles` | Disallowed from modification via profile endpoint |
+| Root path | Reject replacing entire document in this contract |
+| Undeclared profile field | Reject to avoid accepting unintended changes |
 
-Không dùng phép kiểm tra chuỗi kiểu `startsWith("/address")` như toàn bộ cơ chế phân quyền: nó có thể chấp nhận nhầm `/addressBook`. Phân tích JSON Pointer rồi kiểm tra từng thành phần đường dẫn và thao tác thực tế.
+Do not use raw string checks like `startsWith("/address")` as your entire authorization check: it can mistakenly match `/addressBook`. Parse the JSON Pointer and inspect individual path tokens and actual operations.
 
-Ngoài quyền ghi, hãy xem quyền đọc của `test` và `from`; phản hồi thành công hay thất bại cũng có thể làm lộ thông tin. Giới hạn kích thước body, số thao tác, độ sâu JSON và chi phí sao chép giúp tránh một bản vá nhỏ về số dòng nhưng tốn tài nguyên lớn.
+Besides write permissions, examine read permissions for `test` and `from`; a pass or fail response can leak information. Bounding body size, operation count, JSON depth, and copy cost prevents a small-line patch from consuming excessive resources.
 
-## 9. Minh hoạ trong Java/Spring
+## 9. Illustration in Java/Spring
 
-### 9.1. Khai báo media type tại controller
+### 9.1. Declaring media types on the controller
 
-Spring MVC hỗ trợ `@PatchMapping` và điều kiện `consumes`/`produces` để định tuyến theo phương thức, kiểu request và kiểu response. Xem [tài liệu Spring về request mapping](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html).
+Spring MVC supports `@PatchMapping` and `consumes`/`produces` conditions to route by method, request type, and response type. See [Spring documentation on request mapping](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html).
 
-Đoạn dưới là khung controller cho cấu hình **Spring MVC dùng Jackson 2.x**. Các kiểu `CustomerPatchService`, `UpdatedCustomer` là hợp đồng ứng dụng cần triển khai; đây chưa phải một chương trình server độc lập.
+Below is a controller skeleton for a **Spring MVC setup using Jackson 2.x**. Types `CustomerPatchService` and `UpdatedCustomer` are application contracts to implement; this is not a standalone runnable server program.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -330,7 +330,7 @@ final class CustomerPatchController {
         UpdatedCustomer updated =
             service.mergePatch(id, ifMatch, patch, principal);
 
-        // service đã commit; etag là header value có dấu nháy kép.
+        // service has committed; etag is a quoted header value.
         return ResponseEntity.ok()
             .header("ETag", updated.etag())
             .body(updated.body());
@@ -338,67 +338,67 @@ final class CustomerPatchController {
 }
 ```
 
-Để `If-Match` không bắt buộc ở binding giúp tầng service/exception handler chủ động trả 428 theo hợp đồng, thay vì chỉ nhận lỗi thiếu header mặc định của framework. Nếu dự án dùng một thế hệ Jackson khác, cần điều chỉnh import và bộ chuyển đổi JSON theo cấu hình dự án.
+Making `If-Match` optional at binding lets the service/exception handler explicitly return 428 per contract rather than receiving the framework's generic missing-header error. If a project uses a different Jackson generation, adjust imports and JSON converters to match the project setup.
 
-Annotation chỉ chọn handler. Nó không tự thực hiện Merge Patch, kiểm tra trường cấm hoặc giải quyết optimistic locking.
+The annotation only selects the handler. It does not automatically execute Merge Patch, block forbidden fields, or resolve optimistic locking.
 
-### 9.2. Phân biệt vắng mặt và null trước khi áp dụng
+### 9.2. Distinguishing absent from null before applying
 
-Ví dụ logic ở biên JSON, không dùng trực tiếp để cập nhật entity:
+Example logic at the JSON boundary, not used directly to mutate an entity:
 
 ```java
 if (patch.has("phone")) {
     JsonNode value = patch.get("phone");
 
     if (value.isNull()) {
-        // Có gửi phone: null -> yêu cầu xoá thuộc tính phone.
+        // Sent phone: null -> request removing the phone property.
     } else if (value.isTextual()) {
-        // Có gửi giá trị mới -> kiểm tra và chuẩn hoá số điện thoại.
+        // Sent new value -> validate and normalize phone number.
     } else {
-        // Từ chối: kiểu dữ liệu không phù hợp hợp đồng hồ sơ.
+        // Reject: data type does not match profile contract.
     }
 } else {
-    // Không gửi phone -> giữ nguyên thông tin hiện có.
+    // Did not send phone -> keep existing information.
 }
 ```
 
-Nếu dùng `hasNonNull("phone")` làm điều kiện duy nhất, nhánh xoá sẽ biến mất. Nếu dùng DTO thông thường với field nullable, cần một cách biểu diễn riêng cho trạng thái “không được gửi”.
+Using `hasNonNull("phone")` as the sole condition makes the deletion branch disappear. If using a standard DTO with nullable fields, a separate representation for "not sent" is required.
 
-### 9.3. Ranh giới trách nhiệm của service
+### 9.3. Service responsibility boundary
 
-Có thể mô tả service bằng mã giả sau:
+The service can be described with the following pseudocode:
 
 ```text
 mergePatch(id, ifMatch, patch, actor):
-    yêu cầu actor đã được xác thực
-    yêu cầu root patch là object
-    bắt đầu transaction
+    require actor is authenticated
+    require patch root is an object
+    begin transaction
 
-    current = đọc hồ sơ và phiên bản
-    kiểm tra actor được sửa hồ sơ này
-    kiểm tra If-Match theo chính sách API
-    kiểm tra các trường patch được phép sửa
+    current = read profile and version
+    verify actor may edit this profile
+    check If-Match per API policy
+    check patched fields are permitted to be edited
 
-    candidate = áp dụng RFC 7396 lên bản sao của current
-    kiểm tra candidate còn đủ trường bắt buộc
-    kiểm tra kiểu dữ liệu và các ràng buộc liên trường
-    ánh xạ tường minh các trường được phép sang mô hình lưu trữ
+    candidate = apply RFC 7396 to a copy of current
+    verify candidate still has required fields
+    validate data types and cross-field constraints
+    explicitly map allowed fields to storage model
 
-    cập nhật với expectedVersion
-    nếu xung đột: rollback và trả lỗi điều kiện phiên bản
-    ghi audit/outbox cần thiết trong cùng transaction
+    update with expectedVersion
+    if conflict: rollback and return version-precondition error
+    record needed audit/outbox entries in same transaction
     commit
 
-    trả biểu diễn đã lưu và ETag tương ứng
+    return saved representation and matching ETag
 ```
 
-Thư viện patch nên chịu trách nhiệm ngữ nghĩa định dạng; service chịu trách nhiệm quyền, quy tắc nghiệp vụ và lưu có điều kiện. Không cần viết lại trình thông dịch JSON Patch bằng chuỗi và các lệnh `Map.put` rời rạc.
+A patch library should own format semantics; the service owns permissions, business rules, and conditional persistence. There is no need to rewrite a JSON Patch interpreter using strings and scattered `Map.put` calls.
 
-Đặc biệt, Bean Validation trên một DTO patch chưa đủ nếu DTO đó bỏ qua nhiều trường. Hãy kiểm tra **trạng thái ứng viên cuối cùng**, nơi tên, địa chỉ và các ràng buộc liên trường cùng tồn tại.
+In particular, Bean Validation on a patch DTO is insufficient when that DTO omits many fields. Validate the **final candidate state**, where name, address, and cross-field constraints coexist.
 
-## 10. Phản hồi thành công và lỗi
+## 10. Success and error responses
 
-Ví dụ phản hồi sau khi chỉ đổi tên:
+Example response after changing only the name:
 
 ```http
 HTTP/1.1 200 OK
@@ -417,31 +417,31 @@ ETag: "customer-42-v9"
 }
 ```
 
-Có thể chọn 204 nếu hợp đồng không trả body; 204 không mang nội dung phản hồi. Không trả 200 kèm dữ liệu ứng viên khi việc commit chưa thành công. Ý nghĩa các mã thành công và lỗi HTTP được mô tả trong [RFC 9110, mục 15](https://www.rfc-editor.org/rfc/rfc9110.html#section-15).
+204 may be chosen if the contract returns no body; 204 carries no response content. Never return 200 with candidate data when commit has not succeeded. Meanings of HTTP success and error codes are described in [RFC 9110, Section 15](https://www.rfc-editor.org/rfc/rfc9110.html#section-15).
 
-Bảng sau là cách ánh xạ được chọn cho API minh hoạ:
+The table below shows the mapping chosen for the illustrative API:
 
-| Tình huống | HTTP status |
+| Scenario | HTTP status |
 | --- | --- |
-| JSON không đọc được hoặc cấu trúc thao tác patch sai | 400 |
-| Chưa có thông tin xác thực hợp lệ | 401 |
-| Người dùng không được sửa resource/trường được yêu cầu | 403 |
-| Khách hàng không tồn tại theo chính sách endpoint | 404 |
-| Endpoint không hỗ trợ phương thức PATCH | 405, kèm `Allow` |
-| Media type bản vá không được hỗ trợ | 415 |
-| Thiếu điều kiện cập nhật mà API bắt buộc | 428 |
-| ETag gửi lên không còn khớp | 412 |
-| Xung đột nghiệp vụ; hoặc `test` thất bại theo hợp đồng này | 409 |
-| Bản vá đúng cấu trúc nhưng tạo ra hồ sơ không hợp lệ | 422 |
+| Unreadable JSON or malformed patch operation structure | 400 |
+| Lacks valid authentication credentials | 401 |
+| User not permitted to edit requested resource/field | 403 |
+| Customer does not exist per endpoint policy | 404 |
+| Endpoint does not support PATCH method | 405, with `Allow` |
+| Unsupported patch media type | 415 |
+| Missing update precondition required by API | 428 |
+| Sent ETag no longer matches | 412 |
+| Business conflict; or `test` failure under this contract | 409 |
+| Structurally valid patch producing an invalid profile | 422 |
 
-Các lỗi thao tác như xoá một đường dẫn không tồn tại cũng cần được phân loại và mô tả nhất quán. Đừng để exception nội bộ mặc định biến mọi lỗi patch thành 500.
+Operational errors such as removing a nonexistent path must also be classified and documented consistently. Do not let default internal exceptions turn every patch error into 500.
 
-Ví dụ envelope lỗi do ứng dụng tự định nghĩa:
+Example of a custom application error envelope:
 
 ```json
 {
   "code": "CUSTOMER_PATCH_INVALID",
-  "message": "Tên hiển thị không được xoá.",
+  "message": "Display name cannot be deleted.",
   "violations": [
     {
       "path": "/displayName",
@@ -451,19 +451,19 @@ Ví dụ envelope lỗi do ứng dụng tự định nghĩa:
 }
 ```
 
-Với JSON Patch, có thể bổ sung vị trí thao tác bị lỗi để client đối chiếu. Tránh đưa toàn bộ bản vá, token hoặc giá trị nhạy cảm vào thông báo và log. Thông tin lỗi phải đủ để sửa request, đồng thời tôn trọng quyền đọc dữ liệu.
+For JSON Patch, the index of the failing operation can be included for client correlation. Avoid putting full patches, tokens, or sensitive values in messages and logs. Error details should suffice to fix the request while respecting data read permissions.
 
-## 11. Mô tả hợp đồng trong OpenAPI
+## 11. Describing the contract in OpenAPI
 
-OpenAPI cho phép khai báo riêng schema theo media type trong request body và mô tả header/phản hồi. Đoạn trích dưới dùng cú pháp **OpenAPI 3.1**; xem [đặc tả OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html#request-body-object).
+OpenAPI lets you declare separate schemas per media type in request bodies and describe headers/responses. The excerpt below uses **OpenAPI 3.1** syntax; see [OpenAPI 3.1.1 Specification](https://spec.openapis.org/oas/v3.1.1.html#request-body-object).
 
-Ví dụ này mô tả một endpoint chỉ nhận Merge Patch cho `displayName` và `phone`, là phạm vi rút gọn của hồ sơ để làm rõ schema:
+This example documents an endpoint accepting only Merge Patch for `displayName` and `phone`, a narrowed profile scope to keep the schema clear:
 
 ```yaml
 paths:
   /customers/{id}:
     patch:
-      summary: Sửa một phần hồ sơ khách hàng
+      summary: Partially update a customer profile
       parameters:
         - name: id
           in: path
@@ -474,7 +474,7 @@ paths:
         - name: If-Match
           in: header
           required: true
-          description: ETag mạnh từ lần đọc hồ sơ gần nhất
+          description: Strong ETag from the most recent profile read
           schema:
             type: string
           example: '"customer-42-v8"'
@@ -493,16 +493,16 @@ paths:
                   pattern: '\S'
                 phone:
                   type: [string, 'null']
-                  description: Vắng mặt là giữ nguyên; null là xoá thuộc tính
+                  description: Absent keeps current; null removes property
             example:
               displayName: An Nguyễn
               phone: null
       responses:
         '200':
-          description: Đã lưu; trả biểu diễn hồ sơ hiện tại
+          description: Saved; returns current profile representation
           headers:
             ETag:
-              description: ETag của biểu diễn sau cập nhật
+              description: ETag of the post-update representation
               schema:
                 type: string
           content:
@@ -510,55 +510,55 @@ paths:
               schema:
                 type: object
         '412':
-          description: Phiên bản đã thay đổi; cần đọc lại hồ sơ
+          description: Version changed; profile must be re-read
         '415':
-          description: Không hỗ trợ media type của bản vá
+          description: Patch media type not supported
         '422':
-          description: Kết quả cập nhật vi phạm hợp đồng hồ sơ
+          description: Update result violates profile contract
         '428':
-          description: Thiếu điều kiện cập nhật bắt buộc
+          description: Required update precondition missing
 ```
 
-Các trường cập nhật không đặt `required` chỉ vì chúng bắt buộc trong resource hoàn chỉnh: client được phép không sửa chúng. Trong ví dụ, `displayName` không chấp nhận null ngay ở schema, còn `phone` chấp nhận null để diễn tả xoá.
+Patch fields are not marked `required` simply because they are required in the complete resource: clients are allowed not to modify them. In the example, `displayName` disallows null directly in the schema, while `phone` accepts null to express deletion.
 
-Khi mở rộng ra địa chỉ và nhãn, phải thêm schema tương ứng, giới hạn mảng và mô tả quyền. Đoạn trích chưa phải tài liệu OpenAPI hoàn chỉnh; tài liệu thực tế còn cần cấu hình xác thực, schema response/error và các mã lỗi của endpoint.
+When extending to address and tags, add corresponding schemas, array limits, and permission notes. The excerpt is not a complete OpenAPI document; a real document still needs authentication config, response/error schemas, and endpoint error codes.
 
-Schema không thay thế kiểm tra quyền hoặc ràng buộc nghiệp vụ. Nó cũng không tự áp dụng bản vá lên trạng thái hiện tại để biết kết quả cuối còn hợp lệ hay không.
+The schema does not replace authorization checks or business constraints. Nor does it apply the patch to current state to verify whether the final result remains valid.
 
-## 12. Kiểm thử theo hợp đồng và trạng thái lưu
+## 12. Testing against the contract and persisted state
 
-Các tình huống sau là hướng dẫn thực hành kiểm thử API. Mỗi ca lỗi cần kiểm tra cả response và dữ liệu sau request.
+The following scenarios serve as a practical API testing guide. Every error case should inspect both the response and persisted data afterward.
 
-| Ca thực hành | Điều cần quan sát |
+| Practice case | What to observe |
 | --- | --- |
-| Merge Patch chỉ đổi tên | Điện thoại, địa chỉ và nhãn được giữ nguyên |
-| Không gửi `phone` rồi gửi `phone: null` | Hai request có hai tác động khác nhau |
-| Gửi `tags: []` | Danh sách rỗng được lưu đúng theo hợp đồng |
-| Sửa một trường con của địa chỉ | Trường còn lại giữ nguyên và địa chỉ cuối được kiểm tra |
-| Xoá tên bắt buộc | Trả lỗi; hồ sơ trước request còn nguyên |
-| Gửi trường quản trị như `roles` | Bị từ chối, không được ánh xạ vào entity |
-| JSON Patch có thao tác đầu hợp lệ, thao tác sau lỗi | Không lưu tác động của thao tác đầu |
-| Hai request dùng cùng ETag và đồng thời commit | Chỉ một cập nhật vượt qua điều kiện phiên bản |
-| Gửi media type sai | 415; không cố đoán định dạng từ hình dạng JSON |
-| `copy` từ đường dẫn không được đọc | Không làm lộ dữ liệu qua trường đích |
-| Timeout sau commit rồi gửi lại | Client xử lý được kết quả không chắc chắn theo hợp đồng retry |
+| Merge Patch changing only name | Phone, address, and tags remain unchanged |
+| Omitting `phone` vs. sending `phone: null` | The two requests have two distinct effects |
+| Sending `tags: []` | Empty list stored per contract |
+| Modifying one subfield of address | Remaining field preserved and final address validated |
+| Removing required name | Returns error; pre-request profile intact |
+| Sending admin field like `roles` | Rejected, not mapped into entity |
+| JSON Patch with valid first op and failing later op | Effect of first operation is not saved |
+| Two requests using same ETag committing concurrently | Only one update passes version precondition |
+| Sending wrong media type | 415; do not guess format from JSON shape |
+| `copy` from unreadable path | Does not leak data into destination field |
+| Timeout after commit followed by resend | Client handles uncertain outcome per retry contract |
 
-Trong kiểm thử Spring, có thể gửi request bằng MockMvc để kiểm tra binding, media type và ánh xạ lỗi. Ca tranh chấp phiên bản cần bài kiểm thử tích hợp với cơ chế lưu trữ thực tế; mock một repository luôn báo thành công không chứng minh được khả năng chống lost update.
+In Spring tests, requests can be sent via MockMvc to check binding, media types, and error mapping. Version-contention cases need integration tests against a real persistence mechanism; mocking a repository that always reports success does not prove lost-update prevention.
 
-Với dữ liệu nhạy cảm, hãy dùng hồ sơ giả và kiểm tra log không chứa token hay giá trị riêng tư. Việc kiểm thử chức năng PATCH cần bao gồm trạng thái không được thay đổi ngoài phạm vi request.
+With sensitive data, use dummy profiles and verify logs contain no tokens or private values. Functional PATCH testing must verify that state outside the request's scope remained untouched.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-**Gửi một phần body nhưng dùng PUT như cập nhật chọn lọc.** Điều này làm client khó biết trường bị bỏ qua sẽ được giữ hay xoá. Hãy đặt rõ hợp đồng thay thế và hợp đồng bản vá cho từng endpoint.
+**Sending a partial body while using PUT like a selective update.** This leaves clients guessing whether omitted fields are preserved or cleared. Define clear replacement contracts and patch contracts per endpoint.
 
-**Gọi một JSON object là Merge Patch nhưng bỏ qua null.** Người dùng sẽ không xoá được thuộc tính dù client gửi đúng định dạng. Cần giữ thông tin trường có được gửi hay không từ đầu quá trình xử lý.
+**Calling a JSON object Merge Patch while ignoring null.** Users will be unable to delete properties even when sending the right format. Preserve whether a field was sent from the start of processing.
 
-**Áp dụng patch trực tiếp lên entity rồi mới kiểm tra.** Khi thao tác sau thất bại, tác động trước có thể đã len vào persistence context. Hãy dựng trạng thái ứng viên và chỉ lưu sau khi toàn bộ yêu cầu được chấp nhận.
+**Applying the patch directly onto an entity before validating.** When a later operation fails, earlier effects may already have entered the persistence context. Build candidate state and persist only after the whole request is accepted.
 
-**Cho sửa mọi trường vì đã có đăng nhập.** Kiểm tra đăng nhập không thay thế quyền sửa từng vùng dữ liệu. Ánh xạ tường minh trường được phép và kiểm tra cả nguồn của thao tác di chuyển/sao chép.
+**Allowing all fields to be edited because the user is signed in.** Login checks do not replace per-region edit permissions. Explicitly map allowed fields and check sources of move/copy operations.
 
-**Dùng ETag nhưng ghi dữ liệu vô điều kiện.** Phép kiểm tra ở đầu request có thể đúng trong khi lúc commit dữ liệu đã đổi. Cơ chế lưu phải phát hiện được tình huống này.
+**Using ETag while writing data unconditionally.** Checks at request entry can pass while data changes before commit. The storage mechanism must detect this condition.
 
-**Tự retry mọi PATCH khi mạng lỗi.** Thao tác nối mảng có thể lặp tác động. Thiết kế client dựa trên ngữ nghĩa bản vá, điều kiện phiên bản và cơ chế nhận diện request nếu API có hỗ trợ.
+**Automatically retrying every PATCH on network errors.** Array append operations can repeat effects. Design clients around patch semantics, version preconditions, and request-identification mechanisms if the API supports them.
 
-Một endpoint PATCH hoàn chỉnh kết nối được bốn phần: **ý định cập nhật của client, định dạng bản vá đã công bố, quyền và quy tắc trên trạng thái cuối, cơ chế lưu nguyên tử có kiểm soát phiên bản**. Chọn thư viện là bước triển khai sau khi bốn phần này đã có hợp đồng rõ ràng.
+A complete PATCH endpoint connects four parts: **client update intent, published patch format, permissions and rules on the final state, and atomic persistence with version control**. Choosing a library is an implementation step after these four parts have a clear contract.

@@ -1,51 +1,51 @@
-# Gắn log, chỉ số và trace với cùng ngữ cảnh xử lý
+# Correlating Logs, Metrics, and Traces with a Shared Processing Context
 
-Một pipeline có thể đọc dữ liệu thành công nhưng lại sinh báo cáo sai, chậm bất thường hoặc mắc kẹt tại bước ghi kết quả. Khi đó, từng loại tín hiệu quan sát chỉ trả lời một phần câu hỏi: **log** cho biết sự kiện gì đã xảy ra, **metric (chỉ số)** cho biết tần suất và mức độ ảnh hưởng, còn **distributed trace** cho biết thời gian và quan hệ giữa các bước xử lý. Nếu ba tín hiệu không chia sẻ ngữ cảnh, người vận hành rất khó xác định chúng đang nói về cùng một batch, cửa sổ hay lần xử lý.
+A pipeline may successfully read data yet produce an incorrect report, run unusually slowly, or stall at the sink write step. When that happens, each observability signal answers only part of the question: **logs** describe what happened, **metrics** measure frequency and magnitude of impact, and **distributed traces** show timing and relationships across processing steps. If the three signals do not share context, operators struggle to tell whether they refer to the same batch, window, or execution.
 
-Bài học thuộc chương **Quan sát và vận hành** trong module **DATA_PROCESSING**. Ta sẽ gắn log, metric và trace cho các bước chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections/Stream API, đồng thời xem xét **batch, streaming, xử lý phân tán, checkpoint, backpressure, retry và kiểm chứng kết quả**.
+This lesson belongs to the **Operations and Observability** chapter in the **DATA_PROCESSING** module. We will attach logs, metrics, and traces across normalization, filtering, transformation, grouping, join, and aggregation steps using Java Collections/Stream API, while examining **batch, streaming, distributed processing, checkpoints, backpressure, retries, and result verification**.
 
-Mục tiêu là thiết kế ngữ cảnh nhất quán, truyền nó qua các ranh giới xử lý và kiểm chứng rằng người vận hành có thể đi từ triệu chứng tổng quan đến đúng bước gặp vấn đề mà không phải ghi lại dữ liệu nghiệp vụ nhạy cảm.
+The goal is to design a consistent context, propagate it across processing boundaries, and verify that an operator can navigate from a high-level symptom to the exact failing step without logging sensitive business data.
 
-## 1. Ba tín hiệu quan sát bổ sung cho nhau
+## 1. Three Complementary Observability Signals
 
-| Tín hiệu | Câu hỏi chính | Ví dụ tại bước `join` | Giới hạn cần nhớ |
+| Signal | Primary question | Example at the `join` step | Caveat to remember |
 |---|---|---|---|
-| **Log** | Điều gì xảy ra, trong tình huống nào? | `run_id=... stage=join error_code=KEY_MISMATCH` | Sự kiện có thể thiếu, trùng hoặc bị lấy mẫu |
-| **Metric** | Có bao nhiêu lần, tốc độ/độ trễ ra sao, có vượt ngưỡng không? | Số bản ghi lỗi, p95 latency, consumer lag | Thường tổng hợp theo nhãn; không nên chứa ID riêng của từng bản ghi/run |
-| **Trace** | Các thao tác liên hệ và mất thời gian ở đâu? | `read → normalize → join → aggregate → write` | Chỉ các trace được thu thập/lưu trữ mới truy vấn được; có thể lấy mẫu |
+| **Log** | What happened, and under what circumstances? | `run_id=... stage=join error_code=KEY_MISMATCH` | Events can be missing, duplicated, or sampled |
+| **Metric** | How often, at what rate/latency, and did it breach a threshold? | Error record count, p95 latency, consumer lag | Usually aggregated by labels; should not contain per-record/run IDs |
+| **Trace** | How are operations linked and where was time spent? | `read → normalize → join → aggregate → write` | Only collected/stored traces can be queried; may be sampled |
 
-Ví dụ: metric cho biết tỉ lệ `join_unmatched` tăng từ 1% lên 18% trong 5 phút. Người vận hành tìm log theo khoảng thời gian và stage để biết version của bảng dimension vừa thay đổi, rồi mở trace có liên quan để thấy thời gian chờ đọc dimension tăng cao. Ba tín hiệu giúp kết luận nhanh hơn khi chúng cùng dùng **tên pipeline, stage, phiên bản và mốc thời gian** theo một quy ước.
+Example: metrics show `join_unmatched` rate jumped from 1% to 18% over 5 minutes. An operator queries logs by time range and stage to discover that the dimension table version just changed, then opens a related trace to see dimension lookup wait times spiking. All three signals lead to a faster conclusion when they share **pipeline name, stage, version, and timestamps** under one convention.
 
-**Correlation không nhất thiết là đưa cùng một ID vào mọi nơi.** Log và trace có thể gắn `run_id`/`trace_id` vì từng sự kiện có giới hạn lưu lượng; metric dạng time series phải dùng các nhãn có số lượng giá trị **hữu hạn và ổn định** như `pipeline`, `stage`, `outcome`. Nếu cần từ metric đi tới một trace cụ thể, có thể dùng **exemplar** khi hệ thống hỗ trợ, thay vì biến `trace_id` thành metric label.
+**Correlation does not mean putting the exact same ID everywhere.** Logs and traces can carry `run_id`/`trace_id` because individual events have bounded volume; time-series metrics must use labels with **finite, stable** value sets such as `pipeline`, `stage`, and `outcome`. To jump from a metric to a specific trace, use **exemplars** if supported by your stack rather than turning `trace_id` into a metric label.
 
-## 2. Thiết kế ngữ cảnh xử lý chung
+## 2. Designing a Shared Processing Context
 
-Trước khi thêm thư viện logging/tracing, hãy thống nhất định danh và ý nghĩa của từng trường.
+Before adding logging/tracing libraries, standardize identifiers and field semantics.
 
-| Trường | Phạm vi | Vai trò |
+| Field | Scope | Role |
 |---|---|---|
-| `pipeline` | Tên logic ổn định, thuộc allowlist | Gom log/metric/trace của một pipeline |
-| `stage` | Tên bước ổn định (`read`, `validate`, `join`, `write`…) | Định vị bước lỗi hoặc chậm |
-| `run_id` | Một lần chạy logic hoặc một đơn vị công việc được xác định | Tìm log của cùng batch/job hoặc chuỗi cửa sổ |
-| `attempt_id` | Một lần thử thực thi, thay đổi sau retry/restart | Phân biệt chạy lại với lần xử lý ban đầu |
-| `trace_id` | Một trace của hệ thống phân tán theo chuẩn tracing | Mở cây span hoặc đường đi liên hệ |
-| `span_id` | Một thao tác trong trace | Gắn log vào span đang thực thi |
-| `partition`, `checkpoint_id` | Phân vùng và mốc tiến độ khi có ý nghĩa | Điều tra replay, lag và ranh giới commit |
-| `window_start`, `window_end` | Cửa sổ event-time cụ thể | Điều tra late events, watermark và aggregate |
-| `transform_version` | Phiên bản quy tắc/code/schema | So sánh các lần chạy trước/sau thay đổi |
+| `pipeline` | Stable logical name, from an allowlist | Groups logs/metrics/traces for a pipeline |
+| `stage` | Stable step name (`read`, `validate`, `join`, `write`…) | Pinpoints the failing or slow step |
+| `run_id` | One logical run or well-defined unit of work | Finds logs for the same batch/job or window sequence |
+| `attempt_id` | One execution attempt, changes on retry/restart | Distinguishes retries from the initial execution |
+| `trace_id` | One trace of a distributed system per tracing standard | Opens the span tree or correlated path |
+| `span_id` | One operation within a trace | Attaches logs to the active span |
+| `partition`, `checkpoint_id` | Partition and progress milestone when meaningful | Investigates replays, lag, and commit boundaries |
+| `window_start`, `window_end` | Specific event-time window | Investigates late events, watermarks, and aggregates |
+| `transform_version` | Version of rules/code/schema | Compares runs before and after changes |
 
-Không phải stage nào cũng cần tất cả trường. Ví dụ, batch toàn file có `run_id` nhưng không nhất thiết có `partition`; streaming có `partition`/`checkpoint_id` hoặc `window` nhưng không phải mọi event đều có một run toàn cục. Với hệ thống liên tục, nên xác định rõ **đơn vị quan sát** (job, partition, micro-batch, window hay event) trước khi gắn ID.
+Not every stage needs every field. For example, a whole-file batch has `run_id` though not necessarily `partition`; streaming has `partition`/`checkpoint_id` or `window` though not every event shares a single global run. For continuous systems, explicitly define the **unit of observation** (job, partition, micro-batch, window, or event) before attaching IDs.
 
-### Phân biệt run, attempt và trace
+### Distinguishing Run, Attempt, and Trace
 
-- **`run_id`** xác định đơn vị xử lý logic. Khi replay cùng một batch vì lỗi, giữ nguyên `run_id` để tìm tất cả lần thử. ID phải là chuỗi opaque sinh độc lập với dữ liệu nhạy cảm.
-- **`attempt_id`** tạo mới cho mỗi lần thử; có thể nhìn thấy lỗi ở attempt 1, thành công ở attempt 2.
-- **`trace_id`** do hệ thống tracing cấp và quản lý theo quan hệ các span. Một replay sau nhiều giờ **có thể là trace mới**, nhưng vẫn gắn cùng `run_id`; có thể lưu tham chiếu hoặc span link giữa các lần nếu cần. Không cố ép mọi retry thuộc một trace duy nhất trong thời gian dài.
-- **`span_id`** thay đổi theo thao tác; không tự tạo bằng cách cắt chuỗi `run_id`.
+- **`run_id`** identifies the logical processing unit. When replaying the same batch after an error, preserve `run_id` to find all attempts. IDs must be opaque strings generated independently of sensitive data.
+- **`attempt_id`** is generated fresh for each attempt; you can see failure in attempt 1 and success in attempt 2.
+- **`trace_id`** is issued and managed by the tracing system according to span relationships. A replay hours later **can be a new trace** while still carrying the same `run_id`; store a reference or span link between runs if needed. Do not force all retries over long spans of time into a single giant trace.
+- **`span_id`** changes per operation; never construct it manually by slicing `run_id`.
 
-Trace ID, span ID theo chuẩn W3C Trace Context thường có dạng hex tương ứng **32** và **16** ký tự. Hệ thống phải sử dụng thư viện tracing/propagation để sinh và xác minh định danh hợp lệ, không tự dựng ID từ email, khóa nghiệp vụ hoặc offset.
+Under the W3C Trace Context standard, trace IDs and span IDs are **32** and **16** hex characters respectively. The system must rely on tracing/propagation libraries to generate and validate compliant IDs, never constructing IDs from emails, business keys, or offsets.
 
-Một sự kiện log cấu trúc có thể trông như sau:
+A structured log event can look like this:
 
 ```json
 {
@@ -65,28 +65,28 @@ Một sự kiện log cấu trúc có thể trông như sau:
 }
 ```
 
-Đây là **ví dụ dữ liệu giả lập**. Trong thực tế, `trace_id` và `span_id` phải được lấy từ span context hợp lệ đang hoạt động, và logger phải được cấu hình xuất trường dạng JSON hoặc định dạng có cấu trúc tương đương. Chỉ thêm key vào đối tượng ngữ cảnh mà không cấu hình backend log thì chưa chắc chúng xuất hiện trong hệ thống quan sát.
+This is **simulated sample data**. In practice, `trace_id` and `span_id` must come from an active valid span context, and the logger must be configured to emit JSON or an equivalent structured format. Merely adding keys to a context object without configuring the log backend does not guarantee they appear in your observability store.
 
-## 3. Mô hình lan truyền ngữ cảnh qua pipeline
+## 3. Model for Propagating Context Through the Pipeline
 
 ```mermaid
 flowchart TD
-    A[Nhận input / batch / message] --> B[Tạo hoặc trích xuất ProcessingContext]
+    A[Receive input / batch / message] --> B[Create or extract ProcessingContext]
     B --> C[Span: read]
     C --> D[Span: validate / normalize]
     D --> E[Span: join]
     E --> F[Span: aggregate]
     F --> G[Span: write]
-    G --> H[Commit kết quả và checkpoint]
-    D -. log theo run và stage .-> L[(Kho log)]
-    E -. metrics theo nhãn hữu hạn .-> M[(Kho metric)]
-    F -. span và thuộc tính an toàn .-> T[(Kho trace)]
+    G --> H[Commit results and checkpoint]
+    D -. log by run and stage .-> L[(Log store)]
+    E -. metrics with bounded labels .-> M[(Metric store)]
+    F -. span and safe attributes .-> T[(Trace store)]
     G -. log + metric + span .-> L
     G -. counter / histogram .-> M
     G -. duration, status .-> T
 ```
 
-Một cách triển khai hiệu quả là tạo **ProcessingContext bất biến**, rồi truyền nó tường minh qua các hàm cần biết lần xử lý:
+An effective implementation creates an **immutable `ProcessingContext`** and passes it explicitly to functions that need execution metadata:
 
 ```java
 import java.util.Objects;
@@ -106,20 +106,20 @@ record ProcessingContext(
 }
 ```
 
-Ngữ cảnh này chứa định danh nghiệp vụ vận hành **được phép lưu**, không chứa bản ghi gốc, token, email hoặc mật khẩu. Các giá trị `pipeline` và `transformVersion` nên được lấy từ danh mục cấu hình/phiên bản đã duyệt, không trực tiếp từ request ngoài hệ thống.
+This context holds **approved** operational identifiers—no raw records, tokens, emails, or passwords. Values like `pipeline` and `transformVersion` should come from an approved config/version catalog rather than directly from external requests.
 
-`ProcessingContext` có thể được truyền qua:
+`ProcessingContext` can be propagated via:
 
-1. Tham số hàm của các bước `normalize`, `filter`, `join`, `aggregate`.
-2. Metadata của công việc trong queue hoặc header của message, có schema, giới hạn độ dài và kiểm tra nguồn.
-3. Context tracing của thư viện quan sát (thường thông qua scope/context propagation).
-4. Thông tin checkpoint/run được lưu bền vững khi một lần xử lý có thể bị khởi động lại.
+1. Function parameters of `normalize`, `filter`, `join`, and `aggregate` steps.
+2. Queued job metadata or message headers, with schema validation, size limits, and source checks.
+3. The observability library's tracing context (typically via scope/context propagation).
+4. Durable checkpoint/run metadata when an execution may restart.
 
-Các cơ chế khác nhau phục vụ các phạm vi khác nhau. **Không nên dựa hoàn toàn vào `ThreadLocal` hoặc MDC** để truyền ngữ cảnh: chúng chỉ theo thread hiện tại và có thể bị mất khi công việc chuyển sang thread khác hoặc một worker khác.
+Different mechanisms serve different boundaries. **Do not rely solely on `ThreadLocal` or MDC** for propagation: they belong only to the current thread and are lost when work hops to another thread or another worker.
 
-## 4. Ghi log có cấu trúc theo ngữ cảnh
+## 4. Context-Aware Structured Logging
 
-Với pipeline batch, nên log theo **sự kiện cấp stage** thay vì ghi toàn bộ bản ghi sau mỗi `map` hoặc `filter`.
+For batch pipelines, log **stage-level events** rather than logging every record after each `map` or `filter`.
 
 ```text
 timestamp=... level=INFO  pipeline=orders_daily stage=read
@@ -136,61 +136,61 @@ timestamp=... level=INFO  pipeline=orders_daily stage=write
 run_id=R1 attempt_id=A2 event=stage_completed output_rows=9900
 ```
 
-Trong ví dụ, `R1` là cùng một run nhưng `A1` và `A2` là hai attempt. Việc log lại stage ở attempt 2 không có nghĩa dữ liệu nghiệp vụ đã được ghi hai lần; **độ đúng đắn vẫn phải xác minh ở sink và checkpoint**.
+In this example, `R1` is the same run while `A1` and `A2` are two attempts. Re-logging the stage on attempt 2 does not mean business data was written twice; **correctness still must be verified at the sink and checkpoint**.
 
-### Chọn trường log và mức log
+### Choosing Log Fields and Log Levels
 
-| Tình huống | Trường nên ghi | Không ghi mặc định |
+| Scenario | Fields to log | Do not log by default |
 |---|---|---|
-| Bắt đầu/kết thúc stage | Run, attempt, stage, phiên bản, status, số lượng, thời gian | Toàn bộ input/output |
-| Lỗi validation | Mã quy tắc, số dòng bị loại, số lỗi theo loại | Email, thông tin tài chính, bản ghi lỗi |
-| Lỗi join | Mã lỗi, nguồn/đích logic, số unmatched | Khóa join chứa dữ liệu cá nhân |
-| Lỗi sink/retry | Mã lỗi cố định, attempt, retry count, trạng thái commit nếu biết | Chuỗi kết nối, token, query có tham số |
-| Hoàn tất checkpoint | Checkpoint ID, partition, tiến độ được xác nhận | Payload được checkpoint |
+| Stage start/end | Run, attempt, stage, version, status, counts, duration | Full input/output payloads |
+| Validation errors | Rule code, rejected row count, error counts by category | Emails, financial details, raw failing records |
+| Join errors | Error code, logical source/sink, unmatched count | Join keys containing personal data |
+| Sink/retry errors | Fixed error code, attempt, retry count, commit status if known | Connection strings, tokens, parameterized queries |
+| Checkpoint completion | Checkpoint ID, partition, confirmed progress | Checkpointed payload |
 
-Chú ý xử lý message của exception: các exception từ database/HTTP có thể chứa URL, SQL parameter, header hoặc nội dung phản hồi. Nếu chưa bảo đảm an toàn, ghi **mã lỗi và phân loại** thay vì đưa nguyên `exception.getMessage()` hoặc toàn bộ stack trace ra hệ thống log công khai. Có thể lưu dữ liệu chẩn đoán sâu hơn ở kênh hạn chế với quy trình cấp quyền riêng.
+Handle exception messages carefully: exceptions from databases/HTTP clients can contain URLs, SQL parameters, headers, or response bodies. Unless safety is verified, log **error codes and categories** rather than dumping `exception.getMessage()` or full stack traces to public log streams. Deeper diagnostics can be stored in a restricted channel with separate access controls.
 
-Log cần giới hạn tốc độ, kích thước mỗi sự kiện và thời gian lưu. Khi một input xấu gây hàng triệu lỗi giống nhau, nên tổng hợp số lần xảy ra theo thời gian, tránh tạo ra chính một sự cố do hệ thống quan sát.
+Logs need rate limits, per-event size caps, and retention bounds. When one bad input triggers millions of identical errors, aggregate counts over time to avoid turning observability itself into an outage.
 
-## 5. Metric: cùng ngữ nghĩa nhưng không gắn ID có cardinality cao
+## 5. Metrics: Same Semantics Without High-Cardinality IDs
 
-Trong metric, mỗi tổ hợp nhãn có thể tạo một chuỗi thời gian. Nếu một metric có nhãn `run_id` và mỗi ngày có 100.000 run, số series có thể tăng rất nhanh; nếu thêm `event_id` hoặc `customer_id`, vấn đề còn nghiêm trọng hơn.
+In metrics, every label combination can create a new time series. If a metric has a `run_id` label across 100,000 daily runs, series count explodes rapidly; adding `event_id` or `customer_id` makes it far worse.
 
-Chọn một bộ nhãn thấp và ổn định:
+Pick a low, stable label set:
 
 ```text
 pipeline = orders_daily
 stage    = validate | join | aggregate | write
 outcome  = success | error
-error_code = MISSING_FIELD | JOIN_MISS | SINK_TIMEOUT  # nếu số mã có hạn
+error_code = MISSING_FIELD | JOIN_MISS | SINK_TIMEOUT  # if code count is bounded
 ```
 
-| Nhóm metric | Mô tả | Ví dụ sử dụng |
+| Metric group | Description | Example usage |
 |---|---|---|
-| Counter bản ghi đã đọc/xử lý | Tăng theo số bản ghi đi qua mỗi stage | Phát hiện throughput giảm |
-| Counter lỗi theo loại | Tăng khi có lỗi được phân loại | Phát hiện validation/retry bùng phát |
-| Histogram thời gian stage | Phân bố thời gian xử lý | Tìm p95/p99 và stage chậm |
-| Gauge/histogram queue hoặc in-flight | Mức tồn đọng tức thời | Phát hiện backpressure |
-| Consumer lag/checkpoint age | Độ trễ so với tiến độ nguồn | Tìm partition chậm hoặc worker kẹt |
-| Watermark lag/late events | Mức trễ theo event-time | Tìm vấn đề xử lý cửa sổ |
-| Telemetry dropped/export failure | Mất tín hiệu quan sát | Biết khi nào dashboard không còn đủ bằng chứng |
+| Records read/processed counter | Increments by records passing each stage | Detect throughput drops |
+| Categorized error counter | Increments per classified error | Detect validation/retry spikes |
+| Stage duration histogram | Processing time distribution | Find p95/p99 and slow stages |
+| Queue or in-flight gauge/histogram | Instantaneous backlog | Detect backpressure |
+| Consumer lag / checkpoint age | Lag behind source progress | Find slow partitions or stuck workers |
+| Watermark lag / late events | Event-time lag | Identify windowing issues |
+| Telemetry dropped / export failures | Lost observability signals | Know when dashboards lack full evidence |
 
-Tùy công cụ, metric có thể có tên, đơn vị và hậu tố khác nhau. Quan trọng hơn tên chính xác là **định nghĩa rõ**: count tính theo record đã đọc, record đã thử xử lý, record đã ghi bền vững, hay record được xác nhận sau checkpoint? Không thể dùng chung một tên `processed_total` cho bốn ý nghĩa.
+Depending on tooling, metrics may differ in names, units, and suffixes. More important than exact names is **explicit definition**: does the count track records read, records attempted, records durably written, or records confirmed post-checkpoint? Never reuse one `processed_total` metric for four different meanings.
 
-### Metric khi có retry hoặc replay
+### Metrics During Retries or Replays
 
-Một sự kiện có thể được xử lý lại sau lỗi giữa ghi kết quả và checkpoint. Vì vậy:
+An event may be reprocessed after a failure between output commit and checkpoint. Therefore:
 
-- Counter `attempted_rows` có thể tăng **mỗi lần thử**, kể cả cùng sự kiện được replay.
-- Counter `rejected_rows` chỉ nên theo đúng quy tắc đếm đã công bố; nếu tính mỗi attempt, phải nói rõ.
-- Counter `committed_rows` đo các thao tác đã được công bố thành công ở sink, nhưng metric quan sát vẫn không tự bảo đảm “exactly once” vì exporter có thể trễ/mất dữ liệu và mã instrumentation có thể chạy lại.
-- **Doanh thu chính xác hoặc số dòng cuối cùng** phải lấy từ sink/đối soát bền vững, không dùng tổng metric như sổ cái nghiệp vụ.
+- An `attempted_rows` counter can increment **on every attempt**, including replayed events.
+- A `rejected_rows` counter must follow its published counting rule; if counted per attempt, state that explicitly.
+- A `committed_rows` counter tracks operations confirmed successful at the sink, yet observational metrics still do not guarantee "exactly once" because exporters can lag/drop data and instrumentation can rerun.
+- **Exact revenue or final row counts** must come from the durable sink/reconciliation, never using metric sums as a business ledger.
 
-Nếu hệ thống hỗ trợ **exemplar**, một mẫu quan sát histogram có thể gắn tham chiếu đến `trace_id` để từ biểu đồ độ trễ mở trace tương ứng. Exemplar khác với nhãn time series: nó không yêu cầu tạo chuỗi riêng cho mọi trace.
+If your stack supports **exemplars**, a histogram observation can attach a reference to a `trace_id` so you can jump from a latency chart straight to a trace. Exemplars differ from time-series labels: they do not create a separate time series per trace.
 
-## 6. Trace: thấy ranh giới và thời gian xử lý
+## 6. Traces: Exposing Boundaries and Processing Time
 
-Một trace mô tả các **span** có quan hệ. Tùy quy mô và chính sách lấy mẫu, đơn vị trace có thể là một request, micro-batch hoặc job ngắn; không nên tạo một span riêng cho từng bản ghi trong luồng hàng triệu sự kiện/giây nếu điều đó làm nghẽn hệ thống.
+A trace captures related **spans**. Depending on scale and sampling policy, the trace unit can be a request, micro-batch, or short job; avoid creating a separate span for every record in a stream of millions of events/second if it bottlenecks the system.
 
 ```text
 trace: batch orders_daily run=R1 attempt=A1
@@ -203,23 +203,23 @@ trace: batch orders_daily run=R1 attempt=A1
     database_commit           350 ms
 ```
 
-Mục đích của trace ở đây là cho biết tổng thời gian xử lý và stage nào chậm. Không gắn dữ liệu nguyên bản, email hay toàn bộ SQL vào span attribute/event.
+The goal of the trace here is to reveal total processing time and which stage is slow. Do not attach raw record data, emails, or full SQL strings to span attributes/events.
 
-**Đường đi không phải lúc nào cũng là một cây thẳng.** Với join hai nguồn, một output có thể phụ thuộc vào hai input/trace khác nhau. Khi phù hợp, dùng **span links** để mô tả quan hệ với nhiều ngữ cảnh nguồn, thay vì tự nhận một parent duy nhất chứa mọi nhân quả. Trong streaming liên tục, không nên giữ một root span hoạt động nhiều ngày; chia trace theo đơn vị công việc hữu hạn, rồi liên kết bằng run/checkpoint/window context.
+**Execution paths are not always a straight tree.** In a two-source join, one output depends on two distinct inputs/traces. Where appropriate, use **span links** to model relationships to multiple source contexts rather than claiming a single parent captures all causality. In continuous streaming, do not keep one root span open for days; split traces by finite units of work and connect them via run/checkpoint/window context.
 
-### Sampling và mức độ đầy đủ
+### Sampling and Completeness
 
-Sampling thường áp dụng cho trace chi tiết vì khối lượng có thể rất lớn. Có thể chọn:
+Sampling is typically applied to detailed traces due to high volume. Options include:
 
-- Lấy mẫu theo tỉ lệ ở đầu nguồn (head sampling) cho các lần xử lý thông thường.
-- Ưu tiên giữ trace lỗi/chậm bằng cơ chế chọn sau khi quan sát kết quả (tail sampling), nếu hạ tầng hỗ trợ và có đủ ngân sách.
-- Giữ metric tổng hợp và log trạng thái trọng yếu theo chính sách riêng; **không dựa vào trace đã sample** để tính chính xác số bản ghi hoặc tỉ lệ lỗi toàn pipeline.
+- Rate-based sampling at ingestion (head sampling) for normal executions.
+- Preferentially retaining error/slow traces after observing outcomes (tail sampling), if supported by infrastructure and budget.
+- Retaining aggregated metrics and key state logs under separate policies; **never rely on sampled traces** to compute exact record counts or pipeline-wide error rates.
 
-Không có trace trong kho lưu trữ **không có nghĩa** stage không chạy; trace có thể không được lấy mẫu hoặc chưa xuất thành công. Phải hiển thị/giám sát tình trạng exporter và sampling để tránh suy luận sai khi điều tra.
+Absence of a trace in storage **does not mean** the stage never ran; the trace may simply not have been sampled or exported yet. Monitor exporter health and sampling rates to avoid false inferences during investigations.
 
-## 7. Ví dụ Java 17: log, counter, histogram và span trong một stage
+## 7. Java 17 Example: Logs, Counters, Histograms, and Spans in One Stage
 
-Ví dụ dùng **SLF4J MDC** và **OpenTelemetry API** để minh họa cách thu ba tín hiệu cho một bước `validate`. Cần bổ sung thư viện SLF4J, OpenTelemetry API/context, cấu hình SDK/exporter và backend log trong ứng dụng thực. Đoạn mã trình bày hợp đồng instrumentation, chưa phải một chương trình tự chạy độc lập.
+This example uses **SLF4J MDC** and the **OpenTelemetry API** to illustrate capturing all three signals for a `validate` step. A real application requires SLF4J, OpenTelemetry API/context dependencies, SDK/exporter configuration, and a logging backend. The snippet presents an instrumentation contract rather than a standalone runnable program.
 
 ```java
 import io.opentelemetry.api.common.Attributes;
@@ -299,7 +299,7 @@ public final class ValidationTelemetry {
                             && order.amountCents() >= 0)
                     .count();
 
-            // Nhãn metric chỉ sử dụng giá trị ít biến động.
+            // Metric labels use only low-cardinality values.
             Attributes labels = Attributes.of(
                     stringKey("pipeline"), context.pipeline(),
                     stringKey("stage"), stage,
@@ -312,8 +312,8 @@ public final class ValidationTelemetry {
             outcome = "success";
             return validRows;
         } catch (RuntimeException ex) {
-            // Ghi mã lỗi ổn định; không đưa nội dung exception
-            // hoặc dữ liệu bản ghi chưa duyệt vào telemetry.
+            // Log stable error code; keep raw exception messages
+            // or unvetted record data out of telemetry.
             span.setStatus(StatusCode.ERROR, "VALIDATION_FAILED");
             LOG.error("stage_failed error_code=VALIDATION_FAILED");
             throw ex;
@@ -332,24 +332,24 @@ public final class ValidationTelemetry {
 }
 ```
 
-Những điểm cần hiểu từ ví dụ:
+Key takeaways from the example:
 
-1. **Cùng stage:** log, metric và span cùng dùng `pipeline`/`stage` và quy ước kết quả `success/error`. Người vận hành có thể lọc metric theo stage rồi tìm log theo thời gian.
-2. **Định danh chi tiết:** `run_id` và `attempt_id` nằm trong log, `trace_id` và `span_id` lấy từ span đang hoạt động; **không** thêm các ID này vào metric labels.
-3. **Thời lượng:** dùng `System.nanoTime()` để đo khoảng thời gian, còn timestamp log dùng đồng hồ thời gian thực. Không lấy hiệu hai timestamp `Instant.now()` để đo latency cần độ ổn định cao.
-4. **MDC là trạng thái theo thread:** lưu/khôi phục map cũ trong `finally` để tránh rò ngữ cảnh sang công việc khác khi thread pool tái sử dụng thread. Khi dùng auto-instrumentation đã thêm trace ID vào log, tránh cài thêm cơ chế gây trùng/ghi đè sai.
-5. **Ngữ nghĩa của counter:** `acceptedRows` ở ví dụ chỉ đếm số bản ghi qua bước validate **mỗi lần gọi hàm**. Nó không chứng minh dữ liệu đã commit tại sink. Nếu retry cùng batch, counter có thể tăng lại.
-6. **Phần chẩn đoán:** demo chỉ ghi error code an toàn. Ở production, mã lỗi cần phân loại cụ thể; xử lý ngoại lệ/rollback và retry thuộc hợp đồng riêng của pipeline.
+1. **Shared stage:** logs, metrics, and spans share `pipeline`/`stage` and the `success/error` outcome convention. Operators can filter metrics by stage and locate matching logs by time.
+2. **Detailed identifiers:** `run_id` and `attempt_id` live in logs, while `trace_id` and `span_id` come from the active span; **none** of these IDs are added to metric labels.
+3. **Duration:** uses `System.nanoTime()` for elapsed duration, while log timestamps use wall-clock time. Avoid subtracting two `Instant.now()` calls when high-stability latency measurements are needed.
+4. **MDC is thread-local state:** save/restore the previous map in `finally` to prevent leaking context into unrelated tasks when thread pools reuse threads. When auto-instrumentation already injects trace IDs into logs, avoid double-configuring mechanisms that duplicate or overwrite values incorrectly.
+5. **Counter semantics:** `acceptedRows` here counts records passing validation **per function call**. It does not prove data committed at the sink. If the same batch retries, the counter can increment again.
+6. **Diagnostic scope:** the demo logs only a safe error code. In production, error codes must be specifically categorized; exception handling/rollback and retries follow the pipeline's separate contract.
 
-Trong hệ thống dùng `groupingBy`/`join`, có thể đặt span cho stage và ghi số `input_rows`, `output_rows`, `unmatched_rows`, `group_count` sau khi kết thúc. Không nên tạo log/span trong từng lời gọi `map` hoặc trong collector chạy song song nếu lưu lượng rất lớn.
+In systems using `groupingBy`/`join`, place a span around the stage and record `input_rows`, `output_rows`, `unmatched_rows`, and `group_count` upon completion. Avoid creating logs/spans inside every `map` call or parallel collector invocation under very high throughput.
 
-## 8. Lan truyền context qua async, stream và worker phân tán
+## 8. Propagating Context Across Async, Streams, and Distributed Workers
 
-### 8.1. Java Executor và CompletableFuture
+### 8.1. Java Executors and CompletableFuture
 
-`MDC` dựa trên thread-local. Khi gọi `CompletableFuture.supplyAsync` hoặc submit task vào `ExecutorService`, ngữ cảnh log có thể không đi theo. Tracing context cũng cần được **capture và activate** đúng cách, trừ khi auto-instrumentation đã xử lý.
+`MDC` relies on thread-local storage. When calling `CompletableFuture.supplyAsync` or submitting tasks to an `ExecutorService`, log context may not follow automatically. Tracing context also must be explicitly **captured and activated**, unless handled by auto-instrumentation.
 
-Ví dụ tạo wrapper để giữ cả OpenTelemetry context và MDC:
+Example wrapper preserving both OpenTelemetry context and MDC:
 
 ```java
 import io.opentelemetry.context.Context;
@@ -382,20 +382,20 @@ final class ContextAwareTasks {
     }
 
     static void submit(Executor executor, Runnable task) {
-        executor.execute(wrap(task)); // Capture ở thread gửi.
+        executor.execute(wrap(task)); // Capture on submitting thread.
     }
 }
 ```
 
-Nếu dùng thư viện hoặc agent đã tự động propagate context, cần tránh bọc hai lần một cách không cần thiết. Với tác vụ bất đồng bộ, span cha phải được quản lý theo **thời gian sống thực** của công việc; nếu kết thúc span ngay khi submit nhưng công việc còn đang chạy, cây trace có thể gây hiểu nhầm. Có thể tạo một span riêng cho công việc trong worker và nối quan hệ bằng context được capture.
+If a library or agent already propagates context automatically, avoid wrapping twice unnecessarily. For asynchronous tasks, parent spans should align with the **actual lifetime** of the work; closing a span immediately upon submission while background work continues produces misleading trace trees. Create a child span for worker execution linked via captured context.
 
-**Parallel Stream:** `parallelStream()` có thể chạy công việc trên nhiều worker thread của ForkJoinPool. Không mặc định MDC/ThreadLocal của thread gọi sẽ có mặt trên từng phần tử. Hãy tránh side effect/log từng item trong `map`/`filter`, truyền ngữ cảnh tường minh khi cần và instrument ở ranh giới stage hoặc tác vụ phân vùng. Nếu thật sự phải truy vết từng task, cần cơ chế quản lý context/thread an toàn và ngân sách telemetry.
+**Parallel Streams:** `parallelStream()` executes work across ForkJoinPool worker threads. Do not assume the caller thread's MDC/ThreadLocal is present on every element. Avoid side effects/per-item logging inside `map`/`filter`; pass context explicitly when needed and instrument at stage or partition-task boundaries. If per-task tracing is truly required, establish safe context/thread handling and a telemetry budget.
 
-### 8.2. Message broker, checkpoint và replay
+### 8.2. Message Brokers, Checkpoints, and Replays
 
-Khi công việc đi qua Kafka hoặc broker khác, context không tự di chuyển từ tiến trình gửi sang tiến trình nhận. Cần **inject/extract** ngữ cảnh tracing qua message header theo cơ chế propagation được chuẩn hóa (ví dụ W3C `traceparent` và `tracestate`) và chỉ truyền metadata nghiệp vụ đã duyệt.
+When work crosses Kafka or another broker, context does not travel automatically from sender to receiver. **Inject/extract** tracing context via message headers using a standardized propagation format (such as W3C `traceparent` and `tracestate`) and pass only vetted business metadata.
 
-Quy trình khái quát:
+General flow:
 
 ```text
 producer:
@@ -413,32 +413,32 @@ consumer:
     confirm checkpoint only as allowed by processing contract
 ```
 
-Không tự sửa chuỗi `traceparent` bằng phép nối thủ công; dùng thư viện propagation để kiểm tra format và xử lý sampled flag. Header từ nguồn bên ngoài phải coi là dữ liệu **không đáng tin cậy**, có giới hạn kích thước và chính sách chấp nhận/bỏ qua rõ ràng; không dùng nó để quyết định phân quyền.
+Do not manually build or edit `traceparent` strings by concatenation; use propagation libraries to validate format and handle sampled flags. Headers from external sources must be treated as **untrusted data**, with size bounds and explicit accept/reject rules; never use them for authorization decisions.
 
-Sau khi crash/replay, `run_id` của cùng đơn vị logic có thể giữ nguyên, còn `attempt_id` thay đổi. Nếu một message được xử lý lại dưới một trace mới, log vẫn có thể nhóm các attempt theo `run_id`. Việc broker đã giao lại một message không chứng minh sink đã hoặc chưa commit; telemetry phải phân biệt **attempted**, **written** và **confirmed**.
+After a crash/replay, `run_id` for the same logical unit may stay unchanged while `attempt_id` changes. Even if a message is reprocessed under a new trace, logs can still group all attempts by `run_id`. Redelivery by the broker proves neither that the sink committed nor that it did not; telemetry must distinguish **attempted**, **written**, and **confirmed**.
 
-### 8.3. Join nhiều nguồn và cửa sổ thời gian
+### 8.3. Multi-Source Joins and Time Windows
 
-Với streaming join hai nguồn, dữ liệu đầu ra có thể là kết quả kết hợp nhiều sự kiện đầu vào. Không nên lưu danh sách hàng nghìn trace ID đầu vào trong một span. Có thể:
+In a two-source streaming join, an output can combine many input records. Do not store lists of thousands of input trace IDs on one span. Instead:
 
-- Gắn `window_start`/`window_end` và stage thống nhất vào log, checkpoint và sự kiện chất lượng.
-- Sử dụng span links có giới hạn hoặc lấy mẫu các quan hệ nhân quả khi cần điều tra.
-- Quan sát số `unmatched`, số late events, độ trễ watermark và kích thước state dưới dạng metric ít nhãn.
-- Với sink cập nhật lại kết quả cửa sổ, gắn `output_version` hoặc `checkpoint_id` khi cần đối soát, tránh coi hai lần ghi là hai kết quả cuối.
+- Attach consistent `window_start`/`window_end` and stage fields to logs, checkpoints, and data quality events.
+- Use bounded span links or sampled causal links when investigation requires them.
+- Track `unmatched` counts, late events, watermark lag, and state size as low-cardinality metrics.
+- For sinks updating window results, attach `output_version` or `checkpoint_id` for reconciliation rather than mistaking two writes for two final outputs.
 
-Một số stage xử lý song song có thể hoàn thành không đúng thứ tự. Timestamp của log trên nhiều máy cũng có thể lệch nhau; quan hệ parent/link của span và checkpoint/event-time đáng tin cậy hơn việc suy luận thứ tự chỉ từ wall clock.
+Parallel stages may finish out of order. Log timestamps across hosts can also drift; span parent/link relationships and checkpoints/event times are more reliable for inferring order than wall clocks alone.
 
-## 9. Gắn tín hiệu với vòng đời ghi kết quả và tiến độ
+## 9. Tying Signals to Output Commit Lifecycle and Progress
 
-Trong pipeline có checkpoint, ba trạng thái quan trọng cần nhìn rõ là:
+In checkpointed pipelines, three key states must be clearly visible:
 
-1. **`processed`:** phép tính đã chạy xong trong worker.
-2. **`persisted`:** sink đã xác nhận kết quả bền vững theo hợp đồng.
-3. **`confirmed`:** tiến độ được xác nhận để nguồn có thể chuyển qua phần tiếp theo.
+1. **`processed`:** computation finished inside the worker.
+2. **`persisted`:** the sink confirmed durable persistence per contract.
+3. **`confirmed`:** progress is checkpointed so the source can advance to subsequent data.
 
-Nếu worker chết sau khi sink commit nhưng trước checkpoint, sự kiện có thể được phát lại. Log ở attempt đầu tiên có thể ghi `persisted`, log ở attempt thứ hai ghi `replayed`; cả hai không có nghĩa nghiệp vụ bị cộng hai lần nếu sink có cơ chế idempotency.
+If a worker dies after sink commit but before checkpointing, events can be replayed. Logs in the first attempt may read `persisted`, and logs in the second attempt `replayed`; neither implies double-counting if the sink is idempotent.
 
-Một bộ log/checkpoint hữu ích:
+A helpful log/checkpoint sequence:
 
 ```text
 run=R1 attempt=A1 stage=write event=sink_commit_ok rows=1500
@@ -448,41 +448,41 @@ run=R1 attempt=A2 stage=write event=deduplicated rows=1500
 run=R1 attempt=A2 stage=checkpoint event=checkpoint_confirmed id=C42
 ```
 
-Metric tương ứng có thể theo dõi `checkpoint_failures_total`, `replays_total`, `deduplicated_rows_total` và `checkpoint_age_seconds` với nhãn pipeline/stage/partition được giới hạn. Trace thể hiện thời gian sink commit hoặc checkpoint chậm.
+Corresponding metrics can track `checkpoint_failures_total`, `replays_total`, `deduplicated_rows_total`, and `checkpoint_age_seconds` with bounded pipeline/stage/partition labels. Traces show slow sink commits or checkpoint durations.
 
-**Đừng dùng log hoặc trace làm bằng chứng duy nhất để quyết định retry và chính xác một lần.** Các quyết định về commit/replay cần dựa vào trạng thái bền vững ở nguồn, sink, checkpoint và cơ chế dedup. Telemetry dùng để giải thích và cảnh báo, không thay thế giao thức xử lý dữ liệu.
+**Never use logs or traces as the sole source of truth for retry or exactly-once decisions.** Commit/replay decisions must rely on durable state at sources, sinks, checkpoints, and deduplication mechanisms. Telemetry explains and alerts; it does not replace data-processing protocols.
 
-## 10. Bảo mật và kiểm soát chi phí của ngữ cảnh quan sát
+## 10. Security and Cost Control of Observability Context
 
-Ngữ cảnh xử lý phải giúp liên kết sự kiện mà không vô tình thành kho chứa bản sao dữ liệu nhạy cảm.
+Processing context should connect events without accidentally turning into a shadow copy of sensitive data.
 
-| Rủi ro | Cách phòng tránh |
+| Risk | Mitigation |
 |---|---|
-| `customerId`, email hoặc order payload đi vào span/log | Chỉ cho phép trường từ schema đã duyệt; không serialize toàn bộ object |
-| SQL, lỗi parse hoặc stack trace tiết lộ giá trị nhạy cảm | Dùng error code, thông báo đã kiểm duyệt; kiểm soát quyền truy cập |
-| `run_id`/`trace_id` trở thành nhãn metric | Dùng nhãn ít cardinality, exemplar nếu được hỗ trợ |
-| Tạo span/log trên từng phần tử của `Stream` | Ghi ở cấp stage, micro-batch hoặc cửa sổ; giới hạn sampling |
-| Tích lũy MDC sai giữa các task của thread pool | Capture/restore đúng, xóa trong `finally` |
-| Trace header bị giả mạo hoặc quá lớn | Kiểm tra nguồn, format, độ dài, không coi trace ID là chứng thực |
-| Logging/exporter chặn luồng xử lý | Buffer hữu hạn, export bất đồng bộ, timeout và theo dõi dropped telemetry |
-| Giữ log/trace vô hạn | TTL theo loại tín hiệu, phân quyền, kiểm tra vòng đời xóa |
+| `customerId`, email, or order payload enters spans/logs | Allow only vetted schema fields; never serialize whole objects |
+| SQL, parse errors, or stack traces leak sensitive values | Use error codes and sanitized messages; enforce access controls |
+| `run_id`/`trace_id` become metric labels | Use low-cardinality labels, plus exemplars where supported |
+| Emitting spans/logs per `Stream` element | Emit at stage, micro-batch, or window level; enforce sampling |
+| Stale MDC leaking across thread-pool tasks | Capture/restore properly, clear in `finally` |
+| Spoofed or oversized trace headers | Validate source, format, and length; never treat trace IDs as auth |
+| Logging/exporters block processing threads | Bounded buffers, async export, timeouts, and dropped-telemetry monitoring |
+| Retaining logs/traces forever | Per-signal TTLs, access control, and verified deletion lifecycles |
 
-Từ góc nhìn vận hành, **telemetry cũng là một hệ thống cần quan sát**. Theo dõi số log/trace bị drop, exporter queue, độ trễ xuất, sampling rate, mức sử dụng bộ nhớ, số series metric và chi phí lưu trữ. Khi exporter thất bại, cần biết dữ liệu quan sát có thiếu hay không để không đánh giá sai tình trạng pipeline.
+Operationally, **telemetry itself is a system requiring observability**. Track dropped logs/traces, exporter queues, export latency, sampling rates, memory consumption, metric series counts, and storage costs. When an exporter fails, you need to know observability data is incomplete so pipeline health is not misjudged.
 
-## 11. Điều tra sự cố bằng chuỗi câu hỏi nhất quán
+## 11. Investigating Incidents with a Consistent Chain of Questions
 
-Giả sử dashboard báo cáo độ trễ tăng đột biến trong pipeline `orders_daily`.
+Suppose a dashboard reports a sudden latency spike in the `orders_daily` pipeline.
 
-| Bước điều tra | Công cụ/tín hiệu | Câu trả lời tìm kiếm |
+| Investigation step | Tool/signal | Question to answer |
 |---|---|---|
-| 1. Xác định phạm vi | Metric `stage_duration`, lag, lỗi | Stage nào chậm, từ thời điểm nào, bao nhiêu partition bị ảnh hưởng? |
-| 2. Khoanh vùng lần chạy | Log theo `pipeline`, `stage`, khoảng thời gian | Có run, attempt, error code, version nào liên quan? |
-| 3. Đi theo đường thực thi | Trace/span tương ứng | Độ trễ nằm ở join, I/O sink, checkpoint hay chờ queue? |
-| 4. Phân biệt lỗi dữ liệu với lỗi vận hành | Counter lỗi/row count, log đã chuẩn hóa | Dữ liệu bị reject tăng hay tài nguyên/sink chậm? |
-| 5. Kiểm chứng hậu quả | Trạng thái sink, checkpoint, bảng đối soát | Có mất/trùng kết quả hoặc backlog chưa được xử lý không? |
-| 6. Đánh giá phục hồi | Metric sau khắc phục và log attempt mới | Lag, throughput, lỗi và kết quả đã về mức chấp nhận chưa? |
+| 1. Scope the issue | `stage_duration`, lag, error metrics | Which stage is slow, since when, and how many partitions are affected? |
+| 2. Isolate the execution | Logs filtered by `pipeline`, `stage`, time window | Which run, attempt, error code, and version are involved? |
+| 3. Follow the execution path | Corresponding trace/spans | Is time spent in join, sink I/O, checkpointing, or queue wait? |
+| 4. Separate data vs. ops errors | Error/row counters, standardized logs | Are record rejections spiking, or are resources/sinks slow? |
+| 5. Verify consequences | Sink state, checkpoints, reconciliation tables | Was output lost/duplicated or is backlog still unprocessed? |
+| 6. Assess recovery | Post-fix metrics and new attempt logs | Have lag, throughput, errors, and outputs returned to acceptable levels? |
 
-Ví dụ một lệnh truy vấn mang tính minh họa trong hệ thống metric kiểu Prometheus:
+An illustrative query example in a Prometheus-style metrics system:
 
 ```promql
 sum by (stage) (
@@ -490,52 +490,52 @@ sum by (stage) (
 )
 ```
 
-Tên metric phải theo hệ thống thực tế; câu truy vấn này chỉ minh họa việc phát hiện stage lỗi mà **không chứa run ID**. Sau đó có thể lọc log theo `pipeline=orders_daily`, `stage=write`, khoảng thời gian xảy ra lỗi rồi dùng `trace_id` (nếu trace được thu thập) để mở đường thực thi cụ thể.
+Metric names must match your actual system; this query illustrates locating the failing stage **without including run IDs**. You can then filter logs by `pipeline=orders_daily`, `stage=write`, and the failure window, and use `trace_id` (if collected) to open the specific execution path.
 
-Với windowed aggregation, bổ sung metric watermark lag, số late events và số cửa sổ đang mở. Với join phân tán, quan sát thêm số cặp join sinh ra, skew giữa các partition, số byte shuffle và độ trễ đọc dimension. Chỉ xem CPU toàn cụm có thể che khuất một partition bị dồn nhiều dữ liệu.
+For windowed aggregations, add watermark lag, late event count, and open window count. For distributed joins, also examine emitted join pair count, per-partition skew, shuffle bytes, and dimension lookup latency. Looking only at cluster-wide CPU can hide a single hot partition.
 
-## 12. Kiểm thử việc liên kết log, metric và trace
+## 12. Testing Correlation of Logs, Metrics, and Traces
 
-Không thể kết luận hệ thống “có observability” chỉ vì code gọi logger hoặc API tracing. Cần kiểm chứng dữ liệu thật sự được xuất, có đúng ngữ cảnh, không gây chi phí bất thường và giúp truy ra sự cố.
+You cannot claim a system "has observability" simply because code calls a logger or tracing API. Verify that telemetry is actually emitted, carries proper context, stays within resource budgets, and helps diagnose incidents.
 
-### Bộ kịch bản nên có
+### Recommended Test Scenarios
 
-| Kịch bản | Điều cần kiểm tra |
+| Scenario | What to verify |
 |---|---|
-| Batch thành công | Mỗi stage có log tổng hợp; metric tăng đúng theo định nghĩa; trace có span tương ứng nếu được sample |
-| Validation loại 5/100 dòng | Log ghi `valid=95`, `rejected=5`; metric có mã lỗi; không chứa payload bị loại |
-| Sink chậm | Histogram/trace phản ánh độ trễ; queue/lag có thể phát hiện; run vẫn truy vấn được từ log |
-| Exception tại stage `join` | Log có mã lỗi và context; span lỗi có status an toàn; metric lỗi tăng |
-| Retry sau crash | Cùng `run_id`, `attempt_id` mới; không mất context; kết quả sink được đối soát |
-| `CompletableFuture`/Executor | Log trong worker vẫn có run/stage; trace parent/link hợp lý, không rò MDC sang task sau |
-| Streaming window và late event | Mốc cửa sổ, checkpoint, watermark nhất quán với kết quả cuối |
-| Trace không được lấy mẫu | Vẫn có metric/log cốt lõi theo chính sách; không suy ra stage chưa chạy |
-| Exporter hỏng/queue đầy | Có cảnh báo dropped telemetry; pipeline xử lý lỗi xuất tín hiệu theo chính sách rõ ràng |
-| Nhiều tenant đồng thời | Không lẫn ngữ cảnh, không đưa thông tin nhạy cảm vào nhãn/log |
+| Successful batch | Each stage emits summary logs; metrics increment per definition; trace has matching spans if sampled |
+| Validation rejects 5/100 rows | Logs record `valid=95`, `rejected=5`; metric records error code; no rejected payload logged |
+| Slow sink | Histogram/trace captures delay; queue/lag detectable; run still queryable in logs |
+| Exception in `join` stage | Log contains error code and context; error span has safe status; error metric increments |
+| Retry after crash | Same `run_id`, new `attempt_id`; context preserved; sink output reconciled |
+| `CompletableFuture`/Executor | Worker logs retain run/stage; trace parent/link valid, no MDC leaks to next task |
+| Streaming windows & late events | Window bounds, checkpoints, and watermarks align with final results |
+| Unsampled trace | Core metrics/logs still exist per policy; never infer stage didn't run |
+| Broken exporter / full queue | Dropped-telemetry alert fires; pipeline handles export errors per explicit policy |
+| Concurrent multi-tenant execution | No context mixing, no sensitive data in labels/logs |
 
-### Một phép thử end-to-end có thể lặp lại
+### A Repeatable End-to-End Test
 
-1. Tạo một batch cố định 100 đơn hàng, trong đó 5 đơn hàng không qua validation, 95 đơn hàng hợp lệ và 2 đơn hàng không ghép được với catalog.
-2. Gắn `run_id` và `attempt_id` đã biết, chạy pipeline `read → validate → join → aggregate → write` với tracing bật cho lần thử này.
-3. Kiểm tra log có các sự kiện cấp stage và ID liên kết; không có thông tin cá nhân từ bản ghi.
-4. Kiểm tra metric theo đúng định nghĩa: validate nhận 100, chấp nhận 95, join unmatched 2; nhãn không chứa `run_id` hoặc `event_id`.
-5. Truy vấn trace theo `trace_id` từ log, xác minh span của các bước và điểm chậm do test tiêm vào; không bắt buộc đồng hồ nhiều host hoàn toàn đồng bộ.
-6. Tiêm lỗi sau khi ghi sink nhưng trước checkpoint, khởi động lại với cùng `run_id` và attempt mới. Kiểm chứng log cho thấy replay, nhưng kết quả ở sink không bị nhân đôi nhờ cơ chế bảo đảm của pipeline.
-7. Giả lập trace exporter không nhận dữ liệu rồi xác minh metric/log cốt lõi và cảnh báo exporter tiếp tục phản ánh hoạt động theo chính sách.
+1. Create a fixed batch of 100 orders: 5 failing validation, 95 valid, and 2 failing catalog lookup.
+2. Assign known `run_id` and `attempt_id`, run `read → validate → join → aggregate → write` with tracing forced on for this run.
+3. Verify logs contain stage-level events and correlation IDs, with zero personal data from records.
+4. Verify metrics match definitions: validate saw 100, accepted 95, join unmatched 2; labels contain no `run_id` or `event_id`.
+5. Query the trace by `trace_id` from logs, confirming spans for each step and injected slowdowns; do not require perfectly synchronized clocks across hosts.
+6. Inject a failure after sink write but before checkpoint, restart with the same `run_id` and a new attempt. Verify logs show replay while sink results are not duplicated thanks to pipeline safeguards.
+7. Simulate an unresponsive trace exporter and verify core metrics/logs and exporter alerts reflect behavior per policy.
 
-Nếu test sử dụng một hệ thống tracing có sampling, phải **cấu hình sampling xác định cho môi trường test** hoặc chỉ assert có trace trong các case được đánh dấu sampled. Nếu collector/exporter gửi bất đồng bộ, chờ bằng polling có timeout và điều kiện cụ thể; không dựa vào một lần sleep tùy ý.
+If tests run against a sampled tracing system, **configure deterministic sampling in the test environment** or assert trace presence only on cases marked sampled. When collectors/exporters flush asynchronously, wait via timeout-bounded polling with explicit conditions rather than arbitrary sleeps.
 
-Ngoài độ đúng, cần đo tác động của instrumentation: độ trễ p95/p99, allocation, throughput, số event/giây, cardinality metric và byte xuất ra. Observability hữu ích phải có **ngân sách tài nguyên** để không tạo thêm backpressure khi pipeline chịu tải cao.
+Beyond correctness, measure instrumentation overhead: p95/p99 latency, allocations, throughput, events/second, metric cardinality, and exported bytes. Effective observability needs a **resource budget** so it never adds backpressure under peak load.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercise
 
-Thiết kế giám sát pipeline streaming nhận sự kiện giao dịch, chuẩn hóa, lọc, join với danh mục sản phẩm, tổng hợp doanh thu theo cửa sổ 5 phút và ghi vào sink. Hệ thống có hai partition, worker sử dụng `CompletableFuture` để gọi dịch vụ dimension, có retry khi sink timeout.
+Design monitoring for a streaming pipeline that consumes transaction events, normalizes, filters, joins with a product catalog, aggregates revenue over 5-minute windows, and writes to a sink. The system has two partitions, workers use `CompletableFuture` to call a dimension service, and sink timeouts trigger retries.
 
-1. Xác định danh sách trường trong `ProcessingContext`, độ bền qua restart, quy tắc tạo mới `attempt_id` và quan hệ với `trace_id`.
-2. Thiết kế ba log event (`stage_completed`, `stage_failed`, `checkpoint_confirmed`) có trường an toàn, không chứa bản ghi nhạy cảm.
-3. Chọn ít nhất năm metric với đơn vị, tập nhãn hữu hạn và định nghĩa rõ mỗi counter đếm theo attempt hay theo kết quả bền vững.
-4. Vẽ các span từ consumer đến validate/join/aggregate/write; chỉ ra nơi cần capture context cho tác vụ async và nơi cần span links cho join hai nguồn.
-5. Mô phỏng sink đã ghi thành công nhưng checkpoint thất bại, sau đó replay. Hãy mô tả cách tìm mọi attempt bằng log, quan sát retry qua metric và mở trace của từng attempt.
-6. Nêu cách kiểm chứng không có dữ liệu cá nhân trong log/trace, không có run ID trong metric labels và không lẫn MDC giữa các worker thread.
+1. Define the fields of `ProcessingContext`, persistence across restarts, rules for issuing a new `attempt_id`, and relationship to `trace_id`.
+2. Design three log events (`stage_completed`, `stage_failed`, `checkpoint_confirmed`) with safe fields and zero sensitive record payloads.
+3. Select at least five metrics with units, finite label sets, and explicit definitions of whether each counter tracks attempts or durable outcomes.
+4. Sketch spans from consumer through validate/join/aggregate/write; indicate where async context capture is required and where span links belong for the two-source join.
+5. Simulate a successful sink write followed by a checkpoint failure and subsequent replay. Describe how to find every attempt in logs, inspect retries via metrics, and open each attempt's trace.
+6. Specify how to verify no personal data appears in logs/traces, no run IDs appear in metric labels, and no MDC leaks across worker threads.
 
-**Tiêu chí hoàn thành:** người vận hành có thể bắt đầu từ một metric bất thường, tìm đúng log của stage/run, mở trace phù hợp khi có và đối chiếu trạng thái sink/checkpoint để kết luận nguyên nhân và ảnh hưởng; ngữ cảnh được lan truyền an toàn qua batch, async và streaming; chi phí quan sát nằm trong giới hạn đã thiết kế.
+**Completion criteria:** an operator can start from an anomalous metric, locate the exact stage/run logs, open relevant traces when available, and cross-check sink/checkpoint state to determine root cause and impact; context propagates safely across batch, async, and streaming; and observability overhead stays within its design budget.

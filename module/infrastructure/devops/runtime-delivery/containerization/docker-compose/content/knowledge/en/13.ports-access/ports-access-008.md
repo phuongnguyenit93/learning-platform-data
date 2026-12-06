@@ -1,73 +1,73 @@
-# Cổng và truy cập
+# Ports and Access
 
-## Phân biệt ứng dụng bind 127.0.0.1 với 0.0.0.0 bên trong container
+## Distinguishing Application Binding to `127.0.0.1` vs. `0.0.0.0` Inside a Container
 
-Khi chạy ứng dụng bằng Docker Compose, một lỗi rất phổ biến là **container đang chạy, healthcheck nội bộ có thể thành công, nhưng máy host hoặc một service khác vẫn không truy cập được API**. Người mới thường đổi cổng trong phần **ports** hoặc thử publish cổng ra mọi địa chỉ của host mà không sửa được lỗi. Nguyên nhân có thể nằm ở chính **địa chỉ IP mà tiến trình ứng dụng đang lắng nghe bên trong container**.
+When running applications with Docker Compose, a very common error is **the container is running, internal healthchecks may pass, yet the host machine or another service still cannot reach the API**. Beginners often change ports under **ports** or try publishing the port to every host address without fixing the issue. The cause may lie directly in **which IP address the application process is listening on inside the container**.
 
-Hai cấu hình sau trông giống nhau nhưng có tác dụng rất khác nhau:
+The following two setups look similar yet behave very differently:
 
-- Ứng dụng bind **127.0.0.1:8000**: chỉ lắng nghe trên **loopback IPv4 của chính network namespace container**.
-- Ứng dụng bind **0.0.0.0:8000**: lắng nghe trên **mọi địa chỉ IPv4 cục bộ của container**, gồm loopback và địa chỉ của network interface được Docker gắn cho container.
+- Application binds **127.0.0.1:8000**: listens only on the **IPv4 loopback of the container's own network namespace**.
+- Application binds **0.0.0.0:8000**: listens on **all local IPv4 addresses of the container**, including loopback and the Docker-attached network interface address.
 
-Trong module **DEVOPS_DOCKER_COMPOSE**, mục tiêu là khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck, phụ thuộc và secrets; từ đó dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo. Bài này tập trung vào tầng **truy cập và cổng**, giải thích mối liên hệ giữa bind address của tiến trình, network nội bộ Compose và ánh xạ cổng ra host. Bạn sẽ tự chạy một lab có hai API giống nhau nhưng khác **BIND_HOST**, quan sát trạng thái, kiểm tra DNS/TCP rồi sửa lỗi đúng chỗ.
+In the **DEVOPS_DOCKER_COMPOSE** module, the goal is to declare and operate multi-container applications with services, networks, volumes, environment variables, healthchecks, dependencies, and secrets, building reproducible development or integration-testing stacks. This lesson focuses on the **access and ports** layer, explaining the relationship between process bind address, internal Compose networking, and host port mappings. You will run a lab with two identical APIs differing only in **BIND_HOST**, observe states, run DNS/TCP checks, and fix the error at the right place.
 
-### 1. Mục tiêu học tập
+### 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **127.0.0.1**, **0.0.0.0**, IP riêng của container và địa chỉ host.
-2. Giải thích tại sao **localhost** trong container không phải **localhost** của máy host hoặc của container khác.
-3. Đọc cú pháp **ports: "HOST_IP:HOST_PORT:CONTAINER_PORT"** và phân biệt phía host với phía container.
-4. Dự đoán service có truy cập được từ máy host và container cùng network khi ứng dụng bind **127.0.0.1** hoặc **0.0.0.0**.
-5. Chẩn đoán tình huống **container healthy nhưng published port không hoạt động**.
-6. Sửa đúng cấu hình ứng dụng, không nhầm với việc publish rộng ra **0.0.0.0** trên host.
-7. Áp dụng nguyên tắc **chỉ publish cổng thực sự cần thiết**, kiểm soát dữ liệu và secrets trong stack nhiều service.
+1. Distinguish **127.0.0.1**, **0.0.0.0**, a container's private IP, and a host address.
+2. Explain why **localhost** inside a container is neither **localhost** on the host machine nor in another container.
+3. Read **ports: "HOST_IP:HOST_PORT:CONTAINER_PORT"** and separate the host side from the container side.
+4. Predict whether a service is reachable from the host and same-network containers when the application binds **127.0.0.1** or **0.0.0.0**.
+5. Diagnose the case where a **container is healthy yet the published port does not work**.
+6. Fix the application configuration properly instead of mistakenly widening host publishing to **0.0.0.0**.
+7. Apply the principle of **publishing only genuinely required ports**, keeping data and secrets controlled across multi-service stacks.
 
-### 2. Địa chỉ bind thuộc về tiến trình, không thuộc về Compose
+### 2. Bind Address Belongs to the Process, Not Compose
 
-Khi một tiến trình server khởi động, nó thường gọi hệ điều hành để **bind** socket lên một địa chỉ và một cổng. Trong container dùng mạng bridge thông dụng, tiến trình có network namespace riêng, bao gồm loopback của nó và một hoặc nhiều interface do Docker cấp.
+When a server process starts, it calls the operating system to **bind** a socket to an address and a port. In a container using standard bridge networking, the process has its own network namespace, containing its loopback and one or more interfaces provisioned by Docker.
 
-| Server bên trong container | Phạm vi lắng nghe IPv4 | Truy cập từ cùng container | Truy cập từ container khác cùng network |
+| Server inside container | IPv4 listening scope | Reachable from same container | Reachable from another container on same network |
 |---|---|---|---|
-| **127.0.0.1:8000** | Chỉ loopback của container đó | Có, khi gọi **127.0.0.1:8000** | **Không**, vì gói tin đến IP mạng của container, không đến loopback |
-| **0.0.0.0:8000** | Tất cả địa chỉ IPv4 cục bộ của container | Có | **Có thể**, nếu cùng network, route hợp lệ và server đang hoạt động |
-| **IP riêng của container:8000** | Một interface/IP cụ thể của container | Tùy đường gọi | Có thể từ mạng chứa interface đó, nhưng IP có thể đổi khi recreate |
+| **127.0.0.1:8000** | Only that container's loopback | Yes, when calling **127.0.0.1:8000** | **No**, because packets arrive at the container's network IP, not loopback |
+| **0.0.0.0:8000** | All local IPv4 addresses of the container | Yes | **Possible**, if sharing a network, routing is valid, and server is healthy |
+| **Container's private IP:8000** | One specific container interface/IP | Depends on caller path | Possible from the network holding that interface, though IP can change on recreate |
 
-**0.0.0.0 là địa chỉ wildcard khi bind socket**, không phải địa chỉ đích mà client nên gọi. Để kết nối, client dùng **tên service**, **network alias**, địa chỉ IP định tuyến được hoặc **host:published-port** tùy vị trí gọi. Không dùng **http://0.0.0.0:8000** làm hostname cấu hình cho một service phụ thuộc.
+**0.0.0.0 is a wildcard address for binding sockets**, not a target address clients should call. To connect, clients use the **service name**, **network alias**, a routable IP, or **host:published-port** depending on caller location. Never configure **http://0.0.0.0:8000** as the target hostname for a dependent service.
 
-**127.0.0.1** là loopback IPv4. Trong mỗi network namespace khác nhau, **127.0.0.1** trỏ về chính namespace đó:
+**127.0.0.1** is IPv4 loopback. In each separate network namespace, **127.0.0.1** points to that namespace itself:
 
-- Trên **máy host**, **127.0.0.1** trỏ về host.
-- Trong container **api**, **127.0.0.1** trỏ về container api.
-- Trong container **worker**, **127.0.0.1** trỏ về container worker, **không** phải container api.
+- On the **host machine**, **127.0.0.1** points to the host.
+- Inside container **api**, **127.0.0.1** points to container `api`.
+- Inside container **worker**, **127.0.0.1** points to container `worker`, **not** container `api`.
 
-Vì vậy khi một worker gọi API qua **api:8000**, Docker DNS phân giải **api** thành địa chỉ của endpoint trên network chung. Nếu tiến trình API chỉ bind **127.0.0.1:8000**, kết nối tới IP endpoint đó thường bị từ chối, dù API vẫn phục vụ request gửi tới loopback từ bên trong chính container API.
+Thus, when a worker calls the API via **api:8000**, Docker DNS resolves **api** to the endpoint address on the shared network. If the API process binds only **127.0.0.1:8000**, connections to that endpoint IP are normally refused, even while the API still serves requests sent to loopback from inside the API container itself.
 
-### 3. Ba lớp cần tách khi đánh giá khả năng truy cập
+### 3. Three Layers to Separate When Assessing Reachability
 
-Hãy xét ba tầng:
+Consider three layers:
 
 ~~~mermaid
 flowchart LR
-    Host["Máy host<br/>127.0.0.1:8082"] --> Publish["Docker publish port<br/>8082 → 8000"]
-    Publish --> Interface["IP mạng của container api:8000"]
+    Host["Host machine<br/>127.0.0.1:8082"] --> Publish["Docker publish port<br/>8082 → 8000"]
+    Publish --> Interface["Network IP of container api:8000"]
     Peer["Container worker<br/>api:8000"] --> Interface
-    Interface --> Listener{"Ứng dụng có lắng nghe trên IP mạng đó?"}
-    Listener -->|"BIND_HOST=0.0.0.0"| OK["Nhận kết nối"]
-    Listener -->|"BIND_HOST=127.0.0.1"| FAIL["Không nhận kết nối qua interface đó"]
+    Interface --> Listener{"Is the app listening on that network IP?"}
+    Listener -->|"BIND_HOST=0.0.0.0"| OK["Accepts connection"]
+    Listener -->|"BIND_HOST=127.0.0.1"| FAIL["Does not accept connections on that interface"]
 ~~~
 
-1. **Application bind:** server trong container mở socket ở đâu? Đây là câu hỏi về **BIND_HOST** hoặc tham số tương đương trong framework.
-2. **Container networking:** các container có chung user-defined network không, và tên service có phân giải đúng địa chỉ không?
-3. **Host port publishing:** Docker có publish **HOST_IP:HOST_PORT** tới **CONTAINER_PORT** để host truy cập không?
+1. **Application bind:** where does the server inside the container open its socket? This is governed by **BIND_HOST** or the equivalent framework parameter.
+2. **Container networking:** do the containers share a user-defined network, and does the service name resolve to the right address?
+3. **Host port publishing:** does Docker publish **HOST_IP:HOST_PORT** to **CONTAINER_PORT** for host access?
 
-Thành công ở tầng trên không đảm bảo tầng dưới đã đúng. Ví dụ **docker compose ps** có thể báo port mapping **127.0.0.1:8082->8000/tcp**, trong khi tiến trình bên trong chỉ nghe **127.0.0.1:8000**; Docker có quy tắc chuyển tiếp cổng, nhưng tiến trình không lắng nghe trên IP đích của interface container.
+Success at an upper layer does not guarantee lower layers are right. For example, **docker compose ps** may report port mapping **127.0.0.1:8082->8000/tcp**, while the process inside only listens on **127.0.0.1:8000**; Docker has port-forwarding rules in place, yet the process is not listening on the container interface's target IP.
 
-**Published port không tạo ra listener mới bên trong container.** Docker chỉ chuẩn bị đường chuyển tiếp đến cổng container. Server vẫn phải lắng nghe trên địa chỉ mà đường chuyển tiếp đó có thể truy cập.
+**A published port does not create a new listener inside the container.** Docker only sets up forwarding to the container port. The server must still listen on an address reachable by that forwarding path.
 
-### 4. Đọc đúng cú pháp ports trong Compose
+### 4. Reading Compose `ports` Syntax Accurately
 
-Giả sử service **api** có cấu hình:
+Suppose service **api** has:
 
 ~~~yaml
 services:
@@ -77,35 +77,35 @@ services:
       - "127.0.0.1:8082:8000"
 ~~~
 
-Ba thành phần của chuỗi trên:
+Three components of that string:
 
 ~~~text
 127.0.0.1 : 8082 : 8000
 │           │      │
-│           │      └── cổng đích BÊN TRONG container
-│           └───────── cổng publish trên máy host
-└───────────────────── địa chỉ IP bind trên máy host
+│           │      └── target port INSIDE the container
+│           └───────── published port on the host
+└───────────────────── bind IP address on the host
 ~~~
 
-**127.0.0.1 ở bên trái là địa chỉ của host**, không phải tham số yêu cầu ứng dụng trong container bind loopback. Đổi nó thành **0.0.0.0** chỉ thay đổi phạm vi cổng được publish trên host:
+**127.0.0.1 on the left is the host's address**, not a setting telling the in-container app to bind loopback. Changing it to **0.0.0.0** only alters the scope of the port published on the host:
 
 ~~~yaml
 ports:
   - "0.0.0.0:8082:8000"
 ~~~
 
-Cấu hình này thường khiến cổng host lắng nghe trên mọi interface IPv4 phù hợp, có thể mở khả năng truy cập từ thiết bị khác qua địa chỉ mạng của host nếu firewall, route và môi trường cho phép. **Nó không sửa ứng dụng đang bind sai 127.0.0.1 bên trong container**, đồng thời có thể tạo rủi ro bảo mật không cần thiết.
+This configuration typically makes the host port listen on all applicable IPv4 interfaces, potentially allowing access from other devices via the host's network IP if firewalls, routes, and the environment permit. **It does not fix an app binding the wrong 127.0.0.1 inside the container**, and it can introduce unnecessary security risks.
 
-Nếu bỏ phần **HOST_IP**:
+If **HOST_IP** is omitted:
 
 ~~~yaml
 ports:
   - "8082:8000"
 ~~~
 
-Docker thường publish cổng host theo địa chỉ mặc định của Engine/network; trong nhiều cấu hình đó là tất cả địa chỉ host phù hợp. Vì mục đích lab local, khai báo **127.0.0.1:8082:8000** rõ ràng hơn.
+Docker normally publishes the host port on the Engine/network's default addresses; in many configurations that means all applicable host addresses. For local labs, declaring **127.0.0.1:8082:8000** is clearer.
 
-Với cú pháp long form, có thể viết tương đương:
+With long-form syntax, the equivalent is:
 
 ~~~yaml
 services:
@@ -118,48 +118,48 @@ services:
         protocol: tcp
 ~~~
 
-| Trường | Nghĩa |
+| Field | Meaning |
 |---|---|
-| **target** | Cổng của tiến trình trong container |
-| **published** | Cổng trên host |
-| **host_ip** | Địa chỉ IP trên host dùng để publish |
-| **protocol** | **tcp** hoặc **udp** theo dịch vụ |
+| **target** | Port of the process inside the container |
+| **published** | Port on the host |
+| **host_ip** | Host IP address used for publishing |
+| **protocol** | **tcp** or **udp** per the service |
 
-Mọi ví dụ của bài dùng **TCP**. Với UDP, kiểm tra kết nối và hành vi của ứng dụng khác TCP; không dùng lệnh **curl HTTP/TCP** để xác thực dịch vụ UDP.
+All examples in this lesson use **TCP**. For UDP, connectivity testing and application behavior differ from TCP; never use **curl HTTP/TCP** to verify a UDP service.
 
-**Luôn đặt chuỗi port mapping trong dấu nháy** để tránh sự mơ hồ khi YAML xử lý cú pháp có dấu hai chấm.
+**Always quote port mapping strings** to avoid ambiguity when YAML parses colon-containing syntax.
 
-### 5. Phân biệt ports, expose và EXPOSE
+### 5. Distinguishing `ports`, `expose`, and `EXPOSE`
 
-Các cơ chế thường bị nhầm:
+Commonly confused mechanisms:
 
-| Cơ chế | Nơi viết | Công dụng | Có sửa bind address của server? |
+| Mechanism | Where written | Purpose | Changes the server's bind address? |
 |---|---|---|---|
-| **ports** | **compose.yaml** dưới service | Publish cổng container qua cổng host | **Không** |
-| **expose** | **compose.yaml** dưới service | Khai báo cổng container dùng nội bộ; không publish cổng lên host | **Không** |
-| **EXPOSE 8000** | **Dockerfile** | Metadata mô tả cổng mà image dự kiến sử dụng | **Không** |
-| **BIND_HOST=0.0.0.0** hoặc tham số server tương đương | Cấu hình **tiến trình ứng dụng** | Yêu cầu ứng dụng lắng nghe trên mọi interface IPv4 cục bộ | **Có** |
-| **networks** | **compose.yaml** dưới service | Quyết định container tham gia network nào | **Không** |
+| **ports** | **compose.yaml** under service | Publishes container port through a host port | **No** |
+| **expose** | **compose.yaml** under service | Documents container ports used internally; does not publish to host | **No** |
+| **EXPOSE 8000** | **Dockerfile** | Metadata describing the port the image intends to use | **No** |
+| **BIND_HOST=0.0.0.0** or server equivalent | **Application process** config | Tells the app to listen on all local IPv4 interfaces | **Yes** |
+| **networks** | **compose.yaml** under service | Determines which networks the container joins | **No** |
 
-Trong user-defined network thông dụng, các container có thể kết nối nhau qua cổng mà tiến trình đang lắng nghe **ngay cả khi không khai báo expose hoặc ports**. **expose** không phải firewall hay ACL bảo mật. Để cách ly, cần thiết kế network membership, quyền truy cập ứng dụng, xác thực, firewall và secrets phù hợp.
+On standard user-defined networks, containers can connect to ports a process listens on **even when neither `expose` nor `ports` is declared**. **expose** is not a firewall or security ACL. To isolate services, configure network membership, application permissions, authentication, firewalls, and secrets appropriately.
 
-Ví dụ database **postgres** có thể phục vụ API cùng network qua **db:5432** mà **không publish 5432 ra host**. Nhưng tiến trình database vẫn cần lắng nghe trên interface mà API kết nối được. Đây là cùng một nguyên lý với API của bài học.
+For instance, a **postgres** database can serve an API on the same network via **db:5432** without **publishing 5432 to the host**. Still, the database process must listen on an interface reachable by the API. That is the exact same principle as our lesson's API.
 
-### 6. Lab đầy đủ: hai API cùng Dockerfile, khác địa chỉ bind
+### 6. Full Lab: Two APIs, Same Dockerfile, Different Bind Addresses
 
-Ta tạo một stack với ba service:
+We create a three-service stack:
 
-- **loopback**: HTTP server Python bind **127.0.0.1:8000** bên trong container, publish **127.0.0.1:8081:8000** ra host.
-- **reachable**: HTTP server Python bind **0.0.0.0:8000** bên trong container, publish **127.0.0.1:8082:8000** ra host.
-- **client**: container Python cùng network để chủ động truy cập **loopback:8000** và **reachable:8000**.
+- **loopback**: Python HTTP server binding **127.0.0.1:8000** inside the container, publishing **127.0.0.1:8081:8000** to the host.
+- **reachable**: Python HTTP server binding **0.0.0.0:8000** inside the container, publishing **127.0.0.1:8082:8000** to the host.
+- **client**: Python container on the same network to actively call **loopback:8000** and **reachable:8000**.
 
-Cả **loopback** và **reachable** sử dụng **cùng một Dockerfile** và **cùng source code**. Sự khác biệt duy nhất làm thay đổi khả năng tiếp nhận request từ network là **BIND_HOST**. Lab dùng cổng host 8081 và 8082 để quan sát song song, không bị trùng cổng.
+Both **loopback** and **reachable** use the **same Dockerfile** and the **same source code**. The only difference altering network reachability is **BIND_HOST**. The lab uses host ports 8081 and 8082 to observe both side by side without port conflicts.
 
-#### 6.1. Điều kiện chuẩn bị
+#### 6.1. Prerequisites
 
-Cần Docker Engine đang chạy, Docker Compose v2, kết nối Internet lần đầu để pull base image, terminal và trình soạn thảo. Hai cổng host TCP **8081** và **8082** phải chưa bị ứng dụng khác chiếm.
+Requires a running Docker Engine, Docker Compose v2, initial Internet connectivity to pull the base image, a terminal, and an editor. Host TCP ports **8081** and **8082** must be free.
 
-Tạo thư mục:
+Create directory:
 
 ~~~text
 container-bind-lab/
@@ -170,11 +170,11 @@ container-bind-lab/
     └── server.py
 ~~~
 
-Mọi lệnh **docker compose** trong bài chạy từ thư mục **container-bind-lab**.
+Run all **docker compose** commands in this lesson from **container-bind-lab**.
 
-#### 6.2. Viết HTTP server có thể thay đổi địa chỉ bind
+#### 6.2. Write an HTTP Server with a Configurable Bind Address
 
-Tạo **app/server.py**:
+Create **app/server.py**:
 
 ~~~python
 import json
@@ -214,17 +214,17 @@ if __name__ == "__main__":
     ThreadingHTTPServer((BIND_HOST, PORT), Handler).serve_forever()
 ~~~
 
-Điểm quyết định nằm ở dòng:
+The decisive line is:
 
 ~~~python
 ThreadingHTTPServer((BIND_HOST, PORT), Handler).serve_forever()
 ~~~
 
-Nếu **BIND_HOST=127.0.0.1**, Python mở socket trên loopback của container. Nếu **BIND_HOST=0.0.0.0**, Python mở socket wildcard IPv4, nên request đến IP thuộc network interface container có thể được xử lý.
+If **BIND_HOST=127.0.0.1**, Python opens a socket on the container's loopback. If **BIND_HOST=0.0.0.0**, Python opens an IPv4 wildcard socket, so requests arriving at the container's network interface IP can be handled.
 
-Trường **client_address** chỉ phục vụ quan sát; địa chỉ mà ứng dụng nhìn thấy có thể bị ảnh hưởng bởi cơ chế NAT/proxy của Docker và không nhất thiết là IP gốc của máy người dùng. Không dùng trường này làm bằng chứng xác thực danh tính client.
+The **client_address** field is for observation only; the address seen by the app may be affected by Docker NAT/proxying and is not guaranteed to be the user machine's original IP. Never use this field as proof of client identity.
 
-Tạo **app/Dockerfile**:
+Create **app/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -236,7 +236,7 @@ EXPOSE 8000
 CMD ["python", "-u", "server.py"]
 ~~~
 
-Tạo **app/.dockerignore**:
+Create **app/.dockerignore**:
 
 ~~~text
 .git/
@@ -247,9 +247,9 @@ __pycache__/
 secrets/
 ~~~
 
-Lab dùng Python standard library nên không cần cài thêm dependency. Dòng **EXPOSE 8000** chỉ cung cấp thông tin metadata, không tự publish cổng hay quyết định địa chỉ bind.
+The lab uses the Python standard library, so no extra dependencies are needed. **EXPOSE 8000** only provides metadata; it neither publishes a port nor chooses the bind address.
 
-#### 6.3. Khai báo compose.yaml
+#### 6.3. Declare `compose.yaml`
 
 ~~~yaml
 name: container-bind-lab
@@ -309,27 +309,27 @@ networks:
   lab_net:
 ~~~
 
-**Đọc bảng này trước khi chạy**:
+**Read this table before running**:
 
-| Cấu hình | Service loopback | Service reachable |
+| Setting | Service `loopback` | Service `reachable` |
 |---|---|---|
-| **BIND_HOST** bên trong container | **127.0.0.1** | **0.0.0.0** |
-| **PORT** mà server nghe | **8000** | **8000** |
-| Cổng host được publish | **127.0.0.1:8081** | **127.0.0.1:8082** |
-| Tên DNS trên network chung | **loopback** | **reachable** |
-| Endpoint healthcheck trong chính container | **127.0.0.1:8000/health** | **127.0.0.1:8000/health** |
-| Dự kiến từ container client | **Không kết nối được qua loopback:8000** | **Kết nối được qua reachable:8000** |
-| Dự kiến từ host qua published port | **Không kết nối được qua 8081** | **Kết nối được qua 8082** |
+| **BIND_HOST** inside container | **127.0.0.1** | **0.0.0.0** |
+| **PORT** server listens on | **8000** | **8000** |
+| Published host port | **127.0.0.1:8081** | **127.0.0.1:8082** |
+| DNS name on shared network | **loopback** | **reachable** |
+| Healthcheck endpoint inside own container | **127.0.0.1:8000/health** | **127.0.0.1:8000/health** |
+| Expected from container `client` | **Cannot connect via loopback:8000** | **Connects via reachable:8000** |
+| Expected from host via published port | **Cannot connect via 8081** | **Connects via 8082** |
 
-Đặc biệt, **cả hai healthcheck đều gọi localhost bên trong chính container**, nên healthcheck có thể trả **healthy cho cả hai**, dù service loopback không nhận được traffic từ network. Đây là ví dụ về **healthcheck chỉ chứng minh điều mà phép kiểm tra thực sự đo**, không tự chứng minh khả năng truy cập từ các client khác.
+Notably, **both healthchecks call localhost inside their own containers**, so both can report **healthy**, even though `loopback` cannot receive traffic from the network. This demonstrates that a **healthcheck proves only what the check actually tests**, not reachability from other clients.
 
-**Tại sao client không có ports?** Container **client** chỉ cần thực hiện lệnh kiểm thử từ bên trong network Docker. Để gọi **reachable:8000**, nó không cần publish cổng nào ra host.
+**Why does `client` have no `ports`?** Container **client** only runs test commands from inside the Docker network. To call **reachable:8000**, it needs no port published to the host.
 
-**Tại sao không khai báo depends_on?** Mục tiêu là tách rõ trạng thái network và bind; ta sẽ chờ server khởi động qua **ps/logs** trước khi thử. **depends_on** có thể hỗ trợ trình tự khởi tạo, nhưng không thay đổi địa chỉ server lắng nghe.
+**Why is `depends_on` omitted?** The goal is to separate network and bind state cleanly; we will wait for the servers via **ps/logs** before testing. **depends_on** can help startup ordering, but does not alter which address a server listens on.
 
-### 7. Khởi động và quan sát kết quả
+### 7. Start and Observe Results
 
-Đứng tại thư mục **container-bind-lab**:
+From **container-bind-lab**:
 
 ~~~bash
 docker compose version
@@ -340,34 +340,34 @@ docker compose ps
 docker compose logs --tail=30 loopback reachable
 ~~~
 
-**Kỳ vọng:**
+**Expectations:**
 
-- **config --quiet** không báo lỗi schema.
-- **config --services** có **loopback**, **reachable**, **client**.
-- **up -d --build** build hai image service từ cùng Dockerfile, rồi tạo các container.
-- Log **loopback** có **Starting server at 127.0.0.1:8000**.
-- Log **reachable** có **Starting server at 0.0.0.0:8000**.
-- Sau khi healthcheck chạy, **loopback** và **reachable** có thể **đều healthy**.
+- **config --quiet** reports no schema errors.
+- **config --services** lists **loopback**, **reachable**, and **client**.
+- **up -d --build** builds the two service images from the same Dockerfile and creates the containers.
+- **loopback** logs show **Starting server at 127.0.0.1:8000**.
+- **reachable** logs show **Starting server at 0.0.0.0:8000**.
+- Once healthchecks run, **loopback** and **reachable** can **both be healthy**.
 
-Nếu **client** đã dừng do hết thời gian sleep, có thể khởi động lại nó bằng **docker compose up -d client** trước các lệnh **exec**.
+If **client** has exited because sleep expired, start it again with **docker compose up -d client** before running **exec** commands.
 
-### 8. Kiểm chứng từ máy host
+### 8. Verify from the Host Machine
 
-Trên máy host có cài **curl**, thử hai published ports:
+On the host with **curl** installed, test both published ports:
 
 ~~~bash
 curl -i --max-time 4 http://127.0.0.1:8081/
 curl -i --max-time 4 http://127.0.0.1:8082/
 ~~~
 
-Kết quả dự kiến trong mô hình bridge network thông thường:
+Expected results in a standard bridge network setup:
 
-| Đích trên host | Kỳ vọng | Giải thích |
+| Target on host | Expectation | Explanation |
 |---|---|---|
-| **127.0.0.1:8081** | **Thất bại**: có thể là connection reset/refused hoặc timeout tùy cơ chế chuyển tiếp | Docker publish tới IP mạng của container loopback, nơi server không lắng nghe |
-| **127.0.0.1:8082** | **HTTP 200**, JSON có **"bind_host": "0.0.0.0"** | Server reachable đang nghe trên interface mạng của container |
+| **127.0.0.1:8081** | **Fails**: connection reset/refused or timeout depending on forwarding | Docker publishes to `loopback` container's network IP, where the server is not listening |
+| **127.0.0.1:8082** | **HTTP 200**, JSON with **"bind_host": "0.0.0.0"** | `reachable` server is listening on the container's network interface |
 
-Ví dụ một kết quả thành công:
+Example successful response:
 
 ~~~json
 {
@@ -378,60 +378,60 @@ Ví dụ một kết quả thành công:
 }
 ~~~
 
-Địa chỉ trong **client_address** chỉ minh họa và không cố định. Trên Windows PowerShell, dùng **curl.exe** nếu **curl** không phải chương trình curl thông thường.
+The address in **client_address** is illustrative and not fixed. On Windows PowerShell, use **curl.exe** if **curl** is not the standard curl binary.
 
-**Đừng suy luận rằng cổng 8081 chưa được publish chỉ vì curl thất bại.** Compose có thể đã tạo ánh xạ host port thành công; lỗi nằm ở listener không nhận request trên interface đích. Đọc **docker compose ps** và log server để xác nhận hai tầng riêng biệt.
+**Do not conclude port 8081 was not published just because curl failed.** Compose may have created the host port mapping fine; the failure is that the listener is not accepting requests on the target interface. Read **docker compose ps** and server logs to confirm the two distinct layers.
 
-Nếu kết quả khác kỳ vọng, kiểm tra Docker Engine/OS đang dùng, proxy/firewall và lệnh curl thực sự gọi đúng cổng. Bài lab giả định bridge network thông thường, không dùng **network_mode: host**.
+If results differ from expectations, check your Docker Engine/OS, proxies/firewalls, and whether curl actually hit the right port. This lab assumes standard bridge networking, not **network_mode: host**.
 
-### 9. Kiểm chứng từ một container khác
+### 9. Verify from Another Container
 
-Container **client** có cùng network **lab_net** với hai server. Đầu tiên kiểm tra DNS:
+Container **client** shares network **lab_net** with both servers. First check DNS:
 
 ~~~bash
 docker compose exec client python -c "import socket; print(socket.gethostbyname('loopback'))"
 docker compose exec client python -c "import socket; print(socket.gethostbyname('reachable'))"
 ~~~
 
-Cả hai lệnh dự kiến trả IP nội bộ hợp lệ. Điều đó chứng minh **tên service đã phân giải**, nhưng chưa chứng minh có tiến trình chấp nhận kết nối trên cổng 8000.
+Both commands are expected to return valid internal IPs. That proves **service names resolved**, though it does not yet prove a process accepts connections on port 8000.
 
-Kiểm tra TCP bằng hàm Python **socket.create_connection**:
+Check TCP using Python's **socket.create_connection**:
 
 ~~~bash
 docker compose exec client python -c "import socket; s=socket.create_connection(('reachable',8000),timeout=3); print('TCP reachable OK'); s.close()"
 ~~~
 
-Kỳ vọng: **TCP reachable OK**.
+Expected: **TCP reachable OK**.
 
-Tiếp theo:
+Next:
 
 ~~~bash
 docker compose exec client python -c "import socket; s=socket.create_connection(('loopback',8000),timeout=3); print('TCP loopback OK'); s.close()"
 ~~~
 
-**Kỳ vọng lệnh này thất bại** với một lỗi kết nối như **ConnectionRefusedError** hoặc timeout, vì client gửi gói TCP đến IP mạng của container loopback, nhưng server loopback chỉ nghe **127.0.0.1** của chính nó.
+**This command is expected to fail** with a connection error such as **ConnectionRefusedError** or a timeout, because `client` sends TCP packets to the `loopback` container's network IP, while the `loopback` server listens only on its own **127.0.0.1**.
 
-Thử request HTTP tới service reachable:
+Send an HTTP request to `reachable`:
 
 ~~~bash
 docker compose exec client python -c "import urllib.request; print(urllib.request.urlopen('http://reachable:8000/', timeout=3).read().decode())"
 ~~~
 
-Kỳ vọng là JSON có **"service": "all-ipv4-interfaces"**.
+Expected is JSON with **"service": "all-ipv4-interfaces"**.
 
-Bạn cũng có thể thử HTTP tới **http://loopback:8000/** từ client và quan sát lỗi; không có điều kiện nào biến **loopback** thành địa chỉ **127.0.0.1 của container loopback** trong client. Tên **loopback** phân giải tới IP endpoint service, không phải địa chỉ loopback của tiến trình đang nghe.
+You can also try HTTP to **http://loopback:8000/** from `client` and observe the failure; nothing turns **loopback** into **container `loopback`'s own `127.0.0.1`** inside `client`. The name **loopback** resolves to the service endpoint IP, not the listening process's loopback address.
 
-### 10. Tại sao healthcheck bên trong container có thể đánh lừa?
+### 10. Why Can an In-Container Healthcheck Be Misleading?
 
-Thử gọi HTTP từ **chính container loopback**:
+Try an HTTP request from **inside container `loopback` itself**:
 
 ~~~bash
 docker compose exec loopback python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3).read().decode())"
 ~~~
 
-Kết quả dự kiến **thành công**, có JSON với **"bind_host": "127.0.0.1"**. Vì lệnh này chạy trong cùng container với server, loopback IPv4 của container trỏ về chính nó.
+This is expected to **succeed**, returning JSON with **"bind_host": "127.0.0.1"**. Because the command runs in the same container as the server, the container's IPv4 loopback points to itself.
 
-Điều này giải thích vì sao healthcheck:
+This explains why the healthcheck:
 
 ~~~yaml
 healthcheck:
@@ -442,22 +442,22 @@ healthcheck:
     - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
 ~~~
 
-có thể đánh dấu container **healthy**, dù các request từ bên ngoài container không đi vào được.
+can mark the container **healthy**, even though requests from outside the container cannot get in.
 
-**Hai câu hỏi khác nhau:**
+**Two different questions:**
 
-- **Ứng dụng có phục vụ request local trong container không?** Healthcheck kiểu localhost xác nhận điều này.
-- **Ứng dụng có phục vụ request từ network mà client dùng không?** Cần một probe từ container khác hoặc một end-to-end test qua đúng đường truy cập.
+- **Does the app serve local requests inside the container?** A localhost-style healthcheck confirms this.
+- **Does the app serve requests from the network clients use?** This requires a probe from another container or an end-to-end test over the actual access path.
 
-Nếu mục tiêu healthcheck là phát hiện sai bind interface, có thể xây dựng phép thử phù hợp với IP network của container hoặc kiểm tra end-to-end từ service probe khác. Tuy nhiên không có một healthcheck nội bộ đơn giản nào mặc định chứng minh mọi đường kết nối từ host, load balancer hoặc network ngoài đều hoạt động.
+If a healthcheck needs to catch wrong interface binds, you can craft a probe targeting the container's network IP or run an end-to-end check from a probe service. However, no simple internal healthcheck automatically proves that every path from the host, load balancer, or external network works.
 
-**Không nên bỏ healthcheck vì phát hiện hạn chế này.** Hãy hiểu ý nghĩa từng probe và bổ sung integration test ở điểm truy cập thực tế khi cần.
+**Do not remove healthchecks upon discovering this limitation.** Understand what each probe measures and add integration tests at real access points when needed.
 
-### 11. Sửa lỗi bằng cách đổi bind address bên trong ứng dụng
+### 11. Fix the Issue by Changing the Bind Address Inside the Application
 
-Tình huống của lab: bạn muốn service **loopback** cũng nhận request từ host tại **127.0.0.1:8081** và từ container **client** tại **loopback:8000**.
+Lab scenario: you want service **loopback** to also accept requests from the host at **127.0.0.1:8081** and from container **client** at **loopback:8000**.
 
-Thay cấu hình service **loopback** trong **compose.yaml** từ:
+Change service **loopback** in **compose.yaml** from:
 
 ~~~yaml
 environment:
@@ -466,7 +466,7 @@ environment:
   SERVICE_LABEL: "loopback-only"
 ~~~
 
-thành:
+to:
 
 ~~~yaml
 environment:
@@ -475,14 +475,14 @@ environment:
   SERVICE_LABEL: "loopback-fixed"
 ~~~
 
-Giữ nguyên port mapping:
+Keep the port mapping unchanged:
 
 ~~~yaml
 ports:
   - "127.0.0.1:8081:8000"
 ~~~
 
-Kiểm tra và áp dụng:
+Validate and apply:
 
 ~~~bash
 docker compose config --quiet
@@ -492,50 +492,50 @@ curl -i --max-time 4 http://127.0.0.1:8081/
 docker compose exec client python -c "import urllib.request; print(urllib.request.urlopen('http://loopback:8000/', timeout=3).read().decode())"
 ~~~
 
-**Kỳ vọng:** cả hai request thành công và phản hồi có **"bind_host": "0.0.0.0"**.
+**Expected:** both requests succeed and return **"bind_host": "0.0.0.0"**.
 
-Tại sao **docker compose up -d loopback** phù hợp? **BIND_HOST** là biến môi trường runtime. Thay giá trị dưới **environment** làm thay đổi cấu hình container; Compose có thể phát hiện và recreate container tương ứng. Không cần **--build** nếu chỉ đổi environment mà không sửa source/Dockerfile. Nếu muốn chủ động bắt buộc tạo lại container để chắc chắn áp dụng môi trường mới trong lab, dùng:
+Why is **docker compose up -d loopback** right here? **BIND_HOST** is a runtime environment variable. Changing a value under **environment** alters container configuration; Compose detects this and recreates the matching container. **--build** is not needed when only changing environment variables without modifying source code or the Dockerfile. To explicitly force container recreation in the lab to ensure the new environment applies, run:
 
 ~~~bash
 docker compose up -d --force-recreate loopback
 ~~~
 
-**Không chỉ chạy docker compose restart loopback** rồi kỳ vọng biến môi trường mới tự xuất hiện: restart container hiện tại không làm mới tập biến được truyền vào lúc container được tạo.
+**Do not run only `docker compose restart loopback`** and expect the new environment variable to appear: restarting an existing container does not refresh the environment set passed when the container was created.
 
-Nếu service có named volume, việc recreate container thường giữ volume theo mount đã khai báo; dữ liệu chỉ nằm trong writable layer của container cũ có thể bị mất. Không dùng **down -v** để sửa lỗi bind address.
+If a service uses named volumes, recreating the container preserves the volumes per declared mounts; data stored only in the old container's writable layer can be lost. Never run **down -v** to fix a bind address error.
 
-### 12. Điều gì xảy ra nếu chỉ đổi HOST_IP trong ports?
+### 12. What Happens If You Only Change `HOST_IP` in `ports`?
 
-Giữ server loopback bind **127.0.0.1** bên trong container và thử đổi Compose từ:
+Keep the `loopback` server bound to **127.0.0.1** inside the container and try changing Compose from:
 
 ~~~yaml
 ports:
   - "127.0.0.1:8081:8000"
 ~~~
 
-thành:
+to:
 
 ~~~yaml
 ports:
   - "0.0.0.0:8081:8000"
 ~~~
 
-Thay đổi này nói với Docker rằng cổng host **8081** có thể được publish trên mọi interface IPv4 host phù hợp. Nó **không thay đổi BIND_HOST của ứng dụng**. Trong bridge network thông thường, ứng dụng vẫn không nhận được request được chuyển tiếp đến IP mạng container.
+This change tells Docker that host port **8081** may be published on all applicable IPv4 host interfaces. It **does not change the application's `BIND_HOST`**. In standard bridge networking, the application still will not receive requests forwarded to the container's network IP.
 
-Đây là một cách “sửa” nguy hiểm: nó **có thể tăng phạm vi phơi bày cổng host mà không giải quyết nguyên nhân**. Ngoài ra, nếu về sau bạn sửa ứng dụng bind **0.0.0.0**, cổng host đã publish rộng có thể lập tức trở nên truy cập được từ thiết bị khác, tùy firewall và network.
+This is a dangerous “fix”: it **can widen host port exposure without solving the root cause**. Moreover, if you later fix the app to bind **0.0.0.0**, the broadly published host port could immediately become reachable from other devices depending on firewalls and networks.
 
-**Hai quyết định nên tách biệt:**
+**Keep two decisions separate:**
 
-1. **Server trong container nghe ở đâu?** Với service cần được gọi từ các container khác hoặc qua published port, thường dùng **0.0.0.0** cho IPv4 trong mô hình bridge.
-2. **Host cho phép ai truy cập qua cổng publish?** Với lab chỉ trên máy cá nhân, ưu tiên **127.0.0.1:HOST_PORT:CONTAINER_PORT**; chỉ publish ra interface rộng hơn khi đã đánh giá yêu cầu và bảo mật.
+1. **Where does the server inside the container listen?** For services that must be called by other containers or via published ports, typically use **0.0.0.0** for IPv4 in the bridge model.
+2. **Who does the host allow through the published port?** For labs on a personal machine, prefer **127.0.0.1:HOST_PORT:CONTAINER_PORT**; publish to broader interfaces only after reviewing requirements and security.
 
-**Không có gì mâu thuẫn khi ứng dụng bind 0.0.0.0 bên trong container nhưng Docker chỉ publish 127.0.0.1 trên host.** Đây chính là tổ hợp đúng cho nhiều lab phát triển local: server nhận kết nối trên network nội bộ container, còn host không cố ý mở cổng ra mạng bên ngoài.
+**There is no contradiction in having the app bind `0.0.0.0` inside the container while Docker publishes only `127.0.0.1` on the host.** That is in fact the right combination for many local dev labs: the server accepts connections on the internal container network, while the host avoids unintentionally exposing the port to external networks.
 
-### 13. Một số cấu hình framework hay gặp
+### 13. Common Framework Configurations
 
-Mỗi framework có cách truyền listen host khác nhau, nhưng nguyên tắc socket giống nhau.
+Each framework passes its listen host differently, though the socket principle is identical.
 
-| Công nghệ | Cấu hình chỉ loopback (không phù hợp khi cần truy cập từ network ngoài container) | Cấu hình thường dùng cho service container |
+| Technology | Loopback-only config (unsuitable when access from outside the container is needed) | Typical container service config |
 |---|---|---|
 | **Python http.server** | **python -m http.server 8000 --bind 127.0.0.1** | **python -m http.server 8000 --bind 0.0.0.0** |
 | **Flask development server** | **app.run(host="127.0.0.1", port=5000)** | **app.run(host="0.0.0.0", port=5000)** |
@@ -543,15 +543,15 @@ Mỗi framework có cách truyền listen host khác nhau, nhưng nguyên tắc 
 | **Gunicorn** | **gunicorn --bind 127.0.0.1:8000 app:app** | **gunicorn --bind 0.0.0.0:8000 app:app** |
 | **Node.js HTTP server** | **server.listen(3000, "127.0.0.1")** | **server.listen(3000, "0.0.0.0")** |
 
-Đây là ví dụ cách cấu hình listen address, **không phải hướng dẫn dùng development server Flask trong production**. Ở môi trường thật cần chọn server/runtime phù hợp, quy trình shutdown, giới hạn tài nguyên, log, monitoring, TLS/ingress và xác thực theo yêu cầu.
+These are examples of configuring listen addresses, **not guidance to run Flask's development server in production**. Real environments require an appropriate production server/runtime, graceful shutdown handling, resource limits, logging, monitoring, TLS/ingress, and authentication.
 
-**Không phải mọi framework đều mặc định giống nhau.** Hãy đọc log startup và cấu hình runtime thực tế; đừng giả định app đang nghe **0.0.0.0** chỉ vì Dockerfile có **EXPOSE** hoặc Compose có **ports**.
+**Not every framework uses the same default.** Read startup logs and actual runtime configs; do not assume an app listens on **0.0.0.0** merely because the Dockerfile has **EXPOSE** or Compose has **ports**.
 
-### 14. Không publish cổng, service khác vẫn truy cập được không?
+### 14. Without Publishing Ports, Can Other Services Still Connect?
 
-Có, khi cả hai ở cùng Docker network và server lắng nghe trên IP đích phù hợp.
+Yes, when both sit on the same Docker network and the server listens on an appropriate target IP.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -573,69 +573,69 @@ networks:
   backend:
 ~~~
 
-Không service nào có **ports**. Dù vậy, từ **worker** có thể gọi **http://api:8000/**, nếu API đã chạy và có network chung, vì giao tiếp nội bộ **không đi qua cổng được publish trên host**.
+Neither service has **ports**. Still, from **worker** you can call **http://api:8000/** if the API is running and shares the network, because internal communication **does not go through host-published ports**.
 
-Điều này giúp giảm bề mặt tiếp xúc: database, cache và internal API thường không cần được publish ra host. Tuy nhiên **cùng network không đồng nghĩa bảo mật đầy đủ**; hãy kiểm soát network membership và bảo vệ ứng dụng bằng xác thực/TLS/secrets khi phù hợp.
+This reduces exposure: databases, caches, and internal APIs usually do not need to be published to the host. However, **sharing a network does not equal full security**; control network membership and protect applications with authentication/TLS/secrets where appropriate.
 
-Nếu API chỉ bind **127.0.0.1** trong ví dụ này, worker vẫn không truy cập được **api:8000** mặc dù chúng dùng chung **backend**. Vậy không có **ports** cũng không phải nguyên nhân lỗi trong trường hợp đó.
+If the API binds only **127.0.0.1** in this example, `worker` still cannot reach **api:8000** despite sharing **backend**. Thus, lacking **ports** is not the cause of failure in that case either.
 
-### 15. Gỡ lỗi từ đúng vị trí
+### 15. Debugging from the Right Place
 
-Khi request từ host thất bại, đừng bắt đầu bằng cách thay toàn bộ cổng. Chẩn đoán theo thứ tự:
+When a request from the host fails, do not start by changing all the ports. Diagnose in order:
 
-1. **Kiểm tra cấu hình Compose:** **docker compose config --quiet** có hợp lệ không? **ports**, **environment** và network được khai báo ra sao?
-2. **Kiểm tra container:** **docker compose ps** cho biết đang running/healthy hay exited? Cổng publish hiển thị thế nào?
-3. **Đọc log ứng dụng:** **docker compose logs --tail=80 api** cho biết app đang nghe **127.0.0.1** hay **0.0.0.0**, và trên cổng nào?
-4. **Thử trong chính container:** gọi **http://127.0.0.1:CONTAINER_PORT/**. Nếu thất bại, app có thể chưa chạy/đang nghe sai cổng.
-5. **Thử từ container chung network:** gọi **http://SERVICE:CONTAINER_PORT/** hoặc TCP connect tới tên service. Nếu local chạy nhưng peer lỗi, kiểm tra **bind address** và network membership.
-6. **Thử từ máy host:** gọi **http://HOST_IP:HOST_PORT/**. Nếu peer chạy nhưng host không, kiểm tra **ports**, host firewall, proxy, Docker Engine và xung đột cổng.
-7. **Kiểm tra từ máy khác** chỉ khi thực sự có yêu cầu publish ra mạng ngoài và đã chuẩn bị các kiểm soát bảo mật phù hợp.
+1. **Check Compose configuration:** does **docker compose config --quiet** pass? How are **ports**, **environment**, and networks declared?
+2. **Check containers:** does **docker compose ps** report running/healthy or exited? How do published ports look?
+3. **Read application logs:** does **docker compose logs --tail=80 api** show the app listening on **127.0.0.1** or **0.0.0.0**, and on which port?
+4. **Test inside the container itself:** call **http://127.0.0.1:CONTAINER_PORT/**. If that fails, the app may not be running or is listening on the wrong port.
+5. **Test from a container on the same network:** call **http://SERVICE:CONTAINER_PORT/** or TCP-connect to the service name. If local works yet the peer fails, check **bind address** and network membership.
+6. **Test from the host machine:** call **http://HOST_IP:HOST_PORT/**. If the peer works yet the host fails, check **ports**, host firewall, proxy, Docker Engine, and port conflicts.
+7. **Test from another machine** only when external publishing is actually required and appropriate security controls are in place.
 
-Bảng tra nhanh:
+Quick reference table:
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra và xử lý |
+| Symptom | Possible cause | Check and action |
 |---|---|---|
-| **curl localhost** trong API thành công, nhưng **curl api:8000** từ worker thất bại | API chỉ bind **127.0.0.1** | Xem log/app bind host; đổi sang **0.0.0.0** nếu muốn nhận traffic từ network |
-| **docker compose ps** báo **healthy** nhưng host không truy cập được | Healthcheck chỉ gọi loopback trong container | Kiểm thử từ peer/host; kiểm tra bind address và port mapping |
-| **Connection refused** từ peer, DNS vẫn trả IP | Đúng tên service nhưng không có listener trên IP/cổng mạng hoặc app chưa sẵn sàng | Kiểm tra socket bind, cổng, log và readiness |
-| **Name or service not known** | Sai tên service/alias hoặc không chung network | Kiểm tra **services**, **networks**, DNS từ client; chưa cần sửa **ports** |
-| **port is already allocated** khi **up** | Cổng host đã bị tiến trình/container khác giữ | Dừng tiến trình phù hợp hoặc đổi **HOST_PORT**, không đổi **CONTAINER_PORT** tùy tiện |
-| Host **127.0.0.1:8082** chạy được nhưng máy khác không truy cập | Port được cố ý bind vào loopback của host | Đây thường là hành vi mong muốn cho dev; nếu cần remote access hãy thiết kế host bind/firewall có chủ đích |
-| API bind **0.0.0.0** nhưng worker vẫn không truy cập | Khác network, sai tên/cổng, process lỗi hoặc bị chặn bởi chính sách khác | Kiểm tra membership, DNS, TCP, healthcheck và log |
-| **docker compose restart** không áp dụng BIND_HOST mới | Restart không tạo lại cấu hình container | Dùng **docker compose up -d SERVICE** để áp dụng thay đổi hoặc force recreate khi cần |
-| Host publish **8082:8000** nhưng ứng dụng nghe 9000 | Sai **CONTAINER_PORT** so với port ứng dụng | Sửa mapping thành cổng thực sự đang nghe, hoặc chỉnh port của ứng dụng |
-| Chỉ thay **EXPOSE** trong Dockerfile nhưng truy cập vẫn lỗi | **EXPOSE** không điều khiển listen socket hay publish port | Sửa server bind/cổng và **ports** theo topology |
-| Docker Desktop/WSL có hành vi truy cập khác Linux host | Có lớp chuyển tiếp hoặc network đặc thù của môi trường | Kiểm tra đúng địa chỉ host/VM/WSL, Docker context và firewall trước khi kết luận |
+| **curl localhost** inside API succeeds, yet **curl api:8000** from worker fails | API binds **127.0.0.1** only | Check logs/app bind host; switch to **0.0.0.0** to accept network traffic |
+| **docker compose ps** reports **healthy** yet host cannot connect | Healthcheck only calls loopback inside container | Test from peer/host; check bind address and port mapping |
+| **Connection refused** from peer while DNS returns IP | Right service name, no listener on network IP/port, or app not ready | Check socket bind, port, logs, and readiness |
+| **Name or service not known** | Wrong service name/alias or not sharing a network | Check **services**, **networks**, DNS from client; no need to touch **ports** yet |
+| **port is already allocated** on **up** | Host port already held by another process/container | Stop the right process or change **HOST_PORT**; do not arbitrarily change **CONTAINER_PORT** |
+| Host **127.0.0.1:8082** works while other machines cannot connect | Port intentionally bound to host loopback | Usually intended for dev; if remote access is needed, design host bind/firewall intentionally |
+| API binds **0.0.0.0** yet worker still cannot connect | Different networks, wrong name/port, process error, or blocked by another policy | Check membership, DNS, TCP, healthcheck, and logs |
+| **docker compose restart** does not apply new `BIND_HOST` | Restart does not recreate container config | Run **docker compose up -d SERVICE** to apply changes or force recreate if needed |
+| Host publishes **8082:8000** while app listens on 9000 | **CONTAINER_PORT** mismatches app port | Fix mapping to match the port actually listening, or adjust app port |
+| Changed only **EXPOSE** in Dockerfile yet access still fails | **EXPOSE** controls neither listen sockets nor port publishing | Fix server bind/port and **ports** per topology |
+| Docker Desktop/WSL access behaves differently than Linux host | Environment forwarding or specialized network layer | Check the exact host/VM/WSL address, Docker context, and firewall before concluding |
 
-**Ví dụ sai vị trí sửa lỗi:** Nếu **loopback** đang bind **127.0.0.1:8000**, đổi **8081:8000** thành **8083:8000** chỉ thay host port; vấn đề listener vẫn còn. Để khắc phục, trước tiên sửa **BIND_HOST** bên trong ứng dụng.
+**Example of fixing the wrong layer:** If **loopback** binds **127.0.0.1:8000**, changing **8081:8000** to **8083:8000** only changes the host port; the listener problem remains. To fix it, change **BIND_HOST** inside the application first.
 
-### 16. Phạm vi IPv4, IPv6 và network mode cần hiểu
+### 16. IPv4, IPv6, and Network Mode Scope to Understand
 
-Bài lab cố ý dùng IPv4. Có một số trường hợp ngoài phạm vi thông thường:
+This lab intentionally uses IPv4. Some cases fall outside the standard setup:
 
-- **0.0.0.0** là wildcard **IPv4**. Nó không tự bảo đảm ứng dụng sẽ lắng nghe trên IPv6. Địa chỉ wildcard IPv6 thường là **::**, nhưng hành vi dual-stack phụ thuộc hệ điều hành, cấu hình socket và framework.
-- **127.0.0.1** là loopback IPv4; **::1** là loopback IPv6. Nếu client thử **localhost**, bộ resolver có thể chọn IPv6 hoặc IPv4 theo môi trường. Khi chẩn đoán nên thử **127.0.0.1** rõ ràng, như bài lab.
-- **network_mode: host** (ở nơi được hỗ trợ) khiến container dùng network namespace của host thay vì bridge riêng; khi đó cách hiểu loopback và hành vi port publishing khác. Không áp dụng bảng kỳ vọng của bài lab bridge cho cấu hình host networking.
-- **Docker Desktop, WSL, rootless Docker, môi trường NAT, reverse proxy hoặc proxy của Docker** có thể có lớp chuyển tiếp khác. Hãy kiểm chứng qua client ở đúng vị trí và kiểm tra cấu hình Engine; đừng coi IP minh họa hay thông báo lỗi TCP là bất biến.
+- **0.0.0.0** is the **IPv4** wildcard. It does not guarantee the app also listens on IPv6. The IPv6 wildcard address is normally **::**, and dual-stack behavior depends on OS, socket flags, and framework.
+- **127.0.0.1** is IPv4 loopback; **::1** is IPv6 loopback. If a client queries **localhost**, the resolver may choose IPv6 or IPv4 depending on the environment. When troubleshooting, test **127.0.0.1** explicitly, as in this lab.
+- **network_mode: host** (where supported) makes the container share the host's network namespace rather than using an isolated bridge; loopback semantics and port publishing differ. Do not apply this bridge-lab expectation table to host networking configs.
+- **Docker Desktop, WSL, rootless Docker, NAT environments, reverse proxies, or Docker proxies** can introduce additional forwarding layers. Verify from a client in the right position and inspect Engine settings; never treat illustrative IPs or exact TCP error strings as invariant.
 
-Các khác biệt này không thay đổi nguyên lý trọng tâm: **địa chỉ mà tiến trình bind** và **địa chỉ mà Docker publish trên host** là hai thiết lập độc lập, phải được kiểm tra riêng.
+These differences do not alter the core principle: **the address the process binds** and **the address Docker publishes on the host** are two independent settings that must be verified separately.
 
-### 17. Bảo mật: 0.0.0.0 trong container không đồng nghĩa công khai Internet
+### 17. Security: `0.0.0.0` Inside a Container Does Not Mean Public on the Internet
 
-Một ứng dụng bind **0.0.0.0** có nghĩa nó lắng nghe trên các interface IPv4 **của container**. Điều đó **không tự tạo published port trên host**. Tuy nhiên:
+An app binding **0.0.0.0** means it listens on the **container's** IPv4 interfaces. That **does not automatically create a published port on the host**. However:
 
-- Các container chung network với service có thể truy cập nếu giao thức và chính sách cho phép.
-- Nếu có **ports: "0.0.0.0:8082:8000"** hoặc mapping không giới hạn host IP, service có thể xuất hiện trên các interface host phù hợp; cần kiểm tra firewall, LAN, cloud security group và phiên bản Engine.
-- **ports: "127.0.0.1:8082:8000"** thường là lựa chọn phù hợp cho lab local vì hạn chế đường truy cập qua host vào loopback. Nhưng đây không phải thay thế cho xác thực, phân quyền, firewall và kiểm soát network. Các phiên bản/kiểu network khác nhau có thể có hành vi ngoại lệ; không xem host-loopback bind là bảo đảm an ninh tuyệt đối.
-- Chỉ cho service tham gia network cần thiết. Không publish database/cache ra host nếu service khác có thể dùng tên service trong network nội bộ.
-- Không đưa password/token vào URL query hay response của endpoint chẩn đoán. Biến môi trường có thể xuất hiện trong cấu hình/log/container metadata; dữ liệu nhạy cảm nên dùng cơ chế secrets phù hợp và bảo vệ tệp nguồn.
-- Sửa cấu hình bind không thay cho kiểm tra healthcheck, backup/restore của named volume và phương án nâng cấp image khi vận hành stack có trạng thái.
+- Containers sharing a network with the service can reach it if protocol and policy allow.
+- With **ports: "0.0.0.0:8082:8000"** or a mapping without a host IP limit, the service can appear on applicable host interfaces; inspect firewalls, LAN, cloud security groups, and Engine version.
+- **ports: "127.0.0.1:8082:8000"** is usually a sound choice for local labs because it restricts host access to loopback. Still, it is no substitute for authentication, authorization, firewalls, and network controls. Different versions/network modes can have exceptions; do not treat host-loopback binding as an absolute security guarantee.
+- Attach services only to the networks they need. Do not publish databases/caches to the host when other services can use service names on internal networks.
+- Never place passwords/tokens in URL query strings or diagnostic endpoint responses. Environment variables can appear in configs/logs/container metadata; sensitive data should use proper secrets mechanisms with protected source files.
+- Fixing bind configs does not replace healthchecks, backup/restore for named volumes, or image upgrade plans when operating stateful stacks.
 
-Với ví dụ thực tế có Nginx reverse proxy, API nội bộ có thể bind **0.0.0.0** trong container để proxy kết nối theo tên service, trong khi **chỉ proxy** publish cổng ra host. Đây là cách bố trí giúp hạn chế số điểm public mà vẫn cho phép service trao đổi nội bộ.
+In a real example with an Nginx reverse proxy, internal APIs can bind **0.0.0.0** inside their containers so the proxy connects by service name, while **only the proxy** publishes a port to the host. This layout minimizes public entry points while still letting services communicate internally.
 
-### 18. Bài tập tự thực hành
+### 18. Practice Exercises
 
-**Bài 1 — Dự đoán khả năng truy cập.** Giả sử hai container **api** và **worker** ở cùng network Compose; API có:
+**Exercise 1 — Predict Reachability.** Suppose two containers **api** and **worker** share a Compose network; API has:
 
 ~~~yaml
 environment:
@@ -644,9 +644,9 @@ ports:
   - "127.0.0.1:8080:8000"
 ~~~
 
-Server đang thực sự lắng nghe **127.0.0.1:8000** trong container. Hãy dự đoán kết quả từ **chính api**, từ **worker** gọi **api:8000**, và từ host gọi **127.0.0.1:8080**. Đáp án trong bridge network thông thường: **api local thành công**; **worker thất bại**; **host qua port publish thất bại**.
+The server actually listens on **127.0.0.1:8000** inside the container. Predict outcomes from **api itself**, from **worker** calling **api:8000**, and from the host calling **127.0.0.1:8080**. Answer in standard bridge networking: **local `api` succeeds**; **`worker` fails**; **host via published port fails**.
 
-**Bài 2 — Sửa đúng hai lớp.** Muốn host chỉ truy cập trên loopback, nhưng worker cũng gọi được API bằng tên service, cấu hình nào phù hợp? Đáp án:
+**Exercise 2 — Fix Both Layers Properly.** To let the host access only on loopback while `worker` also calls the API by service name, what configuration works? Answer:
 
 ~~~yaml
 environment:
@@ -655,39 +655,39 @@ ports:
   - "127.0.0.1:8080:8000"
 ~~~
 
-Ứng dụng lắng nghe các interface IPv4 của container, còn Docker chỉ publish cổng host qua loopback cho lab.
+The app listens on the container's IPv4 interfaces, while Docker publishes the host port only via loopback for the lab.
 
-**Bài 3 — Healthcheck có đủ không?** Hai API của lab đều có thể **healthy** nhưng chỉ **reachable** truy cập được từ host. Giải thích healthcheck đang đo gì, và thiết kế thêm một integration test từ **client** để kiểm tra luồng thật qua network.
+**Exercise 3 — Is a Healthcheck Enough?** Both lab APIs can be **healthy**, yet only **reachable** works from the host. Explain what the healthcheck is measuring and design an additional integration test from **client** to verify the real network path.
 
-**Bài 4 — Chẩn đoán sai cổng.** Một API trong container bind **0.0.0.0:9000**, nhưng Compose publish **8080:8000**. Nêu lý do thất bại và hai cách sửa có chủ đích. Đáp án: đổi mapping thành **8080:9000** hoặc cấu hình ứng dụng lắng nghe cổng **8000**.
+**Exercise 4 — Diagnose Wrong Port.** An API inside its container binds **0.0.0.0:9000**, while Compose publishes **8080:8000**. State why it fails and two intentional fixes. Answer: change the mapping to **8080:9000** or configure the app to listen on port **8000**.
 
-**Bài 5 — Không cần ports.** Hai service **web** và **database** cùng network, web cần kết nối **database:5432**, database không cần truy cập từ host. Có phải khai báo **ports: "5432:5432"** cho database không? Đáp án: **không**; quan trọng là database lắng nghe interface mạng thích hợp và web có network/hostname đúng.
+**Exercise 5 — No `ports` Needed.** Services **web** and **database** share a network; `web` needs **database:5432**, and `database` needs no host access. Must you declare **ports: "5432:5432"** on `database`? Answer: **no**; what matters is that `database` listens on an appropriate network interface and `web` has the right network/hostname.
 
-**Bài 6 — Tự kiểm chứng bản sửa.** Trong lab, đổi **BIND_HOST** của service loopback sang **0.0.0.0**, chạy **docker compose up -d loopback**. Chụp/ghi lại bằng chứng: log startup, kết quả **curl 127.0.0.1:8081**, kết quả **docker compose exec client** gọi **loopback:8000**, và trạng thái **docker compose ps**.
+**Exercise 6 — Self-Verify the Fix.** In the lab, change `BIND_HOST` of `loopback` to **0.0.0.0** and run **docker compose up -d loopback**. Capture/record evidence: startup logs, **curl 127.0.0.1:8081** output, **docker compose exec client** calling **loopback:8000**, and **docker compose ps** status.
 
-**Bài 7 — Phân biệt mức phơi bày.** So sánh hai mapping host **127.0.0.1:8080:8000** và **0.0.0.0:8080:8000** khi server trong container đã bind đúng. Hãy nêu rủi ro của mapping thứ hai, và vì sao việc chọn **0.0.0.0** trong container không tự động yêu cầu mapping thứ hai.
+**Exercise 7 — Distinguish Exposure Levels.** Compare host mappings **127.0.0.1:8080:8000** and **0.0.0.0:8080:8000** when the in-container server binds properly. State the risk of the second mapping and why choosing **0.0.0.0** inside the container does not automatically require the second mapping.
 
-### 19. Checklist kiểm tra trước khi kết thúc
+### 19. Pre-Completion Checklist
 
-- [ ] Tôi biết **localhost trong container** khác **localhost trên host**.
-- [ ] Tôi phân biệt được server bind **127.0.0.1** với **0.0.0.0** trong network namespace container.
-- [ ] Tôi biết đọc **HOST_IP:HOST_PORT:CONTAINER_PORT** và không nhầm HOST_IP với BIND_HOST của ứng dụng.
-- [ ] Tôi chứng minh được API bind loopback truy cập được từ chính container nhưng không qua tên service trên network.
-- [ ] Tôi chứng minh được API bind 0.0.0.0 truy cập được từ peer và từ published host port phù hợp.
-- [ ] Tôi hiểu vì sao **healthcheck localhost** có thể báo healthy dù đường truy cập thật thất bại.
-- [ ] Tôi biết **ports**, **expose** và Dockerfile **EXPOSE** không thay đổi server listener.
-- [ ] Tôi không publish database/cache không cần thiết và không tự mở cổng host ra mọi interface để thử sửa lỗi.
-- [ ] Tôi biết dùng **config**, **ps**, **logs**, DNS và TCP tests theo thứ tự chẩn đoán.
-- [ ] Tôi biết đổi **environment** có thể cần recreate container; **restart** không tự cập nhật cấu hình đã thay.
-- [ ] Tôi đã cân nhắc IPv4/IPv6, network mode và đặc thù Docker Desktop/WSL khi kết quả khác lab.
-- [ ] Tôi phân biệt lỗi truy cập với lỗi dữ liệu volume, secrets hay dependency.
+- [ ] I know **localhost inside a container** differs from **localhost on the host**.
+- [ ] I can distinguish a server binding **127.0.0.1** vs. **0.0.0.0** inside a container's network namespace.
+- [ ] I can read **HOST_IP:HOST_PORT:CONTAINER_PORT** and do not confuse `HOST_IP` with the app's `BIND_HOST`.
+- [ ] I have proved an API bound to loopback is reachable from the container itself yet unreachable by service name over the network.
+- [ ] I have proved an API bound to `0.0.0.0` is reachable from peers and from the appropriate published host port.
+- [ ] I understand why a **localhost healthcheck** can report healthy even when real access paths fail.
+- [ ] I know **ports**, **expose**, and Dockerfile **EXPOSE** do not change the server listener.
+- [ ] I do not publish databases/caches unnecessarily and do not blindly widen host ports to all interfaces while troubleshooting.
+- [ ] I know how to use **config**, **ps**, **logs**, DNS, and TCP tests in diagnostic order.
+- [ ] I know changing **environment** may require recreating the container; **restart** does not apply updated configuration.
+- [ ] I have accounted for IPv4/IPv6, network modes, and Docker Desktop/WSL specifics when results differ from the lab.
+- [ ] I distinguish access errors from volume data, secret, or dependency errors.
 
-Khi hoàn thành thí nghiệm, kết thúc project:
+Once finished with the experiment, tear down the project:
 
 ~~~bash
 docker compose down
 ~~~
 
-Bài lab không sử dụng named volume. Với những project khác chứa dữ liệu bền vững, **docker compose down** mặc định giữ named volume; **không dùng down -v** chỉ để sửa hoặc kiểm thử lỗi địa chỉ bind, vì có thể xóa dữ liệu cần giữ.
+This lab uses no named volumes. In other projects holding persistent data, **docker compose down** preserves named volumes by default; **never run `down -v`** just to fix or test a bind address error, as it can erase data that must be kept.
 
-**Kết quả mong đợi:** Bạn có thể xác định nhanh một service đang lắng nghe ở đâu, hiểu vì sao port đã publish chưa đủ để client kết nối, và chọn tổ hợp đúng giữa **ứng dụng bind 0.0.0.0 trong container** với **cổng host được publish có giới hạn**. Kỹ năng này giúp xây dựng stack Compose nhiều service dễ kết nối, kiểm thử được, tránh phơi bày cổng không cần thiết và giảm thời gian xử lý sự cố truy cập.
+**Expected outcome:** You can quickly determine where a service is listening, understand why a published port alone is not enough for clients to connect, and choose the right combination of **application binding `0.0.0.0` inside the container** with **restricted host port publishing**. This skill helps build multi-service Compose stacks that are easy to wire, testable, free of unnecessary port exposure, and faster to troubleshoot.

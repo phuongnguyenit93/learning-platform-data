@@ -1,96 +1,96 @@
-# Tách cấu hình tính toán khỏi dữ liệu cần lưu giữ lâu dài
+# Separating Compute Configuration from Persistent Data
 
-**Chương: Máy chủ và lưu trữ**
+**Chapter: Compute and Storage**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Khi thiết kế hạ tầng, máy chủ hoặc workload tính toán thường có vòng đời ngắn hơn dữ liệu mà nó xử lý. Một virtual machine có thể được thay thế khi nâng cấp image, đổi instance type hoặc phục hồi sự cố, trong khi database, file upload và dữ liệu nghiệp vụ phải được giữ lại qua nhiều lần thay đổi compute.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners practice managing infrastructure with Terraform and HCL, from providers, resources, and modules to the plan/apply workflow and dependency graph. When designing infrastructure, servers or compute workloads typically have shorter lifecycles than the data they process. A virtual machine may be replaced during image upgrades, instance type changes, or incident recovery, whereas databases, uploaded files, and business data must persist across multiple compute changes.
 
-Nếu cấu hình compute và dữ liệu lâu dài bị gắn chặt vào cùng một vòng đời, một thao tác thay thế hoặc destroy có thể gây mất dữ liệu ngoài ý muốn. Terraform quản lý resource theo state và dependency graph; vì vậy, người thiết kế cần biểu diễn rõ tài nguyên nào có thể tái tạo, tài nguyên nào cần giữ lại, và quan hệ nào chỉ tồn tại trong thời gian workload đang chạy.
+If compute configuration and persistent data are tightly coupled to the same lifecycle, a replacement or destroy operation can cause unintended data loss. Terraform manages resources via state and the dependency graph; therefore, designers must clearly express which resources can be recreated, which must be preserved, and which relationships only exist while a workload is running.
 
-Bài học này trình bày cách tách compute khỏi persistent data bằng Terraform, phân biệt resource và state boundary, quản lý volume attachment, filesystem mount, backup và encryption, đồng thời thiết kế module, dependency và quy trình thay thế compute an toàn.
+This lesson presents how to separate compute from persistent data in Terraform, distinguish resource and state boundaries, manage volume attachments, filesystem mounts, backups, and encryption, and design modules, dependencies, and safe compute replacement procedures.
 
-## 1. Phân biệt compute và persistent data
+## 1. Distinguishing Compute and Persistent Data
 
-**Compute** là tài nguyên cung cấp năng lực xử lý: virtual machine, instance, node, container host hoặc nhóm máy chạy ứng dụng. Compute thường có thể được tạo lại từ image, cấu hình và artifact đã kiểm soát.
+**Compute** refers to resources providing processing capacity: virtual machines, instances, nodes, container hosts, or machine groups running applications. Compute can usually be recreated from controlled images, configuration, and artifacts.
 
-**Persistent data** là dữ liệu cần tồn tại sau khi compute bị dừng, thay thế hoặc tạo lại. Ví dụ:
+**Persistent data** is data that must survive after compute is stopped, replaced, or recreated. Examples:
 
-- Database files và transaction logs.
-- File người dùng tải lên.
-- Dữ liệu ứng dụng và hồ sơ nghiệp vụ.
-- Queue hoặc event data cần được giữ qua lần triển khai.
-- Nội dung cần phục hồi sau sự cố.
+- Database files and transaction logs.
+- User-uploaded files.
+- Application data and business records.
+- Queues or event data that must persist across deployments.
+- Content needed for disaster recovery.
 
-Một số tài nguyên nằm giữa hai nhóm. Boot disk có thể chứa hệ điều hành và cấu hình tạm thời; data disk chứa dữ liệu cần giữ. Một managed database có compute và storage được cung cấp như một dịch vụ thống nhất, nhưng dữ liệu vẫn có yêu cầu retention, backup và recovery riêng.
+Some resources sit between the two categories. A boot disk may hold the OS and temporary configuration; a data disk holds data to retain. A managed database provisions compute and storage as a unified service, yet the data still has independent retention, backup, and recovery requirements.
 
-| Thành phần | Vai trò | Vòng đời thường gặp |
+| Component | Role | Typical Lifecycle |
 |---|---|---|
-| VM/compute instance | Chạy hệ điều hành và ứng dụng | Có thể thay thế khi deploy hoặc scale |
-| Boot volume | Chứa hệ điều hành | Thường gắn với instance |
-| Data volume | Chứa dữ liệu ứng dụng | Tồn tại qua nhiều instance |
-| Object storage | Lưu file, backup và artifact | Độc lập với compute |
-| Managed database | Cung cấp database service và storage | Dữ liệu có vòng đời riêng, cần backup/retention |
-| Volume attachment | Kết nối volume với compute | Thay đổi khi instance được thay thế |
-| Filesystem mount | Làm dữ liệu volume khả dụng trong OS | Cần cấu hình lại trên compute mới |
+| VM/compute instance | Runs OS and application | Can be replaced during deploys or scaling |
+| Boot volume | Holds the operating system | Usually tied to the instance |
+| Data volume | Holds application data | Persists across multiple instances |
+| Object storage | Stores files, backups, and artifacts | Independent of compute |
+| Managed database | Provides database service and storage | Data has an independent lifecycle requiring backup/retention |
+| Volume attachment | Connects volume to compute | Changes when an instance is replaced |
+| Filesystem mount | Makes volume data available in OS | Must be reconfigured on new compute |
 
-Nguyên tắc thiết kế là có thể thay compute mà không xóa dữ liệu cần giữ, và có thể quản lý dữ liệu mà không phải tạo lại toàn bộ compute stack.
+The design principle is to allow replacing compute without deleting data that must be kept, and managing data without having to recreate the entire compute stack.
 
-## 2. Vì sao phải tách vòng đời?
+## 2. Why Separate Lifecycles?
 
-Giả sử một ứng dụng chạy trên một EC2 instance và ghi file nghiệp vụ vào ổ đĩa cục bộ. Khi instance bị thay thế để cập nhật AMI, dữ liệu có thể mất nếu ổ đĩa bị xóa cùng instance hoặc chỉ tồn tại trên instance store.
+Suppose an application runs on an EC2 instance and writes business files to a local disk. When the instance is replaced to update the AMI, data can be lost if the disk is deleted with the instance or resides only on an instance store.
 
-Khi tách data volume:
+When separating the data volume:
 
-1. Terraform quản lý EC2 instance như compute có thể thay thế.
-2. Terraform quản lý EBS volume như persistent data.
-3. Terraform quản lý attachment kết nối volume với instance.
-4. Cấu hình hệ điều hành mount volume theo UUID hoặc filesystem label.
-5. Backup/snapshot bảo vệ dữ liệu độc lập với instance.
+1. Terraform manages the EC2 instance as replaceable compute.
+2. Terraform manages the EBS volume as persistent data.
+3. Terraform manages the attachment connecting the volume to the instance.
+4. OS configuration mounts the volume by UUID or filesystem label.
+5. Backups/snapshots protect data independently of the instance.
 
-Khi instance cần thay thế, volume có thể được detach khỏi instance cũ và attach vào instance mới theo quy trình. Dữ liệu tiếp tục tồn tại trên volume trong khi compute được tạo lại.
+When the instance needs replacement, the volume can be detached from the old instance and attached to the new instance following a procedure. Data continues to reside on the volume while compute is rebuilt.
 
-Tách vòng đời không có nghĩa mọi thao tác đều không gián đoạn. Một volume thường chỉ có thể được attach theo giới hạn của loại volume và dịch vụ. Ứng dụng cần được dừng hoặc chuyển sang chế độ an toàn trước khi detach, và phải kiểm tra filesystem consistency trước khi mount ở máy mới.
+Separating lifecycles does not mean every operation is non-disruptive. A volume typically can only be attached within the limits of its volume type and service. The application must be stopped or placed into a safe mode before detaching, and filesystem consistency must be checked before mounting on a new machine.
 
-## 3. Stateless và stateful workload
+## 3. Stateless and Stateful Workloads
 
-Một workload **stateless** không lưu trạng thái nghiệp vụ duy nhất trên compute instance. Nếu instance bị thay thế, workload có thể khởi động lại và lấy dữ liệu từ dịch vụ bên ngoài.
+A **stateless** workload stores no unique business state on the compute instance. If the instance is replaced, the workload can restart and fetch data from external services.
 
-Ví dụ:
+Examples:
 
-- Web server phục vụ nội dung tĩnh từ object storage.
-- API server lưu session ở cache hoặc database dùng chung.
-- Worker xử lý message từ queue bền vững.
-- Container được triển khai từ image bất biến và không lưu file nghiệp vụ trên writable layer.
+- Web servers serving static content from object storage.
+- API servers storing sessions in a shared cache or database.
+- Workers processing messages from a durable queue.
+- Containers deployed from immutable images without storing business files in the writable layer.
 
-Một workload **stateful** cần giữ dữ liệu qua restart, reschedule hoặc thay thế compute.
+A **stateful** workload needs to preserve data across restarts, reschedules, or compute replacement.
 
-Ví dụ:
+Examples:
 
-- Database tự quản lý trên VM.
-- Hệ thống lưu file trên block volume.
-- Workload xử lý dữ liệu cục bộ trước khi đồng bộ.
-- Stateful service cần volume identity ổn định.
+- Self-managed databases on VMs.
+- Systems storing files on block volumes.
+- Workloads processing data locally before syncing.
+- Stateful services requiring stable volume identity.
 
-Stateless compute dễ scale và replace hơn vì dữ liệu không phụ thuộc vào instance cụ thể. Với stateful workload, phải thiết kế storage identity, backup, attachment, replication và recovery rõ ràng.
+Stateless compute is easier to scale and replace because data does not depend on a specific instance. For stateful workloads, storage identity, backups, attachments, replication, and recovery must be explicitly designed.
 
-## 4. Chọn loại storage theo cách truy cập dữ liệu
+## 4. Choosing Storage Type Based on Data Access Patterns
 
-Không phải mọi dữ liệu lâu dài đều nên đặt trên block volume.
+Not all persistent data belongs on block volumes.
 
-| Loại storage | Cách truy cập | Trường hợp phù hợp |
+| Storage Type | Access Method | Suitable Use Cases |
 |---|---|---|
-| Block storage | Thiết bị block gắn với VM hoặc node | Database tự quản lý, filesystem, ứng dụng cần disk semantics |
-| File storage | Filesystem chia sẻ qua network | Nhiều compute cần truy cập cùng file tree |
-| Object storage | API/object key | Upload, media, backup, log, artifact |
-| Managed database storage | Qua database endpoint/protocol | Dữ liệu quan hệ hoặc NoSQL cần dịch vụ quản lý |
-| Ephemeral/local instance storage | Gắn với vòng đời host | Cache, scratch data, dữ liệu có thể tái tạo |
+| Block storage | Block device attached to VM or node | Self-managed databases, filesystems, apps needing disk semantics |
+| File storage | Filesystem shared over network | Multiple compute nodes accessing the same file tree |
+| Object storage | API/object key | Uploads, media, backups, logs, artifacts |
+| Managed database storage | Via database endpoint/protocol | Relational or NoSQL data needing a managed service |
+| Ephemeral/local instance storage | Tied to host lifecycle | Cache, scratch data, regenerable data |
 
-Chọn storage dựa trên access pattern, độ bền, latency, throughput, concurrency, retention, chi phí và khả năng phục hồi. Không dùng block volume chỉ vì compute có một ổ đĩa; object hoặc managed service có thể phù hợp hơn.
+Choose storage based on access pattern, durability, latency, throughput, concurrency, retention, cost, and recoverability. Do not use a block volume simply because compute has a disk; object storage or a managed service may fit better.
 
-## 5. Tách resource trong Terraform
+## 5. Separating Resources in Terraform
 
-Trong Terraform, mỗi resource block đại diện cho một đối tượng được provider quản lý. Có thể quản lý compute, volume và attachment bằng các resource riêng.
+In Terraform, each resource block represents a provider-managed object. Compute, volumes, and attachments can be managed as separate resources.
 
-Ví dụ AWS:
+AWS example:
 
 ~~~hcl
 resource "aws_instance" "application" {
@@ -125,29 +125,29 @@ resource "aws_volume_attachment" "application_data" {
 }
 ~~~
 
-Ở đây, instance và EBS volume là hai resource độc lập. Attachment tham chiếu ID của cả hai nên Terraform tự suy ra dependency. Thay instance có thể làm attachment thay đổi, nhưng volume không cần bị thay thế chỉ vì compute thay đổi.
+Here, the instance and the EBS volume are two independent resources. The attachment references IDs of both, so Terraform infers the dependencies automatically. Replacing the instance can cause the attachment to change, while the volume does not need to be replaced simply because compute changed.
 
-Ví dụ cần được điều chỉnh theo provider version, Availability Zone, hệ điều hành và yêu cầu của workload. EBS volume phải nằm trong Availability Zone tương thích với instance được attach.
+Examples must be adjusted for provider version, Availability Zone, operating system, and workload requirements. The EBS volume must be in an Availability Zone compatible with the instance it attaches to.
 
-## 6. Attachment có vòng đời riêng
+## 6. Attachments Have Their Own Lifecycle
 
-Attachment là quan hệ giữa compute và volume. Nó không phải bản thân dữ liệu.
+An attachment is a relationship between compute and a volume. It is not the data itself.
 
-Khi thay instance:
+When replacing an instance:
 
-- Instance cũ có thể bị destroy hoặc stop theo plan.
-- Attachment cũ cần được detach.
-- Instance mới được tạo.
-- Volume được attach vào instance mới.
-- Guest OS nhận diện block device và mount filesystem.
+- The old instance may be destroyed or stopped per the plan.
+- The old attachment must be detached.
+- The new instance is created.
+- The volume is attached to the new instance.
+- The guest OS detects the block device and mounts the filesystem.
 
-Thứ tự cụ thể phụ thuộc dependency graph, provider behavior và các lifecycle rules. Với một volume chỉ hỗ trợ attach vào một instance tại một thời điểm, không thể giả định Terraform luôn attach vào instance mới trước khi detach instance cũ.
+Exact ordering depends on the dependency graph, provider behavior, and lifecycle rules. For a volume that only supports attaching to one instance at a time, you cannot assume Terraform will always attach to the new instance before detaching from the old instance.
 
-Nếu workload cần chuyển đổi không gián đoạn, cần thiết kế cơ chế replication, shared storage, database failover hoặc blue/green data handoff phù hợp. Một EBS volume thông thường không tự trở thành shared filesystem khi attach.
+If a workload requires zero-disruption cutover, design appropriate replication, shared storage, database failover, or blue/green data handoff mechanisms. A standard EBS volume does not automatically become a shared filesystem when attached.
 
-## 7. Bảo vệ volume khỏi destroy ngoài ý muốn
+## 7. Protecting Volumes from Accidental Destruction
 
-Terraform lifecycle meta-argument prevent_destroy có thể chặn một plan cố gắng destroy resource trong khi cấu hình resource vẫn còn quy tắc này.
+The Terraform lifecycle meta-argument `prevent_destroy` can block a plan that attempts to destroy a resource while the rule remains present in that resource's configuration.
 
 ~~~hcl
 resource "aws_ebs_volume" "application_data" {
@@ -162,106 +162,106 @@ resource "aws_ebs_volume" "application_data" {
 }
 ~~~
 
-Nếu một thay đổi yêu cầu destroy volume, Terraform sẽ báo lỗi thay vì thực hiện thao tác đó. Đây là guardrail hữu ích cho dữ liệu quan trọng.
+If a change requires destroying the volume, Terraform errors instead of executing the operation. This is a useful guardrail for critical data.
 
-prevent_destroy không thay thế backup và không bảo vệ khỏi thao tác xóa ngoài Terraform. Nó cũng không phải khóa vĩnh viễn: nếu resource block bị xóa khỏi cấu hình, lifecycle rule đi cùng block đó không còn là biện pháp bảo vệ cho resource đã bị bỏ khỏi configuration. Vì vậy, cần review plan, quyền cloud và quy trình state/resource retirement.
+`prevent_destroy` does not replace backups and does not protect against deletion outside Terraform. Nor is it a permanent lock: if the resource block is removed from configuration, the lifecycle rule attached to that block is no longer present as protection for the removed resource. Therefore, plan reviews, cloud permissions, and state/resource retirement procedures are required.
 
-Không thêm prevent_destroy một cách máy móc cho mọi resource. Nó có thể làm cản trở thay đổi hợp lệ và yêu cầu quy trình tháo bảo vệ có kiểm soát khi cần decommission.
+Do not blindly add `prevent_destroy` to every resource. It can hinder legitimate changes and requires a controlled process to remove protection when decommissioning.
 
-## 8. Phân biệt delete-on-termination và volume riêng
+## 8. Distinguishing Delete-on-Termination and Separate Volumes
 
-Một số compute service có boot disk được tạo cùng instance. Khi instance bị terminate, boot disk có thể bị xóa theo thuộc tính delete-on-termination.
+Some compute services create a boot disk alongside the instance. When the instance is terminated, the boot disk may be deleted according to the `delete-on-termination` attribute.
 
-Với AWS EC2, root block device thường có hành vi xóa cùng instance theo cấu hình mặc định của dịch vụ/provider. Có thể cấu hình thuộc tính phù hợp để giữ root volume, nhưng việc quản lý dữ liệu nghiệp vụ trên root disk thường làm ranh giới vòng đời khó hiểu.
+With AWS EC2, the root block device typically defaults to being deleted with the instance per service/provider defaults. You can configure the attribute to retain the root volume, but managing business data on the root disk often obscures lifecycle boundaries.
 
-Với dữ liệu cần giữ lâu dài, một volume riêng được quản lý bằng resource riêng thường tạo ranh giới rõ hơn:
+For data that must be retained long-term, a separate volume managed as a separate resource usually provides clearer boundaries:
 
-- Compute có thể thay thế.
-- Data volume có thể giữ nguyên.
-- Attachment có thể được tạo lại.
-- Backup và snapshot có thể được quản lý riêng.
+- Compute can be replaced.
+- The data volume can remain intact.
+- The attachment can be recreated.
+- Backups and snapshots can be managed independently.
 
-Không coi việc đặt delete_on_termination=false là đủ để có chiến lược persistent data. Vẫn cần kiểm soát volume identity, encryption, backup, retention, restore và quyền truy cập.
+Do not treat setting `delete_on_termination=false` as a complete persistent data strategy. Volume identity, encryption, backups, retention, restore, and access control still must be managed.
 
-## 9. Không lưu dữ liệu duy nhất trên ephemeral disk
+## 9. Never Store Sole Data Copies on Ephemeral Disks
 
-Ephemeral disk hoặc instance store thường gắn với vòng đời host. Nó phù hợp với dữ liệu có thể tái tạo:
+Ephemeral disks or instance stores are typically tied to the host lifecycle. They suit regenerable data:
 
-- Cache.
+- Caches.
 - Temporary files.
-- Scratch space cho batch job.
+- Scratch space for batch jobs.
 - Intermediate artifacts.
-- Local buffer có thể phục hồi từ nguồn khác.
+- Local buffers recoverable from another source.
 
-Không lưu dữ liệu duy nhất cần giữ lâu dài trên ephemeral storage nếu chưa có replication hoặc cơ chế đồng bộ độc lập. Khi instance bị stop, terminate, reschedule hoặc gặp lỗi host, dữ liệu có thể không còn khả dụng.
+Do not store sole copies of long-lived data on ephemeral storage without independent replication or synchronization. When an instance is stopped, terminated, rescheduled, or suffers host failure, the data may no longer be available.
 
-Với container, writable layer của container cũng không nên được xem là nơi lưu dữ liệu nghiệp vụ lâu dài. Hãy dùng volume, file/object storage hoặc managed data service theo kiến trúc.
+For containers, the container writable layer should likewise not be treated as a place for long-lived business data. Use volumes, file/object storage, or managed data services per architecture.
 
-## 10. Tách filesystem mount khỏi resource attachment
+## 10. Separating Filesystem Mounts from Resource Attachments
 
-Terraform có thể tạo volume và attachment, nhưng việc mount filesystem thường cần cấu hình trong guest OS bằng cloud-init, configuration management hoặc bootstrap script.
+Terraform can create volumes and attachments, but mounting filesystems usually requires guest OS configuration via cloud-init, configuration management, or bootstrap scripts.
 
-Quy trình ở mức hệ điều hành:
+OS-level steps:
 
-1. Phát hiện block device mới.
-2. Xác định volume bằng UUID, filesystem label hoặc metadata đáng tin cậy.
-3. Kiểm tra filesystem đã tồn tại hay chưa.
-4. Chỉ tạo filesystem khi volume thực sự mới và chưa được format.
-5. Tạo mount point.
-6. Cấu hình mount bền vững qua reboot bằng UUID hoặc label.
-7. Kiểm tra quyền sở hữu và permission của thư mục.
-8. Khởi động ứng dụng sau khi mount đã sẵn sàng.
+1. Detect the new block device.
+2. Identify the volume by UUID, filesystem label, or reliable metadata.
+3. Check whether a filesystem already exists.
+4. Format a filesystem only when the volume is genuinely new and unformatted.
+5. Create the mount point.
+6. Configure persistent mounting across reboots using UUID or label.
+7. Verify directory ownership and permissions.
+8. Start the application after the mount is ready.
 
-Không chạy lệnh format mỗi lần instance khởi động. Format một volume đang chứa dữ liệu sẽ phá hủy nội dung filesystem.
+Never run format commands on every instance boot. Formatting a volume that already contains data will destroy the filesystem contents.
 
-Một ví dụ fstab minh họa:
+An illustrative fstab example:
 
 ~~~text
 UUID=1111-2222  /srv/application-data  xfs  defaults,nofail  0  2
 ~~~
 
-UUID ở trên chỉ là giá trị minh họa. Trong thực tế phải lấy UUID từ filesystem đã được xác minh. Tùy workload, cần cân nhắc mount options, fsck behavior, timeout và điều kiện khởi động ứng dụng.
+The UUID above is illustrative only. In practice, obtain the UUID from the verified filesystem. Depending on the workload, consider mount options, fsck behavior, timeouts, and application startup dependencies.
 
-## 11. Bootstrap phải idempotent
+## 11. Bootstrap Must Be Idempotent
 
-Bootstrap script có thể được chạy lại khi instance được tạo mới hoặc khi configuration management hội tụ. Vì vậy, các thao tác storage phải idempotent.
+Bootstrap scripts may re-run when instances are recreated or when configuration management converges. Thus, storage operations must be idempotent.
 
-Một quy trình bootstrap tốt:
+A good bootstrap workflow:
 
-- Kiểm tra thiết bị đã tồn tại.
-- Kiểm tra filesystem signature trước khi format.
-- Chỉ format khi có bằng chứng volume là mới và việc format đã được cho phép.
-- Mount theo UUID/label.
-- Không xóa hoặc khởi tạo lại thư mục dữ liệu khi không cần.
-- Không ghi đè dữ liệu cũ bằng seed data mỗi lần deploy.
-- Chỉ khởi động ứng dụng khi mount đúng volume.
+- Check that the device exists.
+- Check for a filesystem signature before formatting.
+- Format only when there is evidence the volume is new and formatting is permitted.
+- Mount by UUID/label.
+- Do not delete or reinitialize data directories unnecessarily.
+- Do not overwrite existing data with seed data on every deployment.
+- Start the application only after the correct volume is mounted.
 
-Terraform user_data có thể được dùng để khởi tạo instance, nhưng thay đổi user_data có thể khiến instance bị replace hoặc chạy lại script tùy cấu hình/provider. Hãy thiết kế script an toàn khi chạy nhiều lần và kiểm soát rõ cơ chế rerun.
+Terraform `user_data` can initialize an instance, though changing `user_data` may trigger instance replacement or re-execution depending on configuration/provider. Design scripts to be safe across multiple runs and clearly control rerun behavior.
 
-## 12. Backup và snapshot độc lập với compute
+## 12. Backups and Snapshots Independent of Compute
 
-Persistent data vẫn có thể mất do lỗi operator, lỗi ứng dụng, ransomware, hỏng filesystem hoặc sự cố vùng. Một volume tồn tại lâu hơn VM không có nghĩa dữ liệu được bảo vệ đầy đủ.
+Persistent data can still be lost due to operator error, application bugs, ransomware, filesystem corruption, or zone outages. A volume outliving a VM does not mean the data is fully protected.
 
-Chiến lược bảo vệ dữ liệu nên xác định:
+A data protection strategy should specify:
 
-- Tần suất snapshot hoặc backup.
-- Retention theo loại dữ liệu.
-- Điểm khôi phục mục tiêu (RPO).
-- Thời gian khôi phục mục tiêu (RTO).
-- Mã hóa backup.
-- Quyền xóa và quyền restore.
-- Bản sao ở account/region khác nếu cần.
-- Kiểm tra restore định kỳ.
+- Snapshot or backup frequency.
+- Retention by data type.
+- Recovery Point Objective (RPO).
+- Recovery Time Objective (RTO).
+- Backup encryption.
+- Delete and restore permissions.
+- Copies in another account/region if required.
+- Periodic restore testing.
 
-Với AWS EBS, snapshot có thể tạo bản sao dữ liệu volume tại một thời điểm. Snapshot cần được quản lý lifecycle và retention riêng; không giữ vô hạn nếu không có yêu cầu.
+With AWS EBS, snapshots create point-in-time copies of volume data. Snapshots need their own lifecycle and retention management; do not retain indefinitely without a requirement.
 
-Backup phải được kiểm tra bằng restore test. Một snapshot thành công chỉ chứng minh thao tác snapshot hoàn tất, không chứng minh ứng dụng có thể phục hồi và chạy đúng.
+Backups must be verified via restore tests. A successful snapshot only proves the snapshot job completed, not that the application can recover and run properly.
 
-## 13. Encryption và quản lý khóa
+## 13. Encryption and Key Management
 
-Data volume và backup thường cần encryption at rest. Khi dùng AWS EBS, có thể bật encryption và chọn KMS key theo yêu cầu tổ chức.
+Data volumes and backups typically require encryption at rest. When using AWS EBS, enable encryption and choose a KMS key per organizational policy.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 resource "aws_ebs_volume" "application_data" {
@@ -278,33 +278,33 @@ resource "aws_ebs_volume" "application_data" {
 }
 ~~~
 
-KMS key có vòng đời và policy riêng. Nếu key bị disable, schedule deletion hoặc quyền decrypt bị thu hồi, volume/snapshot có thể không phục hồi được theo cách mong muốn.
+KMS keys have their own lifecycle and policies. If a key is disabled, scheduled for deletion, or decrypt permissions are revoked, volumes/snapshots may not be recoverable as expected.
 
-Hãy quản lý key ownership, rotation, grants, recovery và deletion protection theo chính sách. Không hardcode key material hoặc credential vào HCL.
+Manage key ownership, rotation, grants, recovery, and deletion protection according to policy. Do not hardcode key material or credentials into HCL.
 
-## 14. Tăng dung lượng và thay đổi compute độc lập
+## 14. Scaling Storage Capacity and Changing Compute Independently
 
-Compute và data volume có thể thay đổi theo nhịp khác nhau:
+Compute and data volumes can change on different cadences:
 
-- Tăng instance type không nhất thiết phải tạo volume mới.
-- Thay AMI có thể yêu cầu thay instance nhưng giữ data volume.
-- Tăng volume size thường có quy trình riêng và có thể cần mở rộng partition/filesystem trong guest OS.
-- Tăng IOPS hoặc throughput có thể là thay đổi thuộc tính volume, tùy loại storage.
-- Di chuyển volume sang Availability Zone khác thường cần snapshot và tạo volume mới ở zone đích.
+- Increasing instance type does not necessarily require creating a new volume.
+- Changing AMI may require replacing the instance while keeping the data volume.
+- Increasing volume size usually follows its own workflow and may require expanding partitions/filesystems inside the guest OS.
+- Increasing IOPS or throughput may be an in-place volume attribute change, depending on storage type.
+- Moving a volume to another Availability Zone typically requires snapshotting and creating a new volume in the target zone.
 
-Terraform chỉ quản lý phần hạ tầng mà provider mô hình hóa. Sau khi tăng dung lượng block device, filesystem trong OS có thể vẫn giữ kích thước cũ cho đến khi được mở rộng bằng công cụ phù hợp.
+Terraform only manages the infrastructure modeled by the provider. After increasing a block device's size, the OS filesystem may remain at the old size until expanded with appropriate tools.
 
-Plan cần được đọc để xác định thay đổi nào in-place, thay đổi nào replacement. Không suy luận rằng một thay đổi dung lượng luôn an toàn chỉ vì Terraform hiển thị update in-place.
+Plans must be read to determine which changes are in-place and which cause replacement. Do not infer that a capacity change is always safe just because Terraform displays an in-place update.
 
-## 15. Tách module compute và module storage
+## 15. Separating Compute Modules and Storage Modules
 
-Với hệ thống lớn, có thể tách module theo trách nhiệm:
+For larger systems, modules can be separated by responsibility:
 
-- Module storage tạo volume, encryption, tags, backup policy và outputs.
-- Module compute tạo instance, network, IAM và bootstrap.
-- Root module kết nối outputs của storage với inputs của compute.
+- Storage module creates volumes, encryption, tags, backup policies, and outputs.
+- Compute module creates instances, networking, IAM, and bootstrap.
+- Root module wires storage outputs to compute inputs.
 
-Ví dụ giao diện module:
+Example module interface:
 
 ~~~hcl
 module "application_storage" {
@@ -318,38 +318,38 @@ module "application_storage" {
 module "application_compute" {
   source = "./modules/compute"
 
-  ami_id       = var.ami_id
-  instance_type = var.instance_type
-  subnet_id     = var.subnet_id
+  ami_id         = var.ami_id
+  instance_type  = var.instance_type
+  subnet_id      = var.subnet_id
   data_volume_id = module.application_storage.volume_id
 }
 ~~~
 
-Root module điều phối dependency giữa hai module. Module storage không cần biết chi tiết image hoặc instance type; module compute không nên sở hữu policy retention của dữ liệu nếu trách nhiệm đó thuộc platform/data team.
+The root module orchestrates dependencies between the two modules. The storage module does not need to know image or instance type details; the compute module should not own data retention policies if that responsibility belongs to a platform/data team.
 
-Tên input/output cần thể hiện contract rõ. Tránh để module compute tự tạo một volume không thể quản lý độc lập nếu dữ liệu cần sống qua nhiều lần thay thế compute.
+Input/output names should reflect clear contracts. Avoid letting the compute module create a volume that cannot be managed independently if the data must survive multiple compute replacements.
 
-## 16. Module không đồng nghĩa với state riêng
+## 16. Modules Do Not Mean Separate State
 
-Một điểm cần phân biệt: module chỉ là ranh giới tổ chức và tái sử dụng cấu hình. Các module được gọi từ cùng một root module vẫn nằm trong cùng Terraform state.
+An important distinction: modules are only an organizational and reuse boundary for configuration. Modules called from the same root module still reside in the same Terraform state.
 
-Chia file thành compute.tf và storage.tf cũng không tạo state riêng. Tạo module con cũng không tự tách state.
+Splitting files into `compute.tf` and `storage.tf` also does not create separate states. Creating child modules does not automatically split state either.
 
-Muốn tách state, cần các root configuration/backend/workspace độc lập và quy trình giao tiếp giữa chúng. Khi đó:
+To split state, you need independent root configurations/backends/workspaces and a communication process between them. Then:
 
-- Storage state có thể sở hữu volume và backup policy.
-- Compute state có thể tham chiếu output của storage.
-- Quyền truy cập state cần được kiểm soát.
-- Thứ tự triển khai và decommission phải được xác định.
-- Việc chia sẻ output cần giới hạn dữ liệu được công bố.
+- Storage state can own volumes and backup policies.
+- Compute state can reference storage outputs.
+- State access permissions must be controlled.
+- Deployment and decommissioning order must be defined.
+- Shared outputs should limit what data is exposed.
 
-Tách state làm giảm phạm vi tác động của một số thay đổi nhưng tăng độ phức tạp vận hành, dependency và phối hợp. Không tách state chỉ vì muốn có nhiều folder.
+Splitting state reduces the blast radius of some changes but increases operational, dependency, and coordination complexity. Do not split state just to have multiple folders.
 
-## 17. Khi nào dùng remote state hoặc data source?
+## 17. When to Use Remote State or Data Sources
 
-Nếu storage và compute nằm trong hai root configuration khác nhau, compute có thể cần volume ID từ storage.
+If storage and compute live in two different root configurations, compute may need the volume ID from storage.
 
-Một cách là đọc output từ remote state:
+One approach is reading outputs from remote state:
 
 ~~~hcl
 data "terraform_remote_state" "storage" {
@@ -372,115 +372,115 @@ module "application_compute" {
 }
 ~~~
 
-Remote state có thể làm lộ nhiều thông tin trong state hơn một output riêng. Chỉ cấp quyền đọc state khi consumer thực sự cần và cân nhắc công bố thông tin qua API hoặc data store chuyên dụng với phạm vi nhỏ hơn.
+Remote state can expose more state information than a dedicated output. Grant state read access only to consumers that truly need it, and consider publishing information via a dedicated API or data store with narrower scope.
 
-Nếu storage được tạo bởi một hệ thống khác, có thể dùng data source của provider để tra cứu volume theo ID hoặc tag. Data source đọc tài nguyên có sẵn; nó không nhận ownership và không thay thế resource quản lý volume.
+If storage was created by another system, provider data sources can look up the volume by ID or tags. A data source reads an existing resource; it does not take ownership or replace the resource managing the volume.
 
-## 18. Tránh destroy data khi decommission compute
+## 18. Avoiding Data Destruction When Decommissioning Compute
 
-Khi decommission một ứng dụng, cần phân biệt:
+When decommissioning an application, distinguish:
 
-1. Dừng hoặc xóa compute.
-2. Detach volume.
-3. Giữ volume, snapshot hoặc chuyển giao cho owner khác.
-4. Xóa dữ liệu sau khi có phê duyệt và đáp ứng retention.
+1. Stopping or deleting compute.
+2. Detaching volumes.
+3. Retaining volumes, snapshots, or transferring to another owner.
+4. Deleting data after approval and retention fulfillment.
 
-Không gộp bốn bước thành một thao tác destroy không review.
+Do not bundle all four steps into a single unreviewed destroy operation.
 
-Một quy trình decommission an toàn:
+A safe decommissioning procedure:
 
-- Xác nhận owner dữ liệu và retention policy.
-- Dừng ghi dữ liệu hoặc đưa ứng dụng vào maintenance mode.
-- Tạo backup/snapshot và xác minh.
-- Detach volume theo quy trình.
-- Xác nhận dữ liệu có thể đọc/restore.
-- Xóa compute.
-- Chuyển volume sang state/owner phù hợp hoặc giữ lại theo policy.
-- Chỉ xóa volume khi có phê duyệt và bằng chứng retention đã hoàn tất.
+- Confirm data owner and retention policy.
+- Stop data writes or place the application into maintenance mode.
+- Create and verify backups/snapshots.
+- Detach volumes according to procedure.
+- Verify data is readable/restorable.
+- Delete compute.
+- Move volumes to the appropriate state/owner or retain per policy.
+- Delete volumes only with approval and proof that retention is complete.
 
-Nếu storage resource nằm trong state khác, compute team không nên có quyền destroy storage chỉ vì cần thay máy chủ.
+If storage resources reside in a separate state, the compute team should not hold permissions to destroy storage just because they need to replace servers.
 
-## 19. Lifecycle và create_before_destroy
+## 19. Lifecycle and `create_before_destroy`
 
-Terraform lifecycle meta-argument create_before_destroy có thể giúp giảm downtime khi thay resource bằng cách tạo resource mới trước khi xóa resource cũ, nếu provider và dịch vụ hỗ trợ.
+The Terraform lifecycle meta-argument `create_before_destroy` can reduce downtime during resource replacement by creating the new resource before deleting the old one, if supported by the provider and service.
 
-Tuy nhiên, không thể áp dụng máy móc cho compute gắn với một data volume duy nhất. Một volume có thể không cho phép attach đồng thời vào hai instance; việc tạo instance mới trước có thể không đồng nghĩa attachment có thể chuyển trước khi instance cũ được tháo.
+However, it cannot be blindly applied to compute attached to a single data volume. A volume may not allow simultaneous attachment to two instances; creating the new instance first may not mean the attachment can move before the old instance releases it.
 
-Hãy xem xét:
+Consider:
 
-- Resource có thể tồn tại song song không?
-- Tên hoặc địa chỉ IP có bị xung đột không?
-- Storage có hỗ trợ multi-attach và filesystem có hỗ trợ đồng thời không?
-- Ứng dụng có thể chạy đồng thời trên hai instance mà không ghi xung đột không?
-- Có cơ chế replication hoặc cutover không?
-- Provider có thể thực hiện thứ tự cần thiết không?
+- Can the resources coexist in parallel?
+- Do names or IP addresses conflict?
+- Does storage support multi-attach and does the filesystem support concurrency?
+- Can the application run simultaneously on two instances without conflicting writes?
+- Is there a replication or cutover mechanism?
+- Can the provider execute the required ordering?
 
-Với workload stateful, rolling replacement thường cần một quy trình cutover ở tầng ứng dụng hoặc database. Lifecycle rule chỉ điều khiển hành động Terraform; nó không thay thế thiết kế consistency của dữ liệu.
+For stateful workloads, rolling replacement usually requires a cutover procedure at the application or database layer. Lifecycle rules only control Terraform actions; they do not replace data consistency design.
 
-## 20. Shared storage và multi-attach
+## 20. Shared Storage and Multi-Attach
 
-Một số loại block storage hỗ trợ multi-attach trong điều kiện cụ thể, nhưng không nên suy ra rằng nhiều VM có thể mount một filesystem thông thường và ghi đồng thời an toàn.
+Some block storage types support multi-attach under specific conditions, but you should not assume multiple VMs can mount a standard filesystem and write concurrently safely.
 
-Nếu nhiều compute cần truy cập cùng dữ liệu, hãy đánh giá:
+If multiple compute nodes need access to the same data, evaluate:
 
-- Shared file storage như NFS hoặc managed file service.
-- Object storage qua API.
-- Database/service quản lý concurrency.
-- Cluster filesystem được hỗ trợ.
-- Block multi-attach với filesystem và ứng dụng có khả năng phối hợp.
+- Shared file storage such as NFS or a managed file service.
+- Object storage via API.
+- Databases/services managing concurrency.
+- Supported cluster filesystems.
+- Multi-attach block storage with a filesystem and application capable of coordination.
 
-Multi-attach có thể yêu cầu volume type, instance family, operating system và vùng hỗ trợ cụ thể. Cần xem tài liệu cloud/provider trước khi thiết kế.
+Multi-attach may require specific volume types, instance families, operating systems, and supported regions. Consult cloud/provider documentation before designing.
 
-## 21. Managed database là một ranh giới khác
+## 21. Managed Databases Are a Different Boundary
 
-Với managed database, compute engine và storage thường được cung cấp như một dịch vụ thống nhất. Terraform có thể quản lý một resource database instance/cluster, nhưng vẫn cần phân biệt:
+With managed databases, the compute engine and storage are typically provisioned as a unified service. Terraform can manage a database instance/cluster resource, while still distinguishing:
 
-- Database instance hoặc cluster configuration.
-- Allocated storage và autoscaling storage.
-- Backup retention và automated snapshots.
-- Final snapshot khi destroy.
+- Database instance or cluster configuration.
+- Allocated storage and storage autoscaling.
+- Backup retention and automated snapshots.
+- Final snapshot on destroy.
 - Encryption key.
 - Deletion protection.
-- Parameter group và maintenance window.
+- Parameter groups and maintenance windows.
 
-Ví dụ AWS RDS:
+AWS RDS example:
 
 ~~~hcl
 resource "aws_db_instance" "application" {
-  identifier              = "application-production"
-  engine                  = "postgres"
-  instance_class          = var.db_instance_class
-  allocated_storage       = 100
-  storage_encrypted       = true
-  backup_retention_period = 14
-  deletion_protection     = true
-  skip_final_snapshot     = false
+  identifier                = "application-production"
+  engine                    = "postgres"
+  instance_class            = var.db_instance_class
+  allocated_storage         = 100
+  storage_encrypted         = true
+  backup_retention_period   = 14
+  deletion_protection       = true
+  skip_final_snapshot       = false
   final_snapshot_identifier = "application-production-final"
 }
 ~~~
 
-Ví dụ cần bổ sung các thuộc tính bắt buộc theo engine, provider version và chính sách tổ chức. Deletion protection chặn một số thao tác xóa ở dịch vụ; final snapshot tạo điểm phục hồi khi decommission nếu được cấu hình và quyền cho phép.
+Examples require adding mandatory attributes per engine, provider version, and organizational policy. Deletion protection blocks certain deletion operations in the service; final snapshot creates a recovery point upon decommission if configured and permitted.
 
-Thay đổi DB instance class có thể không ảnh hưởng dữ liệu theo cùng cách với destroy database. Nhưng thay thế hoặc xóa database cần được xem xét riêng vì dữ liệu và compute của dịch vụ có thể có quan hệ lifecycle phức tạp.
+Changing DB instance class may not affect data the same way destroying a database does. However, replacing or deleting a database requires separate review because service data and compute can have complex lifecycle relationships.
 
-## 22. Backup không thay thế replication và availability
+## 22. Backups Do Not Replace Replication and Availability
 
-Backup giúp phục hồi dữ liệu tại một thời điểm; replication giúp duy trì bản sao hoặc khả năng phục vụ khi một thành phần lỗi. Hai cơ chế giải quyết mục tiêu khác nhau.
+Backups enable recovering data at a point in time; replication maintains copies or service continuity when a component fails. The two mechanisms solve different goals.
 
-| Cơ chế | Mục tiêu | Câu hỏi cần kiểm tra |
+| Mechanism | Goal | Questions to Check |
 |---|---|---|
-| Snapshot/backup | Phục hồi dữ liệu về thời điểm trước | Có restore test và retention phù hợp không? |
-| Replication | Duy trì bản sao hoặc khả năng chuyển đổi | Replica có nhất quán và failover được không? |
-| High availability | Giảm gián đoạn dịch vụ | Có health check, quorum và failover không? |
-| Archive | Giữ dữ liệu dài hạn với chi phí phù hợp | Có thể truy xuất trong thời gian yêu cầu không? |
+| Snapshot/backup | Recover data to an earlier point in time | Are restore tests and retention adequate? |
+| Replication | Maintain copies or failover capability | Are replicas consistent and capable of failover? |
+| High availability | Reduce service disruption | Are health checks, quorum, and failover in place? |
+| Archive | Long-term data retention at suitable cost | Can data be retrieved within required timeframe? |
 
-Một volume độc lập với VM vẫn có thể là single point of failure. Hãy xác định RPO/RTO và kiến trúc bảo vệ phù hợp với mức quan trọng của dữ liệu.
+A volume independent of a VM can still be a single point of failure. Determine RPO/RTO and a protection architecture matching data criticality.
 
-## 23. Quản lý ownership và tag cho compute/storage
+## 23. Managing Ownership and Tags for Compute/Storage
 
-Compute và storage có thể thuộc các team khác nhau hoặc có vòng đời khác nhau. Tag/label giúp nhận diện owner, workload và mục đích.
+Compute and storage may belong to different teams or have different lifecycles. Tags/labels help identify owners, workloads, and purpose.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 locals {
@@ -515,95 +515,95 @@ resource "aws_ebs_volume" "application_data" {
 }
 ~~~
 
-Tách owner tag có thể giúp nhóm vận hành biết ai phê duyệt resize, snapshot, retention hoặc xóa dữ liệu. Tag không thay thế IAM/RBAC, nhưng hỗ trợ inventory, cost allocation và quy trình ownership.
+Separating owner tags helps operations teams know who approves resizes, snapshots, retention, or data deletion. Tags do not replace IAM/RBAC, but support inventory, cost allocation, and ownership workflows.
 
-## 24. Lập kế hoạch thay compute mà giữ data
+## 24. Planning Compute Replacement While Preserving Data
 
-Một quy trình thay instance có data volume riêng:
+A workflow to replace an instance with a separate data volume:
 
-1. Review plan để xác định instance sẽ bị replace.
-2. Xác nhận volume resource không bị destroy hoặc replace.
-3. Kiểm tra attachment change và thứ tự detach/attach.
-4. Xác nhận backup gần nhất và khả năng restore.
-5. Dừng ứng dụng hoặc bảo đảm dữ liệu đã flush.
-6. Apply theo quy trình được duyệt.
-7. Xác minh instance mới nhận đúng volume.
-8. Mount filesystem theo UUID/label.
-9. Kiểm tra permission, filesystem health và dữ liệu.
-10. Khởi động ứng dụng và xác minh health.
+1. Review the plan to confirm the instance will be replaced.
+2. Confirm the volume resource will not be destroyed or replaced.
+3. Check attachment changes and detach/attach order.
+4. Confirm the latest backup and restore capability.
+5. Stop the application or ensure data is flushed.
+6. Apply following approved procedures.
+7. Verify the new instance receives the correct volume.
+8. Mount the filesystem by UUID/label.
+9. Verify permissions, filesystem health, and data.
+10. Start the application and verify health.
 
-Không chỉ dựa vào việc plan không hiển thị destroy volume. Cần kiểm tra resource address, volume ID, Availability Zone và attachment để chắc chắn đúng volume đang được giữ.
+Do not rely only on the plan not showing a volume destroy. Verify resource addresses, volume IDs, Availability Zones, and attachments to ensure the right volume is preserved.
 
-## 25. Di chuyển dữ liệu sang storage mới
+## 25. Migrating Data to New Storage
 
-Thay volume hoặc chuyển vùng có thể cần tạo volume mới từ snapshot, sao chép dữ liệu và chuyển ứng dụng sang đích mới.
+Replacing a volume or changing zones may require creating a new volume from a snapshot, copying data, and switching the application to the new target.
 
-Một kế hoạch migration nên xác định:
+A migration plan should specify:
 
-- Nguồn và đích.
-- Dung lượng, IOPS, throughput và encryption.
-- Phương thức copy/replication.
-- Thời gian đồng bộ cuối.
-- Cách dừng ghi và cutover.
-- Kiểm tra checksum hoặc tính toàn vẹn dữ liệu.
+- Source and destination.
+- Capacity, IOPS, throughput, and encryption.
+- Copy/replication method.
+- Final sync window.
+- Write freeze and cutover procedure.
+- Checksum or data integrity verification.
 - Rollback path.
-- Thời điểm retire nguồn cũ.
+- When to retire the old source.
 
-Không xóa volume nguồn ngay sau khi copy thành công. Giữ nguồn trong khoảng rollback đã được phê duyệt và chỉ decommission sau khi consumer xác nhận dữ liệu đích.
+Do not delete the source volume immediately after copying succeeds. Keep the source during an approved rollback window and decommission only after consumers confirm the target data.
 
-## 26. Những lỗi thường gặp
+## 26. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Lưu dữ liệu duy nhất trên boot/ephemeral disk | Mất dữ liệu khi instance bị thay thế | Dùng persistent storage độc lập |
-| Gộp compute và data vào cùng vòng đời | Destroy/replace compute có thể xóa dữ liệu | Tách resource và ownership |
-| Nghĩ module con có state riêng | Hiểu sai phạm vi destroy và quyền | Phân biệt module với root state |
-| Chỉ dùng prevent_destroy làm backup | Không có khả năng phục hồi khi dữ liệu hỏng | Có snapshot và restore test |
-| Format volume mỗi lần boot | Phá filesystem và dữ liệu | Kiểm tra signature, chỉ format volume mới |
-| Attach volume khác Availability Zone | API từ chối hoặc cần migration | Tạo volume trong zone tương thích |
-| Cho nhiều instance mount block filesystem cùng ghi | Corruption hoặc inconsistency | Dùng shared storage/cluster filesystem phù hợp |
-| Dùng create_before_destroy không kiểm tra attachment | Hai instance không thể dùng chung volume | Thiết kế detach/cutover rõ |
-| Tăng volume size nhưng không mở rộng filesystem | OS vẫn thấy dung lượng cũ | Mở rộng partition/filesystem theo hệ điều hành |
-| Xóa compute và volume cùng một lần | Mất dữ liệu nghiệp vụ | Decommission theo từng bước |
-| Không kiểm tra KMS key lifecycle | Snapshot/volume có thể không decrypt được | Quản lý key policy và recovery |
-| Tin snapshot mà chưa restore test | Không phát hiện backup không dùng được | Thử phục hồi định kỳ |
+| Storing sole data on boot/ephemeral disk | Data loss when instance is replaced | Use independent persistent storage |
+| Coupling compute and data in one lifecycle | Destroying/replacing compute may delete data | Separate resources and ownership |
+| Assuming child modules have separate state | Misunderstanding destroy blast radius and permissions | Distinguish modules from root states |
+| Using only prevent_destroy as backup | No recovery when data is corrupted | Use snapshots and restore testing |
+| Formatting volume on every boot | Destroys filesystem and data | Check signature; format only new volumes |
+| Attaching volume in different Availability Zone | API rejection or forced migration | Create volume in compatible zone |
+| Letting multiple instances mount and write to a block filesystem | Corruption or inconsistency | Use shared storage/cluster filesystem |
+| Using create_before_destroy without checking attachment | Two instances cannot share the volume | Design explicit detach/cutover |
+| Increasing volume size without resizing filesystem | OS still sees old capacity | Expand partition/filesystem per OS |
+| Deleting compute and volume together | Loss of business data | Decommission step by step |
+| Ignoring KMS key lifecycle | Snapshots/volumes may become undecryptable | Manage key policies and recovery |
+| Trusting snapshots without restore testing | Unusable backups go undetected | Test recovery periodically |
 
-## 27. Checklist thiết kế compute và persistent data
+## 27. Compute and Persistent Data Design Checklist
 
-- [ ] Đã phân loại workload stateless hay stateful.
-- [ ] Đã xác định dữ liệu nào cần tồn tại sau khi compute bị thay thế.
-- [ ] Storage phù hợp với access pattern và concurrency.
-- [ ] Compute và persistent data có resource ownership rõ.
-- [ ] Attachment có vòng đời riêng và dependency rõ ràng.
-- [ ] Volume nằm đúng Availability Zone/region.
-- [ ] Guest OS mount theo UUID hoặc filesystem label.
-- [ ] Bootstrap idempotent và không format dữ liệu đã tồn tại.
-- [ ] Encryption và KMS key lifecycle được quản lý.
-- [ ] Backup, retention, RPO/RTO và restore test đã xác định.
-- [ ] prevent_destroy hoặc deletion protection được dùng đúng phạm vi.
-- [ ] Plan replacement không destroy volume ngoài ý muốn.
-- [ ] Có quy trình detach, reattach và xác minh filesystem.
-- [ ] Shared access dùng storage/filesystem hỗ trợ concurrency.
-- [ ] State/module boundary phản ánh ownership và vòng đời thực tế.
+- [ ] Workload is classified as stateless or stateful.
+- [ ] Data that must survive compute replacement is identified.
+- [ ] Storage matches access patterns and concurrency requirements.
+- [ ] Compute and persistent data have clear resource ownership.
+- [ ] Attachments have separate lifecycles and explicit dependencies.
+- [ ] Volumes reside in the correct Availability Zone/region.
+- [ ] Guest OS mounts by UUID or filesystem label.
+- [ ] Bootstrap is idempotent and never formats existing data.
+- [ ] Encryption and KMS key lifecycle are managed.
+- [ ] Backups, retention, RPO/RTO, and restore tests are defined.
+- [ ] `prevent_destroy` or deletion protection is applied with proper scope.
+- [ ] Replacement plans do not unintentionally destroy volumes.
+- [ ] Procedures exist for detaching, reattaching, and verifying filesystems.
+- [ ] Shared access uses concurrency-capable storage/filesystems.
+- [ ] State/module boundaries reflect actual ownership and lifecycles.
 
-## 28. Checklist review plan khi thay compute
+## 28. Plan Review Checklist for Compute Replacement
 
-- [ ] Đúng workspace, backend và resource address.
-- [ ] Instance nào sẽ create/update/replace/destroy đã được xác định.
-- [ ] Data volume ID và volume resource không bị thay đổi ngoài ý muốn.
-- [ ] Attachment thay đổi theo thứ tự có thể thực hiện.
-- [ ] Có backup/snapshot phù hợp trước thao tác rủi ro.
-- [ ] Ứng dụng đã flush dữ liệu hoặc vào maintenance mode.
-- [ ] Instance mới có quyền và network cần thiết để attach volume.
-- [ ] Mount configuration dùng đúng UUID/label.
-- [ ] Không có script bootstrap format nhầm volume cũ.
-- [ ] Có kiểm tra filesystem, dữ liệu và ứng dụng sau cutover.
-- [ ] Có rollback plan và người chịu trách nhiệm.
+- [ ] Workspace, backend, and resource addresses are correct.
+- [ ] Which instances will create/update/replace/destroy is verified.
+- [ ] Data volume ID and volume resource are not unintentionally modified.
+- [ ] Attachment changes follow an executable order.
+- [ ] Appropriate backups/snapshots exist prior to risky operations.
+- [ ] Application has flushed data or entered maintenance mode.
+- [ ] New instance has necessary permissions and network connectivity to attach the volume.
+- [ ] Mount configuration uses the proper UUID/label.
+- [ ] No bootstrap script will accidentally format an existing volume.
+- [ ] Checks for filesystem, data, and application are scheduled post-cutover.
+- [ ] Rollback plan and responsible owner are defined.
 
-## 29. Kết luận
+## 29. Conclusion
 
-Tách cấu hình tính toán khỏi dữ liệu cần lưu giữ lâu dài giúp hệ thống có thể thay thế compute mà vẫn giữ dữ liệu qua các lần triển khai, nâng cấp và phục hồi. Trong Terraform, có thể biểu diễn compute, persistent volume và attachment thành các resource riêng, với dependency graph thể hiện đúng quan hệ giữa chúng.
+Separating compute configuration from persistent data allows systems to replace compute while preserving data across deployments, upgrades, and recoveries. In Terraform, compute, persistent volumes, and attachments can be modeled as distinct resources, with the dependency graph accurately reflecting their relationships.
 
-Một data volume độc lập với VM vẫn cần encryption, backup, retention, ownership và quy trình restore. Attachment và filesystem mount có vòng đời riêng; bootstrap phải idempotent và không được format dữ liệu đã tồn tại. Module con không tự tạo state riêng, vì vậy cần thiết kế root state boundary theo ownership và phạm vi tác động thực tế.
+A data volume independent of a VM still needs encryption, backups, retention, ownership, and restore procedures. Attachments and filesystem mounts have their own lifecycles; bootstrap scripts must be idempotent and never format existing data. Child modules do not create separate state automatically, so root state boundaries must be designed around actual ownership and blast radius.
 
-Trước khi thay compute hoặc decommission workload, hãy review plan, xác minh volume identity, backup, detach/attach order, mount và ứng dụng sau cutover. Khi ranh giới lifecycle được mô hình hóa rõ, Terraform có thể quản lý compute linh hoạt mà không đặt dữ liệu nghiệp vụ vào nguy cơ bị xóa cùng máy chủ.
+Before replacing compute or decommissioning workloads, review the plan, verify volume identity, backups, detach/attach order, mounts, and post-cutover application health. When lifecycle boundaries are modeled clearly, Terraform can manage compute flexibly without putting business data at risk of being deleted alongside the server.

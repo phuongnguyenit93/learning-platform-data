@@ -1,18 +1,18 @@
-# Tác động của kích thước thông điệp, persistence, TLS và giao dịch
+# Impact of Message Size, Persistence, TLS, and Transactions
 
-> **Chương:** Hiệu năng  
-> **Phạm vi:** Đo và lý giải hiệu năng Java/JMS khi dùng **Apache ActiveMQ Classic 6.x** hoặc **Apache Artemis 2.57.x** với queue bất đồng bộ. Bài tập trung đúng bốn biến: **kích thước message**, **persistent/non-persistent**, **TLS so với TCP thuần** và **giao dịch/commit theo batch**. Các ví dụ dùng JDK 17 và `jakarta.jms`; kết quả phải được đo trên broker, storage và mạng thực tế, không xem số liệu minh họa là benchmark đã chạy.
+> **Chapter:** Performance  
+> **Scope:** Measuring and explaining Java/JMS performance when using **Apache ActiveMQ Classic 6.x** or **Apache Artemis 2.57.x** with asynchronous queues. This lesson focuses strictly on four variables: **message size**, **persistent/non-persistent**, **TLS vs plain TCP**, and **transactions/batch commits**. Examples use JDK 17 and `jakarta.jms`; results must be measured on real brokers, storage, and networks—do not treat illustrative figures as executed benchmarks.
 
-## 1. Một phép đo nhanh có thể trả lời sai câu hỏi
+## 1. A Quick Measurement Can Answer the Wrong Question
 
-Một producer có thể báo `send()` đạt 50.000 message/giây trong khi broker mới chỉ nhận dữ liệu vào buffer, message chưa được flush xuống storage và consumer còn tồn hàng chục nghìn message. Một phép thử khác đạt 2.000 message/giây nhưng đã đợi xác nhận ghi bền vững mỗi lần gửi. So hai số này rồi kết luận một broker nhanh gấp 25 lần là **sai điều kiện đo**.
+A producer might report `send()` reaching 50,000 messages/second while the broker has only buffered data in memory, messages have not been flushed to storage, and tens of thousands of messages are piling up for the consumer. Another test achieves 2,000 messages/second but waits for durable write confirmation on every send. Comparing those two numbers and concluding one broker is 25x faster is **comparing under mismatched measurement conditions**.
 
-Trước khi benchmark phải trả lời rõ:
+Before benchmarking, clearly answer:
 
-1. **Đơn vị công việc:** một message chứa bao nhiêu byte payload, bao nhiêu header và được mã hóa thành JMS `BytesMessage`/`TextMessage`/`ObjectMessage`?
-2. **Điểm hoàn thành:** tính một lần gửi là thành công khi `send()` trả về, khi broker xác nhận, khi transaction `commit()` trả về, hay khi consumer hoàn tất nghiệp vụ?
-3. **Bảo đảm dữ liệu:** `DeliveryMode.PERSISTENT` hay `NON_PERSISTENT`, broker dùng journal/KahaDB/JDBC, có sync và volume bền vững không?
-4. **Tính tương đương của thí nghiệm:** TLS có thay mã hóa/handshake, giao dịch có thay số lần round trip và fsync, storage có chuyển sang paging/large-message path không?
+1. **Unit of work:** how many payload bytes and header bytes does a message contain, and is it encoded as a JMS `BytesMessage`/`TextMessage`/`ObjectMessage`?
+2. **Completion point:** is a send counted as successful when `send()` returns, when the broker acknowledges, when transaction `commit()` returns, or when the consumer finishes business processing?
+3. **Data guarantee:** `DeliveryMode.PERSISTENT` or `NON_PERSISTENT`, does the broker use journal/KahaDB/JDBC, with sync enabled and durable volumes?
+4. **Experimental equivalence:** does TLS change encryption/handshakes, do transactions change round-trip and fsync counts, and does storage switch to paging/large-message paths?
 
 ```text
 JMS producer             Network                Broker/store              Consumer
@@ -26,156 +26,156 @@ JMS producer             Network                Broker/store              Consum
    │                                                │◀──────────────────────┤
 ```
 
-**Phân biệt bốn chỉ số:**
+**Distinguish four metrics:**
 
-| Chỉ số | Định nghĩa hữu ích | Không đo được |
+| Metric | Useful Definition | What It Does Not Measure |
 |---|---|---|
-| `publishRate` (msg/s) | Số lời gọi gửi hoàn tất trong cửa sổ đo / giây | Không chứng minh đã xử lý hay ghi bền vững nếu send bất đồng bộ |
-| `payloadRate` (MiB/s) | Tổng byte **payload** / thời gian; `1 MiB = 1.048.576 B` | Không phải tổng byte trên wire/disk vì có headers, framing và TLS |
-| `send p99` (ms) | Phân vị 99% thời gian `send()`, trong cùng mode xác nhận | Với transaction, chưa bao gồm độ trễ `commit()` |
-| `commit p99` (ms) | Phân vị 99% thời gian commit của từng batch | Không phải latency của từng message từ sản xuất đến tiêu thụ |
-| `end-to-end p99` (ms) | Từ event tạo ra đến **side effect nghiệp vụ** thành công | Không suy được chỉ từ throughput producer |
+| `publishRate` (msg/s) | Completed send calls in measurement window / second | Does not prove processing or durable write if send is asynchronous |
+| `payloadRate` (MiB/s) | Total **payload** bytes / time; `1 MiB = 1,048,576 B` | Not total wire/disk bytes due to headers, framing, and TLS |
+| `send p99` (ms) | 99th percentile of `send()` duration under the same confirmation mode | With transactions, excludes `commit()` latency |
+| `commit p99` (ms) | 99th percentile of commit duration per batch | Not per-message latency from production to consumption |
+| `end-to-end p99` (ms) | From event creation to successful **business side effect** | Cannot be inferred from producer throughput alone |
 
-Điểm cốt lõi: **throughput cao hơn có thể đổi lấy latency, độ bền, bộ nhớ hoặc lượng công việc cần retry lớn hơn**. Khi báo cáo phải ghi cùng lúc chi phí và điều kiện bảo đảm dữ liệu.
+Key takeaway: **higher throughput may trade off latency, durability, memory, or a larger retry workload**. Reports must list both costs and data-guarantee conditions together.
 
-## 2. Kích thước message: đường cong không nhất thiết tuyến tính
+## 2. Message Size: The Curve Is Not Necessarily Linear
 
-Với cùng broker/network/producer, payload `256 B` và `256 KiB` không chỉ khác nhau ở số byte truyền. Message nào cũng có chi phí gần như cố định: khởi tạo đối tượng, JMS headers/properties, serialize/encode, bộ đệm, lock, dispatch, tracking/ACK. Khi payload lớn, chi phí copy bytes, TLS encryption, network và disk throughput dần chiếm ưu thế.
+With the same broker/network/producer, a `256 B` payload and a `256 KiB` payload do not differ only in bytes transferred. Every message has nearly fixed overhead: object allocation, JMS headers/properties, serialization/encoding, buffering, locks, dispatch, and tracking/ACK. With larger payloads, byte copying, TLS encryption, network, and disk throughput gradually dominate.
 
-| Dải payload để thử | Nút thắt có khả năng | Chỉ số nên quan sát |
+| Payload Range to Test | Likely Bottleneck | Metrics to Watch |
 |---|---|---|
-| 256 B – 1 KiB | Chi phí/message, gọi API, ACK/commit, scheduling | msg/s, CPU/messages, p99 `send` |
-| 4 – 64 KiB | Copy/encode, buffer, network, write batching | MiB/s, GC allocation, socket throughput |
+| 256 B – 1 KiB | Per-message overhead, API calls, ACK/commit, scheduling | msg/s, CPU/message, `send` p99 |
+| 4 – 64 KiB | Copy/encode, buffers, network, write batching | MiB/s, GC allocation, socket throughput |
 | 128 KiB – 1 MiB | Large-message path, disk/temp volume, paging, segmentation | p99, memory/RSS, disk throughput, page/large-message files |
-| Nhiều MiB | Fragmentation, streaming, TLS records, buffer pressure | Time-to-first-byte, copy count, heap, network throughput |
+| Multiple MiB | Fragmentation, streaming, TLS records, buffer pressure | Time-to-first-byte, copy count, heap, network throughput |
 
-Các dải là **bộ trường hợp đo đề xuất**, không phải ngưỡng bảo đảm cho mọi broker.
+These ranges are **suggested test cases**, not guaranteed thresholds for every broker.
 
-### 2.1. Artemis Core có đường xử lý large message riêng
+### 2.1. Artemis Core Has a Separate Large-Message Path
 
-Artemis Core client dùng tham số `minLargeMessageSize`; mặc định trong tài liệu 2.57.0 là **100 KiB (102.400 B)**. Message vượt ngưỡng được xử lý theo cơ chế **large message**, có thể chia fragment và lưu body tại thư mục `large-messages-directory` thay vì như một record nhỏ thông thường.
+The Artemis Core client uses the `minLargeMessageSize` parameter; the default in the 2.57.0 documentation is **100 KiB (102,400 B)**. Messages exceeding this threshold are handled via the **large message** mechanism, which may fragment and store the body in `large-messages-directory` rather than as an ordinary small record.
 
 ```text
-Payload 64 KiB  -> thường đi đường regular message
-Payload 256 KiB -> có thể đi đường large message/fragment
+Payload 64 KiB  -> typically takes the regular message path
+Payload 256 KiB -> may take the large message/fragment path
 ```
 
-Vì thế benchmark với `64 KiB` và `256 KiB` có thể vượt **ranh giới cơ chế**, không thể ngoại suy throughput bằng tỉ lệ kích thước. Ngưỡng áp dụng cho **kích thước được mã hóa**, không chỉ số byte của String trước khi chuyển sang JMS. Với `TextMessage`, encoding cũng ảnh hưởng; dùng `BytesMessage` nếu muốn kiểm soát số byte body chính xác.
+Thus benchmarks at `64 KiB` and `256 KiB` may cross a **mechanism boundary**, so throughput cannot be extrapolated proportionally by size. The threshold applies to the **encoded size**, not just the byte length of a String before converting to JMS. With `TextMessage`, encoding also affects size; use `BytesMessage` for exact control of body bytes.
 
-Ví dụ **client Artemis Core** giữ ngưỡng cố định giữa các lượt thử:
+Example **Artemis Core client** keeping the threshold fixed across runs:
 
 ```text
 tcp://broker.lab.example:61616?minLargeMessageSize=102400&compressLargeMessage=false
 ```
 
-`compressLargeMessage=false` giúp không vô tình biến một payload dễ nén thành một phép thử network/disk khác. Nếu mục tiêu là đánh giá tính năng nén, phải tạo **một ma trận riêng** với payload nén được và không nén được, cùng CPU usage và compression level.
+`compressLargeMessage=false` prevents a highly compressible payload from accidentally turning into a different network/disk test. If evaluating compression itself, create **a separate matrix** with compressible and incompressible payloads, plus CPU usage and compression level.
 
-**Không áp `minLargeMessageSize` của Artemis vào ActiveMQ Classic**: Classic có cơ chế KahaDB/cursor/pending message và giới hạn transport khác. Các tên tham số giống nhau ở các sản phẩm không có nghĩa cùng code path.
+**Do not apply Artemis `minLargeMessageSize` to ActiveMQ Classic**: Classic has different KahaDB/cursor/pending-message mechanisms and transport limits. Similar parameter names across products do not imply identical code paths.
 
-### 2.2. Cấu trúc payload và khả năng nén là biến độc lập
+### 2.2. Payload Structure and Compressibility Are Independent Variables
 
-Với hai message cùng `64 KiB`:
+For two `64 KiB` messages:
 
-- Payload toàn ký tự `'A'` nén cực tốt.
-- Payload byte giả ngẫu nhiên khó nén.
-- Một `ObjectMessage` có overhead Java serialization và phụ thuộc classpath; không tương đương `TextMessage` JSON cùng số trường.
+- A payload of all `'A'` characters compresses extremely well.
+- A pseudo-random byte payload compresses poorly.
+- An `ObjectMessage` incurs Java serialization overhead and classpath coupling; it is not equivalent to a JSON `TextMessage` with the same fields.
 
-Khi muốn đo **kích thước**, cố định loại message (`BytesMessage`), metadata, kiểu dữ liệu và trạng thái compression. Khi muốn so JSON với binary/Protobuf, cần một phép thử riêng và giữ **cùng nội dung nghiệp vụ**, không so một JSON 5 KB với binary chỉ chứa 200 B mà kết luận chỉ do codec.
+When measuring **size**, hold message type (`BytesMessage`), metadata, data pattern, and compression state constant. When comparing JSON against binary/Protobuf, run a dedicated test keeping the **same business content**—do not compare a 5 KB JSON against a 200 B binary message and attribute the difference solely to the codec.
 
-## 3. Persistence: giảm disk I/O không đồng nghĩa tăng hiệu năng miễn phí
+## 3. Persistence: Reducing Disk I/O Does Not Mean Free Performance
 
-Trong JMS, `DeliveryMode.PERSISTENT` yêu cầu provider xử lý message bền vững theo hợp đồng JMS, nhưng mức an toàn khi crash còn phụ thuộc cấu hình store, sync, topology HA, thời điểm xác nhận và thiết bị lưu trữ. `NON_PERSISTENT` cho phép broker không phải lưu bền vững message và có thể làm các phép gửi nhanh hơn, nhưng message có nguy cơ mất khi broker restart/failure.
+In JMS, `DeliveryMode.PERSISTENT` instructs the provider to handle the message durably under the JMS contract, though crash safety also depends on store configuration, sync settings, HA topology, confirmation timing, and storage hardware. `NON_PERSISTENT` allows the broker to skip durable persistence and can make sends faster, but messages risk being lost on broker restart/failure.
 
-| Khía cạnh | `PERSISTENT` | `NON_PERSISTENT` |
+| Aspect | `PERSISTENT` | `NON_PERSISTENT` |
 |---|---|---|
-| Mục tiêu | Message cần sống qua sự cố theo hợp đồng provider/store | Dữ liệu mất được khi failure |
-| Chi phí điển hình | Journal/KahaDB write, flush/commit, quota disk, compaction | Ít chi phí durable write hơn; vẫn tốn network/memory/dispatch |
-| `send()` ngoài transaction | Thường chờ broker confirmation nếu client dùng mode gửi đồng bộ | Thường có thể gửi bất đồng bộ, khiến số đo `send()` trông nhanh hơn |
-| Broker crash/restart | Có cơ sở recover nếu đã ghi và xác nhận theo sync policy | Không được dùng để bảo đảm khôi phục |
-| Phù hợp | Đơn hàng, thanh toán, event chưa được bù trừ | Telemetry có thể bỏ, cache event tái tạo được |
+| Goal | Messages must survive failures per provider/store contract | Data loss acceptable on failure |
+| Typical cost | Journal/KahaDB write, flush/commit, disk quota, compaction | Less durable-write cost; still uses network/memory/dispatch |
+| Non-transacted `send()` | Usually waits for broker confirmation if client uses sync send mode | Can often be sent asynchronously, making `send()` measurements look faster |
+| Broker crash/restart | Recoverable if written and confirmed per sync policy | Not meant to guarantee recovery |
+| Suitable for | Orders, payments, uncompensated events | Droppable telemetry, reconstructible cache events |
 
-**Muốn so persistence tương đối công bằng**, cần **cùng chính sách chờ xác nhận của producer**. Nếu persistent gửi đồng bộ còn non-persistent gửi fire-and-forget, phép thử đồng thời thay đổi **hai biến**: độ bền **và** mức chờ mạng. Phải ghi rõ hoặc cấu hình cả hai chế độ cùng chờ broker nhận.
+**To compare persistence fairly**, use **the same producer confirmation wait policy**. If persistent sends synchronously while non-persistent sends fire-and-forget, the test simultaneously changes **two variables**: durability **and** network wait behavior. Document or configure both modes to wait for broker receipt.
 
-### 3.1. ActiveMQ Classic: KahaDB và đồng bộ gửi
+### 3.1. ActiveMQ Classic: KahaDB and Send Synchronization
 
-Theo tài liệu Classic, persistent send **ngoài transaction** mặc định đợi phản hồi broker; nonpersistent send thường đi async. Classic có các thuộc tính trên `ActiveMQConnectionFactory`:
+Per Classic documentation, non-transacted persistent sends wait for broker confirmation by default; non-persistent sends often go async. Classic exposes properties on `ActiveMQConnectionFactory`:
 
 ```java
 factory.setUseAsyncSend(false);
 factory.setAlwaysSyncSend(true);
 ```
 
-`setAlwaysSyncSend(true)` buộc cả hai delivery modes sử dụng synchronous send, phù hợp khi cố gắng cô lập tác động của persistence. **Nó không làm nonpersistent thành persistent.** Với production muốn giữ hành vi mặc định, phải benchmark thêm một bộ đo thực tế với `alwaysSyncSend=false` và báo cáo rõ chính sách confirmation khác nhau.
+`setAlwaysSyncSend(true)` forces both delivery modes to use synchronous sends, suitable when isolating persistence impact. **It does not make non-persistent messages persistent.** For production scenarios that keep default behavior, run an additional realistic benchmark with `alwaysSyncSend=false` and clearly report the different confirmation policies.
 
-Nếu benchmark đụng KahaDB compaction, journal cleanup hoặc filesystem cache, latency có thể nhảy; cần quan sát disk util, `StorePercentUsage` và broker logs. Không tắt persistence của cả broker rồi tuyên bố “PERSISTENT nhanh hơn N lần”: khi `persistent=false` ở broker, mô hình durability đã đổi.
+If the benchmark hits KahaDB compaction, journal cleanup, or filesystem cache effects, latency may spike; monitor disk utilization, `StorePercentUsage`, and broker logs. Do not disable broker-wide persistence and claim "PERSISTENT is N times faster": setting `persistent=false` on the broker alters the durability model.
 
-### 3.2. Artemis: journal sync và send guarantee
+### 3.2. Artemis: Journal Sync and Send Guarantees
 
-Đối với Artemis file journal, cấu hình tham chiếu trong **`broker.xml` đã có**:
+For the Artemis file journal, reference configuration inside the **existing `broker.xml`**:
 
 ```xml
-<!-- Các phần tử này đặt trực tiếp trong <core>; không tạo <core> thứ hai. -->
+<!-- Place these elements directly inside <core>; do not create a second <core>. -->
 <persistence-enabled>true</persistence-enabled>
 <journal-sync-transactional>true</journal-sync-transactional>
 <journal-sync-non-transactional>true</journal-sync-non-transactional>
 <journal-datasync>true</journal-datasync>
 ```
 
-Client Artemis Core có hai cờ:
+The Artemis Core client has two flags:
 
 ```text
 blockOnDurableSend=true
 blockOnNonDurableSend=true
 ```
 
-Trên **non-transacted JMSContext**, chúng yêu cầu `send` đợi broker trả phản hồi cho durable/non-durable messages; mặc định Artemis 2.57.0 là `true` cho durable và `false` cho non-durable. Để đo persistence dưới cùng chính sách chờ, đặt **cả hai true** trên URI client:
+On a **non-transacted JMSContext**, they require `send` to wait for broker confirmation for durable/non-durable messages; Artemis 2.57.0 defaults to `true` for durable and `false` for non-durable. To measure persistence under the same wait policy, set **both to true** on the client URI:
 
 ```text
 tcp://broker.lab.example:61616?blockOnDurableSend=true&blockOnNonDurableSend=true
 ```
 
-`journal-sync-transactional` quyết định việc flush record ở ranh giới commit; `journal-sync-non-transactional` điều khiển non-transacted send/ACK. **Không tắt hai cờ này chỉ để có cột throughput đẹp** mà không ghi thay đổi về durability. Ngay cả sync true vẫn cần volume đáng tin cậy, đúng HA topology và đo khả năng khôi phục.
+`journal-sync-transactional` controls flushing records at commit boundaries; `journal-sync-non-transactional` controls non-transacted send/ACK. **Do not disable these two flags merely to get a prettier throughput column** without documenting the durability change. Even with sync enabled, reliable volumes, proper HA topology, and recovery testing are still required.
 
-### 3.3. Khi nào `send()` trả về là bằng chứng?
+### 3.3. When Is `send()` Returning Proof?
 
-| Trường hợp | Điều `send()`/`commit()` đã xác nhận | Điều chưa chứng minh |
+| Case | What `send()`/`commit()` Confirmed | What Is Not Proven |
 |---|---|---|
-| Classic PERSISTENT, non-tx, synchronous | Broker đã xác nhận tiếp nhận/lưu theo cấu hình store | Consumer đã xử lý |
-| Artemis PERSISTENT, non-tx, `blockOnDurableSend=true`, sync enabled | Broker đã phản hồi theo chính sách durable send | Thiết bị lưu trữ không bao giờ hỏng |
-| NON_PERSISTENT, `send` synchronous | Broker đã nhận/xử lý theo mode non-durable | Message sống qua broker restart |
-| Transacted send, trước `commit` | Message nằm trong transaction chưa hoàn tất | Message đã visible hay durable cho consumer |
-| Transacted send, `commit` trả OK và sync true | Local JMS transaction được broker xác nhận theo store | Side effect database độc lập đã commit |
-| Timeout trong `send`/`commit` | Kết quả **chưa rõ**; có thể broker đã xử lý nhưng response mất | Chắc chắn chưa gửi; không được retry bằng event ID mới |
+| Classic PERSISTENT, non-tx, synchronous | Broker confirmed receipt/storage per store config | Consumer processed it |
+| Artemis PERSISTENT, non-tx, `blockOnDurableSend=true`, sync enabled | Broker responded per durable send policy | Storage device can never fail |
+| NON_PERSISTENT, synchronous `send` | Broker received/processed in non-durable mode | Message survives broker restart |
+| Transacted send, before `commit` | Message is inside an uncommitted transaction | Message is visible or durable to consumer |
+| Transacted send, `commit` returns OK and sync true | Local JMS transaction confirmed by broker per store | Independent database side effect committed |
+| Timeout during `send`/`commit` | Outcome is **unknown**; broker may have processed it but response was lost | Definitely not sent; do not retry with a new event ID |
 
-## 4. TLS: thêm CPU/mã hóa, không nhất thiết thêm handshake mỗi message
+## 4. TLS: Adds CPU/Encryption, Not Necessarily a Handshake per Message
 
-TLS bảo vệ dữ liệu trên đường truyền, nhưng tiêu thụ CPU cho certificate verification, handshake, encryption/decryption, record framing và có thể thêm allocations/native calls. **Handshake chỉ xảy ra khi tạo hoặc tái thiết lập TLS connection**, không phải mỗi lần gửi message trên **một connection tái sử dụng**.
+TLS protects data in transit, consuming CPU for certificate verification, handshakes, encryption/decryption, record framing, and potentially extra allocations/native calls. **A handshake occurs only when establishing or re-establishing a TLS connection**, not on every message sent over **a reused connection**.
 
-Nếu một benchmark tạo kết nối mới cho mỗi message thì kết quả TLS sẽ phản ánh chủ yếu **anti-pattern connection churn**, không phải chi phí mã hóa payload bình thường.
+If a benchmark opens a new connection for every message, TLS results will mainly reflect the **connection churn anti-pattern**, not normal payload encryption overhead.
 
 ```text
-TCP thuần             : connect -------- nhiều SEND trên cùng connection -------- close
-TLS qua TCP           : connect + TLS handshake --- nhiều encrypted SEND -------- close
+Plain TCP             : connect -------- many SENDs on same connection -------- close
+TLS over TCP          : connect + TLS handshake --- many encrypted SENDs -------- close
                                        ^                         ^
-                                chi phí theo connection    chi phí mỗi byte/record
+                              cost per connection        cost per byte/record
 ```
 
-| Kiểu tải | TLS có thể tác động mạnh hơn ở đâu? |
+| Load Pattern | Where TLS Tends to Have Stronger Impact |
 |---|---|
-| Nhiều connection mới/giây | Handshake, xác thực chứng chỉ, CPU và latency kết nối |
-| Nhiều message rất nhỏ trên connection reuse | Phần tăng của framing, record và CPU/message, thường nhỏ so với sync/ACK |
-| Message lớn, tốc độ cao | CPU mã hóa/giải mã, memory copy và giới hạn băng thông |
-| Mạng RTT cao | Round trip của gửi đồng bộ/commit có thể lớn hơn chênh lệch chi phí mã hóa |
-| CPU broker đã gần 100% | TLS có thể làm throughput giảm rõ dù disk còn rảnh |
+| Many new connections/second | Handshake, certificate verification, CPU, and connection latency |
+| Many tiny messages on reused connections | Framing, record, and per-message CPU overhead, often small relative to sync/ACK |
+| Large messages, high rate | Encryption/decryption CPU, memory copies, and bandwidth limits |
+| High-RTT network | Round trips for synchronous sends/commits may exceed encryption cost differences |
+| Broker CPU near 100% | TLS can noticeably drop throughput even when disk is idle |
 
-**Không tắt TLS trong production để cải thiện benchmark.** Chạy cặp thử TCP/TLS trên môi trường **cô lập và được phê duyệt**; đánh giá lựa chọn production **với TLS bật** và giữ phiên bản TLS/cipher, cert chain, provider (JDK/OpenSSL) tương đương giữa các lần đo.
+**Do not disable TLS in production to improve benchmarks.** Run TCP/TLS comparison pairs in an **isolated and approved environment**; evaluate production choices **with TLS enabled** and keep TLS version/cipher, cert chain, and provider (JDK/OpenSSL) consistent across measurements.
 
-### 4.1. ActiveMQ Classic: SSL transport đúng namespace
+### 4.1. ActiveMQ Classic: SSL Transport in the Proper Namespace
 
-Ví dụ **fragment** đặt bên trong `<broker>` hiện hữu của Classic `conf/activemq.xml`. Trong production, mật khẩu không đặt literal; dùng cơ chế secrets/environment substitution được phiên bản triển khai hỗ trợ và đã kiểm thử:
+Example **fragment** placed inside the existing `<broker>` in Classic `conf/activemq.xml`. In production, do not hardcode literal passwords; use tested secrets/environment substitution mechanisms supported by your deployed version:
 
 ```xml
-<!-- Bên trong <broker> đang có, không sao chép cả <broker>. -->
+<!-- Inside existing <broker>, do not duplicate <broker>. -->
 <sslContext>
     <sslContext keyStore="file:/secure/broker.p12"
                 keyStoreType="PKCS12"
@@ -188,34 +188,34 @@ Ví dụ **fragment** đặt bên trong `<broker>` hiện hữu của Classic `c
 </transportConnectors>
 ```
 
-Đây là cấu hình **TLS một chiều** (server trình chứng chỉ). `needClientAuth=false` **không tắt xác thực tài khoản JMS**; quyền truy cập destination vẫn do broker security policy quản lý. Để **mTLS**, phải thêm truststore ở broker, cung cấp client certificate và bật `needClientAuth=true`.
+This configures **one-way TLS** (server presents certificate). `needClientAuth=false` **does not disable JMS account authentication**; destination access remains governed by broker security policies. For **mTLS**, add a broker truststore, provide a client certificate, and enable `needClientAuth=true`.
 
-Client dùng `org.apache.activemq.ActiveMQSslConnectionFactory` và `ssl://broker.lab.example:61617`; truststore phải chứa CA/certificate tin cậy và tên host phải **khớp Subject Alternative Name (SAN)**. Classic hỗ trợ hostname verification phía client; **không** đặt `verifyHostName=false` chỉ để test kết nối thành công.
+Clients use `org.apache.activemq.ActiveMQSslConnectionFactory` and `ssl://broker.lab.example:61617`; the truststore must contain the trusted CA/certificate and the hostname must **match Subject Alternative Name (SAN)**. Classic supports client-side hostname verification; **do not** set `verifyHostName=false` just to make a connection test pass.
 
-### 4.2. Artemis Core: Netty acceptor TLS
+### 4.2. Artemis Core: Netty TLS Acceptor
 
-Artemis `broker.xml` có thể thêm một acceptor riêng trong `<acceptors>` hiện hữu:
+Artemis `broker.xml` can add a dedicated acceptor inside the existing `<acceptors>`:
 
 ```xml
 <acceptor name="core-tls-benchmark">tcp://0.0.0.0:61617?protocols=CORE;sslEnabled=true;keyStorePath=/secure/broker.p12;keyStoreType=PKCS12;keyStorePassword=REPLACE_IN_LAB_ONLY;needClientAuth=false</acceptor>
 ```
 
-Trong URI **acceptor Artemis**, dùng `;` ngăn cách tham số. Trong URI **client Java**, dùng `&` như query string:
+In **Artemis acceptor** URIs, use `;` to separate parameters. In **Java client** URIs, use `&` as query parameters:
 
 ```text
 tcp://broker.lab.example:61617?sslEnabled=true&verifyHost=true&blockOnDurableSend=true&blockOnNonDurableSend=true
 ```
 
-Ứng dụng Artemis có thể cấp truststore thông qua `javax.net.ssl.trustStore`, `javax.net.ssl.trustStorePassword` và `javax.net.ssl.trustStoreType=PKCS12` của JVM; giữ chúng như secrets triển khai và không in trong log. Mã Java ở mục 7 cho thấy cấu hình truststore từ environment vào **tiến trình benchmark chuyên dụng** trước khi tạo factory.
+An Artemis application can supply the truststore via JVM properties `javax.net.ssl.trustStore`, `javax.net.ssl.trustStorePassword`, and `javax.net.ssl.trustStoreType=PKCS12`; keep them as deployment secrets and never log them. The Java code in Section 7 shows configuring the truststore from environment variables in a **dedicated benchmark process** before creating the factory.
 
-**Đừng đưa keyStorePassword thật vào URI hay Git.** `REPLACE_IN_LAB_ONLY` là placeholder bắt buộc thay trong môi trường lab, **không** là mật khẩu đề nghị dùng. Cần quản lý chứng chỉ, xoay vòng, quyền file và chính sách cipher an toàn. Không bật `trustAll=true` hoặc bỏ verify hostname để làm số liệu “đẹp”.
+**Never commit real `keyStorePassword` values to URIs or Git.** `REPLACE_IN_LAB_ONLY` is a mandatory placeholder to replace in lab environments, **not** a recommended password. Manage certificates, rotation, file permissions, and cipher policies securely. Never enable `trustAll=true` or disable hostname verification to make numbers look good.
 
-## 5. Transaction: lợi ích của batch commit và chi phí rollback
+## 5. Transactions: Benefits of Batch Commit and Cost of Rollback
 
-Gửi persistent message **ngoài transaction** theo mode đồng bộ có thể đòi một vòng đợi xác nhận trên mỗi send. Khi gom `N` send trong một **transacted JMS Session**, lệnh `send` tạo các operation thuộc transaction; **`commit()` là ranh giới xác nhận chung** và là lúc journal phải flush transaction theo cấu hình.
+Sending persistent messages **outside a transaction** in synchronous mode can require a confirmation round trip per send. Grouping `N` sends inside a **transacted JMS Session** makes `send` operations part of the transaction; **`commit()` is the shared confirmation boundary** and where the journal must flush the transaction per configuration.
 
 ```text
-Không transaction, PERSISTENT + sync:
+Non-transacted, PERSISTENT + sync:
     send#1 -> wait broker
     send#2 -> wait broker
     send#3 -> wait broker
@@ -227,45 +227,45 @@ Transaction, batch=3:
     commit -> wait broker / transaction durability
 ```
 
-### 5.1. Phân tích độ trễ trên mỗi message
+### 5.1. Per-Message Latency Analysis
 
-Một mô hình định tính cho batch `N` message:
+A qualitative model for a batch of `N` messages:
 
 \[
 \text{time/batch} \approx N \cdot C_{\text{encode+transfer}} + C_{\text{commit round-trip+sync}}
 \]
 
-Suy ra phần chi phí commit được phân bổ theo message xấp xỉ:
+Hence the amortized commit cost per message is approximately:
 
 \[
 \text{commit overhead/message} \approx \frac{C_{\text{commit}}}{N}
 \]
 
-Đây **không phải mô hình hiệu năng chính xác**: network pipelining, lock, journal batching, payload size và storage contention làm chi phí không tuyến tính. Tuy nhiên nó giải thích vì sao `batch=10` hoặc `100` có thể tăng throughput đáng kể với payload nhỏ.
+This is **not an exact performance model**: network pipelining, locks, journal batching, payload size, and storage contention make costs non-linear. However, it explains why `batch=10` or `100` can substantially increase throughput for small payloads.
 
-| Batch size | Ưu điểm | Đánh đổi |
+| Batch Size | Pros | Trade-offs |
 |---|---|---|
-| `1` | Ranh giới commit/rollback nhỏ, dễ xác định message nào thành công | Nhiều commit, latency sync cao |
-| `10` | Ít commit hơn, thường tăng msg/s | Mất một batch khi rollback; message chờ commit lâu hơn |
-| `100` | Phân bổ chi phí commit tốt nếu storage/network là bottleneck | Nhiều message chưa commit, tail latency tăng và retry nhiều hơn |
-| `1000` | Có thể tăng throughput ở workload phù hợp | Bất lợi cho memory, failover/replay, fairness và giới hạn SLA |
+| `1` | Small commit/rollback boundary, easy to tell which message succeeded | Many commits, high sync latency |
+| `10` | Fewer commits, often higher msg/s | Entire batch lost on rollback; messages wait longer to commit |
+| `100` | Amortizes commit cost well when storage/network is bottleneck | Many uncommitted messages, higher tail latency and larger retries |
+| `1000` | Can increase throughput for suitable workloads | Hurts memory, failover/replay, fairness, and SLA limits |
 
-**Với consumer**, transaction cũng có thể batch ACK nhưng phải cân nhắc **side effect bên ngoài**: nếu commit JMS của một batch thất bại, cả batch có thể redeliver; callback xử lý DB/HTTP phải idempotent. Không dùng commit theo 100 message nếu SLA đòi xử lý và xác nhận riêng từng message.
+**For consumers**, transactions can also batch ACKs, but **external side effects** must be considered: if a batch JMS commit fails, the entire batch may be redelivered; DB/HTTP callbacks must be idempotent. Do not commit every 100 messages if the SLA requires individual per-message processing and confirmation.
 
-### 5.2. Không gộp hai khái niệm “transaction” và “batch”
+### 5.2. Do Not Conflate "Transaction" and "Batch"
 
-`batch=0` trong mã lab ở mục 7 nghĩa là **không dùng JMS transaction**. `batch=1` là **một transaction cho mỗi message**. Khi so `0` với `1`, ta đã thay đổi **ngữ nghĩa giao dịch**, không chỉ số message/batch. Để đo riêng **kích thước batch**, so `1`, `10`, `100`, giữ mọi điều kiện khác bất biến.
+In the Section 7 lab code, `batch=0` means **no JMS transaction**. `batch=1` means **one transaction per message**. Comparing `0` vs `1` changes **transaction semantics**, not just messages per batch. To isolate **batch size**, compare `1`, `10`, and `100` while holding all other conditions invariant.
 
-## 6. Thiết kế ma trận benchmark bốn biến
+## 6. Designing the Four-Variable Benchmark Matrix
 
-### 6.1. Cấu hình cố định trước khi đo
+### 6.1. Fixed Configuration Before Measuring
 
-Trên một **broker lab**, tạo queue **`lab.performance.factors`** riêng và không có dữ liệu nghiệp vụ. Dùng cùng Java/JVM, cùng RAM/CPU quota, NIC, broker version, journal/volume, policy memory/paging, producer count, consumer count, định dạng `BytesMessage` và payload không nén. Cho consumer chạy đồng thời để tránh bài thử dần chuyển sang **benchmark backlog/paging**.
+On a **lab broker**, create a dedicated **`lab.performance.factors`** queue with no business data. Keep the same Java/JVM, RAM/CPU quotas, NIC, broker version, journal/volume, memory/paging policy, producer count, consumer count, `BytesMessage` format, and incompressible payload. Run the consumer concurrently so the test does not gradually turn into a **backlog/paging benchmark**.
 
-Với Artemis, có thể provision queue:
+On Artemis, provision the queue:
 
 ```xml
-<!-- Fragment trong <addresses> hiện có. -->
+<!-- Fragment inside existing <addresses>. -->
 <address name="lab.performance.factors">
     <anycast>
         <queue name="lab.performance.factors"/>
@@ -273,44 +273,44 @@ Với Artemis, có thể provision queue:
 </address>
 ```
 
-Với Classic, queue tương ứng:
+On Classic, the corresponding queue:
 
 ```xml
-<!-- Fragment trong <destinations> hiện có. -->
+<!-- Fragment inside existing <destinations>. -->
 <queue physicalName="lab.performance.factors"/>
 ```
 
-**Mỗi lượt đo bắt đầu ở một queue sạch hoặc một queue lab độc lập**. Không purge bất kỳ queue nào có message không thuộc run đó; ghi `runId` trong JMS property và chỉ chạy các consumer lab. Với Artemis, giữ địa chỉ không thay đổi `address-full-policy` hoặc `max-size-bytes` giữa các lượt; với Classic giữ nguyên `systemUsage` và destination policy. Nếu gặp paging/flow control, báo cáo như một **workload khác** hoặc giảm số lượng/backlog, không tùy tiện tăng RAM rồi so với kết quả trước.
+**Every measurement run starts on a clean queue or independent lab queue**. Never purge any queue containing messages from outside that run; record `runId` in a JMS property and run only lab consumers. On Artemis, do not change `address-full-policy` or `max-size-bytes` between runs; on Classic, keep `systemUsage` and destination policies unchanged. If paging/flow control triggers, report it as a **different workload** or reduce count/backlog rather than arbitrarily raising RAM and comparing against earlier runs.
 
-### 6.2. Thí nghiệm thay một biến tại một thời điểm
+### 6.2. One-Variable-at-a-Time Experiments
 
-| Thí nghiệm | Body size | Mode | TLS | Producer transaction batch | Mục đích |
+| Experiment | Body Size | Mode | TLS | Producer Tx Batch | Purpose |
 |---|---:|---|---|---:|---|
-| A0 — baseline | 4 KiB | Persistent | Tắt trong lab | 0 (non-tx) | Mốc throughput với synchronous send |
-| A1 – A4 | 256 B / 1 KiB / 64 KiB / 256 KiB | Persistent | Tắt | 0 | Tác động kích thước, gồm ranh giới large message Artemis |
-| B1 | 4 KiB | Non-persistent | Tắt | 0 | So chi phí persistence **với cùng sync-send confirmation** |
-| C1 | 4 KiB | Persistent | Bật | 0 | Chênh lệch do TLS khi dùng connection reuse |
-| D1 – D3 | 4 KiB | Persistent | Tắt | 1 / 10 / 100 | Tác động kích thước JMS transaction batch |
+| A0 — baseline | 4 KiB | Persistent | Off in lab | 0 (non-tx) | Throughput baseline with synchronous send |
+| A1 – A4 | 256 B / 1 KiB / 64 KiB / 256 KiB | Persistent | Off | 0 | Size impact, including Artemis large-message boundary |
+| B1 | 4 KiB | Non-persistent | Off | 0 | Persistence cost **with identical sync-send confirmation** |
+| C1 | 4 KiB | Persistent | On | 0 | TLS delta under connection reuse |
+| D1 – D3 | 4 KiB | Persistent | Off | 1 / 10 / 100 | JMS transaction batch size impact |
 
-Đừng so số liệu A0 của Classic với C1 của Artemis để đánh giá riêng TLS. Muốn so sản phẩm, phải tạo **một ma trận hoàn chỉnh trên từng broker** và ghi khả năng tương thích, journal type, storage cùng cấu hình khách quan.
+Do not compare Classic A0 against Artemis C1 to evaluate TLS alone. To compare products, build **a complete matrix on each broker** and document compatibility, journal type, storage, and configuration objectively.
 
-**Một lượt đo có kiểm soát:**
+**A controlled measurement run:**
 
-1. Warm-up JVM/JIT, TLS session và file journal bằng **runId/queue lab riêng**; loại bỏ giai đoạn chuẩn bị khỏi kết quả đo chính.
-2. Kiểm tra broker không còn backlog cũ, ổ đĩa có đủ dung lượng, consumer sẵn sàng, không có job compaction ngoài kế hoạch.
-3. Chạy ít nhất 3–5 lượt mỗi cấu hình, tráo thứ tự thử để giảm ảnh hưởng nhiệt độ/GC/cache, lấy median throughput và p95/p99.
-4. Ghi **cả producer và consumer**, broker queue depth, disk IOPS/latency, CPU/GC, network throughput, TLS handshake failures.
-5. Giữ nguyên cơ chế acknowledgment và **confirmation semantics** khi so các modes; đánh dấu riêng các phép thử khác guarantee.
-6. Sau mỗi run, xác minh số message thuộc `runId` đã gửi/ACK, không có duplicate/loss do test harness.
+1. Warm up JVM/JIT, TLS session, and file journal using a **separate lab runId/queue**; exclude warm-up from main results.
+2. Verify the broker has no stale backlog, sufficient disk space, ready consumer, and no unscheduled compaction jobs.
+3. Run at least 3–5 iterations per configuration, interleave test order to reduce thermal/GC/cache bias, and take median throughput and p95/p99.
+4. Record **both producer and consumer**, broker queue depth, disk IOPS/latency, CPU/GC, network throughput, and TLS handshake failures.
+5. Keep acknowledgment mechanisms and **confirmation semantics** unchanged when comparing modes; mark differing-guarantee runs separately.
+6. After each run, verify the sent/ACKed message count for `runId`, ensuring no duplicates/losses from the test harness.
 
-**Lưu ý tải lớn:** `100.000 × 256 KiB ≈ 24,4 GiB payload`, chưa kể journal/metadata. Không chọn con số message theo cảm tính rồi làm đầy storage; giới hạn tổng payload hoặc chạy thí nghiệm ngắn có consumer theo kịp, giám sát capacity và dừng đúng ngưỡng.
+**Large-load note:** `100,000 × 256 KiB ≈ 24.4 GiB payload`, excluding journal/metadata. Do not pick message counts by guesswork and fill storage; cap total payload or run shorter tests where consumers keep up, monitor capacity, and stop at safe thresholds.
 
-## 7. Java 17/Jakarta JMS: benchmark bốn yếu tố bằng một harness
+## 7. Java 17/Jakarta JMS: Benchmarking the Four Factors with One Harness
 
-Chương trình dưới giữ nguyên **API JMS** cho cả hai broker, nhưng chọn đúng provider factory theo tham số. Hai dependency tương ứng có thể cùng có mặt trong **project lab chuyên dụng**; chương trình gọi class bằng tên đầy đủ để tránh trùng `ActiveMQConnectionFactory`:
+The program below preserves the **JMS API** for both brokers while selecting the appropriate provider factory by argument. Both dependencies can coexist in a **dedicated lab project**; the code references classes by fully qualified name to avoid `ActiveMQConnectionFactory` collisions:
 
 ```xml
-<!-- Maven: trong <dependencies> của project benchmark Java 17. -->
+<!-- Maven: inside <dependencies> of the Java 17 benchmark project. -->
 <dependency>
     <groupId>org.apache.activemq</groupId>
     <artifactId>activemq-client</artifactId>
@@ -323,7 +323,7 @@ Chương trình dưới giữ nguyên **API JMS** cho cả hai broker, nhưng ch
 </dependency>
 ```
 
-Trong ứng dụng production, **ưu tiên một provider được kiểm soát theo BOM**; hai client chỉ cùng có mặt để phục vụ lab so sánh. Nếu dependency transitives xung đột, tách thành hai module lab có **code JMS dùng chung**, mỗi module chỉ một provider. Với Classic 5.x phải chọn đúng biến thể `javax.jms`/`jakarta.jms` tương thích.
+In production applications, **prefer a single provider controlled by a BOM**; both clients coexist here only for lab comparisons. If transitive dependencies conflict, split into two lab modules with **shared JMS code**, each with a single provider. For Classic 5.x, select the compatible `javax.jms`/`jakarta.jms` variant.
 
 ### 7.1. `JmsFactorBench.java`
 
@@ -352,7 +352,7 @@ public final class JmsFactorBench {
         return value;
     }
 
-    // Xác nhận đồng bộ trên cả hai delivery modes khi chạy bài lab.
+    // Synchronous confirmation on both delivery modes during lab runs.
     private static ConnectionFactory factory(String kind, String uri)
             throws Exception {
         if ("classic".equals(kind)) {
@@ -372,8 +372,8 @@ public final class JmsFactorBench {
         }
         if ("artemis".equals(kind)) {
             if (uri.contains("sslEnabled=true")) {
-                // Chỉ áp dụng trong JVM benchmark cô lập; đây là JSSE
-                // system properties có phạm vi toàn tiến trình.
+                // Only apply in an isolated benchmark JVM; these are
+                // process-wide JSSE system properties.
                 System.setProperty("javax.net.ssl.trustStore",
                     env("JMS_TLS_TRUSTSTORE"));
                 System.setProperty("javax.net.ssl.trustStorePassword",
@@ -399,7 +399,7 @@ public final class JmsFactorBench {
             ? JMSContext.SESSION_TRANSACTED
             : JMSContext.AUTO_ACKNOWLEDGE;
         byte[] body = new byte[bodyBytes];
-        new Random(42).nextBytes(body); // Cố định content, khó nén hơn 0x00.
+        new Random(42).nextBytes(body); // Fixed content, harder to compress than 0x00.
 
         long[] sendCosts = new long[count];
         long[] commitCosts = new long[batch > 0
@@ -525,9 +525,9 @@ public final class JmsFactorBench {
 }
 ```
 
-### 7.2. Cách chạy an toàn trên lab
+### 7.2. Running Safely in the Lab
 
-**Artemis TCP không TLS**, với broker đã tạo queue và quyền JMS phù hợp:
+**Artemis TCP without TLS**, with the queue and JMS permissions already created on the broker:
 
 ```text
 JMS_BROKER_URL=tcp://broker.lab.example:61616?blockOnDurableSend=true&blockOnNonDurableSend=true&minLargeMessageSize=102400&compressLargeMessage=false
@@ -538,9 +538,9 @@ java JmsFactorBench artemis drain lab.performance.factors runA0 5000 4096 P 50
 java JmsFactorBench artemis send  lab.performance.factors runA0 5000 4096 P 0
 ```
 
-Hai dòng `java` trên phải chạy ở **hai terminal/tiến trình riêng**, **drain trước** rồi send. Các dòng environment là cú pháp mô tả **giá trị cần cung cấp**, không phải file script có thể paste trực tiếp vào mọi loại shell; tránh để mật khẩu xuất hiện trong shell history. Thay `broker.lab.example` bằng host thật và dùng queue lab trống.
+The two `java` lines above must run in **two separate terminals/processes**, **drain first** then send. The environment lines illustrate **values to supply**, not a script to paste verbatim into every shell; avoid leaving passwords in shell history. Replace `broker.lab.example` with your real host and use an empty lab queue.
 
-**Classic TCP không TLS**, định nghĩa URL tương ứng:
+**Classic TCP without TLS**, define the corresponding URL:
 
 ```text
 JMS_BROKER_URL=tcp://classic.lab.example:61616
@@ -549,110 +549,110 @@ java JmsFactorBench classic drain lab.performance.factors runC0 5000 4096 P 50
 java JmsFactorBench classic send  lab.performance.factors runC0 5000 4096 P 0
 ```
 
-**Đối chiếu TLS:**
+**TLS comparison:**
 
-- Với Classic, đổi URL thành `ssl://classic.lab.example:61617` và cấp `JMS_TLS_TRUSTSTORE`/`JMS_TLS_TRUSTSTORE_PASSWORD` cho `ActiveMQSslConnectionFactory`.
-- Với Artemis, đổi URL sang `tcp://broker.lab.example:61617?sslEnabled=true&verifyHost=true&blockOnDurableSend=true&blockOnNonDurableSend=true&minLargeMessageSize=102400&compressLargeMessage=false` và cấp truststore PKCS12 như mã.
-- Certificate phải có SAN khớp host, broker acceptor/connector đã bật TLS đúng và client **không** bật chế độ trust-all. Đo cùng run size/mode/batch sau khi connection sẵn sàng.
+- For Classic, change URL to `ssl://classic.lab.example:61617` and supply `JMS_TLS_TRUSTSTORE`/`JMS_TLS_TRUSTSTORE_PASSWORD` for `ActiveMQSslConnectionFactory`.
+- For Artemis, change URL to `tcp://broker.lab.example:61617?sslEnabled=true&verifyHost=true&blockOnDurableSend=true&blockOnNonDurableSend=true&minLargeMessageSize=102400&compressLargeMessage=false` and provide the PKCS12 truststore as shown in code.
+- The certificate must have a SAN matching the host, the broker acceptor/connector must have TLS enabled properly, and the client must **not** enable trust-all mode. Measure the same run size/mode/batch after the connection is ready.
 
-**Để đo transaction batch:** thay trường cuối của `send` từ `0` thành `1`, `10` và `100`; **giữ nguyên P, payload và TLS**, chạy với `runId`/queue sạch mới cho mỗi lượt. Giữ consumer cùng `batch=50` để chỉ thay producer; nếu muốn nghiên cứu **consumer transaction batch**, thực hiện một ma trận độc lập thay tham số `drain`.
+**To measure transaction batching:** change the last `send` argument from `0` to `1`, `10`, and `100`; **keep P, payload, and TLS unchanged**, and use a new `runId`/clean queue for each run. Keep the consumer at the same `batch=50` so only the producer changes; if studying **consumer transaction batching**, run an independent matrix varying the `drain` parameter.
 
-### 7.3. Điều harness này đo được và chưa đo được
+### 7.3. What This Harness Measures and Does Not Measure
 
-- `sendP99ms` phản ánh thời gian gọi API `send()`; trong transaction nó **không tính** `commit()`, vì vậy phải đọc `commitP99ms` và throughput chung cùng nhau.
-- Code đo thời gian từ **sau tạo JMSContext/producer** tới lần gửi/commit cuối. `setupMs` là ước lượng giai đoạn tạo context/objects; tùy provider, một phần handshake/lazy initialization có thể xảy ra ở send đầu tiên. Cần warm-up và đo riêng setup/connect TLS handshake nếu đó là mục tiêu.
-- `drain` chỉ xác minh metadata, thứ tự và ACK, **không** giả lập database/HTTP side effect; đây là throughput broker/JMS path, không phải end-to-end latency nghiệp vụ.
-- `drain` kiểm tra `seq` tăng dần để phát hiện nhiễu từ test khác trong một producer/consumer **queue lab đơn giản**. Khi có competing consumers, redelivery hoặc selector, điều kiện thứ tự này không còn được đảm bảo.
-- `AUTO_ACKNOWLEDGE` của consumer tại `batch=0` được provider xử lý theo hợp đồng JMS. `batch>0` gom ACK trong transaction. Đừng xem chúng tương đương khi có crash.
-- Mã đặt `alwaysSyncSend=true` ở Classic và yêu cầu URL `blockOnDurableSend=true`/`blockOnNonDurableSend=true` ở Artemis để so persistence trong **mode xác nhận**, chứ không phải đo tốc độ fire-and-forget mặc định của nonpersistent.
-- Chương trình **không tự khởi động broker**, provision queue, cấu hình TLS hay xuất metrics từ OS. Hãy lấy broker/disk/CPU/network telemetry bằng hệ giám sát của lab.
+- `sendP99ms` reflects the `send()` API call duration; in a transaction it **excludes** `commit()`, so `commitP99ms` and overall throughput must be read together.
+- The code measures elapsed time **after creating JMSContext/producer** through the final send/commit. `setupMs` approximates context/object creation; depending on the provider, part of the handshake/lazy initialization may happen on the first send. Warm up and measure TLS handshake/connect separately if that is your goal.
+- `drain` only validates metadata, sequence, and ACK, **not** simulated database/HTTP side effects; this is broker/JMS path throughput, not business end-to-end latency.
+- `drain` checks ascending `seq` to detect cross-test interference in a single-producer/single-consumer **simple lab queue**. With competing consumers, redelivery, or selectors, this ordering assumption no longer holds.
+- Consumer `AUTO_ACKNOWLEDGE` at `batch=0` is handled per the JMS contract. `batch>0` batches ACKs inside a transaction. Do not treat them as equivalent under crashes.
+- The code sets `alwaysSyncSend=true` on Classic and requires `blockOnDurableSend=true`/`blockOnNonDurableSend=true` on Artemis to compare persistence in **confirmed mode**, rather than measuring default fire-and-forget non-persistent speed.
+- The program **does not start the broker**, provision queues, configure TLS, or export OS metrics. Collect broker/disk/CPU/network telemetry using your lab monitoring stack.
 
-**Một cảnh báo đo lường:** nếu producer nhận exception ở `commit()` do mất kết nối, batch đó có thể **IN_DOUBT**. Không tự động chạy lại toàn bộ batch như thể nó chưa từng tồn tại; đối chiếu theo `runId`/`seq` và quyết định replay phù hợp.
+**A measurement warning:** if the producer receives an exception on `commit()` due to connection loss, that batch may be **IN_DOUBT**. Do not automatically replay the entire batch as if it never existed; reconcile by `runId`/`seq` and decide replay carefully.
 
-## 8. Cách đọc kết quả: tại sao một factor có thể làm factor khác đổi nghĩa
+## 8. Interpreting Results: Why One Factor Can Change the Meaning of Another
 
-Không có một con số throughput “đúng” cho Classic hoặc Artemis độc lập với workload. Bảng dưới cho thấy **xu hướng có thể xảy ra**, không phải số liệu đã đo:
+There is no single "right" throughput number for Classic or Artemis independent of workload. The table below shows **possible trends**, not measured data:
 
-| Điều thay đổi | Xu hướng có thể thấy | Khi nào kết luận cần thận trọng |
+| Change | Possible Trend | When Conclusions Need Caution |
 |---|---|---|
-| Tăng size từ 1 KiB lên 64 KiB | msg/s giảm; MiB/s có thể tăng rồi chạm trần | Payload encoding, GC, TCP buffer và disk cạnh tranh |
-| Vượt ngưỡng large-message Artemis | p99 tăng hoặc thay đổi đột ngột | Đây là **đổi code path**, không chỉ tăng byte |
-| PERSISTENT → NON_PERSISTENT | Giảm disk sync overhead; throughput có thể tăng | Nếu send chuyển async thì thêm **thay đổi confirmation** |
-| TCP → TLS | CPU tăng; connection setup chậm hơn; MiB/s có thể giảm | Nếu reconnect liên tục, đo handshake chứ không phải steady-state |
-| Transaction batch 1 → 10 | Ít commit round trip; msg/s thường cải thiện | Có thêm in-flight/uncommitted và rollback theo batch |
-| Transaction batch 10 → 1000 | Có thể tăng throughput rồi bão hòa | Tail latency, memory, retry batch và SLA có thể tệ hơn |
-| Thêm consumer | Broker drain nhanh hơn nếu processing là nút thắt | Nếu storage/DB/nic đã bão hòa, thêm consumer làm xấu latency |
+| Increase size 1 KiB → 64 KiB | msg/s drops; MiB/s may rise then plateau | Payload encoding, GC, TCP buffers, and disk compete |
+| Cross Artemis large-message threshold | p99 rises or shifts abruptly | This is a **code path change**, not just more bytes |
+| PERSISTENT → NON_PERSISTENT | Less disk sync overhead; throughput may rise | If send turns async, **confirmation semantics also changed** |
+| TCP → TLS | CPU rises; connection setup slower; MiB/s may drop | If reconnecting repeatedly, measuring handshake not steady state |
+| Transaction batch 1 → 10 | Fewer commit round trips; msg/s often improves | More in-flight/uncommitted messages and batch rollback scope |
+| Transaction batch 10 → 1000 | Throughput may rise then saturate | Tail latency, memory, retry batch, and SLAs may worsen |
+| Add consumers | Broker drains faster if processing was bottleneck | If storage/DB/NIC is already saturated, adding consumers hurts latency |
 
-### 8.1. Một bảng kết quả minh họa (KHÔNG phải benchmark)
+### 8.1. Illustrative Results Table (NOT a Benchmark)
 
-| Cấu hình | msg/s | payload MiB/s | send p99 | commit p99 | Ghi chú |
+| Configuration | msg/s | payload MiB/s | send p99 | commit p99 | Notes |
 |---|---:|---:|---:|---:|---|
-| 4 KiB, P, TCP, non-tx synchronous | 4.000 | 15,6 | 3,5 ms | — | Mốc ví dụ |
-| 4 KiB, NP, TCP, non-tx synchronous | 11.000 | 43,0 | 1,4 ms | — | Không có durability tương đương |
-| 4 KiB, P, TLS, non-tx synchronous | 3.500 | 13,7 | 4,0 ms | — | TLS có thêm CPU |
-| 4 KiB, P, TCP, transaction batch=10 | 13.000 | 50,8 | 0,7 ms | 5,2 ms | send p99 **không gồm** commit |
+| 4 KiB, P, TCP, non-tx synchronous | 4,000 | 15.6 | 3.5 ms | — | Example baseline |
+| 4 KiB, NP, TCP, non-tx synchronous | 11,000 | 43.0 | 1.4 ms | — | Not equivalent durability |
+| 4 KiB, P, TLS, non-tx synchronous | 3,500 | 13.7 | 4.0 ms | — | TLS adds CPU |
+| 4 KiB, P, TCP, transaction batch=10 | 13,000 | 50.8 | 0.7 ms | 5.2 ms | send p99 **excludes** commit |
 
-Các số này **được đặt giả định để luyện cách đọc**; không dùng để đánh giá sản phẩm hay sizing. Trong batch=10, một commit p99 5,2 ms có thể vẫn khiến một số message chờ từ lâu trước commit; cần đo **p99 event-to-commit** nếu SLO yêu cầu.
+These numbers are **fabricated to practice reading results**; never use them to evaluate products or sizing. With batch=10, a commit p99 of 5.2 ms can still leave early messages waiting long before commit; measure **event-to-commit p99** if SLOs require it.
 
-### 8.2. Nút thắt có thể chuyển lớp giữa các phép đo
+### 8.2. Bottlenecks Can Shift Layers Between Measurements
 
-Giả sử baseline persistent bị giới hạn bởi độ trễ fsync. Chuyển sang batch=100 giảm số fsync/roundtrip nên CPU mã hóa TLS hoặc băng thông NIC có thể trở thành nút thắt mới. Bật TLS sau đó làm throughput giảm đáng kể **không có nghĩa TLS là nút thắt lớn trong baseline batch=1**.
+Suppose a persistent baseline is limited by fsync latency. Switching to batch=100 cuts fsyncs/round trips, so TLS encryption CPU or NIC bandwidth may become the new bottleneck. Enabling TLS then drops throughput noticeably—which **does not mean TLS was a major bottleneck in the batch=1 baseline**.
 
-Vì thế nên đo cả **main effects** (mỗi lần chỉ thay một factor) lẫn một số **interaction cases**, ví dụ:
+Therefore measure both **main effects** (changing one factor at a time) and selected **interaction cases**, such as:
 
-- 1 KiB và 256 KiB, cả TCP lẫn TLS;
-- persistent và nonpersistent, cả non-tx sync lẫn transacted batch=10;
-- batch=1 và batch=100, cả SSD nhanh lẫn storage network/CSI đang dùng thực tế.
+- 1 KiB and 256 KiB, over both TCP and TLS;
+- persistent and non-persistent, with both non-tx sync and transacted batch=10;
+- batch=1 and batch=100, on both fast SSD and real production network/CSI storage.
 
-Không suy rằng phần trăm tăng/giảm của bốn factor có thể **cộng** lại để dự đoán production. Chúng thường tương tác và có điểm bão hòa.
+Do not assume percentage gains/losses of the four factors **add** linearly to predict production. They frequently interact and hit saturation points.
 
-## 9. Vấn đề chẩn đoán thường gặp
+## 9. Common Diagnostic Issues
 
-| Triệu chứng | Điều cần xác minh | Cách xử lý đúng |
+| Symptom | What to Verify | Proper Fix |
 |---|---|---|
-| Nonpersistent nhanh gấp nhiều lần | Nonpersistent có đang fire-and-forget trong khi P đợi ACK? | Bật mode confirmation tương đương để so đúng factor, ghi riêng tốc độ mặc định |
-| Payload 128 KiB p99 tăng vọt trên Artemis | `minLargeMessageSize` và large-message directory | Giữ ngưỡng cố định; đo I/O/fragmentation; không quy mọi lỗi về Java GC |
-| TLS “chậm 10×” khi gửi mỗi message | Có đang mở connection mới mỗi send? | Reuse ConnectionFactory/Session/Producer, đo handshake riêng |
-| TLS kết nối thất bại | SAN/CA/truststore, enabled protocols, client/server acceptor | Cấu hình certificate đúng; không tắt verifyHost hoặc trustAll |
-| Transaction tăng throughput nhưng mất dữ liệu khi crash | Sync flags tắt hoặc volume ephemeral? | Khôi phục sync/durability, test failover và commit semantics |
-| Batch lớn làm consumer thấy message muộn | Message chưa visible trước transaction commit | Chọn batch theo latency SLO, không chỉ msg/s |
-| Producer đứng vì address đầy | Broker flow control/paging, consumer không theo kịp | Xem queue depth, store/memory usage và khả năng drain |
-| `send()` đã trả nhưng queue không có message | Sai destination, TTL, selector, consumer khác, async send, transaction rollback | Dùng runId/seq, đọc log/metrics, không suy mất dữ liệu chỉ từ queue trống |
-| Throughput tăng sau lượt thử thứ hai | JIT, journal preallocation, page cache/TLS session warm-up | Warm-up, tráo thứ tự test, lấy median nhiều lần |
-| p99 thấp nhưng backlog tăng | Publish nhanh hơn drain; đo chỉ producer | Ghi cùng consumer rate và backlog theo thời gian |
+| Non-persistent is many times faster | Is non-persistent fire-and-forget while P waits for ACK? | Enable equivalent confirmation mode for factor comparison; report default speed separately |
+| 128 KiB payload p99 spikes on Artemis | `minLargeMessageSize` and large-message directory | Keep threshold fixed; measure I/O/fragmentation; do not blame everything on Java GC |
+| TLS is "10x slower" per message send | Opening a new connection on every send? | Reuse ConnectionFactory/Session/Producer; measure handshakes separately |
+| TLS connection fails | SAN/CA/truststore, enabled protocols, client/server acceptor | Configure certificates properly; never disable verifyHost or enable trustAll |
+| Transactions raise throughput but lose data on crash | Sync flags off or ephemeral volume? | Restore sync/durability, test failover and commit semantics |
+| Large batches delay consumer visibility | Messages are invisible until transaction commit | Choose batch by latency SLO, not just msg/s |
+| Producer stalls because address is full | Broker flow control/paging, consumer falling behind | Check queue depth, store/memory usage, and drain capability |
+| `send()` returned but queue has no messages | Wrong destination, TTL, selector, other consumer, async send, rollback | Use runId/seq, check logs/metrics, do not infer data loss solely from an empty queue |
+| Throughput increases on second run | JIT, journal preallocation, page cache/TLS session warm-up | Warm up, randomize test order, take median across multiple runs |
+| Low p99 while backlog grows | Publishing faster than draining; measuring producer only | Record consumer rate and backlog over time |
 
-### Các chỉ số nên thu thập cùng một thời điểm
+### Metrics to Collect Concurrently
 
-**Client:** msg/s, payload MiB/s, p50/p95/p99 `send` và `commit`, CPU/GC/allocation, số connection/session và lỗi timeout.
+**Client:** msg/s, payload MiB/s, p50/p95/p99 `send` and `commit`, CPU/GC/allocations, connection/session count, and timeout errors.
 
-**Broker:** `QueueSize`/`messageCount`, enqueue/dequeue rate, in-flight/delivering, memory/store/paging, journal write latency, disk queue depth, network bytes, connections và số transaction.
+**Broker:** `QueueSize`/`messageCount`, enqueue/dequeue rates, in-flight/delivering, memory/store/paging, journal write latency, disk queue depth, network bytes, connections, and transaction count.
 
-**Sản phẩm/nghiệp vụ:** độ trễ từ event được tạo đến side effect thành công, duplicate processing, timeout retry, message expired/DLQ và thời gian khôi phục sau fault.
+**Product/Business:** latency from event creation to successful side effect, duplicate processing, timeout retries, expired/DLQ messages, and recovery time after faults.
 
-Không lấy `DispatchCount` làm business success count: một message có thể dispatch lại sau rollback. Không suy từ `msg/s` mà không có `MiB/s` khi so size khác nhau. Với HA, cần đo throughput **trong và sau failover** riêng thay vì trộn vào steady-state.
+Do not treat `DispatchCount` as business success count: a message may be dispatched again after rollback. Do not reason from `msg/s` without `MiB/s` when comparing sizes. For HA, measure throughput **during and after failover** separately rather than mixing it into steady state.
 
-## 10. Checklist trước khi đưa kết luận hiệu năng
+## 10. Checklist Before Making Performance Conclusions
 
-- [ ] Đã ghi rõ broker/version, provider/JMS API, JDK, CPU/RAM quota, network RTT, storage/volume, TLS cipher và journal type.
-- [ ] Cùng queue/protocol, kích thước body tính theo **byte thật**, cùng headers và codec; ghi rõ large-message threshold.
-- [ ] `PERSISTENT` và `NON_PERSISTENT` được so với **chính sách xác nhận gửi tương đương**, hoặc ghi rõ lý do khác.
-- [ ] Không tắt sync/persistence/security của production chỉ để tăng throughput; nếu đổi độ bền phải báo thành một scenario khác.
-- [ ] TLS thử trên connection reuse; truststore, SAN và hostname verification hợp lệ.
-- [ ] So transaction `batch=1,10,100` trong cùng session mode; đo cả send lẫn commit latency.
-- [ ] Consumer drain theo kịp producer, không xảy ra paging bất ngờ; nếu xảy ra thì tách kết quả thành bài thử pressure/capacity.
-- [ ] Có warm-up, ≥3 lượt đo, median, p95/p99 và sai số; không lấy số lớn nhất làm kết quả.
-- [ ] Đã so `runId`/`seq`, số ACK và ledger để loại trừ message thất lạc do test harness; timeout được đánh dấu `IN_DOUBT`.
-- [ ] Đã kiểm tra p99 end-to-end và khả năng phục hồi/durability, không tối ưu msg/s bằng mọi giá.
+- [ ] Recorded broker/version, provider/JMS API, JDK, CPU/RAM quotas, network RTT, storage/volume, TLS cipher, and journal type.
+- [ ] Same queue/protocol, body size measured in **actual bytes**, same headers and codec; large-message threshold documented.
+- [ ] `PERSISTENT` and `NON_PERSISTENT` compared under **equivalent send confirmation policies**, or differences clearly documented.
+- [ ] Did not disable production sync/persistence/security just to boost throughput; durability changes reported as separate scenarios.
+- [ ] TLS tested with connection reuse; valid truststore, SAN, and hostname verification.
+- [ ] Compared transaction `batch=1,10,100` in the same session mode; measured both send and commit latency.
+- [ ] Consumer drain kept up with producer without unexpected paging; if paging occurred, separated as a pressure/capacity test.
+- [ ] Included warm-up, ≥3 measurement runs, median, p95/p99, and variance; did not pick the single highest number.
+- [ ] Verified `runId`/`seq`, ACK counts, and ledgers to rule out harness message loss; timeouts marked `IN_DOUBT`.
+- [ ] Checked end-to-end p99 and recovery/durability rather than optimizing msg/s at all costs.
 
-**Kết luận:** kích thước message đổi tỷ trọng CPU/băng thông/disk và có thể chuyển sang large-message path; persistence thêm chi phí đồng bộ để đổi lấy khả năng khôi phục; TLS thêm chi phí xác thực/mã hóa nhưng handshake thường được phân bổ trên connection tái sử dụng; transaction batch phân bổ chi phí commit trên nhiều message nhưng tăng lượng công việc chưa commit và tail latency. **Benchmark có ý nghĩa chỉ khi bốn factor được cô lập, confirmation/durability tương đương và cả broker lẫn consumer đều được quan sát.**
+**Conclusion:** message size shifts the balance of CPU/bandwidth/disk and can trigger the large-message path; persistence adds synchronous overhead in exchange for recoverability; TLS adds verification/encryption CPU while handshakes are amortized across reused connections; transaction batching amortizes commit overhead across multiple messages at the cost of more uncommitted work and tail latency. **Benchmarks are meaningful only when the four factors are isolated, confirmation/durability are equivalent, and both broker and consumer are observed.**
 
-## Tài liệu chính thức
+## Official Documentation
 
-1. [Apache Artemis 2.57.0 — Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html): batching, persistence, JMS overhead, transport và anti-pattern tạo connection mỗi lần gửi.
-2. [Apache Artemis 2.57.0 — Guarantees of Sends and Commits](https://artemis.apache.org/components/artemis/documentation/latest/send-guarantees.html): `blockOnDurableSend`, `blockOnNonDurableSend` và durability tại transaction commit.
-3. [Apache Artemis 2.57.0 — Large Messages](https://artemis.apache.org/components/artemis/documentation/latest/large-messages.html): `minLargeMessageSize`, fragment và compression.
-4. [Apache Artemis 2.57.0 — Configuring the Transport](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): Netty TLS, `sslEnabled`, truststore, `verifyHost` và cipher selection.
-5. [Apache Artemis 2.57.0 — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal, sync flags và persistence store.
-6. [ActiveMQ Classic — Performance Tuning](https://activemq.apache.org/components/classic/documentation/performance-tuning): persistent/async send, prefetch và xác nhận.
-7. [ActiveMQ Classic — Connection Configuration URI](https://activemq.apache.org/components/classic/documentation/connection-configuration-uri): `useAsyncSend` và `alwaysSyncSend`.
-8. [ActiveMQ Classic — SSL Transport Reference](https://activemq.apache.org/components/classic/documentation/ssl-transport-reference): `ActiveMQSslConnectionFactory`, TLS connector và hostname verification.
+1. [Apache Artemis 2.57.0 — Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html): batching, persistence, JMS overhead, transport, and the anti-pattern of creating connections per send.
+2. [Apache Artemis 2.57.0 — Guarantees of Sends and Commits](https://artemis.apache.org/components/artemis/documentation/latest/send-guarantees.html): `blockOnDurableSend`, `blockOnNonDurableSend`, and durability on transaction commit.
+3. [Apache Artemis 2.57.0 — Large Messages](https://artemis.apache.org/components/artemis/documentation/latest/large-messages.html): `minLargeMessageSize`, fragmentation, and compression.
+4. [Apache Artemis 2.57.0 — Configuring the Transport](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): Netty TLS, `sslEnabled`, truststore, `verifyHost`, and cipher selection.
+5. [Apache Artemis 2.57.0 — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal, sync flags, and persistence store.
+6. [ActiveMQ Classic — Performance Tuning](https://activemq.apache.org/components/classic/documentation/performance-tuning): persistent/async send, prefetch, and acknowledgments.
+7. [ActiveMQ Classic — Connection Configuration URI](https://activemq.apache.org/components/classic/documentation/connection-configuration-uri): `useAsyncSend` and `alwaysSyncSend`.
+8. [ActiveMQ Classic — SSL Transport Reference](https://activemq.apache.org/components/classic/documentation/ssl-transport-reference): `ActiveMQSslConnectionFactory`, TLS connector, and hostname verification.

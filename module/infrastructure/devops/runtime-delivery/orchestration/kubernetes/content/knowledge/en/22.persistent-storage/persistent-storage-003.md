@@ -1,43 +1,43 @@
-# Access mode ReadWriteOnce, ReadOnlyMany, ReadWriteMany và ReadWriteOncePod
+# Access Modes ReadWriteOnce, ReadOnlyMany, ReadWriteMany, and ReadWriteOncePod
 
-> **Chương:** Lưu trữ bền vững  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
-> **Phạm vi:** Ý nghĩa các chế độ truy cập PersistentVolume/PersistentVolumeClaim, giới hạn node so với Pod, khả năng CSI/storage backend, gắn/mount volume, lựa chọn cho workload có trạng thái, thực hành an toàn và khắc phục sự cố.
+> **Chapter:** Persistent Storage  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
+> **Scope:** Meaning of PersistentVolume/PersistentVolumeClaim access modes, node vs. Pod limits, CSI/storage backend capabilities, volume attach/mount, choosing modes for stateful workloads, safe practice, and troubleshooting.
 
-Trong Kubernetes, **Pod có vòng đời ngắn hơn dữ liệu nghiệp vụ**: Pod bị thay khi Deployment cập nhật, node gặp sự cố, scheduler chuyển workload hoặc StatefulSet khởi tạo lại thành viên. Muốn dữ liệu còn tồn tại sau khi Pod kết thúc, ứng dụng thường dùng **PersistentVolumeClaim (PVC)** để yêu cầu bộ lưu trữ, và hệ thống kết nối yêu cầu đó với **PersistentVolume (PV)** thông qua các cơ chế cung cấp lưu trữ như CSI driver hoặc PV được quản lý sẵn.
+In Kubernetes, **Pods have shorter lifespans than business data**: Pods are replaced when a Deployment updates, a node fails, the scheduler moves workloads, or a StatefulSet recreates a member. To keep data alive after a Pod terminates, applications typically use a **PersistentVolumeClaim (PVC)** to request storage, and the system binds that request to a **PersistentVolume (PV)** through storage provisioning mechanisms such as CSI drivers or pre-managed PVs.
 
-Nhưng hai câu hỏi phải tách riêng:
+However, two questions must be kept separate:
 
-1. **Dữ liệu tồn tại ở đâu và được giữ bao lâu?** Do loại volume, StorageClass, chính sách reclaim/retention, backup và storage backend quyết định.
-2. **Có bao nhiêu node hoặc Pod được mount volume, đọc hoặc ghi?** Đây là vấn đề của **access modes** cùng khả năng thực tế của driver/storage backend.
+1. **Where does the data live and how long is it kept?** Determined by volume type, StorageClass, reclaim/retention policies, backups, and the storage backend.
+2. **How many nodes or Pods can mount the volume, read, or write?** This is governed by **access modes** together with the actual capabilities of the driver/storage backend.
 
-Kubernetes có bốn tên access mode cần hiểu:
+Kubernetes defines four access mode names to understand:
 
-- `ReadWriteOnce` (**RWO**): một volume có thể được mount **read-write bởi một node tại một thời điểm**. **Nhiều Pod trên chính node đó vẫn có thể cùng dùng volume RWO.**
-- `ReadOnlyMany` (**ROX**): volume có thể được mount **read-only bởi nhiều node**.
-- `ReadWriteMany` (**RWX**): volume có thể được mount **read-write bởi nhiều node**.
-- `ReadWriteOncePod` (**RWOP**): volume chỉ được một **Pod** mount sử dụng trên toàn cluster tại một thời điểm, với điều kiện về CSI và phiên bản/thành phần hỗ trợ.
+- `ReadWriteOnce` (**RWO**): a volume can be mounted **read-write by a single node at a time**. **Multiple Pods on that same node can still share the RWO volume.**
+- `ReadOnlyMany` (**ROX**): a volume can be mounted **read-only by many nodes**.
+- `ReadWriteMany` (**RWX**): a volume can be mounted **read-write by many nodes**.
+- `ReadWriteOncePod` (**RWOP**): a volume can only be mounted by **one Pod** across the entire cluster at a time, subject to CSI and component/version support.
 
-**Trọng tâm:** `ReadWriteOnce` **không đồng nghĩa** “một Pod duy nhất”. Nếu bạn cần ngăn hai Pod cùng dùng PVC trên nhiều node hoặc ngay trên **cùng node**, hãy đánh giá `ReadWriteOncePod`, khả năng CSI, cùng với thiết kế leader election/locking và an toàn dữ liệu của ứng dụng.
+**Key takeaway:** `ReadWriteOnce` **does not mean** "a single Pod." If you need to prevent two Pods from sharing a PVC across multiple nodes or even on the **same node**, evaluate `ReadWriteOncePod`, CSI support, along with application leader election/locking and data safety design.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `PV`, `PVC`, `StorageClass`, `CSI driver` và `volumeMount`, đặt access mode đúng ở tầng yêu cầu.
-2. Đọc bảng RWO/ROX/RWX/RWOP và giải thích phạm vi **node** khác phạm vi **Pod**.
-3. Biết vì sao access mode là một ràng buộc của **binding/mount**, không thay thế cơ chế khóa file, transaction, authorization hoặc backup.
-4. So sánh ROX với `volumeMounts[].readOnly: true`, và hiểu RWX không tự bảo đảm nhất quán ghi đồng thời.
-5. Viết PVC request đúng access mode và Pod/Deployment/StatefulSet sử dụng PVC đã được bind.
-6. Nhận diện yêu cầu CSI và giới hạn của RWOP; hiểu ảnh hưởng đến rolling update, multi-attach, scheduling và Pod termination.
-7. Chọn access mode theo tình huống: một database writer, nội dung chia sẻ read-only, upload được nhiều replica cùng ghi, batch/job hoặc StatefulSet mỗi replica một PVC.
-8. Biết quan sát StorageClass, PVC/PV, `VolumeAttachment`, Pod Events, node/zone affinity và thông báo `Multi-Attach`.
-9. Thực hành RWO trong namespace lab, thử hai Pod cùng node có kiểm soát, và mở rộng tùy chọn RWOP khi cluster/driver hỗ trợ.
-10. Có checklist tránh mất dữ liệu, tránh xóa nhầm PVC/PV và xử lý an toàn khi Pod bị kẹt gắn volume.
+1. Distinguish `PV`, `PVC`, `StorageClass`, `CSI driver`, and `volumeMount`, and specify the right access mode at the request layer.
+2. Read the RWO/ROX/RWX/RWOP matrix and explain how **node scope** differs from **Pod scope**.
+3. Explain why access mode is a **binding/mounting constraint** and does not replace file locking, transactions, authorization, or backups.
+4. Compare ROX with `volumeMounts[].readOnly: true`, and understand why RWX does not guarantee concurrent write consistency.
+5. Write PVC requests with the proper access mode and Pods/Deployments/StatefulSets consuming bound PVCs.
+6. Identify CSI requirements and limitations of RWOP; understand its effects on rolling updates, multi-attach, scheduling, and Pod termination.
+7. Choose access modes by scenario: single database writer, shared read-only content, uploads written by multiple replicas, batch/jobs, or StatefulSets with one PVC per replica.
+8. Inspect StorageClass, PVC/PV, `VolumeAttachment`, Pod Events, node/zone affinity, and `Multi-Attach` messages.
+9. Practice RWO in a lab namespace, safely test two Pods on the same node, and optionally explore RWOP where supported by the cluster/driver.
+10. Apply a checklist to prevent data loss, avoid accidental PVC/PV deletion, and safely handle Pods stuck attaching volumes.
 
-## 1. Sơ đồ vai trò của PV, PVC, StorageClass và Pod
+## 1. Diagram of PV, PVC, StorageClass, and Pod roles
 
-### 1.1. Từ yêu cầu dung lượng tới filesystem trong container
+### 1.1. From capacity request to container filesystem
 
 ~~~mermaid
 flowchart TD
@@ -47,33 +47,33 @@ flowchart TD
     CSI --> VOL["Storage backend\nblock disk / shared filesystem"]
     VOL --> PV["PersistentVolume\ncapacity, accessModes, node affinity"]
     PV --> PVC
-    PVC --> M["Mount vào container\nvolumeMount.mountPath"]
+    PVC --> M["Mount into container\nvolumeMount.mountPath"]
 ~~~
 
-Trong mô hình phổ biến:
+In the standard model:
 
-1. Người quản trị cung cấp **StorageClass** hoặc PV tĩnh, quyết định cơ chế tạo/bind lưu trữ.
-2. Workload khai báo **PVC** để yêu cầu dung lượng, `accessModes`, `volumeMode` và StorageClass.
-3. Controller provisioner có thể tạo **PV** và backend volume tương ứng (dynamic provisioning), hoặc PVC bind vào PV có sẵn.
-4. Pod khai báo tham chiếu tới PVC, scheduler và CSI/kubelet tổ chức attach/mount vào node rồi mount vào container.
-5. Ứng dụng đọc/ghi theo đường dẫn `mountPath`.
+1. Administrators provide a **StorageClass** or static PVs, determining how storage is created/bound.
+2. Workloads declare a **PVC** requesting capacity, `accessModes`, `volumeMode`, and StorageClass.
+3. The provisioner controller may create a **PV** and corresponding backend volume (dynamic provisioning), or the PVC binds to an existing PV.
+4. The Pod declares a reference to the PVC; the scheduler and CSI/kubelet orchestrate attach/mount onto the node and into the container.
+5. The application reads/writes via `mountPath`.
 
-**Không dùng PV/PVC để suy ra dữ liệu đã được backup.** Access mode là khả năng truy cập, không phải cam kết độ bền, sao lưu hay tính nhất quán.
+**Do not infer from PV/PVC that data is backed up.** Access mode describes access capability, not a guarantee of durability, backup, or consistency.
 
-### 1.2. Tài nguyên thuộc namespace nào?
+### 1.2. Which resources are namespaced?
 
-| Tài nguyên | Phạm vi Kubernetes | Công việc |
+| Resource | Kubernetes Scope | Purpose |
 | --- | --- | --- |
-| `PersistentVolume` | **Cluster-scoped** | Đại diện một volume backend, capacity, access modes, reclaim policy, node affinity |
-| `PersistentVolumeClaim` | **Namespaced** | Workload yêu cầu volume và bind vào PV |
-| `StorageClass` | **Cluster-scoped** | Chỉ định provisioner, tham số lưu trữ, volumeBindingMode, reclaimPolicy |
-| `CSIDriver` | **Cluster-scoped** | Metadata về khả năng/đặc tính CSI driver |
-| `VolumeAttachment` | **Cluster-scoped** | Liên quan quá trình attach volume vào node đối với các volume cần attach |
-| `Pod`, `Deployment`, `StatefulSet` | **Namespaced** | Tham chiếu PVC trong cùng namespace theo mô hình Pod volume thông thường |
+| `PersistentVolume` | **Cluster-scoped** | Represents a backend volume, capacity, access modes, reclaim policy, node affinity |
+| `PersistentVolumeClaim` | **Namespaced** | Workload requests a volume and binds to a PV |
+| `StorageClass` | **Cluster-scoped** | Specifies provisioner, storage parameters, volumeBindingMode, reclaimPolicy |
+| `CSIDriver` | **Cluster-scoped** | Metadata on CSI driver capabilities/characteristics |
+| `VolumeAttachment` | **Cluster-scoped** | Tracks volume attachment to a node for attachable volumes |
+| `Pod`, `Deployment`, `StatefulSet` | **Namespaced** | References a PVC in the same namespace via the standard Pod volume model |
 
-Một Pod trong namespace `orders` thông thường chỉ tham chiếu PVC `name` ở chính namespace `orders`. Không có trường `persistentVolumeClaim.namespace` tùy ý trong Pod spec để mount PVC khác namespace theo API chuẩn.
+A Pod in namespace `orders` can normally only reference a PVC `name` in that same `orders` namespace. Standard API specs do not provide an arbitrary `persistentVolumeClaim.namespace` field to mount cross-namespace PVCs.
 
-### 1.3. Những trường cốt lõi của PVC
+### 1.3. Core fields of a PVC
 
 ~~~yaml
 apiVersion: v1
@@ -87,19 +87,19 @@ spec:
   resources:
     requests:
       storage: 1Gi
-  # Chỉ định tên StorageClass được phép, nếu biết rõ:
+  # Specify an approved StorageClass name if known:
   # storageClassName: lab-csi
 ~~~
 
-**Các lưu ý:**
+**Notes:**
 
-- `accessModes` ở PVC mô tả cách bạn yêu cầu volume được dùng.
-- `resources.requests.storage` là dung lượng yêu cầu, **không phải quota tự động của mọi filesystem** theo cùng semantics.
-- Nếu bỏ `storageClassName`, dynamic provisioning có thể dùng **default StorageClass** theo chính sách cluster; không chắc cluster có default.
-- Nếu muốn **không dùng bất kỳ StorageClass** để bind PV tĩnh, `storageClassName: ""` có nghĩa khác với bỏ trường. Đừng dùng ngẫu nhiên để chữa PVC Pending.
-- `volumeMode` thường là `Filesystem` nếu bỏ qua; `Block` cho raw block device là trường hợp khác, cần thao tác an toàn theo nhu cầu thực.
+- `accessModes` on a PVC describes how you request the volume to be used.
+- `resources.requests.storage` is the requested capacity, **not an automatic quota across every filesystem** with identical semantics.
+- If `storageClassName` is omitted, dynamic provisioning may apply the **default StorageClass** per cluster policy; do not assume a cluster has a default.
+- If you want **no StorageClass** in order to bind static PVs, `storageClassName: ""` differs from omitting the field. Do not apply it randomly to fix a Pending PVC.
+- `volumeMode` defaults to `Filesystem` if omitted; `Block` for raw block devices is a separate case requiring safe handling for real needs.
 
-### 1.4. Pod tham chiếu PVC như thế nào?
+### 1.4. How does a Pod reference a PVC?
 
 ~~~yaml
 apiVersion: v1
@@ -121,43 +121,43 @@ spec:
         claimName: app-data
 ~~~
 
-`volumes[].persistentVolumeClaim.claimName` là tên PVC, không phải tên PV, StorageClass hay CSI volume handle. Pod không trực tiếp quyết định backend volume cấp phát như thế nào.
+`volumes[].persistentVolumeClaim.claimName` is the PVC name, not the PV name, StorageClass, or CSI volume handle. The Pod does not directly dictate how the backend volume is provisioned.
 
-**Ví dụ này chỉ minh họa cú pháp**, chưa có requests/security context/namespace ownership/lab cleanup nên không dùng nguyên xi trong production.
+**This example only illustrates syntax**; it lacks resource requests, security context, namespace ownership, and lab cleanup, so do not use it verbatim in production.
 
-## 2. Bảng bốn access modes: giới hạn theo node và theo Pod
+## 2. Table of four access modes: node limits vs. Pod limits
 
-### 2.1. Bảng so sánh chính
+### 2.1. Primary comparison table
 
-| Mode | Tên đầy đủ | Phạm vi/kiểu mount cho phép | Nhiều Pod **cùng node**? | Nhiều **node** đồng thời? | Mục tiêu phổ biến |
+| Mode | Full Name | Allowed mount scope/type | Multiple Pods on **same node**? | Multiple **nodes** simultaneously? | Common use case |
 | --- | --- | --- | --- | --- | --- |
-| **RWO** | `ReadWriteOnce` | Read-write trên **một node** mỗi thời điểm | **Có thể có**, không tự độc quyền theo Pod | Không ở chế độ RWO read-write thông thường | Disk cho ứng dụng một node, PVC của StatefulSet |
-| **ROX** | `ReadOnlyMany` | Read-only từ **nhiều node** | Có thể cùng đọc | Có, chỉ read-only | Dữ liệu tham chiếu, nội dung phát hành không cần ghi |
-| **RWX** | `ReadWriteMany` | Read-write từ **nhiều node** | Có thể | Có | Filesystem chung cho nhiều replica/worker |
-| **RWOP** | `ReadWriteOncePod` | Một **Pod** được sử dụng volume trên toàn cluster | **Không cho hai Pod** cùng PVC, kể cả cùng node | Không đồng thời bởi hai Pod | Workload cần một Pod duy nhất mount PVC |
+| **RWO** | `ReadWriteOnce` | Read-write on **one node** at a time | **Possible**, not inherently Pod-exclusive | Not in standard RWO read-write mode | Single-node app disk, StatefulSet PVCs |
+| **ROX** | `ReadOnlyMany` | Read-only from **many nodes** | Can read concurrently | Yes, read-only only | Reference datasets, published static read-only content |
+| **RWX** | `ReadWriteMany` | Read-write from **many nodes** | Possible | Yes | Shared filesystem for multiple replicas/workers |
+| **RWOP** | `ReadWriteOncePod` | One **Pod** using the volume cluster-wide | **Blocks a second Pod** on the same PVC, even on the same node | Not concurrently by two Pods | Workloads requiring strictly one Pod to mount the PVC |
 
-**Bảng nói về ý nghĩa API và khả năng yêu cầu.** Volume cụ thể chỉ dùng được khi **storage backend và CSI/driver hỗ trợ mode đó**. Kubernetes không biến cloud block disk thành NFS chia sẻ chỉ bằng cách sửa YAML thành RWX.
+**The table describes API semantics and requested capabilities.** A specific volume only works if **both the storage backend and CSI/driver support that mode**. Kubernetes does not turn a cloud block disk into a shared NFS share merely by changing YAML to RWX.
 
-### 2.2. Dùng chữ “Once” đúng nghĩa
+### 2.2. Using "Once" accurately
 
-Trong `ReadWriteOnce`, “Once” liên quan **số node có thể mount read-write**, **không phải số Pod**. Một node có thể chạy hai Pod cùng tham chiếu PVC RWO. Nếu driver/backend cho phép, cả hai Pod có thể cùng ghi và gây race/corruption.
+In `ReadWriteOnce`, "Once" refers to the **number of nodes that can mount read-write**, **not the number of Pods**. One node can run two Pods referencing the same RWO PVC. If the driver/backend allows, both Pods can write simultaneously and cause races or corruption.
 
-Trong `ReadWriteOncePod`, “OncePod” liên quan **một Pod** được sử dụng volume tại một thời điểm trong cluster; đây là chế độ gần hơn với yêu cầu “chỉ một Pod được mount PVC”.
+In `ReadWriteOncePod`, "OncePod" refers to **a single Pod** using the volume at a time in the cluster; this mode closely matches "only one Pod may mount the PVC."
 
-### 2.3. ROX và RWX khác nhau ở quyền ghi
+### 2.3. ROX and RWX differ in write access
 
-`ReadOnlyMany` không có nghĩa “nhiều Pod, nhưng một Pod nào đó vẫn được ghi”. Nó biểu thị khả năng mount volume ở chế độ **read-only bởi nhiều node**.
+`ReadOnlyMany` does not mean "many Pods, though one Pod can still write." It represents the ability to mount the volume **read-only across multiple nodes**.
 
-`ReadWriteMany` cho phép nhiều node mount **read-write**. Điều đó là **khả năng truy cập**, không phải cơ chế đồng bộ dữ liệu: nếu hai tiến trình sửa cùng file, vẫn phải có locking/transaction/application coordination.
+`ReadWriteMany` allows multiple nodes to mount **read-write**. That is an **access capability**, not a data synchronization mechanism: if two processes modify the same file, you still need locking, transactions, or application-level coordination.
 
-### 2.4. Hình ảnh bốn tình huống
+### 2.4. Visual comparison of the four cases
 
 ~~~text
 RWO:
   Node A: Pod 1 ─┐
-                 ├── PVC RWO / volume (có thể cùng dùng trên Node A)
+                 ├── PVC RWO / volume (can be shared on Node A)
           Pod 2 ─┘
-  Node B: Pod 3 ─X── không được mount RW cùng volume trên node khác
+  Node B: Pod 3 ─X── cannot RW-mount the same volume on another node
 
 ROX:
   Node A: Pod A (read-only) ─┐
@@ -166,20 +166,20 @@ ROX:
 
 RWX:
   Node A: Pod A (read-write) ─┐
-                             ├── PVC RWX (storage chia sẻ)
+                             ├── PVC RWX (shared storage)
   Node B: Pod B (read-write) ─┘
 
 RWOP:
   Node A: Pod A ─────────────── PVC RWOP
-  Node A: Pod B ─X             (Pod thứ hai không được dùng)
-  Node B: Pod C ─X             (Node khác cũng không được)
+  Node A: Pod B ─X             (second Pod cannot use it)
+  Node B: Pod C ─X             (another node cannot either)
 ~~~
 
-Mũi tên `X` trong sơ đồ là **ý định và giới hạn truy cập của mode**; cách scheduler, attach/mount controller và driver phản hồi cụ thể có thể khác nhau. Không dựa vào sơ đồ thay cho kiểm thử CSI tương ứng.
+The `X` arrows in the diagram show the **intended access limit of the mode**; exact reactions by the scheduler, attach/mount controller, and driver vary. Do not rely on the diagram instead of testing your actual CSI driver.
 
-## 3. AccessModes hoạt động khi bind PVC/PV và mount
+## 3. How AccessModes work during PVC/PV binding and mounting
 
-### 3.1. PVC yêu cầu; PV hoặc provisioner phải đáp ứng
+### 3.1. PVC requests; PV or provisioner must satisfy
 
 PVC:
 
@@ -191,13 +191,13 @@ spec:
       storage: 20Gi
 ~~~
 
-Yêu cầu một volume hỗ trợ RWX. Nếu StorageClass mặc định chỉ provision loại disk RWO, PVC có thể **Pending** hoặc provisioning thất bại. **Không đổi mode thành RWO chỉ để PVC Bound** nếu ứng dụng thực sự cần nhiều node cùng ghi.
+Requests a volume supporting RWX. If the default StorageClass only provisions RWO disks, the PVC may stay **Pending** or provisioning will fail. **Do not change the mode to RWO just to make the PVC Bound** if the application genuinely requires multi-node writes.
 
-Với PV tĩnh, PV phải đáp ứng dung lượng, access modes, volumeMode, StorageClass, selector/claimRef và các điều kiện bind khác. Việc PV hiển thị nhiều mode được hỗ trợ không có nghĩa một Pod có thể tùy tiện đổi mode của PVC đang Bound mà không có migration.
+With static PVs, the PV must satisfy capacity, access modes, volumeMode, StorageClass, selector/claimRef, and other binding rules. A PV advertising multiple supported modes does not mean a Pod can arbitrarily switch the mode of a Bound PVC without migration.
 
-### 3.2. Access mode hỗ trợ của PV và access mode yêu cầu của PVC
+### 3.2. PV supported access modes vs. PVC requested access modes
 
-Ví dụ PV tĩnh **minh họa, không áp dụng trực tiếp**:
+Illustrative static PV example (**for reading, do not apply directly**):
 
 ~~~yaml
 apiVersion: v1
@@ -211,8 +211,8 @@ spec:
     - ReadWriteMany
   persistentVolumeReclaimPolicy: Retain
   volumeMode: Filesystem
-  # Thiếu cấu hình backend volume thực tế (CSI/nfs/...):
-  # Đây không phải PV hợp lệ đầy đủ để kubectl apply.
+  # Missing real backend volume configuration (CSI/nfs/...):
+  # This is not a complete valid PV for kubectl apply.
 ~~~
 
 PVC request:
@@ -223,29 +223,29 @@ spec:
     - ReadWriteMany
 ~~~
 
-Kubernetes phải tìm PV phù hợp với **mode yêu cầu**. Nếu backend chỉ hỗ trợ RWO, việc đổi mỗi `spec.accessModes` trên PVC/PV không làm backend có khả năng RWX.
+Kubernetes must find a PV matching the **requested mode**. If the backend only supports RWO, merely changing `spec.accessModes` in the PVC/PV YAML will not give the backend RWX capability.
 
-### 3.3. Một PV có thể quảng bá nhiều modes, nhưng không dùng đồng thời mọi mode
+### 3.3. A PV can advertise multiple modes, but not use all simultaneously
 
-Một số PV/driver có thể khai báo nhiều modes được hỗ trợ; đây là **những khả năng**, không có nghĩa các Pod có thể truy cập cùng volume theo mọi mode cùng lúc. Một volume được mount bằng một access mode phù hợp tại một thời điểm theo semantics thiết kế, và driver/backend quyết định thực thi.
+Some PVs/drivers declare multiple supported modes; these are **capabilities**, not permission for Pods to access the same volume in every mode simultaneously. A volume is mounted under an appropriate access mode at a given time per design semantics, and the driver/backend enforces it.
 
-**Đừng dùng việc PV khai báo RWO và ROX để suy ra** có thể có writer trên Node A đồng thời có readers ROX trên Node B trên cùng volume. Các mô hình “một writer, nhiều reader” cần khả năng driver/filesystem phù hợp và giao thức đồng bộ riêng, không tự được tổ hợp bằng cách liệt kê modes.
+**Do not use a PV listing both RWO and ROX to conclude** that you can run an RWO writer on Node A while simultaneously running ROX readers on Node B against the same volume. "One writer, many readers" models require specific driver/filesystem capabilities and synchronization protocols, not simply listing multiple modes.
 
-### 3.4. AccessModes không phải công tắc đổi quyền file của Linux
+### 3.4. AccessModes are not a Linux file-permission switch
 
-Access mode phục vụ **yêu cầu/khả năng binding và mount**. Nó không thay thế:
+Access modes handle **binding and mount requests/capabilities**. They do not replace:
 
-- Permissions UID/GID, `fsGroup` và file ownership.
-- ACL, SELinux/AppArmor và security context.
-- Filesystem mount flags như read-only trên từng mount.
-- Quyền trong ứng dụng, database authentication.
-- Quy tắc consistency/locking của filesystem phân tán.
+- UID/GID permissions, `fsGroup`, and file ownership.
+- ACLs, SELinux/AppArmor, and security contexts.
+- Filesystem mount flags such as per-mount read-only.
+- Application-level permissions and database authentication.
+- Distributed filesystem locking/consistency rules.
 
-**Quan trọng:** theo hướng dẫn Kubernetes, access modes không tự thực thi bảo vệ ghi sau khi storage đã mount trong mọi trường hợp; riêng `ReadWriteOncePod` được thiết kế để ràng buộc một Pod trên toàn cluster. Không coi RWO/ROX/RWX là cơ chế khóa file hoặc authorization có hiệu lực tuyệt đối ở runtime.
+**Important:** per Kubernetes documentation, access modes do not automatically enforce write protection once storage is mounted in all scenarios; specifically `ReadWriteOncePod` is designed to enforce single-Pod exclusivity cluster-wide. Never treat RWO/ROX/RWX as an absolute runtime file-locking or authorization control.
 
-### 3.5. Phân biệt `accessModes: [ReadOnlyMany]` với `volumeMounts.readOnly`
+### 3.5. Distinguishing `accessModes: [ReadOnlyMany]` from `volumeMounts.readOnly`
 
-Một PVC yêu cầu ROX:
+A PVC requesting ROX:
 
 ~~~yaml
 spec:
@@ -253,7 +253,7 @@ spec:
     - ReadOnlyMany
 ~~~
 
-Một Pod khai báo mount read-only:
+A Pod declaring a read-only mount:
 
 ~~~yaml
 volumeMounts:
@@ -262,63 +262,63 @@ volumeMounts:
     readOnly: true
 ~~~
 
-Hai trường **không giống nhau**:
+These two fields **are not the same**:
 
-- `PVC.spec.accessModes` yêu cầu **cách volume có thể được sử dụng bởi node/Pod** khi bind/mount.
-- `volumeMounts[].readOnly: true` yêu cầu mount vào container đó là **read-only**.
+- `PVC.spec.accessModes` requests **how the volume can be used by nodes/Pods** during bind/mount.
+- `volumeMounts[].readOnly: true` mounts the volume into that specific container as **read-only**.
 
-Bạn có thể dùng `readOnly: true` trên một mount của PVC có access mode RWO/RWX khi cần ngăn container ấy ghi qua mount đó. Nhưng chỉ đặt readOnly ở một container **không biến PVC RWO thành ROX nhiều node** và không bảo vệ khỏi mọi nguồn ghi khác.
+You can set `readOnly: true` on a mount of an RWO/RWX PVC when you want to prevent that container from writing through that mount. However, setting `readOnly` on one container **does not turn an RWO PVC into multi-node ROX** and does not protect against other writers.
 
-**Thực hành an toàn:** với dữ liệu phải được đọc mà không sửa, cân nhắc đồng thời khả năng ROX của backend và `volumeMounts.readOnly: true` cho container. Đừng chỉ đặt readOnly ở application rồi xem đó là bảo đảm bất biến dữ liệu toàn hệ thống.
+**Safe practice:** for data that must be read without modification, combine backend ROX support with `volumeMounts.readOnly: true` on the container. Do not rely solely on container-level `readOnly` as a system-wide data immutability guarantee.
 
-## 4. ReadWriteOnce: một node có thể có nhiều Pod cùng ghi
+## 4. ReadWriteOnce: one node can have multiple Pods writing
 
-### 4.1. Ý nghĩa RWO
+### 4.1. Meaning of RWO
 
-`ReadWriteOnce` thường gặp với storage block gắn một node, ví dụ nhiều loại disk trên cloud qua CSI. Ý tưởng:
+`ReadWriteOnce` is common for block storage attached to a single node, such as many cloud disks via CSI. Concept:
 
 ~~~text
-Pod A (Node worker-1) → PVC data-rwo → volume backend
-Pod B (Node worker-1) → cùng PVC    → cùng volume (có thể mount được)
+Pod A (Node worker-1) → PVC data-rwo → backend volume
+Pod B (Node worker-1) → same PVC     → same volume (can mount)
 
-Pod C (Node worker-2) → cùng PVC    → có thể bị chặn attach/mount
+Pod C (Node worker-2) → same PVC     → attach/mount may be blocked
 ~~~
 
-**Không có câu “RWO chỉ cho một Pod” trong ngữ nghĩa chuẩn.** Trên cùng một node, nhiều Pod có thể cùng tham chiếu PVC RWO. Driver/admission có thể có hạn chế thêm, nhưng RWO **không cung cấp exclusivity theo Pod**.
+**There is no "RWO allows only one Pod" guarantee in standard semantics.** On the same node, multiple Pods can reference the same RWO PVC. A driver or admission policy might add restrictions, but RWO **does not provide Pod-level exclusivity**.
 
-### 4.2. Vì sao nguy hiểm cho database?
+### 4.2. Why is this dangerous for databases?
 
-Giả sử database engine không hỗ trợ hai instance cùng mở và sửa một data directory. Nếu hai Pod cùng mount PVC RWO tại `/var/lib/database` rồi cùng khởi động:
+Suppose a database engine does not support two instances opening and modifying the same data directory simultaneously. If two Pods both mount an RWO PVC at `/var/lib/database` and start together:
 
-- Cả hai tiến trình có thể ghi metadata, transaction log hoặc data pages.
-- Locking filesystem/engine có thể ngăn được, nhưng không nên **giả định** đủ an toàn.
-- Race/overwrite có thể gây lỗi startup, file corruption hoặc trạng thái nghiệp vụ không nhất quán.
-- Hai Pod cùng một node **không làm database thành cluster database**.
+- Both processes may write metadata, transaction logs, or data pages.
+- Filesystem/engine locking might stop it, but you should not **assume** that is sufficient.
+- Races or overwrites can cause startup failures, file corruption, or inconsistent business state.
+- Two Pods on the same node **do not turn a single database into a database cluster**.
 
-Với “một writer duy nhất”, cân nhắc `ReadWriteOncePod` trên CSI driver hỗ trợ, kết hợp thiết kế ứng dụng (lock/leader election/fencing khi cần). RWOP giới hạn **ai mount PVC**, không tự giải quyết split brain, replication hoặc giao dịch.
+For "strictly one writer," consider `ReadWriteOncePod` on a supporting CSI driver, combined with application design (locks/leader election/fencing as needed). RWOP limits **who mounts the PVC**, and does not solve split-brain, replication, or transactions on its own.
 
-### 4.3. Multi-Attach khi Pod chuyển node
+### 4.3. Multi-Attach when a Pod moves nodes
 
-Deployment có PVC RWO dùng chung, scheduler đặt Pod cũ ở `worker-a` và Pod mới ở `worker-b`. Với block volume chỉ attach một node, có thể gặp:
+A Deployment has a shared RWO PVC; the scheduler places the old Pod on `worker-a` and the new Pod on `worker-b`. With a single-attach block volume, you may see:
 
 ~~~text
 Warning  FailedAttachVolume / Multi-Attach error
 Volume is already attached to a different node
 ~~~
 
-Đây là **output minh họa**, message chính xác phụ thuộc CSI/cloud provider.
+This is **illustrative output**; exact messages depend on the CSI/cloud provider.
 
-Nguyên nhân không nhất thiết PVC hỏng:
+The cause is not necessarily a broken PVC:
 
-1. Pod cũ còn đang dùng volume trên node trước.
-2. Node cũ mất liên lạc nhưng chưa detach/fence an toàn.
-3. Pod mới schedule node khác khi attach cũ chưa hoàn tất.
-4. Backend chỉ hỗ trợ single-node read-write, đúng thiết kế RWO.
-5. CSI external-attacher hoặc controller/node agent gặp lỗi.
+1. The old Pod is still using the volume on the previous node.
+2. The old node became unreachable and has not safely detached/fenced yet.
+3. The new Pod was scheduled on another node before the prior detach completed.
+4. The backend only allows single-node read-write attach, per RWO design.
+5. The CSI external-attacher or controller/node agent encountered an error.
 
-### 4.4. Không dùng scale Deployment để thử “multi-writer”
+### 4.4. Do not scale a Deployment to test "multi-writer"
 
-Đây là **mẫu cảnh báo, không triển khai vào database thật**:
+This is a **warning pattern — do not deploy to a real database**:
 
 ~~~yaml
 spec:
@@ -331,88 +331,88 @@ spec:
             claimName: database-rwo
 ~~~
 
-Ba replica dùng chung một PVC có thể:
+Three replicas sharing one PVC can:
 
-- Được schedule cùng node, cùng mount RWO, nguy cơ nhiều process ghi.
-- Bị phân tán nhiều node và Pending do Multi-Attach.
-- Hoạt động khác nhau tùy topology/backend.
+- Get scheduled on the same node and both mount RWO, risking concurrent writes.
+- Spread across nodes and stay Pending due to Multi-Attach.
+- Behave differently depending on topology/backend.
 
-**Deployment replicas=3 + một PVC RWO không tạo database HA.** Với database nhiều thành viên, dùng mỗi instance một PVC và replication/cluster/operator đúng thiết kế.
+**Deployment replicas=3 + one RWO PVC does not create an HA database.** For multi-member databases, give each instance its own PVC and use proper replication/clustering/operators.
 
-### 4.5. RWO không khóa volume vĩnh viễn vào node
+### 4.5. RWO does not permanently lock a volume to a node
 
-RWO giới hạn mount read-write đồng thời trên node, **không khóa volume vĩnh viễn vào một node**. Khi workload ngừng dùng ở node cũ và driver đã detach/cleanup an toàn, volume có thể attach node khác **nếu storage topology cho phép**.
+RWO limits simultaneous read-write mounting per node; it **does not permanently pin the volume to one node**. Once the workload stops using it on the old node and the driver safely detaches/cleans up, the volume can attach to another node **if storage topology allows**.
 
-Tuy nhiên:
+However:
 
-- Zonal disk ở zone A không tự xuất hiện trên node zone B.
-- NodeNotReady/unreachable có thể làm detach an toàn kéo dài.
-- Cưỡng ép tháo volume khi writer cũ chưa fence có thể gây corruption.
-- Failover phải dựa vào storage driver và mức an toàn dữ liệu.
+- A zonal disk in zone A does not automatically appear on a node in zone B.
+- A `NodeNotReady`/unreachable node can delay safe detachment.
+- Forcing volume detachment while the old writer is not fenced can cause corruption.
+- Failover must respect the storage driver and data safety guarantees.
 
-Không “chữa” Multi-Attach bằng cách **force detach/xóa VolumeAttachment** production khi chưa có runbook, quyền và xác minh writer cũ dừng hẳn.
+Never "fix" Multi-Attach by **force-detaching or deleting `VolumeAttachment` objects** in production without a runbook, authorization, and confirmation that the old writer has completely stopped.
 
-### 4.6. Dùng RWO khi nào?
+### 4.6. When to use RWO?
 
-Phù hợp khi:
+Suitable when:
 
-- Ứng dụng thực tế có **một process writer** hoặc một Pod dùng PVC theo thiết kế, và topology cho phép.
-- Mỗi replica StatefulSet sở hữu **PVC riêng**.
-- Storage backend RWO đáp ứng nhu cầu tốt hơn shared filesystem.
-- Có controller/application bảo đảm writer lifecycle khi cần.
+- The application truly has a **single writer process** or one Pod using the PVC by design, and topology permits.
+- Each StatefulSet replica owns a **dedicated PVC**.
+- An RWO storage backend suits the workload better than a shared filesystem.
+- A controller or application enforces writer lifecycle when required.
 
-Không nên coi RWO là giải pháp cho:
+RWO should not be treated as the solution for:
 
-- Một volume dùng chung đồng thời bởi replicas trên nhiều node.
-- Leader election, distributed lock hoặc quorum.
-- HA database chỉ bằng tăng replicas Deployment.
+- One volume shared concurrently by replicas across multiple nodes.
+- Leader election, distributed locking, or quorum.
+- HA databases achieved merely by increasing Deployment replicas.
 
-## 5. ReadOnlyMany: nhiều node có thể đọc, không dùng để ghi đồng thời
+## 5. ReadOnlyMany: multiple nodes can read, not for concurrent writes
 
-### 5.1. Ý nghĩa ROX
+### 5.1. Meaning of ROX
 
-`ReadOnlyMany` thể hiện volume có thể mount **read-only bởi nhiều node**. Tình huống:
+`ReadOnlyMany` indicates a volume can be mounted **read-only by multiple nodes**. Scenario:
 
 ~~~text
 Volume "reference-catalog" (ROX)
-    ├── Node A: Pod search-a đọc /ref/catalog.db
-    ├── Node B: Pod search-b đọc /ref/catalog.db
-    └── Node C: Pod search-c đọc /ref/catalog.db
+    ├── Node A: Pod search-a reads /ref/catalog.db
+    ├── Node B: Pod search-b reads /ref/catalog.db
+    └── Node C: Pod search-c reads /ref/catalog.db
 
-Không có writer mount cùng ROX theo ý định access mode.
+No writer mounts the same ROX under the intended access mode.
 ~~~
 
-Ví dụ ứng dụng:
+Example use cases:
 
-- Bộ dữ liệu tham khảo lớn phục vụ nhiều replicas, ít cập nhật.
-- Static files hoặc machine learning models đã phát hành cho workers chỉ đọc.
-- Snapshot đã kiểm tra và publish cho nhiều Pod.
-- Dataset cho batch readers không cần sửa file.
+- Large reference datasets served to many replicas with infrequent updates.
+- Released static files or machine learning models for read-only workers.
+- Verified snapshots published to multiple Pods.
+- Batch reader datasets that do not modify files.
 
-### 5.2. Dữ liệu ROX được tạo từ đâu?
+### 5.2. Where does ROX data come from?
 
-Dataset vẫn cần pipeline phát hành:
+The dataset still requires a publishing pipeline:
 
-1. Tạo/cập nhật ở **nguồn ghi được phép** như pipeline build hoặc volume khác.
-2. Validate/checksum/scan dữ liệu.
-3. Publish immutable snapshot/artifact lên backend hỗ trợ shared read-only.
-4. Provision/mount ROX cho readers qua CSI driver.
-5. Khi phát hành bản mới, rollout readers hoặc thay data reference nhất quán.
+1. Build/update at an **authorized write source**, such as a build pipeline or separate volume.
+2. Validate, checksum, and scan the data.
+3. Publish an immutable snapshot/artifact to a backend supporting shared read-only access.
+4. Provision/mount ROX for readers via the CSI driver.
+5. When releasing a new version, roll out readers or switch data references consistently.
 
-**Không tự biến cùng volume thành “một writer RWO cộng nhiều readers ROX trên nhiều node”** bằng cách khai báo nhiều access modes. Khả năng read-after-write, snapshot/cache và mount concurrent tùy backend.
+**Do not turn the same volume into "one RWO writer plus many ROX readers across nodes"** just by declaring multiple access modes. Read-after-write behavior, caching/snapshots, and concurrent mounting depend on the backend.
 
-### 5.3. ROX khác ConfigMap và image layer
+### 5.3. ROX vs. ConfigMap and image layers
 
-| Lựa chọn | Phù hợp khi |
+| Option | Best suited when |
 | --- | --- |
-| **ConfigMap** | Cấu hình nhỏ, text, quản lý qua Kubernetes API |
-| **Container image** | Static asset/version ứng dụng, build và phát hành cùng image |
-| **Object storage** | Dữ liệu lớn, nhiều client, truy cập qua object API |
-| **PVC ROX** | Ứng dụng cần filesystem mount read-only trên nhiều node |
+| **ConfigMap** | Small text configuration managed via Kubernetes API |
+| **Container image** | Application static assets/versions built and released with the image |
+| **Object storage** | Large datasets, many clients, accessed via object APIs |
+| **ROX PVC** | Applications requiring a read-only POSIX filesystem mount across multiple nodes |
 
-PVC ROX không nhất thiết tối ưu mọi dataset và có thể không được dynamic provisioner hỗ trợ. Phải kiểm tra StorageClass/CSI capability.
+An ROX PVC is not always optimal for every dataset and might not be supported by dynamic provisioners. Verify StorageClass/CSI capabilities.
 
-### 5.4. Ví dụ claim ROX
+### 5.4. ROX claim example
 
 ~~~yaml
 apiVersion: v1
@@ -429,24 +429,24 @@ spec:
   storageClassName: approved-rox-class
 ~~~
 
-`approved-rox-class` chỉ là **tên minh họa**, không áp dụng khi cluster không có class đó. Pod readers nên thêm `volumeMounts.readOnly: true` và quyền file hạn chế. ROX driver support có thể phụ thuộc loại volume/snapshot.
+`approved-rox-class` is an **illustrative placeholder**; do not apply if the cluster lacks that class. Reader Pods should also set `volumeMounts.readOnly: true` and restrictive file permissions. ROX driver support may depend on volume or snapshot type.
 
-### 5.5. ROX không phải quyền truy cập người dùng
+### 5.5. ROX is not user authorization
 
-Ngay cả khi volume read-only:
+Even when a volume is read-only:
 
-- Dữ liệu nhạy cảm có thể bị **đọc trái phép** nếu Pod được mount.
-- RBAC/admission quyết định ai tạo Pod sử dụng PVC trong namespace.
-- Permissions, encryption at rest, key policy và network controls còn quan trọng.
-- Read-only không chứng minh dữ liệu không thể đổi từ **ngoài** Pod đang mount.
+- Sensitive data can be **read without authorization** if a Pod is allowed to mount it.
+- RBAC/admission controls who can create Pods referencing the PVC in the namespace.
+- File permissions, encryption at rest, key policies, and network controls remain essential.
+- Read-only does not prove data cannot be altered from **outside** the mounted Pod.
 
-ROX giải quyết **kiểu mount**, không giải quyết authorization nghiệp vụ và audit.
+ROX addresses **mount mode**, not business-level authorization and auditing.
 
-## 6. ReadWriteMany: nhiều node cùng ghi, nhưng phải quản lý nhất quán
+## 6. ReadWriteMany: multiple nodes writing, but consistency must be managed
 
-### 6.1. Ý nghĩa RWX
+### 6.1. Meaning of RWX
 
-`ReadWriteMany` cho phép nhiều node mount **read-write** cùng volume khi storage backend có filesystem/protocol phù hợp.
+`ReadWriteMany` allows multiple nodes to mount the same volume **read-write** when the storage backend provides a compatible shared filesystem/protocol.
 
 ~~~mermaid
 flowchart TD
@@ -456,24 +456,24 @@ flowchart TD
     RWX --> C["Node C: worker-c\nread/write /shared/uploads"]
 ~~~
 
-Backend thường là **filesystem chia sẻ** như NFS, cloud file share hoặc CephFS tùy driver/cấu hình, không phải block disk RWO thông thường.
+The backend is usually a **shared filesystem** such as NFS, cloud file shares, or CephFS depending on driver/configuration, rather than a standard RWO block disk.
 
-### 6.2. RWX đảm bảo và không đảm bảo
+### 6.2. What RWX guarantees and does not guarantee
 
-RWX nói tới khả năng **mount read-write từ nhiều node**. Nó **không tự đảm bảo**:
+RWX refers to the ability to **mount read-write from multiple nodes**. It **does not automatically guarantee**:
 
-- Giao dịch ACID.
-- Khóa ghi ở cấp bản ghi/đối tượng.
-- Versioning khi hai client ghi một file.
-- Atomic append/rename trên mọi backend/protocol.
-- Cache coherence tức thời tương đương mọi tiến trình cùng một máy.
-- Chịu lỗi khi filesystem server/network hỏng.
+- ACID transactions.
+- Record-level or object-level write locking.
+- Versioning when two clients overwrite the same file.
+- Atomic append/rename across all backends/protocols.
+- Instantaneous cache coherence identical to processes on a single local machine.
+- Fault tolerance if the filesystem server or network fails.
 
-Hai Pod có thể ghi chồng `/shared/report.csv`. Locking, atomicity, cache, fsync durability... phụ thuộc filesystem/protocol và application.
+Two Pods can still overwrite `/shared/report.csv`. Locking, atomicity, caching, and `fsync` durability depend on the filesystem, protocol, and application.
 
-### 6.3. Ví dụ RWX cho uploads
+### 6.3. RWX example for uploads
 
-Một website có ba replicas và worker tạo thumbnail:
+A website with three replicas and a thumbnail worker:
 
 ~~~text
 website Pod A  ──write──┐
@@ -482,24 +482,24 @@ worker Pod C   ──read───┤── PVC RWX /shared/uploads
 website Pod D  ──read───┘
 ~~~
 
-Thiết kế có thể hoạt động nếu backend hỗ trợ và app tránh xung đột:
+This design can work if the backend supports it and the app avoids conflicts:
 
-1. Tạo path/file name **duy nhất** mỗi upload (ví dụ UUID).
-2. Ghi tạm + rename nếu backend cung cấp semantics cần thiết.
-3. Đồng bộ permissions, `fsGroup`, ACL và UID/GID.
-4. Retry/idempotency để tránh ghi đè khi request lặp.
-5. Quan sát IOPS, throughput, latency, lock contention và capacity.
-6. Thiết kế backup/snapshot nhất quán và lifecycle dữ liệu.
+1. Generate **unique** paths/filenames per upload (e.g., UUIDs).
+2. Write to temp + rename if the backend provides the required semantics.
+3. Align permissions, `fsGroup`, ACLs, and UID/GIDs.
+4. Implement retries/idempotency to avoid overwriting on repeated requests.
+5. Monitor IOPS, throughput, latency, lock contention, and capacity.
+6. Design consistent backups/snapshots and data lifecycles.
 
-Trong nhiều kiến trúc, **object storage** có thể phù hợp hơn RWX filesystem cho upload lớn vì versioning, lifecycle và CDN; không dùng RWX chỉ vì có nhiều replicas.
+In many architectures, **object storage** is more suitable than an RWX filesystem for large uploads because of versioning, lifecycle rules, and CDN integration; do not pick RWX merely because you have multiple replicas.
 
-### 6.4. RWX không tạo database replication
+### 6.4. RWX does not create database replication
 
-Một StatefulSet có thể sử dụng shared RWX PVC khi ứng dụng thực sự cần, nhưng **không tự tạo replicated state**. Ba Postgres Pod cùng trỏ vào **một data directory RWX** có nguy cơ corruption nghiêm trọng; từng member thường cần data directory/PVC riêng cùng giao thức replication và leader election đúng.
+A StatefulSet can use a shared RWX PVC if an application truly needs it, but that **does not create replicated state**. Three Postgres Pods pointing to **one RWX data directory** risk severe corruption; each member normally needs its own data directory/PVC plus proper replication and leader election protocols.
 
-**RWX là khả năng filesystem**, không phải replication giữa database processes.
+**RWX is a filesystem capability**, not replication between database processes.
 
-### 6.5. Ví dụ PVC RWX nếu class hỗ trợ
+### 6.5. RWX PVC example if supported by class
 
 ~~~yaml
 apiVersion: v1
@@ -516,51 +516,51 @@ spec:
   storageClassName: approved-shared-filesystem
 ~~~
 
-Không biết một StorageClass hỗ trợ RWX chỉ từ tên `standard` hoặc `premium`. Driver docs và test provisioning thực mới đáng tin. Nếu cluster không có backend RWX, PVC có thể Pending; **không tự dựng NFS trên share production** để hoàn thành bài.
+You cannot tell whether a StorageClass supports RWX solely from names like `standard` or `premium`. Driver docs and actual provisioning tests are what count. If the cluster has no RWX backend, the PVC may stay Pending; **do not stand up an ad-hoc NFS server on a production share** just to finish a lab.
 
-### 6.6. Rủi ro vận hành RWX
+### 6.6. Operational risks of RWX
 
-| Triệu chứng | Khả năng | Hướng điều tra |
+| Symptom | Possibility | Investigation path |
 | --- | --- | --- |
-| Pod Pending, PVC RWX Pending | Provisioner không hỗ trợ RWX; quota/capacity | PVC Events, StorageClass, CSI driver |
+| Pod Pending, RWX PVC Pending | Provisioner lacks RWX support; quota/capacity | PVC Events, StorageClass, CSI driver |
 | Mount `permission denied` | UID/GID, `root_squash`, ACL/export, SELinux | File owner/mode, CSI mount options, share policy |
-| Nhiều Pod ghi file không nhất quán | Race, cache semantics, thiếu lock | App locking, backend consistency |
-| Pod treo khi I/O | Network share, mount stale, backend unavailable | CSI/node logs, storage/network metrics |
-| Replicas tăng nhưng latency tăng | Share throughput/IOPS/metadata bottleneck | Storage metrics, workload pattern |
-| Hoạt động node A, lỗi node B | Firewall, mount target/zone, route, ACL | Node placement, storage endpoint, policy |
+| Multiple Pods write inconsistent files | Races, cache semantics, missing locks | App locking, backend consistency |
+| Pod hangs on I/O | Network share, stale mount, backend unavailable | CSI/node logs, storage/network metrics |
+| Replicas scale up and latency spikes | Share throughput/IOPS/metadata bottleneck | Storage metrics, workload patterns |
+| Works on node A, fails on node B | Firewall, mount target/zone, routing, ACL | Node placement, storage endpoint, policy |
 
-Không chạy `chmod -R 777` trên shared volume để chữa permission: có thể phá phân quyền và lộ dữ liệu.
+Do not run `chmod -R 777` on a shared volume to fix permissions: it can break access controls and expose data.
 
-## 7. ReadWriteOncePod: ràng buộc độc quyền theo Pod
+## 7. ReadWriteOncePod: exclusive constraint per Pod
 
-### 7.1. Mục tiêu khác biệt
+### 7.1. Distinct objective
 
-`ReadWriteOncePod` được thiết kế cho tình huống cần **chỉ một Pod mount sử dụng volume** trên toàn cluster tại một thời điểm. Nó ngăn trường hợp dễ hiểu sai ở RWO: hai Pod trên **cùng node** cùng chia sẻ một PVC.
+`ReadWriteOncePod` is designed for scenarios requiring **only a single Pod to mount and use the volume** across the entire cluster at a time. It prevents the common RWO pitfall where two Pods on the **same node** share one PVC.
 
 ~~~text
 PVC RWOP "db-data"
-    ├── Pod writer-1 trên Node A  → được phép sử dụng
-    ├── Pod writer-2 trên Node A  → không đồng thời được dùng
-    └── Pod writer-3 trên Node B  → không đồng thời được dùng
+    ├── Pod writer-1 on Node A  → allowed to use
+    ├── Pod writer-2 on Node A  → cannot use simultaneously
+    └── Pod writer-3 on Node B  → cannot use simultaneously
 ~~~
 
-Khác biệt không phải số node hỗ trợ RWX hay ROX mà là **Pod exclusivity** của volume.
+The difference is not multi-node RWX or ROX support, but **Pod exclusivity** on the volume.
 
-### 7.2. Yêu cầu hỗ trợ
+### 7.2. Support requirements
 
-`ReadWriteOncePod` ở trạng thái **stable từ Kubernetes v1.29** và **chỉ hỗ trợ CSI volumes**. Trong cluster sử dụng, các CSI sidecars liên quan như external provisioner, attacher và resizer cần có phiên bản tối thiểu phù hợp theo tài liệu Kubernetes/CSI driver.
+`ReadWriteOncePod` reached **stable in Kubernetes v1.29** and **only supports CSI volumes**. On the target cluster, related CSI sidecars such as external-provisioner, external-attacher, and external-resizer must meet minimum version requirements per Kubernetes/CSI driver documentation.
 
-**Không giả định “Kubernetes v1.29+ thì mọi StorageClass tự hỗ trợ RWOP”.** Phải xác minh:
+**Do not assume "Kubernetes v1.29+ means every StorageClass supports RWOP automatically."** Verify:
 
-- Kubernetes version và khả năng được bật.
-- Backend volume được cấp qua **CSI driver** hỗ trợ mode tương ứng.
-- CSI provisioner/controller và sidecars đáp ứng phiên bản/khả năng cần thiết.
-- StorageClass, `CSIDriver` và chính sách quản lý cluster cho phép RWOP.
-- Pod scheduler/lifecycle và controller đang dùng PVC như mong đợi.
+- Kubernetes version and enabled capabilities.
+- The backend volume is provisioned via a **CSI driver** supporting the mode.
+- CSI provisioner/controller and sidecars meet required versions/capabilities.
+- StorageClass, `CSIDriver`, and cluster management policies permit RWOP.
+- Pod scheduler/lifecycle and controllers consume the PVC as expected.
 
-Nếu thiếu hỗ trợ, RWOP claim có thể Pending/provisioning failed hoặc Pod không mount được. **Không sửa driver, cài controller mới hay bật flags toàn cluster chỉ cho lab**.
+Without support, an RWOP claim may stay Pending, fail provisioning, or fail Pod mounting. **Do not modify drivers, install new controllers, or toggle cluster-wide flags just for a lab.**
 
-### 7.3. PVC RWOP minh họa
+### 7.3. Illustrative RWOP PVC
 
 ~~~yaml
 apiVersion: v1
@@ -577,70 +577,70 @@ spec:
   storageClassName: approved-rwop-csi
 ~~~
 
-`approved-rwop-csi` là placeholder. Nếu chưa có class/driver được phê duyệt, chỉ dùng ví dụ **phân tích**, không apply vào default class rồi tự cho rằng RWOP hợp lệ.
+`approved-rwop-csi` is a placeholder. If no approved class/driver exists, use this example for **analysis only**; do not apply it to the default class and assume RWOP is valid.
 
-### 7.4. RWOP và rolling update
+### 7.4. RWOP and rolling updates
 
-Với **Deployment có một PVC RWOP**, chiến lược rolling update cho phép Pod mới xuất hiện trước khi Pod cũ kết thúc có thể khiến Pod mới **Pending** vì PVC còn được Pod cũ sử dụng:
+With a **Deployment using a single RWOP PVC**, a rolling update strategy that starts a new Pod before the old Pod terminates can leave the new Pod **Pending** because the PVC is still used by the old Pod:
 
 ~~~text
-Old Pod writer-v1 → PVC RWOP, vẫn Running
-New Pod writer-v2 → cùng PVC RWOP, controller đã tạo
+Old Pod writer-v1 → PVC RWOP, still Running
+New Pod writer-v2 → same PVC RWOP, created by controller
 
-→ Pod mới chưa thể dùng volume cho tới khi Pod cũ thật sự ngừng dùng.
+→ New Pod cannot use the volume until the old Pod truly stops using it.
 ~~~
 
-Chiến lược cập nhật cần được thiết kế theo ứng dụng, capacity và yêu cầu downtime. `Recreate` trong Deployment hoặc quy trình stop-then-start có kiểm soát có thể hợp lý cho singleton, nhưng **không bảo đảm dữ liệu an toàn** nếu app chưa flush, database chưa ngừng hoặc node bị phân vùng mạng.
+Update strategies must match the application, capacity, and downtime tolerances. `Recreate` on a Deployment or a controlled stop-then-start workflow can make sense for a singleton, yet **still does not guarantee data safety** if the app has not flushed, the database has not stopped cleanly, or a node is network-partitioned.
 
-### 7.5. RWOP trong StatefulSet
+### 7.5. RWOP in StatefulSets
 
-Một StatefulSet với `volumeClaimTemplates` thường có PVC riêng cho từng ordinal:
+A StatefulSet with `volumeClaimTemplates` normally gives each ordinal its own PVC:
 
 ~~~text
 StatefulSet db:
-  db-0 → data-db-0 (PVC riêng)
-  db-1 → data-db-1 (PVC riêng)
-  db-2 → data-db-2 (PVC riêng)
+  db-0 → data-db-0 (dedicated PVC)
+  db-1 → data-db-1 (dedicated PVC)
+  db-2 → data-db-2 (dedicated PVC)
 ~~~
 
-Nếu các PVC dùng RWOP trên CSI driver hỗ trợ, mỗi PVC chỉ có một Pod dùng tại một thời điểm. Điều này có thể giúp tránh hai Pod đồng thời mount **cùng PVC của một ordinal**.
+If those PVCs use RWOP on a supporting CSI driver, each PVC can be used by only one Pod at a time. This helps prevent two Pods from simultaneously mounting the **same ordinal's PVC**.
 
-**Không nhầm “mỗi replica một RWOP PVC” với “cả cluster chỉ có một Pod”.** Ba ordinal có ba PVC riêng nên vẫn có ba Pod dùng đồng thời **ba volumes khác nhau**.
+**Do not confuse "one RWOP PVC per replica" with "only one Pod in the entire cluster."** Three ordinals have three separate PVCs, so three Pods can still run concurrently using **three different volumes**.
 
-### 7.6. RWOP không phải leader election
+### 7.6. RWOP is not leader election
 
-RWOP hỗ trợ single-Pod mounting, nhưng không thay:
+RWOP enforces single-Pod mounting, but does not replace:
 
-- Fencing khi node cũ unreachable hoặc writer mất kết nối API.
-- Recovery transaction log và kiểm tra consistency của database.
-- Distributed lock/lease hoặc leader election giữa nhiều member.
-- Replication, backup, PITR và disaster recovery.
-- Authentication, authorization và kiểm soát quyền dữ liệu.
+- Fencing when an old node is unreachable or a writer loses API connectivity.
+- Transaction log recovery and database consistency checks.
+- Distributed locks/leases or leader election among multiple members.
+- Replication, backups, PITR, and disaster recovery.
+- Authentication, authorization, and data access controls.
 
-Ví dụ hai member database có mỗi member một PVC RWOP riêng **vẫn cần** giao thức replication và bầu leader. RWOP chỉ nói mỗi PVC không được mount bởi hai Pod.
+For example, two database members each with their own RWOP PVC **still need** a replication protocol and leader election. RWOP only ensures each individual PVC is not mounted by two Pods.
 
-### 7.7. RWOP có phù hợp mọi workload?
+### 7.7. Is RWOP right for every workload?
 
-Không. Nếu nhiều replica cần một volume chung, RWOP chặn concurrency mà app mong muốn. Nếu Pod có nhiều PVC, từng volume có access mode riêng nhưng topology/driver limits vẫn áp dụng. Chọn RWOP khi **single-Pod mounting là yêu cầu có cơ sở**, không phải cách “bật an toàn” mặc định cho mọi filesystem.
+No. If multiple replicas need a shared volume, RWOP blocks the concurrency the app expects. If a Pod mounts multiple PVCs, each volume retains its own access mode, though topology and driver limits still apply. Choose RWOP when **single-Pod mounting is a justified requirement**, not as a default "safety switch" for every filesystem.
 
-## 8. Scheduling, attach, mount và storage topology
+## 8. Scheduling, attach, mount, and storage topology
 
-### 8.1. Đường đi từ PVC Bound tới Pod Running
+### 8.1. Path from Bound PVC to Running Pod
 
 ~~~mermaid
 flowchart TD
-    PVC["PVC tạo với accessModes"] --> BIND{"Đã bind PV phù hợp?"}
-    BIND -->|Chưa| PROV["Provisioner / PV matching / Events"]
-    BIND -->|Rồi| SCH["Scheduler chọn node theo resources và volume topology"]
-    SCH --> ATT["Attach volume nếu driver/backend yêu cầu"]
-    ATT --> MNT["CSI NodeStage/NodePublish hoặc mount tương đương"]
-    MNT --> APP["Kubelet tạo container, mountPath sẵn sàng"]
-    APP --> RDY["Readiness/liveness và ứng dụng"]
+    PVC["PVC created with accessModes"] --> BIND{"Matching PV bound?"}
+    BIND -->|No| PROV["Provisioner / PV matching / Events"]
+    BIND -->|Yes| SCH["Scheduler picks node by resources and volume topology"]
+    SCH --> ATT["Attach volume if required by driver/backend"]
+    ATT --> MNT["CSI NodeStage/NodePublish or equivalent mount"]
+    MNT --> APP["Kubelet starts container, mountPath ready"]
+    APP --> RDY["Readiness/liveness and application"]
 ~~~
 
-Không phải mọi volume đều có bước attach riêng; nhiều shared filesystem có cách mount không giống disk block. `VolumeAttachment` cũng chỉ xuất hiện khi driver/quy trình cần attach. **Đừng coi thiếu VolumeAttachment là bằng chứng CNI/CSI sai**.
+Not every volume has a separate attach step; many shared filesystems mount differently from block disks. `VolumeAttachment` objects also only appear when the driver/workflow requires attach. **Do not take a missing `VolumeAttachment` as proof of a CNI/CSI failure.**
 
-### 8.2. StorageClass và `volumeBindingMode`
+### 8.2. StorageClass and `volumeBindingMode`
 
 ~~~yaml
 apiVersion: storage.k8s.io/v1
@@ -653,144 +653,144 @@ allowVolumeExpansion: true
 reclaimPolicy: Delete
 ~~~
 
-Đây **chỉ là khung minh họa**, không áp dụng vì `csi.example.invalid` không phải provisioner thật.
+This is **only an illustrative skeleton**; do not apply it because `csi.example.invalid` is not a real provisioner.
 
-Hai kiểu binding phổ biến:
+Two common binding modes:
 
-| Binding mode | Cơ chế | Khi nào quan trọng |
+| Binding mode | Mechanism | When it matters |
 | --- | --- | --- |
-| `Immediate` | Provision/bind volume sớm khi PVC được tạo | Có thể chọn topology trước khi biết Pod sẽ chạy node/zone nào |
-| `WaitForFirstConsumer` | Hoãn binding/provisioning cho đến khi có Pod sử dụng để xét scheduling constraints | Hữu ích với zonal storage, node affinity và topology-aware provisioning |
+| `Immediate` | Provisions/binds volume early when PVC is created | May choose topology before knowing which node/zone the Pod will run in |
+| `WaitForFirstConsumer` | Defers binding/provisioning until a consumer Pod exists so scheduling constraints are evaluated | Essential for zonal storage, node affinity, and topology-aware provisioning |
 
-`WaitForFirstConsumer` không làm volume dùng được ở mọi zone; nó giúp **chọn volume phù hợp với scheduling** khi có consumer. Nếu các constraints của Pod xung đột, Pod/PVC vẫn Pending.
+`WaitForFirstConsumer` does not make a volume accessible from every zone; it helps **pick a volume compatible with scheduling** when a consumer exists. If Pod constraints conflict, the Pod/PVC will still stay Pending.
 
-### 8.3. PV node affinity và local PV
+### 8.3. PV node affinity and local PVs
 
-Một PV có thể bị giới hạn vào node/zone qua `spec.nodeAffinity`. Đặc biệt local PV gắn với node cụ thể; nếu node hỏng, dữ liệu không tự chuyển thành network storage. RWO trên zonal cloud disk cũng chịu giới hạn zone.
+A PV can be restricted to specific nodes/zones via `spec.nodeAffinity`. In particular, a local PV is tied to a specific node; if that node fails, the data does not magically convert into network storage. RWO on zonal cloud disks is also subject to zone limits.
 
 ~~~text
-Pod yêu cầu Node B
-PV đã bind chỉ hợp lệ ở Zone A
-Node B thuộc Zone B
+Pod requires Node B
+Bound PV is only valid in Zone A
+Node B belongs to Zone B
 
-→ scheduler không thể đặt Pod vào Node B với PV đó
+→ scheduler cannot place the Pod on Node B with that PV
 ~~~
 
-Events có thể báo `volume node affinity conflict` hoặc nguyên nhân tương tự. **Không khắc phục bằng cách sửa nhãn node giả tạo sang zone khác**; phải đánh giá lựa chọn node, volume migration, replication hoặc khôi phục dữ liệu hợp lệ.
+Events may report `volume node affinity conflict` or a similar reason. **Do not fix this by faking node zone labels**; evaluate node placement, volume migration, replication, or valid data recovery instead.
 
-### 8.4. Access mode không vượt taints và requests
+### 8.4. Access modes do not override taints and resource requests
 
-Ngay cả PVC RWX, scheduler vẫn phải xét:
+Even with an RWX PVC, the scheduler must still satisfy:
 
-- CPU/memory requests và node allocatable.
+- CPU/memory requests and node allocatable capacity.
 - Node selectors/required node affinity.
-- Taints/tolerations, topology spread và Pod anti-affinity.
-- PVC/PV topology, StorageClass binding mode.
-- Giới hạn số volume attach hoặc mount trên mỗi node.
-- Admission/Pod Security/policy của cluster.
+- Taints/tolerations, topology spread, and Pod anti-affinity.
+- PVC/PV topology and StorageClass binding mode.
+- Volume attach or mount limits per node.
+- Cluster admission and Pod Security policies.
 
-RWX giúp volume được chia sẻ giữa nodes **khi storage cho phép**, không làm scheduling constraints biến mất.
+RWX allows a volume to be shared across nodes **when storage supports it**, not bypassing scheduling constraints.
 
-### 8.5. `ReadWriteOncePod` và contention không luôn biểu hiện là Multi-Attach
+### 8.5. `ReadWriteOncePod` contention does not always manifest as Multi-Attach
 
-Hai Pod cùng yêu cầu một PVC RWOP có thể khiến Pod thứ hai **Pending ngay tại scheduling hoặc mounting** với thông báo liên quan việc PVC đã đang được Pod khác sử dụng. Không nhất thiết xuất hiện chuỗi `Multi-Attach`, vì chặn độc quyền có thể diễn ra ở lớp khác so với disk attach.
+Two Pods requesting the same RWOP PVC can leave the second Pod **Pending during scheduling or mounting** with a message indicating the PVC is already in use by another Pod. The string `Multi-Attach` will not necessarily appear, because exclusivity enforcement can occur at a different layer than disk attach.
 
-Vì vậy khi xem Events, ghi nhận **reason và message thực** thay vì chỉ tìm từ khóa “Multi-Attach”.
+Therefore, when reading Events, record the **actual reason and message** rather than searching only for the keyword "Multi-Attach."
 
-### 8.6. Khi PVC Pending, xem nguồn gốc trước
+### 8.6. When a PVC is Pending, inspect the source first
 
 ~~~bash
 kubectl -n storage-mode-lab get pvc -o wide
-kubectl -n storage-mode-lab describe pvc TEN_PVC
+kubectl -n storage-mode-lab describe pvc PVC_NAME
 kubectl get storageclasses
 kubectl get persistentvolumes
 kubectl -n storage-mode-lab get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Các lý do thường gặp:
+Common causes:
 
-- StorageClass không tồn tại hoặc không có default.
-- Provisioner/CSI controller không hoạt động.
-- Mode RWX/ROX/RWOP không được backend hỗ trợ.
-- Dung lượng/quota/volume count không đáp ứng.
-- `WaitForFirstConsumer` đang chờ Pod dùng PVC, **không phải lỗi khi chỉ thấy PVC Pending trước lúc có Pod**.
-- Pod constraints và volume topology không có giao điểm.
+- StorageClass does not exist or there is no default.
+- Provisioner/CSI controller is unhealthy.
+- RWX/ROX/RWOP mode is unsupported by the backend.
+- Capacity/quota/volume count limits exceeded.
+- `WaitForFirstConsumer` is waiting for a Pod using the PVC — **not an error if no Pod exists yet**.
+- Pod constraints and volume topology have no intersection.
 
-Không thay `storageClassName`/`accessModes` của PVC Bound bằng thao tác nóng thiếu kế hoạch; nhiều trường PVC **bị giới hạn tính bất biến** và việc đổi mode có thể cần migration hợp lệ.
+Do not force-change `storageClassName` or `accessModes` on a Bound PVC without planning; many PVC fields are **immutable**, and switching modes may require a proper migration.
 
-## 9. Chọn access mode theo nhu cầu thực
+## 9. Choosing an access mode based on actual needs
 
-### 9.1. Ma trận quyết định
+### 9.1. Decision matrix
 
-| Workload | Nhu cầu thực | Mode nên xem xét | Giới hạn |
+| Workload | Actual need | Mode to consider | Limitations |
 | --- | --- | --- | --- |
-| Database singleton với một Pod writer | Chỉ một Pod dùng data PVC | **RWOP** nếu CSI hỗ trợ; hoặc RWO kèm điều phối độc quyền an toàn | RWOP không thay recovery/fencing/backup |
-| Database StatefulSet nhiều member | Mỗi member có data riêng | **RWO/RWOP cho mỗi PVC riêng** | Replication và leader election thuộc database |
-| Website nhiều replicas chỉ đọc chung model/files | Nhiều node đọc cùng dataset | **ROX**, hoặc RWX backend với mount readOnly nếu thiết kế phù hợp | Cần quản trị cập nhật dataset/permissions |
-| Nhiều frontend upload vào cùng thư mục | Nhiều node cùng ghi files | **RWX** nếu filesystem shared phù hợp | Locking, consistency và bottleneck cần giải quyết |
-| Batch worker tạm có output chuyển đi nơi khác | Mỗi job có scratch data | `emptyDir` hoặc PVC riêng RWO/RWOP theo nhu cầu | Không cần persistent shared nếu không có state |
-| Log thu thập từ mọi node | Agent chạy mỗi node | Tùy thiết kế: hostPath giới hạn hoặc remote log pipeline | Không dùng RWX làm giải pháp thu log mặc định |
-| Static config nhỏ | Không cần PVC | **ConfigMap/Secret** theo độ nhạy | Không nhầm config với persistent data |
-| File dataset lớn phát hành theo phiên bản | Nhiều readers | ROX/snapshot/object storage | Backend support và cache/read consistency |
-| API service không lưu state vào filesystem | Stateless replicas | Không cần PVC | Dữ liệu state nên ở DB/object store bên ngoài Pod |
+| Singleton database with one writer Pod | Only one Pod uses the data PVC | **RWOP** if CSI supports it; or RWO with safe exclusivity orchestration | RWOP does not replace recovery/fencing/backups |
+| Multi-member database StatefulSet | Each member has its own data | **RWO/RWOP per dedicated PVC** | Replication and leader election belong to the database |
+| Multi-replica website reading shared models/files | Many nodes read the same dataset | **ROX**, or RWX backend mounted readOnly if design fits | Requires dataset update and permission governance |
+| Multiple frontends uploading to the same directory | Many nodes write files concurrently | **RWX** if shared filesystem fits | Locking, consistency, and bottlenecks must be solved |
+| Temporary batch worker exporting output elsewhere | Each job has scratch data | `emptyDir` or dedicated RWO/RWOP PVC as needed | No need for persistent shared storage if stateless |
+| Log collector across every node | Agent runs on each node | Depends on design: restricted hostPath or remote log pipeline | Do not use RWX as a default log collection solution |
+| Small static config | No PVC needed | **ConfigMap/Secret** based on sensitivity | Do not confuse config with persistent data |
+| Large versioned file dataset | Many readers | ROX/snapshots/object storage | Backend support and cache/read consistency |
+| Stateless API service (no local filesystem state) | Stateless replicas | No PVC needed | State should live in an external DB/object store |
 
-### 9.2. Flowchart đặt câu hỏi
+### 9.2. Decision flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng cần lưu dữ liệu ngoài vòng đời Pod?"] -->|Không| E["emptyDir / image / ConfigMap / Secret phù hợp"]
-    A -->|Có| B{"Có nhiều Pod trên nhiều node cần dùng chung volume cùng lúc?"}
-    B -->|Có| C{"Có cần ghi chung?"}
-    C -->|Không| ROX["ROX nếu driver hỗ trợ hoặc thiết kế read-only khác"]
-    C -->|Có| RWX["RWX shared filesystem + ứng dụng phối hợp ghi"]
-    B -->|Không| D{"Cần bảo đảm chỉ một Pod mount PVC?"}
-    D -->|Có| RWOP["RWOP trên CSI hỗ trợ + lifecycle/fencing"]
-    D -->|Không| RWO["RWO thường phù hợp single-node read-write"]
-    RWX --> VERIFY["Kiểm tra CSI/StorageClass, topology, backup, permissions"]
+    A["Does the app need data stored beyond Pod lifecycle?"] -->|No| E["emptyDir / image / ConfigMap / Secret as appropriate"]
+    A -->|Yes| B{"Do multiple Pods across multiple nodes need the same volume simultaneously?"}
+    B -->|Yes| C{"Do they need concurrent writes?"}
+    C -->|No| ROX["ROX if driver supports it or other read-only design"]
+    C -->|Yes| RWX["RWX shared filesystem + app write coordination"]
+    B -->|No| D{"Must strictly one Pod mount the PVC?"}
+    D -->|Yes| RWOP["RWOP on supporting CSI + lifecycle/fencing"]
+    D -->|No| RWO["RWO usually fits single-node read-write"]
+    RWX --> VERIFY["Verify CSI/StorageClass, topology, backups, permissions"]
     ROX --> VERIFY
     RWOP --> VERIFY
     RWO --> VERIFY
 ~~~
 
-**Câu hỏi “có cần một Pod duy nhất?” khác “có chạy một replica hiện tại không?”** Một Deployment `replicas: 1` vẫn có thể tạo Pod mới trong rolling update khi Pod cũ chưa dừng. Nếu PVC có dữ liệu ghi nhạy cảm, phân tích lifecycle, không chỉ số replicas mong muốn.
+**The question "do we need strictly one Pod?" differs from "are we running one replica right now?"** A Deployment with `replicas: 1` can still spawn a new Pod during a rolling update before the old Pod terminates. If the PVC holds sensitive writable data, analyze the full lifecycle rather than just the desired replica count.
 
-### 9.3. Khi nào không cần PVC?
+### 9.3. When is a PVC not needed?
 
-Với web API stateless, cache có thể tái tạo, container filesystem read-only và dữ liệu đã nằm ở external managed DB/object store, thêm PVC không tự làm ứng dụng đáng tin hơn. Nó có thể:
+For a stateless web API with regenerable caches, a read-only container filesystem, and state stored in an external managed DB/object store, adding a PVC does not make the application more reliable. Instead, it can:
 
-- Làm rollout bị phụ thuộc attach/mount latency.
-- Tạo topology constraint và pin workload vào zone.
-- Phát sinh cost/storage cleanup.
-- Gia tăng rủi ro mất/mount nhầm dữ liệu.
+- Tie rollouts to attach/mount latency.
+- Introduce topology constraints and pin workloads to a zone.
+- Generate storage costs and cleanup overhead.
+- Increase the risk of data loss or mounting the wrong volume.
 
-Lựa chọn tốt nhất đôi khi là **không mount persistent volume**, giữ dữ liệu bền vững tại dịch vụ chuyên dụng và dùng Kubernetes để điều phối stateless workloads.
+Sometimes the best design choice is **not mounting a persistent volume at all**, keeping durable state in dedicated services and using Kubernetes to orchestrate stateless workloads.
 
-## 10. Lab an toàn: quan sát PVC RWO được dùng bởi hai Pod cùng node
+## 10. Safe lab: observing an RWO PVC shared by two Pods on the same node
 
-### 10.1. Mục tiêu và giới hạn
+### 10.1. Objectives and boundaries
 
-Bạn sẽ:
+You will:
 
-1. Tạo một **namespace riêng** `storage-mode-lab`.
-2. Tạo một **PVC RWO 1Gi** thông qua StorageClass đã được phê duyệt, rồi một Pod `rwo-writer` ghi file nhận dạng.
-3. Tạo Pod `rwo-peer` trên **cùng node** bằng required Pod affinity, dùng cùng PVC và ghi vào **file khác**.
-4. Xác minh cả hai Pod có thể nhìn thấy hai file trong một volume, **nếu CSI/backend hỗ trợ tình huống này**.
-5. Xóa Pod lab và PVC đúng thứ tự; không tác động volume dữ liệu thật.
+1. Create a **dedicated namespace** `storage-mode-lab`.
+2. Create a **1Gi RWO PVC** via an approved StorageClass, then a Pod `rwo-writer` that writes an identifier file.
+3. Create Pod `rwo-peer` on the **same node** using required Pod affinity, sharing the same PVC and writing to a **different file**.
+4. Verify both Pods can see both files on a single volume, **if CSI/backend supports this scenario**.
+5. Delete the lab Pods and PVC in the proper order without touching real data volumes.
 
-**Không chứng minh multi-writer cho database bằng lab này.** Hai Pod chỉ tạo hai file thử **khác tên**, không ghi vào cùng một data directory nghiệp vụ. Lab không bắt buộc tạo Pod cross-node gây Multi-Attach và **không thao tác node/taints/StorageClass/PV production**.
+**Do not use this lab to claim multi-writer database safety.** The two Pods only create two test files with **different names**, not writing to a shared operational data directory. The lab does not force cross-node Multi-Attach and **does not modify production nodes, taints, StorageClasses, or PVs**.
 
-Các điều kiện:
+Prerequisites:
 
-- Cluster lab được cấp phép và namespace `storage-mode-lab` dành riêng cho bạn.
-- Quyền tạo namespace (nếu chưa có), PVC, Pod trong namespace; quyền chỉ đọc StorageClass/PV.
-- Có StorageClass hỗ trợ **RWO filesystem volume**, có thể tạo PVC tạm theo quota; không mặc định tất cả class đều có.
-- CSI/filesystem hỗ trợ Pod non-root, `fsGroup` hoặc cách cấp quyền mount phù hợp. Nếu driver từ chối non-root mount, dừng và hỏi platform team, **không chmod/chown trực tiếp PV production**.
-- Image `busybox:1.36` được registry và admission policy cho phép.
-- Có đủ CPU/RAM nhỏ cho hai Pod ở cùng một node schedulable. Required podAffinity có thể Pending nếu topology/affinity policy không cho phép, lúc đó dừng và xem Events.
+- Authorized lab cluster and a dedicated `storage-mode-lab` namespace for you.
+- Permissions to create the namespace (if absent), PVCs, and Pods in the namespace; read-only access to StorageClasses/PVs.
+- A StorageClass supporting **RWO filesystem volumes** capable of provisioning a temporary PVC within quota; do not assume every class supports it.
+- CSI/filesystem supports non-root Pods, `fsGroup`, or an appropriate mount permission model. If the driver rejects non-root mounts, stop and consult the platform team — **never chmod/chown production PVs directly**.
+- Image `busybox:1.36` allowed by the registry and admission policies.
+- Small amount of CPU/RAM available for two Pods on the same schedulable node. Required podAffinity can stay Pending if topology/affinity policies block it; in that case, stop and inspect Events.
 
-### 10.2. Kiểm tra cluster trước khi cấp volume
+### 10.2. Inspect the cluster before provisioning a volume
 
-Các lệnh **chỉ đọc**:
+**Read-only** commands:
 
 ~~~bash
 kubectl config current-context
@@ -800,23 +800,23 @@ kubectl get storageclasses
 kubectl get csidrivers
 kubectl get namespace storage-mode-lab
 
-# Chọn tên StorageClass RWO đã được phê duyệt.
-kubectl describe storageclass TEN_CLASS_RWO
+# Select an approved RWO StorageClass name.
+kubectl describe storageclass RWO_CLASS_NAME
 ~~~
 
-Thay `TEN_CLASS_RWO` bằng tên class thật. **Không suy ra hỗ trợ RWX/ROX/RWOP chỉ từ tên class**, và không thay default StorageClass của toàn cluster để làm lab.
+Replace `RWO_CLASS_NAME` with the real class name. **Do not infer RWX/ROX/RWOP support from the class name alone**, and do not alter the cluster's default StorageClass for a lab.
 
-Nếu được phép tạo namespace và nó chưa tồn tại:
+If authorized to create the namespace and it does not exist:
 
 ~~~bash
 kubectl create namespace storage-mode-lab
 ~~~
 
-Nếu namespace đã tồn tại nhưng không thuộc sở hữu của bạn, **không dùng nếu có workload/tài nguyên người khác**; yêu cầu namespace riêng theo chính sách tổ chức và cập nhật manifest.
+If the namespace already exists and does not belong to you, **do not use it if it contains someone else's workloads/resources**; request your own namespace per organizational policy and update the manifests.
 
-### 10.3. Manifest thứ nhất: PVC RWO + writer Pod
+### 10.3. First manifest: RWO PVC + writer Pod
 
-Lưu thành `rwo-base.yaml` và thay `approved-rwo-class` bằng StorageClass **được cấp phép** trước khi áp dụng:
+Save as `rwo-base.yaml` and replace `approved-rwo-class` with an **authorized** StorageClass before applying:
 
 ~~~yaml
 apiVersion: v1
@@ -885,22 +885,22 @@ spec:
         claimName: rwo-scratch
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- PVC yêu cầu `ReadWriteOnce`, không yêu cầu RWOP.
-- `volumeMode: Filesystem` để mount vào `/data`; không dùng raw block device.
-- `storageClassName` là placeholder và **phải được thay**, không áp nguyên xi.
-- Pod chạy **non-root**, không có ServiceAccount token, không có hostPath/privileged.
-- `fsGroup` có thể giúp mount có quyền ghi phù hợp nếu CSI driver hỗ trợ; **không đảm bảo mọi NFS/CSI backend sẽ tự điều chỉnh permission**.
-- File thử `writer.txt` không chứa dữ liệu nhạy cảm; không chỉnh vào filesystem ngoài PVC lab.
+- The PVC requests `ReadWriteOnce`, not RWOP.
+- `volumeMode: Filesystem` mounts at `/data`; no raw block device is used.
+- `storageClassName` is a placeholder and **must be replaced**; do not apply verbatim.
+- The Pod runs **non-root**, with no ServiceAccount token, no hostPath, and not privileged.
+- `fsGroup` helps make the mount writable if the CSI driver supports it; **not all NFS/CSI backends automatically adjust permissions**.
+- Test file `writer.txt` contains no sensitive data; nothing outside the lab PVC filesystem is modified.
 
-### 10.4. Tạo PVC và Pod writer
+### 10.4. Create the PVC and writer Pod
 
 ~~~bash
 kubectl config current-context
 kubectl -n storage-mode-lab get pods,pvc
 
-# Chỉ dùng manifest đã thay đúng StorageClass.
+# Use only the manifest updated with the real StorageClass.
 kubectl apply -f rwo-base.yaml
 
 kubectl -n storage-mode-lab get pvc rwo-scratch
@@ -909,9 +909,9 @@ kubectl -n storage-mode-lab describe pvc rwo-scratch
 kubectl -n storage-mode-lab describe pod rwo-writer
 ~~~
 
-Nếu StorageClass có `volumeBindingMode: WaitForFirstConsumer`, PVC có thể Pending cho tới khi scheduler có Pod tham chiếu. Sau khi Pod được schedule và CSI provision thành công, PVC sẽ chuyển `Bound`.
+If the StorageClass uses `volumeBindingMode: WaitForFirstConsumer`, the PVC may stay Pending until the scheduler evaluates a Pod referencing it. Once the Pod is scheduled and CSI provisions successfully, the PVC becomes `Bound`.
 
-Khi Pod Running:
+Once the Pod is Running:
 
 ~~~bash
 kubectl -n storage-mode-lab wait pod/rwo-writer \
@@ -923,7 +923,7 @@ kubectl -n storage-mode-lab get pod rwo-writer -o wide
 kubectl -n storage-mode-lab get pvc rwo-scratch -o wide
 ~~~
 
-Output minh họa:
+Illustrative output:
 
 ~~~text
 source=rwo-writer
@@ -932,16 +932,16 @@ NAME          READY   STATUS    NODE
 rwo-writer    1/1     Running   worker-lab-a
 ~~~
 
-Nếu Pod không Ready:
+If the Pod is not Ready:
 
-- PVC Pending: kiểm tra StorageClass/quota/provisioner/volume topology.
-- `FailedMount` hoặc permission denied: xem Pod Events và driver/fsGroup behavior.
-- `ImagePullBackOff`: registry/credential/image; không sửa PVC khi không liên quan.
-- `Pending`/`FailedScheduling`: xem requests, node conditions, taints và volume topology.
+- PVC Pending: check StorageClass, quota, provisioner, and volume topology.
+- `FailedMount` or permission denied: inspect Pod Events and driver/fsGroup behavior.
+- `ImagePullBackOff`: registry/credential/image issue; do not touch the unrelated PVC.
+- `Pending`/`FailedScheduling`: check resource requests, node conditions, taints, and volume topology.
 
-### 10.5. Manifest thứ hai: Pod peer bắt buộc cùng node
+### 10.5. Second manifest: peer Pod required on the same node
 
-Lưu `rwo-peer.yaml`:
+Save `rwo-peer.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1002,11 +1002,11 @@ spec:
         claimName: rwo-scratch
 ~~~
 
-`requiredDuringSchedulingIgnoredDuringExecution` ở đây tìm **node đang chạy Pod writer** bằng label selector và `topologyKey: kubernetes.io/hostname`. Nó **không gắn Pod trực tiếp vào nodeName** và không sửa node labels. Cần có Pod writer đã được schedule/Ready trước khi tạo peer.
+`requiredDuringSchedulingIgnoredDuringExecution` here finds the **node running the writer Pod** using the label selector and `topologyKey: kubernetes.io/hostname`. It **does not hardcode `nodeName`** and does not alter node labels. The writer Pod must already be scheduled/Ready before creating the peer.
 
-**Chỉ dùng PVC lab disposable**; không cho hai tiến trình ghi cùng data directory database. Nếu driver từ chối mount chung trên cùng node hoặc policy cluster khác cản, đó là kết quả triển khai cần ghi nhận; **đừng force mount**.
+**Use only a disposable lab PVC**; never allow two processes to write to the same database data directory. If the driver rejects sharing on the same node or another cluster policy blocks it, record that implementation result; **do not force-mount**.
 
-### 10.6. Thử hai Pod cùng PVC
+### 10.6. Test two Pods sharing the PVC
 
 ~~~bash
 kubectl apply -f rwo-peer.yaml
@@ -1016,70 +1016,70 @@ kubectl -n storage-mode-lab describe pod rwo-peer
 kubectl -n storage-mode-lab wait pod/rwo-peer \
   --for=condition=Ready --timeout=180s
 
-# Đọc file do peer ghi từ writer Pod:
+# Read the peer-written file from the writer Pod:
 kubectl -n storage-mode-lab exec rwo-writer -c writer -- \
   cat /data/peer.txt
 
-# Đọc file của writer từ peer Pod:
+# Read the writer-written file from the peer Pod:
 kubectl -n storage-mode-lab exec rwo-peer -c peer -- \
   cat /data/writer.txt
 ~~~
 
-Nếu cả hai Running, cùng cột `NODE`, cùng đọc được hai file trên **một PVC RWO**, bạn đã chứng minh tại cluster lab này rằng **RWO không ràng buộc một Pod**.
+If both Pods are Running, show the same `NODE` column, and read both files on **one RWO PVC**, you have demonstrated on this lab cluster that **RWO does not restrict to a single Pod**.
 
-**Nếu peer vẫn Pending**, đừng vội coi RWO chỉ cho một Pod. Kiểm tra:
+**If the peer remains Pending**, do not jump to thinking RWO allows only one Pod. Check:
 
-- `podAffinity` có match đúng writer labels và topologyKey không?
-- Node có CPU/memory/taints/volume limits khác không?
-- CSI driver có policy giới hạn thêm ở cấp volume hoặc lỗi mount không?
-- Pod Security/admission có chặn init/mount không?
-- CNI/namespace/quota có vấn đề khác không?
+- Does `podAffinity` match the writer labels and `topologyKey`?
+- Does the node have other CPU/memory/taints/volume limit constraints?
+- Does the CSI driver enforce an extra volume-level policy or hit a mount error?
+- Did Pod Security/admission block init or mounting?
+- Are there CNI/namespace/quota issues?
 
-**Không đánh đồng một lần thử thất bại của driver cụ thể với định nghĩa API RWO**.
+**Do not equate one specific driver's failure with the API definition of RWO.**
 
-### 10.7. Dọn RWO theo thứ tự an toàn
+### 10.7. Clean up RWO in a safe order
 
 ~~~bash
 kubectl config current-context
 kubectl -n storage-mode-lab get pods,pvc
 
-# Đầu tiên xóa đúng hai Pod lab.
+# First, delete only the two lab Pods.
 kubectl -n storage-mode-lab delete pod rwo-peer rwo-writer \
   --ignore-not-found
 
-# Chỉ sau khi xác minh Pod không còn sử dụng PVC:
+# Only after verifying no Pods are using the PVC:
 kubectl -n storage-mode-lab get pods
 kubectl -n storage-mode-lab get pvc rwo-scratch
 
-# PVC thuộc lab mới được xóa.
+# Now the lab PVC can be deleted.
 kubectl -n storage-mode-lab delete pvc rwo-scratch \
   --ignore-not-found
 
-# Xác minh trạng thái sau cleanup.
+# Verify state after cleanup.
 kubectl -n storage-mode-lab get pvc
 ~~~
 
-**Cảnh báo dữ liệu:** xóa PVC có thể làm backend volume bị xóa khi PV reclaim policy là `Delete`; reclaim `Retain` có thể để lại volume và chi phí. Chỉ thực hiện vì PVC này được tạo cho lab và chứa file giả. Không xóa PVC/PV thật để “giải phóng attach”, không dùng `--force --grace-period=0` khi chưa hiểu workload writer và fencing.
+**Data warning:** deleting a PVC can delete the backend volume if the PV reclaim policy is `Delete`; `Retain` can leave behind the volume and ongoing costs. Perform this only because this PVC was created for the lab and contains dummy files. Never delete real PVCs/PVs to "clear an attach," and never use `--force --grace-period=0` without understanding writer workloads and fencing.
 
-## 11. Lab tùy chọn: RWOP chỉ cho một Pod sử dụng PVC
+## 11. Optional lab: RWOP allows only one Pod to use a PVC
 
-**Phần này hoàn toàn tùy chọn** và chỉ làm khi platform team xác nhận cluster/CSI/StorageClass lab hỗ trợ `ReadWriteOncePod`. Nếu không, đọc manifest và trả lời câu hỏi; **không thay đổi cài đặt cluster**. Có thể thực hiện độc lập với Mục 10 trong namespace `storage-mode-lab` sau khi RWO đã dọn, hoặc trên namespace riêng được cấp phép.
+**This section is strictly optional** and should only be performed when the platform team confirms the lab cluster/CSI/StorageClass supports `ReadWriteOncePod`. Otherwise, read the manifests and answer the questions; **do not alter cluster settings**. You can run it independently of Section 10 in `storage-mode-lab` after cleaning up RWO, or in a separate authorized namespace.
 
-### 11.1. Khác biệt cần kiểm chứng
+### 11.1. Difference to verify
 
-Với PVC RWO trong phần trước, hai Pod trên cùng node **có thể** dùng cùng volume. Với PVC RWOP, **Pod thứ hai không được đồng thời dùng PVC**, kể cả khi yêu cầu mount read-only hoặc được scheduler xét trên cùng node.
+With the RWO PVC in the previous section, two Pods on the same node **could** share the volume. With an RWOP PVC, **a second Pod cannot simultaneously use the PVC**, even if it requests a read-only mount or is scheduled onto the same node.
 
 ~~~text
-T0: rwop-owner Running, đang mount PVC rwop-scratch
-T1: tạo rwop-contender, cũng cần PVC rwop-scratch
-T2: contender Pending / không được mount do PVC đang có Pod dùng
-T3: owner dừng và release volume an toàn
-T4: contender có thể tiếp tục schedule/mount khi điều kiện thỏa
+T0: rwop-owner Running, mounting PVC rwop-scratch
+T1: create rwop-contender, also requesting PVC rwop-scratch
+T2: contender Pending / cannot mount because PVC is already used by a Pod
+T3: owner stops and safely releases the volume
+T4: contender can proceed to schedule/mount once conditions are satisfied
 ~~~
 
-Thời điểm, Pod Events và thứ tự detach/mount **phụ thuộc driver và controller**; không hứa thời gian chính xác hoặc message cụ thể.
+Timing, Pod Events, and detach/mount order **depend on the driver and controllers**; no exact duration or message wording is guaranteed.
 
-### 11.2. Kiểm tra driver và class trước
+### 11.2. Check driver and class first
 
 ~~~bash
 kubectl config current-context
@@ -1087,15 +1087,15 @@ kubectl version
 kubectl get storageclasses
 kubectl get csidrivers
 
-# Chỉ dùng class được xác nhận RWOP và được phép provision volume tạm:
-kubectl describe storageclass TEN_CLASS_CSI_HO_TRO_RWOP
+# Use only a class confirmed for RWOP and authorized to provision temporary volumes:
+kubectl describe storageclass RWOP_SUPPORTED_CSI_CLASS
 ~~~
 
-Không tự đoán hỗ trợ từ việc một StorageClass hỗ trợ RWO. Nếu cluster quá cũ, driver không phải CSI hoặc provisioner/sidecars chưa hỗ trợ, **bỏ qua thực hành**. RWOP đã stable từ Kubernetes v1.29 nhưng phụ thuộc thành phần lưu trữ cụ thể.
+Do not guess support from RWO support. If the cluster is too old, the driver is non-CSI, or the provisioner/sidecars lack support, **skip the hands-on part**. RWOP reached stable in Kubernetes v1.29, but depends on specific storage components.
 
-### 11.3. Manifest PVC RWOP + Pod chủ sở hữu
+### 11.3. RWOP PVC + owner Pod manifest
 
-Lưu thành `rwop-base.yaml`, thay `approved-rwop-class` bằng tên class thật:
+Save as `rwop-base.yaml`, replacing `approved-rwop-class` with the real class name:
 
 ~~~yaml
 apiVersion: v1
@@ -1163,9 +1163,9 @@ spec:
         claimName: rwop-scratch
 ~~~
 
-Pod owner ghi file giả một lần và giữ process chạy. Không tạo database hoặc file có giá trị thật.
+The owner Pod writes a dummy file once and keeps running. Never create databases or real valuable files here.
 
-### 11.4. Tạo owner trước, xác minh PVC đã được dùng
+### 11.4. Create owner first and verify the PVC is in use
 
 ~~~bash
 kubectl apply -f rwop-base.yaml
@@ -1179,11 +1179,11 @@ kubectl -n storage-mode-lab exec rwop-owner -c owner -- \
   cat /data/owner.txt
 ~~~
 
-Nếu owner Pending, **không tạo contender ngay**. Xem `describe pvc`/`describe pod` để kiểm tra có phải driver không hỗ trợ RWOP, thiếu quota/storage topology hay lỗi khác. Cần baseline thành công để kết luận đúng về exclusivity.
+If owner stays Pending, **do not create contender yet**. Inspect `describe pvc`/`describe pod` to check whether the driver lacks RWOP support, quota/topology is missing, or another error occurred. You need a successful baseline to draw accurate conclusions about exclusivity.
 
-### 11.5. Manifest Pod contender: cùng PVC nhưng mount read-only
+### 11.5. Contender Pod manifest: same PVC, mounted read-only
 
-Lưu `rwop-contender.yaml`:
+Save `rwop-contender.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1235,9 +1235,9 @@ spec:
         claimName: rwop-scratch
 ~~~
 
-**Điểm cố ý:** contender có `volumeMounts.readOnly: true`, nhưng vẫn muốn **sử dụng cùng PVC RWOP**. Độc quyền theo Pod vẫn áp dụng; mount read-only **không làm Pod thứ hai được chia sẻ RWOP**.
+**Intentional detail:** contender specifies `volumeMounts.readOnly: true`, yet still wants to **use the same RWOP PVC**. Pod-level exclusivity still applies; mounting read-only **does not allow a second Pod to share an RWOP PVC**.
 
-### 11.6. Quan sát contention và giải phóng theo quy trình
+### 11.6. Observe contention and orderly handoff
 
 ~~~bash
 kubectl apply -f rwop-contender.yaml
@@ -1246,38 +1246,38 @@ kubectl -n storage-mode-lab describe pod rwop-contender
 kubectl -n storage-mode-lab get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-**Kỳ vọng khi RWOP được thực thi và owner vẫn dùng PVC:** contender chưa thể chạy hoàn chỉnh/mount volume. Có thể Pending, `FailedScheduling` hoặc reason khác liên quan PVC đang được dùng; phụ thuộc CSI/scheduler.
+**Expected when RWOP is enforced while owner holds the PVC:** contender cannot run completely/mount the volume. It may stay Pending, show `FailedScheduling`, or report another reason indicating the PVC is currently in use, depending on CSI/scheduler.
 
-Để minh họa thứ tự chuyển quyền trong **namespace lab**:
+To demonstrate the handoff order inside the **lab namespace**:
 
 ~~~bash
-# Chỉ owner lab được xóa, không đụng Pod/volume ngoài bài.
+# Delete only the lab owner; do not touch Pods/volumes outside this lab.
 kubectl -n storage-mode-lab delete pod rwop-owner
 kubectl -n storage-mode-lab get pods -o wide
 
-# Đợi hệ thống giải phóng mount/attach an toàn.
+# Wait for the system to release mount/attach safely.
 kubectl -n storage-mode-lab describe pod rwop-contender
 kubectl -n storage-mode-lab wait pod/rwop-contender \
   --for=condition=Ready --timeout=240s
 
-# Nếu contender Running, nó đọc được file từ PVC cũ.
+# Once contender is Running, it can read the file from the previous Pod's PVC.
 kubectl -n storage-mode-lab exec rwop-contender -c reader -- \
   cat /data/owner.txt
 ~~~
 
-**Nếu contender vẫn Pending sau khi owner được xóa**, không force delete VolumeAttachment hay chỉnh CSI trực tiếp. Kiểm tra Pod/Events, deletion timestamp, node reachability, mount cleanup, driver logs qua platform team. Khi owner đang kẹt `Terminating` hoặc node mất liên lạc, làm đúng **fencing và detach runbook** thay vì ép nhiều writer.
+**If contender stays Pending after owner is deleted**, do not force-delete `VolumeAttachment` or modify CSI directly. Inspect Pods/Events, deletion timestamps, node reachability, mount cleanup, and driver logs through the platform team. If owner is stuck `Terminating` or a node is unreachable, follow proper **fencing and detach runbooks** instead of risking multiple writers.
 
-### 11.7. Dọn RWOP đúng đối tượng
+### 11.7. Clean up the right RWOP objects
 
 ~~~bash
 kubectl config current-context
 kubectl -n storage-mode-lab get pods,pvc
 
-# Chỉ xóa Pod thử nghiệm.
+# Delete only the test Pods.
 kubectl -n storage-mode-lab delete pod rwop-contender rwop-owner \
   --ignore-not-found
 
-# Chỉ xóa PVC sau khi không còn Pod nào dùng.
+# Delete the PVC only after no Pods remain using it.
 kubectl -n storage-mode-lab get pods
 kubectl -n storage-mode-lab delete pvc rwop-scratch \
   --ignore-not-found
@@ -1285,11 +1285,11 @@ kubectl -n storage-mode-lab delete pvc rwop-scratch \
 kubectl -n storage-mode-lab get pvc
 ~~~
 
-PVC/PV cleanup phụ thuộc `persistentVolumeReclaimPolicy`. Với `Delete`, dữ liệu/backend disk lab có thể được xóa không khôi phục; với `Retain` có thể còn tài nguyên lưu trữ và chi phí. **Không dùng lệnh xóa này với PVC sản xuất hoặc PVC không thuộc quyền sở hữu**.
+PVC/PV cleanup depends on `persistentVolumeReclaimPolicy`. With `Delete`, lab data/backend disk may be deleted unrecoverably; with `Retain`, storage resources and costs may remain. **Never run these delete commands on production PVCs or PVCs you do not own.**
 
-### 11.8. Khi không có RWOP class: bài tập phân tích thay thế
+### 11.8. When no RWOP class exists: alternative analysis exercise
 
-Không cần apply:
+No need to apply:
 
 ~~~yaml
 spec:
@@ -1298,36 +1298,36 @@ spec:
   storageClassName: approved-rwop-class
 ~~~
 
-Trả lời:
+Answer:
 
-1. Nếu Pod A đã mount, Pod B trên **cùng node** có được dùng đồng thời không?
-2. `volumeMounts.readOnly: true` ở Pod B có thay đổi giới hạn theo Pod không?
-3. Khi Pod A bị node failure nhưng không detach/fence được, có nên force attach để Pod B chạy không?
+1. If Pod A already mounts it, can Pod B on the **same node** use it simultaneously?
+2. Does `volumeMounts.readOnly: true` on Pod B bypass the per-Pod limit?
+3. If Pod A suffers a node failure and cannot detach/fence, should you force-attach so Pod B can start?
 
-**Đáp án:** (1) Không theo thiết kế RWOP; (2) Không; (3) Không khi chưa xác minh writer cũ đã dừng và có quy trình storage recovery an toàn.
+**Answers:** (1) No, per RWOP design; (2) No; (3) No, not until you confirm the old writer has stopped and follow a safe storage recovery procedure.
 
-## 12. Runbook chẩn đoán PVC/PV/Pod khi access mode không đúng kỳ vọng
+## 12. Diagnostic runbook when PVC/PV/Pod access modes behave unexpectedly
 
-Khi Pod `Pending`, `ContainerCreating` hoặc `FailedMount`, đừng kết luận ngay access mode sai. Phải xác định Pod đã được schedule hay chưa, PVC có Bound không, volume có topology/driver phù hợp không và error xuất phát từ lớp attach hay mount.
+When a Pod is `Pending`, `ContainerCreating`, or `FailedMount`, do not immediately assume the access mode is wrong. Determine whether the Pod has been scheduled, whether the PVC is Bound, whether volume topology/driver fit, and whether the error occurs at attach or mount.
 
-### 12.1. Quy trình quyết định
+### 12.1. Decision workflow
 
 ~~~mermaid
 flowchart TD
-    A["Pod chưa dùng được PVC"] --> B{"PVC Bound?"}
-    B -->|Không| C["PVC Events, StorageClass, PV matching, CSI provisioner, quota"]
-    B -->|Có| D{"Pod đã có spec.nodeName?"}
-    D -->|Không| E["Scheduler events, volume node affinity, resources, RWOP contention"]
-    D -->|Có| F{"Có FailedAttachVolume / Multi-Attach?"}
-    F -->|Có| G["Kiểm tra Pod cũ/node cũ, attachment, CSI và fencing"]
-    F -->|Không| H{"Có FailedMount / mount timeout?"}
-    H -->|Có| I["Filesystem, permissions, CSI node driver, network storage, mount options"]
-    H -->|Không| J{"Container Running nhưng app lỗi I/O?"}
-    J -->|Có| K["App path, readOnly flag, disk full, permissions, locking, storage health"]
-    J -->|Không| L["Kiểm tra Pod logs, readiness và workload controller"]
+    A["Pod cannot use PVC"] --> B{"PVC Bound?"}
+    B -->|No| C["PVC Events, StorageClass, PV matching, CSI provisioner, quota"]
+    B -->|Yes| D{"Does Pod have spec.nodeName?"}
+    D -->|No| E["Scheduler events, volume node affinity, resources, RWOP contention"]
+    D -->|Yes| F{"FailedAttachVolume / Multi-Attach?"}
+    F -->|Yes| G["Check old Pod/node, attachment, CSI, and fencing"]
+    F -->|No| H{"FailedMount / mount timeout?"}
+    H -->|Yes| I["Filesystem, permissions, CSI node driver, network storage, mount options"]
+    H -->|No| J{"Container Running but app I/O error?"}
+    J -->|Yes| K["App path, readOnly flag, disk full, permissions, locking, storage health"]
+    J -->|No| L["Check Pod logs, readiness, and workload controller"]
 ~~~
 
-### 12.2. Xác minh đúng context và PVC
+### 12.2. Verify the right context and PVC
 
 ~~~bash
 kubectl config current-context
@@ -1337,14 +1337,14 @@ kubectl -n storage-mode-lab get events --sort-by=.metadata.creationTimestamp
 kubectl get storageclasses
 ~~~
 
-Đối với PVC cụ thể:
+For a specific PVC:
 
 ~~~bash
-kubectl -n storage-mode-lab describe pvc TEN_PVC
-kubectl -n storage-mode-lab get pvc TEN_PVC -o yaml
+kubectl -n storage-mode-lab describe pvc PVC_NAME
+kubectl -n storage-mode-lab get pvc PVC_NAME -o yaml
 ~~~
 
-Xem:
+Inspect:
 
 ~~~text
 PVC.spec.accessModes
@@ -1357,205 +1357,205 @@ PVC.status.accessModes
 Events (provisioning, binding, failures)
 ~~~
 
-**Không công bố output PVC/CSI volume handle của cluster production nếu metadata định danh hạ tầng cần bảo vệ.** Không cần đọc Secret hoặc dữ liệu trong volume để chẩn đoán access mode.
+**Do not publish PVC/CSI volume handles from production clusters if infrastructure identifiers must be protected.** You do not need to read Secrets or data inside the volume to diagnose access modes.
 
-### 12.3. Xem PV khi PVC đã Bound
+### 12.3. Inspect the PV once the PVC is Bound
 
-Nếu `PVC.spec.volumeName` cho biết PV cụ thể:
-
-~~~bash
-kubectl get pv TEN_PV
-kubectl describe pv TEN_PV
-kubectl get pv TEN_PV -o yaml
-~~~
-
-Cần quan tâm:
-
-- `spec.accessModes` và `spec.volumeMode` có phù hợp yêu cầu PVC không?
-- `spec.storageClassName` là gì?
-- `spec.claimRef` trỏ tới PVC/namespace/UID nào?
-- `spec.persistentVolumeReclaimPolicy` là `Delete` hay `Retain`?
-- `spec.nodeAffinity` giới hạn zone/node nào?
-- PV dùng CSI source gì, có đúng driver được phép không?
-- Volume đã Bound/Released/Failed hay trạng thái đặc biệt khác?
-
-**Không chỉnh tay `claimRef` hoặc `nodeAffinity` của PV production** để ép bind volume đang chứa dữ liệu; có thể làm một PVC khác gắn vào dữ liệu không thuộc sở hữu.
-
-### 12.4. Xem Pod scheduling và Events
+If `PVC.spec.volumeName` names a specific PV:
 
 ~~~bash
-kubectl -n storage-mode-lab describe pod TEN_POD
-kubectl -n storage-mode-lab get pod TEN_POD -o yaml
+kubectl get pv PV_NAME
+kubectl describe pv PV_NAME
+kubectl get pv PV_NAME -o yaml
 ~~~
 
-Phân biệt:
+Check:
 
-| Dấu hiệu | Ý nghĩa thường gặp |
+- Do `spec.accessModes` and `spec.volumeMode` satisfy the PVC request?
+- What is `spec.storageClassName`?
+- Which PVC/namespace/UID does `spec.claimRef` point to?
+- Is `spec.persistentVolumeReclaimPolicy` set to `Delete` or `Retain`?
+- Which zone/node does `spec.nodeAffinity` restrict?
+- Which CSI source does the PV use, and is it an approved driver?
+- Is the volume Bound/Released/Failed or in another special state?
+
+**Do not manually edit `claimRef` or `nodeAffinity` on a production PV** to force-bind a volume holding data; another PVC could attach to data it does not own.
+
+### 12.4. Inspect Pod scheduling and Events
+
+~~~bash
+kubectl -n storage-mode-lab describe pod POD_NAME
+kubectl -n storage-mode-lab get pod POD_NAME -o yaml
+~~~
+
+Distinguish:
+
+| Symptom | Common meaning |
 | --- | --- |
-| Pod Pending, không `spec.nodeName` | Chưa được scheduler gán node; xem storage topology, RWOP contention, resources |
-| PVC Pending với `WaitForFirstConsumer`, chưa có Pod | Có thể là trạng thái mong đợi cho tới khi có consumer |
-| `volume node affinity conflict` | PV/zone không khớp các node khả thi |
-| `Multi-Attach error` | Volume đã attach node khác hoặc driver không cho attach đồng thời |
-| `FailedMount` | Không mount được, có thể filesystem, permission, CSI node, network share |
-| `ContainerCreating` lâu | Kubelet đang chuẩn bị networking/volume/image; xem Events |
-| `Running` nhưng app `Permission denied` | Mount có thể hoạt động, quyền file/app không phù hợp |
-| `Read-only file system` | Mount read-only, filesystem/backend remount RO, hoặc container rootfs RO |
-| `No space left on device` | Disk capacity, inode, quota hoặc ephemeral storage đã hết |
+| Pod Pending, no `spec.nodeName` | Not yet assigned a node by scheduler; check storage topology, RWOP contention, resources |
+| PVC Pending with `WaitForFirstConsumer`, no Pod yet | Expected state until a consumer exists |
+| `volume node affinity conflict` | PV/zone does not match any eligible node |
+| `Multi-Attach error` | Volume already attached to another node or driver disallows concurrent attach |
+| `FailedMount` | Cannot mount; could be filesystem, permissions, CSI node, network share |
+| Long `ContainerCreating` | Kubelet setting up networking/volume/image; read Events |
+| `Running` but app hits `Permission denied` | Mount likely succeeded, file/app permissions are mismatched |
+| `Read-only file system` | Read-only mount, filesystem/backend RO remount, or RO container rootfs |
+| `No space left on device` | Disk capacity, inodes, quota, or ephemeral storage exhausted |
 
-Không suy luận `ReadOnlyMany` là nguyên nhân của mọi “read-only file system”; `volumeMounts.readOnly: true`, filesystem health hoặc backend safety remount cũng có thể liên quan.
+Do not assume `ReadOnlyMany` is behind every "read-only file system" error; `volumeMounts.readOnly: true`, filesystem health, or backend safety remounts can also cause it.
 
-### 12.5. Khi RWO báo Multi-Attach
+### 12.5. When RWO reports Multi-Attach
 
-Runbook an toàn:
+Safe runbook:
 
-1. Xác định PV/PVC/CSI volume handle và những Pod tham chiếu PVC trong namespace.
-2. Xem **Pod cũ** có đang Running/Terminating trên node khác không.
-3. Xem node cũ Ready/NotReady/Unreachable và lịch sự kiện.
-4. Xem `VolumeAttachment` nếu driver có attach objects và bạn được quyền đọc.
-5. Xác minh controller/CSI có đang chờ detach/mount cleanup hay không.
-6. Đợi graceful shutdown và driver reconcile khi hợp lệ.
-7. Nếu node lỗi kéo dài, **chuyển quy trình cho platform/storage owner** thực hiện fencing/recovery theo hướng dẫn của backend.
-8. Chỉ cho workload mới khởi chạy khi tránh được **hai writer cùng mount** và dữ liệu an toàn.
+1. Identify the PV/PVC/CSI volume handle and all Pods referencing the PVC in the namespace.
+2. Check whether the **old Pod** is still Running/Terminating on another node.
+3. Check whether the old node is Ready/NotReady/Unreachable and review its event history.
+4. Inspect `VolumeAttachment` if the driver uses attach objects and you have read permission.
+5. Verify whether the controller/CSI is waiting on detach/mount cleanup.
+6. Wait for graceful shutdown and normal driver reconciliation when appropriate.
+7. If the node remains failed, **hand off to the platform/storage owner** to execute backend-approved fencing/recovery.
+8. Only start the new workload once **two simultaneous writers** are ruled out and data safety is ensured.
 
-Lệnh chỉ đọc tham khảo:
+Reference read-only commands:
 
 ~~~bash
 kubectl -n storage-mode-lab get pods -o wide
 kubectl -n storage-mode-lab get events --sort-by=.metadata.creationTimestamp
 kubectl get nodes -o wide
 
-# Có thể yêu cầu RBAC cluster-scoped; không xin quyền rộng tùy tiện.
+# May require cluster-scoped RBAC; do not request broad permissions casually.
 kubectl get volumeattachments
 ~~~
 
-**Không dùng `kubectl delete volumeattachment`, thao tác cloud force-detach hoặc xóa Pod bằng `--force` như bước mặc định.** Với database, những lệnh này có nguy cơ làm data corruption nếu writer cũ chưa thực sự dừng.
+**Never use `kubectl delete volumeattachment`, cloud force-detach, or `kubectl delete pod --force` as a default step.** For databases, those commands risk data corruption if the old writer has not truly stopped.
 
-### 12.6. Khi RWX PVC Pending
+### 12.6. When an RWX PVC is Pending
 
-Các bước:
+Steps:
 
-- Xem StorageClass provisioner thực và tài liệu backend hỗ trợ `ReadWriteMany` không.
-- Xem PVC Events: unsupported access mode, quota, permission, provisioning timeout.
-- Xem StorageClass `volumeBindingMode`, topology/zone và size.
-- Kiểm tra CSI controller/driver health theo quyền; không restart toàn controller.
-- Nếu backend không hỗ trợ RWX, **chọn backend phù hợp** hoặc thay thiết kế ứng dụng, không sửa PV metadata để giả RWX.
+- Check the StorageClass's real provisioner and backend docs to verify `ReadWriteMany` support.
+- Check PVC Events: unsupported access mode, quota, permissions, provisioning timeout.
+- Check StorageClass `volumeBindingMode`, topology/zone, and size.
+- Check CSI controller/driver health within permissions; do not restart controllers blindly.
+- If the backend lacks RWX support, **choose an appropriate backend** or revise application design rather than editing PV metadata to fake RWX.
 
-### 12.7. Khi ROX Pod không ghi được
+### 12.7. When an ROX Pod cannot write
 
-Nếu PVC ROX hoặc mount readOnly thì việc ghi thất bại **có thể hoàn toàn đúng**. Xác định mục đích sử dụng:
+If the PVC is ROX or mounted readOnly, write failures **may be completely intentional**. Verify the intended workflow:
 
 ~~~text
-Writer pipeline cập nhật dữ liệu ở nguồn riêng
+Writer pipeline updates data at a separate source
                ↓
 Publish immutable dataset/snapshot
                ↓
-ROX PVC → readers chỉ đọc
+ROX PVC → read-only readers
 ~~~
 
-Nếu thực sự cần sửa dữ liệu, tạo workflow publish/replacement version riêng, **không cấp quyền ghi cho readers** chỉ để vượt lỗi trong ứng dụng.
+If data truly needs modification, build a separate publish/version replacement workflow; **do not grant write permissions to readers** just to silence an application error.
 
-### 12.8. Khi RWOP Pod thứ hai Pending
+### 12.8. When a second RWOP Pod is Pending
 
-Nếu owner Pod vẫn mount PVC RWOP, contender Pending có thể là **kết quả đúng thiết kế**. Để sửa vấn đề trong workload thật:
+If the owner Pod is still mounting the RWOP PVC, the contender staying Pending may be **working as designed**. To fix this in a real workload:
 
-- Kiểm tra ứng dụng có cần hai Pod cùng volume không; nếu có, RWOP là mode không phù hợp.
-- Nếu cần singleton, thiết kế rollout dừng Pod cũ và release volume trước.
-- Kiểm tra Pod cũ `Terminating`, finalizers, mount cleanup và node reachability.
-- Không ép detach khi có nguy cơ writer cũ vẫn chạy.
-- Với StatefulSet, xác minh mỗi ordinal tham chiếu đúng PVC của nó, không trỏ nhầm cùng một claim.
+- Check whether the app actually needs two Pods sharing a volume; if so, RWOP is the wrong mode.
+- If a singleton is required, design rollouts to stop the old Pod and release the volume first.
+- Check if the old Pod is stuck `Terminating`, check finalizers, mount cleanup, and node reachability.
+- Do not force-detach if there is any risk the old writer is still running.
+- With StatefulSets, verify each ordinal references its own PVC rather than accidentally pointing to the same claim.
 
-### 12.9. Phân biệt volume attach được với dữ liệu sử dụng được
+### 12.9. Distinguish attachable volumes from usable data
 
-Một Pod có thể Running và volume mount thành công, nhưng ứng dụng vẫn lỗi:
+A Pod can be Running with a mounted volume, yet the application still fails:
 
-- Filesystem chưa có cấu trúc/schema/directory ứng dụng cần.
-- UID/GID không có quyền ghi, `fsGroup` không được CSI driver áp đúng.
-- Volume đã đầy hoặc metadata/inode hết.
-- Database đang recover sau crash; readiness chưa đạt.
-- App dùng sai mountPath/subPath hoặc ghi vào container filesystem thay vì volume.
-- Shared filesystem có locking/cache semantics không hợp ứng dụng.
+- Filesystem lacks the directory structure/schema the application expects.
+- UID/GID lacks write permission; `fsGroup` was not applied as expected by the CSI driver.
+- Volume is full or out of inodes/metadata.
+- Database is performing crash recovery and is not ready yet.
+- App uses the wrong `mountPath`/`subPath` or writes to the container filesystem instead of the volume.
+- Shared filesystem has locking/caching semantics incompatible with the application.
 
-**Đừng chỉ nhìn PVC Bound để khẳng định data path khỏe.** Kiểm tra app logs/metrics và thử thao tác file giả được phép, không sửa dữ liệu nghiệp vụ.
+**Do not look only at `PVC Bound` to declare the data path healthy.** Inspect app logs/metrics and run authorized dummy-file checks without altering business data.
 
-## 13. Dữ liệu bền vững không chỉ là access mode
+## 13. Persistent data is more than just access mode
 
-### 13.1. Reclaim policy và PVC deletion
+### 13.1. Reclaim policy and PVC deletion
 
-PV có `persistentVolumeReclaimPolicy`:
+PVs have `persistentVolumeReclaimPolicy`:
 
-- `Delete`: khi PVC được xóa và điều kiện phù hợp, backend volume do dynamic provisioner quản lý thường được xóa theo storage controller. Dữ liệu có thể **không thể phục hồi**.
-- `Retain`: PV/backend volume có thể được giữ lại để quản trị viên xử lý và tái sử dụng có kiểm soát. Nó **không tự là backup** và có thể phát sinh chi phí tồn dư.
+- `Delete`: when the PVC is deleted and conditions apply, the backend volume managed by a dynamic provisioner is normally deleted by the storage controller. Data may be **unrecoverable**.
+- `Retain`: the PV/backend volume is kept for administrators to handle and reuse under control. It **is not a backup on its own** and may continue incurring charges.
 
-Thực tế còn có trạng thái protection/finalizers và CSI cleanup. Không coi delete là tức thời hoặc Retain là đủ để an toàn nếu không có snapshot/backup.
+Protection/finalizers and CSI cleanup also apply. Never treat deletion as instantaneous, or Retain as sufficient safety without snapshots/backups.
 
 ### 13.2. StatefulSet PVC retention
 
-StatefulSet thường tạo PVC riêng cho mỗi ordinal qua `volumeClaimTemplates`; xóa/scale StatefulSet **không đồng nghĩa tự xóa mọi PVC** trong tất cả cấu hình. Kubernetes hỗ trợ chính sách retention PVC của StatefulSet như `persistentVolumeClaimRetentionPolicy` với hành vi `whenDeleted` và `whenScaled` khi phiên bản/feature tương ứng hỗ trợ.
+StatefulSets usually create a dedicated PVC per ordinal via `volumeClaimTemplates`; deleting or scaling a StatefulSet **does not automatically delete all PVCs** in every configuration. Kubernetes supports StatefulSet PVC retention policies via `persistentVolumeClaimRetentionPolicy` with `whenDeleted` and `whenScaled` behaviors on supported versions/features.
 
-**Đừng gộp ba thứ:**
+**Do not conflate these three things:**
 
-1. **Access mode**: RWO/ROX/RWX/RWOP nói ai có thể mount.
-2. **PVC retention**: PVC có được giữ khi StatefulSet xóa/scale không.
-3. **PV reclaim policy**: backend/PV được xử lý thế nào khi PVC bị xóa và PV Released.
+1. **Access mode**: RWO/ROX/RWX/RWOP governs who can mount.
+2. **PVC retention**: whether PVCs are kept when the StatefulSet is deleted or scaled down.
+3. **PV reclaim policy**: how the PV/backend is handled once the PVC is deleted and the PV becomes Released.
 
-Ví dụ một PVC RWOP có thể vẫn bị xóa theo chính sách lifecycle khi owner xóa nó; RWOP **không làm dữ liệu bất tử**.
+For instance, an RWOP PVC can still be deleted per lifecycle policies when its owner deletes it; RWOP **does not make data immortal**.
 
-### 13.3. Backup, snapshot và restore
+### 13.3. Backups, snapshots, and restores
 
-Tối thiểu cần:
+At minimum, ensure:
 
-- Backup data và metadata ứng dụng phù hợp (database-consistent nếu là database).
-- Chính sách lưu trữ, mã hóa, phân quyền, retention và kiểm thử restore.
-- Snapshot qua CSI `VolumeSnapshot` nếu backend/cluster hỗ trợ, nhưng snapshot volume không tự bảo đảm transaction-consistency ở mọi ứng dụng.
-- Thử restore sang namespace/volume **khác** trong môi trường được phép, không ghi đè dữ liệu production.
-- Xem RPO/RTO, cross-zone/cross-region recovery và phụ thuộc encryption keys.
+- Appropriate application data and metadata backups (database-consistent if it's a database).
+- Storage policies, encryption, access controls, retention, and restore testing.
+- Snapshots via CSI `VolumeSnapshot` if supported by backend/cluster, keeping in mind volume snapshots do not automatically guarantee transaction consistency for every app.
+- Restores tested into a **different** namespace/volume in an authorized environment without overwriting production data.
+- Alignment with RPO/RTO, cross-zone/cross-region recovery, and encryption key dependencies.
 
-**Access mode không phải backup strategy.** RWO, RWX hay RWOP đều có thể mất dữ liệu do xóa nhầm, lỗi ứng dụng, ransomware hoặc backend failure.
+**Access mode is not a backup strategy.** RWO, RWX, and RWOP volumes can all lose data due to accidental deletion, app bugs, ransomware, or backend failures.
 
-### 13.4. Volume expansion không phải đổi access mode
+### 13.4. Volume expansion does not change access modes
 
-`allowVolumeExpansion: true` ở StorageClass có thể cho phép yêu cầu tăng dung lượng PVC khi driver/filesystem hỗ trợ. Nhưng:
+`allowVolumeExpansion: true` on a StorageClass can allow PVC storage expansion requests when supported by driver/filesystem. However:
 
-- Tăng `resources.requests.storage` không tự biến RWO thành RWX.
-- Expansion có thể cần filesystem resize tại node hoặc Pod restart tùy driver.
-- Giảm dung lượng PVC thường không được hỗ trợ trực tiếp.
-- Expansion có thể kẹt do quota/backend/node conditions.
+- Increasing `resources.requests.storage` does not turn RWO into RWX.
+- Expansion may require node filesystem resizing or a Pod restart depending on the driver.
+- Shrinking PVC capacity is typically unsupported directly.
+- Expansion can stall on quotas, backend limits, or node conditions.
 
-Nếu ứng dụng chuyển từ một writer sang shared filesystem, cần **migration dữ liệu**, không chỉ resize/patch accessModes.
+If an application transitions from a single writer to a shared filesystem, perform a **data migration**, not just resizing or patching `accessModes`.
 
-### 13.5. Encryption và phân quyền
+### 13.5. Encryption and authorization
 
-Storage có thể cần:
+Storage may require:
 
-- Encryption at rest qua provider/KMS, key rotation và backup keys.
-- Encryption in transit đối với NFS/network filesystem khi yêu cầu.
-- Filesystem ownership/ACL/SELinux, Pod Security và ServiceAccount/RBAC.
-- NetworkPolicy để hạn chế Pod truy cập storage endpoints nếu phù hợp.
-- StorageClass/policy phân tách dữ liệu theo môi trường/tenant.
+- Encryption at rest via provider/KMS, key rotation, and key backups.
+- Encryption in transit for NFS/network filesystems when required.
+- Filesystem ownership/ACL/SELinux, Pod Security, and ServiceAccount/RBAC.
+- NetworkPolicies restricting Pod access to storage endpoints where applicable.
+- StorageClasses/policies separating data by environment/tenant.
 
-**Mode RWX không tự cho phép mọi Pod trong cluster mount PVC**: vẫn phải có quyền tạo/patch Pod tham chiếu PVC trong namespace, cùng admission/storage policy. Tuy nhiên, khi một Pod được phép mount shared volume, app/filesystem permissions cần bảo vệ dữ liệu chung.
+**RWX mode does not let every Pod in the cluster mount the PVC**: principals still need permissions to create/patch Pods referencing the PVC in that namespace, plus admission/storage policies. Still, when multiple Pods are allowed to mount a shared volume, app/filesystem permissions must protect shared data.
 
-### 13.6. Quan sát chi phí và hiệu năng
+### 13.6. Observing cost and performance
 
-Nên theo dõi:
+Monitor:
 
-| Lớp | Tín hiệu |
+| Layer | Signals |
 | --- | --- |
 | PVC/PV | Bound/Pending, capacity, volumeMode, accessModes, reclaim |
-| CSI controller | Provisioning/attach failures, retry, latency |
+| CSI controller | Provisioning/attach failures, retries, latency |
 | CSI node/kubelet | Mount/unmount errors, stage/publish latency |
-| Backend block | IOPS, throughput, queue depth, latency, capacity |
-| Backend shared filesystem | Open files, lock contention, network latency, server load, throughput |
+| Block backend | IOPS, throughput, queue depth, latency, capacity |
+| Shared filesystem backend | Open files, lock contention, network latency, server load, throughput |
 | Application | Read/write errors, fsync latency, transaction recovery, file permissions |
-| Lifecycle | Orphan PVC/PV, stale attachments, Snapshot/backup success, restore tests |
+| Lifecycle | Orphaned PVCs/PVs, stale attachments, snapshot/backup success, restore drills |
 
-Thêm replicas của Deployment có thể tăng read/write I/O và làm storage thành bottleneck. Điều phối Pod và autoscaling phải gắn với **storage capacity và consistency**, không chỉ CPU/memory.
+Adding Deployment replicas can increase read/write I/O and turn storage into a bottleneck. Pod orchestration and autoscaling must account for **storage capacity and consistency**, not just CPU/memory.
 
-## 14. Case study: từ một PVC RWO dùng chung đến thiết kế đúng cho nhiều replica
+## 14. Case study: from one shared RWO PVC to a proper multi-replica design
 
-### 14.1. Bối cảnh
+### 14.1. Background
 
-Ứng dụng `orders-app` ban đầu chạy một replica. Deployment sử dụng một PVC:
+The `orders-app` application initially runs a single replica. Its Deployment uses one PVC:
 
 ~~~yaml
 spec:
@@ -1568,19 +1568,19 @@ spec:
             claimName: orders-data
 ~~~
 
-PVC `orders-data` dùng `ReadWriteOnce` trên cloud disk single-node read-write. Ứng dụng lưu **uploads** và **file trạng thái nghiệp vụ** vào `/data`.
+PVC `orders-data` uses `ReadWriteOnce` on a single-node read-write cloud disk. The app stores **uploads** and **business state files** in `/data`.
 
-Nhóm muốn tăng lên ba replicas:
+The team wants to scale to three replicas:
 
 ~~~text
 Deployment orders-app: replicas 1 → 3
 PVC orders-data: accessModes [ReadWriteOnce]
-New Pods: có thể được schedule trên nhiều nodes/zones
+New Pods: may be scheduled across multiple nodes/zones
 ~~~
 
-### 14.2. Kết quả có thể xảy ra
+### 14.2. Possible outcomes
 
-**Kịch bản A: nhiều Pod cùng node**
+**Scenario A: multiple Pods on the same node**
 
 ~~~text
 worker-a:
@@ -1589,380 +1589,373 @@ worker-a:
   orders-3 ──┘
 ~~~
 
-Nếu CSI/backend cho phép, ba Pod cùng mount. Hệ thống có thể **trông như hoạt động**, nhưng tiến trình cùng sửa data directory/temporary files có thể race/corrupt.
+If CSI/backend permits, all three Pods mount it. The system may **appear to work**, yet processes modifying the same data directory or temp files can race and corrupt data.
 
-**Kịch bản B: Pod đặt khác node**
+**Scenario B: Pods placed on different nodes**
 
 ~~~text
-worker-a: orders-1 → orders-data RWO, đã attach
-worker-b: orders-2 → orders-data RWO, attach không được
-worker-c: orders-3 → orders-data RWO, attach không được
+worker-a: orders-1 → orders-data RWO, attached
+worker-b: orders-2 → orders-data RWO, cannot attach
+worker-c: orders-3 → orders-data RWO, cannot attach
 ~~~
 
-Pod mới có thể Pending/ContainerCreating vì Multi-Attach, Deployment không đạt Available replicas. HPA tăng replicas có thể tạo thêm Pod Pending, **không giải quyết storage mode**.
+The new Pods can stay Pending/ContainerCreating due to Multi-Attach, and the Deployment fails to reach Available replicas. HPA scaling replicas creates more Pending Pods and **does not fix the storage mode**.
 
-### 14.3. Vì sao đổi accessModes thành RWX không phải giải pháp tức thì?
+### 14.3. Why changing accessModes to RWX isn't an instant fix
 
-Nếu backend là single-node block disk RWO, sửa YAML PVC thành RWX:
+If the backend is a single-node RWO block disk, editing the PVC YAML to RWX:
 
-- Không làm disk trở thành shared filesystem.
-- Có thể bị từ chối do PVC đã bind và trường đó bất biến.
-- Không giải quyết application concurrency trên cùng data directory.
-- Có nguy cơ phá dữ liệu nếu cố mount raw disk từ nhiều node.
+- Does not turn the disk into a shared filesystem.
+- Will likely be rejected because the PVC is already bound and that field is immutable.
+- Does not solve application concurrency on the same data directory.
+- Risks corrupting data if you force multi-node mounting on a raw disk.
 
-**Phải phân tách yêu cầu nghiệp vụ**, không chỉ tìm access mode “rộng hơn”.
+**Separate the business requirements** rather than just hunting for a "broader" access mode.
 
-### 14.4. Tách dữ liệu thành các loại
+### 14.4. Splitting data by category
 
-| Loại dữ liệu | Tính chất | Thiết kế tốt hơn |
+| Data category | Characteristics | Better design |
 | --- | --- | --- |
-| Trạng thái giao dịch/đơn hàng | ACID/replication/leader | Managed DB hoặc StatefulSet/operator có PVC riêng/member |
-| Uploads/file khách hàng | Nhiều replica đọc/ghi, lifecycle/version | Object storage hoặc RWX filesystem nếu cần POSIX |
-| Cache tái tạo được | Không cần bền qua Pod restart | `emptyDir`/cache service |
-| Cấu hình nhỏ | Versioned, không có runtime writes | ConfigMap/Secret |
+| Order/transaction state | ACID/replication/leader | Managed DB or StatefulSet/operator with dedicated PVC per member |
+| Customer uploads/files | Multi-replica read/write, lifecycle/versioning | Object storage or RWX filesystem if POSIX is required |
+| Regenerable cache | Need not survive Pod restarts | `emptyDir`/cache service |
+| Small configuration | Versioned, no runtime writes | ConfigMap/Secret |
 
-Hệ thống có thể **bỏ PVC** khỏi stateless `orders-app` sau khi chuyển state sang database/object store; Deployment autoscaling/rolling update không còn phụ thuộc một disk RWO.
+The system can **remove the PVC** from stateless `orders-app` once state moves to a database and object store; Deployment autoscaling and rolling updates will no longer be tied to a single RWO disk.
 
-### 14.5. Nếu vẫn cần database trên Kubernetes
+### 14.5. If a database must still run on Kubernetes
 
-Phương án hợp lý cho database StatefulSet:
+A sound pattern for a database StatefulSet:
 
 ~~~text
-db-0 → PVC data-db-0 (RWO hoặc RWOP tùy CSI/application)
-db-1 → PVC data-db-1 (RWO hoặc RWOP)
-db-2 → PVC data-db-2 (RWO hoặc RWOP)
+db-0 → PVC data-db-0 (RWO or RWOP depending on CSI/application)
+db-1 → PVC data-db-1 (RWO or RWOP)
+db-2 → PVC data-db-2 (RWO or RWOP)
 ~~~
 
-Không phải ba Pod trỏ tới **một PVC RWX**. Replica data khác nhau được đồng bộ bởi protocol của database/operator. Mỗi Pod có PVC riêng, workload cần readiness/scheduling/backup phù hợp.
+Not three Pods pointing to **one RWX PVC**. Each replica's separate data is synchronized by the database/operator's protocol. Each Pod owns its PVC, paired with appropriate readiness, scheduling, and backups.
 
-### 14.6. Kế hoạch chuyển đổi an toàn
+### 14.6. Safe transition plan
 
-1. Kiểm kê files, data ownership, consistency requirements, RPO/RTO và consumer.
-2. Tạo backup/application-consistent snapshot của PVC hiện tại theo quy trình phê duyệt.
-3. Thiết kế external DB/object store hoặc RWX backend, kiểm tra CSI support.
-4. Thử migration/restore bằng dữ liệu giả/snapshot được phép trong môi trường không production.
-5. Đóng/cắt traffic ghi lúc cutover nếu không có dual-write/CDC an toàn.
-6. Xác minh dữ liệu, checksums, quyền truy cập và application endpoints.
-7. Chuyển Deployment sang storage mới qua GitOps, rollout theo health/SLO.
-8. Kiểm thử HPA, Pod rescheduling, node failure và rollback.
-9. Chỉ xóa PVC cũ sau retention/approval khi chắc không cần phục hồi.
+1. Inventory files, data ownership, consistency requirements, RPO/RTO, and consumers.
+2. Take an approved backup/application-consistent snapshot of the current PVC.
+3. Design the external DB/object store or RWX backend and verify CSI support.
+4. Test migration/restore with dummy data or approved snapshots in a non-production environment.
+5. Stop/pause write traffic during cutover if safe dual-write/CDC is unavailable.
+6. Verify data, checksums, permissions, and application endpoints.
+7. Switch the Deployment to the new storage via GitOps and roll out against health/SLOs.
+8. Test HPA, Pod rescheduling, node failures, and rollback.
+9. Delete the old PVC only after the retention window and owner approval when recovery is no longer needed.
 
-**Không force detach disk đang ghi, không rsync trực tiếp database đang chạy khi thiếu cơ chế consistency**, và không xóa PVC production để chữa rollout.
+**Never force-detach an actively written disk, never rsync a live running database without consistency mechanisms**, and never delete a production PVC to fix a rollout.
 
-### 14.7. Bài học
+### 14.7. Lessons learned
 
-Vấn đề bắt đầu từ nhầm lẫn **RWO = một Pod duy nhất**:
+The issue started with confusing **RWO = a single Pod**:
 
-- Cùng node: RWO có thể cho **nhiều Pod** ghi, rủi ro dữ liệu.
-- Khác node: RWO có thể gây **Multi-Attach**.
-- RWX chỉ có ý nghĩa khi backend hỗ trợ và app có concurrency semantics đúng.
-- RWOP giới hạn **một Pod dùng một PVC**, nhưng không tạo multi-replica HA.
-- Thiết kế phải phản ánh **quản lý dữ liệu**, không chỉ mục tiêu tăng replicas.
+- Same node: RWO can allow **multiple Pods** to write, risking data corruption.
+- Different nodes: RWO can cause **Multi-Attach**.
+- RWX only makes sense when the backend supports it and the app has proper concurrency semantics.
+- RWOP restricts **one Pod per PVC**, but does not create multi-replica HA.
+- Architecture must reflect **data management**, not merely target replica counts.
 
-## 15. Những ngộ nhận về access mode
+## 15. Common misconceptions about access modes
 
-**"`ReadWriteOnce` nghĩa là một Pod duy nhất."** Sai. RWO nói về **một node** mount read-write; nhiều Pod cùng node có thể chia sẻ.
+**"`ReadWriteOnce` means strictly one Pod."** False. RWO specifies **one node** mounting read-write; multiple Pods on the same node can share it.
 
-**"`ReadWriteOncePod` và `ReadWriteOnce` là hai tên cho cùng một chức năng."** Sai. RWOP giới hạn **một Pod** và có yêu cầu CSI/phiên bản riêng.
+**"`ReadWriteOncePod` and `ReadWriteOnce` are two names for the same thing."** False. RWOP restricts to **one Pod** and has separate CSI/version requirements.
 
-**"RWO không cho volume di chuyển node bao giờ."** Sai. Có thể detach an toàn rồi attach node khác nếu backend/topology cho phép.
+**"RWO never allows a volume to move between nodes."** False. It can safely detach and reattach to another node if the backend/topology allows.
 
-**"RWX là database replication."** Sai. RWX là multi-node read-write filesystem access, không tạo leader/quorum/transaction.
+**"RWX equals database replication."** False. RWX is multi-node read-write filesystem access; it does not provide leaders, quorum, or transactions.
 
-**"ROX cho nhiều reader và vẫn có một writer mount cùng volume ở node khác."** Không tự suy ra vậy. Mô hình writer+readers đồng thời cần backend support và thiết kế riêng.
+**"ROX allows many readers while one writer still mounts the same volume on another node."** Do not assume this. Concurrent writer+readers models require explicit backend support and dedicated designs.
 
-**"Có thể đổi disk RWO thành RWX bằng sửa field YAML."** Sai. Backend/CSI phải hỗ trợ shared RWX; có thể cần migration.
+**"You can convert an RWO disk to RWX by editing a YAML field."** False. The backend/CSI must support shared RWX; migration is typically required.
 
-**"`volumeMounts.readOnly: true` biến PVC RWO thành ROX."** Sai. Nó làm **mount của container** read-only, không nâng khả năng multi-node.
+**"`volumeMounts.readOnly: true` turns an RWO PVC into ROX."** False. It only makes that **container's mount** read-only, without granting multi-node capabilities.
 
-**"RWOP stable từ Kubernetes v1.29 nghĩa là mọi CSI class dùng được."** Sai. Driver/provisioner/sidecars/storage capabilities vẫn phải hỗ trợ.
+**"RWOP stable since Kubernetes v1.29 means every CSI class supports it."** False. The driver, provisioner, sidecars, and storage capabilities must still support it.
 
-**"RWOP bảo đảm database không bao giờ split brain."** Sai. Fencing/leader election/replication và recovery vẫn quan trọng.
+**"RWOP guarantees a database can never split-brain."** False. Fencing, leader election, replication, and recovery remain essential.
 
-**"PV có cả RWO và RWX nghĩa là được dùng đồng thời theo cả hai mode."** Sai. Modes được quảng bá là khả năng, không phải tổ hợp mount đồng thời.
+**"A PV listing both RWO and RWX means both modes can be used simultaneously."** False. Advertised modes are capabilities, not concurrent multi-mode mounting combinations.
 
-**"PVC Bound nghĩa là Pod chắc chắn chạy."** Sai. Scheduler, topology, attach/mount, permissions, image và app readiness còn có thể lỗi.
+**"PVC Bound means the Pod will definitely run."** False. Scheduling, topology, attach/mount, permissions, images, and app readiness can still fail.
 
-**"Có StorageClass nghĩa là đủ bốn modes."** Sai. CSI/provisioner/backend có khả năng cụ thể.
+**"Having a StorageClass means all four modes are available."** False. Each CSI/provisioner/backend supports specific capabilities.
 
-**"PVC Pending thì cứ xóa tạo lại."** Sai. Trước hết xem Events, `WaitForFirstConsumer`, quota, CSI, topology.
+**"If a PVC is Pending, just delete and recreate it."** False. First inspect Events, `WaitForFirstConsumer`, quotas, CSI, and topology.
 
-**"Multi-Attach luôn nghĩa disk hỏng."** Sai. Thường là giới hạn attach một node hoặc lifecycle chưa detach an toàn.
+**"Multi-Attach always means the disk is broken."** False. It usually reflects single-node attach constraints or an incomplete safe detach.
 
-**"Xóa Pod bằng `--force` giúp hết Multi-Attach an toàn."** Sai. Có nguy cơ hai writer; cần fencing/runbook.
+**"Deleting a Pod with `--force` safely resolves Multi-Attach."** False. It risks dual writers; follow fencing/runbooks instead.
 
-**"`ReadOnlyMany` tự mã hóa dữ liệu."** Sai. Read-only không liên quan trực tiếp encryption.
+**"`ReadOnlyMany` automatically encrypts data."** False. Read-only access is unrelated to encryption.
 
-**"Shared RWX luôn nhanh hơn object storage."** Sai. Phụ thuộc I/O, concurrency, cache, network, cost và latency.
+**"Shared RWX is always faster than object storage."** False. It depends on I/O patterns, concurrency, caching, networking, cost, and latency.
 
-**"StatefulSet giữ PVC là đã backup."** Sai. Retention không chứng minh backup consistency/restore.
+**"StatefulSet keeping PVCs counts as a backup."** False. Retention does not verify backup consistency or restorability.
 
-**"`allowVolumeExpansion` cho phép đổi accessMode."** Sai. Expansion chỉ liên quan dung lượng.
+**"`allowVolumeExpansion` lets you change `accessModes`."** False. Expansion only applies to storage capacity.
 
-**"RWX đảm bảo ghi đồng thời không mất dữ liệu."** Sai. App cần locking/idempotency/consistency.
+**"RWX guarantees concurrent writes will never lose data."** False. Apps still need locking, idempotency, and consistency handling.
 
-**"Có PVC trong Pod nghĩa mọi ghi container đều bền."** Sai. Dữ liệu phải ghi vào mountPath liên kết PVC.
+**"Having a PVC in a Pod means all container writes are persistent."** False. Data must be written under the `mountPath` backed by the PVC.
 
-**"RWOP sẽ không bao giờ có Pod Pending lúc rollout."** Sai. Pod mới có thể chờ Pod cũ release PVC vì độc quyền.
+**"RWOP will never have a Pending Pod during rollouts."** False. A new Pod may wait for the old Pod to release the PVC due to exclusivity.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-### Bài tập 1 — RWO là một node hay một Pod?
+### Exercise 1 — Is RWO one node or one Pod?
 
-PVC `logs-data` có `accessModes: [ReadWriteOnce]`. Pod A và Pod B đều chạy ở Node X, cùng mount PVC này. Kubernetes API có nhất thiết chặn Pod B vì Pod A đã dùng không?
+PVC `logs-data` has `accessModes: [ReadWriteOnce]`. Both Pod A and Pod B run on Node X and mount this PVC. Does the Kubernetes API automatically block Pod B because Pod A already uses it?
 
-**Gợi ý đáp án:** Không. RWO nói về giới hạn **node** read-write, không đảm bảo chỉ một Pod. Driver/backend có thể có hạn chế riêng; nếu cả hai cùng mount, ứng dụng phải tự quản lý concurrency.
+**Answer hint:** No. RWO describes a **node-level** read-write limit, not single-Pod exclusivity. Drivers/backends may impose their own limits; if both mount it, the application must handle concurrency.
 
-### Bài tập 2 — RWO khác node
+### Exercise 2 — RWO across different nodes
 
-Pod A ở Node A đang mount PVC RWO từ disk chỉ cho attach một node. Pod B ở Node B cũng dùng PVC ấy. Sự cố nào có thể xuất hiện?
+Pod A on Node A mounts an RWO PVC backed by a single-attach disk. Pod B on Node B also requests the same PVC. What failure can appear?
 
-**Gợi ý đáp án:** Pod B có thể Pending/ContainerCreating do `Multi-Attach` hoặc `FailedAttachVolume`; volume đang attach Node A. Không force detach khi chưa xác minh writer cũ dừng an toàn.
+**Answer hint:** Pod B may remain Pending/ContainerCreating with `Multi-Attach` or `FailedAttachVolume` because the volume is attached to Node A. Do not force-detach until confirming the old writer has safely stopped.
 
-### Bài tập 3 — RWOP khác RWO
+### Exercise 3 — RWOP vs. RWO
 
-Hai Pod muốn dùng cùng PVC trên **chính một node**. Mode nào được thiết kế để ngăn Pod thứ hai?
+Two Pods want to use the same PVC on the **very same node**. Which mode is designed to block the second Pod?
 
-**Gợi ý đáp án:** `ReadWriteOncePod` trên CSI driver/cluster hỗ trợ. RWO không đảm bảo độc quyền theo Pod.
+**Answer hint:** `ReadWriteOncePod` on a supporting CSI driver/cluster. RWO does not enforce Pod exclusivity.
 
-### Bài tập 4 — Read-only có vượt RWOP không?
+### Exercise 4 — Does read-only bypass RWOP?
 
-Pod A mount PVC RWOP read-write. Pod B có `volumeMounts.readOnly: true`, cũng tham chiếu PVC đó. Pod B được phép chạy đồng thời không?
+Pod A mounts an RWOP PVC read-write. Pod B sets `volumeMounts.readOnly: true` referencing the same PVC. Can Pod B run simultaneously?
 
-**Gợi ý đáp án:** Không theo mục tiêu RWOP. `readOnly` không bỏ giới hạn **một Pod** sử dụng cùng PVC.
+**Answer hint:** No, per RWOP design. `readOnly` does not lift the **single-Pod** restriction on that PVC.
 
-### Bài tập 5 — ROX dùng cho model files
+### Exercise 5 — ROX for model files
 
-Ba Pod inference trên ba node cần đọc cùng một mô hình ML và không cập nhật file. Mode nào nên xem xét?
+Three inference Pods across three nodes need to read the same ML model without updating files. Which mode should be considered?
 
-**Gợi ý đáp án:** `ReadOnlyMany` nếu backend/CSI hỗ trợ; với dữ liệu phân phối qua image hoặc object store cũng có thể có phương án phù hợp. Readers nên mount read-only.
+**Answer hint:** `ReadOnlyMany` if supported by backend/CSI; distributing via container images or object storage can also be viable options. Readers should mount read-only.
 
-### Bài tập 6 — ROX có một writer ẩn?
+### Exercise 6 — Does ROX have a hidden writer?
 
-Bạn có PVC ROX và muốn một Pod cập nhật file trong khi hai Pod khác tiếp tục mount ROX cùng volume ở node khác. Kubernetes có tự hỗ trợ mô hình “một writer, nhiều reader” chỉ nhờ ROX không?
+You have an ROX PVC and want one Pod to update files while two other Pods continue mounting ROX on other nodes. Does Kubernetes automatically support "one writer, many readers" purely via ROX?
 
-**Gợi ý đáp án:** Không. ROX mô tả nhiều node mount read-only; workflow publish/snapshot hoặc backend cụ thể phải xử lý cập nhật. Không tự tổ hợp access modes để suy ra concurrent writer.
+**Answer hint:** No. ROX describes multi-node read-only mounts; a separate publish/snapshot workflow or specific backend feature must handle updates. Do not combine access modes to infer a concurrent writer.
 
-### Bài tập 7 — RWX và shared upload
+### Exercise 7 — RWX and shared uploads
 
-Ba frontend trên ba node cần tạo file upload trong cùng thư mục. Access mode nào phù hợp về **khả năng mount**?
+Three frontends across three nodes need to write uploaded files into the same directory. Which access mode fits the **mounting requirement**?
 
-**Gợi ý đáp án:** RWX trên shared filesystem có hỗ trợ. Cần xử lý unique file names, locking, consistency và throughput; có thể cân nhắc object storage.
+**Answer hint:** RWX on a supported shared filesystem. You must handle unique filenames, locking, consistency, and throughput; consider object storage as well.
 
-### Bài tập 8 — RWX và hai PostgreSQL writers
+### Exercise 8 — RWX and two PostgreSQL writers
 
-Hai PostgreSQL instance cùng mở một data directory trên PVC RWX. RWX có đảm bảo transaction isolation và replication không?
+Two PostgreSQL instances open the same data directory on an RWX PVC. Does RWX guarantee transaction isolation and replication?
 
-**Gợi ý đáp án:** Không. Hai process có thể xung đột/corruption. Dùng mỗi database member một data volume và replication/operator đúng thiết kế.
+**Answer hint:** No. Two processes can conflict and corrupt data. Give each database member its own data volume with proper replication/operators.
 
-### Bài tập 9 — Đọc PVC Pending
+### Exercise 9 — Interpreting a Pending PVC
 
-PVC yêu cầu RWX nhưng default StorageClass chỉ provision disk RWO. Bạn nên làm gì?
+A PVC requests RWX, but the default StorageClass only provisions RWO disks. What should you do?
 
-**Gợi ý đáp án:** Xác minh StorageClass/CSI có loại shared filesystem RWX nào được phê duyệt; thay thiết kế hoặc chọn backend hỗ trợ. Không sửa nhãn PV hoặc làm giả RWX.
+**Answer hint:** Identify an approved RWX shared filesystem StorageClass/CSI, redesign the architecture, or pick a supported backend. Never fake PV labels or pretend RWO is RWX.
 
-### Bài tập 10 — Default StorageClass
+### Exercise 10 — Default StorageClass
 
-Manifest PVC bỏ `storageClassName`. Có thể chắc nó không dùng StorageClass nào không?
+A PVC manifest omits `storageClassName`. Can you be sure it uses no StorageClass?
 
-**Gợi ý đáp án:** Không. Nó có thể dùng default StorageClass tùy cluster. `storageClassName: ""` khác với bỏ trường và thường dùng để yêu cầu không có class trong kịch bản bind PV tĩnh.
+**Answer hint:** No. It may receive the cluster's default StorageClass. `storageClassName: ""` differs from omitting the field and is typically used to request no class in static PV binding scenarios.
 
-### Bài tập 11 — `WaitForFirstConsumer`
+### Exercise 11 — `WaitForFirstConsumer`
 
-PVC của StorageClass `WaitForFirstConsumer` đang Pending trước khi tạo Pod. Điều đó luôn là lỗi?
+A PVC using a `WaitForFirstConsumer` StorageClass stays Pending before any Pod is created. Is that always an error?
 
-**Gợi ý đáp án:** Không. Provision/binding có thể được hoãn cho tới khi có Pod để xét topology. Tạo consumer hợp lệ và xem Events/scheduler trước khi kết luận lỗi.
+**Answer hint:** No. Provisioning/binding can be deferred until a Pod exists to evaluate topology. Create a valid consumer and check Events/scheduler before assuming failure.
 
-### Bài tập 12 — Zone mismatch
+### Exercise 12 — Zone mismatch
 
-PV Bound có node affinity chỉ cho zone-a; Pod bắt buộc schedule ở zone-b. CPU zone-b vẫn còn dư. Vì sao Pod Pending?
+A Bound PV has node affinity restricted to zone-a; the Pod must schedule in zone-b. Zone-b has plenty of CPU. Why is the Pod Pending?
 
-**Gợi ý đáp án:** Storage topology không phù hợp node constraints. Cần chọn node hợp lệ hoặc migration/replication dữ liệu; không sửa zone labels giả.
+**Answer hint:** Storage topology does not match node constraints. Choose an eligible node or migrate/replicate data; never fake zone labels.
 
-### Bài tập 13 — PVC Bound nhưng FailedMount
+### Exercise 13 — PVC Bound but FailedMount
 
-PVC đã Bound, Pod có nodeName, Events báo `FailedMount` và backend NFS không reachable. Có nên đổi RWO thành RWX ngay không?
+A PVC is Bound, the Pod has a `nodeName`, and Events report `FailedMount` because the NFS backend is unreachable. Should you immediately switch RWO to RWX?
 
-**Gợi ý đáp án:** Không. Đây có thể là route/firewall/server/mount target/permissions. Kiểm tra CSI/node logs và network/storage backend, không suy mode sai chỉ từ FailedMount.
+**Answer hint:** No. This points to routing, firewall, server, mount target, or permissions. Inspect CSI/node logs and network/storage backend rather than guessing mode changes from `FailedMount`.
 
-### Bài tập 14 — `readOnly: true`
+### Exercise 14 — `readOnly: true`
 
-PVC RWO được Pod mount với `volumeMounts.readOnly: true`. Có thể mount cùng PVC read-write trên node khác nhờ field này không?
+An RWO PVC is mounted by a Pod with `volumeMounts.readOnly: true`. Does this field allow mounting the same PVC read-write on another node?
 
-**Gợi ý đáp án:** Không. readOnly giới hạn mount của container, không chuyển access mode RWO thành ROX/RWX nhiều node.
+**Answer hint:** No. `readOnly` restricts the container mount only and does not convert RWO into multi-node ROX/RWX.
 
-### Bài tập 15 — VolumeMode
+### Exercise 15 — VolumeMode
 
-PVC khai báo `volumeMode: Block` nhưng Pod dùng `volumeMounts` như filesystem. Điều gì cần xem?
+A PVC declares `volumeMode: Block`, while the Pod uses `volumeMounts` like a filesystem. What must be checked?
 
-**Gợi ý đáp án:** Raw block volume dùng cấu trúc mapping riêng như `volumeDevices`, không giống filesystem mount. Cần hiểu driver, format/mount, dữ liệu và quyền; không thử trực tiếp trên disk có dữ liệu thật.
+**Answer hint:** Raw block volumes use a separate mapping field (`volumeDevices`), not filesystem mounts. Understand the driver, formatting/mounting, data, and permissions; never test directly on disks holding real data.
 
-### Bài tập 16 — RWOP khi rolling update
+### Exercise 16 — RWOP during rolling updates
 
-Deployment một replica dùng PVC RWOP. Với RollingUpdate, controller tạo Pod mới khi Pod cũ còn chạy. Pod mới có thể Pending không?
+A single-replica Deployment uses an RWOP PVC. Under `RollingUpdate`, the controller creates a new Pod while the old Pod is still running. Can the new Pod stay Pending?
 
-**Gợi ý đáp án:** Có. RWOP không cho Pod mới dùng cùng PVC trước khi Pod cũ release. Cần chiến lược update/lifecycle phù hợp như stop-then-start có kiểm soát và đảm bảo data flush.
+**Answer hint:** Yes. RWOP prevents the new Pod from using the same PVC before the old Pod releases it. Design an appropriate update/lifecycle strategy such as controlled stop-then-start with proper data flushing.
 
-### Bài tập 17 — StatefulSet có ba PVC RWOP
+### Exercise 17 — StatefulSet with three RWOP PVCs
 
-StatefulSet ba ordinal dùng `volumeClaimTemplates` RWOP. Ba Pod có được Running đồng thời không?
+A three-ordinal StatefulSet uses `volumeClaimTemplates` with RWOP. Can all three Pods run simultaneously?
 
-**Gợi ý đáp án:** Có thể, vì mỗi Pod dùng **PVC riêng**. RWOP giới hạn mỗi PVC một Pod, không giới hạn cả cluster chỉ có một Pod.
+**Answer hint:** Yes, if supported, because each Pod uses its **own PVC**. RWOP limits each PVC to one Pod, not the entire cluster to one Pod.
 
-### Bài tập 18 — PVC retention khác reclaim
+### Exercise 18 — PVC retention vs. reclaim
 
-StatefulSet bị scale down và chính sách PVC retention giữ PVC. `PV.reclaimPolicy: Delete` có lập tức xóa backend disk không?
+A StatefulSet scales down and its PVC retention policy keeps the PVCs. Does `PV.reclaimPolicy: Delete` immediately delete the backend disk?
 
-**Gợi ý đáp án:** Không chỉ vì scale down nếu PVC vẫn còn. Reclaim policy được xét khi PVC bị xóa/PV Released theo lifecycle. Hai chính sách khác lớp, không thay backup.
+**Answer hint:** Not solely from scaling down while the PVC still exists. Reclaim policy triggers when the PVC is deleted and the PV is Released per lifecycle. The two policies operate at different layers and do not replace backups.
 
-### Bài tập 19 — Delete và Retain
+### Exercise 19 — Delete and Retain
 
-Bạn xóa một PVC lab với PV reclaim `Delete`. Điều gì có thể xảy ra với dữ liệu?
+You delete a lab PVC backed by a PV with reclaim `Delete`. What can happen to the data?
 
-**Gợi ý đáp án:** Controller/provisioner có thể xóa backend volume và dữ liệu. Với `Retain` có thể giữ volume nhưng vẫn cần quản trị, bảo mật và chi phí. Không xóa PVC production thiếu backup/approval.
+**Answer hint:** The controller/provisioner may delete the backend volume and data. With `Retain`, the volume can be kept, though governance, security, and costs still apply. Never delete production PVCs without backups and approval.
 
-### Bài tập 20 — Backup
+### Exercise 20 — Backups
 
-Một database dùng RWOP, PVC không bị xóa khi Pod restart. Có thể coi là đủ cho backup/DR không?
+A database uses RWOP, and its PVC is preserved across Pod restarts. Is that enough for backup/DR?
 
-**Gợi ý đáp án:** Không. RWOP chỉ kiểm soát mounting; cần backup/PITR/snapshot nhất quán, restore tests, key management và RPO/RTO.
+**Answer hint:** No. RWOP only controls mounting; you still need consistent backups/PITR/snapshots, restore tests, key management, and RPO/RTO targets.
 
-### Bài tập 21 — RWX permissions
+### Exercise 21 — RWX permissions
 
-Hai Pod RWX trên hai node nhìn cùng file, nhưng Pod B nhận `Permission denied`. Có cần cấp quyền `777` cho toàn share?
+Two RWX Pods on two nodes see the same files, yet Pod B gets `Permission denied`. Should you apply `777` permissions across the entire share?
 
-**Gợi ý đáp án:** Không. Kiểm tra UID/GID, `fsGroup`, ACL, NFS `root_squash`, CSI mount options và ownership; dùng least privilege theo runbook.
+**Answer hint:** No. Check UID/GID, `fsGroup`, ACLs, NFS `root_squash`, CSI mount options, and ownership; follow least privilege per runbook.
 
-### Bài tập 22 — Node unreachable và force-detach
+### Exercise 22 — Unreachable node and force-detach
 
-Pod database cũ trên node unreachable vẫn có thể đang ghi disk, Pod mới bị Multi-Attach. Có nên force-detach volume và khởi động Pod mới để giảm downtime ngay?
+An old database Pod on an unreachable node might still be writing to disk while the new Pod hits Multi-Attach. Should you force-detach the volume and start the new Pod immediately to reduce downtime?
 
-**Gợi ý đáp án:** Không khi chưa xác nhận **fencing**/writer cũ dừng. Cần quy trình recovery backend/application, tránh hai writer và data corruption.
+**Answer hint:** No, not without confirming **fencing**/that the old writer has stopped. Follow backend/application recovery procedures to prevent dual writers and data corruption.
 
-### Bài tập 23 — PV có nhiều modes
+### Exercise 23 — PV supporting multiple modes
 
-PV hiển thị hỗ trợ cả RWO và ROX. Có thể mặc định một Node A mount RW trong khi Node B mount RO cùng lúc không?
+A PV displays support for both RWO and ROX. Can you assume Node A can mount RW while Node B mounts RO at the same time?
 
-**Gợi ý đáp án:** Không. Modes là khả năng, không đồng nghĩa được dùng đồng thời theo từng mode; kiểm tra semantics driver/backend và mô hình cấp phát.
+**Answer hint:** No. Listed modes are capabilities, not simultaneous multi-mode access; check driver/backend semantics and provisioning models.
 
-### Bài tập 24 — HPA tăng nhưng PVC không đổi
+### Exercise 24 — HPA scales up while PVC stays unchanged
 
-Deployment có một PVC RWO, HPA tăng 1 lên 10 Pods. Tại sao scale replicas chưa chắc tăng throughput?
+A Deployment shares one RWO PVC, and HPA scales from 1 to 10 Pods. Why won't scaling replicas necessarily increase throughput?
 
-**Gợi ý đáp án:** Pod mới có thể Pending do attach/topology hoặc cùng node cùng ghi gây contention/corruption; storage không scale cùng CPU. Cần tách state, thêm backend storage/replication đúng.
+**Answer hint:** New Pods may stay Pending due to attach/topology limits, or co-located Pods on the same node may cause write contention/corruption; storage does not scale automatically with CPU. Separate state or use proper storage/replication backends.
 
-### Bài tập 25 — RWX có thể dùng khi không có CSI?
+### Exercise 25 — Can RWX work without CSI?
 
-Bạn nghe “Kubernetes hỗ trợ RWX” và muốn tạo PVC RWX trên mọi cluster. Điều gì quyết định kết quả?
+You hear "Kubernetes supports RWX" and want to create an RWX PVC on any cluster. What determines whether it works?
 
-**Gợi ý đáp án:** Storage driver/provisioner và backend cụ thể hỗ trợ RWX hay không. Kubernetes định nghĩa access mode API nhưng không tự cung cấp shared filesystem.
+**Answer hint:** Whether the specific storage driver/provisioner and backend support RWX. Kubernetes defines the access mode API, but does not provide a shared filesystem itself.
 
-### Bài tập 26 — Data ở sai đường dẫn
+### Exercise 26 — Data written to the wrong path
 
-Ứng dụng có PVC mount tại `/data` nhưng ghi file vào `/tmp/report.csv` trong container. Pod bị xóa và file mất. Có phải PVC bị hỏng?
+An application mounts a PVC at `/data` but writes files to `/tmp/report.csv` inside the container. The Pod is deleted and the file vanishes. Is the PVC broken?
 
-**Gợi ý đáp án:** Không nhất thiết. File ở `/tmp` không thuộc mountPath PVC có thể là container filesystem/ephemeral storage. Phải xem app paths và volume mounts.
+**Answer hint:** Not necessarily. `/tmp` outside the PVC `mountPath` is container filesystem/ephemeral storage. Check application paths and volume mounts.
 
-### Bài tập 27 — RWOP có đủ cho singleton database?
+### Exercise 27 — Is RWOP enough for a singleton database?
 
-DB singleton dùng RWOP, volume chỉ được một Pod mount. Có thể bỏ hoàn toàn leader election/fencing, graceful shutdown và recovery không?
+A singleton DB uses RWOP so only one Pod mounts the volume. Can you completely omit leader election/fencing, graceful shutdown, and recovery?
 
-**Gợi ý đáp án:** Không. RWOP giảm rủi ro concurrent mounting nhưng application recovery, fencing/node failure, consistency và backup vẫn phải được thiết kế.
+**Answer hint:** No. RWOP reduces concurrent mounting risk, but application recovery, node-failure fencing, consistency, and backups remain essential.
 
-### Bài tập 28 — ROX, RBAC và quyền đọc
+### Exercise 28 — ROX, RBAC, and read access
 
-Dataset chứa bí mật được mount ROX cho nhiều Pod. Có phải read-only nghĩa mọi Pod không thể lấy cắp dữ liệu?
+A dataset containing secrets is mounted ROX across multiple Pods. Does read-only mean no Pod can exfiltrate the data?
 
-**Gợi ý đáp án:** Không. Read-only cấm ghi theo mount nhưng vẫn cho đọc. Phải kiểm soát ai được tạo Pod tham chiếu PVC, encryption, permissions và audit.
+**Answer hint:** No. Read-only blocks writes through the mount, yet still allows reads. Control who can create Pods referencing the PVC, enforce encryption, permissions, and auditing.
 
-### Bài tập 29 — Khi nào không nên dùng PVC?
+### Exercise 29 — When shouldn't a PVC be used?
 
-Một stateless API chỉ cần cache có thể tái tạo, mọi state nằm ở managed database. Có cần PVC RWX để có thể chạy ba replicas không?
+A stateless API only needs a regenerable cache, while all state lives in a managed database. Does it need an RWX PVC just to run three replicas?
 
-**Gợi ý đáp án:** Không. Dùng ephemeral storage như `emptyDir` phù hợp nếu cache mất không sao, hoặc bỏ local persistence; giữ storage bền vững ở service chuyên dụng.
+**Answer hint:** No. Use ephemeral storage like `emptyDir` if cache loss is acceptable, or drop local persistence; keep durable state in the dedicated service.
 
-### Bài tập 30 — Lựa chọn tổng hợp
+### Exercise 30 — Combined design choice
 
-Bạn thiết kế một hệ thống gồm: database cluster ba member, API frontend năm replicas, model dataset chỉ đọc trên nhiều node và batch worker xuất file cho nhiều consumers. Chọn mô hình storage?
+You are designing a system with: a 3-member database cluster, a 5-replica API frontend, a read-only ML model dataset across many nodes, and batch workers outputting files for multiple consumers. Which storage model fits each?
 
-**Gợi ý đáp án:** Database mỗi member PVC RWO/RWOP riêng + replication; frontend stateless hoặc object store; model dataset ROX/snapshot hoặc image/object store; batch output có thể dùng RWX nếu POSIX shared filesystem cần thiết, hoặc object storage với idempotency. Mọi lựa chọn cần xác minh driver, topology, consistency và backup.
+**Answer hint:** Database: separate RWO/RWOP PVC per member + replication; frontend: stateless or object store; model dataset: ROX/snapshot or container image/object store; batch output: RWX if a POSIX shared filesystem is required, or object storage with idempotency. Verify drivers, topology, consistency, and backups for every choice.
 
-## 17. Checklist vận hành và tổng kết
+## 17. Operational checklist and summary
 
-### 17.1. Trước khi chọn access mode
+### 17.1. Before choosing an access mode
 
-- [ ] Xác định dữ liệu **thật sự cần bền qua Pod restart** hay không.
-- [ ] Xác định **số Pod** và **số node** cần mount **đồng thời**.
-- [ ] Biết workload cần chỉ đọc, ghi độc quyền, hay nhiều writers.
-- [ ] Phân biệt **một node** của RWO với **một Pod** của RWOP.
-- [ ] Không dùng RWX để thay database replication hoặc locking.
-- [ ] Kiểm tra StorageClass/CSI/backend hỗ trợ mode thực tế.
-- [ ] Kiểm tra `volumeMode: Filesystem/Block` và mount schema tương ứng.
-- [ ] Đánh giá node/zone topology, capacity, quota, snapshot và encryption.
-- [ ] Có backup/restore plan, không coi PVC retention là backup.
-- [ ] Có owner/approval cho StorageClass và PVC/volume data.
+- [ ] Determine whether data **actually needs to survive Pod restarts**.
+- [ ] Determine how many **Pods** and **nodes** need to mount **concurrently**.
+- [ ] Know whether the workload needs read-only, exclusive write, or multi-writer access.
+- [ ] Distinguish RWO's **one node** from RWOP's **one Pod**.
+- [ ] Never use RWX to replace database replication or locking.
+- [ ] Verify the StorageClass/CSI/backend supports the actual mode.
+- [ ] Verify `volumeMode: Filesystem/Block` and its corresponding mount schema.
+- [ ] Evaluate node/zone topology, capacity, quotas, snapshots, and encryption.
+- [ ] Establish a backup/restore plan; do not treat PVC retention as a backup.
+- [ ] Confirm owner/approval for the StorageClass and PVC/volume data.
 
-### 17.2. Trước khi khai báo PVC trong manifest
+### 17.2. Before declaring a PVC in a manifest
 
-- [ ] `spec.accessModes` đúng nhu cầu, không chỉ “mode mạnh nhất”.
-- [ ] `resources.requests.storage` phù hợp thực tế và quota.
-- [ ] `storageClassName` đúng class được phép; hiểu default và chuỗi rỗng.
-- [ ] `volumeMode` tương ứng với filesystem hoặc block device.
-- [ ] Pod tham chiếu **PVC cùng namespace** và mount đúng đường dẫn.
-- [ ] `volumeMounts.readOnly` được đặt khi container chỉ cần đọc.
-- [ ] Quyền file UID/GID/`fsGroup`/ACL phù hợp CSI/backend.
-- [ ] Với StatefulSet, mỗi ordinal dùng PVC của nó; không vô tình share data directory.
-- [ ] Với Deployment singleton + RWOP, có kế hoạch RollingUpdate/`Recreate`/graceful shutdown.
-- [ ] Không commit secret/storage credentials trong manifest.
+- [ ] `spec.accessModes` matches actual needs, not just the "broadest mode."
+- [ ] `resources.requests.storage` matches realistic usage and quotas.
+- [ ] `storageClassName` selects an approved class; understand defaults vs. empty string.
+- [ ] `volumeMode` matches filesystem or block device usage.
+- [ ] Pod references a **PVC in the same namespace** and mounts at the right path.
+- [ ] `volumeMounts.readOnly` is set when containers only need read access.
+- [ ] File permissions UID/GID/`fsGroup`/ACLs match CSI/backend capabilities.
+- [ ] For StatefulSets, each ordinal uses its own PVC; never accidentally share a data directory.
+- [ ] For singleton Deployment + RWOP, plan RollingUpdate/`Recreate`/graceful shutdown.
+- [ ] Never commit Secrets or storage credentials inside manifests.
 
-### 17.3. Khi Pod Pending hoặc FailedMount
+### 17.3. When a Pod is Pending or FailedMount
 
-- [ ] Xem `kubectl describe pvc` và Events, xác định Bound/Pending.
-- [ ] Xem `kubectl describe pod` để tách FailedScheduling/FailedAttach/FailedMount.
-- [ ] Xem `spec.nodeName`, PV nodeAffinity và StorageClass binding mode.
-- [ ] Xem accessModes PVC/PV và driver capability.
-- [ ] Kiểm tra Pod cũ/node cũ đang sử dụng volume trước khi điều tra Multi-Attach.
-- [ ] Với RWOP, kiểm tra Pod khác đang giữ PVC; không ép contender chạy song song.
-- [ ] Với RWX, kiểm tra network share, mount target, permissions và backend health.
-- [ ] Không xóa PV/PVC, VolumeAttachment hoặc force-detach khi chưa có runbook/approval.
-- [ ] Nếu Pod Running nhưng app lỗi, xem mountPath, file permissions, disk full và app logs.
-- [ ] Sau sửa, xác nhận ứng dụng **thật sự đọc/ghi đúng dữ liệu** chứ không chỉ PVC Bound.
+- [ ] Run `kubectl describe pvc` and read Events; check Bound vs. Pending.
+- [ ] Run `kubectl describe pod` to separate FailedScheduling, FailedAttach, and FailedMount.
+- [ ] Inspect `spec.nodeName`, PV `nodeAffinity`, and StorageClass binding mode.
+- [ ] Inspect PVC/PV `accessModes` and driver capabilities.
+- [ ] Check old Pods/nodes using the volume when investigating Multi-Attach.
+- [ ] For RWOP, check if another Pod holds the PVC; do not force contender to run concurrently.
+- [ ] For RWX, check network share, mount target, permissions, and backend health.
+- [ ] Never delete PVs/PVCs, `VolumeAttachment`, or force-detach without a runbook and approval.
+- [ ] If the Pod is Running but the app errors, inspect `mountPath`, file permissions, disk usage, and app logs.
+- [ ] After fixing, verify the app **can actually read/write the right data**, not just that the PVC is Bound.
 
-### 17.4. Khi scale hoặc cập nhật workload
+### 17.4. When scaling or updating a workload
 
-- [ ] Tính xem replicas mới có dùng **chung PVC** hay có PVC riêng.
-- [ ] Đánh giá Pod placement across nodes/zones, volume attach limits và latency.
-- [ ] Với RWO, không dựa vào giả định “một Pod” để tránh writer concurrency.
-- [ ] Với RWOP, không cho Pod mới mount trước khi owner cũ release an toàn.
-- [ ] Với RWX, tải ghi đồng thời có cần locks/idempotency không.
-- [ ] Với ROX, quy trình phát hành version dữ liệu và cache invalidation ra sao.
-- [ ] Theo dõi PVC/PV, CSI metrics, backend IOPS/capacity và application latency.
-- [ ] Có migration/rollback/backup trước khi đổi kiến trúc storage.
-- [ ] Không chỉnh PV accessModes bằng tay để “sửa backend” khi driver không hỗ trợ.
+- [ ] Determine whether new replicas share **one PVC** or get separate PVCs.
+- [ ] Evaluate Pod placement across nodes/zones, volume attach limits, and latency.
+- [ ] With RWO, never rely on assuming "one Pod" to prevent writer concurrency.
+- [ ] With RWOP, never let a new Pod mount before the old owner safely releases it.
+- [ ] With RWX, evaluate whether concurrent writes need locks or idempotency.
+- [ ] With ROX, define dataset version release and cache invalidation workflows.
+- [ ] Monitor PVCs/PVs, CSI metrics, backend IOPS/capacity, and application latency.
+- [ ] Have migration/rollback/backup plans before changing storage architecture.
+- [ ] Never manually edit PV `accessModes` to "fix the backend" when the driver lacks support.
 
-### 17.5. Bảng ghi nhớ cuối
+### 17.5. Final quick-reference table
 
-| Câu hỏi | Trả lời ngắn |
+| Question | Short answer |
 | --- | --- |
-| **RWO là mấy Pod?** | Có thể **nhiều Pod cùng một node**; không độc quyền Pod |
-| **ROX là gì?** | **Nhiều node đọc**, không cho phép writer theo mode read-only |
-| **RWX là gì?** | **Nhiều node đọc/ghi**, nhưng app tự xử lý concurrency |
-| **RWOP là gì?** | **Một Pod sử dụng PVC** trên cluster khi CSI hỗ trợ |
-| **RWO + hai node cùng RW?** | Thường không, có thể gặp Multi-Attach |
-| **`readOnly: true` ở volumeMount?** | Chỉ làm mount container read-only; không đổi PVC access mode |
-| **PVC Bound = Pod Running?** | Không. Còn scheduling, attach, mount, permissions, runtime |
-| **StorageClass hỗ trợ mode nào?** | Phải kiểm tra CSI/provisioner/backend, không đoán từ tên |
-| **RWOP thay fencing/backup?** | Không. Chỉ kiểm soát Pod mounting |
-| **RWX thay database replication?** | Không. Shared filesystem khác replicated state |
-| **PVC giữ lại = backup?** | Không. Cần snapshot/backup nhất quán và restore tests |
+| **How many Pods can use RWO?** | Possibly **multiple Pods on the same node**; not Pod-exclusive |
+| **What is ROX?** | **Multiple nodes reading**, no writer under read-only mode |
+| **What is RWX?** | **Multiple nodes reading/writing**, but the app must handle concurrency |
+| **What is RWOP?** | **One Pod using the PVC** cluster-wide when CSI supports it |
+| **RWO + two nodes writing concurrently?** | Usually blocked; can hit Multi-Attach |
+| **`readOnly: true` on volumeMount?** | Makes only the container mount read-only; does not change PVC access mode |
+| **PVC Bound = Pod Running?** | No. Scheduling, attach, mount, permissions, and runtime still remain |
+| **Which modes does a StorageClass support?** | Must check CSI/provisioner/backend; never guess from name |
+| **Does RWOP replace fencing/backups?** | No. It only controls Pod mounting |
+| **Does RWX replace database replication?** | No. Shared filesystems differ from replicated state |
+| **Keeping a PVC = backup?** | No. Consistent snapshots/backups and restore tests are still needed |
 
-**Kết luận:** Access mode của PV/PVC mô tả **cách Kubernetes yêu cầu và tổ chức sử dụng volume**, chứ không trực tiếp quyết định toàn bộ khả năng bền vững, nhất quán và bảo mật dữ liệu. **RWO là một node**, **ROX cho nhiều node đọc**, **RWX cho nhiều node đọc/ghi**, còn **RWOP là một Pod dùng volume** khi CSI hỗ trợ. Đặc biệt, **RWO không bảo đảm một Pod duy nhất**, và **RWX không tự xử lý hai writers**.
+**Conclusion:** PV/PVC access modes describe **how Kubernetes requests and arranges volume usage**, rather than directly determining overall durability, consistency, and data security. **RWO is per node**, **ROX allows multi-node reads**, **RWX allows multi-node reads/writes**, and **RWOP restricts a volume to one Pod** when supported by CSI. Specifically, **RWO does not guarantee a single Pod**, and **RWX does not automatically coordinate two writers**.
 
-Trong vận hành Kubernetes, hãy chọn mode từ **nhu cầu dữ liệu thật**, đối chiếu **StorageClass/CSI/backend**, kiểm tra **PVC/PV binding, scheduling, topology, attach/mount và permissions**, đồng thời quản lý **backup/retention/reclaim**, fencing và ứng dụng. Khi triển khai, rolling update, autoscaling hoặc khắc phục sự cố workload có trạng thái, hiểu đúng bốn access modes giúp bạn giữ trạng thái mong muốn của cluster mà vẫn tránh mount nhầm volume, dữ liệu hỏng và xóa nhầm tài nguyên lưu trữ.
-
-
-
-
-
-
-
+In Kubernetes operations, pick modes from **actual data requirements**, verify against **StorageClass/CSI/backend**, check **PVC/PV binding, scheduling, topology, attach/mount, and permissions**, and manage **backups/retention/reclaim**, fencing, and application semantics. During deployments, rolling updates, autoscaling, or troubleshooting stateful workloads, understanding these four access modes helps preserve the cluster's desired state while avoiding mis-mounted volumes, data corruption, and accidental storage deletion.

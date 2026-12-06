@@ -1,34 +1,34 @@
-# Bookmark và duy trì quan hệ nhân quả giữa các phiên khi cần
+# Bookmarks and Maintaining Causal Consistency Across Sessions When Needed
 
-## 1. Vấn đề: ghi ở phiên A, đọc ở phiên B nhưng chưa thấy dữ liệu
+## 1. The Problem: Writing in Session A, Reading in Session B, and Missing Data
 
-Giả sử Order Service xử lý một yêu cầu Java: thêm khách hàng `C-71` và quan hệ mua `BOOK-01` vào Neo4j. Sau khi ghi thành công, giao diện gọi endpoint khác để đọc lịch sử quan hệ của khách. Endpoint đọc có thể tạo **Neo4j Session mới** và được định tuyến tới một thành viên cluster chưa quan sát kịp kết quả ghi.
+Suppose the Order Service processes a Java request: add customer `C-71` and a purchase relationship to `BOOK-01` in Neo4j. After the write succeeds, the UI calls another endpoint to read the customer's relationship history. The read endpoint may open a **new Neo4j Session** and be routed to a cluster member that has not yet observed the write result.
 
 ~~~text
-T0  Session A, WRITE: MERGE Customer + PURCHASED, COMMIT thành công
-T1  Cluster leader đã ghi, một read replica vẫn đang theo sau
+T0  Session A, WRITE: MERGE Customer + PURCHASED, COMMIT succeeds
+T1  Cluster leader has written; one read replica is still catching up
 T2  Session B, READ: MATCH Customer -> PURCHASED
-T3  Nếu không có liên kết nhân quả: B có thể đọc phiên bản chưa theo kịp
-T4  Nếu B nhận bookmark từ A: B đợi trạng thái đủ mới trước khi thực hiện
+T3  Without causal chaining: B may read a lagging version
+T4  If B receives A's bookmark: B waits for sufficiently fresh state before executing
 ~~~
 
-**Bookmark** của Neo4j là một **token biểu diễn trạng thái giao dịch đã đạt được của database**. Khi truyền bookmark từ một công việc đã hoàn tất sang công việc phụ thuộc, driver/server sử dụng nó để bảo đảm transaction sau **không thực hiện trước khi trạng thái mà bookmark đại diện đã được thiết lập**. Đây là cơ chế **causal chaining/causal consistency** giữa các transactions hoặc sessions, không phải việc chuyển dữ liệu node/relationship trong token.
+A Neo4j **Bookmark** is a **token representing an achieved transaction state of the database**. When passing a bookmark from a completed unit of work to a dependent unit of work, the driver/server uses it to ensure the subsequent transaction **does not execute before the state represented by that bookmark has been established**. This is **causal chaining / causal consistency** across transactions or sessions, not passing node/relationship payloads inside the token.
 
-Bài học thuộc chương **Java và Neo4j** trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module khảo sát cách Java truy cập các mô hình lưu trữ NoSQL gồm MongoDB (document), Redis (key–value), Cassandra (wide-column) và Neo4j (graph), đánh giá driver, truy vấn, nhất quán, transaction, mở rộng và xử lý lỗi. Ở đây chúng ta tập trung vào **bookmark Neo4j trong Java Driver**, đặc biệt là chuyển phụ thuộc nhân quả giữa các phiên và các luồng request, rồi đặt nó vào kiến trúc nhiều kho một cách chính xác.
+This lesson belongs to the **Java and Neo4j** chapter in module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. The module surveys how Java accesses NoSQL storage models including MongoDB (document), Redis (key–value), Cassandra (wide-column), and Neo4j (graph), evaluating drivers, queries, consistency, transactions, scaling, and error handling. Here we focus on **Neo4j bookmarks in the Java Driver**, specifically propagating causal dependencies across sessions and request flows, and placing them accurately inside a multi-store architecture.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **causal consistency** và tình huống cần **read-your-writes** trên Neo4j cluster.
-2. Phân biệt **bookmark**, **transaction**, **cluster routing**, **entity version** và **idempotency key**.
-3. Dùng `Session.lastBookmarks()` và `SessionConfig.withBookmarks(...)` để nối session A → B.
-4. Dùng `BookmarkManager` khi nhiều sessions trong cùng một causal scope cần chia sẻ bookmarks.
-5. Hiểu cách `driver.executableQuery()` quản lý bookmarks và cách kết hợp với sessions.
-6. Thiết kế truyền bookmark giữa service/HTTP request có giới hạn về bảo mật, lifetime và database scope.
-7. Chẩn đoán timeout khi đợi bookmark, xử lý failover/unknown outcome và kiểm thử trong cluster.
+1. Explain **causal consistency** and scenarios requiring **read-your-writes** on a Neo4j cluster.
+2. Distinguish **bookmarks**, **transactions**, **cluster routing**, **entity versions**, and **idempotency keys**.
+3. Use `Session.lastBookmarks()` and `SessionConfig.withBookmarks(...)` to chain session A → B.
+4. Use `BookmarkManager` when multiple sessions within the same causal scope need to share bookmarks.
+5. Understand how `driver.executableQuery()` manages bookmarks and how to combine it with sessions.
+6. Design bookmark propagation across services/HTTP requests with security, lifetime, and database-scope bounds.
+7. Diagnose timeouts while waiting for bookmarks, handle failover/unknown outcomes, and test in a cluster.
 
-## 2. Vì sao transaction thành công vẫn cần quan tâm đến phiên đọc khác?
+## 2. Why Does a Successful Transaction Still Require Care for Other Read Sessions?
 
-Neo4j hỗ trợ **ACID transactions** cho một database. Trong một transaction được commit thành công, thay đổi node và relationship được ghi theo ngữ nghĩa transaction. Tuy nhiên, cluster có thể bao gồm leader/primary và các thành viên phục vụ read theo routing/configuration; việc dữ liệu đã được commit ở một phía **không tự đồng nghĩa mọi read endpoint trên mọi thành viên ngay lập tức quan sát cùng một trạng thái**.
+Neo4j supports **ACID transactions** for a single database. Within a committed transaction, node and relationship changes are persisted with transaction semantics. However, a cluster may consist of a leader/primary and read-serving members per routing/configuration; data being committed on one side **does not automatically mean every read endpoint on every member immediately observes the exact same state**.
 
 ~~~mermaid
 sequenceDiagram
@@ -38,76 +38,76 @@ sequenceDiagram
     participant B as Session B / Java reader
     A->>P: MERGE OrderView / transaction commit
     P-->>A: Success + bookmark b17
-    Note over P,R: Replication / apply chưa đồng bộ tức thời
-    B->>R: READ không kèm phụ thuộc b17
-    R-->>B: Có thể chưa thấy OrderView
-    B->>R: READ có bookmark b17
-    Note over R: Chờ áp dụng tối thiểu trạng thái b17
-    R-->>B: Đọc được hiệu ứng đã commit theo b17
+    Note over P,R: Replication / apply is not instantaneous
+    B->>R: READ without dependency b17
+    R-->>B: May not yet see OrderView
+    B->>R: READ with bookmark b17
+    Note over R: Wait until at least state b17 is applied
+    R-->>B: Reads committed effects per b17
 ~~~
 
-Sơ đồ thể hiện **khả năng phát sinh đọc cũ và cách bookmark đưa thêm ràng buộc**; không hứa request bookmark sẽ luôn thành công tức thì. Nếu replica chưa theo kịp hoặc cluster không thể đáp ứng trước deadline, request có thể **chờ và sau đó thất bại/timeout** thay vì trả dữ liệu cũ như thể đã đạt điều kiện.
+The diagram shows **the potential for stale reads and how bookmarks add a constraint**; it does not promise a bookmarked request always succeeds immediately. If a replica lags or the cluster cannot satisfy the bookmark before the deadline, the request can **wait and then fail/time out** rather than returning stale data as if the condition were met.
 
-### 2.1. Từ vựng cần chính xác
+### 2.1. Precise Terminology
 
-| Thuật ngữ | Ý nghĩa ở đây | Không phải |
+| Term | Meaning Here | What It Is Not |
 |---|---|---|
-| **Transaction** | Đơn vị commit/rollback cho các thao tác Neo4j | Giao dịch ACID xuyên Redis/MongoDB/Cassandra |
-| **Bookmark** | Token thể hiện một mốc trạng thái đã đạt được của **Neo4j database** | Snapshot JSON, phiên bản node, mật khẩu hay distributed lock |
-| **Causal consistency** | Công việc phụ thuộc có thể quan sát các thay đổi được xếp trước nó trong quan hệ nhân quả | Một snapshot bất biến cho mọi readers |
-| **Read-your-writes** | Đọc sau có thể thấy những gì chính luồng công việc đã ghi trước đó | Bảo đảm mọi người đọc khác đều thấy ngay |
-| **Eventual consistency** | Các replica/projections có thể theo kịp sau một khoảng trễ | Cam kết phản hồi mọi query tức thời |
-| **Unique constraint** | Chống hai identity có cùng khóa nếu ràng buộc được thiết kế đúng | Bookmark |
-| **Optimistic version** | Ngăn ghi đè trạng thái cũ theo revision của aggregate | Bookmark của Neo4j |
+| **Transaction** | Commit/rollback unit for Neo4j operations | Cross-store ACID transaction across Redis/MongoDB/Cassandra |
+| **Bookmark** | Token representing an achieved state point of a **Neo4j database** | JSON snapshot, node version, password, or distributed lock |
+| **Causal consistency** | Dependent work can observe changes ordered before it causally | One immutable snapshot for all readers |
+| **Read-your-writes** | Subsequent reads can see what that same flow wrote earlier | Guarantee that every other reader sees it immediately |
+| **Eventual consistency** | Replicas/projections may catch up after some delay | Promise that every query responds with zero lag |
+| **Unique constraint** | Prevents two identities with the same key when properly designed | A bookmark |
+| **Optimistic version** | Prevents overwriting stale state by aggregate revision | A Neo4j bookmark |
 
-### 2.2. Bookmark là “đã đạt ít nhất mốc này”
+### 2.2. A Bookmark Means "Reached at Least This Point"
 
-Khi session sau được cấu hình với bookmark từ một transaction trước, nó không có nghĩa sẽ đọc **đúng y nguyên dữ liệu tại transaction đó**. Nó có thể thấy cả những transaction **mới hơn** đã commit. Bookmark là ràng buộc **mức tiến triển tối thiểu**, không phải point-in-time snapshot để tái hiện lịch sử.
+When a later session is configured with a bookmark from an earlier transaction, it does not mean it will read **the exact data frozen at that transaction**. It may also observe **newer** committed transactions. A bookmark is a **minimum progress bound**, not a point-in-time snapshot to replay history.
 
-Nếu luồng nghiệp vụ cần so sánh chính xác revision `8` của đơn hàng, hãy lưu `sourceVersion` hoặc thông tin domain và kiểm tra nó. Chỉ bookmark không cho biết một node `OrderView` đang ở version 8, 9 hay đã bị xóa bởi transaction mới hơn.
+If business logic must compare exact revision `8` of an order, store `sourceVersion` or domain metadata and check it directly. A bookmark alone cannot tell whether an `OrderView` node is at version 8, version 9, or already deleted by a newer transaction.
 
-## 3. Khi nào cần bookmark và khi nào không?
+## 3. When Are Bookmarks Needed and When Are They Not?
 
-### 3.1. Các trường hợp có phụ thuộc thực sự
+### 3.1. Cases with Real Causal Dependencies
 
-| Workflow | Có nên nối nhân quả? | Vì sao |
+| Workflow | Should You Chain Causally? | Why |
 |---|---|---|
-| `POST /customers` ghi Neo4j, rồi `GET /customers/{id}` trong session khác | **Có, nếu API hứa read-your-writes** | GET cần thấy bản đã tạo |
-| Hai worker độc lập tạo Customer A, B rồi worker C tạo quan hệ giữa A và B | **Có, truyền cả hai bookmark** | C cần nhìn thấy hai endpoint |
-| API cập nhật graph sau đó truy vấn traversal trong session mới | **Có, nếu traversal phụ thuộc cập nhật** | Tránh read replica lùi |
-| Một loạt read liên tiếp cùng session | **Thường tự được nối** | Driver quản lý bookmarks trong session |
-| Truy vấn dashboard độc lập chấp nhận eventual consistency | **Không nhất thiết** | Chờ bookmark làm tăng latency không đem lại lợi ích rõ |
-| Nhiều tenant chạy các công việc độc lập | **Không nên ép chung một causal chain toàn cục** | Tăng chờ và coupling không cần thiết |
-| MongoDB vừa commit, Neo4j projector chưa chạy | **Bookmark Neo4j không giúp** | Phụ thuộc xảy ra **xuyên kho**, cần outbox/version/lag |
+| `POST /customers` writes Neo4j, then `GET /customers/{id}` in another session | **Yes, if the API promises read-your-writes** | GET needs to see the created record |
+| Two independent workers create Customer A, B, then worker C links A and B | **Yes, pass both bookmarks** | C needs to see both endpoints |
+| API updates graph then runs traversal query in a new session | **Yes, if traversal depends on the update** | Avoids lagging read replicas |
+| Sequential reads inside the same session | **Usually chained automatically** | Driver manages bookmarks within the session |
+| Independent dashboard queries accepting eventual consistency | **Not necessarily** | Waiting on bookmarks adds latency without clear gain |
+| Multiple tenants running independent jobs | **Do not force into one global causal chain** | Adds unnecessary waits and coupling |
+| MongoDB just committed, Neo4j projector has not run yet | **Neo4j bookmarks do not help** | Dependency is **cross-store**, needs outbox/version/lag |
 
-### 3.2. Lợi ích và đánh đổi
+### 3.2. Benefits and Trade-offs
 
-Bookmark giúp **đưa sự phụ thuộc của công việc vào database protocol** thay vì giả định “đã trả 200 thì node đọc ở đâu cũng xuất hiện tức thì”. Đổi lại, nó có thể:
+Bookmarks **encode work dependencies into the database protocol** instead of assuming "returning 200 means every reader everywhere sees the node immediately." In return, they can:
 
-- Tăng **độ trễ chờ** replication/application của transaction trước.
-- Làm request phụ thuộc thất bại khi bookmark chưa thể được đáp ứng trước timeout.
-- Buộc các thao tác không liên quan **chờ nhau** nếu ứng dụng dùng chung manager quá rộng.
-- Tạo metadata cần truyền/giữ trong phạm vi các process/HTTP requests.
+- Increase **wait latency** for replication/application of the prior transaction.
+- Cause dependent requests to fail if the bookmark cannot be satisfied before timeout.
+- Force unrelated operations to **wait on one another** if the app shares a manager too broadly.
+- Introduce metadata that must be passed/stored across processes or HTTP requests.
 
-Vì vậy **chỉ áp bookmark khi có causal dependency**. Tránh bật một cơ chế đồng bộ trên mọi truy vấn chỉ để che việc chưa hiểu consistency contract.
+Therefore **only apply bookmarks when a real causal dependency exists**. Avoid turning on global synchronization for every query just to mask an unclear consistency contract.
 
-## 4. Ba phạm vi hoạt động cần phân biệt
+## 4. Three Operational Scopes to Distinguish
 
 ~~~mermaid
 flowchart TD
-    A["1. Trong một Session"] --> A1["Driver tự nối các transactions theo thứ tự"]
-    B["2. Nhiều Sessions cùng Java service"] --> B1["lastBookmarks → withBookmarks hoặc BookmarkManager"]
-    C["3. Nhiều Java services / HTTP requests"] --> C1["Truyền causal context rõ ràng và có kiểm soát"]
-    D["4. Nhiều databases: MongoDB → Neo4j"] --> D1["Outbox, version và projection progress; không dùng Neo4j bookmark thay thế"]
+    A["1. Within one Session"] --> A1["Driver automatically chains sequential transactions"]
+    B["2. Multiple Sessions in same Java service"] --> B1["lastBookmarks → withBookmarks or BookmarkManager"]
+    C["3. Multiple Java services / HTTP requests"] --> C1["Pass causal context explicitly and under control"]
+    D["4. Multiple databases: MongoDB → Neo4j"] --> D1["Outbox, version, and projection progress; do not substitute Neo4j bookmarks"]
 ~~~
 
-**`Driver`** của Neo4j là đối tượng thường được chia sẻ và có connection pool. **`Session`** là một đơn vị làm việc nhẹ, không thread-safe cho các giao dịch concurrent tùy ý; tạo/đóng session theo use case. **`BookmarkManager`** giữ tập bookmark cho những sessions/queries thuộc **cùng phạm vi nhân quả** khi cần.
+Neo4j **`Driver`** is typically shared and holds the connection pool. **`Session`** is a lightweight unit of work, not thread-safe for arbitrary concurrent transactions; create/close sessions per use case. **`BookmarkManager`** holds bookmarks for sessions/queries belonging to the **same causal scope** when needed.
 
-Không coi một Java session là HTTP user session. Session của Neo4j là abstraction driver; nó không thay thế authentication, authorization, cookie hoặc business workflow state.
+Never treat a Java Neo4j session as an HTTP user session. A Neo4j Session is a driver abstraction; it does not replace authentication, authorization, cookies, or business workflow state.
 
-## 5. Trong cùng một Session: tự duy trì quan hệ nhân quả
+## 5. Within One Session: Causal Order Maintained Automatically
 
-Khi chạy các transactions tuần tự trong một `Session`, Neo4j Driver tự quản lý bookmarks giữa những transactions đó. Một ví dụ Java Driver 6.x:
+When running sequential transactions inside a single `Session`, the Neo4j Driver manages bookmarks across those transactions automatically. A Java Driver 6.x example:
 
 ~~~java
 import java.util.Map;
@@ -156,18 +156,18 @@ final class SameSessionExample {
 }
 ~~~
 
-**Vì session được dùng tuần tự**, lần đọc có phụ thuộc vào lần ghi trước đó. Cần unique constraint trên `Customer(tenantId,customerId)` nếu domain yêu cầu đúng một Customer. Bookmark **không ngăn tạo trùng** và không tự bảo vệ quyền tenant.
+**Because the session is used sequentially**, the read depends on the preceding write. Enforce a unique constraint on `Customer(tenantId,customerId)` if the domain requires at most one Customer. Bookmarks **do not prevent duplicates** and do not enforce tenant permissions automatically.
 
-### 5.1. Giới hạn của cách “giữ cùng session”
+### 5.1. Limits of "Keeping the Same Session"
 
-- Không dùng một `Session` chung cho các requests chạy đồng thời hoặc nhiều threads.
-- Không giữ Neo4j transaction mở để đợi user bấm nút trên UI.
-- Khi workflow qua hai HTTP requests, request sau có thể chạy trên **instance Java khác**; không thể dựa vào session object của request trước.
-- Trong một transaction duy nhất, các câu Cypher được thực hiện cùng snapshot/transaction semantics; **bookmark có ý nghĩa chủ yếu giữa transactions**, không dùng để tạo atomicity bên trong một transaction.
+- Never share one `Session` across concurrent requests or multiple threads.
+- Never hold a Neo4j transaction open waiting for a user to click a UI button.
+- When a workflow spans two HTTP requests, the second request may hit a **different Java instance**; you cannot rely on the first request's session object.
+- Within a single transaction, Cypher statements share snapshot/transaction semantics; **bookmarks primarily operate between transactions**, not to create atomicity inside a single transaction.
 
-## 6. Hai Session: lastBookmarks và withBookmarks
+## 6. Two Sessions: lastBookmarks and withBookmarks
 
-Ví dụ sát yêu cầu nhất: transaction ghi ở **Session A**, sau đó một **Session B** cần đọc node vừa được tạo.
+The clearest case: a write transaction in **Session A**, followed by **Session B** needing to read the newly created node.
 
 ~~~java
 import java.util.Map;
@@ -205,7 +205,7 @@ final class CrossSessionExample {
                     )).consume()
             );
 
-            // Chỉ lấy sau khi managed write đã trả thành công.
+            // Capture only after managed write returns cleanly.
             bookmarks = writer.lastBookmarks();
         }
 
@@ -232,30 +232,30 @@ final class CrossSessionExample {
 }
 ~~~
 
-**Điểm cần nhớ:**
+**Points to remember:**
 
-1. `lastBookmarks()` trả **`Set<Bookmark>`**, không phải một số version hoặc string đơn lẻ.
-2. Lấy bookmarks sau khi transaction đã **được xác nhận hoàn tất** (và kết quả đã được consume khi cần).
-3. Session B dùng `SessionConfig.builder().withBookmarks(bookmarks)` để đảm bảo mốc tối thiểu của phiên A.
-4. Hai sessions cần truy cập **cùng Neo4j database**. Bookmark của database A không phải token chờ replication của database B.
-5. Việc B đọc được bản ghi **không đồng nghĩa chỉ có đúng một node** khi schema chưa có uniqueness constraint. Điều kiện `==1` ở ví dụ là một kiểm tra domain, không phải bảo đảm do bookmark tạo ra.
+1. `lastBookmarks()` returns **`Set<Bookmark>`**, not a single version number or lone string.
+2. Capture bookmarks after the transaction is **confirmed complete** (and results consumed when needed).
+3. Session B uses `SessionConfig.builder().withBookmarks(bookmarks)` to enforce Session A's minimum state point.
+4. Both sessions must target the **same Neo4j database**. A bookmark from database A is not a replication wait token for database B.
+5. B seeing a record **does not guarantee only one node exists** if the schema lacks a uniqueness constraint. The `==1` check in the example is a domain check, not a guarantee provided by bookmarks.
 
-### 6.1. Vì sao không lấy bookmark trước khi commit?
+### 6.1. Why Not Capture Bookmarks Before Commit?
 
 ~~~java
-// PHẢN VÍ DỤ: bookmark lấy khi chưa có transaction
-// ghi được xác nhận ở session này có thể chưa đại diện
-// cho thay đổi mà ứng dụng định nối nhân quả.
+// ANTI-EXAMPLE: bookmarks taken before a write transaction
+// is confirmed in this session may not yet represent
+// the change the application intends to causally chain.
 var oldBookmarks = writer.lastBookmarks();
 writer.executeWriteWithoutResult(tx -> performWrite(tx));
-// Nếu dùng oldBookmarks cho session B, có thể thiếu mốc mới.
+// Passing oldBookmarks to session B may miss the new point.
 ~~~
 
-`performWrite` là method minh họa. **Bookmark phải phản ánh transaction đã thực sự commit**; không tự dựng token bằng cách cộng số hoặc dùng `System.currentTimeMillis()`.
+`performWrite` is an illustrative method. **Bookmarks must reflect an actually committed transaction**; never fabricate tokens by incrementing numbers or using `System.currentTimeMillis()`.
 
-## 7. Nhiều Session phụ thuộc: hợp nhất các bookmarks
+## 7. Multiple Predecessor Sessions: Merging Bookmarks
 
-Giả sử hai tác vụ độc lập ghi ở A và B. Tác vụ C tạo relationship `(a)-[:KNOWS]->(b)`, vì vậy C phải nhìn thấy **cả hai thao tác ghi** đã hoàn tất.
+Suppose two independent tasks write in A and B. Task C creates `(a)-[:KNOWS]->(b)`, so C must observe **both completed writes**.
 
 ~~~mermaid
 flowchart LR
@@ -266,7 +266,7 @@ flowchart LR
     C --> D["MATCH A, MATCH B, MERGE KNOWS"]
 ~~~
 
-Một ví dụ sử dụng `Set<Bookmark>`:
+Example using `Set<Bookmark>`:
 
 ~~~java
 import java.util.HashSet;
@@ -327,19 +327,19 @@ final class JoinedCausalDependencies {
 }
 ~~~
 
-Ví dụ tuần tự A rồi B để code dễ đọc; trong hệ thống thực A và B **có thể chạy song song**, sau đó một orchestrator đợi **cả hai commit thành công**, thu bookmark của từng session và hợp nhất chúng trước khi C bắt đầu.
+The example runs A then B sequentially for readability; in production A and B **can run in parallel**, after which an orchestrator awaits **both committed cleanly**, collects each session's bookmarks, and merges them before starting C.
 
-**Không nối C chỉ vì hai tasks “đã được gửi”**. Sự phụ thuộc có ý nghĩa khi A/B đã có kết quả transaction rõ ràng. Nếu A timeout sau khi có thể commit, thiếu bookmark được xác nhận; phải đối soát theo business key/event ID hoặc lặp công việc idempotent có kiểm soát trước khi tạo quan hệ phụ thuộc.
+**Never launch C merely because both tasks "were dispatched."** Causal dependency makes sense only once A and B have confirmed transaction outcomes. If A times out after possibly committing, its confirmed bookmark is missing; reconcile by business key/event ID or perform controlled idempotent work before creating the dependent relationship.
 
-### 7.1. Set bookmark không phải danh sách transaction log
+### 7.1. A Bookmark Set Is Not a Transaction Log List
 
-Sử dụng set tránh giữ nhiều bản sao giống nhau; không nên diễn giải số phần tử trong set là “bao nhiêu giao dịch đã commit”. Bookmark được driver/server quản lý và đại diện mốc nhất quán; nó **không phải ID của từng domain event**, không để ứng dụng so sánh bằng phép toán thứ tự từ chuỗi token.
+Using a set avoids retaining identical copies; do not interpret the set's size as "how many transactions committed." Bookmarks are managed by the driver/server and represent consistency points; they are **not domain event IDs**, and applications must never compare token strings lexicographically.
 
-## 8. BookmarkManager: quản lý tự động giữa các sessions có liên quan
+## 8. BookmarkManager: Automatic Coordination Across Related Sessions
 
-Khi nhiều service methods tạo các `Session` độc lập nhưng cùng thuộc một **causal workflow**, truyền thủ công `lastBookmarks()` qua mọi method có thể bất tiện. Neo4j Java Driver hỗ trợ **`BookmarkManager`** để duy trì/đưa bookmark vào những sessions/queries được gắn với manager đó.
+When multiple service methods open separate `Session` instances within one **causal workflow**, manually threading `lastBookmarks()` through every method can be cumbersome. The Neo4j Java Driver provides **`BookmarkManager`** to store and supply bookmarks across sessions/queries bound to that manager.
 
-### 8.1. Tạo BookmarkManager dùng chung trong một causal scope
+### 8.1. Creating a Shared BookmarkManager Within One Causal Scope
 
 ~~~java
 import java.util.Map;
@@ -406,35 +406,35 @@ final class CustomerCausalWorkflow {
 }
 ~~~
 
-Code sử dụng **Java Driver 6.x** và một manager được tạo khi khởi tạo workflow. Sau khi `ensureCustomer` commit, lời gọi `containsCustomer` thông qua session khác **nhưng cùng manager** được nối nhân quả. Nếu chạy hai methods cùng lúc mà chưa có commit A, không thể kỳ vọng B tự biết nó phải chờ một transaction **chưa kết thúc**; application phải biểu đạt quan hệ **A hoàn tất → B bắt đầu**.
+This code uses **Java Driver 6.x** and a manager created when constructing the workflow. After `ensureCustomer` commits, calling `containsCustomer` through a separate session **sharing the same manager** is causally chained. If both methods run concurrently before A commits, do not expect B to automatically wait for an **unfinished** transaction; the application must express **A finishes → B starts**.
 
-**Cảnh báo về phạm vi:** ví dụ giữ manager như field của object workflow. Nếu object này là singleton dùng chung cho hàng nghìn tenants và các thao tác không liên quan, bạn đã vô tình tạo một phạm vi causal chain rất rộng. Cân nhắc manager theo **request workflow/nhóm tác vụ phụ thuộc** hoặc cơ chế propagate explicit bookmarks. Không dùng một manager toàn cầu không giới hạn chỉ vì dễ inject.
+**Scope warning:** this example stores the manager as a field on the workflow object. If that object is a singleton shared across thousands of tenants and unrelated operations, you accidentally create a massive global causal chain. Scope managers per **request workflow / dependent task group**, or propagate explicit bookmarks. Never use one unbounded global manager just because it is easy to inject.
 
-### 8.2. Khi nào chọn manual bookmark hoặc BookmarkManager?
+### 8.2. Choosing Manual Bookmarks vs. BookmarkManager
 
-| Cách | Ưu điểm | Đánh đổi |
+| Approach | Pros | Trade-offs |
 |---|---|---|
-| Một session tuần tự | Ít thao tác, tự quản lý mốc | Không mang session object qua HTTP/process |
-| `lastBookmarks()` + `withBookmarks(...)` | Phụ thuộc tường minh, rõ source/destination | Caller phải mang bookmark đúng chỗ |
-| `BookmarkManager` trong một workflow | Tự chia sẻ bookmarks qua sessions gắn với manager | Scope quá rộng gây causal coupling |
-| `executableQuery()` default manager | Đơn giản cho query tuần tự dùng API mức cao | Có thể tạo dependency không cần thiết giữa các query của cùng driver |
-| Truyền bookmark qua service boundary | Có thể bảo đảm read-your-writes trong workflow phân tán của **cùng Neo4j DB** | Phải quản lý token và kết quả lỗi/cross-instance |
+| Single sequential session | Minimal boilerplate, tracks points automatically | Cannot carry session object across HTTP/processes |
+| `lastBookmarks()` + `withBookmarks(...)` | Explicit dependencies, clear source/destination | Caller must pass bookmarks to the right place |
+| Per-workflow `BookmarkManager` | Automatically shares bookmarks across bound sessions | Overly broad scope causes causal coupling |
+| `executableQuery()` default manager | Simple for sequential high-level queries | Can create unneeded dependencies across queries on one driver |
+| Passing bookmarks across service boundaries | Ensures read-your-writes in distributed workflows on the **same Neo4j DB** | Must manage tokens, failure cases, and cross-instance state |
 
-Không dùng cách nào nếu không có causal requirement rõ ràng. Mỗi lựa chọn có thể thay đổi độ trễ và tải cho cluster.
+Use none of these when there is no clear causal requirement. Each choice affects cluster latency and load.
 
-### 8.3. Viết BookmarkManager tùy biến có khó không?
+### 8.3. Is Implementing a Custom BookmarkManager Hard?
 
-Giao diện `BookmarkManager` có các phương thức `getBookmarks()` và `updateBookmarks(previous,new)`. Nếu cần tích hợp với một nơi lưu causal state, hãy cân nhắc dùng cấu hình builder mà driver hỗ trợ hoặc một lớp quản lý bên ngoài trước khi tự implement.
+The `BookmarkManager` interface exposes `getBookmarks()` and `updateBookmarks(previous, new)`. If you need to integrate external causal state storage, evaluate driver-supported builder options or an outer management layer before implementing one yourself.
 
-- Hàm manager **không được chặn lâu** vì nó nằm trên đường thực thi của driver.
-- Implementation **không gọi lại Neo4j driver** trong các method manager để tránh vòng lặp/deadlock.
-- Cần thread-safety và quy tắc loại bỏ bookmark cũ khi đã có mốc mới.
-- Cần giới hạn phạm vi theo **database và workflow**, tránh gộp tùy tiện các token không liên quan.
-- Một manager trong bộ nhớ của process A **không tự chia sẻ state với process B**.
+- Manager methods **must not block for long** because they sit on the driver's execution path.
+- Implementations **must never call back into the Neo4j driver** inside manager methods to avoid recursion/deadlocks.
+- Thread safety and pruning rules for superseded bookmarks are required.
+- Scope must be partitioned by **database and workflow**, avoiding arbitrarily merging unrelated tokens.
+- An in-memory manager in process A **does not automatically share state with process B**.
 
-## 9. driver.executableQuery(): có bookmark management mặc định
+## 9. driver.executableQuery(): Default Bookmark Management
 
-Neo4j Java Driver cung cấp `driver.executableQuery()` cho những câu Cypher đơn lẻ theo API mức cao. Theo tài liệu driver hiện hành, API này **mặc định quản lý bookmark** cho các lần gọi và thực thi query trong managed transaction có retry policy.
+The Neo4j Java Driver provides `driver.executableQuery()` for single Cypher statements through a high-level API. Per current driver docs, this API **manages bookmarks by default** across calls and runs queries in managed transactions with retry policies.
 
 ~~~java
 import java.util.Map;
@@ -486,11 +486,11 @@ final class ExecutableQueryExample {
 }
 ~~~
 
-Ví dụ dùng **cùng Driver** và **cùng database**, hai lời gọi được thực hiện **tuần tự**. `executableQuery()` sử dụng default bookmark manager để nối nhân quả. `result.records()` trả danh sách records trong `EagerResult`; vì query `count` luôn trả một dòng trên các điều kiện thông thường, ví dụ lấy dòng đầu. Với API thực, cần xử lý lỗi Cypher, auth và dữ liệu đầu vào.
+This example uses the **same Driver** and **same database**, executing two calls **sequentially**. `executableQuery()` uses its default bookmark manager for causal chaining. `result.records()` returns records in an `EagerResult`; because a `count` query returns one row under normal conditions, the code reads the first row. In production APIs, handle Cypher errors, auth, and input validation.
 
-### 9.1. Kết hợp executableQuery với Session
+### 9.1. Combining executableQuery with Session
 
-Nếu một use case dùng `executableQuery()` ghi trước, sau đó một session mới đọc, có thể chia sẻ **manager mặc định của ExecutableQuery**:
+If a use case writes via `executableQuery()` and then reads via a new session, share **ExecutableQuery's default manager**:
 
 ~~~java
 import org.neo4j.driver.SessionConfig;
@@ -520,11 +520,11 @@ try (var session = driver.session(
 }
 ~~~
 
-Mẫu này được Neo4j khuyến nghị khi muốn **cùng causal chain** giữa hai API. Nếu gọi executable query ở **Driver instance khác**, manager mặc định của driver A **không tự đồng bộ** sang driver B; cần explicit propagation hoặc cơ chế sharing phù hợp.
+This pattern is recommended by Neo4j to keep **the same causal chain** across both APIs. If you execute queries on a **different Driver instance**, driver A's default manager **does not sync automatically** to driver B; use explicit propagation or an appropriate sharing mechanism.
 
-### 9.2. Tắt bookmark manager khi không có phụ thuộc
+### 9.2. Disabling the Bookmark Manager When No Dependency Exists
 
-Với một query thật sự độc lập, có thể cấu hình:
+For truly independent queries, configure:
 
 ~~~java
 import org.neo4j.driver.QueryConfig;
@@ -537,11 +537,11 @@ driver.executableQuery("RETURN 1 AS value")
     .execute();
 ~~~
 
-Điều này tắt cơ chế manager trên query được cấu hình, **không tắt bảo đảm transaction của Neo4j**. Không sử dụng tùy chọn này cho request **đã hứa read-your-writes** mà thiếu cơ chế causal context khác.
+This disables bookmark management for the configured query; **it does not disable Neo4j transaction guarantees**. Never use this option on requests **promising read-your-writes** without another causal context mechanism.
 
-## 10. Routing READ/WRITE trong cluster và vai trò của bookmark
+## 10. Cluster READ/WRITE Routing and the Role of Bookmarks
 
-Neo4j Java Driver có routing dựa trên scheme/configuration, session access mode và loại managed transaction. Trong cluster, `executeRead` thường yêu cầu đường đọc phù hợp với read access; `executeWrite` yêu cầu đường ghi. Bookmarks giúp truy vấn đọc được thực thi **sau trạng thái đã commit mà nó phụ thuộc**, bất kể server nào được chọn thực hiện theo routing policy.
+The Neo4j Java Driver routes queries based on scheme/configuration, session access mode, and managed transaction type. In a cluster, `executeRead` requests a read-capable route while `executeWrite` requests a write route. Bookmarks ensure a read query executes **after the committed state it depends on**, regardless of which server routing selects.
 
 ~~~mermaid
 flowchart LR
@@ -549,31 +549,31 @@ flowchart LR
     P --> BM["Bookmark b17"]
     BM --> R["Session B: executeRead + b17"]
     R --> X[("Readable cluster member")]
-    X --> A["Đợi đã đạt tối thiểu b17 rồi trả kết quả"]
+    X --> A["Wait until at least b17 is reached, then return result"]
 ~~~
 
-### 10.1. Cấu hình read access có làm transaction “nhất quán hơn”?
+### 10.1. Does Configuring Read Access Make Transactions "More Consistent"?
 
-Không. **Read routing** lựa chọn thành viên phù hợp để phục vụ workload, không tự định nghĩa dependency của query. `executeRead` và `executeWrite` có ý định read/write giúp driver chọn routing, còn **bookmark** truyền quan hệ nhân quả đã biết. Nếu một query chỉ đọc trên primary trong một môi trường cụ thể, bạn có thể ít gặp replication lag, nhưng **không nên dùng giả định routing như protocol đảm bảo xuyên requests**.
+No. **Read routing** chooses an eligible member to serve workload; it does not define query dependencies. `executeRead` and `executeWrite` communicate read/write intent for routing, while **bookmarks** convey known causal dependencies. Reading only from the primary in a particular setup may hide replication lag temporarily, yet **you must never rely on routing assumptions as a cross-request consistency protocol**.
 
-### 10.2. Bookmark không bảo đảm query đọc nhanh
+### 10.2. Bookmarks Do Not Guarantee Fast Reads
 
-Nếu cluster chậm apply transaction b17, read session có thể **chờ lâu hơn**. Tình huống này đặc biệt dễ gặp khi:
+If the cluster lags applying transaction b17, a read session can **wait longer**. This is especially likely when:
 
-- Follower/replica vừa phục hồi, đang bắt kịp replication.
-- Network giữa các thành viên chậm/partitioned.
-- Một causal chain phải đợi nhiều transaction liên quan.
-- Application bắt mọi query phụ thuộc vào một manager quá rộng.
+- A follower/replica recently recovered and is catching up on replication.
+- Inter-member networking is slow or partitioned.
+- A causal chain waits across many linked transactions.
+- The application forces every query through an overly broad shared manager.
 
-Đo cả **request end-to-end latency** và độ trễ bắt đầu/hoàn tất transaction, không chỉ thời gian Cypher server xử lý sau khi đã đạt điều kiện. Mọi cuộc chờ phải được bảo vệ bằng deadline/timeout và policy phục hồi rõ.
+Measure both **end-to-end request latency** and transaction start/completion latency, not only server Cypher execution time after conditions are met. Every wait must be bounded by deadlines/timeouts and clear recovery policies.
 
-## 11. Chuyển bookmark qua nhiều HTTP requests / service instances
+## 11. Passing Bookmarks Across Multiple HTTP Requests / Service Instances
 
-Tình huống: gateway nhận `POST /graph/customer` do worker A xử lý; sau đó client gọi `GET /graph/customer`, nhưng request có thể vào worker B. Session ở worker B **không chia sẻ object bookmark manager trong bộ nhớ** với A.
+Scenario: a gateway receives `POST /graph/customer` handled by worker A; next, the client calls `GET /graph/customer`, which may land on worker B. Worker B's session **does not share in-memory bookmark manager objects** with worker A.
 
-### 11.1. Hợp đồng causal token tại boundary
+### 11.1. Causal Token Contract at the Boundary
 
-Một thiết kế có thể trả **opaque causal handle** từ POST rồi nhận lại trong GET:
+One design returns an **opaque causal handle** from POST and accepts it back in GET:
 
 ~~~http
 POST /graph/customers
@@ -595,11 +595,11 @@ Content-Type: application/json
 {"customerId":"C-71","exists":true}
 ~~~
 
-**Đây là hợp đồng API do ứng dụng tự thiết kế**, không phải header chuẩn do Neo4j Java Driver tự sinh. Cách thực hiện nên ưu tiên **opaque handle** do server giữ trong một kho ngắn hạn an toàn, hoặc token có integrity/authentication phù hợp, thay vì phơi raw bookmark tùy tiện cho mọi client.
+**This is an application-defined API contract**, not a standard header automatically emitted by the Neo4j Java Driver. Prefer an **opaque handle** backed by short-lived secure server storage, or an integrity-protected/authenticated token, instead of exposing raw bookmarks arbitrarily to every client.
 
-### 11.2. Chuyển Set<Bookmark> sang dạng lưu/truyền nội bộ
+### 11.2. Serializing Set<Bookmark> for Internal Storage/Transport
 
-Với **Neo4j Java Driver 6.x**, `Bookmark.value()` và `Bookmark.from(String)` cho phép giữ/khôi phục **một bookmark** dưới dạng opaque string:
+In **Neo4j Java Driver 6.x**, `Bookmark.value()` and `Bookmark.from(String)` convert **a single bookmark** to and from an opaque string:
 
 ~~~java
 import java.util.List;
@@ -630,56 +630,56 @@ final class BookmarkWireCodec {
 }
 ~~~
 
-**Giới hạn `16` chỉ là ví dụ kiểm soát kích thước input của ứng dụng**, không phải giới hạn token do Neo4j công bố. Mã minh họa **không có xác thực chữ ký, database binding hoặc authorization**, nên chỉ thích hợp làm helper nội bộ **sau khi boundary đã kiểm tra input được tin cậy**; không đưa raw list thẳng từ một public HTTP header vào `decode` rồi gọi driver.
+**The limit `16` is merely an application input-size guard example**, not a Neo4j-published token limit. This illustrative code **lacks signature verification, database binding, and authorization**, so it is only suitable as an internal helper **after a boundary has validated trusted input**; never pass a raw list straight from a public HTTP header into `decode` and straight to the driver.
 
-### 11.3. Quy tắc bảo mật và vận hành
+### 11.3. Security and Operational Rules
 
-1. **Định danh database:** causal context phải được gắn với database/cluster phù hợp; không lấy bookmark từ `graph-a` đem vào `graph-b`.
-2. **Tenant và quyền:** user biết token không có nghĩa user được đọc bất kỳ node nào. Authorization phải áp dụng độc lập trước query.
-3. **Integrity:** public token/handle phải được ký hoặc lưu phía server để chống tráo causal context; áp dụng expiry/size limit và chống replay-abuse theo threat model.
-4. **Không suy nội dung:** bookmark value là **opaque**; không parse thành transaction ID hoặc so lexical lớn/nhỏ.
-5. **Lifetime:** không dùng bookmark như artifact bất biến vĩnh viễn qua mọi migration, database restore, topology/schema/driver change.
-6. **Observability:** log correlation ID và trạng thái “causal token present/absent”, không log đầy đủ raw token theo mặc định.
-7. **Deadline:** token có thể khiến request chờ; tránh cho client gửi số lượng lớn token để tạo sức ép tài nguyên.
+1. **Database binding:** causal context must be bound to the proper database/cluster; never pass a bookmark from `graph-a` into `graph-b`.
+2. **Tenant and permissions:** possessing a token never grants read access to arbitrary nodes. Enforce authorization independently before running queries.
+3. **Integrity:** public tokens/handles must be signed or stored server-side to prevent causal context tampering; enforce expiry, size limits, and replay-abuse controls per threat model.
+4. **Never inspect internals:** bookmark values are **opaque**; never parse them as transaction IDs or compare them lexicographically.
+5. **Lifetime:** never treat bookmarks as permanent immutable artifacts across migrations, database restores, or topology/schema/driver upgrades.
+6. **Observability:** log correlation IDs and whether a causal token was present/absent; avoid logging full raw tokens by default.
+7. **Deadlines:** tokens can make requests wait; prevent clients from sending huge token lists to exhaust resources.
 
-### 11.4. Vì sao không dùng session cookie cho Neo4j Session?
+### 11.4. Why Not Store a Neo4j Session in an HTTP Session Cookie?
 
-HTTP session của người dùng có thể sống nhiều giờ, trong khi `org.neo4j.driver.Session` nên có vòng đời ngắn, được đóng sau use case. Không cất session/transaction object trong cookie, Redis hoặc static map chờ request tiếp theo. Nếu cần nối nhân quả, lưu **bookmark token có phạm vi rõ** hoặc một server-side handle, rồi tạo **session mới** trong request sau.
+A user's HTTP session can live for hours, whereas `org.neo4j.driver.Session` must be short-lived and closed after its use case. Never stash session or transaction objects in cookies, Redis, or static maps waiting for future requests. When causal chaining is needed, persist a **properly scoped bookmark token** or server-side handle, then open a **fresh session** on the next request.
 
-## 12. Bookmark có thay thế business version, eventId hoặc idempotency không?
+## 12. Do Bookmarks Replace Business Versions, eventId, or Idempotency?
 
-Không. Chúng giải quyết **ba câu hỏi khác nhau**:
+No. They answer **different questions**:
 
-| Cơ chế | Câu hỏi chính | Ví dụ |
+| Mechanism | Core Question | Example |
 |---|---|---|
-| Neo4j bookmark | Transaction sau có bắt đầu khi **mốc DB trước** đã hiện diện chưa? | GET graph sau POST graph |
-| Business `sourceVersion` | Event/snapshot nào **mới hơn** cho cùng aggregate? | Event Order v8 không bị v7 ghi lùi |
-| `eventId` / idempotency receipt | Command/event này đã được xử lý trước đó chưa? | Consumer nhận lại `OrderPaid` |
-| Unique constraint | Có thể tồn tại hai entity trùng business key không? | `Customer(tenantId,customerId)` |
-| Managed Neo4j transaction | Một nhóm thao tác Neo4j có commit/rollback cùng nhau không? | Tạo node và relationship |
-| Outbox | Event từ nguồn có được phát sau commit và có thể replay không? | MongoDB commit → Neo4j projector |
+| Neo4j bookmark | Can the next transaction start once the **prior DB point** is present? | GET graph after POST graph |
+| Business `sourceVersion` | Which event/snapshot is **newer** for the same aggregate? | Order v8 event is not overwritten backward by v7 |
+| `eventId` / idempotency receipt | Has this command/event already been processed? | Consumer receives duplicate `OrderPaid` |
+| Unique constraint | Can two entities exist with the same business key? | `Customer(tenantId,customerId)` |
+| Managed Neo4j transaction | Do a group of Neo4j operations commit/roll back together? | Creating node and relationship |
+| Outbox | Are source events emitted after commit and replayable? | MongoDB commit → Neo4j projector |
 
-**Bookmark không chứa trạng thái nghiệp vụ đủ để kiểm tra “Order v8 đã được projector áp dụng”**. Một transaction Neo4j hoàn tất có thể chỉ tạo một metric hoặc một node không liên quan. Để phục vụ `minVersion=8`, query phải kiểm tra **sourceVersion trên đúng aggregate** hoặc bảng/điểm tiến triển projection có thẩm quyền.
+**Bookmarks do not contain enough business state to verify "Order v8 has been applied by the projector."** A completed Neo4j transaction might only have created a metric or an unrelated node. To satisfy `minVersion=8`, the query must check **`sourceVersion` on the target aggregate** or an authoritative projection progress table/checkpoint.
 
-### 12.1. Bookmark chỉ nối được Neo4j transactions liên quan
+### 12.1. Bookmarks Only Chain Related Neo4j Transactions
 
-Nếu MongoDB vừa lưu `OrderPaid v8` nhưng relay outbox chưa gửi sự kiện sang Neo4j, một bookmark từ giao dịch Neo4j v7 **không buộc projector tự chạy**. Nó cũng không biết transaction MongoDB v8.
+If MongoDB just saved `OrderPaid v8` while the outbox relay has not yet sent the event to Neo4j, a bookmark from Neo4j transaction v7 **will not force the projector to run**. Nor does it know anything about MongoDB transaction v8.
 
 ~~~mermaid
 flowchart TD
     M[("MongoDB Order v8")] --> O["Outbox event v8"]
-    O --> C["Projector đợi xử lý"]
+    O --> C["Projector awaiting processing"]
     C --> N[("Neo4j OrderView v8")]
-    N --> B["Neo4j bookmark của commit v8"]
-    B --> R["Neo4j READ phiên mới có thể thấy commit v8"]
-    M -. "Không thể thay bằng bookmark Neo4j v7" .-> R
+    N --> B["Neo4j bookmark of v8 commit"]
+    B --> R["New Neo4j READ session can see v8 commit"]
+    M -. "Cannot be replaced by Neo4j v7 bookmark" .-> R
 ~~~
 
-Muốn client nhìn thấy nguồn v8 khi graph chưa theo kịp, API có thể **fallback đọc MongoDB**, trả `202 Projection Pending` theo hợp đồng, hoặc chờ `OrderView.sourceVersion >= 8` có deadline rồi trả kết quả. Bookmark chỉ hữu ích **sau khi một Neo4j transaction cụ thể đã hoàn tất**.
+If the client must see v8 immediately while the graph lags, the API can **fall back to reading MongoDB**, return `202 Projection Pending` per contract, or wait with a deadline on `OrderView.sourceVersion >= 8`. Bookmarks only help **after a specific Neo4j transaction has completed**.
 
-## 13. Một adapter Java rõ ràng: trả cả kết quả nghiệp vụ và bookmarks
+## 13. A Clean Java Adapter: Returning Both Business Result and Bookmarks
 
-Để tránh thao tác với `Session` bên ngoài infrastructure layer, có thể trả **receipt** gồm business identity và bookmarks trong một kiểu nội bộ. Application quyết định có chuyển receipt này sang request tiếp theo không.
+To keep `Session` handling inside the infrastructure layer, return a **receipt** containing the business identity and bookmarks in an internal type. The application decides whether to pass that receipt to subsequent requests.
 
 ~~~java
 import java.util.Map;
@@ -728,7 +728,7 @@ final class GraphCommandAdapter {
                     )).single().get("id").asString()
             );
 
-            // Chỉ lấy bookmarks sau transaction đã được xác nhận.
+            // Capture bookmarks only after transaction is confirmed.
             return new GraphWriteReceipt(
                 id, Set.copyOf(session.lastBookmarks())
             );
@@ -737,7 +737,7 @@ final class GraphCommandAdapter {
 }
 ~~~
 
-Phần read dùng đúng receipt:
+The read side consumes that receipt:
 
 ~~~java
 import java.util.Map;
@@ -782,7 +782,7 @@ final class GraphQueryAdapter {
 }
 ~~~
 
-**Sử dụng trong một workflow:**
+**Usage inside a workflow:**
 
 ~~~java
 GraphWriteReceipt receipt =
@@ -793,53 +793,53 @@ boolean visible = queries.customerExistsAfter(
 );
 ~~~
 
-`commands` và `queries` là các đối tượng adapter được inject/khởi tạo đúng lifecycle. Mẫu này **không cố chuyển một Session object** từ command sang query. Nó chuyển **một giá trị mô tả causal dependency**. Toàn bộ ví dụ giả định cùng database và một unique constraint trên `Customer(tenantId,customerId)` khi business cần tính duy nhất.
+`commands` and `queries` are properly initialized/injected adapter instances. This pattern **does not try to pass a `Session` object** from command to query; it passes **a value describing causal dependency**. The example assumes the same database and a unique constraint on `Customer(tenantId,customerId)` when business uniqueness is required.
 
-### 13.1. Phân tách các kiểu kết quả
+### 13.1. Separating Result Types
 
-Ứng dụng nên biểu đạt ít nhất:
+The application should express at least:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| `APPLIED + receipt` | Transaction ghi đã được xác nhận và bookmark có thể dùng cho bước phụ thuộc |
-| `NOT_FOUND` khi đọc | Query tại Neo4j không thấy node theo predicate |
-| `CAUSAL_WAIT_TIMEOUT` | Không đạt trạng thái được yêu cầu trong deadline hoặc thao tác đọc thất bại khi đang đợi |
-| `UNKNOWN_WRITE_OUTCOME` | Write timeout/network error, chưa xác định commit thành công hay không |
-| `UNAUTHORIZED` | Caller không được truy cập resource/tenant |
-| `INVALID_BOOKMARK_CONTEXT` | Causal token sai database/phạm vi/định dạng/tuổi hoặc không được xác thực |
-| `INTEGRATION_ERROR` | Codec/Cypher/schema/driver lỗi khác |
+| `APPLIED + receipt` | Write transaction confirmed; bookmarks usable for dependent steps |
+| `NOT_FOUND` on read | Neo4j query found no matching node for predicate |
+| `CAUSAL_WAIT_TIMEOUT` | Required state not reached before deadline, or read failed while waiting |
+| `UNKNOWN_WRITE_OUTCOME` | Write timeout/network error; uncertain whether commit succeeded |
+| `UNAUTHORIZED` | Caller lacks permission for resource/tenant |
+| `INVALID_BOOKMARK_CONTEXT` | Causal token has wrong database/scope/format/age or fails validation |
+| `INTEGRATION_ERROR` | Codec/Cypher/schema/other driver errors |
 
-Không biến mọi exception đọc thành “không tồn tại”, và không trả bookmark cũ như thể transaction ghi mới đã thành công.
+Never turn every read exception into "not found," and never return old bookmarks as if a failed or ambiguous new write succeeded.
 
-## 14. Một bookmark không phải bằng chứng commit nếu response ghi bị mất
+## 14. A Bookmark Is Not Proof of Commit If the Write Response Was Lost
 
-Một lỗi hạ tầng quan trọng là **unknown commit outcome**:
+An important infrastructure failure mode is **unknown commit outcome**:
 
 ~~~mermaid
 sequenceDiagram
     participant APP as Java application
     participant DB as Neo4j primary
     APP->>DB: executeWrite MERGE eventId=evt-42
-    DB->>DB: Commit thành công
-    DB--xAPP: Mất ACK / connection timeout
-    Note over APP: Không có receipt/bookmark mới được xác nhận
-    APP->>DB: Đối soát theo eventId
-    DB-->>APP: Đã có hoặc chưa có record
-    Note over APP: Quyết định theo nguồn và business contract
+    DB->>DB: Commit succeeds
+    DB--xAPP: ACK lost / connection timeout
+    Note over APP: No confirmed new receipt or bookmark
+    APP->>DB: Reconcile by eventId
+    DB-->>APP: Record present or absent
+    Note over APP: Decide per source and business contract
 ~~~
 
-Nếu callback `executeWrite` hoặc thao tác ngoài trả exception, **không tự suy transaction chắc chắn rollback**. Có thể lệnh đã commit nhưng response bị mất. Ngược lại, cũng không thể tự dựng bookmark cho mốc chưa có bằng chứng.
+If `executeWrite` or an external call throws an exception, **never assume the transaction definitely rolled back**. The command may have committed before the response dropped. Conversely, you cannot manufacture a bookmark for an unconfirmed state point.
 
-### 14.1. Cách thiết kế phục hồi
+### 14.1. Recovery Design
 
-1. Dùng **business key/eventId** ổn định trong lệnh ghi, có constraint tương ứng.
-2. Khi timeout sau write, lưu tình trạng **UNKNOWN_OUTCOME** và tiến hành tra cứu/đối soát.
-3. Nếu thấy record khớp **cùng eventId và payload contract**, có thể coi hiệu ứng đã áp dụng và tiếp tục bằng **một bước đọc mới có kết quả xác nhận**.
-4. Nếu không thấy, vẫn phải xem consistency/read routing và thực trạng timeout; không kết luận quá sớm khi cluster chưa đủ sẵn sàng.
-5. Chỉ retry một command đã chứng minh **idempotent** và có giới hạn/deadline.
-6. Sau khi có transaction mới được xác nhận, dùng bookmark của transaction/phiên tương ứng để nối bước kế tiếp, không tái sử dụng bookmark cũ nhằm che gap.
+1. Use a stable **business key/eventId** in the write command, backed by a constraint.
+2. On write timeout, record **UNKNOWN_OUTCOME** and run lookup/reconciliation.
+3. If a record matches the **same eventId and payload contract**, treat the effect as applied and proceed using **a newly confirmed read**.
+4. If absent, still weigh read consistency/routing and timeout state; do not jump to conclusions before the cluster stabilizes.
+5. Only retry commands proven **idempotent** within bounded limits/deadlines.
+6. Once a new transaction is confirmed, use its session/transaction bookmarks for subsequent steps rather than reusing old bookmarks to hide gaps.
 
-### 14.2. Vì sao MERGE không tự đủ cho idempotency?
+### 14.2. Why Is MERGE Alone Insufficient for Idempotency?
 
 ~~~cypher
 MERGE (c:Customer {customerId: $customerId})
@@ -847,11 +847,11 @@ ON CREATE SET c.views = 0
 ON MATCH SET c.views = c.views + 1
 ~~~
 
-Retry sau mất phản hồi có thể làm `views` tăng lần nữa. `MERGE` chỉ đảm bảo một pattern, **không biến side effect “cộng 1” thành exactly-once**. Để đảm bảo mỗi view event được đếm một lần, cần event ID/receipt/aggregation phù hợp trong transaction Neo4j hoặc tại nguồn có thẩm quyền.
+Retrying after a lost response can increment `views` again. `MERGE` only ensures a pattern exists; **it does not turn an increment side effect into exactly-once**. To count each view event once, use an event ID/receipt/aggregation inside the Neo4j transaction or at the authoritative source.
 
-## 15. Bookmark và managed transaction retry
+## 15. Bookmarks and Managed Transaction Retries
 
-`Session.executeRead` và `Session.executeWrite` của Java Driver sử dụng **managed transactions**; callback có thể được gọi lại khi driver xác định lỗi transient có thể retry.
+The Java Driver's `Session.executeRead` and `Session.executeWrite` use **managed transactions**; callbacks can be invoked multiple times on retryable transient errors.
 
 ~~~java
 try (var session = driver.session(
@@ -865,47 +865,47 @@ try (var session = driver.session(
             .consume();
     });
     var bookmarkAfterCommit = session.lastBookmarks();
-    // Sử dụng bookmarkAfterCommit cho bước phụ thuộc.
+    // Use bookmarkAfterCommit for dependent steps.
 }
 ~~~
 
-Vì callback có thể được retry:
+Because callbacks can retry:
 
-- Không gửi email, gọi payment provider, push Redis hay ghi Cassandra **bên trong callback** rồi mong chúng rollback khi transaction Neo4j retry.
-- Không tự tạo eventId/UUID mới trong callback trên mỗi attempt nếu mục đích là xử lý **một event duy nhất**.
-- Đừng lưu một bookmark vào biến dùng chung từ **bên trong callback trước khi commit**; lấy bookmark sau khi `executeWrite` đã trả thành công.
-- Sử dụng parameterized Cypher, unique constraints, transaction boundaries và idempotent semantics.
+- Never send emails, call payment providers, push to Redis, or write Cassandra **inside the callback** expecting them to roll back when Neo4j retries.
+- Never mint a new eventId/UUID inside the callback per attempt if the goal is processing **one logical event**.
+- Never store a bookmark into a shared variable **from inside the callback before commit**; read bookmarks only after `executeWrite` returns cleanly.
+- Rely on parameterized Cypher, unique constraints, transaction boundaries, and idempotent semantics.
 
-### 15.1. Bookmark không phải transaction ID để resume
+### 15.1. A Bookmark Is Not a Transaction ID to Resume From
 
-Khi một transaction thất bại và driver retry, bookmark của một transaction đã hoàn tất trước đó có thể giúp **giữ thứ tự nhân quả**, nhưng nó **không cho phép resume transaction dang dở** ở bước thứ ba. Toàn bộ managed transaction callback có thể chạy lại. Không tự dùng bookmark để quyết định skip bước nghiệp vụ mà không có receipt hoặc trạng thái domain.
+When a transaction fails and the driver retries, bookmarks from earlier completed transactions help **preserve causal order**, yet they **do not resume an interrupted transaction** at step three. The entire managed transaction callback may re-run. Never use bookmarks to skip business steps without a recorded receipt or domain state.
 
-### 15.2. Retry của causal read có thể kéo dài thời gian chờ
+### 15.2. Causal Read Retries Can Lengthen Wait Times
 
-Một `executeRead` sử dụng bookmark chưa theo kịp có thể phải đợi trạng thái cần thiết, và policy retry có thể khiến tổng thời gian dài hơn một lần query nhanh bình thường. Cần:
+An `executeRead` carrying an unsatisfied bookmark may wait for required state, and retry policies can extend total duration beyond a typical fast query. Ensure:
 
-- Deadline ở API.
-- Timeout driver/transaction phù hợp.
-- Error mapping khi không thể đạt causal dependency.
-- Không retry vô hạn để “chờ replica”.
-- Telemetry phân biệt thời gian đợi mốc nhân quả và thời gian Cypher query, nếu hệ quan sát cho phép.
+- API-level deadlines.
+- Appropriate driver/transaction timeouts.
+- Error mapping when causal dependencies cannot be met.
+- No infinite retry loops "waiting for replicas."
+- Telemetry separating causal wait time from Cypher execution time where instrumentation supports it.
 
-## 16. Khi hai luồng làm việc độc lập chạy song song
+## 16. When Two Independent Flows Run Concurrently
 
-Một hiểu lầm thường gặp là: “Nếu session A và session B thuộc cùng service, driver sẽ luôn xếp thứ tự transaction đúng cho tôi.”
+A common misconception is: "If session A and session B belong to the same service, the driver will always order transactions properly for me."
 
-**Không đúng khi hai session độc lập không chia sẻ bookmark/manager hoặc khi application chưa xác định quan hệ phụ thuộc.** Driver không thể tự biết bước C có phải chờ một transaction A đang chạy trong thread khác hay không.
+**False when two independent sessions share no bookmarks/manager or when the application has not defined the dependency.** The driver cannot guess that step C must wait for an in-flight transaction A running on another thread.
 
-### 16.1. Phụ thuộc nối tiếp
+### 16.1. Sequential Dependency
 
 ~~~text
-Task A: commit node Customer -> lấy bookmark bA
-Task B: nhận bA -> MATCH Customer rồi MERGE relationship
+Task A: commit Customer node -> capture bookmark bA
+Task B: receive bA -> MATCH Customer then MERGE relationship
 ~~~
 
-Ứng dụng phải đảm bảo **Task B bắt đầu sau khi A được xác nhận**, không chỉ cùng tồn tại trong một thread pool.
+The application must ensure **Task B starts after A is confirmed**, not merely that both exist in the same thread pool.
 
-### 16.2. Phụ thuộc nhiều nhánh
+### 16.2. Fan-In / Multi-Branch Dependency
 
 ~~~text
       A: commit Customer, bA
@@ -914,81 +914,81 @@ Start
      \\
       B: commit Product, bB
              \
-       Join A + B -> Task C nhận {bA,bB} -> MERGE relationship
+       Join A + B -> Task C receives {bA,bB} -> MERGE relationship
 ~~~
 
-Ở đây C phải đợi **hai** tiền nhiệm thành công. Nếu A đã commit còn B thất bại, không thể lấy bookmark bA thay cho bB rồi tự coi hai endpoint đã tồn tại. Cần xử lý failure/retry/compensation đúng contract.
+Here C must wait for **two** predecessors to succeed. If A committed and B failed, you cannot substitute `bA` for `bB` and pretend both endpoints exist. Handle failures, retries, and compensation per contract.
 
-### 16.3. Một manager cho mọi tenant có thể tạo “global barrier” giả
+### 16.3. One Manager for All Tenants Can Create a False "Global Barrier"
 
-Giả sử tenant T-01 có job backfill graph 5 triệu nodes, tenant T-02 chỉ cần đọc một customer độc lập. Nếu cả hai nằm trong **cùng BookmarkManager**, request T-02 có thể bị ép phụ thuộc mốc của T-01. Điều này không tăng tính đúng theo nghiệp vụ T-02 nhưng có thể làm tăng latency và head-of-line blocking. Chia manager theo **causal dependency scope** và phân vùng tài nguyên đúng chỗ.
+Suppose tenant T-01 runs a 5-million-node graph backfill job while tenant T-02 merely reads an unrelated customer. If both share the **same `BookmarkManager`**, T-02's reads may wait on T-01's progress points. That adds zero correctness for T-02 while degrading latency and causing head-of-line blocking. Partition managers by **causal dependency scope** and isolate workloads.
 
-### 16.4. Bookmark không phải lock concurrency
+### 16.4. Bookmarks Are Not Concurrency Locks
 
-Nếu A và B đều cập nhật cùng một node với những quy tắc business xung đột, việc A/B biết bookmark **không thay thế unique constraints, khóa, atomic property update hoặc version guard**. Bookmark chỉ định quan hệ thứ tự/độ mới của transaction có phụ thuộc; nó không tự ngăn hai writer được phép chạy đồng thời khi không có guard.
+If A and B update the same node under conflicting business rules, sharing bookmarks **does not replace unique constraints, locks, atomic property updates, or version guards**. Bookmarks define ordering/freshness dependencies; they do not block two concurrent writers from racing without guards.
 
-## 17. Performance: dùng khi cần để không tăng latency ngoài ý muốn
+## 17. Performance: Use Only When Needed to Avoid Unwanted Latency
 
-### 17.1. Đường đi latency khi có bookmark
+### 17.1. Latency Breakdown with Bookmarks
 
 ~~~text
-Tổng thời gian của GET có bookmark
+Total time for bookmarked GET
   = admission/pool wait
   + route/connect
-  + causal catch-up wait (nếu replica chưa đạt mốc)
+  + causal catch-up wait (if replica lags behind point)
   + Cypher execution + result fetch
   + decode/serialize response
 ~~~
 
-Một truy vấn có `MATCH ... LIMIT 10` và index tốt vẫn có thể chậm nếu phải chờ causal state ở read replica. Không vội tạo thêm index chỉ vì thời gian end-to-end tăng sau khi bật bookmark.
+A query with `MATCH ... LIMIT 10` and great indexes can still be slow if waiting on causal state at a read replica. Do not rush to add indexes simply because end-to-end latency rose after enabling bookmarks.
 
-### 17.2. Đánh đổi “cùng session” và “qua nhiều sessions”
+### 17.2. Trade-off Between "Same Session" and "Multiple Sessions"
 
-Khi logic có thể thực hiện gọn trong **một transaction** hoặc **một session tuần tự**, cách đó thường đơn giản, ít phải truyền bookmark thủ công. Chỉ sử dụng cross-session bookmark khi thực sự có chia tách công việc: hai endpoints, nhiều worker hoặc kết hợp API mức cao và thấp.
+When logic fits cleanly in **one transaction** or **one sequential session**, it is simpler and avoids manual bookmark passing. Use cross-session bookmarks only when work genuinely spans boundaries: separate endpoints, multiple workers, or combining high-level and low-level APIs.
 
-### 17.3. Benchmark cần phân biệt tình huống
+### 17.3. Benchmarks Must Distinguish Scenarios
 
-| Kịch bản | Cần đo |
+| Scenario | What to Measure |
 |---|---|
-| Local instance không có replication lag | Baseline latency, chức năng đúng |
-| Cluster đồng bộ tốt | Chi phí thêm của bookmark trong điều kiện bình thường |
-| Read replica cố ý chậm | Causal wait, timeout rate và p99 |
-| Nhiều bookmarks kết hợp | Thời gian chờ phụ thuộc lớn nhất và kích thước causal context |
-| Shared manager quá rộng | Head-of-line blocking giữa workflows không liên quan |
-| 100 users cùng request read-your-writes | Pool utilization, throughput, error rate |
-| Driver failover/leader switch | Managed retry, bookmark reachability, unknown outcome |
+| Local instance with zero replication lag | Baseline latency, functional correctness |
+| Healthy synced cluster | Bookmark overhead under normal conditions |
+| Intentionally lagged read replica | Causal wait, timeout rate, and p99 |
+| Multiple combined bookmarks | Longest dependency wait and causal context size |
+| Overly broad shared manager | Head-of-line blocking across unrelated workflows |
+| 100 users concurrently requesting read-your-writes | Pool utilization, throughput, error rate |
+| Driver failover / leader switch | Managed retries, bookmark reachability, unknown outcomes |
 
-Không coi một thử nghiệm trên Neo4j **single-node** là đủ để chứng minh logic cross-session bookmark hoạt động trong môi trường routing/replication của cluster. Single-node giúp kiểm tra API và flow, nhưng không mô phỏng replica lag.
+Never treat a test on **single-node** Neo4j as sufficient proof that cross-session bookmark logic handles cluster routing and replication. Single-node tests verify APIs and flow, not replica lag.
 
-## 18. Phân loại lỗi khi dùng bookmark
+## 18. Classifying Errors When Using Bookmarks
 
-| Hiện tượng | Nhận định đúng | Hành động |
+| Symptom | Accurate Diagnosis | Action |
 |---|---|---|
-| Session B trả dữ liệu cũ vì **không truyền bookmark** | Thiếu causal dependency trong application | Mang bookmark/manager hoặc thay read contract |
-| Bookmark không đúng database | Causal context không hợp lệ | Từ chối/đối soát; không retry mù |
-| Cluster chưa đạt mốc trước deadline | Causal wait failure/timeout | Báo lỗi/pending với SLO rõ, không trả stale như thể mới |
-| Ghi A thất bại hoặc outcome không rõ | Không có bookmark A được xác nhận | Đối soát eventId/business key |
-| Driver authentication/authorization error | Không phải replication lag | Khắc phục quyền/cấu hình, không thay bookmark |
-| Session đóng trước khi consume/commit kết quả cần thiết | Có nguy cơ chưa hoàn tất công việc theo ý định | Consume result, đợi commit và lấy bookmark sau success |
-| Unique constraint conflict | Writer cạnh tranh hoặc payload không hợp lệ | Phân loại business conflict, không giải bằng bookmark |
-| Neo4j projector chưa nhận MongoDB event | Cross-store projection lag | Kiểm tra outbox, consumer, `sourceVersion` |
-| HTTP token tampered/too large | Input không tin cậy | Reject trước khi đưa vào driver |
+| Session B returns stale data because **bookmarks were omitted** | Missing causal dependency in application | Pass bookmarks/manager or adjust read contract |
+| Bookmark belongs to wrong database | Invalid causal context | Reject/reconcile; do not retry blindly |
+| Cluster misses point before deadline | Causal wait failure/timeout | Report error/pending per SLO; never serve stale data as fresh |
+| Write A failed or outcome unknown | No confirmed bookmark A exists | Reconcile by eventId/business key |
+| Driver auth/permission error | Not replication lag | Fix permissions/config, not bookmarks |
+| Session closed before consuming/committing needed work | Work may not have completed as intended | Consume results, await commit, capture bookmarks after success |
+| Unique constraint conflict | Competing writers or invalid payload | Classify as business conflict; bookmarks will not solve it |
+| Neo4j projector has not received MongoDB event | Cross-store projection lag | Check outbox, consumer, `sourceVersion` |
+| Tampered or oversized HTTP token | Untrusted input | Reject before passing to driver |
 
-**Không viết:**
+**Never write:**
 
 ~~~java
 try {
     return queryWithBookmarks();
 } catch (RuntimeException any) {
-    return java.util.List.of(); // Sai: timeout bị biến thành empty graph.
+    return java.util.List.of(); // Wrong: timeout turned into empty graph.
 }
 ~~~
 
-`queryWithBookmarks` chỉ là pseudo method minh họa lỗi thiết kế. Khi không đạt mốc cần thiết, **không được hạ mức nhất quán một cách im lặng** bằng cách chạy lại query không bookmark rồi trả 200 cho API vốn đã hứa read-your-writes.
+`queryWithBookmarks` is a pseudo-method illustrating a design flaw. When the required point is not met, **never silently downgrade consistency** by retrying without bookmarks and returning 200 on an API that promised read-your-writes.
 
-## 19. Kiểm thử causal consistency trong Java
+## 19. Testing Causal Consistency in Java
 
-### 19.1. Kiểm thử hành vi API với hai sessions
+### 19.1. Testing API Behavior Across Two Sessions
 
 ~~~java
 import java.util.Map;
@@ -1003,7 +1003,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class Neo4jBookmarkIntegrationTest {
-    private Driver driver; // Inject từ fixture Neo4j test.
+    private Driver driver; // Injected from Neo4j test fixture.
 
     @Test
     void readInAnotherSessionAfterCommittedWrite() {
@@ -1042,116 +1042,116 @@ class Neo4jBookmarkIntegrationTest {
 }
 ~~~
 
-**Đây là test skeleton**, chưa tạo/inject `Driver` và **không được chạy ở bước soạn nội dung**. Cần test instance/database cô lập, schema/fixture phù hợp và cleanup những nodes do test tạo. Tình huống một node và một cluster có replica vừa phục hồi **khác nhau**; test này kiểm tra **API propagation**, chưa chứng minh tránh stale reads dưới replication lag.
+**This is a test skeleton**—it does not initialize/inject `Driver` and **is not executed at the content-authoring step**. It requires an isolated test instance/database, matching schema/fixtures, and cleanup of test-created nodes. Single-node instances behave differently from clusters with recovering replicas; this test verifies **API propagation**, not stale-read avoidance under replication lag.
 
-### 19.2. Kiểm thử đồng thời A/B rồi C
+### 19.2. Concurrency Test: A and B Then C
 
-Để chứng minh C có thể đợi **hai tiền nhiệm**:
+To verify C waits for **two predecessors**:
 
-1. Tạo hai sessions độc lập A, B trong hai task; dùng barrier để cùng bắt đầu.
-2. A tạo `DemoPerson idA`, B tạo `DemoPerson idB` với constraints phù hợp.
-3. Sau khi cả hai transactions **hoàn tất thành công**, thu `Set<Bookmark>` từ mỗi session.
-4. Hợp nhất set bookmarks rồi mở session C bằng `withBookmarks(set)`.
-5. C `MATCH` cả hai endpoints và `MERGE` relationship.
-6. Đọc lại count nodes/relationships; nếu một endpoint thiếu, test phải thất bại rõ, không chấp nhận “MATCH trả 0 dòng nên query thành công nhưng không tạo cạnh”.
+1. Open two independent sessions A and B in two tasks; use a barrier to start concurrently.
+2. A creates `DemoPerson idA` and B creates `DemoPerson idB` with proper constraints.
+3. After **both transactions complete cleanly**, collect `Set<Bookmark>` from each session.
+4. Merge the bookmark sets and open session C with `withBookmarks(set)`.
+5. C `MATCH`es both endpoints and `MERGE`s the relationship.
+6. Re-read node/relationship counts; if an endpoint is missing, the test must fail clearly rather than accepting "MATCH returned 0 rows so the query succeeded without creating the edge."
 
-**Quan trọng:** callback Cypher chỉ ghi `MERGE` mà không `RETURN` có thể không tạo relationship nếu hai `MATCH` đầu không tìm thấy endpoints. Để biết workflow thực sự thành công, test/read query nên **trả count hoặc relationship ID** và assert có đúng dữ liệu. Bookmark chỉ bảo đảm mốc có thể quan sát được, không đảm bảo business key truyền vào đúng hoặc node thực sự được tạo trong transaction trước.
+**Important:** a Cypher callback running only `MERGE` without `RETURN` can silently create nothing if either leading `MATCH` finds no endpoint. To confirm workflow success, the write/read query should **return counts or relationship IDs** and assert exact data. Bookmarks guarantee state visibility, not that supplied business keys were valid or that prior transactions actually created the nodes.
 
-### 19.3. Ma trận tích hợp và chaos test
+### 19.3. Integration and Chaos Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Hai writes/read trong cùng session | Thao tác sau thấy trạng thái mà nó phụ thuộc |
-| Write A → read B qua `lastBookmarks/withBookmarks` | B đọc thấy hiệu ứng commit A |
-| Hai writes A/B → C với union bookmarks | C nhìn thấy cả hai tiền nhiệm |
-| Query đọc không có bookmark | Có thể đọc cũ trong cluster; không dùng làm contract read-your-writes |
-| `executableQuery` tuần tự | Manager mặc định nối transactions |
-| Mix `executableQuery` → Session cùng manager | Nối được causal chain |
-| Manager gắn vào sessions không liên quan | Đo head-of-line blocking/tác động latency |
-| Khác Java processes | Manager RAM không tự share; explicit propagation cần thiết |
-| Bookmark sai database hoặc token bị sửa | API từ chối/fail rõ, không fallback im lặng |
-| Read replica lag | Request có bookmark chờ/timeout theo deadline, không chấp nhận stale |
-| Read replica failover | Driver/routing xử lý đúng theo policy và lỗi được phân loại |
-| Write timeout sau commit | UNKNOWN_OUTCOME; đối soát theo event ID |
-| Managed transaction retry | Không tạo side effect ngoài Neo4j lặp |
-| MongoDB vừa commit nhưng Neo4j projector trễ | Bookmark Neo4j cũ không hứa thấy source v8 |
-| Graph read có `sourceVersion` mới hơn yêu cầu | API không nhầm bookmark thành exact snapshot |
-| Quyền tenant bị thay đổi | Authorization vẫn áp dụng dù bookmark hợp lệ |
-| Test ở single-node | Kiểm tra API, không ngoại suy về replica lag |
+| Two writes/reads in one session | Later operation sees state it depends on |
+| Write A → read B via `lastBookmarks/withBookmarks` | B observes A's committed effects |
+| Two writes A/B → C with union of bookmarks | C sees both predecessors |
+| Unbookmarked read query | May read stale state in a cluster; not a read-your-writes contract |
+| Sequential `executableQuery` | Default manager chains transactions |
+| Mix `executableQuery` → Session with shared manager | Causal chain preserved |
+| Manager attached to unrelated sessions | Measure head-of-line blocking / latency impact |
+| Across Java processes | In-memory manager is not shared; explicit propagation required |
+| Bookmark for wrong database or tampered token | API rejects/fails clearly without silent fallback |
+| Read replica lag | Bookmarked request waits/times out per deadline, never serves stale data |
+| Read replica failover | Driver/routing handles per policy and errors are classified |
+| Write timeout after commit | UNKNOWN_OUTCOME; reconcile by event ID |
+| Managed transaction retry | No duplicate external side effects outside Neo4j |
+| MongoDB committed, Neo4j projector lagging | Old Neo4j bookmark does not promise source v8 visibility |
+| Graph read has newer `sourceVersion` than requested | API does not mistake bookmarks for exact snapshots |
+| Tenant permissions changed | Authorization still enforced even with valid bookmarks |
+| Single-node test | Verifies APIs; do not extrapolate to replica lag |
 
-### 19.4. Dữ liệu test không nên dùng production
+### 19.4. Never Use Production Data for Testing
 
-Tránh tạo node test trong graph production rồi dùng `MATCH (n) DETACH DELETE n` để dọn, vì nó có thể xóa dữ liệu thật. Dùng database/container test, label/key namespace riêng, TTL/cleanup do fixture quản lý và quyền tối thiểu. Test failover/partition mạng phải chạy trên cluster môi trường thử nghiệm có kiểm soát.
+Avoid creating test nodes in a production graph and cleaning up with `MATCH (n) DETACH DELETE n`, which can wipe real data. Use dedicated test databases/containers, isolated label/key namespaces, fixture-managed TTL/cleanup, and least-privilege credentials. Failover and network-partition tests must run only on controlled test clusters.
 
-## 20. Metrics và runbook khi causal read chậm
+## 20. Metrics and Runbook When Causal Reads Slow Down
 
-### 20.1. Metric và trace nên đo
+### 20.1. Metrics and Traces to Measure
 
-| Metric đề xuất | Cách diễn giải |
+| Proposed Metric | Interpretation |
 |---|---|
-| `neo4j_causal_read_latency_p95/p99` | Latency của read có yêu cầu mốc nhân quả |
-| `neo4j_read_latency_without_bookmark` | Baseline các query độc lập |
-| `neo4j_causal_wait_timeout_total` | Số request không đạt causal dependency đúng deadline |
-| `neo4j_read_routing_failures_total` | Lỗi chọn/read endpoint hoặc kết nối |
-| `neo4j_transaction_retry_total` | Tần suất retry của managed transactions |
-| `neo4j_connection_pool_wait` | Thời gian chờ connection/slot ở driver |
-| `neo4j_bookmark_context_reject_total` | Token sai phạm vi, không hợp lệ hoặc quá lớn |
-| `neo4j_projection_lag_seconds` | Neo4j projector còn trễ nguồn bao lâu |
-| `neo4j_min_version_unmet_total` | Graph chưa đạt `sourceVersion` được yêu cầu |
-| `http_get_after_post_failed_total` | API không đáp ứng contract read-your-writes |
+| `neo4j_causal_read_latency_p95/p99` | Latency of reads requiring causal checkpoints |
+| `neo4j_read_latency_without_bookmark` | Baseline for independent queries |
+| `neo4j_causal_wait_timeout_total` | Requests failing to satisfy causal dependency before deadline |
+| `neo4j_read_routing_failures_total` | Read endpoint selection or connection failures |
+| `neo4j_transaction_retry_total` | Retry frequency of managed transactions |
+| `neo4j_connection_pool_wait` | Time waiting for connection slots in the driver |
+| `neo4j_bookmark_context_reject_total` | Out-of-scope, invalid, or oversized tokens |
+| `neo4j_projection_lag_seconds` | How far the Neo4j projector lags behind the source |
+| `neo4j_min_version_unmet_total` | Graph has not yet reached required `sourceVersion` |
+| `http_get_after_post_failed_total` | API failed to honor read-your-writes contract |
 
-Các tên trên là **metric do ứng dụng đề xuất**, không phải khẳng định tất cả có sẵn trong Neo4j Driver. Để đo chính xác thời gian đợi bookmark, cần trace timings có kiểm soát và chỉ tách “causal wait” khi có instrumentation tương ứng.
+These names are **application-proposed metrics**, not claims that all exist built-in in the Neo4j Driver. Measuring bookmark wait precisely requires controlled tracing and only splitting out "causal wait" where instrumentation supports it.
 
-**Không dùng raw bookmark value, customerId, eventId hoặc email làm metric labels** vì cardinality, thông tin nhạy cảm và tính không ổn định. Dùng `operation`, `databaseRole`, `causalRequired` và `result` làm nhãn có số lượng giới hạn.
+**Never use raw bookmark values, customerId, eventId, or email as metric labels** due to cardinality, sensitive data, and instability. Use bounded labels like `operation`, `databaseRole`, `causalRequired`, and `result`.
 
-### 20.2. Runbook ngắn cho “POST thành công, GET không thấy”
+### 20.2. Short Runbook for "POST Succeeded, GET Cannot See It"
 
 ~~~mermaid
 flowchart TD
-    A["POST đã xác nhận commit?"] --> B{"Có bookmark/receipt tương ứng?"}
-    B -- "Không" --> C["Phân biệt thiếu propagation hay write unknown outcome"]
-    B -- "Có" --> D{"GET có dùng đúng database + bookmark?"}
-    D -- "Không" --> E["Sửa causal context/routing/HTTP handoff"]
-    D -- "Có" --> F{"GET chờ rồi timeout?"}
-    F -- "Có" --> G["Kiểm tra replication lag/cluster health/deadline"]
-    F -- "Không" --> H{"Graph query tìm đúng tenant/key?"}
-    H -- "Không" --> I["Sửa query/authorization/schema"]
-    H -- "Có" --> J["Nếu Neo4j là projection: kiểm tra outbox/sourceVersion"]
-    C --> K["Reconcile idempotent theo eventId"]
+    A["Did POST confirm commit?"] --> B{"Corresponding bookmark/receipt exists?"}
+    B -- "No" --> C["Distinguish missing propagation vs unknown write outcome"]
+    B -- "Yes" --> D{"Did GET use same database + bookmarks?"}
+    D -- "No" --> E["Fix causal context/routing/HTTP handoff"]
+    D -- "Yes" --> F{"Did GET wait and time out?"}
+    F -- "Yes" --> G["Inspect replication lag/cluster health/deadlines"]
+    F -- "No" --> H{"Does graph query match right tenant/key?"}
+    H -- "No" --> I["Fix query/authorization/schema"]
+    H -- "Yes" --> J["If Neo4j is a projection: inspect outbox/sourceVersion"]
+    C --> K["Idempotently reconcile by eventId"]
 ~~~
 
-**Thực hiện theo thứ tự:**
+**Follow in order:**
 
-1. Xác nhận POST thật sự đã commit **Neo4j transaction** hay chỉ commit MongoDB nguồn.
-2. Nếu Neo4j write thành công, xác nhận đã lấy `lastBookmarks()` **sau** commit và query mới dùng đúng bookmark.
-3. Kiểm tra database name, routing URI, cluster health, thời gian chờ và managed retry.
-4. Xác nhận `MATCH` predicate, tenantId, ID types, unique constraints và quyền dữ liệu.
-5. Nếu graph là read model, so `sourceVersion` với source và consumer lag; bookmark không sửa projection chưa được tạo.
-6. Đánh giá queue/pool/thread contention nếu p99 cao; không tăng timeout vô hạn.
-7. Chỉ bỏ yêu cầu bookmark khi **hợp đồng API cho phép eventual consistency**, không thay đổi ngầm.
+1. Confirm POST actually committed a **Neo4j transaction** rather than only committing the MongoDB source.
+2. If Neo4j wrote cleanly, verify `lastBookmarks()` was captured **after** commit and the new query uses those bookmarks.
+3. Inspect database name, routing URI, cluster health, wait times, and managed retries.
+4. Verify `MATCH` predicates, `tenantId`, ID types, unique constraints, and data permissions.
+5. If the graph is a read model, compare `sourceVersion` against the source and consumer lag; bookmarks cannot fix an unapplied projection.
+6. Evaluate queue/pool/thread contention if p99 is high; never increase timeouts infinitely.
+7. Only drop bookmark requirements when the **API contract permits eventual consistency**, never silently.
 
-### 20.3. Không giải bằng sleep cố định
+### 20.3. Never Solve with Fixed Sleeps
 
 ~~~java
-// PHẢN VÍ DỤ.
+// ANTI-EXAMPLE.
 writeGraph();
-Thread.sleep(500);       // Không có bảo đảm replica đã theo kịp.
+Thread.sleep(500);       // No guarantee replicas caught up.
 return readGraph();
 ~~~
 
-Ngủ cố định chỉ làm tăng latency trung bình và vẫn có thể đọc cũ khi replication chậm hơn 500 ms. Nếu read phải phụ thuộc commit Neo4j, dùng bookmark; nếu phụ thuộc MongoDB → Neo4j projection, dùng **độ tiến triển projection/sourceVersion** hoặc thông báo pending.
+Fixed sleeping inflates average latency and still returns stale data whenever replication lags beyond 500 ms. When reads depend on a Neo4j commit, use bookmarks; when they depend on MongoDB → Neo4j projection, use **projection progress/`sourceVersion`** or return pending.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-**Bối cảnh:** một Java Commerce Platform dùng MongoDB cho đơn hàng có thẩm quyền, Redis cho cache, Cassandra cho timeline và Neo4j cho graph `Customer–PURCHASED→Product`. Neo4j chạy cluster có routing; mỗi HTTP request có thể tới một Java instance khác. Event từ MongoDB được phát qua outbox, projector có thể trễ và broker có thể gửi lại event.
+**Context:** A Java Commerce Platform uses MongoDB for authoritative orders, Redis for caches, Cassandra for timelines, and Neo4j for the `Customer–PURCHASED→Product` graph. Neo4j runs as a routed cluster; each HTTP request may hit a different Java instance. Events from MongoDB flow via an outbox; the projector can lag and the broker can redeliver events.
 
-### Bài A — Read-your-writes cùng Session
+### Exercise A — Read-Your-Writes Within One Session
 
-Viết một `Session` dùng `executeWrite` tạo `Customer(T-01,C-71)` rồi `executeRead` kiểm tra node. Giải thích tại sao không cần tự lấy `lastBookmarks` cho từng transaction trong cùng session, và vì sao session không nên chia sẻ cho hai concurrent HTTP requests.
+Write one `Session` using `executeWrite` to create `Customer(T-01,C-71)` and then `executeRead` to check the node. Explain why you do not need to manually capture `lastBookmarks` between sequential transactions in the same session, and why a session must not be shared across two concurrent HTTP requests.
 
-### Bài B — Hai Session khác nhau
+### Exercise B — Two Separate Sessions
 
-Ghi Customer ở session A, đóng A; tạo session B để đọc. Hãy sử dụng:
+Write Customer in session A, close A, then open session B to read. Use:
 
 ~~~java
 Set<Bookmark> bookmarks = sessionA.lastBookmarks();
@@ -1160,105 +1160,105 @@ SessionConfig.builder().withDatabase("neo4j")
     .withBookmarks(bookmarks).build();
 ~~~
 
-Giải thích **thời điểm** lấy bookmark và điều xảy ra nếu ghi thất bại trước commit.
+Explain **when** to capture bookmarks and what happens if the write fails before commit.
 
-### Bài C — Hai nhánh độc lập
+### Exercise C — Two Independent Branches
 
-Worker A ghi Customer; worker B ghi Product. Worker C phải tạo `(Customer)-[:FOLLOWS]->(Product)`.
+Worker A writes Customer; worker B writes Product. Worker C must create `(Customer)-[:FOLLOWS]->(Product)`.
 
-**Yêu cầu:** vẽ DAG phụ thuộc, thu bookmarks từ A/B, hợp nhất chúng và chỉ cho C chạy sau hai commit được xác nhận. Nếu B chưa commit, union có mỗi bookmark A có đủ không?
+**Task:** Sketch the dependency DAG, collect bookmarks from A and B, merge them, and allow C to run only after both commits are confirmed. If B has not committed yet, is a union containing only A's bookmark enough?
 
-### Bài D — BookmarkManager và phạm vi manager
+### Exercise D — BookmarkManager and Manager Scope
 
-Tạo một `BookmarkManager` dùng `BookmarkManagers.defaultManager(BookmarkManagerConfig.builder().build())`. Gắn vào hai sessions thuộc cùng workflow. Sau đó giả sử mọi tenant dùng chung manager đó để phục vụ GET độc lập.
+Create a `BookmarkManager` with `BookmarkManagers.defaultManager(BookmarkManagerConfig.builder().build())`. Attach it to two sessions in the same workflow. Then suppose every tenant shares that same manager for independent GET requests.
 
-**Yêu cầu:** phân tích về causal chain quá rộng, latency, memory/scope và đề xuất cách chia manager theo yêu cầu.
+**Task:** Analyze overly broad causal chains, latency, and memory/scope, and propose how to partition managers appropriately.
 
-### Bài E — executableQuery và Session
+### Exercise E — executableQuery and Session
 
-Dùng `driver.executableQuery()` ghi node Marker, rồi tạo session mới đọc Marker. Hãy gắn:
+Use `driver.executableQuery()` to write a Marker node, then open a new session to read Marker. Attach:
 
 ~~~java
 .withBookmarkManager(driver.executableQueryBookmarkManager())
 ~~~
 
-Giải thích sự khác nhau với session mới **không manager** và vì sao driver instance mới không tự kế thừa bookmark manager RAM của instance cũ.
+Explain the difference compared to a new session **without a manager**, and why a second `Driver` instance does not automatically inherit the first instance's in-memory bookmark manager.
 
-### Bài F — HTTP qua hai Java instances
+### Exercise F — HTTP Across Two Java Instances
 
-POST /graph/customer chạy ở Java instance A; GET /graph/customer chạy ở instance B. Hãy đề xuất một **opaque causal handle** gắn database + tenant + deadline, được tạo sau Neo4j commit. B làm gì với handle?
+`POST /graph/customer` runs on Java instance A; `GET /graph/customer` runs on instance B. Design an **opaque causal handle** bound to database + tenant + deadline, issued after Neo4j commit. What does B do with the handle?
 
-**Yêu cầu:** không truyền session object; không coi bookmark là auth token; không cho client sửa bookmark để mở quyền đọc; phân loại token sai context.
+**Requirements:** Never serialize the session object; never treat bookmarks as auth tokens; prevent clients from tampering with bookmarks to gain read access; classify out-of-context tokens.
 
-### Bài G — Graph lag khác cross-session lag
+### Exercise G — Graph Lag vs. Cross-Session Lag
 
-MongoDB Order v8 đã commit, nhưng Neo4j OrderView chỉ ở v7. Một API có bookmark Neo4j sinh ra từ một transaction trước đó.
+MongoDB Order v8 committed, while Neo4j OrderView is still at v7. An API carries a Neo4j bookmark produced by an earlier transaction.
 
-**Yêu cầu:** bookmark cũ có đảm bảo nhìn thấy Order v8 không? Thiết kế `minVersion=8` dựa trên graph projection progress/outbox, phân biệt với causal read sau khi Neo4j projector v8 **đã commit**.
+**Task:** Does the old bookmark guarantee seeing Order v8? Design `minVersion=8` based on graph projection progress/outbox, contrasting it with causal reads after the Neo4j v8 projector **has committed**.
 
-### Bài H — Timeout sau ghi
+### Exercise H — Timeout After Write
 
-Neo4j đã commit `AppliedEvent(eventId=evt-42)` nhưng response mất. Caller không nhận bookmark mới, retry cùng eventId.
+Neo4j committed `AppliedEvent(eventId=evt-42)`, but the response was lost. The caller received no new bookmark and retries with the same `eventId`.
 
-**Yêu cầu:** phân biệt unknown outcome với missing node; thiết kế idempotency/reconciliation. Có được tự tạo “b42” bằng cách tăng giá trị bookmark cũ không?
+**Task:** Distinguish unknown outcome from a missing node; design idempotency/reconciliation. May you fabricate `"b42"` by incrementing an old bookmark value?
 
-### Bài I — Load test và consistency contract
+### Exercise I — Load Testing and Consistency Contracts
 
-So sánh 1.000 requests GET có/không bookmark trên Neo4j cluster khi một replica cố tình bị chậm. Chọn metric cần đo và chính sách nếu bookmark wait vượt deadline.
+Compare 1,000 GET requests with and without bookmarks on a Neo4j cluster when one replica is intentionally lagged. Choose metrics to measure and a policy when bookmark waits exceed the deadline.
 
-**Yêu cầu:** giải thích tại sao một test single-node không chứng minh yêu cầu read-your-writes giữa hai sessions trên các thành viên cluster.
+**Task:** Explain why a single-node test cannot prove cross-session read-your-writes across cluster members.
 
-## 22. Hướng giải và các bẫy cần tránh
+## 22. Solution Guidance and Traps to Avoid
 
-| Bài | Kết quả đúng cần nêu |
+| Exercise | Key Answer to Cover |
 |---|---|
-| A | Cùng session tự truyền bookmarks theo thứ tự transactions; đóng session sau use case |
-| B | Lấy bookmark sau commit đã xác nhận; session B dùng `withBookmarks` với cùng database |
-| C | C cần **tập hợp đủ bookmarks từ các tiền nhiệm** và application phải join sau commit |
-| D | Manager chung chỉ hợp lý cho cùng causal scope; manager toàn cầu gây chờ không cần thiết |
-| E | `executableQuery` có manager mặc định; session có thể chia sẻ qua `executableQueryBookmarkManager` |
-| F | Dùng causal handle được bảo vệ và ràng buộc database/tenant; auth riêng |
-| G | Bookmark Neo4j không biết MongoDB v8; cần sourceVersion/projection progress |
-| H | Không tự dựng bookmark; tra event ID, xác minh payload, retry idempotent có giới hạn |
-| I | Đo p99/timeout, causal wait, pool và replication lag; không silently drop bookmark |
+| A | Same session chains bookmarks across sequential transactions automatically; close session after use case |
+| B | Capture bookmarks after confirmed commit; session B uses `withBookmarks` on the same database |
+| C | C needs **the full set of bookmarks from all predecessors**, and the app joins after commits |
+| D | A shared manager fits one causal scope; a global manager causes unnecessary waiting |
+| E | `executableQuery` has a default manager; sessions can share it via `executableQueryBookmarkManager` |
+| F | Use a protected causal handle bound to database/tenant; keep auth separate |
+| G | Neo4j bookmarks know nothing about MongoDB v8; use `sourceVersion`/projection progress |
+| H | Never fabricate bookmarks; look up event ID, verify payload, use bounded idempotent retries |
+| I | Measure p99/timeouts, causal wait, pool, and replication lag; never silently drop bookmarks |
 
-**Các bẫy chung:**
+**Common traps:**
 
-- Coi token bookmark là version số có thể cộng/trừ.
-- Lấy bookmark **trước khi write commit**.
-- Tự tạo session mới nhưng không truyền bookmark khi API đòi read-your-writes.
-- Dùng bookmark của một Neo4j database khác.
-- Dùng chung manager cho hàng nghìn workflows không phụ thuộc.
-- Nghĩ bookmark tự chống duplicate nodes/events hoặc khóa hai writer đồng thời.
-- Dùng Neo4j bookmark thay cho MongoDB outbox/Cassandra projection progress.
-- Khi timeout, retry `CREATE` hoặc increment không idempotent mà không đối soát.
-- Gọi `Thread.sleep` cố định rồi coi là bảo đảm nhất quán.
+- Treating bookmark tokens as numeric versions you can add/subtract.
+- Capturing bookmarks **before the write commits**.
+- Opening a new session without passing bookmarks when an API promises read-your-writes.
+- Passing bookmarks from a different Neo4j database.
+- Sharing one manager across thousands of independent workflows.
+- Thinking bookmarks prevent duplicate nodes/events or lock concurrent writers.
+- Using Neo4j bookmarks in place of MongoDB outbox / Cassandra projection progress.
+- Retrying non-idempotent `CREATE` or increments blindly on timeouts without reconciling.
+- Calling fixed `Thread.sleep` and treating it as a consistency guarantee.
 
-## 23. Quy trình ra quyết định khi thiết kế causal consistency
+## 23. Decision Flow for Designing Causal Consistency
 
 ~~~mermaid
 flowchart TD
-    A["Request cần đọc graph"] --> B{"Có phụ thuộc một Neo4j write trước đó?"}
-    B -- "Không" --> C["Dùng read policy thông thường"]
-    B -- "Có" --> D{"Neo4j write đã commit xác nhận?"}
-    D -- "Không / unknown" --> E["Đối soát idempotent eventId/business key"]
-    D -- "Có" --> F{"Cùng một Session tuần tự?"}
-    F -- "Có" --> G["Driver tự nối nhân quả"]
-    F -- "Không" --> H{"Các sessions chia sẻ BookmarkManager?"}
-    H -- "Có" --> I["Dùng manager thuộc đúng causal scope"]
-    H -- "Không" --> J["Lấy lastBookmarks và truyền withBookmarks"]
-    G --> K["executeRead với deadline"]
+    A["Request needs to read graph"] --> B{"Depends on an earlier Neo4j write?"}
+    B -- "No" --> C["Use standard read policy"]
+    B -- "Yes" --> D{"Was Neo4j write commit confirmed?"}
+    D -- "No / unknown" --> E["Idempotent reconciliation by eventId/business key"]
+    D -- "Yes" --> F{"Sequential in same Session?"}
+    F -- "Yes" --> G["Driver chains causally automatically"]
+    F -- "No" --> H{"Sessions share BookmarkManager?"}
+    H -- "Yes" --> I["Use manager scoped to causal workflow"]
+    H -- "No" --> J["Capture lastBookmarks and pass withBookmarks"]
+    G --> K["executeRead with deadline"]
     I --> K
     J --> K
-    K --> L{"Thành công và đúng business predicate?"}
-    L -- "Có" --> M["Trả kết quả"]
-    L -- "Không" --> N["Phân loại lag / timeout / wrong key / source projection"]
+    K --> L{"Succeeded and matches business predicate?"}
+    L -- "Yes" --> M["Return result"]
+    L -- "No" --> N["Classify lag / timeout / wrong key / source projection"]
     E --> N
 ~~~
 
-### 23.1. Mẫu thiết kế trước khi viết code
+### 23.1. Design Template Before Coding
 
-Với mỗi API, hãy viết một **consistency contract** ngắn:
+For each API, write a brief **consistency contract**:
 
 ~~~text
 API: GET /graph/customers/{id}/purchases
@@ -1278,56 +1278,56 @@ Failure handling:
 Observability: latency, timeouts, lag, retry, token scope
 ~~~
 
-Con số timeout cụ thể cần được chọn theo **SLO**, không suy từ ví dụ. Contract phải phân biệt “sau write trực tiếp vào Neo4j” với “sau write ở nguồn khác nhưng graph chưa được cập nhật”.
+Exact timeout numbers must be chosen from **SLOs**, not copied from examples. The contract must distinguish "after a direct Neo4j write" from "after a write in another source not yet projected to the graph."
 
-### 23.2. Khi nào không cần chờ bookmark?
+### 23.2. When Is Waiting on Bookmarks Unnecessary?
 
-Một dashboard xem tổng quan graph mỗi 60 giây có thể chấp nhận **eventual consistency**; truyền bookmark cuối của mọi tenant vào từng query sẽ tạo chi phí không cần thiết. Ngược lại, một workflow vừa thêm quan hệ rồi kiểm tra ngay để quyết định bước tiếp theo nên dùng causal chaining rõ ràng **hoặc gộp vào transaction Neo4j** nếu thích hợp.
+A graph overview dashboard refreshing every 60 seconds can accept **eventual consistency**; passing every tenant's latest bookmark into every query incurs needless overhead. Conversely, a workflow that just added a relationship and immediately checks it to decide the next step should use explicit causal chaining **or combine both into one Neo4j transaction** where appropriate.
 
-**Câu hỏi quan trọng không phải “có bookmark cho tất cả API không?”, mà là “công việc này phụ thuộc transaction Neo4j nào đã được xác nhận?”**
+**The key question is not "Should every API use bookmarks?", but "Which confirmed Neo4j commit must this work observe?"**
 
-## 24. Checklist trước production
+## 24. Production Readiness Checklist
 
-1. **Business requirement:** API nào thực sự đòi read-your-writes, API nào cho phép eventual consistency?
-2. **Causal predecessor:** đã xác định chính xác transaction Neo4j cần nhìn thấy chưa?
-3. **Database scope:** writer/reader đều dùng database tường minh và đúng cluster?
-4. **Transaction completion:** chỉ lấy bookmark **sau commit thành công**, kết quả query đã consume khi cần?
-5. **Single-session case:** không tạo thêm quản lý bookmark thủ công nếu các transactions đã tuần tự trong một session?
-6. **Cross-session:** `lastBookmarks()` được truyền đủ và `withBookmarks(...)` chỉ dùng cho sessions cần phụ thuộc?
-7. **Multi-predecessor:** đã hợp nhất tất cả bookmarks cần thiết và đợi các tiền nhiệm commit thành công?
-8. **BookmarkManager:** phạm vi gắn manager có phù hợp một causal workflow, không global coupling vô cớ?
-9. **executableQuery:** có hiểu manager mặc định và cách chia sẻ với session?
-10. **Read/write routing:** `executeRead/executeWrite` dùng đúng ý định, không xem routing như bảo đảm read-your-writes?
-11. **Concurrency:** không chia sẻ `Session` giữa threads hoặc giữ transaction qua các HTTP requests?
-12. **Cross-instance:** có handoff causal context giữa Java service instances khi request có thể đi sang instance khác?
-13. **HTTP security:** token/handle có identity, database, tenant, integrity, TTL, size limit và quyền truy cập riêng?
-14. **Opaque format:** không so sánh/cộng trừ bookmark string hoặc đoán transaction number?
-15. **Version compatibility:** sử dụng API đúng Neo4j Java Driver 5.x/6.x; bản 6.x dùng `lastBookmarks()` và `Bookmark.from/value` cho từng token?
-16. **No global snapshot assumption:** bookmark chỉ yêu cầu mốc tối thiểu, không ép query thấy đúng một revision cố định?
-17. **Domain version:** có `sourceVersion`/eventId riêng khi xử lý event đến trễ/duplicate?
-18. **Cross-store:** không dùng bookmark Neo4j để giả định MongoDB/Redis/Cassandra đã đồng bộ?
-19. **Unknown outcome:** write timeout có quy trình reconciliation; không tạo token/receipt thành công giả?
-20. **Managed retries:** callback `executeWrite` idempotent, không gọi external side effect không thể rollback?
-21. **Deadline:** read phải chờ causal state có timeout/budget; không sleep hoặc retry vô hạn?
-22. **Error mapping:** phân biệt stale read, missing node, invalid token, auth error, projection lag và causal wait timeout?
-23. **Constraints:** business identity được bảo vệ bởi unique constraints, không dùng bookmark để tránh duplicate?
-24. **Observability:** có latency theo causal read, manager scope, routing/pool, lag, failover và error rate?
-25. **Integration tests:** đã kiểm thử hai sessions, union bookmarks, executableQuery, manager, timeout và cross-process handoff?
-26. **Cluster tests:** có phép thử replica lag/failover thay vì chỉ test single-node?
-27. **Security/logging:** raw bookmark, credential, tenant ID, PII không bị phơi trong logs/metrics?
-28. **Rollback:** khi causal chain làm p99 xấu đi, có phương án điều chỉnh scope/contract mà không âm thầm phá cam kết nhất quán?
+1. **Business requirement:** Which APIs truly require read-your-writes, and which permit eventual consistency?
+2. **Causal predecessor:** Have you identified the exact Neo4j transaction that must be visible?
+3. **Database scope:** Do writer and reader both specify the exact database and target cluster?
+4. **Transaction completion:** Are bookmarks captured **only after a successful commit**, with results consumed as needed?
+5. **Single-session case:** Do you avoid unnecessary manual bookmark plumbing when sequential transactions share one session?
+6. **Cross-session:** Are `lastBookmarks()` passed completely and `withBookmarks(...)` applied only to dependent sessions?
+7. **Multi-predecessor:** Are all required predecessor bookmarks merged only after every predecessor commits cleanly?
+8. **BookmarkManager:** Is the manager scoped to one causal workflow rather than causing global coupling?
+9. **executableQuery:** Are its default manager and session-sharing mechanics understood?
+10. **Read/write routing:** Are `executeRead/executeWrite` used per intent without mistaking routing for read-your-writes?
+11. **Concurrency:** Are `Session` instances never shared across threads or held open across HTTP requests?
+12. **Cross-instance:** Is causal context handed off across Java service instances when requests can land on different nodes?
+13. **HTTP security:** Do tokens/handles enforce identity, database, tenant, integrity, TTL, size limits, and separate authorization?
+14. **Opaque format:** Do you avoid comparing/incrementing bookmark strings or guessing transaction numbers?
+15. **Version compatibility:** Are you using the right APIs for Neo4j Java Driver 5.x/6.x (6.x uses `lastBookmarks()` and per-token `Bookmark.from/value`)?
+16. **No global snapshot assumption:** Do you remember bookmarks enforce only a minimum point, not a fixed historical revision?
+17. **Domain version:** Do you have separate `sourceVersion`/`eventId` handling for late or duplicate events?
+18. **Cross-store:** Do you avoid assuming Neo4j bookmarks mean MongoDB/Redis/Cassandra are synchronized?
+19. **Unknown outcome:** Do write timeouts have reconciliation workflows rather than fabricating fake success tokens/receipts?
+20. **Managed retries:** Are `executeWrite` callbacks idempotent with no non-rollbackable external side effects?
+21. **Deadlines:** Do causal-wait reads enforce timeouts/budgets instead of sleeping or retrying indefinitely?
+22. **Error mapping:** Do you separate stale reads, missing nodes, invalid tokens, auth errors, projection lag, and causal wait timeouts?
+23. **Constraints:** Are business identities guarded by unique constraints rather than relying on bookmarks to prevent duplicates?
+24. **Observability:** Do you track causal read latency, manager scope, routing/pool wait, lag, failover, and error rates?
+25. **Integration tests:** Have you tested cross-session handoff, union bookmarks, `executableQuery`, managers, timeouts, and cross-process handoff?
+26. **Cluster tests:** Have you tested replica lag and failover rather than single-node tests alone?
+27. **Security/logging:** Are raw bookmarks, credentials, tenant IDs, and PII kept out of logs and metrics?
+28. **Rollback plan:** If causal chaining degrades p99, is there a plan to adjust scope/contracts without silently breaking consistency promises?
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**Bookmark của Neo4j là một mốc giao dịch**, giúp các thao tác **có phụ thuộc nhân quả** bắt đầu khi database đã đạt ít nhất trạng thái của transaction trước. Trong cùng một `Session`, Java Driver quản lý bookmarks tự động; giữa những sessions có phụ thuộc, dùng **`lastBookmarks()` và `withBookmarks(...)`** hoặc **`BookmarkManager`** trong phạm vi phù hợp.
+**A Neo4j bookmark is a transaction checkpoint**, allowing **causally dependent** operations to begin once the database has reached at least the prior transaction's state. Within one `Session`, the Java Driver manages bookmarks automatically; across dependent sessions, use **`lastBookmarks()` and `withBookmarks(...)`** or a **`BookmarkManager`** scoped appropriately.
 
-**`driver.executableQuery()` có bookmark manager mặc định**, và có thể chia sẻ nó với `Session` khi cần kết hợp hai API. Nhưng bookmarks không phải transaction lock, không phải revision của một entity, không phải idempotency key, không phải thông tin phân quyền, và **không thay thế việc đồng bộ dữ liệu giữa MongoDB, Redis, Cassandra và Neo4j**.
+**`driver.executableQuery()` includes a default bookmark manager** and can share it with `Session` when mixing both APIs. However, bookmarks are not transaction locks, not entity revisions, not idempotency keys, not authorization credentials, and **do not replace data synchronization across MongoDB, Redis, Cassandra, and Neo4j**.
 
-Khi thiết kế một API Java, hãy hỏi **“tôi cần nhìn thấy commit Neo4j nào?”** rồi truyền causal context tương ứng, kiểm soát timeout và xác minh dữ liệu bằng business predicate. Nếu nguồn là MongoDB mà graph chưa theo kịp, phải giải quyết bằng **outbox, projection progress, sourceVersion và reconciliation**, không chỉ bằng một Neo4j bookmark cũ.
+When designing a Java API, ask **"Which confirmed Neo4j commit must I observe?"**, propagate the corresponding causal context, bound timeouts, and verify data via business predicates. When MongoDB is the source and the graph lags behind, solve it with **outbox, projection progress, `sourceVersion`, and reconciliation**—not an outdated Neo4j bookmark.
 
-Đây là cách duy trì **đúng thứ tự nhân quả khi thật sự cần**, đồng thời tránh buộc những request không liên quan phải chờ nhau và làm suy giảm khả năng mở rộng của hệ thống.
+This keeps **causal ordering accurate when truly required**, while preventing unrelated requests from blocking each other and degrading system scalability.
 
-### Tài liệu chính thức để đối chiếu với phiên bản triển khai
+### Official Documentation to Verify Against Your Deployment Version
 
 - [Neo4j Java Driver Manual — Coordinate parallel transactions (Bookmarks)](https://neo4j.com/docs/java-manual/current/bookmarks/)
 - [Neo4j Java Driver Manual — Run your own transactions](https://neo4j.com/docs/java-manual/current/transactions/)

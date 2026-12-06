@@ -1,50 +1,50 @@
-# Tính chỉ số từ dòng thời gian và đánh giá giới hạn dữ liệu
+# Calculate Metrics from a Timeline and Evaluate Data Limitations
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài thực hành, người học có thể:
+After this exercise, learners will be able to:
 
-- Dựng timeline incident từ nhiều nguồn và phân biệt event time, observation time, ingestion time và decision time.
-- Xác định impact start, first signal, actionable alert, page delivery, acknowledgement, incident declaration, mitigation start/completion, service restoration, verified recovery và closure.
-- Tính các chỉ số thời gian như time to detect, time to notify, time to acknowledge, time to declare, time to mitigate, time to restore, time to verified recovery và incident lifecycle duration.
-- Phân biệt chỉ số của một incident với các chỉ số trung bình trên nhiều incident như MTTD, MTTA và MTTR.
-- Tính SLI, error ratio, error budget consumption và burn rate từ dữ liệu event-based.
-- Đối chiếu incident timeline với SLI timeline mà không gán toàn bộ lỗi trong cửa sổ đo cho một incident khi chưa có evidence.
-- Đánh giá clock skew, timezone, event-time/ingestion-time delay, sampling, missing data, duplicate events và denominator.
-- Biểu diễn uncertainty của mốc thời gian và tránh đưa ra độ chính xác giả.
-- Chọn median, percentile, mean hoặc phân phối phù hợp với câu hỏi vận hành.
-- Phân tách service impact duration, response duration, mitigation duration, recovery verification và administrative closure.
-- Phân tích cohort, severity, workload, seasonality và overlapping incidents để tránh so sánh sai.
-- Viết báo cáo chỉ số có định nghĩa, công thức, nguồn dữ liệu, giới hạn và mức độ tin cậy.
-- Đề xuất cải tiến telemetry và timeline capture để lần điều tra sau có dữ liệu đáng tin cậy hơn.
+- Construct an incident timeline from multiple sources and distinguish event time, observation time, ingestion time, and decision time.
+- Identify impact start, first signal, actionable alert, page delivery, acknowledgement, incident declaration, mitigation start/completion, service restoration, verified recovery, and closure.
+- Compute duration metrics such as time to detect, time to notify, time to acknowledge, time to declare, time to mitigate, time to restore, time to verified recovery, and incident lifecycle duration.
+- Distinguish single-incident metrics from multi-incident averages like MTTD, MTTA, and MTTR.
+- Calculate SLIs, error ratios, error budget consumption, and burn rates from event-based data.
+- Align an incident timeline with an SLI timeline without attributing all errors in a window to one incident without evidence.
+- Evaluate clock skew, time zones, event-to-ingestion delay, sampling, missing data, duplicate events, and denominators.
+- Represent timestamp uncertainty and avoid false precision.
+- Choose median, percentiles, mean, or distributions suited to the operational question.
+- Separate service impact duration, response duration, mitigation duration, recovery verification, and administrative closure.
+- Analyze cohorts, severity, workload, seasonality, and overlapping incidents to avoid flawed comparisons.
+- Write a metrics report stating definitions, formulas, data sources, limitations, and confidence levels.
+- Propose telemetry and timeline-capture improvements so future investigations rely on cleaner data.
 
-Bài thuộc chương **Bài thực hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ **phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục**; đồng thời rèn **truyền thông trong tình huống khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Bài thực hành sử dụng một bộ dữ liệu incident giả định xuyên suốt để tính các chỉ số và kiểm tra xem kết luận nào có thể hoặc chưa thể rút ra từ dữ liệu.
+This lesson belongs to the **Hands-on Exercises** chapter of module **DEVOPS_INCIDENT_MANAGEMENT**. The module builds service incident management capabilities from **detection, impact triage, and Incident Command through investigation, mitigation, and recovery verification**, while practicing **emergency communications, blameless postmortems, runbook improvements, and response drills**. This exercise uses a single fictional incident dataset throughout to calculate metrics and test which conclusions the data supports or does not yet support.
 
-> **Nguyên tắc:** Mọi chỉ số thời gian phải có điểm bắt đầu, điểm kết thúc, nguồn, timezone và quy tắc xử lý dữ liệu thiếu. Mọi tỷ lệ phải có tử số, mẫu số và scope. Một con số chính xác về mặt số học vẫn có thể sai về mặt vận hành nếu timestamp, denominator hoặc attribution không đáng tin cậy.
+> **Principle:** Every time metric must specify start point, end point, source, time zone, and missing-data handling rules. Every ratio must specify numerator, denominator, and scope. An arithmetically exact figure can still be operationally wrong if timestamps, denominators, or attribution are untrustworthy.
 
-## 1. Vì sao cần tính chỉ số từ timeline?
+## 1. Why Calculate Metrics from a Timeline?
 
-Timeline giúp nhóm trả lời những câu hỏi mà một status update đơn lẻ không thể hiện:
+Timelines answer questions a single status update cannot capture:
 
-- Người dùng bắt đầu bị ảnh hưởng lúc nào?
-- Tín hiệu đầu tiên xuất hiện khi nào?
-- Alert được tạo, gửi và ACK ở những thời điểm nào?
-- Incident Commander được chỉ định khi nào?
-- Quyết định mitigation được đưa ra và thao tác bắt đầu khi nào?
-- Khi nào symptom giảm, khi nào critical journey hoạt động lại?
-- Khi nào dữ liệu được đối soát và recovery được xác nhận?
-- Incident được đóng sau recovery bao lâu?
-- Dữ liệu nào chỉ được phát hiện sau sự cố?
+- When did users first experience impact?
+- When did the first signal appear?
+- When was the alert generated, delivered, and acknowledged?
+- When was an Incident Commander appointed?
+- When was mitigation decided and execution started?
+- When did symptoms drop, and when did critical journeys work again?
+- When were data reconciled and recovery verified?
+- How long after recovery did the incident close?
+- Which facts were only discovered post-incident?
 
-Các chỉ số thời gian giúp tìm điểm nghẽn trong detection, paging, coordination, decision-making, mitigation và recovery. Tuy nhiên, chỉ số không tự giải thích nguyên nhân. Ví dụ, time to acknowledge dài có thể do paging route lỗi, ca trực quá tải, alert thiếu thông tin hoặc người trực đang xử lý incident khác. Cần đối chiếu số liệu với evidence và bối cảnh.
+Duration metrics expose bottlenecks across detection, paging, coordination, decision-making, mitigation, and recovery. However, numbers alone never explain root causes. For example, a long time to acknowledge might stem from broken paging routes, overloaded shifts, vague alerts, or responders already handling another incident. Always cross-check figures against evidence and context.
 
-## 2. Phân biệt event timeline và incident lifecycle
+## 2. Distinguishing Event Timeline from Incident Lifecycle
 
-Event timeline ghi những sự kiện quan sát được theo thời gian. Incident lifecycle mô tả các trạng thái quản lý và điều phối. Hai thứ liên quan nhưng không đồng nhất.
+The event timeline records observed occurrences chronologically. The incident lifecycle tracks management and coordination states. They relate closely, yet are not identical.
 
-Một service có thể bắt đầu suy giảm trước khi incident được khai báo. SLI có thể trở lại baseline trước khi data reconciliation hoàn tất. Incident có thể tiếp tục mở sau khi user impact đã kết thúc để theo dõi stability hoặc xử lý handover.
+A service may begin degrading before an incident is declared. SLIs may return to baseline before data reconciliation finishes. An incident may remain open after user impact ends to monitor stability or complete handoffs.
 
-Nên giữ các mốc riêng:
+Track milestones separately:
 
 - Impact begins.
 - First symptom observed.
@@ -59,601 +59,601 @@ Nên giữ các mốc riêng:
 - Recovery verified.
 - Incident closed.
 
-Không dùng timestamp incident declaration làm impact start nếu evidence cho thấy user đã bị ảnh hưởng trước đó.
+Never use the incident declaration timestamp as impact start when evidence shows users were affected earlier.
 
-## 3. Từ điển các mốc thời gian
+## 3. Glossary of Timeline Anchors
 
-| Mốc | Định nghĩa | Nguồn thường gặp |
+| Anchor | Definition | Common Sources |
 | --- | --- | --- |
-| Impact start | Thời điểm user/service bắt đầu không đáp ứng tiêu chí | Synthetic, request logs, customer telemetry |
-| First symptom | Dấu hiệu đầu tiên có thể quan sát | Probe, metric, log, trace |
-| First actionable signal | Tín hiệu đủ rõ để yêu cầu điều tra/ứng phó | Alert rule hoặc monitor |
-| Alert fired | Thời điểm rule phát sinh alert | Alert manager |
-| Page delivered | Thời điểm thông báo tới responder | Paging provider |
-| Acknowledged | Responder xác nhận đã nhận trách nhiệm | Paging ACK |
-| Incident declared | Incident được khai báo theo process | Incident system/bridge |
-| Mitigation decided | Quyết định phương án giảm impact | Decision log |
-| Mitigation started | Thao tác mitigation bắt đầu | Change/command/feature flag |
-| Mitigation completed | Thao tác kết thúc và trạng thái được xác nhận | Deployment/controller/audit |
-| Service restored | User-facing SLI trở lại tiêu chí đã định | SLI/synthetic/business probe |
-| Recovery verified | Các tiêu chí recovery, data và stability được xác nhận | IC/service/data authority |
-| Incident closed | Incident lifecycle được đóng | Incident management system |
+| Impact start | Moment users/service stopped meeting criteria | Synthetics, request logs, customer telemetry |
+| First symptom | First observable sign of trouble | Probes, metrics, logs, traces |
+| First actionable signal | Signal clear enough to trigger investigation/response | Alert rules or monitors |
+| Alert fired | Timestamp rule triggered alert | Alert manager |
+| Page delivered | Timestamp notification reached responder | Paging provider |
+| Acknowledged | Responder confirmed ownership receipt | Paging ACK |
+| Incident declared | Incident formally opened per process | Incident tool / bridge |
+| Mitigation decided | Remediation path approved | Decision log |
+| Mitigation started | Mitigation execution began | Change / command / feature flag |
+| Mitigation completed | Execution finished and effective state confirmed | Deployment / controller / audit |
+| Service restored | User-facing SLIs returned to defined targets | SLIs / synthetics / business probes |
+| Recovery verified | Recovery, data, and stability gates confirmed | IC / service / data authorities |
+| Incident closed | Incident lifecycle finalized | Incident management system |
 
-Một mốc có thể có nhiều nguồn. Ghi source-of-truth hoặc quy tắc ưu tiên trước khi tính.
+One anchor may have multiple sources. Define the source of truth or precedence rule before calculating.
 
-## 4. Các chỉ số thời gian cần phân biệt
+## 4. Time Metrics to Distinguish
 
-| Chỉ số | Công thức | Ý nghĩa |
+| Metric | Formula | Meaning |
 | --- | --- | --- |
-| Time to first signal | First symptom/signal − impact start | Thời gian tới dấu hiệu đầu tiên |
-| Time to actionable alert | Alert fired − impact start | Thời gian tới alert có thể hành động |
-| Alert delivery latency | Page delivered − alert fired | Thời gian hệ thống paging chuyển alert |
-| Time to acknowledge | ACK − page delivered | Thời gian responder ACK |
-| Impact-to-ACK | ACK − impact start | Tổng thời gian từ impact tới responder ACK |
-| Time to declare | Incident declared − impact start | Thời gian tới khi incident được khai báo |
-| Decision latency | Mitigation decision − decision question raised | Thời gian ra quyết định |
-| Time to mitigation start | Mitigation started − impact start | Thời gian tới khi bắt đầu giảm impact |
-| Time to mitigation complete | Mitigation completed − impact start | Thời gian tới khi mitigation hoàn tất |
-| Time to service restoration | Service restored − impact start | Thời gian tới khi user-facing service đạt lại tiêu chí |
-| Time to verified recovery | Recovery verified − impact start | Thời gian tới khi recovery được xác minh |
-| Incident lifecycle duration | Incident closed − incident declared | Thời gian incident được quản lý tới khi đóng |
-| Impact duration | Impact end − impact start | Khoảng thời gian user bị ảnh hưởng theo định nghĩa |
+| Time to first signal | First symptom/signal − impact start | Time until first observable sign |
+| Time to actionable alert | Alert fired − impact start | Time until actionable alert triggers |
+| Alert delivery latency | Page delivered − alert fired | Paging platform delivery delay |
+| Time to acknowledge | ACK − page delivered | Responder acknowledgement time |
+| Impact-to-ACK | ACK − impact start | Total time from impact to responder ACK |
+| Time to declare | Incident declared − impact start | Time until incident formally opened |
+| Decision latency | Mitigation decision − decision question raised | Time to reach decision |
+| Time to mitigation start | Mitigation started − impact start | Time until remediation starts |
+| Time to mitigation complete | Mitigation completed − impact start | Time until mitigation finishes |
+| Time to service restoration | Service restored − impact start | Time until user-facing service meets criteria |
+| Time to verified recovery | Recovery verified − impact start | Time until recovery is fully validated |
+| Incident lifecycle duration | Incident closed − incident declared | Time incident was actively managed until closure |
+| Impact duration | Impact end − impact start | Duration users were impacted per definition |
 
-Tên chỉ số có thể khác giữa tổ chức. Điều quan trọng là định nghĩa không mơ hồ và được áp dụng nhất quán.
+Metric names vary by organization. What matters is unambiguous definitions applied consistently.
 
-## 5. MTTD, MTTA và MTTR không có một định nghĩa phổ quát duy nhất
+## 5. MTTD, MTTA, and MTTR Have No Single Universal Definition
 
-Các chữ viết tắt thường được dùng khác nhau:
+Common acronyms are used inconsistently across the industry:
 
-- **MTTD:** Mean Time to Detect; có tổ chức đo từ impact start tới alert, có tổ chức đo tới khi con người nhận biết.
-- **MTTA:** Mean Time to Acknowledge; có nơi tính từ alert fired, có nơi tính từ page delivered.
-- **MTTR:** có thể là Mean Time to Repair, Restore, Recover hoặc Resolve.
-- **MTTM:** đôi khi dùng cho Mean Time to Mitigate.
+- **MTTD:** Mean Time to Detect; some measure from impact start to alert, others to human awareness.
+- **MTTA:** Mean Time to Acknowledge; some measure from alert fired, others from page delivered.
+- **MTTR:** can mean Mean Time to Repair, Restore, Recover, or Resolve.
+- **MTTM:** sometimes used for Mean Time to Mitigate.
 
-Trong báo cáo, đừng chỉ ghi MTTR. Hãy viết rõ:
+In reports, never write just `MTTR`. Write explicitly:
 - Mean time to mitigation completion.
 - Mean time to service restoration.
 - Mean time to verified recovery.
 - Mean time to incident closure.
 
-Với một incident duy nhất, nên gọi là duration/latency của incident đó, ví dụ TTD = 3 phút. Chỉ gọi là mean khi đã tính trên một tập incident được định nghĩa.
+For a single incident, refer to its duration or latency (e.g., TTD = 3 minutes). Use `mean` only when averaging across a defined set of incidents.
 
-## 6. Cách tính khoảng thời gian
+## 6. Calculating Durations
 
-Đưa timestamp về cùng timezone và cùng quy tắc chuẩn hóa trước khi trừ.
+Normalize all timestamps to the same time zone and rounding rules before subtracting.
 
 \[
 Duration = End\ timestamp - Start\ timestamp
 \]
 
-Quy ước:
+Conventions:
 
-- Lưu timestamp chuẩn UTC.
-- Hiển thị local time chỉ để dễ đọc và ghi rõ timezone.
-- Tính duration bằng timestamp chuẩn hoặc monotonic clock khi có.
-- Không tính bằng chuỗi giờ hiển thị đã bị làm tròn.
-- Nếu mốc là estimate, giữ uncertainty.
-- Nếu mốc thiếu, ghi unknown/censored thay vì tự điền.
-- Nếu end time chưa xảy ra, ghi ongoing và thời gian quan sát tới hiện tại.
+- Store timestamps in UTC.
+- Display local time only for readability and label the time zone explicitly.
+- Compute durations using standard timestamps or monotonic clocks when available.
+- Never compute from pre-rounded display strings.
+- If an anchor is an estimate, preserve its uncertainty.
+- If an anchor is missing, record `unknown`/`censored` rather than fabricating values.
+- If end time has not occurred yet, label `ongoing` alongside elapsed duration so far.
 
-Không dùng thời điểm tạo ticket thay cho impact start nếu ticket được tạo sau đó. Không dùng lúc đóng bridge thay cho recovery verified.
+Never substitute ticket creation time for impact start if the ticket opened later. Never substitute bridge closure time for verified recovery.
 
-## 7. Bộ dữ liệu thực hành: incident giả định
+## 7. Practice Dataset: Fictional Incident
 
-Một API checkout có SLO availability 99,9% trong cửa sổ rolling 30 ngày. Sau một deployment, Region A bị tăng lỗi checkout. Region B không có dấu hiệu impact. Nhóm thực hiện rollback ứng dụng; sau đó Data team đối soát giao dịch trước khi xác nhận recovery.
+A checkout API has a 99.9% availability SLO over a rolling 30-day window. After a deployment, Region A experiences elevated checkout errors. Region B shows no signs of impact. The team rolls back the application; afterward, the Data team reconciles transactions before confirming recovery.
 
-Bộ dữ liệu giả định sau dùng thống nhất trong các phần tính toán:
+Use the following fictional dataset consistently across all calculations:
 
-| ID | Thời điểm UTC | Sự kiện | Nguồn |
+| ID | Time UTC | Event | Source |
 | --- | --- | --- | --- |
-| E01 | 08:52:00 | Deployment bắt đầu | CI/CD |
-| E02 | 08:57:00 | Deployment hoàn tất | Deployment controller |
-| E03 | 09:00:00 | Impact start ước tính | Tổng hợp user-facing evidence |
-| E04 | 09:00:12 | External synthetic thất bại lần đầu | Synthetic monitor |
-| E05 | 09:03:00 | Alert rule vượt threshold và fired | Alert manager |
-| E06 | 09:06:00 | Page được gửi tới primary on-call | Paging provider |
+| E01 | 08:52:00 | Deployment started | CI/CD |
+| E02 | 08:57:00 | Deployment completed | Deployment controller |
+| E03 | 09:00:00 | Estimated impact start | Synthesized user-facing evidence |
+| E04 | 09:00:12 | External synthetic failed first time | Synthetic monitor |
+| E05 | 09:03:00 | Alert rule breached threshold and fired | Alert manager |
+| E06 | 09:06:00 | Page delivered to primary on-call | Paging provider |
 | E07 | 09:08:00 | Primary on-call ACK | Paging provider |
-| E08 | 09:12:00 | Incident được khai báo, IC nhận vai trò | Incident system |
-| E09 | 09:15:00 | Deployment được ghi nhận là một hypothesis cần kiểm tra | Incident timeline |
-| E10 | 09:20:00 | Quyết định rollback được phê duyệt | Decision/change log |
-| E11 | 09:23:00 | Rollback bắt đầu | Deployment controller |
-| E12 | 09:31:00 | Rollback hoàn tất | Deployment controller |
-| E13 | 09:35:00 | Aggregate SLI trở lại baseline | SLI pipeline |
-| E14 | 09:42:00 | Business synthetic bắt đầu pass liên tục | Business probe |
-| E15 | 10:05:00 | Data reconciliation hoàn tất | Data validation record |
-| E16 | 10:10:00 | Recovery được xác minh | IC/service/data authority |
-| E17 | 10:20:00 | Incident được đóng | Incident system |
+| E08 | 09:12:00 | Incident declared; IC assigned | Incident system |
+| E09 | 09:15:00 | Deployment logged as hypothesis to test | Incident timeline |
+| E10 | 09:20:00 | Rollback decision approved | Decision/change log |
+| E11 | 09:23:00 | Rollback started | Deployment controller |
+| E12 | 09:31:00 | Rollback completed | Deployment controller |
+| E13 | 09:35:00 | Aggregate SLI returned to baseline | SLI pipeline |
+| E14 | 09:42:00 | Business synthetic began passing consecutively | Business probe |
+| E15 | 10:05:00 | Data reconciliation completed | Data validation record |
+| E16 | 10:10:00 | Recovery verified | IC/service/data authority |
+| E17 | 10:20:00 | Incident closed | Incident system |
 
-E03 là mốc ước tính từ dữ liệu user-facing, không phải một timestamp tuyệt đối. E04 là dấu hiệu đầu tiên được synthetic monitor ghi nhận. E09 chỉ ghi nhận một giả thuyết liên quan deployment; nó không chứng minh deployment là root cause.
+`E03` is an estimate derived from user-facing data, not an exact timestamp. `E04` is the first signal captured by the synthetic monitor. `E09` merely records a hypothesis involving the deployment; it does not prove the deployment caused the incident.
 
-## 8. Tính time to first signal và time to actionable alert
+## 8. Calculate Time to First Signal and Time to Actionable Alert
 
-Theo bộ dữ liệu:
+From the dataset:
 
-- Impact start ước tính: 09:00:00.
-- Synthetic thất bại lần đầu: 09:00:12.
+- Estimated impact start: 09:00:00.
+- First synthetic failure: 09:00:12.
 - Alert fired: 09:03:00.
 
-Tính:
+Calculations:
 
-- Impact tới first synthetic signal: 12 giây.
-- Impact tới actionable alert: 3 phút.
-- First signal tới actionable alert: 2 phút 48 giây.
+- Impact to first synthetic signal: 12 seconds.
+- Impact to actionable alert: 3 minutes.
+- First signal to actionable alert: 2 minutes 48 seconds.
 
-Cần nêu rõ định nghĩa. Nếu tổ chức dùng alert fired làm điểm detect, TTD là 3 phút. Nếu dùng first externally observed symptom, khoảng này là 12 giây. Hai số đều có thể đúng cho hai câu hỏi khác nhau.
+State definitions explicitly. If the organization defines detection at `alert fired`, TTD is 3 minutes. If defined at first externally observed symptom, it is 12 seconds. Both figures can be valid for different questions.
 
-## 9. Tính alert delivery và acknowledgement latency
+## 9. Calculate Alert Delivery and Acknowledgement Latency
 
-Từ timeline:
+From the timeline:
 
 - Alert fired: 09:03.
 - Page delivered: 09:06.
 - ACK: 09:08.
 
-Kết quả:
+Results:
 
-- Alert delivery latency = 3 phút.
-- Time to acknowledge tính từ page delivered = 2 phút.
-- Impact-to-ACK = 8 phút.
+- Alert delivery latency = 3 minutes.
+- Time to acknowledge measured from page delivery = 2 minutes.
+- Impact-to-ACK = 8 minutes.
 
-Không tính ACK từ alert fired mà không nói rõ, vì cách đó sẽ là 5 phút. Báo cáo nên ghi cả hai điểm nếu muốn phân tách lỗi paging với thời gian responder phản hồi.
+Never measure ACK from `alert fired` without saying so, as that yields 5 minutes. Reports should separate paging delivery delays from responder response time.
 
-## 10. Tính thời gian khai báo incident
+## 10. Calculate Time to Incident Declaration
 
 - ACK: 09:08.
 - Incident declared: 09:12.
 - Impact start: 09:00.
 
-Kết quả:
+Results:
 
-- ACK tới incident declaration = 4 phút.
-- Impact tới incident declaration = 12 phút.
+- ACK to incident declaration = 4 minutes.
+- Impact to incident declaration = 12 minutes.
 
-Bốn phút này có thể gồm xác minh impact, tìm đúng service owner, phân cấp severity, gọi IC và mở bridge. Không kết luận đây là chậm trễ nếu chưa biết quy trình, mức độ thông tin và điều kiện tại thời điểm đó.
+Those four minutes may cover verifying impact, finding the service owner, triaging severity, paging an IC, and opening a bridge. Do not label this a delay without knowing the workflow, available info, and context at the time.
 
-## 11. Tính decision latency
+## 11. Calculate Decision Latency
 
-Trong bộ dữ liệu:
+In the dataset:
 
 - Incident declared: 09:12.
-- Mitigation decision được ghi nhận: 09:20.
-- Rollback bắt đầu: 09:23.
+- Mitigation decision recorded: 09:20.
+- Rollback started: 09:23.
 
-Nếu câu hỏi quyết định được đặt lúc 09:12, decision latency là 8 phút. Tuy nhiên, timestamp “incident declared” không chắc là lúc câu hỏi rollback được nêu. Để tính decision latency chính xác, cần thêm event “decision question raised”.
+If the rollback decision question was raised at 09:12, decision latency is 8 minutes. However, `incident declared` is not necessarily when the rollback question arose. True decision latency requires logging a `decision question raised` event.
 
-Với dữ liệu hiện tại, có thể báo cáo khoảng từ declaration tới decision = 8 phút, nhưng không nên khẳng định đây là thời gian ra quyết định thuần túy nếu chưa có mốc câu hỏi.
+With current data, you can report `declaration to decision = 8 minutes`, while refraining from calling it pure decision time without the question timestamp.
 
-## 12. Tính thời gian tới mitigation
+## 12. Calculate Time to Mitigation
 
 - Impact start: 09:00.
-- Rollback bắt đầu: 09:23.
-- Rollback hoàn tất: 09:31.
+- Rollback started: 09:23.
+- Rollback completed: 09:31.
 
-Kết quả:
+Results:
 
-- Time to mitigation start = 23 phút.
-- Rollback execution duration = 8 phút.
-- Time to mitigation completion = 31 phút.
+- Time to mitigation start = 23 minutes.
+- Rollback execution duration = 8 minutes.
+- Time to mitigation completion = 31 minutes.
 
-Mitigation start và completion là hai mốc khác nhau. Một thao tác có thể bắt đầu sớm nhưng chưa làm giảm impact; hoặc có thể giảm impact dần trong quá trình rollout. Nếu mitigation diễn ra theo từng cohort, ghi từng bước thay vì chỉ một timestamp cuối.
+Mitigation start and completion are separate anchors. An action may start early without reducing impact yet, or reduce impact gradually across cohorts. When mitigation rolls out in stages, record each stage rather than just the final timestamp.
 
-## 13. Tính thời gian service restoration
+## 13. Calculate Time to Service Restoration
 
-Aggregate SLI trở lại baseline lúc 09:35.
+The aggregate SLI returned to baseline at 09:35.
 
-Từ impact start 09:00 tới SLI baseline là 35 phút. Nhưng đây chỉ là restoration theo aggregate SLI. Business synthetic bắt đầu pass liên tục từ 09:42, muộn hơn 7 phút.
+From impact start 09:00 to SLI baseline is 35 minutes. Yet this reflects aggregate SLI restoration only. Business synthetics began passing consistently at 09:42—seven minutes later.
 
-Nếu user journey cụ thể quan trọng hơn aggregate metric, không nên dùng 09:35 làm recovery time cuối cùng. Cần nêu hai mốc và định nghĩa của chúng.
+When specific user journeys matter more than aggregate metrics, never treat 09:35 as final recovery time. Report both timestamps and their definitions.
 
-## 14. Tính time to verified recovery
+## 14. Calculate Time to Verified Recovery
 
-Recovery được xác minh lúc 10:10.
+Recovery was verified at 10:10.
 
-- Impact start tới recovery verified = 70 phút.
-- Rollback hoàn tất tới recovery verified = 39 phút.
-- SLI baseline tới recovery verified = 35 phút.
-- Business synthetic bắt đầu pass tới recovery verified = 28 phút.
+- Impact start to recovery verified = 70 minutes.
+- Rollback completion to recovery verified = 39 minutes.
+- SLI baseline to recovery verified = 35 minutes.
+- Business synthetic start-passing to recovery verified = 28 minutes.
 
-Trong 28 phút này, nhóm theo dõi business synthetic ổn định; Data reconciliation hoàn tất lúc 10:05; authority xác nhận recovery lúc 10:10. Nếu stability window được yêu cầu dài hơn, thời điểm verified recovery phải thay đổi theo tiêu chí đó.
+During those 28 minutes, the team monitored business synthetic stability, finished data reconciliation at 10:05, and obtained recovery sign-off at 10:10. If policy requires a longer stability window, verified recovery shifts accordingly.
 
-## 15. Tính impact duration và incident lifecycle duration
+## 15. Calculate Impact Duration and Incident Lifecycle Duration
 
-Nếu impact end được định nghĩa là recovery verified lúc 10:10:
+If impact end is defined as verified recovery at 10:10:
 
-- Impact duration = 70 phút.
-- Incident lifecycle duration = 10:20 − 09:12 = 68 phút.
-- Impact start tới incident closure = 80 phút.
-- Recovery verified tới incident closure = 10 phút.
+- Impact duration = 70 minutes.
+- Incident lifecycle duration = 10:20 − 09:12 = 68 minutes.
+- Impact start to incident closure = 80 minutes.
+- Recovery verified to incident closure = 10 minutes.
 
-Incident lifecycle duration ngắn hơn impact-to-close trong ví dụ vì incident được khai báo sau khi impact bắt đầu. Không dùng incident lifecycle duration thay cho user impact duration.
+Incident lifecycle duration is shorter than impact-to-close here because the incident was declared after impact started. Never substitute incident lifecycle duration for user impact duration.
 
-## 16. Bảng kết quả thời gian
+## 16. Summary Table of Time Metrics
 
-| Chỉ số | Kết quả | Ghi chú |
+| Metric | Result | Notes |
 | --- | ---: | --- |
-| Impact → first synthetic signal | 12 giây | First observable symptom |
-| Impact → actionable alert | 3 phút | Dùng alert fired làm detection point |
-| Alert fired → page delivered | 3 phút | Paging delivery |
-| Page delivered → ACK | 2 phút | Responder acknowledgement |
-| Impact → ACK | 8 phút | Tổng tới responder ACK |
-| ACK → incident declared | 4 phút | Không đồng nghĩa decision latency |
-| Impact → incident declared | 12 phút | Lifecycle declaration |
-| Impact → rollback start | 23 phút | Mitigation bắt đầu |
-| Rollback execution | 8 phút | 09:23–09:31 |
-| Impact → mitigation complete | 31 phút | Rollback hoàn tất |
-| Impact → aggregate SLI baseline | 35 phút | Aggregate restoration |
-| Impact → recovery verified | 70 phút | Có business/data validation |
-| Incident declared → closed | 68 phút | Lifecycle duration |
-| Impact → incident closed | 80 phút | Bao gồm 12 phút trước declaration |
+| Impact → first synthetic signal | 12 seconds | First observable symptom |
+| Impact → actionable alert | 3 minutes | Using alert fired as detection point |
+| Alert fired → page delivered | 3 minutes | Paging delivery |
+| Page delivered → ACK | 2 minutes | Responder acknowledgement |
+| Impact → ACK | 8 minutes | Total to responder ACK |
+| ACK → incident declared | 4 minutes | Not equivalent to decision latency |
+| Impact → incident declared | 12 minutes | Lifecycle declaration |
+| Impact → rollback start | 23 minutes | Mitigation started |
+| Rollback execution | 8 minutes | 09:23–09:31 |
+| Impact → mitigation complete | 31 minutes | Rollback completed |
+| Impact → aggregate SLI baseline | 35 minutes | Aggregate restoration |
+| Impact → recovery verified | 70 minutes | Includes business/data validation |
+| Incident declared → closed | 68 minutes | Lifecycle duration |
+| Impact → incident closed | 80 minutes | Includes 12 minutes pre-declaration |
 
-Các con số trên là duration của một incident giả định. Không gọi chúng là MTTD/MTTA/MTTR của toàn service.
+These numbers represent durations for a single fictional incident. Never call them service-wide MTTD/MTTA/MTTR.
 
-## 17. SLI theo từng time bucket
+## 17. SLIs by Time Bucket
 
-Trong cùng cửa sổ 70 phút từ 09:00 đến 10:10, hệ thống có dữ liệu request-based như sau:
+Across the same 70-minute window from 09:00 to 10:10, request-based data shows:
 
-| Cửa sổ UTC | Eligible requests | Bad events | Error ratio |
+| Window UTC | Eligible Requests | Bad Events | Error Ratio |
 | --- | ---: | ---: | ---: |
-| 09:00–09:10 | 10.000 | 1.000 | 10,0% |
-| 09:10–09:20 | 10.000 | 900 | 9,0% |
-| 09:20–09:30 | 10.000 | 800 | 8,0% |
-| 09:30–09:40 | 10.000 | 300 | 3,0% |
-| 09:40–09:50 | 10.000 | 10 | 0,1% |
-| 09:50–10:00 | 10.000 | 10 | 0,1% |
-| 10:00–10:10 | 10.000 | 10 | 0,1% |
-| **Tổng** | **70.000** | **3.030** | **4,3286%** |
+| 09:00–09:10 | 10,000 | 1,000 | 10.0% |
+| 09:10–09:20 | 10,000 | 900 | 9.0% |
+| 09:20–09:30 | 10,000 | 800 | 8.0% |
+| 09:30–09:40 | 10,000 | 300 | 3.0% |
+| 09:40–09:50 | 10,000 | 10 | 0.1% |
+| 09:50–10:00 | 10,000 | 10 | 0.1% |
+| 10:00–10:10 | 10,000 | 10 | 0.1% |
+| **Total** | **70,000** | **3,030** | **4.3286%** |
 
-Bucket 09:30–09:40 bao gồm thời gian rollback hoàn tất lúc 09:31 và SLI trở lại baseline lúc 09:35. Vì vậy error ratio của cả bucket vẫn cao hơn baseline, dù cuối bucket đã phục hồi.
+Bucket 09:30–09:40 spans rollback completion at 09:31 and SLI recovery at 09:35. Consequently, the bucket's overall error ratio remains elevated even though the tail end recovered.
 
-## 18. Tính SLI và error ratio của toàn cửa sổ
+## 18. Calculate SLI and Error Ratio for the Full Window
 
-Tổng eligible requests = 70.000.
+Total eligible requests = 70,000.
 
-Tổng bad events = 3.030.
+Total bad events = 3,030.
 
-Good events = 70.000 − 3.030 = 66.970.
-
-\[
-SLI = \frac{66.970}{70.000} \approx 0,956714
-\]
-
-SLI xấp xỉ 95,6714%.
+Good events = 70,000 − 3,030 = 66,970.
 
 \[
-Error\ ratio = \frac{3.030}{70.000} \approx 0,043286
+SLI = \frac{66,970}{70,000} \approx 0.956714
 \]
 
-Error ratio xấp xỉ 4,3286%.
-
-Không lấy trung bình cộng bảy error ratio của các bucket nếu mẫu số từng bucket khác nhau. Trong ví dụ này mỗi bucket có cùng 10.000 eligible requests nên trung bình cộng tình cờ bằng tỷ lệ gộp; với denominator khác nhau, phải tính tổng bad chia tổng eligible.
-
-## 19. Tính error budget từ SLO
-
-SLO availability = 99,9%.
+SLI is approximately 95.6714%.
 
 \[
-Allowed\ error\ ratio = 1 - 0,999 = 0,001
+Error\ ratio = \frac{3,030}{70,000} \approx 0.043286
 \]
 
-Allowed error ratio là 0,1%.
+Error ratio is approximately 4.3286%.
 
-Giả sử 30 ngày có 43.200.000 eligible requests:
+Never average the seven bucket error ratios when denominators vary across buckets. Here each bucket happens to have 10,000 eligible requests so the unweighted mean coincides with the pooled ratio; with varying denominators, always divide total bad events by total eligible events.
+
+## 19. Calculate Error Budget from SLO
+
+Availability SLO = 99.9%.
 
 \[
-Error\ budget = 43.200.000 \times 0,001 = 43.200
+Allowed\ error\ ratio = 1 - 0.999 = 0.001
 \]
 
-Error budget của cửa sổ là 43.200 bad events.
+Allowed error ratio is 0.1%.
 
-Trong incident window có 3.030 bad events. Nếu tính tất cả bad events thực tế:
+Assume 30 days contain 43,200,000 eligible requests:
 
 \[
-Budget\ consumed = \frac{3.030}{43.200} \times 100 \approx 7,0139\%
+Error\ budget = 43,200,000 \times 0.001 = 43,200
 \]
 
-Incident window tương ứng khoảng 7,01% tổng error budget của cửa sổ 30 ngày, theo dữ liệu giả định.
+The window's error budget is 43,200 bad events.
 
-## 20. Tính burn rate
-
-Error ratio trong incident window = 4,3286%.
-
-Allowed error ratio = 0,1%.
+The incident window recorded 3,030 bad events. Counting all observed bad events:
 
 \[
-Burn\ rate = \frac{0,043286}{0,001} \approx 43,29
+Budget\ consumed = \frac{3,030}{43,200} \times 100 \approx 7.0139\%
 \]
 
-Burn rate gộp của cửa sổ 70 phút xấp xỉ 43,29x. Điều này có nghĩa error ratio trong cửa sổ đang đo cao khoảng 43,29 lần mức lỗi cho phép.
+The incident window corresponds to roughly 7.01% of the 30-day error budget under these assumptions.
 
-Không có nghĩa service đã tiêu 43 lần toàn bộ ngân sách. Tỷ lệ budget consumed được tính riêng từ số bad events và budget tổng.
+## 20. Calculate Burn Rate
 
-## 21. Đối chiếu burn rate với thời gian quan sát
+Error ratio during incident window = 4.3286%.
 
-30 ngày có 43.200 phút. Incident window dài 70 phút.
-
-Với giả định lưu lượng trung bình 1.000 request/phút trong toàn bộ cửa sổ SLO, phần budget tiêu hao có thể đối chiếu:
+Allowed error ratio = 0.1%.
 
 \[
-43,29 \times \frac{70}{43.200} \approx 0,0701
+Burn\ rate = \frac{0.043286}{0.001} \approx 43.29
 \]
 
-Tức khoảng 7,01% budget, phù hợp với phép tính 3.030/43.200.
+Pooled burn rate across the 70-minute window is roughly 43.29x, meaning the observed error ratio was about 43.29 times the allowed error rate.
 
-Phép đối chiếu này chỉ nhất quán vì ví dụ giả định 43,2 triệu eligible requests trong 30 ngày, tương ứng trung bình 1.000 request/phút. Nếu traffic trong incident window cao hơn hoặc thấp hơn đáng kể so với mức trung bình, burn rate nhân tỷ lệ thời gian có thể không khớp với số event budget thực tế. Khi đó dùng count thực tế và denominator của SLO.
+This does not mean the service burned 43 times its entire monthly budget. Total budget consumed is computed separately from bad event count vs. total budget.
 
-## 22. Baseline và attribution
+## 21. Reconcile Burn Rate Against Observation Duration
 
-Giả sử baseline error ratio trước incident là 0,1%. Với 70.000 eligible requests, số bad events kỳ vọng theo baseline là:
+30 days equal 43,200 minutes. The incident window spans 70 minutes.
+
+Assuming an average traffic rate of 1,000 requests/minute across the entire SLO window, budget consumption cross-checks as:
 
 \[
-70.000 \times 0,001 = 70
+43.29 \times \frac{70}{43,200} \approx 0.0701
 \]
 
-Số bad events vượt baseline theo ước tính đơn giản:
+Or roughly 7.01% of budget, matching 3,030 / 43,200.
+
+This cross-check aligns solely because the example assumes 43.2 million eligible requests over 30 days (1,000 req/min average). If traffic during an incident window differs sharply from the monthly average, multiplying burn rate by time fraction will not match actual event-budget consumption. Always rely on actual counts and the SLO denominator.
+
+## 22. Baseline and Attribution
+
+Assume a pre-incident baseline error ratio of 0.1%. Across 70,000 eligible requests, expected baseline bad events are:
 
 \[
-3.030 - 70 = 2.960
+70,000 \times 0.001 = 70
 \]
 
-Có thể báo cáo:
+A simple estimate of excess bad events above baseline is:
 
-- Actual bad events trong cửa sổ: 3.030.
-- Expected baseline bad events: khoảng 70.
-- Excess bad events ước tính: khoảng 2.960.
-- Actual budget consumption: khoảng 7,01%.
-- Excess budget consumption ước tính: khoảng 6,85%.
+\[
+3,030 - 70 = 2,960
+\]
 
-Không tự động coi 2.960 event là incident-attributable. Cần xác minh baseline có đại diện, error distribution theo cohort, incident causality, lỗi nền và các thay đổi chồng lấn. Official SLO vẫn tính bad events theo định nghĩa đã công bố; baseline subtraction chỉ là một phân tích attribution bổ sung.
+You can report:
 
-## 23. Vì sao không thể suy nguyên nhân chỉ từ timeline?
+- Actual bad events in window: 3,030.
+- Expected baseline bad events: ~70.
+- Estimated excess bad events: ~2,960.
+- Actual budget consumption: ~7.01%.
+- Estimated excess budget consumption: ~6.85%.
 
-Deployment hoàn tất lúc 08:57, impact bắt đầu khoảng 09:00 và lỗi giảm sau rollback. Đây là một chuỗi thời gian đáng chú ý nhưng chưa đủ chứng minh deployment là nguyên nhân.
+Do not automatically treat all 2,960 events as incident-attributable. Verify whether the baseline is representative, cohort error distribution, incident causality, background noise, and overlapping changes. Official SLOs still count all bad events per published definitions; baseline subtraction is purely supplementary attribution analysis.
 
-Cần kiểm tra:
+## 23. Why Causation Cannot Be Inferred from Timeline Alone
 
-- Có thay đổi dependency hoặc traffic cùng thời điểm không?
-- Rollback có thay đổi config/feature flag đi kèm không?
-- Có region khác chạy cùng revision nhưng không bị ảnh hưởng?
-- Có bằng chứng trace/log liên kết lỗi với code path mới?
-- Có thể tái hiện lỗi bằng artifact/config tương ứng không?
-- Có side effect hoặc delayed recovery không?
+Deployment finished at 08:57, impact started around 09:00, and errors dropped after rollback. That sequence is notable, yet insufficient to prove the deployment caused the incident.
 
-Timeline tạo hypothesis và xác định decision point; causal finding cần thêm evidence.
+Check:
 
-## 24. Event time, observation time và ingestion time
+- Did dependencies or traffic change at the same time?
+- Did rollback revert an accompanying config or feature flag?
+- Did other regions running the same revision remain healthy?
+- Do traces or logs link errors to the new code path?
+- Can the fault be reproduced using that artifact/config?
+- Were there side effects or delayed recovery?
 
-Một sự kiện có thể có nhiều timestamp:
+Timelines generate hypotheses and locate decision points; causal findings require further evidence.
 
-- **Event time:** khi sự kiện xảy ra theo đồng hồ nguồn.
-- **Observation time:** khi monitor/responder quan sát được.
-- **Ingestion time:** khi dữ liệu tới pipeline lưu trữ.
-- **Processing time:** khi hệ thống xử lý hoặc đánh giá event.
-- **Decision time:** khi người có thẩm quyền đưa ra quyết định.
-- **Recording time:** khi event được ghi vào ticket/timeline.
+## 24. Event Time, Observation Time, and Ingestion Time
 
-Ví dụ synthetic fail có event time 09:00:12, collector nhận 09:00:18 và dashboard hiển thị 09:00:25. Nếu dùng ingestion time thay event time, detection latency có thể bị tính dài hơn. Hãy giữ các trường riêng khi nguồn cung cấp.
+An event can carry multiple timestamps:
 
-## 25. Clock skew và timezone
+- **Event time:** when the event occurred per the source clock.
+- **Observation time:** when monitors/responders saw it.
+- **Ingestion time:** when data reached the storage pipeline.
+- **Processing time:** when the system evaluated the event.
+- **Decision time:** when an authorized person made a decision.
+- **Recording time:** when the event was logged in a ticket/timeline.
 
-Các hệ thống có thể lệch đồng hồ. Trong ví dụ mở rộng:
+For example, a synthetic failure occurs at event time 09:00:12, hits the collector at 09:00:18, and renders on dashboards at 09:00:25. Using ingestion time instead of event time artificially inflates detection latency. Keep these fields separate whenever sources expose them.
 
-- Application node được đo nhanh hơn UTC khoảng 40 giây.
-- Database host chậm hơn UTC khoảng 25 giây.
-- Paging provider đồng bộ UTC.
-- Incident scribe nhập timestamp theo local time nhưng không ghi timezone.
+## 25. Clock Skew and Time Zones
 
-Khi so sánh các event gần nhau, sai lệch này có thể đảo thứ tự hoặc tạo duration âm. Cần:
+Systems can suffer clock drift. In an extended example:
 
-- Ghi timezone và nguồn.
-- Theo dõi NTP/clock offset.
-- Giữ timestamp gốc và timestamp đã chuẩn hóa.
-- Ghi offset/uncertainty khi hiệu chỉnh.
-- Dùng monotonic clock cho duration nội bộ nếu có.
-- Không chỉnh tay lịch sử mà không lưu audit trail.
+- An application node runs ~40 seconds fast relative to UTC.
+- A database host runs ~25 seconds slow relative to UTC.
+- The paging provider is synced to UTC.
+- The incident scribe entered local timestamps without specifying the time zone.
 
-## 26. Đánh giá uncertainty của impact start và recovery end
+When comparing closely spaced events, drift can invert event order or yield negative durations. Always:
 
-Giả sử:
+- Record time zone and source.
+- Monitor NTP/clock offsets.
+- Preserve raw timestamps alongside normalized timestamps.
+- Document offsets and uncertainty when correcting.
+- Use monotonic clocks for internal durations where available.
+- Never manually rewrite history without an audit trail.
 
-- Impact start ước tính 09:00:00 ± 30 giây.
-- Recovery verified ước tính 10:10:00 ± 15 giây.
+## 26. Evaluating Uncertainty at Impact Start and Recovery End
 
-Thời lượng trung tâm là 70 phút.
+Suppose:
 
-Giới hạn nhỏ nhất:
+- Estimated impact start: 09:00:00 ± 30 seconds.
+- Estimated verified recovery: 10:10:00 ± 15 seconds.
 
-- End sớm nhất: 10:09:45.
-- Start muộn nhất: 09:00:30.
-- Duration minimum = 69 phút 15 giây.
+Central duration is 70 minutes.
 
-Giới hạn lớn nhất:
+Lower bound:
 
-- End muộn nhất: 10:10:15.
-- Start sớm nhất: 08:59:30.
-- Duration maximum = 70 phút 45 giây.
+- Earliest end: 10:09:45.
+- Latest start: 09:00:30.
+- Minimum duration = 69 minutes 15 seconds.
 
-Vì vậy báo cáo nên ghi khoảng 69m15s–70m45s, ước tính trung tâm 70 phút. Không ghi 70m00s chính xác tuyệt đối khi hai đầu mốc đều có uncertainty.
+Upper bound:
 
-## 27. Missing timestamp và censored observation
+- Latest end: 10:10:15.
+- Earliest start: 08:59:30.
+- Maximum duration = 70 minutes 45 seconds.
 
-Một số event có thể thiếu timestamp:
+Report the range `69m15s–70m45s`, with a central estimate of 70 minutes. Never claim an exact `70m00s` when both endpoints carry uncertainty.
 
-- Không biết chính xác impact start.
-- Alert được gửi nhưng provider không lưu delivery time.
-- Responder ACK bằng voice, không có system event.
-- Recovery chưa được xác nhận khi báo cáo được xuất.
-- Incident chưa đóng.
+## 27. Missing Timestamps and Censored Observations
 
-Không tự nội suy thành một con số chính xác. Có thể ghi:
+Some events lack timestamps:
 
-- Unknown: không có đủ evidence.
-- Estimated: ước tính từ nguồn khác, kèm range.
-- Right-censored: sự kiện kết thúc chưa xảy ra tại thời điểm đo.
-- Left-censored: sự kiện đã bắt đầu trước khi hệ thống quan sát.
-- Partial: chỉ biết một phần khoảng thời gian.
+- Exact impact start is unknown.
+- Alert fired, yet provider did not store delivery time.
+- Responder ACKed verbally with no system event.
+- Recovery has not been confirmed when the report runs.
+- Incident remains open.
 
-Nếu incident vẫn ongoing, time-to-recovery chưa phải một số hoàn chỉnh; đó là ít nhất khoảng thời gian đã trôi qua.
+Never interpolate a missing value into a seemingly exact timestamp. Record:
 
-## 28. Late-arriving data và duplicate events
+- `Unknown`: insufficient evidence.
+- `Estimated`: derived from other sources, with a range.
+- `Right-censored`: end event has not yet occurred at measurement time.
+- `Left-censored`: event began before observation started.
+- `Partial`: only part of the window is known.
 
-Pipeline observability có thể ingest trễ. Alert có thể được tạo theo event time nhưng tới dashboard sau. Retry hoặc replay có thể tạo duplicate record.
+While an incident is ongoing, time-to-recovery is not a finished number; it is at least the elapsed time so far.
 
-Kiểm tra:
+## 28. Late-Arriving Data and Duplicate Events
 
-- Event ID có unique không?
-- Có ingestion delay không?
-- Có event bị replay?
-- Aggregation window có đóng trước khi dữ liệu tới đủ?
-- Có late correction/backfill?
-- Dashboard có cập nhật lại lịch sử?
-- Báo cáo đã chốt dùng snapshot nào?
+Observability pipelines can ingest late. Alerts may generate on event time yet reach dashboards afterward. Retries or replays can create duplicate records.
 
-Deduplicate theo event ID hoặc khóa phù hợp, không chỉ xóa hai event có timestamp giống nhau. Nếu không có unique ID, ghi quy tắc và uncertainty.
+Check:
 
-## 29. Sampling và giới hạn quan sát
+- Is event ID unique?
+- Is there ingestion delay?
+- Were events replayed?
+- Did aggregation windows close before late data arrived?
+- Were there late corrections or backfills?
+- Do dashboards rewrite historical buckets?
+- Which snapshot did the final report freeze?
 
-Logs/traces có thể được sample. Metrics có thể được downsample. Synthetic probe chỉ kiểm tra một đường đi.
+Deduplicate by event ID or appropriate keys—never blindly drop two events sharing a timestamp. If unique IDs are absent, document the rule and uncertainty.
 
-Sampling ảnh hưởng:
+## 29. Sampling and Observability Limits
 
-- Khả năng phát hiện lỗi hiếm.
-- Tỷ lệ lỗi theo cohort nhỏ.
+Logs/traces may be sampled. Metrics may be downsampled. Synthetic probes test only a single path.
+
+Sampling affects:
+
+- Detection of rare errors.
+- Error rates in small cohorts.
 - Tail latency.
-- Correlation giữa các service.
-- Ước lượng số event thực tế.
+- Cross-service correlation.
+- Estimates of true event counts.
 
-Ghi sampling rate, adaptive sampling rule và missing span. Không suy ra toàn bộ population từ sample không đại diện. Với critical transaction, dùng authoritative counters hoặc business ledger khi phù hợp.
+Document sampling rates, adaptive sampling rules, and missing spans. Never extrapolate a whole population from an unrepresentative sample. For critical transactions, rely on authoritative counters or business ledgers where appropriate.
 
-## 30. Denominator và eligible event có thể thay đổi
+## 30. Shifting Denominators and Eligible Events
 
-Tỷ lệ chỉ có ý nghĩa khi mẫu số đúng. Denominator có thể sai vì:
+Ratios are meaningful only when denominators are sound. Denominators break when:
 
-- Request bị drop trước điểm đo.
-- Retry được tính thành nhiều event.
-- Health probe bị tính vào traffic người dùng.
-- Một region không gửi metric.
-- Label cardinality làm mất series.
-- Filter/exclusion được thay đổi.
-- Traffic bị chuyển vùng trong incident.
-- Queue ACK bị tính là workflow success.
+- Requests drop upstream of the measurement point.
+- Retries count as multiple events.
+- Health probes count as user traffic.
+- One region stops shipping metrics.
+- Label cardinality causes series drops.
+- Filters or exclusions change.
+- Traffic shifts across regions mid-incident.
+- Queue ACKs are counted as workflow successes.
 
-Ghi rõ eligible event definition, numerator/denominator source và version. Không dùng tỷ lệ nếu denominator không đáng tin; hiển thị count và trạng thái data quality.
+Document eligible-event definitions, numerator/denominator sources, and versions. Never display a ratio when the denominator is unreliable; show raw counts and data-quality status instead.
 
-## 31. Aggregation window có thể che diễn biến
+## 31. Aggregation Windows Can Mask Transitions
 
-Bucket 10 phút giúp giảm noise nhưng có thể làm mờ thời điểm mitigation. Trong ví dụ, bucket 09:30–09:40 có 3% error ratio, dù SLI trở lại baseline lúc 09:35. Một dashboard chỉ có bucket 10 phút sẽ không cho biết lỗi giảm lúc 09:31 hay 09:39.
+10-minute buckets smooth noise yet obscure exact mitigation timing. Here, bucket 09:30–09:40 shows a 3% error ratio even though SLIs returned to baseline at 09:35. A dashboard showing only 10-minute buckets hides whether errors dropped at 09:31 or 09:39.
 
-Cách cải thiện:
+Improvements:
 
-- Giữ raw/short-window data phù hợp với policy.
-- Dùng nhiều resolution.
-- Gắn annotation rollback start/completion.
-- Hiển thị event time và aggregation boundaries.
-- Không so sánh metric 1 phút với metric 10 phút mà không giải thích.
-- Dùng business probe để xác nhận user journey.
+- Retain raw/short-window data per policy.
+- Use multiple resolutions.
+- Annotate rollback start and completion.
+- Display event time vs. aggregation boundaries.
+- Avoid comparing 1-minute metrics directly to 10-minute metrics without explanation.
+- Use business probes to verify user journeys.
 
-## 32. Cohort, region và severity mix
+## 32. Cohort, Region, and Severity Mix
 
-Aggregate toàn service có thể che một cohort quan trọng. Một incident tác động 100% tenant nhỏ có thể biến mất trong tổng traffic lớn. Ngược lại, một cohort rất nhỏ có thể tạo tỷ lệ lỗi cực cao với ít event.
+Service-wide aggregates can mask a critical cohort. An incident blocking 100% of a small tenant can vanish in high global traffic. Conversely, a tiny cohort can produce dramatic error rates from few events.
 
-Luôn kiểm tra:
+Always inspect:
 
-- Region/AZ.
-- Tenant/cohort theo policy.
-- Critical user journey.
+- Region / AZ.
+- Tenant / cohort per policy.
+- Critical user journeys.
 - Service version.
 - Request class.
-- Severity/impact category.
+- Severity / impact category.
 - Traffic volume.
-- Dependency path.
+- Dependency paths.
 
-Khi so sánh MTTR giữa các tháng, phải cân nhắc severity mix. Tháng có nhiều incident nhỏ có thể có average thấp hơn tháng có một outage diện rộng dù năng lực response không đổi.
+When comparing MTTR across months, account for severity mix. A month with many minor incidents can show a lower mean than a month with one broad outage even when response capability is unchanged.
 
-## 33. Overlapping incidents và shared causes
+## 33. Overlapping Incidents and Shared Causes
 
-Hai incident có thể chồng thời gian hoặc cùng xuất phát từ một failure mode. Không cộng duration đơn giản nếu mục tiêu là đo thời gian user bị ảnh hưởng tổng thể.
+Two incidents may overlap in time or share an underlying failure mode. Never sum durations naively when measuring total user impact duration.
 
-Ví dụ:
+Example:
 
 - Incident A: 09:00–10:00, Region A.
 - Incident B: 09:30–10:30, Region B.
-- User journey toàn service có impact liên tục 09:00–10:30.
+- Service-wide user journeys experienced continuous impact 09:00–10:30.
 
-Tổng duration từng incident là 120 phút, nhưng khoảng thời gian wall-clock có ít nhất một impact chỉ là 90 phút. Cần chọn metric theo câu hỏi: per-incident workload, total user impact, service-wide degraded time hay responder effort.
+Summing per-incident durations gives 120 minutes, whereas wall-clock duration with at least one active impact is only 90 minutes. Pick the metric matching the question: per-incident workload, total user impact, service-wide degraded time, or responder effort.
 
-## 34. Mean, median và percentile
+## 34. Mean, Median, and Percentiles
 
-Mean dễ bị kéo bởi outlier. Median mô tả incident ở giữa phân phối. P90/P95 cho thấy tail response/recovery time.
+Means are pulled upward by outliers. Medians describe the midpoint incident. P90/P95 capture tail response and recovery times.
 
-Ví dụ durations của 5 incident: 10, 12, 15, 18 và 120 phút.
+Example durations of 5 incidents: 10, 12, 15, 18, and 120 minutes.
 
-- Mean = 35 phút.
-- Median = 15 phút.
-- P90 phụ thuộc phương pháp percentile; với nearest-rank trên 5 mẫu, P90 là 120 phút.
+- Mean = 35 minutes.
+- Median = 15 minutes.
+- P90 depends on percentile method; with nearest-rank across 5 samples, P90 is 120 minutes.
 
-Một incident 120 phút có thể quan trọng dù median chỉ 15 phút. Báo cáo nên trình bày count, median và percentile phù hợp, không chọn một số duy nhất để che tail.
+That 120-minute incident matters greatly even though the median is 15 minutes. Reports should pair counts, medians, and relevant percentiles instead of hiding tails behind a single number.
 
-## 35. Tránh metric gaming và so sánh không công bằng
+## 35. Avoid Metric Gaming and Unfair Comparisons
 
-Chỉ số có thể bị tối ưu sai nếu biến thành mục tiêu đơn lẻ:
+Metrics get gamed when turned into isolated targets:
 
-- Khai báo incident muộn để giảm lifecycle duration.
-- Ghi recovery trước khi data validation hoàn tất.
-- Đóng incident sớm rồi mở follow-up riêng.
-- Gộp hoặc tách incident để thay đổi count.
-- Bỏ cohort lỗi khỏi denominator.
-- Hạ severity để cải thiện KPI.
-- Chỉ đo page ACK mà bỏ customer impact.
-- Ưu tiên incident dễ khôi phục để làm đẹp MTTR.
+- Declaring incidents late to shrink lifecycle duration.
+- Marking recovery before data validation completes.
+- Closing incidents early and opening separate follow-ups.
+- Merging or splitting incidents to manipulate counts.
+- Dropping failing cohorts from denominators.
+- Downgrading severity to improve KPIs.
+- Measuring page ACK alone while ignoring customer impact.
+- Prioritizing easy-to-recover incidents to polish MTTR.
 
-Dùng nhiều chỉ số cân bằng, giữ định nghĩa ổn định và audit timestamp quan trọng. Metrics nên hỗ trợ học hỏi, không tạo động cơ che giấu impact.
+Use balanced metric sets, keep definitions stable, and audit key timestamps. Metrics should drive learning, not incentivize hiding impact.
 
-## 36. Nguồn dữ liệu và provenance
+## 36. Data Sources and Provenance
 
-Nguồn thường dùng:
+Common sources:
 
-- Synthetic monitor và real-user monitoring.
-- Metrics/time-series backend.
-- Alert manager và paging provider.
-- Incident management system.
-- Chat/bridge transcript theo policy.
-- Deployment/change controller.
+- Synthetic monitors and real-user monitoring.
+- Metrics/time-series backends.
+- Alert managers and paging providers.
+- Incident management systems.
+- Chat/bridge transcripts per policy.
+- Deployment/change controllers.
 - Application logs/traces.
 - Database audit/replication metadata.
-- Business ledger/reconciliation.
+- Business ledgers/reconciliation.
 - Customer support timestamps.
 
-Với mỗi mốc, lưu source ID, timestamp gốc, ingestion time, timezone, collector/version và confidence. Nếu hai nguồn khác nhau, ghi discrepancy và quy tắc chọn thay vì âm thầm lấy một timestamp.
+For every anchor, store source ID, raw timestamp, ingestion time, time zone, collector/version, and confidence. If two sources conflict, record the discrepancy and selection rule instead of silently picking one.
 
-## 37. Bảng tính timeline và công thức
+## 37. Timeline Spreadsheet and Formulas
 
-Một spreadsheet có thể có các cột:
+A tracking sheet can use these columns:
 
-| Cột | Nội dung | Công thức/ghi chú |
+| Column | Content | Formula / Notes |
 | --- | --- | --- |
-| A | Event ID | Khóa duy nhất |
-| B | Event name | Mốc chuẩn hóa |
-| C | Event time UTC | Timestamp gốc đã chuẩn hóa |
-| D | Ingestion time UTC | Nếu có |
-| E | Source | Nguồn evidence |
+| A | Event ID | Unique key |
+| B | Event name | Standardized anchor |
+| C | Event time UTC | Normalized raw timestamp |
+| D | Ingestion time UTC | If available |
+| E | Source | Evidence source |
 | F | Confidence | Confirmed/estimated/unknown |
-| G | Offset | Clock correction nếu có |
-| H | Notes | Giới hạn, context |
+| G | Offset | Clock correction if any |
+| H | Notes | Limitations, context |
 
-Ví dụ duration trong spreadsheet:
+Spreadsheet duration examples:
 
-- Impact → alert: AlertTime − ImpactStart.
-- Alert → page: PageTime − AlertTime.
-- Page → ACK: AckTime − PageTime.
-- Impact → mitigation complete: MitigationComplete − ImpactStart.
-- Impact → verified recovery: RecoveryVerified − ImpactStart.
+- Impact → alert: `AlertTime − ImpactStart`.
+- Alert → page: `PageTime − AlertTime`.
+- Page → ACK: `AckTime − PageTime`.
+- Impact → mitigation complete: `MitigationComplete − ImpactStart`.
+- Impact → verified recovery: `RecoveryVerified − ImpactStart`.
 
-Không tính nếu một đầu mốc trống. Để trống hoặc trả UNKNOWN; không coi blank là zero.
+Do not calculate if either anchor is blank. Leave blank or return `UNKNOWN`; never treat blank as zero.
 
-## 38. Pseudocode tính các chỉ số từ timeline
+## 38. Pseudocode for Calculating Timeline Metrics
 
 ~~~python
-# Pseudocode minh họa; timestamp đã được chuẩn hóa UTC.
+# Illustrative pseudocode; timestamps already normalized to UTC.
 def duration_minutes(events, start_key, end_key):
     start = events.get(start_key)
     end = events.get(end_key)
@@ -686,9 +686,9 @@ metrics = {
 }
 ~~~
 
-Trong triển khai thực tế cần hỗ trợ uncertainty range, timezone parsing, duplicate events, clock correction, partial incidents và audit. Không tự động thay thế timestamp gốc bằng giá trị đã hiệu chỉnh.
+Production implementations must handle uncertainty ranges, time-zone parsing, duplicate events, clock corrections, partial incidents, and auditing. Never overwrite raw timestamps with adjusted values.
 
-## 39. Mẫu báo cáo chỉ số incident
+## 39. Incident Metrics Report Template
 
 ~~~markdown
 # Incident metrics review — <incident-id>
@@ -748,238 +748,237 @@ Trong triển khai thực tế cần hỗ trợ uncertainty range, timezone pars
 - Retest evidence:
 ~~~
 
-## 40. Bài thực hành A: tính thời gian từ incident timeline
+## 40. Exercise A: Calculate Durations from Incident Timeline
 
-Dùng dataset ở mục 7. Tính các duration sau:
+Use the dataset in Section 7. Calculate these durations:
 
-1. Impact tới first synthetic signal.
-2. Impact tới actionable alert.
-3. Alert fired tới page delivered.
-4. Page delivered tới ACK.
-5. Impact tới ACK.
-6. ACK tới incident declaration.
-7. Impact tới mitigation start.
+1. Impact to first synthetic signal.
+2. Impact to actionable alert.
+3. Alert fired to page delivered.
+4. Page delivered to ACK.
+5. Impact to ACK.
+6. ACK to incident declaration.
+7. Impact to mitigation start.
 8. Rollback execution duration.
-9. Impact tới mitigation completion.
-10. Impact tới aggregate SLI baseline.
-11. Impact tới recovery verified.
-12. Incident declared tới closure.
+9. Impact to mitigation completion.
+10. Impact to aggregate SLI baseline.
+11. Impact to recovery verified.
+12. Incident declared to closure.
 
-Viết rõ điểm bắt đầu/kết thúc và không dùng một định nghĩa MTTD/MTTR chung cho mọi chỉ số.
+State start/end points explicitly and never collapse distinct metrics under a single generic MTTD/MTTR label.
 
-## 41. Bài thực hành B: tính SLI, error budget và burn rate
+## 41. Exercise B: Calculate SLI, Error Budget, and Burn Rate
 
-Dùng bảng time bucket ở mục 17 và giả định:
+Use the time-bucket table in Section 17 and assume:
 
-- SLO = 99,9%.
-- SLO window = rolling 30 ngày.
-- Tổng eligible requests trong 30 ngày = 43.200.000.
-- Error budget tính theo request-based SLI.
-- Baseline error ratio = 0,1%.
+- SLO = 99.9%.
+- SLO window = rolling 30 days.
+- Total eligible requests over 30 days = 43,200,000.
+- Error budget uses request-based SLI.
+- Baseline error ratio = 0.1%.
 
-Tính:
+Calculate:
 
-1. Tổng eligible requests và bad events trong incident window.
+1. Total eligible requests and bad events during the incident window.
 2. Good events.
-3. SLI và error ratio.
+3. SLI and error ratio.
 4. Allowed error ratio.
 5. Total error budget.
 6. Actual budget consumed.
-7. Burn rate của cửa sổ 70 phút.
-8. Baseline expected bad events trong 70.000 requests.
-9. Excess bad events ước tính.
-10. Vì sao excess events không tự động đồng nghĩa với incident-attributable events?
+7. Burn rate over the 70-minute window.
+8. Baseline expected bad events in 70,000 requests.
+9. Estimated excess bad events.
+10. Why excess events do not automatically equal incident-attributable events.
 
-## 42. Bài thực hành C: đánh giá chất lượng dữ liệu
+## 42. Exercise C: Evaluate Data Quality
 
-Giả sử sau khi tính xong, nhóm phát hiện:
+Suppose after calculating, the team discovers:
 
-- Application node clock nhanh hơn UTC 40 giây.
-- Database audit clock chậm hơn UTC 25 giây.
-- SLI pipeline ingest trễ từ 20–90 giây.
-- Trace sampling là 10% trong giai đoạn incident.
-- Một shard thiếu metric trong 3 phút.
-- Hai alert record có cùng event ID do retry.
-- Impact start chỉ có thể xác định trong khoảng 08:59:30–09:00:30.
-- Recovery verification timestamp có uncertainty ±15 giây.
+- Application node clock runs 40 seconds fast vs. UTC.
+- Database audit clock runs 25 seconds slow vs. UTC.
+- SLI pipeline ingestion lags by 20–90 seconds.
+- Trace sampling was 10% during the incident.
+- One shard lost metrics for 3 minutes.
+- Two alert records share the same event ID due to retries.
+- Impact start can only be narrowed to 08:59:30–09:00:30.
+- Recovery verification timestamp has ±15 seconds uncertainty.
 
-Trả lời:
+Answer:
 
-1. Timestamp nào cần giữ cả raw và normalized?
-2. Có thể dùng trace sample để tính tổng request failure không?
-3. Cần xử lý duplicate alert ra sao?
-4. Missing shard ảnh hưởng denominator và SLI thế nào?
-5. Có nên ghi impact duration là đúng 70 phút?
-6. Những chỉ số nào phải ghi confidence thấp hoặc unknown?
-7. Cần bổ sung evidence nào để tăng confidence?
+1. Which timestamps must retain both raw and normalized values?
+2. Can the 10% trace sample calculate total request failures?
+3. How must duplicate alerts be handled?
+4. How does the missing shard affect denominators and SLIs?
+5. Should impact duration be reported as exactly 70 minutes?
+6. Which metrics must carry low confidence or `unknown`?
+7. What supplementary evidence raises confidence?
 
-## 43. Đáp án và cách diễn giải
+## 43. Answer Key and Interpretation
 
-### 43.1. Đáp án bài A
+### 43.1. Exercise A Answers
 
-| Câu | Kết quả |
+| Question | Result |
 | --- | ---: |
-| 1 | 12 giây |
-| 2 | 3 phút |
-| 3 | 3 phút |
-| 4 | 2 phút |
-| 5 | 8 phút |
-| 6 | 4 phút |
-| 7 | 23 phút |
-| 8 | 8 phút |
-| 9 | 31 phút |
-| 10 | 35 phút |
-| 11 | 70 phút |
-| 12 | 68 phút |
+| 1 | 12 seconds |
+| 2 | 3 minutes |
+| 3 | 3 minutes |
+| 4 | 2 minutes |
+| 5 | 8 minutes |
+| 6 | 4 minutes |
+| 7 | 23 minutes |
+| 8 | 8 minutes |
+| 9 | 31 minutes |
+| 10 | 35 minutes |
+| 11 | 70 minutes |
+| 12 | 68 minutes |
 
-Các kết quả là duration trung tâm theo timestamp giả định. Impact start là estimate; nếu dùng uncertainty range, các duration bắt đầu từ impact cũng phải mang theo khoảng sai số.
+Results represent central durations from simulated timestamps. Impact start is an estimate; when using uncertainty ranges, durations starting from impact must carry the propagated margin of error.
 
-### 43.2. Đáp án bài B
+### 43.2. Exercise B Answers
 
-- Eligible requests = 70.000.
-- Bad events = 3.030.
-- Good events = 66.970.
-- SLI = 66.970 / 70.000 = 95,6714%.
-- Error ratio = 3.030 / 70.000 = 4,3286%.
-- Allowed error ratio = 1 − 0,999 = 0,1%.
-- Error budget = 43.200.000 × 0,001 = 43.200 bad events.
-- Actual budget consumed = 3.030 / 43.200 = 7,0139%.
-- Burn rate = 4,3286% / 0,1% = 43,2857x.
-- Baseline expected bad events = 70.000 × 0,001 = 70.
-- Excess estimate = 3.030 − 70 = 2.960 events.
+- Eligible requests = 70,000.
+- Bad events = 3,030.
+- Good events = 66,970.
+- SLI = 66,970 / 70,000 = 95.6714%.
+- Error ratio = 3,030 / 70,000 = 4.3286%.
+- Allowed error ratio = 1 − 0.999 = 0.1%.
+- Error budget = 43,200,000 × 0.001 = 43,200 bad events.
+- Actual budget consumed = 3,030 / 43,200 = 7.0139%.
+- Burn rate = 4.3286% / 0.1% = 43.2857x.
+- Baseline expected bad events = 70,000 × 0.001 = 70.
+- Excess estimate = 3,030 − 70 = 2,960 events.
 
-Official budget consumption tính tất cả bad events theo SLI. Excess estimate là cách phân tích so với baseline, không thay thế cách tính SLO chính thức. Cần xác minh baseline, scope, cohort và các lỗi chồng lấn trước khi gọi 2.960 events là do incident gây ra.
+Official budget consumption counts all bad events under the SLI. Excess estimate compares against baseline and does not replace official SLO math. Verify baseline, scope, cohorts, and overlapping failures before attributing all 2,960 events to the incident.
 
-### 43.3. Đáp án bài C
+### 43.3. Exercise C Answers
 
-1. Giữ timestamp gốc từ application/database cùng offset đã đo, timestamp chuẩn hóa và phương pháp hiệu chỉnh. Không ghi đè raw evidence.
-2. Không dùng trace sample 10% làm denominator tổng nếu sampling không được thiết kế đại diện và có trọng số phù hợp. Dùng authoritative request counters/SLI source.
-3. Deduplicate theo event ID, giữ audit về duplicate/retry và không xóa record gốc.
-4. Shard thiếu metric có thể làm denominator thấp và error ratio sai. Đánh dấu data quality degraded/unknown, đối chiếu nguồn khác và không coi missing events là good.
-5. Không. Duration trung tâm là 70 phút nhưng range theo uncertainty là 69m15s–70m45s.
-6. TTD, impact duration, SLI/burn của shard thiếu dữ liệu và các duration dựa trên clock chưa hiệu chỉnh cần confidence thấp hoặc unknown.
-7. External synthetic, authoritative request counters, paging provider logs, deployment/controller audit, database replication metadata và business reconciliation record.
+1. Retain raw timestamps from application and database alongside measured offsets, normalized timestamps, and correction methods. Never overwrite raw evidence.
+2. Do not use a 10% trace sample as a total denominator unless sampling is explicitly representative and properly weighted. Use authoritative request counters / SLI sources.
+3. Deduplicate by event ID, keep an audit of duplicates/retries, and never delete raw records.
+4. A shard missing metrics shrinks the denominator and skews error ratios. Flag data quality as degraded/unknown, check independent sources, and never count missing events as good.
+5. No. Central duration is 70 minutes, while uncertainty spans `69m15s–70m45s`.
+6. TTD, impact duration, SLI/burn on the missing shard, and durations built on uncorrected clocks require low confidence or `unknown`.
+7. External synthetics, authoritative request counters, paging provider logs, deployment/controller audits, database replication metadata, and business reconciliation records.
 
-### 43.4. Tiêu chí đạt
+### 43.4. Passing Criteria
 
-Người học đạt khi:
+Learners pass when they:
 
-- Tính đúng duration và chỉ rõ định nghĩa.
-- Tính đúng SLI, error ratio, budget và burn rate.
-- Phân biệt official budget với baseline attribution.
-- Không dùng trace sample làm tổng population khi không phù hợp.
-- Phát hiện clock skew, ingestion delay, missing shard và duplicate.
-- Biểu diễn uncertainty thay vì tạo precision giả.
-- Viết được kết luận có giới hạn dữ liệu và evidence còn thiếu.
+- Compute durations accurately with explicit definitions.
+- Compute SLIs, error ratios, budgets, and burn rates accurately.
+- Separate official budget consumption from baseline attribution.
+- Avoid using trace samples as full populations inappropriately.
+- Detect clock skew, ingestion delay, missing shards, and duplicates.
+- Express uncertainty rather than false precision.
+- State data limitations and missing evidence in conclusions.
 
-## 44. Ma trận diễn tập tính chỉ số và kiểm tra giới hạn dữ liệu
+## 44. Drill Matrix for Metric Calculation and Data Limitation Checks
 
-Các scenario dưới đây dùng cho tabletop, replay dữ liệu đã được phép hoặc dataset tổng hợp. Không thay đổi timestamp production để làm đẹp KPI. Mỗi scenario cần objective, data source, metric definition, expected calculation, observer và evidence.
+The scenarios below serve for tabletops, permitted data replays, or synthetic datasets. Never alter production timestamps to polish KPIs. Each scenario needs objectives, data sources, metric definitions, expected calculations, observers, and evidence.
 
-| ID | Kịch bản | Điều kiện đạt |
+| ID | Scenario | Passing Condition |
 | --- | --- | --- |
-| **TL01** | Impact bắt đầu trước khi incident được khai báo | Tách impact duration và incident lifecycle |
-| **TL02** | Synthetic phát hiện trước alert rule | Báo riêng first signal và actionable alert |
-| **TL03** | Alert fired nhưng page delivery chậm | Tính riêng alert delivery latency |
-| **TL04** | Page gửi đúng nhưng ACK chậm | Tách paging delay và acknowledgement |
-| **TL05** | ACK nhanh nhưng IC declaration muộn | Tính declaration interval riêng |
-| **TL06** | Mitigation bắt đầu sớm nhưng hoàn tất muộn | Tách time to start và completion |
-| **TL07** | SLI aggregate hồi phục trước data reconciliation | Không tuyên bố verified recovery quá sớm |
-| **TL08** | Incident đóng sau recovery một khoảng dài | Tách recovery time và closure time |
-| **TL09** | Deployment hoàn tất trước impact vài phút | Ghi correlation, không tự kết luận causality |
-| **TL10** | Event time và ingestion time khác nhau | Chọn timestamp theo câu hỏi và giữ cả hai |
-| **TL11** | Application clock nhanh hơn UTC | Chuẩn hóa với offset và lưu raw timestamp |
-| **TL12** | Database clock chậm hơn UTC | Ghi uncertainty và tránh đảo thứ tự event |
-| **TL13** | Timestamp nhập từ local timezone không rõ | Không dùng cho duration chính xác tới khi xác minh |
-| **TL14** | Impact start chỉ ước tính trong một range | Tính duration interval |
-| **TL15** | Recovery chưa xảy ra khi báo cáo được tạo | Ghi ongoing/right-censored |
-| **TL16** | Alert record bị duplicate do retry | Deduplicate theo event identity và audit |
-| **TL17** | SLI pipeline ingest trễ | Phân biệt event window và dashboard freshness |
-| **TL18** | Một shard mất metrics | Đánh dấu denominator incomplete/unknown |
-| **TL19** | Trace sampling thay đổi giữa incident | Không so sánh sample như population đầy đủ |
-| **TL20** | Denominator giảm đột ngột | Kiểm tra missing traffic và eligibility |
-| **TL21** | Health probes bị tính vào eligible events | Áp dụng definition đã phê duyệt |
-| **TL22** | Retry được tính thành nhiều request | Đánh giá event semantics và business operation |
-| **TL23** | Một region lỗi nhưng aggregate service đạt | Drill-down cohort/region |
-| **TL24** | Tenant nhỏ có error ratio cao | Báo cả absolute count và criticality |
-| **TL25** | Hai incident chồng lấn thời gian | Phân biệt per-incident duration và union impact |
-| **TL26** | Một shared dependency gây nhiều incident | Tránh double-counting user impact |
-| **TL27** | Mean bị kéo bởi một incident rất dài | Báo median và tail percentile |
-| **TL28** | Severity mix thay đổi theo tháng | Không so sánh MTTR thô thiếu phân tầng |
-| **TL29** | Một incident ongoing chưa có recovery time | Không đưa vào mean như completed duration |
-| **TL30** | Ticket tạo sau khi customer impact bắt đầu | Không dùng ticket creation làm impact start |
-| **TL31** | Bridge mở trước khi IC declaration | Phân biệt operational coordination và formal declaration |
-| **TL32** | Mitigation làm giảm lỗi nhưng tạo correctness issue | Theo dõi nhiều SLI và data outcome |
-| **TL33** | Burn rate cao trong low-volume window | Kiểm tra denominator và synthetic evidence |
-| **TL34** | Error count tăng nhưng error ratio giảm | Báo cả absolute volume và tỷ lệ |
-| **TL35** | Baseline thay đổi theo seasonality | Chọn baseline tương đương và nêu giới hạn |
-| **TL36** | SLO query version thay đổi giữa kỳ | Version metric và reconcile baseline |
-| **TL37** | Exclusion được đề xuất sau incident | Không thay đổi SLO hồi tố ngoài policy |
-| **TL38** | Customer support report tới muộn | Phân biệt symptom time và report time |
-| **TL39** | Paging provider timestamp thiếu timezone | Xác minh source semantics trước khi tính |
-| **TL40** | Alert fired timestamp được làm tròn theo phút | Không báo độ chính xác giây giả |
-| **TL41** | Data reconciliation hoàn tất sau service restore | Tách service restoration và verified recovery |
-| **TL42** | Recovery verified nhưng incident chưa đóng | Tách recovery duration và lifecycle duration |
-| **TL43** | Metric không có source provenance | Hạ confidence và yêu cầu evidence nguồn |
-| **TL44** | KPI bị tối ưu bằng cách khai báo incident muộn | Audit impact start và giữ định nghĩa công bằng |
-| **TL45** | Review toàn bộ timeline và SLI dataset | Báo metric, công thức, uncertainty, attribution và data limitations đầy đủ |
+| **TL01** | Impact starts before incident declaration | Separates impact duration from incident lifecycle |
+| **TL02** | Synthetic detects ahead of alert rule | Reports first signal and actionable alert separately |
+| **TL03** | Alert fires, page delivery lags | Isolates alert delivery latency |
+| **TL04** | Page arrives on time, ACK lags | Separates paging delay from acknowledgement |
+| **TL05** | Fast ACK, late IC declaration | Measures declaration interval separately |
+| **TL06** | Mitigation starts early, finishes late | Separates time to start from completion |
+| **TL07** | Aggregate SLI recovers before data reconciliation | Avoids premature verified recovery |
+| **TL08** | Incident closes long after recovery | Separates recovery time from closure time |
+| **TL09** | Deployment finishes minutes before impact | Notes correlation without assuming causality |
+| **TL10** | Event time differs from ingestion time | Selects timestamp suited to question and keeps both |
+| **TL11** | Application clock runs ahead of UTC | Normalizes with offset and preserves raw timestamp |
+| **TL12** | Database clock lags UTC | Notes uncertainty; prevents inverted ordering |
+| **TL13** | Timestamp entered in ambiguous local time | Withheld from exact duration math until verified |
+| **TL14** | Impact start known only within a range | Computes duration interval |
+| **TL15** | Recovery has not happened when report runs | Marks `ongoing`/`right-censored` |
+| **TL16** | Alert records duplicated by retries | Deduplicates by event identity with audit |
+| **TL17** | SLI pipeline ingests late | Separates event window from dashboard freshness |
+| **TL18** | One shard drops metrics | Marks denominator `incomplete`/`unknown` |
+| **TL19** | Trace sampling changes mid-incident | Avoids treating sample as full population |
+| **TL20** | Denominator drops suddenly | Checks missing traffic and eligibility |
+| **TL21** | Health probes counted as eligible events | Enforces approved eligibility definition |
+| **TL22** | Retries counted as separate requests | Evaluates event semantics vs. business operations |
+| **TL23** | One region fails while service aggregate passes | Drills down to cohort/region |
+| **TL24** | Small tenant shows high error ratio | Reports absolute counts alongside criticality |
+| **TL25** | Two incidents overlap in time | Distinguishes per-incident duration vs. union impact |
+| **TL26** | Shared dependency triggers multiple incidents | Avoids double-counting user impact |
+| **TL27** | Mean skewed by one long incident | Reports median and tail percentiles |
+| **TL28** | Severity mix shifts month-over-month | Avoids raw unstratified MTTR comparisons |
+| **TL29** | Ongoing incident lacks recovery time | Excludes from completed-duration mean |
+| **TL30** | Ticket created after customer impact started | Never uses ticket creation as impact start |
+| **TL31** | Bridge opened prior to IC declaration | Separates operational coordination from formal declaration |
+| **TL32** | Mitigation cuts errors yet introduces correctness bug | Tracks multiple SLIs and data outcomes |
+| **TL33** | High burn rate during low-volume window | Checks denominator and synthetic evidence |
+| **TL34** | Error count rises while error ratio falls | Reports both absolute volume and ratio |
+| **TL35** | Baseline shifts with seasonality | Picks comparable baseline and notes limits |
+| **TL36** | SLO query version changed mid-period | Versions metrics and reconciles baselines |
+| **TL37** | Post-incident exclusion proposed | Prohibits retroactive SLO exclusions outside policy |
+| **TL38** | Customer support report arrives late | Separates symptom time from report time |
+| **TL39** | Paging provider timestamp lacks time zone | Verifies source semantics before computing |
+| **TL40** | Alert fired timestamp rounded to minute | Avoids reporting false second-level precision |
+| **TL41** | Data reconciliation finishes after service restore | Separates service restoration from verified recovery |
+| **TL42** | Recovery verified while incident stays open | Separates recovery duration from lifecycle duration |
+| **TL43** | Metric lacks source provenance | Lowers confidence; demands primary source evidence |
+| **TL44** | KPI gamed by delaying declaration | Audits impact start; preserves fair definitions |
+| **TL45** | Full timeline and SLI dataset review | Reports metrics, formulas, uncertainty, attribution, and data limits completely |
 
-### 44.1. Evidence cần lưu
+### 44.1. Evidence to Archive
 
-- Incident ID và dataset/version.
-- Timeline anchors, source ID và timestamp gốc.
-- Event/observation/ingestion/decision time.
-- Timezone, clock offset và uncertainty.
-- Metric definition, numerator, denominator và window.
-- Công thức và kết quả tính.
-- Sampling, missing, late và duplicate handling.
-- Attribution confidence và overlapping incidents.
-- Observer notes, finding và action.
-- Retest evidence sau khi cải thiện telemetry.
+- Incident ID and dataset/version.
+- Timeline anchors, source IDs, and raw timestamps.
+- Event, observation, ingestion, and decision times.
+- Time zones, clock offsets, and uncertainty.
+- Metric definitions, numerators, denominators, and windows.
+- Formulas and calculation outputs.
+- Sampling, missing, late, and duplicate handling.
+- Attribution confidence and overlapping incidents.
+- Observer notes, findings, and actions.
+- Retest evidence after telemetry fixes.
 
-## 45. Checklist trước khi công bố chỉ số incident
+## 45. Pre-Publication Incident Metrics Checklist
 
-### Timeline và định nghĩa
+### Timeline and Definitions
 
-- [ ] Impact start/end được định nghĩa và có nguồn.
-- [ ] First signal, actionable alert, page, ACK và declaration tách riêng.
-- [ ] Mitigation start/completion, service restored và recovery verified tách riêng.
-- [ ] Incident closure không bị dùng thay recovery.
-- [ ] Mọi duration có start/end rõ và cùng timezone.
-- [ ] MTTD/MTTA/MTTR có định nghĩa cụ thể; một incident không bị gọi là mean.
+- [ ] Impact start/end defined with sources.
+- [ ] First signal, actionable alert, page, ACK, and declaration separated.
+- [ ] Mitigation start/completion, service restored, and recovery verified separated.
+- [ ] Incident closure not substituted for recovery.
+- [ ] All durations have clear start/end points in the same time zone.
+- [ ] MTTD/MTTA/MTTR explicitly defined; single incidents never called means.
 
-### Chất lượng dữ liệu
+### Data Quality
 
-- [ ] Event time và ingestion time được phân biệt.
-- [ ] Clock skew/timezone được kiểm tra.
-- [ ] Missing/late/duplicate events được xử lý và ghi lại.
-- [ ] Sampling và aggregation window được công bố.
-- [ ] Numerator/denominator và eligible event definition rõ.
-- [ ] Cohort/region coverage và data freshness được kiểm tra.
-- [ ] Timestamp estimate có uncertainty range.
+- [ ] Event time distinguished from ingestion time.
+- [ ] Clock skew and time zones checked.
+- [ ] Missing, late, and duplicate events handled and documented.
+- [ ] Sampling and aggregation windows disclosed.
+- [ ] Numerator/denominator and eligible-event definitions clear.
+- [ ] Cohort/region coverage and freshness verified.
+- [ ] Estimated timestamps include uncertainty ranges.
 
-### Phân tích và diễn giải
+### Analysis and Interpretation
 
-- [ ] SLI, error ratio, error budget và burn rate được tính đúng.
-- [ ] Official budget consumption tách khỏi baseline attribution.
-- [ ] Correlation không bị diễn giải thành root cause.
-- [ ] Overlapping incidents và severity mix được xem xét.
-- [ ] Mean được bổ sung median/percentile khi phù hợp.
-- [ ] Không có động cơ hoặc cách trình bày làm đẹp KPI.
-- [ ] Kết luận nêu rõ điều dữ liệu hỗ trợ và điều chưa biết.
+- [ ] SLIs, error ratios, error budgets, and burn rates calculated accurately.
+- [ ] Official budget consumption separated from baseline attribution.
+- [ ] Correlation not interpreted as root cause.
+- [ ] Overlapping incidents and severity mix considered.
+- [ ] Means paired with medians/percentiles where appropriate.
+- [ ] No gaming motives or misleading presentation.
+- [ ] Conclusions state clearly what data supports and what remains unknown.
 
-### Cải tiến
+### Improvements
 
-- [ ] Timeline source-of-truth và schema được chuẩn hóa.
-- [ ] Alert/page/ACK timestamps được thu tự động.
-- [ ] Impact start và recovery criteria có cách đo.
-- [ ] SLI pipeline có data-quality/freshness monitoring.
-- [ ] Action có owner, deadline và retest evidence.
-- [ ] Metric definitions được review sau thay đổi hệ thống.
+- [ ] Timeline source of truth and schema standardized.
+- [ ] Alert/page/ACK timestamps captured automatically.
+- [ ] Impact start and recovery criteria measurable.
+- [ ] SLI pipeline has data-quality/freshness monitoring.
+- [ ] Actions have owners, deadlines, and retest evidence.
+- [ ] Metric definitions reviewed after system changes.
 
-## Tổng kết
+## Summary
 
-Tính chỉ số từ timeline không chỉ là phép trừ timestamp. Người phân tích phải định nghĩa chính xác mốc bắt đầu/kết thúc, giữ riêng event time và ingestion time, xác minh clock, hiểu denominator và biểu diễn uncertainty. Các chỉ số như time to detect, acknowledge, mitigate, restore và verified recovery đo những giai đoạn khác nhau; MTTD/MTTA/MTTR chỉ có ý nghĩa khi định nghĩa và population được công bố.
+Calculating metrics from a timeline goes beyond subtracting timestamps. Analysts must define start and end anchors precisely, keep event time separate from ingestion time, verify clocks, understand denominators, and represent uncertainty. Metrics like time to detect, acknowledge, mitigate, restore, and verify recovery measure distinct phases; MTTD, MTTA, and MTTR carry meaning only when definitions and populations are disclosed.
 
-Trong bộ dữ liệu thực hành, impact tới actionable alert là 3 phút, impact tới ACK là 8 phút, mitigation hoàn tất sau 31 phút và recovery được xác minh sau 70 phút. SLI trong cửa sổ incident là khoảng 95,6714%, burn rate xấp xỉ 43,29x và actual error budget consumption khoảng 7,01% theo giả định đã nêu. Các kết quả này vẫn phụ thuộc độ tin cậy của impact start, event coverage, denominator, clock và attribution. Báo cáo tốt luôn đi cùng công thức, nguồn, giới hạn và phần còn chưa biết để hỗ trợ Incident Command và cải tiến vận hành một cách công bằng.
-
+In this exercise dataset, impact to actionable alert was 3 minutes, impact to ACK was 8 minutes, mitigation completed in 31 minutes, and recovery was verified at 70 minutes. Incident-window SLI was roughly 95.6714%, burn rate roughly 43.29x, and actual error budget consumption roughly 7.01% under the stated assumptions. Those figures still depend on the reliability of impact start, event coverage, denominators, clocks, and attribution. Strong reports always include formulas, sources, limitations, and unknowns so Incident Command and operational improvements rest on fair, solid ground.

@@ -1,24 +1,24 @@
-# Xây dựng dự án Terraform đầu tiên có biến, locals, output và tài liệu
+# Building Your First Terraform Project with Variables, Locals, Outputs, and Documentation
 
-Một dự án Terraform dễ vận hành cần nhiều hơn một resource chạy được. Cấu hình nên tách đầu vào thành biến, gom các giá trị dẫn xuất vào `locals`, công bố kết quả qua `output` và giải thích cách khởi tạo, kiểm tra, áp dụng cũng như dọn dẹp trong tài liệu. Khi các phần này được tổ chức rõ ràng, người khác có thể hiểu dự án cần gì, thay đổi tham số nào và kiểm tra kết quả ra sao mà không phải đọc từng dòng HCL để suy đoán.
+A maintainable Terraform project needs more than a single working resource. The configuration should separate inputs into variables, group derived values into `locals`, expose results through `output`, and explain how to initialize, validate, apply, and clean up in documentation. When these parts are clearly organized, others can understand what the project requires, which parameters can be changed, and how to verify the results without having to read every line of HCL to guess.
 
-Trong module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`, bài thực hành này thuộc chương **Thực hành tổng hợp**. Chúng ta sẽ xây dựng một dự án nhỏ tạo một S3 bucket riêng tư trên AWS, bật versioning, mã hóa phía máy chủ và chặn truy cập công khai. Dự án sử dụng biến cho vùng triển khai, tên dự án, môi trường và tag; dùng `locals` để tạo tên bucket và tag thống nhất; dùng output để công bố thông tin cần thiết; đồng thời có README và quy tắc Git để bảo vệ state cùng các tệp nhạy cảm.
+In the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module, this hands-on lab belongs to the **Hands-on Project** chapter. We will build a small project that creates a private S3 bucket on AWS, enables versioning, configures server-side encryption, and blocks public access. The project uses variables for the deployment region, project name, environment, and tags; uses `locals` to construct consistent bucket names and tag sets; uses outputs to publish required information; and includes a README and Git rules to protect state and sensitive files.
 
-## Mục tiêu và sản phẩm cần hoàn thành
+## Objectives and Deliverables
 
-Sau bài thực hành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Tạo cấu trúc dự án Terraform có thể khởi tạo và kiểm tra độc lập.
-- Khai báo phiên bản Terraform và provider rõ ràng, quản lý dependency lock file.
-- Dùng input variables để nhận cấu hình theo môi trường và kiểm tra giá trị đầu vào.
-- Dùng `locals` để tạo tên tài nguyên và bộ tag nhất quán.
-- Dùng data source để đọc danh tính tài khoản và vùng AWS hiện tại.
-- Tạo resource có quan hệ phụ thuộc được thể hiện qua tham chiếu thuộc tính.
-- Dùng output để công bố kết quả mà người vận hành cần.
-- Viết tài liệu chạy dự án, giải thích quyết định bảo mật và hướng dẫn dọn dẹp.
-- Thực hiện quy trình `init`, `fmt`, `validate`, `plan`, `apply`, kiểm tra output và `destroy` có kiểm soát.
+- Create a Terraform project structure that can be initialized and validated independently.
+- Explicitly declare Terraform and provider versions, and manage the dependency lock file.
+- Use input variables to accept environment-specific configuration and validate input values.
+- Use `locals` to generate consistent resource names and tag sets.
+- Use data sources to read the current AWS account identity and region.
+- Create resources with dependencies expressed via attribute references.
+- Use outputs to publish the results needed by operators.
+- Write project documentation covering execution steps, security decisions, and cleanup instructions.
+- Execute a controlled workflow of `init`, `fmt`, `validate`, `plan`, `apply`, output verification, and `destroy`.
 
-Kết quả cuối cùng là một thư mục dự án gồm các tệp:
+The final deliverable is a project directory containing the following files:
 
 ```text
 terraform-private-bucket/
@@ -31,36 +31,36 @@ terraform-private-bucket/
 └── README.md
 ```
 
-Sau lần chạy `terraform init`, Terraform tạo thêm `.terraform/` và `.terraform.lock.hcl`. Thư mục `.terraform/` chứa dữ liệu làm việc cục bộ và không đưa vào Git. Lock file ghi nhận phiên bản provider đã được chọn và nên được commit để các lần khởi tạo sau có thể dùng cùng dependency đã khóa.
+After running `terraform init`, Terraform also creates `.terraform/` and `.terraform.lock.hcl`. The `.terraform/` directory contains local working data and must not be committed to Git. The lock file records the selected provider versions and should be committed so subsequent initializations use the same locked dependencies.
 
-## 1. Thiết kế dự án trước khi viết HCL
+## 1. Designing the Project Before Writing HCL
 
-### Bài toán
+### Problem Statement
 
-Một nhóm cần một bucket để lưu artifact thử nghiệm. Bucket phải có tên xác định theo dự án, môi trường, AWS account và region; bật versioning để giữ các phiên bản object; mã hóa object ở phía máy chủ; và chặn các cấu hình truy cập công khai.
+A team needs a bucket to store test artifacts. The bucket must have a deterministic name based on the project, environment, AWS account, and region; enable versioning to retain object versions; encrypt objects on the server side; and block public access configurations.
 
-Dự án không tạo object và không cấp quyền truy cập cho ứng dụng. Nó chỉ tạo nền tảng lưu trữ ban đầu với các thiết lập bảo vệ mặc định. Quyền IAM cho workload hoặc người dùng sẽ được thiết kế ở bài học về danh tính và phân quyền.
+This project does not create objects and does not grant access permissions to applications. It only creates the initial storage foundation with default protective settings. IAM permissions for workloads or users will be designed in lessons on identity and access control.
 
-### Đầu vào, giá trị dẫn xuất và đầu ra
+### Inputs, Derived Values, and Outputs
 
-| Thành phần | Dữ liệu trong dự án | Vai trò |
+| Component | Data in Project | Role |
 |---|---|---|
-| Input variables | AWS region, project, environment, common tags | Cho phép thay đổi cấu hình mà không sửa resource |
-| Data sources | AWS caller identity và region hiện tại | Đọc account ID và vùng provider đang sử dụng |
-| Local values | Bucket name và bộ tag chung | Tính giá trị dẫn xuất tại một nơi |
-| Resources | S3 bucket, versioning, encryption, public access block | Khai báo hạ tầng cần tạo |
-| Outputs | Bucket name, ARN, region, trạng thái versioning | Công bố kết quả cho người vận hành hoặc cấu hình khác |
-| Documentation | README và ví dụ tfvars | Hướng dẫn chuẩn bị, triển khai, xác minh và dọn dẹp |
+| Input variables | AWS region, project, environment, common tags | Allow configuration changes without modifying resources |
+| Data sources | AWS caller identity and current region | Read the account ID and region used by the provider |
+| Local values | Bucket name and common tag set | Compute derived values in one place |
+| Resources | S3 bucket, versioning, encryption, public access block | Declare the infrastructure to be created |
+| Outputs | Bucket name, ARN, region, versioning status | Publish results to operators or other configurations |
+| Documentation | README and example tfvars | Guide preparation, deployment, verification, and cleanup |
 
-Tên bucket được ghép từ tiền tố `tf-lab`, tên dự án, môi trường, account ID và region. Sự kết hợp này giảm nguy cơ trùng tên bucket giữa các tài khoản và vùng khác nhau. Tên vẫn được kiểm soát độ dài để phù hợp giới hạn tên bucket S3.
+The bucket name is composed of the `tf-lab` prefix, project name, environment, account ID, and region. This combination reduces the risk of bucket name collisions across different accounts and regions. The name length is still constrained to fit S3 bucket naming limits.
 
-### Luồng xử lý
+### Processing Flow
 
 ```mermaid
 flowchart TD
-  A[Input variables] --> B[Provider AWS]
-  B --> C[Data sources: account và region]
-  A --> D[Locals: bucket name và tags]
+  A[Input variables] --> B[AWS Provider]
+  B --> C[Data sources: account and region]
+  A --> D[Locals: bucket name and tags]
   C --> D
   D --> E[S3 bucket]
   E --> F[Versioning]
@@ -72,11 +72,11 @@ flowchart TD
   E --> I
 ```
 
-Các resource cấu hình versioning, mã hóa và public access block tham chiếu bucket ID. Những tham chiếu này tạo phụ thuộc ngầm trong đồ thị Terraform, nên không cần thêm `depends_on` chỉ để buộc chúng chờ bucket.
+The resources configuring versioning, encryption, and public access block reference the bucket ID. These references create implicit dependencies in the Terraform graph, so there is no need to add `depends_on` solely to force them to wait for the bucket.
 
-## 2. Khai báo phiên bản Terraform và provider
+## 2. Declaring Terraform and Provider Versions
 
-Tạo file `versions.tf`:
+Create the `versions.tf` file:
 
 ```hcl
 terraform {
@@ -95,25 +95,25 @@ provider "aws" {
 }
 ```
 
-`required_version` nêu phiên bản Terraform tối thiểu mà dự án hỗ trợ. Khối `required_providers` xác định provider AWS từ namespace chính thức và giới hạn dải phiên bản tương thích. Ràng buộc `~> 5.0` cho phép các bản phát hành tương thích trong nhánh 5.x, nhưng không tự động chuyển sang 6.x.
+`required_version` specifies the minimum Terraform version supported by the project. The `required_providers` block identifies the AWS provider from the official namespace and constrains the compatible version range. The `~> 5.0` constraint allows compatible releases within the 5.x branch, without automatically upgrading to 6.x.
 
-Provider sử dụng `var.aws_region`, vì vậy vùng được điều khiển từ input variable. Không ghi access key hoặc secret key trực tiếp vào cấu hình provider. AWS provider có thể lấy danh tính từ AWS CLI profile, biến môi trường, IAM role của máy hoặc cơ chế danh tính được nền tảng CI/CD cấp.
+The provider uses `var.aws_region`, so the region is controlled via an input variable. Do not hard-code access keys or secret keys directly in the provider configuration. The AWS provider can obtain credentials from an AWS CLI profile, environment variables, an instance IAM role, or an identity mechanism provided by the CI/CD platform.
 
-Sau lần `terraform init` đầu tiên, hãy xem `.terraform.lock.hcl` và commit file này cùng mã nguồn. Lock file giúp nhóm thống nhất phiên bản provider đã được chọn và checksum đã xác minh. Khi chủ động nâng provider, hãy cập nhật lock file trong một thay đổi có review.
+After the first `terraform init`, review `.terraform.lock.hcl` and commit it alongside the source code. The lock file helps the team standardize on the selected provider versions and verified checksums. When intentionally upgrading a provider, update the lock file in a reviewed change.
 
-## 3. Khai báo input variables và kiểm tra đầu vào
+## 3. Declaring Input Variables and Validating Inputs
 
-Tạo file `variables.tf`:
+Create the `variables.tf` file:
 
 ```hcl
 variable "aws_region" {
-  description = "AWS region triển khai bucket"
+  description = "AWS region to deploy the bucket"
   type        = string
   default     = "ap-southeast-1"
 }
 
 variable "project" {
-  description = "Tên ngắn của dự án, chỉ dùng chữ thường, số và dấu gạch ngang"
+  description = "Short project name, using only lowercase letters, numbers, and hyphens"
   type        = string
   default     = "starter"
 
@@ -123,12 +123,12 @@ variable "project" {
       length(var.project) <= 12 &&
       can(regex("^[a-z0-9][a-z0-9-]*[a-z0-9]$", var.project))
     )
-    error_message = "project phải dài 3-12 ký tự, bắt đầu và kết thúc bằng chữ thường hoặc số, chỉ chứa chữ thường, số và dấu gạch ngang."
+    error_message = "project must be 3-12 characters long, start and end with a lowercase letter or number, and contain only lowercase letters, numbers, and hyphens."
   }
 }
 
 variable "environment" {
-  description = "Tên môi trường, ví dụ dev, test hoặc prod"
+  description = "Environment name, such as dev, test, or prod"
   type        = string
   default     = "dev"
 
@@ -138,26 +138,26 @@ variable "environment" {
       length(var.environment) <= 8 &&
       can(regex("^[a-z0-9][a-z0-9-]*[a-z0-9]$", var.environment))
     )
-    error_message = "environment phải dài 3-8 ký tự, bắt đầu và kết thúc bằng chữ thường hoặc số, chỉ chứa chữ thường, số và dấu gạch ngang."
+    error_message = "environment must be 3-8 characters long, start and end with a lowercase letter or number, and contain only lowercase letters, numbers, and hyphens."
   }
 }
 
 variable "common_tags" {
-  description = "Các tag bổ sung áp dụng cho tài nguyên"
+  description = "Additional tags applied to resources"
   type        = map(string)
   default     = {}
 }
 ```
 
-Một input variable có thể có kiểu, mô tả, giá trị mặc định và validation. Kiểu dữ liệu giúp Terraform phát hiện đầu vào không phù hợp; validation diễn đạt ràng buộc riêng của bài toán. Ví dụ, tên project không được chứa dấu cách hoặc chữ hoa vì sẽ được dùng trong tên bucket.
+An input variable can have a type, description, default value, and validation. The data type helps Terraform catch unsuitable inputs; validation expresses constraints specific to the problem domain. For example, the project name cannot contain spaces or uppercase letters because it will be used in the bucket name.
 
-Với `aws_region`, giá trị mặc định là region Singapore. Có thể thay bằng region mà tài khoản được phép sử dụng. Không cần đưa credential vào biến Terraform: credential thuộc cơ chế xác thực của AWS CLI, môi trường chạy hoặc role được cấp.
+For `aws_region`, the default value is the Singapore region. It can be replaced with any region the account is permitted to use. Credentials do not need to be passed as Terraform variables: credentials belong to the AWS CLI authentication mechanism, runtime environment, or assigned role.
 
-Nếu một biến không có giá trị mặc định, Terraform sẽ yêu cầu người chạy cung cấp qua `-var`, `-var-file`, biến môi trường `TF_VAR_...` hoặc prompt tương tác. Trong dự án này, các biến đều có mặc định để người học có thể bắt đầu nhanh, nhưng có thể ghi đè bằng tfvars cho từng môi trường.
+If a variable has no default value, Terraform prompts the operator to provide it via `-var`, `-var-file`, `TF_VAR_...` environment variables, or an interactive prompt. In this project, all variables have defaults so learners can start quickly, while still allowing overrides via tfvars for each environment.
 
-## 4. Dùng locals và data sources để tạo cấu hình nhất quán
+## 4. Using Locals and Data Sources for Consistent Configuration
 
-Tạo file `main.tf` với phần đọc thông tin AWS và tính các giá trị dùng chung:
+Create `main.tf` with the section that reads AWS information and computes shared values:
 
 ```hcl
 data "aws_caller_identity" "current" {}
@@ -177,15 +177,15 @@ locals {
 }
 ```
 
-Data source `aws_caller_identity.current` đọc account ID của danh tính mà provider đang sử dụng. Data source `aws_region.current` đọc region hiện tại. Đây là dữ liệu do AWS cung cấp, không phải resource mà dự án tạo ra.
+The `aws_caller_identity.current` data source reads the account ID of the identity currently used by the provider. The `aws_region.current` data source reads the current region. These are data provided by AWS, not resources created by the project.
 
-Local value `bucket_name` gom quy tắc đặt tên vào một biểu thức duy nhất. `lower(...)` chuyển tên thành chữ thường. `common_tags` dùng `merge` để kết hợp tag do người chạy cung cấp với các tag bắt buộc của dự án. Các giá trị ở map thứ hai ghi đè key trùng trong map đầu tiên, do đó `Project`, `Environment` và `ManagedBy` luôn giữ giá trị chuẩn của dự án.
+The local value `bucket_name` centralizes the naming convention into a single expression. `lower(...)` converts the name to lowercase. `common_tags` uses `merge` to combine caller-provided tags with the project's required tags. Values in the second map override duplicate keys in the first map, ensuring `Project`, `Environment`, and `ManagedBy` always preserve the project's standard values.
 
-`locals` không phải input mới và không lưu dữ liệu bền vững. Chúng là tên cho biểu thức được tính trong quá trình đánh giá cấu hình. Khi cần thay đổi region, project hoặc environment, hãy thay input; Terraform sẽ tính lại local tương ứng.
+`locals` are not new inputs and do not store persistent data. They are named expressions evaluated during configuration assessment. When you need to change the region, project, or environment, change the input variables; Terraform will recompute the corresponding local values.
 
-## 5. Khai báo các resource S3
+## 5. Declaring the S3 Resources
 
-Tiếp tục trong `main.tf`, thêm resource bucket:
+Continue in `main.tf` by adding the bucket resource:
 
 ```hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -196,9 +196,9 @@ resource "aws_s3_bucket" "artifacts" {
 }
 ```
 
-`force_destroy = false` yêu cầu bucket phải rỗng trước khi xóa. Đây là lựa chọn phù hợp cho bài thực hành vì tránh xóa object ngoài ý muốn nếu bucket đã được sử dụng. Khi có dữ liệu, cần có quy trình sao lưu và dọn dẹp riêng.
+`force_destroy = false` requires the bucket to be empty before deletion. This is an appropriate choice for the lab because it prevents accidental object deletion if the bucket has already been used. When data is present, a dedicated backup and cleanup procedure is required.
 
-### Bật versioning
+### Enabling Versioning
 
 ```hcl
 resource "aws_s3_bucket_versioning" "artifacts" {
@@ -210,9 +210,9 @@ resource "aws_s3_bucket_versioning" "artifacts" {
 }
 ```
 
-Versioning giữ các phiên bản object khi object được ghi đè hoặc xóa theo cơ chế versioning của S3. Nó giúp khôi phục một số thay đổi dữ liệu, nhưng không thay thế backup độc lập, retention policy hoặc kiểm soát quyền xóa phiên bản.
+Versioning retains object versions when objects are overwritten or deleted according to S3's versioning mechanism. It helps recover from certain data changes, but it does not replace independent backups, retention policies, or version deletion permissions.
 
-### Bật mã hóa phía máy chủ
+### Enabling Server-Side Encryption
 
 ```hcl
 resource "aws_s3_bucket_server_side_encryption_configuration" "artifacts" {
@@ -226,9 +226,9 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "artifacts" {
 }
 ```
 
-Cấu hình này yêu cầu S3 mã hóa object phía máy chủ bằng SSE-S3. Nếu tổ chức yêu cầu khóa do khách hàng quản lý, có thể chọn SSE-KMS và bổ sung cấu hình KMS, quyền sử dụng key, vòng đời key cùng quy trình phục hồi. Bài thực hành dùng SSE-S3 để tập trung vào cấu trúc dự án và các thành phần Terraform cơ bản.
+This configuration instructs S3 to encrypt objects on the server side using SSE-S3. If an organization requires customer-managed keys, SSE-KMS can be chosen along with KMS configuration, key usage permissions, key lifecycle, and recovery procedures. This lab uses SSE-S3 to focus on project structure and fundamental Terraform components.
 
-### Chặn truy cập công khai
+### Blocking Public Access
 
 ```hcl
 resource "aws_s3_bucket_public_access_block" "artifacts" {
@@ -241,37 +241,37 @@ resource "aws_s3_bucket_public_access_block" "artifacts" {
 }
 ```
 
-Bốn thiết lập này chặn hoặc vô hiệu hóa các cơ chế có thể làm bucket hoặc object trở nên công khai thông qua ACL hay bucket policy. Chúng không tự tạo quyền truy cập cho ứng dụng. Nếu sau này workload cần đọc hoặc ghi object, hãy cấp quyền IAM tối thiểu cho đúng danh tính và đúng ARN.
+These four settings block or disable mechanisms that could make the bucket or its objects public via ACLs or bucket policies. They do not automatically grant access to applications. If a workload later needs to read or write objects, grant least-privilege IAM permissions to the exact identity and exact ARN.
 
-Các resource cấu hình versioning, encryption và public access block đều tham chiếu `aws_s3_bucket.artifacts.id`. Terraform suy ra thứ tự tạo từ các tham chiếu này. Khi thay đổi bucket, đồ thị cũng cho phép Terraform xác định các cấu hình liên quan cần cập nhật.
+The versioning, encryption, and public access block resources all reference `aws_s3_bucket.artifacts.id`. Terraform infers the creation order from these references. When modifying the bucket, the graph also allows Terraform to identify related configurations that need updating.
 
-## 6. Công bố kết quả bằng outputs
+## 6. Publishing Results with Outputs
 
-Tạo file `outputs.tf`:
+Create the `outputs.tf` file:
 
 ```hcl
 output "bucket_name" {
-  description = "Tên bucket artifact được tạo"
+  description = "Name of the created artifact bucket"
   value       = aws_s3_bucket.artifacts.bucket
 }
 
 output "bucket_arn" {
-  description = "ARN của bucket artifact"
+  description = "ARN of the artifact bucket"
   value       = aws_s3_bucket.artifacts.arn
 }
 
 output "bucket_region" {
-  description = "AWS region đang triển khai"
+  description = "AWS region where the bucket is deployed"
   value       = data.aws_region.current.name
 }
 
 output "bucket_versioning_status" {
-  description = "Trạng thái versioning của bucket"
+  description = "Versioning status of the bucket"
   value       = aws_s3_bucket_versioning.artifacts.versioning_configuration[0].status
 }
 
 output "public_access_blocked" {
-  description = "Cho biết cả bốn thiết lập chặn truy cập công khai đang bật"
+  description = "Indicates whether all four public access block settings are enabled"
   value = (
     aws_s3_bucket_public_access_block.artifacts.block_public_acls &&
     aws_s3_bucket_public_access_block.artifacts.ignore_public_acls &&
@@ -281,13 +281,13 @@ output "public_access_blocked" {
 }
 ```
 
-Output tạo giao diện có tên cho kết quả quan trọng. Người vận hành có thể đọc bucket name hoặc ARN mà không phải tra cứu resource trong state. Một module gọi dự án này cũng có thể nhận output nếu dự án được chuyển thành module con.
+Outputs provide a named interface for important results. Operators can read the bucket name or ARN without looking up the resource in state. A module calling this project can also consume outputs if the project is converted into a child module.
 
-Chỉ công bố các giá trị consumer thực sự cần. Không đưa password, token hoặc private key vào output. Đánh dấu output là `sensitive = true` có thể ẩn giá trị trong một số đầu ra CLI, nhưng giá trị vẫn có thể tồn tại trong state và saved plan; không xem thuộc tính đó là cơ chế mã hóa.
+Only expose the values consumers actually need. Do not put passwords, tokens, or private keys in outputs. Marking an output as `sensitive = true` can hide the value in some CLI outputs, but the value may still exist in state and saved plans; do not treat that attribute as an encryption mechanism.
 
-## 7. Tạo file giá trị mẫu và Git ignore
+## 7. Creating an Example Variable File and Git Ignore Rules
 
-Tạo `terraform.tfvars.example`:
+Create `terraform.tfvars.example`:
 
 ```hcl
 aws_region  = "ap-southeast-1"
@@ -301,9 +301,9 @@ common_tags = {
 }
 ```
 
-Đây là file ví dụ để người khác sao chép và chỉnh sửa. Terraform không tự động nạp file có hậu tố `.example`. Khi chạy cục bộ, sao chép thành `terraform.tfvars` rồi sửa các giá trị phù hợp.
+This is an example file for others to copy and edit. Terraform does not automatically load files with the `.example` suffix. When running locally, copy it to `terraform.tfvars` and adjust the values as needed.
 
-Tạo `.gitignore`:
+Create `.gitignore`:
 
 ```gitignore
 .terraform/
@@ -317,146 +317,146 @@ terraform.tfvars
 !terraform.tfvars.example
 ```
 
-Các tệp state, saved plan và tfvars có thể chứa dữ liệu nhạy cảm hoặc thông tin nội bộ, vì vậy không commit chúng. Giữ `.terraform.lock.hcl` trong Git: đây là lock file dependency cần review và chia sẻ giữa các thành viên. Không thêm quy tắc ignore cho lock file.
+State files, saved plans, and tfvars files may contain sensitive data or internal details, so do not commit them. Keep `.terraform.lock.hcl` in Git: it is the dependency lock file that should be reviewed and shared among team members. Do not add an ignore rule for the lock file.
 
-Trong dự án học tập, Terraform mặc định dùng local backend nếu không khai báo backend khác. State local vẫn cần được bảo vệ và không commit. Khi chuyển sang nhóm hoặc pipeline dùng chung, hãy cấu hình remote backend được tổ chức phê duyệt, mã hóa, phân quyền và cơ chế locking phù hợp. Backend configuration có thể cần xử lý riêng vì Terraform khởi tạo backend trong `terraform init`.
+In a learning project, Terraform defaults to the local backend if no other backend is declared. Local state still needs to be protected and never committed. When moving to a team or shared pipeline, configure an organization-approved remote backend with encryption, access control, and appropriate locking. Backend configuration may require separate handling because Terraform initializes the backend during `terraform init`.
 
-## 8. Viết README để người khác có thể vận hành dự án
+## 8. Writing a README So Others Can Operate the Project
 
-Tạo file `README.md` ở thư mục dự án. Một README tối thiểu nên giải thích mục đích, tài nguyên được tạo, yêu cầu, biến đầu vào, cách triển khai, cách xác minh và cách dọn dẹp.
+Create a `README.md` file in the project directory. A minimal README should explain the purpose, created resources, prerequisites, input variables, deployment steps, verification steps, and cleanup instructions.
 
-Ví dụ nội dung:
+Example content:
 
 ````markdown
 # Terraform Private Bucket
 
-## Mục đích
+## Purpose
 
-Tạo một S3 bucket riêng tư cho artifact thử nghiệm. Bucket bật versioning,
-mã hóa SSE-S3 và chặn truy cập công khai.
+Creates a private S3 bucket for test artifacts. The bucket enables versioning,
+SSE-S3 encryption, and public access blocking.
 
-## Tài nguyên
+## Resources
 
-- S3 bucket với tên dựa trên project, environment, AWS account và region
+- S3 bucket named based on project, environment, AWS account, and region
 - S3 versioning
-- Server-side encryption bằng SSE-S3
+- Server-side encryption with SSE-S3
 - Public access block
 
-## Yêu cầu
+## Prerequisites
 
 - Terraform >= 1.5.0
-- AWS CLI đã cấu hình danh tính được phép tạo và quản lý S3 bucket
-- AWS provider 5.x theo ràng buộc trong versions.tf
+- AWS CLI configured with an identity permitted to create and manage S3 buckets
+- AWS provider 5.x per the constraint in versions.tf
 
-## Đầu vào
+## Inputs
 
-| Biến | Mặc định | Mô tả |
+| Variable | Default | Description |
 |---|---|---|
 | aws_region | ap-southeast-1 | AWS region |
-| project | starter | Tên ngắn của dự án |
-| environment | dev | Môi trường |
-| common_tags | {} | Tag bổ sung |
+| project | starter | Short project name |
+| environment | dev | Environment |
+| common_tags | {} | Additional tags |
 
-## Triển khai
+## Deployment
 
-1. Sao chép terraform.tfvars.example thành terraform.tfvars.
-2. Chọn AWS profile hoặc cơ chế danh tính phù hợp.
-3. Chạy terraform init.
-4. Chạy terraform fmt -recursive và terraform validate.
-5. Tạo plan bằng terraform plan -out=tfplan.
-6. Đọc plan bằng terraform show tfplan.
-7. Sau khi review, chạy terraform apply tfplan.
+1. Copy terraform.tfvars.example to terraform.tfvars.
+2. Select an appropriate AWS profile or identity mechanism.
+3. Run terraform init.
+4. Run terraform fmt -recursive and terraform validate.
+5. Generate a plan using terraform plan -out=tfplan.
+6. Inspect the plan using terraform show tfplan.
+7. After reviewing, run terraform apply tfplan.
 
-## Kiểm tra
+## Verification
 
-- Đọc bucket name bằng terraform output -raw bucket_name.
-- Đọc ARN bằng terraform output -raw bucket_arn.
-- Xác nhận versioning status là Enabled.
-- Xác nhận public_access_blocked là true.
-- Có thể kiểm tra cấu hình trên AWS Console hoặc AWS CLI bằng danh tính chỉ đọc.
+- Read the bucket name with terraform output -raw bucket_name.
+- Read the ARN with terraform output -raw bucket_arn.
+- Confirm versioning status is Enabled.
+- Confirm public_access_blocked is true.
+- Optionally verify the configuration in the AWS Console or AWS CLI using a read-only identity.
 
-## Dọn dẹp
+## Cleanup
 
-Sau khi chắc chắn bucket không chứa object cần giữ, chạy terraform destroy
-và review plan trước khi xác nhận. force_destroy=false yêu cầu bucket rỗng.
-Không xóa state thủ công để thay cho quy trình destroy.
+After confirming the bucket contains no objects that must be kept, run terraform destroy
+and review the plan before confirming. force_destroy=false requires an empty bucket.
+Do not delete state manually as a substitute for the destroy workflow.
 ````
 
-README cần phản ánh cấu hình thực tế của repository. Khi thêm biến, resource, backend hoặc yêu cầu mới, cập nhật tài liệu cùng thay đổi đó. Một README cũ có thể khiến người vận hành dùng sai region, thiếu biến hoặc bỏ qua điều kiện dọn dẹp.
+The README must reflect the actual repository configuration. Whenever new variables, resources, backends, or prerequisites are added, update the documentation in the same change. An outdated README can lead operators to use the wrong region, miss variables, or overlook cleanup preconditions.
 
-## 9. Khởi tạo và kiểm tra dự án
+## 9. Initializing and Validating the Project
 
-Trước khi chạy Terraform, hãy chuẩn bị AWS identity có quyền tối thiểu cần thiết để tạo và cấu hình S3 bucket. Trong môi trường cá nhân có thể dùng AWS CLI profile. Trong CI/CD nên ưu tiên cơ chế danh tính ngắn hạn hoặc role được cấp cho runner thay vì lưu access key lâu dài.
+Before running Terraform, prepare an AWS identity with the least-privilege permissions required to create and configure the S3 bucket. In a personal environment, an AWS CLI profile can be used. In CI/CD, prefer short-lived identity mechanisms or roles assigned to runners rather than storing long-lived access keys.
 
-Ví dụ trên Bash:
+Example in Bash:
 
 ```bash
 export AWS_PROFILE="training"
 aws sts get-caller-identity
 ```
 
-Ví dụ trên PowerShell:
+Example in PowerShell:
 
 ```powershell
 $env:AWS_PROFILE = "training"
 aws sts get-caller-identity
 ```
 
-Các lệnh trên giúp xác nhận AWS CLI đang dùng danh tính nào trước khi Terraform thực hiện thay đổi. Chúng không thay thế việc review quyền của identity.
+These commands verify which identity the AWS CLI is using before Terraform makes changes. They do not replace reviewing the identity's permissions.
 
-### Bước 1: Chuẩn bị tfvars
+### Step 1: Prepare tfvars
 
-Sao chép file mẫu:
+Copy the example file:
 
 ```bash
 cp terraform.tfvars.example terraform.tfvars
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 Copy-Item terraform.tfvars.example terraform.tfvars
 ```
 
-Chỉnh `terraform.tfvars` nếu cần thay region, project, environment hoặc tag. Không đưa credential vào file này.
+Edit `terraform.tfvars` if you need to change the region, project, environment, or tags. Do not put credentials in this file.
 
-### Bước 2: Khởi tạo provider
+### Step 2: Initialize the Provider
 
 ```bash
 terraform init
 ```
 
-Terraform đọc cấu hình, tải provider theo ràng buộc và tạo hoặc cập nhật `.terraform.lock.hcl`. Kiểm tra thay đổi lock file trước khi commit. Nếu làm việc trong nhóm, mọi thành viên nên dùng lock file được review chung.
+Terraform reads the configuration, downloads the provider matching the constraints, and creates or updates `.terraform.lock.hcl`. Inspect changes to the lock file before committing. When working in a team, every member should use the shared reviewed lock file.
 
-### Bước 3: Format và validate
+### Step 3: Format and Validate
 
 ```bash
 terraform fmt -recursive
 terraform validate
 ```
 
-`fmt` chuẩn hóa cách trình bày HCL. `validate` kiểm tra cấu trúc, kiểu và tính hợp lệ nội bộ của cấu hình sau khi khởi tạo provider. Hai lệnh này không chứng minh identity có quyền tạo tài nguyên trên AWS và cũng không thay thế plan.
+`fmt` standardizes HCL formatting. `validate` checks the structure, types, and internal validity of the configuration after provider initialization. Neither command proves that the identity has permission to create resources in AWS, nor do they replace a plan.
 
-### Bước 4: Tạo và review plan
+### Step 4: Create and Review the Plan
 
 ```bash
 terraform plan -out=tfplan
 terraform show tfplan
 ```
 
-Plan dự kiến tạo bucket cùng ba resource cấu hình liên quan: versioning, mã hóa và public access block. Data source đọc account identity và region để tính tên bucket. Hãy kiểm tra region, tên bucket, tag, các thiết lập bảo vệ và mọi thao tác destroy hoặc replace ngoài dự kiến.
+The plan is expected to create the bucket and its three associated configuration resources: versioning, encryption, and public access block. The data sources read the account identity and region to compute the bucket name. Check the region, bucket name, tags, protection settings, and any unexpected destroy or replace actions.
 
-Saved plan có thể chứa giá trị nhạy cảm và dữ liệu cấu hình. Bảo vệ `tfplan` như một artifact nhạy cảm; không commit hoặc tải lên kho chia sẻ rộng.
+A saved plan may contain sensitive values and configuration data. Protect `tfplan` as a sensitive artifact; do not commit it or upload it to broadly shared storage.
 
-### Bước 5: Apply plan đã review
+### Step 5: Apply the Reviewed Plan
 
 ```bash
 terraform apply tfplan
 ```
 
-Khi truyền một saved plan, Terraform áp dụng các hành động đã ghi trong plan đó. Nếu cấu hình hoặc điều kiện môi trường thay đổi sau khi tạo plan, plan có thể không còn hợp lệ và cần tạo lại. Không dùng `-auto-approve` để bỏ qua bước xem xét trong quy trình học tập này.
+When passed a saved plan, Terraform applies the exact actions recorded in that plan. If the configuration or environment state changes after the plan was generated, the plan may become stale and need to be regenerated. Do not use `-auto-approve` to skip the review step in this learning workflow.
 
-### Bước 6: Đọc outputs và kiểm tra state
+### Step 6: Read Outputs and Inspect State
 
 ```bash
 terraform output
@@ -465,65 +465,65 @@ terraform output -raw bucket_arn
 terraform state list
 ```
 
-Kết quả cần có tên bucket, ARN, region, versioning là `Enabled` và `public_access_blocked` là `true`. State list nên thể hiện bucket và ba resource cấu hình. State là dữ liệu quản lý quan trọng; không sửa trực tiếp file state bằng trình soạn thảo.
+The output should show the bucket name, ARN, region, versioning as `Enabled`, and `public_access_blocked` as `true`. The state list should show the bucket and the three configuration resources. State is critical management data; do not edit the state file directly with a text editor.
 
-Có thể xác minh thêm bằng AWS Console hoặc AWS CLI với identity chỉ đọc. Hãy kiểm tra bucket có public access block bật đủ bốn thuộc tính, versioning đang Enabled và encryption mặc định là AES256.
+You can further verify via the AWS Console or AWS CLI using a read-only identity. Check that the bucket has all four public access block attributes enabled, versioning is Enabled, and default encryption is AES256.
 
-## 10. Dọn dẹp và quản lý vòng đời dự án
+## 10. Cleanup and Project Lifecycle Management
 
-Khi không còn cần bucket, trước tiên xác nhận không có object hoặc version cần giữ. Vì resource đặt `force_destroy = false`, Terraform không tự xóa bucket đang chứa object. Nếu bucket đã có dữ liệu, hãy thực hiện quy trình lưu trữ hoặc xóa dữ liệu theo chính sách của tổ chức.
+When the bucket is no longer needed, first confirm there are no objects or object versions that must be retained. Because the resource sets `force_destroy = false`, Terraform will not automatically delete a bucket containing objects. If the bucket already holds data, follow your organization's archival or data deletion procedure.
 
-Tạo plan destroy để review:
+Generate a destroy plan for review:
 
 ```bash
 terraform plan -destroy -out=destroy.tfplan
 terraform show destroy.tfplan
 ```
 
-Nếu plan chỉ xóa đúng bucket thử nghiệm và các cấu hình liên quan, thực hiện:
+If the plan deletes only the test bucket and its associated configurations, run:
 
 ```bash
 terraform apply destroy.tfplan
 ```
 
-Không xóa file state trước khi destroy. Terraform cần state để biết những đối tượng nào đang được quản lý và ánh xạ chúng với resource trong cấu hình. Sau khi hạ tầng đã được dọn dẹp, có thể xóa bản tfvars và saved plan tạm theo quy định của môi trường.
+Do not delete the state file before running destroy. Terraform needs state to know which objects are under management and map them to resources in the configuration. Once the infrastructure has been cleaned up, you may remove temporary tfvars and saved plan files according to your environment's policy.
 
-Nếu dự án được dùng lâu dài, cần cân nhắc remote backend, versioning cho state, phân quyền truy cập, locking, backup và quy trình khôi phục state. Đừng chuyển một dự án nhóm sang backend dùng chung chỉ bằng cách sao chép file state; hãy thực hiện migration có kế hoạch và review.
+If the project will be used long-term, consider a remote backend, state versioning, access control, locking, backups, and a state recovery procedure. Do not move a team project to a shared backend simply by copying the state file; perform a planned and reviewed migration.
 
-## 11. Các lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Bucket name đã tồn tại | Tên S3 bucket có phạm vi toàn cầu hoặc tên đầu vào trùng | Kiểm tra account, region, project và environment; điều chỉnh đầu vào để tạo tên khác |
-| AccessDenied khi plan/apply | Identity thiếu quyền đọc data source hoặc tạo resource | Xác nhận caller identity và cấp quyền tối thiểu cần thiết |
-| Validation báo project/environment không hợp lệ | Có chữ hoa, dấu cách, ký tự khác hoặc độ dài vượt giới hạn | Sửa tfvars theo thông báo validation |
-| Provider không khởi tạo | Chưa cấu hình credential, profile sai hoặc thiếu quyền truy cập | Kiểm tra AWS profile và cơ chế cấp danh tính |
-| Plan hiển thị nhiều giá trị chưa biết | Dữ liệu phụ thuộc chỉ có sau khi resource được tạo | Xem lại data source và tham chiếu; xác định đây có phải hành vi mong muốn |
-| Không xóa được bucket | Bucket còn object hoặc object version | Kiểm tra dữ liệu và thực hiện quy trình lưu trữ/xóa được phê duyệt |
-| Khác biệt giữa máy cá nhân và CI | Khác profile, region, biến môi trường, provider lock hoặc workspace | So sánh identity, input, phiên bản Terraform/provider và lock file |
+| Bucket name already exists | S3 bucket names are globally scoped or input names collide | Check account, region, project, and environment; adjust inputs to produce a distinct name |
+| AccessDenied during plan/apply | Identity lacks permission to read data sources or create resources | Verify caller identity and grant the required least-privilege permissions |
+| Validation reports invalid project/environment | Contains uppercase letters, spaces, disallowed characters, or invalid length | Update tfvars according to the validation error message |
+| Provider fails to initialize | Credentials unconfigured, wrong profile, or missing access | Check AWS profile and identity provisioning mechanism |
+| Plan shows many unknown values | Dependent data is only known after resource creation | Review data sources and references; verify whether this is expected behavior |
+| Cannot delete bucket | Bucket still contains objects or object versions | Check data and follow an approved archival/deletion workflow |
+| Differences between local machine and CI | Different profile, region, environment variables, provider lock, or workspace | Compare identity, inputs, Terraform/provider versions, and lock file |
 
-Khi chẩn đoán, ghi lại phiên bản Terraform, provider, region, identity đã dùng, lệnh thực thi và phần lỗi liên quan. Không đưa credential, state hoặc saved plan vào ticket công khai.
+When troubleshooting, record the Terraform version, provider version, region, identity used, executed command, and relevant error output. Do not include credentials, state, or saved plans in public tickets.
 
-## 12. Mở rộng bài thực hành
+## 12. Extending the Lab
 
-Sau khi dự án cơ bản chạy được, có thể mở rộng theo các hướng sau:
+Once the basic project runs cleanly, you can extend it in the following directions:
 
-1. Thêm biến `bucket_name_suffix` hoặc `data_retention_days` với validation phù hợp, rồi giải thích vì sao cần biến đó.
-2. Thêm lifecycle configuration để quản lý vòng đời object theo yêu cầu lưu trữ. Review tác động trước khi áp dụng vì lifecycle có thể chuyển hoặc xóa dữ liệu.
-3. Tạo module con cho bucket và truyền `project`, `environment`, `common_tags` qua input.
-4. Thêm output có cấu trúc cho consumer, nhưng chỉ công bố dữ liệu thực sự cần thiết.
-5. Tích hợp pipeline gồm `fmt`, `validate`, `plan`, lưu plan an toàn và bước phê duyệt trước apply.
-6. Chuyển state sang remote backend được phê duyệt, thiết lập locking và phân quyền theo nhóm vận hành.
+1. Add a `bucket_name_suffix` or `data_retention_days` variable with appropriate validation, and explain why the variable is needed.
+2. Add a lifecycle configuration to manage object lifecycles according to storage requirements. Review the impact before applying because lifecycle rules can transition or delete data.
+3. Create a child module for the bucket and pass `project`, `environment`, and `common_tags` as inputs.
+4. Add structured outputs for consumers, while exposing only genuinely necessary data.
+5. Integrate a pipeline running `fmt`, `validate`, `plan`, secure plan storage, and an approval step before apply.
+6. Migrate state to an approved remote backend, configuring locking and access control by operations team.
 
-Với mỗi phần mở rộng, hãy cập nhật README, kiểm tra plan và mô tả cách dọn dẹp. Không thêm resource chỉ để làm dự án lớn hơn; mỗi thành phần cần có mục đích và chủ sở hữu rõ ràng.
+For each extension, update the README, inspect the plan, and document the cleanup steps. Do not add resources just to make the project larger; every component should have a clear purpose and owner.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao region, project và environment nên là input variables thay vì viết trực tiếp vào resource?
-2. Giá trị nào phù hợp để đặt trong `locals`, và vì sao không nên dùng local để lưu bí mật?
-3. Các tham chiếu bucket ID trong resource versioning, encryption và public access block tạo ra quan hệ gì trong đồ thị Terraform?
-4. Vì sao `.terraform.lock.hcl` nên được commit nhưng `.terraform/`, state và saved plan không nên commit?
-5. Khi nào cần dùng remote backend và locking thay vì để state local?
-6. Trước khi chạy `terraform destroy`, cần kiểm tra những gì để tránh mất dữ liệu?
+1. Why should region, project, and environment be input variables instead of being hard-coded directly in resources?
+2. What types of values belong in `locals`, and why should locals not be used to store secrets?
+3. What relationship do bucket ID references in versioning, encryption, and public access block resources create in the Terraform graph?
+4. Why should `.terraform.lock.hcl` be committed while `.terraform/`, state, and saved plans should not?
+5. When is a remote backend with locking needed instead of keeping state local?
+6. Before running `terraform destroy`, what should you check to avoid data loss?
 
-Một dự án được xem là hoàn thành khi người khác có thể đọc README, cung cấp đầu vào, khởi tạo provider, validate, review plan, apply, xác minh outputs và dọn dẹp tài nguyên theo đúng trình tự mà không cần đoán các bước còn thiếu.
+A project is considered complete when someone else can read the README, supply inputs, initialize the provider, validate, review the plan, apply, verify outputs, and clean up resources in the proper sequence without having to guess any missing steps.

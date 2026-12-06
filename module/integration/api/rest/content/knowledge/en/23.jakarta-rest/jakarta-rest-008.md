@@ -1,12 +1,12 @@
-# ExceptionMapper và định dạng lỗi thống nhất
+# ExceptionMapper and Unified Error Formatting
 
-> **Module:** `INTEGRATION_API_REST` — chương **Jakarta REST**. Bài học thiết kế lỗi cho REST API dựa trên resource, URI, phương thức, mã trạng thái HTTP và hợp đồng dữ liệu rõ ràng. Trọng tâm: `ExceptionMapper` trong Jakarta REST (JAX-RS), `@Provider`, định dạng **Problem Details (RFC 9457)**, bảo mật, kiểm thử và cách đối chiếu với Java/Spring MVC. Những nguyên tắc này cũng hữu ích khi API có phân trang, cache, idempotency hay xử lý bất đồng bộ.
+> **Module:** `INTEGRATION_API_REST` — **Jakarta REST** chapter. Lesson on designing REST API errors grounded in resources, URIs, HTTP methods, status codes, and clear data contracts. Focus: `ExceptionMapper` in Jakarta REST (JAX-RS), `@Provider`, **Problem Details (RFC 9457)** format, security, testing, and comparisons with Java/Spring MVC. These principles also apply when APIs include pagination, caching, idempotency, or asynchronous processing.
 
-## 1. Tình huống: cùng một lỗi nghiệp vụ, nhiều kiểu phản hồi
+## 1. Scenario: Same Business Error, Multiple Response Formats
 
-`GET /v1/orders/ord_missing` không tìm thấy đơn; `POST /v1/orders/ord_916/cancellations` muốn hủy đơn đã giao. Nếu một endpoint trả `500`, endpoint khác trả `200 {"success":false}`, consumer không biết nên retry, sửa input hay dừng thao tác.
+`GET /v1/orders/ord_missing` cannot find an order; `POST /v1/orders/ord_916/cancellations` tries to cancel a shipped order. If one endpoint returns `500` and another returns `200 {"success":false}`, consumers cannot tell whether to retry, fix input, or stop.
 
-Một hợp đồng nhất quán cho lỗi không thể hủy:
+A consistent contract for a non-cancellable order error:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -18,17 +18,17 @@ Cache-Control: no-store
   "title": "Order cannot be cancelled",
   "status": 409,
   "code": "ORDER_NOT_CANCELLABLE",
-  "detail": "Đơn hàng đã giao, không thể yêu cầu hủy."
+  "detail": "The order has already shipped and cannot be cancelled."
 }
 ~~~
 
-**Exception là cơ chế Java để báo lỗi; HTTP status và representation mới là hợp đồng giữa client với server.** Jakarta REST cung cấp `ExceptionMapper<E>` để đặt ranh giới rõ giữa hai lớp này.
+**Exceptions are a Java mechanism for signaling errors; HTTP status codes and representations form the contract between client and server.** Jakarta REST provides `ExceptionMapper<E>` to establish a clean boundary between those two layers.
 
-**Sau bài học**, bạn có thể đăng ký mapper đúng loại, tạo Problem Details ổn định, phân loại status, bảo toàn HTTP headers, viết Java/Jakarta REST và so sánh Spring, kiểm thử lỗi và bảo mật.
+**After this lesson**, you can register the right mappers, produce stable Problem Details, classify status codes, preserve HTTP headers, write Java/Jakarta REST code alongside Spring comparisons, and test error handling and security.
 
-## 2. `ExceptionMapper` đứng ở đâu trong Jakarta REST?
+## 2. Where Does `ExceptionMapper` Fit in Jakarta REST?
 
-`ExceptionMapper<E extends Throwable>` là hợp đồng SPI:
+`ExceptionMapper<E extends Throwable>` is an SPI contract:
 
 ~~~java
 package jakarta.ws.rs.ext;
@@ -38,28 +38,28 @@ public interface ExceptionMapper<E extends Throwable> {
 }
 ~~~
 
-Khi lỗi phát sinh trong quá trình một runtime Jakarta REST xử lý request, runtime tìm mapper áp dụng cho loại exception đó và dùng `Response` mapper trả về. Provider thường được đăng ký bằng `@Provider` và cơ chế discovery/configuration của implementation.
+When an exception is thrown while a Jakarta REST runtime processes a request, the runtime locates the matching mapper for that exception type and uses the returned `Response`. Providers are typically registered via `@Provider` and the implementation's discovery/configuration mechanism.
 
 ~~~mermaid
 flowchart TD
     A["HTTP request"] --> B["Security, routing, JAX-RS runtime"]
     B --> C["Resource -> service -> persistence"]
-    C --> D{"Có exception?"}
-    D -- "Không" --> H["2xx/3xx HTTP response"]
-    D -- "Có" --> E["Tìm ExceptionMapper phù hợp"]
-    E --> F{"Có mapper?"}
-    F -- "Có" --> G["Response status + headers + entity"]
-    F -- "Không" --> I["Xử lý mặc định của runtime/container"]
+    C --> D{"Exception?"}
+    D -- "No" --> H["2xx/3xx HTTP response"]
+    D -- "Yes" --> E["Find matching ExceptionMapper"]
+    E --> F{"Mapper found?"}
+    F -- "Yes" --> G["Response status + headers + entity"]
+    F -- "No" --> I["Default runtime/container handling"]
     G --> J["MessageBodyWriter/serialization"]
 ~~~
 
-`@Provider` không phải endpoint; mapper được gọi **sau khi có exception** và cần nhanh, không truy vấn nặng hoặc ném lỗi mới.
+`@Provider` is not an endpoint; the mapper runs **after an exception occurs** and must be fast, avoiding heavy queries or throwing new errors.
 
-### 2.1. Kiểu exception quyết định mapper
+### 2.1. Exception Type Selects the Mapper
 
-Runtime chọn mapper phù hợp với exception, thường ưu tiên kiểu gần nhất trong cây kế thừa. Mapper quá rộng như `ExceptionMapper<Throwable>` có thể bắt cả lỗi framework. Đừng đăng ký hai mapper cạnh tranh cho cùng một kiểu hoặc dùng `@Priority` để thay thế phân loại đúng.
+The runtime chooses the mapper matching the exception, typically favoring the nearest type in the inheritance hierarchy. An overly broad mapper like `ExceptionMapper<Throwable>` can swallow framework errors. Never register two competing mappers for the same type or use `@Priority` as a substitute for proper classification.
 
-### 2.2. Đăng ký provider
+### 2.2. Registering Providers
 
 ~~~java
 import jakarta.ws.rs.ApplicationPath;
@@ -80,84 +80,84 @@ public class RestApplication extends Application {
 }
 ~~~
 
-Đăng ký đủ resource/provider; `@ApplicationPath("/api")` cùng `@Path("/v1/orders")` tạo URI `/api/v1/orders`. Discovery/CDI tùy runtime; **không mặc định `@Provider` luôn tự được scan**.
+Register all resources and providers; `@ApplicationPath("/api")` plus `@Path("/v1/orders")` produces `/api/v1/orders`. Discovery/CDI depends on the runtime; **do not assume `@Provider` is always auto-scanned**.
 
-### 2.3. Những lỗi không nhất thiết đi qua mapper
+### 2.3. Errors That Do Not Necessarily Go Through a Mapper
 
-Một số lỗi xảy ra ở **reverse proxy, servlet container, auth filter trước JAX-RS**, hoặc lúc response đã bắt đầu stream. Chúng có thể không đi qua `ExceptionMapper`. Trước khi thiết kế error format, xác định tầng nào sở hữu lỗi:
+Some errors happen in a **reverse proxy, servlet container, or auth filter before JAX-RS**, or once a response has already begun streaming. They may never reach `ExceptionMapper`. Before designing an error format, identify which layer owns each error:
 
-| Nơi phát sinh | Cơ chế xử lý điển hình |
+| Where Error Occurs | Typical Handling Mechanism |
 |---|---|
-| Resource/service JAX-RS | `ExceptionMapper` đã đăng ký |
-| Parse body / matching / Jakarta REST validation | Mapper hoặc cơ chế mặc định của runtime |
-| Servlet/security filter chạy trước JAX-RS | Filter/security entry point riêng |
-| API gateway từ chối payload lớn | Hợp đồng lỗi của gateway |
-| Streaming đã gửi header/byte đầu tiên | Không thể tin rằng còn đổi status/body được |
+| JAX-RS resource/service | Registered `ExceptionMapper` |
+| Body parsing / matching / Jakarta REST validation | Mapper or runtime default mechanism |
+| Servlet/security filter running before JAX-RS | Separate filter/security entry point |
+| API gateway rejecting oversized payloads | Gateway error contract |
+| Streaming already sent headers/first bytes | Cannot reliably alter status or body |
 
-Gateway hoặc security filter vẫn có thể trả định dạng lỗi khác.
+Gateways or security filters may still emit a different error format.
 
-## 3. Hợp đồng lỗi `application/problem+json` theo RFC 9457
+## 3. `application/problem+json` Error Contract per RFC 9457
 
-Problem Details định nghĩa các member chung:
+Problem Details defines standard members:
 
-| Member | Vai trò | Lưu ý |
+| Member | Role | Notes |
 |---|---|---|
-| `type` | URI nhận diện loại vấn đề | Giữ ổn định; nên có tài liệu tại URI |
-| `title` | Nhãn ngắn để đọc | Không chứa secret/PII |
-| `status` | Status HTTP cho lần gặp lỗi | Phải khớp status line ở response gốc |
-| `detail` | Mô tả occurrence cụ thể | Có thể địa phương hóa; không dùng làm khóa logic |
-| `instance` | URI nhận diện lần phát sinh lỗi | Không chứa token/URL nội bộ |
-| `code` | Mã lỗi **mở rộng do ứng dụng định nghĩa** | Dành cho client branching ổn định |
-| `errors` | Mảng field errors mở rộng, nếu cần | Giới hạn kích thước và giá trị phản hồi |
-| `traceId` | Correlation ID mở rộng, nếu cần | Sinh/xác minh tại server |
+| `type` | URI identifying the problem type | Keep stable; ideally host documentation at the URI |
+| `title` | Short human-readable summary | Never include secrets/PII |
+| `status` | HTTP status for this occurrence | Must match the actual response status line |
+| `detail` | Specific occurrence explanation | May be localized; do not use as a logic key |
+| `instance` | URI identifying this specific occurrence | Never include tokens or internal URLs |
+| `code` | **Application-defined extension** error code | For stable client branching |
+| `errors` | Extension array of field errors, if needed | Bound size and reflected values |
+| `traceId` | Extension correlation ID, if needed | Generated/verified server-side |
 
-`type` nên là URI ổn định; client không cần fetch nó mỗi lần. `code/errors/traceId` là extension phải được tài liệu hóa.
+`type` should be a stable URI; clients do not need to fetch it on every error. `code/errors/traceId` are extensions that must be documented.
 
-### 3.1. Field errors có kiểm soát
+### 3.1. Controlled Field Errors
 
-Với lỗi 400, có thể thêm `"errors":[{"field":"productId","code":"NotBlank"},{"field":"quantity","code":"Min"}]`. Không trả `rejectedValue` chứa PII; `detail` có thể dịch, còn client dựa vào `status/type/code`.
+For 400 errors, you may include `"errors":[{"field":"productId","code":"NotBlank"},{"field":"quantity","code":"Min"}]`. Never return `rejectedValue` containing PII; `detail` may be translated while clients branch on `status/type/code`.
 
-### 3.2. Status, header và body cần khớp nhau
+### 3.2. Status, Headers, and Body Must Agree
 
-Một mapper có thể gọi `Response.status(409).type("application/problem+json").entity(problem).build()`. Tuy nhiên:
+A mapper can call `Response.status(409).type("application/problem+json").entity(problem).build()`. However:
 
-- `401` phải có challenge phù hợp, thường là `WWW-Authenticate: Bearer ...` với OAuth 2.0 Bearer.
-- `405` phải bảo toàn `Allow`; `429` hoặc `503` có thể kèm `Retry-After`.
-- `406` là không thương lượng được response; đừng ép JSON body khi client chỉ chấp nhận XML. Có thể trả `406` **không body**.
-- `204`, `304` và `HEAD` có quy tắc không gửi response body; không cố nhét Problem Details vào các trường hợp đó.
-- Dữ liệu người dùng không nên cache công khai; với lỗi chứa chi tiết cá nhân, dùng `Cache-Control: no-store` hoặc chính sách cache đã phân tích.
+- `401` must include the right challenge, typically `WWW-Authenticate: Bearer ...` for OAuth 2.0 Bearer.
+- `405` must preserve `Allow`; `429` or `503` may include `Retry-After`.
+- `406` means response negotiation failed; do not force a JSON body when the client only accepts XML. Returning `406` **without a body** is valid.
+- `204`, `304`, and `HEAD` prohibit response bodies; never force Problem Details into them.
+- User-specific data should not be publicly cached; for errors containing private context, use `Cache-Control: no-store` or an analyzed cache policy.
 
-Nếu response đã gửi một phần stream rồi mới lỗi, bạn thường **không thể** thay `200` thành `500` và xuất JSON lỗi mới. Thiết kế streaming protocol, checksum và log kết nối bị cắt thay vì giả rằng mapper sẽ sửa được HTTP status.
+If a response fails after streaming part of its body, you generally **cannot** change `200` to `500` and emit a new JSON error. Design streaming protocols, checksums, and disconnect logging instead of assuming a mapper can rewrite the HTTP status.
 
-## 4. Bảng ánh xạ: lỗi nghiệp vụ và lỗi kỹ thuật
+## 4. Mapping Table: Business Errors and Technical Errors
 
-| Nguyên nhân thật | Status HTTP | Ứng xử của consumer |
+| True Cause | HTTP Status | Consumer Behavior |
 |---|---|---|
-| JSON malformed, query/path sai kiểu | `400 Bad Request` | Sửa request |
-| DTO thiếu hoặc sai constraint | `400`, hoặc `422` nếu contract chọn | Hiển thị field error |
-| Thiếu/hết hạn token | `401 Unauthorized` | Xác thực lại |
-| Có danh tính nhưng thiếu quyền | `403 Forbidden` hoặc `404` để che tồn tại | Không suy đoán object khác |
-| Resource không tìm thấy trong phạm vi được phép | `404 Not Found` | Kiểm tra ID/URI |
-| Action mâu thuẫn trạng thái | `409 Conflict` | GET lại trạng thái |
-| `If-Match` đã gửi nhưng ETag sai | `412 Precondition Failed` | Tải representation mới |
-| Endpoint yêu cầu `If-Match` nhưng header thiếu | `428 Precondition Required` | Gửi precondition |
-| Payload có media type không hỗ trợ | `415 Unsupported Media Type` | Đổi `Content-Type` |
-| Client chỉ chấp nhận representation server không tạo được | `406 Not Acceptable` | Đổi `Accept` |
-| Giới hạn body vượt quá | `413 Content Too Large` | Không retry cùng payload vô hạn |
-| Vượt rate limit hoặc quota | `429 Too Many Requests` | Backoff có giới hạn |
-| Lỗi DB/storage/network bất thường | `500` hoặc `503` tùy tình huống | Theo chính sách retry/alert |
+| Malformed JSON, wrong query/path type | `400 Bad Request` | Fix request |
+| Missing or constraint-violating DTO field | `400`, or `422` if chosen by contract | Display field errors |
+| Missing/expired token | `401 Unauthorized` | Re-authenticate |
+| Authenticated but lacks permission | `403 Forbidden` or `404` to hide existence | Do not probe other objects |
+| Resource not found in permitted scope | `404 Not Found` | Check ID/URI |
+| Action conflicts with state | `409 Conflict` | Re-GET current state |
+| `If-Match` sent with stale ETag | `412 Precondition Failed` | Fetch latest representation |
+| Endpoint requires `If-Match` but header missing | `428 Precondition Required` | Supply precondition |
+| Unsupported payload media type | `415 Unsupported Media Type` | Change `Content-Type` |
+| Client only accepts unproducible representation | `406 Not Acceptable` | Change `Accept` |
+| Payload size limit exceeded | `413 Content Too Large` | Do not retry same payload indefinitely |
+| Rate limit or quota exceeded | `429 Too Many Requests` | Bounded backoff |
+| Unexpected DB/storage/network error | `500` or `503` depending on case | Follow retry/alert policy |
 
-**Không map exception theo tên Java một cách máy móc.** `PersistenceException` có thể do unique constraint nghiệp vụ hoặc do bug schema. `OptimisticLockException` có thể là conflict 409, nhưng chỉ dùng `412` khi thực sự là precondition HTTP thất bại. Phân loại ở tầng service hoặc adapter rồi ném **domain exception có nghĩa**, không để `ExceptionMapper<Throwable>` dò SQL message để đoán status.
+**Never map exceptions mechanically by Java class name.** `PersistenceException` could be a business unique constraint or a schema bug. `OptimisticLockException` may be a 409 conflict, while `412` is only for failed HTTP preconditions. Classify at the service or adapter layer and throw **meaningful domain exceptions**, instead of letting `ExceptionMapper<Throwable>` grep SQL messages to guess a status code.
 
-### 4.1. Phân biệt request validation và lỗi server
+### 4.1. Separating Request Validation from Server Errors
 
-Một request có `quantity=0` là lỗi input, nhưng kiểm tra business như “hết tồn kho” có thể là 409/422 theo hợp đồng. Trái lại, `NullPointerException`, lỗi commit hoặc mất kết nối DB không phải 400. Nếu mapper biến mọi runtime exception thành 400, client bị đổ lỗi sai và hệ thống vận hành mất tín hiệu 5xx.
+A request with `quantity=0` is an input error, whereas business checks like "out of stock" may be 409/422 per contract. Conversely, `NullPointerException`, commit failures, or lost DB connections are never 400. If a mapper turns all runtime exceptions into 400, clients are blamed unfairly and operations lose 5xx signals.
 
-## 5. Java/Jakarta REST: resource chỉ nêu happy path
+## 5. Java/Jakarta REST: Resources Express the Happy Path Only
 
-Ví dụ minh họa với **Jakarta REST 3.x**, Java 17 và Jakarta Bean Validation. Resource nhận request JSON, tạo đơn và xử lý yêu cầu hủy. Phụ thuộc như CDI, JSON-B/Jackson/JSON-P provider, persistence và JWT security phải được cấu hình trong runtime thực tế.
+Example uses **Jakarta REST 3.x**, Java 17, and Jakarta Bean Validation. The resource receives JSON, creates orders, and handles cancellation requests. Dependencies such as CDI, JSON-B/Jackson/JSON-P providers, persistence, and JWT security must be configured in the actual runtime.
 
-### 5.1. DTO input tách khỏi entity
+### 5.1. Separating Input DTOs from Entities
 
 ~~~java
 import jakarta.validation.constraints.Min;
@@ -174,9 +174,9 @@ public record OrderView(
 ) {}
 ~~~
 
-Không bind entity persistence từ request: `ownerId`, `tenantId`, `isPaid` và giá phải do server kiểm soát. JSON provider phải serialize record đúng.
+Never bind persistence entities from requests: `ownerId`, `tenantId`, `isPaid`, and prices must be server-controlled. The JSON provider must serialize records properly.
 
-### 5.2. Resource và các domain exception
+### 5.2. Resource and Domain Exceptions
 
 ~~~java
 import jakarta.inject.Inject;
@@ -229,11 +229,11 @@ interface OrderService {
 }
 ~~~
 
-`GET` trả 200; tạo đơn **201 Location**; hủy đồng bộ 204, hoặc 202 + operation monitor khi bất đồng bộ. `@Consumes` chi phối request body; GET không có body dùng `Accept` để yêu cầu response.
+`GET` returns 200; creating an order returns **201 Location**; synchronous cancel returns 204, or 202 + operation monitor when asynchronous. `@Consumes` governs request bodies; bodyless GET uses `Accept` to request responses.
 
-Xác thực ở security layer trước resource; `SecurityContext` và `@RolesAllowed` **không thay** kiểm tra tenant/owner/ACL tại service.
+Authenticate at the security layer before the resource; `SecurityContext` and `@RolesAllowed` **do not replace** tenant/owner/ACL checks in the service.
 
-Giả sử service ném các loại exception sau:
+Suppose the service throws these exceptions:
 
 ~~~java
 public final class OrderNotFoundException extends RuntimeException {
@@ -249,11 +249,11 @@ public final class OrderConflictException extends RuntimeException {
 }
 ~~~
 
-Trong dự án thật, mỗi public class được đặt trong file Java riêng. Service chỉ biểu đạt lý do domain; nó **không** hardcode `Response.status(409)` hoặc phụ thuộc trực tiếp vào HTTP. Cách này giúp cùng service được gọi từ batch, message consumer hoặc REST resource.
+In a real project, place each public class in its own Java file. Services express only domain reasons; they **never** hardcode `Response.status(409)` or depend directly on HTTP. That allows the same service to be called from batch jobs, message consumers, or REST resources.
 
-## 6. Xây Problem Details một lần, dùng trong nhiều mapper
+## 6. Build Problem Details Once, Reuse Across Mappers
 
-Có thể dùng JSON-P `JsonObject` để tạo body không phụ thuộc vào một entity JPA. Ví dụ dưới đây **giả định runtime đã đăng ký JSON-P `MessageBodyWriter`** cho `JsonObject` và media type `application/problem+json`; nếu không có, cài JSON provider phù hợp hoặc chuyển sang một DTO/serializer đã kiểm thử.
+JSON-P `JsonObject` can build error bodies without coupling to JPA entities. The example below **assumes the runtime has a JSON-P `MessageBodyWriter` registered** for `JsonObject` and `application/problem+json`; otherwise, install a matching JSON provider or switch to a tested DTO/serializer.
 
 ~~~java
 import jakarta.json.Json;
@@ -285,9 +285,9 @@ public final class Problems {
 }
 ~~~
 
-Ở đây `status` trong body trùng response line. `title` và `safeDetail` được **viết có chủ đích**, không lấy trực tiếp từ `exception.getMessage()`. Nếu bổ sung `traceId`, lấy giá trị do server phát sinh hoặc đã được gateway xác minh; tránh nhét URL chứa token hoặc dữ liệu tenant khác vào `instance`.
+Here `status` in the body matches the response line. `title` and `safeDetail` are **explicitly authored**, never copied verbatim from `exception.getMessage()`. If adding `traceId`, use a server-generated or gateway-verified value; avoid embedding URLs with tokens or another tenant's data in `instance`.
 
-### 6.1. Mappers chuyên biệt cho domain
+### 6.1. Dedicated Domain Mappers
 
 ~~~java
 import jakarta.ws.rs.core.Response;
@@ -301,7 +301,7 @@ public final class OrderNotFoundMapper
     public Response toResponse(OrderNotFoundException exception) {
         return Problems.of(404, "order-not-found",
             "Order not found", "ORDER_NOT_FOUND",
-            "Không tìm thấy đơn hàng được phép truy cập.");
+            "No accessible order was found.");
     }
 }
 
@@ -312,16 +312,16 @@ public final class OrderConflictMapper
     public Response toResponse(OrderConflictException exception) {
         return Problems.of(409, "order-state-conflict",
             "Order state conflict", "ORDER_STATE_CONFLICT",
-            "Trạng thái hiện tại không cho phép thao tác.");
+            "Current state does not allow this operation.");
     }
 }
 ~~~
 
-Đây là **hai public class riêng**, minh họa gộp vào một khối code cho dễ đọc. Các mapper có status cố định nên rất dễ unit test. Đừng dùng một exception chung `BusinessException` với raw message tự cung cấp bởi client làm `detail`, vì message có thể không an toàn hoặc thay đổi không kiểm soát.
+These are **two separate public classes**, shown in one code block for readability. Fixed-status mappers are easy to unit-test. Never use a generic `BusinessException` carrying untrusted client-derived messages as `detail`, as those messages may be unsafe or unstable.
 
-### 6.2. Fallback mapper: không phá `WebApplicationException`
+### 6.2. Fallback Mapper: Preserve `WebApplicationException`
 
-Một `ExceptionMapper<Exception>` dùng cho lỗi chưa có mapper chuyên biệt có thể trả 500, nhưng cần giữ nguyên các HTTP exception do runtime tạo ra:
+An `ExceptionMapper<Exception>` for unmapped errors can return 500, while preserving runtime-generated HTTP exceptions:
 
 ~~~java
 import jakarta.ws.rs.WebApplicationException;
@@ -340,86 +340,86 @@ public final class UnexpectedExceptionMapper
     @Override
     public Response toResponse(Exception exception) {
         if (exception instanceof WebApplicationException http) {
-            // Không vô tình biến 400/401/403/404/405/406/415 thành 500,
-            // không làm mất các headers của response hiện có.
+            // Do not accidentally turn 400/401/403/404/405/406/415 into 500,
+            // and do not strip existing response headers.
             return http.getResponse();
         }
         LOG.log(Level.SEVERE,
             "Unhandled REST exception", exception);
         return Problems.of(500, "internal-error",
             "Internal server error", "INTERNAL_ERROR",
-            "Không thể hoàn tất yêu cầu lúc này.");
+            "Unable to complete the request at this time.");
     }
 }
 ~~~
 
-**Đánh đổi quan trọng:** cách `return http.getResponse()` **giữ status và headers** như `Allow`, `WWW-Authenticate`, nhưng body của lỗi framework có thể **không** theo Problem Details. Muốn chuẩn hóa cả lỗi `BadRequestException`, `NotAllowedException`, `NotSupportedException` và `NotAcceptableException`, cần mapper cụ thể hoặc một adapter HTTP đã kiểm thử, bảo toàn status/header và xử lý riêng `406`/`HEAD`. Đừng gọi `Response.status(http.getResponse().getStatus())` rồi vô tình vứt hết headers.
+**Important tradeoff:** `return http.getResponse()` **preserves status and headers** like `Allow` and `WWW-Authenticate`, though the framework's default error body may **not** be Problem Details. To standardize `BadRequestException`, `NotAllowedException`, `NotSupportedException`, and `NotAcceptableException` as well, write dedicated mappers or a tested HTTP adapter that preserves status/headers and handles `406`/`HEAD` explicitly. Never call `Response.status(http.getResponse().getStatus())` and inadvertently drop all headers.
 
-Fallback này cũng không phải “tường lửa” cho mọi lỗi: sự cố trước JAX-RS, sau khi response commit, hoặc lỗi khi serialize body của chính mapper có thể đi theo đường khác. Không cho rằng mọi `Error` cấp JVM đều xử lý an toàn được; lỗi nghiêm trọng như hết bộ nhớ cần giới hạn tải/giám sát và chính sách khởi động lại phù hợp.
+This fallback is not a universal "firewall" either: failures before JAX-RS, after response commit, or while serializing the mapper's own body take different paths. Never assume every JVM-level `Error` can be safely handled; severe errors like out-of-memory require load shedding, monitoring, and proper restart policies.
 
-### 6.3. Lỗi 500 phải an toàn
+### 6.3. 500 Errors Must Be Safe
 
-Không trả stack trace, SQL, storage key hoặc token. Giữ `type/code` ổn định và log nội bộ với `traceId` an toàn, không xuất chi tiết hạ tầng cho client.
+Never return stack traces, SQL, storage keys, or tokens. Keep `type/code` stable and log internally with a safe `traceId` without exposing infrastructure details to clients.
 
-## 7. Lỗi do runtime: validation, JSON parsing và media type
+## 7. Runtime Errors: Validation, JSON Parsing, and Media Types
 
-Không phải exception nào cũng do resource chủ động ném.
+Not every exception is thrown intentionally by resource code.
 
 ### 7.1. Bean Validation
 
-`@Valid CreateOrderRequest` có thể kích hoạt Jakarta Bean Validation khi runtime có tích hợp validation provider. Lỗi tham số đầu vào thường nên trả **400** cùng danh sách trường không hợp lệ, ví dụ `quantity: Min`. Tuy nhiên:
+`@Valid CreateOrderRequest` triggers Jakarta Bean Validation when a validation provider is integrated. Input parameter errors typically return **400** with invalid field names, e.g. `quantity: Min`. However:
 
-- Có runtime trả lỗi validation mặc định không giống mapper bạn mong đợi; kiểm thử với implementation/version đang dùng.
-- `jakarta.validation.ConstraintViolationException` không phải lúc nào cũng là **lỗi đầu vào**: nếu validation thất bại trên **giá trị trả về của resource**, đây có thể là lỗi server 500. Không map tất cả `ConstraintViolationException` thành 400.
-- Chỉ trả field name và mã constraint được phép công khai; giới hạn số lỗi, tránh `invalidValue` chứa PII.
+- Some runtimes emit default validation bodies differing from your mapper; test against your active implementation/version.
+- `jakarta.validation.ConstraintViolationException` is not always an **input error**: if validation fails on a **resource return value**, that is a 500 server error. Never map every `ConstraintViolationException` to 400.
+- Return only public-safe field names and constraint codes; cap error counts and avoid `invalidValue` containing PII.
 
-Muốn đồng nhất lỗi form/DTO phức tạp, có thể validate input ở boundary và ném `RequestValidationException` chứa danh sách lỗi đã được lọc, rồi đăng ký `ExceptionMapper<RequestValidationException>` trả 400. Đồng thời cần cấu hình xử lý validation mặc định của runtime để không tạo hai kiểu body khác nhau.
+To unify complex form/DTO errors, validate inputs at the boundary and throw a `RequestValidationException` holding sanitized errors, then register `ExceptionMapper<RequestValidationException>` returning 400. Also configure the runtime's default validation handling so two different error body shapes never emerge.
 
-### 7.2. Parse JSON, tham số và negotiated representation
+### 7.2. JSON Parsing, Parameters, and Negotiated Representations
 
-| Trường hợp | Exception có thể gặp | Chính sách HTTP |
+| Case | Possible Exception | HTTP Policy |
 |---|---|---|
-| JSON sai cú pháp hoặc không đọc được | Reader/JSON provider có thể phát `BadRequestException` hoặc exception được wrap | `400` |
-| `@PathParam`/`@QueryParam` sai kiểu | Runtime conversion exception, status phụ thuộc loại và ngữ cảnh | `400` hoặc `404` theo quy định runtime |
-| `Content-Type` không được resource hỗ trợ | `NotSupportedException` | `415` |
-| `Accept` không chấp nhận response có thể xuất | `NotAcceptableException` | `406` |
-| Method không được hỗ trợ trên URI | `NotAllowedException` | `405` và `Allow` |
+| Malformed or unreadable JSON | Reader/JSON provider may raise `BadRequestException` or a wrapped exception | `400` |
+| `@PathParam`/`@QueryParam` wrong type | Runtime conversion exception; status depends on type and context | `400` or `404` per runtime rules |
+| Unsupported `Content-Type` on resource | `NotSupportedException` | `415` |
+| `Accept` rejects producible responses | `NotAcceptableException` | `406` |
+| Method unsupported on URI | `NotAllowedException` | `405` and `Allow` |
 
-Không cố bắt chính xác `JsonProcessingException` trong mọi runtime: JSON-B, JSON-P hay Jackson có thể wrap nó khác nhau. **Kiểm tra response quan sát được**, không phụ thuộc implementation detail của một thư viện.
+Avoid catching exact `JsonProcessingException` across runtimes: JSON-B, JSON-P, and Jackson wrap errors differently. **Test the observed HTTP response** rather than relying on one library's implementation details.
 
-### 7.3. Chuẩn HTTP quan trọng hơn sự đồng nhất hình thức
+### 7.3. HTTP Standards Outrank Cosmetic Consistency
 
-`Content-Type: text/plain` gửi vào `@Consumes(application/json)` → **415**, dù bytes giống JSON. `Accept: application/xml` với server chỉ trả JSON → **406**; có thể không gửi body thay vì ép `application/problem+json`. Nếu server quảng bá một format nhưng serializer lỗi, đó là lỗi server, không phải 406.
+`Content-Type: text/plain` sent to `@Consumes(application/json)` → **415**, even if the bytes look like JSON. `Accept: application/xml` against a JSON-only server → **406**; omitting a body is fine rather than forcing `application/problem+json`. If the server advertises a format yet its serializer crashes, that is a server error, not 406.
 
-## 8. Bảo mật: mapper không thay xác thực và phân quyền
+## 8. Security: Mappers Do Not Replace Authentication and Authorization
 
-Phần lớn lỗi bảo mật phải được chặn **trước khi đọc hoặc trả dữ liệu nhạy cảm**:
+Most security violations must be blocked **before reading or returning sensitive data**:
 
-- **401 Unauthorized:** thiếu/hết hạn token hoặc không thể xác thực; có `WWW-Authenticate` hợp lệ theo cơ chế đang dùng.
-- **403 Forbidden:** đã xác thực nhưng không có quyền thực hiện action.
-- **404 Not Found có chủ đích:** với object ngoài tenant, API có thể che sự tồn tại. Trong log nội bộ vẫn biết lý do thật.
-- **429 Too Many Requests:** vượt quota/rate; kèm `Retry-After` khi có căn cứ thời gian retry.
+- **401 Unauthorized:** missing/expired token or unauthenticated caller; include valid `WWW-Authenticate` for the scheme in use.
+- **403 Forbidden:** authenticated caller lacks permission for the action.
+- **Intentional 404 Not Found:** for objects outside the tenant, APIs may hide existence while internal logs record the real reason.
+- **429 Too Many Requests:** quota/rate exceeded; include `Retry-After` when a retry window is known.
 
-`@RolesAllowed("ORDER_READER")` (khi runtime đã bật Jakarta Security/role checks) có thể là lớp quyền thao tác tổng quát, nhưng **không đủ** để quyết định caller được đọc đơn `ord_916`. Service phải lọc theo owner/tenant/ACL từ danh tính đã xác minh, chống **BOLA/IDOR**.
+`@RolesAllowed("ORDER_READER")` (when Jakarta Security/role checks are active in the runtime) provides coarse operation-level checks, which are **not enough** to decide if the caller can read order `ord_916`. Services must filter by owner/tenant/ACL from the verified identity to prevent **BOLA/IDOR**.
 
-Không được dựa vào client gửi `tenantId` trong body hoặc header tùy ý để mở quyền. Nếu service không tìm thấy row trong phạm vi caller, có thể ném cùng `OrderNotFoundException` cho cả ID không tồn tại và ID ngoài quyền. Mapper chỉ trả thông báo chung, không phân biệt hai nguyên nhân với người gọi.
+Never trust client-supplied `tenantId` in bodies or arbitrary headers to grant access. When a service finds no row in the caller's scope, it can throw the same `OrderNotFoundException` for both missing IDs and unauthorized IDs. The mapper returns one generic message without distinguishing the two causes to the caller.
 
-### 8.1. Lỗi xuất hiện trước JAX-RS
+### 8.1. Errors Occurring Before JAX-RS
 
-JWT validation có thể chạy tại gateway, container hoặc `ContainerRequestFilter`; filter có thể `abortWith(response)` trước khi vào resource. Xác minh chữ ký/issuer/audience/expiration/scope thực sự, không coi chuỗi Bearer là identity. Giữ `WWW-Authenticate`, kiểm object-level permission ở service, không lộ token. Có thể dùng cùng mã lỗi giữa các tầng, nhưng mapper JAX-RS không tự xử lý lỗi gateway/filter.
+JWT validation may run in a gateway, container, or `ContainerRequestFilter`; filters can call `abortWith(response)` before entering the resource. Truly verify signature/issuer/audience/expiration/scopes rather than treating any `Bearer` string as an identity. Keep `WWW-Authenticate`, enforce object-level permissions in the service, and never leak tokens. Error codes can align across layers, though JAX-RS mappers do not automatically catch gateway/filter errors.
 
-## 9. So sánh Jakarta REST và Spring MVC
+## 9. Comparing Jakarta REST and Spring MVC
 
-| Mục đích | Jakarta REST (JAX-RS) | Spring MVC |
+| Purpose | Jakarta REST (JAX-RS) | Spring MVC |
 |---|---|---|
-| Định nghĩa endpoint | `@Path`, `@GET`, `@POST` | `@RequestMapping`, `@GetMapping`, `@PostMapping` |
-| Chuyển exception thành response | `ExceptionMapper<T>` + `@Provider` | `@ExceptionHandler` + `@RestControllerAdvice` |
-| Kết quả HTTP | `jakarta.ws.rs.core.Response` | `ResponseEntity<?>` |
-| Body lỗi chuẩn | Tự xây Problem Details / JSON provider | `org.springframework.http.ProblemDetail` (Spring 6+) |
-| Lỗi trước controller | Container/security filter | Spring Security filter chain |
-| Framework errors | JAX-RS runtime/providers | `ResponseEntityExceptionHandler` và MVC resolvers |
+| Define endpoint | `@Path`, `@GET`, `@POST` | `@RequestMapping`, `@GetMapping`, `@PostMapping` |
+| Convert exception to response | `ExceptionMapper<T>` + `@Provider` | `@ExceptionHandler` + `@RestControllerAdvice` |
+| HTTP result | `jakarta.ws.rs.core.Response` | `ResponseEntity<?>` |
+| Standard error body | Build Problem Details / JSON provider | `org.springframework.http.ProblemDetail` (Spring 6+) |
+| Pre-controller errors | Container/security filter | Spring Security filter chain |
+| Framework errors | JAX-RS runtime/providers | `ResponseEntityExceptionHandler` and MVC resolvers |
 
-Ví dụ **Spring MVC tương đương** với mapper domain 409:
+**Equivalent Spring MVC** example for the 409 domain mapper:
 
 ~~~java
 import java.net.URI;
@@ -436,7 +436,7 @@ class SpringOrderErrorAdvice {
         p.setType(URI.create(
             "https://api.example.test/problems/order-state-conflict"));
         p.setTitle("Order state conflict");
-        p.setDetail("Trạng thái hiện tại không cho phép thao tác.");
+        p.setDetail("Current state does not allow this operation.");
         p.setProperty("code", "ORDER_STATE_CONFLICT");
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .cacheControl(CacheControl.noStore())
@@ -445,9 +445,9 @@ class SpringOrderErrorAdvice {
 }
 ~~~
 
-Đây là **đối chiếu**, không chạy hai handler đồng thời. Với Jakarta REST/Jersey trong Spring Boot, MVC `@RestControllerAdvice` **không tự xử lý** exception JAX-RS; dùng `ExceptionMapper`. Với `@RestController` dùng MVC advice. Cả hai cần test security riêng.
+This is a **comparison**, not two handlers meant to run side by side. With Jakarta REST/Jersey in Spring Boot, MVC `@RestControllerAdvice` **does not automatically handle** JAX-RS exceptions; use `ExceptionMapper`. With `@RestController`, use MVC advice. Both require separate security testing.
 
-## 10. OpenAPI 3.1: biến định dạng lỗi thành hợp đồng
+## 10. OpenAPI 3.1: Turning Error Formats into a Contract
 
 ~~~yaml
 openapi: 3.1.0
@@ -462,8 +462,8 @@ paths:
           required: true
           schema: {type: string}
       responses:
-        '200': {description: Đơn hàng trong phạm vi được phép}
-        '401': {description: Chưa xác thực}
+        '200': {description: Order within permitted scope}
+        '401': {description: Unauthenticated}
         '404': {$ref: '#/components/responses/Problem'}
   /v1/orders/{id}/cancellations:
     post:
@@ -474,15 +474,15 @@ paths:
           required: true
           schema: {type: string}
       responses:
-        '204': {description: Đã hủy đơn theo hợp đồng đồng bộ}
-        '403': {description: Thiếu quyền}
+        '204': {description: Order cancelled per synchronous contract}
+        '403': {description: Forbidden}
         '409': {$ref: '#/components/responses/Problem'}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer}
   responses:
     Problem:
-      description: Lỗi theo RFC 9457
+      description: RFC 9457 error
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
@@ -499,13 +499,13 @@ components:
         code: {type: string}
 ~~~
 
-Trong hệ thống hoàn chỉnh, mô tả cả `400/405/406/415/422/429/500/503` khi có và các header như `Allow`, `WWW-Authenticate`, `Retry-After`. Tài liệu chỉ nói **contract mong đợi**, không tự khiến implementation đăng ký mapper hoặc security filter. Cần đối chiếu OpenAPI với HTTP response thực tế, đặc biệt khi có lỗi đến từ gateway.
+In a complete system, document `400/405/406/415/422/429/500/503` where applicable plus headers such as `Allow`, `WWW-Authenticate`, and `Retry-After`. The spec states the **expected contract**; it does not register mappers or security filters for you. Verify OpenAPI against live HTTP responses, especially for gateway-originated errors.
 
-## 11. Kiểm thử: quan sát lỗi từ HTTP thay vì chỉ gọi mapper
+## 11. Testing: Observe Errors Over HTTP Instead of Only Calling Mappers
 
-Test unit của `OrderConflictMapper.toResponse(...)` hữu ích, nhưng không chứng minh `@Provider` đã được đăng ký, JSON provider serialize được `JsonObject` hoặc endpoint thật trả đúng 409. Cần **integration test khởi động runtime Jakarta REST**.
+Unit-testing `OrderConflictMapper.toResponse(...)` is helpful, yet it does not prove `@Provider` is registered, the JSON provider serializes `JsonObject`, or the live endpoint returns 409. Write **integration tests starting the Jakarta REST runtime**.
 
-Ví dụ dùng Jersey Test Framework (thêm dependency test tương ứng với Jersey/Jakarta REST phiên bản đang chạy):
+Example using Jersey Test Framework (add the test dependency matching your Jersey/Jakarta REST version):
 
 ~~~java
 import jakarta.ws.rs.GET;
@@ -525,7 +525,7 @@ class OrderProblemHttpTest extends JerseyTest {
             .register(OrderNotFoundMapper.class)
             .register(OrderConflictMapper.class)
             .register(UnexpectedExceptionMapper.class);
-        // Cần thêm JSON-P entity writer/provider tương ứng runtime.
+        // Also register the JSON-P entity writer/provider for the runtime.
     }
 
     @Path("/demo")
@@ -553,45 +553,45 @@ class OrderProblemHttpTest extends JerseyTest {
 }
 ~~~
 
-Đây là **lát cắt test minh họa**: cần cấu hình runtime và provider JSON-P thực, đồng thời các class exception/mapper như mục trước. Để xác minh nội dung mạnh hơn, hãy parse JSON và assert `type`, `status`, `code`; test độc lập còn nên kiểm tra cache header. Với implementation khác, dùng HTTP integration test phù hợp, không bắt buộc JerseyTest.
+This is an **illustrative test slice**: configure a real runtime and JSON-P provider alongside the exception/mapper classes from earlier. For stronger assertions, parse the JSON and assert `type`, `status`, and `code`; standalone tests should also verify cache headers. On other implementations, use an appropriate HTTP integration test without requiring `JerseyTest`.
 
-### 11.1. Ma trận test nên có
+### 11.1. Recommended Test Matrix
 
-| Request hoặc lỗi được tạo | Status / điều kiện xác minh |
+| Request or Induced Fault | Status / Condition to Verify |
 |---|---|
-| ID hợp lệ nhưng không có đơn | `404`, Problem type/code ổn định |
-| ID thuộc tenant khác | `404` hoặc `403` đúng policy, không lộ owner |
-| Hủy đơn đã giao | `409`, không thay đổi DB |
-| DTO vi phạm `@Valid` | `400` hoặc `422` theo contract, field errors an toàn |
-| JSON malformed | `400`, không lộ parser stack trace |
-| `Content-Type` không hỗ trợ | `415`, không chạy logic tạo đơn |
-| `Accept` chỉ XML, server chỉ JSON | `406`, không ép JSON body |
-| Method không hỗ trợ | `405`, giữ `Allow` |
-| Token thiếu hoặc scope không đủ | `401`/`403` qua security, giữ header cần thiết |
-| `If-Match` stale | `412`, không ghi đè state |
-| Lỗi DB/storage bất ngờ | `5xx`, không lộ SQL/JDBC URL |
-| Lỗi 429 do quota | `429`; `Retry-After` nếu có policy |
+| Valid ID, no matching order | `404`, stable Problem type/code |
+| ID belonging to another tenant | `404` or `403` per policy, no owner leaked |
+| Cancel an already shipped order | `409`, DB unchanged |
+| DTO violates `@Valid` | `400` or `422` per contract, safe field errors |
+| Malformed JSON | `400`, no parser stack trace leaked |
+| Unsupported `Content-Type` | `415`, order-creation logic not run |
+| `Accept` XML only, JSON-only server | `406`, JSON body not forced |
+| Unsupported HTTP method | `405`, preserves `Allow` |
+| Missing token or insufficient scope | `401`/`403` via security, preserves required headers |
+| Stale `If-Match` | `412`, state not overwritten |
+| Unexpected DB/storage fault | `5xx`, hides SQL/JDBC URLs |
+| Quota 429 error | `429`; `Retry-After` if policy defines one |
 
-Chạy test với cả request hợp lệ về quyền và request không có token để tránh **401 che mất 415/406**. Kiểm tra DB trong integration test, không chỉ assert JSON. Đối với lỗi trong stream đã commit, assert hành vi ngắt kết nối/observability thay vì kỳ vọng mapper thay status thành 500.
+Run tests both with valid credentials and without tokens so **401 does not mask 415/406**. Verify DB state in integration tests rather than asserting JSON alone. For errors occurring mid-stream after commit, assert disconnect/observability behavior instead of expecting a mapper to change the status to 500.
 
-## 12. Bài tập: chuẩn hóa lỗi API quản lý đơn hàng
+## 12. Exercise: Standardizing Errors for an Orders API
 
-**Bối cảnh:** ứng dụng dùng Jakarta REST/Jersey nhận JSON ở `POST /v1/orders`, đọc `GET /v1/orders/{id}`, hủy `POST /v1/orders/{id}/cancellations`. Một số resource đang viết `try/catch` trả `200 {"error":"..."}`, một số còn trả exception message từ database.
+**Context:** an application using Jakarta REST/Jersey accepts JSON on `POST /v1/orders`, reads `GET /v1/orders/{id}`, and cancels via `POST /v1/orders/{id}/cancellations`. Some resources use `try/catch` returning `200 {"error":"..."}`, while others return raw database exception messages.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Định nghĩa ít nhất bốn domain exceptions: không tìm thấy, không thể hủy, vi phạm quota và stale version. Chọn status cùng lý do.
-2. Viết `Problems` factory tạo `application/problem+json`, có `type`/`title`/`status`/`code` ổn định; không trả raw stack.
-3. Đăng ký `@Provider ExceptionMapper<T>` chuyên biệt cho 404/409; thêm fallback mà **không biến** `WebApplicationException` thành 500.
-4. Thiết kế cách xử lý 400 từ `@Valid` và JSON malformed, giải thích trường hợp return-value validation phải coi là lỗi server.
-5. Cấu hình auth/tenant ACL; xác minh caller ngoài tenant không biết tên chủ đơn và 401 có challenge phù hợp.
-6. Bổ sung OpenAPI cho 400/401/404/409/412/415/429; ghi rõ trường `code` là extension.
-7. Tạo tối thiểu tám HTTP integration tests, gồm `Allow` khi 405, `Accept` không tương thích, lỗi SQL bị che, stale `If-Match` và transaction không thay đổi khi lỗi.
+1. Define at least four domain exceptions: not found, non-cancellable, quota exceeded, and stale version. Pick status codes and explain why.
+2. Write a `Problems` factory emitting `application/problem+json` with stable `type`/`title`/`status`/`code`, never raw stack traces.
+3. Register specialized `@Provider ExceptionMapper<T>` implementations for 404/409; add a fallback that **does not convert** `WebApplicationException` to 500.
+4. Design handling for 400 from `@Valid` and malformed JSON, explaining why return-value validation failures must be treated as server errors.
+5. Configure auth/tenant ACLs; verify cross-tenant callers cannot discover order owners and 401 carries an appropriate challenge.
+6. Add OpenAPI specs for 400/401/404/409/412/415/429, marking `code` as an extension.
+7. Write at least eight HTTP integration tests covering `Allow` on 405, incompatible `Accept`, masked SQL errors, stale `If-Match`, and rolled-back transactions on failure.
 
-**Gợi ý:** lỗi nghiệp vụ được quyết định ở service; mapper chỉ chuyển sang HTTP. Khi xử lý 405/401/429, đừng đánh mất header; khi đã bắt đầu gửi stream, đừng cố trả Problem Details như một response mới. Nếu ứng dụng dùng Spring MVC thay Jakarta REST, chuyển cơ chế sang `@RestControllerAdvice` nhưng giữ **cùng hợp đồng HTTP**.
+**Hints:** business errors are decided in the service; mappers only translate them to HTTP. When handling 405/401/429, never drop headers; once streaming starts, do not try to emit Problem Details as a fresh response. If the app uses Spring MVC instead of Jakarta REST, move the mechanism to `@RestControllerAdvice` while keeping the **exact same HTTP contract**.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-`ExceptionMapper` và `@Provider` tập trung ánh xạ exception sang HTTP trong Jakarta REST. RFC 9457 giúp client dùng `status/type/code` ổn định, nhưng **không được đánh đổi ngữ nghĩa HTTP để có JSON đồng nhất**.
+`ExceptionMapper` and `@Provider` centralize exception-to-HTTP translation in Jakarta REST. RFC 9457 gives clients stable `status/type/code` fields, yet **HTTP semantics must never be sacrificed merely for uniform JSON**.
 
-Chọn mapper chuyên biệt cho domain, để lỗi validation/framework đi theo chính sách được kiểm thử, giữ nguyên header thiết yếu, xử lý 401/403 ở security boundary và giấu thông tin nội bộ khi có 5xx. Một hợp đồng lỗi thực sự thống nhất phải được xác nhận **qua HTTP integration tests, quyền truy cập và trạng thái dữ liệu sau thất bại**, không chỉ bằng việc có class `ExceptionMapper`.
+Use dedicated mappers for domain errors, route validation/framework errors through tested policies, preserve essential headers, enforce 401/403 at security boundaries, and hide internals on 5xx. A truly unified error contract must be proven **via HTTP integration tests, access-control checks, and post-failure data state**, not merely by having an `ExceptionMapper` class.

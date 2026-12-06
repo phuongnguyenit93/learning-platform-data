@@ -1,180 +1,180 @@
-# Message priority và nguy cơ thông điệp ưu tiên thấp bị chờ lâu
+# Message Priority and the Risk of Low-Priority Message Starvation
 
-> **Chương:** Thứ tự và thời gian  
-> **Phạm vi:** Mức ưu tiên message của JMS (0–9), cách ActiveMQ Classic và Artemis sử dụng priority khi dispatch, nguy cơ *starvation* của message ưu tiên thấp, vai trò của prefetch/in-flight và các cách bảo đảm tiến độ. Ví dụ Java chính sử dụng Classic 5.x với `javax.jms`; đối chiếu Artemis nêu rõ khác biệt cấu hình.
+> **Chapter:** Ordering and Timing  
+> **Scope:** JMS message priority levels (0–9), how ActiveMQ Classic and Artemis use priority during dispatch, the *starvation* risk for low-priority messages, the role of prefetch/in-flight messages, and ways to guarantee progress. The main Java example uses Classic 5.x with `javax.jms`; Artemis comparisons explicitly note configuration differences.
 
-## 1. Bài toán: HIGH cần nhanh, LOW không được chờ mãi
+## 1. Problem: HIGH Needs to Be Fast, LOW Cannot Wait Forever
 
-Queue `payments.jobs` nhận hai loại công việc:
+Queue `payments.jobs` receives two types of work:
 
-- **HIGH (priority 9):** xác thực giao dịch cần phản hồi trong vài giây.
-- **LOW (priority 1):** đối soát định kỳ, không quá khẩn nhưng **phải xong trong 15 phút**.
+- **HIGH (priority 9):** transaction verification needing a response within seconds.
+- **LOW (priority 1):** periodic reconciliation, less urgent yet **must finish within 15 minutes**.
 
-Một nhóm worker có công suất hữu hạn. Khi ít HIGH, xử lý HIGH trước LOW giúp giảm độ trễ lệnh khẩn. Khi HIGH xuất hiện liên tục nhanh hơn tốc độ xử lý, LOW có thể chờ rất lâu dù broker vẫn hoạt động, không mất message và throughput tổng nhìn rất tốt.
+A pool of workers has finite capacity. When HIGH is scarce, processing HIGH before LOW cuts latency for urgent commands. When HIGH arrives continuously faster than workers can process it, LOW can wait indefinitely even though the broker is healthy, no messages are lost, and overall throughput looks great.
 
-**Message priority là tín hiệu điều phối thứ tự xử lý, không phải cơ chế tự bảo đảm tiến độ tối thiểu cho mọi mức ưu tiên.**
+**Message priority is a processing-order scheduling signal, not an automatic minimum-progress guarantee for every priority tier.**
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Đặt và đọc `JMSPriority` chính xác, phân biệt priority với property tự tạo.
-2. Dự đoán lúc nào ưu tiên có thể khiến một message vượt lên trước message khác.
-3. Giải thích vì sao prefetch, in-flight, transaction, nhiều consumer và retry làm thứ tự quan sát không tuyệt đối.
-4. Phân tích starvation bằng tốc độ đến, công suất xử lý và thời gian chờ.
-5. Bật xử lý prioritized messages của ActiveMQ Classic, đối chiếu Artemis.
-6. Viết Java/JMS để kiểm chứng và chọn giải pháp bảo đảm SLA cho LOW.
+1. Set and read `JMSPriority` accurately, distinguishing priority from custom properties.
+2. Predict when priority can cause one message to overtake another.
+3. Explain why prefetch, in-flight messages, transactions, multiple consumers, and retries keep observed ordering non-absolute.
+4. Analyze starvation using arrival rates, service capacity, and wait time.
+5. Enable prioritized message handling in ActiveMQ Classic and compare with Artemis.
+6. Write Java/JMS to verify behavior and choose solutions that protect LOW's SLA.
 
-## 2. Hợp đồng JMS: priority 0–9, không phải sắp xếp tuyệt đối
+## 2. The JMS Contract: Priority 0–9, Not Strict Total Sorting
 
-JMS quy định **10 mức priority** từ **0 (thấp nhất)** đến **9 (cao nhất)**; **4** là mức mặc định. Các mức 0–4 thuộc nhóm thông thường, 5–9 là nhóm ưu tiên cao (*expedited*).
+JMS specifies **10 priority levels** from **0 (lowest)** to **9 (highest)**; **4** is the default. Levels 0–4 are normal priority, and 5–9 are expedited priority.
 
-Một `MessageProducer` có thể đặt mức mặc định cho các lần gửi sau:
+A `MessageProducer` can set a default for subsequent sends:
 
 ~~~java
 producer.setPriority(9);
 producer.send(message);
 ~~~
 
-Hoặc đặt riêng cho một lần gửi:
+Or specify it per send:
 
 ~~~java
 producer.send(
     message,
     DeliveryMode.PERSISTENT,
     9,
-    0L); // TTL=0: producer không đặt expiration
+    0L); // TTL=0: producer sets no expiration
 ~~~
 
-Đối với JMS 1.1, overload là `send(Message, int deliveryMode, int priority, long timeToLive)`.
+For JMS 1.1, the overload is `send(Message, int deliveryMode, int priority, long timeToLive)`.
 
-**Những điều phải phân biệt:**
+**Distinctions to keep straight:**
 
-- `producer.setPriority(9)` và tham số priority trong `send` điều khiển **JMS priority**.
-- `message.setIntProperty("priority", 9)` chỉ tạo **application property** tên `priority`; không mặc nhiên đổi cách broker xếp message.
-- `JMSPriority` là **header chuẩn** do provider gán theo giá trị của lần gửi. Consumer đọc `message.getJMSPriority()`.
-- `DeliveryMode.PERSISTENT` liên quan khả năng lưu bền; không phải độ khẩn.
-- TTL quyết định thời hạn hiệu lực; không tạo quota xử lý hay quyền ưu tiên.
-- Provider cố gắng ưu tiên delivery của message priority cao hơn, nhưng JMS **không cam kết strict priority hoặc thứ tự tổng thể tuyệt đối** trong mọi topology/trường hợp.
+- `producer.setPriority(9)` and the priority parameter of `send` control **JMS priority**.
+- `message.setIntProperty("priority", 9)` only creates an **application property** named `priority`; it does not automatically change how the broker orders messages.
+- `JMSPriority` is a **standard header** assigned by the provider based on the send value. Consumers read `message.getJMSPriority()`.
+- `DeliveryMode.PERSISTENT` governs storage durability, not urgency.
+- TTL determines validity lifetime; it grants neither processing quotas nor priority privileges.
+- Providers make a best effort to deliver higher-priority messages first, yet JMS **does not promise strict priority or absolute global ordering** across all topologies/cases.
 
-### 2.1. Một message LOW đến trước HIGH
+### 2.1. A LOW Message Arrives Before HIGH
 
 ~~~text
-T0 Producer gửi L1 priority=1
-T1 Producer gửi L2 priority=1
-T2 Producer gửi H1 priority=9
-T3 Producer gửi H2 priority=9
+T0 Producer sends L1 priority=1
+T1 Producer sends L2 priority=1
+T2 Producer sends H1 priority=9
+T3 Producer sends H2 priority=9
 
-Nếu không có consumer trước T3:
-    cả bốn message có thể nằm trong backlog và được xét priority
+If no consumer exists before T3:
+    all four messages can sit in backlog and be evaluated by priority
 
-Nếu L1 đã dispatch trước T2:
-    H1 không có quyền ngắt L1 đang được xử lý
+If L1 was already dispatched before T2:
+    H1 has no power to preempt L1 while it is being processed
 ~~~
 
-Một queue hỗ trợ priority có thể giao `H1,H2,L1,L2` khi chúng đều còn đợi trong backlog. Nhưng nếu LOW đã được dispatch/preferred tới client trước khi HIGH đến, `L1` có thể hoàn tất trước `H1`.
+A priority-aware queue can deliver `H1,H2,L1,L2` when all four are waiting in the backlog. However, if LOW has already been dispatched/prefetched to a client before HIGH arrives, `L1` can complete before `H1`.
 
-**Vì vậy hãy thử priority bằng backlog đã có trước khi mở consumer**, không chỉ chạy producer và consumer đồng thời rồi so log.
+**Therefore, test priority with an existing backlog before starting the consumer**, rather than running producer and consumer concurrently and simply comparing logs.
 
-### 2.2. Gửi, dispatch và hoàn thành là ba thứ tự khác nhau
+### 2.2. Send, Dispatch, and Completion Are Three Different Orders
 
-| Mốc | Ngữ cảnh | Nguồn gây khác biệt |
+| Point | Context | Source of Divergence |
 |---|---|---|
-| Producer gọi `send()` | Thứ tự ở ứng dụng | Nhiều producer, nhiều thread |
-| Broker enqueue/dispatch | Chọn message cho consumer | Priority, transaction, scheduler, cursor, prefetch, selector |
-| Consumer xử lý xong/commit | Business completion order | Nhiều worker, thời gian xử lý, retry, rollback |
+| Producer calls `send()` | Application-side order | Multiple producers, multiple threads |
+| Broker enqueue/dispatch | Selecting messages for consumers | Priority, transactions, scheduler, cursor, prefetch, selectors |
+| Consumer finishes/commits | Business completion order | Multiple workers, processing duration, retries, rollbacks |
 
-Nếu nghiệp vụ yêu cầu `OrderCreated → OrderPaid` theo cùng `orderId`, chỉ đặt priority cao cho `OrderPaid` có thể làm sự kiện sau đến trước. Priority không phải giải pháp cho ordering theo khóa nghiệp vụ.
+If business logic requires `OrderCreated → OrderPaid` for the same `orderId`, simply giving `OrderPaid` a higher priority can make the later event arrive first. Priority is not a solution for per-business-key ordering.
 
-## 3. Cơ chế starvation: HIGH tiêu thụ hết khả năng phục vụ
+## 3. Starvation Mechanics: HIGH Consumes All Service Capacity
 
-Xét mô hình queue có scheduler gần **strict priority, không ngắt một job đang chạy**. Gọi:
+Consider a queue with a nearly **strict-priority, non-preemptive** scheduler. Let:
 
-- `μ`: công suất tổng của consumer, message/giây.
-- `λH`: tốc độ đến của HIGH, message/giây.
-- `λL`: tốc độ đến của LOW, message/giây.
+- `μ`: total consumer capacity, messages/second.
+- `λH`: HIGH arrival rate, messages/second.
+- `λL`: LOW arrival rate, messages/second.
 
-Trong mô hình lý tưởng:
+In an idealized model:
 
-- Nếu `λH < μ`, công suất còn lại cho LOW xấp xỉ `μ − λH`.
-- Nếu `λH ≥ μ` liên tục, HIGH có thể chiếm hết năng lực, LOW **không được bảo đảm tiến độ**.
-- Nếu `λH + λL > μ`, backlog chung tăng dù có hay không có priority.
+- If `λH < μ`, remaining capacity for LOW is roughly `μ − λH`.
+- If `λH ≥ μ` continuously, HIGH can consume all capacity and LOW has **no guaranteed progress**.
+- If `λH + λL > μ`, overall backlog grows regardless of priority.
 
-Ví dụ:
+Example:
 
-| Đại lượng | Giá trị minh họa |
+| Quantity | Illustrative Value |
 |---|---:|
-| Công suất worker `μ` | 100 msg/s |
-| HIGH đến `λH` | 105 msg/s |
-| LOW đến `λL` | 5 msg/s |
-| Hậu quả trong strict priority | HIGH đã bão hòa; LOW có thể chờ mãi khi tải giữ nguyên |
+| Worker capacity `μ` | 100 msg/s |
+| HIGH arrival `λH` | 105 msg/s |
+| LOW arrival `λL` | 5 msg/s |
+| Consequence under strict priority | HIGH saturates capacity; LOW can wait indefinitely while load persists |
 
-**Đây là mô hình phân tích, không phải lời khẳng định mọi bản ActiveMQ Classic/Artemis đều dùng strict priority và chắc chắn bỏ đói LOW.** Broker có cách dispatch, cursor, buffering và đồng bộ riêng; kết luận vận hành phải dựa trên đo thực tế.
+**This is an analytical model, not a claim that every ActiveMQ Classic/Artemis release implements strict priority and guarantees LOW starvation.** Brokers have specific dispatchers, cursors, buffering, and synchronization; operational conclusions must rest on actual measurement.
 
-### 3.1. LOW có thể chờ rất lâu dù HIGH chưa vượt công suất
+### 3.1. LOW Can Wait Very Long Even When HIGH Is Below Capacity
 
-Nếu HIGH còn backlog `B_H` và HIGH mới đến với `λH < μ`, thời gian làm cạn backlog HIGH theo mô hình xấp xỉ:
+If HIGH has an existing backlog `B_H` and new HIGH arrivals have `λH < μ`, the approximate time to drain the HIGH backlog is:
 
 \[
 T_{\mathrm{drain,H}} \approx \frac{B_H}{\mu-\lambda_H}.
 \]
 
-Giả sử `B_H=600`, `μ=100 msg/s`, `λH=90 msg/s`:
+Suppose `B_H=600`, `μ=100 msg/s`, `λH=90 msg/s`:
 
 \[
-T_{\mathrm{drain,H}} \approx \frac{600}{100-90}=60\ \text{giây}.
+T_{\mathrm{drain,H}} \approx \frac{600}{100-90}=60\ \text{seconds}.
 \]
 
-LOW có thể phải đợi **khoảng một phút chỉ vì HIGH backlog**, chưa tính LOW khác, network, retry và thời gian xử lý bản thân. Khi `λH` tiến gần `μ`, mẫu số nhỏ và thời gian chờ tăng nhanh.
+LOW may have to wait **around one minute just for the HIGH backlog**, not counting other LOW messages, network overhead, retries, or its own processing time. As `λH` approaches `μ`, the denominator shrinks and wait time climbs steeply.
 
-Công thức là *queueing approximation*, không phải SLA JMS; nó giả định tải, tốc độ ổn định và HIGH luôn được phục vụ trước LOW.
+This formula is a *queueing approximation*, not a JMS SLA; it assumes steady load, steady rates, and HIGH always being served ahead of LOW.
 
-### 3.2. Starvation khác backlog, lag và expiration
+### 3.2. Starvation Differs from Backlog, Lag, and Expiration
 
-- **Backlog:** nhiều message chờ vì tốc độ đến vượt công suất, kể cả queue FIFO.
-- **Starvation:** LOW ít được xét vì scheduler liên tục ưu tiên HIGH; chờ lâu bất cân đối dù hệ thống vẫn xử lý message.
-- **Lag:** độ trễ xử lý/tuổi message; phải đo theo từng lớp priority.
-- **Expiration:** message hết TTL khi còn chờ; nó bị loại/đưa expiry không phải là LOW đã được phục vụ thành công.
+- **Backlog:** messages waiting because arrival rate exceeds capacity, even on a plain FIFO queue.
+- **Starvation:** LOW rarely gets scheduled because HIGH is continuously preferred; disproportionately long waits even while the system is actively processing messages.
+- **Lag:** processing delay/message age; must be measured per priority tier.
+- **Expiration:** messages exceeding TTL while waiting; being dropped or moved to expiry is not successful LOW completion.
 
-**Throughput cao của queue không chứng minh mọi nhóm có latency được chấp nhận.**
+**High aggregate queue throughput does not prove every class enjoys acceptable latency.**
 
-## 4. Prefetch và in-flight: HIGH không thể lấy lại LOW đã dispatch
+## 4. Prefetch and In-Flight: HIGH Cannot Reclaim Already-Dispatched LOW
 
-Ở ActiveMQ Classic, queue consumer có thể được **prefetch** nhiều message; Artemis cũng có buffering/flow control và message đang dispatch.
+In ActiveMQ Classic, a queue consumer can **prefetch** multiple messages; Artemis likewise has client buffering/flow control and dispatched messages.
 
 ~~~mermaid
 flowchart LR
-    P["Producer LOW/HIGH"] --> B["Queue backlog: broker xét priority"]
-    B -->|Dispatch / prefetch| C["Buffer của consumer"]
+    P["LOW/HIGH Producers"] --> B["Queue backlog: broker evaluates priority"]
+    B -->|Dispatch / prefetch| C["Consumer buffer"]
     C --> R["receive() / onMessage()"]
     R --> A["Business work + ACK/commit"]
 ~~~
 
-Ví dụ:
+Example:
 
-1. Consumer A đã nhận trước 50 LOW vào buffer.
-2. Producer mới gửi 100 HIGH.
-3. Những LOW đã dispatch không tự bị thu hồi để thay bằng HIGH.
-4. Consumer B có thể được cấp HIGH và hoàn tất trước A; thứ tự kết quả càng khó suy từ thứ tự enqueue.
+1. Consumer A prefetched 50 LOW messages into its buffer.
+2. Producer then sends 100 HIGH messages.
+3. Already-dispatched LOW messages are not automatically recalled to make room for HIGH.
+4. Consumer B might be dispatched HIGH and complete before A; actual output order diverges further from enqueue order.
 
-**Prefetch thấp hơn** thường giúp broker xét lại backlog thường xuyên, nhưng có thể tăng round trip và giảm throughput; nó **không tạo quota** cho LOW. Ngược lại, prefetch cao có thể khiến message LOW đã dispatch vẫn được xử lý trước HIGH đến sau (*priority inversion*).
+**Lower prefetch** usually helps the broker re-evaluate the backlog more often, at the cost of extra round trips and potentially lower throughput; it **creates no capacity quota** for LOW. Conversely, high prefetch can let pre-dispatched LOW execute ahead of later-arriving HIGH (*priority inversion*).
 
-Các biến ảnh hưởng khác:
+Other influencing variables:
 
-| Yếu tố | Tác động có thể có |
+| Factor | Potential Impact |
 |---|---|
-| Nhiều producer | Thứ tự enqueue giữa các JVM không tuyệt đối |
-| JMS transacted send | Message chưa commit chưa sẵn sàng như message đã commit |
-| Nhiều consumer | Thứ tự **hoàn thành** phụ thuộc thời gian công việc |
-| ACK và redelivery | Rollback/crash có thể khiến message cũ được phát lại |
-| Selector | Không phải consumer nào cũng đủ điều kiện nhận |
-| Scheduled message và TTL | Có message chưa đến thời điểm deliver hoặc đã hết hạn |
-| Paging/cursor/persistence | Cách lấy dữ liệu từ backlog có thể ảnh hưởng thứ tự hiệu dụng |
-| Message grouping | Giữ thứ tự theo nhóm có thể hạn chế phân phối và ưu tiên |
+| Multiple producers | Cross-JVM enqueue order is non-absolute |
+| JMS transacted send | Uncommitted messages are not ready like committed ones |
+| Multiple consumers | **Completion** order depends on job duration |
+| ACK and redelivery | Rollbacks/crashes can re-inject older messages |
+| Selectors | Not every consumer is eligible for every message |
+| Scheduled messages and TTL | Some messages are not yet due or have already expired |
+| Paging/cursor/persistence | How backlog is paged affects effective ordering |
+| Message grouping | Preserving per-group order can constrain dispatch and priority |
 
-## 5. Cấu hình ActiveMQ Classic: `prioritizedMessages`
+## 5. Configuring ActiveMQ Classic: `prioritizedMessages`
 
-ActiveMQ Classic có tùy chọn `prioritizedMessages` trong **destination policy**. Để kiểm chứng JMS priority, cấu hình queue thử nghiệm thay vì giả định mỗi queue đều sắp xếp theo priority.
+ActiveMQ Classic provides the `prioritizedMessages` option in **destination policy**. To test JMS priority, configure the test queue rather than assuming every queue sorts by priority.
 
-Fragment bên trong `<broker>` của `conf/activemq.xml`:
+Fragment inside `<broker>` of `conf/activemq.xml`:
 
 ~~~xml
 <destinationPolicy>
@@ -189,34 +189,34 @@ Fragment bên trong `<broker>` của `conf/activemq.xml`:
 </destinationPolicy>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `queue="priority.lab"` áp dụng riêng cho queue được thử; topic có cùng tên không tự nhận policy này.
-- `prioritizedMessages="true"` bật xử lý prioritized message theo khả năng của Classic.
-- `producerFlowControl` và `memoryLimit` kiểm soát tài nguyên; **không tạo công bằng giữa HIGH/LOW**.
+- `queue="priority.lab"` applies only to the test queue; a topic of the same name does not inherit this policy.
+- `prioritizedMessages="true"` enables prioritized message handling as supported by Classic.
+- `producerFlowControl` and `memoryLimit` govern resources; they **create no fairness between HIGH and LOW**.
 
-Đây là **đoạn cấu hình**, không thay thế file XML đầy đủ. Cần kiểm tra broker instance thực sự nạp policy và phiên bản hỗ trợ giá trị này; thay đổi policy có thể cần restart hoặc quy trình reload tương ứng.
+This is a **configuration fragment**, not a replacement for the full XML file. Verify that the broker instance actually loads the policy and that the version supports the attribute; policy changes may require a restart or appropriate reload procedure.
 
-Nếu muốn khớp nhiều queue Classic, có thể dùng `queue="priority.>"`. Đây là wildcard **Classic**, không phải `#` của Artemis. Trong lab nên dùng exact match để tránh vô ý thay behavior của queue khác.
+To match multiple Classic queues, you can use `queue="priority.>"`. That is **Classic** wildcard syntax, not Artemis's `#`. In the lab, use an exact match to avoid unintentionally altering other queues.
 
-### 5.1. Những điều policy không bảo đảm
+### 5.1. What the Policy Does Not Guarantee
 
-`prioritizedMessages="true"` **không**:
+`prioritizedMessages="true"` does **not**:
 
-- Ngắt LOW đang được consumer xử lý để chạy HIGH.
-- Thu hồi an toàn mọi message LOW đã prefetch.
-- Tự tăng priority theo thời gian message chờ.
-- Dành sẵn công suất tối thiểu cho LOW.
-- Tăng năng lực CPU/IO của consumer.
-- Biến `JMSPriority` thành bộ bảo đảm FIFO hoặc thứ tự hoàn thành toàn cục.
+- Interrupt a LOW message currently being processed by a consumer to run HIGH.
+- Safely recall every prefetched LOW message.
+- Automatically boost priority as a message ages.
+- Reserve minimum capacity for LOW.
+- Increase consumer CPU/IO capacity.
+- Turn `JMSPriority` into a global FIFO or global completion-order guarantee.
 
-Thử nghiệm phải đo **priority trên consumer**, thứ tự nhận và tuổi message; không chỉ nhìn XML.
+Tests must measure **consumer-observed priority**, receive order, and message age—not just inspect XML.
 
-## 6. Artemis: cùng JMSPriority, khác mô hình cấu hình
+## 6. Artemis: Same JMSPriority, Different Configuration Model
 
-Artemis dùng mô hình **address → routing type → queue**. Nó hỗ trợ độ ưu tiên JMS 0–9 và có logic dispatch queue tương ứng, nhưng không dùng `policyEntry prioritizedMessages` của Classic.
+Artemis uses the **address → routing type → queue** model. It supports JMS priority 0–9 and has corresponding queue dispatch logic, but does not use Classic's `policyEntry prioritizedMessages`.
 
-Ví dụ khai báo anycast queue trong phần `<addresses>` của `etc/broker.xml`:
+Example declaring an anycast queue in `<addresses>` of `etc/broker.xml`:
 
 ~~~xml
 <addresses>
@@ -228,32 +228,32 @@ Ví dụ khai báo anycast queue trong phần `<addresses>` của `etc/broker.xm
 </addresses>
 ~~~
 
-Đây là fragment, cần ghép vào `<core>` hợp lệ theo version. Producer dùng Artemis Jakarta JMS client tương thích với broker/JDK và truyền priority 1/9 cho JMS queue `priority.lab`.
+This is a fragment that must be merged into a valid `<core>` per version. Producers use an Artemis Jakarta JMS client compatible with the broker/JDK and send priorities 1/9 to JMS queue `priority.lab`.
 
-Phân biệt **ba khái niệm** trong Artemis:
+Distinguish **three concepts** in Artemis:
 
-| Khái niệm | Điều nó kiểm soát |
+| Concept | What It Controls |
 |---|---|
-| **Message priority** `JMSPriority` | Độ ưu tiên khi xét một **message** |
-| **Consumer priority** (nếu được hỗ trợ/cấu hình) | Độ ưu tiên trong lựa chọn **consumer** nhận message |
-| **Anycast/multicast routing** | Message đi vào **queue nào** |
+| **Message priority** `JMSPriority` | Priority when selecting a **message** |
+| **Consumer priority** (if supported/configured) | Priority when choosing which **consumer** receives messages |
+| **Anycast/multicast routing** | Which **queue(s)** messages enter |
 
-Address settings như paging, expiry, DLQ hoặc flow control giúp vận hành broker, nhưng không tự là một weighted-fair scheduler dành quota theo mức priority.
+Address settings such as paging, expiry, DLQ, or flow control aid broker operations, but do not constitute a weighted-fair scheduler reserving quotas per priority level.
 
-**Không copy `prioritizedMessages="true"` từ Classic sang Artemis.** Đồng thời không suy rằng hai broker nhất thiết có cùng thứ tự dispatch khi prefetch, paging, HA và protocol khác nhau.
+**Do not copy `prioritizedMessages="true"` from Classic to Artemis.** Nor should you assume the two brokers share identical dispatch order when prefetch, paging, HA, and protocols differ.
 
-## 7. Java JMS 1.1: gửi LOW/HIGH và quan sát thứ tự nhận
+## 7. Java JMS 1.1: Sending LOW/HIGH and Observing Receive Order
 
-Lab dùng **ActiveMQ Classic 5.x**, Maven artifact `org.apache.activemq:activemq-client` tương thích `javax.jms` và broker lắng nghe `tcp://localhost:61616`.
+The lab uses **ActiveMQ Classic 5.x**, Maven artifact `org.apache.activemq:activemq-client` compatible with `javax.jms`, and a broker listening on `tcp://localhost:61616`.
 
-Điều kiện:
+Prerequisites:
 
-- Queue `priority.lab` có cấu hình ở mục 5.
-- Tài khoản lab `app/lab-secret` có quyền send/consume; không hard-code credential thật trên production.
-- Queue đã rỗng hoặc môi trường thử cô lập, không trộn message từ run khác.
-- Dùng Java 8+ và đúng classpath từ dự án.
+- Queue `priority.lab` configured as in Section 5.
+- Lab account `app/lab-secret` with send/consume permissions; never hardcode real production credentials.
+- Empty queue or isolated test environment, not mixed with messages from other runs.
+- Java 8+ and proper project classpath.
 
-### 7.1. Producer: priority là tham số của từng send
+### 7.1. Producer: Priority Is a Per-Send Parameter
 
 File `PriorityPublisher.java`:
 
@@ -300,7 +300,7 @@ public final class PriorityPublisher {
                         message.setLongProperty(
                                 "appSentAtMs", System.currentTimeMillis());
 
-                        // JMS provider gán header JMSPriority cho lần send.
+                        // JMS provider sets JMSPriority header for this send.
                         producer.send(
                                 message, DeliveryMode.PERSISTENT,
                                 priority, 0L);
@@ -336,18 +336,18 @@ public final class PriorityPublisher {
 }
 ~~~
 
-Ở transacted session, `commit()` mới hoàn thành nhóm send. Nếu `commit()` timeout hoặc mất response, producer không thể chắc message không được broker ghi nhận; đó là bài toán riêng cần event ID và chống duplicate.
+In a transacted session, `commit()` finalizes the batch of sends. If `commit()` times out or loses its response, the producer cannot be sure the broker did not record the messages; that is a separate problem requiring event IDs and deduplication.
 
-Ví dụ tạo backlog **khi chưa có consumer**:
+Example building a backlog **with no consumer connected**:
 
 ~~~text
 java PriorityPublisher R001 1 30
 java PriorityPublisher R001 9 30
 ~~~
 
-Hai lệnh gửi 30 LOW trước rồi 30 HIGH sau. Khi consumer bắt đầu, nếu queue đang ưu tiên message chưa dispatch, có thể thấy HIGH được nhận trước một số LOW dù đến sau.
+The two commands send 30 LOW first, then 30 HIGH. Once the consumer starts, if the queue prioritizes undispatched messages, HIGH can be observed arriving ahead of some earlier LOW messages.
 
-### 7.2. Consumer: in header priority và tuổi message
+### 7.2. Consumer: Printing Priority Header and Message Age
 
 File `PriorityConsumer.java`:
 
@@ -373,7 +373,7 @@ public final class PriorityConsumer {
 
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory("tcp://localhost:61616");
-        // Chỉ dùng để giảm prefetch trong lab với Classic client.
+        // Used only to reduce prefetch in the lab with Classic client.
         factory.getPrefetchPolicy().setQueuePrefetch(1);
 
         Connection connection =
@@ -407,8 +407,8 @@ public final class PriorityConsumer {
                                 approximateAge,
                                 message.getJMSRedelivered());
 
-                        Thread.sleep(workMs); // Mô phỏng worker chậm.
-                        session.commit();     // Hoàn tất receive JMS.
+                        Thread.sleep(workMs); // Simulate slow worker.
+                        session.commit();     // Complete JMS receive.
                     }
                 } finally {
                     consumer.close();
@@ -423,55 +423,55 @@ public final class PriorityConsumer {
 }
 ~~~
 
-Chạy sau hai lượt publisher:
+Run after the two publisher runs:
 
 ~~~text
 java PriorityConsumer 60 100
 ~~~
 
-**Quan sát và giới hạn kết luận:**
+**Observations and conclusion boundaries:**
 
-1. `getJMSPriority()` phải tương ứng priority 1 hoặc 9 đã gửi.
-2. Nếu HIGH xuất hiện trước LOW được enqueue trước, đó là dấu hiệu reordering theo priority.
-3. Không thấy HIGH đầu tiên **không chứng minh** broker bỏ qua priority; kiểm tra queue policy đang hiệu lực, cursor, phiên bản, thứ tự commit và prefetch.
-4. `ageApproxMs` dựa trên **đồng hồ máy producer**, không phải metric enqueue time của broker; trên hai host có lệch giờ, số đo có thể sai.
-5. Consumer commit mỗi message để thử nghiệm dễ hiểu; ở production có DB phải phối hợp business transaction và idempotency.
+1. `getJMSPriority()` must match the sent priority 1 or 9.
+2. If HIGH appears ahead of previously enqueued LOW, that is evidence of priority-based reordering.
+3. Not seeing HIGH first **does not prove** the broker ignores priority; check the active queue policy, cursor, version, commit order, and prefetch.
+4. `ageApproxMs` relies on the **producer host clock**, not the broker's enqueue-time metric; across two hosts with clock skew, measurements can be off.
+5. The consumer commits each message for clarity; in production with a DB, coordinate business transactions and idempotency.
 
-### 7.3. Thử LOW bị chờ lâu dưới tải HIGH
+### 7.3. Testing Delayed LOW Under Continuous HIGH Load
 
-Trên queue lab mới hoặc đã được dọn:
+On a new or drained lab queue:
 
-1. Chạy consumer chậm, ví dụ `100–200 ms/message`.
-2. Cho producer HIGH gửi nhiều message, tốc độ **lớn hơn công suất consumer**:
+1. Start a slow consumer, e.g. `100–200 ms/message`.
+2. Have a HIGH producer send many messages at a rate **exceeding consumer capacity**:
    ~~~text
    java PriorityPublisher LOAD01 9 1000 20
    ~~~
-3. Khi HIGH vẫn đang vào queue, gửi một nhóm LOW ở terminal khác:
+3. While HIGH is still entering the queue, send a batch of LOW in another terminal:
    ~~~text
    java PriorityPublisher LOAD01 1 10
    ~~~
-4. Ghi thời điểm từng LOW được enqueue/nhận, priority, tuổi message, backlog và in-flight.
-5. Đợi producer HIGH dừng, tiếp tục drain để quan sát LOW có thể cuối cùng được xử lý.
+4. Record enqueue/receive timestamps, priority, message age, backlog, and in-flight count for each LOW message.
+5. Wait for the HIGH producer to stop and keep draining to verify LOW can eventually be processed.
 
-Thí nghiệm là **tải hữu hạn**, chỉ thực hiện trong môi trường lab. LOW có thể vẫn được dispatch sớm nếu consumer còn chỗ hoặc scheduler không strict; không khẳng định nó chắc chắn phải chờ hết 1.000 HIGH.
+This experiment uses **finite load**, strictly in a lab environment. LOW may still be dispatched early if the consumer has room or the scheduler is non-strict; do not claim it must wait behind all 1,000 HIGH messages.
 
-Muốn đối chứng, lặp lại trên queue Classic **không bật `prioritizedMessages`**, giữ nguyên số message, prefetch, worker delay và topology.
+For a control comparison, repeat on a Classic queue **without `prioritizedMessages` enabled**, keeping message count, prefetch, worker delay, and topology identical.
 
-## 8. Cách xử lý starvation khi LOW có deadline
+## 8. Mitigating Starvation When LOW Has a Deadline
 
-### 8.1. Giảm prefetch: cải thiện phản ứng, không tạo fairness
+### 8.1. Reducing Prefetch: Improves Responsiveness, Does Not Create Fairness
 
-Trong Classic:
+In Classic:
 
 ~~~java
 factory.getPrefetchPolicy().setQueuePrefetch(1);
 ~~~
 
-Prefetch thấp có thể giảm lượng LOW bị cấp trước khi HIGH đến, nhưng cũng tăng round-trip/overhead. **LOW vẫn không được bảo đảm phần công suất nào** nếu HIGH chiếm hết nguồn lực.
+Lower prefetch can reduce how many LOW messages are pre-allocated before HIGH arrives, though it also increases round trips/overhead. **LOW still has no guaranteed capacity share** if HIGH consumes all resources.
 
-### 8.2. Tách queue và dành worker riêng cho LOW
+### 8.2. Separating Queues and Reserving Workers for LOW
 
-Khi LOW phải hoàn tất đúng SLA, phương án dễ kiểm chứng là:
+When LOW must meet an SLA, the most verifiable approach is:
 
 ~~~mermaid
 flowchart LR
@@ -481,146 +481,146 @@ flowchart LR
     L --> WL["LOW pool: reserved capacity"]
 ~~~
 
-Ví dụ dành 8 worker cho HIGH, 2 worker tối thiểu cho LOW. LOW không bị HIGH chiếm toàn bộ tài nguyên. Vẫn cần đo `λL < μL`, và giám sát công suất thực tế thay vì chỉ đếm số worker.
+For example, allocate 8 workers for HIGH and at least 2 dedicated workers for LOW. LOW cannot have all resources starved by HIGH. You still must measure `λL < μL` and monitor real capacity rather than just counting workers.
 
-Có thể thiết kế worker linh hoạt hỗ trợ queue bên kia khi rảnh, nhưng **phần dung lượng tối thiểu của LOW phải được bảo vệ** nếu muốn tuyên bố SLA.
+Flexible workers can assist the other queue when idle, provided **LOW's minimum reserved capacity is protected** if you claim an SLA.
 
-### 8.3. Weighted fair scheduling ở ứng dụng
+### 8.3. Application-Level Weighted Fair Scheduling
 
-Một ý tưởng chia lượt:
-
-~~~text
-Trong mỗi chu kỳ:
-  Xử lý tối đa 3 message HIGH, nếu có
-  Sau đó dành cơ hội xử lý 1 message LOW, nếu có
-  Lặp lại
-~~~
-
-Tỷ lệ 3:1 có thể bảo vệ tiến độ LOW khi cả hai queue có backlog. Nhưng đây là **logic scheduler tùy biến**, không phải semantics tự có của JMS priority hoặc một dòng cấu hình Classic/Artemis.
-
-Triển khai thật phải quản lý **hai consumer/queue**, session/ACK, timeout, prefetch, tải đồng thời và idempotency. Không lấy pseudo-code này làm chương trình JMS chạy được.
-
-### 8.4. Aging: tăng mức ưu tiên theo tuổi chờ
-
-Chiến lược aging lý thuyết:
+A turn-sharing idea:
 
 ~~~text
-LOW vừa đến: priority hiệu dụng 1
-Chờ > 5 phút: priority hiệu dụng 4
-Chờ > 10 phút: priority hiệu dụng 8
+In each cycle:
+  Process up to 3 HIGH messages, if available
+  Then give a chance to process 1 LOW message, if available
+  Repeat
 ~~~
 
-**JMS không cung cấp cam kết portable rằng broker tự nâng `JMSPriority` theo tuổi message.** Nếu muốn aging, phải dùng tính năng scheduler/plugin được phiên bản hỗ trợ hoặc triển khai riêng.
+A 3:1 ratio can protect LOW progress when both queues have backlog. However, this is **custom scheduler logic**, not built-in JMS priority semantics or a one-line Classic/Artemis setting.
 
-Việc dequeue rồi re-publish để đổi priority có nguy cơ trùng message, thay JMSMessageID, reset TTL và ảnh hưởng ordering. Nếu bắt buộc làm, cần giữ business `eventId` và quy tắc transaction/expiry rõ ràng; ưu tiên thiết kế tách queue khi SLA cứng.
+A real implementation must manage **two consumers/queues**, sessions/ACKs, timeouts, prefetch, concurrent load, and idempotency. Do not treat this pseudocode as a runnable JMS program.
 
-### 8.5. Capacity, rate limit và deadline
+### 8.4. Aging: Boosting Effective Priority Over Wait Time
 
-- **Giới hạn tốc độ HIGH** hoặc dùng backpressure khi nguồn chấp nhận được.
-- **Tăng công suất xử lý** khi tổng `λH+λL` vượt năng lực.
-- **Không tự nâng tất cả message lên priority 9**: khi mọi message cùng priority, việc phân lớp trở nên vô nghĩa.
-- **Giữ deadline nghiệp vụ riêng** với JMS TTL; message LOW bị expire không phải là hoàn thành đúng hạn.
-- **Quan sát redelivery/poison message** chiếm worker; retry có thể làm starvation trầm trọng hơn.
-- **Dùng idempotency** khi tăng consumer concurrency hoặc chuyển message giữa queue.
+Theoretical aging strategy:
 
-## 9. Đo starvation bằng metric theo priority
+~~~text
+LOW just arrived: effective priority 1
+Waiting > 5 minutes: effective priority 4
+Waiting > 10 minutes: effective priority 8
+~~~
 
-Một queue có throughput cao vẫn có thể làm LOW quá hạn. Cần đo **từng lớp** thay vì chỉ queue depth tổng.
+**JMS provides no portable guarantee that brokers automatically escalate `JMSPriority` with message age.** To implement aging, you must use a version-supported scheduler/plugin feature or build custom logic.
 
-| Metric đề xuất | Ý nghĩa |
+Dequeuing and republishing to change priority risks message duplication, alters `JMSMessageID`, resets TTL, and affects ordering. If forced to do this, preserve business `eventId` and clear transaction/expiry rules; prefer separate queues when SLAs are strict.
+
+### 8.5. Capacity, Rate Limiting, and Deadlines
+
+- **Rate-limit HIGH** or apply backpressure when upstream sources allow.
+- **Scale processing capacity** when total `λH+λL` exceeds capacity.
+- **Do not promote every message to priority 9**: when all messages share the same priority, tiering becomes meaningless.
+- **Keep business deadlines separate** from JMS TTL; an expired LOW message is not on-time completion.
+- **Monitor redeliveries/poison messages** consuming workers; retries can worsen starvation.
+- **Use idempotency** when raising consumer concurrency or moving messages across queues.
+
+## 9. Measuring Starvation with Per-Priority Metrics
+
+A high-throughput queue can still push LOW past its deadline. Measure **each class** instead of only total queue depth.
+
+| Suggested Metric | Meaning |
 |---|---|
-| `enqueue_total{priority}` | Mức tải đầu vào theo priority |
-| `completed_total{priority}` | Message đã hoàn tất theo priority |
-| `oldest_pending_age_seconds{priority}` | LOW cũ nhất đã chờ bao lâu |
-| `queue_wait_seconds{priority}` p50/p95/p99 | Tail latency riêng từng priority |
-| `inflight_messages` | Message đã dispatch nhưng chưa hoàn tất |
-| `consumer_busy_ratio` | Worker bão hòa hay còn năng lực |
-| `expired_total{priority}` | Message hết hạn thay vì hoàn thành |
-| `redelivery_total{priority}` | Retry có đang chiếm công suất không |
+| `enqueue_total{priority}` | Incoming load per priority |
+| `completed_total{priority}` | Completed messages per priority |
+| `oldest_pending_age_seconds{priority}` | How long the oldest LOW message has waited |
+| `queue_wait_seconds{priority}` p50/p95/p99 | Tail latency per priority tier |
+| `inflight_messages` | Messages dispatched but not yet completed |
+| `consumer_busy_ratio` | Whether workers are saturated or have spare capacity |
+| `expired_total{priority}` | Messages that expired instead of completing |
+| `redelivery_total{priority}` | Whether retries are consuming worker capacity |
 
-Tên metric ở bảng là **đề xuất chuẩn hóa cho observability**, không phải tên JMX/MBean chuẩn tồn tại giống hệt trên mọi Classic/Artemis. Một số số liệu phải instrument ở producer/consumer, hoặc truy vấn management theo phiên bản.
+Metric names in the table are **standardized observability suggestions**, not exact JMX/MBean names existing identically across all Classic/Artemis versions. Some metrics must be instrumented in producers/consumers or queried via version-specific management APIs.
 
-Ví dụ SLO nghiệp vụ **minh họa**:
+**Illustrative** business SLO example:
 
 ~~~text
-HIGH: p95 thời gian chờ < 2 giây
-LOW:  99% hoàn tất < 15 phút
-      oldest pending age < 10 phút để còn thời gian khắc phục
+HIGH: p95 wait time < 2 seconds
+LOW:  99% completed < 15 minutes
+      oldest pending age < 10 minutes to leave remediation margin
 ~~~
 
-Nếu HIGH đạt SLO nhưng LOW chờ 30 phút, việc queue vẫn dequeue liên tục không đủ chứng minh hệ thống đúng. Metric thời gian chờ phải dùng đồng hồ đáng tin; `System.currentTimeMillis()` từ nhiều host có thể lệch.
+If HIGH meets its SLO while LOW waits 30 minutes, continuous dequeue activity on the queue does not prove the system is healthy. Wait-time metrics must rely on trustworthy clocks; `System.currentTimeMillis()` across multiple hosts can skew.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Lầm tưởng | Vì sao không đúng |
+| Myth | Why It Is Wrong |
 |---|---|
-| “Priority 9 luôn xử lý trước priority 1.” | LOW có thể đã dispatch hoặc đang xử lý |
-| “Chỉ cần thêm property `priority=9`.” | Không thay thế JMSPriority/header do provider gán |
-| “Classic không cần cấu hình queue vẫn chắc chắn ưu tiên.” | Cần kiểm tra và bật `prioritizedMessages` phù hợp |
-| “Có thể chép `prioritizedMessages` sang Artemis.” | Hai broker có schema khác nhau |
-| “Prefetch=1 giải quyết starvation.” | Chỉ giảm buffer, không dành quota cho LOW |
-| “Đẩy LOW từ priority 1 lên 9 sẽ tăng công suất.” | Không tăng CPU/IO và làm mất phân biệt giữa luồng |
-| “Priority là FIFO toàn cục.” | Priority reordering và nhiều consumer không bảo đảm global FIFO |
-| “LOW không thấy trong log nghĩa là message đã mất.” | Có thể pending, prefetch/in-flight, expired hoặc bị filter |
-| “TTL ngắn giúp LOW hoàn thành sớm.” | Expiration bỏ message, không hoàn tất công việc |
-| “Consumer priority và message priority giống nhau.” | Một bên chọn consumer, một bên ưu tiên message |
-| “ACK thành công đồng nghĩa mọi message cùng priority xử lý đúng thứ tự.” | ACK là mốc messaging, không chứng minh business completion order |
+| “Priority 9 always processes before priority 1.” | LOW may already be dispatched or actively processing |
+| “Just add a `priority=9` property.” | Does not replace provider-assigned `JMSPriority`/header |
+| “Classic definitely prioritizes without queue config.” | Must check and enable `prioritizedMessages` appropriately |
+| “You can copy `prioritizedMessages` to Artemis.” | The two brokers have different schemas |
+| “Prefetch=1 solves starvation.” | Only shrinks buffering; does not reserve capacity for LOW |
+| “Raising LOW from priority 1 to 9 increases capacity.” | Adds no CPU/IO and erases differentiation across streams |
+| “Priority is global FIFO.” | Priority reordering and multiple consumers do not guarantee global FIFO |
+| “LOW missing from logs means the message was lost.” | It may be pending, prefetched/in-flight, expired, or filtered |
+| “Short TTL helps LOW finish faster.” | Expiration discards work instead of completing it |
+| “Consumer priority and message priority are the same.” | One selects the consumer; the other prioritizes messages |
+| “Successful ACK means all messages of the same priority ran in order.” | ACK is a messaging milestone, not proof of business completion order |
 
-## 11. Bài thực hành có đáp án
+## 11. Practice Scenarios with Answers
 
-### A — HIGH được gửi sau LOW
+### A — HIGH Sent After LOW
 
-Queue đã bật xử lý priority; trước khi consumer mở, producer commit `L1(p1), L2(p1), H1(p9), H2(p9)`.
+The queue has priority handling enabled; before any consumer opens, the producer commits `L1(p1), L2(p1), H1(p9), H2(p9)`.
 
-**Giải thích:** Broker có thể dispatch HIGH trước LOW khi cả bốn còn trong backlog, ví dụ `H1,H2,L1,L2`. Không được coi đây là thứ tự bắt buộc trong mọi môi trường JMS vì prefetch, cursor, transaction và provider semantics.
+**Explanation:** The broker may dispatch HIGH before LOW while all four remain in the backlog, e.g., `H1,H2,L1,L2`. Do not treat this as a mandatory order across every JMS setup due to prefetch, cursors, transactions, and provider semantics.
 
-### B — Vì sao HIGH phải đợi LOW?
+### B — Why Must HIGH Wait for LOW?
 
-Consumer đã prefetch 50 LOW rồi mới có H1(p9).
+The consumer already prefetched 50 LOW messages before H1(p9) arrived.
 
-**Giải thích:** Message đã dispatch không tự bị thu hồi để H1 chen vào client buffer. Giảm prefetch, tách queue hoặc dành consumer riêng có thể cải thiện độ trễ HIGH.
+**Explanation:** Already-dispatched messages are not automatically recalled so H1 can jump into the client buffer. Lowering prefetch, separating queues, or dedicating consumers can improve HIGH latency.
 
-### C — HIGH vượt công suất
+### C — HIGH Exceeds Capacity
 
-Worker xử lý 80 msg/s, HIGH tới 85 msg/s và LOW tới 3 msg/s liên tục.
+Workers process 80 msg/s, HIGH arrives at 85 msg/s, and LOW arrives at 3 msg/s continuously.
 
-**Giải thích:** Trong mô hình strict priority, HIGH đã bão hòa; LOW không còn công suất dư được bảo đảm. Nâng LOW từ p1 lên p4 không xử lý được vì HIGH vẫn p9. Cần reserve capacity, rate limit hoặc mở rộng công suất.
+**Explanation:** Under strict priority, HIGH saturates capacity; LOW has no guaranteed spare capacity. Raising LOW from p1 to p4 does not solve it while HIGH remains p9. You need reserved capacity, rate limiting, or scaling capacity.
 
-### D — Tính thời gian chờ gần đúng
+### D — Computing Approximate Wait Time
 
-Có 400 HIGH pending; công suất 50 msg/s, HIGH mới tới 45 msg/s.
+400 HIGH messages are pending; capacity is 50 msg/s, and new HIGH arrives at 45 msg/s.
 
-**Đáp án:** Tốc độ làm cạn backlog HIGH là `50−45=5 msg/s`, nên cần xấp xỉ `400/5=80 giây` trước khi backlog HIGH hiện tại hết. Đây là mô hình, chưa tính biến động và LOW khác.
+**Answer:** The HIGH backlog drain rate is `50−45=5 msg/s`, so it takes roughly `400/5=80 seconds` before the current HIGH backlog clears. This is a model, excluding variance and other LOW messages.
 
-### E — Thiết kế đáp ứng LOW deadline 15 phút
+### E — Designing to Meet a 15-Minute LOW Deadline
 
-HIGH cần phản hồi trong vài giây, LOW vẫn phải hoàn tất trong 15 phút ở tải HIGH kéo dài.
+HIGH needs responses in seconds, while LOW must still finish within 15 minutes during sustained HIGH load.
 
-**Giải pháp:** Tách `payments.high` và `payments.low`, dành pool LOW có năng lực tối thiểu và theo dõi oldest pending age. Một queue với p9/p1 tự nó không bảo đảm SLA LOW.
+**Solution:** Separate `payments.high` and `payments.low`, dedicate a LOW pool with minimum capacity, and monitor oldest pending age. A single queue with p9/p1 cannot by itself guarantee LOW's SLA.
 
-### F — Test không thấy reorder
+### F — Test Shows No Reordering
 
-LOW được gửi và consumer đã nhận trước khi HIGH xuất hiện một giây sau.
+LOW was sent and already received by the consumer before HIGH arrived one second later.
 
-**Giải thích:** Đây không phải bằng chứng broker bỏ qua priority. Muốn thử cách xếp priority, hãy tạo **backlog chưa dispatch** gồm cả HIGH/LOW rồi mới mở consumer, giữ nguyên cấu hình và quan sát.
+**Explanation:** This is not evidence that the broker ignores priority. To test priority ordering, build an **undispatched backlog** containing both HIGH and LOW before opening the consumer, keep the configuration unchanged, and observe.
 
-## 12. Checklist thiết kế và vận hành
+## 12. Design and Operations Checklist
 
-- [ ] Chỉ dùng vài lớp priority có ý nghĩa nghiệp vụ, tránh ai cũng gửi priority 9.
-- [ ] JMS producer đặt priority qua `setPriority` hoặc tham số `send`, không nhầm property tự tạo.
-- [ ] Queue Classic đã bật `prioritizedMessages` ở đúng instance và đúng destination; Artemis dùng cấu hình riêng.
-- [ ] Thử cả backlog trước khi consumer chạy và tải HIGH liên tục.
-- [ ] Đã hiểu prefetch/in-flight, nhiều consumer, transaction, retry và order inversion.
-- [ ] Có metric tuổi message theo HIGH/LOW và SLO p95/p99 cho từng lớp.
-- [ ] Đã ước lượng `λH`, `λL`, `μ` trong giờ cao điểm.
-- [ ] LOW có deadline thì có phần công suất được reserve hoặc fair scheduler có thể kiểm chứng.
-- [ ] Không dùng TTL/expiry để che giấu việc LOW không được xử lý.
-- [ ] Có idempotency khi tăng concurrency, requeue hoặc thay destination.
-- [ ] Có rollback plan khi bật priority khiến nghiệp vụ thay đổi thứ tự xử lý.
-- [ ] Đã kiểm tra ordering riêng cho các message phụ thuộc nhau cùng business key.
+- [ ] Use only a few meaningful priority tiers; avoid letting everyone send priority 9.
+- [ ] JMS producer sets priority via `setPriority` or `send` parameter, not a custom property by mistake.
+- [ ] Classic queue has `prioritizedMessages` enabled on the exact instance and destination; Artemis uses its own config.
+- [ ] Tested both backlog-before-consumer and sustained HIGH load.
+- [ ] Accounted for prefetch/in-flight, multiple consumers, transactions, retries, and priority inversion.
+- [ ] Metrics track message age per HIGH/LOW and p95/p99 SLOs per class.
+- [ ] Estimated `λH`, `λL`, and `μ` during peak hours.
+- [ ] LOW with a deadline has verifiable reserved capacity or fair scheduling.
+- [ ] Do not use TTL/expiry to mask unprocessed LOW messages.
+- [ ] Idempotency is in place when increasing concurrency, requeuing, or changing destinations.
+- [ ] Rollback plan exists if enabling priority alters business processing order.
+- [ ] Verified separate ordering protections for dependent messages sharing a business key.
 
-## 13. Kết luận
+## 13. Conclusion
 
-**Message priority** trong JMS cho phép provider ưu tiên message quan trọng trong phạm vi mức **0–9**, với mặc định thường là **4**. ActiveMQ Classic có chính sách `prioritizedMessages` dành cho queue; Artemis hỗ trợ priority với mô hình address/queue và cấu hình khác. Nhưng **priority không đồng nghĩa với sắp xếp tuyệt đối hay công bằng**.
+**Message priority** in JMS lets the provider prioritize important messages within the **0–9** range, with **4** as the typical default. ActiveMQ Classic offers the queue-level `prioritizedMessages` policy; Artemis supports priority under a different address/queue model and configuration. Yet **priority does not equal strict total sorting or fairness**.
 
-Khi HIGH liên tục tiêu thụ gần hết năng lực xử lý, LOW có thể chờ rất lâu. Prefetch và in-flight làm thứ tự thực tế càng khác mô hình lý tưởng. Muốn đáp ứng deadline của LOW, phải **đo tuổi backlog theo priority và bảo vệ phần công suất của LOW** bằng tách queue, rate limit, tăng capacity hoặc fair scheduling. Priority xác định **message nào được ưu tiên xét trước**; năng lực và fairness mới quyết định **mọi nhóm có tiến độ đúng yêu cầu hay không**.
+When HIGH continuously consumes nearly all processing capacity, LOW can wait indefinitely. Prefetch and in-flight buffers make actual ordering diverge even further from idealized models. To meet LOW's deadlines, **measure backlog age by priority and protect LOW's capacity share** via queue separation, rate limiting, scaling capacity, or fair scheduling. Priority governs **which message is considered first**; capacity and fairness determine **whether every class progresses as required**.

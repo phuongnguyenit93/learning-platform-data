@@ -1,61 +1,61 @@
-# Yêu cầu về độ bền và khả năng khôi phục
+# Durability and Recoverability Requirements
 
-Một ứng dụng Java ghi đơn hàng thành công, trả `201 Created` và ghi log “đã lưu”. Một giờ sau ổ đĩa hỏng; ngày tiếp theo nhân viên vô tình xóa hàng loạt đơn; cuối tuần cả vùng triển khai gặp sự cố. Ba tình huống này đòi hỏi **những bảo đảm khác nhau**. Một database có thể khôi phục sau khi tiến trình bị dừng nhưng vẫn mất dữ liệu khi hỏng cả máy. Một cụm có replica có thể tiếp tục hoạt động khi một nút hỏng nhưng lại sao chép cả lệnh xóa nhầm.
+A Java application writes an order, returns `201 Created`, and logs "saved". An hour later a disk fails; the next day a staff member accidentally bulk-deletes orders; over the weekend an entire deployment zone goes down. These three incidents demand **different guarantees**. A database can survive a process crash yet lose data if the entire host dies. A replicated cluster can stay online when one node fails yet faithfully replicate an accidental delete.
 
-Bài học thuộc chương **Yêu cầu lưu trữ** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Module xây dựng nền tảng về lưu trữ dữ liệu bền vững trong ứng dụng: mô hình dữ liệu, lược đồ, truy vấn và chỉ mục; transaction, isolation và kiểm soát đồng thời; ranh giới persistence cho Java; lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng. Ở đây chúng ta tập trung vào cách **phát biểu, thiết kế và kiểm chứng yêu cầu về độ bền (durability) cùng khả năng khôi phục (recoverability)** trước khi lựa chọn công nghệ hoặc cấu hình.
+This lesson belongs to the **Storage Requirements** chapter of the `DATA_PERSISTENCE_FUNDAMENTALS` module. The module builds foundations for durable persistence in applications: data modeling, schemas, queries, and indexes; transactions, isolation, and concurrency control; Java persistence boundaries; connection errors, schema evolution, security, backups, and performance tuning. Here we focus on how to **specify, design, and verify durability and recoverability requirements** before selecting technologies or configurations.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt việc lệnh ghi hoàn tất, transaction đã commit và dữ liệu sống sót qua từng kiểu sự cố.
-- Xác định phạm vi sự cố cần chịu đựng, đơn vị dữ liệu cần khôi phục và các ràng buộc nghiệp vụ.
-- Viết RPO, RTO và yêu cầu khôi phục thành các tiêu chí cụ thể, có thể đo và thử nghiệm.
-- Giải thích vai trò và giới hạn của WAL, lưu trữ bền vững, replica, backup, snapshot và point-in-time recovery.
-- Thiết kế phương án thử nghiệm khôi phục, đối soát tính toàn vẹn và vận hành trong ứng dụng Java.
+- Distinguish a completed write statement, a committed transaction, and data surviving specific failure types.
+- Define failure scope to tolerate, unit of data to recover, and business integrity constraints.
+- Express RPO, RTO, and recovery requirements as concrete, measurable, testable criteria.
+- Explain the roles and limits of WAL, durable storage, replicas, backups, snapshots, and point-in-time recovery.
+- Design recovery testing, integrity reconciliation, and operational workflows in Java applications.
 
-## 1. Độ bền và khôi phục là hai câu hỏi khác nhau
+## 1. Durability and Recoverability Are Different Questions
 
-**Độ bền (durability)** trong ngữ cảnh transaction là việc các thay đổi đã commit được giữ lại sau những lỗi nằm trong **hợp đồng và cấu hình** của hệ lưu trữ. Đây là chữ **D** trong ACID. Phát biểu “transaction đã commit” chưa đủ để khẳng định dữ liệu không thể mất trong bất kỳ thảm họa nào.
+**Durability** in transactions means committed changes survive failures covered by the storage system's **contract and configuration**. It is the **D** in ACID. Saying "the transaction committed" is not enough to claim data cannot be lost in any disaster.
 
-**Khả năng khôi phục (recoverability)** là khả năng đưa dữ liệu và dịch vụ trở lại trạng thái có thể sử dụng sau khi xảy ra sự cố. Khôi phục có thể bao gồm sửa log, tự động failover, phục hồi backup, áp dụng transaction log, dựng lại chỉ mục, chuyển hướng ứng dụng và đối soát các hệ thống bên ngoài.
+**Recoverability** is the ability to restore data and service to a usable state after an incident. Recovery can involve log replay, automatic failover, backup restoration, applying transaction logs, rebuilding indexes, rerouting applications, and reconciling external systems.
 
-| Khía cạnh | Câu hỏi cần trả lời | Ví dụ bằng chứng |
+| Dimension | Question to answer | Example evidence |
 | --- | --- | --- |
-| **Độ bền của ghi** | Sau khi được xác nhận, bản ghi có tồn tại khi JVM, DB hay OS bị crash không? | Cấu hình commit, nhật ký giao dịch và phép thử crash/restart |
-| **Chống mất nút hoặc thiết bị** | Hỏng một máy, ổ đĩa hoặc vùng khả dụng có làm mất bản ghi đã xác nhận không? | Sơ đồ vùng lỗi, cơ chế nhân bản và diễn tập failover |
-| **Khôi phục lỗi logic** | Có thể quay lại trước một lệnh `DELETE` sai, lỗi migration hoặc cập nhật nhầm không? | Backup độc lập, nhật ký cho PITR, diễn tập restore |
-| **Tính toàn vẹn khi khôi phục** | Dữ liệu sau khôi phục có khớp với ràng buộc và quan hệ nghiệp vụ không? | Kiểm tra constraint, số lượng, checksum, sổ cái, đối soát |
-| **Khả dụng trở lại** | Bao lâu người dùng mới truy cập được dịch vụ đúng? | Thời gian phát hiện, thao tác khôi phục, xác minh và chuyển lưu lượng |
-| **Bảo vệ bản khôi phục** | Backup có bị đọc hoặc xóa trái phép cùng lúc với hệ thống chính không? | Mã hóa, phân quyền, lưu ở miền lỗi riêng, bản sao chống sửa/xóa |
+| **Write durability** | Once confirmed, does the record survive JVM, DB, or OS crashes? | Commit configuration, transaction logs, crash/restart tests |
+| **Node or device loss resilience** | Does losing one host, disk, or availability zone lose confirmed records? | Failure-domain diagram, replication mode, failover drills |
+| **Logical error recovery** | Can we revert before a wrong `DELETE`, bad migration, or mistaken update? | Independent backups, PITR logs, restore drills |
+| **Post-recovery integrity** | Does restored data satisfy business constraints and relationships? | Constraint checks, counts, checksums, ledgers, reconciliation |
+| **Time to restore service** | How soon can users access the healthy service again? | Detection, recovery execution, verification, and traffic shift times |
+| **Protection of recovery copies** | Can backups be read or deleted alongside the primary system? | Encryption, access control, isolated failure domain, immutable copies |
 
-Một lỗi có thể được khắc phục mà không cần khôi phục backup. Ví dụ, DB process bị kill sau khi WAL đã được ghi bền vững: DB có thể tự chạy crash recovery khi khởi động. Ngược lại, DB và tất cả replica cùng ghi nhận một lệnh xóa sai thì phải dùng dữ liệu lịch sử, bản sao lưu hoặc cơ chế phục hồi nghiệp vụ.
+Some failures recover without restoring backups. For example, if the DB process is killed after WAL was durably written, the DB runs crash recovery automatically on startup. Conversely, if the DB and all replicas apply an accidental delete, historical backups or business-level recovery must be used.
 
-**Sẵn sàng cao (high availability), độ bền và khôi phục là ba mục tiêu liên quan nhưng không thay thế nhau.** Failover có thể phục hồi phục vụ nhanh hơn; backup có thể lưu lịch sử; cấu hình commit quyết định điều gì được coi là ghi thành công. Một hệ thống cần cả ba ở mức phù hợp với rủi ro.
+**High availability, durability, and recoverability are three related goals that do not substitute for one another.** Failover restores service faster; backups retain history; commit settings decide what counts as a durable write. A system needs all three matched to its risks.
 
-## 2. Yêu cầu phải chỉ ra hệ thống chịu được sự cố nào
+## 2. Requirements Must Specify Which Failures the System Tolerates
 
-Đừng viết chung chung “dữ liệu phải an toàn tuyệt đối”. Hãy xây dựng **mô hình sự cố (failure model)**: giả định sự cố xảy ra ở đâu, phạm vi lan truyền đến đâu và cần bảo vệ dữ liệu nào.
+Avoid vague statements like "data must never be lost". Build a **failure model**: assume where faults happen, how far blast radius spreads, and which data must be protected.
 
-| Sự cố | Điều có thể xảy ra | Cơ chế thường cần xem xét |
+| Failure | What can happen | Mechanisms typically examined |
 | --- | --- | --- |
-| JVM bị dừng đột ngột | Dữ liệu chưa commit trong bộ nhớ ứng dụng biến mất | Ghi vào kho ngoài tiến trình, transaction và xác nhận commit |
-| DB process crash | Trang dữ liệu chưa được ghi thành file chính; transaction dở dang | WAL/journal, crash recovery, kiểm tra transaction đã commit |
-| OS/máy mất điện | Bộ nhớ đệm dễ mất điện mất nội dung | Cấu hình flush/fsync, thiết bị hỗ trợ, cache của controller |
-| Hỏng một ổ hoặc nút | Dữ liệu lưu tại một miền lỗi có thể không đọc được | Redundancy, replica, khôi phục từ backup độc lập |
-| Mất cả vùng khả dụng/trung tâm dữ liệu | Nhiều bản sao cùng bị ảnh hưởng | Phân tán miền lỗi, sao chép giữa vùng theo yêu cầu |
-| Mất mạng giữa các nút | Không biết nút nào được phép ghi, có thể tách cụm | Quy tắc quorum/leader, fencing, chính sách failover rõ ràng |
-| Xóa nhầm, cập nhật sai, migration lỗi | Giao dịch sai vẫn được commit và nhân bản | Point-in-time recovery, snapshot lịch sử, quy trình đảo ngược |
-| Ransomware hoặc tài khoản quản trị bị lộ | Dữ liệu chính và backup trực tuyến đều có thể bị sửa/xóa | Phân quyền tối thiểu, bản sao cách ly/immutable, bảo vệ khóa |
-| Lỗi phần mềm âm thầm làm hỏng dữ liệu | Backup mới cũng chứa dữ liệu sai trước khi phát hiện | Giữ nhiều mốc lịch sử, phát hiện sai lệch, restore thử mốc sạch |
-| Hết dung lượng hoặc đứt chuỗi backup | Ghi/backup thất bại; mất khả năng khôi phục đến thời điểm cần | Dung lượng dự phòng, cảnh báo, theo dõi log/backup chain |
-| Cả kho dữ liệu và dịch vụ phụ thuộc lỗi | Khôi phục DB xong nhưng chưa thể phục vụ người dùng | Kế hoạch khôi phục ứng dụng, secrets, mạng, DNS, phụ thuộc ngoài |
+| Sudden JVM stop | Uncommitted in-memory app data vanishes | Out-of-process durable store, transactions, commit confirmation |
+| DB process crash | Dirty pages not yet flushed to main datafiles; in-flight transactions | WAL/journal, crash recovery, verify committed transactions |
+| OS/host power loss | Volatile write caches lose contents | Flush/fsync config, battery-backed hardware, controller cache settings |
+| Single disk or node failure | Data in one failure domain becomes unreadable | Redundancy, replicas, restore from independent backups |
+| Entire availability zone / data center loss | Multiple local copies fail together | Cross-zone fault isolation, cross-region replication if required |
+| Network partition between nodes | Unclear which node may accept writes; risk of split cluster | Quorum/leader rules, fencing, explicit failover policy |
+| Accidental delete, bad update, faulty migration | Erroneous transactions commit and replicate | Point-in-time recovery, historical snapshots, reversal workflows |
+| Ransomware or compromised admin account | Both live data and online backups can be modified/deleted | Least privilege, isolated/immutable copies, key protection |
+| Silent software data corruption | Newer backups also capture corrupted data before discovery | Multi-point retention, anomaly detection, restore from clean point |
+| Disk exhaustion or broken backup chain | Writes/backups fail; cannot recover to needed point | Capacity headroom, alerts, backup/log chain monitoring |
+| Both data store and dependencies fail | DB restored yet users still cannot use the service | App recovery plans, secrets, network, DNS, external dependencies |
 
-**Miền lỗi (failure domain)** là tập tài nguyên có thể hỏng cùng lúc. Hai replica trên cùng một máy hoặc cùng một hệ thống lưu trữ có thể không bảo vệ khỏi mất máy. Hai backup trong cùng tài khoản bị chiếm quyền có thể cùng bị xóa. Phải kiểm tra tính độc lập thật của nguồn điện, mạng, storage, quyền quản trị và vùng.
+A **failure domain** is a set of resources that can fail together. Two replicas on the same physical host or sharing one storage array do not protect against host/array failure. Two backups in one compromised account can be deleted together. Verify true independence of power, network, storage, admin credentials, and regions.
 
-Không phải mọi yêu cầu đều cần bảo vệ khỏi thảm họa ở quy mô lớn. Một bản nháp có thể chấp nhận mất phần chưa lưu gần nhất, còn giao dịch tài chính phải có yêu cầu nghiêm ngặt hơn. Quyết định nên dựa trên hậu quả mất dữ liệu và chi phí khôi phục, không dựa vào khẩu hiệu “zero data loss” thiếu phạm vi.
+Not every dataset requires large-scale disaster protection. A user draft may tolerate losing the last unsaved edit, whereas financial transactions demand strict guarantees. Decide from business impact of loss and recovery cost, not from an unbounded "zero data loss" slogan.
 
-## 3. “Đã ghi thành công” nghĩa là gì ở từng lớp?
+## 3. What Does "Written Successfully" Mean at Each Layer?
 
-Trong đường ghi Java → DB có những mốc khác nhau:
+Along the Java → DB write path, milestones carry different meanings:
 
 ```mermaid
 sequenceDiagram
@@ -63,189 +63,189 @@ sequenceDiagram
     participant A as Java API
     participant B as Database
     participant S as Storage
-    C->>A: Yêu cầu tạo đơn
+    C->>A: Order creation request
     A->>B: BEGIN / INSERT
-    B-->>A: Lệnh INSERT được xử lý
-    Note over A,B: Chưa thể coi là commit nếu transaction còn mở
+    B-->>A: INSERT processed
+    Note over A,B: Not committed while transaction remains open
     A->>B: COMMIT
-    B->>S: Log/data theo giao thức và cấu hình DB
-    S-->>B: Xác nhận theo hợp đồng lưu trữ
-    B-->>A: Kết quả commit
-    A-->>C: Trả kết quả API
+    B->>S: Log/data per DB protocol and config
+    S-->>B: Acknowledge per storage contract
+    B-->>A: Commit outcome
+    A-->>C: Return API response
 ```
 
-Sơ đồ là **mô hình khái niệm**: thứ tự và việc chờ đồng bộ tới thiết bị tùy engine/cấu hình. Một số chế độ commit bất đồng bộ có thể phản hồi khi nhật ký chưa được ép xuống nơi lưu bền vững.
+This diagram is a **conceptual model**: exact ordering and sync waits depend on engine and configuration. Asynchronous commit modes can reply before logs reach durable storage.
 
-- Gọi `entityManager.persist(entity)` hoặc `repository.save(entity)` có thể mới đăng ký thay đổi trong persistence context.
-- `flush()` đưa những thay đổi đang chờ thành câu lệnh SQL, nhưng **không phải commit**. Transaction vẫn có thể rollback.
-- `executeUpdate()` có thể chạy bên trong transaction chưa commit. Với JDBC `autoCommit=true`, quy tắc commit khác với khi tắt auto-commit.
-- `Connection.commit()` trả về thành công có ý nghĩa theo cam kết của DB và chế độ đồng bộ được cấu hình. Nó không thay thế backup, nhân bản giữa vùng hay phòng chống xóa nhầm.
-- HTTP `200`/`201` chỉ nói ứng dụng đã trả phản hồi; **thời điểm** trả phản hồi phải do ứng dụng thiết kế đúng với hợp đồng ghi.
-- Nếu mạng đứt đúng lúc commit, Java nhận `SQLException` nhưng transaction có thể đã commit hoặc chưa. Kết quả **chưa xác định** không đồng nghĩa rollback.
+- Calling `entityManager.persist(entity)` or `repository.save(entity)` may only register changes in the persistence context.
+- `flush()` translates pending changes into SQL statements, **not a commit**. The transaction can still roll back.
+- `executeUpdate()` may run inside an uncommitted transaction. JDBC `autoCommit=true` commits per statement, unlike explicit transaction boundaries.
+- `Connection.commit()` returning success carries the guarantees of the configured DB and sync mode. It does not replace backups, cross-region replication, or protection against accidental deletes.
+- HTTP `200`/`201` merely says the app sent a response; the application must align response timing with the write contract.
+- If the network drops during commit, Java gets a `SQLException` even though the DB may or may not have committed. An **unknown** result does not mean rollback.
 
-### WAL và thao tác flush bảo vệ trước những lỗi nào?
+### Which Failures Do WAL and Flush Protect Against?
 
-Nhiều hệ quản trị quan hệ sử dụng **write-ahead log (WAL)** hoặc cơ chế nhật ký tương đương. Thông tin cần khôi phục có thể được ghi vào log trước khi các trang dữ liệu chính được ghi ra thiết bị. Khi khởi động lại, DB dùng log để xử lý giao dịch đã commit và chưa commit theo cơ chế của engine.
+Most relational DBMSs use a **write-ahead log (WAL)** or equivalent journal. Recovery records are written to the log before main data pages are written to disk. On restart, the DB uses the log to redo committed transactions and undo uncommitted ones per engine rules.
 
-Điểm quan trọng là **bảo đảm ghi log xuống lưu trữ bền vững**. Nếu cấu hình cho phép trả xác nhận trước khi log được đồng bộ, mất điện có thể làm mất một số transaction đã được xác nhận. Kể cả khi đã đồng bộ, hệ điều hành, bộ điều khiển đĩa và thiết bị lưu trữ phải tuân theo cam kết flush/barrier tương ứng. Không suy ra “có WAL” là “không bao giờ mất dữ liệu”.
+The crucial point is **ensuring logs reach durable storage**. If configuration acknowledges commits before log sync completes, a power failure can lose acknowledged transactions. Even after syncing, the OS, disk controller, and storage hardware must honor flush/barrier semantics. Never deduce from "uses WAL" that "data can never be lost".
 
-Ghi file trực tiếp cũng có vấn đề tương tự. `Files.writeString(...)` báo xong không mặc nhiên chứng minh dữ liệu và metadata đã an toàn trước mất điện; khi cần độ bền cụ thể phải xem `FileChannel.force(...)`, rename/metadata, filesystem và thiết bị. File nằm trong volume tạm của container có thể biến mất khi container bị thay thế dù lệnh ghi trước đó thành công.
+Direct file writes face similar traps. `Files.writeString(...)` returning does not prove file contents and metadata are power-fail safe; specific durability needs require evaluating `FileChannel.force(...)`, atomic rename/metadata durability, filesystem behavior, and hardware. Files in ephemeral container volumes vanish when a container is replaced even after successful writes.
 
-## 4. RPO và RTO: hai chỉ tiêu bắt buộc định nghĩa rõ
+## 4. RPO and RTO: Two Metrics That Must Be Defined Precisely
 
-**RPO (Recovery Point Objective)** là **mức mất dữ liệu tối đa chấp nhận được**, đo như khoảng thời gian giữa lúc xảy ra sự cố và thời điểm dữ liệu mới nhất có thể phục hồi một cách hợp lệ. RPO trả lời: *nếu buộc phải phục hồi, có thể phải làm lại bao nhiêu thay đổi?*
+**RPO (Recovery Point Objective)** is the **maximum acceptable data loss**, measured as the time span between when an incident occurs and the newest valid recoverable point in data. RPO answers: *if forced to recover, how much recent work might have to be redone?*
 
-**RTO (Recovery Time Objective)** là **thời gian gián đoạn dịch vụ tối đa chấp nhận được** trước khi hoàn thành khôi phục ở mức phục vụ đã định. RTO trả lời: *mất bao lâu để dịch vụ sử dụng lại được?*
+**RTO (Recovery Time Objective)** is the **maximum acceptable service interruption** until recovery completes at the agreed service level. RTO answers: *how long until the service is usable again?*
 
-| Chỉ tiêu | Viết đúng thành yêu cầu | Điều cần tránh |
+| Metric | Well-formed requirement | What to avoid |
 | --- | --- | --- |
-| **RPO** | “Với sự cố mất một vùng khả dụng, mất tối đa 5 phút thay đổi đã được chấp nhận.” | “Đã bật replica nên RPO = 0.” |
-| **RTO** | “Với sự cố mất DB chính, có thể phục vụ thao tác tạo/tra cứu đơn trong tối đa 30 phút từ thời điểm sự cố bắt đầu.” | “Có backup nên RTO thấp.” |
-| **Khả năng phục hồi lỗi logic** | “Có thể chọn mốc dữ liệu sạch trước một thao tác xóa nhầm được phát hiện trong 7 ngày.” | “Backup ngày hôm qua là đủ cho mọi lỗi xóa.” |
-| **Tính toàn vẹn** | “Sau phục hồi, không có đơn thiếu dòng hàng; sổ cái và số dư được đối soát.” | “DB mở kết nối được thì coi như phục hồi thành công.” |
+| **RPO** | "On single availability-zone loss, lose at most 5 minutes of acknowledged changes." | "Replication is enabled so RPO = 0." |
+| **RTO** | "On primary DB loss, restore order creation and lookup within 30 minutes from incident start." | "We have backups so RTO is low." |
+| **Logical error recovery** | "Recover to a clean point prior to an accidental delete discovered within 7 days." | "Yesterday's backup covers any delete mistake." |
+| **Integrity** | "After restore, zero orders lack line items; ledgers and balances reconcile." | "If DB accepts connections, restore succeeded." |
 
-Nếu tổ chức đo RTO kể từ **lúc phát hiện** thay vì **lúc sự cố bắt đầu**, cần ghi rõ định nghĩa và theo dõi thêm thời gian phát hiện. Hai nhóm dùng cách đo khác nhau sẽ báo cáo kết quả không so sánh được.
+If your organization measures RTO from **detection** rather than **incident start**, document the definition explicitly and also track detection lag. Teams using differing start times cannot compare metrics meaningfully.
 
-### Tính thử trên một kịch bản
+### Scenario Calculation
 
-Giả sử sự cố xảy ra lúc **14:00**. Nhóm vận hành khôi phục được dữ liệu đã commit tới **13:54** và đưa dịch vụ trở lại hoạt động đã xác minh lúc **14:23**.
+Suppose an incident happens at **14:00**. Operations recovers committed data up to **13:54** and restores verified service at **14:23**.
 
-- **Mất dữ liệu quan sát được theo mốc phục hồi:** 6 phút.
-- **Thời gian khôi phục quan sát được:** 23 phút nếu đo từ 14:00.
-- Với mục tiêu **RPO ≤ 5 phút, RTO ≤ 30 phút**, lần diễn tập **không đạt RPO** dù **đạt RTO**.
+- **Observed data loss from recovery point:** 6 minutes.
+- **Observed recovery time:** 23 minutes when measured from 14:00.
+- Against targets **RPO ≤ 5 minutes, RTO ≤ 30 minutes**, the drill **missed RPO** even though it **met RTO**.
 
-Ví dụ chỉ mô tả sự cố có thể xác định một mốc thời gian phục hồi. Nếu chỉ có một phần bản ghi bị thiếu hoặc dữ liệu giữa nhiều hệ thống lệch nhau, cần đánh giá **thực thể và transaction nào** được khôi phục, không chỉ lấy timestamp của tệp backup.
+This assumes an incident with a single clean recovery point. If partial records are missing or multiple stores diverge, inspect **which entities and transactions** recovered rather than trusting a backup file's timestamp alone.
 
-RPO/RTO là **mục tiêu**, chưa phải chỉ tiêu thực tế đạt được. Không thể suy ra RPO từ lịch backup đơn lẻ nếu backup thất bại, không nhất quán hoặc không có chuỗi log để khôi phục. Cũng không thể suy ra RTO nếu chưa tính đến tìm nguyên nhân, cấp hạ tầng, giải mã backup, replay log, đối chiếu và chuyển lưu lượng.
+RPO and RTO are **objectives**, not guaranteed achievements. You cannot infer RPO solely from backup schedules if backups fail, lack consistency, or lack continuous log chains. Nor can you infer RTO without measuring root-cause triage, infrastructure provisioning, backup download/decryption, log replay, integrity checks, and traffic cutover.
 
-### Phân loại dữ liệu theo hậu quả kinh doanh
+### Classifying Data by Business Impact
 
-Ví dụ trong một hệ thống bán hàng:
+Example in a retail system:
 
-| Loại dữ liệu | Hậu quả khi mất | Điểm cần làm rõ trước khi chọn mục tiêu |
+| Data type | Impact if lost | Clarifications needed before setting targets |
 | --- | --- | --- |
-| Đơn hàng đã xác nhận | Có thể mất giao dịch và gây tranh chấp | Mức mất đơn chấp nhận, cách đối soát thanh toán và hỗ trợ khách hàng |
-| Số dư, sổ cái thanh toán | Có thể sai nghĩa vụ tài chính | Điều kiện nhất quán kế toán, cách khôi phục và đối chiếu với bên ngoài |
-| Giỏ hàng chưa thanh toán | Có thể gây bất tiện nhưng có thể tái tạo | Thời lượng mất dữ liệu chấp nhận, kỳ vọng của người dùng |
-| Cache gợi ý sản phẩm | Thường có thể xây dựng lại | Thời gian rebuild và độ trễ trải nghiệm |
-| Ảnh/chứng từ do khách tải lên | Có thể không tạo lại được | Độ bền của object, versioning, liên kết metadata và backup |
-| Log vận hành và audit | Có thể cần cho điều tra hoặc tuân thủ | Retention, tính chống sửa, chính sách bảo mật và khôi phục |
+| Confirmed orders | Lost transactions and disputes | Acceptable order loss, payment reconciliation, customer support |
+| Balances, payment ledgers | Accounting discrepancies | Financial consistency rules, recovery and external reconciliation |
+| Unpaid shopping carts | User inconvenience, reconstructible | Tolerable loss window, user expectations |
+| Product recommendation cache | Usually rebuildable | Rebuild duration and UX impact |
+| Customer-uploaded receipts/images | May be irrecoverable | Object durability, versioning, metadata links, backups |
+| Operational and audit logs | Needed for investigations or compliance | Retention, immutability, security, and recovery policy |
 
-Không tự gán các mục tiêu số cho từng nhóm: **chủ sở hữu nghiệp vụ** phải phê duyệt hậu quả chấp nhận, **đội kỹ thuật** chứng minh phương án có thể đáp ứng.
+Never invent numerical targets in isolation: **business owners** approve acceptable impact, while **engineering teams** prove what the design can achieve.
 
-## 5. Các lớp bảo vệ: mỗi lớp giải quyết một nhóm lỗi
+## 5. Layers of Protection: Each Layer Solves One Class of Failure
 
-| Cơ chế | Bảo vệ tốt nhất cho | Không thay thế được |
+| Mechanism | Protects best against | Does not replace |
 | --- | --- | --- |
-| **Transaction và cơ chế commit bền vững** | Crash tiến trình/DB và đảm bảo nguyên tử theo engine | Hỏng cả vùng, xóa nhầm, thảm họa logic |
-| **RAID hoặc redundancy cấp storage** | Một số lỗi phần cứng/thiết bị trong cùng hệ lưu trữ | Backup lịch sử, phân tán vùng lỗi và khôi phục xóa nhầm |
-| **Sao chép bất đồng bộ** | Duy trì bản sao khác và có thể phục vụ failover | Bảo đảm không mất transaction mới nhất khi chuyển primary |
-| **Sao chép đồng bộ / quorum thích hợp** | Nâng bảo đảm dữ liệu đã xác nhận trước mất nút theo cấu hình | Bảo vệ khỏi lỗi logic lan truyền hoặc mọi sự cố liên vùng |
-| **Snapshot/backup theo lịch** | Lấy lại trạng thái tại những thời điểm có lưu bản sao | Khôi phục tới từng phút giữa hai mốc nếu không có log |
-| **Backup kết hợp nhật ký liên tục (PITR)** | Khôi phục tới một mốc hợp lệ giữa các bản backup | Tự động khôi phục nhanh; log hỏng hoặc thiếu vẫn là rủi ro |
-| **Backup ở miền lỗi riêng, có bảo vệ sửa/xóa** | Mất vùng hoặc kẻ tấn công phá dữ liệu trực tuyến | Chứng minh backup hợp lệ mà không cần restore test |
-| **Đối soát và diễn tập khôi phục** | Phát hiện lệch, kiểm tra chất lượng phương án | Không tự tạo ra dữ liệu đã mất nếu thiếu nguồn phục hồi |
+| **Transactions and durable commit** | Process/DB crashes and engine-level atomicity | Zone loss, accidental deletes, logical corruption |
+| **RAID or storage-level redundancy** | Certain disk/hardware failures within one storage system | Historical backups, failure-domain isolation, delete recovery |
+| **Asynchronous replication** | Keeping another copy for reads/failover | Guaranteeing zero loss of recent commits on primary failure |
+| **Synchronous / quorum replication** | Strengthening commit survival across node loss per config | Protection against propagated logical mistakes or all cross-region events |
+| **Scheduled snapshots/backups** | Returning to recorded copy timestamps | Minute-level recovery between backups without logs |
+| **Backups + continuous logs (PITR)** | Recovering to a valid point between base backups | Fast automatic recovery; missing/corrupt logs remain risks |
+| **Isolated, immutable backups** | Zone loss or attackers destroying live data | Proving backups restore cleanly without drills |
+| **Reconciliation and recovery drills** | Catching drift and validating recovery plans | Creating lost data when recovery sources are absent |
 
-### Replica khác backup
+### Replicas Differ from Backups
 
-Replica thường tiếp tục áp dụng các thay đổi từ nguồn, kể cả cập nhật nhầm, `DROP TABLE` hoặc xóa dữ liệu nếu cơ chế sao chép chuyển những lệnh đó. Do đó **replica giúp phục hồi khả dụng hoặc giảm rủi ro mất máy**, nhưng không mặc nhiên tạo ra bản lịch sử có thể quay lại trước sai sót.
+Replicas apply changes from the source, including mistaken updates, `DROP TABLE`, or accidental deletes whenever replication ships those changes. Hence **replicas improve availability or survive host failures**, yet do not inherently provide historical rollback before mistakes.
 
-Với replication bất đồng bộ, primary có thể xác nhận commit trước khi replica nhận thay đổi. Failover sang replica chậm có thể mất dữ liệu đã được xác nhận trên primary. Với replication đồng bộ/quorum, khả năng chịu lỗi phụ thuộc số nút, cách tính majority, chính sách xác nhận ghi, mạng và quy tắc chọn leader; đánh đổi có thể là tăng latency hoặc không chấp nhận ghi khi không đủ nút.
+Under asynchronous replication, the primary may confirm commits before replicas receive them. Failing over to a lagging replica loses recent acknowledged primary commits. Under synchronous/quorum replication, fault tolerance depends on node count, quorum math, write acknowledgment rules, networking, and leader election; trade-offs include higher write latency or unavailable writes if quorum is lost.
 
-Với failover, còn phải ngăn **split-brain**: hai nút cùng tự nhận là primary và chấp nhận ghi khác nhau. Cơ chế leader election, fencing, epoch/term và hướng dẫn vận hành phải phù hợp với loại lưu trữ và yêu cầu bảo đảm.
+Failover must also prevent **split-brain**: two nodes simultaneously acting as primary and accepting conflicting writes. Leader election, fencing, epochs/terms, and runbooks must match the store and consistency guarantees.
 
-### Backup khác snapshot đang gắn với máy chính
+### Backups Differ from Snapshots Attached to the Primary Host
 
-Một snapshot cấp volume có thể rất hữu ích, nhưng nếu snapshot và dữ liệu gốc cùng tài khoản, cùng vùng lỗi hoặc cùng quyền xóa, chúng có thể cùng mất. Snapshot cũng phải đạt mức **nhất quán** phù hợp: chụp từng file của database đang ghi mà không theo giao thức backup của engine có thể tạo một bản không phục hồi hợp lệ.
+Volume snapshots are valuable, yet if snapshots share the same account, failure zone, or delete permissions as live data, both can be lost together. Snapshots must also be **consistent**: copying files of an actively writing database outside engine backup protocols can yield an unrecoverable image.
 
-Backup có giá trị khi có thể **khôi phục thực sự**, đầy đủ các thành phần cần thiết: dữ liệu, log liên quan, cấu hình, metadata, mã hóa/khóa, phiên bản phần mềm tương thích và hướng dẫn thao tác.
+A backup has value only when it can **actually be restored** with every required artifact: data, logs, config, metadata, encryption keys, compatible engine versions, and procedures.
 
-## 6. Yêu cầu thiết kế backup và point-in-time recovery
+## 6. Designing Backup and Point-in-Time Recovery Requirements
 
-Một chiến lược backup nên trả lời đầy đủ:
+A backup strategy should explicitly answer:
 
-1. **Phạm vi:** bảng, database, schema, object, index, tệp đính kèm, cấu hình và metadata nào được bảo vệ? Dữ liệu dẫn xuất nào có thể rebuild?
-2. **Đơn vị nhất quán:** phục hồi cả một database, một nhóm bảng, một ứng dụng hay nhiều dịch vụ? Các khóa ngoại và quy tắc liên hệ có còn đúng không?
-3. **Cách tạo backup:** bản đầy đủ (full), tăng dần (incremental), chênh lệch (differential), snapshot nhất quán và nhật ký giao dịch phù hợp.
-4. **Tần suất và thời hạn giữ:** đáp ứng RPO và khả năng quay lại trước lỗi được phát hiện chậm; lưu ý backup thất bại và thời gian trễ.
-5. **Miền lỗi và quyền:** nơi lưu riêng, tài khoản/role độc lập thích hợp, mã hóa khi truyền/lưu, quyền giải mã khi có thảm họa, bảo vệ chống sửa/xóa.
-6. **Kiểm tra:** xác nhận tạo backup thành công, kiểm tra checksum/chain, restore vào môi trường khác, xác minh dữ liệu nghiệp vụ và thời gian hoàn tất.
-7. **Vòng đời xóa:** chính sách retention, xóa dữ liệu cá nhân và bảo đảm bản sao phục hồi không vô tình đưa dữ liệu đã bị thu hồi trở lại sử dụng.
+1. **Scope:** which tables, databases, schemas, objects, indexes, attachments, configs, and metadata are protected? Which derived views can be rebuilt?
+2. **Unit of consistency:** restore one DB, a table group, an app, or multiple services? Do foreign keys and cross-table invariants hold?
+3. **Backup method:** full, incremental, differential, consistent snapshots, and matching transaction logs.
+4. **Frequency and retention:** meets RPO and covers delayed discovery of logical errors; accounts for failed backups and transfer lag.
+5. **Failure domain and permissions:** isolated storage location, independent IAM/roles, encryption in transit/at rest, disaster decryption access, and immutability/WORM protection.
+6. **Verification:** confirm backup completion, validate checksums/chains, restore into an isolated environment, verify business data, and time the whole process.
+7. **Deletion lifecycle:** retention expiry, personal data erasure requests, and ensuring restored backups do not silently resurrect revoked data.
 
-**PITR (point-in-time recovery)** là khôi phục dữ liệu về một thời điểm hoặc vị trí log được hỗ trợ: thường bắt đầu từ một backup đủ hợp lệ, rồi áp dụng các log thích hợp đến mốc mong muốn. PITR **không** phải khả năng mặc định của mọi database hoặc mọi bộ backup. Cần bảo đảm đầy đủ chuỗi log, thứ tự, retention, key giải mã và tính tương thích của backup base.
+**PITR (point-in-time recovery)** restores data to a supported timestamp or log position, typically starting from a valid base backup and replaying archived logs to the target point. PITR is **not** automatic on every database or backup setup. Ensure continuous log chains, ordering, retention, decryption keys, and base-backup compatibility.
 
-Ví dụ: một nhân viên vô tình xóa đơn lúc **16:20**, phát hiện lúc **17:05**. Khôi phục về **16:19** có thể lấy lại đơn trước lúc xóa, nhưng cũng loại bỏ những đơn hợp lệ tạo sau 16:19 nếu thay thế thẳng database hiện tại bằng bản cũ. Thường cần **restore ra môi trường cách ly**, lấy phần dữ liệu cần phục hồi và áp dụng trở lại có kiểm soát, kèm đối soát những thay đổi xảy ra giữa hai thời điểm.
+Example: an operator accidentally deletes orders at **16:20**, discovered at **17:05**. Restoring to **16:19** retrieves deleted orders yet discards valid orders placed after 16:19 if replacing the live DB wholesale. Usually you **restore to an isolated environment**, extract the missing records, and merge them back carefully while reconciling changes in between.
 
-### Kiểm tra tính toàn vẹn của backup
+### Verifying Backup Integrity
 
-Một tệp backup tồn tại, có dung lượng lớn hoặc có checksum hợp lệ chưa chứng minh rằng ứng dụng sau restore sẽ hoạt động đúng. Kiểm tra cần có nhiều tầng:
+A backup file existing, looking large, or passing a checksum does not prove the restored application works. Verification requires multiple layers:
 
-- **Khả năng đọc/giải mã:** công cụ restore và khóa hoạt động; chuỗi backup/log không bị thiếu.
-- **Tính nhất quán lưu trữ:** database khởi động được, không báo lỗi phục hồi ở mức engine.
-- **Tính đúng nghiệp vụ:** tổng số giao dịch, đối chiếu số dư, khóa ngoại, bản ghi chủ chốt và dữ liệu tham chiếu hợp lệ.
-- **Tính đầy đủ xuyên hệ thống:** đơn hàng, thanh toán, object đính kèm, event/outbox và read model được xử lý nhất quán với mốc khôi phục.
-- **Khả năng phục vụ:** kết nối, quyền truy cập, migrations, queue consumer, read/write path và kiểm tra chức năng quan trọng hoạt động.
+- **Readability/decryption:** restore tools and keys work; backup/log chains are unbroken.
+- **Storage consistency:** database starts cleanly with no engine recovery errors.
+- **Business correctness:** transaction totals, balance checks, foreign keys, key records, and reference data validate.
+- **Cross-system completeness:** orders, payments, uploaded objects, events/outbox, and read models align with the recovery point.
+- **Serviceability:** connectivity, permissions, migrations, queue consumers, read/write paths, and critical functional checks pass.
 
-Nếu backup bị lỗi âm thầm trong nhiều tuần, giữ đúng một bản gần nhất có thể không đủ; cần một chính sách giữ nhiều mốc và cơ chế phát hiện sớm sai lệch.
+If backups silently corrupt for weeks, keeping only the latest backup is fatal; maintain multi-point retention and early corruption detection.
 
-## 7. Thiết kế khôi phục như một quy trình đầu cuối
+## 7. Designing Recovery as an End-to-End Process
 
-Khi thảm họa xảy ra, restore data chỉ là một bước. Một kế hoạch khôi phục thực tế cần bao gồm:
+In a disaster, restoring data is only one step. A realistic recovery plan covers:
 
 ```mermaid
 flowchart TD
-    A["Phát hiện sự cố và phạm vi ảnh hưởng"] --> B["Chặn ghi nguy hiểm / cô lập nguyên nhân"]
-    B --> C{"Có thể failover an toàn?"}
-    C -->|Có| D["Chọn nút hợp lệ, fencing, chuyển lưu lượng"]
-    C -->|Không| E["Chọn mốc sạch và nguồn backup/log"]
-    E --> F["Khởi tạo hạ tầng, restore, replay log"]
-    D --> G["Kiểm tra dữ liệu và quyền ghi"]
+    A["Detect incident and blast radius"] --> B["Stop harmful writes / isolate cause"]
+    B --> C{"Can we fail over safely?"}
+    C -->|Yes| D["Pick valid node, fence old primary, shift traffic"]
+    C -->|No| E["Select clean point and backup/log source"]
+    E --> F["Provision infra, restore, replay logs"]
+    D --> G["Verify data and write access"]
     F --> G
-    G --> H["Đối soát hệ thống phụ thuộc và tác vụ ngoài"]
-    H --> I["Mở lưu lượng có kiểm soát"]
-    I --> J["Theo dõi, ghi nhận RPO/RTO thực tế"]
+    G --> H["Reconcile dependencies and external effects"]
+    H --> I["Reopen traffic in controlled steps"]
+    I --> J["Monitor, record actual RPO/RTO"]
 ```
 
-Các bước phải có **owner, quyền thực hiện và điều kiện dừng**. Chẳng hạn, nếu chưa biết primary cũ đã bị fencing, mở một primary mới có thể tạo hai nguồn ghi. Nếu backup nghi nhiễm dữ liệu sai, khôi phục nhanh không thể thay thế xác định mốc sạch.
+Every step needs an **owner, execution permissions, and abort criteria**. For instance, opening a new primary before verifying the old primary is fenced risks split-brain writes. If backups may contain corrupted data, fast restore does not replace finding a clean point.
 
-Thời gian khôi phục thực tế gồm nhiều thành phần: phát hiện, ra quyết định, cấp máy và mạng, tải/giải mã backup, replay log, xác minh toàn vẹn, phục hồi phụ thuộc, chuyển DNS/traffic và xác nhận hệ thống phục vụ được. Tăng dung lượng DB hoặc số lượng dịch vụ có thể làm kế hoạch cũ không còn đạt RTO.
+Real recovery duration combines many segments: detection, decision, host/network provisioning, backup download/decryption, log replay, integrity checks, dependency recovery, DNS/traffic switch, and functional verification. Growing DB sizes or extra services can break an old RTO estimate.
 
-**Recovery runbook** nên ghi rõ:
+A **recovery runbook** should document:
 
-- Thế nào là sự cố kích hoạt phương án và ai được ra quyết định.
-- Vị trí backup, snapshot, log và khóa cần dùng; phương án nếu dịch vụ quản lý khóa cũng hỏng.
-- Hệ thống/tài nguyên phải phục hồi trước, thứ tự ứng dụng phụ thuộc và ranh giới transaction liên hệ.
-- Cách xác định bản sao có thẩm quyền, chọn recovery point, khóa quyền ghi của nguồn cũ.
-- Các lệnh/quy trình khôi phục đã diễn tập, điều kiện kiểm tra pass/fail và kế hoạch quay lui.
-- Cách thông báo cho các bên vận hành, sản phẩm và khách hàng theo mức ảnh hưởng thực tế.
-- Cách đo RPO/RTO, lưu bằng chứng và xử lý nguyên nhân gốc sau khi dịch vụ ổn định.
+- Incident triggers and who holds decision authority.
+- Locations of backups, snapshots, logs, and keys; contingency if the KMS itself is unavailable.
+- Restore order across systems, dependent apps, and related transaction boundaries.
+- How to identify the authoritative copy, pick the recovery point, and fence old writers.
+- Rehearsed restore commands/procedures, pass/fail verification checks, and rollback steps.
+- Communication protocols for ops, product, and customers based on real impact.
+- How to measure RPO/RTO, preserve evidence, and run post-incident root-cause remediation.
 
-Runbook cũng cần được lưu hoặc có bản truy cập ở một vị trí **không phụ thuộc hoàn toàn** vào hệ thống đang cần phục hồi.
+Store or mirror the runbook somewhere **not completely dependent** on the system being recovered.
 
-## 8. Nhiều kho dữ liệu và tác dụng phụ ngoài DB
+## 8. Multiple Data Stores and External Side Effects
 
-Ứng dụng thương mại có thể lưu:
+A commercial application may store:
 
-- Đơn hàng và tồn kho trong database giao dịch.
-- Thanh toán ở một dịch vụ khác hoặc cổng thanh toán ngoài.
-- Ảnh hóa đơn trong object storage.
-- Sự kiện trong broker và chỉ mục sản phẩm trong search engine.
+- Orders and inventory in a transactional database.
+- Payments in a separate service or external payment gateway.
+- Invoice images in object storage.
+- Events in a broker and product indexes in a search engine.
 
-Khôi phục mỗi nơi về một mốc khác nhau có thể tạo trạng thái mâu thuẫn. Ví dụ, DB đơn hàng được phục hồi về 10:00 nhưng cổng thanh toán đã trừ tiền lúc 10:05. **Không được tự gửi lại lệnh trừ tiền chỉ vì DB không còn bản ghi**.
+Restoring different stores to different timestamps creates contradictions. For instance, the orders DB rolls back to 10:00 while the payment gateway captured funds at 10:05. **Never automatically re-charge a customer merely because the restored DB lacks the record**.
 
-Với luồng này cần thiết kế:
+For multi-store flows, design:
 
-1. **Nguồn có thẩm quyền** cho từng thực thể/thuộc tính và cách đối soát với hệ thống ngoài.
-2. **Khóa idempotency** và định danh nghiệp vụ ổn định để không tạo đơn, trừ tiền hoặc gửi thông báo hai lần sau retry/replay.
-3. **Outbox/inbox, checkpoint và event log** nếu có pipeline bất đồng bộ; xác định cách tái phát sự kiện và tránh side effect lặp.
-4. **Mốc nhất quán giữa nhiều kho** nếu cần phục hồi một hoạt động có nhiều phần; hoặc quy trình bù trừ khi không thể đạt atomicity xuyên hệ thống.
-5. **Chính sách phục hồi dữ liệu dẫn xuất:** cache và search index thường có thể dựng lại từ nguồn, nhưng cần ước lượng thời gian và tránh chiếm hết tài nguyên của hệ thống đang phục hồi.
+1. **Authoritative sources** per entity/attribute and reconciliation procedures against external partners.
+2. **Idempotency keys** and stable business IDs so retries/replays never double-create orders, double-charge, or resend notifications.
+3. **Outbox/inbox, checkpoints, and event logs** for async pipelines; define replay rules and duplicate suppression.
+4. **Cross-store consistency points** when multi-part activities must restore together, or compensating workflows when cross-system atomicity is impossible.
+5. **Derived data recovery policies:** caches and search indexes can usually rebuild from source, yet estimate rebuild time and avoid overwhelming the recovering source DB.
 
-Một backup DB không chứa object hóa đơn và khóa truy cập object thì không đáp ứng yêu cầu khôi phục hóa đơn. Một replica đã đồng bộ đầy đủ cũng không sửa được lỗi xóa nhầm đồng thời ở tất cả các bản sao.
+A DB backup lacking invoice objects and access keys does not satisfy invoice recovery. A fully synced replica does not undo an accidental delete applied across all copies.
 
-## 9. Ví dụ Java: mô hình hóa và đánh giá mục tiêu khôi phục
+## 9. Java Example: Modeling and Evaluating Recovery Objectives
 
-Yêu cầu RPO/RTO nên là dữ liệu kiểm chứng được trong công cụ vận hành và báo cáo diễn tập. Đoạn Java sau minh họa cách **đánh giá một lần diễn tập** theo định nghĩa: bắt đầu đo RTO từ thời điểm sự cố, mốc dữ liệu phục hồi là thời điểm commit mới nhất đã xác nhận có thể sử dụng được.
+RPO/RTO targets should be verifiable data inside ops tooling and drill reports. The Java snippet below illustrates **evaluating a recovery drill** under explicit definitions: RTO runs from incident start, and recovery point reflects the newest verified usable commit timestamp.
 
 ```java
 import java.time.Duration;
@@ -299,84 +299,84 @@ class RecoveryExample {
 
         System.out.println(result.observedRpo()); // PT6M
         System.out.println(result.observedRto()); // PT23M
-        System.out.println(result.meets(target));  // false: RPO vượt mục tiêu
+        System.out.println(result.meets(target));  // false: RPO exceeded target
     }
 }
 ```
 
-Đây chỉ là **phép đánh giá bằng chứng đã thu thập**, không phải code tạo backup, cũng không chứng minh database hiện tại đạt mục tiêu. Trong thực tế cần có cách tin cậy để xác định `latestRecoveredCommitAt` từ transaction/record đã xác minh; kết quả đạt về thời gian nhưng sai dữ liệu vẫn phải bị coi là không đạt.
+This only **evaluates collected drill evidence**; it does not take backups or prove the live database meets targets. Real drills need reliable ways to verify `latestRecoveredCommitAt` from committed records; finishing within time limits with corrupted data must still fail.
 
-### Tác động tới ranh giới persistence Java
+### Impact on Java Persistence Boundaries
 
-Giả sử một API tạo đơn dùng JDBC trong transaction:
+Suppose an order-creation API runs a JDBC transaction:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
 
     try {
-        // INSERT đơn hàng và ghi request_key chống tạo trùng.
-        // Những thao tác cần nguyên tử phải nằm cùng transaction hỗ trợ.
+        // INSERT order and record request_key to prevent duplicates.
+        // Operations needing atomicity must share a supported transaction.
         connection.commit();
-        // Chỉ sau kết quả commit phù hợp mới trả xác nhận "đã ghi".
+        // Return "saved" confirmation only after commit succeeds appropriately.
     } catch (SQLException error) {
-        // Nếu lỗi xảy ra lúc commit, chưa thể khẳng định rollback.
-        // Cần phân loại lỗi, đối soát request_key rồi mới quyết định retry.
+        // If error occurs at commit, rollback cannot be assumed.
+        // Classify error and reconcile request_key before deciding to retry.
         throw error;
     }
 }
 ```
 
-Đây là **mã minh họa ý tưởng**, không phải transaction handler hoàn chỉnh: cần phân biệt lỗi trước/sau khi gọi `commit()`, rollback khi phù hợp, quản lý kết nối và xử lý kết quả commit chưa rõ. Dù xử lý chuẩn, đoạn Java cũng không thể tự bảo đảm backup, failover hoặc RTO. Những bảo đảm đó thuộc hợp đồng giữa ứng dụng, database, lưu trữ và quy trình vận hành.
+This is a **conceptual illustration**, not a complete transaction handler: handle pre- vs. post-`commit()` errors, rollbacks where appropriate, connection cleanup, and ambiguous commit outcomes. Even flawless Java code cannot guarantee backups, failovers, or RTO by itself; those depend on the combined contract of application, database, storage, and operations.
 
-Một thiết kế tốt phân chia trách nhiệm:
+Clear ownership splits responsibilities cleanly:
 
-| Chủ thể | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Business owner** | Phê duyệt hậu quả mất dữ liệu và thời gian gián đoạn có thể chấp nhận |
-| **Application team** | Xác định ranh giới commit, bất biến, idempotency, cách phục hồi tác dụng phụ và kiểm tra nghiệp vụ |
-| **DB/platform team** | Cấu hình durability, replication, backup/PITR, phân vùng lỗi và khả năng phục hồi hạ tầng |
-| **Security team** | Quyền truy cập, khóa mã hóa, bảo vệ backup, audit, retention |
-| **SRE/operations** | Theo dõi backup và log, diễn tập failover/restore, duy trì runbook và số liệu RPO/RTO |
+| **Business owner** | Approves acceptable data loss and downtime impact |
+| **Application team** | Defines commit boundaries, invariants, idempotency, external recovery, and business verification |
+| **DB/platform team** | Configures durability, replication, backup/PITR, fault isolation, and infrastructure recovery |
+| **Security team** | Access controls, encryption keys, backup protection, audits, retention |
+| **SRE/operations** | Monitors backups and logs, runs failover/restore drills, maintains runbooks and RPO/RTO metrics |
 
-Đây là ví dụ phân vai; một nhóm nhỏ có thể kiêm nhiều vai nhưng không được bỏ sót trách nhiệm.
+Smaller teams may combine roles, yet none of these responsibilities should be left unowned.
 
-## 10. Kiểm chứng thay vì chỉ kiểm tra “backup thành công”
+## 10. Verify Recovery Instead of Only Checking "Backup Succeeded"
 
-Một phép thử có ích phải nêu rõ **sự cố tạo ra**, **bằng chứng trước sự cố**, **điểm quan sát sau sự cố** và **điều kiện đạt**.
+A useful verification test states **injected fault**, **pre-fault evidence**, **post-fault observations**, and **pass criteria**.
 
-| Phép thử | Thực hiện trong môi trường an toàn | Điều kiện cần xác minh |
+| Test | Execute in a safe environment | Conditions to verify |
 | --- | --- | --- |
-| **Crash sau commit** | Ghi bản ghi có ID, commit, dừng DB/JVM đột ngột theo kịch bản | Bản ghi đã được xác nhận vẫn đọc lại được theo cam kết của hệ thống |
-| **Rollback** | Thực hiện một số ghi rồi rollback hoặc gây lỗi có kiểm soát | Không có trạng thái giao dịch dở dang gây vi phạm bất biến |
-| **Mất một nút** | Cô lập/khóa một node trong cluster thử nghiệm | Chọn primary hợp lệ, không có split-brain, đo mất dữ liệu và thời gian khôi phục |
-| **Backup restore** | Khôi phục backup sang hạ tầng độc lập | Restore thành công, kiểm tra dữ liệu nghiệp vụ và thời gian thực tế |
-| **Khôi phục trước xóa nhầm** | Tạo dữ liệu, xóa có chủ ý, chọn mốc trước khi xóa | Khôi phục được bản cần lấy mà không ghi đè thay đổi hợp lệ mới hơn |
-| **Đứt chuỗi log/backup** | Cố tình đưa một bản backup/log không đầy đủ vào thử nghiệm | Hệ thống báo lỗi rõ, không tuyên bố có thể đạt RPO nếu nguồn khôi phục thiếu |
-| **Mất khóa/thiếu quyền** | Chạy restore bằng role khôi phục đã định nghĩa | Đọc/giải mã được khi có thẩm quyền; người khác không vượt quyền |
-| **Hệ thống phụ thuộc** | Tái khởi động consumer, cache, search, gọi đối soát | Không phát sinh giao dịch trùng, bản chiếu được rebuild theo nguồn |
-| **Tăng trưởng dữ liệu** | Thử restore ở quy mô gần sản xuất | RTO còn đạt khi dung lượng và số log tăng |
+| **Post-commit crash** | Write record with ID, commit, abruptly stop DB/JVM | Confirmed record remains readable per system contract |
+| **Rollback** | Perform writes then roll back or inject controlled failure | No partial transaction state violates invariants |
+| **Single node loss** | Isolate/stop one node in a test cluster | Valid primary elected, no split-brain, measure data loss and recovery time |
+| **Backup restore** | Restore backup onto independent infrastructure | Restore succeeds; business data checks and duration measured |
+| **Recover before accidental delete** | Create data, delete intentionally, restore to point before delete | Needed records recovered without overwriting newer valid changes |
+| **Broken log/backup chain** | Intentionally supply incomplete backup/log chain | System fails loudly rather than falsely claiming RPO compliance |
+| **Missing key/permissions** | Run restore using defined recovery role | Authorized role can decrypt/read; unauthorized roles blocked |
+| **Dependent systems** | Restart consumers, caches, search, run reconciliation | Zero duplicate side effects; projections rebuild consistently |
+| **Data growth** | Test restore at near-production data volume | RTO still met as dataset and logs grow |
 
-Không thử phá hỏng dữ liệu trên production để chứng minh thiết kế nếu không có quy trình điều phối và phạm vi được phê duyệt. Thực hiện failure injection trong môi trường cô lập hoặc cuộc diễn tập có kiểm soát.
+Never destroy production data to validate design without approved orchestration and blast-radius controls. Run fault injection in isolated environments or controlled drills.
 
-**Thế nào là kết quả PASS?** “Process khởi động lại” chưa đủ. Phải kiểm tra bản ghi đã commit, quan hệ và dữ liệu nghiệp vụ; đo **độ mất dữ liệu thực tế, thời gian hệ thống trở lại trạng thái chấp nhận và mức tin cậy của các bằng chứng**.
+**What counts as PASS?** "The process restarted" is insufficient. Verify committed records, relationships, and business invariants; measure **actual data loss, time until acceptable service resumes, and confidence of evidence**.
 
-### Quan sát và cảnh báo hằng ngày
+### Daily Monitoring and Alerting
 
-Các chỉ số nên có ít nhất:
+Track at least:
 
-- Thời điểm và kết quả bản backup gần nhất; tuổi của backup hợp lệ.
-- Tiến độ lưu trữ và lưu giữ WAL/binlog hoặc log tương đương; khoảng trống trong chuỗi log.
-- Replication lag, tình trạng quorum, lần failover và lỗi đồng bộ.
-- Tuổi và kích thước backlog backup/restore, dung lượng trống, tốc độ tăng dữ liệu.
-- Lần diễn tập restore thành công gần nhất, thời gian restore, số bài kiểm tra toàn vẹn đạt.
-- Cảnh báo khi không còn đủ nguồn phục hồi để đáp ứng mục tiêu RPO hoặc khi dự báo RTO không đạt.
+- Timestamp and status of latest backup; age of newest verified valid backup.
+- Archiving progress and retention of WAL/binlog or equivalents; gaps in log chains.
+- Replication lag, quorum status, failover events, and sync errors.
+- Backup/restore backlog age and size, free disk headroom, data growth rate.
+- Latest successful restore drill date, restore duration, integrity test pass rate.
+- Alerts whenever recovery sources fall short of RPO targets or projected restore time threatens RTO.
 
-Backup success là chỉ báo cần thiết nhưng không đủ. **Restore success và tính đúng sau restore** mới cung cấp chứng cứ mạnh hơn về recoverability.
+Backup success is a necessary signal, not sufficient. **Restore success and post-restore correctness** provide far stronger evidence of recoverability.
 
-## 11. Biến yêu cầu thành một hợp đồng có thể nghiệm thu
+## 11. Turning Requirements into an Acceptable Contract
 
-Ví dụ một **hợp đồng tham khảo**, các con số là giả định để thảo luận, không phải cấu hình mặc định:
+Example **reference contract** (numbers are illustrative for discussion, not defaults):
 
 ```yaml
 workload: order-service
@@ -410,36 +410,36 @@ evidence:
   - measured_recovery_duration
 ```
 
-Tài liệu này mới là đầu vào để thiết kế giải pháp. Để biến nó thành điều kiện nghiệm thu, nhóm phải cụ thể hóa:
+This document is an input to solution design. To make it an acceptance test, specify:
 
-1. **Phạm vi ghi được công nhận:** request được xem là thành công khi nào và tại lớp nào? Transaction nào phải tồn tại sau crash?
-2. **Dữ liệu được bảo vệ:** đơn hàng đã xác nhận, dòng đơn, khóa chống trùng và liên kết thanh toán có cùng mốc phục hồi không?
-3. **Sự cố và mục tiêu:** RPO/RTO đo từ thời điểm nào? Có áp dụng khi mất cả vùng hay chỉ một máy? Khôi phục sau xóa nhầm yêu cầu quay lại được bao xa?
-4. **Điều kiện nghiệm thu:** số lần thử, quy mô dữ liệu, kết quả kiểm tra toàn vẹn, mức lỗi và thời gian đạt được; ai phê duyệt?
-5. **Vận hành:** người trực, quy trình ra quyết định, backup retention, quyền truy cập, cảnh báo, lịch diễn tập và cập nhật khi hệ thống tăng trưởng.
+1. **Acknowledged write scope:** when and at which layer is a request deemed successful? Which transactions must survive crashes?
+2. **Protected dataset:** do confirmed orders, order lines, idempotency keys, and payment links recover to a consistent point?
+3. **Faults and targets:** when does RTO clock start? Does it apply to whole-zone or single-host loss? How far back must accidental-delete recovery reach?
+4. **Acceptance criteria:** trial count, dataset scale, integrity check outcomes, error budgets, target durations, and signoff owners?
+5. **Operations:** on-call ownership, escalation authority, backup retention, access controls, alerting, drill cadence, and review triggers as data grows.
 
-Ví dụ, nếu yêu cầu RPO tối đa 5 phút nhưng backup chỉ chạy mỗi giờ và không có log phục hồi liên tục, thiết kế chưa đủ cơ sở đạt mục tiêu. Nếu backup hợp lệ nhưng phải tải vài terabyte qua đường mạng chậm và phục hồi nhiều dịch vụ phụ thuộc, RTO 30 phút có thể không khả thi. Cần đo bằng diễn tập gần với điều kiện sự cố thật.
+For instance, requiring 5-minute max RPO while taking hourly backups without continuous transaction logs leaves a gap. Having valid backups that require downloading multiple terabytes over slow links and restoring many dependent services may miss a 30-minute RTO. Validate through drills matching real incident conditions.
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercises
 
-**Bài tập 1 — phân biệt bảo đảm.** Một database có ba replica, tất cả tự động nhận lệnh `DELETE` từ primary. Nhân viên xóa nhầm đơn lúc 10:00. Có thể dùng replica để lấy lại dữ liệu lúc 09:59 không?
+**Exercise 1 — Distinguish guarantees.** A database has three replicas that automatically apply every `DELETE` from primary. An operator accidentally deletes orders at 10:00. Can replicas restore data as of 09:59?
 
-*Gợi ý:* Không thể kết luận. Nếu replica đã áp dụng lệnh xóa, dữ liệu cũng biến mất ở bản sao. Cần mốc lịch sử phù hợp như PITR, backup hoặc cơ chế lưu phiên bản riêng; phải xác minh bằng diễn tập.
+*Hint:* You cannot assume so. Once replicas apply the delete, those rows vanish there too. You need a historical point such as PITR, backups, or dedicated versioning, verified via drills.
 
-**Bài tập 2 — tính RPO/RTO.** Sự cố xảy ra 08:00; bản dữ liệu mới nhất có thể phục hồi là 07:52; dịch vụ trở lại trạng thái được kiểm chứng lúc 08:19. Đánh giá mục tiêu RPO ≤ 5 phút và RTO ≤ 30 phút.
+**Exercise 2 — Compute RPO/RTO.** An incident happens at 08:00; newest recoverable data is 07:52; verified service resumes at 08:19. Evaluate against RPO ≤ 5 minutes and RTO ≤ 30 minutes.
 
-*Gợi ý:* Mất dữ liệu tính theo mốc khôi phục là 8 phút, thời gian khôi phục là 19 phút. RPO không đạt, RTO đạt nếu đo từ 08:00 và dữ liệu sau restore đúng.
+*Hint:* Data loss relative to recovery point is 8 minutes; recovery duration is 19 minutes. RPO fails; RTO passes if measured from 08:00 and post-restore data is valid.
 
-**Bài tập 3 — lỗi sau xác nhận commit.** Java đã gửi `COMMIT` nhưng kết nối bị cắt trước khi nhận phản hồi. API có nên trả lỗi “chắc chắn chưa tạo đơn” và tự chạy lại thao tác không?
+**Exercise 3 — Error after commit confirmation.** Java sends `COMMIT` but the network drops before receiving the response. Should the API return "definitely did not create order" and automatically rerun the operation?
 
-*Gợi ý:* Không. Kết quả giao dịch chưa rõ; phải đối soát bằng request key/định danh nghiệp vụ và đảm bảo retry không tạo tác dụng phụ lặp.
+*Hint:* No. Transaction outcome is unknown; reconcile by request key/business identifier and ensure retries do not create duplicate side effects.
 
-**Bài tập 4 — khôi phục nhiều hệ thống.** DB đơn hàng được đưa về trước 10:00 nhưng cổng thanh toán đã trừ tiền lúc 10:05. Hãy nêu cách xử lý đối soát trước khi mở lại dịch vụ.
+**Exercise 4 — Cross-system recovery.** The orders DB rolls back before 10:00 while the payment gateway captured payment at 10:05. Outline reconciliation before reopening traffic.
 
-*Gợi ý:* Lấy dữ liệu chuẩn từ từng nơi, ghép theo payment/order ID, xác định khoản thanh toán đã thực hiện, tái tạo trạng thái và ngăn charge lại qua idempotency. Không coi việc restore DB là đã tự động đảo tác dụng bên ngoài.
+*Hint:* Pull authoritative records from each store, match by payment/order ID, identify completed payments, reconstruct state, and prevent re-charging via idempotency. Never treat DB restore as automatically undoing external effects.
 
-**Thực hành có kiểm soát:** Trong một môi trường thử nghiệm, tạo dữ liệu với định danh cố định, ghi lại thời điểm commit, chụp backup và log hợp lệ, mô phỏng crash hoặc xóa nhầm, rồi khôi phục sang môi trường khác. Ghi đủ **mốc dữ liệu mới nhất**, **thời gian khôi phục**, **kết quả kiểm tra toàn vẹn** và **hành động đối soát**. So sánh từng kết quả với yêu cầu đã công bố.
+**Controlled practice:** In a test environment, insert records with fixed IDs, note commit timestamps, take backups and valid logs, simulate a crash or accidental delete, and restore to a separate environment. Record **newest recovered data timestamp**, **recovery duration**, **integrity verification results**, and **reconciliation actions**. Compare every metric against published requirements.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Độ bền trả lời dữ liệu đã được xác nhận sống sót trước loại lỗi nào; khả năng khôi phục trả lời có thể lấy lại trạng thái hợp lệ đến mốc nào và trong bao lâu.** WAL, chế độ commit, replication, backup, PITR và cơ chế failover là những công cụ giải quyết các phần khác nhau của bài toán. Để biến “dữ liệu an toàn” thành yêu cầu kỹ thuật của hệ thống Java, phải chỉ rõ mô hình sự cố, dữ liệu ưu tiên, RPO/RTO, ranh giới transaction, sự phụ thuộc ngoài database và bằng chứng từ restore/failure drill đã kiểm chứng.
+**Durability answers which failures committed data survives; recoverability answers to what point and how fast valid state can be restored.** WAL, commit settings, replication, backups, PITR, and failover solve distinct parts of the problem. Turning "safe data" into Java engineering requirements demands explicit failure models, prioritized datasets, RPO/RTO, transaction boundaries, external dependency handling, and evidence from verified restore and failure drills.

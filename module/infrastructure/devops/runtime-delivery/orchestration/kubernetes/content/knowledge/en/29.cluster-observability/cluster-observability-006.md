@@ -1,27 +1,27 @@
-# Thu thập trace và liên kết yêu cầu với Pod, namespace cùng phiên bản
+# Collecting Traces and Correlating Requests with Pod, Namespace, and Version
 
-## 1. Vì sao trace cần biết Pod, namespace và phiên bản?
+## 1. Why do traces need to know the Pod, namespace, and version?
 
-Một Kubernetes Service thường chuyển request đến nhiều Pod. Khi Deployment rolling update, các Pod của phiên bản cũ và mới còn có thể cùng tồn tại. Nếu một giao dịch trả lỗi hoặc phản hồi chậm, câu hỏi vận hành không chỉ là **"request này đi qua những service nào?"** mà còn là:
+A Kubernetes Service typically distributes requests across multiple Pods. During a Deployment rolling update, Pods of both old and new versions may coexist. If a transaction returns an error or responds slowly, the operational question is not only **"Which services did this request pass through?"** but also:
 
-- Request đã đến **Pod cụ thể nào**, trong **namespace** nào?
-- Pod đó đang chạy **phiên bản ứng dụng nào**?
-- Request chậm ở khâu xử lý của chính Pod đó, ở service downstream, ở database hay ở kết nối mạng?
-- Vấn đề chỉ xảy ra ở phiên bản mới sau rollout hay ở mọi phiên bản?
+- **Which specific Pod** handled the request, and in **which namespace**?
+- **Which application version** was that Pod running?
+- Was the request slow in that Pod's own processing, in a downstream service, in the database, or over the network?
+- Does the issue occur only on the new version after rollout, or across all versions?
 
-Metric hỗ trợ phát hiện xu hướng (ví dụ p95 latency tăng), log ghi lại sự kiện cụ thể, còn **distributed tracing** cho biết quan hệ nhân quả và thời gian thực thi của các bước trong **một yêu cầu** xuyên qua nhiều thành phần. Khi trace được gắn metadata Kubernetes, người vận hành có thể đi từ *request bị lỗi* đến *workload, Pod và bản phát hành liên quan*, rồi kiểm tra log, Deployment, rollout và điều kiện cluster.
+Metrics help spot trends (e.g., rising p95 latency), logs record specific events, and **distributed tracing** reveals causality and execution duration across steps of **a single request** spanning multiple components. When traces carry Kubernetes metadata, operators can navigate from a *failing request* to the *related workload, Pod, and release*, and then inspect logs, Deployments, rollouts, and cluster conditions.
 
-Bài học nằm trong chương **Quan sát hệ thống** của Kubernetes. Nội dung gắn với việc triển khai, cập nhật, giám sát và khắc phục sự cố workload theo **trạng thái mong muốn (desired state)**, đặc biệt khi Pod bị thay thế do rollout, scheduling, restart hoặc autoscaling.
+This lesson belongs to the Kubernetes **Cluster Observability** chapter. Its content connects to deploying, updating, monitoring, and troubleshooting workloads under the **desired state** model, especially when Pods are replaced due to rollouts, scheduling, restarts, or autoscaling.
 
-**Kết quả cần đạt:** hiểu cấu trúc trace/span và truyền ngữ cảnh; thu thập span qua OpenTelemetry; gắn metadata `k8s.namespace.name`, `k8s.pod.name`, `k8s.pod.uid`, `service.version`; tìm một trace theo phiên bản và Pod; nhận diện lỗi thường gặp, giới hạn sampling và yêu cầu bảo mật.
+**Expected outcomes:** understand trace/span structure and context propagation; collect spans via OpenTelemetry; attach `k8s.namespace.name`, `k8s.pod.name`, `k8s.pod.uid`, and `service.version` metadata; query a trace by version and Pod; and recognize common pitfalls, sampling limits, and security requirements.
 
-## 2. Phân biệt trace, span, resource và log correlation
+## 2. Distinguishing trace, span, resource, and log correlation
 
-### 2.1. Trace và span mô tả một yêu cầu ra sao?
+### 2.1. How do traces and spans describe a request?
 
-**Trace** đại diện cho một luồng xử lý logic từ đầu đến cuối. Trace chứa nhiều **span**; mỗi span mô tả một thao tác có điểm bắt đầu, kết thúc, tên, trạng thái và các thuộc tính kèm theo. Span có thể có span cha và các span con, tạo thành cây quan hệ khi ngữ cảnh được truyền đúng.
+A **trace** represents an end-to-end logical execution flow. A trace contains multiple **spans**; each span describes an operation with a start time, end time, name, status, and attached attributes. Spans can have parent and child spans, forming a relationship tree when context is propagated properly.
 
-Ví dụ với yêu cầu `POST /checkout`:
+Example for a `POST /checkout` request:
 
 ```text
 Trace ID: 4bf92f3577b34da6a3ce929d0e0e4736
@@ -35,26 +35,26 @@ POST /checkout               [Ingress / edge]       SERVER    910 ms
             └── db.query    [payment]               CLIENT    684 ms
 ```
 
-Các khoảng thời gian trong ví dụ là minh họa; tổng thời gian không nhất thiết bằng tổng thời lượng các span con vì chúng có thể chồng lấp hoặc thực hiện song song.
+The durations in this example are illustrative; total duration does not necessarily equal the sum of child span durations because they may overlap or execute in parallel.
 
-**Trace ID** xác định toàn bộ giao dịch; **Span ID** xác định một thao tác cụ thể trong trace đó. Hai span có cùng Trace ID có thể thuộc hai service, hai Pod và hai namespace khác nhau.
+**Trace ID** identifies the entire transaction; **Span ID** identifies a specific operation within that trace. Two spans sharing the same Trace ID can belong to two different services, two Pods, and two namespaces.
 
-| Thành phần | Phạm vi | Ví dụ |
+| Component | Scope | Example |
 | --- | --- | --- |
-| Trace ID | Toàn bộ yêu cầu phân tán | Một lần gọi checkout, từ ingress đến payment |
-| Span ID, parent Span ID | Quan hệ thao tác trong trace | `checkout` gọi `payment` |
-| Span kind | Vai trò thao tác | `SERVER`, `CLIENT`, `PRODUCER`, `CONSUMER`, `INTERNAL` |
-| Span attributes | Bối cảnh của thao tác | `http.request.method`, `http.route`, `http.response.status_code` |
-| Resource attributes | Nguồn phát telemetry | `service.name`, `service.version`, `k8s.namespace.name`, `k8s.pod.uid` |
-| Span events, status | Sự kiện hoặc kết quả của thao tác | Lỗi có exception, span status `ERROR` |
+| Trace ID | Entire distributed request | A checkout call, from ingress to payment |
+| Span ID, parent Span ID | Operation hierarchy in the trace | `checkout` calling `payment` |
+| Span kind | Role of the operation | `SERVER`, `CLIENT`, `PRODUCER`, `CONSUMER`, `INTERNAL` |
+| Span attributes | Context of the operation | `http.request.method`, `http.route`, `http.response.status_code` |
+| Resource attributes | Telemetry emitter source | `service.name`, `service.version`, `k8s.namespace.name`, `k8s.pod.uid` |
+| Span events, status | Event or outcome of the operation | Failure with exception, span status `ERROR` |
 
-Resource attribute mô tả thực thể sinh ra span; span attribute mô tả một thao tác của thực thể đó. Đây là điểm quan trọng để không gắn `service.version` vào một request riêng lẻ trong khi mọi span của tiến trình đều chạy cùng phiên bản.
+Resource attributes describe the entity emitting spans; span attributes describe a single operation of that entity. This distinction matters so `service.version` is not attached per individual request when every span in the process runs the same version.
 
-### 2.2. Tại sao metadata Kubernetes không tự xuất hiện?
+### 2.2. Why does Kubernetes metadata not appear automatically?
 
-Backend tracing chỉ có thể tìm Pod, namespace hoặc version nếu dữ liệu đã được gửi kèm span hay được Collector bổ sung từ Kubernetes API. Một `trace_id` không chứa sẵn tên Pod hoặc phiên bản; Pod cũng không tự ghi trace nếu workload chưa được instrument.
+A tracing backend can only search by Pod, namespace, or version if that data was sent with the span or enriched by a Collector from the Kubernetes API. A `trace_id` does not inherently contain a Pod name or version; neither does a Pod automatically emit traces if the workload has not been instrumented.
 
-Ví dụ resource attributes kỳ vọng ở span từ dịch vụ `checkout`:
+Expected resource attributes on spans from the `checkout` service:
 
 ```text
 service.name = checkout
@@ -66,15 +66,15 @@ k8s.pod.uid = 124d52ad-9bf9-4d2a-a7c2-a4c1bc51433a
 k8s.deployment.name = checkout
 ```
 
-**`service.name`** là tên service ở mức OpenTelemetry; **`k8s.namespace.name`** là namespace thực sự của Pod trong cluster; **`service.version`** là phiên bản ứng dụng được tổ chức định nghĩa (thường là image version hoặc release version). `service.namespace` trong OpenTelemetry, nếu được dùng, là tên miền logic để phân nhóm service và **không mặc nhiên bằng** namespace Kubernetes.
+**`service.name`** is the OpenTelemetry-level service name; **`k8s.namespace.name`** is the Pod's actual namespace in the cluster; **`service.version`** is the organization-defined application version (typically image version or release version). `service.namespace` in OpenTelemetry, if used, is a logical domain grouping services and is **not automatically equal** to the Kubernetes namespace.
 
-Pod name có thể được tái sử dụng ở bối cảnh khác, còn **Pod UID** định danh một đời Pod cụ thể. Khi Pod bị xóa và tạo lại, UID đổi. Vì vậy, UID giúp truy ngược một trace lịch sử về đúng đối tượng, trong khi tên Deployment giúp nhóm các Pod thuộc cùng workload.
+A Pod name can be reused in another context, whereas **Pod UID** identifies one specific Pod lifetime. When a Pod is deleted and recreated, the UID changes. Thus, UID lets you trace a historical trace back to the exact object, while the Deployment name groups Pods belonging to the same workload.
 
-## 3. Ngữ cảnh trace đi qua các service như thế nào?
+## 3. How does trace context travel across services?
 
-Distributed tracing chỉ hữu ích khi các thành phần **truyền ngữ cảnh trace (context propagation)** qua lời gọi HTTP/RPC hoặc hàng đợi. Chuẩn HTTP phổ biến là **W3C Trace Context**, gồm header `traceparent` và `tracestate` tùy chọn.
+Distributed tracing is only useful when components **propagate trace context** across HTTP/RPC calls or queues. The common HTTP standard is **W3C Trace Context**, consisting of the `traceparent` header and optional `tracestate`.
 
-Ví dụ:
+Example:
 
 ```http
 POST /checkout HTTP/1.1
@@ -82,11 +82,11 @@ Host: shop.example.internal
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-Các phần của `traceparent` gồm phiên bản giao thức, Trace ID, parent Span ID và cờ trace (*trace flags*). Khi `checkout` gọi `payment`, HTTP client instrumentation cần chèn ngữ cảnh hiện tại vào request mới; HTTP server instrumentation ở `payment` đọc ngữ cảnh đó và tạo span con.
+The parts of `traceparent` consist of protocol version, Trace ID, parent Span ID, and *trace flags*. When `checkout` calls `payment`, HTTP client instrumentation needs to inject the current context into the outgoing request; HTTP server instrumentation on `payment` extracts that context and creates a child span.
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> I["Ingress / API gateway"]
+    U["User"] --> I["Ingress / API gateway"]
     I --> C["checkout<br/>Pod A, namespace shop-prod<br/>service.version=1.8.3"]
     C --> P["payment<br/>Pod B, namespace payments<br/>service.version=2.4.0"]
     C --> S["inventory<br/>Pod C, namespace stock<br/>service.version=3.1.1"]
@@ -95,63 +95,63 @@ flowchart LR
     C -. "traceparent" .-> S
 ```
 
-Mỗi service có thể chạy trong namespace và có phiên bản khác nhau, nhưng các span vẫn cùng Trace ID nếu context được truyền đúng.
+Each service can run in a different namespace with a different version, yet spans still share the same Trace ID if context is propagated properly.
 
-Những tình huống cần lưu ý:
+Situations to watch for:
 
-- **Ingress/mesh:** Có thể tạo thêm span trước khi request đến ứng dụng; không phải ingress controller nào cũng tạo hoặc chuyển tiếp trace theo cùng cách nếu chưa cấu hình.
-- **HTTP/RPC client:** Cần instrumentation ở cả phía nhận và gửi, hoặc cơ chế phù hợp của framework. Chỉ tạo span nội bộ ở server chưa chắc đã nối được sang downstream.
-- **Hàng đợi/message broker:** Producer cần inject context vào message headers/properties, consumer cần extract context. Các workflow bất đồng bộ có thể dùng quan hệ span parent-child hoặc *span links* tùy ngữ nghĩa.
-- **Bên thứ ba không được instrument:** Trace có thể dừng ở client span của hệ thống mình; việc thiếu downstream server span không chứng minh lời gọi không xảy ra.
-- **`X-Request-ID`:** Là mã tương quan ứng dụng/gateway hữu ích nhưng không mặc định là Trace ID. Nếu muốn nối hai loại mã, hãy ghi lại cả hai ở log và/hoặc span phù hợp.
+- **Ingress/mesh:** May create an additional span before the request reaches the application; not every ingress controller creates or forwards traces the same way unless configured.
+- **HTTP/RPC clients:** Require instrumentation on both receiving and sending sides, or an appropriate framework mechanism. Creating only server-side spans does not automatically link to downstreams.
+- **Queues/message brokers:** Producers must inject context into message headers/properties, and consumers must extract context. Asynchronous workflows may use parent-child span relationships or *span links* depending on semantics.
+- **Uninstrumented third parties:** Traces may end at your system's client span; the absence of a downstream server span does not prove the call never happened.
+- **`X-Request-ID`:** A useful application/gateway correlation ID, but not a Trace ID by default. If you want to link both IDs, record both in logs and/or appropriate spans.
 
-Không nên tự tạo Trace ID mới ở mỗi service khi nhận một request đã có context hợp lệ; điều đó khiến một hành trình bị chia thành nhiều trace rời rạc.
+Do not generate a new root Trace ID at every service when receiving a request that already has valid context; doing so splits one journey into disconnected traces.
 
-## 4. Kiến trúc thu thập trace trên Kubernetes
+## 4. Trace collection architecture on Kubernetes
 
-Một mô hình vendor-neutral là **OpenTelemetry SDK/auto-instrumentation → OpenTelemetry Collector → trace backend** (ví dụ Grafana Tempo, Jaeger hoặc nền tảng hỗ trợ OTLP).
+A vendor-neutral model is **OpenTelemetry SDK/auto-instrumentation → OpenTelemetry Collector → trace backend** (such as Grafana Tempo, Jaeger, or another OTLP-capable platform).
 
 ```mermaid
 flowchart TD
-    APP["Ứng dụng trên Pod<br/>SDK / auto-instrumentation"] -->|"OTLP gRPC :4317<br/>hoặc OTLP HTTP :4318"| AG["OpenTelemetry Collector<br/>agent/gateway"]
-    KAPI["Kubernetes API Server<br/>Pod, namespace, owner references"] -->|"Pod metadata qua RBAC"| AG
-    AG -->|"enrich: k8sattributes<br/>batch, export"| BACK["Trace backend<br/>Tempo / Jaeger / nhà cung cấp khác"]
-    BACK --> UI["Trace search và waterfall"]
-    UI --> LOG["Đối chiếu log có trace_id"]
+    APP["Application on Pod<br/>SDK / auto-instrumentation"] -->|"OTLP gRPC :4317<br/>or OTLP HTTP :4318"| AG["OpenTelemetry Collector<br/>agent/gateway"]
+    KAPI["Kubernetes API Server<br/>Pod, namespace, owner references"] -->|"Pod metadata via RBAC"| AG
+    AG -->|"enrich: k8sattributes<br/>batch, export"| BACK["Trace backend<br/>Tempo / Jaeger / other provider"]
+    BACK --> UI["Trace search and waterfall"]
+    UI --> LOG["Correlate logs with trace_id"]
     UI --> KUB["kubectl: Pod / Deployment / Events"]
 ```
 
-Các vai trò cần phân biệt:
+Roles to distinguish:
 
-1. **Instrumentation:** Tạo span và truyền Trace Context; có thể là auto-instrumentation theo ngôn ngữ/framework, SDK hoặc span thủ công.
-2. **OTLP:** Giao thức chuyển telemetry. OTLP/gRPC thường dùng cổng `4317`, OTLP/HTTP thường dùng `4318`, nhưng cổng có thể cấu hình khác.
-3. **Collector:** Nhận, biến đổi/bổ sung metadata, batch, xử lý sampling và chuyển tiếp dữ liệu. Collector không tự tạo ra các span nghiệp vụ nếu ứng dụng không được instrument.
-4. **Trace backend:** Lưu trữ, lập chỉ mục/tìm kiếm theo điều kiện được hỗ trợ và hiển thị waterfall của trace.
-5. **Kubernetes API:** Cung cấp metadata để Collector liên kết nguồn dữ liệu với Pod và workload. Đây không phải nơi lưu trace.
+1. **Instrumentation:** Creates spans and propagates Trace Context; may be language/framework auto-instrumentation, an SDK, or manual spans.
+2. **OTLP:** Telemetry transport protocol. OTLP/gRPC commonly uses port `4317` and OTLP/HTTP commonly uses `4318`, though ports can be configured differently.
+3. **Collector:** Receives, transforms/enriches metadata, batches, handles sampling, and forwards data. The Collector does not create business spans on its own if the application is not instrumented.
+4. **Trace backend:** Stores, indexes/searches by supported conditions, and renders trace waterfalls.
+5. **Kubernetes API:** Supplies metadata so the Collector can link telemetry sources to Pods and workloads. It is not where traces are stored.
 
-Có hai mẫu triển khai Collector phổ biến:
+There are two common Collector deployment patterns:
 
-- **Agent gần workload** (ví dụ DaemonSet, sidecar): thường dễ liên kết nguồn với Pod khi dùng network connection/IP, và có thể giảm lưu lượng telemetry tập trung.
-- **Gateway tập trung** (Deployment): dễ quản lý điểm xuất ra backend, nhưng kết nối mà gateway nhìn thấy có thể là từ agent/proxy thay vì Pod gốc. Nên gửi **Pod UID/resource attributes** từ nguồn hoặc làm giàu tại agent trước khi chuyển tiếp.
+- **Workload-local agent** (e.g., DaemonSet, sidecar): usually easier to associate sources with Pods using network connections/IPs, and can reduce centralized telemetry traffic.
+- **Centralized gateway** (Deployment): easier to manage export endpoints to the backend, but connections seen by the gateway may come from agents/proxies rather than the original Pod. Pass **Pod UID/resource attributes** from the source or enrich at an agent close to the Pod before forwarding.
 
-Tùy hệ thống, có thể dùng agent và gateway nối tiếp. Đường dữ liệu cần đảm bảo metadata Pod vẫn đi cùng telemetry khi được chuyển tiếp.
+Depending on the system, agents and gateways can be chained. The data path must ensure Pod metadata stays attached when telemetry is forwarded.
 
-## 5. Instrument ứng dụng để tạo trace có ý nghĩa
+## 5. Instrumenting applications to produce meaningful traces
 
-### 5.1. Bắt đầu từ những điểm có tác động đến người dùng
+### 5.1. Start from user-impacting boundaries
 
-Thông thường cần tạo span cho:
+Typically create spans for:
 
-- Request vào (HTTP/RPC server) với method, route dạng khuôn mẫu, status và duration.
-- Lời gọi ra downstream (HTTP/RPC client), database, cache hoặc message broker.
-- Các bước nghiệp vụ có chi phí đáng kể, ví dụ `checkout.reserve_inventory`, `checkout.charge_payment`.
-- Lỗi quan trọng: ghi exception vào span và đặt status phù hợp, đồng thời giữ thông tin chẩn đoán trong log.
+- Incoming requests (HTTP/RPC server) with method, templated route, status, and duration.
+- Outgoing downstream calls (HTTP/RPC client), databases, caches, or message brokers.
+- Significant business steps, such as `checkout.reserve_inventory`, `checkout.charge_payment`.
+- Major errors: record exceptions on the span and set an appropriate status, while keeping diagnostic detail in logs.
 
-Không nên tạo một span cho từng dòng code hay lưu nội dung request/response vào mọi span. Trace nên giúp khoanh vùng nơi thời gian bị tiêu tốn hoặc thao tác lỗi, với chi phí dữ liệu hợp lý.
+Do not create a span for every line of code or store full request/response payloads in every span. Traces should pinpoint where time is spent or which operation failed, at a reasonable data cost.
 
-### 5.2. Ví dụ span thủ công trong ứng dụng Java
+### 5.2. Example manual span in a Java application
 
-Đoạn minh họa giả định ứng dụng đã cấu hình OpenTelemetry SDK và framework HTTP đã tạo span của request đầu vào. Các kiểu nghiệp vụ `Order` và `paymentClient` chỉ là ví dụ:
+The snippet assumes the application already configured the OpenTelemetry SDK and the HTTP framework creates an incoming request span. Business types `Order` and `paymentClient` are illustrative only:
 
 ```java
 import io.opentelemetry.api.GlobalOpenTelemetry;
@@ -178,13 +178,13 @@ public Receipt placeOrder(Order order) {
 }
 ```
 
-Khi method chạy dưới context của span HTTP đầu vào, span `checkout.place_order` thường trở thành span con. Để chuỗi trace tiếp tục sang `payment`, HTTP client trong `paymentClient` cần được instrument nhằm inject context; server phía `payment` cần extract context. Thư viện/framework có thể hỗ trợ tự động hoặc yêu cầu cấu hình riêng.
+When the method executes under the incoming HTTP span's context, `checkout.place_order` typically becomes a child span. For the trace chain to continue to `payment`, the HTTP client in `paymentClient` must be instrumented to inject context, and the `payment` server must extract context. Libraries/frameworks may handle this automatically or require explicit configuration.
 
-Các biến môi trường `OTEL_*` chỉ cấu hình exporter/resource của thành phần **đã instrument**; chúng không tự biến một tiến trình Java chưa có agent hoặc SDK thành ứng dụng phát trace.
+`OTEL_*` environment variables only configure the exporter/resource of an **already-instrumented** component; they do not turn a Java process lacking an agent or SDK into a trace-emitting application.
 
-### 5.3. Liên kết log với trace
+### 5.3. Correlating logs with traces
 
-Nên phát log có trường `trace_id` và `span_id` đang hoạt động, ví dụ:
+Emit logs containing the active `trace_id` and `span_id`, for example:
 
 ```json
 {
@@ -198,13 +198,13 @@ Nên phát log có trường `trace_id` và `span_id` đang hoạt động, ví 
 }
 ```
 
-Trường `trace_id` trong log phải lấy từ context trace đang hoạt động, không tạo bằng bộ sinh ID độc lập. Muốn click từ trace sang log hoặc ngược lại, backend log và dashboard cần truy vấn được trường tương quan đó. **Không đưa Trace ID, Span ID hay Request ID vào nhãn metric Prometheus** vì mỗi ID gần như duy nhất, gây bùng nổ cardinality.
+The `trace_id` field in logs must come from the active trace context, not an independent ID generator. To pivot from a trace to logs or vice versa, the log backend and dashboard must support querying that correlation field. **Do not put Trace ID, Span ID, or Request ID into Prometheus metric labels**, as nearly unique IDs cause cardinality explosion.
 
-## 6. Gắn namespace, Pod UID và phiên bản vào ứng dụng
+## 6. Attaching namespace, Pod UID, and version to the application
 
-Kubernetes cung cấp **Downward API** để container lấy metadata của chính Pod. Một cách dễ kiểm soát là ghi các giá trị vào biến môi trường, sau đó khai báo **OpenTelemetry Resource Attributes**.
+Kubernetes provides the **Downward API** so containers can read metadata about their own Pod. A controllable approach is to inject values into environment variables and then declare **OpenTelemetry Resource Attributes**.
 
-Ví dụ Deployment `checkout`. Nhãn version trên Pod template được cập nhật cùng phiên bản image và rollout:
+Example Deployment `checkout`. The version label on the Pod template is updated along with the image version and rollout:
 
 ```yaml
 apiVersion: apps/v1
@@ -255,23 +255,23 @@ spec:
               value: "http/protobuf"
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `metadata.namespace`, `metadata.name`, `metadata.uid` là fieldPath hợp lệ để đọc metadata Pod; label phiên bản được lấy qua `metadata.labels['app.kubernetes.io/version']`.
-- Kubernetes hỗ trợ mở rộng biến môi trường được khai báo **trước đó** bằng cú pháp `$(VAR_NAME)` trong giá trị của biến môi trường đến sau. Vì vậy, `OTEL_RESOURCE_ATTRIBUTES` lấy được các trường từ `K8S_NAMESPACE`, `K8S_POD_NAME`, `K8S_POD_UID` và `APP_VERSION`.
-- `OTEL_SERVICE_NAME` và `OTEL_RESOURCE_ATTRIBUTES` theo quy ước OpenTelemetry; cần kiểm tra runtime/SDK hoặc agent có hỗ trợ. `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` chọn OTLP/HTTP.
-- Địa chỉ Collector và image chỉ là **ví dụ**; phải thay cho đúng service DNS, registry, cấu hình giao thức và quyền truy cập của cluster.
-- Nhãn `app.kubernetes.io/version` chỉ đúng khi quy trình build/deploy cập nhật nhãn cùng artifact thật. Không thể suy phiên bản chính xác chỉ từ một tag image có thể bị ghi đè hoặc từ tên Deployment.
+- `metadata.namespace`, `metadata.name`, and `metadata.uid` are valid fieldPaths for reading Pod metadata; the version label is retrieved via `metadata.labels['app.kubernetes.io/version']`.
+- Kubernetes supports expanding **earlier-declared** environment variables using `$(VAR_NAME)` syntax in subsequent environment variable values. Thus, `OTEL_RESOURCE_ATTRIBUTES` receives fields from `K8S_NAMESPACE`, `K8S_POD_NAME`, `K8S_POD_UID`, and `APP_VERSION`.
+- `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` follow OpenTelemetry conventions; verify that your runtime/SDK or agent supports them. `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` selects OTLP/HTTP.
+- The Collector address and image are **examples**; replace them with the actual service DNS, registry, protocol settings, and cluster permissions.
+- The `app.kubernetes.io/version` label is accurate only when the build/deploy pipeline updates the label alongside the real artifact. You cannot reliably infer version from a mutable image tag or Deployment name alone.
 
-**Điểm thiết kế:** `service.version` nên lấy từ cùng nguồn dữ liệu release đã quyết định image digest/build. Nếu đội triển khai dùng immutable digest, có thể gắn thêm `service.instance.id` hoặc revision/build SHA phù hợp để phân biệt, nhưng phải định nghĩa nhất quán. Tránh đưa tên Pod vào `service.name`; nhiều Pod của cùng service cần được gom về một danh tính service, còn Pod là một thuộc tính riêng.
+**Design point:** `service.version` should come from the same release metadata that determined the image digest/build. If the deployment team uses immutable digests, you can also attach `service.instance.id` or an appropriate revision/build SHA to distinguish instances, defined consistently. Avoid putting Pod names into `service.name`; multiple Pods of the same service should aggregate under one service identity, while Pod remains a separate attribute.
 
-Pod UID và phiên bản được gắn **khi ứng dụng phát telemetry**, nên trace lịch sử vẫn giữ thông tin bản phát hành cũ sau khi Pod bị xóa. Nếu chỉ truy vấn trạng thái Kubernetes hiện tại, bạn có thể không còn thấy Pod đã nhận request lúc xảy ra lỗi.
+Pod UID and version are attached **when the application emits telemetry**, so historical traces preserve old release information even after Pods are deleted. If you only query live Kubernetes state, the Pod that served the failing request may already be gone.
 
-## 7. Bổ sung metadata bằng OpenTelemetry Collector
+## 7. Enriching metadata with OpenTelemetry Collector
 
-Không phải ứng dụng nào cũng có thể tự gửi đầy đủ `k8s.*` attributes. Trong OpenTelemetry Collector Contrib có processor **`k8sattributes`**, dùng Kubernetes API để xác định Pod tương ứng và thêm metadata vào telemetry.
+Not every application can emit full `k8s.*` attributes on its own. OpenTelemetry Collector Contrib provides the **`k8sattributes`** processor, which queries the Kubernetes API to identify the corresponding Pod and enrich telemetry with metadata.
 
-Ví dụ cấu hình Collector **mang tính minh họa**:
+Illustrative Collector configuration example:
 
 ```yaml
 receivers:
@@ -316,31 +316,31 @@ service:
       exporters: [otlphttp]
 ```
 
-Để ví dụ vận hành được cần:
+For this example to work, you need:
 
-1. Image Collector có processor `k8sattributes` (chẳng hạn bản phân phối **otelcol-contrib**), service lắng nghe cổng đã khai báo và OTLP exporter tương thích.
-2. Service Account của Collector được cấp quyền **read-only** phù hợp (thường `get/list/watch`) đối với các loại đối tượng Kubernetes mà processor cần đọc, bao gồm Pod và metadata workload liên quan. Cấu hình RBAC cụ thể tùy môi trường.
-3. Backend (ví dụ Tempo trong ví dụ) đã bật OTLP/HTTP receiver tại địa chỉ tương ứng; trong production cần cơ chế xác thực/mã hóa luồng telemetry theo hạ tầng.
-4. Namespace và tên Service của Collector đúng với `OTEL_EXPORTER_OTLP_ENDPOINT` phía ứng dụng.
+1. A Collector image containing the `k8sattributes` processor (e.g., an **otelcol-contrib** distribution), a Service listening on the declared ports, and a compatible OTLP exporter.
+2. The Collector's ServiceAccount granted appropriate **read-only** permissions (typically `get/list/watch`) on the Kubernetes object types the processor needs to read, including Pods and related workload metadata. Exact RBAC rules depend on the environment.
+3. The backend (Tempo in this example) having an OTLP/HTTP receiver enabled at that address; production requires infrastructure-appropriate authentication and encryption on the telemetry stream.
+4. The Collector's namespace and Service name matching `OTEL_EXPORTER_OTLP_ENDPOINT` on the application side.
 
-Trong cấu hình này, processor ưu tiên ghép dữ liệu theo `k8s.pod.uid` đã được ứng dụng gửi kèm. Nếu không có UID, nó thử thông tin **connection**. Cách dựa vào connection/IP có thể sai hoặc không đủ thông tin nếu traffic đi qua proxy, NAT, agent hoặc một Collector gateway khác. Khi đó nên truyền Pod UID từ ứng dụng hoặc bổ sung metadata tại agent có vị trí gần Pod.
+In this configuration, the processor prioritizes matching by `k8s.pod.uid` sent by the application. If UID is absent, it falls back to **connection** info. Connection/IP-based matching can be inaccurate or incomplete when traffic traverses proxies, NAT, agents, or another Collector gateway. In such cases, pass Pod UID from the application or enrich metadata at an agent located close to the Pod.
 
-Nếu không cần khai báo metadata thủ công, có thể dùng cơ chế **resource detection** của một số SDK/agent; tuy nhiên khả năng phát hiện Pod/namespace/version phụ thuộc runtime và môi trường thực tế. Dù dùng cách nào, nên kiểm tra trực tiếp resource attributes trên span đã được backend nhận.
+If manual metadata declaration is undesirable, you can use **resource detection** mechanisms available in some SDKs/agents; however, Pod/namespace/version detection capability depends on the actual runtime and environment. Regardless of approach, verify resource attributes directly on spans received by the backend.
 
-## 8. Tìm trace và liên kết ngược về Kubernetes
+## 8. Querying traces and linking back to Kubernetes
 
-### 8.1. Quy trình điều tra từ một request chậm
+### 8.1. Investigating from a slow request
 
-Giả sử dashboard metric ứng dụng cho thấy `checkout` bắt đầu tăng p95 latency sau rollout. Một quy trình đọc dữ liệu:
+Suppose an application metrics dashboard shows `checkout` p95 latency rising after a rollout. A read-only investigation sequence:
 
-1. Xác định **thời gian xảy ra vấn đề**, route/operation và nếu có, Trace ID từ log hoặc phản hồi lỗi.
-2. Mở trace trong backend, quan sát waterfall: span nào kéo dài, span nào trả `ERROR`, lời gọi downstream nào lặp lại.
-3. Chọn span thuộc `checkout`; đọc `service.name`, `service.version`, `k8s.namespace.name`, `k8s.pod.name` và `k8s.pod.uid`.
-4. Lọc thêm các trace cùng version hoặc Pod để xem sự cố là cá biệt hay tập trung ở một bản phát hành.
-5. Dùng `kubectl` xem Deployment, Pod, Events và log; kiểm tra thời điểm rollout, restart và tình trạng readiness.
-6. Đối chiếu metric tài nguyên và metric ứng dụng để xác định tác động và xác minh phục hồi sau khi sửa.
+1. Identify the **incident timeframe**, route/operation, and if available, a Trace ID from logs or error responses.
+2. Open the trace in the backend and inspect the waterfall: which span took long, which span returned `ERROR`, and which downstream calls repeated.
+3. Select the span belonging to `checkout`; read `service.name`, `service.version`, `k8s.namespace.name`, `k8s.pod.name`, and `k8s.pod.uid`.
+4. Filter additional traces by the same version or Pod to see whether the issue is isolated or concentrated in one release.
+5. Use `kubectl` to inspect Deployment, Pods, Events, and logs; check rollout timing, restarts, and readiness status.
+6. Correlate resource metrics and application metrics to quantify impact and verify recovery after remediation.
 
-Các lệnh đọc trạng thái Kubernetes:
+Read-only Kubernetes state commands:
 
 ```bash
 kubectl -n shop-prod get deployment checkout -o wide
@@ -351,37 +351,37 @@ kubectl -n shop-prod logs <pod-name> -c checkout --since=30m
 kubectl -n shop-prod get events --sort-by=.lastTimestamp
 ```
 
-Với Pod đã bị xóa sau rollout, `kubectl describe pod` và `kubectl logs` thông thường không còn truy cập được dữ liệu của Pod cũ. Khi đó dùng lịch sử trace, hệ thống log tập trung, metrics lưu lịch sử và lịch sử rollout/deployment theo thời gian. `rollout history` cho biết revision đang được giữ trong cluster; mức độ chi tiết phụ thuộc thay đổi và lịch sử còn được lưu.
+For Pods already deleted after rollout, `kubectl describe pod` and `kubectl logs` normally cannot access the old Pod's data. Instead, use trace history, centralized logging, historical metrics, and rollout/deployment history over time. `rollout history` shows revisions retained in the cluster; detail depends on change records and preserved history.
 
-### 8.2. Ví dụ truy vấn trace theo namespace và phiên bản
+### 8.2. Example trace query by namespace and version
 
-Một số backend như Grafana Tempo hỗ trợ ngôn ngữ truy vấn **TraceQL**. Ví dụ:
+Some backends such as Grafana Tempo support the **TraceQL** query language. For example:
 
 ```text
 { resource.service.name = "checkout" && resource.k8s.namespace.name = "shop-prod" && resource.service.version = "1.8.3" }
 ```
 
-Truy vấn lọc trace có span phù hợp resource attributes trên. Cú pháp, phạm vi tìm kiếm, indexing và cách nhóm kết quả có thể khác giữa các backend hoặc phiên bản. Với Jaeger hay backend khác, dùng tính năng tìm theo **service, thời gian, operation, tag/resource attribute** tương ứng; không giả định mọi nơi hỗ trợ TraceQL.
+This query filters traces containing spans matching the resource attributes above. Syntax, search scope, indexing, and grouping behavior can vary across backends or versions. With Jaeger or other backends, use their **service, time, operation, and tag/resource attribute** search controls; do not assume TraceQL is supported everywhere.
 
-Để cô lập một Pod cụ thể, thêm điều kiện `resource.k8s.pod.uid` hoặc `resource.k8s.pod.name` nếu backend đã nhận và cho phép tìm theo trường đó. **Pod UID chính xác hơn Pod name** khi cần phân biệt Pod cũ/mới qua các lần tạo lại.
+To isolate a specific Pod, add `resource.k8s.pod.uid` or `resource.k8s.pod.name` if the backend receives and allows filtering by those fields. **Pod UID is more accurate than Pod name** when distinguishing old vs. new Pods across recreations.
 
-### 8.3. Kiểm tra sự tương thích giữa dữ liệu trace và Pod
+### 8.3. Cross-checking trace data against the Pod
 
-| Bằng chứng trên trace | Đối chiếu trong Kubernetes | Câu hỏi cần trả lời |
+| Evidence in trace | Cross-check in Kubernetes | Question to answer |
 | --- | --- | --- |
-| `k8s.namespace.name=shop-prod` | Namespace của workload | Trace có đến từ môi trường đúng không? |
-| `k8s.pod.name` và `k8s.pod.uid` | Pod, labels, owner references | Đúng Pod của rollout/revision nào? |
-| `service.version=1.8.3` | Pod label, image digest/build metadata, release record | Phiên bản đang chạy có trùng với release được công bố? |
-| Span status `ERROR`, duration cao | Log cùng `trace_id`; Events và container status | Lỗi nghiệp vụ, dependency hay lỗi đời sống Pod? |
-| Nhiều span cùng service/version | So sánh các Pod thuộc version đó | Lỗi trên toàn version hay tập trung một Pod? |
+| `k8s.namespace.name=shop-prod` | Workload namespace | Did the trace come from the right environment? |
+| `k8s.pod.name` and `k8s.pod.uid` | Pod, labels, owner references | Which rollout/revision's Pod is this? |
+| `service.version=1.8.3` | Pod label, image digest/build metadata, release record | Does the running version match the published release? |
+| Span status `ERROR`, high duration | Logs with matching `trace_id`; Events and container status | Business failure, dependency issue, or Pod lifecycle failure? |
+| Multiple spans for same service/version | Compare Pods of that version | Version-wide bug or isolated to one Pod? |
 
-Không có trường `service.version` trong trace là **thiếu metadata**, không chứng minh request chạy trên phiên bản mặc định. Tương tự, thấy `k8s.pod.name` trên một span không có nghĩa mọi span của trace đều đi qua Pod đó.
+Missing `service.version` on a trace means **missing metadata**, not proof that the request ran on a default version. Likewise, seeing `k8s.pod.name` on one span does not mean every span in that trace executed on that Pod.
 
-## 9. Tình huống: rolling update làm một phiên bản checkout chậm
+## 9. Scenario: rolling update slows down one checkout version
 
-Giả sử Deployment `checkout` đang chuyển từ **1.8.2** sang **1.8.3**. Service `checkout` tiếp tục phân phối request giữa các Pod đủ readiness của hai phiên bản trong một khoảng thời gian. Dashboard ghi nhận p95 tăng từ khoảng 200 ms lên trên 2 giây, tỷ lệ timeout tăng.
+Suppose Deployment `checkout` is rolling from **1.8.2** to **1.8.3**. Service `checkout` continues distributing requests across Ready Pods of both versions for a period. Dashboards record p95 rising from around 200 ms to over 2 seconds, with timeouts increasing.
 
-Một trace cụ thể cho thấy:
+A specific trace shows:
 
 ```text
 trace_id = e2e0a5c6525740a98a2c3d18a0947751
@@ -397,34 +397,34 @@ edge [1100 ms]
         └── db.query [910 ms]  (db timeout/retry)
 ```
 
-**Diễn giải theo bằng chứng:**
+**Evidence-based interpretation:**
 
-1. Nhờ `trace_id`, các span được nối từ gateway đến `checkout` và `payment`. Waterfall chỉ ra phần lớn độ trễ nằm ở nhánh payment/database.
-2. Từ resource của span `checkout`, biết request đi vào **Pod cụ thể thuộc phiên bản 1.8.3** trong namespace `shop-prod`.
-3. Lọc trace của version `1.8.3` và so sánh với `1.8.2`. Nếu chỉ version mới phát sinh nhiều timeout, điều tra thay đổi trong cách checkout gọi payment, retry, timeout hoặc định dạng payload.
-4. Xem log với cùng Trace ID, kiểm tra Pod restart/readiness và đối chiếu trạng thái Deployment, usage CPU/memory và metric lỗi/latency.
-5. Nếu xác định release 1.8.3 gây lỗi và đáp ứng quy trình vận hành, có thể cân nhắc giảm traffic/rollback theo cơ chế triển khai của hệ thống, rồi tiếp tục theo dõi **tỷ lệ lỗi, p95 latency, trạng thái Pod** để xác nhận phục hồi.
+1. Thanks to `trace_id`, spans link from gateway through `checkout` to `payment`. The waterfall shows most latency lies in the payment/database branch.
+2. From the `checkout` span's resource attributes, we know the request hit a **specific Pod running version 1.8.3** in namespace `shop-prod`.
+3. Filter traces for version `1.8.3` and compare with `1.8.2`. If only the new version exhibits frequent timeouts, investigate changes in how `checkout` calls `payment`, retries, timeouts, or payload format.
+4. Inspect logs sharing that Trace ID, check Pod restarts/readiness, and compare Deployment status, CPU/memory usage, and error/latency metrics.
+5. If release 1.8.3 is confirmed to cause the failure and meets operational procedures, consider shifting traffic back/rolling back via the system's deployment mechanism, then monitor **error rate, p95 latency, and Pod state** to verify recovery.
 
-**Không suy luận quá mức:** việc một trace chậm đi qua Pod `1.8.3` chưa đủ kết luận phiên bản mới là nguyên nhân. Span `payment` và `db.query` cho thấy cần điều tra downstream; có thể phiên bản mới tạo truy vấn nặng, nhưng cũng có thể database chung đang quá tải. Phải so sánh nhiều trace, tỷ lệ lỗi, lưu lượng và lịch sử rollout trước khi quyết định.
+**Do not over-infer:** a single slow trace passing through Pod `1.8.3` does not by itself prove the new version is the root cause. The `payment` and `db.query` spans point toward investigating downstream; the new version might be issuing heavier queries, or the shared database might be overloaded. Compare multiple traces, error rates, traffic, and rollout history before deciding.
 
-Với autoscaling, HPA có thể tăng replica của Deployment sau khi tải tăng. Các Pod mới có UID khác, nhưng cùng `service.name` và `service.version` nếu thuộc cùng release. Trace giúp phân biệt vấn đề theo **phiên bản** với vấn đề theo **một Pod/Node**; metric về HPA và trạng thái replica cho thấy Kubernetes có đạt desired state hay không.
+With autoscaling, HPA may add Deployment replicas as load climbs. New Pods get different UIDs, but share `service.name` and `service.version` if part of the same release. Traces help distinguish **per-version** issues from **single-Pod/Node** issues; HPA metrics and replica state show whether Kubernetes is achieving desired state.
 
-## 10. Cách xác minh đường thu thập trace
+## 10. Verifying the trace collection pipeline
 
-Khi backend không có trace, hãy kiểm tra từng mắt xích theo thứ tự:
+When traces do not show up in the backend, check each link in order:
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common causes | How to check |
 | --- | --- | --- |
-| Không có span nào từ service | Chưa instrument; agent/SDK chưa nạp; exporter sai endpoint | Xác nhận SDK/auto-instrumentation thực sự được bật; kiểm tra log ứng dụng và cấu hình OTLP |
-| Collector nhận lỗi kết nối | Service DNS/port, NetworkPolicy, TLS/auth hoặc receiver chưa bật | Kiểm tra đường mạng ứng dụng → Collector và giao thức gRPC/HTTP |
-| Collector nhận span nhưng backend không có | Exporter sai endpoint, credential, network hoặc dữ liệu bị drop | Kiểm tra telemetry/log/metric Collector, exporter và giới hạn queue |
-| Trace có các đoạn rời nhau | Thiếu inject/extract `traceparent`; tự tạo root span; message context thất lạc | Kiểm tra client/server instrumentation và propagation ở từng hop |
-| Có span nhưng thiếu namespace/Pod | `k8sattributes` chưa chạy, không đủ RBAC hoặc không liên kết được Pod | Kiểm tra resource `k8s.pod.uid`, association, quyền đọc Pod và topology agent/gateway |
-| `service.version` trống hoặc không đúng | Label Pod vắng mặt, biến môi trường không mở rộng, release metadata lệch image | So sánh Pod template, runtime env, resource của span và build/version thực |
-| Trace chỉ có một ít request | Sampling đã bật, Collector/backend giới hạn hoặc request chưa được instrument | Xác minh sampler, sampling decision và đường thu thập |
-| Duration không hợp lý | Đồng hồ lệch hoặc instrumentation không tạo span đúng khoảng thời gian | Kiểm tra time sync và thời điểm start/end span |
+| No spans at all from service | Not instrumented; agent/SDK not loaded; wrong exporter endpoint | Verify SDK/auto-instrumentation is actually enabled; check app logs and OTLP config |
+| Collector reports connection errors | Service DNS/port, NetworkPolicy, TLS/auth, or receiver not enabled | Verify network path from app → Collector and gRPC/HTTP protocol |
+| Collector receives spans but backend has none | Wrong exporter endpoint, credentials, network, or data dropped | Check Collector telemetry/logs/metrics, exporter, and queue limits |
+| Trace has disconnected fragments | Missing `traceparent` inject/extract; new root span created; message context lost | Check client/server instrumentation and propagation at each hop |
+| Spans exist but lack namespace/Pod | `k8sattributes` not running, insufficient RBAC, or Pod association failed | Check `k8s.pod.uid` resource, association config, Pod read permissions, and agent/gateway topology |
+| `service.version` empty or inaccurate | Missing Pod label, env var not expanded, release metadata out of sync with image | Compare Pod template, runtime env, span resource attributes, and actual build/version |
+| Traces captured for only a few requests | Sampling enabled, Collector/backend limits, or routes uninstrumented | Check sampler, sampling decision, and collection pipeline |
+| Unreasonable durations | Clock skew or instrumentation not bracketing the actual execution window | Check time sync and span start/end points |
 
-Nếu Collector được đặt tên `otel-collector` trong namespace `observability`, các lệnh đọc cơ bản:
+If the Collector is named `otel-collector` in namespace `observability`, basic read commands:
 
 ```bash
 kubectl -n observability get pods
@@ -433,17 +433,17 @@ kubectl -n observability logs deployment/otel-collector --tail=100
 kubectl -n shop-prod get deployment checkout -o yaml
 ```
 
-Tên workload Collector có thể là DaemonSet, StatefulSet hoặc khác hoàn toàn tùy cách cài; điều chỉnh lệnh theo tài nguyên thật. Không dùng log Collector ở mức ghi toàn bộ payload trace trong production chỉ để kiểm tra vì có thể lộ dữ liệu nhạy cảm và tạo lượng log lớn.
+The Collector workload may be a DaemonSet, StatefulSet, or named differently depending on installation; adjust commands to match actual resources. Do not enable Collector logging of full trace payloads in production just to inspect data, as it can expose sensitive data and generate heavy log volume.
 
-Một phép thử có thể lặp lại là gửi **một request mẫu** tới endpoint đã instrument, ghi lại Trace ID, tìm trace trong khoảng thời gian tương ứng, xác nhận có span đầu vào, downstream và đủ resource attributes, sau đó đối chiếu version/Pod với thông tin Deployment. Nếu ứng dụng có sampling, một request đơn lẻ có thể không được lưu; cần kiểm tra sampler hoặc dùng môi trường thử nghiệm đã bật trace phù hợp.
+A repeatable test is to send **one sample request** to an instrumented endpoint, record its Trace ID, search for the trace in the corresponding timeframe, confirm incoming and downstream spans plus full resource attributes are present, and cross-check version/Pod against Deployment info. If sampling is active, a single request might not be retained; check the sampler or use a test environment with appropriate trace capture enabled.
 
-## 11. Sampling, độ tin cậy và bảo mật
+## 11. Sampling, reliability, and security
 
-### 11.1. Sampling ảnh hưởng đến khả năng tra cứu
+### 11.1. Sampling affects lookup coverage
 
-Không phải mọi request đều phải lưu trace đầy đủ. **Head sampling** quyết định lưu từ sớm (thường lúc bắt đầu trace); **tail sampling** quyết định sau khi quan sát thêm span và thời lượng, ví dụ ưu tiên giữ các trace lỗi/chậm.
+Not every request needs a full trace stored. **Head sampling** decides early (usually at trace start); **tail sampling** decides after observing more spans and duration, e.g., prioritizing error or slow traces.
 
-Ví dụ biến môi trường theo quy ước OpenTelemetry của các SDK hỗ trợ:
+Example environment variables following OpenTelemetry conventions for supporting SDKs:
 
 ```yaml
 - name: OTEL_TRACES_SAMPLER
@@ -452,53 +452,53 @@ Ví dụ biến môi trường theo quy ước OpenTelemetry của các SDK hỗ
   value: "0.10"
 ```
 
-Với trace root phù hợp, cấu hình minh họa lấy mẫu khoảng 10% theo Trace ID và cố gắng tôn trọng quyết định sampling của parent. Tỷ lệ này **không có nghĩa mọi nhóm lỗi/version đều có đúng 10% mẫu**, cũng không cho phép kết luận không có trace tương đương không có lỗi.
+For eligible root traces, this illustrative config samples roughly 10% by Trace ID while respecting parent sampling decisions. This ratio **does not mean every error class or version receives exactly 10% coverage**, nor does the absence of traces mean there are no errors.
 
-Tail sampling cần Collector/topology có khả năng nhìn thấy các span của cùng trace, thường đòi hỏi routing nhất quán và đủ tài nguyên chờ quyết định. Tự bật tail sampling ở một gateway bất kỳ khi span của trace phân tán trên nhiều Collector có thể tạo quyết định không hoàn chỉnh.
+Tail sampling requires a Collector/topology capable of seeing all spans of the same trace, usually demanding consistent routing and enough memory/resources to buffer until the decision. Enabling tail sampling on an arbitrary gateway when a trace's spans spread across multiple Collectors can produce incomplete decisions.
 
-### 11.2. Các nguyên tắc vận hành an toàn
+### 11.2. Safe operational principles
 
-- **Giới hạn dữ liệu nhạy cảm:** Không ghi mật khẩu, token, cookie, dữ liệu thẻ, toàn bộ body request hoặc thông tin cá nhân không cần thiết vào span attributes, events, `baggage` hay log. Trường route nên dùng dạng khuôn mẫu như `/orders/{id}` thay vì URL mang ID người dùng.
-- **RBAC tối thiểu:** Collector chỉ cần quyền đọc metadata Kubernetes cần thiết. Không cấp quyền sửa Deployment/Secret cho Collector chỉ để enrich trace.
-- **Bảo vệ đường telemetry:** Dùng TLS, xác thực phù hợp, NetworkPolicy và phân quyền backend. Trace chứa thông tin kiến trúc dịch vụ, đường đi request và có thể chứa dữ liệu nội bộ.
-- **Giới hạn tài nguyên Collector:** Bật batching, memory limiter và kiểm soát queue/backpressure; theo dõi span bị từ chối, lỗi export, độ trễ pipeline và tình trạng backend.
-- **Retention và chi phí:** Định nghĩa thời gian lưu trace theo nhu cầu điều tra; kiểm soát sampling và độ lớn attributes. Một bảng tra cứu với filter Pod UID/version hữu ích hơn việc phát mọi thuộc tính tùy ý.
-- **Đồng hồ hệ thống:** Đồng bộ thời gian giữa node/Pod để biểu đồ trace phản ánh chính xác quan hệ và duration giữa các hệ.
+- **Limit sensitive data:** Do not record passwords, tokens, cookies, card data, full request bodies, or unnecessary personal data in span attributes, events, `baggage`, or logs. Route fields should use templates like `/orders/{id}` instead of URLs containing user IDs.
+- **Least-privilege RBAC:** The Collector only needs read access to required Kubernetes metadata. Do not grant permission to modify Deployments or read Secrets just to enrich traces.
+- **Protect the telemetry path:** Use TLS, appropriate authentication, NetworkPolicies, and backend authorization. Traces reveal service architecture, request paths, and potentially internal data.
+- **Bound Collector resources:** Enable batching, memory limiter, and queue/backpressure controls; monitor refused spans, export errors, pipeline latency, and backend health.
+- **Retention and cost:** Define trace retention based on investigation needs; control sampling and attribute sizes. A lookup table filtering by Pod UID/version is more useful than emitting arbitrary attributes everywhere.
+- **System clocks:** Keep clocks synchronized across nodes/Pods so trace waterfalls accurately reflect timing relationships and durations across systems.
 
-**Lưu ý về alert:** Trace mạnh ở điều tra nguyên nhân từng yêu cầu, còn đánh giá tổng thể độ tin cậy nên dựa vào metric có mẫu số và khoảng thời gian rõ ràng (tỷ lệ lỗi, latency, throughput). Một tập trace lấy mẫu không thay thế được SLI/SLO hay metric alert của ứng dụng.
+**Note on alerting:** Traces excel at diagnosing individual requests, whereas overall reliability evaluation should rely on metrics with clear denominators and time windows (error rate, latency, throughput). Sampled traces are not a substitute for application SLIs/SLOs or metric alerts.
 
-## 12. Bài thực hành đề xuất
+## 12. Suggested hands-on exercise
 
-**Bối cảnh:** Có một Deployment `checkout` trong namespace `shop-prod`, service `payment` ở namespace khác; cluster đã cài trace backend và có thể cấu hình OpenTelemetry Collector.
+**Context:** You have a Deployment `checkout` in namespace `shop-prod` and service `payment` in another namespace; the cluster has a trace backend installed and OpenTelemetry Collector is configurable.
 
-**Bước 1 — Tạo dữ liệu có thể liên kết.** Bật instrumentation đầu vào và đầu ra cho `checkout`, inject/extract W3C Trace Context, cấu hình `OTEL_SERVICE_NAME=checkout`, `service.version`, `k8s.namespace.name` và `k8s.pod.uid` từ metadata Pod.
+**Step 1 — Emit correlatable data.** Enable inbound and outbound instrumentation for `checkout`, inject/extract W3C Trace Context, and configure `OTEL_SERVICE_NAME=checkout`, `service.version`, `k8s.namespace.name`, and `k8s.pod.uid` from Pod metadata.
 
-**Bước 2 — Thu thập và enrich.** Đảm bảo Collector nhận OTLP từ ứng dụng, processor `k8sattributes` có quyền đọc phù hợp và backend nhận được span. Kiểm tra trong một trace có trường `k8s.pod.name`, `k8s.namespace.name`, `service.version` cùng thao tác HTTP liên quan.
+**Step 2 — Collect and enrich.** Ensure the Collector receives OTLP from the application, the `k8sattributes` processor has appropriate read permissions, and the backend receives spans. Verify a trace contains `k8s.pod.name`, `k8s.namespace.name`, and `service.version` along with the relevant HTTP operations.
 
-**Bước 3 — Tạo một request theo dõi được.** Gửi request kiểm thử với dữ liệu không nhạy cảm; ghi Trace ID từ log/response nếu ứng dụng hỗ trợ; mở trace và tìm nhánh call sang `payment`. Nếu có sampling, chọn cấu hình phù hợp trong môi trường thử nghiệm.
+**Step 3 — Generate a traceable request.** Send a test request with non-sensitive data; note the Trace ID from logs/response if supported by the app; open the trace and locate the call branch to `payment`. If sampling is active, choose suitable configuration in the test environment.
 
-**Bước 4 — Đổi phiên bản có kiểm soát.** Trong môi trường lab, triển khai bản `1.8.4` với nhãn version tương ứng và quan sát Pod mới. Khi có traffic tới cả bản cũ/mới trong rollout, tìm trace theo `service.version`, kiểm tra namespace và Pod UID. Không giả định request đã vào bản mới khi chưa thấy bằng chứng trên span.
+**Step 4 — Controlled version change.** In a lab environment, deploy version `1.8.4` with the matching version label and observe the new Pod. When traffic reaches both old and new versions during rollout, query traces by `service.version` and inspect namespace and Pod UID. Do not assume requests hit the new version until span evidence confirms it.
 
-**Bước 5 — Đánh giá đầy đủ.** So sánh lỗi/latency theo version, kiểm tra trạng thái Deployment và mức sử dụng tài nguyên, rồi dùng log có Trace ID để xác nhận nguyên nhân nếu có một request lỗi.
+**Step 5 — Full evaluation.** Compare errors/latency by version, check Deployment status and resource usage, and use logs carrying the Trace ID to confirm root cause if a request fails.
 
-**Tiêu chí hoàn thành:**
+**Completion criteria:**
 
-- Tìm được ít nhất một trace đầy đủ từ `checkout` đến `payment` có chung Trace ID và quan hệ span hợp lý.
-- Span từ `checkout` có đủ `service.name`, `service.version`, `k8s.namespace.name` và `k8s.pod.uid`; có thể xác định Pod tương ứng.
-- Lọc/nhóm được trace theo phiên bản để so sánh khi rollout, và giải thích được trường hợp Pod cũ đã bị xóa.
-- Phân biệt được **mất trace do sampling** với **mất trace do lỗi instrumentation/exporter/propagation**, dựa trên bằng chứng kiểm tra.
+- Find at least one complete trace from `checkout` to `payment` with a shared Trace ID and coherent span hierarchy.
+- Spans from `checkout` carry `service.name`, `service.version`, `k8s.namespace.name`, and `k8s.pod.uid`; the corresponding Pod can be identified.
+- Filter/group traces by version to compare during a rollout, and explain the case where an old Pod has already been deleted.
+- Distinguish **traces missing due to sampling** from **traces missing due to instrumentation/exporter/propagation failures**, based on verification evidence.
 
-## 13. Những điều cần ghi nhớ
+## 13. Key takeaways
 
-| Khi cần biết | Nguồn/thuộc tính ưu tiên |
+| When you need to know | Priority source/attribute |
 | --- | --- |
-| Một yêu cầu đã đi qua những service nào? | Trace ID, quan hệ parent/child span và `service.name` |
-| Độ trễ nằm ở bước nào? | Waterfall, duration, span kind/status, thuộc tính thao tác |
-| Request được xử lý ở namespace nào? | `k8s.namespace.name` trên **resource của span** |
-| Pod cụ thể thuộc đời nào đã nhận request? | `k8s.pod.uid`, kiểm tra thêm `k8s.pod.name` |
-| Phiên bản nào gây lỗi sau rollout? | `service.version` + điều kiện thời gian + so sánh nhiều trace/metric |
-| Vì sao span bị rời rạc? | Kiểm tra truyền `traceparent` giữa các hop |
-| Vì sao không tìm thấy Pod cũ? | Pod lifecycle, log/trace retention và lịch sử rollout |
-| Có thể kết luận dịch vụ khỏe từ trace được không? | Cần kết hợp metric SLI/SLO, trạng thái Kubernetes và log |
+| Which services did a request pass through? | Trace ID, parent/child span relationships, and `service.name` |
+| Which step caused latency? | Waterfall, duration, span kind/status, operation attributes |
+| Which namespace processed the request? | `k8s.namespace.name` on the **span's resource** |
+| Which specific Pod instance received the request? | `k8s.pod.uid`, cross-checked with `k8s.pod.name` |
+| Which version introduced errors after rollout? | `service.version` + time window + comparison across traces/metrics |
+| Why are spans disconnected? | Check `traceparent` propagation between hops |
+| Why is the old Pod no longer found? | Pod lifecycle, log/trace retention, and rollout history |
+| Can you conclude service health from traces alone? | Must combine with SLI/SLO metrics, Kubernetes state, and logs |
 
-Kubernetes quản lý trạng thái mong muốn của Deployment, Pod và Service, nhưng không trực tiếp biết toàn bộ hành trình một giao dịch. **Trace gắn đúng metadata Pod, namespace và phiên bản** tạo cầu nối giữa trải nghiệm request và thực thể Kubernetes đang phục vụ request đó. Khi áp dụng đúng propagation, instrumentation, enrichment và sampling, đội vận hành có thể truy vấn sự cố theo từng lần rollout, phân biệt lỗi theo version với lỗi tại một Pod, và đưa ra quyết định rollback, scale hay sửa dependency dựa trên bằng chứng.
+Kubernetes manages the desired state of Deployments, Pods, and Services, but does not directly see the full end-to-end journey of a transaction. **Traces properly enriched with Pod, namespace, and version metadata** bridge request experience and the Kubernetes entities serving that request. With proper propagation, instrumentation, enrichment, and sampling, operations teams can investigate incidents per rollout, distinguish version-wide regressions from single-Pod failures, and make rollback, scaling, or dependency-fix decisions backed by evidence.

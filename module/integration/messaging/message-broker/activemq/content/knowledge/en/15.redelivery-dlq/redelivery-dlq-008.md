@@ -1,11 +1,11 @@
-# Thiết kế lịch thử lại để tránh vòng lặp nóng và bão retry
+# Designing Retry Schedules to Avoid Hot Loops and Retry Storms
 
-> **Chương:** Gửi lại và DLQ  
-> **Trọng tâm:** Thiết kế lịch **redelivery có giới hạn, backoff và jitter** cho consumer sử dụng Apache ActiveMQ Artemis; nhận diện vòng lặp nóng, tránh bão retry khi dịch vụ downstream lỗi đồng loạt, và đưa message không thể xử lý sang dead-letter queue (DLQ) để xử lý có kiểm soát. Có đối chiếu cách ActiveMQ Classic điều khiển redelivery.
+> **Chapter:** Redelivery and DLQ  
+> **Focus:** Designing **bounded redelivery schedules with backoff and jitter** for consumers on Apache ActiveMQ Artemis; spotting hot loops, preventing retry storms when downstream services fail simultaneously, and routing unprocessable messages to a dead-letter queue (DLQ) for controlled handling. Includes a comparison with how ActiveMQ Classic controls redelivery.
 
-## 1. Khi rollback trở thành bộ khuếch đại lỗi
+## 1. When Rollback Becomes a Failure Amplifier
 
-Order Consumer lấy message `OrderCreated(O-1001)` rồi gọi Inventory API. Inventory đang trả HTTP 503. Consumer rollback JMS session, broker giao lại message, consumer lại gọi Inventory và lại rollback. Nếu không có khoảng chờ hoặc không giới hạn số lần thử, **một message có thể tạo hàng nghìn lời gọi thất bại** trong vài giây. Khi hàng nghìn message cùng lỗi, chúng tranh nhau connection, CPU và tài nguyên broker, khiến Inventory càng khó phục hồi.
+Order Consumer pulls `OrderCreated(O-1001)` and calls the Inventory API. Inventory is returning HTTP 503. The consumer rolls back its JMS session, the broker redelivers the message, the consumer calls Inventory again, and rolls back again. Without a wait interval or attempt cap, **one message can trigger thousands of failed calls** within seconds. When thousands of messages fail together, they contend for connections, CPU, and broker resources, making Inventory even harder to recover.
 
 ```mermaid
 flowchart LR
@@ -13,95 +13,95 @@ flowchart LR
     C --> I["Inventory HTTP 503"]
     I --> R["Rollback"]
     R --> Q
-    R -. "Không có delay<br/>lặp rất nhanh" .-> C
+    R -. "No delay<br/>loops very fast" .-> C
 ```
 
-Đây là **hot retry loop**: lỗi tạm thời bị khuếch đại thành tải liên tục. Nếu nhiều instance cùng thử lại sau đúng 5 giây, ta còn có **retry storm / thundering herd**: hàng loạt lời gọi đồng thời rơi vào dịch vụ vừa hồi phục.
+This is a **hot retry loop**: transient errors are amplified into continuous load. If multiple instances retry after exactly 5 seconds at once, you also get a **retry storm / thundering herd**: waves of concurrent calls slamming a recovering service.
 
-Một chính sách thử lại tốt phải trả lời đồng thời:
+A sound retry policy must answer all five questions:
 
-1. **Lỗi nào đáng retry?** HTTP 503/429, timeout, connection reset thường khác lỗi payload invalid, schema sai hoặc quyền truy cập vĩnh viễn.
-2. **Khi nào được thử lại?** Khoảng trì hoãn đầu, cách tăng dần, mức trần, thêm jitter.
-3. **Thử tối đa bao nhiêu lần?** Số lượt delivery và tổng thời gian chấp nhận được trước khi chuyển sang DLQ.
-4. **Ai điều phối retry?** Broker redelivery, client library, hay retry trong chính business code; tránh nhiều vòng retry lồng nhau.
-5. **Khi cả downstream gặp sự cố thì làm gì?** Giới hạn concurrency, tạm ngừng nhận, circuit breaker và kiểm soát backlog thay vì chỉ tăng delay.
+1. **Which errors deserve retries?** HTTP 503/429, timeouts, and connection resets differ from invalid payloads, broken schemas, or permanent permission failures.
+2. **When should retries occur?** Initial delay, growth curve, upper cap, and jitter.
+3. **How many attempts at most?** Delivery attempts and total acceptable duration before moving to DLQ.
+4. **Who orchestrates retries?** Broker redelivery, client library, or business-code retries—avoid nested retry loops.
+5. **What to do during widespread downstream outages?** Bound concurrency, pause receiving, circuit-break, and manage backlog instead of merely increasing delay.
 
-**Điểm phân biệt:** redelivery là việc broker phân phối lại **cùng một message chưa được xác nhận** sau rollback/consumer failure. Nó không đồng nghĩa ứng dụng tạo một message mới rồi gửi lại vào queue; cách thứ hai có vòng đời, delivery count và rủi ro trùng lặp khác.
+**Key distinction:** redelivery is the broker re-sending **the same unacknowledged message** after rollback/consumer failure. It is not the application creating a new message and re-publishing it to the queue; that second approach has a different lifecycle, delivery count, and duplicate risk.
 
-## 2. Sơ đồ vòng đời một message thất bại
+## 2. Lifecycle Diagram of a Failed Message
 
 ```mermaid
 flowchart TD
-    A["Message vào queue"] --> B["Delivery lần 1"]
-    B --> C{"Xử lý thành công?"}
-    C -->|"Có"| OK["Commit / acknowledge"]
-    C -->|"Không"| D["Rollback / cancel delivery"]
-    D --> E{"Còn lượt thử?"}
-    E -->|"Có"| F["Tính redelivery delay<br/>backoff + jitter"]
-    F --> G["Giữ message để giao lại<br/>khi đủ thời gian"]
-    G --> C2["Delivery lần tiếp theo"]
+    A["Message enters queue"] --> B["Delivery 1"]
+    B --> C{"Processing succeeded?"}
+    C -->|"Yes"| OK["Commit / acknowledge"]
+    C -->|"No"| D["Rollback / cancel delivery"]
+    D --> E{"Attempts left?"}
+    E -->|"Yes"| F["Compute redelivery delay<br/>backoff + jitter"]
+    F --> G["Hold message for redelivery<br/>until due"]
+    G --> C2["Next delivery"]
     C2 --> C
-    E -->|"Hết"| DLQ["Dead-letter address / DLQ"]
+    E -->|"Exhausted"| DLQ["Dead-letter address / DLQ"]
 ```
 
-Ở Artemis, **address settings** có thể chỉ định số lần giao tối đa, khoảng trì hoãn redelivery, hệ số nhân, trần độ trễ và hệ số tránh va chạm (*collision avoidance*). Khi consumer rollback một session transacted hoặc provider thu hồi delivery chưa ack, broker căn cứ vào trạng thái message và chính sách address/queue để phân phối lại.
+In Artemis, **address settings** specify max delivery attempts, redelivery delay, multiplier, delay cap, and collision avoidance factor. When a consumer rolls back a transacted session or the provider reclaims unacknowledged deliveries, the broker schedules redelivery using message state and address/queue policy.
 
-Điểm cần nhớ: **rollback không tự động có nghĩa message biến mất**. Broker có thể giữ message ở trạng thái chờ giao lại, chưa có trong số message sẵn sàng cho consumer. Thời điểm message thực sự được delivery lại còn phụ thuộc scheduler, số consumer, flow control, prefetch và tải broker.
+Remember: **rollback does not mean the message vanished**. The broker may hold the message waiting for redelivery, temporarily absent from ready-to-deliver counts. Exact redelivery timing also depends on the scheduler, consumer count, flow control, prefetch, and broker load.
 
-### 2.1. Các thời gian cần tách riêng
+### 2.1. Durations to Keep Separate
 
-| Thời gian | Bắt đầu tính từ đâu? | Liên quan đến |
+| Duration | Measured from when? | Related to |
 |---|---|---|
-| **Processing duration** | Consumer nhận message đến khi xử lý thành công/thất bại | Timeout HTTP/DB, CPU, khóa và thread pool |
-| **Redelivery delay** | Sau lần delivery thất bại theo cơ chế broker | Thời điểm message có thể được giao lại |
-| **End-to-end age** | Producer phát event đến khi xử lý xong hoặc DLQ | SLA nghiệp vụ, TTL, độ tươi dữ liệu |
-| **Outage duration** | Khi dependency ngừng đáp ứng đến khi khỏe lại | Số lần thử vô ích và khả năng tạo bão retry |
+| **Processing duration** | Consumer receives message until attempt succeeds/fails | HTTP/DB timeouts, CPU, locks, thread pools |
+| **Redelivery delay** | After failed delivery per broker mechanics | When message becomes eligible again |
+| **End-to-end age** | Producer emits event until completion or DLQ | Business SLA, TTL, data freshness |
+| **Outage duration** | Dependency stops responding until healthy again | Wasted retries and storm risk |
 
-Một lịch “thử lại mỗi 30 giây” không có nghĩa tổng thời gian xử lý là 30 giây: mỗi lượt còn chiếm thời gian xử lý và có thể chờ consumer. TTL/expiry có thể làm message hết hạn trước khi dùng hết retry budget.
+A "retry every 30 seconds" schedule does not mean total processing time is 30 seconds: each attempt also consumes processing time and consumer availability. TTL/expiry can expire a message before its retry budget finishes.
 
-## 3. Công thức backoff có trần và jitter
+## 3. Capped Exponential Backoff Formula and Jitter
 
-Giả sử khoảng delay ban đầu `D₀ = 2 giây`, hệ số tăng `m = 2`, trần `Dmax = 30 giây`. Với lần **giao lại thứ k**, `k >= 1`, delay danh nghĩa:
+Suppose initial delay `D₀ = 2 seconds`, multiplier `m = 2`, cap `Dmax = 30 seconds`. For the `k`-th **redelivery**, `k >= 1`, nominal delay is:
 
 \[
 D_k = \min\left(D_{\max},\, D_0 \times m^{k-1}\right)
 \]
 
-Với `max-delivery-attempts = 6` trong ví dụ, budget gồm **một lần giao ban đầu và tối đa năm lần giao lại** trước khi kết thúc bằng xử lý thành công hoặc chuyển DLQ theo chính sách. Bảng minh họa **chưa áp dụng jitter và chưa cộng thời gian xử lý**:
+With `max-delivery-attempts = 6` in the example, the budget includes **one initial delivery and up to five redeliveries** before ending in success or moving to the DLQ per policy. Illustrative table **without jitter and without processing time**:
 
-| Lần delivery | Delay trước lần đó | Thời điểm sớm nhất so với lúc đầu | Nếu vẫn lỗi |
+| Delivery | Delay before this delivery | Earliest elapsed time from start | If still failing |
 |---|---:|---:|---|
-| 1 | 0 giây | 0 giây | Chờ 2 giây |
-| 2 | 2 giây | ~2 giây | Chờ 4 giây |
-| 3 | 4 giây | ~6 giây | Chờ 8 giây |
-| 4 | 8 giây | ~14 giây | Chờ 16 giây |
-| 5 | 16 giây | ~30 giây | Chờ 30 giây |
-| 6 | 30 giây | ~60 giây | Hết lượt; vào DLQ nếu vẫn không thành công |
+| 1 | 0 sec | 0 sec | Wait 2 sec |
+| 2 | 2 sec | ~2 sec | Wait 4 sec |
+| 3 | 4 sec | ~6 sec | Wait 8 sec |
+| 4 | 8 sec | ~14 sec | Wait 16 sec |
+| 5 | 16 sec | ~30 sec | Wait 30 sec |
+| 6 | 30 sec | ~60 sec | Budget exhausted; move to DLQ if still failing |
 
-Đây là lịch **có trần, giới hạn tổng số lần thử**; khoảng chờ không tiếp tục tăng vô hạn. Nếu sau 6 lần vẫn không xử lý được, tiếp tục giữ message vô thời hạn chỉ khiến queue tích tụ và khó phát hiện lỗi vĩnh viễn.
+This schedule is **capped and bounded in attempts**; wait intervals do not grow infinitely. If processing still fails after 6 attempts, keeping the message indefinitely only bloats queues and hides permanent errors.
 
-### 3.1. Jitter giảm việc nhiều message cùng thức dậy
+### 3.1. Jitter Prevents Many Messages from Waking Up Together
 
-Nếu mọi message đều lỗi lúc 10:00:00 và có delay cố định 2 giây, hàng nghìn message có thể đồng loạt eligible lúc 10:00:02. **Jitter** làm phân tán thời điểm đủ điều kiện nhận lại. Với hệ số tránh va chạm minh họa `0.15`, khoảng chờ có thể dao động quanh delay danh nghĩa, ví dụ quanh 2 giây thay vì tất cả cùng đúng 2.000 ms. Biên độ, thứ tự áp dụng trần và kết quả thực tế phải xem implementation/phiên bản broker.
+If all messages fail at 10:00:00 with a fixed 2-second delay, thousands become eligible simultaneously at 10:00:02. **Jitter** spreads out redelivery eligibility times. With an illustrative collision-avoidance factor of `0.15`, waits vary around the nominal delay—for example, around 2 seconds rather than all firing at exactly 2,000 ms. Spread width, order of applying the cap, and exact results depend on the broker implementation/version.
 
-**Jitter không giảm tổng số message thất bại cần xử lý**; nó chủ yếu giảm các đỉnh đồng thời. Nếu backend vẫn không khỏe, cần thêm concurrency limit, circuit breaker và giới hạn throughput.
+**Jitter does not reduce total failed messages needing work**; it primarily flattens concurrent spikes. If the backend stays unhealthy, add concurrency limits, circuit breakers, and throughput caps.
 
-### 3.2. Độ dài lịch retry phải xuất phát từ mục tiêu nghiệp vụ
+### 3.2. Retry Schedule Length Must Come from Business Goals
 
-Đừng chọn `10` hay `100` lần thử chỉ vì giá trị nghe có vẻ đủ an toàn. Ví dụ:
+Do not pick `10` or `100` attempts simply because it sounds safe. For example:
 
-- Event cập nhật trạng thái shipment cho dashboard có thể chịu chờ vài phút.
-- Event xác nhận thanh toán cần thời gian phản hồi chặt hơn và hành lang xử lý thủ công khi chưa rõ kết quả.
-- Event điều phối batch không yêu cầu real-time có thể dùng lịch hàng phút hoặc hàng giờ nhưng phải tính giới hạn retention/TTL và backlog.
+- Shipment-status updates for a dashboard can tolerate waiting several minutes.
+- Payment-confirmation events require tighter latency bounds and manual reconciliation paths when outcomes are uncertain.
+- Non-real-time batch orchestration events can use minute- or hour-scale schedules, provided retention/TTL and backlog limits are accounted for.
 
-Lập **retry budget** gồm số lượt, tổng thời gian chờ, timeout từng attempt, concurrency và tài nguyên có thể chiếm dụng. Khi tổng thời gian dự kiến vượt SLA, cân nhắc chuyển sang trạng thái pending/manual review sớm thay vì tiếp tục thử một cách mù quáng.
+Define a **retry budget** covering attempt count, total wait time, per-attempt timeout, concurrency, and allowed resource footprint. When expected total time exceeds SLA, consider transitioning early to pending/manual review rather than retrying blindly.
 
-## 4. Cấu hình Artemis: redelivery delay, multiplier, cap, jitter và DLQ
+## 4. Configuring Artemis: Redelivery Delay, Multiplier, Cap, Jitter, and DLQ
 
-Ví dụ dành cho một Artemis instance đã chạy và có broker config `broker.xml`. Nội dung dưới đây gồm các **phần tử con của `<core>`**, cần chèn vào các khối `<addresses>` và `<address-settings>` đang tồn tại; không tạo nhiều wrapper trùng nhau nếu broker đã có các khối đó.
+This example targets a running Artemis instance with `broker.xml`. The snippets below are **child elements of `<core>`** to insert into existing `<addresses>` and `<address-settings>` blocks; do not create duplicate wrapper blocks if they already exist.
 
 ```xml
-<!-- Trong <addresses> hiện có -->
+<!-- Inside existing <addresses> -->
 <address name="lab.retry.orders">
     <anycast>
         <queue name="lab.retry.orders"/>
@@ -113,7 +113,7 @@ Ví dụ dành cho một Artemis instance đã chạy và có broker config `bro
     </anycast>
 </address>
 
-<!-- Trong <address-settings> hiện có -->
+<!-- Inside existing <address-settings> -->
 <address-setting match="lab.retry.orders">
     <dead-letter-address>DLQ</dead-letter-address>
     <max-delivery-attempts>6</max-delivery-attempts>
@@ -124,63 +124,63 @@ Ví dụ dành cho một Artemis instance đã chạy và có broker config `bro
 </address-setting>
 ```
 
-### 4.1. Ý nghĩa chính xác các trường
+### 4.1. Exact Meaning of Each Field
 
-| Tên cấu hình | Ý nghĩa trong Artemis | Tác dụng với lịch đang thiết kế |
+| Setting | Meaning in Artemis | Effect on designed schedule |
 |---|---|---|
-| `match="lab.retry.orders"` | Áp policy cho address khớp tên/pattern | Chỉ nhánh queue lab được áp dụng |
-| `dead-letter-address` | Address đích khi message vượt giới hạn giao lại hoặc được dead-letter theo cơ chế phù hợp | `DLQ`, cần queue binding để lưu |
-| `max-delivery-attempts` | Số lần delivery tối đa trước khi xử lý không thành công chuyển sang dead-letter | `6` lượt tính cả lần đầu |
-| `redelivery-delay` | Độ trễ redelivery cơ sở, theo millisecond | `2000 ms` |
-| `redelivery-delay-multiplier` | Hệ số tăng cho những lần giao tiếp theo | `2.0` |
-| `max-redelivery-delay` | Giới hạn độ trễ danh nghĩa khi backoff tăng | `30000 ms` |
-| `redelivery-collision-avoidance-factor` | Cho phép độ lệch thời gian để giảm nhiều message đến lại đúng cùng một thời điểm | `0.15` |
+| `match="lab.retry.orders"` | Applies policy to matching address name/pattern | Only the lab queue branch matches |
+| `dead-letter-address` | Target address when delivery attempts are exhausted or dead-lettered | `DLQ`; needs a queue binding to store messages |
+| `max-delivery-attempts` | Max deliveries before failed processing moves to dead-letter | `6` attempts including the first |
+| `redelivery-delay` | Base redelivery delay, in milliseconds | `2000 ms` |
+| `redelivery-delay-multiplier` | Multiplier for subsequent deliveries | `2.0` |
+| `max-redelivery-delay` | Nominal upper cap as backoff grows | `30000 ms` |
+| `redelivery-collision-avoidance-factor` | Allows random timing spread to keep many messages from arriving at the exact same instant | `0.15` |
 
-Không lẫn `dead-letter-address` với `expiry-address`. **DLQ** dành cho các message không được xử lý thành công sau policy; **expiry** liên quan message vượt hạn sống. Nếu message có TTL nhỏ hơn tổng retry window, nó có thể hết hạn trước khi đạt mức delivery cuối.
+Do not confuse `dead-letter-address` with `expiry-address`. **DLQ** handles messages failing policy processing; **expiry** handles messages exceeding their lifespan. If a message's TTL is shorter than the retry window, it can expire before reaching its final delivery attempt.
 
-**Điều kiện của DLQ:** phải tồn tại address/queue nhận dead-letter message, đúng routing type và policy quyền phù hợp. Chỉ khai báo `<dead-letter-address>DLQ</dead-letter-address>` mà không có binding hợp lệ có thể khiến message không nằm ở nơi người vận hành kỳ vọng. Nếu nhiều source queue cùng forward tới một DLQ chung, phải giữ đủ metadata nguồn để tra cứu và replay chính xác.
+**DLQ prerequisites:** a dead-letter receiving address/queue must exist with the proper routing type and permissions. Declaring `<dead-letter-address>DLQ</dead-letter-address>` without a valid binding may prevent messages from landing where operators expect. If multiple source queues forward into a shared DLQ, preserve enough origin metadata to trace and replay accurately.
 
-### 4.2. Những giới hạn cấu hình cần kiểm chứng
+### 4.2. Configuration Caveats to Verify
 
-1. **Chính sách áp theo address:** nếu source address có nhiều queue hoặc wildcard match nhiều address, chúng có thể cùng chịu policy, nên luôn đối chiếu với routing topology.
-2. **Giới hạn attempts:** đếm lần giao theo semantics Artemis; không tự quy đổi `max-delivery-attempts=6` thành “sáu lần retry sau lần đầu”.
-3. **Backoff/jitter:** bảng thời gian là danh nghĩa; broker không cam kết giao message đúng từng millisecond. Cần xác minh trên broker phiên bản thực.
-4. **Persistence:** dùng persistent message và durable broker storage nếu muốn giữ scheduled redelivery/backlog qua restart. Cấu hình journal và volume vẫn quyết định độ bền thực tế.
-5. **Đổi policy khi queue còn backlog:** trạng thái delivery count, scheduled deliveries hiện có và việc thay đổi `broker.xml` không nhất thiết được tính lại đồng loạt như người dùng kỳ vọng. Kiểm thử cấu hình mới trên lab trước khi áp production.
-6. **Permission:** consumer xử lý message cần quyền consume; thao tác quản trị DLQ/replay cần quyền riêng. Không cấp quyền xóa/replay DLQ đại trà cho tất cả consumer.
+1. **Per-address policy:** if a source address has multiple queues or a wildcard matches multiple addresses, they share the policy—always cross-check against routing topology.
+2. **Attempt limit:** counted per Artemis delivery semantics; do not equate `max-delivery-attempts=6` with "six retries after the initial delivery."
+3. **Backoff/jitter:** the timing table is nominal; the broker does not guarantee millisecond-exact delivery. Verify on your actual broker version.
+4. **Persistence:** use persistent messages and durable broker storage to retain scheduled redeliveries/backlogs across restarts. Journal and disk config still dictate real durability.
+5. **Changing policy with backlog present:** existing delivery counts, scheduled deliveries, and `broker.xml` edits may not recalculate retroactively as expected. Test changes in a lab before production.
+6. **Permissions:** processing consumers need consume rights; DLQ admin/replay operations need separate permissions. Never grant broad DLQ delete/replay permissions to all consumers.
 
-### 4.3. Khi nào dùng một DLQ chung, khi nào tách riêng?
+### 4.3. When to Use One Shared DLQ vs. Separate DLQs
 
-Một DLQ chung giúp quan sát tập trung trong lab nhỏ. Ở production, nếu khối lượng lớn hoặc dữ liệu nhạy cảm, nên cân nhắc **dead-letter queue theo domain/address**, chính sách retention, phân quyền, ngưỡng cảnh báo và owner xử lý. Không để các message thất bại của Payments lẫn với Audit mà không có nguồn gốc và quy trình tái xử lý.
+A shared DLQ simplifies observation in a small lab. In production, with high volume or sensitive data, consider **per-domain/address DLQs**, retention policies, RBAC, alert thresholds, and dedicated owners. Never mix failed Payments messages with Audit messages without origin tracking and separate reprocessing workflows.
 
-## 5. Phân loại lỗi và quyết định “retry hay không?”
+## 5. Classifying Errors and Deciding "Retry or Not?"
 
-Không phải mọi exception đều xứng đáng được đẩy qua lịch backoff:
+Not every exception deserves a pass through the backoff schedule:
 
-| Nhóm lỗi | Ví dụ | Phản ứng đề xuất |
+| Error class | Examples | Recommended response |
 |---|---|---|
-| **Transient** | 503, timeout, connection reset, database temporarily unavailable | Rollback, để broker redeliver theo backoff và retry budget |
-| **Throttling** | HTTP 429, downstream gửi `Retry-After` | Tôn trọng khả năng phục hồi/khả năng xử lý; nếu chỉ có broker backoff tĩnh, cần cơ chế pause/throttle phù hợp |
-| **Permanent/data invalid** | Sai schema, thiếu trường bắt buộc, không thể parse dữ liệu theo contract | Quarantine sớm theo policy; tránh đốt hết budget khi lỗi không tự hồi phục |
-| **Authorization/configuration** | Sai credentials, thiếu quyền, endpoint sai môi trường | Cảnh báo và tạm ngừng luồng; retry hàng nghìn message không sửa được cấu hình |
-| **Kết quả nghiệp vụ không chắc chắn** | HTTP payment timeout sau khi downstream có thể đã charge thành công | Đối soát bằng idempotency key trước khi gọi lại; retry mù gây tác dụng trùng |
+| **Transient** | 503, timeout, connection reset, DB temporarily unavailable | Roll back; let broker redeliver with backoff and retry budget |
+| **Throttling** | HTTP 429, downstream returns `Retry-After` | Respect recovery/capacity; if broker only offers static backoff, pause/throttle appropriately |
+| **Permanent/data invalid** | Schema mismatch, missing required field, unparseable contract | Quarantine early per policy; avoid burning budget on unrecoverable errors |
+| **Authorization/config** | Bad credentials, missing permissions, wrong env endpoint | Alert and pause flow; retrying thousands of messages won't fix config |
+| **Uncertain business outcome** | Payment HTTP timeout after downstream may have charged | Reconcile via idempotency key before retrying; blind retry duplicates effects |
 
-Nếu **tất cả** message đều không xử lý được do backend đang down, dùng một giới hạn retry per-message đơn thuần có thể đẩy cả backlog sang DLQ. Khi xác nhận sự cố diện rộng, có thể **tạm dừng việc tiêu thụ** hoặc giảm concurrency để bảo toàn retry budget cho tới lúc dependency hồi phục, thay vì buộc mọi message thất bại sáu lần.
+If **every** message fails because the backend is down, a per-message retry cap can push the entire backlog into the DLQ. Once a widespread outage is confirmed, **pause consumption** or reduce concurrency to preserve retry budgets until the dependency recovers, instead of forcing every message through six failures.
 
-**Không dùng `Thread.sleep(...)` trong mỗi consumer thread như cơ chế backoff chính.** Cách đó giữ thread/session/connection trong khi chỉ chờ thời gian, giảm khả năng xử lý message khác và dễ tạo deadlock/cạn pool khi tải cao. Với Artemis, ưu tiên rollback/để broker sắp lịch redelivery hoặc dùng scheduler/queue delay được thiết kế riêng.
+**Do not use `Thread.sleep(...)` inside each consumer thread as your primary backoff mechanism.** It pins threads, sessions, and connections while merely waiting, lowering capacity for other work and risking pool exhaustion/deadlocks under load. On Artemis, prefer rolling back so the broker schedules redelivery, or use dedicated delay queues/schedulers.
 
-## 6. Lab Jakarta Messaging: quan sát các lượt redelivery trên Artemis
+## 6. Jakarta Messaging Lab: Observing Artemis Redeliveries
 
-Lab này mô phỏng hai loại message trên queue `lab.retry.orders`:
+This lab simulates two message types on `lab.retry.orders`:
 
-- `mode=transient`: hai lượt đầu giả lập lỗi; đến **lần delivery thứ ba** xử lý thành công và `commit()`.
-- `mode=poison`: mọi lần xử lý đều thất bại; sau khi hết budget, broker chuyển message sang `DLQ`.
+- `mode=transient`: simulates errors on the first two attempts; succeeds and calls `commit()` on **delivery 3**.
+- `mode=poison`: every attempt fails; once budget runs out, the broker moves the message to `DLQ`.
 
-Ứng dụng chỉ **rollback** để kích hoạt cơ chế broker redelivery. Không gọi `Thread.sleep`, không tạo message mới và không tự tăng bộ đếm lần thử. `JMSXDeliveryCount` được đọc từ message khi broker/provider cung cấp, còn `JMSRedelivered` cho biết đây có phải một lần giao lại theo JMS hay không.
+The application simply calls **rollback** to trigger broker redelivery. It never calls `Thread.sleep`, creates no new messages, and maintains no custom attempt counter. `JMSXDeliveryCount` is read from the message when supplied by the broker/provider, and `JMSRedelivered` indicates whether JMS considers it a redelivery.
 
-### 6.1. Maven và môi trường
+### 6.1. Maven and Environment
 
-Ví dụ dùng Java 17, Maven, Artemis Jakarta client. Có thể sử dụng một phiên bản client đã được kiểm thử tương thích với broker; phiên bản sau đây chỉ để cố định dependency của lab:
+Uses Java 17, Maven, and the Artemis Jakarta client. Use a client version tested compatible with your broker; the version below simply pins the lab dependency:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -220,7 +220,7 @@ Ví dụ dùng Java 17, Maven, Artemis Jakarta client. Có thể sử dụng m�
 </project>
 ```
 
-Broker phải đã nạp `broker.xml` ở mục 4, có queue `lab.retry.orders` và `DLQ`. Tạo file `src/main/java/RetryScheduleLab.java`:
+The broker must have `broker.xml` from Section 4 loaded with `lab.retry.orders` and `DLQ`. Create `src/main/java/RetryScheduleLab.java`:
 
 ```java
 import jakarta.jms.Connection;
@@ -339,12 +339,12 @@ public final class RetryScheduleLab {
                             message.getJMSRedelivered());
 
                     if (fail) {
-                        // Broker lap lich giao lai; KHONG sleep / resend.
+                        // Broker schedules redelivery; DO NOT sleep / resend.
                         session.rollback();
                         System.out.println("ROLLED_BACK eventId=" + id);
                     } else {
-                        // Minh hoa success; production chi commit SAU
-                        // khi side effect nghiep vu da thanh cong.
+                        // Illustrates success; production commits ONLY AFTER
+                        // business side effects succeed.
                         session.commit();
                         System.out.println("COMMITTED eventId=" + id);
                     }
@@ -359,31 +359,31 @@ public final class RetryScheduleLab {
 }
 ```
 
-**Giới hạn của ví dụ:** Logic `attempt < 3` chỉ tạo lỗi giả lập để thấy lịch retry; production phải phân loại lỗi dựa trên trạng thái dependency, dữ liệu và khả năng khôi phục, không dựa vào số lần delivery để cho rằng nghiệp vụ tự hết lỗi. Mã không thực hiện database side effects nên không mô phỏng atomicity với DB; trong thực tế consumer vẫn cần idempotency.
+**Limitations of the example:** `attempt < 3` merely simulates errors to reveal the retry schedule; production must classify failures by dependency state, data validity, and recoverability—never assume business issues resolve themselves based on delivery count. The code performs no database side effects and therefore does not simulate DB atomicity; in real deployments consumers still need idempotency.
 
-### 6.2. Các lệnh chạy
+### 6.2. Run Commands
 
-Trên Bash/WSL:
+On Bash/WSL:
 
 ```bash
 export BROKER_URL='tcp://localhost:61616'
 export BROKER_USER='lab'
 export BROKER_PASSWORD='replace-with-local-secret'
 
-# Test 1: loi tam thoi, thanh cong o lan delivery thu 3.
+# Test 1: transient error, succeeds on delivery 3.
 mvn -q compile exec:java -Dexec.mainClass=RetryScheduleLab -Dexec.args="send transient"
 mvn -q compile exec:java -Dexec.mainClass=RetryScheduleLab -Dexec.args="consume 20"
 
-# Test 2: loi vinh vien, kiem tra DLQ sau khi het budget.
+# Test 2: permanent error, verify DLQ after exhausting budget.
 mvn -q compile exec:java -Dexec.mainClass=RetryScheduleLab -Dexec.args="send poison"
 mvn -q compile exec:java -Dexec.mainClass=RetryScheduleLab -Dexec.args="consume 100"
 ```
 
-Trên PowerShell, dùng `$env:BROKER_URL = 'tcp://localhost:61616'`, `$env:BROKER_USER = 'lab'` và `$env:BROKER_PASSWORD = '...'` rồi chạy các lệnh Maven tương tự. Trong hai bài thử, hãy đảm bảo queue lab không có message cũ hoặc ghi lại `eventId` để phân biệt. Chỉ xóa/purge đúng queue thử nghiệm khi đã quyết định bỏ dữ liệu; không xóa DLQ chung nếu nó có sự kiện của hệ thống khác.
+On PowerShell, set `$env:BROKER_URL = 'tcp://localhost:61616'`, `$env:BROKER_USER = 'lab'`, and `$env:BROKER_PASSWORD = '...'` and run the same Maven commands. Across both tests, make sure the lab queue has no leftover messages or note `eventId` to distinguish runs. Only purge the dedicated test queue when discarding test data intentionally; never purge a shared DLQ containing events from other systems.
 
-### 6.3. Cách đọc kết quả
+### 6.3. Interpreting the Output
 
-Ví dụ **thời gian chỉ mang tính minh họa** (jitter, thời gian xử lý và scheduling khiến mốc thực tế dao động):
+Timing example is **illustrative only** (jitter, processing time, and scheduling cause actual times to vary):
 
 ```text
 SENT eventId=... mode=transient time=...
@@ -395,103 +395,103 @@ DELIVERY time=T0+~6s ... count=3 redelivered=true
 COMMITTED
 ```
 
-Với `poison`, dự kiến có các lượt delivery được giãn dần rồi sau lần thứ sáu bị rollback, Artemis chuyển message sang `DLQ` theo policy. Cần kiểm tra **message/queue trong broker management** chứ không chỉ đọc log ứng dụng. Nếu consumer dừng trước khi đủ sáu lượt hoặc broker chưa lên đúng cấu hình, message có thể còn ở queue nguồn, đang scheduled hoặc chưa đến DLQ.
+With `poison`, expect spaced deliveries until after the 6th rollback, when Artemis moves the message to `DLQ` per policy. Inspect **messages/queues in broker management** rather than relying only on application logs. If the consumer stops before six deliveries or the broker did not load the config, the message may remain in the source queue, stay scheduled, or fail to reach the DLQ.
 
-**Không so timestamps bằng phép bằng tuyệt đối:** backoff 2–4–8–16–30 giây là delay danh nghĩa; jitter, thời gian rollback, tải và kiểm soát luồng có thể thay đổi khoảng cách quan sát. Lệnh `consume 100` là thời gian dành cho lab, không phải SLA mà broker cam kết.
+**Do not compare timestamps with exact equality:** 2–4–8–16–30 second backoffs are nominal; jitter, rollback time, load, and flow control alter observed intervals. `consume 100` is a lab window, not a broker-guaranteed SLA.
 
-### 6.4. Bảng kiểm chứng bắt buộc
+### 6.4. Mandatory Verification Table
 
-| Test | Count kỳ vọng | Queue sau test | Bằng chứng |
+| Test | Expected count | Queue after test | Evidence |
 |---|---|---|---|
-| `transient` | Lần 1 lỗi; lần 2 lỗi; lần 3 thành công | Message không còn chờ ở source, không vào DLQ do case này | Cùng `eventId` qua ba dòng DELIVERY, sau cùng `COMMITTED` |
-| `poison` | Lỗi ở tất cả delivery tới giới hạn | Message đến `DLQ` nếu policy và binding đúng | Log rollback, số lần giao, message mang `eventId` trong DLQ |
-| Broker restart giữa lúc chờ delay | Tùy policy/persistence, message vẫn cần được phục hồi | Source hoặc scheduled state, sau đó tiếp tục route | Persistent message, data volume, broker logs và ID |
-| Consumer dừng hẳn trong outage | Không còn rollback mới | Message/backlog tồn tại và chờ | Consumer count, ready/scheduled count, age |
+| `transient` | Fail 1; fail 2; succeed 3 | Message leaves source, does not enter DLQ for this case | Same `eventId` across three DELIVERY lines, ending with `COMMITTED` |
+| `poison` | Fail on every delivery up to limit | Message arrives in `DLQ` when policy and binding are valid | Rollback logs, delivery count, message with `eventId` in DLQ |
+| Broker restart during wait delay | Depending on policy/persistence, message must recover | Source or scheduled state, then resumes routing | Persistent message, data volume, broker logs, and ID |
+| Consumer completely stopped during outage | No new rollbacks | Message/backlog persists and waits | Consumer count, ready/scheduled count, age |
 
-Để tránh làm thay đổi dữ liệu khi kiểm chứng, dùng tính năng **browse** của console/management API. Một consumer gọi `receive` và `commit` sẽ thực sự tiêu thụ message; không nên dùng nó để chỉ “nhìn thử DLQ”.
+To avoid mutating data during inspection, use **browse** in the console/management API. A consumer calling `receive` and `commit` consumes the message and should not be used just to "peek at the DLQ."
 
-## 7. Cách bão retry hình thành dù đã có backoff
+## 7. How Retry Storms Form Despite Backoff
 
-Một backoff đúng cho **từng message** chưa chắc đã bảo vệ được hệ thống khi số message rất lớn. Giả sử có `100 message mới/giây` và downstream chịu tối đa `120 request/giây`. Nếu mọi lượt xử lý độc lập thất bại với xác suất `p`, và giới hạn tối đa sáu lượt, số attempt kỳ vọng **trên một message** trong mô hình đơn giản là:
+A valid **per-message** backoff does not automatically protect the system under high message volume. Suppose `100 new messages/sec` arrive and downstream handles at most `120 requests/sec`. If every independent attempt fails with probability `p` up to six attempts, expected attempts **per message** in a simplified model are:
 
 \[
 E[A] = 1 + p + p^2 + p^3 + p^4 + p^5
 \]
 
-| Xác suất thất bại mỗi lượt (giả định độc lập) | Lượt thử kỳ vọng / message | Tải attempt tương đương ở dòng 100 message mới/giây* |
+| Failure probability per attempt (assumed independent) | Expected attempts / message | Equivalent attempt load at 100 new msgs/sec* |
 |---|---:|---:|
 | `p=0` | 1.00 | ~100/s |
 | `p=0.30` | ~1.43 | ~143/s |
 | `p=0.90` | ~4.69 | ~469/s |
 | `p=1` | 6.00 | ~600/s |
 
-*Tải tương đương là trung bình dài hạn khi luồng ổn định và queue được phục vụ đủ; **không** phải dự đoán instant RPS khi áp dụng delay/jitter, và xác suất lỗi trong thực tế không độc lập. Dù vậy, nó cho thấy: retries có thể khiến tổng lượt gọi vượt năng lực backend và làm lỗi càng kéo dài.*
+*Equivalent load is a steady-state long-run average assuming the queue is served adequately; it is **not** an instantaneous RPS forecast under delay/jitter, and real failure probabilities are correlated rather than independent. Even so, it shows how retries can push total request rate past backend capacity and prolong outages.*
 
-Nếu trong code HTTP client cũng tự retry ba lượt trong một lần xử lý JMS, còn Artemis cho phép sáu lần delivery, **một event có thể tạo tới 18 lần gọi** downstream. Lồng thêm retry của SDK/database có thể nhân số lượt hơn nữa. Vì thế phải xác định **một tầng sở hữu retry chính** và ngân sách tổng của cả pipeline.
+If HTTP client code also retries three times inside one JMS delivery while Artemis permits six deliveries, **one event can generate up to 18 downstream calls**. Adding SDK/database retries multiplies it further. Therefore designate **one primary retry-owning layer** and a pipeline-wide budget.
 
-### 7.1. Bộ cơ chế chống bão theo từng tầng
+### 7.1. Layered Storm-Prevention Controls
 
-| Cơ chế | Nơi áp dụng | Mục đích |
+| Mechanism | Where applied | Purpose |
 |---|---|---|
-| **Exponential backoff có cap** | Artemis address settings | Giảm nhịp retry của từng message |
-| **Jitter/collision avoidance** | Artemis redelivery policy | Giảm đỉnh đồng thời khi nhiều message cùng lỗi |
-| **Max delivery attempts + DLQ** | Broker | Chặn hot loop vô hạn và cô lập poison messages |
-| **Giới hạn số consumer/concurrency** | Consumer deployment / pool | Giữ tổng request đến dependency trong khả năng phục vụ |
-| **Circuit breaker và pause consumer** | Ứng dụng/vận hành | Ngừng tạo thêm lượt lỗi khi downstream đã xác nhận outage |
-| **Rate limiting/token bucket** | Worker/API client/gateway | Giới hạn lưu lượng kể cả khi backlog lớn |
-| **Health check, queue pressure alert** | Monitoring | Phát hiện retry storm và backlog sớm |
-| **Idempotency** | Consumer và downstream side effects | Chặn tác dụng nghiệp vụ lặp khi broker giao lại message |
+| **Capped exponential backoff** | Artemis address settings | Slows retry cadence per message |
+| **Jitter/collision avoidance** | Artemis redelivery policy | Flattens synchronized spikes when many messages fail together |
+| **Max delivery attempts + DLQ** | Broker | Stops infinite hot loops and isolates poison messages |
+| **Consumer/concurrency limits** | Consumer deployment / pool | Keeps total downstream requests within capacity |
+| **Circuit breaker & consumer pause** | Application/operations | Stops generating failing calls during confirmed downstream outage |
+| **Rate limiting/token bucket** | Worker/API client/gateway | Caps traffic even when backlog is huge |
+| **Health checks, queue pressure alerts** | Monitoring | Detects retry storms and growing backlogs early |
+| **Idempotency** | Consumer and downstream side effects | Prevents duplicate business effects upon redelivery |
 
-**Một cảnh báo:** nếu giảm số consumers hoặc pause hoàn toàn, backlog và độ trễ xử lý sẽ tăng. Đây có thể là điều đúng khi dependency đang lỗi, nhưng cần biết dung lượng broker, retention/TTL, SLA nghiệp vụ và thời điểm mở lại để không chuyển toàn bộ sự cố thành mất message do expiry/storage.
+**Caveat:** reducing consumers or pausing completely increases backlog and latency. That may be the right choice when a dependency is down, provided you track broker storage, retention/TTL, business SLAs, and recovery timing so you do not turn an outage into message loss via expiry or disk exhaustion.
 
-### 7.2. Circuit breaker nên can thiệp thế nào?
+### 7.2. How Should a Circuit Breaker Intervene?
 
-Khi Inventory đã lỗi diện rộng:
+When Inventory suffers a widespread outage:
 
-1. Worker đo tỷ lệ 503/timeout và mở circuit breaker theo ngưỡng.
-2. Dừng/giảm việc nhận message mới trên những consumer liên quan theo lifecycle an toàn; hoàn tất hoặc rollback những delivery còn in-flight.
-3. Duy trì backlog trên broker bằng persistent storage, quan sát queue depth và disk/paging.
-4. Khi Inventory hồi phục, mở lại theo **ramp-up**: tăng số consumer hoặc request rate từng bước, có jitter và giới hạn tải.
-5. Theo dõi retry failure rate và DLQ; nếu lỗi tiếp tục, quay về chế độ bảo vệ.
+1. Workers track 503/timeout rates and trip the circuit breaker at a threshold.
+2. Gracefully pause/reduce fetching new messages on affected consumers; finish or roll back in-flight deliveries.
+3. Retain backlog on the broker using persistent storage while watching queue depth and disk/paging.
+4. Once Inventory recovers, reopen with a **ramp-up**: gradually increase active consumers or request rate with jitter and load caps.
+5. Watch retry failure rate and DLQ; drop back into protective mode if errors resume.
 
-Không để mọi replica cùng tự đóng/mở theo nhịp giống hệt nếu đang vận hành tải cao; cấu hình ngưỡng, cửa sổ đo và randomization phù hợp để tránh dao động “mở → nghẽn → đóng → mở”.
+Avoid having every replica open and close in lockstep under heavy load; tune thresholds, measurement windows, and randomization to prevent "open → overload → close → open" oscillations.
 
-## 8. DLQ là điểm kết thúc retry có kiểm soát, không phải nơi xóa lỗi
+## 8. DLQ Is a Controlled Retry Exit, Not Error Erasure
 
-Với một **poison message** (không thể xử lý do payload sai hoặc bug cố định), retry nhiều lần chỉ tạo tải. DLQ tách message đó khỏi luồng tiêu thụ chính để các message hợp lệ không phải chờ một lỗi vĩnh viễn.
+For a **poison message** (unprocessable due to bad payload or fixed bug), retrying repeatedly only burns capacity. The DLQ separates that message from the main consumer stream so valid messages are not stuck behind a permanent failure.
 
-Điều quan trọng nhất sau khi đưa vào DLQ là xác định **nguyên nhân, chủ sở hữu và chính sách replay**. Một message xuất hiện trong DLQ chưa được xử lý thành công; đó là một **trạng thái cần hành động**.
+What matters most after DLQ routing is identifying **root cause, owner, and replay policy**. A message in the DLQ has not been successfully processed; it is an **actionable state**.
 
-### 8.1. Cách tổ chức quy trình vận hành DLQ
+### 8.1. Organizing DLQ Operations
 
-| Giai đoạn | Thao tác | Điều cần giữ lại |
+| Stage | Action | What to preserve |
 |---|---|---|
-| **Phát hiện** | Alert khi DLQ tăng, message cũ quá ngưỡng hoặc quá nhiều source cùng lỗi | Thời gian, queue nguồn, event ID, nhóm lỗi |
-| **Phân loại** | Phân biệt payload invalid, lỗi code, dependency outage, auth/config | Exception/stack trace đã làm sạch secret, application version |
-| **Khắc phục** | Sửa payload/schema/code/config hoặc dependency, có test trước | Root cause, rollout version, owner |
-| **Thử lại có kiểm soát** | Chọn đúng message và lô nhỏ, đặt rate limit/đơn vị sở hữu | Event ID, số bản, trạng thái nghiệp vụ, thời điểm replay |
-| **Đối soát** | Kiểm tra commit/ack, log consumer, DB effects | Không tạo tác dụng lặp, không trở về DLQ |
-| **Lưu trữ/xóa** | Theo retention và quyền phê duyệt | Bằng chứng xử lý, audit trail |
+| **Detect** | Alert on DLQ growth, message age exceeding threshold, or many sources failing | Timestamp, source queue, event ID, error group |
+| **Triage** | Separate invalid payload, code bug, dependency outage, auth/config | Sanitized exception/stack trace, application version |
+| **Remediate** | Fix payload/schema/code/config or dependency; test beforehand | Root cause, rollout version, owner |
+| **Controlled retry** | Select exact messages in small batches; enforce rate limit/ownership | Event ID, copy count, business state, replay time |
+| **Reconcile** | Verify commit/ack, consumer logs, DB effects | No duplicate effects, no return to DLQ |
+| **Archive/delete** | Follow retention and approval rules | Handling evidence, audit trail |
 
-Không tự động replay toàn bộ DLQ liên tục về queue nguồn. Nếu bug chưa sửa, message sẽ đi **source → retries → DLQ → replay → source** vô hạn, một loại vòng lặp nóng ở cấp quản trị.
+Never auto-replay the entire DLQ continuously back to the source queue. While a bug remains unfixed, messages cycle **source → retries → DLQ → replay → source** endlessly—an operational hot loop.
 
-### 8.2. Một thông điệp “mất” có thể đang ở đâu?
+### 8.2. Where Might a "Missing" Message Be?
 
-Sau consumer rollback, message có thể:
+After a consumer rollback, a message can be:
 
-- Chờ redelivery theo lịch, chưa sẵn sàng cho `receive()` ngay.
-- Đang được delivery cho consumer khác.
-- Đã được commit/ack bởi một worker khác.
-- Được chuyển sang DLQ sau khi vượt attempt budget.
-- Hết TTL và được xử lý bởi expiry policy riêng.
+- Waiting for its scheduled redelivery, not yet available to `receive()`.
+- Being delivered to another consumer.
+- Already committed/acked by another worker.
+- Moved to the DLQ after exceeding the attempt budget.
+- Expired by TTL and handled under a separate expiry policy.
 
-Khi tra cứu, đừng chỉ nhìn số message **ready**. Dùng thêm **scheduled count**, **delivering count**, consumer count, messages added/acknowledged, DLQ/expiry và message ID/tracing để xác định trạng thái chính xác.
+When investigating, do not check only **ready** message counts. Include **scheduled count**, **delivering count**, consumer count, messages added/acknowledged, DLQ/expiry queues, and message ID/tracing to pinpoint exact state.
 
-## 9. So sánh Artemis và ActiveMQ Classic khi cấu hình lịch retry
+## 9. Comparing Artemis and ActiveMQ Classic Retry Schedules
 
-Đây là khác biệt dễ gây lỗi khi chuyển broker. **Artemis** thường cấu hình redelivery policy tại broker theo `address-setting`. Với **ActiveMQ Classic**, cách phổ biến là cấu hình **`RedeliveryPolicy` ở client**, theo JMS/OpenWire client và phiên bản được sử dụng; Classic còn có broker-side redelivery plugin hoặc chính sách dead-letter riêng nếu được triển khai.
+This difference easily causes bugs during broker migration. **Artemis** typically configures redelivery policy on the broker via `address-setting`. In **ActiveMQ Classic**, the common approach configures **`RedeliveryPolicy` on the client**, depending on the JMS/OpenWire client and version; Classic can also use a broker-side redelivery plugin or dead-letter policies if deployed.
 
-Ví dụ **Classic client Java** để minh họa những tên setting thông dụng (chọn đúng artifact JMS namespace `javax.jms` hay `jakarta.jms` theo client được cài; chỉ thể hiện phần config policy):
+**Classic Java client** example illustrating common setting names (pick the `javax.jms` or `jakarta.jms` artifact matching your installed client; policy config only shown):
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -510,96 +510,96 @@ policy.setUseCollisionAvoidance(true);
 policy.setCollisionAvoidancePercent((short) 15);
 ```
 
-**Chú ý về cách đếm:** tham số Classic `maximumRedeliveries` biểu thị số lần **giao lại**, trong khi Artemis `max-delivery-attempts` biểu thị tổng **delivery attempts**. Không sao chép trực tiếp giá trị `6` của Artemis thành `6` ở Classic rồi mặc định số lần xử lý bằng nhau. Ở Classic, cách DLQ hoạt động khi hết lượt phụ thuộc broker dead-letter strategy và cách client xử lý poison acknowledgment; địa chỉ `ActiveMQ.DLQ` là giá trị thường gặp, không phải quy tắc có thể áp dụng vô điều kiện cho mọi deployment.
+**Counting note:** Classic `maximumRedeliveries` specifies **redeliveries**, whereas Artemis `max-delivery-attempts` specifies total **delivery attempts**. Do not copy `6` from Artemis straight into Classic and assume identical attempt counts. In Classic, DLQ routing on exhaustion depends on the broker dead-letter strategy and client poison acknowledgment handling; `ActiveMQ.DLQ` is a common default, not an unconditional rule for every deployment.
 
-### 9.1. Điểm khác trong vận hành
+### 9.1. Operational Differences
 
-| Khía cạnh | ActiveMQ Artemis | ActiveMQ Classic |
+| Aspect | ActiveMQ Artemis | ActiveMQ Classic |
 |---|---|---|
-| Nơi điều khiển delay điển hình | Broker `address-settings` | JMS/OpenWire client `RedeliveryPolicy` |
-| Tên setting mẫu | `redelivery-delay`, `redelivery-delay-multiplier`, `max-redelivery-delay` | `initialRedeliveryDelay`, `redeliveryDelay`, `useExponentialBackOff`, `backOffMultiplier` |
-| Giảm va chạm retry | `redelivery-collision-avoidance-factor` | `useCollisionAvoidance`, `collisionAvoidancePercent` |
-| Giới hạn lượt | `max-delivery-attempts`: tổng delivery attempts | `maximumRedeliveries`: số redeliveries |
-| DLQ | `dead-letter-address` và queue binding của broker | Dead-letter strategy/broker policy |
-| Điểm cần thống nhất | Address match/routing và broker instance config | Redelivery policy trên **tất cả client** cùng kiểu, broker policy |
+| Typical delay control | Broker `address-settings` | JMS/OpenWire client `RedeliveryPolicy` |
+| Sample setting names | `redelivery-delay`, `redelivery-delay-multiplier`, `max-redelivery-delay` | `initialRedeliveryDelay`, `redeliveryDelay`, `useExponentialBackOff`, `backOffMultiplier` |
+| Collision avoidance | `redelivery-collision-avoidance-factor` | `useCollisionAvoidance`, `collisionAvoidancePercent` |
+| Attempt cap | `max-delivery-attempts`: total delivery attempts | `maximumRedeliveries`: redelivery count |
+| DLQ | Broker `dead-letter-address` and queue binding | Broker dead-letter strategy/policy |
+| Consistency point | Address match/routing and broker instance config | Redelivery policy across **all clients** of that type, plus broker policy |
 
-Chỉ đổi `ConnectionFactory` từ Classic sang Artemis mà không chuyển chính sách retry có thể khiến hệ thống thay đổi đáng kể: hot loop xuất hiện, số lần xử lý khác dự kiến hoặc message đi vào DLQ khác. Khi migration, tạo **bảng thời điểm attempt và hành vi rollback** trên hai hệ để so sánh bằng test, đừng chỉ đối chiếu tên property.
+Swapping `ConnectionFactory` from Classic to Artemis without porting retry policies can drastically alter behavior: hot loops appear, attempt counts differ, or messages hit a different DLQ. During migration, build a **timeline table of attempts and rollback behavior** on both systems and verify with tests rather than comparing property names alone.
 
-## 10. Playbook khi phát hiện retry storm trên production
+## 10. Production Retry Storm Playbook
 
-### 10.1. Dấu hiệu
+### 10.1. Indicators
 
-- Tỷ lệ rollback/redelivery tăng nhanh nhưng số message được commit thành công giảm.
-- Cùng `eventId` xuất hiện dồn dập trong logs của nhiều consumer.
-- Backend trả 429/503 tăng, connection pool cạn, thread count tăng.
-- Queue scheduled/ready/delivering tăng, thời gian message chờ tăng.
-- DLQ tăng liên tục sau khi đạt attempt budget; disk/paging pressure đe dọa broker.
+- Rollback/redelivery rate spikes while successfully committed messages drop.
+- The same `eventId` floods logs across multiple consumers.
+- Backend 429/503 responses rise, connection pools saturate, and thread counts climb.
+- Queue scheduled/ready/delivering counts grow and message wait time increases.
+- DLQ grows steadily once attempt budgets exhaust; disk/paging pressure threatens the broker.
 
-### 10.2. Các bước xử lý theo thứ tự
+### 10.2. Ordered Response Steps
 
-1. **Khoanh vùng:** xác định source address/queue, failure mode, downstream, message IDs và thời điểm bắt đầu. Tách sự cố chỉ vài poison messages khỏi outage toàn bộ dependency.
-2. **Giảm tải ngay:** giảm consumer concurrency/rate limit; khi downstream hoàn toàn down, có thể pause consumer có kiểm soát thay vì tiếp tục đốt retry budget.
-3. **Kiểm tra cấu hình:** policy nào thực sự match queue? Delay/multiplier/cap/jitter và số lần có đúng phiên bản đã triển khai không? Có ứng dụng retry nội bộ lồng thêm không?
-4. **Bảo toàn dữ liệu:** giữ persistent backlog; kiểm tra TTL/expiry, disk/paging limits, DLQ binding và alarm. Không “sửa” bằng cách purge queue hoặc xóa journal.
-5. **Khôi phục dependency:** sửa cấu hình/bug, test một message từ môi trường cô lập, đảm bảo consumer idempotent với event đã xử lý dở.
-6. **Mở lại dần:** khởi động ít consumer trước, giới hạn RPS và quan sát error rate; chỉ tăng tốc khi downstream ổn định.
-7. **Quản lý DLQ:** lọc lô phù hợp, kiểm tra event ID và side effects, replay có rate limit sau khi nguyên nhân được xử lý; ghi audit.
-8. **Ngăn tái diễn:** kiểm thử chaos/fault injection cho outage, alert trên retry ratio và backlog age, xác định owner và SLA khi DLQ xuất hiện.
+1. **Isolate:** identify source address/queue, failure mode, downstream service, message IDs, and start time. Separate a few poison messages from a full dependency outage.
+2. **Shed load immediately:** reduce consumer concurrency/rate limits; if downstream is completely down, pause consumers cleanly instead of burning retry budgets.
+3. **Verify config:** which policy actually matches the queue? Do delay/multiplier/cap/jitter and limits match the intended deployment? Are nested client/HTTP retries multiplying calls?
+4. **Preserve data:** keep persistent backlogs intact; monitor TTL/expiry, disk/paging limits, DLQ bindings, and alerts. Never "fix" by purging queues or deleting journals.
+5. **Restore dependency:** fix config/bug, test one message in isolation, ensure consumers are idempotent for partially processed events.
+6. **Gradual ramp-up:** start a few consumers first, cap RPS, and watch error rates; scale up only once downstream stabilizes.
+7. **Handle DLQ:** filter eligible batches, verify event IDs and side effects, rate-limit replay after root cause fix, and record audit trail.
+8. **Prevent recurrence:** run chaos/fault-injection tests for outages, alert on retry ratios and backlog age, and assign DLQ owners and SLAs.
 
-### 10.3. Các metric cần nhìn cùng nhau
+### 10.3. Metrics to Inspect Together
 
-| Metric | Vì sao cần |
+| Metric | Why it is needed |
 |---|---|
-| `messagesAdded`, `messagesAcknowledged` | So đầu vào và throughput xử lý thành công |
-| Ready/scheduled/delivering counts | Phân biệt message chờ mới, chờ retry và đang in-flight |
-| Redelivery count/rate, `JMSXDeliveryCount` | Phát hiện cùng message bị lặp và tổng retry pressure |
-| DLQ count, oldest age, growth rate | Phát hiện lỗi không thể xử lý và thời gian tồn |
-| Consumer count, processing p95/p99 | Liên hệ concurrency với thời gian xử lý |
-| Downstream 429/503/timeout, RPS | Xác nhận backoff đang bảo vệ dependency hay làm quá tải |
-| Broker memory/paging/disk, journal latency | Đánh giá nguy cơ backlog vượt khả năng lưu trữ |
+| `messagesAdded`, `messagesAcknowledged` | Compare ingress against successful processing throughput |
+| Ready/scheduled/delivering counts | Separate waiting new work, waiting retries, and in-flight work |
+| Redelivery count/rate, `JMSXDeliveryCount` | Spot looping messages and total retry pressure |
+| DLQ count, oldest age, growth rate | Spot unprocessable failures and dwell time |
+| Consumer count, processing p95/p99 | Correlate concurrency with processing latency |
+| Downstream 429/503/timeouts, RPS | Confirm whether backoff protects the dependency or overloads it |
+| Broker memory/paging/disk, journal latency | Assess risk of backlog outgrowing storage |
 
-Không xem `JMSRedelivered=true` là bằng chứng chắc chắn một nghiệp vụ đã chạy trước đó: message có thể được giao nhưng consumer chết **trước khi bắt đầu side effect**. Tương tự, `JMSRedelivered=false` không chứng minh producer chưa gửi bản event trùng với một JMSMessageID khác. Dùng `eventId` nghiệp vụ để triển khai idempotency.
+Do not treat `JMSRedelivered=true` as proof that business work already executed: the message might have been delivered and the consumer died **before starting any side effect**. Likewise, `JMSRedelivered=false` does not prove the producer didn't send a duplicate event with a different `JMSMessageID`. Use business `eventId` for idempotency.
 
-## 11. Những anti-pattern cần tránh
+## 11. Anti-Patterns to Avoid
 
-| Anti-pattern | Điều xảy ra | Cách sửa |
+| Anti-pattern | What happens | Fix |
 |---|---|---|
-| `while(true) { receive(); rollback(); }` không delay | Hot loop liên tục | Broker backoff + DLQ budget |
-| `Thread.sleep` trong mọi consumer sau lỗi | Tốn thread, session và connection; backlog không được quản lý hiệu quả | Trả quyền điều phối cho broker và giới hạn concurrency |
-| Retry HTTP 3 lần **bên trong** mỗi JMS delivery, broker retry 6 lần | Có thể nhân thành 18 calls/event | Thiết kế tổng retry budget và tầng chịu trách nhiệm |
-| Mọi lỗi đều retry | Lỗi schema/auth vĩnh viễn làm nghẽn queue | Phân loại lỗi; quarantine hoặc sửa cấu hình |
-| Delay cố định giống hệt ở mọi replica | Thundering herd | Jitter, ramp-up, rate limiting |
-| Infinite retry không DLQ | Một poison message tích tụ hoặc giữ mãi nợ xử lý | Max attempts và DLQ có owner |
-| `max-delivery-attempts` quá thấp trong outage diện rộng | Hàng loạt event bị đẩy DLQ dù downstream chỉ tạm ngừng | Pause/throttle consumer, recovery plan theo incident |
-| Re-send message mới sau mọi lỗi | Delivery count bị reset, có thể duplicate/loop | Rollback để broker quản lý redelivery; chỉ requeue bằng workflow có chủ đích |
-| Replay toàn bộ DLQ sau deploy fix | Tạo spike và lỗi lại | Replay từng lô có limit, xác minh idempotency |
-| Chỉ theo dõi ready queue depth | Bỏ sót scheduled, delivering và DLQ | Quan sát toàn vòng đời message |
+| `while(true) { receive(); rollback(); }` with zero delay | Continuous hot loop | Broker backoff + DLQ budget |
+| `Thread.sleep` inside every consumer on error | Ties up threads, sessions, and connections; backlog unmanaged | Let broker schedule retries and limit concurrency |
+| HTTP retries 3x **inside** each JMS delivery while broker retries 6x | Can multiply to 18 calls/event | Design total retry budget and single owning layer |
+| Retrying all errors | Permanent schema/auth errors jam the queue | Classify errors; quarantine or fix config |
+| Identical fixed delay across all replicas | Thundering herd | Jitter, ramp-up, rate limiting |
+| Infinite retries with no DLQ | Poison messages accumulate or hold processing debt forever | Max attempts and owned DLQ |
+| `max-delivery-attempts` too low during widespread outage | Floods DLQ even during brief dependency downtime | Pause/throttle consumers, incident recovery plan |
+| Re-sending a new message on every error | Resets delivery count; risks duplicates/loops | Roll back for broker redelivery; requeue only via deliberate workflows |
+| Replaying entire DLQ immediately after deploy fix | Causes spike and renewed failures | Rate-limited batch replay, verify idempotency |
+| Monitoring only ready queue depth | Misses scheduled, delivering, and DLQ states | Observe full message lifecycle |
 
-## 12. Bài tập áp dụng và câu hỏi phân tích
+## 12. Applied Exercises and Analysis Questions
 
-**Bài 1 — Lịch thời gian.** Với delay 2 s, multiplier 2, cap 30 s, max attempts 6, tính delay danh nghĩa và mốc thời gian sớm nhất của các lần giao. Nếu mỗi attempt chạy hết 1,5 giây rồi rollback, tổng thời gian từ attempt đầu đến lúc đi DLQ tăng thêm bao nhiêu?
+**Exercise 1 — Timing Schedule.** With delay 2 s, multiplier 2, cap 30 s, max attempts 6, compute nominal delays and earliest times of each delivery. If each attempt runs for 1.5 seconds before rolling back, how much total extra time is added from the first attempt until entering the DLQ?
 
-**Bài 2 — Jitter và đồng bộ lỗi.** Gửi cùng lúc 500 message gặp HTTP 503. So sánh thời gian delivery lại khi `redelivery-collision-avoidance-factor=0` và `0.15`, đo đỉnh RPS và tỷ lệ 503. Vì sao jitter không thay thế rate limiting?
+**Exercise 2 — Jitter and Synchronized Failures.** Send 500 messages simultaneously hitting HTTP 503. Compare redelivery timings with `redelivery-collision-avoidance-factor=0` vs. `0.15`, measuring peak RPS and 503 rate. Why doesn't jitter replace rate limiting?
 
-**Bài 3 — Chứng minh broker redelivery.** Chạy `send transient` rồi `consume 20`, lưu các timestamp, `eventId`, `JMSXDeliveryCount` và `JMSRedelivered`. Giải thích vì sao không cần `Thread.sleep` hoặc gửi lại message mới.
+**Exercise 3 — Proving Broker Redelivery.** Run `send transient` then `consume 20`; record timestamps, `eventId`, `JMSXDeliveryCount`, and `JMSRedelivered`. Explain why neither `Thread.sleep` nor sending a new message is needed.
 
-**Bài 4 — Poison message.** Chạy `send poison` và `consume 100`. Xác minh message ở DLQ, giữ nguyên event ID và tra cứu thông tin queue nguồn. Hãy ghi quy trình replay an toàn **sau khi** lỗi xử lý được sửa.
+**Exercise 4 — Poison Message.** Run `send poison` and `consume 100`. Verify the message in the DLQ, preserving its event ID and checking source queue metadata. Document a safe replay procedure **after** the handler bug is fixed.
 
-**Bài 5 — Budget chồng lấp.** JMS broker cho sáu attempts, HTTP client cho ba attempts mỗi lần delivery. Tính số lần gọi tối đa đến Inventory cho một event. Đề xuất phương án giảm tổng số call khi Inventory báo 503 trong 15 phút.
+**Exercise 5 — Overlapping Budgets.** JMS broker permits six attempts; HTTP client permits three attempts per delivery. Calculate maximum calls to Inventory for one event. Propose how to reduce total calls when Inventory returns 503 for 15 minutes.
 
-**Bài 6 — Quyết định tạm ngừng.** Queue có 20.000 persistent messages, downstream ngừng hoạt động, còn 20 GB disk và SLA 30 phút. Hãy thiết kế pause/throttle, backoff, cảnh báo storage, điều kiện mở lại và chính sách DLQ mà không xóa event hợp lệ.
+**Exercise 6 — Pause Decision.** A queue holds 20,000 persistent messages, downstream is down, 20 GB disk remains, and SLA is 30 minutes. Design pause/throttle, backoff, storage alerts, resume criteria, and DLQ policy without dropping valid events.
 
-**Bài 7 — Di chuyển Classic → Artemis.** Giải thích vì sao Classic `maximumRedeliveries=5` thường tương đương **tối đa sáu lần delivery** trong mô hình đơn giản, trong khi Artemis cần `max-delivery-attempts=6`. Đề xuất test để xác minh thay vì chỉ dựa vào tên setting.
+**Exercise 7 — Classic → Artemis Migration.** Explain why Classic `maximumRedeliveries=5` usually corresponds to **at most six deliveries** in a simple model, whereas Artemis needs `max-delivery-attempts=6`. Propose a verification test instead of relying only on setting names.
 
-### Checklist thiết kế
+### Design Checklist
 
-- [ ] Phân loại rõ lỗi transient, permanent, throttling và kết quả không chắc chắn.
-- [ ] Chọn delay đầu, hệ số tăng, mức trần và jitter; mô tả thời gian retry dự kiến.
-- [ ] Có **max delivery attempts**, DLQ binding và người chịu trách nhiệm xử lý.
-- [ ] Dự tính **tổng số attempts** khi retry tồn tại ở nhiều tầng (HTTP/JMS/SDK).
-- [ ] Giới hạn concurrency và request rate; có chiến lược pause/ramp-up khi downstream outage.
-- [ ] Giữ event ID ổn định và consumer idempotent; không tạo message mới vô thức khi rollback.
-- [ ] Kiểm tra TTL/expiry, persistence, scheduled backlog và dung lượng broker.
-- [ ] Kiểm thử failure/recovery thực tế, đối chiếu message IDs, số lượt, thời gian và DLQ.
+- [ ] Clearly classify transient, permanent, throttling, and uncertain-outcome errors.
+- [ ] Choose initial delay, multiplier, cap, and jitter; document expected retry timeline.
+- [ ] Configure **max delivery attempts**, DLQ binding, and an accountable owner.
+- [ ] Account for **total attempts** when retries exist across multiple layers (HTTP/JMS/SDK).
+- [ ] Cap concurrency and request rate; define pause/ramp-up strategies for downstream outages.
+- [ ] Keep event IDs stable and consumers idempotent; avoid unwittingly creating new messages on rollback.
+- [ ] Check TTL/expiry, persistence, scheduled backlog, and broker disk capacity.
+- [ ] Test realistic failure/recovery, verifying message IDs, attempt counts, timings, and DLQ.
 
-**Tiêu chí hoàn thành bài:** cấu hình được Artemis broker-side redelivery delay, exponential backoff, cap, collision avoidance và DLQ; chứng minh bằng transaction rollback rằng lỗi transient được giao lại rồi xử lý thành công, còn poison message kết thúc tại DLQ; giải thích được vì sao **retry budget + backpressure + jitter + idempotency** cần kết hợp để ngăn hot loop và retry storm.
+**Lesson completion criteria:** able to configure Artemis broker-side redelivery delay, exponential backoff, cap, collision avoidance, and DLQ; prove via transaction rollback that transient errors redeliver and succeed while poison messages end in the DLQ; and explain why **retry budget + backpressure + jitter + idempotency** must work together to prevent hot loops and retry storms.

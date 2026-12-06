@@ -1,91 +1,91 @@
-# Kiểm soát đầu vào lớn, độ sâu cấu trúc và chi phí tính toán
+# Controlling Large Inputs, Structural Depth, and Computational Cost
 
-Một pipeline xử lý dữ liệu có thể vượt giới hạn tài nguyên dù dữ liệu đầu vào **đúng cú pháp**. File CSV dài hàng chục gigabyte, JSON lồng nhau quá sâu, một khóa join xuất hiện hàng triệu lần hoặc biểu thức chính quy tốn CPU có thể khiến hệ thống chậm, cạn bộ nhớ, nghẽn hàng đợi và không phục vụ được các yêu cầu khác. Trong nhiều trường hợp, kẻ tấn công không cần quyền ghi mã nguồn: chỉ cần điều khiển nội dung hoặc kích thước dữ liệu đi vào pipeline.
+A data processing pipeline can exceed resource limits even when input data is **syntactically valid**. A CSV file tens of gigabytes long, deeply nested JSON, a join key appearing millions of times, or a CPU-heavy regular expression can slow the system, exhaust memory, stall queues, and starve other requests. In many cases, an attacker needs no write access to source code—only control over the content or size of data entering the pipeline.
 
-Trong chương **Bảo mật** của module **DATA_PROCESSING**, ta học cách giới hạn tài nguyên khi chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng **Java Collections, Stream API** và các công cụ xử lý batch, streaming hoặc phân tán. Mục tiêu là bảo vệ tính sẵn sàng của hệ thống, kiểm soát mức sử dụng CPU/RAM/I/O và vẫn xác định rõ kết quả nào được chấp nhận, từ chối hoặc cần xử lý lại.
+In the **Security** chapter of the **DATA_PROCESSING** module, we learn how to bound resources during normalization, filtering, transformation, grouping, joining, and aggregation with **Java Collections, the Stream API**, and batch, streaming, or distributed engines. The goal is to protect system availability, control CPU/RAM/I/O consumption, and still clearly determine which results are accepted, rejected, or retried.
 
-## 1. Mô hình rủi ro: đầu vào nhỏ vẫn có thể gây công việc rất lớn
+## 1. Threat Model: Small Inputs Can Still Cause Massive Work
 
-Không thể đánh giá độ an toàn chỉ bằng kích thước file đầu vào. Chi phí xử lý còn phụ thuộc vào **cấu trúc** và **thuật toán**.
+Safety cannot be judged solely by input file size. Processing cost also depends on **structure** and **algorithms**.
 
-| Loại đầu vào | Cách chi phí tăng bất thường | Hậu quả có thể xảy ra |
-|---|---|---|
-| File CSV/JSON cực lớn | Đọc toàn bộ bằng `readAllLines()`, `toList()` hoặc parse thành cây | Cạn heap, GC kéo dài, làm nghẽn worker |
-| Một dòng hoặc một trường cực dài | Parser tạo một `String` hay buffer khổng lồ | Giữ bộ nhớ vượt ngân sách dù số dòng ít |
-| JSON/XML lồng nhau quá sâu | Parser hoặc hàm xử lý đệ quy đi sâu theo từng node | `StackOverflowError` hoặc tốn CPU |
-| JSON có quá nhiều node/key hoặc key trùng | Hash map, cây object và kiểm tra schema tăng theo số phần tử | Bộ nhớ lớn, logic ghi đè trường không mong muốn |
-| Dữ liệu nén có tỉ lệ bung nén cao | Một payload nén nhỏ thành dữ liệu giải nén rất lớn | “Decompression bomb”, cạn RAM/đĩa |
-| Join many-to-many | Một khóa xuất hiện `n` lần ở trái và `m` lần ở phải tạo `n × m` cặp | Bùng nổ số bản ghi trung gian và output |
-| `groupBy` theo khóa không giới hạn | Mỗi sự kiện chứa một key khác nhau | State hoặc map tăng liên tục |
-| Regex có đường xử lý xấu | Backtracking lặp lại với chuỗi do người dùng gửi | CPU bị chiếm lâu, nghẽn thread |
-| Nhiều yêu cầu đồng thời | Mỗi yêu cầu “hợp lệ” tiêu thụ một phần heap/CPU | Quá tải toàn hệ thống, mất công bằng giữa tenant |
+| Input Type | How Cost Grows Abnormally | Potential Consequence |
+| --- | --- | --- |
+| Huge CSV/JSON file | Reading entirely with `readAllLines()`, `toList()`, or parsing into a tree | Heap exhaustion, prolonged GC, worker stalls |
+| One extremely long line or field | Parser allocates a massive `String` or buffer | Exceeds memory budget even with few rows |
+| Deeply nested JSON/XML | Parser or recursive traversal descends per node | `StackOverflowError` or excessive CPU |
+| JSON with too many nodes/keys or duplicate keys | Hash maps, object trees, and schema checks grow with element count | High memory usage, unintended field-overwrite logic |
+| Compressed data with high expansion ratio | Small compressed payload expands into massive uncompressed data | "Decompression bomb", RAM/disk exhaustion |
+| Many-to-many join | Key appearing `n` times on left and `m` times on right produces `n × m` pairs | Explosion of intermediate and output records |
+| `groupBy` on unbounded keys | Every event contains a distinct key | Unbounded state or map growth |
+| Pathological regex | Repeated backtracking on user-supplied strings | Prolonged CPU spin, blocked threads |
+| High concurrency | Each "valid" request consumes a slice of heap/CPU | System-wide overload, loss of fairness across tenants |
 
-Đây là các hình thức **resource exhaustion**. Chúng có thể xuất hiện trong dữ liệu độc hại, dữ liệu lỗi hoặc nguồn hợp lệ tăng đột biến. Cơ chế bảo vệ phải hoạt động bất kể nguyên nhân.
+These are forms of **resource exhaustion**. They can arise from malicious inputs, malformed data, or legitimate traffic spikes. Protections must operate regardless of cause.
 
-### Các bất biến bảo mật cần giữ
+### Security Invariants to Preserve
 
-1. **Không có bước xử lý nào được phép sử dụng tài nguyên vô hạn** theo quy mô dữ liệu không đáng tin cậy.
-2. **Giới hạn được áp dụng trước khi cấp phát lớn hoặc nhân bản dữ liệu**, không chỉ kiểm tra sau khi đã dựng toàn bộ cấu trúc.
-3. **Dữ liệu bị từ chối không được xác nhận là đã xử lý thành công**, trừ khi chính sách cho phép loại bỏ có kiểm soát và đã ghi nhận kết quả loại bỏ.
-4. **Một yêu cầu hoặc một tenant không thể chiếm hết ngân sách chung**, kể cả khi từng sự kiện riêng lẻ vẫn dưới ngưỡng.
-5. **Lỗi giới hạn phải có thể quan sát và kiểm thử**, không làm lộ toàn bộ payload, token hoặc thông tin cá nhân trong log.
+1. **No processing step may consume unbounded resources** proportional to untrusted input scale.
+2. **Limits are enforced before large allocations or data amplification**, not merely checked after building the entire structure.
+3. **Rejected data must never be acknowledged as successfully processed**, unless policy explicitly allows controlled dropping and records the discard outcome.
+4. **A single request or tenant cannot exhaust the shared budget**, even when individual events remain below thresholds.
+5. **Limit errors must be observable and testable** without leaking full payloads, tokens, or personal information into logs.
 
-## 2. Thiết lập ngân sách ở nhiều chiều
+## 2. Setting Budgets Across Multiple Dimensions
 
-Một ngưỡng `maxRequestBytes` không đủ. Cần ngân sách riêng cho **dữ liệu đầu vào, cấu trúc đã parse, số bước tính toán, trạng thái đang giữ và lưu lượng đầu ra**.
+A single `maxRequestBytes` threshold is not enough. Separate budgets are needed for **raw input, parsed structures, computational steps, retained state, and output volume**.
 
-| Giới hạn | Vị trí thực thi | Ví dụ giá trị để thảo luận |
-|---|---|---|
-| Số byte nhận | API gateway, consumer, reader | Tối đa 8 MiB mỗi thông điệp |
-| Số byte sau giải nén | Stream giải nén trước parser | Tối đa 32 MiB mỗi thông điệp |
-| Độ sâu cấu trúc | Cấu hình trực tiếp trên parser | Tối đa 32 mức object/array |
-| Độ dài chuỗi, số chữ số, tên trường | Parser/schema validator | 8 Ki ký tự/trường; số chữ số có giới hạn |
-| Số node/token/phần tử | Bộ đếm trong parser | Tối đa 100.000 token |
-| Số dòng và độ dài mỗi dòng | CSV/NDJSON reader | Tối đa 100.000 dòng, 16 Ki ký tự/dòng |
-| Số khóa nhóm/cửa sổ mở | State store/aggregator | Tối đa 20.000 khóa đồng thời |
-| Số cặp join/output | Trước và trong bước join | Tối đa 1 triệu bản ghi đầu ra mỗi batch |
-| Tổng thời gian/đơn vị công việc | Scheduler/worker | Deadline 10 giây và ngân sách phép toán |
-| Số tác vụ song song/buffer | Bounded queue, thread pool, quota tenant | Tối đa 4 tác vụ/tenant, queue hữu hạn |
+| Limit | Enforcement Point | Example Values for Discussion |
+| --- | --- | --- |
+| Received bytes | API gateway, consumer, reader | Max 8 MiB per message |
+| Decompressed bytes | Decompression stream before parser | Max 32 MiB per message |
+| Structural depth | Configured directly on parser | Max 32 object/array levels |
+| String length, digit count, field name length | Parser/schema validator | 8 Ki chars/field; bounded number length |
+| Node/token/element count | Counter inside parser | Max 100,000 tokens |
+| Line count and per-line length | CSV/NDJSON reader | Max 100,000 lines, 16 Ki chars/line |
+| Open group/window keys | State store/aggregator | Max 20,000 concurrent keys |
+| Join/output pair count | Before and during join step | Max 1 million output records per batch |
+| Total time/work units | Scheduler/worker | 10-second deadline and operation budget |
+| Concurrency/buffer size | Bounded queues, thread pools, tenant quotas | Max 4 tasks/tenant, bounded queue |
 
-**Các con số chỉ là ví dụ thiết kế, không phải cấu hình mặc định phù hợp cho mọi hệ thống.** Cần chọn theo SLA, kích thước dữ liệu thực, cấu hình JVM, yêu cầu nghiệp vụ và thử nghiệm tải. Đặt mức quá thấp có thể loại bỏ dữ liệu hợp lệ; quá cao có thể làm giới hạn mất tác dụng.
+**These numbers are design examples, not universal defaults.** Choose limits based on SLAs, actual data sizes, JVM configuration, business requirements, and load testing. Setting thresholds too low rejects valid data; setting them too high renders limits ineffective.
 
-Nên ghi mỗi giới hạn bằng một **đơn vị rõ ràng**: byte trước hay sau giải nén, ký tự Java UTF-16 hay ký tự Unicode, số token JSON hay số object, số output mỗi message hay mỗi batch. Mơ hồ về đơn vị có thể khiến hai thành phần tưởng đang thực thi cùng một chính sách nhưng thực tế khác nhau.
+Specify every limit with an **explicit unit**: pre- vs. post-decompression bytes, Java UTF-16 code units vs. Unicode code points, JSON tokens vs. objects, outputs per message vs. per batch. Unit ambiguity can lead two components to believe they enforce the same policy while enforcing different bounds.
 
-### Sơ đồ kiểm soát theo tầng
+### Layered Control Diagram
 
 ```mermaid
 flowchart TD
-    A[Nguồn dữ liệu không đáng tin cậy] --> B{Kích thước, tốc độ, quota}
-    B -->|Vượt ngưỡng| R[Từ chối hoặc cách ly có kiểm soát]
-    B -->|Hợp lệ| C[Giải nén với giới hạn byte và entry]
-    C --> D[Parser có max depth, string, token]
-    D --> E[Validate schema và số lượng record]
-    E --> F[Filter / map / join với ngân sách công việc]
-    F --> G[Group/window state có giới hạn]
-    G --> H[Sink: output quota và backpressure]
-    H --> I[Commit kết quả và xác nhận tiến độ]
-    C -->|Vượt ngưỡng| R
-    D -->|Vượt ngưỡng| R
-    E -->|Vượt ngưỡng| R
-    F -->|Vượt ngưỡng| R
-    G -->|Vượt ngưỡng| R
+    A[Untrusted data source] --> B{Size, rate, quota}
+    B -->|Exceeded| R[Reject or quarantine under control]
+    B -->|Valid| C[Decompress with byte and entry limits]
+    C --> D[Parser with max depth, string, token caps]
+    D --> E[Validate schema and record count]
+    E --> F[Filter / map / join with work budget]
+    F --> G[Bounded group/window state]
+    G --> H[Sink: output quota and backpressure]
+    H --> I[Commit results and acknowledge progress]
+    C -->|Exceeded| R
+    D -->|Exceeded| R
+    E -->|Exceeded| R
+    F -->|Exceeded| R
+    G -->|Exceeded| R
 ```
 
-Giới hạn không chỉ kiểm tra lúc nhận dữ liệu. Sau bước `flatMap` hoặc `join`, số bản ghi có thể lớn gấp nhiều lần đầu vào; sau bước `groupBy`, số nhóm có thể bằng số sự kiện; khi ghi kết quả, bộ đệm cũng có thể tăng nếu sink chậm.
+Limits are not checked only at ingestion. After `flatMap` or `join`, record count can multiply far beyond the input; after `groupBy`, group count can equal event count; when writing outputs, buffers can grow if the sink slows down.
 
-## 3. Giới hạn byte và số dòng **trước khi** materialize
+## 3. Limiting Bytes and Lines **Before** Materializing
 
-Trong xử lý batch, các cách sau rất dễ gây cấp phát không kiểm soát khi file do bên ngoài cung cấp:
+In batch processing, patterns like the following easily cause uncontrolled allocation on externally supplied files:
 
 ```java
-// Không phù hợp cho file đầu vào không tin cậy, kích thước không giới hạn:
+// Unsuitable for untrusted input files of unbounded size:
 List<String> lines = Files.readAllLines(path);
 List<Row> rows = lines.stream().map(this::parse).toList();
 ```
 
-Ngay cả `BufferedReader.readLine()` cũng có thể tạo chuỗi rất lớn nếu một dòng không có ký tự xuống dòng. Chuyển sang đọc tuần tự nhưng không khống chế **độ dài mỗi dòng** vẫn chưa an toàn.
+Even `BufferedReader.readLine()` can allocate a huge string if a line lacks newline characters. Switching to line-by-line streaming without bounding **each line's length** is still unsafe.
 
-Ví dụ Java 17 dưới đây chỉ cấp phát tối đa một dòng có giới hạn, đặt ngưỡng cho số byte đã đọc và số dòng. Stream được đóng sau khi kết thúc, nguồn đầu vào được xử lý theo từng dòng.
+The Java 17 example below allocates at most one bounded line at a time and caps total bytes read and line count. The stream is closed on completion, and input is processed line by line.
 
 ```java
 import java.io.BufferedReader;
@@ -105,7 +105,7 @@ final class SafeLineReader {
         InputLimitExceeded(String message) { super(message); }
     }
 
-    // Dùng trực tiếp với reader; tránh dùng skip/mark/reset qua lớp bọc này.
+    // Use directly with reader; avoid skip/mark/reset through this wrapper.
     static final class BoundedBytes extends FilterInputStream {
         private final long limit;
         private long consumed;
@@ -164,7 +164,7 @@ final class SafeLineReader {
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT);
 
-        // Đóng reader cũng đóng InputStream được truyền vào.
+        // Closing reader also closes the supplied InputStream.
         try (var reader = new BufferedReader(new InputStreamReader(
                 new BoundedBytes(source, maxBytes), decoder))) {
             StringBuilder line = new StringBuilder(
@@ -176,7 +176,7 @@ final class SafeLineReader {
             while ((ch = reader.read()) != -1) {
                 if (previousCR) {
                     previousCR = false;
-                    if (ch == '\n') continue; // CRLF là một dấu xuống dòng.
+                    if (ch == '\n') continue; // CRLF is a single line break.
                 }
                 if (ch == '\n' || ch == '\r') {
                     if (++rows > maxRows) {
@@ -204,49 +204,49 @@ final class SafeLineReader {
 }
 ```
 
-Ví dụ:
+Usage:
 
 ```java
 try (InputStream source = Files.newInputStream(path)) {
     SafeLineReader.readLines(
             source,
-            8L * 1024 * 1024,    // 8 MiB byte đọc từ nguồn.
-            16 * 1024,           // 16 Ki UTF-16 code unit mỗi dòng.
-            100_000,             // 100.000 dòng.
+            8L * 1024 * 1024,    // 8 MiB read from source.
+            16 * 1024,           // 16 Ki UTF-16 code units per line.
+            100_000,             // 100,000 lines.
             line -> processOneLine(line));
 }
 ```
 
-Thêm các import `java.nio.file.Files` và `java.io.InputStream` trong lớp sử dụng. `rowHandler` phải **xử lý theo luồng**, không tích lũy mọi dòng vào một list mới. Nếu callback tự ném exception, hãy thống nhất chính sách rollback, ghi lỗi và checkpoint; đoạn mã chỉ minh họa **chặn đầu vào**, không tự bảo đảm tính nguyên tử khi ghi kết quả.
+Add imports `java.nio.file.Files` and `java.io.InputStream` in the caller class. `rowHandler` must **process in streaming fashion**, not accumulate all lines into a new list. If the callback throws an exception, agree on rollback, error-logging, and checkpoint policies; this snippet illustrates **input bounding**, not atomic result writing.
 
-Điểm cần hiểu:
+Key points:
 
-- Bộ giới hạn byte áp dụng cho dữ liệu đi qua lớp `BoundedBytes`. Parser có buffering có thể đọc trước một ít dữ liệu; nếu kích thước nguồn vượt ngưỡng, toàn bộ thông điệp bị từ chối theo chính sách.
-- `maxLineChars` đo số **UTF-16 code unit** của chuỗi Java, không phải byte UTF-8 và không nhất thiết bằng số ký tự hiển thị. Vì vậy cần **cả hai** giới hạn byte và độ dài trường/dòng.
-- Nếu đọc từ stream nén, phải đặt bộ đếm ở **cả trước và sau khi giải nén**. Một ngưỡng 8 MiB đối với file nén không bảo vệ được bộ nhớ trước dữ liệu giải nén hàng gigabyte.
-- Khi giới hạn một thông điệp bị vượt, không được xác nhận tiến độ như thể đã xử lý thành công nếu nghiệp vụ yêu cầu giữ hoặc xử lý lại nó.
+- The byte limiter applies to data passing through `BoundedBytes`. Buffered parsers may read ahead slightly; if the source exceeds the threshold, the whole message is rejected per policy.
+- `maxLineChars` measures Java **UTF-16 code units**, not UTF-8 bytes and not necessarily display characters. Thus **both** byte and line/field length limits are needed.
+- When reading from a compressed stream, place counters **both before and after decompression**. An 8 MiB compressed limit does not protect memory against gigabytes of decompressed data.
+- When a message exceeds a limit, do not acknowledge progress as succeeded if business rules require retaining or reprocessing it.
 
-## 4. Chặn độ sâu và số lượng node ngay trong parser
+## 4. Bounding Structural Depth and Node Count Inside the Parser
 
-JSON, XML, YAML và các cấu trúc dạng cây có thể gây vấn đề ngay cả khi kích thước file chưa lớn. Ví dụ, một mảng lồng nhau hàng nghìn mức có thể khiến trình duyệt đệ quy hoặc serializer gặp `StackOverflowError`.
+JSON, XML, YAML, and tree-shaped structures can cause issues even in modest file sizes. For instance, an array nested thousands of levels deep can trigger `StackOverflowError` in a recursive parser or serializer.
 
 ```json
 {"level1": {"level2": {"level3": {"value": 42}}}}
 ```
 
-Mức sâu trong ví dụ là hữu hạn và nhỏ, nhưng kiểu lồng nhau có thể lặp không giới hạn. Một đối tượng JSON có **hàng triệu trường ở một mức** lại ít sâu nhưng rất rộng; do đó phải kiểm soát **cả depth và token/node count**.
+The nesting depth here is finite and small, but nesting can be repeated indefinitely. A JSON object with **millions of fields at one level** is shallow yet very wide; therefore **both depth and token/node count** must be bounded.
 
-### Vì sao kiểm tra sau khi parse là quá muộn?
+### Why Is Post-Parse Validation Too Late?
 
 ```java
-// Không đủ bảo vệ với input không đáng tin cậy:
+// Insufficient protection for untrusted inputs:
 Object document = mapper.readValue(input, Object.class);
-validateDepth(document); // Toàn bộ cây đã được tạo trước khi validate.
+validateDepth(document); // Entire tree already constructed before validation.
 ```
 
-Parser có thể đã cấp phát lượng bộ nhớ rất lớn hoặc đệ quy quá sâu trước khi `validateDepth` chạy. Cần dùng **giới hạn ở tầng parser**, bao gồm độ sâu object/array, độ dài chuỗi/tên trường, độ dài số, tổng token và kích thước đầu vào. Nếu thư viện hỗ trợ cấu hình hạn mức, cấu hình **trước khi parse**; nếu không, cân nhắc parser streaming hoặc thay thư viện phù hợp.
+The parser may already have allocated massive memory or recursed too deeply before `validateDepth` runs. Enforce **parser-level limits**, including object/array depth, string/field-name length, number length, total tokens, and input size. If the library supports limit configuration, configure it **before parsing**; otherwise consider a streaming parser or a safer library.
 
-Pseudocode với parser sự kiện:
+Event-based parser pseudocode:
 
 ```text
 parse(input, limits):
@@ -274,41 +274,41 @@ parse(input, limits):
     if depth != 0: REJECT("INVALID_STRUCTURE")
 ```
 
-Việc tự kiểm tra `token.text().length()` **sau khi parser đã tạo String rất lớn** chưa chắc bảo vệ được memory. Ngưỡng độ dài chuỗi/number/name phải thực thi càng sớm càng tốt trong parser. Cần kiểm tra phiên bản thư viện thực tế vì tên API cấu hình giới hạn khác nhau theo parser.
+Checking `token.text().length()` **after the parser has already constructed a huge `String`** does not necessarily protect memory. String/number/name length caps must be enforced as early as possible inside the parser. Verify your actual library version because configuration API names vary by parser.
 
-Với XML, ngoài depth và số phần tử, cần cấu hình parser an toàn để **chặn external entity** và các hình thức mở rộng thực thể không cần thiết, tránh đọc tài nguyên nội bộ hoặc khuếch đại nội dung. Với YAML có alias/anchor, cần giới hạn khả năng mở rộng tham chiếu và cấu trúc khi thư viện hỗ trợ; xử lý theo cây vẫn phải xét chiều rộng và số phần tử.
+For XML, beyond depth and element counts, configure the parser securely to **disable external entities** and unnecessary entity expansion, preventing internal resource reads or content amplification. For YAML with aliases/anchors, limit reference expansion and structural limits when supported; tree processing must still account for width and element count.
 
-### Kiểm soát số phần tử và tính hợp lệ
+### Controlling Element Counts and Validity
 
-Một schema an toàn thường quy định:
+A safe schema typically specifies:
 
-- Danh sách có tối đa bao nhiêu phần tử; object có tối đa bao nhiêu field.
-- Field nào được phép xuất hiện; cách xử lý field lạ và tên field trùng.
-- String dài tối đa bao nhiêu; ký tự điều khiển hoặc escape nào được phép.
-- Giá trị số có khoảng hợp lệ ra sao; số chữ số/thang mũ tối đa bao nhiêu.
-- Số mối quan hệ hoặc tham chiếu chéo tối đa; có phát hiện vòng lặp không.
+- Maximum elements in a list; maximum fields in an object.
+- Which fields are permitted; how unknown and duplicate field names are handled.
+- Maximum string length; which control characters or escapes are allowed.
+- Valid numeric ranges; maximum digits or exponent scale.
+- Maximum relationships or cross-references; whether cycle detection is required.
 
-Với cấu trúc đã parse là đồ thị có tham chiếu, một hàm đệ quy thiếu phát hiện cycle có thể lặp vô hạn. Trong môi trường cần duyệt sâu, ưu tiên thuật toán lặp với stack có giới hạn và theo dõi node đã thăm khi phù hợp; tuy nhiên vẫn cần giới hạn ngay ở bước parse đầu tiên.
+When parsed data forms a graph with references, recursive traversal without cycle detection can loop infinitely. Where deep traversal is needed, prefer iterative algorithms with bounded stacks and visited-node tracking where appropriate; limits must still be enforced at the initial parse step.
 
-## 5. Ngăn khuếch đại do join, flatMap và groupBy
+## 5. Preventing Amplification from Join, flatMap, and groupBy
 
-Giới hạn file không đảm bảo giới hạn **số phép toán**. Xét hai tập dữ liệu, cùng một `productId` xuất hiện 20.000 lần ở trái và 30.000 lần ở phải. Join many-to-many sinh:
+File limits do not guarantee **operation limits**. Consider two datasets where the same `productId` appears 20,000 times on the left and 30,000 times on the right. A many-to-many join generates:
 
 \[
-20\,000 \times 30\,000 = 600\,000\,000 \text{ cặp}
+20\,000 \times 30\,000 = 600\,000\,000 \text{ pairs}
 \]
 
-Một thiết kế `flatMap` sinh hàng triệu bản sao mỗi bản ghi cũng có nguy cơ tương tự. Dù nguồn chỉ có vài chục nghìn dòng, việc tạo toàn bộ `List<JoinedRow>` có thể vượt heap hoặc ổ đĩa.
+A `flatMap` producing millions of copies per record carries a similar risk. Even if the source has only tens of thousands of rows, materializing a full `List<JoinedRow>` can exhaust heap or disk.
 
-### Ước lượng và chặn số bản ghi join
+### Estimating and Capping Join Output Rows
 
-Nếu đã có thống kê tần suất khóa ở hai phía, số cặp join dự kiến là:
+When key frequency statistics are available for both sides, the expected number of join pairs is:
 
 \[
 \text{joinPairs}=\sum_{k} \text{leftCount}(k)\times\text{rightCount}(k)
 \]
 
-Ví dụ Java 17 bảo vệ phép nhân và tổng khỏi overflow mà không dựng output:
+Java 17 example guarding multiplication and summation against overflow without building the output:
 
 ```java
 import java.util.Map;
@@ -330,7 +330,7 @@ final class JoinBudget {
                 throw new IllegalArgumentException("Negative count");
             }
 
-            // Kiểm tra trước phép nhân để tránh overflow và vượt budget.
+            // Check before multiplying to avoid overflow and budget overrun.
             if (right > 0 && left > (maxPairs - total) / right) {
                 throw new IllegalStateException("Join output too large");
             }
@@ -341,43 +341,43 @@ final class JoinBudget {
 }
 ```
 
-Code trên giả định các map tần suất đã có và các giá trị đếm đáng tin cậy. **Bản thân bước tạo map cũng cần giới hạn số khóa**, số lượng bản ghi và bộ nhớ; không nên xây dựng hai map không giới hạn chỉ để ước lượng. Nếu không thể ước lượng trước, kiểm tra bộ đếm output **trong vòng lặp trước khi emit**, kèm ngân sách tổng và ngân sách theo key.
+This code assumes the frequency maps already exist and counts are reliable. **Building the maps themselves must also bound key count**, record count, and memory; do not build two unbounded maps just to estimate. If pre-estimation is impossible, check an output counter **inside the loop before emitting**, with both a total budget and a per-key budget.
 
-Đối với `groupBy`, cần giới hạn cardinality của key và thời gian sống của state. Trong streaming, bộ đếm theo từng `(key, window)` chỉ giữ được bộ nhớ hữu hạn khi số key, số cửa sổ mở và thời gian giữ dữ liệu đến muộn đều có ràng buộc. Nếu không thể chấp nhận giới hạn cứng, chuyển state sang storage có quản lý dung lượng, spill-to-disk hoặc partition hợp lý, cùng quota và backpressure.
+For `groupBy`, bound key cardinality and state lifetime. In streaming, per-`(key, window)` counters remain bounded in memory only when key count, open windows, and late-event retention are all constrained. If hard limits are unacceptable, move state to capacity-managed storage, spill-to-disk, or proper partitioning with quotas and backpressure.
 
-### Giữ đúng semantics khi giới hạn
+### Preserving Semantics When Enforcing Limits
 
-Đừng tự động cắt output ở bản ghi thứ một triệu rồi công bố như thể join đã hoàn tất. Việc cắt đó có thể làm sai tổng doanh thu, số lượng đơn hàng và tính đúng của báo cáo. Chọn rõ chính sách:
+Never silently truncate output at the one-millionth record and publish it as if the join completed. Truncation corrupts total revenue, order counts, and report correctness. Choose an explicit policy:
 
-1. **Từ chối toàn bộ đơn vị công việc** trước khi commit, ghi mã lỗi có kiểm soát.
-2. **Chia nhỏ thành các phần có thể tiếp tục** với điểm khôi phục và kết quả cuối có thể đối soát.
-3. **Thay thuật toán hoặc kiến trúc** (partition, pre-aggregate, bounded state, database join) nếu dữ liệu lớn là nghiệp vụ bình thường.
-4. **Xấp xỉ có chủ đích** chỉ khi hợp đồng sản phẩm cho phép và sai số được công bố rõ.
+1. **Reject the entire unit of work** before committing, logging a controlled error code.
+2. **Split into resumable parts** with recovery checkpoints and reconcilable final outputs.
+3. **Change algorithm or architecture** (partitioning, pre-aggregation, bounded state, database join) if large volume is normal business behavior.
+4. **Intentional approximation** only when the product contract permits it and error bounds are explicitly published.
 
-Không coi phép tính không đầy đủ là kết quả thành công nếu hợp đồng yêu cầu tính chính xác.
+Never treat an incomplete calculation as a successful result when the contract requires exactness.
 
-## 6. Kiểm soát thời gian CPU và độ phức tạp thuật toán
+## 6. Controlling CPU Time and Algorithmic Complexity
 
-Một số thuật toán có chi phí gần `O(n)` hoặc `O(n log n)`, số khác có thể lên tới `O(n²)` hoặc tệ hơn tùy cấu trúc đầu vào. Ví dụ, so sánh mỗi dòng với mọi dòng trong cùng batch có thể tăng từ một triệu lên hàng trăm triệu lần khi kích thước đầu vào tăng.
+Some algorithms cost near `O(n)` or `O(n log n)`, while others reach `O(n²)` or worse depending on input structure. For example, comparing every row against every other row in a batch jumps from one million to hundreds of millions of checks as input grows.
 
-**Ví dụ cần rà soát:**
+**Patterns to audit:**
 
-- Join bằng hai vòng lặp lồng nhau trong khi có thể dùng index hoặc sort-merge.
-- Sắp xếp lại toàn bộ collection sau mỗi bản ghi đến.
-- Chuẩn hóa chuỗi bằng nhiều lần `replaceAll` với mẫu regex có backtracking khó kiểm soát.
-- Đệ quy phân tích cây hoặc join đồ thị mà không giới hạn độ sâu hoặc số node.
-- Gọi API bên ngoài cho từng bản ghi với retry không giới hạn hoặc timeout quá dài.
+- Nested-loop joins where an index or sort-merge could be used.
+- Re-sorting an entire collection after every incoming record.
+- String normalization via repeated `replaceAll` with regexes prone to catastrophic backtracking.
+- Recursive tree parsing or graph joins without depth or node limits.
+- Per-record external API calls with unbounded retries or excessive timeouts.
 
-### Deadline và ngân sách công việc
+### Deadlines and Work Budgets
 
-Chỉ đặt một timeout ở tầng HTTP chưa đủ: request có thể hết hạn ở gateway nhưng worker vẫn tiếp tục chạy và đốt CPU. Cần kết hợp:
+Setting an HTTP timeout alone is insufficient: the request may time out at the gateway while the worker keeps running and burning CPU. Combine:
 
-- **Deadline end-to-end:** thời gian tối đa từ lúc nhận đến lúc hoàn tất.
-- **Ngân sách bước:** tối đa bao nhiêu phần tử, phép so sánh, kết quả phát ra hoặc lần retry.
-- **Kiểm tra hủy hợp tác:** xử lý theo chunk và kiểm tra `Thread.currentThread().isInterrupted()` hoặc tín hiệu hủy phù hợp ở ranh giới có thể dừng an toàn.
-- **Giới hạn đồng thời:** thread pool/queue hữu hạn và quota per-tenant; giảm tải từ nguồn khi tài nguyên bão hòa.
+- **End-to-end deadline:** maximum time from receipt to completion.
+- **Step budget:** maximum elements, comparisons, emitted outputs, or retries.
+- **Cooperative cancellation checks:** process in chunks and check `Thread.currentThread().isInterrupted()` or a cancellation signal at safe stopping boundaries.
+- **Concurrency limits:** bounded thread pools/queues and per-tenant quotas; shed load at the source when saturated.
 
-Ví dụ lớp budget nhỏ dùng cho vòng lặp do ứng dụng kiểm soát:
+Small budget helper class for application-controlled loops:
 
 ```java
 import java.time.Duration;
@@ -410,7 +410,7 @@ final class WorkBudget {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 WorkBudget budget = new WorkBudget(1_000_000, Duration.ofSeconds(10));
@@ -420,98 +420,98 @@ for (Row row : inputRows) {
 }
 ```
 
-**Giới hạn của ví dụ:** một lời gọi `validateAndTransform` có thể tự thực hiện công việc rất đắt hoặc bị kẹt. Phải áp dụng budget ở **đúng các phép toán tốn kém**, đặt timeout I/O cho dịch vụ phụ thuộc và không dùng callback có thời gian chạy không giới hạn. `CompletableFuture.orTimeout` hoặc timeout ở caller có thể hoàn tất future với lỗi nhưng không nhất thiết dừng phép tính nền; không nên coi đó là bảo vệ CPU đầy đủ.
+**Example limitation:** a single `validateAndTransform` call could itself perform very expensive work or block. Apply budgets around **the actual costly operations**, configure I/O timeouts on dependencies, and avoid callbacks with unbounded runtime. `CompletableFuture.orTimeout` or caller-side timeouts complete the future with an error but do not necessarily stop background computation; do not rely on them as full CPU protection.
 
-Đối với regex, hãy giới hạn input và độ dài mẫu, tránh mẫu có lượng backtracking bùng nổ, dùng bộ parser/biểu thức có đặc tính thời gian phù hợp khi cần. Cố ngắt một thread Java đang chạy regex bằng timeout ngoại vi không bảo đảm dừng phép tính. Với các phép toán không thể hủy tin cậy, cân nhắc chạy trong môi trường cô lập có quota và khả năng kết thúc tiến trình.
+For regexes, bound input and pattern lengths, avoid patterns with explosive backtracking, and use parsers/expressions with predictable time bounds where needed. Trying to interrupt a Java thread stuck inside a regex with an external timer does not guarantee stopping execution. For operations that cannot be reliably cancelled, consider running them in an isolated process/environment with quotas and termination capability.
 
-## 7. Dữ liệu nén và định dạng có khả năng khuếch đại
+## 7. Compressed Data and Amplifying Formats
 
-Một file nén nhỏ có thể bung thành lượng dữ liệu lớn, hoặc chứa rất nhiều entry/file. Do đó cần kiểm soát đồng thời:
+A tiny compressed file can expand into massive data or contain thousands of entries/files. Control all of the following simultaneously:
 
-| Giới hạn | Đối tượng bảo vệ |
-|---|---|
-| Tổng byte nén | Băng thông và mức tải đầu vào |
-| Tổng byte giải nén | RAM, đĩa và parser downstream |
-| Byte tối đa của một entry | Tránh một file bất thường chiếm hết ngân sách |
-| Số entry và độ sâu thư mục | Tránh tạo quá nhiều file hoặc path |
-| Tỉ lệ giải nén tối đa (phụ trợ) | Phát hiện trường hợp khuếch đại bất thường |
-| Deadline giải nén | Giới hạn CPU và thời gian giữ worker |
+| Limit | What It Protects |
+| --- | --- |
+| Total compressed bytes | Bandwidth and ingestion load |
+| Total decompressed bytes | RAM, disk, and downstream parsers |
+| Max bytes per entry | Prevents a single abnormal entry from exhausting the budget |
+| Entry count and directory depth | Prevents creating excessive files or paths |
+| Max expansion ratio (auxiliary) | Detects abnormal amplification cases |
+| Decompression deadline | Caps CPU and worker occupancy time |
 
-Tỉ lệ nén là tín hiệu hữu ích nhưng không thay thế **ngưỡng tuyệt đối cho byte giải nén**. Một số file hợp lệ nén rất tốt; một file không có tỉ lệ đáng ngờ vẫn có thể cực lớn. Với archive có đường dẫn file, phải kiểm soát đường dẫn đích sau khi chuẩn hóa để chặn ghi ra ngoài thư mục cho phép; không tự giải nén entry bất kỳ vào filesystem khi chưa kiểm tra.
+Compression ratio is a useful signal, not a replacement for **absolute caps on decompressed bytes**. Some legitimate files compress very well; a file without a suspicious ratio can still be huge. For archives containing file paths, validate normalized destination paths to block writes outside allowed directories; never extract arbitrary entries directly to the filesystem without checks.
 
-Đặt quota **trong khi đọc dữ liệu giải nén**, trước khi đưa nó cho parser tạo object. Nếu stream bị từ chối giữa chừng, xóa tài nguyên tạm có kiểm soát và không để lại một phần kết quả được công bố như thể đầy đủ.
+Enforce quotas **while reading decompressed bytes**, before passing them to an object-creating parser. If a stream is rejected midway, clean up temporary resources carefully and never leave partial output published as complete.
 
-## 8. Batch, streaming và xử lý phân tán cần chính sách riêng
+## 8. Batch, Streaming, and Distributed Systems Require Distinct Policies
 
-### Batch: giới hạn theo file, job và tenant
+### Batch: Limits per File, Job, and Tenant
 
-Với batch đọc CSV, không chỉ tính kích thước từng file. Một job có thể nhận hàng nghìn file nhỏ và vẫn vượt tổng ngân sách. Đặt ngưỡng cho:
+When reading CSVs in batch, do not measure only individual file sizes. A job receiving thousands of small files can still exceed its total budget. Set thresholds for:
 
-- Số file, tổng byte, tổng dòng và thời lượng của **toàn job**.
-- Bộ nhớ tối đa dành cho tập trung gian, index join và aggregate.
-- Số job chạy đồng thời trên mỗi tenant và trên toàn worker pool.
-- Số lần retry, dung lượng output tạm và số lần ghi tới sink.
+- File count, total bytes, total rows, and duration of the **entire job**.
+- Maximum memory for intermediate sets, join indexes, and aggregates.
+- Concurrent jobs per tenant and across the entire worker pool.
+- Retry counts, temporary output storage, and sink write counts.
 
-Nếu file quá lớn là tình huống hợp lệ, chia thành các chunk độc lập với thông tin định danh và checkpoint bền vững. Không nên đọc toàn bộ file rồi chia nhỏ sau khi đã cấp phát hết RAM.
+When legitimately large files occur, split them into independent chunks with identifiers and durable checkpoints. Do not read the entire file into RAM before splitting.
 
-### Streaming: giới hạn theo thông điệp, cửa sổ và thời gian
+### Streaming: Limits per Message, Window, and Time
 
-Với dòng sự kiện không kết thúc, luôn phân biệt:
+For unbounded event streams, always distinguish:
 
-- **Per-message budget:** byte, depth, token, field length, chi phí xử lý từng event.
-- **Per-window budget:** số khóa, số sự kiện, tổng state và độ dài cửa sổ.
-- **Per-consumer budget:** số thông điệp in-flight, buffer, tốc độ đọc, số tác vụ song song.
-- **Global budget:** tài nguyên toàn cụm và công bằng giữa các tenant.
+- **Per-message budget:** bytes, depth, tokens, field lengths, per-event processing cost.
+- **Per-window budget:** key count, event count, total state size, window duration.
+- **Per-consumer budget:** in-flight messages, buffers, read rate, parallel task count.
+- **Global budget:** cluster-wide resources and fairness across tenants.
 
-Sự kiện đến muộn phải tuân thủ chính sách watermark và retention. TTL của state phải thống nhất với thời gian cho phép nhận late events; xóa state sớm chỉ để giảm RAM có thể làm sai kết quả.
+Late events must follow watermark and retention policies. State TTL must align with allowed lateness; expiring state early just to save RAM corrupts results.
 
-Khi quá tải, dùng **backpressure** hoặc từ chối có kiểm soát. Không nên tiếp tục nhận rồi xếp vào queue vô hạn. Cần xác định rõ khi nào consumer được phép commit offset: lỗi transient như sink chậm thường yêu cầu retry; dữ liệu vi phạm chính sách vĩnh viễn có thể đưa vào dead-letter/quarantine sau khi ghi bền vững quyết định xử lý. Nếu việc ghi DLQ thất bại, không tự xác nhận offset dẫn tới mất thông tin.
+Under overload, apply **backpressure** or controlled rejection rather than buffering into unbounded queues. Define clearly when consumers may commit offsets: transient errors like a slow sink typically require retry; permanently policy-violating records may go to dead-letter/quarantine after durably recording the decision. If writing to the DLQ fails, do not advance offsets and drop data.
 
-### Distributed: chi phí cộng dồn và skew
+### Distributed: Cumulative Cost and Skew
 
-Một partition bị dồn quá nhiều bản ghi cùng key có thể chậm hoặc OOM dù tổng kích thước toàn cụm dưới ngưỡng. Cần quan sát **skew** theo partition, giới hạn join fan-out, số bản ghi sau `flatMap` và dung lượng shuffle/network.
+A single partition overloaded with records for one key can stall or OOM even when cluster-wide totals are under thresholds. Monitor **skew** per partition, limit join fan-out, bound post-`flatMap` counts, and track shuffle/network volume.
 
-Partial aggregation trước khi shuffle thường làm giảm dữ liệu truyền nếu phép toán kết hợp được và không thay đổi semantics. Broadcast dữ liệu dimension nhỏ có thể có ích nhưng nhân bản lên nhiều worker khiến chi phí RAM tăng theo số worker. Vì vậy ngân sách **per-worker** và ngân sách **toàn cụm** phải cùng được kiểm soát.
+Partial aggregation before shuffling often reduces network traffic when operations are associative and preserve semantics. Broadcasting small dimension datasets can help, but replicating across many workers multiplies RAM cost by worker count. Thus **per-worker** and **cluster-wide** budgets must be controlled together.
 
-## 9. Phản ứng khi vượt ngưỡng: fail an toàn và dễ vận hành
+## 9. Responding When Thresholds Are Exceeded: Fail Safely and Observably
 
-Một sự kiện quá lớn hoặc một cấu trúc bất thường cần kết quả xử lý xác định, tránh lặp retry vô hạn hoặc làm sai báo cáo.
+Oversized events or anomalous structures need deterministic outcomes to prevent infinite retries or corrupted reports.
 
-| Tình huống | Hành vi khuyến nghị | Điều cần tránh |
-|---|---|---|
-| HTTP request vượt byte cap | Từ chối sớm với mã phù hợp (thường `413`) | Đọc hết payload rồi mới kiểm tra |
-| JSON quá sâu hoặc field quá dài | Trả lỗi validation có mã cố định | Gửi lại toàn bộ payload trong thông báo lỗi |
-| Join vượt output budget | Hủy/gắn lỗi cho đơn vị công việc; rollback nếu cần | Công bố báo cáo bị cắt mà không nói rõ |
-| Stream gặp message không xử lý được | Quarantine/DLQ theo chính sách, ghi bền vững rồi mới tiến checkpoint | Retry vô hạn một poison message |
-| Sink bị chậm hoặc đầy | Giảm tốc, retry có giới hạn và circuit breaker phù hợp | Queue tăng không giới hạn |
-| Tenant vượt quota liên tục | Điều tiết/từ chối theo quota và ưu tiên công bằng | Để một tenant chiếm toàn bộ worker |
+| Situation | Recommended Behavior | What to Avoid |
+| --- | --- | --- |
+| HTTP request exceeds byte cap | Reject early with appropriate status (typically `413`) | Reading entire payload before checking |
+| JSON too deep or field too long | Return validation error with fixed code | Echoing entire payload in error message |
+| Join exceeds output budget | Abort/fail unit of work; roll back if needed | Publishing truncated report silently |
+| Stream hits unprocessable message | Quarantine/DLQ per policy, persist durably before advancing checkpoint | Retrying a poison message forever |
+| Slow or full sink | Throttle, bounded retry with circuit breaker | Growing queues without bound |
+| Tenant repeatedly exceeds quota | Throttle/reject per quota with fair scheduling | Letting one tenant starve all workers |
 
-Cần phân biệt **lỗi vĩnh viễn của dữ liệu** (quá lớn, sai schema) và **lỗi tạm thời** (hết tài nguyên do tải nền, mạng/sink chậm). Lỗi vĩnh viễn không nên được retry vô tận với cùng payload; lỗi tạm thời cần retry có backoff và ngân sách, không phát lại bão tải. Không gộp tất cả thành một `RuntimeException` không phân loại.
+Distinguish **permanent data errors** (oversized, invalid schema) from **transient errors** (resource exhaustion from background load, slow network/sink). Permanent errors must not be retried infinitely on the same payload; transient errors need bounded retries with backoff without triggering a retry storm. Do not collapse everything into an unclassified `RuntimeException`.
 
-**Quan sát tối thiểu:** ghi `pipeline`, `stage`, mã lỗi (chẳng hạn `INPUT_TOO_LARGE`, `MAX_DEPTH_EXCEEDED`, `JOIN_FANOUT_EXCEEDED`), loại giới hạn, ngưỡng, giá trị đo được nếu không nhạy cảm, thời điểm và ID lần chạy. Không ghi toàn bộ chuỗi hoặc object bị từ chối. Cần giới hạn kích thước chính log, cardinality của nhãn metric và thời gian lưu dữ liệu lỗi.
+**Minimal observability:** log `pipeline`, `stage`, error code (e.g., `INPUT_TOO_LARGE`, `MAX_DEPTH_EXCEEDED`, `JOIN_FANOUT_EXCEEDED`), limit type, threshold, non-sensitive measured value, timestamp, and run ID. Never log entire rejected strings or objects. Also bound log volume, metric label cardinality, and error-data retention.
 
-## 10. Kiểm thử giới hạn và kiểm chứng kết quả
+## 10. Testing Limits and Verifying Results
 
-Kiểm thử input limits hiệu quả phải có **boundary tests**, **adversarial tests** và **resource/load tests**. Không chỉ kiểm thử với dữ liệu hợp lệ nhỏ.
+Effective input-limit testing must include **boundary tests**, **adversarial tests**, and **resource/load tests**—not only small valid inputs.
 
-| Ca kiểm thử | Dữ liệu thử | Kỳ vọng |
-|---|---|---|
-| Ngay dưới/trên ngưỡng byte | `maxBytes - 1`, `maxBytes`, `maxBytes + 1` | Hai trường hợp đầu được xử lý nếu hợp lệ; trường hợp cuối bị từ chối |
-| Một dòng không xuống dòng | Chuỗi dài hơn `maxLineChars` | Dừng đọc, không tạo String vô hạn |
-| UTF-8 nhiều byte | Chuỗi chứa ký tự tiếng Việt, emoji | Byte cap và char cap áp dụng đúng đơn vị |
-| JSON cực sâu | Mảng lồng `maxDepth + 1` mức | Parser từ chối trước khi tạo cây lớn |
-| JSON rất rộng | Rất nhiều phần tử/field ở độ sâu nhỏ | Token/field count chặn đúng |
-| Tập nén bất thường | Kích thước giải nén vượt cap | Dừng đọc và giải phóng dữ liệu tạm |
-| Join nhiều bản ghi cùng khóa | `leftCount × rightCount > maxPairs` | Không dựng hoặc công bố output quá ngưỡng |
-| Cardinality groupBy lớn | Mỗi sự kiện có key riêng | State được chặn/spill theo chính sách |
-| Regex/điều kiện tính toán đắt | Đầu vào hợp lệ nhưng thời gian xử lý tăng mạnh | Work budget/deadline được áp dụng |
-| Đồng thời nhiều tenant | Một tenant gửi nhiều job liên tiếp | Quota đảm bảo các tenant khác vẫn được phục vụ |
-| Sink chậm, queue đầy | Writer bị trì hoãn/không phản hồi | Backpressure hoặc lỗi có kiểm soát, không OOM |
-| Retry sau lỗi giữa chừng | Một phần kết quả đã ghi rồi worker dừng | Không mất dữ liệu hoặc công bố kết quả bị cắt như hoàn chỉnh |
+| Test Case | Test Input | Expectation |
+| --- | --- | --- |
+| Just below/at/above byte limit | `maxBytes - 1`, `maxBytes`, `maxBytes + 1` | First two processed if valid; last rejected |
+| Single line with no newline | String longer than `maxLineChars` | Stops reading without allocating unbounded String |
+| Multi-byte UTF-8 | Strings with Vietnamese characters, emojis | Byte cap and char cap enforced in their proper units |
+| Deeply nested JSON | Array nested `maxDepth + 1` levels | Parser rejects before building huge tree |
+| Very wide JSON | Many elements/fields at shallow depth | Token/field count caps block properly |
+| Abnormal compressed archive | Decompressed size exceeds cap | Stops reading and frees temporary resources |
+| Many-to-many join key | `leftCount × rightCount > maxPairs` | Neither builds nor publishes over-budget output |
+| High groupBy cardinality | Every event has a distinct key | State bounded/spilled per policy |
+| Expensive regex/predicate | Valid syntax causing steep runtime growth | Work budget/deadline enforced |
+| Multi-tenant concurrency | One tenant submits many consecutive jobs | Quotas keep other tenants served |
+| Slow sink, full queue | Writer delayed/unresponsive | Backpressure or controlled failure, no OOM |
+| Retry after mid-run failure | Partial results written before worker stops | No lost data and no partial output published as complete |
 
-### Ví dụ JUnit 5 kiểm thử giới hạn Java
+### JUnit 5 Example Testing Java Limits
 
-Kiểm thử nhỏ dưới đây sử dụng lớp `SafeLineReader` và `JoinBudget` phía trên. Nó chứng minh hành vi từ chối sát ngưỡng và không tạo output join khổng lồ.
+This small test uses `SafeLineReader` and `JoinBudget` above. It demonstrates boundary rejection and avoiding huge join output allocation.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -563,34 +563,34 @@ class ResourceLimitsTest {
 }
 ```
 
-Đây là **ví dụ mã kiểm thử để áp dụng**, chưa phải kết quả từ một lần chạy bộ kiểm thử thực tế. Với pipeline production, cần thêm integration test khởi động worker mới, đo bộ nhớ đỉnh và thời gian chạy trên tập đầu vào sát ngưỡng, kiểm tra file tạm/queue được dọn, checkpoint đúng và sink chỉ chứa kết quả hoàn chỉnh.
+This is **example test code to adopt**, not output from an actual test-suite run. For production pipelines, add integration tests that start fresh workers, measure peak memory and runtime on near-limit inputs, verify temp files/queues are cleaned up, verify checkpoints, and confirm sinks contain only complete results.
 
-Để có tín hiệu hiệu năng đáng tin cậy, thử nhiều kích thước và tỷ lệ dữ liệu khác nhau, đo `allocation`, peak heap/RSS, p95/p99 latency, throughput, GC pause và số message bị từ chối theo lý do. Một ngưỡng đúng về mặt logic vẫn có thể đặt quá cao, khiến hệ thống hết tài nguyên **trước khi chạm ngưỡng** dưới tải đồng thời.
+To obtain reliable performance signals, test varying data sizes and skews, measuring allocation rate, peak heap/RSS, p95/p99 latency, throughput, GC pauses, and rejected messages by reason. A logically sound threshold may still be set too high, causing resource exhaustion **before reaching the limit** under concurrent load.
 
-## 11. Tình huống thực tế: CSV → normalize → join → groupBy
+## 11. Real-World Scenario: CSV → normalize → join → groupBy
 
-Giả sử API nhập CSV để tính doanh thu theo danh mục sản phẩm. Người gửi có thể kiểm soát số dòng, độ dài trường, giá trị `productId` và số lượng bản ghi trùng.
+Suppose a CSV ingestion API computes revenue by product category. Senders control line counts, field lengths, `productId` values, and duplicate counts.
 
-Thiết kế an toàn theo từng bước:
+Safe step-by-step design:
 
-1. **Tiếp nhận:** giới hạn byte của upload, số job đồng thời và quota tenant; từ chối sớm khi vượt ngưỡng.
-2. **Đọc:** xử lý từng dòng CSV/NDJSON, giới hạn tổng dòng và độ dài dòng/trường; parser CSV thực tế phải xử lý đúng quoted field có xuống dòng, không dùng ví dụ line reader như parser CSV hoàn chỉnh.
-3. **Chuẩn hóa:** kiểm tra độ dài `productId`, số lượng ký tự và quy tắc mã hóa trước các phép biến đổi; tránh regex có chi phí bùng nổ.
-4. **Join:** dimension có index theo key; kiểm soát duplicate key, tính/đếm fan-out và chặn trước khi xuất số cặp vượt budget.
-5. **Aggregate:** cập nhật tổng theo danh mục bằng accumulator giới hạn số key; nếu key lớn theo nghiệp vụ, chọn spill/partition thay vì giữ map vô hạn.
-6. **Ghi kết quả:** ghi theo batch bounded, công bố output khi hoàn tất; lỗi giữa commit và checkpoint phải có quy tắc retry/idempotency.
-7. **Giám sát:** đo byte/dòng/token, số output, key cardinality, thời gian, tốc độ reject, bộ nhớ và độ trễ để hiệu chỉnh budget.
+1. **Ingestion:** bound upload bytes, concurrent jobs, and tenant quotas; reject early on overrun.
+2. **Reading:** stream CSV/NDJSON line by line, capping total rows and line/field lengths; real CSV parsers must handle quoted fields containing newlines—do not treat the line-reader example as a full CSV parser.
+3. **Normalization:** validate `productId` length, character set, and encoding before transformations; avoid regexes with explosive cost.
+4. **Join:** index dimension table by key; control duplicate keys, compute/count fan-out, and block before emitting pairs exceeding budget.
+5. **Aggregation:** update category totals using key-bounded accumulators; if business keys legitimately grow large, choose spill/partitioning over an unbounded map.
+6. **Writing results:** write in bounded batches, publish outputs upon completion; failures between commit and checkpoint require retry/idempotency rules.
+7. **Monitoring:** track bytes/lines/tokens, output counts, key cardinality, duration, rejection rate, memory, and latency to tune budgets.
 
-Một file lớn hợp lệ có thể chuyển sang luồng batch riêng có quota và checkpoint; điều này tốt hơn việc nâng `maxBytes` của mọi request lên một mức gây rủi ro cho toàn hệ thống.
+Legitimately large files can be routed to a dedicated batch flow with quotas and checkpoints—far safer than raising `maxBytes` for every request across the system.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-Thiết kế một pipeline nhận JSON đơn hàng, join với bảng giá, groupBy theo `(region, category)` rồi xuất báo cáo. Chọn chính sách giới hạn cho **một message**, **một batch**, **một tenant** và **toàn worker pool**.
+Design a pipeline receiving order JSON, joining with a pricing table, grouping by `(region, category)`, and exporting a report. Define limit policies for **one message**, **one batch**, **one tenant**, and **the whole worker pool**.
 
-1. Định nghĩa giới hạn byte đầu vào/giải nén, depth, token, độ dài chuỗi, số khóa groupBy và số cặp join; nêu đơn vị, nơi kiểm tra và hành vi khi vượt ngưỡng.
-2. Viết một bộ test gồm JSON sâu, JSON rộng, chuỗi dài, payload nén có tỉ lệ khuếch đại cao và join fan-out lớn; tất cả phải bị từ chối trước khi cấp phát dữ liệu không giới hạn.
-3. Chứng minh worker không tăng bộ nhớ vô hạn khi sink chậm và nhiều tenant gửi đồng thời; xác định queue/backpressure và quota dùng để bảo vệ.
-4. Tạo một lỗi ở giữa ghi kết quả và cập nhật checkpoint rồi cho replay; kiểm tra kết quả cuối đúng, không mất hoặc nhân đôi dữ liệu hợp lệ.
-5. Giải thích trường hợp nào nên từ chối đầu vào, trường hợp nào nên chuyển sang job phân lô có checkpoint, và khi nào phép tổng hợp xấp xỉ được chấp nhận.
+1. Define limits for raw/decompressed bytes, depth, tokens, string length, `groupBy` key count, and join pair count; state units, enforcement points, and overrun behavior.
+2. Write a test suite covering deep JSON, wide JSON, long strings, high-expansion compressed payloads, and large join fan-outs; all must be rejected before unbounded allocation.
+3. Prove workers do not grow memory unboundedly when the sink slows and multiple tenants submit concurrently; identify the queues/backpressure and quotas providing protection.
+4. Inject a failure between writing results and updating the checkpoint, then replay; verify final outputs are accurate without losing or duplicating valid data.
+5. Explain when to reject inputs, when to offload to a checkpointed batch job, and when approximate aggregation is acceptable.
 
-**Tiêu chí hoàn thành:** mọi giai đoạn đều có ngân sách tài nguyên kiểm chứng được; dữ liệu vượt ngưỡng bị xử lý minh bạch và an toàn; kết quả hợp lệ giữ nguyên tính đúng đắn; hệ thống chịu được đầu vào xấu, dữ liệu lớn và tải đồng thời mà không phụ thuộc vào việc cấp phát hoặc tính toán vô hạn.
+**Completion criteria:** every stage has verifiable resource budgets; over-limit data is handled transparently and safely; valid results remain accurate; and the system withstands adversarial inputs, large datasets, and concurrent load without relying on unbounded allocation or computation.

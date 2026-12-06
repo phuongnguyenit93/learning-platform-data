@@ -1,43 +1,43 @@
-# Thiết kế phép đo theo thông lượng, độ trễ p95/p99 và tỷ lệ lỗi
+# Designing Measurements for Throughput, p95/p99 Latency, and Error Rate
 
-> **Chương:** Hiệu năng  
-> **Phạm vi:** Apache ActiveMQ Classic và Artemis; producer/consumer JMS, persistent delivery, transaction, broker storage, queue backlog và protocol/network.  
-> **Mục tiêu:** Thiết kế benchmark có thể lặp lại và giải thích được, đo riêng **throughput**, **latency percentiles p95/p99** và **error rate**; phân biệt message được gửi, được broker commit, được consumer nhận và được ACK; tránh các phép đo “messages/second” không phản ánh SLA thực tế.
+> **Chapter:** Performance  
+> **Scope:** Apache ActiveMQ Classic and Artemis; JMS producer/consumer, persistent delivery, transactions, broker storage, queue backlog, and protocol/network.  
+> **Objective:** Design repeatable and explainable benchmarks that measure **throughput**, **p95/p99 latency percentiles**, and **error rate** separately; distinguish sent, broker-committed, consumer-received, and ACKed messages; and avoid "messages/second" measurements that do not reflect real-world SLAs.
 
-## 1. Một con số messages/second không đủ để kết luận broker nhanh
+## 1. A Single messages/second Number Is Not Enough to Conclude a Broker Is Fast
 
-Giả sử benchmark cho kết quả:
+Suppose a benchmark reports:
 
 ```text
 Run A: 80,000 messages/s
 Run B: 62,000 messages/s
 ```
 
-Run A có thể gửi message NON_PERSISTENT, không transaction, consumer tắt; Run B có thể gửi PERSISTENT, commit theo batch, consumer ACK sau xử lý. So sánh hai con số này không có ý nghĩa về hiệu năng cùng một workload.
+Run A might send NON_PERSISTENT messages without transactions and with the consumer turned off; Run B might send PERSISTENT messages, commit in batches, and have the consumer ACK after processing. Comparing these two numbers is meaningless for evaluating the performance of the same workload.
 
-Một báo cáo có giá trị phải trả lời:
+A valuable report must answer:
 
-- **Thông lượng:** bao nhiêu message hoặc byte được hoàn tất trong một giây?
-- **Độ trễ:** một message mất bao lâu từ mốc nào đến mốc nào; p95/p99 là bao nhiêu?
-- **Tỷ lệ lỗi:** bao nhiêu message/operation thất bại, timeout, rollback, duplicate hoặc không hoàn thành trong SLA?
-- **Bảo đảm đã đo:** persistent hay non-persistent; ACK/transaction; một hay nhiều producer/consumer; cùng broker hay qua network bridge?
-- **Điều kiện tải:** payload size, batch, concurrency, protocol, storage, TLS, prefetch, queue depth và thời gian chạy?
+- **Throughput:** how many messages or bytes are completed in one second?
+- **Latency:** how long does a message take from which point to which point; what are p95/p99?
+- **Error rate:** how many messages/operations fail, time out, roll back, duplicate, or fail to complete within SLA?
+- **Measured guarantees:** persistent or non-persistent; ACK/transaction; single or multiple producers/consumers; same broker or across a network bridge?
+- **Load conditions:** payload size, batch, concurrency, protocol, storage, TLS, prefetch, queue depth, and run duration?
 
-Benchmark không chỉ đo tốc độ tối đa. Nó phải cho thấy **broker đạt được thông lượng nào mà vẫn giữ latency/error trong giới hạn**.
+A benchmark does not just measure maximum speed. It must show **what throughput the broker achieves while keeping latency and error rates within limits**.
 
-## 2. Định nghĩa ba nhóm số liệu trước khi chạy
+## 2. Define the Three Metric Groups Before Running
 
-### 2.1. Throughput: phân biệt offered, accepted và completed
+### 2.1. Throughput: Distinguish Offered, Accepted, and Completed
 
-Có ít nhất ba tốc độ khác nhau:
+There are at least three different rates:
 
-| Chỉ số | Tử số | Ý nghĩa |
+| Metric | Numerator | Meaning |
 | --- | --- | --- |
-| **Offered throughput** | Message mà load generator dự định phát | Tải ứng dụng yêu cầu hệ thống nhận |
-| **Producer committed throughput** | Message thuộc các transaction producer đã commit thành công | Dữ liệu producer được broker xác nhận theo cấu hình đang đo |
-| **Consumer completed throughput** | Message được consumer xử lý và ACK/commit thành công | Công việc thực sự đi qua toàn pipeline |
+| **Offered throughput** | Messages the load generator intends to emit | Load the application asks the system to accept |
+| **Producer committed throughput** | Messages belonging to successfully committed producer transactions | Producer data confirmed by the broker under the measured configuration |
+| **Consumer completed throughput** | Messages successfully processed and ACKed/committed by consumers | Work that actually completes the entire pipeline |
 
-Công thức:
+Formulas:
 
 \[
 T_{\text{producer}} =
@@ -49,127 +49,127 @@ T_{\text{completed}} =
 \frac{N_{\text{consumer ACK committed}}}{t_{\text{end}}-t_{\text{start}}}
 \]
 
-Đơn vị thường là message/giây. Với payload có kích thước khác nhau, bổ sung payload throughput:
+The unit is usually messages/second. For varying payload sizes, add payload throughput:
 
 \[
 B_{\text{payload}} =
-\frac{\sum \text{payload bytes đã hoàn tất}}{\Delta t}
+\frac{\sum \text{completed payload bytes}}{\Delta t}
 \]
 
-Có thể biểu diễn bằng MB/s (1 MB = 1.000.000 bytes) hoặc MiB/s (1 MiB = 1.048.576 bytes); báo cáo phải ghi rõ đơn vị.
+This can be expressed in MB/s (1 MB = 1,000,000 bytes) or MiB/s (1 MiB = 1,048,576 bytes); the report must state the unit clearly.
 
-**Không đếm lời gọi `send()` là message committed.** Với transacted JMS session, `send()` chỉ đưa message vào transaction hiện tại; mốc xác nhận là `session.commit()` trả thành công. Tương tự, consumer receive chưa đồng nghĩa công việc đã ACK.
+**Do not count a `send()` call as a committed message.** With a transacted JMS session, `send()` only enlists the message in the current transaction; the confirmation boundary is when `session.commit()` returns successfully. Likewise, consumer receive does not mean the work has been ACKed.
 
-### 2.2. Latency: p95/p99 phụ thuộc điểm bắt đầu và điểm kết thúc
+### 2.2. Latency: p95/p99 Depend on Start and End Points
 
-Không có “latency của broker” duy nhất. Cần đặt tên theo phép đo:
+There is no single "broker latency." Name each measurement explicitly:
 
-| Tên phép đo | Bắt đầu | Kết thúc | Bao gồm |
+| Measurement Name | Start | End | Includes |
 | --- | --- | --- | --- |
-| Producer send latency | Trước `send()` | `send()` trả về | Client serialization, network/provider và phản hồi send; tùy sync mode |
-| Producer commit latency | Trước `commit()` | `commit()` trả về | Commit transaction, persistence/round trip theo provider |
-| Queue delivery latency | Broker nhận/commit message | Consumer nhận | Queue wait, dispatch, prefetch, network |
-| **End-to-end delivery latency** | Producer tạo/gửi event | Consumer nhận event | Producer send/commit + queue wait + dispatch/network |
-| Consumer processing latency | Consumer bắt đầu xử lý | Business operation kết thúc | Deserialize, validation, DB/API |
-| **End-to-end completion latency** | Producer phát event | Consumer business + ACK commit xong | Toàn pipeline đến điểm xác nhận xử lý |
+| Producer send latency | Before `send()` | `send()` returns | Client serialization, network/provider, and send response; depends on sync mode |
+| Producer commit latency | Before `commit()` | `commit()` returns | Transaction commit, persistence/round trip depending on provider |
+| Queue delivery latency | Broker receives/commits message | Consumer receives | Queue wait, dispatch, prefetch, network |
+| **End-to-end delivery latency** | Producer creates/sends event | Consumer receives event | Producer send/commit + queue wait + dispatch/network |
+| Consumer processing latency | Consumer starts processing | Business operation finishes | Deserialization, validation, DB/API |
+| **End-to-end completion latency** | Producer emits event | Consumer business + ACK commit finish | Entire pipeline up to processing confirmation |
 
-Một phép đo p99 không ghi rõ mốc thời gian là không thể so sánh. Ví dụ “p99 = 20 ms” có thể là `send()` p99, trong khi consumer phải chờ queue 5 giây.
+A p99 measurement without clearly stated timestamps cannot be compared. For example, "p99 = 20 ms" might be `send()` p99 while the consumer waits 5 seconds in the queue.
 
-### 2.3. Error rate: chọn đúng mẫu số
+### 2.3. Error Rate: Choose the Right Denominator
 
-Tách ba loại tỷ lệ:
+Separate three types of rates:
 
 **Operation error rate**
 
 \[
 E_{\text{operation}} =
-\frac{\text{Số operation thất bại}}{\text{Tổng operation đã thử}}
+\frac{\text{Failed operations}}{\text{Total attempted operations}}
 \]
 
-Operation gồm send, commit, receive, ACK/commit, reconnect. Một message retry ba lần có thể sinh nhiều operation failures.
+Operations include send, commit, receive, ACK/commit, and reconnect. One message retried three times can produce multiple operation failures.
 
 **Message terminal failure rate**
 
 \[
 E_{\text{message}} =
-\frac{\text{Unique eventId kết thúc ở trạng thái failed}}{\text{Unique eventId đã offer}}
+\frac{\text{Unique eventIds ending in failed state}}{\text{Unique eventIds offered}}
 \]
 
-Chỉ tính failed khi đã có kết quả cuối cùng theo deadline/policy. Message còn pending phải báo riêng, không lặng lẽ bỏ khỏi mẫu số.
+Count as failed only once a final outcome is reached per deadline/policy. Messages still pending must be reported separately, not silently dropped from the denominator.
 
 **Deadline miss rate**
 
 \[
 E_{\text{deadline}} =
-\frac{\text{Unique eventId chưa completed trong SLA}}{\text{Unique eventId đã offer}}
+\frac{\text{Unique eventIds not completed within SLA}}{\text{Unique eventIds offered}}
 \]
 
-Ngoài ra cần báo **duplicate delivery rate**, **redelivery rate**, **rollback rate** và **unknown commit outcome**. Đây là các tín hiệu quan trọng nhưng không nên cộng bừa vào một error rate duy nhất.
+Additionally, report **duplicate delivery rate**, **redelivery rate**, **rollback rate**, and **unknown commit outcome**. These are important signals and should not be lumped indiscriminately into a single error rate.
 
-## 3. Percentile quan trọng hơn trung bình khi đánh giá tail latency
+## 3. Percentiles Matter More Than Averages When Evaluating Tail Latency
 
-Giả sử có 100.000 mẫu latency đã sắp xếp tăng dần:
+Suppose there are 100,000 latency samples sorted in ascending order:
 
-- **p50:** 50% message có latency không lớn hơn giá trị này; gần median.
-- **p95:** 95% message hoàn thành trong hoặc dưới giá trị này; 5% chậm hơn.
-- **p99:** 99% message hoàn thành trong hoặc dưới giá trị này; 1% chậm hơn.
-- **p99.9:** tail sâu hơn; cần số mẫu đủ lớn và đo ổn định.
+- **p50:** 50% of messages have latency no greater than this value; close to median.
+- **p95:** 95% of messages complete at or below this value; 5% are slower.
+- **p99:** 99% of messages complete at or below this value; 1% are slower.
+- **p99.9:** deeper tail; requires a sufficiently large sample count and stable measurement.
 
-Ví dụ:
+Example:
 
 ```text
 Run X: p50 = 4 ms, p95 = 12 ms, p99 = 25 ms
 Run Y: p50 = 3 ms, p95 = 18 ms, p99 = 240 ms
 ```
 
-Run Y có median thấp hơn nhưng tail rất xấu. Nếu API cần phản hồi trong 100 ms, p99 = 240 ms có thể không chấp nhận được dù average rất đẹp.
+Run Y has a lower median but a very poor tail. If an API must respond within 100 ms, p99 = 240 ms may be unacceptable even if the average looks great.
 
-### 3.1. Vì sao không chỉ báo cáo average?
+### 3.1. Why Not Report Only the Average?
 
-Giả sử 99 message mất 5 ms và một message mất 2.000 ms:
+Suppose 99 messages take 5 ms and one message takes 2,000 ms:
 
 \[
 \text{average} = \frac{99 \times 5 + 2000}{100}
 = 24.95\text{ ms}
 \]
 
-Average 24,95 ms che mất một message bị trễ 2 giây. p99 sẽ thể hiện tail này rõ hơn (tùy cách percentile và số mẫu).
+An average of 24.95 ms hides one message delayed by 2 seconds. p99 exposes this tail more clearly (depending on percentile method and sample count).
 
-### 3.2. Số lượng mẫu ảnh hưởng độ tin cậy của p99
+### 3.2. Sample Count Affects p99 Reliability
 
-- 100 mẫu: p99 gần như chỉ phản ánh một điểm cuối, rất nhiễu.
-- 1.000 mẫu: chỉ có khoảng 10 mẫu ở 1% tail.
-- 100.000 mẫu: có khoảng 1.000 mẫu ở 1% tail, hữu ích hơn để quan sát phân bố.
-- 1.000.000 mẫu: tail có nhiều dữ liệu hơn, nhưng vẫn cần các lần chạy độc lập và điều kiện ổn định.
+- 100 samples: p99 essentially reflects a single extreme point and is very noisy.
+- 1,000 samples: only about 10 samples in the 1% tail.
+- 100,000 samples: about 1,000 samples in the 1% tail, more useful for observing the distribution.
+- 1,000,000 samples: even more tail data, though independent runs and steady conditions are still needed.
 
-**Đừng công bố p99 với vài chục message.** Với benchmark ngắn, có thể báo p50/p95 cùng số lượng mẫu và đánh dấu p99 chưa đủ tin cậy.
+**Do not publish p99 from a few dozen messages.** For short benchmarks, report p50/p95 along with the sample count and mark p99 as insufficient for high confidence.
 
-### 3.3. Histogram phải giữ độ phân giải tail
+### 3.3. Histograms Must Preserve Tail Resolution
 
-Lưu mọi latency vào một list rồi sort có thể tốn RAM lớn. Dùng histogram có độ chính xác cấu hình rõ, ví dụ HDR Histogram, để ghi nhận phân bố theo logarithmic buckets.
+Storing every latency in a list and sorting it can consume large amounts of RAM. Use a histogram with configurable precision, such as HDR Histogram, to record the distribution in logarithmic buckets.
 
-Cần báo:
-- Số mẫu.
-- p50, p95, p99, p99.9 nếu đủ mẫu.
-- min/max và mean (chỉ để bổ sung).
-- Đơn vị, độ phân giải và phạm vi histogram.
-- Số mẫu bị overflow/không ghi nhận, nếu có.
+Report:
+- Sample count.
+- p50, p95, p99, and p99.9 if sample count is sufficient.
+- min/max and mean (for supplementary context only).
+- Unit, precision, and histogram range.
+- Count of overflow/unrecorded samples, if any.
 
-**Không chỉ ghi p99 từ một histogram bị reset giữa chừng hoặc có overflow mà không báo.**
+**Never report only p99 from a histogram that was reset mid-run or suffered unrecorded overflows.**
 
-## 4. Chống coordinated omission: load generator cũng có thể che mất latency
+## 4. Preventing Coordinated Omission: Load Generators Can Also Hide Latency
 
-### 4.1. Closed-loop test
+### 4.1. Closed-Loop Test
 
-Một producer gửi một message, đợi kết quả/ACK rồi mới gửi message tiếp. Khi broker chậm, producer tự giảm tốc. Không có request mới được phát trong thời gian broker bị nghẽn, nên histogram có thể bỏ qua những thời điểm đáng lẽ hệ thống phải phục vụ thêm request.
+A producer sends one message, waits for the result/ACK, and then sends the next message. When the broker slows down, the producer automatically slows down. No new requests are issued while the broker is stalled, so the histogram misses the periods when the system should have served additional requests.
 
-Đây là **coordinated omission**: load generator phối hợp giảm tải theo độ trễ của hệ thống, làm tail latency nhìn tốt hơn thực tế.
+This is **coordinated omission**: the load generator coordinates to reduce load according to system latency, making tail latency look better than reality.
 
-Closed-loop vẫn hữu ích để đo **saturation throughput** và hiệu năng khi producer bị backpressure, nhưng không đại diện cho traffic có tốc độ đến độc lập với thời gian phản hồi.
+Closed-loop tests remain useful for measuring **saturation throughput** and performance under producer backpressure, but they do not represent traffic whose arrival rate is independent of response time.
 
-### 4.2. Open-loop/rate-controlled test
+### 4.2. Open-Loop/Rate-Controlled Test
 
-Một generator phát message theo lịch cố định, ví dụ 5.000 message/s, bất kể message trước đã hoàn tất hay chưa:
+A generator emits messages on a fixed schedule, e.g., 5,000 messages/s, regardless of whether previous messages have completed:
 
 ```text
 Expected arrival:
@@ -180,32 +180,32 @@ t=0.4ms  M3
 t=200ms  M1001
 
 Actual broker slow:
-M1 hoàn tất 3ms
-M2 hoàn tất 4ms
-M3 hoàn tất 250ms
+M1 completes 3ms
+M2 completes 4ms
+M3 completes 250ms
 ...
 ```
 
-Open-loop giúp trả lời: “Nếu ứng dụng tiếp tục offer 5.000 message/s, p99 và backlog sẽ ra sao?” Cần ghi cả:
+Open-loop answers: "If the application continues offering 5,000 messages/s, what happens to p99 and backlog?" Record all of:
 - **Scheduled/expected arrival time**.
 - Actual send start/completion.
-- Deadline miss và queue backlog.
-- Số lần generator không kịp phát đúng lịch.
+- Deadline misses and queue backlog.
+- Number of times the generator fell behind schedule.
 
-Có thể dùng HdrHistogram `recordValueWithExpectedInterval(...)` để hiệu chỉnh coordinated omission trong các harness closed-loop, nhưng cách tốt hơn cho SLA là lưu cả **scheduled arrival** và **actual completion** để phân tích đúng khoảng trễ. Không dùng hiệu chỉnh histogram như cách thay thế một load generator được thiết kế đúng.
+You can use HdrHistogram `recordValueWithExpectedInterval(...)` to correct coordinated omission in closed-loop harnesses, but a better approach for SLAs is to record both **scheduled arrival** and **actual completion** to analyze the true delay. Do not use histogram correction as a substitute for a properly designed load generator.
 
-## 5. Chốt workload contract trước khi tuning
+## 5. Lock Down the Workload Contract Before Tuning
 
-Một benchmark chỉ có ý nghĩa khi các lần chạy giữ cùng điều kiện. Ghi lại ít nhất:
+A benchmark is meaningful only when runs hold the same conditions. Record at least:
 
-| Nhóm | Thông số cần cố định/ghi nhận |
+| Category | Parameters to Fix/Record |
 | --- | --- |
 | Broker | Classic/Artemis, version, JVM, heap, GC, persistence adapter/journal, broker config |
 | Client | Client version, JMS namespace, protocol (OpenWire/Core/AMQP), connection count |
 | Delivery | Persistent/non-persistent, priority, TTL, transaction, ACK mode |
-| Payload | Bytes/message, phân bố kích thước, entropy/compressibility, body type |
+| Payload | Bytes/message, size distribution, entropy/compressibility, body type |
 | Concurrency | Producer count, consumer count, session/thread count, prefetch/window |
-| Queue | Queue/topic, routing type, selectors, durable subscriptions, queue depth đầu/cuối |
+| Queue | Queue/topic, routing type, selectors, durable subscriptions, start/end queue depth |
 | Transaction | Batch size, commit frequency, XA/local transaction |
 | Storage | Disk/volume, filesystem, IOPS, fsync latency, journal settings, paging |
 | Network | RTT, bandwidth, packet loss, TLS, container/VM topology |
@@ -213,101 +213,101 @@ Một benchmark chỉ có ý nghĩa khi các lần chạy giữ cùng điều ki
 | Load | Offered rate, duration, warm-up, measurement window, run count |
 | Outcome | Throughput, p50/p95/p99, operation/message error, duplicate, redelivery |
 
-**So sánh Classic với Artemis phải cùng semantics**, không chỉ cùng payload. Nếu Classic dùng persistent+transaction+ACK còn Artemis dùng non-persistent+auto-ack, kết quả không thể dùng để kết luận broker nào nhanh hơn cho workload production.
+**Comparing Classic and Artemis requires identical semantics**, not just identical payloads. If Classic uses persistent+transaction+ACK while Artemis uses non-persistent+auto-ack, the results cannot be used to conclude which broker is faster for a production workload.
 
-## 6. Thiết kế ma trận benchmark thay vì chỉ chạy một kịch bản
+## 6. Design a Benchmark Matrix Instead of Running Only One Scenario
 
-### 6.1. Baseline tuần tự
+### 6.1. Sequential Baseline
 
-Bắt đầu với:
-- Một producer.
-- Một consumer.
-- Một queue.
-- Một payload size.
-- Một broker.
-- Một transaction batch.
-- Không selector, không priority, không network bridge.
+Start with:
+- One producer.
+- One consumer.
+- One queue.
+- One payload size.
+- One broker.
+- One transaction batch.
+- No selector, no priority, no network bridge.
 
-Mục đích là kiểm tra harness và tìm baseline. Không dùng baseline đơn luồng làm kết luận năng lực tối đa của broker.
+The goal is to validate the harness and establish a baseline. Do not treat a single-threaded baseline as the broker's maximum capacity.
 
-### 6.2. Thay đổi một biến tại một thời điểm
+### 6.2. Change One Variable at a Time
 
-| Trục | Các mức thử gợi ý | Câu hỏi |
+| Axis | Suggested Test Levels | Question |
 | --- | --- | --- |
-| Payload | 256 B, 1 KiB, 10 KiB, 100 KiB | Chi phí per-message hay bytes/network đang giới hạn? |
-| Producer | 1, 2, 4, 8, 16 | Broker scale ingress tới đâu? |
-| Consumer | 1, 2, 4, 8, 16 | Dispatch/ACK có scale theo worker không? |
-| Batch commit | 1, 10, 50, 100, 500 | Throughput tăng bao nhiêu, latency tail tăng bao nhiêu? |
-| Delivery mode | NON_PERSISTENT vs PERSISTENT | Chi phí durability là bao nhiêu? |
-| ACK | AUTO_ACK vs transacted commit | Chi phí ACK/transaction ảnh hưởng ra sao? |
-| Protocol | Classic OpenWire, Artemis Core, AMQP 1.0 | Adapter/network stack ảnh hưởng thế nào? |
-| Storage | Local SSD, volume thật, network storage | fsync/IOPS có phải bottleneck? |
-| TLS | Off/on theo production | Chi phí mã hóa/handshake/CPU? |
-| Network | Localhost, cùng AZ, cross-zone/WAN | RTT và throughput link tác động thế nào? |
+| Payload | 256 B, 1 KiB, 10 KiB, 100 KiB | Is per-message overhead or bytes/network the limit? |
+| Producer | 1, 2, 4, 8, 16 | How far does broker ingress scale? |
+| Consumer | 1, 2, 4, 8, 16 | Does dispatch/ACK scale with workers? |
+| Batch commit | 1, 10, 50, 100, 500 | How much does throughput rise and how much does tail latency grow? |
+| Delivery mode | NON_PERSISTENT vs PERSISTENT | What is the durability cost? |
+| ACK | AUTO_ACK vs transacted commit | How does ACK/transaction overhead affect performance? |
+| Protocol | Classic OpenWire, Artemis Core, AMQP 1.0 | How do adapter/network stacks affect results? |
+| Storage | Local SSD, real volume, network storage | Is fsync/IOPS the bottleneck? |
+| TLS | Off/on matching production | What is encryption/handshake/CPU cost? |
+| Network | Localhost, same AZ, cross-zone/WAN | How do RTT and link throughput impact performance? |
 
-Đổi nhiều biến cùng lúc khiến không thể biết nguyên nhân. Khi đã xác định baseline và bottleneck, chạy thêm factorial/load matrix để kiểm tra tương tác giữa concurrency, payload và storage.
+Changing multiple variables at once makes it impossible to isolate causality. Once baseline and bottlenecks are identified, run a factorial/load matrix to check interactions between concurrency, payload, and storage.
 
-### 6.3. Warm-up, measurement window và lặp lại
+### 6.3. Warm-up, Measurement Window, and Repetition
 
-Một quy trình cơ bản:
+A basic procedure:
 
-1. Khởi động broker, đợi recovery/storage/acceptor ổn định.
-2. Tạo queue chuyên dụng, kiểm tra queue trống.
-3. Chạy **warm-up** 30–120 giây (hoặc số message cố định), không đưa vào báo cáo chính.
-4. Đợi queue drain và hệ thống trở lại trạng thái ổn định.
-5. Chạy measurement 60–300 giây ở mức tải đã định.
-6. Lặp ít nhất 3–5 lần, cùng cấu hình và seed workload.
-7. Báo median/range giữa các lần chạy, không chỉ chọn run tốt nhất.
-8. Thu metric broker/JVM/disk/network cùng thời gian đo.
-9. Kiểm tra queue backlog cuối; nếu chưa drain, throughput consumer không được gọi là completed workload.
-10. Chụp config/version và log để người khác tái lập.
+1. Start the broker and wait for recovery/storage/acceptors to stabilize.
+2. Provision a dedicated queue and verify it is empty.
+3. Run a **warm-up** for 30–120 seconds (or a fixed message count), excluded from the main report.
+4. Wait for the queue to drain and the system to return to steady state.
+5. Run the measurement for 60–300 seconds at the target load.
+6. Repeat at least 3–5 times with identical configuration and workload seed.
+7. Report median/range across runs, rather than picking only the best run.
+8. Collect broker/JVM/disk/network metrics during the same measurement window.
+9. Check final queue backlog; if not drained, producer throughput cannot be called completed workload throughput.
+10. Capture configs/versions and logs so others can reproduce the run.
 
-Warm-up quan trọng vì JIT, class loading, connection creation, disk cache và broker recovery có thể làm vài giây đầu khác steady state. Không đưa thời gian start broker vào throughput message nếu mục tiêu là steady-state; nếu đo cold-start, đó là benchmark riêng.
+Warm-up matters because JIT, class loading, connection creation, disk cache, and broker recovery can make the first few seconds differ from steady state. Do not include broker startup time in message throughput if measuring steady state; if measuring cold-start, treat that as a separate benchmark.
 
-## 7. Đo p95/p99 đúng đồng hồ và đúng ranh giới
+## 7. Measure p95/p99 with the Right Clock and Boundaries
 
-### 7.1. Cùng JVM: dùng `System.nanoTime()`
+### 7.1. Same JVM: Use `System.nanoTime()`
 
-`System.nanoTime()` phù hợp đo duration vì monotonic, không bị đồng hồ hệ thống nhảy do NTP/time adjustment. Có thể ghi timestamp producer vào property và consumer đọc lại **nếu producer/consumer chạy cùng JVM**:
+`System.nanoTime()` is suitable for measuring durations because it is monotonic and unaffected by system clock jumps from NTP/time adjustments. A producer can write a timestamp into a property and the consumer can read it **if producer and consumer run in the same JVM**:
 
 ```java
 long sentNanos = System.nanoTime();
 message.setLongProperty("sentNanos", sentNanos);
 producer.send(message);
 
-// Consumer thread trong CÙNG JVM:
+// Consumer thread in the SAME JVM:
 long latencyNanos =
         System.nanoTime() - message.getLongProperty("sentNanos");
 ```
 
-Phép đo này bao gồm khoảng từ trước khi producer gọi send tới lúc consumer nhận message. Nếu producer transaction commit theo batch, nó còn bao gồm thời gian chờ commit batch — điều đó cần được ghi trong báo cáo.
+This measurement covers the interval from before the producer calls send until the consumer receives the message. If the producer transaction commits in batches, it also includes batch commit wait time—which must be documented in the report.
 
-### 7.2. Khác JVM/máy: không trừ hai `nanoTime()` với nhau
+### 7.2. Different JVMs/Machines: Do Not Subtract Two `nanoTime()` Values
 
-Giá trị `System.nanoTime()` chỉ có ý nghĩa so sánh trong cùng tiến trình/JVM; không truyền nó từ máy A sang máy B rồi trừ như một timestamp toàn cục.
+`System.nanoTime()` values are only comparable within the same process/JVM; do not pass one from machine A to machine B and subtract it as a global timestamp.
 
-Các lựa chọn:
-- Đo **producer latency** ở producer và **consumer processing latency** ở consumer như hai histogram riêng.
-- Đồng bộ wall clocks bằng NTP/PTP, đo sai số clock và tính end-to-end với sai số đã biết.
-- Ghi scheduled arrival ở load generator và correlate event bằng `eventId`; thu timestamp ở các hop.
-- Dùng tracing có clock correction khi cần phân tích distributed spans.
+Options:
+- Measure **producer latency** at the producer and **consumer processing latency** at the consumer as two separate histograms.
+- Synchronize wall clocks with NTP/PTP, measure clock offset, and compute end-to-end latency with known error bounds.
+- Record scheduled arrival on the load generator and correlate events by `eventId`; collect hop timestamps.
+- Use tracing with clock correction when analyzing distributed spans.
 
-**Không báo p99 end-to-end xuyên máy với clock skew chưa được kiểm soát.**
+**Do not report cross-machine end-to-end p99 with uncontrolled clock skew.**
 
-### 7.3. Timestamp trước send hay sau send?
+### 7.3. Timestamp Before Send or After Send?
 
-- Ghi trước `send()` → gồm thời gian serialization/send/commit và queue wait.
-- Ghi sau `send()` trả về → bỏ phần thời gian send invocation; nếu producer transacted, message có thể chưa commit.
-- Ghi sau producer `commit()` → đo từ broker-confirmed producer transaction đến consumer receive, nhưng timestamp phải được truyền/correlate chính xác.
-- Ghi sau consumer ACK commit → đo completion latency thay vì receive latency.
+- Recorded before `send()` → includes serialization/send/commit time and queue wait.
+- Recorded after `send()` returns → excludes the send invocation time; if the producer is transacted, the message may not be committed yet.
+- Recorded after producer `commit()` → measures from broker-confirmed producer transaction to consumer receive, though the timestamp must be propagated/correlated accurately.
+- Recorded after consumer ACK commit → measures completion latency rather than receive latency.
 
-Báo cáo phải nói rõ chọn mốc nào. Không đổi mốc giữa hai run rồi so p99.
+The report must state clearly which boundary is chosen. Never change boundaries between two runs and compare their p99.
 
-## 8. Cấu hình broker để benchmark không vô tình đo sai
+## 8. Configure the Broker So Benchmarks Do Not Mismeasure
 
-### 8.1. Artemis: queue ANYCAST và acceptor Core
+### 8.1. Artemis: ANYCAST Queue and Core Acceptor
 
-Ví dụ fragment trong `broker.xml` của Artemis:
+Example fragment in Artemis `broker.xml`:
 
 ```xml
 <acceptors>
@@ -323,15 +323,15 @@ Ví dụ fragment trong `broker.xml` của Artemis:
 </addresses>
 ```
 
-- `ANYCAST` phù hợp queue work distribution.
-- Queue được provision trước để tránh lần đo đầu bao gồm auto-create/binding overhead.
-- Dùng cùng journal/persistence configuration cho mọi run có mục tiêu so sánh durable.
-- Ghi rõ `address-full-policy`/`max-size-bytes` và trạng thái paging. Nếu một run bắt đầu paging còn run khác không, latency/throughput không cùng điều kiện.
-- Nếu dùng TLS/AMQP, cấu hình acceptor/client theo đúng protocol và đo handshake riêng hoặc tái sử dụng connection nhất quán.
+- `ANYCAST` is appropriate for queue work distribution.
+- Pre-provision the queue to avoid including auto-create/binding overhead in the first measurement.
+- Use the same journal/persistence configuration for all durable comparison runs.
+- Document `address-full-policy`/`max-size-bytes` and paging state. If one run starts paging while another does not, latency/throughput are not under the same conditions.
+- If using TLS/AMQP, configure the acceptor/client for the exact protocol and either measure handshakes separately or reuse connections consistently.
 
-### 8.2. Classic: OpenWire và KahaDB
+### 8.2. Classic: OpenWire and KahaDB
 
-Ví dụ fragment trong `activemq.xml` của ActiveMQ Classic:
+Example fragment in ActiveMQ Classic `activemq.xml`:
 
 ```xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -347,23 +347,23 @@ Ví dụ fragment trong `activemq.xml` của ActiveMQ Classic:
 </broker>
 ```
 
-Dùng store riêng cho từng run nếu cần cô lập; không xóa file KahaDB giữa lúc broker đang chạy. Nếu đo persistent throughput, giữ cùng delivery mode, transaction batch và disk policy.
+Use a separate store per run if isolation is needed; never delete KahaDB files while the broker is running. When measuring persistent throughput, keep the same delivery mode, transaction batch, and disk policy.
 
-### 8.3. Không để queue backlog cũ làm sai kết quả
+### 8.3. Do Not Let Leftover Queue Backlog Skew Results
 
-Trước mỗi run:
-- Queue phải trống hoặc có baseline backlog được ghi rõ.
-- Không có consumer ngoài benchmark đang cạnh tranh.
-- Không có durable subscription/topic khác giữ message.
-- Không có bridge/network connector vô tình forward message ra broker khác.
-- Không có scheduled/expired/DLQ message lẫn trong queue đo.
-- Sau run phải biết số message đã enqueue, dequeue, pending và in-flight.
+Before each run:
+- The queue must be empty or have a documented baseline backlog.
+- No non-benchmark consumers are competing.
+- No other durable subscriptions/topics are retaining messages.
+- No bridge/network connector is inadvertently forwarding messages to another broker.
+- No scheduled/expired/DLQ messages are mixed into the test queue.
+- After the run, account for enqueued, dequeued, pending, and in-flight counts.
 
-Nếu queue cuối run còn 2 triệu message, producer có thể đang nhanh hơn consumer; **producer throughput cao không đồng nghĩa hệ thống hoàn tất được workload**.
+If 2 million messages remain in the queue at the end of a run, the producer may simply be outpacing the consumer; **high producer throughput does not mean the system can complete the workload**.
 
-## 9. Maven và Java/Jakarta JMS benchmark baseline
+## 9. Maven and Java/Jakarta JMS Benchmark Baseline
 
-Ví dụ dùng Artemis 2.50.0 Jakarta client và HdrHistogram. Chọn một phiên bản Artemis/client tương thích và cố định bằng BOM hoặc dependency management của dự án:
+Example using the Artemis 2.50.0 Jakarta client and HdrHistogram. Choose a compatible Artemis/client version and pin it via your project BOM or dependency management:
 
 ```xml
 <properties>
@@ -384,17 +384,17 @@ Ví dụ dùng Artemis 2.50.0 Jakarta client và HdrHistogram. Chọn một phi�
 </dependencies>
 ```
 
-Artemis 2.50.0 sử dụng Maven groupId `org.apache.artemis` và client artifact Jakarta. Code bên dưới dùng `jakarta.jms`. Nếu benchmark ActiveMQ Classic 5.18.x, client thường dùng `javax.jms`; cần adapter/source tương ứng và đúng client version. **Không trộn `javax.jms` với `jakarta.jms` trong cùng compile classpath rồi coi đó là cùng API.**
+Artemis 2.50.0 uses Maven groupId `org.apache.artemis` and the Jakarta client artifact. The code below uses `jakarta.jms`. If benchmarking ActiveMQ Classic 5.18.x, the client typically uses `javax.jms`; use the corresponding adapter/source and matching client version. **Do not mix `javax.jms` and `jakarta.jms` on the same compile classpath and treat them as the same API.**
 
-### 9.1. Baseline harness: một producer, một consumer, persistent, transacted
+### 9.1. Baseline Harness: One Producer, One Consumer, Persistent, Transacted
 
-Mục tiêu:
-- Một queue đã provision.
-- Một producer gửi `BytesMessage` với payload kích thước cố định.
-- Producer commit mỗi batch.
-- Consumer đọc và kiểm tra payload, commit ACK theo batch.
-- Latency histogram ghi từ **trước send** đến **consumer receive**, cùng một JVM.
-- Throughput hoàn tất đo từ trước message đầu tiên đến sau consumer commit cuối.
+Objectives:
+- One pre-provisioned queue.
+- One producer sending `BytesMessage` with a fixed payload size.
+- Producer commits every batch.
+- Consumer reads and validates the payload, committing ACKs in batches.
+- Latency histogram records from **before send** to **consumer receive** in the same JVM.
+- Completed throughput is measured from before the first message until after the final consumer commit.
 
 ```java
 import jakarta.jms.BytesMessage;
@@ -608,7 +608,7 @@ public final class BrokerPerformanceProbe {
                 require(!abort.get(),
                         "Consumer failed before measurement");
 
-                // Connection/session/consumer setup nằm ngoài cửa sổ đo.
+                // Connection/session/consumer setup is outside the measurement window.
                 long startNanos = System.nanoTime();
 
                 try {
@@ -622,7 +622,7 @@ public final class BrokerPerformanceProbe {
                         message.setStringProperty("runId", runId);
                         message.setIntProperty("sequence", i);
 
-                        // Chỉ so sánh nanoTime trong cùng JVM.
+                        // Only compare nanoTime within the same JVM.
                         message.setLongProperty(
                                 "sentNanos", System.nanoTime());
 
@@ -706,56 +706,56 @@ public final class BrokerPerformanceProbe {
 }
 ```
 
-### 9.2. Cách chạy và điều kiện bắt buộc
+### 9.2. How to Run and Mandatory Preconditions
 
-Ví dụ đối số `main`:
+Example `main` arguments:
 
 ```text
 tcp://localhost:61616 bench.orders run-001 100000 1024 100
 ```
 
-Ý nghĩa:
-- 100.000 message.
-- Payload 1.024 bytes.
-- Producer và consumer commit mỗi 100 message.
-- Delivery mode PERSISTENT.
-- Producer transaction commit và consumer transaction ACK.
-- Một producer thread, một consumer thread.
-- Timestamp producer/consumer ở cùng JVM.
-- Throughput kết thúc sau khi consumer commit batch cuối.
+Meaning:
+- 100,000 messages.
+- 1,024-byte payload.
+- Producer and consumer commit every 100 messages.
+- PERSISTENT delivery mode.
+- Producer transaction commit and consumer transaction ACK.
+- One producer thread, one consumer thread.
+- Producer/consumer timestamps in the same JVM.
+- Throughput ends after the consumer commits the final batch.
 
-**Queue phải được provision và trống trước run.** Nếu broker tắt auto-create, `session.createQueue()` chỉ tạo destination object phía client và có thể không tạo queue bền vững như bạn mong muốn. Hãy khai báo queue trên broker và xác nhận đúng routing/durability.
+**The queue must be pre-provisioned and empty before the run.** If auto-create is disabled on the broker, `session.createQueue()` only creates a client-side destination object and may not create a durable queue as expected. Declare the queue on the broker and verify routing/durability.
 
-### 9.3. Đọc kết quả của harness đúng cách
+### 9.3. Reading the Harness Output Correctly
 
-`throughput` là **consumer-completed throughput** trong cửa sổ đo, vì đồng hồ kết thúc sau consumer commit cuối. Nó không phải maximum producer send rate.
+`throughput` is **consumer-completed throughput** within the measurement window, because the clock stops after the final consumer commit. It is not the maximum producer send rate.
 
-`payload MiB/s` chỉ tính body bytes. Nó không phải network wire throughput: chưa cộng protocol headers, TLS framing, TCP/IP, retransmissions hoặc broker journal writes.
+`payload MiB/s` counts only body bytes. It is not network wire throughput: it excludes protocol headers, TLS framing, TCP/IP, retransmissions, or broker journal writes.
 
-`latency p50/p95/p99` đo từ timestamp ngay trước `producer.send()` tới lúc consumer nhận body. Nó **không bao gồm thời gian consumer xử lý nghiệp vụ hoặc commit ACK cuối cùng**. Throughput có bao gồm consumer commit cuối; vì vậy hai metric có ranh giới khác nhau và cần ghi rõ.
+`latency p50/p95/p99` measures from the timestamp right before `producer.send()` until the consumer receives the body. It **does not include consumer business processing or final ACK commit time**. Throughput does include the final consumer commit; therefore the two metrics have different boundaries and must be documented clearly.
 
-`batchSize` ảnh hưởng cả throughput và latency:
-- Batch lớn giảm số lần commit, thường tăng throughput.
-- Message đầu batch chờ lâu hơn trước khi transaction producer commit, làm latency tăng.
-- Consumer ACK theo batch cũng làm tăng thời gian message ở trạng thái delivering trước khi commit.
-- Không chọn batch lớn nhất chỉ vì throughput cao; cần so p95/p99 và error rate.
+`batchSize` affects both throughput and latency:
+- Larger batches reduce commit count, usually increasing throughput.
+- The first message in a batch waits longer before the producer transaction commits, increasing latency.
+- Consumer batch ACKs also increase the time messages remain in the delivering state before commit.
+- Do not pick the largest batch just for high throughput; compare p95/p99 and error rate.
 
-**Giới hạn của code:** baseline một producer/consumer, closed-loop/saturation-style, không phải open-loop fixed-rate generator. Nó không đo operation error rate trong một run thất bại; khi có lỗi nó fail fast để không đưa một kết quả dở dang thành throughput hợp lệ. Phần 12 trình bày cách ghi error metrics cho harness tải thực.
+**Code limitation:** this is a single-producer/single-consumer, closed-loop/saturation-style baseline, not an open-loop fixed-rate generator. It does not measure operation error rate in a failed run; on failure it fails fast to avoid reporting a partial run as valid throughput. Section 12 presents how to record error metrics for realistic load harnesses.
 
-## 10. Mở rộng lên nhiều producer/consumer mà không phá tính đúng của benchmark
+## 10. Scaling to Multiple Producers/Consumers Without Breaking Benchmark Correctness
 
-### 10.1. Không chia sẻ JMS Session giữa threads
+### 10.1. Do Not Share a JMS Session Across Threads
 
-JMS `Session` và các producer/consumer được tạo từ session không phải đối tượng để nhiều thread dùng tùy ý. Mỗi worker nên có:
-- Connection/Session riêng hoặc connection pool đã cấu hình rõ.
-- Producer/consumer riêng.
-- Transaction/ACK riêng.
-- Worker ID và sequence riêng, event ID duy nhất.
-- Histogram cục bộ, sau run mới merge.
+A JMS `Session` and the producers/consumers created from it are not meant for arbitrary concurrent use across threads. Each worker should have:
+- Its own Connection/Session or a properly configured connection pool.
+- Its own producer/consumer.
+- Its own transaction/ACK boundary.
+- Its own worker ID and sequence, and unique event IDs.
+- A local histogram merged after the run.
 
-Không tạo 16 threads rồi chia sẻ một `Session`; race và lock contention của client có thể làm benchmark đo lỗi sử dụng API thay vì năng lực broker.
+Do not spawn 16 threads sharing one `Session`; client-side races and lock contention can cause the benchmark to measure API misuse rather than broker capacity.
 
-### 10.2. Mẫu event identity khi nhiều producer
+### 10.2. Event Identity Pattern for Multiple Producers
 
 ```text
 runId = run-42
@@ -764,24 +764,24 @@ sequence = 000001234
 eventId = run-42:p-03:000001234
 ```
 
-Nếu chỉ dùng sequence bắt đầu từ 0 cho mọi producer, consumer không thể phân biệt message cùng số thứ tự. Dùng unique `eventId` và track count theo từng producer.
+If every producer simply uses sequences starting at 0, the consumer cannot distinguish messages with the same sequence number. Use a unique `eventId` and track counts per producer.
 
-### 10.3. Gộp histogram
+### 10.3. Merging Histograms
 
-Với một consumer thread, `Histogram` có một writer nên không cần concurrent writes. Với nhiều consumer:
-- Dùng một histogram riêng mỗi consumer, rồi merge sau khi dừng workers; hoặc
-- Dùng `Recorder`/`ConcurrentHistogram` đúng API HdrHistogram để hỗ trợ ghi đồng thời.
-- Không cộng p99 của từng worker để ra p99 toàn hệ thống. Phải **merge phân bố/sample buckets** rồi tính percentile trên histogram hợp nhất.
+With a single consumer thread, `Histogram` has a single writer and needs no concurrent writes. With multiple consumers:
+- Use a separate histogram per consumer and merge them after workers stop; or
+- Use HdrHistogram's `Recorder`/`ConcurrentHistogram` API properly for concurrent recording.
+- Never average per-worker p99 values to produce a system-wide p99. You must **merge the distributions/sample buckets** and compute percentiles on the merged histogram.
 
-Ví dụ, worker A p99 = 10 ms và worker B p99 = 100 ms; average của hai p99 là 55 ms **không phải p99 của toàn bộ message**.
+For example, worker A has p99 = 10 ms and worker B has p99 = 100 ms; the average of the two p99s (55 ms) **is not the p99 of all messages**.
 
-## 11. Đo open-loop theo tốc độ offer cố định
+## 11. Open-Loop Measurement at a Fixed Offer Rate
 
-Khi SLA quy định “5.000 event/s với p99 < 100 ms”, cần generator có thể giữ tốc độ offer ngay cả khi broker chậm. Mỗi event có:
-- `scheduledAtNanos`: mốc generator dự kiến phát.
-- `actualSendAtNanos`: thời điểm thực tế bắt đầu send.
-- `eventId` duy nhất.
-- `deadlineNanos` hoặc deadline tương đối.
+When an SLA specifies "5,000 events/s with p99 < 100 ms," the generator must maintain the offer rate even when the broker slows down. Each event has:
+- `scheduledAtNanos`: when the generator intended to emit it.
+- `actualSendAtNanos`: when the send actually started.
+- Unique `eventId`.
+- `deadlineNanos` or relative deadline.
 
 Pseudocode:
 
@@ -791,7 +791,7 @@ long nextScheduled = System.nanoTime();
 
 for (long sequence = 0; sequence < total; sequence++) {
     long scheduled = nextScheduled;
-    waitUntil(scheduled); // park/scheduler có kiểm soát, không busy-spin
+    waitUntil(scheduled); // controlled park/scheduler, no busy-spin
     long actual = System.nanoTime();
 
     if (actual - scheduled > allowedScheduleLatenessNanos) {
@@ -803,51 +803,51 @@ for (long sequence = 0; sequence < total; sequence++) {
 }
 ```
 
-Đây là **pseudocode**, cần triển khai `waitUntil` bằng scheduler/park phù hợp và đo chính độ trễ của generator. Nếu producer send đồng bộ chặn lâu, generator có thể không đạt lịch; phải báo **offered rate**, **actual rate**, **schedule lateness** và backlog. Đừng ghi “target 5.000/s” như thể đã thực sự phát đủ 5.000/s.
+This is **pseudocode**; implement `waitUntil` with an appropriate scheduler/park and measure the generator's own lateness. If synchronous producer sends block for long periods, the generator may fall behind schedule; report **offered rate**, **actual rate**, **schedule lateness**, and backlog. Do not report "target 5,000/s" as if 5,000/s were actually emitted.
 
-Để đo end-to-end latency cùng JVM:
+To measure end-to-end latency in the same JVM:
 
 \[
 L_{\text{scheduled}} = t_{\text{consumer receive}} - t_{\text{scheduled arrival}}
 \]
 
-Đây là latency từ thời điểm workload đáng lẽ được offer. So với:
+This is the latency from when the workload should have been offered. Compare with:
 
 \[
 L_{\text{actual}} = t_{\text{consumer receive}} - t_{\text{actual send}}
 \]
 
-`L_scheduled` phản ánh cả thời gian generator bị trễ vì hệ thống bận; `L_actual` có thể bỏ qua phần đó và nhìn đẹp giả tạo.
+`L_scheduled` reflects generator delay caused by a busy system; `L_actual` omits that portion and can look artificially good.
 
-## 12. Thiết kế error counters và phân loại kết quả
+## 12. Designing Error Counters and Classifying Outcomes
 
-### 12.1. Counter tối thiểu
+### 12.1. Minimum Counters
 
-| Counter | Tăng khi | Không nhầm với |
+| Counter | Increment When | Do Not Confuse With |
 | --- | --- | --- |
-| `sendAttempts` | Bắt đầu một lần send | Unique message |
-| `sendFailures` | `send()` ném lỗi | Commit transaction thất bại |
-| `producerCommitFailures` | Commit transaction producer lỗi/timeout | Chắc chắn message chưa được ghi |
-| `receiveTimeouts` | Receive hết deadline không có message | Message terminal failure |
-| `validationFailures` | Sai body/type/sequence/schema/checksum | Broker transport failure |
-| `consumerCommitFailures` | ACK/transaction commit lỗi | Chắc chắn message sẽ redeliver ngay |
-| `redeliveries` | Delivery flag/count cho biết giao lại | Business duplicate |
-| `duplicateEventIds` | Cùng eventId được quan sát nhiều lần | Nhiều operation retry |
-| `reconnects` | Client kết nối lại | Broker crash duy nhất |
-| `deadlineMisses` | Event chưa hoàn tất trong SLA | Terminal failure nếu còn pending |
+| `sendAttempts` | A send attempt starts | Unique messages |
+| `sendFailures` | `send()` throws an error | Transaction commit failure |
+| `producerCommitFailures` | Producer transaction commit fails/times out | Certainty that message was not written |
+| `receiveTimeouts` | Receive reaches deadline with no message | Message terminal failure |
+| `validationFailures` | Body/type/sequence/schema/checksum mismatch | Broker transport failure |
+| `consumerCommitFailures` | ACK/transaction commit fails | Certainty that message will immediately redeliver |
+| `redeliveries` | Delivery flag/count indicates redelivery | Business duplicate |
+| `duplicateEventIds` | Same eventId observed multiple times | Multiple operation retries |
+| `reconnects` | Client reconnects | Single broker crash |
+| `deadlineMisses` | Event not completed within SLA | Terminal failure if still pending |
 
-Khi `commit()` timeout hoặc connection reset, kết quả có thể **unknown**: broker có thể đã commit nhưng client chưa nhận phản hồi. Không tự ghi nó là “message failed chắc chắn”; giữ trạng thái riêng và đối soát bằng `eventId`.
+When `commit()` times out or the connection resets, the outcome may be **unknown**: the broker may have committed while the client missed the response. Do not automatically mark it "message definitely failed"; keep a separate status and reconcile by `eventId`.
 
-### 12.2. Tính error rate đúng
+### 12.2. Computing Error Rates Properly
 
-Ví dụ:
-- 1.000.000 unique event IDs được offer.
-- 999.500 được consumer ACK commit trong deadline.
+Example:
+- 1,000,000 unique event IDs offered.
+- 999,500 consumer-ACK-committed within deadline.
 - 300 unique IDs terminally failed.
-- 200 IDs vẫn pending khi hết deadline.
-- 500 operation retries đã thất bại tạm thời nhưng cuối cùng được xử lý.
+- 200 IDs still pending at deadline.
+- 500 operation retries failed transiently but eventually succeeded.
 
-Kết quả nên báo:
+Report:
 
 \[
 E_{\text{terminal}} = 300/1{,}000{,}000 = 0.03\%
@@ -857,108 +857,108 @@ E_{\text{terminal}} = 300/1{,}000{,}000 = 0.03\%
 E_{\text{deadline}} = (300+200)/1{,}000{,}000 = 0.05\%
 \]
 
-Operation retry failures là **500 operation errors**, nhưng không có nghĩa 500 unique messages thất bại. Duplicate delivery được báo riêng.
+The operation retry failures are **500 operation errors**, not 500 failed unique messages. Duplicate deliveries are reported separately.
 
-### 12.3. Không loại bỏ timeout/exception khỏi histogram rồi tuyên bố p99 đẹp
+### 12.3. Do Not Exclude Timeouts/Exceptions from Histograms to Claim a Good p99
 
-Nếu chỉ ghi latency cho message hoàn tất nhanh và bỏ các message timeout:
-- p99 có thể giảm giả tạo.
-- Tỷ lệ deadline miss biến mất khỏi báo cáo.
-- Run có broker lỗi nặng có thể nhìn “nhanh” vì chỉ vài message sống sót được đo.
+If you record latency only for fast-completing messages and discard timed-out messages:
+- p99 can appear artificially low.
+- The deadline miss rate disappears from the report.
+- A run with severe broker failures can look "fast" because only a few surviving messages were measured.
 
-Cần báo **latency của completed messages + deadline miss/timeout count + pending backlog**. Nếu muốn một SLA metric duy nhất, định nghĩa rõ event timeout là latency censored/deadline miss, không tự gán latency bằng 0.
+Report **latency of completed messages + deadline miss/timeout count + pending backlog**. If a single SLA metric is desired, explicitly define timed-out events as censored latency/deadline misses rather than assigning latency = 0.
 
-## 13. Broker và JVM metrics phải thu đồng thời với load metrics
+## 13. Collect Broker and JVM Metrics Alongside Load Metrics
 
-### 13.1. Broker metrics
+### 13.1. Broker Metrics
 
 **ActiveMQ Classic:**
 - Queue `QueueSize`, `EnqueueCount`, `DequeueCount`, `InFlightCount`.
 - Consumer count, producer count, dispatch rate.
 - Store usage, temp usage, memory usage, KahaDB disk usage.
-- NetworkConnector state, bridge reconnect, advisory demand nếu dùng network of brokers.
+- NetworkConnector state, bridge reconnects, advisory demand if using network of brokers.
 - JMX Broker/Queue/NetworkConnector MBeans.
 
 **ActiveMQ Artemis:**
 - Address/queue message count, delivering count, consumer count.
-- Address memory usage và paging state/page store size.
+- Address memory usage and paging state/page store size.
 - Journal/storage throughput, large-message store, disk usage.
 - Acceptor/connection count, protocol/client metrics.
-- Management API/JMX/console theo đúng version.
+- Management API/JMX/console per exact version.
 
-Không so trực tiếp tên metric khác nhau nếu semantics khác; mapping metric phải ghi trong benchmark report.
+Do not compare metrics with different names directly if semantics differ; document the metric mapping in the benchmark report.
 
-### 13.2. JVM/host metrics
+### 13.2. JVM/Host Metrics
 
-- CPU user/system, run queue, context switch.
+- User/system CPU, run queue, context switches.
 - Heap used/committed, allocation rate, GC pause/time.
-- Direct/native memory và thread count.
+- Direct/native memory and thread count.
 - Disk IOPS, throughput, fsync/write latency, queue depth.
-- Network bytes/s, RTT, packet loss/retransmit.
-- Container CPU/memory throttling và cgroup limits.
+- Network bytes/s, RTT, packet loss/retransmits.
+- Container CPU/memory throttling and cgroup limits.
 
-Nếu CPU 25% nhưng disk fsync p99 tăng, persistent throughput vẫn có thể bị disk giới hạn. Nếu broker CPU thấp nhưng client CPU cao, load generator hoặc serialization có thể là bottleneck.
+If CPU is 25% while disk fsync p99 rises, persistent throughput can still be disk-bound. If broker CPU is low while client CPU is high, the load generator or serialization may be the bottleneck.
 
-### 13.3. Đừng thu metric bằng cách làm benchmark chậm hơn
+### 13.3. Do Not Slow Down the Benchmark Through Metrics Collection
 
-- JMX scrape quá dày hoặc dump thread/heap liên tục có thể gây overhead.
-- Debug/TRACE protocol log có thể làm thay đổi latency đáng kể.
-- Payload logging làm tăng CPU, allocation và I/O.
-- Metrics exporter cần cùng cấu hình giữa các run.
-- Nếu bật tracing, sampling và export path phải được ghi nhận; benchmark “tracing on” là workload khác “tracing off”.
+- Overly frequent JMX scraping or continuous thread/heap dumps can introduce overhead.
+- Debug/TRACE protocol logging can alter latency significantly.
+- Payload logging increases CPU, allocations, and I/O.
+- Keep metrics exporter configuration identical across runs.
+- If tracing is enabled, record the sampling rate and export path; a "tracing on" benchmark is a different workload from "tracing off."
 
-## 14. Tìm bottleneck từ hình dạng throughput/latency
+## 14. Identifying Bottlenecks from Throughput/Latency Shapes
 
-| Dấu hiệu | Nguyên nhân có thể | Phép thử tiếp theo |
+| Symptom | Likely Cause | Next Experiment |
 | --- | --- | --- |
-| Throughput tăng theo producer rồi plateau, CPU broker cao | CPU/dispatch/serialization bottleneck | Profile, tăng consumer/producer riêng, đo CPU per message |
-| Throughput plateau, disk latency/fsync cao | Persistent journal/storage bottleneck | So sánh local SSD vs production volume, kiểm tra sync/IOPS |
-| Producer nhanh, queue depth tăng liên tục | Consumer throughput thấp hơn ingress | Tăng consumer, đo handler, DB và ACK |
-| p50 ổn nhưng p99 tăng mạnh | Queue buildup, GC pause, disk tail, network jitter, batch lớn | Correlate latency histogram với GC/disk/queue metrics |
-| p95/p99 tăng cùng batch size | Chờ commit batch hoặc ACK batch | Giảm batch, đo throughput trade-off |
-| Throughput giảm khi thêm consumer | Lock contention, DB downstream, prefetch, shared resource | Scale từng thành phần và profile |
-| CPU client cao, broker thấp | Generator/serialization/hash/TLS/client thread | Chạy load generator riêng, giảm instrumentation, nhiều generator |
-| Network bytes gần giới hạn link | Payload/headers/TLS/protocol overhead | Đo bytes/message, compression và network path |
-| Paging bắt đầu rồi latency tail tăng | Address memory threshold vượt, disk page reads/writes | Đo page store, queue backlog và disk I/O |
-| Error rate tăng ở tải cao | Timeout, resource limit, connection churn, broker overload | Giảm offered rate, tìm saturation point và error class |
+| Throughput scales with producers then plateaus, high broker CPU | CPU/dispatch/serialization bottleneck | Profile, scale consumer/producer separately, measure CPU per message |
+| Throughput plateaus, high disk latency/fsync | Persistent journal/storage bottleneck | Compare local SSD vs production volume, check sync/IOPS |
+| Fast producer, continuously growing queue depth | Consumer throughput lower than ingress | Scale consumers, measure handler, DB, and ACK |
+| Stable p50 but sharp p99 spike | Queue buildup, GC pause, disk tail, network jitter, large batch | Correlate latency histogram with GC/disk/queue metrics |
+| p95/p99 increase with batch size | Waiting for batch commit or batch ACK | Reduce batch size, measure throughput trade-off |
+| Throughput drops when adding consumers | Lock contention, downstream DB, prefetch, shared resource | Scale one component at a time and profile |
+| High client CPU, low broker CPU | Generator/serialization/hashing/TLS/client threads | Isolate load generator, reduce instrumentation, add generators |
+| Network bytes near link limit | Payload/headers/TLS/protocol overhead | Measure bytes/message, compression, and network path |
+| Paging starts and tail latency rises | Address memory threshold exceeded, disk page reads/writes | Measure page store, queue backlog, and disk I/O |
+| Error rate rises at high load | Timeouts, resource limits, connection churn, broker overload | Reduce offered rate, find saturation point and error class |
 
-**Bottleneck phải có bằng chứng tương quan**. Chỉ thấy p99 cao không đủ để kết luận disk là nguyên nhân; chỉ thấy CPU cao không đủ để kết luận tăng heap sẽ giải quyết.
+**Bottlenecks require correlated evidence.** High p99 alone does not prove disk is the cause; high CPU alone does not prove increasing heap will fix it.
 
-## 15. So sánh ActiveMQ Classic và Artemis công bằng
+## 15. Fair Comparison Between ActiveMQ Classic and Artemis
 
-### 15.1. Cố định semantics trước khi so
+### 15.1. Lock Down Semantics Before Comparing
 
-| Yếu tố | Classic run | Artemis run |
+| Factor | Classic Run | Artemis Run |
 | --- | --- | --- |
-| Message body | Cùng bytes/payload | Cùng bytes/payload |
+| Message body | Same bytes/payload | Same bytes/payload |
 | Delivery mode | PERSISTENT | PERSISTENT |
-| Producer | Cùng số worker và transaction batch | Cùng số worker và transaction batch |
-| Consumer | Cùng concurrency/handler | Cùng concurrency/handler |
-| ACK | Cùng local transaction hoặc ACK mode | Cùng local transaction hoặc ACK mode |
-| Storage | KahaDB và disk được ghi rõ | Artemis journal/paging và disk được ghi rõ |
-| Protocol | OpenWire/client version ghi rõ | Core hoặc AMQP/client version ghi rõ |
-| TLS/network | Cùng topology và policy | Cùng topology và policy |
-| Workload | Cùng offered rate/payload distribution | Cùng offered rate/payload distribution |
+| Producer | Same worker count and transaction batch | Same worker count and transaction batch |
+| Consumer | Same concurrency/handler | Same concurrency/handler |
+| ACK | Same local transaction or ACK mode | Same local transaction or ACK mode |
+| Storage | KahaDB and disk documented | Artemis journal/paging and disk documented |
+| Protocol | OpenWire/client version documented | Core or AMQP/client version documented |
+| TLS/network | Same topology and policy | Same topology and policy |
+| Workload | Same offered rate/payload distribution | Same offered rate/payload distribution |
 
-Classic và Artemis có kiến trúc store, client, protocol adapter và metric khác nhau. Không kết luận “Artemis nhanh hơn X%” nếu:
-- Một bên persistent, bên kia non-persistent.
-- Một bên fsync mỗi commit, bên kia dùng policy khác.
-- Một bên client chạy cùng máy broker, bên kia qua network.
-- Một bên có consumer thật, bên kia chỉ đo send.
-- Một bên đã paging, bên kia chưa paging.
-- Client/JMS namespace/version hoặc batch size không tương đương.
+Classic and Artemis differ in store architecture, clients, protocol adapters, and metrics. Never conclude "Artemis is X% faster" if:
+- One side is persistent and the other is non-persistent.
+- One side fsyncs every commit and the other uses a different policy.
+- One side runs clients on the broker host and the other runs over the network.
+- One side has real consumers and the other only measures sends.
+- One side is paging and the other is not.
+- Client/JMS namespace/version or batch size is not equivalent.
 
-### 15.2. Hai nhóm benchmark nên báo riêng
+### 15.2. Report Two Benchmark Categories Separately
 
-**Broker transport/persistence benchmark:** producer → broker → consumer, đo protocol, journal, ACK, storage.
+**Broker transport/persistence benchmark:** producer → broker → consumer, measuring protocol, journal, ACK, and storage.
 
-**Application integration benchmark:** Spring/JMS, JSON serialization, validation, DB side effects, tracing, retries, network dependencies.
+**Application integration benchmark:** Spring/JMS, JSON serialization, validation, DB side effects, tracing, retries, and network dependencies.
 
-Không dùng một số liệu application end-to-end để tuyên bố riêng broker engine nhanh/chậm hơn; ngược lại không dùng microbenchmark broker để dự báo SLA business workflow.
+Do not use a single end-to-end application metric to claim the broker engine itself is faster/slower; conversely, do not use a broker microbenchmark to forecast business workflow SLAs.
 
-## 16. Báo cáo benchmark nên có cấu trúc cố định
+## 16. Benchmark Reports Should Follow a Fixed Structure
 
-Mẫu báo cáo:
+Report template:
 
 ```text
 Run ID:
@@ -1009,76 +1009,76 @@ Conclusion:
   known limitations:
 ```
 
-Ghi thêm **run count, median/range giữa các lần chạy, histogram sample count và raw result artifact**. Báo cáo không có workload/config thì không thể tái lập.
+Also record **run count, median/range across runs, histogram sample count, and raw result artifacts**. A report without workload/config cannot be reproduced.
 
-## 17. Ma trận kiểm thử nghiệm thu
+## 17. Acceptance Test Matrix
 
-| ID | Kịch bản | Tiêu chí PASS |
+| ID | Scenario | PASS Criteria |
 | --- | --- | --- |
-| P1 | 1 producer/1 consumer, payload 1KiB | Count send commit = receive/ACK commit; không duplicate/missing |
-| P2 | Warm-up rồi measurement độc lập | Warm-up không nằm trong histogram/report chính |
-| P3 | Payload 256B/1KiB/10KiB/100KiB | Throughput message/s và MiB/s ghi cùng nhau |
-| P4 | Batch 1/10/100/500 | p95/p99 và throughput đều được so, không chỉ max throughput |
-| P5 | Producer concurrency tăng dần | Offered và achieved rate được phân biệt |
-| P6 | Consumer concurrency tăng dần | Queue depth/in-flight/ACK throughput được ghi |
-| P7 | Persistent vs non-persistent | Hai kết quả tách biệt, không so như cùng guarantee |
-| P8 | Producer/consumer transacted | Commit/ACK boundary được xác định |
-| P9 | Broker storage latency tăng | p95/p99 và throughput có tương quan metric disk |
-| P10 | Broker paging/backlog tăng | Paging state, disk growth và latency tail được ghi |
-| P11 | Open-loop fixed rate | Scheduled rate, actual rate, lateness và deadline misses được ghi |
-| P12 | Error injection (broker restart/network reset) | Operation errors, unknown commit, redelivery và duplicate được phân loại |
-| P13 | 3–5 repeated runs | Median/range, không chọn run tốt nhất |
-| P14 | Classic vs Artemis | Delivery/ACK/persistence/protocol semantics tương đương |
-| P15 | Queue cuối run | Pending/in-flight được báo, không giả định tất cả đã hoàn tất |
-| P16 | p99 sample count | Đủ mẫu hoặc ghi rõ percentile không đủ tin cậy |
+| P1 | 1 producer/1 consumer, 1KiB payload | Send commit count = receive/ACK commit count; no duplicates/missing |
+| P2 | Warm-up followed by independent measurement | Warm-up excluded from main histogram/report |
+| P3 | Payloads 256B/1KiB/10KiB/100KiB | Both message/s and MiB/s throughput recorded together |
+| P4 | Batch 1/10/100/500 | Both p95/p99 and throughput compared, not just max throughput |
+| P5 | Increasing producer concurrency | Offered and achieved rates distinguished |
+| P6 | Increasing consumer concurrency | Queue depth/in-flight/ACK throughput recorded |
+| P7 | Persistent vs non-persistent | Two separate results, not compared as identical guarantees |
+| P8 | Transacted producer/consumer | Commit/ACK boundary clearly defined |
+| P9 | Increased broker storage latency | p95/p99 and throughput correlated with disk metrics |
+| P10 | Broker paging/backlog growth | Paging state, disk growth, and tail latency recorded |
+| P11 | Open-loop fixed rate | Scheduled rate, actual rate, lateness, and deadline misses recorded |
+| P12 | Error injection (broker restart/network reset) | Operation errors, unknown commits, redeliveries, and duplicates classified |
+| P13 | 3–5 repeated runs | Median/range reported, not cherry-picking best run |
+| P14 | Classic vs Artemis | Equivalent delivery/ACK/persistence/protocol semantics |
+| P15 | End-of-run queue state | Pending/in-flight reported, not assuming all completed |
+| P16 | p99 sample count | Sufficient samples or percentile explicitly marked low-confidence |
 
-## 18. Checklist trước khi công bố “broker đạt X msg/s”
+## 18. Checklist Before Publishing "Broker Achieved X msg/s"
 
-- [ ] Đã định nghĩa offered, producer committed và consumer completed throughput.
-- [ ] Đã chốt điểm bắt đầu/kết thúc của từng latency metric.
-- [ ] Có p50/p95/p99 và sample count; không chỉ average.
-- [ ] Đã xem xét coordinated omission và loại load generator.
-- [ ] Cùng-JVM `nanoTime` hoặc clock synchronization được xử lý đúng.
-- [ ] Payload, body type, size distribution và delivery mode được cố định.
-- [ ] Producer transaction/commit và consumer ACK boundary được đo.
-- [ ] Queue được provision, sạch trước run; queue depth cuối được ghi.
-- [ ] Không có consumer/bridge/background traffic ngoài ý muốn.
-- [ ] Warm-up riêng, measurement window ổn định, nhiều lần chạy.
-- [ ] Broker/JVM/disk/network metrics thu cùng thời gian.
-- [ ] Operation errors, terminal failures, deadline misses, duplicate và redelivery tách riêng.
-- [ ] Nếu commit timeout, kết quả unknown được giữ riêng, không tự tính là success/failure.
-- [ ] Classic/Artemis dùng client, protocol và persistence semantics tương đương.
-- [ ] Báo cáo có version/config/run ID để tái lập.
+- [ ] Defined offered, producer committed, and consumer completed throughput.
+- [ ] Locked down start/end boundaries for every latency metric.
+- [ ] Reported p50/p95/p99 and sample count; not just average.
+- [ ] Addressed coordinated omission and load generator type.
+- [ ] Handled same-JVM `nanoTime` or clock synchronization properly.
+- [ ] Fixed payload, body type, size distribution, and delivery mode.
+- [ ] Measured producer transaction/commit and consumer ACK boundaries.
+- [ ] Pre-provisioned and cleaned queue before run; recorded final queue depth.
+- [ ] Eliminated unintended consumers, bridges, or background traffic.
+- [ ] Separated warm-up, used stable measurement window, ran multiple repetitions.
+- [ ] Collected broker/JVM/disk/network metrics concurrently.
+- [ ] Separated operation errors, terminal failures, deadline misses, duplicates, and redeliveries.
+- [ ] Kept unknown commit timeouts separate rather than counting them as success/failure.
+- [ ] Used equivalent client, protocol, and persistence semantics for Classic/Artemis comparisons.
+- [ ] Included version/config/run ID in report for reproducibility.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao `send()` trả về không nhất thiết là producer transaction đã committed?
-2. Throughput producer committed khác consumer completed throughput ở đâu?
-3. p99 = 30 ms có nghĩa mọi message đều dưới 30 ms không?
-4. Vì sao p99 từ 100 message không đáng tin như p99 từ 100.000 message?
-5. Coordinated omission làm closed-loop latency histogram lệch theo hướng nào?
-6. Vì sao không được trừ `System.nanoTime()` từ hai JVM khác nhau?
-7. Nếu queue cuối run còn 1 triệu message, có thể gọi producer rate là completed throughput không?
-8. Tại sao operation error rate và message terminal failure rate có mẫu số khác nhau?
-9. Một producer commit timeout có chắc chắn message chưa vào broker không?
-10. Vì sao phải giữ cùng persistence, transaction và ACK semantics khi so Classic với Artemis?
-11. Batch lớn thường tạo trade-off nào giữa throughput và p99?
-12. Một run có p50 tốt nhưng p99 tăng đột biến cần kiểm tra những metric nào?
-13. Payload MiB/s có phải network wire throughput không?
-14. Vì sao histogram p99 của nhiều workers không thể lấy trung bình để ra p99 tổng?
+1. Why does `send()` returning not necessarily mean the producer transaction has committed?
+2. How does producer committed throughput differ from consumer completed throughput?
+3. Does p99 = 30 ms mean every message took under 30 ms?
+4. Why is p99 from 100 messages less reliable than p99 from 100,000 messages?
+5. In which direction does coordinated omission bias a closed-loop latency histogram?
+6. Why must you never subtract `System.nanoTime()` values from two different JVMs?
+7. If 1 million messages remain in the queue at the end of a run, can the producer rate be called completed throughput?
+8. Why do operation error rate and message terminal failure rate have different denominators?
+9. Does a producer commit timeout guarantee the message did not enter the broker?
+10. Why must you keep identical persistence, transaction, and ACK semantics when comparing Classic and Artemis?
+11. What trade-off does a large batch typically create between throughput and p99?
+12. Which metrics should you check when a run has a good p50 but a sudden spike in p99?
+13. Is payload MiB/s the same as network wire throughput?
+14. Why can you not average per-worker p99 histograms to get the overall p99?
 
-**Gợi ý:** (1) transaction commit là ranh giới khác; (2) producer acceptance vs consumer ACK completion; (3) 99% không lớn hơn, 1% có thể chậm hơn; (4) tail sample quá ít; (5) thường đánh giá thấp tail khi generator ngừng offer lúc hệ thống chậm; (6) monotonic clock chỉ so duration trong cùng process; (7) không; (8) một message có thể có nhiều operation retry; (9) không, outcome có thể unknown; (10) tránh so workload khác nhau; (11) giảm commit overhead nhưng tăng chờ batch/tail; (12) GC, disk fsync, queue backlog, network, paging, timeout; (13) không; (14) percentile không tuyến tính, cần merge histogram.
+**Hints:** (1) transaction commit is a separate boundary; (2) producer acceptance vs consumer ACK completion; (3) 99% are no greater, 1% can be slower; (4) too few tail samples; (5) typically underestimates the tail when the generator stops offering during slowdowns; (6) monotonic clock only compares durations within the same process; (7) no; (8) one message can have multiple operation retries; (9) no, outcome may be unknown; (10) to avoid comparing different workloads; (11) reduces commit overhead but increases batch wait/tail; (12) GC, disk fsync, queue backlog, network, paging, timeouts; (13) no; (14) percentiles are not linear, histograms must be merged.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [Apache ActiveMQ Classic — Performance](https://activemq.apache.org/components/classic/documentation/performance): các yếu tố ảnh hưởng throughput/latency, persistence, batching và client tuning.
-- [Apache ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): backpressure, memory/store limits và hành vi producer.
-- [Apache ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): broker/destination/queue metrics để đối chiếu.
-- [Apache ActiveMQ Artemis — Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html): journal, disk, batching, thread và tuning broker.
-- [Apache ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal và durability settings.
-- [Apache ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): address memory limit, page store và tác động của backlog.
-- [HdrHistogram](https://github.com/HdrHistogram/HdrHistogram): histogram độ trễ, percentile và coordinated omission correction.
-- [OpenJDK — `System.nanoTime()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()): đo elapsed time bằng đồng hồ monotonic.
-- [JMS/Jakarta Messaging specification](https://jakarta.ee/specifications/messaging/): send, transaction, acknowledgment và semantics API.
+- [Apache ActiveMQ Classic — Performance](https://activemq.apache.org/components/classic/documentation/performance): factors affecting throughput/latency, persistence, batching, and client tuning.
+- [Apache ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): backpressure, memory/store limits, and producer behavior.
+- [Apache ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): broker/destination/queue metrics for correlation.
+- [Apache ActiveMQ Artemis — Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html): journal, disk, batching, threads, and broker tuning.
+- [Apache ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal and durability settings.
+- [Apache ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): address memory limits, page store, and backlog impact.
+- [HdrHistogram](https://github.com/HdrHistogram/HdrHistogram): latency histograms, percentiles, and coordinated omission correction.
+- [OpenJDK — `System.nanoTime()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/System.html#nanoTime()): measuring elapsed time with a monotonic clock.
+- [JMS/Jakarta Messaging specification](https://jakarta.ee/specifications/messaging/): send, transaction, acknowledgment, and API semantics.
 
-> **Ghi nhớ:** Một benchmark đáng tin cậy phải đo **đúng workload và đúng ranh giới**. Throughput phải phân biệt message được offer, producer commit và consumer ACK; latency phải ghi p95/p99 với timestamp/clock hợp lệ; error rate phải tách operation failures, message failures, deadline misses và duplicate. Chỉ khi payload, persistence, transaction, concurrency, protocol, storage và measurement window được cố định, kết quả mới đủ cơ sở để so sánh ActiveMQ Classic với Artemis và đưa ra quyết định capacity/SLA.
+> **Remember:** A trustworthy benchmark must measure **the right workload and the right boundaries**. Throughput must distinguish offered messages, producer commits, and consumer ACKs; latency must report p95/p99 with valid timestamps/clocks; error rates must separate operation failures, message failures, deadline misses, and duplicates. Only when payload, persistence, transactions, concurrency, protocol, storage, and the measurement window are fixed are results sound enough to compare ActiveMQ Classic and Artemis and support capacity/SLA decisions.

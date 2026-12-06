@@ -1,30 +1,30 @@
-# Ánh xạ kiểu Java sang kiểu dữ liệu của từng kho
+# Mapping Java Types to Store-Specific Data Types
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập bốn họ lưu trữ NoSQL: **document** (MongoDB), **key-value** (Redis), **wide-column** (Cassandra) và **graph** (Neo4j). Mỗi hệ có hệ kiểu dữ liệu và cách lưu trữ khác nhau. Vì vậy, một field Java như `BigDecimal total`, `Instant createdAt` hoặc `UUID orderId` không nhất thiết có cách biểu diễn tương đương hoàn toàn ở cả bốn hệ.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, a Java application accesses four NoSQL storage families: **document** (MongoDB), **key-value** (Redis), **wide-column** (Cassandra), and **graph** (Neo4j). Each system has a different type system and storage model. Therefore, a Java field such as `BigDecimal total`, `Instant createdAt`, or `UUID orderId` does not necessarily have an identical equivalent representation across all four systems.
 
-**Ánh xạ kiểu dữ liệu (type mapping)** là quy tắc biến đổi dữ liệu trong Java sang định dạng mà kho lưu trữ chấp nhận và tái tạo lại dữ liệu Java khi đọc. Quy tắc đó ảnh hưởng đến **độ chính xác, miền giá trị, ý nghĩa của `null`, thứ tự sắp xếp, chỉ mục, truy vấn, tương thích phiên bản và an toàn dữ liệu**.
+**Type mapping** is the set of rules for transforming data in Java into a format accepted by the storage engine and reconstructing the Java data when reading it back. Those rules affect **precision, value range, the meaning of `null`, sort order, indexing, querying, version compatibility, and data safety**.
 
-Ví dụ một đơn hàng có tổng tiền `123456.78`, thời điểm tạo `2026-11-29T09:30:00.123Z`, mã đơn dạng UUID và danh sách các dòng hàng. Nếu đưa toàn bộ đối tượng Java vào một bộ serializer mặc định mà không xét hệ đích, ta có thể làm tròn tiền, mất độ chính xác của thời gian, thay cách biểu diễn UUID giữa các phiên bản driver hoặc biến một cấu trúc lồng nhau thành chuỗi không thể truy vấn theo trường.
+For example, consider an order with a total amount of `123456.78`, a creation timestamp of `2026-11-29T09:30:00.123Z`, a UUID order ID, and a list of line items. If you pass the entire Java object into a default serializer without considering the target system, you may round monetary values, lose timestamp precision, change UUID representations across driver versions, or turn a nested structure into a string that cannot be queried by field.
 
-Mục tiêu của bài là xây dựng ánh xạ **có chủ đích**, từ mô hình nghiệp vụ Java đến dữ liệu thực được lưu, và biết kiểm tra việc đọc ngược (*round-trip*) trên MongoDB, Redis, Cassandra và Neo4j.
+The goal of this lesson is to build **intentional** mappings from the Java business model to the actual stored data, and to verify round-trip reads on MongoDB, Redis, Cassandra, and Neo4j.
 
-## 1. Ba lớp kiểu dữ liệu cần phân biệt
+## 1. Three Data Type Layers to Distinguish
 
-Không nên xem Java class và bản ghi database là hai đối tượng giống hệt nhau. Một thiết kế thực tế thường có ba lớp:
+A Java class and a database record should not be treated as identical objects. A practical design typically has three layers:
 
 ~~~text
 Java domain model / DTO
-        |  Quy tắc chuyển đổi và validation
+        |  Conversion and validation rules
         v
 Persistence representation / document / field map
-        |  Driver, codec hoặc serializer
+        |  Driver, codec, or serializer
         v
-Kiểu lưu trữ thật của MongoDB / Redis / Cassandra / Neo4j
+Actual storage types of MongoDB / Redis / Cassandra / Neo4j
 
-Khi đọc: đi ngược từ dữ liệu lưu trữ -> codec -> mapper -> domain object.
+On read: reverse from stored data -> codec -> mapper -> domain object.
 ~~~
 
-Giả sử Java dùng:
+Suppose Java uses:
 
 ~~~java
 import java.math.BigDecimal;
@@ -49,55 +49,55 @@ record OrderSnapshot(
 ) {}
 ~~~
 
-Đây là **mô hình nghiệp vụ**, chưa phải schema vật lý. MongoDB có thể lưu cả `items` trong một document; Redis có thể chỉ lưu trạng thái và tổng tiền trong hash để phục vụ cache; Cassandra có thể lưu một hàng cho mỗi sự kiện hoặc một bảng theo khách hàng; Neo4j có thể biểu diễn khách hàng và đơn hàng thành hai node nối bằng relationship. Việc dùng các cấu trúc lưu trữ khác nhau cho cùng dữ liệu không đồng nghĩa với bốn nguồn sự thật ngang hàng: ứng dụng phải xác định kho nào có thẩm quyền và các projection được đồng bộ ra sao.
+This is the **business model**, not the physical schema. MongoDB can store all `items` inside a single document; Redis may only store the status and total in a hash for caching; Cassandra may store one row per event or a table keyed by customer; Neo4j can represent customers and orders as two nodes connected by a relationship. Using different storage structures for the same data does not mean having four equal sources of truth: the application must define which store is authoritative and how projections are synchronized.
 
-Trước khi ánh xạ, cần thống nhất:
+Before mapping, agree on:
 
-- **Ý nghĩa nghiệp vụ:** số tiền có loại tiền nào, mã định danh có bất biến không, thời gian là thời điểm tuyệt đối hay ngày địa phương?
-- **Miền giá trị:** số có thể âm hay vượt 64 bit; chuỗi có được rỗng; ngày có thể trước 1970?
-- **Ngữ nghĩa vắng mặt:** field chưa được cấp, field có giá trị `null` và field chứa giá trị rỗng có khác nhau không?
-- **Yêu cầu truy vấn:** có cần lọc/sắp theo trường hay chỉ đọc nguyên blob theo key?
-- **Yêu cầu tương thích:** phiên bản code mới/cũ cùng đọc dữ liệu trong thời gian triển khai hay không?
+- **Business meaning:** what currency applies to the monetary amount, is the identifier immutable, and is the time an absolute instant or a local date?
+- **Value range:** can numbers be negative or exceed 64 bits; can strings be empty; can dates be before 1970?
+- **Absence semantics:** do an unprovided field, a `null` field, and an empty-value field mean different things?
+- **Query requirements:** do you need to filter/sort by fields, or only read an entire blob by key?
+- **Compatibility requirements:** will old and new code versions read the data concurrently during deployment?
 
-## 2. Bảng ánh xạ kiểu Java thường gặp
+## 2. Common Java Type Mapping Table
 
-Bảng dưới đây mô tả **lựa chọn phổ biến**, không phải một quy tắc tự động của mọi framework/codec. Cột Redis mô tả biểu diễn ứng dụng chọn khi dùng Redis Strings/Hashes; Redis không có các cột mang kiểu Java giống một bảng SQL.
+The table below describes **common choices**, not an automatic rule of every framework or codec. The Redis column describes the representation the application chooses when using Redis Strings/Hashes; Redis does not have Java-typed columns like a SQL table.
 
-| Ý nghĩa / Java | MongoDB BSON | Redis | Cassandra CQL | Neo4j property |
+| Meaning / Java | MongoDB BSON | Redis | Cassandra CQL | Neo4j property |
 | --- | --- | --- | --- | --- |
-| `String` | String | Bytes/string theo codec (thường UTF-8) | `text` / `varchar` / `ascii` | `STRING` |
-| `boolean` / `Boolean` | Boolean | Chuỗi `true/false` hoặc `0/1` theo quy ước | `boolean` | `BOOLEAN` |
-| `int` / `Integer` | Int32 | Chuỗi số hoặc bytes tự mã hóa | `int` (32 bit) | `INTEGER` (64 bit) |
-| `long` / `Long` | Int64 | Chuỗi số; lệnh số nguyên khi hợp lệ | `bigint` (64 bit) | `INTEGER` (64 bit) |
-| `float` / `double` | Double (BSON không có Float32) | Chuỗi thập phân hoặc score của sorted set (double) | `float` / `double` | `FLOAT` (double) |
-| `BigDecimal` | Decimal128 khi nằm trong miền hỗ trợ; hoặc chuỗi theo quy ước | Chuỗi thập phân hoặc số nguyên theo đơn vị nhỏ nhất | `decimal` | Chuỗi decimal hoặc số nguyên đã scale |
-| `BigInteger` | Không có BSON BigInteger tùy ý; cần kiểm tra miền/encode | Chuỗi số tùy ý nếu chỉ lưu/đọc | `varint` | Không có integer vượt 64 bit; dùng chuỗi/biểu diễn khác |
-| `UUID` | Binary subtype 4 (standard) hoặc canonical string | String/bytes | `uuid`, `timeuuid` khi ngữ nghĩa phù hợp | Thường dùng canonical string |
-| `Instant` | BSON DateTime: milliseconds từ epoch UTC | ISO-8601/epoch theo quy ước | `timestamp`: milliseconds từ epoch | `datetime` với offset/zone thích hợp |
-| `LocalDate` | Chuỗi ISO hoặc quy ước DateTime riêng | Chuỗi ISO `yyyy-MM-dd` | `date` | `date` |
-| `LocalTime` | Chuỗi ISO / số nguyên tùy thiết kế | Chuỗi ISO / số nguyên tùy thiết kế | `time` | `localtime` / `time` theo nghiệp vụ |
-| `byte[]` / `ByteBuffer` | BSON Binary | Raw bytes trong value | `blob` (`ByteBuffer`) | Byte array khi đúng kiểu property hỗ trợ |
-| `List<T>` | BSON Array, phần tử có thể lồng nhau | Redis List/Set/Sorted Set hoặc một value đã serialize | `list<T>`, `set<T>` nếu phần tử thuộc kiểu CQL hợp lệ | Array của kiểu property được hỗ trợ; không phải mảng map lồng nhau tùy ý |
-| `Map<String,T>` | Embedded document nếu khóa phù hợp | Redis Hash hoặc JSON/protobuf trong value | `map<K,V>` với kiểu CQL hợp lệ | Map dùng làm tham số/kết quả Cypher; **không lưu nguyên map làm một property** |
-| `enum` | Thường lưu tên có quy ước | String/bytes | Thường dùng `text` hoặc mã có quy ước | Thường dùng `STRING` |
+| `String` | String | Bytes/string per codec (usually UTF-8) | `text` / `varchar` / `ascii` | `STRING` |
+| `boolean` / `Boolean` | Boolean | String `true/false` or `0/1` by convention | `boolean` | `BOOLEAN` |
+| `int` / `Integer` | Int32 | Numeric string or custom-encoded bytes | `int` (32 bit) | `INTEGER` (64 bit) |
+| `long` / `Long` | Int64 | Numeric string; integer commands when valid | `bigint` (64 bit) | `INTEGER` (64 bit) |
+| `float` / `double` | Double (BSON has no Float32) | Decimal string or sorted set score (double) | `float` / `double` | `FLOAT` (double) |
+| `BigDecimal` | Decimal128 when within supported range; or string by convention | Decimal string or integer in smallest units | `decimal` | Decimal string or scaled integer |
+| `BigInteger` | No arbitrary BSON BigInteger; range check/encoding required | Arbitrary numeric string if only storing/reading | `varint` | No integer beyond 64 bits; use string/other representation |
+| `UUID` | Binary subtype 4 (standard) or canonical string | String/bytes | `uuid`, `timeuuid` when semantics match | Usually canonical string |
+| `Instant` | BSON DateTime: milliseconds since UTC epoch | ISO-8601/epoch by convention | `timestamp`: milliseconds since epoch | `datetime` with appropriate offset/zone |
+| `LocalDate` | ISO string or explicit DateTime convention | ISO string `yyyy-MM-dd` | `date` | `date` |
+| `LocalTime` | ISO string / integer depending on design | ISO string / integer depending on design | `time` | `localtime` / `time` per business rules |
+| `byte[]` / `ByteBuffer` | BSON Binary | Raw bytes in value | `blob` (`ByteBuffer`) | Byte array when supported as a property type |
+| `List<T>` | BSON Array, elements can be nested | Redis List/Set/Sorted Set or a serialized value | `list<T>`, `set<T>` if elements are valid CQL types | Array of supported property type; not an arbitrary array of nested maps |
+| `Map<String,T>` | Embedded document if keys are valid | Redis Hash or JSON/protobuf in value | `map<K,V>` with valid CQL types | Map used as Cypher parameter/result; **cannot store an entire map as one property** |
+| `enum` | Usually stored as a defined name/code | String/bytes | Usually `text` or a defined code | Usually `STRING` |
 
-**Phải phân biệt “driver có thể chuyển đổi được” với “giá trị được lưu không đổi”.** Ví dụ `Instant` trong Java giữ độ chính xác nano giây, nhưng BSON DateTime và Cassandra `timestamp` thường lưu **mili giây**. Dữ liệu nano giây sẽ mất nếu chỉ ghi vào một trường timestamp loại đó.
+**You must distinguish between "the driver can convert it" and "the value is stored unchanged."** For example, Java `Instant` preserves nanosecond precision, whereas BSON DateTime and Cassandra `timestamp` typically store **milliseconds**. Sub-millisecond nanosecond data will be lost if written only to a timestamp field of that kind.
 
-### 2.1. Primitive, wrapper và trường không bắt buộc
+### 2.1. Primitives, Wrappers, and Optional Fields
 
-Trong Java, `int` và `boolean` không chứa `null`, còn `Integer` và `Boolean` có thể chứa. Khi database trả về giá trị thiếu hoặc `null`, không nên vô tình biến chúng thành `0` hay `false`: những giá trị đó có thể làm đổi nghĩa nghiệp vụ.
+In Java, `int` and `boolean` cannot hold `null`, whereas `Integer` and `Boolean` can. When the database returns a missing value or `null`, do not accidentally turn it into `0` or `false`: those values can change business meaning.
 
-Ví dụ trạng thái “chưa xác minh” khác với “đã xác minh và kết quả false”. Một trường Java có thể biểu diễn rõ sự khác biệt bằng wrapper, một kiểu trạng thái hoặc DTO riêng. `Optional<T>` hữu ích ở tầng API/service nhưng **không nên mặc định mọi persistence mapper đều tự hiểu `Optional`**. Hãy xác định cách chuyển `Optional.empty()` thành vắng field, `null` hay giá trị mặc định.
+For example, an "unverified" status differs from "verified and the result is false." A Java field can express this distinction clearly using a wrapper, a status type, or a dedicated DTO. `Optional<T>` is useful at the API/service layer, but **you should not assume every persistence mapper understands `Optional` out of the box**. Define explicitly how `Optional.empty()` translates to an absent field, `null`, or a default value.
 
-Với Java record, constructor nhận đủ các thành phần được khai báo; một số mapper cần cấu hình codec, constructor binding hoặc module hỗ trợ. Kiểm thử round-trip phải dùng đúng mapper đang chạy trong ứng dụng, không chỉ so sánh JSON bằng mắt.
+For Java records, the constructor receives all declared components; some mappers require codec configuration, constructor binding, or supporting modules. Round-trip tests must run through the exact mapper used in production, not just by visually inspecting JSON.
 
-## 3. MongoDB: từ Java sang BSON
+## 3. MongoDB: From Java to BSON
 
-MongoDB lưu document theo **BSON**, trong đó mỗi field có kiểu độc lập. Đây là lợi thế khi cần cấu trúc lồng nhau nhưng cũng có nghĩa phải chọn kiểu số, thời gian và ID phù hợp để truy vấn/sắp xếp không gây bất ngờ.
+MongoDB stores documents in **BSON**, where each field has an independent type. This is an advantage when nested structures are needed, but it also means you must choose numeric, temporal, and ID types carefully so querying and sorting do not produce surprises.
 
-### 3.1. Kiểu BSON cơ bản và ví dụ Java
+### 3.1. Basic BSON Types and a Java Example
 
-MongoDB Java Sync Driver có thể thao tác trực tiếp bằng `org.bson.Document`. Với mô hình `OrderSnapshot` ở trên, một ánh xạ có chủ đích là:
+The MongoDB Java Sync Driver can operate directly with `org.bson.Document`. For the `OrderSnapshot` model above, an intentional mapping looks like this:
 
 ~~~java
 import org.bson.Document;
@@ -122,9 +122,9 @@ Document doc = new Document("_id", order.orderId().toString())
 collection.insertOne(doc);
 ~~~
 
-Đoạn mã giả định biến `order` kiểu `OrderSnapshot` và `collection` kiểu `MongoCollection<Document>` đã được khởi tạo. Sử dụng UUID dưới dạng chuỗi để ví dụ rõ ràng, không nhằm khẳng định chuỗi là lựa chọn tốt nhất cho mọi hệ thống.
+This snippet assumes `order` of type `OrderSnapshot` and `collection` of type `MongoCollection<Document>` are already initialized. Storing UUIDs as strings keeps the example clear and is not meant to claim strings are the best choice for every system.
 
-Ví dụ document sau khi ghi có cấu trúc khái niệm:
+The resulting stored document has the following conceptual structure:
 
 ~~~javascript
 {
@@ -141,67 +141,67 @@ Ví dụ document sau khi ghi có cấu trúc khái niệm:
 }
 ~~~
 
-`NumberDecimal`/`ISODate` ở đây là cách thể hiện quen thuộc trong MongoDB Shell, **không phải JSON chuẩn**. Trong JSON mở rộng (*Extended JSON*), cùng BSON type có cách ký hiệu khác. Không được suy rằng chuyển về JSON chuẩn rồi parse lại luôn giữ nguyên BSON Decimal128, Date và Binary.
+`NumberDecimal` and `ISODate` here are familiar MongoDB Shell notations, **not standard JSON**. In *Extended JSON*, those same BSON types have different notations. Never assume that converting to standard JSON and parsing it back will preserve BSON Decimal128, Date, and Binary types.
 
-### 3.2. Số, tiền tệ và miền Decimal128
+### 3.2. Numbers, Currency, and the Decimal128 Range
 
-MongoDB có BSON Int32, Int64, Double và Decimal128. `BigDecimal` của Java có độ chính xác tùy ý; **Decimal128 không giữ được mọi BigDecimal có thể biểu diễn**. Decimal128 có tối đa **34 chữ số có nghĩa** và giới hạn về số mũ. Nếu giá trị vượt miền Decimal128 hoặc codec không có quy tắc ánh xạ, việc chuyển đổi có thể gây lỗi hoặc cần chính sách làm tròn đã được thống nhất.
+MongoDB has BSON Int32, Int64, Double, and Decimal128. Java's `BigDecimal` has arbitrary precision; **Decimal128 cannot hold every representable BigDecimal**. Decimal128 supports up to **34 significant digits** and has exponent bounds. If a value exceeds the Decimal128 range or a codec lacks a mapping rule, conversion may fail or require an agreed-upon rounding policy.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ~~~java
-double approximate = order.total().doubleValue(); // Mất tính chính xác thập phân.
+double approximate = order.total().doubleValue(); // Loses decimal precision.
 doc.append("total", approximate);                // BSON Double.
 ~~~
 
-Với tiền tệ, các lựa chọn hợp lý gồm:
+For currency, reasonable options include:
 
-- Dùng **Decimal128** khi miền tiền và precision/scale đã được kiểm chứng.
-- Dùng **số nguyên đơn vị nhỏ nhất** (ví dụ xu/cents) khi có scale cố định, có thể dùng Long nếu không vượt 64 bit.
-- Dùng **chuỗi decimal chuẩn hóa** nếu cần giữ số lớn hơn miền native, đồng thời chấp nhận rằng so sánh/sắp xếp như số đòi hỏi xử lý bổ sung.
+- Use **Decimal128** when the monetary range and precision/scale are verified.
+- Use an **integer in the smallest currency unit** (e.g., cents) when scale is fixed; `Long` can be used if it fits within 64 bits.
+- Use a **canonical decimal string** if you need to preserve numbers larger than the native range, while accepting that numeric comparison/sorting will require additional handling.
 
-Không lưu số tiền qua `double` chỉ vì API chấp nhận. Cũng cần lưu `currency` và chính sách scale, vì “123.45” không thể tự cho biết đơn vị tiền.
+Do not store monetary amounts as `double` just because an API accepts it. Also store `currency` and the scale policy, because `"123.45"` alone does not tell you the currency unit.
 
-### 3.3. UUID, ObjectId và nhất quán trong khóa truy vấn
+### 3.3. UUID, ObjectId, and Consistency in Query Keys
 
-MongoDB mặc định thường dùng `ObjectId` cho `_id` khi ứng dụng không cấp. Đó là kiểu BSON riêng (`org.bson.types.ObjectId`), **khác** `UUID` của Java. Có thể chọn ObjectId, UUID hoặc chuỗi làm ID nhưng phải dùng thống nhất trong tất cả collection, query và API.
+By default, MongoDB often generates an `ObjectId` for `_id` when the application does not supply one. That is a dedicated BSON type (`org.bson.types.ObjectId`), **different** from Java's `UUID`. You can choose ObjectId, UUID, or a string as your ID, but you must use it consistently across all collections, queries, and APIs.
 
-Nếu chọn UUID dạng BSON Binary, cần cấu hình **UUID representation** nhất quán, thường dùng subtype 4 (*standard*). Lịch sử MongoDB Java Driver có các biểu diễn UUID legacy khác nhau; đọc UUID được tạo bởi hệ cũ mà không xác định biểu diễn có thể dẫn tới không khớp khóa hoặc lỗi codec. Khi migration, kiểm tra giá trị thực trên đĩa trước khi thay cấu hình driver.
+If you choose UUID as BSON Binary, configure a consistent **UUID representation**, typically subtype 4 (*standard*). Historically, the MongoDB Java Driver had different legacy UUID representations; reading UUIDs generated by older systems without specifying the representation can lead to mismatched keys or codec errors. During migration, inspect the actual values on disk before changing driver settings.
 
-### 3.4. Ngày giờ và cấu trúc lồng nhau
+### 3.4. Dates, Times, and Nested Structures
 
-`Date.from(Instant)` chuyển thời điểm sang BSON DateTime (mili giây UTC). Nếu `Instant` ban đầu chứa nano giây dưới mức mili giây, phần đó không được bảo toàn. `LocalDate` biểu diễn **ngày lịch không có múi giờ**, nên không nên tự chuyển thành “00:00 UTC” nếu nghiệp vụ thực ra dùng ngày địa phương. Có thể lưu ISO `yyyy-MM-dd` hoặc một quy ước khác được công bố; lựa chọn ảnh hưởng việc sắp xếp và lọc khoảng.
+`Date.from(Instant)` converts an instant to BSON DateTime (UTC milliseconds). If the original `Instant` contains sub-millisecond nanoseconds, that part is not preserved. `LocalDate` represents a **calendar date without a time zone**, so do not automatically convert it to "00:00 UTC" if the business domain actually uses a local date. You can store an ISO `yyyy-MM-dd` string or another documented convention; the choice affects sorting and range filtering.
 
-MongoDB cho document và array lồng nhau, có thể biểu diễn `items` trực tiếp. Nhưng nếu danh sách tăng vô hạn, document có giới hạn kích thước BSON khoảng **16 MiB**, và việc cập nhật lồng nhau dễ tranh chấp. Với dữ liệu lớn hoặc đọc/ghi độc lập, nên tách collection hoặc dùng mô hình khác.
+MongoDB allows nested documents and arrays, so `items` can be represented directly. However, if a list grows unboundedly, a BSON document has a size limit of around **16 MiB**, and nested updates are prone to contention. For large datasets or independent reads/writes, split into separate collections or use another model.
 
-Field key từ `Map<String, String>` phải được kiểm tra: tên field chứa dấu `.`, ký tự `$` hoặc ký tự đặc biệt có thể có quy tắc xử lý/hạn chế trong driver, lệnh update, index và công cụ ngoài. Không dùng key từ người dùng làm đường field trực tiếp mà chưa xác định quy tắc escape/validation.
+Field keys from `Map<String, String>` must be validated: field names containing `.`, `$`, or special characters may face handling rules or restrictions in drivers, update commands, indexes, and external tools. Do not use user-supplied keys directly as field paths without escaping/validation rules.
 
-### 3.5. Mã hóa/giải mã object
+### 3.5. Object Encoding and Decoding
 
-`Document` là ánh xạ rõ ràng nhưng dễ lặp code. MongoDB Java Driver hỗ trợ **codec registry/POJO codec**; Spring Data MongoDB có converter và cơ chế mapping riêng. Khi dùng tự động mapping, cần cấu hình/kiểm thử tên field, enum, UUID, `BigDecimal`, `Instant`, bản ghi Java (`record`) và class có constructor đặc biệt. Việc một thư viện hỗ trợ kiểu nào phụ thuộc **phiên bản driver/framework cùng cấu hình codec**; ví dụ trên cố ý ánh xạ thủ công để lộ các quyết định quan trọng.
+`Document` mapping is explicit but can produce boilerplate. The MongoDB Java Driver supports **codec registries / POJO codecs**; Spring Data MongoDB has its own converters and mapping mechanisms. When using automatic mapping, configure and test field names, enums, UUIDs, `BigDecimal`, `Instant`, Java `record` types, and classes with custom constructors. Which types a library supports depends on the **driver/framework version and codec configuration**; the example above intentionally maps manually to expose key decisions.
 
-## 4. Redis: dữ liệu là bytes, cấu trúc và codec do ứng dụng chọn
+## 4. Redis: Data Is Bytes; Structures and Codecs Are Chosen by the Application
 
-Redis không lưu trực tiếp Java object hoặc “column type” của field. Redis cung cấp các **data structure** như String, Hash, List, Set, Sorted Set và Stream, với key/value ở mức giao thức được biểu diễn theo bytes. Client Java sử dụng codec/serializer để chuyển `String`, JSON, Protobuf hoặc bytes vào các cấu trúc đó.
+Redis does not directly store Java objects or field "column types." Redis provides **data structures** such as String, Hash, List, Set, Sorted Set, and Stream, with keys and values represented as bytes at the protocol level. The Java client uses a codec/serializer to convert `String`, JSON, Protobuf, or bytes into those structures.
 
-### 4.1. Chọn cấu trúc theo cách truy cập
+### 4.1. Choosing Structures by Access Pattern
 
-| Dữ liệu trong Java | Cách lưu Redis thường gặp | Hệ quả |
+| Java Data | Common Redis Representation | Consequences |
 | --- | --- | --- |
-| Một đối tượng cache hoàn chỉnh | `SET key jsonBytes` / JSON text theo serializer | Dễ lưu trữ và lấy nguyên đối tượng; cập nhật riêng field cần đọc/ghi lại hoặc tính năng phù hợp |
-| `Map<String, String>` | `HSET key field value` / Hash | Đọc/sửa một field thuận tiện; các field vẫn cần quy ước mã hóa |
-| Danh sách có thứ tự chèn | List, ví dụ `LPUSH` / `LRANGE` | Phù hợp hàng đợi/danh sách đơn giản, không tự là index tìm kiếm thuộc tính |
-| Tập không trùng | Set, ví dụ `SADD` | Phù hợp membership; không có thứ tự nghiệp vụ |
-| Bảng xếp hạng/thời gian | Sorted Set với score kiểu double | Có thứ tự theo score; phải xét độ chính xác và giá trị trùng score |
-| Sự kiện tiếp nối | Stream, ví dụ `XADD` / `XREADGROUP` | ID, field và consumer semantics do Redis cung cấp; dữ liệu vẫn cần schema ứng dụng |
+| A complete cached object | `SET key jsonBytes` / JSON text via serializer | Easy to store and fetch the whole object; updating a single field requires read/write-back or a suitable extension |
+| `Map<String, String>` | `HSET key field value` / Hash | Convenient to read/edit a single field; fields still require encoding conventions |
+| Insertion-ordered list | List, e.g. `LPUSH` / `LRANGE` | Suitable for queues/simple lists; not automatically an attribute search index |
+| Unique set | Set, e.g. `SADD` | Suitable for membership; no business ordering |
+| Leaderboard / time ranking | Sorted Set with double score | Ordered by score; must account for precision and tied scores |
+| Append-only event stream | Stream, e.g. `XADD` / `XREADGROUP` | ID, fields, and consumer semantics provided by Redis; payload still needs an application schema |
 
-Ví dụ dùng Lettuce API đồng bộ và Redis Hash cho **projection phục vụ đọc** của đơn hàng:
+Example using Lettuce's synchronous API and a Redis Hash for an order **read projection**:
 
 ~~~java
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.util.Map;
 
-// redisClient đã được khởi tạo và quản lý vòng đời ở application scope.
+// redisClient is initialized and lifecycle-managed at application scope.
 try (StatefulRedisConnection<String, String> connection = redisClient.connect()) {
     var commands = connection.sync();
     String key = "order:view:" + order.orderId();
@@ -212,18 +212,18 @@ try (StatefulRedisConnection<String, String> connection = redisClient.connect())
         "createdAt", order.createdAt().toString(),
         "status", order.status().name()
     ));
-    commands.expire(key, 300); // TTL 300 giây cho dữ liệu cache.
+    commands.expire(key, 300); // 300-second TTL for cached data.
 
     Map<String, String> fields = commands.hgetall(key);
-    // Mapper ứng dụng parse UUID, BigDecimal, Instant, enum và validate.
+    // Application mapper parses UUID, BigDecimal, Instant, enum and validates.
 }
 ~~~
 
-Với Hash trên, `total` là **chuỗi decimal**, `createdAt` là chuỗi ISO-8601. Redis không tự hiểu chúng là `BigDecimal` và `Instant`; Java mapper chịu trách nhiệm parse, validate và xử lý field thiếu. TTL là quyết định của cache, không phù hợp nếu đây là bản ghi đơn hàng có thẩm quyền cần lưu bền vững.
+In the Hash above, `total` is a **decimal string** and `createdAt` is an ISO-8601 string. Redis does not automatically know they are `BigDecimal` and `Instant`; the Java mapper is responsible for parsing, validating, and handling missing fields. TTL is a caching decision and is inappropriate if this were an authoritative order record requiring durable storage.
 
-### 4.2. Biểu diễn số khi cần phép toán nguyên tử
+### 4.2. Numeric Representation When Atomic Operations Are Needed
 
-Redis hỗ trợ các lệnh số nguyên như `INCRBY` cho giá trị String có biểu diễn số nguyên hợp lệ trong miền được hỗ trợ. Nếu cần biến đổi tồn kho bằng thao tác nguyên tử, thường dùng **số nguyên** thay vì ghi chuỗi JSON rồi thực hiện read–modify–write tại client.
+Redis supports integer commands like `INCRBY` on String values that represent valid integers within the supported range. If you need to adjust inventory atomically, you typically use an **integer** rather than writing a JSON string and performing client-side read-modify-write.
 
 ~~~text
 SET stock:P-01 100
@@ -231,13 +231,13 @@ DECRBY stock:P-01 2
 GET stock:P-01
 ~~~
 
-`DECRBY` nguyên tử với **một lệnh**, nhưng tự nó không ngăn tồn kho âm; kiểm tra và trừ chỉ khi đủ hàng cần cơ chế nguyên tử phù hợp (ví dụ Lua script hoặc thao tác có điều kiện) và chính sách retry. Với tiền tệ, có thể dùng số nguyên đơn vị nhỏ nhất, nhưng phải xét overflow và scale. Sorted Set score sử dụng **double**; không nên dùng score làm nguồn sự thật cho số tiền cần chính xác thập phân.
+`DECRBY` is atomic as a **single command**, but by itself it does not prevent negative inventory; checking and decrementing only when stock is sufficient requires an appropriate atomic mechanism (such as a Lua script or conditional operation) and a retry policy. For currency, an integer in the smallest unit can be used, but overflow and scale must be considered. Sorted Set scores use **double**; do not use scores as the source of truth for monetary amounts requiring decimal precision.
 
-### 4.3. Serializer/versioning và dữ liệu nhị phân
+### 4.3. Serializers, Versioning, and Binary Data
 
-Khi dùng String codec UTF-8, chỉ các giá trị được mã hóa thành chuỗi mới có thể đọc như chuỗi. Một value chứa bytes Protobuf hoặc ảnh không thể đọc an toàn bằng `StringRedisCodec` tùy tiện. Nếu cần bytes, hãy dùng codec có kiểu value phù hợp, ví dụ `RedisCodec<String, byte[]>` trong Lettuce, hoặc thao tác raw bytes theo client đã chọn.
+When using a UTF-8 String codec, only values encoded as strings can be read as strings. A value containing Protobuf bytes or an image cannot be safely read with an arbitrary `StringRedisCodec`. If you need bytes, use a codec with the appropriate value type, such as `RedisCodec<String, byte[]>` in Lettuce, or work with raw bytes as supported by your client.
 
-Nếu dùng JSON cho cache:
+If using JSON for caching:
 
 ~~~json
 {
@@ -250,35 +250,35 @@ Nếu dùng JSON cho cache:
 }
 ~~~
 
-`total` là chuỗi có chủ đích. Đây là một **hợp đồng dữ liệu của ứng dụng**, không phải “Redis tự ánh xạ `BigDecimal`”. `schemaVersion` cho phép reader nhận biết định dạng cũ và mới khi rollout nhiều phiên bản service. Không nên dùng **Java native serialization** (`ObjectOutputStream`/`Serializable`) như một định dạng lưu trữ lâu dài giữa nhiều phiên bản triển khai: nó ràng buộc vào class, khó kiểm tra và có rủi ro bảo mật nếu giải mã dữ liệu không đáng tin cậy.
+`total` is intentionally a string. This is an **application data contract**, not "Redis automatically mapping `BigDecimal`." `schemaVersion` lets readers distinguish old and new formats during rolling deployments of multiple service versions. Do not use **Java native serialization** (`ObjectOutputStream`/`Serializable`) as a long-term storage format across deployments: it is tightly coupled to Java classes, hard to inspect, and poses security risks if untrusted data is deserialized.
 
-## 5. Cassandra: Java type đối chiếu CQL type rõ ràng
+## 5. Cassandra: Explicit Matching Between Java Types and CQL Types
 
-Cassandra định nghĩa kiểu ở **schema CQL**. Java Driver hỗ trợ codec cho nhiều kiểu thường gặp; với driver dòng 4.x, bảng ánh xạ quan trọng gồm:
+Cassandra defines types in the **CQL schema**. The Java Driver provides codecs for many common types; for the 4.x driver line, the key mappings include:
 
-| CQL | Java thường dùng | Ghi chú |
+| CQL | Common Java Type | Notes |
 | --- | --- | --- |
-| `ascii`, `text`, `varchar` | `String` | `ascii` có giới hạn bộ ký tự; dùng `text` khi dữ liệu Unicode |
-| `boolean` | `Boolean` / `boolean` | Kiểm tra null trước khi ép thành primitive |
-| `int` / `smallint` / `tinyint` | `Integer` / `Short` / `Byte` | Chọn đúng miền số có dấu |
-| `bigint` / `counter` | `Long` | `counter` có ngữ nghĩa cập nhật riêng, không xử lý như một cột bigint thông thường |
-| `varint` | `BigInteger` | Có thể vượt miền 64 bit |
-| `decimal` | `BigDecimal` | Hỗ trợ decimal có độ chính xác tùy ý theo miền của hệ và giới hạn tài nguyên |
-| `float` / `double` | `Float` / `Double` | Số dấu phẩy động, không dùng để lưu tiền chính xác |
-| `uuid` / `timeuuid` | `UUID` | `timeuuid` mang ngữ nghĩa time-based, không đồng nhất UUID bất kỳ |
-| `timestamp` | `Instant` | Giá trị thời điểm độ phân giải mili giây |
-| `date` | `LocalDate` | Ngày lịch không gắn múi giờ |
-| `time` | `LocalTime` | Giờ trong ngày; CQL hỗ trợ độ phân giải nano giây |
-| `duration` | `CqlDuration` | Có phần tháng, ngày, nano giây; không luôn tương đương `java.time.Duration` |
-| `blob` | `ByteBuffer` | Chú ý vị trí/limit và xử lý bộ nhớ |
-| `inet` | `InetAddress` | Địa chỉ IPv4/IPv6 |
-| `list<T>` / `set<T>` | `List<T>` / `Set<T>` | Kiểu phần tử phải có codec hợp lệ |
-| `map<K,V>` | `Map<K,V>` | Kiểu key/value phải tương thích CQL |
-| UDT / tuple | `UdtValue` / `TupleValue` | Cần codec/mapping theo định nghĩa schema |
+| `ascii`, `text`, `varchar` | `String` | `ascii` restricts the character set; use `text` for Unicode data |
+| `boolean` | `Boolean` / `boolean` | Check for null before unboxing to a primitive |
+| `int` / `smallint` / `tinyint` | `Integer` / `Short` / `Byte` | Choose the matching signed numeric range |
+| `bigint` / `counter` | `Long` | `counter` has dedicated update semantics and is not treated like a regular bigint column |
+| `varint` | `BigInteger` | Can exceed the 64-bit range |
+| `decimal` | `BigDecimal` | Supports arbitrary-precision decimals within system and resource limits |
+| `float` / `double` | `Float` / `Double` | Floating-point numbers; do not use for exact currency |
+| `uuid` / `timeuuid` | `UUID` | `timeuuid` carries time-based semantics and is not interchangeable with any arbitrary UUID |
+| `timestamp` | `Instant` | Instant value with millisecond resolution |
+| `date` | `LocalDate` | Calendar date without time zone |
+| `time` | `LocalTime` | Time of day; CQL supports nanosecond resolution |
+| `duration` | `CqlDuration` | Contains months, days, and nanoseconds; not always equivalent to `java.time.Duration` |
+| `blob` | `ByteBuffer` | Watch position/limit and memory handling |
+| `inet` | `InetAddress` | IPv4/IPv6 address |
+| `list<T>` / `set<T>` | `List<T>` / `Set<T>` | Element type must have a valid codec |
+| `map<K,V>` | `Map<K,V>` | Key/value types must be CQL-compatible |
+| UDT / tuple | `UdtValue` / `TupleValue` | Requires codec/mapping matching schema definition |
 
-**Các bảng hỗ trợ chính xác tùy phiên bản driver/Cassandra** và kiểu CQL được sử dụng. Với kiểu mới hoặc custom, có thể cần đăng ký codec. Không suy rằng Java `Object` hay mọi generic type đều có thể tự động ghi thành CQL.
+**Exact support depends on the driver/Cassandra version** and the CQL types used. Custom or newer types may require registering codecs. Never assume Java `Object` or arbitrary generic types can be automatically written to CQL.
 
-### 5.1. Ví dụ schema và prepared statement
+### 5.1. Schema and Prepared Statement Example
 
 ~~~sql
 CREATE TABLE order_snapshots_by_id (
@@ -291,14 +291,14 @@ CREATE TABLE order_snapshots_by_id (
 );
 ~~~
 
-Trong Java Driver dòng 4.x:
+In Java Driver 4.x:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.BoundStatement;
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.Row;
 
-// session: CqlSession được cấu hình và tái sử dụng ở application scope.
+// session: CqlSession configured and reused at application scope.
 PreparedStatement insert = session.prepare(
     "INSERT INTO order_snapshots_by_id " +
     "(order_id, customer_id, total, currency, created_at, status) " +
@@ -310,7 +310,7 @@ BoundStatement bound = insert.bind(
     order.customerId(),       // UUID -> uuid
     order.total(),            // BigDecimal -> decimal
     order.currency(),         // String -> text
-    order.createdAt(),        // Instant -> timestamp (mili giây)
+    order.createdAt(),        // Instant -> timestamp (milliseconds)
     order.status().name()     // enum -> text
 );
 session.execute(bound);
@@ -327,27 +327,27 @@ if (row != null && !row.isNull("total")) {
 }
 ~~~
 
-Về hiệu năng, prepared statement nên được **prepare một lần và tái sử dụng**, không prepare lại cho mỗi request như đoạn minh họa gộp đường đọc. Những phần như timeout, paging, local datacenter, consistency level, idempotency và error handling cần được cấu hình cho workload thực tế.
+For performance, prepared statements should be **prepared once and reused**, rather than re-prepared on every request as shown in the condensed read path above. Settings such as timeouts, paging, local datacenter, consistency level, idempotency, and error handling must be configured for the actual workload.
 
-### 5.2. Collection và UDT không phải thay thế không giới hạn cho document
+### 5.2. Collections and UDTs Are Not an Unbounded Replacement for Documents
 
-Cassandra có `list`, `set`, `map` và UDT. Nhưng nhồi danh sách `items` tăng vô hạn vào một hàng có thể tạo bản ghi/partition lớn, chi phí cập nhật và tombstone đáng kể. Nếu cần truy vấn từng `OrderItem`, thường tốt hơn là thiết kế bảng theo partition và clustering key phù hợp với access pattern, chẳng hạn `order_items_by_order`.
+Cassandra provides `list`, `set`, `map`, and UDTs. However, stuffing an unbounded `items` list into a single row can create large rows/partitions, high update costs, and significant tombstones. If you need to query individual `OrderItem` entries, it is usually better to design a table with partition and clustering keys aligned to the access pattern, such as `order_items_by_order`.
 
-Với UDT, mapper phải biết schema UDT của keyspace; với UDT được dùng trong collection hoặc những trường hợp cần một giá trị bất biến, quy tắc `frozen` có thể ảnh hưởng cách cập nhật. Không nên sao chép mô hình object Java có nhiều tầng vào một cột CQL chỉ vì driver cho phép encode.
+With UDTs, the mapper must know the keyspace's UDT schema; for UDTs used inside collections or when an immutable value is required, `frozen` rules affect how updates work. Do not copy a deeply nested Java object model into a single CQL column just because the driver can encode it.
 
-### 5.3. `null`, `UNSET` và tombstone
+### 5.3. `null`, `UNSET`, and Tombstones
 
-Trong Cassandra, **ghi `null` vào một cột** có thể tạo *tombstone* biểu diễn xóa dữ liệu; còn **`UNSET`** (khi lệnh/driver hỗ trợ) yêu cầu không thực hiện ghi cho cột đó. Đây là hai hành vi khác nhau, đặc biệt với câu lệnh cập nhật một phần.
+In Cassandra, **writing `null` to a column** can create a *tombstone* representing a deletion, whereas **`UNSET`** (when supported by the statement/driver) tells Cassandra not to write anything for that column. These are two distinct behaviors, especially in partial updates.
 
-Giả sử DTO chỉ cập nhật `status` và không chứa `total`. Mapper không được tự động ghi `total = null` nếu ý định là “giữ nguyên total”. Hãy sử dụng câu lệnh cập nhật chỉ bao gồm field cần sửa hoặc thao tác `UNSET` một cách tường minh. Khi đọc, kiểm tra `row.isNull(column)` trước khi chuyển về primitive không nullable để tránh làm sai nghĩa dữ liệu.
+Suppose a DTO updates only `status` and does not include `total`. The mapper must not automatically write `total = null` if the intent is "leave `total` unchanged." Use an update statement that includes only the modified fields, or explicitly mark parameters as `UNSET`. When reading, check `row.isNull(column)` before converting to a non-nullable primitive to avoid distorting the data's meaning.
 
-## 6. Neo4j: Java object sang properties và relationships
+## 6. Neo4j: Java Objects to Properties and Relationships
 
-Neo4j biểu diễn thực thể bằng **node**, liên hệ bằng **relationship** và các thuộc tính bằng **property**. Nó không có mô hình lưu một object Java lồng nhau tùy ý thành một property duy nhất. Java Driver chuyển các kiểu hỗ trợ của Java thành giá trị Cypher/Bolt.
+Neo4j models entities as **nodes**, links as **relationships**, and attributes as **properties**. It has no model for storing an arbitrary nested Java object as a single property. The Java Driver converts supported Java types into Cypher/Bolt values.
 
-Các kiểu hay dùng gồm `String`, `boolean`, số nguyên 64 bit, số thực double, `LocalDate`, `LocalDateTime`, các kiểu ngày giờ có offset/timezone, `Duration`, point và array thuộc các kiểu property được hỗ trợ. **Map** có thể truyền như tham số Cypher nhưng **không được gắn nguyên một map làm property** của node/relationship. Một danh sách map hoặc danh sách object lồng nhau cũng không phải một property array hợp lệ chỉ vì Java có `List<Map<...>>`.
+Commonly used types include `String`, `boolean`, 64-bit integers, double floats, `LocalDate`, `LocalDateTime`, offset/timezone date-time types, `Duration`, points, and arrays of supported property types. A **Map** can be passed as a Cypher parameter, but **you cannot assign an entire map as a property** on a node or relationship. Likewise, a list of maps or nested objects is not a valid property array simply because Java has `List<Map<...>>`.
 
-### 6.1. Ví dụ đơn hàng: node, relationship, scalar properties
+### 6.1. Order Example: Nodes, Relationships, Scalar Properties
 
 ~~~cypher
 MERGE (c:Customer {id: $customerId})
@@ -368,7 +368,7 @@ import java.util.Map;
 
 long totalMinor = order.total()
     .movePointRight(2)
-    .longValueExact(); // Chỉ đúng khi currency/scale quy định 2 chữ số lẻ.
+    .longValueExact(); // Valid only when the currency/scale specifies 2 decimal places.
 
 Map<String, Object> params = Map.of(
     "customerId", order.customerId().toString(),
@@ -394,21 +394,21 @@ try (var neo4jSession = driver.session()) {
 }
 ~~~
 
-Đây là ví dụ driver Java dùng managed transaction; `driver` đã được cấu hình và quản lý vòng đời bên ngoài đoạn mã. Thao tác `MERGE` bảo đảm tìm/tạo theo pattern trong ngữ cảnh transaction nhưng **không thay thế uniqueness constraint** khi nhiều request cạnh tranh. Nếu `Customer.id` và `Order.id` phải duy nhất, cần khai báo constraint tương ứng trong Neo4j.
+This Java driver example uses a managed transaction; `driver` is configured and lifecycle-managed outside this snippet. `MERGE` guarantees match-or-create behavior for the pattern within the transaction context, but **it does not replace a uniqueness constraint** under concurrent requests. If `Customer.id` and `Order.id` must be unique, declare the corresponding constraints in Neo4j.
 
-### 6.2. Tiền, UUID, thời gian và cấu trúc phức tạp
+### 6.2. Money, UUIDs, Time, and Complex Structures
 
-Neo4j `INTEGER` là số nguyên có dấu 64 bit; `FLOAT` là số dấu phẩy động. Không có property decimal với ngữ nghĩa Java `BigDecimal` tùy ý như CQL `decimal`. Ví dụ lưu `totalMinor` dưới dạng `long` an toàn **chỉ nếu** scale và miền giá trị đã được quy định. Nếu đồng tiền có số chữ số thập phân khác, phải lấy scale theo chính sách loại tiền và `longValueExact()` để phát hiện làm tròn/overflow. Một lựa chọn khác là chuỗi decimal canonical, khi đó truy vấn số phải có phương án riêng.
+Neo4j `INTEGER` is a 64-bit signed integer; `FLOAT` is a floating-point number. There is no decimal property with arbitrary Java `BigDecimal` semantics like CQL `decimal`. Storing `totalMinor` as a `long` is safe **only if** the scale and range are well defined. If a currency has a different number of decimal places, obtain the scale from the currency policy and use `longValueExact()` to detect rounding or overflow. Another option is a canonical decimal string, in which case numeric queries require separate handling.
 
-UUID thường được lưu dưới dạng chuỗi canonical và có thể được bảo vệ bằng uniqueness constraint. `OffsetDateTime` giúp biểu diễn thời điểm có offset, khác với `LocalDateTime` không có timezone; đọc ngược phải chọn kiểu Java có đúng ngữ nghĩa.
+UUIDs are commonly stored as canonical strings and can be protected by uniqueness constraints. `OffsetDateTime` represents an instant with an offset, unlike `LocalDateTime` which has no time zone; when reading back, choose a Java type with matching semantics.
 
-Với `items`, thường tạo các node/relationship như `(Order)-[:HAS_ITEM]->(OrderItem)` hoặc một cấu trúc graph theo nhu cầu traversal. Với `attributes`, có thể đặt **từng scalar property** khi khóa đã được validation, hoặc biểu diễn thành node liên quan. Không truyền nguyên `Map<String, String>` làm một property `o.attributes`; map là container tham số, không phải property scalar hợp lệ.
+For `items`, you typically create nodes and relationships such as `(Order)-[:HAS_ITEM]->(OrderItem)` or another graph structure matching traversal needs. For `attributes`, you can set **individual scalar properties** after validating keys, or represent them as related nodes. Do not pass an entire `Map<String, String>` as a single property `o.attributes`; a map is a parameter container, not a valid scalar property.
 
-## 7. Các trường hợp dễ gây mất dữ liệu và sai ngữ nghĩa
+## 7. Common Cases That Cause Data Loss and Semantic Bugs
 
-### 7.1. Số thực, tiền và số nguyên lớn
+### 7.1. Floating-Point Numbers, Money, and Large Integers
 
-Trong Java:
+In Java:
 
 ~~~java
 new java.math.BigDecimal("0.1")
@@ -416,28 +416,28 @@ new java.math.BigDecimal("0.1")
     .compareTo(new java.math.BigDecimal("0.3")) == 0; // true
 
 double x = 0.1 + 0.2;
-System.out.println(x); // Thường là 0.30000000000000004.
+System.out.println(x); // Usually 0.30000000000000004.
 ~~~
 
-Do đó hãy xác định một **money value object** gồm amount và currency. Trước khi ghi, validate scale, dấu, mức tối đa và nguyên tắc làm tròn:
+Therefore, define a **money value object** containing both amount and currency. Before writing, validate scale, sign, maximum bounds, and rounding policy:
 
-- MongoDB: `Decimal128` nếu giữ được miền giá trị; nếu không cần cách biểu diễn khác.
-- Redis: chuỗi decimal có quy ước hoặc số nguyên minor units; không đưa tiền trực tiếp vào sorted-set score để làm nguồn thật.
-- Cassandra: `decimal`/`BigDecimal` hoặc số nguyên có scale.
-- Neo4j: số nguyên minor units trong miền Long hoặc chuỗi có quy ước.
+- MongoDB: `Decimal128` if it fits within the supported range; otherwise use another representation.
+- Redis: a defined decimal string or integer in minor units; do not put monetary amounts directly into a sorted-set score as the source of truth.
+- Cassandra: `decimal`/`BigDecimal` or a scaled integer.
+- Neo4j: integer minor units within the Long range, or a defined string representation.
 
-Không được dùng `BigDecimal.doubleValue()` như bước chuyển đổi tiện lợi nếu bài toán yêu cầu độ chính xác tuyệt đối. Cũng không nên dùng `new BigDecimal(0.1)` khi muốn biểu diễn chính xác chuỗi “0.1”; hãy dùng `new BigDecimal("0.1")` hoặc cách tạo có chủ đích.
+Do not call `BigDecimal.doubleValue()` as a convenient shortcut when exact precision is required. Also avoid `new BigDecimal(0.1)` when you intend the exact string `"0.1"`; use `new BigDecimal("0.1")` or another intentional constructor/factory.
 
-### 7.2. Thời gian: thời điểm tuyệt đối khác ngày/giờ địa phương
+### 7.2. Time: Absolute Instants vs. Local Dates and Times
 
-| Java | Ý nghĩa | Cách lưu phù hợp |
+| Java | Meaning | Appropriate Storage |
 | --- | --- | --- |
-| `Instant` | Một thời điểm trên dòng thời gian UTC | MongoDB Date, Cassandra timestamp (lưu ý mili giây), Redis ISO/epoch, Neo4j datetime có offset |
-| `LocalDate` | Ngày lịch, không có múi giờ | Cassandra date, Neo4j date, MongoDB/Redis ISO date theo schema |
-| `LocalDateTime` | Ngày giờ không gắn offset/timezone | Chỉ lưu khi nghiệp vụ thật sự cần giờ địa phương; nếu là sự kiện tuyệt đối cần chuyển với zone xác định |
-| `ZonedDateTime` | Ngày giờ cùng zone như `Asia/Ho_Chi_Minh` | Lưu instant/offset và **zone ID** nếu nghiệp vụ cần tái tạo quy tắc múi giờ |
+| `Instant` | A point on the UTC timeline | MongoDB Date, Cassandra timestamp (note milliseconds), Redis ISO/epoch, Neo4j datetime with offset |
+| `LocalDate` | Calendar date without time zone | Cassandra date, Neo4j date, MongoDB/Redis ISO date per schema |
+| `LocalDateTime` | Date and time without offset/timezone | Store only when the domain genuinely requires local clock time; if it is an absolute event, convert using an explicit zone |
+| `ZonedDateTime` | Date and time with a zone such as `Asia/Ho_Chi_Minh` | Store instant/offset and **zone ID** if the domain needs to reconstruct time zone rules |
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.*;
@@ -448,45 +448,45 @@ Instant eventAt = local.atZone(businessZone).toInstant();
 // eventAt = 2026-11-29T09:30:00Z
 ~~~
 
-Chuyển `LocalDateTime` sang UTC mà không biết zone nguồn là sai nghĩa. Khi Java có nano giây nhưng kho lưu chỉ đến mili giây, hãy **quy định cách làm tròn hoặc cắt phần dư** và kiểm thử. Nếu cần sắp xếp đúng trong cùng một mili giây, dùng thêm sequence/event ID; không đặt kỳ vọng vào trường timestamp đã mất độ phân giải.
+Converting `LocalDateTime` to UTC without knowing the source zone is semantically wrong. When Java has nanoseconds but the store only keeps milliseconds, **specify a rounding or truncation rule** and test it. If strict ordering within the same millisecond is needed, add a sequence or event ID rather than relying on a truncated timestamp.
 
-### 7.3. `null`, field vắng mặt và giá trị rỗng
+### 7.3. `null`, Absent Fields, and Empty Values
 
-| Hệ | Những trạng thái cần phân biệt |
+| System | States to Distinguish |
 | --- | --- |
-| MongoDB | Field **không tồn tại**, field có BSON `null`, field có chuỗi rỗng hoặc array rỗng; điều kiện `$exists` khác với việc chỉ so sánh giá trị |
-| Redis | Key không tồn tại, Hash field không tồn tại, key tồn tại với chuỗi rỗng; TTL có thể làm key biến mất |
-| Cassandra | Cột không có giá trị khi đọc, write `null` có thể tạo tombstone, `UNSET` giữ nguyên trong thao tác cập nhật phù hợp |
-| Neo4j | Gán property thành `null` sẽ **xóa property**; không có “property tồn tại với null” theo cách BSON document |
+| MongoDB | **Missing** field, field with BSON `null`, field with empty string or empty array; `$exists` behaves differently from simple equality checks |
+| Redis | Non-existent key, non-existent Hash field, existing key with empty string; TTL can also cause a key to disappear |
+| Cassandra | Column with no value on read, writing `null` can create a tombstone, `UNSET` leaves the column untouched in appropriate updates |
+| Neo4j | Setting a property to `null` **deletes the property**; there is no "existing property with null value" as in a BSON document |
 
-Đặt một default ở mapper (ví dụ field `status` thiếu ⇒ `NEW`) chỉ an toàn nếu đó là **hợp đồng versioning được quy định**. Nếu dữ liệu thiếu thực ra báo lỗi, default có thể che dữ liệu hỏng. Trong API PATCH nên phân biệt “không gửi field” với “gửi field để xóa”; có thể cần kiểu như `PatchField<T>` thay cho một DTO toàn `null`.
+Applying a default in a mapper (e.g., missing `status` => `NEW`) is safe only when it is part of a **documented versioning contract**. If missing data actually indicates an error, defaults can mask corrupted records. In PATCH APIs, distinguish "field omitted" from "field sent to clear"; you may need a wrapper type such as `PatchField<T>` instead of a DTO where everything collapses to `null`.
 
-### 7.4. Enum, UUID và dữ liệu từ phiên bản cũ
+### 7.4. Enums, UUIDs, and Legacy Version Data
 
-Lưu enum theo `name()` thường dễ đọc và mở rộng hơn lưu `ordinal()`, nhưng **đổi tên enum** vẫn phá dữ liệu cũ. Nếu cần rename, dùng mã lưu trữ ổn định (chẳng hạn `"PAYMENT_PENDING"`) và mapper chuyển sang enum Java, có xử lý unknown value. Không vội map một trạng thái chưa biết thành trạng thái hợp lệ như `PAID`.
+Storing enums via `name()` is more readable and extensible than storing `ordinal()`, but **renaming an enum** still breaks legacy data. If renaming is needed, use a stable storage code (such as `"PAYMENT_PENDING"`) and have the mapper translate to the Java enum while handling unknown values. Never silently map an unrecognized status to a valid one like `PAID`.
 
-UUID phải dùng một quy ước thống nhất: BSON Binary subtype 4 hay chuỗi canonical trong MongoDB; `uuid` của Cassandra; string/bytes ở Redis; string trong Neo4j. API Java nên giữ `UUID` ở miền nghiệp vụ khi thích hợp và chỉ đổi biểu diễn tại persistence adapter. Trộn chữ hoa, ký tự gạch nối hoặc binary legacy có thể dẫn đến không tìm thấy bản ghi dù ID “nhìn có vẻ giống nhau”.
+UUIDs must follow a uniform convention: BSON Binary subtype 4 or canonical string in MongoDB; `uuid` in Cassandra; string/bytes in Redis; string in Neo4j. Java APIs should keep `UUID` in the domain model where appropriate and convert representations only at the persistence adapter. Mixing uppercase, hyphenation, or legacy binary representations can cause record lookups to fail even when IDs "look the same."
 
-### 7.5. Collection, map và thứ tự phần tử
+### 7.5. Collections, Maps, and Element Ordering
 
-`List` có ý nghĩa thứ tự; `Set` chủ yếu diễn đạt membership; `Map` biểu diễn ánh xạ từ key đến value. Khi chuyển đổi:
+`List` implies ordering; `Set` mainly expresses membership; `Map` represents a key-to-value mapping. When converting:
 
-- MongoDB Array giữ thứ tự phần tử; embedded documents hỗ trợ cấu trúc lồng nhau nhưng kích thước document có giới hạn.
-- Redis List có thứ tự; Set không đảm bảo thứ tự; Sorted Set theo score; Hash không nên dùng như danh sách có thứ tự.
-- Cassandra `list` và `set`/`map` có ngữ nghĩa cập nhật, thứ tự và chi phí khác nhau; không nên mặc định mọi collection là một danh sách theo thứ tự do ứng dụng gửi.
-- Neo4j array property chỉ hỗ trợ kiểu phần tử cho phép; danh sách object lồng nhau cần mô hình node/relationship hoặc mã hóa khác với đánh đổi truy vấn.
+- MongoDB Arrays preserve element order; embedded documents support nesting but have a document size limit.
+- Redis Lists are ordered; Sets do not guarantee order; Sorted Sets order by score; Hashes should not be used as ordered lists.
+- Cassandra `list` and `set`/`map` have different update semantics, ordering, and costs; do not assume every collection behaves like an application-ordered list.
+- Neo4j array properties only support allowed element types; lists of nested objects require a node/relationship model or another encoding with query trade-offs.
 
-Đừng chuyển một Java `Set` sang JSON Array rồi mặc định output có thứ tự ổn định nếu không đặt quy tắc sắp xếp. Với JSON dùng làm hash/idempotency, cần canonical serialization, xử lý thứ tự key và kiểu số rõ ràng.
+Do not serialize a Java `Set` to a JSON Array and assume stable ordering unless you define a sorting rule. For JSON used in hashing or idempotency, use canonical serialization with deterministic key ordering and explicit numeric types.
 
-### 7.6. Kiểu nhị phân và vấn đề charset
+### 7.6. Binary Types and Charset Issues
 
-Redis có thể lưu bytes bất kỳ, MongoDB BSON Binary có subtype, Cassandra `blob` gắn với `ByteBuffer` và Neo4j có property byte array. Khi trao đổi chuỗi Unicode, dùng encoding rõ ràng như UTF-8 và kiểm thử với tiếng Việt có dấu, ký tự emoji, ký tự tổ hợp và dấu cách. Không diễn giải byte payload thành String theo charset mặc định của hệ điều hành.
+Redis can store arbitrary bytes, MongoDB BSON Binary has subtypes, Cassandra `blob` pairs with `ByteBuffer`, and Neo4j supports byte array properties. When exchanging Unicode strings, use an explicit encoding such as UTF-8 and test with accented Vietnamese text, emojis, combining characters, and whitespace. Never decode byte payloads into `String` using the operating system's default charset.
 
-Với `ByteBuffer`, `position` và `limit` quyết định vùng bytes được đọc, và dữ liệu có thể chia sẻ bộ nhớ. Khi cần tách snapshot bất biến, hãy sao chép hoặc xử lý defensively; không tự giả định `buffer.array()` luôn khả dụng hoặc chứa đúng vùng bytes cần lưu.
+With `ByteBuffer`, `position` and `limit` define the active byte region, and buffers may share backing memory. When an immutable snapshot is needed, copy or handle defensively; never assume `buffer.array()` is always accessible or contains only the exact bytes to store.
 
-## 8. Tổ chức mapper trong kiến trúc Java
+## 8. Organizing Mappers in a Java Architecture
 
-Nên tách **mô hình nghiệp vụ** khỏi **representation adapter**. Mỗi adapter chịu trách nhiệm hai chiều `toStore` và `fromStore`, xác thực thông tin trước khi ghi và xử lý dữ liệu không hợp lệ khi đọc. Ví dụ:
+Separate the **business model** from **representation adapters**. Each adapter is responsible for bidirectional `toStore` and `fromStore` conversion, validating data before writes and handling invalid data on reads. For example:
 
 ~~~java
 interface OrderPersistenceMapper<Stored> {
@@ -494,52 +494,52 @@ interface OrderPersistenceMapper<Stored> {
     OrderSnapshot fromStore(Stored stored);
 }
 
-// Adapter MongoDB: OrderSnapshot <-> org.bson.Document.
-// Adapter Redis:   OrderSnapshot <-> Map<String, String> hoặc JSON bytes.
-// Adapter Cassandra: các cột trong Row / BoundStatement.
-// Adapter Neo4j:   node + relationship + các property phù hợp.
+// MongoDB Adapter:   OrderSnapshot <-> org.bson.Document.
+// Redis Adapter:     OrderSnapshot <-> Map<String, String> or JSON bytes.
+// Cassandra Adapter: columns in Row / BoundStatement.
+// Neo4j Adapter:     nodes + relationships + appropriate properties.
 ~~~
 
-Interface trên chỉ minh họa **ranh giới thiết kế**. Không bắt buộc ép cả bốn hệ implement cùng một mapper trả về toàn bộ `OrderSnapshot`: Redis có thể chỉ chứa projection ngắn, Cassandra có nhiều bảng theo access pattern, Neo4j nhấn mạnh relationship. Các DTO lưu trữ nên phản ánh thông tin thực sự có trong mỗi kho. Nếu projection thiếu `items`, không được tự khôi phục một danh sách rỗng rồi tuyên bố đó là dữ liệu gốc.
+The interface above only illustrates a **design boundary**. You do not have to force all four stores to implement the exact same mapper returning a full `OrderSnapshot`: Redis may hold a compact projection, Cassandra may have multiple query-driven tables, and Neo4j emphasizes relationships. Storage DTOs should reflect what actually exists in each store. If a projection omits `items`, do not fabricate an empty list and claim it is the original data.
 
-### 8.1. Quy tắc codec và schema version
+### 8.1. Codec Rules and Schema Versioning
 
-Khi dùng JSON, BSON codec, CQL codec hoặc Bolt value conversion, cần **ghi lại chính xác** các quy tắc:
+When using JSON, BSON codecs, CQL codecs, or Bolt value conversions, **document the exact rules**:
 
-1. Field name, ID, enum và định dạng ngày giờ được chuẩn hóa như thế nào.
-2. Monetary amount được lưu theo Decimal128/decimal, chuỗi hay minor units; scale và currency ở đâu.
-3. Khi field thiếu, `null` hoặc kiểu mới, reader xử lý ra sao.
-4. Những field nào có thể thêm/xóa khi triển khai hỗn hợp version.
-5. Dữ liệu lỗi được ghi log, bỏ qua, cách ly hay chặn toàn bộ thao tác.
+1. How field names, IDs, enums, and date/time formats are normalized.
+2. Whether monetary amounts are stored as Decimal128/decimal, strings, or minor units; where scale and currency live.
+3. How readers handle missing fields, `null`, or new types.
+4. Which fields can be added or removed during mixed-version deployments.
+5. Whether corrupted data is logged, skipped, quarantined, or fails the entire operation.
 
-Ví dụ phiên bản v1 lưu `total` dạng JSON number và phiên bản v2 lưu chuỗi decimal để tránh mất precision. Reader mới có thể chấp nhận cả hai dạng **trong giai đoạn chuyển đổi**, nhưng phải phân biệt số thập phân chính xác với số đã đi qua `double`; không thể khôi phục các chữ số đã mất trong v1. Sau khi migration và loại bỏ producer v1, có thể thu hẹp hợp đồng về một kiểu duy nhất.
+For example, v1 stored `total` as a JSON number and v2 stores a decimal string to avoid precision loss. A new reader can accept both formats **during the transition period**, while distinguishing exact decimals from values that passed through `double`; digits already lost in v1 cannot be recovered. Once migration completes and v1 producers are retired, the contract can be narrowed to a single type.
 
-Không cần thêm `schemaVersion` cho mọi cột CQL hay property nếu schema quản lý đủ; nhưng với blob/JSON tự serialize, field version là một công cụ hữu ích để reader biết cấu trúc payload.
+There is no need to add `schemaVersion` to every CQL column or property when the schema already governs it; however, for self-serialized blobs or JSON payloads, a version field helps readers identify payload structure.
 
-### 8.2. Chọn một nguồn sự thật và quản lý projection
+### 8.2. Choosing a Source of Truth and Managing Projections
 
-Ví dụ `OrderSnapshot` được lưu chính trong MongoDB, đồng thời Redis giữ cache, Cassandra có lịch sử sự kiện và Neo4j giữ quan hệ khách hàng–đơn hàng. Các kho này **không có một transaction ACID tự động xuyên cả bốn hệ**. Đồng bộ projection cần cơ chế phát sự kiện/outbox hoặc quy trình thích hợp, idempotency key, phiên bản bản ghi và khả năng khôi phục khi lỗi.
+Suppose `OrderSnapshot` is primarily stored in MongoDB, while Redis holds a cache, Cassandra stores event history, and Neo4j holds customer-order relationships. These stores **do not share an automatic ACID transaction across all four systems**. Synchronizing projections requires an event publishing / outbox mechanism or appropriate workflow, idempotency keys, record versions, and failure recovery.
 
-Kiểu dữ liệu cũng ảnh hưởng tính nhất quán: nếu MongoDB giữ Decimal128 còn Neo4j lưu total đã làm tròn thành Long, hai giá trị có thể lệch dù đồng bộ thành công. Hãy xác định conversion và validation tại từng adapter, ghi rõ những trường projection chỉ dùng cho hiển thị hoặc ranking và những trường không được dùng tính tiền.
+Data types also affect consistency: if MongoDB keeps Decimal128 while Neo4j stores a total rounded to `Long`, the two values can diverge even when synchronization succeeds. Define conversion and validation at each adapter, and clearly mark which projection fields are for display or ranking only and which must never be used for financial calculations.
 
-## 9. Kiểm thử round-trip và tương thích dữ liệu
+## 9. Round-Trip and Data Compatibility Testing
 
-Một mapping chỉ được xem là đúng khi **ghi và đọc lại dữ liệu thực** qua driver/serializer trong môi trường đã cấu hình, chứ không chỉ kiểm tra `toStore` trả về object mong muốn.
+A mapping is only proven correct when **actual data is written and read back** through the configured driver and serializer, not merely by asserting that `toStore` returns an expected object.
 
-| Ca kiểm thử | Dữ liệu biên | Điều cần chứng minh |
+| Test Case | Boundary Data | What Must Be Proven |
 | --- | --- | --- |
-| **Số nguyên** | `0`, `-1`, giá trị biên 32/64 bit | Không overflow, không mất dấu hoặc âm thầm chuyển qua double |
-| **BigDecimal** | `0.01`, số lớn, scale khác nhau | Giữ giá trị chính xác; fail rõ ràng khi vượt miền Decimal128/Long |
-| **Thời gian** | Trước epoch, nano giây, UTC và nhiều timezone | Biết rõ mức chính xác sau round-trip, không tráo ngày địa phương với instant |
-| **UUID** | UUID chuẩn, UUID legacy lưu trong BSON | Đọc/ghi, tìm theo ID và migration dùng đúng biểu diễn |
-| **Null/vắng mặt** | Field thiếu, `null`, chuỗi rỗng | Giữ đúng ý nghĩa PATCH/default và không tạo tombstone ngoài ý muốn |
-| **Unicode** | Tiếng Việt, emoji, ký tự tổ hợp | UTF-8/codec không làm biến dạng nội dung |
-| **Collection** | Rỗng, trùng, nhiều phần tử, lồng nhau | Giữ cardinality/thứ tự đúng với mô hình đích |
-| **Enum mới** | Giá trị status chưa có trong version cũ | Reader phản ứng theo hợp đồng, không suy diễn trạng thái thanh toán |
-| **Phiên bản schema** | Producer v1 và reader v2, hoặc ngược lại | Triển khai hỗn hợp version đọc đúng hoặc từ chối có kiểm soát |
-| **Tải/giới hạn** | Document lớn, hash nhiều field, collection lớn | Phát hiện giới hạn và chi phí truy vấn trước production |
+| **Integers** | `0`, `-1`, 32/64-bit boundaries | No overflow, sign loss, or silent conversion through double |
+| **BigDecimal** | `0.01`, large numbers, varying scales | Exact value preserved; explicit failure when exceeding Decimal128/Long bounds |
+| **Time** | Pre-epoch, nanoseconds, UTC and multiple time zones | Precision after round-trip is known; local dates are not confused with instants |
+| **UUID** | Standard UUIDs, legacy UUIDs stored in BSON | Reads/writes, ID lookups, and migrations use the right representation |
+| **Null/absence** | Missing field, `null`, empty string | PATCH/default semantics preserved without unintended tombstones |
+| **Unicode** | Vietnamese diacritics, emojis, combining characters | UTF-8/codecs do not corrupt content |
+| **Collections** | Empty, duplicates, many elements, nested | Cardinality and ordering match the target model |
+| **New enums** | Status value unknown to an older version | Reader reacts per contract without inferring a paid status |
+| **Schema versions** | v1 producer with v2 reader, and vice versa | Mixed-version deployment reads properly or rejects cleanly |
+| **Load/limits** | Large documents, hashes with many fields, large collections | Limits and query costs are uncovered before production |
 
-Ví dụ kiểm tra tiền bằng Java:
+Example monetary check in Java:
 
 ~~~java
 import java.math.BigDecimal;
@@ -551,27 +551,27 @@ static void assertMoneyEqual(BigDecimal expected, BigDecimal actual) {
 }
 ~~~
 
-`compareTo` kiểm tra **giá trị số**; `equals` của `BigDecimal` còn xét **scale** (ví dụ `2.0` và `2.00` không `equals`). Nếu nghiệp vụ yêu cầu giữ nguyên scale, phải kiểm tra thêm `expected.scale() == actual.scale()`. Với timestamp lưu độ phân giải mili giây, so sánh cần dựa vào **quy tắc làm tròn đã công bố**, tránh giả định dữ liệu nano giây được giữ nguyên.
+`compareTo` checks **numeric value**; `BigDecimal.equals` also checks **scale** (for example, `2.0` and `2.00` are not `equals`). If the business contract requires preserving scale, also verify `expected.scale() == actual.scale()`. For timestamps stored at millisecond resolution, comparisons should follow the **documented rounding/truncation rule** rather than assuming nanosecond preservation.
 
-Với Redis, thử cùng **codec** và data structure của production; với MongoDB, thử đúng `CodecRegistry`, collection và UUID representation; với Cassandra, thử cả `UNSET`/null và đúng kiểu CQL; với Neo4j, thử giá trị node, array và relationship thay vì chỉ đọc lại một tham số Cypher. Đặt dữ liệu mẫu trong test riêng, có cleanup và không nhầm dữ liệu cache với dữ liệu có thẩm quyền.
+For Redis, test with the exact **codec** and data structure used in production; for MongoDB, test with the exact `CodecRegistry`, collection, and UUID representation; for Cassandra, test both `UNSET`/null and the exact CQL types; for Neo4j, test node values, arrays, and relationships rather than merely reading back a Cypher parameter. Isolate sample data in dedicated test fixtures, clean up afterward, and never confuse cached data with authoritative data.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercise
 
-Thiết kế API Java `GET /orders/{orderId}` trả thông tin đơn hàng gồm UUID, tổng tiền `BigDecimal("123456.78")`, ngày tạo `Instant`, trạng thái, danh sách hàng và tùy chọn `couponCode`. Hệ thống dùng MongoDB làm nguồn chính; Redis cache kết quả; Cassandra phục vụ truy vấn theo customer/thời gian; Neo4j biểu diễn quan hệ giữa khách hàng, đơn và sản phẩm.
+Design a Java API `GET /orders/{orderId}` that returns order details including a UUID, total amount `BigDecimal("123456.78")`, creation `Instant`, status, line items, and an optional `couponCode`. The system uses MongoDB as the primary source of truth; Redis caches results; Cassandra serves queries by customer/time; Neo4j models relationships between customers, orders, and products.
 
-Hãy thực hiện theo trình tự:
+Work through these steps in order:
 
-1. **Lập bảng mapping** cho từng field giữa `OrderSnapshot` và bốn representation, ghi rõ mọi trường không tồn tại ở một projection.
-2. **Chọn cách lưu tổng tiền** ở từng kho, chứng minh không mất precision, nhất là khi Neo4j dùng minor units và Redis lưu chuỗi.
-3. **Đặt quy tắc ngày giờ và UUID** chung, xét precision milliseconds và subtype BSON khi nâng cấp driver.
-4. **Mô tả `couponCode` thiếu/null/rỗng** ở MongoDB, Redis Hash, CQL và Neo4j property; xác định API PATCH phải xử lý ra sao.
-5. **Viết integration test round-trip** với ít nhất một đối tượng không có coupon, một đối tượng chứa emoji trong tên mặt hàng, một tổng tiền lớn và một timestamp có nano giây.
-6. **Thử nâng schema**, thêm `discountAmount` với default nghiệp vụ rõ ràng; chứng minh reader cũ và reader mới không làm mất dữ liệu trong giai đoạn chuyển đổi.
+1. **Create a mapping table** for each field between `OrderSnapshot` and the four representations, noting every field omitted from a projection.
+2. **Choose how to store the total amount** in each store, proving no precision is lost—especially where Neo4j uses minor units and Redis stores strings.
+3. **Define common date/time and UUID rules**, accounting for millisecond precision and BSON subtypes during driver upgrades.
+4. **Describe missing/`null`/empty `couponCode`** across MongoDB, Redis Hash, CQL, and Neo4j properties; specify how a PATCH API should handle each case.
+5. **Write round-trip integration tests** covering at least an order without a coupon, an item name with emojis, a large monetary total, and a timestamp with nanoseconds.
+6. **Test a schema upgrade**, adding `discountAmount` with a clear business default; demonstrate that old and new readers do not lose data during the transition period.
 
-Một lời giải tốt sẽ **nói rõ nơi mất thông tin là có chủ đích** (ví dụ cache chỉ giữ projection, timestamp được làm tròn mili giây) và nơi mất thông tin là **lỗi** (ví dụ tiền bị chuyển sang double, enum lạ bị map thành `PAID`, coupon thiếu bị hiểu thành đã xóa).
+A strong solution will **state explicitly where data loss is intentional** (e.g., the cache holds only a projection, timestamps are truncated to milliseconds) and where data loss is a **bug** (e.g., money converted to double, unknown enums mapped to `PAID`, a missing coupon treated as deleted).
 
-## 11. Nguyên tắc cần ghi nhớ
+## 11. Key Principles to Remember
 
-Ánh xạ kiểu Java sang NoSQL là **thiết kế hợp đồng dữ liệu**, không chỉ là chọn một annotation hay gọi `toJson()`. Với MongoDB phải hiểu BSON, Decimal128, Date và UUID; với Redis phải chọn data structure cùng codec/serializer; với Cassandra phải tôn trọng kiểu CQL, collection, null/UNSET và codec; với Neo4j phải phân biệt property scalar/array với graph relationship.
+Mapping Java types to NoSQL is **data contract design**, not just picking an annotation or calling `toJson()`. With MongoDB, understand BSON, Decimal128, Date, and UUID; with Redis, choose the data structure and codec/serializer; with Cassandra, respect CQL types, collections, null/`UNSET`, and codecs; with Neo4j, distinguish scalar/array properties from graph relationships.
 
-Khi cần lưu giá trị tiền, thời gian, ID hoặc dữ liệu tùy chọn, hãy ghi rõ **miền giá trị, độ chính xác, ngữ nghĩa vắng mặt và quy tắc đọc ngược**. Sau đó kiểm tra round-trip trên chính driver và cấu hình triển khai. Cách làm này giúp ứng dụng Java vừa truy cập hiệu quả bốn hệ NoSQL, vừa duy trì ý nghĩa dữ liệu qua nâng cấp, phân tán tải, đồng bộ projection và xử lý lỗi.
+Whenever storing monetary values, timestamps, IDs, or optional data, document the **value range, precision, absence semantics, and read-back rules**. Then verify round-trips using the actual driver and deployment configuration. Doing so enables Java applications to access all four NoSQL systems effectively while preserving data meaning across upgrades, load distribution, projection sync, and error handling.

@@ -1,16 +1,16 @@
-# Sử dụng JdbcRowSet cho mô hình vẫn giữ kết nối
+# Using `JdbcRowSet` for a Connected Model
 
-Trong JDBC, một `ResultSet` thông thường gắn với `Statement` và `Connection` đã tạo ra nó. Khi cần một thành phần có giao diện giống JavaBean, hỗ trợ đặt câu SQL, bind tham số, duyệt kết quả và nhận sự kiện thay đổi vị trí con trỏ, Java cung cấp `javax.sql.rowset.JdbcRowSet`. Tuy nằm trong nhóm **RowSet**, `JdbcRowSet` là một **connected RowSet**: sau khi thực thi truy vấn, nó duy trì kết nối tới nguồn dữ liệu để thao tác với kết quả, khác với `CachedRowSet` thường giữ bản sao dữ liệu **ngoại tuyến**.
+In JDBC, a standard `ResultSet` is tied to the `Statement` and `Connection` that created it. When you need a component with a JavaBean-like interface that supports setting an SQL query, binding parameters, navigating results, and receiving cursor-position change events, Java provides `javax.sql.rowset.JdbcRowSet`. Although it belongs to the **RowSet** family, `JdbcRowSet` is a **connected RowSet**: after executing a query, it maintains a connection to the data source to interact with the results, unlike `CachedRowSet`, which typically holds an **offline** copy of the data.
 
-Bài này thuộc chương **RowSet ngoại tuyến** của module **JDBC**, nhưng cần nhấn mạnh ranh giới ngay từ đầu: **`JdbcRowSet` không phải cơ chế mang dữ liệu đi xử lý khi đã ngắt kết nối**. Nó có thể là lựa chọn tiện lợi cho ứng dụng Java dùng `DataSource`, `PreparedStatement`, `ResultSet`, CRUD và các API chuẩn khi cần tương tác trực tiếp với DB trong vòng đời ngắn. Với dữ liệu cần xử lý sau khi đóng kết nối, hãy xem `CachedRowSet` hoặc chuyển kết quả thành DTO/record.
+This lesson belongs to the **Offline Row Sets** chapter of the **JDBC** module, so the boundary must be emphasized right from the start: **`JdbcRowSet` is not a mechanism for carrying data away to process after disconnecting**. It can be a convenient choice for Java applications using `DataSource`, `PreparedStatement`, `ResultSet`, CRUD, and standard APIs when direct, short-lived interaction with the DB is needed. For data that must be processed after closing the connection, look at `CachedRowSet` or convert results into DTOs/records.
 
-Mục tiêu: hiểu kiến trúc và vòng đời `JdbcRowSet`, tạo đối tượng bằng `RowSetProvider`, truyền câu SQL có tham số, đọc và di chuyển con trỏ, xử lý cập nhật tùy khả năng driver, lắng nghe sự kiện, quản lý transaction/tài nguyên và chọn phương án phù hợp khi cần mô hình thực sự ngoại tuyến.
+Objectives: understand `JdbcRowSet` architecture and lifecycle, create instances with `RowSetProvider`, pass parameterized SQL, read and move the cursor, handle updates depending on driver capability, listen to events, manage transactions/resources, and choose an appropriate alternative when a truly offline model is needed.
 
-## 1. JdbcRowSet là gì?
+## 1. What Is `JdbcRowSet`?
 
-`JdbcRowSet` là giao diện trong package `javax.sql.rowset`, mở rộng `javax.sql.RowSet`. Vì `RowSet` mở rộng `ResultSet`, ứng dụng có thể dùng các thao tác quen thuộc như `next()`, `getString()`, `getLong()`, `updateString()` hay `close()`, đồng thời có các thuộc tính cấu hình và cơ chế `RowSetListener`.
+`JdbcRowSet` is an interface in package `javax.sql.rowset` extending `javax.sql.RowSet`. Because `RowSet` extends `ResultSet`, applications can use familiar operations such as `next()`, `getString()`, `getLong()`, `updateString()`, or `close()`, while also having configuration properties and the `RowSetListener` mechanism.
 
-Một `JdbcRowSet` điển hình vận hành theo trình tự:
+A typical `JdbcRowSet` operates in the following sequence:
 
 ```text
 Java application
@@ -20,69 +20,69 @@ Java application
   JdbcRowSet --execute()--> JDBC driver ---> Database
       |                         ^
       |  next(), getXxx()       |
-      |  updateRow() nếu hỗ trợ |
+      |  updateRow() if supported|
       +-------------------------+
       |
-      +-- close() --> giải phóng cursor, statement và connection
+      +-- close() --> releases cursor, statement, and connection
 ```
 
-Điểm phân biệt:
+Distinguishing characteristics:
 
-- **Connected:** `JdbcRowSet` sử dụng kết nối DB đang tồn tại khi thao tác với dữ liệu. Không trông đợi có thể tiếp tục gọi `next()` hoặc `updateRow()` sau khi `close()`.
-- **RowSet có thuộc tính:** có thể thiết lập URL hoặc tên `DataSource`, câu lệnh SQL, kiểu và concurrency trước khi thực thi.
-- **Có thể phát sự kiện:** bên quan sát đăng ký `RowSetListener` để biết khi tập kết quả được thay đổi, hàng thay đổi hoặc cursor di chuyển qua các thao tác RowSet.
-- **Không tự động là giao dịch phân tán, ORM hoặc cache:** các hành vi cập nhật, transaction và khả năng đọc lâu dài vẫn phụ thuộc driver và DB.
+- **Connected:** `JdbcRowSet` uses an active DB connection while working with data. Do not expect to continue calling `next()` or `updateRow()` after `close()`.
+- **Property-based RowSet:** you can set the URL or `DataSource` name, SQL command, type, and concurrency before execution.
+- **Can emit events:** observers register a `RowSetListener` to be notified when the result set changes, a row changes, or the cursor moves through RowSet operations.
+- **Not automatically a distributed transaction, ORM, or cache:** update behavior, transactions, and long-lived readability still depend on the driver and DB.
 
-`JdbcRowSet` thích hợp cho phạm vi có chủ sở hữu tài nguyên rõ ràng, chẳng hạn một thao tác trong một desktop client hoặc một bước xử lý dữ liệu ngắn. Nó **không** nên được chia sẻ như singleton giữa nhiều request hoặc giữa các luồng.
+`JdbcRowSet` fits scopes with clear resource ownership, such as an operation in a desktop client or a short data-processing step. It must **not** be shared as a singleton across multiple requests or threads.
 
-## 2. Connected và disconnected RowSet khác nhau ở đâu?
+## 2. How Do Connected and Disconnected RowSets Differ?
 
-| Thuộc tính | `JdbcRowSet` | `CachedRowSet` |
+| Property | `JdbcRowSet` | `CachedRowSet` |
 | --- | --- | --- |
-| Loại mô hình | **Connected** | **Disconnected** sau khi dữ liệu được nạp |
-| Dữ liệu | Đọc/làm việc với cursor gắn với DB | Giữ bản sao kết quả trong bộ nhớ |
-| Kết nối trong lúc duyệt | Cần duy trì connection/cursor đang hoạt động | Thông thường không cần mở connection khi duyệt dữ liệu đã nạp |
-| Đóng connection rồi tiếp tục duyệt | Không theo hợp đồng connected | Có thể, trong giới hạn dữ liệu đã cache |
-| Cập nhật trực tiếp | Có thể dùng `updateRow()` nếu cursor thực tế updatable | Thường sửa bản sao rồi dùng `acceptChanges()` để đồng bộ khi có thể |
-| Kiểm soát xung đột | Do DB/driver và transaction hiện tại | Cần đồng bộ và phát hiện xung đột khi ghi ngược về DB |
-| Chi phí | Giữ tài nguyên kết nối trong vòng đời sử dụng | Sử dụng bộ nhớ chứa dữ liệu và chi phí đồng bộ |
-| Phù hợp | Làm việc ngắn hạn với DB đang kết nối | Truyền/hiển thị một tập dữ liệu nhỏ sau khi đã ngắt kết nối |
+| Model type | **Connected** | **Disconnected** after data is loaded |
+| Data | Reads/operates on a DB-attached cursor | Holds a copy of the results in memory |
+| Connection while traversing | Needs an active connection/cursor | Usually does not need an open connection to traverse loaded data |
+| Close connection then keep reading | Not part of connected contract | Possible within the limits of cached data |
+| Direct updates | Can use `updateRow()` if the cursor is actually updatable | Typically edits the copy then uses `acceptChanges()` to sync when possible |
+| Conflict control | Handled by DB/driver and current transaction | Requires synchronization and conflict detection when writing back to DB |
+| Cost | Holds connection resources during its active lifecycle | Uses memory for data storage plus sync overhead |
+| Best suited for | Short-lived work with a connected DB | Passing/displaying a small dataset after disconnecting |
 
-Mô hình trực quan:
+Visual model:
 
 ```mermaid
 flowchart LR
     A[Application] --> J[JdbcRowSet]
-    J <-->|Giữ connection / cursor| DB[(Database)]
-    DB -->|Nạp dữ liệu| C[CachedRowSet]
-    C -->|Duyệt bản sao offline| A
-    C -.->|acceptChanges khi kết nối lại| DB
+    J <-->|Holds connection / cursor| DB[(Database)]
+    DB -->|Loads data| C[CachedRowSet]
+    C -->|Traverses copy offline| A
+    C -.->|acceptChanges when reconnected| DB
 ```
 
-`CachedRowSet` cũng không tự bảo đảm mọi bản sao được cập nhật không xung đột. Nếu cần đồng bộ, phải xét việc hàng nguồn đã thay đổi/xóa và cơ chế xử lý `SyncProviderException` của implementation. Ngược lại, `JdbcRowSet` không có một pha `acceptChanges()` đồng bộ bản sao giống `CachedRowSet`: nó tiếp xúc với DB thông qua kết nối hiện có.
+`CachedRowSet` does not automatically guarantee conflict-free updates for every copy either. If synchronization is needed, you must account for source rows having been modified/deleted and the implementation's handling of `SyncProviderException`. Conversely, `JdbcRowSet` has no `acceptChanges()` phase to sync a copy like `CachedRowSet`: it interacts with the DB through its existing connection.
 
-## 3. Các API cốt lõi
+## 3. Core APIs
 
-| Nhóm | API | Vai trò |
+| Group | API | Role |
 | --- | --- | --- |
-| Khởi tạo | `RowSetProvider.newFactory()`, `RowSetFactory.createJdbcRowSet()` | Tạo implementation phù hợp mà không cần gọi trực tiếp lớp của vendor |
-| Kết nối | `setUrl(url)`, `setUsername(user)`, `setPassword(password)` | Cấu hình cách kết nối qua JDBC URL |
-| Kết nối qua JNDI | `setDataSourceName(jndiName)` | Tìm `DataSource` được đặt tên trong môi trường có JNDI và implementation hỗ trợ |
-| Truy vấn | `setCommand(sql)`, `setString(index, value)`, `setLong(index, value)`, `execute()` | Đặt SQL, bind giá trị, chạy lệnh |
-| Duyệt kết quả | `next()`, `previous()`, `absolute(n)`, `getXxx(...)` | Đọc giá trị theo vị trí cursor và tính năng type thực tế |
-| Cập nhật (nếu hỗ trợ) | `updateString(...)`, `updateRow()` | Sửa giá trị hàng hiện tại và yêu cầu ghi về DB |
-| Cấu hình cursor | `setType(type)`, `setConcurrency(concurrency)` | Đề xuất loại result set và khả năng cập nhật |
-| Sự kiện | `addRowSetListener(listener)`, `removeRowSetListener(listener)` | Đăng ký/hủy theo dõi sự kiện RowSet |
-| Giao dịch | `setAutoCommit(...)`, `commit()`, `rollback()` | Điều khiển transaction của kết nối bên trong theo hỗ trợ implementation |
-| Dọn dẹp | `close()` | Đóng các tài nguyên đang được RowSet quản lý |
+| Creation | `RowSetProvider.newFactory()`, `RowSetFactory.createJdbcRowSet()` | Creates an appropriate implementation without referencing vendor classes directly |
+| Connection | `setUrl(url)`, `setUsername(user)`, `setPassword(password)` | Configures connection via JDBC URL |
+| Connection via JNDI | `setDataSourceName(jndiName)` | Looks up a named `DataSource` in an environment with JNDI and provider support |
+| Querying | `setCommand(sql)`, `setString(index, value)`, `setLong(index, value)`, `execute()` | Sets SQL, binds values, runs command |
+| Traversal | `next()`, `previous()`, `absolute(n)`, `getXxx(...)` | Reads values according to cursor position and actual type capabilities |
+| Updating (if supported) | `updateString(...)`, `updateRow()` | Modifies current row values and requests writing back to DB |
+| Cursor config | `setType(type)`, `setConcurrency(concurrency)` | Requests result set type and updatability |
+| Events | `addRowSetListener(listener)`, `removeRowSetListener(listener)` | Subscribes/unsubscribes to RowSet events |
+| Transactions | `setAutoCommit(...)`, `commit()`, `rollback()` | Controls transaction of underlying connection as supported by implementation |
+| Cleanup | `close()` | Closes resources managed by the RowSet |
 
-**Lưu ý phiên bản:** `javax.sql.rowset` là package chuẩn, được cung cấp bởi module `java.sql.rowset` trên Java 9+. Tên package bắt đầu bằng `javax` **không có nghĩa** cần phụ thuộc vào framework Java EE. Với project sử dụng Java module system, có thể cần khai báo `requires java.sql.rowset;` cùng `requires java.sql;`. Driver JDBC của cơ sở dữ liệu vẫn phải được khai báo riêng và được môi trường runtime tìm thấy.
+**Version note:** `javax.sql.rowset` is a standard package supplied by the `java.sql.rowset` module on Java 9+. The `javax` package prefix **does not mean** you need a Java EE framework dependency. For projects using the Java module system, you may need to declare `requires java.sql.rowset;` alongside `requires java.sql;`. The database JDBC driver must still be declared separately and available at runtime.
 
-Các phương thức này là API; **khả năng thực tế** của cursor (scrollable, updatable), quản lý transaction và JNDI còn tùy driver/RowSet provider. Trong ứng dụng production phải kiểm tra và thử trên môi trường tương ứng.
+These methods are the API; **actual capabilities** for cursors (scrollable, updatable), transaction management, and JNDI depend on the driver and RowSet provider. In production applications, verify and test in the target environment.
 
-## 4. Tạo JdbcRowSet bằng RowSetFactory
+## 4. Creating `JdbcRowSet` with `RowSetFactory`
 
-Tránh trực tiếp new một lớp `JdbcRowSetImpl` thuộc nội bộ JDK/vendor. Cách tiêu chuẩn là dùng `RowSetProvider`:
+Avoid directly instantiating an internal JDK/vendor class like `JdbcRowSetImpl`. The standard approach is to use `RowSetProvider`:
 
 ```java
 import javax.sql.rowset.JdbcRowSet;
@@ -102,24 +102,24 @@ public final class RowSetCreator {
         rowSet.setUrl(jdbcUrl);
         rowSet.setUsername(user);
         rowSet.setPassword(password);
-        return rowSet; // Caller PHẢI close().
+        return rowSet; // Caller MUST close().
     }
 }
 ```
 
-`setUrl()` chỉ nhận chuỗi kết nối; nó không tự cài JDBC driver. Ví dụ PostgreSQL:
+`setUrl()` only accepts the connection string; it does not install the JDBC driver automatically. PostgreSQL example:
 
 ```text
 jdbc:postgresql://localhost:5432/shop
 ```
 
-Cần có PostgreSQL JDBC driver ở classpath/module path theo cơ chế dự án. Thông tin xác thực phải lấy từ nguồn cấu hình bí mật phù hợp, **không nhúng literal mật khẩu vào source code hoặc log**.
+The PostgreSQL JDBC driver must be on the classpath/module path according to the project setup. Credentials must come from an appropriate secret configuration source—**never embed password literals in source code or logs**.
 
-Ở đoạn trên, helper trả `JdbcRowSet` mở để caller tiếp tục cấu hình và sử dụng. Vì đối tượng đang giữ thông tin kết nối và sau `execute()` sẽ giữ tài nguyên JDBC, luôn quy định rõ **ai sở hữu và đóng** nó. Trong phần lớn API service, cách dễ kiểm soát nhất là tạo, dùng và đóng `JdbcRowSet` **trong cùng một phương thức** thay vì trả nó xuyên nhiều lớp.
+In the snippet above, the helper returns an open `JdbcRowSet` for the caller to finish configuring and use. Because the object holds connection details and after `execute()` will hold JDBC resources, always define clearly **who owns and closes** it. In most service APIs, the easiest pattern to control is creating, using, and closing `JdbcRowSet` **within the same method** rather than passing it across multiple layers.
 
-## 5. Ví dụ đọc dữ liệu với lệnh SQL tham số hóa
+## 5. Example: Reading Data with a Parameterized SQL Command
 
-Giả sử có bảng:
+Suppose we have this table:
 
 ```sql
 CREATE TABLE customers (
@@ -130,7 +130,7 @@ CREATE TABLE customers (
 );
 ```
 
-Ứng dụng muốn lấy khách hàng có trạng thái cụ thể, đọc tuần tự và đưa dữ liệu ra record. Dùng `setCommand()` để cấu hình SQL, dùng `setString(1, status)` để truyền tham số cho dấu `?`.
+The application wants to fetch customers with a specific status, read them sequentially, and map the data into records. Use `setCommand()` to set the SQL and `setString(1, status)` to bind the parameter for the `?` placeholder.
 
 ```java
 import java.sql.ResultSet;
@@ -180,27 +180,27 @@ public final class CustomerRowSetReader {
 }
 ```
 
-**Điểm cần chú ý:**
+**Key points to note:**
 
-1. `RowSetProvider.newFactory().createJdbcRowSet()` tạo đối tượng RowSet theo cơ chế cung cấp chuẩn; chương trình không phụ thuộc trực tiếp vào lớp implementation cụ thể.
-2. `setCommand(sql)` tạo điều kiện để implementation chuẩn bị truy vấn. `setString(1, status)` bind giá trị tham số thay vì nối chuỗi SQL, tránh lỗi ký tự đặc biệt và SQL injection.
-3. `execute()` thực hiện lệnh, sau đó `next()/getXxx()` đọc từ kết quả. Không gọi `next()` hoặc `getString()` khi RowSet chưa có kết quả hợp lệ.
-4. `try-with-resources` đóng RowSet ngay cả khi truy vấn/đọc lỗi, giải phóng cursor, statement và connection thuộc sở hữu RowSet.
-5. Sau khi `close()`, danh sách `Customer` là các record Java bình thường và có thể dùng độc lập; chính **`JdbcRowSet` không được dùng tiếp**.
+1. `RowSetProvider.newFactory().createJdbcRowSet()` creates the RowSet using the standard provider mechanism; the program does not depend directly on a specific implementation class.
+2. `setCommand(sql)` enables the implementation to prepare the query. `setString(1, status)` binds the parameter value instead of concatenating SQL strings, preventing special-character bugs and SQL injection.
+3. `execute()` runs the command, then `next()/getXxx()` reads from the result. Do not call `next()` or `getString()` before the RowSet has a valid result.
+4. `try-with-resources` closes the RowSet even when querying/reading fails, releasing the cursor, statement, and connection owned by the RowSet.
+5. After `close()`, the `Customer` list consists of plain Java records and can be used independently; **`JdbcRowSet` itself must not be used further**.
 
-Đoạn code dùng Java 17+ (record và text block). Khi dùng Java cũ hơn, thay record bằng class và text block bằng chuỗi. Với rất nhiều bản ghi, trả cả `List` có thể gây áp lực bộ nhớ; khi đó cần streaming trong phạm vi connection còn mở hoặc phân trang có checkpoint.
+This snippet uses Java 17+ (records and text blocks). On older Java versions, replace the record with a class and the text block with a string. For very large record counts, returning an entire `List` can cause memory pressure; in those cases, stream within an open connection scope or paginate with a checkpoint.
 
-`email` là cột có thể `NULL` nên `getString("email")` có thể trả `null`. Việc một hàng không tồn tại khác với việc hàng có `email IS NULL`; phần mềm tiêu thụ record phải giữ đúng hợp đồng dữ liệu.
+Because `email` is a nullable column, `getString("email")` can return `null`. A missing row is different from a row where `email IS NULL`; code consuming the record must preserve the data contract.
 
-## 6. Dùng DataSource và kết nối qua JNDI
+## 6. Using `DataSource` and Connecting via JNDI
 
-Trong ứng dụng có container/JNDI, có thể cấu hình tên `DataSource` bằng `setDataSourceName(...)` **nếu RowSet provider hỗ trợ cơ chế đó**:
+In container/JNDI applications, you can configure a `DataSource` name via `setDataSourceName(...)` **if the RowSet provider supports that mechanism**:
 
 ```java
 try (JdbcRowSet rowSet =
              RowSetProvider.newFactory().createJdbcRowSet()) {
 
-    // JNDI name đã được cấu hình trong môi trường chạy.
+    // JNDI name configured in the runtime environment.
     rowSet.setDataSourceName("java:comp/env/jdbc/ShopDB");
     rowSet.setCommand("SELECT id, full_name FROM customers WHERE id = ?");
     rowSet.setLong(1, 101L);
@@ -212,11 +212,11 @@ try (JdbcRowSet rowSet =
 }
 ```
 
-Đoạn code này giả định import `JdbcRowSet` và `RowSetProvider` như ví dụ trên, cùng môi trường JNDI có tên chính xác. Tên `java:comp/env/jdbc/ShopDB` chỉ là ví dụ, **không tự tồn tại** trong JVM Java SE độc lập. Với một RowSet, thông thường chọn **hoặc** `setUrl()` **hoặc** `setDataSourceName()` làm cơ chế xác định nguồn, không pha trộn tùy ý.
+This snippet assumes `JdbcRowSet` and `RowSetProvider` imports as in the previous example, plus a JNDI environment containing the exact name. `java:comp/env/jdbc/ShopDB` is only an example and **does not exist automatically** in a standalone Java SE JVM. For a single RowSet, typically choose **either** `setUrl()` **or** `setDataSourceName()` as the connection-source mechanism rather than mixing them arbitrarily.
 
-**Khác biệt quan trọng:** chuẩn `JdbcRowSet` không có một phương thức phổ thông `setDataSource(DataSource instance)` nhận trực tiếp object `DataSource` mà ứng dụng đã có. `setDataSourceName()` là tên để RowSet tìm qua JNDI, không phải tên biến Java.
+**Important distinction:** standard `JdbcRowSet` has no universal `setDataSource(DataSource instance)` method that directly accepts a `DataSource` object already held by the application. `setDataSourceName()` is a name for the RowSet to look up via JNDI, not a Java variable name.
 
-Nếu service đã sử dụng dependency-injected `DataSource` trực tiếp và không có JNDI, cách đơn giản nhất thường là dùng JDBC thông thường:
+If a service already uses a dependency-injected `DataSource` directly and has no JNDI, the simplest option is usually standard JDBC:
 
 ```java
 try (Connection con = dataSource.getConnection();
@@ -231,30 +231,30 @@ try (Connection con = dataSource.getConnection();
 }
 ```
 
-Ở đây thêm các import `java.sql.Connection`, `PreparedStatement`, `ResultSet` và `javax.sql.DataSource` tương ứng. Không cố ép `Connection` của một transaction do service sở hữu vào `JdbcRowSet` qua API vendor-specific nếu mục tiêu chỉ là chạy một câu SQL trên connection đó. Lựa chọn API nào cũng cần duy trì một chủ sở hữu rõ ràng cho connection và transaction.
+Here add the corresponding imports for `java.sql.Connection`, `PreparedStatement`, `ResultSet`, and `javax.sql.DataSource`. Do not force a `Connection` from a service-owned transaction into `JdbcRowSet` through vendor-specific APIs when the goal is simply to run an SQL statement on that connection. Regardless of the API chosen, maintain clear single ownership for the connection and transaction.
 
-## 7. Di chuyển cursor: không mặc định mọi JdbcRowSet đều scrollable
+## 7. Moving the Cursor: Do Not Assume Every `JdbcRowSet` Is Scrollable
 
-Vì kế thừa `ResultSet`, `JdbcRowSet` có các phương thức như `next()`, `previous()`, `first()`, `last()` và `absolute(int row)`. Nhưng **hỗ trợ phương thức và khả năng hoạt động thực tế không hoàn toàn giống nhau**.
+Because it inherits from `ResultSet`, `JdbcRowSet` has methods such as `next()`, `previous()`, `first()`, `last()`, and `absolute(int row)`. However, **method availability and actual runtime support are not identical**.
 
-| Cursor type | Hành vi được kỳ vọng | Giới hạn |
+| Cursor Type | Expected Behavior | Limitations |
 | --- | --- | --- |
-| `TYPE_FORWARD_ONLY` | Dùng `next()` theo thứ tự truy vấn | Không trông đợi `previous()/absolute()/beforeFirst()` |
-| `TYPE_SCROLL_INSENSITIVE` | Có thể di chuyển qua lại các hàng | Không hứa nhìn thấy mọi thay đổi mới của transaction khác |
-| `TYPE_SCROLL_SENSITIVE` | Có thể cuộn và có cơ chế nhạy hơn với thay đổi dữ liệu | Mức hỗ trợ/nhận biết thay đổi phụ thuộc driver/DB |
+| `TYPE_FORWARD_ONLY` | Uses `next()` in query order | Do not expect `previous()/absolute()/beforeFirst()` to work |
+| `TYPE_SCROLL_INSENSITIVE` | Can move back and forth across rows | Does not promise visibility of concurrent changes from other transactions |
+| `TYPE_SCROLL_SENSITIVE` | Scrollable and more sensitive to data changes | Level of support/change visibility depends on driver/DB |
 
-Nếu tính năng thực sự cần `absolute()/previous()`, phải kiểm tra trước:
+If a feature truly requires `absolute()/previous()`, check beforehand:
 
 ```java
 if (!con.getMetaData().supportsResultSetType(
         ResultSet.TYPE_SCROLL_INSENSITIVE)) {
-    // Chọn fallback như phân trang bằng SQL.
+    // Choose a fallback such as SQL pagination.
 }
 ```
 
-Đoạn này minh họa cách hỏi metadata trên `Connection` hiện có. Với `JdbcRowSet` được tạo bằng URL, ứng dụng thường không quản lý `Connection` nội bộ qua cùng API; cần kiểm tra capability khi khởi động ứng dụng với một `DataSource` hoặc connection riêng dùng để xác nhận driver.
+This snippet illustrates checking metadata on an existing `Connection`. With a `JdbcRowSet` configured via URL, the application usually does not manage the internal `Connection` through the same API; check driver capabilities at application startup using a `DataSource` or dedicated verification connection.
 
-Để di chuyển trên `JdbcRowSet`, yêu cầu kiểu trước `execute()` rồi xác minh:
+To navigate a `JdbcRowSet`, request the type before `execute()` and then verify:
 
 ```java
 rowSet.setType(ResultSet.TYPE_SCROLL_INSENSITIVE);
@@ -264,39 +264,39 @@ rowSet.execute();
 
 if (rowSet.getType() != ResultSet.TYPE_FORWARD_ONLY) {
     if (rowSet.last()) {
-        System.out.println("Hàng cuối: " + rowSet.getLong("id"));
+        System.out.println("Last row: " + rowSet.getLong("id"));
     }
     rowSet.beforeFirst();
 }
 while (rowSet.next()) {
-    // Duyệt toàn bộ các hàng.
+    // Iterate through all rows.
 }
 ```
 
-Các lệnh trên là **một mảnh minh họa** để đặt vào phương thức sở hữu RowSet đã cấu hình kết nối và đóng sau khi sử dụng. Việc code có thể gọi `getType()` không bảo đảm driver chấp nhận mọi kiểu: nó có thể ném `SQLException` hoặc hạ cấp yêu cầu. Khi tính năng cuộn là bắt buộc, nên kiểm tra `rowSet.getType()` đúng loại cần và xây dựng fallback rõ ràng; không chỉ kiểm tra rằng nó khác `TYPE_FORWARD_ONLY`.
+These statements are **an illustrative fragment** to place inside a method owning an already-configured RowSet that is closed after use. Being able to call `getType()` does not guarantee the driver accepts every type: it may throw `SQLException` or downgrade the request. When scrolling is required, verify `rowSet.getType()` matches the exact type needed and build an explicit fallback; do not merely check that it differs from `TYPE_FORWARD_ONLY`.
 
-`absolute(10)` nghĩa là **hàng thứ 10 của tập kết quả**, không phải record có `id=10`. Khi cần phân trang cho giao diện web, nên ưu tiên truy vấn SQL có `ORDER BY` ổn định với `LIMIT/OFFSET` hoặc keyset pagination, thay vì yêu cầu RowSet scrollable rồi giữ một cursor rất lâu.
+`absolute(10)` means **the 10th row of the result set**, not the record with `id=10`. When pagination is needed for a web UI, prefer SQL queries with a stable `ORDER BY` and `LIMIT/OFFSET` or keyset pagination rather than requesting a scrollable RowSet and holding a cursor open for a long time.
 
-## 8. Thay đổi dữ liệu qua JdbcRowSet
+## 8. Modifying Data via `JdbcRowSet`
 
-Một `JdbcRowSet` có thể yêu cầu `ResultSet.CONCUR_UPDATABLE` và, với truy vấn phù hợp, sử dụng:
+A `JdbcRowSet` can request `ResultSet.CONCUR_UPDATABLE` and, with a suitable query, use:
 
-- `updateString()/updateInt()/updateNull()` để đặt giá trị mới trong hàng hiện tại.
-- `updateRow()` để yêu cầu lưu thay đổi của hàng hiện tại về DB.
-- `deleteRow()` để xóa hàng hiện tại, nếu driver/DB cho phép.
-- `moveToInsertRow()`, `updateXxx()` và `insertRow()` để chèn hàng, nếu được hỗ trợ.
+- `updateString()/updateInt()/updateNull()` to set new values on the current row.
+- `updateRow()` to request saving the current row's changes back to the DB.
+- `deleteRow()` to delete the current row, if allowed by the driver/DB.
+- `moveToInsertRow()`, `updateXxx()`, and `insertRow()` to insert a row, if supported.
 
-**Không mặc định rằng cứ là JdbcRowSet thì có thể cập nhật.** Điều kiện thường gồm: driver hỗ trợ `CONCUR_UPDATABLE` với result set type được chọn, câu `SELECT` cho phép nhận diện hàng nguồn, bảng có khóa phù hợp, tài khoản có quyền ghi và transaction còn hợp lệ. `JOIN`, `DISTINCT`, tổng hợp hoặc projection thiếu khóa có thể làm kết quả read-only.
+**Do not assume every `JdbcRowSet` is updatable.** Typical requirements include: the driver supports `CONCUR_UPDATABLE` with the chosen result set type, the `SELECT` allows identifying the source row, the table has an appropriate key, the account has write permissions, and the transaction remains valid. `JOIN`, `DISTINCT`, aggregates, or projections missing a key can make the result read-only.
 
-### Ví dụ cập nhật tên hiển thị
+### Example: Updating Display Name
 
-Cho bảng `customers` có thêm cột `display_name` nullable:
+Assume the `customers` table has an added nullable `display_name` column:
 
 ```sql
 ALTER TABLE customers ADD COLUMN display_name VARCHAR(120);
 ```
 
-Một tác vụ cập nhật qua cursor:
+An update task through a cursor:
 
 ```java
 import java.sql.ResultSet;
@@ -326,7 +326,7 @@ public final class CustomerRowSetUpdater {
 
             if (rowSet.getConcurrency() != ResultSet.CONCUR_UPDATABLE) {
                 throw new SQLFeatureNotSupportedException(
-                        "Truy vấn không hỗ trợ ResultSet updatable");
+                        "Query does not support updatable ResultSet");
             }
             if (!rowSet.next()) {
                 return false;
@@ -344,11 +344,11 @@ public final class CustomerRowSetUpdater {
 }
 ```
 
-Ví dụ dùng các API chuẩn nhưng **phụ thuộc DB/driver/provider**: ngay cả khi `getConcurrency()` trả `CONCUR_UPDATABLE`, một câu truy vấn cụ thể có thể không thể update hoặc ném `SQLException` tại `updateRow()`. Nếu driver không hỗ trợ kết hợp scrollable + updatable, nên thử một kiểu cursor khác được metadata chấp nhận hoặc chuyển sang `PreparedStatement UPDATE`.
+The example uses standard APIs, but behavior is **DB/driver/provider-dependent**: even when `getConcurrency()` returns `CONCUR_UPDATABLE`, a specific query may not be updatable or may throw `SQLException` on `updateRow()`. If the driver does not support the scrollable + updatable combination, try another cursor type accepted by metadata or switch to `PreparedStatement UPDATE`.
 
-Trong mô hình tự động commit mặc định, việc cập nhật một hàng có thể hoàn tất ngay theo cơ chế giao dịch của driver; **không** dùng ví dụ như một giao dịch nhiều bước bảo đảm atomicity. Với yêu cầu “sửa khách hàng + ghi audit log cùng commit”, sử dụng transaction rõ ràng và tốt nhất dùng `Connection`/`PreparedStatement` trực tiếp dưới sự quản lý của một service.
+Under default auto-commit mode, updating a single row may complete immediately according to the driver's transaction semantics; do **not** treat this example as a multi-step atomic transaction. For requirements like "update customer + insert audit log in the same commit", use an explicit transaction and preferably use `Connection`/`PreparedStatement` directly under a service's control.
 
-### Phương án CRUD di động hơn
+### A More Portable CRUD Alternative
 
 ```java
 String sql = "UPDATE customers SET display_name = ? WHERE id = ?";
@@ -364,19 +364,19 @@ try (Connection con = dataSource.getConnection();
 }
 ```
 
-Mã trên là ví dụ nằm trong phương thức có `DataSource dataSource` và các import `Connection`, `PreparedStatement`. Nó dễ kiểm soát điều kiện `WHERE`, khóa phiên bản để ngăn lost update và tham số SQL hơn cập nhật qua cursor. Việc `JdbcRowSet` có khả năng update không làm `PreparedStatement` trở nên lỗi thời.
+The code above is an example inside a method that has `DataSource dataSource` and imports for `Connection` and `PreparedStatement`. It offers much better control over `WHERE` conditions, version locking to prevent lost updates, and SQL parameters than cursor updates. The fact that `JdbcRowSet` supports updates does not make `PreparedStatement` obsolete.
 
-## 9. RowSetListener: quan sát thao tác trên RowSet
+## 9. `RowSetListener`: Observing Operations on RowSet
 
-`RowSet` có thể thông báo những sự kiện do RowSet tạo ra. Giao diện `javax.sql.RowSetListener` định nghĩa ba callback:
+`RowSet` can fire notifications for events generated by the RowSet itself. The `javax.sql.RowSetListener` interface defines three callbacks:
 
-| Callback | Khi nào có thể phát sinh | Ứng dụng |
+| Callback | When It Can Fire | Application |
 | --- | --- | --- |
-| `cursorMoved(RowSetEvent event)` | Cursor được di chuyển bằng thao tác RowSet | Cập nhật trạng thái chọn hàng trong UI |
-| `rowChanged(RowSetEvent event)` | Một hàng trong RowSet được thêm, sửa hoặc xóa bằng thao tác RowSet | Làm mới chi tiết hàng/kiểm soát giao diện |
-| `rowSetChanged(RowSetEvent event)` | Nội dung tập kết quả RowSet được thay đổi ở mức tập | Cập nhật trạng thái/tải lại hiển thị |
+| `cursorMoved(RowSetEvent event)` | Cursor is moved via a RowSet operation | Updating row-selection state in UI |
+| `rowChanged(RowSetEvent event)` | A row in the RowSet is inserted, updated, or deleted via RowSet operations | Refreshing row details / UI controls |
+| `rowSetChanged(RowSetEvent event)` | The contents of the RowSet result set change as a whole | Updating status / reloading display |
 
-Ví dụ:
+Example:
 
 ```java
 import javax.sql.RowSetEvent;
@@ -386,45 +386,45 @@ import javax.sql.rowset.JdbcRowSet;
 RowSetListener listener = new RowSetListener() {
     @Override
     public void cursorMoved(RowSetEvent event) {
-        System.out.println("Cursor đã di chuyển");
+        System.out.println("Cursor moved");
     }
 
     @Override
     public void rowChanged(RowSetEvent event) {
-        System.out.println("Hàng đã thay đổi qua RowSet");
+        System.out.println("Row changed via RowSet");
     }
 
     @Override
     public void rowSetChanged(RowSetEvent event) {
-        System.out.println("Tập kết quả RowSet đã thay đổi");
+        System.out.println("RowSet result set changed");
     }
 };
 
 rowSet.addRowSetListener(listener);
-// rowSet.execute(); rowSet.next(); rowSet.updateRow() ... khi hợp lệ.
+// rowSet.execute(); rowSet.next(); rowSet.updateRow() ... when valid.
 rowSet.removeRowSetListener(listener);
 ```
 
-Đoạn trên là **mảnh code minh họa** cần đặt trong phương thức đang sở hữu một `JdbcRowSet rowSet`. Trong ứng dụng thực tế, đăng ký listener trước thao tác cần theo dõi, hủy đăng ký khi không cần nữa và đóng RowSet.
+This snippet is an **illustrative fragment** meant to be placed in a method owning a `JdbcRowSet rowSet`. In real applications, register the listener before the operations to observe, unregister when no longer needed, and close the RowSet.
 
-**Không hiểu nhầm về sự kiện:** đây là các sự kiện gắn với **thao tác RowSet của ứng dụng**, không phải thay đổi-data-capture (CDC) hoặc notification từ DB mỗi khi một người dùng khác sửa hàng. Listener không thay thế audit log hoặc đồng bộ thời gian thực giữa các tiến trình. Callback nên nhẹ, không thực hiện HTTP/I/O dài hoặc tự ý thay đổi cursor từ trong callback gây tái nhập phức tạp.
+**Do not misunderstand these events:** they are tied to **RowSet operations in your application**, not change-data-capture (CDC) or DB notifications whenever another user edits a row. Listeners do not replace audit logs or real-time synchronization across processes. Callbacks should stay lightweight and avoid long HTTP/I/O calls or mutating the cursor inside the callback, which can cause complex re-entrancy issues.
 
-## 10. Transaction với JdbcRowSet: quản lý thận trọng
+## 10. Transactions with `JdbcRowSet`: Manage Carefully
 
-`JdbcRowSet` công bố các phương thức giao dịch như `setAutoCommit(boolean)`, `getAutoCommit()`, `commit()` và `rollback()`. Chúng phục vụ transaction của **connection mà JdbcRowSet đang dùng**. Tuy nhiên vòng đời/khởi tạo connection của RowSet provider không giống hoàn toàn với việc ứng dụng trực tiếp gọi `DataSource.getConnection()`.
+`JdbcRowSet` exposes transaction methods such as `setAutoCommit(boolean)`, `getAutoCommit()`, `commit()`, and `rollback()`. They apply to the transaction of **the connection that `JdbcRowSet` is using**. However, connection creation/lifecycle in a RowSet provider is not identical to an application calling `DataSource.getConnection()` directly.
 
-Khi dùng, cần:
+When using them, you must:
 
-1. Xác định thời điểm RowSet thực sự đã thiết lập connection (thường sau `execute()`) và liệu implementation cho phép thay `autoCommit` vào thời điểm cần hay không.
-2. Nếu yêu cầu nhiều thao tác cùng transaction, bảo đảm mọi thao tác cần commit chung **thật sự dùng cùng connection và cùng transaction**; hai `JdbcRowSet` được cấu hình cùng URL **không tự chia sẻ transaction**.
-3. Nếu một thao tác SQL thất bại, thử rollback; giữ nguyên `SQLException` chính và gắn lỗi rollback/close bằng `addSuppressed()` khi cần.
-4. Không gọi `setAutoCommit(true)` mù quáng sau khi rollback thất bại: hành vi chuyển về auto-commit có thể xác nhận dữ liệu chưa hoàn tất ở một số JDBC connection.
-5. Nếu `commit()` bị timeout hoặc mất kết nối, trạng thái commit có thể **không xác định**; xác minh bằng khóa nghiệp vụ/idempotency trước khi retry.
+1. Determine when the RowSet actually establishes its connection (typically after `execute()`) and whether the implementation allows toggling `autoCommit` at the needed moment.
+2. If multiple operations require the same transaction, ensure all operations to commit together **actually share the same connection and transaction**; two `JdbcRowSet` instances configured with the same URL **do not automatically share a transaction**.
+3. If an SQL operation fails, attempt rollback; preserve the primary `SQLException` and attach rollback/close failures via `addSuppressed()` as needed.
+4. Do not blindly call `setAutoCommit(true)` after a failed rollback: switching back to auto-commit can commit incomplete data on some JDBC connections.
+5. If `commit()` times out or loses connection, the commit status may be **unknown**; verify using business keys/idempotency before retrying.
 
-Một **khung minh họa ý tưởng** (không phải công thức có thể chạy với mọi RowSet provider):
+A **conceptual template** (not a recipe guaranteed to run on every RowSet provider):
 
 ```java
-// RowSet đã được cấu hình/execute và connection bên trong còn hoạt động.
+// RowSet is configured/executed and its internal connection is active.
 boolean previous = rowSet.getAutoCommit();
 Throwable primary = null;
 boolean started = false;
@@ -433,8 +433,8 @@ boolean ended = false;
 try {
     rowSet.setAutoCommit(false);
     started = true;
-    // Thực hiện những sửa đổi mà provider hỗ trợ trong transaction.
-    rowSet.updateString("display_name", "Tên mới");
+    // Perform modifications supported by the provider within the transaction.
+    rowSet.updateString("display_name", "New name");
     rowSet.updateRow();
     rowSet.commit();
     ended = true;
@@ -468,19 +468,19 @@ try {
 }
 ```
 
-Để chạy khung này, caller phải bảo đảm RowSet đang ở **hàng hiện tại hợp lệ**, có `CONCUR_UPDATABLE`, và các loại exception do implementation phát sinh được xử lý đúng. Một số provider có thể chỉ cho phép các phương thức transaction khi connection đã được mở và còn đủ điều kiện. Vì vậy, khi nghiệp vụ phụ thuộc chặt vào transaction nhiều lệnh, **ưu tiên `Connection` + `PreparedStatement` trực tiếp**: cách này hiển thị rõ nơi transaction bắt đầu và kết thúc, dễ kết hợp nhiều câu SQL trên một connection và dễ quản lý connection pool.
+To run this template, the caller must ensure the RowSet is positioned on a **valid current row**, has `CONCUR_UPDATABLE`, and provider-specific exceptions are properly handled. Some providers only allow transaction methods once the connection is open and eligible. Therefore, when business logic depends tightly on multi-statement transactions, **prefer `Connection` + `PreparedStatement` directly**: it makes transaction boundaries explicit, simplifies combining multiple SQL statements on one connection, and integrates cleanly with connection pools.
 
-Khung trên giữ lỗi chính kể cả khi rollback hay khôi phục trạng thái phát sinh lỗi, nhưng không thể bảo đảm phục hồi khi JVM gặp sự cố nghiêm trọng hoặc connection đã hỏng. Dự án production nên có helper transaction đã được kiểm thử, và mọi `JdbcRowSet` vẫn phải được đóng ở phạm vi bên ngoài bằng `try-with-resources`.
+The template above preserves the primary error even if rollback or state restoration fails, though it cannot guarantee recovery if the JVM crashes or the connection breaks. Production projects should have tested transaction helpers, and every `JdbcRowSet` must still be closed in an outer `try-with-resources`.
 
-## 11. Vòng đời tài nguyên và quản lý lỗi
+## 11. Resource Lifecycle and Error Management
 
-Một `JdbcRowSet` kết nối liên tục tiêu thụ tài nguyên:
+A connected `JdbcRowSet` continuously holds resources:
 
-- Kết nối tới DB hoặc một logical connection do pool cấp.
-- Statement/cursor và có thể cả dữ liệu được driver buffer.
-- Tài nguyên session, lock hoặc transaction khi ứng dụng đang giữ cursor/trạng thái ghi.
+- A DB connection or a logical connection leased from a pool.
+- A statement/cursor and potentially driver-buffered data.
+- Session, lock, or transaction resources while the application holds the cursor/write state.
 
-Do đó:
+Therefore:
 
 ```java
 try (JdbcRowSet rowSet =
@@ -490,137 +490,137 @@ try (JdbcRowSet rowSet =
     rowSet.execute();
 
     while (rowSet.next()) {
-        // Đọc trong phạm vi tài nguyên còn mở.
+        // Read while resources remain open.
     }
-} // close() chạy kể cả khi có SQLException hoặc RuntimeException.
+} // close() runs even if SQLException or RuntimeException occurs.
 ```
 
-Ví dụ này cần bổ sung credentials nếu DB yêu cầu. `try-with-resources` tự gắn lỗi `close()` dưới dạng **suppressed** khi đã có ngoại lệ trước đó, giúp bảo toàn lỗi chính. Không giữ `JdbcRowSet` trong field singleton hoặc trả RowSet đã bị đóng ra ngoài phương thức.
+This example needs credentials added if the DB requires them. `try-with-resources` automatically attaches `close()` failures as **suppressed** exceptions when an earlier exception was thrown, preserving the primary error. Do not store `JdbcRowSet` in a singleton field or return an already-closed RowSet out of a method.
 
-### Các lỗi thường gặp
+### Common Errors
 
-| Thời điểm lỗi | Biểu hiện | Cách xử lý |
+| Failure Point | Symptom | Handling |
 | --- | --- | --- |
-| `RowSetProvider.newFactory()` | Không khởi tạo được provider, cấu hình thiếu | Kiểm tra runtime/module/provider; bảo toàn cause |
-| `execute()` | Driver thiếu, URL/credential sai, SQL sai, kết nối lỗi | Đọc `SQLException`, SQLState và vendor code; đóng RowSet |
-| `setXxx(index, value)` | Sai vị trí tham số hoặc kiểu không khớp | Kiểm tra dấu `?` và schema; không nối SQL thủ công |
-| `next()/getXxx()` | Connection/cursor đã đóng hoặc trạng thái cursor sai | Dùng trong phạm vi `try-with-resources`, kiểm tra `next()` |
-| `previous()/absolute()` | Cursor forward-only | Kiểm tra type thực tế, fallback bằng phân trang |
-| `updateRow()` | ResultSet read-only, query không updatable, quyền/ràng buộc | Kiểm tra concurrency và dùng SQL `UPDATE` nếu cần |
-| `commit()/rollback()` | Transaction không hợp lệ, connection hỏng | Không retry mù; giữ ngoại lệ chính, xác minh trạng thái DB |
-| `close()` | Lỗi trong lúc dọn dẹp | Với try-with-resources, lỗi đóng được suppressed nếu đã có lỗi trước |
+| `RowSetProvider.newFactory()` | Cannot initialize provider, missing configuration | Check runtime/modules/provider; preserve cause |
+| `execute()` | Missing driver, bad URL/credentials, invalid SQL, connection error | Inspect `SQLException`, SQLState, and vendor code; close RowSet |
+| `setXxx(index, value)` | Wrong parameter position or type mismatch | Verify `?` placeholders and schema; never concatenate SQL manually |
+| `next()/getXxx()` | Connection/cursor already closed or invalid cursor state | Use inside `try-with-resources`, check `next()` |
+| `previous()/absolute()` | Forward-only cursor | Check actual type, fall back to pagination |
+| `updateRow()` | Read-only ResultSet, non-updatable query, permissions/constraints | Check concurrency and use SQL `UPDATE` if needed |
+| `commit()/rollback()` | Invalid transaction, broken connection | Do not retry blindly; preserve primary exception, verify DB state |
+| `close()` | Cleanup error | With try-with-resources, close error is suppressed if a prior error occurred |
 
-`SQLFeatureNotSupportedException` hoặc một `SQLException` chung có thể được driver/provider dùng để báo khả năng không hỗ trợ. Đừng chuyển mọi lỗi thành một giá trị mặc định như danh sách rỗng: **không có hàng** và **không đọc được vì lỗi** là hai tình huống hoàn toàn khác nhau.
+`SQLFeatureNotSupportedException` or a general `SQLException` may be used by the driver/provider to report unsupported capabilities. Do not convert every error into a default value such as an empty list: **no rows** and **failed to read due to error** are completely different situations.
 
-## 12. Tương tác với connection pool và đồng thời
+## 12. Interaction with Connection Pools and Concurrency
 
-Với `DataSource` thông thường, mỗi lần `getConnection()` cho một connection được pool quản lý. Với `JdbcRowSet`:
+With a standard `DataSource`, each `getConnection()` call leases a pool-managed connection. With `JdbcRowSet`:
 
-- Khi cấu hình bằng **JDBC URL**, implementation có thể tự lấy một kết nối theo URL; không mặc định tận dụng `DataSource` pool mà service đã cấu hình.
-- Với `setDataSourceName()`, provider có thể tra JNDI rồi lấy connection theo cấu hình môi trường. Phải kiểm tra provider có hỗ trợ và connection được trả về pool khi RowSet được đóng.
-- Không dựa vào việc hai RowSet dùng cùng một `DataSourceName` sẽ sử dụng chung transaction; thường là hai kết nối logic độc lập.
-- Không chia sẻ **cùng một JdbcRowSet** giữa nhiều request/luồng đang gọi `next()` hoặc `updateRow()`. Cursor và vị trí hàng là trạng thái mutable; mỗi thao tác nên có RowSet riêng hoặc đồng bộ có chủ đích theo hợp đồng được kiểm chứng.
-- Nếu một RowSet chạy truy vấn lâu, connection bên trong có thể giữ chỗ pool suốt vòng đời của nó; cần giới hạn thời gian tồn tại, query timeout và kích thước dữ liệu.
+- When configured via **JDBC URL**, the implementation may open a connection itself using that URL; it does not by default use the `DataSource` pool configured by your service.
+- With `setDataSourceName()`, the provider can look up JNDI and obtain a connection per environment configuration. You must verify provider support and ensure connections return to the pool when the RowSet closes.
+- Do not rely on two RowSets sharing the same `DataSourceName` to share a transaction; they are normally two independent logical connections.
+- Do not share **the same `JdbcRowSet`** across multiple requests/threads calling `next()` or `updateRow()`. The cursor and row position are mutable state; each operation should have its own RowSet or intentional synchronization under a verified contract.
+- If a RowSet executes a long query, its internal connection may occupy a pool slot for its entire lifetime; enforce lifetime limits, query timeouts, and data size limits.
 
-Một service thuần backend đã có `DataSource` được inject thường quản lý `Connection` bằng `try-with-resources` và sử dụng `PreparedStatement` trực tiếp **dễ kiểm soát hơn**. `JdbcRowSet` phù hợp khi các thuộc tính bean, cơ chế listener hoặc giao diện RowSet thực sự đem lại lợi ích.
+A pure backend service that already has an injected `DataSource` usually finds managing `Connection` with `try-with-resources` and using `PreparedStatement` directly **easier to control**. `JdbcRowSet` fits when bean properties, the listener mechanism, or the RowSet interface provide genuine value.
 
-## 13. Hiệu năng và cách chọn phương án
+## 13. Performance and Choosing an Approach
 
-`JdbcRowSet` không tự làm mọi truy vấn nhanh hơn JDBC thông thường. Các yếu tố vẫn là câu SQL, chỉ mục, plan, số lượt round-trip, fetch size, lượng kết quả và thời gian giữ connection.
+`JdbcRowSet` does not automatically make queries faster than standard JDBC. The determining factors remain the SQL statement, indexes, execution plan, round-trips, fetch size, result volume, and connection hold time.
 
-| Yêu cầu | Giải pháp thường phù hợp | Vì sao |
+| Requirement | Usually Suitable Solution | Why |
 | --- | --- | --- |
-| Đọc từng hàng trong một thao tác ngắn, cần event RowSet | `JdbcRowSet` | Duyệt trực tiếp và có listener |
-| DAO/service đã có `DataSource`, transaction nhiều câu SQL | `Connection` + `PreparedStatement` | Kiểm soát rõ kết nối và transaction |
-| Dùng dữ liệu sau khi connection đã đóng | `CachedRowSet` hoặc DTO/record | Không giữ cursor DB mở |
-| Chỉnh sửa dữ liệu trong UI đơn giản trên driver hỗ trợ | `JdbcRowSet` updatable | Cần kiểm thử concurrency và truy vấn |
-| Sửa một hàng theo khóa chính | `PreparedStatement UPDATE ... WHERE id = ?` | Di động, dễ kiểm tra row count/optimistic locking |
-| Xử lý khối lượng lớn qua nhiều chunk | JDBC batch/streaming hoặc phân trang | `JdbcRowSet` không thay thế `addBatch()/executeBatch()` |
-| Chia sẻ dữ liệu qua process/network | DTO/JSON hoặc hợp đồng sự kiện | Không serial hóa connected cursor để truyền như dữ liệu |
+| Read row-by-row in a short operation, need RowSet events | `JdbcRowSet` | Direct traversal and listeners |
+| DAO/service already has `DataSource`, multi-statement transaction | `Connection` + `PreparedStatement` | Explicit control of connection and transaction |
+| Use data after connection closes | `CachedRowSet` or DTO/record | Does not keep DB cursor open |
+| Simple UI editing on a supported driver | Updatable `JdbcRowSet` | Must test concurrency and query compatibility |
+| Update one row by primary key | `PreparedStatement UPDATE ... WHERE id = ?` | Portable, easy to check row count / optimistic locking |
+| High-volume processing in chunks | JDBC batch/streaming or pagination | `JdbcRowSet` does not replace `addBatch()/executeBatch()` |
+| Share data across processes/network | DTO/JSON or event contract | Do not serialize a connected cursor to pass as data |
 
-**Chú ý `fetchSize`:** `rowSet.setFetchSize(n)` chỉ đưa ra gợi ý cho driver; không bảo đảm dữ liệu được stream theo đúng n hàng hoặc dùng n hàng bộ nhớ. Một số driver cần cấu hình `autoCommit`/cursor riêng để thực sự stream. Khi xử lý rất nhiều hàng, không giữ RowSet mở qua các thao tác bên ngoài chậm (HTTP, gửi email, chờ người dùng).
+**Note on `fetchSize`:** `rowSet.setFetchSize(n)` only gives a hint to the driver; it does not guarantee data is streamed in exact chunks of n rows or uses n rows of memory. Some drivers require specific `autoCommit`/cursor settings to actually stream. When processing very many rows, do not keep the RowSet open across slow external calls (HTTP, sending emails, waiting on user input).
 
-Nếu ứng dụng cần cập nhật nhiều hàng, dùng SQL DML và `PreparedStatement.addBatch()/executeBatch()` hoặc `executeLargeBatch()` trên một connection được quản lý rõ. `JdbcRowSet` hướng tới giao diện tập kết quả, **không phải một batch command manager**.
+If the application needs to update many rows, use SQL DML and `PreparedStatement.addBatch()/executeBatch()` or `executeLargeBatch()` on an explicitly managed connection. `JdbcRowSet` targets a result-set interface, **not a batch command manager**.
 
-## 14. Những phản mẫu cần tránh
+## 14. Anti-Patterns to Avoid
 
-| Phản mẫu | Vấn đề | Cách thay thế |
+| Anti-Pattern | Problem | Alternative |
 | --- | --- | --- |
-| Gọi `JdbcRowSet` là “RowSet offline” | Nó duy trì kết nối khi dùng | Dùng `CachedRowSet` hoặc DTO nếu cần ngắt kết nối |
-| Trả `JdbcRowSet` ra ngoài `try-with-resources` đã đóng | Caller nhận cursor không còn hợp lệ | Trả list/record hoặc để caller sở hữu việc close rõ ràng |
-| Dùng singleton `JdbcRowSet` cho nhiều request | Cursor mutable và connection bị tranh chấp | Tạo đối tượng ngắn hạn theo thao tác |
-| Ghép user input vào SQL của `setCommand()` | SQL injection và lỗi escaping | Bind tham số bằng `setXxx(index, value)` |
-| Không gọi `execute()` rồi `next()` | Chưa có kết quả hợp lệ | Cấu hình, bind, execute, sau đó đọc |
-| Giả định luôn scrollable/updatable | Driver có thể downgrade hoặc từ chối | Kiểm tra type/concurrency, có fallback |
-| Dùng `updateString()` nhưng quên `updateRow()` | Giá trị có thể chỉ ở buffer hàng hiện tại | Gọi updateRow theo hợp đồng và kiểm tra DB |
-| Coi sự kiện `RowSetListener` là CDC | Thay đổi DB bên ngoài không tự phát sự kiện RowSet | Dùng DB notifications/CDC nếu cần |
-| Dùng URL trực tiếp và cho rằng đã dùng pool | Bỏ qua nguồn connection đã quản lý | JNDI nếu phù hợp hoặc JDBC với injected DataSource |
-| Quên `close()` vì nghĩ RowSet cache sẵn | Leak connection/cursor | `try-with-resources` |
-| Dùng `commit()` của RowSet này cho SQL trên connection khác | Transaction không tự động chia sẻ | Quản lý một connection/transaction tại service |
-| Bắt `SQLException` rồi trả danh sách rỗng | Che lỗi truy vấn bằng trạng thái “không có hàng” | Ném hoặc bọc lỗi có cause và thông tin chẩn đoán |
+| Calling `JdbcRowSet` an "offline RowSet" | It maintains a connection during use | Use `CachedRowSet` or DTO if disconnection is needed |
+| Returning `JdbcRowSet` out of a closed `try-with-resources` | Caller receives an invalid cursor | Return a list/record or give caller explicit close ownership |
+| Using a singleton `JdbcRowSet` across requests | Mutable cursor and connection contention | Create short-lived instances per operation |
+| Concatenating user input into `setCommand()` SQL | SQL injection and escaping bugs | Bind parameters via `setXxx(index, value)` |
+| Skipping `execute()` before `next()` | No valid result set yet | Configure, bind, execute, then read |
+| Assuming always scrollable/updatable | Driver may downgrade or reject | Inspect type/concurrency, provide fallback |
+| Calling `updateString()` and forgetting `updateRow()` | Value may remain only in current row buffer | Call updateRow per contract and verify in DB |
+| Treating `RowSetListener` events as CDC | External DB changes do not trigger RowSet events | Use DB notifications/CDC if needed |
+| Using direct URL and assuming it uses the pool | Bypasses managed connection source | JNDI if suitable, or JDBC with injected DataSource |
+| Forgetting `close()` thinking RowSet caches everything | Connection/cursor leak | `try-with-resources` |
+| Using this RowSet's `commit()` for SQL on another connection | Transactions are not shared automatically | Manage a single connection/transaction in service |
+| Catching `SQLException` and returning an empty list | Hides query errors as "no rows" | Throw or wrap error with cause and diagnostics |
 
-## 15. Ma trận kiểm thử tích hợp
+## 15. Integration Testing Matrix
 
-Kiểm thử cần chạy trên **JDK + JDBC driver + RowSet provider + DB thật** tương ứng với môi trường production. Test giả lập chỉ kiểm tra được control flow, không chứng minh driver có hỗ trợ scroll/update/transaction.
+Tests must run against the **actual JDK + JDBC driver + RowSet provider + DB** matching production. Mocked tests only verify control flow and do not prove the driver supports scrolling, updates, or transactions.
 
-| Ca kiểm thử | Kết quả cần xác minh |
+| Test Case | Outcome to Verify |
 | --- | --- |
-| Tạo RowSet qua `RowSetProvider` | Provider được tìm thấy, RowSet mở được connection |
-| `setCommand()` và `setString()` | Tham số được bind đúng; ký tự đặc biệt không làm hỏng SQL |
-| Truy vấn trả 0 hàng | `next() == false`, không bị hiểu là lỗi |
-| Truy vấn có cột `NULL` | Getter tham chiếu trả `null` hoặc primitive dùng `wasNull()` đúng |
-| `TYPE_FORWARD_ONLY` | Duyệt được qua `next()`, không dựa vào cuộn |
-| Yêu cầu `TYPE_SCROLL_INSENSITIVE` | Type thực tế/`previous()/absolute()` đúng theo hỗ trợ |
-| `CONCUR_READ_ONLY` | Không viết thành công qua `updateRow()` như thể updatable |
-| `CONCUR_UPDATABLE` với SELECT đủ điều kiện | `updateRow()` thay đổi đúng hàng, test đọc lại từ DB |
-| SELECT có JOIN hoặc tổng hợp | Không giả định update được; có fallback `PreparedStatement UPDATE` |
-| Đăng ký `RowSetListener` | Event thích hợp được nhận khi thao tác RowSet xảy ra |
-| Đóng RowSet | Tài nguyên được giải phóng, không tiếp tục dùng cursor |
-| Truy vấn sai cú pháp | `SQLException` được giữ, connection/RowSet được đóng |
-| DB ngắt kết nối trong lúc đọc | Phát hiện lỗi, không coi dữ liệu không đọc được là danh sách rỗng |
-| Giao dịch update + rollback | Dữ liệu khôi phục theo semantics DB/provider được hỗ trợ |
-| `DataSourceName` qua JNDI | Lookup thành công ở môi trường đã cấu hình; kết nối trả pool khi đóng |
-| Nhiều yêu cầu đồng thời | Mỗi request có RowSet riêng, không làm sai vị trí cursor |
+| Create RowSet via `RowSetProvider` | Provider is found, RowSet opens connection |
+| `setCommand()` and `setString()` | Parameters bind properly; special characters do not break SQL |
+| Query returns 0 rows | `next() == false`, not treated as an error |
+| Query with `NULL` column | Reference getters return `null`, or primitives work properly with `wasNull()` |
+| `TYPE_FORWARD_ONLY` | Traverses via `next()`, does not rely on scrolling |
+| Request `TYPE_SCROLL_INSENSITIVE` | Actual type/`previous()/absolute()` behave as supported |
+| `CONCUR_READ_ONLY` | Does not succeed with `updateRow()` as if updatable |
+| `CONCUR_UPDATABLE` with eligible SELECT | `updateRow()` modifies target row, verify by re-reading DB |
+| SELECT with JOIN or aggregate | Do not assume updatable; fall back to `PreparedStatement UPDATE` |
+| Register `RowSetListener` | Expected events received when RowSet operations occur |
+| Close RowSet | Resources released, cursor not used afterward |
+| Syntax error in query | `SQLException` preserved, connection/RowSet closed |
+| DB disconnects mid-read | Error detected, unreadable data not treated as empty list |
+| Transaction update + rollback | Data restored according to supported DB/provider semantics |
+| `DataSourceName` via JNDI | Lookup succeeds in configured environment; connection returns to pool on close |
+| Concurrent requests | Each request has its own RowSet, no cursor-position corruption |
 
-Kiểm tra thêm số connection đang active trong pool trong kịch bản lỗi/timeout. Nếu số connection tăng đều sau mỗi lần truy vấn, có thể có đường code không đóng RowSet. Với update, kiểm tra số hàng/giá trị sau khi commit; không chỉ dựa vào sự kiện `rowChanged()` mà coi dữ liệu đã bền vững.
+Also monitor active connection counts in the pool under error/timeout scenarios. If active connections climb steadily after every query, some code path may be failing to close the RowSet. For updates, verify row counts/values after commit; do not rely solely on `rowChanged()` events as proof of persistence.
 
-### Gợi ý kiểm thử tính “connected”
+### Tips for Testing "Connected" Behavior
 
-1. Tạo `JdbcRowSet` từ một nguồn DB thử nghiệm và truy vấn một hàng.
-2. Khi RowSet còn mở, thực hiện thao tác đọc `next()/getXxx()` để xác nhận cursor hoạt động.
-3. Đóng RowSet; gọi tiếp một thao tác cần cursor và xác nhận implementation **không cho tiếp tục xử lý như thể vẫn có bản sao offline**.
-4. Đối chiếu với `CachedRowSet`: nạp dữ liệu vào cache, ngắt kết nối rồi duyệt bản sao đã nạp.
-5. Xác minh ứng dụng không giữ tài nguyên DB chỉ để chờ người dùng tương tác với bản sao.
+1. Create a `JdbcRowSet` from a test DB source and query a row.
+2. While the RowSet is open, perform `next()/getXxx()` reads to confirm the cursor works.
+3. Close the RowSet; invoke another cursor operation and verify the implementation **does not allow continued processing as if an offline copy existed**.
+4. Contrast with `CachedRowSet`: populate data into the cache, disconnect, then traverse the loaded copy.
+5. Verify the application does not hold DB resources open merely waiting for user interaction with a copy.
 
-Đừng cố tình làm rò rỉ connection hoặc ngắt mạng trên DB production chỉ để kiểm thử. Tạo môi trường kiểm thử độc lập, có giới hạn thời gian và công cụ quan sát kết nối.
+Do not intentionally leak connections or cut network access on a production DB just for testing. Set up an isolated test environment with timeouts and connection-monitoring tools.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1 — Đọc tham số hóa.** Với bảng `customers`, tạo `JdbcRowSet` bằng `RowSetProvider`, đặt lệnh `SELECT ... WHERE status = ?`, bind trạng thái bằng `setString` rồi duyệt các hàng qua `next()`. Trả về `List<Customer>` sau khi đóng RowSet.
+**Exercise 1 — Parameterized reading.** Using the `customers` table, create a `JdbcRowSet` with `RowSetProvider`, set `SELECT ... WHERE status = ?`, bind status via `setString`, and iterate rows with `next()`. Return `List<Customer>` after closing the RowSet.
 
-**Bài 2 — Đúng mô hình.** Một ứng dụng desktop muốn tải dữ liệu rồi ngắt kết nối trong một giờ, cho phép người dùng xem lại dữ liệu. Giải thích vì sao `JdbcRowSet` không phù hợp và đề xuất `CachedRowSet` hoặc các DTO.
+**Exercise 2 — Choosing the right model.** A desktop application wants to download data, go offline for an hour, and let the user inspect the data. Explain why `JdbcRowSet` is unsuitable and propose `CachedRowSet` or DTOs.
 
-**Bài 3 — Scroll và fallback.** Yêu cầu `TYPE_SCROLL_INSENSITIVE`, thử `absolute(10)` và `beforeFirst()`. Nếu driver chỉ hỗ trợ forward-only, hãy viết thiết kế phân trang SQL theo `id`.
+**Exercise 3 — Scroll and fallback.** Request `TYPE_SCROLL_INSENSITIVE`, test `absolute(10)` and `beforeFirst()`. If the driver only supports forward-only, design SQL keyset/offset pagination by `id`.
 
-**Bài 4 — Cập nhật.** Cập nhật `display_name` cho một khách hàng bằng `JdbcRowSet CONCUR_UPDATABLE` nếu driver hỗ trợ. Sau đó viết bản `PreparedStatement UPDATE` và so sánh khả năng kiểm soát transaction/row count.
+**Exercise 4 — Updating.** Update `display_name` for a customer using `JdbcRowSet CONCUR_UPDATABLE` if supported by the driver. Then write a `PreparedStatement UPDATE` version and compare transaction and row-count control.
 
-**Bài 5 — Listener.** Gắn `RowSetListener` để đếm sự kiện `cursorMoved` khi gọi `next()`. Giải thích vì sao sự kiện này không xuất hiện chỉ vì một kết nối DB **khác** cập nhật bảng.
+**Exercise 5 — Listener.** Attach a `RowSetListener` to count `cursorMoved` events when calling `next()`. Explain why this event does not fire just because a **different** DB connection updates the table.
 
-**Bài 6 — Connection pool.** Một backend đã có `DataSource` inject qua DI; người viết muốn dùng `JdbcRowSet.setUrl()` để chạy mọi truy vấn. Phân tích lợi/hại đối với pooling và transaction. Khi nào `setDataSourceName()` dùng được? Khi nào dùng thẳng `Connection`/`PreparedStatement` hợp lý hơn?
+**Exercise 6 — Connection pool.** A backend already has a `DataSource` injected via DI; an author wants to use `JdbcRowSet.setUrl()` for every query. Analyze pros and cons for pooling and transactions. When is `setDataSourceName()` usable? When is direct `Connection`/`PreparedStatement` better?
 
-## 17. Checklist trước khi chọn JdbcRowSet
+## 17. Checklist Before Choosing `JdbcRowSet`
 
-- [ ] Đã hiểu `JdbcRowSet` là **connected RowSet**, không phải bản sao dữ liệu ngoại tuyến?
-- [ ] Có nhu cầu thực tế về thuộc tính RowSet, listener hoặc giao diện ResultSet phong phú?
-- [ ] Tạo qua `RowSetProvider.newFactory().createJdbcRowSet()` thay vì phụ thuộc implementation nội bộ?
-- [ ] Chọn rõ cấu hình URL/credentials hoặc tên DataSource trong JNDI, không đưa mật khẩu vào source/log?
-- [ ] SQL dùng `setCommand()` và giá trị bên ngoài được bind bằng `setXxx()`?
-- [ ] Sau `execute()` mới gọi thao tác đọc, và kiểm tra `next()` trước khi đọc cột?
-- [ ] Nếu cần scroll/updatable, đã kiểm tra `getType()/getConcurrency()` và test trên driver thật?
-- [ ] Không nhầm `RowSetListener` với cơ chế theo dõi thay đổi dữ liệu ngoài RowSet?
-- [ ] Có ranh giới transaction/connection rõ ràng; không kỳ vọng hai RowSet tự chia sẻ giao dịch?
-- [ ] `JdbcRowSet` được đóng bằng `try-with-resources`, không chia sẻ xuyên thread/request?
-- [ ] Với nhu cầu offline, đã chọn `CachedRowSet`/DTO và xử lý đồng bộ/xung đột nếu cần?
-- [ ] Có fallback JDBC thông thường khi provider, JNDI hoặc cursor nâng cao không được hỗ trợ?
+- [ ] Understood that `JdbcRowSet` is a **connected RowSet**, not an offline data copy?
+- [ ] Is there an actual need for RowSet properties, listeners, or the extended ResultSet interface?
+- [ ] Created via `RowSetProvider.newFactory().createJdbcRowSet()` instead of depending on internal implementations?
+- [ ] Explicitly chose URL/credentials or JNDI DataSource name, without putting passwords in source/logs?
+- [ ] SQL uses `setCommand()` and external values are bound via `setXxx()`?
+- [ ] Reads are called only after `execute()`, checking `next()` before reading columns?
+- [ ] If scroll/updatable is required, verified `getType()/getConcurrency()` and tested on the real driver?
+- [ ] Not confusing `RowSetListener` with monitoring external data changes outside the RowSet?
+- [ ] Clear transaction/connection boundaries; not expecting two RowSets to share a transaction automatically?
+- [ ] `JdbcRowSet` closed via `try-with-resources`, never shared across threads/requests?
+- [ ] For offline needs, chose `CachedRowSet`/DTO and handled synchronization/conflicts if needed?
+- [ ] Standard JDBC fallback ready when provider, JNDI, or advanced cursor features are unsupported?
 
-`JdbcRowSet` là một cách **làm việc với ResultSet theo mô hình có thuộc tính và sự kiện nhưng vẫn giữ kết nối**. Học nó trong chương RowSet giúp thấy rõ ranh giới giữa connected và disconnected: khi cần thao tác trực tiếp trong vòng đời connection ngắn, `JdbcRowSet` có thể hữu ích; khi cần xử lý dữ liệu sau khi ngắt kết nối, `CachedRowSet` hoặc DTO mới là hướng đúng. Dù chọn cách nào, việc dùng SQL tham số hóa, quản lý connection/transaction và đóng tài nguyên đúng vẫn là nền tảng của JDBC.
+`JdbcRowSet` is a way to **work with `ResultSet` using a property- and event-driven model while keeping a connection**. Learning it in the RowSet chapter clarifies the boundary between connected and disconnected: when direct operations within a short connection lifecycle are needed, `JdbcRowSet` can be useful; when data must be processed after disconnecting, `CachedRowSet` or DTOs are the right direction. Either way, parameterized SQL, connection/transaction management, and proper resource closing remain the foundation of JDBC.

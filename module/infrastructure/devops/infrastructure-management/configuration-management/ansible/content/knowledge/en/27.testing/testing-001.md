@@ -1,181 +1,181 @@
-# Phân biệt kiểm tra cú pháp, kiểm tra phong cách và kiểm chứng hành vi
+# Distinguishing Syntax Checking, Style Linting, and Behavior Verification
 
-Trong quản lý hạ tầng bằng Ansible, một playbook có thể **đúng cú pháp** nhưng không tuân thủ quy ước của nhóm; một playbook vượt qua cả kiểm tra cú pháp và phong cách vẫn có thể cấu hình sai máy, ghi sai tệp hoặc không đạt trạng thái mong muốn. Vì vậy, việc kiểm thử Ansible cần chia thành các lớp có **mục đích, công cụ và bằng chứng khác nhau**.
+In infrastructure management with Ansible, a playbook can be **syntactically valid** yet fail to follow team conventions; a playbook that passes both syntax checking and style linting can still misconfigure a host, write to the wrong file, or fail to reach the desired state. Therefore, Ansible testing must be divided into layers with **different purposes, tools, and evidence**.
 
-Bài thuộc chương **Kiểm thử** của lộ trình tự động hóa cấu hình hạ tầng bằng Ansible. Trọng tâm là phân biệt:
+This lesson belongs to the **Testing** chapter of the Ansible infrastructure configuration automation track. The focus is on distinguishing:
 
-1. **Kiểm tra cú pháp (*syntax checking*):** Ansible có thể nạp và phân tích cấu trúc playbook hay không?
-2. **Kiểm tra phong cách và quy tắc tĩnh (*linting/static analysis*):** cách viết có phù hợp quy ước và tránh những kiểu cấu hình dễ gây lỗi không?
-3. **Kiểm chứng hành vi (*behavior verification*):** sau khi chạy, máy đích có thực sự đạt trạng thái yêu cầu, ổn định khi chạy lại và không gây tác động ngoài phạm vi không?
+1. **Syntax checking:** Can Ansible load and parse the playbook structure?
+2. **Style linting and static analysis:** Does the code follow conventions and avoid error-prone configuration patterns?
+3. **Behavior verification:** After execution, does the target host actually reach the required state, remain stable on re-runs, and avoid out-of-scope side effects?
 
-Ba lớp hỗ trợ nhau. **Đạt lớp trước chưa tự động bảo đảm đạt lớp sau**; đồng thời một kết quả thất bại cần được diễn giải đúng lớp để xử lý hiệu quả.
+The three layers support each other. **Passing an earlier layer does not automatically guarantee passing a later one**; at the same time, a failure must be interpreted at the right layer in order to resolve it effectively.
 
-## 1. So sánh ba lớp kiểm tra
+## 1. Comparing the Three Testing Layers
 
-| Tiêu chí | Kiểm tra cú pháp | Kiểm tra phong cách | Kiểm chứng hành vi |
+| Criterion | Syntax checking | Style linting | Behavior verification |
 | --- | --- | --- | --- |
-| Câu hỏi chính | Ansible đọc được cấu trúc tài liệu và lời gọi module không? | Playbook có tuân thủ quy tắc chất lượng và cách dùng module an toàn không? | Thiết bị/host có đạt trạng thái mong muốn sau khi chạy không? |
-| Công cụ tiêu biểu | `ansible-playbook --syntax-check` | `ansible-lint`; có thể kết hợp `yamllint` | `ansible-playbook` chạy thật, `stat`, `assert`, `uri`, tests của role/collection, Molecule khi phù hợp |
-| Có cần host kết nối? | Thường không, nhưng cần môi trường nạp playbook, collection, role và biến cơ bản phù hợp. | Thường không; có thể cần collection, role và môi trường phân tích phù hợp. | Thường có: host lab, container, VM hoặc hệ thống thử nghiệm mô phỏng môi trường thật. |
-| Có sửa host? | Không. | Không nếu chỉ chạy lint đọc; `ansible-lint --fix` là thao tác sửa mã và cần kiểm soát riêng. | Có thể có ở bước triển khai; các bước kiểm chứng `stat`/`assert`/`uri` có thể thiết kế chỉ đọc. |
-| Đầu ra điển hình | Lỗi cú pháp, lỗi nạp nội dung, hoặc thông báo thành công. | Danh sách rule vi phạm, mức nghiêm trọng và vị trí file. | Kết quả trạng thái thực, test pass/fail, thay đổi, sai lệch hoặc sự cố vận hành. |
-| Giới hạn quan trọng | Không chứng minh logic đúng hoặc tài nguyên đích tồn tại. | Không biết đầy đủ trạng thái runtime và yêu cầu nghiệp vụ. | Chỉ chứng minh các điều kiện thực sự được kiểm thử trên môi trường và thời điểm cụ thể. |
+| Primary question | Can Ansible parse the document structure and module calls? | Does the playbook follow quality rules and safe module usage? | Does the device/host reach the desired state after execution? |
+| Typical tools | `ansible-playbook --syntax-check` | `ansible-lint`; optionally combined with `yamllint` | Actual `ansible-playbook` runs, `stat`, `assert`, `uri`, role/collection tests, Molecule where appropriate |
+| Host connection required? | Usually no, though it needs an environment that can load the playbook, collections, roles, and basic variables. | Usually no; may require matching collections, roles, and analysis environment. | Usually yes: lab host, container, VM, or a test system simulating production. |
+| Modifies host? | No. | No when running read-only lint; `ansible-lint --fix` modifies code and requires separate control. | Possibly during the deployment step; verification steps using `stat`/`assert`/`uri` can be designed as read-only. |
+| Typical output | Syntax errors, content loading errors, or success message. | List of rule violations, severity levels, and file locations. | Actual state results, test pass/fail, changes, drift, or operational incidents. |
+| Key limitation | Does not prove logic is correct or target resources exist. | Lacks full visibility into runtime state and business requirements. | Only proves the conditions actually tested on a specific environment and point in time. |
 
-Ví dụ: playbook ghi banner vào `/etc/motdd` thay vì `/etc/motd` có thể **đúng YAML**, gọi đúng module, qua lint, nhưng vẫn **sai hành vi** vì ghi nhầm đường dẫn. Đó là lý do cần một phép kiểm tra độc lập đọc lại đúng đích mà yêu cầu đặt ra.
+For example: a playbook writing a banner to `/etc/motdd` instead of `/etc/motd` can be **valid YAML**, call the right module, and pass linting, yet still exhibit **incorrect behavior** because it wrote to the wrong path. That is why an independent check is needed to read back the exact target specified by the requirement.
 
 ```mermaid
 flowchart TD
     A["Git: playbook / role / inventory"] --> B["1. Syntax check"]
     B -->|Pass| C["2. Lint / static rules"]
-    B -->|Fail| X["Sửa cú pháp, tên module, cấu trúc"]
-    C -->|Pass| D["3. Check mode + xem thay đổi"]
-    C -->|Fail| Y["Sửa quy ước và vấn đề tĩnh"]
-    D --> E["4. Triển khai lên môi trường lab"]
-    E --> F["5. Verify hành vi và idempotency"]
-    F -->|Pass| G["Review, triển khai theo phạm vi"]
-    F -->|Fail| Z["Điều tra logic / runtime / dữ liệu"]
+    B -->|Fail| X["Fix syntax, module names, structure"]
+    C -->|Pass| D["3. Check mode + review changes"]
+    C -->|Fail| Y["Fix conventions and static issues"]
+    D --> E["4. Deploy to lab environment"]
+    E --> F["5. Verify behavior and idempotency"]
+    F -->|Pass| G["Review, deploy within scope"]
+    F -->|Fail| Z["Investigate logic / runtime / data"]
 ```
 
-Sơ đồ thể hiện **thứ tự khuyến nghị** để giảm chi phí và rủi ro. `--check` là một bước đánh giá thay đổi có giới hạn, **không thay cho kiểm chứng hành vi** ở bước 4–5.
+The diagram shows the **recommended order** to reduce cost and risk. `--check` is a limited change-assessment step and **does not replace behavior verification** in steps 4–5.
 
-## 2. Kiểm tra cú pháp với `ansible-playbook --syntax-check`
+## 2. Syntax Checking with `ansible-playbook --syntax-check`
 
-Ansible playbook là YAML nhưng **YAML hợp lệ chưa chắc là playbook Ansible hợp lệ**. Một file YAML có thể chứa cấu trúc key sai, thiếu dấu gạch đầu dòng trước task, dùng tên module không tìm thấy hoặc đặt thuộc tính Ansible vào vị trí không hợp lệ.
+An Ansible playbook is YAML, but **valid YAML is not necessarily a valid Ansible playbook**. A YAML file can have incorrect key structures, missing list dashes before tasks, unresolvable module names, or Ansible attributes placed in invalid locations.
 
-Cú pháp lệnh thường dùng:
+Common command syntax:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --syntax-check
 ```
 
-Bước này yêu cầu Ansible phân tích playbook và những nội dung cần nạp. Kết quả thành công thường chỉ hiển thị tên playbook đã được kiểm tra. **Không có kết nối SSH, không cài package, không thực thi task trên host đích**.
+This step asks Ansible to parse the playbook and any content it needs to load. A successful result usually displays only the name of the playbook checked. **No SSH connections are made, no packages are installed, and no tasks are executed on target hosts**.
 
-### Những lỗi thường được phát hiện
+### Common Errors Detected
 
-Ví dụ cố tình sai thụt lề YAML:
+An example with intentional YAML indentation errors:
 
 ```yaml
 ---
-- name: Cấu hình máy lab
+- name: Configure lab host
   hosts: lab
   tasks:
-    - name: Ghi thông báo
+    - name: Write message
       ansible.builtin.copy:
         dest: /var/tmp/ansible-training-banner.txt
        content: "Hello from Ansible"
 ```
 
-Dòng `content` không cùng mức thụt lề với `dest` nên trình phân tích YAML sẽ báo lỗi. Một lỗi khác là đặt `task:` thay vì `tasks:`, hoặc gọi collection/module không được cài đúng môi trường.
+The `content` line does not align with `dest`, so the YAML parser will report an error. Another common error is writing `task:` instead of `tasks:`, or calling a collection/module not properly installed in the environment.
 
-Tuy nhiên, `--syntax-check` **không xác nhận**:
+However, `--syntax-check` **does not verify**:
 
-- Host có thể kết nối qua SSH/WinRM/network_cli hay có quyền nâng cao không.
-- Thư mục đích, file nguồn hoặc thiết bị thật có tồn tại không.
-- Biến được kết xuất lúc chạy có đúng giá trị với mọi host không.
-- Module có thực sự đưa hệ thống về trạng thái yêu cầu không.
-- Handler có được kích hoạt đúng lúc và có làm gián đoạn dịch vụ không.
-- Bí mật từ Vault, API token hay thư viện runtime có hợp lệ không.
+- Whether hosts are reachable via SSH/WinRM/network_cli or have privilege escalation permissions.
+- Whether target directories, source files, or physical devices actually exist.
+- Whether variables rendered at runtime evaluate to valid values for every host.
+- Whether modules actually bring the system to the required state.
+- Whether handlers trigger at the right time or cause service disruption.
+- Whether secrets from Vault, API tokens, or runtime libraries are valid.
 
-Một số tham chiếu động hoặc biến chỉ được tính khi task chạy nên có thể chưa lộ lỗi tại thời điểm phân tích. Ngược lại, kiểm tra cú pháp có thể thất bại do thiếu **role, collection hoặc plugin** trên control node dù YAML viết đúng. Vì vậy, trong CI nên **cài dependencies được khóa phiên bản** trước khi kiểm tra để kết quả có thể tái lập.
+Some dynamic references or variables are only computed when a task runs, so errors may not surface at parse time. Conversely, syntax checking can fail due to missing **roles, collections, or plugins** on the control node even when YAML is written correctly. Therefore, in CI you should **install version-pinned dependencies** before checking so results are reproducible.
 
-### YAML parser khác kiểm tra cú pháp Ansible
+### YAML Parser vs. Ansible Syntax Checking
 
-`yamllint` kiểm tra cú pháp và định dạng YAML theo bộ quy tắc YAML của nó. `ansible-playbook --syntax-check` kiểm tra khả năng nạp playbook theo ngữ nghĩa của Ansible. Chúng có phần giao nhau nhưng mục tiêu không đồng nhất:
+`yamllint` checks YAML syntax and formatting according to its YAML rule set. `ansible-playbook --syntax-check` checks whether a playbook can be loaded according to Ansible semantics. They overlap, but their goals are not identical:
 
 ```bash
 yamllint site.yml
 ansible-playbook -i inventory.ini site.yml --syntax-check
 ```
 
-Có thể đặt quy tắc `yamllint` phù hợp quy ước của repository, nhưng không nên coi thông báo “YAML hợp lệ” là bằng chứng playbook gọi module đúng.
+You can configure `yamllint` rules to match your repository conventions, but you should not treat a "valid YAML" message as proof that the playbook invokes modules properly.
 
-## 3. Kiểm tra phong cách với `ansible-lint`
+## 3. Style Linting with `ansible-lint`
 
-**Ansible Lint** là công cụ phân tích tĩnh dành cho playbook, role, tasks và các nội dung Ansible được hỗ trợ. Công cụ dùng tập rule để phát hiện các kiểu mã dễ gây lỗi hoặc khó bảo trì: đặt tên task thiếu rõ ràng, gọi module thiếu FQCN, lạm dụng `shell` thay module chuyên dụng, thiếu quyền file có chủ đích, dùng cấu trúc YAML không nhất quán và các vấn đề tùy profile/rule phiên bản.
+**Ansible Lint** is a static analysis tool for playbooks, roles, tasks, and supported Ansible content. It uses a rule set to detect error-prone or hard-to-maintain code patterns: unclear task names, missing FQCNs on module calls, overusing `shell` instead of dedicated modules, missing explicit file permissions, inconsistent YAML structures, and other issues depending on the profile and rule version.
 
-Lệnh cơ bản:
+Basic command:
 
 ```bash
 ansible-lint site.yml
 ```
 
-Với nhiều file:
+With multiple files:
 
 ```bash
 ansible-lint site.yml verify.yml
 ```
 
-Cài `ansible-lint` riêng trên control node hoặc môi trường CI bằng cách được nhóm quản trị cho phép; nó **không được bảo đảm có sẵn** chỉ vì `ansible-playbook` có thể chạy. Kiểm tra phiên bản bằng `ansible-lint --version`. Các rule và profile có thể thay đổi khi nâng phiên bản, nên cần khóa bộ công cụ trong pipeline nếu muốn kết quả ổn định.
+Install `ansible-lint` separately on the control node or CI environment using a method approved by your operations team; it is **not guaranteed to be present** simply because `ansible-playbook` can run. Check its version with `ansible-lint --version`. Rules and profiles can change across versions, so pin the toolset in your pipeline for stable results.
 
-### Ví dụ cú pháp hợp lệ nhưng khó bảo trì
+### Example: Valid Syntax That Is Hard to Maintain
 
-Đoạn dưới đây **cố tình chưa theo quy ước**:
+The snippet below **intentionally violates conventions**:
 
 ```yaml
-- name: Ghi file banner
+- name: Write banner file
   copy:
     dest: /var/tmp/ansible-training-banner.txt
     content: "hello"
 ```
 
-Ansible có thể hiểu tên ngắn `copy`, nhưng lint có thể cảnh báo cần FQCN `ansible.builtin.copy`. Khi không khai báo `mode`, rule liên quan quyền file cũng có thể cảnh báo vì quyền đầu ra có thể phụ thuộc vào trạng thái tệp và `umask`. Việc sửa theo hướng rõ ràng:
+Ansible can resolve the short name `copy`, but lint may warn that the FQCN `ansible.builtin.copy` is required. Without `mode` declared, file-permission rules may also warn because output permissions can depend on existing file state and `umask`. An explicit fix:
 
 ```yaml
-- name: Ghi banner của máy lab với quyền xác định
+- name: Write lab host banner with explicit permissions
   ansible.builtin.copy:
     dest: /var/tmp/ansible-training-banner.txt
     content: "hello\n"
     mode: "0644"
 ```
 
-Bản sửa thể hiện ý định và giúp code review. Tuy nhiên, **lint pass vẫn không chứng minh file được tạo ở đúng host hoặc nội dung đúng yêu cầu**.
+The revised version makes intent explicit and helps code review. However, **passing lint still does not prove the file was created on the right host or with the required content**.
 
-### Phong cách, an toàn tĩnh và logic ứng dụng
+### Style, Static Safety, and Application Logic
 
-Cần phân biệt ba nhóm phát hiện:
+Distinguish three groups of findings:
 
-| Nhóm phát hiện | Ví dụ | Ý nghĩa |
+| Finding group | Examples | Meaning |
 | --- | --- | --- |
-| **Phong cách/khả năng đọc** | Tên task không mô tả hành động, thiếu FQCN. | Giúp dự án dễ hiểu và đồng nhất. |
-| **Rủi ro khi viết task** | Thiếu `mode`, dùng `shell` thay `package`, lệnh không idempotent. | Phát hiện dấu hiệu có thể gây lỗi hoặc thay đổi lặp lại. |
-| **Logic/runtime** | Đúng module nhưng sai `dest`, thiếu dependency hệ điều hành, app health không đạt. | Phải xác minh bằng yêu cầu độc lập và kết quả trên hệ thống thử nghiệm. |
+| **Style / readability** | Task name does not describe the action, missing FQCN. | Keeps the project understandable and consistent. |
+| **Task authoring risks** | Missing `mode`, using `shell` instead of `package`, non-idempotent commands. | Flags patterns likely to cause bugs or repeated changes. |
+| **Logic / runtime** | Correct module but wrong `dest`, missing OS dependency, failing app health. | Must be verified against independent requirements and results on a test system. |
 
-Không phải mọi cảnh báo đều là bug runtime. Có trường hợp ngoại lệ hợp lệ, nhưng nên ghi rõ lý do và hạn chế việc tắt rule diện rộng. Không dùng `ansible-lint --fix` một cách tự động trong bước kiểm tra chỉ đọc vì tùy chọn này **thay đổi source code**; nếu sử dụng, cần review diff và chạy lại kiểm tra.
+Not every warning is a runtime bug. Valid exceptions exist, though reasons should be documented and broad rule disabling avoided. Do not run `ansible-lint --fix` automatically inside a read-only check step because that option **modifies source code**; if used, review the diff and re-run checks.
 
-## 4. Kiểm chứng hành vi là gì?
+## 4. What Is Behavior Verification?
 
-**Kiểm chứng hành vi** nghĩa là thiết lập một tình huống thử, thực thi Ansible ở môi trường phù hợp rồi **quan sát trực tiếp trạng thái kết quả** để so sánh với yêu cầu. Ví dụ một role web server phải tạo file cấu hình, khởi chạy dịch vụ, mở cổng cho phép và trả HTTP đúng; một playbook quản lý mạng phải bảo đảm cấu hình mong muốn và xác nhận trạng thái vận hành.
+**Behavior verification** means setting up a test scenario, executing Ansible in an appropriate environment, and then **directly observing the resulting state** to compare against requirements. For example, a web server role must create the config file, start the service, open the allowed port, and return the expected HTTP response; a network management playbook must enforce the desired configuration and confirm operational state.
 
-Bốn nhóm câu hỏi quan trọng:
+Four important groups of questions:
 
-1. **Convergence:** sau lần chạy đầu, trạng thái thực có hội tụ về trạng thái khai báo không?
-2. **Idempotency:** chạy lại với cùng đầu vào có tránh thay đổi không cần thiết không?
-3. **Regression:** thay đổi playbook/role có làm hỏng hành vi đã kiểm tra trước đó không?
-4. **Failure/rollback:** khi dependency hoặc bản triển khai lỗi, có phát hiện đúng và phục hồi theo hợp đồng không?
+1. **Convergence:** After the first run, does the actual state converge to the declared state?
+2. **Idempotency:** Does re-running with the same inputs avoid unnecessary changes?
+3. **Regression:** Do playbook/role changes break previously verified behavior?
+4. **Failure/rollback:** When a dependency or deployment fails, is it properly detected and recovered according to contract?
 
-Để kiểm chứng đáng tin cậy, điều kiện test phải nói rõ **cái gì được chấp nhận**, như nội dung tệp, mode, port, response, schema dữ liệu hoặc hành vi triển khai. Chỉ đọc recap `failed=0` là chưa đủ, vì playbook có thể chạy thành công nhưng cấu hình **đúng cách ở sai đích**.
+For reliable verification, test conditions must state explicitly **what is acceptable**, such as file content, mode, port, response, data schema, or deployment behavior. Simply checking the recap for `failed=0` is not enough, because a playbook can succeed while configuring **the wrong target correctly**.
 
-### Phân biệt chạy thử và kiểm chứng thật
+### Distinguishing Dry Runs from Actual Verification
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --check --diff
 ```
 
-`--check` yêu cầu module hỗ trợ **dự đoán** thay đổi; `--diff` hiển thị khác biệt khi module có hỗ trợ. Đây là một lớp đánh giá nguy cơ trước triển khai, nhưng:
+`--check` asks modules that support it to **predict** changes; `--diff` shows differences where supported. This is a pre-deployment risk assessment layer, but:
 
-- Không phải mọi module đều hỗ trợ check mode hay diff mode.
-- Nếu task trước dự kiến tạo package/file nhưng thực tế chưa tạo, task sau có thể không có điều kiện để mô phỏng chính xác.
-- `changed=0` không chứng minh toàn bộ host đúng nếu có task bị skip hoặc phạm vi không đầy đủ.
-- `--diff` có thể lộ bí mật đã được Ansible giải mã; cần bảo vệ log và dùng `no_log` ở tác vụ thích hợp.
-- `--check` không cung cấp bằng chứng rằng dịch vụ thực sự khởi động hay ứng dụng trả kết quả đúng sau khi triển khai.
+- Not every module supports check mode or diff mode.
+- If an earlier task is expected to create a package/file but hasn't actually done so, later tasks may lack the preconditions needed to simulate accurately.
+- `changed=0` does not prove the entire host is compliant if tasks were skipped or coverage is incomplete.
+- `--diff` can expose decrypted secrets; protect logs and apply `no_log` on appropriate tasks.
+- `--check` provides no evidence that a service actually starts or an application returns valid responses after deployment.
 
-**Test hành vi** phải bao gồm một lần thực thi thật ở host thử nghiệm phù hợp, sau đó đọc lại trạng thái và đối chiếu các điều kiện được định nghĩa.
+**Behavior testing** must include an actual execution on a suitable test host, followed by reading back state and checking defined conditions.
 
-## 5. Thực hành toàn bộ ba lớp trên một playbook nhỏ
+## 5. Practicing All Three Layers on a Small Playbook
 
-Ví dụ dưới đây chạy trên máy **Linux lab** có SSH, Python và quyền ghi vào `/var/tmp`. Tập tin được quản lý chỉ chứa một thông báo công khai; không có thao tác cài package hoặc restart dịch vụ. Cách lựa chọn này giúp tập trung vào sự khác nhau giữa ba lớp kiểm tra.
+The example below runs on a **Linux lab** host with SSH, Python, and write access to `/var/tmp`. The managed file contains only a public message; no packages are installed and no services are restarted. This choice keeps the focus on the differences among the three check layers.
 
-### 5.1. Cấu trúc dự án
+### 5.1. Project Structure
 
 ```text
 ansible-testing-lab/
@@ -193,7 +193,7 @@ ansible-testing-lab/
 lab01.example.internal ansible_user=automation
 ```
 
-Thay `lab01.example.internal` và tài khoản `automation` bằng host thử nghiệm bạn có quyền vận hành.
+Replace `lab01.example.internal` and the `automation` account with a test host you are authorized to operate.
 
 **`group_vars/all.yml`**:
 
@@ -203,150 +203,150 @@ lab_banner_text: "Managed by Ansible - lab"
 lab_banner_path: /var/tmp/ansible-training-banner.txt
 ```
 
-Hai biến này đại diện cho **cấu hình mong muốn**. Với một hệ thống nhiều host, chúng có thể nằm trong `group_vars` hoặc `host_vars` theo inventory; cần giữ nhất quán môi trường và biến được dùng trong lần deploy và lần verify.
+These two variables represent the **desired configuration**. In a multi-host system, they may live in `group_vars` or `host_vars` per inventory; keep the environment and variables consistent between deploy and verify runs.
 
-### 5.2. Playbook đưa host về trạng thái mong muốn
+### 5.2. Playbook That Converges the Host to Desired State
 
 **`deploy.yml`**:
 
 ```yaml
 ---
-- name: Triển khai banner trên máy Linux lab
+- name: Deploy banner on Linux lab host
   hosts: lab
   gather_facts: false
 
   tasks:
-    - name: Tạo banner có nội dung và quyền xác định
+    - name: Create banner with defined content and permissions
       ansible.builtin.copy:
         dest: "{{ lab_banner_path }}"
         content: "{{ lab_banner_text }}\n"
         mode: "0644"
       register: banner_deploy
 
-    - name: Thông báo trạng thái tác vụ ghi file
+    - name: Report file write task status
       ansible.builtin.debug:
         msg: "Banner changed={{ banner_deploy.changed | bool }}"
 ```
 
-`ansible.builtin.copy` xác định nội dung và quyền file cần đạt. Với cùng đầu vào và file đích không bị tác động từ bên ngoài, lần chạy sau thường trả `changed=false`. Nếu sai nội dung hoặc quyền, task sẽ cập nhật để hội tụ.
+`ansible.builtin.copy` defines the required file content and permissions. With identical inputs and an untouched target file, subsequent runs typically return `changed=false`. If content or permissions differ, the task updates the file to converge.
 
-**Không tự thêm `become: true`** trong ví dụ này, vì `/var/tmp` thường cho phép người dùng thông thường tạo file. Trên máy lab đã có file trùng tên do chủ sở hữu khác tạo, quyền có thể khiến tác vụ không ghi được; đó là giới hạn của điều kiện thử nghiệm, không phải lý do tự nâng đặc quyền mà không xem xét.
+**Do not automatically add `become: true`** in this example, because `/var/tmp` normally allows regular users to create files. If a file with the same name already exists on the lab host under a different owner, permissions may prevent writing; that is a test-environment constraint, not a reason to escalate privileges without review.
 
-### 5.3. Playbook kiểm chứng đọc lại trạng thái
+### 5.3. Verification Playbook Reading Back State
 
 **`verify.yml`**:
 
 ```yaml
 ---
-- name: Kiểm chứng banner thực tế trên máy Linux lab
+- name: Verify actual banner on Linux lab host
   hosts: lab
   gather_facts: false
 
   tasks:
-    - name: Đọc metadata của banner
+    - name: Read banner metadata
       ansible.builtin.stat:
         path: "{{ lab_banner_path }}"
       register: banner_stat
 
-    - name: Xác nhận banner tồn tại, là file thường và có mode 0644
+    - name: Assert banner exists, is a regular file, and has mode 0644
       ansible.builtin.assert:
         that:
           - banner_stat.stat.exists | default(false)
           - banner_stat.stat.isreg | default(false)
           - banner_stat.stat.mode | default('') == '0644'
-        fail_msg: "Banner không tồn tại, sai loại file hoặc sai quyền"
-        success_msg: "Banner tồn tại với mode 0644"
+        fail_msg: "Banner does not exist, has wrong file type, or has wrong permissions"
+        success_msg: "Banner exists with mode 0644"
 
-    - name: Đọc nội dung banner từ máy đích
+    - name: Read banner content from target host
       ansible.builtin.slurp:
         src: "{{ lab_banner_path }}"
       register: banner_readback
 
-    - name: Đối chiếu nội dung thật với cấu hình đã khai báo
+    - name: Compare actual content against declared configuration
       ansible.builtin.assert:
         that:
           - (banner_readback.content | b64decode) == (lab_banner_text ~ '\n')
-        fail_msg: "Nội dung banner trên host chưa khớp cấu hình mong muốn"
-        success_msg: "Nội dung banner khớp cấu hình mong muốn"
+        fail_msg: "Banner content on host does not match desired configuration"
+        success_msg: "Banner content matches desired configuration"
 ```
 
-Khác với task `copy`, playbook `verify.yml` **không ghi file**. Module `stat` xác nhận file và mode thực tế; `slurp` đọc bytes từ host đích dưới dạng base64; `b64decode` chuyển về chuỗi để so sánh nội dung. `assert` thất bại nếu trạng thái không phù hợp với đầu vào đã khai báo.
+Unlike the `copy` task, `verify.yml` **does not write files**. The `stat` module confirms file existence and actual mode; `slurp` reads bytes from the target host as base64; `b64decode` converts them to a string for content comparison. `assert` fails if actual state does not match declared inputs.
 
-Vì đây là banner công khai, ví dụ có thể đọc và so sánh chuỗi. Với password, token hay chứng chỉ, **không đưa bí mật vào output/debug**; hãy sử dụng phương pháp kiểm chứng thích hợp và `no_log: true`, đồng thời giới hạn quyền đọc/log/artifact.
+Because this is a public banner, the example can read and compare strings directly. For passwords, tokens, or certificates, **do not expose secrets in output or debug**; use appropriate verification methods along with `no_log: true`, and restrict access to logs and artifacts.
 
-**Giới hạn của phép kiểm:** phép so sánh sử dụng cùng `lab_banner_text` mà deploy dùng, nên nó chứng minh **trạng thái máy phù hợp cấu hình khai báo**. Nó không chứng minh bản khai báo đúng với yêu cầu nghiệp vụ độc lập. Để kiểm tra yêu cầu độc lập, thêm một kiểm thử đặc tả hoặc fixture do bên kiểm thử phê duyệt.
+**Limitation of this check:** the comparison uses the same `lab_banner_text` used by deploy, so it proves **host state matches the declared configuration**. It does not prove the declaration matches an independent business requirement. To test independent requirements, add a specification test or fixture approved by QA/testers.
 
-### 5.4. Chạy ba lớp kiểm tra theo thứ tự
+### 5.4. Running the Three Check Layers in Order
 
-Tại thư mục `ansible-testing-lab/` trên control node:
+From the `ansible-testing-lab/` directory on the control node:
 
-**Lớp 1 — Cú pháp**
+**Layer 1 — Syntax**
 
 ```bash
 ansible-playbook -i inventory.ini deploy.yml --syntax-check
 ansible-playbook -i inventory.ini verify.yml --syntax-check
 ```
 
-**Lớp 2 — Phong cách**
+**Layer 2 — Style**
 
 ```bash
 ansible-lint deploy.yml verify.yml
 ```
 
-Nếu pipeline yêu cầu kiểm tra YAML riêng:
+If the pipeline requires a separate YAML check:
 
 ```bash
 yamllint deploy.yml verify.yml group_vars/all.yml
 ```
 
-Lưu ý `yamllint` có bộ quy tắc mặc định riêng và có thể yêu cầu file cấu hình phù hợp. Không nên suy ra playbook sai hành vi chỉ vì một quy tắc định dạng khác với chuẩn dự án.
+Note that `yamllint` has its own default rule set and may require an appropriate config file. Do not conclude a playbook has a behavioral bug just because a formatting rule differs from project standards.
 
-**Lớp 3 — Hành vi**
+**Layer 3 — Behavior**
 
 ```bash
-# Kiểm tra đúng host và có thể kết nối
+# Confirm target hosts and connectivity
 ansible-playbook -i inventory.ini deploy.yml --list-hosts
 ansible -i inventory.ini lab -m ansible.builtin.ping
 
-# Dự báo thay đổi với module có hỗ trợ
+# Preview changes with supporting modules
 ansible-playbook -i inventory.ini deploy.yml --check --diff \
   --limit lab01.example.internal
 
-# Triển khai thật trên host lab
+# Real deployment on the lab host
 ansible-playbook -i inventory.ini deploy.yml \
   --limit lab01.example.internal
 
-# Đọc lại file thực tế và kiểm chứng kết quả
+# Read back actual file and verify result
 ansible-playbook -i inventory.ini verify.yml \
   --limit lab01.example.internal
 
-# Chạy deploy lần hai, kỳ vọng task copy không đổi khi đầu vào giữ nguyên
+# Run deploy a second time; copy task should report no changes when inputs stay constant
 ansible-playbook -i inventory.ini deploy.yml \
   --limit lab01.example.internal
 ```
 
-Khi kiểm tra thành công:
+When checks succeed:
 
-- `--syntax-check` không báo lỗi cấu trúc.
-- `ansible-lint` không còn vi phạm theo cấu hình rule đang áp dụng.
-- Lần triển khai thật tạo hoặc cập nhật file trên host lab.
-- `verify.yml` trả kết quả pass cho cả metadata lẫn nội dung.
-- Lần chạy deploy thứ hai thường có `changed=0` ở task `copy`; `debug` cũng không làm thay đổi host.
+- `--syntax-check` reports no structural errors.
+- `ansible-lint` reports no violations under the active rule configuration.
+- The real deployment creates or updates the file on the lab host.
+- `verify.yml` passes for both metadata and content.
+- The second deploy run typically shows `changed=0` on the `copy` task; `debug` also makes no host changes.
 
-**Không có lệnh nào ở trên được coi là đã chạy trong tài liệu này**. Đây là bài thực hành để người học thực thi trong môi trường phù hợp; kết quả còn phụ thuộc quyền, kết nối, Ansible/collection đã cài và trạng thái ban đầu.
+**None of the commands above are claimed to have been executed in this document.** This is a hands-on exercise for learners to run in an appropriate environment; outcomes depend on permissions, connectivity, installed Ansible/collections, and initial state.
 
-### 5.5. Tạo một lỗi hành vi có chủ đích trong lab
+### 5.5. Introducing an Intentional Behavioral Error in the Lab
 
-Để quan sát vì sao chỉ kiểm tra cú pháp/lint là chưa đủ, sau khi triển khai, sửa **duy nhất file trong lab**:
+To observe why syntax/lint checks alone are insufficient, after deploying, edit **only the file in the lab**:
 
 ```bash
-# Chạy trên máy LAB, không chạy trên production
+# Run on the LAB machine, never on production
 printf 'Manual change on lab\n' > /var/tmp/ansible-training-banner.txt
 ```
 
-Chạy `verify.yml`: nó phải báo lỗi vì nội dung thực tế khác `lab_banner_text`. Cú pháp `deploy.yml` và `verify.yml` vẫn không đổi nên kết quả syntax check và lint cũng không đổi.
+Run `verify.yml`: it must fail because actual content differs from `lab_banner_text`. The syntax of `deploy.yml` and `verify.yml` has not changed, so syntax-check and lint results remain unchanged.
 
-Sau đó chạy lại `deploy.yml`, rồi chạy `verify.yml`:
+Next, re-run `deploy.yml`, then run `verify.yml`:
 
 ```bash
 ansible-playbook -i inventory.ini deploy.yml \
@@ -355,196 +355,196 @@ ansible-playbook -i inventory.ini verify.yml \
   --limit lab01.example.internal
 ```
 
-Nếu điều kiện môi trường cho phép, lần triển khai sẽ khôi phục file về trạng thái khai báo và phép kiểm nội dung sẽ pass. Đây là một ví dụ nhỏ của **phát hiện sai lệch (drift) và hội tụ cấu hình**.
+Given suitable environment conditions, the deployment restores the file to its declared state and the content check passes. This is a small example of **drift detection and configuration convergence**.
 
-## 6. Idempotency là đặc tính hành vi, không phải quy tắc cú pháp
+## 6. Idempotency Is a Behavioral Property, Not a Syntax Rule
 
-Một role hoặc playbook được xem là **idempotent** trong phạm vi quản lý khi chạy lại với cùng đầu vào trên hệ thống đã đạt trạng thái mong muốn **không gây thay đổi không cần thiết**.
+A role or playbook is considered **idempotent** within its management scope when re-running it with identical inputs on a system already at the desired state **causes no unnecessary changes**.
 
-Ví dụ hai hướng viết:
+Compare two approaches:
 
-**Dễ gây thay đổi ở mỗi lần chạy:**
+**Likely to cause changes on every run:**
 
 ```yaml
-- name: Ghi timestamp mỗi khi chạy
+- name: Write timestamp on every run
   ansible.builtin.shell: date > /var/tmp/lab-generated-at.txt
 ```
 
-Lệnh tạo dữ liệu khác nhau ở mỗi lần gọi và module `shell` không thể tự biết liệu trạng thái mong muốn đã đạt hay chưa. Nó cũng có thể bị lint cảnh báo vì sử dụng shell hoặc thiếu cách khai báo trạng thái thay đổi. Cùng một lệnh chạy thành công nhiều lần **không chứng minh idempotency**.
+The command produces different data on every invocation, and `shell` cannot know whether the desired state has already been reached. It may also trigger lint warnings for using `shell` or lacking change reporting. The same command succeeding multiple times **does not prove idempotency**.
 
-**Thể hiện trạng thái mong muốn:**
+**Declaring desired state:**
 
 ```yaml
-- name: Đảm bảo banner có nội dung và quyền chuẩn
+- name: Ensure banner has standard content and permissions
   ansible.builtin.copy:
     dest: /var/tmp/ansible-training-banner.txt
     content: "Managed by Ansible - lab\n"
     mode: "0644"
 ```
 
-Với module có khả năng so sánh nội dung, Ansible có thể báo `ok` khi file đã đúng. Nhưng **`changed=0` ở mọi task chưa đủ** để tuyên bố playbook đúng hành vi: có thể task không hề quản lý một yêu cầu quan trọng, bị `when` bỏ qua, hoặc dùng `changed_when: false` để che một thay đổi có thật.
+With a module capable of comparing content, Ansible can report `ok` when the file is already correct. However, **`changed=0` across all tasks is not enough** to declare a playbook behaviorally correct: a task might fail to manage an essential requirement, get skipped by `when`, or use `changed_when: false` to hide a real modification.
 
-Để test idempotency có ý nghĩa, cần bảo đảm:
+For meaningful idempotency testing, ensure that:
 
-1. Lần chạy đầu **thực sự đưa host về trạng thái cần thiết** và được xác minh độc lập.
-2. Không có tác nhân ngoài tự đổi trạng thái giữa hai lần chạy.
-3. Lần chạy sau dùng **cùng input**, inventory, phiên bản role/collection và điều kiện môi trường.
-4. Không có thay đổi bất ngờ trong recap và kết quả quan sát vẫn đúng.
+1. The first run **actually brings the host to the required state** and is independently verified.
+2. No external actor alters state between the two runs.
+3. The second run uses the **same inputs**, inventory, role/collection versions, and environment conditions.
+4. No unexpected changes appear in the recap and observed outcomes remain accurate.
 
-Một số tác vụ được thiết kế cố ý thay đổi (ví dụ luân chuyển token định kỳ); cần mô tả ngoại lệ và điều kiện kỳ vọng rõ ràng, không ép mọi task luôn `changed=0`.
+Some tasks are intentionally designed to change on every run (e.g., scheduled token rotation); document those exceptions and expected conditions explicitly rather than forcing every task to report `changed=0`.
 
-## 7. Kiểm thử role và collection ở quy mô lớn hơn
+## 7. Testing Roles and Collections at Larger Scale
 
-Với playbook nhỏ, một môi trường lab và file `verify.yml` có thể đủ minh họa. Với **role**, **collection** hoặc nhiều platform, nên tách rõ các lớp test và có dữ liệu kiểm thử tái lập.
+For a small playbook, a single lab environment and `verify.yml` may suffice as an illustration. For **roles**, **collections**, or multi-platform support, separate test layers clearly and use reproducible test data.
 
-### Kiểm thử cấu trúc và hợp đồng đầu vào
+### Structural and Input-Contract Testing
 
-- Kiểm tra YAML và khả năng nạp role/collection bằng syntax check.
-- Chạy `ansible-lint` trên nội dung liên quan.
-- Kiểm tra biến công khai có mặc định hợp lý, không để lộ bí mật; với biến đầu vào quan trọng, dùng `ansible.builtin.assert` để kiểm tra kiểu/giá trị khi chạy.
-- Xác nhận version trong `requirements.yml` và runtime tương thích; môi trường CI cần dùng cùng dependencies với staging.
+- Check YAML and role/collection loadability with syntax checking.
+- Run `ansible-lint` across relevant content.
+- Ensure public variables have sensible defaults without exposing secrets; for critical input variables, use `ansible.builtin.assert` to validate types/values at runtime.
+- Verify versions in `requirements.yml` are compatible with the runtime; CI must use the same dependencies as staging.
 
-### Kiểm thử hội tụ và hậu điều kiện
+### Convergence and Postcondition Testing
 
-Một kịch bản role được triển khai lên môi trường thử phù hợp:
+A role scenario is executed against a suitable test environment:
 
-1. **Prepare:** khởi tạo host test, tạo dữ liệu đầu vào, xác định trạng thái ban đầu.
-2. **Converge:** gọi role/playbook và đưa tài nguyên về trạng thái mong muốn.
-3. **Verify:** kiểm tra file, package, service, port, API, quyền và những điều kiện thực tế được yêu cầu.
-4. **Idempotence:** chạy lại, đánh giá việc có thay đổi ngoài dự kiến.
-5. **Cleanup:** xóa hoặc hoàn nguyên tài nguyên thử nghiệm theo quy trình môi trường.
+1. **Prepare:** initialize the test host, create input fixtures, establish baseline state.
+2. **Converge:** invoke the role/playbook and bring resources to the desired state.
+3. **Verify:** inspect files, packages, services, ports, APIs, permissions, and required actual conditions.
+4. **Idempotence:** re-run and evaluate whether any unexpected changes occur.
+5. **Cleanup:** remove or revert test resources per environment policy.
 
-**Molecule** là một công cụ phổ biến để tổ chức vòng đời thử nghiệm role/collection. Có thể triển khai với container, VM hoặc môi trường phù hợp theo driver/plugin được cấu hình; không giả định mọi role đều test được đầy đủ trong container. Những role quản lý systemd, kernel, mạng, thiết bị vật lý hoặc dịch vụ phân tán có thể cần VM, thiết bị lab hoặc integration environment gần production hơn.
+**Molecule** is a popular tool for orchestrating the role/collection test lifecycle. It can run against containers, VMs, or other environments depending on configured drivers/plugins; do not assume every role can be fully tested in a container. Roles managing systemd, kernel settings, networking, physical devices, or distributed services may require VMs, lab hardware, or an integration environment closer to production.
 
-`ansible-test` phù hợp với quy trình phát triển nội dung Ansible/collection, bao gồm các bài kiểm thử sanity/unit/integration trong cấu trúc dự án tương ứng. Không nên chọn công cụ chỉ vì tên gọi; chọn **loại kiểm tra cần chứng minh** và môi trường có thể quan sát hành vi đó.
+`ansible-test` fits Ansible/collection content development workflows, including sanity, unit, and integration tests within the standard collection layout. Do not choose a tool just by name; choose based on **what needs to be proven** and an environment capable of observing that behavior.
 
-### Test ma trận môi trường
+### Environment Matrix Testing
 
-Một role cấu hình Linux có thể tương thích Ubuntu và Rocky Linux nhưng dùng package manager, tên service hoặc cấu trúc filesystem khác nhau. Khi đó test nên bao phủ các tổ hợp có rủi ro:
+A Linux configuration role may support both Ubuntu and Rocky Linux while handling different package managers, service names, or filesystem layouts. Tests should cover high-risk combinations:
 
-| Trục kiểm tra | Ví dụ | Rủi ro nếu bỏ qua |
+| Test axis | Examples | Risk if omitted |
 | --- | --- | --- |
-| Hệ điều hành | Ubuntu/Debian, Rocky/RHEL | Khác package, service, SELinux, đường dẫn. |
-| Phiên bản Ansible/collection | Các phiên bản được hỗ trợ trong CI | Module đổi argspec hoặc hành vi. |
-| Phạm vi inventory | Một host, một nhóm, staging | Lỗi biến theo nhóm, sai host hoặc xung đột. |
-| Trạng thái ban đầu | Tài nguyên chưa có, đã đúng, bị sửa thủ công | Chỉ test happy path, không phát hiện drift/khả năng hội tụ. |
-| Quyền truy cập | User thông thường, `become` cần thiết | Cú pháp pass nhưng runtime thiếu quyền. |
-| Dữ liệu cấu hình | Giá trị mặc định, giá trị ghi đè, secret | Lỗi Jinja2, lỗi Vault hoặc rò rỉ log. |
+| Operating system | Ubuntu/Debian, Rocky/RHEL | Differences in packages, services, SELinux, paths. |
+| Ansible/collection version | Versions supported in CI | Module argspec or behavior changes. |
+| Inventory scope | Single host, group, staging | Group variable errors, wrong hosts, or conflicts. |
+| Initial state | Resource absent, already compliant, manually modified | Testing only the happy path misses drift/convergence issues. |
+| Access privileges | Regular user, `become` required | Syntax passes while runtime lacks permissions. |
+| Configuration data | Defaults, overrides, secrets | Jinja2 errors, Vault failures, or log leakage. |
 
-Không cần chạy vô hạn các tổ hợp. Ưu tiên theo phạm vi hỗ trợ đã công bố, nguy cơ của thay đổi và khả năng tái lập môi trường.
+You do not need an infinite number of combinations. Prioritize based on stated support scope, change risk, and environment reproducibility.
 
-## 8. Áp dụng với Ansible Vault, network devices và deployment
+## 8. Applying the Layers to Ansible Vault, Network Devices, and Deployments
 
-Ba lớp kiểm tra vẫn cần dùng khi nội dung chuyển từ tệp đơn giản sang các nghiệp vụ hạ tầng khác.
+All three testing layers remain essential when moving from simple files to other infrastructure domains.
 
-### Với secret và Ansible Vault
+### With Secrets and Ansible Vault
 
-- **Syntax:** playbook có thể nạp được khi cung cấp Vault ID/mật khẩu cần thiết trong môi trường kiểm tra.
-- **Lint:** phát hiện một số mẫu không an toàn trong cách viết task, nhưng không bảo đảm secret không lộ trong mọi code path.
-- **Behavior:** thử trên môi trường an toàn với credential được cấp quyền; xác minh secret đến đúng nơi, quyền file chặt, log không chứa bản rõ và đường đổi/thu hồi secret hoạt động.
+- **Syntax:** playbooks load cleanly when required Vault IDs/passwords are supplied in the test environment.
+- **Lint:** catches certain unsafe task patterns, but cannot guarantee secrets never leak on every code path.
+- **Behavior:** test in a secure environment using authorized test credentials; verify secrets land in the intended destination with strict file permissions, logs contain no plaintext, and rotation/revocation paths work.
 
-`--diff` và output `debug` có thể lộ secret sau khi giải mã; dùng `no_log: true` và chỉ lưu artifact kiểm thử đã loại dữ liệu nhạy cảm. Không cho rằng Vault tự che mọi đầu ra runtime.
+`--diff` and `debug` output can expose secrets after decryption; use `no_log: true` and archive only sanitized test artifacts. Do not assume Vault automatically masks all runtime output.
 
-### Với thiết bị mạng
+### With Network Devices
 
-- **Syntax:** FQCN, tham số và cấu trúc playbook hợp lệ.
-- **Lint:** tên task, cấu trúc, quy tắc chung và các cảnh báo được hỗ trợ.
-- **Behavior:** dùng resource module `state: rendered` để xem trước lệnh offline; dùng `gathered` để đọc cấu hình, rồi kiểm tra CLI/telemetry vận hành thật sau khi thay đổi.
+- **Syntax:** valid FQCNs, parameters, and playbook structure.
+- **Lint:** task naming, structure, general rules, and supported warnings.
+- **Behavior:** use resource modules with `state: rendered` to preview commands offline; use `gathered` to read configuration, then inspect operational CLI/telemetry after changes.
 
-Không dùng check mode hoặc `rendered` như bằng chứng cổng mạng không bị mất kết nối. Với `overridden`/`deleted`, test trên lab cùng phương án console/OOB trước khi can thiệp thiết bị thật.
+Do not treat check mode or `rendered` as proof that management interfaces will not lose connectivity. For `overridden`/`deleted`, test in a lab with console/OOB recovery available before touching production devices.
 
-### Với triển khai ứng dụng
+### With Application Deployments
 
-- **Syntax:** gọi role, module tải artifact, handler và block/rescue đúng cấu trúc.
-- **Lint:** kiểm tra tính rõ ràng của task, quyền file, mô hình sử dụng shell và độ ổn định của dependency.
-- **Behavior:** kiểm tra artifact checksum, dịch vụ thực sự chạy, endpoint health, nội dung API, bản triển khai thứ hai không thay đổi bất thường; diễn tập rollback và đánh giá tương thích dữ liệu.
+- **Syntax:** valid role calls, artifact download modules, handlers, and `block`/`rescue` structures.
+- **Lint:** checks task clarity, file permissions, shell usage patterns, and dependency stability.
+- **Behavior:** verify artifact checksums, confirm the service actually runs, check health endpoints and API payloads, confirm a second deployment produces no unexpected changes, rehearse rollbacks, and assess data compatibility.
 
-Một deployment có thể pass syntax/lint và thậm chí HTTP health `200` nhưng vẫn sai nghiệp vụ nếu phiên bản cũ không đọc được schema sau migration. Kiểm thử hành vi cần bám **hợp đồng dữ liệu và rủi ro thực tế**, không chỉ cờ kết thúc của Ansible.
+A deployment can pass syntax/lint and even return HTTP health `200` yet still break business logic if an older version cannot read a post-migration schema. Behavior testing must track **data contracts and real risks**, not just Ansible's exit status.
 
-## 9. Thiết kế cổng CI/CD cho kiểm thử Ansible
+## 9. Designing CI/CD Gates for Ansible Testing
 
-Trong pipeline, nên chia các bước có mục đích và điều kiện pass/fail riêng:
+In a pipeline, separate steps by purpose and pass/fail criteria:
 
 ```mermaid
 flowchart LR
-    A["Pull request"] --> B["Cài dependency phiên bản cố định"]
+    A["Pull request"] --> B["Install pinned dependencies"]
     B --> C["YAML + ansible-playbook --syntax-check"]
     C --> D["ansible-lint"]
     D --> E["Lab / Molecule converge"]
-    E --> F["Verify hậu điều kiện"]
-    F --> G["Test idempotency"]
-    G --> H["Review kết quả & triển khai canary"]
+    E --> F["Verify postconditions"]
+    F --> G["Idempotency test"]
+    G --> H["Review results & canary deploy"]
 ```
 
-Ví dụ các lệnh cho dự án lab:
+Example commands for the lab project:
 
 ```bash
-# Gate 1: cú pháp
+# Gate 1: syntax
 ansible-playbook -i inventory.ini deploy.yml --syntax-check
 ansible-playbook -i inventory.ini verify.yml --syntax-check
 
-# Gate 2: quy tắc tĩnh
+# Gate 2: static rules
 ansible-lint deploy.yml verify.yml
 
-# Gate 3: chạy thật và kiểm chứng trên tài nguyên lab được cấp quyền
+# Gate 3: real run and verification on authorized lab resources
 ansible-playbook -i inventory.ini deploy.yml --limit lab01.example.internal
 ansible-playbook -i inventory.ini verify.yml --limit lab01.example.internal
 
-# Gate 4: kiểm tra chạy lại cùng input
+# Gate 4: re-run check with identical inputs
 ansible-playbook -i inventory.ini deploy.yml --limit lab01.example.internal
 ```
 
-Cần đánh giá **kết quả thay đổi của gate idempotency** bằng dữ liệu có cấu trúc hoặc output kiểm soát được. `ansible-playbook` có thể thoát mã 0 khi `changed > 0`, nên **chỉ kiểm tra exit code bằng 0 không đủ để xác nhận idempotency**. Trong CI thực tế, có thể dùng callback/report phù hợp hoặc công cụ test chuyên dụng để xác nhận số task thay đổi và loại trừ ngoại lệ đã định nghĩa.
+Evaluate **changed results at the idempotency gate** using structured data or controlled output. `ansible-playbook` can exit with code `0` even when `changed > 0`, so **checking only for exit code 0 is not enough to confirm idempotency**. In real CI, use an appropriate callback/report or dedicated test tool to verify the changed task count and exclude documented exceptions.
 
-Một pipeline hữu ích cần lưu bằng chứng:
+An effective pipeline preserves evidence:
 
-| Gate | Điều kiện pass | Bằng chứng |
+| Gate | Pass criterion | Evidence |
 | --- | --- | --- |
-| Cú pháp | Không có lỗi phân tích/nạp nội dung. | Log syntax check, revision được kiểm tra. |
-| Phong cách | Không có vi phạm rule bị cấu hình là lỗi. | Báo cáo lint, phiên bản/rule profile. |
-| Hội tụ | Deploy thật trên lab hoàn tất, không có host thất bại hoặc mất kết nối. | Recap, danh sách host, log đã lọc secret. |
-| Verify | Mọi hậu điều kiện quan trọng đạt. | Kết quả `assert`/API/metadata và tên môi trường. |
-| Idempotency | Lượt chạy sau không có thay đổi ngoài ngoại lệ. | Báo cáo `changed` và policy ngoại lệ. |
-| Triển khai canary | Health và chỉ số nghiệp vụ đạt trong thời gian theo dõi. | Telemetry, quyết định tiếp tục/rollback. |
+| Syntax | No parsing/content-loading errors. | Syntax-check logs, revision tested. |
+| Style | No violations of error-level rules. | Lint report, tool version/rule profile. |
+| Convergence | Real lab deployment finishes with no failed or unreachable hosts. | Recap, host list, secret-filtered logs. |
+| Verify | All critical postconditions pass. | `assert`/API/metadata results and environment name. |
+| Idempotency | Subsequent run makes no changes beyond exceptions. | `changed` report and exception policy. |
+| Canary rollout | Health and business metrics hold during observation window. | Telemetry, proceed/rollback decision. |
 
-**Không chạy gate hành vi trên production chỉ để thay thế staging.** Test làm thay đổi tài nguyên phải dùng môi trường đã cấp quyền và có kế hoạch phục hồi. Khi cần đánh giá production, cân nhắc tác vụ quan sát chỉ đọc, phạm vi `--limit`, maintenance window và phê duyệt vận hành.
+**Do not run behavior-modifying gates against production merely as a substitute for staging.** Tests that mutate resources must use authorized environments with recovery plans. When evaluating production, consider read-only observation tasks, `--limit` scoping, maintenance windows, and operational approvals.
 
-## 10. Những ngộ nhận thường gặp
+## 10. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai? | Cách xử lý |
+| Misconception | Why it is wrong | How to handle |
 | --- | --- | --- |
-| “`--syntax-check` pass là playbook đúng.” | Chỉ chứng minh lớp cú pháp/nạp nội dung, chưa thực thi. | Chạy lint và kiểm chứng hậu điều kiện trên môi trường phù hợp. |
-| “Lint không báo lỗi nghĩa là không có bug.” | Phân tích tĩnh không thấy mọi trạng thái runtime và nghiệp vụ. | Test hành vi, kiểm tra edge case, regression. |
-| “`--check --diff` tương đương chạy thật.” | Module có giới hạn check/diff; không chứng minh service/API hoạt động. | Chạy thật trong lab rồi quan sát kết quả. |
-| “Exit code 0 chứng minh idempotency.” | Có thể thành công nhưng vẫn `changed>0`. | Kiểm tra số thay đổi và trạng thái thực lần hai. |
-| “`changed=0` nghĩa là không có drift.” | Task có thể skip, không quản lý đủ thuộc tính hoặc host unreachable. | Theo dõi phạm vi và thêm các phép kiểm thuộc tính cần thiết. |
-| “Cứ thêm `changed_when: false` để hết báo thay đổi.” | Che kết quả thay vì sửa nguyên nhân. | Dùng module khai báo trạng thái hoặc điều kiện `creates`/`removes` thích hợp. |
-| “Test pass trên một distro là dùng được mọi môi trường.” | Package, service, permission và dependency khác nhau. | Test ma trận những nền tảng đã cam kết hỗ trợ. |
-| “Đã mã hóa Vault thì log test không lộ secret.” | Mật khẩu/bản rõ có thể xuất hiện sau giải mã. | Dùng `no_log`, kiểm soát log và credential. |
-| “Molecule bắt buộc phải dùng Docker.” | Driver, platform và backend thử nghiệm phụ thuộc cấu hình. | Chọn môi trường mô phỏng đúng tính năng cần kiểm. |
+| "Passing `--syntax-check` means the playbook is right." | Only proves syntax/loading layer, not execution. | Run linting and verify postconditions in an appropriate environment. |
+| "No lint errors means no bugs." | Static analysis cannot observe runtime state or business logic. | Test behavior, edge cases, and regressions. |
+| "`--check --diff` equals a real run." | Modules have check/diff limits; does not prove services/APIs work. | Execute for real in a lab and observe outcomes. |
+| "Exit code 0 proves idempotency." | Run can succeed while still reporting `changed>0`. | Inspect change counts and actual state on the second run. |
+| "`changed=0` means there is no drift." | Tasks may be skipped, miss attributes, or hit unreachable hosts. | Track scope and add required attribute checks. |
+| "Just add `changed_when: false` to stop change reports." | Masks the report instead of fixing the root cause. | Use state-declarative modules or proper `creates`/`removes` guards. |
+| "Tests passing on one distro work everywhere." | Packages, services, permissions, and dependencies differ. | Run matrix tests across committed supported platforms. |
+| "Vault encryption keeps test logs secret-free." | Plaintext values can appear after decryption. | Use `no_log`, control logs, and restrict credentials. |
+| "Molecule requires Docker." | Driver, platform, and test backend depend on configuration. | Pick an environment that accurately simulates the features under test. |
 
-## 11. Checklist nghiệm thu bài học
+## 11. Lesson Acceptance Checklist
 
-- [ ] Phân biệt được kiểm tra **cú pháp**, **phong cách/quy tắc tĩnh** và **hành vi thực tế**.
-- [ ] Dùng được `ansible-playbook --syntax-check` và hiểu nó **không chạy task**.
-- [ ] Dùng được `ansible-lint`, giải thích được một rule vi phạm mà syntax check vẫn cho qua.
-- [ ] Biết rằng `yamllint` kiểm tra YAML chứ không thay thế ngữ nghĩa của Ansible.
-- [ ] Có playbook deploy dùng module khai báo trạng thái, biến từ inventory và quyền file xác định.
-- [ ] Có test `stat`/`slurp`/`assert` kiểm tra hậu điều kiện độc lập với recap triển khai.
-- [ ] Biết dùng `--check --diff` để dự báo thay đổi và nêu được những giới hạn của check mode.
-- [ ] Kiểm thử được trạng thái sau deploy và việc chạy lại có idempotent hay không.
-- [ ] Có khả năng tạo và phát hiện một sai lệch có chủ đích trên host lab.
-- [ ] Hiểu vì sao kiểm thử phải mở rộng theo OS, phiên bản dependency, quyền, inventory và biến.
-- [ ] Có kế hoạch bảo vệ secret và không đưa kết quả nhạy cảm vào log kiểm thử.
-- [ ] Có cổng CI/CD phân biệt lint pass, verify pass và trạng thái vận hành sau rollout.
+- [ ] Can distinguish **syntax checking**, **style/static linting**, and **actual behavior verification**.
+- [ ] Can use `ansible-playbook --syntax-check` and understands it **does not execute tasks**.
+- [ ] Can run `ansible-lint` and explain a rule violation that syntax checking lets pass.
+- [ ] Knows that `yamllint` validates YAML rather than replacing Ansible semantics.
+- [ ] Has a deploy playbook using state-declarative modules, inventory variables, and explicit file permissions.
+- [ ] Has `stat`/`slurp`/`assert` tests checking postconditions independently of the deploy recap.
+- [ ] Knows how to use `--check --diff` to preview changes and state check-mode limitations.
+- [ ] Can test post-deploy state and whether re-runs are idempotent.
+- [ ] Can introduce and detect intentional drift on a lab host.
+- [ ] Understands why testing must expand across OS, dependency versions, permissions, inventory, and variables.
+- [ ] Has a plan to protect secrets and prevent sensitive values from entering test logs.
+- [ ] Has CI/CD gates distinguishing lint pass, verify pass, and post-rollout operational health.
 
-Trong thực tế, **kiểm tra cú pháp** giúp phát hiện lỗi cấu trúc sớm; **kiểm tra phong cách** duy trì chất lượng và cảnh báo những mẫu cấu hình dễ gây sự cố; còn **kiểm chứng hành vi** cung cấp bằng chứng rằng hạ tầng đạt trạng thái yêu cầu trên môi trường đã thử. Chỉ khi kết hợp các lớp này với inventory, biến, roles, collections, Vault và quy trình triển khai phù hợp, đội DevOps mới có đủ cơ sở để vận hành Ansible nhất quán trên nhiều máy.
+In practice, **syntax checking** catches structural errors early; **style linting** maintains quality and flags error-prone patterns; and **behavior verification** provides evidence that infrastructure meets required state in the tested environment. Only by combining these layers with proper inventory, variables, roles, collections, Vault, and deployment workflows does a DevOps team gain the basis to operate Ansible consistently across multiple machines.
 
-### Tài liệu tham khảo
+### References
 
-- [Ansible — ansible-playbook CLI: syntax-check, check, diff và limit](https://docs.ansible.com/projects/ansible/latest/cli/ansible-playbook.html)
-- [Ansible — Check mode và diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)
-- [Ansible Lint — Documentation, rules và profiles](https://ansible.readthedocs.io/projects/lint/)
+- [Ansible — ansible-playbook CLI: syntax-check, check, diff, and limit](https://docs.ansible.com/projects/ansible/latest/cli/ansible-playbook.html)
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)
+- [Ansible Lint — Documentation, rules, and profiles](https://ansible.readthedocs.io/projects/lint/)
 - [Molecule — Documentation](https://ansible.readthedocs.io/projects/molecule/)
 - [Ansible — ansible.builtin.assert](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html)
 - [Ansible — ansible.builtin.stat](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html)

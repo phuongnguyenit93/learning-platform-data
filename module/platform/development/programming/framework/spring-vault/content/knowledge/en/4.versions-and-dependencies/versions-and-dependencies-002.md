@@ -1,29 +1,29 @@
-# Quan hệ giữa Spring Vault, Spring Boot và Spring Cloud release train
+# Relationship Between Spring Vault, Spring Boot, and the Spring Cloud Release Train
 
-Trong ứng dụng Java dùng HashiCorp Vault, có hai cách tích hợp thường gặp: gọi API Vault bằng `VaultTemplate` của **Spring Vault** hoặc để **Spring Cloud Vault** đưa secret từ Vault vào cấu hình Spring Boot khi ứng dụng khởi động. Hai cách này có thể kết hợp, nhưng chúng thuộc các lớp dependency khác nhau. Nếu chọn sai Spring Cloud release train so với Spring Boot, ứng dụng có thể lỗi trước khi kịp xác thực workload hoặc đọc KV secret.
+In Java applications using HashiCorp Vault, there are two common integration approaches: calling Vault APIs via **Spring Vault**'s `VaultTemplate`, or letting **Spring Cloud Vault** inject secrets from Vault into Spring Boot configuration at startup. The two approaches can be combined, but they belong to different dependency layers. Choosing the wrong Spring Cloud release train for your Spring Boot version can cause the application to fail before it ever authenticates a workload or reads a KV secret.
 
-**Chương:** Phiên bản và phụ thuộc. **Mục tiêu bài học:** phân biệt Spring Vault Core, Spring Cloud Vault và Spring Boot; hiểu cách BOM/release train xác định các phiên bản đi cùng nhau; cấu hình dependency cho Maven/Gradle; kiểm tra bản thực sự được nạp; và nâng cấp an toàn khi ứng dụng còn dùng KV secrets, token/lease, Transit encryption hoặc PKI.
+**Chapter:** Versions and Dependencies. **Learning objectives:** distinguish Spring Vault Core, Spring Cloud Vault, and Spring Boot; understand how BOMs/release trains determine which versions go together; configure Maven/Gradle dependencies; inspect which versions are actually resolved; and upgrade safely when applications still use KV secrets, tokens/leases, Transit encryption, or PKI.
 
-> **Thời điểm đối chiếu: 25/11/2026.** Bảng phiên bản sử dụng các release chính thức đã xuất bản đến ngày này. Spring Cloud, Spring Boot và Spring Vault có lịch phát hành riêng; luôn xem release notes, tình trạng hỗ trợ và dependency tree của **bản vá chính xác** trước khi triển khai.
+> **Reference baseline: 2026-11-25.** The version table uses official releases published up to this date. Spring Cloud, Spring Boot, and Spring Vault follow separate release schedules; always review release notes, support status, and the dependency tree of the **exact patch** before deploying.
 
-## 1. Ba tên gần nhau nhưng không phải ba phiên bản của cùng một thư viện
+## 1. Three Similar Names, Not Three Versions of the Same Library
 
-| Thành phần | Dependency / BOM tiêu biểu | Trách nhiệm |
+| Component | Typical Dependency / BOM | Responsibility |
 | --- | --- | --- |
-| **Spring Boot** | `org.springframework.boot:spring-boot-dependencies` hoặc `spring-boot-starter-parent` | Quản lý nền Spring Framework, Jackson, HTTP client, logging, test và quy trình khởi động/auto-configuration |
-| **Spring Cloud release train** | `org.springframework.cloud:spring-cloud-dependencies` | Chọn **một bộ phiên bản tương thích** cho Spring Cloud Config, Commons, Vault, Gateway, Kubernetes... theo thế hệ Spring Boot |
-| **Spring Cloud Vault** | `org.springframework.cloud:spring-cloud-starter-vault-config` (kèm `spring-cloud-vault-config`) | Tích hợp Vault làm nguồn cấu hình cho `Environment`, Config Data, xác thực, secret backends và một số cơ chế vòng đời |
-| **Spring Vault Core** | `org.springframework.vault:spring-vault-core` | Thư viện trực tiếp làm việc với Vault: `VaultTemplate`, KV, authentication, token/lease, Transit, PKI |
-| **HashiCorp Vault Server** | Dịch vụ riêng, không phải dependency Maven | Lưu/duy trì secrets và policies, thực thi ACL, Transit/PKI, cấp token/lease |
+| **Spring Boot** | `org.springframework.boot:spring-boot-dependencies` or `spring-boot-starter-parent` | Manages Spring Framework baseline, Jackson, HTTP clients, logging, testing, and startup/auto-configuration |
+| **Spring Cloud release train** | `org.springframework.cloud:spring-cloud-dependencies` | Selects **a compatible set of module versions** for Spring Cloud Config, Commons, Vault, Gateway, Kubernetes, etc., aligned with a Spring Boot generation |
+| **Spring Cloud Vault** | `org.springframework.cloud:spring-cloud-starter-vault-config` (with `spring-cloud-vault-config`) | Integrates Vault as a configuration source for `Environment`, Config Data, authentication, secret backends, and lifecycle mechanisms |
+| **Spring Vault Core** | `org.springframework.vault:spring-vault-core` | Direct Vault client library: `VaultTemplate`, KV, authentication, tokens/leases, Transit, PKI |
+| **HashiCorp Vault Server** | Separate service, not a Maven dependency | Stores/maintains secrets and policies, enforces ACLs, runs Transit/PKI, issues tokens/leases |
 
-**Spring Cloud Vault xây dựng trên Spring Vault Core.** Khi thêm starter Cloud Vault, thông thường classpath đã có `spring-vault-core` như dependency bắc cầu. Vì vậy cần phân biệt:
+**Spring Cloud Vault builds on top of Spring Vault Core.** When you add the Cloud Vault starter, `spring-vault-core` is typically already on the classpath as a transitive dependency. Therefore, distinguish clearly:
 
-- **Spring Vault 4.1.2**: phiên bản thư viện `spring-vault-core`.
-- **Spring Cloud Vault 5.1.0**: phiên bản **một module** trong Spring Cloud.
-- **Spring Cloud 2026.0.0**: phiên bản **release train/BOM**, không phải số phiên bản của starter Cloud Vault.
-- **Spring Boot 4.2.0**: phiên bản nền ứng dụng; BOM Boot quản lý Spring Framework 7.1.0 cùng nhiều thành phần khác.
+- **Spring Vault 4.1.2**: version of the `spring-vault-core` library.
+- **Spring Cloud Vault 5.1.0**: version of **one module** within Spring Cloud.
+- **Spring Cloud 2026.0.0**: version of the **release train/BOM**, not the version number of the Cloud Vault starter.
+- **Spring Boot 4.2.0**: application baseline version; the Boot BOM manages Spring Framework 7.1.0 and many other components.
 
-Không có quy tắc “Spring Boot 4.x thì Spring Cloud Vault 4.x”. Số major của các thành phần khác nhau được đặt độc lập.
+There is no rule like "Spring Boot 4.x implies Spring Cloud Vault 4.x." Major version numbers across these components are assigned independently.
 
 ```text
   Java runtime (JDK)
@@ -31,71 +31,71 @@ Không có quy tắc “Spring Boot 4.x thì Spring Cloud Vault 4.x”. Số maj
          ▼
   Spring Boot parent / BOM ──► Spring Framework, Jackson, HTTP client...
          │
-         │  Chọn Spring Cloud release train tương thích với Boot
+         │  Choose the Spring Cloud release train compatible with Boot
          ▼
   Spring Cloud BOM (spring-cloud-dependencies)
          │
          ▼
   Spring Cloud Vault starter / config
-         │  dùng
+         │  uses
          ▼
   Spring Vault Core (VaultTemplate, auth, token/lease, Transit, PKI)
-         │  HTTPS / Vault API + policy của workload
+         │  HTTPS / Vault API + workload policy
          ▼
   HashiCorp Vault Server
 ```
 
-**Khi chỉ cần `VaultTemplate`** để đọc/ghi KV hoặc gọi Transit/PKI, một ứng dụng Spring Framework thuần có thể dùng `spring-vault-core` trực tiếp, không bắt buộc có Spring Cloud release train hay Spring Boot. **Khi muốn import secrets thành cấu hình ứng dụng** trong Spring Boot, `spring-cloud-starter-vault-config` và release train tương ứng thường là lựa chọn hợp lý hơn.
+**When you only need `VaultTemplate`** to read/write KV or call Transit/PKI, a plain Spring Framework application can use `spring-vault-core` directly without requiring a Spring Cloud release train or Spring Boot. **When you want to import secrets as application configuration** in Spring Boot, `spring-cloud-starter-vault-config` and the matching release train are usually the better fit.
 
-## 2. Release train giải quyết vấn đề gì?
+## 2. What Problem Does a Release Train Solve?
 
-Spring Cloud gồm nhiều dự án có tốc độ phát hành khác nhau. Release train (ví dụ **2025.1.x – Oakwood**) là **tập hợp các phiên bản module đã được phối hợp theo một thế hệ Spring Boot**, công bố qua BOM `spring-cloud-dependencies`. Một bản service release của train có thể chứa Spring Cloud Vault 5.0.4, Spring Cloud Config 5.0.7 và Spring Cloud Commons 5.0.5; các module **không nhất thiết có cùng số patch**.
+Spring Cloud consists of multiple projects moving at different release speeds. A release train (for example, **2025.1.x – Oakwood**) is **a coordinated set of module versions aligned with a Spring Boot generation**, published via the `spring-cloud-dependencies` BOM. A service release of a train might include Spring Cloud Vault 5.0.4, Spring Cloud Config 5.0.7, and Spring Cloud Commons 5.0.5; the modules **do not necessarily share the same patch number**.
 
-Spring Boot BOM và Spring Cloud BOM có trách nhiệm bổ sung nhau:
+The Spring Boot BOM and Spring Cloud BOM complement each other:
 
-1. **Boot parent/BOM** xác định nền tảng Spring Framework, Jackson và phần lớn dependency cho ứng dụng.
-2. **Cloud BOM** chọn phiên bản các **module Spring Cloud**, trong đó có Spring Cloud Vault, tương ứng với Boot.
-3. **Spring Cloud Vault** phụ thuộc vào Spring Vault Core; phiên bản Core được quản lý qua dependency management của bộ thư viện đang sử dụng.
-4. **Trình giải quyết dependency** (Maven/Gradle) quyết định phiên bản cuối cùng; override trực tiếp, BOM import, dependency bắc cầu và quy tắc chọn phiên bản có thể ảnh hưởng kết quả.
+1. **The Boot parent/BOM** determines the Spring Framework baseline, Jackson, and most core dependencies for the application.
+2. **The Cloud BOM** selects the versions of **Spring Cloud modules**, including Spring Cloud Vault, matching Boot.
+3. **Spring Cloud Vault** depends on Spring Vault Core; the Core version is managed through the dependency management of the chosen stack.
+4. **The dependency resolver** (Maven/Gradle) decides the final version; direct overrides, BOM imports, transitive dependencies, and resolution rules can affect the outcome.
 
-Nhập BOM chỉ **quản lý phiên bản**, không tự thêm thư viện vào classpath. Bạn vẫn phải khai báo `spring-cloud-starter-vault-config` trong `dependencies` khi muốn dùng starter.
+Importing a BOM only **manages versions**—it does not add libraries to the classpath by itself. You still need to declare `spring-cloud-starter-vault-config` in `dependencies` to use the starter.
 
-> **Release train không phải bằng chứng đã vá mọi lỗ hổng mới phát hiện.** Khi có CVE ở Spring Vault Core, phải xác minh phiên bản `spring-vault-core` thực sự được resolve, kể cả đang dùng bản train mới nhất.
+> **A release train is not proof that every newly discovered vulnerability is patched.** When a CVE affects Spring Vault Core, you must verify the exact `spring-vault-core` version actually resolved, even if you are on the latest train release.
 
-## 3. Ma trận Spring Boot ↔ Spring Cloud ↔ Spring Cloud Vault
+## 3. Spring Boot ↔ Spring Cloud ↔ Spring Cloud Vault Matrix
 
-Các dòng dưới đây dựa trên thông báo phát hành, tài liệu tương thích và danh sách module chính thức đến **25/11/2026**:
+The rows below are based on release announcements, compatibility documentation, and official module lists as of **2026-11-25**:
 
-| Spring Boot | Nền Spring Framework | Spring Cloud release train | Spring Cloud Vault trong bản train nêu ở đây | Trạng thái và ghi chú |
+| Spring Boot | Spring Framework Baseline | Spring Cloud Release Train | Spring Cloud Vault in Listed Train | Status and Notes |
 | --- | --- | --- | --- | --- |
-| **4.2.x** | **7.1.x** | **2026.0.x – Paddington**; GA **2026.0.0** | **5.1.0** | Bản train mới công bố 20/11/2026, dựa trên Boot **4.2.0** |
-| **4.0.x / 4.1.x** | **7.0.x** | **2025.1.x – Oakwood**; bản **2025.1.5** | **5.0.4** | Từ **2025.1.2** trở đi mới công bố tương thích Boot 4.1.x |
-| **3.5.x** | **6.2.x** | **2025.0.x – Northfields**; bản **2025.0.3** | **4.3.3** | Bản 2025.0.3 phát hành 11/06/2026; dòng 2025.0.x **hết hỗ trợ nguồn mở 30/06/2026** |
-| **3.4.x** | **6.2.x** | **2024.0.x – Moorgate** | Nhánh **4.2.x** | Dòng đã hết vòng đời hỗ trợ nguồn mở, chỉ dùng khi duy trì hệ thống cũ và có kế hoạch nâng cấp |
-| **3.2.x / 3.3.x** | **6.1.x** | **2023.0.x – Leyton** | Nhánh **4.1.x** | Hỗ trợ Boot 3.3 từ bản train 2023.0.2; dòng đã hết vòng đời nguồn mở |
+| **4.2.x** | **7.1.x** | **2026.0.x – Paddington**; GA **2026.0.0** | **5.1.0** | New train announced 2026-11-20, based on Boot **4.2.0** |
+| **4.0.x / 4.1.x** | **7.0.x** | **2025.1.x – Oakwood**; release **2025.1.5** | **5.0.4** | Compatibility with Boot 4.1.x declared starting from **2025.1.2** |
+| **3.5.x** | **6.2.x** | **2025.0.x – Northfields**; release **2025.0.3** | **4.3.3** | 2025.0.3 released 2026-06-11; 2025.0.x line **OSS support ended 2026-06-30** |
+| **3.4.x** | **6.2.x** | **2024.0.x – Moorgate** | **4.2.x** branch | OSS end-of-life reached; use only while maintaining legacy systems with an upgrade plan |
+| **3.2.x / 3.3.x** | **6.1.x** | **2023.0.x – Leyton** | **4.1.x** branch | Boot 3.3 supported from train 2023.0.2; OSS end-of-life reached |
 
-Trong bảng, **5.1.0 / 5.0.4 / 4.3.3 là số phiên bản Spring Cloud Vault**, không phải Spring Vault Core. Chẳng hạn, Spring Cloud **2026.0.0** công bố Spring Cloud Vault **5.1.0**, đồng thời ghi việc nâng thế hệ thư viện nền lên **Spring Vault 4.1**. Không được suy số patch của `spring-vault-core` từ phiên bản train: cần dùng dependency tree để xác nhận.
+In this table, **5.1.0 / 5.0.4 / 4.3.3 are Spring Cloud Vault version numbers**, not Spring Vault Core. For example, Spring Cloud **2026.0.0** ships Spring Cloud Vault **5.1.0** while noting the underlying library upgrade to **Spring Vault 4.1**. Do not infer the patch number of `spring-vault-core` from the train version: inspect the dependency tree to confirm.
 
-**Lựa chọn theo tình huống:**
+**Choosing by scenario:**
 
-- Dự án mới chọn **Boot 4.2.0**: ghép **Cloud 2026.0.0**, starter Cloud Vault **5.1.0**; kiểm tra thêm patch Spring Vault Core thực tế.
-- Dự án đang chạy **Boot 4.1.x**: ghép **Cloud 2025.1.5**, Cloud Vault **5.0.4**; không tự chuyển riêng starter sang nhánh 5.1 khi vẫn giữ Boot 4.1.
-- Dự án **Boot 3.5.x**: về mặt tương thích lịch sử dùng Cloud **2025.0.x**, nhưng bản train này đã hết hỗ trợ nguồn mở vào giữa năm 2026; cần kế hoạch nâng cấp hoặc phương án hỗ trợ bảo mật phù hợp.
-- Khi bắt gặp `spring-cloud-starter-vault-config:5.1.0` trong một dự án Boot 3.5 hoặc Boot 4.0, hãy kiểm tra lại cả BOM: đây là dấu hiệu trộn các thế hệ Spring Cloud.
+- New project choosing **Boot 4.2.0**: pair **Cloud 2026.0.0** with Cloud Vault starter **5.1.0**; also inspect the actual Spring Vault Core patch.
+- Existing project on **Boot 4.1.x**: pair **Cloud 2025.1.5** with Cloud Vault **5.0.4**; do not bump only the starter to the 5.1 branch while keeping Boot 4.1.
+- Project on **Boot 3.5.x**: historically compatible with Cloud **2025.0.x**, but that train reached end of OSS support in mid-2026; establish an upgrade plan or appropriate security support path.
+- If you encounter `spring-cloud-starter-vault-config:5.1.0` in a Boot 3.5 or Boot 4.0 project, inspect the entire BOM: that is a sign of mixing Spring Cloud generations.
 
-Nguồn: [Spring Cloud – bảng tương thích và EOL](https://spring.io/projects/spring-cloud/), [Spring Cloud 2026.0.0 GA](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/), [Spring Cloud 2025.1.5 GA](https://spring.io/blog/2026/11/20/spring-cloud-2025-1-5-has-been-released/), [Spring Cloud 2025.0.3](https://spring.io/blog/2026/06/11/spring-cloud-2025-0-3-aka-northfields-has-been-released/) và [Spring Boot 4.2 – System Requirements](https://docs.spring.io/spring-boot/system-requirements.html).
+Sources: [Spring Cloud – Compatibility & EOL Table](https://spring.io/projects/spring-cloud/), [Spring Cloud 2026.0.0 GA](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/), [Spring Cloud 2025.1.5 GA](https://spring.io/blog/2026/11/20/spring-cloud-2025-1-5-has-been-released/), [Spring Cloud 2025.0.3](https://spring.io/blog/2026/06/11/spring-cloud-2025-0-3-aka-northfields-has-been-released/), and [Spring Boot 4.2 – System Requirements](https://docs.spring.io/spring-boot/system-requirements.html).
 
-### Không nhầm tương thích với còn được hỗ trợ
+### Do Not Confuse Compatibility with Active Support
 
-Một bộ `Boot 3.5 + Cloud 2025.0` vẫn có thể chạy đúng về mặt nhị phân nhưng **không còn nhận bản vá nguồn mở mới** sau khi kết thúc thời hạn hỗ trợ. Hãy xem đồng thời:
+A `Boot 3.5 + Cloud 2025.0` stack may still be binary-compatible yet **no longer receive new OSS patches** once its support window closes. Evaluate all three together:
 
-1. Tính tương thích API/ABI giữa Boot, Framework, Cloud và Vault.
-2. Trạng thái hỗ trợ của từng dòng và bản vá bảo mật có sẵn.
-3. Khả năng vận hành với phương thức xác thực, secrets engines và chính sách Vault của hệ thống.
+1. API/ABI compatibility across Boot, Framework, Cloud, and Vault.
+2. Support status of each release line and available security patches.
+3. Operational compatibility with your system's authentication methods, secrets engines, and Vault policies.
 
-## 4. Ví dụ Maven: Spring Boot 4.2.0 + Spring Cloud 2026.0.0
+## 4. Maven Example: Spring Boot 4.2.0 + Spring Cloud 2026.0.0
 
-Ví dụ tối giản này dùng Java 17, Spring Boot parent quản lý dependency nền và Spring Cloud BOM chọn đúng phiên bản Cloud Vault starter:
+This minimal example uses Java 17, the Spring Boot parent to manage core dependencies, and the Spring Cloud BOM to select the matching Cloud Vault starter version:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -141,16 +141,16 @@ Ví dụ tối giản này dùng Java 17, Spring Boot parent quản lý dependen
 </project>
 ```
 
-**Đọc POM:**
+**Reading the POM:**
 
-- Parent Boot **4.2.0** quản lý Spring Framework **7.1.0** và phần lớn dependency nền; Java 17 là mức tối thiểu được Boot 4.2 công bố.
-- Cloud BOM **2026.0.0** chọn starter Cloud Vault tương ứng; không cần ghi thủ công `<version>5.1.0</version>` cho starter.
-- Starter kéo thêm `spring-cloud-vault-config` và Spring Vault Core. Không khai báo `spring-vault-core` lần hai với số phiên bản ngẫu nhiên nếu chưa có nhu cầu và chưa phân tích dependency.
-- Đoạn POM chỉ thể hiện **quan hệ dependency**. Ứng dụng cần code khởi động, kết nối Vault, CA/TLS, workload identity, role và policy hợp lệ mới hoạt động thực tế.
+- Boot parent **4.2.0** manages Spring Framework **7.1.0** and most core dependencies; Java 17 is the documented minimum for Boot 4.2.
+- Cloud BOM **2026.0.0** selects the matching Cloud Vault starter; there is no need to specify `<version>5.1.0</version>` manually on the starter.
+- The starter transitively pulls in `spring-cloud-vault-config` and Spring Vault Core. Do not declare `spring-vault-core` a second time with an arbitrary version unless you have a clear need and have analyzed the dependency graph.
+- This POM only expresses **dependency relationships**. An application still needs startup code, Vault connectivity, CA/TLS trust, workload identity, roles, and valid policies to actually work.
 
-## 5. Ví dụ Gradle Kotlin DSL cùng bộ phiên bản
+## 5. Gradle Kotlin DSL Example with the Same Version Set
 
-Với `build.gradle.kts` dùng Spring Boot plugin và plugin dependency management:
+For `build.gradle.kts` using the Spring Boot plugin and dependency management plugin:
 
 ```kotlin
 plugins {
@@ -180,13 +180,13 @@ dependencies {
 }
 ```
 
-Ví dụ Gradle này **cố ý không ghi phiên bản trên starter**: nó được quản lý bởi Cloud BOM. Nếu dự án đã dùng version catalog, native Gradle platform hoặc cơ chế dependency management khác, chỉ nên có một chiến lược quản lý phiên bản rõ ràng; kiểm tra phiên bản thực tế bằng `dependencyInsight`.
+This Gradle example **intentionally omits the version on the starter**: it is managed by the Cloud BOM. If your project already uses a version catalog, native Gradle platform, or another dependency management mechanism, stick to a single clear version-management strategy and inspect actual resolved versions with `dependencyInsight`.
 
-Đối với **Boot 4.1**, đổi cả plugin Boot và Cloud BOM sang cặp được công bố tương thích (ví dụ Boot **4.1.3** + Cloud **2025.1.5**). Đổi mỗi Cloud BOM sang `2026.0.0` trong khi giữ Boot 4.1 có thể tạo xung đột phiên bản và vượt ngoài bộ tương thích đã công bố.
+For **Boot 4.1**, change both the Boot plugin and the Cloud BOM to a published compatible pair (for example, Boot **4.1.3** + Cloud **2025.1.5**). Switching only the Cloud BOM to `2026.0.0` while keeping Boot 4.1 can introduce version conflicts and step outside the published compatibility matrix.
 
-## 6. Cấu hình Vault khi dùng Spring Cloud Vault starter
+## 6. Vault Configuration When Using the Spring Cloud Vault Starter
 
-Với Spring Boot, Spring Cloud Vault dùng **Config Data API** để nạp secret thành thuộc tính trong `Environment` từ sớm trong chu trình khởi động. Trong `application.yml`, ví dụ workload chạy trên Kubernetes với Vault role `orders-read`:
+With Spring Boot, Spring Cloud Vault uses the **Config Data API** to load secrets as properties in `Environment` early in the startup lifecycle. In `application.yml`, here is an example for a workload running on Kubernetes with Vault role `orders-read`:
 
 ```yaml
 spring:
@@ -206,21 +206,21 @@ spring:
         backend: secret
 ```
 
-Đây là ví dụ **tên host và role minh họa**, cần thay bằng thông tin thực tế. Ứng dụng dùng token của ServiceAccount để đăng nhập Vault; Vault role phải được ánh xạ đúng namespace/ServiceAccount và policy chỉ cho phép những secret cần thiết. Đừng đưa root token, client secret hoặc giá trị KV nhạy cảm vào Git hay log.
+These **hostname and role values are illustrative** and must be replaced with real environment details. The application uses the ServiceAccount token to log in to Vault; the Vault role must map to the right namespace/ServiceAccount, and the policy should permit only the necessary secrets. Never place root tokens, client secrets, or sensitive KV values in Git or logs.
 
-Với `spring.config.import: "vault://"`, Cloud Vault đưa các property được phép đọc từ KV vào Spring Environment theo context/profile đã cấu hình. Đọc cấu hình qua `@ConfigurationProperties`/`@Value` khác với chủ động thao tác secret bằng `VaultTemplate`. Chẳng hạn:
+With `spring.config.import: "vault://"`, Cloud Vault exposes permitted KV entries in Spring `Environment` according to the configured context/profile. Reading configuration via `@ConfigurationProperties`/`@Value` differs from actively manipulating secrets with `VaultTemplate`. For instance:
 
-- Cấu hình JDBC tĩnh được nạp khi boot: **Cloud Vault Config Data** thường phù hợp.
-- Đọc một khóa KV theo yêu cầu hoặc mã hóa dữ liệu bằng Transit: dùng **Spring Vault Core/`VaultTemplate`**.
-- Chứng chỉ PKI hoặc thông tin đăng nhập có **lease và vòng đời ngắn**: cần chủ động chọn mô hình gia hạn/rotation, cách ứng dụng cập nhật credential và xử lý lease hết hạn; nạp cấu hình một lần khi khởi động không tự bảo đảm mọi client dùng credential mới.
+- Static JDBC settings loaded at boot: **Cloud Vault Config Data** is usually appropriate.
+- Reading a KV key on demand or encrypting data with Transit: use **Spring Vault Core / `VaultTemplate`**.
+- PKI certificates or credentials with **short leases and lifecycles**: you must explicitly design renewal/rotation, how the application refreshes credentials, and lease-expiration handling; loading config once at startup does not automatically make every client pick up rotated credentials.
 
-Lưu ý phân biệt **KV v1 với KV v2**: đường dẫn dữ liệu và metadata khác nhau; sai mount/path hoặc thiếu policy `read` sẽ gây lỗi ngay cả khi bộ phiên bản hoàn toàn phù hợp.
+Remember to distinguish **KV v1 from KV v2**: data and metadata paths differ; a wrong mount/path or missing `read` policy causes errors even when all library versions match perfectly.
 
-Nguồn: [Spring Cloud Vault – Quick Start](https://docs.spring.io/spring-cloud-vault/reference/quickstart.html), [Config Data API](https://docs.spring.io/spring-cloud-vault/reference/config-data.html), [Authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html).
+Sources: [Spring Cloud Vault – Quick Start](https://docs.spring.io/spring-cloud-vault/reference/quickstart.html), [Config Data API](https://docs.spring.io/spring-cloud-vault/reference/config-data.html), [Authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html).
 
-## 7. Nếu chỉ cần Spring Vault Core thì có cần Spring Cloud BOM?
+## 7. Do You Need the Spring Cloud BOM If You Only Need Spring Vault Core?
 
-**Không bắt buộc.** Ví dụ ứng dụng dùng Spring Framework 7 và code trực tiếp thao tác `VaultTemplate` để gọi Transit, PKI hoặc KV:
+**Not required.** For example, an application using Spring Framework 7 where code calls `VaultTemplate` directly for Transit, PKI, or KV:
 
 ```xml
 <dependency>
@@ -230,33 +230,33 @@ Nguồn: [Spring Cloud Vault – Quick Start](https://docs.spring.io/spring-clou
 </dependency>
 ```
 
-Ví dụ này là **một dependency**, chưa phải POM hoàn chỉnh. Spring Vault 4.x dùng Spring Framework 7 và hỗ trợ Jackson 3 (đồng thời có đường tương thích với Jackson 2); ứng dụng cần có JSON mapper và HTTP client phù hợp. Với Boot, ưu tiên phiên bản do BOM quản lý; nếu dùng Spring Framework thuần, cần quản lý đồng bộ Framework, Jackson và HTTP client.
+This snippet is **a single dependency**, not a complete POM. Spring Vault 4.x targets Spring Framework 7 and supports Jackson 3 (while preserving a Jackson 2 compatibility path); the application needs an appropriate JSON mapper and HTTP client. With Boot, prefer versions managed by the BOM; with plain Spring Framework, manage Framework, Jackson, and HTTP client versions together consistently.
 
-Thêm `spring-vault-core` không tự mang lại tính năng nạp `vault://` vào Spring Environment của Spring Cloud Vault. Ngược lại, khi đã dùng Cloud Vault starter, thường không cần thêm khai báo Core riêng để gọi `VaultTemplate`.
+Adding `spring-vault-core` does not bring in Spring Cloud Vault's `vault://` loading into Spring `Environment`. Conversely, when you already use the Cloud Vault starter, you usually do not need a separate Core declaration to call `VaultTemplate`.
 
-| Nhu cầu | Chọn dependency chính | Quản lý phiên bản |
+| Requirement | Primary Dependency Choice | Version Management |
 | --- | --- | --- |
-| Java/Spring Framework gọi API Vault trực tiếp | `spring-vault-core` | Chọn bản Vault Core theo Framework và JDK; kiểm tra phụ thuộc đi kèm |
-| Spring Boot nạp secrets vào `application.yml`/`Environment` | `spring-cloud-starter-vault-config` | Boot BOM + **Cloud BOM tương thích** |
-| Vừa nạp config, vừa chủ động gọi KV/Transit/PKI | Cloud Vault starter + sử dụng Core trên classpath | Dùng một bộ BOM đồng nhất; chỉ override Core khi có căn cứ |
+| Java/Spring Framework calling Vault APIs directly | `spring-vault-core` | Pick Vault Core matching Framework and JDK; verify companion dependencies |
+| Spring Boot loading secrets into `application.yml`/`Environment` | `spring-cloud-starter-vault-config` | Boot BOM + **compatible Cloud BOM** |
+| Both loading config and actively calling KV/Transit/PKI | Cloud Vault starter + using Core on the classpath | Use one consistent BOM set; override Core only with justification |
 
-## 8. Cẩn thận với bản vá bảo mật của Spring Vault Core
+## 8. Watch Out for Spring Vault Core Security Patches
 
-Ngày **19/11/2026**, Spring công bố **Spring Vault Core 4.0.5 và 4.1.2** để sửa **CVE-2026-41698** (path traversal do tham số đường dẫn secret không được làm sạch). Chỉ một ngày sau, Spring Cloud phát hành **2025.1.5** và **2026.0.0**. Vì các dự án phát hành độc lập, **không thể suy từ số release train rằng dependency Core đã là 4.0.5 hoặc 4.1.2**.
+On **2026-11-19**, Spring released **Spring Vault Core 4.0.5 and 4.1.2** to fix **CVE-2026-41698** (path traversal caused by unsanitized secret path parameters). Just one day later, Spring Cloud released **2025.1.5** and **2026.0.0**. Because projects release independently, **you cannot assume from the release train number alone that the resolved Core dependency is already 4.0.5 or 4.1.2**.
 
-Quy trình xử lý phù hợp:
+Recommended handling process:
 
-1. Chạy `dependency:tree` hoặc `dependencyInsight` và ghi lại **phiên bản `spring-vault-core` thực tế**.
-2. Đối chiếu với [thông báo sửa CVE](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/) và release notes tương ứng; xác định có cần bản vá trên nhánh 4.0 hoặc 4.1 không.
-3. Ưu tiên một bản release train/BOM mới đã quản lý bản vá. Nếu chưa có và buộc phải vá gấp, có thể thử **override đúng artifact Core lên patch đã sửa** trong cùng thế hệ, sau đó chạy integration test đầy đủ trước khi phát hành.
-4. Gỡ override tạm khi BOM được cập nhật và xác nhận lại dependency tree.
+1. Run `dependency:tree` or `dependencyInsight` and record the **actual resolved `spring-vault-core` version**.
+2. Cross-check the [CVE fix announcement](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/) and corresponding release notes to determine whether you need the patch on the 4.0 or 4.1 branch.
+3. Prefer a newer release train/BOM that already manages the patched version. If none is available yet and an urgent patch is required, you can test **overriding the Core artifact specifically to the fixed patch** within the same generation, followed by full integration testing before release.
+4. Remove temporary overrides once the BOM catches up and re-verify the dependency tree.
 
-Ví dụ một **override có chủ đích** trong Maven, chỉ áp dụng sau khi thấy BOM hiện tại còn resolve Spring Vault Core dưới **4.1.2**:
+Example of an **intentional override** in Maven, applied only after verifying that the current BOM still resolves Spring Vault Core below **4.1.2**:
 
 ```xml
 <dependencyManagement>
     <dependencies>
-        <!-- Bản vá Core được ưu tiên trong POM ứng dụng -->
+        <!-- Core patch prioritized in the application POM -->
         <dependency>
             <groupId>org.springframework.vault</groupId>
             <artifactId>spring-vault-core</artifactId>
@@ -273,9 +273,9 @@ Ví dụ một **override có chủ đích** trong Maven, chỉ áp dụng sau k
 </dependencyManagement>
 ```
 
-**Đây là phương án vá có điều kiện**, không phải mẫu cần sao chép vào mọi ứng dụng. Không ép Spring Vault Core 4.1.x vào bộ Spring Boot 3.5/Framework 6.2 hoặc Cloud Vault thế hệ cũ. Bản vá Spring Vault Core cũng không thay thế việc xác định chính xác policy Vault, không ghi secret vào log và kiểm soát truy cập theo workload.
+**This is a conditional patching tactic**, not a template to copy into every application. Never force Spring Vault Core 4.1.x into a Spring Boot 3.5 / Framework 6.2 stack or an older Cloud Vault generation. Nor does a Spring Vault Core patch replace defining tight Vault policies, keeping secrets out of logs, and enforcing workload-level access control.
 
-## 9. Kiểm chứng phiên bản mà ứng dụng thực sự sử dụng
+## 9. Verifying the Versions Your Application Actually Uses
 
 ### Maven
 
@@ -285,7 +285,7 @@ mvn help:effective-pom
 mvn dependency:tree
 ```
 
-Trong cây phụ thuộc, tìm tối thiểu: `spring-boot`, `spring-core`, `spring-cloud-vault-config`, `spring-cloud-starter-vault-config`, `spring-vault-core` và Jackson. `help:effective-pom` hữu ích để xem dependency management đã được kế thừa/import.
+In the dependency tree, check at minimum: `spring-boot`, `spring-core`, `spring-cloud-vault-config`, `spring-cloud-starter-vault-config`, `spring-vault-core`, and Jackson. `help:effective-pom` is helpful to inspect inherited or imported dependency management.
 
 ### Gradle
 
@@ -296,56 +296,56 @@ Trong cây phụ thuộc, tìm tối thiểu: `spring-boot`, `spring-core`, `spr
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency spring-core
 ```
 
-Trên Windows dùng `gradlew.bat` khi cần. Hãy xác nhận cả **compileClasspath** và **runtimeClasspath** nếu ứng dụng chạy khác khi đóng gói. Phiên bản được yêu cầu trong file build có thể khác phiên bản được resolve do BOM, conflict resolution hoặc override.
+On Windows, use `gradlew.bat` when needed. Check both **`compileClasspath`** and **`runtimeClasspath`** if packaged execution behaves differently. Versions requested in build files may differ from resolved versions due to BOMs, conflict resolution, or overrides.
 
-### Các lỗi thường gặp và nguyên nhân cần kiểm tra trước
+### Common Errors and What to Check First
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | Where to Investigate |
 | --- | --- |
-| `CompatibilityNotMetException` khi khởi động | Kiểm tra Boot và Cloud BOM có thuộc cặp tương thích chính thức; sửa cặp phiên bản trước khi xét vô hiệu hóa compatibility verifier |
-| `NoSuchMethodError` / `NoClassDefFoundError` trong lớp Spring | Tìm Spring Framework 6.x bị trộn với 7.x hoặc Spring Cloud Vault/Core từ thế hệ khác; xem runtime dependency tree |
-| Không nạp giá trị KV vào property | Có starter Cloud Vault? Có `spring.config.import: vault://`? App name/profile, mount và quyền đọc có đúng? |
-| `VaultTemplate`/bean Vault không có | Kiểm tra starter/auto-configuration, loại ứng dụng và cấu hình tạo bean; Core khai báo đơn lẻ không bảo đảm auto-config |
-| Vault trả `403 Forbidden` | Kiểm tra workload authentication, policy path/capability, namespace, token đã hết hạn; lỗi ACL không tự động do BOM |
-| `404`, secret trống hoặc sai cấu trúc | Kiểm tra KV v1/v2, mount/path, context/profile và dữ liệu thực tế |
-| Kết nối lỗi/timeout, PKI/Transit lỗi | Kiểm tra TLS/CA, DNS, timeout, quyền engine, lease/renewal; phân biệt lỗi tích hợp với lỗi phụ thuộc |
+| `CompatibilityNotMetException` at startup | Check whether Boot and Cloud BOMs form an officially compatible pair; fix the version pairing before considering disabling the compatibility verifier |
+| `NoSuchMethodError` / `NoClassDefFoundError` in Spring classes | Look for Spring Framework 6.x mixed with 7.x, or Spring Cloud Vault/Core from a different generation; inspect the runtime dependency tree |
+| KV values not loaded into properties | Is the Cloud Vault starter present? Is `spring.config.import: vault://` configured? Are app name/profile, mount, and read permissions right? |
+| Missing `VaultTemplate` / Vault beans | Check starter/auto-configuration, application type, and bean setup; declaring Core standalone does not guarantee Boot auto-configuration |
+| Vault returns `403 Forbidden` | Check workload authentication, policy paths/capabilities, namespace, and expired tokens; ACL errors are not automatically BOM issues |
+| `404`, empty secret, or wrong structure | Check KV v1/v2, mount/path, context/profile, and actual data in Vault |
+| Connection errors/timeouts, PKI/Transit failures | Check TLS/CA, DNS, timeouts, engine permissions, and lease/renewal; separate integration bugs from dependency issues |
 
-**Smoke test nên có:** khởi động với xác thực workload thực; đọc một KV secret được cấp phép; thử một path bị từ chối; kiểm tra thời điểm token hết hạn/gia hạn; và nếu ứng dụng dùng Transit/PKI, thử mã hóa/giải mã hoặc cấp/gia hạn chứng chỉ. Các test này cần chạy trên Vault thử nghiệm với cấu hình policy gần production và không lưu secret trong log/test report.
+**Recommended smoke tests:** start up using real workload authentication; read an authorized KV secret; test a denied path; verify token expiration/renewal timing; and if the app uses Transit/PKI, test encrypt/decrypt or certificate issuance/renewal. Run these tests against a test Vault configured with production-like policies, and never store secrets in logs or test reports.
 
-## 10. Quy trình nâng cấp một hệ thống đang vận hành
+## 10. Upgrade Workflow for a Running System
 
-Giả sử hệ thống đang chạy **Boot 3.5 + Cloud 2025.0 + Cloud Vault 4.3**, đồng thời có code gọi `VaultTemplate`:
+Suppose a system currently runs **Boot 3.5 + Cloud 2025.0 + Cloud Vault 4.3**, while also calling `VaultTemplate` in code:
 
-1. **Chụp trạng thái hiện tại:** JDK, phiên bản Boot, Spring Framework, Cloud train, Cloud Vault, Spring Vault Core, Jackson và các override. Lưu lại kết quả dependency tree trong hồ sơ nâng cấp.
-2. **Chọn đích đã được công bố:** ví dụ Boot **4.2.0 + Cloud 2026.0.0**; kiểm tra yêu cầu JDK, các breaking changes của Boot 4/Framework 7 và Spring Cloud Vault 5.x.
-3. **Nâng nền Boot và BOM Cloud cùng nhau**. Không đơn lẻ thay starter Cloud Vault 4.3 thành 5.1 trong khi để nguyên Boot 3.5.
-4. **Kiểm tra cấu hình và code:** Config Data `vault://`, các property Spring Cloud Vault, bean `VaultTemplate`, HTTP client/Jackson, mã hóa Transit, PKI, session/token/lease và các API deprecated.
-5. **Đánh giá security patch Core:** đối chiếu advisory mới nhất với phiên bản `spring-vault-core` sau khi resolve; chỉ ghi đè khi có lý do và có test.
-6. **Triển khai có quan sát:** đo lỗi auth/ACL, lỗi đọc secret và gia hạn lease, timeout, restart/rollout; có kế hoạch rollback cặp BOM/Boot và cấu hình đồng bộ.
+1. **Snapshot the current state:** JDK, Boot version, Spring Framework, Cloud train, Cloud Vault, Spring Vault Core, Jackson, and any overrides. Save the dependency tree output in the upgrade record.
+2. **Select a published target:** e.g., Boot **4.2.0 + Cloud 2026.0.0**; review JDK requirements and breaking changes for Boot 4 / Framework 7 and Spring Cloud Vault 5.x.
+3. **Upgrade the Boot baseline and Cloud BOM together.** Do not swap Cloud Vault starter 4.3 to 5.1 alone while leaving Boot 3.5 untouched.
+4. **Review configuration and code:** Config Data `vault://`, Spring Cloud Vault properties, `VaultTemplate` beans, HTTP client/Jackson, Transit encryption, PKI, session/token/lease logic, and deprecated APIs.
+5. **Evaluate Core security patches:** check the latest advisories against the resolved `spring-vault-core` version; override only with clear rationale and testing.
+6. **Deploy with observability:** monitor auth/ACL errors, secret-read and lease-renewal failures, timeouts, and restarts/rollouts; keep a synchronized rollback plan for the BOM/Boot pair and config.
 
-Nếu chưa thể nâng Boot vì phụ thuộc hệ thống, hãy kiểm tra chính sách hỗ trợ của release train hiện tại và nhận bản vá theo kênh phù hợp. **Khả năng khởi động thành công không đồng nghĩa với việc bộ phiên bản còn được hỗ trợ bảo mật.**
+If you cannot upgrade Boot yet due to system constraints, verify the support policy of your current release train and obtain patches through the appropriate channel. **Starting up successfully does not mean a version set still receives security support.**
 
-## 11. Checklist trước khi chốt bộ phiên bản
+## 11. Checklist Before Locking a Version Set
 
-- [ ] JDK trong CI và production đáp ứng yêu cầu của Boot/Framework.
-- [ ] Spring Cloud release train tương thích **đúng Boot minor/patch** theo tài liệu Spring.
-- [ ] Starter Cloud Vault và `spring-vault-core` resolve theo bộ đã kiểm tra; không có override ngoài ý muốn.
-- [ ] Phiên bản Core đã được so với **security advisory**; không bỏ qua bản vá chỉ vì BOM/train đang là bản mới.
-- [ ] `spring.config.import`, auth workload, Vault namespace, ACL và mount KV hoạt động trong môi trường test.
-- [ ] Luồng token/lease, Transit/PKI và lỗi Vault được kiểm thử theo chức năng ứng dụng.
-- [ ] Không commit token, mật khẩu, khóa riêng hoặc secret plaintext vào source code và log.
+- [ ] JDK in CI and production meets Boot/Framework requirements.
+- [ ] Spring Cloud release train is compatible with the **exact Boot minor/patch** per Spring documentation.
+- [ ] Cloud Vault starter and `spring-vault-core` resolve to the verified set; no unintended overrides exist.
+- [ ] Core version has been checked against **security advisories**; patches are not skipped simply because the BOM/train is recent.
+- [ ] `spring.config.import`, workload auth, Vault namespace, ACLs, and KV mounts work in the test environment.
+- [ ] Token/lease flows, Transit/PKI, and Vault error paths are tested per application functionality.
+- [ ] No tokens, passwords, private keys, or plaintext secrets are committed to source code or logged.
 
-**Quy tắc ghi nhớ:** chọn **Spring Boot** trước → tra **Spring Cloud release train** tương thích → để BOM chọn **Spring Cloud Vault starter** → xác minh **Spring Vault Core** đã resolve và mức vá bảo mật → kiểm thử với **Vault Server, workload identity và policy** thật của hệ thống.
+**Rule of thumb:** pick **Spring Boot** first → look up the compatible **Spring Cloud release train** → let the BOM choose the **Spring Cloud Vault starter** → verify the resolved **Spring Vault Core** version and security patch level → test against your system's real **Vault Server, workload identity, and policies**.
 
-### Tài liệu chính thức để đối chiếu
+### Official Sources to Cross-Check
 
-1. [Spring Cloud – release train compatibility và tình trạng hỗ trợ](https://spring.io/projects/spring-cloud/)
-2. [Spring Cloud 2026.0.0 – Paddington, 20/11/2026](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/)
-3. [Spring Cloud 2025.1.5 – Oakwood, 20/11/2026](https://spring.io/blog/2026/11/20/spring-cloud-2025-1-5-has-been-released/)
-4. [Spring Cloud 2025.0.3 – Northfields, kết thúc hỗ trợ nguồn mở](https://spring.io/blog/2026/06/11/spring-cloud-2025-0-3-aka-northfields-has-been-released/)
-5. [Spring Cloud Release – tài liệu và phiên bản module](https://docs.spring.io/spring-cloud-release/reference/index.html)
+1. [Spring Cloud – Release Train Compatibility and Support Status](https://spring.io/projects/spring-cloud/)
+2. [Spring Cloud 2026.0.0 – Paddington, 2026-11-20](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/)
+3. [Spring Cloud 2025.1.5 – Oakwood, 2026-11-20](https://spring.io/blog/2026/11/20/spring-cloud-2025-1-5-has-been-released/)
+4. [Spring Cloud 2025.0.3 – Northfields, End of OSS Support](https://spring.io/blog/2026/06/11/spring-cloud-2025-0-3-aka-northfields-has-been-released/)
+5. [Spring Cloud Release – Documentation and Module Versions](https://docs.spring.io/spring-cloud-release/reference/index.html)
 6. [Spring Cloud Vault – Quick Start](https://docs.spring.io/spring-cloud-vault/reference/quickstart.html)
 7. [Spring Cloud Vault – Config Data API](https://docs.spring.io/spring-cloud-vault/reference/config-data.html)
 8. [Spring Boot 4.2 – System Requirements](https://docs.spring.io/spring-boot/system-requirements.html)
 9. [Spring Vault – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html)
-10. [Spring Vault 4.0.5 và 4.1.2 – bản vá CVE-2026-41698, 19/11/2026](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)
+10. [Spring Vault 4.0.5 and 4.1.2 – CVE-2026-41698 Patch, 2026-11-19](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)

@@ -1,12 +1,12 @@
-# Tránh tạo trùng đối tượng khi kết quả JOIN nhân số hàng trong JDBC
+# Avoiding Duplicate Objects When JOIN Results Multiply Rows in JDBC
 
-Khi ánh xạ kết quả truy vấn SQL sang đối tượng Java, một lỗi thường gặp là tạo một đối tượng cha mới **cho mỗi dòng của `ResultSet`**, ngay cả khi nhiều dòng cùng mô tả một bản ghi cha. Lỗi này xuất hiện rõ nhất khi truy vấn `JOIN` quan hệ một-nhiều: một khách hàng có nhiều đơn hàng, một bài viết có nhiều bình luận, hoặc một hóa đơn có nhiều dòng chi tiết.
+When mapping SQL query results into Java objects, a common mistake is creating a new parent object **for every row of `ResultSet`**, even when multiple rows describe the same parent record. This bug stands out most clearly when querying `JOIN`s on one-to-many relationships: a customer has multiple orders, a post has multiple comments, or an invoice has multiple line items.
 
-Bài học thuộc chương **Ánh xạ bản ghi** của **JDBC**. Mục tiêu là đọc `ResultSet` bằng API chuẩn, tạo **một đối tượng Java cho mỗi khóa chính của bản ghi cha**, gắn đúng các đối tượng con, và tránh nhân đôi con khi truy vấn chứa nhiều quan hệ một-nhiều. Ví dụ sử dụng `DataSource`, `PreparedStatement`, SQL tham số hóa, `ResultSet` và cấu trúc dữ liệu Java; không cần ORM.
+This lesson belongs to the **Record Mapping** chapter of **JDBC**. The goal is to read `ResultSet` using standard APIs, create **one Java object per primary key of the parent record**, attach the right child objects, and avoid duplicating children when a query contains multiple one-to-many relationships. The examples use `DataSource`, `PreparedStatement`, parameterized SQL, `ResultSet`, and Java data structures; no ORM is needed.
 
-## 1. Vì sao JOIN tạo nhiều dòng cho cùng một bản ghi?
+## 1. Why does a JOIN create multiple rows for the same record?
 
-Giả sử cơ sở dữ liệu có hai bảng:
+Suppose the database has two tables:
 
 ```sql
 CREATE TABLE customers (
@@ -22,9 +22,9 @@ CREATE TABLE orders (
 );
 ```
 
-> DDL trên dùng kiểu dữ liệu và cú pháp minh họa; có thể phải điều chỉnh theo hệ quản trị. Mối quan hệ chính cần lưu ý là `orders.customer_id` tham chiếu `customers.id`.
+> The DDL above uses illustrative data types and syntax; it may need adjustment depending on your DBMS. The main relationship to note is `orders.customer_id` referencing `customers.id`.
 
-Giả sử dữ liệu đang có:
+Suppose the existing data is:
 
 **`customers`**
 
@@ -40,7 +40,7 @@ Giả sử dữ liệu đang có:
 | 101 | 1 | A-01 |
 | 102 | 1 | A-02 |
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT
@@ -53,7 +53,7 @@ LEFT JOIN orders o ON o.customer_id = c.id
 ORDER BY c.id, o.id;
 ```
 
-Trả về kết quả logic:
+Returns the logical result:
 
 | customer_id | customer_name | order_id | order_code |
 | ---: | --- | ---: | --- |
@@ -61,9 +61,9 @@ Trả về kết quả logic:
 | 1 | An | 102 | A-02 |
 | 2 | Bình | `NULL` | `NULL` |
 
-Ba dòng SQL nhưng chỉ có **hai khách hàng**. Thông tin khách hàng `1` xuất hiện hai lần vì khách hàng này có hai đơn hàng. Đó là cách biểu diễn kết quả JOIN quan hệ một-nhiều; bản ghi `customers` trong cơ sở dữ liệu không tự nhiên bị nhân bản.
+Three SQL rows, yet only **two customers**. Information for customer `1` appears twice because this customer has two orders. That is how a one-to-many JOIN result is represented; the `customers` record in the database was not duplicated on its own.
 
-Mô hình đối tượng mong muốn:
+Desired object model:
 
 ```text
 Customer(id=1, name="An")
@@ -74,11 +74,11 @@ Customer(id=2, name="Bình")
   └── orders = []
 ```
 
-Số đối tượng `Customer` nên là **2**, trong khi số dòng `ResultSet` là **3**. Không thể dùng số dòng SQL như số thực thể cha.
+The number of `Customer` objects should be **2**, while the number of `ResultSet` rows is **3**. You cannot treat the SQL row count as the number of parent entities.
 
-## 2. Cách ánh xạ sai: tạo cha mới trong mỗi lượt `next()`
+## 2. Wrong mapping: creating a new parent on every `next()`
 
-Đoạn mã sau có lỗi nếu mục tiêu là trả về một danh sách khách hàng, mỗi khách hàng chứa toàn bộ đơn hàng:
+The following code has a bug if the goal is to return a list of customers, each containing all of its orders:
 
 ```java
 List<Customer> customers = new ArrayList<>();
@@ -97,42 +97,42 @@ while (rs.next()) {
 }
 ```
 
-Với dữ liệu phía trên, đoạn mã tạo:
+With the data above, that code produces:
 
 ```text
 Customer(1) → [Order(101)]
-Customer(1) → [Order(102)]  // Khách hàng 1 được tạo lần thứ hai
+Customer(1) → [Order(102)]  // Customer 1 is created a second time
 Customer(2) → []
 ```
 
-Ngay cả khi ghi đè `equals()`/`hashCode()` cho `Customer` rồi gọi `distinct()` hoặc chuyển sang `Set`, vấn đề vẫn chưa được giải quyết: hai đối tượng `Customer(1)` giữ **hai danh sách con khác nhau**. Loại bỏ một đối tượng có thể làm mất đơn hàng. Muốn tổng hợp chính xác, phải dùng lại cùng đối tượng cha **ngay khi đang đọc từng dòng**.
+Even if you override `equals()`/`hashCode()` on `Customer` and then call `distinct()` or convert to a `Set`, the problem remains unsolved: the two `Customer(1)` instances hold **two different child lists**. Dropping one object would lose an order. To aggregate accurately, you must reuse the same parent object **while reading row by row**.
 
-## 3. Giải pháp chính: một bản đồ khóa chính → đối tượng cha
+## 3. Core solution: a primary key → parent object map
 
-Ý tưởng là giữ một *identity map* có phạm vi **một lần ánh xạ kết quả truy vấn**:
+The idea is to maintain an *identity map* scoped to **a single query result mapping**:
 
 ```text
 Map<customerId, Customer>
 
-Dòng 1: customerId=1 → chưa có → tạo Customer(1), thêm Order(101)
-Dòng 2: customerId=1 → đã có   → dùng lại Customer(1), thêm Order(102)
-Dòng 3: customerId=2 → chưa có → tạo Customer(2), không có Order
+Row 1: customerId=1 → absent  → create Customer(1), add Order(101)
+Row 2: customerId=1 → present → reuse Customer(1), add Order(102)
+Row 3: customerId=2 → absent  → create Customer(2), no Order
 
-Kết quả: [Customer(1), Customer(2)]
+Result: [Customer(1), Customer(2)]
 ```
 
-Các bước cho mỗi dòng:
+Steps for each row:
 
-1. Đọc khóa chính cha (ví dụ `customer_id`).
-2. Tra `Map`. Nếu chưa có, tạo đối tượng cha và lưu ngay vào `Map`.
-3. Đọc khóa con; nếu con có tồn tại, thêm vào tập hợp con của đối tượng cha đã lấy từ `Map`.
-4. Sau khi duyệt hết `ResultSet`, trả các giá trị trong `Map` thành danh sách.
+1. Read the parent primary key (e.g., `customer_id`).
+2. Look it up in the `Map`. If absent, create the parent object and store it immediately in the `Map`.
+3. Read the child key; if the child exists, add it to the child collection of the parent obtained from the `Map`.
+4. After iterating through the entire `ResultSet`, return the `Map` values as a list.
 
-`LinkedHashMap` rất hữu ích vì bảo toàn **thứ tự lần đầu gặp khóa cha**; kết hợp `ORDER BY` giúp kết quả ổn định. `HashMap` cũng giúp tìm theo khóa, nhưng không bảo đảm thứ tự duyệt. Giá trị khóa chính (`long`, `UUID`, hoặc khóa ghép thích hợp) xác định danh tính; không nên dùng tên khách hàng vì có thể trùng hoặc thay đổi.
+`LinkedHashMap` is very useful because it preserves **first-seen order of parent keys**; paired with `ORDER BY`, results stay deterministic. `HashMap` also looks up keys quickly, but does not guarantee iteration order. Primary key values (`long`, `UUID`, or an appropriate composite key) define identity; do not use customer names, which can collide or change.
 
-## 4. Ví dụ đầy đủ: ánh xạ một-nhiều bằng `DataSource` và `ResultSet`
+## 4. Complete example: one-to-many mapping with `DataSource` and `ResultSet`
 
-Ví dụ sau dành cho Java 8 trở lên. `Customer` là đối tượng cha có danh sách `Order`. Repository mở kết nối, chạy `PreparedStatement`, và đọc từng dòng một lần mà không phát sinh thêm truy vấn SQL bên trong vòng lặp:
+The following example targets Java 8 or newer. `Customer` is the parent object with a list of `Order`s. The repository opens a connection, runs a `PreparedStatement`, and reads rows in a single pass without issuing extra SQL queries inside the loop:
 
 ```java
 import javax.sql.DataSource;
@@ -242,22 +242,22 @@ public final class CustomerRepository {
 }
 ```
 
-Nếu áp dụng cho dữ liệu ví dụ, phương thức trả về hai đối tượng `Customer`. Đối tượng `Customer(1)` có hai phần tử `Order`, còn `Customer(2)` có danh sách rỗng.
+Applied to the sample data, the method returns two `Customer` objects. `Customer(1)` has two `Order` elements, while `Customer(2)` has an empty list.
 
-Những điểm quan trọng:
+Key points:
 
-- **Tái sử dụng cha:** `customersById.get(customerId)` là bước ngăn tạo trùng; chỉ gọi `new Customer(...)` khi khóa chưa có.
-- **`LEFT JOIN` và khóa con `NULL`:** nếu khách hàng không có đơn hàng, cột `order_id` là SQL `NULL`. `getLong(...)` trả `0` cho `NULL`, nên phải gọi **`rs.wasNull()` ngay sau khi đọc**. Không kiểm tra `orderId != 0` vì `0` không phải tín hiệu `NULL` chung của JDBC.
-- **Tên cột rõ ràng:** alias `customer_id` và `order_id` giúp tránh nhầm khi cả hai bảng đều có cột `id`.
-- **Tài nguyên:** `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` ngay cả khi có `SQLException`; với connection pool, `close()` thường trả kết nối về pool.
-- **SQL tham số hóa:** `?` và `setBoolean(1, true)` minh họa quy tắc gán tham số. Với giá trị do người dùng cung cấp, không nối trực tiếp chúng vào câu SQL.
-- **Thứ tự:** `ORDER BY c.id, o.id` cùng `LinkedHashMap` cho danh sách khách hàng và đơn hàng theo ID. Nếu không có `ORDER BY`, thứ tự dòng do cơ sở dữ liệu trả về không được bảo đảm.
+- **Reusing the parent:** `customersById.get(customerId)` is what prevents duplicates; only call `new Customer(...)` when the key is absent.
+- **`LEFT JOIN` and `NULL` child key:** if a customer has no orders, `order_id` is SQL `NULL`. `getLong(...)` returns `0` for `NULL`, so you must call **`rs.wasNull()` immediately after reading**. Do not check `orderId != 0`, because `0` is not a general JDBC signal for `NULL`.
+- **Clear column names:** aliases `customer_id` and `order_id` prevent confusion when both tables have an `id` column.
+- **Resources:** `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` even when a `SQLException` occurs; with a connection pool, `close()` usually returns the connection to the pool.
+- **Parameterized SQL:** `?` and `setBoolean(1, true)` illustrate parameter binding. For user-supplied values, never concatenate them directly into SQL strings.
+- **Ordering:** `ORDER BY c.id, o.id` together with `LinkedHashMap` returns customers and orders ordered by ID. Without `ORDER BY`, the row order returned by the database is not guaranteed.
 
-> Trong chính truy vấn **một cha → một tập con** ở đây, mỗi đơn hàng xuất hiện một lần nếu `orders.id` là khóa duy nhất và không có phép JOIN khác nhân hàng. Vì thế chỉ cần khử trùng đối tượng cha. Khi truy vấn nối thêm tập con khác, cần khử trùng **cả các đối tượng con** như phần tiếp theo.
+> In this **one parent → one child collection** query, each order appears once if `orders.id` is a unique key and no other JOIN multiplies rows. Thus only the parent object needs deduplication. When a query joins another child collection, you must deduplicate **the child objects as well**, as shown next.
 
-## 5. JOIN nhiều quan hệ một-nhiều: nhân số hàng theo tích
+## 5. JOINing multiple one-to-many relationships: row multiplication
 
-Giả sử mỗi khách hàng có **2 đơn hàng** và **3 địa chỉ**. Truy vấn JOIN đồng thời hai tập hợp:
+Suppose each customer has **2 orders** and **3 addresses**. A query joining both collections at once:
 
 ```sql
 SELECT
@@ -273,7 +273,7 @@ LEFT JOIN customer_addresses a ON a.customer_id = c.id
 ORDER BY c.id, o.id, a.id;
 ```
 
-Với một khách hàng có đơn hàng `101`, `102` và địa chỉ `201`, `202`, `203`, kết quả tạo **2 × 3 = 6 dòng**:
+For a customer with orders `101`, `102` and addresses `201`, `202`, `203`, the result yields **2 × 3 = 6 rows**:
 
 | customer_id | order_id | address_id |
 | ---: | ---: | ---: |
@@ -284,11 +284,11 @@ Với một khách hàng có đơn hàng `101`, `102` và địa chỉ `201`, `2
 | 1 | 102 | 202 |
 | 1 | 102 | 203 |
 
-Nếu chỉ giữ một `Customer(1)` nhưng cứ thêm `Order` và `Address` trên **mỗi dòng**, đối tượng sẽ có sáu phần tử đơn hàng và sáu phần tử địa chỉ, trong khi dữ liệu thực chỉ có hai đơn hàng và ba địa chỉ. Đó là tình huống **nhân đôi cả tập hợp con**.
+If you keep one `Customer(1)` yet add `Order` and `Address` on **every row**, the object will contain six order entries and six address entries, whereas the real data has only two orders and three addresses. That is the case of **duplicating child collections**.
 
-### Khử trùng từng tập con bằng khóa chính
+### Deduplicating each child collection by primary key
 
-Dùng một tập khóa con đã gặp **theo từng cha và theo từng quan hệ**:
+Maintain a set of seen child keys **per parent and per relationship**:
 
 ```java
 Map<Long, CustomerAggregate> customersById = new LinkedHashMap<>();
@@ -322,19 +322,19 @@ while (rs.next()) {
 }
 ```
 
-Đây là **đoạn lõi của mapper**, giả sử truy vấn phía trên đang được đọc bằng `ResultSet rs`, đã import `Map`, `Set`, `HashMap`, `HashSet`, `LinkedHashMap`, và có các lớp mô hình `CustomerAggregate`, `Order`, `Address` với constructor/phương thức được gọi. Khác với ví dụ repository đầy đủ ở phần 4, đây là phần thay thế cho **vòng lặp xử lý dữ liệu** khi bổ sung quan hệ địa chỉ; `CustomerAggregate` chứa cả hai danh sách.
+This is the **core mapper snippet**, assuming the query above is being read via `ResultSet rs`, `Map`, `Set`, `HashMap`, `HashSet`, and `LinkedHashMap` are imported, and model classes `CustomerAggregate`, `Order`, and `Address` provide the called constructors/methods. Unlike the complete repository example in section 4, this replaces **the data-processing loop** when adding the address relationship; `CustomerAggregate` holds both lists.
 
-`Set.add(id)` trả `true` **chỉ ở lần đầu** thấy ID trong tập. Với sáu dòng:
+`Set.add(id)` returns `true` **only the first time** an ID is seen in the set. Across the six rows:
 
-- `Order(101)` chỉ được thêm một lần, dù xuất hiện ở ba dòng.
-- `Order(102)` chỉ được thêm một lần.
-- `Address(201)`, `Address(202)`, `Address(203)` mỗi đối tượng chỉ được thêm một lần dù xuất hiện hai lần.
+- `Order(101)` is added only once, even though it appears in three rows.
+- `Order(102)` is added only once.
+- `Address(201)`, `Address(202)`, and `Address(203)` are each added only once despite appearing twice.
 
-**Không dùng cùng một `Set<Long>` cho hai bảng**: `orders.id = 101` và `addresses.id = 101` hoàn toàn có thể cùng tồn tại. Mỗi quan hệ cần không gian nhận dạng riêng. Nếu khóa chính là tổ hợp nhiều cột hoặc dữ liệu thuộc nhiều tenant, khóa dùng trong `Map`/`Set` phải bao gồm đủ thành phần định danh; không chỉ lấy một cột có nguy cơ trùng.
+**Never share the same `Set<Long>` across two tables**: `orders.id = 101` and `addresses.id = 101` can easily coexist. Each relationship needs its own identity space. If a primary key is a multi-column composite or data is multi-tenant, the key used in `Map`/`Set` must include all identifying components; do not pick a single column that could collide.
 
-### Khi cần lưu chính đối tượng con theo khóa
+### When you need to store child objects themselves by key
 
-Thay vì `Set<Long>` kiểm tra ID trước khi tạo đối tượng con, có thể dùng cấu trúc hai tầng:
+Instead of checking IDs in a `Set<Long>` before creating a child object, you can use a two-level structure:
 
 ```java
 Map<Long, Map<Long, Order>> ordersByCustomer = new HashMap<>();
@@ -347,11 +347,11 @@ if (!children.containsKey(orderId)) {
 }
 ```
 
-Đoạn này minh họa với `customerId`, `orderId`, `orderCode` đã được đọc và **`orderId` đã được xác nhận không phải SQL `NULL`**. Cấu trúc `Map<customerId, Map<orderId, Order>>` còn cho phép tìm lại đối tượng `Order` để gắn thêm thuộc tính hoặc tập con của chính đơn hàng khi cần. Dù dùng cách nào, **khóa định danh và phạm vi của bộ nhớ ánh xạ phải rõ ràng**.
+This snippet assumes `customerId`, `orderId`, and `orderCode` have already been read and **`orderId` has been confirmed not to be SQL `NULL`**. The `Map<customerId, Map<orderId, Order>>` structure also lets you look up the `Order` object later to attach extra attributes or nested child collections of that order when needed. Whichever approach you take, **the identity key and scope of the mapping memory must be explicit**.
 
-## 6. Vì sao `DISTINCT` hoặc `GROUP BY` không tự giải quyết ánh xạ?
+## 6. Why don't `DISTINCT` or `GROUP BY` solve mapping by themselves?
 
-Một phản xạ thường gặp là thêm `DISTINCT`:
+A common reflex is to add `DISTINCT`:
 
 ```sql
 SELECT DISTINCT c.id, c.full_name, o.id, o.order_code
@@ -359,54 +359,54 @@ FROM customers c
 LEFT JOIN orders o ON o.customer_id = c.id;
 ```
 
-Nếu hai dòng khác nhau ở `o.id`, cả hai vẫn được giữ lại. `DISTINCT` loại bỏ **những dòng có toàn bộ giá trị cột được chọn giống nhau**, chứ không phải gom tất cả dòng về một đối tượng `Customer`. Nếu chỉ chọn `DISTINCT c.id, c.full_name`, kết quả không chứa dữ liệu đơn hàng để dựng danh sách con.
+If two rows differ in `o.id`, both are still retained. `DISTINCT` removes **rows whose entire set of selected column values are identical**, rather than collapsing all rows into one `Customer` object. If you select only `DISTINCT c.id, c.full_name`, the result no longer contains order data to build the child list.
 
-`GROUP BY` cũng thay đổi ý nghĩa truy vấn: có thể dùng để lấy số đơn hàng hoặc một giá trị tổng hợp cho mỗi khách hàng, nhưng không tự biến các dòng con thành danh sách đối tượng Java. Một số hệ quản trị hỗ trợ gom JSON hoặc array trong SQL, song đó là thiết kế khác, có cách đọc/ánh xạ và sự phụ thuộc driver riêng.
+`GROUP BY` also changes the meaning of the query: it can compute order counts or an aggregate value per customer, yet it does not automatically turn child rows into a list of Java objects. Some DBMSs support aggregating JSON or arrays in SQL, but that is a different design with its own reading/mapping mechanism and driver dependencies.
 
-**Quy tắc:** xử lý trùng lặp ở tầng SQL nếu chúng thực sự là dòng dư thừa cần loại bỏ; xử lý **danh tính đối tượng** ở mapper khi nhiều dòng hợp lệ cùng biểu diễn một thực thể cha hoặc con.
+**Rule:** eliminate duplicates at the SQL layer when they are truly redundant rows to discard; resolve **object identity** in the mapper when multiple valid rows collectively represent one parent or child entity.
 
-## 7. Những tình huống cần xử lý đặc biệt
+## 7. Special situations to handle carefully
 
-### 7.1. Không có hàng con và `LEFT JOIN`
+### 7.1. No child rows and `LEFT JOIN`
 
-Một hàng cha không có bản ghi con vẫn xuất hiện dưới dạng một dòng với cột phía con là `NULL`. Đừng tạo `Order(0, null)`; giữ danh sách con rỗng. Với `INNER JOIN`, những hàng cha không có hàng con **bị loại khỏi kết quả**. Chọn kiểu JOIN theo yêu cầu nghiệp vụ.
+A parent row with no child records still appears as one row with `NULL` child columns. Do not create `Order(0, null)`; keep the child list empty. With `INNER JOIN`, parent rows without child rows **are excluded from the result**. Choose the JOIN type according to business requirements.
 
-Chú ý vị trí đặt điều kiện cho bảng con:
+Pay attention to where child conditions are placed:
 
 ```sql
--- Giữ khách hàng dù không có đơn hàng ở trạng thái PAID.
+-- Keeps the customer even if there are no orders in PAID status.
 LEFT JOIN orders o
     ON o.customer_id = c.id AND o.status = 'PAID'
 
--- Nếu đặt o.status = 'PAID' tại WHERE, các hàng có o.* NULL
--- sẽ bị loại, khiến LEFT JOIN mất tác dụng giữ cha không có con.
+-- If o.status = 'PAID' is placed in WHERE, rows with NULL o.*
+-- are filtered out, defeating LEFT JOIN's retention of childless parents.
 ```
 
-Đây là khác biệt ngữ nghĩa của câu SQL, không phải lỗi của mapper.
+This is a semantic difference in SQL, not a mapper bug.
 
-### 7.2. Chỉ tiêu thụ đúng những cột được lấy
+### 7.2. Consume only the selected columns
 
-Mỗi cột nên có alias duy nhất khi nhiều bảng cùng có tên `id`, `name` hoặc `created_at`. Đọc `rs.getLong("id")` khi truy vấn chọn hai cột `id` mơ hồ và dễ lấy nhầm. Với kiểu khóa `UUID` hoặc khóa dạng chuỗi, dùng `getObject(...)`/`getString(...)` phù hợp; không ép tất cả khóa thành `long`.
+Every column should have a unique alias when multiple tables share `id`, `name`, or `created_at`. Calling `rs.getLong("id")` when a query selects two `id` columns is ambiguous and risks reading the wrong one. For `UUID` or string keys, use `getObject(...)`/`getString(...)` appropriately; do not force every key into `long`.
 
-Khi dữ liệu cha xuất hiện trong nhiều dòng, có thể chỉ đọc tên cha lúc tạo đối tượng lần đầu. Nếu một ID cha lại đi kèm tên không nhất quán, cần kiểm tra nguyên nhân từ SQL, dữ liệu, phép JOIN hoặc tính nhất quán của giao dịch, thay vì tạo thêm cha để né lỗi.
+When parent data spans multiple rows, you may read the parent's name only on initial creation. If one parent ID arrives with inconsistent names, investigate the SQL, data, JOIN, or transaction isolation rather than creating another parent to work around it.
 
-### 7.3. `NULL` không đồng nghĩa ID bằng 0
+### 7.3. `NULL` does not mean ID equals 0
 
-Phương thức `ResultSet.getLong()` trả `0` khi giá trị SQL là `NULL`. `wasNull()` cho biết **cột vừa đọc** có phải `NULL` hay không. Không đọc cột khác giữa `getLong("order_id")` và `wasNull()`, vì khi đó kết quả kiểm tra có thể thuộc về cột khác.
+`ResultSet.getLong()` returns `0` when the SQL value is `NULL`. `wasNull()` reports whether **the most recently read column** was `NULL`. Do not read another column between `getLong("order_id")` and `wasNull()`, or the check will apply to the wrong column.
 
-### 7.4. Một-nhiều và nhiều-nhiều
+### 7.4. One-to-many and many-to-many
 
-Với quan hệ nhiều-nhiều như `students ↔ courses`, một dòng JOIN có thể tương ứng với một **cạnh liên kết** giữa hai thực thể. Có thể cần một `Map` cho sinh viên, một `Map` cho môn học, và một `Set` theo sinh viên để tránh thêm cùng môn học vào danh sách nhiều lần. Tránh dùng khóa là tên hoặc nhãn hiển thị: hai môn khác nhau có thể cùng tên.
+In a many-to-many relationship such as `students ↔ courses`, a JOIN row can correspond to a **link edge** between two entities. You may need a `Map` for students, a `Map` for courses, and a per-student `Set` to avoid adding the same course to a student's list multiple times. Avoid keying by name or display label: two distinct courses can share the same name.
 
-### 7.5. Không lưu `Map` ánh xạ toàn cục
+### 7.5. Do not store the mapping `Map` globally
 
-Identity map dành cho việc tổng hợp **một tập kết quả**. Đặt nó ở biến cục bộ trong phương thức repository giúp tránh lẫn dữ liệu giữa hai yêu cầu, các tenant, hoặc các phiên giao dịch. Nếu cần cache ở cấp ứng dụng, phải thiết kế riêng việc làm mới dữ liệu, đồng bộ và phạm vi quyền truy cập. `HashMap` cục bộ cũng không đặt ra vấn đề truy cập đồng thời khi mỗi lời gọi dùng map riêng.
+An identity map is meant for aggregating **a single result set**. Keeping it as a local variable inside the repository method avoids mixing data across requests, tenants, or transaction sessions. If application-level caching is needed, design cache invalidation, concurrency, and access scoping separately. A local `HashMap` also introduces no concurrency contention when each call uses its own map.
 
-## 8. Tác động đến phân trang, hiệu năng và transaction
+## 8. Impact on pagination, performance, and transactions
 
-### `LIMIT`/`OFFSET` trên JOIN đang giới hạn số dòng
+### `LIMIT`/`OFFSET` on a JOIN limits rows
 
-Giả sử cần trang gồm **10 khách hàng** kèm danh sách đơn hàng. Nếu viết:
+Suppose you need a page of **10 customers** with their order lists. If you write:
 
 ```sql
 SELECT c.id, c.full_name, o.id, o.order_code
@@ -416,49 +416,49 @@ ORDER BY c.id, o.id
 LIMIT 10 OFFSET 0;
 ```
 
-`LIMIT 10` giới hạn **10 dòng JOIN**, không phải 10 khách hàng. Nếu khách hàng đầu tiên có 12 đơn hàng, trang này chỉ chứa **một phần** các đơn hàng của khách hàng đó; mapper không thể tự khôi phục hàng đã bị SQL loại bỏ. `LIMIT`/`OFFSET` ở ví dụ là cú pháp của các hệ quản trị hỗ trợ chúng; hệ khác có cú pháp phân trang riêng.
+`LIMIT 10` limits **10 JOIN rows**, not 10 customers. If the first customer has 12 orders, this page only contains **part** of that customer's orders; the mapper cannot recover rows already discarded by SQL. `LIMIT`/`OFFSET` in the example reflects syntax for DBMSs supporting it; other engines have their own pagination syntax.
 
-Một chiến lược an toàn hơn:
+A safer strategy:
 
-1. Truy vấn danh sách **ID khách hàng** thuộc trang, theo thứ tự ổn định; áp dụng phân trang ở cấp cha.
-2. Truy vấn khách hàng và đơn hàng của **chỉ các ID đó**, chẳng hạn bằng `WHERE c.id IN (?, ?, ...)` với số placeholder phù hợp, hoặc cơ chế bảng tạm/quan hệ dẫn xuất mà hệ quản trị hỗ trợ.
-3. Ánh xạ các dòng JOIN bằng `Map` và phục hồi thứ tự trang ban đầu theo danh sách ID nếu cần.
+1. Query the list of **customer IDs** belonging to the page, in a deterministic order; apply pagination at the parent level.
+2. Query customers and orders for **only those IDs**, for example using `WHERE c.id IN (?, ?, ...)` with the matching number of placeholders, or a DBMS-supported temporary table / derived relation.
+3. Map the JOIN rows with a `Map` and restore the original page order by ID list if needed.
 
-Khi danh sách ID rỗng, trả trang rỗng mà không tạo câu `IN ()` không hợp lệ. Với danh sách ID rất lớn, cân nhắc giới hạn số tham số, kế hoạch truy vấn và đặc điểm hệ quản trị. Hai lượt truy vấn có thể nhìn thấy các trạng thái dữ liệu khác nhau nếu ghi đồng thời diễn ra; nếu nghiệp vụ cần một ảnh chụp nhất quán, cấu hình transaction và mức cô lập phù hợp cho cả hai truy vấn.
+When the ID list is empty, return an empty page rather than generating an invalid `IN ()` clause. For very large ID lists, consider parameter limits, query plans, and DBMS characteristics. Two separate queries can observe different data states under concurrent writes; if the business requires a consistent snapshot, configure an appropriate transaction and isolation level across both queries.
 
-### JOIN nhiều tập hợp có thể gây bùng nổ hàng
+### Joining multiple collections can cause row explosion
 
-Nếu một cha có `m` đơn hàng và `n` địa chỉ, JOIN hai tập con thường tạo `m × n` dòng cho cha đó khi cả hai tập không rỗng. JOIN thêm một tập con khác có thể nhân kích thước lên nữa, kéo theo:
+If a parent has `m` orders and `n` addresses, joining both child collections typically yields `m × n` rows for that parent when both sets are non-empty. Joining yet another child collection multiplies row counts further, leading to:
 
-- Nhiều dòng truyền qua mạng hơn.
-- Nhiều lượt lặp `ResultSet` và nhiều giá trị lặp lại của cha.
-- Tăng bộ nhớ cho `Map`, tập ID đã thấy và các đối tượng tổng hợp.
+- More rows transferred over the network.
+- More `ResultSet` iterations and repeated parent values.
+- Higher memory consumption for `Map`s, seen-ID sets, and aggregated objects.
 
-Với dữ liệu lớn, có thể hiệu quả hơn khi chạy **một truy vấn lấy danh sách cha, một truy vấn lấy toàn bộ con cho các cha đã chọn**, rồi ghép bằng khóa. Cách này khác với lỗi **N+1 query**: không truy vấn con riêng cho từng cha. Quyết định nên dựa trên kích thước thực tế, chỉ mục, kế hoạch SQL và đo đạc.
+For large datasets, it can be more efficient to run **one query fetching the parent list and one query fetching all children for the selected parents**, then assemble by key. This differs from the **N+1 query** mistake: you are not querying children separately per parent. Base the choice on actual sizes, indexes, SQL execution plans, and measurements.
 
-### Thời điểm dựng đối tượng và vòng đời kết nối
+### Object construction timing and connection lifecycle
 
-Mapper trên thu thập đủ dữ liệu trước khi đóng `ResultSet`/`Connection`, rồi trả ra danh sách đối tượng Java độc lập. Không giữ `ResultSet` bên trong đối tượng miền để dùng sau khi kết nối đóng. Nếu đang trong một transaction có nhiều truy vấn, cần dùng **cùng `Connection`** do tầng giao dịch quản lý; mã repository không nên mở kết nối riêng cho từng truy vấn trong transaction đó.
+The mapper above collects all data before closing `ResultSet`/`Connection`, then returns a list of standalone Java objects. Never keep `ResultSet` inside domain objects for use after the connection closes. When running inside a multi-query transaction, use **the same `Connection`** managed by the transaction layer; repository code should not open separate connections per query inside that transaction.
 
-## 9. Kiểm thử ánh xạ: kiểm số thực thể, không chỉ số dòng
+## 9. Testing mapping: check entity counts, not just row counts
 
-Với dữ liệu ví dụ, các điều kiện kiểm tra cơ bản:
+With the sample data, basic assertions include:
 
-| Trường hợp | Số dòng JOIN | Kết quả ánh xạ cần có |
+| Case | JOIN row count | Expected mapped output |
 | --- | ---: | --- |
-| Khách hàng có 2 đơn hàng | 2 | 1 khách hàng, 2 đơn hàng khác nhau |
-| Khách hàng không có đơn hàng (`LEFT JOIN`) | 1 | 1 khách hàng, danh sách đơn hàng rỗng |
-| 1 khách hàng có 2 đơn hàng và 3 địa chỉ | 6 | 1 khách hàng, 2 đơn hàng, 3 địa chỉ |
-| 2 khách hàng khác nhau cùng tên | Tùy số con | 2 đối tượng cha riêng vì ID khác nhau |
-| Hai bảng con có cùng trị số ID | Tùy số con | Không nhầm danh tính giữa hai quan hệ |
+| Customer with 2 orders | 2 | 1 customer, 2 distinct orders |
+| Customer with no orders (`LEFT JOIN`) | 1 | 1 customer, empty orders list |
+| 1 customer with 2 orders and 3 addresses | 6 | 1 customer, 2 orders, 3 addresses |
+| 2 distinct customers sharing the same name | Varies by children | 2 separate parent objects because IDs differ |
+| Two child tables sharing numeric ID values | Varies by children | No identity confusion between the two relationships |
 
-Ví dụ kiểm thử hành vi sau khi đã dựng repository và dữ liệu thử:
+Example behavior check after setting up the repository and test data:
 
 ```java
 List<CustomerRepository.Customer> result =
         repository.findActiveCustomersWithOrders();
 
-// Với dữ liệu minh họa: An có 2 đơn, Bình không có đơn.
+// With the sample data: An has 2 orders, Bình has none.
 if (result.size() != 2) {
     throw new AssertionError("Expected 2 customers");
 }
@@ -472,24 +472,24 @@ if (result.get(1).getId() != 2L
 }
 ```
 
-Ví dụ này giả định dữ liệu đã được nạp đúng như hai bảng minh họa và truy vấn có `ORDER BY` như ở phần 4. Trong bài kiểm thử độc lập, nên tạo dữ liệu trong transaction thử nghiệm rồi hoàn tác hoặc dùng cơ sở dữ liệu thử nghiệm chuyên biệt để không phụ thuộc dữ liệu sản phẩm.
+This example assumes data has been loaded matching the two sample tables and the query uses `ORDER BY` as in section 4. In standalone tests, seed data inside a test transaction and roll back, or use a dedicated test database so tests do not depend on production data.
 
-### Bài tập thực hành
+### Practice exercises
 
-1. Tạo bảng `departments` và `employees` theo quan hệ một-nhiều. Dùng `LEFT JOIN` và `LinkedHashMap` để trả danh sách phòng ban kèm nhân viên, kể cả phòng ban không có nhân viên.
-2. Thêm bảng `department_locations`, tạo dữ liệu một phòng ban có 3 nhân viên và 2 địa điểm. Đọc 6 dòng JOIN thành **một** phòng ban có đúng 3 nhân viên và 2 địa điểm bằng tập khóa riêng cho từng quan hệ.
-3. Thử dùng `DISTINCT` trong SQL và so sánh kết quả. Giải thích vì sao `DISTINCT` không thay thế việc tập hợp đối tượng theo khóa chính.
-4. Thử phân trang trên câu JOIN và trên danh sách ID cha trước JOIN. Kiểm tra trường hợp một cha có nhiều con vượt kích thước trang.
+1. Create `departments` and `employees` tables with a one-to-many relationship. Use `LEFT JOIN` and `LinkedHashMap` to return departments with their employees, including departments with zero employees.
+2. Add a `department_locations` table and insert a department with 3 employees and 2 locations. Read the 6 JOIN rows into **one** department containing exactly 3 employees and 2 locations using separate key sets per relationship.
+3. Try adding `DISTINCT` in SQL and compare results. Explain why `DISTINCT` cannot replace primary-key object aggregation.
+4. Try paginating directly on the JOIN query versus paginating parent IDs before joining. Test the case where one parent has more children than the page size.
 
-## 10. Tổng kết nguyên tắc
+## 10. Summary of principles
 
-| Điều cần bảo đảm | Cách thực hiện với JDBC |
+| Guarantee | How to achieve it in JDBC |
 | --- | --- |
-| Một đối tượng cha cho một bản ghi cha | Dùng `Map<ParentId, Parent>` cục bộ khi duyệt `ResultSet`. |
-| Không thêm con giả khi `LEFT JOIN` không khớp | Kiểm tra khóa con `NULL` bằng `getXxx()` và `wasNull()` đúng thứ tự. |
-| Không nhân đôi con khi JOIN nhiều quan hệ | Dùng `Set<ChildId>` hoặc `Map<ChildId, Child>` **cho từng quan hệ và từng cha**. |
-| Không nhầm định danh | Dùng khóa chính hoặc khóa ghép đầy đủ, alias cột duy nhất. |
-| Kết quả ổn định và không thất thoát con | Áp dụng `ORDER BY`; phân trang ở cấp cha khi cần danh sách con đầy đủ. |
-| Tránh truy vấn và bộ nhớ quá mức | Đo kích thước JOIN; cân nhắc tải cha và tập con bằng một số ít truy vấn theo lô. |
+| One parent object per parent record | Use a local `Map<ParentId, Parent>` while iterating `ResultSet`. |
+| No fake children when `LEFT JOIN` fails to match | Check `NULL` child key with `getXxx()` and `wasNull()` in strict order. |
+| No duplicate children when joining multiple relationships | Use `Set<ChildId>` or `Map<ChildId, Child>` **per relationship and per parent**. |
+| No identity confusion | Use primary keys or full composite keys, plus unique column aliases. |
+| Deterministic results without lost children | Apply `ORDER BY`; paginate at the parent level when full child lists are required. |
+| Avoid excessive queries and memory usage | Measure JOIN size; consider loading parents and child sets in a small number of batch queries. |
 
-**Ghi nhớ:** số dòng SQL là số tổ hợp mà JOIN tạo ra; số đối tượng trong mô hình Java phải được quyết định bằng **danh tính của thực thể**. Khi viết mapper cho `ResultSet`, hãy tạo cha theo khóa chính, tái sử dụng cha ở những dòng tiếp theo và khử trùng từng tập con theo khóa của chính nó. Đây là nền tảng để xây dựng tầng truy cập dữ liệu JDBC đúng, dễ kiểm thử và phù hợp với các nghiệp vụ CRUD phức tạp.
+**Takeaway:** SQL row count equals the number of combinations produced by the JOIN; object count in the Java model must be determined by **entity identity**. When writing a `ResultSet` mapper, create parents by primary key, reuse parents on subsequent rows, and deduplicate each child collection by its own key. This is the foundation for building JDBC data access layers that are accurate, testable, and ready for complex CRUD workflows.

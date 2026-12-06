@@ -1,31 +1,31 @@
-# Phối hợp permission framework để giới hạn nội dung được tìm thấy
+# Integrating the Permission Framework to Restrict Searchable Content
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách Backstage Search lập chỉ mục và trả kết quả từ Catalog, TechDocs cùng các nguồn khác.
-2. Phân biệt bộ lọc khi lập chỉ mục, bộ lọc truy vấn và authorization theo người dùng.
-3. Mô tả vai trò của `DocumentCollatorFactory.visibilityPermission` và `IndexableDocument.authorization.resourceRef`.
-4. Dùng `catalog.entity.read` cùng conditional permission để chỉ hiển thị entity do người dùng sở hữu.
-5. Xây dựng policy theo owner, annotation hoặc quy tắc phân loại nội dung.
-6. Gắn search document với Catalog entity để permission policy đánh giá quyền theo từng tài nguyên.
-7. Kiểm thử kết quả tìm kiếm qua frontend và backend API, bao gồm các trường hợp truy cập trực tiếp.
-8. Nhận biết giới hạn giữa việc ẩn search result và bảo vệ nội dung ở API hoặc storage.
+1. Explain how Backstage Search indexes and returns results from Catalog, TechDocs, and other sources.
+2. Distinguish between indexing filters, query filters, and user-based authorization.
+3. Describe the roles of `DocumentCollatorFactory.visibilityPermission` and `IndexableDocument.authorization.resourceRef`.
+4. Use `catalog.entity.read` with conditional permissions to display only entities owned by the user.
+5. Build policies based on owner, annotations, or content classification rules.
+6. Link search documents to Catalog entities so permission policies evaluate access per resource.
+7. Test search results via both the frontend and backend API, including direct access cases.
+8. Recognize the boundary between hiding search results and protecting content at the API or storage layer.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Developer portal kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời tích hợp công cụ DevOps, quản lý danh tính và triển khai an toàn. Search giúp developer tìm service, API, template và tài liệu. Permission framework bổ sung ngữ cảnh truy cập để kết quả phù hợp với danh tính và quyền của người đang tìm kiếm.
+> **DEVOPS_BACKSTAGE Context:** The developer portal combines Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience, while integrating DevOps tools, identity management, and secure deployments. Search helps developers find services, APIs, templates, and documentation. The permission framework adds access context so results match the identity and permissions of the searching user.
 
-## 1. Search và Permission giải quyết hai việc khác nhau
+## 1. Search and Permissions Solve Two Different Problems
 
-Backstage Search lập chỉ mục nội dung từ nhiều nguồn. Search backend nhận tài liệu từ các collator, đưa chúng vào search engine rồi xử lý truy vấn của người dùng.
+Backstage Search indexes content from multiple sources. The Search backend receives documents from collators, writes them to a search engine, and processes user queries.
 
-Các nguồn tích hợp phổ biến:
+Common integrated sources:
 
-- **Software Catalog:** entity như Component, API, System, Group và Template.
-- **TechDocs:** trang tài liệu Markdown đã được generate thành website tĩnh.
-- **Các plugin khác:** nội dung từ nguồn nội bộ hoặc hệ thống bên ngoài thông qua custom collator.
+- **Software Catalog:** entities such as Component, API, System, Group, and Template.
+- **TechDocs:** Markdown documentation pages generated into static websites.
+- **Other plugins:** content from internal sources or external systems via custom collators.
 
-Một luồng tìm kiếm khái quát:
+A high-level search flow:
 
 ```mermaid
 flowchart TD
@@ -41,28 +41,28 @@ flowchart TD
     FILTER --> RESULTS[Visible search results]
 ```
 
-Search và Permission có trách nhiệm riêng:
+Search and Permissions have separate responsibilities:
 
-- Search tìm các tài liệu phù hợp với từ khóa, loại kết quả và filter.
-- Permission policy quyết định người dùng được đọc loại tài nguyên nào.
-- Search backend thực thi quyết định đó khi trả kết quả.
-- Frontend hiển thị danh sách kết quả đã được backend cho phép.
+- Search finds documents matching keywords, result types, and filters.
+- Permission policies decide which resources a user is allowed to read.
+- The Search backend enforces that decision when returning results.
+- The frontend displays the result list permitted by the backend.
 
-Một query đúng từ khóa không có nghĩa người dùng được đọc mọi tài liệu khớp query. Ngược lại, một tài liệu bị loại khỏi kết quả tìm kiếm vẫn có thể được truy cập qua URL hoặc API riêng nếu endpoint đó không thực thi authorization.
+A keyword-matching query does not mean the user is allowed to read every matching document. Conversely, a document omitted from search results can still be accessed via a direct URL or dedicated API if that endpoint does not enforce authorization.
 
-## 2. Phân biệt ba loại filter
+## 2. Distinguishing Three Types of Filters
 
-Đây là điểm cần hiểu rõ trước khi cấu hình quyền tìm kiếm.
+This distinction must be clear before configuring search permissions.
 
-| Cơ chế | Thời điểm áp dụng | Mục đích | Có phải authorization? |
+| Mechanism | When Applied | Purpose | Is It Authorization? |
 | --- | --- | --- | --- |
-| Collator filter | Khi lập chỉ mục | Chọn tập entity hoặc tài liệu được đưa vào index | Không |
-| Search query/filter | Khi người dùng tìm kiếm | Thu hẹp kết quả theo từ khóa, loại hoặc thuộc tính | Không |
-| Permission decision | Khi backend xử lý truy vấn | Xác định tài liệu nào người dùng được phép thấy | Có |
+| Collator filter | During indexing | Selects the set of entities or documents put into the index | No |
+| Search query/filter | When a user searches | Narrows results by keywords, type, or attributes | No |
+| Permission decision | When the backend processes a query | Determines which documents the user is allowed to see | Yes |
 
-### 2.1. Collator filter
+### 2.1. Collator Filter
 
-Ví dụ chỉ lập chỉ mục Component production và API:
+Example indexing only production Components and APIs:
 
 ```yaml
 search:
@@ -73,58 +73,58 @@ search:
         spec.lifecycle: production
 ```
 
-Filter này áp dụng cho tất cả người dùng và loại bỏ tài liệu khỏi tập index theo điều kiện cấu hình. Nó phù hợp khi tổ chức không muốn tìm kiếm một số loại entity, nhưng không thể thay thế quyền riêng tư theo user hoặc group.
+This filter applies to all users and excludes documents from the index set based on configured conditions. It is suitable when an organization does not want certain entity types searchable, but cannot substitute for per-user or per-group privacy.
 
-### 2.2. Search query và UI filter
+### 2.2. Search Query and UI Filters
 
-Người dùng có thể chọn loại kết quả như Catalog hoặc TechDocs, nhập từ khóa, hoặc dùng filter do frontend cung cấp. Những filter này chỉ thay đổi phạm vi truy vấn mà người dùng yêu cầu.
+Users can select result types like Catalog or TechDocs, enter keywords, or use frontend-provided filters. These filters only alter the query scope requested by the user.
 
-Không dựa vào filter trên giao diện để bảo vệ dữ liệu. Người dùng có thể gọi Search API trực tiếp hoặc tạo query khác bằng công cụ HTTP.
+Do not rely on UI filters to protect data. Users can call the Search API directly or craft different queries using HTTP tools.
 
-### 2.3. Permission theo người dùng
+### 2.3. Per-User Permissions
 
-Permission framework có thể đưa ra quyết định khác nhau cho cùng một tài liệu tùy theo danh tính người truy cập. Ví dụ:
+The Permission framework can return different decisions for the same document depending on the accessing user's identity. For example:
 
-- Thành viên nhóm Payments được tìm thấy entity do nhóm Payments sở hữu.
-- Thành viên nhóm Commerce được tìm thấy entity do nhóm Commerce sở hữu.
-- Entity có annotation `company.com/visibility: public` được các user mà policy cho phép đọc nội dung public tìm thấy.
+- Members of the Payments team find entities owned by the Payments team.
+- Members of the Commerce team find entities owned by the Commerce team.
+- Entities annotated with `company.com/visibility: public` are found by users whose policy permits reading public content.
 
-Đây là lớp cần dùng khi yêu cầu là giới hạn nội dung tìm được theo quyền.
+This is the layer to use when the requirement is restricting searchable content by permissions.
 
-## 3. Permission framework: policy, resource và condition
+## 3. Permission Framework: Policy, Resource, and Condition
 
-Permission framework tách hai trách nhiệm:
+The Permission framework separates two responsibilities:
 
-1. **Policy:** nhận permission request cùng thông tin user và trả quyết định.
-2. **Plugin backend:** thực thi quyết định trên tài nguyên mà plugin quản lý.
+1. **Policy:** receives a permission request with user info and returns a decision.
+2. **Plugin backend:** enforces the decision on resources managed by the plugin.
 
-Có hai nhóm permission:
+There are two groups of permissions:
 
-- **Basic permission:** quyết định ALLOW hoặc DENY cho một hành động không gắn với một resource cụ thể.
-- **Resource permission:** quyết định có thể phụ thuộc vào resource đang được đọc hoặc thay đổi. Policy có thể trả về conditional decision để plugin đánh giá từng resource.
+- **Basic permission:** returns ALLOW or DENY for an action not tied to a specific resource.
+- **Resource permission:** the decision can depend on the specific resource being read or modified. The policy can return a conditional decision for the plugin to evaluate per resource.
 
-Catalog định nghĩa `catalog.entity.read` là resource permission có resource type `catalog-entity`. Khi người dùng không được cấp quyền đọc entity, entity sẽ được xem như không tồn tại trong Catalog API và giao diện Catalog.
+Catalog defines `catalog.entity.read` as a resource permission with resource type `catalog-entity`. When a user is not granted read access to an entity, the entity is treated as nonexistent in the Catalog API and Catalog UI.
 
-Catalog cung cấp các condition thường dùng:
+Catalog provides commonly used conditions:
 
-| Condition | Mục đích |
+| Condition | Purpose |
 | --- | --- |
-| `isEntityOwner` | Kiểm tra user có phải owner của entity không |
-| `hasAnnotation` | Kiểm tra annotation và giá trị của nó |
-| `isEntityKind` | Kiểm tra kind của entity |
-| `hasMetadata` | Kiểm tra metadata |
-| `hasSpec` | Kiểm tra trường trong spec |
-| `hasLabel` | Kiểm tra label |
+| `isEntityOwner` | Checks whether the user is an owner of the entity |
+| `hasAnnotation` | Checks an annotation and its value |
+| `isEntityKind` | Checks the entity's kind |
+| `hasMetadata` | Checks metadata |
+| `hasSpec` | Checks fields in spec |
+| `hasLabel` | Checks labels |
 
-Các condition có thể kết hợp bằng `allOf` hoặc `anyOf`. Ví dụ `allOf` yêu cầu mọi điều kiện cùng đúng; `anyOf` chỉ cần một điều kiện đúng.
+Conditions can be combined with `allOf` or `anyOf`. For example, `allOf` requires every condition to be true; `anyOf` requires at least one condition to be true.
 
-## 4. Search document được liên kết với resource như thế nào?
+## 4. How Search Documents Are Linked to Resources
 
-Search hỗ trợ hai thuộc tính quan trọng ở collator và document.
+Search supports two important properties on collators and documents.
 
-### 4.1. visibilityPermission của collator
+### 4.1. Collator visibilityPermission
 
-`DocumentCollatorFactory` có thuộc tính tùy chọn `visibilityPermission`. Permission này điều khiển khả năng nhìn thấy các resource gắn với tài liệu do collator tạo ra.
+`DocumentCollatorFactory` has an optional `visibilityPermission` property. This permission controls the visibility of resources linked to documents created by the collator.
 
 ```ts
 import { catalogEntityReadPermission } from '@backstage/plugin-catalog-common/alpha';
@@ -134,16 +134,16 @@ export class InternalRunbookCollator {
 
   public readonly visibilityPermission = catalogEntityReadPermission;
 
-  // getCollator() trả về stream các search document
+  // getCollator() returns a stream of search documents
 }
 ```
 
-Nếu permission là resource permission, mỗi document cần chỉ ra resource mà permission sẽ kiểm tra.
-Với Basic permission, quyết định áp dụng chung cho tập kết quả thuộc collator; với ResourcePermission, Search dùng resource reference của từng document để đánh giá quyền theo tài nguyên.
+If the permission is a resource permission, each document must indicate the resource the permission will check.
+With a Basic permission, the decision applies globally to the collator's result set; with a ResourcePermission, Search uses each document's resource reference to evaluate access per resource.
 
-### 4.2. authorization.resourceRef của document
+### 4.2. Document authorization.resourceRef
 
-Một search document có thể gắn với entity reference:
+A search document can be linked to an entity reference:
 
 ```ts
 import { stringifyEntityRef } from '@backstage/catalog-model';
@@ -151,7 +151,7 @@ import { IndexableDocument } from '@backstage/plugin-search-common';
 
 const document: IndexableDocument = {
   title: 'Payment Service Runbook',
-  text: 'Hướng dẫn vận hành và xử lý sự cố của Payment Service.',
+  text: 'Operations and troubleshooting guide for Payment Service.',
   location: '/catalog/default/component/payment-service',
   authorization: {
     resourceRef: stringifyEntityRef(paymentServiceEntity),
@@ -159,36 +159,36 @@ const document: IndexableDocument = {
 };
 ```
 
-`resourceRef` phải trỏ đến đúng resource mà permission policy hiểu được. Trong ví dụ, document được bảo vệ bằng quyền đọc Catalog entity `component:default/payment-service`.
+`resourceRef` must point to a valid resource understood by the permission policy. In this example, the document is protected by read permission on the Catalog entity `component:default/payment-service`.
 
-Với tài liệu được tạo từ một Catalog entity, dùng entity reference đầy đủ gồm kind, namespace và name. Với nội dung không thuộc Catalog, cần chọn permission và resource model phù hợp với plugin cung cấp nội dung.
+For documents derived from a Catalog entity, use the full entity reference including kind, namespace, and name. For content outside the Catalog, choose a permission and resource model matching the plugin providing the content.
 
-### 4.3. Catalog collator đã tích hợp quyền đọc entity
+### 4.3. Catalog Collator Built-In Entity Read Integration
 
-Catalog collator mặc định dùng `catalogEntityReadPermission` làm `visibilityPermission` và gắn `authorization.resourceRef` của từng document với entity reference tương ứng.
+By default, the Catalog collator uses `catalogEntityReadPermission` as `visibilityPermission` and sets each document's `authorization.resourceRef` to the corresponding entity reference.
 
-Vì vậy, khi policy giới hạn `catalog.entity.read`, Search có thể áp dụng cùng quyết định đó cho kết quả Catalog. Người dùng không thấy một entity trong search nếu họ không được phép đọc entity đó.
+Therefore, when a policy restricts `catalog.entity.read`, Search can enforce that same decision on Catalog results. Users will not see an entity in search if they are not permitted to read that entity.
 
-Đối với custom collator, cần khai báo `visibilityPermission` và gắn `authorization.resourceRef` một cách nhất quán. Thiếu một trong hai phần có thể khiến search document không được kiểm tra theo resource policy mà bạn mong muốn.
+For custom collators, declare `visibilityPermission` and attach `authorization.resourceRef` consistently. Missing either piece can prevent search documents from being checked against your intended resource policy.
 
-## 5. Chuẩn bị permission backend và identity
+## 5. Preparing the Permission Backend and Identity
 
-Trước khi viết policy, cần có:
+Before writing policies, you need:
 
-- Permission backend được đăng ký trong backend.
-- Permission policy module được khởi tạo và sử dụng.
-- `permission.enabled: true` trong cấu hình.
-- Identity resolver cung cấp membership/ownership của user.
-- Catalog và Search backend được đăng ký đúng plugin/module.
+- Permission backend registered in the backend.
+- Permission policy module initialized and used.
+- `permission.enabled: true` in configuration.
+- Identity resolver supplying user membership/ownership.
+- Catalog and Search backends properly registered with plugins/modules.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 permission:
   enabled: true
 ```
 
-Backend cần có Permission plugin và custom policy module. Với backend system mới, cấu trúc đăng ký thường có dạng:
+The backend needs the Permission plugin and custom policy module. In the new backend system, registration typically looks like:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -203,15 +203,15 @@ backend.add(
 backend.start();
 ```
 
-Tên package module ở trên là ví dụ. Dùng tên package thực tế được tạo trong repository của Backstage instance.
+The module package name above is an example. Use the actual package name generated in your Backstage instance repository.
 
-Identity resolver cần ánh xạ user đăng nhập sang entity User và Group tương ứng. Permission policy có thể lấy `ownershipEntityRefs` từ `UserInfoService`. Nếu user không có identity hoặc không có ownership claims, policy cần xử lý trường hợp đó rõ ràng.
+The identity resolver must map the signed-in user to corresponding User and Group entities. The permission policy can retrieve `ownershipEntityRefs` from `UserInfoService`. If a user lacks an identity or ownership claims, the policy must handle that case explicitly.
 
-## 6. Policy mẫu: chỉ tìm thấy Catalog entity do mình sở hữu
+## 6. Sample Policy: Only Finding Owned Catalog Entities
 
-Giả sử DEVOPS_BACKSTAGE muốn giới hạn Catalog search results theo owner. User thuộc nhóm Payments chỉ nhìn thấy entity mà họ sở hữu; user thuộc nhóm Commerce nhìn thấy entity do Commerce sở hữu.
+Suppose DEVOPS_BACKSTAGE wants to restrict Catalog search results by owner. Users in the Payments team only see entities they own; users in the Commerce team see entities owned by Commerce.
 
-Ví dụ policy:
+Policy example:
 
 ```ts
 import { UserInfoService } from '@backstage/backend-plugin-api';
@@ -257,21 +257,21 @@ export class CatalogSearchPermissionPolicy implements PermissionPolicy {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `isPermission` thu hẹp kiểu permission về đúng `catalogEntityReadPermission`.
-- `UserInfoService` lấy ownership claims từ credentials của user.
-- `catalogConditions.isEntityOwner` tạo condition dựa trên owner của entity.
-- `createCatalogConditionalDecision` trả conditional decision để Catalog đánh giá từng entity.
-- User không có ownership claim sẽ không khớp điều kiện owner.
+- `isPermission` narrows the permission type to `catalogEntityReadPermission`.
+- `UserInfoService` retrieves ownership claims from the user's credentials.
+- `catalogConditions.isEntityOwner` creates a condition based on the entity's owner.
+- `createCatalogConditionalDecision` returns a conditional decision for Catalog to evaluate per entity.
+- Users without ownership claims will not match the owner condition.
 
-Đây là policy mẫu tập trung vào quyền đọc Catalog để minh họa Search. Khi triển khai thực tế, cần hợp nhất với toàn bộ policy hiện hữu của tổ chức; không để nhánh ALLOW mặc định vô tình cấp quyền cho những permission khác mà tổ chức muốn giới hạn.
+This sample policy focuses on Catalog read permissions to illustrate Search. In real deployments, merge it with the organization's full existing policy; do not let a default ALLOW branch accidentally grant access to other permissions the organization intends to restrict.
 
-## 7. Policy nâng cao: cho phép nội dung public hoặc nội dung do nhóm sở hữu
+## 7. Advanced Policy: Allowing Public Content or Team-Owned Content
 
-Một quy tắc thường gặp là cho phép tất cả người dùng thấy entity được đánh dấu public, còn entity khác chỉ hiển thị với owner.
+A common rule is allowing all users to see entities marked public, while keeping other entities visible only to owners.
 
-Ví dụ:
+Example:
 
 ```ts
 const ownershipRefs = user
@@ -294,7 +294,7 @@ return createCatalogConditionalDecision(
 );
 ```
 
-Entity public có thể khai báo:
+A public entity can declare:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -309,15 +309,15 @@ spec:
   owner: group:platform-engineering
 ```
 
-Entity nội bộ không cần annotation public và chỉ được phép đọc nếu user có ownership claim phù hợp.
+Internal entities do not need the public annotation and are only readable if the user has matching ownership claims.
 
-Trước khi dùng annotation như một thuộc tính bảo mật, hãy kiểm soát ai được sửa descriptor và quy trình review thay đổi. Nếu bất kỳ contributor nào cũng có thể tự thêm `visibility: public`, điều kiện policy sẽ không bảo vệ được nội dung theo ý định của tổ chức.
+Before using an annotation as a security attribute, control who can edit descriptors and enforce change review workflows. If any contributor can add `visibility: public` on their own, the policy condition will fail to protect content as intended by the organization.
 
-## 8. Dùng permission cho custom search collator
+## 8. Using Permissions with a Custom Search Collator
 
-Một plugin nội bộ có thể lập chỉ mục runbook, ADR hoặc tài liệu vận hành. Nếu nội dung gắn với Catalog entity, custom collator có thể sử dụng quyền đọc Catalog.
+An internal plugin may index runbooks, ADRs, or operational docs. If the content is tied to a Catalog entity, the custom collator can reuse Catalog read permissions.
 
-Ví dụ document:
+Document example:
 
 ```ts
 import { stringifyEntityRef } from '@backstage/catalog-model';
@@ -325,7 +325,7 @@ import { IndexableDocument } from '@backstage/plugin-search-common';
 
 const runbookDocument: IndexableDocument = {
   title: 'Payment Service Incident Runbook',
-  text: 'Quy trình xử lý sự cố và khôi phục Payment Service.',
+  text: 'Incident response and recovery procedure for Payment Service.',
   location: '/catalog/default/component/payment-service',
   authorization: {
     resourceRef: stringifyEntityRef(paymentServiceEntity),
@@ -333,7 +333,7 @@ const runbookDocument: IndexableDocument = {
 };
 ```
 
-Collator factory khai báo permission:
+The collator factory declares the permission:
 
 ```ts
 import { Readable } from 'node:stream';
@@ -351,115 +351,115 @@ export class RunbookCollatorFactory implements DocumentCollatorFactory {
 }
 ```
 
-Với cách này, policy owner của Catalog entity được dùng để lọc runbook gắn với entity đó. Nếu một document gắn với nhiều resource, hãy xác định rõ một resource đại diện hoặc thiết kế permission rule riêng; không gắn một reference không liên quan chỉ để vượt qua type check.
+With this approach, the Catalog entity's owner policy filters runbooks attached to that entity. If a document relates to multiple resources, clearly designate one representative resource or design a dedicated permission rule; do not attach an unrelated reference merely to pass type checks.
 
-Nếu tài liệu có mô hình quyền riêng, hãy tạo permission/resource type tương ứng thay vì ép mọi loại nội dung vào `catalog.entity.read`. Ví dụ, tài liệu tuân thủ có thể cần quyền theo system, domain, classification hoặc group được phê duyệt.
+If documents follow a distinct permission model, create a matching permission/resource type instead of forcing all content types onto `catalog.entity.read`. For example, compliance docs might require permissions by system, domain, classification, or approved groups.
 
-## 9. TechDocs: giới hạn search result và quyền đọc tài liệu
+## 9. TechDocs: Restricting Search Results vs. Reading Documentation
 
-TechDocs có collator riêng để lập chỉ mục trang tài liệu. Kiểu `TechDocsDocument` có trường authorization resource reference tùy chọn, có thể liên kết kết quả tài liệu với entity Catalog.
+TechDocs has its own collator to index documentation pages. The `TechDocsDocument` type has an optional authorization resource reference field that can link documentation results to a Catalog entity.
 
-Để Search thực sự áp dụng quyền cho loại kết quả TechDocs, hãy xác nhận collator của phiên bản đang cài khai báo `visibilityPermission` tương ứng và document được gắn `authorization.resourceRef`. Trường authorization trên document là thông tin định danh resource; tự nó không tạo ra một permission check.
+For Search to actually enforce permissions on TechDocs results, confirm that the collator in your installed version declares the corresponding `visibilityPermission` and that documents have `authorization.resourceRef` attached. The authorization field on a document is resource-identifying metadata; by itself, it does not create a permission check.
 
-Điều này hữu ích để giới hạn search result theo quyền đọc entity. Tuy nhiên, phải phân biệt hai đường truy cập:
+This is useful for limiting search results by entity read permissions. However, distinguish two access paths:
 
-1. **Search API:** trả về danh sách kết quả. Search backend có thể lọc tài liệu theo `visibilityPermission` và `authorization.resourceRef`.
-2. **TechDocs backend/storage:** phục vụ HTML, ảnh, CSS và các file tĩnh của site. Permission của Search không tự bảo vệ các endpoint hoặc URL storage này.
+1. **Search API:** returns the result list. The Search backend can filter documents using `visibilityPermission` and `authorization.resourceRef`.
+2. **TechDocs backend/storage:** serves HTML, images, CSS, and static site files. Search permissions do not automatically protect these endpoints or storage URLs.
 
-Backstage Threat Model mô tả TechDocs mặc định hiển thị cho người dùng Backstage và nêu việc giới hạn site có thể liên quan đến quyền xem Catalog. Điều này không tương đương với một permission độc lập cho nội dung tài liệu. Nếu yêu cầu là cho mọi người tìm thấy metadata Component nhưng chỉ một số nhóm được đọc runbook, cần xác minh cơ chế bảo vệ thực tế của phiên bản TechDocs đang triển khai. Không coi việc ẩn kết quả tìm kiếm hoặc ẩn tab frontend là kiểm soát truy cập đầy đủ.
+The Backstage Threat Model describes TechDocs as visible to Backstage users by default and notes that restricting sites may relate to Catalog view permissions. This is not equivalent to an independent permission for documentation content. If the requirement is for everyone to find Component metadata while only certain groups can read runbooks, verify the actual protection mechanisms in your deployed TechDocs version. Do not treat hiding search results or hiding frontend tabs as complete access control.
 
-Với tài liệu nhạy cảm:
+For sensitive documentation:
 
-- Đặt storage ở chế độ private; chỉ TechDocs backend được quyền đọc object.
-- Không tạo URL public hoặc pre-signed URL tồn tại quá lâu cho tài liệu nội bộ.
-- Kiểm tra endpoint TechDocs trực tiếp bằng user không có quyền.
-- Nếu cần quyền đọc docs độc lập với Catalog metadata, dùng một lớp backend/proxy có authorization trước khi trả file, hoặc một giải pháp tài liệu có access control được hỗ trợ.
-- Kiểm tra cả đường dẫn ảnh, file đính kèm và search index, không chỉ trang `index.html`.
+- Keep storage private; only the TechDocs backend should have permission to read objects.
+- Do not generate public URLs or long-lived pre-signed URLs for internal documentation.
+- Test TechDocs endpoints directly with an unauthorized user.
+- If docs read permissions must be independent of Catalog metadata, place an authorization-enforcing backend/proxy layer in front of file serving, or use a documentation solution with supported access controls.
+- Check image paths, attachments, and search indexes, not just `index.html`.
 
-Search permission giúp kết quả phù hợp với quyền. Nó không thay thế authorization tại nơi nội dung thực sự được phục vụ.
+Search permissions align search results with permissions. They do not replace authorization where the underlying content is actually served.
 
-## 10. Lập chỉ mục, thay đổi policy và độ trễ
+## 10. Indexing, Policy Changes, and Latency
 
-Search collator thu thập tài liệu theo lịch. Catalog và TechDocs collator có lịch chạy mặc định; có thể điều chỉnh theo tần suất thay đổi nội dung.
+Search collators collect documents on a schedule. Catalog and TechDocs collators have default run schedules that can be tuned to content change frequency.
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-- Search index có thể chứa tài liệu mà user hiện tại không được phép thấy.
-- Authorization được áp dụng khi truy vấn dựa trên permission policy và resource reference.
-- Thay đổi owner hoặc annotation cần được cập nhật trong Catalog; collator sẽ làm mới search document theo lịch.
-- Thay đổi policy có thể thay đổi kết quả hiển thị mà không cần build lại nội dung tài liệu, miễn là resource reference và permission metadata đã chính xác.
-- Khi đổi collator type hoặc resource mapping, cần kiểm tra index cũ và lịch rebuild để tránh tài liệu còn sót.
+- The search index may contain documents the current user is not permitted to see.
+- Authorization is applied at query time based on permission policies and resource references.
+- Owner or annotation changes must be updated in the Catalog; collators refresh search documents on schedule.
+- Policy changes can alter visible results without rebuilding documentation content, provided resource references and permission metadata are already accurate.
+- When changing collator type or resource mapping, inspect old indexes and rebuild schedules to avoid leftover documents.
 
-Không dùng việc xóa document khỏi index làm biện pháp thay thế cho authorization theo user. Index cần được dùng chung, còn quyền đọc phải được đánh giá theo danh tính của request.
+Do not use deleting documents from the index as a substitute for per-user authorization. The index should be shared, while read access is evaluated against the request's identity.
 
-## 11. Kiểm thử permission và search
+## 11. Testing Permissions and Search
 
-Kiểm thử phải đi qua backend API, không chỉ quan sát giao diện.
+Testing must go through the backend API, not just UI observation.
 
-| Người dùng | Owner entity | Annotation | Kết quả mong muốn |
+| User | Entity Owner | Annotation | Expected Result |
 | --- | --- | --- | --- |
-| Thành viên Payments | `group:default/payments` | Không có | Thấy entity Payments |
-| Thành viên Commerce | `group:default/payments` | Không có | Không thấy entity Payments |
-| Thành viên bất kỳ | `group:default/platform` | `public` | Thấy entity public |
-| Anonymous | Không có | Không có | Không thấy entity nội bộ |
-| Thành viên Payments | `group:default/payments` | Không có | Thấy runbook gắn với entity nếu collator dùng cùng resource permission |
+| Payments member | `group:default/payments` | None | Sees Payments entity |
+| Commerce member | `group:default/payments` | None | Does not see Payments entity |
+| Any member | `group:default/platform` | `public` | Sees public entity |
+| Anonymous | None | None | Does not see internal entity |
+| Payments member | `group:default/payments` | None | Sees entity-linked runbook if collator uses same resource permission |
 
-Các bước kiểm thử:
+Testing steps:
 
-1. Tạo ít nhất hai user thuộc hai Group khác nhau trong Catalog.
-2. Tạo entity public và entity nội bộ có owner khác nhau.
-3. Đảm bảo Catalog collator đã index entity.
-4. Đăng nhập từng user và tìm cùng một từ khóa.
-5. Gọi trực tiếp Search backend API với identity tương ứng và xác nhận kết quả.
-6. Gọi Catalog API trực tiếp để kiểm tra entity bị từ chối có bị ẩn như mong đợi.
-7. Gọi endpoint TechDocs và URL file tĩnh bằng user không có quyền.
-8. Thử thay đổi owner, annotation và permission policy; xác nhận kết quả sau khi Catalog và Search refresh.
-9. Kiểm tra log không ghi access token hoặc dữ liệu nhạy cảm.
+1. Create at least two users belonging to two different Groups in the Catalog.
+2. Create a public entity and internal entities with different owners.
+3. Ensure the Catalog collator has indexed the entities.
+4. Sign in as each user and search the same keyword.
+5. Call the Search backend API directly with each identity and verify results.
+6. Call the Catalog API directly to verify denied entities are hidden as expected.
+7. Call TechDocs endpoints and static asset URLs with an unauthorized user.
+8. Test changing owner, annotations, and permission policies; verify results after Catalog and Search refresh.
+9. Check logs to confirm access tokens or sensitive data are not recorded.
 
-### Ma trận kiểm thử âm
+### Negative Test Matrix
 
-- User không thuộc owner group không được thấy entity private.
-- User không có identity không được cấp ownership claim.
-- Search API không trả document bị policy DENY.
-- Thay filter UI hoặc gọi API trực tiếp không làm lộ document.
-- Một document không có `authorization.resourceRef` không được mặc định xem là đã được bảo vệ bởi resource permission.
-- Endpoint nội dung không được bảo vệ phải được xem là lỗi cần xử lý, ngay cả khi search result đã bị ẩn.
+- Users outside the owner group must not see private entities.
+- Users without an identity must not be granted ownership claims.
+- The Search API must not return documents denied by policy.
+- Changing UI filters or calling APIs directly must not leak documents.
+- A document lacking `authorization.resourceRef` must not be assumed protected by a resource permission by default.
+- Unprotected content endpoints must be treated as bugs to fix, even if search results are hidden.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Entity bị ẩn với cả owner | Identity resolver không trả ownership claims đúng | Kiểm tra User entity, Group membership và `UserInfoService` |
-| Search vẫn trả entity private | Collator không khai báo `visibilityPermission` hoặc document thiếu `resourceRef` | Kiểm tra factory và authorization metadata |
-| UI ẩn kết quả nhưng Search API vẫn trả | Chỉ lọc ở frontend | Thực thi permission ở backend và kiểm thử API trực tiếp |
-| Tài liệu bị lọc nhầm | `resourceRef` trỏ sai entity hoặc namespace | Dùng entity reference đầy đủ và xác minh entity đích |
-| Entity public vẫn không tìm thấy | Annotation không khớp điều kiện hoặc index chưa refresh | Kiểm tra annotation, policy condition và lịch collator |
-| Policy owner không hoạt động | Group membership chưa được resolve | Kiểm tra identity resolver và quan hệ `memberOf` |
-| Search index không có kết quả mới | Collator chưa chạy hoặc filter index loại tài liệu | Kiểm tra scheduler, log và collator filter |
-| TechDocs search result bị ẩn nhưng URL docs vẫn mở | Search permission không bảo vệ TechDocs content endpoint | Bảo vệ backend/storage độc lập và kiểm thử trực tiếp |
-| Policy thay đổi nhưng kết quả không đổi | Search document không mang resource reference phù hợp hoặc request đi qua backend chưa dùng policy mới | Kiểm tra collator, permission backend và deployment |
-| Mọi loại nội dung bị chặn | Policy dùng DENY hoặc condition quá rộng | Thu hẹp permission cụ thể và rà soát các nhánh policy |
+| Entity hidden even from owner | Identity resolver does not return accurate ownership claims | Check User entity, Group membership, and `UserInfoService` |
+| Search still returns private entities | Collator does not declare `visibilityPermission` or document lacks `resourceRef` | Inspect factory and authorization metadata |
+| UI hides results but Search API returns them | Filtering done only in frontend | Enforce permissions in backend and test API directly |
+| Documents filtered out erroneously | `resourceRef` points to wrong entity or namespace | Use full entity reference and verify target entity |
+| Public entity still not searchable | Annotation does not match condition or index not refreshed | Check annotation, policy condition, and collator schedule |
+| Owner policy does not work | Group membership not resolved | Check identity resolver and `memberOf` relations |
+| Search index lacks new results | Collator hasn't run or index filter excluded documents | Check scheduler, logs, and collator filter |
+| TechDocs search result hidden but docs URL still opens | Search permission does not protect TechDocs content endpoints | Protect backend/storage independently and test directly |
+| Policy changed but results unchanged | Search document lacks matching resource reference or request hits backend without new policy | Check collator, permission backend, and deployment |
+| All content blocked | Policy uses DENY or overly broad condition | Narrow specific permission and audit policy branches |
 
-## 13. Bài thực hành: giới hạn search result theo ownership
+## 13. Hands-On Exercise: Restricting Search Results by Ownership
 
-**Bối cảnh:** DEVOPS_BACKSTAGE có hai nhóm `platform-engineering` và `payments`. Portal chứa metadata service, API và runbook. Nhóm muốn mọi người tìm được tài liệu public, còn tài liệu nội bộ chỉ hiển thị với owner.
+**Scenario:** DEVOPS_BACKSTAGE has two teams: `platform-engineering` and `payments`. The portal holds service metadata, APIs, and runbooks. The organization wants everyone to find public documents, while internal documents are visible only to owners.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Bật Permission framework và đăng ký custom permission policy.
-2. Xác nhận identity resolver ánh xạ user sang Group chính xác.
-3. Tạo hai Component có owner khác nhau và một Component có annotation `company.com/visibility: public`.
-4. Dùng policy `catalog.entity.read` với condition `isEntityOwner`.
-5. Mở rộng policy bằng `anyOf` để cho phép entity public.
-6. Kiểm tra Catalog collator có `visibilityPermission` và document có `authorization.resourceRef`.
-7. Tạo custom collator cho runbook và gắn resource reference tới Component sở hữu.
-8. Tìm cùng từ khóa bằng user Payments, user Platform và user không có quyền.
-9. Gọi trực tiếp Search API để xác nhận backend lọc kết quả.
-10. Gọi trực tiếp TechDocs endpoint và file asset để kiểm tra giới hạn quyền thực tế.
-11. Ghi lại những nơi cần authorization bổ sung ngoài Search.
-12. Đề xuất quy tắc owner, public annotation và classification dùng chung trong portal.
+1. Enable the Permission framework and register a custom permission policy.
+2. Confirm the identity resolver maps users to Groups accurately.
+3. Create two Components with different owners and one Component with annotation `company.com/visibility: public`.
+4. Use the `catalog.entity.read` policy with the `isEntityOwner` condition.
+5. Extend the policy using `anyOf` to allow public entities.
+6. Verify the Catalog collator has `visibilityPermission` and documents have `authorization.resourceRef`.
+7. Create a custom collator for runbooks and attach resource references to the owning Component.
+8. Search the same keyword as a Payments user, a Platform user, and an unauthorized user.
+9. Call the Search API directly to confirm the backend filters results.
+10. Call TechDocs endpoints and asset files directly to test actual permission boundaries.
+11. Document where additional authorization is needed beyond Search.
+12. Propose shared rules for ownership, public annotations, and classification across the portal.
 
-Mẫu ghi chép:
+Documentation template:
 
 ```markdown
 # Search permission design
@@ -496,41 +496,41 @@ Security:
 - Audit/logging: ...
 ```
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-- Phân biệt đúng collator filter, query filter và authorization.
-- Hiểu `visibilityPermission` và `authorization.resourceRef`.
-- Policy dùng đúng ownership claims và Catalog conditions.
-- Search backend lọc kết quả theo user.
-- Kiểm thử trực tiếp Search API và Catalog API.
-- Không coi frontend filter là security boundary.
-- Phân biệt search result access với quyền đọc nội dung TechDocs.
-- Có phương án bảo vệ endpoint và storage cho nội dung nhạy cảm.
+- Accurately distinguish collator filters, query filters, and authorization.
+- Understand `visibilityPermission` and `authorization.resourceRef`.
+- Policy uses accurate ownership claims and Catalog conditions.
+- Search backend filters results per user.
+- Tested Search API and Catalog API directly.
+- Do not treat frontend filters as a security boundary.
+- Distinguish search result access from TechDocs content read permissions.
+- Have a plan to protect endpoints and storage for sensitive content.
 
-## 14. Kết nối với các năng lực DEVOPS_BACKSTAGE
+## 14. Connecting to DEVOPS_BACKSTAGE Capabilities
 
-Permission-aware search là một phần trong trải nghiệm self-service của portal:
+Permission-aware search is part of the portal's self-service experience:
 
-- **Software Catalog:** chỉ hiển thị entity theo quyền đọc và ownership.
-- **Metadata sở hữu:** dùng Group membership để quyết định tài liệu nào xuất hiện với user.
-- **TechDocs:** tìm runbook và tài liệu kiến trúc theo entity, đồng thời kiểm tra quyền đọc nội dung ở backend/storage.
-- **API Catalog:** giúp developer khám phá API mà họ được phép đọc.
-- **Software Templates:** giới hạn template hoặc tài liệu hướng dẫn theo nhóm được phép sử dụng.
-- **DevOps integration:** kiểm soát kết quả tìm kiếm từ pipeline, deployment và tài liệu vận hành nội bộ.
-- **Identity và governance:** thống nhất ownership, annotation classification và policy giữa các plugin.
+- **Software Catalog:** displays entities strictly according to read permissions and ownership.
+- **Ownership metadata:** uses Group membership to decide which documents appear to a user.
+- **TechDocs:** searches runbooks and architecture docs by entity, while checking content read permissions in backend/storage.
+- **API Catalog:** helps developers discover APIs they are permitted to read.
+- **Software Templates:** restricts templates or guide docs by authorized teams.
+- **DevOps integration:** controls search results from pipelines, deployments, and internal operational docs.
+- **Identity and governance:** standardizes ownership, classification annotations, and policies across plugins.
 
-Khi collator gắn mỗi tài liệu với resource phù hợp và backend thực thi policy tại thời điểm truy vấn, Search có thể dùng chung index nhưng vẫn trả kết quả theo danh tính người dùng. Với nội dung nhạy cảm, cần bảo vệ cả API và storage chứa nội dung gốc để quyền tìm kiếm và quyền đọc không bị tách rời.
+When collators link each document to an appropriate resource and the backend enforces policies at query time, Search can share a single index while returning results tailored to user identity. For sensitive content, protect both APIs and storage holding the origin content so search permissions and read permissions never drift apart.
 
-## Tài liệu tham khảo
+## References
 
-Tài liệu chính thức của Backstage:
+Official Backstage documentation:
 
-- [Backstage Search](https://backstage.io/docs/features/search/): tổng quan Search, search engines và các nguồn nội dung.
-- [Getting Started with Search](https://backstage.io/docs/features/search/getting-started/): cài Search frontend/backend và đăng ký collators.
-- [Search Collators](https://backstage.io/docs/features/search/collators/): Catalog/TechDocs collators, filter và lịch indexing.
-- [DocumentCollatorFactory API](https://backstage.io/api/next/interfaces/_backstage_plugin-search-common.DocumentCollatorFactory.html): `visibilityPermission` của collator.
-- [Permission Concepts](https://backstage.io/docs/permissions/concepts/): policy, resource, rule và conditional decision.
-- [Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/): `catalogConditions`, `createCatalogConditionalDecision` và `UserInfoService`.
-- [Catalog Permissions](https://backstage.io/api/stable/variables/_backstage_plugin-catalog-common.plugins_catalog-common_src_alpha.catalogEntityReadPermission.html): `catalog.entity.read` và hành vi ẩn entity khi bị từ chối.
-- [TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/): cách TechDocs Reader lấy file từ backend/storage và lưu ý về bảo vệ storage.
-- [TechDocs access-control discussion](https://github.com/backstage/backstage/issues/34211): thảo luận về nhu cầu permission riêng cho nội dung TechDocs.
+- [Backstage Search](https://backstage.io/docs/features/search/): Search overview, search engines, and content sources.
+- [Getting Started with Search](https://backstage.io/docs/features/search/getting-started/): installing Search frontend/backend and registering collators.
+- [Search Collators](https://backstage.io/docs/features/search/collators/): Catalog/TechDocs collators, filters, and indexing schedules.
+- [DocumentCollatorFactory API](https://backstage.io/api/next/interfaces/_backstage_plugin-search-common.DocumentCollatorFactory.html): collator `visibilityPermission`.
+- [Permission Concepts](https://backstage.io/docs/permissions/concepts/): policies, resources, rules, and conditional decisions.
+- [Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/): `catalogConditions`, `createCatalogConditionalDecision`, and `UserInfoService`.
+- [Catalog Permissions](https://backstage.io/api/stable/variables/_backstage_plugin-catalog-common.plugins_catalog-common_src_alpha.catalogEntityReadPermission.html): `catalog.entity.read` and entity-hiding behavior upon denial.
+- [TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/): how TechDocs Reader fetches files from backend/storage and storage protection notes.
+- [TechDocs access-control discussion](https://github.com/backstage/backstage/issues/34211): discussion on dedicated permission needs for TechDocs content.

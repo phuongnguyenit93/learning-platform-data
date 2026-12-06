@@ -1,80 +1,80 @@
-# Theo dõi logs theo service, thời gian và số dòng cần thiết
+# Tailoring Logs by Service, Time Window, and Line Count
 
-## 1. Bài toán: hệ thống lỗi, nhưng màn hình log có hàng nghìn dòng
+## 1. The Problem: The System Is Failing, but the Log Screen Has Thousands of Lines
 
-Một ứng dụng Docker Compose gồm API, worker, PostgreSQL và Redis đột ngột trả HTTP 503. Khi kiểm tra, người vận hành chạy:
+A Docker Compose application consisting of an API, worker, PostgreSQL, and Redis suddenly returns HTTP 503. While investigating, an operator runs:
 
 ```bash
 docker compose logs
 ```
 
-Lệnh này có thể in log của nhiều container và nhiều service, từ lúc chúng bắt đầu chạy, trộn lẫn thông báo khởi động, heartbeat, truy vấn, cảnh báo và stack trace. Trong đó chỉ một số ít dòng có liên quan đến sự cố hiện tại.
+This command can print logs from multiple containers and services from the moment they started, mixing startup messages, heartbeats, queries, warnings, and stack traces. Only a handful of lines actually relate to the current incident.
 
-Cách điều tra hiệu quả hơn là đặt **ba câu hỏi trước khi đọc log**:
+A more effective investigation starts by asking **three questions before reading logs**:
 
-1. **Service nào?** Lỗi xuất hiện ở gateway, API, database hay worker? Có cần so sánh hai service?
-2. **Khoảng thời gian nào?** Lỗi vừa xảy ra trong 5 phút gần đây hay vào một thời điểm cụ thể từ báo cáo sự cố?
-3. **Cần bao nhiêu dòng?** Chỉ 20 dòng gần nhất để định hướng, 200 dòng cho một cửa sổ điều tra, hay cần theo dõi dòng mới liên tục?
+1. **Which service?** Did the error appear in the gateway, API, database, or worker? Do two services need to be compared?
+2. **Which time window?** Did the failure just happen in the last 5 minutes, or at a specific timestamp from an incident report?
+3. **How many lines are needed?** Just the last 20 lines for orientation, 200 lines for an investigation window, or continuous streaming of new lines?
 
-Docker Compose cung cấp `docker compose logs` với các tùy chọn `SERVICE...`, `--tail`, `--since`, `--until`, `--follow`, `--timestamps` và `--index` để trả lời những câu hỏi đó.
+Docker Compose provides `docker compose logs` with `SERVICE...`, `--tail`, `--since`, `--until`, `--follow`, `--timestamps`, and `--index` to answer those questions.
 
-Bài thuộc chương **Quan sát và chẩn đoán** trong module **DEVOPS_DOCKER_COMPOSE**. Nội dung tập trung vào **chọn đúng nguồn log, đúng thời gian và đúng lượng dữ liệu**, rồi kết hợp `docker compose ps`, healthcheck, Docker context, log rotation và request ID để điều tra stack phát triển hoặc kiểm thử tích hợp một cách có thể tái tạo.
+This lesson belongs to the **Observability and Diagnostics** chapter in the **DEVOPS_DOCKER_COMPOSE** module. It focuses on **selecting the right log source, time window, and data volume**, then combining `docker compose ps`, healthchecks, Docker context, log rotation, and request IDs to investigate development or integration-testing stacks reproducibly.
 
-> **Nguyên tắc:** Bắt đầu bằng **ít log nhưng đúng phạm vi**, mở rộng dần khi bằng chứng cho thấy cần thêm. `--tail` và `--since` giúp hạn chế dữ liệu hiển thị; chúng **không khôi phục** log đã bị xóa hoặc bị rotation.
+> **Principle:** Start with **a small amount of logs in the right scope**, expanding gradually as evidence shows more is needed. `--tail` and `--since` limit what is displayed; they **do not recover** logs that were deleted or rotated away.
 
-## 2. Logs là gì trong Docker Compose?
+## 2. What Are Logs in Docker Compose?
 
-### 2.1. Đường đi của một dòng log
+### 2.1. Path of a Log Line
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng trong container"]
+    A["Application inside container"]
     STD["stdout / stderr"]
     D["Docker Engine<br/>logging driver"]
-    L["docker compose logs<br/>theo project/service"]
-    O["Người điều tra / terminal"]
+    L["docker compose logs<br/>by project/service"]
+    O["Investigator / terminal"]
     A -->|"print, logger, console"| STD
     STD --> D
     D --> L
     L --> O
 ```
 
-Theo mô hình thường gặp:
+Under the standard model:
 
-- Ứng dụng ghi thông điệp ra **stdout** (thông tin thường) hoặc **stderr** (cảnh báo/lỗi); đây là cách phổ biến nhất để Docker thu log.
-- **Docker Engine logging driver** nhận các luồng này, quản lý nơi lưu/chuyển và chính sách giữ lại.
-- `docker compose logs` truy xuất log những **container thuộc service của project Compose đang chọn** theo khả năng đọc lại của logging driver.
-- Tùy driver và retention policy, một phần log cũ có thể đã bị rotation hoặc không khả dụng cho lệnh đọc local.
+- The application writes messages to **stdout** (normal info) or **stderr** (warnings/errors); this is the most common way Docker collects logs.
+- The **Docker Engine logging driver** receives these streams and manages where they are stored/forwarded and their retention policy.
+- `docker compose logs` retrieves logs for **containers belonging to services in the selected Compose project** according to what the logging driver can read back.
+- Depending on the driver and retention policy, older logs may have been rotated out or be unavailable to local read commands.
 
-Nếu ứng dụng chỉ ghi vào `/var/log/myapp.log` bên trong container mà **không ghi stdout/stderr**, `docker compose logs` có thể không thấy những dòng đó. Khi thiết kế image, ưu tiên cấu hình ứng dụng ghi ra stdout/stderr hoặc sử dụng log collector phù hợp; đừng nhầm log file trong volume với nguồn log mà Docker Engine đang thu thập.
+If an application writes only to `/var/log/myapp.log` inside the container **without writing to stdout/stderr**, `docker compose logs` may not see those lines. When designing images, prefer configuring applications to log to stdout/stderr or use an appropriate log collector; do not confuse a log file in a volume with the log stream collected by Docker Engine.
 
-### 2.2. Ba nguồn thông tin khác nhau
+### 2.2. Three Different Sources of Information
 
-| Nguồn | Lệnh/điểm xem | Cho biết điều gì? |
+| Source | Command / Inspection Point | What Does It Reveal? |
 |---|---|---|
-| **Log ứng dụng/service** | `docker compose logs [SERVICE...]` | stdout/stderr của tiến trình container được Docker thu thập |
-| **Trạng thái vòng đời** | `docker compose ps -a` | Container đang Up, exited, restarting, port và trạng thái health nếu có |
-| **Healthcheck metadata** | `docker inspect ... --format '{{json .State.Health}}'` | Kết quả probe, exit code/output gần đây, thời điểm và tình trạng healthy/unhealthy |
-| **Cấu hình thực tế của container** | `docker inspect` | Image, user, mounts, logging driver, environment metadata |
-| **Log Docker daemon** | Công cụ của hệ điều hành/Engine theo cấu hình host | Lỗi Engine, network, tạo container, storage hoặc logging infrastructure |
+| **Application/service logs** | `docker compose logs [SERVICE...]` | Container process stdout/stderr collected by Docker |
+| **Lifecycle status** | `docker compose ps -a` | Whether containers are Up, exited, restarting, ports, and health status if any |
+| **Healthcheck metadata** | `docker inspect ... --format '{{json .State.Health}}'` | Probe results, recent exit codes/output, timestamps, and healthy/unhealthy state |
+| **Actual container config** | `docker inspect` | Image, user, mounts, logging driver, environment metadata |
+| **Docker daemon logs** | OS/Engine tools per host setup | Engine, network, container creation, storage, or logging infrastructure errors |
 
-**Quan trọng:** healthcheck chạy bằng Docker Engine không nhất thiết xuất hiện trong stdout/stderr của ứng dụng. Một service có thể `unhealthy` nhưng `docker compose logs api` không chứa thông báo lỗi probe. Khi đó phải xem thêm `.State.Health.Log`.
+**Important:** Healthchecks executed by Docker Engine do not necessarily appear in application stdout/stderr. A service can be `unhealthy` while `docker compose logs api` shows no probe failure messages. In that case, also inspect `.State.Health.Log`.
 
-### 2.3. Service khác container
+### 2.3. Service vs. Container
 
-Một service `api` có thể có một hoặc nhiều container. Nếu scale:
+A service `api` can have one or multiple containers. If scaled:
 
 ```bash
 docker compose up -d --scale api=3
 ```
 
-thì `docker compose logs api` có thể đọc log từ **cả ba replica**. Trong trường hợp này, không được đồng nhất “20 dòng của service” với “20 dòng tổng cộng”, vì `--tail` được áp dụng **cho từng container**.
+then `docker compose logs api` can read logs from **all three replicas**. In this case, do not equate "20 lines for the service" with "20 lines total," because `--tail` applies **per container**.
 
-## 3. Cú pháp cơ bản: chỉ đọc service cần thiết
+## 3. Basic Syntax: Read Only the Services You Need
 
-### 3.1. Xác nhận đúng project và Docker Engine trước
+### 3.1. Confirm the Right Project and Docker Engine First
 
-Từ thư mục có `compose.yaml`:
+From the directory containing `compose.yaml`:
 
 ```bash
 docker compose version
@@ -84,45 +84,45 @@ docker compose config --quiet
 docker compose ps -a
 ```
 
-- `docker context show` cho biết Docker CLI đang kết nối tới Engine nào. Log trên Docker Engine từ xa **không giống** log từ Engine local dù project có cùng tên.
-- `docker compose config --quiet` giúp kiểm tra mô hình YAML hợp lệ; nó không xác nhận ứng dụng đang chạy tốt.
-- `docker compose ps -a` cho thấy cả container đã dừng; nếu chỉ dùng `ps` mặc định, một job đã thoát có thể bị bỏ khỏi màn hình.
-- Tên project có thể được xác định bởi `-p`, `COMPOSE_PROJECT_NAME`, trường `name` hoặc tên thư mục theo quy tắc ưu tiên của Compose.
+- `docker context show` tells you which Engine the Docker CLI is connected to. Logs on a remote Docker Engine **are not the same** as logs on a local Engine even when the project name matches.
+- `docker compose config --quiet` checks that the YAML model is valid; it does not confirm the app is running properly.
+- `docker compose ps -a` shows stopped containers too; using default `ps` alone may hide an exited job from view.
+- The project name can be determined by `-p`, `COMPOSE_PROJECT_NAME`, top-level `name`, or directory name according to Compose precedence rules.
 
-Nếu project chạy dưới tên khác, phải chỉ định đúng tên ngay khi xem:
+If a project runs under another name, specify that exact name immediately when reading logs:
 
 ```bash
 docker compose -p my-test-stack ps -a
 docker compose -p my-test-stack logs --tail=30 api
 ```
 
-`my-test-stack` là tên minh họa, thay bằng project thật. Đừng tự đoán theo hostname hoặc tên image.
+`my-test-stack` is an illustrative name; replace it with your real project. Never guess by hostname or image name.
 
-### 3.2. Lọc theo đúng service
+### 3.2. Filtering by Service
 
 ```bash
-# Tất cả service có log trong project:
+# All services with logs in the project:
 docker compose logs
 
-# Chỉ API:
+# Only API:
 docker compose logs api
 
-# Chỉ Redis/cache:
+# Only Redis/cache:
 docker compose logs cache
 
-# Hai service liên quan cùng lúc:
+# Two related services together:
 docker compose logs api cache
 ```
 
-Cú pháp chính:
+Main syntax:
 
 ```text
 docker compose logs [OPTIONS] [SERVICE...]
 ```
 
-Nếu không ghi `SERVICE`, Compose lấy log từ những service/container trong phạm vi project được chọn mà CLI có thể truy xuất. Nếu chỉ định một hoặc nhiều service, log được giới hạn theo những tên service đó.
+If `SERVICE` is omitted, Compose pulls logs from all services/containers within the selected project scope that the CLI can retrieve. If one or more services are specified, logs are restricted to those service names.
 
-**Không dùng tên image thay cho service.** Nếu YAML khai báo:
+**Do not use the image name instead of the service name.** If YAML declares:
 
 ```yaml
 services:
@@ -130,63 +130,63 @@ services:
     image: postgres:17-alpine
 ```
 
-thì lệnh đúng là `docker compose logs db`, không phải `docker compose logs postgres`, trừ khi thật sự có service tên `postgres`.
+the right command is `docker compose logs db`, not `docker compose logs postgres`, unless there is genuinely a service named `postgres`.
 
-Để xác minh service được khai báo:
+To verify declared services:
 
 ```bash
 docker compose config --services
 ```
 
-Chú ý: profiles và biến môi trường `COMPOSE_PROFILES` có thể ảnh hưởng mô hình service được chọn; khi nghi ngờ hãy xem `docker compose ps -a` và xác minh đúng model/project đang hoạt động.
+Note: `profiles` and the `COMPOSE_PROFILES` environment variable can affect which services are selected; when in doubt, check `docker compose ps -a` and verify the active model/project.
 
-### 3.3. Khi nào đọc nhiều service?
+### 3.3. When Should You Read Multiple Services?
 
-| Triệu chứng | Bắt đầu từ | Mở rộng nếu cần |
+| Symptom | Start With | Expand If Needed |
 |---|---|---|
-| HTTP 502 ở cổng gateway | `edge`/`gateway` | `api`, network/upstream |
-| API trả HTTP 503 | `api` | `db`, `cache` nếu API nói dependency lỗi |
-| Job queue đứng yên | `worker` | `queue`/`cache`, DB |
-| PostgreSQL từ chối connection | `db` | `api` để xem SQLSTATE/timeout |
-| Service liên tục restart | Service đó và `ps -a` | Healthcheck/Engine nếu app log trống |
-| Migration thất bại | `migrate` | `db`, schema/version ledger |
-| Chỉ một replica thất bại | Service đó + `--index` | So sánh replica healthy |
+| HTTP 502 at the gateway | `edge`/`gateway` | `api`, network/upstream |
+| API returns HTTP 503 | `api` | `db`, `cache` if API reports dependency errors |
+| Job queue stalled | `worker` | `queue`/`cache`, DB |
+| PostgreSQL refuses connections | `db` | `api` to see SQLSTATE/timeouts |
+| Service restarts continuously | That service and `ps -a` | Healthcheck/Engine if app logs are empty |
+| Migration failed | `migrate` | `db`, schema/version ledger |
+| Only one replica fails | That service + `--index` | Compare with a healthy replica |
 
-Đọc đa service giúp đối chiếu trình tự sự kiện, nhưng **các dòng từ container khác nhau có thể xen kẽ**. Muốn diễn giải nhân-quả, cần timestamp và request/correlation ID, không chỉ dựa vào thứ tự các dòng trên màn hình.
+Reading multiple services helps correlate sequences of events, but **lines from different containers can interleave**. To infer causality, rely on timestamps and request/correlation IDs rather than screen line order alone.
 
-## 4. Giới hạn số dòng bằng --tail
+## 4. Limiting Line Count with `--tail`
 
-### 4.1. Xem 20 dòng cuối thay vì toàn bộ lịch sử
+### 4.1. Viewing the Last 20 Lines Instead of Full History
 
 ```bash
 docker compose logs --tail=20 api
 ```
 
-Hoặc dạng ngắn:
+Or the short form:
 
 ```bash
 docker compose logs -n 20 api
 ```
 
-Docker Compose cung cấp `-n, --tail`. Giá trị mặc định là `all`: nếu không giới hạn, log có thể rất lớn.
+Docker Compose provides `-n, --tail`. The default is `all`: without a limit, logs can be huge.
 
-Một số lựa chọn thường dùng:
+Common options:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| `docker compose logs --tail=10 api` | Đọc 10 dòng gần nhất của mỗi container API |
-| `docker compose logs --tail=50 api cache` | Đọc tối đa 50 dòng của **mỗi container** thuộc hai service |
-| `docker compose logs --tail=200 db` | Xem thêm ngữ cảnh startup/error của database |
-| `docker compose logs --tail=0 -f api` | Theo dõi **dòng mới** từ thời điểm attach, không in backlog cũ |
-| `docker compose logs --tail=all api` | Yêu cầu toàn bộ log hiện còn khả dụng; có thể lớn |
+| `docker compose logs --tail=10 api` | Read the last 10 lines of each API container |
+| `docker compose logs --tail=50 api cache` | Read up to 50 lines of **each container** belonging to the two services |
+| `docker compose logs --tail=200 db` | See more startup/error context for the database |
+| `docker compose logs --tail=0 -f api` | Watch **new lines** from attach time without printing old backlog |
+| `docker compose logs --tail=all api` | Request all currently available logs; can be large |
 
-Nếu trong một project có 3 replica `api` và `--tail=20`, tối đa **60 dòng** log từ ba replica có thể được trả về, cộng phần định dạng hiển thị. Với service khác cũng được chọn, tổng số dòng còn tăng.
+If a project has 3 `api` replicas and `--tail=20`, up to **60 lines** from the three replicas can be returned, plus formatting prefixes. With other selected services, total lines grow further.
 
-**`--tail` không phải sampling.** Nó chọn phần cuối của log được lưu, nên có thể bỏ qua nguyên nhân gốc xảy ra trước đó. Khi không thấy thông tin cần thiết, hãy nới phạm vi `--since` hoặc tăng số dòng một cách có chủ đích.
+**`--tail` is not sampling.** It selects the end of stored logs, so it can omit an earlier root cause. When needed info is missing, widen `--since` or intentionally increase line count.
 
-### 4.2. Bắt đầu bằng tail nhỏ, tăng dần
+### 4.2. Start with a Small Tail, Then Expand
 
-Quy trình thực dụng:
+A practical workflow:
 
 ```bash
 docker compose logs --tail=20 api
@@ -194,87 +194,87 @@ docker compose logs --tail=100 api
 docker compose logs --tail=100 api cache
 ```
 
-Không nhất thiết chạy cả ba lệnh; chỉ mở rộng khi kết quả bước trước không đủ. Ví dụ log API chứa `cache_unavailable` thì chuyển sang `cache`; nếu log API báo SQL authentication lỗi thì xem DB và cấu hình credential thay vì đọc tất cả service.
+You do not necessarily run all three commands; only expand when the previous output is insufficient. For example, if API logs show `cache_unavailable`, switch to `cache`; if API logs report SQL authentication failures, inspect DB and credential configuration instead of reading every service.
 
-### 4.3. Tail không đồng nghĩa giữ log lâu hơn
+### 4.3. Tail Does Not Mean Longer Log Retention
 
-`--tail=5000` không làm Docker Engine giữ lại 5000 dòng nếu logging driver đã rotation hoặc container cũ đã bị xóa. Tương tự, `--tail=all` không khôi phục lịch sử đã mất.
+`--tail=5000` will not make Docker Engine retain 5000 lines if the logging driver has already rotated them or the old container was removed. Likewise, `--tail=all` cannot restore lost history.
 
-Khi cần điều tra sự cố nhiều ngày trước, phải biết chính sách retention của logging driver hoặc hệ thống tập trung đã được tổ chức cấu hình. `docker compose logs` là công cụ **xem log còn truy xuất được**, không phải một hệ thống archive.
+When investigating incidents from days earlier, you must know the retention policy of the logging driver or centralized logging system configured by your organization. `docker compose logs` is a tool to **view currently accessible logs**, not an archive system.
 
-## 5. Theo dõi liên tục bằng --follow (-f)
+## 5. Streaming New Logs with `--follow` (`-f`)
 
-### 5.1. Xem những dòng mới trong lúc tái hiện lỗi
+### 5.1. Watching New Lines While Reproducing a Bug
 
 ```bash
 docker compose logs --follow api
 ```
 
-Hoặc:
+Or:
 
 ```bash
 docker compose logs -f --tail=20 api cache
 ```
 
-`-f, --follow` tiếp tục đợi và in những log mới từ các container đang được theo dõi. Kết hợp `--tail=20` giúp hiển thị **một ít ngữ cảnh gần nhất** rồi quan sát sự kiện mới.
+`-f, --follow` waits and prints new logs from watched containers. Combining with `--tail=20` displays **a bit of recent context** and then streams incoming events.
 
-**Để thoát:** nhấn `Ctrl+C` trong terminal đang xem log. Thao tác này dừng **lệnh xem log**, không có nghĩa phải dừng container. Đừng nhầm với việc nhấn Ctrl+C khi đang chạy `docker compose up` ở chế độ attached, vì vòng đời lệnh `up` có ngữ nghĩa riêng.
+**To exit:** press `Ctrl+C` in the log viewer terminal. This stops **the log-viewing command**, and does not mean stopping the containers. Do not confuse this with pressing Ctrl+C while running `docker compose up` in attached mode, since `up` has its own lifecycle semantics.
 
-### 5.2. Follow chỉ dòng mới
+### 5.2. Following Only New Lines
 
 ```bash
 docker compose logs --follow --tail=0 api
 ```
 
-Mẫu này phù hợp khi bạn chuẩn bị gửi một request lỗi và **không muốn đọc lại hàng trăm dòng trước đó**.
+This pattern works well when you are about to send a failing request and **do not want to scroll past hundreds of earlier lines**.
 
-Trình tự:
+Sequence:
 
-1. Mở Terminal A với lệnh `logs -f --tail=0 api`.
-2. Mở Terminal B gửi một HTTP request lỗi có `request_id`.
-3. Quan sát sự kiện mới xuất hiện trong Terminal A.
-4. Dừng viewer bằng `Ctrl+C`; giữ stack chạy để điều tra tiếp.
+1. Open Terminal A with `logs -f --tail=0 api`.
+2. Open Terminal B and send a failing HTTP request with a `request_id`.
+3. Observe the new event appearing in Terminal A.
+4. Stop the viewer with `Ctrl+C`; keep the stack running for further investigation.
 
-Nếu ứng dụng chưa ghi dòng nào mới, terminal có thể **im lặng**. Im lặng không tự chứng minh service đã chết. Kiểm tra `ps`, health, endpoint thực tế và việc ứng dụng có ghi stdout/stderr hay không.
+If the app has not logged anything new, the terminal may sit **silent**. Silence alone does not prove the service is dead. Check `ps`, health, actual endpoints, and whether the app writes to stdout/stderr.
 
-### 5.3. Follow không thay thế log collection dài hạn
+### 5.3. Follow Does Not Replace Long-Term Log Collection
 
-Một terminal đang chạy `logs -f` có thể mất kết nối SSH, đóng cửa sổ hoặc bị mất mạng. Nó không phải nguồn lưu log bền vững. Với môi trường production, nên có hệ thống tập trung/retention, correlation ID và monitoring phù hợp.
+A terminal running `logs -f` can lose SSH connectivity, be closed, or suffer network drops. It is not durable log storage. Production environments should have centralized log collection/retention, correlation IDs, and proper monitoring.
 
-Nếu một container bị recreate trong quá trình theo dõi, khả năng lệnh hiện tại bám theo container mới có thể khác theo CLI và trạng thái runtime; sau deployment quan trọng, hãy **kiểm tra lại `ps -a` và chạy lại lệnh logs** cho tập container mới thay vì giả định watcher luôn theo mọi thế hệ.
+If a container is recreated while watching, whether the running command attaches to the new container can vary by CLI version and runtime state; after significant deployments, **re-check `ps -a` and re-run the logs command** for the new container set rather than assuming a watcher always follows every generation.
 
-## 6. Chọn đúng khoảng thời gian bằng --since và --until
+## 6. Choosing the Right Time Window with `--since` and `--until`
 
-### 6.1. Khoảng tương đối: 5 phút, 30 phút, 2 giờ
+### 6.1. Relative Windows: 5 Minutes, 30 Minutes, 2 Hours
 
 ```bash
-# Log trong 5 phút gần đây:
+# Logs from the last 5 minutes:
 docker compose logs --since=5m api
 
-# Log trong 30 phút gần đây:
+# Logs from the last 30 minutes:
 docker compose logs --since=30m api cache
 
-# Log trong 2 giờ gần đây:
+# Logs from the last 2 hours:
 docker compose logs --since=2h db
 ```
 
-`--since` chấp nhận timestamp hoặc độ dài tương đối như `5m`, `30m`, `2h`. Cách này tiện khi lỗi **vừa xảy ra** và người vận hành đang ở cùng một thời điểm quan sát.
+`--since` accepts a timestamp or relative duration such as `5m`, `30m`, `2h`. This is convenient when an error **just happened** and the operator is investigating in real time.
 
-Ví dụ để xem **khoảng từ 30 phút trước đến 10 phút trước**:
+For example, to view **the window from 30 minutes ago to 10 minutes ago**:
 
 ```bash
 docker compose logs --since=30m --until=10m api
 ```
 
-`--until` đặt mốc kết thúc. Với lệnh trên, cả hai mốc được hiểu **tương đối so với thời điểm thực thi**, nên nếu chạy lại sau 15 phút sẽ truy xuất một cửa sổ khác.
+`--until` sets the end bound. In this command, both bounds are interpreted **relative to execution time**, so re-running 15 minutes later queries a different window.
 
-**Không nhầm** `--since=10m` với “xem 10 dòng”; một cái lọc **thời gian**, một cái giới hạn **số dòng**.
+**Do not confuse** `--since=10m` with "show 10 lines"; one filters **time**, the other limits **line count**.
 
-### 6.2. Khoảng tuyệt đối: dùng RFC3339 có múi giờ
+### 6.2. Absolute Windows: Use RFC3339 with Timezone
 
-Để tái hiện một incident report, nên ghi mốc bắt đầu và kết thúc **tuyệt đối**.
+To reproduce an incident report, record **absolute** start and end timestamps.
 
-Ví dụ minh họa một cửa sổ từ 02:00 tới 02:15 **UTC** ngày 30/11/2026:
+Illustrative example for a window from 02:00 to 02:15 **UTC** on November 30, 2026:
 
 ```bash
 docker compose logs \
@@ -284,9 +284,9 @@ docker compose logs \
   api cache
 ```
 
-Dấu `Z` chỉ UTC. Đây là **mốc minh họa**; khi thực hành, thay bằng thời gian thực sự xuất hiện trong log của bạn, nếu không output có thể rỗng.
+The `Z` denotes UTC. These are **illustrative timestamps**; in practice, substitute the actual times present in your logs, otherwise the output may be empty.
 
-Tương đương theo múi giờ UTC+07:00:
+Equivalent in UTC+07:00:
 
 ```bash
 docker compose logs \
@@ -296,108 +296,108 @@ docker compose logs \
   api cache
 ```
 
-Hai lệnh chỉ cùng một khoảng thời gian. Cách ghi múi giờ rõ ràng tránh việc người vận hành ở các máy có local timezone khác nhau cùng ghi “09:00” nhưng đang nói tới những mốc khác nhau.
+Both commands target the same time interval. Writing explicit timezone offsets prevents operators on machines with different local timezones from writing "09:00" while referring to different moments.
 
-**Lưu ý đa nền tảng:** dấu `\` tiếp dòng trong các code block trên dành cho Bash/Zsh. Trong PowerShell, nên viết lệnh thành **một dòng** để tránh khác biệt về ký tự nối dòng:
+**Cross-platform note:** the `\` line continuations in the code blocks above are for Bash/Zsh. In PowerShell, write the command on **a single line** to avoid line-continuation syntax differences:
 
 ```powershell
 docker compose logs --since="2026-11-30T02:00:00Z" --until="2026-11-30T02:15:00Z" --timestamps api cache
 ```
 
-### 6.3. Kết hợp mốc thời gian và tail sao cho hợp lý
+### 6.3. Combining Time Bounds and Tail Sensibly
 
 ```bash
 docker compose logs --since=15m --tail=100 --timestamps api
 ```
 
-Dùng mẫu trên khi bạn cần **log gần đây và giới hạn đầu ra**. Nhưng nếu điều tra cần **toàn bộ** sự kiện trong một cửa sổ đã xác định, hãy bỏ `--tail` hoặc đặt giới hạn đủ lớn, vì tail có thể làm mất một phần dữ liệu trong chính cửa sổ đó.
+Use this pattern when you want **recent logs with bounded output**. However, if your investigation needs **all** events within a defined window, omit `--tail` or set a large enough limit, because tail can truncate events inside that window.
 
-Một quy trình tốt:
+A solid workflow:
 
-1. Tìm **thời điểm lỗi đầu tiên** từ request, alert hoặc ticket.
-2. Chọn khoảng `--since` trước lỗi vài phút để thấy nguyên nhân.
-3. Chọn `--until` sau lỗi một khoảng hợp lý để thấy hậu quả và phục hồi.
-4. Giới hạn `--tail` chỉ nếu cửa sổ vẫn quá nhiều dòng.
-5. Khi cần tái lập điều tra, lưu mốc **tuyệt đối** thay vì “10 phút trước”.
+1. Find the **time of the first error** from a request, alert, or ticket.
+2. Set `--since` a few minutes before the error to see causes.
+3. Set `--until` a reasonable interval after the error to see effects and recovery.
+4. Add `--tail` only if the window still returns too many lines.
+5. When reproducibility is needed, record **absolute** bounds instead of "10 minutes ago."
 
-### 6.4. Timestamp trên dòng log có hai nguồn
+### 6.4. Timestamps on a Log Line Have Two Sources
 
-Khi dùng:
+When running:
 
 ```bash
 docker compose logs --timestamps api
 ```
 
-Docker thêm timestamp liên quan đến **log record** do Engine lưu. Ứng dụng cũng có thể in trường `ts` trong JSON của chính nó.
+Docker prepends a timestamp tied to the **log record** stored by the Engine. The application may also print its own `ts` field inside JSON.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 api-1  | 2026-11-30T02:00:05.123456789Z {"ts":"2026-11-30T02:00:05Z","level":"ERROR","event":"cache_unavailable"}
 ```
 
-- Timestamp sau prefix `api-1 |` là mốc Docker hiển thị theo `--timestamps`.
-- Trường `ts` bên trong JSON là mốc ứng dụng chủ động ghi, có thể có độ chính xác khác.
-- Hai nguồn thời gian có thể lệch nhẹ do buffering, scheduling và đồng hồ hệ thống.
-- Khi các service nằm trên nhiều host/Engine, clock skew và timezone là yếu tố cần kiểm tra.
+- The timestamp after the `api-1 |` prefix is what Docker displays via `--timestamps`.
+- The `ts` field inside JSON is what the application explicitly emitted, possibly with different precision.
+- The two time sources can drift slightly due to buffering, scheduling, and system clocks.
+- When services span multiple hosts/Engines, clock skew and timezones must be checked.
 
-**Đừng lấy thứ tự dòng trên terminal làm bằng chứng duy nhất về thứ tự nhân-quả giữa nhiều container.** Kết hợp timestamp, request ID, event và trạng thái dependency.
+**Do not treat terminal line order as the sole proof of causality across multiple containers.** Combine timestamps, request IDs, events, and dependency states.
 
-## 7. Chọn đúng replica với --index
+## 7. Selecting the Right Replica with `--index`
 
-### 7.1. Service có nhiều container
+### 7.1. A Service with Multiple Containers
 
-Giả sử service `worker` được scale:
+Suppose service `worker` is scaled:
 
 ```bash
 docker compose up -d --scale worker=2
 docker compose ps worker
 ```
 
-Đọc log của cả hai:
+Read logs from both:
 
 ```bash
 docker compose logs --tail=10 worker
 ```
 
-Lệnh có thể trả tới 20 dòng nếu mỗi replica có ít nhất 10 dòng.
+This can return up to 20 lines if each replica has at least 10 lines.
 
-Chỉ đọc replica **thứ hai**:
+Read only the **second** replica:
 
 ```bash
 docker compose logs --index=2 --tail=20 worker
 ```
 
-`--index` là chỉ số container của service có nhiều replica theo khả năng CLI. Nó đặc biệt hữu ích khi:
+`--index` specifies the container index of a multi-replica service where supported by the CLI. It is especially helpful when:
 
-- Chỉ một worker gặp lỗi kết nối Redis.
-- Một replica API luôn trả 500 còn những replica khác trả 200.
-- Bạn cần đối chiếu startup logs của `worker-2` với `worker-1`.
+- Only one worker hits a Redis connection error.
+- One API replica consistently returns 500 while others return 200.
+- You need to compare startup logs of `worker-2` against `worker-1`.
 
-**Đừng dùng `--index=2` rồi suy rằng đây là danh tính bất biến** qua recreate/scale down. Container ID/tên/index có thể thay đổi theo vòng đời. Khi cần bằng chứng chính xác, ghi lại thời điểm, project, container ID và image version.
+**Do not treat `--index=2` as an immutable identity** across recreates or scale-downs. Container IDs, names, and indices can change over the lifecycle. For accurate evidence, record timestamp, project, container ID, and image version.
 
-### 7.2. Phân biệt logs --index và exec --index
+### 7.2. Distinguishing `logs --index` from `exec --index`
 
 ```bash
 docker compose logs --index=2 --tail=20 worker
 docker compose exec --index=2 worker sh -c 'id'
 ```
 
-Lệnh thứ nhất **đọc log** của replica. Lệnh thứ hai **chạy thêm một tiến trình** bên trong replica, chỉ dùng khi cần và image có shell phù hợp. Không cần `exec` chỉ để đọc những dòng stdout/stderr mà Docker đã thu.
+The first command **reads logs** of the replica. The second **starts an additional process** inside the replica, used only when necessary and when the image includes a suitable shell. You do not need `exec` just to read stdout/stderr already captured by Docker.
 
-Đối với debug production, hạn chế lệnh `exec` có quyền rộng; `logs`/`ps` là thao tác ít xâm lấn hơn.
+For production debugging, restrict broad `exec` privileges; `logs`/`ps` are far less invasive.
 
-## 8. Định dạng đầu ra: prefix, màu, timestamps và tìm kiếm
+## 8. Output Formatting: Prefixes, Color, Timestamps, and Searching
 
-### 8.1. Prefix giúp biết dòng thuộc service/container nào
+### 8.1. Prefixes Identify Which Service/Container Emitted a Line
 
-Khi đọc nhiều service:
+When reading multiple services:
 
 ```bash
 docker compose logs --tail=20 api worker cache
 ```
 
-Docker Compose thường đặt prefix nhận diện container/service trước các dòng, ví dụ:
+Docker Compose typically prepends a container/service prefix before each line, for example:
 
 ```text
 api-1     | {"level":"INFO","event":"request_completed"}
@@ -405,59 +405,59 @@ worker-1  | {"level":"INFO","event":"heartbeat"}
 cache-1   | 1:M ... Ready to accept connections
 ```
 
-Prefix giúp nhận biết **dòng đó do container nào** phát ra; đặc biệt quan trọng khi có nhiều replica.
+Prefixes identify **which container** produced the line; this is especially important with multiple replicas.
 
-### 8.2. Khi nào dùng --no-log-prefix?
+### 8.2. When to Use `--no-log-prefix`
 
 ```bash
 docker compose logs --no-log-prefix --tail=20 api
 ```
 
-`--no-log-prefix` bỏ phần prefix của Compose. Chỉ nên dùng khi:
+`--no-log-prefix` omits Compose's prefix. Use it only when:
 
-- Đang đọc **một service/replica** hoặc mỗi dòng JSON đã tự chứa `service`/`replica` đủ tin cậy.
-- Bạn muốn đưa log vào công cụ phân tích **JSON Lines** mà prefix Compose làm sai parser.
-- Bạn không cần so sánh các container khác nhau trong cùng đầu ra.
+- Reading **a single service/replica**, or when each JSON line already reliably carries `service`/`replica`.
+- Piping logs into a **JSON Lines** analyzer where the Compose prefix breaks the parser.
+- You do not need to distinguish multiple containers in the same output.
 
-**Không lạm dụng** `--no-log-prefix` khi gộp nhiều service không có correlation ID. Sau khi bỏ prefix, bạn có thể không còn biết dòng nào đến từ DB, API hay worker.
+**Do not overuse** `--no-log-prefix` when combining multiple services without a correlation ID. Once prefixes are stripped, you may lose track of whether a line came from DB, API, or worker.
 
-### 8.3. --no-color giúp xử lý và lưu kết quả
+### 8.3. `--no-color` Helps Processing and Saving Results
 
 ```bash
 docker compose logs --no-color --timestamps --tail=100 api
 ```
 
-Màu ANSI hữu ích để đọc trên terminal tương thích, nhưng có thể làm tệp đầu ra hoặc bộ lọc text khó xử lý. `--no-color` yêu cầu output đơn sắc, phù hợp khi tạo log artifact cho CI và chia sẻ trong phạm vi được phép.
+ANSI colors help readability in compatible terminals, but they make saved files or text filters harder to parse. `--no-color` produces plain monochrome output, suited for CI log artifacts and authorized sharing.
 
-Một lệnh có cả ba bộ lọc:
+A command combining all three filters:
 
 ```bash
 docker compose logs --no-color --timestamps --since=10m --tail=100 api
 ```
 
-Đây là mẫu thực dụng khi cần **đúng service, thời gian gần và lượng dòng có giới hạn**.
+This is a practical template when you need **the right service, recent timeframe, and bounded line count**.
 
-### 8.4. grep hoặc Select-String chỉ là bước lọc thêm
+### 8.4. `grep` or `Select-String` Is Only an Extra Client-Side Filter
 
-Giả sử ứng dụng ghi trường `request_id` vào mỗi event:
+Suppose the application logs a `request_id` field on every event:
 
 ```bash
 docker compose logs --no-color --tail=200 api | grep 'REQ-DEMO-42'
 ```
 
-Bash/Zsh thường có `grep`. Trên PowerShell:
+Bash/Zsh typically provide `grep`. On PowerShell:
 
 ```powershell
 docker compose logs --no-color --tail=200 api | Select-String 'REQ-DEMO-42'
 ```
 
-Đây là **lọc ở phía terminal**, không phải điều kiện lọc server-side trong Docker Engine. CLI trước tiên truy xuất log được yêu cầu, rồi công cụ lọc chuỗi. Khi số lượng log rất lớn, nên **giới hạn `--since` và service trước**, rồi mới grep.
+This is **terminal-side filtering**, not a server-side filter inside Docker Engine. The CLI first fetches the requested logs, then the text tool filters them. When log volume is large, **narrow `--since` and service first**, then grep.
 
-**Không dùng** `grep` làm giải pháp bảo mật: nếu stdout của lệnh đã được capture bởi CI/log collector, những dòng không khớp có thể vẫn đi qua pipeline hoặc tồn tại ở nơi khác. Giữ secret khỏi log từ đầu.
+**Do not use** `grep` as a security control: if command stdout has already been captured by CI or a log collector, unmatched lines may still flow through the pipeline or reside elsewhere. Keep secrets out of logs from the start.
 
-### 8.5. JSON log per line và correlation ID
+### 8.5. One JSON Log per Line and Correlation IDs
 
-Một event tốt cho điều tra có thể là:
+A good diagnostic event looks like:
 
 ```json
 {
@@ -471,51 +471,51 @@ Một event tốt cho điều tra có thể là:
 }
 ```
 
-Trong thực tế nên ghi **một đối tượng JSON trên một dòng** để công cụ có thể parse từng event; ví dụ được trình bày nhiều dòng ở trên chỉ để dễ đọc.
+In practice, emit **one JSON object per line** so tools can parse each event; the example above is multi-line only for readability.
 
-Các trường thường hữu ích:
+Useful fields:
 
-| Trường | Câu hỏi trả lời |
+| Field | Question Answered |
 |---|---|
-| `ts` | Ứng dụng ghi sự kiện lúc nào? |
-| `level` | INFO/WARN/ERROR hay mức khác? |
-| `service` | Thành phần nào phát log? |
-| `event` | Hành động/lỗi thuộc loại nào? |
-| `request_id`/`trace_id` | Các sự kiện thuộc cùng yêu cầu nào? |
-| `replica`/`hostname` | Container/instance nào xử lý? |
-| `duration_ms` | Operation mất bao lâu? |
+| `ts` | When did the application record the event? |
+| `level` | INFO/WARN/ERROR or another severity? |
+| `service` | Which component emitted the log? |
+| `event` | What action or error category occurred? |
+| `request_id`/`trace_id` | Which events belong to the same request? |
+| `replica`/`hostname` | Which container/instance handled it? |
+| `duration_ms` | How long did the operation take? |
 | `status` | HTTP/exit/result code? |
-| `error_type` | Lớp lỗi, không cần in toàn bộ nội dung nhạy cảm? |
+| `error_type` | Error class, without printing sensitive payloads? |
 
-Không ghi access token, Cookie, password, private key, connection URI chứa credential hoặc dữ liệu cá nhân nhạy cảm vào trường log. Với request ID nhận từ client, cần kiểm soát độ dài/ký tự để giảm nguy cơ **log injection**.
+Never log access tokens, cookies, passwords, private keys, connection URIs with credentials, or sensitive personal data. For client-supplied request IDs, restrict length and character sets to mitigate **log injection**.
 
-## 9. Lab tự chứa: xem log API, worker và Redis theo phạm vi
+## 9. Self-Contained Lab: Scoping Logs Across API, Worker, and Redis
 
-Lab dùng ba service:
+The lab uses three services:
 
-- **api:** Python HTTP server ghi mỗi event thành **một dòng JSON** ra stdout/stderr; có endpoint `/ok`, `/fail` và `/ready`.
-- **worker:** tiến trình Python ghi heartbeat định kỳ và thử kết nối Redis; có thể scale thành hai replica để thử `--index`.
-- **cache:** Redis có healthcheck và named volume giữ dữ liệu; khi tạm dừng sẽ tạo ra log lỗi ở API/worker.
+- **api:** Python HTTP server emitting each event as **a single JSON line** to stdout/stderr; exposes `/ok`, `/fail`, and `/ready`.
+- **worker:** Python process emitting periodic heartbeats and probing Redis; can be scaled to two replicas to test `--index`.
+- **cache:** Redis with a healthcheck and a named volume for persistence; stopping it triggers error logs in API and worker.
 
-Lab không cần pip install hoặc Dockerfile; Python chỉ dùng thư viện chuẩn, Redis dùng `redis-cli` có sẵn. Các image được chọn:
+The lab needs no `pip install` or Dockerfile; Python uses only the standard library, and Redis uses built-in `redis-cli`. Selected images:
 
 ```text
 python:3.12-alpine
 redis:7.4-alpine
 ```
 
-**Mục tiêu đo được:**
+**Measurable goals:**
 
-1. Chỉ thấy log của `api` khi chỉ định `docker compose logs api`.
-2. Giới hạn được **20 dòng**, **10 phút** và quan sát log mới với `-f`.
-3. Tìm cùng `request_id` trong log JSON.
-4. Scale worker thành hai replica và chỉ đọc `worker-2` bằng `--index=2`.
-5. Khi Redis bị dừng, log API/worker xuất hiện lỗi; khi khởi động lại, log cho biết recovery.
-6. Phân biệt log ứng dụng với healthcheck và thấy tác động của log rotation.
+1. See only `api` logs when specifying `docker compose logs api`.
+2. Limit output to **20 lines**, **10 minutes**, and follow new logs with `-f`.
+3. Find matching `request_id` entries in JSON logs.
+4. Scale `worker` to two replicas and read only `worker-2` via `--index=2`.
+5. When Redis stops, observe errors in API/worker logs; when restarted, observe recovery logs.
+6. Distinguish application logs from healthchecks and observe the effect of log rotation.
 
-### 9.1. Cấu trúc thư mục
+### 9.1. Directory Structure
 
-Tạo một workspace thực hành riêng:
+Create an isolated practice workspace:
 
 ```text
 compose-logs-lab/
@@ -525,21 +525,21 @@ compose-logs-lab/
     └── worker.py
 ```
 
-Trên Bash/Zsh:
+On Bash/Zsh:
 
 ```bash
 mkdir -p app
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path app
 ```
 
-Không đặt những file lab trong đường dẫn Markdown bài học. Các đoạn dưới đây là nội dung để **người học tự tạo trong workspace riêng**.
+Do not place these lab files inside the lesson Markdown path. The snippets below are for **the learner to create in a separate workspace**.
 
-### 9.2. Tệp app/api.py
+### 9.2. File `app/api.py`
 
 ```python
 import json
@@ -581,8 +581,8 @@ def cache_ping():
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        # Lab dùng JSON events; tránh log HTTP access mặc định
-        # và không in raw query string của người gọi.
+        # Lab uses JSON events; avoid default HTTP access logs
+        # and do not print raw caller query strings.
         pass
 
     def respond(self, status, data):
@@ -598,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
         request_id = parse_qs(parsed.query).get(
             "request_id", ["no-id"]
         )[0]
-        # Không cho chuỗi từ client tự ý tạo log line mới.
+        # Prevent client-supplied strings from injecting new log lines.
         request_id = re.sub(
             r"[^A-Za-z0-9_.-]", "_", request_id
         )[:48]
@@ -657,20 +657,20 @@ emit("INFO", "server_started", pid=os.getpid(), port=8000)
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-**Điểm quan trọng của API demo:**
+**Key points of the demo API:**
 
-- Hàm `emit` tạo JSON record có `ts`, `level`, `service` và `event`.
-- `print(..., flush=True)` cùng `python -u` giúp giảm độ trễ buffering của stdout/stderr.
-- Lỗi được ghi ra `stderr`, nhưng Docker có thể thu cả stdout và stderr cho `compose logs`.
-- `request_id` chỉ chứa tập ký tự đã giới hạn và tối đa 48 ký tự, tránh đưa raw newline hoặc query dữ liệu tùy ý vào log.
-- `/ready` kiểm tra Redis nhẹ, **không sinh event mỗi vài giây** để tránh spam log từ healthcheck.
-- `/fail` cố ý tạo HTTP 500 cho mục đích thực hành, không tác động Redis.
-- `/ok` thử Redis PING, ghi event hoàn thành hoặc `cache_unavailable`.
-- Không ghi toàn bộ request body/header hoặc secret; việc lưu log vẫn phải có chính sách truy cập phù hợp.
+- `emit` creates a JSON record with `ts`, `level`, `service`, and `event`.
+- `print(..., flush=True)` together with `python -u` reduces stdout/stderr buffering delay.
+- Errors are written to `stderr`, while Docker collects both stdout and stderr for `compose logs`.
+- `request_id` allows only a restricted character set and up to 48 characters, preventing raw newlines or arbitrary query data from entering logs.
+- `/ready` performs a lightweight Redis check and **does not emit an event every few seconds**, avoiding healthcheck log spam.
+- `/fail` intentionally returns HTTP 500 for practice without affecting Redis.
+- `/ok` probes Redis PING and logs either completion or `cache_unavailable`.
+- Full request bodies/headers and secrets are not logged; stored logs still require appropriate access policies.
 
-Đây là server minh họa, không thay thế HTTP stack production, authentication, rate limit hoặc telemetry collector.
+This is a demonstrative server and does not replace a production HTTP stack, authentication, rate limiting, or telemetry collector.
 
-### 9.3. Tệp app/worker.py
+### 9.3. File `app/worker.py`
 
 ```python
 import json
@@ -730,7 +730,7 @@ while not stopping:
             error_type=type(exc).__name__,
         )
 
-    # Ngủ chia nhỏ để phản ứng với SIGTERM nhanh hơn.
+    # Sleep in small steps to react faster to SIGTERM.
     for _ in range(30):
         if stopping:
             break
@@ -739,9 +739,9 @@ while not stopping:
 emit("INFO", "worker_stopped")
 ```
 
-Worker này không xử lý message thật: nó dùng Redis PING làm dấu hiệu có/không kết nối và ghi heartbeat mỗi khoảng ba giây. Khi scale worker thành hai replica, trường `replica` giúp phân biệt event theo hostname. Sau khi Redis tắt, worker ghi `cache_unreachable`; sau khi Redis phục hồi, heartbeat `PONG` quay lại.
+This worker does not process real messages: it uses Redis PING as a connectivity indicator and logs a heartbeat roughly every three seconds. When scaled to two replicas, the `replica` field distinguishes events by hostname. Once Redis is stopped, the worker logs `cache_unreachable`; once Redis recovers, `PONG` heartbeats resume.
 
-### 9.4. compose.yaml đầy đủ
+### 9.4. Complete `compose.yaml`
 
 ```yaml
 name: compose-logs-lab
@@ -818,23 +818,23 @@ volumes:
   cache_data: {}
 ```
 
-**Phân tích cấu hình:**
+**Configuration analysis:**
 
-| Service | Log chủ yếu | Healthcheck | Cổng host | Lưu dữ liệu |
+| Service | Primary Logs | Healthcheck | Host Port | Data Persistence |
 |---|---|---|---|---|
-| `api` | JSON request event theo `request_id` | Python GET `/ready` trên 8000 | `127.0.0.1:18080` | Không ghi dữ liệu bền |
-| `worker` | JSON heartbeat và cache error | Không khai báo riêng | Không publish | Không ghi dữ liệu bền |
-| `cache` | Log Redis server | `redis-cli ping` | Không publish | Named volume `cache_data` |
+| `api` | JSON request events by `request_id` | Python GET `/ready` on 8000 | `127.0.0.1:18080` | No persistent data written |
+| `worker` | JSON heartbeats and cache errors | None declared | None published | No persistent data written |
+| `cache` | Redis server logs | `redis-cli ping` | None published | Named volume `cache_data` |
 
-- `logging.driver: local` yêu cầu Docker Engine dùng driver `local`, có cơ chế log rotation. Cặp `max-size: "5m"` và `max-file: "3"` giới hạn lượng log **theo container** của lab; chúng không giới hạn dữ liệu Redis trong named volume.
-- Các giá trị trong `logging.options` được viết **dạng chuỗi**, theo cách Docker Engine chấp nhận log opts.
-- `api` publish host port chỉ trên loopback; `worker` và `cache` liên lạc bằng tên service trong Docker network.
-- `depends_on: service_healthy` giúp API/worker chờ Redis sẵn sàng **lúc startup**, không ngăn lỗi runtime khi Redis tắt sau đó.
-- Không chứa secrets; với stack thật, không in mật khẩu DB/Redis hoặc token vào log để chẩn đoán.
+- `logging.driver: local` tells Docker Engine to use the `local` driver, which includes log rotation. The pair `max-size: "5m"` and `max-file: "3"` bounds **per-container** log storage for the lab; it does not limit Redis data inside the named volume.
+- Values under `logging.options` are written **as strings**, as expected by Docker Engine log options.
+- `api` publishes its host port on loopback only; `worker` and `cache` communicate by service name on the Docker network.
+- `depends_on: service_healthy` makes API/worker wait for Redis readiness **at startup**, without preventing runtime failures if Redis stops later.
+- Contains no secrets; in a real stack, never print DB/Redis passwords or tokens into logs for diagnostics.
 
-### 9.5. Khởi động stack và xác minh
+### 9.5. Start the Stack and Verify
 
-Đứng trong thư mục `compose-logs-lab`:
+From the `compose-logs-lab` directory:
 
 ```bash
 docker compose version
@@ -845,25 +845,25 @@ docker compose up -d
 docker compose ps -a
 ```
 
-Đợi Redis và API sẵn sàng. Nếu Compose hỗ trợ `--wait`, có thể dùng:
+Wait for Redis and API to become ready. If your Compose version supports `--wait`, you can use:
 
 ```bash
 docker compose up -d --wait --wait-timeout 90
 ```
 
-Kiểm tra API từ Docker host local:
+Test the API from the local Docker host:
 
 ```bash
 curl -i http://127.0.0.1:18080/ready
 ```
 
-Dự kiến HTTP 200 và `{"ready":true}`. Nếu Docker context trỏ tới Engine từ xa, `127.0.0.1:18080` là loopback của **Docker host**; hãy dùng một cách truy cập hợp lệ hoặc kiểm tra nội bộ:
+Expect HTTP 200 and `{"ready":true}`. If your Docker context points to a remote Engine, `127.0.0.1:18080` is loopback on the **Docker host**; use an authorized access path or test internally:
 
 ```bash
 docker compose exec api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3).read().decode())"
 ```
 
-### 9.6. Bước 1 — Đọc log ít dòng và đúng service
+### 9.6. Step 1 — Read Few Lines from the Right Service
 
 ```bash
 docker compose logs --tail=5 api
@@ -871,165 +871,165 @@ docker compose logs --tail=10 worker
 docker compose logs --tail=10 cache
 ```
 
-Bạn nên thấy:
+You should see:
 
-- `api`: event `server_started`.
-- `worker`: `worker_started` và một số `heartbeat`.
-- `cache`: dòng startup của Redis.
+- `api`: the `server_started` event.
+- `worker`: `worker_started` and several `heartbeat` events.
+- `cache`: Redis startup lines.
 
-Để so sánh **hai service có liên quan**:
+To compare **two related services**:
 
 ```bash
 docker compose logs --tail=10 --timestamps api worker
 ```
 
-Không đọc toàn bộ lịch sử ngay từ đầu. Số log xuất hiện tùy thời gian từ khi khởi động và số lượt heartbeat.
+Do not read the full history from the start. The number of lines shown depends on elapsed time since startup and heartbeat count.
 
-### 9.7. Bước 2 — Gắn request ID và tìm lại lỗi
+### 9.7. Step 2 — Attach a Request ID and Search for Errors
 
-Trên Docker host local:
+On the local Docker host:
 
 ```bash
 curl -i 'http://127.0.0.1:18080/ok?request_id=REQ-DEMO-42'
 curl -i 'http://127.0.0.1:18080/fail?request_id=REQ-DEMO-42'
 ```
 
-Dự kiến:
+Expected:
 
-- `/ok` trả HTTP **200** vì Redis còn hoạt động.
-- `/fail` trả HTTP **500** theo thiết kế, dù Redis healthy.
+- `/ok` returns HTTP **200** while Redis is running.
+- `/fail` returns HTTP **500** by design, even though Redis is healthy.
 
-Tìm hai event có cùng request ID:
+Find both events sharing the same request ID:
 
 ```bash
 docker compose logs --no-color --tail=50 api | grep 'REQ-DEMO-42'
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 docker compose logs --no-color --tail=50 api | Select-String 'REQ-DEMO-42'
 ```
 
-Output minh họa:
+Illustrative output:
 
 ```json
 {"ts":"2026-11-30T02:00:05Z","level":"INFO","service":"api","event":"request_completed","request_id":"REQ-DEMO-42","status":200}
 {"ts":"2026-11-30T02:00:06Z","level":"ERROR","service":"api","event":"synthetic_failure","request_id":"REQ-DEMO-42","status":500}
 ```
 
-Mốc thời gian chỉ minh họa; runtime thực tế dùng giờ tại thời điểm chạy. Với output từ `docker compose logs` mặc định còn có **prefix container**, nên dòng hiển thị có thể không bắt đầu trực tiếp bằng `{`.
+Timestamps are illustrative; actual runtime uses the current clock. Default `docker compose logs` output also includes the **container prefix**, so displayed lines may not begin directly with `{`.
 
-Muốn một dòng JSON sạch để parser xử lý, với **chỉ service API**:
+To get clean JSON lines for a parser, for **only the API service**:
 
 ```bash
 docker compose logs --no-log-prefix --no-color --tail=50 api
 ```
 
-Không thêm `--timestamps` vào lệnh này khi parser yêu cầu đầu dòng là `{`, vì timestamp Docker cũng sẽ được prepend. Trường `ts` trong JSON đã cung cấp timestamp ứng dụng.
+Do not add `--timestamps` to this command when the parser requires lines starting with `{`, as Docker's timestamp would also be prepended. The `ts` field inside JSON already provides the application timestamp.
 
-### 9.8. Bước 3 — Theo dõi dòng mới trong lúc gửi request
+### 9.8. Step 3 — Follow New Lines While Sending Requests
 
-Mở **Terminal A**:
+Open **Terminal A**:
 
 ```bash
 docker compose logs --follow --tail=0 --timestamps api
 ```
 
-Trong **Terminal B**:
+In **Terminal B**:
 
 ```bash
 curl -i 'http://127.0.0.1:18080/ok?request_id=REQ-FOLLOW-1'
 curl -i 'http://127.0.0.1:18080/fail?request_id=REQ-FOLLOW-2'
 ```
 
-Terminal A dự kiến xuất hiện các event `request_completed` và `synthetic_failure` tương ứng. Nhấn `Ctrl+C` ở Terminal A để ngừng xem; API vẫn chạy.
+Terminal A should print the corresponding `request_completed` and `synthetic_failure` events. Press `Ctrl+C` in Terminal A to stop watching; the API keeps running.
 
-Nếu không thấy event:
+If no events appear:
 
-1. Kiểm tra request có thực sự đến đúng host/context không.
-2. Kiểm tra `docker compose ps api` và API logs ban đầu.
-3. Đảm bảo Terminal A đang ở **cùng project**.
-4. Kiểm tra ứng dụng có ghi stdout/stderr hay không.
-5. Không tăng `--tail` để chữa lỗi request không đến API.
+1. Check whether the request actually reached the right host/context.
+2. Check `docker compose ps api` and initial API logs.
+3. Ensure Terminal A is targeting **the same project**.
+4. Check whether the app writes to stdout/stderr.
+5. Do not increase `--tail` to fix requests never reaching the API.
 
-### 9.9. Bước 4 — Lọc theo mốc thời gian
+### 9.9. Step 4 — Filter by Time Window
 
-Ví dụ lấy log API và worker trong 10 phút gần đây:
+For example, get API and worker logs from the last 10 minutes:
 
 ```bash
 docker compose logs --since=10m --timestamps api worker
 ```
 
-Nếu log nhiều, giới hạn thêm:
+If verbose, limit further:
 
 ```bash
 docker compose logs --since=10m --tail=30 --timestamps api worker
 ```
 
-Để quan sát **cửa sổ trước thời điểm hiện tại**, ví dụ từ 10 phút trước tới 2 phút trước:
+To observe a **window prior to now**, e.g., from 10 minutes ago to 2 minutes ago:
 
 ```bash
 docker compose logs --since=10m --until=2m --timestamps api
 ```
 
-Đối với một báo cáo incident cần tái hiện được, lấy timestamp thực từ kết quả `--timestamps` rồi chuyển sang cặp `--since`/`--until` **tuyệt đối**. Đừng dùng ngày giờ mẫu trong mục 6 nếu không trùng thời gian log đang có.
+For a reproducible incident report, take actual timestamps from `--timestamps` output and convert them to **absolute** `--since`/`--until` pairs. Do not copy the sample dates in Section 6 if they do not match the times present in your logs.
 
-### 9.10. Bước 5 — Scale worker và chọn replica thứ hai
+### 9.10. Step 5 — Scale Worker and Select the Second Replica
 
-Worker không publish host port cố định nên có thể scale:
+`worker` does not publish a fixed host port, so it can be scaled:
 
 ```bash
 docker compose up -d --scale worker=2
 docker compose ps worker
 ```
 
-Chờ mỗi worker ghi ít nhất vài heartbeat, rồi chạy:
+Wait for each worker to emit a few heartbeats, then run:
 
 ```bash
 docker compose logs --tail=5 worker
 docker compose logs --index=2 --tail=10 worker
 ```
 
-Lệnh đầu có thể hiển thị **5 dòng mỗi replica**; lệnh sau chỉ xem log replica có index 2.
+The first command can display **5 lines per replica**; the second reads logs only from the replica at index 2.
 
-Nếu muốn biết chính xác một hostname trong log tương ứng với container nào:
+To verify which hostname in logs corresponds to which container:
 
 ```bash
 docker compose exec --index=2 worker python -c "import socket; print(socket.gethostname())"
 ```
 
-Trường `replica` trong JSON worker chính là hostname được in tại startup. Không dùng hostname/container index này như định danh người dùng hoặc khóa dữ liệu bền vững.
+The `replica` field in worker JSON is the hostname printed at startup. Do not use container hostnames or indices as user identifiers or durable data keys.
 
-### 9.11. Bước 6 — Tiêm lỗi Redis để có log liên quan nhiều service
+### 9.11. Step 6 — Inject a Redis Failure for Cross-Service Logs
 
-Chỉ thực hiện trên **lab**, không trên Redis production:
+Run only in the **lab**, never on production Redis:
 
 ```bash
 docker compose stop cache
 ```
 
-Chờ worker có một vài vòng kiểm tra cache. Gửi request lỗi dependency:
+Wait for the worker to run a couple of cache check cycles. Send a dependency-failing request:
 
 ```bash
 curl -i 'http://127.0.0.1:18080/ok?request_id=REQ-CACHE-DOWN'
 ```
 
-Dự kiến HTTP **503** vì API không kết nối Redis, kèm event `cache_unavailable`.
+Expect HTTP **503** because the API cannot connect to Redis, along with a `cache_unavailable` event.
 
-Đọc có phạm vi:
+Read with scope:
 
 ```bash
 docker compose logs --since=5m --tail=50 --timestamps api worker cache
 ```
 
-Kết quả cần tìm:
+Findings to look for:
 
-- `cache`: log dừng server.
-- `api`: một event `cache_unavailable` với `REQ-CACHE-DOWN`.
-- `worker`: một hoặc vài event `cache_unreachable` theo `replica`.
+- `cache`: server shutdown logs.
+- `api`: a `cache_unavailable` event with `REQ-CACHE-DOWN`.
+- `worker`: one or more `cache_unreachable` events per `replica`.
 
-Thử lại API và quan sát log sau khi phục hồi:
+Retry the API and observe logs after recovery:
 
 ```bash
 docker compose start cache
@@ -1037,36 +1037,36 @@ curl -i 'http://127.0.0.1:18080/ok?request_id=REQ-CACHE-UP'
 docker compose logs --since=5m --tail=60 --timestamps api worker cache
 ```
 
-Có thể cần chờ Redis startup xong trước khi `/ok` trả HTTP 200. Khi cache phục hồi, worker quay lại event `heartbeat` với `cache=PONG`. Đây là bài tập **đối chiếu mốc và nguồn log**, không phải hứa rằng một request đến giữa thời điểm tắt/mở sẽ luôn thành công.
+You may need to wait for Redis to finish starting up before `/ok` returns HTTP 200. Once cache recovers, the worker resumes `heartbeat` events with `cache=PONG`. This is an exercise in **correlating timestamps and log sources**, not a promise that a request sent mid-restart will always succeed.
 
-### 9.12. Bước 7 — So sánh application logs và health logs
+### 9.12. Step 7 — Compare Application Logs and Health Logs
 
-Khi Redis đang dừng hoặc vừa được bật lại, xem:
+While Redis is stopped or just restarted, inspect:
 
 ```bash
 docker compose ps -a
 docker compose logs --tail=30 api
 ```
 
-Rồi xem health metadata:
+Then inspect health metadata:
 
 ```bash
 docker inspect "$(docker compose ps -q api)" \
   --format '{{json .State.Health}}'
 ```
 
-Với PowerShell:
+With PowerShell:
 
 ```powershell
 $id = docker compose ps -q api
 docker inspect $id --format '{{json .State.Health}}'
 ```
 
-Health state có thể là `unhealthy` sau số lần probe thất bại; API vẫn có thể đang chạy và `docker compose logs api` chỉ in event liên quan request thực tế. Vì API `/ready` chủ ý không ghi log mỗi probe, **không thấy log lỗi healthcheck ở API là hành vi bình thường**.
+Health state may become `unhealthy` after repeated probe failures; the API can still be running, and `docker compose logs api` only prints events tied to real requests. Because `/ready` intentionally avoids logging every probe, **seeing no healthcheck error logs in API output is normal behavior**.
 
-Nếu container chưa được tạo hoặc `docker compose ps -q api` rỗng, không có ID để inspect; đọc lỗi `up`/`ps -a` trước.
+If the container was not created or `docker compose ps -q api` is empty, there is no ID to inspect; check `up`/`ps -a` errors first.
 
-### 9.13. Bước 8 — Trở về một worker và dọn an toàn
+### 9.13. Step 8 — Return to One Worker and Clean Up Safely
 
 ```bash
 docker compose up -d --scale worker=1
@@ -1074,52 +1074,52 @@ docker compose ps -a
 docker compose down
 ```
 
-`down` thông thường dừng/xóa container và network của project, **giữ named volume `cache_data`**.
+Normal `down` stops and removes the project's containers and networks while **preserving the `cache_data` named volume**.
 
-**Không dùng**:
+**Do not use:**
 
 ```bash
 docker compose down -v
 ```
 
-trừ khi bạn chủ ý xóa dữ liệu trong named volume lab. Lưu ý thêm: khi container bị xóa vì `down` hoặc scale down, log cục bộ gắn với container đã bị xóa có thể **không còn truy xuất qua `docker compose logs`**. Nếu cần làm bằng chứng incident, hãy thu thập trong phạm vi được phép **trước khi dọn container**, hoặc dùng log aggregation/retention đã được thiết lập.
+unless you intentionally want to wipe data inside the lab's named volume. Also note: when containers are removed by `down` or scaling down, local logs tied to removed containers may **no longer be retrievable via `docker compose logs`**. When incident evidence is needed, collect it within authorized bounds **before cleaning up containers**, or rely on preconfigured log aggregation/retention.
 
-## 10. Logging driver và retention: --tail không giải quyết dung lượng
+## 10. Logging Drivers and Retention: `--tail` Does Not Solve Disk Usage
 
-### 10.1. Xem driver đang sử dụng
+### 10.1. Check Which Driver Is in Use
 
-Trên Docker Engine:
+On Docker Engine:
 
 ```bash
 docker info --format '{{.LoggingDriver}}'
 ```
 
-Đây là logging driver **mặc định cho container mới**, không bảo đảm mọi container đã tồn tại dùng cùng driver.
+This is the **default logging driver for new containers**; it does not guarantee every existing container uses the same driver.
 
-Với một container API hiện có:
+For an existing API container:
 
 ```bash
 docker inspect "$(docker compose ps -q api)" \
   --format '{{json .HostConfig.LogConfig}}'
 ```
 
-Nếu trong Compose service khai báo `logging:`, container có thể sử dụng driver/options riêng, khác mặc định Engine.
+If a Compose service declares `logging:`, that container may use its own driver/options, overriding the Engine default.
 
-### 10.2. Các driver thường gặp
+### 10.2. Common Drivers
 
-| Driver | Ý nghĩa vận hành | Điều cần nhớ khi đọc Compose logs |
+| Driver | Operational Meaning | What to Remember When Reading Compose Logs |
 |---|---|---|
-| `json-file` | Lưu log dạng JSON file do Docker quản lý; là mặc định lâu đời | Có thể chiếm disk lớn nếu không cấu hình rotation |
-| `local` | Lưu log cục bộ theo định dạng tối ưu và có rotation mặc định | Phù hợp nhiều môi trường Docker Engine; chỉ giữ lịch sử trong hạn mức |
-| `journald` | Ghi vào systemd journal trên host tương thích | Retention/quyền xem chịu ảnh hưởng journald |
-| `none` | Không ghi log bằng driver | `docker compose logs` không có stdout/stderr lịch sử để đọc từ driver này |
-| Driver gửi từ xa | Chuyển log tới hệ thống tập trung | Khả năng đọc local tùy driver và cơ chế dual logging/cache |
+| `json-file` | Stores logs as Docker-managed JSON files; longstanding default | Can consume significant disk if rotation is not configured |
+| `local` | Stores local logs in an optimized format with default rotation | Fits many Docker Engine environments; keeps bounded history |
+| `journald` | Writes to systemd journal on compatible hosts | Retention and read permissions depend on journald |
+| `none` | No logs recorded by a driver | `docker compose logs` has no historical stdout/stderr from this driver |
+| Remote drivers | Ships logs to a centralized system | Local readability depends on the driver and dual-logging/cache support |
 
-Docker Engine có thể dùng **dual logging** để giữ cache local khi driver từ xa không hỗ trợ đọc log. Nhưng cache này có giới hạn, có thể bị tắt và không bảo đảm mọi dòng đã được lưu. **Không dựa vào `docker compose logs` như một kho chứng cứ bất biến**.
+Docker Engine can use **dual logging** to keep a local cache when a remote driver does not support log reads. However, this cache is bounded, can be disabled, and does not guarantee every line is kept. **Do not rely on `docker compose logs` as an immutable evidence store.**
 
-### 10.3. Rotation theo container trong Compose
+### 10.3. Per-Container Rotation in Compose
 
-Ví dụ với `local`:
+Example with `local`:
 
 ```yaml
 services:
@@ -1132,9 +1132,9 @@ services:
         max-file: "3"
 ```
 
-`max-size` là kích thước mỗi file log trước khi rotate; `max-file` là số file log giữ lại theo chính sách của driver. Những giá trị này áp dụng **theo container** và không phải kích thước của dữ liệu trong volume ứng dụng.
+`max-size` is the size of each log file before rotation; `max-file` is the number of retained log files per driver policy. These values apply **per container** and do not limit data stored inside application volumes.
 
-Với `json-file`:
+With `json-file`:
 
 ```yaml
 services:
@@ -1147,54 +1147,54 @@ services:
         max-file: "3"
 ```
 
-Phần lớn môi trường nên cấu hình một retention policy hợp lý thay vì để `json-file` tăng không giới hạn. Nhưng đặt hạn mức quá thấp có thể làm mất phần log cần cho điều tra trước khi kịp thu thập.
+Most environments should configure a sensible retention policy rather than letting `json-file` grow unbounded. Setting limits too low, however, can discard logs needed for investigation before they are collected.
 
-**Quan trọng:** thay cấu hình logging driver/options của một container đang chạy thường cần **recreate container** để áp dụng cấu hình mới. `docker compose restart` đơn thuần không thay các thuộc tính đã được Engine ghi nhận lúc tạo container. Việc recreate cũng có tác động tới request đang chạy, nên cần quy trình phù hợp.
+**Important:** Changing the logging driver or options of a running container usually requires **recreating the container** for the new configuration to take effect. Plain `docker compose restart` does not change attributes recorded by the Engine when the container was created. Recreation can also interrupt active requests, so follow an appropriate rollout process.
 
-### 10.4. Không tự chỉnh file log của Docker daemon
+### 10.4. Do Not Manually Edit Docker Daemon Log Files
 
-Các file do `json-file` hoặc `local` quản lý trên host là dữ liệu nội bộ của Docker Engine. **Không dùng `truncate`, xóa file bằng tay, sửa JSON hoặc tail trực tiếp vào đường dẫn nội bộ** như một cơ chế rotation thường xuyên. Việc này có thể khiến Docker logging behavior bị hỏng hoặc khó dự đoán.
+Files managed by `json-file` or `local` on the host are internal Docker Engine data. **Do not use `truncate`, manual deletion, JSON edits, or direct `tail` on internal paths** as a routine rotation mechanism. Doing so can corrupt Docker logging behavior or make it unpredictable.
 
-Cần cấu hình driver và chính sách retention bằng Docker/Compose, hoặc thu thập qua hệ thống log tập trung được hỗ trợ.
+Configure the driver and retention policy via Docker/Compose, or collect logs through a supported centralized logging system.
 
-## 11. Các giới hạn cần hiểu khi điều tra sự cố
+## 11. Limits to Understand During Incident Investigation
 
-### 11.1. Log còn hay mất sau stop, restart, recreate và down?
+### 11.1. Do Logs Persist or Disappear After `stop`, `restart`, `recreate`, and `down`?
 
-| Thao tác | Container | Log từ container đó |
+| Action | Container | Logs from That Container |
 |---|---|---|
-| `docker compose stop api` | Container được dừng nhưng thường còn tồn tại | Log có thể xem lại nếu driver còn giữ và hỗ trợ đọc |
-| `docker compose start api` | Khởi động lại container hiện có | Log mới tiếp tục được ghi theo logging driver |
-| `docker compose restart api` | Restart container hiện có | Không tự thay logging config; log cũ có thể vẫn đọc được theo retention |
-| `docker compose up -d` phải recreate service | Container cũ có thể bị xóa/thay | Log cục bộ của container cũ có thể mất khỏi phạm vi `compose logs` |
-| `docker compose down` | Dừng và xóa container/network project | Không nên trông chờ đọc log của container đã xóa qua `compose logs` |
-| `docker compose run --rm job` | Xóa container one-off khi thoát | Log one-off nên được capture trong lúc chạy nếu cần lưu |
-| Rotation theo driver | Container có thể vẫn sống | Các phần log cũ bị rotate khỏi retention không tự phục hồi |
+| `docker compose stop api` | Container is stopped but normally still exists | Logs remain viewable if retained and readable by the driver |
+| `docker compose start api` | Starts the existing container again | New logs continue writing under the logging driver |
+| `docker compose restart api` | Restarts the existing container | Does not automatically change logging config; old logs remain readable per retention |
+| `docker compose up -d` triggering recreate | Old container may be replaced/removed | Local logs of the old container may disappear from `compose logs` scope |
+| `docker compose down` | Stops and removes project containers/networks | Do not expect to read logs of removed containers via `compose logs` |
+| `docker compose run --rm job` | Removes the one-off container upon exit | One-off logs should be captured while running if retention is needed |
+| Driver-based rotation | Container may remain alive | Older logs rotated past retention cannot be recovered locally |
 
-`docker compose logs` không phải công cụ time travel. Ngay cả khi còn tên service trong YAML, một container thế hệ cũ đã bị xóa không còn là nguồn log local chắc chắn.
+`docker compose logs` is not a time-travel tool. Even while the service name stays in YAML, an old container generation that has been removed is no longer a reliable local log source.
 
-### 11.2. “Không có log” có nhiều nguyên nhân
+### 11.2. "No Logs" Has Multiple Causes
 
-Khi lệnh:
+When:
 
 ```bash
 docker compose logs --tail=50 api
 ```
 
-không trả dòng nào, chưa thể kết luận “ứng dụng không gặp lỗi”. Các khả năng gồm:
+returns no lines, you cannot conclude "the application had no errors." Possibilities include:
 
-- Sai Docker context/project/service.
-- Container chưa được tạo vì lỗi YAML, build, image pull hoặc port conflict.
-- Container đã bị remove.
-- App không ghi stdout/stderr hoặc stdout bị buffering.
-- App chỉ ghi file nội bộ, không forward ra stdout/stderr.
-- Logging driver là `none` hoặc chính sách đọc local không khả dụng.
-- `--since`/`--until` chọn nhầm cửa sổ thời gian.
-- `--index` đang chọn replica khác.
-- Driver rotation đã loại phần log cũ.
-- Quá trình phát sinh sự kiện chưa xảy ra; `-f` đang chờ dòng mới.
+- Wrong Docker context, project, or service.
+- Container was never created due to YAML, build, image pull, or port conflict errors.
+- Container was already removed.
+- App does not write to stdout/stderr, or stdout is buffered.
+- App writes only to an internal file without forwarding to stdout/stderr.
+- Logging driver is `none` or local readback is unavailable.
+- `--since`/`--until` selected the wrong time window.
+- `--index` selected a different replica.
+- Driver rotation evicted old logs.
+- The event has not happened yet; `-f` is waiting for new lines.
 
-Trình tự điều tra đầu tiên nên là:
+The first diagnostic sequence should be:
 
 ```bash
 docker context show
@@ -1203,57 +1203,57 @@ docker compose config --services
 docker compose logs --tail=20 api
 ```
 
-Sau đó mới xem container metadata, ứng dụng logging config hoặc logging driver.
+Only then inspect container metadata, application logging configuration, or the logging driver.
 
-### 11.3. Log có thể chứa stdout, stderr nhưng không tự hiển thị health probe
+### 11.3. Logs Contain stdout/stderr, Not Automatically Health Probes
 
-Nếu healthcheck thất bại:
+If a healthcheck fails:
 
 ```bash
 docker inspect "$(docker compose ps -q api)" \
   --format '{{json .State.Health}}'
 ```
 
-Điều này giúp phân biệt:
+This helps distinguish:
 
-- Ứng dụng trả 200 cho request nghiệp vụ nhưng healthcheck test gọi sai port.
-- Healthcheck chạy lệnh thiếu binary (`curl` không có trong image).
-- API trả 503 vì Redis/DB mất kết nối.
-- Container ở trạng thái `starting`, chưa đủ ngưỡng để coi là unhealthy.
+- App returning 200 on business requests while the healthcheck hits the wrong port.
+- Healthcheck calling a missing binary (`curl` absent from the image).
+- API returning 503 due to Redis/DB disconnection.
+- Container in `starting` state, not yet past the failure threshold to become unhealthy.
 
-Đừng sửa log format khi vấn đề thật là healthcheck sai lệnh; và đừng sửa healthcheck khi ứng dụng thực sự lỗi DB.
+Do not alter log formatting when the real issue is a broken healthcheck command; and do not alter the healthcheck when the app genuinely has a DB failure.
 
-### 11.4. Log mức ERROR không phải luôn là nguyên nhân gốc
+### 11.4. An ERROR Log Is Not Always the Root Cause
 
-Một lỗi kết nối Redis trong API có thể là **hệ quả** của Redis đã bị dừng 10 giây trước đó. Nếu chỉ đọc log API, bạn sẽ thấy lỗi ở API mà không thấy sự kiện nguyên nhân ở `cache`. Hãy mở cửa sổ thời gian trước khi API lỗi, rồi đối chiếu các service liên quan.
+A Redis connection error in the API can be a **consequence** of Redis having stopped 10 seconds earlier. Reading only API logs shows the API error without the triggering event in `cache`. Open the time window prior to the API failure and compare related services.
 
-Ngược lại, đọc mọi log không giới hạn có thể gây quá tải thông tin. Chỉ mở rộng theo giả thuyết đã xuất hiện từ bằng chứng.
+Conversely, reading all logs unbounded causes information overload. Expand only along hypotheses supported by evidence.
 
-## 12. Quy trình chẩn đoán theo ba chiều: service, time, lines
+## 12. Three-Dimensional Diagnostic Workflow: Service, Time, Lines
 
-### 12.1. Từ một triệu chứng cụ thể
+### 12.1. Starting from a Specific Symptom
 
-Giả sử một người dùng báo: “`/ok` trả 503 vào khoảng 09:02 UTC+07:00, request ID `REQ-731`”.
+Suppose a user reports: "`/ok` returned 503 around 09:02 UTC+07:00, request ID `REQ-731`."
 
-Một quy trình gọn:
+A concise workflow:
 
 ```mermaid
 flowchart TD
-    Inc["Báo lỗi: 503, request ID, giờ"]
-    Context["Xác minh project / Engine<br/>docker compose ps -a"]
-    API["Log API: --since, --until<br/>--tail, --timestamps"]
-    Related{"API có báo dependency?"}
-    Cache["Đọc thêm cache/DB<br/>cùng time window"]
-    App["Nếu lỗi code/request:<br/>xem event cùng request_id"]
-    Health["Đối chiếu healthcheck<br/>và trạng thái container"]
-    Act["Kết luận + kiểm chứng fix<br/>không xóa volume"]
+    Inc["Error report: 503, request ID, time"]
+    Context["Verify project / Engine<br/>docker compose ps -a"]
+    API["API logs: --since, --until<br/>--tail, --timestamps"]
+    Related{"Did API report dependency?"}
+    Cache["Read cache/DB<br/>same time window"]
+    App["If code/request error:<br/>inspect events with same request_id"]
+    Health["Cross-check healthcheck<br/>and container state"]
+    Act["Conclude + verify fix<br/>do not delete volumes"]
     Inc --> Context --> API --> Related
-    Related -->|"Có"| Cache --> Health
-    Related -->|"Không"| App --> Health
+    Related -->|"Yes"| Cache --> Health
+    Related -->|"No"| App --> Health
     Health --> Act
 ```
 
-Trong ví dụ, cửa sổ khoảng 09:00–09:05 UTC+07:00 tương đương 02:00–02:05 UTC. Người điều tra có thể chạy (sửa ngày cho đúng sự cố):
+In this example, the window around 09:00–09:05 UTC+07:00 corresponds to 02:00–02:05 UTC. The investigator can run (adjusting the date to the actual incident):
 
 ```bash
 docker compose logs \
@@ -1263,7 +1263,7 @@ docker compose logs \
   api
 ```
 
-Nếu API ghi `cache_unavailable`, mở rộng sang Redis trong **cùng cửa sổ**:
+If API logged `cache_unavailable`, expand to Redis within **the same window**:
 
 ```bash
 docker compose logs \
@@ -1273,34 +1273,34 @@ docker compose logs \
   api cache
 ```
 
-Nếu muốn grep request ID:
+To grep a request ID:
 
 ```bash
 docker compose logs --since=30m --tail=500 --no-color api \
   | grep 'REQ-731'
 ```
 
-**Không dùng request ID duy nhất làm điều kiện thời gian:** nếu log vượt retention hoặc bị cắt bởi `--tail` quá nhỏ, grep không tìm thấy không có nghĩa request chưa xảy ra.
+**Do not rely on request ID alone as a time filter:** if logs rolled past retention or were truncated by too small a `--tail`, grep finding nothing does not mean the request never occurred.
 
-### 12.2. Mức thu thập tăng dần
+### 12.2. Incremental Collection Levels
 
-| Vòng điều tra | Phạm vi | Mục đích |
+| Investigation Pass | Scope | Purpose |
 |---|---|---|
-| 1 | `--tail=20 api` | Biết API đang báo gì gần nhất |
-| 2 | `--since=10m --tail=100 api` | Thu hẹp thời gian lỗi |
-| 3 | `--since=10m --tail=100 api cache` | So sánh API với dependency |
-| 4 | `--timestamps --since=... --until=...` | Tái hiện thứ tự sự kiện với mốc tuyệt đối |
-| 5 | `--index=2 worker` hoặc container ID cụ thể | Tìm lỗi chỉ ảnh hưởng một replica |
-| 6 | `docker inspect .State.Health` và DB/Redis probe thật | Xem health và service readiness ngoài log ứng dụng |
-| 7 | Collector/central log có retention dài | Điều tra lịch sử vượt phạm vi container hiện có |
+| 1 | `--tail=20 api` | See what the API reported most recently |
+| 2 | `--since=10m --tail=100 api` | Narrow down the failure timeframe |
+| 3 | `--since=10m --tail=100 api cache` | Compare API with its dependency |
+| 4 | `--timestamps --since=... --until=...` | Reconstruct event order using absolute bounds |
+| 5 | `--index=2 worker` or specific container ID | Isolate an error affecting only one replica |
+| 6 | `docker inspect .State.Health` and live DB/Redis probes | Check health and service readiness outside app logs |
+| 7 | Long-retention central log collector | Investigate history beyond current container lifespan |
 
-Đây là **khung hướng dẫn**, không bắt buộc làm đủ bảy vòng cho một lỗi nhỏ. Nếu đã thấy rõ `port is already allocated` trong output của `up`, không cần đọc hàng nghìn dòng log DB để giải thích.
+This is a **guide**, not a requirement to run all seven passes for a minor error. If `up` output already states `port is already allocated`, there is no need to read thousands of DB log lines to explain it.
 
-## 13. Lưu và chia sẻ log khi cần bằng chứng incident
+## 13. Saving and Sharing Logs as Incident Evidence
 
-### 13.1. Thu gọn một cửa sổ thành artifact
+### 13.1. Capturing a Window as an Artifact
 
-Ví dụ trên Bash/Zsh:
+Example on Bash/Zsh:
 
 ```bash
 docker compose logs --no-color --timestamps \
@@ -1309,70 +1309,70 @@ docker compose logs --no-color --timestamps \
   api cache > incident-api-cache.log
 ```
 
-File `incident-api-cache.log` sẽ được tạo **ở thư mục người học thực thi lệnh**. Đây chỉ là ví dụ; phải thay timestamp và service theo sự cố thật.
+The file `incident-api-cache.log` is created **in the directory where the learner executes the command**. This is only an example; replace timestamps and services for real incidents.
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 docker compose logs --no-color --timestamps --since="2026-11-30T02:00:00Z" --until="2026-11-30T02:10:00Z" api cache | Out-File -FilePath incident-api-cache.log -Encoding utf8
 ```
 
-**Bảo mật:** trước khi lưu, chia sẻ hoặc upload log, áp dụng chính sách bảo vệ dữ liệu, rà soát secrets/PII và chỉ cấp quyền xem cho người được phép. `--no-color` chỉ bỏ mã màu, **không tự redaction**.
+**Security:** Before saving, sharing, or uploading logs, enforce data protection policies, scan for secrets/PII, and grant read access only to authorized personnel. `--no-color` only strips ANSI color codes; **it does not perform redaction**.
 
-### 13.2. Kèm metadata tối thiểu
+### 13.2. Include Minimal Metadata
 
-Một mẫu ghi chú incident tốt:
+A good incident note template:
 
 ```text
 Project: compose-logs-lab
-Docker context / Engine: <tên được xác minh>
+Docker context / Engine: <verified name>
 Services: api, cache
 Window: 2026-11-30T02:00:00Z..02:10:00Z
 Command: docker compose logs --no-color --timestamps --since=... --until=... api cache
 Symptom: HTTP 503 /ok
 Request ID: REQ-DEMO-42
-Container IDs / image tags: <giá trị được xác minh>
-Health status: <đọc từ compose ps và inspect>
-Notes: logs có thể bị rotation; không đính kèm secret
+Container IDs / image tags: <verified values>
+Health status: <read from compose ps and inspect>
+Notes: logs subject to rotation; no secrets attached
 ```
 
-Đặt `<...>` là **placeholder cần thay**, không phải dữ liệu để chạy. Khi có nhiều người phân tích, metadata này giúp tránh nhầm Engine, project, thời gian và phiên bản container.
+Angle-bracketed `<...>` items are **placeholders to replace**, not literal values to execute. When multiple responders analyze an incident, this metadata prevents confusion over Engine, project, timestamps, and container versions.
 
-### 13.3. Không biến logs thành nguồn rò rỉ
+### 13.3. Do Not Turn Logs into a Leak Vector
 
-- Không ghi plaintext password, access token, session cookie, private key hoặc connection string có mật khẩu.
-- Không ghi toàn bộ HTTP headers/body theo mặc định.
-- Gắn request ID/trace ID, mã lỗi, lớp exception và mốc thời gian thay cho việc dump dữ liệu nhạy cảm.
-- Giới hạn thời gian lưu, quyền truy cập, nơi truyền và phạm vi chia sẻ.
-- Không bật DEBUG log vô hạn trên hệ có dữ liệu thật mà chưa đánh giá chi phí, bảo mật và retention.
-- Với việc cần điều tra dài hạn, dùng log collection/central storage phù hợp và chính sách audit/rotation rõ ràng.
+- Never log plaintext passwords, access tokens, session cookies, private keys, or connection strings containing passwords.
+- Never log full HTTP headers or bodies by default.
+- Log request IDs/trace IDs, error codes, exception classes, and timestamps instead of dumping sensitive payloads.
+- Restrict retention duration, access permissions, transfer channels, and sharing scope.
+- Do not leave unbounded DEBUG logging enabled on systems with real data without evaluating cost, security, and retention.
+- For long-term investigations, use proper centralized log collection/storage with clear audit and rotation policies.
 
-## 14. Lỗi thường gặp và cách khắc phục
+## 14. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Likely Cause | How to Check |
 |---|---|---|
-| `docker compose logs api` không có dòng nào | Sai project/Engine, app không ghi stdout, container chưa tạo | `context show`, `ps -a`, output `up`, logging driver |
-| Chỉ thấy Redis, không thấy API | Chưa chọn đúng service hoặc API chưa start | `config --services`, `ps -a`, logs API |
-| Log quá nhiều khiến terminal khó dùng | Không giới hạn tail/service/time | Bắt đầu `--tail=20 api`, rồi `--since=10m` |
-| `--tail=10` vẫn trả 30 dòng | API có 3 replica | `--tail` áp dụng cho **mỗi container** |
-| `--since=5m` trả rỗng | Không có log mới, timezone/clock sai hoặc container đã thay | Xem `--timestamps`/`ps -a`/retention; nới mốc có lý do |
-| `--until` làm mất log vừa xuất hiện | Cửa sổ kết thúc trước thời điểm hiện tại | Kiểm tra mốc kết thúc và UTC offset |
-| Lọc theo request ID không thấy | App không ghi ID, tail quá nhỏ hoặc nhầm service | Kiểm tra log raw, correlation propagation, time window |
-| `logs -f` im lặng | Chưa có event mới, app buffering hoặc viewer sai project | Gửi request lab, kiểm tra `python -u`/flush, `ps` |
-| Chỉ replica 2 lỗi nhưng logs trộn | Chưa chọn index/container cụ thể | `logs --index=2 worker`, đối chiếu container IDs |
-| Parser JSON lỗi | Có prefix Compose hoặc timestamp phía trước JSON | `--no-log-prefix --no-color` cho một nguồn JSON Lines |
-| API unhealthy nhưng logs sạch | Health probe lỗi không tự đi vào stdout app | `docker inspect .State.Health` |
-| Sau `down` không xem được log cũ | Container đã xóa; log cục bộ không còn | Collector/retention/artifact đã lưu trước khi dọn |
-| Log file trên host phình lớn | `json-file` chưa cấu hình rotation | Đặt `logging.options`/daemon policy phù hợp, recreate có kế hoạch |
-| `docker compose logs` không đọc được remote logs | Driver/plugin/cache không hỗ trợ hoặc retention đã hết | Inspect LogConfig; xem hệ thống log từ xa theo quy định |
-| Lỗi `port already allocated` nhưng app logs trống | Container chưa start được | Đọc stderr của `up`, `ps -a` và Engine events |
-| Lỗi trong worker nhưng API bình thường | Tách nhầm hai luồng khác nhau | Đọc `worker` theo index/time và queue dependencies |
-| Chia sẻ log xong lộ credential | App log raw header/query/URI, chưa redact | Sửa logging code, kiểm soát quyền, xoay secret nếu bị lộ |
-| Tăng `--tail` nhưng vẫn thiếu lịch sử | Log đã rotation hoặc container cũ đã bị remove | Dùng retention/collector; không thể khôi phục bằng tail |
-| Cấu hình logging mới không áp dụng | Chỉ restart container, chưa recreate | Inspect HostConfig.LogConfig, deploy/recreate có kiểm soát |
-| Dữ liệu Redis mất sau cleanup | Dùng `down -v` nhầm | Kiểm tra backup; không dùng `-v` khi chỉ muốn dọn container |
+| `docker compose logs api` produces no lines | Wrong project/Engine, app not writing to stdout, container not created | `context show`, `ps -a`, `up` output, logging driver |
+| Only Redis shows up, not API | Wrong service selected or API never started | `config --services`, `ps -a`, API logs |
+| Too many logs make the terminal unusable | Tail/service/time not restricted | Start with `--tail=20 api`, then `--since=10m` |
+| `--tail=10` still prints 30 lines | API has 3 replicas | `--tail` applies **per container** |
+| `--since=5m` returns empty | No new logs, timezone/clock mismatch, or container replaced | Check `--timestamps`/`ps -a`/retention; widen bounds deliberately |
+| `--until` hides logs that just appeared | End bound precedes current time | Check end bound and UTC offset |
+| Filtering by request ID finds nothing | App did not log ID, tail too small, or wrong service | Check raw logs, correlation propagation, time window |
+| `logs -f` stays silent | No new events, app buffering, or viewer on wrong project | Send a lab request, check `python -u`/flush, `ps` |
+| Only replica 2 fails but logs are mixed | Specific index/container not selected | `logs --index=2 worker`, compare container IDs |
+| JSON parser fails | Compose prefix or timestamp prepended before JSON | `--no-log-prefix --no-color` for a single JSON Lines source |
+| API unhealthy yet logs are clean | Health probe failures do not automatically go to app stdout | `docker inspect .State.Health` |
+| Cannot view old logs after `down` | Containers were removed; local logs are gone | Collector/retention/artifacts saved before cleanup |
+| Host log files grow huge | `json-file` lacks rotation configuration | Configure `logging.options`/daemon policy, recreate thoughtfully |
+| `docker compose logs` cannot read remote logs | Driver/plugin/cache unsupported or retention expired | Inspect LogConfig; check remote logging backend per policy |
+| `port already allocated` yet app logs empty | Container failed to start | Read `up` stderr, `ps -a`, and Engine events |
+| Worker fails while API looks normal | Confusing two separate execution flows | Read `worker` by index/time and queue dependencies |
+| Sharing logs exposed credentials | App logged raw headers/queries/URIs without redaction | Fix logging code, restrict access, rotate exposed secrets |
+| Increasing `--tail` still misses history | Logs rotated out or old container removed | Use retention/collector; tail cannot restore deleted logs |
+| New logging config did not take effect | Only restarted container without recreating | Inspect `HostConfig.LogConfig`, deploy/recreate cleanly |
+| Redis data lost after cleanup | Mistakenly ran `down -v` | Check backups; never pass `-v` when only removing containers |
 
-### 14.1. Lệnh kiểm tra nhanh, ít rủi ro
+### 14.1. Quick, Low-Risk Inspection Commands
 
 ```bash
 docker context show
@@ -1383,137 +1383,137 @@ docker compose logs --since=10m --tail=100 --timestamps api cache
 docker info --format '{{.LoggingDriver}}'
 ```
 
-Không chạy `docker compose down`, `down -v`, `docker system prune` hoặc xóa volume chỉ để giải quyết chuyện log quá nhiều trên terminal. Thay vào đó, giới hạn truy vấn và cấu hình retention đúng nơi.
+Do not run `docker compose down`, `down -v`, `docker system prune`, or delete volumes just to deal with noisy terminal logs. Instead, bound your log queries and configure retention in the right place.
 
-## 15. Checklist theo dõi log cho Docker Compose stack
+## 15. Log Monitoring Checklist for Docker Compose Stacks
 
-1. **Đúng Docker Engine chưa?** Kiểm tra `docker context show` và Engine name.
-2. **Đúng project chưa?** Xác nhận `-p`/`COMPOSE_PROJECT_NAME`/Compose `name`.
-3. **Service nào liên quan?** Bắt đầu với `api` hoặc service xảy ra triệu chứng, mở rộng theo dependency.
-4. **Container đã được tạo chưa?** Dùng `docker compose ps -a`, không dựa vào `ps` mặc định.
-5. **Cần bao nhiêu dòng?** Bắt đầu `--tail=20` hoặc `50`, rồi tăng có chủ đích.
-6. **Lỗi xảy ra khi nào?** Dùng `--since`/`--until`, ưu tiên RFC3339 có offset khi cần chia sẻ điều tra.
-7. **Có cần quan sát trực tiếp không?** `--follow --tail=0` khi chuẩn bị tái hiện lỗi.
-8. **Có nhiều replica không?** Nhớ `--tail` theo từng container và `--index`.
-9. **Có cần so sánh container không?** Giữ prefix và bật `--timestamps`.
-10. **Có cần parse JSON Lines không?** Chọn `--no-color --no-log-prefix` khi phù hợp.
-11. **Đã có request ID/trace ID chưa?** Tránh suy nhân-quả chỉ từ thứ tự dòng.
-12. **App có thực sự ghi stdout/stderr không?** Kiểm tra buffering/log file nội bộ.
-13. **Healthcheck được đọc riêng chưa?** `docker inspect .State.Health` không trùng app log.
-14. **Logging driver và retention là gì?** Xem cấu hình thực tế của container; không mặc định lịch sử tồn tại mãi.
-15. **Đừng xóa container trước khi cần bằng chứng log**, nhất là one-off job có `--rm`.
-16. **Bảo vệ secrets và dữ liệu cá nhân** khi ghi, lưu và chia sẻ log.
-17. **Không chỉnh file log nội bộ Docker bằng tay**; dùng cấu hình driver/collector được hỗ trợ.
-18. **Kết luận bằng cả log và phép thử thực tế**, không chỉ một dòng INFO “started”.
-19. **Đối với CI/test**, lưu log có giới hạn, exit code và metadata phiên bản khi bài kiểm thử thất bại.
-20. **Không làm mất named volume** chỉ để xử lý lỗi quan sát/chẩn đoán.
+1. **Right Docker Engine?** Check `docker context show` and Engine name.
+2. **Right project?** Verify `-p`/`COMPOSE_PROJECT_NAME`/Compose `name`.
+3. **Which service is involved?** Start with `api` or the symptomatic service, expanding along dependencies.
+4. **Was the container created?** Use `docker compose ps -a`, not default `ps`.
+5. **How many lines are needed?** Start with `--tail=20` or `50`, then increase intentionally.
+6. **When did the failure happen?** Use `--since`/`--until`, preferring RFC3339 with offsets when sharing investigations.
+7. **Need live observation?** Use `--follow --tail=0` when about to reproduce a bug.
+8. **Are there multiple replicas?** Remember `--tail` is per container and `--index` selects a specific one.
+9. **Need to compare containers?** Keep prefixes and enable `--timestamps`.
+10. **Need to parse JSON Lines?** Choose `--no-color --no-log-prefix` when appropriate.
+11. **Do you have a request ID/trace ID?** Avoid inferring causality solely from line order.
+12. **Does the app really write to stdout/stderr?** Check buffering and internal log files.
+13. **Was the healthcheck read separately?** `docker inspect .State.Health` is separate from app logs.
+14. **What are the logging driver and retention?** Check the container's live config; never assume logs stay forever.
+15. **Do not remove containers before grabbing log evidence**, especially `--rm` one-off jobs.
+16. **Protect secrets and personal data** when writing, saving, and sharing logs.
+17. **Never edit Docker internal log files by hand**; use supported driver/collector settings.
+18. **Conclude using both logs and real probes**, not just an INFO "started" line.
+19. **For CI/tests**, save bounded logs, exit codes, and version metadata when tests fail.
+20. **Never sacrifice named volumes** just to resolve an observability/diagnostics issue.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Câu 1 — Lọc một service
+### Question 1 — Filtering a Single Service
 
-Project có `edge`, `api`, `db` và `cache`. Bạn chỉ muốn xem 30 dòng gần nhất của API. Lệnh nào phù hợp?
+A project has `edge`, `api`, `db`, and `cache`. You want to view only the last 30 lines from API. Which command fits?
 
-**Đáp án:** `docker compose logs --tail=30 api`. Chỉ định service trước, không cần in log của toàn bộ stack.
+**Answer:** `docker compose logs --tail=30 api`. Specify the service first rather than printing logs for the entire stack.
 
-### Câu 2 — Tail trên nhiều replica
+### Question 2 — Tail Across Multiple Replicas
 
-Service `worker` có 4 container. Bạn chạy `docker compose logs --tail=10 worker`. Số dòng log có thể lên đến bao nhiêu?
+Service `worker` has 4 containers. You run `docker compose logs --tail=10 worker`. Up to how many log lines can be returned?
 
-**Đáp án:** Có thể **40 dòng log** nếu cả 4 container đều có ít nhất 10 dòng, chưa tính phần định dạng. `--tail` áp dụng theo container.
+**Answer:** Up to **40 log lines** if all 4 containers have at least 10 lines, excluding formatting headers. `--tail` applies per container.
 
-### Câu 3 — Theo dõi chỉ dòng mới
+### Question 3 — Watching Only New Lines
 
-Bạn chuẩn bị tái hiện một lỗi HTTP và muốn xem đúng những event mới của API. Lệnh nào hữu ích?
+You are about to reproduce an HTTP bug and want to see only the new events from API. Which command helps?
 
-**Đáp án:** `docker compose logs -f --tail=0 api`. Khi xong nhấn `Ctrl+C` để thoát viewer; không cần dừng container.
+**Answer:** `docker compose logs -f --tail=0 api`. When done, press `Ctrl+C` to exit the viewer without stopping the container.
 
-### Câu 4 — Since khác tail thế nào?
+### Question 4 — How `--since` Differs from `--tail`
 
-`--since=10m` và `--tail=10` có cùng nghĩa không?
+Do `--since=10m` and `--tail=10` mean the same thing?
 
-**Đáp án:** Không. `--since=10m` chọn log từ **10 phút gần đây**; `--tail=10` chọn **10 dòng cuối mỗi container**. Có thể kết hợp để giới hạn cả thời gian và số dòng.
+**Answer:** No. `--since=10m` selects logs from **the last 10 minutes**; `--tail=10` selects **the last 10 lines per container**. They can be combined to bound both time and line count.
 
-### Câu 5 — Lọc một cửa sổ lịch sử
+### Question 5 — Filtering a Historical Window
 
-Một incident xảy ra trong khoảng 02:00–02:15 UTC. Bạn muốn có câu lệnh tái hiện được sau một tuần. Nên dùng `--since=15m` hay timestamp tuyệt đối?
+An incident occurred between 02:00 and 02:15 UTC. You want a command that stays reproducible a week later. Should you use `--since=15m` or absolute timestamps?
 
-**Đáp án:** Dùng `--since="...T02:00:00Z" --until="...T02:15:00Z"` với ngày cụ thể. Khoảng tương đối sẽ dịch chuyển khi chạy lại.
+**Answer:** Use `--since="...T02:00:00Z" --until="...T02:15:00Z"` with the specific date. Relative intervals shift whenever the command is re-run.
 
-### Câu 6 — UTC và UTC+7
+### Question 6 — UTC and UTC+7
 
-Hai timestamp `2026-11-30T02:00:00Z` và `2026-11-30T09:00:00+07:00` có biểu diễn cùng thời điểm không?
+Do `2026-11-30T02:00:00Z` and `2026-11-30T09:00:00+07:00` represent the same moment in time?
 
-**Đáp án:** Có. Một mốc UTC 02:00 tương đương 09:00 ở UTC+07:00; luôn ghi offset để tránh hiểu nhầm.
+**Answer:** Yes. 02:00 UTC equals 09:00 in UTC+07:00; always include offsets to avoid confusion.
 
-### Câu 7 — Chọn replica thứ hai
+### Question 7 — Selecting the Second Replica
 
-Worker scale thành ba replica, nhưng chỉ replica thứ hai báo lỗi. Lệnh nào giới hạn đúng container đó?
+`worker` is scaled to three replicas, and only the second replica reports errors. Which command restricts logs to that container?
 
-**Đáp án:** `docker compose logs --index=2 --tail=100 worker`, sau khi xác minh số replica và đúng project.
+**Answer:** `docker compose logs --index=2 --tail=100 worker`, after verifying replica count and the right project.
 
-### Câu 8 — Vì sao parser JSON lỗi?
+### Question 8 — Why Did the JSON Parser Fail?
 
-App in một JSON object trên mỗi dòng, nhưng bộ parse báo ký tự đầu dòng không phải `{`. Bạn vừa gọi `docker compose logs api`. Có thể nguyên nhân gì?
+The app emits one JSON object per line, yet the parser complains the first character is not `{`. You ran `docker compose logs api`. What is the likely cause?
 
-**Đáp án:** Prefix container do Compose chèn trước dòng. Dùng `docker compose logs --no-log-prefix --no-color api` cho một nguồn JSON Lines, và không thêm `--timestamps` nếu parser cần bắt đầu trực tiếp bằng `{`.
+**Answer:** The container prefix prepended by Compose before each line. Use `docker compose logs --no-log-prefix --no-color api` for a single JSON Lines source, and omit `--timestamps` if the parser requires lines to begin directly with `{`.
 
-### Câu 9 — Healthcheck unhealthy nhưng logs không có lỗi
+### Question 9 — Unhealthy Container with Clean Logs
 
-API có healthcheck thất bại, nhưng `docker compose logs --tail=100 api` không thấy probe output. Nên xem đâu?
+API has a failing healthcheck, yet `docker compose logs --tail=100 api` shows no probe output. Where should you look?
 
-**Đáp án:** `docker inspect <container-id> --format '{{json .State.Health}}'`. Healthcheck metadata không mặc nhiên được chuyển thành log ứng dụng.
+**Answer:** `docker inspect <container-id> --format '{{json .State.Health}}'`. Healthcheck metadata is not automatically forwarded into application logs.
 
-### Câu 10 — Log bị mất sau down
+### Question 10 — Logs Lost After `down`
 
-Bạn chạy `docker compose down` rồi muốn xem log 2 giờ trước của các container đã bị xóa. Tăng `--tail=all` có giúp không?
+You ran `docker compose down` and now want to inspect logs from 2 hours ago for the removed containers. Will increasing `--tail=all` help?
 
-**Đáp án:** Không đảm bảo, thường không. Container/log history cũ có thể không còn được đọc qua Compose. Cần capture trước khi dọn hoặc có hệ thống aggregation/retention.
+**Answer:** Not guaranteed, and usually no. Old container/log history may no longer be readable through Compose. Capture logs before cleanup or use a log aggregation/retention system.
 
-### Câu 11 — Logging driver none
+### Question 11 — Logging Driver `none`
 
-Service khai báo `logging: {driver: none}`. Lệnh `docker compose logs api` có lấy stdout/stderr lịch sử từ Docker logging driver không?
+A service declares `logging: {driver: none}`. Will `docker compose logs api` retrieve historical stdout/stderr from the Docker logging driver?
 
-**Đáp án:** Không. Driver `none` không lưu log stdout/stderr theo cơ chế Docker log đọc local này. Muốn quan sát, phải thay chính sách logging rồi tạo container phù hợp.
+**Answer:** No. The `none` driver does not retain stdout/stderr logs for this local Docker log reader. To observe logs, update the logging policy and recreate the container appropriately.
 
-### Câu 12 — Rotation và --tail
+### Question 12 — Rotation and `--tail`
 
-API log rất nhiều; driver chỉ giữ tổng một số file đã rotation. Bạn chạy `--tail=10000` để tìm một lỗi tuần trước. Có bảo đảm không?
+The API logs heavily; the driver retains only a few rotated files. You run `--tail=10000` to find an error from last week. Is that guaranteed to work?
 
-**Đáp án:** Không. `--tail` không vượt qua retention và không khôi phục phần log đã bị rotate. Dùng log collector/backup đã có nếu cần lịch sử dài.
+**Answer:** No. `--tail` cannot bypass retention or recover rotated-out logs. Use an existing log collector/backup when long history is required.
 
-### Câu 13 — Sai Docker context
+### Question 13 — Wrong Docker Context
 
-Một người ở laptop gọi `docker compose logs api` không thấy lỗi; người khác dùng remote Engine lại thấy API đang 503. Có thể do đâu?
+One developer runs `docker compose logs api` on a laptop and sees no errors; someone else using a remote Engine sees the API returning 503. What could explain this?
 
-**Đáp án:** Hai người đang xem **Docker contexts/Engines khác nhau**, dù project cùng tên. Kiểm tra `docker context show`, Engine name và project.
+**Answer:** They are inspecting **different Docker contexts/Engines**, even with the same project name. Check `docker context show`, Engine name, and project.
 
-### Câu 14 — Log cho thấy cache lỗi, có nên restart API ngay?
+### Question 14 — Logs Show Cache Errors; Restart API Immediately?
 
-API ghi `cache_unavailable` lúc Redis đang stop, trong khi API vẫn Up. Có nên ngay lập tức `docker compose restart api` mà chưa xem Redis?
+API logs `cache_unavailable` while Redis is stopped, even though API is still Up. Should you immediately run `docker compose restart api` without checking Redis?
 
-**Đáp án:** Không. Trước hết xem log/trạng thái `cache` và phép thử kết nối; sửa đúng dependency. Restart API có thể tạo gián đoạn không cần thiết và không sửa Redis đang tắt.
+**Answer:** No. First inspect `cache` logs/status and connectivity checks; fix the dependency itself. Restarting the API can cause unnecessary disruption without fixing a stopped Redis instance.
 
-### Câu 15 — Chia sẻ log không có mã màu đã an toàn chưa?
+### Question 15 — Are Colorless Logs Safe to Share?
 
-Bạn dùng `docker compose logs --no-color api > report.log` rồi định gửi file ra bên ngoài. `--no-color` đã tự xóa secrets/PII chưa?
+You ran `docker compose logs --no-color api > report.log` and plan to send the file externally. Did `--no-color` automatically strip secrets/PII?
 
-**Đáp án:** Chưa. Nó chỉ bỏ màu ANSI. Cần không ghi dữ liệu nhạy cảm từ đầu, kiểm tra/redact theo chính sách và chỉ chia sẻ tới người được phép.
+**Answer:** No. It only removes ANSI color codes. Avoid logging sensitive data in the first place, review/redact per policy, and share only with authorized recipients.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
 - [Docker Docs — docker compose logs: service, --follow, --tail, --since, --until, --timestamps, --index](https://docs.docker.com/reference/cli/docker/compose/logs/)
-- [Docker Docs — docker compose ps và --all](https://docs.docker.com/reference/cli/docker/compose/ps/)
+- [Docker Docs — docker compose ps and --all](https://docs.docker.com/reference/cli/docker/compose/ps/)
 - [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/)
 - [Docker Docs — docker container logs](https://docs.docker.com/reference/cli/docker/container/logs/)
 - [Docker Docs — Configure logging drivers](https://docs.docker.com/engine/logging/configure/)
-- [Docker Docs — Local logging driver và log rotation](https://docs.docker.com/engine/logging/drivers/local/)
+- [Docker Docs — Local logging driver and log rotation](https://docs.docker.com/engine/logging/drivers/local/)
 - [Docker Docs — JSON-file logging driver](https://docs.docker.com/engine/logging/drivers/json-file/)
-- [Docker Docs — Dual logging cho remote drivers](https://docs.docker.com/engine/logging/dual-logging/)
+- [Docker Docs — Dual logging for remote drivers](https://docs.docker.com/engine/logging/dual-logging/)
 - [Docker Docs — Inspect container health state](https://docs.docker.com/reference/cli/docker/inspect/)
-- [Docker Docs — Compose services: logging và healthcheck](https://docs.docker.com/reference/compose-file/services/)
+- [Docker Docs — Compose services: logging and healthcheck](https://docs.docker.com/reference/compose-file/services/)
 - [Docker Docs — Secrets in Docker Compose](https://docs.docker.com/compose/how-tos/use-secrets/)
 
-**Ghi nhớ:** để theo dõi log của một stack nhiều container mà không bị nhiễu, hãy xác minh **đúng Docker Engine/project**, chọn **đúng service**, giới hạn **số dòng bằng `--tail`**, khoanh **thời gian bằng `--since`/`--until`** và dùng **`--follow`** khi cần xem event mới. Khi service có nhiều replica, `--tail` tính **theo container** và `--index` giúp chọn đúng replica. Giữ prefix/timestamp để so sánh nguồn, dùng request ID để liên kết sự kiện, kiểm tra healthcheck riêng và hiểu giới hạn của logging driver/rotation. Log chỉ hữu ích khi ứng dụng thực sự ghi stdout/stderr **mà không làm lộ dữ liệu nhạy cảm**, và không phải lý do để dừng hoặc xóa dữ liệu của stack.
+**Remember:** To follow logs of a multi-container stack without noise, verify the **right Docker Engine/project**, select the **right service**, bound **line count with `--tail`**, narrow **time with `--since`/`--until`**, and use **`--follow`** when watching new events. With multi-replica services, `--tail` applies **per container** and `--index` targets a specific replica. Keep prefixes and timestamps to compare sources, use request IDs to link events, inspect healthchecks separately, and understand the limits of logging drivers and rotation. Logs are only useful when the application actually writes to stdout/stderr **without leaking sensitive data**, and they are never a reason to stop or wipe a stack's data.

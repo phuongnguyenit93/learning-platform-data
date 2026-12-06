@@ -1,65 +1,65 @@
-# Kiểm thử tạo, đọc, cập nhật và xóa theo hợp đồng
+# Contract-Based Testing of Create, Read, Update, and Delete
 
-Một repository Java có các phương thức create(), findById(), update() và delete(). Một test gọi từng phương thức, không nhận exception rồi kết luận CRUD đã đúng. Nhưng điều gì xảy ra khi tạo bản ghi trùng khóa, khi tenant khác đoán được ID, khi hai request sửa cùng bản ghi, hoặc khi xóa mềm rồi truy vấn danh sách?
+A Java repository exposes `create()`, `findById()`, `update()`, and `delete()`. A test calls each method, gets no exception, and concludes CRUD is correct. Yet what happens when creating a duplicate-key record, when another tenant guesses an ID, when two requests modify the same record, or when querying a list after soft deletion?
 
-**Kiểm thử CRUD theo hợp đồng** nghĩa là xác định đầu vào, trạng thái trước và sau, kết quả trả về, lỗi, bất biến dữ liệu và bảo đảm transaction của mỗi thao tác; sau đó chứng minh implementation tuân thủ cả khi gặp lỗi và truy cập đồng thời.
+**Contract-based CRUD testing** means defining inputs, pre- and post-states, return values, failures, data invariants, and transaction guarantees for each operation; then proving the implementation complies even under errors and concurrent access.
 
-Bài thuộc chương **Kiểm thử lưu trữ** trong module **DATA_PERSISTENCE_FUNDAMENTALS**. Nội dung gắn Java persistence với mô hình dữ liệu, SQL, chỉ mục, giao dịch, cô lập, cạnh tranh, lỗi kết nối, bảo mật và hiệu năng. Ví dụ xuyên suốt sử dụng PostgreSQL, Spring JdbcTemplate và JUnit.
+This lesson belongs to the **Persistence Testing** chapter in the **DATA_PERSISTENCE_FUNDAMENTALS** module. It connects Java persistence with data modeling, SQL, indexes, transactions, isolation, concurrency, connection errors, security, and performance. Examples throughout use PostgreSQL, Spring JdbcTemplate, and JUnit.
 
-> **Nguyên tắc:** CRUD không chỉ là bốn động từ. Một implementation đạt hợp đồng khi dữ liệu được lưu, đọc, sửa và xóa theo đúng ngữ nghĩa đã công bố, không làm rò dữ liệu và không phá bất biến trong những lịch thực thi được hỗ trợ.
+> **Principle:** CRUD is not just four verbs. An implementation fulfills its contract when data is persisted, read, modified, and deleted with the exact published semantics, without leaking data or breaking invariants across supported execution schedules.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Viết hợp đồng Create, Read, Update, Delete gồm kết quả thành công, not found, duplicate, conflict và lỗi hạ tầng.
-- Phân biệt unit test domain, unit test application với mock, repository integration test, API contract test và end-to-end test.
-- Tạo fixture/cleanup cô lập, không phụ thuộc thứ tự test hoặc dữ liệu production.
-- Kiểm tra mapping SQL–Java, PRIMARY KEY, UNIQUE, CHECK, NOT NULL, numeric, timestamp và schema migration.
-- Kiểm tra tenant isolation, quyền truy cập, xóa mềm và chính sách tái sử dụng định danh.
-- Xác minh rollback nguyên tử và ranh giới commit.
-- Phát hiện lost update bằng optimistic locking và test song song có điều phối.
-- Phân loại validation, duplicate, retryable, connection failure và ambiguous commit.
-- Kiểm thử phân trang, sắp xếp, giới hạn kết quả và nguy cơ N+1.
-- Dùng ma trận coverage và tiêu chí pass/fail cho lớp persistence.
+- Write Create, Read, Update, and Delete contracts covering success, not found, duplicate, conflict, and infrastructure errors.
+- Distinguish domain unit tests, application unit tests with mocks, repository integration tests, API contract tests, and end-to-end tests.
+- Build isolated fixtures/cleanup independent of test execution order or production data.
+- Verify SQL–Java mapping, PRIMARY KEY, UNIQUE, CHECK, NOT NULL, numerics, timestamps, and schema migrations.
+- Verify tenant isolation, access control, soft delete, and identifier reuse policies.
+- Verify atomic rollback and commit boundaries.
+- Detect lost updates using optimistic locking and coordinated parallel tests.
+- Classify validation, duplicate, retryable, connection failure, and ambiguous commit errors.
+- Test pagination, sorting, result limits, and N+1 risks.
+- Use a coverage matrix and pass/fail criteria for the persistence layer.
 
-## 2. Hợp đồng dữ liệu là gì?
+## 2. What Is a Data Contract?
 
-Hợp đồng không chỉ là chữ ký method. Nó bao gồm:
+A contract is more than a method signature. It encompasses:
 
-1. **Precondition:** đầu vào hợp lệ thế nào, tenant nào được phép, trạng thái ban đầu?
-2. **Effect:** hàng nào được tạo, sửa hoặc ẩn; có side effect nào khác?
-3. **Return:** ID/object, Optional, boolean, số hàng hoặc loại kết quả?
-4. **Failure:** duplicate, conflict, not found, timeout được biểu diễn ra sao?
-5. **Atomicity:** phương thức tham gia transaction nào; ai commit?
-6. **Concurrency:** hai request cạnh tranh có được cùng thành công không?
-7. **Visibility:** đọc lại sau ghi phải thấy gì; có replica hoặc cache trễ không?
-8. **Security:** truy vấn có bảo vệ tenant và giới hạn quyền không?
-9. **Durability:** statement thành công khác với COMMIT được xác nhận.
+1. **Precondition:** what constitutes valid input, which tenant is permitted, what initial state is required?
+2. **Effect:** which rows are created, modified, or hidden; are there any other side effects?
+3. **Return:** ID/object, Optional, boolean, row count, or result type?
+4. **Failure:** how are duplicate, conflict, not found, and timeouts represented?
+5. **Atomicity:** which transaction does the method participate in; who commits?
+6. **Concurrency:** are two competing requests allowed to succeed together?
+7. **Visibility:** what must read-after-write see; is there a replica or stale cache?
+8. **Security:** do queries protect tenants and enforce least-privilege access?
+9. **Durability:** a successful statement differs from an acknowledged COMMIT.
 
-### 2.1. Ma trận CRUD mẫu
+### 2.1. Sample CRUD matrix
 
-Một sản phẩm thuộc tenant, có ID, SKU duy nhất trong tenant, giá không âm, version tăng sau thay đổi và xóa mềm:
+A product belongs to a tenant, has an ID, a unique SKU per tenant, non-negative price, version incremented on changes, and soft deletion:
 
-| Operation | Thành công | Trường hợp không thành công | Trạng thái cần kiểm tra |
+| Operation | Success | Non-success cases | State to verify |
 |---|---|---|---|
-| Create | Một product, version=0 | ID/SKU trùng, constraint sai | Không có hàng phụ |
-| Read active | Đúng object đang hoạt động | Không có, sai tenant, đã xóa | Không sửa dữ liệu |
-| Update price | Một hàng khớp expectedVersion | Version sai, đã xóa, không có | Giá mới, version tăng một |
-| Soft delete | Đánh dấu xóa, tăng version | Sai tenant/version hoặc đã xóa | Read active không thấy; row còn |
-| Retry write | Theo idempotency contract nếu có | Commit outcome có thể chưa rõ | Không lặp nghiệp vụ do replay |
+| Create | One product, version=0 | Duplicate ID/SKU, violated constraint | No extra rows |
+| Read active | Exact active object | Missing, wrong tenant, deleted | Data not modified |
+| Update price | One row matching expectedVersion | Wrong version, deleted, missing | New price, version incremented by one |
+| Soft delete | Marked deleted, version incremented | Wrong tenant/version or already deleted | Read active hides it; row remains |
+| Retry write | Per idempotency contract if any | Commit outcome may be unknown | No duplicate business action on replay |
 
-Đây là **một contract cụ thể**, không phải mặc định cho mọi hệ thống. Ứng dụng khác có thể hard delete hoặc trả Conflict/NotFound phân biệt. Test phải bám lựa chọn đã thống nhất, không suy đoán từ tên method.
+This is **one specific contract**, not a default for every system. Other apps may hard delete or distinguish Conflict/NotFound. Tests must adhere to the agreed-upon choices rather than guessing from method names.
 
-### 2.2. Đừng chỉ kiểm tra có lời gọi JDBC
+### 2.2. Do not just verify JDBC calls
 
 ~~~java
 verify(jdbcTemplate, times(1)).update(anyString(), any());
 ~~~
 
-Test này không biết SQL đã lọc tenant chưa, hàng nào bị sửa, constraint nào hoạt động hay transaction có rollback không. Mock có ích cho orchestration nhưng không thay integration test trên PostgreSQL.
+This test does not know whether the SQL filtered by tenant, which row was modified, which constraint fired, or whether the transaction rolled back. Mocks are useful for orchestration but do not replace integration tests on PostgreSQL.
 
-## 3. Mô hình dữ liệu ví dụ
+## 3. Example Data Model
 
 ~~~sql
 CREATE TABLE products (
@@ -82,39 +82,39 @@ CREATE INDEX idx_products_active_tenant_sku
     WHERE deleted_at IS NULL;
 ~~~
 
-Đặc điểm contract:
+Contract characteristics:
 
-- Cùng UUID có thể tồn tại ở hai tenant vì khóa chính gồm tenant_id và id.
-- SKU không được trùng trong cùng tenant, **kể cả khi bản ghi cũ đã soft delete** do UNIQUE không có điều kiện deleted_at.
-- Giá dùng numeric(12,2) và Java BigDecimal; cần quy định scale/rounding.
-- version=0 khi tạo; update/delete thành công tăng version.
-- Soft delete giữ bản ghi để audit; các đường đọc active lọc deleted_at IS NULL.
+- The same UUID can exist in two tenants because the primary key comprises tenant_id and id.
+- SKU cannot be duplicated within the same tenant, **even if the old record is soft-deleted**, because UNIQUE has no deleted_at condition.
+- Price uses numeric(12,2) and Java BigDecimal; scale/rounding rules must be specified.
+- version=0 on creation; successful update/delete increments version.
+- Soft delete retains rows for audit; active read paths filter `deleted_at IS NULL`.
 
-### 3.1. Bất biến cần kiểm tra
+### 3.1. Invariants to verify
 
 ~~~text
-(tenant_id, sku) là duy nhất.
-price >= 0, biểu diễn được bằng numeric(12,2).
+(tenant_id, sku) is unique.
+price >= 0, representable as numeric(12,2).
 version >= 0.
-Hàng deleted_at khác NULL không xuất hiện trong findActive.
-Update/Delete chỉ thay đổi hàng có đúng tenant, id, version.
+Rows with non-NULL deleted_at do not appear in findActive.
+Update/Delete only alters rows matching tenant, id, and version.
 ~~~
 
-Quy tắc được DB CHECK/UNIQUE bảo vệ cần kiểm chứng bằng DB thật; những điều không có constraint (như tenant_id > 0 nếu là invariant) phải được kiểm tra tại application hoặc thêm CHECK tương ứng. DDL/migrations dùng trong test nên trùng với production, không dựng một schema khác rồi coi test đã chứng minh production.
+Rules protected by DB CHECK/UNIQUE must be verified against a real DB; rules without constraints (like tenant_id > 0 if invariant) must be enforced in the application or backed by a matching CHECK. DDL/migrations used in tests should match production, rather than building a different schema and treating tests as proof of production.
 
-### 3.2. Fixture nên gồm
+### 3.2. Fixtures should include
 
-- Tenant 101 và 202; cùng product UUID ở hai tenant với giá khác nhau.
-- SKU hợp lệ và SKU trùng trong cùng tenant.
-- Giá 0, 19.90 và một giá không hợp lệ.
-- Tên Unicode, tên chỉ chứa khoảng trắng.
-- Product active, product đã soft delete.
-- Version 0, 1 và version cũ để tạo conflict.
-- Các kịch bản cập nhật đồng thời hoặc transaction rollback.
+- Tenants 101 and 202; the same product UUID in both tenants with different prices.
+- Valid SKU and duplicate SKU within the same tenant.
+- Prices 0, 19.90, and an invalid price.
+- Unicode names and whitespace-only names.
+- Active products and soft-deleted products.
+- Versions 0, 1, and a stale version to trigger conflicts.
+- Concurrent update or transaction rollback scenarios.
 
-Không để test phụ thuộc thứ tự chạy hoặc record còn sót từ suite trước.
+Do not let tests depend on execution order or leftover records from previous runs.
 
-## 4. Port và adapter tuân theo contract
+## 4. Contract-Compliant Port and Adapter
 
 ~~~java
 import java.math.BigDecimal;
@@ -146,17 +146,17 @@ public interface ProductRepository {
 }
 ~~~
 
-Contract của interface:
+Interface contract:
 
-- create() hoàn thành bình thường sau khi INSERT thành công trong transaction đang tham gia; nếu còn outer transaction thì chưa tự chứng minh đã COMMIT.
-- findActive() trả Optional.empty() nếu không có, sai tenant hoặc đã xóa. Có thể cố ý không phân biệt những trường hợp ấy để tránh tiết lộ record tenant khác.
-- Update/Delete trả true khi một hàng khớp tenant/id/version được thay đổi; false nếu không có hàng khớp. Boolean không phân biệt not found, deleted và stale version.
-- Caller/application service chọn HTTP status và domain error.
-- Replay update với expectedVersion cũ sau một lần thành công sẽ trả false; đó không tự chứng minh lần đầu thất bại.
+- create() completes normally after INSERT succeeds within the participating transaction; if an outer transaction exists, it does not yet prove COMMIT.
+- findActive() returns Optional.empty() if missing, wrong tenant, or deleted. It may intentionally avoid distinguishing these cases to prevent leaking another tenant's records.
+- Update/Delete returns true when one row matching tenant/id/version is modified; false if no row matches. A boolean does not distinguish not found, deleted, and stale version.
+- Caller/application service chooses HTTP status and domain errors.
+- Replaying an update with the old expectedVersion after a successful update returns false; that does not imply the first attempt failed.
 
-## 5. Adapter JDBC để thử nghiệm
+## 5. JDBC Adapter for Testing
 
-Một implementation tối giản dùng JdbcTemplate và WHERE theo tenant, ID, version:
+A minimal implementation using JdbcTemplate and WHERE clauses on tenant, ID, and version:
 
 ~~~java
 import java.sql.ResultSet;
@@ -246,23 +246,23 @@ public class JdbcProductRepository implements ProductRepository {
 }
 ~~~
 
-Đây là adapter minh họa, chưa có validation, authorization hay idempotency ở application boundary. JdbcTemplate bind parameter thay vì nối input vào SQL; trong transaction của Spring, các thao tác dùng cùng DataSource có thể tham gia transaction hiện tại. Một lần update SQL thành công **không tự chứng minh** transaction bên ngoài đã commit.
+This is an illustrative adapter without validation, authorization, or idempotency at the application boundary. JdbcTemplate binds parameters rather than concatenating input into SQL; within a Spring transaction, operations sharing the DataSource can participate in the current transaction. A successful SQL update **does not automatically prove** the outer transaction committed.
 
-## 6. Kiểm thử đúng ranh giới
+## 6. Testing at the Right Boundaries
 
-| Loại test | Có thể chứng minh | Không chứng minh |
+| Test Type | Can Prove | Does Not Prove |
 |---|---|---|
-| Domain unit test | Validation/quy tắc thuần Java | SQL, locking, constraint |
-| Service test với fake/mock | Điều phối, error mapping | DB isolation, schema |
-| Repository integration trên PostgreSQL | Mapping, SQL, CHECK/UNIQUE, CAS, rollback | HTTP/auth của toàn hệ |
-| API contract test | Status, body, lỗi, ETag, quyền endpoint | Failover nếu mock infra |
-| End-to-end/fault injection | Tương tác nhiều dịch vụ và phục hồi | Không thay test nhỏ có invariant rõ |
+| Domain unit test | Pure Java validation/rules | SQL, locking, constraints |
+| Service test with fake/mock | Orchestration, error mapping | DB isolation, schema |
+| Repository integration on PostgreSQL | Mapping, SQL, CHECK/UNIQUE, CAS, rollback | Full system HTTP/auth |
+| API contract test | Status, body, errors, ETag, endpoint auth | Failover if infra is mocked |
+| End-to-end/fault injection | Multi-service interaction and recovery | Does not replace small tests with clear invariants |
 
-Với SQLSTATE, UUID, numeric, transaction isolation hoặc locking đặc trưng PostgreSQL, một H2/SQLite test có thể cho kết quả khác. Dùng PostgreSQL thật cho những bảo đảm cần đúng ở production.
+For PostgreSQL-specific SQLSTATEs, UUIDs, numerics, transaction isolation, or locking, an H2/SQLite test can yield different results. Use real PostgreSQL for guarantees that must hold in production.
 
-## 7. Setup PostgreSQL Testcontainers và fixture
+## 7. PostgreSQL Testcontainers and Fixture Setup
 
-Một lựa chọn với JUnit 5 + Spring Boot + Testcontainers, giả định migration thật tạo bảng products:
+One option using JUnit 5 + Spring Boot + Testcontainers, assuming real migrations create the `products` table:
 
 ~~~java
 import java.math.BigDecimal;
@@ -297,7 +297,7 @@ class ProductRepositoryIT {
 
     @BeforeEach
     void clean() {
-        // Chỉ dùng khi test sở hữu database riêng, không chạy song song.
+        // Use only when the test owns a dedicated database, not run in parallel.
         jdbc.execute("TRUNCATE TABLE products");
     }
 
@@ -308,24 +308,24 @@ class ProductRepositoryIT {
         );
     }
 
-    // Các test tiếp theo là method trong class này.
+    // Subsequent tests are methods in this class.
 }
 ~~~
 
-Cần các dependencies Spring Test, JUnit Jupiter, Testcontainers PostgreSQL/JUnit, driver PostgreSQL và Flyway/Liquibase hoặc cơ chế chạy schema giống production. Khi app có nhiều DataSource, cấu hình rõ bean nào trỏ vào container. Trong môi trường CI, cần Docker/container runtime hoặc giải pháp DB test được quản lý.
+Dependencies required include Spring Test, JUnit Jupiter, Testcontainers PostgreSQL/JUnit, PostgreSQL driver, and Flyway/Liquibase or a production-equivalent schema mechanism. When the app has multiple DataSources, explicitly configure which bean points to the container. In CI environments, Docker/a container runtime or a managed test DB solution is required.
 
-### 7.1. Cô lập test đúng cách
+### 7.1. Isolating tests properly
 
-- Mỗi test tự chuẩn bị dữ liệu; không phụ thuộc vào test khác.
-- TRUNCATE chỉ dùng trong container/schema riêng, không trên production hoặc staging chia sẻ.
-- Khi schema có FK, lựa chọn cleanup phải xét bảng phụ thuộc, không lạm dụng CASCADE.
-- @Transactional trên test method và rollback sau test hữu ích cho một số trường hợp nhưng **che commit thật**; nó không chứng minh constraint deferrable và visibility giữa connection.
-- Trong concurrency test, các thread khác thường không tham gia transaction gắn với thread test; fixture phải commit trước khi chúng đọc.
-- Test dữ liệu lớn nên dùng seed có kiểm soát, không tạo hàng triệu row trong mỗi unit test.
+- Each test prepares its own data; no dependencies on other tests.
+- TRUNCATE is only used in an isolated container/schema, never on production or shared staging.
+- When schemas have FKs, cleanup strategies must account for dependent tables instead of abusing CASCADE.
+- `@Transactional` on test methods with post-test rollback is useful in some cases, yet **masks real commits**; it does not prove deferrable constraints or cross-connection visibility.
+- In concurrency tests, other threads normally do not join the test thread's transaction; fixtures must be committed before those threads read them.
+- Large-data tests should use controlled seeds rather than inserting millions of rows in every unit test.
 
-## 8. Create: giá trị, constraint, dữ liệu biên
+## 8. Create: Values, Constraints, and Boundary Data
 
-### 8.1. Tạo rồi đọc lại toàn bộ field
+### 8.1. Create and read back all fields
 
 ~~~java
 @Test
@@ -346,9 +346,9 @@ void createPersistsFieldsAndInitialVersion() {
 }
 ~~~
 
-Khi dùng BigDecimal, compareTo so giá trị số học; equals còn xét scale. Nếu contract yêu cầu đúng scale 2, bổ sung assertEquals(2, actual.price().scale()). Với adapter chạy auto-commit và không có transaction ngoài, một query mới kiểm chứng dữ liệu đã commit; khi thử trong transaction ngoài, phải xét điểm commit.
+With BigDecimal, compareTo compares numerical value; equals also checks scale. If the contract mandates exact scale 2, add `assertEquals(2, actual.price().scale())`. With an auto-committing adapter and no outer transaction, a fresh query verifies committed data; when testing inside an outer transaction, the commit point must be considered.
 
-### 8.2. Trùng khóa chính
+### 8.2. Duplicate primary key
 
 ~~~java
 @Test
@@ -368,9 +368,9 @@ void duplicateIdIsRejectedWithoutOverwritingOriginal() {
 }
 ~~~
 
-Exception class là ví dụ theo JdbcTemplate và Spring exception translation thông thường. Nếu adapter định nghĩa exception domain riêng, test cần assert contract của adapter. Quan trọng hơn exception name là bản ghi gốc **không bị ghi đè**.
+The exception class follows typical JdbcTemplate and Spring exception translation. If the adapter defines its own domain exceptions, tests should assert the adapter's contract. More important than the exception name is that the original record **was not overwritten**.
 
-### 8.3. Trùng SKU trong tenant và không trùng xuyên tenant
+### 8.3. Duplicate SKU within a tenant vs. across tenants
 
 ~~~java
 @Test
@@ -396,7 +396,7 @@ void sameSkuCanExistInAnotherTenant() {
 }
 ~~~
 
-### 8.4. Ràng buộc giá và tên
+### 8.4. Price and name constraints
 
 ~~~java
 @Test
@@ -420,15 +420,15 @@ void blankNameFails() {
 }
 ~~~
 
-Lược đồ mẫu không có CHECK btrim(sku) <> '', nên nếu business cấm SKU rỗng, đó là **lỗ hổng contract cần bổ sung** ở validation hoặc schema. Một test không nên tuyên bố invariant đã được DB bảo vệ nếu DDL chưa biểu diễn nó.
+The sample schema has no `CHECK btrim(sku) <> ''`, so if business rules forbid blank SKUs, that is a **contract gap to add** in validation or schema. A test should not claim an invariant is DB-enforced if the DDL does not express it.
 
-### 8.5. Numeric và biên precision
+### 8.5. Numeric and precision boundaries
 
-Kiểm thử BigDecimal 0, giá lớn trong giới hạn và giá có quá nhiều chữ số thập phân. PostgreSQL numeric(12,2) có thể làm tròn khi đưa dữ liệu có scale lớn vào cột. Nếu nghiệp vụ **cấm làm tròn tự động**, Java phải dùng validation như setScale(2,RoundingMode.UNNECESSARY) và test rằng input không biểu diễn được bị từ chối **trước** khi INSERT.
+Test BigDecimal 0, large values within limits, and values with too many decimal places. PostgreSQL `numeric(12,2)` can round values with greater scale inserted into the column. If business rules **forbid silent rounding**, Java must validate using e.g. `setScale(2, RoundingMode.UNNECESSARY)` and test that non-representable inputs are rejected **before** INSERT.
 
-## 9. Read: kiểm chứng đúng trường hợp vắng mặt, tenant và dữ liệu đã xóa
+## 9. Read: Verifying Absence, Tenant Scope, and Deleted Data
 
-### 9.1. Không tìm thấy phải khác lỗi hạ tầng
+### 9.1. Not found must differ from infrastructure errors
 
 ~~~java
 @Test
@@ -439,9 +439,9 @@ void findMissingProductReturnsEmpty() {
 }
 ~~~
 
-Không bắt timeout hoặc SQLException rồi chuyển tất cả thành Optional.empty(). Điều đó có thể khiến application coi một lỗi mạng là “không tồn tại”, tạo record trùng hoặc trả 404 sai.
+Do not catch timeouts or SQLExceptions and convert all of them to `Optional.empty()`. That can trick the application into treating a network failure as “does not exist”, creating duplicate records or returning false 404s.
 
-### 9.2. Tenant khác không được đọc dữ liệu
+### 9.2. Other tenants must not read data
 
 ~~~java
 @Test
@@ -461,25 +461,25 @@ void findIsScopedByTenantEvenForSameId() {
 }
 ~~~
 
-Cùng UUID ở hai tenant hợp lệ theo khóa (tenant_id,id), vì vậy bài test này phát hiện SQL WHERE chỉ dùng id mà quên tenant. Tuy nhiên **SQL tenant-scoping không thay API authorization**: tenantId phải đến từ security context đáng tin, không chỉ JSON do client tự gửi.
+The same UUID in two tenants is valid under key `(tenant_id,id)`, so this test catches SQL WHERE clauses that filter only by `id` and omit `tenant`. However, **SQL tenant-scoping does not replace API authorization**: `tenantId` must come from a trusted security context, not merely client-supplied JSON.
 
-### 9.3. Read-after-write và replica
+### 9.3. Read-after-write and replicas
 
-Nếu create() ghi primary nhưng findActive() đọc từ replica bất đồng bộ, GET ngay sau POST có thể trả not found vì replica chưa replay. Test phải chỉ ra hợp đồng:
+If `create()` writes to primary yet `findActive()` reads from an asynchronous replica, a GET immediately after POST can return not found because the replica has not replayed yet. Tests must state the contract:
 
-- Có hứa read-your-writes không?
-- Đường đọc dùng primary hay replica?
-- Nếu replica, cần chờ version/LSN hay được trả dữ liệu cũ?
-- Có cache trả stale dù database đã commit không?
-- Đọc trong transaction REPEATABLE READ có giữ snapshot cũ không?
+- Is read-your-writes promised?
+- Does the read path target primary or replica?
+- If replica, should it wait for version/LSN or may it return stale data?
+- Can a cache return stale data even after DB commit?
+- Does reading inside a `REPEATABLE READ` transaction preserve an older snapshot?
 
-Đừng dùng vài lần sleep và retry tình cờ thành công làm chứng cứ bảo đảm consistency.
+Do not use a couple of sleeps and retries that happen to succeed by luck as proof of consistency guarantees.
 
-### 9.4. Field mapping và vòng đời connection
+### 9.4. Field mapping and connection lifecycle
 
-Phải xác minh UUID, BigDecimal, timestamp, nullable, enum và encoding Unicode đúng theo contract. Khi ResultSet chứa NULL, không tự biến thành 0 hoặc chuỗi trống nếu không được định nghĩa. Khi query thất bại, trả lỗi hạ tầng có nghĩa và giải phóng JDBC resources. Không đưa raw ResultSet/Stream lazy ra controller rồi tiêu thụ sau khi transaction đã đóng.
+Verify UUID, BigDecimal, timestamps, nullables, enums, and Unicode encoding per contract. When ResultSet holds NULL, do not turn it into 0 or empty string unless defined. When queries fail, return meaningful infrastructure errors and release JDBC resources. Do not leak raw ResultSet/lazy Streams out to controllers to be consumed after the transaction closes.
 
-## 10. Update: thay đúng field, tăng version và phát hiện conflict
+## 10. Update: Changing Exact Fields, Incrementing Version, and Detecting Conflicts
 
 ### 10.1. Happy path
 
@@ -501,9 +501,9 @@ void updateChangesPriceAndVersionButPreservesOtherFields() {
 }
 ~~~
 
-Không chỉ kiểm tra giá mới; một SQL UPDATE sai có thể vô tình ghi đè name/sku hoặc reset version. Contract cần chỉ rõ trường nào **được phép thay đổi**.
+Do not only check the new price; a buggy SQL UPDATE might accidentally overwrite name/sku or reset version. Contracts must specify which fields **are allowed to change**.
 
-### 10.2. Version cũ không được ghi đè dữ liệu mới
+### 10.2. Stale version must not overwrite newer data
 
 ~~~java
 @Test
@@ -525,9 +525,9 @@ void staleVersionIsRejectedWithoutLostUpdate() {
 }
 ~~~
 
-False có thể do missing, deleted hoặc stale version; nếu API cần phân biệt, nó phải đọc lại từ nguồn authoritative với chính sách quyền phù hợp. Không trả trạng thái “đã cập nhật” chỉ vì client gửi PATCH hợp lệ.
+False can mean missing, deleted, or stale version; if the API needs to distinguish them, it must re-read from an authoritative source under the appropriate authorization policy. Do not return “updated” simply because the client sent a valid PATCH.
 
-### 10.3. Sai tenant không được thay đổi hàng khác
+### 10.3. Wrong tenant must not mutate another's row
 
 ~~~java
 @Test
@@ -545,7 +545,7 @@ void updateOfOtherTenantDoesNotMutateProduct() {
 }
 ~~~
 
-### 10.4. Constraint failure không được áp dụng cập nhật
+### 10.4. Constraint failure must not apply the update
 
 ~~~java
 @Test
@@ -565,13 +565,13 @@ void invalidUpdateLeavesExistingStateIntact() {
 }
 ~~~
 
-Với autocommit, PostgreSQL từ chối statement vi phạm CHECK và không áp dụng thay đổi. Trong transaction nhiều câu, sau lỗi SQL cần xử lý trạng thái transaction bị abort theo DBMS rồi rollback ở scope sở hữu, không giả định có thể tiếp tục dùng transaction bình thường.
+Under autocommit, PostgreSQL rejects statements violating CHECK and applies no change. Inside a multi-statement transaction, after an SQL error you must handle the DBMS's aborted transaction state and roll back at the owning scope rather than assuming the transaction can continue normally.
 
-## 11. Delete: chọn rõ xóa mềm hay xóa cứng
+## 11. Delete: Choosing Clearly Between Soft Delete and Hard Delete
 
-Trong ví dụ, Delete nghĩa là đặt deleted_at và tăng version, không xóa vật lý.
+In the example, Delete means setting `deleted_at` and incrementing `version`, rather than physically deleting.
 
-### 11.1. Product biến mất khỏi đường đọc active nhưng row còn
+### 11.1. Product disappears from active reads while the row remains
 
 ~~~java
 @Test
@@ -594,9 +594,9 @@ void softDeleteHidesActiveRecordButRetainsRow() {
 }
 ~~~
 
-Test chỉ kiểm tra Optional.empty() có thể bỏ sót trường hợp implementation DELETE vật lý ngoài ý muốn. Vì thế truy vấn kiểm chứng trực tiếp **hàng vẫn tồn tại** và version/timestamp đúng.
+A test checking only `Optional.empty()` could miss an implementation unintentionally issuing a physical DELETE. Hence we directly query to confirm **the row still exists** with the expected version/timestamp.
 
-### 11.2. Xóa lại và sửa row đã xóa
+### 11.2. Deleting again and updating a deleted row
 
 ~~~java
 @Test
@@ -612,23 +612,23 @@ void deletedProductCannotBeModifiedOrDeletedAgain() {
 }
 ~~~
 
-Ở tầng repository, lần xóa thứ hai trả false. Ở HTTP API, DELETE có thể được thiết kế idempotent về **tác động cuối** và trả 204 cả khi tài nguyên đã bị xóa; HTTP idempotency không đòi mọi lần gọi có cùng mã phản hồi. Tầng API phải công bố điều này rõ.
+At the repository layer, the second delete returns false. At the HTTP API, DELETE may be designed to be idempotent regarding **final effect** and return 204 even when the resource is already deleted; HTTP idempotency does not require identical response codes on every call. The API layer must publish this clearly.
 
-### 11.3. Soft delete vẫn chiếm UNIQUE key
+### 11.3. Soft delete still occupies the UNIQUE key
 
-Schema ví dụ dùng UNIQUE(tenant_id,sku) trên cả row đã xóa. Nếu business muốn tái sử dụng SKU sau soft delete, phải đổi schema/contract, ví dụ dùng partial unique index cho row active, rồi test hai INSERT đồng thời với cùng SKU. Không tự thay đổi tính duy nhất chỉ để một test pass.
+The example schema uses `UNIQUE(tenant_id, sku)` across deleted rows too. If business rules want SKU reuse after soft delete, schema/contract must change—e.g. using a partial unique index for active rows—and tests must verify two concurrent INSERTs with the same SKU. Do not unilaterally alter uniqueness just to make a test pass.
 
-### 11.4. Hard delete cần test riêng
+### 11.4. Hard delete requires dedicated tests
 
-Nếu nghiệp vụ dùng DELETE vật lý, cần xác minh row thật sự biến mất khỏi bảng, FK/ON DELETE policy đúng, audit/retention và side effect liên quan được xử lý. Một lệnh DELETE không tự xóa mọi bản sao trong WAL, replica, backup, cache hoặc search index. Không dùng CASCADE bừa bãi để cleanup test vì dễ che mất lỗi bảo vệ dữ liệu.
+If business rules use physical DELETE, verify that the row actually disappears from the table, FK/ON DELETE policies behave properly, and related audit/retention/side effects are handled. A DELETE command does not automatically purge copies in WAL, replicas, backups, caches, or search indexes. Do not abuse CASCADE for test cleanup as it easily masks data-protection bugs.
 
-## 12. Transaction: chứng minh nguyên tử và rollback
+## 12. Transactions: Proving Atomicity and Rollback
 
-Một use case có thể vừa tạo product vừa ghi audit/outbox. Kiểm tra từng INSERT riêng chưa chứng minh hai thay đổi commit nguyên tử.
+A use case may create a product and write an audit/outbox row together. Testing each INSERT individually does not prove both changes commit atomically.
 
-### 12.1. Test rollback sau một bước đã ghi
+### 12.1. Testing rollback after a step has already written
 
-Với TransactionTemplate tx được inject trong integration test và dùng transaction manager của cùng DataSource:
+With `TransactionTemplate tx` injected in the integration test using the same DataSource's transaction manager:
 
 ~~~java
 @Test
@@ -648,29 +648,29 @@ void failedTransactionDoesNotPersistProduct() {
 }
 ~~~
 
-Không bọc test trong outer @Transactional test rollback nếu mục tiêu là chứng minh commit/rollback thật. Với use case nhiều bảng, nên gây lỗi ở bước audit/outbox rồi assert **mọi** bảng được rollback.
+Do not wrap the test in an outer `@Transactional` test rollback if the goal is to prove real commit/rollback. For multi-table use cases, induce the failure at the audit/outbox step and assert **all** tables rolled back.
 
-### 12.2. Đọc qua hai connection và isolation
+### 12.2. Reading across two connections and isolation
 
 ~~~text
 Connection A: BEGIN
-Connection A: INSERT P1 (chưa COMMIT)
-Connection B: SELECT P1 ở READ COMMITTED -> không thấy
+Connection A: INSERT P1 (uncommitted)
+Connection B: SELECT P1 at READ COMMITTED -> not visible
 Connection A: COMMIT
-Connection B: SELECT P1 bằng statement/snapshot mới -> thấy
+Connection B: SELECT P1 with a new statement/snapshot -> visible
 ~~~
 
-Nếu B giữ snapshot REPEATABLE READ từ trước, kết quả có thể vẫn cũ dù A đã commit. Test phải mô tả isolation level, nguồn đọc (primary hay replica) và lúc tạo snapshot.
+If B holds an earlier `REPEATABLE READ` snapshot, the result can still be old even after A commits. Tests must specify isolation level, read source (primary or replica), and snapshot timing.
 
-### 12.3. Side effect ngoài DB
+### 12.3. Side effects outside the DB
 
-Rollback PostgreSQL không thu hồi email đã gửi hoặc thao tác thanh toán API đã được hệ thống khác xác nhận. Với workflow vượt một DB, test application service và tích hợp outbox/idempotency riêng. Không suy local @Transactional bảo đảm atomicity xuyên HTTP/broker.
+PostgreSQL rollback does not unsend an email or undo a payment API call already confirmed by another system. For workflows spanning beyond one DB, test application services and outbox/idempotency integration separately. Do not assume local `@Transactional` guarantees atomicity across HTTP/brokers.
 
-## 13. Concurrency: hai writer dùng cùng expectedVersion
+## 13. Concurrency: Two Writers Using the Same expectedVersion
 
-### 13.1. Test hai cập nhật tranh chấp
+### 13.1. Testing two competing updates
 
-Ví dụ dùng java.util.concurrent.* và helper sample của lớp ProductRepositoryIT:
+Example using `java.util.concurrent.*` and the `sample` helper of `ProductRepositoryIT`:
 
 ~~~java
 @Test
@@ -713,44 +713,44 @@ void sameVersionCannotBeUpdatedTwice() throws Exception {
 }
 ~~~
 
-Fixture phải commit trước khi các thread dùng những connection riêng. Pool đủ năng lực phục vụ hai task. Latch cho chúng khởi động gần nhau nhưng không đảm bảo lịch lock chính xác; property quan trọng vẫn là cả hai **không thể cùng thắng** với cùng version.
+The fixture must commit before threads use separate connections. The pool must have capacity for both tasks. The latch lets them start close together without guaranteeing exact lock ordering; the key property remains that both **cannot win** on the same version.
 
-### 13.2. Update tranh chấp với soft delete
+### 13.2. Update racing against soft delete
 
-Một thread UPDATE giá version=0, thread kia soft DELETE version=0. Chỉ một mutation được phép thành công. Nếu UPDATE thắng, row active với version=1; nếu DELETE thắng, row bị ẩn và version=1. Test cần kiểm tra trạng thái cuối, không chỉ kết quả boolean.
+One thread UPDATEs price with version=0, the other soft DELETEs with version=0. Only one mutation may succeed. If UPDATE wins, the row is active with version=1; if DELETE wins, the row is hidden and version=1. Tests must verify final state, not just boolean returns.
 
-### 13.3. Invariant nhiều hàng và deadlock
+### 13.3. Multi-row invariants and deadlocks
 
-Optimistic version trên từng product chưa ngăn write skew của bất biến xuyên nhiều hàng. Có thể cần guard row, constraint hoặc PostgreSQL SERIALIZABLE. Với SQLSTATE 40001 hoặc 40P01 được xác nhận, retry **toàn bộ transaction** với budget/backoff; không retry một câu UPDATE trên snapshot cũ.
+Optimistic versioning per product does not prevent write skew on multi-row invariants. Guard rows, constraints, or PostgreSQL `SERIALIZABLE` may be needed. Upon confirmed SQLSTATE `40001` or `40P01`, retry **the entire transaction** with a budget/backoff; do not retry a single UPDATE on a stale snapshot.
 
-## 14. Phân loại lỗi theo hợp đồng
+## 14. Classifying Errors According to Contract
 
-| Tín hiệu | Ý nghĩa thường gặp | Điều test phải chứng minh |
+| Signal | Common Meaning | What the Test Must Prove |
 |---|---|---|
-| 23505 unique_violation | ID/SKU trùng | Không ghi đè bản cũ |
-| 23514 check_violation | Giá/tên sai CHECK | Không lưu giá trị sai |
-| 23502 not_null_violation | Thiếu trường bắt buộc | Không có row dở dang |
-| UPDATE count=0 | Không có row khớp điều kiện | False hoặc conflict theo contract |
-| 40001 serialization_failure | Transaction bị abort | Retry toàn transaction khi an toàn |
-| 40P01 deadlock_detected | DB hủy một transaction | Retry có giới hạn |
-| 08xxx connection error | Kết nối bị lỗi | Có thể không rõ kết quả khi COMMIT |
-| Query timeout/cancel | Không nhận kết quả đúng hạn | Không suy mọi tác động chưa xảy ra |
-| HTTP 504 sau ghi | Không nhận upstream response | Không suy upstream rollback |
+| 23505 unique_violation | Duplicate ID/SKU | Original record not overwritten |
+| 23514 check_violation | Price/name violates CHECK | Invalid value not persisted |
+| 23502 not_null_violation | Missing required field | No partial row |
+| UPDATE count=0 | No row matched condition | False or conflict per contract |
+| 40001 serialization_failure | Transaction aborted | Retry full transaction when safe |
+| 40P01 deadlock_detected | DB aborted one transaction | Bounded retry |
+| 08xxx connection error | Connection failed | Outcome may be unknown at COMMIT |
+| Query timeout/cancel | No timely response | Do not assume all effects did not happen |
+| HTTP 504 after write | No upstream response | Do not assume upstream rolled back |
 
-Spring có thể dịch SQLException thành DataAccessException; kiểm tra đúng abstraction công khai của repository/service. Không bắt tất cả lỗi rồi trả Optional.empty(), vì DB không sẵn sàng không đồng nghĩa record không tồn tại.
+Spring can translate `SQLException` into `DataAccessException`; test against the repository/service's public abstraction. Do not catch all errors and return `Optional.empty()`, because DB unavailability does not mean a record does not exist.
 
-### 14.1. Timeout khi COMMIT: kết quả chưa rõ
+### 14.1. Timeout during COMMIT: unknown outcome
 
 ~~~text
-Client gửi CREATE cùng requestKey R
-Database INSERT rồi COMMIT thành công
-ACK bị mất
-Client nhận socket timeout
+Client sends CREATE with requestKey R
+Database INSERTs then COMMITs successfully
+ACK is lost
+Client receives socket timeout
 ~~~
 
-Không được suy chắc chắn transaction chưa ghi. Nếu retry với ID mới, có thể tạo duplicate nghiệp vụ. Khi API cần replay an toàn, lưu requestKey bền vững cùng mutation trong một DB transaction, có UNIQUE, kiểm tra payload, đối soát trên nguồn authoritative và retry với giới hạn.
+Never assume for certain the transaction did not write. If retried with a new ID, a business duplicate can be created. When an API needs safe replay, store `requestKey` durably with the mutation in one DB transaction with UNIQUE, check payload, reconcile against the authoritative source, and retry with bounds.
 
-### 14.2. Test idempotency nếu hợp đồng có cam kết
+### 14.2. Testing idempotency when promised by the contract
 
 ~~~sql
 CREATE TABLE create_product_requests (
@@ -762,45 +762,45 @@ CREATE TABLE create_product_requests (
 );
 ~~~
 
-Các test cần thêm:
+Additional tests needed:
 
-- Hai request cùng key/payload chỉ một effect được commit.
-- Hai request đồng thời cùng key vẫn bị UNIQUE bảo vệ.
-- Cùng key khác payload bị từ chối.
-- Mất ACK sau COMMIT rồi replay cùng key tìm lại kết quả cũ.
-- Khi replica trễ không có key, không suy lần đầu rollback.
+- Two requests with the same key/payload commit only one effect.
+- Two concurrent requests with the same key remain protected by UNIQUE.
+- Same key with a different payload is rejected.
+- Lost ACK after COMMIT followed by replay with the same key returns the prior result.
+- When a lagging replica lacks the key, do not assume the first attempt rolled back.
 
-Repository mẫu không có idempotency key nên **không tự hứa** một POST lặp với ID mới sẽ an toàn. Đó là yêu cầu mở rộng cần contract riêng.
+The sample repository has no idempotency key so it **does not promise** that repeating a POST with a new ID is safe. That is an extended requirement needing its own contract.
 
-## 15. Hợp đồng HTTP khác hợp đồng repository
+## 15. HTTP Contract Differs from Repository Contract
 
-| HTTP operation | Thành công thường dùng | Những case khác |
+| HTTP Operation | Typical Success | Other Cases |
 |---|---|---|
 | POST /products | 201, Location, product ID | 400 validation, 409 duplicate, idempotency |
-| GET /products/{id} | 200, DTO | 404/403 theo policy tenant |
-| PUT/PATCH price | 200/204 | 404, 409 hoặc 412 khi version/If-Match sai |
-| DELETE /products/{id} | 204 hoặc kết quả quy định | Đã xóa, không có, sai tenant/version |
+| GET /products/{id} | 200, DTO | 404/403 per tenant policy |
+| PUT/PATCH price | 200/204 | 404, 409, or 412 when version/If-Match mismatches |
+| DELETE /products/{id} | 204 or defined outcome | Already deleted, missing, wrong tenant/version |
 
-Repository trả Optional, boolean hoặc exception; application/controller mới quyết định HTTP status, JSON, authorization và ETag. Nếu dùng ETag/If-Match, test đọc ETag version 1 rồi thử cập nhật khi DB đã ở version 2; request cũ phải bị từ chối, không ghi đè.
+The repository returns Optional, boolean, or throws exceptions; the application/controller decides HTTP status, JSON, authorization, and ETag. If using ETag/If-Match, tests read ETag version 1 then attempt an update when the DB is at version 2; the stale request must be rejected without overwriting.
 
-### 15.1. Test quyền thực sự tại API
+### 15.1. Testing real authorization at the API
 
-SQL có WHERE tenant_id vẫn có thể bị lạm dụng nếu client tự chọn tenantId. API test phải có hai principal từ security context:
+SQL with `WHERE tenant_id` can still be abused if clients choose `tenantId`. API tests must use two principals from security context:
 
-- Tenant A tạo product, tenant B không thể GET/PUT/DELETE record của A.
-- Database row thuộc A không thay đổi sau request trái phép.
-- Error body không tiết lộ thông tin không được phép.
-- Log không lộ tham số chứa dữ liệu nhạy cảm của tenant khác.
+- Tenant A creates a product; Tenant B cannot GET/PUT/DELETE A's record.
+- Tenant A's database row remains unchanged after unauthorized requests.
+- Error bodies do not disclose unauthorized info.
+- Logs do not leak parameters holding another tenant's sensitive data.
 
-### 15.2. HTTP idempotency không nhất thiết cùng status
+### 15.2. HTTP idempotency does not require identical status codes
 
-DELETE có thể idempotent về tác động tài nguyên và trả status khác giữa lần đầu và lần sau. Nếu API công bố trả 204 cho cả hai lần, test đúng chính sách ấy. Với POST có idempotency key, replay có thể trả lại kết quả cũ hoặc trạng thái đang xử lý theo contract; việc lặp request không mặc nhiên là một nghiệp vụ mới.
+DELETE can be idempotent in resource effect while returning different statuses on the first and subsequent calls. If an API advertises returning 204 for both, test that exact policy. For POST with an idempotency key, replay can return the previous outcome or an in-progress state per contract; repeating the request does not inherently mean a new business action.
 
-## 16. Kiểm thử danh sách: sắp xếp, phân trang và hiệu năng
+## 16. Testing Lists: Sorting, Pagination, and Performance
 
-Read không chỉ là findById(). Các API danh sách thường có lọc theo tenant, phân trang, sort và truy vấn JOIN. Contract cần bảo đảm **không trả dữ liệu ngoài phạm vi, không lặp/mất hàng trong điều kiện đã định** và không lấy một lượng dữ liệu không giới hạn.
+Read is not only `findById()`. List APIs typically involve tenant filtering, pagination, sorting, and JOIN queries. The contract must guarantee **no out-of-scope data returned, no dropped/duplicated rows under defined conditions**, and no unbounded fetches.
 
-### 16.1. Một truy vấn danh sách mẫu
+### 16.1. A sample list query
 
 ~~~sql
 SELECT id, sku, name, price, version
@@ -812,30 +812,30 @@ ORDER BY sku ASC
 LIMIT :page_size;
 ~~~
 
-Lược đồ ví dụ có UNIQUE(tenant_id,sku), vì vậy sku là khóa sắp xếp duy nhất trong từng tenant. Đối với schema có sort key không duy nhất, phải bổ sung tie-breaker ổn định như id để keyset pagination không bỏ/lặp hàng.
+The sample schema has `UNIQUE(tenant_id,sku)`, so `sku` is a unique sort key per tenant. For schemas with non-unique sort keys, add a stable tie-breaker like `id` so keyset pagination does not drop/duplicate rows.
 
-Điều cần test:
+Cases to test:
 
-- Tenant A không nhận sản phẩm của tenant B.
-- Product đã soft delete không có trong danh sách active.
-- sort tăng/giảm đúng theo contract.
-- pageSize bằng 1, giới hạn tối đa, đầu/cuối danh sách.
-- Cursor đúng ở ranh giới giữa hai trang.
-- NULL hoặc sort key đặc biệt được xử lý theo chính sách.
-- Không cho client chèn tùy ý ORDER BY hoặc SQL fragments.
-- Khi dữ liệu thay đổi giữa hai trang, contract có yêu cầu snapshot ổn định hay chấp nhận danh sách có thay đổi?
+- Tenant A does not receive Tenant B's products.
+- Soft-deleted products do not appear in active lists.
+- Ascending/descending sorting matches contract.
+- `pageSize` = 1, max limit, start/end of list.
+- Accurate cursor at the boundary between two pages.
+- NULL or special sort keys handled per policy.
+- Clients cannot inject arbitrary ORDER BY or SQL fragments.
+- When data changes between pages, does the contract require a stable snapshot or accept a changing list?
 
-### 16.2. Pagination dưới ghi đồng thời
+### 16.2. Pagination under concurrent writes
 
-OFFSET có thể bỏ/lặp record khi hàng ở trang trước bị insert/delete giữa hai lần đọc. Keyset giảm một số vấn đề nhưng cũng **không tạo snapshot ổn định qua nhiều HTTP requests**. Nếu nghiệp vụ phải xuất đúng toàn bộ record của một mốc, cần snapshot/cursor/job theo chiến lược rõ hơn.
+OFFSET can drop/duplicate records when rows on earlier pages are inserted/deleted between reads. Keyset reduces some issues yet **does not create a stable snapshot across multiple HTTP requests**. If business rules require exporting the exact set of records at a point in time, a snapshot/cursor/job with a stronger strategy is needed.
 
-Một test phân trang tốt phải tạo dữ liệu với các SKU có thứ tự biết trước, thêm một bản ghi trong lúc chuyển trang và kiểm tra hành vi được công bố. Không tuyên bố “không bao giờ thiếu hàng” nếu API thiết kế eventual listing không có snapshot chung.
+A good pagination test seeds data with known SKU order, inserts a record during page transitions, and verifies the published behavior. Do not claim “never misses rows” if the API implements eventual listing without a shared snapshot.
 
-### 16.3. Đo truy vấn và phát hiện N+1
+### 16.3. Measuring queries and detecting N+1
 
-Một endpoint đọc 100 product rồi truy vấn categories cho từng product có thể phát sinh 101 câu SQL. Unit test mock repository không phát hiện được. Có thể quan sát số query qua datasource proxy/metrics/tracing ở integration test và assert trên ngưỡng phù hợp.
+An endpoint reading 100 products and then querying categories per product can emit 101 SQL statements. Unit tests mocking repositories cannot catch this. Observe query counts via datasource proxies/metrics/tracing in integration tests and assert against appropriate thresholds.
 
-Với các truy vấn quan trọng, chạy EXPLAIN (ANALYZE, BUFFERS) trên môi trường test có dữ liệu đại diện:
+For critical queries, run `EXPLAIN (ANALYZE, BUFFERS)` on a test environment with representative data:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -846,196 +846,196 @@ ORDER BY sku
 LIMIT 50;
 ~~~
 
-Không cố định từng dòng của execution plan làm assertion brittle: planner có thể thay đổi theo dữ liệu, thống kê và phiên bản PostgreSQL. Dùng threshold và mục tiêu đo được, đồng thời xác minh index phù hợp. EXPLAIN ANALYZE thực thi truy vấn, nên thận trọng nếu áp dụng lên DML trong môi trường không cô lập.
+Do not pin every line of an execution plan as brittle assertions: the planner can vary with data, statistics, and PostgreSQL versions. Use measurable thresholds and targets while verifying proper indexes. `EXPLAIN ANALYZE` executes the query, so use caution if running it on DML in non-isolated environments.
 
-## 17. Kiểm thử migration và khả năng tương thích schema
+## 17. Testing Migrations and Schema Compatibility
 
-Ứng dụng hiếm khi giữ nguyên schema mãi. Một phiên bản cũ có thể vẫn đang chạy khi phiên bản mới đã thêm cột, đổi constraint hoặc chuyển dữ liệu sang representation khác.
+Applications rarely keep the same schema forever. An older version may still be running while a newer version has added columns, altered constraints, or moved data to another representation.
 
 ### 17.1. Expand → migrate → contract
 
 ~~~mermaid
 flowchart LR
-    A["Schema cũ"] --> B["Expand: thêm cột/index tương thích"]
-    B --> C["Writer tương thích"]
-    C --> D["Backfill dữ liệu"]
-    D --> E["Đối soát và chuyển reader"]
-    E --> F["Quan sát"]
-    F --> G["Contract: bỏ field cũ"]
+    A["Old schema"] --> B["Expand: add compatible columns/indexes"]
+    B --> C["Compatible writer"]
+    C --> D["Backfill data"]
+    D --> E["Reconcile and switch readers"]
+    E --> F["Observe"]
+    F --> G["Contract: drop old fields"]
 ~~~
 
-Kiểm thử:
+Tests:
 
-- Code cũ còn chạy được sau bước expand.
-- Code mới xử lý đúng record chưa backfill và record đã backfill trong giới hạn contract.
-- Writer còn hoạt động không làm hai representation lệch.
-- Backfill có thể retry/idempotent; không bỏ record mới phát sinh sau cursor.
-- SQL CHECK, UNIQUE, FK được validate sau khi dữ liệu tương thích.
-- Reader mới đọc đúng dữ liệu ở primary; không dùng replica trễ làm bằng chứng cutover.
-- Rollback feature flag về reader cũ chỉ hợp lệ nếu representation cũ vẫn được cập nhật.
-- Chưa DROP cột cũ trước khi mọi writer/reader đã chuyển và có khả năng phục hồi.
+- Old code still runs after the expand step.
+- New code handles both un-backfilled and backfilled records within the contract bounds.
+- Active writers do not cause the two representations to drift.
+- Backfill is retryable/idempotent; does not miss new records created past the cursor.
+- SQL CHECK, UNIQUE, and FK are validated once data is compatible.
+- New readers read accurately from primary; do not use a lagging replica as proof of cutover.
+- Rolling back a feature flag to the old reader is only valid if the old representation is still kept updated.
+- Do not DROP old columns before all writers/readers have switched and rollback safety is verified.
 
-### 17.2. Test migration bằng dữ liệu legacy
+### 17.2. Testing migrations with legacy data
 
-Đừng chỉ kiểm thử record tạo bằng code mới. Hãy có fixture chứa:
+Do not test only records created by new code. Include fixtures with:
 
-- Row ở schema cũ, thiếu trường mới.
-- NULL/giá trị bất thường do nhập dữ liệu lịch sử.
-- Timestamp ở múi giờ/precision khác.
-- Numeric có scale và giới hạn biên.
-- Bản ghi soft deleted và orphan theo các rule cũ nếu có.
-- Ghi đồng thời trong lúc backfill.
+- Rows in the old schema missing new fields.
+- NULLs/anomalous values from historical data entry.
+- Timestamps in different timezones/precisions.
+- Numerics at boundary scales and limits.
+- Soft-deleted records and orphans under legacy rules if any.
+- Concurrent writes during backfill.
 
-Mục tiêu là xác minh quy tắc chuyển đổi có thể **giải thích mọi giá trị hiện có**; không gán giá trị mặc định tùy tiện để migration hết lỗi.
+The goal is verifying conversion rules can **explain every existing value**; do not assign arbitrary defaults just to stop migration errors.
 
-## 18. Fault injection: kiểm tra lỗi thật thay vì mock mọi thứ
+## 18. Fault Injection: Testing Real Failures Instead of Mocking Everything
 
-Một số lỗi chỉ xuất hiện ở thời điểm hiếm, nhất là xung quanh COMMIT, connection pool, replication và failover. Cần môi trường thử nghiệm được phép tạo lỗi, không thực hiện phá kết nối hoặc dừng database production tùy tiện.
+Some failures appear only at rare moments, especially around COMMIT, connection pools, replication, and failover. A test environment authorized to induce faults is needed—never arbitrarily break connections or stop production databases.
 
-### 18.1. Ma trận lỗi và bằng chứng
+### 18.1. Failure and evidence matrix
 
-| Tình huống | Phương pháp kiểm thử có kiểm soát | Kỳ vọng |
+| Scenario | Controlled Testing Method | Expectation |
 |---|---|---|
-| Pool acquisition timeout | Giới hạn connection pool test, giữ các connection bận | Lỗi phân loại đúng, không biến thành not found |
-| Query timeout/cancel | Câu SQL chờ khóa có deadline | Transaction kết thúc/rollback đúng |
-| Duplicate write | Hai request trùng ID/SKU đồng thời | UNIQUE bảo vệ chỉ một record |
-| Mất kết nối trước statement | Ngắt kênh đúng giai đoạn test | Không tạo kết quả ảo, tài nguyên được giải phóng |
-| Mất ACK sau COMMIT | Proxy chặn response sau khi xác nhận commit thực | Client thấy unknown, replay an toàn nếu có idempotency |
-| Lỗi giữa hai bước DB | Gây exception sau INSERT trước COMMIT | Rollback cả hai thao tác trong cùng transaction |
-| Primary/replica lag | Tạm dừng replay trong staging theo runbook | GET từ replica có thể stale; read-your-writes không bị đánh tráo |
-| Failover | Chuyển leader trong cluster test | App điều hướng đúng và không suy RPO bằng 0 nếu chưa có bảo đảm |
-| Redis/cache stale | Giữ bản giá cũ sau update primary | Luồng quyết định nghiệp vụ không dùng cache như nguồn chuẩn |
-| Restart khi backfill | Chết sau commit batch trước checkpoint | Resume idempotent và đối soát đúng |
+| Pool acquisition timeout | Bound test connection pool, keep connections busy | Error classified properly, not turned into not found |
+| Query timeout/cancel | SQL waiting on lock with a deadline | Transaction ends/rolls back properly |
+| Duplicate write | Two concurrent requests with same ID/SKU | UNIQUE protects single record |
+| Disconnect before statement | Cut channel at specific test phase | No phantom outcomes, resources released |
+| Lost ACK after COMMIT | Proxy blocks response after confirming real commit | Client sees unknown, replay safe if idempotent |
+| Failure between two DB steps | Throw exception after INSERT before COMMIT | Both operations in same transaction roll back |
+| Primary/replica lag | Pause replay in staging per runbook | GET from replica may be stale; read-your-writes not compromised |
+| Failover | Switch leader in test cluster | App reroutes properly and does not assume RPO=0 without guarantees |
+| Stale Redis/cache | Keep old price after primary update | Business decision paths do not use cache as source of truth |
+| Restart during backfill | Kill after batch commit before checkpoint | Idempotent resume and accurate reconciliation |
 
-### 18.2. Phân biệt test timeout với test COMMIT thật sự unknown
+### 18.2. Distinguishing timeout tests from truly unknown COMMIT tests
 
-Ngắt socket ngẫu nhiên rồi nhận SQLException **không chứng minh** bạn đã thử đúng cửa sổ “DB commit nhưng ACK mất”. Muốn kiểm tra contract này, cần fault injection có thể chặn phản hồi **sau khi** DB đã ghi nhận commit, rồi xác minh bằng một kết nối authoritative mới. Sau đó retry cùng request key để bảo đảm effect không lặp.
+Randomly cutting a socket and getting an SQLException **does not prove** you hit the exact window where “DB committed yet ACK was lost”. To test this contract, you need fault injection capable of intercepting the response **after** the DB acknowledged the commit, followed by verification via a new authoritative connection. Then retry with the same request key to ensure effects do not duplicate.
 
-Nếu không có dụng cụ kiểm soát thời điểm chính xác, báo cáo test chỉ có thể khẳng định “đã thử connection interruption”, không khẳng định “đã mô phỏng lost ACK after commit”.
+Without instrumentation controlling exact timing, the test report can only claim “tested connection interruption”, not “simulated lost ACK after commit”.
 
-### 18.3. Kiểm tra resource leak
+### 18.3. Checking for resource leaks
 
-Sau khi tạo nhiều exception liên tiếp, đo:
+After inducing many consecutive exceptions, measure:
 
-- Active/pending connections của pool có trở về mức bình thường không?
-- Transaction có giữ lock quá lâu hoặc idle in transaction không?
-- PreparedStatement/ResultSet có được đóng bởi cơ chế quản lý đúng không?
-- Timeout có gây retry storm đè lên primary không?
-- Executor dùng trong test có shutdown để không treo suite không?
+- Do active/pending pool connections return to normal?
+- Are transactions holding locks too long or idle in transaction?
+- Are PreparedStatements/ResultSets closed by proper management?
+- Do timeouts trigger retry storms hammering primary?
+- Do executors used in tests shut down so the suite does not hang?
 
-Không lấy “test vẫn chạy tiếp được” làm bằng chứng rằng tài nguyên không rò; cần metrics hoặc giới hạn pool đủ nhỏ để lỗi lộ ra.
+Do not take “the suite kept running” as evidence that resources do not leak; use metrics or pool limits small enough to expose leaks.
 
-## 19. Bài tập tình huống
+## 19. Case Study Exercises
 
-### Bài A — Create thành công nhưng GET không thấy
+### Case A — Create succeeds yet GET finds nothing
 
-POST /products trả 201 sau COMMIT trên primary. GET ngay sau đó đọc replica và trả 404.
+POST /products returns 201 after COMMIT on primary. An immediate GET reads a replica and returns 404.
 
-**Câu hỏi:** Đây có phải lỗi INSERT chưa commit? Test nên thay đổi thế nào?
+**Question:** Is this an uncommitted INSERT bug? How should tests change?
 
-**Gợi ý:** Replica có thể lag; hợp đồng read-your-writes cần đọc primary hoặc chờ replica đạt watermark. Test phải ghi rõ nguồn đọc và snapshot, không coi 404 từ replica là bằng chứng rollback.
+**Hint:** The replica may lag; a read-your-writes contract needs to read primary or wait for the replica watermark. Tests must record read source and snapshot rather than treating replica 404 as proof of rollback.
 
-### Bài B — Trùng SKU và hai tenant
+### Case B — Duplicate SKU and two tenants
 
-Cùng SKU xuất hiện ở tenant A và tenant B, nhưng không được trùng hai lần trong tenant A.
+The same SKU appears in Tenant A and Tenant B, yet cannot repeat twice within Tenant A.
 
-**Câu hỏi:** DDL và test nào chứng minh?
+**Question:** Which DDL and tests prove this?
 
-**Gợi ý:** UNIQUE(tenant_id,sku); tạo cùng SKU ở hai tenant phải thành công, tạo hai bản trong một tenant phải bị từ chối, record trước không đổi.
+**Hint:** `UNIQUE(tenant_id, sku)`; creating the same SKU in two tenants must succeed, creating two in one tenant must be rejected with the first record unchanged.
 
-### Bài C — Hai update cùng version
+### Case C — Two updates with the same version
 
-T1 và T2 cùng đọc product version 0. Cả hai muốn đặt giá khác nhau.
+T1 and T2 both read product version 0. Both want to set different prices.
 
-**Câu hỏi:** Nếu cả hai update đều thành công có vi phạm contract không? Bảo vệ bằng gì?
+**Question:** If both updates succeed, is the contract violated? What protects it?
 
-**Gợi ý:** Có. UPDATE cần WHERE version=0 và tăng version; một lần update ảnh hưởng 1 row, lần khác 0 row hoặc xung đột transaction. Test dùng hai connection và assert trạng thái cuối.
+**Hint:** Yes. UPDATE needs `WHERE version=0` and increments version; one update affects 1 row, the other affects 0 rows or hits a transaction conflict. Test with two connections and assert final state.
 
-### Bài D — Soft delete nhưng SKU vẫn bị chiếm
+### Case D — Soft deleted yet SKU remains occupied
 
-Đã soft delete product SKU=A; tạo product mới cùng tenant/SKU bị UNIQUE violation.
+Product SKU=A is soft deleted; creating a new product with the same tenant/SKU hits a UNIQUE violation.
 
-**Câu hỏi:** Đây là bug hay contract?
+**Question:** Is this a bug or the contract?
 
-**Gợi ý:** Theo lược đồ ví dụ, đây là contract vì UNIQUE không có điều kiện deleted_at. Nếu muốn tái sử dụng SKU, phải thay schema, logic và test cùng nhau.
+**Hint:** Under the sample schema, this is the contract because UNIQUE has no `deleted_at` filter. To allow SKU reuse, schema, logic, and tests must change together.
 
-### Bài E — Rollback bị che bởi test transaction
+### Case E — Rollback masked by test transaction
 
-Test có @Transactional, gọi service tạo product rồi kiểm tra findActive trong cùng transaction, sau test framework rollback.
+A test has `@Transactional`, calls the service to create a product, verifies `findActive` inside the same transaction, and the framework rolls back afterward.
 
-**Câu hỏi:** Có chứng minh dữ liệu được commit và thấy từ connection khác không?
+**Question:** Does this prove data was committed and visible from another connection?
 
-**Gợi ý:** Không. Cần test với transaction thực sự kết thúc và một connection/snapshot mới; khi rollback use case, kiểm tra mọi bảng liên quan.
+**Hint:** No. Need tests where the transaction actually ends and a new connection/snapshot reads it; on use-case rollback, inspect all involved tables.
 
-### Bài F — Nguồn lỗi bị nuốt
+### Case F — Swallowed error source
 
-DAO catch mọi DataAccessException rồi trả Optional.empty().
+A DAO catches all `DataAccessException`s and returns `Optional.empty()`.
 
-**Câu hỏi:** Điều gì có thể xảy ra khi database timeout?
+**Question:** What can happen during a database timeout?
 
-**Gợi ý:** API báo 404 dù record tồn tại. Phải phân biệt not found (query chạy thành công nhưng không có hàng) với lỗi hạ tầng (query không thực hiện/không trả kết quả xác định).
+**Hint:** The API reports 404 even though the record exists. Must distinguish not found (query succeeded with 0 rows) from infrastructure errors (query failed/no deterministic result).
 
-### Bài G — Trùng nghiệp vụ sau timeout
+### Case G — Business duplicate after timeout
 
-COMMIT đã xảy ra nhưng ACK mất. Client tạo UUID mới và gửi lại Create.
+COMMIT occurred yet ACK was lost. The client generates a new UUID and resends Create.
 
-**Câu hỏi:** Vì sao contract CRUD đơn thuần chưa chống được? Cần test bổ sung gì?
+**Question:** Why does a plain CRUD contract fail to prevent this? What extra tests are needed?
 
-**Gợi ý:** UUID mới không vi phạm UNIQUE cũ. Cần stable idempotency key, lưu cùng effect DB, test lost ACK và replay cùng key/payload.
+**Hint:** The new UUID does not violate the old UNIQUE constraint. Need a stable idempotency key persisted alongside the DB effect, testing lost ACK and replay with the same key/payload.
 
-### Bài H — Xóa cứng và các bản sao
+### Case H — Hard delete and copies
 
-Ứng dụng DELETE một row, test SELECT trả không có và kết luận mọi dữ liệu đã bị xóa vĩnh viễn.
+The app DELETEs a row, test SELECT returns nothing, and concludes all data is permanently gone.
 
-**Câu hỏi:** Kết luận có đúng không?
+**Question:** Is the conclusion accurate?
 
-**Gợi ý:** Không. WAL, backup, replica, export, cache và retention là những phạm vi riêng. Test DB chỉ chứng minh row không còn trong bảng/snapshot quan sát; cần kiểm tra hệ thống xung quanh theo data deletion contract.
+**Hint:** No. WAL, backups, replicas, exports, caches, and retention are separate scopes. DB tests only prove the row is gone from the observed table/snapshot; surrounding systems must be tested per the data deletion contract.
 
-### Bài I — Query plan khác khi test và production
+### Case I — Query plan differs between test and production
 
-H2 test query trả đúng 50 record, nhưng PostgreSQL production chậm vì JOIN lớn và thiếu index.
+An H2 test query returns the exact 50 records, yet production PostgreSQL is slow due to a large JOIN and missing index.
 
-**Câu hỏi:** Test đang thiếu gì?
+**Question:** What is missing from testing?
 
-**Gợi ý:** Integration/performance test trên PostgreSQL với dữ liệu đại diện, đo query count, EXPLAIN và latency; không so sánh kế hoạch thực thi như chuỗi cố định.
+**Hint:** Integration/performance tests on PostgreSQL with representative data, measuring query counts, EXPLAIN, and latency; do not assert fixed execution-plan strings.
 
-## 20. Checklist triển khai bộ test CRUD theo hợp đồng
+## 20. Checklist for Implementing Contract-Based CRUD Tests
 
-### Hợp đồng và dữ liệu
+### Contract and data
 
-- [ ] Mỗi method có precondition, effect, return, failure và transaction boundary rõ.
-- [ ] Test thành công và thất bại cho cả Create, Read, Update, Delete.
-- [ ] Có test mapping UUID, numeric/BigDecimal, timestamp, nullable, Unicode và default.
-- [ ] Kiểm tra PRIMARY KEY, UNIQUE, CHECK, NOT NULL, FK trên DB thật.
-- [ ] Không suy method không ném exception là đã COMMIT bền vững.
-- [ ] Đã chọn rõ soft delete hay hard delete và chính sách reuse key.
+- [ ] Each method defines clear preconditions, effects, returns, failures, and transaction boundaries.
+- [ ] Success and failure tests exist for Create, Read, Update, and Delete.
+- [ ] Mapping tests cover UUID, numeric/BigDecimal, timestamps, nullables, Unicode, and defaults.
+- [ ] PRIMARY KEY, UNIQUE, CHECK, NOT NULL, and FK are verified on a real DB.
+- [ ] Do not infer durable COMMIT merely because a method throws no exception.
+- [ ] Soft delete vs. hard delete and key-reuse policies are clearly decided.
 
-### Nhất quán và an toàn
+### Consistency and safety
 
-- [ ] Query có tenant scope và API dùng identity đáng tin cậy.
-- [ ] Đã kiểm tra không lộ/thay đổi dữ liệu tenant khác.
-- [ ] Update/Delete kiểm tra version và ngăn lost update.
-- [ ] Có test hai connection cạnh tranh theo lịch được kiểm soát.
-- [ ] Transaction nhiều bảng có rollback/commit atomically.
-- [ ] Lỗi hạ tầng không bị ngụy trang thành not found.
-- [ ] Timeout khi COMMIT được xem là kết quả có thể chưa rõ; idempotency được kiểm thử nếu hợp đồng có.
-- [ ] Read-after-write có source routing và freshness contract rõ.
-- [ ] Không giả định rollback DB thu hồi email, broker hay payment side effect.
+- [ ] Queries are tenant-scoped and the API uses trusted identity.
+- [ ] Verified that another tenant's data is neither leaked nor modified.
+- [ ] Update/Delete verify version and prevent lost updates.
+- [ ] Controlled concurrency tests exist with two competing connections.
+- [ ] Multi-table transactions roll back/commit atomically.
+- [ ] Infrastructure errors are not disguised as not found.
+- [ ] Timeouts at COMMIT are treated as potentially unknown outcomes; idempotency tested if in contract.
+- [ ] Read-after-write has clear source routing and freshness contracts.
+- [ ] Do not assume DB rollback reverses email, broker, or payment side effects.
 
-### Hạ tầng test và vận hành
+### Test infrastructure and operations
 
-- [ ] Test schema được tạo từ migration phù hợp với production.
-- [ ] PostgreSQL integration test có fixture riêng, cleanup an toàn.
-- [ ] Test chạy độc lập, không phụ thuộc thứ tự hoặc account/DB dùng chung.
-- [ ] Test commit không bị outer test transaction che kết quả.
-- [ ] Có test pagination, stable sort, limit và N+1.
-- [ ] Có kế hoạch kiểm thử rollback/compatibility khi schema tiến hóa.
-- [ ] Fault injection chỉ diễn ra trong môi trường được phép; biết chính xác mốc lỗi đã thử.
-- [ ] Resource leak, pool saturation, retry budget và query latency được quan sát.
-- [ ] Không log secret/PII và không đưa test fixture nhạy cảm vào Git.
+- [ ] Test schema is built from migrations matching production.
+- [ ] PostgreSQL integration tests have isolated fixtures and safe cleanup.
+- [ ] Tests run independently, without reliance on execution order or shared accounts/DBs.
+- [ ] Commit tests are not masked by an outer test transaction.
+- [ ] Tests cover pagination, stable sorting, limits, and N+1.
+- [ ] Rollback/compatibility testing plans exist for schema evolution.
+- [ ] Fault injection runs only in authorized environments; exact failure points are known.
+- [ ] Resource leaks, pool saturation, retry budgets, and query latency are observed.
+- [ ] No secrets/PII logged and no sensitive test fixtures committed to Git.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Kiểm thử CRUD theo hợp đồng không chỉ chứng minh bốn method chạy được. Nó chứng minh một bản ghi được **tạo đúng định danh và constraint, đọc đúng phạm vi và trạng thái, cập nhật không làm mất thay đổi đồng thời, xóa theo ngữ nghĩa đã chọn**, đồng thời bảo vệ transaction và báo lỗi chính xác khi hệ thống không thuận lợi.
+Contract-based CRUD testing does more than prove four methods run. It proves a record is **created with proper identity and constraints, read within the right scope and state, updated without losing concurrent changes, and deleted under the chosen semantics**, while protecting transactions and reporting errors accurately under adverse conditions.
 
-Với Java persistence, cách tiếp cận đáng tin là kết hợp unit test domain, test application service, integration test trên database cùng loại với production và một số test concurrency/fault injection có mục tiêu. **Tên phương thức, số lần gọi mock hoặc trạng thái xanh của migration không thay thế được bằng chứng rằng dữ liệu trong database đang tuân thủ hợp đồng nghiệp vụ**.
+For Java persistence, a reliable approach combines domain unit tests, application service tests, integration tests on the same database family as production, and targeted concurrency/fault-injection tests. **Method names, mock call counts, or green migration statuses cannot substitute for evidence that data in the database obeys the business contract.**

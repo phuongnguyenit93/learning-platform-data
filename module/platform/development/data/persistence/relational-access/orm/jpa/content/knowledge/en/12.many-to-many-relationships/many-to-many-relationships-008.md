@@ -1,23 +1,23 @@
-# Đánh giá chi phí tải và cập nhật tập liên kết lớn
+# Evaluating the Cost of Loading and Updating Large Link Sets
 
-Trong JPA, quan hệ **nhiều-nhiều** (*many-to-many*) cho phép hai entity liên kết qua bảng trung gian. Ví dụ: một tài khoản có thể tham gia nhiều nhóm quyền, và mỗi nhóm quyền có thể có nhiều tài khoản. Với vài phần tử, ánh xạ `@ManyToMany` và một `Set` thường rất thuận tiện. Nhưng nếu một tài khoản tham gia hàng chục nghìn nhóm, hoặc mỗi nhóm có hàng trăm nghìn thành viên, **thao tác tưởng như đơn giản trên collection có thể trở thành một nghiệp vụ tải và cập nhật dữ liệu lớn**.
+In JPA, a **many-to-many** relationship allows two entities to link via an intermediate table. For example, an account can belong to many permission groups, and each permission group can have many accounts. With a few elements, `@ManyToMany` mapping and a `Set` are usually very convenient. However, if an account belongs to tens of thousands of groups, or a group has hundreds of thousands of members, **a seemingly simple collection operation can turn into a heavy data-loading and update operation**.
 
-Bài học thuộc chương **Quan hệ nhiều-nhiều** tập trung vào cách **đánh giá chi phí tải và cập nhật tập liên kết lớn**: nhận diện các truy vấn ngầm, ước lượng dữ liệu và số thao tác SQL, hiểu dirty checking, chọn cách truy vấn đúng nhu cầu, dùng `@ManyToMany` khi hợp lý và chuyển sang entity liên kết hoặc SQL trực tiếp khi quan hệ đã trở thành dữ liệu cần quản lý độc lập.
+This lesson in the **Many-to-Many Relationships** chapter focuses on **evaluating the cost of loading and updating large link sets**: identifying hidden queries, estimating data volume and SQL statement counts, understanding dirty checking, choosing queries that fit actual needs, using `@ManyToMany` when appropriate, and transitioning to an association entity or direct SQL once the relationship becomes data that must be managed independently.
 
-## 1. Mô hình và bài toán hiệu năng
+## 1. Model and performance problem
 
-Giả sử ứng dụng quản lý quyền truy cập gồm:
+Suppose an access-control application consists of:
 
-- `UserAccount`: người dùng.
-- `AccessGroup`: nhóm phân quyền.
-- `user_group`: bảng liên kết giữa người dùng và nhóm.
+- `UserAccount`: user.
+- `AccessGroup`: permission group.
+- `user_group`: join table between users and groups.
 
-Một người dùng có thể ở nhiều nhóm; mỗi nhóm có thể có nhiều người dùng.
+A user can belong to many groups; each group can have many users.
 
 ```mermaid
 erDiagram
-    USER_ACCOUNT ||--o{ USER_GROUP : "tham gia"
-    ACCESS_GROUP ||--o{ USER_GROUP : "có thành viên"
+    USER_ACCOUNT ||--o{ USER_GROUP : "belongs to"
+    ACCESS_GROUP ||--o{ USER_GROUP : "has members"
     USER_ACCOUNT {
         uuid id PK
         varchar login UK
@@ -32,7 +32,7 @@ erDiagram
     }
 ```
 
-Schema minh họa trên PostgreSQL:
+Illustrative schema in PostgreSQL:
 
 ```sql
 CREATE TABLE user_account (
@@ -51,28 +51,28 @@ CREATE TABLE user_group (
     PRIMARY KEY (user_id, group_id)
 );
 
--- Thêm chỉ mục khi truy vấn theo group_id cũng thường xuyên.
+-- Add index when querying by group_id is also frequent.
 CREATE INDEX idx_user_group_group_user
     ON user_group(group_id, user_id);
 ```
 
-Khóa chính ghép của bảng nối ngăn ghi hai liên kết giống nhau. Index `(user_id, group_id)` phục vụ tìm nhóm của một người dùng; index `(group_id, user_id)` phục vụ tìm thành viên của một nhóm. Cả hai hướng truy cập đều đáng xem xét vì quan hệ nhiều-nhiều có thể được duyệt từ hai phía.
+The composite primary key of the join table prevents writing two identical links. Index `(user_id, group_id)` serves finding a user's groups; index `(group_id, user_id)` serves finding a group's members. Both access directions are worth considering because many-to-many relationships can be traversed from either side.
 
-### Ba tình huống có chi phí rất khác nhau
+### Three scenarios with vastly different costs
 
-| Nhu cầu | Dữ liệu cần thiết | Nguy cơ khi làm qua collection |
+| Need | Data actually needed | Risk when done through collection |
 |---|---|---|
-| Hiển thị 20 nhóm đầu tiên của một người dùng | 20 kết quả, có phân trang | Tải toàn bộ 80.000 nhóm rồi lấy 20 |
-| Kiểm tra người dùng có thuộc một nhóm không | Một kết quả boolean | Khởi tạo toàn bộ `user.groups` để gọi `contains` |
-| Thêm một người dùng vào nhóm | Một liên kết cần chèn | Tải cả `user.groups` và `group.members` để đồng bộ hai collection |
+| Display a user's first 20 groups | 20 paginated results | Loading all 80,000 groups then taking 20 |
+| Check whether a user belongs to a group | One boolean result | Initializing all of `user.groups` to call `contains` |
+| Add a user to a group | One link to insert | Loading both `user.groups` and `group.members` to sync both collections |
 
-Trong hệ thống nhỏ, chênh lệch có thể không đáng kể. Với tập liên kết lớn, nó có thể quyết định latency, lượng cấp phát object, số connection bị giữ, thời gian transaction và khả năng xử lý đồng thời.
+In small systems, the difference may be negligible. For large link sets, it can dictate latency, object allocation volume, connection hold time, transaction duration, and concurrency throughput.
 
-**Nguyên tắc khởi đầu:** đánh giá theo **số liên kết được xử lý**, số bản ghi entity được materialize, số câu SQL, lượng dữ liệu trả về và lượng thay đổi cần ghi; không kết luận hiệu năng chỉ từ tên annotation.
+**Starting principle:** evaluate by **number of links processed**, number of materialized entity records, number of SQL statements, volume of returned data, and amount of writes required; do not judge performance from the annotation name alone.
 
-## 2. Ánh xạ @ManyToMany hai chiều thường gặp
+## 2. Common bidirectional `@ManyToMany` mapping
 
-Ví dụ dưới đây dùng Jakarta Persistence và UUID do ứng dụng cấp trước khi persist. UUID đã ổn định từ lúc khởi tạo giúp tránh ví dụ equality phụ thuộc ID do database sinh.
+The example below uses Jakarta Persistence and UUIDs assigned by the application prior to persist. A UUID that is already stable from instantiation avoids tying the equality example to database-generated IDs.
 
 File `UserAccount.java`:
 
@@ -128,7 +128,7 @@ public class UserAccount {
         return Collections.unmodifiableSet(groups);
     }
 
-    // Chỉ thích hợp khi collection liên kết có kích thước kiểm soát được.
+    // Only appropriate when link collection size is manageable.
     public void addGroup(AccessGroup group) {
         Objects.requireNonNull(group);
         if (groups.add(group)) {
@@ -200,36 +200,36 @@ public class AccessGroup {
 }
 ```
 
-Để giữ ví dụ tập trung vào hiệu năng, hai entity trên dùng phương thức `equals/hashCode` mặc định theo identity của object. Do đó, helper hai chiều này thích hợp khi thao tác với **cùng instance managed trong một persistence context**, nhưng không nên coi nó là giải pháp tổng quát cho mọi trường hợp detached/proxy và tái tạo object. Nếu chọn `Set` dựa trên equality theo ID, cần triển khai một chính sách equality ổn định, đúng với vòng đời ID và proxy của provider.
+To keep the example focused on performance, both entities use default object-identity `equals/hashCode`. Hence, these bidirectional helpers fit operations on **the same managed instances within one persistence context**, yet should not be treated as a general solution for all detached/proxy and object-recreation cases. If choosing `Set` with ID-based equality, implement a stable equality policy aligned with ID lifecycles and provider proxies.
 
-### Phía sở hữu và phía nghịch đảo
+### Owning side and inverse side
 
-Trong ánh xạ này:
+In this mapping:
 
-- `UserAccount.groups` có `@JoinTable`: **owning side**, quyết định thay đổi liên kết trong bảng `user_group`.
-- `AccessGroup.members` có `mappedBy = "groups"`: **inverse side**, biểu diễn chiều ngược trong object model.
-- `mappedBy` chỉ **tên thuộc tính Java** của phía sở hữu, không phải tên bảng SQL.
+- `UserAccount.groups` has `@JoinTable`: **owning side**, governing link changes in the `user_group` table.
+- `AccessGroup.members` has `mappedBy = "groups"`: **inverse side**, representing the reverse direction in the object model.
+- `mappedBy` specifies the **Java attribute name** on the owning side, not the SQL table name.
 
-Nếu chỉ sửa `group.getMembers()` mà không sửa `user.groups`, provider không nhất thiết tạo hoặc xóa liên kết SQL. Khi dùng hai chiều, các helper có thể giữ nhất quán object model, nhưng sẽ phát sinh vấn đề hiệu năng nếu cả hai collection đều rất lớn.
+If you only modify `group.getMembers()` without modifying `user.groups`, the provider does not necessarily insert or delete SQL links. When bidirectional, helpers keep the object model consistent, yet cause performance issues if both collections are very large.
 
-**Điểm quan trọng:** một đối tượng cha và một đối tượng con không tồn tại trong nhiều-nhiều theo nghĩa sở hữu vòng đời; cả `UserAccount` và `AccessGroup` đều là entity độc lập. Không bật `CascadeType.REMOVE` chỉ vì hai entity có quan hệ nhiều-nhiều: xóa một user không có nghĩa nên xóa luôn các nhóm dùng chung.
+**Key point:** a parent object and child object do not exist in many-to-many in a lifecycle-ownership sense; both `UserAccount` and `AccessGroup` are independent entities. Do not enable `CascadeType.REMOVE` merely because two entities have a many-to-many relationship: deleting a user does not mean shared groups should be deleted.
 
-## 3. Collection LAZY không đồng nghĩa truy cập rẻ
+## 3. A LAZY collection does not mean cheap access
 
-Theo Jakarta Persistence, `@ManyToMany` mặc định là `LAZY`; ta khai báo tường minh để nhắc về ý định. Với LAZY, khi tải `UserAccount` bằng `find`, provider thường chưa tải toàn bộ `groups` ngay.
+In Jakarta Persistence, `@ManyToMany` defaults to `LAZY`; we declare it explicitly to signal intent. With LAZY, when loading `UserAccount` via `find`, the provider normally does not load all `groups` right away.
 
 ```java
 UserAccount user = em.find(UserAccount.class, userId);
-// Ở đây chưa cần truy cập các phần tử group.
+// Here group elements do not need to be accessed yet.
 
 for (AccessGroup group : user.getGroups()) {
     System.out.println(group.getCode());
 }
 ```
 
-Vòng lặp có thể **khởi tạo collection**, tức tải các liên kết và các entity liên quan theo chiến lược provider. Khi collection có 50.000 phần tử, ứng dụng có thể phải phân bổ 50.000 phần tử/đại diện và metadata để sử dụng một vòng lặp.
+The loop can **initialize the collection**, loading links and related entities according to the provider's strategy. When the collection has 50,000 elements, the application may have to allocate 50,000 elements/proxies and metadata just to run one loop.
 
-Các thao tác sau đều đáng xem SQL thực tế:
+All of the following operations merit checking the actual SQL:
 
 ```java
 user.getGroups().size();
@@ -239,47 +239,47 @@ user.getGroups().iterator();
 new ArrayList<>(user.getGroups());
 ```
 
-Không mặc định rằng `size()` chỉ chạy `SELECT COUNT(*)` hoặc `contains()` chỉ chạy `EXISTS`. Chúng có thể khiến provider khởi tạo cả collection. Hibernate có một số khả năng tối ưu riêng cho collection, tùy version/mapping/API, nhưng đó không phải cam kết portable của JPA. Đối với tập rất lớn, hãy viết query **theo đúng câu hỏi cần trả lời**.
+Do not assume `size()` only runs `SELECT COUNT(*)` or `contains()` only runs `EXISTS`. They can cause the provider to initialize the entire collection. Hibernate has some collection-specific optimizations depending on version/mapping/API, yet those are not portable JPA guarantees. For very large sets, write queries **tailored to the exact question you need to answer**.
 
-### LazyInitializationException cũng là tín hiệu về ranh giới công việc
+### `LazyInitializationException` is also a signal about work boundaries
 
-Khi đóng `EntityManager` rồi mới gọi một lazy collection chưa được khởi tạo, Hibernate có thể ném `LazyInitializationException`. Cách sửa không phải luôn chuyển mọi collection sang `EAGER`. Tốt hơn là xác định use case cần dữ liệu gì và lấy dữ liệu đó bằng query có kiểm soát trong transaction/persistence context phù hợp.
+Calling an uninitialized lazy collection after closing `EntityManager` can cause Hibernate to throw `LazyInitializationException`. The fix is not always switching every collection to `EAGER`. It is better to determine what data the use case needs and fetch it with a controlled query within an appropriate transaction/persistence context.
 
-## 4. Phân rã chi phí tải tập liên kết lớn
+## 4. Breaking down the cost of loading large link sets
 
-Một lần tải collection có thể bao gồm:
+A single collection load can include:
 
-1. **Chi phí phía DB:** tìm bản ghi bảng nối, join sang entity đích, đọc index/trang dữ liệu, sắp xếp nếu cần.
-2. **Chi phí truyền dữ liệu:** gửi hàng/cột từ DB tới ứng dụng qua JDBC và network.
-3. **Chi phí ánh xạ:** tạo hoặc lấy lại entity/proxy, điền field, quản lý identity map.
-4. **Chi phí collection:** thêm phần tử vào `Set`/`List` và giữ snapshot để phát hiện thay đổi.
-5. **Chi phí xử lý ứng dụng:** chuyển DTO, serialize JSON, lọc/sắp xếp bằng Java.
-6. **Chi phí transaction và tài nguyên:** giữ connection, bộ nhớ và khóa lâu hơn khi công việc nặng.
+1. **DB-side cost:** finding join table records, joining to target entity, reading index/data pages, sorting if needed.
+2. **Data transfer cost:** sending rows/columns from DB to application over JDBC and the network.
+3. **Mapping cost:** instantiating or looking up entities/proxies, populating fields, managing the identity map.
+4. **Collection cost:** inserting elements into `Set`/`List` and holding snapshots for change detection.
+5. **Application processing cost:** DTO conversion, JSON serialization, Java filtering/sorting.
+6. **Transaction and resource cost:** holding connections, memory, and locks longer during heavy work.
 
-Đặt:
+Let:
 
-- `N` = số liên kết cần tải;
-- `B` = số byte dữ liệu thực tế trung bình truyền cho một hàng;
-- `R` = số lần round trip tới DB;
-- `O` = chi phí Java object, collection và persistence context trên mỗi phần tử (phụ thuộc JVM/provider).
+- `N` = number of links to load;
+- `B` = average actual data bytes transferred per row;
+- `R` = number of round trips to the DB;
+- `O` = Java object, collection, and persistence context overhead per element (JVM/provider dependent).
 
-Chi phí truyền dữ liệu có thể ước lượng thô theo `N × B`, còn bộ nhớ Java có thể tăng theo `N × O`. Đây **không phải công thức dự đoán latency chính xác**, vì query plan, cache, mạng, độ rộng hàng và kiểu ánh xạ đều ảnh hưởng.
+Data transfer cost can be roughly estimated as `N × B`, while Java memory can grow with `N × O`. This **is not an exact latency-prediction formula**, because query plans, caches, networking, row width, and mapping types all affect it.
 
-Ví dụ **giả định**, nếu cần tải 60.000 hàng và mỗi hàng trả về trung bình 64 byte dữ liệu, phần dữ liệu trả về đã khoảng:
+As a **hypothetical** example, if loading 60,000 rows averaging 64 bytes of returned data per row, the raw returned data alone is already around:
 
 ```text
-60.000 × 64 = 3.840.000 byte ≈ 3,84 MB
+60,000 × 64 = 3,840,000 bytes ≈ 3.84 MB
 ```
 
-Đó mới là payload minh họa, **chưa** gồm protocol/JDBC, object Java, collection backing structure, persistence context snapshot và dữ liệu các entity liên quan. Một endpoint chỉ hiển thị 20 kết quả sẽ lãng phí nếu kéo toàn bộ 60.000 liên kết chỉ để lấy 20 phần tử đầu tiên.
+That is just the illustrative payload, **excluding** protocol/JDBC overhead, Java objects, collection backing structures, persistence context snapshots, and related entity data. An endpoint displaying only 20 results wastes work if it pulls all 60,000 links only to take the first 20 elements.
 
-### Một query lớn có phải tốt hơn nhiều query nhỏ?
+### Is one big query always better than many small queries?
 
-Không phải lúc nào cũng vậy. Một query trả 200.000 hàng có thể tốn nhiều RAM, I/O và thời gian truyền. Nhưng 200.000 câu query đơn lẻ sẽ rất tệ vì round trip và overhead. Cần giảm cả **số lần truy vấn không cần thiết** lẫn **số hàng/byte không cần tải**, thay vì chỉ tối thiểu hóa số câu SQL.
+Not always. A single query returning 200,000 rows can consume massive RAM, I/O, and transfer time. Yet 200,000 individual queries would be terrible due to round trips and overhead. Reduce both **unnecessary query round trips** and **unnecessary rows/bytes loaded**, rather than merely minimizing SQL statement count.
 
-## 5. N+1 khi truy cập nhiều tập liên kết
+## 5. N+1 when accessing multiple link sets
 
-Giả sử trang admin hiển thị 100 người dùng cùng nhóm của họ:
+Suppose an admin page displays 100 users along with their groups:
 
 ```java
 List<UserAccount> users = em.createQuery(
@@ -294,20 +294,20 @@ for (UserAccount user : users) {
 }
 ```
 
-Nếu provider khởi tạo collection cho từng user, có thể phát một query lấy 100 user, rồi thêm nhiều query lấy collection của từng user: kiểu vấn đề **N+1**.
+If the provider initializes the collection for each user, it can emit one query fetching 100 users, followed by many queries fetching each user's collection: the **N+1** problem.
 
-Các hướng giải quyết phải dựa vào nhu cầu:
+Solutions must fit the actual need:
 
-- Nếu chỉ cần số nhóm: query tổng hợp `COUNT` và `GROUP BY`, trả DTO.
-- Nếu cần tên một số nhóm: query projection có giới hạn, hoặc thiết kế endpoint riêng theo user.
-- Nếu cần toàn bộ các liên kết nhưng số lượng nhỏ/đã giới hạn: cân nhắc batch fetching hoặc fetch join có chủ đích.
-- Nếu cần tải đầy đủ hàng chục nghìn nhóm cho hàng trăm user: hãy xem lại use case; batch vẫn có thể tải khối dữ liệu quá lớn.
+- If only group counts are needed: an aggregate `COUNT` and `GROUP BY` query returning DTOs.
+- If names of a few groups are needed: a limited projection query, or a dedicated per-user endpoint.
+- If all links are needed and counts are small/bounded: consider batch fetching or targeted fetch joins.
+- If tens of thousands of groups must be loaded completely for hundreds of users: rethink the use case; batching would still load an excessive data volume.
 
-Hibernate hỗ trợ cấu hình batch fetching (`@BatchSize` hoặc `hibernate.default_batch_fetch_size`) để giảm round trip trong một số trường hợp, nhưng đó là **cơ chế đặc thù provider**, không làm biến mất tổng số hàng được tải.
+Hibernate supports batch fetching settings (`@BatchSize` or `hibernate.default_batch_fetch_size`) to reduce round trips in some cases, yet that is a **provider-specific mechanism** and does not eliminate the total number of rows loaded.
 
-## 6. Fetch join không phải phương thuốc cho mọi tập lớn
+## 6. Fetch join is not a cure-all for every large set
 
-JPQL cho phép chủ động fetch một collection:
+JPQL allows eagerly fetching a collection:
 
 ```java
 List<UserAccount> users = em.createQuery(
@@ -323,11 +323,11 @@ List<UserAccount> users = em.createQuery(
     .getResultList();
 ```
 
-Fetch join hữu ích khi biết collection đủ nhỏ và use case thực sự cần đầy đủ nhóm. Với một user có 80.000 nhóm, truy vấn SQL vẫn có thể trả hàng chục nghìn hàng; `DISTINCT` trong JPQL không có nghĩa DB chắc chắn chỉ phải đọc một hàng, vì quan hệ cần được dựng từ các hàng join.
+Fetch join is useful when the collection is known to be small enough and the use case genuinely needs all groups. For a user with 80,000 groups, the SQL query can still return tens of thousands of rows; `DISTINCT` in JPQL does not mean the DB only reads one row, because the relationship must be built from joined rows.
 
-### Đừng áp dụng phân trang trực tiếp lên collection fetch join
+### Never apply pagination directly to a collection fetch join
 
-Ví dụ dễ gây hiểu nhầm:
+Misleading example:
 
 ```java
 em.createQuery(
@@ -343,17 +343,17 @@ em.createQuery(
     .getResultList();
 ```
 
-Một user có nhiều group sẽ xuất hiện trên nhiều hàng join. Giới hạn hàng SQL không tương đương giới hạn **20 user đầy đủ collection**. Một số provider có thể đưa việc phân trang về xử lý trong bộ nhớ hoặc cảnh báo/lỗi, dẫn tới tải nhiều hơn mong đợi.
+A user with many groups appears on multiple joined rows. Limiting SQL rows does not equal limiting to **20 users with complete collections**. Some providers may fall back to in-memory pagination or emit warnings/errors, loading far more data than expected.
 
-Nếu cần phân trang user, hãy phân trang **ID của user** trước, rồi mới fetch những quan hệ thật sự cần cho nhóm user đã chọn, hoặc lấy DTO theo truy vấn riêng. Nếu cần phân trang **các group của một user**, đừng fetch nguyên collection rồi cắt bằng `subList`.
+If you need to paginate users, paginate **user IDs** first, then fetch the genuinely needed relationships for the selected users, or fetch DTOs via a dedicated query. If you need to paginate **a user's groups**, never fetch the whole collection and slice it with `subList`.
 
-### Hai collection lớn có thể nhân số hàng
+### Two large collections can multiply rows
 
-Nếu query fetch join đồng thời `u.groups` và `u.roles`, một user có 1.000 group và 200 role có thể tạo dạng tích Cartesian gồm rất nhiều hàng trung gian. Một số mapping Hibernate còn có giới hạn fetch nhiều bag đồng thời. Tránh xây đồ thị object khổng lồ bằng nhiều collection fetch join; dùng các query vừa đủ và DTO phù hợp.
+If a query simultaneously fetch-joins `u.groups` and `u.roles`, a user with 1,000 groups and 200 roles can produce a Cartesian product of huge intermediate rows. Some Hibernate mappings also restrict fetching multiple bags simultaneously. Avoid building giant object graphs via multiple collection fetch joins; use right-sized queries and appropriate DTOs.
 
-## 7. Đọc đúng dữ liệu cần thiết bằng JPQL
+## 7. Reading only the required data with JPQL
 
-### 7.1. Đếm số nhóm mà không tải collection
+### 7.1. Counting groups without loading the collection
 
 ```java
 Long count = em.createQuery(
@@ -369,9 +369,9 @@ Long count = em.createQuery(
     .getSingleResult();
 ```
 
-Query này yêu cầu DB trả về số lượng, thay vì ứng dụng phải materialize toàn bộ tập nhóm để gọi `size()`. DB vẫn cần quét/phân tích các mục index phù hợp; count không đồng nghĩa chi phí bằng không.
+This query asks the DB to return the count instead of the application materializing the entire group set to call `size()`. The DB still has to scan/analyze matching index entries; counting is not zero-cost.
 
-### 7.2. Kiểm tra thành viên đã thuộc nhóm chưa
+### 7.2. Checking whether a member already belongs to a group
 
 ```java
 Long matches = em.createQuery(
@@ -390,9 +390,9 @@ Long matches = em.createQuery(
 boolean belongsToGroup = matches > 0;
 ```
 
-Trong nhiều ứng dụng, một query `EXISTS` hoặc tra index khóa chính của bảng nối có thể hiệu quả hơn việc phải đếm một tập lớn; bản query trên dễ viết bằng JPQL chuẩn vì bảng nối được ánh xạ ẩn. Kiểm tra execution plan để lựa chọn khi truy vấn xảy ra rất thường xuyên.
+In many applications, an `EXISTS` query or a lookup on the join table's primary key index can be more efficient than counting a large set; the query above is easy to write in standard JPQL because the join table is mapped implicitly. Inspect the execution plan to choose when the query runs very frequently.
 
-### 7.3. Phân trang group theo user
+### 7.3. Paginating groups by user
 
 ```java
 List<UUID> groupIds = em.createQuery(
@@ -411,7 +411,7 @@ List<UUID> groupIds = em.createQuery(
     .getResultList();
 ```
 
-Đoạn này chỉ trả **ID** của một page, không yêu cầu khởi tạo collection `user.groups`. Nếu cần thêm `code` để hiển thị, có thể lấy DTO projection trực tiếp:
+This returns only the **IDs** of one page without initializing `user.groups`. If `code` is also needed for display, fetch a DTO projection directly:
 
 ```java
 public record GroupSummary(UUID id, String code) {}
@@ -434,32 +434,32 @@ List<GroupSummary> summaries = em.createQuery(
     .getResultList();
 ```
 
-`demo.GroupSummary` là lớp record đặt trong package `demo` theo cú pháp constructor expression. Với các page rất sâu, offset pagination có thể kém hiệu quả vì DB phải bỏ qua nhiều hàng. Khi cần duyệt liên tục các nhóm lớn, cân nhắc **keyset pagination** theo thứ tự ổn định và khóa phụ, cùng index phù hợp.
+`demo.GroupSummary` is a record class in package `demo` used via constructor expression syntax. For very deep pages, offset pagination can perform poorly because the DB must skip many rows. When continuously browsing large group lists, consider **keyset pagination** with deterministic ordering and a tie-breaker key, along with matching indexes.
 
-### 7.4. Chỉ trả dữ liệu hiển thị
+### 7.4. Returning only display data
 
-Khi endpoint chỉ hiển thị tên nhóm, tạo `DTO` gồm `id` và `code`. Không cần tải entity managed chỉ để serialize ngay thành JSON. Tránh serialize trực tiếp một entity với quan hệ hai chiều vì dễ kích hoạt lazy loading, tạo graph lớn hoặc vòng lặp serialization.
+When an endpoint only displays group names, create a `DTO` with `id` and `code`. Do not load managed entities just to immediately serialize them to JSON. Avoid serializing an entity with bidirectional relationships directly, as it easily triggers lazy loading, large graphs, or serialization loops.
 
-## 8. Đọc trực tiếp từ bảng nối qua SQL/JDBC
+## 8. Reading directly from the join table via SQL/JDBC
 
-Khi dùng `@ManyToMany` thuần túy, bảng `user_group` không phải entity JPA riêng. Nếu chỉ cần truy vấn tồn tại hoặc batch xử lý ID, SQL trực tiếp có thể làm rõ mức dữ liệu cần dùng.
+With pure `@ManyToMany`, the `user_group` table is not a separate JPA entity. If you only need existence checks or batch ID processing, direct SQL can clarify the exact data needed.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
--- Kiểm tra tồn tại bằng đúng hai khóa.
+-- Check existence using exact two keys.
 SELECT EXISTS (
     SELECT 1
     FROM user_group
     WHERE user_id = :user_id AND group_id = :group_id
 );
 
--- Đếm số liên kết của user.
+-- Count a user's links.
 SELECT COUNT(*)
 FROM user_group
 WHERE user_id = :user_id;
 
--- Lấy một trang liên kết theo thứ tự ổn định.
+-- Fetch a page of links in stable order.
 SELECT group_id
 FROM user_group
 WHERE user_id = :user_id
@@ -467,68 +467,68 @@ ORDER BY group_id
 LIMIT :page_size OFFSET :offset;
 ```
 
-Cú pháp `:user_id` mô tả **named parameter** thường thấy ở `NamedParameterJdbcTemplate` hoặc thư viện query, không phải cú pháp placeholder chạy trực tiếp trong PostgreSQL console. Với JDBC thuần, dùng `?` và `PreparedStatement`. Lưu ý SQL của một DB không nhất thiết portable sang DB khác.
+The `:user_id` syntax represents a **named parameter** common in `NamedParameterJdbcTemplate` or query libraries, not placeholder syntax executed directly in the PostgreSQL console. With plain JDBC, use `?` and `PreparedStatement`. Note that one DB's SQL is not necessarily portable to other DBs.
 
-Các câu query này có thể dùng index `PRIMARY KEY(user_id, group_id)`. Nhưng nếu cần lọc theo `group_id` để tìm tất cả thành viên, cần đánh giá index theo chiều ngược. **Đừng kết luận cần thêm index chỉ từ cú pháp truy vấn**: hãy kiểm tra tần suất đọc/ghi và kế hoạch thực thi.
+These queries can use the `PRIMARY KEY(user_id, group_id)` index. However, if filtering by `group_id` to find all members, evaluate an index in the reverse direction. **Never conclude an index is needed solely from query syntax**: check read/write frequencies and execution plans.
 
-## 9. Chi phí cập nhật khi thêm hoặc bỏ liên kết
+## 9. Update cost when adding or removing links
 
-Với tập liên kết nhỏ, code nghiệp vụ có thể làm:
+For small link sets, business code can do:
 
 ```java
 UserAccount user = em.find(UserAccount.class, userId);
 AccessGroup group = em.find(AccessGroup.class, groupId);
 
 user.addGroup(group);
-// Flush/commit có thể sinh INSERT vào user_group.
+// Flush/commit can emit INSERT into user_group.
 ```
 
-Hoặc:
+Or:
 
 ```java
 user.removeGroup(group);
-// Flush/commit có thể sinh DELETE khỏi user_group.
+// Flush/commit can emit DELETE from user_group.
 ```
 
-Nhìn ở DB, thêm một liên kết chỉ cần một hàng trong bảng nối; bỏ một liên kết chỉ cần xóa một hàng. Nhưng ở tầng ORM, thao tác `Set.add` hoặc `Set.remove` trên collection lazy có thể kích hoạt **khởi tạo collection trước khi thao tác**, vì provider cần xác định trạng thái hiện tại, chụp snapshot, kiểm soát trùng phần tử và đồng bộ dirty checking.
+From the DB perspective, adding a link only needs one row in the join table; removing a link only deletes one row. Yet at the ORM layer, calling `Set.add` or `Set.remove` on a lazy collection can trigger **initializing the collection before mutating it**, because the provider needs to determine current state, take a snapshot, check duplicates, and synchronize dirty checking.
 
-Với helper hai chiều trong phần 2, còn có chi phí cập nhật collection nghịch đảo `group.members`; nếu nhóm có hàng trăm nghìn thành viên, **một thao tác gắn thành viên có thể chạm tới một tập cực lớn trong bộ nhớ**.
+With the bidirectional helpers in section 2, there is also the cost of updating the inverse collection `group.members`; if a group has hundreds of thousands of members, **a single member attachment can touch an enormous set in memory**.
 
-### Không suy diễn SQL từ một dòng Java
+### Do not deduce SQL from a single line of Java
 
 ```java
 user.getGroups().add(group);
 ```
 
-Không có bảo đảm portable rằng provider sẽ sinh **đúng một `INSERT`** và không thực thi `SELECT` trước đó. Hành vi phụ thuộc mapping, collection type, cách provider tracking snapshot, entity state và transaction.
+There is no portable guarantee that the provider will generate **exactly one `INSERT`** with no preceding `SELECT`. Behavior depends on mapping, collection type, how the provider tracks snapshots, entity state, and transactions.
 
-Với Hibernate, `Set` có identity ổn định và mapping phù hợp thường giúp provider xác định những hàng cần thêm/bỏ chính xác hơn so với một số mapping bag. Một số cách dùng `List` không có chỉ số và không có định danh của hàng liên kết có thể khiến provider xóa/tạo lại nhiều hàng của bảng nối. **Đây là hành vi có điều kiện theo provider và mapping**, cần quan sát SQL thực tế, không phải quy tắc “`List` luôn xóa hết” hoặc “`Set` luôn tối ưu”.
+With Hibernate, a `Set` with stable identity and proper mapping typically helps the provider pinpoint rows to add/remove more accurately than some bag mappings. Certain uses of unindexed `List` without a link-row identifier can cause the provider to delete/re-create many join table rows. **This is conditional on provider and mapping**; inspect actual SQL rather than relying on blanket rules like "`List` always deletes everything" or "`Set` is always optimal".
 
-## 10. Set, List, Bag và chi phí dirty checking
+## 10. `Set`, `List`, `Bag`, and dirty checking cost
 
-### Set
+### `Set`
 
-`Set` biểu diễn không trùng phần tử theo `equals/hashCode`. Với entity có ID sinh sau khi persist, triển khai `hashCode` thay đổi khi ID được gán có thể khiến collection hash hoạt động sai. Với entity có ID được cấp từ lúc tạo, equality dựa trên ID bất biến dễ thiết kế hơn, nhưng vẫn cần kiểm tra proxy/provider.
+`Set` enforces element uniqueness via `equals/hashCode`. For entities with IDs generated after persist, a `hashCode` implementation that changes when the ID is assigned can break hash collections. For entities with IDs assigned at creation, equality based on an immutable ID is easier to design, though proxies/providers must still be tested.
 
-Ưu điểm của `Set` trong một số ORM là dễ mô tả chênh lệch liên kết theo phần tử. Mặt trái: phép `add`/`contains` trên collection lazy có thể phải đọc tập lớn; vì thế `Set` không biến thao tác thêm vào một collection 100.000 phần tử thành O(1) ở mọi tầng.
+An advantage of `Set` in some ORMs is cleanly diffing link changes per element. The downside: `add`/`contains` on a lazy collection may read a large set; therefore `Set` does not turn adding to a 100,000-element collection into O(1) across all layers.
 
-### List không có thứ tự quan hệ
+### `List` without relational ordering
 
-`List` không tự động có nghĩa bảng nối lưu thứ tự. Nếu không dùng `@OrderColumn`, thứ tự của collection sau reload không nhất thiết phản ánh một chỉ số vị trí cố định. Trong Hibernate, một số ánh xạ `List` được xử lý với semantics của bag; cách xử lý update/delete khác `Set`.
+`List` does not automatically mean the join table stores order. Without `@OrderColumn`, collection order after reload does not necessarily reflect a fixed positional index. In Hibernate, some `List` mappings are handled with bag semantics; update/delete behavior differs from `Set`.
 
-### List có @OrderColumn
+### `List` with `@OrderColumn`
 
-Nếu thứ tự phần tử là một phần dữ liệu nghiệp vụ, `@OrderColumn` yêu cầu lưu vị trí. Thêm hoặc xóa ở đầu danh sách lớn có thể khiến nhiều hàng phải cập nhật index, nên chi phí phụ thuộc **vị trí thay đổi**, không chỉ số phần tử thêm/bớt.
+If element order is business data, `@OrderColumn` requires storing position. Inserting or removing near the beginning of a large list can force many rows to update their index, so cost depends on **position shifts**, not just the count of added/removed elements.
 
-**Lựa chọn:** dùng `Set` khi ý nghĩa là tập không trùng và không cần thứ tự; dùng mô hình có cột vị trí khi thứ tự thực sự là dữ liệu quan trọng. Đừng thay collection type chỉ để hy vọng nhanh hơn mà không kiểm tra SQL và equality.
+**Choice:** use `Set` when the meaning is an unordered unique set; use a model with a position column when order is genuinely important data. Do not switch collection types hoping for speed without checking SQL and equality.
 
-### Snapshot và persistence context
+### Snapshots and persistence context
 
-Provider có thể giữ snapshot của collection để so sánh với trạng thái mới khi flush. Với hàng chục nghìn phần tử, chi phí memory và so sánh tăng theo kích thước tập. Một transaction dài giữ nhiều collection lớn có thể chiếm đáng kể bộ nhớ và làm tăng thời gian GC. Việc `clear()` có thể giải phóng entity managed, nhưng phải hiểu rằng thay đổi chưa flush có thể bị mất và object trở thành detached; không dùng `clear()` như một mẹo chữa mọi vấn đề.
+The provider may retain a collection snapshot to compare against new state at flush. With tens of thousands of elements, memory and comparison costs scale with set size. A long transaction holding multiple large collections can consume substantial memory and increase GC time. Calling `clear()` can release managed entities, yet understand that unflushed changes may be lost and objects become detached; never use `clear()` as a blanket fix.
 
-## 11. Cập nhật hàng loạt: vì sao không nên gọi add() trong vòng lặp khổng lồ?
+## 11. Batch updates: why not call `add()` in a huge loop?
 
-Giả sử muốn cấp quyền cho 50.000 tài khoản vào một nhóm:
+Suppose you want to grant access to 50,000 accounts in one group:
 
 ```java
 for (UUID userId : userIds) {
@@ -540,22 +540,22 @@ for (UUID userId : userIds) {
 }
 ```
 
-Những chi phí có thể xuất hiện:
+Costs that can appear:
 
-- 50.000 lần tìm user nếu không batch hoặc có cache.
-- Khởi tạo/tạo snapshot của nhiều collection `user.groups`.
-- Chạm vào tập `group.members` rất lớn khi đồng bộ hai chiều.
-- Giữ nhiều entity trong persistence context và dùng nhiều bộ nhớ.
-- Phát nhiều lệnh SQL riêng lẻ, dù JDBC batching có thể giảm round trip.
-- Transaction dài, có thể gặp lock contention hoặc rollback tốn kém khi thất bại giữa chừng.
+- 50,000 user lookups without batching or caching.
+- Initializing/snapshotting many `user.groups` collections.
+- Touching a huge `group.members` set during bidirectional synchronization.
+- Holding many entities in the persistence context and consuming lots of memory.
+- Emitting many individual SQL statements, even though JDBC batching can reduce round trips.
+- Long transactions risking lock contention or costly rollbacks on mid-way failure.
 
-Không phải cứ có `hibernate.jdbc.batch_size` là giải quyết hết: batching giảm chi phí gửi các statement tương tự, **không loại bỏ chi phí tải collection, tracking entity và validation nghiệp vụ**.
+Simply setting `hibernate.jdbc.batch_size` does not solve everything: batching reduces the overhead of sending similar statements, **yet does not eliminate collection loading, entity tracking, and business validation costs**.
 
-Có thể cần xử lý theo lô nhỏ và transaction có giới hạn. Tuy vậy, phương án phổ biến hơn với liên kết rất lớn là **mô hình hóa hàng liên kết thành entity riêng** hoặc sử dụng **bulk SQL/JDBC** khi quy tắc nghiệp vụ cho phép.
+Chunking into smaller batches and bounded transactions may be needed. Even more commonly, for very large link volumes, **model the link row as a separate entity** or use **bulk SQL/JDBC** when business rules permit.
 
-## 12. Mô hình hóa bảng liên kết thành entity riêng
+## 12. Modeling the join table as a separate entity
 
-Khi bảng nối có hàng triệu liên kết, bản thân liên kết thường là một khái niệm nghiệp vụ: membership có `joinedAt`, `role`, `status`, `source` hoặc quyền được cấp bởi ai. Lúc này, một **association entity** như `Membership` phù hợp hơn `@ManyToMany` trực tiếp.
+When a join table holds millions of links, the link itself is usually a business concept: a membership has `joinedAt`, `role`, `status`, `source`, or who granted it. At that point, an **association entity** like `Membership` is more suitable than direct `@ManyToMany`.
 
 ```mermaid
 flowchart LR
@@ -564,7 +564,7 @@ flowchart LR
     M --> D["joinedAt / role / status"]
 ```
 
-Ví dụ entity:
+Example entity:
 
 ```java
 package demo;
@@ -622,20 +622,20 @@ public class Membership {
 }
 ```
 
-Ở đây hai entity `UserAccount` và `AccessGroup` được tái sử dụng làm loại tham chiếu, nhưng **khi chuyển sang mô hình `Membership`, phải loại bỏ hoặc chuyển thành read-only ánh xạ `@ManyToMany` cũ nếu nó trỏ tới cùng bảng liên kết**. Không để hai cơ chế cùng ghi những hàng membership mà không có quy tắc sở hữu rõ ràng.
+Here both `UserAccount` and `AccessGroup` entities are reused as referenced types, yet **when switching to the `Membership` model, you must remove or turn read-only the old `@ManyToMany` mapping if it points to the same join table**. Never let two mechanisms write membership rows without clear ownership rules.
 
-Một cách tối giản trong mô hình mới là `UserAccount` và `AccessGroup` không chứa collection liên kết lớn; chỉ `Membership` giữ hai `@ManyToOne`. Ta query membership như entity bình thường, có ID riêng, khóa unique cho cặp user/group và các trường nghiệp vụ bổ sung.
+A minimalist design in the new model has `UserAccount` and `AccessGroup` omit large link collections; only `Membership` holds the two `@ManyToOne` associations. We query memberships like ordinary entities, with a dedicated ID, a unique key on the user/group pair, and additional business fields.
 
-### Vì sao association entity giúp kiểm soát hơn?
+### Why does an association entity offer better control?
 
-- Thêm một membership bằng `em.persist(membership)`, không cần materialize collection lớn ở hai đầu.
-- Xóa membership theo ID hoặc bulk query.
-- Lấy page các membership bằng query giới hạn số hàng.
-- Lưu metadata của quan hệ như thời gian tham gia hoặc trạng thái.
-- Áp dụng optimistic locking/validation ở cấp membership khi thực sự cần.
-- Dễ viết repository, index, lọc và theo dõi lịch sử theo từng hàng liên kết.
+- Add a membership via `em.persist(membership)` without materializing large collections on either end.
+- Delete memberships by ID or bulk query.
+- Fetch pages of memberships using row-limited queries.
+- Store relationship metadata such as join timestamp or status.
+- Apply optimistic locking/validation at the membership level when actually needed.
+- Easily write repositories, indexes, filters, and track history per link row.
 
-Ví dụ thêm một liên kết:
+Example adding a link:
 
 ```java
 UserAccount user = em.getReference(UserAccount.class, userId);
@@ -647,9 +647,9 @@ Membership membership = new Membership(
 em.persist(membership);
 ```
 
-`getReference` có thể tạo tham chiếu mà chưa cần tải đủ thuộc tính của entity, nhưng **không thay thế kiểm tra tồn tại/quyền**; khóa ngoại DB và validation nghiệp vụ vẫn phải được thực thi. Hành vi kiểm tra không tồn tại có thể ném exception tại thời điểm truy cập hoặc flush/commit, tùy provider.
+`getReference` can create a reference without loading all entity attributes, yet **it does not replace existence/permission checks**; database foreign keys and business validation must still be enforced. Non-existence errors may throw at access time or flush/commit, depending on the provider.
 
-### Repository truy vấn membership theo từng page
+### Repository querying memberships page by page
 
 ```java
 List<Membership> memberships = em.createQuery(
@@ -667,7 +667,7 @@ List<Membership> memberships = em.createQuery(
     .getResultList();
 ```
 
-Đối với danh sách chỉ cần group code, dùng projection tương ứng thay vì tải toàn bộ membership và truy cập lazy group từng dòng. Ví dụ:
+For lists needing only group codes, use a matching projection instead of loading entire memberships and lazily accessing each row's group. Example:
 
 ```java
 public record GroupMembershipView(
@@ -690,11 +690,11 @@ List<GroupMembershipView> page = em.createQuery(
     .getResultList();
 ```
 
-Khi đây là hot path, cần index tương thích với `WHERE user_id` và `ORDER BY joined_at, id`, ngoài unique index trên cặp user/group.
+When this is a hot path, add an index compatible with `WHERE user_id` and `ORDER BY joined_at, id`, in addition to the unique index on the user/group pair.
 
-## 13. Bulk INSERT/DELETE khi nghiệp vụ chỉ cần thay bảng nối
+## 13. Bulk INSERT/DELETE when the business only needs join-table changes
 
-Nếu thao tác chủ yếu là cấp quyền hàng loạt hoặc xóa nhiều liên kết, có thể dùng SQL/JDBC trực tiếp. Ví dụ PostgreSQL cho bảng `membership` có ID UUID được ứng dụng cấp:
+If operations mainly consist of batch permission grants or bulk unlinking, direct SQL/JDBC can be used. PostgreSQL example for a `membership` table with application-assigned UUIDs:
 
 ```sql
 INSERT INTO membership (id, user_id, group_id, joined_at)
@@ -702,9 +702,9 @@ VALUES (:id, :user_id, :group_id, :joined_at)
 ON CONFLICT (user_id, group_id) DO NOTHING;
 ```
 
-`ON CONFLICT` là cú pháp **PostgreSQL**, không portable sang mọi DB. Đặt unique constraint `(user_id, group_id)` để hai transaction cùng chèn không tạo bản ghi trùng. `DO NOTHING` giúp thao tác idempotent về mặt hàng liên kết, nhưng có thể che lỗi dữ liệu nếu hệ thống cần thông báo rằng liên kết đã tồn tại; quyết định này thuộc yêu cầu nghiệp vụ.
+`ON CONFLICT` is **PostgreSQL** syntax, not portable across all DBs. Place a `(user_id, group_id)` unique constraint so concurrent transactions inserting the same pair do not create duplicate records. `DO NOTHING` makes the operation idempotent at the link-row level, though it can mask data errors if the system must report that the link already existed; that decision belongs to business requirements.
 
-Ví dụ xóa hàng loạt liên kết của một nhóm:
+Example bulk-deleting links of a group:
 
 ```sql
 DELETE FROM membership
@@ -712,23 +712,23 @@ WHERE group_id = :group_id
   AND user_id IN (:user_ids);
 ```
 
-`:user_ids` ở trên là ký hiệu danh sách bind do thư viện như `NamedParameterJdbcTemplate` mở rộng; không truyền raw string do người dùng nối vào SQL. Đối với tập ID rất lớn, tách batch theo giới hạn tham số của driver/DB hoặc dùng staging table và lệnh SQL theo tập.
+`:user_ids` above denotes a bind list expanded by libraries like `NamedParameterJdbcTemplate`; never concatenate raw user-supplied strings into SQL. For very large ID sets, split batches according to driver/DB parameter limits or use a staging table and set-based SQL.
 
-### Những điều bulk SQL bỏ qua
+### What bulk SQL bypasses
 
-Một câu SQL trực tiếp có thể hiệu quả vì không dựng hàng nghìn entity, nhưng cũng **bỏ qua** một số cơ chế JPA như:
+Direct SQL can be efficient because it avoids constructing thousands of entities, yet it also **bypasses** several JPA mechanisms:
 
-- Dirty checking của entity đã managed.
-- Lifecycle callback `@PreRemove`, `@PostRemove` trên entity không được ORM thao tác từng hàng.
-- Kiểm tra nghiệp vụ đang nằm trong helper hoặc service nếu gọi SQL độc lập.
-- Optimistic locking `@Version` nếu câu SQL không thực hiện điều kiện version tương ứng.
-- Đồng bộ trạng thái collection đã load trong persistence context hiện tại.
+- Dirty checking of already-managed entities.
+- Lifecycle callbacks like `@PreRemove` and `@PostRemove` on entities not operated on row-by-row via the ORM.
+- Business checks residing in helpers or services if SQL is invoked independently.
+- Optimistic locking `@Version` unless the SQL explicitly checks/updates version conditions.
+- Synchronizing already-loaded collections in the current persistence context.
 
-Nếu đã tải `user.groups` bằng JPA rồi dùng JDBC chèn/xóa trong cùng transaction, collection đang managed có thể **lỗi thời**. Thiết kế tốt là tách rõ đường bulk và đường ORM trong các transaction/đơn vị công việc thích hợp; khi buộc phối hợp, chủ động `flush` thay đổi JPA chưa gửi, rồi `clear` hoặc tải lại khi cần. `clear()` detach **toàn bộ** entity managed; không gọi một cách vô thức sau khi có các thay đổi chưa flush.
+If you have loaded `user.groups` via JPA and then insert/delete via JDBC in the same transaction, the managed collection can become **stale**. Good design cleanly separates bulk paths and ORM paths into appropriate transactions/units of work; when forced to combine them, proactively `flush` pending JPA changes, then `clear` or reload when needed. `clear()` detaches **all** managed entities; never call it blindly while unflushed changes exist.
 
-## 14. Bulk JPQL khi đã có entity Membership
+## 14. Bulk JPQL once `Membership` is an entity
 
-Với `Membership` là entity, có thể dùng bulk JPQL:
+With `Membership` as an entity, bulk JPQL can be used:
 
 ```java
 int removed = em.createQuery(
@@ -741,165 +741,165 @@ int removed = em.createQuery(
     .executeUpdate();
 ```
 
-Phải thực hiện trong transaction. Tùy lượng ID và DB, chia danh sách thành các batch có kích thước phù hợp. Trước bulk delete, cần tính đến các thay đổi JPA đang chờ và trạng thái managed còn tồn tại. Bulk JPQL không chạy đầy đủ lifecycle và version checking như `em.remove(entity)` từng đối tượng; **trạng thái entity đã được tải có thể cũ sau bulk operation**.
+This must execute inside a transaction. Depending on ID volume and DB, split the list into appropriately sized batches. Before a bulk delete, account for pending JPA changes and existing managed state. Bulk JPQL does not run full lifecycle callbacks and version checks like per-object `em.remove(entity)`; **already-loaded entity state can become stale after a bulk operation**.
 
-Ngược lại, với ánh xạ `@ManyToMany` thuần túy, bảng nối **không phải entity** nên không thể viết JPQL `DELETE FROM user_group` như thể `user_group` là tên entity. Muốn thao tác trực tiếp bảng nối thì cần native SQL/JDBC hoặc chuyển sang association entity.
+Conversely, with a pure `@ManyToMany` mapping, the join table **is not an entity**, so you cannot write JPQL `DELETE FROM user_group` as if `user_group` were an entity name. Direct manipulation of the join table requires native SQL/JDBC or switching to an association entity.
 
-## 15. Index, query plan và giới hạn ghi
+## 15. Indexes, query plans, and write limits
 
-Đánh giá hiệu năng quan hệ nhiều-nhiều phải xét cả đọc và ghi:
+Evaluating many-to-many performance must consider both reads and writes:
 
-| Yêu cầu | Index/thiết kế gợi ý | Chi phí hoặc đánh đổi |
+| Requirement | Suggested index/design | Cost or trade-off |
 |---|---|---|
-| Kiểm tra `(user_id, group_id)` | PK/UNIQUE `(user_id, group_id)` | Bảo vệ trùng, hỗ trợ exact lookup |
-| Lấy nhóm của một user | Index bắt đầu bằng `user_id` | Hỗ trợ lọc; tải bao nhiêu hàng vẫn phụ thuộc page |
-| Lấy thành viên của một group | Index bắt đầu bằng `group_id` | Thêm index tăng chi phí ghi và dung lượng |
-| Page theo `joined_at` | Index `(user_id, joined_at, id)` cho bảng membership | Cần duy trì khi INSERT/DELETE |
-| Xóa một nhóm rất lớn | Batch DELETE, kiểm tra FK và lock | Một transaction khổng lồ có thể giữ khóa lâu |
-| Tạo hàng loạt liên kết | JDBC batch, staging/merge/upsert tùy DB | Cần bảo vệ uniqueness và idempotency |
+| Check `(user_id, group_id)` | PK/UNIQUE `(user_id, group_id)` | Prevents duplicates, supports exact lookup |
+| Fetch a user's groups | Index starting with `user_id` | Supports filtering; row volume still depends on paging |
+| Fetch a group's members | Index starting with `group_id` | Extra index increases write cost and storage |
+| Page by `joined_at` | Index `(user_id, joined_at, id)` on membership table | Must be maintained on INSERT/DELETE |
+| Delete a very large group | Batch DELETE, check FKs and locks | One giant transaction can hold locks too long |
+| Create links in bulk | JDBC batch, staging/merge/upsert per DB | Must protect uniqueness and idempotency |
 
-**Index không miễn phí**: mỗi INSERT/DELETE vào bảng nối phải cập nhật các index liên quan. Thêm index chỉ khi có workload đọc tương ứng và hiệu quả đã được kiểm tra bằng `EXPLAIN`/`EXPLAIN ANALYZE` và thống kê DB.
+**Indexes are not free**: every INSERT/DELETE on the join table must update associated indexes. Add an index only when a matching read workload exists and effectiveness has been verified via `EXPLAIN`/`EXPLAIN ANALYZE` and DB statistics.
 
-### Cảnh giác với một transaction quá lớn
+### Beware of overly large transactions
 
-Xóa 500.000 liên kết trong một transaction có thể tạo lượng log/undo lớn, giữ khóa lâu và làm chậm các tác vụ khác. Có thể cân nhắc chia lô, nhưng chia transaction làm thay đổi tính nguyên tử: hệ thống có thể quan sát trạng thái **đã xử lý một phần**. Cần định nghĩa rõ điều kiện hoàn thành, cơ chế retry và dữ liệu được phép hiển thị trong lúc xử lý.
+Deleting 500,000 links in a single transaction can generate huge redo/undo logs, hold locks for a long time, and slow other tasks. Chunking can be considered, though splitting transactions changes atomicity: the system can observe **partially processed** state. Define clear completion criteria, retry mechanisms, and what data may be shown mid-process.
 
-Ví dụ xóa hàng loạt theo khóa ID hoặc theo dải ID ổn định, mỗi batch trong transaction riêng, rồi đánh dấu job hoàn tất. Cách này phù hợp với tác vụ nền có thể tiếp tục sau lỗi; với nghiệp vụ đòi hỏi tất cả hoặc không gì cả, phải dùng chiến lược khác và chấp nhận chi phí transaction.
+For example, batch-delete by ID keys or stable ID ranges, each batch in its own transaction, then mark the job complete. This suits background jobs that can resume after failures; for business flows requiring all-or-nothing atomicity, use a different strategy and accept the transaction cost.
 
-## 16. Transaction, cạnh tranh ghi và tính nhất quán
+## 16. Transactions, write contention, and consistency
 
-Giả sử hai request cùng thêm một user vào một group:
+Suppose two requests concurrently add a user to a group:
 
-1. Request A kiểm tra chưa có liên kết.
-2. Request B cũng kiểm tra chưa có liên kết.
-3. Cả hai cùng thử INSERT.
+1. Request A checks and sees no link yet.
+2. Request B also checks and sees no link yet.
+3. Both attempt to INSERT.
 
-Kiểm tra tồn tại trong Java không giải quyết được race condition. **Unique constraint** trên `(user_id, group_id)` là hàng rào cuối cùng bảo vệ dữ liệu. Sau khi một transaction bị lỗi unique, thông thường cần rollback rồi xử lý retry/response trong transaction mới nếu nghiệp vụ cho phép.
+Existence checks in Java do not solve race conditions. A **unique constraint** on `(user_id, group_id)` is the final barrier protecting data. After one transaction fails with a unique error, you normally must roll back and handle retry/response in a new transaction if the business permits.
 
-### Optimistic locking của entity cha có đủ không?
+### Is optimistic locking on the parent entity enough?
 
-`@Version` ở `UserAccount` không tự bảo đảm mọi thay đổi của bảng nối đều tăng version trong mọi provider, mapping hoặc con đường SQL. Khi giao dịch cấp quyền có quy tắc chặt chẽ, cần đánh giá chính sách cạnh tranh trực tiếp: unique constraint, row locking, version của membership, hoặc khóa/lệnh điều kiện ở DB phù hợp.
+`@Version` on `UserAccount` does not automatically guarantee every join table change increments the version across all providers, mappings, or SQL paths. When permission-granting transactions have strict rules, evaluate concurrency policies directly: unique constraints, row locking, membership versioning, or appropriate DB locks/conditional updates.
 
-### Xóa entity UserAccount hoặc AccessGroup
+### Deleting `UserAccount` or `AccessGroup` entities
 
-Bảng nối có FK nên xóa một user/group phải xử lý các hàng liên kết trước hoặc có `ON DELETE CASCADE` phù hợp. Cần phân biệt **xóa liên kết** với **xóa entity đích**: với nhiều-nhiều, nhóm quyền có thể đang được hàng nghìn user sử dụng. Không cascade remove từ một user tới các group dùng chung.
+Because the join table has FKs, deleting a user/group must handle link rows first or have appropriate `ON DELETE CASCADE`. Distinguish **deleting a link** from **deleting the target entity**: in many-to-many, a permission group may be used by thousands of users. Never cascade remove from a user to shared groups.
 
-### Inverse collection có thể lỗi thời sau SQL trực tiếp
+### Inverse collections can become stale after direct SQL
 
-Sau một bulk change, `group.members` hoặc `user.groups` đã khởi tạo có thể không phản ánh DB cho đến khi context được reset/tải lại. Đừng serialize hay kiểm tra các collection cũ rồi kết luận giao dịch bulk đã sai; đồng thời cũng đừng bỏ qua việc refresh khi cần trả về dữ liệu mới nhất.
+After a bulk change, an already-initialized `group.members` or `user.groups` may not reflect the DB until the context is reset/reloaded. Do not serialize or inspect stale collections and conclude the bulk transaction failed; equally, do not skip refreshing when the latest data must be returned.
 
-## 17. Cách đo hiệu năng có hệ thống
+## 17. Measuring performance systematically
 
-Thay vì mặc định chuyển mọi `@ManyToMany` sang JDBC, hãy xác định tác vụ nào thực sự chậm và đo cả hai hướng:
+Instead of blindly converting every `@ManyToMany` to JDBC, pinpoint which operations are actually slow and measure both approaches:
 
-1. **Lượng liên kết:** phân phối số group/user, mức trung bình, p95/p99, số cực lớn; tránh chỉ test với 5–10 phần tử.
-2. **Số câu SQL:** theo dõi N+1, các SELECT khởi tạo collection, INSERT/DELETE phát ra khi sửa collection.
-3. **Số hàng và cột trả về:** xem query có tải cả entity khi chỉ cần ID hay không.
-4. **SQL execution plan:** kiểm tra scan, join, sort, index bằng công cụ phù hợp của DB.
-5. **Tài nguyên JVM:** heap, allocation rate, GC, thời gian giữ persistence context và số entity managed.
-6. **Transaction:** thời gian, lock wait, deadlock, rollback và xung đột unique.
-7. **Endpoint/job:** p50/p95/p99 latency, throughput, số lượng liên kết xử lý mỗi giây và lỗi dưới tải.
-8. **Tính đúng đắn:** kết quả sau commit có đúng số liên kết, không trùng, không còn stale collection trong dữ liệu trả về?
+1. **Link counts:** distribution of groups per user—mean, p95/p99, extreme outliers; avoid testing only with 5–10 elements.
+2. **SQL count:** trace N+1, collection-initialization SELECTs, and INSERT/DELETE statements emitted when mutating collections.
+3. **Returned rows and columns:** check whether queries load entire entities when only IDs are needed.
+4. **SQL execution plan:** inspect scans, joins, sorts, and indexes with appropriate DB tools.
+5. **JVM resources:** heap, allocation rate, GC, persistence context lifetime, and managed entity count.
+6. **Transactions:** duration, lock waits, deadlocks, rollbacks, and unique conflicts.
+7. **Endpoint/job:** p50/p95/p99 latency, throughput, links processed per second, and error rate under load.
+8. **Correctness:** after commit, do results have exact link counts, zero duplicates, and no stale collections in returned data?
 
-Ví dụ một kịch bản so sánh có cơ sở:
+Example of a grounded comparison plan:
 
-| Cách thực hiện | Tác vụ | Cần theo dõi |
+| Approach | Task | What to monitor |
 |---|---|---|
-| `user.getGroups().contains(group)` | Kiểm tra membership | SQL và số hàng được khởi tạo |
-| JPQL `COUNT` theo hai ID | Kiểm tra membership | Query plan, index và latency |
-| `user.addGroup(group)` | Thêm một liên kết | SQL đọc trước/ghi sau, heap, snapshot |
-| `em.persist(new Membership(...))` | Thêm một liên kết | Số query, việc kiểm tra FK/unique |
-| JDBC batch insert | Thêm nhiều liên kết | Throughput, lock, round trip, lỗi duplicate |
-| Dùng `JOIN FETCH` trên list user | Hiển thị nhiều nhóm | Số hàng join, memory, pagination |
+| `user.getGroups().contains(group)` | Check membership | SQL and number of rows initialized |
+| JPQL `COUNT` by two IDs | Check membership | Query plan, indexes, and latency |
+| `user.addGroup(group)` | Add one link | Pre-read/post-write SQL, heap, snapshot |
+| `em.persist(new Membership(...))` | Add one link | Query count, FK/unique checks |
+| JDBC batch insert | Add many links | Throughput, locks, round trips, duplicate errors |
+| `JOIN FETCH` on user list | Display many groups | Joined row count, memory, pagination |
 
-Chạy trên **cùng database engine, dữ liệu có kích thước và phân phối gần production, cùng ranh giới transaction, cùng connection pool và tải tương đương**. Bảng trên là **kế hoạch đo**, không phải khẳng định số đo hay thứ hạng hiệu năng.
+Run on the **same database engine, production-like data size and distribution, identical transaction boundaries, identical connection pool, and equivalent load**. The table above is a **measurement plan**, not a claim of measured numbers or performance rankings.
 
-### Công cụ quan sát
+### Observability tools
 
-Trong môi trường học và phát triển, bật log SQL của JPA provider kèm bind parameter khi phù hợp nhưng tránh ghi dữ liệu nhạy cảm. Có thể dùng Hibernate statistics, datasource proxy, APM, metric JDBC và công cụ query plan của DB. Hibernate SQL log cho thấy câu lệnh; **không tự đo được toàn bộ chi phí mạng, CPU/GC, lock và việc serialize**.
+In learning and development environments, enable JPA provider SQL logging with bind parameters when appropriate, while avoiding logging sensitive data. You can use Hibernate statistics, datasource proxies, APM, JDBC metrics, and DB query-plan tools. Hibernate SQL logs show statements; **they do not measure total network cost, CPU/GC, locks, or serialization**.
 
-## 18. Ma trận lựa chọn phương án
+## 18. Decision matrix
 
-| Quy mô và nhu cầu | Phương án nên cân nhắc | Lý do |
+| Scale and need | Option to consider | Reason |
 |---|---|---|
-| Tập liên kết nhỏ, thao tác qua domain object thường xuyên | `@ManyToMany` với `Set` và helper hai chiều | Dễ diễn đạt mô hình, mã ít |
-| Chỉ cần đọc số lượng/trạng thái tồn tại | JPQL count/projection hoặc SQL `EXISTS` | Tránh materialize toàn bộ collection |
-| Hiển thị danh sách lớn có phân trang | DTO query theo liên kết và index phù hợp | Giới hạn hàng và cột trả về |
-| Liên kết có metadata, trạng thái hoặc vòng đời riêng | `Membership` association entity | Quản lý từng hàng liên kết như dữ liệu độc lập |
-| Thêm/xóa hàng chục nghìn liên kết theo lô | JDBC batch/native SQL, hoặc entity liên kết với batch có kiểm soát | Giảm overhead collection tracking |
-| Cần thay đổi theo luật nghiệp vụ phức tạp của từng membership | Association entity và service có transaction | Giữ validation, event, audit rõ ràng |
-| Cần di chuyển hàng loạt liên kết nhưng ứng dụng vẫn tải graph JPA | Tách đường bulk và quy tắc refresh/clear | Tránh state của persistence context lỗi thời |
+| Small link sets, frequent domain-object manipulation | `@ManyToMany` with `Set` and bidirectional helpers | Clear model expression, minimal code |
+| Only need counts or existence status | JPQL count/projection or SQL `EXISTS` | Avoids materializing entire collections |
+| Paginating large lists | Link-based DTO query and matching indexes | Bounds returned rows and columns |
+| Links have metadata, status, or own lifecycle | `Membership` association entity | Manages each link row as independent data |
+| Batch adding/deleting tens of thousands of links | JDBC batch/native SQL, or link entity with controlled batching | Reduces collection-tracking overhead |
+| Changes involve complex per-membership business rules | Association entity and transactional service | Keeps validation, events, and audit explicit |
+| Bulk moving links while app also loads JPA graphs | Separate bulk paths and refresh/clear rules | Avoids stale persistence context state |
 
-**Không tồn tại một ngưỡng cố định như “trên 1.000 liên kết thì luôn bỏ `@ManyToMany`”.** Quyết định phụ thuộc phân phối dữ liệu, tần suất thao tác, cách ORM mapping, yêu cầu nhất quán và kết quả đo thực tế.
+**There is no fixed threshold such as "above 1,000 links always drop `@ManyToMany`".** The decision depends on data distribution, operation frequency, ORM mapping, consistency requirements, and actual measurements.
 
-## 19. Các hiểu nhầm thường gặp
+## 19. Common misconceptions
 
-**“`LAZY` đảm bảo collection không bao giờ bị tải quá nhiều.”** Không. LAZY chỉ trì hoãn việc tải; một lần truy cập có thể khởi tạo toàn bộ tập lớn.
+**"`LAZY` guarantees a collection will never be over-loaded."** No. LAZY only defers loading; a single access can initialize the entire large set.
 
-**“`Set.add` có độ phức tạp O(1), nên thêm quan hệ cũng O(1).”** Không thể suy diễn chi phí ORM/DB từ `HashSet` trong bộ nhớ. Có thể phải tải collection, lấy snapshot và ghi SQL.
+**"`Set.add` is O(1), so adding a relationship is also O(1)."** You cannot extrapolate ORM/DB cost from an in-memory `HashSet`. It may load the collection, take snapshots, and write SQL.
 
-**“`JOIN FETCH` luôn xử lý N+1 tốt nhất.”** Nó có thể giảm round trip nhưng vẫn tạo số hàng join rất lớn và gây khó phân trang collection.
+**"`JOIN FETCH` is always the best fix for N+1."** It can reduce round trips yet still produce huge joined row counts and break collection pagination.
 
-**“Bảng nối không có field khác thì không cần entity riêng.”** Với bulk update hoặc truy vấn bảng nối độc lập ở quy mô lớn, association entity vẫn có thể có ích dù không có metadata nghiệp vụ.
+**"A join table with no extra fields never needs its own entity."** For bulk updates or independent join-table queries at large scale, an association entity can still help even without business metadata.
 
-**“Bật batch size là đủ.”** Batch chỉ cải thiện một phần round trip; không giải quyết sai phạm vi dữ liệu, collection lớn hoặc transaction thiếu kiểm soát.
+**"Enabling batch size is enough."** Batching only improves round trips to a point; it does not fix wrong data scope, oversized collections, or uncontrolled transactions.
 
-**“Xóa khỏi inverse collection là JPA sẽ xóa hàng liên kết.”** Với `mappedBy`, thay đổi owning side mới là cơ sở ánh xạ liên kết; nên giữ hai phía nhất quán nếu dùng model hai chiều.
+**"Removing from the inverse collection makes JPA delete the link row."** With `mappedBy`, changes on the owning side drive link mapping; keep both sides consistent if using a bidirectional model.
 
-**“CascadeType.REMOVE giúp dọn mọi liên kết an toàn.”** Cascade remove sang entity đích trong nhiều-nhiều có thể xóa dữ liệu được nhiều nơi dùng chung. Xóa liên kết khác với xóa group.
+**"`CascadeType.REMOVE` cleans up all links safely."** Cascading remove to target entities in many-to-many can delete data shared across many places. Removing a link is different from deleting a group.
 
-**“Kiểm tra có link trước khi insert ngăn được trùng.”** Không hoàn toàn khi có transaction đồng thời; cần unique constraint và chính sách xử lý lỗi.
+**"Checking link existence before insert prevents duplicates."** Not completely under concurrent transactions; unique constraints and error-handling policies are required.
 
-## 20. Bài tập thực hành
+## 20. Practice exercises
 
-### Bài 1 — Đo số truy vấn khi tải collection
+### Exercise 1 — Measuring queries when loading collections
 
-Tạo 100 user, mỗi user có 1.000 group trong môi trường thử nghiệm. Viết hai cách lấy số group:
+Create 100 users, each with 1,000 groups in a test environment. Write two ways to get group count:
 
-- Cách A: tải user và gọi `user.getGroups().size()`.
-- Cách B: dùng JPQL `COUNT(g)`.
+- Option A: load the user and call `user.getGroups().size()`.
+- Option B: use JPQL `COUNT(g)`.
 
-Quan sát số SELECT, số hàng được đọc, thời gian và lượng object được khởi tạo. Giải thích vì sao không nên chỉ nhìn vào số câu SQL.
+Observe SELECT count, rows read, duration, and allocated objects. Explain why you should not look at SQL statement count alone.
 
-### Bài 2 — Tìm nguyên nhân của N+1
+### Exercise 2 — Finding the cause of N+1
 
-Tạo trang hiển thị 50 user cùng số nhóm. So sánh việc lặp qua `getGroups().size()` với query DTO tổng hợp theo user ID. Dùng SQL log hoặc thống kê query để xác định round trip và hàng trả về.
+Build a page showing 50 users along with their group counts. Compare iterating `getGroups().size()` against an aggregated DTO query grouped by user ID. Use SQL logs or query statistics to measure round trips and returned rows.
 
-### Bài 3 — Tránh fetch join sai khi phân trang
+### Exercise 3 — Avoiding invalid fetch join pagination
 
-Viết một query `JOIN FETCH u.groups` kèm `setMaxResults(20)`. Giải thích vì sao 20 hàng SQL không tương đương 20 user với collection đầy đủ. Thiết kế lại bằng page user ID và truy vấn dữ liệu nhóm cần thiết.
+Write a `JOIN FETCH u.groups` query with `setMaxResults(20)`. Explain why 20 SQL rows do not equal 20 users with complete collections. Redesign using user ID pagination plus a query for the needed group data.
 
-### Bài 4 — Quan sát INSERT/DELETE của Set và List
+### Exercise 4 — Observing `Set` and `List` INSERT/DELETE behavior
 
-Dùng cùng schema nhưng thử mapping `Set` và một kiểu `List` phù hợp với provider. Thêm/bỏ đúng một phần tử, bật SQL log và ghi số SELECT/INSERT/DELETE/UPDATE. Không suy diễn kết quả trước khi chạy; chú thích version provider và mapping.
+Using the same schema, test a `Set` mapping and an appropriate `List` mapping for your provider. Add/remove a single element, enable SQL logging, and record SELECT/INSERT/DELETE/UPDATE counts. Do not guess results beforehand; note the provider version and mapping.
 
-### Bài 5 — Chuyển sang association entity
+### Exercise 5 — Switching to an association entity
 
-Tạo entity `Membership` với `joinedAt` và unique constraint `(user_id, group_id)`. Viết service thêm membership, query 100 membership đầu tiên của một user và xóa membership theo ID. Giải thích ưu điểm khi collection có hàng trăm nghìn phần tử.
+Create a `Membership` entity with `joinedAt` and a `(user_id, group_id)` unique constraint. Write a service to add a membership, query the first 100 memberships of a user, and delete a membership by ID. Explain the advantages when collections reach hundreds of thousands of elements.
 
-### Bài 6 — Bulk link và idempotency
+### Exercise 6 — Bulk linking and idempotency
 
-Cho một danh sách 20.000 user cần vào group mới. Thiết kế batch insert vào bảng membership, chia lô phù hợp với DB, dùng unique constraint và xử lý retry. Thử gửi lại cùng batch để kiểm tra số liên kết không tăng thêm.
+Given a list of 20,000 users to add to a new group, design a batch insert into the membership table, split into DB-appropriate batches, using a unique constraint and retry handling. Resend the same batch to verify link count does not increase.
 
-### Bài 7 — Kiểm tra state cũ sau bulk SQL
+### Exercise 7 — Inspecting stale state after bulk SQL
 
-Tải `user.groups` trong một persistence context. Sau đó thực hiện SQL trực tiếp thêm hoặc xóa liên kết bằng JDBC cùng transaction. Quan sát collection trong Java trước và sau khi làm mới context. Giải thích vai trò của `flush`, `clear` và transaction.
+Load `user.groups` inside a persistence context. Then execute direct SQL via JDBC to add or remove a link in the same transaction. Observe the Java collection before and after refreshing the context. Explain the roles of `flush`, `clear`, and transactions.
 
-### Bài 8 — Thiết kế index hai chiều
+### Exercise 8 — Designing bidirectional indexes
 
-Với bảng `user_group` có PK `(user_id, group_id)`, phân tích query lấy tất cả user của một group. Đề xuất index mới, xem `EXPLAIN` và đánh giá lợi ích truy vấn so với chi phí duy trì index khi ghi.
+Given `user_group` with PK `(user_id, group_id)`, analyze a query fetching all users of a group. Propose a new index, inspect `EXPLAIN`, and evaluate read gains against index maintenance costs on writes.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-1. **Vì sao một `@ManyToMany(fetch = LAZY)` vẫn có thể tốn nhiều RAM?** Vì khi khởi tạo, collection có thể tải toàn bộ liên kết và entity liên quan vào persistence context.
-2. **Có nên gọi `size()` trên collection 100.000 phần tử để lấy số lượng?** Nên ưu tiên query count rõ ràng, vì việc gọi `size()` không portable về tối ưu SQL.
-3. **Owning side của ví dụ là phía nào?** `UserAccount.groups` có `@JoinTable`; `AccessGroup.members` là inverse side với `mappedBy`.
-4. **Vì sao fetch join collection cùng pagination nguy hiểm?** Một entity gốc có thể tạo nhiều hàng SQL, khiến giới hạn hàng không phản ánh số entity/collection đầy đủ.
-5. **Nếu thêm một liên kết, có chắc chỉ một INSERT không?** Không. Có thể phát SELECT để khởi tạo collection hoặc thao tác tracking bổ sung tùy provider/mapping.
-6. **Khi nào association entity `Membership` hợp lý?** Khi cần xử lý độc lập từng hàng liên kết, có metadata, truy vấn phân trang, batch hoặc quyền/vòng đời riêng.
-7. **SQL bulk có tự đồng bộ collection JPA đã khởi tạo không?** Không. Persistence context có thể giữ trạng thái cũ; cần chiến lược đồng bộ/đổi transaction rõ ràng.
-8. **Unique constraint dùng để làm gì khi batch insert?** Ngăn hai transaction cùng tạo một cặp liên kết trùng, dù Java đã có kiểm tra tồn tại.
-9. **Thêm index luôn làm hệ thống nhanh hơn?** Không. Index có chi phí lưu trữ và cập nhật; cần đo dựa trên workload.
-10. **Có một ngưỡng số lượng liên kết cố định để bỏ `@ManyToMany` không?** Không. Cần đo kích thước tập, mô hình truy cập, SQL và tài nguyên thực tế.
+1. **Why can a `@ManyToMany(fetch = LAZY)` still consume a lot of RAM?** Because once initialized, the collection can load all links and related entities into the persistence context.
+2. **Should `size()` be called on a 100,000-element collection to get a count?** Prefer an explicit count query, because `size()` SQL optimization is not portable.
+3. **Which side is the owning side in the example?** `UserAccount.groups` with `@JoinTable`; `AccessGroup.members` is the inverse side with `mappedBy`.
+4. **Why is collection fetch join combined with pagination dangerous?** One root entity can produce multiple SQL rows, so row limits do not reflect the count of complete entities/collections.
+5. **When adding a link, is it guaranteed to issue only a single INSERT?** No. A SELECT to initialize the collection or extra tracking operations may run depending on provider/mapping.
+6. **When does a `Membership` association entity make sense?** When link rows must be handled independently, carry metadata, require paginated queries, batching, or have separate permissions/lifecycles.
+7. **Does bulk SQL automatically synchronize already-initialized JPA collections?** No. The persistence context can hold stale state; clear synchronization/transaction boundaries are needed.
+8. **What is a unique constraint used for during batch inserts?** Preventing two transactions from creating duplicate link pairs even when Java performs existence checks.
+9. **Does adding an index always make the system faster?** No. Indexes carry storage and update costs; measure based on workload.
+10. **Is there a fixed link-count threshold to abandon `@ManyToMany`?** No. Measure actual set sizes, access patterns, SQL, and resource usage.
 
-**Ghi nhớ:** Chi phí của quan hệ nhiều-nhiều lớn đến từ **số liên kết bị tải**, **đồ thị entity và collection phải theo dõi**, **số câu SQL/round trip** và **mức thay đổi được ghi xuống bảng nối**. `@ManyToMany` rất hữu ích khi thao tác trên tập có kích thước kiểm soát được. Khi chỉ cần đếm, kiểm tra tồn tại hoặc lấy một trang dữ liệu, hãy truy vấn trực tiếp nhu cầu đó. Với liên kết rất lớn, cập nhật hàng loạt hay quan hệ có metadata riêng, cân nhắc **association entity `Membership`**, JDBC/bulk SQL, index phù hợp và ranh giới transaction được thiết kế rõ ràng.
+**Takeaway:** The cost of large many-to-many relationships comes from **the number of links loaded**, **the entity and collection graphs tracked**, **SQL statement/round-trip counts**, and **write volume against the join table**. `@ManyToMany` is very useful when operating on bounded sets. When you only need counts, existence checks, or a single page of data, query directly for that need. For very large link sets, bulk updates, or relationships with dedicated metadata, consider a **`Membership` association entity**, JDBC/bulk SQL, appropriate indexes, and well-designed transaction boundaries.

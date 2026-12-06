@@ -1,30 +1,30 @@
-# Xử lý UUID, JSON và các kiểu riêng qua cơ chế của driver trong JDBC
+# Handling UUID, JSON, and Custom Types via Driver Mechanisms in JDBC
 
-Trong chương **Kiểu SQL nâng cao**, ứng dụng Java truy cập cơ sở dữ liệu quan hệ qua JDBC có thể gặp những cột không ánh xạ đơn giản thành `String`, `long` hoặc `BigDecimal`: khóa kiểu UUID, tài liệu JSON/JSONB, enum, kiểu địa lý, kiểu do người dùng tự định nghĩa (*user-defined type*) và các kiểu riêng của hệ quản trị. Chúng thường rất tiện trong SQL nhưng cũng dễ làm giảm **tính khả chuyển** giữa các cơ sở dữ liệu.
+In the **Advanced SQL Types** chapter, Java applications accessing relational databases through JDBC may encounter columns that do not map simply to `String`, `long`, or `BigDecimal`: UUID keys, JSON/JSONB documents, enums, spatial types, *user-defined types*, and DBMS-specific types. These are often very convenient in SQL, yet easily reduce **portability** across databases.
 
-Ví dụ, PostgreSQL có kiểu `uuid` và `jsonb`; một hệ quản trị khác có thể lưu UUID bằng `CHAR(36)` hoặc `BINARY(16)`, còn JSON được lưu bằng một kiểu JSON riêng hoặc kiểu văn bản có kiểm tra hợp lệ. Cùng một lệnh `PreparedStatement.setObject(...)` không nhất thiết hoạt động giống nhau trên các driver. Nắm được **kiểu SQL thực**, **kiểu Java**, **kiểu mà driver nhận/trả** và **cơ chế ép kiểu** là điều kiện để CRUD hoạt động đúng.
+For example, PostgreSQL has `uuid` and `jsonb` types; another DBMS may store UUIDs as `CHAR(36)` or `BINARY(16)`, while storing JSON in a proprietary JSON type or a validated text type. The same `PreparedStatement.setObject(...)` call does not necessarily behave identically across drivers. Knowing the **actual SQL type**, **Java type**, **types accepted/returned by the driver**, and **casting mechanisms** is essential for correct CRUD behavior.
 
-Bài này hướng dẫn làm việc với `java.util.UUID` và JSON, nhận diện `Types.OTHER`, dùng `setObject`/`getObject`, ép kiểu SQL có chủ đích, sử dụng đối tượng riêng của driver khi cần và thiết kế đường tương thích qua `DataSource`, `PreparedStatement`, `ResultSet` và transaction.
+This lesson guides you through working with `java.util.UUID` and JSON, recognizing `Types.OTHER`, using `setObject`/`getObject`, applying deliberate SQL casts, using driver-specific objects when needed, and designing compatibility paths across `DataSource`, `PreparedStatement`, `ResultSet`, and transactions.
 
-## 1. Vì sao UUID, JSON và kiểu riêng cần chú ý?
+## 1. Why Do UUID, JSON, and Custom Types Need Attention?
 
-JDBC chuẩn hóa nhiều kiểu SQL thông qua `java.sql.Types` hoặc `JDBCType`, nhưng không thể áp đặt một biểu diễn Java duy nhất cho mọi kiểu do DB bổ sung.
+JDBC standardizes many SQL types via `java.sql.Types` or `JDBCType`, yet cannot mandate a single Java representation for every database-added type.
 
-| Dữ liệu | Biểu diễn Java thường dùng | Biểu diễn SQL có thể gặp | Lưu ý khi dùng JDBC |
+| Data | Common Java Representation | Potential SQL Representation | Notes When Using JDBC |
 | --- | --- | --- | --- |
-| UUID | `java.util.UUID`, hoặc chuỗi chuẩn | PostgreSQL `uuid`; SQL Server `uniqueidentifier`; `CHAR(36)`/`BINARY(16)` | Hỗ trợ `setObject(UUID)`/`getObject(UUID.class)` tùy driver |
-| Tài liệu JSON | Chuỗi JSON, cây đối tượng đã parse, DTO | PostgreSQL `json`/`jsonb`; MySQL `JSON`; kiểu văn bản hoặc JSON riêng | Có thể cần CAST trong SQL hoặc đối tượng driver để xác định kiểu |
-| Enum SQL | `String`/Java enum | Kiểu enum của DB hoặc `VARCHAR` có ràng buộc | Không giả định `setObject(JavaEnum)` hoạt động |
-| Mảng SQL | `java.sql.Array` | `ARRAY` hoặc mảng riêng của DB | Có `createArrayOf` nhưng việc hỗ trợ phần tử/kiểu phụ thuộc DB |
-| Kiểu tự định nghĩa/địa lý | Class riêng của thư viện hoặc dạng text/binary chuẩn | UDT, geometry, hstore, v.v. | Thường cần API driver, converter hoặc cú pháp SQL đặc thù |
+| UUID | `java.util.UUID`, or canonical string | PostgreSQL `uuid`; SQL Server `uniqueidentifier`; `CHAR(36)`/`BINARY(16)` | `setObject(UUID)`/`getObject(UUID.class)` support depends on the driver |
+| JSON document | JSON string, parsed object tree, DTO | PostgreSQL `json`/`jsonb`; MySQL `JSON`; text or proprietary JSON type | May need SQL `CAST` or a driver object to specify the type |
+| SQL Enum | `String`/Java enum | DB enum type or `VARCHAR` with constraints | Do not assume `setObject(JavaEnum)` works |
+| SQL Array | `java.sql.Array` | `ARRAY` or DB-specific array | `createArrayOf` exists, but element/type support depends on the DB |
+| User-defined / spatial type | Library-specific class or standard text/binary form | UDT, geometry, hstore, etc. | Often needs driver APIs, converters, or specific SQL syntax |
 
-`Types.OTHER` là mã JDBC thường xuất hiện khi driver gặp kiểu SQL không có ánh xạ chuẩn tương ứng. **`Types.OTHER` không cho biết đó là UUID, JSON hay một kiểu nào cụ thể**: phải xem thêm tên kiểu do DB cung cấp và tài liệu driver.
+`Types.OTHER` is a JDBC code that commonly appears when a driver encounters a SQL type without a standard mapping. **`Types.OTHER` does not tell you whether it is UUID, JSON, or some other type**: you must check the DB-provided type name and driver documentation.
 
-> **Nguyên tắc:** Chọn kiểu Java dựa trên ý nghĩa dữ liệu, đồng thời xác minh hợp đồng chuyển đổi giữa ứng dụng, driver và loại cột SQL thật. Đừng chỉ thử ép `Object` rồi suy ra rằng mọi driver đều xử lý như nhau.
+> **Principle:** Choose Java types based on data semantics, while verifying the conversion contract between the application, driver, and actual SQL column type. Never test casting an `Object` once and assume every driver behaves the same.
 
-## 2. UUID: phân biệt kiểu UUID gốc với chuỗi và nhị phân
+## 2. UUID: Distinguishing Native UUID Types from Strings and Binary
 
-UUID là định danh 128 bit, thường được hiển thị ở dạng 36 ký tự có dấu gạch nối, ví dụ `550e8400-e29b-41d4-a716-446655440000`. Java biểu diễn bằng `java.util.UUID`:
+A UUID is a 128-bit identifier, commonly formatted as 36 hyphenated characters, e.g., `550e8400-e29b-41d4-a716-446655440000`. Java represents it with `java.util.UUID`:
 
 ```java
 import java.util.UUID;
@@ -36,18 +36,18 @@ System.out.println(canonical);
 // 550e8400-e29b-41d4-a716-446655440000
 ```
 
-Ứng dụng cần **nhất quán kiểu lưu trữ**:
+Applications must **use a consistent storage type**:
 
-- **Cột UUID gốc:** DB hiểu đây là UUID; có thể kiểm tra giá trị, so sánh và lập chỉ mục bằng chức năng riêng. Cách bind phổ biến là `setObject(index, uuid)` nếu driver có hỗ trợ.
-- **`CHAR(36)` hoặc `VARCHAR(36)`:** bind/read dưới dạng chuỗi chuẩn. Dễ chuyển giữa DB nhưng sử dụng nhiều không gian hơn dạng nhị phân và tính đúng đắn cần ràng buộc/kiểm tra.
-- **`BINARY(16)`:** gọn hơn kiểu chuỗi, nhưng phải thống nhất quy ước chuyển 128 bit thành 16 byte, thứ tự byte và cách đọc lại. Không giả định các hệ quản trị dùng một thứ tự byte như nhau.
+- **Native UUID column:** the DB understands it as a UUID and can validate, compare, and index it natively. A common binding is `setObject(index, uuid)` when supported by the driver.
+- **`CHAR(36)` or `VARCHAR(36)`:** bind/read as canonical strings. Easy to port across DBs, though it uses more space than binary and relies on constraints/checks for validity.
+- **`BINARY(16)`:** more compact than strings, yet requires agreeing on how 128 bits map to 16 bytes, byte order, and decoding. Never assume different DBMSs share the same byte order.
 
-Đoạn mã sau phù hợp với **cột chuỗi** đã được chọn theo thiết kế:
+The snippet below fits a **string column** chosen by design:
 
 ```java
 String insertSql = "INSERT INTO external_request (id) VALUES (?)";
 try (PreparedStatement ps = connection.prepareStatement(insertSql)) {
-    ps.setString(1, id.toString()); // Cột id là CHAR/VARCHAR thích hợp.
+    ps.setString(1, id.toString()); // id column is an appropriate CHAR/VARCHAR.
     ps.executeUpdate();
 }
 
@@ -63,41 +63,41 @@ try (PreparedStatement ps = connection.prepareStatement(selectSql)) {
 }
 ```
 
-Đây là đoạn minh họa dùng `connection` còn mở và các import JDBC tương ứng. **Không dùng `setString(...)` lên cột UUID gốc với giả định mọi DB/driver đều ngầm chuyển chuỗi thành UUID.** Nếu driver không tự chuyển, cần cách ép kiểu SQL hoặc cơ chế do driver hỗ trợ.
+This illustrative snippet uses an open `connection` and standard JDBC imports. **Never call `setString(...)` on a native UUID column assuming every DB/driver implicitly converts strings to UUID.** If the driver does not auto-convert, use SQL casting or a driver-supported mechanism.
 
-### Bind UUID vào cột UUID gốc
+### Binding UUID into a Native UUID Column
 
-Với PostgreSQL JDBC, cách dùng phổ biến là:
+With PostgreSQL JDBC, a common usage is:
 
 ```java
 UUID id = UUID.randomUUID();
 
 try (PreparedStatement ps = connection.prepareStatement(
         "INSERT INTO app_event (id, payload) VALUES (?, CAST(? AS jsonb))")) {
-    ps.setObject(1, id);  // PostgreSQL JDBC nhận UUID cho cột uuid.
+    ps.setObject(1, id);  // PostgreSQL JDBC accepts UUID for uuid columns.
     ps.setString(2, "{\"event\":\"created\"}");
     ps.executeUpdate();
 }
 ```
 
-Với driver hỗ trợ đọc có kiểu đích, có thể dùng `resultSet.getObject("id", UUID.class)`. Trong tình huống driver chỉ trả chuỗi, thử `UUID.fromString(resultSet.getString("id"))` sau khi xác minh định dạng. `getObject(index, Class<T>)` là API JDBC chuẩn, **nhưng khả năng chuyển đổi một kiểu riêng của DB sang `UUID` là do driver triển khai**.
+With drivers supporting typed reads, use `resultSet.getObject("id", UUID.class)`. When a driver returns only a string, use `UUID.fromString(resultSet.getString("id"))` after verifying the format. `getObject(index, Class<T>)` is a standard JDBC API, **but converting a DB-specific type into `UUID` is implemented by the driver**.
 
-## 3. JSON: một cấu trúc dữ liệu, nhiều kiểu SQL
+## 3. JSON: One Data Format, Many SQL Types
 
-JSON là định dạng trao đổi dữ liệu gồm object, array, string, number, boolean và `null`. Việc có chuỗi JSON hợp lệ trong Java **không đồng nghĩa** driver biết tham số `?` nên là kiểu JSON của DB.
+JSON is a data interchange format supporting objects, arrays, strings, numbers, booleans, and `null`. Having a valid JSON string in Java **does not tell** the driver that a `?` parameter should be treated as a DB JSON type.
 
-Một số cách lưu thông dụng:
+Common storage options:
 
-| Lựa chọn | Ưu điểm | Đổi lại |
+| Option | Advantages | Trade-offs |
 | --- | --- | --- |
-| Kiểu JSON/JSONB gốc của DB | DB có thể xác thực JSON, hỗ trợ toán tử, index và truy vấn theo đường dẫn | SQL và mapping JDBC khác nhau giữa sản phẩm |
-| `VARCHAR`/`TEXT`/`CLOB` | Dễ bind bằng `setString`/`setCharacterStream` | DB có thể không kiểm tra JSON hoặc hỗ trợ truy vấn JSON đầy đủ |
-| Bảng quan hệ chuẩn hóa | Ràng buộc dữ liệu và join rõ ràng | Cần schema và phép join cho từng thuộc tính |
+| Native DB JSON/JSONB type | DB can validate JSON, support operators, indexes, and path queries | SQL and JDBC mapping differ across products |
+| `VARCHAR`/`TEXT`/`CLOB` | Easy binding via `setString`/`setCharacterStream` | DB may not validate JSON or fully support JSON queries |
+| Normalized relational tables | Clear data constraints and joins | Requires schemas and joins for individual attributes |
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
--- Cú pháp và hai kiểu uuid/jsonb thuộc PostgreSQL.
+-- Syntax and uuid/jsonb types are specific to PostgreSQL.
 CREATE TABLE app_event (
     id         uuid PRIMARY KEY,
     payload    jsonb NOT NULL,
@@ -105,11 +105,11 @@ CREATE TABLE app_event (
 );
 ```
 
-`jsonb` lưu dạng biểu diễn nhị phân đã xử lý của PostgreSQL, không nhất thiết giữ nguyên khoảng trắng hoặc thứ tự khóa của văn bản đầu vào. `json` và `jsonb` có đặc tính khác nhau về lưu trữ, xử lý khóa trùng, toán tử và lập chỉ mục. **Không dùng so sánh nguyên chuỗi JSON sau khi đọc lại như một phép kiểm tra nội dung tương đương.** Nếu ứng dụng yêu cầu giữ nguyên byte của tài liệu gốc, cần lưu byte gốc bằng kiểu nhị phân hoặc tách thêm cột chứa bản gốc.
+`jsonb` stores PostgreSQL's decomposed binary representation and does not necessarily preserve whitespace or input key ordering. `json` and `jsonb` differ in storage, duplicate-key handling, operators, and indexing. **Never rely on raw string comparison after reading JSON back as a semantic equivalence check.** If the application must preserve exact original bytes, store raw bytes in a binary column or keep a separate original column.
 
-### Cách A: ép kiểu SQL tại nơi sử dụng tham số
+### Approach A: Casting in SQL at the Parameter Site
 
-Ví dụ với PostgreSQL, có thể giữ Java không phụ thuộc vào class driver bằng cách ép kiểu trong SQL:
+With PostgreSQL, you can keep Java independent of driver-specific classes by casting in SQL:
 
 ```java
 import java.sql.Connection;
@@ -128,26 +128,26 @@ public static void insertEvent(Connection connection, UUID id, String json)
         ps.setString(1, id.toString());
         ps.setString(2, json);
         if (ps.executeUpdate() != 1) {
-            throw new SQLException("Không ghi được đúng một sự kiện");
+            throw new SQLException("Failed to insert exactly one event");
         }
     }
 }
 ```
 
-`CAST(? AS uuid)` và `CAST(? AS jsonb)` là cú pháp SQL được **PostgreSQL** hiểu; driver bind tham số ở dạng chuỗi rồi máy chủ chuyển sang kiểu đích. Nếu `json` không hợp lệ, DB có thể ném `SQLException`. **PreparedStatement vẫn tham số hóa giá trị**, kể cả khi dùng `CAST`; không ghép nội dung JSON vào chuỗi SQL.
+`CAST(? AS uuid)` and `CAST(? AS jsonb)` are SQL syntax understood by **PostgreSQL**; the driver binds parameters as strings and the server casts them to the target types. If `json` is invalid, the DB can throw `SQLException`. **`PreparedStatement` still parameterizes values** even with `CAST`; never concatenate JSON content into SQL strings.
 
-Ưu điểm là giữ dependency Java ở JDBC chuẩn. Điểm đánh đổi là SQL phụ thuộc DB, phải thay cho hệ quản trị khác. Cũng không nên suy ra rằng ép kiểu trên máy chủ không có chi phí.
+The advantage is keeping Java dependencies restricted to standard JDBC. The trade-off is DB-specific SQL that must change for other DBMSs. Nor should you assume server-side casting is zero-cost.
 
-### Cách B: đối tượng kiểu riêng của PostgreSQL JDBC
+### Approach B: PostgreSQL JDBC Driver-Specific Type Object
 
-Driver PostgreSQL cung cấp `org.postgresql.util.PGobject` để mang **tên kiểu PostgreSQL và giá trị biểu diễn dạng chuỗi**. Ví dụ với kiểu `jsonb`:
+The PostgreSQL driver provides `org.postgresql.util.PGobject` to carry **a PostgreSQL type name and string value representation**. Example with `jsonb`:
 
 ```java
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.UUID;
-import org.postgresql.util.PGobject; // Phụ thuộc pgjdbc, không thuộc JDK.
+import org.postgresql.util.PGobject; // Depends on pgjdbc, not part of JDK.
 
 public static void insertWithPgObject(
         Connection connection, UUID id, String json) throws SQLException {
@@ -164,17 +164,17 @@ public static void insertWithPgObject(
 }
 ```
 
-`PGobject` là **API riêng của driver PostgreSQL** và yêu cầu dependency `org.postgresql:postgresql` trong dự án. Nó không tồn tại trong JDBC chuẩn và không nên xuất hiện trong phần nghiệp vụ cần hỗ trợ nhiều DB nếu không có lớp adapter. `PGobject.setValue(json)` không thay thế việc kiểm tra schema JSON ở tầng ứng dụng: DB có thể xác thực cú pháp JSON nhưng không tự biết thuộc tính `event` có bắt buộc hay không.
+`PGobject` is a **PostgreSQL driver-specific API** requiring the `org.postgresql:postgresql` dependency. It does not exist in standard JDBC and should not appear in business code that needs multi-DB support without an adapter layer. `PGobject.setValue(json)` does not replace application-level JSON schema validation: the DB may verify JSON syntax, yet cannot automatically know whether an `event` field is mandatory.
 
-### Tránh nhầm truyền chuỗi là truyền JSON
+### Avoid Mistaking Passing a String for Passing JSON
 
-`ps.setString(index, json)` thường hoạt động với cột `TEXT`; với cột `jsonb`, driver có thể gửi tham số ở kiểu `VARCHAR` khiến PostgreSQL từ chối biểu thức gán không có phép chuyển đổi tương ứng. Đây là lý do cần `CAST(? AS jsonb)` hoặc đối tượng kiểu riêng ở các cấu hình đó.
+`ps.setString(index, json)` generally works for `TEXT` columns; for `jsonb` columns, the driver may send the parameter as `VARCHAR`, causing PostgreSQL to reject the assignment without an explicit conversion. That is why `CAST(? AS jsonb)` or a driver-specific type object is needed in those setups.
 
-Ở MySQL và những DB khác, kiểu JSON và quy tắc chuyển đổi chuỗi thành JSON có thể khác. **Không sao chép nguyên `PGobject` hoặc `CAST(? AS jsonb)`** sang DB khác. Hãy kiểm tra phép bind cần thiết qua driver đích, SQL mẫu và kiểu cột thực tế.
+In MySQL and other databases, JSON types and string-to-JSON conversion rules may differ. **Do not copy `PGobject` or `CAST(? AS jsonb)` verbatim** to another DB. Verify required bindings against the target driver, SQL examples, and real column types.
 
-## 4. Ví dụ repository hoàn chỉnh với PostgreSQL `uuid` và `jsonb`
+## 4. Complete Repository Example with PostgreSQL `uuid` and `jsonb`
 
-Ví dụ sau gom việc ghi và đọc JSON vào một repository. Mọi giá trị do caller đưa vào được bind qua tham số; kết nối lấy từ `DataSource` và đóng bằng `try-with-resources`:
+The following example encapsulates writing and reading JSON in a repository. All caller-supplied values are bound as parameters; connections come from `DataSource` and close via `try-with-resources`:
 
 ```java
 import java.sql.Connection;
@@ -213,7 +213,7 @@ public final class PgEventRepository {
             int updated = ps.executeUpdate();
             if (updated != 1) {
                 throw new SQLException(
-                        "INSERT cần ảnh hưởng một dòng, thực tế: " + updated);
+                        "INSERT must affect one row, actual: " + updated);
             }
         }
     }
@@ -238,7 +238,7 @@ public final class PgEventRepository {
 }
 ```
 
-Ví dụ dùng `record` (Java 16+) và driver PostgreSQL có hỗ trợ binding UUID cùng `getObject(..., UUID.class)`; nếu dự án dùng Java cũ hơn có thể thay `record` bằng class thông thường. Để dùng thử:
+This example uses `record` (Java 16+) and a PostgreSQL driver supporting UUID binding plus `getObject(..., UUID.class)`; on older Java versions, replace `record` with a regular class. Usage:
 
 ```java
 UUID id = UUID.randomUUID();
@@ -253,15 +253,15 @@ System.out.println(loaded.id().equals(id)); // true
 System.out.println(loaded.jsonPayload());
 ```
 
-Trong ví dụ, `payload` bắt buộc không phải SQL `NULL` theo schema và được PostgreSQL xác thực cú pháp khi ghi. Nếu cần ràng buộc thuộc tính `action`, kiểu `amount`, giới hạn kích thước hoặc cấu trúc chi tiết, phải dùng bộ phân tích JSON/JSON Schema ở tầng ứng dụng hoặc ràng buộc DB thích hợp.
+In this example, `payload` cannot be SQL `NULL` per the schema and is syntax-validated by PostgreSQL on insert. If you must enforce the `action` field, `amount` type, size limits, or detailed structure, use a JSON/JSON Schema validator at the application layer or suitable DB constraints.
 
-**Phạm vi transaction:** Repository minh họa các thao tác CRUD riêng lẻ. Khi một nghiệp vụ phải tạo `app_event` và cập nhật nhiều bảng cùng lúc, tầng sở hữu transaction cần dùng **cùng một `Connection`**, bật quản lý transaction phù hợp, `commit` khi toàn bộ bước thành công và `rollback` khi lỗi. Không thể đạt tính nguyên tử nhiều bước bằng cách gọi nhiều phương thức mỗi phương thức tự mượn một kết nối.
+**Transaction scope:** The repository demonstrates standalone CRUD operations. When a business workflow must insert into `app_event` and update multiple tables together, the transaction-owning layer must share the **same `Connection`**, configure transaction boundaries appropriately, `commit` when all steps succeed, and `rollback` on failure. Multi-step atomicity cannot be achieved by calling multiple methods that each borrow their own connection.
 
-## 5. Đọc JSON và UUID từ `ResultSet` một cách có kiểm chứng
+## 5. Verifiably Reading JSON and UUID from `ResultSet`
 
-### Các cách đọc JSON
+### Ways to Read JSON
 
-Với PostgreSQL JDBC, có thể đọc văn bản JSON bằng `getString("payload")`. Một cách khác là `getObject("payload")`, kết quả có thể là `PGobject` đối với kiểu riêng, tùy driver và cấu hình.
+With PostgreSQL JDBC, JSON text can be read with `getString("payload")`. Another approach is `getObject("payload")`, which may return a `PGobject` for custom types depending on driver and settings.
 
 ```java
 String jsonText = rs.getString("payload");
@@ -277,55 +277,55 @@ if (nativeValue instanceof PGobject) {
 }
 ```
 
-Đoạn mã giả định `rs` đang ở hàng hiện tại và `PGobject` đã được import. Đây là minh họa về **đọc giá trị native**, không phải bảo đảm mọi driver đều trả đối tượng kiểu đó. Khi cần một cấu trúc Java để kiểm tra nghiệp vụ, hãy parse chuỗi JSON bằng thư viện chuyên dụng đã chọn và kiểm tra schema; **JDK/JDBC không cung cấp một ánh xạ JSON → DTO phổ quát qua `getObject(...)`**.
+This snippet assumes `rs` is positioned on a current row and `PGobject` is imported. It illustrates **reading native values**, not a guarantee that every driver returns that object type. When you need a Java structure for business validation, parse the JSON string with your chosen JSON library and validate its schema; **JDK/JDBC does not provide a universal JSON → DTO mapping via `getObject(...)`**.
 
-Không nên so sánh JSON chỉ bằng `String.equals(...)` để xác định tương đương ngữ nghĩa. Cùng một object có thể được viết theo thứ tự khóa hoặc khoảng trắng khác nhau; `jsonb` còn chuẩn hóa biểu diễn. Nếu nghiệp vụ cần so sánh JSON, hãy dùng parser hoặc cơ chế so sánh JSON của DB với quy tắc đã biết.
+Avoid comparing JSON solely via `String.equals(...)` to check semantic equivalence. The same object may differ in key order or whitespace; `jsonb` also normalizes formatting. When business logic needs JSON comparison, use a parser or the DB's JSON comparison operators with known rules.
 
-### Phân biệt SQL `NULL` và JSON literal `null`
+### Distinguishing SQL `NULL` from JSON Literal `null`
 
-Đây là hai trạng thái khác nhau:
+These are two distinct states:
 
-| Giá trị cột | `getString(...)` thường trả | Ý nghĩa |
+| Column Value | `getString(...)` Typically Returns | Meaning |
 | --- | --- | --- |
-| SQL `NULL` | Java `null` | Không có giá trị SQL |
-| JSON literal `null` | Chuỗi `"null"` | Có một giá trị JSON, mang kiểu null |
-| JSON chuỗi `"null"` | Chuỗi có dấu nháy JSON: `"\"null\""` | Giá trị JSON kiểu string, nội dung là từ `null` |
+| SQL `NULL` | Java `null` | No SQL value present |
+| JSON literal `null` | String `"null"` | A JSON value exists, of type null |
+| JSON string `"null"` | Quoted JSON string: `"\"null\""` | A JSON string value whose text is `null` |
 
-`getString(...) == null` là cách kiểm tra SQL `NULL`, còn chuỗi `"null"` cần được parse theo JSON nếu nghiệp vụ quan tâm. Với `getObject(...)`, kết quả và class có thể phụ thuộc driver. Với getter nguyên thủy, dùng `ResultSet.wasNull()` ngay sau getter để phân biệt SQL `NULL` với giá trị mặc định.
+`getString(...) == null` checks SQL `NULL`, whereas `"null"` must be parsed as JSON if business logic cares. With `getObject(...)`, results and classes may depend on the driver. With primitive getters, call `ResultSet.wasNull()` immediately after the getter to distinguish SQL `NULL` from default values.
 
-### Cẩn thận với số trong JSON
+### Be Careful with Numbers in JSON
 
-Các số trong JSON không nhất thiết ánh xạ an toàn vào `double`. Ví dụ một ID rất lớn hoặc số tiền có nhiều chữ số có thể bị mất chính xác khi thư viện JSON tự chuyển thành số dấu phẩy động nhị phân. Nếu nghiệp vụ yêu cầu chính xác, cấu hình parser dùng `BigDecimal`/`BigInteger` ở những trường phù hợp và làm rõ quy tắc lưu trữ, so sánh cũng như làm tròn.
+Numbers in JSON do not always map safely to `double`. Very large IDs or high-precision monetary amounts can lose precision when a JSON library defaults to binary floating point. When business logic demands exactness, configure the parser to use `BigDecimal`/`BigInteger` for relevant fields and document storage, comparison, and rounding rules.
 
-## 6. `Types.OTHER` và cơ chế kiểu riêng trong JDBC
+## 6. `Types.OTHER` and Custom Type Mechanisms in JDBC
 
-Khi đối tượng hoặc kiểu cột không có ánh xạ SQL chuẩn, ứng dụng thường gặp các lời gọi:
+When an object or column type lacks a standard SQL mapping, applications often encounter calls like:
 
 ```java
 import java.sql.Types;
 
-// Có thể hỗ trợ trên một số driver cho kiểu riêng.
+// May be supported on some drivers for custom types.
 ps.setObject(1, value, Types.OTHER);
 
-// Với giá trị SQL NULL, kiểu gốc có thể cần được xác định rõ:
+// For SQL NULL values, the underlying type may need to be specified explicitly:
 ps.setNull(1, Types.OTHER, "jsonb");
 ```
 
-Đây là **mẫu API**, không phải mã khẳng định hai lời gọi trên chạy với mọi DB. `Types.OTHER` không mang đủ thông tin rằng giá trị là `jsonb` hay một UDT cụ thể; một số driver cần đối tượng riêng, tên kiểu SQL, hoặc `CAST` trong SQL.
+These are **API patterns**, not code guaranteed to work across all DBs. `Types.OTHER` does not convey enough information that the value is `jsonb` or a specific UDT; some drivers need a proprietary object, SQL type name, or SQL `CAST`.
 
-Một số API liên quan đến kiểu nâng cao:
+Related APIs for advanced types:
 
-- `setObject(index, value)`: để driver suy luận kiểu của đối tượng Java.
-- `setObject(index, value, targetSqlType)`: đưa ra mã kiểu JDBC đích, nhưng driver vẫn quyết định cách chuyển đổi.
-- `setNull(index, sqlType, typeName)`: truyền kiểu SQL gốc để biểu thị `NULL` cho một số UDT/kiểu riêng khi driver hỗ trợ.
-- `Connection.createArrayOf(typeName, elements)`: tạo `java.sql.Array` để bind mảng SQL khi driver/DB hỗ trợ loại phần tử và kiểu mảng.
-- `java.sql.SQLData`, `SQLInput`, `SQLOutput` và type map của `Connection`: những cơ chế JDBC dành cho SQL structured type/UDT, **khác** với đối tượng JSON/UUID tùy biến của từng driver.
+- `setObject(index, value)`: lets the driver infer the type from the Java object.
+- `setObject(index, value, targetSqlType)`: supplies a target JDBC type code, though the driver still controls conversion.
+- `setNull(index, sqlType, typeName)`: passes the underlying SQL type name to represent `NULL` for certain UDTs/custom types when supported by the driver.
+- `Connection.createArrayOf(typeName, elements)`: creates a `java.sql.Array` to bind a SQL array when driver/DB support the element and array types.
+- `java.sql.SQLData`, `SQLInput`, `SQLOutput`, and `Connection`'s type map: JDBC mechanisms for SQL structured types/UDTs, **distinct** from driver-specific JSON/UUID objects.
 
-Không dùng `Object.toString()` như một giải pháp chuyển đổi mặc định. Kiểu địa lý, khoảng thời gian, enum hay mảng có thể có định dạng chuỗi không chuẩn; `toString()` cũng không nhất thiết trả định dạng mà máy chủ SQL chấp nhận.
+Never use `Object.toString()` as a default conversion strategy. Spatial types, intervals, enums, or arrays may lack standardized string formats; `toString()` is also not guaranteed to return syntax accepted by the SQL server.
 
-### Ví dụ enum SQL và kiểu riêng
+### Example of SQL Enum and Custom Types
 
-Giả sử PostgreSQL định nghĩa:
+Suppose PostgreSQL defines:
 
 ```sql
 CREATE TYPE job_status AS ENUM ('PENDING', 'RUNNING', 'DONE');
@@ -336,7 +336,7 @@ CREATE TABLE background_job (
 );
 ```
 
-Ứng dụng có thể bind `String` rồi ép kiểu **theo SQL PostgreSQL**:
+The application can bind a `String` and cast it **in PostgreSQL SQL**:
 
 ```java
 String sql = """
@@ -352,13 +352,13 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-Tên kiểu `job_status` phải được kiểm soát bởi cấu hình/code ứng dụng, không ghép tên kiểu hoặc tên cột tùy ý lấy trực tiếp từ dữ liệu người dùng. Khi đổi DB, enum SQL này có thể cần chuyển thành `VARCHAR` + `CHECK` hoặc một bảng tham chiếu.
+The type name `job_status` must be controlled by application configuration or code—never concatenate arbitrary type or column names taken directly from user input. When switching databases, this SQL enum may need to become `VARCHAR` + `CHECK` or a lookup reference table.
 
-## 7. Chẩn đoán mapping qua `DatabaseMetaData` và `ResultSetMetaData`
+## 7. Diagnosing Mappings via `DatabaseMetaData` and `ResultSetMetaData`
 
-Khi `getObject(...)` trả class bất ngờ hoặc `setObject(...)` báo lỗi, hãy kiểm tra **kiểu cột thật** thay vì thử nhiều phép ép kiểu một cách ngẫu nhiên.
+When `getObject(...)` returns an unexpected class or `setObject(...)` fails, inspect the **actual column type** instead of trying random casts.
 
-`DatabaseMetaData.getColumns(...)` cho biết kiểu của cột trong schema. Với `ResultSetMetaData`, có thể xem kiểu của **cột trong kết quả SELECT**:
+`DatabaseMetaData.getColumns(...)` reports column types in the schema. With `ResultSetMetaData`, you can inspect the types of **columns in a `SELECT` result**:
 
 ```java
 import java.sql.ResultSetMetaData;
@@ -380,17 +380,17 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Trên một driver, `getColumnType(...)` có thể trả `Types.OTHER` cho `uuid` hoặc `jsonb`; trên driver khác, mã kiểu và class có thể khác. `getColumnTypeName(...)` có thể giúp phân biệt `uuid` với `jsonb`, còn `getColumnClassName(...)` mô tả class Java mà driver dự kiến trả khi gọi `getObject()`. Đây vẫn là **thông tin do driver cung cấp**, không phải bảo đảm có thể ép mọi giá trị thực tế sang class đó mà không xử lý `NULL`.
+On one driver, `getColumnType(...)` may return `Types.OTHER` for `uuid` or `jsonb`; on another driver, the type code and class may differ. `getColumnTypeName(...)` helps distinguish `uuid` from `jsonb`, while `getColumnClassName(...)` describes the Java class the driver expects to return from `getObject()`. This remains **driver-reported metadata**, not a guarantee you can cast every actual value to that class without handling `NULL`.
 
-Ví dụ dùng `DatabaseMetaData` để kiểm tra kiểu cột theo phạm vi biết trước:
+Example using `DatabaseMetaData` to inspect column types within a known scope:
 
 ```java
 var meta = connection.getMetaData();
 String escape = meta.getSearchStringEscape();
 if (escape == null || escape.isEmpty()) {
-    throw new SQLException("Driver không hỗ trợ escape wildcard metadata");
+    throw new SQLException("Driver does not support escaping metadata wildcards");
 }
-String tablePattern = "app" + escape + "_event"; // Match dấu _ theo nghĩa đen.
+String tablePattern = "app" + escape + "_event"; // Match literal _ character.
 try (ResultSet columns = meta.getColumns(
         connection.getCatalog(), "public", tablePattern, "%")) {
     while (columns.next()) {
@@ -402,11 +402,11 @@ try (ResultSet columns = meta.getColumns(
 }
 ```
 
-`"public"` và `"app_event"` là ví dụ PostgreSQL; các tham số `schemaPattern`, `tableNamePattern` và `columnNamePattern` là mẫu tìm kiếm, ký tự `%` hoặc `_` có ý nghĩa wildcard. Ví dụ lấy ký tự escape do driver cung cấp để khớp dấu `_` trong tên bảng theo nghĩa đen. Với driver không cung cấp ký tự escape, cần áp dụng chiến lược tra cứu và lọc tên chính xác khác đã kiểm chứng. Tên catalog/schema của DB cũng không đồng nhất; hãy kiểm tra phạm vi và quyền của kết nối.
+`"public"` and `"app_event"` are PostgreSQL examples; `schemaPattern`, `tableNamePattern`, and `columnNamePattern` are search patterns where `%` and `_` act as wildcards. This example retrieves the driver-provided escape string to match the literal `_` in the table name. With drivers that do not provide an escape string, use another verified exact-name lookup and filtering strategy. DB catalog/schema names also vary; verify connection scope and privileges.
 
-## 8. Thiết kế lớp adapter để hạn chế phụ thuộc driver
+## 8. Designing an Adapter Layer to Limit Driver Coupling
 
-Nếu ứng dụng chỉ chạy trên PostgreSQL, việc dùng `PGobject` trong repository có thể đơn giản. Nhưng khi cần hỗ trợ nhiều DB, phần code nghiệp vụ nên làm việc với **`UUID` và cấu trúc JSON ở cấp domain**, còn cách bind tùy driver đặt sau một giao diện riêng:
+If an application runs solely on PostgreSQL, using `PGobject` directly in a repository may be simple. When supporting multiple DBs, business code should work with **`UUID` and application-level JSON structures**, hiding driver-specific binding behind a dedicated interface:
 
 ```java
 import java.sql.PreparedStatement;
@@ -429,91 +429,91 @@ public interface AdvancedTypeBinder {
 }
 ```
 
-Hai triển khai có thể khác nhau:
+Two implementations may differ:
 
-| Triển khai | UUID | JSON |
+| Implementation | UUID | JSON |
 | --- | --- | --- |
-| PostgreSQL adapter | `ps.setObject(index, uuid)`, `getObject(..., UUID.class)` | `PGobject("jsonb")` hoặc SQL `CAST(? AS jsonb)` |
-| Adapter cho schema chuỗi | `ps.setString(index, uuid.toString())`, `UUID.fromString(rs.getString(...))` | `setString`/`getString` nếu cột là text được quản lý riêng |
+| PostgreSQL adapter | `ps.setObject(index, uuid)`, `getObject(..., UUID.class)` | `PGobject("jsonb")` or SQL `CAST(? AS jsonb)` |
+| String-schema adapter | `ps.setString(index, uuid.toString())`, `UUID.fromString(rs.getString(...))` | `setString`/`getString` if column is managed text |
 
-**Lưu ý:** Việc dùng `CAST(? AS jsonb)` thay đổi cả cú pháp câu SQL nên **không thể triển khai đầy đủ chỉ bằng thay đổi `bindJson(...)`**, nếu SQL không có biểu thức CAST tương ứng. Một adapter thực tế có thể cần cung cấp cả cách dựng câu SQL theo DB hoặc đặt phép CAST ở lớp repository dành riêng cho DB. Không nên giấu các khác biệt này bằng lời hứa “chỉ đổi driver là chạy”.
+**Note:** Using `CAST(? AS jsonb)` changes the SQL statement syntax itself and therefore **cannot be implemented solely by swapping `bindJson(...)`** if the SQL lacks a matching cast expression. A real adapter may also need to supply DB-specific SQL builders or place casts inside DB-specific repositories. Never disguise these differences with a promise that "just switching the driver makes it work".
 
-Không cần tạo tầng trừu tượng phức tạp khi hệ thống đã cam kết sử dụng một DB. Ngay cả trong trường hợp đó, cô lập dependency `org.postgresql.util.PGobject` vào một vài class giúp nâng cấp driver và kiểm thử dễ hơn.
+Do not introduce heavy abstraction layers when a system is committed to a single DB. Even then, isolating `org.postgresql.util.PGobject` dependencies to a few classes makes driver upgrades and testing easier.
 
-## 9. Xử lý lỗi, JSON không hợp lệ và transaction
+## 9. Error Handling, Invalid JSON, and Transactions
 
-Những lỗi thường gặp khi ghi/đọc kiểu riêng:
+Common errors when writing/reading custom types:
 
-| Tình huống | Biểu hiện có thể | Hướng xử lý |
+| Scenario | Possible Symptom | How to Handle |
 | --- | --- | --- |
-| Gọi `setString` cho cột `jsonb` mà driver bind `VARCHAR` | DB từ chối ép kiểu trong `INSERT`/`UPDATE` | Dùng `CAST(? AS jsonb)` hoặc `PGobject` đã xác minh |
-| JSON sai cú pháp | `SQLException` từ DB hoặc lỗi parser ở ứng dụng | Parse/validate trước; trả thông điệp nghiệp vụ phù hợp |
-| UUID đầu vào sai định dạng | `IllegalArgumentException` từ `UUID.fromString` | Xác thực đầu vào, dùng dạng chuẩn |
-| `getObject(..., UUID.class)` không được hỗ trợ | `SQLException` hoặc `SQLFeatureNotSupportedException` | Đọc dạng chuỗi rồi parse nếu driver trả chuỗi hợp lệ |
-| Dùng `Types.OTHER` chung cho mọi kiểu | Không xác định đúng kiểu SQL, driver từ chối | Xác định tên kiểu DB và cơ chế binding |
-| Lưu JSON vào text rồi giả định DB kiểm tra schema | Dữ liệu sai cấu trúc vẫn được ghi | Thêm xác thực ứng dụng/ràng buộc DB |
-| Dữ liệu JSON quá lớn hoặc sâu | Tốn CPU, bộ nhớ hoặc vượt giới hạn DB/parser | Giới hạn kích thước, độ sâu và thời gian xử lý |
-| Gọi lại `INSERT` ngay sau khi mất kết nối lúc commit | Có thể tạo trùng nếu giao dịch đã commit | Dùng mã yêu cầu duy nhất/idempotency và đối chiếu trạng thái |
+| Calling `setString` on a `jsonb` column when driver binds `VARCHAR` | DB rejects implicit cast in `INSERT`/`UPDATE` | Use verified `CAST(? AS jsonb)` or `PGobject` |
+| Malformed JSON syntax | `SQLException` from DB or app parser error | Parse/validate upfront; return an appropriate business error |
+| Malformed UUID input | `IllegalArgumentException` from `UUID.fromString` | Validate input and use canonical format |
+| `getObject(..., UUID.class)` unsupported | `SQLException` or `SQLFeatureNotSupportedException` | Read as string and parse if driver returns valid strings |
+| Using `Types.OTHER` generically for all types | SQL type under-specified; driver rejects it | Identify the DB type name and binding mechanism |
+| Storing JSON in text assuming DB validates schema | Invalid structures still get saved | Add application validation or DB constraints |
+| Overly large or deeply nested JSON | High CPU, memory, or DB/parser limit exceeded | Enforce size, nesting-depth, and processing-time limits |
+| Re-running `INSERT` right after connection drop during commit | May create duplicates if transaction already committed | Use unique request/idempotency keys and reconcile state |
 
-Trong transaction thủ công, xử lý SQL lỗi theo cùng nguyên tắc JDBC: chỉ `commit` khi toàn bộ bước hợp lệ, `rollback` khi thất bại, lưu ý `rollback` cũng có thể lỗi và kết quả của `commit` có thể không xác định khi kết nối bị mất.
+Inside manual transactions, handle SQL errors using standard JDBC principles: `commit` only when all steps succeed, `rollback` on failure, noting that `rollback` itself can fail and `commit` outcome can be indeterminate if the connection drops.
 
-Không dựa hoàn toàn vào thông điệp lỗi của DB để điều khiển nghiệp vụ. `SQLException.getSQLState()` và `getErrorCode()` hỗ trợ chẩn đoán; mã SQLState/vendor code cụ thể vẫn phụ thuộc DB và driver. Không tự động retry tất cả lỗi JSON/UUID vì lỗi cú pháp hoặc dữ liệu không hợp lệ sẽ tiếp tục thất bại.
+Do not rely purely on DB error messages to drive business logic. `SQLException.getSQLState()` and `getErrorCode()` assist diagnostics; specific SQLState/vendor codes still depend on the DB and driver. Do not blindly retry all JSON/UUID errors, as syntax errors or invalid data will fail repeatedly.
 
-## 10. Ma trận kiểm tra tính khả chuyển
+## 10. Portability Verification Matrix
 
-Khi ứng dụng có thể thay DB hoặc nâng cấp driver, nên thử trực tiếp các trường hợp sau trên môi trường kiểm thử:
+When an application may switch DBs or upgrade drivers, test these cases directly in a test environment:
 
-| Kiểm thử | Kết quả cần xác nhận |
+| Test Case | Outcome to Confirm |
 | --- | --- |
-| Ghi/đọc UUID native bằng `setObject(UUID)` và `getObject(..., UUID.class)` | Driver có hỗ trợ? Giá trị round-trip có đúng 128 bit? |
-| Ghi UUID qua `CHAR(36)` và `BINARY(16)` nếu được dùng | Định dạng, độ dài, quy tắc byte order và truy vấn tìm kiếm có nhất quán? |
-| Bind JSON bằng `setString`, `CAST` và đối tượng driver | Cách nào được hỗ trợ với kiểu cột JSON thật? |
-| Đọc JSON qua `getString` và `getObject` | Kết quả Java class nào? Có đổi định dạng JSON không? |
-| SQL `NULL`, JSON literal `null`, chuỗi JSON `"null"` | Ba trường hợp có được phân biệt đúng không? |
-| JSON Unicode và số thập phân lớn | Có mất ký tự hoặc độ chính xác qua parser/DB không? |
-| Cột JSON với object/array nhiều cấp, dữ liệu lớn | Kích thước, độ sâu, thời gian bind/read và memory có phù hợp? |
-| `ResultSetMetaData.getColumnTypeName`, `getColumnClassName` | Metadata có tương ứng cách `getObject` trả giá trị không? |
-| `Types.OTHER` và `setNull(..., typeName)` | Driver có thực sự hỗ trợ từng kiểu riêng? |
-| Batch, transaction, rollback và nâng cấp driver | Giá trị có giữ đúng kiểu? Hành vi lỗi và rollback có ổn định? |
+| Write/read native UUID via `setObject(UUID)` and `getObject(..., UUID.class)` | Does the driver support it? Are all 128 bits preserved round-trip? |
+| Write UUID via `CHAR(36)` and `BINARY(16)` if used | Are formatting, length, byte order, and lookup queries consistent? |
+| Bind JSON via `setString`, `CAST`, and driver object | Which approach works for the actual JSON column type? |
+| Read JSON via `getString` and `getObject` | Which Java class is returned? Is JSON formatting modified? |
+| SQL `NULL`, JSON literal `null`, JSON string `"null"` | Are all three cases distinguished properly? |
+| Unicode JSON and large decimal numbers | Is there any character or precision loss across parser/DB? |
+| JSON column with deep objects/arrays and large payloads | Are size, depth, bind/read latency, and memory acceptable? |
+| `ResultSetMetaData.getColumnTypeName`, `getColumnClassName` | Does metadata align with what `getObject` actually returns? |
+| `Types.OTHER` and `setNull(..., typeName)` | Does the driver genuinely support each custom type? |
+| Batching, transactions, rollback, and driver upgrades | Do values retain types? Are errors and rollbacks stable? |
 
-Một bài thử nhỏ có thể ghi:
+A small test might verify:
 
 ```text
-UUID gốc: 550e8400-e29b-41d4-a716-446655440000
-JSON vào: {"name":"Đà Nẵng","count":12345678901234567890,"active":true}
+Original UUID: 550e8400-e29b-41d4-a716-446655440000
+Input JSON:    {"name":"Đà Nẵng","count":12345678901234567890,"active":true}
 
-1. INSERT bằng PreparedStatement.
-2. SELECT lại qua ResultSet.
-3. So sánh UUID dưới dạng UUID.
-4. Parse JSON và so sánh cấu trúc, kiểu dữ liệu, độ chính xác số.
-5. Thử JSON sai cú pháp, SQL NULL và JSON literal null.
-6. Ghi tên DB/driver/version và cách bind thực sự được hỗ trợ.
+1. INSERT via PreparedStatement.
+2. SELECT back via ResultSet.
+3. Compare UUID as UUID.
+4. Parse JSON and compare structure, value types, and numeric precision.
+5. Test malformed JSON, SQL NULL, and JSON literal null.
+6. Record DB/driver/version and the actual supported binding method.
 ```
 
-Nếu DB chuẩn hóa văn bản JSON, việc byte hoặc thứ tự thuộc tính khác nhau chưa chắc là lỗi; điều phải kiểm chứng là **ngữ nghĩa dữ liệu sau khi parse** cùng những thuộc tính mà nghiệp vụ cần giữ.
+If the DB normalizes JSON text, differences in raw bytes or key order are not necessarily bugs; what must be verified is **parsed data semantics** along with the properties business logic must preserve.
 
-## 11. Tình huống thực hành: ứng dụng sự kiện đa cơ sở dữ liệu
+## 11. Practice Scenario: Multi-Database Event Service
 
-Một dịch vụ JDBC nhận HTTP request gồm `eventId` (UUID) và `payload` (JSON). Nhóm phát triển muốn chạy trên PostgreSQL hôm nay và có khả năng đổi hệ quản trị sau này.
+A JDBC service receives HTTP requests containing `eventId` (UUID) and `payload` (JSON). The team wants to run on PostgreSQL today while preserving the ability to switch DBMSs later.
 
-Hãy triển khai theo các bước:
+Implement step by step:
 
-1. Quyết định miền dữ liệu: `eventId` là `UUID`; `payload` cần được kiểm tra JSON hợp lệ và những thuộc tính bắt buộc trước khi ghi.
-2. Chọn schema cho PostgreSQL: `uuid` và `jsonb`. Viết repository dùng `PreparedStatement`, thử cả `CAST(? AS jsonb)` và `PGobject` trong môi trường test để chọn một cơ chế ổn định.
-3. Dùng `getObject("id", UUID.class)` và `getString("payload")` để đọc lại. Nếu driver không hỗ trợ typed getter, ghi nhận và kiểm tra đường chuyển đổi thay thế.
-4. Thử các JSON có Unicode, số lớn, array lồng nhau, JSON literal `null` và JSON không hợp lệ. Kiểm tra dữ liệu sau parse thay vì so nguyên chuỗi.
-5. Kiểm tra metadata của hai cột và lưu tên DB/driver/version vào hồ sơ kiểm thử.
-6. Thiết kế adapter hoặc repository riêng cho DB khác, với test chung về CRUD và tính đúng đắn. Không sao chép nguyên cú pháp PostgreSQL sang DB mới.
-7. Nếu ghi thêm outbox/audit cùng event, tổ chức một transaction cho mọi bước; thử lỗi giữa transaction và kiểm tra rollback.
+1. Define the domain contract: `eventId` is a `UUID`; `payload` must be validated for valid JSON and required fields before persistence.
+2. Choose the PostgreSQL schema: `uuid` and `jsonb`. Implement a repository using `PreparedStatement`, testing both `CAST(? AS jsonb)` and `PGobject` in a test environment to pick a stable mechanism.
+3. Use `getObject("id", UUID.class)` and `getString("payload")` to read back. If a driver lacks typed getters, record it and test an alternative conversion path.
+4. Test JSON with Unicode, large numbers, nested arrays, JSON literal `null`, and invalid JSON. Assert parsed structures instead of raw string equality.
+5. Inspect metadata of both columns and record DB/driver/version details in your test matrix.
+6. Design an adapter or separate repository for another DB, backed by shared CRUD and correctness tests. Never copy PostgreSQL-specific syntax verbatim to the new DB.
+7. If writing an outbox/audit record alongside the event, wrap all steps in one transaction; trigger a mid-transaction failure and verify rollback.
 
-**Tự kiểm tra:**
+**Self-check:**
 
-- Tại sao `Types.OTHER` chưa đủ để biết một cột là `uuid` hay `jsonb`?
-- Khi nào `setObject(index, UUID)` phù hợp hơn `setString(index, uuid.toString())`?
-- Vì sao `PreparedStatement.setString(index, json)` có thể bị từ chối ở cột `jsonb` dù chuỗi JSON hợp lệ?
-- `PGobject` thuộc JDBC chuẩn hay driver PostgreSQL? Việc sử dụng nó ảnh hưởng kiến trúc thế nào?
-- SQL `NULL` khác JSON literal `null` ra sao?
-- Vì sao JSON đọc lại từ `jsonb` có thể khác chuỗi ban đầu mà vẫn tương đương về ngữ nghĩa?
-- Khi thêm một DB mới, cần kiểm thử những kết hợp nào giữa kiểu SQL, lớp Java và driver?
+- Why is `Types.OTHER` insufficient to tell whether a column is `uuid` or `jsonb`?
+- When is `setObject(index, UUID)` preferable to `setString(index, uuid.toString())`?
+- Why can `PreparedStatement.setString(index, json)` be rejected on a `jsonb` column even with valid JSON text?
+- Does `PGobject` belong to standard JDBC or the PostgreSQL driver? How does using it affect architecture?
+- How does SQL `NULL` differ from JSON literal `null`?
+- Why can JSON read back from `jsonb` differ from the original text while remaining semantically equivalent?
+- When adding a new DB, which combinations of SQL types, Java classes, and drivers must be tested?
 
-**Ghi nhớ:** Với UUID, JSON và các kiểu SQL riêng, JDBC cung cấp cơ chế chung `setObject`/`getObject` nhưng **kiểu Java và quy tắc chuyển đổi thực tế do driver/DB quyết định**. Hãy phân biệt kiểu SQL gốc với kiểu lưu trữ tương thích, dùng `CAST` hoặc đối tượng driver khi cần, quan sát `Types.OTHER` cùng tên kiểu thực tế, và kiểm chứng round-trip trên đúng driver. Giữ SQL tham số hóa, phân quyền và transaction đúng cách để ứng dụng vừa xử lý dữ liệu chính xác vừa có chiến lược khả chuyển rõ ràng.
+**Remember:** For UUID, JSON, and custom SQL types, JDBC provides the generic `setObject`/`getObject` mechanism, but **the actual Java types and conversion rules are determined by the driver and DB**. Distinguish native SQL types from compatible storage types, use `CAST` or driver objects when necessary, inspect `Types.OTHER` alongside actual type names, and verify round-trips on the real driver. Keep SQL parameterized, authorization enforced, and transactions structured properly so the application handles data accurately with a clear portability strategy.

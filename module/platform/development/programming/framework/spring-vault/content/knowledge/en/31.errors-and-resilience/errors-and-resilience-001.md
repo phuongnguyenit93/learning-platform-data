@@ -1,72 +1,72 @@
-# VaultException và ngữ cảnh của yêu cầu thất bại trong Spring Vault
+# VaultException and Failed Request Context in Spring Vault
 
-## 1. Vì sao chỉ bắt `VaultException` là chưa đủ?
+## 1. Why Catching Only `VaultException` Is Not Enough
 
-Trong module **SPRING_VAULT**, ứng dụng Java dùng `VaultTemplate`/`VaultOperations` để đọc KV secrets, nhận token theo workload, tạo dynamic credentials/lease, gọi Transit encryption và thao tác với PKI. Một lệnh gọi Vault thất bại có thể do nhiều nguyên nhân: đường dẫn không tồn tại, quyền ACL thiếu, token hết hạn, dữ liệu yêu cầu sai, Vault bị sealed, mất kết nối mạng, TLS không hợp lệ hoặc backend cloud/database tạm thời không sẵn sàng.
+In the **SPRING_VAULT** module, Java applications use `VaultTemplate`/`VaultOperations` to read KV secrets, obtain workload tokens, generate dynamic credentials/leases, call Transit encryption, and work with PKI. A Vault call can fail for many reasons: a missing path, missing ACL permissions, an expired token, invalid request data, a sealed Vault, a lost network connection, invalid TLS, or a temporarily unavailable cloud/database backend.
 
-Ví dụ ứng dụng thanh toán gọi:
+For example, a payment application calls:
 
 ```java
 VaultResponse response =
         vaultOperations.read("secret/data/payments/gateway");
 ```
 
-Ba tình huống sau có thể trông giống nhau ở tầng nghiệp vụ nhưng cần xử lý khác nhau:
+The following three scenarios may look similar at the business layer, yet require different handling:
 
-- **Secret không tồn tại:** `read(...)` có thể trả `null`. Nếu cấu hình cho phép thiếu secret tùy chọn, đây có thể là trạng thái hợp lệ.
-- **Token không có quyền:** Vault có thể trả `403 permission denied`; ứng dụng phải báo lỗi xác thực/phân quyền và sửa cấu hình. Retry vô hạn không thể tự tăng quyền.
-- **Vault tạm quá tải:** request có thể thất bại bằng `503` hoặc timeout; một lần retry có kiểm soát có thể giúp phục hồi, nhưng chỉ khi thao tác có thể thử lại an toàn.
+- **Secret does not exist:** `read(...)` may return `null`. If configuration allows an optional secret to be absent, this can be a valid state.
+- **Token lacks permission:** Vault may return `403 permission denied`; the application must report an authentication/authorization error and fix the configuration. Infinite retries cannot grant extra permissions.
+- **Vault temporarily overloaded:** the request may fail with `503` or a timeout; a controlled retry may recover, but only when the operation can be retried safely.
 
-`VaultException` là lớp exception chung của Spring Vault. **Tên lớp exception không tự cung cấp đủ ngữ cảnh** để quyết định retry, báo lỗi cho người dùng hay điều tra bảo mật. Cần kết hợp loại exception, HTTP status *nếu có*, thao tác đang làm, engine, đường dẫn logic được chuẩn hóa, tính chất idempotent, tình trạng session/token và dấu vết quan sát được.
+`VaultException` is Spring Vault's base exception class. **The exception class name alone does not provide enough context** to decide whether to retry, report an error to the user, or investigate a security issue. You must combine the exception type, the HTTP status *if present*, the operation being performed, the engine, a normalized logical path, idempotency characteristics, session/token state, and observable traces.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện `VaultException`, các nhánh lỗi đăng nhập/session và lỗi HTTP trong Spring Vault.
-2. Phân biệt một kết quả đọc không tồn tại với một lỗi quyền, lỗi cấu hình và lỗi hạ tầng.
-3. Thiết kế **failure context** đủ để điều tra mà không làm lộ token, mật khẩu, plaintext hoặc private key.
-4. Viết lớp xử lý lỗi cho `VaultTemplate` với policy retry phụ thuộc loại thao tác.
-5. Kiểm thử tích hợp những trường hợp `400`, `403`, `404`, `412`, `429`, `5xx`, timeout, token/lease và lỗi giải mã.
+1. Identify `VaultException`, login/session error branches, and HTTP errors in Spring Vault.
+2. Distinguish a missing read result from a permission error, a configuration error, and an infrastructure error.
+3. Design a **failure context** sufficient for investigation without leaking tokens, passwords, plaintext, or private keys.
+4. Write an error-handling layer for `VaultTemplate` with an operation-aware retry policy.
+5. Integration-test cases for `400`, `403`, `404`, `412`, `429`, `5xx`, timeouts, tokens/leases, and decoding errors.
 
-## 2. Exception trong Spring Vault: tầng nào phát sinh lỗi?
+## 2. Exceptions in Spring Vault: Which Layer Raises the Error?
 
-Một lần gọi từ ứng dụng xuống Vault thường có chuỗi:
+A call from the application down to Vault typically passes through this chain:
 
 ```mermaid
 flowchart LR
     A["Business service"] --> B["VaultOperations / VaultTemplate"]
     B --> C["SessionManager / Authentication"]
-    B --> D["VaultClient hoặc HTTP transport"]
+    B --> D["VaultClient or HTTP transport"]
     D --> E["Vault HTTP API"]
     E --> F["Secrets engine / System API"]
-    C -. "Lỗi login / token" .-> B
+    C -. "Login / token error" .-> B
     D -. "HTTP/TLS/network" .-> B
     F -. "ACL/validation/backend" .-> D
-    B -. "VaultException hoặc kết quả null" .-> A
+    B -. "VaultException or null result" .-> A
 ```
 
-| Lớp / nhóm lỗi | Vai trò | Ví dụ cần phân biệt |
+| Class / Error Group | Role | Examples to Distinguish |
 | --- | --- | --- |
-| `org.springframework.vault.VaultException` | Exception runtime cơ sở của Spring Vault, kế thừa `NestedRuntimeException` | Lỗi tương tác Vault đã được chuyển đổi |
-| `org.springframework.vault.authentication.VaultLoginException` | Lỗi đăng nhập lấy Vault token từ auth method | AppRole sai SecretID, Kubernetes JWT không được role chấp nhận |
-| `VaultSessionManagerException` và các lớp con | Lỗi quản lý, cấp lại hoặc tra cứu trạng thái session/token | Token đã hết hạn, thất bại khi renew hoặc xác thực lại |
-| `SecretNotFoundException` | API đọc yêu cầu tồn tại, ví dụ `readRequired(...)` từ Spring Vault 4.x | Đọc path không tồn tại khi nghiệp vụ bắt buộc phải có |
-| `VaultClientResponseException` (**Spring Vault 4.1+**) | Lỗi của `VaultClient`/`ReactiveVaultClient`, có API lấy status và response | HTTP `400`, `403`, `503`; lỗi đọc/giải mã phản hồi ở tầng client |
-| `HttpStatusCodeException`, `ResourceAccessException` và các lỗi HTTP client khác | Lỗi tầng `RestTemplate`/`RestClient`, có thể là *cause* hoặc xuất hiện khi tự gọi HTTP | Status của server, timeout, lỗi DNS, TLS, kết nối bị từ chối |
+| `org.springframework.vault.VaultException` | Spring Vault's base runtime exception, extending `NestedRuntimeException` | Translated Vault interaction error |
+| `org.springframework.vault.authentication.VaultLoginException` | Failure when logging in to obtain a Vault token from an auth method | AppRole wrong SecretID, Kubernetes JWT rejected by the role |
+| `VaultSessionManagerException` and subclasses | Failure when managing, renewing, or looking up session/token state | Token expired, failure during renewal or re-authentication |
+| `SecretNotFoundException` | Read API requiring existence, e.g., `readRequired(...)` from Spring Vault 4.x | Reading a missing path when business logic requires it |
+| `VaultClientResponseException` (**Spring Vault 4.1+**) | Error from `VaultClient`/`ReactiveVaultClient`, with APIs for status and response | HTTP `400`, `403`, `503`; client-layer response read/decode errors |
+| `HttpStatusCodeException`, `ResourceAccessException`, and other HTTP client errors | `RestTemplate`/`RestClient` layer errors, appearing as a *cause* or from direct HTTP calls | Server status, timeouts, DNS errors, TLS, connection refused |
 
-**Lưu ý tương thích phiên bản:**
+**Version compatibility notes:**
 
-- `VaultException` và `VaultLoginException` đã tồn tại ở các bản Spring Vault trước 4.1.
-- `VaultClientResponseException` được giới thiệu ở **Spring Vault 4.1**. Nếu dự án dùng Spring Vault 3.x/4.0, đừng import lớp này; thay vào đó xem exception thực tế và *cause chain* của HTTP client tương ứng.
-- `VaultOperations.read(String)` có thể trả `null` khi không tìm thấy path. `VaultOperations.readRequired(String)` có trong dòng 4.x và chuyển trường hợp không tồn tại thành `SecretNotFoundException`. Không nên giả định mọi lỗi `404` đều đi tới cùng một lớp exception với mọi method và phiên bản.
-- Các phương thức như `write(...)` có thể trả `null` khi endpoint thành công nhưng không có response body. **`null` không luôn đồng nghĩa thất bại**, tùy hợp đồng API cụ thể.
+- `VaultException` and `VaultLoginException` already existed in Spring Vault versions prior to 4.1.
+- `VaultClientResponseException` was introduced in **Spring Vault 4.1**. If your project uses Spring Vault 3.x/4.0, do not import this class; instead inspect the actual exception and the *cause chain* of the corresponding HTTP client.
+- `VaultOperations.read(String)` may return `null` when a path is not found. `VaultOperations.readRequired(String)` is available in the 4.x line and turns a missing entry into `SecretNotFoundException`. Do not assume every `404` error maps to the same exception class across all methods and versions.
+- Methods such as `write(...)` may return `null` when an endpoint succeeds without a response body. **`null` does not always mean failure**, depending on the specific API contract.
 
-Cách đáng tin cậy là **đọc hợp đồng của phương thức đang gọi và kiểm tra phiên bản Spring Vault thực tế**. Không dựa hoàn toàn vào tên exception hoặc chuỗi thông báo lỗi để suy ra status.
+The reliable approach is to **read the contract of the method being called and verify the actual Spring Vault version**. Do not rely solely on exception names or error message strings to infer status.
 
-## 3. Phản hồi HTTP lỗi của HashiCorp Vault
+## 3. HashiCorp Vault HTTP Error Responses
 
-Khi Vault trả HTTP status lỗi, response thông thường có dạng:
+When Vault returns an error HTTP status, the typical response looks like:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -77,89 +77,89 @@ Content-Type: application/json
 }
 ```
 
-Mảng `errors` chứa thông điệp phía server. Đây là **dữ liệu để chẩn đoán**, không phải nội dung an toàn để hiển thị trực tiếp trong API công khai hoặc lưu toàn bộ vào log. Với một số lỗi proxy/TLS/timeout, **không hề có HTTP response của Vault**, do đó sẽ không có JSON `errors`.
+The `errors` array contains server-side messages. This is **diagnostic data**, not content safe to expose directly in public APIs or log in full. For certain proxy/TLS/timeout failures, **there is no Vault HTTP response at all**, so there will be no `errors` JSON.
 
-| Status / trạng thái | Ý nghĩa thường gặp | Hướng điều tra | Có nên retry? |
+| Status / State | Common Meaning | Investigation Direction | Should You Retry? |
 | --- | --- | --- | --- |
-| `400 Bad Request` | Payload sai, tham số bắt buộc thiếu, key/context/định dạng không hợp lệ | Kiểm tra schema và dữ liệu đầu vào | Thường **không**; sửa yêu cầu |
-| `403 Forbidden` | Token sai/hết hạn, policy hoặc auth/namespace không phù hợp | Xác thực workload, token session, Vault ACL | Không retry lặp vô hạn; chỉ đăng nhập lại có kiểm soát khi đúng là token hết hạn |
-| `404 Not Found` | Mount/path không tồn tại, secret vắng mặt, **đôi khi Vault cố ý che quyền bằng 404** | Kiểm tra path, KV version, ACL và semantics của lệnh đọc | Không mặc định retry; phân biệt optional/missing/config |
-| `405 Method Not Allowed` | Nhầm HTTP method cho endpoint | Đối chiếu API contract | Không |
-| `412 Precondition Failed` | Một số triển khai Enterprise gặp eventual consistency chưa đáp ứng | Kiểm tra yêu cầu, namespace, topology | Có thể retry ngắn với backoff |
-| `429` | Có thể là **standby health status** hoặc giới hạn quota/rate | Kiểm tra endpoint: `sys/health` khác với API cấp secret | Tùy ngữ cảnh: routing sang active node hoặc backoff |
-| `472`, `473`, `474` | Trạng thái replication/standby/HA trong kiểm tra sức khỏe Vault | Phân tích `sys/health` và định tuyến load balancer | Không diễn giải trực tiếp là lỗi ACL của secret |
-| `500` | Lỗi nội bộ Vault hoặc backend | Audit/metrics Vault, trạng thái storage/backend | Retry hữu hạn nếu thao tác an toàn |
-| `501` | Vault chưa khởi tạo | Tình trạng bootstrap/unseal của cluster | Sự cố vận hành, không spam retry |
-| `502` | Vault gọi backend bên thứ ba bị lỗi | AWS/Azure/GCP/database/plugin liên quan | Chỉ retry khi nghiệp vụ/side effect cho phép |
-| `503` | Vault sealed, bảo trì, quá tải hoặc tạm không sẵn sàng | Health, HA, latency, storage, network | Retry có giới hạn nếu hợp lý |
+| `400 Bad Request` | Invalid payload, missing required parameters, invalid key/context/format | Inspect schema and input data | Usually **no**; fix the request |
+| `403 Forbidden` | Invalid/expired token, mismatched policy or auth/namespace | Workload auth, token session, Vault ACL | Do not retry infinitely; only perform controlled re-login when the token has genuinely expired |
+| `404 Not Found` | Mount/path does not exist, secret absent, **sometimes Vault intentionally masks permissions with 404** | Check path, KV version, ACL, and read semantics | Do not retry by default; distinguish optional/missing/config |
+| `405 Method Not Allowed` | Wrong HTTP method for the endpoint | Check the API contract | No |
+| `412 Precondition Failed` | Some Enterprise deployments encounter unmet eventual consistency | Check request, namespace, topology | Short retry with backoff is possible |
+| `429` | Can be a **standby health status** or quota/rate limiting | Check the endpoint: `sys/health` differs from secret-issuing APIs | Context-dependent: route to active node or apply backoff |
+| `472`, `473`, `474` | Replication/standby/HA state in Vault health checks | Analyze `sys/health` and load balancer routing | Do not directly interpret as a secret ACL error |
+| `500` | Internal Vault or backend error | Vault audit/metrics, storage/backend health | Bounded retry if the operation is safe |
+| `501` | Vault is not initialized | Cluster bootstrap/unseal status | Operational incident; do not spam retries |
+| `502` | Vault call to a third-party backend failed | Relevant AWS/Azure/GCP/database/plugin | Retry only when business logic/side effects allow |
+| `503` | Vault sealed, under maintenance, overloaded, or temporarily unavailable | Health, HA, latency, storage, network | Bounded retry if appropriate |
 
-**Cảnh báo về 404:** `404` không phải bằng chứng chắc chắn rằng người gọi có quyền nhưng secret không tồn tại. Vault có thể dùng `404` để tránh tiết lộ sự tồn tại của tài nguyên. Phải kiểm tra ACL bằng một danh tính quản trị phù hợp khi cần chẩn đoán; không dùng thử quyền bằng cách đọc bí mật của tenant khác.
+**Warning about 404:** `404` is not conclusive proof that the caller has permission and the secret does not exist. Vault can return `404` to avoid disclosing resource existence. You must verify ACLs using an appropriate administrative identity when diagnosing; never probe permissions by attempting to read another tenant's secrets.
 
-**Cảnh báo về 429:** endpoint `/sys/health` mặc định trả `429` khi node là standby. Trong nghiệp vụ đọc secrets, `429` còn có thể biểu thị hạn mức yêu cầu. Phải giữ tên endpoint, loại request và nguồn response trong failure context, tránh xử lý mọi `429` bằng cùng một quy tắc.
+**Warning about 429:** the `/sys/health` endpoint returns `429` by default when a node is standby. In secret-reading flows, `429` can also indicate rate/quota limits. Preserve the endpoint name, request type, and response source in the failure context to avoid applying a single rule to all `429` responses.
 
-**Không có status HTTP** trong lỗi DNS, TLS handshake, connect timeout hoặc read timeout trước khi nhận được response. Khi đó chỉ lưu `httpStatus = null` và phân loại lỗi transport thay vì tự gán `500` hoặc `503`.
+**There is no HTTP status** in DNS errors, TLS handshakes, connect timeouts, or read timeouts before a response is received. In those cases, record `httpStatus = null` and classify it as a transport error instead of inventing `500` or `503`.
 
-## 4. Ngữ cảnh của yêu cầu thất bại gồm những gì?
+## 4. What Does Failed Request Context Include?
 
-Một lỗi như `VaultException: permission denied` không trả lời được câu hỏi “dịch vụ nào, thao tác nào, đối tượng nào, lúc nào, thử lại bao nhiêu lần, thành công hay thất bại ở tầng nào?”. Nên chuẩn hóa **failure context** trước khi chuyển lỗi qua các tầng ứng dụng.
+An error like `VaultException: permission denied` does not answer "which service, which operation, which target, when, how many retries, and which layer succeeded or failed?". You should standardize a **failure context** before propagating errors across application layers.
 
-| Trường cần ghi | Ví dụ an toàn | Vì sao cần? |
+| Field to Record | Safe Example | Why Is It Needed? |
 | --- | --- | --- |
-| `operation` | `KV_READ`, `TRANSIT_ENCRYPT`, `PKI_ISSUE`, `LEASE_RENEW` | Phân biệt thao tác có thể retry với thao tác có side effect |
-| `method` | `GET`, `POST` | Xác định hợp đồng HTTP; **không đủ** để quyết định idempotency |
-| `pathTemplate` | `secret/data/{service}/{key}` | Đối chiếu route mà không đưa ID/secret tùy ý vào log |
-| `mount` / `engine` | `secret` + `KV_V2`, `transit`, `pki` | Nhận biết sai mount hoặc sai phiên bản API |
-| `service` và `environment` | `payment-api`, `staging` | Khoanh vùng workload bị ảnh hưởng |
-| `namespace` | Alias namespace đã chuẩn hóa | Phân biệt namespace Vault Enterprise/HCP |
-| `authMethod` | `kubernetes`, `approle`, `jwt` | Điều tra lỗi lấy token/renew; **không chứa token** |
-| `attempt` / `elapsedMs` | `2`, `870` | Đo retry và độ trễ |
-| `httpStatus` | `403`, `503` hoặc `null` | Phân loại lỗi HTTP và lỗi transport |
-| `failureCategory` | `ACCESS_DENIED`, `MISSING`, `TRANSIENT` | Gắn với cách phản ứng của ứng dụng |
-| `correlationId` | ID trace do ứng dụng sinh | Liên kết log của request nghiệp vụ với gateway và audit |
-| `vaultRequestId` | ID audit/request nếu thực sự được cung cấp | Đối chiếu log Vault mà không cần lưu payload |
+| `operation` | `KV_READ`, `TRANSIT_ENCRYPT`, `PKI_ISSUE`, `LEASE_RENEW` | Distinguish retryable operations from ones with side effects |
+| `method` | `GET`, `POST` | Identify the HTTP contract; **not sufficient** to determine idempotency |
+| `pathTemplate` | `secret/data/{service}/{key}` | Match routes without putting arbitrary IDs/secrets into logs |
+| `mount` / `engine` | `secret` + `KV_V2`, `transit`, `pki` | Detect wrong mount or wrong API version |
+| `service` and `environment` | `payment-api`, `staging` | Isolate affected workloads |
+| `namespace` | Normalized namespace alias | Distinguish Vault Enterprise/HCP namespaces |
+| `authMethod` | `kubernetes`, `approle`, `jwt` | Investigate token acquisition/renewal errors; **contains no token** |
+| `attempt` / `elapsedMs` | `2`, `870` | Measure retries and latency |
+| `httpStatus` | `403`, `503`, or `null` | Separate HTTP errors from transport errors |
+| `failureCategory` | `ACCESS_DENIED`, `MISSING`, `TRANSIENT` | Drive application reaction |
+| `correlationId` | Application-generated trace ID | Correlate business request logs with gateway and audit logs |
+| `vaultRequestId` | Audit/request ID if genuinely provided | Correlate Vault logs without storing payloads |
 
-**Không ghi**: `X-Vault-Token`, AppRole `secret_id`, Kubernetes JWT, token accessor nếu không được bảo vệ, giá trị KV, access key/secret, PKI private key, Transit plaintext/ciphertext nguyên văn, JSON request/response body không lọc. **Đường dẫn Vault có thể chứa dữ liệu nhạy cảm**, vì vậy chỉ ghi *route template* hoặc path đã được kiểm soát, không log URL tùy ý từ input.
+**Do not record**: `X-Vault-Token`, AppRole `secret_id`, Kubernetes JWT, unprotected token accessors, KV values, access keys/secrets, PKI private keys, raw Transit plaintext/ciphertext, or unfiltered JSON request/response bodies. **Vault paths can contain sensitive data**, so log only a *route template* or a controlled path, never arbitrary raw URLs from input.
 
-Vault audit device có trường request ID do Vault tạo. Nếu client/gateway không thực sự nhận ID này qua một cách đã xác minh, **không tự chế `X-Vault-Request-Id` rồi tuyên bố đó là ID của Vault**. Tạo `correlationId` tại ứng dụng và đối chiếu qua audit log theo dữ liệu được phép, thời gian và danh tính workload.
+Vault audit devices include a Vault-generated request ID. If the client/gateway does not actually receive this ID through a verified mechanism, **do not fabricate `X-Vault-Request-Id` and claim it came from Vault**. Generate a `correlationId` in the application and correlate with audit logs via permitted metadata, timestamps, and workload identity.
 
-### Sơ đồ luồng giữ context
+### Context Preservation Flow
 
 ```mermaid
 flowchart LR
-    X["HTTP handler / Job"] -->|"correlationId, operation"| S["Service Java"]
+    X["HTTP handler / Job"] -->|"correlationId, operation"| S["Java Service"]
     S -->|"path template, auth"| V["Spring Vault"]
     V -->|"request"| H["Vault server"]
-    H -->|"status/errors hoặc timeout"| V
+    H -->|"status/errors or timeout"| V
     V -->|"exception / null"| C["Failure classifier"]
     C -->|"category + safe metadata"| O["Metrics / sanitized log"]
     C -->|"domain error"| X
 ```
 
-Ngữ cảnh được tạo **trước** khi gọi Vault rồi bổ sung kết quả sau khi lỗi. Nếu tạo context bằng cách tự parse stack trace hay message khi đã thất bại, thường thiếu thông tin thao tác và dễ lộ dữ liệu trong lỗi nội bộ.
+Context is created **before** calling Vault and enriched with results after a failure. Building context by parsing stack traces or messages after an error often misses operation details and risks leaking data from internal messages.
 
-## 5. Phân loại lỗi theo hành vi nghiệp vụ
+## 5. Classifying Errors by Business Behavior
 
-Có thể xây dựng một taxonomy độc lập với vendor:
+You can define a vendor-independent taxonomy:
 
-| Category | Khi nào phân loại | Hành động mặc định |
+| Category | When to Classify | Default Action |
 | --- | --- | --- |
-| `NOT_FOUND` | Endpoint đọc trả trạng thái vắng mặt phù hợp contract (ví dụ `VaultOperations.read` trả `null`) | Trả kết quả thiếu secret hoặc lỗi cấu hình tùy trường hợp |
-| `ACCESS_DENIED` | Vault từ chối quyền (`403`) và không có bằng chứng session token hết hạn | Dừng, báo người vận hành kiểm tra ACL |
-| `AUTH_FAILURE` | `VaultLoginException`, session manager không lấy được login token | Kiểm tra workload auth/role; có thể auth lại có kiểm soát |
-| `INVALID_REQUEST` | `400/405` do path/payload/operation sai | Sửa code, schema hoặc đầu vào |
-| `CONFLICT_OR_CONSISTENCY` | `412`, KV v2 CAS conflict, dữ liệu chưa hội tụ | Retry có điều kiện hoặc đọc lại phiên bản |
-| `TRANSIENT_DEPENDENCY` | `5xx`, quota/rate `429`, transport timeout | Retry hữu hạn nếu thao tác an toàn và còn deadline |
-| `UNAVAILABLE` | Vault sealed/uninitialized/HA routing sai kéo dài | Circuit breaker, cảnh báo vận hành |
-| `INVALID_RESPONSE` | Phản hồi thành công nhưng không đủ trường hoặc không parse được | Báo lỗi tích hợp, không tự điền secret giả |
-| `UNKNOWN` | Không phân loại được hoặc status không có | Bảo toàn error code nội bộ an toàn, điều tra thêm |
+| `NOT_FOUND` | Read endpoint returns an absent state matching its contract (e.g., `VaultOperations.read` returns `null`) | Return missing-secret result or configuration error depending on the case |
+| `ACCESS_DENIED` | Vault denies permission (`403`) with no evidence that the session token expired | Stop and alert operators to inspect ACLs |
+| `AUTH_FAILURE` | `VaultLoginException`, session manager fails to obtain a login token | Inspect workload auth/role; controlled re-auth may apply |
+| `INVALID_REQUEST` | `400/405` caused by invalid path/payload/operation | Fix code, schema, or input |
+| `CONFLICT_OR_CONSISTENCY` | `412`, KV v2 CAS conflict, data not yet converged | Conditional retry or re-read version |
+| `TRANSIENT_DEPENDENCY` | `5xx`, quota/rate `429`, transport timeout | Bounded retry if the operation is safe and deadline remains |
+| `UNAVAILABLE` | Vault sealed/uninitialized/persistent HA routing failure | Circuit breaker, operational alert |
+| `INVALID_RESPONSE` | Successful response missing required fields or unparseable | Report integration error; do not fabricate default secrets |
+| `UNKNOWN` | Unclassifiable or missing status | Preserve a safe internal error code and investigate further |
 
-Nhớ rằng **một status không tự xác định toàn bộ category**. `403` khi gọi `auth/kubernetes/login` là lỗi đăng nhập, còn `403` khi đọc KV sau khi login thành công thường là lỗi ACL hoặc session. `404` ở `opsForKeyValue` cần đối chiếu mount KV v1/v2 và phương thức đang gọi. `502` khi cấp cloud credential có thể liên quan backend đã thực hiện một phần thao tác trước khi phát hiện lỗi.
+Remember that **a status code alone does not determine the entire category**. A `403` when calling `auth/kubernetes/login` is a login failure, whereas a `403` when reading KV after a successful login is usually an ACL or session issue. A `404` on `opsForKeyValue` must be checked against KV v1/v2 mount configuration and the method called. A `502` when issuing cloud credentials may mean the backend partially executed the operation before reporting a failure.
 
-## 6. Mã Java: gom lỗi Vault theo ngữ cảnh an toàn
+## 6. Java Code: Aggregating Vault Errors with Safe Context
 
-Ví dụ dưới đây dùng Java 17 và **Spring Vault 4.1+**. Ở phiên bản này `VaultClientResponseException` cung cấp `getStatusCode()`; `VaultLoginException` dành riêng cho lỗi login. Thay route và cách cấu hình session bằng bean hiện có của hệ thống.
+The examples below use Java 17 and **Spring Vault 4.1+**. In this version, `VaultClientResponseException` provides `getStatusCode()`; `VaultLoginException` is dedicated to login failures. Replace routes and session configuration with your system's existing beans.
 
-### 6.1. Lớp context không chứa bí mật
+### 6.1. Context Class Without Secrets
 
 ```java
 import java.util.UUID;
@@ -181,9 +181,9 @@ public record VaultCallContext(
 }
 ```
 
-`pathTemplate` là **giá trị cấu hình cố định đã kiểm soát**, không nhận raw path từ người dùng. `correlationId` được dùng để đối chiếu log nghiệp vụ; với hệ thống đã có OpenTelemetry/trace ID, sử dụng trace ID hiện tại thay vì tạo ID mới ở mỗi tầng.
+`pathTemplate` is a **controlled fixed configuration value**, not a raw path accepted from user input. `correlationId` is used to correlate business logs; in systems that already have OpenTelemetry/trace IDs, reuse the current trace ID instead of generating a new ID at every layer.
 
-### 6.2. Exception nghiệp vụ an toàn để log/API
+### 6.2. Domain Exception Safe for Logs/APIs
 
 ```java
 public final class SafeVaultAccessException extends RuntimeException {
@@ -208,9 +208,9 @@ public final class SafeVaultAccessException extends RuntimeException {
 }
 ```
 
-Ví dụ **không gắn nguyên cause từ Vault** vào exception xuất hiện ở response/log chung, vì message, URL hoặc body ở các client khác nhau có thể chứa dữ liệu nhạy cảm. Một hệ thống sản xuất có thể giữ cause ở vùng kiểm toán được kiểm soát bằng chính sách lọc và phân quyền truy cập log riêng; không cần mất thông tin gốc trong mọi bối cảnh.
+This example **does not attach the raw Vault cause** to the exception exposed in general responses/logs, because messages, URLs, or bodies from different clients may contain sensitive data. A production system may retain the cause in a controlled audit store governed by filtering policies and restricted log access; you do not have to discard root details in every context.
 
-### 6.3. Đọc KV v2 và chuyển đổi lỗi rõ ràng
+### 6.3. Reading KV v2 with Explicit Error Mapping
 
 ```java
 import java.util.Map;
@@ -240,7 +240,7 @@ public class PaymentGatewaySecretService {
         try {
             VaultResponse response = vaultOperations.read(PATH);
 
-            // read() có thể trả null khi không thấy path.
+            // read() may return null when the path is not found.
             if (response == null) {
                 throw new SafeVaultAccessException(
                         "NOT_FOUND", null, context.correlationId());
@@ -250,7 +250,7 @@ public class PaymentGatewaySecretService {
                         "INVALID_RESPONSE", null, context.correlationId());
             }
 
-            // Vault KV v2: response.data.data chứa key/value thực.
+            // Vault KV v2: response.data.data holds the actual key/value pairs.
             Object nested = response.getData().get("data");
             if (!(nested instanceof Map<?, ?> values)) {
                 throw new SafeVaultAccessException(
@@ -276,7 +276,7 @@ public class PaymentGatewaySecretService {
                     context.correlationId());
         }
         catch (VaultException e) {
-            // Bao phủ lỗi session, decode, Vault client không xác định...
+            // Covers session, decode, or unspecified Vault client errors...
             throw new SafeVaultAccessException(
                     "VAULT_CLIENT_ERROR", null, context.correlationId());
         }
@@ -296,17 +296,17 @@ public class PaymentGatewaySecretService {
 }
 ```
 
-**Các giới hạn của ví dụ cần hiểu:**
+**Limitations of this example to understand:**
 
-- Đoạn mã dùng `VaultClientResponseException` thuộc **Spring Vault 4.1+**. Nếu dùng phiên bản cũ, thay nhánh bắt exception này bằng cơ chế phân loại dựa trên exception/cause do client thực tế phát sinh (xem phần tiếp theo). Đừng sao chép import sang phiên bản chưa có lớp.
-- `read()` trả `null` không bảo đảm HTTP status thực tế là `404` trong mọi đường triển khai. Ví dụ ghi `httpStatus=null` vì không có status được quan sát trực tiếp, đồng thời dùng category `NOT_FOUND` để mô tả kết quả nghiệp vụ. `response.getData() == null` được phân loại riêng là `INVALID_RESPONSE`.
-- Những secret KV v2 có thể bị **soft delete**, bị hủy phiên bản hoặc không có phiên bản đọc được. Xem xét domain semantics thay vì gọi mọi `null` là `404` tại mọi thời điểm.
-- Code trên minh họa **phân loại lỗi**, chưa tự retry. Không nên đặt vòng retry ngay trong hàm đọc trước khi có deadline, retry budget và quan sát.
-- Nếu `VaultClientResponseException` xuất hiện từ lỗi decode/transport ở phiên bản/cấu hình mà không có status HTTP thực tế, không suy diễn status từ message; điều chỉnh mapper theo transport và các lớp exception cụ thể đã được kiểm chứng.
+- The code uses `VaultClientResponseException`, which belongs to **Spring Vault 4.1+**. On older versions, replace this catch branch with classification based on the exception/cause actually thrown by the underlying client (see the next section). Do not copy this import into a version that does not have the class.
+- `read()` returning `null` does not guarantee that the underlying HTTP status was `404` in every implementation path. The example records `httpStatus=null` because no status was directly observed, while using the `NOT_FOUND` category to describe the business outcome. `response.getData() == null` is classified separately as `INVALID_RESPONSE`.
+- KV v2 secrets can be **soft deleted**, have destroyed versions, or have no readable version. Consider domain semantics rather than treating every `null` as `404` at all times.
+- The code above demonstrates **error classification**, not automatic retries. Do not place a retry loop inside the read method before establishing deadlines, retry budgets, and observability.
+- If `VaultClientResponseException` arises from a decode/transport error in a version or configuration without an actual HTTP status, do not infer a status from the message; adjust the mapper to match the verified transport and specific exception classes.
 
-### 6.4. Spring Vault 3.x / 4.0: xem *cause chain* khi có HTTP exception
+### 6.4. Spring Vault 3.x / 4.0: Inspecting the *Cause Chain* for HTTP Exceptions
 
-Ở các bản cũ hơn, `VaultResponses` có thể bọc exception của Spring HTTP client vào `VaultException`. Ví dụ helper chỉ **trích status khi thực sự có `HttpStatusCodeException`**:
+In older versions, `VaultResponses` may wrap Spring HTTP client exceptions inside `VaultException`. Here is a helper that **only extracts status when an `HttpStatusCodeException` is actually present**:
 
 ```java
 import org.springframework.web.client.HttpStatusCodeException;
@@ -324,18 +324,18 @@ public final class VaultHttpStatusSupport {
             }
             current = current.getCause();
         }
-        return null; // Có thể là DNS/TLS/timeout hoặc lỗi không mang status.
+        return null; // Could be DNS/TLS/timeout or an error without a status.
     }
 }
 ```
 
-Helper này **không bảo đảm** luôn tìm được status: một số bản/adapter chuyển đổi lỗi thành message mà không giữ nguyên HTTP exception làm cause. Không parse các số `403`/`500` từ `getMessage()` bằng regex rồi coi đó là trạng thái đáng tin cậy.
+This helper **does not guarantee** it will always find a status: some versions/adapters translate errors into messages without preserving the HTTP exception as a cause. Do not parse numbers like `403`/`500` from `getMessage()` with regex and treat them as reliable status codes.
 
-## 7. Xử lý đúng ba tình huống phổ biến
+## 7. Handling Three Common Scenarios Properly
 
-### 7.1. Missing secret và sai KV path
+### 7.1. Missing Secret and Wrong KV Path
 
-Với KV v2 được mount ở `secret`, API đọc trực tiếp là `secret/data/{path}`. Đường dẫn logic `secret/payments/gateway` của KV v1 **không tương đương** đường dẫn `secret/data/payments/gateway` của KV v2.
+For KV v2 mounted at `secret`, the direct read API is `secret/data/{path}`. The KV v1 logical path `secret/payments/gateway` is **not equivalent** to the KV v2 path `secret/data/payments/gateway`.
 
 ```text
 Mount:           secret/
@@ -345,77 +345,77 @@ Raw API read:    GET /v1/secret/data/payments/gateway
 Payload nested:  response.data.data.apiKey
 ```
 
-Trong Spring Vault có thể sử dụng `vaultOperations.opsForKeyValue("secret", KV_2)` để thư viện quản lý định dạng path KV v2. Khi đọc bằng `read(String)` raw, lập trình viên tự chịu trách nhiệm route và cấu trúc response.
+In Spring Vault, you can use `vaultOperations.opsForKeyValue("secret", KV_2)` so the library manages KV v2 path formatting. When reading via raw `read(String)`, the developer is responsible for the route and response structure.
 
-Nếu secret **có thể tùy chọn**, `null` có thể được diễn giải thành `Optional.empty()`. Nếu secret **bắt buộc khi khởi động**, lỗi thiếu phải làm startup thất bại có thông điệp cấu hình rõ ràng. Đừng tự dùng giá trị mật khẩu giả hoặc cache không còn hiệu lực để tiếp tục chạy một nghiệp vụ bảo mật.
+If the secret is **optional**, `null` can be interpreted as `Optional.empty()`. If the secret is **required at startup**, a missing secret must fail startup with a clear configuration error message. Never substitute fake password values or expired caches to keep a security-sensitive flow running.
 
-### 7.2. `403`: token hết hạn hay ACL sai?
+### 7.2. `403`: Expired Token or Wrong ACL?
 
-Hai nguyên nhân có thể cùng trả `403`:
+Two root causes can both return `403`:
 
-- Workload authentication (AppRole/Kubernetes/JWT) không lấy được token hợp lệ hoặc session token bị thu hồi/hết hạn.
-- Token còn hiệu lực nhưng Vault policy không cho phép `read` ở route hoặc sai namespace.
+- Workload authentication (AppRole/Kubernetes/JWT) failed to obtain a valid token, or the session token was revoked/expired.
+- The token is valid, but the Vault policy does not grant `read` on the route, or the namespace is wrong.
 
-Quy trình chẩn đoán thích hợp là: xác nhận Vault session manager có hoạt động và login/renew thành công; kiểm tra token còn hợp lệ ở môi trường được phép; dùng cơ chế kiểm tra capabilities/ACL tương ứng và đối chiếu mount, namespace, path. **Không log Vault token để tra cứu**, không đăng nhập lại vô hạn nếu role/policy đang sai, và không cấp root token để tránh `403`.
+An appropriate diagnostic workflow is: verify that the Vault session manager is running and login/renewal succeeds; verify token validity in an authorized environment; use capability/ACL inspection mechanisms and verify mount, namespace, and path. **Do not log the Vault token to inspect it**, do not loop login retries endlessly when the role/policy is misconfigured, and never grant a root token to work around `403`.
 
-Khi đang dùng Spring Vault session management, cơ chế re-login/renew phải do đúng component quản lý token đảm nhiệm. Business code chỉ nên báo `AUTH_FAILURE` hoặc `ACCESS_DENIED` đã phân loại và từ chối thao tác nếu chưa có xác thực an toàn.
+When using Spring Vault session management, re-login/renewal must be handled by the token-management component. Business code should simply report the classified `AUTH_FAILURE` or `ACCESS_DENIED` error and reject the operation until valid authentication is available.
 
-### 7.3. Timeout: không biết Vault đã thực thi xong hay chưa
+### 7.3. Timeout: Unknown Whether Vault Completed Execution
 
-Timeout là tình huống **kết quả chưa xác định**, không tự động có nghĩa Vault chưa xử lý request. Ví dụ:
+A timeout is an **indeterminate outcome**, not automatic proof that Vault never processed the request. For example:
 
 ```text
 App --> Vault: POST pki/issue/payment-client
-Vault: tạo chứng thư, ghi lease, gửi response
-Network: làm mất response
+Vault: creates certificate, records lease, sends response
+Network: drops the response
 App: read timeout
 ```
 
-Ứng dụng không biết chứng thư đã được cấp hay chưa. Retry mù có thể phát hành **thêm một certificate và private key mới**. Tương tự, retry endpoint tạo token, dynamic database credentials hoặc cloud credentials có thể tạo thêm secret/lease. Cần theo dõi yêu cầu theo job, đối chiếu tài nguyên đã được tạo nếu backend cho phép, giới hạn retry và có quy trình cleanup.
+The application does not know whether the certificate was issued. Blindly retrying can issue **an additional certificate and private key**. Similarly, retrying token creation, dynamic database credentials, or cloud credential endpoints can create extra secrets/leases. Track requests by job, reconcile created resources if the backend allows, bound retries, and maintain a cleanup process.
 
-Đối với **GET KV**, retry thường an toàn về side effect ở Vault, nhưng vẫn cần giới hạn tần suất, thời gian chờ và khả năng bị rate limit. Với `POST transit/encrypt`, mã hóa có thể tạo ciphertext khác giữa các lần do ngẫu nhiên; phải xem hợp đồng nghiệp vụ trước khi coi hai lần gọi là tương đương.
+For **GET KV**, retrying is usually safe regarding Vault-side side effects, though you still need to bound frequency, wait time, and rate-limit exposure. With `POST transit/encrypt`, encryption can produce different ciphertext bytes across calls due to randomness; check the business contract before treating two calls as equivalent.
 
-## 8. Retry, backoff, circuit breaker và idempotency
+## 8. Retry, Backoff, Circuit Breaker, and Idempotency
 
-### 8.1. Ma trận retry theo thao tác
+### 8.1. Retry Matrix by Operation
 
-| Thao tác | Có side effect cần xét? | Quy tắc retry khi timeout/`5xx` |
+| Operation | Side Effects to Consider? | Retry Rule on Timeout / `5xx` |
 | --- | --- | --- |
-| `GET secret/data/...` | Không thay Vault data | Thường an toàn để retry giới hạn |
-| `GET sys/health` | Không | Có thể retry hoặc chuyển sang endpoint active theo topology |
-| `POST transit/decrypt/{key}` | Thông thường không thay dữ liệu nghiệp vụ phía Vault | Có thể retry giới hạn khi ciphertext/context không đổi và caller đã xác thực |
-| `POST transit/encrypt/{key}` | Kết quả có thể khác bytes, có audit/usage | Chỉ retry nếu nghiệp vụ chấp nhận kết quả mới và không ghi trùng |
-| `POST auth/token/create` | **Có**, tạo token mới | Không retry mù; có thể tạo token thừa |
-| `GET database/creds/{role}` | **Có**, có thể tạo user/password mới dù là GET | Không áp dụng giả định “GET luôn idempotent” |
-| `POST pki/issue/{role}` | **Có**, cấp chứng thư mới | Tránh retry mù; theo dõi serial/lease |
-| `POST sys/leases/renew` | **Có**, thay TTL | Đọc lại lease và xác định trạng thái trước khi lặp |
-| `POST sys/leases/revoke` | **Có**, thay trạng thái | Đối chiếu trạng thái/thông báo lỗi và contract backend trước khi lặp |
-| `POST secret/data/... ` với KV v2 CAS | **Có**, tăng version nếu ghi thành công | CAS giúp phát hiện ghi trùng/xung đột; đọc lại metadata trước khi quyết định |
+| `GET secret/data/...` | Does not mutate Vault data | Usually safe for bounded retries |
+| `GET sys/health` | None | Can retry or switch to active endpoint based on topology |
+| `POST transit/decrypt/{key}` | Typically does not mutate business data in Vault | Can perform bounded retries when ciphertext/context are unchanged and caller is authenticated |
+| `POST transit/encrypt/{key}` | Output bytes may differ; has audit/usage effects | Retry only if business logic accepts a new result without duplicate writes |
+| `POST auth/token/create` | **Yes**, creates a new token | Do not blindly retry; may create orphan/extra tokens |
+| `GET database/creds/{role}` | **Yes**, may create a new user/password even though it is a GET | Do not assume "GET is always idempotent" |
+| `POST pki/issue/{role}` | **Yes**, issues a new certificate | Avoid blind retries; track serial/lease |
+| `POST sys/leases/renew` | **Yes**, mutates TTL | Re-read lease and determine state before repeating |
+| `POST sys/leases/revoke` | **Yes**, mutates state | Check status/error messages and backend contract before repeating |
+| `POST secret/data/... ` with KV v2 CAS | **Yes**, increments version if write succeeds | CAS helps detect duplicate/conflicting writes; re-read metadata before deciding |
 
-Quy tắc quan trọng: **HTTP method không quyết định idempotency trong Vault**. Một GET đến dynamic secrets engine có thể **tạo một secret mới**. Chỉ gắn retry policy sau khi biết backend và ý nghĩa của endpoint.
+Key rule: **HTTP method does not determine idempotency in Vault**. A GET against a dynamic secrets engine can **create a new secret**. Attach a retry policy only after knowing the backend and endpoint semantics.
 
-### 8.2. Một retry policy có thể vận hành
+### 8.2. An Operational Retry Policy
 
-Đối với operation đọc KV an toàn:
+For a safe KV read operation:
 
-1. Phân loại lỗi: chỉ retry loại transient phù hợp như timeout mạng tạm thời, `412`, `429` do quota, một số `5xx`.
-2. Giới hạn số lần thử, ví dụ **tối đa 3 lần gọi tổng cộng**; không nhân chồng retry ở HTTP client, Spring Retry và business service.
-3. Dùng **exponential backoff có jitter** (ví dụ cơ sở 100 ms, 200 ms, 400 ms cộng nhiễu) và tôn trọng thông tin `Retry-After` khi thực sự có.
-4. Tuân thủ deadline của request nghiệp vụ và timeout kết nối/read của Vault client.
-5. Nếu lỗi lặp lại, mở **circuit breaker** ngắn để tránh dồn tải vào Vault, sau đó kiểm tra lại trong trạng thái half-open.
-6. Tăng metric và ghi safe failure context cuối cùng; không ghi lại secrets/token.
+1. Classify errors: retry only appropriate transient categories such as temporary network timeouts, `412`, quota `429`, and select `5xx` responses.
+2. Bound attempts, e.g., **at most 3 total calls**; do not stack retries across the HTTP client, Spring Retry, and the business service.
+3. Use **exponential backoff with jitter** (e.g., base 100 ms, 200 ms, 400 ms plus jitter) and honor `Retry-After` when actually present.
+4. Respect the business request deadline and Vault client connect/read timeouts.
+5. On repeated failures, open a short **circuit breaker** to avoid overloading Vault, then probe again in half-open state.
+6. Increment metrics and record the final safe failure context; never log secrets/tokens.
 
-Mỗi tầng có timeout riêng: connect, TLS handshake, read và tổng deadline. Một job xử lý batch có thể chấp nhận retry lâu hơn một request HTTP đồng bộ, nhưng không được giữ kết nối/transaction database trong khi retry vô hạn.
+Each layer has its own timeout: connect, TLS handshake, read, and overall deadline. A batch job can tolerate longer retries than a synchronous HTTP request, but must never hold database connections/transactions open while retrying indefinitely.
 
-### 8.3. Circuit breaker không thay thế xác thực
+### 8.3. A Circuit Breaker Does Not Replace Authentication
 
-Circuit breaker phù hợp khi Vault **tạm không sẵn sàng**, nhưng **không** nên mở do `403` policy sai hoặc `400` payload sai rồi chờ nó tự hết. Với secret dùng để ký token, mã hóa, giải mã hoặc xác thực, việc “fallback dùng credential cũ” có thể vi phạm giới hạn TTL, rotation hoặc thu hồi. Phải định nghĩa rõ tình huống nào được dùng cache còn hiệu lực và khi nào **fail closed**.
+Circuit breakers are appropriate when Vault is **temporarily unavailable**, but should **not** open on `403` policy misconfigurations or `400` invalid payloads expecting them to heal on their own. For secrets used to sign tokens, encrypt, decrypt, or authenticate, "falling back to old credentials" can violate TTL limits, rotation, or revocation. Clearly define when a valid cache may be used and when to **fail closed**.
 
-Ví dụ: ứng dụng có thể cache một cấu hình KV không nhạy cảm với TTL và version rõ ràng; không tự dùng lại database password đã hết lease để xử lý thanh toán. Token và lease của Vault có vòng đời riêng; cần giám sát thời điểm hết hạn, renew, revoke và đăng nhập lại theo xác thực workload.
+For example: an application may cache non-sensitive KV configuration with an explicit TTL and version; it must not reuse an expired-lease database password to process payments. Vault tokens and leases have their own lifecycles; monitor expiration times, renewals, revocations, and workload re-authentication.
 
-## 9. Log và metric: đủ thông tin nhưng không rò rỉ
+## 9. Logs and Metrics: Informative Without Leaking
 
-### 9.1. Ví dụ bản ghi JSON đã chuẩn hóa
+### 9.1. Example Standardized JSON Log Record
 
 ```json
 {
@@ -434,78 +434,78 @@ Ví dụ: ứng dụng có thể cache một cấu hình KV không nhạy cảm 
 }
 ```
 
-Bản ghi **không có** `Authorization`, `X-Vault-Token`, `secret_id`, raw URI có chứa tenant ID, payload JSON hoặc body lỗi chưa được lọc. Tất cả giá trị trong ví dụ là dữ liệu minh họa.
+This record **contains no** `Authorization`, `X-Vault-Token`, `secret_id`, raw URI containing tenant IDs, JSON payloads, or unfiltered error bodies. All values in the example are illustrative.
 
-Một số hệ thống logging tự động nối toàn bộ exception chain vào message. Hãy kiểm tra cấu hình appender, HTTP wire logging, tracing interceptors và middleware để tránh vô tình log credentials khi lỗi. Có thể giữ stack trace để điều tra trong khu vực log hạn chế, nhưng vẫn phải lọc/chặn nội dung nhạy cảm.
+Some logging frameworks automatically append the entire exception chain to the message. Review appender configurations, HTTP wire logging, tracing interceptors, and middleware to avoid accidentally logging credentials on failure. You may retain stack traces for investigation in restricted log storage, while still filtering/blocking sensitive content.
 
-### 9.2. Metric khuyến nghị
+### 9.2. Recommended Metrics
 
-- `vault_requests_total{operation,engine,outcome}`: lưu lượng thành công/thất bại.
-- `vault_request_duration_seconds{operation,engine}`: độ trễ theo nhóm endpoint.
-- `vault_failures_total{category,status_class}`: số lỗi và nhóm status.
-- `vault_retry_total{operation,reason}`: áp lực retry, phát hiện retry storm.
-- `vault_auth_renew_failure_total{auth_method}`: lỗi vòng đời session.
-- `vault_lease_renew_failure_total{engine}`: lỗi gia hạn lease.
-- `vault_circuit_breaker_state{dependency}`: trạng thái chặn gọi.
-- `vault_available_secret_age_seconds{category}`: tuổi dữ liệu cache khi có chính sách cache rõ.
+- `vault_requests_total{operation,engine,outcome}`: success/failure traffic.
+- `vault_request_duration_seconds{operation,engine}`: latency by endpoint group.
+- `vault_failures_total{category,status_class}`: failure counts and status classes.
+- `vault_retry_total{operation,reason}`: retry pressure, detecting retry storms.
+- `vault_auth_renew_failure_total{auth_method}`: session lifecycle failures.
+- `vault_lease_renew_failure_total{engine}`: lease renewal failures.
+- `vault_circuit_breaker_state{dependency}`: call-blocking state.
+- `vault_available_secret_age_seconds{category}`: age of cached data when an explicit caching policy exists.
 
-Hạn chế cardinality của label: **không dùng** `requestId`, `correlationId`, token accessor, dynamic path chứa ID, ciphertext, tên người dùng/tenant tùy ý. Các trường định danh cụ thể chỉ thuộc log/trace theo chính sách bảo vệ dữ liệu; metric nên dùng template hoặc nhóm ít biến thể.
+Limit label cardinality: **do not use** `requestId`, `correlationId`, token accessors, dynamic paths containing IDs, ciphertext, or arbitrary usernames/tenants. Specific identifiers belong in logs/traces under data protection policies; metrics should use templates or low-cardinality groups.
 
-## 10. Kiểm thử tích hợp: lỗi có xảy ra đúng như dự kiến?
+## 10. Integration Testing: Do Failures Behave as Expected?
 
-Nên phối hợp:
+Combine:
 
-- **Unit test** cho failure classifier, hợp đồng `null`/missing field và quy tắc retry/idempotency.
-- **HTTP adapter test** với stub server (ví dụ MockWebServer/WireMock) trả status và JSON `errors`, timeout và response hỏng; cấu hình đúng HTTP client mà `VaultTemplate` đang dùng để đo exception thực tế.
-- **Integration test** với Vault dev/test có KV v2, policy hạn chế, role xác thực workload, token hết hạn ngắn, Transit và một engine có lease khi cần xác minh end-to-end.
-- **Chaos/HA test** trong môi trường tách biệt, mô phỏng sealed/standby/proxy/timeout và xác nhận retry budget/circuit breaker.
+- **Unit tests** for the failure classifier, `null`/missing-field contracts, and retry/idempotency rules.
+- **HTTP adapter tests** with a stub server (e.g., MockWebServer/WireMock) returning statuses and `errors` JSON, timeouts, and malformed responses; configure the exact HTTP client used by `VaultTemplate` to observe real exceptions.
+- **Integration tests** against dev/test Vault with KV v2, restrictive policies, workload auth roles, short-lived tokens, Transit, and a lease-backed engine when end-to-end verification is needed.
+- **Chaos/HA tests** in an isolated environment simulating sealed/standby/proxy/timeout conditions and verifying retry budgets/circuit breakers.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| `read("secret/data/...")` với key không tồn tại | `null` hoặc domain `NOT_FOUND` tùy API/method; không nhầm với `403` |
-| Token đúng nhưng thiếu `read` policy | Vault từ chối; `ACCESS_DENIED`, không retry vô hạn |
-| Kubernetes/AppRole login bị từ chối | `VaultLoginException` hoặc lỗi session tương ứng; `AUTH_FAILURE` |
-| Gửi Transit context/key version sai | `400`/`INVALID_REQUEST`, không tự retry cùng payload |
-| KV v2 dùng sai mount/version path | Lỗi hoặc `null` tương ứng; log path template đủ chẩn đoán |
-| Vault HTTP `503` khi đọc KV | Retry hữu hạn với backoff; khi vượt budget trả lỗi phụ thuộc rõ |
-| Vault HTTP `412` | Retry có kiểm soát khi eventual consistency thích hợp |
-| `429` tại `sys/health` standby | Nhận diện HA status, không báo “quota KV đã đầy” |
-| DNS failure/read timeout | `httpStatus=null`; phân loại transport; không tự ghi `500` |
-| API có response `204` | Không coi body rỗng là lỗi nếu contract endpoint cho phép |
-| Endpoint tạo dynamic secret timeout sau xử lý | Không tạo trùng vô hạn; có cơ chế đối chiếu/cleanup lease |
-| Phản hồi KV v2 thiếu `data.data` | `INVALID_RESPONSE`, không trả secret mặc định giả |
-| Lỗi có chứa chuỗi nhạy cảm trong response | API/log/metric của ứng dụng không rò rỉ token hoặc secret |
-| Lỗi liên tiếp vượt retry budget | Circuit breaker/alert hoạt động, không tạo retry storm |
+| `read("secret/data/...")` with missing key | `null` or domain `NOT_FOUND` depending on API/method; not confused with `403` |
+| Valid token missing `read` policy | Vault denies; `ACCESS_DENIED`, no infinite retries |
+| Kubernetes/AppRole login rejected | `VaultLoginException` or corresponding session error; `AUTH_FAILURE` |
+| Sending invalid Transit context/key version | `400`/`INVALID_REQUEST`, no automatic retry with the same payload |
+| KV v2 using wrong mount/version path | Corresponding error or `null`; path template log sufficient for diagnosis |
+| Vault HTTP `503` on KV read | Bounded retry with backoff; returns clear dependency error once budget is exhausted |
+| Vault HTTP `412` | Controlled retry when eventual consistency applies |
+| `429` at standby `sys/health` | Recognized as HA status, not reported as "KV quota full" |
+| DNS failure/read timeout | `httpStatus=null`; transport classification; does not fabricate `500` |
+| API returning `204` | Empty body not treated as an error when endpoint contract permits |
+| Dynamic secret creation endpoint times out after processing | No unbounded duplicates; lease reconciliation/cleanup mechanism exists |
+| KV v2 response missing `data.data` | `INVALID_RESPONSE`, does not return a fake default secret |
+| Error response contains sensitive strings | Application API/logs/metrics do not leak tokens or secrets |
+| Consecutive failures exceed retry budget | Circuit breaker/alert activates, preventing a retry storm |
 
-Một bài test thực tế nên thực hiện hai lần đọc cùng key bằng hai Vault token khác policy: token A được phép đọc, token B không được phép. Kiểm tra ứng dụng ghi nhận kết quả khác nhau ở `httpStatus`, `category`, `authMethod`, `correlationId` mà không ghi token. Tiếp đó chặn kết nối Vault trong thời gian ngắn để so sánh transport error **không có status** với Vault error **có status**.
+A practical test should read the same key twice using two Vault tokens with different policies: token A permitted to read, token B denied. Verify that the application records different values for `httpStatus`, `category`, `authMethod`, and `correlationId` without logging the tokens. Next, block connectivity to Vault briefly to compare a transport error **without a status** against a Vault error **with a status**.
 
-### Kiểm thử hành vi chống ghi trùng
+### Testing Against Duplicate Writes
 
-Với endpoint có side effect (tạo token, cấp PKI, dynamic database credentials), mô phỏng tình huống **server hoàn tất xử lý nhưng client mất response**. Kỳ vọng ứng dụng **không** phát hành thêm vô hạn chỉ vì timeout; phải có giới hạn, kiểm tra kết quả và cleanup có owner. Điều này quan trọng hơn việc unit test chỉ chứng minh một phương thức `retry(...)` chạy đủ ba lần.
+For endpoints with side effects (token creation, PKI issuance, dynamic database credentials), simulate **server completes processing while client loses the response**. Expect the application **not** to issue unbounded additional resources just because of a timeout; there must be bounds, outcome checks, and owned cleanup. This matters more than a unit test merely proving that a `retry(...)` method executes three times.
 
-## 11. Checklist chẩn đoán sự cố
+## 11. Incident Diagnosis Checklist
 
-1. Xác định **operation và path template**, engine/mount, KV v1/v2, namespace, workload/auth method.
-2. Kiểm tra có **HTTP response thực** hay lỗi DNS/TLS/timeout; chỉ ghi status đã quan sát.
-3. Phân biệt `read() == null`, `204` thành công không body, `404` bị che và `403` ACL/auth.
-4. Ghi exception type và **cause đã lọc an toàn**; phân loại `VaultException`, `VaultLoginException`, phiên bản client.
-5. Đánh giá thao tác có thể có **side effect**: `GET database/creds` hoặc `POST pki/issue` có thể tạo dữ liệu/lease.
-6. Chỉ retry những lỗi tạm thời thích hợp trong budget; dùng backoff, timeout, circuit breaker.
-7. Đối chiếu session token và lease nếu failure liên quan renew/revoke; không phát tán token ID.
-8. Kiểm tra Vault health/HA, plugin/backend, audit và metric theo correlationId/time window.
-9. Đưa mã lỗi domain an toàn cho caller, kèm correlationId; giữ thông tin điều tra trong hệ thống log có kiểm soát.
-10. Kiểm thử lại tại môi trường phù hợp, đặc biệt với lỗi quyền, auth và thao tác có side effect.
+1. Identify the **operation and path template**, engine/mount, KV v1/v2, namespace, and workload/auth method.
+2. Check whether there was an **actual HTTP response** or a DNS/TLS/timeout error; record only observed statuses.
+3. Distinguish `read() == null`, bodyless `204` success, masked `404`, and ACL/auth `403`.
+4. Record exception type and **sanitized cause**; distinguish `VaultException`, `VaultLoginException`, and client version.
+5. Assess whether the operation may have **side effects**: `GET database/creds` or `POST pki/issue` can create data/leases.
+6. Retry only appropriate transient errors within budget; apply backoff, timeouts, and circuit breakers.
+7. Correlate session tokens and leases if failures involve renewal/revocation; do not broadcast token IDs.
+8. Inspect Vault health/HA, plugins/backends, audit logs, and metrics by correlationId/time window.
+9. Return a safe domain error code to callers with correlationId; keep investigative details in controlled logging systems.
+10. Re-test in an appropriate environment, especially for permission, auth, and side-effecting operations.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring Vault — VaultException API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/VaultException.html): lớp exception gốc, cấu trúc nguyên nhân.
-- [Spring Vault — VaultClientResponseException (4.1+)](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClientResponseException.html): HTTP status, response headers và body.
-- [Spring Vault — VaultLoginException](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/VaultLoginException.html): lỗi đăng nhập Vault.
-- [Spring Vault — VaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `read`, `readRequired`, `write`, domain operations.
-- [Spring Vault — Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html): `RestClient`, `VaultClient`, `VaultTemplate` và chiến lược xử lý lỗi.
-- [HashiCorp Vault — HTTP API](https://developer.hashicorp.com/vault/api-docs): cấu trúc `errors`, mã trạng thái HTTP, `200`/`204`.
-- [HashiCorp Vault — System Health API](https://developer.hashicorp.com/vault/api-docs/system/health): status của active, standby, sealed, DR.
-- [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): TTL, quyền của token và quan hệ thu hồi.
-- [HashiCorp Vault — Leases](https://developer.hashicorp.com/vault/docs/concepts/lease): renew/revoke và vòng đời dynamic secrets.
+- [Spring Vault — VaultException API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/VaultException.html): root exception class and cause structure.
+- [Spring Vault — VaultClientResponseException (4.1+)](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/VaultClientResponseException.html): HTTP status, response headers, and body.
+- [Spring Vault — VaultLoginException](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/VaultLoginException.html): Vault login failures.
+- [Spring Vault — VaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html): `read`, `readRequired`, `write`, and domain operations.
+- [Spring Vault — Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html): `RestClient`, `VaultClient`, `VaultTemplate`, and error-handling strategies.
+- [HashiCorp Vault — HTTP API](https://developer.hashicorp.com/vault/api-docs): `errors` structure, HTTP status codes, `200`/`204`.
+- [HashiCorp Vault — System Health API](https://developer.hashicorp.com/vault/api-docs/system/health): active, standby, sealed, and DR statuses.
+- [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): TTL, token permissions, and revocation hierarchy.
+- [HashiCorp Vault — Leases](https://developer.hashicorp.com/vault/docs/concepts/lease): renew/revoke and dynamic secret lifecycles.
 
-**Ghi nhớ:** `VaultException` cho biết thao tác với Vault đã gặp lỗi, nhưng quyết định **retry, fail closed, báo cấu hình hay xử lý kết quả thiếu** phải dựa vào **ngữ cảnh request, HTTP status nếu có, hợp đồng của API và side effect của secrets engine**. Ngữ cảnh ấy phải đủ để điều tra và luôn an toàn trước nguy cơ rò rỉ secret.
+**Remember:** `VaultException` tells you that a Vault operation encountered an error, but deciding whether to **retry, fail closed, report a configuration issue, or handle a missing result** must depend on **request context, HTTP status if present, API contract, and the secrets engine's side effects**. That context must be sufficient for investigation while always staying safe against secret leakage.

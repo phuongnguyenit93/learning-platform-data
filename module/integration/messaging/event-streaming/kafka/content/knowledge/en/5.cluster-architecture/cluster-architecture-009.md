@@ -1,386 +1,386 @@
-# Leader epoch, broker epoch và nhận diện trạng thái lỗi thời
+# Leader epoch, broker epoch, and detecting stale state
 
-Kafka là hệ thống phân tán: broker có thể khởi động lại, leader của partition có thể thay đổi, mạng có thể bị phân vùng và các thành phần có thể tiếp tục giữ metadata cũ trong một khoảng thời gian. Nếu chỉ dựa vào broker ID hoặc offset, một thành phần cũ có thể nhầm rằng nó vẫn có quyền điều phối partition hoặc một đoạn log đã lỗi thời vẫn là dữ liệu hợp lệ.
+Kafka is a distributed system: brokers can restart, partition leaders can change, networks can partition, and components can continue holding stale metadata for some time. Relying solely on broker IDs or offsets could mislead an old component into thinking it still has authority to coordinate a partition, or that a stale log segment is still valid data.
 
-Kafka dùng các **epoch** như những số thế hệ để phân biệt trạng thái hiện tại với trạng thái trước đó. Trong kiến trúc cụm, hai loại cần hiểu rõ là:
+Kafka uses **epochs** as generation numbers to distinguish current state from prior state. In cluster architecture, two key types to understand are:
 
-- **Leader epoch:** thế hệ lãnh đạo của một partition. Epoch thay đổi khi partition có leader mới.
-- **Broker epoch:** thế hệ đăng ký của một broker trong cụm. Epoch giúp nhận diện đúng incarnation hiện tại của broker và fencing một tiến trình cũ.
+- **Leader epoch:** the leadership generation of a partition. The epoch changes when a partition gets a new leader.
+- **Broker epoch:** the registration generation of a broker in the cluster. The epoch helps identify the broker's current incarnation and fence an old process.
 
-Hai epoch này có phạm vi khác nhau. Leader epoch bảo vệ lịch sử lãnh đạo và tính nhất quán của log partition; broker epoch bảo vệ vòng đời và quyền hoạt động của broker trong cụm. Chúng cùng giúp Kafka phát hiện yêu cầu, replica hoặc trạng thái metadata đã lỗi thời.
+These two epochs have different scopes. Leader epoch protects leadership history and partition log consistency; broker epoch protects a broker's lifecycle and authority to operate in the cluster. Together they help Kafka detect stale requests, replicas, or metadata state.
 
-## 1. Epoch là gì và vì sao Kafka cần nó?
+## 1. What is an epoch and why does Kafka need it?
 
-Trong một hệ thống phân tán, một ID xác định danh tính nhưng chưa đủ để xác định trạng thái còn mới hay không.
+In a distributed system, an ID establishes identity but is not enough to determine whether state is still fresh.
 
-Ví dụ, broker có ID 2 bị mất kết nối. Hệ thống khởi động lại broker 2 trên cùng máy hoặc một tiến trình mới đăng ký lại bằng cùng broker ID. Nếu các thành phần chỉ nhìn broker ID, chúng khó phân biệt yêu cầu đến từ tiến trình cũ hay tiến trình mới. Tương tự, partition có leader cũ bị cô lập khỏi cụm nhưng vẫn nghĩ mình đang giữ vai trò leader.
+For example, a broker with ID 2 loses connectivity. The system restarts broker 2 on the same machine or a new process re-registers using the same broker ID. If components look only at broker ID, they struggle to tell whether requests come from the old process or the new process. Similarly, an old partition leader isolated from the cluster may still believe it holds the leader role.
 
-Epoch bổ sung thông tin về thế hệ:
+Epochs add generation information:
 
-| Thông tin | Trả lời câu hỏi |
+| Information | Answers the question |
 |---|---|
-| Broker ID | Thành phần nào đang tham gia cụm? |
-| Broker epoch | Đây là lần đăng ký/incarnation nào của broker đó? |
-| Partition ID | Partition nào đang được xử lý? |
-| Leader epoch | Đây là thế hệ lãnh đạo nào của partition? |
-| Offset | Vị trí record trong log partition là bao nhiêu? |
+| Broker ID | Which component is participating in the cluster? |
+| Broker epoch | Which registration/incarnation of that broker is this? |
+| Partition ID | Which partition is being processed? |
+| Leader epoch | Which leadership generation of the partition is this? |
+| Offset | What is the record position in the partition log? |
 
-Epoch hoạt động như một **fencing token**: một thành phần nhận được thế hệ mới có thể khiến yêu cầu từ thế hệ cũ bị từ chối. Nó giúp ngăn một tiến trình đã mất quyền tiếp tục thực hiện hành động như thể nó vẫn là chủ thể hiện tại.
+An epoch acts as a **fencing token**: a component receiving a newer generation can cause requests from an older generation to be rejected. It prevents a process that has lost authority from continuing to act as though it were still the current owner.
 
-Epoch không phải timestamp. Không thể suy ra thời gian thực từ giá trị epoch, cũng không nên so sánh epoch giữa hai partition hoặc hai broker khác nhau để kết luận thành phần nào mới hơn trên toàn cụm. Mỗi epoch có phạm vi và chủ thể quản lý riêng.
+An epoch is not a timestamp. You cannot infer wall-clock time from an epoch value, nor should you compare epochs across two different partitions or two different brokers to conclude which component is newer cluster-wide. Each epoch has its own scope and managing entity.
 
-## 2. Leader epoch của partition
+## 2. Partition leader epoch
 
-### 2.1 Định nghĩa và thời điểm thay đổi
+### 2.1 Definition and when it changes
 
-Mỗi partition có một leader tại một thời điểm. Leader epoch là số thế hệ gắn với lịch sử lãnh đạo của partition đó.
+Each partition has one leader at a time. The leader epoch is the generation number associated with that partition's leadership history.
 
-Khi một partition được bầu leader mới, Kafka tăng leader epoch. Các broker tham gia replication theo dõi epoch để biết log đang thuộc thế hệ lãnh đạo nào và để nhận diện những đoạn log không còn phù hợp với lịch sử đã được chấp nhận.
+When a partition elects a new leader, Kafka increments the leader epoch. Brokers participating in replication track epochs to know which leadership generation a log belongs to and to identify log segments that no longer match the accepted history.
 
-Ví dụ, partition `orders-0` trải qua các trạng thái:
+For example, partition `orders-0` goes through these states:
 
-| Thời điểm | Leader | Leader epoch | Ý nghĩa |
+| Time | Leader | Leader epoch | Meaning |
 |---|---:|---:|---|
-| Ban đầu | Broker 1 | 4 | Broker 1 đang lãnh đạo partition ở thế hệ 4 |
-| Broker 1 lỗi | Broker 2 | 5 | Broker 2 được bầu làm leader mới |
-| Broker 2 lỗi sau đó | Broker 3 | 6 | Broker 3 trở thành leader ở thế hệ tiếp theo |
+| Initially | Broker 1 | 4 | Broker 1 is leading the partition at generation 4 |
+| Broker 1 fails | Broker 2 | 5 | Broker 2 is elected as the new leader |
+| Broker 2 fails later | Broker 3 | 6 | Broker 3 becomes leader at the next generation |
 
-Epoch tăng theo lịch sử của partition. Broker 2 có thể là leader của partition ở epoch 5 nhưng đồng thời là follower của partition khác. Một broker không có một leader epoch chung cho tất cả partition.
+Epochs increment along the partition's history. Broker 2 may be leader of one partition at epoch 5 while simultaneously being a follower of another partition. A broker does not share a single leader epoch across all partitions.
 
-Leader epoch khác với offset:
+Leader epoch differs from offset:
 
-- Offset định vị record trong log của một partition.
-- Leader epoch xác định thế hệ lãnh đạo gắn với một khoảng offset trong lịch sử partition.
-- Offset có thể được tái sử dụng sau khi Kafka loại bỏ một đoạn log chưa được commit do phát hiện log divergence.
-- Epoch giúp replica xác định ranh giới chung và tránh giữ lại phần log thuộc lịch sử lãnh đạo cũ.
+- Offset locates a record within a partition's log.
+- Leader epoch identifies the leadership generation associated with an offset range in partition history.
+- Offsets can be reused after Kafka discards an uncommitted log segment upon detecting log divergence.
+- Epochs help replicas find a common boundary and avoid keeping log segments belonging to an old leadership history.
 
-### 2.2 Leader epoch gắn với ranh giới log
+### 2.2 Leader epoch tied to log boundaries
 
-Replica lưu thông tin về epoch và offset bắt đầu của từng thế hệ lãnh đạo. Có thể hình dung một partition có lịch sử:
+Replicas store information about epochs and the starting offset of each leadership generation. A partition's history can be pictured as:
 
-| Leader epoch | Leader trong giai đoạn đó | Offset bắt đầu |
+| Leader epoch | Leader during that period | Starting offset |
 |---:|---:|---:|
 | 4 | Broker 1 | 0 |
 | 5 | Broker 2 | 120 |
 | 6 | Broker 3 | 185 |
 
-Bảng này là ví dụ minh họa. Trong Kafka, replica duy trì leader epoch cache để ánh xạ epoch với offset tương ứng. Khi replica cần xác định phần log nào còn phù hợp, nó có thể trao đổi thông tin epoch với leader hiện tại.
+This table is an illustrative example. In Kafka, replicas maintain a leader epoch cache mapping epochs to their corresponding offsets. When a replica needs to determine which part of the log remains valid, it can exchange epoch information with the current leader.
 
-Một follower có thể đã sao chép thêm record từ leader cũ trước khi nhận biết việc leader đã thay đổi. Nếu phần đuôi log đó không thuộc lịch sử được leader mới chấp nhận, follower phải truncate phần log lệch để đồng bộ lại.
+A follower may have replicated additional records from an old leader before realizing leadership changed. If that log tail does not belong to the history accepted by the new leader, the follower must truncate the divergent log portion to resynchronize.
 
-## 3. Leader epoch giúp xử lý log divergence như thế nào?
+## 3. How does leader epoch help handle log divergence?
 
-### 3.1 Tình huống hai replica có đuôi log khác nhau
+### 3.1 Scenario where two replicas have different log tails
 
-Giả sử partition `payments-0` có replication factor 3:
+Suppose partition `payments-0` has replication factor 3:
 
-- Broker 1 là leader ở epoch 7.
-- Broker 2 và broker 3 là follower.
-- Broker 1 tạm thời mất kết nối với phần còn lại của cụm nhưng vẫn có thể nhận ghi từ một client còn kết nối được.
-- Broker 2 được bầu làm leader mới ở epoch 8.
-- Broker 2 chỉ có phần log đã được sao chép đến offset 102, trong khi broker 1 đã ghi thêm các offset 103–105.
+- Broker 1 is the leader at epoch 7.
+- Broker 2 and broker 3 are followers.
+- Broker 1 temporarily loses connectivity to the rest of the cluster yet can still accept writes from a still-connected client.
+- Broker 2 is elected as the new leader at epoch 8.
+- Broker 2 only has the log replicated up to offset 102, whereas broker 1 appended additional offsets 103–105.
 
-Đây là tình huống có thể tạo ra hai phần đuôi log khác nhau. Các record mà broker 1 ghi thêm trong lúc bị cô lập có thể chưa được commit và không nằm trong lịch sử được leader mới chấp nhận.
+This is a scenario that can produce two divergent log tails. The records broker 1 appended while isolated may be uncommitted and absent from the history accepted by the new leader.
 
 ~~~mermaid
 sequenceDiagram
-    participant B1 as Broker 1 (leader cũ)
-    participant B2 as Broker 2 (leader mới)
+    participant B1 as Broker 1 (old leader)
+    participant B2 as Broker 2 (new leader)
     participant B3 as Broker 3 (follower)
     Note over B1,B3: Leader epoch 7
-    B1->>B1: Append offset 103-105
-    Note over B1,B3: Mạng phân vùng; B1 bị cô lập
-    B2->>B2: Được bầu leader, epoch 8
-    B3->>B2: Fetch theo epoch hiện tại
-    B2-->>B3: Log thuộc lịch sử epoch 8
-    Note over B1,B2: B1 chưa biết quyền leader đã thay đổi
-    B1->>B2: Kết nối lại và đồng bộ follower
-    B2-->>B1: Trao đổi leader epoch và ranh giới log
-    B1->>B1: Truncate phần log lệch
-    B1->>B2: Fetch lại phần log còn thiếu
+    B1->>B1: Append offsets 103-105
+    Note over B1,B3: Network partition; B1 isolated
+    B2->>B2: Elected leader, epoch 8
+    B3->>B2: Fetch under current epoch
+    B2-->>B3: Log belonging to epoch 8 history
+    Note over B1,B2: B1 unaware leadership changed
+    B1->>B2: Reconnect and sync as follower
+    B2-->>B1: Exchange leader epoch and log boundaries
+    B1->>B1: Truncate divergent log portion
+    B1->>B2: Fetch missing log portion
 ~~~
 
-Trong ví dụ này, các offset cụ thể chỉ để minh họa. Kafka không chỉ so sánh LEO rồi cắt log theo một con số cố định; nó sử dụng thông tin leader epoch để tìm điểm chung giữa lịch sử của follower và lịch sử leader hiện tại.
+In this example, specific offsets are illustrative only. Kafka does not merely compare LEO and cut the log at a fixed number; it uses leader epoch information to find the common point between the follower's history and the current leader's history.
 
-### 3.2 Trao đổi epoch và xác định điểm chung
+### 3.2 Epoch exchange and finding the common point
 
-Kafka có giao thức trao đổi epoch giữa replica. Về mặt khái niệm:
+Kafka has an epoch exchange protocol between replicas. Conceptually:
 
-1. Follower giữ thông tin epoch và offset mà nó đã quan sát.
-2. Follower hoặc replica manager truy vấn leader hiện tại về ranh giới offset của một epoch thông qua cơ chế OffsetsForLeaderEpoch.
-3. Leader trả về offset cuối cùng thuộc epoch được hỏi, hoặc thông tin epoch phù hợp nhất mà nó có.
-4. Replica so sánh lịch sử của mình với kết quả từ leader để tìm điểm bắt đầu của phần log không còn hợp lệ.
-5. Follower truncate phần đuôi log lệch và fetch lại dữ liệu từ leader hiện tại.
+1. The follower tracks the epochs and offsets it has observed.
+2. The follower or replica manager queries the current leader about the offset boundary of an epoch via the OffsetsForLeaderEpoch mechanism.
+3. The leader returns the end offset belonging to the queried epoch, or the closest matching epoch information it holds.
+4. The replica compares its history with the leader's result to locate the start of the invalid log portion.
+5. The follower truncates the divergent log tail and fetches data again from the current leader.
 
-Việc này giúp follower không giữ lại các record thuộc một nhánh lịch sử đã bị loại bỏ. Nó đặc biệt quan trọng sau failover, khi replica từng theo leader cũ cần hội tụ về lịch sử của leader mới.
+This prevents followers from retaining records belonging to a discarded historical branch. It is especially important after failover, when a replica that previously followed an old leader must converge onto the new leader's history.
 
-**Log truncation** là thao tác cắt bỏ phần đuôi log không còn hợp lệ. Kafka không tùy tiện xóa mọi record sau một lần đổi leader; việc cắt dựa trên ranh giới lịch sử được xác định qua epoch và quy tắc replication/commit.
+**Log truncation** is the operation of cutting off a log tail that is no longer valid. Kafka does not arbitrarily delete all records after a leader change; truncation is based on historical boundaries determined via epochs and replication/commit rules.
 
-### 3.3 Ví dụ log trước và sau khi đồng bộ
+### 3.3 Example log before and after synchronization
 
-Giả sử hai replica có trạng thái trước khi phát hiện divergence:
+Suppose two replicas have the following state before divergence is detected:
 
-| Offset | Broker 1 (leader cũ, epoch 7) | Broker 2 (leader mới, epoch 8) |
+| Offset | Broker 1 (old leader, epoch 7) | Broker 2 (new leader, epoch 8) |
 |---:|---|---|
 | 100 | `PAYMENT_CREATED` | `PAYMENT_CREATED` |
 | 101 | `PAYMENT_VALIDATED` | `PAYMENT_VALIDATED` |
 | 102 | `PAYMENT_AUTHORIZED` | `PAYMENT_AUTHORIZED` |
-| 103 | `PAYMENT_CAPTURED` | Chưa có |
-| 104 | `PAYMENT_SETTLED` | Chưa có |
-| 105 | `PAYMENT_CLOSED` | Chưa có |
+| 103 | `PAYMENT_CAPTURED` | Not present |
+| 104 | `PAYMENT_SETTLED` | Not present |
+| 105 | `PAYMENT_CLOSED` | Not present |
 
-Nếu các record 103–105 chỉ tồn tại trên nhánh log của leader cũ và không được leader mới chấp nhận, broker 1 sẽ loại bỏ phần đuôi đó khi đồng bộ lại. Sau khi fetch xong, hai replica có cùng lịch sử hợp lệ theo leader hiện tại.
+If records 103–105 exist only on the old leader's log branch and are not accepted by the new leader, broker 1 removes that tail when resynchronizing. After fetching completes, both replicas share the same valid history per the current leader.
 
-Không thể kết luận record có thể bị truncate chỉ vì nó chưa được follower sao chép tại một thời điểm bất kỳ. Quyết định còn phụ thuộc vào lịch sử epoch, trạng thái commit, ISR và kết quả bầu leader. Với producer dùng `acks=all` và cấu hình ISR phù hợp, dữ liệu đã được xác nhận có mức bảo vệ tốt hơn trước lỗi broker, nhưng cần hiểu rõ điều kiện xác nhận và cấu hình cụm.
+You cannot conclude a record will be truncated solely because a follower has not replicated it at some arbitrary moment. The outcome also depends on epoch history, commit state, ISR, and leader election results. With producers using `acks=all` and proper ISR settings, acknowledged data has stronger protection against broker failures, though acknowledgment conditions and cluster settings must still be clearly understood.
 
-## 4. Broker epoch và vòng đời broker
+## 4. Broker epoch and broker lifecycle
 
-### 4.1 Broker epoch nhận diện incarnation hiện tại
+### 4.1 Broker epoch identifies the current incarnation
 
-Broker ID xác định một broker logic trong cụm. Broker epoch phân biệt các lần broker đăng ký hoặc incarnation của broker đó với controller.
+Broker ID identifies a logical broker in the cluster. Broker epoch distinguishes registrations or incarnations of that broker with the controller.
 
-Trong KRaft, broker đăng ký với controller hiện tại và nhận metadata đăng ký bao gồm broker epoch. Khi một broker khởi động lại và đăng ký như một incarnation mới, controller cấp epoch mới theo trạng thái đăng ký của cụm. Các yêu cầu gắn với epoch cũ có thể bị fencing.
+In KRaft, a broker registers with the current controller and receives registration metadata including a broker epoch. When a broker restarts and registers as a new incarnation, the controller assigns a new epoch according to cluster registration state. Requests carrying an old epoch can be fenced.
 
-Ví dụ:
+Example:
 
-| Sự kiện | Broker ID | Broker epoch | Trạng thái |
+| Event | Broker ID | Broker epoch | Status |
 |---|---:|---:|---|
-| Broker khởi động lần đầu | 2 | 11 | Đăng ký hợp lệ |
-| Broker mất kết nối và được khởi động lại | 2 | 12 | Incarnation mới được đăng ký |
-| Tiến trình cũ tiếp tục gửi yêu cầu | 2 | 11 | Bị nhận diện là thế hệ cũ và có thể bị fencing |
+| Broker starts for the first time | 2 | 11 | Valid registration |
+| Broker loses connection and restarts | 2 | 12 | New incarnation registered |
+| Old process keeps sending requests | 2 | 11 | Detected as stale generation and may be fenced |
 
-Các con số chỉ minh họa. Broker epoch là trạng thái đăng ký của broker trong metadata cụm, không phải số lần process đã restart mà ứng dụng tự tính.
+The numbers are illustrative only. Broker epoch is the broker's registration state in cluster metadata, not a process restart count tracked by the application itself.
 
-### 4.2 Vì sao cần fencing broker cũ?
+### 4.2 Why is fencing old brokers necessary?
 
-Giả sử một máy chạy broker 2 bị mất kết nối với controller nhưng process cũ chưa dừng. Người vận hành khởi động một broker 2 mới, hoặc môi trường điều phối khởi tạo một incarnation mới dùng cùng broker ID.
+Suppose a machine running broker 2 loses connectivity to the controller while the old process has not stopped. An operator starts a new broker 2, or the orchestration environment spins up a new incarnation using the same broker ID.
 
-Nếu cả hai tiến trình đều tiếp tục gửi yêu cầu như broker 2 hợp lệ, cụm có thể gặp xung đột trạng thái. Controller cần công nhận một incarnation hiện tại và từ chối yêu cầu từ incarnation cũ.
+If both processes keep sending requests as a valid broker 2, the cluster can experience state conflicts. The controller needs to recognize one current incarnation and reject requests from the old incarnation.
 
-Broker epoch cung cấp token thế hệ để nhận diện yêu cầu lỗi thời. Khi controller hoặc broker nhận yêu cầu mang epoch cũ, Kafka có thể trả lỗi fencing như `FENCED_BROKER_EPOCH`, tùy API và luồng xử lý.
+Broker epoch provides a generation token to identify stale requests. When a controller or broker receives a request carrying an old epoch, Kafka can return a fencing error such as `FENCED_BROKER_EPOCH`, depending on the API and processing path.
 
-Điều này bảo vệ các thao tác quản lý broker và replica khỏi một tiến trình đã mất quyền. Nó cũng giúp tránh việc một broker cũ tiếp tục cập nhật trạng thái hoặc thực hiện các thao tác replication sau khi một incarnation mới đã được công nhận.
+This protects broker and replica management operations from a process that has lost authority. It also prevents an old broker from continuing to update state or perform replication operations after a new incarnation has been recognized.
 
-### 4.3 Broker epoch không phải leader epoch
+### 4.3 A broker epoch is not a leader epoch
 
-| Đặc điểm | Leader epoch | Broker epoch |
+| Characteristic | Leader epoch | Broker epoch |
 |---|---|---|
-| Phạm vi | Một partition | Một broker |
-| Được gắn với | Lịch sử lãnh đạo partition | Lần đăng ký/incarnation broker |
-| Thay đổi khi | Partition bầu leader mới | Broker đăng ký incarnation mới với controller |
-| Mục đích chính | Nhận diện lịch sử log và fencing leader cũ | Fencing broker process/registration cũ |
-| Tác động dễ thấy | Replica có thể cần tìm điểm chung và truncate log lệch | Yêu cầu từ broker cũ có thể bị từ chối |
+| Scope | One partition | One broker |
+| Tied to | Partition leadership history | Broker registration/incarnation |
+| Changes when | Partition elects a new leader | Broker registers a new incarnation with the controller |
+| Primary purpose | Identify log history and fence old leaders | Fence old broker processes/registrations |
+| Observable effect | Replicas may need to find a common point and truncate divergent logs | Requests from old brokers can be rejected |
 
-Một broker có thể có broker epoch hiện tại là 12, đồng thời đang làm leader cho partition A ở leader epoch 5 và partition B ở leader epoch 9. Không thể dùng broker epoch để thay thế leader epoch.
+A broker can have a current broker epoch of 12 while simultaneously leading partition A at leader epoch 5 and partition B at leader epoch 9. Broker epoch cannot substitute for leader epoch.
 
-## 5. Nhận diện các dạng trạng thái lỗi thời
+## 5. Identifying different forms of stale state
 
-Trong vận hành Kafka, “stale” có thể mô tả nhiều trạng thái khác nhau. Cần xác định thành phần nào đang giữ thông tin cũ trước khi xử lý.
+In Kafka operations, "stale" can describe several distinct conditions. Identify which component holds outdated information before intervening.
 
 ### 5.1 Stale leader
 
-Một broker từng là leader nhưng partition đã bầu leader mới. Broker cũ có thể chưa nhận được metadata mới hoặc chưa hoàn tất chuyển sang follower.
+A broker was previously the leader, but the partition has elected a new leader. The old broker may not have received updated metadata yet or may not have completed transitioning to a follower.
 
-Dấu hiệu:
+Signs:
 
-- Broker cũ gửi yêu cầu với leader epoch cũ.
-- Broker mới đã được controller xác định là leader.
-- Request hoặc replication operation bị từ chối do epoch không còn hợp lệ.
-- Replica cũ cần đồng bộ lại log với leader hiện tại.
+- Old broker sends requests with an old leader epoch.
+- New broker has already been designated as leader by the controller.
+- Requests or replication operations are rejected because the epoch is no longer valid.
+- Old replica needs to resynchronize its log with the current leader.
 
-Cách xử lý là để broker nhận metadata mới, chuyển sang follower và thực hiện quy trình đồng bộ/truncation. Không cố ép broker cũ tiếp tục làm leader chỉ vì process của nó vẫn sống.
+The remedy is letting the broker receive updated metadata, transition to follower, and perform the sync/truncation procedure. Do not try to force the old broker to stay leader merely because its process is still alive.
 
 ### 5.2 Stale broker incarnation
 
-Một tiến trình broker cũ vẫn hoạt động sau khi một incarnation mới đã đăng ký bằng cùng broker ID.
+An old broker process remains active after a new incarnation has registered with the same broker ID.
 
-Dấu hiệu:
+Signs:
 
-- Broker đăng ký lại và nhận epoch mới.
-- Yêu cầu từ tiến trình cũ mang broker epoch thấp hơn bị fencing.
-- Log có thể xuất hiện lỗi `FENCED_BROKER_EPOCH` hoặc thông báo liên quan đến registration/heartbeat lỗi thời.
+- Broker re-registers and receives a new epoch.
+- Requests from the old process carrying a lower broker epoch are fenced.
+- Logs may show `FENCED_BROKER_EPOCH` errors or messages related to stale registration/heartbeats.
 
-Cách xử lý là xác định tiến trình hoặc container nào đang sở hữu broker ID, dừng incarnation cũ và bảo đảm chỉ có tiến trình được điều phối hiện tại sử dụng broker ID đó.
+The remedy is identifying which process or container owns the broker ID, stopping the old incarnation, and ensuring only the currently orchestrated process uses that broker ID.
 
-### 5.3 Stale metadata ở client
+### 5.3 Stale metadata on the client
 
-Producer hoặc consumer có thể giữ metadata về leader trước đó. Sau failover, client vẫn thử gửi request đến broker cũ.
+A producer or consumer may hold metadata pointing to a previous leader. After failover, the client still attempts to send requests to the old broker.
 
-Dấu hiệu:
+Signs:
 
-- Client nhận các lỗi như `NOT_LEADER_OR_FOLLOWER` hoặc lỗi metadata tương ứng với phiên bản giao thức.
-- Client refresh metadata rồi chuyển request đến leader mới.
-- Trong một khoảng thời gian ngắn, request có thể thất bại và được retry.
+- Client receives errors such as `NOT_LEADER_OR_FOLLOWER` or protocol-version-specific metadata errors.
+- Client refreshes metadata and redirects requests to the new leader.
+- For a brief window, requests may fail and be retried.
 
-Kafka client chuẩn có cơ chế cập nhật metadata. Ứng dụng nên dùng client chính thức và thiết lập retry/backoff phù hợp, đồng thời không xem mọi lỗi do leader chuyển đổi là lỗi nghiệp vụ vĩnh viễn.
+Standard Kafka clients have built-in metadata refresh mechanisms. Applications should use official clients with appropriate retry/backoff settings, and should not treat every error from leader transitions as a permanent business failure.
 
 ### 5.4 Stale replica log
 
-Follower có log cục bộ chứa một phần đuôi không phù hợp với lịch sử leader hiện tại.
+A follower has a local log containing a tail inconsistent with the current leader's history.
 
-Dấu hiệu:
+Signs:
 
-- Follower cần đồng bộ lại sau failover.
-- Log end offset của follower không phản ánh đúng ranh giới chung.
-- Broker log ghi nhận quá trình epoch reconciliation hoặc log truncation.
-- Replica cần fetch lại dữ liệu từ leader.
+- Follower needs to resynchronize after failover.
+- Follower's log end offset does not reflect the true common boundary.
+- Broker logs record epoch reconciliation or log truncation.
+- Replica needs to re-fetch data from the leader.
 
-Không nên xóa thư mục log thủ công chỉ vì follower có offset khác leader. Kafka có cơ chế đồng bộ log dựa trên epoch. Xóa dữ liệu trực tiếp có thể làm mất bản sao hữu ích và kéo dài thời gian phục hồi.
+Do not manually delete log directories just because a follower has a different offset from the leader. Kafka has epoch-based log synchronization. Deleting data directly can remove useful copies and prolong recovery time.
 
-## 6. Các lỗi epoch thường gặp
+## 6. Common epoch errors
 
-Tên lỗi và nơi xuất hiện phụ thuộc API, phiên bản Kafka và vai trò broker. Một số mã lỗi thường gặp:
+Error names and where they surface depend on the API, Kafka version, and broker role. Several common error codes:
 
-| Lỗi | Ý nghĩa khái quát | Hướng xử lý |
+| Error | General meaning | How to handle |
 |---|---|---|
-| `FENCED_LEADER_EPOCH` | Request mang leader epoch đã lỗi thời hoặc không hợp lệ so với trạng thái partition hiện tại | Refresh metadata/epoch; để replica theo leader hiện tại |
-| `UNKNOWN_LEADER_EPOCH` | Broker không nhận diện được epoch được request tham chiếu | Cập nhật metadata và thử lại theo trạng thái mới |
-| `FENCED_BROKER_EPOCH` | Broker request thuộc incarnation cũ đã bị controller fencing | Dừng tiến trình cũ; kiểm tra broker ID và registration |
-| `NOT_LEADER_OR_FOLLOWER` | Broker nhận request không giữ vai trò phù hợp cho partition | Client refresh metadata và gửi đến broker hiện tại |
+| `FENCED_LEADER_EPOCH` | Request carries a leader epoch that is stale or invalid relative to current partition state | Refresh metadata/epoch; let replica follow the current leader |
+| `UNKNOWN_LEADER_EPOCH` | Broker does not recognize the epoch referenced by the request | Update metadata and retry according to new state |
+| `FENCED_BROKER_EPOCH` | Broker request belongs to an old incarnation fenced by the controller | Stop the old process; inspect broker ID and registration |
+| `NOT_LEADER_OR_FOLLOWER` | Receiving broker does not hold the appropriate role for the partition | Client refreshes metadata and sends to the current broker |
 
-Các lỗi fencing thường là tín hiệu về thay đổi thế hệ hoặc trạng thái đăng ký. Chúng không tự động có nghĩa dữ liệu đã hỏng. Hãy đọc log controller, broker và client quanh cùng thời điểm để phân biệt failover bình thường với một tiến trình cũ vẫn đang hoạt động.
+Fencing errors are usually signals of generation transitions or registration state changes. They do not automatically mean data is corrupted. Read controller, broker, and client logs around the same timestamp to distinguish normal failover from an old process that is still running.
 
-Không nên xử lý mọi lỗi epoch bằng cách retry liên tục. Retry chỉ hữu ích khi client hoặc broker có thể cập nhật metadata và hội tụ về thế hệ mới. Nếu một broker cũ liên tục gửi request sau khi đã bị fencing, cần giải quyết vòng đời process hoặc cấu hình điều phối.
+Do not handle every epoch error by retrying endlessly. Retrying only helps when the client or broker can refresh metadata and converge onto the new generation. If an old broker keeps sending requests after being fenced, resolve the process lifecycle or orchestration configuration.
 
-## 7. Quan sát và chẩn đoán trong cụm Kafka
+## 7. Observation and diagnosis in a Kafka cluster
 
-### 7.1 Xác định leader và ISR của partition
+### 7.1 Identifying partition leaders and ISR
 
-Dùng lệnh mô tả topic:
+Use the topic describe command:
 
 ~~~bash
 kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic orders
 ~~~
 
-Kết quả cho biết leader, danh sách replica và ISR của từng partition. Đây là điểm bắt đầu để xác định broker nào đang là leader và replica nào đã theo kịp.
+The output shows the leader, replica list, and ISR of each partition. This is the starting point for identifying which broker is leader and which replicas have caught up.
 
-Lệnh này không phải công cụ hiển thị đầy đủ leader epoch hoặc broker epoch. Không nên suy ra epoch chỉ từ broker ID hoặc ISR.
+This command is not a tool that displays full leader epochs or broker epochs. Do not infer epochs solely from broker IDs or ISR.
 
-### 7.2 Kiểm tra trạng thái controller quorum trong KRaft
+### 7.2 Checking controller quorum status in KRaft
 
 ~~~bash
 kafka-metadata-quorum.sh --bootstrap-server localhost:9092 describe --status
 ~~~
 
-Lệnh hiển thị trạng thái metadata quorum, leader controller và các thông tin liên quan đến metadata log. Nó giúp kiểm tra controller quorum đang hoạt động, nhưng không thay thế việc kiểm tra leader epoch của từng partition.
+This command displays metadata quorum status, the controller leader, and information related to the metadata log. It helps verify the controller quorum is operating, but does not replace checking per-partition leader epochs.
 
-Trong KRaft, controller quản lý metadata cụm và điều phối các thay đổi như đăng ký broker, thay đổi leader và cập nhật metadata. Nếu controller quorum mất quorum hoặc liên tục thay đổi leader, các thao tác metadata có thể bị chậm hoặc không thực hiện được.
+In KRaft, controllers manage cluster metadata and coordinate changes such as broker registration, leader changes, and metadata updates. If the controller quorum loses quorum or continuously changes leaders, metadata operations can become slow or fail to execute.
 
-### 7.3 Đọc log broker và controller
+### 7.3 Reading broker and controller logs
 
-Khi gặp lỗi fencing hoặc log truncation:
+When encountering fencing or log truncation errors:
 
-1. Ghi lại thời điểm và partition bị ảnh hưởng.
-2. Xác định leader hiện tại, broker ID và ISR bằng `kafka-topics --describe`.
-3. Đối chiếu log broker cũ, broker mới và controller quanh thời điểm failover.
-4. Tìm các thông báo leader epoch, broker epoch, registration, fencing, replica fetch và log truncation.
-5. Kiểm tra broker ID có bị chạy đồng thời ở hai tiến trình/container hay không.
-6. Xác minh follower đã trở lại ISR và leader ổn định sau khi đồng bộ.
-7. Đối chiếu lỗi producer/consumer để xác định client có refresh metadata và phục hồi request hay không.
+1. Record the timestamp and affected partitions.
+2. Identify current leaders, broker IDs, and ISR using `kafka-topics --describe`.
+3. Correlate logs of the old broker, new broker, and controller around the failover timestamp.
+4. Search for messages mentioning leader epoch, broker epoch, registration, fencing, replica fetch, and log truncation.
+5. Check whether the same broker ID is running concurrently across two processes/containers.
+6. Verify followers have returned to the ISR and leadership is stable after synchronization.
+7. Check producer/consumer errors to confirm whether clients refreshed metadata and recovered requests.
 
-Tên log message có thể thay đổi theo phiên bản. Hãy dùng timestamp, broker ID, partition và correlation/request context để liên kết sự kiện giữa các log.
+Log message wording can vary by version. Use timestamps, broker IDs, partitions, and correlation/request context to link events across logs.
 
-### 7.4 Phân biệt thay đổi leader bình thường với trạng thái lỗi thời kéo dài
+### 7.4 Distinguishing normal leader transitions from prolonged stale state
 
-| Quan sát | Thay đổi leader bình thường | Có thể là stale state kéo dài |
+| Observation | Normal leader transition | Possible prolonged stale state |
 |---|---|---|
-| Leader partition | Chuyển sang broker khác rồi ổn định | Nhiều lần đổi hoặc các broker ghi nhận khác nhau |
-| Client request | Một số request retry trong lúc refresh metadata | Lỗi `NOT_LEADER_OR_FOLLOWER` kéo dài |
-| Replica | Follower bắt kịp và quay lại ISR | ISR liên tục co lại, follower không hội tụ |
-| Broker registration | Một incarnation đăng ký hợp lệ | Broker cũ và mới cùng tranh chấp broker ID |
-| Epoch fencing | Xảy ra quanh thời điểm chuyển thế hệ | Lặp lại từ tiến trình cũ hoặc cấu hình điều phối sai |
+| Partition leader | Moves to another broker and stabilizes | Changes repeatedly or brokers record differing views |
+| Client requests | Some requests retry during metadata refresh | Persistent `NOT_LEADER_OR_FOLLOWER` errors |
+| Replicas | Followers catch up and rejoin ISR | ISR repeatedly shrinks; followers fail to converge |
+| Broker registration | One valid incarnation registers | Old and new brokers contend for the same broker ID |
+| Epoch fencing | Occurs around generation transition | Repeats from an old process or misconfigured orchestration |
 
-Không nên coi một lần xuất hiện lỗi fencing là sự cố nghiêm trọng nếu nó xảy ra đúng lúc broker hoặc leader chuyển thế hệ. Điều cần quan tâm là lỗi có tiếp tục sau khi metadata đã ổn định hay không.
+Do not treat a single occurrence of a fencing error as a critical incident if it happens right as a broker or leader transitions generations. What matters is whether errors continue after metadata has stabilized.
 
-## 8. Epoch liên hệ với các cơ chế khác
+## 8. How epochs relate to other mechanisms
 
-Kafka có nhiều loại generation/epoch phục vụ các mục đích khác nhau. Không nên nhầm tất cả với leader epoch hoặc broker epoch.
+Kafka has several types of generations/epochs serving different purposes. Do not confuse all of them with leader epochs or broker epochs.
 
-| Cơ chế | Phạm vi | Mục đích |
+| Mechanism | Scope | Purpose |
 |---|---|---|
-| Leader epoch | Partition | Nhận diện thế hệ lãnh đạo và xử lý log divergence |
-| Broker epoch | Broker registration | Fencing incarnation broker cũ |
-| Controller/metadata leader epoch | Metadata quorum/controller | Nhận diện thế hệ lãnh đạo metadata log |
-| Producer epoch | Producer ID | Fencing producer cũ và hỗ trợ idempotence/transaction |
-| Consumer group generation | Consumer group | Nhận diện thế hệ membership sau rebalance |
-| Transaction coordinator epoch | Transaction coordinator | Fencing coordinator cũ trong xử lý giao dịch |
+| Leader epoch | Partition | Identify leadership generation and handle log divergence |
+| Broker epoch | Broker registration | Fence old broker incarnations |
+| Controller/metadata leader epoch | Metadata quorum/controller | Identify leadership generation of the metadata log |
+| Producer epoch | Producer ID | Fence old producers and support idempotence/transactions |
+| Consumer group generation | Consumer group | Identify membership generation after rebalance |
+| Transaction coordinator epoch | Transaction coordinator | Fence old coordinators in transaction processing |
 
-Ví dụ, khi consumer group rebalance, generation của group thay đổi. Đây không phải leader epoch của partition. Khi producer dùng idempotence, producer epoch giúp broker phân biệt producer incarnation; nó cũng không phải broker epoch.
+For example, when a consumer group rebalances, the group's generation changes. This is not a partition's leader epoch. When a producer uses idempotence, the producer epoch helps brokers distinguish producer incarnations; that is also not a broker epoch.
 
-Việc phân biệt phạm vi giúp chẩn đoán chính xác: một lỗi `FENCED_LEADER_EPOCH` liên quan đến lịch sử leader của partition; lỗi `FENCED_BROKER_EPOCH` liên quan đến incarnation broker; lỗi producer fencing lại thuộc vòng đời producer hoặc transaction.
+Distinguishing scopes helps diagnose accurately: a `FENCED_LEADER_EPOCH` error relates to partition leader history; `FENCED_BROKER_EPOCH` relates to broker incarnation; producer fencing errors belong to producer or transaction lifecycles.
 
-## 9. Ví dụ thực tế: broker khởi động lại sau failover
+## 9. Practical example: broker restarts after failover
 
-Giả sử cụm có ba broker và partition `orders-0`:
+Suppose a cluster has three brokers and partition `orders-0`:
 
-- Broker 1 đang là leader ở leader epoch 12.
-- Broker 2 và 3 là follower trong ISR.
-- Broker 1 bị mất kết nối kéo dài.
-- Broker 2 được bầu leader ở leader epoch 13.
-- Broker 1 khởi động lại và đăng ký với controller bằng incarnation mới, nhận broker epoch mới.
+- Broker 1 is the leader at leader epoch 12.
+- Brokers 2 and 3 are followers in the ISR.
+- Broker 1 suffers a prolonged disconnect.
+- Broker 2 is elected leader at leader epoch 13.
+- Broker 1 restarts and registers with the controller as a new incarnation, receiving a new broker epoch.
 
-Trình tự phục hồi:
+Recovery sequence:
 
-1. Controller ghi nhận leader mới của `orders-0`.
-2. Broker 2 phục vụ producer/consumer theo metadata mới.
-3. Broker 1 đăng ký lại và nhận broker epoch mới.
-4. Broker 1 nhận metadata partition hiện tại và trở thành follower.
-5. Broker 1 đối chiếu lịch sử leader epoch của log cục bộ với leader mới.
-6. Nếu có phần đuôi log lệch, broker 1 truncate phần không còn hợp lệ.
-7. Broker 1 fetch dữ liệu còn thiếu.
-8. Khi bắt kịp và đủ điều kiện, broker 1 có thể gia nhập lại ISR.
+1. Controller records the new leader of `orders-0`.
+2. Broker 2 serves producers/consumers under the new metadata.
+3. Broker 1 re-registers and receives a new broker epoch.
+4. Broker 1 receives current partition metadata and becomes a follower.
+5. Broker 1 compares the leader epoch history of its local log with the new leader.
+6. If there is a divergent log tail, broker 1 truncates the invalid portion.
+7. Broker 1 fetches the missing data.
+8. Once caught up and eligible, broker 1 can rejoin the ISR.
 
 ~~~mermaid
 flowchart TD
-    A["Broker 1 là leader, leader epoch 12"] --> B["Broker 1 mất kết nối"]
-    B --> C["Broker 2 được bầu leader, epoch 13"]
-    C --> D["Broker 1 khởi động và đăng ký incarnation mới"]
-    D --> E["Controller cấp broker epoch mới"]
-    E --> F["Broker 1 nhận metadata và chuyển thành follower"]
-    F --> G["Đối chiếu leader epoch, tìm điểm log chung"]
-    G --> H["Truncate phần log lệch nếu cần"]
-    H --> I["Fetch phần còn thiếu"]
-    I --> J["Bắt kịp leader và có thể gia nhập ISR"]
+    A["Broker 1 is leader, leader epoch 12"] --> B["Broker 1 loses connectivity"]
+    B --> C["Broker 2 elected leader, epoch 13"]
+    C --> D["Broker 1 starts and registers new incarnation"]
+    D --> E["Controller assigns new broker epoch"]
+    E --> F["Broker 1 receives metadata and becomes follower"]
+    F --> G["Compare leader epoch, find common log point"]
+    G --> H["Truncate divergent log portion if needed"]
+    H --> I["Fetch missing portion"]
+    I --> J["Catch up to leader and can rejoin ISR"]
 ~~~
 
-Trong kịch bản này, broker epoch mới không làm leader epoch của partition tăng thêm. Leader epoch đã tăng khi broker 2 được bầu leader. Broker epoch mới chỉ nhận diện incarnation mới của broker 1.
+In this scenario, the new broker epoch does not increment the partition's leader epoch. The leader epoch already incremented when broker 2 was elected leader. The new broker epoch only identifies the new incarnation of broker 1.
 
-## 10. Nguyên tắc vận hành để tránh stale state
+## 10. Operational principles to avoid stale state
 
-- Duy trì broker ID duy nhất và chỉ một incarnation được điều phối cho mỗi broker ID.
-- Dùng cơ chế quản lý process/container rõ ràng để tránh broker cũ vẫn chạy sau khi thay thế.
-- Theo dõi leader election, ISR shrink/expand và offline partition để phát hiện thay đổi trạng thái bất thường.
-- Đảm bảo mạng giữa broker, controller và các replica ổn định.
-- Dùng client Kafka chuẩn để tận dụng cơ chế refresh metadata và xử lý lỗi leader chuyển đổi.
-- Thiết lập retry/backoff có giới hạn; không retry vô hạn một request đã bị fencing.
-- Khi follower phục hồi, để Kafka thực hiện epoch reconciliation và log truncation theo cơ chế replication.
-- Không xóa log directory hoặc chỉnh sửa checkpoint/metadata bằng tay trong lúc broker đang chạy.
-- Giữ broker/controller log đủ lâu để liên kết các sự kiện quanh thời điểm failover.
-- Kiểm thử broker restart và leader failover trong môi trường staging để xác minh replica hội tụ và client phục hồi.
+- Maintain unique broker IDs and only one orchestrated incarnation per broker ID.
+- Use clear process/container management to avoid leaving an old broker running after replacement.
+- Monitor leader elections, ISR shrink/expand, and offline partitions to spot abnormal state transitions.
+- Ensure stable networking between brokers, controllers, and replicas.
+- Use standard Kafka clients to leverage metadata refresh and leader-transition error handling.
+- Configure bounded retries/backoff; do not infinitely retry a fenced request.
+- When a follower recovers, let Kafka perform epoch reconciliation and log truncation via replication.
+- Do not delete log directories or manually edit checkpoints/metadata while a broker is running.
+- Retain broker/controller logs long enough to correlate events around failovers.
+- Test broker restarts and leader failovers in staging to verify replica convergence and client recovery.
 
-## 11. Checklist chẩn đoán
+## 11. Diagnostic checklist
 
-Khi gặp lỗi liên quan đến epoch hoặc nghi ngờ trạng thái lỗi thời, hãy trả lời lần lượt:
+When encountering epoch-related errors or suspecting stale state, answer these questions in order:
 
-- [ ] Lỗi xảy ra ở partition nào, broker nào và thời điểm nào?
-- [ ] Leader hiện tại của partition là broker nào?
-- [ ] Leader epoch có thay đổi do leader election hay không?
-- [ ] Broker có đăng ký incarnation mới và nhận broker epoch mới hay không?
-- [ ] Có hai process/container cùng sử dụng một broker ID không?
-- [ ] Replica có đang giữ phần đuôi log khác với leader hiện tại không?
-- [ ] Broker đã hoàn thành đồng bộ và trở lại ISR chưa?
-- [ ] Producer/consumer có refresh metadata sau lỗi leader không?
-- [ ] Lỗi fencing chỉ xuất hiện trong lúc chuyển thế hệ hay tiếp tục kéo dài?
-- [ ] Log broker và controller có đủ thông tin để liên kết sự kiện không?
+- [ ] Which partition, which broker, and at what timestamp did the error occur?
+- [ ] Which broker is the current leader of the partition?
+- [ ] Did the leader epoch change due to a leader election?
+- [ ] Did the broker register a new incarnation and receive a new broker epoch?
+- [ ] Are two processes/containers using the same broker ID?
+- [ ] Does a replica hold a log tail differing from the current leader?
+- [ ] Has the broker finished synchronizing and returned to the ISR?
+- [ ] Did producers/consumers refresh metadata after the leader error?
+- [ ] Did fencing errors appear only during the generation transition or continue persistently?
+- [ ] Do broker and controller logs contain enough context to correlate the events?
 
-Leader epoch và broker epoch là hai lớp bảo vệ khác nhau trong kiến trúc Kafka. Leader epoch giúp các replica thống nhất lịch sử log sau khi partition đổi leader; broker epoch giúp controller nhận diện incarnation broker hiện tại và từ chối thao tác từ tiến trình cũ. Kết hợp hai cơ chế này với metadata refresh, replication, ISR và log chẩn đoán giúp cụm Kafka phục hồi nhất quán sau failover và tránh để trạng thái lỗi thời tiếp tục tác động đến luồng sự kiện.
+Leader epoch and broker epoch are two distinct layers of protection in Kafka's architecture. Leader epoch helps replicas agree on log history after a partition changes leaders; broker epoch helps the controller recognize the current broker incarnation and reject operations from old processes. Combining these two mechanisms with metadata refresh, replication, ISR, and diagnostic logs helps a Kafka cluster recover consistently after failover and prevents stale state from continuing to impact event streams.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka protocol documentation](https://kafka.apache.org/protocol.html) — mô tả request/response, epoch và các mã lỗi giao thức.
-- [Apache Kafka design documentation](https://kafka.apache.org/documentation/#design) — replication, leader election và tính nhất quán của log.
-- [Apache Kafka KRaft documentation](https://kafka.apache.org/documentation/#kraft) — controller quorum và quản lý metadata trong KRaft.
-- [KIP-101: Alter Replication Protocol to use Leader Epoch rather than High Watermark for Truncation](https://cwiki.apache.org/confluence/display/KAFKA/KIP-101%3A+Alter+Replication+Protocol+to+use+Leader+Epoch+rather+than+High+Watermark+for+Truncation) — cơ chế leader epoch dùng để xác định ranh giới log khi replica đồng bộ lại.
-- [KIP-631: The Quorum-based Kafka Controller](https://cwiki.apache.org/confluence/display/KAFKA/KIP-631%3A+The+Quorum-based+Kafka+Controller) — kiến trúc controller dựa trên quorum và metadata KRaft.
+- [Apache Kafka protocol documentation](https://kafka.apache.org/protocol.html) — describes requests/responses, epochs, and protocol error codes.
+- [Apache Kafka design documentation](https://kafka.apache.org/documentation/#design) — replication, leader election, and log consistency.
+- [Apache Kafka KRaft documentation](https://kafka.apache.org/documentation/#kraft) — controller quorum and metadata management in KRaft.
+- [KIP-101: Alter Replication Protocol to use Leader Epoch rather than High Watermark for Truncation](https://cwiki.apache.org/confluence/display/KAFKA/KIP-101%3A+Alter+Replication+Protocol+to+use+Leader+Epoch+rather+than+High+Watermark+for+Truncation) — leader epoch mechanism used to determine log boundaries when replicas resynchronize.
+- [KIP-631: The Quorum-based Kafka Controller](https://cwiki.apache.org/confluence/display/KAFKA/KIP-631%3A+The+Quorum-based+Kafka+Controller) — quorum-based controller architecture and KRaft metadata.
 
-Các tên lỗi, chi tiết giao thức và công cụ quan sát có thể thay đổi theo phiên bản Kafka. Khi xử lý sự cố thực tế, hãy đối chiếu tài liệu protocol và log của đúng phiên bản đang triển khai.
+Error names, protocol details, and observation tools may vary across Kafka versions. When troubleshooting in practice, verify against the protocol documentation and logs of the exact version deployed.

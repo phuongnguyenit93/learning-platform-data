@@ -1,150 +1,150 @@
-# Ước lượng thời gian dừng từ shutdown, khởi động và kiểm tra sẵn sàng
+# Estimating Downtime from Shutdown, Startup, and Readiness Checks
 
-## 1. Bài toán downtime khi dùng Recreate
+## 1. The Downtime Problem When Using Recreate
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro. Bài học này đi sâu vào Recreate: khi toàn bộ Pod của phiên bản cũ được dừng trước khi Pod phiên bản mới được tạo, nhóm vận hành cần ước lượng khoảng thời gian dịch vụ không có endpoint sẵn sàng.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary across downtime requirements, resources, and risk levels. This lesson dives into Recreate: when all Pods of the old version are stopped before Pods of the new version are created, the operations team must estimate the duration during which the service has no ready endpoints.
 
-Recreate phù hợp với một số ứng dụng cần tránh hai phiên bản chạy đồng thời, chẳng hạn tiến trình chỉ cho phép một instance giữ khóa độc quyền hoặc ứng dụng có giới hạn tương thích khi chạy song song. Đổi lại, trong thời gian chuyển phiên bản, Deployment không duy trì Pod cũ để phục vụ request. Vì vậy, downtime cần được dự toán, đo trong môi trường thử nghiệm và đối chiếu với SLO hoặc cửa sổ bảo trì.
+Recreate fits certain applications that must avoid running two versions concurrently—such as a process allowing only one instance to hold an exclusive lock or an application with compatibility limits under parallel execution. In exchange, during version transition, the Deployment does not keep old Pods alive to serve requests. Therefore, downtime must be budgeted, measured in a test environment, and checked against SLOs or maintenance windows.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả trình tự từ khi Deployment bắt đầu thay phiên bản cũ đến khi phiên bản mới nhận được request.
-2. Phân biệt thời gian shutdown, thời gian chờ Pod mới được lập lịch, thời gian khởi động và thời gian readiness.
-3. Tính một khoảng downtime dự kiến từ số đo thực tế, đồng thời nhận biết những khoảng thời gian chạy song song để tránh cộng trùng.
-4. Cấu hình health probe và graceful shutdown phù hợp trên Kubernetes.
-5. Đo downtime bằng request liên tục, Pod state, EndpointSlice và log có dấu thời gian.
-6. Ước lượng thời gian rollback và đánh giá ảnh hưởng của thay đổi dữ liệu.
+1. Describe the sequence from when a Deployment begins replacing the old version until the new version receives requests.
+2. Distinguish shutdown time, wait time for new Pods to be scheduled, startup time, and readiness time.
+3. Calculate an expected downtime duration from empirical measurements while recognizing overlapping intervals to avoid double-counting.
+4. Configure appropriate health probes and graceful shutdown on Kubernetes.
+5. Measure downtime using continuous requests, Pod states, EndpointSlices, and timestamped logs.
+6. Estimate rollback duration and assess the impact of data changes.
 
-## 2. Recreate hoạt động theo trình tự nào?
+## 2. What Sequence Does Recreate Follow?
 
-Với Deployment có chiến lược Recreate, Kubernetes dừng các Pod hiện tại của Deployment trước khi tạo Pod của ReplicaSet mới. Chiến lược này bảo đảm các Pod thuộc phiên bản cũ và phiên bản mới của chính Deployment đó không chạy đồng thời trong quá trình cập nhật. Nó không tự kiểm soát những workload khác, chẳng hạn CronJob, worker thuộc Deployment khác hoặc tiến trình ngoài cụm.
+With a Deployment using the Recreate strategy, Kubernetes stops the Deployment's current Pods before creating Pods for the new ReplicaSet. This strategy ensures Pods belonging to the old and new versions of that specific Deployment do not run concurrently during the update. It does not automatically control other workloads, such as CronJobs, workers from another Deployment, or processes outside the cluster.
 
-Ví dụ, Deployment catalog đang có ba Pod phiên bản 1.4.2. Khi cập nhật sang 1.5.0, cả ba Pod cũ được kết thúc; sau khi nhóm Pod cũ đã dừng, ReplicaSet mới mới được mở rộng để tạo Pod phiên bản mới. Trong khoảng chuyển tiếp, Service có thể không còn endpoint Ready để nhận request.
+For example, the `catalog` Deployment currently has three Pods of version 1.4.2. When updating to 1.5.0, all three old Pods are terminated; only after the old Pod group has stopped is the new ReplicaSet scaled up to create Pods for the new version. During the transition, the Service may have no Ready endpoints left to accept requests.
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu cập nhật Deployment"] --> B["Dừng Pod phiên bản cũ"]
-    B --> C["Ngừng nhận request mới và drain kết nối"]
-    C --> D["Ứng dụng hoàn tất shutdown"]
-    D --> E["Pod cũ đã kết thúc"]
-    E --> F["Scheduler chọn node cho Pod mới"]
-    F --> G["Pull image, chạy init container"]
-    G --> H["Ứng dụng khởi động"]
-    H --> I["Startup probe thành công"]
-    I --> J["Readiness probe thành công"]
-    J --> K["EndpointSlice và đường định tuyến cập nhật"]
-    K --> L["Phiên bản mới nhận request"]
+    A["Begin Deployment update"] --> B["Stop old-version Pods"]
+    B --> C["Stop accepting new requests and drain connections"]
+    C --> D["Application completes shutdown"]
+    D --> E["Old Pods terminated"]
+    E --> F["Scheduler selects nodes for new Pods"]
+    F --> G["Pull image, run init containers"]
+    G --> H["Application starts up"]
+    H --> I["Startup probe succeeds"]
+    I --> J["Readiness probe succeeds"]
+    J --> K["EndpointSlice and routing paths update"]
+    K --> L["New version receives requests"]
 ~~~
 
-Các giai đoạn có ý nghĩa vận hành khác nhau:
+Each phase has distinct operational significance:
 
-| Giai đoạn | Điều gì xảy ra? | Tín hiệu cần quan sát |
+| Phase | What Happens? | Signals to Observe |
 |---|---|---|
-| Bắt đầu cập nhật | Deployment nhận Pod template mới và điều khiển ReplicaSet | Revision, sự kiện Deployment |
-| Ngừng phục vụ phiên bản cũ | Pod bị đánh dấu kết thúc; readiness hoặc endpoint thay đổi; ứng dụng drain kết nối | Pod condition, EndpointSlice, request |
-| Shutdown | Hook và tiến trình ứng dụng xử lý tín hiệu dừng trong thời hạn cho phép | Log shutdown, thời điểm Pod biến mất |
-| Chờ phiên bản cũ kết thúc | Recreate chưa mở rộng ReplicaSet mới khi Pod cũ còn chạy theo tiến trình cập nhật | Số Pod cũ còn tồn tại |
-| Chuẩn bị Pod mới | Scheduler, image pull, init container và cấu hình runtime | Pod Pending, event, container state |
-| Khởi động và kiểm tra | Ứng dụng khởi động, startup probe rồi readiness probe | Log ứng dụng, probe condition |
-| Khôi phục tuyến | Pod Ready được đưa vào EndpointSlice; proxy hoặc load balancer cập nhật backend | EndpointSlice, ingress/gateway, request |
-| Hoàn tất rollout | Các replica mới đạt trạng thái Available theo cấu hình Deployment | Lệnh `kubectl rollout status`, Available replicas |
+| Begin update | Deployment receives new Pod template and orchestrates ReplicaSets | Revision, Deployment events |
+| Stop serving old version | Pods marked terminating; readiness or endpoints change; app drains connections | Pod conditions, EndpointSlice, requests |
+| Shutdown | Hooks and application process handle termination signal within grace period | Shutdown logs, time Pod disappears |
+| Wait for old version to terminate | Recreate does not scale up the new ReplicaSet while old Pods remain during the update flow | Remaining old Pod count |
+| Prepare new Pods | Scheduler, image pull, init containers, and runtime setup | Pod Pending, events, container state |
+| Startup and checks | Application starts, startup probe then readiness probe | Application logs, probe conditions |
+| Route restoration | Ready Pods added to EndpointSlice; proxy or load balancer updates backends | EndpointSlice, ingress/gateway, requests |
+| Rollout completion | New replicas reach Available state per Deployment configuration | `kubectl rollout status` command, Available replicas |
 
-**Downtime của người dùng** là khoảng thời gian request không thể được phục vụ theo tiêu chí đã chọn. Nó không nhất thiết bằng thời gian chạy lệnh cập nhật hoặc thời gian rollout status chờ hoàn tất. Một dịch vụ có thể nhận request trở lại khi Pod đầu tiên Ready, trong khi các Pod còn lại vẫn đang khởi động. Nếu SLO yêu cầu đủ hai replica mới được coi là khôi phục, phải đo đến thời điểm đạt ngưỡng hai replica đó.
+**User-perceived downtime** is the duration during which requests cannot be served according to selected criteria. It does not necessarily equal the execution time of the update command or how long rollout status waits to complete. A service may resume accepting requests as soon as the first Pod becomes Ready, while remaining Pods are still starting. If the SLO requires at least two replicas before considering the service recovered, measure until reaching that two-replica threshold.
 
-## 3. Ước lượng thời gian shutdown của Pod cũ
+## 3. Estimating Old Pod Shutdown Time
 
-### 3.1. Ngừng nhận request mới và loại khỏi endpoint
+### 3.1. Stopping New Requests and Endpoint Removal
 
-Khi Pod bắt đầu kết thúc, Kubernetes cập nhật trạng thái Pod và EndpointSlice. Readiness không còn đạt hoặc endpoint được đánh dấu không sẵn sàng, khiến các thành phần định tuyến ngừng gửi request mới tới Pod khi thay đổi đã lan truyền.
+When a Pod begins terminating, Kubernetes updates the Pod status and EndpointSlice. Readiness no longer passes or the endpoint is marked unready, causing routing components to stop sending new requests to the Pod once the change propagates.
 
-Việc cập nhật EndpointSlice và lan truyền tới kube-proxy, ingress controller, gateway hoặc load balancer có độ trễ. Kết nối hiện có cũng có thể tiếp tục tồn tại. Vì vậy, cần kiểm tra cả request mới và request đang xử lý, đặc biệt với HTTP keep-alive, WebSocket, gRPC streaming hoặc tác vụ dài.
+Updating EndpointSlices and propagating to kube-proxy, ingress controllers, gateways, or load balancers incurs latency. Existing connections may also persist. Therefore, check both new and in-flight requests, especially for HTTP keep-alive, WebSocket, gRPC streaming, or long-running tasks.
 
-Ứng dụng nên có cơ chế drain: ngừng nhận công việc mới, từ chối hoặc chuyển hướng request mới theo cách có kiểm soát, rồi hoàn tất request đang chạy. Nếu readiness endpoint có thể chủ động chuyển sang trạng thái không sẵn sàng khi nhận tín hiệu shutdown, việc loại Pod khỏi tuyến có thể diễn ra sớm hơn.
+Applications should implement a drain mechanism: stop accepting new work, reject or redirect new requests cleanly, and then finish in-flight requests. If the readiness endpoint proactively switches to unready upon receiving a shutdown signal, removing the Pod from routing can happen earlier.
 
-### 3.2. preStop, SIGTERM và terminationGracePeriodSeconds
+### 3.2. preStop, SIGTERM, and terminationGracePeriodSeconds
 
-Khi Pod bị xóa, kubelet bắt đầu quy trình kết thúc container. Nếu có lifecycle hook `preStop`, hook được thực thi trước khi runtime gửi tín hiệu dừng thông thường tới tiến trình. Sau đó container thường nhận SIGTERM. Ứng dụng cần xử lý SIGTERM để dừng nhận công việc mới, drain kết nối và thoát sạch.
+When a Pod is deleted, kubelet starts the container termination sequence. If a `preStop` lifecycle hook exists, it executes before the runtime sends the normal termination signal to the process. The container then typically receives SIGTERM. The application must handle SIGTERM to stop accepting new work, drain connections, and exit cleanly.
 
-`terminationGracePeriodSeconds` là tổng thời gian ân hạn dành cho quá trình kết thúc Pod. Bộ đếm thời gian bắt đầu trước khi chạy `preStop`; thời gian hook tiêu thụ nằm trong khoảng ân hạn này. Nếu tiến trình chưa kết thúc khi hết thời hạn, runtime có thể gửi SIGKILL. Giá trị mặc định thường là 30 giây nếu không khai báo.
+`terminationGracePeriodSeconds` is the total grace period allotted for Pod termination. The timer starts before running `preStop`; time consumed by the hook comes out of this grace period. If the process has not terminated when the deadline expires, the runtime may send SIGKILL. The default value is typically 30 seconds if unspecified.
 
-Không cộng thời gian `preStop` và `terminationGracePeriodSeconds` như hai khoản độc lập. Hook sử dụng một phần của khoảng ân hạn. Ví dụ, nếu grace period là 30 giây và hook mất 5 giây, tiến trình còn khoảng thời gian trong cùng cửa sổ đó để xử lý SIGTERM và thoát.
+Do not add `preStop` duration and `terminationGracePeriodSeconds` as two independent budgets. The hook consumes a portion of the grace period. For example, if the grace period is 30 seconds and the hook takes 5 seconds, the process has the remaining time within that same window to handle SIGTERM and exit.
 
-| Thành phần | Câu hỏi khi đo | Cách giảm thời gian hoặc rủi ro |
+| Component | Question When Measuring | How to Reduce Time or Risk |
 |---|---|---|
-| Endpoint removal | Bao lâu trước khi request mới ngừng tới Pod? | Readiness phản ánh đúng khả năng nhận request; kiểm tra thời gian hội tụ của tuyến |
-| Drain kết nối | Request đang chạy cần bao lâu để hoàn tất? | Giới hạn thời gian request hợp lý; hỗ trợ graceful shutdown |
-| preStop | Hook làm gì và mất bao lâu? | Chỉ giữ thao tác thực sự cần thiết; tránh sleep cố định nếu không có lý do |
-| SIGTERM handling | Ứng dụng mất bao lâu để dừng sạch? | Bắt SIGTERM, ngừng nhận việc mới, đóng kết nối và flush dữ liệu cần thiết |
-| Grace period | Thời hạn có đủ cho đường shutdown dài nhất không? | Đo p95/p99 shutdown và đặt thời hạn có biên an toàn |
-| Pod termination | Pod cũ biến mất khi nào? | Theo dõi Pod condition, deletion timestamp và sự kiện của kubelet |
+| Endpoint removal | How long before new requests stop reaching the Pod? | Readiness reflects true serving capability; measure route convergence time |
+| Connection draining | How long do in-flight requests take to finish? | Set reasonable request timeouts; support graceful shutdown |
+| preStop | What does the hook do and how long does it take? | Keep only truly necessary steps; avoid fixed sleeps without justification |
+| SIGTERM handling | How long does the application take to stop cleanly? | Catch SIGTERM, stop accepting new work, close connections, flush essential data |
+| Grace period | Is the deadline enough for the longest shutdown path? | Measure p95/p99 shutdown and set a deadline with safety margin |
+| Pod termination | When do old Pods disappear? | Track Pod conditions, deletion timestamps, and kubelet events |
 
-Một Pod cũ có thể mất nhiều thời gian hơn dự kiến nếu đang xử lý request dài, chờ worker, flush buffer, đóng kết nối database hoặc gặp lỗi shutdown. Với nhiều replica, thời gian Recreate chờ nhóm cũ kết thúc thường bị chi phối bởi Pod kết thúc chậm nhất, không phải tổng thời gian của từng Pod nếu chúng dừng đồng thời.
+An old Pod may take longer than expected if processing a long request, waiting on workers, flushing buffers, closing database connections, or hitting shutdown errors. With multiple replicas, the time Recreate waits for the old group to terminate is usually governed by the slowest-terminating Pod, not the sum of individual Pods if they stop concurrently.
 
-### 3.3. Không dùng liveness thay cho readiness
+### 3.3. Do Not Use Liveness in Place of Readiness
 
-Ba loại probe có nhiệm vụ khác nhau:
+The three probe types have distinct responsibilities:
 
-- **Startup probe** xác định ứng dụng đã khởi động đủ để bắt đầu các probe khác hay chưa. Khi startup probe chưa thành công, liveness và readiness probe chưa được thực hiện.
-- **Readiness probe** xác định container có thể nhận request hay không. Khi readiness thất bại, Pod không được xem là endpoint sẵn sàng phục vụ.
-- **Liveness probe** phát hiện tiến trình bị treo hoặc không thể tự phục hồi; thất bại liên tiếp có thể khiến container bị khởi động lại.
+- **Startup probe** determines whether the application has started enough to begin other probes. While the startup probe has not succeeded, liveness and readiness probes do not run.
+- **Readiness probe** determines whether the container can receive requests. When readiness fails, the Pod is not considered a ready serving endpoint.
+- **Liveness probe** detects a hung or unrecoverable process; consecutive failures can trigger container restarts.
 
-Readiness thất bại không đồng nghĩa container bị restart. Liveness thất bại có thể làm thời gian phục hồi tăng thêm vì container phải khởi động lại. Không nên để liveness phụ thuộc vào một dịch vụ ngoài như database theo cách khiến một sự cố database làm toàn bộ Pod liên tục restart. Endpoint readiness có thể kiểm tra các dependency thiết yếu để phục vụ request, nhưng cần thiết kế để tránh tạo tải kiểm tra quá mức.
+Readiness failure does not restart the container. Liveness failure can increase recovery time because the container must restart. Do not make liveness depend on an external service like a database in a way that turns a database outage into continuous restarts of all Pods. The readiness endpoint may check essential dependencies required to serve requests, but should be designed to avoid generating excessive check load.
 
-## 4. Ước lượng thời gian khởi động phiên bản mới
+## 4. Estimating New Version Startup Time
 
-Sau khi Pod cũ kết thúc, ReplicaSet mới được mở rộng. Tổng thời gian đến khi Pod mới có thể phục vụ request phụ thuộc vào nhiều thành phần.
+Once old Pods terminate, the new ReplicaSet scales up. Total time until new Pods can serve requests depends on several components.
 
-### 4.1. Lập lịch và tải image
+### 4.1. Scheduling and Image Pull
 
-Scheduler cần tìm node thỏa mãn requests CPU/RAM, affinity, taint/toleration, topology và các ràng buộc khác. Nếu không có node phù hợp, Pod ở trạng thái Pending. Nếu cluster autoscaler phải thêm node, thời gian khởi động node có thể trở thành phần đáng kể của downtime.
+The scheduler must find nodes satisfying CPU/RAM requests, affinity, taints/tolerations, topology, and other constraints. If no suitable node exists, Pods stay in Pending state. If the cluster autoscaler must add nodes, node provisioning time can become a major portion of downtime.
 
-Sau khi được lập lịch, node có thể cần tải image. Kích thước image, tốc độ registry, mạng, cache image và giới hạn pull đồng thời đều ảnh hưởng. Image đã có trên node thường khởi động nhanh hơn image cần tải mới, nhưng không nên lấy trường hợp cache nóng làm giả định duy nhất cho production.
+After scheduling, the node may need to pull the image. Image size, registry speed, network, image cache, and concurrent pull limits all affect timing. Images already present on the node typically start faster than newly pulled images, but warm-cache cases should not be the sole assumption for production.
 
-Các yếu tố cần đo:
+Factors to measure:
 
-- Thời gian từ Pod được tạo đến khi có node được gán.
-- Thời gian tải image hoặc sử dụng image cache.
-- Thời gian chạy init container.
-- Thời gian mount volume, lấy cấu hình và thiết lập kết nối ban đầu.
-- Tình trạng thiếu CPU/RAM, quota hoặc giới hạn số Pod trên node.
+- Time from Pod creation until a node is assigned.
+- Time to pull the image or use cached layers.
+- Init container execution time.
+- Volume mount, configuration retrieval, and initial connection setup time.
+- CPU/RAM shortages, quotas, or per-node Pod limits.
 
-### 4.2. Startup và warm-up của ứng dụng
+### 4.2. Application Startup and Warm-Up
 
-Container ở trạng thái Running chưa chắc ứng dụng đã sẵn sàng. Ứng dụng có thể cần nạp cấu hình, khởi tạo cache, mở connection pool, tải model, đọc dữ liệu cục bộ hoặc thực hiện warm-up.
+A container in the Running state does not guarantee the application is ready. The application may need to load configuration, initialize caches, open connection pools, load models, read local data, or perform warm-up.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Process started:** tiến trình đã chạy.
-- **Application initialized:** ứng dụng đã hoàn tất khởi tạo thiết yếu.
-- **Ready to serve:** ứng dụng có thể nhận request đúng yêu cầu.
+- **Process started:** the process is running.
+- **Application initialized:** the application has completed essential initialization.
+- **Ready to serve:** the application can accept requests as required.
 
-Startup probe nên cho ứng dụng đủ thời gian khởi động trước khi liveness bắt đầu đánh giá. Nếu probe cấu hình quá gắt, một ứng dụng khởi động chậm có thể bị restart liên tục và không bao giờ đạt readiness.
+The startup probe should give the application sufficient time to boot before liveness begins evaluating. If probes are configured too aggressively, a slow-starting application may be restarted repeatedly and never achieve readiness.
 
-### 4.3. Readiness và cập nhật đường định tuyến
+### 4.3. Readiness and Routing Path Updates
 
-Khi startup probe thành công, readiness probe bắt đầu kiểm tra theo cấu hình. Khi readiness đạt, Kubernetes cập nhật endpoint phù hợp. Các proxy, ingress, gateway hoặc load balancer có thể cần thêm thời gian để nhận backend mới.
+Once the startup probe succeeds, the readiness probe begins checking per configuration. When readiness passes, Kubernetes updates the appropriate endpoints. Proxies, ingress controllers, gateways, or load balancers may take additional time to pick up the new backends.
 
-Không nên kết luận dịch vụ đã phục hồi chỉ vì Pod có trạng thái Running hoặc Ready. Hãy gửi request qua đúng đường truy cập của người dùng để xác nhận Service/Gateway đã chuyển tuyến và ứng dụng trả kết quả hợp lệ.
+Do not conclude the service has recovered solely because Pods are Running or Ready. Send requests through the exact user access path to confirm the Service/Gateway has routed traffic and the application returns valid responses.
 
-### 4.4. minReadySeconds và rollout completion
+### 4.4. minReadySeconds and Rollout Completion
 
-`minReadySeconds` của Deployment là khoảng thời gian Pod mới phải duy trì trạng thái Ready liên tục trước khi được tính là Available. Tham số này ảnh hưởng tới trạng thái Available và việc rollout được báo hoàn tất; nó không phải bộ đếm trì hoãn đưa Pod vào Service endpoint sau khi readiness đạt.
+A Deployment's `minReadySeconds` is the duration a new Pod must remain continuously Ready before being counted as Available. This parameter affects the Available state and when the rollout is reported complete; it is not a delay timer before adding the Pod to Service endpoints after readiness passes.
 
-`progressDeadlineSeconds` quy định thời hạn Deployment được phép không có tiến triển trước khi báo trạng thái ProgressDeadlineExceeded. Nó không tự động rollback và không phải thời gian downtime tối đa.
+`progressDeadlineSeconds` sets how long a Deployment is allowed to make no progress before reporting `ProgressDeadlineExceeded`. It does not trigger automatic rollback and is not a maximum downtime limit.
 
-## 5. Công thức ước lượng downtime
+## 5. Downtime Estimation Formula
 
-Trước hết, thống nhất điểm bắt đầu và điểm kết thúc của phép đo.
+First, agree on the start and end points of the measurement.
 
-- **T_old_last_routeable:** thời điểm endpoint cũ cuối cùng không còn nhận request mới theo đường truy cập đang đo.
-- **T_new_first_routeable:** thời điểm endpoint mới đầu tiên nhận được request thành công qua đường truy cập đó.
-- **Downtime đo được:** khoảng chênh giữa hai mốc trên nếu khoảng này dương.
+- **T_old_last_routeable:** the timestamp when the last old endpoint stops receiving new requests along the measured access path.
+- **T_new_first_routeable:** the timestamp when the first new endpoint receives a successful request via that access path.
+- **Measured downtime:** the difference between these two timestamps if positive.
 
 ~~~text
 Downtime = max(0, T_new_first_routeable - T_old_last_routeable)
 ~~~
 
-Với Recreate, sau khi endpoint cũ cuối cùng ngừng phục vụ, Deployment còn phải chờ các Pod cũ kết thúc, sau đó tạo Pod mới, khởi động và chờ readiness cùng đường định tuyến hội tụ. Một ước lượng thực hành có thể viết:
+With Recreate, after the last old endpoint stops serving, the Deployment must still wait for old Pods to terminate, then create new Pods, start up, and wait for readiness and route convergence. A practical estimate can be written as:
 
 ~~~text
 D_estimate ≈ T_old_termination_remaining
@@ -155,47 +155,47 @@ D_estimate ≈ T_old_termination_remaining
            + Safety_margin
 ~~~
 
-Đây là mô hình dự toán, không phải công thức cố định của Kubernetes. Các thành phần có thể chồng lấn tùy hệ thống và cách đo. Ví dụ, EndpointSlice có thể cập nhật trong lúc ứng dụng đang drain; nếu số đo shutdown đã bao gồm thời gian drain thì không cộng thời gian đó lần nữa. Với nhiều Pod cũ dừng song song, dùng thời gian của Pod cuối cùng kết thúc. Với nhiều Pod mới khởi động song song, thời điểm khôi phục năng lực đầy đủ thường phụ thuộc Pod chậm nhất hoặc số đợt lập lịch do thiếu capacity.
+This is an estimation model, not a fixed Kubernetes formula. Components may overlap depending on the system and measurement method. For example, EndpointSlice may update while the application is draining; if the shutdown measurement already includes drain time, do not add that interval again. With multiple old Pods stopping in parallel, use the termination time of the last Pod to finish. With multiple new Pods starting in parallel, full-capacity recovery usually depends on the slowest Pod or the number of scheduling waves caused by capacity constraints.
 
-Nên ghi riêng ba mốc:
+Record three separate metrics:
 
-| Chỉ số | Định nghĩa | Dùng để trả lời |
+| Metric | Definition | Answers |
 |---|---|---|
-| Time to first endpoint | Từ khi endpoint cũ cuối cùng ngừng phục vụ đến khi endpoint mới đầu tiên nhận request | Khi nào request có thể bắt đầu thành công trở lại? |
-| Time to required capacity | Thời điểm số endpoint Ready đạt ngưỡng phục vụ đã đặt, ví dụ 2/3 replica | Khi nào hệ thống đạt năng lực tối thiểu theo SLO? |
-| Rollout completion time | Từ lúc bắt đầu cập nhật đến khi Deployment báo rollout hoàn tất | Khi nào quá trình phát hành hoàn tất theo trạng thái Kubernetes? |
+| Time to first endpoint | From when the last old endpoint stops serving until the first new endpoint receives requests | When can requests start succeeding again? |
+| Time to required capacity | Timestamp when Ready endpoints reach the defined serving threshold, e.g., 2/3 replicas | When does the system meet minimum SLO capacity? |
+| Rollout completion time | From update start until the Deployment reports rollout complete | When is the release finished according to Kubernetes state? |
 
-### 5.1. Ví dụ tính downtime
+### 5.1. Downtime Calculation Example
 
-Giả sử phép đo trong môi trường staging cho thấy:
+Suppose measurements in staging show:
 
-| Thành phần | Thời gian đo |
+| Component | Measured Time |
 |---|---:|
-| Pod cũ kết thúc sau khi endpoint cuối cùng ngừng nhận request | 12 giây |
-| Scheduler và tải image cho nhóm Pod mới | 18 giây |
-| Init container và ứng dụng khởi động | 22 giây |
-| Chờ readiness probe đạt | 6 giây |
-| Endpoint và gateway cập nhật tuyến mới | 4 giây |
-| Biên dự phòng | 15 giây |
+| Old Pods terminate after the last endpoint stops receiving requests | 12 seconds |
+| Scheduler and image pull for new Pod group | 18 seconds |
+| Init container and application startup | 22 seconds |
+| Waiting for readiness probe to pass | 6 seconds |
+| Endpoints and gateway update to new routes | 4 seconds |
+| Safety margin | 15 seconds |
 
-Ước lượng:
+Estimate:
 
 ~~~text
 D_estimate = 12 + 18 + 22 + 6 + 4 + 15
-           = 77 giây
+           = 77 seconds
 ~~~
 
-Trong ví dụ này, nhóm nên dự toán khoảng 77 giây cho khoảng gián đoạn theo giả định các giai đoạn sau endpoint cũ ngừng phục vụ diễn ra tuần tự. Nếu phép đo cho thấy một phần thời gian chồng lấn, cần hiệu chỉnh mô hình theo timestamp thực tế. Không nên lấy một lần triển khai nhanh nhất làm cam kết; hãy dùng nhiều lần chạy, xem p50/p95/p99 và chọn mức dự phòng theo mức quan trọng của dịch vụ.
+In this example, the team should budget roughly 77 seconds for the outage assuming the stages after old endpoints stop serving occur sequentially. If measurements reveal overlapping intervals, calibrate the model using actual timestamps. Do not commit to the single fastest deployment run; use multiple runs, inspect p50/p95/p99, and select a buffer based on service criticality.
 
-### 5.2. Đo đủ số replica và năng lực phục vụ
+### 5.2. Measuring Sufficient Replicas and Serving Capacity
 
-Nếu ứng dụng có ba replica và SLO yêu cầu tối thiểu hai endpoint Ready, thời điểm phục hồi không phải lúc Pod đầu tiên Ready. Hãy đo khi endpoint Ready thứ hai có thể nhận request thành công. Nếu các Pod khởi động song song, thời gian đạt ngưỡng thường gần thời gian Pod thứ hai sẵn sàng; nếu thiếu tài nguyên và Pod được lập lịch theo từng đợt, thời gian có thể dài hơn.
+If the application has three replicas and the SLO requires at least two Ready endpoints, recovery time is not when the first Pod becomes Ready. Measure when the second Ready endpoint can successfully handle requests. If Pods start in parallel, time to threshold is usually close to when the second Pod is ready; if resources are constrained and Pods are scheduled in waves, the duration can be longer.
 
-Khi tính full capacity, ghi nhận thời điểm tất cả replica mới Ready và Available. Không dùng `minReadySeconds` để cộng vào downtime của request đầu tiên; chỉ cộng vào chỉ số rollout completion nếu nó ảnh hưởng tới thời điểm Deployment được báo Available.
+When calculating full capacity, record when all new replicas are Ready and Available. Do not add `minReadySeconds` to the downtime for the first request; include it only in the rollout completion metric if it affects when the Deployment is reported Available.
 
-## 6. Ví dụ cấu hình Deployment Recreate
+## 6. Recreate Deployment Configuration Example
 
-Manifest sau minh họa một ứng dụng catalog có ba replica, image được tham chiếu bằng digest và có đủ ba probe. Thay digest giữ chỗ bằng digest thật của artifact trước khi áp dụng.
+The following manifest illustrates a `catalog` application with three replicas, an image referenced by digest, and all three probes. Replace the placeholder digest with the real artifact digest before applying.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -255,25 +255,25 @@ spec:
               memory: 512Mi
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `strategy.type: Recreate` chọn hành vi dừng nhóm Pod cũ trước khi tạo nhóm mới.
-- `terminationGracePeriodSeconds: 30` dành tối đa 30 giây cho quy trình kết thúc Pod; ứng dụng cần xử lý SIGTERM trong thời hạn này.
-- `startupProbe` cho phép ứng dụng có thời gian khởi động. Với chu kỳ 5 giây và failure threshold 24, cửa sổ kiểm tra xấp xỉ tối đa 120 giây, tùy thời gian phản hồi và cách kubelet lên lịch probe.
-- `readinessProbe` xác nhận ứng dụng có thể nhận request. Endpoint này nên phản ánh trạng thái phục vụ thật.
-- `livenessProbe` phát hiện tiến trình mắc kẹt; không nên biến lỗi dependency tạm thời thành restart loop.
-- `minReadySeconds: 10` yêu cầu Pod duy trì Ready liên tục 10 giây trước khi được tính là Available trong Deployment.
-- `progressDeadlineSeconds: 300` khiến Deployment báo không tiến triển nếu quá thời hạn; nó không tự rollback.
+- `strategy.type: Recreate` selects the behavior of stopping the old Pod group before creating the new group.
+- `terminationGracePeriodSeconds: 30` allocates up to 30 seconds for Pod termination; the application must handle SIGTERM within this limit.
+- `startupProbe` gives the application time to boot. With a 5-second period and failure threshold of 24, the check window is approximately up to 120 seconds, depending on response times and kubelet probe scheduling.
+- `readinessProbe` confirms the application can accept requests. This endpoint should reflect real serving state.
+- `livenessProbe` detects a stuck process; do not turn transient dependency errors into restart loops.
+- `minReadySeconds: 10` requires Pods to remain continuously Ready for 10 seconds before being counted as Available in the Deployment.
+- `progressDeadlineSeconds: 300` causes the Deployment to report stalled progress if the deadline is exceeded; it does not auto-rollback.
 
-Nếu ứng dụng cần drain trước khi thoát, có thể bổ sung `preStop` hook hoặc cơ chế shutdown trong ứng dụng. Hãy đo tổng thời gian hook và xử lý SIGTERM trong cùng khoảng grace period. Không đặt một lệnh sleep dài chỉ để chờ endpoint cập nhật nếu chưa chứng minh đó là yêu cầu của hạ tầng định tuyến.
+If the application needs to drain before exiting, a `preStop` hook or in-app shutdown mechanism can be added. Measure total hook and SIGTERM handling time within the same grace period. Do not put a long sleep command just to wait for endpoint updates without proving the routing infrastructure requires it.
 
-## 7. Đo downtime trong Kubernetes
+## 7. Measuring Downtime in Kubernetes
 
-### 7.1. Chuẩn bị trước khi cập nhật
+### 7.1. Preparation Before Updating
 
-Dùng namespace thử nghiệm, một Service trỏ tới Deployment catalog và một client gửi request liên tục. Đảm bảo response có thông tin phiên bản để phân biệt request được phục vụ bởi bản cũ hay bản mới.
+Use a test namespace, a Service pointing to the `catalog` Deployment, and a client sending continuous requests. Ensure responses include version information to distinguish whether requests were served by the old or new version.
 
-Ghi baseline trước khi triển khai:
+Record the baseline before deploying:
 
 ~~~bash
 kubectl get deployment catalog
@@ -282,11 +282,11 @@ kubectl get endpointslices -l kubernetes.io/service-name=catalog
 kubectl rollout history deployment/catalog
 ~~~
 
-Kiểm tra readiness probe hoạt động đúng và endpoint cũ đang nhận request. Ghi lại digest/image cũ, số replica Ready, tài nguyên còn trống và trạng thái database.
+Verify that readiness probes work properly and old endpoints are receiving requests. Record the old digest/image, Ready replica count, available resources, and database state.
 
-### 7.2. Gửi request liên tục
+### 7.2. Sending Continuous Requests
 
-Từ một máy có thể truy cập Service hoặc ingress, chạy vòng lặp gửi request và lưu timestamp, HTTP status cùng thời gian phản hồi:
+From a machine that can reach the Service or ingress, run a request loop and save timestamps, HTTP status codes, and response times:
 
 ~~~bash
 SERVICE_URL="http://catalog.example.test/"
@@ -302,11 +302,11 @@ while true; do
 done
 ~~~
 
-Đường URL cần đi qua đúng Service, ingress hoặc gateway mà người dùng sử dụng. Nếu chỉ gọi trực tiếp Pod IP, phép đo có thể bỏ qua thời gian hội tụ của tuyến thật. Khoảng sleep và timeout phải phù hợp với tốc độ request và SLO của bài lab.
+The URL path must go through the exact Service, ingress, or gateway that users hit. Calling Pod IPs directly may skip real route convergence time. Sleep intervals and timeouts must match the lab's request rate and SLO.
 
-### 7.3. Quan sát Pod và EndpointSlice
+### 7.3. Observing Pods and EndpointSlices
 
-Mở các terminal riêng để theo dõi trạng thái Pod và endpoint:
+Open separate terminals to watch Pod and endpoint states:
 
 ~~~bash
 kubectl get pods -l app=catalog -w
@@ -317,14 +317,14 @@ kubectl get endpointslices \
   -l kubernetes.io/service-name=catalog -w
 ~~~
 
-Bắt đầu cập nhật image đã được chuẩn bị:
+Start updating to the prepared image:
 
 ~~~bash
 kubectl set image deployment/catalog \
   app=registry.example.com/catalog@sha256:REPLACE_WITH_NEW_FULL_DIGEST
 ~~~
 
-Theo dõi trạng thái rollout:
+Monitor rollout status:
 
 ~~~bash
 kubectl rollout status deployment/catalog --timeout=5m
@@ -332,42 +332,42 @@ kubectl get deployment catalog
 kubectl get pods -l app=catalog -o wide
 ~~~
 
-Dừng vòng lặp request sau khi phép đo hoàn tất. Đối chiếu log request với sự kiện Pod, EndpointSlice và log ứng dụng. Ghi các mốc:
+Stop the request loop after measurement completes. Correlate request logs with Pod events, EndpointSlices, and application logs. Record the milestones:
 
-1. Lệnh cập nhật bắt đầu.
-2. Endpoint cũ cuối cùng ngừng nhận request.
-3. Pod cũ cuối cùng kết thúc.
-4. Pod mới đầu tiên được tạo và được gán node.
-5. Container mới bắt đầu chạy.
-6. Startup probe thành công.
-7. Readiness probe thành công.
-8. Endpoint mới xuất hiện và request đầu tiên thành công.
-9. Tất cả replica mới Ready/Available và rollout hoàn tất.
+1. Update command starts.
+2. Last old endpoint stops receiving requests.
+3. Last old Pod terminates.
+4. First new Pod is created and assigned a node.
+5. New container starts running.
+6. Startup probe succeeds.
+7. Readiness probe succeeds.
+8. New endpoint appears and first request succeeds.
+9. All new replicas are Ready/Available and rollout completes.
 
-Không phải mọi mốc đều có sẵn trong cùng một log. Có thể cần kết hợp timestamp từ client, Kubernetes events, log ứng dụng và metric của gateway. Đồng bộ thời gian giữa các máy và hệ thống quan sát để phép tính không bị sai lệch.
+Not every milestone appears in the same log. You may need to combine client timestamps, Kubernetes events, application logs, and gateway metrics. Synchronize clocks across machines and observability systems so calculations are not skewed.
 
-## 8. Các yếu tố làm downtime dài hơn dự kiến
+## 8. Factors That Make Downtime Longer Than Expected
 
-| Yếu tố | Biểu hiện | Cách kiểm tra hoặc xử lý |
+| Factor | Symptom | How to Check or Handle |
 |---|---|---|
-| Shutdown chậm | Pod cũ ở Terminating lâu | Kiểm tra preStop, SIGTERM handler, request dài và grace period |
-| Image lớn hoặc registry chậm | Pod mới ở ContainerCreating lâu | Đo image pull, giảm image không cần thiết, kiểm tra cache và mạng registry |
-| Thiếu tài nguyên | Pod mới Pending | Kiểm tra requests, quota, node capacity và autoscaler |
-| Init container chậm | Container chính chưa khởi động | Đo từng init container, tối ưu migration hoặc tác vụ chuẩn bị |
-| Startup probe quá nghiêm | Container restart trước khi khởi động xong | Điều chỉnh chu kỳ, timeout và failure threshold theo số đo |
-| Readiness probe sai | Ứng dụng đã chạy nhưng không vào endpoint | Kiểm tra endpoint, dependency và điều kiện trả về |
-| Warm-up dài | Probe đạt nhưng request thật chậm hoặc lỗi | Bổ sung warm-up phù hợp trước khi đánh dấu Ready |
-| Endpoint/gateway hội tụ chậm | Pod Ready nhưng client vẫn lỗi | Quan sát EndpointSlice, controller và load balancer |
-| Kết nối dài | Request cũ tiếp tục hoặc bị ngắt đột ngột | Thiết kế drain, timeout và graceful shutdown |
-| Migration đồng bộ lúc startup | Pod mới chờ hoặc tranh khóa dữ liệu | Tách migration khỏi startup nếu phù hợp; thiết kế migration có thời gian dự kiến và tương thích |
+| Slow shutdown | Old Pods stay in Terminating for long | Check preStop, SIGTERM handler, long requests, and grace period |
+| Large image or slow registry | New Pods stay in ContainerCreating for long | Measure image pulls, shrink unnecessary layers, check cache and registry network |
+| Insufficient resources | New Pods Pending | Check requests, quotas, node capacity, and autoscaler |
+| Slow init container | Main container hasn't started yet | Time each init container, optimize migrations or prep tasks |
+| Overly strict startup probe | Container restarts before finishing startup | Adjust period, timeout, and failure threshold based on measurements |
+| Misconfigured readiness probe | App is running but excluded from endpoints | Check endpoint, dependencies, and return conditions |
+| Long warm-up | Probe passes but real requests are slow or fail | Add appropriate warm-up before marking Ready |
+| Slow endpoint/gateway convergence | Pod is Ready but clients still fail | Observe EndpointSlice, controllers, and load balancers |
+| Long-lived connections | Old requests persist or drop abruptly | Design draining, timeouts, and graceful shutdown |
+| Synchronous migration at startup | New Pods wait or contend for data locks | Separate migrations from startup if suitable; design migrations with predictable duration and compatibility |
 
-Một lần triển khai trên node có image cache nóng có thể nhanh hơn nhiều so với lần đầu kéo image. Khi lập ngân sách downtime, cần đo cả tình huống cache lạnh hoặc node mới, tải cao và tài nguyên hạn chế. Nếu môi trường production phụ thuộc autoscaler, hãy tính thời gian node mới sẵn sàng vào kịch bản xấu hợp lý.
+A deployment on a node with a warm image cache can be much faster than pulling an image for the first time. When budgeting downtime, measure cold-cache or new-node scenarios, high load, and constrained resources as well. If production relies on an autoscaler, include new-node readiness time in reasonable worst-case scenarios.
 
-## 9. Rollback cũng có downtime với Recreate
+## 9. Rollback Also Causes Downtime with Recreate
 
-Với Recreate, rollback về image cũ vẫn là một lần thay phiên bản. Deployment phải dừng nhóm Pod hiện tại rồi tạo lại Pod của revision trước; vì vậy dịch vụ có thể tiếp tục gián đoạn. Hãy ước lượng rollback bằng cùng mô hình shutdown, scheduling, startup và readiness.
+With Recreate, rolling back to the old image is still a version replacement. The Deployment must stop the current Pod group before recreating Pods of the previous revision; thus the service can remain interrupted. Estimate rollback using the same shutdown, scheduling, startup, and readiness model.
 
-Có thể xem lịch sử và yêu cầu undo:
+Inspect history and trigger undo:
 
 ~~~bash
 kubectl rollout history deployment/catalog
@@ -375,102 +375,101 @@ kubectl rollout undo deployment/catalog
 kubectl rollout status deployment/catalog --timeout=5m
 ~~~
 
-Nếu dùng image digest cụ thể, có thể cập nhật Deployment về digest cũ đã lưu trong release record. Sau rollback, xác minh image reference, số Pod Ready, endpoint và request thực tế. Không dựa vào một tag có thể bị ghi đè để nhận diện phiên bản trước.
+If specific image digests are used, the Deployment can be updated back to the old digest saved in the release record. After rollback, verify the image reference, Ready Pod count, endpoints, and real requests. Do not rely on an overwritable tag to identify the previous version.
 
-Rollback ứng dụng không tự hoàn tác dữ liệu đã ghi hoặc database migration. Nếu phiên bản mới đã thay đổi schema, API, event hoặc dữ liệu, cần kiểm tra khả năng phiên bản cũ tiếp tục hoạt động. Với thay đổi schema, ưu tiên quy trình expand–migrate–contract: mở rộng schema tương thích trước, chuyển dữ liệu và code có kiểm soát, chỉ xóa cấu trúc cũ sau khi hết cửa sổ rollback.
+Application rollback does not automatically undo written data or database migrations. If the new version altered schemas, APIs, events, or data, verify whether the old version can still operate. For schema changes, prefer the expand–migrate–contract workflow: expand compatible schema first, transition data and code in a controlled manner, and delete old structures only after the rollback window ends.
 
-Trước khi phát hành, ghi lại:
+Before releasing, record:
 
-- Digest và cấu hình của phiên bản hiện tại.
-- Thời gian rollback dự kiến và thời gian đã diễn tập.
-- Điều kiện kích hoạt rollback, người ra quyết định và cách xác nhận phục hồi.
-- Migration đã chạy, dữ liệu có thể bị ảnh hưởng và phương án phục hồi riêng.
+- Digest and configuration of the current version.
+- Expected rollback duration and rehearsed rollback duration.
+- Rollback trigger conditions, decision-maker, and recovery verification method.
+- Migrations run, potentially affected data, and separate recovery plan.
 
-## 10. Khi nào downtime Recreate có thể chấp nhận được?
+## 10. When Is Recreate Downtime Acceptable?
 
-Recreate có thể là lựa chọn phù hợp khi:
+Recreate can be a suitable choice when:
 
-- Ứng dụng hoặc quy trình vận hành không cho phép hai phiên bản chạy đồng thời.
-- Có cửa sổ bảo trì được phê duyệt và người dùng chấp nhận gián đoạn.
-- Dịch vụ có thể dừng an toàn, không mất công việc đang xử lý hoặc đã có cơ chế lưu/tiếp tục công việc.
-- Thời gian shutdown, startup và readiness đã được đo; tổng downtime nằm trong ngân sách cho phép.
-- Có phương án rollback đã diễn tập và dữ liệu tương thích với phiên bản cũ.
+- The application or operational workflow does not allow two versions to run concurrently.
+- An approved maintenance window exists and users accept the interruption.
+- The service can stop safely without losing in-flight work or has mechanisms to save/resume work.
+- Shutdown, startup, and readiness times have been measured; total downtime fits within the allowed budget.
+- A rehearsed rollback plan exists and data is compatible with the old version.
 
-Không nên chọn Recreate cho một API cần phục vụ liên tục chỉ vì manifest đơn giản. Nếu SLO không cho phép khoảng trống endpoint, hãy xem xét Rolling Update, Blue-Green hoặc Canary tùy khả năng chạy song song, tài nguyên và điều phối lưu lượng. Recreate cũng không tự giải quyết độc quyền tài nguyên bên ngoài; khóa, database migration và các workload khác cần được thiết kế riêng.
+Do not choose Recreate for an API requiring continuous availability just because the manifest is simple. If the SLO does not permit an endpoint gap, evaluate Rolling Update, Blue-Green, or Canary depending on parallel-execution capability, resources, and traffic orchestration. Recreate also does not resolve external resource exclusivity on its own; locks, database migrations, and other workloads must be designed separately.
 
-## 11. Bài thực hành: dự toán và kiểm chứng downtime
+## 11. Practice Lab: Estimating and Verifying Downtime
 
-### Mục tiêu
+### Objective
 
-Dùng một ứng dụng demo có ba replica để đo thời gian dừng khi cập nhật từ v1 sang v2 bằng Recreate, rồi diễn tập rollback. Thực hiện trong namespace thử nghiệm, có công cụ gửi request liên tục và quyền xem Pod/EndpointSlice.
+Use a three-replica demo application to measure downtime when updating from v1 to v2 via Recreate, then rehearse a rollback. Execute in a test namespace with a continuous request generator and permissions to inspect Pods/EndpointSlices.
 
-### Nhiệm vụ
+### Tasks
 
-1. Ghi lại baseline: số replica Ready, image digest, tài nguyên, thời gian phản hồi và trạng thái endpoint.
-2. Xác nhận startup, readiness và liveness probe đang phản ánh đúng ba trạng thái khác nhau.
-3. Ghi log request liên tục qua đường truy cập giống người dùng.
-4. Cập nhật sang v2 bằng chiến lược Recreate.
-5. Ghi timestamp của các mốc shutdown, Pod cũ kết thúc, Pod mới khởi động, readiness và request thành công đầu tiên.
-6. Tính downtime thực tế và so sánh với dự toán.
-7. Lặp lại trong điều kiện image cache lạnh hoặc startup chậm hơn để quan sát độ biến thiên.
-8. Thực hiện rollback về digest v1, đo lại downtime và xác nhận dữ liệu vẫn tương thích.
-9. Viết nhận xét về mức downtime tối đa có thể xảy ra và biên an toàn cần dành.
+1. Record baseline: Ready replica count, image digest, resources, response times, and endpoint state.
+2. Confirm startup, readiness, and liveness probes accurately reflect three distinct states.
+3. Log continuous requests through a user-like access path.
+4. Update to v2 using the Recreate strategy.
+5. Record timestamps for shutdown, old Pods terminating, new Pods starting, readiness, and first successful request.
+6. Calculate actual downtime and compare against the estimate.
+7. Repeat under cold image cache or slower startup conditions to observe variance.
+8. Roll back to the v1 digest, re-measure downtime, and confirm data remains compatible.
+9. Write observations on maximum plausible downtime and required safety margin.
 
-### Bảng ghi số liệu
+### Measurement Table
 
-| Mốc đo | Timestamp | Thời gian kể từ mốc trước |
+| Milestone | Timestamp | Elapsed Since Previous Milestone |
 |---|---|---:|
-| Bắt đầu cập nhật |  |  |
-| Endpoint cũ cuối cùng ngừng phục vụ |  |  |
-| Pod cũ cuối cùng kết thúc |  |  |
-| Pod mới được lập lịch |  |  |
-| Image pull và init hoàn tất |  |  |
-| Ứng dụng khởi động xong |  |  |
-| Readiness thành công |  |  |
-| Request mới đầu tiên thành công |  |  |
-| Đạt số replica Ready yêu cầu |  |  |
-| Rollout hoàn tất |  |  |
+| Update starts |  |  |
+| Last old endpoint stops serving |  |  |
+| Last old Pod terminates |  |  |
+| New Pod scheduled |  |  |
+| Image pull and init complete |  |  |
+| Application startup complete |  |  |
+| Readiness succeeds |  |  |
+| First new request succeeds |  |  |
+| Required Ready replicas reached |  |  |
+| Rollout complete |  |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Phần nào chiếm nhiều thời gian nhất: shutdown, scheduling/pull, startup, readiness hay routing?
-- Có khoảng thời gian nào đang bị cộng hai lần trong dự toán không?
-- Request bắt đầu thành công khi Pod đầu tiên Ready hay khi đủ số replica tối thiểu? Điều đó có đáp ứng SLO không?
-- Nếu image chưa có cache hoặc node cần autoscale, downtime thay đổi ra sao?
-- Nếu request đang xử lý kéo dài hơn grace period, người dùng thấy điều gì?
-- Rollback có cùng thời gian với phát hành không? Yếu tố nào làm hai lần đo khác nhau?
-- Database migration hoặc dữ liệu do v2 ghi có cho phép quay lại v1 không?
+- Which segment consumed the most time: shutdown, scheduling/pull, startup, readiness, or routing?
+- Are any intervals being double-counted in the estimate?
+- Did requests start succeeding when the first Pod became Ready or when minimum replicas were ready? Does that satisfy the SLO?
+- If the image is uncached or nodes must autoscale, how does downtime change?
+- If in-flight requests exceed the grace period, what do users experience?
+- Does rollback take the same time as release? What factors make the two measurements differ?
+- Do database migrations or data written by v2 allow reverting to v1?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Có timeline với timestamp từ client và Kubernetes.
-- Tính được time to first endpoint và time to required capacity.
-- Giải thích được vai trò của startup, readiness, liveness và minReadySeconds.
-- Dự toán có biên an toàn dựa trên nhiều lần đo, không dựa vào một lần chạy thuận lợi.
-- Diễn tập rollback và xác minh endpoint, request, artifact cùng tính tương thích dữ liệu.
+- A timeline exists with timestamps from both the client and Kubernetes.
+- Time to first endpoint and time to required capacity are calculated.
+- Roles of startup, readiness, liveness, and minReadySeconds are explained.
+- Estimates include a safety margin based on multiple measurements, not a single favorable run.
+- Rollback is rehearsed and endpoints, requests, artifacts, and data compatibility are verified.
 
-## 12. Checklist trước khi dùng Recreate
+## 12. Pre-Recreate Checklist
 
-- [ ] Đã xác định ngân sách downtime theo SLO hoặc cửa sổ bảo trì.
-- [ ] Đã đo thời gian drain và shutdown của Pod cũ.
-- [ ] terminationGracePeriodSeconds đủ cho đường shutdown thực tế.
-- [ ] preStop không tiêu thụ quá nhiều thời gian ân hạn.
-- [ ] Ứng dụng xử lý SIGTERM và hoàn tất request đang chạy.
-- [ ] Có đủ CPU/RAM, quota và node capacity để tạo nhóm Pod mới.
-- [ ] Image có thể tải được; đã xem xét tình huống cache lạnh.
-- [ ] Startup probe cho phép thời gian khởi động phù hợp.
-- [ ] Readiness probe phản ánh khả năng phục vụ request thật.
-- [ ] Đã kiểm tra EndpointSlice và đường truy cập thực tế.
-- [ ] Có log/metric để phân biệt phiên bản cũ và mới.
-- [ ] Đã lưu digest, cấu hình và lịch sử release trước đó.
-- [ ] Đã kiểm tra migration và tương thích dữ liệu khi rollback.
-- [ ] Đã diễn tập phát hành và rollback, có số đo downtime.
+- [ ] Downtime budget defined per SLO or maintenance window.
+- [ ] Old Pod drain and shutdown times measured.
+- [ ] `terminationGracePeriodSeconds` suffices for the actual shutdown path.
+- [ ] `preStop` does not consume too much of the grace period.
+- [ ] Application handles SIGTERM and completes in-flight requests.
+- [ ] Sufficient CPU/RAM, quotas, and node capacity exist to create the new Pod group.
+- [ ] Image is pullable; cold-cache scenarios have been considered.
+- [ ] Startup probe allows appropriate boot time.
+- [ ] Readiness probe reflects real request-serving capability.
+- [ ] EndpointSlice and actual access paths have been tested.
+- [ ] Logs/metrics exist to distinguish old and new versions.
+- [ ] Previous digest, config, and release history have been saved.
+- [ ] Migrations and rollback data compatibility have been checked.
+- [ ] Release and rollback have been rehearsed with downtime measurements.
 
-## 13. Tự đánh giá
+## 13. Self-Assessment
 
-Người học hoàn thành bài khi có thể giải thích rõ vì sao Recreate tạo ra khoảng gián đoạn, xác định được các giai đoạn tạo nên downtime và dùng số liệu để dự toán thời gian khôi phục. Cần phân biệt thời điểm request đầu tiên thành công với thời điểm toàn bộ replica sẵn sàng, hiểu giới hạn của probe và biết cách kiểm tra đường định tuyến thực tế.
+Learners complete the lesson when they can clearly explain why Recreate produces an outage gap, identify the stages contributing to downtime, and use data to estimate recovery time. It is necessary to distinguish when the first request succeeds from when all replicas are ready, understand probe limitations, and know how to verify the actual routing path.
 
-**Sai lầm cần tránh:** cộng trùng preStop với termination grace period; coi container Running là đã sẵn sàng; dùng liveness thay readiness; coi minReadySeconds là thời gian chờ trước khi nhận traffic; lấy rollout completion làm downtime mà không xác định tiêu chí phục vụ; hoặc cho rằng rollback image có thể hoàn tác migration và dữ liệu.
+**Mistakes to avoid:** double-counting `preStop` with termination grace period; assuming a Running container is ready; using liveness instead of readiness; treating `minReadySeconds` as a wait time before receiving traffic; equating rollout completion with downtime without defining serving criteria; or assuming an image rollback undoes migrations and data changes.
 
-Kết quả cuối cùng là một bảng dự toán downtime có số đo shutdown, scheduling/image pull, startup, readiness và routing, kèm biên an toàn cùng bằng chứng diễn tập rollback. Từ đó, nhóm có thể quyết định Recreate có đáp ứng yêu cầu dịch vụ hay cần một chiến lược triển khai khác.
-
+The final deliverable is a downtime estimation table containing measurements for shutdown, scheduling/image pull, startup, readiness, and routing, plus a safety margin and rollback rehearsal evidence. From there, the team can decide whether Recreate meets service requirements or another deployment strategy is needed.

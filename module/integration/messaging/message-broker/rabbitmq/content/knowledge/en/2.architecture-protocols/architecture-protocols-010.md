@@ -1,190 +1,190 @@
-# Plugin trong kiến trúc RabbitMQ và giới hạn tương thích
+# Plugins in RabbitMQ Architecture and Compatibility Constraints
 
-RabbitMQ là một **message broker** hỗ trợ giao tiếp bất đồng bộ. Ứng dụng gửi message đến **exchange**, broker dùng **binding** và **routing key** để định tuyến sang **queue**, rồi phân phối cho consumer. Trong Java hoặc Spring AMQP, nhiều tác vụ như publish, xác nhận publisher (*publisher confirm*), xác nhận consumer (*consumer acknowledgement*), dead-letter và sử dụng quorum queue được thực hiện qua khả năng vốn có của broker. Khi cần thêm giao thức, giám sát, xác thực hoặc chức năng đặc biệt, RabbitMQ sử dụng hệ thống **plugin**.
+RabbitMQ is a **message broker** supporting asynchronous communication. Applications send messages to an **exchange**, the broker uses **bindings** and **routing keys** to route them to **queues**, and then delivers them to consumers. In Java or Spring AMQP, tasks such as publishing, *publisher confirms*, *consumer acknowledgements*, dead-lettering, and quorum queues are handled through the broker's built-in capabilities. When additional protocols, monitoring, authentication, or specialized behavior are needed, RabbitMQ relies on its **plugin** system.
 
-Trong chương **Kiến trúc và giao thức**, bài này giúp trả lời ba câu hỏi kiến trúc: plugin nằm ở đâu trong RabbitMQ, plugin có thể thay đổi hành vi nào và giới hạn tương thích nào cần kiểm tra trước khi triển khai. Mục tiêu là có thể chọn plugin dựa trên nhu cầu thực tế, cấu hình nhất quán trên các node và tránh để một tiện ích bổ sung trở thành điểm lỗi của hệ thống nhắn tin.
+Within the **Architecture and Protocols** chapter, this lesson answers three architectural questions: where do plugins live in RabbitMQ, what behaviors can plugins alter, and what compatibility constraints must be verified before deployment? The goal is to choose plugins based on real requirements, configure them consistently across nodes, and prevent an add-on from becoming a failure point in your messaging system.
 
-## 1. Plugin RabbitMQ thực chất là gì?
+## 1. What Is a RabbitMQ Plugin, Really?
 
-RabbitMQ chạy trên **Erlang/OTP và BEAM**. Plugin RabbitMQ thường được đóng gói dưới dạng một hay nhiều ứng dụng Erlang/OTP, được RabbitMQ nhận diện từ các thư mục plugin. Một bản phân phối có thể chứa sẵn nhiều plugin nhưng chúng **không nhất thiết đã được bật**. Plugin bên ngoài có thể được cài thêm theo cách đóng gói mà nhà phát hành hỗ trợ, thường sử dụng tệp `.ez`.
+RabbitMQ runs on **Erlang/OTP and BEAM**. A RabbitMQ plugin is typically packaged as one or more Erlang/OTP applications discovered from RabbitMQ's plugin directories. A distribution may bundle many plugins out of the box, yet they are **not necessarily enabled**. External plugins can be installed using publisher-supported packaging, commonly `.ez` archive files.
 
-Khi được kích hoạt, plugin tham gia vào runtime và có thể mở rộng RabbitMQ ở các điểm như:
+Once enabled, a plugin participates in the runtime and can extend RabbitMQ in areas such as:
 
-- Cung cấp **HTTP API, giao diện web hoặc endpoint metrics** để quản trị và giám sát.
-- Tiếp nhận **giao thức kết nối bổ sung** bên cạnh AMQP 0-9-1, chẳng hạn MQTT, STOMP hoặc RabbitMQ Stream protocol khi bản triển khai hỗ trợ.
-- Thêm **authentication backend**, cơ chế khám phá node hoặc khả năng liên thông giữa các broker.
-- Đăng ký **kiểu exchange hoặc hành vi mở rộng** đặc thù nếu plugin hỗ trợ loại mở rộng đó.
+- Providing an **HTTP API, web UI, or metrics endpoint** for administration and monitoring.
+- Accepting **additional connection protocols** alongside AMQP 0-9-1, such as MQTT, STOMP, or RabbitMQ Stream Protocol when supported by the deployment.
+- Adding **authentication backends**, node discovery mechanisms, or inter-broker federation/forwarding capabilities.
+- Registering **custom exchange types or extended behaviors** if the plugin supports those extension points.
 
-Plugin không phải ứng dụng Java của publisher hoặc consumer; nó chạy ở phía broker. Nhiều plugin chạy chung môi trường Erlang với RabbitMQ nên có thể chia sẻ CPU, bộ nhớ và tài nguyên mạng của node. Bật plugin không tự tạo thêm tài nguyên vật lý và cũng không bảo đảm plugin được cô lập khỏi ảnh hưởng hiệu năng hay lỗi của broker.
+A plugin is not the publisher's or consumer's Java application; it runs on the broker side. Many plugins run inside the same Erlang runtime as RabbitMQ and share the node's CPU, memory, and network resources. Enabling a plugin does not create extra physical resources, nor does it isolate the plugin from impacting broker performance or stability.
 
 ```mermaid
 flowchart TB
     JP["Java / Spring AMQP"] -->|"AMQP 0-9-1: publish, consume, ack"| AMQP
-    DASH["Quản trị viên / công cụ theo dõi"] -->|"HTTP / metrics"| OBS
-    DEV["Ứng dụng MQTT hoặc STOMP"] -->|"Giao thức tương ứng"| PROTO
-    subgraph NODE["RabbitMQ node chạy trên Erlang/OTP"]
-        AMQP["AMQP listener và channel handlers"]
+    DASH["Administrators / monitoring tools"] -->|"HTTP / metrics"| OBS
+    DEV["MQTT or STOMP applications"] -->|"Respective protocol"| PROTO
+    subgraph NODE["RabbitMQ node running on Erlang/OTP"]
+        AMQP["AMQP listener and channel handlers"]
         CORE["RabbitMQ core: exchange, binding, queue, routing, delivery, persistence"]
-        OBS["Plugin: Management / Prometheus"]
-        PROTO["Plugin: giao thức bổ sung"]
-        EXT["Plugin: auth / federation / exchange mở rộng"]
+        OBS["Plugins: Management / Prometheus"]
+        PROTO["Plugins: additional protocols"]
+        EXT["Plugins: auth / federation / extended exchanges"]
         AMQP --> CORE
         PROTO --> CORE
         EXT <--> CORE
-        OBS -.->|"Quan sát, quản trị"| CORE
+        OBS -.->|"Observe, administer"| CORE
     end
 ```
 
-Sơ đồ thể hiện **vai trò logic**. Không nên suy ra mỗi khối tương đương một Erlang process, một thread hay một service độc lập. Các plugin có điểm tích hợp và mức phụ thuộc vào lõi RabbitMQ khác nhau.
+The diagram shows **logical roles**. Do not infer that each block maps to a single Erlang process, thread, or standalone service. Plugins vary in their integration points and degree of coupling to RabbitMQ core.
 
-### Những tính năng nào không cần plugin riêng?
+### Which Features Do Not Require a Separate Plugin?
 
-Với một ứng dụng RabbitMQ thông thường dùng AMQP 0-9-1, các khái niệm cốt lõi như **direct/topic/fanout exchange, queue, binding, routing, consumer prefetch, publisher confirm, consumer ack/nack, TTL, dead-letter exchange và quorum queue** thuộc phạm vi tính năng broker, không phụ thuộc vào việc có bật giao diện Management hay không. Một số kiểu queue và giao thức đặc biệt có yêu cầu riêng theo phiên bản; cần kiểm tra tài liệu phát hành khi sử dụng.
+For a typical RabbitMQ application using AMQP 0-9-1, core concepts such as **direct/topic/fanout exchanges, queues, bindings, routing, consumer prefetch, publisher confirms, consumer ack/nack, TTL, dead-letter exchanges, and quorum queues** belong to broker capabilities and do not depend on enabling the Management UI. Certain queue types and specialized protocols have version-specific requirements; check release documentation when using them.
 
-Ví dụ, bật `rabbitmq_management` để xem queue trên giao diện web **không phải** thao tác bật publisher confirm. Publisher vẫn cần cấu hình confirm trong AMQP client hoặc Spring AMQP; consumer vẫn cần thực hiện acknowledgement theo chế độ đã chọn.
+For example, enabling `rabbitmq_management` to view queues in the web UI **does not** enable publisher confirms. Publishers still need confirm configuration in the AMQP client or Spring AMQP; consumers still need acknowledgements configured per their selected mode.
 
-## 2. Các nhóm plugin thường gặp
+## 2. Common Plugin Categories
 
-| Nhóm | Ví dụ tên plugin | Chức năng bổ sung | Điều cần kiểm tra |
+| Category | Example Plugin Names | Added Functionality | What to Check |
 | --- | --- | --- | --- |
-| Quản trị | `rabbitmq_management` | HTTP API, giao diện quản lý exchange, queue, connection, user và số liệu | Quyền Management, cổng HTTP/HTTPS, chính sách giới hạn truy cập |
-| Quan sát | `rabbitmq_prometheus` | Xuất metrics để Prometheus thu thập | Endpoint metrics, mức độ chi tiết, phạm vi mạng truy cập và chi phí thu thập |
-| Giao thức | `rabbitmq_mqtt`, `rabbitmq_stomp` | Cho phép client dùng MQTT/STOMP vào các khả năng broker hỗ trợ | Phiên bản giao thức, mô hình destination, QoS/ack và khả năng ánh xạ sang queue |
-| Giao thức stream | `rabbitmq_stream` | Kết nối và thao tác qua giao thức riêng cho luồng dữ liệu (*streams*) | Client stream tương thích, listener, loại dữ liệu và ngữ nghĩa tiêu thụ |
-| Liên thông broker | `rabbitmq_federation`, `rabbitmq_shovel` | Liên kết hoặc chuyển message giữa các broker | Kết nối upstream/downstream, độ tin cậy, trùng lặp và quyền truy cập |
-| Xác thực | `rabbitmq_auth_backend_ldap`, `rabbitmq_auth_backend_oauth2` | Tích hợp backend xác thực/ủy quyền phù hợp | Cấu hình identity provider, TLS, mapping quyền và phiên bản hỗ trợ |
-| Mở rộng bên thứ ba | Ví dụ `rabbitmq_delayed_message_exchange` | Thêm exchange type `x-delayed-message` nếu đúng plugin và phiên bản | Mức tương thích từng phiên bản RabbitMQ, semantics, cách cài và phương án thay thế |
+| Management | `rabbitmq_management` | HTTP API, web UI for exchanges, queues, connections, users, and stats | Management permissions, HTTP/HTTPS ports, access control policies |
+| Observability | `rabbitmq_prometheus` | Exposes metrics for Prometheus scraping | Metrics endpoint, granularity, network access scope, and collection overhead |
+| Protocols | `rabbitmq_mqtt`, `rabbitmq_stomp` | Allows MQTT/STOMP clients to use supported broker capabilities | Protocol versions, destination model, QoS/ack, and queue mapping |
+| Stream protocol | `rabbitmq_stream` | Connects and operates over the dedicated protocol for data streams | Compatible stream clients, listeners, data types, and consumption semantics |
+| Inter-broker linking | `rabbitmq_federation`, `rabbitmq_shovel` | Links or forwards messages across brokers | Upstream/downstream links, reliability, duplicates, and permissions |
+| Authentication | `rabbitmq_auth_backend_ldap`, `rabbitmq_auth_backend_oauth2` | Integrates compatible auth/authz backends | Identity provider config, TLS, permission mapping, and supported versions |
+| Third-party extensions | e.g., `rabbitmq_delayed_message_exchange` | Adds the `x-delayed-message` exchange type with the matching plugin/version | Compatibility per RabbitMQ version, semantics, install method, and alternatives |
 
-Tên và tính sẵn có của plugin có thể thay đổi theo **phiên bản RabbitMQ hoặc bản phân phối**. Bảng chỉ nêu các ví dụ nhận diện phổ biến; không bảo đảm mọi plugin trên đều xuất hiện, hoạt động hoặc có cùng tính năng trong mọi bản cài đặt.
+Plugin names and availability can vary across **RabbitMQ versions or distributions**. This table lists common representative examples; not every plugin above is guaranteed to be present, active, or identical in every installation.
 
-### 2.1. Management và Prometheus: mở rộng khả năng quan sát
+### 2.1. Management and Prometheus: Expanding Observability
 
-`rabbitmq_management` cung cấp giao diện web và HTTP API. `rabbitmq_prometheus` giúp xuất các metrics cho hệ thống giám sát. Chúng thường hữu ích khi theo dõi số message **ready**, **unacknowledged**, publish/deliver rate, connection, channel, resource alarms và hoạt động của node.
+`rabbitmq_management` provides the web UI and HTTP API. `rabbitmq_prometheus` exports metrics to monitoring systems. They are especially helpful for tracking **ready** and **unacknowledged** message counts, publish/deliver rates, connections, channels, resource alarms, and node health.
 
-Khi các plugin này không được bật, broker vẫn có thể phục vụ AMQP theo cấu hình lõi. Khi bật, node có thể phải mở thêm listener và tiêu thụ thêm tài nguyên. Trên triển khai thường gặp, Management dùng cổng **15672** và Prometheus dùng **15692** theo cấu hình mặc định tương ứng; đây là ví dụ phổ biến, không phải cổng bắt buộc và cũng không có nghĩa cổng sẽ tự được công khai ra Internet.
+When these plugins are disabled, the broker can still serve AMQP traffic per core configuration. When enabled, a node may open additional listeners and consume more resources. In common setups, Management uses port **15672** and Prometheus uses **15692** under their respective defaults; these are common examples, not mandatory ports, nor does enabling them expose them publicly to the Internet automatically.
 
-Không nên xem Management HTTP API là giao thức thay thế cho AMQP publish/consume. Công cụ quản trị có thể hỗ trợ tác vụ thử nghiệm message nhưng nghiệp vụ runtime vẫn cần client và cơ chế delivery phù hợp.
+Do not treat the Management HTTP API as a replacement transport for AMQP publish/consume. Admin tools can assist with ad-hoc message testing, yet runtime business flows require proper messaging clients and delivery semantics.
 
-### 2.2. Plugin giao thức: thêm cách kết nối, không đồng nhất semantics
+### 2.2. Protocol Plugins: Adding Connectivity Without Identical Semantics
 
-Một application gửi `basic.publish` bằng **AMQP 0-9-1** có thể cần publisher confirm và `basic.return` để phát hiện message không route được. MQTT dùng khái niệm **topic** và **QoS**; STOMP dùng frame và cơ chế xác nhận của riêng nó. Vì thế, bật plugin MQTT hoặc STOMP **không biến QoS/ack của giao thức đó thành AMQP publisher confirm hay consumer ack theo ánh xạ 1:1**.
+An application sending `basic.publish` via **AMQP 0-9-1** may rely on publisher confirms and `basic.return` to detect unroutable messages. MQTT uses **topics** and **QoS**; STOMP uses its own frames and acknowledgement mechanisms. Therefore, enabling MQTT or STOMP plugins **does not turn those protocols' QoS/ack into a 1:1 equivalent of AMQP publisher confirms or consumer acks**.
 
-Ví dụ: hệ thống có thiết bị IoT publish qua MQTT và dịch vụ Java consume qua AMQP 0-9-1. Ngoài việc bật plugin, nhóm triển khai phải thiết kế topic mapping, vhost, quyền, giới hạn payload, độ bền, xử lý mất kết nối và kiểm thử QoS. Không nên mặc định rằng một message đi qua ranh giới giao thức sẽ giữ nguyên mọi thuộc tính hay bảo đảm thứ tự trong mọi tình huống.
+Example: IoT devices publish over MQTT while a Java service consumes over AMQP 0-9-1. Beyond enabling the plugin, the team must design topic mapping, vhosts, permissions, payload limits, durability, disconnect handling, and QoS testing. Never assume a message crossing a protocol boundary preserves every attribute or ordering guarantee in all scenarios.
 
-### 2.3. Federation và Shovel: liên thông khác replication nội bộ
+### 2.3. Federation and Shovel: Bridging vs. Internal Replication
 
-`rabbitmq_federation` và `rabbitmq_shovel` giải quyết nhu cầu kết nối hoặc chuyển message qua ranh giới broker. Chúng **khác với việc thêm node vào cùng cluster** và khác cơ chế đồng thuận của **quorum queue**. Liên thông qua mạng WAN phải tính đến độ trễ, thời gian ngắt kết nối, xử lý trùng lặp, xác thực và việc message có được tiếp tục gửi trong thời gian đường truyền lỗi hay không.
+`rabbitmq_federation` and `rabbitmq_shovel` address connecting or forwarding messages across broker boundaries. They are **different from adding nodes to the same cluster** and different from **quorum queue** consensus. Bridging across a WAN must account for latency, link outages, duplicates, authentication, and whether messages keep flowing while the link is down.
 
-### 2.4. Exchange type bên thứ ba: phụ thuộc trực tiếp vào topology
+### 2.4. Third-Party Exchange Types: Direct Topology Coupling
 
-Một plugin như `rabbitmq_delayed_message_exchange` có thể bổ sung exchange type `x-delayed-message`, cho phép publisher đặt thời gian trì hoãn theo cách plugin định nghĩa. Đây là **mở rộng không thuộc tập direct/topic/fanout exchange cơ bản**. Khi plugin không có hoặc không tương thích, khai báo exchange của loại này có thể thất bại; nếu disable plugin khi hệ thống đang sử dụng nó, luồng xử lý có thể ngừng hoạt động.
+A plugin such as `rabbitmq_delayed_message_exchange` can add an `x-delayed-message` exchange type, allowing publishers to specify delays as defined by the plugin. This is an **extension outside the standard direct/topic/fanout exchange set**. If the plugin is missing or incompatible, declaring that exchange type can fail; disabling the plugin while the system depends on it can break the workflow.
 
-Trong một hệ thống retry, cần cân nhắc liệu **TTL + dead-letter exchange**, scheduler ngoài broker, hoặc một cơ chế trì hoãn được chính phiên bản broker hỗ trợ đã đủ đáp ứng yêu cầu chưa. Những phương án này có khác biệt về thứ tự, kiểm soát lỗi và độ chính xác thời gian; không thay thế nhau một cách máy móc.
+In a retry architecture, evaluate whether **TTL + dead-letter exchanges**, an external scheduler, or a delay mechanism natively supported by your broker version already meets requirements. These options differ in ordering, error control, and timing precision; do not substitute them mechanically.
 
-## 3. Plugin được phát hiện và kích hoạt như thế nào?
+## 3. How Are Plugins Discovered and Enabled?
 
-Plugin có **ba trạng thái vận hành cần phân biệt**:
+A plugin has **three operational states to distinguish**:
 
-1. **Có trong thư mục plugin:** tệp plugin đã được phân phối/cài lên node; nó chưa chắc được bật.
-2. **Được đánh dấu enabled:** plugin nằm trong tập plugin được kích hoạt của node, có thể cùng các dependency được kích hoạt gián tiếp.
-3. **Đang chạy thành công:** Erlang/OTP application tương ứng và các thành phần cần thiết đã khởi động trên node, listener/endpoint hoặc tính năng bổ sung có thể được kiểm tra.
+1. **Present in the plugins directory:** the plugin archive has been distributed/installed onto the node; it is not necessarily enabled.
+2. **Marked enabled:** the plugin is listed in the node's enabled plugins set, possibly alongside transitive dependencies.
+3. **Successfully running:** the corresponding Erlang/OTP application and required components have started on the node, and listeners/endpoints or added features can be verified.
 
-Chỉ nhìn thấy tệp `.ez` không chứng minh plugin đang hoạt động; ngược lại, danh sách enabled chưa thay thế được việc xác minh plugin khởi động thành công và dịch vụ thực sự đáp ứng.
+Merely seeing an `.ez` file does not prove the plugin is active; conversely, appearing in the enabled list does not replace verifying that the plugin started cleanly and actually serves traffic.
 
-Ví dụ thao tác tại máy hoặc container có RabbitMQ CLI, đúng quyền và môi trường kết nối đến node cần cấu hình:
+Example commands on a machine or container with the RabbitMQ CLI, appropriate permissions, and environment targeting the node:
 
 ```bash
-# Xem các plugin có sẵn và trạng thái của chúng.
+# List available plugins and their status.
 rabbitmq-plugins list
 
-# Chỉ xem những plugin được bật.
+# List only enabled plugins.
 rabbitmq-plugins list -e
 
-# Bật hai plugin được cung cấp cùng bản RabbitMQ phù hợp.
+# Enable two plugins bundled with a compatible RabbitMQ release.
 rabbitmq-plugins enable rabbitmq_management rabbitmq_prometheus
 
-# Xác minh plugin và các cổng broker đang lắng nghe.
+# Verify plugins and listening broker ports.
 rabbitmq-plugins list -e
 rabbitmq-diagnostics listeners
 rabbitmq-diagnostics status
 ```
 
-Trong triển khai thực tế, lệnh `rabbitmq-plugins enable` có thể kích hoạt những **plugin phụ thuộc** và có thể thực hiện thay đổi khi node đang chạy nếu plugin hỗ trợ. Một số thay đổi yêu cầu restart hoặc cần thêm cấu hình. Không nên giả định mọi plugin đều hot-load được hoặc rằng bật plugin tự cấp quyền truy cập cho mọi client.
+In real deployments, `rabbitmq-plugins enable` may enable **dependent plugins** and can apply changes on a running node if supported by the plugin. Some changes require a restart or extra configuration. Never assume every plugin supports hot-loading or that enabling a plugin automatically grants access to all clients.
 
-Nếu chuẩn bị cấu hình **khi node chưa chạy**, RabbitMQ hỗ trợ chế độ offline để sửa tập plugin được bật trước khi node khởi động:
+When preparing configuration **while the node is stopped**, RabbitMQ supports an offline flag to edit the enabled plugins set before startup:
 
 ```bash
-# Áp dụng khi node không chạy; plugin chỉ thực sự chạy sau khi node khởi động.
+# Applied while node is stopped; plugins start running only once the node starts.
 rabbitmq-plugins enable --offline rabbitmq_management rabbitmq_prometheus
 ```
 
-Trạng thái enabled thường được duy trì qua **tệp cấu hình enabled plugins** của node; thư mục chứa các gói plugin và đường dẫn cấu hình phụ thuộc môi trường cài đặt. Với container hoặc hệ thống quản lý cấu hình, phải bảo đảm **tệp plugin, cấu hình và tập enabled** được đưa vào image/config thích hợp để không mất sau khi tạo lại container.
+The enabled state is normally persisted in the node's **enabled plugins file**; plugin directories and config paths vary by installation method. With containers or configuration management, ensure **plugin files, config files, and the enabled set** are baked into the image/config so they are not lost on container recreation.
 
-### 3.1. Dependency và thứ tự khởi động
+### 3.1. Dependencies and Startup Order
 
-Plugin có thể phụ thuộc vào các ứng dụng/plugin khác và vào API của RabbitMQ core. Nếu dependency bị thiếu hoặc phiên bản không hợp lệ, node có thể báo lỗi kích hoạt plugin, không mở được listener hoặc không khởi động ổn định. Kiểm tra **log startup**, danh sách plugin đã bật và trạng thái listener quan trọng hơn việc suy từ thông báo “đã sao chép file”.
+A plugin can depend on other applications/plugins and on RabbitMQ core APIs. If a dependency is missing or incompatible in version, the node may log plugin activation errors, fail to open listeners, or fail to start reliably. Checking **startup logs**, the enabled plugins list, and listener status is far more reliable than assuming “the file was copied”.
 
-Đối với plugin bên thứ ba, không nên sao chép `.ez` giữa các bản RabbitMQ mà chưa kiểm tra hướng dẫn của tác giả. Hai tên file giống nhau hoặc cùng tên plugin **không bảo đảm** chúng có thể dùng cho cùng release.
+For third-party plugins, do not copy `.ez` files across RabbitMQ versions without verifying the author's guidance. Matching filenames or plugin names **do not guarantee** compatibility with the same release.
 
-## 4. Những giới hạn tương thích phải kiểm tra
+## 4. Compatibility Constraints That Must Be Verified
 
-“Tương thích” không chỉ có nghĩa broker khởi động được. Plugin phải tương thích cả với **runtime**, **cách triển khai**, **client** và **ngữ nghĩa nghiệp vụ**.
+“Compatible” does not just mean the broker boots. The plugin must also be compatible with the **runtime**, **deployment setup**, **clients**, and **business semantics**.
 
-| Trục tương thích | Câu hỏi kiểm tra | Hỏng thường biểu hiện ra sao? |
+| Compatibility Axis | Verification Question | How Failure Typically Manifests |
 | --- | --- | --- |
-| **RabbitMQ server version** | Tác giả plugin công bố hỗ trợ chính xác phiên bản/nhánh broker nào? | Không load được plugin, thiếu API, lỗi khai báo tài nguyên hoặc hành vi thay đổi khi nâng cấp |
-| **Erlang/OTP runtime** | Runtime của RabbitMQ có nằm trong dải được bản server và plugin hỗ trợ không? | Ứng dụng OTP không khởi động hoặc lỗi tương thích phụ thuộc |
-| **Plugin dependencies** | Đã có mọi plugin/ứng dụng mà plugin này yêu cầu chưa? | Bật plugin thất bại, thiếu endpoint hoặc chức năng |
-| **Bản phân phối và nền tảng** | Bản cài/container/OS có plugin, thư viện và đường dẫn cấu hình cần thiết không? | Chạy ở môi trường thử nghiệm nhưng lỗi khi tạo lại container hoặc đưa lên production |
-| **Cluster node compatibility** | Mọi node liên quan có phiên bản/khả năng plugin phù hợp với chiến lược nâng cấp không? | Routing hoặc kết nối lỗi khi chuyển node; tính năng không nhất quán trong cluster |
-| **Wire protocol và client** | Client dùng AMQP 0-9-1, MQTT, STOMP hay Stream protocol; phiên bản nào? | Bắt tay protocol thất bại, khác biệt về ack, delivery, QoS hoặc kiểu dữ liệu |
-| **Topology và dữ liệu** | Có exchange/queue type, policy hoặc trạng thái lưu trữ phụ thuộc plugin không? | Disable/rollback khiến tài nguyên đang dùng không thể được phục vụ như cũ |
-| **Security và vận hành** | Listener, TLS, quyền, authentication backend, tài nguyên có đáp ứng yêu cầu không? | Từ chối truy cập, lộ endpoint hoặc mất khả năng quản trị/giám sát |
+| **RabbitMQ server version** | Which exact broker versions/branches does the plugin author declare as supported? | Plugin fails to load, missing APIs, resource declaration errors, or altered behavior on upgrade |
+| **Erlang/OTP runtime** | Is RabbitMQ's Erlang runtime within the range supported by both server and plugin? | OTP application fails to start or dependency compatibility errors |
+| **Plugin dependencies** | Are all plugins/applications required by this plugin present? | Plugin activation fails, missing endpoints or features |
+| **Distribution and platform** | Does the package/container/OS include needed plugins, libraries, and config paths? | Works in local testing but fails when containers rebuild or deploy to production |
+| **Cluster node compatibility** | Do all involved nodes have plugin versions/capabilities matching the upgrade strategy? | Routing or connection failures on node failover; inconsistent behavior across the cluster |
+| **Wire protocol and clients** | Are clients using AMQP 0-9-1, MQTT, STOMP, or Stream protocol, and which versions? | Protocol handshake failures; differences in ack, delivery, QoS, or data types |
+| **Topology and data** | Do exchange/queue types, policies, or stored state depend on the plugin? | Disabling or rolling back leaves active resources unservable as before |
+| **Security and operations** | Do listeners, TLS, permissions, auth backends, and resources meet requirements? | Access denied, exposed endpoints, or loss of admin/monitoring visibility |
 
-### 4.1. Server, OTP và API plugin là bộ ba phải xét cùng nhau
+### 4.1. Server, OTP, and Plugin APIs Must Be Evaluated Together
 
-Một plugin có thể chạy tốt với một release RabbitMQ nhưng không tương thích với release khác vì thay đổi API nội bộ hoặc dependency. Với plugin bên ngoài, cần lấy bản phát hành và tài liệu hỗ trợ từ nguồn chính thức của plugin, đối chiếu **đúng phiên bản server**, rồi xem dải **Erlang/OTP** được RabbitMQ hỗ trợ. Không thể kết luận tương thích chỉ từ tên `rabbitmq_*` hoặc số phiên bản gần nhau.
+A plugin may work on one RabbitMQ release and break on another due to internal API or dependency changes. For external plugins, obtain releases and support notes from the official plugin source, match the **exact server version**, and verify the **Erlang/OTP** range supported by RabbitMQ. Never infer compatibility merely from a `rabbitmq_*` prefix or close version numbers.
 
-Phụ thuộc vào **API nội bộ** có thể tạo rủi ro khi nâng cấp; một plugin chưa có bản phát hành mới đôi khi là yếu tố chặn toàn bộ kế hoạch nâng cấp broker. Không nên tự đổi số version metadata của `.ez` để vượt qua kiểm tra tương thích.
+Coupling to **internal APIs** creates upgrade risk; an un-updated plugin can block an entire broker upgrade plan. Never edit `.ez` version metadata just to bypass compatibility checks.
 
-### 4.2. Tương thích cluster không có nghĩa plugin tự xuất hiện ở mọi node
+### 4.2. Cluster Compatibility Does Not Mean Plugins Auto-Sync to Every Node
 
-Trong RabbitMQ cluster, việc khai báo một exchange hoặc queue được biết đến ở tầng broker **không đồng nghĩa tệp plugin bên thứ ba đã được tự động phân phối tới từng node**. Mỗi node có môi trường chạy và tập plugin riêng. Nếu application hoặc load balancer có thể kết nối tới nhiều node, các node liên quan cần hỗ trợ nhất quán tính năng mà client phụ thuộc.
+In a RabbitMQ cluster, declaring an exchange or queue across the broker layer **does not automatically distribute third-party plugin files to every node**. Each node has its own runtime environment and plugin set. If applications or load balancers can reach multiple nodes, every involved node must consistently support the features clients rely on.
 
-Ví dụ: publisher khai báo exchange type do plugin cung cấp khi kết nối node A. Sau khi failover sang node B chưa có plugin, lệnh khai báo hoặc publish có thể lỗi. Với nhóm plugin cung cấp protocol listener, chỉ những node đã bật và cấu hình listener đó mới nhận được kết nối tương ứng.
+For example, a publisher declares a plugin-provided exchange type while connected to node A. After failing over to node B where the plugin is missing, declarations or publishes can fail. For plugins providing protocol listeners, only nodes with that listener enabled and configured accept those connections.
 
-Một cụm có **3 node** cũng không tự động sao chép mọi message lên 3 node. Classic queue và quorum queue có cơ chế dữ liệu/khả năng chịu lỗi khác nhau. **Quorum queue không phải plugin thay thế cho cluster membership**: nó dựa trên các thành viên queue, leader và cơ chế đồng thuận; plugin bổ sung không biến một classic queue thành quorum queue.
+A **three-node** cluster also does not automatically replicate every message to all three nodes. Classic queues and quorum queues have different data and fault-tolerance mechanisms. **A quorum queue is not a plugin that replaces cluster membership**: it relies on queue members, a leader, and consensus; add-on plugins do not turn a classic queue into a quorum queue.
 
-Trong rolling upgrade, phải tuân theo **các đường nâng cấp RabbitMQ được hỗ trợ** và kế hoạch riêng của plugin. Không được giả định có thể trộn tùy ý mọi phiên bản RabbitMQ, Erlang/OTP và plugin trong cùng cluster.
+During rolling upgrades, follow **supported RabbitMQ upgrade paths** and plugin-specific plans. Never assume arbitrary versions of RabbitMQ, Erlang/OTP, and plugins can be mixed freely in the same cluster.
 
-### 4.3. “Kết nối được” chưa đồng nghĩa “hành vi tương đương”
+### 4.3. “Can Connect” Does Not Mean “Equivalent Behavior”
 
-Ngay cả khi một MQTT client và một AMQP consumer trao đổi được dữ liệu qua RabbitMQ, cần test thêm:
+Even when an MQTT client and an AMQP consumer exchange data through RabbitMQ, still test:
 
-- Message có được route vào đúng queue và đúng vhost không?
-- Message properties, headers, routing key, topic và payload có được ánh xạ như mong đợi không?
-- Delivery, retry, ack/nack và phản ứng khi client ngắt kết nối có đúng yêu cầu không?
-- Có trường hợp message **đến lặp lại** hoặc **không bảo đảm thứ tự** mà consumer phải xử lý không?
-- Giới hạn về kích thước, số lượng connection, tốc độ publish và mức sử dụng bộ nhớ có chấp nhận được không?
+- Are messages routed to the right queue and right vhost?
+- Are message properties, headers, routing keys, topics, and payloads mapped as expected?
+- Do delivery, retries, ack/nack, and client disconnect behavior meet requirements?
+- Are there cases where messages arrive **duplicated** or **out of order** that consumers must handle?
+- Are limits on message size, connection count, publish rate, and memory usage acceptable?
 
-Không thể lấy một bảo đảm của giao thức (chẳng hạn MQTT QoS) rồi mặc định áp dụng nó nguyên vẹn cho mọi chặng AMQP và logic ghi database của ứng dụng.
+You cannot take one protocol's guarantee (such as MQTT QoS) and assume it carries intact across every AMQP hop and the application's database write logic.
 
-## 5. Ví dụ ứng dụng Spring AMQP: Management là plugin quan sát
+## 5. Spring AMQP Application Example: Management as an Observability Plugin
 
-Giả sử hệ thống xử lý đơn hàng có `Order Service` publish sự kiện vào `topic exchange` tên `orders.events`, queue `billing.orders` được binding bằng key `orders.created`, và `Billing Service` nhận qua `@RabbitListener`.
+Suppose an order system has `Order Service` publishing events to a `topic` exchange named `orders.events`, queue `billing.orders` bound with key `orders.created`, and `Billing Service` consuming via `@RabbitListener`.
 
 ```mermaid
 flowchart LR
     ORD["Order Service / RabbitTemplate"] -->|"AMQP 0-9-1"| EX["orders.events / topic exchange"]
     EX -->|"binding: orders.created"| Q["billing.orders / queue"]
     Q --> BILL["Billing Service / @RabbitListener"]
-    OBS["Management UI / Prometheus"] -.->|"Đọc số liệu"| Q
+    OBS["Management UI / Prometheus"] -.->|"Reads metrics"| Q
 ```
 
-Hệ thống này dùng RabbitMQ core cho publish, routing và consume. Bật `rabbitmq_management` hoặc `rabbitmq_prometheus` giúp đội vận hành xem trạng thái queue, tốc độ phát/nhận, số delivery chưa ack và các cảnh báo broker. Nó **không thay đổi logic xác nhận** trong `RabbitTemplate` và listener:
+This system uses RabbitMQ core for publishing, routing, and consuming. Enabling `rabbitmq_management` or `rabbitmq_prometheus` lets operations view queue depth, publish/deliver rates, unacknowledged deliveries, and broker alarms. It **does not alter confirmation logic** in `RabbitTemplate` or the listener:
 
 ```yaml
-# Ví dụ cấu hình ở ứng dụng Spring Boot (application.yml).
+# Example configuration in a Spring Boot application (application.yml).
 spring:
   rabbitmq:
     host: rabbitmq.internal
@@ -197,80 +197,80 @@ spring:
         prefetch: 20
 ```
 
-Ở đây, `publisher-confirm-type: correlated` cấu hình chế độ confirm ở phía Spring client; `publisher-returns` phục vụ xử lý message không route được khi ứng dụng còn cấu hình `mandatory` phù hợp và callback nhận return. Chế độ `acknowledge-mode: auto` của listener container là cơ chế container ack khi listener xử lý thành công; nó **khác với AMQP `autoAck=true`**, vốn là chế độ broker xem delivery được xác nhận ngay khi gửi. `prefetch` giới hạn số delivery chưa xác nhận cho consumer theo cách Spring/container áp dụng.
+Here, `publisher-confirm-type: correlated` configures confirm mode on the Spring client; `publisher-returns` supports handling unroutable messages when the application also sets `mandatory` appropriately and registers a return callback. Listener container `acknowledge-mode: auto` means the container acks after the listener succeeds; it **differs from AMQP `autoAck=true`**, where the broker considers a delivery acknowledged immediately upon dispatch. `prefetch` bounds unacknowledged deliveries per consumer as applied by Spring/container.
 
-Các giá trị hostname, prefetch và phương án xử lý lỗi phải được chỉnh theo môi trường. Để tránh mất hoặc xử lý lặp nghiệp vụ, ứng dụng vẫn phải kiểm tra **publisher confirms, consumer acknowledgements, idempotency, retry và dead-letter**. Plugin quan sát chỉ giúp nhìn thấy tình trạng hệ thống, không tự tạo bảo đảm exactly-once ở cấp giao dịch.
+Hostnames, prefetch, and error handling must be tuned per environment. To prevent lost or duplicated business work, applications must still verify **publisher confirms, consumer acknowledgements, idempotency, retries, and dead-lettering**. Observability plugins only expose system visibility; they do not create transaction-level exactly-once guarantees.
 
-### Khi có plugin giao thức khác
+### When Adding Another Protocol Plugin
 
-Nếu bổ sung MQTT cho thiết bị IoT, producer MQTT cần dùng listener và client phù hợp của MQTT. Java consumer vẫn có thể dùng Spring AMQP nếu topology và ánh xạ message hỗ trợ. Cần thiết kế và kiểm thử việc chuyển từ topic/QoS phía MQTT sang queue/ack ở phía AMQP; chỉ thêm `rabbitmq_mqtt` vào server rồi giữ nguyên mọi giả định delivery là không đủ.
+If adding MQTT for IoT devices, MQTT producers need the MQTT listener and a suitable MQTT client. Java consumers can still use Spring AMQP if topology and message mapping support it. Design and test the transition from MQTT topics/QoS to AMQP queues/acks; simply adding `rabbitmq_mqtt` on the server while keeping old delivery assumptions is insufficient.
 
-## 6. Bảo mật: mỗi plugin có thể mở thêm bề mặt tấn công
+## 6. Security: Every Plugin Can Expand the Attack Surface
 
-Bất kỳ plugin nào cung cấp cổng kết nối hoặc cơ chế xác thực mới đều làm tăng phần cấu hình phải bảo vệ:
+Any plugin adding listening ports or authentication mechanisms expands the configuration surface that must be secured:
 
-1. **Chỉ bật plugin thực sự cần:** giảm listener, tài nguyên và số thành phần cần cập nhật.
-2. **Giới hạn cổng bằng mạng và tường lửa:** Management API, metrics và protocol listener nên chỉ được truy cập từ mạng hoặc dịch vụ cần thiết.
-3. **Dùng TLS và quản lý tài khoản đúng cách:** cấu hình quyền quản trị, monitoring, vhost và user độc lập với nhu cầu ứng dụng. Tránh cấp quyền administrator cho tài khoản publisher/consumer thông thường.
-4. **Xem xét authentication backend:** nếu tích hợp LDAP/OAuth2, phải xác minh trust, token/certificate, mapping quyền, tình huống identity provider lỗi và cách phục hồi quyền truy cập.
-5. **Đánh giá nguồn plugin bên thứ ba:** kiểm tra nhà phát hành, checksum/chữ ký nếu có, cập nhật bảo mật, dependency và quyền truy cập runtime. Plugin được tải vào broker có mức ảnh hưởng cao hơn một công cụ chỉ đọc metrics bên ngoài.
-6. **Theo dõi tác động tài nguyên:** một plugin tạo metrics nhiều chiều, giữ state hoặc phục vụ protocol traffic có thể tiêu thụ bộ nhớ, CPU, file descriptor và network bandwidth.
+1. **Enable only genuinely needed plugins:** reduces open listeners, resource usage, and patching scope.
+2. **Restrict ports via networking and firewalls:** Management API, metrics, and protocol listeners should be reachable only from required networks or services.
+3. **Use TLS and proper account management:** configure admin, monitoring, vhost, and user permissions separately from application needs. Avoid granting administrator privileges to normal publisher/consumer accounts.
+4. **Evaluate authentication backends:** if integrating LDAP/OAuth2, verify trust chains, tokens/certificates, permission mappings, identity provider outages, and access recovery procedures.
+5. **Vet third-party plugin sources:** verify publisher identity, checksums/signatures if available, security updates, dependencies, and runtime privileges. A plugin loaded inside the broker carries higher blast radius than an external metrics reader.
+6. **Watch resource impact:** a plugin generating high-cardinality metrics, holding state, or serving protocol traffic consumes memory, CPU, file descriptors, and network bandwidth.
 
-Không nên để Prometheus endpoint hoặc Management API công khai chỉ vì cổng mặc định đã mở. Các chính sách authentication, authorization, TLS và rate limiting cần được kiểm chứng trên môi trường chạy thực tế.
+Do not leave Prometheus endpoints or the Management API public simply because default ports are open. Authentication, authorization, TLS, and rate-limiting policies must be verified in the real runtime environment.
 
-## 7. Quy trình đánh giá và triển khai plugin an toàn
+## 7. Safe Plugin Evaluation and Rollout Process
 
-### Bước 1 — Xác định nhu cầu cụ thể
+### Step 1 — Define the Concrete Need
 
-Viết ra tính năng cần giải quyết: giám sát (`rabbitmq_prometheus`), web management (`rabbitmq_management`), giao thức thiết bị (`rabbitmq_mqtt`), liên thông broker (`rabbitmq_shovel`) hay trì hoãn message (plugin bên thứ ba). Kiểm tra xem chức năng RabbitMQ core đã giải quyết được chưa. Ví dụ retry có giới hạn và dead-letter là các thiết kế có thể làm trên cơ chế queue/exchange sẵn có; không mặc nhiên phải thêm delayed exchange plugin.
+Write down the capability required: monitoring (`rabbitmq_prometheus`), web management (`rabbitmq_management`), device protocol (`rabbitmq_mqtt`), broker bridging (`rabbitmq_shovel`), or message delay (third-party plugin). Check whether RabbitMQ core already solves it. For instance, bounded retries and dead-lettering can be built on existing queue/exchange mechanisms without automatically adding a delayed-exchange plugin.
 
-### Bước 2 — Chốt phiên bản và phạm vi tương thích
+### Step 2 — Lock Versions and Compatibility Scope
 
-Ghi rõ release RabbitMQ đang chạy, runtime Erlang/OTP, phiên bản plugin, nguồn phát hành, dependency và nhóm client. Xem tài liệu tương thích **cho đúng release** của RabbitMQ và plugin, đặc biệt trước nâng cấp major/minor hoặc chuyển image/container.
+Record the running RabbitMQ release, Erlang/OTP runtime, plugin version, release source, dependencies, and client libraries. Consult compatibility matrices **for the exact RabbitMQ and plugin releases**, especially before major/minor upgrades or container image changes.
 
-### Bước 3 — Thử nghiệm độc lập rồi kiểm thử luồng nghiệp vụ
+### Step 3 — Test Standalone, Then Test Business Flows
 
-Ở môi trường staging phản ánh cluster thực tế, cài cùng plugin trên các node liên quan; kiểm tra listener, topology và publish/consume. Với plugin có ảnh hưởng trực tiếp đến đường dữ liệu, thử thêm các tình huống **message không route được, publisher confirm, consumer crash trước ack, retry/dead-letter, node mất kết nối, backlog tăng và failover**.
+In a staging environment mirroring your real cluster, install the same plugin across involved nodes; test listeners, topology, and publish/consume. For plugins affecting the data path, also test **unroutable messages, publisher confirms, consumer crash before ack, retry/dead-letter, node disconnects, backlog buildup, and failover**.
 
-### Bước 4 — Triển khai có khả năng lặp lại
+### Step 4 — Deploy Reproducibly
 
-Đưa tệp plugin và cấu hình enabled/config vào image hoặc công cụ quản lý cấu hình. Triển khai theo từng node phù hợp với đường nâng cấp/khả năng chịu lỗi của cluster. Đảm bảo hệ thống giám sát xác nhận cả plugin và luồng AMQP vẫn hoạt động. Trong quá trình thay đổi, theo dõi lỗi startup, latency, queue depth, connection/channel count, memory alarm và disk alarm.
+Bake plugin artifacts and enabled/config files into your container image or configuration management tool. Roll out node by node in accordance with cluster upgrade paths and fault tolerance. Confirm monitoring shows both the plugin and AMQP flows remain healthy. During rollout, watch startup errors, latency, queue depth, connection/channel counts, memory alarms, and disk alarms.
 
-### Bước 5 — Chuẩn bị rollback và tránh phụ thuộc không thể gỡ
+### Step 5 — Prepare Rollback and Avoid Irreversible Coupling
 
-Xác định trước plugin đã tạo **exchange type, metadata, resource, cấu hình xác thực hay luồng giao thức** nào. Không nên disable plugin khi resource hoặc client còn phụ thuộc. Nếu cần rollback, phải có phương án chuyển topology/traffic và dữ liệu sang cơ chế thay thế, sau đó mới bỏ cấu hình plugin. Khôi phục bản plugin trước cũng chỉ an toàn nếu RabbitMQ và dữ liệu hiện tại vẫn được bản đó hỗ trợ.
+Identify upfront which **exchange types, metadata, resources, auth settings, or protocol flows** the plugin creates. Never disable a plugin while resources or clients still depend on it. To roll back, first migrate topology/traffic and data to an alternative mechanism, then remove the plugin configuration. Reverting to an older plugin version is safe only if the current RabbitMQ release and data remain supported by that older version.
 
-## 8. Checklist tương thích theo môi trường
+## 8. Environment Compatibility Checklist
 
-Bảng sau là một khung thử nghiệm mẫu để đội phát triển và vận hành xác nhận trước khi đưa plugin vào production:
+The table below serves as a sample verification matrix for development and operations before promoting a plugin to production:
 
-| Bài kiểm tra | Kết quả mong đợi | Nếu không đạt, kiểm tra tiếp |
+| Test Case | Expected Result | If Failed, Inspect Next |
 | --- | --- | --- |
-| Khởi động node có plugin | Node lên và plugin ở trạng thái hoạt động | Log RabbitMQ, dependency, version server/OTP, cấu hình plugin |
-| Xem plugin trên từng node | Các node liên quan có cùng khả năng cần thiết | Image, thư mục `.ez`, enabled plugins, cấu hình node |
-| Kết nối giao thức | Client kết nối đúng cổng, TLS, vhost, quyền | Listener, firewall, authentication backend, phiên bản client |
-| Khai báo exchange/queue phụ thuộc plugin | Resource khai báo thành công ở node dự kiến | Plugin exchange/queue type, version support, topology đang tồn tại |
-| Publish và confirm | Broker phản hồi theo semantics đã xác định | Publisher confirms, unroutable returns, route/binding |
-| Consume và ack/retry | Consumer xử lý và ack/nack theo kịch bản | Prefetch, dead-letter, poison messages, idempotency |
-| Chuyển traffic qua node khác | Client và resource vẫn hoạt động trong khả năng thiết kế | Plugin trên từng node, cluster health, queue leader/quorum |
-| Giám sát tải | Metrics và listener phản hồi trong mức chấp nhận được | Độ chi tiết metrics, CPU, bộ nhớ, disk, backlog |
-| Disable/rollback ở staging | Không mất khả năng phục vụ ngoài phạm vi được dự kiến | Resource phụ thuộc plugin, migration dữ liệu và cấu hình |
+| Start node with plugin | Node boots and plugin is running | RabbitMQ logs, dependencies, server/OTP versions, plugin config |
+| Inspect plugins on every node | All involved nodes have the same required capabilities | Image, `.ez` directory, enabled plugins, node configs |
+| Protocol connectivity | Client connects on expected port, TLS, vhost, and permissions | Listeners, firewall, authentication backend, client version |
+| Declare plugin-dependent exchange/queue | Resource declared cleanly on target nodes | Plugin exchange/queue type, version support, existing topology |
+| Publish and confirm | Broker responds per defined semantics | Publisher confirms, unroutable returns, routes/bindings |
+| Consume and ack/retry | Consumer processes and acks/nacks per scenario | Prefetch, dead-lettering, poison messages, idempotency |
+| Fail traffic over to another node | Clients and resources keep working within design limits | Per-node plugins, cluster health, queue leader/quorum |
+| Load monitoring | Metrics and listeners respond within acceptable bounds | Metric cardinality, CPU, memory, disk, backlog |
+| Disable/rollback in staging | No unplanned loss of serviceability | Plugin-dependent resources, data migration, and configs |
 
-**Lưu ý:** không phải mọi bài kiểm tra đều áp dụng cho mọi plugin. Chẳng hạn, plugin chỉ xuất metrics không cần chứng minh nó tạo exchange type; plugin trực tiếp thay đổi routing hoặc delivery phải được kiểm thử end-to-end chặt chẽ hơn.
+**Note:** not every test applies to every plugin. For example, a metrics-only plugin does not create exchange types, whereas a plugin modifying routing or delivery requires stricter end-to-end testing.
 
-## 9. Chẩn đoán lỗi thường gặp
+## 9. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Cách xử lý có căn cứ |
+| Symptom | Likely Causes to Check | Evidence-Based Resolution |
 | --- | --- | --- |
-| `rabbitmq-plugins enable` báo lỗi | Plugin không tồn tại, sai đường dẫn, thiếu dependency hoặc không tương thích | Kiểm tra danh sách plugin, phiên bản và log; cài đúng bản phát hành |
-| Plugin enabled nhưng không có cổng dịch vụ | Listener chưa cấu hình, plugin chưa chạy hoặc cổng bị chiếm/chặn | Kiểm tra `rabbitmq-diagnostics listeners`, cấu hình và log node |
-| Spring AMQP kết nối tốt nhưng Management UI không vào được | Cổng/quyền/HTTP listener của Management tách biệt AMQP | Kiểm tra plugin Management, network, user tags và HTTP/TLS |
-| Plugin hoạt động trên node A nhưng failover sang B lỗi | B thiếu plugin hoặc cấu hình/phiên bản khác | Đồng bộ khả năng plugin trên các node mà traffic có thể tới |
-| `PRECONDITION_FAILED` khi khai báo exchange | Khai báo thuộc tính/type không khớp resource đã tồn tại; có thể liên quan plugin exchange type | So sánh exchange hiện có và yêu cầu plugin; lên kế hoạch migration, tránh đổi type tại chỗ |
-| Sau nâng cấp không load được plugin ngoài | Plugin chưa hỗ trợ RabbitMQ/OTP mới hoặc API nội bộ đổi | Tìm bản plugin tương thích, test staging hoặc thay thiết kế phụ thuộc plugin |
-| Backlog hoặc latency tăng sau khi bật plugin | Tải giám sát/giao thức mới, CPU/RAM/đĩa hoặc giới hạn upstream | So sánh metrics trước/sau, log, connection và thông lượng thực tế |
+| `rabbitmq-plugins enable` errors | Plugin missing, wrong path, missing dependency, or incompatible | Check plugin list, versions, and logs; install the matching release |
+| Plugin enabled but service port missing | Listener unconfigured, plugin not running, or port occupied/blocked | Check `rabbitmq-diagnostics listeners`, config, and node logs |
+| Spring AMQP connects fine, Management UI unreachable | Management port/permissions/HTTP listener separate from AMQP | Check Management plugin, networking, user tags, and HTTP/TLS |
+| Plugin works on node A, fails on failover to B | B lacks plugin or has a different config/version | Synchronize plugin capabilities across all traffic-serving nodes |
+| `PRECONDITION_FAILED` declaring exchange | Declared attributes/type mismatch existing resource; may involve plugin exchange type | Compare existing exchange against plugin requirements; plan migration instead of in-place type change |
+| External plugin fails to load after upgrade | Plugin does not yet support the new RabbitMQ/OTP or internal API changed | Obtain a compatible plugin build, test in staging, or remove plugin dependency |
+| Backlog or latency rises after enabling plugin | New monitoring/protocol load, CPU/RAM/disk, or upstream limits | Compare before/after metrics, logs, connections, and real throughput |
 
-Để chẩn đoán, có thể bắt đầu với:
+To diagnose, start with:
 
 ```bash
 rabbitmq-plugins list -e
@@ -279,30 +279,30 @@ rabbitmq-diagnostics listeners
 rabbitmqctl cluster_status
 ```
 
-Các lệnh này cần chạy đúng môi trường và quyền để truy cập RabbitMQ node. Kết quả ở một node **không thay thế** kiểm tra tất cả node liên quan. Khi lỗi liên quan exchange, cần phân biệt plugin thiếu với lỗi topology đã tồn tại hoặc binding/routing key không đúng.
+Run these commands in the proper environment with permissions to access the RabbitMQ node. Results from one node **do not replace** checking all relevant nodes. When exchange errors occur, distinguish a missing plugin from pre-existing topology conflicts or wrong binding/routing keys.
 
-## 10. Các tình huống thiết kế cần tự giải thích
+## 10. Design Scenarios to Explain Yourself
 
-**Tình huống 1 — Nhầm plugin quản trị với cơ chế xác nhận message:** Nhóm dự án bật Management rồi kết luận publisher sẽ biết chắc consumer đã ghi DB. Kết luận sai: publisher confirm là xác nhận ở đường publish; consumer ack là xác nhận delivery, còn giao dịch DB và idempotency là trách nhiệm ứng dụng. Management chỉ cung cấp cách quan sát và quản trị.
+**Scenario 1 — Confusing a management plugin with message confirmation:** A project team enables Management and concludes publishers will know for certain when consumers write to the DB. Incorrect: publisher confirms confirm the publish path; consumer acks confirm delivery; DB commits and idempotency are application responsibilities. Management only provides visibility and administration.
 
-**Tình huống 2 — Plugin delayed exchange thiếu trên node dự phòng:** Ứng dụng publish bình thường qua node A nhưng lỗi khi chuyển sang B. Cần kiểm tra sự hiện diện, trạng thái enabled và mức tương thích của plugin trên B, cùng loại exchange đang dùng. Đổi load balancer không xử lý tận gốc vấn đề.
+**Scenario 2 — Delayed exchange plugin missing on standby node:** The app publishes cleanly via node A, then fails when failing over to B. Check plugin presence, enabled state, and compatibility on B alongside the exchange type in use. Reconfiguring the load balancer alone does not fix the root cause.
 
-**Tình huống 3 — Đưa MQTT vào hệ thống có Spring AMQP:** Cả thiết bị MQTT và dịch vụ Java đều có thể nói chuyện với RabbitMQ qua các giao thức riêng nhưng phải kiểm tra mapping, QoS, bảo mật, persistence và khả năng nhận message trùng lặp. Không nên mặc định các semantics của hai giao thức giống nhau.
+**Scenario 3 — Introducing MQTT into a Spring AMQP system:** Both MQTT devices and Java services can talk to RabbitMQ over their respective protocols, yet mapping, QoS, security, persistence, and duplicate delivery must be verified. Never assume the two protocols share identical semantics.
 
-**Tình huống 4 — Nâng cấp RabbitMQ có plugin bên thứ ba:** Trước khi thay image production, cần xác định phiên bản plugin hỗ trợ đúng release RabbitMQ và OTP, xem hướng dẫn nâng cấp, kiểm tra khả năng chuyển resource và thực hiện test failover/rollback. Nếu không có bản tương thích, phải tính đến việc giữ release được hỗ trợ hoặc loại bỏ phụ thuộc plugin bằng migration có kế hoạch.
+**Scenario 4 — Upgrading RabbitMQ with a third-party plugin:** Before swapping production images, verify the plugin version supporting the exact RabbitMQ and OTP release, read upgrade guides, check resource portability, and run failover/rollback tests. If no compatible version exists, plan to stay on a supported release or migrate off the plugin dependency cleanly.
 
-**Tình huống 5 — Metrics plugin làm tăng tải:** Số liệu chi tiết hơn có thể cải thiện vận hành nhưng cũng thêm chi phí. Cần đo tốc độ scrape, số chiều metrics, CPU/bộ nhớ, và giới hạn quyền truy cập; không phải cứ thu thập nhiều metrics hơn thì broker sẽ nhanh hơn.
+**Scenario 5 — Metrics plugin increases load:** Finer-grained metrics improve visibility while adding overhead. Measure scrape intervals, metric dimensionality, CPU/memory impact, and access controls; collecting more metrics never makes a broker faster.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Plugin RabbitMQ chạy phía nào: Spring JVM, Erlang/OTP broker hay bên ngoài cả hai? Nó có luôn chạy trong process hệ điều hành riêng không?
-2. Khác nhau thế nào giữa plugin **đã cài**, **được bật** và **đang chạy**?
-3. Vì sao publisher confirm, consumer ack, dead-letter và quorum queue không trở thành chức năng của `rabbitmq_management`?
-4. Khi dùng plugin exchange type bên ngoài, những yếu tố nào có thể khiến việc nâng cấp RabbitMQ thất bại dù AMQP 0-9-1 client không thay đổi?
-5. Vì sao một plugin đã bật trên node A không đủ bảo đảm hệ thống vẫn hoạt động khi client kết nối sang node B?
-6. Khi kết nối MQTT producer với AMQP consumer, cần kiểm chứng những khác biệt nào về routing, QoS, ack và xử lý lỗi?
-7. Nếu phải loại bỏ một plugin đã tham gia vào topology production, cần kiểm kê những resource và cách di chuyển dữ liệu nào trước khi disable?
+1. Where does a RabbitMQ plugin execute: Spring JVM, the Erlang/OTP broker, or outside both? Does it always run in its own OS process?
+2. How does an **installed** plugin differ from an **enabled** plugin and a **running** plugin?
+3. Why are publisher confirms, consumer acks, dead-lettering, and quorum queues not features of `rabbitmq_management`?
+4. When using an external exchange-type plugin, what factors can cause a RabbitMQ upgrade to fail even if the AMQP 0-9-1 client is unchanged?
+5. Why is enabling a plugin on node A insufficient to guarantee the system works when clients connect to node B?
+6. When connecting an MQTT producer to an AMQP consumer, which differences in routing, QoS, ack, and error handling must be verified?
+7. If you must remove a plugin currently used in production topology, what resources and data migrations must be inventoried before disabling it?
 
-## 12. Ghi nhớ kiến trúc
+## 12. Architectural Takeaways
 
-**RabbitMQ core** xử lý message theo exchange, binding, routing và queue; **plugin** bổ sung các khả năng chuyên biệt như quản trị, metrics, giao thức, liên thông hoặc một kiểu xử lý riêng. Vì plugin chạy gắn với RabbitMQ node nên lựa chọn plugin ảnh hưởng đến **khả năng nâng cấp server/Erlang, tính nhất quán của cluster, bảo mật, chi phí vận hành và cách client tương tác**. Chọn plugin theo nhu cầu, đối chiếu ma trận tương thích của đúng phiên bản, kiểm thử end-to-end và xây dựng quy trình triển khai/rollback có thể lặp lại là cách giữ hệ thống nhắn tin bất đồng bộ ổn định.
+**RabbitMQ core** handles messages via exchanges, bindings, routing, and queues; **plugins** add specialized capabilities such as management, metrics, extra protocols, inter-broker bridging, or custom processing types. Because plugins run inside the RabbitMQ node, plugin choices affect **server/Erlang upgradability, cluster consistency, security, operational cost, and client behavior**. Choosing plugins based on actual need, checking exact-version compatibility matrices, testing end-to-end, and building repeatable rollout/rollback procedures keep asynchronous messaging systems stable.

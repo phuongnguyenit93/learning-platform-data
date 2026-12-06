@@ -1,116 +1,116 @@
-# Tái tạo hạ tầng, phục hồi workload và xác minh ứng dụng theo thứ tự
+# Rebuilding Infrastructure, Restoring Workloads, and Verifying Applications in Order
 
-> **Chương:** Sao lưu và phục hồi
+> **Chapter:** Backup and Recovery
 >
-> **Phạm vi module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` — Nắm cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling. Thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo nguyên tắc trạng thái mong muốn và vận hành an toàn.
+> **Module scope:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` — Master Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling. Practice deploying, updating, monitoring, and troubleshooting workloads on clusters under desired-state principles and safe operations.
 
-## 1. Vì sao phục hồi phải theo thứ tự?
+## 1. Why Must Recovery Follow an Order?
 
-Sau một sự cố nghiêm trọng, việc có sẵn bản sao YAML hoặc một bản sao lưu etcd **chưa đồng nghĩa với khả năng phục hồi dịch vụ**. Workload cần một cluster chạy được, scheduler cần node có tài nguyên, Pod cần CNI và DNS, ứng dụng có trạng thái cần dữ liệu nhất quán, còn luồng truy cập từ người dùng cần Service, ingress/gateway, chứng chỉ và đường mạng hoạt động.
+After a severe outage, having YAML copies or an etcd backup **does not automatically mean the service can be recovered**. Workloads need a running cluster, schedulers need nodes with resources, Pods need CNI and DNS, stateful applications need consistent data, and user traffic needs working Services, ingress/gateways, certificates, and network paths.
 
-Nếu khôi phục Deployment trước khi StorageClass/CSI khả dụng, Pod có thể bị kẹt tại `Pending` vì PVC không bind được. Nếu đưa lưu lượng vào trước khi phục hồi database, Pod có thể `Ready` nhưng các API nghiệp vụ trả lỗi. Nếu đồng thời để GitOps, HPA hoặc controller tự động reconcile khi đang khôi phục một snapshot cũ, trạng thái có thể thay đổi ngoài kế hoạch.
+Restoring a Deployment before StorageClass/CSI is available can leave Pods stuck in `Pending` because PVCs cannot bind. Sending traffic before restoring the database can let Pods show `Ready` while business APIs return errors. Letting GitOps, HPA, or controllers reconcile automatically while restoring an old snapshot can alter state unexpectedly.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Thiết kế runbook DR (disaster recovery) theo **phụ thuộc kỹ thuật** từ hạ tầng, control plane, nền tảng, dữ liệu đến workload và truy cập người dùng.
-2. Phân biệt tái tạo hạ tầng bằng IaC, khôi phục tài nguyên Kubernetes từ manifest/backup, khôi phục trạng thái etcd, và khôi phục dữ liệu ứng dụng/PVC.
-3. Xác định RPO, RTO, điểm khôi phục, thứ tự ưu tiên dịch vụ và cơ chế ngăn hệ thống cũ ghi dữ liệu cạnh tranh.
-4. Tổ chức các điểm kiểm tra (gates) sau mỗi giai đoạn: API, Node/CNI/CSI, quyền, dữ liệu, readiness, request thực và dữ liệu nghiệp vụ.
-5. Diễn tập phục hồi một workload stateless trong namespace riêng, quan sát lỗi nếu áp dụng sai thứ tự và ghi bằng chứng hoàn tất.
+1. Design a DR (disaster recovery) runbook driven by **technical dependencies** from infrastructure, control plane, platform, and data through workloads and user access.
+2. Distinguish IaC infrastructure rebuilds, Kubernetes resource recovery from manifests/backups, etcd state recovery, and application/PVC data recovery.
+3. Define RPO, RTO, recovery points, service priority order, and mechanisms preventing old systems from writing competing data.
+4. Organize verification gates after each stage: API, Nodes/CNI/CSI, permissions, data, readiness, live requests, and business data.
+5. Drill recovering a stateless workload in a dedicated namespace, observe errors when applying out of order, and record completion evidence.
 
-**Phạm vi thực hành:** Chỉ diễn tập trên cluster dùng cho kiểm thử. Các ví dụ thay đổi cấu hình phục hồi toàn cluster, etcd hoặc storage bên dưới là **runbook khái niệm**, không phải lệnh áp dụng trực tiếp lên production. Việc khôi phục đầy đủ control plane, dữ liệu có trạng thái và định tuyến public đòi hỏi kế hoạch riêng cho bản Kubernetes/CNI/CSI, nhà cung cấp và ứng dụng cụ thể.
+**Practice scope:** Drill strictly on clusters designated for testing. Examples altering whole-cluster recovery, etcd, or underlying storage are **conceptual runbooks**, not commands to apply directly to production. Full control plane recovery, stateful data, and public routing require tailored plans for specific Kubernetes/CNI/CSI versions, providers, and applications.
 
-## 2. Xác định cần phục hồi *cái gì* trước khi chọn công cụ
+## 2. Identify *What* Needs Recovery Before Choosing Tools
 
-### 2.1. Các lớp trạng thái khác nhau
+### 2.1. Distinct State Layers
 
-| Lớp cần bảo vệ | Ví dụ | Nguồn tái tạo/khôi phục | Điều bản sao này không bảo đảm |
+| Layer to Protect | Examples | Rebuild / Recovery Source | What This Copy Does Not Guarantee |
 |---|---|---|---|
-| Hạ tầng bên ngoài Kubernetes | VPC/subnet, firewall, IAM, DNS, load balancer, node pool, KMS | Terraform/OpenTofu hoặc IaC tương đương, backup cấu hình nhà cung cấp | Không có dữ liệu database hoặc trạng thái PVC |
-| Control plane và cluster metadata | API resources, RBAC, ConfigMap, Secret, CRD, trạng thái controller | Bản sao lưu etcd nếu tự quản; công cụ backup Kubernetes phù hợp với managed/self-managed | Thường **không chứa dữ liệu bên trong volume/PV** |
-| Desired state của workload | Namespace, Deployment, Service, HPA, policy, Helm release | GitOps repo, manifest đã phiên bản hóa, Helm chart/values, release artifact | Không tự chứa Secret runtime hoặc dữ liệu ứng dụng nếu được quản lý ngoài Git |
-| Dữ liệu trạng thái | Database, object store, PVC, message broker, index cần giữ | Backup nhất quán ứng dụng, snapshot volume/CSI, PITR, backup của dịch vụ managed | Không tự bảo đảm schema/version tương thích với app |
-| Khóa và danh tính | Secrets, chứng chỉ, KMS keys, external-secrets, workload identity | Secret manager, PKI, KMS và quy trình cấp lại/quay vòng | Bản restore có thể vô dụng nếu mất khóa giải mã hoặc IAM |
-| Dịch vụ nền | CNI, CoreDNS, CSI, ingress controller, cert-manager, metrics, GitOps | Manifest/operator/Helm/IaC phù hợp phiên bản | Không thay thế kiểm thử end-to-end từ bên ngoài |
+| Infrastructure outside Kubernetes | VPC/subnets, firewalls, IAM, DNS, load balancers, node pools, KMS | Terraform/OpenTofu or equivalent IaC, provider config backups | Does not hold database data or PVC state |
+| Control plane and cluster metadata | API resources, RBAC, ConfigMaps, Secrets, CRDs, controller state | etcd backups if self-managed; suitable Kubernetes backup tools for managed/self-managed | Usually **contains no data inside volumes/PVs** |
+| Workload desired state | Namespaces, Deployments, Services, HPA, policies, Helm releases | GitOps repos, versioned manifests, Helm charts/values, release artifacts | Does not contain runtime Secrets or app data managed outside Git |
+| Stateful data | Databases, object stores, PVCs, message brokers, persistent indexes | App-consistent backups, volume/CSI snapshots, PITR, managed service backups | Does not automatically guarantee schema/version compatibility with app |
+| Keys and identities | Secrets, certificates, KMS keys, external-secrets, workload identity | Secret managers, PKI, KMS, and reissue/rotation procedures | Restores can be useless if decryption keys or IAM are lost |
+| Platform services | CNI, CoreDNS, CSI, ingress controller, cert-manager, metrics, GitOps | Version-matched manifests/operators/Helm/IaC | Does not replace external end-to-end testing |
 
-**Lưu ý quan trọng về etcd:** Snapshot etcd lưu trạng thái control plane tại thời điểm chụp, nhưng không phải “bản sao lưu cả cluster”. PVC/PV chỉ có metadata như spec, binding và tham chiếu; dữ liệu block/file thực tế phụ thuộc storage backend và cơ chế sao lưu riêng. Với managed Kubernetes, người dùng có thể không được phép truy cập trực tiếp etcd và phải dùng khả năng backup/restore chính thức của nhà cung cấp hoặc backup ở cấp resource/application.
+**Important note on etcd:** etcd snapshots capture control plane state at snapshot time, not a "full cluster backup". PVCs/PVs only hold metadata such as specs, bindings, and references; actual block/file data depends on storage backends and separate backup mechanisms. On managed Kubernetes, users may lack direct etcd access and must use official provider backup/restore features or resource/application-level backups.
 
-### 2.2. RPO, RTO và thời điểm khôi phục
+### 2.2. RPO, RTO, and Recovery Points
 
-- **Recovery Point Objective (RPO):** lượng dữ liệu tối đa có thể mất tính theo thời gian. RPO 15 phút nghĩa là chiến lược backup/replication phải hỗ trợ điểm khôi phục phù hợp, chưa phải lời cam kết nếu chưa diễn tập.
-- **Recovery Time Objective (RTO):** khoảng thời gian mục tiêu để khôi phục chức năng được định nghĩa. RTO phải tính **toàn bộ chuỗi** từ phát hiện sự cố, quyết định failover, khởi tạo hạ tầng đến xác minh ứng dụng và mở lưu lượng.
-- **Recovery Point/Recovery Time thực tế:** đo trong lần diễn tập hay sự cố; có thể lớn hơn mục tiêu do dung lượng data, dependency, tốc độ khởi động và thao tác thủ công.
-- **Recovery order:** thứ tự phục hồi dựa trên graph phụ thuộc, business criticality và khả năng chạy suy giảm có kiểm soát. Không nhất thiết mọi Service phải hoạt động trước khi một dịch vụ thiết yếu có thể nhận traffic.
+- **Recovery Point Objective (RPO):** maximum acceptable data loss measured in time. A 15-minute RPO means backup/replication strategies must support matching recovery points, though not yet a guarantee until drilled.
+- **Recovery Time Objective (RTO):** target time to restore defined functionality. RTO must cover **the full chain** from incident detection, failover decision, infrastructure initialization, to application verification and opening traffic.
+- **Actual Recovery Point/Time:** measured during drills or incidents; may exceed targets due to data size, dependencies, startup speeds, and manual steps.
+- **Recovery order:** order based on the dependency graph, business criticality, and controlled degradation capability. Not every Service must work before an essential service can receive traffic.
 
-Ví dụ: Hệ thống A cần khôi phục ở mức RTO 60 phút, RPO 15 phút. Bản backup hằng ngày không đáp ứng mục tiêu RPO dù khôi phục cluster mất 10 phút. Ngược lại, có PITR đến gần thời điểm sự cố nhưng cần 3 giờ để tái tạo hạ tầng cũng không đáp ứng RTO.
+Example: System A needs a 60-minute RTO and 15-minute RPO. Daily backups fail the RPO even if cluster recovery takes 10 minutes. Conversely, having PITR close to the outage yet needing 3 hours to rebuild infrastructure still misses RTO.
 
-### 2.3. Quy tắc theo phụ thuộc
+### 2.3. Dependency-Driven Rules
 
-Một luồng phục hồi tham khảo:
+A reference recovery flow:
 
 ```mermaid
 flowchart TD
-    D["Xác định phạm vi sự cố và điểm khôi phục"] --> I["Tái tạo hạ tầng: network, IAM, node, DNS nền"]
-    I --> C["Control plane / API / etcd hoặc cluster managed"]
-    C --> P["Nền tảng: CNI, DNS, CSI, admission, controllers"]
-    P --> R["Tiền đề tài nguyên: CRDs, namespaces, RBAC, secrets, policy"]
-    R --> V["Storage và dữ liệu: PVC, database, PITR"]
-    V --> W["Workload: backend, workers, frontend"]
-    W --> E["Service, ingress/gateway, certificates, external DNS"]
-    E --> T["Kiểm thử app và dữ liệu theo đường người dùng"]
-    T --> O["Mở traffic có kiểm soát và theo dõi"]
-    T -->|Không đạt| F["Phân tích, sửa hoặc khôi phục lại điểm nhất quán"]
+    D["Identify incident scope and recovery point"] --> I["Rebuild infra: network, IAM, nodes, base DNS"]
+    I --> C["Control plane / API / etcd or managed cluster"]
+    C --> P["Platform: CNI, DNS, CSI, admission, controllers"]
+    P --> R["Resource prerequisites: CRDs, namespaces, RBAC, secrets, policies"]
+    R --> V["Storage and data: PVCs, databases, PITR"]
+    V --> W["Workloads: backends, workers, frontends"]
+    W --> E["Services, ingress/gateways, certificates, external DNS"]
+    E --> T["Test app and data along user paths"]
+    T --> O["Open traffic controlledly and monitor"]
+    T -->|Failed| F["Analyze, fix, or restore to consistent point"]
     F --> T
 ```
 
-Đây là **thứ tự logic**, không phải yêu cầu chạy mọi bước nối tiếp tuyệt đối. Có thể phục hồi độc lập song song khi không có phụ thuộc (ví dụ network ở các zone hoặc các database không liên quan), nhưng mỗi nhánh phải đạt gate trước khi workload phụ thuộc chạy.
+This is a **logical order**, not a strict requirement to run every step serially. Independent branches without dependencies can run in parallel (e.g., networking across zones or unrelated databases), yet each branch must pass its gate before dependent workloads run.
 
-Đối với một hệ thống nhiều tier:
+For a multi-tier system:
 
 ```text
-Cluster/Node/CNI/CSI
+Cluster/Nodes/CNI/CSI
   ├─ DNS + Service discovery
-  ├─ Namespace + policy + ServiceAccount + Secret
-  ├─ Database / storage có trạng thái (kiểm chứng dữ liệu)
+  ├─ Namespace + policies + ServiceAccount + Secrets
+  ├─ Stateful databases / storage (verify data)
   │    └─ API/backend
-  │         └─ Worker/consumer + frontend
+  │         └─ Workers/consumers + frontend
   └─ Ingress / TLS / external DNS
-       └─ Synthetic test → mở traffic
+       └─ Synthetic tests → open traffic
 ```
 
-Trong một số ứng dụng, Worker/consumer **phải được giữ tạm dừng** cho đến khi database và queue cùng nhất quán; nếu khởi chạy sớm, worker có thể tiêu thụ message và ghi dữ liệu trùng. Thứ tự cụ thể phải được thiết kế cùng chủ sở hữu ứng dụng.
+In some applications, workers/consumers **must stay paused** until databases and queues are mutually consistent; starting early lets workers consume messages and write duplicate data. Exact ordering must be designed with application owners.
 
-## 3. Preflight trước khi phục hồi
+## 3. Preflight Before Recovery
 
-### 3.1. Xác định loại tình huống
+### 3.1. Identify the Incident Type
 
-| Tình huống | Phạm vi cần phục hồi | Điều cần tránh |
+| Scenario | Scope to Recover | What to Avoid |
 |---|---|---|
-| Deployment/namespace bị xóa nhầm | Resource trong namespace; Secret, ConfigMap, PVC và data nếu bị ảnh hưởng | Rebuild toàn cluster khi API/nền tảng vẫn tốt |
-| Node pool lỗi nhưng control plane khỏe | Node/network/storage attachment, reschedule workload | Restore etcd không cần thiết |
-| Mất cluster/control plane | Tạo cluster mới hoặc phục hồi control plane theo thủ tục nhà cung cấp; sau đó resource và dữ liệu | Hai control plane cùng ghi vào một backend storage không tương thích |
-| Mất dữ liệu database/PV | Khôi phục điểm dữ liệu nhất quán, schema, quyền, workload liên quan | Chỉ apply lại Deployment và cho rằng data đã được khôi phục |
-| Mất zone/region | Tái tạo network/IAM/cluster và nguồn dữ liệu có thể truy cập từ vùng thay thế; chuyển traffic | Cập nhật DNS/LB trước khi xác minh ứng dụng |
-| Sự cố do bản deploy/schema mới | Rollback ứng dụng hoặc restore data tương thích sau đánh giá | Chạy app version cũ trên schema không thể rollback |
+| Deployment/namespace deleted by mistake | Resources in namespace; Secrets, ConfigMaps, PVCs, and data if affected | Rebuilding whole cluster when API/platform remain healthy |
+| Node pool failure with healthy control plane | Nodes/network/storage attachments, workload rescheduling | Unnecessary etcd restore |
+| Cluster/control plane loss | Build new cluster or restore control plane per provider procedure; then resources and data | Two control planes writing concurrently to incompatible storage backends |
+| Database/PV data loss | Restore consistent data point, schemas, permissions, related workloads | Re-applying Deployment alone and assuming data recovered |
+| Zone/region loss | Rebuild network/IAM/cluster and accessible data sources in alternate region; shift traffic | Updating DNS/LB before verifying applications |
+| Incident caused by new deploy/schema | Roll back app or restore compatible data after assessment | Running old app version against non-rollbackable schema |
 
-**Quyết định đầu tiên:** Đây là phục hồi trong cluster còn hoạt động, hay dựng cluster mới? Đừng restore snapshot toàn control plane chỉ vì một Deployment bị xóa; điều đó có thể làm mất các thay đổi hợp lệ được thực hiện sau thời điểm snapshot.
+**First decision:** Is this a recovery inside a healthy cluster, or rebuilding a new cluster? Never restore a whole control-plane snapshot just for one deleted Deployment; doing so can erase valid changes made after the snapshot.
 
-### 3.2. Bảng kiểm dữ liệu, bảo mật và quyền sở hữu
+### 3.2. Data, Security, and Ownership Checklist
 
-Trước khi bất kỳ thành phần nào ghi dữ liệu, người chỉ huy phục hồi cần xác nhận:
+Before any component writes data, the recovery commander must confirm:
 
-1. **Mốc thời gian:** sự cố bắt đầu khi nào, lựa chọn điểm khôi phục nào, backup có hoàn tất/kiểm tra integrity hay không; log có timezone rõ ràng.
-2. **Nguồn backup:** bản sao off-cluster/off-site truy cập được, có checksum/inventory, định dạng và phiên bản tương thích; không chỉ nhìn trạng thái “backup completed”.
-3. **Bảo mật:** bản sao mã hóa, KMS key/Secret manager và quyền truy cập có sẵn; tài khoản thao tác được cấp tối thiểu cần thiết; không in giá trị Secret vào log biên bản.
-4. **Ngăn split-brain:** hệ thống cũ, job/consumer, controller hoặc ứng dụng có khả năng ghi cùng dữ liệu đã được cô lập/fence hoặc xác nhận không thể hoạt động. Đây là điều kiện bắt buộc trước khi cho hệ mới ghi dữ liệu.
-5. **Thành phần ngoài cluster:** database managed, object storage, DNS, IAM, registry, cert, provider quota, webhook và các endpoint nhà cung cấp có còn dùng được không.
-6. **Đường quay lui:** điều kiện dừng, người quyết định mở traffic, cách quay lại trạng thái an toàn và lưu log trước khi can thiệp.
+1. **Timestamps:** when the incident began, chosen recovery point, whether backups completed/passed integrity checks; logs carry explicit timezones.
+2. **Backup sources:** off-cluster/off-site copies reachable with checksums/inventories, compatible formats and versions; never trust "backup completed" status alone.
+3. **Security:** encrypted copies, KMS keys/Secret managers, and access permissions available; operator accounts hold least privilege; never print Secret values into logs/reports.
+4. **Prevent split-brain:** legacy systems, jobs/consumers, controllers, or apps able to write to the same data are isolated/fenced or confirmed stopped. Mandatory before allowing the new system to write.
+5. **Off-cluster components:** managed databases, object storage, DNS, IAM, registries, certs, provider quotas, webhooks, and vendor endpoints still usable.
+6. **Fallback paths:** stop criteria, who approves opening traffic, safe reversion steps, and preserving logs prior to intervention.
 
-Ghi lại phiên bản backup, Kubernetes version, API versions/CRDs, phiên bản CNI/CSI, chart/operator, schema của database và artifact/image digest. Backup của một cluster cũ có thể chứa resource API hoặc CRD không còn được hỗ trợ trên bản Kubernetes mới.
+Record backup versions, Kubernetes version, API versions/CRDs, CNI/CSI versions, charts/operators, database schema, and artifact/image digests. Backups from older clusters may hold API resources or CRDs unsupported on newer Kubernetes versions.
 
-### 3.3. Kiểm tra khả năng vận hành (nếu API server còn truy cập được)
+### 3.3. Operational Checks (If the API Server Remains Reachable)
 
-Trong Bash/WSL với `kubectl` đã được cấu hình, các lệnh **chỉ đọc** sau giúp xác nhận phạm vi. Nếu sự cố làm mất API, chạy chúng sau giai đoạn dựng lại control plane:
+In Bash/WSL with `kubectl` configured, these **read-only** commands help confirm scope. If the incident took down the API, run them after rebuilding the control plane:
 
 ```bash
 kubectl config current-context
@@ -122,48 +122,48 @@ kubectl get pods -A --field-selector=status.phase=Pending
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 ```
 
-`/readyz` có thể không được tài khoản/ngữ cảnh API cho phép trong managed cluster; dùng health status chính thức của nhà cung cấp khi cần. Đừng tự kết luận “cluster khỏe” chỉ từ việc API trả `200`: scheduler, CNI, CSI hoặc controller có thể vẫn lỗi.
+`/readyz` may be restricted for certain API accounts/contexts in managed clusters; use official provider health status when needed. Never conclude "cluster healthy" solely because the API returns `200`: schedulers, CNI, CSI, or controllers may still be broken.
 
-## 4. Runbook phục hồi theo các gate
+## 4. Gated Recovery Runbook
 
-Mỗi giai đoạn có đầu vào, thao tác và **điều kiện chuyển tiếp**. Nếu gate không đạt, dừng phục hồi các thành phần phụ thuộc; lưu sự kiện và sửa nguyên nhân trước khi tiến lên. Có thể đi qua các bước đã đạt nhanh hơn khi phục hồi trong cluster còn khỏe.
+Each stage defines inputs, actions, and **exit criteria**. If a gate fails, stop recovering dependent components; save events and fix root causes before advancing. Already-healthy steps can pass faster when recovering within a living cluster.
 
-### Gate 0 — Khoanh vùng, bảo toàn bằng chứng và kiểm soát ghi
+### Gate 0 — Containment, Evidence Preservation, and Write Control
 
-**Đầu vào:** thông tin sự cố, SLO/RPO/RTO, danh sách dịch vụ ưu tiên, người có quyền quyết định và inventory backup.
+**Inputs:** incident details, SLO/RPO/RTO, prioritized service list, decision makers, and backup inventory.
 
-- Tuyên bố thời điểm bắt đầu sự cố và phạm vi ảnh hưởng (cluster, namespace, storage, region, ứng dụng).
-- Chọn điểm khôi phục dữ liệu và liên hệ với thứ tự phục hồi schema, ứng dụng, queue/consumer.
-- Chụp lại logs, events và trạng thái các tài nguyên còn truy cập được. Không xóa resource chỉ để “dọn cho sạch” khi chưa biết phụ thuộc.
-- Ngăn hệ cũ tiếp tục ghi vào dữ liệu sau khi failover. Nếu cần, cô lập đường ghi ở lớp mạng, database hoặc ứng dụng theo runbook đã duyệt; kiểm chứng hệ cũ đã dừng trước khi cho hệ mới ghi.
-- Kiểm soát các vòng reconcile tự động (GitOps, operator, HPA, Job/CronJob) **theo phạm vi và thời gian đã thống nhất**. Ghi rõ cách bật lại, không dừng bừa các controller thiết yếu của cluster.
+- Declare incident start time and blast radius (cluster, namespace, storage, region, applications).
+- Select data recovery point and align with schema, app, and queue/consumer recovery order.
+- Capture logs, events, and states of reachable resources. Do not delete resources just to "clean up" before knowing dependencies.
+- Prevent the old system from writing after failover. Where needed, isolate write paths at network, database, or app layers per approved runbook; verify old writers stopped before letting the new system write.
+- Control automated reconciliation loops (GitOps, operators, HPA, Jobs/CronJobs) **within agreed scope and duration**. Record how to re-enable them without blindly halting essential cluster controllers.
 
-**Gate đạt:** Có **một** nguồn dữ liệu được phép ghi, backup/restore point được xác nhận, không có tác nhân tự động ngoài kiểm soát làm thay đổi trạng thái khi phục hồi.
+**Gate passed:** **One** authoritative writable data source exists, backup/restore point is confirmed, and no uncontrolled automation modifies state during recovery.
 
-### Gate 1 — Tái tạo hạ tầng nền bằng IaC
+### Gate 1 — Rebuild Base Infrastructure via IaC
 
-**Đầu vào:** repository IaC đã version hóa, cấu hình mạng/IAM/storage, quota nhà cung cấp, artifact chuẩn và quyền thao tác.
+**Inputs:** versioned IaC repositories, network/IAM/storage configs, provider quotas, pinned artifacts, and permissions.
 
-Ưu tiên tái tạo các thành phần Kubernetes **phụ thuộc vào**: VPC/subnet, route/firewall, private endpoint, workload identity/IAM, key/Secret manager, node pool/machine template, registry access, DNS nội bộ và đường kết nối tới storage/backup. Với cluster managed, cần tạo cluster/control plane qua provider hoặc IaC theo quy trình tương ứng.
+Prioritize rebuilding components Kubernetes **depends on**: VPC/subnets, routes/firewalls, private endpoints, workload identity/IAM, key/Secret managers, node pools/machine templates, registry access, internal DNS, and connectivity to storage/backups. For managed clusters, provision the cluster/control plane via provider or IaC per workflow.
 
-Checklist kiểm tra:
+Verification checklist:
 
-| Kiểm tra | Ý nghĩa nếu thiếu |
+| Check | Consequence If Missing |
 |---|---|
-| Subnet/Pod IP/Service CIDR không trùng và đủ chỗ | Pod hoặc Service không cấp địa chỉ được |
-| API endpoint và thông tin xác thực hợp lệ | `kubectl` không thể quản lý cluster mới |
-| Node bootstrap, image registry, DNS và time sync | Node không lên `Ready`, image không kéo được |
-| IAM/KMS/Secret manager và quyền backup storage | Không đọc/giải mã được dữ liệu hoặc Secret |
-| Region/zone và dung lượng storage | Restore volume lỗi vì vùng không tương thích/thiếu capacity |
-| Giới hạn cloud (node, volume, LB, IP) | IaC tạo tài nguyên một phần rồi dừng |
+| Subnets/Pod IPs/Service CIDRs non-overlapping and sized sufficiently | Pods or Services fail to allocate addresses |
+| Valid API endpoint and auth credentials | `kubectl` cannot manage the new cluster |
+| Node bootstrap, image registry, DNS, and time sync | Nodes never become `Ready`, images fail to pull |
+| IAM/KMS/Secret manager and backup storage permissions | Cannot read/decrypt data or Secrets |
+| Region/zone and storage capacity | Volume restore fails due to incompatible zone/missing capacity |
+| Cloud limits (nodes, volumes, LBs, IPs) | IaC partially creates resources then halts |
 
-**Gate đạt:** Hạ tầng cơ sở đã triển khai theo bản thiết kế, khả năng kết nối và truy cập artifact/backup có thể kiểm chứng. Cùng một IaC plan chưa đủ; cần đối chiếu trạng thái thực tế của dịch vụ cloud.
+**Gate passed:** foundational infrastructure deployed per design, with verifiable connectivity and access to artifacts/backups. Simply getting a clean IaC plan is not enough; reconcile against actual cloud service states.
 
-### Gate 2 — Control plane và worker node dùng được
+### Gate 2 — Usable Control Plane and Worker Nodes
 
-Với **managed Kubernetes**, sử dụng quy trình khôi phục hoặc tạo cluster mới do provider hỗ trợ, sau đó nhập lại kubeconfig/identity. Với **self-managed**, chỉ vận hành khôi phục etcd/control plane theo runbook đúng phiên bản, bảo đảm quorum, certificates, endpoint API và thành phần scheduler/controller-manager; không tự ghép snapshot etcd vào cluster đang sống khi chưa đánh giá xung đột với dữ liệu hiện tại.
+For **managed Kubernetes**, use provider-supported cluster recovery or rebuild flows, then re-import kubeconfigs/identities. For **self-managed**, operate etcd/control plane recovery strictly per version-matched runbooks, ensuring quorum, certificates, API endpoints, and scheduler/controller-manager components; never merge an etcd snapshot into a live cluster without assessing conflicts against current data.
 
-Kiểm tra ví dụ:
+Example checks:
 
 ```bash
 kubectl config current-context
@@ -173,30 +173,30 @@ kubectl get nodes \
   -o custom-columns=NAME:.metadata.name,CPU:.status.allocatable.cpu,MEMORY:.status.allocatable.memory,PODS:.status.allocatable.pods
 ```
 
-**Lưu ý:** Cột `STATUS` của `kubectl get nodes` và condition `Ready` trong `kubectl describe node` mới giúp xác định node có sẵn sàng nhận workload hay không. Các cột CPU/RAM/Pod ở trên chỉ thể hiện `allocatable`, không phản ánh chất lượng mạng hoặc sức khỏe controller.
+**Note:** the `STATUS` column of `kubectl get nodes` and the `Ready` condition in `kubectl describe node` determine whether nodes can accept workloads. The CPU/RAM/Pod columns above only reflect `allocatable`, not network quality or controller health.
 
 ```bash
-NODE="ten-worker-node-can-kiem-tra"
+NODE="worker-node-name-to-check"
 kubectl describe node "$NODE"
 kubectl get --raw='/readyz?verbose'
 ```
 
-Kiểm tra thêm scheduler/controller qua Pod mới được đặt chỗ, không chỉ node Ready. Với self-managed, đánh giá etcd health/quorum và các thành phần control plane theo dashboard/health endpoints được quản trị; không trích thông tin nhạy cảm vào tài liệu sự cố.
+Also verify scheduler/controllers by scheduling a small Pod, not just node Ready status. For self-managed setups, inspect etcd health/quorum and control plane components via managed dashboards/health endpoints; omit sensitive details from incident records.
 
-**Gate đạt:** API đọc/ghi đúng quyền, node cần thiết `Ready`, scheduler/controller xử lý được Pod mới, tài nguyên đủ cho bước nền tảng và rollout dự kiến. Nếu đây là trường hợp restore toàn cluster từ snapshot, phải chắc chắn snapshot tương thích phiên bản trước khi tiếp tục.
+**Gate passed:** API reads/writes with proper auth, needed nodes are `Ready`, scheduler/controllers place new Pods, and resources suffice for platform steps and planned rollouts. If restoring a whole cluster from snapshot, confirm version compatibility before continuing.
 
-### Gate 3 — Thành phần nền của cluster hoạt động
+### Gate 3 — Cluster Platform Components Operational
 
-Khôi phục các thành phần phụ thuộc vào loại cluster:
+Restore platform components required by your cluster type:
 
-- **CNI/kube-proxy hoặc eBPF dataplane:** Pod nhận IP, Pod-to-Pod và Pod-to-Service hoạt động; NetworkPolicy thực thi đúng.
-- **CoreDNS:** phân giải `*.svc.cluster.local` và tên external cần thiết, có đủ replica/đường upstream.
-- **CSI/StorageClass/snapshot controller:** có driver và lớp lưu trữ tương thích trước khi phục hồi PVC/VolumeSnapshot.
-- **Ingress/Gateway controller, cert-manager, external-dns:** có thể được cài sớm để chuẩn bị, nhưng chưa chuyển lưu lượng production.
-- **Metrics, audit và observability:** đủ để nhìn thấy lỗi và thời gian phục hồi; không làm gate cứng nếu chúng không phải điều kiện thiết yếu của nghiệp vụ.
-- **Admission webhook/operator/cert-manager/CRD:** cài và kiểm tra theo dependency, tránh webhook từ chối resource khi backend webhook chưa hoạt động.
+- **CNI/kube-proxy or eBPF dataplane:** Pods receive IPs, Pod-to-Pod and Pod-to-Service traffic work; NetworkPolicies enforce properly.
+- **CoreDNS:** resolves `*.svc.cluster.local` and required external names with sufficient replicas/upstream routes.
+- **CSI/StorageClass/snapshot controller:** compatible drivers and storage classes exist before restoring PVCs/VolumeSnapshots.
+- **Ingress/Gateway controller, cert-manager, external-dns:** can be installed early to prepare, without switching production traffic yet.
+- **Metrics, auditing, and observability:** enough visibility to spot errors and recovery timings; avoid making them hard gates if non-essential for core business.
+- **Admission webhooks/operators/cert-manager/CRDs:** install and verify in dependency order, avoiding webhooks rejecting resources before webhook backends run.
 
-Lệnh đọc tham khảo khi API đã ổn định:
+Reference read commands once the API stabilizes:
 
 ```bash
 kubectl -n kube-system get pods -o wide
@@ -205,124 +205,124 @@ kubectl get apiservices
 kubectl get crds
 ```
 
-Lệnh trên hiển thị tài nguyên đang tồn tại, **không tự xác nhận mọi chức năng chạy đúng**. Cần probe DNS, thử tạo Pod nhỏ, kiểm thử Service-to-Service và kiểm tra volume provisioning trong sandbox khi phù hợp. Khi NetworkPolicy mặc định chặn traffic, kiểm thử phải nằm trong phạm vi policy thực tế.
+These commands show existing resources, **not proof that all functions work**. Probe DNS, launch a small Pod, test Service-to-Service calls, and test volume provisioning in a sandbox where appropriate. When default-deny NetworkPolicies exist, tests must align with real policies.
 
-**Gate đạt:** Pod thông thường có thể chạy, DNS và mạng qua Service hoạt động, storage/snapshot có thể sử dụng nếu workload cần, thành phần admission không chặn các thao tác phục hồi hợp lệ.
+**Gate passed:** normal Pods run, DNS and Service networking work, storage/snapshots function if workloads need them, and admission components do not block valid recovery actions.
 
-### Gate 4 — Khôi phục đối tượng nền và quyền truy cập
+### Gate 4 — Restore Foundational Objects and Access Permissions
 
-Trình tự hợp lý khi restore theo manifest/backup ở cấp Kubernetes:
+Logical order when restoring from Kubernetes manifests/backups:
 
-1. **CRD và operator/controller tương ứng** trước khi tạo các custom resource thuộc CRD đó; xác nhận `Established` và controller sẵn sàng.
-2. **Namespace** và label/annotation cần cho policy, admission, service mesh.
-3. **ServiceAccount/RBAC**, ConfigMap, Secret hoặc ExternalSecret và cấu hình chứng chỉ/identity có thể truy cập được.
-4. **Quota, LimitRange, NetworkPolicy, PodSecurity/admission policy** theo quy trình đã đánh giá. Nếu quota quá thấp cản trở restore, cần kế hoạch tạm nâng trong sandbox/quy trình được duyệt, không vô hiệu hóa ngầm.
-5. **Service discovery / headless Service** cần cho StatefulSet; đối tượng Service có thể tạo trước Pod mà vẫn không có endpoint Ready.
+1. **CRDs and corresponding operators/controllers** before creating custom resources of those CRDs; verify `Established` and ready controllers.
+2. **Namespaces** and labels/annotations needed for policies, admission, and service meshes.
+3. **ServiceAccounts/RBAC**, ConfigMaps, Secrets or ExternalSecrets, and accessible certificate/identity configs.
+4. **Quotas, LimitRanges, NetworkPolicies, PodSecurity/admission policies** per evaluated workflows. If low quotas block restore, follow an approved temporary bump plan in a sandbox rather than silently disabling protections.
+5. **Service discovery / headless Services** needed for StatefulSets; Service objects can be created before Pods even without Ready endpoints.
 
-Thứ tự giữa các thành phần này có thể tạo nhánh: Secret cho admission webhook phải tồn tại trước khi webhook hoạt động; nhưng chính sách network chặn egress lại có thể ngăn controller truy cập secret provider. Vì vậy runbook dựa trên dependency thực tế, không chỉ dựa trên thứ tự chữ cái của Kind.
+Ordering among these can branch: Secrets for an admission webhook must exist before the webhook runs; yet egress-blocking policies might prevent a controller from reaching the secret provider. Therefore, runbooks follow real dependencies rather than alphabetical Kind order.
 
-Trong cluster đã có GitOps/controller, cần thống nhất **owner duy nhất** của từng object. Tránh vừa restore thủ công vừa để GitOps reconcile khác phiên bản, dẫn tới thay đổi đồng thời. Sau khi phục hồi, khôi phục chế độ đồng bộ có kiểm soát và kiểm tra drift.
+In clusters with GitOps/controllers, agree on **one single owner** per object. Avoid manual restores fighting GitOps reconciling a different revision concurrently. Post-recovery, resume controlled sync and check for drift.
 
-**Gate đạt:** CRD/custom controller sẵn sàng, namespace tồn tại, service account có quyền cần thiết, Secret/ConfigMap được cấp đúng cách, policy không vô tình chặn dữ liệu hoặc workload tiếp theo.
+**Gate passed:** CRDs/custom controllers ready, namespaces exist, service accounts hold required permissions, Secrets/ConfigMaps provisioned safely, and policies do not block data or subsequent workloads.
 
-### Gate 5 — Khôi phục dữ liệu trước thành phần ghi dữ liệu
+### Gate 5 — Restore Data Before Data-Writing Components
 
-Thứ tự tối thiểu cho workload có trạng thái:
+Minimum sequence for stateful workloads:
 
-1. Xác nhận backup/snapshot và **điểm nhất quán** phù hợp, nhất là khi database, queue và object storage liên quan tới cùng giao dịch.
-2. Phục hồi backend storage hoặc resource dữ liệu theo cách của CSI/provider; bảo đảm location/zone, encryption key, StorageClass, access mode và volume attachment có thể dùng được.
-3. Khôi phục PVC và identity/binding phù hợp, không dùng lại PV có dữ liệu không thuộc ứng dụng.
-4. Phục hồi database ở **môi trường cô lập** hoặc theo thao tác có kiểm soát của hệ quản trị CSDL; khôi phục PITR/WAL/binlog nếu mục tiêu RPO yêu cầu.
-5. Xác minh schema, migration, các bản ghi mẫu không nhạy cảm, checksum/count, quyền truy cập, lock state và tính nhất quán giữa các store.
-6. Chỉ khi dữ liệu đạt gate mới cho API, worker hoặc job có quyền ghi chạy.
+1. Confirm matching backups/snapshots and **consistency points**, especially when databases, queues, and object storage share transactions.
+2. Restore backend storage or data resources via CSI/provider methods; ensure locations/zones, encryption keys, StorageClasses, access modes, and volume attachments work.
+3. Restore PVCs and right identities/bindings; never reuse PVs holding unrelated data.
+4. Restore databases in an **isolated environment** or under controlled DBA/engine operations; restore PITR/WAL/binlog if RPO requires it.
+5. Verify schemas, migrations, non-sensitive sample records, checksums/counts, access rights, lock states, and cross-store consistency.
+6. Only once data passes this gate should write-capable APIs, workers, or jobs start.
 
-Các lệnh quan sát trong namespace đã khôi phục:
+Inspection commands in the restored namespace:
 
 ```bash
-NS="namespace-can-khoi-phuc"
+NS="namespace-to-restore"
 kubectl get storageclass
 kubectl -n "$NS" get pvc -o wide
 kubectl get pv
 kubectl -n "$NS" get events --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu PVC Pending, dùng `kubectl -n "$NS" describe pvc TEN_PVC` để phân biệt thiếu StorageClass, lỗi CSI, zone/volume affinity, quota và thủ tục binding. Lệnh `kubectl get pvc` hiển thị `Bound` **chỉ xác nhận PVC đã bind**, chưa chứng minh dữ liệu khôi phục đúng.
+If a PVC stays Pending, run `kubectl -n "$NS" describe pvc PVC_NAME` to distinguish missing StorageClasses, CSI errors, zone/volume affinity, quotas, and binding steps. `kubectl get pvc` showing `Bound` **only confirms binding**, not that data restored accurately.
 
-**Cảnh báo về VolumeSnapshot:** Kubernetes VolumeSnapshot/CSI chỉ là một phần của đường khôi phục. Cần VolumeSnapshot CRD, snapshot controller, CSI driver và `VolumeSnapshotClass` hỗ trợ; khả năng lưu giữ/copy cross-region tùy backend. Snapshot ở cấp block có thể chỉ nhất quán mức crash, không tương đương backup database application-consistent. Có những hệ dữ liệu phải quiesce, checkpoint, dùng backup logic hoặc PITR trước và sau snapshot.
+**Warning on VolumeSnapshot:** Kubernetes VolumeSnapshot/CSI is just one part of the recovery path. It requires VolumeSnapshot CRDs, snapshot controller, CSI driver, and supporting `VolumeSnapshotClass`; cross-region retention/copying depends on the backend. Block-level snapshots may only be crash-consistent, not equivalent to application-consistent DB backups. Some data engines require quiescing, checkpointing, logical backups, or PITR before and after snapshotting.
 
-**Gate đạt:** Storage truy cập được, database/data store tại recovery point đã chọn, schema tương thích, ứng dụng đọc được dữ liệu mẫu và hệ nguồn cũ không còn ghi cạnh tranh.
+**Gate passed:** storage accessible, databases/data stores at the selected recovery point, schemas compatible, sample reads succeed, and old sources no longer write concurrently.
 
-### Gate 6 — Phục hồi workload theo dependency và startup order
+### Gate 6 — Restore Workloads by Dependency and Startup Order
 
-Khởi động theo topology ứng dụng. Ví dụ:
+Start according to application topology. Example:
 
-| Lượt | Nhóm workload | Điều kiện trước | Xác nhận |
+| Wave | Workload Group | Prerequisites | Verification |
 |---|---|---|---|
-| 1 | Database controller/StatefulSet và cache nền | CSI/PVC, credential, storage endpoint | Data/schema healthy; replica/leader đúng |
-| 2 | Backend/API nội bộ | Database, Secret, config, DNS | Readiness và request đọc dữ liệu mẫu đạt |
-| 3 | Worker/consumer và batch job | DB/queue consistency, idempotency/offsets, quyền | Không nhân đôi xử lý, lỗi ghi ở mức cho phép |
-| 4 | Frontend/API public | Backend, session/auth, routing nội bộ | E2E read/write thử nghiệm qua Service đạt |
-| 5 | HPA, autoscaler/policy tự động và CronJob theo lịch | Baseline ổn định, metric pipeline dùng được | Scale không gây bão request hoặc race với restore |
+| 1 | Database controllers/StatefulSets and base caches | CSI/PVC, credentials, storage endpoints | Data/schema healthy; replicas/leader accurate |
+| 2 | Internal backends/APIs | Database, Secrets, configs, DNS | Readiness and sample data read requests pass |
+| 3 | Workers/consumers and batch jobs | DB/queue consistency, idempotency/offsets, permissions | No duplicate processing, write errors within bounds |
+| 4 | Frontends/public APIs | Backends, session/auth, internal routing | Test E2E read/write via Service passes |
+| 5 | HPA, autoscalers/policies, and scheduled CronJobs | Stable baseline, working metrics pipeline | Scaling does not storm requests or race with restore |
 
-Với dịch vụ không phụ thuộc nhau, có thể chạy song song sau cùng gate. Ngược lại, chỉ áp dụng tất cả manifest cùng lúc có thể khiến Pod vào `CrashLoopBackOff` do backend chưa sẵn sàng. Ứng dụng được thiết kế tốt cần retry có giới hạn và backoff, nhưng runbook vẫn phải xác minh đúng thứ tự để tránh gây tải quá mức lên dependency đang phục hồi.
+Independent services without dependencies can run in parallel after the same gate. Conversely, applying all manifests simultaneously can send Pods into `CrashLoopBackOff` while backends aren't ready. Well-built apps use bounded retries and backoff, yet runbooks must still enforce proper ordering to avoid overloading recovering dependencies.
 
-Ví dụ kiểm tra từng Deployment:
+Example per-Deployment check:
 
 ```bash
-NS="namespace-can-khoi-phuc"
-DEPLOY="ten-deployment"
+NS="namespace-to-restore"
+DEPLOY="deployment-name"
 kubectl -n "$NS" rollout status deployment/"$DEPLOY" --timeout=180s
 kubectl -n "$NS" get pods,services -o wide
 kubectl -n "$NS" get endpointslices
 kubectl -n "$NS" get events --sort-by=.metadata.creationTimestamp
 ```
 
-`rollout status` cho biết controller đã đạt điều kiện rollout, **không chứng minh** API nghiệp vụ hoặc dữ liệu hoàn toàn đúng. Nếu dùng StatefulSet, kiểm tra thứ tự khởi động, PVC tương ứng và health của database trước khi scale thêm replica. Không reset offset consumer/Job history chỉ vì muốn bắt đầu sạch; việc đó có thể tái xử lý dữ liệu hoặc làm mất công việc chưa hoàn thành.
+`rollout status` reports the controller met rollout criteria; it **does not prove** business APIs or data are completely right. For StatefulSets, inspect startup order, matching PVCs, and database health before scaling replicas. Do not reset consumer offsets or Job history simply for a clean slate; doing so can reprocess data or lose unfinished work.
 
-**Gate đạt:** Các workload bắt buộc có Ready replicas đúng mục tiêu, endpoint nội bộ hoạt động, job/worker không ghi dữ liệu sai hoặc nhân đôi ngoài thiết kế, và request kiểm thử qua Service đạt.
+**Gate passed:** required workloads reach target Ready replicas, internal endpoints serve, jobs/workers avoid bad or duplicate writes, and Service test requests pass.
 
-### Gate 7 — Mở đường truy cập từ bên ngoài có kiểm soát
+### Gate 7 — Controlled Opening of External Access
 
-Sau khi backend và frontend nội bộ đạt gate:
+Once internal backends and frontends pass their gates:
 
-- Xác minh certificate/TLS secret, hostname, ingress/gateway route, WAF/policy, load balancer và external DNS.
-- Thực hiện synthetic request vào **địa chỉ thử nghiệm** hoặc route canary trong điều kiện có thể; xác minh auth, dữ liệu mẫu, timeout và các đường API trọng yếu.
-- Khi có khả năng chia traffic, tăng dần từ ít đến nhiều và theo dõi tỷ lệ 5xx, p95/p99, database saturation, queue lag và logs. Không thay DNS public khi chưa có kế hoạch rollback/TTL và quyền thay đổi.
-- Ghi rõ nguồn dữ liệu writable cuối cùng và endpoint nào đang nhận traffic; tránh hai cluster cùng nhận write tới trạng thái không đồng bộ.
+- Verify certificates/TLS secrets, hostnames, ingress/gateway routes, WAF/policies, load balancers, and external DNS.
+- Run synthetic requests against a **test address** or canary route where possible; verify auth, sample data, timeouts, and critical API paths.
+- Where traffic splitting exists, ramp up gradually while watching 5xx rates, p95/p99, database saturation, queue lag, and logs. Never change public DNS without rollback/TTL plans and change authority.
+- Document the final writable data source and which endpoints receive traffic; prevent two clusters from accepting writes to unsynchronized state.
 
-**Gate đạt:** Client bên ngoài đạt SLO cần thiết trên các hành trình chủ chốt, lưu lượng thực tăng mà không làm nghẽn hệ mới, và có quyết định chính thức kết thúc chế độ DR.
+**Gate passed:** external clients meet required SLOs on critical journeys, live traffic ramps without saturating the new system, and DR mode is formally closed.
 
-### Tóm tắt các gate và bằng chứng
+### Summary of Gates and Evidence
 
-| Gate | Bằng chứng để đi tiếp | Nếu chưa đạt |
+| Gate | Evidence to Advance | If Not Met |
 |---|---|---|
-| 0. Kiểm soát sự cố | Recovery point, backup và hệ ghi duy nhất rõ ràng | Chặn ghi/không failover |
-| 1. Hạ tầng | Network/IAM/registry/storage có thể truy cập | Sửa IaC hoặc quota provider |
-| 2. Cluster | API, node, scheduler/controller có thể điều phối | Chẩn đoán control plane/node |
-| 3. Nền tảng | CNI/DNS/CSI/admission thiết yếu hoạt động | Sửa add-on và driver |
-| 4. Resource nền | CRD, namespace, identity, secret, policy đúng | Sửa thứ tự resource/owner |
-| 5. Dữ liệu | Integrity, điểm phục hồi, schema và quyền xác thực | Dừng workload ghi |
-| 6. Workload | Ready và kiểm thử API nội bộ + dữ liệu đạt | Chẩn đoán ứng dụng/dependency |
-| 7. Truy cập | TLS/route/synthetic test và traffic canary đạt | Không mở toàn bộ traffic |
+| 0. Incident control | Clear recovery point, backups, and single writable source | Block writes / halt failover |
+| 1. Infrastructure | Network/IAM/registry/storage reachable | Fix IaC or provider quotas |
+| 2. Cluster | API, nodes, scheduler/controllers can schedule | Diagnose control plane/nodes |
+| 3. Platform | Essential CNI/DNS/CSI/admission active | Fix add-ons and drivers |
+| 4. Base resources | CRDs, namespaces, identities, secrets, policies right | Fix resource order/owners |
+| 5. Data | Integrity, recovery point, schema, auth verified | Halt write workloads |
+| 6. Workloads | Ready and internal API + data tests pass | Diagnose app/dependencies |
+| 7. Access | TLS/routes/synthetic tests and canary traffic pass | Do not open full traffic |
 
-## 5. Lab: phục hồi workload stateless trong namespace riêng
+## 5. Lab: Recovering a Stateless Workload in a Dedicated Namespace
 
-Lab này mô phỏng mất một nhóm tài nguyên ứng dụng và **khôi phục theo thứ tự**: namespace → cấu hình → workload/Service → kiểm tra ứng dụng. Đây là mô phỏng ở cấp Kubernetes API, **không** thay thế diễn tập restore etcd, PVC hoặc database và **không** đo được RPO của một ứng dụng stateful.
+This lab simulates losing a set of application resources and **recovering in order**: namespace → config → workload/Service → app checks. This is a Kubernetes API-level simulation; it **does not** replace etcd, PVC, or database restore drills and **cannot** measure stateful app RPO.
 
-### 5.1. Điều kiện trước khi chạy
+### 5.1. Prerequisites Before Running
 
-Yêu cầu cluster sandbox, `kubectl` có quyền tạo namespace/Deployment/ConfigMap/Service và máy chạy lệnh có `curl`. Ví dụ bên dưới dành cho Bash/WSL. Không dùng namespace có tài nguyên của người khác. Kiểm tra context và node:
+Requires a sandbox cluster, `kubectl` with permissions to create namespaces/Deployments/ConfigMaps/Services, and `curl` on the client host. Examples below are for Bash/WSL. Never use a namespace holding others' resources. Verify context and nodes:
 
 ```bash
 kubectl config current-context
 kubectl get nodes -o wide
 ```
 
-Chỉ chạy các lệnh tạo/xóa tài nguyên nếu cluster hiện tại **được phép** thực hành. Tạo ba file dưới đây trong thư mục làm việc của người học, không phải trong kho nội dung của bài.
+Only run create/delete commands if practicing on the current cluster is **authorized**. Create these three files in your working directory, not inside the lesson content repository.
 
-### 5.2. Bước A — Tạo nền tảng namespace
+### 5.2. Step A — Create the Namespace Foundation
 
-Tạo `lab-00-namespace.yaml`:
+Create `lab-00-namespace.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -333,11 +333,11 @@ metadata:
     purpose: recovery-lab
 ```
 
-Đây là một “hạ tầng” thu nhỏ cho lab: namespace được chuẩn bị trước những object bên trong. Ở DR toàn cluster, phần tương ứng cần VPC/IAM, control plane, Node, CNI và CSI đã đạt các gate 1–3.
+This acts as mini "infrastructure" for the lab: the namespace is prepared before objects inside it. In full-cluster DR, this corresponds to VPC/IAM, control plane, Nodes, CNI, and CSI passing Gates 1–3.
 
-### 5.3. Bước B — Lưu cấu hình ứng dụng có thể phục hồi
+### 5.3. Step B — Store Recoverable Application Configuration
 
-Tạo `lab-10-config.yaml`:
+Create `lab-10-config.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -348,7 +348,7 @@ metadata:
 data:
   index.html: |
     <!doctype html>
-    <html lang="vi">
+    <html lang="en">
       <head><meta charset="utf-8"><title>Recovery lab</title></head>
       <body>
         <h1>Kubernetes recovery lab</h1>
@@ -358,11 +358,11 @@ data:
     </html>
 ```
 
-Trong lab, marker `recovery-point=config-version-1` giúp đối chiếu cấu hình được phục hồi. Nó **không phải backup dữ liệu nghiệp vụ**; dữ liệu database/PV cần kiểm tra độc lập ở giai đoạn Gate 5. Với hệ thực, Secret không nên đưa dưới dạng plaintext vào manifest công khai: dùng secret manager/KMS và quy trình cấp quyền riêng.
+In the lab, the marker `recovery-point=config-version-1` confirms recovered configuration. It is **not a business data backup**; database/PV data must be verified independently at Gate 5. In real systems, Secrets must never sit as plaintext in public manifests: use secret managers/KMS and dedicated permission workflows.
 
-### 5.4. Bước C — Khai báo workload và đường truy cập
+### 5.4. Step C — Declare Workload and Access Path
 
-Tạo `lab-20-workload.yaml`:
+Create `lab-20-workload.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -427,9 +427,9 @@ spec:
       targetPort: http
 ```
 
-Deployment có 2 Pod, sẵn sàng nếu NGINX đọc được file từ ConfigMap và trả HTTP 200. Service ClusterIP phân phối traffic tới Pod Ready. Trong các dịch vụ production, readiness chỉ kiểm tra trang tĩnh không đủ để chứng minh backend và dữ liệu đều khỏe; ở đây nó phù hợp vì lab cố ý sử dụng ứng dụng stateless nhỏ.
+The Deployment runs 2 Pods, becoming ready once NGINX reads the file from the ConfigMap and serves HTTP 200. The ClusterIP Service routes traffic to Ready Pods. In production services, readiness checking only a static page does not prove backend and data health; here it fits because the lab intentionally uses a small stateless app.
 
-### 5.5. Thiết lập baseline theo đúng thứ tự
+### 5.5. Establish the Baseline in Order
 
 ```bash
 export NS=k8s-recovery-lab
@@ -441,23 +441,23 @@ kubectl -n "$NS" get deployment,pods,service,configmap -o wide
 kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=recovery-web
 ```
 
-Kết quả nền tối thiểu: `Deployment READY 2/2`, Service có endpoint Ready và ConfigMap chứa marker dự kiến. Mở một terminal khác để kiểm tra qua Service:
+Minimum baseline: `Deployment READY 2/2`, Service has Ready endpoints, and ConfigMap contains the expected markers. Open another terminal to test via the Service:
 
 ```bash
 kubectl -n k8s-recovery-lab port-forward service/recovery-web 8080:80
 ```
 
-Trong terminal kế tiếp (máy có `curl`):
+In another terminal (on a host with `curl`):
 
 ```bash
 curl -fsS --max-time 5 http://127.0.0.1:8080/
 ```
 
-Kết quả HTTP phải có cả `release=recovery-demo-v1` và `recovery-point=config-version-1`. Sau khi ghi nhận baseline, dừng `port-forward` bằng `Ctrl+C`. Port-forward có thể gắn với một Pod cụ thể và **sẽ bị mất khi Pod đó bị xóa**; sau khi restore cần tạo phiên mới, không diễn giải đứt port-forward là bằng chứng duy nhất về sự cố Service.
+HTTP output must include both `release=recovery-demo-v1` and `recovery-point=config-version-1`. After recording the baseline, stop `port-forward` with `Ctrl+C`. Port-forwarding can bind to a specific Pod and **breaks when that Pod is deleted**; start a new session post-restore rather than treating dropped port-forwards as sole proof of Service outage.
 
-### 5.6. Mô phỏng mất tài nguyên ứng dụng
+### 5.6. Simulate Loss of Application Resources
 
-**Chỉ chạy trong namespace `k8s-recovery-lab` vừa tạo**, sau khi xác minh chỉ có resource của bài. Lệnh dưới đây xóa Deployment, Service và ConfigMap của lab; nó cố ý làm gián đoạn ứng dụng mẫu:
+**Run only inside the newly created `k8s-recovery-lab` namespace** after confirming only lab resources exist. Commands below delete the lab's Deployment, Service, and ConfigMap, intentionally disrupting the sample app:
 
 ```bash
 kubectl -n "$NS" get deployment,pods,service,configmap
@@ -465,105 +465,105 @@ kubectl -n "$NS" delete deployment/recovery-web service/recovery-web configmap/r
 kubectl -n "$NS" get deployment,pods,service,configmap
 ```
 
-Đợi các Pod cũ rời trạng thái `Terminating` (kiểm tra lại bằng `kubectl -n "$NS" get pods -l app=recovery-web`) trước khi khôi phục. Namespace vẫn tồn tại. Cluster, storage và các namespace khác không bị thay đổi. Đây là tình huống Gate 1–4 cơ bản **đã đạt**, chỉ cần khôi phục cấu hình, workload và Service.
+Wait for old Pods to leave `Terminating` (recheck with `kubectl -n "$NS" get pods -l app=recovery-web`) before restoring. The namespace remains intact. Cluster, storage, and other namespaces stay untouched. Here, basic Gates 1–4 are **already met**; only configuration, workload, and Service need restoration.
 
-### 5.7. Phục hồi theo phụ thuộc, rồi xác minh
+### 5.7. Restore by Dependencies, Then Verify
 
 ```bash
-# Gate nền: namespace hiện hữu.
+# Base gate: namespace exists.
 kubectl get namespace "$NS"
 
-# Cấu hình phải có trước Pod sử dụng volume ConfigMap.
+# Config must exist before Pods mounting the ConfigMap volume.
 kubectl apply -f lab-10-config.yaml
 kubectl -n "$NS" get configmap recovery-page
 
-# Tái tạo Deployment và Service.
+# Recreate Deployment and Service.
 kubectl apply -f lab-20-workload.yaml
 kubectl -n "$NS" rollout status deployment/recovery-web --timeout=180s
 kubectl -n "$NS" get deployment,pods,service -o wide
 kubectl -n "$NS" get endpointslices -l kubernetes.io/service-name=recovery-web
 ```
 
-Mở lại `port-forward` trong một terminal:
+Restart `port-forward` in one terminal:
 
 ```bash
 kubectl -n k8s-recovery-lab port-forward service/recovery-web 8080:80
 ```
 
-Kiểm tra từ terminal riêng:
+Verify from a separate terminal:
 
 ```bash
 curl -fsS --max-time 5 http://127.0.0.1:8080/
 ```
 
-Chỉ đánh dấu lab **PASS** khi Deployment trở lại `2/2 Ready`, Service có endpoints, HTTP thành công và marker cấu hình đúng. Nếu chỉ có `READY 2/2` nhưng HTTP/marker sai, việc “restore Kubernetes resource” vẫn chưa đáp ứng điều kiện khôi phục ứng dụng.
+Mark the lab **PASS** only when Deployment returns to `2/2 Ready`, Service has endpoints, HTTP succeeds, and configuration markers match. Having `READY 2/2` with wrong HTTP/markers means "Kubernetes resource restore" has not yet met application recovery criteria.
 
-**Thử phản ví dụ (tùy chọn, vẫn trong sandbox):** Nếu cố áp dụng `lab-20-workload.yaml` khi ConfigMap `recovery-page` chưa tồn tại, Pod có thể bị kẹt ở `ContainerCreating` vì mount ConfigMap thất bại. Xem `kubectl -n "$NS" describe pod TEN_POD`, sau đó áp dụng ConfigMap và kiểm tra Pod hoạt động. Không cần lặp lại thao tác xóa trên môi trường khác; phản ví dụ giải thích vì sao thứ tự phụ thuộc quan trọng.
+**Optional counterexample (still in sandbox):** If you try applying `lab-20-workload.yaml` before ConfigMap `recovery-page` exists, Pods may stick in `ContainerCreating` because mounting the ConfigMap fails. Inspect `kubectl -n "$NS" describe pod POD_NAME`, then apply the ConfigMap and watch Pods start. Do not repeat deletions on other environments; the counterexample illustrates why dependency order matters.
 
-### 5.8. Dọn dẹp và giới hạn của lab
+### 5.8. Cleanup and Lab Limits
 
-Khi đã lưu số liệu và chắc chắn namespace này chỉ chứa tài nguyên diễn tập:
+Once metrics are saved and you verify this namespace holds only drill resources:
 
 ```bash
 kubectl delete namespace k8s-recovery-lab
 ```
 
-Nếu muốn giữ lab để làm lại, dừng `port-forward` và giữ nguyên namespace. Với workload stateful thực, không dùng xóa namespace làm phương pháp diễn tập nếu chưa đánh giá `PersistentVolume.reclaimPolicy`, quyền xóa storage backend và khả năng khôi phục backup; xóa PVC/namespace có thể kéo theo xóa dữ liệu vĩnh viễn tùy StorageClass/reclaim policy.
+If keeping the lab to repeat, stop `port-forward` and leave the namespace. For real stateful workloads, never use namespace deletion as a drill method without checking `PersistentVolume.reclaimPolicy`, storage backend delete permissions, and backup recoverability; deleting PVCs/namespaces can permanently delete data depending on StorageClass/reclaim policies.
 
-## 6. Tình huống gần thực tế: API, PostgreSQL và hàng đợi
+## 6. Realistic Scenario: API, PostgreSQL, and Queue
 
-Giả sử ứng dụng bán hàng chạy trên Kubernetes có các thành phần:
+Suppose an e-commerce app on Kubernetes has:
 
-- PostgreSQL lưu đơn hàng; có backup full và WAL/PITR, volume lưu trữ riêng.
-- Backend API đọc/ghi PostgreSQL, tạo event vào message broker.
-- Worker tiêu thụ event để gửi thông báo và cập nhật trạng thái xử lý.
-- Frontend/Ingress nhận request từ người dùng.
+- PostgreSQL storing orders; full backups and WAL/PITR, separate storage volume.
+- Backend API reading/writing PostgreSQL and emitting events to a message broker.
+- Workers consuming events to send notifications and update processing status.
+- Frontend/Ingress receiving user requests.
 
-Sau sự cố mất cluster, **không** thể chỉ apply lại `Deployment` của tất cả thành phần rồi mở traffic. Cần thống nhất:
+After losing the cluster, you **cannot** simply re-apply all component `Deployment`s and open traffic. You must align on:
 
-1. **Recovery point của DB:** xác định thời điểm khôi phục, bảo đảm dữ liệu backup + WAL đạt mục tiêu RPO; so sánh schema và migration với image backend.
-2. **Recovery point của queue:** nhận diện message đã được ack, chưa ack và khả năng replay; message broker có backup/replication riêng hay không. Không tự giả định backup DB và broker cùng một thời điểm giao dịch.
-3. **Trạng thái ghi:** ngăn API/worker cũ ghi vào DB trước khi cho hệ mới online.
-4. **Khôi phục DB:** dựng CSI/PVC hoặc endpoint database managed, khôi phục data, kiểm tra integrity, quyền kết nối và một mẫu dữ liệu định danh không nhạy cảm.
-5. **Khởi động backend ở chế độ kiểm thử:** kiểm tra kết nối DB, health, đọc một đơn hàng mẫu, migration, transaction rollback/readonly khi thích hợp.
-6. **Bật worker sau khi đã kiểm chứng idempotency:** xác nhận cơ chế deduplication hoặc khóa nghiệp vụ, offset/consumer group và cách xử lý event đã xử lý một phần.
-7. **Bật frontend/Ingress:** chạy kiểm thử nghiệp vụ trong scope được phép trước khi chuyển traffic, tiếp tục giám sát database lag, queue backlog và error budget.
+1. **DB recovery point:** pick the restore timestamp, ensure backup + WAL meet RPO; compare schemas and migrations against the backend image.
+2. **Queue recovery point:** identify acked vs. unacked messages and replay capability; check whether the message broker has its own backup/replication. Never assume DB and broker backups share one transactional timestamp.
+3. **Write state:** stop old APIs/workers from writing to the DB before bringing the new system online.
+4. **Restore DB:** set up CSI/PVC or managed database endpoint, restore data, check integrity, connection permissions, and a non-sensitive identifier sample.
+5. **Start backend in test mode:** verify DB connectivity, health, reading a sample order, migrations, and transaction rollback/readonly where appropriate.
+6. **Start workers after proving idempotency:** confirm deduplication or business locks, consumer group offsets, and handling of partially processed events.
+7. **Enable frontend/Ingress:** run business checks within permitted scope before shifting traffic, continuing to monitor database lag, queue backlog, and error budgets.
 
-Ví dụ thứ tự khôi phục:
+Example recovery order:
 
 ```mermaid
 flowchart LR
     A["Backup + PITR + queue offset"] --> B["Storage + DB"]
-    B --> C["Kiểm tra schema, data, quyền"]
-    C --> D["Backend API (chưa mở traffic public)"]
-    D --> E["Worker + retry/idempotency"]
-    E --> F["Frontend, Ingress, synthetic test"]
-    F --> G["Mở traffic dần"]
+    B --> C["Verify schema, data, permissions"]
+    C --> D["Backend API (public traffic still closed)"]
+    D --> E["Workers + retry/idempotency"]
+    E --> F["Frontend, Ingress, synthetic tests"]
+    F --> G["Ramp traffic gradually"]
 ```
 
-**Tại sao điểm nhất quán quan trọng?** Nếu DB phục hồi về 10:00 nhưng broker còn message tới 10:05, worker có thể tiêu thụ sự kiện tham chiếu đơn hàng chưa tồn tại. Nếu DB có event đã ghi mà queue phục hồi về trước đó, một số thông báo có thể bị thiếu. Để xử lý, thiết kế ứng dụng có thể dùng transactional outbox/inbox, idempotency key, replay có kiểm soát và reconciliation job. Kubernetes không tự giải quyết tính nhất quán nhiều data store.
+**Why does the consistency point matter?** If the DB recovers to 10:00 while the broker holds messages up to 10:05, workers may consume events referencing nonexistent orders. If the DB holds recorded events while the queue rolled back earlier, some notifications may go missing. Applications can handle this via transactional outbox/inbox, idempotency keys, controlled replay, and reconciliation jobs. Kubernetes does not solve multi-datastore consistency on its own.
 
-Đối với CSDL, một bản dump/snapshot không được xác nhận checksum, version và transaction consistency chỉ là **ứng viên backup**. Không chạy lệnh restore có tùy chọn ghi đè lên CSDL production trong bài học; chỉ chạy theo runbook DBA/operator đã kiểm định và đúng recovery target.
+For databases, a dump/snapshot without verified checksums, versions, and transaction consistency is merely a **backup candidate**. Never run overwriting restore commands on a production DB in exercises; follow DBA/operator-verified runbooks with exact recovery targets.
 
-## 7. Xác minh phục hồi: không dừng ở `Running` hay `Ready`
+## 7. Verifying Recovery: Do Not Stop at `Running` or `Ready`
 
-### 7.1. Ma trận xác minh nhiều tầng
+### 7.1. Multi-Layer Verification Matrix
 
-| Tầng | Kiểm tra tối thiểu | Dấu hiệu đạt | Giới hạn |
+| Layer | Minimum Check | Passing Sign | Limitation |
 |---|---|---|---|
-| Hạ tầng | IAM, subnet, DNS/route, quota, registry, vùng storage | Node/driver có thể truy cập phụ thuộc | IaC apply thành công chưa chắc dataplane chạy |
-| Control plane | API ready, Node Ready, tạo Pod nhỏ trong sandbox | Có thể reconcile Pod mới và đọc Events | API `readyz` không chứng minh app đạt SLO |
-| Nền tảng | CNI Pod IP, DNS Service, CSI PVC, admission | Pod liên lạc được, PVC bind/volume mount được | PVC Bound chưa chứng minh dữ liệu đúng |
-| Security/config | RBAC, service account, Secret/ExternalSecret, TLS | Ứng dụng xác thực được, không lộ Secret | Secret tồn tại chưa chứng minh key/credential còn hợp lệ |
-| Data | Điểm PITR, schema, số bản ghi/checksum mẫu, quyền ghi | Dữ liệu khớp recovery point, consistency đạt | Không suy từ Pod Ready |
-| Workload | Deployment/StatefulSet, restart/Ready, EndpointSlice | Replica có endpoint phục vụ, log không lỗi lớn | Không phản ánh mọi đường API |
-| Application | Login, đọc/ghi thử, background job, dependency | User journey và SLA/SLO trọng yếu đạt | Một request 200 chưa đại diện toàn bộ traffic |
-| Public traffic | DNS, cert, LB, auth, synthetic canary, latency/5xx | Mở traffic tăng dần có kiểm soát | DNS cache/TTL và traffic vùng khác có thể trễ |
+| Infrastructure | IAM, subnets, DNS/routes, quotas, registry, storage zone | Nodes/drivers can reach dependencies | IaC apply succeeding does not guarantee dataplane runs |
+| Control plane | API ready, Nodes Ready, schedule small Pod in sandbox | Can reconcile new Pods and read Events | API `readyz` does not prove app meets SLO |
+| Platform | CNI Pod IP, DNS Service, CSI PVC, admission | Pods communicate, PVCs bind/volumes mount | PVC Bound does not prove data is right |
+| Security/config | RBAC, service accounts, Secrets/ExternalSecrets, TLS | App authenticates, zero leaked Secrets | Existing Secret does not prove keys/credentials remain valid |
+| Data | PITR point, schema, sample record counts/checksums, write rights | Data matches recovery point, consistency holds | Cannot be inferred from Pod Ready |
+| Workloads | Deployment/StatefulSet, restarts/Ready, EndpointSlices | Replicas have serving endpoints, logs show no major errors | Does not reflect every API path |
+| Application | Login, test reads/writes, background jobs, dependencies | Core user journeys and SLAs/SLOs pass | One 200 request does not represent all traffic |
+| Public traffic | DNS, certs, LB, auth, synthetic canary, latency/5xx | Controlled traffic ramp-up | DNS cache/TTL and regional traffic may lag |
 
-Các kiểm tra chỉ đọc hữu ích sau khi cluster trở lại:
+Useful read-only checks once the cluster returns:
 
 ```bash
-NS="namespace-da-khoi-phuc"
+NS="restored-namespace"
 kubectl -n "$NS" get deployments,statefulsets,daemonsets -o wide
 kubectl -n "$NS" get pods,services,endpointslices -o wide
 kubectl -n "$NS" get pvc -o wide
@@ -571,96 +571,96 @@ kubectl -n "$NS" get events --sort-by=.metadata.creationTimestamp
 kubectl -n "$NS" get hpa,pdb
 ```
 
-`kubectl rollout status` nên được dùng từng workload và timeout rõ ràng; với API test, dùng endpoint và tài khoản kiểm thử được cấp phép, không lưu token hoặc bản ghi chứa dữ liệu cá nhân vào log.
+Use `kubectl rollout status` per workload with explicit timeouts; for API checks, use authorized test endpoints and accounts without logging tokens or PII records.
 
-### 7.2. Kiểm thử chức năng theo mức độ tin cậy
+### 7.2. Functional Verification by Confidence Level
 
-Phân biệt ba mức:
+Distinguish three tiers:
 
-1. **Infrastructure recovered:** control plane, worker, DNS/CNI/CSI đủ khả năng chạy tài nguyên.
-2. **Workload recovered:** replicas/StatefulSet/Service đạt trạng thái vận hành, nhưng chưa xác minh hành vi nghiệp vụ.
-3. **Application recovered:** luồng người dùng quan trọng và dữ liệu đã được kiểm chứng, latency/error rate đạt ngưỡng cam kết, ứng dụng nhận traffic có kiểm soát.
+1. **Infrastructure recovered:** control plane, workers, DNS/CNI/CSI capable of running resources.
+2. **Workload recovered:** replicas/StatefulSets/Services reach operational state, yet business behavior is unverified.
+3. **Application recovered:** critical user flows and data verified, latency/error rates meet committed thresholds, app serves controlled traffic.
 
-Hãy dùng **tập kiểm thử tối thiểu đại diện**: đăng nhập, đọc một đối tượng từ database tại recovery point, thực hiện giao dịch thử idempotent trong tenant thử nghiệm, kiểm tra async job và quan sát queue lag. Nếu ứng dụng không cho phép ghi thử, xác minh đường đọc và luồng nghiệp vụ có thể chạy an toàn rồi ghi rõ giới hạn bằng chứng.
+Use a **representative minimal test suite**: login, read one object from the database at the recovery point, perform an idempotent test transaction in a test tenant, verify async jobs, and watch queue lag. If the app disallows test writes, verify read paths and safe business flows while documenting evidence boundaries.
 
-**Gate hoàn thành DR** phải được xác định trước lần chạy: ví dụ “synthetic journey A và B thành công 10 phút liên tục, 5xx dưới ngưỡng SLO, database checksum và transaction count khớp”, thay vì khẩu hiệu “mọi Pod xanh”.
+**DR completion gates** must be set prior to execution: e.g., "synthetic journeys A and B pass continuously for 10 minutes, 5xx below SLO threshold, database checksums and transaction counts match", rather than slogans like "all Pods green".
 
-### 7.3. Đo RTO/RPO thực tế
+### 7.3. Measuring Actual RTO/RPO
 
-Ghi timestamp thống nhất (UTC hoặc timezone có offset) cho mỗi gate và thời điểm resume traffic:
+Record unified timestamps (UTC or timezone with offset) for each gate and traffic resumption:
 
 ```text
-RTO_thực_tế = thời_điểm_dịch_vụ_đạt_điều_kiện_phục_hồi
-              − thời_điểm_sự_cố_bắt_đầu
+Actual_RTO = timestamp_service_meets_recovery_criteria
+             − timestamp_incident_started
 
-RPO_thực_tế = thời_điểm_sự_cố_bắt_đầu
-              − thời_điểm_commit_mới_nhất_đã_khôi_phục
+Actual_RPO = timestamp_incident_started
+             − timestamp_latest_recovered_commit
 ```
 
-RPO thường được báo theo **độ cũ** của điểm khôi phục so với thời điểm sự cố, không phải thời gian cần chạy lệnh restore. Nếu mất dữ liệu đến 10:05 khi sự cố xảy ra lúc 10:20, độ trễ điểm khôi phục là 15 phút. RPO thực tế cần xác nhận bằng transaction/WAL/LSN hoặc nguồn dữ liệu tương đương, không chỉ đọc timestamp của file backup.
+RPO is typically reported as the **age** of the recovery point relative to incident start, not how long the restore command took to run. If data up to 10:05 is preserved when an incident hits at 10:20, the recovery point lag is 15 minutes. Actual RPO should be confirmed via transactions/WAL/LSN or equivalent data sources, not solely by reading backup filenames.
 
-Ví dụ ngân sách RTO minh họa:
+Illustrative RTO budget:
 
-| Giai đoạn | Kế hoạch (phút) |
+| Phase | Planned (minutes) |
 |---|---:|
-| Phát hiện, quyết định recovery point và cô lập hệ cũ | 10 |
-| Tái tạo hạ tầng, API, worker, add-on tối thiểu | 20 |
-| Phục hồi dữ liệu và verify consistency | 25 |
-| Khởi động workload, kiểm thử nội bộ | 10 |
-| Canary, xác minh từ ngoài và mở traffic | 5 |
-| **Tổng** | **70** |
+| Detection, recovery point decision, and old-system isolation | 10 |
+| Rebuild infra, API, workers, minimal add-ons | 20 |
+| Data recovery and consistency verification | 25 |
+| Workload startup, internal testing | 10 |
+| Canary, external verification, and opening traffic | 5 |
+| **Total** | **70** |
 
-Với mục tiêu RTO 60 phút, kế hoạch tuần tự 70 phút này **chưa đạt ngay từ dự toán**. Cần giảm thời gian bằng pre-provisioned standby, automation hoặc các nhánh độc lập chạy song song có kiểm soát; không bỏ qua xác minh dữ liệu để rút ngắn báo cáo.
+With a 60-minute RTO target, this sequential 70-minute plan **already misses on paper**. Shave duration via pre-provisioned standbys, automation, or controlled parallel independent branches; never skip data verification just to shrink numbers on reports.
 
-## 8. Sự cố thường gặp trong lúc restore
+## 8. Common Failures During Restore
 
-| Triệu chứng | Kiểm tra nguyên nhân | Cách xử lý được kiểm soát |
+| Symptom | Root Cause Check | Controlled Remediation |
 |---|---|---|
-| `kubectl` không kết nối API | Context, DNS endpoint, firewall, cert, managed control plane | Xác nhận hạ tầng/API Gate 1–2 trước |
-| Node `NotReady` hoặc Pod `Pending` | Kubelet/CNI, node condition, taint, allocatable, image pull | Sửa nền tảng và capacity trước app |
-| `no matches for kind` khi apply manifest | CRD/API version thiếu, operator chưa cài | Cài CRD/phiên bản hỗ trợ, kiểm tra `Established` rồi restore custom resource |
-| `admission webhook` timeout | Webhook service không có endpoint, cert/network không đúng | Phục hồi webhook dependency; tránh vô hiệu hóa policy tùy tiện |
-| Pod `CreateContainerConfigError` | Secret/ConfigMap/env key thiếu | Khôi phục cấu hình và quyền truy cập đúng thứ tự |
-| Pod `CrashLoopBackOff` | DB/DNS/Secret chưa sẵn sàng, schema không tương thích | Xem logs/events, xác minh dependency và image version |
-| PVC `Pending`/volume attach lỗi | StorageClass/CSI, quota, PV zone, access mode | Phục hồi CSI/backend, khớp topology và claim |
-| Data/record mới “biến mất” | Recovery point cũ hơn kỳ vọng, PITR thiếu | Dừng ghi, đánh giá backup và RPO; không trộn hai bản dữ liệu tùy tiện |
-| Queue xử lý trùng hoặc bị hụt | DB và broker khác recovery point, consumer offset sai | Reconcile bằng ứng dụng, idempotency và đánh giá nghiệp vụ |
-| Service có Pod Ready nhưng client 5xx | Không có endpoint đúng, phụ thuộc lỗi, ingress/TLS/route sai | Kiểm tra cả EndpointSlice và hành trình HTTP |
-| Trạng thái phục hồi bị đổi lại | GitOps/operator/HPA reconcile khác phiên bản hoặc source of truth | Thống nhất owner, sync policy và thời điểm bật lại |
-| DNS client còn trỏ cluster cũ | TTL/cache hoặc record chưa chuyển toàn bộ | Theo dõi traffic cả hai phía, xác nhận fencing và cutover |
+| `kubectl` cannot reach API | Context, DNS endpoint, firewall, certs, managed control plane | Verify Gates 1–2 infra/API first |
+| Node `NotReady` or Pod `Pending` | Kubelet/CNI, node conditions, taints, allocatable, image pulls | Fix platform and capacity before apps |
+| `no matches for kind` applying manifest | Missing CRD/API version, uninstalled operator | Install supported CRD/version, verify `Established`, then restore CRs |
+| `admission webhook` timeout | Webhook service lacks endpoints, wrong cert/network | Restore webhook dependencies; avoid disabling policies arbitrarily |
+| Pod `CreateContainerConfigError` | Missing Secret/ConfigMap/env key | Restore configs and access rights in right order |
+| Pod `CrashLoopBackOff` | DB/DNS/Secret not ready, incompatible schema | Check logs/events, verify dependencies and image versions |
+| PVC `Pending`/volume attach failure | StorageClass/CSI, quotas, PV zone, access mode | Recover CSI/backend, align topology and claims |
+| Recent data/records "vanish" | Older recovery point than expected, missing PITR | Halt writes, review backups and RPO; never mix datasets arbitrarily |
+| Queue duplicates or drops messages | DB and broker at skewed recovery points, wrong consumer offsets | Reconcile via app logic, idempotency, and business review |
+| Service has Ready Pods yet client gets 5xx | Missing right endpoints, broken dependencies, wrong ingress/TLS/routes | Inspect both EndpointSlices and HTTP paths |
+| Restored state reverts unexpectedly | GitOps/operators/HPA reconcile different version or source of truth | Align owners, sync policy, and re-enablement timing |
+| Client DNS still hits old cluster | TTL/caching or incomplete record cutover | Monitor traffic on both sides, confirm fencing and cutover |
 
-**Trình tự xử lý lỗi:** Giữ hệ thống ở trạng thái an toàn, thu thập Events/logs theo thời gian, xác định gate đầu tiên chưa đạt, sửa tại lớp đó rồi kiểm chứng lại. Tránh xóa/recreate toàn bộ resource liên tục; nhiều đối tượng stateful có dữ liệu/binding không thể khôi phục đơn giản bằng `kubectl apply`.
+**Troubleshooting sequence:** Keep the system safe, gather time-ordered Events/logs, find the earliest failing gate, fix at that layer, then re-verify. Avoid repeatedly deleting/recreating all resources; many stateful objects carry data/bindings that `kubectl apply` cannot trivially fix.
 
-## 9. Mẫu biên bản diễn tập và bàn giao
+## 9. Drill and Handover Record Template
 
-Điền bảng sau cho từng đợt diễn tập/sự cố. Biên bản cần đủ để người không trực tiếp thao tác có thể xác định dịch vụ **đã phục hồi đến đâu**.
+Complete the table for each drill/incident. Records must allow someone who did not run commands to know **how far the service has recovered**.
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 |---|---|
-| Incident/diễn tập, thời gian phát hiện, người phụ trách | ... |
-| Cluster/context, region/zone, namespace và workload bị ảnh hưởng | ... |
-| Mục tiêu RPO/RTO, failure scenario và tác động người dùng | ... |
-| Backup source, phiên bản, recovery point, checksum/verify | ... |
-| Cách cô lập hệ cũ, nguồn duy nhất được phép ghi | ... |
-| IaC/cluster version, CNI/CSI, GitOps/image/CRD version | ... |
-| Gate 0–7: start/end time, kết quả, bằng chứng | ... |
-| Data consistency: schema, count, PITR, queue/offset | ... |
-| Synthetic tests và SLO trước/sau cutover | ... |
-| RPO/RTO đo được, sai lệch so với mục tiêu | ... |
-| Kết luận PASS / FAIL / INCONCLUSIVE và bước khắc phục | ... |
-| Ai phê duyệt mở traffic, thời gian kết thúc DR, link dashboards | ... |
+| Incident/drill, detection time, lead owner | ... |
+| Cluster/context, region/zone, affected namespaces and workloads | ... |
+| RPO/RTO targets, failure scenario, user impact | ... |
+| Backup sources, versions, recovery points, checksum/verify | ... |
+| How old system was isolated, single writable source | ... |
+| IaC/cluster version, CNI/CSI, GitOps/image/CRD versions | ... |
+| Gates 0–7: start/end times, outcomes, evidence | ... |
+| Data consistency: schema, counts, PITR, queues/offsets | ... |
+| Synthetic tests and SLOs before/after cutover | ... |
+| Measured RPO/RTO, variance vs. targets | ... |
+| Conclusion PASS / FAIL / INCONCLUSIVE and action items | ... |
+| Traffic-open approver, DR closure time, dashboard links | ... |
 
-Ghi **INCONCLUSIVE** nếu chưa có nguồn backup hợp lệ, thiếu mốc dữ liệu cuối, chỉ kiểm chứng `kubectl get pods`, synthetic test không đi qua đường người dùng hoặc dữ liệu kiểm thử không chứng minh được tính nhất quán.
+Mark **INCONCLUSIVE** if valid backup sources were absent, final data timestamps are missing, only `kubectl get pods` was checked, synthetic tests skipped user paths, or test data failed to prove consistency.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao có bản sao etcd nhưng vẫn có thể không khôi phục được dữ liệu trong PVC?
-2. Trong trường hợp mất cluster, vì sao thường phải khôi phục CNI/CSI và CRD/operator trước khi restore workload phụ thuộc?
-3. Một Deployment có đủ `Ready` replicas sau restore nhưng API đọc đơn hàng trả `500`. Điều này nói gì về gate phục hồi?
-4. Khi PostgreSQL phục hồi đến 10:00 và message broker có dữ liệu đến 10:05, rủi ro nào xuất hiện nếu bật Worker ngay?
-5. GitOps đang đồng bộ manifest mới, trong khi người vận hành restore manifest cũ. Phải xác định quyền sở hữu và thời điểm bật lại reconciliation như thế nào?
-6. Vì sao không nên đổi external DNS trước khi xác minh TLS, backend, dữ liệu và synthetic journey?
-7. Một đội có RPO mục tiêu 15 phút nhưng backup mỗi 24 giờ, RTO mục tiêu 60 phút trong khi dự toán phục hồi là 70 phút. Những phần nào không đạt và cần điều chỉnh?
-8. Trong lab, vì sao phải kiểm tra marker `recovery-point=config-version-1` từ HTTP thay vì chỉ nhìn `Deployment READY 2/2`?
+1. Why can you hold an etcd copy yet still fail to recover data inside PVCs?
+2. During cluster loss, why must CNI/CSI and CRDs/operators usually be restored before dependent workloads?
+3. A Deployment has full `Ready` replicas post-restore, yet the order-read API returns `500`. What does this tell you about recovery gates?
+4. When PostgreSQL recovers to 10:00 and the message broker holds data up to 10:05, what risk arises if workers start immediately?
+5. GitOps syncs new manifests while operators restore old manifests. How must ownership and reconciliation re-enablement be defined?
+6. Why should external DNS not change before verifying TLS, backends, data, and synthetic journeys?
+7. A team has a 15-minute RPO target with 24-hour backups, and a 60-minute RTO target with a 70-minute recovery estimate. Which parts miss and require adjustment?
+8. In the lab, why check the `recovery-point=config-version-1` marker via HTTP instead of merely checking `Deployment READY 2/2`?
 
-**Kết quả mong đợi:** Người học hiểu phục hồi Kubernetes là quá trình **xây lại nền điều phối, phục hồi đúng dữ liệu và xác minh chức năng theo phụ thuộc**, có gate rõ ràng trước khi mở traffic. Thành công được chứng minh bằng RPO/RTO, data integrity, quyền truy cập và hành trình người dùng, đồng thời hạn chế rủi ro split-brain, mất dữ liệu hoặc ghi trùng trong quá trình DR.
+**Expected takeaway:** Learners understand Kubernetes recovery is a process of **rebuilding the orchestration foundation, restoring accurate data, and verifying functionality by dependency**, gated strictly before opening traffic. Success is proven by RPO/RTO, data integrity, access permissions, and user journeys, while minimizing split-brain, data loss, or duplicate writes during DR.

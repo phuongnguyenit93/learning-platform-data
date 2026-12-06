@@ -1,29 +1,29 @@
-# Đọc metadata và lọc trường bằng docker inspect --format
+# Reading Metadata and Filtering Fields with `docker inspect --format`
 
-Khi một container khởi động thất bại, không truy cập được qua cổng đã publish hoặc không ghi được vào volume, điều đầu tiên cần xác định là **Docker Engine thực sự đang chạy container với cấu hình nào**. Lệnh `docker inspect` trả về metadata của các đối tượng Docker, còn `docker inspect --format` giúp lấy đúng một trường hoặc biến kết quả thành thông tin dễ đọc bằng **Go template**. Nhờ đó, bạn có thể xác minh trạng thái tiến trình, mã thoát, network, mount, image, user, giới hạn tài nguyên và nhiều thuộc tính khác mà không phải tìm thủ công trong một khối JSON lớn.
+When a container fails on startup, is unreachable on its published port, or cannot write to a volume, the first thing to verify is **the exact configuration Docker Engine is running that container with**. `docker inspect` returns metadata for Docker objects, and `docker inspect --format` extracts specific fields or formats output using **Go templates**. This lets you inspect process status, exit codes, networking, mounts, images, users, resource limits, and many other properties without manually hunting through a huge JSON blob.
 
-Bài học thuộc phần **Kiểm tra và nhật ký** của Docker. Kỹ năng đọc metadata liên kết trực tiếp với Docker Engine, image/container, network, volume, Dockerfile, BuildKit, Compose và việc vận hành, bảo mật ứng dụng. Trong thực tế, kết hợp `docker inspect` với `docker logs` và các số liệu tài nguyên giúp tìm nguyên nhân sự cố nhanh và có bằng chứng.
+This lesson belongs to the **Inspection and Logs** section of Docker. Reading metadata ties directly into Docker Engine, images/containers, networks, volumes, Dockerfiles, BuildKit, Compose, and application operations and security. In practice, pairing `docker inspect` with `docker logs` and resource metrics speeds up root-cause analysis with concrete evidence.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt metadata hiện tại của Docker Engine với log do ứng dụng tạo ra.
-- Đọc cấu trúc JSON từ `docker inspect` và chọn trường bằng cú pháp `--format`/`-f`.
-- Sử dụng các thành phần Go template như `if`, `with`, `range`, `index`, `printf` và hàm `json`.
-- Truy vấn trạng thái, exit code, health check, image, labels, cổng, network, mount và cấu hình runtime.
-- Phân biệt cấu trúc inspect của container với image, volume và network; tránh truy vấn nhầm loại đối tượng.
-- Xây dựng chuỗi lệnh kiểm tra có thể lặp lại khi xử lý sự cố và không vô tình làm lộ dữ liệu nhạy cảm.
+- Distinguish current Docker Engine metadata from logs emitted by the application.
+- Read the JSON structure from `docker inspect` and select fields using `--format`/`-f`.
+- Use Go template constructs such as `if`, `with`, `range`, `index`, `printf`, and the `json` function.
+- Query state, exit codes, health checks, images, labels, ports, networks, mounts, and runtime configurations.
+- Distinguish container inspect schemas from image, volume, and network schemas, avoiding querying the wrong object type.
+- Build a repeatable diagnostic command sequence without inadvertently exposing sensitive data.
 
-## 1. docker inspect giải quyết vấn đề gì?
+## 1. What Problem Does `docker inspect` Solve?
 
-`docker inspect` yêu cầu Docker Engine cung cấp thông tin chi tiết về một hoặc nhiều **đối tượng Docker**. Theo mặc định, thông tin được biểu diễn dưới dạng **mảng JSON**; mỗi phần tử là một đối tượng được yêu cầu.
+`docker inspect` asks Docker Engine for detailed information about one or more **Docker objects**. By default, the output is formatted as a **JSON array** where each element corresponds to a requested object.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker inspect my-container
 ~~~
 
-Một phần kết quả container có thể có dạng minh họa sau, được lược bớt để dễ nhìn:
+An illustrative, abbreviated snippet of container output looks like:
 
 ~~~json
 [
@@ -50,24 +50,24 @@ Một phần kết quả container có thể có dạng minh họa sau, được
 ]
 ~~~
 
-Các giá trị phía trên **chỉ minh họa cấu trúc**; ID, network mode, thời gian và những trường khác tùy phiên bản Engine và cách tạo container. Không dùng JSON rút gọn này làm dữ liệu để khởi tạo đối tượng Docker.
+The values above **merely illustrate structure**; IDs, network modes, timestamps, and other fields vary by Engine version and container creation options. Do not use this truncated JSON as input to create Docker objects.
 
-| Công cụ | Câu hỏi trả lời tốt nhất |
+| Tool | Question It Answers Best |
 | --- | --- |
-| `docker ps`, `docker ps -a` | Có những container nào, đang chạy hay đã dừng? |
-| `docker inspect` | Engine lưu cấu hình và trạng thái cụ thể của đối tượng thế nào? |
-| `docker inspect --format` | Tôi cần chính xác trường metadata nào để kiểm tra hoặc dùng trong script? |
-| `docker logs` | Tiến trình chính đã ghi gì ra STDOUT/STDERR mà logging driver thu thập? |
-| `docker stats` | Container đang dùng bao nhiêu CPU, RAM, I/O tại thời điểm quan sát? |
-| `docker events` | Những sự kiện vòng đời nào đang xảy ra hoặc vừa được Engine ghi nhận? |
+| `docker ps`, `docker ps -a` | Which containers exist, and are they running or stopped? |
+| `docker inspect` | What exact configuration and state does Engine store for an object? |
+| `docker inspect --format` | Which specific metadata field do I need to inspect or consume in a script? |
+| `docker logs` | What did the main process write to STDOUT/STDERR that the logging driver captured? |
+| `docker stats` | How much CPU, RAM, and I/O is the container using right now? |
+| `docker events` | Which lifecycle events are happening or were recently recorded by Engine? |
 
-**Lưu ý phạm vi:** inspect là ảnh chụp metadata **ở thời điểm gọi lệnh**. Nó không phải chuỗi log lịch sử, hệ thống giám sát metric dài hạn hay bằng chứng chắc chắn rằng ứng dụng xử lý request đúng. Ví dụ, trạng thái `running` chỉ cho biết tiến trình chính còn chạy; endpoint HTTP vẫn có thể lỗi.
+**Scope note:** inspect is a snapshot of metadata **at the time the command runs**. It is neither a historical log stream, a long-term metrics monitor, nor proof that the application handles requests properly. For example, `running` only confirms the main process is alive; HTTP endpoints can still fail.
 
-## 2. Chuẩn bị container minh họa có đủ metadata
+## 2. Preparing a Sample Container with Rich Metadata
 
-Bài thực hành dùng image Nginx để tạo một container có tên, label, cổng publish và named volume. Các ví dụ sau phù hợp với terminal Bash/zsh trên Linux/macOS hoặc PowerShell có Docker Desktop; nên nhập lệnh **trên một dòng** để tránh khác biệt ký hiệu nối dòng giữa các shell.
+This lab uses an Nginx image to create a container with a name, label, published port, and named volume. The commands below work in Bash/zsh on Linux/macOS or PowerShell with Docker Desktop; enter commands on **a single line** to avoid line-continuation differences across shells.
 
-Kiểm tra kết nối Engine:
+Verify Engine connectivity:
 
 ~~~bash
 docker version
@@ -75,21 +75,21 @@ docker info
 docker pull nginx:alpine
 ~~~
 
-Nếu `docker version` chỉ hiển thị Client mà không có Server, hãy kiểm tra daemon, Docker Desktop và context trước. Tạo container:
+If `docker version` shows only Client without Server, check your daemon, Docker Desktop, and context first. Create the container:
 
 ~~~bash
 docker run -d --name inspect-demo --label org.example.component=web -p 127.0.0.1:8086:80 --mount type=volume,src=inspect-lesson-data,dst=/var/cache/nginx nginx:alpine
 ~~~
 
-Các thành phần đáng quan sát:
+Notable components:
 
-- `-d` chạy Nginx ở chế độ nền; container sẽ tiếp tục ở trạng thái `running` khi tiến trình chính còn hoạt động.
-- `--name inspect-demo` đặt tên cố định để dùng trong các truy vấn.
-- `--label org.example.component=web` gắn metadata dạng key/value.
-- `-p 127.0.0.1:8086:80` publish cổng 80 của container qua cổng 8086 trên loopback của host.
-- `--mount type=volume,src=inspect-lesson-data,dst=/var/cache/nginx` tạo/sử dụng named volume trong Docker và mount vào thư mục cache của Nginx.
+- `-d` runs Nginx in the background; the container stays `running` while its main process remains active.
+- `--name inspect-demo` sets a fixed name for querying.
+- `--label org.example.component=web` attaches key/value metadata.
+- `-p 127.0.0.1:8086:80` publishes container port 80 to host loopback port 8086.
+- `--mount type=volume,src=inspect-lesson-data,dst=/var/cache/nginx` creates/uses a Docker named volume and mounts it to Nginx's cache directory.
 
-Quan sát:
+Observe:
 
 ~~~bash
 docker ps --filter name=inspect-demo
@@ -97,18 +97,18 @@ docker logs --tail 20 inspect-demo
 docker inspect inspect-demo
 ~~~
 
-Nếu tên `inspect-demo` hoặc cổng `8086` đã được sử dụng, hãy kiểm tra đối tượng hiện có trước khi đổi tên/cổng. Trong các lệnh tiếp theo, thay tên/cổng tương ứng nếu đã điều chỉnh; không xóa container đang phục vụ dữ liệu quan trọng.
+If the name `inspect-demo` or port `8086` is already in use, inspect existing resources before changing the name/port. Adjust subsequent commands accordingly if changed, and never remove containers serving important data.
 
-## 3. Cú pháp --format và đường dẫn trường
+## 3. `--format` Syntax and Field Paths
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~text
 docker inspect [--type TYPE] [--format TEMPLATE] OBJECT [OBJECT...]
 docker inspect -f TEMPLATE OBJECT
 ~~~
 
-Ví dụ lấy ID, trạng thái và tên:
+Examples retrieving ID, status, and name:
 
 ~~~bash
 docker inspect --format '{{.Id}}' inspect-demo
@@ -116,34 +116,34 @@ docker inspect --format '{{.Name}}' inspect-demo
 docker inspect --format '{{.State.Status}}' inspect-demo
 ~~~
 
-`{{...}}` là dấu phân cách biểu thức trong **Go template**. Dấu chấm đầu tiên (`.`) đại diện cho đối tượng metadata hiện tại; ` .State.Status ` biểu diễn lấy thuộc tính `Status` nằm trong `State`. Lưu ý cú pháp thực tế là `{{.State.Status}}`, không có khoảng trắng tùy tiện trong tên trường.
+`{{...}}` delimits **Go template** expressions. The leading dot (`.`) represents the current metadata object; `.State.Status` accesses the `Status` field inside `State`. Note the exact syntax `{{.State.Status}}`, without arbitrary spaces inside field names.
 
-`--format` và `-f` là hai cách viết của cùng một tùy chọn:
+`--format` and `-f` are aliases of the same option:
 
 ~~~bash
 docker inspect -f '{{.State.Status}}' inspect-demo
 docker inspect --format '{{.State.Status}}' inspect-demo
 ~~~
 
-Kết quả dự kiến khi Nginx đang chạy:
+Expected output while Nginx is running:
 
 ~~~text
 running
 ~~~
 
-### 3.1. Vì sao dùng dấu nháy đơn?
+### 3.1. Why Use Single Quotes?
 
-Trong các ví dụ, dấu nháy đơn `'...'` bọc nguyên template để Bash/zsh hoặc PowerShell không diễn giải các ký tự đặc biệt bên trong. Đặc biệt, template có thể chứa dấu nháy kép, khoảng trắng, dấu ngoặc và ký tự `$` khi khai báo biến.
+In these examples, single quotes `'...'` wrap the entire template so Bash/zsh or PowerShell does not expand special characters inside. Templates often contain double quotes, spaces, braces, and `$` for template variables.
 
-Ví dụ chạy trực tiếp trong **PowerShell** hoặc **Bash/zsh**:
+Example executed directly in **PowerShell** or **Bash/zsh**:
 
 ~~~bash
 docker inspect --format '{{index .Config.Labels "org.example.component"}}' inspect-demo
 ~~~
 
-Ở Windows **cmd.exe**, quy tắc trích dẫn khác PowerShell: dấu nháy đơn không có cùng tác dụng và template chứa dấu nháy kép có thể phải escape theo cú pháp của cmd. Để theo đúng ví dụ, dùng PowerShell, Windows Terminal cấu hình PowerShell hoặc Bash/WSL. Nếu truyền template qua CI, hãy xác định rõ shell đang thực thi trước khi áp dụng quy tắc escape.
+In Windows **cmd.exe**, quoting rules differ from PowerShell: single quotes do not prevent expansion the same way, and templates containing double quotes may require cmd-specific escaping. To follow the examples cleanly, use PowerShell, Windows Terminal with PowerShell, or Bash/WSL. When passing templates in CI, verify which shell executes the step before choosing escaping rules.
 
-### 3.2. Khác biệt giữa JSON nguyên bản và kết quả template
+### 3.2. Raw JSON vs. Formatted Template Output
 
 ~~~bash
 docker inspect inspect-demo
@@ -151,11 +151,11 @@ docker inspect --format '{{json .}}' inspect-demo
 docker inspect --format '{{.State.Status}}' inspect-demo
 ~~~
 
-Lệnh đầu trả về **mảng JSON** chứa một phần tử. Lệnh thứ hai dùng hàm `json` của Docker formatter để xuất **đối tượng JSON** của một kết quả; khi truy vấn nhiều đối tượng, mỗi đối tượng được render theo template. Lệnh thứ ba chỉ in một giá trị ngắn. Nếu công cụ tiêu thụ cần mảng JSON chuẩn hoặc phân tích phức tạp, hãy chọn định dạng phù hợp thay vì mặc định rằng nhiều dòng `{{json .}}` tạo thành một mảng.
+The first command returns a **JSON array** containing one element. The second uses Docker's `json` formatter function to emit a **JSON object** for each item; when querying multiple objects, each object renders per the template. The third prints a single short value. If downstream tools expect a standard JSON array or complex parsing, pick an appropriate output format rather than assuming multiple `{{json .}}` lines form a single JSON array.
 
-## 4. Đọc trạng thái và thời điểm vòng đời container
+## 4. Reading Container State and Lifecycle Timestamps
 
-Metadata trạng thái được nhóm dưới `State`:
+State metadata is grouped under `State`:
 
 ~~~bash
 docker inspect -f '{{.State.Status}}' inspect-demo
@@ -167,29 +167,29 @@ docker inspect -f '{{.State.ExitCode}}' inspect-demo
 docker inspect -f '{{.State.OOMKilled}}' inspect-demo
 ~~~
 
-| Trường | Ý nghĩa khi chẩn đoán | Cần tránh suy luận |
+| Field | Diagnostic Meaning | Misleading Inference to Avoid |
 | --- | --- | --- |
-| `State.Status` | Trạng thái như `created`, `running`, `exited`, `restarting` | `running` chưa bảo đảm ứng dụng sẵn sàng |
-| `State.Running` | Giá trị boolean tiến trình chính có chạy không | Không chứng minh yêu cầu HTTP thành công |
-| `State.Pid` | PID của tiến trình chính nhìn từ host của Engine | Trên Docker Desktop PID này thuộc backend Linux, không nhất thiết là PID của Windows/macOS |
-| `State.StartedAt` | Thời điểm tiến trình bắt đầu | Không phải thời điểm image được build |
-| `State.FinishedAt` | Thời điểm kết thúc gần nhất nếu có | Container đang chạy có thể có giá trị zero-time ở trường này |
-| `State.ExitCode` | Mã thoát của lần kết thúc tiến trình chính | Không đánh giá thành công khi container còn đang chạy |
-| `State.OOMKilled` | Engine ghi nhận container bị OOM kill hay không | Mã thoát `137` không tự chứng minh OOM |
+| `State.Status` | State such as `created`, `running`, `exited`, `restarting` | `running` does not guarantee the app is ready |
+| `State.Running` | Boolean indicating whether the main process is running | Does not prove HTTP requests succeed |
+| `State.Pid` | PID of the main process on the Engine host | On Docker Desktop this is a Linux-backend PID, not a Windows/macOS host PID |
+| `State.StartedAt` | When the process started | Not when the image was built |
+| `State.FinishedAt` | Most recent termination timestamp, if any | Running containers can show a zero-time value here |
+| `State.ExitCode` | Exit code from the last main-process exit | Do not treat `0` as success while the container is still running |
+| `State.OOMKilled` | Whether Engine recorded an OOM kill for the container | Exit code `137` does not by itself prove OOM |
 
-Bạn có thể in nhiều giá trị trên một dòng:
+You can print multiple values on one line:
 
 ~~~bash
 docker inspect --format 'name={{.Name}} state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' inspect-demo
 ~~~
 
-Ví dụ kết quả:
+Example output:
 
 ~~~text
 name=/inspect-demo state=running exit=0 oom=false
 ~~~
 
-### 4.1. Kiểm tra exit code sau khi dừng
+### 4.1. Checking Exit Code After Stopping
 
 ~~~bash
 docker stop inspect-demo
@@ -197,45 +197,45 @@ docker inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.FinishedAt}}' 
 docker logs --tail 30 inspect-demo
 ~~~
 
-Lúc này `State.Status` thường là `exited`. Image Nginx được cấu hình để xử lý tín hiệu dừng; kết quả exit code còn phụ thuộc cách tiến trình thoát và tín hiệu nhận được. Khi cần tìm nguyên nhân, đọc **cả** exit code, `OOMKilled`, log và lịch sử thao tác triển khai. Không kết luận rằng exit code khác `0` chắc chắn do ứng dụng có lỗi lập trình.
+Now `State.Status` is typically `exited`. The Nginx image handles stop signals; resulting exit codes depend on how the process exited and which signal it received. When diagnosing, read **both** exit code, `OOMKilled`, logs, and deployment history. Never assume a non-zero exit code automatically means an application code bug.
 
-Khởi động lại để làm tiếp các phần sau:
+Start it again to continue the remaining sections:
 
 ~~~bash
 docker start inspect-demo
 docker inspect -f '{{.State.Status}}' inspect-demo
 ~~~
 
-### 4.2. Health check có thể không tồn tại
+### 4.2. Health Checks May Be Absent
 
-Không phải image/container nào cũng khai báo `HEALTHCHECK`. Truy cập thẳng `{{.State.Health.Status}}` khi `State.Health` không tồn tại có thể làm formatter báo lỗi. Mẫu an toàn hơn:
+Not every image or container defines a `HEALTHCHECK`. Accessing `{{.State.Health.Status}}` directly when `State.Health` does not exist can cause a formatter error. A safer pattern:
 
 ~~~bash
 docker inspect --format '{{with .State.Health}}{{.Status}}{{else}}no healthcheck{{end}}' inspect-demo
 ~~~
 
-Nếu có health check, trường `Status` có thể trả về `starting`, `healthy` hoặc `unhealthy`; nếu không có, template in `no healthcheck`. Cũng có thể xem toàn bộ phần trạng thái:
+If a health check is configured, `Status` returns `starting`, `healthy`, or `unhealthy`; if absent, the template prints `no healthcheck`. You can also inspect the whole sub-object:
 
 ~~~bash
 docker inspect --format '{{json .State.Health}}' inspect-demo
 ~~~
 
-Với container không có health check, giá trị JSON có thể là `null`. Health check phản ánh phép thử được khai báo trong image/container; không thay thế việc gọi API thật hoặc quan sát dependency.
+For containers without a health check, the JSON value may be `null`. A health check reflects only the test declared in the image/container; it never replaces real API requests or dependency checks.
 
-## 5. Đọc cấu hình image, tiến trình và runtime
+## 5. Reading Image, Process, and Runtime Configuration
 
-Container inspect thường có các nhóm quan trọng:
+Container inspect objects generally contain these major sections:
 
-| Nhóm / trường | Chứa thông tin |
+| Section / Field | Contains |
 | --- | --- |
-| `Config` | Cấu hình trong image đã được áp dụng/ghi đè cho container: image reference, env, command, entrypoint, user, labels |
-| `HostConfig` | Lựa chọn runtime liên quan host: mạng, mount, cổng, memory, CPU, restart policy, logging |
-| `State` | Trạng thái và kết quả tiến trình |
-| `NetworkSettings` | Kết quả kết nối mạng thực tế, địa chỉ và ánh xạ cổng |
-| `Mounts` | Những mount thực sự gắn vào container |
-| `Image` | Image ID đã dùng để tạo container |
+| `Config` | Image config applied/overridden for the container: image reference, env, command, entrypoint, user, labels |
+| `HostConfig` | Host-related runtime settings: networking, mounts, ports, memory, CPU, restart policy, logging |
+| `State` | Process status and exit results |
+| `NetworkSettings` | Active network attachments, IP addresses, and port mappings |
+| `Mounts` | Mounts actually attached to the container |
+| `Image` | Image ID used to create the container |
 
-Xem những trường cấu hình cụ thể:
+Query specific configuration fields:
 
 ~~~bash
 docker inspect -f '{{.Config.Image}}' inspect-demo
@@ -248,73 +248,73 @@ docker inspect -f '{{.HostConfig.Memory}}' inspect-demo
 docker inspect -f '{{.HostConfig.NanoCpus}}' inspect-demo
 ~~~
 
-**Phân biệt image reference và image ID:** `Config.Image` thường chứa tên/tag lúc tạo (ví dụ `nginx:alpine`); `Image` là image ID/digest nội bộ của image mà container tham chiếu. Tag có thể được trỏ lại sang phiên bản image mới sau này, trong khi container đã tạo không tự thay image chỉ vì tag đổi.
+**Distinguishing image reference vs. image ID:** `Config.Image` typically stores the name/tag used at creation (e.g., `nginx:alpine`); `Image` stores the internal image ID/digest referenced by the container. A tag can later be repointed to a newer image, while already-created containers do not automatically switch images just because the tag changed.
 
-`Config.User` có thể là chuỗi rỗng nếu người dùng không được chỉ định rõ trong cấu hình image/container; trong nhiều Linux image điều này dẫn đến root, nhưng entrypoint cũng có thể tự chuyển user. Để xác minh danh tính một tiến trình đang chạy, có thể kết hợp `docker exec inspect-demo id` nếu image có công cụ `id`. Trên image tối giản có thể không có shell hoặc công cụ này.
+`Config.User` may be an empty string when no user is explicitly set in the image or container config; on many Linux images this defaults to root, though an entrypoint script may drop privileges itself. To verify the running process's identity, pair with `docker exec inspect-demo id` if the image has `id`. Minimal images may lack a shell or that utility.
 
-`HostConfig.Memory` thường thể hiện giới hạn memory theo **byte**; giá trị `0` thường nghĩa là không đặt giới hạn memory riêng qua trường này. `NanoCpus` thể hiện giới hạn CPU ở đơn vị nano-CPU khi áp dụng; với những cấu hình khác (quota, period, cpuset), cần đọc các trường liên quan. Không lấy một trường riêng lẻ để kết luận container có hoặc không có mọi hạn chế tài nguyên.
+`HostConfig.Memory` typically shows the memory limit in **bytes**; `0` usually means no explicit memory limit was set via that field. `NanoCpus` represents CPU limits in nano-CPUs when applied; for other CPU controls (quota, period, cpuset), read the respective fields. Never judge all resource constraints from a single field alone.
 
-### 5.1. Labels: khóa chứa dấu chấm phải dùng index
+### 5.1. Labels: Keys Containing Dots Must Use `index`
 
-Label đã gắn bằng `--label org.example.component=web` nằm trong map `Config.Labels`. Xem toàn bộ:
+The label attached via `--label org.example.component=web` lives inside the `Config.Labels` map. Inspect all labels:
 
 ~~~bash
 docker inspect --format '{{json .Config.Labels}}' inspect-demo
 ~~~
 
-Chỉ lấy label cần:
+Retrieve just the desired label:
 
 ~~~bash
 docker inspect --format '{{index .Config.Labels "org.example.component"}}' inspect-demo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 web
 ~~~
 
-Không viết `{{.Config.Labels.org.example.component}}`: dấu chấm trong **tên khóa** sẽ bị hiểu thành phân cấp trường. Hàm template `index MAP "KEY"` truy cập map theo **toàn bộ khóa**. Quy tắc này cũng quan trọng với network name, khóa port có dấu `/` hoặc label chứa dấu gạch ngang.
+Do not write `{{.Config.Labels.org.example.component}}`: dots inside a **key name** would be parsed as nested field traversal. The `index MAP "KEY"` template function looks up a map entry by its **literal key string**. This rule also matters for network names, port keys containing `/`, and labels containing hyphens.
 
-**Bảo mật:** `Config.Env`, command, mount paths và đôi khi label có thể chứa thông tin bí mật. Ví dụ `docker inspect --format '{{json .Config.Env}}'` có thể phơi bày token nếu ứng dụng truyền token qua biến môi trường. Chỉ truy vấn trường cần thiết, hạn chế quyền truy cập Docker Engine và không đăng nguyên JSON inspect lên ticket/chat công khai.
+**Security:** `Config.Env`, commands, mount paths, and occasionally labels can hold secrets. For instance, `docker inspect --format '{{json .Config.Env}}'` can expose tokens passed via environment variables. Query only needed fields, restrict access to Docker Engine, and never paste raw inspect JSON into public tickets or chats.
 
-## 6. Đọc mạng và cổng publish bằng map/index/range
+## 6. Reading Networks and Published Ports with `map`/`index`/`range`
 
-Container có thể kết nối đến một hoặc nhiều Docker network. `NetworkSettings.Networks` là **map**, trong đó khóa là tên network. Để xem toàn bộ dưới dạng JSON:
+A container can join one or more Docker networks. `NetworkSettings.Networks` is a **map** keyed by network name. Inspect the whole map as JSON:
 
 ~~~bash
 docker inspect --format '{{json .NetworkSettings.Networks}}' inspect-demo
 ~~~
 
-Ở ví dụ dùng `docker run` mặc định, container thường nằm trên network `bridge`. Nếu dùng Compose, tên network có thể được tạo theo tên project; không nên hard-code `bridge` cho tất cả môi trường.
+With default `docker run`, containers commonly attach to the `bridge` network. Under Compose, network names typically derive from the project name; avoid hard-coding `bridge` across all environments.
 
-### 6.1. Lọc địa chỉ IP của từng network
+### 6.1. Extracting Each Network's IP Address
 
-Go template có cấu trúc lặp `range`, hỗ trợ cả khóa và giá trị:
+Go templates provide `range`, which iterates over both keys and values:
 
 ~~~bash
 docker inspect --format '{{range $name, $net := .NetworkSettings.Networks}}{{printf "%s = %s\n" $name $net.IPAddress}}{{end}}' inspect-demo
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~text
 bridge = 172.17.0.2
 ~~~
 
-IP thực tế tùy mạng và thời điểm; có thể khác hoặc rỗng khi container không kết nối. Đây là địa chỉ **bên trong Docker network**, không phải lúc nào host Windows/macOS cũng truy cập trực tiếp được. Với Docker Desktop, hướng host → container nên kiểm tra qua **published port**.
+Actual IPs vary by network and timing, and may differ or be empty when disconnected. This is an IP **inside the Docker network**, which Windows/macOS hosts cannot always reach directly. On Docker Desktop, test host → container traffic through **published ports**.
 
-Nếu chỉ muốn xem network có tên `bridge`:
+To inspect only a network named `bridge`:
 
 ~~~bash
 docker inspect --format '{{with index .NetworkSettings.Networks "bridge"}}{{.IPAddress}}{{else}}not attached to bridge{{end}}' inspect-demo
 ~~~
 
-`with` chuyển dấu chấm ` . ` sang giá trị tìm thấy khi có dữ liệu; nhánh `else` giúp hiển thị thông báo nếu container không có entry tương ứng. Trong Compose hoặc mạng tùy chỉnh, nên thay `bridge` bằng tên network thực tế hoặc dùng `range` để không giả định trước tên.
+`with` rebinds `.` to the looked-up value if present; `else` prints a fallback message when no matching entry exists. In Compose or custom networks, replace `bridge` with the actual network name or use `range` to avoid hard-coding names.
 
-### 6.2. Lọc port binding có khóa chứa dấu /
+### 6.2. Extracting Port Bindings with `/` in the Key
 
-Chạy:
+Run:
 
 ~~~bash
 docker inspect --format '{{json .NetworkSettings.Ports}}' inspect-demo
@@ -322,7 +322,7 @@ docker inspect --format '{{json (index .NetworkSettings.Ports "80/tcp")}}' inspe
 docker inspect --format '{{json .HostConfig.PortBindings}}' inspect-demo
 ~~~
 
-Kết quả minh họa cho `80/tcp`:
+Illustrative output for `80/tcp`:
 
 ~~~json
 [
@@ -333,121 +333,121 @@ Kết quả minh họa cho `80/tcp`:
 ]
 ~~~
 
-`NetworkSettings.Ports` thể hiện ánh xạ cổng; `HostConfig.PortBindings` là phần cấu hình yêu cầu publish. Key `80/tcp` cần dùng `index` vì chứa dấu `/`. Trường `Config.ExposedPorts` chỉ cho biết cổng container được khai báo là exposed; **EXPOSE không tự publish cổng ra host**.
+`NetworkSettings.Ports` shows effective port mappings; `HostConfig.PortBindings` shows the requested publish configuration. The `80/tcp` key requires `index` because it contains `/`. `Config.ExposedPorts` only lists ports declared as exposed by the container/image; **`EXPOSE` does not publish ports to the host**.
 
-Bạn có thể so sánh:
+You can compare:
 
 ~~~bash
 docker inspect --format '{{json .Config.ExposedPorts}}' inspect-demo
 docker inspect --format '{{json .NetworkSettings.Ports}}' inspect-demo
 ~~~
 
-Nếu request tới `http://127.0.0.1:8086` thất bại, trước tiên xác nhận `HostIp`, `HostPort`, trạng thái `running` và log ứng dụng. Trường inspect cho thấy cấu hình/binding mà Engine ghi nhận; nó không bảo đảm firewall, proxy, dịch vụ trong container hay toàn bộ mạng đều hoạt động tốt.
+If requests to `http://127.0.0.1:8086` fail, first verify `HostIp`, `HostPort`, `running` status, and application logs. Inspect fields reflect bindings recorded by Engine; they do not guarantee firewalls, proxies, in-container listeners, or end-to-end networking are working.
 
-## 7. Đọc mount: bind mount hay named volume?
+## 7. Reading Mounts: Bind Mount or Named Volume?
 
-`Mounts` là **mảng** gồm các entry mount đang áp dụng cho container. Xem dưới dạng JSON:
+`Mounts` is an **array** of mount entries applied to the container. View as JSON:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' inspect-demo
 ~~~
 
-Các thuộc tính thường quan tâm:
+Key attributes:
 
-| Thuộc tính | Dùng để xác định |
+| Attribute | Identifies |
 | --- | --- |
-| `Type` | `volume`, `bind` hoặc loại mount khác |
-| `Name` | Tên named volume nếu áp dụng |
-| `Source` | Đường dẫn nguồn trên host/backend Linux hoặc mountpoint |
-| `Destination` | Đường dẫn đích trong filesystem container |
-| `RW` | `true` nếu mount được cấu hình đọc/ghi, `false` nếu chỉ đọc |
-| `Propagation` | Chính sách lan truyền mount trong các trường hợp liên quan |
+| `Type` | `volume`, `bind`, or another mount type |
+| `Name` | Named volume name, if applicable |
+| `Source` | Source path on the host/Linux backend or mountpoint |
+| `Destination` | Target path inside the container filesystem |
+| `RW` | `true` if mounted read-write, `false` if read-only |
+| `Propagation` | Mount propagation mode where applicable |
 
-Lọc ra dòng ngắn bằng `range` và `printf`:
+Format concise lines with `range` and `printf`:
 
 ~~~bash
 docker inspect --format '{{range .Mounts}}{{printf "type=%s name=%s dest=%s rw=%t\n" .Type .Name .Destination .RW}}{{else}}no mounts{{end}}' inspect-demo
 ~~~
 
-Với ví dụ Nginx, sẽ có một entry named volume có `Name` là `inspect-lesson-data`, `Destination` là `/var/cache/nginx`, `Type` là `volume` và `RW` là `true`. Một số image có mount khác do runtime hoặc cấu hình, nên luôn kiểm tra kết quả thực tế.
+For the Nginx example, there will be a named volume entry with `Name` `inspect-lesson-data`, `Destination` `/var/cache/nginx`, `Type` `volume`, and `RW` `true`. Some images include extra mounts from the runtime or config, so always verify actual output.
 
-**Phân biệt:** `RW=true` chỉ nói mount được cấu hình đọc/ghi; chương trình vẫn có thể gặp `Permission denied` do UID/GID, ACL, user namespace hoặc cơ chế bảo mật khác. Với bind mount trên Docker Desktop, `Source` có thể là đường dẫn Linux thuộc backend/máy ảo; không suy luận rằng nó luôn là một đường dẫn có thể truy cập trực tiếp từ PowerShell hoặc Finder.
+**Distinction:** `RW=true` only means the mount is configured read-write; processes can still receive `Permission denied` due to UID/GID, ACLs, user namespaces, or security modules. For bind mounts on Docker Desktop, `Source` may be a Linux path inside the backend VM—do not assume it is directly openable in PowerShell or Finder.
 
-## 8. Template nâng cao: if, with, range, printf, json và len
+## 8. Advanced Templates: `if`, `with`, `range`, `printf`, `json`, and `len`
 
-Go template dùng trong Docker là **ngôn ngữ định dạng dữ liệu**, không phải shell script và cũng không phải JavaScript. Các cấu trúc sau hữu ích khi cần lọc metadata ổn định:
+Go templates in Docker are a **data-formatting language**, not a shell script or JavaScript. These constructs help extract metadata cleanly:
 
-| Cú pháp | Tác dụng | Ví dụ |
+| Construct | Effect | Example |
 | --- | --- | --- |
-| `{{.Field}}` | Đọc một thuộc tính | `{{.State.Status}}` |
-| `{{index .Map "key"}}` | Đọc map theo khóa nguyên vẹn | `{{index .Config.Labels "org.example.component"}}` |
-| `{{if .State.Running}}...{{else}}...{{end}}` | Rẽ nhánh theo điều kiện | Dùng khi phân loại trạng thái |
-| `{{with .State.Health}}...{{else}}...{{end}}` | Dùng một object nếu tồn tại | Tránh lỗi khi không có health check |
-| `{{range .Mounts}}...{{else}}...{{end}}` | Lặp qua mảng/map, có nhánh khi rỗng | In từng mount |
-| `{{printf "%s" .Name}}` | Định dạng chuỗi hoặc số | Tạo một dòng báo cáo |
-| `{{json .Mounts}}` | Serialize object thành JSON | Dành cho công cụ xử lý dữ liệu |
-| `{{len .Mounts}}` | Đếm phần tử của mảng/map | Xác định số mount |
+| `{{.Field}}` | Access a field | `{{.State.Status}}` |
+| `{{index .Map "key"}}` | Look up a map entry by literal key | `{{index .Config.Labels "org.example.component"}}` |
+| `{{if .State.Running}}...{{else}}...{{end}}` | Conditional branch | Categorize state |
+| `{{with .State.Health}}...{{else}}...{{end}}` | Scope to object if non-empty | Avoid error when healthcheck is absent |
+| `{{range .Mounts}}...{{else}}...{{end}}` | Iterate array/map with empty fallback | Print each mount |
+| `{{printf "%s" .Name}}` | Format strings or numbers | Build a single report line |
+| `{{json .Mounts}}` | Serialize value as JSON | Pipe to structured tools |
+| `{{len .Mounts}}` | Count array/map items | Count mounts |
 
-Ví dụ báo cáo ngắn cho một container:
+Compact one-line summary for a container:
 
 ~~~bash
 docker inspect --format 'name={{.Name}} state={{.State.Status}} mounts={{len .Mounts}} image={{.Config.Image}}' inspect-demo
 ~~~
 
-Ví dụ phân loại trạng thái:
+Conditional status classification:
 
 ~~~bash
 docker inspect --format '{{if .State.Running}}RUNNING{{else}}NOT RUNNING{{end}}' inspect-demo
 ~~~
 
-Ví dụ với trường tùy chọn:
+Handling optional fields:
 
 ~~~bash
 docker inspect --format '{{with .State.Health}}health={{.Status}}{{else}}health=not-configured{{end}}' inspect-demo
 ~~~
 
-Ví dụ lặp nhiều mount, mỗi mount một dòng:
+Iterating mounts, one per line:
 
 ~~~bash
 docker inspect --format '{{range .Mounts}}{{println .Type .Destination}}{{end}}' inspect-demo
 ~~~
 
-Một số hàm định dạng bổ sung như `lower`, `upper` và `join` có trong formatter của Docker CLI; khả năng cụ thể nên đối chiếu phiên bản Docker đang sử dụng. Không thể gọi hàm bất kỳ của hệ điều hành từ template; nếu cần logic phức tạp, hãy lấy JSON rồi phân tích bằng công cụ chuyên dụng trong pipeline.
+Additional helper functions like `lower`, `upper`, and `join` exist in Docker CLI's formatter; verify exact availability for your Docker version. You cannot invoke arbitrary OS commands from a template; for complex logic, extract JSON and parse it with standard CI tools.
 
-### 8.1. Truy vấn nhiều container
+### 8.1. Querying Multiple Containers
 
-`docker inspect` nhận nhiều tên/ID:
+`docker inspect` accepts multiple names or IDs:
 
 ~~~bash
 docker inspect --format '{{.Name}} {{.State.Status}}' inspect-demo
 ~~~
 
-Nếu đang có thêm một container tên `other-demo` do bạn quản lý, có thể truyền cả hai:
+If you also manage another container named `other-demo`, pass both:
 
 ~~~text
 docker inspect --format '{{.Name}} {{.State.Status}}' inspect-demo other-demo
 ~~~
 
-Template được áp dụng cho **từng đối tượng**, nên kết quả thường là một dòng trên mỗi đối tượng khi template không tự tạo thêm dòng. Không cần ghép các object thành chuỗi JSON giả. Trong script, hãy xem mỗi kết quả là một record; nếu cần phân biệt các dòng, in kèm `Id` hoặc `Name`. Tên/ID phải tồn tại, nếu không Docker sẽ báo lỗi tra cứu.
+The template evaluates **once per object**, usually producing one line per object when the template adds no extra newlines. Do not try to string-concatenate objects into fake JSON arrays. In scripts, treat each output as a record and include `Id` or `Name` to distinguish lines. Every passed name/ID must exist, or Docker returns a lookup error.
 
-### 8.2. --format không tự quyết định trạng thái thành công
+### 8.2. `--format` Does Not Determine Success by Itself
 
-`--format` chỉ thay đổi **cách hiển thị** metadata, không tự biến kiểm tra thành một health check. Ví dụ `docker inspect -f '{{.State.ExitCode}}'` có thể in `0` khi container đang chạy và chưa kết thúc, nên dùng thêm `State.Status`. Tương tự, `State.OOMKilled=false` không đủ để kết luận mọi lỗi memory đều không xảy ra trong toàn hệ thống.
+`--format` changes only **how metadata is displayed**; it does not turn inspection into a health check. For instance, `docker inspect -f '{{.State.ExitCode}}'` can print `0` while a container is still running and has not exited yet, so pair it with `State.Status`. Likewise, `State.OOMKilled=false` does not prove no memory errors occurred anywhere in the system.
 
-Lệnh có thể thất bại nếu template viết sai, trường không tồn tại, đối tượng không tìm thấy hoặc Docker Engine không truy cập được. Khi xây script CI, hãy kiểm tra **exit code của docker inspect** và ghi log lỗi bên cạnh giá trị field, thay vì chỉ dựa trên output không rỗng.
+The command can fail if the template has syntax errors, a field is missing, an object does not exist, or Docker Engine is unreachable. In CI scripts, check **the exit code of `docker inspect`** and log errors alongside field values instead of checking only for non-empty stdout.
 
-## 9. Không phải đối tượng nào cũng có cùng cấu trúc
+## 9. Not Every Object Shares the Same Schema
 
-Docker có image, container, network và volume; mỗi loại có metadata khác nhau. Ví dụ `State.Status` là trường có ý nghĩa với container, không phải trường bắt buộc của image/volume/network.
+Docker manages images, containers, networks, and volumes; each object type has a distinct metadata structure. For example, `State.Status` applies to containers, not images, volumes, or networks.
 
-| Đối tượng | Lệnh rõ loại | Trường nên kiểm tra |
+| Object | Type-Specific Command | Fields to Inspect |
 | --- | --- | --- |
 | Container | `docker container inspect inspect-demo` | `State`, `Config`, `HostConfig`, `NetworkSettings`, `Mounts` |
 | Image | `docker image inspect nginx:alpine` | `Id`, `RepoTags`, `RepoDigests`, `Architecture`, `Config`, `RootFS` |
 | Volume | `docker volume inspect inspect-lesson-data` | `Name`, `Driver`, `Mountpoint`, `Scope` |
 | Network | `docker network inspect bridge` | `Name`, `Driver`, `IPAM`, `Containers` |
 
-Ví dụ truy vấn từng loại:
+Query examples by type:
 
 ~~~bash
 docker image inspect --format '{{.Id}}' nginx:alpine
@@ -456,35 +456,35 @@ docker volume inspect --format '{{.Name}} {{.Driver}} {{.Mountpoint}}' inspect-l
 docker network inspect --format '{{.Name}} {{.Driver}}' bridge
 ~~~
 
-`docker image inspect` có thể cho biết nền tảng bằng `{{.Architecture}}`; nếu image hỗ trợ nhiều kiến trúc, kết quả phản ánh image/variant đã lấy về hoặc được chọn theo nền tảng. Với Docker Desktop, `Mountpoint` của volume thường nằm trong backend Linux, không phải thư mục có thể trực tiếp chỉnh sửa trên Windows/macOS. Nên dùng Docker CLI và cơ chế backup phù hợp để thao tác dữ liệu.
+`docker image inspect` reports platform metadata via `{{.Architecture}}`; for multi-architecture images, output reflects the pulled or platform-selected image variant. On Docker Desktop, a volume's `Mountpoint` lies inside the Linux backend, not a folder directly editable on Windows/macOS. Use the Docker CLI and appropriate backup tools to handle volume data.
 
-Để tránh nhầm một tên có thể trùng giữa các loại đối tượng, dùng lệnh **inspect chuyên biệt theo loại**, hoặc thêm `--type=container` khi dùng lệnh chung:
+To avoid name collisions across object types, use the **type-specific inspect subcommand**, or pass `--type=container` to the generic command:
 
 ~~~bash
 docker inspect --type=container --format '{{.State.Status}}' inspect-demo
 ~~~
 
-Không dùng một template container cho image hoặc volume rồi coi thông báo “không có trường” là dữ liệu lỗi của image. Trước tiên hãy xác định **loại đối tượng** cần kiểm tra.
+Do not run a container template against an image or volume and mistake a missing-field error for corrupted image metadata. Always confirm the **object type** first.
 
-## 10. Dùng inspect để chẩn đoán sự cố
+## 10. Using `inspect` to Diagnose Incidents
 
-Giả sử ứng dụng không thể truy cập qua `localhost:8086`. Cần đi từ **trạng thái** tới **cấu hình chạy**, rồi tới **log/metric**:
+Suppose an application is unreachable at `localhost:8086`. Move systematically from **state** to **runtime config**, then to **logs/metrics**:
 
 ~~~mermaid
 flowchart TD
-    A["Không truy cập được ứng dụng"] --> B["docker ps -a"]
-    B --> C{"Container còn running?"}
-    C -->|Không| D["inspect State + ExitCode + OOMKilled"]
-    D --> E["logs để tìm lỗi khởi động / tín hiệu"]
-    C -->|Có| F["inspect Ports + Networks"]
-    F --> G{"Cổng publish đúng?"}
-    G -->|Không| H["Sửa -p / ports, tạo lại container"]
-    G -->|Có| I["Kiểm tra ứng dụng listen, firewall, proxy"]
-    E --> J["Xác định nguyên nhân và kiểm thử lại"]
+    A["Application unreachable"] --> B["docker ps -a"]
+    B --> C{"Container still running?"}
+    C -->|No| D["inspect State + ExitCode + OOMKilled"]
+    D --> E["logs for startup errors / signals"]
+    C -->|Yes| F["inspect Ports + Networks"]
+    F --> G{"Ports published properly?"}
+    G -->|No| H["Fix -p / ports, recreate container"]
+    G -->|Yes| I["Check app listener, firewall, proxy"]
+    E --> J["Identify root cause and re-test"]
     I --> J
 ~~~
 
-Ví dụ quy trình đọc chỉ những trường cần thiết:
+Example sequence reading only relevant fields:
 
 ~~~bash
 docker ps -a --filter name=inspect-demo
@@ -496,78 +496,78 @@ docker logs --timestamps --tail 50 inspect-demo
 docker stats --no-stream inspect-demo
 ~~~
 
-Lệnh `docker stats` hiển thị sử dụng tài nguyên hiện tại khi container chạy; với container đã dừng, không thể suy ra mọi hoạt động trước đó chỉ từ một mẫu thời điểm. `docker logs` giúp đọc dữ liệu stdout/stderr do logging mechanism lưu lại, nhưng không thay thế việc kiểm tra network, volume hoặc health check.
+`docker stats` reports live resource usage while the container runs; for stopped containers, you cannot deduce prior activity from a single snapshot. `docker logs` reads stdout/stderr retained by the logging mechanism, but does not replace network, volume, or health checks.
 
-| Dấu hiệu | Trường inspect có ích | Kiểm tra tiếp theo |
+| Symptom | Helpful Inspect Fields | Next Check |
 | --- | --- | --- |
-| Container vừa khởi động rồi thoát | `State.Status`, `State.ExitCode`, `State.FinishedAt` | `docker logs`, command/entrypoint, dependency và tín hiệu |
-| Exit code 137 | `State.OOMKilled`, `HostConfig.Memory` | Memory metric, log host và sự kiện stop/kill |
-| Chạy nhưng HTTP timeout | `NetworkSettings.Ports`, `NetworkSettings.Networks` | App listen trên cổng nào, DNS, firewall, route |
-| Ứng dụng không đọc/ghi file | `Mounts`, `Config.User` | UID/GID thực, permission, đường dẫn mount |
-| Restart lặp lại | `RestartCount`, `HostConfig.RestartPolicy`, `State` | Log, dependency, health check và cấu hình restart |
-| Tưởng image đã cập nhật nhưng ứng dụng vẫn cũ | `Config.Image`, `Image` | So image ID đang chạy với image mới tại registry |
-| Không tìm thấy health status | `State.Health` có thể vắng | Kiểm tra `Config.Healthcheck`, readiness endpoint |
-| Image chạy khác kiến trúc | Metadata image `Architecture`/`Os` | Nền tảng host, manifest và quá trình build đa kiến trúc |
+| Container started then exited | `State.Status`, `State.ExitCode`, `State.FinishedAt` | `docker logs`, command/entrypoint, dependencies, signals |
+| Exit code 137 | `State.OOMKilled`, `HostConfig.Memory` | Memory metrics, host logs, stop/kill events |
+| Running yet HTTP times out | `NetworkSettings.Ports`, `NetworkSettings.Networks` | App listening address/port, DNS, firewall, route |
+| App cannot read/write files | `Mounts`, `Config.User` | Actual UID/GID, permissions, mount paths |
+| Repeated restarts | `RestartCount`, `HostConfig.RestartPolicy`, `State` | Logs, dependencies, health checks, restart config |
+| Expected new image yet app acts old | `Config.Image`, `Image` | Compare running image ID with registry's newer image |
+| Health status missing | `State.Health` may be absent | Inspect `Config.Healthcheck`, readiness endpoint |
+| Image built for wrong architecture | Image metadata `Architecture`/`Os` | Host platform, manifests, multi-arch build config |
 
-### 10.1. Giới hạn của một lần inspect
+### 10.1. Limits of a Single `inspect` Call
 
-Metadata có thể thay đổi rất nhanh khi container restart, attach network hoặc bị xóa. Việc gọi `inspect` hai lần liên tiếp không tạo ra ảnh chụp nguyên tử của cả hệ thống. Với sự cố có tính thời điểm, nên ghi lại timestamp của kết quả, cùng sự kiện và log liên quan; dùng hệ thống metric/observability khi phải phân tích lịch sử.
+Metadata can change rapidly as containers restart, attach to networks, or get deleted. Calling `inspect` twice in a row does not produce an atomic snapshot of the entire system. For transient issues, record timestamps alongside inspect results, events, and logs, and rely on metrics/observability platforms for historical analysis.
 
-Đặc biệt, không dùng `inspect` để tự suy luận quan hệ nhân quả: `OOMKilled=false` không chứng minh một tiến trình con không bị thiếu bộ nhớ, `Mounts.RW=true` không bảo đảm permission cho UID ứng dụng, và `running` không có nghĩa health đã `healthy`.
+In particular, never infer causality blindly from `inspect`: `OOMKilled=false` does not prove a child process avoided memory pressure, `Mounts.RW=true` does not guarantee filesystem permissions for the app's UID, and `running` does not mean `healthy`.
 
-## 11. Bảo mật và sử dụng inspect trong CI/CD
+## 11. Security and Using `inspect` in CI/CD
 
-Quyền gọi Docker Engine thường là quyền mạnh: người có quyền kiểm tra container có thể nhìn thấy cấu hình môi trường, đường dẫn mount, labels và các trường liên quan. Trong môi trường chung:
+Access to Docker Engine is powerful: anyone permitted to inspect containers can see environment settings, mount paths, labels, and related metadata. In shared environments:
 
-1. Cấp quyền truy cập Docker daemon theo vai trò; không mở Docker API không mã hóa ra Internet chỉ để tiện lấy metadata.
-2. Không in toàn bộ `Config.Env` hoặc JSON inspect vào log CI nếu có nguy cơ chứa mật khẩu, token hoặc đường dẫn nhạy cảm.
-3. Khi thu thập dữ liệu cho ticket, chỉ xuất các field cần thiết như `State.Status`, `ExitCode`, cấu hình cổng và mount đã loại bỏ thông tin riêng tư.
-4. Phân biệt cấu hình **mong muốn** trong Compose/Dockerfile với cấu hình **đang thực thi** lấy từ inspect. Nếu khác nhau, xác minh container có được tạo lại sau khi thay cấu hình hay không.
-5. Với artifact triển khai, ghi lại image ID/digest thực tế của container đang chạy để có thể so sánh với bản đã kiểm thử và phục vụ rollback.
+1. Grant Docker daemon access by role; never expose an unencrypted Docker API to the internet just to read metadata.
+2. Never print full `Config.Env` or raw inspect JSON in CI logs if it may expose passwords, tokens, or sensitive paths.
+3. When attaching diagnostic output to tickets, extract only required fields such as `State.Status`, `ExitCode`, port mappings, and sanitized mounts.
+4. Distinguish **desired** config in Compose/Dockerfiles from **running** config reported by inspect. If they differ, check whether the container was recreated after config edits.
+5. For deployed artifacts, record the actual image ID/digest of the running container so you can verify it against tested builds and support rollbacks.
 
-Trong pipeline, chỉ dùng `docker inspect -f` khi đã biết đối tượng tồn tại và loại metadata đúng. Nếu cần lọc nhiều đối tượng, tổng hợp hoặc so sánh định lượng, việc trích xuất JSON và xử lý bằng công cụ chuẩn của CI thường rõ ràng hơn một template quá dài. Template ngắn giúp kiểm tra thủ công tốt; JSON có cấu trúc giúp công cụ tự động dễ kiểm thử và bảo trì.
+In pipelines, use `docker inspect -f` only when you know the object exists and its schema matches. When filtering many objects, aggregating, or doing quantitative comparisons, extracting JSON and processing it with standard CI tools is clearer than an overly long Go template. Short templates work great for quick manual checks; structured JSON keeps automated tooling testable and maintainable.
 
-## 12. Bài thực hành tổng hợp
+## 12. Integrated Lab Exercises
 
-### Bài A: Đọc State, Config và labels
+### Exercise A: Reading `State`, `Config`, and Labels
 
-1. Tạo `inspect-demo` từ Nginx như phần 2; xác minh `docker ps` cho thấy container đang chạy.
-2. Dùng `docker inspect -f` lấy `Name`, `State.Status`, `Config.Image` và `Image`.
-3. Lấy riêng label `org.example.component` bằng `index`; giải thích vì sao truy cập với chuỗi dấu chấm thông thường không đúng.
-4. Dừng container, kiểm tra `State.Status`, `State.ExitCode` và `State.FinishedAt`, sau đó khởi động lại để tiếp tục.
+1. Create `inspect-demo` with Nginx as in Section 2; verify `docker ps` shows it running.
+2. Use `docker inspect -f` to extract `Name`, `State.Status`, `Config.Image`, and `Image`.
+3. Extract only the `org.example.component` label using `index`; explain why regular dot notation fails.
+4. Stop the container, inspect `State.Status`, `State.ExitCode`, and `State.FinishedAt`, then start it again.
 
-### Bài B: Lọc network, port và volume
+### Exercise B: Filtering Networks, Ports, and Volumes
 
-1. In `NetworkSettings.Networks` bằng `json` rồi dùng `range` lấy tên và IP của từng network.
-2. Lấy `80/tcp` qua `index .NetworkSettings.Ports`; xác nhận HostIp và HostPort tương ứng với lệnh `-p`.
-3. Lọc `Mounts` bằng `range` để in `Type`, `Name`, `Destination` và `RW`; xác nhận named volume `inspect-lesson-data`.
-4. Dùng `docker volume inspect` đọc `Driver` và `Mountpoint`, giải thích vì sao đường dẫn trong backend Docker Desktop không phải mặc nhiên là thư mục host.
+1. Print `NetworkSettings.Networks` with `json`, then use `range` to list each network's name and IP.
+2. Extract `80/tcp` using `index .NetworkSettings.Ports`; verify `HostIp` and `HostPort` match your `-p` flag.
+3. Iterate `Mounts` with `range` to print `Type`, `Name`, `Destination`, and `RW`; confirm the named volume `inspect-lesson-data`.
+4. Use `docker volume inspect` to read `Driver` and `Mountpoint`, and explain why a Docker Desktop backend path is not directly a host directory.
 
-### Bài C: Mô phỏng một ca chẩn đoán
+### Exercise C: Simulating a Diagnostic Case
 
-1. Đóng vai người vận hành nhận thông báo “dịch vụ không phản hồi”. Ghi lại kết quả của `docker ps -a`, `State`, `NetworkSettings.Ports` và `docker logs`.
-2. Giả sử container đã thoát: dùng `ExitCode` và `OOMKilled` để đưa ra **giả thuyết**, nêu thêm dữ liệu cần có trước khi kết luận nguyên nhân.
-3. Giả sử container vẫn chạy: so sánh cổng host/container với địa chỉ ứng dụng listen, sau đó kiểm tra network/firewall.
-4. Viết một template in **một dòng** gồm tên, trạng thái, image và số mount của container.
+1. Act as an operator receiving an alert that "the service is unresponsive." Record outputs of `docker ps -a`, `State`, `NetworkSettings.Ports`, and `docker logs`.
+2. Suppose the container exited: use `ExitCode` and `OOMKilled` to form a **hypothesis**, and state what extra evidence you need before concluding root cause.
+3. Suppose the container is still running: compare host/container ports against the app's listening address, then check networking/firewalls.
+4. Write a **single-line** template printing the container's name, status, image, and mount count.
 
-Khi thực hành xong, dừng và xóa đúng container của bài:
+Once done practicing, stop and remove only the lesson container:
 
 ~~~bash
 docker stop inspect-demo
 docker rm inspect-demo
 ~~~
 
-Named volume **không tự bị xóa** bởi hai lệnh trên. Nếu volume `inspect-lesson-data` chỉ dùng cho bài thực hành và bạn chắc chắn không cần dữ liệu đó:
+Named volumes **are not automatically deleted** by those two commands. If `inspect-lesson-data` was created solely for this exercise and you are sure no data is needed:
 
 ~~~bash
 docker volume rm inspect-lesson-data
 ~~~
 
-Không chạy các lệnh dọn diện rộng như `docker system prune --volumes` chỉ để kết thúc bài học vì chúng có thể ảnh hưởng dữ liệu ngoài phạm vi thực hành.
+Do not run broad cleanup commands like `docker system prune --volumes` merely to wrap up a lesson, as they can destroy data outside this lab's scope.
 
-**Tiêu chí hoàn thành:** bạn biết cách tìm metadata của đúng đối tượng, dùng `--format` để lọc trường lồng nhau hoặc khóa map, đọc trạng thái/cổng/mount, xử lý trường tùy chọn và kết hợp kết quả với log để suy luận nguyên nhân. Đây là nền tảng để vận hành container có thể quan sát, kiểm soát tài nguyên và bảo mật chuỗi triển khai bằng những bằng chứng có thể kiểm tra lại.
+**Completion criteria:** you can locate metadata for the exact object, use `--format` to extract nested fields or map keys, read states/ports/mounts, handle optional fields safely, and combine results with logs to reason about root causes. This forms the foundation for observable, resource-controlled, and verifiable container operations.
 
-### Tài liệu tham khảo
+### References
 
 - [Docker CLI: docker inspect](https://docs.docker.com/reference/cli/docker/inspect/)
 - [Docker CLI: formatting output](https://docs.docker.com/engine/cli/formatting/)

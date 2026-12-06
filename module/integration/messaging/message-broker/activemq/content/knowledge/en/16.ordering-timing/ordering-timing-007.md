@@ -1,64 +1,64 @@
-# Time-to-live, hết hạn và xử lý thông điệp đã quá thời điểm hữu ích
+# Time-to-Live, Expiration, and Handling Messages Past Their Useful Time
 
-> **Chương:** Thứ tự và thời gian  
-> **Phạm vi:** Apache ActiveMQ Classic và Apache Artemis trong luồng queue/topic bất đồng bộ bằng Java/JMS. Bài phân biệt **message expiration do broker xử lý** với **hạn sử dụng thực tế của nghiệp vụ**, thiết kế TTL không gia hạn vô ý khi retry/chuyển tiếp, và kiểm chứng trên broker. Ví dụ dùng JDK 17, `jakarta.jms` và Artemis 2.57.x/ActiveMQ Classic 6.x; khi dùng Classic 5.x cần chọn namespace/provider JMS tương ứng.
+> **Chapter:** Ordering and Timing  
+> **Scope:** Apache ActiveMQ Classic and Apache Artemis in asynchronous queue/topic flows using Java/JMS. This lesson distinguishes **broker-handled message expiration** from **actual business validity deadlines**, designs TTL so retries/forwards do not unintentionally extend lifetimes, and verifies behavior on the broker. Examples use JDK 17, `jakarta.jms`, and Artemis 2.57.x/ActiveMQ Classic 6.x; when using Classic 5.x, select the corresponding JMS namespace/provider.
 
-## 1. Hai chiếc đồng hồ: TTL của broker và deadline nghiệp vụ
+## 1. Two Clocks: Broker TTL and Business Deadline
 
-Một ứng dụng giá vé phát sự kiện `FareQuoteReady` lúc 10:00 với báo giá chỉ còn hữu ích đến 10:00:05. Message bị giữ trong queue vì consumer đang tạm dừng; đến 10:00:08 mới có consumer nhận. Xử lý báo giá cũ lúc đó có thể tạo quyết định sai, ngay cả khi payload hoàn toàn hợp lệ.
+A fare-pricing application publishes a `FareQuoteReady` event at 10:00 with a quote valid only until 10:00:05. The message sits in the queue because consumers are paused; at 10:00:08 a consumer finally receives it. Processing the stale quote then can produce a wrong decision even though the payload is completely valid.
 
-Hệ thống cần xét **hai điều kiện độc lập**:
+The system must evaluate **two independent conditions**:
 
-1. **Hết hạn ở broker:** producer gửi message với time-to-live (`TTL`). Provider gắn thời điểm hết hạn tuyệt đối vào header `JMSExpiration`. Broker hạn chế phân phối message đã hết hạn và xử lý nó theo chính sách expiry.
-2. **Quá hạn nghiệp vụ:** một thuộc tính của chính sự kiện, ví dụ `businessDeadlineEpochMs`, chỉ thời điểm mà dữ liệu không còn được phép tác động đến nghiệp vụ. Consumer **phải tự kiểm tra** deadline, kể cả khi message vẫn chưa hết `JMSExpiration` hoặc đã được nhận trước lúc hết TTL.
+1. **Broker expiration:** the producer sends the message with a time-to-live (`TTL`). The provider sets the absolute expiration time in the `JMSExpiration` header. The broker restricts dispatching expired messages and handles them under its expiry policy.
+2. **Business staleness:** an attribute of the event itself—such as `businessDeadlineEpochMs`—marking when the data is no longer allowed to affect business state. The consumer **must verify the deadline itself**, even if the message has not passed `JMSExpiration` or was received before TTL elapsed.
 
 ```text
 10:00:00          10:00:03            10:00:05              10:00:08
    │                 │                    │                     │
    ├── publish ──────┼── backlog ─────────┼── deadline ─────────┤
    │                                      │                     └── consumer online
-   └───────────── TTL = 5 giây ──────────┘
+   └───────────── TTL = 5 seconds ───────┘
                                           │
-                             Broker không nên giao mới
-                             Consumer vẫn phải kiểm tra deadline
+                             Broker should not dispatch new
+                             Consumer must still check deadline
 ```
 
-**Không đồng nhất ba trạng thái:** `message được gửi thành công`, `message được phân phối` và `nghiệp vụ đã xử lý hợp lệ`. TTL chỉ giúp loại bỏ những message không còn đáng giao; nó **không thu hồi** cuộc gọi HTTP, giao dịch database hay kết quả mà consumer đã bắt đầu thực hiện.
+**Do not equate three states:** `message sent successfully`, `message delivered`, and `business processing validly completed`. TTL only helps discard messages no longer worth delivering; it **does not roll back** HTTP calls, database transactions, or work a consumer has already started.
 
-| Tình huống | `JMSExpiration` | `businessDeadlineEpochMs` | Xử lý thích hợp |
+| Scenario | `JMSExpiration` | `businessDeadlineEpochMs` | Appropriate Handling |
 |---|---|---|---|
-| Báo giá có giá trị 5 giây | Có, khoảng 5 giây sau gửi | Cùng hạn báo giá hoặc ngắn hơn một biên an toàn | Broker expiry + kiểm tra tại consumer |
-| Email marketing không cần gửi sau 7 ngày | Có thể đặt 7 ngày | Thường có hạn chiến dịch độc lập | Nếu quá hạn, không gửi email; lưu lý do bỏ qua |
-| Sự kiện kế toán phải lưu đầy đủ | Thường `0` (không TTL) | Có thể có thời hạn SLA, nhưng không có nghĩa được xóa sự kiện | Giữ/replay/đối soát theo chính sách retention |
-| Cache invalidation tạm thời | TTL ngắn có thể hợp lý | Consumer cần xác định cache version | Bỏ message stale hoặc ưu tiên version mới hơn |
-| Lệnh hoàn tiền chưa được xử lý | Không tự hủy chỉ vì đợi lâu | Cần quy trình quyết định hợp lệ của nghiệp vụ | Escalate, bù trừ hoặc phê duyệt; **không** lặng lẽ drop |
+| Fare quote valid for 5 seconds | Yes, ~5 seconds after send | Same quote deadline or shorter by a safety margin | Broker expiry + check at consumer |
+| Marketing email pointless after 7 days | Can set 7 days | Often has an independent campaign cutoff | If overdue, do not send email; record skip reason |
+| Accounting event that must be fully stored | Usually `0` (no TTL) | May have an SLA deadline, which does not mean deleting the event | Retain/replay/reconcile per retention policy |
+| Short-lived cache invalidation | Short TTL may be reasonable | Consumer should verify cache version | Drop stale messages or prefer newer versions |
+| Unprocessed refund command | Do not auto-cancel merely due to wait time | Needs a business validity decision workflow | Escalate, compensate, or approve; **never** silently drop |
 
-TTL là **chính sách phân phối**, không phải công cụ giải quyết mọi yêu cầu lưu trữ hoặc tính đúng đắn nghiệp vụ.
+TTL is a **delivery policy**, not a tool for solving every retention or business-correctness requirement.
 
-## 2. JMS tính thời điểm hết hạn như thế nào?
+## 2. How Does JMS Compute Expiration Time?
 
-Jakarta Messaging xác định:
+Jakarta Messaging defines:
 
 \[
 \text{JMSExpiration} =
 \begin{cases}
-0 & \text{nếu TTL = 0 (không hết hạn)}\\
-t_{\text{send}} + \text{TTL}_{ms} & \text{nếu TTL > 0}
+0 & \text{if TTL = 0 (does not expire)}\\
+t_{\text{send}} + \text{TTL}_{ms} & \text{if TTL > 0}
 \end{cases}
 \]
 
-`t_send` là **thời điểm message được gửi**, tính bằng mili giây theo epoch (UTC). Với **transacted send**, thời điểm này là lúc client gọi gửi, **không phải lúc transaction commit**. `setTimeToLive(0)` là giá trị mặc định và có nghĩa **không tự hết hạn**.
+`t_send` is the **time the message is sent**, in epoch milliseconds (UTC). For a **transacted send**, this time is when the client calls send, **not when the transaction commits**. `setTimeToLive(0)` is the default and means **no automatic expiration**.
 
-Ví dụ:
+Examples:
 
-| Thao tác | Kết quả |
+| Operation | Result |
 |---|---|
-| Gửi 10:00:00 với `setTimeToLive(3000)` | `JMSExpiration≈10:00:03` |
-| Gửi trong transaction lúc 10:00:00, commit 10:00:05 | Message đã quá thời hạn ở thời điểm commit; không được giả định có thêm 3 giây từ commit |
-| Gửi với `setTimeToLive(0)` | `JMSExpiration=0`, broker không tự hết hạn do TTL |
-| Gửi với `setDeliveryDelay(10000)` và TTL 3000 ms | Thời điểm có thể giao đầu tiên **muộn hơn** expiration; message có thể hết hạn trước khi được phân phối |
+| Send at 10:00:00 with `setTimeToLive(3000)` | `JMSExpiration≈10:00:03` |
+| Send inside transaction at 10:00:00, commit at 10:00:05 | Message is already past expiration at commit time; do not assume 3 extra seconds from commit |
+| Send with `setTimeToLive(0)` | `JMSExpiration=0`, broker does not auto-expire by TTL |
+| Send with `setDeliveryDelay(10000)` and TTL 3000 ms | Earliest deliverable time is **later** than expiration; message can expire before delivery |
 
-**Ví dụ Jakarta Messaging API:**
+**Jakarta Messaging API example:**
 
 ```java
 try (JMSContext context = factory.createContext(user, password)) {
@@ -70,58 +70,58 @@ try (JMSContext context = factory.createContext(user, password)) {
 }
 ```
 
-Trong cách dùng JMS truyền thống, gọi `MessageProducer.setTimeToLive(3000)` trước `send`; có thể đặt TTL riêng cho mỗi lần gửi bằng overload `send` nhận delivery mode, priority và TTL. **Không** dùng `message.setJMSExpiration(...)` để ra lệnh đặt TTL: `JMSExpiration` là **header đầu ra do provider quản lý** trong quá trình gửi.
+In classic JMS usage, call `MessageProducer.setTimeToLive(3000)` before `send`; or specify a per-send TTL using the `send` overload accepting delivery mode, priority, and TTL. Do **not** call `message.setJMSExpiration(...)` to set TTL: `JMSExpiration` is a **provider-managed output header** populated during send.
 
-### Phân biệt TTL, delivery delay, redelivery delay và retention
+### Distinguishing TTL, Delivery Delay, Redelivery Delay, and Retention
 
-| Tham số | Trả lời câu hỏi | Khi nào bắt đầu tính? |
+| Parameter | Question Answered | When Does the Clock Start? |
 |---|---|---|
-| `timeToLive` | Message còn được phép giao trong bao lâu? | Tại `send` |
-| `deliveryDelay` | Ít nhất phải đợi bao lâu trước lần giao đầu? | Tại `send` |
-| `redelivery-delay` của Artemis | Sau rollback phải đợi bao lâu mới giao lại? | Khi cần lên lịch redelivery |
-| `expiry-delay` của Artemis | Broker gắn expiry ra sao cho message đầu vào theo policy? | Khi broker áp dụng address settings |
-| Data retention/audit policy | Cần giữ bằng chứng bao lâu dù message không còn được giao? | Theo yêu cầu lưu trữ và tuân thủ, không phải TTL JMS |
+| `timeToLive` | For how long is the message still allowed to be delivered? | At `send` |
+| `deliveryDelay` | At least how long must elapse before first delivery? | At `send` |
+| Artemis `redelivery-delay` | After rollback, how long to wait before redelivery? | When scheduling redelivery |
+| Artemis `expiry-delay` | How does the broker apply expiry to incoming messages per policy? | When the broker applies address settings |
+| Data retention/audit policy | How long must evidence be retained even when no longer deliverable? | Per storage and compliance requirements, not JMS TTL |
 
-Một message có thể vừa chờ redelivery vừa tiến đến `JMSExpiration`. **Redelivery không tự gia hạn TTL**. Nếu TTL đã vượt quá, broker cần xử lý expiration thay vì cứ tiếp tục retry vô hạn.
+A message can simultaneously wait for redelivery and approach `JMSExpiration`. **Redelivery does not extend TTL.** Once TTL has elapsed, the broker should handle expiration rather than retrying forever.
 
-## 3. Expiration không có nghĩa xóa vật lý đúng mili giây
+## 3. Expiration Does Not Mean Physical Deletion on the Exact Millisecond
 
-JMS yêu cầu provider nỗ lực không phân phối message đã hết hạn nhưng **không cam kết độ chính xác tới từng mili giây**. Broker có thể phát hiện message expired trong lúc nhận vào, chuẩn bị dispatch, duyệt queue hoặc ở lần quét định kỳ. Vì vậy:
+JMS requires providers to make a reasonable effort not to deliver expired messages, yet **does not promise millisecond-exact timing**. A broker may detect expired messages upon ingress, when preparing dispatch, when browsing a queue, or during periodic reaper scans. Consequently:
 
-- Message có thể **tạm còn trong thống kê queue** sau thời điểm `JMSExpiration` cho đến khi broker quét/đụng tới nó; điều này không đồng nghĩa nó vẫn được phép giao mới.
-- Trong một số race condition hoặc message đã được cấp cho consumer trước hạn, ứng dụng có thể thấy message dù hạn nghiệp vụ đã trôi qua. JMS specification **không bảo đảm tuyệt đối** mọi client không bao giờ nhận message expired.
-- Expiration **không hủy** message đã được consumer nhận trước deadline và đang xử lý ở phía ứng dụng. Consumer phải kiểm tra hạn **trước side effect** và, nếu công việc kéo dài, kiểm tra lại ở điểm quyết định.
-- Thời điểm hết hạn phụ thuộc đồng hồ producer/provider và broker. Đồng bộ đồng hồ bằng NTP, ghi timestamp UTC và quan sát clock skew; không thiết kế biên an toàn chỉ vài mili giây khi hệ thống phân tán có độ trễ lớn.
+- A message may **temporarily remain in queue stats** past `JMSExpiration` until the broker scans/touches it; this does not mean it is still eligible for fresh delivery.
+- Under certain race conditions, or if already dispatched to a consumer prior to expiry, an application can still see a message after its business deadline passed. The JMS specification **does not absolutely guarantee** no client will ever receive an expired message.
+- Expiration **does not abort** a message already received by a consumer before the deadline and currently executing in application code. The consumer must check the deadline **before side effects** and, if work runs long, re-check at decision points.
+- Expiration depends on producer/provider and broker clocks. Sync clocks with NTP, log UTC timestamps, and monitor clock skew; do not design safety margins of only a few milliseconds when distributed latencies are large.
 
-### Hạn kỹ thuật và hạn nghiệp vụ có thể lệch
+### Technical Expiry and Business Deadline Can Diverge
 
-Giả sử sự kiện được tạo lúc 10:00:00 với deadline 10:00:10, nhưng outbox relay chỉ gửi vào 10:00:08. Nếu relay luôn đặt `TTL=10000`, broker giữ message đến **10:00:18** — quá thời điểm sử dụng đúng tới **8 giây**.
+Suppose an event is created at 10:00:00 with a deadline of 10:00:10, yet the outbox relay sends it only at 10:00:08. If the relay blindly sets `TTL=10000`, the broker keeps the message until **10:00:18**—**8 seconds** past its valid window.
 
-**Cách đúng:** lưu một **deadline tuyệt đối** khi tạo sự kiện, sau đó mỗi lần gửi/retry tính lại TTL từ **phần thời gian còn lại**. Đừng gửi lại với TTL nguyên gốc, vì hành vi đó gia hạn hiệu lực ngoài ý muốn.
+**Correct approach:** store an **absolute deadline** when the event is created, then on every send/retry recalculate TTL from the **remaining time**. Never resend with the original TTL, because doing so unintentionally extends validity.
 
-## 4. Artemis: chuyển message expired sang một expiry address
+## 4. Artemis: Routing Expired Messages to an Expiry Address
 
-Artemis cho phép định tuyến message hết hạn đến một **expiry address** để điều tra thay vì bỏ ngay. Cấu hình này **khác** `dead-letter-address`: expiry dành cho **quá thời gian**, còn DLQ chủ yếu cho **thất bại xử lý/đủ số lần giao**. Không trộn hai loại message nếu cần vận hành và replay độc lập.
+Artemis lets you route expired messages to an **expiry address** for investigation instead of discarding them immediately. This configuration is **distinct** from `dead-letter-address`: expiry is for **elapsed time**, whereas DLQ is primarily for **processing failures/exhausted delivery attempts**. Do not mix the two if you need independent operations and replay.
 
-### 4.1. `broker.xml` cho lab
+### 4.1. `broker.xml` for the Lab
 
-Đặt các fragment vào **các khối đã có** trong `<core>` của `broker.xml`, không tạo phần tử `<addresses>` hoặc `<address-settings>` trùng lặp.
+Place these fragments inside the **existing blocks** in `<core>` of `broker.xml`, without creating duplicate `<addresses>` or `<address-settings>` elements.
 
-**Bên trong `<address-settings>`:**
+**Inside `<address-settings>`:**
 
 ```xml
-<!-- Expiry đúng cho address nguồn. -->
+<!-- Expiry specifically for the source address. -->
 <address-setting match="quotes.live">
     <expiry-address>quotes.expired</expiry-address>
 </address-setting>
 
-<!-- Không tự vòng lại chính expiry address. -->
+<!-- Do not loop back onto the expiry address itself. -->
 <address-setting match="quotes.expired">
     <expiry-address/>
 </address-setting>
 ```
 
-**Bên trong `<addresses>`:**
+**Inside `<addresses>`:**
 
 ```xml
 <address name="quotes.live">
@@ -137,39 +137,39 @@ Artemis cho phép định tuyến message hết hạn đến một **expiry addr
 </address>
 ```
 
-**Bên trong `<core>` nếu muốn quét nhanh hơn cho lab:**
+**Inside `<core>` if faster scanning is desired for the lab:**
 
 ```xml
 <message-expiry-scan-period>1000</message-expiry-scan-period>
 ```
 
-Đơn vị `message-expiry-scan-period` là **ms**; giá trị mặc định của Artemis 2.57.0 là **30.000 ms**, `-1` tắt reaper thread. Một giây chỉ thích hợp để dễ quan sát trong lab; cấu hình quá nhỏ khi có hàng triệu queue/message có thể làm tăng chi phí CPU/I/O. Cần restart/reload theo cơ chế bản broker đang chạy và xác minh XML được áp dụng bằng log/management trước khi test.
+`message-expiry-scan-period` is in **ms**; the Artemis 2.57.0 default is **30,000 ms**, and `-1` disables the reaper thread. One second is suitable only for easy lab observation; setting it too small across millions of queues/messages can increase CPU/I/O overhead. Restart/reload per your broker version's procedure and verify via logs/management that the XML took effect before testing.
 
-Nếu source message hết hạn, Artemis có thể đưa nó từ `quotes.live` sang `quotes.expired`, giữ các thuộc tính hỗ trợ điều tra; trong đó `_AMQ_ACTUAL_EXPIRY` là một thuộc tính Long chứa thời điểm **thực tế** broker xử lý expiry. Nếu không đặt `expiry-address` (hoặc chủ động khai báo rỗng), message expired bị **loại bỏ** khỏi queue thay vì chuyển đến nơi theo dõi. <https://artemis.apache.org/components/artemis/documentation/latest/message-expiry.html>
+When a source message expires, Artemis can move it from `quotes.live` to `quotes.expired` while preserving properties useful for investigation; among them, `_AMQ_ACTUAL_EXPIRY` is a Long property holding the timestamp when the broker **actually** processed expiration. If no `expiry-address` is set (or it is explicitly declared empty), expired messages are **discarded** from the queue rather than forwarded for tracking. <https://artemis.apache.org/components/artemis/documentation/latest/message-expiry.html>
 
-**Không nhầm ba mốc thời gian:**
+**Do not confuse three timestamps:**
 
-- `JMSExpiration`: hạn kỹ thuật ban đầu của message (deadline để broker không phân phối tiếp).
-- `_AMQ_ACTUAL_EXPIRY`: thời điểm Artemis đã phát hiện/xử lý sự kiện hết hạn.
-- `businessDeadlineEpochMs`: hạn nghiệp vụ độc lập do ứng dụng định nghĩa và được bảo toàn qua luồng xử lý.
+- `JMSExpiration`: initial technical expiry of the message (deadline for the broker to stop delivering).
+- `_AMQ_ACTUAL_EXPIRY`: time when Artemis detected/processed the expiration event.
+- `businessDeadlineEpochMs`: independent business deadline defined by the application and preserved across the flow.
 
-Với hàng đợi expiry dùng để audit, cần một **chính sách retention riêng** (ví dụ tối đa 7 ngày theo yêu cầu quản trị), quyền truy cập và giám sát. Việc chuyển message vào expiry queue **không có nghĩa dữ liệu được lưu mãi mãi hoặc an toàn để replay tự động**.
+For an expiry queue used for auditing, define a **separate retention policy** (for example, up to 7 days per governance rules), access controls, and monitoring. Routing a message to an expiry queue **does not mean the data is stored forever or safe to replay automatically**.
 
-### 4.2. `expiry-delay`, `min-expiry-delay`, `max-expiry-delay` và `no-expiry`
+### 4.2. `expiry-delay`, `min-expiry-delay`, `max-expiry-delay`, and `no-expiry`
 
-Artemis còn có chính sách áp **hoặc điều chỉnh** hạn của message khi message đến address:
+Artemis also provides policies to apply **or adjust** message expiration upon arrival at an address:
 
-| Property trên `address-setting` | Tác dụng | Lưu ý |
+| Property on `address-setting` | Effect | Note |
 |---|---|---|
-| `no-expiry=true` | Xóa mọi expiration (`0`), bất kể producer đặt TTL nào | Đứng ưu tiên cao nhất; có thể vô hiệu hóa hạn hữu ích của nghiệp vụ |
-| `expiry-delay=60000` | Gán 60 giây cho message **chưa có expiration** (`0`) | Không thay hạn đã đặt bởi producer |
-| `min-expiry-delay=1000` | Nâng expiry delay thấp hơn 1 giây lên ít nhất 1 giây | Có thể **gia hạn** message lẽ ra phải hết hạn sớm |
-| `max-expiry-delay=60000` | Giới hạn delay tối đa là 60 giây | Message chưa có expiration cũng có thể được gán hạn theo max |
-| `expiry-address` | Đích của message đã hết hạn | Không phải nơi nhận message redelivery thất bại |
+| `no-expiry=true` | Clears all expiration (`0`), regardless of producer TTL | Highest precedence; can nullify useful business expiry |
+| `expiry-delay=60000` | Assigns 60 seconds to messages **without expiration** (`0`) | Does not alter producer-set expiration |
+| `min-expiry-delay=1000` | Raises expiry delays below 1 second to at least 1 second | Can **extend** messages meant to expire sooner |
+| `max-expiry-delay=60000` | Caps maximum delay at 60 seconds | Messages without expiration may also be assigned this max limit |
+| `expiry-address` | Destination for expired messages | Not the target for failed redeliveries |
 
-Thứ tự ưu tiên của Artemis: **`no-expiry` → `expiry-delay` → `min/max-expiry-delay`** (nhóm được chọn trước làm các nhóm sau không còn tác dụng). Mặc định `no-expiry=false`, `expiry-delay=-1`, min/max `-1`, nghĩa là không bật chính sách override. Nếu cấu hình của source áp dụng wildcard, hãy kiểm tra policy **thực sự khớp address** trước khi kết luận provider đặt sai TTL.
+Artemis precedence order: **`no-expiry` → `expiry-delay` → `min/max-expiry-delay`** (an earlier matching group renders subsequent ones inactive). Defaults are `no-expiry=false`, `expiry-delay=-1`, min/max `-1`, meaning no override policy is active. If source configs use wildcards, check which policy **actually matches the address** before concluding the producer set the wrong TTL.
 
-**Ví dụ một policy thay thế dành cho hệ thống nhận message từ nhiều producer không kiểm soát TTL:**
+**Example alternative policy for systems receiving messages from producers whose TTL is uncontrolled:**
 
 ```xml
 <address-setting match="quotes.live">
@@ -178,23 +178,23 @@ Thứ tự ưu tiên của Artemis: **`no-expiry` → `expiry-delay` → `min/ma
 </address-setting>
 ```
 
-Policy trên giới hạn/đặt TTL tương ứng **10 giây** ở broker; nó **không thể hiểu hạn nghiệp vụ** của từng báo giá nếu producer không truyền deadline. Ngược lại, `min-expiry-delay` có thể làm message tồn tại lâu hơn dự tính, nên chỉ dùng khi có lý do chắc chắn. **Đừng ghép hai `address-setting` cùng `match`**: khi thực hành, chọn **một** trong các biến thể cấu hình.
+The policy above caps/sets TTL at **10 seconds** on the broker; it **cannot know the business deadline** of individual quotes unless the producer includes a deadline. Conversely, `min-expiry-delay` can keep messages alive longer than intended, so use it only with solid justification. **Do not declare two `address-setting` blocks with the same `match`**: when practicing, pick **one** configuration variant.
 
-### 4.3. Vòng đời expiry queue
+### 4.3. Expiry Queue Lifecycle
 
-Artemis có thể **tự tạo expiry resources** (`auto-create-expiry-resources`) với các quy tắc prefix/suffix, nhưng queue tự tạo có thể chịu chính sách auto-delete. Với phòng lab cần kiểm tra đơn giản, việc **khai báo tường minh** `quotes.expired` như trên dễ audit hơn.
+Artemis can **auto-create expiry resources** (`auto-create-expiry-resources`) using prefix/suffix rules, though auto-created queues may be subject to auto-delete policies. For labs needing straightforward verification, **explicitly declaring** `quotes.expired` as above is easier to audit.
 
-Nếu muốn message **đã chuyển vào expiry queue** cũng hết hạn sau 7 ngày, phải cấu hình riêng cho `quotes.expired` và tránh định tuyến nó trở lại chính nó; cần quyết định rõ đó là thời hạn giữ **bằng chứng**, không phải gia hạn cơ hội xử lý nghiệp vụ. Thay expiry queue bằng chính DLQ chung làm khó phân biệt “quá hạn” với “xử lý thất bại” và có thể phát sinh vòng lặp nếu policy được gắn quá rộng.
+If you want messages **already moved into the expiry queue** to expire after 7 days as well, configure `quotes.expired` separately and avoid routing it back to itself; clearly decide that this is an **evidence** retention limit, not an extension of business-processing eligibility. Reusing a shared DLQ as an expiry queue makes it hard to separate “expired” from “processing failure” and can create loops if policies match too broadly.
 
-## 5. ActiveMQ Classic: expiration và quyết định đưa vào DLQ
+## 5. ActiveMQ Classic: Expiration and DLQ Routing Decisions
 
-Classic cũng tính `JMSExpiration` từ TTL ở phía producer, rồi broker/client kiểm tra khi message đi qua queue. Nhưng Classic **không dùng** `<expiry-address>` của Artemis. Đối với Classic, message hết hạn có thể đi qua **dead-letter strategy**.
+Classic also computes `JMSExpiration` from producer TTL, and broker/client check it as messages pass through queues. However, Classic **does not use** Artemis's `<expiry-address>`. In Classic, expired messages can pass through the **dead-letter strategy**.
 
-**Ví dụ chỉ muốn bỏ expired messages trong một queue lab**, giữ cơ chế DLQ cho poison messages khác:
+**Example when you only want to drop expired messages in a lab queue**, keeping DLQ behavior for other poison messages:
 
 ```xml
-<!-- Đoạn trích đặt trong destinationPolicy/policyMap/policyEntries
-     của conf/activemq.xml hoàn chỉnh. -->
+<!-- Snippet placed inside destinationPolicy/policyMap/policyEntries
+     of a complete conf/activemq.xml. -->
 <policyEntry queue="quotes.live">
     <deadLetterStrategy>
         <sharedDeadLetterStrategy processExpired="false"/>
@@ -202,37 +202,37 @@ Classic cũng tính `JMSExpiration` từ TTL ở phía producer, rồi broker/cl
 </policyEntry>
 ```
 
-`processExpired="false"` nói với Classic **không đưa các expired messages vào DLQ** mà loại chúng đi. Nếu muốn giữ expired messages để đối soát thì **không bật** tùy chọn loại bỏ này; thiết kế dead-letter strategy riêng với phân loại rõ ràng, xác nhận cách broker ghi metadata để phân biệt expired với poison. Cấu hình `deadLetterStrategy` còn có tác động đến xử lý message không thể giao khác, vì vậy phải **review policy hiện có**, tránh ghi đè strategy nghiệp vụ chỉ vì muốn giảm expired backlog.
+`processExpired="false"` instructs Classic **not to route expired messages to the DLQ**, discarding them instead. If you want to retain expired messages for reconciliation, do **not enable** that discard setting; design a dedicated dead-letter strategy with clear classification and confirm how the broker tags metadata to distinguish expired from poison messages. Configuring `deadLetterStrategy` also affects other undeliverable messages, so **review existing policies** to avoid overwriting business strategies merely to trim expired backlog.
 
-Không cấu hình expiration trên mọi DLQ bằng một policy wildcard `queue=">"` thiếu kiểm soát. Tài liệu Classic cảnh báo nếu bản ghi trong DLQ tiếp tục expire và được chuyển sang DLQ khác, có thể tạo **vòng lặp**. Đừng dùng `purge` như cách làm sạch expired queue khi chưa có chính sách lưu chứng cứ và phê duyệt xóa.
+Never configure expiration across all DLQs using an uncontrolled `queue=">"` wildcard policy. Classic documentation warns that if records in a DLQ expire and get forwarded to another DLQ, it can create a **loop**. Never use `purge` to clear an expiry queue without an evidence-retention policy and deletion approval.
 
-### Khác nhau về khả năng quan sát
+### Observability Differences
 
-| Câu hỏi | ActiveMQ Classic | Apache Artemis |
+| Question | ActiveMQ Classic | Apache Artemis |
 |---|---|---|
-| Ai đặt hạn message? | Producer theo JMS TTL hoặc cơ chế provider tương ứng | Producer/JMS TTL và/hoặc address-setting override |
-| Broker xử lý expired ra đâu? | Theo dead-letter strategy (`processExpired`), hoặc drop | `expiry-address`, hoặc drop nếu không có |
-| Có queue riêng cho expiry? | Cần thiết kế từ dead-letter strategy/quan sát phù hợp; không có `expiry-address` của Artemis | Khai báo `expiry-address` và queue cụ thể, hoặc auto-create expiry resources |
-| Chu kỳ quét? | Broker có kiểm tra expiry khi dispatch/destination scan; xem tham số phiên bản và metrics | `message-expiry-scan-period` ở `broker.xml` |
-| Metadata quan sát? | `JMSExpiration`, broker stats, JMX expired count, destination policy | `JMSExpiration`, `_AMQ_ACTUAL_EXPIRY`, expiry queue và management counters |
+| Who sets message expiry? | Producer via JMS TTL or corresponding provider mechanism | Producer/JMS TTL and/or address-setting override |
+| Where does the broker send expired messages? | Per dead-letter strategy (`processExpired`), or drop | `expiry-address`, or drop if unset |
+| Is there a dedicated expiry queue? | Must be designed via dead-letter strategy/appropriate observation; no Artemis `expiry-address` | Explicit `expiry-address` and queue, or auto-create expiry resources |
+| Scan interval? | Broker checks expiry during dispatch/destination scan; check version parameters and metrics | `message-expiry-scan-period` in `broker.xml` |
+| Observable metadata? | `JMSExpiration`, broker stats, JMX expired count, destination policy | `JMSExpiration`, `_AMQ_ACTUAL_EXPIRY`, expiry queue, and management counters |
 
-Nên dùng **metrics expired/expiry routed**, backlog của expiry queue và consumer logs thay vì phỏng đoán từ một lần `QueueSize=0`: message có thể đã hết hạn, được consumer khác đọc, chuyển expiry hoặc bị xóa theo policy.
+Use **expired/expiry-routed metrics**, expiry queue backlog, and consumer logs rather than guessing from a single `QueueSize=0`: messages may have expired, been consumed elsewhere, routed to expiry, or discarded per policy.
 
-## 6. Cấu hình producer: deadline tuyệt đối, TTL còn lại và không gia hạn lúc retry
+## 6. Producer Setup: Absolute Deadline, Remaining TTL, and No Extension on Retry
 
-Đối với dữ liệu có hạn nghiệp vụ, nên tạo `businessDeadlineEpochMs` **ngay tại sự kiện nguồn**; mỗi lần relay/retry/chuyển tiếp dùng lại giá trị đó.
+For time-bounded data, create `businessDeadlineEpochMs` **right at the source event**; every relay/retry/forward reuses that exact value.
 
-Ví dụ đơn hàng có báo giá chỉ có hiệu lực đến `deadlineEpochMs`. Cần chừa **biên an toàn** cho mạng, broker và độ lệch đồng hồ:
+For example, an order quote valid until `deadlineEpochMs`. Leave a **safety margin** for network, broker, and clock skew:
 
 \[
-\text{TTL còn lại} = \text{deadline} - \text{now} - \text{safetyMargin}
+\text{Remaining TTL} = \text{deadline} - \text{now} - \text{safetyMargin}
 \]
 
-Nếu kết quả `≤ 0`: **không gửi nữa** (bản ghi đã hết giá trị nghiệp vụ). Nếu kết quả `> 0`: đặt TTL đúng phần còn lại, không dùng TTL gốc.
+If the result is `≤ 0`: **do not send** (the record has lost business value). If the result is `> 0`: set TTL to the exact remaining amount, not the original TTL.
 
-**Đặc biệt quan trọng:** `setTimeToLive(0)` nghĩa là **không bao giờ hết hạn**. Vì vậy không viết `setTimeToLive(Math.max(0, remaining))` — khi `remaining≤0`, phép này vô tình biến message quá hạn thành message không có expiry!
+**Critically important:** `setTimeToLive(0)` means **never expire**. Therefore, never write `setTimeToLive(Math.max(0, remaining))`—when `remaining≤0`, that accidentally turns an overdue message into a non-expiring one!
 
-### 6.1. Mã Java dùng được với cả hai provider JMS
+### 6.1. Java Code Compatible with Both JMS Providers
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -253,8 +253,8 @@ public final class DeadlinePublisher {
         this.clock = clock;
     }
 
-    // true = đã gọi send và provider trả về thành công.
-    // false = chưa gửi vì đã qua deadline; trạng thái này phải audit riêng.
+    // true = called send and provider returned success.
+    // false = skipped because deadline passed; this status must be audited separately.
     public boolean publish(String user, String password,
                            String eventId, String payload,
                            long deadlineEpochMs) {
@@ -281,12 +281,12 @@ public final class DeadlinePublisher {
 }
 ```
 
-Code sử dụng **API Jakarta Messaging chung** và `Clock` có thể thay bằng `Clock.fixed` trong unit test. Phần tạo `ConnectionFactory` phải dùng đúng provider:
+The code uses the **common Jakarta Messaging API**, and `Clock` can be swapped for `Clock.fixed` in unit tests. Creating the `ConnectionFactory` must use the matching provider:
 
-- Classic 6.x: `org.apache.activemq:activemq-client` và `org.apache.activemq.ActiveMQConnectionFactory` — OpenWire.
-- Artemis 2.x: `org.apache.artemis:artemis-jakarta-client` và `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` — Core.
+- Classic 6.x: `org.apache.activemq:activemq-client` and `org.apache.activemq.ActiveMQConnectionFactory` — OpenWire.
+- Artemis 2.x: `org.apache.artemis:artemis-jakarta-client` and `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` — Core.
 
-Ví dụ dependency Jakarta cho Artemis:
+Example Jakarta dependency for Artemis:
 
 ```xml
 <dependency>
@@ -296,11 +296,11 @@ Ví dụ dependency Jakarta cho Artemis:
 </dependency>
 ```
 
-**Giới hạn của công thức:** TTL được provider neo vào **thời điểm send thực tế**, có thể muộn hơn thời điểm ứng dụng tính `remaining`. Biên an toàn giúp giảm sai số nhưng **không bảo đảm** tuyệt đối khi đồng hồ lệch hoặc quá trình gửi bị treo. Do đó producer vẫn phải giữ deadline tuyệt đối trong message và consumer phải xác nhận lại trước khi có side effect. Khi gửi xảy ra timeout/mất phản hồi, giữ `eventId` và `deadlineEpochMs` cố định để retry/idempotency; đừng tạo event ID/deadline mới.
+**Formula limitation:** TTL is anchored by the provider to the **actual send time**, which can be later than when the application computed `remaining`. The safety margin shrinks discrepancy, yet **cannot guarantee** perfection under clock skew or stalled sends. Therefore, producers must still embed the absolute deadline in the message and consumers must re-verify before side effects. If a send times out or loses its response, keep `eventId` and `deadlineEpochMs` fixed for retries/idempotency; do not mint a new event ID or deadline.
 
-### 6.2. Consumer kiểm tra lại thời điểm hữu ích
+### 6.2. Consumer Re-Checking Useful Lifetime
 
-Kể cả khi broker đã giao message trước `JMSExpiration`, worker có thể chờ trong RAM, xử lý chậm hoặc bị tạm dừng. Đặt kiểm tra deadline tại **điểm trước khi thay đổi nghiệp vụ**:
+Even when the broker delivers a message before `JMSExpiration`, a worker can stall in memory, run slowly, or pause. Place the deadline check **right before mutating business state**:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -324,8 +324,8 @@ public final class DeadlineConsumer {
 
             String eventId = message.getStringProperty("eventId");
             if (!message.propertyExists("businessDeadlineEpochMs")) {
-                // Chính sách lab: thiếu deadline -> bỏ qua, ghi metric;
-                // production phải xử lý theo contract/schema của hệ thống.
+                // Lab policy: missing deadline -> skip, record metric;
+                // production must handle per system contract/schema.
                 System.out.println("REJECT_MISSING_DEADLINE " + eventId);
                 context.commit();
                 return;
@@ -333,14 +333,14 @@ public final class DeadlineConsumer {
 
             long deadline = message.getLongProperty("businessDeadlineEpochMs");
             if (clock.millis() >= deadline) {
-                // Quá hạn nghiệp vụ: ACK bằng commit để không rollback vô hạn.
-                // Audit bằng eventId; không gọi side effect.
+                // Business overdue: ACK via commit to avoid infinite rollback.
+                // Audit by eventId; execute no side effect.
                 System.out.println("SKIP_STALE " + eventId);
                 context.commit();
                 return;
             }
 
-            // Ví dụ: phép biến đổi chỉ trong RAM; chưa thực hiện side effect.
+            // Example: in-memory transformation only; no side effect executed yet.
             String body = message.getBody(String.class);
             System.out.println("READY_TO_PROCESS " + eventId + " " + body);
             context.commit();
@@ -349,22 +349,22 @@ public final class DeadlineConsumer {
 }
 ```
 
-Trong hệ thống thật, đừng `commit()` input sau dòng `READY_TO_PROCESS` nếu chưa hoàn tất xử lý được bảo đảm. Nếu có DB/HTTP side effect, phải thiết kế transaction/outbox/idempotency và **kiểm tra deadline ngay trước side effect**. Đối với message đã được nhận nhưng đang xử lý chậm, kiểm tra hạn một lần lúc `receive()` chưa đủ.
+In real systems, do not `commit()` the input after `READY_TO_PROCESS` unless processing completion is guaranteed. When DB/HTTP side effects exist, design transactions/outbox/idempotency and **check the deadline right before the side effect**. For messages received on time that execute slowly, checking once at `receive()` is not enough.
 
-**Phân loại bỏ qua nên có metric riêng:**
+**Skip classification should use separate metrics:**
 
-- `BROKER_EXPIRED`: broker tự hết hạn message chưa được giao.
-- `APP_STALE`: consumer nhận được message nhưng kiểm tra deadline nghiệp vụ không còn hợp lệ.
-- `APP_REJECTED`: thiếu/sai schema, không có deadline hợp lệ.
-- `PROCESSED`: đã hoàn tất side effect đúng hạn theo quy trình nghiệp vụ.
+- `BROKER_EXPIRED`: broker expired an undelivered message.
+- `APP_STALE`: consumer received the message, yet business deadline check failed.
+- `APP_REJECTED`: missing/malformed schema, no valid deadline.
+- `PROCESSED`: side effect completed on time per business workflow.
 
-Đừng gom tất cả vào `ERROR` hay retry liên tục message chắc chắn đã quá hạn. Một message stale cần xử lý như một **quyết định được ghi nhận**, không phải lỗi tạm thời.
+Do not lump everything into `ERROR` or continuously retry a clearly overdue message. A stale message should be handled as a **recorded decision**, not a transient failure.
 
-## 7. Lab Artemis: chứng minh broker hết hạn và chuyển expiry queue
+## 7. Artemis Lab: Proving Broker Expiration and Routing to the Expiry Queue
 
-Lab này **không sử dụng DLQ**, chỉ expiry address riêng `quotes.expired`. Giả định các fragment ở mục 4.1 đã được áp dụng và broker `Artemis 2.57.x` đang chạy với Core protocol trên `tcp://127.0.0.1:61616`. Chỉ chạy trên queue lab trống, một producer và không có consumer khác.
+This lab **does not use a DLQ**, only the dedicated expiry address `quotes.expired`. Assume the fragments from Section 4.1 are applied and `Artemis 2.57.x` is running with Core protocol on `tcp://127.0.0.1:61616`. Run only on an empty lab queue, with one producer and no other consumers.
 
-### 7.1. Probe Java
+### 7.1. Java Probe
 
 ```java
 import jakarta.jms.DeliveryMode;
@@ -386,7 +386,7 @@ public final class ArtemisExpiryProbe {
         ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(
             "tcp://127.0.0.1:61616");
         try {
-            // Không có consumer ở source lúc message còn sống.
+            // No consumer on source while message is still alive.
             try (JMSContext sender = factory.createContext(user, password)) {
                 sender.createProducer()
                     .setDeliveryMode(DeliveryMode.PERSISTENT)
@@ -395,7 +395,7 @@ public final class ArtemisExpiryProbe {
                     .send(sender.createQueue("quotes.live"), "expired-quote");
             }
 
-            // Chờ vượt TTL. Không dùng 1.500 ms sát ranh giới clock.
+            // Wait past TTL. Avoid 1,500 ms right on the clock boundary.
             Thread.sleep(3_000L);
 
             try (JMSContext source = factory.createContext(user, password)) {
@@ -407,7 +407,7 @@ public final class ArtemisExpiryProbe {
                 }
             }
 
-            // Expiry queue được tách riêng, không tiêu thụ queue DLQ.
+            // Expiry queue is separate; do not consume the DLQ.
             try (JMSContext inspect = factory.createContext(user, password)) {
                 Message expired = inspect.createConsumer(
                     inspect.createQueue("quotes.expired")).receive(10_000L);
@@ -429,64 +429,64 @@ public final class ArtemisExpiryProbe {
 }
 ```
 
-**Điểm cần hiểu trước khi chạy:** ví dụ dùng consumer `AUTO_ACKNOWLEDGE` ở queue expiry nên **sẽ tiêu thụ bản ghi expiry của lab**. Nó không dành cho queue audit production. Với các lần chạy lặp, bảo đảm queue được cô lập; nếu đã có message expiry cũ, consumer có thể đọc message khác trước, làm assertion thất bại. Khi kiểm tra thực tế có dữ liệu, dùng `QueueBrowser` hoặc management API read-only và lọc theo ID thay vì ack bừa.
+**Important points before running:** the example uses an `AUTO_ACKNOWLEDGE` consumer on the expiry queue, so it **will consume the lab expiry record**. It is not meant for a production audit queue. For repeated runs, ensure the queue is isolated; if older expiry messages exist, the consumer may read another message first and fail the assertion. When inspecting real queues with live data, use `QueueBrowser` or read-only management APIs filtered by ID rather than ACKing indiscriminately.
 
-**Kết quả mong đợi:** không có message nào được nhận từ `quotes.live` sau 3 giây; có một message cùng `labEventId` ở `quotes.expired`; property `_AMQ_ACTUAL_EXPIRY` giúp thấy lúc broker thực sự chuyển expiry. Nếu broker dùng scan period mặc định 30 giây thay vì 1 giây, cần tăng thời gian quan sát/poll expiry queue; **không** suy rằng một lần `receive(1000)` trả null có nghĩa message đã được chuyển ngay lập tức.
+**Expected result:** no message received from `quotes.live` after 3 seconds; one message with matching `labEventId` in `quotes.expired`; `_AMQ_ACTUAL_EXPIRY` reveals when the broker actually processed expiry. If the broker uses the default 30-second scan period instead of 1 second, increase observation/poll time on the expiry queue; **do not** infer from a single `receive(1000)` returning null that the message should have moved instantaneously.
 
-### 7.2. Bốn phép thử phát hiện lỗi thiết kế
+### 7.2. Four Tests That Catch Design Bugs
 
-| Kịch bản | Cách thử | Điều cần xác minh |
+| Scenario | How to Test | What to Verify |
 |---|---|---|
-| **A — hết hạn trước consumer** | TTL 1,5s, không tạo consumer trong 3s | Không giao mới; Artemis chuyển message sang expiry queue khi được quét |
-| **B — đã nhận trước hạn, xử lý quá lâu** | Consumer nhận trong 0,5s, chờ 2,5s rồi mới tới side effect | Code kiểm tra `businessDeadlineEpochMs` và **không** làm side effect muộn |
-| **C — deliveryDelay lớn hơn TTL** | `setDeliveryDelay(5000)`, `setTimeToLive(1500)` | Message có thể expired trước khi đủ điều kiện giao; không giả định vẫn sẽ nhận sau 5s |
-| **D — transactional send commit muộn** | Gửi lúc T0 với TTL 1,5s trong transacted Session; commit sau T0+3s | Hạn bắt đầu lúc **send**, không gia hạn từ commit |
-| **E — retry làm trôi deadline** | Tạo event deadline T0+5s; gửi ở T0+4s, retry ở T0+6s | Retry ở T0+6s bị **skip**, không phát với TTL gốc 5s |
+| **A — expires before consumer** | TTL 1.5s, no consumer for 3s | No fresh delivery; Artemis moves message to expiry queue when scanned |
+| **B — received on time, slow processing** | Consumer receives within 0.5s, waits 2.5s before side effect | Code checks `businessDeadlineEpochMs` and executes **no** late side effect |
+| **C — deliveryDelay exceeds TTL** | `setDeliveryDelay(5000)`, `setTimeToLive(1500)` | Message may expire before becoming deliverable; do not assume receipt after 5s |
+| **D — late commit on transacted send** | Send at T0 with TTL 1.5s in transacted Session; commit at T0+3s | Lifetime starts at **send**, not extended from commit |
+| **E — retry drifts past deadline** | Create event with deadline T0+5s; send at T0+4s, retry at T0+6s | Retry at T0+6s is **skipped**, not published with original 5s TTL |
 
-Kịch bản B và E quan trọng hơn một phép thử broker thuần túy vì chúng chứng minh **không tạo tác dụng nghiệp vụ sau deadline**. Bài lab chỉ đo kết quả dự kiến; các ví dụ code trên chưa được thực thi trong môi trường học này.
+Scenarios B and E matter more than pure broker tests because they prove **no business side effect occurs past the deadline**. This lab outlines expected outcomes only; the code snippets above have not been executed in this learning environment.
 
-## 8. Các lỗi triển khai thường gặp
+## 8. Common Implementation Mistakes
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách kiểm tra và xử lý |
+| Symptom | Likely Cause | Check and Fix |
 |---|---|---|
-| Message tưởng phải hết hạn nhưng còn trong queue | TTL bị đặt `0`, policy `no-expiry`, hoặc scan chưa tới | Xem `JMSExpiration`, cấu hình address-setting, chu kỳ expiry reaper |
-| Message biến mất khỏi source nhưng không ở expiry queue Artemis | `expiry-address` chưa đặt, không có queue đích hoặc policy khác đang hiệu lực | Xem `broker.xml` hiệu lực, log và address/queue thực |
-| Classic có expired message trong DLQ chung | `processExpired` còn bật theo dead-letter strategy | Quyết định cần audit hay drop, cấu hình prefix/strategy phù hợp |
-| Có expired message nhưng consumer vẫn đã xử lý | Message được nhận trước hết hạn, hoặc có race/prefetch/clock skew | Kiểm tra `businessDeadlineEpochMs` ngay trước side effect |
-| Retry gửi lại message vô hạn thời gian | Mỗi retry dùng TTL ban đầu như lúc tạo event | Giữ deadline tuyệt đối, tính TTL còn lại; quá hạn thì không gửi |
-| Message hết hạn quá sớm ở broker | Clock producer và broker lệch, TTL quá ngắn cho latency thực | Đồng bộ thời gian, quan sát `JMSExpiration`, tăng safety margin phù hợp |
-| Queue expiry phình liên tục | Chưa có retention, không có workflow rà soát/xử lý | Đặt retention riêng và cảnh báo backlog/tuổi oldest message |
-| Message hết hạn nhiều dù producer nhanh | Consumer chậm, backlog/paging, tắc downstream, TTL thấp hơn thời gian chờ | Đo age of oldest, enqueue-to-consume latency, throughput và expiry rate |
-| Bật `min-expiry-delay` khiến message cũ vẫn sống | Broker đã gia hạn TTL tối thiểu | Xem thứ tự ưu tiên `no-expiry` / `expiry-delay` / min-max |
+| Message expected to expire remains in queue | TTL set to `0`, `no-expiry` policy, or scan hasn't run yet | Inspect `JMSExpiration`, address-setting config, expiry reaper interval |
+| Message vanished from source yet missing from Artemis expiry queue | `expiry-address` unset, no target queue, or another policy in effect | Inspect effective `broker.xml`, logs, and actual addresses/queues |
+| Classic places expired messages in shared DLQ | `processExpired` still enabled per dead-letter strategy | Decide audit vs. drop; configure appropriate prefix/strategy |
+| Expired message still processed by consumer | Received before expiration, or race/prefetch/clock skew | Check `businessDeadlineEpochMs` right before side effect |
+| Retries resend message indefinitely | Every retry reuses original TTL from creation | Store absolute deadline, compute remaining TTL; skip if expired |
+| Messages expire too early on broker | Clock skew between producer and broker, TTL too tight for real latency | Sync time, inspect `JMSExpiration`, increase safety margin appropriately |
+| Expiry queue grows unbounded | No retention, no review/remediation workflow | Set separate retention and alert on backlog/oldest message age |
+| Many expirations despite fast producer | Slow consumers, backlog/paging, downstream stall, TTL shorter than wait time | Measure oldest age, enqueue-to-consume latency, throughput, expiry rate |
+| Enabling `min-expiry-delay` keeps stale messages alive | Broker raised minimum TTL | Review precedence of `no-expiry` / `expiry-delay` / min-max |
 
-## 9. Quyết định bỏ qua, lưu giữ hay xử lý thông điệp đã stale
+## 9. Deciding to Discard, Retain, or Handle Stale Messages
 
-Khi message hết hạn hoặc quá thời điểm hữu ích, đừng mặc định “đó là lỗi nên retry”:
+When a message expires or passes its useful time, do not assume “it's an error, so retry”:
 
-1. **Chỉ bỏ đi** nếu dữ liệu thực sự không còn giá trị và việc mất nó là chính sách được phê duyệt, ví dụ tick giá cũ có tick mới thay thế.
-2. **Đưa vào expiry/audit queue** nếu cần điều tra nguyên nhân chậm trễ, đối soát SLA hoặc khôi phục có kiểm soát. Không gửi tự động message stale trở lại queue nguồn nếu deadline đã qua.
-3. **Chuyển thành sự kiện khác** như `QuoteExpired` hoặc `TaskTimedOut` khi nghiệp vụ cần biết sự kiện đã mất hiệu lực. Event kết quả này có **eventId, loại, schema và TTL riêng**, không kéo dài tính hợp lệ của sự kiện gốc.
-4. **Escalate hoặc yêu cầu quyết định thủ công** khi đó là lệnh tài chính, thanh toán, an toàn hoặc dữ liệu bắt buộc. TTL không phải quyền tự động xóa trách nhiệm xử lý nghiệp vụ.
+1. **Discard only** if the data genuinely has no remaining value and dropping it is an approved policy—for instance, an old price tick superseded by newer ticks.
+2. **Route to an expiry/audit queue** when you need to investigate slowdowns, reconcile SLAs, or recover in a controlled manner. Never automatically route stale messages back to the source queue if the deadline has passed.
+3. **Transform into another event** such as `QuoteExpired` or `TaskTimedOut` when downstream logic needs to know validity lapsed. This resulting event has its **own `eventId`, type, schema, and TTL**, without extending the original event's validity.
+4. **Escalate or require manual resolution** for financial, payment, safety, or mandatory commands. TTL is not an automatic license to erase business obligations.
 
-Trong pipeline nhiều hop, mỗi hop phải **truyền nguyên deadline nghiệp vụ ban đầu**. Nếu hop B đọc message cũ rồi gửi kết quả đi với TTL mới hoàn toàn, message “sống lại” dù ý nghĩa đã hết. Với một số loại dữ liệu, nên đánh dấu **phiên bản** hoặc **sequence number** để bỏ thông tin cũ hơn dù nó còn TTL; TTL không đảm bảo thứ tự.
+In multi-hop pipelines, every hop must **propagate the original business deadline**. If hop B reads an old message and sends the outcome onward with a brand-new TTL, the message “comes back to life” even though its meaning expired. For certain data types, attach a **version** or **sequence number** to discard older info even while TTL remains; TTL does not guarantee ordering.
 
-## 10. Checklist nghiệm thu
+## 10. Acceptance Checklist
 
-- [ ] Producer đặt TTL **bằng mili giây** và biết rõ `0` nghĩa là **không hết hạn**.
-- [ ] `JMSExpiration` được phân biệt với `businessDeadlineEpochMs`; transacted send **không** đẩy điểm bắt đầu TTL sang lúc commit.
-- [ ] Retry/outbox giữ nguyên `eventId` và deadline tuyệt đối, tính lại phần thời gian còn lại; không tạo TTL mới sau khi đã quá hạn.
-- [ ] Consumer kiểm tra deadline trước side effect, kể cả khi broker vừa phân phối message hợp lệ về TTL.
-- [ ] Artemis có `expiry-address`/queue đích hợp lệ hoặc chủ đích drop; không lẫn với DLQ; retention của expiry queue được quyết định rõ.
-- [ ] Classic đã review `processExpired` và dead-letter strategy, không tạo vòng lặp expiration ở DLQ.
-- [ ] Đã kiểm thử hết hạn khi backlog, delivery delay lớn hơn TTL, commit muộn, retry và clock skew.
-- [ ] Có metrics cho expiry rate, thời gian nằm trong queue, backlog expiry và số sự kiện `APP_STALE`.
+- [ ] Producer sets TTL **in milliseconds** and understands `0` means **no expiration**.
+- [ ] `JMSExpiration` is distinguished from `businessDeadlineEpochMs`; transacted sends do **not** shift TTL start to commit time.
+- [ ] Retries/outbox preserve `eventId` and absolute deadline, recomputing remaining time; no fresh TTL after deadline passes.
+- [ ] Consumer checks deadline before side effects, even when the broker just delivered a TTL-valid message.
+- [ ] Artemis has a valid `expiry-address`/target queue or intentional drop; not conflated with DLQ; expiry queue retention is explicitly decided.
+- [ ] Classic reviewed `processExpired` and dead-letter strategy, avoiding expiration loops on DLQs.
+- [ ] Tested expiration under backlog, delivery delay greater than TTL, late commit, retries, and clock skew.
+- [ ] Metrics cover expiry rate, queue dwell time, expiry backlog, and `APP_STALE` counts.
 
-**Kết luận:** JMS TTL làm giảm nguy cơ **giao message đã quá hạn kỹ thuật**, nhưng không bảo đảm **không có tác dụng nghiệp vụ khi message đã stale**. Hệ thống đáng tin cậy phải giữ một deadline bất biến xuyên mọi lần gửi lại/chuyển tiếp, áp dụng policy expiry phù hợp ở Classic/Artemis và để consumer kiểm tra deadline ở điểm đưa ra quyết định cuối cùng.
+**Conclusion:** JMS TTL lowers the chance of **delivering technically expired messages**, yet does not guarantee **zero business side effects from stale messages**. A reliable system preserves an immutable deadline across all retries/forwards, applies appropriate expiry policies in Classic/Artemis, and validates the deadline at the consumer right at the final decision point.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-1. [Jakarta Messaging 3.1 — JMSProducer.setTimeToLive](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/JMSProducer.html): `JMSExpiration`, TTL 0, thời điểm send và delivery delay.
-2. [Jakarta Messaging 3.1 — MessageProducer](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/MessageProducer.html): TTL qua `setTimeToLive` hoặc tham số `send`.
-3. [Apache Artemis 2.57.0 — Message Expiry](https://artemis.apache.org/components/artemis/documentation/latest/message-expiry.html): expiry address, `_AMQ_ACTUAL_EXPIRY`, `no-expiry`, `expiry-delay`, min/max và reaper.
-4. [ActiveMQ Classic — Message Expiry](https://activemq.apache.org/components/classic/documentation/message-expiry): cách tính và kiểm tra `JMSExpiration` ở broker/client, đồng hồ hệ thống.
-5. [ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): `processExpired` và cảnh báo về expiration trên DLQ.
+1. [Jakarta Messaging 3.1 — JMSProducer.setTimeToLive](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/JMSProducer.html): `JMSExpiration`, TTL 0, send timing, and delivery delay.
+2. [Jakarta Messaging 3.1 — MessageProducer](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/MessageProducer.html): TTL via `setTimeToLive` or `send` parameter.
+3. [Apache Artemis 2.57.0 — Message Expiry](https://artemis.apache.org/components/artemis/documentation/latest/message-expiry.html): expiry address, `_AMQ_ACTUAL_EXPIRY`, `no-expiry`, `expiry-delay`, min/max, and reaper.
+4. [ActiveMQ Classic — Message Expiry](https://activemq.apache.org/components/classic/documentation/message-expiry): computing and checking `JMSExpiration` on broker/client, system clocks.
+5. [ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): `processExpired` and warnings about expiration on DLQs.

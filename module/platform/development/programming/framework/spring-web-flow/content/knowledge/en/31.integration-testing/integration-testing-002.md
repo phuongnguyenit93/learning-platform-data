@@ -1,59 +1,59 @@
-# Kiểm tra FlowHandlerMapping, adapter và ViewResolver
+# Testing FlowHandlerMapping, Adapter, and ViewResolver
 
-**Spring Web Flow** giúp mô hình hóa hành trình web nhiều bước qua **state, event, transition và subflow**. Khi tích hợp với Spring MVC, một đường dẫn như `/checkout` có thể bắt đầu flow; request tiếp theo gửi event `next`, `back` hoặc `confirm` để tiếp tục execution đang có. Trong flow, các màn hình nhập liệu thực hiện **form binding và validation**, còn `action-state` xử lý nghiệp vụ và chọn nhánh theo event; dữ liệu tồn tại qua những request khác nhau nhờ các scope và cơ chế lưu execution.
+**Spring Web Flow** models multi-step web journeys using **states, events, transitions, and subflows**. When integrated with Spring MVC, a path such as `/checkout` can start a flow; subsequent requests send `next`, `back`, or `confirm` events to resume the active execution. Within the flow, input screens perform **form binding and validation**, while `action-state` executes business logic and selects branches by event; data persists across requests via scopes and execution storage.
 
-Các kiểm thử chỉ gọi trực tiếp `FlowExecutor` có thể xác minh state và transition nhưng chưa chứng minh **request HTTP thực sự được đưa đến Web Flow**, **adapter có khởi động/tiếp tục đúng execution** và **view được giải quyết bằng cấu hình của Spring MVC**. Đây là nội dung trung tâm của chương **Kiểm thử tích hợp**: **kiểm tra `FlowHandlerMapping`, `FlowHandlerAdapter` và `ViewResolver` như một chuỗi hoàn chỉnh**, từ URL đến màn hình kết quả.
+Tests that only invoke `FlowExecutor` directly can verify states and transitions, yet still fail to prove **HTTP requests actually reach Web Flow**, **the adapter launches/resumes the right execution**, and **views are resolved using the Spring MVC configuration**. This is the central topic of the **Integration Testing** chapter: **testing `FlowHandlerMapping`, `FlowHandlerAdapter`, and `ViewResolver` as a complete chain**, from URL to outcome screen.
 
-## 1. Đường đi của request trong ứng dụng tích hợp
+## 1. The Request Path in an Integrated Application
 
-Trong cấu hình Spring MVC truyền thống, `DispatcherServlet` nhận request và hỏi các `HandlerMapping` xem thành phần nào xử lý URL. `FlowHandlerMapping` nhận diện URL của flow đã đăng ký, `FlowHandlerAdapter` điều phối với `FlowExecutor`, rồi Web Flow xử lý state/event và yêu cầu render view thông qua cơ chế tạo view thích hợp.
+In a classic Spring MVC setup, `DispatcherServlet` receives a request and asks its `HandlerMapping` beans which component handles the URL. `FlowHandlerMapping` identifies URLs of registered flows, `FlowHandlerAdapter` coordinates with `FlowExecutor`, and Web Flow processes states/events and requests view rendering through the appropriate view creation mechanism.
 
 ```mermaid
 flowchart TD
-    R["Browser<br/>GET /checkout hoặc POST event"] --> D["DispatcherServlet"]
-    D --> M{"Các HandlerMapping"}
-    M -->|"Flow URL"| FHM["FlowHandlerMapping<br/>tra cứu flow ID"]
-    M -->|"MVC URL"| MVC["Controller thông thường"]
+    R["Browser<br/>GET /checkout or POST event"] --> D["DispatcherServlet"]
+    D --> M{"HandlerMappings"}
+    M -->|"Flow URL"| FHM["FlowHandlerMapping<br/>look up flow ID"]
+    M -->|"MVC URL"| MVC["Regular Controller"]
     FHM --> FHA["FlowHandlerAdapter"]
     FHA --> EX["FlowExecutor"]
-    EX --> REG["FlowDefinitionRegistry<br/>checkout, flow con..."]
+    EX --> REG["FlowDefinitionRegistry<br/>checkout, subflows..."]
     EX --> RUN["FlowExecution<br/>state + scopes + transitions"]
-    RUN -->|"Dừng ở view-state"| VF["MVC ViewFactoryCreator"]
+    RUN -->|"Paused at view-state"| VF["MVC ViewFactoryCreator"]
     VF --> VR["Spring MVC ViewResolver"]
-    VR --> V["JSP / Thymeleaf / view tương ứng"]
+    VR --> V["JSP / Thymeleaf / corresponding view"]
     RUN -->|"end-state / redirect"| RESP["HTTP response"]
     V --> RESP
 ```
 
-Các bước quan trọng cần hiểu:
+Key steps to understand:
 
-1. **Mapping:** request `/checkout` được liên kết với flow `checkout`; URL khác vẫn có thể do MVC controller xử lý.
-2. **Adapter:** Web Flow được thực thi qua `FlowExecutor`; adapter chọn đường khởi động hay tiếp tục execution theo request.
-3. **Execution:** event và dữ liệu request làm flow đi qua các state; với `view-state`, binder và validator có thể chặn transition nếu input không hợp lệ.
-4. **View resolution:** tên view mà flow yêu cầu được giải quyết thành view thật bằng các resolver đã cấu hình cho Web Flow.
-5. **HTTP/session:** response, redirect, execution key và session giúp trình duyệt tiếp tục hành trình qua các request.
+1. **Mapping:** a `/checkout` request is linked to the `checkout` flow; other URLs can still be handled by MVC controllers.
+2. **Adapter:** Web Flow runs through `FlowExecutor`; the adapter decides whether to launch or resume an execution based on the request.
+3. **Execution:** events and request data move the flow through states; for a `view-state`, the binder and validator may block the transition if input is invalid.
+4. **View resolution:** the view name requested by the flow is resolved into a real view using the resolvers configured for Web Flow.
+5. **HTTP/session:** responses, redirects, execution keys, and sessions allow the browser to continue the journey across requests.
 
-**Mỗi lớp có trách nhiệm riêng.** Mapping đúng chưa chứng minh binding đúng; `FlowExecutor` chạy đúng chưa chứng minh `ViewResolver` tìm được template; màn hình hiển thị đúng chưa đảm bảo request kế tiếp tiếp tục cùng execution.
+**Each layer has a distinct responsibility.** Correct mapping does not prove binding works; a working `FlowExecutor` does not prove `ViewResolver` can find templates; a correctly rendered screen does not guarantee the next request resumes the same execution.
 
-## 2. Vai trò của ba thành phần cần kiểm tra
+## 2. Roles of the Three Components Under Test
 
-| Thành phần | Chức năng | Bằng chứng mong đợi trong test |
+| Component | Responsibility | Expected Evidence in Tests |
 | --- | --- | --- |
-| `FlowHandlerMapping` | Kết nối URL đến `FlowHandler` cho flow đã đăng ký | URL `/checkout` được xử lý bởi Web Flow; URL MVC không bị chiếm nhầm |
-| `FlowHandlerAdapter` | Kết nối `FlowHandler` với `FlowExecutor`, xử lý launch/resume và response | Request đầu khởi động flow; request có execution key và event tiếp tục đúng state |
-| `ViewResolver` thông qua `MvcViewFactoryCreator` | Biến view name trong flow thành Spring MVC `View` | `checkout/form` được giải quyết thành view/template cần thiết; lỗi view được nhận diện |
+| `FlowHandlerMapping` | Connects URLs to a `FlowHandler` for registered flows | `/checkout` URL is handled by Web Flow; MVC URLs are not mistakenly hijacked |
+| `FlowHandlerAdapter` | Connects `FlowHandler` with `FlowExecutor`, handling launch/resume and responses | Initial request launches the flow; requests with an execution key and event resume the right state |
+| `ViewResolver` via `MvcViewFactoryCreator` | Turns flow view names into Spring MVC `View` instances | `checkout/form` resolves to the required view/template; view errors are caught |
 
-Ngoài ra, `FlowDefinitionRegistry` và `FlowExecutor` là phụ thuộc bắt buộc của đường xử lý. Một integration test thiếu registry thật, thiếu adapter hoặc thay toàn bộ engine bằng mock chỉ kiểm thử một phần của chuỗi.
+In addition, `FlowDefinitionRegistry` and `FlowExecutor` are mandatory dependencies of the processing chain. An integration test missing a real registry, missing the adapter, or mocking out the entire engine only tests part of the chain.
 
-### Vì sao nhiều handler mapping có thể gây lỗi?
+### Why Can Multiple Handler Mappings Cause Bugs?
 
-Spring MVC có thể đồng thời chứa `RequestMappingHandlerMapping` cho `@Controller`, handler cho static resource và `FlowHandlerMapping`. Chúng được xét theo **thứ tự ưu tiên** (`order` hoặc cấu hình tương đương). Nếu `/checkout` vừa là endpoint controller vừa là flow ID, mapping có ưu tiên cao hơn có thể nhận request trước.
+Spring MVC can simultaneously contain `RequestMappingHandlerMapping` for `@Controller`, handlers for static resources, and `FlowHandlerMapping`. They are consulted in **priority order** (`order` or equivalent configuration). If `/checkout` is both a controller endpoint and a flow ID, whichever mapping has higher priority can intercept the request first.
 
-Vì vậy bài test cần kiểm tra **handler thực tế được chọn** thay vì chỉ mong HTTP trả 200. Response thành công có thể tới từ một controller khác, khiến flow chưa từng được khởi động.
+Therefore, tests should verify **the actual handler selected** rather than merely expecting HTTP 200. A successful response might come from another controller, meaning the flow was never even launched.
 
-## 3. Cấu hình tích hợp mẫu
+## 3. Sample Integration Configuration
 
-Ví dụ dưới đây sử dụng cách cấu hình XML thường gặp của **Spring Web Flow 2.x**. Đây là mẫu tham khảo để hiểu các mối nối; tên namespace, phiên bản Spring MVC và kiểu view công nghệ của dự án thật cần tương thích với thư viện được triển khai.
+The example below uses a common XML configuration style for **Spring Web Flow 2.x**. This is a reference sample to show how the pieces connect; namespaces, Spring MVC version, and view technology in a real project must match the deployed libraries.
 
 ```xml
 <beans xmlns="http://www.springframework.org/schema/beans"
@@ -65,7 +65,7 @@ Ví dụ dưới đây sử dụng cách cấu hình XML thường gặp của *
          http://www.springframework.org/schema/webflow-config
          http://www.springframework.org/schema/webflow-config/spring-webflow-config.xsd">
 
-    <!-- Flow registry cung cấp định nghĩa cho engine. -->
+    <!-- Flow registry provides definitions for the engine. -->
     <webflow:flow-registry id="flowRegistry"
                            base-path="/WEB-INF/flows"
                            flow-builder-services="flowBuilderServices">
@@ -76,7 +76,7 @@ Ví dụ dưới đây sử dụng cách cấu hình XML thường gặp của *
     <webflow:flow-executor id="flowExecutor"
                            flow-registry="flowRegistry" />
 
-    <!-- Cho phép Web Flow tạo view bằng cơ chế Spring MVC. -->
+    <!-- Enables Web Flow to create views using Spring MVC mechanisms. -->
     <webflow:flow-builder-services id="flowBuilderServices"
                                    view-factory-creator="mvcViewFactoryCreator" />
 
@@ -95,7 +95,7 @@ Ví dụ dưới đây sử dụng cách cấu hình XML thường gặp của *
         <property name="suffix" value=".jsp" />
     </bean>
 
-    <!-- DispatcherServlet cần thấy hai bean tích hợp này. -->
+    <!-- DispatcherServlet must see these two integration beans. -->
     <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerMapping">
         <property name="flowRegistry" ref="flowRegistry" />
         <property name="order" value="0" />
@@ -107,26 +107,26 @@ Ví dụ dưới đây sử dụng cách cấu hình XML thường gặp của *
 </beans>
 ```
 
-Ví dụ có một flow ID `checkout`, một MVC view resolver cho JSP và hai bean mapping/adapter. Trong hệ thống thật, có thể có các `ViewResolver` khác (Thymeleaf, Tiles, resource view...) và cấu hình khác về thứ tự mapping hoặc cách tạo view.
+The example has one flow ID `checkout`, one MVC view resolver for JSP, and the two mapping/adapter beans. In a real system, there may be other `ViewResolver` beans (Thymeleaf, Tiles, resource views, etc.) and different mapping order or view factory settings.
 
-**Điều quan trọng về context:** `FlowHandlerMapping` và `FlowHandlerAdapter` phải được `DispatcherServlet` nhìn thấy trong `WebApplicationContext` mà nó sử dụng (hoặc thông qua quan hệ parent/child context được cấu hình đúng). Việc bean tồn tại ở một context khác chưa bảo đảm servlet hiện tại sẽ sử dụng nó.
+**Important context note:** `FlowHandlerMapping` and `FlowHandlerAdapter` must be visible to `DispatcherServlet` in the `WebApplicationContext` it uses (or via a properly configured parent/child context hierarchy). The mere existence of a bean in another context does not guarantee the active servlet will use it.
 
-### Những phần phải đồng bộ
+### Parts That Must Stay in Sync
 
-| Liên kết cấu hình | Nếu sai sẽ xảy ra gì? |
+| Configuration Link | What Happens If Misconfigured? |
 | --- | --- |
-| `FlowHandlerMapping.flowRegistry` → `flowRegistry` | Không nhận diện đúng URL flow |
-| `FlowHandlerAdapter.flowExecutor` → `flowExecutor` | Handler được tìm thấy nhưng không thể chạy flow đúng |
-| `FlowExecutor.flowRegistry` → `flowRegistry` | Không truy cập được định nghĩa đã đăng ký |
-| `flowRegistry.flow-builder-services` → `flowBuilderServices` | Flow được build với tập service/view factory khác kỳ vọng |
-| `flowBuilderServices.view-factory-creator` → `mvcViewFactoryCreator` | View resolution có thể không dùng resolver MVC dự kiến |
-| `MvcViewFactoryCreator.viewResolvers` → danh sách resolver | Tên view không được giải quyết hoặc bị resolver khác chiếm |
+| `FlowHandlerMapping.flowRegistry` → `flowRegistry` | Flow URLs are not recognized properly |
+| `FlowHandlerAdapter.flowExecutor` → `flowExecutor` | Handler is found but cannot execute the flow properly |
+| `FlowExecutor.flowRegistry` → `flowRegistry` | Registered definitions cannot be accessed |
+| `flowRegistry.flow-builder-services` → `flowBuilderServices` | Flow is built with a different set of services/view factories than expected |
+| `flowBuilderServices.view-factory-creator` → `mvcViewFactoryCreator` | View resolution may bypass the expected MVC resolvers |
+| `MvcViewFactoryCreator.viewResolvers` → resolver list | View names go unresolved or get intercepted by another resolver |
 
-Đừng “sửa” lỗi mapping bằng cách đổi tên view, hoặc sửa lỗi thiếu template bằng cách thay flow ID. Kiểm thử nên chỉ ra chính xác lớp đang sai.
+Do not "fix" a mapping bug by renaming views, or fix a missing template by changing flow IDs. Tests should pinpoint the exact layer that is broken.
 
-## 4. Một flow nhỏ để kiểm tra từ URL đến view
+## 4. A Small Flow to Test from URL to View
 
-Giả sử `checkout.xml` được đăng ký với ID `checkout`:
+Suppose `checkout.xml` is registered with ID `checkout`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -171,24 +171,24 @@ Giả sử `checkout.xml` được đăng ký với ID `checkout`:
 </flow>
 ```
 
-Ví dụ giả định `CheckoutForm.quantity` là `Integer`, validation có quy tắc số lượng lớn hơn 0, và `orderAction.submit` trả event `success` hoặc `failed`. Cần tạo các bean, model, validator và trang JSP trong dự án thực tế.
+The example assumes `CheckoutForm.quantity` is an `Integer`, validation enforces a positive quantity rule, and `orderAction.submit` returns `success` or `failed`. You must provide the beans, model, validator, and JSP pages in an actual project.
 
-Với `InternalResourceViewResolver` trong mục trước, các view name được giải quyết như sau:
+With the `InternalResourceViewResolver` from the previous section, view names resolve as follows:
 
-| Tên view trong flow | Tài nguyên JSP dự kiến |
+| View Name in Flow | Expected JSP Resource |
 | --- | --- |
 | `checkout/form` | `/WEB-INF/views/checkout/form.jsp` |
 | `checkout/review` | `/WEB-INF/views/checkout/review.jsp` |
 | `checkout/error` | `/WEB-INF/views/checkout/error.jsp` |
 | `checkout/completed` | `/WEB-INF/views/checkout/completed.jsp` |
 
-Đây là ánh xạ tên view theo cấu hình `prefix`/`suffix`. Nó không chứng minh JSP tồn tại hoặc đã render đúng; hai vấn đề đó cần kiểm tra tiếp.
+This is view name mapping based on `prefix`/`suffix`. It does not prove the JSP exists or renders without errors; both must be tested further.
 
-## 5. Kiểm tra FlowHandlerMapping: URL nào vào flow?
+## 5. Testing FlowHandlerMapping: Which URLs Enter the Flow?
 
-Bước đầu tiên của integration test là xác minh **handler mà DispatcherServlet chọn**.
+The first step of an integration test is verifying **which handler `DispatcherServlet` chooses**.
 
-Ví dụ test với Spring Test, `MockMvc` và JUnit 5, trong môi trường có cấu hình tương thích:
+Example test using Spring Test, `MockMvc`, and JUnit 5 in a compatibly configured environment:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -234,71 +234,71 @@ class CheckoutFlowMvcTest {
 }
 ```
 
-**Ý nghĩa assertion:** `getHandler() instanceof FlowHandler` xác nhận URL đã được Web Flow tiếp nhận, giúp phát hiện tình huống `@Controller` khác chiếm đường dẫn. Kiểm tra status không lỗi cho biết đường xử lý ban đầu hoàn tất ở mức HTTP. Cấu hình mẫu giả định MVC TestContext thực sự nạp registry, executor, mapping, adapter và tài nguyên XML.
+**Assertion significance:** `getHandler() instanceof FlowHandler` confirms the URL was accepted by Web Flow, helping detect cases where another `@Controller` hijacks the path. Checking for a non-error status indicates the initial processing path completed at the HTTP level. The sample setup assumes the MVC TestContext actually loads the registry, executor, mapping, adapter, and XML resources.
 
-Nếu ứng dụng dùng redirect sau khi khởi động flow, response có thể là **3xx** thay vì **200**. Lúc đó test nên assert mã redirect và `Location` cụ thể theo cấu hình, sau đó đi theo URL mới, thay vì cố buộc mọi request phải trả 200.
+If the application redirects after launching a flow, the response may be **3xx** instead of **200**. In that case, the test should assert the specific redirect status and `Location` according to configuration, then follow the new URL, rather than forcing every request to return 200.
 
-### Kiểm tra tránh chiếm nhầm URL của controller
+### Testing to Avoid Hijacking Controller URLs
 
-Giả sử ứng dụng có `@GetMapping("/products")`. Thêm test cho `GET /products` và kiểm tra handler của endpoint này là controller mong đợi. Điều này quan trọng khi điều chỉnh `order` của `FlowHandlerMapping`: ưu tiên quá cao, ID flow trùng URL controller hoặc đăng ký pattern quá rộng có thể làm định tuyến đổi ngoài ý muốn.
+Suppose the application has `@GetMapping("/products")`. Add a test for `GET /products` and verify that its handler is the expected controller. This matters when adjusting the `order` of `FlowHandlerMapping`: too high a priority, a flow ID matching a controller URL, or overly broad pattern registration can alter routing unexpectedly.
 
-Với một URL không thuộc flow và không có MVC controller nào xử lý, kết quả bình thường có thể là 404. Test nên phân biệt **không tìm thấy flow** với **URL MVC không tồn tại** bằng cách kiểm tra mapping và log phù hợp.
+For a URL belonging to neither a flow nor any MVC controller, the normal outcome may be 404. Tests should distinguish **flow not found** from **nonexistent MVC URL** by inspecting mappings and appropriate logs.
 
-## 6. Kiểm tra FlowHandlerAdapter: launch và resume
+## 6. Testing FlowHandlerAdapter: Launch and Resume
 
-`FlowHandlerAdapter` nhận `FlowHandler` do mapping tìm thấy và sử dụng `FlowExecutor` để vận hành execution. Kiểm thử cần đi qua ít nhất hai lượt HTTP:
+`FlowHandlerAdapter` receives the `FlowHandler` found by the mapping and uses `FlowExecutor` to drive execution. Tests must go through at least two HTTP round-trips:
 
-1. **Launch:** request mở flow `checkout`, đi đến `enterDetails` và tạo execution tương ứng.
-2. **Resume:** request sau tiếp tục chính execution đó, gửi event `next` với dữ liệu form; flow thực hiện binding/validation và chuyển đến `reviewOrder` khi hợp lệ.
+1. **Launch:** the request opens the `checkout` flow, reaches `enterDetails`, and creates the corresponding execution.
+2. **Resume:** the subsequent request resumes that exact execution, sending the `next` event with form data; the flow performs binding/validation and transitions to `reviewOrder` when valid.
 
 ```text
 GET /checkout
   DispatcherServlet → FlowHandlerMapping → FlowHandlerAdapter
   FlowExecutor.launch("checkout")
-  execution ở enterDetails
-  view checkout/form được chọn
+  execution at enterDetails
+  view checkout/form selected
 
-POST /checkout?execution=<key-do-web-flow-sinh>
+POST /checkout?execution=<key-generated-by-web-flow>
   _eventId_next=...
   quantity=3
   FlowHandlerAdapter → FlowExecutor.resume(...)
   bind quantity → validate → transition next → reviewOrder
 ```
 
-**Execution key không nên tự gán cố định trong test**, ví dụ `e1s1`. Key và hình thức URL phụ thuộc cấu hình repository, redirect và cách tạo URL của Web Flow. Hãy lấy URL tiếp tục execution từ response/view đã render hoặc cơ chế kiểm thử cấp ứng dụng phù hợp. Đồng thời giữ cookie/session từ request trước khi thực hiện request tiếp theo.
+**Execution keys should not be hardcoded in tests**, such as `e1s1`. The key and URL structure depend on the repository configuration, redirect settings, and Web Flow's URL generation. Extract the continuation URL from the rendered response/view or via an appropriate application-level test helper. Also preserve cookies/session from the previous request when sending the next request.
 
-### Form phát event đúng cách
+### Forms Firing Events Properly
 
-Trong ví dụ JSP sử dụng URL tiếp tục do Web Flow cung cấp:
+In a JSP example using the continuation URL provided by Web Flow:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
-    <label for="quantity">Số lượng</label>
+    <label for="quantity">Quantity</label>
     <input id="quantity" name="quantity" type="text" />
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form>
 ```
 
-`flowExecutionUrl` là một giá trị phục vụ tiếp tục flow trong cơ chế render view tương ứng. Một ứng dụng có thể dùng cách tạo form action khác; điều quan trọng là request gửi đúng **execution**, **event** và **dữ liệu form**.
+`flowExecutionUrl` is a value used to continue the flow in the corresponding view rendering mechanism. An application may construct the form action differently; what matters is that the request sends the right **execution**, **event**, and **form data**.
 
-Test cần quan sát các trường hợp:
+Tests should observe these cases:
 
-| Request | Kết quả kỳ vọng |
+| Request | Expected Outcome |
 | --- | --- |
-| GET URL flow mới | Khởi động flow và hiển thị/redirect tới view đầu |
-| POST có key hợp lệ + event `next` | Tiếp tục execution hiện tại, không khởi động flow mới |
-| POST `next` với quantity hợp lệ | Model được bind và tới `reviewOrder` |
-| POST `next` với quantity sai kiểu | Ở lại form, có lỗi binding |
-| POST `cancel` với form chưa hợp lệ | Vẫn có thể kết thúc theo `bind="false" validate="false"` |
-| Request với key hết hạn hoặc sai | Được xử lý theo chính sách lỗi execution của ứng dụng |
-| Trùng event `confirm` | Service xử lý gửi lặp an toàn, không tạo đơn trùng |
+| GET fresh flow URL | Launches flow and renders/redirects to initial view |
+| POST with valid key + `next` event | Resumes current execution, does not start a new flow |
+| POST `next` with valid quantity | Model is bound and moves to `reviewOrder` |
+| POST `next` with wrong quantity type | Stays on form with binding error |
+| POST `cancel` with invalid form | Still completes per `bind="false" validate="false"` |
+| Request with expired or invalid key | Handled according to application's execution error policy |
+| Duplicate `confirm` event | Service handles duplicate submissions safely, creates no duplicate order |
 
-Nếu request `POST` luôn quay về `enterDetails` với model mới, cần kiểm tra execution key, session/cookie, cấu hình redirect và repository trước khi nghi ngờ transition.
+If `POST` requests always return to `enterDetails` with a brand-new model, inspect the execution key, session/cookie, redirect settings, and repository before suspecting the transition.
 
-## 7. Kiểm tra ViewResolver và MvcViewFactoryCreator
+## 7. Testing ViewResolver and MvcViewFactoryCreator
 
-Trong ví dụ XML, `MvcViewFactoryCreator` nhận danh sách MVC view resolvers. Khi `view-state` yêu cầu `checkout/form`, hạ tầng tạo view của Web Flow cần giải quyết view name này thành view phù hợp. Với `InternalResourceViewResolver`:
+In the XML example, `MvcViewFactoryCreator` receives the list of MVC view resolvers. When a `view-state` requests `checkout/form`, Web Flow's view infrastructure must resolve this view name to an appropriate view. With `InternalResourceViewResolver`:
 
 ```text
 view name: checkout/form
@@ -307,164 +307,164 @@ suffix:    .jsp
 resolved:  /WEB-INF/views/checkout/form.jsp
 ```
 
-Đối với cấu hình **render trực tiếp** (không redirect tại lượt kiểm thử), một test `MockMvc` có thể xác nhận tên view và URL forward:
+For a **direct render** configuration (no redirect during the tested turn), a `MockMvc` test can assert the view name and forward URL:
 
 ```java
-// Chỉ áp dụng khi request trả trực tiếp view qua InternalResourceViewResolver.
+// Only applies when the request returns the view directly via InternalResourceViewResolver.
 mvc.perform(get("/checkout"))
    .andExpect(status().isOk())
    .andExpect(view().name("checkout/form"))
    .andExpect(forwardedUrl("/WEB-INF/views/checkout/form.jsp"));
 ```
 
-Các static import như `status`, `view` và `forwardedUrl` đến từ `MockMvcResultMatchers`. Nếu cấu hình thực tế redirect trước khi render, cần **theo redirect** bằng request tiếp theo rồi mới assert view; không nên áp đặt snippet trên cho mọi dự án.
+Static imports like `status`, `view`, and `forwardedUrl` come from `MockMvcResultMatchers`. If the actual configuration redirects before rendering, **follow the redirect** with a subsequent request before asserting the view; do not force the snippet above onto every project.
 
-**Giới hạn của MockMvc với JSP:** MockMvc có thể chứng minh view name được chọn và forward tới đường dẫn dự kiến, nhưng **không chạy đầy đủ servlet/JSP engine như một container thật**. Kiểm thử JSP tồn tại, tag library, template render và HTML cuối cùng cần một test với servlet container hoặc trình duyệt phù hợp.
+**MockMvc limitation with JSP:** MockMvc can prove the view name was chosen and forwarded to the expected path, but **does not run a full servlet/JSP engine like a real container**. Verifying JSP existence, tag libraries, template rendering, and final HTML requires a test with a real servlet container or an appropriate browser test.
 
-### Nhiều ViewResolver và thứ tự ưu tiên
+### Multiple ViewResolvers and Priority Order
 
-Khi ứng dụng có nhiều resolvers, cần quan sát:
+When an application has multiple resolvers, verify:
 
-- `MvcViewFactoryCreator` nhận đúng danh sách resolver dự kiến và theo thứ tự đúng.
-- Resolver cho Thymeleaf/JSP/Tiles không giải quyết nhầm tên view của công nghệ khác.
-- Một `InternalResourceViewResolver` có xu hướng xử lý nhiều tên view và thường cần đứng cuối chuỗi khi phối hợp với resolver khác.
-- Đường dẫn thực của tài nguyên phù hợp với tên trong `view-state` và quyền truy cập của container.
-- Các view khác nhau như `checkout/form`, `checkout/review`, `checkout/error` được giải quyết nhất quán.
+- `MvcViewFactoryCreator` receives the exact expected list of resolvers in the right order.
+- Resolvers for Thymeleaf/JSP/Tiles do not mistakenly resolve view names belonging to another technology.
+- An `InternalResourceViewResolver` tends to match many view names and usually needs to be last in the chain when combined with other resolvers.
+- Actual resource paths match the names in `view-state` and container access rules.
+- Different views such as `checkout/form`, `checkout/review`, and `checkout/error` resolve consistently.
 
-Nếu flow chuyển đúng state nhưng trả trang trắng, 404 cho JSP, lỗi template hoặc vòng chuyển hướng, cần kiểm tra phần **view resolution/rendering** riêng với flow transition. Đổi event không giải quyết được tệp template thiếu.
+If the flow transitions to the right state yet returns a blank page, a 404 for the JSP, a template error, or a redirect loop, investigate **view resolution/rendering** separately from flow transitions. Changing events will not fix a missing template file.
 
-## 8. Ma trận tích hợp ba thành phần
+## 8. Integration Matrix for the Three Components
 
-Nên chọn test độc lập cho từng đường đi rồi ghép thành hành trình nhiều request:
+Write isolated tests for each path, then combine them into a multi-request journey:
 
-| Tình huống | Mapping cần đúng | Adapter cần đúng | ViewResolver cần đúng |
+| Scenario | Mapping Must Be Right | Adapter Must Be Right | ViewResolver Must Be Right |
 | --- | --- | --- | --- |
-| `GET /checkout` | Chọn FlowHandler `checkout` | Launch execution | Render hoặc chuyển hướng đến `checkout/form` |
-| Submit `next` hợp lệ | Giữ route đến flow | Resume đúng key, bind và transition | Hiển thị `checkout/review` |
-| Submit `next` lỗi | Giữ route đến flow | Resume, nhận lỗi binding/validation, không tiếp tục | Render lại `checkout/form` có thông báo |
-| Submit `back` | Giữ route đến flow | Resume đúng event, giữ scope | Hiển thị `checkout/form` với dữ liệu |
-| Submit `confirm` thành công | Giữ route đến flow | Gọi action, nhận `success`, kết thúc | Hiển thị/redirect trang hoàn tất phù hợp |
-| Submit `confirm` gặp lỗi kỹ thuật được xử lý | Giữ route đến flow | Nhận event `failed`, sang `technicalError` | Render `checkout/error` |
-| Truy cập `/products` | Trả về handler MVC đúng | Flow adapter không tiếp nhận nhầm | Controller view nếu có |
-| Key hết hạn hoặc sai | Có thể vẫn tới handler flow | Từ chối/khôi phục theo chính sách | Hiển thị trang xử lý lỗi rõ ràng |
+| `GET /checkout` | Selects `checkout` `FlowHandler` | Launches execution | Renders or redirects to `checkout/form` |
+| Submit valid `next` | Keeps routing to flow | Resumes right key, binds and transitions | Displays `checkout/review` |
+| Submit invalid `next` | Keeps routing to flow | Resumes, records binding/validation error, stays put | Re-renders `checkout/form` with messages |
+| Submit `back` | Keeps routing to flow | Resumes right event, preserves scope | Displays `checkout/form` with data |
+| Submit `confirm` succeeding | Keeps routing to flow | Invokes action, receives `success`, ends | Displays/redirects to appropriate completion page |
+| Submit `confirm` with handled technical error | Keeps routing to flow | Receives `failed` event, moves to `technicalError` | Renders `checkout/error` |
+| Access `/products` | Returns right MVC handler | Flow adapter does not intercept wrongly | Controller view if applicable |
+| Expired or invalid key | May still reach flow handler | Rejects/recovers per policy | Renders clear error handling page |
 
-Mỗi case nên kiểm tra **status/redirect**, **handler**, **active state hoặc outcome**, **giá trị model/scope**, **thông báo** và **số lần service được gọi** nếu có side effect. Kiểm tra nhiều góc độ giúp phát hiện những lỗi chỉ xuất hiện khi các thành phần phối hợp.
+Each case should check **status/redirect**, **handler**, **active state or outcome**, **model/scope values**, **messages**, and **service invocation count** when side effects exist. Verifying multiple angles catches bugs that only appear when components interact.
 
-## 9. Binding, validation và thông báo lỗi qua HTTP
+## 9. Binding, Validation, and Error Messages over HTTP
 
-Ở `enterDetails`, binder được phép nhận `quantity`. Test hợp lệ phải xác minh `"3"` từ form được chuyển thành `Integer(3)` trong model. Test sai kiểu và sai quy tắc có bản chất khác nhau:
+In `enterDetails`, the binder allows `quantity`. A valid test must verify `"3"` from the form converts to `Integer(3)` in the model. Type errors and validation rule errors differ in nature:
 
-| Input | Giai đoạn lỗi | Hành vi đúng |
+| Input | Failure Phase | Expected Behavior |
 | --- | --- | --- |
-| `quantity=abc` | Conversion/binding | Thông báo nhập số không hợp lệ; vẫn ở view nhập |
-| `quantity=-2` | Validation | Thông báo số lượng phải dương; chưa chuyển bước |
-| `quantity=3` | Không có lỗi form | Có thể chuyển đến `reviewOrder` |
-| Gửi thêm `approved=true` khi binder không cho phép | Binding bảo vệ property | `approved` không bị cập nhật ngoài quyền |
+| `quantity=abc` | Conversion/binding | Invalid number message; remains on input view |
+| `quantity=-2` | Validation | Quantity must be positive message; does not advance |
+| `quantity=3` | No form errors | Can transition to `reviewOrder` |
+| Extra `approved=true` when binder disallows it | Property binding protection | `approved` is not updated beyond permissions |
 
-**Một validator Java tồn tại trong context không chứng minh Web Flow đã gọi nó**. Integration test cần xác minh toàn bộ chu trình xử lý: lỗi xuất hiện và transition bị chặn, không chỉ gọi trực tiếp `validator.validate(...)`.
+**Having a Java validator bean in the context does not prove Web Flow invoked it**. Integration tests must verify the entire processing cycle: errors appear and transitions are blocked, rather than calling `validator.validate(...)` directly.
 
-Với template, nên kiểm tra message hiển thị bên cạnh đúng trường, giữ giá trị người dùng đã nhập khi bị từ chối và không lộ stack trace. Lỗi nghiệp vụ khi `orderAction.submit` chạy sau đó cần một nhánh riêng; chẳng hạn tồn kho thay đổi không phải lỗi parse `Integer`.
+For templates, verify that messages render next to the right field, user-entered values are retained on rejection, and no stack traces leak. Business errors when `orderAction.submit` runs afterward require a separate branch; for example, insufficient inventory is not an `Integer` parsing error.
 
-Nếu có tích hợp Spring Security/CSRF, POST trong test cũng phải tuân thủ cấu hình bảo vệ. Response 403 vì thiếu CSRF token là lỗi thiết lập request kiểm thử, không chứng minh `FlowHandlerAdapter` hoặc transition sai. Khi dùng `MockMvc`, hãy nạp filter chain phù hợp và cung cấp CSRF token theo cơ chế của ứng dụng.
+If Spring Security/CSRF is integrated, POSTs in tests must also comply with the security setup. A 403 due to a missing CSRF token is a test request setup error, not proof that `FlowHandlerAdapter` or transitions are broken. When using `MockMvc`, load the appropriate filter chain and supply CSRF tokens according to the application's mechanism.
 
-## 10. Kiểm tra session, execution key, redirect và back
+## 10. Testing Sessions, Execution Keys, Redirects, and Back
 
-Một hành trình Web Flow thường kéo dài qua nhiều HTTP request, nên ngoài thành phần MVC cần kiểm tra cơ chế lưu execution.
+A Web Flow journey spans multiple HTTP requests, so beyond MVC components you must test execution persistence.
 
-**Session và cookie.** Request sau phải mang đủ session context để repository tìm được execution cũ. Test nhiều request nên bảo toàn cookie/session đã trả về. Tạo một session mới giữa `enterDetails` và `reviewOrder` có thể khiến engine không khôi phục được execution.
+**Sessions and cookies.** Follow-up requests must carry sufficient session context for the repository to find the existing execution. Multi-request tests should preserve returned cookies/sessions. Creating a new session between `enterDetails` and `reviewOrder` can prevent the engine from restoring the execution.
 
-**Execution key.** URL hoặc form dùng key được tạo bởi engine. Không cố đoán định dạng key và không dùng key của execution A để thao tác execution B. Với một key sai/hết hạn, kiểm tra chính sách ứng dụng: thông báo phiên hết hạn, bắt đầu lại hoặc chuyển sang trang phục hồi theo thiết kế.
+**Execution keys.** URLs or forms use keys generated by the engine. Do not guess key formats and do not use execution A's key to drive execution B. With an invalid/expired key, verify the application's policy: session-expired notice, restart, or routing to a recovery page as designed.
 
-**Redirect.** Flow có thể redirect khi render, sau event hoặc khi kết thúc tùy cấu hình. Test nên phân biệt `302 Location` với `200 view rendered`, và giữ session khi theo redirect. Không nên hard-code giả định “mỗi event tương ứng chính xác một request/response 200”.
+**Redirects.** A flow may redirect when rendering, after an event, or upon completion depending on configuration. Tests should distinguish `302 Location` from `200 view rendered`, and preserve the session when following redirects. Do not hardcode the assumption that "every event maps to an exact 200 request/response."
 
-**Back/refresh.** Người dùng quay lại bằng event `back` hay nút Back của browser có thể tạo các đường đi khác nhau tùy repository và history policy. Hãy kiểm tra dữ liệu `flowScope` vẫn đúng sau khi sửa form, và hành vi request cũ không gây side effect ngoài ý muốn.
+**Back/refresh.** Going back via the `back` event versus the browser Back button can follow different paths depending on repository and history policies. Verify `flowScope` data remains accurate after editing the form, and ensure stale requests do not trigger unwanted side effects.
 
-**Retry.** Nếu `submitOrder` có thể tạo đơn hoặc giữ hàng, service cần hỗ trợ idempotency hoặc kiểm soát gửi lặp. Đường đi HTTP hợp lệ không tự bảo vệ khỏi hai request `confirm`.
+**Retries.** If `submitOrder` creates an order or reserves inventory, the service must support idempotency or duplicate-submission protection. A valid HTTP flow alone does not guard against two `confirm` requests.
 
-### Một kịch bản nhiều request
+### A Multi-Request Scenario
 
 ```text
 Request 1: GET /checkout
-  -> FlowHandlerMapping nhận diện checkout
+  -> FlowHandlerMapping identifies checkout
   -> FlowHandlerAdapter launch
-  -> execution tạo key K1; view enterDetails
+  -> execution creates key K1; view enterDetails
 
-Request 2: POST <flowExecutionUrl chứa K1>
-           event next, quantity=3, cùng session
+Request 2: POST <flowExecutionUrl containing K1>
+           event next, quantity=3, same session
   -> adapter resume
-  -> binder + validator thành công
-  -> view reviewOrder; URL/key tiếp tục theo engine sinh
+  -> binder + validator succeed
+  -> view reviewOrder; continuation URL/key generated by engine
 
-Request 3: POST <URL tiếp tục do Request 2 cung cấp>
-           event back, cùng session
-  -> view enterDetails; quantity dự kiến vẫn là 3
+Request 3: POST <continuation URL provided by Request 2>
+           event back, same session
+  -> view enterDetails; quantity is expected to still be 3
 
-Request 4: POST <URL tiếp tục hiện tại>
+Request 4: POST <current continuation URL>
            event next, quantity=5
-  -> view reviewOrder; model cập nhật thành 5
+  -> view reviewOrder; model updated to 5
 ```
 
-Đừng tái sử dụng `K1` một cách máy móc nếu engine đã cấp key mới sau mỗi lần pause/transition. Test phải luôn dùng URL/key hiện hành theo cơ chế của ứng dụng.
+Do not mechanically reuse `K1` if the engine issues a new key after each pause/transition. Tests must always use the active URL/key provided by the application's mechanism.
 
-## 11. Khi nào cần container thật thay vì chỉ MockMvc?
+## 11. When Do You Need a Real Container Instead of Just MockMvc?
 
-`MockMvc` với `webAppContextSetup(...)` có thể nạp handler mapping, adapter, flow registry và flow executor của ứng dụng trong test context. Nó hữu ích để kiểm tra mapping, event, binding và lựa chọn view. Tuy nhiên vẫn có giới hạn so với môi trường servlet đang chạy:
+`MockMvc` with `webAppContextSetup(...)` can load the application's handler mapping, adapter, flow registry, and flow executor inside the test context. It is great for testing mappings, events, binding, and view selection. However, it has limitations compared to a live servlet environment:
 
-| Nhu cầu | MockMvc | Servlet container / browser |
+| Need | MockMvc | Servlet Container / Browser |
 | --- | --- | --- |
-| Khẳng định request được map vào `FlowHandler` | Phù hợp | Có thể kiểm chứng từ bên ngoài |
-| Kiểm tra event launch/resume và scope | Phù hợp nếu context đầy đủ | Phù hợp |
-| Khẳng định tên Spring MVC view/forward target | Phù hợp | Phù hợp |
-| Thực sự chạy JSP và tag library | Không đầy đủ | Cần container |
-| Kiểm tra HTML hiển thị và action URL thực tế | Hạn chế với JSP | Phù hợp |
-| Cookie/session/redirect thực tế ở trình duyệt | Mô phỏng được một phần | Phù hợp hơn |
-| Security filter, reverse proxy và URL rewriting | Tùy cấu hình test | Cần test ở môi trường tương ứng |
+| Confirm request maps to `FlowHandler` | Suitable | Can be verified externally |
+| Test launch/resume events and scopes | Suitable if context is complete | Suitable |
+| Assert Spring MVC view name / forward target | Suitable | Suitable |
+| Actually execute JSPs and tag libraries | Incomplete | Requires container |
+| Inspect rendered HTML and real action URLs | Limited for JSPs | Suitable |
+| Real browser cookies/sessions/redirects | Partially simulated | Better suited |
+| Security filters, reverse proxies, URL rewriting | Depends on test config | Requires testing in matching environment |
 
-Chiến lược hữu ích là dùng **flow-execution test** cho nhiều nhánh, **MockMvc** để chứng minh cấu hình MVC/Web Flow phối hợp và **một vài bài test với embedded servlet container hoặc trình duyệt** cho đường render thật, redirect, session và HTTP bảo mật.
+A practical strategy is to use **flow-execution tests** for many branches, **MockMvc** to prove MVC/Web Flow configuration works together, and **a few tests against an embedded servlet container or browser** for real rendering, redirects, sessions, and HTTP security.
 
-## 12. Chẩn đoán lỗi theo từng lớp
+## 12. Layer-by-Layer Troubleshooting
 
-| Triệu chứng | Lớp nghi ngờ | Cần kiểm tra |
+| Symptom | Suspected Layer | What to Check |
 | --- | --- | --- |
-| `GET /checkout` trả 404 | Mapping/registry | Flow ID, URL, resource đăng ký, context chứa bean |
-| `GET /checkout` vào controller sai | Thứ tự HandlerMapping | Mapping `order` và URL trùng |
-| Handler flow được chọn nhưng không launch | Adapter/executor | Bean `FlowHandlerAdapter`, reference `flowExecutor`, lỗi startup |
-| Request `next` khởi động flow mới | Resume/session | Execution key, session/cookie, URL form |
-| Event `next` không chuyển state | Binding/validation/event | Tên event, thông báo lỗi, validator và transition |
-| State đã đổi nhưng không hiển thị trang | View factory/resolver | `MvcViewFactoryCreator`, resolver order, view name, resource |
-| View name đúng nhưng JSP lỗi 404 | JSP/container | Prefix/suffix, vị trí tệp và servlet/JSP runtime |
-| Chỉ các đường lỗi mới thất bại | Flow branch/service | Event trả về, transition, exception handling |
-| Request cũ không phục hồi được | Repository/history | Key đang dùng, timeout, snapshot policy |
-| 403 khi POST | Security | CSRF token, filter chain, quyền truy cập |
-| Test qua MockMvc đạt nhưng browser lỗi | Chênh lệch runtime | JSP render, cookie, redirect, proxy, URL encoding |
+| `GET /checkout` returns 404 | Mapping/registry | Flow ID, URL, registered resources, context holding beans |
+| `GET /checkout` hits wrong controller | HandlerMapping order | Mapping `order` and overlapping URLs |
+| Flow handler chosen but fails to launch | Adapter/executor | `FlowHandlerAdapter` bean, `flowExecutor` ref, startup errors |
+| `next` request starts a new flow | Resume/session | Execution key, session/cookie, form URL |
+| `next` event does not change state | Binding/validation/event | Event name, error messages, validator, transitions |
+| State changed but page fails to show | View factory/resolver | `MvcViewFactoryCreator`, resolver order, view name, resource |
+| View name right but JSP gives 404 | JSP/container | Prefix/suffix, file location, servlet/JSP runtime |
+| Only error paths fail | Flow branch/service | Returned event, transition, exception handling |
+| Old request fails to resume | Repository/history | Key used, timeout, snapshot policy |
+| 403 on POST | Security | CSRF token, filter chain, access permissions |
+| MockMvc passes but browser fails | Runtime mismatch | JSP rendering, cookies, redirects, proxy, URL encoding |
 
-### Trình tự kiểm tra tiết kiệm thời gian
+### A Time-Saving Diagnostic Sequence
 
-1. **Xác định handler:** request có thực sự vào `FlowHandlerMapping` không?
-2. **Xác định execution:** adapter khởi động hay resume, key/session có hợp lệ không?
-3. **Xác định state:** event có được nhận, binding/validation có chặn không, transition nào được chọn?
-4. **Xác định view:** Web Flow yêu cầu view name nào, `MvcViewFactoryCreator` và resolver giải quyết ra sao?
-5. **Xác định response:** redirect/forward/status/cookie/HTML có đúng với môi trường chạy không?
+1. **Verify handler:** did the request actually hit `FlowHandlerMapping`?
+2. **Verify execution:** did the adapter launch or resume, and are the key/session valid?
+3. **Verify state:** was the event received, did binding/validation block it, and which transition was selected?
+4. **Verify view:** which view name did Web Flow request, and how did `MvcViewFactoryCreator` and the resolvers resolve it?
+5. **Verify response:** are the redirect/forward/status/cookies/HTML right for the runtime environment?
 
-Chẩn đoán theo chuỗi này giúp xác định chính xác cấu hình hoặc hành vi cần sửa, tránh điều chỉnh controller, flow XML và view cùng lúc khi chưa biết nguyên nhân.
+Diagnosing along this chain pinpoints the exact configuration or behavior to fix, avoiding blind edits to controllers, flow XML, and views all at once.
 
-## 13. Ma trận kiểm thử tự thực hành
+## 13. Self-Practice Test Matrix
 
-Với cấu hình và `checkout` minh họa, hãy viết một bộ integration test đáp ứng các yêu cầu:
+Using the sample configuration and `checkout` flow, write an integration test suite meeting these requirements:
 
-1. **Mapping:** `GET /checkout` được chọn bởi `FlowHandlerMapping`; `GET /products` vẫn dùng controller MVC dự kiến.
-2. **Launch:** yêu cầu đầu tạo execution đúng và hiển thị/redirect đến `checkout/form`.
-3. **View resolution:** view name `checkout/form` ánh xạ đúng JSP; xác minh template thực bằng một test có container nếu dùng JSP.
-4. **Resume hợp lệ:** gửi `_eventId_next` với `quantity=3` bằng execution URL hiện hành và cùng session; sang `reviewOrder`.
-5. **Conversion error:** gửi `quantity=abc`; không sang `reviewOrder` và thông báo lỗi gắn với quantity.
-6. **Validation error:** gửi `quantity=-2`; vẫn ở `enterDetails`; service tạo đơn chưa được gọi.
-7. **Cancel:** gửi `_eventId_cancel` khi form sai; kết thúc đúng outcome, không bị validation chặn.
-8. **Quay lại:** từ `reviewOrder` về `enterDetails`, sửa quantity thành 5, sau đó xác nhận model lưu 5.
-9. **Action lỗi:** giả lập `orderAction.submit` trả `failed`; active state là `technicalError` và view `checkout/error` được giải quyết.
-10. **Session/timeout:** thử key hợp lệ, key sai và session hết hạn; xác minh thông báo hoặc recovery theo chính sách của ứng dụng.
-11. **Retry:** nhấn thử lại sau lỗi; bảo đảm service không tạo giao dịch trùng.
-12. **Bảo mật:** gửi thêm property không được bind và test CSRF khi filter bảo vệ có bật.
+1. **Mapping:** `GET /checkout` is chosen by `FlowHandlerMapping`; `GET /products` still uses the expected MVC controller.
+2. **Launch:** initial request creates a valid execution and displays/redirects to `checkout/form`.
+3. **View resolution:** view name `checkout/form` maps to the right JSP; verify the real template with a container test if using JSP.
+4. **Valid resume:** send `_eventId_next` with `quantity=3` using the active execution URL and same session; moves to `reviewOrder`.
+5. **Conversion error:** send `quantity=abc`; does not move to `reviewOrder` and error message binds to quantity.
+6. **Validation error:** send `quantity=-2`; stays on `enterDetails`; order creation service has not been called.
+7. **Cancel:** send `_eventId_cancel` while form is invalid; ends with expected outcome, unblocked by validation.
+8. **Go back:** from `reviewOrder` back to `enterDetails`, edit quantity to 5, then confirm the model stores 5.
+9. **Action failure:** stub `orderAction.submit` to return `failed`; active state is `technicalError` and view `checkout/error` resolves.
+10. **Session/timeout:** test valid key, invalid key, and expired session; verify message or recovery per application policy.
+11. **Retry:** click retry after an error; ensure the service does not create duplicate transactions.
+12. **Security:** send an extra unmapped property and test CSRF when security filters are enabled.
 
-Một test case rõ ràng nên ghi **Given–When–Then** và quan sát đồng thời handler, HTTP status/redirect, state, data scope, message và số lần gọi service. Khi một trường hợp thất bại, hãy phân loại xem lỗi thuộc mapping, adapter, event/binding, view resolver, repository hay runtime servlet.
+A clear test case should state **Given–When–Then** and simultaneously observe handler, HTTP status/redirect, state, data scope, messages, and service call count. When a case fails, classify whether the bug lies in mapping, adapter, event/binding, view resolver, repository, or servlet runtime.
 
-Trong **Spring Web Flow**, tích hợp đúng nghĩa là người dùng có thể đi **từ URL ban đầu qua nhiều request, state và event đến view kết quả**. `FlowHandlerMapping` bảo đảm request đến flow dự kiến, `FlowHandlerAdapter` cùng `FlowExecutor` duy trì hành trình, còn `MvcViewFactoryCreator` và `ViewResolver` đưa state thành giao diện hiển thị. Kiểm thử cả ba lớp cùng session, validation, redirect và đường phục hồi giúp phát hiện những lỗi mà một unit test cho flow hoặc một controller test riêng lẻ sẽ bỏ sót.
+In **Spring Web Flow**, true integration means a user can travel **from the entry URL across multiple requests, states, and events to the final view**. `FlowHandlerMapping` routes requests to the intended flow, `FlowHandlerAdapter` with `FlowExecutor` sustains the journey, and `MvcViewFactoryCreator` with `ViewResolver` turns states into rendered screens. Testing all three layers alongside sessions, validation, redirects, and recovery paths catches bugs that an isolated flow unit test or standalone controller test would miss.

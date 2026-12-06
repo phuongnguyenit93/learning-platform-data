@@ -1,14 +1,14 @@
-# Dừng sớm, hủy xử lý và đóng tài nguyên đang sử dụng
+# Early Exit, Cancellation, and Closing Active Resources
 
-Khi xử lý JSON lớn bằng Jackson streaming API, ứng dụng không phải lúc nào cũng cần đọc hết tài liệu. Có thể dừng ngay khi tìm thấy bản ghi cần thiết, bỏ qua một nhánh không liên quan, hủy công việc khi người dùng yêu cầu hoặc kết thúc khi nguồn dữ liệu gặp lỗi.
+When processing large JSON with the Jackson streaming API, an application does not always need to read the entire document. It may stop as soon as a needed record is found, skip an irrelevant branch, cancel work upon user request, or terminate when the data source encounters an error.
 
-Dừng sớm giúp tiết kiệm CPU và I/O, nhưng phải quản lý đúng vòng đời của parser, generator và stream bên dưới. Một thao tác `break` chỉ thoát vòng lặp; nó không tự giải phóng tài nguyên. Ngược lại, đóng parser quá sớm có thể khiến dữ liệu còn lại chưa được đọc hoặc chưa được xác thực. Khi đang ghi JSON, hủy giữa chừng còn có thể để lại một tài liệu đầu ra chưa hoàn chỉnh.
+Early exit saves CPU and I/O, but the lifecycle of the parser, generator, and underlying streams must be managed properly. A `break` statement only exits a loop; it does not automatically release resources. Conversely, closing a parser too early can leave remaining data unread or unvalidated. When writing JSON, cancelling mid-way can also leave an incomplete output document.
 
-Bài học này tập trung vào ba việc: dừng việc đọc đúng thời điểm, truyền tín hiệu hủy an toàn và đóng mọi tài nguyên mà tác vụ đang sở hữu.
+This lesson focuses on three tasks: stopping reading at the right moment, propagating cancellation signals safely, and closing every resource owned by the task.
 
-## 1. Dừng sớm khác với đọc hết tài liệu
+## 1. Early Exit Differs from Reading the Entire Document
 
-Giả sử nguồn JSON là một array có rất nhiều bản ghi:
+Suppose the JSON source is an array with many records:
 
 ```json
 [
@@ -18,19 +18,19 @@ Giả sử nguồn JSON là một array có rất nhiều bản ghi:
 ]
 ```
 
-Nếu chỉ cần tìm người dùng có `id = 2`, ứng dụng có thể dừng sau phần tử thứ hai. Không cần đọc phần tử thứ ba và những phần tử còn lại.
+If you only need to find the user with `id = 2`, the application can stop after the second element. There is no need to read the third element or the remaining ones.
 
-Có ba hành động thường gặp:
+There are three common actions:
 
-- **Dừng sớm (early exit):** kết thúc vòng lặp hoặc trả kết quả ngay khi đã có điều cần tìm.
-- **Bỏ qua nhánh (skip):** không xử lý một object/array cụ thể nhưng vẫn tiếp tục đọc tài liệu bên ngoài.
-- **Hủy (cancellation):** một tín hiệu từ bên ngoài yêu cầu tác vụ đang chạy kết thúc.
+- **Early exit:** exiting the loop or returning a result immediately once what is sought has been found.
+- **Branch skipping (skip):** skipping a specific object/array without processing it while continuing to read the outer document.
+- **Cancellation:** an external signal requesting a running task to terminate.
 
-Ba hành động này không giống nhau. Dừng sớm thường là quyết định của thuật toán; bỏ qua nhánh vẫn tiếp tục parse; hủy thường xuất phát từ người dùng, timeout hoặc một tác vụ khác.
+These three actions are not identical. Early exit is usually an algorithmic decision; branch skipping continues parsing; cancellation typically originates from a user, a timeout, or another task.
 
-## 2. Dừng sớm khi đã tìm thấy kết quả
+## 2. Stopping Early Once the Result Is Found
 
-Với array lớn, có thể dùng `JsonParser` để đến từng object rồi nhờ Databind ánh xạ riêng object đó thành DTO.
+For a large array, you can use `JsonParser` to reach each object and let Databind map just that object into a DTO.
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -71,15 +71,15 @@ public Optional<User> findUser(
 }
 ```
 
-Khi `mapper.readValue(parser, User.class)` đọc một object, parser được tiêu thụ đến hết object đó. Vòng lặp tiếp tục bằng cách gọi `nextToken()` để đến phần tử tiếp theo.
+When `mapper.readValue(parser, User.class)` reads an object, the parser is consumed up to the end of that object. The loop continues by calling `nextToken()` to reach the next element.
 
-Nếu tìm thấy người dùng, `return` thoát method. Khối try-with-resources vẫn chạy phần đóng parser trước khi method trả về. Parser được đóng và nguồn bên dưới cũng được đóng theo cấu hình auto-close hiện hành.
+If the user is found, `return` exits the method. The try-with-resources block still executes parser closing before the method returns. The parser is closed, and the underlying source is also closed according to the active auto-close configuration.
 
-Lưu ý: khi trả kết quả sớm, các phần tử còn lại của array chưa được parse. Điều này phù hợp nếu mục tiêu chỉ là tìm một bản ghi. Nếu yêu cầu là xác thực toàn bộ file trước khi chấp nhận kết quả, phải đọc đến hết tài liệu hoặc thực hiện một bước xác thực riêng.
+Note: when returning early, the remaining elements of the array have not been parsed. This is appropriate if the goal is merely finding one record. If the requirement is validating the entire file before accepting a result, you must read to the end of the document or perform a separate validation step.
 
-## 3. break không tự đóng parser
+## 3. break Does Not Automatically Close the Parser
 
-Một lỗi thường gặp là cho rằng thoát vòng lặp đồng nghĩa với việc tài nguyên đã được giải phóng.
+A common mistake is assuming exiting a loop means resources have been released.
 
 ```java
 JsonParser parser = factory.createParser(input);
@@ -90,12 +90,12 @@ while (parser.nextToken() != null) {
     }
 }
 
-// Parser vẫn cần được đóng.
+// The parser still needs to be closed.
 ```
 
-`break` chỉ thoát vòng lặp. Parser vẫn có thể giữ buffer, file descriptor, kết nối hoặc tham chiếu đến nguồn đầu vào.
+`break` only exits the loop. The parser may still hold buffers, file descriptors, connections, or references to the input source.
 
-Nên dùng try-with-resources:
+Use try-with-resources:
 
 ```java
 try (JsonParser parser = factory.createParser(input)) {
@@ -107,9 +107,9 @@ try (JsonParser parser = factory.createParser(input)) {
 }
 ```
 
-Dù vòng lặp kết thúc tự nhiên, dùng `break`, `return` hay phát sinh exception, Java vẫn gọi `close()` khi rời khỏi block.
+Whether the loop finishes naturally, exits via `break`, `return`, or throws an exception, Java still calls `close()` upon leaving the block.
 
-Nếu không dùng try-with-resources, phải đặt việc đóng parser trong `finally`:
+If not using try-with-resources, place parser closing inside `finally`:
 
 ```java
 JsonParser parser = factory.createParser(input);
@@ -125,13 +125,13 @@ try {
 }
 ```
 
-Try-with-resources thường dễ đọc hơn và cũng xử lý đúng trường hợp cả phần đọc lẫn phần đóng đều phát sinh exception.
+Try-with-resources is usually easier to read and also handles the case where both reading and closing throw exceptions properly.
 
-## 4. Bỏ qua một nhánh nhưng tiếp tục đọc
+## 4. Skipping a Branch While Continuing to Read
 
-Nếu không cần một trường lồng nhau, không nhất thiết phải hủy toàn bộ tác vụ. Khi parser đang ở `START_OBJECT` hoặc `START_ARRAY`, dùng `skipChildren()` để bỏ qua nội dung con rồi tiếp tục.
+If a nested field is not needed, there is no need to cancel the entire task. When the parser is at `START_OBJECT` or `START_ARRAY`, use `skipChildren()` to skip the child content and continue.
 
-Ví dụ bỏ qua trường `debug` nhưng vẫn đọc `payload`:
+Example skipping the `debug` field while still reading `payload`:
 
 ```java
 while (parser.nextToken() == JsonToken.FIELD_NAME) {
@@ -156,15 +156,15 @@ while (parser.nextToken() == JsonToken.FIELD_NAME) {
 }
 ```
 
-`skipChildren()` không đóng parser và không hủy nguồn. Nó chỉ đưa parser qua toàn bộ object/array hiện tại đến token kết thúc tương ứng. Sau đó có thể tiếp tục đọc field tiếp theo.
+`skipChildren()` does not close the parser and does not cancel the source. It simply advances the parser through the entire current object/array to its corresponding closing token. Afterward, reading can proceed to the next field.
 
-Nếu cần kiểm tra nội dung nhánh bị bỏ qua để xác thực schema hoặc phát hiện dữ liệu sai, không nên skip nó.
+If you need to inspect the skipped branch's content to validate a schema or detect invalid data, do not skip it.
 
-## 5. Hủy tác vụ theo kiểu cooperative cancellation
+## 5. Cooperative Cancellation of a Task
 
-Trong ứng dụng đa luồng, một luồng có thể đang đọc JSON trong khi luồng khác nhận yêu cầu dừng từ người dùng hoặc từ hệ thống điều phối.
+In multithreaded applications, one thread may be reading JSON while another thread receives a stop request from a user or a coordinator system.
 
-Một cách đơn giản là dùng `AtomicBoolean` làm cờ hủy. Luồng đọc kiểm tra cờ ở những điểm an toàn, thường là giữa các token hoặc giữa các bản ghi.
+A simple approach is using an `AtomicBoolean` as a cancellation flag. The reading thread checks the flag at safe points, typically between tokens or between records.
 
 ```java
 import java.util.concurrent.CancellationException;
@@ -196,81 +196,81 @@ public void processUsers(
 }
 ```
 
-Luồng điều khiển bên ngoài có thể yêu cầu dừng:
+An external control thread can request cancellation:
 
 ```java
 AtomicBoolean cancelled = new AtomicBoolean(false);
 
-// Tác vụ đọc JSON chạy ở worker thread.
+// JSON reading task runs on a worker thread.
 Future<?> task = executor.submit(
     () -> processUsers(mapper, input, cancelled)
 );
 
-// Khi người dùng bấm Cancel:
+// When the user clicks Cancel:
 cancelled.set(true);
 ```
 
-Trong ví dụ thực tế, cần truyền và quản lý đúng `InputStream` cùng vòng đời của nó; không chia sẻ một stream cho nhiều tác vụ đọc đồng thời.
+In a real example, pass and manage `InputStream` and its lifecycle properly; do not share one stream across multiple concurrent reading tasks.
 
-Cách này được gọi là cooperative cancellation vì tác vụ tự kiểm tra tín hiệu hủy. Nó chỉ phản ứng tại những điểm mà code có cơ hội kiểm tra cờ.
+This is called cooperative cancellation because the task checks the cancellation signal itself. It only reacts at points where the code has an opportunity to check the flag.
 
-### 5.1. CancellationException và dọn dẹp tài nguyên
+### 5.1. CancellationException and Resource Cleanup
 
-`CancellationException` là unchecked exception. Khi nó thoát khỏi block try-with-resources, parser vẫn được đóng.
+`CancellationException` is an unchecked exception. When it escapes the try-with-resources block, the parser is still closed.
 
-Có thể bắt riêng để phân biệt tác vụ bị hủy với lỗi parse:
+You can catch it separately to distinguish task cancellation from parse errors:
 
 ```java
 try {
     processUsers(mapper, input, cancelled);
 } catch (CancellationException ex) {
-    // Ghi nhận trạng thái CANCELLED, không xem đây là JSON parse failure.
+    // Record CANCELLED status; do not treat this as a JSON parse failure.
 } catch (JsonProcessingException ex) {
-    // Xử lý JSON sai cú pháp hoặc lỗi ánh xạ.
+    // Handle invalid JSON syntax or mapping errors.
 } catch (IOException ex) {
-    // Xử lý lỗi I/O.
+    // Handle I/O errors.
 }
 ```
 
-Nếu method chỉ cần kết thúc bình thường khi bị hủy, có thể trả về một kết quả trạng thái như `CANCELLED`. Quan trọng là không nuốt mọi exception và báo thành công khi dữ liệu chỉ mới được xử lý một phần.
+If a method simply needs to return normally on cancellation, it can return a status result such as `CANCELLED`. What matters is not swallowing every exception and reporting success when data was only partially processed.
 
-### 5.2. Kiểm tra cờ trước hay sau nextToken()?
+### 5.2. Check the Flag Before or After nextToken()?
 
-Nếu `nextToken()` trả về nhanh từ buffer, kiểm tra cờ trước hoặc sau mỗi token đều hữu ích. Nếu `nextToken()` đang chờ dữ liệu từ mạng hoặc một stream chậm, code không thể kiểm tra cờ cho đến khi lời gọi đó trả về.
+If `nextToken()` returns quickly from a buffer, checking the flag before or after each token is effective. If `nextToken()` is waiting for data from the network or a slow stream, code cannot check the flag until that call returns.
 
-Vì vậy, cooperative cancellation không tự giải quyết được thao tác I/O đang block. Cần có timeout hoặc cơ chế hủy ở tầng nguồn dữ liệu.
+Therefore, cooperative cancellation alone cannot resolve blocking I/O operations. Timeouts or cancellation mechanisms at the data-source layer are needed.
 
-## 6. Hủy khi parser đang chờ I/O
+## 6. Cancelling While the Parser Is Blocked on I/O
 
-Jackson parser đồng bộ đọc dữ liệu từ nguồn. Nếu nguồn là socket, HTTP response body hoặc pipe, một lần đọc có thể block chờ byte tiếp theo.
+Jackson's synchronous parser reads data from a source. If the source is a socket, HTTP response body, or pipe, a read call may block waiting for the next byte.
 
-Trong trường hợp đó:
+In that case:
 
-- Cờ `AtomicBoolean` chỉ được nhìn thấy khi luồng đọc quay lại code ứng dụng.
-- `Future.cancel(true)` gửi interrupt cho worker, nhưng không bảo đảm mọi InputStream hoặc thư viện I/O đều dừng đọc.
-- Đóng nguồn đầu vào có thể làm thao tác đọc đang block kết thúc, nhưng hành vi cụ thể phụ thuộc implementation của stream/client.
-- Với socket hoặc HTTP client, nên dùng API hủy request/response của chính client hoặc đóng resource sở hữu kết nối.
-- Thiết lập read timeout để tác vụ không chờ vô hạn khi nguồn ngừng gửi dữ liệu.
+- An `AtomicBoolean` flag is only observed once the reading thread returns to application code.
+- `Future.cancel(true)` sends an interrupt to the worker, but does not guarantee every `InputStream` or I/O library stops reading.
+- Closing the input source can cause a blocked read to terminate, though exact behavior depends on the stream/client implementation.
+- For sockets or HTTP clients, use the client's own request/response cancellation API or close the resource owning the connection.
+- Configure a read timeout so tasks do not wait indefinitely when a source stops sending data.
 
-Ví dụ khái niệm với socket:
+Conceptual socket example:
 
 ```java
 try (Socket socket = new Socket(host, port)) {
     socket.setSoTimeout(5_000);
 
     try (JsonParser parser = factory.createParser(socket.getInputStream())) {
-        // Đọc JSON từ socket
+        // Read JSON from socket
     }
 }
 ```
 
-Ở đây `SO_TIMEOUT` giới hạn thời gian chờ cho thao tác đọc socket. Trong code thực tế, cần xác định rõ ai sở hữu socket và ai đóng socket. Nếu socket được chia sẻ hoặc do HTTP client quản lý, không tự ý đóng từ một worker khác mà không theo hợp đồng của client.
+Here `SO_TIMEOUT` bounds how long a socket read can wait. In real code, clearly identify who owns the socket and who closes it. If the socket is shared or managed by an HTTP client, do not arbitrarily close it from another worker without following the client's contract.
 
-Không nên gọi `parser.close()` đồng thời từ nhiều luồng trong khi một luồng khác vẫn đang sử dụng parser. Parser không phải đối tượng để nhiều thread thao tác đồng thời. Hãy gửi tín hiệu hủy cho chủ sở hữu nguồn I/O hoặc dùng cơ chế cancellation được client hỗ trợ, rồi để worker đang đọc đóng parser trong `finally`/try-with-resources.
+Never call `parser.close()` concurrently from another thread while one thread is still using the parser. A parser is not safe for concurrent manipulation by multiple threads. Signal cancellation to the I/O source owner or use client-supported cancellation, and let the reading worker close the parser in `finally`/try-with-resources.
 
-## 7. Hủy bằng interrupt và Future.cancel()
+## 7. Cancelling with Interrupts and Future.cancel()
 
-Executor có thể gửi interrupt cho worker:
+An executor can send an interrupt to a worker:
 
 ```java
 Future<?> future = executor.submit(() -> readLargeJson(input));
@@ -278,9 +278,9 @@ Future<?> future = executor.submit(() -> readLargeJson(input));
 future.cancel(true);
 ```
 
-Tham số `true` yêu cầu interrupt nếu task đang chạy. Tuy nhiên, interrupt chỉ là tín hiệu. Jackson streaming parser không bảo đảm tự động dừng ở mọi điểm chỉ vì thread bị interrupt.
+The `true` argument requests interrupting the task if it is running. However, an interrupt is only a signal. Jackson's streaming parser does not guarantee automatic termination at every point solely because the thread was interrupted.
 
-Nếu xử lý theo lô, có thể kiểm tra trạng thái interrupt giữa các bản ghi:
+When processing in batches, you can check interrupt status between records:
 
 ```java
 while (parser.nextToken() == JsonToken.START_OBJECT) {
@@ -293,17 +293,17 @@ while (parser.nextToken() == JsonToken.START_OBJECT) {
 }
 ```
 
-Dùng `isInterrupted()` để kiểm tra mà không xóa trạng thái interrupt. Nếu code bắt `InterruptedException`, cần khôi phục cờ interrupt bằng `Thread.currentThread().interrupt()` trước khi kết thúc hoặc truyền tín hiệu lên tầng gọi.
+Use `isInterrupted()` to check without clearing the interrupt status. If code catches `InterruptedException`, restore the interrupt flag via `Thread.currentThread().interrupt()` before returning or propagating the signal to callers.
 
-Không dùng `Thread.stop()` để hủy parsing. Dừng thread đột ngột có thể để lại lock, trạng thái object và tài nguyên ở trạng thái không nhất quán.
+Never use `Thread.stop()` to cancel parsing. Abruptly stopping a thread can leave locks, object state, and resources in an inconsistent state.
 
-## 8. Đóng parser và quyền sở hữu InputStream
+## 8. Closing the Parser and InputStream Ownership
 
-Khi gọi `parser.close()`, Jackson giải phóng tài nguyên nội bộ của parser. Việc có đóng nguồn đầu vào bên dưới hay không phụ thuộc cấu hình `AUTO_CLOSE_SOURCE`.
+When `parser.close()` is called, Jackson releases internal parser resources. Whether it also closes the underlying input source depends on the `AUTO_CLOSE_SOURCE` setting.
 
-Trong Jackson 2.x, `StreamReadFeature.AUTO_CLOSE_SOURCE` được bật mặc định trong cấu hình thông thường. Vì vậy, đóng parser thường cũng đóng InputStream/Reader mà parser đang dùng.
+In Jackson 2.x, `StreamReadFeature.AUTO_CLOSE_SOURCE` is enabled by default in standard configurations. Thus, closing the parser usually also closes the `InputStream`/`Reader` it is using.
 
-Nếu ứng dụng cần tiếp tục sử dụng stream sau khi parser kết thúc, có thể tắt auto-close trên factory:
+If the application needs to continue using the stream after the parser finishes, disable auto-close on the factory:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -314,25 +314,25 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ```
 
-Khi tắt auto-close, parser vẫn cần được đóng để giải phóng buffer và tài nguyên nội bộ; nhưng ứng dụng phải tự đóng InputStream/Reader theo đúng quyền sở hữu.
+When auto-close is disabled, the parser still must be closed to free internal buffers and resources; however, the application must close the `InputStream`/`Reader` itself according to ownership.
 
-Một quy tắc dễ áp dụng:
+An easy-to-apply rule:
 
-| Ai mở nguồn? | Ai nên chịu trách nhiệm đóng? |
+| Who opened the source? | Who should be responsible for closing it? |
 |---|---|
-| Method hiện tại tự mở file/stream | Method đó đóng bằng try-with-resources |
-| Caller truyền stream và vẫn cần dùng sau khi parse | Caller giữ quyền sở hữu; cấu hình parser không tự đóng nguồn |
-| HTTP client tạo response body | Đóng response/body theo API của HTTP client |
-| Socket được worker tạo và sở hữu | Worker đóng socket/stream khi kết thúc |
-| Stream được chia sẻ theo một abstraction riêng | Tuân theo hợp đồng ownership của abstraction đó |
+| Current method opened the file/stream | That method closes it with try-with-resources |
+| Caller passed a stream and still needs it after parsing | Caller retains ownership; configure parser not to auto-close source |
+| HTTP client created the response body | Close the response/body via the HTTP client's API |
+| Worker created and owns the socket | Worker closes socket/stream upon completion |
+| Stream shared under a dedicated abstraction | Follow that abstraction's ownership contract |
 
-Không nên dựa vào việc đóng parser để đóng mọi tài nguyên bên ngoài nếu ownership chưa rõ ràng.
+Do not rely on closing the parser to close external resources when ownership is unclear.
 
-## 9. Đóng generator và target OutputStream
+## 9. Closing the Generator and Target OutputStream
 
-Generator cũng có quy tắc tương tự. `JsonGenerator.close()` giải phóng tài nguyên ghi; việc đóng OutputStream/Writer bên dưới phụ thuộc `AUTO_CLOSE_TARGET`.
+Generators follow a similar rule. `JsonGenerator.close()` releases write resources; whether the underlying `OutputStream`/`Writer` is closed depends on `AUTO_CLOSE_TARGET`.
 
-Trong Jackson 2.x, `StreamWriteFeature.AUTO_CLOSE_TARGET` thường được bật mặc định. Có thể tắt nếu ứng dụng muốn giữ OutputStream mở sau khi generator đóng:
+In Jackson 2.x, `StreamWriteFeature.AUTO_CLOSE_TARGET` is usually enabled by default. You can disable it if the application wants to keep the `OutputStream` open after the generator closes:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -343,9 +343,9 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ```
 
-Dù tắt auto-close target, vẫn phải đóng generator để giải phóng buffer và hoàn tất xử lý nội bộ. Sau đó, chủ sở hữu OutputStream chịu trách nhiệm đóng stream.
+Even when disabling auto-close target, still close the generator to flush/release buffers and complete internal cleanup. Afterward, the `OutputStream` owner is responsible for closing the stream.
 
-Nếu cần cả parser lẫn generator không đóng nguồn/đích, cấu hình cả hai feature trên cùng factory:
+If both parser and generator must leave source/target open, configure both features on the same factory:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -354,15 +354,15 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ```
 
-Hãy cấu hình factory trước khi tạo parser/generator và không thay đổi ownership policy tùy tiện giữa các tác vụ.
+Configure the factory before creating parsers/generators and do not change ownership policy arbitrarily between tasks.
 
-## 10. Đóng generator giữa chừng có thể tạo ra JSON chưa hoàn chỉnh về nghiệp vụ
+## 10. Closing a Generator Mid-Way Can Produce Business-Incomplete JSON
 
-Một generator có thể đang ghi dở một object hoặc array khi tác vụ bị hủy.
+A generator may be mid-way through writing an object or array when a task is cancelled.
 
-Jackson có feature `AUTO_CLOSE_JSON_CONTENT`, thường được bật mặc định. Khi đóng generator, Jackson cố gắng đóng các object/array còn mở để đầu ra có cấu trúc JSON hoàn chỉnh về cú pháp.
+Jackson has the `AUTO_CLOSE_JSON_CONTENT` feature, typically enabled by default. When closing the generator, Jackson attempts to close any open objects/arrays so the output is syntactically valid JSON.
 
-Ví dụ ứng dụng đã ghi:
+For example, suppose the application has written:
 
 ```json
 {
@@ -371,22 +371,22 @@ Ví dụ ứng dụng đã ghi:
     {"id": 2}
 ```
 
-Nếu generator được đóng khi array và object vẫn mở, feature auto-close có thể ghi thêm các dấu đóng. Kết quả có thể là JSON parse được, nhưng danh sách chỉ chứa một phần dữ liệu.
+If the generator is closed while the array and object are still open, the auto-close feature can write the closing brackets. The result might be parseable JSON, yet the list contains only partial data.
 
-Điều này tạo ra rủi ro: consumer có thể hiểu một tài liệu bị hủy giữa chừng là tài liệu hoàn chỉnh. Không nên xem việc generator tự đóng container là bằng chứng rằng tác vụ đã thành công.
+This introduces a risk: the consumer could mistake a mid-cancellation document for a complete document. Never treat a generator auto-closing containers as proof that a task succeeded.
 
-Nếu cần hủy và bỏ đầu ra dở dang:
+If incomplete output must be cancelled and discarded:
 
-- Ghi vào file tạm hoặc buffer riêng.
-- Chỉ publish/rename file khi toàn bộ tài liệu đã ghi thành công.
-- Nếu tác vụ bị hủy hoặc lỗi, xóa file tạm.
-- Với HTTP response đã gửi byte ra client, không thể thu hồi byte đã gửi; hãy dùng giao thức có framing hoặc trạng thái hoàn tất rõ ràng nếu cần.
+- Write to a temporary file or separate buffer.
+- Publish/rename the file only when the entire document has been written successfully.
+- If the task is cancelled or fails, delete the temporary file.
+- For HTTP responses where bytes have already been sent to the client, sent bytes cannot be recalled; use a protocol with explicit framing or completion status if needed.
 
-Có thể tắt `AUTO_CLOSE_JSON_CONTENT` để generator không tự đóng container, nhưng điều đó không thay thế chiến lược commit/rollback đầu ra. Một tài liệu chưa hoàn tất vẫn phải được coi là thất bại.
+You can disable `AUTO_CLOSE_JSON_CONTENT` so the generator does not auto-close containers, but that does not replace an output commit/rollback strategy. An unfinished document must still be treated as a failure.
 
-## 11. Ghi file theo kiểu atomic để tránh lộ output một phần
+## 11. Writing Files Atomically to Avoid Exposing Partial Output
 
-Với file JSON lớn, có thể ghi vào file tạm cùng thư mục, đóng generator thành công rồi mới chuyển file tạm thành file đích.
+For large JSON files, write to a temporary file in the same directory, close the generator successfully, and only then move the temporary file to the target file.
 
 ```java
 Path target = Path.of("users.json");
@@ -426,19 +426,19 @@ try {
 }
 ```
 
-Ví dụ này thể hiện ý tưởng commit sau khi ghi hoàn tất:
+This example demonstrates the commit-after-completion pattern:
 
-1. Mọi dữ liệu được ghi vào file tạm.
-2. Nếu bị hủy hoặc phát sinh lỗi, file tạm bị xóa.
-3. Chỉ khi generator đóng thành công, file tạm mới được chuyển thành file đích.
+1. All data is written to the temporary file.
+2. If cancelled or an error occurs, the temporary file is deleted.
+3. Only when the generator closes successfully is the temporary file moved to the target file.
 
-`ATOMIC_MOVE` phụ thuộc filesystem; nếu không hỗ trợ, thao tác move có thể thất bại. Ứng dụng cần quyết định có fallback sang move thông thường hay báo lỗi. Đặt file tạm cùng filesystem với file đích giúp tăng khả năng atomic move.
+`ATOMIC_MOVE` depends on the filesystem; if unsupported, the move operation may fail. The application must decide whether to fall back to a normal move or fail. Placing the temporary file on the same filesystem as the target increases the likelihood that atomic move succeeds.
 
-Nếu dữ liệu được ghi vào một stream từ xa hoặc HTTP response, không có thao tác rename để rollback. Khi đó nên thiết kế giao thức có marker hoàn tất, checksum, length hoặc commit riêng.
+If data is written to a remote stream or HTTP response, there is no rename operation to roll back. In that case, design a protocol with completion markers, checksums, lengths, or separate commits.
 
-## 12. Dừng sớm khi dùng MappingIterator
+## 12. Stopping Early When Using MappingIterator
 
-Khi đọc một sequence các object cùng kiểu, Jackson Databind cung cấp `MappingIterator`. Iterator này cho phép xử lý từng object và dừng khi đã đủ kết quả.
+When reading a sequence of objects of the same type, Jackson Databind provides `MappingIterator`. This iterator lets you process each object and stop once enough results are obtained.
 
 ```java
 import com.fasterxml.jackson.databind.MappingIterator;
@@ -457,71 +457,70 @@ try (MappingIterator<User> users =
 }
 ```
 
-Khi rời khỏi try block, `MappingIterator` được đóng. Nếu iterator sở hữu parser/nguồn được tạo từ InputStream, thao tác close sẽ đóng parser và nguồn theo ownership policy của Jackson.
+Upon leaving the try block, `MappingIterator` is closed. If the iterator owns the parser/source created from the `InputStream`, closing it closes the parser and source according to Jackson's ownership policy.
 
-Nếu iterator được tạo từ một parser do caller truyền vào, cần đọc tài liệu API và xác định rõ ai sở hữu parser; trong trường hợp cần kiểm soát chắc chắn, quản lý parser bằng try-with-resources ở tầng caller.
+If the iterator was created from a caller-supplied parser, consult the API documentation and clearly establish who owns the parser; when strict control is required, manage the parser with try-with-resources in the caller layer.
 
-`MappingIterator` phù hợp với chuỗi các giá trị cùng kiểu. Với JSON array lồng trong một envelope phức tạp, hoặc khi cần bỏ qua và xử lý các field khác, dùng parser trực tiếp sẽ cho quyền kiểm soát rõ hơn.
+`MappingIterator` suits sequences of values of the same type. For a JSON array nested inside a complex envelope, or when skipping and processing other fields is needed, using the parser directly provides clearer control.
 
-## 13. Phân biệt dừng sớm, hủy và lỗi
+## 13. Distinguishing Early Exit, Cancellation, and Failure
 
-Ứng dụng nên phân biệt ba kết quả:
+Applications should distinguish these outcomes:
 
-| Kết quả | Ý nghĩa | Xử lý thường gặp |
+| Outcome | Meaning | Typical handling |
 |---|---|---|
-| COMPLETED | Đã đọc/xử lý hết dữ liệu theo yêu cầu | Commit kết quả |
-| STOPPED_EARLY | Đã có đủ kết quả nên chủ động dừng | Đóng parser; ghi rõ chưa đọc hết nếu điều đó quan trọng |
-| CANCELLED | Có tín hiệu hủy từ bên ngoài | Đóng tài nguyên; không publish kết quả dở dang |
-| FAILED | Parse, mapping hoặc I/O thất bại | Đóng tài nguyên; báo lỗi và giữ nguyên nguyên nhân |
+| COMPLETED | All required data read/processed | Commit results |
+| STOPPED_EARLY | Obtained enough results and intentionally stopped | Close parser; note incomplete read if relevant |
+| CANCELLED | External cancellation signal received | Close resources; do not publish partial results |
+| FAILED | Parse, mapping, or I/O failure | Close resources; report error and preserve cause |
 
-Không nên gộp `STOPPED_EARLY` và `CANCELLED` nếu tầng gọi cần biết tại sao công việc kết thúc. Ví dụ, tìm thấy bản ghi là kết quả hợp lệ; người dùng bấm Cancel có thể là một tác vụ chưa hoàn thành.
+Do not conflate `STOPPED_EARLY` and `CANCELLED` if callers need to know why work ended. For example, finding a record is a valid result; a user clicking Cancel may represent an unfinished task.
 
-Nếu hệ thống cần xác thực toàn bộ JSON, chỉ trạng thái `COMPLETED` sau khi đọc hết và kiểm tra phần kết thúc mới chứng minh toàn bộ tài liệu đã được parse.
+If the system needs to validate the entire JSON, only `COMPLETED` after reading to the end and checking the trailing content proves the whole document was parsed.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-**Dùng break nhưng không đóng parser.** Thoát vòng lặp không giải phóng buffer, stream hoặc kết nối. Dùng try-with-resources.
+**Using break without closing the parser.** Exiting the loop does not release buffers, streams, or connections. Use try-with-resources.
 
-**Cho rằng Future.cancel(true) luôn dừng được I/O.** Interrupt không bảo đảm mọi stream đều phản ứng. Dùng timeout và API cancellation của HTTP client/socket.
+**Assuming Future.cancel(true) always stops I/O.** Interrupts do not guarantee every stream responds. Use timeouts and HTTP client/socket cancellation APIs.
 
-**Đóng parser từ thread khác trong khi parser đang được sử dụng.** Parser không được thiết kế để nhiều thread thao tác đồng thời. Hãy gửi tín hiệu hủy và để worker sở hữu parser dọn dẹp, hoặc hủy nguồn I/O theo API của nó.
+**Closing a parser from another thread while it is in use.** Parsers are not designed for concurrent multi-threaded access. Signal cancellation and let the worker owning the parser clean up, or cancel the I/O source via its API.
 
-**Gọi skipChildren() khi muốn hủy cả tác vụ.** skipChildren chỉ bỏ qua một nhánh và tiếp tục parse.
+**Calling skipChildren() to cancel the whole task.** `skipChildren` only skips one branch and continues parsing.
 
-**Đóng generator rồi xem output là hoàn chỉnh.** Generator có thể tự đóng container nhưng dữ liệu nghiệp vụ vẫn thiếu. Chỉ commit output khi tác vụ hoàn tất.
+**Closing a generator and treating the output as complete.** The generator may auto-close containers while business data is still incomplete. Commit output only when the task completes.
 
-**Tắt AUTO_CLOSE_SOURCE nhưng quên đóng stream.** Parser không còn đóng nguồn thay ứng dụng; chủ sở hữu phải đóng InputStream/Reader.
+**Disabling AUTO_CLOSE_SOURCE and forgetting to close the stream.** The parser no longer closes the source on the application's behalf; the owner must close the `InputStream`/`Reader`.
 
-**Tắt AUTO_CLOSE_TARGET nhưng quên đóng output.** Generator giải phóng buffer nhưng stream đích vẫn thuộc trách nhiệm của ứng dụng.
+**Disabling AUTO_CLOSE_TARGET and forgetting to close the output.** The generator frees its buffers, while the target stream remains the application's responsibility.
 
-**Nuốt CancellationException hoặc IOException.** Tầng gọi có thể hiểu nhầm tác vụ bị hủy hoặc thất bại thành thành công. Hãy biểu diễn trạng thái kết thúc rõ ràng.
+**Swallowing CancellationException or IOException.** Callers may mistake a cancelled or failed task for success. Represent completion states explicitly.
 
-**Dùng một parser cho nhiều thread.** Parser là stateful và không thread-safe. Mỗi tác vụ đọc nên sở hữu parser riêng.
+**Sharing one parser across multiple threads.** Parsers are stateful and not thread-safe. Each reading task should own its own parser.
 
-## 15. Checklist vận hành cho tác vụ streaming
+## 15. Operational Checklist for Streaming Tasks
 
-Trước khi đưa một pipeline đọc/ghi JSON lớn vào production, cần xác định:
+Before deploying a large JSON read/write pipeline to production, determine:
 
-- Ai tạo và sở hữu InputStream/Reader?
-- Ai tạo và sở hữu OutputStream/Writer?
-- Parser và generator có được đóng bằng try-with-resources không?
-- Khi dừng sớm, phần dữ liệu chưa đọc có cần được xác thực không?
-- Tác vụ có thể bị block trong I/O không, và timeout được đặt ở đâu?
-- Cancellation có được kiểm tra giữa các bản ghi/token không?
-- HTTP client hoặc socket có API hủy riêng không?
-- Nếu bị hủy giữa lúc ghi, output một phần được loại bỏ hay đánh dấu thế nào?
-- Tác vụ kết thúc với trạng thái COMPLETED, STOPPED_EARLY, CANCELLED hay FAILED?
-- Có giới hạn kích thước, độ sâu JSON và thời gian xử lý phù hợp không?
+- Who creates and owns the `InputStream`/`Reader`?
+- Who creates and owns the `OutputStream`/`Writer`?
+- Are parsers and generators closed using try-with-resources?
+- On early exit, does unread data need validation?
+- Can the task block on I/O, and where are timeouts configured?
+- Is cancellation checked between records/tokens?
+- Does the HTTP client or socket have its own cancellation API?
+- If cancelled mid-write, how is partial output discarded or marked?
+- Does the task conclude with `COMPLETED`, `STOPPED_EARLY`, `CANCELLED`, or `FAILED`?
+- Are appropriate size limits, JSON depth limits, and processing timeouts enforced?
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- `break` và `return` dừng luồng điều khiển nhưng chỉ try-with-resources hoặc finally mới bảo đảm đóng parser.
-- `skipChildren()` bỏ qua một object/array và tiếp tục đọc; nó không hủy toàn bộ tác vụ.
-- Dùng cờ cancellation hoặc interrupt để yêu cầu dừng hợp tác; kiểm tra giữa các token hoặc bản ghi.
-- Nếu `nextToken()` đang block, cờ hủy không được kiểm tra cho đến khi I/O trả về; cần timeout hoặc API hủy nguồn.
-- Không thao tác đồng thời trên cùng parser từ nhiều thread.
-- `AUTO_CLOSE_SOURCE` và `AUTO_CLOSE_TARGET` quyết định parser/generator có đóng nguồn/đích bên dưới hay không.
-- Đóng generator có thể tự đóng container theo `AUTO_CLOSE_JSON_CONTENT`; JSON có thể hợp lệ về cú pháp nhưng chỉ chứa dữ liệu một phần.
-- Ghi output vào file tạm và chỉ commit sau khi hoàn tất; xóa file tạm khi hủy hoặc lỗi.
-- Phân biệt dừng sớm hợp lệ, hủy từ bên ngoài và lỗi parse/I/O để tầng gọi không hiểu nhầm trạng thái.
-
+- `break` and `return` stop control flow, but only try-with-resources or `finally` guarantees closing the parser.
+- `skipChildren()` skips one object/array and continues reading; it does not cancel the whole task.
+- Use a cancellation flag or interrupt for cooperative stopping; check between tokens or records.
+- If `nextToken()` is blocked, cancellation flags cannot be checked until I/O returns; use timeouts or source cancellation APIs.
+- Do not operate on the same parser concurrently from multiple threads.
+- `AUTO_CLOSE_SOURCE` and `AUTO_CLOSE_TARGET` govern whether the parser/generator closes the underlying source/target.
+- Closing a generator can auto-close containers under `AUTO_CLOSE_JSON_CONTENT`; JSON may be syntactically valid yet contain only partial data.
+- Write output to a temporary file and commit only after completion; delete the temporary file upon cancellation or failure.
+- Distinguish valid early exit, external cancellation, and parse/I/O failures so callers do not misinterpret the status.

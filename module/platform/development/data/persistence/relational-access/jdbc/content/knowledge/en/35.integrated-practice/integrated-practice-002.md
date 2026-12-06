@@ -1,42 +1,42 @@
-# Thực hiện CRUD với truy vấn tham số và khóa sinh
+# Performing CRUD with Parameterized Queries and Generated Keys
 
-Trong ứng dụng Java truy cập cơ sở dữ liệu quan hệ, **CRUD** gồm tạo (*Create*), đọc (*Read*), cập nhật (*Update*) và xóa (*Delete*) bản ghi. Với **JDBC**, bốn thao tác này không chỉ là bốn câu SQL: lập trình viên cần truyền giá trị an toàn bằng `PreparedStatement`, đọc dữ liệu bằng `ResultSet`, nhận **khóa do database sinh** sau `INSERT`, xử lý số dòng bị tác động, quản lý `Connection` và transaction.
+In a Java application accessing a relational database, **CRUD** stands for *Create*, *Read*, *Update*, and *Delete* records. With **JDBC**, these four operations are more than four SQL statements: developers must pass values safely using `PreparedStatement`, read data via `ResultSet`, retrieve **database-generated keys** after an `INSERT`, inspect affected row counts, and manage `Connection` and transaction lifecycles.
 
-Bài thực hành tổng hợp này xây dựng một repository sản phẩm bằng **JDBC thuần** sử dụng `DataSource`, `PreparedStatement`, `ResultSet`, `Statement.RETURN_GENERATED_KEYS` và `Connection.commit()/rollback()`. Kịch bản có một bảng sản phẩm với khóa chính tự sinh và một bảng thẻ liên quan, đủ để kiểm chứng **khóa sinh**, **CRUD tham số hóa** và **tính nguyên tử của transaction nhiều câu lệnh**.
+This integrated practice lab builds a product repository in **plain JDBC** using `DataSource`, `PreparedStatement`, `ResultSet`, `Statement.RETURN_GENERATED_KEYS`, and `Connection.commit()/rollback()`. The scenario involves a products table with an auto-generated primary key and a related tags table—enough to verify **generated keys**, **parameterized CRUD**, and **multi-statement transaction atomicity**.
 
-**Kết quả cuối cùng:** tạo sản phẩm và nhận ID từ database; truy vấn theo ID; đọc một trang dữ liệu; cập nhật có kiểm soát phiên bản; xóa; và kiểm thử rằng insert sản phẩm sẽ rollback nếu thao tác gắn thẻ thất bại.
+**Final outcome:** create a product and receive its database-generated ID; query by ID; read a page of data; perform a version-checked update; delete; and test that inserting a product rolls back if tagging fails.
 
-## 1. Mục tiêu bài học
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tạo schema có primary key tự sinh, khóa ngoại và ràng buộc dữ liệu.
-2. Dùng `PreparedStatement` và các phương thức `setString`, `setLong`, `setInt`, `setBigDecimal` đúng thứ tự.
-3. Phân biệt `executeUpdate()` và `executeQuery()`.
-4. Yêu cầu generated keys bằng `Statement.RETURN_GENERATED_KEYS` và đọc bằng `getGeneratedKeys()`.
-5. Truyền ID do database sinh vào câu INSERT bảng con trong **cùng transaction**.
-6. Ánh xạ `ResultSet` thành domain object và xử lý SQL `NULL` đúng cách.
-7. Dùng `version` để tránh cập nhật/xóa bản ghi dựa trên trạng thái cũ.
-8. Phân biệt affected rows bằng 0, 1 và lỗi `SQLException`.
-9. Giữ danh sách kết quả có giới hạn, không nạp toàn bộ bảng vào RAM.
-10. Kiểm thử CRUD và rollback trên DBMS/driver thực tế.
+1. Create a schema with an auto-generated primary key, foreign keys, and data constraints.
+2. Use `PreparedStatement` and `setString`, `setLong`, `setInt`, and `setBigDecimal` in the right parameter order.
+3. Distinguish `executeUpdate()` from `executeQuery()`.
+4. Request generated keys with `Statement.RETURN_GENERATED_KEYS` and read them via `getGeneratedKeys()`.
+5. Pass the database-generated ID into a child-table INSERT within the **same transaction**.
+6. Map a `ResultSet` to a domain object and handle SQL `NULL` properly.
+7. Use `version` to prevent updating or deleting records based on stale state.
+8. Distinguish 0 or 1 affected rows from `SQLException` errors.
+9. Keep result lists bounded without loading the entire table into RAM.
+10. Test CRUD and rollback behavior on a real DBMS and driver.
 
-Các ví dụ sử dụng **Java 8+**. Mỗi môi trường cần một `DataSource` được cấu hình với JDBC driver, URL, xác thực và quyền thích hợp; Java SE chỉ cung cấp **interface** `DataSource`, không tự tạo kết nối đến một DBMS bất kỳ.
+The examples use **Java 8+**. Each environment requires a `DataSource` configured with the appropriate JDBC driver, URL, authentication, and privileges; Java SE only provides the `DataSource` **interface** and does not open connections to any DBMS on its own.
 
-## 2. Schema và hợp đồng dữ liệu
+## 2. Schema and data contract
 
-Giả sử một ứng dụng quản lý danh mục sản phẩm có các thuộc tính:
+Suppose a product catalog application has the following attributes:
 
-| Thuộc tính | Kiểu SQL | Kiểu Java | Quy tắc |
+| Attribute | SQL type | Java type | Rules |
 | --- | --- | --- | --- |
-| `id` | `BIGINT` identity | `long` | DB sinh, không do client gửi khi tạo |
-| `sku` | `VARCHAR(40)` | `String` | Không rỗng, duy nhất |
-| `name` | `VARCHAR(150)` | `String` | Không rỗng |
-| `price` | `DECIMAL(18,2)` | `BigDecimal` | Không âm, 2 chữ số thập phân |
-| `quantity` | `INTEGER` | `int` | Không âm |
-| `version` | `BIGINT` | `long` | Mặc định 0; tăng theo mỗi UPDATE thành công |
+| `id` | `BIGINT` identity | `long` | DB-generated, never sent by client on create |
+| `sku` | `VARCHAR(40)` | `String` | Non-empty, unique |
+| `name` | `VARCHAR(150)` | `String` | Non-empty |
+| `price` | `DECIMAL(18,2)` | `BigDecimal` | Non-negative, 2 decimal places |
+| `quantity` | `INTEGER` | `int` | Non-negative |
+| `version` | `BIGINT` | `long` | Defaults to 0; incremented on each successful UPDATE |
 
-Bảng thứ hai lưu thẻ của sản phẩm, ví dụ `office` hoặc `accessory`. Mỗi sản phẩm không được có hai thẻ trùng nhau.
+A second table stores tags for products, such as `office` or `accessory`. Each product cannot have duplicate tags.
 
 ~~~sql
 CREATE TABLE catalog_product (
@@ -58,11 +58,11 @@ CREATE TABLE product_tag (
 );
 ~~~
 
-Đây là **schema minh họa theo cú pháp SQL phổ biến**, phù hợp với các DBMS hỗ trợ identity chuẩn như PostgreSQL phiên bản hiện đại. Với MySQL thường dùng `BIGINT AUTO_INCREMENT`; SQL Server dùng `BIGINT IDENTITY(1,1)`; SQLite có ngữ nghĩa `INTEGER PRIMARY KEY` riêng. Không suy rằng cùng một DDL và mọi ràng buộc `CHECK` đều hoạt động giống nhau trên tất cả phiên bản DBMS.
+This is an **illustrative schema using common SQL syntax**, suited for DBMSs supporting standard identity columns such as modern PostgreSQL versions. MySQL typically uses `BIGINT AUTO_INCREMENT`; SQL Server uses `BIGINT IDENTITY(1,1)`; SQLite has its own `INTEGER PRIMARY KEY` semantics. Do not assume identical DDL and `CHECK` constraints work the same way across all DBMS versions.
 
-**Vì sao cần ràng buộc ở DB?** Validation Java giúp phát hiện lỗi sớm, nhưng một job, migration hoặc chương trình khác vẫn có thể truy cập cùng database. `UNIQUE(sku)`, primary key, foreign key và các constraint giúp giữ tính đúng đắn ở nguồn dữ liệu. Ngược lại, constraint không thay thế kiểm tra quyền của người dùng.
+**Why enforce constraints in the DB?** Java validation catches errors early, yet another job, migration, or program can still access the same database. `UNIQUE(sku)`, primary keys, foreign keys, and check constraints preserve data integrity at the source. Conversely, constraints do not replace user authorization checks.
 
-### Sơ đồ quan hệ
+### Entity-relationship diagram
 
 ~~~mermaid
 erDiagram
@@ -81,11 +81,11 @@ erDiagram
     }
 ~~~
 
-`ON DELETE CASCADE` chỉ là chính sách ví dụ: khi sản phẩm bị xóa, các thẻ cũng bị xóa. Nếu muốn giữ lịch sử hoặc audit, cần thiết kế một bảng lịch sử riêng, không cascade xóa nó.
+`ON DELETE CASCADE` is merely an example policy: when a product is deleted, its tags are removed as well. If you need to preserve history or audit trails, design a separate history table instead of cascade-deleting it.
 
-## 3. PreparedStatement bảo vệ giá trị, không bảo vệ SQL ghép chuỗi
+## 3. PreparedStatement protects values, not string-concatenated SQL
 
-Cách viết có rủi ro:
+Risky code:
 
 ~~~java
 String sql = "INSERT INTO catalog_product (sku, name, price, quantity) "
@@ -93,7 +93,7 @@ String sql = "INSERT INTO catalog_product (sku, name, price, quantity) "
            + price + ", " + quantity + ")";
 ~~~
 
-`sku` hoặc `name` có thể chứa dấu nháy, ký tự đặc biệt hoặc input chưa tin cậy làm thay đổi cú pháp SQL. Cách đúng là giữ SQL cố định và dùng `?` cho **giá trị**:
+`sku` or `name` might contain quotes, special characters, or untrusted input that alters SQL syntax. The right approach keeps the SQL structure fixed and uses `?` for **values**:
 
 ~~~java
 String sql = "INSERT INTO catalog_product "
@@ -108,30 +108,30 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Vị trí tham số bắt đầu từ **1**. Với các cột ngày giờ, LOB hoặc `NULL`, phải dùng getter/setter tương ứng với kiểu SQL và khả năng hỗ trợ của driver, ví dụ `setNull(index, Types.VARCHAR)` khi cần gán SQL NULL có kiểu.
+Parameter indexes start at **1**. For date/time, LOB, or `NULL` columns, use getters/setters matching the SQL type and driver support—for example `setNull(index, Types.VARCHAR)` when setting a typed SQL NULL.
 
-Dấu `?` **không thể** thay thế bảng hoặc cột:
+`?` placeholders **cannot** replace table or column names:
 
 ~~~sql
--- Sai: tên bảng không phải giá trị để bind.
+-- Wrong: a table name is not a bindable value.
 SELECT * FROM ? WHERE id = ?;
 
--- Sai: tên cột được chọn không được bind bằng ?.
+-- Wrong: a sort column cannot be bound with ?.
 SELECT * FROM catalog_product ORDER BY ?;
 ~~~
 
-Nếu ứng dụng phải chọn bảng, cột hoặc hướng sắp xếp theo input, hãy dùng một **allowlist các fragment SQL cố định**. Không bao giờ lấy nguyên chuỗi người dùng rồi ghép vào cấu trúc SQL.
+If the application must choose a table, column, or sort direction from input, use an **allowlist of fixed SQL fragments**. Never concatenate raw user strings directly into SQL structure.
 
-## 4. Khóa sinh: từ INSERT đến getGeneratedKeys
+## 4. Generated keys: from INSERT to getGeneratedKeys
 
-Với cột `id` sinh bởi database, câu `INSERT` không bao gồm `id`:
+For a database-generated `id` column, the `INSERT` omits `id`:
 
 ~~~sql
 INSERT INTO catalog_product (sku, name, price, quantity)
 VALUES (?, ?, ?, ?);
 ~~~
 
-JDBC cho phép yêu cầu driver trả khóa sinh khi tạo statement:
+JDBC lets you instruct the driver to return generated keys when preparing the statement:
 
 ~~~java
 import java.sql.PreparedStatement;
@@ -149,90 +149,90 @@ try (PreparedStatement ps = connection.prepareStatement(
     ps.setInt(4, 12);
 
     if (ps.executeUpdate() != 1) {
-        throw new java.sql.SQLException("INSERT không đúng 1 dòng");
+        throw new java.sql.SQLException("INSERT did not affect exactly 1 row");
     }
 
     try (ResultSet keys = ps.getGeneratedKeys()) {
         if (!keys.next()) {
             throw new java.sql.SQLException(
-                    "Driver không trả generated key");
+                    "Driver did not return a generated key");
         }
         long productId = keys.getLong(1);
         if (keys.wasNull()) {
             throw new java.sql.SQLException(
-                    "Generated key là SQL NULL");
+                    "Generated key was SQL NULL");
         }
 
-        // Dùng productId trong cùng transaction.
+        // Use productId within the same transaction.
     }
 }
 ~~~
 
-**Phân biệt ba bước:**
+**Distinguish three steps:**
 
-1. `executeUpdate()` thực thi một thao tác thay đổi dữ liệu và trả số dòng được báo cáo là bị tác động.
-2. `getGeneratedKeys()` trả `ResultSet` gồm các giá trị khóa do driver cung cấp cho statement đó.
-3. `commit()` xác nhận transaction. **Có generated key chưa đồng nghĩa bản ghi đã commit**.
+1. `executeUpdate()` executes a data-modifying operation and returns the reported affected row count.
+2. `getGeneratedKeys()` returns a `ResultSet` containing key values supplied by the driver for that statement.
+3. `commit()` confirms the transaction. **Obtaining a generated key does not mean the record is committed yet.**
 
-Luôn đọc generated keys khi `PreparedStatement` còn mở. Nếu không có khóa hoặc driver trả kết quả không hợp lệ, báo lỗi thay vì tự đoán ID bằng `SELECT MAX(id)`.
+Always read generated keys while the `PreparedStatement` is still open. If no key is returned or the driver produces an invalid result, fail rather than guessing the ID via `SELECT MAX(id)`.
 
-### Vì sao không dùng MAX(id)?
+### Why not use MAX(id)?
 
-Một transaction khác có thể chèn dòng mới giữa lúc bạn INSERT và SELECT MAX, khiến MAX thuộc một sản phẩm không liên quan. Với concurrency, không có cơ sở để suy ID chính xác của lệnh vừa thực hiện từ giá trị lớn nhất toàn bảng.
+Another transaction might insert a new row between your INSERT and SELECT MAX, causing MAX to belong to an unrelated product. Under concurrency, you cannot reliably infer the ID of the statement you just executed from the table's maximum value.
 
-### Cách lấy khóa theo driver/DBMS
+### Retrieving keys across drivers/DBMSs
 
-| Cách | Khi phù hợp | Giới hạn |
+| Approach | When appropriate | Limitations |
 | --- | --- | --- |
-| `Statement.RETURN_GENERATED_KEYS` | Phương án JDBC tổng quát | Cần driver hỗ trợ và kiểm chứng dữ liệu trả về |
-| `prepareStatement(sql, new String[]{"id"})` | Muốn chỉ rõ cột khóa cần lấy | Khả năng hỗ trợ và cách nhận diện tên cột phụ thuộc driver |
-| PostgreSQL `INSERT ... RETURNING id` | SQL dialect trả khóa trực tiếp | Dùng `executeQuery()` cho câu lệnh trả result set |
-| SQL Server `OUTPUT INSERTED.id` | SQL Server-specific | Cần lưu ý trigger, câu SQL và driver |
-| API vendor riêng | Trường hợp API chuẩn không phù hợp | Cô lập phụ thuộc vendor trong DAO adapter |
+| `Statement.RETURN_GENERATED_KEYS` | General JDBC approach | Requires driver support and validating returned data |
+| `prepareStatement(sql, new String[]{"id"})` | Want to specify exact key column(s) | Support and column-name resolution depend on the driver |
+| PostgreSQL `INSERT ... RETURNING id` | SQL dialect returning keys directly | Use `executeQuery()` for statements returning a result set |
+| SQL Server `OUTPUT INSERTED.id` | SQL Server-specific | Must account for triggers, SQL syntax, and driver |
+| Vendor-specific API | When standard API does not fit | Isolate vendor dependency inside a DAO adapter |
 
-`Connection.getMetaData().supportsGetGeneratedKeys()` cho biết khả năng driver công bố, nhưng **một phép thử INSERT thật** vẫn cần thiết. Batch insert có generated keys phức tạp hơn: không tự giả định số lượng và thứ tự khóa trả về tương ứng hoàn toàn với input trên mọi driver.
+`Connection.getMetaData().supportsGetGeneratedKeys()` reports what the driver advertises, but **a real INSERT test** is still essential. Batch inserts with generated keys are subtler: do not assume the count and order of returned keys match inputs identically across every driver.
 
-## 5. Thiết kế repository và ranh giới transaction
+## 5. Repository design and transaction boundaries
 
-Ta triển khai một `ProductRepository` tự sở hữu `DataSource`. Mỗi lời gọi ghi sẽ:
+We will implement a `ProductRepository` that holds a `DataSource`. Each write call will:
 
-1. Mượn một connection.
-2. Tắt auto-commit trước DML.
-3. Thực thi một hoặc nhiều câu SQL với tham số.
-4. Kiểm tra affected rows và khóa sinh.
-5. Commit nếu hoàn tất; nếu lỗi thì cố rollback.
-6. Đóng statement/result set/connection bằng `try-with-resources`.
+1. Acquire a connection.
+2. Disable auto-commit before DML.
+3. Execute one or more parameterized SQL statements.
+4. Check affected rows and generated keys.
+5. Commit on completion; attempt rollback on error.
+6. Close statements, result sets, and connections with `try-with-resources`.
 
 ~~~mermaid
 flowchart TD
-    A["Validate đầu vào"] --> B["getConnection + setAutoCommit(false)"]
+    A["Validate inputs"] --> B["getConnection + setAutoCommit(false)"]
     B --> C["INSERT product"]
     C --> D["getGeneratedKeys -> productId"]
-    D --> E["INSERT product_tag theo productId"]
-    E --> F{"Mọi thao tác thành công?"}
-    F -->|Có| G["commit + trả productId"]
-    F -->|Không| H["rollback + ném lỗi"]
-    G --> I["READ/UPDATE/DELETE với ID đã sinh"]
+    D --> E["INSERT product_tag with productId"]
+    E --> F{"All operations succeeded?"}
+    F -->|Yes| G["commit + return productId"]
+    F -->|No| H["rollback + throw error"]
+    G --> I["READ/UPDATE/DELETE with generated ID"]
 ~~~
 
-Điều cốt lõi của transaction nhiều bảng: **mọi câu SQL phải dùng cùng một `Connection`**. Nếu hàm insert product tự tạo connection A nhưng insert tag lại dùng connection B, rollback trên A không hoàn tác các câu SQL đã commit trên B.
+The crux of multi-table transactions: **all SQL statements must share the same `Connection`**. If inserting the product opens connection A while inserting tags opens connection B, rolling back A cannot undo statements already committed on B.
 
-### Hợp đồng method
+### Method contract
 
-| Method | Kết quả | Ý nghĩa |
+| Method | Result | Meaning |
 | --- | --- | --- |
-| `create(...)` | `long` | ID sinh bởi database, chỉ trả sau commit |
-| `createWithTags(...)` | `long` | Product và tags cùng commit hoặc cùng rollback |
-| `findById(id)` | `Optional<Product>` | Rỗng khi không có hàng; lỗi DB vẫn ném `SQLException` |
-| `listAfterId(lastId, limit)` | `List<Product>` | Trang nhỏ, sắp xếp ID tăng, tối đa 100 dòng |
-| `update(..., expectedVersion)` | `boolean` | `true` khi cập nhật đúng 1 hàng và commit |
-| `delete(id, expectedVersion)` | `boolean` | `true` khi xóa đúng 1 hàng và commit |
+| `create(...)` | `long` | Database-generated ID, returned only after commit |
+| `createWithTags(...)` | `long` | Product and tags commit together or roll back together |
+| `findById(id)` | `Optional<Product>` | Empty when no row exists; DB errors still throw `SQLException` |
+| `listAfterId(lastId, limit)` | `List<Product>` | Small page, ordered by ascending ID, max 100 rows |
+| `update(..., expectedVersion)` | `boolean` | `true` when exactly 1 row updated and committed |
+| `delete(id, expectedVersion)` | `boolean` | `true` when exactly 1 row deleted and committed |
 
-Với `update`/`delete`, `false` có thể là **ID không tồn tại hoặc version không khớp**. Bài này chủ động không phân biệt hai trường hợp để tránh một lượt kiểm tra thừa có race condition; ứng dụng muốn mã lỗi riêng cần contract và điều phối bổ sung.
+For `update`/`delete`, `false` may mean **the ID does not exist or the version does not match**. This lab deliberately does not differentiate the two to avoid an extra pre-check susceptible to race conditions; applications needing distinct error codes require an explicit contract and coordination.
 
-## 6. Code Java đầy đủ: ProductRepository
+## 6. Complete Java code: ProductRepository
 
-Ví dụ Java 8+ dưới đây chỉ dùng JDBC chuẩn và thư viện Java SE. Trong dự án thực có thể tách `Product` thành model và repository thành lớp riêng; bài học giữ chúng cùng một lớp để người đọc thấy luồng dữ liệu đầy đủ.
+The Java 8+ example below uses only standard JDBC and Java SE libraries. In real projects you might separate `Product` into a model file and the repository into its own class; this lesson keeps them together so the reader can follow the entire data flow.
 
 ~~~java
 import java.math.BigDecimal;
@@ -280,7 +280,7 @@ public final class ProductRepository {
         if (value == null || value.trim().isEmpty()
                 || value.length() > maxLength) {
             throw new IllegalArgumentException(
-                    field + " không hợp lệ");
+                    "Invalid " + field);
         }
     }
 
@@ -288,7 +288,7 @@ public final class ProductRepository {
         Objects.requireNonNull(price, "price");
         if (price.signum() < 0) {
             throw new IllegalArgumentException(
-                    "Giá không được âm");
+                    "Price must not be negative");
         }
 
         try {
@@ -297,12 +297,12 @@ public final class ProductRepository {
 
             if (exact.precision() > 18) {
                 throw new IllegalArgumentException(
-                        "Giá vượt DECIMAL(18,2)");
+                        "Price exceeds DECIMAL(18,2)");
             }
             return exact;
         } catch (ArithmeticException scaleError) {
             throw new IllegalArgumentException(
-                    "Giá có hơn 2 chữ số thập phân",
+                    "Price has more than 2 decimal places",
                     scaleError);
         }
     }
@@ -310,14 +310,14 @@ public final class ProductRepository {
     private static void requireQuantity(int quantity) {
         if (quantity < 0) {
             throw new IllegalArgumentException(
-                    "Số lượng không được âm");
+                    "Quantity must not be negative");
         }
     }
 
     private static void requireId(long id) {
         if (id <= 0) {
             throw new IllegalArgumentException(
-                    "ID phải là số dương");
+                    "ID must be positive");
         }
     }
 
@@ -330,8 +330,8 @@ public final class ProductRepository {
         }
     }
 
-    // Chèn product bằng connection của transaction ngoài.
-    // Helper KHÔNG tự commit.
+    // Inserts product using the outer transaction's connection.
+    // Helper does NOT commit on its own.
     private static long insertProduct(
             Connection c, String sku, String name,
             BigDecimal price, int quantity) throws SQLException {
@@ -350,31 +350,31 @@ public final class ProductRepository {
 
             if (ps.executeUpdate() != 1) {
                 throw new SQLException(
-                        "INSERT product không đúng 1 dòng");
+                        "INSERT product did not affect exactly 1 row");
             }
 
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 if (!keys.next()) {
                     throw new SQLException(
-                            "Không có generated key");
+                            "No generated key");
                 }
 
                 long id = keys.getLong(1);
                 if (keys.wasNull() || id <= 0) {
                     throw new SQLException(
-                            "Generated key không hợp lệ");
+                            "Invalid generated key");
                 }
 
                 if (keys.next()) {
                     throw new SQLException(
-                            "INSERT một product trả nhiều khóa");
+                            "Single-product INSERT returned multiple keys");
                 }
                 return id;
             }
         }
     }
 
-    // CREATE không có tag.
+    // CREATE without tags.
     public long create(String sku, String name,
             BigDecimal price, int quantity) throws SQLException {
         return createWithTags(
@@ -382,7 +382,7 @@ public final class ProductRepository {
                 Collections.<String>emptyList());
     }
 
-    // CREATE với nhiều tag; tất cả cùng một transaction.
+    // CREATE with multiple tags; all in one transaction.
     public long createWithTags(
             String sku, String name, BigDecimal price,
             int quantity, List<String> tags) throws SQLException {
@@ -395,7 +395,7 @@ public final class ProductRepository {
 
         if (tags.size() > 20) {
             throw new IllegalArgumentException(
-                    "Chỉ hỗ trợ tối đa 20 thẻ mỗi lần tạo");
+                    "At most 20 tags are supported per create");
         }
         for (String tag : tags) {
             requireText(tag, "tag", 40);
@@ -419,7 +419,7 @@ public final class ProductRepository {
                             ps.setString(2, tag);
                             if (ps.executeUpdate() != 1) {
                                 throw new SQLException(
-                                        "INSERT tag không đúng 1 dòng");
+                                        "INSERT tag did not affect exactly 1 row");
                             }
                         }
                     }
@@ -435,7 +435,7 @@ public final class ProductRepository {
         }
     }
 
-    // READ một bản ghi theo generated ID.
+    // READ one record by generated ID.
     public Optional<Product> findById(long id)
             throws SQLException {
         requireId(id);
@@ -456,19 +456,19 @@ public final class ProductRepository {
                 Product product = mapProduct(rs);
                 if (rs.next()) {
                     throw new SQLException(
-                            "Primary key trả nhiều hàng");
+                            "Primary key returned multiple rows");
                 }
                 return Optional.of(product);
             }
         }
     }
 
-    // READ nhiều bản ghi, có giới hạn nhỏ.
+    // READ multiple records with a small bound.
     public List<Product> listAfterId(long lastId, int limit)
             throws SQLException {
         if (lastId < 0 || limit < 1 || limit > 100) {
             throw new IllegalArgumentException(
-                    "lastId/limit không hợp lệ");
+                    "Invalid lastId/limit");
         }
 
         String sql = "SELECT id, sku, name, price, quantity, version "
@@ -492,7 +492,7 @@ public final class ProductRepository {
         }
     }
 
-    // UPDATE có điều kiện version để tránh lost update.
+    // UPDATE conditioned on version to prevent lost updates.
     public boolean update(
             long id, long expectedVersion, String newName,
             BigDecimal newPrice, int newQuantity)
@@ -501,7 +501,7 @@ public final class ProductRepository {
         requireId(id);
         if (expectedVersion < 0) {
             throw new IllegalArgumentException(
-                    "version không hợp lệ");
+                    "Invalid version");
         }
         requireText(newName, "name", 150);
         BigDecimal exactPrice = requirePrice(newPrice);
@@ -529,7 +529,7 @@ public final class ProductRepository {
 
                 if (affected < 0 || affected > 1) {
                     throw new SQLException(
-                            "UPDATE số dòng bất thường");
+                            "Unexpected UPDATE row count");
                 }
                 c.commit();
                 return affected == 1;
@@ -541,14 +541,14 @@ public final class ProductRepository {
         }
     }
 
-    // DELETE chỉ khi phiên bản vẫn khớp.
+    // DELETE only when version still matches.
     public boolean delete(long id, long expectedVersion)
             throws SQLException {
 
         requireId(id);
         if (expectedVersion < 0) {
             throw new IllegalArgumentException(
-                    "version không hợp lệ");
+                    "Invalid version");
         }
 
         String sql = "DELETE FROM catalog_product "
@@ -568,7 +568,7 @@ public final class ProductRepository {
 
                 if (affected < 0 || affected > 1) {
                     throw new SQLException(
-                            "DELETE số dòng bất thường");
+                            "Unexpected DELETE row count");
                 }
                 c.commit();
                 return affected == 1;
@@ -584,7 +584,7 @@ public final class ProductRepository {
             throws SQLException {
         long id = rs.getLong("id");
         if (rs.wasNull()) {
-            throw new SQLException("id là SQL NULL");
+            throw new SQLException("id was SQL NULL");
         }
 
         String sku = rs.getString("sku");
@@ -600,7 +600,7 @@ public final class ProductRepository {
         if (sku == null || name == null || price == null
                 || quantityWasNull || versionWasNull) {
             throw new SQLException(
-                    "Thiếu cột product bắt buộc");
+                    "Missing required product column");
         }
 
         return new Product(
@@ -609,27 +609,27 @@ public final class ProductRepository {
 }
 ~~~
 
-### Giải thích những lựa chọn quan trọng
+### Explaining key design choices
 
-**`insertProduct` nhận `Connection` làm tham số.** Vì vậy nó tham gia đúng transaction của `createWithTags`, không tự tạo connection khác hoặc commit sớm. Đây là điều kiện cần để rollback toàn bộ khi một thẻ gây lỗi.
+**`insertProduct` takes `Connection` as a parameter.** Thus it participates in `createWithTags`'s transaction instead of opening a separate connection or committing early. This is a prerequisite for rolling back the entire operation if a tag fails.
 
-**`getGeneratedKeys()` được đọc trước commit.** Khóa sinh đã có thể dùng làm `product_tag.product_id` trong transaction, nhưng mã chỉ trả ID sau khi `commit()` thành công.
+**`getGeneratedKeys()` is read before commit.** The generated key can already serve as `product_tag.product_id` inside the transaction, yet the method only returns the ID after `commit()` succeeds.
 
-**`BigDecimal` được chuẩn hóa có kiểm soát.** `setScale(2, RoundingMode.UNNECESSARY)` từ chối giá phải làm tròn; `precision()` kiểm tra giới hạn thập phân theo schema demo. Giá âm/số lượng âm bị từ chối trước khi gửi SQL. Các quy tắc chính xác về Unicode/VARCHAR có thể khác giữa DBMS, cần test trên dữ liệu thật.
+**`BigDecimal` is normalized strictly.** `setScale(2, RoundingMode.UNNECESSARY)` rejects prices that would require rounding; `precision()` checks the decimal limit per the demo schema. Negative prices or quantities are rejected before sending SQL. Exact Unicode/VARCHAR length rules can differ between DBMSs and should be tested on real data.
 
-**`mapProduct` không phỏng đoán SQL NULL.** `getLong`/`getInt` được theo sau bởi `wasNull()`. Với `String` và `BigDecimal`, kiểm tra trực tiếp `null`.
+**`mapProduct` never guesses SQL NULL.** `getLong`/`getInt` are followed by `wasNull()`. For `String` and `BigDecimal`, `null` is checked directly.
 
-**`listAfterId` chỉ tạo danh sách có giới hạn.** `setMaxRows(limit)` giới hạn số dòng JDBC trả về nhưng không bảo đảm DB server chỉ đọc/sort đúng `limit` dòng. Với tải lớn, ưu tiên `LIMIT ?` hoặc `FETCH FIRST` theo dialect và chỉ mục thích hợp.
+**`listAfterId` only creates a bounded list.** `setMaxRows(limit)` caps the rows returned by JDBC but does not guarantee the DB server only reads/sorts `limit` rows. For large workloads, prefer `LIMIT ?` or `FETCH FIRST` per dialect with an appropriate index.
 
-**`update` và `delete` dùng optimistic locking.** Nếu bản ghi bị cập nhật bởi transaction khác sau khi caller đọc, `version` đã đổi và lệnh có điều kiện cũ tác động 0 dòng. Không retry ghi đè tự động.
+**`update` and `delete` use optimistic locking.** If the record was updated by another transaction after the caller read it, `version` has changed and the command with the old condition affects 0 rows. Never automatically retry and blindly overwrite.
 
-**`rollbackBestEffort` giữ lỗi gốc.** Nếu rollback cũng lỗi, exception rollback được thêm vào `suppressed`. Nếu kết nối hỏng nghiêm trọng, nó không được tiếp tục dùng cho công việc khác.
+**`rollbackBestEffort` preserves the original error.** If rollback also fails, the rollback exception is added as `suppressed`. If the connection is severely broken, it must not be reused for further work.
 
-**Phạm vi transaction được xác định rõ.** Class này tự mở transaction cho mỗi lời gọi ghi, thích hợp với bài thực hành độc lập. Trong Spring hay một Unit of Work có transaction manager, cần để tầng điều phối sở hữu commit/rollback; không nhúng việc tự commit vào từng DAO con.
+**Transaction scope is clearly defined.** This class opens a transaction per write call, which fits a standalone lab. In Spring or a Unit of Work with a transaction manager, let the orchestration layer own commit/rollback; do not embed self-commit inside child DAOs.
 
-## 7. Chạy trọn vòng: tạo, đọc, cập nhật, xóa
+## 7. Running the full cycle: create, read, update, delete
 
-Giả sử `dataSource` đã được cấu hình và hai bảng đã tồn tại:
+Assume `dataSource` is configured and both tables exist:
 
 ~~~java
 import java.math.BigDecimal;
@@ -639,77 +639,77 @@ import java.util.List;
 ProductRepository repository =
         new ProductRepository(dataSource);
 
-// CREATE: database tự sinh id.
+// CREATE: database generates id.
 long id = repository.createWithTags(
         "KB-100", "Mechanical keyboard",
         new BigDecimal("249.90"), 12,
         Arrays.asList("office", "accessory"));
 
-// READ: lấy theo khóa vừa được sinh.
+// READ: fetch by generated key.
 ProductRepository.Product original =
         repository.findById(id).get();
 
-// UPDATE: phiên bản bắt đầu ở 0 theo schema.
+// UPDATE: version starts at 0 per schema.
 boolean updated = repository.update(
         id, original.version, "Keyboard v2",
         new BigDecimal("259.90"), 10);
 
 if (!updated) {
     throw new IllegalStateException(
-            "Bản ghi không còn đúng phiên bản");
+            "Record no longer has expected version");
 }
 
-// READ: lấy version mới sau update.
+// READ: fetch new version after update.
 ProductRepository.Product latest =
         repository.findById(id).get();
 
-// READ theo trang nhỏ, không đọc hết bảng.
+// READ in small pages, without loading entire table.
 List<ProductRepository.Product> page =
         repository.listAfterId(0L, 20);
 
-// DELETE: chỉ xóa phiên bản còn khớp.
+// DELETE: delete only if version still matches.
 boolean deleted = repository.delete(id, latest.version);
 
 boolean missing = !repository.findById(id).isPresent();
 ~~~
 
-Lưu ý:
+Notes:
 
-- `original.version` được đọc từ database, không tự ước đoán theo số lần gọi method.
-- Khi `update(...)` trả `false`, caller phải xử lý xung đột hoặc bản ghi thiếu; không tự động gửi `UPDATE` bỏ điều kiện phiên bản.
-- `deleted=false` không tương đương `SQLException`. Một bên là kết quả không khớp điều kiện, bên kia là lỗi truy cập dữ liệu.
-- `ON DELETE CASCADE` ở schema demo làm thẻ con biến mất khi sản phẩm được xóa. Nếu không có cascade, câu DELETE có thể thất bại vì foreign key.
-- Với hệ thống nhiều tenant, điều kiện `WHERE` phải bao gồm phạm vi tenant/owner được xác thực; ví dụ này chỉ minh họa sản phẩm trong một phạm vi dữ liệu duy nhất.
+- `original.version` is read from the database, not estimated from the number of method calls.
+- When `update(...)` returns `false`, the caller must handle the conflict or missing record; do not automatically resend an `UPDATE` without the version condition.
+- `deleted=false` is not equivalent to `SQLException`. One is an unmatched predicate, while the other is a data access error.
+- `ON DELETE CASCADE` in the demo schema removes child tags when the product is deleted. Without cascade, DELETE may fail due to the foreign key.
+- In multi-tenant systems, `WHERE` predicates must include the authenticated tenant/owner scope; this example only illustrates products within a single data scope.
 
-## 8. Đọc và cập nhật đúng: ResultSet, affected rows, version
+## 8. Reading and updating properly: ResultSet, affected rows, version
 
-### 8.1. READ: `executeQuery` và `Optional`
+### 8.1. READ: `executeQuery` and `Optional`
 
-Một câu `SELECT` trả `ResultSet` và cần gọi `rs.next()`:
+A `SELECT` returns a `ResultSet` and requires calling `rs.next()`:
 
 ~~~java
 try (ResultSet rs = ps.executeQuery()) {
     if (!rs.next()) {
         return Optional.empty();
     }
-    // Ánh xạ bản ghi hiện tại.
+    // Map current record.
 }
 ~~~
 
-Khi không có dòng, đây là **tình huống dữ liệu bình thường**, khác với lỗi mất DB. Không bắt `SQLException` rồi trả `Optional.empty()` vì điều đó che sự cố hạ tầng.
+Finding zero rows is a **normal data outcome**, unlike a database outage. Do not catch `SQLException` and return `Optional.empty()`, as doing so hides infrastructure failures.
 
-### 8.2. UPDATE: tránh lost update
+### 8.2. UPDATE: preventing lost updates
 
-Giả sử A và B cùng đọc sản phẩm `id=100` với `version=0`:
+Suppose A and B both read product `id=100` with `version=0`:
 
 ~~~text
-A đọc version=0.
-B đọc version=0.
-A cập nhật quantity=11, version tăng thành 1 và commit.
-B cố cập nhật quantity=9 dựa trên version=0.
+A reads version=0.
+B reads version=0.
+A updates quantity=11, version increments to 1, and commits.
+B attempts to update quantity=9 based on version=0.
 ~~~
 
-SQL an toàn:
+Safe SQL:
 
 ~~~sql
 UPDATE catalog_product
@@ -718,26 +718,26 @@ SET name = ?, price = ?, quantity = ?,
 WHERE id = ? AND version = ?;
 ~~~
 
-B sẽ tác động **0 dòng** nếu lệnh của A đã commit và version là 1. Nếu bỏ `AND version = ?`, B có thể ghi đè thay đổi của A. Khi cần phân biệt `not found` với `conflict` để trả HTTP 404/409, tầng service phải có hợp đồng và xử lý race condition phù hợp.
+B will affect **0 rows** if A has already committed and version is 1. Dropping `AND version = ?` lets B overwrite A's change. When you need to distinguish `not found` from `conflict` to return HTTP 404/409, the service layer must define an appropriate contract and race-handling strategy.
 
-Với cùng tên/giá/số lượng, câu UPDATE này vẫn tăng version nếu điều kiện khớp, giúp count nhất quán hơn nhưng có thể tạo phiên bản mới dù dữ liệu nghiệp vụ không đổi. Đó là quyết định thiết kế, không phải quy định của JDBC.
+Even with identical name/price/quantity, this UPDATE still increments version if the condition matches, making counts more consistent while potentially creating a new version despite unchanged business values. That is a design decision, not a JDBC mandate.
 
-### 8.3. DELETE: bảo vệ bản ghi bị thay đổi
+### 8.3. DELETE: protecting modified records
 
 ~~~sql
 DELETE FROM catalog_product
 WHERE id = ? AND version = ?;
 ~~~
 
-- `affected == 1`, commit thành công: một bản ghi được xóa.
-- `affected == 0`: không có ID đó hoặc version đã khác.
-- `affected > 1`: vi phạm giả định ID duy nhất, phải báo lỗi.
-- `SQLException`: lỗi DB, constraint hoặc connection; không biến thành `false`.
-- Lỗi mạng lúc commit: kết quả có thể chưa xác định, không suy chắc xóa thất bại.
+- `affected == 1`, commit succeeds: one record was deleted.
+- `affected == 0`: ID does not exist or version has changed.
+- `affected > 1`: violates the unique ID assumption; must raise an error.
+- `SQLException`: DB, constraint, or connection error; do not turn into `false`.
+- Network error at commit: outcome may be indeterminate; do not assume the delete failed.
 
-### 8.4. READ theo nhiều trang
+### 8.4. Paginated READs
 
-`listAfterId(lastId, limit)` dùng `WHERE id > ? ORDER BY id ASC` để chọn bản ghi sau một ID. Caller lấy ID cuối của trang trước làm checkpoint cho trang sau.
+`listAfterId(lastId, limit)` uses `WHERE id > ? ORDER BY id ASC` to fetch records after a given ID. Callers take the last ID of the previous page as the checkpoint for the next page.
 
 ~~~java
 List<ProductRepository.Product> page =
@@ -750,11 +750,11 @@ if (!page.isEmpty()) {
 }
 ~~~
 
-Đây là keyset theo ID. **Phân trang không tự tạo snapshot**: nếu dữ liệu bị chèn/xóa/cập nhật giữa các trang, kết quả có thể thay đổi. Với báo cáo cần tính nhất quán tại một thời điểm, phải thiết kế isolation/snapshot hoặc cơ chế export riêng.
+This is ID-based keyset pagination. **Pagination does not automatically create a snapshot**: if rows are inserted, deleted, or updated between pages, results can change. Reports needing point-in-time consistency require dedicated isolation/snapshot or export mechanisms.
 
-## 9. Transaction nhiều bảng: khóa sinh là đầu vào của bảng con
+## 9. Multi-table transactions: generated keys feed child tables
 
-Hãy nhìn lịch thao tác `createWithTags`:
+Look at the execution timeline of `createWithTags`:
 
 ~~~text
 BEGIN
@@ -764,73 +764,73 @@ INSERT product_tag(501, "accessory")
 COMMIT
 ~~~
 
-Nếu thay thẻ thứ hai bằng `"office"` một lần nữa:
+If we replace the second tag with `"office"` again:
 
 ~~~text
 BEGIN
 INSERT catalog_product -> generated id = 502
 INSERT product_tag(502, "office")
-INSERT product_tag(502, "office")  -- trùng PRIMARY KEY
+INSERT product_tag(502, "office")  -- duplicate PRIMARY KEY
 ROLLBACK
 ~~~
 
-Một transaction thực với DBMS hỗ trợ rollback sẽ **không để lại sản phẩm 502 hoặc tag vừa chèn**, dù identity generator có thể đã tiêu thụ ID 502. Lần insert tiếp theo **không cần** dùng lại ID 502; lỗ hổng trong chuỗi ID không phải lỗi.
+A real transaction on a rollback-capable DBMS will **leave neither product 502 nor the inserted tag**, even though the identity generator may have consumed ID 502. The next insert **does not have to** reuse ID 502; gaps in an ID sequence are not bugs.
 
-Điều này giải thích vì sao method phải lấy `getGeneratedKeys()` trước khi commit nhưng chỉ trả ID sau khi commit xác nhận thành công.
+This explains why the method must read `getGeneratedKeys()` before commit, yet only return the ID after commit succeeds.
 
-### Nếu mỗi thao tác có Connection riêng?
+### What if each operation opened its own Connection?
 
 ~~~java
-// Sai về tính nguyên tử: insertProduct tự commit trên A,
-// insertTag dùng B, rollback B không thể hủy product trên A.
+// Broken atomicity: insertProduct auto-commits on A,
+// insertTag uses B; rolling back B cannot undo product on A.
 long id = productDao.createWithItsOwnConnection(...);
 tagDao.insertWithItsOwnConnection(id, "office");
 ~~~
 
-Không thể coi hai DAO tự mở connection là một transaction chỉ vì chúng được gọi liên tiếp. Trong một service có nhiều DAO, cần truyền **cùng connection** hoặc dùng transaction manager để mọi thao tác tham gia đúng transaction.
+Two DAOs that each open their own connection do not form a transaction merely by being called sequentially. In a service spanning multiple DAOs, pass the **same connection** or use a transaction manager so every operation joins the same transaction.
 
-### Savepoint có cần ở đây không?
+### Is a Savepoint needed here?
 
-Kịch bản yêu cầu “product và tất cả tags cùng thành công hoặc cùng thất bại”, nên rollback **toàn transaction** là hợp lý. Savepoint hữu ích khi một bước phụ có thể thất bại mà nghiệp vụ vẫn cho phép commit phần chính; tuy nhiên phải kiểm thử khả năng hỗ trợ và trạng thái transaction sau lỗi theo DBMS. Savepoint không phải transaction con có commit riêng.
+The scenario requires “product and all tags succeed together or fail together,” so rolling back the **entire transaction** is appropriate. Savepoints help when a secondary step may fail while business rules still allow committing the primary work; however, you must verify DBMS support and post-error transaction state. A savepoint is not a sub-transaction with an independent commit.
 
-## 10. Thận trọng khi COMMIT báo lỗi
+## 10. Caution when COMMIT fails
 
-Một trường hợp đặc biệt: database đã nhận `COMMIT` và ghi bền vững, nhưng phản hồi về client bị mất vì lỗi mạng. JDBC có thể ném `SQLException` dù database **đã commit**.
+An important edge case: the database receives `COMMIT` and persists durably, yet the response to the client is lost due to a network error. JDBC may throw `SQLException` even though the database **has committed**.
 
-Hệ quả:
+Consequences:
 
-- `SQLException` từ `commit()` **không chứng minh** rollback.
-- `rollback()` trên connection đã đứt chỉ là nỗ lực tốt nhất; không hoàn tác một commit đã hoàn tất.
-- Không tự động retry tạo sản phẩm bằng một SKU hoặc operation key mới vì có thể tạo bản ghi trùng nghiệp vụ.
-- Nếu SKU là định danh duy nhất thực sự của sản phẩm, có thể dùng nó để đối soát, nhưng chỉ theo **hợp đồng nghiệp vụ**.
-- Với thao tác quan trọng, thiết kế **idempotency key**, unique constraint và truy vấn xác minh trạng thái qua connection mới khi database phục hồi.
+- A `SQLException` from `commit()` **does not prove** rollback.
+- Calling `rollback()` on a broken connection is only best-effort; it cannot undo a completed commit.
+- Never automatically retry product creation using a new SKU or operation key, as that can create business duplicates.
+- If SKU is the true unique identifier of the product, you can use it to reconcile state, strictly according to the **business contract**.
+- For critical operations, design an **idempotency key**, unique constraints, and a verification query over a fresh connection once the database recovers.
 
-Thao tác auto-commit một câu SQL cũng có thể có **outcome bất định** nếu phản hồi bị mất. Việc chủ động quản lý transaction giúp xác định ranh giới, nhưng không tự giải quyết được vấn đề mất phản hồi khi commit.
+Single-statement auto-commit operations can also have an **indeterminate outcome** if the reply is lost. Managing transactions explicitly defines boundaries, but does not by itself eliminate lost-reply ambiguity on commit.
 
-## 11. Kiểm thử tích hợp CRUD, khóa sinh và rollback
+## 11. Integration testing CRUD, generated keys, and rollback
 
-Mock `Connection` có thể xác nhận method được gọi, nhưng không chứng minh database thực sự sinh khóa hoặc rollback đúng. Cần **database test với đúng driver/DBMS** hoặc ít nhất một suite tích hợp gần production.
+Mocking `Connection` verifies that methods were called, but cannot prove the database actually generates keys or rolls back properly. You need a **test database with the real driver/DBMS**, or at least an integration suite close to production.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Tình huống | Thao tác | Kỳ vọng |
+| Scenario | Operation | Expected outcome |
 | --- | --- | --- |
-| Insert bình thường | Tạo sản phẩm mới | Nhận ID, `findById` thấy đúng SKU/giá/số lượng |
-| Generated key | Không gửi cột `id` | Driver trả ID đúng bản ghi vừa tạo |
-| Không có ID | `findById` với ID chưa tồn tại | `Optional.empty()` |
-| SKU trùng | Hai lần tạo cùng SKU | Lần thứ hai lỗi constraint, bản gốc không bị ghi đè |
-| Update thành công | Dùng version hiện tại | Dữ liệu đổi, version tăng |
-| Update stale | Dùng version cũ | Trả `false`, không ghi đè |
-| Delete stale | Xóa bằng version cũ | Trả `false` |
-| Delete thành công | Xóa bằng version hiện tại | Bản ghi biến mất |
-| Insert nhiều tag | Product + tags thành công | Đều quan sát được sau commit |
-| Tag trùng | Hai tag giống nhau trong cùng transaction | Toàn bộ product và tag chưa commit bị rollback |
-| Input sai | Giá âm, quantity âm, name rỗng | Validation từ chối |
-| Precision | Giá `123.45`, Unicode name | Đọc lại đúng |
-| Trang nhỏ | `listAfterId` | Thứ tự tăng, số dòng không vượt limit |
-| Hai update đồng thời | Cùng expectedVersion | Không thể cả hai cùng ghi đè dựa trên cùng version cũ |
+| Normal insert | Create new product | Receive ID, `findById` sees matching SKU/price/quantity |
+| Generated key | Omit `id` column | Driver returns ID of the newly created row |
+| Missing ID | `findById` with nonexistent ID | `Optional.empty()` |
+| Duplicate SKU | Two creates with same SKU | Second fails constraint; original not overwritten |
+| Successful update | Use current version | Data changes, version increments |
+| Stale update | Use old version | Returns `false`, does not overwrite |
+| Stale delete | Delete with old version | Returns `false` |
+| Successful delete | Delete with current version | Record disappears |
+| Insert multiple tags | Product + tags succeed | Both observable after commit |
+| Duplicate tag | Two identical tags in one transaction | Both product and uncommitted tag rolled back |
+| Bad input | Negative price, negative quantity, blank name | Validation rejects |
+| Precision | Price `123.45`, Unicode name | Reads back accurately |
+| Small page | `listAfterId` | Ascending order, count within limit |
+| Concurrent updates | Same `expectedVersion` | Both cannot overwrite based on the same old version |
 
-### Ví dụ JUnit 5
+### JUnit 5 example
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -845,8 +845,8 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 
 final class ProductRepositoryIT {
-    // TestDb là fixture của dự án, KHÔNG thuộc Java/JDBC.
-    // DataSource trỏ đến database/schema TEST đã tạo hai bảng.
+    // TestDb is a project fixture, NOT part of Java/JDBC.
+    // DataSource points to the TEST database/schema with both tables.
     private final DataSource ds = TestDb.dataSource();
     private final ProductRepository repo =
             new ProductRepository(ds);
@@ -856,7 +856,7 @@ final class ProductRepositoryIT {
         String sku = "SKU-" + UUID.randomUUID();
 
         long id = repo.create(
-                sku, "Bàn phím",
+                sku, "Keyboard",
                 new BigDecimal("123.45"), 8);
 
         try {
@@ -864,25 +864,25 @@ final class ProductRepositoryIT {
                     repo.findById(id).get();
 
             assertEquals(sku, before.sku);
-            assertEquals("Bàn phím", before.name);
+            assertEquals("Keyboard", before.name);
             assertEquals(0, before.price.compareTo(
                     new BigDecimal("123.45")));
             assertEquals(8, before.quantity);
             assertEquals(0L, before.version);
 
             assertTrue(repo.update(
-                    id, before.version, "Bàn phím mới",
+                    id, before.version, "New Keyboard",
                     new BigDecimal("130.00"), 6));
 
-            // Version cũ không còn hợp lệ.
+            // Old version is no longer valid.
             assertFalse(repo.update(
-                    id, before.version, "Ghi đè",
+                    id, before.version, "Overwrite",
                     new BigDecimal("1.00"), 1));
 
             ProductRepository.Product after =
                     repo.findById(id).get();
 
-            assertEquals("Bàn phím mới", after.name);
+            assertEquals("New Keyboard", after.name);
             assertEquals(1L, after.version);
 
             assertFalse(repo.delete(id, before.version));
@@ -898,15 +898,15 @@ final class ProductRepositoryIT {
     void duplicateTagRollsBackProduct() throws Exception {
         String sku = "SKU-" + UUID.randomUUID();
 
-        // PRIMARY KEY(product_id, tag) ở product_tag
-        // khiến lần INSERT thẻ thứ hai thất bại.
+        // PRIMARY KEY(product_id, tag) on product_tag
+        // causes the second tag INSERT to fail.
         assertThrows(java.sql.SQLException.class,
                 () -> repo.createWithTags(
-                        sku, "Chuột thử nghiệm",
+                        sku, "Test mouse",
                         new BigDecimal("50.00"), 2,
                         Arrays.asList("same", "same")));
 
-        // Một connection mới quan sát dữ liệu đã commit.
+        // A new connection observes committed data.
         try (Connection c = ds.getConnection();
              PreparedStatement ps = c.prepareStatement(
                      "SELECT COUNT(*) FROM catalog_product "
@@ -921,7 +921,7 @@ final class ProductRepositoryIT {
     }
 
     private void cleanupProduct(long id) throws Exception {
-        // Chỉ trên database test! ON DELETE CASCADE dọn tags.
+        // Test database only! ON DELETE CASCADE cleans up tags.
         try (Connection c = ds.getConnection();
              PreparedStatement ps = c.prepareStatement(
                      "DELETE FROM catalog_product WHERE id = ?")) {
@@ -932,51 +932,51 @@ final class ProductRepositoryIT {
 }
 ~~~
 
-**Chú ý về khả năng chạy:** `TestDb.dataSource()` là phần cần được dự án tự cung cấp qua một database test, JDBC driver và migration; không phải một lớp có sẵn của JDK. Nếu DataSource dùng transaction do framework quản lý, cần điều chỉnh fixture đúng hợp đồng ở mục 5.
+**Runnability note:** `TestDb.dataSource()` must be supplied by your project via a test database, JDBC driver, and migrations; it is not a built-in JDK class. If the `DataSource` uses framework-managed transactions, adjust the fixture to match the contract in Section 5.
 
-**Chú ý về cleanup:** `finally` có thể ném lỗi cleanup và che assertion failure; suite test lớn nên bảo toàn lỗi gốc và gắn cleanup exception dưới dạng suppressed. Không chạy lệnh xóa toàn bộ bảng trên môi trường dùng chung hoặc production.
+**Cleanup note:** `finally` can throw cleanup errors and mask assertion failures; large test suites should preserve the primary error and attach cleanup exceptions as suppressed. Never run full-table delete commands in shared or production environments.
 
-### Những ca cần bổ sung
+### Additional cases to add
 
-- Tạo hai sản phẩm trên hai connection khác nhau, đối chiếu generated ID với SKU để phát hiện nhầm khóa.
-- Test tên có dấu nháy đơn, Unicode, giá `0.00` và giá có scale không hợp lệ.
-- Test `getGeneratedKeys` không hỗ trợ hoặc driver trả sai tên/thứ tự cột; có fallback theo dialect được kiểm chứng.
-- Test unique constraint và SQLState theo DBMS thật, **không suy mọi mã lớp 23 đều là duplicate key**.
-- Test concurrent update thực bằng hai connection và cơ chế điều phối có timeout.
-- Test lỗi mạng quanh commit và quy trình đối soát, không giả định mọi lần lỗi đều rollback.
-- Test `getConnection()`/query timeout và việc pool loại connection chết, không rò connection khi exception.
-- Test phân trang khi có nhiều bản ghi hơn giới hạn, bảo đảm không lấy thiếu/trùng vì thứ tự không ổn định.
+- Create two products on two separate connections and verify generated IDs against SKUs to detect key mix-ups.
+- Test names containing single quotes, Unicode characters, price `0.00`, and invalid scales.
+- Test unsupported `getGeneratedKeys` or drivers returning different column names/order; implement verified dialect fallbacks.
+- Test unique constraints and SQLState on the real DBMS, **without assuming every class-23 code is a duplicate key**.
+- Test true concurrent updates with two connections and timeout-bounded coordination.
+- Test network errors around commit and reconciliation workflows, rather than assuming every failure rolled back.
+- Test `getConnection()`/query timeouts and pool eviction of dead connections without leaking connections on exceptions.
+- Test pagination when there are more rows than the limit to ensure none are skipped or duplicated due to unstable ordering.
 
-## 12. Các lỗi thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Ghép `sku`/`name` thẳng vào SQL | Injection, lỗi cú pháp | `PreparedStatement` và `?` |
-| Dùng `?` cho tên bảng/cột | Sai ngữ nghĩa SQL | SQL cố định/allowlist |
-| Quên `RETURN_GENERATED_KEYS` | Driver có thể không trả key | Tạo statement với cờ thích hợp |
-| Gọi `getGeneratedKeys` sau khi statement đóng | ResultSet không hợp lệ | Đọc trong phạm vi statement |
-| Dùng `SELECT MAX(id)` | Lấy nhầm ID của transaction khác | `getGeneratedKeys` hoặc dialect `RETURNING` |
-| Trả ID trước khi commit | Caller hiểu nhầm dữ liệu đã bền vững | Trả sau commit |
-| Coi ID phải liên tục | Báo lỗi sai sau rollback | Không dùng ID như bộ đếm liên tục |
-| Dùng `double` cho giá | Sai số nhị phân | `BigDecimal`/`DECIMAL` |
-| Không dùng `wasNull()` sau getter primitive | Nhầm SQL NULL với 0 | Kiểm tra ngay sau getter |
-| UPDATE không có version khi concurrency | Lost update | `WHERE version=?` và tăng version |
-| INSERT product/tag bằng hai connection | Partial commit | Một connection/transaction |
-| Bắt SQLException rồi trả `false`/empty | Che lỗi hạ tầng | Phân biệt dữ liệu thiếu và SQL error |
-| Reset `autoCommit=true` trước rollback | Có thể commit ngoài ý muốn | Kết thúc transaction trước khi reset |
-| Đọc toàn bộ bảng vào List | Hết heap/GC lớn | Giới hạn, keyset, cursor |
-| Retry INSERT sau commit timeout | Tạo trùng dữ liệu | Idempotency và đối soát |
-| Test chỉ bằng mock | Không chứng minh driver hay transaction | Integration test DBMS thật |
+| Concatenating `sku`/`name` directly into SQL | Injection, syntax errors | `PreparedStatement` and `?` |
+| Using `?` for table/column names | Invalid SQL semantics | Fixed SQL / allowlist |
+| Forgetting `RETURN_GENERATED_KEYS` | Driver may not return keys | Prepare statement with appropriate flag |
+| Calling `getGeneratedKeys` after closing statement | Invalid `ResultSet` | Read within statement scope |
+| Using `SELECT MAX(id)` | Picks up ID from another transaction | `getGeneratedKeys` or dialect `RETURNING` |
+| Returning ID before commit | Caller mistakes uncommitted data as durable | Return after commit |
+| Expecting IDs to be contiguous | False errors after rollback | Never treat IDs as gapless counters |
+| Using `double` for prices | Binary floating-point inaccuracy | `BigDecimal`/`DECIMAL` |
+| Not calling `wasNull()` after primitive getters | Confuses SQL NULL with 0 | Check immediately after getter |
+| UPDATE without version under concurrency | Lost updates | `WHERE version=?` and increment version |
+| Inserting product/tags on two connections | Partial commit | Single connection/transaction |
+| Catching `SQLException` and returning `false`/empty | Masks infrastructure failures | Distinguish missing rows from SQL errors |
+| Resetting `autoCommit=true` before rollback | Can commit unintentionally | Finish transaction before resetting |
+| Loading entire table into a `List` | Heap exhaustion / heavy GC | Limits, keyset, cursors |
+| Retrying INSERT after commit timeout | Duplicate data | Idempotency and reconciliation |
+| Testing only with mocks | Fails to prove driver or transaction behavior | Integration tests on real DBMS |
 
-## 13. Bài tập tự luyện
+## 13. Self-practice exercises
 
-### Bài 1 — Tự chèn và đọc khóa sinh
+### Exercise 1 — Insert and read generated keys yourself
 
-Hãy tạo một `PreparedStatement` cho `catalog_product`, bind bốn giá trị, gọi `executeUpdate()` rồi `getGeneratedKeys()`. Kiểm tra affected rows, khóa khác SQL NULL và dùng connection mới để đọc sau commit.
+Create a `PreparedStatement` for `catalog_product`, bind four values, call `executeUpdate()`, and then call `getGeneratedKeys()`. Check the affected row count, verify the key is not SQL NULL, and use a new connection to read the row after commit.
 
-**Gợi ý:** Dùng `Statement.RETURN_GENERATED_KEYS` khi tạo statement và đọc khóa trước khi statement đóng.
+**Hint:** Use `Statement.RETURN_GENERATED_KEYS` when preparing the statement and read the key before closing the statement.
 
-### Bài 2 — Vì sao dấu ? không thay bảng?
+### Exercise 2 — Why can't `?` replace a table name?
 
 ~~~java
 PreparedStatement ps = connection.prepareStatement(
@@ -984,62 +984,62 @@ PreparedStatement ps = connection.prepareStatement(
 ps.setString(1, "catalog_product");
 ~~~
 
-**Hỏi:** Điều gì sai? Nếu API cần chọn một trong hai bảng cố định, nên làm gì?
+**Question:** What is wrong? If an API needs to pick between two fixed tables, what should you do?
 
-**Gợi ý:** Dấu `?` chỉ là placeholder **giá trị**; tạo một allowlist chọn giữa hai SQL query cố định.
+**Hint:** `?` is only a placeholder for **values**; build an allowlist choosing between two fixed SQL queries.
 
-### Bài 3 — Tránh sai độ chính xác
+### Exercise 3 — Avoiding precision bugs
 
-Vì sao `new BigDecimal(0.1)` có thể gây kết quả không mong muốn? Nếu cột là `DECIMAL(18,2)`, cách tạo giá minh bạch hơn là gì?
+Why can `new BigDecimal(0.1)` produce unexpected results? If the column is `DECIMAL(18,2)`, what is a clearer way to construct prices?
 
-**Gợi ý:** Dùng `new BigDecimal("0.10")` và quy tắc scale/rounding rõ ràng; không lấy trực tiếp biểu diễn nhị phân của `double`.
+**Hint:** Use `new BigDecimal("0.10")` with explicit scale/rounding rules; never construct directly from binary `double` representations.
 
-### Bài 4 — Lost update
+### Exercise 4 — Lost update
 
-Hai request cùng đọc `version=4`. A cập nhật thành công rồi commit version 5. B dùng `WHERE version=4`. Hỏi B tác động mấy dòng và nên làm gì?
+Two requests read `version=4`. A updates successfully and commits version 5. B runs `WHERE version=4`. How many rows does B affect, and what should it do?
 
-**Gợi ý:** 0; trả conflict/tải dữ liệu mới thay vì ghi đè mù.
+**Hint:** 0; return a conflict or reload fresh data rather than blindly overwriting.
 
-### Bài 5 — Rollback nhiều câu SQL
+### Exercise 5 — Multi-statement rollback
 
-Một transaction sinh ID 501, tạo product và gắn một thẻ thành công; thẻ thứ hai trùng và lỗi. Sau rollback, sản phẩm có còn không? Identity 501 có bắt buộc được dùng lại không?
+A transaction generates ID 501, creates a product, and inserts one tag successfully; the second tag is a duplicate and fails. After rollback, does the product still exist? Must identity 501 be reused?
 
-**Gợi ý:** Product chưa commit phải bị rollback; ID có thể bị bỏ qua do sequence/identity không rollback như dữ liệu hàng.
+**Hint:** The uncommitted product must be rolled back; ID 501 can be skipped because sequences/identities do not roll back like row data.
 
-### Bài 6 — Xóa có điều kiện
+### Exercise 6 — Conditional delete
 
-Caller giữ version 2; người khác cập nhật thành 3. `DELETE WHERE id=? AND version=2` trả gì? Tại sao không tự xóa lại bằng version 3?
+The caller holds version 2; someone else updates to 3. What does `DELETE WHERE id=? AND version=2` return? Why not automatically re-delete with version 3?
 
-**Gợi ý:** 0; bản ghi đã thay đổi nên người dùng cần quyết định lại theo dữ liệu mới.
+**Hint:** 0; the record changed, so the user must re-evaluate against the latest data.
 
-### Bài 7 — Kiểm thử generated key thật
+### Exercise 7 — Testing real generated keys
 
-Thiết kế test chạy hai INSERT ở hai connection, so sánh generated ID và dữ liệu đọc lại. Vì sao test đó mạnh hơn `verify(ps).getGeneratedKeys()` trên một mock?
+Design a test running two INSERTs on two connections, comparing generated IDs and re-read data. Why is this test stronger than `verify(ps).getGeneratedKeys()` on a mock?
 
-**Gợi ý:** Nó chứng minh DBMS/driver thật trả ID của đúng bản ghi và transaction đã commit.
+**Hint:** It proves the real DBMS/driver returns the ID of the corresponding record and that the transaction committed.
 
-### Bài 8 — Lỗi mạng khi commit
+### Exercise 8 — Network failure during commit
 
-`commit()` ném `SQLException` sau khi client gửi yêu cầu. Có thể kết luận chưa tạo sản phẩm không? Khi retry cần thiết kế thêm gì?
+`commit()` throws `SQLException` after the client sends the request. Can you conclude the product was not created? What else should you design for retries?
 
-**Gợi ý:** Không. Cần idempotency key, unique constraint và xác minh trạng thái nghiệp vụ trên connection mới sau khi database phục hồi.
+**Hint:** No. You need an idempotency key, a unique constraint, and business-state verification on a new connection after the database recovers.
 
-## 14. Checklist hoàn thành thực hành
+## 14. Lab completion checklist
 
-- [ ] SQL có cấu trúc cố định, mọi giá trị đầu vào đều bind bằng `PreparedStatement`.
-- [ ] Không cố bind identifier, tên bảng hoặc hướng `ORDER BY` bằng `?`.
-- [ ] Schema có primary key sinh tự động và constraint phù hợp.
-- [ ] INSERT không cung cấp cột ID; statement yêu cầu `RETURN_GENERATED_KEYS`.
-- [ ] `getGeneratedKeys()` được đọc khi statement còn mở và có kiểm tra khóa trả về.
-- [ ] Không dùng `SELECT MAX(id)` hay suy đoán ID liên tiếp.
-- [ ] Các INSERT liên quan sử dụng cùng `Connection` và chỉ commit khi hoàn tất.
-- [ ] `ResultSet` được ánh xạ đúng kiểu; SQL NULL được phân biệt với giá trị mặc định.
-- [ ] UPDATE/DELETE kiểm tra số dòng tác động và trạng thái phiên bản.
-- [ ] READ nhiều dòng có giới hạn/phân trang và không nạp hết dữ liệu vào RAM.
-- [ ] Lỗi SQL không bị biến thành kết quả “không có bản ghi”.
-- [ ] Rollback giữ lỗi gốc; commit outcome bất định có chính sách đối soát.
-- [ ] Tài nguyên JDBC được đóng bằng `try-with-resources`.
-- [ ] Có integration test với DBMS/driver đích cho CRUD, generated keys, unique, rollback và optimistic locking.
-- [ ] Dữ liệu test được cô lập và không tác động môi trường production.
+- [ ] SQL structure is fixed; all input values are bound via `PreparedStatement`.
+- [ ] Identifiers, table names, and `ORDER BY` directions are never bound with `?`.
+- [ ] Schema defines an auto-generated primary key and appropriate constraints.
+- [ ] INSERT omits the ID column; statement requests `RETURN_GENERATED_KEYS`.
+- [ ] `getGeneratedKeys()` is read while the statement is open, and the returned key is validated.
+- [ ] Neither `SELECT MAX(id)` nor sequential ID guessing is used.
+- [ ] Related INSERTs share the same `Connection` and commit only when all succeed.
+- [ ] `ResultSet` is mapped with proper types; SQL NULL is distinguished from defaults.
+- [ ] UPDATE/DELETE check affected row counts and version state.
+- [ ] Multi-row READs are bounded/paginated without loading everything into RAM.
+- [ ] SQL errors are never disguised as “record not found.”
+- [ ] Rollback preserves the original error; indeterminate commit outcomes have a reconciliation policy.
+- [ ] JDBC resources are closed via `try-with-resources`.
+- [ ] Integration tests against the target DBMS/driver cover CRUD, generated keys, unique constraints, rollback, and optimistic locking.
+- [ ] Test data is isolated and never touches production environments.
 
-**Kết luận:** Một bài thực hành CRUD bằng **JDBC** hoàn chỉnh phải kết hợp **`PreparedStatement` tham số hóa**, **`getGeneratedKeys()` lấy ID do database sinh**, **`ResultSet` để đọc dữ liệu**, cùng **transaction và rollback** để bảo đảm các bước ghi có liên quan được thực hiện nguyên tử. Kiểm tra affected rows, phiên bản cập nhật, SQL NULL, phân trang và chạy integration test trên DBMS/driver thật sẽ giúp đưa mẫu DAO/Repository này từ bài học cơ bản thành một nền tảng đáng tin cậy cho ứng dụng Java truy cập dữ liệu quan hệ.
+**Conclusion:** A complete **JDBC** CRUD implementation combines **parameterized `PreparedStatement`s**, **`getGeneratedKeys()` for database-generated IDs**, **`ResultSet` for reading data**, and **transactions with rollback** so related writes remain atomic. Checking affected rows, update versions, SQL NULLs, pagination, and running integration tests on a real DBMS/driver turns this DAO/Repository pattern from a basic exercise into a dependable foundation for Java applications accessing relational data.

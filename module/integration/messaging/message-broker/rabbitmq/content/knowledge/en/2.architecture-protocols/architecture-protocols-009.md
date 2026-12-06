@@ -1,114 +1,114 @@
-# Management UI, HTTP API và công cụ dòng lệnh
+# Management UI, HTTP API, and Command-Line Tools
 
-> **Chương:** Kiến trúc và giao thức  
-> **Phạm vi:** RabbitMQ, Management plugin, HTTP API, `rabbitmqadmin` v2, `rabbitmqctl`, `rabbitmq-diagnostics`, `rabbitmq-plugins`, `rabbitmq-queues`, `rabbitmq-streams` và các kỹ thuật quan sát/điều tra khi ứng dụng dùng Java hoặc Spring AMQP.  
-> **Đối tượng:** Developer, QA, SRE và người quản trị cần hiểu các công cụ **đi vào RabbitMQ qua đường nào**, được phép xem/thay đổi những gì, và tại sao công cụ quản trị **không thay thế** giao thức truyền message.
+> **Chapter:** Architecture and Protocols  
+> **Scope:** RabbitMQ, the Management plugin, the HTTP API, `rabbitmqadmin` v2, `rabbitmqctl`, `rabbitmq-diagnostics`, `rabbitmq-plugins`, `rabbitmq-queues`, `rabbitmq-streams`, and observability/investigation techniques when applications use Java or Spring AMQP.  
+> **Audience:** Developers, QA engineers, SREs, and administrators who need to know **which path each tool uses to reach RabbitMQ**, what it may view or mutate, and why management tools **do not replace** messaging protocols.
 
-## 1. Ba lối tiếp cận RabbitMQ: data plane, management plane và node CLI
+## 1. Three Ways to Access RabbitMQ: Data Plane, Management Plane, and Node CLI
 
-Một cụm RabbitMQ vừa chuyển message cho ứng dụng vừa cho phép con người và automation quan sát hoặc thay đổi cấu hình. Cần tách các đường truy cập này ngay từ đầu.
+A RabbitMQ cluster both transfers messages for applications and lets humans and automation inspect or modify configuration. Separate these access paths from the start.
 
 ```mermaid
 flowchart TB
-    APP["Java / Spring AMQP publisher và consumer"] -->|"AMQP 0-9-1 TCP 5672 / TLS 5671"| B[("RabbitMQ broker")]
+    APP["Java / Spring AMQP publisher and consumer"] -->|"AMQP 0-9-1 TCP 5672 / TLS 5671"| B[("RabbitMQ broker")]
     UI["Browser Management UI"] -->|"HTTP(S) 15672 / 15671"| M["rabbitmq_management plugin HTTP API"]
     CURL["curl / automation / rabbitmqadmin v2"] -->|"HTTP(S) 15672 / 15671"| M
-    M -->|"Thông tin cluster và thao tác quản trị"| B
+    M -->|"Cluster info and admin operations"| B
     CLI["rabbitmqctl / diagnostics / queues / plugins"] -->|"Erlang distribution + cookie"| N["Erlang node runtime"]
     N --- B
-    PROM["Prometheus scraper"] -->|"HTTP 15692 nếu bật plugin"| MET["rabbitmq_prometheus"]
+    PROM["Prometheus scraper"] -->|"HTTP 15692 if plugin enabled"| MET["rabbitmq_prometheus"]
     MET --- B
 ```
 
-- **Data plane:** AMQP 0-9-1 (thông dụng ở Java/Spring), AMQP 1.0, stream protocol, MQTT/STOMP khi plugin tương ứng được bật. Đây là đường có semantics publish, consumer delivery, publisher confirms và acknowledgements.
-- **Management plane:** Management UI là **ứng dụng web** dựa trên HTTP API; các thao tác xem queue, connections, policies hay users được chuyển thành lời gọi HTTP tới management plugin.
-- **Node/Erlang CLI plane:** `rabbitmqctl`, `rabbitmq-diagnostics` và một số tiện ích khác liên lạc trực tiếp tới **Erlang node** qua distribution, dùng **Erlang cookie**. Chúng không “đăng nhập HTTP API” bằng RabbitMQ username/password.
-- **Telemetry plane:** Prometheus plugin cung cấp endpoint metrics chuyên dụng; thích hợp hơn Management API khi lưu chuỗi thời gian lâu dài.
+- **Data plane:** AMQP 0-9-1 (standard in Java/Spring), AMQP 1.0, Stream Protocol, and MQTT/STOMP when their plugins are enabled. This is the path carrying publish, consumer delivery, publisher confirms, and acknowledgement semantics.
+- **Management plane:** the Management UI is a **web application** built on top of the HTTP API; viewing queues, connections, policies, or users translates into HTTP requests to the management plugin.
+- **Node/Erlang CLI plane:** `rabbitmqctl`, `rabbitmq-diagnostics`, and companion utilities talk directly to the **Erlang node** over Erlang distribution using the **Erlang cookie**. They do not “log into the HTTP API” with a RabbitMQ username/password.
+- **Telemetry plane:** the Prometheus plugin exposes a dedicated metrics endpoint, far better suited than the Management API for long-term time-series retention.
 
-**Sai lầm phổ biến:** Thấy port `15672` mở rồi cho Java `ConnectionFactory` kết nối vào đó. Port quản trị **không nhận AMQP**; ứng dụng AMQP phải tới `5672`/`5671` hoặc listener AMQP thực đã cấu hình. Ngược lại, HTTP `GET /api/queues` không phải `basic.consume` và không tạo consumer AMQP.
+**Common mistake:** Seeing port `15672` open and pointing Java `ConnectionFactory` to it. The management port **does not speak AMQP**; AMQP apps must target `5672`/`5671` or the configured AMQP listener. Conversely, HTTP `GET /api/queues` is not `basic.consume` and does not create an AMQP consumer.
 
-## 2. Chọn đúng công cụ cho nhiệm vụ
+## 2. Picking the Right Tool for the Job
 
-| Nhiệm vụ | Công cụ phù hợp | Không nên dùng |
+| Task | Right Tool | Avoid Using |
 | --- | --- | --- |
-| Xem queue Ready/Unacked nhanh | UI, HTTP GET queue cụ thể, `rabbitmqctl list_queues` | `purge_queue` để “xem số” |
-| Xem exchange, binding, vhost, policy | UI, HTTP API, `rabbitmqadmin` v2 | Client publish test trên production nếu không có quyền |
-| Xem Erlang VM, alarms, listener ports | `rabbitmq-diagnostics` | Đánh giá chỉ từ UI có thể đang lỗi |
-| Liệt kê channels/connections, consumer tags | `rabbitmqctl` hoặc UI/API | Chỉ nhìn số consumers tổng |
-| Kiểm tra cluster nodes/partitions | `rabbitmqctl cluster_status`, diagnostics, API nodes | Coi một HTTP 200 là cluster khỏe |
-| Kiểm tra quorum members/leader | `rabbitmq-queues quorum_status` | Coi số node running là đủ cho từng queue |
-| Điều tra streams | `rabbitmq-streams`, stream-specific views | Giả định stream giống classic queue |
-| Bật/tắt plugin | `rabbitmq-plugins` với change approval | Chạy HTTP request tùy ý để quản lý Erlang runtime |
-| Tự động hóa topology/policy | IaC/Topology Operator, HTTP API, `rabbitmqadmin` v2 | Nhấp UI thủ công để tái tạo production |
-| Lưu metrics dài hạn và alerting | `rabbitmq_prometheus` + Prometheus/Grafana | Poll `GET /api/queues` toàn cluster mỗi giây |
-| Gửi/nhận message nghiệp vụ | RabbitMQ Java Client / Spring AMQP / stream client | Dùng HTTP `publish`/`get` như đường messaging chính |
-| Emergency node recovery/upgrade | Runbook, `rabbitmq-upgrade`, CLI theo version | Random reset/stop/delete từ UI |
+| Quick view of Ready/Unacked counts | UI, HTTP GET for a specific queue, `rabbitmqctl list_queues` | `purge_queue` just to “check numbers” |
+| Inspect exchanges, bindings, vhosts, policies | UI, HTTP API, `rabbitmqadmin` v2 | Test-publishing from a client in production without permission |
+| Inspect Erlang VM, alarms, listener ports | `rabbitmq-diagnostics` | Relying solely on a UI that may itself be unhealthy |
+| List channels/connections, consumer tags | `rabbitmqctl` or UI/API | Looking only at total consumer count |
+| Check cluster nodes/partitions | `rabbitmqctl cluster_status`, diagnostics, nodes API | Treating HTTP 200 as proof the whole cluster is healthy |
+| Check quorum members/leader | `rabbitmq-queues quorum_status` | Assuming running node count suffices for every queue |
+| Investigate streams | `rabbitmq-streams`, stream-specific views | Assuming streams behave like classic queues |
+| Enable/disable plugins | `rabbitmq-plugins` with change approval | Arbitrary HTTP requests to manage the Erlang runtime |
+| Automate topology/policies | IaC/Topology Operator, HTTP API, `rabbitmqadmin` v2 | Manual UI clicking to rebuild production |
+| Long-term metrics and alerting | `rabbitmq_prometheus` + Prometheus/Grafana | Polling cluster-wide `GET /api/queues` every second |
+| Send/receive business messages | RabbitMQ Java Client / Spring AMQP / stream client | HTTP `publish`/`get` as the primary messaging path |
+| Emergency node recovery/upgrades | Runbooks, `rabbitmq-upgrade`, version-matched CLI | Random reset/stop/delete clicks from the UI |
 
-Sự khác biệt chính là **giao thức, định danh xác thực và tác động**. `rabbitmqadmin` v2 là **HTTP API client**; `rabbitmqctl` là **Erlang node CLI**. Hai lệnh dù cùng “list queues” không vì vậy có cùng đường đi, quyền hạn hay failure mode.
+The core distinction lies in **protocol, authentication identity, and side effects**. `rabbitmqadmin` v2 is an **HTTP API client**; `rabbitmqctl` is an **Erlang node CLI**. Even when both “list queues”, they do not share the same transport, permissions, or failure modes.
 
-## 3. Management plugin: cách bật và port giao tiếp
+## 3. Management Plugin: Enabling and Ports
 
-Management UI và HTTP API cùng do plugin `rabbitmq_management` cung cấp. Plugin nằm trong RabbitMQ distribution nhưng phải được bật khi triển khai chưa bật sẵn; official Docker image tag `-management` thường đã bật sẵn.
+The Management UI and HTTP API are both provided by `rabbitmq_management`. The plugin ships with RabbitMQ distributions but may not be enabled unless configured; official Docker images tagged `-management` usually pre-enable it.
 
-### 3.1. Bật plugin (chỉ trên node/lab được quản lý)
+### 3.1. Enabling the Plugin (Only on Managed Nodes/Labs)
 
 ```bash
-# LỆNH CÓ THAY ĐỔI TRẠNG THÁI PLUGIN — chỉ khi được phép.
+# MUTATING COMMAND ON PLUGIN STATE — only when authorized.
 rabbitmq-plugins enable rabbitmq_management
 
-# READ-ONLY: xác minh plugin đã bật.
+# READ-ONLY: verify enabled plugins.
 rabbitmq-plugins list -e
 rabbitmq-diagnostics -s listeners
 ```
 
-Theo hướng dẫn RabbitMQ, việc bật management plugin có thể thực hiện trực tuyến, **không cần restart node**. Với cấu hình nhiều nodes, cách bật plugin và deployment cần thống nhất, không cấu hình một node rồi mặc định mọi node đều được cấp endpoint management.
+Per RabbitMQ documentation, enabling the management plugin can be done online **without restarting the node**. In multi-node setups, plugin activation and deployment must be consistent—do not configure one node and assume every node automatically serves management endpoints.
 
-### 3.2. Những cổng cần phân biệt
+### 3.2. Ports to Distinguish
 
-| Cổng mặc định | Vai trò | Điều kiện |
+| Default Port | Role | Condition |
 | --- | --- | --- |
-| `5672` | AMQP 0-9-1 không TLS | Listener AMQP được bật |
-| `5671` | AMQP 0-9-1 TLS | Listener TLS được cấu hình |
+| `5672` | Plaintext AMQP 0-9-1 | AMQP listener enabled |
+| `5671` | AMQP 0-9-1 over TLS | TLS listener configured |
 | `15672` | Management UI + HTTP API | Management plugin HTTP listener |
-| `15671` | Management UI + HTTP API qua HTTPS | Management HTTPS listener được cấu hình |
+| `15671` | Management UI + HTTP API over HTTPS | Management HTTPS listener configured |
 | `15692` | Prometheus HTTP metrics | Prometheus plugin |
 | `15691` | Prometheus HTTPS metrics | Prometheus TLS listener |
-| `4369` | Erlang EPMD cho cluster/CLI | Mạng vận hành phù hợp |
-| `25672` | Erlang distribution giữa các nodes/CLI | Theo cấu hình distribution port |
-| `35672–35682` | Dải port phía CLI client (mặc định) | Có thể thay đổi theo distribution port |
+| `4369` | Erlang EPMD for cluster/CLI | Appropriate operations network |
+| `25672` | Erlang distribution between nodes/CLI | Per distribution port configuration |
+| `35672–35682` | CLI client-side port range (default) | Shifts with distribution port config |
 
-Không phải mọi cổng đều được mở ở mọi hệ thống. Không tự mở `25672` hoặc `4369` ra public Internet chỉ vì CLI không kết nối được. Erlang distribution là đường nhạy cảm, thường chỉ nằm trong trusted management/cluster network.
+Not every port is open in every environment. Never expose `25672` or `4369` to the public Internet just because CLI tools fail to connect. Erlang distribution is a sensitive control channel that normally belongs inside a trusted management/cluster network.
 
-### 3.3. Ví dụ cấu hình listener HTTP trên loopback
+### 3.3. Example Loopback HTTP Listener Configuration
 
 ```ini
-# rabbitmq.conf — ví dụ môi trường test trên một host.
+# rabbitmq.conf — single-host test environment example.
 management.tcp.ip = 127.0.0.1
 management.tcp.port = 15672
 ```
 
-Với production, thường chọn **HTTPS và ingress/proxy/ACL** giới hạn quản trị thay vì mở HTTP ra mọi interface. Ví dụ minh họa cấu hình TLS của management plugin:
+In production, prefer **HTTPS plus ingress/proxy/ACLs** restricting admin access instead of binding HTTP to all interfaces. Example illustrating TLS config for the management plugin:
 
 ```ini
-# Giá trị đường dẫn chỉ minh họa; file thực phải tồn tại.
+# File paths are illustrative only; real files must exist.
 management.ssl.port = 15671
 management.ssl.cacertfile = /etc/rabbitmq/tls/ca.pem
 management.ssl.certfile = /etc/rabbitmq/tls/server.pem
 management.ssl.keyfile = /etc/rabbitmq/tls/server.key
 
-# Nếu chỉ cần HTTPS, không cấu hình HTTP listener public.
-# Cách vô hiệu hóa listener HTTP tùy config/version và deployment.
+# If only HTTPS is desired, avoid exposing a public HTTP listener.
+# How to disable HTTP listener depends on config/version and deployment.
 ```
 
-Cần chứng chỉ có SAN đúng hostname, file permission phù hợp, TLS policy kiểm chứng và reverse proxy không làm mất `%2F` khi API truy vấn default vhost. Không copy các lệnh này vào production mà bỏ qua cấu hình hiện tại hoặc quá trình cấp phát cert.
+Ensure certificates carry the proper SAN hostname, correct file permissions, verified TLS policies, and reverse proxies that preserve `%2F` when querying the default vhost. Do not copy these snippets straight into production without reviewing existing config and certificate provisioning.
 
-### 3.4. Management UI là HTTP client, không phải single source of truth cho HA
+### 3.4. Management UI Is an HTTP Client, Not the HA Single Source of Truth
 
-Trong cluster, management plugin trên một node có thể thu thập/đại diện số liệu từ nodes khác; một HTTP API endpoint có thể phục vụ **thông tin toàn cluster**, nhưng điều đó không có nghĩa mọi member đều khỏe. Khi một node/partition lỗi, API có thể trả dữ liệu thiếu/trễ hoặc timeout. Luôn kiểm tra cluster membership, quorum từng queue và application message flow.
+In a cluster, the management plugin on one node collects/aggregates stats from peers; a single HTTP API endpoint can serve **cluster-wide information**, yet that does not prove every member is healthy. During node outages or partitions, the API can return partial/stale data or time out. Always verify cluster membership, per-queue quorum, and actual application message flow.
 
-## 4. Lab cô lập để thử UI, API và CLI
+## 4. Isolated Lab to Practice UI, API, and CLI
 
-Bài học có thể thực hành bằng Docker trên máy phát triển. Ví dụ `compose.yaml`:
+You can practice locally using Docker on a development machine. Example `compose.yaml`:
 
 ```yaml
 services:
@@ -136,9 +136,9 @@ volumes:
   rabbitmq_mgmt_lab_data:
 ```
 
-Đây là **lab**, không phải cấu hình production: HTTP/AMQP plaintext, tài khoản minh họa, một broker không HA, không cấu hình TLS/cert/backup/limit. Port được bind `127.0.0.1` để tránh truy cập ngoài host. Trên máy Docker remote, loopback là **của Docker host**; dùng VPN/SSH tunnel khi cần xem từ máy khác, không expose trực tiếp.
+This is a **lab**, not a production setup: plaintext HTTP/AMQP, demo credentials, single non-HA broker, and no TLS/certs/backups/limits. Ports bind to `127.0.0.1` to block external access. On a remote Docker host, loopback is **the Docker host's loopback**; use a VPN or SSH tunnel when accessing remotely rather than exposing ports directly.
 
-### 4.1. Khởi động và kiểm tra
+### 4.1. Starting and Checking
 
 ```bash
 docker compose up -d
@@ -148,127 +148,127 @@ docker exec rabbitmq-mgmt-lab rabbitmq-plugins list -e
 docker exec rabbitmq-mgmt-lab rabbitmq-diagnostics -s listeners
 ```
 
-Mở `http://127.0.0.1:15672`, đăng nhập `labadmin/labpass`. Nếu port bị chiếm, đổi host-side port mapping của **lab này**; không dừng RabbitMQ khác đang chạy nếu chưa xác minh chủ sở hữu.
+Open `http://127.0.0.1:15672` and log in with `labadmin/labpass`. If a port is already in use, change the host-side port mapping for **this lab**; never stop another running RabbitMQ without verifying ownership.
 
-### 4.2. Dừng lab khác với xóa toàn bộ dữ liệu
+### 4.2. Stopping the Lab vs. Deleting All Data
 
 ```bash
 docker compose down
 ```
 
-Lệnh trên giữ named volume theo mặc định. Chỉ với project lab disposable, khi chắc chắn mọi message đều là dữ liệu test, mới cân nhắc:
+By default, that preserves the named volume. Only for a disposable lab project, once certain every message is test data, consider:
 
 ```bash
-# DESTRUCTIVE — KHÔNG dùng với dữ liệu thật.
+# DESTRUCTIVE — NEVER use against real data.
 docker compose down -v
 ```
 
-`down -v` xóa named volume chứa message store và definitions. Không dùng lệnh này để chữa API 401, plugin lỗi hoặc RabbitMQ không start.
+`down -v` deletes the named volume holding the message store and definitions. Never run it to “fix” an HTTP 401, a plugin error, or a RabbitMQ startup failure.
 
-## 5. Khám phá Management UI theo luồng của message
+## 5. Exploring the Management UI Along the Message Flow
 
-Một cách học UI hiệu quả là đi từ **toàn cụm → vhost → exchange → queue → consumer/connection → node** thay vì chỉ nhìn trang Overview.
+An effective way to navigate the UI is **cluster → vhost → exchange → queue → consumer/connection → node**, rather than stopping at Overview.
 
 ### 5.1. Overview
 
-Trang tổng quan thường hiển thị số connections/channels/queues/consumers, tổng Ready/Unacked, publish/deliver/ACK rates và node information. Hãy đọc cùng cửa sổ thời gian, vì:
+The overview shows connection/channel/queue/consumer counts, total Ready/Unacked, publish/deliver/ACK rates, and node summaries. Always read stats alongside their time window:
 
-- `Ready` là số message chưa giao.
-- `Unacked` là số delivery đã giao với manual acknowledgement nhưng chưa được broker ghi nhận ACK/NACK/reject.
-- `messages = Ready + Unacked` ở scope phù hợp.
-- `publish/s` không phải `consumer ACK/s`.
-- `consumer count` cao không bảo đảm business success cao; workers có thể đang kẹt database.
+- `Ready` is the count of undelivered messages.
+- `Unacked` is the count of deliveries sent under manual acknowledgement for which the broker has not yet received an ACK/NACK/reject.
+- `messages = Ready + Unacked` in the relevant scope.
+- `publish/s` is not `consumer ACK/s`.
+- A high `consumer count` does not guarantee high business success; workers may be stalled on the database.
 
 ### 5.2. Queues and Streams
 
-Mở queue để xem `type` (classic/quorum/stream), `durable`, arguments, consumer count, messages Ready/Unacked và rates. Khi queue có DLX, đọc `x-dead-letter-exchange`, `x-dead-letter-routing-key` hoặc effective policy. Với quorum queue, muốn đánh giá khả năng chịu lỗi cần nhìn **members, leader, quorum health**, không kết luận an toàn chỉ vì Ready nhỏ.
+Open a queue to inspect `type` (classic/quorum/stream), `durable`, arguments, consumer count, Ready/Unacked messages, and rates. If a queue has a DLX, check `x-dead-letter-exchange`, `x-dead-letter-routing-key`, or the effective policy. For quorum queues, evaluating fault tolerance requires checking **members, leader, and quorum health**—do not declare safety just because Ready is small.
 
-**Cẩn trọng:** Nút **Get messages** trong UI thực hiện thao tác **consume**, không phải đọc không tác động. Tùy ack mode, nó có thể loại message hoặc requeue và thay đổi trạng thái/ordering. Không “xem thử payload” trên production mà không có quyền và runbook.
+**Caution:** The **Get messages** button in the UI performs a **consume** operation, not a zero-impact read. Depending on ack mode, it can remove messages or requeue them, changing state and ordering. Never “peek payloads” in production without authorization and a runbook.
 
-### 5.3. Exchanges và Bindings
+### 5.3. Exchanges and Bindings
 
-Mở exchange để xem `type` và bindings. Ví dụ producer gửi đến topic exchange `orders.events` với routing key `orders.created` nhưng queue `orders.work` chỉ được bind bằng `payments.*`: message có thể **unroutable**. Nếu publisher dùng `mandatory=true`, nhận `basic.return`; publisher confirm ACK vẫn có thể xuất hiện vì broker đã xử lý publish nhưng không route tới queue.
+Open an exchange to check its `type` and bindings. For example, if a producer sends to topic exchange `orders.events` with routing key `orders.created` while queue `orders.work` is bound only with `payments.*`, the message is **unroutable**. If the publisher sets `mandatory=true`, it receives `basic.return`; publisher confirm ACK may still arrive because the broker processed the publish even without a matching queue.
 
-UI có thể giúp phát hiện binding/routing sai; **không** chứng minh business DB đã commit.
+The UI helps spot broken bindings/routing; it **does not** prove the business DB committed.
 
-### 5.4. Connections, Channels và Consumers
+### 5.4. Connections, Channels, and Consumers
 
-- **Connection:** TCP socket từ Java/Spring tới broker, client-provided name, vhost, peer address, channels, negotiated heartbeat.
-- **Channel:** Logical multiplexing bên trong connection; delivery tags thuộc channel.
-- **Consumer:** Subscription trên một queue với consumer tag, prefetch, ACK mode, channel.
+- **Connection:** TCP socket from Java/Spring to the broker, client-provided name, vhost, peer address, channel count, and negotiated heartbeat.
+- **Channel:** logical multiplexing inside a connection; delivery tags belong to the channel.
+- **Consumer:** subscription on a queue with consumer tag, prefetch, ACK mode, and channel.
 
-Nếu `Unacked` tăng, map queue → consumers/channels → connections → service/Pod/JVM; đừng tăng prefetch hoặc restart tất cả Pods ngay. Đóng connection qua UI là **thao tác có ảnh hưởng**: mọi unacked delivery trên connection đó có thể được requeue/redeliver, gây duplicate business effects nếu idempotency thiếu.
+When `Unacked` climbs, trace queue → consumers/channels → connections → service/Pod/JVM; do not immediately raise prefetch or restart every Pod. Closing a connection from the UI is a **disruptive action**: all unacked deliveries on that connection can be requeued/redelivered, causing duplicate business side effects if idempotency is missing.
 
-### 5.5. Admin: users, vhosts, policies và limits
+### 5.5. Admin: Users, Vhosts, Policies, and Limits
 
-Admin views cho phép quản lý resources tùy role, nhưng không phải mọi người đăng nhập UI đều có quyền này. Trước khi sửa policy, xác minh queue nào bị match regex, priority, node/version hỗ trợ và có rollback plan. Không tự `Delete queue`, `Purge` hoặc thay permissions nhằm làm một màn hình trông “sạch”.
+Admin tabs allow managing resources depending on user roles, though not every UI user has those privileges. Before changing a policy, verify which queues match its regex, priority, version/node support, and rollback plan. Never click `Delete queue`, `Purge`, or change permissions just to make a dashboard look “clean”.
 
-## 6. HTTP API: cấu trúc URI và các phương thức
+## 6. HTTP API: URI Structure and Methods
 
-Management plugin công bố REST-like HTTP API ở `/api`. Nó dùng HTTP semantics và quyền của RabbitMQ user, không phải giao thức AMQP.
+The management plugin exposes a REST-like HTTP API at `/api`. It uses HTTP semantics and RabbitMQ user permissions, not the AMQP protocol.
 
-### 6.1. HTTP method khác nhau về tác động
+### 6.1. HTTP Methods Differ in Impact
 
-| Method / endpoint | Ý nghĩa | Tác động |
+| Method / Endpoint | Meaning | Impact |
 | --- | --- | --- |
-| `GET /api/overview` | Thông tin tổng quan | Đọc |
-| `GET /api/nodes` | Danh sách và metrics nodes | Đọc |
-| `GET /api/vhosts` | Liệt kê virtual hosts | Đọc |
-| `GET /api/queues/{vhost}/{name}` | Metrics/metadata một queue | Đọc |
-| `GET /api/exchanges/{vhost}/{name}` | Metadata một exchange | Đọc |
-| `GET /api/bindings/{vhost}` | Bindings trong vhost | Đọc |
-| `GET /api/connections` | Connections | Đọc, có thể nhiều dữ liệu |
-| `GET /api/consumers/{vhost}` | Consumers trong vhost | Đọc |
-| `GET /api/definitions` | Export schema definitions | Đọc nhưng có metadata/credential hash nhạy cảm |
-| `PUT /api/queues/{vhost}/{name}` | Khai báo queue | **Thay đổi** |
-| `PUT /api/exchanges/{vhost}/{name}` | Khai báo exchange | **Thay đổi** |
-| `POST /api/queues/{vhost}/{name}/get` | Lấy message khỏi queue | **Consume message** |
-| `DELETE /api/queues/{vhost}/{name}/contents` | Purge Ready messages | **Phá dữ liệu Ready** |
-| `DELETE /api/queues/{vhost}/{name}` | Xóa queue | **Phá dữ liệu queue** |
-| `DELETE /api/connections/{name}` | Đóng connection | **Cắt client connections** |
+| `GET /api/overview` | Overview summary | Read |
+| `GET /api/nodes` | Node list and metrics | Read |
+| `GET /api/vhosts` | List virtual hosts | Read |
+| `GET /api/queues/{vhost}/{name}` | Single queue metrics/metadata | Read |
+| `GET /api/exchanges/{vhost}/{name}` | Single exchange metadata | Read |
+| `GET /api/bindings/{vhost}` | Bindings in vhost | Read |
+| `GET /api/connections` | Connections | Read; payload can be large |
+| `GET /api/consumers/{vhost}` | Consumers in vhost | Read |
+| `GET /api/definitions` | Export schema definitions | Read, yet includes sensitive metadata/credential hashes |
+| `PUT /api/queues/{vhost}/{name}` | Declare queue | **Mutating** |
+| `PUT /api/exchanges/{vhost}/{name}` | Declare exchange | **Mutating** |
+| `POST /api/queues/{vhost}/{name}/get` | Fetch messages from queue | **Consumes messages** |
+| `DELETE /api/queues/{vhost}/{name}/contents` | Purge Ready messages | **Destroys Ready data** |
+| `DELETE /api/queues/{vhost}/{name}` | Delete queue | **Destroys queue/data** |
+| `DELETE /api/connections/{name}` | Close connection | **Drops client connections** |
 
-Một endpoint có chữ “get” ở cuối đường dẫn không có nghĩa là HTTP **GET**. `POST /get` làm thay đổi trạng thái delivery, nên **không phải truy vấn read-only**.
+Having the word “get” at the end of a URL does not make it an HTTP **GET**. `POST /get` alters delivery state and is **not a read-only query**.
 
-### 6.2. URL encode vhost mặc định
+### 6.2. URL-Encoding the Default Vhost
 
-Default RabbitMQ vhost có tên `/`, phải URL-encode thành `%2F` khi làm path parameter:
+The default RabbitMQ vhost is named `/` and must be URL-encoded as `%2F` when passed as a path parameter:
 
 ```text
-Vhost tên:     /
+Vhost name:    /
 URL path:      /api/queues/%2F/lab.orders.work
 
-Vhost tên:     customer-a
+Vhost name:    customer-a
 URL path:      /api/queues/customer-a/lab.orders.work
 ```
 
-Queue name chứa dấu `/`, `#`, `%` hoặc ký tự khác trong path cũng phải percent-encode **đúng từng path segment**. Đừng nối input từ user trực tiếp thành URL path chưa escape; khi dùng proxy, đảm bảo proxy không tự decode/rewrite `%2F` gây HTTP 404.
+Queue names containing `/`, `#`, `%`, or special characters must also be percent-encoded **per path segment**. Never concatenate unescaped user input into URL paths; when behind a reverse proxy, ensure the proxy does not decode/rewrite `%2F` into `/` and cause HTTP 404s.
 
-### 6.3. Headers, auth và HTTP status codes
+### 6.3. Headers, Auth, and HTTP Status Codes
 
-Một lời gọi HTTP API thường có `Accept: application/json` và Basic Auth hoặc auth scheme được triển khai hỗ trợ. Trên lab có thể dùng `curl -u`, nhưng production phải dùng **HTTPS và secrets**.
+HTTP API requests typically include `Accept: application/json` and Basic Auth or another configured auth scheme. In the lab you can use `curl -u`, while production requires **HTTPS and secrets**.
 
-| HTTP status | Khả năng | Hướng điều tra |
+| HTTP Status | Likely Meaning | Where to Investigate |
 | --- | --- | --- |
-| `200` | Đọc thành công | Kiểm tra JSON body, scope/vhost |
-| `201`/`204` | Resource đã tạo/xóa/cập nhật tùy endpoint | Không suy mọi endpoint đều cùng status |
-| `400` | JSON/input không hợp lệ | Kiểm tra schema, URL encoding |
-| `401` | Không xác thực | Credential/auth backend, TLS/proxy |
-| `403` | Thiếu quyền | User tags, vhost permissions, resource regex |
-| `404` | Sai path/vhost/resource hoặc policy ẩn resource | So URL/vhost, plugin, existence |
-| `405` | HTTP method sai | Đối chiếu HTTP API reference |
-| `409`/`412` | Conflict/conditional precondition tùy endpoint | Kiểm tra topology/expected state |
-| `429`/`503`/`5xx` | Rate/overload/proxy/broker issue theo triển khai | Retry có backoff, health metrics |
+| `200` | Read succeeded | Inspect JSON body and scope/vhost |
+| `201`/`204` | Resource created/deleted/updated depending on endpoint | Do not assume every endpoint returns the same status |
+| `400` | Invalid JSON/input | Check schema and URL encoding |
+| `401` | Unauthenticated | Credentials/auth backend, TLS/proxy |
+| `403` | Insufficient permissions | User tags, vhost permissions, resource regex |
+| `404` | Wrong path/vhost/resource or hidden resource | Compare URL/vhost, plugin, existence |
+| `405` | Wrong HTTP method | Check HTTP API reference |
+| `409`/`412` | Conflict/conditional precondition depending on endpoint | Check topology/expected state |
+| `429`/`503`/`5xx` | Rate limit/overload/proxy/broker error per setup | Retry with backoff, check health metrics |
 
-Không lập trình `curl --insecure`/`-k` để chữa lỗi TLS trong production; cần sửa CA/trust/hostname. Body từ HTTP API có thể bao gồm user names, vhost, addresses, resource names nên tránh đưa thẳng ra public logs.
+Never pass `curl --insecure`/`-k` to work around TLS errors in production; fix the CA/trust/hostname instead. HTTP API responses can expose usernames, vhosts, addresses, and resource names, so avoid dumping raw bodies to public logs.
 
-## 7. Gọi HTTP API read-only bằng curl
+## 7. Calling Read-Only HTTP APIs with curl
 
-Trong lab Docker ở mục 4, mọi ví dụ dùng `127.0.0.1:15672` và user `labadmin`. Để tránh đưa password vào history, dùng `-u labadmin` và nhập password khi curl yêu cầu; ở ví dụ tự động hóa hãy dùng secret store/credential helper.
+In the Section 4 Docker lab, all examples target `127.0.0.1:15672` with user `labadmin`. To keep passwords out of shell history, pass `--user labadmin` so `curl` prompts interactively; in automation, use a secret store or credential helper.
 
-### 7.1. Đọc Overview, nodes và vhosts
+### 7.1. Reading Overview, Nodes, and Vhosts
 
 ```bash
-# READ-ONLY: curl sẽ yêu cầu password của labadmin.
+# READ-ONLY: curl will prompt for labadmin's password.
 curl --fail --silent --show-error \
   --user labadmin \
   -H 'Accept: application/json' \
@@ -283,47 +283,47 @@ curl --fail --silent --show-error \
   'http://127.0.0.1:15672/api/vhosts'
 ```
 
-Khi dùng Bash, `\` là ký tự nối dòng. Trên PowerShell 5.1, nên viết lệnh trên **một dòng** hoặc dùng `curl.exe` thay vì alias `curl` của PowerShell; trên Windows, cách truyền credential có thể khác theo shell.
+In Bash, `\` is the line-continuation character. On PowerShell 5.1, write commands on **one line** or invoke `curl.exe` instead of PowerShell's `curl` alias; credential handling on Windows can also vary by shell.
 
-### 7.2. Đọc **một queue cụ thể** thay vì lấy toàn bộ queue
+### 7.2. Reading **One Specific Queue** Instead of Listing All Queues
 
 ```bash
-# Kết quả 404 nếu lab.orders.work chưa được tạo.
+# Returns 404 if lab.orders.work has not been created yet.
 curl --fail --silent --show-error \
   --user labadmin \
   'http://127.0.0.1:15672/api/queues/%2F/lab.orders.work'
 ```
 
-Những trường JSON nên xem:
+Key JSON fields to inspect:
 
-| Field | Giá trị/ý nghĩa | Tránh suy diễn |
+| Field | Value/Meaning | Avoid Misinterpreting |
 | --- | --- | --- |
-| `name`, `vhost`, `type` | Queue identity và queue type | Tên giống nhau khác vhost là queue khác |
-| `durable`, `arguments` | Topology/optional args | Durable không tự có quorum replicas |
-| `policy`, `operator_policy` | Policy có hiệu lực (nếu có) | Không suy chỉ nhìn client x-arguments |
-| `messages_ready` | Message đang sẵn sàng giao | Không bao gồm Unacked |
-| `messages_unacknowledged` | Delivery đã giao, chưa ACK | Không có nghĩa worker đang chạy CPU |
-| `messages` | Tổng Ready + Unacked | Không phải số business events duy nhất |
-| `consumers` | Consumer subscriptions | Không chứng minh application healthy |
-| `message_stats` | Counters/rates theo hoạt động | Có thể thiếu nếu chưa có activity |
-| `node`/leader/online replicas | Placement, tùy queue type/version | Không đủ chỉ nhìn một trường cho quorum |
+| `name`, `vhost`, `type` | Queue identity and type | Same name in another vhost is a different queue |
+| `durable`, `arguments` | Topology/optional args | Durable does not imply quorum replicas |
+| `policy`, `operator_policy` | Effective policy (if any) | Don't judge solely from client x-arguments |
+| `messages_ready` | Messages ready for delivery | Excludes Unacked |
+| `messages_unacknowledged` | Delivered, unacked messages | Does not prove workers are actively using CPU |
+| `messages` | Total Ready + Unacked | Not count of unique business events |
+| `consumers` | Consumer subscriptions | Does not prove application health |
+| `message_stats` | Activity counters/rates | May be absent with no activity |
+| `node`/leader/online replicas | Placement, per queue type/version | One field alone is insufficient for quorum health |
 
-Nếu không có queue `lab.orders.work`, đừng tự tạo bằng API để “làm curl trả 200” khi đang điều tra incident production; kiểm tra đúng vhost, tên queue, application declarations và ownership.
+If `lab.orders.work` is missing during a production incident investigation, never create it via the API just to “make `curl` return 200”; verify the vhost, queue name, application declarations, and ownership.
 
-### 7.3. Lọc và pagination khi phải liệt kê queues
+### 7.3. Filtering and Pagination When Listing Queues
 
-`GET /api/queues` hoặc `GET /api/queues/{vhost}` có thể trả **rất nhiều object** và gây overhead trên cluster lớn. RabbitMQ HTTP API hỗ trợ pagination cho các list endpoints: xem tài liệu version đang chạy về `page`, `page_size` và cờ `pagination`.
+`GET /api/queues` or `GET /api/queues/{vhost}` can return **a massive object list** and add overhead on large clusters. The RabbitMQ HTTP API supports pagination on list endpoints: check your running version's docs for `page`, `page_size`, and the `pagination` flag.
 
 ```bash
-# READ-ONLY; chỉ đọc page đầu tiên ở vhost /.
+# READ-ONLY; fetches only the first page in vhost /.
 curl --fail --silent --show-error \
   --user labadmin \
   'http://127.0.0.1:15672/api/queues/%2F?page=1&page_size=50&pagination=true'
 ```
 
-Khi response có cấu trúc bọc metadata pagination, script phải xử lý `items`, tổng page/count đúng schema. Không hardcode “response luôn là JSON array” nếu bạn bật pagination. API cho detailed queue information cũng có thể nặng; **truy vấn một queue bằng tên** thường chính xác và rẻ hơn.
+When paginated responses wrap results in pagination metadata, scripts must parse `items`, page totals, and counts matching the schema—never hardcode “the response is always a JSON array” once pagination is enabled. Detailed queue-list queries can also be heavy; **querying a single queue by name** is far cheaper and more precise.
 
-### 7.4. Đọc connections và consumers
+### 7.4. Reading Connections and Consumers
 
 ```bash
 curl --fail --silent --show-error \
@@ -335,27 +335,27 @@ curl --fail --silent --show-error \
   'http://127.0.0.1:15672/api/consumers/%2F'
 ```
 
-Connection response có thể rất lớn, chứa peer addresses, auth/user, client properties và rates; đây là dữ liệu vận hành **không nên đăng công khai**. Trong production nên dùng monitoring endpoint có quyền hạn phù hợp và lọc trước khi đưa vào ticket.
+Connection responses can be huge and contain peer addresses, auth users, client properties, and rates—operational data that **should not be posted publicly**. In production, use appropriately scoped monitoring endpoints and redact before pasting into tickets.
 
-### 7.5. Đọc schema definitions không bao gồm message payload
+### 7.5. Reading Schema Definitions Without Message Payloads
 
 ```bash
-# Chỉ trên lab / được phép xuất dữ liệu cấu hình.
+# Lab only / when configuration export is authorized.
 curl --fail --silent --show-error \
   --user labadmin \
   'http://127.0.0.1:15672/api/definitions'
 ```
 
-Definitions export thường gồm users, vhosts, permissions, exchanges, queues, bindings, policies và runtime parameters. Nó **không** thay thế full backup chứa message store, quorum log hoặc stream data. File definitions có thể chứa password hashes/URI/parameters nhạy cảm; mã hóa và kiểm soát truy cập.
+A definitions export normally includes users, vhosts, permissions, exchanges, queues, bindings, policies, and runtime parameters. It **does not** replace full backups containing the message store, quorum logs, or stream data. Definition files can contain password hashes, URIs, and sensitive parameters; encrypt and restrict access.
 
-## 8. HTTP API thay đổi topology: cách làm đúng trong môi trường lab
+## 8. Mutating Topology via HTTP API: Safe Lab Practice
 
-Có thể khai báo exchange/queue qua HTTP `PUT` thay vì AMQP client hoặc CLI. Hãy hiểu tác động trước khi chạy.
+You can declare exchanges/queues via HTTP `PUT` instead of an AMQP client or CLI. Understand the effects before running them.
 
-### 8.1. Tạo một exchange topic và queue classic
+### 8.1. Creating a Topic Exchange and a Classic Queue
 
 ```bash
-# LỆNH THAY ĐỔI TOPOLOGY — lab only, không chạy trên shared broker.
+# TOPOLOGY-MUTATING COMMANDS — lab only, never on shared brokers.
 curl --fail --silent --show-error \
   --user labadmin \
   -X PUT \
@@ -371,12 +371,12 @@ curl --fail --silent --show-error \
   'http://127.0.0.1:15672/api/queues/%2F/lab.orders.work'
 ```
 
-Vì `lab.orders.work` dùng `x-queue-type=classic`, không được thay bằng `quorum` trên queue cùng tên đang tồn tại. Queue type và nhiều x-arguments là thuộc tính bất biến; redeclare mâu thuẫn có thể trả lỗi/precondition. Khi muốn chuyển queue type, dùng migration/replay/blue-green topology có kế hoạch.
+Because `lab.orders.work` uses `x-queue-type=classic`, you cannot change it to `quorum` on the existing queue of the same name. Queue type and many `x-arguments` are immutable; conflicting redeclarations fail with precondition errors. To switch queue types, use a planned migration, replay, or blue-green topology.
 
-### 8.2. Ràng buộc queue với exchange
+### 8.2. Binding the Queue to the Exchange
 
 ```bash
-# LỆNH THAY ĐỔI — lab only.
+# MUTATING COMMAND — lab only.
 curl --fail --silent --show-error \
   --user labadmin \
   -X POST \
@@ -385,39 +385,39 @@ curl --fail --silent --show-error \
   'http://127.0.0.1:15672/api/bindings/%2F/e/lab.orders.events/q/lab.orders.work'
 ```
 
-Dấu `/e/` chỉ **exchange** source; `/q/` chỉ **queue** destination. Khi dùng bindings khác, xem endpoint reference cho exchange-to-exchange binding. Lặp thao tác trong IaC cần thiết kế **idempotency** và kiểm tra current definitions; không coi mọi POST là vô hại nếu retry.
+`/e/` marks the source **exchange**; `/q/` marks the destination **queue**. For other bindings, check the endpoint reference for exchange-to-exchange bindings. Repeating actions in IaC requires **idempotency** and checking existing definitions; never assume every `POST` is harmless to retry blindly.
 
-### 8.3. Tại sao không dùng Management HTTP API để publish/consume chính?
+### 8.3. Why Not Use the Management HTTP API for Primary Publish/Consume?
 
-RabbitMQ có các HTTP endpoints publish và get messages, nhưng tài liệu chính thức **không khuyến khích** dùng chúng làm transport messaging thông thường. Lý do:
+RabbitMQ provides HTTP endpoints to publish and get messages, yet official documentation **discourages** using them as a general messaging transport because:
 
-- HTTP requests ngắn có overhead cao hơn long-lived AMQP connections.
-- Semantics publisher confirms, consumer acknowledgements, prefetch, credit/flow và streaming được thư viện AMQP hỗ trợ phù hợp hơn.
-- HTTP `POST /get` là một consume action; polling có thể làm thay đổi queue state/ordering.
-- Với Java hoặc Spring AMQP, dùng `RabbitTemplate`, Java Client hoặc stream client; dùng HTTP API để **điều hành, kiểm tra cấu hình và dashboard tạm thời**.
+- Short-lived HTTP requests carry far higher overhead than long-lived AMQP connections.
+- Publisher confirms, consumer acknowledgements, prefetch, credit/flow control, and streaming are properly supported by AMQP/stream libraries.
+- HTTP `POST /get` is a consume action; polling alters queue state and ordering.
+- In Java or Spring AMQP, use `RabbitTemplate`, the Java Client, or the stream client; reserve the HTTP API for **operations, config checks, and ad-hoc dashboards**.
 
-### 8.4. Thao tác destructive phải có điểm dừng
+### 8.4. Destructive Actions Need Guardrails
 
-| Tác vụ | Rủi ro | Điều kiện cần |
+| Operation | Risk | Prerequisite |
 | --- | --- | --- |
-| `DELETE /api/queues/.../contents` | Xóa Ready messages | Bản xác nhận queue lab, backup, change owner |
-| `DELETE /api/queues/...` | Xóa cả queue/durable data | Đã kiểm kê producers/consumers và dữ liệu |
-| `DELETE /api/connections/...` | Đóng TCP, requeue unacked | Idempotent consumer, redelivery impact |
-| `PUT policy` | Có thể ảnh hưởng nhiều queue do regex | Review regex/priority/vhost |
-| `PUT definitions`/import | Thay đổi topology, auth và policies | Snapshot export, diff, approve và rollback |
-| `POST /api/queues/.../get` | Consume, có thể requeue/drop | Chỉ test queue và ackmode phù hợp |
+| `DELETE /api/queues/.../contents` | Deletes Ready messages | Confirmation of lab queue, backup, change owner |
+| `DELETE /api/queues/...` | Deletes entire queue and durable data | Inventory of producers, consumers, and data |
+| `DELETE /api/connections/...` | Drops TCP, requeues unacked | Idempotent consumers, redelivery assessment |
+| `PUT policy` | Regex may affect many queues | Review regex, priority, and vhost |
+| `PUT definitions`/import | Changes topology, auth, and policies | Snapshot export, diff, approval, rollback |
+| `POST /api/queues/.../get` | Consumes; may requeue or drop | Test queues only and explicit ackmode |
 
-Đừng cung cấp sẵn một command destructive với hostname production. Ngay cả trên lab, cần phân biệt queue chưa có consumer và queue có message của test khác.
+Never pre-fill destructive commands with production hostnames. Even in a lab, distinguish an idle empty queue from one holding another test's messages.
 
-## 9. `rabbitmqadmin` v2: CLI nói HTTP chứ không nói Erlang distribution
+## 9. `rabbitmqadmin` v2: A CLI Speaking HTTP, Not Erlang Distribution
 
-`rabbitmqadmin` v2 là công cụ dòng lệnh **độc lập** dùng Management HTTP API. Nó phù hợp với scripting/interactive administration từ laptop, CI runner hoặc bastion có quyền truy cập HTTPS mà không cần Erlang cookie.
+`rabbitmqadmin` v2 is a **standalone** CLI using the Management HTTP API. It fits scripting and interactive admin from a laptop, CI runner, or bastion with HTTPS access and no Erlang cookie.
 
-RabbitMQ hiện có `rabbitmqadmin` v2 với cú pháp **khác v1**. Không dùng xen kẽ tham số v1 (ví dụ `declare queue name=x`) với v2 (ví dụ `queues declare --name x`) rồi cho rằng tương thích.
+RabbitMQ now ships `rabbitmqadmin` v2 with syntax **different from v1**. Do not mix v1 arguments (such as `declare queue name=x`) with v2 (such as `queues declare --name x`) expecting compatibility.
 
-### 9.1. Cài/kiểm tra chương trình
+### 9.1. Installing/Checking the Tool
 
-`rabbitmqadmin` v2 được phân phối qua trang releases của dự án RabbitMQ; là binary/tool độc lập, không phải `rabbitmqctl` đi cùng Erlang node. Trên host cần cài riêng (hoặc dùng image/tooling đã được tổ chức chuẩn hóa). Dùng help trước khi chạy:
+`rabbitmqadmin` v2 is distributed via RabbitMQ project releases as a standalone binary/tool, separate from `rabbitmqctl` which ships with the Erlang node. Install it separately on client hosts (or use a standardized tooling image). Check help first:
 
 ```bash
 rabbitmqadmin --help
@@ -425,12 +425,12 @@ rabbitmqadmin queues --help
 rabbitmqadmin show overview --help
 ```
 
-Trong ví dụ đọc dưới đây giả sử đã cấu hình **profile connection** tới endpoint HTTP API lab. Có thể dùng tham số `--host`, `--port`, `--username` và `--password` theo help. Production ưu tiên HTTPS, certificate verification và secret injection; đừng đưa password vào command line history.
+The read examples below assume a **connection profile** is configured for your lab HTTP API endpoint. You can also pass `--host`, `--port`, `--username`, and `--password` per help. Production should use HTTPS, certificate verification, and secret injection—never put passwords in shell history.
 
-### 9.2. Lệnh read-only trong rabbitmqadmin v2
+### 9.2. Read-Only Commands in `rabbitmqadmin` v2
 
 ```bash
-# READ-ONLY; yêu cầu profile/credentials đã cấu hình.
+# READ-ONLY; requires configured profile/credentials.
 rabbitmqadmin show overview
 rabbitmqadmin nodes list
 rabbitmqadmin vhosts list
@@ -442,7 +442,7 @@ rabbitmqadmin connections list
 rabbitmqadmin channels list
 ```
 
-Một queue cụ thể:
+A specific queue:
 
 ```bash
 rabbitmqadmin --vhost "/" queues show \
@@ -450,12 +450,12 @@ rabbitmqadmin --vhost "/" queues show \
   --columns "name,type,messages,consumers"
 ```
 
-Nếu muốn output dễ parse, `rabbitmqadmin --non-interactive show overview`. V2 không cung cấp JSON/CSV arbitrary cho mọi lệnh như nhiều người kỳ vọng từ các tools khác; khi cần JSON ổn định, **gọi trực tiếp HTTP API** và validate schema.
+For script-friendly output, use `rabbitmqadmin --non-interactive show overview`. V2 does not emit arbitrary JSON/CSV across every command as some tools do; when stable JSON is required, **call the HTTP API directly** and validate its schema.
 
-### 9.3. Lệnh mutate qua v2 (chỉ là ví dụ, đừng chạy production)
+### 9.3. Mutating Commands via v2 (Example Only, Do Not Run in Production)
 
 ```bash
-# THAY ĐỔI TOPOLOGY — lab only.
+# TOPOLOGY-MUTATING — lab only.
 rabbitmqadmin --vhost "/" exchanges declare \
   --name "lab.orders.events" \
   --type "topic" \
@@ -467,42 +467,42 @@ rabbitmqadmin --vhost "/" queues declare \
   --durable true
 ```
 
-Cú pháp v2 có **global options trước command**: `rabbitmqadmin --vhost "/" queues list`, không đặt `--vhost` sau subcommand rồi giả định parser luôn nhận.
+V2 places **global options before the subcommand**: `rabbitmqadmin --vhost "/" queues list`; do not put `--vhost` after the subcommand expecting the parser to accept it.
 
-### 9.4. Điểm khác biệt giữa `rabbitmqadmin` và `rabbitmqctl`
+### 9.4. Key Differences Between `rabbitmqadmin` and `rabbitmqctl`
 
-| Khía cạnh | `rabbitmqadmin` v2 | `rabbitmqctl` |
+| Aspect | `rabbitmqadmin` v2 | `rabbitmqctl` |
 | --- | --- | --- |
 | Protocol | HTTP API | Erlang distribution |
-| Auth | RabbitMQ user/HTTP auth | Erlang cookie |
-| Network | 15672/15671 hoặc custom proxy | Distribution ports/EPMD |
-| Phù hợp từ laptop remote | Có, khi HTTPS+ACL | Thường không mở Erlang ports ra Internet |
-| Resource CRUD | Có, nhiều endpoints | Có một phần, đặc biệt runtime/vhost/user/policy |
-| Erlang runtime/node-specific operations | Không thay thế core CLI | Mạnh hơn về node state/lifecycle |
-| Tác động khi management plugin down | Có thể không dùng được | Có thể vẫn dùng nếu Erlang node nhận CLI |
-| Bảo mật | User tags/permissions | Cookie là quyền cao, giữ trong trusted zone |
+| Auth | RabbitMQ user / HTTP auth | Erlang cookie |
+| Network | 15672/15671 or custom proxy | Distribution ports / EPMD |
+| Suited for remote laptops | Yes, with HTTPS+ACL | Erlang ports are rarely exposed externally |
+| Resource CRUD | Yes, many endpoints | Partial, especially runtime/vhost/user/policy |
+| Erlang runtime/node operations | Does not replace core CLI | Stronger for node state and lifecycle |
+| When management plugin is down | May become unusable | Still works if Erlang node accepts CLI |
+| Security | User tags / permissions | Cookie grants high trust; keep in trusted zone |
 
-**Không** cho rằng v2 là drop-in replacement v1; luôn kiểm tra docs của phiên bản công cụ được cài.
+**Do not** assume v2 is a drop-in replacement for v1; always check docs for the exact installed version.
 
-## 10. Các nhóm công cụ dòng lệnh đi kèm RabbitMQ
+## 10. Command-Line Tool Suite Bundled with RabbitMQ
 
-RabbitMQ cung cấp nhiều executable có công việc khác nhau; nên ghi chính xác lệnh trong runbook:
+RabbitMQ ships several executables with distinct responsibilities; record exact command names in runbooks:
 
-| Tool | Trọng tâm | Ví dụ read-only |
+| Tool | Focus | Read-Only Examples |
 | --- | --- | --- |
-| `rabbitmqctl` | Queue, user/vhost, connection/channel, policy, cluster, application state | `list_queues`, `list_connections`, `cluster_status` |
-| `rabbitmq-diagnostics` | Node VM, port, alarms, network, health | `ping`, `status`, `listeners`, `check_running` |
-| `rabbitmq-plugins` | Plugin state và activation | `list -e` |
-| `rabbitmq-queues` | Queue-specific operations, quorum status, rebalancing | `quorum_status` |
-| `rabbitmq-streams` | Stream-specific operations | `stream_status` |
-| `rabbitmq-upgrade` | Maintenance/upgrade hỗ trợ | `help`, kiểm tra status theo version |
-| `rabbitmqadmin` v2 | HTTP-based quản trị từ xa | `show overview`, `queues list` |
+| `rabbitmqctl` | Queues, users/vhosts, connections/channels, policies, cluster, app state | `list_queues`, `list_connections`, `cluster_status` |
+| `rabbitmq-diagnostics` | Node VM, ports, alarms, networking, health | `ping`, `status`, `listeners`, `check_running` |
+| `rabbitmq-plugins` | Plugin state and activation | `list -e` |
+| `rabbitmq-queues` | Queue operations, quorum status, rebalancing | `quorum_status` |
+| `rabbitmq-streams` | Stream operations | `stream_status` |
+| `rabbitmq-upgrade` | Maintenance/upgrade helpers | `help`, version-specific status checks |
+| `rabbitmqadmin` v2 | Remote HTTP-based administration | `show overview`, `queues list` |
 
-Trên Windows, công cụ cài theo RabbitMQ có hậu tố `.bat`: `rabbitmqctl.bat`, `rabbitmq-diagnostics.bat`...; trên Linux/macOS thường gọi trực tiếp tên command. Lệnh `help` trên từng công cụ là **nguồn sự thật đối với version local**, vì plugin có thể bổ sung subcommands.
+On Windows, RabbitMQ-installed tools have `.bat` suffixes (`rabbitmqctl.bat`, `rabbitmq-diagnostics.bat`, etc.); on Linux/macOS, invoke the command name directly. Each tool's `help` command is the **source of truth for your local version**, since plugins can register extra subcommands.
 
-### 10.1. Tool plugin discovery
+### 10.1. Plugin Subcommand Discovery
 
-Một RabbitMQ plugin có thể cung cấp CLI subcommands. Chỉ khi plugin được bật và được khai báo trong enabled plugins file, subcommands mới được tool phát hiện. Do đó **thiếu lệnh CLI** có thể do plugin chưa bật hoặc khác phiên bản, chứ không nhất thiết RabbitMQ hỏng.
+A RabbitMQ plugin can provide CLI subcommands. Only when the plugin is enabled and listed in the enabled plugins file will those subcommands be discovered by the CLI tool. Therefore, a **missing CLI subcommand** may simply mean the plugin is disabled or from a different version, not that RabbitMQ is broken.
 
 ```bash
 rabbitmqctl help
@@ -511,16 +511,16 @@ rabbitmq-queues help
 rabbitmq-streams help
 rabbitmq-plugins help
 
-# Xem help một lệnh trước khi sử dụng:
+# View help for a single command before running it:
 rabbitmq-diagnostics help status
 rabbitmqctl help list_queues
 ```
 
-## 11. `rabbitmqctl`: quan sát queue, consumer, channel, connection và cluster
+## 11. `rabbitmqctl`: Inspecting Queues, Consumers, Channels, Connections, and Clusters
 
-`rabbitmqctl` thường được chạy ngay trên broker host, trong RabbitMQ Pod hoặc một bastion có Erlang distribution access và cookie phù hợp. Ví dụ sau chạy qua container **lab**:
+`rabbitmqctl` is normally executed on the broker host, inside the RabbitMQ Pod, or from a bastion with Erlang distribution access and the matching cookie. Examples below target the **lab** container:
 
-### 11.1. Cluster và broker state
+### 11.1. Cluster and Broker State
 
 ```bash
 docker exec rabbitmq-mgmt-lab rabbitmqctl cluster_status
@@ -528,9 +528,9 @@ docker exec rabbitmq-mgmt-lab rabbitmqctl status
 docker exec rabbitmq-mgmt-lab rabbitmqctl list_feature_flags
 ```
 
-`cluster_status` thể hiện membership/running nodes, partitions và thông tin khác. Một cluster ba nodes có hai nodes đang up vẫn chưa bảo đảm **mọi** quorum queue có majority: phải kiểm tra membership của từng queue.
+`cluster_status` displays membership/running nodes, partitions, and related state. A three-node cluster with two nodes up still does not guarantee **every** quorum queue has a majority: check each queue's membership.
 
-### 11.2. Queues và totals
+### 11.2. Queues and Totals
 
 ```bash
 docker exec rabbitmq-mgmt-lab rabbitmqctl list_queues -p / \
@@ -538,9 +538,9 @@ docker exec rabbitmq-mgmt-lab rabbitmqctl list_queues -p / \
   messages_unacknowledged consumers
 ```
 
-Thao tác đọc nên chỉ rõ `-p` để tránh nhầm queue tên giống nhau ở các vhosts khác nhau. Khi chạy trên cluster, lệnh có thể cần thu thập dữ liệu từ nodes khác và tốn tài nguyên với số lượng lớn queues; không poll dày đặc hơn mức cần thiết.
+Always specify `-p` on reads to avoid confusing identically named queues in different vhosts. On a cluster, this command collects data across nodes and becomes expensive with very large queue counts; do not poll more frequently than needed.
 
-### 11.3. Connections, channels và consumers
+### 11.3. Connections, Channels, and Consumers
 
 ```bash
 docker exec rabbitmq-mgmt-lab rabbitmqctl list_connections \
@@ -553,41 +553,41 @@ docker exec rabbitmq-mgmt-lab rabbitmqctl list_channels \
 docker exec rabbitmq-mgmt-lab rabbitmqctl list_consumers -p /
 ```
 
-Đây là chuỗi truy vết khi `Unacked` cao:
+Tracing workflow when `Unacked` is high:
 
-1. `list_queues` xác định queue nào giữ delivery.
-2. `list_consumers` tìm subscriber/consumer tag.
-3. `list_channels` xác định channel đang giữ Unacked và prefetch.
-4. `list_connections` nối channel với user, host, client.
-5. App logs/Java thread dumps/JDBC pool metrics xác định listener thực sự đang kẹt ở đâu.
+1. `list_queues` identifies which queue holds deliveries.
+2. `list_consumers` finds subscriber/consumer tags.
+3. `list_channels` identifies the channel holding Unacked and its prefetch.
+4. `list_connections` maps the channel to user, host, and client.
+5. Application logs, Java thread dumps, and JDBC pool metrics pinpoint where the listener is blocked.
 
-Đừng coi `consumers=10` là có 10 workers làm việc hiệu quả; họ có thể chờ DB/network và chưa ACK.
+Never assume `consumers=10` means 10 workers are progressing cleanly; they may all be stalled waiting on a DB or network call without ACKing.
 
-### 11.4. Phân biệt lệnh đọc với lệnh thay đổi state
+### 11.4. Distinguishing Read Commands from State-Changing Commands
 
-| Lệnh | Loại | Cảnh báo |
+| Command | Category | Warning |
 | --- | --- | --- |
-| `rabbitmqctl list_queues` | Đọc | Có thể nặng nếu hàng trăm nghìn queues |
-| `rabbitmqctl cluster_status` | Đọc | Không thay thế queue-specific quorum health |
-| `rabbitmqctl list_connections` | Đọc | Dữ liệu có IP/user nhạy cảm |
-| `rabbitmqctl add_user` | Thay đổi | Cần phân quyền chặt và audit |
-| `rabbitmqctl set_permissions` | Thay đổi | Có thể cấp quá rộng `.*` |
-| `rabbitmqctl set_policy` | Thay đổi | Regex match nhiều queues, rollback cần plan |
-| `rabbitmqctl close_connection` | Gián đoạn | Unacked requeue, duplicate side effects |
-| `rabbitmqctl purge_queue` | Phá dữ liệu Ready | Không dùng chữa Unacked |
-| `rabbitmqctl reset` | Rủi ro xóa state cục bộ | Không phải cách khởi động lại thông thường |
-| `rabbitmqctl stop_app` / `shutdown` | Dừng phục vụ | Cần quorum/capacity/maintenance gates |
+| `rabbitmqctl list_queues` | Read | Heavy with hundreds of thousands of queues |
+| `rabbitmqctl cluster_status` | Read | Does not replace per-queue quorum health |
+| `rabbitmqctl list_connections` | Read | Output includes sensitive IPs/users |
+| `rabbitmqctl add_user` | Mutating | Requires strict authorization and auditing |
+| `rabbitmqctl set_permissions` | Mutating | Easy to grant overly broad `.*` |
+| `rabbitmqctl set_policy` | Mutating | Regex can match many queues; plan rollback |
+| `rabbitmqctl close_connection` | Disruptive | Requeues unacked; potential duplicate side effects |
+| `rabbitmqctl purge_queue` | Destroys Ready data | Never use to fix Unacked |
+| `rabbitmqctl reset` | Risks wiping local state | Not a normal restart procedure |
+| `rabbitmqctl stop_app` / `shutdown` | Stops service | Requires quorum/capacity/maintenance gates |
 
-**Nguyên tắc:** Một command là “read-only” nếu nó không thay broker state; tuy nhiên những lệnh đọc nhiều object cũng có thể gây overhead. Sử dụng least-privilege, rate-limited diagnostics khi cluster đang stress.
+**Rule:** A command is “read-only” if it does not mutate broker state; however, commands scanning many objects still carry overhead. Apply least privilege and rate-limited diagnostics when a cluster is under stress.
 
-## 12. `rabbitmq-diagnostics`: readiness, listeners và alarms
+## 12. `rabbitmq-diagnostics`: Readiness, Listeners, and Alarms
 
-Khác `rabbitmqctl` thiên về resource/administration, `rabbitmq-diagnostics` tập trung vào tình trạng Erlang runtime và RabbitMQ node.
+Unlike `rabbitmqctl`, which focuses on resources and administration, `rabbitmq-diagnostics` focuses on Erlang runtime and RabbitMQ node health.
 
-### 12.1. Những lệnh đáng thuộc lòng
+### 12.1. Essential Commands to Know
 
 ```bash
-# READ-ONLY trong container lab.
+# READ-ONLY inside the lab container.
 docker exec rabbitmq-mgmt-lab rabbitmq-diagnostics -q ping
 docker exec rabbitmq-mgmt-lab rabbitmq-diagnostics -s status
 docker exec rabbitmq-mgmt-lab rabbitmq-diagnostics -s listeners
@@ -595,57 +595,57 @@ docker exec rabbitmq-mgmt-lab rabbitmq-diagnostics -q check_running
 docker exec rabbitmq-mgmt-lab rabbitmq-diagnostics -q check_local_alarms
 ```
 
-Cần hiểu tầng kiểm tra:
+Understand what each check proves:
 
-| Check | Chứng minh | **Không** chứng minh |
+| Check | Proves | Does **Not** Prove |
 | --- | --- | --- |
-| `ping` | Erlang node có thể trả lời CLI | Mọi queue/consumer đang xử lý được |
+| `ping` | Erlang node responds to CLI | Queues/consumers are processing |
 | `status` | Node runtime/broker details | End-to-end business success |
-| `listeners` | Node đang bind những cổng nào | Firewall/proxy từ client có truy cập được không |
-| `check_running` | RabbitMQ application đang chạy | Producer confirm đạt SLO |
-| `check_local_alarms` | Node hiện không có local alarms | Cả cluster/queue replicas đều healthy |
-| `check_port_connectivity` (khi version hỗ trợ) | Reachability tới các ports liên quan | Không thay thế connection auth và business tests |
+| `listeners` | Which ports the node is bound to | Client firewall/proxy reachability |
+| `check_running` | RabbitMQ application is running | Producer confirms meet SLO |
+| `check_local_alarms` | Node currently has no local alarms | Whole cluster/queue replicas are healthy |
+| `check_port_connectivity` (where supported) | Reachability to relevant ports | Does not replace connection auth or business tests |
 
-Nếu `ping` PASS nhưng `check_running` FAIL, Erlang runtime có thể vẫn tồn tại trong khi RabbitMQ application chưa sẵn sàng. Nếu `check_running` PASS nhưng `check_local_alarms` báo disk/memory alarm, publishers vẫn có thể bị block. Và ngay cả khi tất cả PASS, worker Java có thể không ACK vì chờ DB.
+If `ping` PASSES while `check_running` FAILS, the Erlang runtime is up while the RabbitMQ application is not yet ready. If `check_running` PASSES while `check_local_alarms` reports a disk/memory alarm, publishers can still be blocked. Even if all pass, Java workers may still fail to ACK because they are stuck on a DB.
 
-### 12.2. Kiểm tra cổng thực tế trước khi kết luận service down
+### 12.2. Check Actual Listeners Before Declaring Service Down
 
 ```bash
 rabbitmq-diagnostics -s listeners
 ```
 
-Nếu chỉ có `5672` mà không có `15672`, có thể management plugin chưa bật hoặc HTTP listener bị giới hạn/đổi port. Không tìm lỗi AMQP trên port `15672`. Nếu management UI timeout nhưng Java AMQP vẫn publish/consume được, **management plane** có thể lỗi độc lập với **data plane**.
+If `5672` is listening without `15672`, the management plugin may be disabled or the HTTP listener restricted/moved. Never look for AMQP errors on port `15672`. If the Management UI times out while Java AMQP continues publishing/consuming, the **management plane** may have failed independently of the **data plane**.
 
-### 12.3. Trong Docker/Kubernetes phải chạy đúng node
+### 12.3. Target the Right Node in Docker/Kubernetes
 
-- `docker exec rabbitmq-mgmt-lab ...` chạy CLI **bên trong** Erlang node container, thường đã có cookie và CLI version phù hợp.
-- Trên Kubernetes, dùng `kubectl exec` vào **đúng Pod RabbitMQ** hoặc công cụ Operator hỗ trợ, tránh chạy CLI ở một app Pod không có cookie.
-- Nếu muốn gọi `-n rabbit@...` từ host/bastion, phải xác minh nodename, DNS, EPMD, Erlang distribution ports và cookie access.
-- Không copy cookie vào repo hay chia sẻ qua chat/ticket; cookie trao quyền tương đương cluster-level trust.
+- `docker exec rabbitmq-mgmt-lab ...` executes the CLI **inside** the Erlang node container, where matching cookie and CLI version usually reside.
+- On Kubernetes, `kubectl exec` into **the exact RabbitMQ Pod** or use Operator-supported tools—avoid running CLI from an app Pod lacking the cookie.
+- When invoking `-n rabbit@...` from a host or bastion, verify nodename, DNS, EPMD, Erlang distribution ports, and cookie access.
+- Never commit the cookie to Git or paste it into chat/tickets; the cookie grants cluster-level trust.
 
 ## 13. `rabbitmq-queues`, `rabbitmq-streams`, `rabbitmq-plugins`, `rabbitmq-upgrade`
 
-Không phải mọi câu hỏi đều giải được bằng `list_queues`. Khi queue là quorum/stream hoặc đang bảo trì, cần tool chuyên biệt.
+Not every question is answered by `list_queues`. Quorum queues, streams, and maintenance workflows require specialized tools.
 
-### 13.1. Quorum queue status
+### 13.1. Quorum Queue Status
 
 ```bash
-# Read-only. Chỉ hoạt động khi lab.orders.work thực sự là quorum queue.
+# Read-only. Works only when orders.work is actually a quorum queue.
 rabbitmq-queues -n rabbit@rmq-a quorum_status -p orders orders.work
 ```
 
-Xem members online, leader và tình trạng quorum. **Quorum queue ba replicas cần majority 2/3**, nhưng lệnh này còn phụ thuộc chính xác queue/vhost. Nếu target là classic queue, không dùng `quorum_status` rồi kết luận “queue lỗi” vì lệnh không phù hợp type.
+Shows online members, leader, and quorum state. **A three-replica quorum queue needs a 2/3 majority**, and the command requires exact queue and vhost names. If the target is a classic queue, do not run `quorum_status` and conclude “the queue is broken” simply because the command does not match the queue type.
 
-**Không tự chạy** `rabbitmq-queues grow`, `shrink`, `rebalance`, `delete_member` hoặc các thao tác membership khi chưa có maintenance plan và kiểm tra quorum. Việc đổi members/leader có thể ảnh hưởng availability và dữ liệu.
+**Never run** `rabbitmq-queues grow`, `shrink`, `rebalance`, or `delete_member` without a maintenance plan and quorum verification. Changing members/leaders can affect availability and data.
 
 ### 13.2. Streams
 
 ```bash
-# Read-only; tên stream/vhost chỉ là ví dụ.
+# Read-only; stream/vhost names are examples.
 rabbitmq-streams -n rabbit@rmq-a stream_status -p orders orders.events.stream
 ```
 
-Streams có retention, offset, segments và producer/consumer model khác AMQP classic/quorum queues. Không dùng chỉ số `messages_ready`/`Unacked` để suy toàn bộ tình trạng stream replication/replay. Cần stream-specific status và lag.
+Streams have retention, offsets, segments, and a producer/consumer model distinct from AMQP classic/quorum queues. Do not judge full stream replication/replay health solely from `messages_ready`/`Unacked`. Use stream-specific status and lag metrics.
 
 ### 13.3. Plugins
 
@@ -653,42 +653,42 @@ Streams có retention, offset, segments và producer/consumer model khác AMQP c
 rabbitmq-plugins list
 rabbitmq-plugins list -e
 
-# MUTATING — CHỈ chạy nếu được phép, ví dụ bật management ở lab:
+# MUTATING — run ONLY when authorized, e.g. enabling management in lab:
 # rabbitmq-plugins enable rabbitmq_management
 ```
 
-Plugin có thể ảnh hưởng listener ports, HTTP endpoints và command discovery. Trước khi nâng cấp broker, kiểm tra compatibility cả bundled và community plugins. Không tắt `rabbitmq_management` ngay trong một incident mà đội SRE đang phụ thuộc UI để điều tra, trừ khi có kế hoạch riêng.
+Plugins affect listener ports, HTTP endpoints, and CLI command discovery. Before upgrading the broker, verify compatibility for both bundled and community plugins. Never disable `rabbitmq_management` during an incident when SREs rely on the UI to investigate unless planned explicitly.
 
-### 13.4. Upgrade/maintenance tools
+### 13.4. Upgrade/Maintenance Tools
 
-`rabbitmq-upgrade` cung cấp các lệnh phục vụ maintenance như `drain` và `revive` theo phiên bản, còn việc dừng/restart service thường do systemd/Kubernetes quản lý. Không coi `drain` là lệnh “làm queue rỗng”; nó chủ yếu đưa node vào trạng thái maintenance, đóng/chặn client connections và chuyển vai trò leader nếu thích hợp. Khi muốn thao tác live cluster, đọc upgrade/rolling-upgrade docs và **quorum safety gates**, không chỉ xem CLI help.
+`rabbitmq-upgrade` provides maintenance helpers like `drain` and `revive` depending on version, while stopping/restarting services is usually managed by systemd/Kubernetes. Do not confuse `drain` with “emptying queues”; it places the node in maintenance mode, closes/blocks client connections, and transfers leadership where appropriate. Before touching a live cluster, review upgrade/rolling-upgrade docs and **quorum safety gates**, not just CLI help.
 
-## 14. Phân quyền: Management tags không phải AMQP resource permissions
+## 14. Authorization: Management Tags Are Not AMQP Resource Permissions
 
-RabbitMQ có **hai tầng** quyền quan trọng: *management user tags* quyết định khả năng truy cập quản trị/UI, còn *resource permissions* `configure`/`write`/`read` quyết định hành động đối với queue/exchange **trong một vhost**.
+RabbitMQ enforces **two key permission layers**: *management user tags* govern access to admin UI/API views, while *resource permissions* `configure`/`write`/`read` govern actions on queues and exchanges **within a vhost**.
 
-| Management tag | Quyền điển hình | Không được suy ra |
+| Management Tag | Typical Privileges | Do Not Assume |
 | --- | --- | --- |
-| Không có tag | Không truy cập Management UI/API | Vẫn có thể AMQP nếu có resource perms |
-| `management` | Xem resources trong vhosts được phép, connections/channels của mình | Không xem toàn cluster |
-| `policymaker` | Như management, thêm quản lý policies/parameters | Không có quyền sửa users mặc định |
-| `monitoring` | Xem node-level, connections/channels của user khác, global statistics | Không tự có quyền publish/consume/configure mọi resource |
-| `administrator` | Quản lý vhosts, users, permissions, connections | Không tự vượt qua mọi AMQP resource permission |
+| No tag | No Management UI/API access | Can still use AMQP if granted resource perms |
+| `management` | View resources in permitted vhosts and own connections/channels | Cannot view the whole cluster |
+| `policymaker` | Same as `management`, plus manage policies/parameters | Cannot modify users by default |
+| `monitoring` | View node-level stats, other users' connections/channels, global stats | Does not automatically grant publish/consume/configure on resources |
+| `administrator` | Manage vhosts, users, permissions, connections | Does not bypass every AMQP resource permission automatically |
 
-Một user mang tag `administrator` **không mặc nhiên** được phép consume mọi queue. Một Java/Spring user có `read` trên queue vẫn có thể consume AMQP dù **không** truy cập UI. Không cấp administrator cho tất cả ứng dụng chỉ để chúng khai báo topology tự động.
+A user tagged `administrator` is **not automatically permitted** to consume every queue. Conversely, a Java/Spring user with `read` on a queue can consume via AMQP even with **zero** UI access. Never grant `administrator` to every application just to let them auto-declare topology.
 
-### 14.1. Configure, write, read là ba regex
+### 14.1. `configure`, `write`, and `read` Are Three Regexes
 
-- `configure`: tạo/xóa cấu trúc queue/exchange.
-- `write`: publish vào exchange và một số binding operations.
-- `read`: consume/get queue và một số binding operations.
-- Các regex được áp cho **tên resource trong vhost tương ứng**.
-- `'^$'` là regex không khớp resource names thông thường, thường dùng để chặn thao tác.
+- `configure`: create/delete queue/exchange structures.
+- `write`: publish to exchanges and certain binding operations.
+- `read`: consume/get from queues and certain binding operations.
+- Regexes are evaluated against **resource names inside the corresponding vhost**.
+- `'^$'` matches no normal resource names and is commonly used to deny operations.
 
-Ví dụ tạo tài khoản quan sát trong **lab**, có tác động cấu hình:
+Example creating a monitoring account in the **lab** (mutating operation):
 
 ```bash
-# MUTATING: chỉ thực hiện trên broker lab thuộc quyền quản lý.
+# MUTATING: execute only on a lab broker under your control.
 docker exec rabbitmq-mgmt-lab rabbitmqctl add_user \
   lab-monitor 'REPLACE_WITH_LAB_SECRET'
 docker exec rabbitmq-mgmt-lab rabbitmqctl set_user_tags \
@@ -697,67 +697,67 @@ docker exec rabbitmq-mgmt-lab rabbitmqctl set_permissions \
   -p / lab-monitor '^$' '^$' '^$'
 ```
 
-Khi triển khai thật cần tạo user bằng secret manager/automation, kiểm tra API read-only đúng phạm vi và xác nhận account không thể publish/purge/modify. Management tag chỉ cấp **khả năng quan sát**, không thay thế resource regex. Không chia sẻ mật khẩu thực qua shell history/chat/ticket.
+In real deployments, provision users via secret management/automation, verify scoped read-only API access, and confirm the account cannot publish, purge, or mutate. Management tags grant **observability**, not resource regex rights. Never leak real passwords into shell history, chat, or tickets.
 
-### 14.2. Vì sao `guest` có thể không login từ remote?
+### 14.2. Why Can `guest` Fail to Log In Remotely?
 
-User `guest` mặc định bị giới hạn loopback. Nếu một SRE dùng `guest/guest` từ laptop tới broker remote và thất bại, đây có thể là **cơ chế bảo vệ**. Không tắt loopback restriction hoặc mở port management ra Internet; tạo user riêng, dùng HTTPS/VPN và permissions tối thiểu.
+The default `guest` user is restricted to loopback access. If an SRE tries `guest/guest` from a laptop against a remote broker and fails, that is likely a **built-in security protection**. Never disable loopback restrictions or expose management ports to the Internet; create dedicated users, enforce HTTPS/VPN, and assign least-privilege permissions.
 
-### 14.3. Erlang cookie là cơ chế xác thực riêng
+### 14.3. The Erlang Cookie Is a Separate Authentication Mechanism
 
-CLI lõi dùng `.erlang.cookie` để xác thực với Erlang node, hoàn toàn khác HTTP Basic/OAuth user. Nếu CLI lỗi authentication nhưng UI vẫn login được, kiểm tra cookie, `RABBITMQ_NODENAME`, DNS, EPMD và distribution ports — **không** đổi mật khẩu RabbitMQ HTTP vì nó không sửa lỗi cookie.
+Core CLI tools authenticate to the Erlang node via `.erlang.cookie`, completely separate from HTTP Basic/OAuth users. If the CLI fails authentication while the UI logs in fine, inspect the cookie, `RABBITMQ_NODENAME`, DNS, EPMD, and distribution ports—**do not** change the RabbitMQ HTTP password, as that will not fix a cookie mismatch.
 
-Cookie là bí mật cluster-level: không commit Git, log, ticket hoặc copy sang mọi Pod chỉ để chạy diagnostics. Dùng `docker exec`/`kubectl exec` có kiểm soát hoặc bastion trong trusted zone.
+The cookie is a cluster-level secret: never commit it to Git, paste it in logs/tickets, or copy it into every Pod just to run diagnostics. Use controlled `docker exec`/`kubectl exec` or a bastion inside a trusted zone.
 
-## 15. Management plane phải bảo vệ bằng mạng, TLS và audit
+## 15. Protect the Management Plane with Network Controls, TLS, and Auditing
 
-Management UI/API có thể thay permissions, policies hoặc đóng connections. Vì vậy cổng quản trị và Erlang distribution phải nằm trong mạng kiểm soát.
+The Management UI/API can alter permissions, policies, or drop connections. Both management ports and Erlang distribution must stay inside controlled networks.
 
-| Nguồn | Đích | Cổng thường gặp | Nguyên tắc |
+| Source | Target | Common Port | Rule |
 | --- | --- | --- | --- |
-| Java/Spring application | AMQP listener | 5671 TLS | User/vhost theo app |
-| SRE VPN/bastion | Management UI/API | 15671 HTTPS | Allowlist, audit, MFA ở ingress/IdP |
+| Java/Spring application | AMQP listener | 5671 TLS | Per-app user and vhost |
+| SRE VPN/bastion | Management UI/API | 15671 HTTPS | Allowlist, auditing, MFA at ingress/IdP |
 | Automation runner | HTTP API | 15671 HTTPS | Least-privilege service account |
-| Prometheus scraper | Metrics endpoint | 15692 hoặc TLS listener | Internal telemetry network |
-| RabbitMQ cluster peers | EPMD/distribution | 4369/25672 và config riêng | Cluster-only network |
-| CLI operator/agent | Erlang distribution | Theo config CLI/node | Trusted admin network |
-| Internet công cộng | Management/CLI | – | **Không phơi ra** |
+| Prometheus scraper | Metrics endpoint | 15692 or TLS listener | Internal telemetry network |
+| RabbitMQ cluster peers | EPMD/distribution | 4369/25672 and custom config | Cluster-only network |
+| CLI operator/agent | Erlang distribution | Per CLI/node config | Trusted admin network |
+| Public Internet | Management/CLI | – | **Do not expose** |
 
-**HTTPS không chỉ là đổi URL.** Cần chứng chỉ SAN đúng hostname, CA chain, verification, secret rotation và reverse-proxy rules không decode mất `%2F` trong vhost. Không dùng `curl -k`/`--insecure` như giải pháp production; sửa trust/hostname.
+**HTTPS is more than changing the URL.** It requires matching SAN hostnames, CA chains, verification, secret rotation, and reverse-proxy rules that do not decode away `%2F` in vhost paths. Never use `curl -k`/`--insecure` as a production workaround; fix trust and hostnames.
 
-Khi quản lý API:
+When securing the API:
 
-1. Xác thực bằng user roles phù hợp, không dùng admin cho dashboard.
-2. Chỉ mở ports cho VPN/bastion và monitoring clients.
-3. Không đặt Basic credentials trong query string hoặc public logs.
-4. Giới hạn list/polling, body size và concurrent management requests.
-5. Audit user/permission/policy/queue changes, connection closures.
-6. Cảnh báo khi management credentials bị brute force hoặc login anomaly.
-7. Coi `GET /api/definitions` là dữ liệu nhạy cảm dù không chứa message payload: có thể có password hashes/URI/parameters.
+1. Authenticate with scoped user roles; avoid admin accounts for dashboards.
+2. Open ports only to VPN/bastions and monitoring clients.
+3. Never place Basic credentials in query strings or public logs.
+4. Bound list/polling frequency, body size, and concurrent management requests.
+5. Audit user, permission, policy, queue, and connection-closure actions.
+6. Alert on brute-force or anomalous management login attempts.
+7. Treat `GET /api/definitions` as sensitive data even without message payloads: it can hold password hashes, URIs, and parameters.
 
-## 16. Management stats và Prometheus: hai mục đích khác nhau
+## 16. Management Stats vs. Prometheus: Two Different Purposes
 
-Management plugin thu thập số liệu định kỳ và giữ trong **bộ nhớ tạm**, phù hợp điều tra tương tác; không tối ưu để lưu time series dài hạn. RabbitMQ khuyến nghị Prometheus/Grafana cho production metrics, alerting và retention lâu hơn.
+The management plugin samples stats periodically and stores them in **volatile memory**, suitable for interactive investigation but unsuited to long-term time series. RabbitMQ recommends Prometheus/Grafana for production metrics, alerting, and longer retention.
 
-### 16.1. Vì sao UI có thể trễ và lệch?
+### 16.1. Why Can the UI Lag or Diverge?
 
-- Statistics có chu kỳ sample, không được cập nhật sau từng basic.ack microsecond.
-- Counters/rates có thể chưa xuất nếu queue chưa có traffic.
-- Sau restart stats database, lịch sử biểu đồ có thể mất trong khi **durable messages không bị xóa**.
-- Application `publish attempt` khác broker accepted/routed publish.
-- `ACK/s` của consumer khác publisher confirm ACK/s.
-- Các nodes/partitions có thể gây scope aggregation thiếu/trùng nếu dashboard xử lý sai.
+- Statistics have a sampling interval and do not update on every microsecond `basic.ack`.
+- Counters/rates may not appear yet if a queue has seen no traffic.
+- Restarting the stats database can clear chart history while **durable messages remain intact**.
+- Application `publish attempt` differs from broker accepted/routed publish.
+- Consumer `ACK/s` differs from publisher confirm `ACK/s`.
+- Node outages or partitions can cause missing or duplicated scope aggregation if dashboards mishandle them.
 
-`collect_statistics_interval` là một cấu hình sample interval tính milliseconds. Với cluster lớn, tăng interval có thể giảm overhead nhưng làm UI cập nhật chậm:
+`collect_statistics_interval` configures the sampling interval in milliseconds. On large clusters, raising the interval lowers overhead at the cost of slower UI updates:
 
 ```ini
-# rabbitmq.conf — giá trị minh họa, không tự đổi trên production.
+# rabbitmq.conf — illustrative value only; do not change blindly in production.
 collect_statistics_interval = 30000
 ```
 
-### 16.2. Prometheus metrics
+### 16.2. Prometheus Metrics
 
-Bật plugin trên **lab**:
+Enable the plugin in the **lab**:
 
 ```bash
 docker exec rabbitmq-mgmt-lab \
@@ -767,14 +767,14 @@ curl --fail --silent --show-error \
   'http://127.0.0.1:15692/metrics'
 ```
 
-Detailed endpoint có thể chọn metric families:
+The detailed endpoint lets you select metric families:
 
 ```bash
 curl --fail --silent --show-error \
   'http://127.0.0.1:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_delivery_metrics&vhost=%2F'
 ```
 
-Ví dụ PromQL cần kiểm tra tên series/labels với plugin version thực:
+Sample PromQL queries (verify exact series/label names against your plugin version):
 
 ```promql
 rabbitmq_detailed_queue_messages_ready{
@@ -796,49 +796,49 @@ rate(
 )
 ```
 
-`messages_ready`/`unacked` là **gauge**, `messages_acked_total` là **counter**. Không dùng `rate(messages_ready[5m])` làm ACK/s. Trong cluster nhiều nodes, kiểm tra metric node-local/cluster-wide trước khi `sum`, tránh double count.
+`messages_ready`/`unacked` are **gauges**, whereas `messages_acked_total` is a **counter**. Never compute `rate(messages_ready[5m])` as ACK/s. In multi-node clusters, check whether metrics are node-local or cluster-wide before calling `sum`, to avoid double counting.
 
-### 16.3. Dashboard nhiều lớp
+### 16.3. Multi-Layer Dashboard
 
-| Panel | Trả lời |
+| Panel | Question It Answers |
 | --- | --- |
-| Nodes, memory/disk alarms | Erlang/node khỏe và còn headroom không? |
-| Quorum members, stream status | Từng queue/stream còn majority và leader không? |
-| Ready, Unacked và message age | Backlog và in-flight thế nào? |
-| Publisher confirmed/s, NACK, returns | Producer đang giao message vào broker an toàn không? |
-| Consumer ACK/s, redelivery/s, DLQ | Worker có tiến triển hay retry hot loop? |
-| Java/Spring processing p99 | Business dependency có treo không? |
-| Business DB commits, inbox/outbox pending | End-to-end business effects có đúng không? |
-| Connection/channel churn | Client có reconnect storm không? |
+| Nodes, memory/disk alarms | Are Erlang/nodes healthy with sufficient headroom? |
+| Quorum members, stream status | Does each queue/stream still have a majority and leader? |
+| Ready, Unacked, and message age | How deep are the backlog and in-flight work? |
+| Publisher confirmed/s, NACK, returns | Are producers handing messages to the broker safely? |
+| Consumer ACK/s, redelivery/s, DLQ | Are workers progressing or stuck in a retry hot loop? |
+| Java/Spring processing p99 | Is a business dependency stalling? |
+| Business DB commits, inbox/outbox pending | Are end-to-end business effects succeeding? |
+| Connection/channel churn | Are clients hitting a reconnect storm? |
 
-**Không coi HTTP API 200 là bằng chứng broker application, quorum và business service đều khỏe.**
+**Never treat HTTP API 200 as proof that the broker application, quorum, and business services are all healthy.**
 
-## 17. Health check theo phạm vi trong cụm/Kubernetes
+## 17. Scoped Health Checks in Clusters and Kubernetes
 
 ```mermaid
 flowchart TD
-    UI["UI/API trả HTTP 200"] --> G{"Cả cluster khỏe?"}
-    G -->|"Chưa chắc"| CLI["rabbitmqctl cluster_status / diagnostics"]
-    CLI --> Q["Quorum/stream status từng queue"]
+    UI["UI/API returns HTTP 200"] --> G{"Entire cluster healthy?"}
+    G -->|"Not necessarily"| CLI["rabbitmqctl cluster_status / diagnostics"]
+    CLI --> Q["Per-queue quorum / stream status"]
     Q --> CLIENT["Java/Spring AMQP publish confirm + consume ACK"]
-    CLIENT --> DB["Business DB commit/SLO"]
-    DB --> PASS{"Tất cả gate PASS?"}
-    PASS -->|"Có"| OK["Kết luận healthy theo phạm vi kiểm thử"]
-    PASS -->|"Không"| INC["Incident / điều tra"]
+    CLIENT --> DB["Business DB commit / SLO"]
+    DB --> PASS{"All gates PASS?"}
+    PASS -->|"Yes"| OK["Healthy within tested scope"]
+    PASS -->|"No"| INC["Incident / investigation"]
 ```
 
-- `rabbitmq-diagnostics ping` kiểm tra Erlang node trả lời, không đảm bảo RabbitMQ app chạy.
-- `check_running` kiểm tra RabbitMQ application, không đảm bảo các queue còn quorum.
-- `check_local_alarms` kiểm tra local alarm, không bảo đảm cả cluster không alarm.
-- `cluster_status` xem members/partitions, không chứng minh quorum của **mỗi** queue.
-- `rabbitmq-queues quorum_status` xem trạng thái queue cụ thể, không chứng minh business DB đã commit.
-- AMQP publish/consumer smoke test xác minh client path, nhưng còn cần business idempotency/SLO.
+- `rabbitmq-diagnostics ping` proves the Erlang node responds, not that the RabbitMQ app is running.
+- `check_running` proves the RabbitMQ application is running, not that queues still hold quorum.
+- `check_local_alarms` checks local alarms, not that the entire cluster is alarm-free.
+- `cluster_status` shows members/partitions, not the quorum of **every** queue.
+- `rabbitmq-queues quorum_status` inspects a specific queue, not whether the business DB committed.
+- An AMQP publish/consume smoke test verifies the client path, while business idempotency/SLOs remain necessary.
 
-Trên RabbitMQ Kubernetes Cluster Operator, dùng CR/Operator lifecycle để thay cấu hình. `kubectl get pods` trả `Running` không có nghĩa queue majority. Tránh sửa trực tiếp StatefulSet do Operator quản lý; thay change qua CR/IaC và theo dõi events, preStop/termination grace.
+With the RabbitMQ Kubernetes Cluster Operator, make configuration changes through the CR/Operator lifecycle. `kubectl get pods` showing `Running` does not guarantee queue majorities. Avoid editing Operator-managed StatefulSets directly; drive changes through CRs/IaC and watch events and `preStop`/termination grace periods.
 
-## 18. Liên hệ Java/Spring AMQP: monitoring không thay thế data plane
+## 18. Connecting to Java/Spring AMQP: Monitoring Does Not Replace the Data Plane
 
-Ứng dụng Java/Spring phải kết nối **AMQP port**, không dùng Management API để publish/consume thông thường.
+Java/Spring applications must connect to the **AMQP port**, never using the Management API for regular publishing/consuming.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -848,7 +848,7 @@ import com.rabbitmq.client.ConnectionFactory;
 public final class RabbitConnectionCheck {
     public static void main(String[] args) throws Exception {
         ConnectionFactory factory = new ConnectionFactory();
-        // URI dành cho Docker lab local, không dùng trên mạng công cộng.
+        // URI for local Docker lab only; never use over public networks.
         factory.setUri("amqp://labadmin:labpass@127.0.0.1:5672/%2F");
         factory.setConnectionTimeout(5000);
         factory.setRequestedHeartbeat(30);
@@ -861,7 +861,7 @@ public final class RabbitConnectionCheck {
 }
 ```
 
-Với Spring Boot:
+With Spring Boot:
 
 ```yaml
 spring:
@@ -885,43 +885,43 @@ spring:
         concurrency: 2
 ```
 
-`AcknowledgeMode.AUTO` của Spring là container ACK sau khi listener thành công, khác AMQP `autoAck=true`. Nếu publisher receives confirm nhưng `Unacked` tăng, hãy tìm consumer channels và Java/DB processing; không tăng management plugin stats interval để “chữa” business bottleneck.
+Spring's `AcknowledgeMode.AUTO` is container ACK after listener success, distinct from AMQP `autoAck=true`. If publishers receive confirms while `Unacked` climbs, inspect consumer channels and Java/DB processing—do not raise the management plugin stats interval to “fix” a business bottleneck.
 
-Khi tracing, gắn `messageId`/`correlationId` ở ứng dụng, log theo event ID, nhưng **không đưa event ID thành Prometheus label**. Không dùng HTTP `POST /get` để tìm payload bằng event ID vì nó là thao tác consume, không phải tìm kiếm không tác động.
+For tracing, attach `messageId`/`correlationId` in the application and log by event ID, yet **never put event IDs into Prometheus labels**. Never use HTTP `POST /get` to search for a payload by event ID because it is a destructive consume action, not a read-only search.
 
-## 19. Ba kịch bản điều tra thực tế
+## 19. Three Real-World Investigation Scenarios
 
-### Ca A — Java vẫn publish được nhưng Management UI báo lỗi
+### Case A — Java Publishes Fine, but Management UI Fails
 
-**Giả định:** Java Client kết nối `5672`, publisher confirms thành công. Trình duyệt `http://127.0.0.1:15672` trả connection refused.
+**Premise:** Java Client connects on `5672` and publisher confirms succeed. Browser access to `http://127.0.0.1:15672` returns connection refused.
 
-**Không kết luận:** “RabbitMQ broker down”. Nếu broker đã confirm AMQP và consumer vẫn ACK, data plane ít nhất còn hoạt động.
+**Do not conclude:** “RabbitMQ broker is down.” If the broker confirms AMQP publishes and consumers keep ACKing, at least the data plane is running.
 
-**Từng bước chẩn đoán:**
+**Diagnostic steps:**
 
-1. `rabbitmq-diagnostics -s listeners`: Có port `15672` hay không?
-2. `rabbitmq-plugins list -e`: `rabbitmq_management` đã bật trên **node đang truy vấn** chưa?
-3. `curl -v` tới đúng interface/port: Lỗi TCP connection hay HTTP 401/403?
-4. Kiểm tra `management.tcp.ip`: Có bind loopback trong khi truy cập từ remote không?
-5. Kiểm tra container port mapping, Kubernetes Service/Ingress, firewall, reverse proxy.
-6. Nếu HTTPS đang bật, kiểm tra hostname/certificate, port `15671`.
-7. Nếu HTTP trả 200 nhưng UI hiển thị trống, kiểm tra browser dev tools/HTTP API errors và user tags.
+1. `rabbitmq-diagnostics -s listeners`: is port `15672` listed?
+2. `rabbitmq-plugins list -e`: is `rabbitmq_management` enabled on **the node being queried**?
+3. `curl -v` against the exact interface/port: TCP connection error or HTTP 401/403?
+4. Check `management.tcp.ip`: is it bound to loopback while accessed remotely?
+5. Check container port mappings, Kubernetes Service/Ingress, firewall, and reverse proxy.
+6. If HTTPS is enabled, verify hostname/certificate and port `15671`.
+7. If HTTP returns 200 yet the UI renders blank, check browser dev tools, HTTP API errors, and user tags.
 
-**Kết luận mẫu:** RabbitMQ AMQP hoạt động nhưng management plugin/listener/access path bị lỗi độc lập. Cần sửa management plane theo change approval, không restart cả cluster chỉ vì UI lỗi.
+**Sample conclusion:** RabbitMQ AMQP is working, while the management plugin/listener/access path failed independently. Repair the management plane under change approval; never restart the whole cluster just because the UI failed.
 
-### Ca B — UI đăng nhập thành công nhưng không nhìn thấy queue
+### Case B — UI Login Succeeds, but Queue Is Missing
 
-**Giả định:** User `orders-viewer` đăng nhập được UI nhưng không thấy `orders.work`. Java consumer vẫn nhận được message.
+**Premise:** User `orders-viewer` logs into the UI yet does not see `orders.work`, even though Java consumers still receive messages.
 
-**Giả thuyết có thể:**
+**Possible hypotheses:**
 
-- Trình duyệt đang xem vhost `/`, còn queue thực nằm trong `orders`.
-- User có management tag nhưng **không có permissions** truy cập vhost/resource như mong đợi.
-- Queue nằm trên một cluster khác (staging vs production).
-- Queue bị auto-delete hoặc producer/consumer đã khai báo với tên khác.
-- UI stats/cache đang stale hoặc request tới node/partition không đồng nhất.
+- The browser is viewing vhost `/`, while the queue actually lives in `orders`.
+- The user holds a management tag but **lacks permissions** to access the expected vhost/resource.
+- The queue lives on a different cluster (staging vs. production).
+- The queue was auto-deleted or declared under a different name by producer/consumer.
+- UI stats/cache are stale or requests hit an inconsistent node/partition.
 
-**Điều tra read-only:**
+**Read-only investigation:**
 
 ```bash
 rabbitmqctl list_vhosts
@@ -930,253 +930,253 @@ rabbitmqctl list_queues -p orders \
   name type durable messages_ready messages_unacknowledged consumers
 ```
 
-Đối chiếu `GET /api/queues/orders/orders.work` bằng account có quyền phù hợp, không mở rộng permissions thành `.*` cho tất cả user chỉ để UI nhìn thấy mọi thứ.
+Cross-check `GET /api/queues/orders/orders.work` with an appropriately authorized account—never widen permissions to `.*` for everyone just so the UI displays everything.
 
-**Kết luận mẫu:** Một queue identity là `(vhost, queueName)`; UI role và AMQP resource permissions khác nhau, nên không dùng một màn hình vắng mặt làm bằng chứng queue đã bị xóa.
+**Sample conclusion:** A queue's identity is `(vhost, queueName)`; UI roles and AMQP resource permissions differ, so never treat an empty UI screen as proof that a queue was deleted.
 
-### Ca C — Queue Unacked tăng, CLI trả lời nhưng ứng dụng không tiến triển
+### Case C — Queue `Unacked` Climbs, CLI Responds, Yet Application Stalls
 
-**Giả định:** `Ready=0`, `Unacked=500`, `consumers=10`, `ACK/s≈0`. `rabbitmq-diagnostics ping` và `check_running` PASS.
+**Premise:** `Ready=0`, `Unacked=500`, `consumers=10`, `ACK/s≈0`. `rabbitmq-diagnostics ping` and `check_running` PASS.
 
-**Điều tra:**
+**Investigation:**
 
-1. `rabbitmqctl list_queues -p orders ...` để xác định queue.
-2. `list_consumers` → `list_channels` để tìm channels giữ Unacked.
-3. `list_connections` để tìm service/Pod/JVM owner.
-4. App logs và thread dumps: listener có kẹt JDBC, HTTP hay Future không complete?
-5. Hikari pool/DB lock wait, downstream API p99, executor queue và GC.
-6. Xem errors như `PRECONDITION_FAILED - unknown delivery tag` nếu code ACK sai channel/tag.
-7. Kiểm tra consumer ACK mode `AUTO`/`MANUAL`/`NONE`; `AUTO` của Spring chờ method trả thành công.
-8. Đánh giá idempotency trước khi đóng connections/Pods: unacked có thể redeliver.
+1. `rabbitmqctl list_queues -p orders ...` to identify the queue.
+2. `list_consumers` → `list_channels` to find channels holding Unacked.
+3. `list_connections` to locate the owning service/Pod/JVM.
+4. Application logs and thread dumps: are listeners blocked on JDBC, HTTP, or incomplete `Future`s?
+5. Hikari pool/DB lock waits, downstream API p99, executor queues, and GC.
+6. Look for errors like `PRECONDITION_FAILED - unknown delivery tag` if code ACKs on the wrong channel/tag.
+7. Check consumer ACK mode `AUTO`/`MANUAL`/`NONE`; Spring `AUTO` waits for the listener method to return cleanly.
+8. Assess idempotency before closing connections/Pods: unacked deliveries can redeliver.
 
-**Kết luận mẫu:** Node health và UI/API hoạt động không chứng minh application business processing khỏe. Sửa ứng dụng/dependency, chỉ can thiệp broker với bằng chứng rõ.
+**Sample conclusion:** Node health and UI/API responsiveness do not prove application business processing is healthy. Fix the application or downstream dependency, and intervene on the broker only with clear evidence.
 
-## 20. Bảng lỗi thường gặp và hướng xử lý
+## 20. Common Errors and Resolution Matrix
 
-| Triệu chứng | Lớp nghi vấn | Kiểm tra ưu tiên |
+| Symptom | Suspect Layer | Priority Check |
 | --- | --- | --- |
-| Java `Connection refused` đến port 15672 | Sai protocol port | AMQP dùng 5672/5671 |
+| Java `Connection refused` on port 15672 | Wrong protocol port | AMQP uses 5672/5671 |
 | Browser 15672 connection refused | Management plugin/listener/firewall | `plugins list -e`, `diagnostics listeners` |
-| HTTP `401` | Sai auth, guest loopback restriction | User credentials/backend, nguồn IP |
-| HTTP `403` | Thiếu tag hoặc vhost/resource permissions | `list_users`, `list_permissions` |
-| HTTP `404` khi vhost là `/` | Sai URL-encoding hoặc resource vắng | Dùng `%2F` cho default vhost |
-| HTTP `405` | Sai method | Xem REST API endpoint reference |
-| `rabbitmqadmin` v2 không hiểu lệnh v1 | CLI version mismatch | `rabbitmqadmin --help`, cú pháp v2 |
-| `rabbitmqctl` auth failed nhưng UI login OK | Erlang cookie khác HTTP password | Cookie, node name, DNS, distribution |
-| `rabbitmqctl` timeout | Port EPMD/distribution hoặc node offline | `ping`, listener/firewall, nodename |
-| `list_queues` rất chậm | Nhiều queues/nodes/partition | Chỉ rõ vhost, hạn chế polling, per-queue API |
-| UI reports Ready=0 nhưng processing chưa xong | Unacked bị bỏ qua | Xem Ready+Unacked và ACK/s |
-| `Unacked` tăng bền vững | Consumer backlog, ACK path, DB/API | Channels/connections, Java thread/DB metrics |
-| Publisher confirm ACK nhưng message không queue | Unroutable publish, mandatory return | Binding/routing key, returns |
-| `rabbitmq_prometheus` endpoint không trả | Plugin/listener/port chưa đúng | Plugin enabled, 15692, ACL |
-| Prometheus metric vắng mặt | Sai family/label/scope, no activity | Raw `/metrics/detailed`, plugin version |
-| Queue UI cho biết consumers=0 | Consumer chưa subscribe/permission, client reconnect | Java/Spring logs, connections |
-| Queue `type` khác mong đợi | Default queue type/declare args | Effective metadata, queue immutability |
-| HTTP API `/get` làm Ready thay đổi | Đây là **consume action**, không read-only | Dừng test ở shared broker; đối soát data |
-| Quorum queue unavailable khi một member down | Thiếu majority của queue | `quorum_status`, member health |
-| Stats rates bị reset nhưng messages vẫn còn | Management stats database volatile | Phân biệt metrics history và durable store |
-| Sau thay policy nhiều queues bị ảnh hưởng | Regex/policy priority quá rộng | Diff policy, audit, rollback |
-| CLI help không có plugin subcommand | Plugin chưa bật/version khác | `rabbitmq-plugins list -e`, help |
-| Port 15672 lộ Internet | Cấu hình firewall/ingress rủi ro | Restrict, TLS, VPN, audit/rotate secrets |
+| HTTP `401` | Bad auth or `guest` loopback restriction | User credentials/backend, source IP |
+| HTTP `403` | Missing tag or vhost/resource permissions | `list_users`, `list_permissions` |
+| HTTP `404` when vhost is `/` | Bad URL encoding or missing resource | Use `%2F` for default vhost |
+| HTTP `405` | Wrong HTTP method | Consult REST API endpoint reference |
+| `rabbitmqadmin` v2 rejects v1 commands | CLI version mismatch | `rabbitmqadmin --help`, v2 syntax |
+| `rabbitmqctl` auth failed while UI login works | Erlang cookie differs from HTTP password | Cookie, node name, DNS, distribution |
+| `rabbitmqctl` timeout | EPMD/distribution ports or node offline | `ping`, listeners/firewall, nodename |
+| `list_queues` very slow | Many queues/nodes/partition | Specify vhost, limit polling, per-queue API |
+| UI shows `Ready=0` yet work is unfinished | `Unacked` overlooked | Check `Ready+Unacked` and ACK/s |
+| `Unacked` grows steadily | Consumer backlog, ACK path, DB/API | Channels/connections, Java threads/DB metrics |
+| Publisher confirms ACK, yet queue has no message | Unroutable publish, mandatory return | Bindings/routing key, returns |
+| `rabbitmq_prometheus` endpoint unresponsive | Plugin/listener/port mismatch | Plugin enabled, 15692, ACL |
+| Prometheus metric missing | Wrong family/label/scope, no traffic | Raw `/metrics/detailed`, plugin version |
+| Queue UI shows `consumers=0` | Consumer unsubscribed/permissions, reconnect | Java/Spring logs, connections |
+| Queue `type` differs from expectation | Default queue type/declare args | Effective metadata, queue immutability |
+| HTTP API `/get` changes `Ready` count | It is a **consume action**, not read-only | Stop testing on shared broker; reconcile data |
+| Quorum queue unavailable with one member down | Queue lacks majority | `quorum_status`, member health |
+| Stat rates reset yet messages remain | Management stats database is volatile | Distinguish metrics history from durable store |
+| Policy change affects many queues | Overly broad regex/policy priority | Policy diff, audit, rollback |
+| CLI help lacks plugin subcommand | Plugin disabled/different version | `rabbitmq-plugins list -e`, help |
+| Port 15672 exposed to Internet | Risky firewall/ingress rule | Restrict, TLS, VPN, audit/rotate secrets |
 
-### 20.1. Một runbook “đọc trước, sửa sau”
+### 20.1. A “Read First, Modify Later” Runbook
 
 ```mermaid
 flowchart TD
-    INC["Sự cố được báo"] --> SCOPE["Chốt cluster/vhost/queue/node/app và thời điểm"]
-    SCOPE --> PROTO{"Lỗi AMQP hay management/API/CLI?"}
-    PROTO -->|"AMQP"| AP["Kiểm tra 5671/5672, confirms, consumer ACK"]
+    INC["Incident reported"] --> SCOPE["Pin cluster/vhost/queue/node/app and timestamp"]
+    SCOPE --> PROTO{"AMQP issue or management/API/CLI?"}
+    PROTO -->|"AMQP"| AP["Check 5671/5672, confirms, consumer ACK"]
     PROTO -->|"HTTP UI/API"| HP["listeners, plugin, TLS, tags, API endpoint"]
     PROTO -->|"Erlang CLI"| CP["node name, cookie, EPMD/distribution"]
     AP --> Q["Ready/Unacked, queue type, quorum, resources"]
     HP --> Q
     CP --> Q
     Q --> BIZ["Business metrics, error budgets, DB commit"]
-    BIZ --> G{"Đã biết root cause và rollback?"}
-    G -->|"Chưa"| OBS["Tiếp tục read-only diagnostics"]
+    BIZ --> G{"Root cause and rollback clear?"}
+    G -->|"No"| OBS["Continue read-only diagnostics"]
     OBS --> SCOPE
-    G -->|"Rồi"| FIX["Thay đổi có approval và blast radius rõ"]
+    G -->|"Yes"| FIX["Approved change with bounded blast radius"]
     FIX --> VERIFY["Verify data+SLO; RCA"]
 ```
 
-Đừng tự đóng connection, xóa queue hoặc bật toàn quyền `administrator` ở bước điều tra đầu. Các hành động có tác động cần owner, scope, bảo đảm dữ liệu, audit và rollback.
+Never close connections, delete queues, or grant broad `administrator` privileges during initial triage. Impactful changes require an owner, scope, data-safety checks, auditing, and rollback.
 
-## 21. Tám bài thực hành và checklist nghiệm thu
+## 21. Eight Hands-On Exercises and Acceptance Checklist
 
-> **Điều kiện:** Chỉ dùng RabbitMQ Docker lab ở mục 4. Không gọi các lệnh destructive trên broker dùng chung. Phân biệt tác vụ **đọc trạng thái** với **tạo resource lab**; có screenshot/log và expected vs actual để kiểm chứng.
+> **Conditions:** Use only the Docker lab from Section 4. Never run destructive commands on a shared broker. Distinguish **reading state** from **creating lab resources**, and capture logs/screenshots with expected vs. actual results for verification.
 
-### Bài A — Xác định data plane và management plane
+### Exercise A — Identify Data Plane and Management Plane
 
-1. Khởi động container lab.
-2. Chạy `rabbitmq-diagnostics -s listeners` và ghi ports `5672`, `15672`.
-3. Mở UI, kiểm tra HTTP response.
-4. Dùng Java Client nếu có để thử AMQP vào `5672`; không gửi AMQP vào `15672`.
-5. Vẽ lại sơ đồ network traffic từ `Java/Spring → AMQP` và `Browser → HTTP API`.
-6. Ghi vì sao management port không phải broker listener.
+1. Start the lab container.
+2. Run `rabbitmq-diagnostics -s listeners` and record ports `5672` and `15672`.
+3. Open the UI and inspect HTTP responses.
+4. If available, use the Java Client to send AMQP to `5672`; never send AMQP to `15672`.
+5. Diagram network traffic from `Java/Spring → AMQP` and `Browser → HTTP API`.
+6. Document why the management port is not a broker AMQP listener.
 
-**Đạt:** Chỉ đúng mỗi protocol/port và không nhầm HTTP basic auth với Erlang cookie.
+**Pass:** correctly identifies every protocol/port and never confuses HTTP basic auth with the Erlang cookie.
 
-### Bài B — So ba công cụ cùng đọc một queue
+### Exercise B — Compare Three Tools Reading the Same Queue
 
-1. Tạo exchange/queue lab bằng HTTP API từ mục 8 hoặc `rabbitmqadmin` v2.
-2. Xem queue trong UI.
-3. `GET /api/queues/%2F/lab.orders.work` để đọc metadata.
-4. `rabbitmqctl list_queues -p / ...` để đối chiếu type/Ready/consumers.
-5. Ghi thời điểm và chú thích sampling lag nếu rates khác.
-6. Giải thích điểm giống/khác về connection/auth.
+1. Create the lab exchange/queue via the HTTP API from Section 8 or `rabbitmqadmin` v2.
+2. Inspect the queue in the UI.
+3. Call `GET /api/queues/%2F/lab.orders.work` to read metadata.
+4. Run `rabbitmqctl list_queues -p / ...` to cross-check type/Ready/consumers.
+5. Record timestamps and note sampling lag if rates differ.
+6. Explain similarities and differences in connection/authentication.
 
-**Đạt:** Cùng một queue identity được truy vết qua UI/API/CLI; không tiêu thụ message khi chỉ muốn xem.
+**Pass:** traces the exact same queue identity across UI/API/CLI without consuming messages while intending only to read.
 
-### Bài C — Đọc route, exchange và binding
+### Exercise C — Inspect Routes, Exchanges, and Bindings
 
-1. Xem tab Exchanges, chọn `lab.orders.events`.
-2. Xem bindings tới `lab.orders.work`.
-3. Gọi HTTP GET exchange và bindings.
-4. Đọc queue `durable`, `type`, `arguments`.
-5. Đưa ra ví dụ routing key khớp và không khớp.
-6. Giải thích `mandatory return` khác publisher confirms.
+1. Open the Exchanges tab and select `lab.orders.events`.
+2. Inspect bindings to `lab.orders.work`.
+3. Call HTTP GET on the exchange and bindings.
+4. Inspect queue `durable`, `type`, and `arguments`.
+5. Provide examples of matching and non-matching routing keys.
+6. Explain how `mandatory return` differs from publisher confirms.
 
-**Đạt:** Hiểu route exchange→queue và không suy mọi publish ACK đều đã route.
+**Pass:** understands exchange → queue routing and never assumes every publish ACK was routed.
 
-### Bài D — Monitoring account ít quyền
+### Exercise D — Least-Privilege Monitoring Account
 
-1. Trên lab, tạo user `lab-monitor` với tag `monitoring` và regex `'^$'` cho configure/write/read.
-2. Test login UI/API, đọc Overview.
-3. Thử một request modify **chỉ trên resource lab** để xác minh bị từ chối.
-4. Đối chiếu sự khác nhau giữa tags với resource permissions.
-5. Xóa tài khoản test khi đã ghi bằng chứng, nếu có quyền và không còn dùng.
+1. In the lab, create user `lab-monitor` with tag `monitoring` and regex `'^$'` for configure/write/read.
+2. Test UI/API login and view Overview.
+3. Attempt a mutating request **on lab resources only** to verify rejection.
+4. Contrast tags with resource permissions.
+5. Delete the test account once evidence is captured, if permitted and no longer needed.
 
-**Đạt:** Tài khoản có khả năng quan sát phù hợp mà không phải `administrator` và không có AMQP publish/consume quyền rộng.
+**Pass:** the account has appropriate observability without `administrator` or broad AMQP publish/consume rights.
 
-### Bài E — Chẩn đoán hai lỗi có vẻ giống nhau
+### Exercise E — Diagnose Two Similar-Looking Failures
 
-1. Tắt/tách **chỉ** Management HTTP listener trong lab theo cấu hình được kiểm thử, nhưng giữ AMQP.
-2. Xác minh Java AMQP vẫn hoạt động nếu broker còn khỏe.
-3. Dùng `rabbitmq-diagnostics listeners` để phát hiện HTTP listener thiếu.
-4. Khôi phục management plugin/listener theo lab runbook.
-5. Mô phỏng HTTP 401 bằng credentials sai và so với TCP connection refused.
-6. Giải thích khác nhau giữa auth, listener và broker data plane.
+1. Disable/isolate **only** the Management HTTP listener in the lab using a tested config while keeping AMQP active.
+2. Verify Java AMQP still works if the broker is healthy.
+3. Use `rabbitmq-diagnostics listeners` to spot the missing HTTP listener.
+4. Restore the management plugin/listener per lab runbook.
+5. Simulate HTTP 401 with bad credentials and compare with TCP connection refused.
+6. Explain the differences across auth, listener, and broker data plane.
 
-**Đạt:** Không nhầm lỗi Management UI thành broker AMQP outage.
+**Pass:** does not mistake a Management UI failure for a broker AMQP outage.
 
-### Bài F — So HTTP API với `rabbitmqadmin` v2
+### Exercise F — Compare HTTP API with `rabbitmqadmin` v2
 
-1. Cài/kiểm tra `rabbitmqadmin` v2 từ nguồn RabbitMQ chính thức.
-2. Chạy `rabbitmqadmin show overview` và `queues list`.
-3. Dùng HTTP GET `/api/overview` và `/api/queues/%2F`.
-4. So kết quả, chứng minh rabbitmqadmin v2 đi qua HTTP API.
-5. Dùng `--non-interactive` để xem output dễ parse.
-6. Tìm một cú pháp v1 không dùng được nguyên dạng ở v2, ghi tài liệu migration.
+1. Install/verify `rabbitmqadmin` v2 from official RabbitMQ releases.
+2. Run `rabbitmqadmin show overview` and `queues list`.
+3. Run HTTP GET `/api/overview` and `/api/queues/%2F`.
+4. Compare outputs, demonstrating `rabbitmqadmin` v2 talks to the HTTP API.
+5. Use `--non-interactive` for script-friendly output.
+6. Find one v1 syntax form unsupported as-is in v2 and document the migration.
 
-**Đạt:** Giải thích đúng vì sao `rabbitmqadmin` không thay thế `rabbitmqctl`.
+**Pass:** accurately explains why `rabbitmqadmin` does not replace `rabbitmqctl`.
 
-### Bài G — Đọc alarms, health và Prometheus
+### Exercise G — Inspect Alarms, Health, and Prometheus
 
-1. `rabbitmq-diagnostics ping`, `check_running`, `check_local_alarms`.
-2. Xác minh plugin Prometheus đã bật trên lab.
-3. Đọc `/metrics` và `/metrics/detailed`.
-4. Tạo bảng queue Ready/Unacked và ACK counter/gauge (nếu có traffic lab).
-5. Nêu lý do Management UI rates trễ và Prometheus phù hợp lưu dài hạn.
-6. Ghi giới hạn: không test mất quorum hay broker disk full trên shared system.
+1. Run `rabbitmq-diagnostics ping`, `check_running`, and `check_local_alarms`.
+2. Verify the Prometheus plugin is enabled in the lab.
+3. Read `/metrics` and `/metrics/detailed`.
+4. Build a table of queue Ready/Unacked and ACK counter/gauge values (with lab traffic if generated).
+5. Explain why Management UI rates lag and why Prometheus fits long-term storage.
+6. Note the boundary: do not test quorum loss or full broker disk on a shared system.
 
-**Đạt:** Không dùng một probe làm kết luận toàn hệ thống khỏe, phân biệt gauge/counter.
+**Pass:** never concludes whole-system health from a single probe, and distinguishes gauges from counters.
 
-### Bài H — Hoàn thiện runbook sự cố và kiểm kê thao tác có hại
+### Exercise H — Complete an Incident Runbook and Inventory Risky Actions
 
-1. Nhận một case giả định: UI 403, CLI auth failed, app ACK/s thấp.
-2. Với từng case, chỉ ra tầng auth/network/protocol phù hợp.
-3. Viết ba lệnh **read-only** đầu tiên cho từng case.
-4. Liệt kê thao tác phải xin change approval: purge, delete queue, close connection, reset, policy mutate.
-5. Xây checklist verify sau sửa: UI/API/CLI + AMQP confirms/ACK + business SLO.
-6. Nêu cách bảo vệ password/cookie/tokens trong logs và tickets.
+1. Take sample scenarios: UI 403, CLI auth failed, and low app ACK/s.
+2. For each case, pinpoint the relevant auth/network/protocol layer.
+3. Write the first three **read-only** commands for each case.
+4. List operations requiring change approval: purge, delete queue, close connection, reset, policy mutate.
+5. Build a post-fix verification checklist: UI/API/CLI + AMQP confirms/ACK + business SLO.
+6. Document how to keep passwords/cookies/tokens out of logs and tickets.
 
-**Đạt:** Có runbook xác định blast radius và không “chữa” lỗi bằng thao tác có nguy cơ mất dữ liệu.
+**Pass:** produces a runbook with clear blast radius awareness and avoids fixing bugs via data-loss operations.
 
-### 21.1. Checklist trước khi tác động RabbitMQ production
+### 21.1. Pre-Action Checklist for Production RabbitMQ
 
-- [ ] Đã xác định chính xác môi trường/cluster, vhost, queue, node và chủ sở hữu.
-- [ ] Biết công cụ đang dùng HTTP API, AMQP hay Erlang distribution.
-- [ ] Đã dùng lệnh read-only để kiểm tra hiện trạng và backup cần thiết.
-- [ ] User tags và resource permissions đáp ứng least privilege.
-- [ ] Management/CLI ports giới hạn ở mạng tin cậy, TLS được verify.
-- [ ] Đã xác minh queue type/quorum membership/stream status khi liên quan.
-- [ ] Không poll danh sách objects quá dày gây overhead.
-- [ ] Không dùng UI Get messages/API POST /get như read-only query.
-- [ ] Không purge/delete queues hoặc close connections nếu chưa có business impact plan.
-- [ ] Có change approval, audit logs, rollback và owner.
-- [ ] Xác định điều kiện dừng/change rollback và SLO sau thay đổi.
-- [ ] Có data reconciliation bằng message/event IDs nếu phát sinh redelivery.
+- [ ] Exact environment/cluster, vhost, queue, node, and owner confirmed.
+- [ ] Identified whether the tool speaks HTTP API, AMQP, or Erlang distribution.
+- [ ] Read-only commands used first to inspect state and ensure needed backups exist.
+- [ ] User tags and resource permissions follow least privilege.
+- [ ] Management/CLI ports restricted to trusted networks with verified TLS.
+- [ ] Queue type, quorum membership, or stream status verified when relevant.
+- [ ] Object lists are not polled aggressively enough to add cluster load.
+- [ ] UI Get messages / API `POST /get` are not used as read-only queries.
+- [ ] No queues purged/deleted or connections closed without a business impact plan.
+- [ ] Change approval, audit logs, rollback, and owner in place.
+- [ ] Stop/rollback criteria and post-change SLOs defined.
+- [ ] Data reconciliation plan via message/event IDs ready if redeliveries occur.
 
-### 21.2. Tiêu chí nghiệm thu kiến thức
+### 21.2. Knowledge Acceptance Criteria
 
-| Mã | Bằng chứng | Trạng thái mẫu |
+| Code | Evidence | Sample Status |
 | --- | --- | --- |
-| TC-01 | Phân biệt HTTP 15672 và AMQP 5672 | PENDING |
-| TC-02 | Management plugin đang enabled/listener đúng | PENDING |
-| TC-03 | UI, HTTP API và CLI cùng nhận diện một queue | PENDING |
-| TC-04 | Dùng đúng URL `%2F` cho default vhost | PENDING |
-| TC-05 | Biết GET queue khác POST /get | PENDING |
-| TC-06 | `rabbitmqadmin` v2 so với `rabbitmqctl` | PENDING |
-| TC-07 | Hiểu management tag vs resource permission | PENDING |
-| TC-08 | Xem health/alarms và queue-type specific status | PENDING |
-| TC-09 | Phân biệt metrics gauge/counter | PENDING |
-| TC-10 | Không dùng destructive action trong triage | PENDING |
-| TC-11 | Có runbook theo phạm vi auth/network/protocol | PENDING |
-| TC-12 | Cleanup chỉ Docker lab, giữ volume nếu cần | PENDING |
+| TC-01 | Distinguish HTTP 15672 from AMQP 5672 | PENDING |
+| TC-02 | Management plugin enabled / right listener | PENDING |
+| TC-03 | UI, HTTP API, and CLI identify the same queue | PENDING |
+| TC-04 | Proper `%2F` URL encoding for default vhost | PENDING |
+| TC-05 | Knows GET queue differs from `POST /get` | PENDING |
+| TC-06 | `rabbitmqadmin` v2 vs. `rabbitmqctl` | PENDING |
+| TC-07 | Understands management tags vs. resource permissions | PENDING |
+| TC-08 | Checks health/alarms and queue-type specific status | PENDING |
+| TC-09 | Distinguishes gauge vs. counter metrics | PENDING |
+| TC-10 | Avoids destructive actions during triage | PENDING |
+| TC-11 | Runbook structured by auth/network/protocol scope | PENDING |
+| TC-12 | Cleans up only Docker lab, preserving volumes as needed | PENDING |
 
-**PENDING không phải PASS.** Đây là bài kiến thức/thực hành hướng dẫn; người học phải chạy trên môi trường lab, ghi log thực và xác minh, không tự đánh dấu các lệnh đã được kiểm thử chỉ vì có ví dụ.
+**PENDING is not PASS.** This is a guided knowledge/hands-on lesson; learners must run commands in a lab environment, capture real logs, and verify outcomes rather than marking items tested merely from reading examples.
 
-## 22. Câu hỏi tự kiểm tra và tài liệu tham khảo
+## 22. Self-Check Questions and References
 
-### 22.1. Câu hỏi
+### 22.1. Questions
 
-1. Management UI dùng giao thức gì để giao tiếp với RabbitMQ?
-2. Tại sao Management UI được coi là ứng dụng client của HTTP API?
-3. Vì sao Java `ConnectionFactory` không thể kết nối port 15672 để gửi AMQP?
-4. Port AMQP không TLS/TLS thường là bao nhiêu?
-5. HTTP API và UI có port mặc định nào?
-6. Prometheus RabbitMQ plugin dùng endpoint/port nào?
-7. Erlang distribution/EPMD phục vụ những trao đổi nào?
-8. `rabbitmqctl` dùng username/password HTTP hay Erlang cookie?
-9. `rabbitmqadmin` v2 dùng giao thức và cách auth nào?
-10. Vì sao rabbitmqadmin v2 không thay thế hoàn toàn rabbitmqctl?
-11. Một Management user có tag `management` khác `monitoring` ở đâu?
-12. Tag `administrator` có tự cấp mọi AMQP resource perms không?
-13. `configure`, `write` và `read` được gán theo scope nào?
-14. Vì sao user guest không nên được remote-login từ Internet?
-15. `%2F` có ý nghĩa gì trong API URL?
-16. Vì sao queue tên `orders.work` ở vhost `orders` khác vhost `/`?
-17. `GET /api/queues/{vhost}/{name}` trả về thông tin gì?
-18. HTTP `POST /api/queues/.../get` có đọc message theo nghĩa read-only không?
-19. `DELETE /api/queues/.../contents` ảnh hưởng Ready/Unacked thế nào?
-20. Vì sao không dùng HTTP API publish/get làm data plane chính?
-21. Khi nào cần pagination ở HTTP API?
-22. `GET /api/definitions` có phải full backup messages không?
-23. Khi UI 15672 lỗi nhưng Java publish thành công, tầng nào nên điều tra trước?
-24. HTTP 401 và 403 khác nhau thế nào?
-25. RabbitMQ CLI lỗi authentication dù Management UI login được có thể do gì?
-26. `rabbitmq-diagnostics ping` chứng minh gì?
-27. `check_running` khác `check_local_alarms` thế nào?
-28. `rabbitmqctl list_queues` khác `list_channels` thế nào?
-29. Từ Unacked cao, truy vết queue→consumer→channel→connection ra sao?
-30. Vì sao consumer count nhiều không chứng minh business throughput cao?
-31. Cluster có hai node running trên ba node, có đủ chứng minh mọi quorum queue online không?
-32. Công cụ nào kiểm tra quorum status?
-33. Tại sao streams cần kiểm tra trạng thái riêng?
-34. Vì sao plugin chưa enable có thể khiến CLI thiếu subcommand?
-35. Vì sao management statistics không thích hợp lưu metrics nhiều tháng?
-36. `collect_statistics_interval` đổi có trade-off nào?
-37. Phân biệt Prometheus gauge và counter trong Ready/ACK.
-38. Vì sao không dùng `rate(messages_ready[5m])` để tính ACK/s?
-39. Khi publisher confirm ACK, có chứng minh consumer DB commit không?
-40. Vì sao `mandatory basic.return` quan trọng khi kiểm tra routing?
-41. Khi nào việc đóng connection có thể gây duplicate deliveries?
-42. Vì sao `purge_queue` không chữa lỗi ACK treo?
-43. Một tài khoản monitoring nên có management tags và resource permissions nào?
-44. Nếu HTTP API nằm sau reverse proxy, cần chú ý điều gì với `%2F` và TLS?
-45. Điều kiện nào phải đạt trước khi thực hiện lệnh thay đổi topology trên production?
+1. Which protocol does the Management UI use to talk to RabbitMQ?
+2. Why is the Management UI considered an HTTP API client application?
+3. Why cannot Java `ConnectionFactory` connect to port 15672 to send AMQP traffic?
+4. What are the usual non-TLS/TLS AMQP ports?
+5. What are the default ports for the HTTP API and UI?
+6. Which endpoint/port does the Prometheus RabbitMQ plugin expose?
+7. What communication does Erlang distribution/EPMD serve?
+8. Does `rabbitmqctl` authenticate with HTTP username/password or the Erlang cookie?
+9. Which protocol and authentication method does `rabbitmqadmin` v2 use?
+10. Why does `rabbitmqadmin` v2 not completely replace `rabbitmqctl`?
+11. How does a management user tagged `management` differ from `monitoring`?
+12. Does the `administrator` tag automatically grant all AMQP resource permissions?
+13. Within which scope are `configure`, `write`, and `read` assigned?
+14. Why should the `guest` user not log in remotely over the Internet?
+15. What does `%2F` mean in an API URL?
+16. Why is a queue named `orders.work` in vhost `orders` different from one in vhost `/`?
+17. What information does `GET /api/queues/{vhost}/{name}` return?
+18. Does HTTP `POST /api/queues/.../get` read messages in a read-only manner?
+19. How does `DELETE /api/queues/.../contents` affect Ready and Unacked?
+20. Why should HTTP API publish/get not be used as the primary data plane?
+21. When is pagination needed on the HTTP API?
+22. Is `GET /api/definitions` a full backup of messages?
+23. When UI 15672 fails while Java publishing succeeds, which layer should you inspect first?
+24. How do HTTP 401 and 403 differ?
+25. What can cause RabbitMQ CLI auth failure even when Management UI login succeeds?
+26. What does `rabbitmq-diagnostics ping` prove?
+27. How does `check_running` differ from `check_local_alarms`?
+28. How does `rabbitmqctl list_queues` differ from `list_channels`?
+29. Starting from high Unacked, how do you trace queue → consumer → channel → connection?
+30. Why does a high consumer count not prove high business throughput?
+31. In a three-node cluster with two nodes running, is that enough to prove every quorum queue is online?
+32. Which tool checks quorum status?
+33. Why do streams require separate status checks?
+34. Why can a disabled plugin cause missing CLI subcommands?
+35. Why are management statistics unsuitable for multi-month metric retention?
+36. What trade-off comes with changing `collect_statistics_interval`?
+37. Distinguish Prometheus gauges and counters in Ready vs. ACK metrics.
+38. Why should you not use `rate(messages_ready[5m])` to calculate ACK/s?
+39. When a publisher receives confirm ACK, does that prove the consumer committed to the DB?
+40. Why is `mandatory` + `basic.return` important when verifying routing?
+41. When can closing a connection trigger duplicate deliveries?
+42. Why does `purge_queue` not fix stuck ACKs?
+43. Which management tags and resource permissions should a monitoring account have?
+44. If the HTTP API sits behind a reverse proxy, what must you watch regarding `%2F` and TLS?
+45. Which prerequisites must be satisfied before executing topology changes in production?
 
-### 22.2. Tài liệu RabbitMQ và Spring chính thức
+### 22.2. Official RabbitMQ and Spring Documentation
 
 - [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management)
 - [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference)
@@ -1202,6 +1202,4 @@ flowchart TD
 - [Spring AMQP — Connections](https://docs.spring.io/spring-amqp/reference/amqp/connections.html)
 - [Kubernetes — StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/)
 
-**Kết luận:** Management UI, HTTP API và các CLI tools giúp quan sát, cấu hình và vận hành RabbitMQ, nhưng chúng có **đường kết nối, quyền hạn và giới hạn khác nhau**. Dùng AMQP/Java/Spring để chuyển message; dùng HTTP UI/API và `rabbitmqadmin` để quản trị có kiểm soát; dùng core CLI với Erlang cookie khi cần chẩn đoán node; dùng Prometheus cho metrics dài hạn. Luôn nhìn từ queue đến ứng dụng và nghiệp vụ trước khi kết luận message đã được xử lý thành công.
-
-
+**Conclusion:** The Management UI, HTTP API, and CLI tools help observe, configure, and operate RabbitMQ, yet they have **different connection paths, permissions, and limits**. Use AMQP/Java/Spring to transfer messages; use the HTTP UI/API and `rabbitmqadmin` for controlled administration; use core CLI tools with the Erlang cookie for node diagnostics; and use Prometheus for long-term metrics. Always trace from the queue through the application to business effects before concluding a message was processed successfully.

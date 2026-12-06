@@ -1,138 +1,138 @@
-# Phân biệt tính bền vững, khả năng sẵn sàng và khả năng phục hồi
+# Distinguishing durability, availability, and recoverability
 
-> **Chương:** Độ tin cậy  
-> **Phạm vi:** Apache ActiveMQ Classic và ActiveMQ Artemis trong giao tiếp bất đồng bộ bằng JMS. Bài này tập trung phân biệt **durability**, **availability** và **recoverability**, đo được bằng kịch bản lỗi, RPO/RTO, persistence, HA, backup/restore và kiểm chứng Java. Ba mục tiêu bổ sung cho nhau, không phải ba tên gọi của cùng một cơ chế.
+> **Chapter:** Reliability  
+> **Scope:** Apache ActiveMQ Classic and ActiveMQ Artemis in asynchronous JMS messaging. This article focuses on distinguishing **durability**, **availability**, and **recoverability**, measurable via failure scenarios, RPO/RTO, persistence, HA, backup/restore, and Java verification. These three goals complement each other; they are not three names for the same mechanism.
 
-## 1. Ba câu hỏi khác nhau về một thông điệp
+## 1. Three different questions about a message
 
-Order Service gửi lệnh `InvoiceRequested(eventId=E-1001)` vào JMS queue `billing.commands`. Producer dùng message `PERSISTENT`, transaction JMS và nhận phản hồi commit thành công. Ngay sau đó máy chứa broker gặp sự cố.
+Order Service sends command `InvoiceRequested(eventId=E-1001)` to JMS queue `billing.commands`. The producer uses `PERSISTENT` messages, a JMS transaction, and receives a successful commit reply. Immediately afterward, the machine hosting the broker fails.
 
-Có ba câu hỏi độc lập:
+There are three independent questions:
 
-1. **Tính bền vững (*durability*):** Message đã được xác nhận có còn tồn tại sau lỗi/restart thuộc phạm vi bảo đảm không?
-2. **Khả năng sẵn sàng (*availability*):** Khi một node hỏng, producer/consumer có tiếp tục gửi, nhận trong thời gian chấp nhận được không?
-3. **Khả năng phục hồi (*recoverability*):** Nếu process, volume hoặc cả cụm hỏng, có thể phục hồi trạng thái và dịch vụ bằng quy trình nào, mất bao lâu và tối đa mất bao nhiêu dữ liệu?
+1. **Durability:** Does the confirmed message still exist after failures/restarts within the guaranteed scope?
+2. **Availability:** When a node fails, can producers/consumers keep sending and receiving within an acceptable time?
+3. **Recoverability:** If a process, volume, or entire cluster fails, by what procedure can state and service be restored, how long does it take, and what is the maximum data loss?
 
-| Thuộc tính | Thứ cần bảo vệ | Câu hỏi kiểm chứng | Công cụ chính |
+| Property | What must be protected | Verification question | Primary tools |
 |---|---|---|---|
-| **Durability** | Message/transaction được broker chấp nhận và vẫn còn trách nhiệm giao | “Sau broker crash, message pending còn không?” | JMS `PERSISTENT`, journal/KahaDB, commit, đồng bộ storage, replication phù hợp |
-| **Availability** | Khả năng gửi/nhận của ứng dụng trong thời gian chạy | “Node lỗi, client tiếp tục hoạt động sau bao lâu?” | Primary/backup HA, failover, reconnect, capacity, health check |
-| **Recoverability** | Đưa dịch vụ **và dữ liệu** về trạng thái nhất quán sau lỗi lớn | “Volume bị mất thì khôi phục từ đâu, RPO/RTO thực tế bao nhiêu?” | Backup nhất quán, restore, replay, DR rehearsal, runbook |
+| **Durability** | Messages/transactions accepted by the broker and still owed delivery | "After a broker crash, are pending messages still there?" | JMS `PERSISTENT`, journal/KahaDB, commit, storage sync, appropriate replication |
+| **Availability** | Application ability to send/receive at runtime | "When a node fails, how long until clients resume operating?" | Primary/backup HA, failover, reconnect, capacity, health checks |
+| **Recoverability** | Bringing services **and data** back to a consistent state after major failure | "If a volume is lost, where do we restore from, and what are actual RPO/RTO?" | Consistent backups, restore, replay, DR rehearsals, runbooks |
 
-Hệ thống có thể **bền nhưng không sẵn sàng**, **sẵn sàng cao mà vẫn mất dữ liệu**, hoặc **có backup nhưng không thể phục hồi trong thời gian yêu cầu**.
+A system can be **durable yet unavailable**, **highly available yet lose data**, or **backed up yet unable to recover within required time limits**.
 
 ~~~mermaid
 flowchart LR
-    P["Java Producer"] -->|send/commit| B["Broker active"]
+    P["Java Producer"] -->|send/commit| B["Active Broker"]
     B --> S[("Persistent Store")]
-    B -. "HA failover" .-> BK["Broker backup"]
-    S -. "Backup / restore" .-> DR["Bản sao phục hồi"]
+    B -. "HA failover" .-> BK["Backup Broker"]
+    S -. "Backup / restore" .-> DR["Recovery Copy"]
     B -->|deliver / ACK| C["Java Consumer"]
     C --> DB[("Business DB")]
 ~~~
 
-**Điểm phân biệt đầu-cuối:** JMS consumer ACK không có nghĩa hóa đơn đã được commit trong database; JMS local transaction không tự làm nguyên tử giao dịch giữa broker và database bên ngoài.
+**End-to-end distinction:** a JMS consumer ACK does not mean the invoice committed in the database; a local JMS transaction does not automatically make transactions between the broker and an external database atomic.
 
-## 2. Durability: bền đối với dữ liệu gì và lỗi nào?
+## 2. Durability: durable for which data and which failures?
 
-Để kỳ vọng một message vẫn có thể nhận sau broker restart, cần xác định **trạng thái message**, **ràng buộc lưu trữ** và **loại sự cố**.
+To expect a message to remain receivable after a broker restart, you must define **message state**, **storage constraints**, and **failure types**.
 
-### 2.1. Ranh giới của message được xác nhận
+### 2.1. Boundary of a confirmed message
 
-Một luồng gửi thường có các mốc:
+A send flow typically has these milestones:
 
 ~~~text
-Producer tạo M1
+Producer creates M1
   -> setDeliveryMode(PERSISTENT)
-  -> send(M1) trong transacted Session
-  -> session.commit() thành công
-  -> Broker chịu trách nhiệm giao message
-  -> Crash, restart trên đúng persistent store
-  -> M1 còn pending nếu chưa ACK/expire/purge
+  -> send(M1) in transacted Session
+  -> session.commit() succeeds
+  -> Broker takes responsibility for delivering message
+  -> Crash, restart on the same persistent store
+  -> M1 remains pending if not ACKed/expired/purged
 ~~~
 
-Ở session transacted, `send()` trả về chưa đủ để khẳng định transaction gửi đã hoàn tất. **`commit()` là ranh giới**. Nếu phản hồi commit mất giữa đường, producer không biết kết quả đã commit hay chưa: đó là *ambiguous outcome*, cần retry cùng `eventId` và consumer idempotent.
+In a transacted session, `send()` returning is not enough to claim the send transaction finished. **`commit()` is the boundary**. If the commit reply is lost mid-flight, the producer does not know whether commit occurred: that is an *ambiguous outcome*, requiring retry with the same `eventId` and an idempotent consumer.
 
-Nếu message bị ACK bởi consumer, hết TTL, bị purge hoặc xóa queue/durable subscription, việc nó không còn pending **không phải bằng chứng lỗi durability**.
+If the message was ACKed by a consumer, exceeded TTL, was purged, or had its queue/durable subscription deleted, its absence from pending **is not proof of a durability bug**.
 
-### 2.2. PERSISTENT không phải “không thể mất trong mọi hoàn cảnh”
+### 2.2. PERSISTENT does not mean "cannot be lost under any circumstances"
 
-JMS `DeliveryMode.PERSISTENT` yêu cầu provider xử lý message với semantics lưu bền. Nó không khiến ổ đĩa trở nên bất hoại.
+JMS `DeliveryMode.PERSISTENT` instructs the provider to handle the message with durable storage semantics. It does not make disks indestructible.
 
-| Sự cố | Persistent store có thể bảo vệ? | Giới hạn cần xác minh |
+| Failure | Can persistent store protect? | Limits to verify |
 |---|---|---|
-| Broker process crash, volume còn nguyên | Đây là mục tiêu cốt lõi | Journal hợp lệ; commit hoàn tất; message còn pending |
-| Restart sạch | Thông thường còn message persistent | Không xóa store; không expire/ACK trước đó |
-| Mất điện, disk vẫn nguyên | Có thể | Journal sync, OS cache, controller, filesystem, phần cứng |
-| Volume bị xóa/hỏng vật lý | Không nếu chỉ có một bản | Cần replica, backup hoặc replay ngoài volume đó |
-| Mất cả site | Không nếu dữ liệu chỉ ở site đó | Cần DR theo fault domain độc lập |
-| Consumer đã ACK M1 | M1 không còn nghĩa vụ giao bình thường | ACK không phải sao lưu dữ liệu lịch sử |
-| Producer gửi NON_PERSISTENT | Không được đòi cùng bảo đảm | Một lần restart sạch còn thấy message không tạo ra hợp đồng bền |
+| Broker process crash, volume intact | This is the core goal | Valid journal; commit completed; message still pending |
+| Clean restart | Usually retains persistent messages | Store not wiped; not previously expired/ACKed |
+| Power loss, disk intact | Possibly | Journal sync, OS cache, controller, filesystem, hardware |
+| Volume deleted/physically corrupted | No, if only one copy exists | Needs replicas, backups, or replay outside that volume |
+| Whole-site loss | No, if data lives only at that site | Needs DR across independent fault domains |
+| Consumer already ACKed M1 | M1 no longer has normal delivery obligation | ACK is not historical data backup |
+| Producer sent NON_PERSISTENT | Cannot demand the same guarantee | Surviving a clean restart once does not create a durable contract |
 
-**Durability luôn gắn với *failure model*.** “Còn sau restart process” không đồng nghĩa “còn khi cả disk, node, vùng dữ liệu bị phá hủy”.
+**Durability is always tied to a *failure model*.** "Survives a process restart" is not synonymous with "survives destruction of the disk, node, or data zone."
 
-### 2.3. Persistent message khác durable topic subscription
+### 2.3. Persistent messages differ from durable topic subscriptions
 
-- `PERSISTENT`: delivery mode **của message**.
-- **Durable subscription**: danh tính đăng ký nhận **của subscriber** vẫn tồn tại khi consumer offline.
+- `PERSISTENT`: delivery mode **of the message**.
+- **Durable subscription**: the **subscriber's** subscription identity that persists while the consumer is offline.
 
-Một sự kiện persistent trên topic phát **trước khi subscriber đăng ký** không tự được phát lại cho subscriber mới. Một durable subscription đã tạo trước vẫn chịu TTL, chính sách expiry, quyền xóa, storage và HA.
+A persistent event published to a topic **before a subscriber registers** is not automatically replayed to the new subscriber. Even a pre-existing durable subscription remains subject to TTL, expiry policies, delete permissions, storage, and HA.
 
-Cần kiểm tra cả **message đã commit** lẫn **destination/subscription đang thực sự giữ backlog**, không chỉ nhìn producer bật `PERSISTENT`.
+Check both **committed messages** and whether **destinations/subscriptions are actually retaining backlog**, rather than just checking that the producer enabled `PERSISTENT`.
 
-## 3. Availability: dữ liệu còn nhưng dịch vụ có thể ngừng
+## 3. Availability: data survives, yet service may stop
 
-Một broker đơn có persistent KahaDB: crash lúc 10:01, admin restart lúc 10:12 bằng cùng volume, client reconnect lúc 10:13. Message vẫn còn nhưng từ 10:01 đến 10:13 producer/consumer có thể không phục vụ được.
+A single broker with persistent KahaDB crashes at 10:01; an admin restarts it at 10:12 on the same volume, and clients reconnect at 10:13. Messages remain intact, yet from 10:01 to 10:13 producers/consumers could not operate.
 
 ~~~text
-Durability:    PASS  (M1 vẫn còn sau restart)
-Availability: OUTAGE (client ngừng gửi/nhận trong khoảng sự cố)
-Recoverability: kiểm chứng được restart process, chưa kiểm chứng mất volume
+Durability:     PASS   (M1 still exists after restart)
+Availability:   OUTAGE (clients stopped sending/receiving during outage)
+Recoverability: process restart verified; volume loss not yet verified
 ~~~
 
-**“Port 61616 mở” không phải tiêu chí availability đầy đủ.** Broker có thể nhận TCP nhưng producer bị flow control, store đầy, quyền ACL từ chối, queue/address sai, hoặc consumer lag vượt deadline. Đo availability bằng khả năng **send/receive/commit hoàn tất** theo SLO nghiệp vụ.
+**"Port 61616 open" is not a complete availability criterion.** A broker may accept TCP while producers face flow control, full stores, ACL rejections, wrong queue/address configs, or consumer lag breaching deadlines. Measure availability by the ability to **complete send/receive/commit** within business SLOs.
 
-### 3.1. HA giảm gián đoạn; không bảo đảm không mất message
+### 3.1. HA reduces downtime; it does not guarantee zero message loss
 
-Trong topology primary/backup, một lần failover gồm:
+In a primary/backup topology, a failover includes:
 
-1. Phát hiện primary lỗi.
-2. Kiểm tra backup đủ điều kiện active và quyền sở hữu storage/replica.
-3. Đảm bảo **không có hai primary** chấp nhận ghi cùng lúc.
-4. Backup phục vụ queue/destination với state phù hợp.
-5. Client JMS reconnect hoặc failover.
-6. Consumer khôi phục session và xử lý message chưa ACK.
-7. Kiểm tra producer commit nào đã được xác nhận hay còn *unknown*.
+1. Detecting primary failure.
+2. Verifying the backup is eligible to become active and holds ownership of storage/replicas.
+3. Ensuring **two primaries do not accept writes simultaneously**.
+4. Backup serving queues/destinations with appropriate state.
+5. JMS clients reconnecting or failing over.
+6. Consumers recovering sessions and handling unACKed messages.
+7. Checking which producer commits were confirmed versus still *unknown*.
 
-HA tốt cần cả cơ chế **fencing/quorum** chống split brain và cách client tìm lại endpoint. Hai broker cùng chạy mà có hai store độc lập **không mặc nhiên** bảo đảm một message gửi vào broker A đã bền ở broker B.
+Proper HA requires both **fencing/quorum** against split-brain and client endpoint discovery. Running two brokers with two independent stores **does not automatically** ensure a message sent to broker A is durable on broker B.
 
-### 3.2. RTO availability phải đo tới ứng dụng
+### 3.2. Availability RTO must be measured at the application
 
-Nếu backup khởi động lúc `T+5s` nhưng JMS client hoàn thành send lần đầu lúc `T+45s`, metric “failover time” hữu ích cho ứng dụng là **45 giây**, không chỉ 5 giây. Với luồng Billing, phải quan sát cả consumer resume và thời gian drain backlog.
+If the backup starts at `T+5s` but the JMS client completes its first send at `T+45s`, the useful "failover time" metric for the application is **45 seconds**, not 5 seconds. For Billing flows, observe consumer resumption and backlog drain time as well.
 
-Chỉ đo process startup sẽ bỏ qua timeout transport, reconnect, xác thực/TLS, tạo consumer và giao dịch bị rollback.
+Measuring only process startup misses transport timeouts, reconnects, TLS/authentication, consumer creation, and rolled-back transactions.
 
-## 4. Recoverability: khôi phục được khi HA không còn giúp
+## 4. Recoverability: recovering when HA can no longer help
 
-Recoverability xử lý các tình huống như **volume bị xóa, corruption, mất site, cấu hình bị phá hỏng hoặc xóa queue nhầm**. Những lỗi này có thể làm cả primary lẫn backup không còn trạng thái hợp lệ.
+Recoverability addresses scenarios like **deleted volumes, corruption, site loss, broken configs, or accidental queue deletion**. These failures can leave both primary and backup without valid state.
 
-Một kế hoạch thực sự có thể phục hồi gồm:
+A genuinely recoverable plan includes:
 
-- Bản backup **nhất quán** của dữ liệu và cấu hình cần thiết.
-- Bản sao ở fault domain phù hợp, không chỉ trên cùng volume đang cần bảo vệ.
-- Quy trình restore tương thích broker version, journal/store format, quyền/secret.
-- Cách đối soát message pending, durable subscription, DLQ/expiry và transaction không rõ kết quả.
-- Replay từ transactional outbox hoặc event log khi bản backup thiếu message.
-- Idempotent consumer để không thực hiện lại nghiệp vụ sau restore/replay.
-- Thử restore định kỳ với thời gian và kết quả thực tế.
+- **Consistent** backups of required data and configuration.
+- Copies in an appropriate fault domain, not sitting on the exact volume being protected.
+- Restore procedures compatible with broker version, journal/store formats, and credentials/secrets.
+- Reconciling pending messages, durable subscriptions, DLQ/expiry, and indeterminate transactions.
+- Replaying from a transactional outbox or event log when backups miss recent messages.
+- Idempotent consumers so business logic does not re-execute after restore/replay.
+- Periodic restore drills recording actual times and outcomes.
 
-### 4.1. RPO và RTO khác nhau
+### 4.1. RPO and RTO are different
 
-**RPO (Recovery Point Objective):** mức mất dữ liệu tối đa được chấp nhận. Có thể tính theo khoảng thời gian giữa dữ liệu mới nhất có thể phục hồi và thời điểm lỗi, hoặc kiểm kê message/transaction mất.
+**RPO (Recovery Point Objective):** maximum acceptable data loss. Can be measured as the time interval between the newest recoverable data and the failure time, or by auditing lost messages/transactions.
 
-**RTO (Recovery Time Objective):** thời gian tối đa cho phép để dịch vụ phục hồi chức năng ở mức đã định.
+**RTO (Recovery Time Objective):** maximum allowed time for the service to restore functionality at a defined level.
 
-Ví dụ một disaster xảy ra 12:00, backup nhất quán cuối lúc 11:55, hệ thống phục vụ trở lại 12:20:
+For example, a disaster hits at 12:00, the last consistent backup was at 11:55, and the system resumes serving at 12:20:
 
 ~~~text
 11:55             12:00                     12:20
@@ -140,88 +140,88 @@ Ví dụ một disaster xảy ra 12:00, backup nhất quán cuối lúc 11:55, h
 backup            disaster                   restored
   ^                  ^                          ^
   |                  |                          |
-tập dữ liệu tới     RPO có thể tới             RTO khoảng
-11:55 được giữ      5 phút, nếu không replay  20 phút
+data up to          RPO can be up to           RTO around
+11:55 preserved     5 minutes without replay   20 minutes
 ~~~
 
-Các số trên chỉ minh họa. Replay từ outbox có thể khôi phục một phần sự kiện sau 11:55, nhưng cần kiểm tra event đã được consumer xử lý trước sự cố để tránh side effect trùng.
+Numbers above are illustrative. Replaying from an outbox can recover part of the events after 11:55, though you must check which events consumers already processed before the outage to avoid duplicate side effects.
 
-**Mục tiêu RPO=0 cho mọi message đã xác nhận** cần bằng chứng về đồng bộ commit/replication, storage và fault model, không tự có vì cấu hình được đặt tên “HA”.
+**An RPO=0 target for all confirmed messages** requires proof across commit/replication synchronization, storage, and fault models—it does not appear automatically just because a config is labeled "HA".
 
-### 4.2. Một bảng phân loại thiết kế
+### 4.2. Design classification table
 
-| Thiết kế | Điểm mạnh | Vùng chưa được giải quyết |
+| Design | Strengths | Unresolved areas |
 |---|---|---|
-| Một broker + persistent store | Có thể sống qua restart process | Outage tới khi restart; mất volume có thể mất dữ liệu |
-| Broker đơn + backup định kỳ | Có thể restore khi disk hỏng | RPO phụ thuộc lịch backup, RTO phụ thuộc tốc độ restore |
-| HA + shared store | Backup có thể tiếp quản state chung | Shared store là một fault domain, cần locking/fencing |
-| HA + replicated store | Dữ liệu được sao chép theo chính sách HA | Phải kiểm tra sync, quorum và message đã ACK ở thời điểm lỗi |
-| HA + backup độc lập + DR rehearsal | Có cả failover lẫn đường phục hồi thảm họa | Vẫn phải đo RPO/RTO và xử lý duplicate/replay |
-| Outbox + inbox/idempotency | Tăng khả năng phục hồi sự kiện **nghiệp vụ** | Không thay thế capacity, HA hay backup broker |
+| Single broker + persistent store | Can survive process restarts | Outage until restart; losing volume can lose data |
+| Single broker + periodic backups | Can restore if disk fails | RPO depends on backup schedule; RTO depends on restore speed |
+| HA + shared store | Backup can take over shared state | Shared store is a single fault domain; needs locking/fencing |
+| HA + replicated store | Data replicated per HA policy | Must verify sync, quorum, and messages ACKed around failure time |
+| HA + independent backup + DR drills | Covers both failover and disaster recovery | Must still measure RPO/RTO and handle duplicates/replays |
+| Outbox + inbox/idempotency | Improves recoverability of **business** events | Does not replace broker capacity, HA, or backups |
 
-## 5. Ma trận lỗi: tính chất nào được kiểm chứng?
+## 5. Failure matrix: which property is being verified?
 
-Giả định các message đang xét đã commit ở producer và chưa ACK/expire, trừ trường hợp ghi rõ khác.
+Assume messages under consideration committed at the producer and are not ACKed/expired, unless noted otherwise.
 
-| Sự cố | Durability | Availability | Recovery |
+| Failure | Durability | Availability | Recovery |
 |---|---|---|---|
-| Consumer offline 10 phút, queue còn | Message persistent có thể tiếp tục chờ | Broker có thể vẫn online; nghiệp vụ xử lý chậm | Restart consumer, drain backlog |
-| Broker restart sạch với cùng disk | Có thể PASS | Gián đoạn khi restart | Khởi động và kiểm kê queue |
-| Process crash, disk nguyên | Journal có thể replay | Broker đơn ngừng phục vụ | Restart hoặc HA takeover |
-| Volume bị phá hỏng | Store đơn không bảo vệ dữ liệu | Primary ngừng phục vụ | Replica/backup/replay |
-| Primary mất, backup HA hoạt động | Tùy state sync | Có thể tiếp tục sau failover | Đối soát transaction *unknown* |
-| Network partition thiếu fencing | Rủi ro phân kỳ/split brain | Có thể “up” sai lầm | Chặn ghi trùng, đối soát hai phía |
-| Producer timeout giữa commit | Kết quả không xác định | Client gián đoạn | Retry cùng eventId và deduplication |
-| Consumer DB commit rồi crash trước ACK | Message có thể còn để redeliver | Consumer reconnect được | Inbox chống side effect trùng |
-| Message hết TTL | Có thể bị loại hợp lệ | Broker vẫn phục vụ | Xem expiry policy; replay chỉ khi nghiệp vụ cho phép |
-| Xóa nhầm durable subscription | Pending messages có thể mất | Broker khác vẫn hoạt động | Restore hoặc replay nếu có dữ liệu |
+| Consumer offline 10 minutes, queue intact | Persistent messages can keep waiting | Broker can stay online; business processing slows | Restart consumer, drain backlog |
+| Clean broker restart on same disk | Can PASS | Interruption during restart | Start up and audit queues |
+| Process crash, disk intact | Journal can replay | Single broker stops serving | Restart or HA takeover |
+| Volume destroyed | Single store does not protect data | Primary stops serving | Replica/backup/replay |
+| Primary lost, HA backup active | Depends on state sync | Can continue after failover | Reconcile *unknown* transactions |
+| Network partition without fencing | Risk of divergence/split-brain | Can appear falsely "up" | Block duplicate writes, reconcile both sides |
+| Producer timeout mid-commit | Outcome indeterminate | Client disrupted | Retry same `eventId` with deduplication |
+| Consumer DB commits then crashes before ACK | Message may remain for redelivery | Consumer can reconnect | Inbox prevents duplicate side effects |
+| Message expires via TTL | Can be legitimately discarded | Broker keeps serving | Check expiry policy; replay only if business permits |
+| Accidental deletion of durable subscription | Pending messages may be lost | Rest of broker keeps running | Restore or replay if data source exists |
 
-Không được xem message biến mất do ACK, TTL, purge là cùng loại lỗi với mất volume. Nêu đúng **nguyên nhân và phạm vi bảo đảm** mới đo durability có ý nghĩa.
+Do not treat messages disappearing due to ACK, TTL, or purge as the same failure class as volume loss. Only by stating the **cause and guarantee scope** does measuring durability make sense.
 
-## 6. Classic: persistent KahaDB và giới hạn HA
+## 6. Classic: persistent KahaDB and HA limitations
 
-ActiveMQ Classic thường sử dụng KahaDB. Trong `conf/activemq.xml`, broker có thể khai báo:
+ActiveMQ Classic commonly uses KahaDB. In `conf/activemq.xml`, a broker can declare:
 
 ~~~xml
-<!-- Thuộc tính trên phần tử <broker> của Classic:
+<!-- Attributes on Classic <broker> element:
      persistent="true"
      deleteAllMessagesOnStartup="false" -->
 
-<!-- Thành phần nằm bên trong <broker> -->
+<!-- Child element inside <broker> -->
 <persistenceAdapter>
   <kahaDB directory="data/kahadb"/>
 </persistenceAdapter>
 ~~~
 
-Đây là **fragment**, không phải toàn bộ XML chạy độc lập. `data/kahadb` phải đặt trên volume bền; khi container bị xóa/recreate, không được mất data directory. Đừng bật startup option xóa toàn bộ backlog khi đang thử durability.
+This is a **fragment**, not a standalone XML file. `data/kahadb` must sit on a durable volume; when containers are deleted/recreated, the data directory must not be lost. Do not leave startup options enabled that wipe the entire backlog when testing durability.
 
-Ba điểm cùng cần:
+Three things needed together:
 
-1. Broker được cấu hình persistence và persistent store đúng.
-2. Producer dùng `DeliveryMode.PERSISTENT`.
-3. Nếu send thuộc transacted session, `session.commit()` được xác nhận.
+1. Broker has persistence and a proper persistent store configured.
+2. Producer uses `DeliveryMode.PERSISTENT`.
+3. If sending inside a transacted session, `session.commit()` is confirmed.
 
-### 6.1. Đừng nhầm network of brokers với HA state replication
+### 6.1. Do not confuse network of brokers with HA state replication
 
-Classic có network connectors để chuyển tiếp message giữa broker; **network of brokers không tự bảo đảm** broker B có đầy đủ trạng thái queue đã commit ở A. Những mô hình active/standby Classic khác có thể dùng shared persistence/locking theo version và hạ tầng.
+Classic uses network connectors to forward messages between brokers; **a network of brokers does not guarantee** broker B holds full queue state committed on A. Other Classic active/standby setups can use shared persistence/locking depending on version and infrastructure.
 
-Khi review HA Classic, yêu cầu chứng minh:
+When reviewing Classic HA, require proof that:
 
-- Chỉ một broker được active với một shared store tại một thời điểm.
-- Volume và file lock/fencing xử lý đúng khi host/network lỗi.
-- Client kết nối lại được với địa chỉ mới.
-- Message đã commit trước lỗi còn tồn tại trên broker sau failover.
-- Transaction đang in-flight/commit response mất được xử lý theo mô hình unknown outcome.
+- Only one broker is active against a shared store at any moment.
+- Volume and file locks/fencing behave properly under host/network faults.
+- Clients can reconnect to the new endpoint.
+- Messages committed before failure still exist on the broker after failover.
+- In-flight transactions / lost commit replies follow the unknown-outcome model.
 
-**Không sao chép `ha-policy` của Artemis vào `activemq.xml` Classic**. Hai broker có schema và cơ chế HA khác nhau.
+**Never copy Artemis `ha-policy` into Classic `activemq.xml`**. The two brokers have different schemas and HA architectures.
 
-### 6.2. Backup KahaDB
+### 6.2. Backing up KahaDB
 
-Không coi việc copy thư mục KahaDB **đang được ghi liên tục** như một backup nhất quán nếu không có quy trình snapshot/backup được hỗ trợ. Cần biết trạng thái journal/index, quiesce hoặc cơ chế snapshot an toàn, và thử restore trên **một instance riêng**. Backup “thành công” chưa chứng minh dữ liệu mở lại được.
+Do not treat copying a KahaDB directory **while actively being written to** as a consistent backup unless using a supported snapshot/backup mechanism. Understand journal/index state, quiesce or safe snapshot procedures, and test restoring onto **a separate instance**. A "successful" backup does not prove the data can actually reopen.
 
-## 7. Artemis: journal, paging và lựa chọn HA
+## 7. Artemis: journal, paging, and HA choices
 
-ActiveMQ Artemis dùng journal và các thư mục dữ liệu tương ứng. Ví dụ **một số phần tử trong `<core>`** của `etc/broker.xml`:
+ActiveMQ Artemis uses a journal and corresponding data directories. Example of **some elements inside `<core>`** of `etc/broker.xml`:
 
 ~~~xml
 <persistence-enabled>true</persistence-enabled>
@@ -236,38 +236,38 @@ ActiveMQ Artemis dùng journal và các thư mục dữ liệu tương ứng. V�
 <journal-sync-non-transactional>true</journal-sync-non-transactional>
 ~~~
 
-Đây là fragment minh họa, phải ghép theo **schema và thứ tự phần tử** của bản Artemis đang chạy.
+This is an illustrative fragment and must be merged according to the **schema and element order** of your Artemis release.
 
-- `persistence-enabled` và journal quyết định đường lưu trữ bền của broker.
-- `journal-sync-*` liên quan đồng bộ journal ở các loại transaction tương ứng; kết quả còn phụ thuộc OS, disk/controller và phiên bản.
-- Journal, bindings, paging và large messages có quan hệ tới trạng thái broker; khi backup phải hiểu **tập dữ liệu cần giữ nhất quán**, không chỉ copy mỗi journal.
-- `NON_PERSISTENT` không tự trở thành persistent chỉ vì bật `persistence-enabled`.
+- `persistence-enabled` and the journal govern the broker's durable storage path.
+- `journal-sync-*` controls journal syncing for the respective transaction modes; results also depend on OS, disk/controller, and version.
+- Journal, bindings, paging, and large messages together comprise broker state; backups must keep **the consistent dataset**, not just copy the journal alone.
+- `NON_PERSISTENT` does not automatically become persistent simply because `persistence-enabled` is true.
 
-### 7.1. Replication và shared-store là hai lựa chọn có điểm lỗi riêng
+### 7.1. Replication and shared-store have distinct failure points
 
-**Replication:** broker primary sao chép state cho backup theo HA policy. Phải hỏi backup đã đồng bộ đến đâu, có quorum/fencing không, điều kiện promote là gì, xác nhận commit nào được bảo vệ trước khi primary mất. **Không khẳng định RPO=0 chỉ vì có backup đang online.**
+**Replication:** the primary broker replicates state to a backup per the HA policy. Ask how far the backup is synced, whether quorum/fencing exists, what triggers promotion, and which confirmed commits are protected before primary loss. **Never claim RPO=0 just because a backup is online.**
 
-**Shared store:** primary và backup dùng state storage chung, chỉ một active được sở hữu store. Giảm nhu cầu sao chép message giữa hai nơi nhưng **volume chung là single fault domain**: hỏng volume có thể khiến cả hai broker mất khả năng hoạt động.
+**Shared store:** primary and backup share state storage, with only one active broker owning the store. Reduces message replication traffic, yet **the shared volume is a single fault domain**: volume loss can knock out both brokers.
 
-Tên role/element trong `<ha-policy>` thay đổi theo đời Artemis (tài liệu mới có primary/backup, tài liệu cũ có master/slave). Đừng lấy đoạn XML HA rời rạc của một version làm bằng chứng production đã có quorum, cluster connection và failover an toàn.
+Role/element names in `<ha-policy>` changed across Artemis generations (newer docs use primary/backup; older docs used master/slave). Do not take an isolated HA XML snippet from one version as proof that production has safe quorum, cluster connections, and failover.
 
-### 7.2. Client reconnect không giải quyết transaction outcome không rõ
+### 7.2. Client reconnect does not resolve indeterminate transaction outcomes
 
 ~~~text
 Producer -> send() + commit()
-Broker   -> đã commit và lưu message
-Network  -> phản hồi commit thất lạc
-Client   -> reconnect sang backup
-Producer -> không thể biết chắc lần trước đã commit hay chưa
+Broker   -> committed and stored message
+Network  -> commit reply lost
+Client   -> reconnects to backup
+Producer -> cannot tell whether previous attempt committed
 ~~~
 
-Khi retry mà dùng một event ID mới, consumer có thể tạo hóa đơn trùng. Giữ `eventId` ổn định ở outbox và dùng inbox/idempotency tại consumer. Artemis có duplicate detection qua `_AMQ_DUPL_ID` như lớp giảm duplicate nếu cache còn ID, **không thay thế** business deduplication.
+If retrying with a new event ID, the consumer may generate duplicate invoices. Keep `eventId` stable in an outbox and use inbox/idempotency at the consumer. Artemis offers duplicate detection via `_AMQ_DUPL_ID` as a deduplication layer while the ID remains cached, **not a replacement** for business deduplication.
 
-## 8. Java JMS: kiểm chứng durability sau restart
+## 8. Java JMS: verifying durability across restarts
 
-Ví dụ sử dụng **Classic 5.x + `javax.jms`** và `org.apache.activemq:activemq-client` phiên bản phù hợp. Broker lab tại `tcp://localhost:61616` và queue `lab.reliability.pending`; tài khoản `app/lab-secret` là giá trị minh họa, cần quyền send/consume. Nếu chuyển sang Artemis Jakarta JMS, thay client/import và chuẩn bị address/queue phù hợp.
+Examples use **Classic 5.x + `javax.jms`** and an appropriate version of `org.apache.activemq:activemq-client`. Lab broker is at `tcp://localhost:61616` with queue `lab.reliability.pending`; credentials `app/lab-secret` are illustrative and need send/consume permissions. When porting to Artemis Jakarta JMS, swap client/imports and provision the corresponding address/queue.
 
-### 8.1. Producer PERSISTENT có transaction
+### 8.1. Transacted PERSISTENT producer
 
 ~~~java
 import javax.jms.Connection;
@@ -307,7 +307,7 @@ public final class ReliabilityProducer {
                         System.out.println("COMMIT_CONFIRMED " + eventId
                                 + " jmsId=" + message.getJMSMessageID());
                     } catch (Exception failure) {
-                        // Nếu commit response mất, outcome có thể unknown.
+                        // If commit response was lost, outcome may be unknown.
                         try {
                             session.rollback();
                         } catch (Exception rollbackFailure) {
@@ -328,9 +328,9 @@ public final class ReliabilityProducer {
 }
 ~~~
 
-**Ranh giới:** `COMMIT_CONFIRMED` mới chứng minh caller đã quan sát được kết quả commit thành công theo JMS. Nếu `commit()` ném lỗi, gọi rollback phía client **không chứng minh** broker chưa commit. `Connection.start()` không cần thiết cho producer-only.
+**Boundary:** `COMMIT_CONFIRMED` proves only that the caller observed a successful commit result per JMS. If `commit()` throws, calling rollback on the client **does not prove** the broker did not commit. `Connection.start()` is unnecessary for a producer-only client.
 
-### 8.2. Consumer transacted để kiểm tra backlog sau restart
+### 8.2. Transacted consumer to inspect backlog after restart
 
 ~~~java
 import javax.jms.Connection;
@@ -368,7 +368,7 @@ public final class ReliabilityConsumer {
                         session.rollback();
                         throw new IllegalStateException("Missing eventId");
                     }
-                    // Lab chỉ xác minh message; không có database nghiệp vụ.
+                    // Lab only verifies message; no business database involved.
                     session.commit();
                     System.out.println("CONSUME_COMMITTED " + eventId);
                 } finally {
@@ -384,160 +384,160 @@ public final class ReliabilityConsumer {
 }
 ~~~
 
-Trong session transacted, `session.commit()` xác nhận consume trong **JMS transaction**. Nếu consumer còn ghi database, nó cần transaction DB và idempotency riêng: JMS transaction local không tự gom SQL transaction.
+In a transacted session, `session.commit()` acknowledges consumption within the **JMS transaction**. If the consumer also writes to a database, it needs its own DB transaction and idempotency: a local JMS transaction does not automatically wrap SQL transactions.
 
-### 8.3. Thực hiện ba phép thử khác nhau
+### 8.3. Running three distinct verification tests
 
 **A. Durability — process restart**
 
-1. Dùng broker lab có persistence, đúng persistent volume, queue rỗng.
-2. Chạy `ReliabilityProducer E-RESTART-001`; ghi dòng `COMMIT_CONFIRMED`.
-3. **Không khởi động consumer** trước khi dừng broker.
-4. Restart broker dùng lại **cùng store**, không bật tùy chọn xóa dữ liệu.
-5. Chạy `ReliabilityConsumer`, so event ID nhận được với ID đã gửi.
+1. Use a lab broker with persistence enabled, proper persistent volume, empty queue.
+2. Run `ReliabilityProducer E-RESTART-001`; record the `COMMIT_CONFIRMED` line.
+3. **Do not start the consumer** before stopping the broker.
+4. Restart the broker reusing the **same store**, without enabling any data-wipe option.
+5. Run `ReliabilityConsumer` and compare the received event ID with the sent ID.
 
-Kết quả là bằng chứng cho durability **qua kịch bản restart được thử**, chưa phải bằng chứng sống qua mất disk/site.
+This proves durability **across the tested restart scenario**, not survival across disk or site loss.
 
 **B. Availability — broker offline**
 
-1. Gọi thử send/receive khi broker đang tắt.
-2. Đo lúc bắt đầu lỗi, lúc broker phục vụ lại và thời điểm API JMS hoàn tất thành công lần đầu.
-3. Dù thử A PASS, vẫn có thể ghi nhận outage dài: đó là rủi ro availability.
+1. Attempt send/receive while the broker is down.
+2. Measure when failures begin, when the broker resumes, and when the first JMS API call completes successfully.
+3. Even if Test A PASSes, a long outage may be observed: that is an availability risk.
 
-**C. Recoverability — restore từ backup trong lab cô lập**
+**C. Recoverability — restoring from backup in an isolated lab**
 
-1. Tạo bản backup nhất quán bằng cơ chế được phiên bản broker hỗ trợ, ghi mốc thời gian và tập event ID.
-2. Gửi thêm message sau backup và ghi trạng thái commit.
-3. Mô phỏng volume mất trên **bản sao môi trường lab**, tuyệt đối không xóa volume dùng chung/production.
-4. Restore rồi kiểm tra queue/subscriptions, message pending, lỗi journal, event ID cần replay.
-5. Đo RPO/RTO thực tế và thử consume an toàn sau restore.
+1. Take a consistent backup using a mechanism supported by the broker version, recording the timestamp and set of event IDs.
+2. Send additional messages after the backup and record commit states.
+3. Simulate volume loss on a **cloned lab environment**—never delete shared/production volumes.
+4. Restore, then inspect queues/subscriptions, pending messages, journal errors, and event IDs needing replay.
+5. Measure actual RPO/RTO and test safe consumption after restore.
 
-Thử `NON_PERSISTENT` riêng để đối chứng. Nếu nó có mặt sau một lần restart sạch, đó **không phải** bảo đảm tương đương PERSISTENT.
+Test `NON_PERSISTENT` separately as a control. Even if it survives one clean restart, that **is not** a guarantee equivalent to `PERSISTENT`.
 
-## 9. End-to-end reliability: nơi broker không thể cứu ứng dụng
+## 9. End-to-end reliability: where the broker cannot save the application
 
-Có hai khoảng trống quan trọng hơn bản thân việc broker restart thành công.
+Two gaps matter even more than whether the broker itself restarts cleanly.
 
-### 9.1. Database nguồn commit nhưng producer chưa kịp gửi
+### 9.1. Source database commits, yet producer fails to send
 
 ~~~text
 Order DB COMMIT
--> process Order Service chết trước JMS send
--> broker không có event để giữ hay replay
+-> Order Service process dies before JMS send
+-> broker has no event to retain or replay
 ~~~
 
-Broker có HA hoàn hảo cũng không biết event chưa từng gửi. Dùng **transactional outbox** để commit **đơn hàng + row outbox** trong cùng DB transaction, rồi dispatcher publish với event ID ổn định và retry khi outcome mơ hồ.
+Even a broker with perfect HA cannot know about an event that was never sent. Use a **transactional outbox** to commit **order + outbox row** in the same DB transaction, then have a dispatcher publish with a stable event ID and retry on ambiguous outcomes.
 
-### 9.2. Consumer DB commit nhưng JMS ACK chưa tới broker
+### 9.2. Consumer DB commits, yet JMS ACK never reaches broker
 
 ~~~text
 Billing DB COMMIT invoice
--> consumer chết trước JMS ACK / session.commit()
--> message có thể redeliver sau failover/restart
--> nguy cơ tạo hóa đơn lần hai
+-> consumer dies before JMS ACK / session.commit()
+-> message may redeliver after failover/restart
+-> risk of creating a second invoice
 ~~~
 
-Dùng **idempotent inbox/unique event ID**. Ghi inbox và business side effect trong cùng DB transaction; sau DB commit mới ACK/commit JMS. Nếu ACK mất, consumer nhận lại thấy inbox row và bỏ qua side effect trùng.
+Use an **idempotent inbox/unique event ID**. Write the inbox marker and business side effect in the same DB transaction; ACK/commit JMS only after DB commit. If the ACK is lost, redelivery sees the inbox row and skips the duplicate side effect.
 
-| Điểm commit | Trạng thái được bảo đảm | Trường hợp response mất |
+| Commit point | Guaranteed state | If response is lost |
 |---|---|---|
-| Commit Order DB + outbox | Ý định publish được giữ trong DB nguồn | Cần đối soát DB transaction |
-| Commit JMS send | Broker nhận trách nhiệm message theo provider | Có thể unknown; retry cùng eventId |
-| Commit Billing DB rồi ACK JMS | Business state và trạng thái messaging riêng nhau | Có thể redelivery; inbox chống trùng |
+| Commit Order DB + outbox | Publish intent is preserved in source DB | Reconcile DB transaction |
+| Commit JMS send | Broker assumes responsibility for message per provider | May be unknown; retry same `eventId` |
+| Commit Billing DB then ACK JMS | Business state and messaging state remain separate | May redeliver; inbox prevents duplicates |
 
-Không một JMS local transaction nào tự bao phủ cả hai DB và broker. XA là bài toán hạ tầng khác có chi phí và failure model riêng; outbox/inbox thường phù hợp hơn khi hệ thống không dùng transaction phân tán.
+No local JMS transaction automatically spans both a DB and a broker. XA is a separate infrastructure problem with its own costs and failure model; outbox/inbox is usually better suited when distributed transactions are not used.
 
-## 10. SLO riêng cho durability, availability và recovery
+## 10. Separate SLOs for durability, availability, and recovery
 
-Đừng dùng một chỉ số “broker uptime” cho cả ba thuộc tính.
+Do not use a single "broker uptime" metric for all three properties.
 
-| Chỉ số | Cách đo đúng | Sai lầm cần tránh |
+| Metric | How to measure properly | Pitfall to avoid |
 |---|---|---|
-| Durability test | Message **đã commit và còn pending** có thể nhận sau lỗi đã định nghĩa | Đếm message đã ACK/expire như mất dữ liệu |
-| Availability SLI | Tỷ lệ send/receive đáp ứng deadline và điều kiện nghiệp vụ | Chỉ kiểm tra TCP port |
-| Failover time | Từ lúc primary lỗi đến **first successful client transaction** trên node đang active | Chỉ lấy lúc backup process start |
-| RPO | Message/transaction đã xác nhận nhưng không thể phục hồi theo failure model | Dùng riêng timestamp backup mà không kiểm tra dữ liệu thực |
-| RTO | Từ khi outage bắt đầu tới khi gửi/nhận và nghiệp vụ hoạt động lại | Bỏ qua reconnect, reprocessing, backlog |
-| Recovery correctness | Đối soát event ID, pending, DLQ, durable subscription, side effect | Chỉ kiểm tra broker đã khởi động |
-| Drain time | Thời gian xử lý backlog sau failover/restore | Tuyên bố phục hồi trong khi queue lag tăng |
+| Durability test | **Committed and pending** messages remain receivable after defined faults | Counting ACKed or expired messages as data loss |
+| Availability SLI | Ratio of sends/receives meeting deadlines and business criteria | Checking only TCP port openness |
+| Failover time | From primary failure to **first successful client transaction** on the active node | Measuring only backup process start |
+| RPO | Confirmed messages/transactions unrecoverable under the failure model | Relying solely on backup timestamp without inspecting data |
+| RTO | From outage start until sending/receiving and business operations resume | Ignoring reconnect, reprocessing, and backlog |
+| Recovery correctness | Reconciling event IDs, pending, DLQ, durable subscriptions, side effects | Checking only that the broker booted |
+| Drain time | Time to clear backlog after failover/restore | Declaring recovery while queue lag keeps climbing |
 
-Một hệ thống Billing có thể đặt các mục tiêu **minh họa**:
+A Billing system might set **illustrative** targets:
 
-- Process crash đơn: mọi message persistent đã commit và còn pending phục hồi từ store hợp lệ.
-- Failover node: first successful publish/consume trong 2 phút.
-- Mất cả volume: RPO tối đa 5 phút cho dữ liệu không thể replay; RTO 30 phút.
-- Không tạo hai invoice cho cùng event ID, kể cả khi replay/HA redelivery.
+- Single process crash: all committed, pending persistent messages recover from a valid store.
+- Node failover: first successful publish/consume within 2 minutes.
+- Full volume loss: RPO at most 5 minutes for non-replayable data; RTO 30 minutes.
+- Zero duplicate invoices for the same event ID, even during replays/HA redeliveries.
 
-Các mục tiêu này cần **thử nghiệm**; chúng không phải cam kết mặc định của Classic hoặc Artemis.
+These targets require **testing**; they are not default guarantees of Classic or Artemis.
 
-## 11. Runbook phục hồi đáng tin cậy
+## 11. Reliable recovery runbook
 
-1. **Phân loại lỗi:** process, host, storage, network partition, site loss, cấu hình hay quyền.
-2. **Ngăn split brain:** xác định primary hiện tại; kiểm tra fencing/quorum trước khi promote hoặc khởi động lại.
-3. **Giữ bằng chứng:** log, journal, snapshot, trạng thái replication, event ID và timestamp; không xóa data store tùy tiện.
-4. **Khôi phục dịch vụ:** failover hoặc restart với store cũ nếu còn nguyên; xác minh client JMS reconnect, TLS/auth.
-5. **Nếu volume mất:** restore từ bản backup nhất quán vào môi trường phù hợp, không copy ngẫu nhiên các file đang được broker mở.
-6. **Đối soát:** so message pending/ACK/expiry/DLQ, durable subscriptions, transaction không rõ kết quả.
-7. **Replay:** chỉ replay từ outbox/nguồn với event ID không đổi; giới hạn tốc độ, bảo đảm inbox/idempotency.
-8. **Đo thực tế:** thời gian first successful send/consume, queue drain, số message mất sau restore, side effect trùng.
-9. **Kiểm tra hậu phục hồi:** capacity, disk, journal, backup scheduling và khả năng tiếp tục failover.
-10. **Đúc kết:** cập nhật runbook, SLO và kiểm thử định kỳ theo failure model.
+1. **Classify the fault:** process, host, storage, network partition, site loss, configuration, or permissions.
+2. **Prevent split-brain:** identify the current primary; verify fencing/quorum before promoting or restarting.
+3. **Preserve evidence:** logs, journals, snapshots, replication status, event IDs, and timestamps; do not wipe data stores hastily.
+4. **Restore service:** fail over or restart on the intact old store; verify JMS client reconnects and TLS/auth.
+5. **If volume is lost:** restore from a consistent backup into an appropriate environment; never randomly copy files actively opened by a running broker.
+6. **Reconcile:** compare pending/ACKed/expired/DLQ messages, durable subscriptions, and indeterminate transactions.
+7. **Replay:** replay only from outbox/source with unchanged event IDs; rate-limit and ensure inbox/idempotency.
+8. **Measure actuals:** time to first successful send/consume, queue drain, lost messages post-restore, duplicate side effects.
+9. **Post-recovery check:** capacity, disk, journal, backup scheduling, and readiness for another failover.
+10. **Retrospective:** update runbooks, SLOs, and schedule periodic drills per failure model.
 
-**Backup phải được thử restore định kỳ.** Thông báo “backup success” không chứng minh bản sao nhất quán, tương thích phiên bản hay mở được queue thực tế.
+**Backups must be restore-tested regularly.** A "backup success" notification does not prove the copy is consistent, version-compatible, or capable of opening queues cleanly.
 
-## 12. Bài tập tình huống và đáp án
+## 12. Scenario exercises and answers
 
-### A — KahaDB còn, broker chết 8 phút
+### A — KahaDB intact, broker down for 8 minutes
 
-Một queue có message PERSISTENT đã commit. Broker process chết, sau 8 phút restart với đúng store; message vẫn còn.
+A queue holds committed PERSISTENT messages. The broker process dies, restarts 8 minutes later using the same store, and the messages are still there.
 
-**Đáp án:** Có bằng chứng **durability qua process restart**. Availability gián đoạn 8 phút. Recoverability khi mất volume chưa được kiểm chứng.
+**Answer:** Demonstrates **durability across a process restart**. Availability suffered an 8-minute outage. Recoverability from volume loss was not verified.
 
-### B — Có hai broker nhưng hai store độc lập
+### B — Two brokers with two independent stores
 
-Producer gửi vào A và nhận commit thành công; B đang chạy nhưng không chứa state của A. A và volume A bị mất.
+A producer sends to A and gets a successful commit; B is running but does not hold A's state. A and A's volume are lost.
 
-**Đáp án:** B đang online không chứng minh message A còn. Có thể có endpoint còn sẵn sàng nhưng **durability của message được A xác nhận đã thất bại** nếu không có replication/backup/replay.
+**Answer:** B being online does not prove A's messages survive. An endpoint may remain available, yet **durability of messages confirmed by A failed** without replication, backups, or replay.
 
-### C — Snapshot thành công nhưng chưa restore
+### C — Snapshots succeed, never restored
 
-Nhóm tạo backup mỗi 15 phút, chưa từng khởi động một broker từ bản backup.
+A team takes backups every 15 minutes but has never booted a broker from a backup.
 
-**Đáp án:** Chưa có bằng chứng recoverability. Cần restore drill, kiểm tra journal/queue, RPO và RTO cùng client.
+**Answer:** No proof of recoverability exists yet. Run a restore drill checking journals/queues, RPO, and RTO alongside clients.
 
-### D — HA chuyển đổi trong 15 giây nhưng Billing tạo trùng invoice
+### D — HA switches over in 15 seconds, yet Billing creates duplicate invoices
 
-Primary chết sau DB commit của Billing nhưng trước JMS ACK; backup redeliver message, Billing tạo invoice thứ hai.
+Primary dies after Billing's DB commit but before JMS ACK; backup redelivers the message, and Billing creates a second invoice.
 
-**Đáp án:** HA có thể đã đạt availability, nhưng **end-to-end correctness thất bại**. Inbox/unique event ID giúp không tạo side effect trùng.
+**Answer:** HA may have met availability, yet **end-to-end correctness failed**. An inbox/unique event ID prevents duplicate side effects.
 
-### E — NON_PERSISTENT sống qua restart sạch
+### E — NON_PERSISTENT survives a clean restart
 
-Dev thấy message NON_PERSISTENT vẫn còn và kết luận nó bền tương đương PERSISTENT.
+A developer sees `NON_PERSISTENT` messages still present and concludes they are as durable as `PERSISTENT`.
 
-**Đáp án:** Không đúng. Một quan sát không thay đổi delivery contract; phải thử failure model và bảo đảm được yêu cầu của hệ thống.
+**Answer:** Incorrect. One observation does not alter the delivery contract; test the failure model and enforce system requirements.
 
-### F — Yêu cầu RPO=0 nhưng chấp nhận downtime 24 giờ
+### F — Requirement demands RPO=0 while tolerating 24-hour downtime
 
-**Đáp án:** RPO là dữ liệu có thể mất; RTO là thời gian phục hồi. RPO=0 không tự bảo đảm availability, nên hai mục tiêu phải được xác định và kiểm chứng riêng.
+**Answer:** RPO governs data loss; RTO governs recovery time. RPO=0 does not automatically imply high availability, so both targets must be defined and verified independently.
 
-## 13. Checklist quyết định kiến trúc
+## 13. Architecture decision checklist
 
-- [ ] Đã định nghĩa durability cho message/transaction được **confirm**, loại queue/subscription và tập lỗi cụ thể?
-- [ ] Producer dùng `PERSISTENT`, transaction và commit đúng; consumer không ACK sớm hơn DB commit cần thiết?
-- [ ] Store/journal/bindings/paging/large-message data ở volume bền, có bảo vệ storage phù hợp?
-- [ ] Đã thử restart sạch, process crash và một tình huống mất volume trong lab riêng biệt?
-- [ ] HA có active ownership, quorum/fencing và client reconnect, không xuất hiện split brain?
-- [ ] Đo failover bằng **API JMS thực sự thành công**, không chỉ trạng thái broker process?
-- [ ] Backup nhất quán, lưu khác fault domain và đã restore thành công trên instance khác?
-- [ ] RPO và RTO của node failure/site disaster có đo độc lập?
-- [ ] Đã kiểm kê TTL, expiry, purge, DLQ và durable subscription lifecycle để phân biệt mất dữ liệu với xóa hợp lệ?
-- [ ] Producer có eventId ổn định/outbox, consumer có inbox/idempotency khi commit/ACK outcome mơ hồ?
-- [ ] Có metric queue lag, store/disk pressure, replication health, restore success, duplicate side effect?
-- [ ] Runbook quy định rõ người thực hiện cutover, restore, đối soát, replay và diễn tập định kỳ?
+- [ ] Defined durability for **confirmed** messages/transactions, queue/subscription types, and specific failure sets?
+- [ ] Producers use `PERSISTENT`, transactions, and proper commits; consumers never ACK earlier than required DB commits?
+- [ ] Store/journal/bindings/paging/large-message data live on durable volumes with proper storage protection?
+- [ ] Tested clean restarts, process crashes, and a volume-loss scenario in an isolated lab?
+- [ ] HA has active ownership, quorum/fencing, and client reconnect without split-brain?
+- [ ] Failover measured by **actual successful JMS API calls**, not merely broker process status?
+- [ ] Consistent backups stored in a separate fault domain and successfully restore-tested on another instance?
+- [ ] RPO and RTO for node failure and site disaster measured independently?
+- [ ] Audited TTL, expiry, purge, DLQ, and durable subscription lifecycles to distinguish data loss from valid deletion?
+- [ ] Producers use stable `eventId`/outbox and consumers use inbox/idempotency for ambiguous commit/ACK outcomes?
+- [ ] Metrics exist for queue lag, store/disk pressure, replication health, restore success, and duplicate side effects?
+- [ ] Runbook clearly assigns owners for cutover, restore, reconciliation, replay, and periodic drills?
 
-## 14. Kết luận
+## 14. Conclusion
 
-**Durability** trả lời liệu message đã commit còn được giữ qua *loại lỗi đã xác định*. **Availability** trả lời dịch vụ có thể phục vụ các yêu cầu send/receive và gián đoạn bao lâu. **Recoverability** trả lời liệu có thể khôi phục dữ liệu, trạng thái và hoạt động trong **RPO/RTO** mong muốn khi HA thông thường không đủ.
+**Durability** answers whether committed messages are preserved across *defined failure types*. **Availability** answers whether the service can handle send/receive requests and how long interruptions last. **Recoverability** answers whether data, state, and operations can be restored within target **RPO/RTO** when ordinary HA falls short.
 
-Bật persistence của ActiveMQ Classic hoặc Artemis **không tự tạo HA**; có backup broker **không tự tạo DR**; có file backup **không chứng minh restore được**; và cả ba cũng **không tự bảo đảm xử lý nghiệp vụ đúng một lần**. Kiến trúc đáng tin cậy phải kiểm chứng riêng persistence, failover và restore/replay, rồi nối chúng bằng event ID ổn định, outbox/inbox và theo dõi từ producer đến consumer.
+Enabling persistence in ActiveMQ Classic or Artemis **does not automatically create HA**; having a backup broker **does not automatically create DR**; having backup files **does not prove restorability**; and all three together **still do not guarantee once-only business processing**. A reliable architecture verifies persistence, failover, and restore/replay separately, then connects them through stable event IDs, outbox/inbox, and end-to-end observability from producer to consumer.

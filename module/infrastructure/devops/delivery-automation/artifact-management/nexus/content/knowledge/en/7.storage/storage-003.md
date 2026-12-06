@@ -1,82 +1,82 @@
-# Tạo và gán blob store cho repository
+# Creating and Assigning a Blob Store to a Repository
 
-> **Chương:** Lưu trữ. **Học phần:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS` — vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact Maven, npm, Docker qua hosted/proxy/group repository, CI/CD và chính sách lưu giữ.
+> **Chapter:** Storage. **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS` — operating Sonatype Nexus Repository to manage, distribute, and govern Maven, npm, and Docker artifacts across hosted/proxy/group repositories, CI/CD, and retention policies.
 
-## 1. Mục tiêu và bài toán thực tế
+## 1. Objectives and Real-World Problem
 
-Một công ty đang dùng Nexus Repository để phát hành thư viện Java nội bộ và cache phụ thuộc từ Maven Central. Khi đội backend bắt đầu đẩy Docker image lớn, filesystem chứa dữ liệu Nexus tăng nhanh. Đội vận hành muốn đưa release Maven vào một vùng lưu trữ được backup dài hạn, tách image Docker sang volume đủ dung lượng, và giữ cache có vòng đời ngắn ở vùng khác.
+A company uses Nexus Repository to publish internal Java libraries and cache dependencies from Maven Central. When the backend team starts pushing large Docker images, the filesystem holding Nexus data grows rapidly. Operations wants to place Maven releases on long-term backed-up storage, isolate Docker images onto a larger volume, and keep short-lived caches in a separate area.
 
-Muốn thực hiện đúng, cần biết cách **tạo blob store**, **gán repository sử dụng blob store đó**, **xác nhận dữ liệu đã đi đúng nơi**, và **bảo vệ metadata đi kèm**. Chỉ tạo blob store mới chưa làm các repository hiện hữu sử dụng nó; chỉ chọn blob store trong một group repository cũng không tự di chuyển nội dung của các member.
+To do this properly, you need to know how to **create a blob store**, **assign a repository to use that blob store**, **verify that data goes to the right place**, and **protect the accompanying metadata**. Simply creating a new blob store does not make existing repositories use it; simply selecting a blob store in a group repository does not automatically move member contents.
 
-Sau bài học, người học sẽ:
+After this lesson, learners will be able to:
 
-1. Phân biệt repository, component, asset, blob store, database và blob store group.
-2. Chuẩn bị nơi lưu file blob store với filesystem bền vững, đủ dung lượng và đúng quyền hệ điều hành.
-3. Tạo file blob store bằng Nexus UI, gán cho Maven hosted và mở rộng sang npm/Docker/proxy/group.
-4. Kiểm tra publish/consume, soft quota, cleanup, backup và khả năng khôi phục.
-5. Nhận biết giới hạn khi đổi blob store của repository đã có dữ liệu và chọn quy trình migration được hỗ trợ.
+1. Distinguish repository, component, asset, blob store, database, and blob store group.
+2. Prepare a file blob store location with persistent filesystem storage, sufficient capacity, and proper OS permissions.
+3. Create a file blob store in the Nexus UI, assign it to a Maven hosted repository, and extend the pattern to npm/Docker/proxy/group.
+4. Verify publish/consume flows, soft quotas, cleanup, backups, and restorability.
+5. Recognize the limitations of changing the blob store of a repository that already holds data and select a supported migration procedure.
 
-Đường dẫn, hostname và số liệu dưới đây là **ví dụ của lab tự quản lý**, cần điều chỉnh theo version, edition, OS và kiến trúc thực tế.
+Paths, hostnames, and figures below are **self-managed lab examples** and must be adapted to your actual version, edition, OS, and architecture.
 
-## 2. Blob store đóng vai trò gì?
+## 2. What Role Does a Blob Store Play?
 
-**Repository** là cấu hình Nexus dùng để nhận/phục vụ nội dung theo định dạng (Maven, npm, Docker...) và loại (hosted, proxy, group), đồng thời áp dụng quyền, endpoint, chính sách. **Blob store** là tầng lưu các binary large object (blob): JAR, POM, npm tarball, Docker layer, index và một số tệp metadata do repository tạo. **Database** lưu cấu hình và metadata liên kết repository, component, asset với blob vật lý.
+A **repository** is a Nexus configuration that receives/serves content by format (Maven, npm, Docker...) and type (hosted, proxy, group) while enforcing permissions, endpoints, and policies. A **blob store** is the layer storing binary large objects (blobs): JARs, POMs, npm tarballs, Docker layers, indexes, and certain repository-generated metadata files. The **database** stores configuration and metadata linking repositories, components, and assets to physical blobs.
 
 ```mermaid
 flowchart LR
     CI["CI publisher / Client"] --> R["Repository Maven/npm/Docker"]
-    R --> DB["Database: cấu hình và metadata"]
-    R --> BS["Blob store: dữ liệu binary"]
+    R --> DB["Database: configuration and metadata"]
+    R --> BS["Blob store: binary data"]
     BS --> S["Filesystem / Object storage"]
     CON["Consumer / Runtime"] --> R
 ```
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Hosted repository | `maven-releases` | Nhận artifact do pipeline publish |
-| Proxy repository | `maven-central-proxy` | Tải/cache dependency từ upstream |
-| Group repository | `maven-public` | Tạo endpoint đọc hợp nhất các kho cùng format |
-| File blob store | `bs-maven-release` | Lưu bytes tại `/srv/nexus-blobs/maven-release` |
-| Blob store group | Nhóm các file/object blob stores | Điều phối nơi ghi vật lý theo fill policy, khác group repository |
-| Database | PostgreSQL/H2 theo kiến trúc được hỗ trợ | Lưu metadata và đường tham chiếu tới blob |
+| Hosted repository | `maven-releases` | Receives artifacts published by pipelines |
+| Proxy repository | `maven-central-proxy` | Downloads/caches dependencies from upstream |
+| Group repository | `maven-public` | Provides a unified read endpoint across same-format repositories |
+| File blob store | `bs-maven-release` | Stores bytes at `/srv/nexus-blobs/maven-release` |
+| Blob store group | Group of file/object blob stores | Routes physical writes according to fill policy; distinct from a group repository |
+| Database | PostgreSQL/H2 per supported architecture | Stores metadata and references to blobs |
 
-**Một repository** được cấu hình sử dụng **một blob store hoặc một blob store group**. **Nhiều repository có thể dùng chung một blob store**. Ví dụ `maven-releases` và `npm-hosted` có thể chia sẻ `default`, nhưng việc tách store có ích khi chính sách retention, backup hoặc dự báo tăng trưởng khác nhau.
+**One repository** is configured to use **one blob store or one blob store group**. **Multiple repositories can share a single blob store**. For example, `maven-releases` and `npm-hosted` can share `default`, though separating stores is useful when retention, backup policies, or growth forecasts differ.
 
-Tên và cấu trúc tệp bên trong blob store do Nexus quản lý, có thể được làm mờ/đổi tên. Đừng tìm một tệp tên `pricing-core-1.4.2.jar` trong thư mục blob rồi kết luận không lưu thành công; hãy kiểm chứng qua UI/API repository và checksum artifact tải về. Không tự sửa, di chuyển hay xóa file nội bộ của store.
+File names and internal directory structures inside a blob store are managed by Nexus and may be obfuscated/renamed. Do not look for a file named `pricing-core-1.4.2.jar` inside the blob directory and conclude storage failed; verify through the repository UI/API and downloaded artifact checksums. Never manually edit, move, or delete internal files in the store.
 
-## 3. Chọn loại blob store và mô hình phân tách
+## 3. Choosing the Blob Store Type and Separation Model
 
-### 3.1. File, cloud object storage và blob store group
+### 3.1. File, Cloud Object Storage, and Blob Store Groups
 
-| Loại | Trường hợp phù hợp | Điều cần kiểm tra |
+| Type | Suitable Use Case | What to Verify |
 | --- | --- | --- |
-| **File-based** | Lab, một instance VM hoặc hạ tầng filesystem do đội vận hành quản lý | Mount bền vững, UID/GID, ACL, I/O, dung lượng, backup |
-| **S3** | Nexus chạy trong AWS và cần dịch vụ lưu trữ đối tượng | Edition/entitlement, bucket, region, IAM, KMS, latency và chính sách phục hồi |
-| **Azure / Google Cloud** | Nexus chạy trong hệ sinh thái cloud tương ứng | Hỗ trợ theo phiên bản/edition, quyền cloud identity và tính sẵn sàng |
-| **Blob store group** | Dùng nhiều vùng lưu trữ phía dưới một định danh | Edition/entitlement, fill policy, thay đổi thành viên, hiệu năng và tác vụ bảo trì |
+| **File-based** | Labs, single VM instances, or filesystem infrastructure managed by operations | Persistent mount, UID/GID, ACL, I/O, capacity, backups |
+| **S3** | Nexus running in AWS requiring object storage | Edition/entitlement, bucket, region, IAM, KMS, latency, and recovery policy |
+| **Azure / Google Cloud** | Nexus running in the corresponding cloud ecosystem | Support by version/edition, cloud identity permissions, and availability |
+| **Blob store group** | Using multiple underlying storage areas behind one logical name | Edition/entitlement, fill policy, member changes, performance, and maintenance tasks |
 
-Sonatype khuyên đặt nơi chứa blob có **độ trễ thấp** so với Nexus. Với self-hosted, blob store mặc định `default` thường đặt dưới `$data-dir` của Nexus. Để giảm nguy cơ artifact làm đầy filesystem chứa log/database và đơn giản hóa một số quy trình backup, Sonatype khuyến nghị **tách blob store ra ngoài `$data-dir`** khi triển khai phù hợp. Đó phải là storage có tính bền vững, không phải một thư mục trống trên ổ tạm.
+Sonatype recommends placing blob storage at **low latency** relative to Nexus. In self-hosted setups, the default `default` blob store usually sits under Nexus's `$data-dir`. To reduce the risk of artifacts filling the filesystem holding logs/databases and to simplify certain backup workflows, Sonatype recommends **separating blob stores outside `$data-dir`** where appropriate. That location must be persistent storage, not a temporary empty directory.
 
-**Cảnh báo về object storage:** Không đặt Nexus chạy on-premises trỏ tới object store ở xa làm kho chính chỉ vì API hỗ trợ. Sonatype khuyến nghị dùng cloud object storage khi Nexus chạy trong cùng môi trường cloud để tránh độ trễ và rủi ro vận hành. Đối với tính năng thương mại hoặc HA, cần kiểm tra feature matrix và tài liệu của phiên bản đang triển khai.
+**Object storage warning:** Do not run Nexus on-premises pointing to a remote object store as primary storage merely because the API is supported. Sonatype recommends using cloud object storage when Nexus runs in the same cloud environment to avoid latency and operational risks. For commercial features or HA, check the feature matrix and documentation for your deployed version.
 
-### 3.2. Ví dụ phân tách theo vòng đời
+### 3.2. Example Separation by Lifecycle
 
-| Blob store | Repository dự kiến | Lý do |
+| Blob Store | Intended Repositories | Rationale |
 | --- | --- | --- |
-| `bs-release` | `maven-releases` | Release khó thay thế, cần backup và rollback lâu dài |
-| `bs-dev-cache` | `maven-snapshots`, `maven-central-proxy`, `npmjs-proxy` | Snapshot/cache có thể có chu kỳ dọn ngắn hơn |
-| `bs-npm-internal` | `npm-hosted` | Package nội bộ có retention và chủ sở hữu riêng |
-| `bs-docker` | `docker-hosted` | Docker image/layer lớn và tăng nhanh theo lịch phát hành |
+| `bs-release` | `maven-releases` | Releases are hard to replace and require long-term backup and rollback |
+| `bs-dev-cache` | `maven-snapshots`, `maven-central-proxy`, `npmjs-proxy` | Snapshots/caches can have shorter cleanup cycles |
+| `bs-npm-internal` | `npm-hosted` | Internal packages have distinct retention and ownership |
+| `bs-docker` | `docker-hosted` | Docker images/layers are large and grow quickly with release schedules |
 
-Đây là **thiết kế minh họa**. Không bắt buộc mỗi repository một blob store. Sonatype lưu ý có quá nhiều blob store cũng ảnh hưởng hiệu năng và vận hành do truy vấn, cleanup, indexing cần xử lý theo từng store. Chỉ phân tách khi có lý do về dung lượng, vùng sự cố, tuân thủ hoặc backup; ghi tài liệu ánh xạ từ repository sang store.
+This is an **illustrative design**. You do not have to create one blob store per repository. Sonatype notes that having too many blob stores also hurts performance and operations because queries, cleanup, and indexing must process each store. Split stores only when justified by capacity, failure domains, compliance, or backup needs; document the repository-to-store mapping.
 
-## 4. Chuẩn bị filesystem và quyền truy cập
+## 4. Preparing the Filesystem and Permissions
 
-Trong lab Linux, giả sử Nexus chạy bằng OS account `nexus` và chúng ta muốn đặt blob store trên volume đã mount tại `/srv/nexus-blobs`.
+In a Linux lab, assume Nexus runs under the OS account `nexus` and we want to place the blob store on a volume mounted at `/srv/nexus-blobs`.
 
-**Trước khi thay đổi hệ thống**, xác nhận: mount là storage bền vững; không chứa dữ liệu dùng chung; backup hoạt động; tài khoản Nexus có quyền truy cập; khả năng đọc/ghi theo UID/GID thực tế; dung lượng trống đủ cho tăng trưởng. Đối với Docker/Kubernetes, phải phân biệt host path, path trong container và UID container.
+**Before modifying the system**, verify: the mount is persistent storage; it contains no shared unrelated data; backups are active; the Nexus account has access; read/write works under the actual UID/GID; and free space covers projected growth. For Docker/Kubernetes, distinguish host paths, container paths, and container UIDs.
 
-Sau khi quản trị viên xác minh volume, có thể chuẩn bị **một thư mục mới riêng cho lab**:
+Once an administrator verifies the volume, prepare **a new dedicated lab directory**:
 
 ```bash
 sudo install -d -o nexus -g nexus -m 0750 /srv/nexus-blobs/maven-release
@@ -86,107 +86,107 @@ namei -l /srv/nexus-blobs/maven-release
 df -h /srv/nexus-blobs/maven-release
 findmnt -T /srv/nexus-blobs/maven-release -o TARGET,SOURCE,FSTYPE,OPTIONS
 
-# Dùng đúng account chạy Nexus trên host
+# Use the exact account running Nexus on the host
 sudo -u nexus test -r /srv/nexus-blobs/maven-release
 sudo -u nexus test -w /srv/nexus-blobs/maven-release
 ```
 
-Lệnh `test` trả exit code `0` khi có quyền. Quyền đọc/ghi tại thư mục cuối không đủ nếu các thư mục cha thiếu quyền `x` để traverse. Không dùng `chmod -R 777` và không `chown -R` trên mọi file của `$data-dir` để sửa nhanh. Với volume dùng SELinux, ACL hoặc NFS, kiểm tra nhãn, `root_squash` và chính sách mount.
+The `test` command returns exit code `0` when permissions succeed. Read/write permissions on the leaf directory are insufficient if parent directories lack `x` traverse permission. Do not use `chmod -R 777` or run `chown -R` blindly across all files in `$data-dir` as a quick fix. For volumes with SELinux, ACLs, or NFS, check labels, `root_squash`, and mount policies.
 
-**Nexus chạy trong container:** File blob store phải được cấu hình bằng **đường dẫn nhìn từ trong container**. Nếu mount host `/srv/nexus-blobs` vào container thành `/nexus-blob-vol`, form Nexus phải chọn `/nexus-blob-vol/maven-release`. Image Docker Nexus chính thức thường dùng UID 200; quyền volume cần tương thích UID/GID thực tế, không mặc định là user `nexus` trên host. Đối với Kubernetes cần PVC, storage class và quyền truy cập theo Pod/CSI.
+**Nexus running in containers:** A file blob store must be configured using the **path seen from inside the container**. If host `/srv/nexus-blobs` is mounted into the container at `/nexus-blob-vol`, the Nexus form must use `/nexus-blob-vol/maven-release`. The official Nexus Docker image typically uses UID 200; volume permissions must match the actual runtime UID/GID, not default to a host `nexus` user. On Kubernetes, you need a PVC, storage class, and Pod/CSI-compatible permissions.
 
-### Tính dung lượng trước khi tạo
+### Sizing Capacity Before Creation
 
-Số liệu minh họa: doanh nghiệp có 200 GiB artifact hiện tại, tăng khoảng 20 GiB/tháng, mong muốn dự trù 12 tháng và 30% khoảng trống cho vận hành. Nhu cầu sơ bộ khoảng `(200 + 20 × 12) / 0,7 ≈ 629 GiB`. Đây chỉ là phép tính lập kế hoạch, chưa tính hệ số nhân bản, retention thực tế, blob tạm, backend object storage hoặc tăng tải bất thường. Cần đối chiếu thông số sử dụng và SLO thực tế rồi mới mua/cấp volume.
+Illustrative numbers: an organization currently has 200 GiB of artifacts, grows by ~20 GiB/month, and wants 12 months of runway plus 30% operational headroom. Preliminary need is roughly `(200 + 20 × 12) / 0.7 ≈ 629 GiB`. This is only a planning estimate; it excludes replication factors, actual retention, temporary blobs, object storage overhead, or unexpected spikes. Cross-check real usage metrics and SLOs before purchasing or provisioning volumes.
 
-## 5. Tạo file blob store trong Nexus UI
+## 5. Creating a File Blob Store in the Nexus UI
 
 ### 5.1. Nexus One UI
 
-1. Đăng nhập với tài khoản có **quyền quản trị blob store**.
-2. Vào **Settings → Blob Stores**, chọn **Create Blob Store**.
-3. Ở bước **Select Type**, chọn **File** và **Continue**.
-4. Ở bước **Basic Configuration**, đặt `Name = bs-maven-release` và `Path = /srv/nexus-blobs/maven-release`; nhập đường dẫn thực tế mà tiến trình Nexus nhìn thấy.
-5. Hoàn thành các bước khác được UI hiển thị cho loại store đã chọn. Với File, không cần khai báo S3 credential hoặc Global Distribution.
-6. Ở **Advanced**, có thể chọn **Soft Quota** để cảnh báo dung lượng; chọn **Create Blob Store**.
-7. Mở lại bản ghi vừa tạo, kiểm tra **Name**, **Type**, **Path**, trạng thái và quota.
+1. Log in with an account holding **blob store administration permissions**.
+2. Go to **Settings → Blob Stores** and select **Create Blob Store**.
+3. At **Select Type**, choose **File** and **Continue**.
+4. At **Basic Configuration**, set `Name = bs-maven-release` and `Path = /srv/nexus-blobs/maven-release`; enter the real path visible to the Nexus process.
+5. Complete any remaining steps shown by the UI for the chosen store type. For File, no S3 credentials or Global Distribution settings are needed.
+6. Under **Advanced**, optionally configure a **Soft Quota** to alert on capacity; click **Create Blob Store**.
+7. Re-open the newly created entry and verify **Name**, **Type**, **Path**, status, and quota.
 
 ### 5.2. Classic UI
 
-1. Vào **Settings → Repositories → Blob Stores**.
-2. Chọn **Create Blob Store**, **Type = File**.
-3. Điền `Name = bs-maven-release`, `Path = /srv/nexus-blobs/maven-release`.
-4. Cấu hình **Soft Quota** nếu cần, rồi **Save**.
-5. Kiểm tra blob store xuất hiện trong danh sách và có trạng thái phù hợp.
+1. Go to **Settings → Repositories → Blob Stores**.
+2. Select **Create Blob Store**, **Type = File**.
+3. Fill in `Name = bs-maven-release`, `Path = /srv/nexus-blobs/maven-release`.
+4. Configure **Soft Quota** if needed, then **Save**.
+5. Verify the blob store appears in the list with an appropriate status.
 
-Đường dẫn menu có thể khác một chút giữa phiên bản. Hãy chọn theo nhãn thực tế **Blob Stores**, **File**, **Name**, **Path** và **Soft Quota**. Nếu báo lỗi tạo store, kiểm tra log Nexus, quyền OS account, mount, dung lượng và role của tài khoản đang đăng nhập.
+Menu paths may vary slightly across versions. Follow the actual labels **Blob Stores**, **File**, **Name**, **Path**, and **Soft Quota**. If creating the store fails, inspect Nexus logs, OS account permissions, mounts, disk space, and your logged-in user roles.
 
-### Soft Quota thực sự có tác dụng gì?
+### What Does Soft Quota Actually Do?
 
-Nexus hỗ trợ:
+Nexus supports:
 
-- **Space Used:** phát cảnh báo khi bytes dùng vượt ngưỡng.
-- **Space Remaining:** phát cảnh báo khi dung lượng còn lại thấp hơn ngưỡng.
+- **Space Used:** raises a warning when used bytes exceed the threshold.
+- **Space Remaining:** raises a warning when remaining space drops below the threshold.
 
-Ngưỡng được cấu hình theo MB. **Soft quota không chặn đọc hoặc ghi**, vì vậy không dùng nó thay hard limit hoặc cảnh báo disk của hạ tầng. Vi phạm quota có thể xuất hiện trong `WARN` log, trang trạng thái blob stores và API liên quan. Hãy đặt ngưỡng đủ sớm để có thời gian mở rộng dung lượng trước khi disk đầy.
+Thresholds are configured in MB. **Soft quota does not block reads or writes**, so do not use it as a substitute for hard limits or infrastructure disk alerts. Quota breaches may appear in `WARN` logs, the blob stores status page, and relevant APIs. Set the threshold early enough to leave time to expand storage before the disk fills up.
 
-## 6. Gán blob store cho repository mới
+## 6. Assigning a Blob Store to a New Repository
 
-Để tạo Maven hosted repository dùng blob store vừa tạo:
+To create a Maven hosted repository using the new blob store:
 
-1. Mở **Settings → Repositories → Create Repository** (Nexus One UI) hoặc **Settings → Repository → Repositories → Create repository** (Classic UI).
-2. Chọn **Maven → Hosted** hoặc recipe **maven2 (hosted)**.
-3. Đặt tên `maven-releases-lab` (tránh trùng tên repository đang tồn tại).
-4. Chọn **Version policy = Release**, **Deployment policy = Disable redeploy** cho bản phát hành bất biến.
-5. Trong trường **Blob Store**, chọn **`bs-maven-release`**.
-6. Bật repository **Online** nếu được phép và hoàn tất **Create Repository/Save**.
-7. Mở lại repository, xác minh trường **Blob Store** vẫn chỉ đến `bs-maven-release`.
+1. Open **Settings → Repositories → Create Repository** (Nexus One UI) or **Settings → Repository → Repositories → Create repository** (Classic UI).
+2. Choose **Maven → Hosted** or the **maven2 (hosted)** recipe.
+3. Name it `maven-releases-lab` (avoiding collisions with existing repository names).
+4. Set **Version policy = Release**, **Deployment policy = Disable redeploy** for immutable releases.
+5. In the **Blob Store** field, select **`bs-maven-release`**.
+6. Set the repository **Online** if permitted and click **Create Repository/Save**.
+7. Re-open the repository and confirm the **Blob Store** field still points to `bs-maven-release`.
 
-| Thiết lập | Thuộc tầng nào? | Giá trị minh họa |
+| Setting | Which Layer? | Illustrative Value |
 | --- | --- | --- |
 | Repository name | Repository | `maven-releases-lab` |
 | Format/type | Repository | Maven hosted |
 | Version policy | Repository | Release |
 | Deployment policy | Repository | Disable redeploy |
-| Blob Store | Ánh xạ repository → lưu trữ | `bs-maven-release` |
-| Path của file store | Blob store | `/srv/nexus-blobs/maven-release` |
-| Soft Quota | Blob store | Theo dung lượng lab |
-| Quyền CI publisher | Nexus RBAC | Chỉ add/edit ở repository được giao |
+| Blob Store | Repository → storage mapping | `bs-maven-release` |
+| File store path | Blob store | `/srv/nexus-blobs/maven-release` |
+| Soft Quota | Blob store | Per lab capacity |
+| CI publisher permissions | Nexus RBAC | Add/edit only on assigned repository |
 
-Chính sách `Disable redeploy` bảo vệ release khỏi ghi đè thông qua thao tác deploy thông thường; không có nghĩa blob store tự làm cho mọi byte bất biến trước quyền delete/admin. Blob store chỉ lưu bytes; repository quản lý định dạng, version policy, upload, download và quyền.
+The `Disable redeploy` policy protects releases from being overwritten via standard deploy operations; it does not mean the blob store itself makes every byte immutable against delete/admin privileges. The blob store only stores bytes; the repository governs format, version policy, uploads, downloads, and permissions.
 
-### 6.1. Hosted, proxy và group được gán thế nào?
+### 6.1. How Are Hosted, Proxy, and Group Assigned?
 
-**Hosted:** nhận artifact từ CI, ví dụ `maven-releases-lab` dùng `bs-maven-release` hoặc `docker-hosted` dùng `bs-docker`.
+**Hosted:** receives artifacts from CI, e.g., `maven-releases-lab` using `bs-maven-release` or `docker-hosted` using `bs-docker`.
 
-**Proxy:** cache artifact từ nguồn bên ngoài, ví dụ `maven-central-proxy` dùng `bs-dev-cache`. Khi client tải dependency chưa cache, proxy có thể kéo từ upstream rồi lưu vào store của **proxy**.
+**Proxy:** caches artifacts from external sources, e.g., `maven-central-proxy` using `bs-dev-cache`. When a client requests an uncached dependency, the proxy fetches from upstream and stores it in the **proxy's** store.
 
-**Group repository:** ví dụ `maven-public` có thành viên `maven-releases-lab` và `maven-central-proxy`. Một số format group có trường Blob Store để giữ metadata/asset do chính group tạo; trường đó **không di chuyển hoặc thay thế** blob store của các thành viên.
+**Group repository:** e.g., `maven-public` containing members `maven-releases-lab` and `maven-central-proxy`. Some group formats expose a Blob Store field to hold metadata/assets generated by the group itself; that field **does not move or replace** the member repositories' blob stores.
 
 ```text
 bs-maven-release  <-- maven-releases-lab (hosted)
 bs-dev-cache      <-- maven-central-proxy (proxy)
-bs-group-data     <-- maven-public (group; dữ liệu riêng nếu có)
+bs-group-data     <-- maven-public (group; own data if any)
 
 maven-public = [maven-releases-lab, maven-central-proxy]
 ```
 
-**Blob store group** là khái niệm khác: nó nhóm **nhiều blob stores** thành một nơi ghi logic và dùng fill policy như `Round Robin` hoặc `Write to First`, tùy edition. Đừng nhầm với `maven-public` là **repository group**.
+A **blob store group** is a different concept: it groups **multiple blob stores** into a single logical write target using a fill policy such as `Round Robin` or `Write to First`, depending on edition. Do not confuse it with `maven-public`, which is a **repository group**.
 
-### 6.2. Áp dụng cho npm và Docker
+### 6.2. Applying to npm and Docker
 
-| Repository | Format/type | Blob Store có thể chọn | Bước kiểm chứng |
+| Repository | Format/Type | Candidate Blob Store | Verification Step |
 | --- | --- | --- | --- |
-| `npm-hosted` | npm hosted | `bs-npm-internal` | Publish gói nội bộ và chạy `npm ci` từ registry/group phù hợp |
-| `npmjs-proxy` | npm proxy | `bs-dev-cache` | Tải phụ thuộc công cộng, xác minh cache tăng |
-| `docker-hosted` | Docker hosted | `bs-docker` | Push image, pull lại và đối chiếu image digest |
-| `maven-snapshots` | Maven hosted | `bs-dev-cache` | Publish SNAPSHOT và kiểm tra retention riêng |
+| `npm-hosted` | npm hosted | `bs-npm-internal` | Publish an internal package and run `npm ci` from the appropriate registry/group |
+| `npmjs-proxy` | npm proxy | `bs-dev-cache` | Download public dependencies and verify cache growth |
+| `docker-hosted` | Docker hosted | `bs-docker` | Push an image, pull it back, and verify image digest |
+| `maven-snapshots` | Maven hosted | `bs-dev-cache` | Publish SNAPSHOTs and verify separate retention |
 
-Docker registry cần routing/TLS/host/cổng tương thích với Docker CLI, khác cú pháp URL Maven/npm. Việc gán blob store không tự cấu hình endpoint Docker cho client.
+A Docker registry requires routing/TLS/host/port compatible with the Docker CLI, unlike Maven/npm URL syntax. Assigning a blob store does not automatically configure the Docker endpoint for clients.
 
-## 7. Bài thử Maven: publish, download và đối chiếu storage
+## 7. Maven Test: Publish, Download, and Verify Storage
 
-Giả sử đã tạo `maven-releases-lab`, cấp quyền publisher và user consumer theo nguyên tắc tối thiểu. Producer có `pom.xml` khai báo đích deploy:
+Assume `maven-releases-lab` has been created, with least-privilege publisher and consumer accounts granted. The producer's `pom.xml` declares the deploy target:
 
 ```xml
 <distributionManagement>
@@ -197,108 +197,108 @@ Giả sử đã tạo `maven-releases-lab`, cấp quyền publisher và user con
 </distributionManagement>
 ```
 
-Tài khoản publisher được cấu hình trong `settings.xml` Maven của CI, với `server.id = nexus-release`. Dùng biến môi trường và secret manager của CI; không commit mật khẩu vào repository. Sau khi kiểm thử:
+The publisher account is configured in CI's Maven `settings.xml` with `server.id = nexus-release`. Use CI environment variables and a secret manager; never commit passwords to a repository. Then test:
 
 ```bash
 mvn -B -s ./ci-settings.xml clean deploy
 ```
 
-Ví dụ build tạo `com.acme:common-utils:2.0.0`. Sau deploy:
+Suppose the build produces `com.acme:common-utils:2.0.0`. After deploying:
 
-1. Mở **Browse** của `maven-releases-lab`; xác minh JAR/POM và version.
-2. Mở cấu hình repository và kiểm tra trường **Blob Store** = `bs-maven-release`.
-3. Kiểm tra blob store status/dung lượng trước–sau và log; phát sinh artifact mới có thể làm chỉ số tăng nhưng không nên giả định tăng chính xác bằng kích thước JAR do metadata/overhead.
-4. Cho consumer tải từ repository trực tiếp hoặc `maven-public` nếu group đã chứa hosted; đối chiếu checksum/digest với bản phát hành.
-5. Thử publish lại **cùng version** với nội dung khác: phải bị từ chối nếu `Disable redeploy` được cấu hình và quyền không có ngoại lệ.
+1. Open **Browse** on `maven-releases-lab`; verify the JAR/POM and version.
+2. Open the repository configuration and confirm **Blob Store** = `bs-maven-release`.
+3. Check blob store status/usage before and after, plus logs; new artifacts increase usage, though you should not assume the increase equals the exact JAR size due to metadata/overhead.
+4. Have the consumer download from the direct repository or `maven-public` if the group includes the hosted repo; compare checksums/digests with the published build.
+5. Attempt to re-publish **the same version** with different content: it must be rejected if `Disable redeploy` is set and the account has no override privilege.
 
-**Điểm cần phân biệt:** Maven nhận đúng artifact chứng minh repository đang phục vụ nội dung. Kiểm tra giao diện cấu hình blob store và tình trạng storage chứng minh **mapping lưu trữ**. Chỉ nhìn đường dẫn Maven không biết binary nằm ở file blob store nào.
+**Key distinction:** Maven receiving the right artifact proves the repository serves content. Checking the blob store configuration UI and storage state proves the **storage mapping**. Looking at the Maven path alone does not tell you which file blob store holds the binary.
 
-## 8. Quan sát, cleanup và backup
+## 8. Observability, Cleanup, and Backups
 
-### 8.1. Theo dõi trạng thái store
+### 8.1. Monitoring Store Status
 
-Ngoài soft quota, cần giám sát filesystem và tốc độ tăng trưởng. Đèn trạng thái Blob Stores trong UI không phải lúc nào cũng cập nhật ngay sau khi store mất kết nối; Sonatype ghi nhận một số chỉ báo được cập nhật theo startup. Kết hợp log, metric hệ thống và thử đọc/ghi để đánh giá tình trạng thực.
+Beyond soft quotas, monitor filesystem capacity and growth rate. The Blob Stores status indicator in the UI does not always update immediately when a store loses connectivity; Sonatype notes some indicators update on startup. Combine logs, system metrics, and read/write checks to evaluate true health.
 
-| Tín hiệu | Nguyên nhân cần kiểm tra | Cách phản ứng |
+| Signal | Cause to Check | Response |
 | --- | --- | --- |
-| `Permission denied` trong `nexus.log` | UID/GID, ACL, SELinux, thư mục cha, volume | Kiểm tra đúng path và user runtime |
-| Soft quota vượt ngưỡng | Tăng trưởng artifact hoặc dự báo thiếu dung lượng | Xem usage, cleanup, kế hoạch tăng capacity |
-| Disk/inode sắp đầy | Volume nhỏ, image/cache tăng, compact chưa chạy | Xử lý trước khi upload lỗi; không xóa blob thủ công |
-| Download lỗi sau khi restore | Thiếu hoặc lệch DB/blob store | Khôi phục lại từ backup nhất quán |
-| Cache proxy tăng đột biến | Build lặp, traffic tăng hoặc nguồn ngoài thay đổi | Kiểm tra proxy access logs, retention/cleanup |
+| `Permission denied` in `nexus.log` | UID/GID, ACL, SELinux, parent directories, volume | Verify exact path and runtime user |
+| Soft quota exceeded | Artifact growth or insufficient capacity planning | Check usage, cleanup, capacity expansion plan |
+| Disk/inodes nearly full | Small volume, growing images/caches, compact not run | Act before uploads fail; never delete blobs manually |
+| Download fails after restore | Missing or out-of-sync DB/blob store | Restore from a consistent backup |
+| Proxy cache spikes | Repeated builds, traffic increase, or upstream changes | Check proxy access logs and retention/cleanup |
 
-### 8.2. Cleanup khác với compact
+### 8.2. Cleanup Differs from Compact
 
-**Cleanup policy** chọn component/asset cần xóa theo điều kiện. Khi bị **soft delete**, blob có thể không còn hiển thị cho client nhưng vẫn chiếm storage. Với file blob store, task **`Admin - Compact blob store`** giúp thu hồi dung lượng theo cơ chế hỗ trợ; lập lịch ngoài giờ cao điểm và chọn đúng store. Backend object storage có thể xử lý vòng đời khác; cần đối chiếu tài liệu theo loại.
+A **cleanup policy** selects components/assets for deletion according to rules. Once **soft-deleted**, a blob may no longer be visible to clients while still occupying storage. For file blob stores, the **`Admin - Compact blob store`** task reclaims space via supported mechanisms; schedule it off-peak and select the right store. Object storage backends may handle lifecycle differently; check type-specific documentation.
 
-Tuyệt đối **không chạy `rm -rf` bên trong thư mục blob store** để thu hồi dung lượng. Database có thể vẫn tham chiếu tới file đã bị xóa, gây lỗi tải và hỏng khả năng phục hồi. Kiểm tra artifact đang được production dùng trước khi áp chính sách retention, nhất là Maven release và Docker digest.
+Never **run `rm -rf` inside a blob store directory** to reclaim space. The database may still reference deleted files, causing download errors and breaking recoverability. Verify which artifacts are used in production before applying retention policies, especially Maven releases and Docker digests.
 
-### 8.3. Backup database cùng blob store
+### 8.3. Backing Up the Database Alongside the Blob Store
 
-Sonatype lưu binary trong blob store nhưng giữ metadata/configuration trong database. **Backup chỉ database hoặc chỉ blob store đều có thể không đủ để phục hồi.** Cần:
+Sonatype stores binaries in blob stores while keeping metadata/configuration in the database. **Backing up only the database or only the blob store may not be enough to recover.** You must:
 
-1. Ghi sơ đồ repository → blob store → path/bucket → database.
-2. Sao lưu DB và vùng blob **gần cùng một thời điểm** bằng quy trình hỗ trợ cho PostgreSQL/H2 và backend lưu trữ.
-3. Bảo vệ cấu hình, keys và secrets cần thiết bằng quy trình của tổ chức.
-4. Restore vào môi trường tách biệt, thử tải artifact Maven/npm/Docker, so checksum/digest và đo RPO/RTO.
+1. Document the map of repository → blob store → path/bucket → database.
+2. Back up the DB and blob locations **at nearly the same point in time** using procedures supported for PostgreSQL/H2 and your storage backend.
+3. Protect required configuration, keys, and secrets under organizational policy.
+4. Restore into an isolated environment, test downloading Maven/npm/Docker artifacts, compare checksums/digests, and measure RPO/RTO.
 
-Không coi bản snapshot storage là backup hoàn chỉnh khi chưa kiểm tra tính nhất quán của database và chưa thử phục hồi.
+Never treat a storage snapshot as a complete backup without checking database consistency and testing a restore.
 
-## 9. Đổi blob store của repository đã có dữ liệu
+## 9. Changing the Blob Store of an Existing Populated Repository
 
-Tạo repository mới và chọn blob store mới là thao tác đơn giản. Nhưng với repository đang lưu nhiều artifact, **đổi store là bài toán migration**. Không sửa trường path hoặc chép thư mục thủ công rồi hy vọng Nexus tìm thấy dữ liệu.
+Creating a new repository and choosing a new blob store is straightforward. For a repository already holding many artifacts, **changing the store is a migration task**. Do not edit the path field or copy folders manually hoping Nexus will find the data.
 
-Sonatype cung cấp task **`Admin - Change repository blob store`** cho **licensed Nexus Repository entitlements**; task chuyển các blob của repository sang store mới và duy trì khả năng truy cập trong quá trình di chuyển theo thiết kế. Các điều kiện quan trọng:
+Sonatype provides the **`Admin - Change repository blob store`** task for **licensed Nexus Repository entitlements**; by design, it moves a repository's blobs to a new store while maintaining accessibility during the move. Important conditions:
 
-- Task cần database H2 hoặc PostgreSQL; không áp dụng OrientDB cũ.
-- Support cho proxy từ `3.61.0`, cho group từ `3.65.0` và group yêu cầu PostgreSQL. Với group, task chuyển metadata riêng của group, không chuyển toàn bộ repository thành viên.
-- Các release cũ từng gặp vấn đề về tính toàn vẹn khi chạy task; **đọc release notes và advisory của đúng patch trước khi migration**, ưu tiên phiên bản đã vá.
-- Task có thể mất thời gian; cần dung lượng dự phòng và theo dõi tiến độ. Tránh chạy đồng thời task xung đột như `Admin - Compact blob store`, repair/reconcile liên quan.
-- Không xóa blob store nguồn khi còn repository tham chiếu hoặc task chưa hoàn tất và chưa kiểm chứng.
+- The task requires an H2 or PostgreSQL database; it does not apply to legacy OrientDB.
+- Supported for proxy repositories starting in `3.61.0`, and for group repositories starting in `3.65.0` (which requires PostgreSQL). For groups, the task moves metadata belonging to the group itself, not all member repositories.
+- Certain older releases had integrity bugs when running this task; **read the release notes and advisories for your exact patch before migrating**, preferring patched releases.
+- The task can take significant time; spare capacity and progress monitoring are required. Avoid running conflicting tasks concurrently, such as `Admin - Compact blob store` or related repair/reconcile tasks.
+- Do not delete the source blob store while repositories still reference it or before the task finishes and is verified.
 
-**Quy trình có kiểm soát:** sao lưu và thử restore → tạo store đích đủ quyền/dung lượng → cấu hình task theo edition/version → chạy trong change window → theo dõi log, dịch vụ và checksum → xác minh mapping đích → chỉ dọn store nguồn sau khi không còn tham chiếu.
+**Controlled workflow:** back up and test restore → create target store with sufficient permissions/capacity → configure task per edition/version → execute within a change window → monitor logs, service, and checksums → verify target mapping → clean up source store only after zero references remain.
 
-Nếu bản Nexus đang dùng không có tính năng migration, cần thiết kế phương án được hỗ trợ như tái phát hành artifact vào repository mới (khi còn nguồn build và quyền quản lý), đổi endpoint consumer có kế hoạch, hoặc chọn edition/phiên bản phù hợp. **Không chỉnh tay database và không di chuyển file blob bằng hệ điều hành** để thay thế quy trình hỗ trợ.
+If your Nexus release lacks the migration feature, design a supported alternative such as re-publishing artifacts into a new repository (when build sources and management permissions allow), shifting consumer endpoints in a planned cutover, or moving to an appropriate edition/version. **Never manually edit the database or move blob files via the OS** to replace a supported workflow.
 
-## 10. Những sai lầm và cách kiểm tra
+## 10. Common Mistakes and How to Verify
 
-| Sai lầm | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tạo blob store nhưng quên gán repository | Artifact vẫn lưu ở store cũ | Xác minh trường **Blob Store** của từng repository |
-| Chọn blob store mới cho group và nghĩ member tự chuyển | Hosted/proxy vẫn dùng store riêng | Kiểm tra từng member, phân biệt group repository và blob store group |
-| Nhập host path vào Nexus chạy Docker mà chưa mount | Nexus không thấy path hoặc ghi vào lớp tạm container | Dùng path trong container và volume/PVC bền vững |
-| Không cho OS user Nexus ghi thư mục | Upload lỗi 500/permission | Kiểm tra UID/GID, ACL, mount, SELinux, log |
-| Coi soft quota là giới hạn cứng | Disk vẫn đầy khi tiếp tục publish | Theo dõi filesystem, cảnh báo và quy trình mở rộng |
-| Xóa trực tiếp file blob để tiết kiệm disk | Metadata trỏ tới nội dung đã mất | Dùng cleanup và compact được hỗ trợ |
-| Chỉ backup file blobs | Thiếu metadata/quan hệ repository khi restore | Backup DB cùng blob và kiểm tra restore |
-| Đổi path của blob store đã dùng mà không migration | Artifact không tải được | Dùng quy trình di chuyển được hỗ trợ |
+| Creating a blob store but forgetting to assign the repository | Artifacts still save to the old store | Verify the **Blob Store** field of every repository |
+| Selecting a new blob store on a group and thinking members move automatically | Hosted/proxy members still use their own stores | Check each member; distinguish group repository from blob store group |
+| Entering a host path in Dockerized Nexus without mounting it | Nexus cannot find the path or writes to the container's ephemeral layer | Use the in-container path and a persistent volume/PVC |
+| Failing to grant write permission to the Nexus OS user | Uploads fail with 500/permission errors | Check UID/GID, ACLs, mounts, SELinux, logs |
+| Treating soft quota as a hard limit | Disk still fills up as publishes continue | Monitor filesystem, alerts, and capacity expansion procedures |
+| Deleting blob files directly to save disk | Metadata points to missing content | Use supported cleanup and compact tasks |
+| Backing up only blob files | Missing metadata/repository relationships on restore | Back up DB and blobs together and test restores |
+| Changing an active blob store's path without migrating | Artifacts fail to download | Use a supported migration workflow |
 
-## 11. Bài thực hành và phiếu nghiệm thu
+## 11. Lab Exercise and Acceptance Sheet
 
-**Lab:** Nexus Repository 3 self-hosted, quyền quản trị cần thiết, một filesystem bền vững, một Maven project thử nghiệm và hai tài khoản Nexus (publisher/consumer).
+**Lab:** Self-hosted Nexus Repository 3, required admin privileges, a persistent filesystem, a test Maven project, and two Nexus accounts (publisher/consumer).
 
-Các bước: (1) xác minh volume và OS account; (2) tạo `bs-maven-release` tại `/srv/nexus-blobs/maven-release`; (3) cấu hình soft quota; (4) tạo `maven-releases-lab` dùng blob store mới; (5) publish một release `com.acme:common-utils:2.0.0`; (6) tải lại bằng account chỉ đọc; (7) thử redeploy cùng version; (8) ghi kết quả quan sát và kế hoạch backup.
+Steps: (1) verify the volume and OS account; (2) create `bs-maven-release` at `/srv/nexus-blobs/maven-release`; (3) configure a soft quota; (4) create `maven-releases-lab` using the new blob store; (5) publish a release `com.acme:common-utils:2.0.0`; (6) download it with the read-only account; (7) attempt to redeploy the same version; (8) document observations and backup plan.
 
-| ID | Điều kiện PASS | Bằng chứng |
+| ID | PASS Criterion | Evidence |
 | --- | --- | --- |
-| `ST-01` | Blob store đúng tên, loại File, path hợp lệ | Trang Blob Stores và thông tin mount |
-| `ST-02` | OS user Nexus ghi được volume, quyền tối thiểu | `id`, `namei`, log Nexus không lỗi permission |
-| `ST-03` | Repository trỏ đến đúng store | Trường Blob Store của `maven-releases-lab` |
-| `ST-04` | Artifact publish/consume nguyên vẹn | CI logs, version, checksum/digest |
-| `ST-05` | Release không bị ghi đè | Kết quả deploy lần hai bị từ chối |
-| `ST-06` | Có giám sát/soft quota đúng kỳ vọng | Ngưỡng và nơi quan sát log/status được ghi lại |
-| `ST-07` | Có backup cùng metadata | Kế hoạch DB + blob và kết quả restore lab nếu khả thi |
+| `ST-01` | Blob store has exact name, File type, valid path | Blob Stores page and mount details |
+| `ST-02` | Nexus OS user can write to volume with least privilege | `id`, `namei`, Nexus logs free of permission errors |
+| `ST-03` | Repository points to the right store | Blob Store field of `maven-releases-lab` |
+| `ST-04` | Artifact published/consumed intact | CI logs, version, checksum/digest |
+| `ST-05` | Release cannot be overwritten | Second deploy attempt rejected |
+| `ST-06` | Monitoring/soft quota behaves as expected | Thresholds and observed log/status locations recorded |
+| `ST-07` | Backup paired with metadata | DB + blob plan and lab restore result if feasible |
 
-**Câu hỏi tự kiểm tra:** Vì sao tạo store không tự đưa artifact đến đó? Vì sao một group repository có blob store riêng nhưng member vẫn ở store cũ? Soft quota có ngăn đầy đĩa không? Vì sao cần backup DB lẫn blob? Trường hợp nào phải dùng migration chính thức thay vì sửa path?
+**Self-check questions:** Why doesn't creating a store automatically send artifacts there? Why can a group repository have its own blob store while members stay in old stores? Does soft quota prevent disk exhaustion? Why must both DB and blobs be backed up? When must an official migration be used instead of editing a path?
 
-Kết quả thực hành đạt khi người học **tạo đúng nơi lưu trữ, gán đúng repository, kiểm chứng đường publish/consume và có kế hoạch vận hành/khôi phục dữ liệu**.
+The lab passes when the learner **creates the right storage location, assigns the right repository, verifies publish/consume paths, and establishes an operations/recovery plan**.
 
-## 12. Tài liệu chính thức
+## 12. Official Documentation
 
-- [Sonatype — Storage Guide](https://help.sonatype.com/en/storage-guide.html): khái niệm và quan hệ giữa repository, blob store, database.
-- [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html): thao tác tạo file/S3 blob store, soft quota, group blob stores và lưu ý vận hành.
-- [Sonatype — Creating Repositories](https://help.sonatype.com/en/creating-repositories.html) và [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): chọn trường Blob Store khi tạo repository.
-- [Sonatype — Blob Store API](https://help.sonatype.com/en/blob-store-api.html) và [REST API Reference](https://help.sonatype.com/en/api-reference.html): quản trị blob store qua API.
-- [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): cleanup, soft delete và compact.
-- [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): backup nhất quán database và blob store.
-- [Sonatype — Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html): migration blob store cho repository hiện hữu và giới hạn theo phiên bản/edition.
+- [Sonatype — Storage Guide](https://help.sonatype.com/en/storage-guide.html): concepts and relationships among repositories, blob stores, and the database.
+- [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html): creating file/S3 blob stores, soft quotas, group blob stores, and operational notes.
+- [Sonatype — Creating Repositories](https://help.sonatype.com/en/creating-repositories.html) and [Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): selecting the Blob Store field when creating repositories.
+- [Sonatype — Blob Store API](https://help.sonatype.com/en/blob-store-api.html) and [REST API Reference](https://help.sonatype.com/en/api-reference.html): managing blob stores via API.
+- [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): cleanup, soft delete, and compact.
+- [Sonatype — Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): consistent backup of database and blob store.
+- [Sonatype — Change Repository Blob Store](https://help.sonatype.com/en/change-repository-blob-store.html): migrating blob stores for existing repositories and limits by version/edition.

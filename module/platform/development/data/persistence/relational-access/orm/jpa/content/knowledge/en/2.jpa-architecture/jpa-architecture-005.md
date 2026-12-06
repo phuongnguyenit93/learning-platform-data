@@ -1,42 +1,42 @@
-# Phân biệt quản lý entity và quản lý kết nối JDBC
+# Distinguishing Entity Management and JDBC Connection Management
 
-Trong kiến trúc JPA, hai khái niệm dễ bị nhầm lẫn là **quản lý entity** và **quản lý kết nối JDBC**. Cả hai đều tham gia quá trình lưu dữ liệu vào cơ sở dữ liệu quan hệ, nhưng chúng quản lý những tài nguyên khác nhau và giải quyết những vấn đề khác nhau.
+In JPA architecture, two concepts easily confused are **entity management** and **JDBC connection management**. Both participate in persisting data to a relational database, yet they manage different resources and solve different problems.
 
-- **Quản lý entity** trả lời: *Đối tượng Java nào đang được theo dõi? Trạng thái của nó thay đổi thế nào? Khi nào các thay đổi cần được đồng bộ thành câu lệnh SQL?*
-- **Quản lý kết nối JDBC** trả lời: *Ứng dụng lấy kết nối đến cơ sở dữ liệu ở đâu? Câu lệnh SQL chạy qua kết nối nào? Giao dịch được commit/rollback và kết nối được trả về pool ra sao?*
+- **Entity management** answers: *Which Java objects are being tracked? How does their state change? When do changes need to be synchronized into SQL statements?*
+- **JDBC connection management** answers: *Where does the application obtain database connections? Which connection executes SQL statements? How are transactions committed/rolled back and connections returned to the pool?*
 
-Hiểu sự khác biệt này giúp giải thích vì sao đổi một thuộc tính của entity có thể cập nhật cơ sở dữ liệu mà không viết câu lệnh `UPDATE`, vì sao gọi `flush()` chưa phải là `commit()`, và vì sao đóng `EntityManager` không đồng nghĩa với đóng toàn bộ connection pool.
+Understanding this difference helps explain why changing a property on an entity can update the database without writing an `UPDATE` statement, why calling `flush()` is not yet `commit()`, and why closing an `EntityManager` does not mean closing the entire connection pool.
 
-## 1. Hai tầng trách nhiệm trong cùng một luồng lưu trữ
+## 1. Two layers of responsibility in the same persistence flow
 
-Trong ứng dụng dùng JPA, lập trình viên thường thao tác ở tầng đối tượng. JPA provider (ví dụ Hibernate) quản lý persistence context, tạo SQL cần thiết và thường sử dụng JDBC để giao tiếp với cơ sở dữ liệu quan hệ.
+In an application using JPA, developers typically operate at the object layer. The JPA provider (e.g., Hibernate) manages the persistence context, generates the required SQL, and typically uses JDBC to communicate with the relational database.
 
 ~~~text
-Ứng dụng / tầng nghiệp vụ
+Application / business layer
     |
-    | thao tác đối tượng Java
+    | operates on Java objects
     v
 JPA API: EntityManager
     |
     v
 Persistence Context
-    |  theo dõi entity, nhận biết thay đổi, quyết định đồng bộ
+    |  tracks entities, detects changes, decides synchronization
     v
-JPA Provider / ORM (ví dụ Hibernate)
-    |  sinh và thực thi SQL
+JPA Provider / ORM (e.g., Hibernate)
+    |  generates and executes SQL
     v
 JDBC: DataSource -> Connection -> PreparedStatement
     |
     v
-Cơ sở dữ liệu quan hệ
+Relational database
 ~~~
 
-Nếu dùng JDBC trực tiếp, đường đi ngắn hơn ở tầng ứng dụng:
+If using JDBC directly, the path is shorter at the application layer:
 
 ~~~text
-Ứng dụng / tầng nghiệp vụ
+Application / business layer
     |
-    | tự viết SQL, tự gán tham số và đọc kết quả
+    | writes SQL manually, binds parameters, and reads results
     v
 DataSource / Connection Pool
     |
@@ -44,31 +44,31 @@ DataSource / Connection Pool
 JDBC: Connection -> PreparedStatement -> ResultSet
     |
     v
-Cơ sở dữ liệu quan hệ
+Relational database
 ~~~
 
-JPA và JDBC không phải hai loại kết nối cạnh tranh nhau. **JPA là API quản lý persistence và ánh xạ đối tượng–quan hệ; JDBC là API giao tiếp với cơ sở dữ liệu bằng SQL và kết nối.** Trong cách triển khai JPA quan hệ phổ biến, JPA provider sử dụng JDBC ở tầng thấp hơn.
+JPA and JDBC are not two competing connection types. **JPA is an API for persistence management and object-relational mapping; JDBC is an API for communicating with a database via SQL and connections.** In common relational JPA implementations, the JPA provider uses JDBC at a lower layer.
 
-### Bảng phân biệt nhanh
+### Quick comparison table
 
-| Góc nhìn | Quản lý entity với JPA | Quản lý kết nối với JDBC |
+| Perspective | Entity management with JPA | Connection management with JDBC |
 |---|---|---|
-| Đối tượng trung tâm | `EntityManager`, persistence context, entity | `DataSource`, `Connection`, `Statement`, `ResultSet` |
-| Tài nguyên được quản lý | Đối tượng Java và trạng thái của chúng | Kết nối/phiên làm việc với cơ sở dữ liệu và tài nguyên JDBC |
-| Cách làm việc | `persist`, `find`, `remove`, sửa thuộc tính entity | Viết SQL, bind tham số, chạy lệnh, đọc kết quả |
-| Theo dõi thay đổi đối tượng | Có, với entity đang ở trạng thái managed | Không; object Java là object thông thường |
-| Tạo câu lệnh SQL | Provider có thể tự sinh SQL từ thao tác entity | Lập trình viên chủ động viết SQL |
-| Đơn vị phạm vi | Persistence context, thường gắn với giao dịch hoặc `EntityManager` | Kết nối được mượn từ `DataSource`/pool, thường phục vụ một đơn vị công việc |
-| Giao dịch | Thông qua JPA/JTA/Spring; thay đổi entity được flush trong giao dịch | Qua `Connection` hoặc bộ quản lý giao dịch bên ngoài |
-| Giải phóng | Đóng `EntityManager`, kết thúc context theo cấu hình | Đóng `ResultSet`/`Statement`/`Connection`; connection pool thường nhận lại kết nối |
-| Liên kết một–một? | Không thể suy ra mỗi entity hay mỗi `EntityManager` có một kết nối riêng | Một kết nối có thể thực thi nhiều câu lệnh SQL |
-| Rủi ro hay gặp | Entity detached, dữ liệu stale, flush bất ngờ, N+1 query | Rò rỉ connection, quên rollback/close, SQL injection, sai phạm vi giao dịch |
+| Central objects | `EntityManager`, persistence context, entity | `DataSource`, `Connection`, `Statement`, `ResultSet` |
+| Managed resource | Java objects and their states | Database connections/sessions and JDBC resources |
+| Way of working | `persist`, `find`, `remove`, modifying entity properties | Writing SQL, binding parameters, running statements, reading results |
+| Object change tracking | Yes, for entities in the managed state | No; Java objects are plain objects |
+| SQL generation | Provider can generate SQL from entity operations | Developer writes SQL explicitly |
+| Unit of scope | Persistence context, typically tied to a transaction or `EntityManager` | Connection borrowed from `DataSource`/pool, typically serving a unit of work |
+| Transactions | Via JPA/JTA/Spring; entity changes are flushed within the transaction | Via `Connection` or an external transaction manager |
+| Resource release | Close `EntityManager`, end context per configuration | Close `ResultSet`/`Statement`/`Connection`; connection pool typically reclaims the connection |
+| One-to-one link? | Cannot infer that each entity or `EntityManager` has its own connection | One connection can execute many SQL statements |
+| Common risks | Detached entities, stale data, unexpected flush, N+1 queries | Connection leaks, forgotten rollback/close, SQL injection, wrong transaction scope |
 
-## 2. Quản lý entity: Persistence context theo dõi *đối tượng*
+## 2. Entity management: the persistence context tracks *objects*
 
-### 2.1. Entity là gì?
+### 2.1. What is an entity?
 
-Một entity là lớp Java được ánh xạ với dữ liệu bền vững. Ví dụ:
+An entity is a Java class mapped to persistent data. For example:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -89,7 +89,7 @@ public class Customer {
     private String name;
 
     protected Customer() {
-        // Constructor cho JPA
+        // Constructor for JPA
     }
 
     public Customer(String name) {
@@ -110,59 +110,59 @@ public class Customer {
 }
 ~~~
 
-`@Entity` chỉ ra rằng lớp có thể được JPA quản lý và ánh xạ với bảng. Tuy nhiên, **một object được tạo từ lớp entity chưa chắc đang được JPA theo dõi**. Điều này phụ thuộc vào trạng thái của object trong persistence context.
+`@Entity` indicates that the class can be managed by JPA and mapped to a table. However, **an object instantiated from an entity class is not necessarily being tracked by JPA**. This depends on the object's state in the persistence context.
 
-### 2.2. Persistence context là gì?
+### 2.2. What is a persistence context?
 
-*Persistence context* là môi trường mà JPA provider dùng để quản lý một tập entity. Một `EntityManager` làm việc với một persistence context; context đó giữ thông tin nhận dạng và trạng thái của các entity được quản lý.
+A *persistence context* is the environment a JPA provider uses to manage a set of entities. An `EntityManager` works with a persistence context; that context holds the identity information and state of managed entities.
 
-Các tính chất chính:
+Key properties:
 
-1. **Identity trong context:** đối với cùng một loại entity và cùng khóa chính, context duy trì một instance managed tương ứng. Hai lần `find` trong cùng context thường trả về chính cùng object Java đó.
-2. **Dirty checking:** provider phát hiện các thuộc tính của managed entity đã đổi và lập kế hoạch SQL cập nhật khi đồng bộ.
-3. **First-level cache:** entity đã quản lý có thể được trả về ngay từ context mà không cần chạy lại `SELECT`, tùy thao tác.
-4. **Unit of work:** nhiều thay đổi trên các entity có thể được đồng bộ thành SQL tại thời điểm flush, thay vì mỗi lần gọi setter đều gửi một câu SQL.
+1. **Identity within context:** for the same entity type and primary key, the context maintains one corresponding managed instance. Two `find` calls in the same context typically return the exact same Java object.
+2. **Dirty checking:** the provider detects modified properties on managed entities and schedules update SQL upon synchronization.
+3. **First-level cache:** an already-managed entity can be returned directly from the context without re-running `SELECT`, depending on the operation.
+4. **Unit of work:** multiple changes across entities can be synchronized into SQL at flush time rather than sending a SQL statement on every setter call.
 
-Đây là quản lý **trạng thái đối tượng ở tầng ứng dụng**, không phải thao tác cấp phát hay duy trì socket kết nối cơ sở dữ liệu.
+This is **object state management at the application layer**, not allocating or maintaining database connection sockets.
 
-### 2.3. Bốn trạng thái thường gặp của entity
+### 2.3. Four common entity states
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 |---|---|---|
-| **New / transient** | Object mới tạo, chưa thuộc persistence context | `new Customer("Lan")` |
-| **Managed / persistent** | Được context theo dõi; thay đổi có thể được đồng bộ | Kết quả `em.find(Customer.class, id)` hoặc entity được `persist` |
-| **Detached** | Từng được quản lý nhưng hiện nằm ngoài context đó | Sau `em.detach(entity)`, `em.clear()` hoặc đóng context |
-| **Removed** | Entity managed đã được đánh dấu xóa trong context | `em.remove(entity)` trước khi hoàn thành xóa |
+| **New / transient** | Newly created object, not yet in a persistence context | `new Customer("Lan")` |
+| **Managed / persistent** | Tracked by a context; changes can be synchronized | Result of `em.find(Customer.class, id)` or entity passed to `persist` |
+| **Detached** | Previously managed, but currently outside that context | After `em.detach(entity)`, `em.clear()`, or closing the context |
+| **Removed** | Managed entity marked for deletion in the context | `em.remove(entity)` before deletion completes |
 
-Một số phép chuyển trạng thái cần nhớ:
+Some state transitions to remember:
 
 ~~~text
 new -- persist() ----------> managed
 managed -- remove() -------> removed
 managed -- detach()/clear()
-        hoặc đóng context --> detached
-detached -- merge() -------> trả về một instance managed
+        or close context --> detached
+detached -- merge() -------> returns a managed instance
 ~~~
 
-Chú ý `merge(detached)` **trả về instance managed** chứa trạng thái được hợp nhất; object detached truyền vào không tự động trở thành managed. Sau đó, nên tiếp tục làm việc với giá trị trả về:
+Note that `merge(detached)` **returns a managed instance** containing the merged state; the detached object passed in does not automatically become managed. Afterward, continue working with the returned value:
 
 ~~~java
 Customer managed = em.merge(detachedCustomer);
-managed.setName("Tên đã sửa");
+managed.setName("Updated name");
 ~~~
 
-`remove()` yêu cầu đối tượng managed; nếu muốn xóa một detached entity, cần lấy lại managed instance phù hợp trong context trước.
+`remove()` requires a managed object; if you want to delete a detached entity, first obtain the corresponding managed instance in the context.
 
-### 2.4. Dirty checking: vì sao không cần viết UPDATE?
+### 2.4. Dirty checking: why is there no need to write UPDATE?
 
-Giả sử `customer` đã là managed entity trong một giao dịch:
+Suppose `customer` is already a managed entity within a transaction:
 
 ~~~java
 Customer customer = em.find(Customer.class, 42L);
-customer.setName("Lan Nguyễn");
+customer.setName("Lan Nguyen");
 ~~~
 
-Không có `em.update(customer)` trong JPA chuẩn. Khi flush, JPA provider có thể phát hiện `name` thay đổi và tạo SQL tương ứng:
+There is no `em.update(customer)` in standard JPA. On flush, the JPA provider can detect that `name` changed and generate corresponding SQL:
 
 ~~~sql
 UPDATE customer
@@ -170,13 +170,13 @@ SET name = ?
 WHERE id = ?;
 ~~~
 
-SQL bên trên minh họa ý tưởng; SQL thực tế còn phụ thuộc provider, mapping, chiến lược cập nhật và cấu hình. Nếu có `@Version`, SQL còn có thể tham gia cơ chế optimistic locking.
+The SQL above illustrates the idea; actual SQL depends on the provider, mapping, update strategy, and configuration. If `@Version` is present, the SQL may also participate in optimistic locking.
 
-**Điều kiện quan trọng:** entity phải đang managed, và thao tác ghi cần nằm trong một giao dịch hợp lệ. Sửa một entity detached không tự động phát sinh cập nhật trong cơ sở dữ liệu.
+**Important condition:** the entity must be managed, and the write operation must take place inside a valid transaction. Modifying a detached entity does not automatically trigger an update in the database.
 
-## 3. Ví dụ JPA: cập nhật bằng trạng thái đối tượng
+## 3. JPA example: updating via object state
 
-Ví dụ sau dùng **resource-local transaction** của JPA. `EntityManagerFactory` (`emf`) được khởi tạo và cấu hình ở cấp ứng dụng, không nên tạo mới cho mỗi lần gọi hàm.
+The following example uses JPA's **resource-local transaction**. `EntityManagerFactory` (`emf`) is initialized and configured at the application level and should not be recreated per method call.
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -202,8 +202,8 @@ public class CustomerJpaService {
                 throw new IllegalArgumentException("Customer not found: " + id);
             }
 
-            customer.setName(newName); // Managed entity: JPA theo dõi thay đổi
-            tx.commit();               // Provider flush khi cần, rồi commit
+            customer.setName(newName); // Managed entity: JPA tracks change
+            tx.commit();               // Provider flushes when needed, then commits
         } catch (RuntimeException ex) {
             if (tx.isActive()) {
                 tx.rollback();
@@ -216,30 +216,30 @@ public class CustomerJpaService {
 }
 ~~~
 
-Trình tự tư duy đúng:
+Proper mental sequence:
 
-1. `emf.createEntityManager()` tạo một `EntityManager` và ngữ cảnh quản lý entity phù hợp.
-2. `tx.begin()` bắt đầu giao dịch JPA resource-local.
-3. `em.find(...)` lấy `Customer` và đưa entity vào trạng thái managed (nếu tìm thấy).
-4. `customer.setName(...)` chỉ thay đổi object Java; provider đánh dấu hoặc nhận biết sự khác biệt theo cơ chế dirty checking.
-5. Khi cần flush (thường trước hoặc trong commit), provider chuyển thay đổi thành SQL, thực thi thông qua JDBC.
-6. `tx.commit()` yêu cầu hoàn tất giao dịch. `em.close()` kết thúc `EntityManager`; việc cung cấp và giải phóng kết nối vật lý thuộc hạ tầng bên dưới.
+1. `emf.createEntityManager()` creates an `EntityManager` and an appropriate entity management context.
+2. `tx.begin()` starts a resource-local JPA transaction.
+3. `em.find(...)` fetches `Customer` and puts the entity into the managed state (if found).
+4. `customer.setName(...)` only mutates the Java object; the provider marks or detects the difference via dirty checking.
+5. When flushing is needed (usually before or during commit), the provider translates changes into SQL and executes them via JDBC.
+6. `tx.commit()` requests transaction completion. `em.close()` ends the `EntityManager`; providing and releasing physical connections belong to the underlying infrastructure.
 
-Ví dụ này giả định cấu hình JPA sử dụng `RESOURCE_LOCAL`. Với JTA hoặc framework quản lý giao dịch, không tự gọi `getTransaction()` theo cách này.
+This example assumes the JPA configuration uses `RESOURCE_LOCAL`. With JTA or a framework-managed transaction manager, do not call `getTransaction()` manually like this.
 
-## 4. Quản lý kết nối JDBC: tài nguyên và câu lệnh SQL
+## 4. JDBC connection management: resources and SQL statements
 
-### 4.1. Vai trò của các thành phần JDBC
+### 4.1. Roles of JDBC components
 
-- `DataSource`: nguồn cấp kết nối; thường được cấu hình với connection pool.
-- `Connection`: đại diện cho một kết nối/session JDBC, nơi các câu lệnh SQL và điều khiển giao dịch được thực hiện.
-- `PreparedStatement`: câu SQL có tham số được bind an toàn, tránh ghép chuỗi trực tiếp từ dữ liệu người dùng.
-- `ResultSet`: kết quả truy vấn mà lập trình viên phải đọc và ánh xạ thành dữ liệu/object.
-- Connection pool: tái sử dụng các kết nối vật lý, giảm chi phí mở kết nối mới.
+- `DataSource`: connection provider; usually configured with a connection pool.
+- `Connection`: represents a JDBC connection/session where SQL statements and transaction control are performed.
+- `PreparedStatement`: SQL statement with safely bound parameters, avoiding direct string concatenation from user data.
+- `ResultSet`: query results that the developer must read and map into data/objects.
+- Connection pool: reuses physical connections, reducing the overhead of opening new connections.
 
-`Connection` **không biết** object `Customer` nào đang là managed hay detached. Nó chỉ thực hiện lệnh SQL và các thao tác transaction/JDBC khác.
+`Connection` **does not know** which `Customer` object is managed or detached. It only executes SQL commands and other transaction/JDBC operations.
 
-### 4.2. Cùng nghiệp vụ, viết bằng JDBC thuần
+### 4.2. Same business task, written in plain JDBC
 
 ~~~java
 import javax.sql.DataSource;
@@ -288,36 +288,36 @@ public class CustomerJdbcService {
 }
 ~~~
 
-Ở đây, lập trình viên trực tiếp xác định:
+Here, the developer directly specifies:
 
-1. Khi nào mượn `Connection` từ `DataSource`.
-2. Khi nào tắt auto-commit và bắt đầu phạm vi transaction.
-3. SQL nào chạy, bind tham số gì, có bao nhiêu bản ghi bị tác động.
-4. Khi nào gọi `commit()` hoặc `rollback()`.
-5. Khi nào đóng `PreparedStatement` và `Connection` bằng `try-with-resources`.
+1. When to borrow a `Connection` from `DataSource`.
+2. When to disable auto-commit and start the transaction scope.
+3. Which SQL runs, what parameters are bound, and how many rows are affected.
+4. When to call `commit()` or `rollback()`.
+5. When to close `PreparedStatement` and `Connection` via `try-with-resources`.
 
-Nếu `DataSource` dùng connection pool, `connection.close()` thường **trả kết nối về pool** thay vì đóng kết nối vật lý vĩnh viễn. Đây vẫn là thao tác thiết yếu để tránh cạn pool. Ví dụ trên dùng JDBC độc lập; trong Spring có thể để transaction manager điều khiển giao dịch và sử dụng `JdbcTemplate` hoặc cơ chế JDBC phù hợp thay vì tự commit/close connection được framework quản lý.
+If `DataSource` uses a connection pool, `connection.close()` typically **returns the connection to the pool** instead of closing the physical connection permanently. This remains essential to prevent pool exhaustion. The example above uses standalone JDBC; in Spring, you can let the transaction manager control transactions and use `JdbcTemplate` or an appropriate JDBC mechanism rather than manually committing/closing a framework-managed connection.
 
-### 4.3. Điểm khác biệt rõ nhất giữa hai ví dụ
+### 4.3. Clearest difference between the two examples
 
-Nghiệp vụ giống nhau: đổi tên một khách hàng theo ID.
+The business requirement is the same: rename a customer by ID.
 
-- **JPA:** truy xuất `Customer` → sửa thuộc tính Java → persistence context theo dõi → provider sinh/thực thi `UPDATE`.
-- **JDBC:** lấy connection → chuẩn bị `UPDATE` → bind tên và ID → gọi `executeUpdate()` → commit.
+- **JPA:** retrieve `Customer` -> modify Java property -> persistence context tracks -> provider generates/executes `UPDATE`.
+- **JDBC:** acquire connection -> prepare `UPDATE` -> bind name and ID -> call `executeUpdate()` -> commit.
 
-JPA giảm lượng code ánh xạ object và đồng bộ trạng thái. JDBC cho quyền kiểm soát trực tiếp SQL và cách chạy SQL. Ở tầng thực thi, cả hai đều phải tôn trọng ranh giới giao dịch của cơ sở dữ liệu.
+JPA reduces object mapping and state synchronization boilerplate. JDBC gives direct control over SQL and how it runs. At the execution layer, both must respect database transaction boundaries.
 
-## 5. Flush, commit và connection không phải một khái niệm
+## 5. Flush, commit, and connection are not one concept
 
-Ba hành động dưới đây thường xuất hiện gần nhau nhưng có ý nghĩa khác nhau:
+The three actions below often appear close together yet mean different things:
 
-| Hành động | Ý nghĩa | Có làm dữ liệu được commit bền vững ngay không? |
+| Action | Meaning | Does it immediately commit data durably? |
 |---|---|---|
-| `em.flush()` | Đồng bộ các thay đổi đang chờ trong persistence context thành lệnh SQL gửi tới DB | **Không.** Giao dịch vẫn có thể rollback |
-| `tx.commit()` / transaction manager commit | Yêu cầu hoàn tất giao dịch thành công, thường kéo theo flush cần thiết | **Có**, nếu commit thành công theo ngữ nghĩa giao dịch DB |
-| `connection.close()` | Giải phóng tài nguyên JDBC/hoàn trả connection về pool | **Không thay thế commit.** Không được trông cậy vào close để commit |
+| `em.flush()` | Synchronizes pending changes in the persistence context into SQL statements sent to the DB | **No.** The transaction can still roll back |
+| `tx.commit()` / transaction manager commit | Requests successful completion of the transaction, usually triggering needed flushes | **Yes**, if commit succeeds per DB transaction semantics |
+| `connection.close()` | Releases JDBC resources/returns connection to pool | **Does not replace commit.** Never rely on close to commit |
 
-Ví dụ:
+Example:
 
 ~~~java
 tx.begin();
@@ -325,65 +325,65 @@ tx.begin();
 Customer customer = em.find(Customer.class, 42L);
 customer.setName("Lan");
 
-em.flush();   // SQL UPDATE có thể đã chạy trong giao dịch
-tx.rollback(); // UPDATE bị hủy bởi rollback
+em.flush();    // SQL UPDATE may have run inside the transaction
+tx.rollback(); // UPDATE is discarded by rollback
 ~~~
 
-Sau `flush()`, những thay đổi có thể đã đến cơ sở dữ liệu trong transaction hiện tại, nhưng transaction vẫn chưa được xác nhận. Hành vi nhìn thấy dữ liệu từ transaction khác phụ thuộc mức cô lập và DB.
+After `flush()`, changes may have reached the database within the current transaction, yet the transaction is still unconfirmed. Visibility to other transactions depends on the isolation level and DBMS.
 
-Ngược lại, `persist()` hay setter **không bảo đảm** SQL chỉ chạy lúc commit. Provider có thể thực thi SQL sớm hơn để lấy ID được sinh bởi database (chẳng hạn một số cách dùng `IDENTITY`), khi truy vấn cần đồng bộ dữ liệu, hoặc khi gọi `flush()`. Không nên xây dựng logic dựa vào một thời điểm phát SQL cố định mà JPA không bảo đảm.
+Conversely, `persist()` or setters **do not guarantee** SQL only runs at commit. The provider may execute SQL earlier to fetch DB-generated IDs (such as some `IDENTITY` usages), when a query requires data synchronization, or when `flush()` is called. Do not build logic around a fixed SQL emission point that JPA does not guarantee.
 
 ### Flush mode
 
-Trong JPA, `FlushModeType.AUTO` cho phép provider đồng bộ khi cần để kết quả truy vấn nhất quán với các thay đổi trong context; `COMMIT` đẩy trọng tâm đồng bộ về thời điểm commit, với một số hạn chế/khác biệt về khả năng hiển thị thay đổi trong các truy vấn chạy trước commit. Dù ở chế độ nào, **flush vẫn không tương đương commit**.
+In JPA, `FlushModeType.AUTO` allows the provider to synchronize when needed so query results stay consistent with context changes; `COMMIT` shifts synchronization focus to commit time, with certain limitations/differences in visibility of changes to queries executed prior to commit. Regardless of mode, **flush is still not equivalent to commit**.
 
-## 6. Vòng đời entity, persistence context và connection có thể khác nhau
+## 6. Entity, persistence context, and connection lifecycles can differ
 
-Có ít nhất bốn vòng đời cần phân biệt:
+There are at least four lifecycles to distinguish:
 
 ~~~text
-Entity Java:
-    được new -> managed -> detached / removed
+Java Entity:
+    instantiated with new -> managed -> detached / removed
 
 Persistence context:
-    được tạo -> quản lý nhiều entity -> clear / đóng
+    created -> manages multiple entities -> cleared / closed
 
-Giao dịch:
-    begin -> thực thi / flush -> commit hoặc rollback
+Transaction:
+    begin -> execute / flush -> commit or rollback
 
 JDBC Connection:
-    được lấy từ pool -> thực thi SQL -> đóng handle / trả pool
+    acquired from pool -> executes SQL -> close handle / returned to pool
 ~~~
 
-Các vòng đời này có thể trùng một phần, nhưng không nên giả định chúng luôn bắt đầu và kết thúc cùng lúc.
+These lifecycles may overlap partially, but do not assume they always start and end at the same time.
 
-**Ví dụ 1: hai entity dùng chung một context.** Một `EntityManager` có thể quản lý hàng chục `Customer` trong cùng một giao dịch; không có nghĩa là cần một connection cho mỗi entity.
+**Example 1: multiple entities share one context.** One `EntityManager` can manage dozens of `Customer` instances within a single transaction; that does not mean one connection is needed per entity.
 
-**Ví dụ 2: context tồn tại trước khi cần SQL.** Trong một số cấu hình, JPA provider có thể tạo `EntityManager` nhưng chỉ lấy JDBC connection khi thật sự cần truy vấn hoặc flush. Thời điểm mượn/trả connection còn tùy provider, connection handling mode, transaction và pool.
+**Example 2: context exists before SQL is needed.** In some configurations, a JPA provider can create an `EntityManager` but acquire a JDBC connection only when querying or flushing is actually needed. Exactly when connections are borrowed/returned depends on the provider, connection handling mode, transaction, and pool.
 
-**Ví dụ 3: đóng context không đóng pool.** `em.close()` kết thúc vòng đời `EntityManager` và ngữ cảnh tương ứng. `EntityManagerFactory` và pool có vòng đời dài hơn, thường được đóng khi ứng dụng dừng. Không nên suy luận rằng `em.close()` gọi trực tiếp một thao tác đóng socket nhất định.
+**Example 3: closing a context does not close the pool.** `em.close()` ends the lifecycle of the `EntityManager` and its context. `EntityManagerFactory` and the pool have longer lifetimes, typically closed on application shutdown. Do not assume `em.close()` directly triggers a specific socket-close operation.
 
-**Ví dụ 4: context sống qua nhiều thời điểm.** JPA hỗ trợ transaction-scoped persistence context và extended persistence context. Với một số phạm vi, vòng đời context có thể không trùng hoàn toàn với một giao dịch; cấu hình và container quyết định hành vi cụ thể.
+**Example 4: context spanning multiple points in time.** JPA supports transaction-scoped and extended persistence contexts. In some scopes, context lifetime may not match a single transaction one-for-one; configuration and container rules determine concrete behavior.
 
-### Quy tắc về đồng thời
+### Concurrency rules
 
-`EntityManagerFactory` được thiết kế để chia sẻ giữa các luồng và thường sống suốt vòng đời ứng dụng. **`EntityManager` không thread-safe**; đừng chia sẻ một instance tự quản lý giữa nhiều request/luồng. Tương tự, không nên chia sẻ một `Connection` JDBC đang dùng giữa các luồng xử lý độc lập nếu không có cơ chế điều phối được thiết kế rõ ràng.
+`EntityManagerFactory` is designed to be shared across threads and typically lives for the lifetime of the application. **`EntityManager` is not thread-safe**; do not share an application-managed instance across multiple requests/threads. Likewise, do not share an active JDBC `Connection` across independent processing threads without an explicitly designed coordination mechanism.
 
-## 7. Ai là người điều khiển transaction?
+## 7. Who controls transactions?
 
-Quản lý entity không tự động giải quyết mọi trách nhiệm transaction. Khi JPA sử dụng JDBC, giao dịch thật vẫn phải được điều phối ở tầng transaction manager và cơ sở dữ liệu.
+Entity management does not automatically solve all transaction responsibilities. When JPA uses JDBC, actual transactions still must be coordinated at the transaction manager and database layers.
 
-| Môi trường | Ai thường mở/đóng transaction? | Code ứng dụng thường thao tác gì? |
+| Environment | Who typically opens/closes transactions? | What does application code typically do? |
 |---|---|---|
-| JPA `RESOURCE_LOCAL` thuần | `EntityTransaction` | `begin()`, `commit()`, `rollback()` |
-| JPA với JTA/container | JTA/container | Khai báo/điều phối transaction theo mô hình container |
-| Spring + JPA | Spring transaction manager | Thường dùng `@Transactional` |
-| JDBC thuần không có framework | Code dùng `Connection` | `setAutoCommit(false)`, `commit()`, `rollback()` |
-| Spring JDBC | Spring transaction manager | Dùng `@Transactional`, `JdbcTemplate`/`DataSourceUtils` phù hợp |
+| Plain JPA `RESOURCE_LOCAL` | `EntityTransaction` | `begin()`, `commit()`, `rollback()` |
+| JPA with JTA/container | JTA/container | Declares/coordinates transactions per container model |
+| Spring + JPA | Spring transaction manager | Typically uses `@Transactional` |
+| Plain JDBC without framework | Code using `Connection` | `setAutoCommit(false)`, `commit()`, `rollback()` |
+| Spring JDBC | Spring transaction manager | Uses `@Transactional`, `JdbcTemplate`/`DataSourceUtils` as appropriate |
 
-Một transaction có thể bao gồm nhiều thay đổi entity và nhiều câu lệnh SQL. Mỗi `EntityManager` hoặc mỗi câu lệnh `UPDATE` **không mặc nhiên là một transaction riêng**.
+One transaction can span multiple entity changes and multiple SQL statements. Each `EntityManager` or each `UPDATE` statement **is not automatically a separate transaction**.
 
-### Ví dụ Spring Boot + JPA
+### Spring Boot + JPA example
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -408,81 +408,81 @@ public class CustomerService {
 }
 ~~~
 
-Trong trường hợp thông thường, Spring mở/ghép transaction quanh lời gọi phương thức qua proxy, cung cấp `EntityManager` phù hợp với transaction và commit/rollback theo cấu hình. Do đó, code nghiệp vụ không cần tự gọi `entityManager.close()` hay `getTransaction().commit()`.
+In the typical case, Spring opens/joins a transaction around the method call via a proxy, provides an `EntityManager` aligned with the transaction, and commits/rolls back according to configuration. Thus, business code does not need to call `entityManager.close()` or `getTransaction().commit()` itself.
 
-Cần lưu ý: `@Transactional` có hiệu lực theo cơ chế AOP/proxy và cấu hình transaction; ví dụ một lời gọi nội bộ đến phương thức khác trên cùng instance (*self-invocation*) thường không đi qua proxy. Ngoài ra, các quy tắc rollback của Spring có thể phụ thuộc loại exception và cấu hình.
+Note: `@Transactional` takes effect via AOP/proxy mechanisms and transaction configuration; for instance, an internal call to another method on the same instance (*self-invocation*) typically bypasses the proxy. Also, Spring's rollback rules can depend on exception types and configuration.
 
-## 8. Khi kết hợp JPA và JDBC trong cùng ứng dụng
+## 8. Combining JPA and JDBC in the same application
 
-Kết hợp hai API là hợp lệ: dùng JPA cho entity nghiệp vụ và JDBC cho truy vấn/batch SQL đặc biệt. Tuy nhiên phải hiểu hai hệ thống quản lý trạng thái khác nhau.
+Combining both APIs is valid: using JPA for domain entities and JDBC for specialized queries/batch SQL. However, you must understand that the two systems manage state differently.
 
-### 8.1. Đồng bộ giao dịch
+### 8.1. Transaction synchronization
 
-Nếu một nghiệp vụ thực hiện cả `EntityManager` và `JdbcTemplate`, muốn chúng tham gia **cùng một transaction**, cần cấu hình đúng `DataSource`, transaction manager và cách lấy connection. Trong cấu hình Spring phù hợp, `JpaTransactionManager` có thể phối hợp JDBC truy cập cùng `DataSource`, và `JdbcTemplate` dùng connection được Spring quản lý.
+If one business operation uses both `EntityManager` and `JdbcTemplate`, and you want them to participate in **the same transaction**, you must properly configure the `DataSource`, transaction manager, and connection acquisition. In a suitable Spring setup, `JpaTransactionManager` can coordinate JDBC accesses against the same `DataSource`, and `JdbcTemplate` uses the Spring-managed connection.
 
-Tự gọi `dataSource.getConnection()` rồi `commit()` trong lúc Spring đang quản lý transaction có thể tạo một transaction độc lập hoặc phá vỡ giả định đồng bộ, tùy cấu hình. Không được mặc định rằng có cùng URL database là chắc chắn cùng transaction.
+Manually calling `dataSource.getConnection()` and `commit()` while Spring is managing a transaction can create an independent transaction or break synchronization assumptions, depending on configuration. Never assume that pointing to the same database URL guarantees sharing the same transaction.
 
-### 8.2. Persistence context có thể chưa biết về thay đổi JDBC
+### 8.2. The persistence context may not know about JDBC changes
 
-Ví dụ cùng một transaction:
+Example within the same transaction:
 
-1. JPA đã `find` một `Customer`, instance `customer` đang managed.
-2. Một câu SQL JDBC trực tiếp chạy `UPDATE customer SET name = ... WHERE id = ...`.
-3. Object `customer` trong persistence context **không tự cập nhật thuộc tính** chỉ vì JDBC đã đổi bản ghi ở DB.
+1. JPA has already `find`-loaded a `Customer`; the `customer` instance is managed.
+2. Direct JDBC SQL runs `UPDATE customer SET name = ... WHERE id = ...`.
+3. The `customer` object in the persistence context **does not automatically update its properties** simply because JDBC changed the DB record.
 
-Khi cần đọc lại trạng thái DB, cân nhắc `em.refresh(customer)`, `em.clear()` rồi truy vấn lại, hoặc thiết kế lại thứ tự cập nhật. Cũng phải tính đến việc flush muộn của JPA có thể ghi đè giá trị do JDBC vừa thay đổi nếu hai đường ghi cùng cột.
+When you need to re-read DB state, consider `em.refresh(customer)`, `em.clear()` followed by re-querying, or redesigning update ordering. You must also account for a late JPA flush overwriting values just changed by JDBC if both paths write the same column.
 
-Theo chiều ngược lại, nếu JDBC cần nhìn thấy dữ liệu mà JPA vừa thay đổi nhưng vẫn còn trong persistence context, có thể cần `em.flush()` trước khi chạy JDBC SQL. Điều kiện là chúng thật sự tham gia cùng transaction và cùng cơ sở dữ liệu theo cấu hình.
+Conversely, if JDBC needs to see data JPA just modified that still resides in the persistence context, you may need `em.flush()` before running JDBC SQL, provided both truly participate in the same transaction and same database per configuration.
 
-### 8.3. Bulk JPQL cũng cần lưu ý
+### 8.3. Bulk JPQL also requires attention
 
-Không chỉ JDBC trực tiếp: các câu `UPDATE`/`DELETE` hàng loạt bằng JPQL có thể thao tác trực tiếp trên database và **bỏ qua đồng bộ từng managed entity trong context**. Sau bulk operation, cần chủ động xử lý trạng thái context để tránh đọc dữ liệu cũ.
+Not only direct JDBC: JPQL bulk `UPDATE`/`DELETE` statements can operate directly against the database and **bypass synchronizing individual managed entities in the context**. After a bulk operation, proactively manage context state to avoid reading stale data.
 
-## 9. Những nhầm lẫn phổ biến
+## 9. Common misconceptions
 
-| Nhận định | Điều cần hiểu |
+| Claim | What to understand |
 |---|---|
-| “Mỗi entity giữ một JDBC connection.” | Sai. Entity là object được context quản lý, không sở hữu connection. |
-| “EntityManager chính là Connection.” | Sai. `EntityManager` là API persistence; `Connection` là tài nguyên JDBC. |
-| “Gọi setter trên mọi `@Entity` đều lưu DB.” | Sai. Dirty checking áp dụng cho **managed** entity trong điều kiện phù hợp; detached entity không tự đồng bộ. |
-| “`persist()` luôn INSERT ngay lập tức.” | Không được bảo đảm; thời điểm thực thi SQL phụ thuộc provider, flush và cách sinh ID. |
-| “`flush()` nghĩa là đã commit.” | Sai. Flush gửi SQL nhưng transaction vẫn có thể rollback. |
-| “`em.clear()` trả connection về pool.” | Không phải ngữ nghĩa của `clear()`; nó detach các entity trong context. |
-| “Đóng `Connection` làm mất object Java.” | Không. Object vẫn tồn tại trên heap; JDBC không theo dõi lifecycle entity. |
-| “JDBC không thể có transaction.” | Sai. JDBC có `setAutoCommit`, `commit`, `rollback` hoặc tham gia transaction manager. |
-| “Đã dùng JPA thì không cần biết JDBC.” | Không nên. Debug connection pool, timeout, isolation, lock và SQL vẫn cần hiểu tầng JDBC/DB. |
-| “JPA lúc nào cũng chạy ít SQL hơn JDBC.” | Không chắc. Lazy loading, N+1 queries và flush có thể tạo nhiều SQL; cần đo và tối ưu theo truy vấn thực tế. |
+| "Each entity holds a JDBC connection." | False. An entity is an object managed by a context; it does not own a connection. |
+| "EntityManager is the Connection." | False. `EntityManager` is a persistence API; `Connection` is a JDBC resource. |
+| "Calling a setter on any `@Entity` saves to DB." | False. Dirty checking applies to **managed** entities under proper conditions; detached entities do not auto-sync. |
+| "`persist()` always INSERTs immediately." | Not guaranteed; SQL execution timing depends on provider, flush, and ID generation. |
+| "`flush()` means committed." | False. Flush sends SQL, but the transaction can still roll back. |
+| "`em.clear()` returns the connection to the pool." | Not the semantics of `clear()`; it detaches entities in the context. |
+| "Closing `Connection` destroys Java objects." | No. Objects remain on the heap; JDBC does not track entity lifecycles. |
+| "JDBC cannot have transactions." | False. JDBC has `setAutoCommit`, `commit`, `rollback`, or participates in a transaction manager. |
+| "Once using JPA, you don't need to know JDBC." | Unwise. Debugging connection pools, timeouts, isolation, locks, and SQL still requires understanding the JDBC/DB layer. |
+| "JPA always runs fewer SQL statements than JDBC." | Not necessarily. Lazy loading, N+1 queries, and flushes can generate many SQL statements; measure and optimize based on actual queries. |
 
-## 10. Chọn cách tiếp cận và kiểm tra lỗi theo đúng tầng
+## 10. Choosing an approach and troubleshooting at the right layer
 
-**Ưu tiên JPA** khi mô hình nghiệp vụ có nhiều entity và quan hệ, cần theo dõi thay đổi, mapping, cache cấp một, cascade hoặc optimistic locking. Đây là lựa chọn tự nhiên cho phần lớn nghiệp vụ CRUD và domain model, miễn là nắm được ranh giới transaction và số truy vấn thực tế.
+**Prefer JPA** when the domain model has many entities and relationships and needs change tracking, mapping, first-level caching, cascades, or optimistic locking. It is the natural choice for most CRUD and domain model workflows, provided transaction boundaries and actual query counts are understood.
 
-**Ưu tiên JDBC trực tiếp hoặc `JdbcTemplate`** khi cần chủ động SQL phức tạp, thao tác batch đặc thù, làm việc với cấu trúc kết quả không thuận với entity mapping, hoặc cần kiểm soát sát hành vi của driver/database. Không có quy tắc rằng một ứng dụng chỉ được dùng một cách.
+**Prefer direct JDBC or `JdbcTemplate`** when you need direct control over complex SQL, specialized batch operations, result shapes poorly suited to entity mapping, or tight control over driver/database behavior. There is no rule that an application may use only one approach.
 
-Khi gặp sự cố, đặt câu hỏi ở đúng tầng:
+When troubleshooting, ask questions at the right layer:
 
-- **Sửa object nhưng DB không đổi?** Xác định entity có còn managed không, transaction có commit không, provider đã flush chưa, và có rollback không.
-- **Đọc được giá trị cũ sau khi SQL đã update?** Xem lại first-level cache/persistence context, các thao tác bulk/JDBC và nhu cầu refresh/clear.
-- **Hết connection hoặc request treo chờ DB?** Kiểm tra pool, giao dịch kéo dài, connection/statement không được đóng, timeout và lock ở DB.
-- **SQL chạy nhiều bất ngờ?** Kiểm tra fetching, lazy loading, N+1, query được gọi trong vòng lặp và thời điểm flush.
-- **JPA và JDBC không thấy thay đổi của nhau?** Kiểm tra chúng có dùng cùng transaction và cùng connection được framework quản lý không; sau đó xét flush và dữ liệu đang cache trong context.
+- **Object modified but DB unchanged?** Check whether the entity is still managed, whether the transaction committed, whether the provider flushed, and whether a rollback occurred.
+- **Reading stale values after SQL already updated?** Check the first-level cache/persistence context, bulk/JDBC operations, and whether refresh/clear is needed.
+- **Pool exhausted or requests hanging waiting on DB?** Check the pool, long-running transactions, unclosed connections/statements, timeouts, and DB locks.
+- **Unexpectedly many SQL statements running?** Check fetching, lazy loading, N+1, queries called in loops, and flush points.
+- **JPA and JDBC don't see each other's changes?** Check whether they share the same transaction and framework-managed connection; then examine flush and cached context data.
 
-## 11. Tình huống củng cố
+## 11. Consolidation scenario
 
-Giả sử một phương thức mở transaction, gọi:
+Suppose a method opens a transaction and calls:
 
 ~~~java
 Customer a = em.find(Customer.class, 10L);
 Customer b = em.find(Customer.class, 10L);
 
-a.setName("Tên mới");
+a.setName("New name");
 em.flush();
 ~~~
 
-**Câu hỏi 1: `a == b` có đúng không?** Trong cùng persistence context, với cùng entity type và khóa chính, **đúng**: JPA giữ identity của managed entity.
+**Question 1: Is `a == b` true?** Within the same persistence context, for the same entity type and primary key, **yes**: JPA preserves managed entity identity.
 
-**Câu hỏi 2: `em.flush()` đã lưu vĩnh viễn chưa?** **Chưa.** SQL có thể đã chạy trong transaction, nhưng chỉ khi transaction commit thành công mới hoàn tất; rollback có thể hủy thay đổi.
+**Question 2: Has `em.flush()` saved permanently yet?** **No.** SQL may have run inside the transaction, but only a successful transaction commit finalizes it; a rollback can still discard the change.
 
-**Câu hỏi 3: Có thể kết luận đã mở hai JDBC connection vì gọi `find()` hai lần không?** **Không.** Số connection và thời điểm lấy connection là trách nhiệm quản lý tài nguyên ở tầng provider/JDBC, không suy ra từ số lần truy xuất entity.
+**Question 3: Can we conclude two JDBC connections were opened because `find()` was called twice?** **No.** Connection count and acquisition timing are resource management responsibilities at the provider/JDBC layer, not inferred from the number of entity lookups.
 
-**Ghi nhớ:** JPA quản lý *danh tính, vòng đời và thay đổi của entity* trong persistence context; JDBC quản lý *kênh thực thi SQL và tài nguyên kết nối* với database. Transaction là ranh giới quyết định thay đổi nào được commit hoặc rollback và liên kết hai tầng khi dữ liệu được lưu thực sự.
+**Remember:** JPA manages *entity identity, lifecycle, and changes* within the persistence context; JDBC manages *the SQL execution channel and connection resources* to the database. Transactions are the boundary deciding which changes commit or roll back, linking the two layers when data is actually persisted.

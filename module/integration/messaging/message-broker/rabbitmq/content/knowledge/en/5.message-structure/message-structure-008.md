@@ -1,24 +1,24 @@
-# Phiên bản hợp đồng dữ liệu và khả năng tương thích người gửi, người nhận
+# Data Contract Versioning and Sender–Receiver Compatibility
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **hợp đồng thông điệp** trong hệ thống bất đồng bộ gồm những gì, vì sao JSON hợp lệ chưa chắc là thông điệp hợp lệ về nghiệp vụ.
-- Phân biệt **backward compatibility**, **forward compatibility** và **full compatibility** theo chiều **publisher → consumer**.
-- Xác định thay đổi nào thường tương thích, thay đổi nào phá vỡ hợp đồng, đặc biệt với trường bắt buộc, tên trường, kiểu dữ liệu, đơn vị đo và ý nghĩa nghiệp vụ.
-- Thiết kế **schema version**, quy tắc định tuyến và cách đọc song song nhiều phiên bản cho RabbitMQ Java Client hoặc Spring AMQP.
-- Lập kế hoạch triển khai producer/consumer theo thứ tự, kiểm thử ma trận tương thích và xử lý thông điệp không được hỗ trợ mà không tạo vòng lặp retry.
+- Explain what constitutes a **message contract** in asynchronous systems, and why valid JSON does not guarantee a business-valid message.
+- Distinguish **backward compatibility**, **forward compatibility**, and **full compatibility** along the **publisher → consumer** direction.
+- Identify which changes are usually compatible and which break contracts, especially involving required fields, field names, data types, measurement units, and business meaning.
+- Design **schema versioning**, routing rules, and multi-version parallel reading for RabbitMQ Java Client or Spring AMQP.
+- Plan ordered producer/consumer rollouts, test compatibility matrices, and handle unsupported messages without creating retry loops.
 
-## 1. Vì sao phải quản lý phiên bản message?
+## 1. Why Must Message Versions Be Managed?
 
-Giả sử hệ thống thương mại điện tử dùng RabbitMQ để tích hợp ba dịch vụ:
+Suppose an e-commerce platform uses RabbitMQ to integrate three services:
 
-1. **Order Service** phát sự kiện `order.created` sau khi tạo đơn hàng.
-2. **Billing Service** đọc sự kiện để lập chứng từ.
-3. **Notification Service** đọc sự kiện để gửi email hoặc thông báo.
+1. **Order Service** emits `order.created` after creating an order.
+2. **Billing Service** consumes the event to issue invoices.
+3. **Notification Service** consumes the event to send emails or notifications.
 
-Ban đầu, publisher gửi body dạng JSON UTF-8:
+Initially, the publisher sends a UTF-8 JSON body:
 
 ```json
 {
@@ -29,7 +29,7 @@ Ban đầu, publisher gửi body dạng JSON UTF-8:
 }
 ```
 
-Billing Service phiên bản đầu tiên đọc `totalVnd` như số tiền nguyên, đơn vị Việt Nam đồng. Sáu tháng sau, hệ thống bắt đầu nhận đơn hàng thanh toán bằng ngoại tệ. Order Service muốn đổi thành:
+The first version of Billing Service reads `totalVnd` as an integer amount in Vietnamese dong. Six months later, the platform begins accepting orders in foreign currencies. Order Service wants to change it to:
 
 ```json
 {
@@ -41,53 +41,53 @@ Billing Service phiên bản đầu tiên đọc `totalVnd` như số tiền ngu
 }
 ```
 
-Hai JSON đều hợp lệ. RabbitMQ có thể định tuyến cả hai qua exchange và queue như bình thường. Nhưng consumer cũ đọc `totalVnd` sẽ gặp dữ liệu thiếu hoặc diễn giải sai. Nếu consumer tự gán giá trị mặc định 0, hóa đơn thậm chí có thể được lập **sai mà không báo lỗi**.
+Both JSON payloads are syntactically valid. RabbitMQ routes both through exchanges and queues as usual. Yet an older consumer expecting `totalVnd` sees missing data or misinterprets it. If the consumer silently defaults missing numbers to 0, an invoice could even be issued **with the wrong amount and zero errors reported**.
 
-Vấn đề này không thuộc giao thức AMQP hay broker: **publisher và consumer không còn thống nhất hợp đồng dữ liệu**.
+This problem does not belong to AMQP or the broker: **publisher and consumer no longer share the same data contract**.
 
-Trong hệ thống tích hợp bất đồng bộ, rủi ro còn lớn hơn vì:
+In asynchronous integration, the risk is even higher because:
 
-- Các dịch vụ thường triển khai **không cùng lúc**.
-- Queue có thể còn message **phiên bản cũ** sau khi producer đã nâng cấp.
-- Một sự kiện có thể được đưa tới **nhiều queue** để nhiều nhóm consumer đọc độc lập.
-- Message có thể được **retry, redeliver hoặc replay** sau khi code của consumer đã thay đổi.
-- Một dịch vụ quay lại phiên bản cũ (*rollback*) có thể phải đọc message do producer mới tạo ra.
+- Services rarely deploy **at the exact same time**.
+- Queues may still hold **older-version** messages after the producer upgrades.
+- One event can be routed to **multiple queues** read by independent consumer groups.
+- Messages can be **retried, redelivered, or replayed** after consumer code has changed.
+- A service rolling back to an older version (*rollback*) may have to read messages produced by a newer producer.
 
-Do đó, mỗi loại message cần một **hợp đồng có phiên bản và quy tắc tương thích**.
+Hence, each message type needs a **versioned contract and compatibility rules**.
 
-## 2. Hợp đồng dữ liệu gồm những gì?
+## 2. What Does a Data Contract Consist Of?
 
-Hợp đồng message không chỉ là danh sách trường JSON. Nó định nghĩa cách hai phía hiểu **cấu trúc**, **ý nghĩa** và **vòng đời** của thông điệp.
+A message contract is more than a list of JSON fields. It defines how both sides understand the message's **structure**, **meaning**, and **lifecycle**.
 
-| Thành phần | Ví dụ | Câu hỏi cần thống nhất |
+| Component | Example | Questions to Align On |
 |---|---|---|
-| Tên sự kiện/lệnh | `order.created` | Đây là sự kiện đã xảy ra hay lệnh yêu cầu thực hiện? |
-| Kiểu payload | JSON UTF-8 | Byte body được mã hóa và giải mã bằng gì? |
-| Phiên bản schema | `schemaVersion: 1` | Phiên bản nào được producer phát và consumer chấp nhận? |
-| Trường bắt buộc | `eventId`, `orderId`, `totalVnd` | Trường nào không được thiếu hoặc `null`? |
-| Kiểu dữ liệu | `totalVnd` là số nguyên | Có cho phép chuỗi `"125000"` thay số hay không? |
-| Ý nghĩa và đơn vị | `totalVnd` là VND | Là tổng trước thuế hay sau thuế? Có dùng đơn vị nhỏ nhất không? |
-| Ràng buộc | `totalVnd >= 0` | Miền giá trị hợp lệ là gì? |
-| Trường tùy chọn | `note` có thể thiếu | Khi thiếu phải hiểu như thế nào? |
-| Định danh và thời gian | `eventId`, `occurredAt` | Phục vụ idempotency, audit, thứ tự theo nghĩa nào? |
-| Routing | Exchange `orders.events`, key `order.created` | Consumer nhận từ queue nào, sự kiện nào được route tới đâu? |
-| Cách thay đổi | Cho phép thêm field tùy chọn | Khi thay kiểu/đổi nghĩa phải làm gì? |
-| Cách xử lý lỗi | Unsupported version → DLQ/nhánh điều tra | Bao lâu retry, khi nào ngừng retry? |
+| Event/command name | `order.created` | Is this an event that occurred or a command requesting action? |
+| Payload format | UTF-8 JSON | How are body bytes encoded and decoded? |
+| Schema version | `schemaVersion: 1` | Which versions are emitted by producers and accepted by consumers? |
+| Required fields | `eventId`, `orderId`, `totalVnd` | Which fields must never be absent or `null`? |
+| Data types | `totalVnd` is an integer | Are strings like `"125000"` disallowed instead of numbers? |
+| Meaning and units | `totalVnd` in VND | Is it pre-tax or post-tax? Minor units? |
+| Constraints | `totalVnd >= 0` | What is the valid value range? |
+| Optional fields | `note` may be absent | How should missing optional fields be interpreted? |
+| IDs and timestamps | `eventId`, `occurredAt` | How do they support idempotency, audit, and ordering? |
+| Routing | Exchange `orders.events`, key `order.created` | Which queue does each consumer read, and where is each event routed? |
+| Change rules | Allow adding optional fields | What must happen when changing types or meaning? |
+| Error handling | Unsupported version → DLQ/investigation branch | How long to retry, and when to stop retrying? |
 
-RabbitMQ lưu và chuyển **byte body**, message properties/headers và metadata delivery theo giao thức. Nó **không tự kiểm tra schema JSON, ý nghĩa `totalVnd` hay khả năng tương thích của consumer**. Việc đó thuộc ứng dụng và công cụ kiểm thử/quản lý schema mà các nhóm triển khai.
+RabbitMQ stores and delivers **body bytes**, message properties/headers, and delivery metadata per protocol. It **does not automatically validate JSON schemas, the meaning of `totalVnd`, or consumer compatibility**. Those belong to the applications and schema-testing/management tooling deployed by teams.
 
-### Body, properties và routing không phải một thứ
+### Body, Properties, and Routing Are Separate Concerns
 
 ```mermaid
 flowchart LR
-    P["Publisher\nDTO → JSON UTF-8 byte[]"] --> E{"Exchange\norders.events"}
+    P["Publisher\nDTO → UTF-8 JSON byte[]"] --> E{"Exchange\norders.events"}
     E -->|"routing key: order.created"| Q1[("Queue billing")]
     E -->|"routing key: order.created"| Q2[("Queue notification")]
     Q1 --> C1["Billing consumer\nschema V1/V2"]
     Q2 --> C2["Notification consumer\nschema V1/V2"]
 ```
 
-Một thông điệp AMQP 0-9-1 có thể mang:
+An AMQP 0-9-1 message may carry:
 
 ```text
 Exchange       : orders.events
@@ -100,64 +100,64 @@ Headers        : schemaVersion=1
 Body (UTF-8)   : {"eventId":"evt-1001", ...}
 ```
 
-Routing key quyết định đường đi theo exchange/binding; `schemaVersion` cho consumer chọn cách đọc body. **Đặt version vào header không bắt RabbitMQ tự chuyển đổi payload**, cũng không làm consumer cũ hiểu được phiên bản mới.
+The routing key determines path selection via exchange/bindings; `schemaVersion` tells the consumer how to read the body. **Putting a version in a header does not cause RabbitMQ to translate payloads automatically**, nor does it make old consumers understand new versions.
 
-## 3. Ba kiểu tương thích: xác định rõ ai đọc ai
+## 3. Three Compatibility Modes: Clarify Who Reads Whom
 
-Thuật ngữ tương thích đôi khi được dùng không nhất quán giữa công cụ hoặc nhóm phát triển. Bài này quy ước rõ:
+Compatibility terminology is sometimes used inconsistently across tools or teams. This lesson defines it explicitly:
 
-| Kiểu tương thích | Điều kiện | Câu hỏi minh họa |
+| Compatibility Mode | Condition | Illustrative Question |
 |---|---|---|
-| **Backward compatible (reader mới đọc dữ liệu cũ)** | **Consumer mới** hiểu message do **publisher cũ** phát | Consumer V2 có đọc được payload V1 đang nằm trong queue? |
-| **Forward compatible (reader cũ đọc dữ liệu mới)** | **Consumer cũ** hiểu message do **publisher mới** phát | Consumer V1 có xử lý đúng payload V2 không? |
-| **Full compatible** | Cả hai chiều trên đều đúng | Consumer V1 và V2 đều đọc đúng message V1 và V2? |
+| **Backward compatible (new reader reads old data)** | **New consumer** understands messages emitted by **old publisher** | Can Consumer V2 read V1 payloads sitting in the queue? |
+| **Forward compatible (old reader reads new data)** | **Old consumer** understands messages emitted by **new publisher** | Does Consumer V1 handle V2 payloads correctly? |
+| **Full compatible** | Both directions above hold | Can both Consumer V1 and V2 read both V1 and V2 messages? |
 
-Đây là cách mô tả theo **chiều reader/writer** thường gặp trong hệ sinh thái quản lý schema. Khi trao đổi giữa các nhóm, nên ghi cụ thể “consumer V1 đọc payload V2” thay vì chỉ nói “có backward compatibility” mà không nói góc nhìn.
+This matches the **reader/writer** perspective common in schema management ecosystems. When communicating across teams, state explicitly "Consumer V1 reads V2 payload" rather than merely saying "it is backward compatible" without specifying the viewpoint.
 
-### 3.1. Ma trận tương thích
+### 3.1. Compatibility Matrix
 
 | Publisher → Consumer | Consumer V1 | Consumer V2 |
 |---|---|---|
-| **Publisher V1** | Trường hợp gốc, phải hoạt động | Kiểm tra **backward** |
-| **Publisher V2** | Kiểm tra **forward** | Trường hợp mới, phải hoạt động |
+| **Publisher V1** | Baseline case; must work | Tests **backward** compatibility |
+| **Publisher V2** | Tests **forward** compatibility | New baseline case; must work |
 
-**Hai ô chéo là nơi thường phát sinh lỗi khi nâng cấp lệch phiên bản.** Một phép kiểm thử producer V2 + consumer V2 đi qua thành công không chứng minh quá trình triển khai an toàn cho production.
+**The two off-diagonal cells are where failures happen during staggered upgrades.** A test passing Publisher V2 + Consumer V2 does not prove the deployment sequence is safe for production.
 
-### 3.2. Tương thích cấu trúc khác tương thích ngữ nghĩa
+### 3.2. Structural Compatibility Differs from Semantic Compatibility
 
-Ví dụ một consumer cũ bỏ qua trường lạ `currency` nên có thể parse JSON V2. Điều đó **chưa đủ** nếu nó vẫn mặc định mọi đơn hàng dùng VND. Khi publisher bắt đầu gửi `currency=USD`, consumer cũ có thể tính sai, dù parser không báo lỗi.
+For instance, an old consumer ignores the unfamiliar `currency` field and successfully parses V2 JSON. That is **not enough** if it still assumes every order uses VND. Once the publisher starts sending `currency=USD`, the old consumer calculates wrong totals even though its parser threw no errors.
 
-Tương thích phải được đánh giá đồng thời ở ba tầng:
+Compatibility must be evaluated across all three layers simultaneously:
 
-1. **Wire/codec:** Byte có được giải mã đúng charset/JSON/Protobuf không?
-2. **Schema:** Tên trường, kiểu, bắt buộc/tùy chọn và version có đọc được không?
-3. **Semantics:** Consumer có **hiểu và thực thi đúng ý nghĩa nghiệp vụ** không?
+1. **Wire/codec:** Can bytes be decoded with the right charset/JSON/Protobuf?
+2. **Schema:** Can field names, types, required/optional rules, and versions be read?
+3. **Semantics:** Does the consumer **understand and apply the right business meaning**?
 
-Hợp đồng chỉ an toàn nếu cả ba tầng phù hợp.
+A contract is safe only when all three layers align.
 
-## 4. Những thay đổi nào có thể tương thích?
+## 4. Which Changes Can Be Compatible?
 
-Các nhận định dưới đây giả định JSON với consumer **có chủ đích** hỗ trợ bỏ qua trường chưa biết và xử lý trường tùy chọn. Nếu consumer parse nghiêm ngặt hoặc validate version bằng so sánh bằng tuyệt đối, kết quả có thể khác.
+The assessments below assume JSON with consumers **intentionally** configured to ignore unknown fields and handle optional fields. If a consumer parses strictly or asserts exact version equality, behavior will differ.
 
-| Thay đổi payload | Khả năng tương thích | Điều kiện/rủi ro |
+| Payload Change | Compatibility Outlook | Conditions / Risks |
 |---|---|---|
-| Thêm trường **tùy chọn**, có ý nghĩa mặc định rõ | Thường tương thích hai chiều | Consumer cũ bỏ qua trường mới; consumer mới xử lý được khi trường thiếu |
-| Thêm trường **bắt buộc** | Thường phá vỡ việc reader mới đọc dữ liệu cũ | Payload cũ không có giá trị bắt buộc, trừ khi có default được quy định |
-| Xóa trường đã được consumer dùng | Thường phá vỡ consumer cũ | Consumer cũ vẫn đòi trường đó |
-| Đổi tên `orderId` → `id` | Thường phá vỡ | Cần alias/chuyển đổi có kế hoạch hoặc phiên bản mới |
-| Đổi kiểu `long` → `String` | Có nguy cơ phá vỡ | Parser cũ có thể từ chối hoặc chuyển đổi không mong muốn |
-| Thay `totalVnd` bằng `amountMinor` + `currency` | Phá vỡ hợp đồng cũ nếu không giữ tương thích | Đổi cả cấu trúc lẫn ý nghĩa/đơn vị |
-| Đổi đơn vị VND → đồng/cents tùy currency mà giữ tên cũ | **Phá vỡ về ngữ nghĩa** | Có thể âm thầm tạo sai số liệu |
-| Thêm giá trị mới vào enum `status` | Tùy consumer | Consumer cũ có thể không biết giá trị mới |
-| Thay ý nghĩa của sự kiện `order.created` | Có thể phá vỡ nghiêm trọng | Dù cấu trúc JSON không đổi |
-| Thêm header mới | Thường tương thích nếu không làm thay đổi xử lý | Consumer cũ có thể bỏ qua, nhưng cần kiểm tra |
-| Đổi routing key hoặc tên exchange | Có thể phá vỡ định tuyến | Message không còn đến queue đang binding theo tên cũ |
+| Add an **optional** field with clear default meaning | Usually two-way compatible | Old consumer ignores new field; new consumer handles missing field |
+| Add a **required** field | Usually breaks new reader reading old data | Old payloads lack the required value unless a defined default applies |
+| Remove a field currently used by consumers | Usually breaks old consumers | Old consumers still expect that field |
+| Rename `orderId` → `id` | Usually breaking | Requires planned alias/transition or a new version |
+| Change type `long` → `String` | Risk of breaking | Old parser may reject or coerce unpredictably |
+| Replace `totalVnd` with `amountMinor` + `currency` | Breaks old contract unless compatibility is preserved | Changes both structure and units/semantics |
+| Change unit VND → dong/cents per currency under old field name | **Semantic breaking change** | Can silently corrupt financial numbers |
+| Add new value to `status` enum | Depends on consumer | Old consumer may reject unknown enum values |
+| Change meaning of `order.created` event | Severely breaking | Even when JSON structure is untouched |
+| Add a new header | Usually compatible if processing semantics unchanged | Old consumers may ignore it, though verify first |
+| Change routing key or exchange name | Can break routing | Messages stop reaching queues bound to old key |
 
-### 4.1. Thêm trường tùy chọn: khi nào thực sự an toàn?
+### 4.1. Adding an Optional Field: When Is It Truly Safe?
 
-Giả sử chỉ thêm `note` cho đơn hàng:
+Suppose we only add an order `note`:
 
-**Schema gốc:**
+**Original schema:**
 
 ```json
 {
@@ -168,7 +168,7 @@ Giả sử chỉ thêm `note` cho đơn hàng:
 }
 ```
 
-**Dữ liệu mới vẫn theo hợp đồng V1, với trường tùy chọn:**
+**New payload under the same V1 contract, with optional field:**
 
 ```json
 {
@@ -176,64 +176,64 @@ Giả sử chỉ thêm `note` cho đơn hàng:
   "orderId": "ord-9002",
   "schemaVersion": 1,
   "totalVnd": 99000,
-  "note": "Giao giờ hành chính"
+  "note": "Deliver during business hours"
 }
 ```
 
-Nếu hợp đồng V1 **cho phép mở rộng trường tùy chọn** và consumer cũ bỏ qua thuộc tính lạ, consumer cũ vẫn xử lý được. Consumer mới phải chịu được trường hợp `note` vắng mặt.
+If the V1 contract **permits optional extensions** and old consumers ignore unknown properties, old consumers keep working. New consumers must tolerate `note` being absent.
 
-Tuy nhiên, một consumer Java dùng Jackson mặc định có thể **ném lỗi khi gặp thuộc tính chưa biết**, tùy cấu hình `ObjectMapper` và framework. Cũng có hệ thống từ chối mọi message có `schemaVersion` không đúng bằng version đã khai báo, nên ngay cả thay đổi có vẻ nhỏ cũng cần hợp đồng và test xác nhận.
+However, a Java consumer using default Jackson settings may **throw on unknown properties**, depending on `ObjectMapper` and framework configuration. Some systems also reject any message whose `schemaVersion` does not strictly match a declared value, so even seemingly small changes require contract alignment and verification tests.
 
-### 4.2. Trường mặc định phải có ý nghĩa nghiệp vụ
+### 4.2. Default Values Must Be Business-Valid
 
-Thêm `currency` với giá trị mặc định `"VND"` chỉ an toàn nếu **mọi message cũ thật sự là VND**, và publisher chưa phát các loại tiền mà consumer cũ không thể hiểu. Gán mặc định `"VND"` cho message mới có `USD` bị consumer cũ bỏ qua là lỗi nghiệp vụ.
+Adding `currency` with a default of `"VND"` is safe only if **every old message truly was VND**, and the publisher is not yet emitting other currencies that old consumers fail to understand. Silently defaulting `"VND"` on a new message whose `"USD"` field an old consumer ignored is a business bug.
 
-Đừng dùng default chỉ để parser ngừng báo lỗi nếu default làm sai nội dung. Khi ý nghĩa thay đổi, hãy dùng hợp đồng mới và kế hoạch chuyển đổi rõ ràng.
+Never use a default merely to silence parser errors when the default falsifies data. When meaning changes, use a new contract and an explicit migration plan.
 
-## 5. Chiến lược quản lý phiên bản
+## 5. Versioning Strategies
 
-Không có một vị trí đặt version nào luôn tốt nhất. Điều quan trọng là định nghĩa **một nguồn sự thật, phạm vi thay đổi và quy tắc kiểm tra**.
+No single version placement is always best. What matters is defining **one source of truth, scope of change, and validation rules**.
 
-### 5.1. Đặt version ở đâu?
+### 5.1. Where to Put the Version?
 
-| Phương án | Ví dụ | Ưu điểm | Điểm cần cân nhắc |
+| Approach | Example | Pros | Trade-offs |
 |---|---|---|---|
-| Trong body | `"schemaVersion": 2` | Quan sát độc lập với transport; thuận tiện khi lưu/replay body | Consumer phải đọc/parse một phần body để chọn schema |
-| Trong AMQP header | `headers["schemaVersion"]=2` | Đọc version trước khi parse body | Header vẫn là dữ liệu do publisher cung cấp; không tự bảo đảm đúng với body |
-| Trong event type/routing key | `order.created.v2` | Có thể dùng binding phân luồng theo version | Tăng topology, consumer phải đăng ký đúng route |
-| Trong schema identifier | `schemaId=...` | Trỏ tới schema được quản lý tập trung | Cần registry và chính sách tương thích |
+| In body | `"schemaVersion": 2` | Observable independently of transport; handy when storing/replaying bodies | Consumer must read/parse part of body to choose schema |
+| In AMQP header | `headers["schemaVersion"]=2` | Readable before parsing body | Header is still publisher-supplied; does not prove body matches |
+| In event type/routing key | `order.created.v2` | Bindings can route versions separately | Expands topology; consumers must bind the right route |
+| In schema identifier | `schemaId=...` | Points to centrally managed schema | Requires registry and compatibility policy |
 
-Một thiết kế có thể dùng **body + header**, nhưng phải kiểm tra chúng khớp. Ví dụ header nói V1 trong khi body mang cấu trúc V2 thì không nên âm thầm chọn một trong hai.
+A design may combine **body + header**, provided you verify they match. For instance, if the header says V1 while the body has V2 structure, never silently pick one over the other.
 
-**Đề xuất trong bài lab:** mỗi event có `eventId` và `schemaVersion` trong body; property `contentType=application/json`, `messageId`, header `schemaVersion`, cùng quy tắc kiểm tra nhất quán. Khi có thay đổi phá vỡ, dùng version major rõ ràng (V2) và nếu cần thì route `order.created.v2`.
+**Lab recommendation:** include `eventId` and `schemaVersion` in the body; `contentType=application/json`, `messageId`, and header `schemaVersion` in properties, with consistent validation. For breaking changes, bump the major version clearly (V2) and route `order.created.v2` if needed.
 
-### 5.2. Phân biệt phiên bản schema và phiên bản ứng dụng
+### 5.2. Distinguish Schema Version from Application Version
 
-- **Schema version:** phiên bản định dạng/ý nghĩa mà consumer phải hiểu.
-- **Application version:** phiên bản deploy của dịch vụ, ví dụ `order-service 2.6.1`.
-- **Event revision:** thay đổi mở rộng tương thích trong một hợp đồng; có thể được ghi trong registry mà không bắt buộc đổi major.
-- **Broker/RabbitMQ version:** phiên bản phần mềm broker, độc lập với schema nghiệp vụ.
+- **Schema version:** version of format/semantics that consumers must understand.
+- **Application version:** deployed software version of the service, e.g., `order-service 2.6.1`.
+- **Event revision:** compatible extension within a contract; trackable in a registry without requiring a major bump.
+- **Broker/RabbitMQ version:** broker software version, independent of business schemas.
 
-Một Order Service bản 2.6 vẫn có thể phát schema V1 để giữ tương thích với consumer chưa nâng cấp. Không gán `schemaVersion=2` chỉ vì bạn vừa tăng version của ứng dụng lên 2.
+Order Service 2.6 can still emit schema V1 to stay compatible with un-upgraded consumers. Never set `schemaVersion=2` just because your application release bumped to 2.x.
 
-### 5.3. Quy ước đặt tên
+### 5.3. Naming Conventions
 
-Ví dụ:
+Example:
 
 ```text
 Exchange       : orders.events
 Routing key V1 : order.created.v1
 Routing key V2 : order.created.v2
 Content-Type   : application/json
-Body           : {"schemaVersion": 1 hoặc 2, ...}
-Message ID     : eventId ổn định cho cùng sự kiện nghiệp vụ
+Body           : {"schemaVersion": 1 or 2, ...}
+Message ID     : stable eventId for the same business event
 ```
 
-Có thể chọn giữ routing key `order.created` qua các thay đổi tương thích; với thay đổi phá vỡ, tách `order.created.v2` để hệ thống cũ không vô tình nhận payload mà nó không hiểu. Khi chọn chiến lược này, phải đồng bộ exchange/binding với producer và consumer: routing key mới **không tự động** vào queue cũ.
+You can keep routing key `order.created` across compatible changes; for breaking changes, split out `order.created.v2` so legacy systems do not accidentally receive payloads they cannot understand. When taking this approach, synchronize exchanges/bindings across producers and consumers: new routing keys **do not automatically** land in old queues.
 
-## 6. Ví dụ nâng cấp từ V1 sang V2
+## 6. Example Upgrade from V1 to V2
 
-### 6.1. Schema V1: tất cả giá trị tiền đều là VND
+### 6.1. Schema V1: All Monetary Amounts Are VND
 
 ```json
 {
@@ -246,14 +246,14 @@ Có thể chọn giữ routing key `order.created` qua các thay đổi tương 
 }
 ```
 
-Quy ước:
+Conventions:
 
-- `eventId` định danh một lần sự kiện nghiệp vụ được phát, dùng cho idempotency.
-- `orderId` định danh đơn hàng, không đồng nghĩa với `eventId`.
-- `totalVnd` là số nguyên với đơn vị VND.
-- `occurredAt` là thời điểm sự kiện xảy ra theo ISO 8601 UTC.
+- `eventId` identifies a single emitted business event, used for idempotency.
+- `orderId` identifies the order, distinct from `eventId`.
+- `totalVnd` is an integer in VND.
+- `occurredAt` is the occurrence timestamp in ISO 8601 UTC.
 
-### 6.2. Schema V2: hỗ trợ tiền tệ
+### 6.2. Schema V2: Multi-Currency Support
 
 ```json
 {
@@ -267,32 +267,32 @@ Quy ước:
 }
 ```
 
-Ở V2, `amountMinor` biểu diễn **đơn vị nhỏ nhất** của đơn vị tiền tệ (ví dụ VND không có phần thập phân thông dụng; USD thường dùng cent). Cần có quy tắc áp dụng theo ISO 4217 và hợp đồng nghiệp vụ; không suy luận mọi currency đều có cùng số chữ số thập phân.
+In V2, `amountMinor` represents the **smallest unit** of the currency (e.g., VND has no commonly used fractional unit; USD typically uses cents). Rules must follow ISO 4217 and business contracts; never assume every currency has the same decimal scale.
 
-**Đây là thay đổi phá vỡ:** consumer V1 cần `totalVnd`, không tự hiểu `amountMinor` + `currency`. Với một số loại tiền, không thể quy đổi ý nghĩa mà không có tỷ giá và thời điểm quy đổi. Cách xử lý an toàn là triển khai consumer hiểu V2 trước khi phát V2 tới queue của nó, hoặc tách định tuyến theo version.
+**This is a breaking change:** V1 consumers expect `totalVnd` and cannot natively interpret `amountMinor` + `currency`. For foreign currencies, you cannot meaningfully convert without exchange rates and conversion timestamps. The safe path is deploying V2-capable consumers before emitting V2 to their queues, or separating routes by version.
 
-### 6.3. Sơ đồ quá trình chuyển đổi
+### 6.3. Transition Flow Diagram
 
 ```mermaid
 flowchart LR
     P["Order Service"] --> E{"orders.events"}
     E -->|"order.created.v1"| Q1[("Queue: billing.v1")]
     E -->|"order.created.v2"| Q2[("Queue: billing.v2")]
-    Q1 --> C1["Consumer cũ: chỉ hiểu V1"]
-    Q2 --> C2["Consumer mới: hiểu V1/V2 hoặc chỉ V2"]
+    Q1 --> C1["Old consumer: understands V1 only"]
+    Q2 --> C2["New consumer: understands V1/V2 or V2 only"]
 ```
 
-Sơ đồ thể hiện phương án **hai luồng riêng** trong giai đoạn di chuyển. Không phải mọi hệ thống cần đồng thời hai queue. Nếu chỉ một nhóm consumer đã hỗ trợ cả V1 và V2, có thể dùng một queue với hai binding, miễn consumer thật sự có thể đọc cả hai phiên bản và việc xử lý trùng được kiểm soát.
+The diagram shows a **two-stream** approach during migration. Not every system needs two concurrent queues. If a single consumer group already supports both V1 and V2, one queue with two bindings works, provided the consumer truly handles both versions and duplicate processing is controlled.
 
-**Không nên phát V1 và V2 đồng thời vào cùng queue của một tác vụ không idempotent** rồi hy vọng consumer sẽ chỉ xử lý một lần. Nếu bắt buộc dual-publish cho một sự kiện nghiệp vụ, các phiên bản phải có định danh tương quan thống nhất và consumer/nhóm đích cần quy tắc loại trùng, chọn phiên bản hoặc tách trách nhiệm rõ ràng.
+**Do not simultaneously emit V1 and V2 into the same queue for a non-idempotent task** hoping the consumer will process only once. If dual-publishing for one business event is unavoidable, both versions must carry a consistent correlation identifier and target consumers/groups need clear deduplication, version selection, or separation of duties.
 
-## 7. Java và Spring AMQP: giải mã đúng theo version
+## 7. Java and Spring AMQP: Decoding by Version
 
-Spring AMQP có thể chuyển đổi đối tượng bằng `MessageConverter`, nhưng không thể tự phát hiện và sửa mọi thay đổi schema. Để minh họa, ví dụ dưới nhận body dưới dạng `byte[]`, kiểm tra header/body version rồi ánh xạ sang DTO tương ứng.
+Spring AMQP can convert objects using `MessageConverter`, yet cannot automatically detect and heal every schema change. To illustrate, the example below receives the body as `byte[]`, inspects header/body versions, and maps to the matching DTO.
 
-**Giả định môi trường:** Java 17+, Spring Boot với `spring-boot-starter-amqp` và Jackson Databind; bean `ObjectMapper` có sẵn hoặc được ứng dụng cấu hình; exchange/queue/binding đã khai báo. Các class/record dưới đây nằm trong package ứng dụng Java phù hợp.
+**Environment assumptions:** Java 17+, Spring Boot with `spring-boot-starter-amqp` and Jackson Databind; an `ObjectMapper` bean available or configured; exchange/queue/binding declared. Classes/records below live in an appropriate Java application package.
 
-### 7.1. Định nghĩa DTO cho hai phiên bản
+### 7.1. Defining DTOs for Two Versions
 
 ```java
 record OrderCreatedV1(
@@ -315,9 +315,9 @@ record OrderCreatedV2(
 ) {}
 ```
 
-Chúng là hai DTO riêng để code phải xử lý version **có chủ đích**. Với schema phá vỡ, không nên cố ép mọi biến thể vào một DTO với nhiều field tùy ý rồi suy luận giá trị thiếu là an toàn.
+These are two separate DTOs so the code must handle versions **intentionally**. For breaking schemas, avoid cramming every variant into a single DTO with many nullable fields and assuming missing values are safe.
 
-### 7.2. Publisher đưa version vào body và header
+### 7.2. Publisher Putting Version in Both Body and Header
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -373,11 +373,11 @@ class VersionedOrderPublisher {
 }
 ```
 
-Với `RabbitTemplate.send(...)`, ứng dụng đã serialize JSON thành byte và tạo `MessageProperties`. Nếu dùng `convertAndSend(...)` với object, cần cấu hình converter và type mapping phù hợp; việc thay API không xóa yêu cầu quản lý schema version.
+With `RabbitTemplate.send(...)`, the application serializes JSON to bytes and builds `MessageProperties` itself. If using `convertAndSend(...)` with objects, configure an appropriate converter and type mapping; switching APIs does not eliminate the need for schema version management.
 
-Ví dụ **chưa cấu hình publisher confirms và xử lý unroutable**. Ở hệ thống thực, cần bật confirms, xử lý return khi bắt buộc, đặt timeout và giải quyết trạng thái publish chưa rõ kết quả. `messageId` hỗ trợ truy vết và chống trùng nếu ứng dụng triển khai, còn RabbitMQ không tự deduplicate mọi message chỉ vì ID giống nhau.
+The example **does not configure publisher confirms or unroutable handling**. In production, enable confirms, handle mandatory returns, set timeouts, and handle indeterminate publish results. `messageId` assists tracing and deduplication if implemented by the application, whereas RabbitMQ does not automatically deduplicate messages solely by matching ID.
 
-### 7.3. Consumer mới có thể đọc cả V1 và V2
+### 7.3. New Consumer Reading Both V1 and V2
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -429,7 +429,7 @@ class VersionedOrderConsumer {
                         || oldEvent.totalVnd() < 0) {
                     throw new IllegalArgumentException("Invalid totalVnd");
                 }
-                // Hợp đồng V1 quy định đơn vị là VND.
+                // V1 contract guarantees unit is VND.
                 process(oldEvent.eventId(), oldEvent.orderId(),
                         oldEvent.totalVnd(), "VND");
             }
@@ -463,113 +463,113 @@ class VersionedOrderConsumer {
 
     private void process(String eventId, String orderId,
                          long amountMinor, String currency) {
-        // Demo: xử lý đồng nhất, chưa triển khai database/idempotency.
+        // Demo: unified processing without database/idempotency yet.
         System.out.printf("event=%s order=%s amount=%d %s%n",
                 eventId, orderId, amountMinor, currency);
     }
 }
 ```
 
-**Những điểm quan trọng của ví dụ:**
+**Key highlights of the example:**
 
-- Consumer đọc `schemaVersion` cả từ header và body, từ chối message nếu hai nơi mâu thuẫn.
-- DTO V1 và V2 được parse **theo đúng version**, tránh diễn giải thiếu trường thành giá trị mặc định sai.
-- Khi nhận V1, consumer mới chuyển đổi sang dạng nội bộ chuẩn hóa với currency `VND` vì hợp đồng V1 bảo đảm điều đó.
-- Khi nhận V2, consumer kiểm tra thêm `currency` và `amountMinor`.
-- `process(...)` chỉ là minh họa. Ứng dụng thực tế cần kiểm tra currency được hỗ trợ, quy tắc đơn vị, giới hạn số và lưu trạng thái chống trùng.
-- Việc ném exception để báo version không hỗ trợ phải gắn với **chính sách xử lý lỗi của listener container**. Nếu để requeue ngay vô hạn, một message không thể parse có thể gây vòng lặp mãi.
+- The consumer reads `schemaVersion` from both header and body, rejecting the message if they disagree.
+- V1 and V2 DTOs are parsed **strictly per version**, avoiding silent misinterpretation of missing fields as bogus defaults.
+- On V1, the new consumer normalizes internally to currency `VND` because the V1 contract guarantees it.
+- On V2, the consumer also validates `currency` and `amountMinor`.
+- `process(...)` is illustrative only. Production code must validate supported currencies, unit rules, numeric bounds, and record deduplication state.
+- Throwing an exception on unsupported versions must align with **the listener container's error-handling policy**. Infinite immediate requeueing of an unparseable message creates an endless loop.
 
-**Lưu ý về Jackson:** mặc định/cấu hình xử lý trường chưa biết thay đổi tùy cách tạo `ObjectMapper` và framework. Với message có version rõ ràng, consumer nên **kiểm tra version trước**, rồi parse DTO theo đúng quy tắc. Nếu cần bỏ qua field mới để duy trì tương thích, cấu hình có chủ đích (ví dụ `@JsonIgnoreProperties(ignoreUnknown = true)` trên DTO được phép mở rộng), kèm contract test để tránh vô tình bỏ qua field mang ý nghĩa quan trọng.
+**Jackson note:** default/configured unknown-property handling varies by how `ObjectMapper` and the framework are configured. For explicitly versioned messages, consumers should **check version first**, then parse into the matching DTO. If ignoring new fields is desired for compatibility, configure it intentionally (e.g., `@JsonIgnoreProperties(ignoreUnknown = true)` on extensible DTOs) alongside contract tests so critical fields are never silently ignored.
 
-### 7.4. Thông điệp V2 không tự chạy được trên consumer V1
+### 7.4. V2 Messages Will Not Automatically Work on V1 Consumers
 
-Giả sử Billing Service cũ chỉ có:
+Suppose legacy Billing Service only has:
 
 ```java
 OrderCreatedV1 event =
         mapper.readValue(message.getBody(), OrderCreatedV1.class);
-// Dùng event.totalVnd() để lập hóa đơn.
+// Uses event.totalVnd() to issue invoice.
 ```
 
-Nếu đưa thẳng payload V2 đến consumer này, có thể gặp lỗi parse do field lạ, hoặc `totalVnd` nhận giá trị mặc định 0 nếu parse được nhưng không validate đầy đủ. **Một bản tin “đọc được” mà tính sai tiền nguy hiểm hơn lỗi parse rõ ràng.**
+Sending a V2 payload straight to this consumer will either fail parsing on unfamiliar fields or silently give `totalVnd` a default of 0 if parsing succeeds without strict validation. **A message that "parses cleanly" yet computes wrong money is far worse than an explicit parse error.**
 
-Vì vậy, khi thay đổi phá vỡ, cần triển khai consumer mới, chọn queue/binding thích hợp hoặc dùng giai đoạn tương thích chuyển đổi có kiểm soát trước khi producer bắt đầu phát V2.
+Therefore, for breaking changes, deploy new consumers, pick appropriate queues/bindings, or run a controlled transition period before producers start emitting V2.
 
-## 8. Triển khai không đồng thời: nâng cấp theo thứ tự nào?
+## 8. Staggered Deployments: In What Order to Upgrade?
 
-### 8.1. Trường hợp reader mới tương thích với dữ liệu cũ
+### 8.1. When the New Reader Is Compatible with Old Data
 
-Đối với một queue đang chứa V1 và cần chuyển dần sang V2:
+For a queue holding V1 messages that must transition smoothly to V2:
 
-1. **Chuẩn bị hợp đồng V2:** xác định trường/đơn vị mới, tạo schema và phép ánh xạ V1 → dạng nội bộ.
-2. **Nâng cấp consumer trước:** triển khai phiên bản có thể xử lý cả V1 và V2; kiểm tra với dữ liệu V1 đang lưu trong queue.
-3. **Kiểm tra tất cả consumer liên quan:** mỗi queue, mỗi nhóm nghiệp vụ có thể có bản deploy và tiến độ riêng.
-4. **Chuyển producer sang V2:** chỉ khi tất cả nhóm sẽ nhận V2 đã sẵn sàng; bật routing phù hợp nếu dùng key mới.
-5. **Theo dõi:** tỷ lệ message theo version, schema errors, consumer redelivery, backlog, DLQ.
-6. **Ngừng hỗ trợ V1 có kế hoạch:** chỉ khi producer cũ đã ngừng và backlog/retry/replay V1 được xử lý hoặc có chính sách rõ ràng.
+1. **Prepare the V2 contract:** define new fields/units, create the schema, and define the V1 → internal mapping.
+2. **Upgrade consumers first:** deploy a version capable of processing both V1 and V2; verify against V1 messages already in the queue.
+3. **Verify all affected consumers:** every queue and business team may have its own release schedule.
+4. **Switch the producer to V2:** only once all target V2 consumers are ready; enable new routing bindings if using a new key.
+5. **Monitor:** message rates by version, schema errors, consumer redeliveries, backlogs, and DLQs.
+6. **Retire V1 systematically:** only after old producers are gone and V1 backlogs/retries/replays have drained or follow an explicit policy.
 
 ```mermaid
 flowchart TD
-    A["1. Định nghĩa & kiểm thử V2"] --> B["2. Consumer mới đọc V1 + V2"]
-    B --> C["3. Kiểm tra các nhóm consumer/queue"]
-    C --> D["4. Producer bắt đầu phát V2"]
-    D --> E["5. Theo dõi version, retry, DLQ"]
-    E --> F["6. Ngừng V1 sau cửa sổ tương thích"]
+    A["1. Define & test V2"] --> B["2. New consumer reads V1 + V2"]
+    B --> C["3. Verify all consumer groups/queues"]
+    C --> D["4. Producer begins emitting V2"]
+    D --> E["5. Monitor versions, retries, DLQ"]
+    E --> F["6. Retire V1 after compatibility window"]
 ```
 
-Đây là chiến lược **consumer-first** khi consumer mới vẫn đọc được message cũ. Không nên nâng publisher trước rồi chờ consumer cập nhật nếu thay đổi V2 làm consumer cũ mất khả năng đọc.
+This is the **consumer-first** strategy when new consumers can still read old messages. Never upgrade publishers first and expect consumers to catch up if V2 breaks old consumers.
 
-### 8.2. Tách route khi phải chạy V1 và V2 song song
+### 8.2. Separating Routes When V1 and V2 Must Run in Parallel
 
-Nếu Billing V1 chưa thể nâng cấp nhưng Analytics đã dùng V2, có thể duy trì **hai hợp đồng độc lập** và định tuyến đến queue phù hợp:
+If Billing V1 cannot upgrade yet while Analytics already uses V2, maintain **two independent contracts** routed to separate queues:
 
 ```text
-Exchange: orders.events (topic hoặc direct)
+Exchange: orders.events (topic or direct)
   routing: order.created.v1 → queue billing.v1
   routing: order.created.v2 → queue analytics.v2
 ```
 
-Các queue phải được khai báo và binding đúng; producer và consumer cần thống nhất luồng. Nếu một producer phát cả V1 lẫn V2 cho **cùng một sự kiện nghiệp vụ**, hãy xác định nhóm nào tiêu thụ bản nào và cách tránh tạo hai hóa đơn, hai email hoặc hai hành động thanh toán.
+Queues must be declared and bound properly; producers and consumers must agree on the flows. If a producer emits both V1 and V2 for **the same business event**, clearly define which group consumes which copy and how to prevent generating two invoices, two emails, or two charges.
 
-Không xóa route V1 chỉ vì không còn producer V1 trong vài phút: message cũ có thể còn trong queue, DLQ, công cụ retry hoặc nguồn replay. Cần xác định **cửa sổ lưu giữ và khả năng phát lại** trước khi loại bỏ code V1.
+Do not delete the V1 route simply because no V1 producer emitted for a few minutes: old messages may still sit in queues, DLQs, retry tools, or replay sources. Establish **retention windows and replay needs** before removing V1 code.
 
-### 8.3. Rollback cũng là một hướng tương thích cần thử
+### 8.3. Rollback Is Also a Compatibility Direction to Test
 
-Nếu producer đã phát V2 và consumer mới cần rollback về code V1, queue có thể chứa thông điệp V2. Đưa consumer V1 trở lại ngay có thể làm hỏng xử lý.
+If a producer has already emitted V2 and a newly upgraded consumer must roll back to V1 code, the queue may contain V2 messages. Immediately reverting to the V1 consumer can break processing.
 
-Trước khi triển khai, hãy quy định:
+Before deployment, establish:
 
-- Khi rollback consumer, hệ thống có xử lý an toàn được message mới nhất còn tồn tại không?
-- Có phải dừng producer V2 trước khi rollback không?
-- Có đường xử lý message V2 qua bộ chuyển đổi được kiểm soát không?
-- Có cần giữ cả hai version consumer hoạt động trong một giai đoạn không?
+- If the consumer rolls back, can the system safely handle the newest messages still in queues?
+- Must the V2 producer be stopped or rolled back before reverting the consumer?
+- Is there a controlled adapter/route for handling queued V2 messages?
+- Should both consumer versions remain active during a transition window?
 
-Rollback là **bài toán đọc lại dữ liệu mới bằng code cũ**, không chỉ là thao tác đổi phiên bản container.
+Rollback is **a problem of old code reading new data**, not merely swapping a container image tag.
 
-## 9. Kiểm thử hợp đồng giữa publisher và consumer
+## 9. Contract Testing Between Publisher and Consumer
 
-Một bài kiểm thử “publisher gửi được, broker nhận được” chưa đủ để chứng minh tích hợp đúng. Cần kiểm thử **payload mẫu và hành vi nghiệp vụ** theo các phiên bản.
+A test saying "publisher sent it and broker received it" is insufficient to prove integration correctness. Test **sample payloads and business behavior** across versions.
 
-### 9.1. Ma trận test tối thiểu
+### 9.1. Minimum Test Matrix
 
-| Test | Publisher | Consumer | Kết quả mong đợi |
+| Test | Publisher | Consumer | Expected Outcome |
 |---|---|---|---|
-| T1 | V1 | V1 | Xử lý đúng dữ liệu gốc |
-| T2 | V1 | V2 | Consumer mới hiểu dữ liệu cũ |
-| T3 | V2 | V2 | Xử lý đúng trường và nghĩa mới |
-| T4 | V2 | V1 | **Từ chối có kiểm soát hoặc tương thích có chứng minh**; không âm thầm tạo kết quả sai |
-| T5 | V2 với `schemaVersion=99` | V2 | Không xử lý như version đã biết; gửi nhánh lỗi phù hợp |
-| T6 | Header V1, body V2 | V2 | Phát hiện metadata mâu thuẫn |
-| T7 | JSON thiếu `orderId` | V1/V2 | Validation thất bại, có dấu vết |
-| T8 | Body không phải JSON nhưng content type là JSON | V1/V2 | Phát hiện lỗi codec; không retry vô hạn |
-| T9 | Một `eventId` bị redeliver | V1/V2 | Không tạo thêm tác dụng phụ nếu đã xử lý |
-| T10 | Consumer rollback sau khi producer đổi version | V1 | Được bảo vệ bằng kế hoạch chuyển đổi/định tuyến, không tính sai |
+| T1 | V1 | V1 | Processes baseline data properly |
+| T2 | V1 | V2 | New consumer understands legacy data |
+| T3 | V2 | V2 | Processes new fields and semantics properly |
+| T4 | V2 | V1 | **Controlled rejection or proven compatibility**; never silently wrong results |
+| T5 | V2 with `schemaVersion=99` | V2 | Not treated as known version; routed to error path |
+| T6 | Header V1, body V2 | V2 | Detects conflicting metadata |
+| T7 | JSON missing `orderId` | V1/V2 | Validation fails visibly |
+| T8 | Non-JSON body with JSON content type | V1/V2 | Detects codec error; no infinite retry |
+| T9 | Single `eventId` redelivered | V1/V2 | No duplicate side effects if already processed |
+| T10 | Consumer rollback after producer switched version | V1 | Protected by migration/routing plan; no miscalculation |
 
-Nên lưu các payload mẫu này thành **golden messages** trong bộ kiểm thử hợp đồng. Khi publisher đổi schema, chạy lại test với tất cả consumer còn được hỗ trợ; khi consumer đổi logic, chạy với cả message cũ còn trong retention.
+Save these sample payloads as **golden messages** in your contract test suite. When a publisher changes a schema, rerun tests against every supported consumer; when a consumer changes logic, run against older retained messages too.
 
-### 9.2. Kiểm thử với JSON Schema hoặc schema registry
+### 9.2. Testing with JSON Schema or a Schema Registry
 
-JSON Schema có thể biểu diễn các ràng buộc như:
+JSON Schema can express constraints such as:
 
 ```json
 {
@@ -587,129 +587,129 @@ JSON Schema có thể biểu diễn các ràng buộc như:
 }
 ```
 
-Ví dụ `additionalProperties: true` cho phép mở rộng trường tùy chọn. Nó **không bảo đảm** mọi consumer thực tế sẽ bỏ qua trường lạ. Nếu dùng `additionalProperties: false`, validator sẽ chặn các trường chưa khai báo, nên việc bổ sung field có thể yêu cầu nâng schema/consumer tương ứng.
+Here `additionalProperties: true` allows extending optional fields. It **does not guarantee** every real consumer ignores unknown fields. Using `additionalProperties: false` lets validators block undeclared fields, meaning adding fields may require updating the schema/consumers accordingly.
 
-Schema registry hoặc công cụ quản lý hợp đồng có thể giúp lưu phiên bản và kiểm tra mức độ tương thích của cấu trúc, nhất là với Avro/Protobuf. Tuy nhiên, công cụ **không tự hiểu** trường `amountMinor` có đúng ý nghĩa tiền tệ hay một consumer cũ có vô tình lập hóa đơn sai. Những quy tắc ngữ nghĩa cần kiểm thử nghiệp vụ riêng.
+A schema registry or contract tool can version schemas and verify structural compatibility, especially with Avro/Protobuf. However, tools **do not inherently understand** whether `amountMinor` carries the right currency meaning or whether an old consumer will silently miscalculate an invoice. Semantic rules need dedicated business tests.
 
-### 9.3. Test cả luồng RabbitMQ, không chỉ DTO
+### 9.3. Test the Full RabbitMQ Flow, Not Only DTOs
 
-Các trường hợp cần kiểm tra khi kết nối tới broker lab:
+Checks to run against a lab broker:
 
-- Exchange/binding có đưa đúng version đến đúng queue không?
-- Consumer có đọc đúng `contentType`, `contentEncoding`, `schemaVersion` và `messageId` không?
-- Với phiên bản lỗi, listener ack/reject/requeue thế nào? DLX/DLQ có được cấu hình không?
-- Khi consumer V2 khởi động sau nhiều giờ ngừng hoạt động, nó có xử lý được message V1 còn trong queue không?
-- Khi message bị redeliver sau mất connection, ứng dụng có xử lý trùng hay không?
-- Khi tăng tải, các nhánh xử lý V1/V2 có làm queue tích lũy backlog khác nhau không?
+- Do exchanges/bindings deliver each version to the expected queue?
+- Does the consumer read `contentType`, `contentEncoding`, `schemaVersion`, and `messageId` accurately?
+- For invalid versions, how does the listener ack/reject/requeue? Are DLX/DLQ configured?
+- When consumer V2 starts after hours of downtime, does it process queued V1 messages?
+- When a message redelivers after connection loss, does the application prevent duplicate processing?
+- Under load, do V1/V2 processing branches build different queue backlogs?
 
-Đặt một tên test dễ đọc, ví dụ `shouldReadLegacyOrderCreatedV1AfterConsumerUpgrade`, giúp người bảo trì thấy rõ **hành vi tương thích cần giữ**.
+Use clear test names such as `shouldReadLegacyOrderCreatedV1AfterConsumerUpgrade` so maintainers immediately see **which compatibility behavior must remain intact**.
 
-## 10. Lỗi version là lỗi vĩnh viễn hay tạm thời?
+## 10. Is a Version Error Permanent or Transient?
 
-Hệ thống RabbitMQ thường có retry và dead-letter để xử lý sự cố. Nhưng **không phải lỗi nào cũng có ích khi retry**.
+RabbitMQ setups often include retries and dead-lettering for failures. Yet **not every error benefits from retrying**.
 
-| Lỗi | Có nên retry nguyên message ngay? | Cách xử lý gợi ý |
+| Error | Retry Same Message Immediately? | Recommended Handling |
 |---|---|---|
-| Database tạm thời mất kết nối | Có thể, với giới hạn/backoff | Retry có khoảng nghỉ |
-| API ngoài timeout | Có thể, nếu tác vụ idempotent | Retry có giới hạn và giám sát |
-| Schema version không được consumer hỗ trợ | **Thường không** | Gửi DLQ/nhánh điều tra; cập nhật consumer hoặc chuyển đổi hợp đồng |
-| JSON sai cú pháp | **Thường không** | Reject/dead-letter, truy vết publisher |
-| Thiếu trường bắt buộc | **Thường không** | Reject/điều tra hoặc logic tương thích có kiểm soát |
-| Header và body báo version khác nhau | **Thường không** | Reject/điều tra dữ liệu không nhất quán |
-| Consumer đã commit nghiệp vụ nhưng mất ack | Có thể phát lại | Chống trùng theo `eventId` |
+| Database temporarily disconnected | Possibly, with limits/backoff | Retry with backoff delay |
+| Downstream API timeout | Possibly, if operation is idempotent | Bounded retry and monitoring |
+| Schema version unsupported by consumer | **Usually no** | Send to DLQ/investigation path; upgrade consumer or convert contract |
+| Syntactically invalid JSON | **Usually no** | Reject/dead-letter; trace publisher |
+| Missing required field | **Usually no** | Reject/investigate or apply controlled compatibility logic |
+| Header and body report different versions | **Usually no** | Reject/investigate inconsistent data |
+| Consumer committed DB but lost ack | Redelivery may occur | Deduplicate by `eventId` |
 
-**Dead-letter không tự xảy ra chỉ vì listener ném lỗi.** RabbitMQ/Spring AMQP cần chính sách acknowledgement, reject/requeue và dead-letter exchange/queue phù hợp. `basicReject(requeue=false)` chỉ chuyển message đến DLX khi queue có cấu hình DLX; nếu không có, message có thể bị loại.
+**Dead-lettering does not happen automatically just because a listener throws.** RabbitMQ/Spring AMQP requires proper acknowledgement, reject/requeue, and dead-letter exchange/queue setup. `basicReject(requeue=false)` sends to a DLX only if the queue has a DLX configured; otherwise, the message may be dropped.
 
-Tránh vòng lặp: message V99 đến consumer chỉ hiểu V1/V2, bị requeue ngay, nhận lại, tiếp tục lỗi… Trong khi không đổi code, retry 1.000 lần cũng không giúp V99 được hiểu. Nên gắn thông tin hỗ trợ điều tra như `messageId`, `schemaVersion`, `eventType`, tên queue và nguyên nhân; không log body có dữ liệu nhạy cảm một cách tùy tiện.
+Avoid loops: a V99 message reaches a V1/V2 consumer, gets requeued immediately, arrives again, fails again… Without a code change, retrying 1,000 times still won't make V99 readable. Log diagnostic fields like `messageId`, `schemaVersion`, `eventType`, queue name, and reason; never dump sensitive bodies arbitrarily.
 
-### 10.1. Khả năng gửi lặp và tính nhất quán nghiệp vụ
+### 10.1. Redelivery Capability and Business Consistency
 
-Publisher confirm, consumer acknowledgement và schema version giải quyết **những câu hỏi khác nhau**:
+Publisher confirms, consumer acknowledgements, and schema versioning solve **different questions**:
 
-- **Publisher confirm:** broker đã xác nhận thao tác publish ở ranh giới tương ứng hay chưa.
-- **Consumer acknowledgement:** broker đã nhận xác nhận delivery từ consumer hay chưa.
-- **Schema version:** message cần được giải mã và hiểu theo hợp đồng nào.
-- **Idempotency:** nếu cùng sự kiện được xử lý lần nữa, có tạo tác dụng phụ trùng hay không.
+- **Publisher confirm:** did the broker confirm the publish operation at the relevant boundary?
+- **Consumer acknowledgement:** did the broker receive the consumer's delivery acknowledgement?
+- **Schema version:** which contract should be used to decode and interpret the message?
+- **Idempotency:** if the same event is processed again, will duplicate side effects occur?
 
-Ví dụ consumer ghi hóa đơn thành công rồi mất kết nối trước khi ack. Message có thể được redeliver khi connection/consumer khác tiếp tục nhận. Dù cả hai lần đều đọc đúng V2, hệ thống vẫn cần khóa chống trùng dựa trên `eventId` hoặc khóa nghiệp vụ.
+For instance, a consumer records an invoice and loses connection before acking. The message may redeliver to another connection/consumer. Even though both deliveries read V2 accurately, the system still needs deduplication keyed by `eventId` or a business key.
 
-Nếu publisher cập nhật database rồi phát message trong hai thao tác không nguyên tử, sự kiện có thể thiếu hoặc không khớp dữ liệu. **Transactional outbox** là một mẫu thiết kế hữu ích khi cần đảm bảo tiến trình phát event phù hợp với commit dữ liệu.
+If a publisher updates its database and emits a message in two non-atomic steps, events may be missed or out of sync with data. **Transactional outbox** is a useful pattern when event publication must align reliably with data commits.
 
-## 11. Quan sát và vận hành quá trình chuyển version
+## 11. Observing and Operating Version Transitions
 
-Trước và sau khi đưa hợp đồng mới vào sử dụng, nên theo dõi:
+Before and after introducing a new contract, monitor:
 
-- Số message theo `eventType` và `schemaVersion` qua các publisher/queue/consumer.
-- Tỷ lệ deserialize/schema validation errors, đặc biệt phiên bản không hỗ trợ.
-- Số message đi DLQ theo loại lỗi và version.
-- Queue depth, ready/unacked, consumer lag tương ứng mô hình queue/stream.
-- Tỷ lệ redelivery, retry và độ trễ từ lúc publish tới khi xử lý thành công.
-- Các phiên bản ứng dụng hiện đang phát/đọc V1 và V2, kể cả bản còn hoạt động trong batch job hoặc hệ thống đối tác.
+- Message counts by `eventType` and `schemaVersion` across publishers/queues/consumers.
+- Deserialization/schema validation error rates, especially unsupported versions.
+- DLQ message counts broken down by error category and version.
+- Queue depth, ready/unacked counts, and consumer lag per queue/stream model.
+- Redelivery, retry rates, and end-to-end latency from publish to successful completion.
+- Active application versions emitting/consuming V1 and V2, including batch jobs and partner integrations.
 
-**Thời điểm gỡ hỗ trợ V1** không nên dựa đơn thuần vào việc “producer mới triển khai xong”. Cần tính thời gian giữ message, retry delay, DLQ reprocessing, backup/replay nếu có và khả năng rollback. Một message V1 có thể xuất hiện nhiều ngày sau lần publish cuối cùng.
+**When to retire V1 support** should not depend solely on "the new producer finished deploying." Factor in message retention, retry delays, DLQ reprocessing, backups/replays if any, and rollback windows. A V1 message can surface days after the last V1 publish.
 
-Khi dùng RabbitMQ cluster/quorum queue, bản thân tính bền vững của queue và sự thay đổi schema là hai lớp thiết kế khác nhau. Quorum queue có thể giúp chịu một số lỗi node, nhưng **không chuyển đổi V1 thành V2** hay làm consumer cũ hiểu dữ liệu mới. Cấu hình kết nối, heartbeat, giới hạn tải và phân quyền vẫn phải được vận hành riêng.
+When using RabbitMQ clusters/quorum queues, queue durability and schema evolution remain two separate design layers. Quorum queues survive certain node failures, yet **do not transform V1 into V2** or teach old consumers new formats. Connection settings, heartbeats, load limits, and permissions must still be operated independently.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Phân loại mức độ tương thích
+### Exercise 1 — Classify Compatibility Levels
 
-Với hợp đồng V1 có `eventId`, `orderId` và `totalVnd`, hãy phân loại các thay đổi:
+Given a V1 contract with `eventId`, `orderId`, and `totalVnd`, classify each change:
 
-1. Thêm `note` tùy chọn; nếu thiếu thì hiểu là không có ghi chú.
-2. Xóa `orderId` vì “đã có eventId”.
-3. Đổi `totalVnd` từ số nguyên thành chuỗi.
-4. Giữ tên `totalVnd` nhưng chuyển ý nghĩa sang cent.
-5. Thêm enum trạng thái mới `REFUNDED` khi consumer cũ chỉ hiểu `NEW`, `PAID`.
+1. Add optional `note`; when absent, assume no note.
+2. Remove `orderId` because "we already have `eventId`."
+3. Change `totalVnd` from integer to string.
+4. Keep `totalVnd` name but switch its meaning to cents.
+5. Add new status enum value `REFUNDED` when old consumers only recognize `NEW`, `PAID`.
 
-**Gợi ý:** (1) có thể tương thích với điều kiện cụ thể; (2)–(4) thường phá vỡ; (5) phụ thuộc chính sách xử lý enum không biết trước, không được mặc nhiên coi an toàn.
+**Hints:** (1) conditionally compatible; (2)–(4) usually breaking; (5) depends on unknown-enum policy—never assume safe by default.
 
-### Bài 2 — Xây dựng ma trận triển khai
+### Exercise 2 — Build a Deployment Matrix
 
-Có Order Service V1/V2 và Billing Service V1/V2. Hãy lập bảng bốn cặp và nêu cặp nào an toàn khi V2 thay `totalVnd` bằng `amountMinor + currency`. Đề xuất thứ tự triển khai để Billing V2 nhận được thông điệp V1 còn tồn trong queue.
+You have Order Service V1/V2 and Billing Service V1/V2. Tabulate the four pairs and mark which pairs are safe when V2 replaces `totalVnd` with `amountMinor + currency`. Propose a rollout order so Billing V2 processes V1 messages left in the queue.
 
-**Gợi ý:** cần consumer V2 đọc được V1; publisher V2 đến consumer V1 không an toàn nếu không có chuyển đổi hoặc route cách ly.
+**Hint:** Consumer V2 must read V1; Publisher V2 to Consumer V1 is unsafe without translation or route isolation.
 
-### Bài 3 — Kiểm thử xử lý thông điệp không hỗ trợ
+### Exercise 3 — Test Unsupported Message Handling
 
-Thử phát body chứa `schemaVersion=99`, header `schemaVersion=99` và metadata `contentType=application/json`. Sau đó thử trường hợp header là V1, body là V2.
+Publish a body with `schemaVersion=99`, header `schemaVersion=99`, and `contentType=application/json`. Then test header V1 with body V2.
 
-**Kết quả kỳ vọng:** consumer từ chối có kiểm soát, ghi nhận nguyên nhân, áp dụng chính sách DLQ/reject phù hợp thay vì xử lý âm thầm hoặc requeue vô hạn.
+**Expected outcome:** consumer rejects cleanly, records the reason, and follows DLQ/reject policy instead of silently misprocessing or requeueing endlessly.
 
-### Bài 4 — Thiết kế thêm currency
+### Exercise 4 — Design Multi-Currency Support
 
-Hệ thống V1 chỉ có VND nhưng V2 cần VND và USD. Hãy viết hợp đồng cho `amountMinor`, `currency` và quy tắc đơn vị, rồi giải thích vì sao không thể cho consumer cũ tính tiền USD dựa trên giá trị mặc định VND.
+V1 supports only VND, while V2 needs VND and USD. Write the contract for `amountMinor`, `currency`, and unit rules, then explain why old consumers cannot safely compute USD totals by defaulting to VND.
 
-**Gợi ý:** phải kiểm tra **tương thích ngữ nghĩa**, không chỉ khả năng parse; có thể tách V2 route và nâng cấp consumer trước.
+**Hint:** verify **semantic compatibility**, not just parseability; isolate V2 routes and upgrade consumers first.
 
-## 13. Câu hỏi ôn tập nhanh
+## 13. Quick Review Questions
 
-**Câu 1.** Consumer V2 đọc được mọi message V1 nhưng consumer V1 không đọc được V2. Theo quy ước bài học, tương thích theo chiều nào?
+**Q1.** Consumer V2 reads every V1 message, yet Consumer V1 cannot read V2. Under this lesson's convention, which compatibility direction holds?
 
-**Đáp án:** Backward compatible theo chiều *reader mới đọc dữ liệu cũ*, chưa đạt forward/full compatibility.
+**Answer:** Backward compatible (*new reader reads old data*); not forward or full compatible.
 
-**Câu 2.** Thêm trường JSON tùy chọn luôn là thay đổi an toàn?
+**Q2.** Is adding an optional JSON field always a safe change?
 
-**Đáp án:** Không. Phải xét khả năng bỏ qua field lạ, version validation và ý nghĩa nghiệp vụ của trường mới.
+**Answer:** No. Account for unknown-field handling, version checks, and the business meaning of the new field.
 
-**Câu 3.** RabbitMQ có tự kiểm tra `schemaVersion` và đổi format body không?
+**Q3.** Does RabbitMQ automatically inspect `schemaVersion` and transform body formats?
 
-**Đáp án:** Không. Broker chuyển message và định tuyến theo cấu hình; ứng dụng hoặc thành phần chuyển đổi do hệ thống triển khai mới làm việc với schema.
+**Answer:** No. The broker delivers messages and routes per configuration; applications or dedicated transformation components handle schemas.
 
-**Câu 4.** Tại sao nên triển khai consumer V2 trước producer V2 khi consumer V2 hỗ trợ cả V1 và V2?
+**Q4.** Why deploy Consumer V2 before Producer V2 when Consumer V2 supports both V1 and V2?
 
-**Đáp án:** Để consumer đang chạy đọc được message mới ngay khi producer chuyển đổi, đồng thời vẫn xử lý backlog V1.
+**Answer:** So running consumers can immediately read new messages when the producer switches over while still draining the V1 backlog.
 
-**Câu 5.** Tại sao không requeue ngay vô hạn một message có schema version không hỗ trợ?
+**Q5.** Why shouldn't a message with an unsupported schema version be immediately requeued forever?
 
-**Đáp án:** Vì lỗi thường không tự mất đi khi retry; nó có thể gây vòng lặp tiêu thụ, tăng tải và trì hoãn message hợp lệ.
+**Answer:** Because the error won't disappear on retry; it causes a tight consumption loop, spikes load, and delays valid messages.
 
-**Câu 6.** Versioning có thay thế publisher confirm, consumer ack hoặc idempotency không?
+**Q6.** Does versioning replace publisher confirms, consumer acks, or idempotency?
 
-**Đáp án:** Không. Versioning bảo đảm cách hiểu payload; confirm/ack phản ánh trạng thái trao đổi message, còn idempotency kiểm soát tác dụng phụ khi xử lý lặp.
+**Answer:** No. Versioning governs payload interpretation; confirm/ack track message exchange state, while idempotency controls side effects under repeat delivery.
 
-## 14. Tổng kết
+## 14. Summary
 
-Trong RabbitMQ, **hợp đồng dữ liệu có phiên bản** giúp publisher và consumer hiểu cùng một message dù được triển khai ở những thời điểm khác nhau. Khả năng tương thích phải được kiểm tra theo **chiều ai viết, ai đọc** và ở cả mức **codec, schema và ngữ nghĩa nghiệp vụ**.
+In RabbitMQ, **versioned data contracts** enable publishers and consumers to understand the same messages even when deployed at different times. Compatibility must be checked in terms of **who writes and who reads**, across **codec, schema, and business semantics**.
 
-Khi thay đổi tương thích, có thể mở rộng trường tùy chọn nếu consumer cũ thực sự chịu được; khi thay đổi phá vỡ như đổi tên/đơn vị tiền, phải thiết kế **V2 rõ ràng, thứ tự nâng cấp, routing phù hợp, hỗ trợ đọc message cũ và rollback**. Kết hợp contract tests, giám sát version/DLQ, publisher confirms, consumer acknowledgements, retry có kiểm soát, idempotency và các cơ chế vận hành RabbitMQ để hệ thống tích hợp bất đồng bộ tiến hóa an toàn.
+For compatible changes, optional fields may be added if older consumers tolerate them; for breaking changes like renaming or changing monetary units, design **explicit V2 contracts, upgrade ordering, proper routing, legacy message reading, and rollback plans**. Combine contract tests, version/DLQ monitoring, publisher confirms, consumer acknowledgements, bounded retries, idempotency, and RabbitMQ operations so asynchronous integrations evolve safely.

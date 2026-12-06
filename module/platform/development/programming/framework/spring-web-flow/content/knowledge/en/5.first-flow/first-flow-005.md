@@ -1,53 +1,53 @@
-# Tạo view-state và view tương ứng
+# Creating a view-state and Corresponding Views
 
-**Spring Web Flow (SWF)** giúp mô hình hóa một hành trình web có nhiều màn hình bằng `state`, `event` và `transition`. Ví dụ, người dùng nhập thông tin, bấm **Tiếp tục** để xem lại, bấm **Quay lại** để sửa hoặc bấm **Hoàn tất** để kết thúc. Nếu chỉ dùng controller thông thường, lập trình viên phải tự ghép các URL và trạng thái; với Web Flow, sơ đồ điều hướng được khai báo rõ ràng.
+**Spring Web Flow (SWF)** models multi-screen web journeys using `state`, `event`, and `transition`. For instance, the user enters information, clicks **Continue** to review, clicks **Back** to edit, or clicks **Finish** to complete. With regular controllers alone, developers have to wire URLs and state flags manually; with Web Flow, the navigation graph is declared explicitly.
 
-Bài thuộc chương **Flow đầu tiên** của module `SPRING_WEB_FLOW`. Bạn sẽ tạo hai `view-state` kết nối tới hai trang HTML, thêm hai `end-state`, đưa một JavaBean vào flow và cấu hình Spring MVC để các view có thể được hiển thị. Đây cũng là nền tảng để học tiếp form binding, validation, flow scope, HTTP session, subflow, kiểm thử và phục hồi flow khi có lỗi.
+This lesson belongs to the **First Flow** chapter of the `SPRING_WEB_FLOW` module. You will create two `view-state`s connected to two HTML pages, add two `end-state`s, introduce a JavaBean into the flow, and configure Spring MVC so the views can render. This also forms the foundation for learning form binding, validation, flow scope, HTTP sessions, subflows, testing, and flow recovery on errors.
 
-Ví dụ sử dụng **Java 17, Spring Framework 6.x, Spring Web Flow 3.x, Spring MVC và Thymeleaf**. Với Web Flow 2.5/Spring 5 hoặc Web Flow 4/Spring 7, cần đối chiếu đúng các phiên bản Java, Servlet API và cách cấu hình tương ứng. Nội dung tập trung vào **hiển thị và điều hướng**, chưa có database hay thao tác nghiệp vụ thật.
+Examples use **Java 17, Spring Framework 6.x, Spring Web Flow 3.x, Spring MVC, and Thymeleaf**. For Web Flow 2.5/Spring 5 or Web Flow 4/Spring 7, match the corresponding Java versions, Servlet API, and configuration style. The content focuses on **rendering and navigation**, without a database or real business operations yet.
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and expected outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **flow ID**, **state ID**, **view ID** và **file template**.
-2. Viết `<view-state>` với các thuộc tính `id`, `view` và `model`.
-3. Đặt file Thymeleaf đúng nơi `ViewResolver` tìm thấy.
-4. Gửi event từ một nút submit bằng tên `_eventId_next`, `_eventId_back` hoặc `_eventId_finish`.
-5. Giữ object Java qua hai màn hình bằng biến flow, không lưu vào singleton controller.
-6. Kết nối `FlowRegistry`, `FlowExecutor`, `FlowHandlerMapping` và `FlowHandlerAdapter` với Spring MVC.
-7. Nhận biết các lỗi flow URL, view resolution, event và binding thường gặp.
-8. Tự kiểm tra hành trình bằng trình duyệt và flow test.
+1. Distinguish **flow ID**, **state ID**, **view ID**, and **template file**.
+2. Write `<view-state>` with `id`, `view`, and `model` attributes.
+3. Place Thymeleaf files where `ViewResolver` finds them.
+4. Send events from submit buttons named `_eventId_next`, `_eventId_back`, or `_eventId_finish`.
+5. Carry a Java object across two screens using a flow variable instead of storing it in a singleton controller.
+6. Connect `FlowRegistry`, `FlowExecutor`, `FlowHandlerMapping`, and `FlowHandlerAdapter` with Spring MVC.
+7. Recognize common flow URL, view resolution, event, and binding errors.
+8. Verify the journey using a browser and flow tests.
 
-Đường đi thành công cần quan sát:
+The happy path to observe:
 
 ~~~text
 GET /signup
-  -> enterDetails: nhập họ tên và email
-  -> nhấn Tiếp tục (_eventId_next)
-  -> review: xem lại thông tin đã nhập
-  -> nhấn Hoàn tất (_eventId_finish)
-  -> completed: màn hình kết thúc
+  -> enterDetails: enter full name and email
+  -> click Continue (_eventId_next)
+  -> review: review entered details
+  -> click Finish (_eventId_finish)
+  -> completed: completion screen
 ~~~
 
-Tại `review`, người dùng có thể nhấn **Quay lại** để sửa. Tại `enterDetails`, có thể nhấn **Hủy** để kết thúc qua một nhánh khác.
+At `review`, the user can click **Back** to edit. At `enterDetails`, they can click **Cancel** to end via another branch.
 
-## 2. View-state khác view ở điểm nào?
+## 2. How does a view-state differ from a view?
 
-Một `view-state` là **trạng thái của flow** mà khi vào, engine hiển thị một view rồi chờ request tiếp theo. `view` là **tên logic của giao diện** được Spring MVC `ViewResolver` ánh xạ tới HTML/JSP/Thymeleaf hoặc công nghệ view khác.
+A `view-state` is a **flow state** that, upon entry, renders a view and waits for the next request. `view` is the **logical UI name** mapped by Spring MVC's `ViewResolver` to HTML/JSP/Thymeleaf or another view technology.
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| **Flow definition** | `signup-flow.xml` | Định nghĩa cả hành trình |
-| **Flow ID** | `signup` | Tên để tìm và bắt đầu flow |
-| **View-state ID** | `enterDetails` | State đang chờ tương tác |
-| **View ID** | `signup/details` | Tên logic mà view resolver nhận |
-| **Template vật lý** | `templates/signup/details.html` | File giao diện được render |
-| **Event** | `next` | Tín hiệu gửi từ request |
-| **Transition** | `on="next" to="review"` | Chỉ định state đích |
-| **End-state** | `completed` | Kết thúc execution |
+| **Flow definition** | `signup-flow.xml` | Defines the entire journey |
+| **Flow ID** | `signup` | Name used to locate and start the flow |
+| **View-state ID** | `enterDetails` | State waiting for user interaction |
+| **View ID** | `signup/details` | Logical name received by the view resolver |
+| **Physical template** | `templates/signup/details.html` | UI file that gets rendered |
+| **Event** | `next` | Signal sent from the request |
+| **Transition** | `on="next" to="review"` | Specifies the target state |
+| **End-state** | `completed` | Terminates the execution |
 
-Điểm dễ nhầm nhất: **`id="enterDetails"` không buộc view phải tên `enterDetails.html`**. Bạn có thể đặt `view="signup/details"`, rồi để Thymeleaf tìm file `classpath:/templates/signup/details.html`.
+The easiest point of confusion: **`id="enterDetails"` does not force the view to be named `enterDetails.html`**. You can set `view="signup/details"` and let Thymeleaf locate `classpath:/templates/signup/details.html`.
 
 ~~~mermaid
 flowchart LR
@@ -57,9 +57,9 @@ flowchart LR
     D --> E["templates/signup/details.html"]
 ~~~
 
-Một flow definition có thể chứa nhiều view-state dùng các view khác nhau; một view cũng có thể được dùng lại bởi nhiều state nếu bạn chủ động chọn. Tuy nhiên, dùng tên view rõ ràng ngay từ đầu giúp dễ debug.
+A flow definition can contain multiple view-states using different views; a single view can also be reused by multiple states if you choose to do so. However, using clear view names from the start makes debugging easier.
 
-### 2.1. Sơ đồ điều hướng của bài
+### 2.1. Navigation diagram for this lesson
 
 ~~~mermaid
 stateDiagram-v2
@@ -72,11 +72,11 @@ stateDiagram-v2
     cancelled --> [*]
 ~~~
 
-Hai state `enterDetails` và `review` là **view-state**; `completed` và `cancelled` là **end-state**. Trong ví dụ, không có `action-state` vì chưa cần truy vấn hoặc lưu dữ liệu; chỉ cần điều hướng và hiển thị.
+The two states `enterDetails` and `review` are **view-state**s; `completed` and `cancelled` are **end-state**s. In this example there is no `action-state` because querying or saving data is not needed yet—only navigation and display.
 
-## 3. Tổ chức file cho flow đầu tiên
+## 3. Organizing files for your first flow
 
-Gợi ý cấu trúc của một dự án Spring Boot có Web Flow:
+Suggested structure for a Spring Boot project with Web Flow:
 
 ~~~text
 src/main/java/com/example/firstflow/
@@ -93,7 +93,7 @@ src/main/resources/
   application.properties
 ~~~
 
-Nếu ứng dụng sử dụng Spring Boot 3.x đã cấu hình Java toolchain, plugin và Maven Central, phần Gradle dependencies minh họa như sau:
+If the application uses Spring Boot 3.x with a configured Java toolchain, plugins, and Maven Central, the illustrative Gradle dependencies are:
 
 ~~~groovy
 dependencies {
@@ -104,11 +104,11 @@ dependencies {
 }
 ~~~
 
-Đoạn trên **không phải file Gradle hoàn chỉnh**. Version Web Flow phải phù hợp thế hệ Spring Framework; ví dụ này dùng SWF 3.x với Spring 6/Jakarta. Trước khi triển khai, kiểm tra version đã được resolve, bản vá và servlet container thực tế. Spring Boot thêm hạ tầng Spring MVC/Thymeleaf, nhưng **không tự đăng ký toàn bộ các bean điều phối Web Flow**.
+The snippet above is **not a complete Gradle file**. The Web Flow version must match the Spring Framework generation; this example uses SWF 3.x with Spring 6/Jakarta. Before implementing, verify the resolved version, patches, and actual servlet container. Spring Boot provides Spring MVC/Thymeleaf infrastructure, but **does not automatically register all Web Flow coordination beans**.
 
-## 4. Tạo object giữ dữ liệu giữa hai view
+## 4. Creating an object to carry data between two views
 
-Một HTTP request không giữ biến local của request trước. Để xem lại dữ liệu ở màn hình thứ hai, ta khai báo một JavaBean:
+An HTTP request does not preserve local variables from the previous request. To review data on the second screen, declare a JavaBean:
 
 ~~~java
 package com.example.firstflow;
@@ -139,13 +139,13 @@ public class SignupDraft implements Serializable {
 }
 ~~~
 
-Lớp này có constructor không tham số ngầm định, getter/setter public và các property đơn giản để Web Flow/Spring binder có thể làm việc. Việc triển khai `Serializable` phù hợp với các cơ chế có thể snapshot/serialize flow state; nếu dùng repository khác, kiểm tra chính sách thực tế.
+This class has an implicit no-arg constructor, public getters/setters, and simple properties so Web Flow/Spring binder can operate on it. Implementing `Serializable` fits mechanisms that may snapshot/serialize flow state; if using a different repository, check its actual policy.
 
-Không đặt bản nháp vào một field mutable của singleton controller hoặc singleton Spring service. Một server xử lý nhiều người dùng và nhiều tab: trạng thái của một execution nên được Web Flow quản lý.
+Never put the draft in a mutable field of a singleton controller or singleton Spring service. One server handles many users and many tabs: an execution's state should be managed by Web Flow.
 
-## 5. Viết XML flow đầu tiên
+## 5. Writing your first XML flow
 
-Tạo file `src/main/resources/flows/signup/signup-flow.xml` với nội dung:
+Create `src/main/resources/flows/signup/signup-flow.xml` with:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -155,10 +155,10 @@ Tạo file `src/main/resources/flows/signup/signup-flow.xml` với nội dung:
         http://www.springframework.org/schema/webflow
         https://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Một SignupDraft cho từng flow execution -->
+    <!-- One SignupDraft per flow execution -->
     <var name="signup" class="com.example.firstflow.SignupDraft"/>
 
-    <!-- Màn hình thứ nhất -->
+    <!-- First screen -->
     <view-state id="enterDetails"
                 view="signup/details"
                 model="signup">
@@ -171,70 +171,70 @@ Tạo file `src/main/resources/flows/signup/signup-flow.xml` với nội dung:
         <transition on="cancel" to="cancelled" bind="false"/>
     </view-state>
 
-    <!-- Màn hình thứ hai -->
+    <!-- Second screen -->
     <view-state id="review" view="signup/review">
         <transition on="back" to="enterDetails"/>
         <transition on="finish" to="completed"/>
     </view-state>
 
-    <!-- Hai kết quả kết thúc -->
+    <!-- Two end outcomes -->
     <end-state id="completed" view="signup/completed"/>
     <end-state id="cancelled" view="signup/cancelled"/>
 </flow>
 ~~~
 
-Giải nghĩa các khai báo:
+Explanation of declarations:
 
-| Đoạn XML | Ý nghĩa |
+| XML snippet | Meaning |
 | --- | --- |
-| `<flow>` | Root của một định nghĩa flow |
-| `<var name="signup".../>` | Tạo object `SignupDraft`, dùng làm model xuyên các state |
-| `<view-state id="enterDetails">` | Màn hình đầu và nơi nhận event |
-| `view="signup/details"` | View ID cần có resolver/template tương ứng |
-| `model="signup"` | Dùng object `signup` để bind form |
-| `<binder>` | Chỉ cho phép các property được liệt kê |
-| `<transition on="next" to="review"/>` | Khi nhận event `next`, chuyển sang `review` |
-| `bind="false"` | Không bind form khi muốn hủy |
-| `<end-state id="completed".../>` | Kết thúc flow và render kết quả |
+| `<flow>` | Root of a flow definition |
+| `<var name="signup".../>` | Creates a `SignupDraft` object used as the model across states |
+| `<view-state id="enterDetails">` | First screen and event receiver |
+| `view="signup/details"` | View ID requiring a matching resolver/template |
+| `model="signup"` | Uses the `signup` object for form binding |
+| `<binder>` | Allows only the listed properties |
+| `<transition on="next" to="review"/>` | When receiving event `next`, transition to `review` |
+| `bind="false"` | Skips form binding when cancelling |
+| `<end-state id="completed".../>` | Ends the flow and renders the result |
 
-Flow chọn state đầu theo cấu hình initial state. Trong XML đơn giản này, **`enterDetails` là state đầu** theo thứ tự khai báo. Nếu định nghĩa flow lớn hơn cần initial state tường minh, kiểm tra schema của dòng Web Flow đang dùng.
+The flow picks the initial state based on initial-state configuration. In this simple XML, **`enterDetails` is the initial state** by declaration order. If a larger flow definition needs an explicit initial state, check the schema of the Web Flow version you use.
 
-### 5.1. Thuộc tính `view` có bắt buộc không?
+### 5.1. Is the `view` attribute required?
 
-Web Flow có quy ước suy ra view ID từ state ID khi `view` không được chỉ định. Ví dụ:
+Web Flow has a convention that derives the view ID from the state ID when `view` is omitted. For example:
 
 ~~~xml
 <view-state id="enterDetails"/>
 ~~~
 
-có thể trông đợi view logic tên `enterDetails`; nó không tự đồng nghĩa với file `signup/details.html`. Đối với bài đầu tiên, hãy **luôn ghi rõ `view="signup/details"`** để tránh nhầm tên state với tên file giao diện.
+expects a logical view named `enterDetails`; that does not automatically map to `signup/details.html`. For your first lesson, **always write `view="signup/details"` explicitly** to avoid confusing state names with UI filenames.
 
-### 5.2. Binding và validation là hai trách nhiệm khác nhau
+### 5.2. Binding and validation are two distinct responsibilities
 
-`model="signup"` yêu cầu binder đưa form field vào object. `<binding property="email" required="true"/>` là quy tắc binding; nó **không đảm bảo email đúng định dạng hay người gửi có quyền thực hiện hành động nghiệp vụ**. Khi mở rộng dự án, cần validator, kiểm tra server-side và bảo vệ CSRF nếu form sử dụng HTTP session.
+`model="signup"` tells the binder to populate form fields into the object. `<binding property="email" required="true"/>` is a binding rule; it **does not guarantee the email is properly formatted or that the sender is authorized to perform a business action**. As the project grows, you need validators, server-side checks, and CSRF protection if forms use HTTP sessions.
 
-Vì binder chỉ nêu `fullName` và `email`, những field khác do client tự thêm vào không nên được nhận để thay đổi dữ liệu đặc quyền. Không dùng object JPA nhiều property nhạy cảm trực tiếp làm form model nếu chưa thiết kế whitelist rõ ràng.
+Because the binder only lists `fullName` and `email`, extra fields injected by the client should not be accepted to alter privileged data. Never use a JPA entity with sensitive properties directly as a form model without designing a clear whitelist.
 
-## 6. Tạo bốn view tương ứng bằng Thymeleaf
+## 6. Creating the four corresponding Thymeleaf views
 
-Với Spring Boot/Thymeleaf, logical view `signup/details` thường được giải tới `classpath:/templates/signup/details.html`. Chúng ta sẽ tạo bốn template tương ứng với hai `view-state` và hai `end-state`.
+With Spring Boot/Thymeleaf, logical view `signup/details` normally resolves to `classpath:/templates/signup/details.html`. We will create four templates matching the two `view-state`s and two `end-state`s.
 
-### 6.1. `templates/signup/details.html` — màn hình nhập
+### 6.1. `templates/signup/details.html` — input screen
 
 ~~~html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Nhập thông tin</title>
+    <title>Enter Details</title>
 </head>
 <body>
-    <h1>Bước 1: Nhập thông tin</h1>
+    <h1>Step 1: Enter Details</h1>
 
     <form method="post"
           th:action="${flowExecutionUrl}"
           th:object="${signup}">
-        <label for="fullName">Họ và tên</label>
+        <label for="fullName">Full Name</label>
         <input id="fullName" type="text"
                th:field="*{fullName}" maxlength="120" required>
 
@@ -243,98 +243,98 @@ Với Spring Boot/Thymeleaf, logical view `signup/details` thường được gi
                th:field="*{email}" maxlength="200" required>
 
         <button type="submit" name="_eventId_next" value="next">
-            Tiếp tục
+            Continue
         </button>
         <button type="submit" name="_eventId_cancel" value="cancel"
                 formnovalidate>
-            Hủy
+            Cancel
         </button>
     </form>
 </body>
 </html>
 ~~~
 
-Ý nghĩa các thuộc tính:
+Meaning of the attributes:
 
-- `th:action="${flowExecutionUrl}"` lấy URL tiếp tục **execution hiện tại** do Web Flow cung cấp; không cố định form action vào controller tùy ý.
-- `th:object="${signup}"` dùng object trong flow, `th:field="*{fullName}"` và `th:field="*{email}"` giúp binder nhận đúng property.
-- `name="_eventId_next"` là quy ước gửi event `next`; `name="_eventId_cancel"` gửi event `cancel`.
-- `formnovalidate` giúp nút Hủy không bị kiểm tra HTML5 phía trình duyệt chặn lại; trong XML còn có `bind="false"` ở transition hủy.
+- `th:action="${flowExecutionUrl}"` obtains the URL to continue the **current execution** supplied by Web Flow; never hardcode the form action to an arbitrary controller.
+- `th:object="${signup}"` binds to the flow object; `th:field="*{fullName}"` and `th:field="*{email}"` ensure the binder matches the right properties.
+- `name="_eventId_next"` is the convention for sending event `next`; `name="_eventId_cancel"` sends event `cancel`.
+- `formnovalidate` prevents browser-side HTML5 validation from blocking the Cancel button; the XML also has `bind="false"` on the cancel transition.
 
-Nếu Spring Security đang bật CSRF, các POST phải có token hợp lệ. Thymeleaf và Spring Security có thể tự chèn hidden CSRF token qua `RequestDataValueProcessor` khi dùng `th:action`; kiểm tra HTML đã render và cấu hình thực tế, không tắt CSRF chỉ để ví dụ chạy được. Lỗi validation trên server cần được render vào view; bản tối thiểu trên chưa có vùng hiển thị lỗi.
+If Spring Security has CSRF enabled, POST requests must include a valid token. Thymeleaf and Spring Security can automatically insert a hidden CSRF token via `RequestDataValueProcessor` when using `th:action`; inspect the rendered HTML and actual configuration instead of disabling CSRF just to get an example running. Server-side validation errors should be rendered in the view; the minimal version above does not yet include an error display area.
 
-### 6.2. `templates/signup/review.html` — màn hình xem lại
+### 6.2. `templates/signup/review.html` — review screen
 
 ~~~html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Xem lại thông tin</title>
+    <title>Review Information</title>
 </head>
 <body>
-    <h1>Bước 2: Xem lại</h1>
+    <h1>Step 2: Review</h1>
 
     <dl>
-        <dt>Họ và tên</dt>
-        <dd th:text="${signup.fullName}">Họ tên đã nhập</dd>
+        <dt>Full Name</dt>
+        <dd th:text="${signup.fullName}">Entered full name</dd>
         <dt>Email</dt>
-        <dd th:text="${signup.email}">Email đã nhập</dd>
+        <dd th:text="${signup.email}">Entered email</dd>
     </dl>
 
     <form method="post" th:action="${flowExecutionUrl}">
         <button type="submit" name="_eventId_back" value="back">
-            Quay lại
+            Back
         </button>
         <button type="submit" name="_eventId_finish" value="finish">
-            Hoàn tất
+            Finish
         </button>
     </form>
 </body>
 </html>
 ~~~
 
-`review` là view-state chỉ **đọc lại bản nháp**, nên không cần thêm `model` hoặc binder mới. Trong tích hợp Spring MVC/Web Flow phù hợp, biến flow `signup` được cung cấp cho view. Dùng `th:text` để escape nội dung người dùng nhập; không render dữ liệu form dưới dạng HTML thô.
+`review` is a view-state that only **reads the draft**, so it needs no new `model` or binder. With proper Spring MVC/Web Flow integration, the flow variable `signup` is exposed to the view. Use `th:text` to escape user-entered content; never render form data as raw HTML.
 
-Nhấn `back` đưa execution về `enterDetails`. Đối tượng `SignupDraft` vẫn còn trong flow, nên các input `th:field` có thể hiển thị lại tên và email đã nhập.
+Clicking `back` returns the execution to `enterDetails`. The `SignupDraft` object remains in the flow, so the `th:field` inputs can redisplay the previously entered name and email.
 
-### 6.3. `templates/signup/completed.html` — kết thúc thành công
+### 6.3. `templates/signup/completed.html` — successful end
 
 ~~~html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
-<head><meta charset="UTF-8"><title>Hoàn tất</title></head>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head><meta charset="UTF-8"><title>Completed</title></head>
 <body>
-    <h1>Đã hoàn tất flow giới thiệu</h1>
-    <p>Ví dụ chưa ghi dữ liệu vào database.</p>
-    <a th:href="@{/signup}">Bắt đầu flow mới</a>
+    <h1>Introductory flow completed</h1>
+    <p>This example does not write data to a database yet.</p>
+    <a th:href="@{/signup}">Start a new flow</a>
 </body>
 </html>
 ~~~
 
-### 6.4. `templates/signup/cancelled.html` — hủy
+### 6.4. `templates/signup/cancelled.html` — cancelled
 
 ~~~html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
-<head><meta charset="UTF-8"><title>Đã hủy</title></head>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head><meta charset="UTF-8"><title>Cancelled</title></head>
 <body>
-    <h1>Đã hủy thao tác</h1>
-    <p>Flow kết thúc mà không tạo đăng ký.</p>
-    <a th:href="@{/signup}">Bắt đầu lại</a>
+    <h1>Operation cancelled</h1>
+    <p>The flow ended without creating a registration.</p>
+    <a th:href="@{/signup}">Start over</a>
 </body>
 </html>
 ~~~
 
-Hai `end-state` có thể có view để hiển thị kết quả ngay khi kết thúc, nhưng sau đó execution có thể không còn. Một biên lai hoặc đăng ký muốn xem lại về sau phải lấy từ database qua endpoint khác có kiểm tra quyền. Đừng dùng execution URL cũ làm link xem dữ liệu bền vững.
+The two `end-state`s can have views to display immediate results upon termination, after which the execution may no longer exist. Any receipt or registration viewed later must be fetched from a database via a separate endpoint with authorization checks. Do not treat an old execution URL as a permanent link to view persisted data.
 
-### 6.5. View-state có bắt buộc dùng Thymeleaf không?
+### 6.5. Must a view-state use Thymeleaf?
 
-Không. `view-state` chỉ trỏ tới **logical view**, còn Spring MVC `ViewResolver` có thể chọn Thymeleaf, JSP hoặc một công nghệ được tích hợp tương ứng. Nếu dùng JSP, ánh xạ logical ID tới `/WEB-INF/jsp/...jsp` bằng một resolver phù hợp; nếu dùng JSF, cần cấu hình Spring Faces/JSF đúng thế hệ. Cấu trúc state/event/transition vẫn được định nghĩa trong Web Flow.
+No. `view-state` only points to a **logical view**, and Spring MVC's `ViewResolver` can choose Thymeleaf, JSP, or another integrated view technology. If using JSP, map logical IDs to `/WEB-INF/jsp/...jsp` with a matching resolver; if using JSF, configure the appropriate generation of Spring Faces/JSF. The state/event/transition structure remains defined in Web Flow.
 
-## 7. Khởi động Spring Boot
+## 7. Bootstrapping Spring Boot
 
-Tạo class ứng dụng đặt ở package cha của `config` để Spring quét được cấu hình Web Flow:
+Create an application class in the parent package of `config` so Spring scans the Web Flow configuration:
 
 ~~~java
 package com.example.firstflow;
@@ -350,21 +350,21 @@ public class FirstFlowApplication {
 }
 ~~~
 
-`@SpringBootApplication` cung cấp cấu hình Spring Boot cơ bản; **không** tự biến mọi XML có đuôi `-flow.xml` thành một endpoint. Bạn cần đăng ký hạ tầng Web Flow.
+`@SpringBootApplication` provides basic Spring Boot configuration; it does **not** automatically turn every XML file ending in `-flow.xml` into an endpoint. You must register the Web Flow infrastructure.
 
-## 8. Đăng ký flow với Spring MVC
+## 8. Registering the flow with Spring MVC
 
-Để URL `/signup` mở được flow, Spring MVC cần:
+For `/signup` to launch the flow, Spring MVC needs:
 
-1. `FlowDefinitionRegistry` để nạp và định danh `signup-flow.xml`.
-2. `FlowExecutor` để bắt đầu và tiếp tục flow execution.
-3. `FlowHandlerMapping` để tìm flow tương ứng với request.
-4. `FlowHandlerAdapter` để Spring MVC gọi executor.
-5. `MvcViewFactoryCreator` dùng đúng `ViewResolver` khi render các view-state.
+1. `FlowDefinitionRegistry` to load and identify `signup-flow.xml`.
+2. `FlowExecutor` to start and resume flow executions.
+3. `FlowHandlerMapping` to match incoming requests to flows.
+4. `FlowHandlerAdapter` for Spring MVC to invoke the executor.
+5. `MvcViewFactoryCreator` using the right `ViewResolver` when rendering view-states.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Trình duyệt
+    actor User as Browser
     participant MVC as DispatcherServlet
     participant Map as FlowHandlerMapping
     participant Adapter as FlowHandlerAdapter
@@ -372,17 +372,17 @@ sequenceDiagram
     participant Registry as FlowRegistry
     participant View as ViewResolver
     User->>MVC: GET /signup
-    MVC->>Map: Tìm handler
+    MVC->>Map: Find handler
     Map-->>MVC: signup flow handler
-    MVC->>Adapter: Thực thi request
-    Adapter->>Engine: Bắt đầu signup flow
-    Engine->>Registry: Tải flow signup
+    MVC->>Adapter: Execute request
+    Adapter->>Engine: Start signup flow
+    Engine->>Registry: Load signup flow
     Registry-->>Engine: XML state machine
     Engine->>View: Render signup/details
-    View-->>User: HTML màn hình 1
+    View-->>User: Screen 1 HTML
 ~~~
 
-Ví dụ Java Config trên Spring Web Flow 3.x:
+Java Config example on Spring Web Flow 3.x:
 
 ~~~java
 package com.example.firstflow.config;
@@ -454,254 +454,254 @@ public class SignupWebFlowConfig extends AbstractFlowConfiguration {
 }
 ~~~
 
-Đây là cấu hình **minh họa theo API của Web Flow**, không chứa toàn bộ security, metrics, exception handling và session repository. Nếu bean Thymeleaf resolver của dự án có tên khác, `@Qualifier("thymeleafViewResolver")` cần điều chỉnh; đừng mặc định mọi ứng dụng đều expose cùng tên bean. Tại runtime, phải xác minh `MvcViewFactoryCreator` thực sự dùng Thymeleaf resolver.
+This configuration is **illustrative of the Web Flow API**, omitting full security, metrics, exception handling, and session repository setup. If your project's Thymeleaf resolver bean has a different name, adjust `@Qualifier("thymeleafViewResolver")`; do not assume every application exposes the same bean name. At runtime, verify that `MvcViewFactoryCreator` actually uses the Thymeleaf resolver.
 
-| Bean | Vì sao cần? | Dấu hiệu khi cấu hình sai |
+| Bean | Why is it needed? | Symptom when misconfigured |
 | --- | --- | --- |
-| `FlowBuilderServices` | Cung cấp view factory và các service xây flow | View/formatter không dùng như mong đợi |
-| `flowRegistry` | Tìm flow definition `signup` | Flow ID không tồn tại |
-| `flowExecutor` | Xử lý một execution và event | Không thể khởi tạo/tiếp tục flow |
-| `flowHandlerMapping` | Ánh xạ URL tới flow | Truy cập `/signup` nhận 404 hoặc vào handler khác |
-| `flowHandlerAdapter` | Tích hợp với `DispatcherServlet` | MVC tìm thấy handler nhưng không thực thi được |
-| `signupViewFactoryCreator` | Tạo view Web Flow dựa trên Spring MVC resolver | Sai template/view chưa được render |
+| `FlowBuilderServices` | Provides the view factory and flow-building services | Views/formatters not applied as expected |
+| `flowRegistry` | Locates the `signup` flow definition | Flow ID does not exist |
+| `flowExecutor` | Processes an execution and events | Cannot start or resume flows |
+| `flowHandlerMapping` | Maps URLs to flows | Accessing `/signup` returns 404 or hits another handler |
+| `flowHandlerAdapter` | Integrates with `DispatcherServlet` | MVC finds a handler but fails to execute it |
+| `signupViewFactoryCreator` | Creates Web Flow views backed by Spring MVC resolvers | Wrong template or view fails to render |
 
-**Không tạo thêm controller `@GetMapping("/signup")` để trả `signup/details`** khi muốn Web Flow điều khiển endpoint. Controller trùng URL có thể giành quyền xử lý request, làm state/event không chạy. Hãy xem MVC handler mappings và thứ tự mapping nếu có xung đột.
+**Do not add a `@GetMapping("/signup")` controller returning `signup/details`** when you want Web Flow to control the endpoint. A controller with the same URL can hijack the request, preventing states and events from running. Check MVC handler mappings and their ordering if conflicts occur.
 
-### 8.1. Flow registry khác view resolver
+### 8.1. Flow registry vs. view resolver
 
-`addFlowLocation("classpath:/flows/signup/signup-flow.xml", "signup")` chỉ định:
+`addFlowLocation("classpath:/flows/signup/signup-flow.xml", "signup")` specifies:
 
-- File XML ở `classpath:/flows/signup/signup-flow.xml`.
-- Flow ID đăng ký là `signup`.
+- The XML file at `classpath:/flows/signup/signup-flow.xml`.
+- The registered flow ID is `signup`.
 
-Trong khi `view="signup/details"` **không** tìm HTML bên cạnh file XML theo đường dẫn đó. Nó gửi logical view ID cho Spring MVC/Thymeleaf; với prefix/suffix phù hợp, file cần có tại `classpath:/templates/signup/details.html`. Phân biệt được hai đường này sẽ giúp xử lý phần lớn lỗi ở bài đầu tiên.
+Meanwhile, `view="signup/details"` does **not** look for HTML next to the XML file using that path. It passes a logical view ID to Spring MVC/Thymeleaf; with standard prefix/suffix, the file must live at `classpath:/templates/signup/details.html`. Distinguishing these two paths resolves most beginner errors.
 
-### 8.2. Đăng ký nhiều flow
+### 8.2. Registering multiple flows
 
-Sau này, có thể thêm flow `booking`, `checkout` hoặc `profile` vào cùng registry. Các flow có thể có state ID trùng như `review`, vì mỗi state ID được quản lý trong flow definition tương ứng. Nhưng **flow ID phải phân biệt** để URL và FlowRegistry chọn đúng hành trình.
+Later, you can add `booking`, `checkout`, or `profile` flows to the same registry. Flows may share state IDs like `review`, because each state ID is scoped to its own flow definition. However, **flow IDs must be distinct** so URLs and FlowRegistry select the right journey.
 
-## 9. Event trong request được ánh xạ tới transition như thế nào?
+## 9. How are request events mapped to transitions?
 
-Khi người dùng bấm nút **Tiếp tục**, form gửi dữ liệu tới `flowExecutionUrl`. Tên button `_eventId_next` giúp Web Flow nhận ra event `next`; engine xem **state hiện tại** có transition `on="next"` hay không.
+When the user clicks **Continue**, the form submits data to `flowExecutionUrl`. The button name `_eventId_next` tells Web Flow an event `next` occurred; the engine checks whether the **current state** has a transition `on="next"`.
 
 ~~~mermaid
 flowchart TD
-    A["Trình duyệt submit form details"] --> B["POST flowExecutionUrl"]
-    B --> C["Web Flow xác định execution và event next"]
-    C --> D["Binding vào SignupDraft"]
-    D --> E{"Binding/validation hợp lệ?"}
-    E -->|"Không"| F["Giữ view-state enterDetails, hiển thị lỗi"]
-    E -->|"Có"| G{"Có transition on=next?"}
-    G -->|"Không"| H["Event không hợp lệ, xử lý lỗi theo cấu hình"]
-    G -->|"Có"| I["Chuyển tới view-state review"]
-    I --> J["ViewResolver render signup/review"]
+    A["Browser submits details form"] --> B["POST flowExecutionUrl"]
+    B --> C["Web Flow resolves execution and event next"]
+    C --> D["Bind into SignupDraft"]
+    D --> E{"Binding/validation valid?"}
+    E -->|"No"| F["Stay in view-state enterDetails, show errors"]
+    E -->|"Yes"| G{"Transition on=next exists?"}
+    G -->|"No"| H["Invalid event, handle error per configuration"]
+    G -->|"Yes"| I["Transition to view-state review"]
+    I --> J["ViewResolver renders signup/review"]
 ~~~
 
-### 9.1. Hai cách gửi event thường gặp
+### 9.1. Two common ways to send events
 
-**Cách 1 — tên button mang tên event:**
+**Option 1 — button name carries the event name:**
 
 ~~~html
-<button type="submit" name="_eventId_next">Tiếp tục</button>
+<button type="submit" name="_eventId_next">Continue</button>
 ~~~
 
-**Cách 2 — một field chung mang giá trị event:**
+**Option 2 — a shared field carries the event value:**
 
 ~~~html
 <input type="hidden" name="_eventId" value="next">
-<button type="submit">Tiếp tục</button>
+<button type="submit">Continue</button>
 ~~~
 
-Không dùng hai cách cùng lúc khi không cần thiết; điều đó có thể khiến cách chọn event khó đoán hoặc khác theo request parsing. Với form nhiều nút, cách 1 rất dễ đọc vì mỗi nút nêu rõ event riêng.
+Avoid mixing both approaches unnecessarily; doing so can make event selection unpredictable or dependent on request parsing order. For multi-button forms, Option 1 is very readable because each button declares its own event.
 
-### 9.2. Transition là quy tắc trên server
+### 9.2. Transitions are server-side rules
 
-`<transition on="next" to="review"/>` quyết định **chỉ khi state hiện tại là `enterDetails`** và nhận event `next` mới tới `review`. Client không được quyền gửi một tham số `to=completed` rồi buộc flow bỏ qua các bước. Nhưng state graph **không thay thế phân quyền**: nếu sau này nút `finish` thực sự tạo booking, action cần kiểm tra lại quyền người dùng và dữ liệu nghiệp vụ ở server.
+`<transition on="next" to="review"/>` dictates that **only when the current state is `enterDetails`** and event `next` arrives does the flow move to `review`. The client has no right to send a `to=completed` parameter to force skipping steps. Still, the state graph **does not replace authorization**: if later the `finish` button actually creates a booking, the action must verify user permissions and business rules on the server.
 
-### 9.3. Event quay lại khác nút Back của trình duyệt
+### 9.3. Back event vs. browser Back button
 
-Khi người dùng bấm nút **Quay lại** trong form `review`, nó gửi event `back`. Web Flow thực hiện transition `review → enterDetails` đã được định nghĩa.
+When the user clicks the **Back** button inside the `review` form, it sends the `back` event. Web Flow executes the defined `review → enterDetails` transition.
 
-Khi người dùng bấm nút **Back của trình duyệt**, trình duyệt có thể mở một URL/snapshot cũ. Kết quả phụ thuộc flow execution repository, giới hạn snapshot và cấu hình lịch sử. Không thể giả định browser Back luôn tương đương event `back`; cần kiểm thử riêng và thiết kế thông báo nếu execution đã hết hạn.
+When the user clicks the **browser's Back button**, the browser may load an old URL or snapshot. The result depends on the flow execution repository, snapshot limits, and history settings. You cannot assume browser Back always behaves like the `back` event; test it explicitly and design a friendly message if the execution has expired.
 
-## 10. Request, flow execution key và redirect
+## 10. Requests, flow execution keys, and redirects
 
-Web Flow thường lưu trạng thái thực thi qua nhiều HTTP request. Một chuỗi minh họa:
+Web Flow typically tracks execution state across multiple HTTP requests. An illustrative sequence:
 
 ~~~text
 1. GET  /signup
-   -> Bắt đầu execution, render enterDetails
+   -> Start execution, render enterDetails
 
 2. POST /signup?execution=e1s1
    body: fullName=An&email=an@example.test&_eventId_next=next
-   -> Bind dữ liệu, event next, chuyển tới review
+   -> Bind data, event next, transition to review
 
 3. GET  /signup?execution=e1s2
-   -> Render review (trong cấu hình có redirect)
+   -> Render review (under redirect-enabled configuration)
 
 4. POST /signup?execution=e1s2
    body: _eventId_back=back
-   -> Chuyển lại enterDetails
+   -> Transition back to enterDetails
 ~~~
 
-**Đây chỉ là ví dụ về URL và execution key**. Không hard-code định dạng `e1s1`/`e1s2` hay thứ tự redirect; những chi tiết này phụ thuộc `FlowUrlHandler`, repository, browser và cấu hình Spring MVC của phiên bản đang dùng.
+**This is only an example of URLs and execution keys.** Do not hardcode the `e1s1`/`e1s2` format or redirect order; those details depend on `FlowUrlHandler`, the repository, the browser, and the Spring MVC configuration of your version.
 
-### 10.1. Tại sao phải dùng `flowExecutionUrl`?
+### 10.1. Why must you use `flowExecutionUrl`?
 
-`flowExecutionUrl` được Web Flow cung cấp cho view để form tiếp tục **đúng flow execution**. Nếu bạn viết:
+`flowExecutionUrl` is supplied to the view by Web Flow so the form resumes the **right flow execution**. If you write:
 
 ~~~html
-<!-- Không khuyến nghị khi đang ở giữa flow -->
+<!-- Not recommended mid-flow -->
 <form method="post" action="/signup">
 ~~~
 
-request có thể không chứa execution key đúng; Web Flow có thể coi đó là request khởi tạo flow mới hoặc xử lý khác với ý định. Dùng biểu thức view integration để lấy URL execution, không tự ghép query string từ JavaScript.
+the request may lack the proper execution key; Web Flow might treat it as starting a brand-new flow or behave unexpectedly. Use the view-integration expression to obtain the execution URL rather than building query strings manually in JavaScript.
 
-### 10.2. Post/Redirect/Get (PRG) giúp gì?
+### 10.2. How does Post/Redirect/Get (PRG) help?
 
-Trong cấu hình phổ biến, Web Flow có thể redirect sau event khi bước tiếp theo là view-state, thay vì để người dùng ở một URL POST. Mô hình PRG giúp refresh màn hình review giảm nguy cơ gửi lại form vừa nhập.
+In common configurations, Web Flow redirects after an event when the next step is a view-state, instead of leaving the user on a POST URL. The PRG pattern reduces the risk of re-submitting the previous form when refreshing the review screen.
 
-Nhưng **PRG không thay thế idempotency** ở service nếu event `finish` hoặc `confirm` về sau ghi database. Hai request có thể tới đồng thời, một request có thể retry sau mất kết nối hoặc browser quay về execution snapshot cũ. Bảo vệ giao dịch phải nằm ở service/database.
+However, **PRG does not replace idempotency** in the service if the `finish` or `confirm` event later writes to a database. Two requests can arrive concurrently, a request can retry after a connection drop, or the browser can revisit an old execution snapshot. Transaction protection must reside in the service/database.
 
-### 10.3. Scope giữ dữ liệu ra sao?
+### 10.3. How do scopes retain data?
 
-`<var name="signup" class="...SignupDraft"/>` khai báo biến của flow, có thể truy cập trong biểu thức dưới dạng `signup` hoặc `flowScope.signup`. Object được giữ qua các state của cùng execution theo vòng đời `flowScope`, **không tồn tại vĩnh viễn trong database**.
+`<var name="signup" class="...SignupDraft"/>` declares a flow variable, accessible in expressions as `signup` or `flowScope.signup`. The object is retained across states of the same execution according to the `flowScope` lifecycle and **is not permanently stored in a database**.
 
-| Phạm vi | Vòng đời tương đối | Có phù hợp cho bài này? |
+| Scope | Approximate lifetime | Suitable for this lesson? |
 | --- | --- | --- |
-| `requestScope` | Một HTTP request | Dùng cho dữ liệu tạm, không giữ bản nháp qua nhiều bước |
-| `viewScope` | Khi một view-state hoạt động | Dữ liệu riêng của màn hình |
-| `flowScope` | Một flow execution | **Phù hợp** với `SignupDraft` |
-| `conversationScope` | Conversation gồm flow cha/subflow | Chưa cần ở ví dụ cơ bản |
-| HTTP `sessionScope` | Toàn phiên HTTP | Không nên dùng thay flowScope cho mỗi bản nháp |
+| `requestScope` | One HTTP request | Temporary data; does not preserve drafts across steps |
+| `viewScope` | While a single view-state is active | Screen-specific data |
+| `flowScope` | One flow execution | **Suitable** for `SignupDraft` |
+| `conversationScope` | Conversation spanning parent/subflows | Not needed in the basic example |
+| HTTP `sessionScope` | Entire HTTP session | Should not replace flowScope for per-draft state |
 
-Flow scopes là khái niệm của Web Flow; chúng khác `HttpSession` dù implementation có thể sử dụng session để lưu execution. Một session có thể chứa nhiều execution, vì vậy không lưu `SignupDraft` làm một biến session chung nếu mỗi tab cần hành trình độc lập.
+Flow scopes are a Web Flow concept; they differ from `HttpSession` even though the underlying implementation may use the session to store executions. One session can hold multiple executions, so do not store `SignupDraft` as a shared session attribute if each tab needs an independent journey.
 
-## 11. Quy trình thử nghiệm bằng trình duyệt
+## 11. Browser testing walkthrough
 
-Trong dự án đã lắp đặt dependency/config ở trên, chạy ứng dụng bằng cách phù hợp với build system, chẳng hạn `./gradlew bootRun` hoặc `mvn spring-boot:run`. **Các lệnh này là hướng dẫn để người học chạy, không được thực thi khi soạn bài.**
+In a project with the dependencies/configuration above installed, start the application according to your build system, such as `./gradlew bootRun` or `mvn spring-boot:run`. **These commands are instructions for the learner to run, not executed during authoring.**
 
-Thử theo thứ tự:
+Test in order:
 
-1. Mở `http://localhost:8080/signup`; nếu server cấu hình port/context path khác thì dùng địa chỉ tương ứng.
-2. Kiểm tra trang hiển thị “Bước 1: Nhập thông tin”. Nếu 404, chẩn đoán route/FlowRegistry trước, không sửa template.
-3. Nhập họ tên `An` và email `an@example.test`; bấm **Tiếp tục**.
-4. Kiểm tra màn hình `review` hiển thị đúng họ tên/email; xem URL thực tế và network tab để thấy redirect nếu có.
-5. Bấm **Quay lại**; các input ở `enterDetails` vẫn hiển thị dữ liệu cũ.
-6. Bấm **Tiếp tục**, sau đó **Hoàn tất**; trình duyệt hiển thị template `completed.html`.
-7. Mở một flow mới; ở bước nhập bấm **Hủy** và kiểm tra template `cancelled.html`.
-8. Gửi event không tồn tại hoặc không được khai báo ở state hiện tại; flow không được đi tới state tùy ý.
-9. Mở hai tab với hai flow executions riêng, nhập hai tên khác nhau; kiểm tra chúng không dùng chung draft.
-10. Thử session timeout, refresh và browser Back; quan sát thông báo hoặc hành vi khi execution snapshot cũ không còn.
+1. Open `http://localhost:8080/signup`; adjust the address if the server uses a different port or context path.
+2. Verify the page displays "Step 1: Enter Details". If you get a 404, diagnose routing/`FlowRegistry` first instead of editing templates.
+3. Enter full name `An` and email `an@example.test`; click **Continue**.
+4. Verify the `review` screen shows the right full name/email; inspect the actual URL and network tab to observe any redirect.
+5. Click **Back**; the inputs on `enterDetails` still show the previous data.
+6. Click **Continue**, then **Finish**; the browser displays `completed.html`.
+7. Start a new flow; at the input step click **Cancel** and verify `cancelled.html`.
+8. Send an event that does not exist or is not declared in the current state; the flow must not jump to an arbitrary state.
+9. Open two tabs with two separate flow executions and enter two different names; confirm they do not share the draft.
+10. Test session timeout, refresh, and browser Back; observe the message or behavior when the old execution snapshot is gone.
 
-### 11.1. Dấu hiệu hoàn thành
+### 11.1. Completion indicators
 
-| Tình huống | Kết quả cần thấy |
+| Scenario | Expected result |
 | --- | --- |
-| GET `/signup` | `enterDetails` và `details.html` |
-| Event `next` với dữ liệu hợp lệ | `review` và `review.html` |
-| Event `back` từ `review` | `enterDetails` và dữ liệu giữ lại |
-| Event `finish` từ `review` | `completed` và template kết thúc |
-| Event `cancel` từ `enterDetails` | `cancelled` |
-| Event không được định nghĩa | Không chuyển qua state cấm |
-| Hai flow executions độc lập | Không trộn object `SignupDraft` |
-| Flow execution đã kết thúc | Không được coi URL cũ là biên lai lâu dài |
+| GET `/signup` | `enterDetails` and `details.html` |
+| `next` event with valid data | `review` and `review.html` |
+| `back` event from `review` | `enterDetails` with data preserved |
+| `finish` event from `review` | `completed` and completion template |
+| `cancel` event from `enterDetails` | `cancelled` |
+| Undefined event | Does not transition to a forbidden state |
+| Two independent flow executions | `SignupDraft` objects do not mix |
+| Ended flow execution | Old URL is not treated as a long-lived receipt |
 
-## 12. Các lỗi phổ biến và cách chẩn đoán
+## 12. Common errors and diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to inspect |
 | --- | --- | --- |
-| `GET /signup` trả 404 | Không đăng ký flow ID, sai URL hoặc mapping | `flowRegistry`, `flowHandlerMapping`, đường dẫn XML |
-| Nạp ứng dụng báo không có flow | Sai `classpath:/flows/...` hoặc XML invalid | File có được đóng gói, namespace/schema |
-| Thấy 404 cho HTML/template | View ID không được resolver nhận | `view="signup/details"` và `templates/signup/details.html` |
-| `TemplateInputException` | Thymeleaf không tìm thấy/parse template | Resolver prefix/suffix, cú pháp template |
-| Bấm Tiếp tục nhưng vẫn ở trang nhập | Binder lỗi, field thiếu, event sai | `_eventId_next`, form submit, binding messages |
-| Bấm Hủy mà HTML5 không cho đi | Input `required` đang chặn submit | `formnovalidate` và `bind="false"` |
-| Trang review không có tên/email | Không có model hoặc biến không được expose | `<var>`, `model`, `MvcViewFactoryCreator` |
-| Bấm Back của trình duyệt bị expired | Repository không còn snapshot | Flow execution repository, session timeout |
-| Nút gửi nhưng nhận HTTP 403 | CSRF token không hợp lệ hoặc policy URL | Security filter chain và HTML đã render |
-| Hiện hai view không như mong đợi | Trùng route hoặc nhiều ViewResolver | MVC handler mappings, bean config |
-| Lỗi `NoClassDefFoundError` liên quan Servlet | Trộn `javax.servlet` và `jakarta.servlet` | Java/Spring/SWF/container dependency tree |
-| Dữ liệu ở tab A xuất hiện ở tab B | Lưu state vào singleton hoặc session chung | Scope và cấu trúc bean |
+| `GET /signup` returns 404 | Flow ID not registered, wrong URL, or wrong mapping | `flowRegistry`, `flowHandlerMapping`, XML path |
+| Startup reports flow not found | Wrong `classpath:/flows/...` or invalid XML | Whether file is packaged, namespace/schema |
+| 404 for HTML/template | View ID not recognized by resolver | `view="signup/details"` and `templates/signup/details.html` |
+| `TemplateInputException` | Thymeleaf cannot find or parse template | Resolver prefix/suffix, template syntax |
+| Clicking Continue stays on input page | Binder error, missing field, wrong event | `_eventId_next`, form submit, binding messages |
+| Clicking Cancel blocked by HTML5 | `required` input blocks submission | `formnovalidate` and `bind="false"` |
+| Review page missing name/email | Missing model or variable not exposed | `<var>`, `model`, `MvcViewFactoryCreator` |
+| Browser Back shows expired error | Repository no longer holds snapshot | Flow execution repository, session timeout |
+| Submitting receives HTTP 403 | Invalid CSRF token or URL policy | Security filter chain and rendered HTML |
+| Unexpected views appear | Duplicate routes or multiple ViewResolvers | MVC handler mappings, bean config |
+| Servlet `NoClassDefFoundError` | Mixing `javax.servlet` and `jakarta.servlet` | Java/Spring/SWF/container dependency tree |
+| Data from tab A appears in tab B | State stored in singleton or shared session | Scope and bean structure |
 
-### 12.1. Phân biệt lỗi “flow” với lỗi “view”
+### 12.1. Distinguishing "flow" errors from "view" errors
 
-Nếu **FlowRegistry không tìm được `signup`**, server chưa đi tới bước render template; sửa `view` sẽ không giải quyết. Ngược lại, nếu flow đã vào `enterDetails` nhưng Thymeleaf không tìm `signup/details`, route và XML có thể đã đúng; cần sửa **view resolution**.
+If **`FlowRegistry` cannot find `signup`**, the server never reaches template rendering; editing `view` will not solve it. Conversely, if the flow already entered `enterDetails` but Thymeleaf cannot find `signup/details`, routing and XML may already be right; fix **view resolution**.
 
 ~~~mermaid
 flowchart TD
-    A["Mở /signup lỗi"] --> B{"FlowHandlerMapping nhận /signup?"}
-    B -->|"Không"| C["Kiểm tra URL/FlowRegistry/handler mapping"]
-    B -->|"Có"| D{"View-state enterDetails được nạp?"}
-    D -->|"Không"| E["Kiểm tra flow XML và state ID"]
-    D -->|"Có"| F{"Thymeleaf tìm thấy signup/details?"}
-    F -->|"Không"| G["Kiểm tra view resolver và template path"]
-    F -->|"Có"| H["Kiểm tra HTML, form action và event"]
+    A["Opening /signup fails"] --> B{"Does FlowHandlerMapping match /signup?"}
+    B -->|"No"| C["Check URL/FlowRegistry/handler mapping"]
+    B -->|"Yes"| D{"Is view-state enterDetails loaded?"}
+    D -->|"No"| E["Check flow XML and state ID"]
+    D -->|"Yes"| F{"Does Thymeleaf find signup/details?"}
+    F -->|"No"| G["Check view resolver and template path"]
+    F -->|"Yes"| H["Check HTML, form action, and event"]
 ~~~
 
-Không thêm một controller `@GetMapping("/signup")` chỉ để trả HTML nếu mục tiêu bài là sử dụng Web Flow; làm như vậy có thể che mất lỗi hạ tầng và bỏ qua state machine.
+Do not add a `@GetMapping("/signup")` controller just to return HTML if the lesson's goal is using Web Flow; doing so can mask infrastructure issues and bypass the state machine.
 
-## 13. Kiểm thử view-state, view và transition
+## 13. Testing view-states, views, and transitions
 
-Một bài có flow XML hợp lệ vẫn có thể lỗi khi hiển thị nếu `ViewResolver`, model hoặc URL thực thi không đúng. Vì vậy nên kiểm thử nhiều tầng thay vì chỉ nhìn trạng thái build thành công.
+A project with valid flow XML can still fail at render time if `ViewResolver`, the model, or the execution URL is wrong. Therefore, test across multiple layers instead of looking only at whether the build succeeds.
 
-### 13.1. Kiểm thử XML và state machine
+### 13.1. Testing XML and the state machine
 
-Trong một flow test dùng bộ hỗ trợ của Web Flow (ví dụ những lớp thuộc `org.springframework.webflow.test.execution` ở phiên bản tương ứng), kiểm tra:
+In a flow test using Web Flow's testing support (such as classes in `org.springframework.webflow.test.execution` for your version), verify:
 
-1. Bắt đầu flow và xác nhận state đầu là `enterDetails`.
-2. Gửi event `next` với form dữ liệu hợp lệ và xác nhận state `review`.
-3. Gửi event `back` và xác nhận state trở về `enterDetails`.
-4. Gửi event `finish` từ `review` và xác nhận flow kết thúc tại `completed`.
-5. Khởi động execution khác rồi gửi `cancel`, xác nhận kết thúc tại `cancelled`.
-6. Gửi event `finish` từ `enterDetails`; engine không được tùy ý bỏ qua `review`.
+1. Start the flow and assert the initial state is `enterDetails`.
+2. Send event `next` with valid form data and assert state `review`.
+3. Send event `back` and assert the state returns to `enterDetails`.
+4. Send event `finish` from `review` and assert the flow ends at `completed`.
+5. Launch another execution, send `cancel`, and assert it ends at `cancelled`.
+6. Send event `finish` from `enterDetails`; the engine must not arbitrarily skip `review`.
 
-Flow test có thể thiết lập context/service giả, cho phép kiểm tra state mà không chạy trình duyệt. Tuy nhiên, nếu **không có MVC ViewResolver thật**, test này chưa chứng minh `signup/details.html` tồn tại hay form HTML gửi đúng event.
+Flow tests can stub contexts/services, letting you test states without running a browser. However, **without a real MVC ViewResolver**, these tests do not prove `signup/details.html` exists or that the HTML form sends the right events.
 
-### 13.2. Kiểm thử MVC/HTTP integration
+### 13.2. Testing MVC/HTTP integration
 
-Với Spring Boot test dùng `MockMvc` hoặc HTTP client, cần:
+In Spring Boot tests using `MockMvc` or an HTTP client, verify:
 
-- GET `/signup` qua `DispatcherServlet`; kiểm tra status, route và template được render.
-- Kiểm tra HTML form có action URL hiện tại và field `_eventId_next`/`_eventId_cancel`.
-- POST với đúng execution key và CSRF token nếu filter đang bật; xác minh state/view kế tiếp.
-- Kiểm tra giá trị `signup.fullName` và `signup.email` không bị mất khi event `back` được gửi.
-- Xác nhận một execution mới không thừa hưởng object của execution trước.
+- GET `/signup` through `DispatcherServlet`; check status, route, and rendered template.
+- Inspect HTML forms for the current action URL and `_eventId_next`/`_eventId_cancel` fields.
+- POST with the right execution key and CSRF token if security filters are active; verify the next state/view.
+- Verify `signup.fullName` and `signup.email` values are retained when `back` is sent.
+- Confirm a new execution does not inherit objects from a prior execution.
 
-Khi dùng `MockMvc`, cần giữ đúng cookie/session và redirect chain giữa các request. Một POST gửi vào `/signup` nhưng bỏ execution key có thể tạo kết quả khác với thao tác thật của trình duyệt; **hãy lấy URL tiếp tục từ response hoặc cơ chế test của Web Flow**, đừng đoán.
+When using `MockMvc`, preserve cookies/session and follow the redirect chain across requests. A POST to `/signup` missing the execution key can behave differently from real browser interaction; **obtain the continuation URL from the response or Web Flow's test utilities**, never guess it.
 
-### 13.3. Test thủ công lỗi dữ liệu và bảo mật
+### 13.3. Manual test matrix for data and security errors
 
-| ID | Request/hành động | Kết quả kỳ vọng |
+| ID | Request / action | Expected result |
 | --- | --- | --- |
-| F01 | Mở `/signup` | View nhập liệu xuất hiện |
-| F02 | Gửi tên/email đúng qua `next` | View review xuất hiện |
-| F03 | Bấm `back` từ review | Trở về form, giữ dữ liệu |
-| F04 | Bấm `cancel` ở form trống | Kết thúc dù HTML form chưa hoàn chỉnh |
-| F05 | Bấm `finish` ở review | End-state completed |
-| F06 | Gửi `finish` ở state nhập | Không đi thẳng tới completed |
-| F07 | Gửi field `role=ADMIN` ngoài binder | Không thay đổi property đặc quyền |
-| F08 | Gửi email sai cú pháp | Validation server từ chối nếu đã cấu hình validator |
-| F09 | Thiếu CSRF khi security bật | Request POST bị chặn theo security policy |
-| F10 | Một flow execution hết hạn | Có xử lý lỗi phù hợp, không lộ dữ liệu |
-| F11 | Hai tab, hai flow executions | Dữ liệu không trộn giữa các bản nháp |
-| F12 | Đổi tên template nhưng không đổi view ID | Chẩn đoán được lỗi view resolution |
-| F13 | Xóa flow XML khỏi classpath | Registry báo thiếu flow tại startup hoặc lúc lookup |
-| F14 | Refresh và browser Back | Hành vi đúng theo flow repository, không commit lặp |
+| F01 | Open `/signup` | Input view appears |
+| F02 | Submit valid name/email via `next` | Review view appears |
+| F03 | Click `back` from review | Returns to form with data preserved |
+| F04 | Click `cancel` on an empty form | Ends even though HTML form is incomplete |
+| F05 | Click `finish` on review | `completed` end-state |
+| F06 | Send `finish` from input state | Does not jump directly to completed |
+| F07 | Send `role=ADMIN` outside binder | Does not modify privileged property |
+| F08 | Send malformed email | Server validation rejects if validator is configured |
+| F09 | Missing CSRF with security enabled | POST request blocked per security policy |
+| F10 | Expired flow execution | Handled gracefully without leaking data |
+| F11 | Two tabs, two flow executions | Draft data does not mix |
+| F12 | Rename template without changing view ID | View resolution error is diagnosed |
+| F13 | Remove flow XML from classpath | Registry reports missing flow at startup or lookup |
+| F14 | Refresh and browser Back | Behaves per flow repository, no duplicate commits |
 
-**Điểm quan trọng:** F08 chỉ đạt khi bạn thực sự bổ sung server-side validation; HTML5 `type="email"` không phải validator đáng tin cậy. F07 có ý nghĩa khi model thật có property nhạy cảm; ví dụ `SignupDraft` ban đầu chưa có `role` nên nó cũng minh họa lý do không đưa property không được bind vào form model.
+**Important note:** F08 only passes once you actually add server-side validation; HTML5 `type="email"` is not a trustworthy validator. F07 becomes critical when real models have sensitive properties; the initial `SignupDraft` lacks `role`, which also illustrates why unbindable properties should stay out of form models.
 
-## 14. Mở rộng: lỗi binding và validation trên màn hình nhập
+## 14. Extension: binding and validation errors on the input screen
 
-Khi nhập email sai hoặc bỏ trống tên, mong muốn là **ở lại `enterDetails` và hiển thị lỗi**, không tự chuyển sang `review`. Trong ví dụ đơn giản, `required="true"` trong binder và HTML5 validation giúp phát hiện một số trường hợp. Nhưng validation hoàn chỉnh còn cần logic phía server, chẳng hạn Jakarta Bean Validation (`@NotBlank`, `@Email`) và một validator được Web Flow cấu hình/kích hoạt đúng phiên bản.
+When a user enters an invalid email or leaves their name blank, the desired behavior is to **stay in `enterDetails` and display errors**, rather than advancing to `review`. In the simple example, binder `required="true"` and HTML5 validation catch basic cases. Complete validation, however, requires server-side logic such as Jakarta Bean Validation (`@NotBlank`, `@Email`) and a validator properly configured/activated by Web Flow for your version.
 
-Ví dụ annotation cho model thuộc Spring Framework 6/Jakarta:
+Annotation example for a model under Spring Framework 6/Jakarta:
 
 ~~~java
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 
-// Các annotation này đặt trực tiếp trên property phù hợp của SignupDraft.
+// Place these annotations directly on the appropriate SignupDraft properties.
 @NotBlank
 private String fullName;
 
@@ -710,52 +710,52 @@ private String fullName;
 private String email;
 ~~~
 
-Đây là **trích đoạn field**, không phải class thứ hai đầy đủ. Thêm dependency Bean Validation provider phù hợp rồi kiểm tra việc validation thực sự chạy qua flow binding. Không suy rằng chỉ có annotation là mọi transition sẽ tự bị chặn trong tất cả cấu hình.
+This is a **field snippet**, not a full second class. Add an appropriate Bean Validation provider dependency and verify validation actually executes during flow binding. Do not assume annotations alone automatically block transitions in every configuration.
 
-Một mẫu render lỗi cho Thymeleaf khi đã cấu hình Spring Bean Binding hỗ trợ `BindingResult`:
+A Thymeleaf error-rendering snippet when Spring Bean Binding supporting `BindingResult` is configured:
 
 ~~~html
 <p class="field-error" role="alert"
    th:if="${#fields.hasErrors('email')}"
    th:errors="*{email}">
-    Email không hợp lệ.
+    Invalid email.
 </p>
 ~~~
 
-Lỗi validation có thể nằm trong `MessageContext` của Web Flow; cách bridge sang `#fields` tùy integration MVC/view. Nếu view không hiển thị gì dù transition không đi tiếp, kiểm tra **binder messages, MessageContext, view factory và template**, không vội giả định validation không chạy.
+Validation errors may reside in Web Flow's `MessageContext`; how they bridge to `#fields` depends on MVC/view integration. If the view displays nothing even though the transition did not advance, inspect **binder messages, MessageContext, view factory, and template** before assuming validation didn't run.
 
-### 14.1. Vì sao event hủy dùng `bind="false"`?
+### 14.1. Why does the cancel event use `bind="false"`?
 
-Nếu người dùng chưa nhập họ tên/email và bấm **Hủy**, request vẫn gửi tới Web Flow. Nếu flow cố bind/validate toàn bộ form, có thể gặp lỗi thiếu field và không tới `cancelled`. Trong XML:
+If the user has not entered full name/email and clicks **Cancel**, the request still goes to Web Flow. If the flow tries to bind/validate the entire form, missing fields could cause errors and stop it from reaching `cancelled`. In XML:
 
 ~~~xml
 <transition on="cancel" to="cancelled" bind="false"/>
 ~~~
 
-giúp xử lý hủy bỏ mà không phụ thuộc dữ liệu đang nhập. Khi thêm event `back` ở một view-state có form, bạn có thể cân nhắc `bind="false"` tương tự nếu thao tác đó không cần lưu dữ liệu mới.
+handles cancellation regardless of partially entered data. When adding a `back` event to a view-state with a form, you can similarly consider `bind="false"` if that action does not need to keep newly edited input.
 
-### 14.2. Phân biệt validation và authorization
+### 14.2. Distinguishing validation from authorization
 
-Nếu sau này flow có tác dụng ghi, một giá trị email đúng định dạng chỉ chứng minh input có thể được chấp nhận về mặt dữ liệu; **nó không chứng minh người dùng được phép tạo booking hoặc sửa hồ sơ**. Server phải xác minh danh tính, quyền trên đối tượng và các ràng buộc nghiệp vụ trước commit.
+If the flow later performs a write, a syntactically valid email only proves the input is acceptable in shape; **it does not prove the user is permitted to create a booking or edit a profile**. The server must verify identity, object permissions, and business constraints before committing.
 
-## 15. Bài tập mở rộng có hướng dẫn
+## 15. Guided extension exercises
 
-### Bài A — đổi tên view mà không đổi state
+### Exercise A — rename the view without changing the state
 
-Yêu cầu: đổi view `signup/details` thành `signup/contact` nhưng giữ state `enterDetails`.
+Requirement: change the view `signup/details` to `signup/contact` while keeping the `enterDetails` state.
 
-Thực hiện:
+Steps:
 
-1. Sửa đúng thuộc tính `view="signup/contact"` ở XML.
-2. Đổi file `details.html` thành `contact.html` trong thư mục template.
-3. Giữ nguyên `<transition on="next" to="review"/>`, vì transition phụ thuộc **state ID**, không phụ thuộc tên template.
-4. Mở `/signup` và xác minh giao diện mới hiển thị, event `next` vẫn tới `review`.
+1. Update only `view="signup/contact"` in the XML.
+2. Rename `details.html` to `contact.html` in the template directory.
+3. Keep `<transition on="next" to="review"/>` unchanged, because transitions depend on **state IDs**, not template filenames.
+4. Open `/signup` and verify the new UI renders and the `next` event still reaches `review`.
 
-**Bài học:** view ID là lớp ánh xạ giao diện; state ID là định danh trong state machine.
+**Lesson:** view IDs are the UI mapping layer; state IDs are identifiers in the state machine.
 
-### Bài B — thêm view-state thứ ba
+### Exercise B — add a third view-state
 
-Mở rộng hành trình:
+Extend the journey:
 
 ~~~mermaid
 stateDiagram-v2
@@ -768,7 +768,7 @@ stateDiagram-v2
     completed --> [*]
 ~~~
 
-Thêm field `preference` vào `SignupDraft`, tạo:
+Add a `preference` field to `SignupDraft`, then create:
 
 ~~~xml
 <view-state id="choosePreference"
@@ -782,72 +782,72 @@ Thêm field `preference` vào `SignupDraft`, tạo:
 </view-state>
 ~~~
 
-Sau đó chỉnh transition `next` ở `enterDetails` thành `to="choosePreference"` và transition `back` của `review` về `choosePreference`, rồi tạo template `signup/preference.html` với form gửi event. Trích đoạn trên chỉ minh họa state mới; **đừng thêm nguyên đoạn mà không sửa các transition còn lại**.
+Then update the `next` transition in `enterDetails` to `to="choosePreference"` and the `back` transition in `review` to `choosePreference`, and create `signup/preference.html` with a form that emits events. The snippet above only illustrates the new state; **do not paste it verbatim without updating the surrounding transitions**.
 
-### Bài C — hiển thị thông báo đa ngôn ngữ
+### Exercise C — display localized messages
 
-Thêm `messages.properties` và `messages_vi.properties` chứa các key:
+Add `messages.properties` and `messages_vi.properties` with these keys:
 
 ~~~properties
-signup.details.title=Nhập thông tin
-signup.review.title=Xem lại
-signup.completed.message=Đã hoàn tất.
+signup.details.title=Enter Details
+signup.review.title=Review
+signup.completed.message=Completed.
 ~~~
 
-Dùng Thymeleaf `th:text="#{signup.details.title}"` để hiển thị tiêu đề. Cấu hình `MessageSource`/`LocaleResolver` phù hợp rồi thử `vi-VN` và `en-US`. Để có bản tiếng Anh đúng, cần file tương ứng hoặc fallback rõ ràng; không mặc định rằng toàn bộ UI tự được dịch chỉ nhờ có flow XML.
+Use Thymeleaf `th:text="#{signup.details.title}"` to render headings. Configure an appropriate `MessageSource`/`LocaleResolver`, then test `vi-VN` and `en-US`. To get proper localized versions, provide the matching resource bundles or explicit fallback; do not assume the UI translates itself automatically just because flow XML exists.
 
-### Bài D — thêm một action trước khi hoàn tất
+### Exercise D — add an action before completion
 
-Thay transition `finish` trực tiếp bằng một action để kiểm tra dữ liệu hoặc lưu kết quả. Khi bắt đầu lưu vào database, hãy thiết kế service transactional, xử lý exception, idempotency và quyền truy cập; nếu action thất bại phải giữ hành trình ở state an toàn. Đây là điểm mở rộng tự nhiên sang `action-state` và quản lý lỗi của Web Flow.
+Replace the direct `finish` transition with an action to validate data or persist the result. Once saving to a database, design a transactional service, exception handling, idempotency, and access control; if the action fails, keep the journey in a safe state. This is the natural bridge to `action-state` and Web Flow error handling.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1. `view-state` có phải file HTML không?** Không. Nó là state trong flow definition; thuộc tính `view` tham chiếu logical view ID, rồi Spring MVC ViewResolver tìm template tương ứng.
+**1. Is a `view-state` an HTML file?** No. It is a state in the flow definition; the `view` attribute references a logical view ID, and Spring MVC's `ViewResolver` locates the matching template.
 
-**2. Tại sao `enterDetails` có thể render `signup/details.html`?** Vì XML ghi `view="signup/details"` và Thymeleaf resolver ghép prefix/suffix để tìm file.
+**2. Why can `enterDetails` render `signup/details.html`?** Because the XML specifies `view="signup/details"` and the Thymeleaf resolver applies its prefix/suffix to find the file.
 
-**3. Nếu đổi tên file `details.html` nhưng không đổi view ID, điều gì xảy ra?** View resolution có thể thất bại; không phải lỗi transition vì state machine vẫn dùng cùng state ID.
+**3. If `details.html` is renamed without changing the view ID, what happens?** View resolution may fail; it is not a transition error because the state machine still uses the same state ID.
 
-**4. `_eventId_next` khác `to="review"` thế nào?** `_eventId_next` là cách client gửi event `next`; `to="review"` là quy tắc server quyết định state đích.
+**4. How does `_eventId_next` differ from `to="review"`?** `_eventId_next` is how the client sends the `next` event; `to="review"` is the server-side rule determining the target state.
 
-**5. Vì sao không dùng `HttpSession` chung cho mọi bản nháp?** Một session có thể chứa nhiều execution/tab; `flowScope` giữ state theo từng execution và giảm nguy cơ dữ liệu lẫn nhau.
+**5. Why avoid a shared `HttpSession` attribute for all drafts?** One session can hold multiple executions/tabs; `flowScope` isolates state per execution and reduces the risk of cross-tab data collision.
 
-**6. Khi nhấn `back` ở màn hình review, đối tượng Java có bị tạo lại không?** Thông thường không; cùng flow execution giữ object bản nháp. Nếu execution đã hết hạn hoặc một flow mới được bắt đầu, trạng thái có thể khác.
+**6. When clicking `back` on the review screen, is the Java object recreated?** Normally no; the same flow execution retains the draft object. If the execution expired or a new flow was started, the state will differ.
 
-**7. Browser Back có luôn giống event `back` không?** Không; browser history và snapshot/execution repository có semantics riêng, cần kiểm thử.
+**7. Is browser Back always equivalent to the `back` event?** No; browser history and snapshot/execution repositories have distinct semantics and must be tested explicitly.
 
-**8. Tại sao một form gửi đúng event vẫn không chuyển state?** Có thể binding/validation lỗi, không có transition tương ứng, hoặc execution URL không đúng.
+**8. Why might a form sending the right event still not transition?** Binding/validation may have failed, no matching transition exists, or the execution URL is wrong.
 
-**9. End-state có thể hiển thị HTML không?** Có thể, khi cấu hình `view` phù hợp; nhưng sau khi kết thúc không nên xem execution như kho lưu dữ liệu lâu dài.
+**9. Can an end-state display HTML?** Yes, when configured with an appropriate `view`; however, after ending, do not treat the execution as long-term data storage.
 
-**10. Có thể ghép một SWF 2.5 JAR vào Spring MVC 6 chỉ vì XML giống nhau không?** Không nên. SWF 2.5 thuộc thế hệ Spring 5/`javax`; Spring 6 dùng nền Jakarta và nên đi với SWF 3.x.
+**10. Can you drop an SWF 2.5 JAR into Spring MVC 6 just because the XML looks similar?** No. SWF 2.5 belongs to the Spring 5/`javax` generation; Spring 6 uses Jakarta and should be paired with SWF 3.x.
 
-## 17. Checklist tự hoàn thành
+## 17. Self-completion checklist
 
-- [ ] Có file flow XML ở đúng vị trí được registry nạp.
-- [ ] Flow ID là `signup`; state ID `enterDetails`, `review`, `completed`, `cancelled` đúng.
-- [ ] Hai `view-state` có logical view ID rõ ràng, khác với state ID khi cần.
-- [ ] Có bốn file HTML tương ứng với bốn `view` đã khai báo.
-- [ ] `SignupDraft` có getter/setter cho hai property.
-- [ ] `<var>` và `model` trỏ tới đúng biến `signup`.
-- [ ] Binder chỉ nhận các field được phép chỉnh sửa.
-- [ ] Event `next`, `back`, `finish`, `cancel` có transition chính xác.
-- [ ] Form dùng `flowExecutionUrl` chứ không tự chế execution key.
-- [ ] Thymeleaf resolver được kết nối với `MvcViewFactoryCreator`.
-- [ ] `FlowRegistry`, `FlowExecutor` và MVC handler beans khởi tạo đúng.
-- [ ] GET `/signup` mở màn hình nhập; POST event tới đúng view kế tiếp.
-- [ ] Quay lại giữ dữ liệu; hủy kết thúc mà không ghi dữ liệu.
-- [ ] Test lỗi view không tìm thấy, event sai và session timeout.
-- [ ] Nếu dùng Spring Security, CSRF được xử lý ở tất cả POST.
-- [ ] Đã phân biệt flow hoàn tất với một giao dịch nghiệp vụ thực sự được lưu.
+- [ ] Flow XML file placed in the location loaded by the registry.
+- [ ] Flow ID is `signup`; state IDs `enterDetails`, `review`, `completed`, `cancelled` are correct.
+- [ ] Both `view-state`s have clear logical view IDs, distinct from state IDs where appropriate.
+- [ ] Four HTML files exist matching the four declared `view`s.
+- [ ] `SignupDraft` has getters/setters for both properties.
+- [ ] `<var>` and `model` point to the same `signup` variable.
+- [ ] Binder allows only editable fields.
+- [ ] Events `next`, `back`, `finish`, `cancel` have accurate transitions.
+- [ ] Forms use `flowExecutionUrl` instead of manually crafting execution keys.
+- [ ] Thymeleaf resolver is wired into `MvcViewFactoryCreator`.
+- [ ] `FlowRegistry`, `FlowExecutor`, and MVC handler beans initialize cleanly.
+- [ ] GET `/signup` opens the input screen; POST events advance to the expected next view.
+- [ ] Going back preserves data; cancelling terminates without writing data.
+- [ ] Tested missing views, invalid events, and session timeouts.
+- [ ] If Spring Security is used, CSRF is handled on all POST forms.
+- [ ] Flow completion is clearly distinguished from a persisted business transaction.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-1. [Spring Web Flow Reference Guide 3.0.2](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — Flow definition, view-state, transitions, model binding, flow variables và Spring MVC integration.
-2. [Spring Web Flow 3.0.2 API](https://docs.spring.io/spring-webflow/docs/3.0.2/api/) — các lớp `FlowExecutor`, `FlowHandlerMapping`, `FlowHandlerAdapter` và view factories.
-3. [Thymeleaf + Spring Tutorial — Spring Web Flow Integration](https://www.thymeleaf.org/doc/tutorials/3.1/thymeleafspring.html#spring-webflow-integration) — tích hợp Thymeleaf ViewResolver và Web Flow view rendering.
-4. [Spring Framework — View Resolution](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/viewresolver.html) — cách logical view names được ánh xạ sang view.
-5. [Spring Framework — Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html) — binding/conversion khi form model có các field phức tạp.
-6. [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html) — chống request giả mạo khi dùng cookie/session.
+1. [Spring Web Flow Reference Guide 3.0.2](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — Flow definitions, view-states, transitions, model binding, flow variables, and Spring MVC integration.
+2. [Spring Web Flow 3.0.2 API](https://docs.spring.io/spring-webflow/docs/3.0.2/api/) — `FlowExecutor`, `FlowHandlerMapping`, `FlowHandlerAdapter`, and view factories.
+3. [Thymeleaf + Spring Tutorial — Spring Web Flow Integration](https://www.thymeleaf.org/doc/tutorials/3.1/thymeleafspring.html#spring-webflow-integration) — Integrating Thymeleaf ViewResolver with Web Flow view rendering.
+4. [Spring Framework — View Resolution](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/viewresolver.html) — How logical view names resolve to views.
+5. [Spring Framework — Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html) — Binding and conversion for complex form model fields.
+6. [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html) — Cross-site request forgery protection with cookies/sessions.
 
-**Kết luận:** `view-state` xác định **bước tương tác của flow**, thuộc tính `view` xác định **màn hình cần hiển thị**, còn `ViewResolver` tìm **template vật lý**. Khi form gửi event về `flowExecutionUrl`, Web Flow quyết định transition và giữ model đúng phạm vi execution. Nắm chắc ranh giới giữa state, view và template là nền tảng để phát triển flow nhiều bước có validation, subflow, session và kiểm thử đúng cách.
+**Conclusion:** `view-state` defines an **interactive step in the flow**, the `view` attribute identifies **the screen to render**, and `ViewResolver` locates **the physical template**. When forms submit events to `flowExecutionUrl`, Web Flow determines transitions and keeps the model scoped to the execution. Mastering the boundary between states, views, and templates is the foundation for building multi-step flows with validation, subflows, sessions, and proper testing.

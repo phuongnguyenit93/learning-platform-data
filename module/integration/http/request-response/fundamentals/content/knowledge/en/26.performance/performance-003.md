@@ -1,134 +1,134 @@
-# Nhóm kết nối, thời gian chờ lấy kết nối và nguy cơ cạn tài nguyên
+# Connection Pools, Acquisition Wait Time, and Resource Exhaustion Risks
 
-Một dịch vụ Java gọi `GET /inventory` 2.000 lần/giây. Khi ít người dùng, một lần gọi mất khoảng 40 ms. Đến giờ cao điểm, phía server vẫn xử lý mỗi request trong 40 ms nhưng **client lại chờ 800 ms** mới nhận được kết quả. Nguyên nhân có thể không phải DNS, TLS hay code nghiệp vụ: **nhóm kết nối HTTP đã hết chỗ, hàng chờ lấy kết nối tăng**, khiến request chưa kịp rời client.
+A Java service calls `GET /inventory` 2,000 times/second. At low traffic, one call takes ~40 ms. At peak hours, the server still handles each request in 40 ms, yet **clients wait 800 ms** for a result. The culprit may not be DNS, TLS, or business code: **the HTTP connection pool is full and the acquisition queue grew**, delaying requests before they ever leave the client.
 
-Trường hợp ngược lại cũng có thể xảy ra: tăng giới hạn kết nối từ 20 lên 500 làm thời gian chờ ở client giảm, nhưng đẩy thêm 480 requests vào backend, khiến **DB connection pool cạn**, CPU tăng, gateway `504` và timeout lan rộng. **Tăng pool không tự tạo thêm năng lực xử lý**.
+The opposite can happen too: bumping the connection limit from 20 to 500 cuts client wait time, yet floods the backend with 480 additional concurrent requests, causing **DB connection pool exhaustion**, rising CPU, gateway `504`s, and cascading timeouts. **Growing a pool does not magically create processing capacity.**
 
-Bài thuộc chương **Hiệu năng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Ta theo dõi hành trình HTTP request–response từ URL, DNS, TCP/QUIC, TLS, kết nối tới gateway/backend, request body, response status/header/body và việc trả tài nguyên về pool. Trọng tâm là **connection pooling**, **acquisition wait**, **giới hạn đồng thời**, **leak/stale connection**, **deadline**, **retry/backpressure**, **HTTP/1.1–HTTP/3** và cách quan sát lỗi. Các ví dụ Java 17, JavaScript Fetch và `curl` chỉ thực hành trên localhost hoặc môi trường được phép.
+This lesson belongs to the **Performance** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. We trace the HTTP request–response journey across URL, DNS, TCP/QUIC, TLS, gateway/backend connections, request bodies, response status/headers/body, and returning resources to the pool. The focus is **connection pooling**, **acquisition wait**, **concurrency caps**, **leaks/stale connections**, **deadlines**, **retries/backpressure**, **HTTP/1.1–HTTP/3**, and observing failures. All Java 17, JavaScript Fetch, and `curl` exercises run strictly on localhost or authorized environments.
 
-## 1. “Nhóm kết nối” là gì và nó giải quyết vấn đề nào?
+## 1. What Is a "Connection Pool" and What Problem Does It Solve?
 
-**Connection pool** là cơ chế giữ, lựa chọn và quản lý một tập các kết nối có thể tái sử dụng thay vì thiết lập transport/TLS mới cho từng HTTP exchange.
+A **connection pool** is a mechanism that retains, selects, and manages a set of reusable connections instead of establishing fresh transport/TLS sessions for every HTTP exchange.
 
-Ở mức khái niệm:
+Conceptually:
 
 ```text
-Ứng dụng gọi GET
+Application calls GET
     │
     ▼
 HTTP client / connection pool
     │
-    ├── Có connection/stream slot phù hợp ──> Gửi request
+    ├── Suitable connection/stream slot free ──> Send request
     │
-    ├── Có quyền tạo connection mới ────────> DNS/connect/TLS → Gửi
+    ├── Permitted to open new connection ──────> DNS/connect/TLS → Send
     │
-    └── Không có slot, không thể tạo thêm
+    └── No slot free, cannot open more
               │
-              ├── Chờ trong queue có hạn
-              └── Hết acquisition timeout/capacity → từ chối/lỗi
+              ├── Wait in bounded queue
+              └── Acquisition timeout / queue full → reject/error
 ```
 
-Pool giúp:
+A pool helps by:
 
-- **Giảm chi phí kết nối mới:** không lặp lại DNS lookup, TCP/QUIC/TLS handshake khi còn kết nối phù hợp.
-- **Giới hạn tài nguyên:** đặt ngưỡng connections/sockets/streams/pending requests.
-- **Ổn định vận hành:** kiểm soát concurrency và thời gian chờ.
-- **Cải thiện latency** với nhiều requests nhỏ, đặc biệt khi network RTT đáng kể.
-- **Tận dụng connection reuse** và multiplexing nếu giao thức/HTTP client cho phép.
+- **Reducing new-connection overhead:** avoids repeating DNS lookups and TCP/QUIC/TLS handshakes when reusable connections exist.
+- **Bounding resources:** caps connections, sockets, streams, and pending requests.
+- **Stabilizing operations:** controls concurrency and wait times.
+- **Lowering latency** across many small requests, especially when network RTT is significant.
+- **Enabling connection reuse** and multiplexing when supported by the protocol and HTTP client.
 
-Nhưng pool **cũng tạo một hàng chờ mới**. Khi hết slot, request có thể bị chậm ngay từ phía caller, trước cả khi gateway nhận nó.
+However, a pool **also introduces a new queue**. Once slots fill up, requests can stall right inside the caller before the gateway ever sees them.
 
-## 2. Phân biệt HTTP request, connection, stream, thread và user
+## 2. Distinguish HTTP Requests, Connections, Streams, Threads, and Users
 
-Những con số này **không tương đương**:
+These counts are **not equivalent**:
 
-| Khái niệm | Đơn vị | Một kết luận sai thường gặp |
+| Concept | Unit | Common Wrong Conclusion |
 |---|---|---|
-| HTTP request | Một exchange với method, URL, status, headers/body | “Một request luôn mở một TCP socket mới” |
-| TCP connection | Một kết nối transport tới endpoint | “Một socket luôn chỉ thực hiện một request trong suốt đời nó” |
-| QUIC connection | Một kết nối QUIC chạy trên UDP, nhiều streams | “Một QUIC connection là một TCP connection” |
-| HTTP/2/HTTP/3 stream | Luồng logic mang một exchange | “Một stream đồng nghĩa một OS thread” |
-| Client connection pool | Tập tài nguyên giao tiếp do client quản lý | “Pool size là số người dùng” |
-| Server active handler | Handler đang xử lý ở một tầng | “Active handlers = tất cả in-flight requests” |
-| Thread trong pool | Worker/thread của runtime | “Số thread là số connections trong HTTP/2” |
-| Database connection | Session/kênh tới DB theo driver | “HTTP pool có 50 slots thì DB cũng chịu được 50 queries” |
-| Active user | Người sử dụng ứng dụng | “1.000 users nghĩa 1.000 requests đang chờ” |
+| HTTP request | One exchange with method, URL, status, headers/body | "One request always opens one new TCP socket" |
+| TCP connection | One transport connection to an endpoint | "One socket executes only one request in its lifetime" |
+| QUIC connection | One QUIC connection over UDP, multiple streams | "One QUIC connection is a TCP connection" |
+| HTTP/2/HTTP/3 stream | Logical flow carrying one exchange | "One stream equals one OS thread" |
+| Client connection pool | Communication resources managed by the client | "Pool size equals user count" |
+| Server active handler | Handler executing at a single layer | "Active handlers = all in-flight requests" |
+| Thread in a pool | Runtime worker/thread | "Thread count equals HTTP/2 connection count" |
+| Database connection | Session/channel to the DB per driver | "HTTP pool has 50 slots so DB can handle 50 queries" |
+| Active user | Person using the application | "1,000 users means 1,000 pending requests" |
 
-### HTTP/1.1: connection thường phục vụ các exchanges nối tiếp
+### HTTP/1.1: Connections Typically Serve Exchanges Sequentially
 
-Trong phần lớn ứng dụng HTTP/1.1 hiện đại, một TCP connection được tái sử dụng cho **nhiều request–response nối tiếp**. HTTP/1.1 pipelining tồn tại trong đặc tả nhưng bị hạn chế trong triển khai thực tế do ordering/head-of-line; **không giả định một socket HTTP/1.1 đang xử lý 100 response đồng thời**.
+In most modern HTTP/1.1 applications, one TCP connection is reused for **multiple sequential request–response exchanges**. HTTP/1.1 pipelining exists in the specification but sees limited real-world deployment due to ordering and head-of-line constraints; **never assume one HTTP/1.1 socket processes 100 responses simultaneously**.
 
-### HTTP/2 và HTTP/3: nhiều streams có thể chung một connection
+### HTTP/2 and HTTP/3: Multiple Streams Can Share One Connection
 
-Một HTTP/2 connection có thể mang nhiều concurrent streams; HTTP/3 dùng QUIC streams. Khi đó **connection pool size** và **concurrent request capacity** tách biệt:
+One HTTP/2 connection can carry many concurrent streams; HTTP/3 uses QUIC streams. Then **connection pool size** and **concurrent request capacity** decouple:
 
 ```text
-HTTP/1.1 (mô hình phổ biến):
-  8 sockets × 1 outstanding request/socket ≈ 8 requests cùng lúc
+HTTP/1.1 (common model):
+  8 sockets × 1 outstanding request/socket ≈ 8 concurrent requests
 
-HTTP/2 (ví dụ minh họa):
+HTTP/2 (illustrative example):
   2 connections × 100 stream slots/connection
-    ≈ tối đa 200 streams theo hai giới hạn này,
-      trước khi xét client/server/flow-control/CPU/DB limits
+    ≈ up to 200 streams under these two limits,
+      before accounting for client/server/flow-control/CPU/DB caps
 ```
 
-Không có chuẩn “mỗi connection HTTP/2 luôn được 100 streams”; giới hạn còn tùy `SETTINGS_MAX_CONCURRENT_STREAMS`, client policy, gateway và tài nguyên server.
+There is no rule that "every HTTP/2 connection always allows 100 streams"; limits depend on `SETTINGS_MAX_CONCURRENT_STREAMS`, client policy, gateways, and server resources.
 
-## 3. Vòng đời mượn và trả tài nguyên từ pool
+## 3. Lifecycle of Borrowing and Returning Pool Resources
 
-Với một HTTP client dùng **explicit lease/acquire** (ví dụ một số thư viện HTTP/1.1), request có thể trải qua:
+With an HTTP client using **explicit lease/acquire** (for example, some HTTP/1.1 libraries), a request may go through:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng cần gọi HTTP"] --> B["Xin connection/stream lease"]
-    B --> C{"Pool có slot hợp lệ?"}
-    C -->|Có| D["Dùng connection/stream"]
-    C -->|Không| E{"Cho phép mở connection mới?"}
-    E -->|Có| F["DNS / TCP hoặc QUIC / TLS"]
+    A["App needs an HTTP call"] --> B["Request connection/stream lease"]
+    B --> C{"Pool has valid slot?"}
+    C -->|Yes| D["Use connection/stream"]
+    C -->|No| E{"Allowed to open new connection?"}
+    E -->|Yes| F["DNS / TCP or QUIC / TLS"]
     F --> D
-    E -->|Không| G["Đợi queue có giới hạn"]
-    G -->|Có slot trước hạn| D
-    G -->|Hết hạn / queue đầy| H["Lỗi acquire / overload"]
-    D --> I["Gửi request, nhận status/headers"]
-    I --> J["Đọc body / cancel stream / đóng response"]
-    J --> K{"Connection còn reuse được?"}
-    K -->|Có| L["Trả lại capacity cho pool"]
-    K -->|Không| M["Đóng/loại connection"]
+    E -->|No| G["Wait in bounded queue"]
+    G -->|Slot freed before timeout| D
+    G -->|Timed out / queue full| H["Acquire error / overload"]
+    D --> I["Send request, receive status/headers"]
+    I --> J["Read body / cancel stream / close response"]
+    J --> K{"Connection still reusable?"}
+    K -->|Yes| L["Return capacity to pool"]
+    K -->|No| M["Close/discard connection"]
 ```
 
-Một số HTTP clients **không cho ứng dụng nhìn thấy lease trực tiếp**; thao tác acquire/stream scheduling diễn ra bên trong. Sơ đồ vẫn hữu ích để suy luận, nhưng **API timeout và metric phụ thuộc thư viện**.
+Some HTTP clients **do not expose leases directly to the application**; acquisition and stream scheduling happen internally. The diagram remains useful for reasoning, though **timeout APIs and metrics depend on the library**.
 
-### “Release” không đồng nghĩa đóng socket
+### "Release" Does Not Mean Closing the Socket
 
-Khi response hoàn tất hợp lệ:
+When a response finishes cleanly:
 
-- **HTTP/1.1:** client có thể giữ TCP/TLS socket trong pool để gửi exchange mới.
-- **HTTP/2/3:** stream kết thúc, **stream slot** được giải phóng, còn connection có thể tiếp tục phục vụ streams khác.
-- **DB pool:** trả database connection về pool thường **không** đóng physical DB session ngay.
+- **HTTP/1.1:** the client may keep the TCP/TLS socket in the pool for a new exchange.
+- **HTTP/2/3:** the stream finishes, freeing its **stream slot**, while the connection continues serving other streams.
+- **DB pool:** returning a database connection to the pool normally **does not** close the physical DB session immediately.
 
-Nếu response bị bỏ dở, socket/stream có thể bị hủy và không còn reuse được theo implementation.
+If a response is abandoned mid-way, the library may destroy the socket/stream and mark it non-reusable depending on implementation.
 
-## 4. Bốn loại thời gian chờ cần tách riêng
+## 4. Four Wait Times That Must Be Separated
 
-Hãy tưởng tượng request chưa gửi được vì pool đã đầy:
+Imagine a request cannot even be sent because the pool is full:
 
-| Timer | Bắt đầu/kết thúc thường gặp | Nếu hết hạn |
+| Timer | Typical Start / End | When It Expires |
 |---|---|---|
-| **Pool acquisition / connection request timeout** | Xin lease/slot → nhận được tài nguyên | Caller chưa có slot để bắt đầu/tiếp tục HTTP exchange; tùy library ném lỗi acquire |
-| **Connect timeout** | Bắt đầu kết nối TCP/QUIC mới → hoàn tất pha connect theo API | Không thiết lập được connection đúng hạn |
-| **Read/response timeout** | Chờ response headers hoặc chờ đọc thêm bytes theo semantics library | Trao đổi đã bắt đầu nhưng response không tới/không tiến triển đúng hạn |
-| **Overall request/deadline** | Bắt đầu toàn thao tác → đọc/parse xong kết quả theo contract | Không được tiếp tục sử dụng ngân sách ở các pha/attempt sau |
+| **Pool acquisition / connection request timeout** | Request lease/slot → resource granted | Caller got no slot to start/continue the exchange; library-specific acquire error |
+| **Connect timeout** | Start new TCP/QUIC dial → connect phase completes per API | Failed to establish connection in time |
+| **Read/response timeout** | Waiting for response headers or next bytes per library semantics | Exchange started, yet response did not arrive or progress in time |
+| **Overall request/deadline** | Start of whole operation → result read/parsed per contract | No remaining budget for subsequent phases or attempts |
 
-**Không có một định nghĩa timeout thống nhất cho mọi HTTP client.** Có library phân biệt pool acquisition timeout, connect timeout, socket read timeout và request deadline; có library chỉ expose một số trong đó.
+**There is no single uniform timeout taxonomy across all HTTP clients.** Some libraries expose pool acquisition timeout, connect timeout, socket read timeout, and request deadline separately; others expose only a subset.
 
-Ví dụ:
+Example:
 
 ```text
-Caller bắt đầu          t=0 ms
-Đợi pool slot           t=0..400 ms
+Caller starts           t=0 ms
+Pool slot wait          t=0..400 ms
 DNS + TCP + TLS         t=400..520 ms
-Server xử lý             t=520..600 ms
-Đọc body + parse        t=600..650 ms
+Server processing       t=520..600 ms
+Body read + parse       t=600..650 ms
 
 Client total = 650 ms
 Pool wait    = 400 ms
@@ -137,113 +137,113 @@ App/backend  =  80 ms
 Body+parse   =  50 ms
 ```
 
-**Đừng gọi `server processing time=80ms` là client total 80ms.** Hàng chờ lấy kết nối chiếm tới 400ms trong ví dụ này.
+**Do not call `server processing time = 80 ms` a 80 ms client total.** Waiting for a connection occupied 400 ms in this example.
 
-## 5. Acquisition timeout khác connect timeout
+## 5. Acquisition Timeout Differs from Connect Timeout
 
-Giả sử client đã đạt giới hạn **max 8 connections per route**, và cả tám đang bận. Request thứ chín cần slot:
+Suppose a client caps at **max 8 connections per route**, and all eight are busy. The ninth request needs a slot:
 
 ```text
 request #9 → pool queue
              │
-             ├─ 200ms: connection #3 hoàn thành response
-             │          #9 lấy được slot và gửi
-             └─ 300ms: acquisition deadline hết
-                        → #9 lỗi trước khi gửi request
+             ├─ 200ms: connection #3 finishes response
+             │         #9 gets slot and sends
+             └─ 300ms: acquisition deadline expires
+                       → #9 fails before sending request
 ```
 
-Trong trường hợp **không có slot trống**, tăng `connectTimeout` từ 1 lên 5 giây **không trực tiếp giải quyết** vì client có thể chưa hề thử TCP connect. Cần điều tra pool capacity, lease duration, response cleanup, queueing và nguyên nhân giữ connection lâu.
+When **no slot is free**, bumping `connectTimeout` from 1 to 5 seconds **does not directly help** because the client may never have attempted a TCP connect. Investigate pool capacity, lease duration, response cleanup, queueing, and why connections are held so long.
 
-Ngược lại, nếu pool có quyền mở connection mới nhưng TCP connect bị kẹt ở SYN/route, **acquisition wait có thể thấp nhưng connect phase chậm**. Tùy thư viện, acquire có thể gồm hoặc không gồm tạo connection.
+Conversely, if the pool can open a new connection yet TCP connect stalls on SYN/routing, **acquisition wait may be low while the connect phase is slow**. Depending on the library, acquire timing may or may not include dialing a new connection.
 
-### Acquisition timeout không tự trở thành HTTP status
+### Acquisition Timeout Does Not Automatically Become an HTTP Status
 
-Nếu caller không lấy được connection và ném exception, có thể **không có HTTP request nào tới backend** và **không có HTTP status code nào**. Không báo `504 Gateway Timeout` trừ khi một gateway thực sự **tạo/trả HTTP response `504`** trong vai trò chờ upstream.
+If the caller fails to acquire a connection and throws an exception, **no HTTP request may have reached the backend** and **no HTTP status code exists**. Do not log `504 Gateway Timeout` unless a gateway actually **generated/returned HTTP `504`** while waiting on upstream.
 
-Tương tự, `curl exit 28` là local transfer timeout của curl, không tự bằng HTTP `408`/`504`.
+Similarly, `curl exit 28` is curl's local transfer timeout, not HTTP `408`/`504`.
 
-## 6. Hàng chờ của pool: ngắn chưa chắc an toàn, dài chưa chắc tốt
+## 6. Pool Queues: Too Short Is Not Always Safe, Too Long Is Not Always Better
 
-Pool có giới hạn concurrency giúp bảo vệ downstream nhưng có thể khiến **pending queue** tăng:
+A concurrency-limiting pool protects downstream, yet can swell **pending queues**:
 
 ```text
-100 requests cùng tới client
-  ├─ 10 requests lấy được slot và gọi backend
-  └─ 90 requests chờ slot
-        ├─ Một phần được phục vụ sau 100-300ms
-        ├─ Một phần hết overall deadline
-        └─ Một phần bị caller cancel nhưng task vẫn còn queue nếu cleanup sai
+100 requests arrive at client
+  ├─ 10 requests acquire slots and call backend
+  └─ 90 requests wait for slots
+        ├─ Some get served after 100-300ms
+        ├─ Some exceed overall deadline
+        └─ Some are cancelled by caller yet stay queued if cleanup is broken
 ```
 
-Một hàng chờ dài có ba rủi ro:
+A long queue carries three risks:
 
-1. **Latency tích lũy:** request chờ pool trước khi bắt đầu network.
-2. **Memory retention:** mỗi pending task có callback, context, body, correlation ID, có thể giữ object lớn.
-3. **Stale work:** người dùng đã bỏ chờ nhưng request vẫn được scheduler phát đi sau đó nếu không kiểm tra deadline/cancellation.
+1. **Accumulated latency:** requests wait in the pool before network I/O even starts.
+2. **Memory retention:** each pending task holds callbacks, context, body, correlation IDs, potentially retaining large objects.
+3. **Stale work:** the user already gave up waiting, yet the scheduler dispatches the request anyway if deadline/cancellation checks are missing.
 
-### Queue phải có giới hạn rõ
+### Queues Need Explicit Bounds
 
-Khi thiết kế, cần quy định:
+When designing, specify:
 
-- **Maximum pending requests**, không chỉ max physical connections;
-- **Max acquisition wait** theo deadline;
-- **Per-route/per-host capacity** và global cap;
-- **Per-tenant fairness/quota** nếu nhiều khách hàng;
-- Chính sách khi queue đầy: fail-fast, shed load, trả fallback;
-- Cleanup khi timeout, cancel hoặc caller disconnect;
-- Metric chờ queue, số pending và thời gian giữ lease.
+- **Maximum pending requests**, not just max physical connections;
+- **Max acquisition wait** tied to deadlines;
+- **Per-route/per-host capacity** and global caps;
+- **Per-tenant fairness/quotas** when serving multiple customers;
+- Policy when full: fail fast, shed load, or return fallback;
+- Cleanup on timeout, cancellation, or caller disconnect;
+- Metrics for queue wait, pending count, and lease hold duration.
 
-Một queue **không giới hạn** có thể trì hoãn lỗi rồi gây out-of-memory thay vì bảo vệ server.
+An **unbounded** queue can defer errors until out-of-memory crashes instead of protecting the server.
 
-## 7. Little's Law: vì sao giữ lease lâu làm hàng chờ phình lên?
+## 7. Little's Law: Why Long Lease Times Inflate Queues
 
-Với một hệ thống ổn định, theo cùng một boundary:
+In a stable system at a consistent boundary:
 
 \[
 L=\lambda W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số request trung bình đang trong hệ thống (kể cả queue nếu boundary có queue);
-- `λ`: completion rate trung bình (requests/giây);
-- `W`: mean thời gian một request ở trong hệ thống.
+- `L`: average requests inside the system (including queues if the boundary spans queues);
+- `λ`: average completion rate (requests/second);
+- `W`: mean time a request stays inside the system.
 
-Ví dụ 200 requests/s và mean client HTTP exchange 100ms:
-
-\[
-L \approx 200\times0{,}1 = 20\ \text{requests}.
-\]
-
-Nếu server chậm khiến mean time tăng lên 500ms nhưng throughput vẫn 200/s:
+Example: 200 requests/s and mean client HTTP exchange time of 100 ms:
 
 \[
-L \approx 200\times0{,}5 = 100\ \text{requests}.
+L \approx 200\times0.1 = 20\ \text{requests}.
 \]
 
-**Cần 100 in-flight requests trung bình** theo cùng system boundary trong trạng thái giả định ấy. Nếu pool chỉ cho 20 active requests, phần còn lại phải chờ ở đâu đó, bị reject hoặc arrival throughput không còn 200/s.
+If the server slows so mean time rises to 500 ms while throughput stays 200/s:
 
-### Tính capacity đơn giản theo thời gian giữ slot
+\[
+L \approx 200\times0.5 = 100\ \text{requests}.
+\]
 
-Với pool chỉ phục vụ một request tại một thời điểm trên mỗi slot (mô hình HTTP/1.1 đơn giản), nếu:
+**100 average in-flight requests are needed** within that system boundary in the hypothetical state. If the pool allows only 20 active requests, the remainder must wait elsewhere, be rejected, or arrival throughput drops below 200/s.
 
-- Có `C=20` slots;
-- Mean thời gian giữ slot `S=0,1s`;
+### Simple Capacity Estimate from Slot Hold Time
 
-thông lượng phục vụ lý tưởng:
+For a pool serving one request at a time per slot (simple HTTP/1.1 model), if:
+
+- There are `C = 20` slots;
+- Mean slot hold time is `S = 0.1 s`;
+
+ideal serving throughput is:
 
 \[
 X_{\mathrm{ideal}}\approx \frac{C}{S} =
-\frac{20}{0{,}1}=200\ \text{req/s}.
+\frac{20}{0.1}=200\ \text{req/s}.
 \]
 
-Nếu `S` tăng thành 0,4s, upper bound lý tưởng giảm xuống 50 req/s dù số slot không đổi. Thực tế connection reuse, queue scheduling, network, protocol multiplexing, failures và workloads khiến số đo khác dự toán.
+If `S` increases to 0.4 s, the ideal upper bound drops to 50 req/s with the same slot count. In reality, connection reuse, queue scheduling, network effects, protocol multiplexing, failures, and workload variance cause measurements to diverge from estimates.
 
-**Little's Law dùng mean và trạng thái ổn định**, không thay `W` bằng p95/p99 rồi gọi là công thức chính xác. Cũng không lấy `maxActive=20` (peak) làm `L` (mean).
+**Little's Law uses means and steady state**; never plug p95/p99 in for `W` and claim exactness. Likewise, never use `maxActive=20` (peak) as `L` (mean).
 
-## 8. Saturation: tăng kích thước pool có thể chuyển nút thắt sang backend
+## 8. Saturation: Increasing Pool Size Can Shift the Bottleneck to the Backend
 
-Giả sử API client có:
+Suppose an API client has:
 
 ```text
 maxConnectionsPerRoute = 10
@@ -252,42 +252,42 @@ Backend DB pool        = 20
 Backend safe throughput ~ 80 req/s
 ```
 
-Tăng client pool lên 100 có thể:
+Raising the client pool to 100 can:
 
-- Giảm queue ở client trong ngắn hạn;
-- Tăng số concurrent HTTP requests tới backend;
-- Làm DB connection pool chờ lâu;
-- Tăng CPU, memory, queue depth và timeout ở backend;
-- Sinh `429`/`503`/`504` hoặc reset;
-- Khi có retries, lưu lượng tăng thêm và hệ thống có thể yếu hơn trước.
+- Briefly shrink the client-side queue;
+- Increase concurrent HTTP requests hitting the backend;
+- Make the DB connection pool wait spike;
+- Drive up backend CPU, memory, queue depth, and timeouts;
+- Trigger `429`/`503`/`504` or resets;
+- With retries, amplify traffic and leave the system worse off than before.
 
-### Đọc offered vs completed throughput
+### Reading Offered vs. Completed Throughput
 
-| Offered requests/s | Completed requests/s | p95 latency | Error rate |
+| Offered requests/s | Completed requests/s | p95 Latency | Error Rate |
 |---:|---:|---:|---:|
-| 20 | 20 | 60ms | 0% |
-| 50 | 50 | 85ms | 0% |
-| 80 | 79 | 150ms | 1% |
-| 120 | 85 | 900ms | 18% |
-| 200 | 70 | 2.400ms | 42% |
+| 20 | 20 | 60 ms | 0% |
+| 50 | 50 | 85 ms | 0% |
+| 80 | 79 | 150 ms | 1% |
+| 120 | 85 | 900 ms | 18% |
+| 200 | 70 | 2,400 ms | 42% |
 
-Đây là **dữ liệu minh họa**, không phải benchmark. Hệ thống đã gần capacity khi **success throughput không tăng tương xứng nhưng latency/error tăng**.
+This is **illustrative data**, not a benchmark. The system nears capacity when **success throughput stops scaling proportionally while latency and errors climb**.
 
-**Pool size không phải “sức mạnh”**: nó là một trong các giới hạn có thể điều chỉnh dòng công việc. Nên tìm bottleneck dựa trên đo lường thay vì cứ tăng kết nối.
+**Pool size is not "horsepower"**: it is one of several throttles regulating work flow. Locate the real bottleneck from measurements rather than blindly enlarging connections.
 
-## 9. HTTP/1.1 pool: connections nhiều hơn thường đồng nghĩa thêm sockets
+## 9. HTTP/1.1 Pools: More Connections Usually Mean More Sockets
 
-Trong HTTP/1.1 thông thường:
+In standard HTTP/1.1:
 
-- Một connection có thể phục vụ nhiều exchanges **nối tiếp**.
-- Khi cần nhiều requests đồng thời, client có thể mở nhiều connections tới cùng origin.
-- Mỗi TCP/TLS connection cần socket state, file descriptor/handle, memory buffers, TLS state và phía server cũng giữ tài nguyên tương ứng.
-- Connection reuse giúp tránh lặp DNS/TCP/TLS nhưng **idle connections vẫn tốn tài nguyên**.
-- Khi response hoàn chỉnh, connection có thể quay lại idle pool.
+- One connection serves multiple exchanges **sequentially**.
+- When more concurrent requests are needed, the client opens multiple connections to the same origin.
+- Each TCP/TLS connection requires socket state, a file descriptor/handle, memory buffers, and TLS state, with corresponding resources on the server.
+- Connection reuse avoids repeated DNS/TCP/TLS, yet **idle connections still consume resources**.
+- When a response completes cleanly, the connection returns to the idle pool.
 
-### Response framing ảnh hưởng release
+### Response Framing Affects Release
 
-Giả sử HTTP/1.1:
+Suppose HTTP/1.1 returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -297,17 +297,17 @@ Content-Length: 24
 {"status":"READY","n":3}
 ```
 
-Trong wire example này, `Content-Length` phải khớp số bytes body UTF-8 thực tế. Client cần xác định **response message đã hoàn tất** trước khi an toàn reuse connection. Nếu một stream chưa đọc hết hoặc body bị reset giữa chừng, library có thể phải bỏ connection.
+In this wire example, `Content-Length` must match the exact UTF-8 body byte count. The client needs to confirm **the response message finished** before safely reusing the connection. If a stream is not drained or the body resets mid-transfer, the library may have to discard the connection.
 
-`Content-Length` không phải một timeout và không nói pool đang có bao nhiêu connection. Nhưng **framing sai** có thể làm response bị coi incomplete, giữ request/connection bận hoặc buộc đóng socket.
+`Content-Length` is neither a timeout nor a pool connection count. Still, **broken framing** can cause a response to look incomplete, tying up the request/connection or forcing a socket close.
 
 ### `Connection: close`
 
-Khi HTTP/1.1 peer báo `Connection: close` hoặc đóng socket sau response, client không nên reuse connection ấy. Điều này có thể làm **connection churn** tăng. Header `Connection` là **hop-by-hop**; không gửi tùy tiện trong HTTP/2/HTTP/3.
+When an HTTP/1.1 peer sends `Connection: close` or closes the socket after responding, the client must not reuse that connection. This can drive up **connection churn**. The `Connection` header is **hop-by-hop**; never send it arbitrarily in HTTP/2 or HTTP/3.
 
-## 10. HTTP/2: một TCP connection có thể có nhiều active streams
+## 10. HTTP/2: One TCP Connection Can Carry Many Active Streams
 
-HTTP/2 multiplex nhiều streams trên cùng connection, nên:
+HTTP/2 multiplexes multiple streams over the same connection:
 
 ```text
 HTTP/2 client connection A
@@ -316,51 +316,51 @@ HTTP/2 client connection A
     Stream 5: GET /price/42      ── WAIT RESPONSE
     Stream 7: GET /price/43      ── RUNNING
 
-Connection A vẫn chỉ là MỘT TCP/TLS connection.
+Connection A is still just ONE TCP/TLS connection.
 ```
 
-Khi stream 1 kết thúc, **stream capacity** được giải phóng, không nhất thiết đóng connection A.
+When stream 1 completes, **stream capacity** is freed without necessarily closing connection A.
 
-Các giới hạn khác nhau:
+Limits come from several places:
 
-- `SETTINGS_MAX_CONCURRENT_STREAMS` (peer quảng bá);
-- Client library có thể đặt cap nhỏ hơn;
-- Flow control ở stream/connection;
-- Connection pool partitioning theo origin, proxy, TLS/SNI/authority;
-- Server capacity, request queue, DB pool, CPU;
-- TCP congestion control và packet loss.
+- `SETTINGS_MAX_CONCURRENT_STREAMS` (advertised by the peer);
+- Client library imposing a lower cap;
+- Stream- and connection-level flow control;
+- Connection pool partitioning by origin, proxy, TLS/SNI/authority;
+- Server capacity, request queues, DB pools, CPU;
+- TCP congestion control and packet loss.
 
-### Một lỗi cấu hình điển hình
+### A Classic Misconfiguration
 
-Đặt `maxConnections=1` cho HTTP/2 **không nhất thiết giới hạn hệ thống chỉ một request** vì connection này có thể mang nhiều streams. Ngược lại, một stream-limited server có thể khiến requests phải chờ **dù socket count vẫn bằng 1**.
+Setting `maxConnections=1` for HTTP/2 **does not necessarily limit the system to one request** because that connection carries multiple streams. Conversely, a stream-limited server can make requests queue **even while socket count remains 1**.
 
-Với HTTP/2, metric **active streams, pending streams, stream-slot wait** có thể hữu ích hơn chỉ đếm TCP sockets. Không phải HTTP client Java 17 nào cũng cung cấp public API để nhìn các metrics đó trực tiếp.
+For HTTP/2, **active streams, pending streams, and stream-slot wait** metrics can be far more revealing than counting TCP sockets. Not every Java 17 HTTP client exposes public APIs to inspect those metrics directly.
 
-## 11. HTTP/3: QUIC connections cũng có stream/capacity limits
+## 11. HTTP/3: QUIC Connections Also Have Stream and Capacity Limits
 
-HTTP/3 chạy trên QUIC/UDP, hỗ trợ multiplex streams, nên:
+HTTP/3 runs on QUIC/UDP with multiplexed streams, so:
 
-- **Không đo HTTP/3 pool bằng TCP socket count** rồi kết luận tổng concurrent requests;
-- QUIC có max streams, flow control, packet recovery và connection-level state;
-- `RESET_STREAM`/`STOP_SENDING` liên quan stream, không tự là HTTP status;
-- QUIC connection idle timeout, path migration và NAT có thể ảnh hưởng lifetime;
-- HTTP/3 có thể fallback sang HTTP/2 tùy client/network/policy.
+- **Never measure an HTTP/3 pool by TCP socket count** to infer total concurrent requests;
+- QUIC enforces max streams, flow control, packet recovery, and connection-level state;
+- `RESET_STREAM`/`STOP_SENDING` are stream-level signals, not HTTP statuses;
+- QUIC connection idle timeouts, path migration, and NAT affect lifetime;
+- HTTP/3 may fall back to HTTP/2 depending on client, network, and policy.
 
-Tái sử dụng connection QUIC vẫn giúp tránh handshake mới khi còn hợp lệ, nhưng **số lượng streams không vô hạn**. Một server trả response header nhanh nhưng body tải lâu có thể giữ stream resources và flow-control windows trong thời gian đáng kể.
+Reusing QUIC connections still avoids new handshakes while valid, yet **stream counts are not infinite**. A server sending response headers fast while dribbling the body ties up stream resources and flow-control windows for considerable time.
 
-### Đừng so cấu hình pool bằng cùng một con số giữa các giao thức
+### Never Compare Pool Settings by Identical Numbers Across Protocols
 
-`maxConnections=8` ở HTTP/1.1 có thể tạo concurrency rất khác `maxConnections=8` trong HTTP/2/3. Khi benchmark:
+`maxConnections=8` in HTTP/1.1 yields very different concurrency from `maxConnections=8` in HTTP/2/3. When benchmarking:
 
-1. Ghi **HTTP version thực tế được thương lượng**;
-2. Đo **connections và concurrent streams** (nếu có);
-3. Giữ cùng workload/response size/region;
-4. Đọc latency + completed throughput + errors + resource headroom;
-5. Không suy capacity chỉ từ tổng số TCP sockets.
+1. Record the **actually negotiated HTTP version**;
+2. Measure **connections and concurrent streams** (where observable);
+3. Hold workload, response size, and region constant;
+4. Read latency + completed throughput + errors + resource headroom;
+5. Never infer capacity from TCP socket count alone.
 
-## 12. Một request có thể chờ qua **nhiều pool** ở nhiều tầng
+## 12. One Request Can Wait Across **Multiple Pools** at Multiple Tiers
 
-Không chỉ Java client có connection pool. Một request có thể đi qua:
+Not only the Java client has a connection pool. A request may pass through:
 
 ```mermaid
 flowchart LR
@@ -371,81 +371,81 @@ flowchart LR
     S --> D["Database connection pool"]
 ```
 
-Ở mỗi tầng có **capacity và queue** riêng. Ví dụ:
+Each tier has its own **capacity and queue**. Example:
 
 ```text
 Client:
-    đợi HTTP pool slot 150ms
+    waits for HTTP pool slot 150ms
 
 Gateway:
-    đợi upstream connection 80ms
+    waits for upstream connection 80ms
 
 App:
-    đợi executor queue 120ms
+    waits in executor queue 120ms
 
 Service A:
-    đợi DB connection 500ms
+    waits for DB connection 500ms
 
 DB:
-    query thực thi 30ms
+    query executes 30ms
 ```
 
-Chỉ nhìn thời gian query **30ms** có thể dẫn đến kết luận sai rằng hệ thống “đủ nhanh”. Độ trễ end-to-end có thể lớn hơn nhiều do tổng hàng chờ, transport và response body.
+Looking solely at the **30 ms** query time misleads you into thinking the system is "plenty fast". End-to-end latency can be far higher due to combined queues, transport, and response bodies.
 
-### HTTP pool và DB pool không tự đồng bộ
+### HTTP Pools and DB Pools Do Not Auto-Synchronize
 
-Giả sử một gateway cho 200 active upstream calls nhưng dịch vụ sau chỉ có 20 DB connections. Khi các handler cần DB cùng lúc:
+Suppose a gateway permits 200 active upstream calls while the backend service has only 20 DB connections. When handlers hit the DB concurrently:
 
-- Nhiều handlers chờ `getConnection()`;
-- HTTP responses chậm, giữ lâu stream/socket slots;
-- Gateway pending upstream requests tăng;
-- Caller bị pool acquisition wait;
-- Request timeout và retry có thể làm hệ thống ngập hơn.
+- Many handlers block in `getConnection()`;
+- HTTP responses slow down, holding stream/socket slots longer;
+- Gateway pending upstream requests grow;
+- Callers hit pool acquisition waits;
+- Request timeouts and retries can flood the system further.
 
-**Không sửa bằng cách tăng đồng loạt tất cả pools**. Cần xác định nút thắt thực sự và chọn admission control phù hợp năng lực downstream.
+**Do not fix this by enlarging every pool blindly.** Identify the true bottleneck and apply admission control aligned with downstream capacity.
 
-### Chờ nằm ở trước hoặc sau handler?
+### Does Waiting Happen Before or After the Handler?
 
-Một chỉ số `server_handler_duration_ms` có thể bắt đầu **sau khi request đã qua accept backlog và executor queue**. Nếu dashboard chỉ có handler latency, phần chờ trước handler bị mất khỏi metric ấy. Tương tự, `client_pool_wait_ms` có thể xảy ra trước khi bất kỳ HTTP bytes nào được gửi.
+A `server_handler_duration_ms` metric may start **after the request has already passed the accept backlog and executor queue**. If dashboards only show handler latency, pre-handler queueing disappears. Likewise, `client_pool_wait_ms` occurs before any HTTP bytes are transmitted.
 
-Đặt span/metric tại **ranh giới thực tế** và phân biệt “đã nhận bởi listener” với “handler đã được chạy”.
+Place spans and metrics at **actual boundaries** and distinguish "accepted by listener" from "handler began executing".
 
-## 13. Các tham số cấu hình pool cần hiểu đúng
+## 13. Pool Configuration Parameters to Understand Properly
 
-Không có bộ tham số giống hệt nhau trên mọi HTTP library. Bảng sau nêu **khái niệm**; tên option thực phụ thuộc Apache HttpClient, OkHttp, Netty, Jetty, Java HttpClient, proxy hoặc DB driver.
+No identical set of knobs exists across every HTTP library. The table covers **concepts**; actual option names vary across Apache HttpClient, OkHttp, Netty, Jetty, Java HttpClient, proxies, and DB drivers.
 
-| Tham số khái niệm | Tác dụng | Rủi ro nếu chọn sai |
+| Conceptual Parameter | Purpose | Risk If Misconfigured |
 |---|---|---|
-| **Max total connections** | Giới hạn toàn pool | Quá thấp: pool wait; quá cao: FD/CPU/memory |
-| **Max per-origin/per-route** | Chống một backend chiếm hết global slots | Quá thấp: nghẽn route nóng; quá cao: đẩy tải lên backend |
-| **Max streams per connection** | HTTP/2/3 concurrency cap | Thiếu slot dù connection còn sống |
-| **Max pending acquisitions** | Bounded queue cho người chờ | Vô hạn: memory/tail latency; quá ít: reject sớm |
-| **Acquire timeout** | Chờ slot tối đa | Quá dài: request hết giá trị; quá ngắn: spike dễ fail |
-| **Connect timeout** | Giới hạn dial tới endpoint | Không xử lý pool wait đã xảy ra trước connect |
-| **Idle timeout** | Đóng connection nhàn rỗi sau một khoảng | Quá thấp: churn; quá cao: giữ resources |
-| **Max connection lifetime** | Drain connection sau tuổi tối đa | Thích hợp deploy/rotation, nhưng tăng churn nếu quá ngắn |
-| **Minimum idle connections** | Giữ sẵn một số connections nếu implementation hỗ trợ | Có thể chiếm FD/TLS state khi traffic thấp |
-| **Pending request priority/fairness** | Cách chọn waiter khi có slot | Starvation nếu tenant nóng luôn chiếm slots |
-| **Eviction/validation** | Loại stale/broken connections | Không validate: reset; quá kiểm tra: thêm RTT |
-| **HTTP/2 coalescing policy** | Reuse theo nhiều origins đủ điều kiện | Sai authority/certificate → 421 hoặc rủi ro bảo mật |
-| **Graceful shutdown/drain** | Ngừng tạo call mới, hoàn thành/huỷ calls đang chạy | Deploy gây mass reset nếu đóng đột ngột |
+| **Max total connections** | Global pool cap | Too low: pool wait; too high: FD/CPU/memory exhaustion |
+| **Max per-origin/per-route** | Stops one backend from consuming all global slots | Too low: starves hot route; too high: overloads backend |
+| **Max streams per connection** | HTTP/2/3 concurrency cap | Slot starvation even while connection stays alive |
+| **Max pending acquisitions** | Bounded queue for waiters | Unbounded: memory/tail latency; too small: premature rejections |
+| **Acquire timeout** | Max wait for a slot | Too long: expired requests run late; too short: spikes fail easily |
+| **Connect timeout** | Bounds dialing the endpoint | Does not cap pool wait occurring before connect |
+| **Idle timeout** | Closes idle connections after an interval | Too short: churn; too long: holds resources |
+| **Max connection lifetime** | Drains connections past max age | Helpful for deploys/rotation, raises churn if too short |
+| **Minimum idle connections** | Pre-keeps warm connections if supported | Can hold FD/TLS state during low traffic |
+| **Pending request priority/fairness** | Order for serving waiters when slots open | Starvation if hot tenants monopolize slots |
+| **Eviction/validation** | Drops stale/broken connections | No validation: resets; excessive checks: extra RTT |
+| **HTTP/2 coalescing policy** | Reuses across eligible origins | Authority/cert mismatch → 421 or security risks |
+| **Graceful shutdown/drain** | Stops new calls, finishes/cancels active ones | Abrupt close during deploy causes mass resets |
 
-### Global limit và per-route limit có thể cùng áp dụng
+### Global Limits and Per-Route Limits Apply Simultaneously
 
-Một pool có `maxTotal=100` và `maxPerRoute=20` sẽ không cho route A dùng 80 slots chỉ vì các routes khác đang idle, trừ khi cấu hình có ngoại lệ. Nhưng **chỉ đo pool total active=20/100** có thể khiến người vận hành tưởng pool còn rất nhiều chỗ, trong khi route A đã chạm per-route cap.
+A pool with `maxTotal=100` and `maxPerRoute=20` will not let route A take 80 slots just because other routes are idle, unless exceptions are configured. Yet **monitoring only `pool total active=20/100`** can trick operators into thinking plenty of room remains while route A has already hit its per-route cap.
 
-Do đó cần metric **active/pending theo route** cùng global totals. Tránh gắn raw URL có ID/query vào metrics labels vì cardinality sẽ tăng quá lớn; dùng **route templates/origin đã chuẩn hóa**.
+Therefore expose **per-route active/pending** metrics alongside global totals. Avoid putting raw URLs with IDs or query strings into metric labels to prevent cardinality explosion; use **normalized route templates/origins**.
 
-## 14. Starvation và fairness khi nhiều route, tenant hoặc priority
+## 14. Starvation and Fairness Across Routes, Tenants, or Priorities
 
-Một caller tải file 200 MB qua cùng downstream có thể giữ HTTP/1.1 connection lâu hơn một GET JSON chỉ 200 bytes. Nếu requests lớn chiếm hết pool, requests nhỏ đứng sau có thể chờ dù xử lý riêng rất nhanh.
+A caller downloading a 200 MB file over the same downstream holds an HTTP/1.1 connection far longer than a 200-byte JSON GET. If large transfers occupy the whole pool, small fast requests wait behind them even though each finishes quickly on its own.
 
-### Head-of-line ở hàng chờ pool
+### Head-of-Line Blocking in the Pool Queue
 
 ```text
 Pool max=2
-Connection A: download file, còn 30s
-Connection B: long poll, còn 15s
+Connection A: file download, 30s remaining
+Connection B: long poll, 15s remaining
 
 Pending:
     #1 GET /health
@@ -453,72 +453,72 @@ Pending:
     #3 GET /inventory
 ```
 
-Nếu không có capacity riêng, ba GET nhỏ có thể chờ quá deadline mặc dù backend có thể xử lý chúng trong vài ms.
+Without dedicated capacity, three tiny GETs can time out even though the backend could serve them in milliseconds.
 
-Các giải pháp tùy contract:
+Remedies depending on contract:
 
-- Tách pool/route/priority cho **traffic latency-sensitive** và bulk transfers;
-- Giới hạn concurrency downloads/long polls;
-- Dùng HTTP/2/3 multiplex khi hỗ trợ, nhưng vẫn kiểm soát stream/flow control;
-- Chọn fairness policy và max pending wait;
-- Trả fail-fast khi hết budget;
-- Với download lớn, streaming với size/idle/total deadline và cancellation.
+- Separate pools, routes, or priorities for **latency-sensitive traffic** vs. bulk transfers;
+- Cap concurrency on large downloads and long polls;
+- Use HTTP/2/3 multiplexing where supported, while still managing stream/flow-control limits;
+- Choose fairness policies and max pending waits;
+- Fail fast when budget runs out;
+- Stream large downloads with size, idle, and total deadlines plus cancellation.
 
-**Tách pool không có nghĩa tách hẳn bottleneck**: nếu hai pools vẫn đổ vào cùng DB/CPU, cần **bulkhead ở cả tầng tài nguyên chung**.
+**Separating pools does not automatically isolate downstream bottlenecks**: if both pools hit the same DB or CPU, you also need **bulkheads at the shared resource**.
 
-### Một tenant không nên làm đói tenant khác
+### One Tenant Must Not Starve Other Tenants
 
-Nếu một tenant phát 10.000 requests/s, một global FIFO queue có thể khiến tenant nhỏ cũng timeout. Có thể cần quota, fair queueing hoặc adaptive concurrency theo tenant/route. **Không để user-supplied tenant ID** quyết định quota mà không authenticate/authorize.
+If one tenant fires 10,000 requests/s, a single global FIFO queue can cause small tenants to time out as well. You may need quotas, fair queueing, or adaptive concurrency per tenant/route. **Never let an unauthenticated user-supplied tenant ID** dictate quota tiers without authentication and authorization.
 
-## 15. Tài nguyên nào có thể cạn khi mở quá nhiều connections?
+## 15. Which Resources Can Exhaust When Opening Too Many Connections?
 
-Pool quá lớn hoặc connection churn có thể gây nhiều loại exhaustion:
+Oversized pools or heavy connection churn can exhaust multiple resources:
 
-| Tài nguyên | Triệu chứng | Điều tra |
+| Resource | Symptoms | What to Investigate |
 |---|---|---|
-| **File descriptors/handles** | Không thể mở socket/file mới, `Too many open files` | FD count, ulimit/OS quotas, connection lifetime |
-| **Ephemeral ports** | Client outbound connections mới thất bại, port pressure | Local port range, TIME_WAIT, NAT/LB và reuse |
-| **Socket/kernel buffers** | RAM kernel/network tăng | Active/idle sockets, send/receive buffers |
-| **TLS/QUIC state** | Memory/CPU handshake cao | Handshakes/s, full vs resumed, idle connection count |
-| **Java heap/native memory** | GC/heap pressure hoặc native memory tăng | Pending futures, response bodies, pools |
-| **Threads** | Thread count lớn, scheduling/context switching | Blocking handlers, unbounded executor |
-| **Connection pool queue** | Pending requests tăng, wait latency cao | MaxPending, acquire wait histogram |
-| **Database sessions** | DB pool exhausted, transaction/lock wait | Active DB connections, transaction duration |
+| **File descriptors / handles** | Unable to open sockets/files, `Too many open files` | FD count, ulimit/OS quotas, connection lifetime |
+| **Ephemeral ports** | Outbound connections fail, port pressure | Local port range, TIME_WAIT, NAT/LB, and reuse |
+| **Socket/kernel buffers** | Kernel/network RAM grows | Active/idle sockets, send/receive buffers |
+| **TLS/QUIC state** | High handshake CPU/memory | Handshakes/s, full vs. resumed, idle connection count |
+| **Java heap/native memory** | GC/heap pressure or native memory climb | Pending futures, response bodies, pools |
+| **Threads** | Huge thread counts, scheduling/context switching | Blocking handlers, unbounded executors |
+| **Connection pool queue** | Pending requests climb, wait latency spikes | MaxPending, acquire wait histogram |
+| **Database sessions** | DB pool exhausted, transaction/lock waits | Active DB connections, transaction duration |
 | **Gateway upstream slots** | 502/503/504, queueing | Upstream active/idle/pending, backend latency |
-| **CPU** | Saturation dù RPS không tăng | TLS/serialization/compression/DB compute |
-| **Network bandwidth** | Body transfer chậm, backpressure | Bytes/s, retransmissions, packet loss |
+| **CPU** | Saturation despite flat RPS | TLS/serialization/compression/DB compute |
+| **Network bandwidth** | Slow body transfers, backpressure | Bytes/s, retransmissions, packet loss |
 
-### Ephemeral ports và `TIME_WAIT`
+### Ephemeral Ports and `TIME_WAIT`
 
-Trong TCP, liên tục tạo rồi đóng outbound connections có thể gây nhiều socket states như `TIME_WAIT`. Hệ điều hành quản lý port range, reuse rules và 4-tuple; **không phải hễ thấy nhiều `TIME_WAIT` là chắc chắn hết ports**. Chẩn đoán dựa trên **tỷ lệ tạo connections mới, port range, connection states, errors thực tế và NAT behavior**.
+In TCP, rapidly opening and closing outbound connections can leave many sockets in `TIME_WAIT`. The OS manages port ranges, reuse rules, and 4-tuples; **seeing many `TIME_WAIT` sockets does not automatically mean ports are exhausted**. Diagnose from **new connection creation rate, port range, socket states, real errors, and NAT behavior**.
 
-Đừng tùy tiện hạ TCP `TIME_WAIT` hoặc tắt các cơ chế an toàn ở OS để “tăng throughput” khi nguyên nhân là code tạo mới `HttpClient` cho mỗi request.
+Never arbitrarily slash TCP `TIME_WAIT` or disable OS safety checks to "boost throughput" when the real bug is code creating a new `HttpClient` per request.
 
-### Connection count thấp chưa chắc an toàn
+### Low Connection Count Is Not Always Safe
 
-Một HTTP/2 connection có thể chứa 100 streams, mỗi stream có body đợi đọc, buffers và application context. **Ít sockets** không có nghĩa memory/CPU/concurrency thấp. Cần metric **active streams/in-flight requests/pending queues**.
+A single HTTP/2 connection can hold 100 streams, each with unread bodies, buffers, and application contexts. **Few sockets** does not mean low memory, CPU, or concurrency. Track **active streams, in-flight requests, and pending queues**.
 
-## 16. Lỗi “connection leak”: response body chưa được giải phóng
+## 16. "Connection Leak" Bugs: Unreleased Response Bodies
 
-Một trong những nguyên nhân thực tế khiến pool dần cạn là **request đã nhận headers nhưng code không tiêu thụ/đóng response body stream**.
+One of the most common real-world causes of gradual pool exhaustion is **receiving headers and failing to consume or close the response body stream**.
 
-### Mẫu lỗi với Java `BodyHandlers.ofInputStream()`
+### Anti-Pattern with Java `BodyHandlers.ofInputStream()`
 
 ```java
-// ANTI-PATTERN: response body stream chưa đóng.
+// ANTI-PATTERN: response body stream is never closed.
 HttpResponse<InputStream> response = client.send(
     request,
     HttpResponse.BodyHandlers.ofInputStream()
 );
 
 if (response.statusCode() == 200) {
-    return response.headers(); // Body chưa được đọc/close.
+    return response.headers(); // Body was never read or closed.
 }
 ```
 
-`BodyHandlers.ofInputStream()` trả về trước khi ứng dụng đọc toàn bộ body. Nếu ứng dụng quên đóng stream hoặc xử lý lỗi giữa chừng, tài nguyên của stream/connection có thể bị giữ lâu và không trở lại trạng thái có thể reuse.
+`BodyHandlers.ofInputStream()` returns before the application reads the full body. If code forgets to close the stream or leaks it on an error path, stream/connection resources can stay tied up and never return to reusable state.
 
-### Cách đúng với `try-with-resources`
+### Proper Handling with `try-with-resources`
 
 ```java
 import java.io.InputStream;
@@ -531,158 +531,158 @@ HttpResponse<InputStream> response = client.send(
 
 try (InputStream body = response.body()) {
     if (response.statusCode() != 200) {
-        // Trường hợp lỗi cũng phải đóng stream.
+        // Error branches must still close the stream.
         throw new IllegalStateException(
             "HTTP " + response.statusCode()
         );
     }
 
-    // Chỉ đọc payload đã được giới hạn theo contract.
+    // Read only a payload bounded per contract.
     byte[] firstChunk = body.readNBytes(4096);
     System.out.println("Read " + firstChunk.length + " bytes");
 }
 ```
 
-**Đóng stream không bảo đảm underlying TCP connection được reuse** sau khi body chưa đọc hết; client có thể phải cancel/reset stream hoặc đóng socket tùy HTTP version/implementation. Nhưng đóng là điều kiện quan trọng để **không giữ resource vô hạn**. Nếu cần reuse tối đa trong HTTP/1.1, thường cần đọc đủ body hợp lệ hoặc library xử lý drain an toàn.
+**Closing the stream does not guarantee the underlying TCP connection is reused** if the body was not completely read; the client may cancel/reset the stream or close the socket depending on HTTP version and implementation. Still, closing is mandatory to **avoid holding resources indefinitely**. For maximum HTTP/1.1 reuse, either read the valid body completely or rely on safe draining where appropriate.
 
-### `BodyHandlers.ofString()` không có nghĩa phù hợp với mọi body
+### `BodyHandlers.ofString()` Does Not Fit Every Body
 
-`ofString()`/`ofByteArray()` giúp nhận toàn bộ body theo handler, thuận tiện cho response **nhỏ**. Với file hàng GB, buffering toàn bộ vào RAM có thể gây OOM, làm tình hình cạn tài nguyên còn tệ hơn. Cần **streaming, byte limit, content validation** và cleanup phù hợp.
+`ofString()`/`ofByteArray()` eagerly buffer the entire body inside the handler, which is convenient for **small** responses. For gigabyte-scale files, buffering into RAM risks OOM and worsens exhaustion. Use **streaming, byte caps, content validation**, and cleanup.
 
-### Stream kết thúc do timeout/cancel
+### Streams Interrupted by Timeout or Cancellation
 
-Client timeout giữa body có thể khiến stream không còn tái sử dụng; code vẫn phải xử lý exception và release/cancel tài nguyên. Không map `200` đã nhận headers thành “download thành công” nếu body thiếu.
+A client timing out mid-body can render the stream non-reusable; code must still handle exceptions and release/cancel resources. Never map `200` headers alone to "download succeeded" when the body was cut short.
 
-## 17. Stale connections: pool nghĩ còn sống nhưng mạng đã đóng
+## 17. Stale Connections: The Pool Thinks It Is Alive, Yet the Network Closed It
 
-Một connection idle có thể bị:
+An idle connection may be closed by:
 
-- Gateway/LB đóng vì **idle timeout**;
-- Server restart/rolling deploy;
-- NAT mapping hết hạn;
-- Firewall/mạng di động ngắt;
-- Peer gửi `GOAWAY` (HTTP/2/3) hoặc transport close/reset;
-- TLS/QUIC session không còn phù hợp;
-- DNS/service discovery thay đổi endpoint;
-- Proxy đổi routing khi health check fail.
+- Gateway/LB hitting its **idle timeout**;
+- Server restarts or rolling deploys;
+- Expired NAT mappings;
+- Firewalls or mobile network drops;
+- Peer sending `GOAWAY` (HTTP/2/3) or transport close/reset;
+- Invalidated TLS/QUIC sessions;
+- DNS/service discovery endpoint changes;
+- Proxy routing shifts on failed health checks.
 
-Khi client chọn connection ấy, request có thể bị reset hoặc gặp EOF. HTTP client thường có cơ chế xử lý stale connection, nhưng **không được giả định mọi library tự retry an toàn tất cả methods**.
+When the client picks such a connection, the request can hit a reset or EOF. HTTP clients often handle stale connections, yet **never assume every library safely retries all HTTP methods automatically**.
 
-### Kiểm tra stale connection có thể tốn thời gian
+### Checking Stale Connections Has a Cost
 
-Một pool có thể:
+A pool may:
 
-- Dùng idle timeout ngắn hơn downstream;
-- Validate connection trước reuse theo policy;
-- Chủ động evict connections lâu không dùng;
-- Retry có giới hạn các **idempotent requests**;
-- Mở connection mới khi peer đóng.
+- Use a shorter idle timeout than downstream;
+- Validate connections before reuse per policy;
+- Proactively evict long-idle connections;
+- Perform bounded retries on **idempotent requests**;
+- Open a fresh connection when the peer closed.
 
-Mỗi cách có trade-off: giảm errors nhưng thêm connect/TLS handshakes, probes hoặc CPU. **Không tắt mọi timeout** để cố giữ socket sống mãi.
+Each strategy trades errors against extra connect/TLS handshakes, probes, or CPU. **Never disable all timeouts** trying to keep sockets alive forever.
 
-### Idle timeout khác read timeout của một request đang chạy
+### Idle Timeout Differs from Active Request Read Timeout
 
-HTTP persistent connection có thể bị đóng sau 30 giây **không có request nào dùng**, trong khi một long poll có thể giữ một request pending 15 giây. Đó là hai điều kiện khác nhau:
+An HTTP persistent connection might close after 30 seconds of **having no request on it**, while a long poll intentionally holds one active request pending for 15 seconds. Those are two different conditions:
 
-- **Keep-alive idle timeout:** connection giữa các exchanges đang nhàn rỗi.
-- **Per-request read/response timeout:** request đã gửi và đang đợi response/progress.
-- **Total deadline:** giới hạn hoàn tất toàn thao tác.
+- **Keep-alive idle timeout:** connection sitting idle between exchanges.
+- **Per-request read/response timeout:** request sent and awaiting response/progress.
+- **Total deadline:** limit for completing the entire operation.
 
-Đặt tất cả thành 30s mà không hiểu semantics dễ dẫn tới lỗi không mong đợi.
+Blindly setting all three to 30 s without understanding their semantics invites subtle failures.
 
-## 18. Reuse và kết nối mới: ảnh hưởng của DNS, TLS, redirect, cache
+## 18. Reuse vs. New Connections: DNS, TLS, Redirects, and Caching Effects
 
-Một request cold có thể phải làm DNS, TCP/QUIC và TLS; một request warm phù hợp có thể bỏ phần lớn setup ấy. Nhưng:
+A cold request may pay DNS, TCP/QUIC, and TLS; a qualifying warm request skips most of that setup. Still:
 
-- DNS cache TTL **không phải socket lifetime**;
-- TLS session **resumption** là optimization của một connection **mới**, khác reuse socket/QUIC connection đang mở;
-- HTTP/3 tích hợp QUIC/TLS, không cộng TCP handshake;
-- Redirect `301/302/303/307/308` có thể dẫn sang **origin khác**, làm client cần pool/connection mới;
-- Proxy có thể mở upstream connection riêng, không chia sẻ kết nối browser→proxy;
-- CDN cache hit có thể giảm origin calls dù client vẫn phải kết nối tới edge;
-- HTTP/2 coalescing giữa origins chỉ hợp lệ khi đáp ứng certificate/authority/routing/security conditions.
+- DNS cache TTL is **not socket lifetime**;
+- TLS session **resumption** optimizes a **new** connection, distinct from reusing an open socket/QUIC connection;
+- HTTP/3 integrates QUIC/TLS without adding a TCP handshake;
+- `301/302/303/307/308` redirects can jump to a **different origin**, requiring a separate pool/connection;
+- Proxies open separate upstream connections rather than sharing the browser→proxy connection;
+- CDN cache hits cut origin calls even while the client connects to the edge;
+- HTTP/2 coalescing across origins is valid only when certificate/authority/routing/security rules hold.
 
-### URL và origin
+### URLs and Origins
 
-Một HTTP connection pool thường phân vùng theo scheme, host, port, proxy và điều kiện TLS/security, tùy client. Hai URL:
+An HTTP connection pool typically partitions by scheme, host, port, proxy, and TLS/security attributes depending on the client. Two URLs:
 
 ```text
 https://api.example.test:443/items
 http://api.example.test:80/items
 ```
 
-**Không phải cùng origin**, không nên nghĩ có thể tái sử dụng TLS connection của HTTPS cho HTTP plain. Tương tự, `https://api.example.test` và `https://other.example.test` có thể cùng IP nhưng không tự được gộp connection.
+are **not the same origin**; never expect plain HTTP to reuse an HTTPS TLS connection. Likewise, `https://api.example.test` and `https://other.example.test` might share an IP without automatically coalescing.
 
-### Cache có thể che nút thắt pool
+### Caching Can Hide Pool Bottlenecks
 
-Nếu response được browser/CDN cache đúng semantics và không cần đi tới origin, client có thể không dùng upstream HTTP connection pool cho lần đó. Khi cache hit rate thay đổi, số requests thật đi tới backend thay đổi, làm pool pending và throughput thay đổi theo.
+When responses are served from browser or CDN cache per HTTP semantics without contacting the origin, requests bypass the upstream HTTP connection pool. When cache hit rates shift, real backend request rates shift, changing pool queueing and throughput along with them.
 
-Vì vậy khi so trước/sau pool tuning cần giữ **cache policy, Accept/Accept-Encoding, response size, redirect chain và HTTP version** tương đương.
+Therefore, when comparing before/after pool tuning, hold **cache policy, Accept/Accept-Encoding, response size, redirect chain, and HTTP version** consistent.
 
-## 19. Pool acquisition timeout cần chia sẻ overall deadline
+## 19. Pool Acquisition Timeout Must Share the Overall Deadline
 
-Một sai lầm phổ biến:
+A common mistake:
 
 ```text
 Overall UI deadline: 2s
 
-Client acquire pool slot: 1.8s
-Sau đó mỗi HTTP request timeout: 2s
-Sau đó retry timeout: 2s
+Client acquires pool slot: 1.8s
+Then HTTP request timeout: 2s
+Then retry timeout: 2s
 
-Tổng thao tác có thể vượt rất xa 2s.
+Total operation can far exceed 2s.
 ```
 
-**Thời gian chờ pool là một phần của ngân sách tổng**, không được đặt deadline mới sau khi lease đã được cấp.
+**Pool wait time comes out of the overall budget**, rather than resetting a fresh deadline after a lease is granted.
 
-Giả sử:
+Suppose:
 
-- Overall budget khi caller bắt đầu: `B=2000ms`;
-- Đã chờ queue/acquire: `E=900ms`;
-- Parent cần response/parsing margin: `M=150ms`;
-- Local HTTP call cap: `C=1200ms`.
+- Overall budget when caller starts: `B = 2000 ms`;
+- Time spent queueing/acquiring: `E = 900 ms`;
+- Parent margin for response/parsing: `M = 150 ms`;
+- Local HTTP call cap: `C = 1200 ms`.
 
-Budget cho downstream không quá:
+Downstream budget must not exceed:
 
 \[
 T_\mathrm{child}=\max\big(0,\min(B-E,C)-M\big)
-=\max(0,\min(1100,1200)-150)=950ms.
+=\max(0,\min(1100,1200)-150)=950\text{ ms}.
 \]
 
-### Monotonic clock trong Java
+### Monotonic Clock in Java
 
-`System.nanoTime()` thích hợp đo elapsed trong **cùng tiến trình**. Không truyền raw `nanoTime()` sang service khác như timestamp so sánh được; nếu cần deadline propagation xuyên máy, dùng **relative remaining budget/absolute UTC deadline theo hợp đồng đáng tin**, có clamp, clock skew policy và margin.
+`System.nanoTime()` is right for measuring elapsed duration within **the same process**. Never pass raw `nanoTime()` across services as a comparable timestamp; for cross-machine deadline propagation, pass a **relative remaining budget or absolute UTC deadline under a reliable contract** with clamping, clock-skew policy, and safety margins.
 
-### Queue work đã quá hạn thì không nên “thả ra” vào backend
+### Already-Expired Queued Work Should Not Be Released to the Backend
 
-Khi một task nằm chờ acquire 2,5 giây nhưng request gốc có deadline 2 giây, việc cuối cùng lấy được connection rồi gửi HTTP là **wasted work**, có thể gây side effects muộn. Cần **check expired ngay trước khi gửi**, và nếu đã hết thì release slot, kết thúc/cancel theo contract.
+If a task sat waiting 2.5 seconds to acquire a slot on a 2-second deadline, acquiring a connection and finally firing the HTTP call creates **wasted work** and potentially late side effects. **Check expiration right before sending**, and if expired, release the slot and cancel/abort per contract.
 
-### Retry và deadline
+### Retries and Deadlines
 
-Một GET bị reset trên pooled connection có thể retry trên connection mới, nhưng **retry attempt phải dùng remaining budget**, gồm cả backoff và DNS/TLS mới. Không tạo mỗi lần thử một timeout 2 giây mới nếu overall deadline vẫn là 2 giây.
+A GET reset on a stale pooled connection may retry on a fresh connection, yet **the retry attempt must spend only the remaining budget**, including backoff and fresh DNS/TLS setup. Never give each attempt a brand-new 2-second timeout when the overall deadline is still 2 seconds.
 
-## 20. Phân biệt lỗi pool với HTTP `408`, `429`, `502`, `503`, `504`
+## 20. Distinguishing Pool Errors from HTTP `408`, `429`, `502`, `503`, `504`
 
-| Quan sát | Nguồn | Cách hiểu |
+| Observation | Source | How to Interpret |
 |---|---|---|
-| Pool acquire timeout ở Java client | Local/library | Không lấy được slot đúng hạn; có thể **chưa gửi HTTP request** |
-| `HttpConnectTimeoutException` | Local Java network setup | Kết nối tới server không hoàn tất đúng hạn |
-| `HttpTimeoutException` | Local Java request | Request không hoàn tất theo timeout library |
-| `curl exit 28` | Local curl | Transfer timeout; **không phải HTTP status 28** |
-| `408 Request Timeout` | HTTP response thật | Server không nhận đủ request message đúng hạn |
-| `429 Too Many Requests` | HTTP response thật | Caller vượt rate/quota; có thể kèm Retry-After |
-| `502 Bad Gateway` | HTTP response thật từ gateway | Gateway nhận upstream response lỗi/không hợp lệ theo semantics |
-| `503 Service Unavailable` | HTTP response thật | Dịch vụ tạm không sẵn sàng/overload |
-| `504 Gateway Timeout` | HTTP response thật từ gateway | Gateway không nhận upstream response cần thiết đúng hạn |
-| `200 OK` + body truncated | Headers tới nhưng transfer lỗi | **Không** coi client operation thành công |
-| HTTP/2 `RST_STREAM` hoặc QUIC reset | Protocol stream signal | Không tự là HTTP 504 |
-| `421 Misdirected Request` | HTTP response thật | Authority/connection routing problem, có thể liên quan coalescing |
+| Java client pool acquire timeout | Local/library | Failed to obtain slot in time; **HTTP request may not have been sent** |
+| `HttpConnectTimeoutException` | Local Java network setup | Connection to server failed to complete in time |
+| `HttpTimeoutException` | Local Java request | Request did not complete within library timeout |
+| `curl exit 28` | Local curl | Transfer timeout; **not HTTP status 28** |
+| `408 Request Timeout` | Real HTTP response | Server did not receive full request message in time |
+| `429 Too Many Requests` | Real HTTP response | Caller exceeded rate/quota; may include Retry-After |
+| `502 Bad Gateway` | Real HTTP response from gateway | Gateway received invalid/error upstream response per semantics |
+| `503 Service Unavailable` | Real HTTP response | Service temporarily unavailable/overloaded |
+| `504 Gateway Timeout` | Real HTTP response from gateway | Gateway did not receive required upstream response in time |
+| `200 OK` + truncated body | Headers arrived, transfer failed | **Do not** treat client operation as successful |
+| HTTP/2 `RST_STREAM` or QUIC reset | Protocol stream signal | Not automatically HTTP 504 |
+| `421 Misdirected Request` | Real HTTP response | Authority/connection routing mismatch, possibly coalescing |
 
-**Pool acquisition timeout không có một HTTP status code chuẩn**. API gateway có thể chủ động trả `503` nếu quá tải trước khi mở upstream request, hoặc `504` nếu đã chờ upstream quá hạn và đáp ứng ngữ nghĩa gateway. Đó là **policy của tầng phát HTTP response**, không phải luật “mọi timeout đều 504”.
+**Pool acquisition timeouts have no standard HTTP status code.** An API gateway might deliberately emit `503` if overloaded before opening an upstream call, or `504` if it timed out waiting on upstream under gateway semantics. That is a **policy of the HTTP-emitting layer**, not a rule that "every timeout is 504".
 
-### `Retry-After` không cấp thêm capacity
+### `Retry-After` Does Not Grant Extra Capacity
 
-Một origin trả:
+An origin returns:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -692,42 +692,42 @@ Content-Type: application/problem+json
 {"title":"Service temporarily unavailable"}
 ```
 
-Client có thể xem hint để chờ có giới hạn **theo remaining deadline**. Nếu deadline của người dùng còn 1 giây, không chờ 5 giây rồi gọi lại như thể request gốc còn hiệu lực.
+The client can treat this hint as a bounded wait **within remaining deadline**. If the user deadline has 1 second left, never sleep 5 seconds and retry as if the original request were still valid.
 
-### Cancellation không chắc hủy side effect
+### Cancellation Does Not Guarantee Rolling Back Side Effects
 
-Một `POST /payments` có thể đã commit trước khi client gặp pool timeout ở lần retry hoặc gateway timeout. Không dùng “timeout” làm bằng chứng payment chưa xảy ra. Cần idempotency key, operation ID và reconciliation theo contract.
+A `POST /payments` may already have committed before the client hits a pool timeout on a retry or a gateway timeout. Never treat "timeout" as proof a payment did not happen. Use idempotency keys, operation IDs, and contract-defined reconciliation.
 
-## 21. Java 17 `HttpClient`: điều gì được và không được cấu hình công khai?
+## 21. Java 17 `HttpClient`: What Is and Isn't Publicly Configurable?
 
-`java.net.http.HttpClient` của JDK 17 có cơ chế quản lý connections nội bộ. Có thể:
+JDK 17's `java.net.http.HttpClient` manages connections internally. You can:
 
-- Tạo **một instance** rồi dùng qua nhiều requests;
-- Cấu hình `connectTimeout(Duration)`;
-- Cấu hình timeout của **một HTTP request** qua `HttpRequest.Builder.timeout(Duration)`;
-- Lựa chọn ưu tiên HTTP/1.1 hoặc HTTP/2 bằng `version(...)`;
-- Sử dụng `send`/`sendAsync`;
-- Dùng `BodyHandlers.ofString()`, `ofByteArray()` hoặc `ofInputStream()` với lifecycle phù hợp.
+- Create **one instance** and reuse it across requests;
+- Configure `connectTimeout(Duration)`;
+- Configure **per-request** timeout via `HttpRequest.Builder.timeout(Duration)`;
+- Prefer HTTP/1.1 or HTTP/2 via `version(...)`;
+- Use `send`/`sendAsync`;
+- Use `BodyHandlers.ofString()`, `ofByteArray()`, or `ofInputStream()` with proper lifecycles.
 
-Nhưng **JDK 17 public API không expose một bộ tham số chuẩn giống `maxTotalConnections`, `maxConnectionsPerRoute`, `connectionRequestTimeout` hay `poolAcquisitionDuration` của một số HTTP libraries khác**. Đừng viết ví dụ như:
+However, **JDK 17's public API does not expose standard setters like `maxTotalConnections`, `maxConnectionsPerRoute`, `connectionRequestTimeout`, or `poolAcquisitionDuration` found in some other HTTP libraries**. Never write examples such as:
 
 ```java
-// KHÔNG phải API của java.net.http.HttpClient JDK 17:
+// NOT java.net.http.HttpClient JDK 17 API:
 client.setMaxConnectionsPerRoute(10);
 client.setConnectionRequestTimeout(200);
 ```
 
-Hai dòng trên chỉ minh họa **API không tồn tại**, không phải code biên dịch.
+Those two lines only illustrate **nonexistent APIs**, not compilable code.
 
-### Giới hạn đồng thời ở tầng ứng dụng: một **bulkhead**
+### Application-Layer Concurrency Cap: A **Bulkhead**
 
-Khi JDK client không cung cấp public acquisition cap cần thiết cho nghiệp vụ, có thể dùng **Semaphore quanh call** để giới hạn số requests active **do ứng dụng này tự phát**.
+When the JDK client does not expose a needed public acquisition cap, you can wrap calls in a **`Semaphore`** to limit active requests **launched by this application**.
 
 ```text
 Application tasks
     │
     ▼
-Semaphore(4)  ← giới hạn đồng thời của ỨNG DỤNG
+Semaphore(4)  ← APPLICATION concurrency cap
     │
     ▼
 Shared Java HttpClient
@@ -739,29 +739,29 @@ Internal HTTP connection/stream manager
 Network / Gateway / Server
 ```
 
-**Semaphore không phải pool acquisition timeout thực của `HttpClient`.** Nó là **application-level admission/bulkhead**, đặt một giới hạn riêng trước khi HTTP client bắt đầu làm việc. Client vẫn có thể chờ trong internal pool/transport sau khi lấy permit. Instrumentation không được gán `semaphore_wait_ms` thành `internal_connection_pool_wait_ms`.
+**A Semaphore is not `HttpClient`'s real pool acquisition timeout.** It is an **application-level admission/bulkhead** enforcing a separate cap before calling the HTTP client. The client can still wait inside its internal pool/transport after acquiring a permit. Instrumentation must never label `semaphore_wait_ms` as `internal_connection_pool_wait_ms`.
 
-### Vì sao nên dùng cùng client instance?
+### Why Reuse the Same Client Instance?
 
-Tạo mới `HttpClient.newHttpClient()` cho mỗi business operation có thể lãng phí connection cache, TLS state và resources. Dùng một instance theo lifecycle/auth/proxy/security scope phù hợp để tận dụng reuse. Không dùng chung cookie/token/client-certificate contexts giữa tenants nếu vi phạm isolation.
+Creating a fresh `HttpClient.newHttpClient()` per business operation wastes connection caches, TLS state, and resources. Reuse one instance aligned with lifecycle, auth, proxy, and security scope. Never share cookie, token, or client-certificate contexts across tenants if doing so breaks isolation.
 
-### Timeout phải dùng cùng **overall deadline**
+### Timeouts Must Share an **Overall Deadline**
 
-`connectTimeout` không tự giới hạn thời gian chờ acquire permit của Semaphore, thời gian chờ task trong executor, retries sau đó hoặc parse dữ liệu của ứng dụng. Mỗi thao tác cần một **overall budget** bắt đầu từ mốc đúng (thường là lúc operation được nhận), rồi trừ phần đã tiêu.
+`connectTimeout` does not automatically limit waiting for a Semaphore permit, executor queue wait, retries, or application parsing. Every operation needs an **overall budget** started at the right milestone (typically when the operation is received), subtracting elapsed time as it progresses.
 
-## 22. Demo Java HttpServer: server có giới hạn active work slots
+## 22. Java HttpServer Demo: Server with Bounded Active Work Slots
 
-Dựng HTTP server localhost để quan sát giới hạn concurrency, số công việc đang chạy và kết quả `503`. Ví dụ dùng JDK 17+, chỉ bind `127.0.0.1:8099`, **không có dữ liệu thật hoặc tác dụng nghiệp vụ**.
+Build a localhost HTTP server to observe concurrency caps, active work counts, and `503` responses. The example uses JDK 17+, binds strictly to `127.0.0.1:8099`, and has **no real data or business side effects**.
 
-Contract của bài thử:
+Test contract:
 
-| Endpoint | Ý nghĩa |
+| Endpoint | Meaning |
 |---|---|
-| `GET /work?delayMs=400&bytes=256` | Ngủ mô phỏng 400ms, trả 256 bytes; delay 0–1500, bytes 1–4096 |
-| `GET /metrics` | JSON có số requests bắt đầu, thành công, bị từ chối, errors, active và peak |
-| Server semaphore | Tối đa 8 handler nằm trong vùng work |
-| Server executor | 16 threads, **có queue riêng** trước handler |
-| Không đủ permit | `503 Service Unavailable` + `Retry-After: 1` theo contract demo |
+| `GET /work?delayMs=400&bytes=256` | Sleeps 400 ms, returns 256 bytes; delay 0–1500, bytes 1–4096 |
+| `GET /metrics` | JSON reporting started, succeeded, rejected, failed, active, and peak counts |
+| Server semaphore | At most 8 handlers inside the work section |
+| Server executor | 16 threads, **with its own queue** ahead of the handler |
+| No permit free | `503 Service Unavailable` + `Retry-After: 1` per demo contract |
 
 ### Code `HttpPoolServerDemo.java`
 
@@ -881,8 +881,8 @@ public final class HttpPoolServerDemo {
                 activeNow, Math::max
             );
 
-            // Thread.sleep mô phỏng waiting workload,
-            // KHÔNG mô phỏng CPU-bound business work.
+            // Thread.sleep simulates a waiting workload,
+            // NOT CPU-bound business work.
             Thread.sleep(delayMs);
 
             byte[] bytes = new byte[(int) byteCount];
@@ -897,7 +897,7 @@ public final class HttpPoolServerDemo {
             try {
                 text(x, 503, "Interrupted");
             } catch (IOException ignored) {
-                // Caller có thể đã đóng transport.
+                // Caller may have closed transport.
             }
         } catch (IOException error) {
             FAILED.increment();
@@ -959,20 +959,20 @@ public final class HttpPoolServerDemo {
         System.out.println(
             "Demo at http://127.0.0.1:8099/work"
         );
-        // Dừng bằng Ctrl+C sau bài thử.
+        // Stop with Ctrl+C after testing.
     }
 }
 ```
 
-### Cách chạy
+### How to Run
 
-Ở terminal A:
+In terminal A:
 
 ```bash
 java --add-modules jdk.httpserver HttpPoolServerDemo.java
 ```
 
-Ở terminal B:
+In terminal B:
 
 ```bash
 curl --silent --show-error --include \
@@ -983,33 +983,33 @@ curl --silent --show-error \
   'http://127.0.0.1:8099/metrics'
 ```
 
-Server thường trả `200 OK` với 256 ký tự `x` trong body, và JSON metrics riêng. Latency client không cố định đúng 400ms vì còn scheduling, transport và body.
+The server typically returns `200 OK` with 256 `x` characters in the body, plus JSON metrics separately. Client latency is not fixed at exactly 400 ms due to scheduling, transport, and body transfer.
 
-### Giới hạn của mô phỏng
+### Simulation Limitations
 
-- `ACTIVE` chỉ đếm số handler **đã lấy semaphore permit**, không phải mọi requests trong socket accept backlog, HTTP server executor queue hay HTTP client.
-- `peakActive≤8` theo semaphore; **không thể suy mean in-flight từ peak**.
-- `Executors.newFixedThreadPool(16)` có queue tasks không bị giới hạn bởi số `8` permit. Requests vẫn có thể xếp hàng **trước khi vào handler**. Đây **không phải server production có admission control hoàn chỉnh**.
-- `Thread.sleep` mô phỏng chờ, không phải CPU, DB hoặc TLS work.
-- `succeeded` đếm khi server write xong mà không ném IOException, **không chứng minh browser cuối đã parse/validate đủ body**.
-- Không có authentication, TLS, client identity, database, per-tenant quotas, request body validation hay tracing thật.
-- Chỉ chạy loopback và thử vài chục GET; không phơi server này ra Internet.
+- `ACTIVE` counts only handlers **that acquired a semaphore permit**, not requests sitting in the socket accept backlog, HTTP server executor queue, or HTTP client.
+- `peakActive≤8` reflects the semaphore; **never infer mean in-flight from peak**.
+- `Executors.newFixedThreadPool(16)` has a task queue unbounded by the `8`-permit cap. Requests can still queue **before entering the handler**. This is **not a production server with complete admission control**.
+- `Thread.sleep` simulates waiting, not CPU, DB, or TLS work.
+- `succeeded` increments when the server finishes writing without throwing IOException, **which does not prove the final browser parsed/validated the full body**.
+- There is no authentication, TLS, client identity, database, per-tenant quota, request body validation, or real tracing.
+- Run on loopback only with a few dozen GETs; never expose this server to the Internet.
 
-## 23. Demo Java HttpClient: đo **application permit wait** và deadline
+## 23. Java HttpClient Demo: Measuring **Application Permit Wait** and Deadlines
 
-Ví dụ client sẽ tạo **24 tasks**, chạy trên tối đa **12 worker threads**, nhưng giới hạn **4 active HTTP calls** bằng `Semaphore(4, true)`. Mỗi task có overall budget 2.400ms tính **từ lúc submit vào executor**, gồm cả thời gian chờ worker và semaphore.
+The client example spawns **24 tasks** across up to **12 worker threads**, yet limits **4 active HTTP calls** via `Semaphore(4, true)`. Each task has an overall budget of 2,400 ms measured **from executor submission**, including time spent waiting for a worker and semaphore.
 
-Trong mỗi task:
+Inside each task:
 
-1. Tính **executor queue wait** từ lúc submit;
-2. Nếu đã hết deadline, không gửi HTTP;
-3. Chờ semaphore tối đa **250ms** hoặc ít hơn nếu budget còn thấp;
-4. Sau khi lấy permit, tính lại remaining;
-5. Đặt `HttpRequest.timeout` nhỏ hơn remaining, dành 100ms margin;
-6. Đọc trọn body bằng `BodyHandlers.ofByteArray()` với response nhỏ 256 bytes;
-7. Release permit trong `finally` dù success, `503` hay timeout.
+1. Compute **executor queue wait** from submission time;
+2. If the deadline already expired, do not send HTTP;
+3. Wait on the semaphore for at most **250 ms**, or less if remaining budget is tighter;
+4. After acquiring the permit, recompute remaining budget;
+5. Set `HttpRequest.timeout` below remaining budget, reserving a 100 ms margin;
+6. Read the entire 256-byte body with `BodyHandlers.ofByteArray()`;
+7. Release the permit in `finally` across success, `503`, and timeouts.
 
-**Quan trọng:** Semaphore là **client-side bulkhead** do bài tự đặt, **không đo internal connection acquisition queue của JDK HttpClient**. Hai hàng chờ có thể tồn tại đồng thời.
+**Important:** The Semaphore is a **client-side bulkhead** added by the demo; it **does not measure JDK HttpClient's internal connection acquisition queue**. Both queues can exist concurrently.
 
 ### Code `BoundedHttpPoolClientDemo.java`
 
@@ -1115,7 +1115,7 @@ public final class BoundedHttpPoolClientDemo {
                 );
             }
 
-            // Hạn còn lại PHẢI tính sau queue và acquire.
+            // Remaining budget MUST be computed after queue and acquire.
             remaining = BUDGET_NS -
                 (System.nanoTime() - submitted);
 
@@ -1249,42 +1249,42 @@ public final class BoundedHttpPoolClientDemo {
 }
 ```
 
-### Chạy
+### Running
 
-Để `HttpPoolServerDemo.java` tiếp tục chạy ở terminal A. Trong terminal B:
+Keep `HttpPoolServerDemo.java` running in terminal A. In terminal B:
 
 ```bash
 java BoundedHttpPoolClientDemo.java
 ```
 
-Đọc số liệu và thử đối chiếu server `/metrics`.
+Read the output and compare against server `/metrics`.
 
-**Kết quả tùy scheduling, không có output cố định**: một số requests có thể lấy permit và trả `200`; những requests khác hết **bulkhead acquisition wait** trước khi network call; một số task ở executor queue có thể hết overall deadline.
+**Output varies with scheduling, with no fixed output**: some requests acquire permits and return `200`; others hit **bulkhead acquisition timeout** before any network call; some tasks sitting in the executor queue may hit the overall deadline.
 
-### Ba mốc bắt buộc phân biệt
+### Three Milestones That Must Be Distinguished
 
-| Field demo | Được đo từ đâu? | Không đại diện cho |
+| Demo Field | Measured From Where? | Does Not Represent |
 |---|---|---|
-| `executorQueueMs` | Submit task → worker thread bắt đầu chạy | Actual HTTP connection pool wait |
-| `permitWaitMs` | Bắt đầu `Semaphore.tryAcquire` → acquire hoặc timeout | JDK internal connection acquisition |
-| `totalMs` | Task được submit → task tạo kết quả Outcome | Browser end-user latency hoặc server handler duration |
+| `executorQueueMs` | Task submitted → worker thread begins running | Actual HTTP connection pool wait |
+| `permitWaitMs` | `Semaphore.tryAcquire` start → acquired or timed out | JDK internal connection acquisition |
+| `totalMs` | Task submitted → task produces Outcome | Browser end-user latency or server handler duration |
 
-`request.timeout` được tính bằng remaining **sau permit acquisition**, không cấp lại 2.400ms cho attempt. Khi không có permit, không mở HTTP request mới; do đó server `started` có thể nhỏ hơn 24.
+`request.timeout` is computed from remaining budget **after permit acquisition**, never granting another 2,400 ms to the attempt. When no permit is free, no new HTTP request is opened, so server `started` can be less than 24.
 
-### Những giới hạn của client demo
+### Limitations of the Client Demo
 
-- `Executors.newFixedThreadPool(12)` có **unbounded executor queue theo loại executor**; bài chỉ submit **24 tasks**, nên số việc vẫn hữu hạn. Production nên dùng **bounded work queues** và cancellation rõ ràng.
-- `Semaphore(4,true)` là công cụ admission của chính ứng dụng, **không cho biết max HTTP sockets hay streams** của `HttpClient`.
-- `Outcome.status=0` là giá trị sentinel **trong object Java**, **không phải HTTP status code 0** trên wire.
-- `BodyHandlers.ofByteArray()` phù hợp body **256 bytes trong demo**; với body lớn phải có size limit/streaming.
-- Timeout ở Java không chắc đã hủy server work; với GET demo không có side effects. Đừng đổi thành POST thanh toán và retry không kiểm soát.
-- Chạy 24 requests không đủ mẫu để đánh giá p99 production hoặc suy capacity thực của hạ tầng.
+- `Executors.newFixedThreadPool(12)` has an **unbounded executor queue by executor type**; the demo submits only **24 tasks**, keeping work finite. Production should use **bounded work queues** and explicit cancellation.
+- `Semaphore(4, true)` is purely the application's admission guard and **does not dictate `HttpClient`'s max HTTP sockets or streams**.
+- `Outcome.status=0` is a sentinel value **in the Java object**, **not HTTP status code 0** on the wire.
+- `BodyHandlers.ofByteArray()` fits the **256-byte demo body**; large bodies require size caps and streaming.
+- Java timeouts do not guarantee server work stops immediately; the GET demo has no side effects. Never swap in a payment POST with uncontrolled retries.
+- Running 24 requests is too small to assess production p99 or real infrastructure capacity.
 
-## 24. Browser Fetch: giới hạn in-flight thay vì gửi chồng requests
+## 24. Browser Fetch: Limiting In-Flight Requests Instead of Piling Them Up
 
-Browser có connection/stream scheduling riêng, phần lớn **không expose public API để ứng dụng đặt max sockets per origin**. JavaScript nên kiểm soát **số requests do ứng dụng tự phát** và thời gian còn lại, không giả định có thể đọc trực tiếp connection pool internal.
+Browsers manage their own connection/stream scheduling, mostly **without exposing public APIs for apps to set max sockets per origin**. JavaScript should bound **how many requests the application itself launches** and remaining deadlines, rather than assuming direct visibility into the internal connection pool.
 
-Nếu mở trang `http://127.0.0.1:8099/metrics` trong browser, có thể chạy đoạn sau ở DevTools Console; API `/work` cùng origin với trang và không cần CORS:
+If you open `http://127.0.0.1:8099/metrics` in a browser, you can run the following in DevTools Console; `/work` is same-origin so no CORS is needed:
 
 ```javascript
 async function boundedFetchDemo({
@@ -1319,7 +1319,7 @@ async function boundedFetchDemo({
           }
         );
 
-        // Đọc đủ body để request thật sự hoàn tất.
+        // Read full body so the request genuinely completes.
         const bytes =
           (await response.arrayBuffer()).byteLength;
 
@@ -1377,22 +1377,22 @@ await boundedFetchDemo({
 });
 ```
 
-### Đọc đúng ý nghĩa
+### Reading the Results Properly
 
-- `maxInFlight=4` giới hạn **số promises Fetch mà code khởi động song song**, không trực tiếp giới hạn TCP/QUIC connections hay server threads.
-- `await response.arrayBuffer()` tính cả body read vào client elapsed time.
-- Browser có thể dùng HTTP/1.1 hoặc HTTP/2/3 tùy server; demo JDK `HttpServer` chỉ phục vụ HTTP/1.1 plain trên loopback.
-- `AbortSignal.timeout(2000)` là timeout phía browser cho **mỗi GET**, không phải timeout của Java server.
-- `response.status=503` là HTTP response thật; exception khi Fetch abort/network failure **không có nghĩa HTTP status 504**.
-- Nếu người dùng đóng tab, backend có thể tiếp tục work tạm thời; Java server demo không phát hiện disconnect ngay trong `Thread.sleep`.
+- `maxInFlight=4` caps **Fetch promises launched concurrently by this code**, not directly TCP/QUIC connections or server threads.
+- `await response.arrayBuffer()` includes body read inside client elapsed time.
+- Browsers may use HTTP/1.1 or HTTP/2/3 depending on the server; the JDK `HttpServer` demo serves plain HTTP/1.1 on loopback.
+- `AbortSignal.timeout(2000)` is a browser-side timeout **per GET**, not a Java server timeout.
+- `response.status=503` is a real HTTP response; Fetch exceptions on aborts or network errors **do not mean HTTP status 504**.
+- Closing the browser tab may leave backend work running briefly; the Java server demo does not detect disconnects mid-`Thread.sleep`.
 
-### Resource Timing để thấy connection phase
+### Resource Timing for Connection Phases
 
-Trên một trang cùng origin, `PerformanceResourceTiming` có `domainLookupStart/End`, `connectStart/End`, `secureConnectionStart`, `requestStart` và `responseStart/End`. Nhưng khi request reuse connection, DNS/connect phases có thể có duration gần 0; **browser privacy, cache, CORS/Timing-Allow-Origin** cũng ảnh hưởng dữ liệu. Không coi `connect=0` là bằng chứng HTTP client internal pool không có hàng chờ.
+On a same-origin page, `PerformanceResourceTiming` exposes `domainLookupStart/End`, `connectStart/End`, `secureConnectionStart`, `requestStart`, and `responseStart/End`. Yet on reused connections, DNS/connect phases can report near-0 durations; **browser privacy, caching, and CORS/Timing-Allow-Origin** also affect visibility. Never treat `connect=0` as proof the internal HTTP client pool had no queue.
 
-## 25. `curl`: đo connection setup nhưng không luôn đo được pool acquire
+## 25. `curl`: Measures Connection Setup, Yet Cannot Always Measure Pool Acquire
 
-`curl --write-out` có các mốc hữu ích:
+`curl --write-out` provides helpful milestones:
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -1403,23 +1403,23 @@ curl --http1.1 --silent --show-error \
   'http://127.0.0.1:8099/work?delayMs=400&bytes=256'
 ```
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 |---|---|
-| `time_namelookup` | Mốc hoàn tất name resolving theo curl |
-| `time_connect` | Mốc kết nối tới remote theo curl |
-| `time_appconnect` | Mốc TLS/application handshake khi phù hợp |
-| `time_starttransfer` | Mốc byte response đầu tiên |
-| `time_total` | Tổng transfer theo curl |
-| `num_connects` | Connections mới curl tạo trong transfer |
-| `http_code` | HTTP response status nếu có |
-| `exitcode` | Curl exit code, khác HTTP status |
-| `size_download` | Số bytes body curl thống kê |
+| `time_namelookup` | Name resolution completion milestone per curl |
+| `time_connect` | Remote connect milestone per curl |
+| `time_appconnect` | TLS/application handshake milestone when applicable |
+| `time_starttransfer` | First response byte milestone |
+| `time_total` | Total transfer duration per curl |
+| `num_connects` | New connections created by curl in the transfer |
+| `http_code` | HTTP response status if present |
+| `exitcode` | Curl exit code, distinct from HTTP status |
+| `size_download` | Downloaded body bytes reported by curl |
 
-**Các `time_*` là cumulative milestones**, không cộng chúng với nhau để ra total. Ví dụ DNS/connect có thể nằm trong `time_starttransfer`.
+**All `time_*` values are cumulative milestones**; never sum them to compute total. For instance, DNS and connect sit inside `time_starttransfer`.
 
-### Thử reuse trong **một curl invocation**
+### Testing Reuse Within **One curl Invocation**
 
-Hai lệnh curl ở hai shell processes **không mặc định chia sẻ libcurl connection cache**. Để quan sát reuse cùng process:
+Two curl commands in separate shell processes **do not share libcurl's connection cache by default**. To observe same-process reuse:
 
 ```bash
 curl --http1.1 --silent --show-error \
@@ -1430,11 +1430,11 @@ curl --http1.1 --silent --show-error \
   'http://127.0.0.1:8099/work?delayMs=100&bytes=256'
 ```
 
-Trong điều kiện server/client giữ HTTP/1.1 connection, transfer đầu **có thể** có `num_connects=1` và transfer sau `0`. Không có output cố định: server/proxy/OS có thể đóng socket hoặc policy không reuse.
+When server/client keep the HTTP/1.1 connection alive, the first transfer **may** show `num_connects=1` and the second `0`. No output is guaranteed: server/proxy/OS may close the socket or policy may disallow reuse.
 
-### Một lệnh thử vài requests song song có giới hạn
+### Testing a Bounded Number of Parallel Requests
 
-Nếu bản curl hỗ trợ parallel transfers:
+If your curl build supports parallel transfers:
 
 ```bash
 curl --http1.1 --parallel --parallel-max 4 \
@@ -1449,53 +1449,53 @@ curl --http1.1 --parallel --parallel-max 4 \
   'http://127.0.0.1:8099/work?delayMs=400&bytes=256'
 ```
 
-Chỉ thử **bốn localhost requests**. Kết quả có thể mở nhiều HTTP/1.1 connections để chạy song song; với HTTP/2/3, behavior streams khác nhau. `--parallel-max` là **giới hạn của curl invocation**, không thay đổi server semaphore hoặc database pool.
+Tests only **four localhost requests**. It can open multiple HTTP/1.1 connections to run in parallel; with HTTP/2/3, stream behavior differs. `--parallel-max` is **a cap on that curl invocation**, not on server semaphores or database pools.
 
-### Curl không chứng minh internal acquisition wait của Java client
+### Curl Cannot Reveal Internal Acquisition Wait Inside a Java Client
 
-`curl` và `java.net.http.HttpClient` có connection management riêng. Dù curl cho biết `num_connects`, nó **không đo được queue đợi connection bên trong một Java process khác**. Cần instrumentation ở đúng client/service.
+`curl` and `java.net.http.HttpClient` maintain separate connection managers. Even though curl reports `num_connects`, it **cannot measure the connection wait queue inside a separate Java process**. Instrument the actual client/service instead.
 
-**Windows PowerShell:** một số môi trường `curl` là alias, hãy dùng `curl.exe`. Khi bỏ body, dùng `--output NUL` thay `/dev/null` của Bash.
+**Windows PowerShell:** in some environments `curl` is an alias, so call `curl.exe`. To discard body output, use `--output NUL` instead of Bash's `/dev/null`.
 
-## 26. Observability: muốn biết **pool cạn ở đâu** phải đo các pha riêng
+## 26. Observability: Finding **Where a Pool Exhausts** Requires Measuring Phases Separately
 
-Các câu hỏi vận hành cần trả lời:
+Operational questions to answer:
 
-1. Requests đang **đợi pool** hay đã gửi qua network?
-2. Pool chạm **global cap**, **per-route cap** hay **stream-slot cap**?
-3. Connection bận vì server xử lý lâu, body tải chậm, long polling hay do **leak**?
-4. Client có đang **mở/đóng connection liên tục**?
-5. Pool nào cạn trước: HTTP client, gateway upstream, server executor hay DB pool?
-6. Bao nhiêu attempts bị timeout **trước khi request thực sự rời client**?
+1. Are requests **waiting on a pool** or already sent over the network?
+2. Did the pool hit its **global cap**, **per-route cap**, or **stream-slot cap**?
+3. Are connections busy due to slow server processing, slow body downloads, long polling, or **leaks**?
+4. Is the client **opening/closing connections constantly**?
+5. Which pool runs out first: HTTP client, gateway upstream, server executor, or DB pool?
+6. How many attempts timed out **before the request ever left the client**?
 
-### Bảng metrics cần thiết
+### Essential Metrics Table
 
-| Metric khái niệm | Loại | Ý nghĩa |
+| Conceptual Metric | Type | Meaning |
 |---|---|---|
-| `http_client_pool_active_connections` | Gauge | Connections đang hoạt động theo scope client |
-| `http_client_pool_idle_connections` | Gauge | Connections rỗi trong pool |
-| `http_client_pool_pending_requests` | Gauge | Requests đang đợi tài nguyên pool |
-| `http_client_acquire_duration_seconds` | Histogram | Thời gian xin được lease/slot |
-| `http_client_acquire_timeouts_total` | Counter | Số attempts không lấy được tài nguyên đúng hạn |
-| `http_client_new_connections_total` | Counter | Connection creation/churn |
-| `http_client_connection_lifetime_seconds` | Histogram | Connections sống bao lâu |
-| `http_client_connection_reuse_total` | Counter | Requests dùng lại connection |
+| `http_client_pool_active_connections` | Gauge | Active connections in client scope |
+| `http_client_pool_idle_connections` | Gauge | Idle connections in pool |
+| `http_client_pool_pending_requests` | Gauge | Requests awaiting a pool resource |
+| `http_client_acquire_duration_seconds` | Histogram | Time to acquire a lease/slot |
+| `http_client_acquire_timeouts_total` | Counter | Attempts failing to acquire a resource in time |
+| `http_client_new_connections_total` | Counter | Connection creation / churn |
+| `http_client_connection_lifetime_seconds` | Histogram | How long connections stay alive |
+| `http_client_connection_reuse_total` | Counter | Requests reusing existing connections |
 | `http_client_connect_duration_seconds` | Histogram | TCP/QUIC connect time |
-| `http_client_tls_handshake_duration_seconds` | Histogram | TLS handshake |
-| `http_client_in_flight_requests` | Gauge | HTTP requests đã được client phát/đang xử lý theo boundary |
-| `http_client_streams_active` | Gauge | HTTP/2/3 active streams |
-| `http_client_request_duration_seconds` | Histogram | Latency toàn HTTP exchange theo định nghĩa |
+| `http_client_tls_handshake_duration_seconds` | Histogram | TLS handshake time |
+| `http_client_in_flight_requests` | Gauge | HTTP requests sent/active within boundary |
+| `http_client_streams_active` | Gauge | Active HTTP/2/3 streams |
+| `http_client_request_duration_seconds` | Histogram | Full HTTP exchange latency per definition |
 | `http_client_response_body_bytes` | Histogram/counter | Response size |
-| `http_client_body_incomplete_total` | Counter | Header/status tới nhưng body chưa đủ |
-| `server_executor_queue_depth` | Gauge | Tasks chờ được chạy ở server |
-| `db_pool_active/idle/pending` | Gauges | Nút thắt ở DB pool |
-| `http_requests_by_status_total` | Counter | 200/429/503/504 v.v. |
+| `http_client_body_incomplete_total` | Counter | Headers/status arrived without complete body |
+| `server_executor_queue_depth` | Gauge | Tasks waiting to run on server |
+| `db_pool_active/idle/pending` | Gauges | DB pool bottlenecks |
+| `http_requests_by_status_total` | Counter | 200/429/503/504 etc. |
 | `client_timeout_by_stage_total` | Counter | Acquire/connect/headers/body/total |
 | `retry_attempts_per_operation` | Histogram | Retry amplification |
 
-Đây là **tên metric minh họa**, không phải tất cả đều là semantic conventions mặc định của OpenTelemetry. Thực tế một JDK 17 `HttpClient` có thể **không expose đầy đủ pool metrics qua public API**. Khi không có metric nội bộ, cần instrumentation phù hợp hoặc client library khác có hook/metrics chính thức; **không đặt tên `pool_wait_ms` cho `Semaphore.tryAcquire` rồi khẳng định đó là actual pool lease time**.
+These are **illustrative metric names**, not all mandatory OpenTelemetry semantic conventions. In practice, JDK 17 `HttpClient` may **not expose full internal pool metrics via public APIs**. When internal metrics are unavailable, add appropriate instrumentation or use a library exposing official hooks/metrics; **never name `Semaphore.tryAcquire` wait as `pool_wait_ms` and claim it is the actual pool lease time**.
 
-### Span tracing minh họa
+### Illustrative Tracing Span
 
 ```text
 operation_id=quote-874
@@ -1516,53 +1516,53 @@ response_body_complete=true
 overall_elapsed_ms=400
 ```
 
-**`internal_pool_wait_ms=unknown` là thông tin trung thực** khi library không cung cấp phép đo, tốt hơn là suy từ `total - handler` và gọi kết quả là chính xác.
+**`internal_pool_wait_ms=unknown` is honest telemetry** when a library lacks that measurement, far better than subtracting `total - handler` and pretending the result is exact.
 
-### Đặt labels có kỷ luật
+### Disciplined Labels
 
-Phù hợp: tên service, **route template**, operation type, HTTP version, region, result class, pool name đã chuẩn hóa. Không đưa nguyên full URL với ID, user ID, request ID, access token hoặc query chứa credential vào labels — **cardinality tăng vô hạn** và rò dữ liệu.
+Appropriate labels: service name, **route template**, operation type, HTTP version, region, result class, normalized pool name. Never embed full URLs with IDs, user IDs, request IDs, access tokens, or queries containing credentials into labels—**unbounded cardinality** and data leaks follow.
 
-## 27. Đọc biểu đồ: latency, throughput, pool wait và error cùng nhau
+## 27. Reading Charts Together: Latency, Throughput, Pool Wait, and Errors
 
-Một bảng số liệu giả định:
+A hypothetical dataset:
 
-| Offered RPS | Successful RPS | Client p95 | Acquire p95 | Pending peak | HTTP 503 |
+| Offered RPS | Successful RPS | Client p95 | Acquire p95 | Pending Peak | HTTP 503 |
 |---:|---:|---:|---:|---:|---:|
-| 30 | 30 | 80ms | 2ms | 1 | 0 |
-| 60 | 59 | 140ms | 20ms | 12 | 1 |
-| 90 | 85 | 600ms | 250ms | 75 | 5 |
-| 130 | 84 | 1.700ms | 900ms | 230 | 46 |
+| 30 | 30 | 80 ms | 2 ms | 1 | 0 |
+| 60 | 59 | 140 ms | 20 ms | 12 | 1 |
+| 90 | 85 | 600 ms | 250 ms | 75 | 5 |
+| 130 | 84 | 1,700 ms | 900 ms | 230 | 46 |
 
-Bảng chỉ minh họa. Khi offered rate tăng từ 90 tới 130 nhưng successful RPS không tăng, acquisition wait/queue/error lại tăng, hệ thống **đã gần hoặc vượt capacity** theo workload này. Không nên tăng pool đến 1.000 mà chưa hiểu backend throughput cap và downstream queues.
+The table is illustrative only. When offered rate climbs from 90 to 130 while successful RPS stalls and acquire wait, pending count, and errors surge, the system is **near or past capacity** for this workload. Never raise the pool to 1,000 without understanding backend throughput caps and downstream queues.
 
-### Nhầm lẫn phổ biến về p95
+### Common p95 Misinterpretation
 
-Nếu pool acquisition timeout đặt 200ms, những requests chậm hơn có thể **bị reject** và không xuất hiện trong latency histogram của **successful requests**. p95 của nhóm success có thể giảm mà trải nghiệm tổng xấu hơn.
+If pool acquisition timeout is set to 200 ms, slower requests get **rejected** and never enter the **successful requests** latency histogram. Success p95 can drop while overall user experience deteriorates.
 
-Luôn xem cùng:
+Always view together:
 
-- Offered requests/s, completed responses/s và **successful operations/s**;
+- Offered requests/s, completed responses/s, and **successful operations/s**;
 - Pool acquisition timeout counts;
-- Transport errors, `429/503/504` và local timeout;
-- Mean/p50/p95/p99 latency, population/cửa sổ đo;
-- Active/pending/idle connections và streams;
-- Response body completion và size;
-- Downstream queue/DB capacity/CPU.
+- Transport errors, `429/503/504`, and local timeouts;
+- Mean/p50/p95/p99 latency with population and window;
+- Active/pending/idle connections and streams;
+- Response body completion and sizes;
+- Downstream queues, DB capacity, and CPU.
 
-### In-flight requests và Little's Law phải cùng ranh giới
+### In-Flight Requests and Little's Law Require the Same Boundary
 
-Không lấy **RPS ở edge CDN** chia cho **handler latency ở DB service** để tính client pool concurrency. `L=λW` chỉ dùng có nghĩa nếu `L`, `λ` và `W` đo trên **cùng system boundary**, steady state và dùng **mean**.
+Never divide **CDN edge RPS** by **DB service handler latency** to compute client pool concurrency. `L=λW` is meaningful only when `L`, `λ`, and `W` are measured at the **same system boundary**, in steady state, using **means**.
 
-## 28. NGINX upstream keepalive: reuse không phải active concurrency limit
+## 28. NGINX Upstream Keepalive: Reuse Is Not an Active Concurrency Limit
 
-Một reverse proxy có thể **giữ upstream connections rỗi** để không mở TCP connection mới cho mọi request tới ứng dụng. Ví dụ cấu hình NGINX để **học** (không copy nguyên vào production):
+A reverse proxy can **retain idle upstream connections** to avoid opening a fresh TCP connection for every request to the application. Illustrative NGINX configuration for **learning** (do not copy verbatim to production):
 
 ```nginx
 upstream local_inventory {
     server 127.0.0.1:8099;
 
-    # Ví dụ cache tối đa 16 idle upstream connections
-    # mỗi worker theo semantics/config/version NGINX.
+    # Example: cache up to 16 idle upstream connections
+    # per worker per NGINX semantics/config/version.
     keepalive 16;
 }
 
@@ -1581,304 +1581,304 @@ server {
 }
 ```
 
-### Đọc đúng `upstream keepalive 16`
+### Reading `upstream keepalive 16` Correctly
 
-- Đây **không phải lệnh giới hạn mọi upstream requests còn tối đa 16**.
-- Nó liên quan **cache số idle keepalive upstream connections** theo worker/context và semantics version.
-- Active connections có thể vượt số idle cached; cần limit khác để kiểm soát concurrency/admission.
-- Reverse proxy → upstream connections là **một pool khác** browser → reverse proxy connections.
-- `proxy_read_timeout` thường đo **khoảng giữa các lần đọc từ upstream**, không phải total request deadline tuyệt đối.
-- Nếu NGINX/gateway xếp hàng trong lúc backend đã quá tải, tăng keepalive không tự sửa DB bottleneck.
+- This is **not a cap limiting total active upstream requests to at most 16**.
+- It governs **caching idle keepalive upstream connections** per worker/context per version semantics.
+- Active connections can exceed the cached idle count; separate directives are needed to bound concurrency/admission.
+- Reverse proxy → upstream connections are **a separate pool** from browser → reverse proxy connections.
+- `proxy_read_timeout` usually measures **intervals between successive reads from upstream**, not an absolute total request deadline.
+- If NGINX/the gateway queues requests while the backend is overloaded, raising keepalive will not cure a DB bottleneck.
 
-### Trong một hệ thống thực
+### In a Production System
 
-Cần phối hợp:
+You must coordinate:
 
-1. Số NGINX workers, upstream idle cache, backend keep-alive;
-2. Active connection limits và khả năng upstream drain/health;
-3. Gateway request queue và overload policy;
-4. Thời gian connect, read idle và overall deadline;
-5. HTTP/2/3 behavior ở phía public;
-6. TLS termination và connection reuse mỗi hop.
+1. NGINX worker count, upstream idle cache, and backend keep-alive;
+2. Active connection limits and upstream drain/health policies;
+3. Gateway request queues and overload policies;
+4. Connect timeouts, read-idle timeouts, and overall deadlines;
+5. Public-facing HTTP/2/3 behavior;
+6. Per-hop TLS termination and connection reuse.
 
-**Đừng chỉ nhìn `netstat` ở một host** rồi kết luận toàn bộ HTTP path có bao nhiêu in-flight requests. Có thể nhiều proxies/instances và multiplexed streams.
+**Never inspect `netstat` on one host alone** and claim you know total in-flight HTTP requests across the path. Multiple proxies, instances, and multiplexed streams may exist.
 
-## 29. Retry storms, circuit breakers và bulkheads
+## 29. Retry Storms, Circuit Breakers, and Bulkheads
 
-Khi pool hết slot, caller có thể retry:
+When a pool runs out of slots, callers may retry:
 
 ```text
 Original requests: 100
 Client retries each twice: +200 attempts
 Gateway also retries upstream twice:
-    total downstream attempts có thể tăng nhiều lần
+    total downstream attempts can multiply several-fold
 ```
 
-Nếu mọi request ngay lập tức retry, **cạn connection pool trở thành sự cố kéo dài**.
+If every request retries immediately, **pool exhaustion turns into a prolonged outage**.
 
-### Retry đúng nguyên tắc
+### Principled Retries
 
-- **Phân loại lỗi:** acquire timeout có thể là local capacity, không giống `503` do origin; hướng xử lý có thể khác.
-- **Giữ overall deadline:** mọi attempt/backoff dùng phần thời gian còn lại.
-- **Exponential backoff + jitter:** giảm đồng bộ retry.
-- **Retry budget/quota:** không tăng vô hạn số attempts.
-- **Circuit breaker:** giảm calls tới downstream rõ ràng đang lỗi/quá tải.
-- **Bulkhead:** giới hạn concurrency cho nhóm hoạt động, tránh service chậm chiếm hết tài nguyên chung.
-- **Idempotency:** retry `POST`/`PATCH` có side effects cần contract phù hợp, không dựa riêng vào timeout.
-- **Cancellation cleanup:** bỏ các waiters đã hết hạn để pool không bị đè bởi stale work.
+- **Classify errors:** an acquire timeout may reflect local capacity, unlike an origin `503`; handling can differ.
+- **Honor overall deadlines:** every attempt and backoff uses remaining time budget.
+- **Exponential backoff + jitter:** desynchronizes retries.
+- **Retry budget/quota:** never allow unlimited attempts.
+- **Circuit breaker:** sheds calls to clearly failing/overloaded downstreams.
+- **Bulkhead:** isolates concurrency per group so a slow service cannot starve shared resources.
+- **Idempotency:** retrying side-effecting `POST`/`PATCH` requires a proper contract, never relying on timeouts alone.
+- **Cancellation cleanup:** drop expired waiters so stale work does not crush the pool.
 
-### Circuit breaker không thay pool capacity
+### Circuit Breakers Do Not Replace Pool Capacity
 
-Circuit breaker quyết định **có nên thử gọi downstream** dựa trên lỗi/trạng thái; pool quản lý **tài nguyên connection/stream**. Cả hai có thể phối hợp nhưng không tương đương. Circuit breaker mở còn phải có half-open probe policy và tránh mọi clients cùng thử lại một lúc.
+A circuit breaker decides **whether to attempt calling downstream** based on error/health state; a pool manages **connection/stream resources**. The two complement each other but are not interchangeable. Open circuit breakers also need half-open probe policies so all clients do not probe simultaneously.
 
-### Mức ưu tiên các giải pháp
+### Priority Order of Remedies
 
-1. **Ngăn leak/stuck response streams**.
-2. Đo acquisition/queue/connection churn và tìm nguồn giữ slot quá lâu.
-3. Đặt bounded concurrency/queue/deadline và overload behavior.
-4. Tối ưu backend (DB, CPU, caching, response size) nếu là bottleneck.
-5. Điều chỉnh pool size **có đo trước/sau**.
-6. Thêm retry/circuit breaker/fairness đúng contract, tránh overcomplicate khi chưa biết vấn đề.
+1. **Eliminate leaked/stuck response streams**.
+2. Measure acquisition wait, queues, and connection churn to find what holds slots too long.
+3. Enforce bounded concurrency, queues, deadlines, and overload policies.
+4. Optimize the backend (DB, CPU, caching, response sizes) if it is the bottleneck.
+5. Tune pool sizes **with before/after measurements**.
+6. Add retries, circuit breakers, and fairness aligned with contracts without overcomplicating before knowing the cause.
 
-## 30. Security và isolation của connection pool
+## 30. Connection Pool Security and Isolation
 
-Pool có thể giữ connection có **security context**, proxy, TLS config và state:
+Pools can hold connections bound to **security contexts**, proxies, TLS settings, and state:
 
-- TLS client certificate, trust store và hostname validation;
-- SNI, ALPN và HTTP/2 connection coalescing;
-- Proxy credential và routing;
-- Cookie manager hoặc authorization policy ở cấp client;
+- TLS client certificates, trust stores, and hostname validation;
+- SNI, ALPN, and HTTP/2 connection coalescing;
+- Proxy credentials and routing;
+- Client-level cookie managers or authorization policies;
 - Tenant-specific network policies;
-- Connection authentication ở một số giao thức/triển khai.
+- Connection-level authentication in certain protocols/implementations.
 
-**Không gộp connection pools của các tenants/certificates khác nhau chỉ để giảm handshake** nếu điều đó làm lẫn quyền truy cập. Một Java `HttpClient` dùng chung có thể an toàn khi requests tự cấp đúng auth headers và giữ isolation, nhưng **phải kiểm soát** cookie manager, redirects, proxies và credential sources; không tự mặc định mọi context đều chia sẻ được.
+**Never merge connection pools across tenants or different client certificates just to save handshakes** if doing so risks cross-tenant access leaks. A shared Java `HttpClient` can be safe when each request supplies proper auth headers and keeps isolation, yet you **must control** cookie managers, redirects, proxies, and credential sources; never assume every context is safe to share.
 
-### Redirect và SSRF
+### Redirects and SSRF
 
-Một HTTP client backend được yêu cầu fetch URL tùy ý có thể gặp SSRF. Kiểm tra origin/IP/redirect allowlist, không tự gửi bearer token sang host mới và không dựa vào connection coalescing để bỏ hostname verification.
+A backend HTTP client asked to fetch arbitrary URLs faces SSRF risks. Enforce origin/IP/redirect allowlists, never auto-forward bearer tokens to new hosts, and never rely on connection coalescing to skip hostname verification.
 
-### Load testing và giới hạn an toàn
+### Load Testing and Safety Guardrails
 
-Chỉ thử concurrency, timeout và overload trên **localhost/staging được phép**, dùng nhỏ số requests và finite budget. Không cố gây port exhaustion hoặc hàng nghìn open sockets vào dịch vụ public. Demo này cố ý dùng tối đa 24 Java GET và 12 Fetch GET.
+Test concurrency, timeouts, and overload strictly on **localhost or authorized staging**, using small request counts and finite budgets. Never try to provoke port exhaustion or thousands of open sockets against public services. This demo intentionally caps at 24 Java GETs and 12 Fetch GETs.
 
-## 31. Ma trận kiểm thử connection pool
+## 31. Connection Pool Test Matrix
 
-| Ca | Cách kiểm tra | Kết quả/ý nghĩa cần xác minh |
+| Case | How to Test | Result / Behavior to Verify |
 |---|---|---|
-| **A. Reuse nối tiếp** | Hai GET cùng client/process | Connection có thể được tái sử dụng khi response đủ |
-| **B. New client mỗi request** | Tạo client mới vài lần trong localhost | Tăng connection churn tiềm năng |
-| **C. Hết application permit** | Nhiều tasks hơn `Semaphore(4)` | `BULKHEAD_ACQUIRE_TIMEOUT` trước HTTP |
-| **D. Hết server permits** | Hơn 8 `/work` active cùng lúc | Server có thể trả `503` theo policy |
-| **E. Executor queue dài** | 24 tasks, 12 workers | Executor queue time khác permit wait |
-| **F. Deadline hết trong queue** | Budget nhỏ, task đợi lâu | Không phát HTTP sau deadline |
-| **G. Body stream chưa đóng** | Controlled bad client với response streaming | Slot/connection có thể bị giữ, cần cleanup |
-| **H. Body hoàn chỉnh** | Đọc hết 256-byte response | Client coi body hợp lệ trước khi release bulkhead |
-| **I. Idle connection bị đóng** | Đợi quá idle timeout trong staging | Tạo connection mới hoặc retry an toàn |
-| **J. Rolling deploy** | Backend drain/GOAWAY theo cách hỗ trợ | Reconnect/cleanup không retry storm |
-| **K. DNS đổi IP** | Service discovery test có kiểm soát | Pool/DNS lifecycle không giữ endpoint lỗi vô hạn |
-| **L. Pool per-route** | Một route nóng, một route bình thường | Không starvation ngoài policy |
-| **M. Fairness theo tenant** | Tenant A tải cao, B thấp | Quota và latency cho B còn được bảo vệ |
-| **N. HTTP/2 stream cap** | Giới hạn concurrent streams trong staging | Pending stream không bị gọi sai là TCP pool leak |
-| **O. HTTP/3 QUIC idle** | Đóng idle connection | Không nhầm QUIC reset với HTTP 504 |
-| **P. Gateway upstream pool** | Thêm proxy giữa caller/backend | Tách client→proxy và proxy→backend timings |
-| **Q. DB pool cạn** | Giới hạn DB sessions trong test | HTTP pool tăng không chữa DB pool wait |
-| **R. `429` vs `503`** | Gây quota/full-work-slot trong staging | Phân loại admission policy |
-| **S. Local connect timeout** | Route tới test endpoint không sẵn sàng | Không tự gọi đó là HTTP 504 |
-| **T. GET timeout** | Caller timeout trước server hoàn thành | Request có thể vẫn đang chạy ở backend |
-| **U. POST có side effects** | Contract idempotency/reconcile test | Không phát lại mù khi response mất |
-| **V. Response body incomplete** | Ngắt stream trong staging | Không ghi success chỉ vì headers `200` |
-| **W. Cache hit/miss** | So data path có/không gọi origin | RPS origin và pool saturation khác nhau |
-| **X. Retry overload** | 429/503 có Retry-After, nhiều callers | Backoff/jitter không đồng bộ storm |
-| **Y. Bounded load** | Dưới 24 requests localhost | Không gây ảnh hưởng ngoài phạm vi thử |
+| **A. Sequential reuse** | Two GETs in same client/process | Connection can be reused when response completes |
+| **B. New client per request** | Create new client a few times on localhost | Potential rise in connection churn |
+| **C. Exhaust application permits** | More tasks than `Semaphore(4)` | `BULKHEAD_ACQUIRE_TIMEOUT` before HTTP |
+| **D. Exhaust server permits** | Over 8 active `/work` calls | Server may return `503` per policy |
+| **E. Long executor queue** | 24 tasks, 12 workers | Executor queue time differs from permit wait |
+| **F. Deadline expires in queue** | Tight budget, long task wait | No HTTP call sent past deadline |
+| **G. Unclosed body stream** | Controlled bad client on streaming response | Slot/connection held; cleanup needed |
+| **H. Complete body** | Read full 256-byte response | Client validates body before releasing bulkhead |
+| **I. Idle connection closed** | Wait past idle timeout in staging | Opens fresh connection or retries safely |
+| **J. Rolling deploy** | Backend drains / sends GOAWAY cleanly | Reconnect/cleanup without retry storm |
+| **K. DNS IP change** | Controlled service discovery test | Pool/DNS lifecycle does not pin dead endpoint forever |
+| **L. Per-route pool** | One hot route, one normal route | No unexpected starvation across routes |
+| **M. Per-tenant fairness** | Tenant A heavy load, B light | B's quota and latency stay protected |
+| **N. HTTP/2 stream cap** | Cap concurrent streams in staging | Pending streams not misdiagnosed as TCP pool leak |
+| **O. HTTP/3 QUIC idle** | Idle connection close | Do not mistake QUIC reset for HTTP 504 |
+| **P. Gateway upstream pool** | Proxy between caller and backend | Separate client→proxy vs. proxy→backend timings |
+| **Q. DB pool exhausted** | Cap DB sessions in test | Growing HTTP pool does not cure DB pool wait |
+| **R. `429` vs. `503`** | Trigger quota vs. full work slots in staging | Classify admission policies accurately |
+| **S. Local connect timeout** | Route to unreachable test endpoint | Do not label as HTTP 504 |
+| **T. GET timeout** | Caller times out before server finishes | Request may keep running on backend |
+| **U. Side-effecting POST** | Idempotency/reconciliation contract test | No blind replay when response drops |
+| **V. Incomplete response body** | Cut stream mid-transfer in staging | Do not record success on `200` headers alone |
+| **W. Cache hit/miss** | Compare cached vs. origin paths | Origin RPS and pool saturation differ |
+| **X. Retry overload** | 429/503 with Retry-After, multiple callers | Backoff/jitter avoids synchronized storms |
+| **Y. Bounded load** | Under 24 localhost requests | No impact outside test scope |
 
-### Tiêu chuẩn đạt
+### Acceptance Criteria
 
-Một triển khai tốt phải chứng minh rằng:
+A solid implementation must demonstrate that:
 
-- Pool không giữ vô hạn **lease/stream** sau timeout, cancel hoặc exception;
-- **Acquisition wait và queue length** có metric/giới hạn;
-- Requests hết deadline **không tiếp tục gửi muộn** khi lấy được slot;
-- Có overload behavior nhất quán và không tạo retry storm;
-- Per-route/tenant fairness hợp lý;
-- Resource use (FD, memory, CPU, TLS handshakes, DB connections) ổn định dưới tải mục tiêu;
-- HTTP status thật, local errors và business outcome được phân loại riêng.
+- Pools never hold **leases/streams** indefinitely after timeouts, cancellations, or exceptions;
+- **Acquisition wait and queue depth** are instrumented and bounded;
+- Expired-deadline requests **are not dispatched late** once a slot opens;
+- Overload behavior is consistent and avoids retry storms;
+- Per-route/tenant fairness holds reasonably;
+- Resource usage (FDs, memory, CPU, TLS handshakes, DB connections) stays stable under target load;
+- Real HTTP statuses, local errors, and business outcomes are categorized separately.
 
-## 32. Những sai lầm thường gặp
+## 32. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right Approach |
 |---|---|---|
-| “Tăng pool từ 20 lên 500 chắc nhanh hơn” | Đẩy overload sang DB/backend | Đo success RPS/latency/resources, tìm bottleneck |
-| Nhầm pool wait với DNS/connect | Chỉnh sai timeout/địa chỉ | Phân biệt acquire, connect và response |
-| `connectTimeout` = `connectionRequestTimeout` | Không giới hạn được queue acquire | Dùng đúng timeout theo library |
-| JDK `HttpClient` có `setMaxConnectionsPerRoute` | API không tồn tại trong JDK 17 public API | Dùng library/hook đúng hoặc app bulkhead |
-| `Semaphore` đo được actual HTTP pool wait | Sai metric | Đặt tên `application_bulkhead_wait` |
-| Không giới hạn pending queue | Tăng memory/tail latency | Bounded queue, deadline, fail-fast |
-| Dùng timeout mới sau khi acquire | Vượt overall deadline | Tính remaining ngay trước call |
-| Retry hết pool ngay không nghỉ | Retry storm | Bounded retries/backoff/jitter |
-| Quên release permit trong error path | Tự cạn pool lâu dần | `try/finally`/structured cleanup |
-| Bỏ `InputStream` chưa đóng | Giữ stream/socket resources | `try-with-resources` |
-| `ofByteArray` với response hàng GB | Heap/OOM | Size cap và streaming |
-| Nhiều HTTP/2 streams = nhiều TCP connections | Đo concurrency sai | Đo stream slots và connections riêng |
-| HTTP/3 connections là TCP sockets | Sai protocol | Quan sát QUIC state/streams |
-| Tăng HTTP pool để chữa DB pool wait | Nhiều handler block hơn | Tìm bottleneck DB/concurrency limit |
-| Đếm peak concurrency làm mean `L` | Áp Little's Law sai | Dùng mean/in-flight cùng scope |
-| `Connection: close` trong HTTP/2 | Sai semantics protocol | Chỉ dùng hop-by-hop đúng HTTP/1.x |
-| Tắt TLS verify để giảm pool latency | Rủi ro MITM | Giữ certificate verification |
-| Giữ idle sockets vô hạn | FD/memory, stale connections | Idle/max lifetime phù hợp |
-| Nhầm `proxy_read_timeout` là overall deadline | Request stream có thể sống lâu hơn | Phân biệt read idle và total |
-| Origin `503` = client acquire timeout | Sai nguồn lỗi | Tách HTTP status từ local exception |
-| Client timeout = gateway `504` | Log sai | Ghi status 504 chỉ khi nhận thật |
-| Server viết body xong = browser đã parse | Đánh success sớm | Client full-body/integrity metrics |
-| Cache hit ở CDN = origin chịu được RPS tương đương | Origin có thể không được gọi | Đo edge/origin riêng |
-| Bỏ requests lỗi khỏi mọi p95 | Survivorship bias | Report latency kèm errors/timeouts |
-| Chạy thử port exhaustion trên production | Rủi ro outage | Chỉ staging/loopback có giới hạn |
+| "Raising pool from 20 to 500 must be faster" | Pushes overload onto DB/backend | Measure success RPS/latency/resources; find bottleneck |
+| Confusing pool wait with DNS/connect | Tunes wrong timeout or address | Separate acquire, connect, and response |
+| `connectTimeout` = `connectionRequestTimeout` | Fails to bound acquire queue | Use the right library-specific timeout |
+| Assuming JDK `HttpClient` has `setMaxConnectionsPerRoute` | Method does not exist in JDK 17 public API | Use appropriate library/hooks or app bulkhead |
+| Treating `Semaphore` wait as actual HTTP pool wait | Misleading metric | Name it `application_bulkhead_wait` |
+| Unbounded pending queue | Memory and tail latency blow up | Bounded queue, deadlines, fail fast |
+| Granting a fresh timeout after acquire | Exceeds overall deadline | Compute remaining budget right before call |
+| Retrying full pool immediately without pause | Retry storm | Bounded retries, backoff, jitter |
+| Forgetting to release permit on error paths | Slowly exhausts pool | `try/finally` / structured cleanup |
+| Leaving `InputStream` unclosed | Ties up stream/socket resources | `try-with-resources` |
+| `ofByteArray` on GB-scale responses | Heap exhaustion / OOM | Byte caps and streaming |
+| Many HTTP/2 streams = many TCP connections | Wrong concurrency diagnosis | Measure stream slots and connections separately |
+| Treating HTTP/3 connections as TCP sockets | Wrong protocol layer | Inspect QUIC state and streams |
+| Enlarging HTTP pool to fix DB pool wait | More handlers block on DB | Fix DB bottleneck / concurrency limits |
+| Using peak concurrency as mean `L` | Misapplies Little's Law | Use mean in-flight at consistent scope |
+| Sending `Connection: close` in HTTP/2 | Violates protocol semantics | Use hop-by-hop headers properly in HTTP/1.x |
+| Disabling TLS verify to cut pool latency | MITM vulnerability | Keep certificate verification enabled |
+| Keeping idle sockets forever | FD/memory usage, stale connections | Tune idle/max lifetimes |
+| Treating NGINX `proxy_read_timeout` as overall deadline | Streaming requests can outlive it | Separate read-idle vs. total deadline |
+| Origin `503` = client acquire timeout | Misidentifies error source | Separate HTTP statuses from local exceptions |
+| Client timeout = gateway `504` | Misleading logs | Log 504 only when actually received |
+| Server wrote body = browser parsed it | Premature success reporting | Measure client full-body/integrity metrics |
+| CDN cache hit = origin handles equal RPS | Origin may not even be called | Measure edge and origin separately |
+| Dropping failed requests from all p95s | Survivorship bias | Report latency alongside errors/timeouts |
+| Testing port exhaustion on production | Outage risk | Test only bounded staging/loopback |
 
-## 33. Bài tập tự kiểm tra
+## 33. Self-Check Exercises
 
-**Câu 1.** HTTP connection pool dùng để giải quyết hai vấn đề gì?
+**Question 1.** What two problems is an HTTP connection pool designed to solve?
 
-**Đáp án:** Tái sử dụng connections để giảm chi phí thiết lập lại transport/TLS, đồng thời quản lý/giới hạn tài nguyên và concurrency theo policy.
+**Answer:** Reusing connections to cut repeated transport/TLS setup overhead, while managing and bounding resources and concurrency per policy.
 
-**Câu 2.** Một HTTP/1.1 pool có 8 sockets, mô hình mỗi socket phục vụ một request đang mở. Tối đa có khoảng bao nhiêu requests active ở mô hình ấy?
+**Question 2.** An HTTP/1.1 pool has 8 sockets, where each socket serves one active request at a time. Roughly how many active requests can run at once under that model?
 
-**Đáp án:** Khoảng 8, chưa tính queue hoặc mở thêm socket. Đây không phải con số áp dụng trực tiếp cho HTTP/2/3 streams.
+**Answer:** Roughly 8, excluding queued requests or opening extra sockets. This number does not apply directly to HTTP/2/3 streams.
 
-**Câu 3.** Một HTTP/2 connection có 100 active streams thì số TCP connections bắt buộc là 100?
+**Question 3.** An HTTP/2 connection carries 100 active streams; must there be 100 TCP connections?
 
-**Đáp án:** Không. Có thể chỉ một TCP/TLS connection mang nhiều streams nếu giới hạn cho phép.
+**Answer:** No. One TCP/TLS connection can carry many streams if limits allow.
 
-**Câu 4.** Acquisition timeout xảy ra trong khi pool đã hết slot. HTTP server đã chắc nhận request ấy chưa?
+**Question 4.** An acquisition timeout occurs when the pool has no free slots. Has the HTTP server definitely received the request?
 
-**Đáp án:** Chưa chắc; có thể client chưa gửi bất kỳ HTTP bytes nào. Không tự gán HTTP status.
+**Answer:** Not necessarily; the client may not have sent any HTTP bytes yet. Never fabricate an HTTP status.
 
-**Câu 5.** Vì sao tăng `connectTimeout` không trực tiếp chữa tình trạng `acquire wait` dài?
+**Question 5.** Why doesn't increasing `connectTimeout` directly fix long `acquire wait`?
 
-**Đáp án:** Connect timeout giới hạn thiết lập connection mới; pool acquisition wait xảy ra khi chờ tài nguyên/slot, có thể chưa bắt đầu connect.
+**Answer:** Connect timeout bounds opening a new connection; pool acquisition wait happens while waiting for a resource/slot, possibly before any connect starts.
 
-**Câu 6.** Client thấy 50 requests/s ổn định, mean thời gian một request trong hệ thống là 200ms. Little's Law dự đoán mean in-flight khoảng bao nhiêu?
+**Question 6.** A client sees a steady 50 requests/s with a mean request time of 200 ms in the system. Roughly what mean in-flight count does Little's Law predict?
 
-**Đáp án:** `L=50×0,2=10 requests`, nếu scope và steady-state assumptions phù hợp.
+**Answer:** `L = 50 × 0.2 = 10 requests`, assuming consistent scope and steady state.
 
-**Câu 7.** Pool cho 20 exclusive slots, mean giữ slot 400ms. Throughput lý tưởng theo mô hình đơn giản xấp xỉ bao nhiêu?
+**Question 7.** A pool has 20 exclusive slots with a 400 ms mean slot hold time. Roughly what is the ideal throughput under the simple model?
 
-**Đáp án:** `20/0,4=50 requests/s` nếu đủ tải và không có bottlenecks khác.
+**Answer:** `20 / 0.4 = 50 requests/s` if enough offered load exists and no other bottleneck limits it.
 
-**Câu 8.** `maxTotal=100` và `maxPerRoute=20`, route A đang dùng 20, pool total mới dùng 25. Route A có chắc lấy được thêm 10 slots không?
+**Question 8.** With `maxTotal=100` and `maxPerRoute=20`, route A currently uses 20 slots while total pool usage is 25. Can route A definitely acquire 10 more slots?
 
-**Đáp án:** Không. Per-route cap có thể đã chạm dù global cap còn nhiều.
+**Answer:** No. The per-route cap is already hit even though global capacity remains.
 
-**Câu 9.** Vì sao phải giới hạn cả pending queue, không chỉ active connections?
+**Question 9.** Why must pending queues also be bounded, not just active connections?
 
-**Đáp án:** Queue quá dài giữ memory/context, làm latency tăng và có thể gửi stale work sau deadline, gây exhaustion.
+**Answer:** Unbounded queues retain memory/context, inflate latency, and risk dispatching stale work past deadlines, causing resource exhaustion.
 
-**Câu 10.** Một body stream `ofInputStream()` được trả về nhưng code không đọc/đóng. Rủi ro?
+**Question 10.** A `BodyHandlers.ofInputStream()` body stream is returned, yet code neither reads nor closes it. What is the risk?
 
-**Đáp án:** Stream/socket resource có thể bị giữ, không release/reuse hợp lệ. Phải đóng ở mọi nhánh lỗi và thành công.
+**Answer:** Stream/socket resources can remain held and fail to release/reuse cleanly. Close in both success and error paths.
 
-**Câu 11.** Đóng `InputStream` khi body chưa đọc hết có chắc giữ lại HTTP/1.1 socket để reuse?
+**Question 11.** Does closing an `InputStream` mid-body guarantee the HTTP/1.1 socket stays reusable?
 
-**Đáp án:** Không. Library có thể hủy/đóng connection vì response chưa hoàn chỉnh, nhưng đóng giúp giải phóng resources.
+**Answer:** No. The library may cancel/close the connection because the response was incomplete, though closing still frees resources.
 
-**Câu 12.** `BodyHandlers.ofByteArray()` có phù hợp tải file 5 GB vào RAM mà không có cap không?
+**Question 12.** Is `BodyHandlers.ofByteArray()` suitable for loading a 5 GB file into RAM with no cap?
 
-**Đáp án:** Không. Cần giới hạn byte và streaming theo contract.
+**Answer:** No. Enforce byte limits and streaming per contract.
 
-**Câu 13.** Sau rolling deploy client nhận reset trên stale connection. Request GET có thể retry không?
+**Question 13.** After a rolling deploy, a client hits a reset on a stale connection. Can a GET request be retried?
 
-**Đáp án:** Có thể theo retry policy idempotent, overall deadline, số attempts và backoff; không retry vô hạn.
+**Answer:** Yes, under an idempotent retry policy with an overall deadline, bounded attempts, and backoff—never infinite retries.
 
-**Câu 14.** Caller ngừng chờ HTTP request thì server backend có chắc ngừng DB query ngay không?
+**Question 14.** When a caller stops waiting on an HTTP request, does the backend server always stop its DB query immediately?
 
-**Đáp án:** Không. Cancellation có thể là best effort, driver/backend có thể chưa nhận hoặc không thể rollback phần đã commit.
+**Answer:** No. Cancellation can be best-effort; drivers/backends might not notice immediately or cannot roll back already-committed work.
 
-**Câu 15.** Trong Java demo, `Semaphore(4,true)` có nghĩa JDK internal HttpClient pool chỉ có đúng 4 TCP sockets không?
+**Question 15.** In the Java demo, does `Semaphore(4, true)` mean the JDK's internal HttpClient pool has exactly 4 TCP sockets?
 
-**Đáp án:** Không. Nó chỉ giới hạn số ứng dụng cho phép đi vào vùng gọi HTTP đồng thời.
+**Answer:** No. It only caps how many application calls enter the HTTP invocation block concurrently.
 
-**Câu 16.** `executorQueueMs=100`, `permitWaitMs=200`, server handler 50ms. Client total có thể chỉ 50ms không?
+**Question 16.** `executorQueueMs=100`, `permitWaitMs=200`, server handler 50 ms. Can client total be only 50 ms?
 
-**Đáp án:** Không theo cùng operation boundary; client đã mất ít nhất phần queue+permit và còn network/response overhead.
+**Answer:** Not within the same operation boundary; the client already spent the queue and permit waits plus network/response overhead.
 
-**Câu 17.** Browser có API để tùy ý đặt “max TCP sockets = 4” của Fetch cho mọi origin không?
+**Question 17.** Do browsers expose a universal API for JS to set Fetch's "max TCP sockets = 4" for arbitrary origins?
 
-**Đáp án:** Không có public control phổ quát như vậy. App có thể tự giới hạn **số Fetch calls do mình phát**.
+**Answer:** No universal public control exists. Apps can bound **how many Fetch calls they launch concurrently**.
 
-**Câu 18.** Vì sao `Connection: close` có thể giảm khả năng reuse trong HTTP/1.1?
+**Question 18.** Why can `Connection: close` reduce reuse in HTTP/1.1?
 
-**Đáp án:** Nó báo connection sẽ không được giữ cho exchanges tiếp theo, có thể buộc tạo TCP/TLS connection mới.
+**Answer:** It signals the connection will not stay open for further exchanges, potentially forcing new TCP/TLS connections.
 
-**Câu 19.** `Connection: close` có nên gửi bừa trong HTTP/2 không?
+**Question 19.** Should `Connection: close` be sent arbitrarily in HTTP/2?
 
-**Đáp án:** Không. Connection-specific headers không được dùng như trong HTTP/1.1.
+**Answer:** No. Connection-specific headers are invalid under HTTP/2 semantics.
 
-**Câu 20.** `proxy_read_timeout` ở NGINX có chắc là tổng deadline của cả request không?
+**Question 20.** Is NGINX `proxy_read_timeout` guaranteed to equal the total deadline of the whole request?
 
-**Đáp án:** Không. Nó thường đo khoảng giữa các lần đọc upstream; cần phân biệt read-idle với total deadline.
+**Answer:** No. It typically bounds gaps between successive reads from upstream; separate read-idle timeouts from total deadlines.
 
-**Câu 21.** `upstream keepalive 16` có chắc giới hạn tối đa 16 active upstream requests trên toàn NGINX không?
+**Question 21.** Does `upstream keepalive 16` cap total active upstream requests across all of NGINX at 16?
 
-**Đáp án:** Không. Nó liên quan cached idle upstream connections theo scope/semantics, không phải global active concurrency cap.
+**Answer:** No. It configures cached idle upstream connections per worker/semantics, not a global active concurrency limit.
 
-**Câu 22.** Một client pool cạn mà origin trả 200 khi request thật tới. Có mâu thuẫn không?
+**Question 22.** A client pool saturates while the origin returns 200 fast when requests actually arrive. Is that contradictory?
 
-**Đáp án:** Không. Client có thể chờ slot trước network; origin xử lý nhanh sau đó. Cần đo cả client acquire và origin handler.
+**Answer:** No. The client can stall waiting for a slot before hitting the network while the origin handles arriving calls quickly. Measure both client acquire and origin handler.
 
-**Câu 23.** HTTP 503 trả từ server và Java local acquire timeout có khác nhau không?
+**Question 23.** Are a server-returned HTTP 503 and a Java local acquire timeout the same thing?
 
-**Đáp án:** Có. 503 là HTTP response thật; local acquire timeout có thể không gửi HTTP request nào.
+**Answer:** No. 503 is a real HTTP response; a local acquire timeout may send no HTTP request at all.
 
-**Câu 24.** `curl exit 28` có phải HTTP status 504 không?
+**Question 24.** Is `curl exit 28` HTTP status 504?
 
-**Đáp án:** Không. Exit 28 là local timeout; HTTP 504 chỉ có khi gateway thực sự trả status 504.
+**Answer:** No. Exit 28 is a local timeout; HTTP 504 exists only when a gateway actually returns status 504.
 
-**Câu 25.** Tăng pool HTTP lên 100 trong khi DB pool chỉ có 20, hệ quả có thể là gì?
+**Question 25.** Raising an HTTP pool to 100 while the DB pool is only 20 can cause what outcome?
 
-**Đáp án:** Nhiều HTTP requests vào backend hơn nhưng chờ DB, tăng queue/tail latency/timeout, không nhất thiết tăng successful throughput.
+**Answer:** More concurrent HTTP requests hit the backend and block on the DB, increasing queues, tail latency, and timeouts without necessarily raising successful throughput.
 
-**Câu 26.** Vì sao `HTTP/2 active_streams` quan trọng khi socket count nhỏ?
+**Question 26.** Why does `HTTP/2 active_streams` matter when socket counts are small?
 
-**Đáp án:** Một socket có thể mang nhiều streams; socket count không phản ánh số concurrent requests và buffer/flow-control resources.
+**Answer:** One socket can carry many streams; socket count alone hides concurrent request count, buffering, and flow-control usage.
 
-**Câu 27.** `peakActive=8` của demo có thể thay cho mean concurrency trong `L=λW` không?
+**Question 27.** Can the demo's `peakActive=8` substitute for mean concurrency in `L=λW`?
 
-**Đáp án:** Không. Little's Law cần **mean in-flight** theo cùng boundary, không phải peak.
+**Answer:** No. Little's Law requires **mean in-flight** within the same boundary, not peak.
 
-**Câu 28.** Nếu connection idle hết hạn theo LB, client có nên tự giữ connection đó mãi bằng mọi giá?
+**Question 28.** If an LB expires idle connections, should a client force those connections to stay open at all costs?
 
-**Đáp án:** Không. Chọn idle/max-age policy và retries phù hợp, tránh stale sockets/connection leaks và probe storms.
+**Answer:** No. Configure compatible idle/max-age policies and safe retries, avoiding stale sockets, leaks, and probe storms.
 
-**Câu 29.** Pool acquisition quá lâu, tăng TCP keepalive probe có chắc cải thiện không?
+**Question 29.** Pool acquisition is taking too long; will increasing TCP keepalive probes fix it?
 
-**Đáp án:** Không. Pool wait có thể do slots bận/queue, không liên quan TCP liveness; cần đo nguyên nhân.
+**Answer:** No. Pool wait usually reflects busy slots and queueing rather than TCP liveness; measure the actual cause.
 
-**Câu 30.** Một CDN có cache hit 90%, số client HTTP requests tăng nhưng origin pool wait giảm. Có hợp lý không?
+**Question 30.** A CDN has a 90% cache hit rate; client HTTP requests rise while origin pool wait falls. Does that make sense?
 
-**Đáp án:** Có. Edge phục vụ phần lớn từ cache, giảm origin calls, nhưng phải đo cache hit/miss và origin traffic thực.
+**Answer:** Yes. The edge serves most traffic from cache, cutting origin load—still measure cache hit/miss and actual origin traffic.
 
-**Câu 31.** Khi pool acquire timeout, app tự động retry `POST /payments` với operation key mới có an toàn không?
+**Question 31.** On a pool acquire timeout, is it safe for an app to auto-retry `POST /payments` with a brand-new operation key?
 
-**Đáp án:** Không. Request trước có thể đã xử lý/commit ở tầng khác; dùng idempotency key ổn định và reconciliation theo contract.
+**Answer:** No. An earlier attempt may have succeeded/committed at another tier; use a stable idempotency key and contract reconciliation.
 
-**Câu 32.** Muốn chứng minh pool tuning đã tốt hơn, cần theo dõi những nhóm tín hiệu nào?
+**Question 32.** To prove pool tuning actually helped, which signal groups must be watched?
 
-**Đáp án:** Acquisition wait/pending, connections/streams, successful RPS, latency p95/p99, 429/503/504/timeout, DB queue, CPU/FD/memory và connection churn; cùng workload/response size/protocol.
+**Answer:** Acquisition wait/pending, connections/streams, successful RPS, p95/p99 latency, 429/503/504/timeouts, DB queues, CPU/FD/memory, and connection churn—with consistent workload, response size, and protocol.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Connection pool giữ các kết nối hoặc stream capacity có thể tái sử dụng**, giảm setup DNS/TCP/QUIC/TLS nhưng tạo **hàng chờ xin tài nguyên** và tiêu thụ FD/memory.
-- **Pool acquisition timeout khác connect timeout, response/read timeout và overall deadline.** Không lấy được slot có thể xảy ra **trước khi gửi HTTP request**, nên không tự có HTTP status.
-- **HTTP/1.1, HTTP/2 và HTTP/3 có mô hình concurrency khác nhau.** Sockets/QUIC connections, streams, threads, active handlers và user counts không tương đương.
-- **Response phải có lifecycle rõ**: đọc/đóng body đúng ở thành công, lỗi, timeout và cancel. Quên đóng `InputStream` có thể làm mất capacity pool.
-- **Idle timeout, max lifetime và stale connection** phải được quản lý; giữ nhiều idle sockets vô hạn cũng có chi phí, không chỉ mở connection mới.
-- **Pool cap và pending queue đều phải có giới hạn**. Cần per-route/per-tenant fairness và bulkheads khi một workload có thể làm đói workload khác.
-- **Không cứ tăng pool khi chậm.** Một pool lớn có thể chuyển bottleneck sang DB, CPU, gateway, ephemeral ports hoặc TLS.
-- **Deadline tổng bao gồm executor queue, acquire wait và HTTP transfer**; tính lại remaining trước mỗi call/retry, không cấp lại timeout mới sau khi có slot.
-- **Java 17 `HttpClient` không có public API chuẩn giống `setConnectionRequestTimeout` của một số libraries.** `Semaphore` trong demo giới hạn application concurrency, **không phải đo internal pool acquire**.
-- Đo **active/idle/pending, acquire wait, new connections/s, active streams, body completion, latency, success RPS, error rate và resource usage** cùng nhau.
-- Phân biệt **lỗi cục bộ** (`HttpTimeoutException`, acquire timeout, `curl exit 28`) với **HTTP response status thật** (`429`/`503`/`504`).
-- Thử tải **trong môi trường được phép với finite requests**, không cố cạn file descriptor/ephemeral ports trên production.
+- **Connection pools retain reusable connections or stream capacity**, cutting DNS/TCP/QUIC/TLS setup while introducing **resource acquisition queues** and FD/memory overhead.
+- **Pool acquisition timeout differs from connect timeout, read/response timeout, and overall deadline.** Failing to get a slot can happen **before sending any HTTP request**, leaving no HTTP status.
+- **HTTP/1.1, HTTP/2, and HTTP/3 use distinct concurrency models.** Sockets/QUIC connections, streams, threads, active handlers, and user counts are not interchangeable.
+- **Responses require disciplined lifecycles**: read/close bodies across success, error, timeout, and cancellation paths. Forgetting to close `InputStream` leaks pool capacity.
+- **Idle timeouts, max lifetimes, and stale connections** must be managed; holding endless idle sockets has real costs too, not just opening new ones.
+- **Both pool caps and pending queues must be bounded.** Enforce per-route/per-tenant fairness and bulkheads so one workload cannot starve another.
+- **Never enlarge pools blindly when slow.** Oversized pools can push bottlenecks onto DBs, CPUs, gateways, ephemeral ports, or TLS.
+- **Overall deadlines include executor queues, acquire waits, and HTTP transfers**; recompute remaining budget before every call and retry instead of granting fresh timeouts after acquiring a slot.
+- **Java 17 `HttpClient` lacks public APIs like `setConnectionRequestTimeout` found in other libraries.** A demo `Semaphore` bounds application concurrency, **not internal pool acquisition**.
+- Monitor **active/idle/pending, acquire wait, new connections/s, active streams, body completion, latency, success RPS, error rate, and resource usage** together.
+- Separate **local failures** (`HttpTimeoutException`, acquire timeouts, `curl exit 28`) from **real HTTP response statuses** (`429`/`503`/`504`).
+- Load-test **only in authorized environments with finite requests**, never trying to exhaust file descriptors or ephemeral ports in production.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 9110 — HTTP Semantics: methods, status codes, Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html)
 - [RFC 9111 — HTTP Caching: cache hit, validators, 304](https://www.rfc-editor.org/rfc/rfc9111.html)

@@ -1,16 +1,16 @@
-# Cách Jackson nhận diện trường, getter và setter
+# How Jackson Recognizes Fields, Getters, and Setters
 
-Khi Jackson chuyển một object Java thành JSON, nó phải quyết định thành viên nào của class sẽ trở thành thuộc tính JSON. Khi đọc JSON, Jackson lại phải tìm cách đưa từng giá trị vào object. Việc này được thực hiện thông qua cơ chế **property introspection**: Jackson khảo sát field, getter, setter, constructor hoặc factory method, sau đó ghép những thành viên tương ứng thành các logical property.
+When Jackson converts a Java object into JSON, it must decide which members of the class become JSON properties. When reading JSON, Jackson must in turn find a way to assign each value into the object. This is done through **property introspection**: Jackson inspects fields, getters, setters, constructors, or factory methods, and then merges the corresponding members into logical properties.
 
-Hiểu cách nhận diện property giúp giải thích vì sao một field không xuất hiện trong JSON, vì sao một getter tạo ra thuộc tính dù class không có field cùng tên, hoặc vì sao Jackson có thể serialize được nhưng lại không deserialize được một thuộc tính. Nó cũng giúp thiết kế DTO rõ ràng và tránh để cấu hình reflection vô tình làm lộ dữ liệu nội bộ.
+Understanding how properties are recognized helps explain why a field does not appear in JSON, why a getter creates a property even when the class has no field with the same name, or why Jackson can serialize a property but cannot deserialize it. It also helps you design clear DTOs and avoid reflection configurations that accidentally expose internal data.
 
-Các ví dụ Java trong bài chủ yếu dùng API Jackson 2.x với package `com.fasterxml.jackson.*`. Nguyên tắc nhận diện field/getter/setter vẫn là nền tảng của databind; khi dùng Jackson 3.x, cần đổi các package databind theo major version và kiểm tra API tương ứng.
+The Java examples in this article mainly use the Jackson 2.x API with the `com.fasterxml.jackson.*` packages. The principles of recognizing fields, getters, and setters remain the foundation of databind; when using Jackson 3.x, update the databind packages according to the major version and check the corresponding APIs.
 
-## 1. Property trong Jackson là gì?
+## 1. What is a property in Jackson?
 
-Một property của Jackson là một **thuộc tính logic** mà mapper có thể đọc từ object hoặc ghi vào object. Property không nhất thiết phải trùng với một field Java.
+A Jackson property is a **logical property** that the mapper can read from or write to an object. A property does not necessarily have to match a Java field.
 
-Ví dụ:
+Example:
 
 ```java
 public class Customer {
@@ -26,15 +26,15 @@ public class Customer {
 }
 ```
 
-Jackson nhìn thấy ba thành viên:
+Jackson sees three members:
 
 - Field `fullName`.
 - Getter `getFullName()`.
 - Setter `setFullName(String)`.
 
-Chúng cùng biểu diễn một property logic có tên `fullName`. Khi serialize, Jackson thường gọi getter để lấy giá trị. Khi deserialize, Jackson thường gọi setter để gán giá trị. Field private không tự động trở thành accessor theo mặc định chỉ vì nó tồn tại; tuy nhiên, trong trường hợp phù hợp Jackson có thể suy luận field là mutator đi cùng accessor đã được nhận diện.
+Together, they represent one logical property named `fullName`. During serialization, Jackson typically calls the getter to retrieve the value. During deserialization, Jackson typically calls the setter to assign the value. A private field does not automatically become an accessor by default simply because it exists; however, in appropriate cases, Jackson can infer the field as a mutator paired with an already-recognized accessor.
 
-Ví dụ kết quả:
+Example output:
 
 ```json
 {
@@ -42,15 +42,15 @@ Ví dụ kết quả:
 }
 ```
 
-Điểm quan trọng là Jackson không mặc định tạo ba key JSON cho ba thành viên. Nó ghép chúng thành một property có tên logic chung.
+The key point is that Jackson does not create three JSON keys by default for the three members. It merges them into a single property with a shared logical name.
 
-## 2. Jackson khảo sát thành viên theo từng vai trò
+## 2. How Jackson inspects members by role
 
-Property introspection không chỉ là tìm tên method. Jackson kiểm tra loại thành viên, chữ ký, visibility, annotation và quy tắc cấu hình của mapper.
+Property introspection is not just looking up method names. Jackson checks member kind, signature, visibility, annotations, and mapper configuration rules.
 
 ### 2.1. Field
 
-Field là biến thành viên của class:
+A field is a member variable of a class:
 
 ```java
 public class Product {
@@ -59,16 +59,16 @@ public class Product {
 }
 ```
 
-Theo quy tắc auto-detection mặc định thường dùng trong Jackson 2.x:
+Under the default auto-detection rules commonly used in Jackson 2.x:
 
-- Field public có thể được nhận diện.
-- Field private, protected hoặc package-private không tự động được chọn chỉ dựa trên tên.
-- Field được đánh dấu tường minh bằng annotation như `@JsonProperty` vẫn có thể trở thành property.
-- Visibility của field có thể được thay đổi bằng `@JsonAutoDetect` hoặc cấu hình mapper.
+- Public fields can be recognized.
+- Private, protected, or package-private fields are not automatically selected based on name alone.
+- A field explicitly marked with an annotation such as `@JsonProperty` can still become a property.
+- Field visibility can be changed using `@JsonAutoDetect` or mapper configuration.
 
-Field có thể phục vụ cả hai chiều. Jackson có thể đọc giá trị trực tiếp từ field khi serialize và gán giá trị vào field khi deserialize nếu field được phép truy cập và cấu hình cho phép.
+A field can serve both directions. Jackson can read the value directly from the field during serialization and assign the value to the field during deserialization if the field is accessible and the configuration permits it.
 
-Ví dụ dùng field public:
+Example using public fields:
 
 ```java
 public class Product {
@@ -77,7 +77,7 @@ public class Product {
 }
 ```
 
-Với cấu hình mặc định, JSON có thể chứa cả `code` và `price`:
+With the default configuration, the JSON can contain both `code` and `price`:
 
 ```json
 {
@@ -88,10 +88,10 @@ Với cấu hình mặc định, JSON có thể chứa cả `code` và `price`:
 
 ### 2.2. Getter
 
-Getter là method không nhận tham số và trả về giá trị. Jackson nhận diện hai dạng JavaBean phổ biến:
+A getter is a method that takes no parameters and returns a value. Jackson recognizes two common JavaBean forms:
 
-- Getter thông thường: tên bắt đầu bằng `get`, ví dụ `getName()`.
-- Boolean is-getter: tên bắt đầu bằng `is`, ví dụ `isActive()`.
+- Regular getter: name starts with `get`, for example `getName()`.
+- Boolean is-getter: name starts with `is`, for example `isActive()`.
 
 ```java
 public class Account {
@@ -105,9 +105,9 @@ public class Account {
 }
 ```
 
-Hai method trên tạo ra hai property logic `ownerName` và `active`. Jackson không yêu cầu phải có field cùng tên. Getter có thể trả về giá trị được tính toán từ nhiều field, lấy từ cache hoặc được tạo từ logic của class.
+The two methods above create two logical properties, `ownerName` and `active`. Jackson does not require a field with the same name. A getter can return a value computed from multiple fields, retrieved from a cache, or generated from the class's logic.
 
-Ví dụ JSON:
+Example JSON:
 
 ```json
 {
@@ -116,19 +116,19 @@ Ví dụ JSON:
 }
 ```
 
-Quy tắc nhận diện quan trọng:
+Important recognition rules:
 
-- `getXxx()` phải không có tham số và có giá trị trả về phù hợp; method `void` không phải getter thông thường.
-- `isXxx()` mặc định dành cho kiểu trả về `boolean` hoặc `Boolean`.
-- `getClass()` không được xem là property JSON thông thường.
-- Static method không phải getter instance của object.
-- Visibility mặc định thường yêu cầu getter public, nhưng có thể thay đổi.
+- `getXxx()` must take no parameters and have an appropriate return value; a `void` method is not a regular getter.
+- `isXxx()` is by default for a return type of `boolean` or `Boolean`.
+- `getClass()` is not treated as a regular JSON property.
+- A static method is not an instance getter of an object.
+- Default visibility usually requires a public getter, though this can be changed.
 
-Trong Jackson 2.14 trở lên, `MapperFeature.ALLOW_IS_GETTERS_FOR_NON_BOOLEAN` có thể cho phép nhận diện method `isXxx()` có kiểu trả về không phải boolean. Tính năng này mặc định tắt trong Jackson 2.x; chỉ bật khi có chủ đích, chẳng hạn tương thích một quy ước property của Kotlin.
+In Jackson 2.14 and later, `MapperFeature.ALLOW_IS_GETTERS_FOR_NON_BOOLEAN` can allow recognizing `isXxx()` methods with a non-boolean return type. This feature is disabled by default in Jackson 2.x; enable it only intentionally, such as for compatibility with a Kotlin property convention.
 
 ### 2.3. Setter
 
-Setter là method nhận một tham số, thường có tên bắt đầu bằng `set`:
+A setter is a method that takes one parameter, usually with a name starting with `set`:
 
 ```java
 public class Account {
@@ -140,11 +140,11 @@ public class Account {
 }
 ```
 
-Setter tạo khả năng ghi giá trị vào object khi deserialize. Trong cấu hình Jackson 2.x mặc định, setter có thể được auto-detect kể cả khi không public. Vì vậy, một setter package-private hoặc protected vẫn có thể được chọn tùy cấu hình visibility và khả năng truy cập reflection.
+A setter provides the ability to write a value into an object during deserialization. In the default Jackson 2.x configuration, a setter can be auto-detected even when it is not public. Therefore, a package-private or protected setter can still be selected depending on visibility configuration and reflection accessibility.
 
-Setter không nhất thiết phải có getter tương ứng. Một property chỉ có setter có thể được nhận diện để đọc JSON vào object nhưng không được xuất ra khi serialize nếu không có accessor đọc phù hợp.
+A setter does not necessarily need a corresponding getter. A setter-only property can be recognized for reading JSON into an object, but it will not be emitted during serialization if there is no suitable read accessor.
 
-Ví dụ:
+Example:
 
 ```java
 public class ImportRequest {
@@ -156,11 +156,11 @@ public class ImportRequest {
 }
 ```
 
-Jackson có thể dùng `setSource()` để tiếp nhận giá trị JSON `source`, nhưng không có getter hoặc field được nhận diện để xuất giá trị đó trở lại JSON.
+Jackson can use `setSource()` to accept the JSON value `source`, but there is no recognized getter or field to write that value back out to JSON.
 
-### 2.4. Constructor và factory method
+### 2.4. Constructors and factory methods
 
-Với object bất biến hoặc class không có setter, Jackson có thể tạo object thông qua constructor hoặc static factory method. Đây là một nguồn property khác, thường được gọi là creator property.
+For immutable objects or classes without setters, Jackson can instantiate objects through a constructor or static factory method. This is another source of properties, often called creator properties.
 
 ```java
 public class UserId {
@@ -177,30 +177,30 @@ public class UserId {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@JsonCreator` chỉ ra constructor dùng để tạo object.
-- `@JsonProperty("value")` đặt tên property tương ứng với tham số constructor.
-- `getValue()` cung cấp accessor để serialize.
+- `@JsonCreator` indicates the constructor used to instantiate the object.
+- `@JsonProperty("value")` names the property corresponding to the constructor parameter.
+- `getValue()` provides an accessor for serialization.
 
-Cách này hữu ích với immutable DTO, value object hoặc class không muốn cung cấp setter công khai. Khả năng suy luận tên tham số constructor còn phụ thuộc phiên bản Jackson, compiler metadata và module hỗ trợ; khi cần hợp đồng rõ ràng, nên khai báo `@JsonCreator` và `@JsonProperty` tường minh.
+This approach is useful for immutable DTOs, value objects, or classes where you do not want to expose public setters. The ability to infer constructor parameter names also depends on the Jackson version, compiler metadata, and supporting modules; when a clear contract is needed, declare `@JsonCreator` and `@JsonProperty` explicitly.
 
-## 3. Quy tắc đặt tên property từ field và JavaBean method
+## 3. Property naming rules from fields and JavaBean methods
 
-Jackson cần chuyển tên thành viên Java thành tên property logic trước khi ghi JSON hoặc tìm giá trị đầu vào.
+Jackson needs to convert Java member names into logical property names before writing JSON or looking up input values.
 
-| Thành viên Java | Property mặc định |
+| Java Member | Default Property |
 |---|---|
 | Field `firstName` | `firstName` |
 | Getter `getFirstName()` | `firstName` |
 | Boolean getter `isEnabled()` | `enabled` |
 | Setter `setFirstName(String)` | `firstName` |
-| Getter `getURL()` | Thông thường là `url` với quy tắc mặc định của Jackson 2.x |
-| Getter `getURL()` khi bật chuẩn Bean naming | `URL` |
+| Getter `getURL()` | Typically `url` under Jackson 2.x default rules |
+| Getter `getURL()` when standard Bean naming is enabled | `URL` |
 
-Jackson mặc định dùng quy tắc đặt tên JavaBean có một số khác biệt lịch sử so với `java.beans.Introspector`. Cụ thể, `MapperFeature.USE_STD_BEAN_NAMING` mặc định tắt trong Jackson 2.x; khi bật, tên có các chữ hoa liên tiếp như `getURL()` được xử lý theo chuẩn Bean naming nghiêm ngặt hơn.
+By default, Jackson uses JavaBean naming rules that have some historical differences from `java.beans.Introspector`. Specifically, `MapperFeature.USE_STD_BEAN_NAMING` is disabled by default in Jackson 2.x; when enabled, names with consecutive uppercase letters such as `getURL()` are handled according to stricter standard Bean naming rules.
 
-Ví dụ:
+Example:
 
 ```java
 public class Endpoint {
@@ -210,13 +210,13 @@ public class Endpoint {
 }
 ```
 
-Tên property có thể là `url` theo quy tắc Jackson mặc định hoặc `URL` khi bật `USE_STD_BEAN_NAMING`. Đây là khác biệt đáng chú ý khi tích hợp với API đã có quy ước viết hoa acronym.
+The property name can be `url` under Jackson's default rules or `URL` when `USE_STD_BEAN_NAMING` is enabled. This is a notable difference when integrating with APIs that have uppercase acronym conventions.
 
-## 4. Cách Jackson ghép field, getter và setter thành một property
+## 4. How Jackson merges fields, getters, and setters into one property
 
-Jackson gom các thành viên có cùng logical name thành một property. Đây là lý do một field private có thể được sử dụng khi class có getter public cùng tên, hoặc một annotation đặt trên getter có thể ảnh hưởng đến cách setter được xử lý.
+Jackson groups members with the same logical name into a single property. This is why a private field can be used when a class has a public getter with the same name, or why an annotation placed on a getter can affect how a setter is handled.
 
-Xét class:
+Consider the class:
 
 ```java
 public class Employee {
@@ -232,26 +232,26 @@ public class Employee {
 }
 ```
 
-Property `department` có nhiều accessor nhưng chỉ đại diện cho một giá trị:
+The `department` property has multiple accessors but represents only one value:
 
-| Thành viên | Vai trò thường gặp |
+| Member | Common Role |
 |---|---|
-| `getDepartment()` | Đọc giá trị từ object khi serialize |
-| `setDepartment(...)` | Gán giá trị khi deserialize |
-| `department` | Có thể là field hỗ trợ mutator nếu quy tắc visibility/inference cho phép |
+| `getDepartment()` | Reads the value from the object during serialization |
+| `setDepartment(...)` | Assigns the value during deserialization |
+| `department` | Can act as a backing mutator field if visibility/inference rules allow |
 
-Trong Jackson 2.x, `MapperFeature.INFER_PROPERTY_MUTATORS` mặc định bật. Nếu Jackson tìm thấy accessor hiển thị cho một property, nó có thể suy luận field hoặc setter ít hiển thị hơn có cùng logical name là mutator của property đó. Cơ chế này giúp mô hình JavaBean hoạt động thuận tiện, nhưng không nên dùng nó như một cách thay thế cho cấu hình rõ ràng khi thiết kế hợp đồng dữ liệu.
+In Jackson 2.x, `MapperFeature.INFER_PROPERTY_MUTATORS` is enabled by default. If Jackson finds a visible accessor for a property, it can infer a less visible field or setter with the same logical name as a mutator for that property. This mechanism makes the JavaBean model convenient to work with, but it should not be used as a substitute for explicit configuration when designing a data contract.
 
-Serialization và deserialization cũng không bắt buộc phải dùng cùng một accessor:
+Serialization and deserialization also do not have to use the same accessor:
 
-- Serialization cần accessor có thể đọc giá trị, thường là getter hoặc field.
-- Deserialization cần accessor có thể ghi giá trị, thường là setter, field hoặc creator parameter.
+- Serialization requires a readable accessor, usually a getter or field.
+- Deserialization requires a writable accessor, usually a setter, field, or creator parameter.
 
-Vì vậy, một class có thể serialize thành công nhưng deserialize thất bại. Chẳng hạn, getter tồn tại nhưng class không có setter, field phù hợp hoặc creator mà Jackson có thể dùng để khởi tạo giá trị.
+Therefore, a class can succeed at serialization yet fail at deserialization. For example, a getter exists, but the class lacks a setter, suitable field, or creator that Jackson can use to populate the value.
 
 ### 4.1. Getter-only property
 
-Một getter-only property vẫn có thể xuất hiện trong JSON:
+A getter-only property can still appear in JSON:
 
 ```java
 public class Report {
@@ -261,7 +261,7 @@ public class Report {
 }
 ```
 
-Khi serialize, Jackson có thể tạo:
+When serializing, Jackson can produce:
 
 ```json
 {
@@ -269,11 +269,11 @@ Khi serialize, Jackson có thể tạo:
 }
 ```
 
-Nhưng khi deserialize, Jackson không có cách tổng quát để gán một giá trị khác vào property này. Một ngoại lệ thường gặp trong Jackson 2.x là getter trả về collection hoặc map đã được khởi tạo: với `MapperFeature.USE_GETTERS_AS_SETTERS` mặc định bật, Jackson có thể gọi getter rồi thêm phần tử vào collection/map hiện hữu. Đây là cơ chế đặc biệt, không nên suy rộng thành mọi getter-only property đều ghi được.
+However, when deserializing, Jackson has no general way to assign a different value to this property. A common exception in Jackson 2.x is a getter that returns an already-initialized collection or map: with `MapperFeature.USE_GETTERS_AS_SETTERS` enabled by default, Jackson can call the getter and add elements to the existing collection/map. This is a special mechanism and should not be generalized to mean that all getter-only properties are writable.
 
 ### 4.2. Setter-only property
 
-Setter-only property có thể nhận dữ liệu đầu vào nhưng không nhất thiết xuất hiện trong JSON đầu ra:
+A setter-only property can accept input data without necessarily appearing in the output JSON:
 
 ```java
 public class SecretInput {
@@ -285,27 +285,27 @@ public class SecretInput {
 }
 ```
 
-Nếu cần mô hình hóa rõ property chỉ nhận từ JSON, có thể dùng `@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)` thay vì dựa vào việc thiếu getter. Annotation làm rõ ý định và ít phụ thuộc vào cấu trúc hiện tại của class.
+If you need to explicitly model a property that is only accepted from JSON, you can use `@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)` instead of relying on the absence of a getter. The annotation clarifies intent and depends less on the current structure of the class.
 
-## 5. Visibility: field/getter/setter nào được tự động phát hiện?
+## 5. Visibility: which fields/getters/setters are auto-detected?
 
-Visibility quyết định thành viên nào đủ điều kiện để Jackson tự động nhận diện. Cần phân biệt **auto-detection** với **khả năng truy cập reflection**: một member không được auto-detect theo visibility mặc định vẫn có thể được chọn khi được annotation tường minh hoặc khi visibility được mở rộng.
+Visibility determines which members are eligible for Jackson to recognize automatically. You should distinguish between **auto-detection** and **reflection accessibility**: a member that is not auto-detected under default visibility can still be selected when explicitly annotated or when visibility is expanded.
 
-Trong Jackson 2.x, các mặc định thường gặp:
+In Jackson 2.x, common defaults are:
 
-| Loại accessor | Quy tắc auto-detection mặc định |
+| Accessor Type | Default Auto-Detection Rule |
 |---|---|
-| Field | Public field |
-| Getter `getXxx()` | Public getter |
-| Is-getter `isXxx()` | Public, trả về boolean/Boolean |
-| Setter `setXxx(value)` | Setter có thể được phát hiện bất kể visibility |
-| Creator | Có các quy tắc riêng cho constructor/factory method |
+| Field | Public fields |
+| Getter `getXxx()` | Public getters |
+| Is-getter `isXxx()` | Public, returning `boolean`/`Boolean` |
+| Setter `setXxx(value)` | Setters can be detected regardless of visibility |
+| Creator | Separate rules apply for constructors/factory methods |
 
-Các quy tắc này có thể được thay đổi ở cấp class bằng `@JsonAutoDetect`, hoặc ở cấp mapper bằng `setVisibility(...)` trong Jackson 2.x.
+These rules can be changed at the class level using `@JsonAutoDetect`, or at the mapper level using `setVisibility(...)` in Jackson 2.x.
 
-### 5.1. Dùng @JsonAutoDetect cho một class
+### 5.1. Using @JsonAutoDetect for a class
 
-Nếu muốn Jackson làm việc trực tiếp với tất cả field, kể cả private, có thể cấu hình:
+If you want Jackson to work directly with all fields, including private ones, you can configure:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
@@ -322,22 +322,22 @@ public class InternalConfig {
 }
 ```
 
-Các mức visibility có ý nghĩa:
+The visibility levels have the following meanings:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `ANY` | Nhận diện member ở mọi mức truy cập |
-| `NON_PRIVATE` | Nhận diện member không phải private |
-| `PROTECTED_AND_PUBLIC` | Chỉ protected và public |
-| `PUBLIC_ONLY` | Chỉ public |
-| `NONE` | Không auto-detect loại member đó |
-| `DEFAULT` | Dùng cấu hình visibility mặc định đang có |
+| `ANY` | Detects members at any access level |
+| `NON_PRIVATE` | Detects non-private members |
+| `PROTECTED_AND_PUBLIC` | Protected and public only |
+| `PUBLIC_ONLY` | Public only |
+| `NONE` | Do not auto-detect that kind of member |
+| `DEFAULT` | Use the current default visibility configuration |
 
-Dùng `ANY` cho field giúp serialize/deserialize private field mà không cần getter/setter. Tuy nhiên, nó cũng khiến mọi field phù hợp trở thành một phần của hợp đồng JSON. Khi class thêm field nội bộ, dữ liệu trao đổi có thể thay đổi ngoài ý muốn. Vì vậy, field-based visibility phù hợp hơn với DTO được kiểm soát rõ ràng; không nên bật rộng cho toàn ứng dụng nếu các entity có nhiều trạng thái nội bộ.
+Using `ANY` for fields makes it possible to serialize/deserialize private fields without getters/setters. However, it also makes every eligible field part of the JSON contract. When an internal field is added to the class, the exchanged data can change unintentionally. Therefore, field-based visibility is better suited for tightly controlled DTOs; it should not be enabled globally across an application if entities contain many internal states.
 
-### 5.2. Cấu hình visibility trên mapper trong Jackson 2.x
+### 5.2. Configuring visibility on a mapper in Jackson 2.x
 
-Nếu muốn áp dụng quy tắc cho toàn mapper, có thể dùng:
+If you want to apply the rules across an entire mapper, you can use:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -348,17 +348,17 @@ mapper.setVisibility(PropertyAccessor.IS_GETTER, JsonAutoDetect.Visibility.NONE)
 mapper.setVisibility(PropertyAccessor.SETTER, JsonAutoDetect.Visibility.NONE);
 ```
 
-Cấu hình này khiến mapper dùng field làm accessor tự động và tắt auto-detection getter/setter. Hãy cân nhắc ảnh hưởng đến mọi class được mapper xử lý, bao gồm class thư viện và kiểu lồng nhau.
+This configuration makes the mapper use fields as automatic accessors and disables auto-detection of getters/setters. Consider the impact on all classes processed by the mapper, including library classes and nested types.
 
-Nếu chỉ muốn một class có visibility khác, `@JsonAutoDetect` thường dễ kiểm soát phạm vi hơn. Nếu dự án dùng mapper chung cho nhiều hợp đồng, nên tránh cấu hình visibility toàn cục quá rộng.
+If only one class needs different visibility, `@JsonAutoDetect` is usually easier to scope. If a project shares one mapper across many contracts, avoid overly broad global visibility settings.
 
-## 6. Dùng annotation để chỉ rõ property
+## 6. Using annotations to specify properties explicitly
 
-Annotation giúp Jackson hiểu ý định của ứng dụng khi quy ước JavaBean không đủ rõ.
+Annotations help Jackson understand application intent when JavaBean conventions are not clear enough.
 
-### 6.1. @JsonProperty: đặt tên và đánh dấu property
+### 6.1. @JsonProperty: naming and marking a property
 
-`@JsonProperty` có thể dùng trên field, getter, setter hoặc tham số constructor. Nó có thể đánh dấu một member là property và xác định tên bên ngoài:
+`@JsonProperty` can be used on a field, getter, setter, or constructor parameter. It can mark a member as a property and specify the external name:
 
 ```java
 public class User {
@@ -374,13 +374,13 @@ public class User {
 }
 ```
 
-Khi serialize, tên JSON của các property được đánh dấu là `user_id` và `display_name`. Annotation trên field private cũng có thể khiến field được nhận diện dù field visibility mặc định không tự chọn nó.
+When serializing, the JSON names of the marked properties are `user_id` and `display_name`. An annotation on a private field can also cause the field to be recognized even if default field visibility does not auto-select it.
 
-Khi cùng một property có nhiều accessor, nên giữ tên tường minh nhất quán hoặc đặt annotation ở vị trí thể hiện rõ hợp đồng. Tránh đặt các tên khác nhau trên field/getter/setter nếu không chủ ý tạo property tách biệt.
+When the same property has multiple accessors, keep the explicit name consistent or place the annotation where it clearly expresses the contract. Avoid placing different names on the field/getter/setter unless you intentionally want separate properties.
 
-### 6.2. @JsonGetter và @JsonSetter
+### 6.2. @JsonGetter and @JsonSetter
 
-Hai annotation này làm rõ vai trò method:
+These two annotations clarify method roles:
 
 ```java
 public class User {
@@ -398,11 +398,11 @@ public class User {
 }
 ```
 
-Ví dụ cho thấy method không cần tên theo JavaBean convention nếu được đánh dấu tường minh. `@JsonGetter` xác định method cung cấp giá trị khi serialize; `@JsonSetter` xác định method nhận giá trị khi deserialize.
+The example shows that methods do not need names following the JavaBean convention if they are explicitly annotated. `@JsonGetter` designates the method that provides the value during serialization; `@JsonSetter` designates the method that receives the value during deserialization.
 
-### 6.3. @JsonIgnore và quyền đọc/ghi
+### 6.3. @JsonIgnore and read/write access
 
-`@JsonIgnore` có thể loại bỏ một property khỏi quá trình data binding:
+`@JsonIgnore` can exclude a property from data binding:
 
 ```java
 public class User {
@@ -417,9 +417,9 @@ public class User {
 }
 ```
 
-Annotation đặt trên một accessor thường tác động đến toàn bộ logical property, kể cả accessor tương ứng. Đây là điểm cần nhớ khi field, getter và setter cùng thuộc một property.
+An annotation placed on one accessor usually affects the entire logical property, including corresponding accessors. This is important to remember when a field, getter, and setter belong to the same property.
 
-Nếu cần một property chỉ đọc hoặc chỉ ghi theo góc nhìn JSON, dùng `@JsonProperty(access = ...)`:
+If you need a property to be read-only or write-only from the JSON perspective, use `@JsonProperty(access = ...)`:
 
 ```java
 public class RegistrationRequest {
@@ -433,18 +433,18 @@ public class RegistrationRequest {
 }
 ```
 
-- `READ_ONLY`: Jackson có thể xuất property từ object ra JSON nhưng không nhận giá trị đó từ JSON đầu vào.
-- `WRITE_ONLY`: Jackson nhận property từ JSON đầu vào nhưng không xuất nó khi serialize.
-- `READ_WRITE`: cho phép cả hai chiều.
-- `AUTO`: để Jackson áp dụng quy tắc mặc định.
+- `READ_ONLY`: Jackson can output the property from the object to JSON, but does not accept that value from input JSON.
+- `WRITE_ONLY`: Jackson accepts the property from input JSON, but does not output it during serialization.
+- `READ_WRITE`: allows both directions.
+- `AUTO`: lets Jackson apply the default rules.
 
-Ví dụ, password thường là dữ liệu đầu vào và không được xuất ngược trong response. ID do server tạo có thể là dữ liệu chỉ đọc từ góc nhìn client.
+For example, a password is usually input data and must not be echoed back in the response. A server-generated ID can be read-only data from the client's perspective.
 
-## 7. Đổi tên property bằng naming strategy
+## 7. Renaming properties with a naming strategy
 
-Auto-detection tạo tên logic ban đầu, còn naming strategy chuyển tên đó sang quy ước của định dạng trao đổi dữ liệu.
+Auto-detection produces the initial logical name, while a naming strategy translates that name to the convention of the data exchange format.
 
-Ví dụ Java dùng camelCase:
+For example, Java uses camelCase:
 
 ```java
 public class UserProfile {
@@ -453,7 +453,7 @@ public class UserProfile {
 }
 ```
 
-Nếu API yêu cầu snake_case, có thể cấu hình:
+If the API requires snake_case, you can configure:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -461,7 +461,7 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Kết quả tên JSON sẽ là:
+The resulting JSON names will be:
 
 ```json
 {
@@ -470,7 +470,7 @@ Kết quả tên JSON sẽ là:
 }
 ```
 
-Có thể áp dụng ở cấp class bằng `@JsonNaming`:
+It can be applied at the class level with `@JsonNaming`:
 
 ```java
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -480,13 +480,13 @@ public class UserProfile {
 }
 ```
 
-Khi cần một tên cụ thể khác với naming strategy, dùng `@JsonProperty("...")` để xác định tên external property. Trong Jackson 2.x, tên được chỉ định tường minh thường không bị naming strategy đổi lại, trừ khi bật `MapperFeature.ALLOW_EXPLICIT_PROPERTY_RENAMING`.
+When a specific name is needed that differs from the naming strategy, use `@JsonProperty("...")` to specify the external property name. In Jackson 2.x, an explicitly specified name is usually not transformed again by the naming strategy, unless `MapperFeature.ALLOW_EXPLICIT_PROPERTY_RENAMING` is enabled.
 
-Không nên nhầm naming strategy với visibility: naming strategy chỉ đổi tên property đã được nhận diện, không khiến một private field vốn không được phát hiện tự động trở thành property.
+Do not confuse naming strategy with visibility: a naming strategy only renames properties that have already been recognized; it does not turn a private field that is not auto-detected into a property.
 
-## 8. Ví dụ tổng hợp: một property qua hai chiều
+## 8. Combined example: one property across both directions
 
-Xét DTO sau:
+Consider the following DTO:
 
 ```java
 public class CustomerRequest {
@@ -523,7 +523,7 @@ public class CustomerRequest {
 }
 ```
 
-Có thể cấu hình mapper với snake_case cho các property còn lại:
+You can configure a mapper with snake_case for the remaining properties:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -531,7 +531,7 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Với object có `firstName = "An"`, `email = "an@example.test"`, `password = "secret"`, JSON đầu ra có thể là:
+For an object with `firstName = "An"`, `email = "an@example.test"`, and `password = "secret"`, the output JSON can be:
 
 ```json
 {
@@ -540,15 +540,15 @@ Với object có `firstName = "An"`, `email = "an@example.test"`, `password = "s
 }
 ```
 
-Property `password` không xuất hiện do được đánh dấu `WRITE_ONLY`. Khi deserialize, Jackson vẫn nhận giá trị password từ JSON và gọi setter tương ứng. `email_address` được đặt tên tường minh, còn `firstName` được naming strategy chuyển thành `first_name`.
+The `password` property does not appear because it is marked `WRITE_ONLY`. During deserialization, Jackson still accepts the password value from JSON and calls the corresponding setter. `email_address` is explicitly named, while `firstName` is converted by the naming strategy to `first_name`.
 
-Ví dụ này minh họa ba bước riêng: Jackson nhận diện accessor, ghép accessor thành property logic, rồi áp dụng tên và quyền đọc/ghi cho property đó.
+This example illustrates three separate steps: Jackson recognizes accessors, merges accessors into a logical property, and then applies naming and read/write access to that property.
 
-## 9. Một số trường hợp đặc biệt cần nhận biết
+## 9. Special cases to be aware of
 
-### 9.1. Getter tính toán có thể trở thành property ngoài dự kiến
+### 9.1. Computed getters can become unexpected properties
 
-Một method như `getDisplayLabel()` có thể bị nhận diện là property dù không có field tương ứng:
+A method like `getDisplayLabel()` can be recognized as a property even without a corresponding field:
 
 ```java
 public String getDisplayLabel() {
@@ -556,22 +556,22 @@ public String getDisplayLabel() {
 }
 ```
 
-Nếu đây là dữ liệu dẫn xuất không muốn đưa vào JSON, đánh dấu `@JsonIgnore` hoặc dùng DTO riêng. Không nên giả định Jackson chỉ serialize các field đã khai báo.
+If this is derived data that you do not want included in JSON, mark it with `@JsonIgnore` or use a separate DTO. Do not assume Jackson only serializes declared fields.
 
-### 9.2. Overloaded setter
+### 9.2. Overloaded setters
 
-Một class có nhiều method cùng tên nhưng khác kiểu tham số có thể khiến Jackson khó chọn mutator:
+A class with multiple methods sharing the same name but taking different parameter types can make it difficult for Jackson to choose a mutator:
 
 ```java
 public void setAmount(BigDecimal amount) { ... }
 public void setAmount(String amount) { ... }
 ```
 
-Khi cần overload, hãy khai báo rõ kiểu dữ liệu và annotation thích hợp; tốt hơn nữa là giữ một setter không mơ hồ cho một JSON property. Nếu cần nhiều cách chuyển đổi đầu vào, dùng custom deserializer để thể hiện quy tắc rõ ràng.
+When overloading is necessary, clearly declare the data type and appropriate annotations; better yet, keep a single unambiguous setter for one JSON property. If multiple input conversions are needed, use a custom deserializer to express the rules explicitly.
 
-### 9.3. Collection getter không có setter
+### 9.3. Collection getter without a setter
 
-Với một collection đã được khởi tạo:
+For an already-initialized collection:
 
 ```java
 public class Cart {
@@ -583,29 +583,29 @@ public class Cart {
 }
 ```
 
-Jackson 2.x có thể dùng getter để lấy collection hiện hữu rồi thêm các phần tử từ JSON nếu `USE_GETTERS_AS_SETTERS` được bật. Nếu collection là immutable hoặc getter trả về bản sao, cách này không phù hợp. Khi cần kiểm soát chính xác, cung cấp setter hoặc creator rõ ràng.
+Jackson 2.x can use the getter to obtain the existing collection and add elements from JSON if `USE_GETTERS_AS_SETTERS` is enabled. If the collection is immutable or the getter returns a copy, this approach is not suitable. When exact control is needed, provide an explicit setter or creator.
 
-### 9.4. Java record
+### 9.4. Java records
 
-Record không dùng getter theo JavaBean convention. Component `name` tạo accessor `name()`, không phải `getName()`. Jackson hỗ trợ record trong các phiên bản hiện đại; khi deserialize, mapper dùng canonical constructor cùng tên component. Với hệ thống dùng Jackson cũ, cần kiểm tra phiên bản tối thiểu và hành vi record cụ thể trước khi áp dụng.
+Records do not use getters following the JavaBean convention. A component `name` generates an accessor `name()`, not `getName()`. Jackson supports records in modern versions; during deserialization, the mapper uses the canonical constructor along with component names. For systems using older Jackson versions, check the minimum version and specific record behavior before adopting it.
 
-### 9.5. Lombok và code được sinh tự động
+### 9.5. Lombok and generated code
 
-Nếu Lombok sinh `getName()` và `setName(...)`, Jackson thường nhìn thấy bytecode method như các method Java thông thường. Tuy nhiên, vị trí annotation được Lombok sao chép hoặc không sao chép có thể ảnh hưởng kết quả introspection. Khi property biến mất sau khi thêm Lombok hoặc đổi annotation, hãy kiểm tra bytecode và cấu hình annotation target thay vì chỉ nhìn source field.
+If Lombok generates `getName()` and `setName(...)`, Jackson typically sees the bytecode methods like normal Java methods. However, where annotations are copied or not copied by Lombok can affect introspection results. When a property disappears after adding Lombok or changing annotations, inspect the bytecode and annotation target configuration rather than looking only at the source field.
 
-## 10. Cách chẩn đoán property không xuất hiện hoặc không đọc được
+## 10. How to diagnose a property that does not appear or cannot be read
 
-Khi một property không xuất hiện trong JSON hoặc Jackson báo không thể gán giá trị, hãy lần lượt kiểm tra:
+When a property does not appear in JSON or Jackson reports that it cannot assign a value, check in order:
 
-1. **Tên member:** method có đúng dạng `getXxx()`, `isXxx()`, `setXxx(...)` không? Getter có tham số hoặc trả về `void` không? Is-getter có trả về boolean/Boolean không?
-2. **Visibility:** field/getter/setter có đạt visibility mặc định hoặc được mở bằng `@JsonAutoDetect`/mapper configuration không?
-3. **Hợp nhất property:** field, getter và setter có cùng logical name không? Có annotation đặt tên khác nhau hoặc overloaded setter gây xung đột không?
-4. **Annotation:** có `@JsonIgnore`, `@JsonProperty(access=...)`, `@JsonInclude` hoặc mix-in nào tác động đến property không?
-5. **Chiều thao tác:** lỗi xảy ra khi serialize hay deserialize? Property có accessor đọc hay mutator ghi tương ứng không?
-6. **Naming strategy:** JSON đang dùng camelCase, snake_case hay tên được chỉ định bởi `@JsonProperty`? Tên đầu vào có khớp external property name không?
-7. **Cấu hình mapper thực tế:** ứng dụng đang dùng mapper nào? Mapper do framework tạo có cấu hình khác mapper tự tạo không? Mapper đã được cấu hình xong trước khi sử dụng chưa?
+1. **Member name:** does the method match `getXxx()`, `isXxx()`, `setXxx(...)`? Does the getter have parameters or return `void`? Does the is-getter return `boolean`/`Boolean`?
+2. **Visibility:** does the field/getter/setter meet default visibility or is it opened by `@JsonAutoDetect`/mapper configuration?
+3. **Property merging:** do the field, getter, and setter share the same logical name? Are there conflicting naming annotations or overloaded setters?
+4. **Annotations:** are `@JsonIgnore`, `@JsonProperty(access=...)`, `@JsonInclude`, or mix-ins affecting the property?
+5. **Operation direction:** does the error occur during serialization or deserialization? Does the property have a corresponding read accessor or write mutator?
+6. **Naming strategy:** does the JSON use camelCase, snake_case, or a name specified by `@JsonProperty`? Does the input name match the external property name?
+7. **Actual mapper configuration:** which mapper is the application using? Does the framework-created mapper have a different configuration from a manually created mapper? Was the mapper finished being configured before use?
 
-Có thể bật log hoặc viết một test nhỏ để xác định JSON thực tế:
+You can enable logging or write a small test to verify the actual JSON:
 
 ```java
 @Test
@@ -621,18 +621,17 @@ void shouldSerializeCustomer() throws Exception {
 }
 ```
 
-Test nên kiểm tra hợp đồng JSON mà ứng dụng cần, thay vì phụ thuộc vào việc Jackson đã gọi một method nội bộ cụ thể nào. Nếu property phải đọc được, thêm test deserialize và xác nhận giá trị trên object sau khi đọc.
+Tests should verify the JSON contract the application needs, rather than depending on which specific internal method Jackson called. If the property must be readable, add a deserialization test and verify the value on the object afterward.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Jackson nhận diện property từ field, getter, is-getter, setter và creator theo chữ ký, visibility, tên logic và annotation. Các thành viên cùng tên logic được ghép thành một property; getter/field thường cung cấp giá trị khi serialize, còn setter/field/creator giúp deserialize. Vì vậy, khả năng đọc và ghi của một property có thể khác nhau.
+Jackson recognizes properties from fields, getters, is-getters, setters, and creators based on signatures, visibility, logical names, and annotations. Members with the same logical name are merged into a single property; getters/fields usually provide the value during serialization, while setters/fields/creators assist with deserialization. Therefore, a property's readability and writability can differ.
 
-Khi thiết kế DTO, hãy dùng JavaBean convention rõ ràng, đặt annotation khi hợp đồng JSON cần tên hoặc quyền truy cập cụ thể, và giới hạn visibility theo đúng phạm vi. Nếu property biến mất, hãy xác định chiều serialize/deserialization trước, sau đó kiểm tra chữ ký accessor, visibility, annotation và mapper thực tế.
+When designing DTOs, use clear JavaBean conventions, place annotations when the JSON contract requires specific names or access permissions, and keep visibility tightly scoped. If a property disappears, identify the serialization/deserialization direction first, then inspect accessor signatures, visibility, annotations, and the actual mapper.
 
-## Tài liệu tham khảo
+## References
 
-- [Jackson Annotations — Property naming, visibility và accessor annotations](https://github.com/FasterXML/jackson-annotations/wiki/Jackson-Annotations)
+- [Jackson Annotations — Property naming, visibility, and accessor annotations](https://github.com/FasterXML/jackson-annotations/wiki/Jackson-Annotations)
 - [Jackson Databind — Mapper Features](https://github.com/FasterXML/jackson-databind/wiki/Mapper-Features)
 - [Jackson 2.21 — JsonAutoDetect API](https://javadoc.io/static/com.fasterxml.jackson.core/jackson-annotations/2.21/com/fasterxml/jackson/annotation/JsonAutoDetect.html)
 - [Jackson 3.1 — MapperFeature API](https://javadoc.io/static/tools.jackson.core/jackson-databind/3.1.0/tools.jackson.databind/tools/jackson/databind/MapperFeature.html)
-

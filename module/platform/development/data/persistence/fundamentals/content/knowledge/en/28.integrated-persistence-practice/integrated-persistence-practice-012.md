@@ -1,233 +1,233 @@
-# Hoàn thiện tiêu chí lựa chọn công nghệ, bộ kiểm thử và hướng dẫn vận hành
+# Finalizing Technology Selection Criteria, Test Suites, and Operational Runbooks
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Biến yêu cầu nghiệp vụ và phi chức năng thành **tiêu chí lựa chọn công nghệ có thể kiểm chứng**, thay vì chọn database, framework hoặc cache theo mức độ quen thuộc.
-- Đánh giá riêng **hệ lưu trữ có thẩm quyền**, **cách Java truy cập persistence** và **các thành phần phụ trợ** như cache, search, broker; lập ma trận so sánh có trọng số, rủi ro và giả định.
-- Hoàn thiện một bản thiết kế persistence có schema, bất biến, giao dịch, concurrency, idempotency, ranh giới ứng dụng, security và kế hoạch tiến hóa lược đồ.
-- Xây dựng **bộ kiểm thử chấp nhận** từ unit test, integration test PostgreSQL thật, test cạnh tranh, migration, lỗi kết nối, hiệu năng đến phục hồi dữ liệu.
-- Lập **runbook vận hành** với cách quan sát, ngưỡng cảnh báo, cách chẩn đoán sự cố, thao tác khôi phục, cổng mở traffic và điều kiện dừng.
-- Đóng gói bằng chứng quyết định thành một **hồ sơ bàn giao có owner, SLO, RPO/RTO, rủi ro còn lại và kết quả kiểm thử**, đủ để review trước khi đưa hệ thống vào production.
+- Turn functional and non-functional requirements into **verifiable technology selection criteria**, rather than picking databases, frameworks, or caches out of familiarity.
+- Evaluate separately the **authoritative data store**, **Java persistence access layer**, and **auxiliary components** such as caches, search, and brokers; build a weighted scoring matrix with risks and assumptions.
+- Finalize a persistence design complete with schemas, invariants, transactions, concurrency, idempotency, application boundaries, security, and schema evolution plans.
+- Assemble an **acceptance test suite** spanning unit tests, real PostgreSQL integration tests, concurrency tests, migrations, connection failures, performance benchmarks, and data recovery.
+- Write an **operational runbook** detailing observability, alert thresholds, diagnostics, recovery steps, traffic-opening gates, and stop conditions.
+- Package decision evidence into a **handoff dossier with owners, SLOs, RPO/RTO, open risks, and test results**, ready for production-readiness review.
 
-## 1. Bối cảnh thực hành: hệ thống giữ hàng cho đơn đặt mua
+## 1. Practice Context: Inventory Reservation System for Purchase Orders
 
-Giả sử nhóm Java xây dựng dịch vụ **giữ tồn kho** cho một nền tảng thương mại điện tử nhiều tenant. Dịch vụ nhận yêu cầu giữ số lượng sản phẩm cho đơn hàng, trả mã reservation và phát sự kiện cho hệ thống đặt hàng.
+Suppose a Java team is building an **inventory reservation** service for a multi-tenant e-commerce platform. The service receives requests to reserve product quantities for orders, returns a reservation ID, and emits events to the order system.
 
-Các ràng buộc nghiệp vụ minh họa:
+Illustrative business constraints:
 
-1. Mỗi `tenant_id` sở hữu tồn kho và reservation của mình; không được đọc/ghi chéo tenant.
-2. Với mỗi sản phẩm, `available >= 0` và `reserved >= 0` sau mọi transaction đã commit.
-3. Hai yêu cầu đồng thời không được cùng giữ một đơn vị tồn kho cuối cùng.
-4. Retry cùng `request_key` và **cùng payload** không tạo hai reservation hay trừ tồn hai lần.
-5. Một reservation được chấp nhận và việc giảm tồn phải commit **nguyên tử** trong PostgreSQL.
-6. Sự kiện `StockReserved` có thể được gửi tới broker sau commit, không được gửi như một side effect chưa có bản ghi nguồn tương ứng.
-7. API không được gọi hệ thống thanh toán trong transaction giữ khóa tồn kho.
+1. Each `tenant_id` owns its inventory and reservations; cross-tenant reads or writes are forbidden.
+2. For every product, `available >= 0` and `reserved >= 0` after every committed transaction.
+3. Two concurrent requests must never reserve the same final unit of stock.
+4. Retrying with the same `request_key` and **same payload** never creates two reservations or deducts stock twice.
+5. An accepted reservation and its stock deduction must commit **atomically** in PostgreSQL.
+6. The `StockReserved` event may publish to a broker post-commit, never as a side effect lacking a matching source record.
+7. The API must never call payment services inside a transaction holding inventory locks.
 
-Yêu cầu phi chức năng **giả định để luyện thiết kế**:
+**Hypothetical** non-functional targets for design practice:
 
-| Mục tiêu | Giá trị minh họa | Đo bằng gì? |
+| Target | Illustrative Value | How It Is Measured |
 | --- | --- | --- |
-| Tải bình thường / đỉnh | 100 / 300 yêu cầu giữ hàng mỗi giây | Completed requests/s, offered load, peak profile |
-| Latency API | p95 dưới 250 ms ở tải mục tiêu | Histogram end-to-end, kể cả lỗi/timeout được báo riêng |
-| Tỷ lệ lỗi hạ tầng | Dưới 0,1% trong cửa sổ SLO quy định | Counter theo outcome, loại trừ lỗi nghiệp vụ theo hợp đồng |
-| Consistency | Không bán vượt và không tạo trùng | SQL invariant, kiểm thử cạnh tranh, idempotency |
-| Durability | Reservation được xác nhận tuân cam kết commit của cấu hình DB | WAL/commit và thử crash/failover, không chỉ HTTP 200 |
-| RPO khi mất môi trường | 5 phút | Mốc dữ liệu phục hồi được xác minh |
-| RTO cho write API | 60 phút | Từ mốc sự cố quy định đến khi **ghi an toàn** được mở lại |
-| Bảo mật | Phân tách tenant; không log token hoặc raw PII | Test quyền, test canary qua log/trace |
-| Evolution | Rolling deploy hai phiên bản ứng dụng vẫn chạy được | Compatibility matrix và test migration |
+| Normal / peak load | 100 / 300 reservation requests/sec | Completed req/s, offered load, peak profile |
+| API latency | p95 under 250 ms at target load | End-to-end histogram, reporting errors/timeouts separately |
+| Infrastructure error rate | Under 0.1% within defined SLO window | Outcome counters excluding contract business rejections |
+| Consistency | Zero overselling and zero duplicates | SQL invariants, concurrency tests, idempotency checks |
+| Durability | Confirmed reservations honor DB commit settings | WAL/commit and crash/failover drills, not just HTTP 200 |
+| RPO on environment loss | 5 minutes | Verified recoverable data point |
+| Write API RTO | 60 minutes | From declared outage until **safe writes** reopen |
+| Security | Tenant isolation; no tokens or raw PII in logs | Authorization tests, log/trace canary checks |
+| Evolution | Rolling deploy keeps two app versions running | Compatibility matrix and migration tests |
 
-Các con số là **giả thiết bài học**, không phải giá trị chung cho mọi hệ thống. Trong thực tế, product owner, vận hành và nhóm an toàn dữ liệu phải xác nhận. Một mục tiêu RPO 5 phút không được coi là đạt chỉ vì có lịch backup mỗi 5 phút; phải **phục hồi được dữ liệu theo mốc đó** và có diễn tập.
+These numbers are **practice assumptions**, not universal defaults. In real systems, product owners, operations, and data-security teams must sign off. A 5-minute RPO is not met simply by scheduling 5-minute backups—you must prove **data restores to that point** through drills.
 
-### Mức độ cần thiết của bản thiết kế
+### Scope of the Design Package
 
-Đây là bài **Thực hành tổng hợp** thuộc module `DATA_PERSISTENCE_FUNDAMENTALS`. Người học sẽ kết nối lựa chọn mô hình dữ liệu, schema/index, JDBC/JPA, transaction/isolation, khóa, xử lý lỗi, bảo mật, quan sát hiệu năng và sao lưu/khôi phục. Mục tiêu không phải tự động đưa vào hệ thống mọi công nghệ; mục tiêu là **chọn thành phần ít phức tạp nhất đáp ứng được các bất biến đã tuyên bố**.
+This is an **Integrated Persistence Practice** lesson in `DATA_PERSISTENCE_FUNDAMENTALS`. Learners integrate data modeling, schemas/indexes, JDBC/JPA, transactions/isolation, locking, error handling, security, performance observability, and backup/recovery. The goal is not cramming every technology into the stack, but **choosing the simplest architecture that satisfies all declared invariants**.
 
-## 2. Đầu ra phải bàn giao: một hồ sơ quyết định, test và runbook
+## 2. Final Deliverable: A Decision, Test, and Runbook Dossier
 
-Nhóm không chỉ bàn giao source code. Bộ hồ sơ cuối cùng gồm:
+Teams do not hand over source code alone. The complete dossier includes:
 
-| Thành phần | Nội dung tối thiểu | Điều kiện được duyệt |
+| Component | Minimum Contents | Approval Criterion |
 | --- | --- | --- |
-| **Yêu cầu & bất biến** | Use case, dữ liệu, quyền, tải, SLA/SLO, RPO/RTO | Mỗi yêu cầu có phép kiểm tra hoặc nguồn bằng chứng |
-| **Technology decision record** | Ứng viên, scoring, benchmark, giả định, lý do từ chối, rủi ro | Có owner, thời điểm và điều kiện xem xét lại |
-| **Kiến trúc & dữ liệu** | Sơ đồ, schema, khóa, index, repository port, transaction boundary | Không có trạng thái nghiệp vụ sai trong các lịch cạnh tranh đã xét |
-| **Bộ kiểm thử** | Unit, DB integration, concurrency, migration, security, perf, recovery | Có test tự động và bằng chứng cho bài diễn tập thủ công |
-| **Bản đo hiệu năng** | Workload, dataset, p50/p95/p99, throughput, error và utilization | Kết quả lặp được, đúng đơn vị, không bỏ request timeout |
-| **Runbook** | Triệu chứng → điều tra → hành động → stop/recovery/traffic gate | Người trực vận hành có thể thực hiện mà không suy đoán |
-| **Bảng rủi ro & quyết định** | Rủi ro mở, biện pháp giảm, owner, ngày review | Không tuyên bố “sẵn sàng” nếu có blocker chưa được chấp nhận |
+| **Requirements & invariants** | Use cases, data, permissions, load, SLA/SLO, RPO/RTO | Every requirement links to a test or evidence source |
+| **Technology decision record** | Candidates, scoring, benchmarks, assumptions, rejected options, risks | Assigned owner, timestamp, and revisit triggers |
+| **Architecture & data** | Diagrams, schema, locks, indexes, repository ports, transaction boundaries | Zero invalid business states across analyzed concurrency schedules |
+| **Test suite** | Unit, DB integration, concurrency, migration, security, perf, recovery | Automated tests plus evidence for manual drills |
+| **Performance report** | Workload, dataset, p50/p95/p99, throughput, errors, resource usage | Reproducible, right units, never drops timed-out requests |
+| **Runbook** | Symptoms → diagnosis → actions → stop/recovery/traffic gates | On-call engineer can execute without guessing |
+| **Risk & sign-off register** | Open risks, mitigations, owners, review dates | Never marked “ready” with unaccepted blockers |
 
-Sơ đồ dòng công việc:
+Workflow diagram:
 
 ```mermaid
 flowchart TD
-    R[Yêu cầu và bất biến] --> C[Tiêu chí chọn công nghệ]
+    R[Requirements and invariants] --> C[Technology selection criteria]
     C --> D[Architecture Decision Record]
-    D --> S[Schema + ports/adapters + transaction]
-    S --> T[Contract, integration và concurrency tests]
+    D --> S[Schema + ports/adapters + transactions]
+    S --> T[Contract, integration, and concurrency tests]
     T --> P[Load/failure/recovery drills]
-    P --> O[Runbook, SLO và cảnh báo]
+    P --> O[Runbook, SLOs, and alerts]
     O --> G{Production readiness gate}
-    G -->|FAIL| X[Sửa thiết kế hoặc ghi nhận blocker]
+    G -->|FAIL| X[Revise design or log blocker]
     X --> S
-    G -->|PASS| W[Rollout có canary và theo dõi]
+    G -->|PASS| W[Canary rollout with monitoring]
 ```
 
-**Nguyên tắc kiểm chứng:** mọi lời khẳng định quan trọng như “không oversell”, “idempotent”, “không mất dữ liệu đã xác nhận”, “migrate không downtime” đều phải gắn với **một bài test, một bằng chứng vận hành hoặc một giả định được công khai**.
+**Verification rule:** every strong claim like “no overselling,” “idempotent,” “zero lost confirmed data,” or “zero-downtime migration” must link to **a test, operational evidence, or an explicitly disclosed assumption**.
 
-## 3. Chốt phạm vi và phân loại yêu cầu trước khi so sánh công nghệ
+## 3. Locking Scope and Classifying Requirements Before Comparing Technologies
 
-### 3.1. Tách yêu cầu bắt buộc và yếu tố có thể tối ưu
+### 3.1. Separating Hard Requirements from Optimizable Criteria
 
-| Nhóm | Hard requirement / điều kiện loại | Tối ưu theo điểm số |
+| Area | Hard Requirement / Elimination Gate | Optimizable via Scoring |
 | --- | --- | --- |
-| Bất biến tồn kho | Atomic conditional update và ngăn `available < 0` | Latency khi cạnh tranh cao |
-| Giao dịch | Reservation và inventory cùng commit/rollback | Độ đơn giản khi debug, thao tác batch |
-| Dữ liệu | Unique `(tenant_id, request_key)`, cô lập tenant | Khả năng truy vấn báo cáo |
-| Phát event | Không tuyên bố phát đúng một lần nếu không có giao thức end-to-end | Độ trễ publish, độ dễ vận hành |
-| Bảo mật | Quyền tối thiểu, tham số hóa truy vấn, không leak secrets | Độ dễ audit và secret rotation |
-| Khôi phục | Phục hồi được trong giới hạn đã thống nhất | Chi phí replication/backup |
-| Năng lực nhóm | Có thể vận hành, khôi phục, cập nhật schema | Chi phí đào tạo và phát triển |
-| Hiệu năng | Đáp ứng tải và SLO khi đúng dữ liệu | Tiết kiệm CPU/IO/storage |
+| Stock invariant | Atomic conditional updates and preventing `available < 0` | Latency under high contention |
+| Transactions | Reservation and inventory commit/roll back together | Debugging simplicity, batching |
+| Data | Unique `(tenant_id, request_key)`, tenant isolation | Reporting query flexibility |
+| Event emission | Never claim exactly-once without end-to-end protocols | Publish latency, operational ease |
+| Security | Least privilege, parameterized queries, no leaked secrets | Ease of auditing and secret rotation |
+| Recovery | Recoverable within agreed bounds | Replication/backup cost |
+| Team capability | Able to operate, recover, and migrate schemas | Training and development cost |
+| Performance | Meets target load and SLO while staying accurate | CPU/IO/storage efficiency |
 
-**Không dùng bảng điểm để “bù” cho vi phạm hard requirement.** Một database có độ trễ đọc tốt nhưng không đáp ứng được việc giữ tồn kho nguyên tử theo mô hình đã chọn phải bị loại cho **nguồn tồn kho có thẩm quyền**, cho dù tổng điểm hiệu năng cao.
+**Never let high scores “compensate” for failing a hard requirement.** A database with great read latency that cannot perform atomic stock reservations under the chosen model must be disqualified as the **authoritative inventory store**, regardless of its overall score.
 
-### 3.2. Tách ba quyết định độc lập
+### 3.2. Separating Three Independent Decisions
 
-**Quyết định A — Nơi giữ dữ liệu có thẩm quyền:** PostgreSQL quan hệ, một distributed SQL DBMS có transaction phù hợp, hoặc một data store khác được chứng minh đúng với bất biến.
+**Decision A — Authoritative data store:** relational PostgreSQL, a suitable transactional distributed SQL DBMS, or another store proven against the invariants.
 
-**Quyết định B — Java truy cập dữ liệu bằng gì:** JDBC, JPA/Hibernate, jOOQ hoặc một adapter khác. Đây là lựa chọn **tầng truy cập**, không phải thay thế trực tiếp cho lựa chọn database.
+**Decision B — Java data-access layer:** JDBC, JPA/Hibernate, jOOQ, or another adapter. This is an **access-layer choice**, not a substitute for choosing the database.
 
-**Quyết định C — Thành phần phụ trợ:** Redis cache, full-text search, broker, CDC, object storage. Một cache có thể giảm độ trễ đọc, nhưng **không tự trở thành nguồn kiểm soát tồn kho** nếu không thiết kế lại hợp đồng nhất quán và ghi.
+**Decision C — Auxiliary components:** Redis cache, full-text search, brokers, CDC, object storage. A cache lowers read latency, yet **cannot act as the stock reservation authority** without redesigning write and consistency contracts.
 
-Vì vậy tránh một bảng duy nhất so sánh “PostgreSQL”, “JPA”, “Redis” và “Kafka” như bốn đáp án cạnh tranh cho cùng một nhu cầu; chúng giải quyết những vấn đề khác nhau.
+Avoid putting “PostgreSQL,” “JPA,” “Redis,” and “Kafka” in one table as four competing answers to the same question; they solve different problems.
 
-### 3.3. Câu hỏi khám phá bắt buộc
+### 3.3. Mandatory Discovery Questions
 
-1. Tồn kho và reservation có thể đặt **trong cùng một database transaction** không?
-2. Có bao nhiêu tenant/SKU nóng và mức contention thực tế là bao nhiêu?
-3. Yêu cầu uniqueness được bảo vệ **trong tenant** hay toàn hệ thống?
-4. Mất primary, AZ hoặc region đòi hỏi mức dữ liệu mới đến đâu? Có WAL archive/backup/replica được diễn tập không?
-5. Có yêu cầu multi-region active-active thật hay chỉ cần một region dự phòng?
-6. Tác vụ nào đi ra ngoài DB: payment, email, event broker hoặc search?
-7. Ai đang vận hành công nghệ đó, và có quyền/khả năng xử lý deadlock, corruption, backup restore hay không?
-8. Những phiên bản Java nào sẽ cùng truy cập schema trong rolling deployment?
+1. Can inventory and reservations live **inside one database transaction**?
+2. How many hot tenants/SKUs exist and what is the actual contention level?
+3. Is uniqueness scoped **per tenant** or globally?
+4. When losing a primary, AZ, or region, how fresh must recovered data be? Are WAL archives, backups, and replicas rehearsed?
+5. Is true multi-region active-active required, or simply a standby failover region?
+6. Which actions exit the DB: payments, emails, event brokers, or search?
+7. Who operates the technology, and do they have permissions and skills for deadlocks, corruption, and restores?
+8. Which Java versions will access the schema simultaneously during rolling deployments?
 
-Nếu không biết phân phối SKU nóng, chọn sharding hoặc tăng connection pool **không có cơ sở**. Nếu không biết RTO/RPO thực tế, không thể kết luận phương án replication/backup có đáp ứng yêu cầu.
+Without knowing hot-SKU distributions, choosing sharding or enlarging pools **has no basis**. Without knowing target RTO/RPO, you cannot conclude whether a replication/backup setup suffices.
 
-## 4. Đánh giá công nghệ có trọng số, ràng buộc và bằng chứng
+## 4. Weighted Technology Evaluation with Constraints and Evidence
 
-### 4.1. Chọn ứng viên đáp ứng được bản chất bài toán
+### 4.1. Shortlisting Candidates That Fit the Problem
 
-Ví dụ ba nhóm ứng viên lưu trữ cho nguồn tồn kho:
+Three candidate classes for the authoritative stock store:
 
-| Phương án | Điểm mạnh có thể có | Câu hỏi rủi ro phải chứng minh |
+| Option | Potential Strengths | Risk Questions Requiring Proof |
 | --- | --- | --- |
-| **PostgreSQL một primary có replica và WAL backup** | ACID cục bộ, constraint, SQL, locking, công cụ quan sát/backup phong phú | Năng lực tại SKU nóng, HA/RPO/RTO, vận hành index/schema và storage |
-| **Distributed SQL với giao dịch phù hợp** | Có thể mở rộng node và che một phần cơ chế phân bố | Semantics isolation/unique toàn cụm, latency cross-region, chi phí, recovery và mức hỗ trợ của driver |
-| **Document/KV store có conditional write** | Mô hình truy cập khóa cụ thể có thể đơn giản, scale phù hợp workload | Transaction qua nhiều đối tượng, constraints, consistency, câu hỏi báo cáo và migration |
+| **Single-primary PostgreSQL with replicas & WAL backups** | Local ACID, constraints, SQL, locking, rich observability/backup tooling | Throughput on hot SKUs, HA/RPO/RTO, index/schema/storage ops |
+| **Distributed SQL with suitable transactions** | Node scaling and abstracted distribution | Cluster-wide isolation/unique semantics, cross-region latency, cost, recovery, driver maturity |
+| **Document/KV store with conditional writes** | Simple key-access patterns, workload-friendly scaling | Multi-object transactions, constraints, consistency, reporting queries, migrations |
 
-Không nên tuyên bố “mọi NoSQL không có transaction” hoặc “mọi distributed SQL đều serializable”. Khả năng khác nhau theo **sản phẩm, phiên bản, cấu hình, topology, mức consistency và cách tổ chức dữ liệu**. Mỗi ứng viên phải được kiểm tra bằng tình huống **hai request cùng tranh chấp một SKU** và bằng chứng thật cho recovery.
+Never generalize “no NoSQL has transactions” or “every distributed SQL is serializable.” Capabilities vary by **product, version, configuration, topology, consistency level, and data modeling**. Test every candidate against **two requests contending on one SKU** and real recovery evidence.
 
-Đề bài chọn **PostgreSQL** làm baseline vì tồn kho và reservation có thể được đặt trong **một transaction địa phương** với conditional `UPDATE`, `UNIQUE` và `CHECK`. Đây là một quyết định có điều kiện: nếu tải nóng vượt năng lực sau khi tối ưu hoặc yêu cầu đa vùng thay đổi, cần mở lại ADR.
+This lesson selects **PostgreSQL** as baseline because inventory and reservations fit inside **one local transaction** with conditional `UPDATE`, `UNIQUE`, and `CHECK`. That decision is conditional: if hot-key load exceeds capacity after tuning or multi-region active-active becomes mandatory, reopen the ADR.
 
-### 4.2. Bảng chấm điểm mẫu
+### 4.2. Sample Scoring Matrix
 
-Quy ước: `1` = chưa phù hợp, `5` = phù hợp tốt nhất theo dữ liệu đã đo. Trọng số cộng lại `100%`. Các điểm dưới đây **là giả định của một workshop**, không phải benchmark hoặc xếp hạng chung cho công nghệ.
+Scale: `1` = poor fit, `5` = best fit per measured evidence. Weights sum to `100%`. Scores below are **workshop assumptions**, not general benchmarks or rankings.
 
-| Tiêu chí | Trọng số | PostgreSQL một primary | Distributed SQL phù hợp | Document/KV candidate |
+| Criterion | Weight | Single-Primary PostgreSQL | Suitable Distributed SQL | Document/KV Candidate |
 | --- | ---: | ---: | ---: | ---: |
-| Giao dịch/consistency theo use case | 25% | 5 | 5 | 3 |
-| Truy vấn, constraint và migration | 15% | 5 | 4 | 3 |
-| Vận hành, debug, backup/restore | 20% | 4 | 3 | 3 |
-| Hiệu năng trên workload dự kiến | 15% | 4 | 3 | 4 |
-| Phân bố tải và mở rộng | 10% | 3 | 5 | 5 |
-| Năng lực hiện có của nhóm | 10% | 5 | 2 | 3 |
-| TCO, license và hạ tầng | 5% | 4 | 2 | 3 |
-| **Tổng điểm quy đổi / 5** | **100%** | **4,40** | **3,70** | **3,35** |
+| Transactions/consistency for use case | 25% | 5 | 5 | 3 |
+| Queries, constraints, and migrations | 15% | 5 | 4 | 3 |
+| Operations, debugging, backup/restore | 20% | 4 | 3 | 3 |
+| Performance on expected workload | 15% | 4 | 3 | 4 |
+| Load distribution and scaling | 10% | 3 | 5 | 5 |
+| Existing team expertise | 10% | 5 | 2 | 3 |
+| TCO, licensing, and infrastructure | 5% | 4 | 2 | 3 |
+| **Weighted Score / 5** | **100%** | **4.40** | **3.70** | **3.35** |
 
-Tính cho PostgreSQL:
+Calculation for PostgreSQL:
 
 \[
 S = \sum_i w_i s_i
-= 0{,}25(5) + 0{,}15(5) + 0{,}20(4)
- + 0{,}15(4) + 0{,}10(3) + 0{,}10(5) + 0{,}05(4)
-= 4{,}40.
+= 0.25(5) + 0.15(5) + 0.20(4)
+ + 0.15(4) + 0.10(3) + 0.10(5) + 0.05(4)
+= 4.40.
 \]
 
-Chú ý: bảng điểm **chỉ có ý nghĩa sau khi ứng viên vượt hard gate**. Nếu một hệ KV được thiết kế sao cho tồn kho và reservation nằm trong một aggregate atomic hợp lệ, điểm consistency có thể cao hơn. Nếu hệ thống cần active-active đa vùng với yêu cầu chặt, điểm một-primary có thể thấp hơn. Hãy chạy **sensitivity analysis** với trọng số và dữ liệu khác để xem quyết định có đổi không.
+Note: scoring tables **apply only after candidates pass hard gates**. If a KV store models inventory and reservations inside one atomic aggregate, its consistency score rises. If strict multi-region active-active is mandatory, single-primary scores lower. Run **sensitivity analysis** with varied weights and data to see whether the winner changes.
 
-### 4.3. Bằng chứng đi kèm điểm số
+### 4.3. Evidence Behind Scores
 
-| Tiêu chí | Bằng chứng tốt | Bằng chứng chưa đủ |
+| Criterion | Strong Evidence | Weak Evidence |
 | --- | --- | --- |
-| Atomicity | Test cạnh tranh trên database thật; transaction rollback; kiểm tra invariant | “Framework có `@Transactional`” |
-| Performance | Load test dataset đại diện, p95/p99, completed RPS và error rate | Một `SELECT` chạy 2 ms trên dữ liệu nhỏ |
-| Recoverability | Restore/PITR drill, điểm phục hồi và thời gian mở write đo được | Backup job báo “success” |
-| Operations | Runbook đã diễn tập lỗi pool, lock, WAL, migration | Câu trả lời “DBA xử lý được” |
-| Security | Role/tenant tests, SQL binding, leak canary, secret rotation | Chỉ có TLS hoặc disk encryption |
-| Maintainability | Migration compatibility test và code review ở adapter | Số dòng code CRUD ngắn |
+| Atomicity | Concurrency tests on real DB; tx rollback; invariant verification | “Framework has `@Transactional`” |
+| Performance | Load test on representative dataset, p95/p99, completed RPS, error rate | A 2 ms `SELECT` on tiny data |
+| Recoverability | Restore/PITR drill, measured recovery point and write-reopen time | Backup job reported “success” |
+| Operations | Rehearsed runbooks for pool, locks, WAL, migrations | “DBAs will handle it” |
+| Security | Role/tenant tests, SQL binding, leak canaries, secret rotation | Just TLS or disk encryption |
+| Maintainability | Migration compatibility tests and clean adapter code reviews | Short CRUD code lines |
 
-Nếu thiếu bằng chứng, ghi **UNKNOWN** và một action item để đo; không thay sự không chắc chắn bằng điểm cao.
+Where evidence is missing, mark **UNKNOWN** with an action item to measure—never substitute guesswork with optimistic scores.
 
-### 4.4. Chọn tầng truy cập Java riêng biệt
+### 4.4. Evaluating the Java Access Layer Separately
 
-| Tiêu chí | JDBC thuần | JPA/Hibernate |
+| Criterion | Plain JDBC | JPA/Hibernate |
 | --- | --- | --- |
-| Kiểm soát SQL và row count | Rõ, thích hợp write có điều kiện và retry chính xác | Có thể dùng native query/optimistic lock, nhưng cần hiểu flush/caching |
-| Mapping object | Phải viết và kiểm thử mapper | Tiện cho entity graph và CRUD |
-| Rủi ro N+1/lazy loading | Thường hiện rõ qua code nhiều query | Cần quan sát lazy loading, fetch plan và N+1 |
-| Kiểm soát transaction | Đòi hỏi transaction boundary cụ thể hoặc framework | `@Transactional` thuận tiện, nhưng phải hiểu phạm vi thật |
-| Tiến hóa schema | Native query phải cập nhật có kiểm soát | Entity mapping/query/version cũng phải giữ tương thích |
-| Vận hành/debug | SQL dễ gắn tên thao tác; boilerplate cao hơn | ORM telemetry và bind logging cần giới hạn PII |
+| SQL & row-count control | Explicit, ideal for conditional writes and exact retries | Supports native queries/optimistic locks, yet requires mastering flush/caching |
+| Object mapping | Manual mappers to write and test | Convenient for entity graphs and CRUD |
+| N+1 / lazy-loading risks | Usually obvious from explicit queries | Must monitor lazy loading, fetch plans, and N+1 |
+| Transaction control | Requires explicit boundaries or framework | `@Transactional` convenient, yet scope must be understood |
+| Schema evolution | Native queries must be updated deliberately | Entity mappings/queries/versions must also stay compatible |
+| Operations/debugging | Easy to label SQL operations; more boilerplate | ORM telemetry and bind logs must guard against PII |
 
-Trong ví dụ giữ hàng, chọn **JDBC với một transaction có điều kiện** để biểu diễn rõ `UPDATE ... WHERE available >= ?`. Một dự án có JPA vẫn có thể dùng repository adapter chạy native SQL cho đoạn critical path mà không cần viết lại toàn bộ ứng dụng.
+For reservation, we choose **JDBC with conditional transactions** to make `UPDATE ... WHERE available >= ?` explicit. A JPA-based codebase can still use a native-SQL repository adapter for this critical path without rewriting the entire application.
 
-### 4.5. Thành phần phụ trợ: chỉ thêm khi có lợi ích được đo
+### 4.5. Auxiliary Components: Add Only When Measurable Benefits Exist
 
-- **Broker + transactional outbox:** nếu cần phát `StockReserved` sau commit và chịu được at-least-once delivery. Consumer phải idempotent.
-- **Cache:** có thể dùng cho trang catalog hoặc đọc gần đúng, không được dùng một giá trị cache stale làm căn cứ duy nhất để chốt reservation.
-- **Search index:** phục vụ tìm kiếm sản phẩm, không nên làm nguồn có thẩm quyền của tồn kho.
-- **CDC:** hữu ích khi đồng bộ read model, nhưng phải có event contract, ordering/idempotency/recovery và observability.
-- **Sharding:** cân nhắc sau khi đã đo bottleneck và xác định invariant nào bị phá khi inventory, reservation và outbox nằm trên nhiều shard.
+- **Broker + transactional outbox:** if `StockReserved` must publish post-commit with at-least-once delivery tolerance and idempotent consumers.
+- **Cache:** suitable for catalog browsing or approximate views—never use stale cached stock as the sole authority for accepting reservations.
+- **Search index:** serves product search, not authoritative stock.
+- **CDC:** useful for syncing read models, requiring event contracts, ordering/idempotency/recovery, and observability.
+- **Sharding:** consider only after profiling bottlenecks and designing around cross-shard invariants for inventory, reservations, and outboxes.
 
-Nếu chưa có nhu cầu phát event, có thể chọn **không dùng broker**. Nếu chỉ cần tra cứu một khóa trong PostgreSQL đúng SLO, có thể **không dùng Redis**. “Ít hệ thống hơn” thường đồng nghĩa ít điểm cần đối soát sau sự cố.
+If no event emission is needed, choose **no broker**. If single-key PostgreSQL lookups already beat SLOs, choose **no Redis**. “Fewer moving parts” means fewer systems to reconcile after outages.
 
-## 5. Ghi lại quyết định thành một Architecture Decision Record
+## 5. Recording the Decision in an Architecture Decision Record
 
-Mẫu ADR ngắn có thể đưa vào hồ sơ bàn giao:
+Short ADR template for the handoff dossier:
 
 ```text
 ADR-001: Primary store and Java persistence strategy
-Status: ACCEPTED FOR PILOT (chưa phải production approval)
+Status: ACCEPTED FOR PILOT (not yet production approval)
 Context:
-  - Reservation và giảm available phải atomic trong cùng tenant/SKU.
-  - Tải mục tiêu 100 req/s, peak 300 req/s; SLA/SLO và RPO/RTO giả định.
+  - Reservation and available deduction must be atomic per tenant/SKU.
+  - Target load 100 req/s, peak 300 req/s; illustrative SLA/SLO & RPO/RTO.
 Decision:
-  - PostgreSQL là source of truth cho inventory, reservation, outbox.
-  - JDBC adapter thực hiện transaction và conditional UPDATE.
-  - Không giữ DB transaction khi gọi broker/payment/email.
-  - Outbox publisher at-least-once; consumer dedup bằng event ID.
+  - PostgreSQL is source of truth for inventory, reservation, outbox.
+  - JDBC adapter owns transactions and conditional UPDATEs.
+  - Never hold DB transactions across broker/payment/email calls.
+  - At-least-once outbox publisher; consumers dedup by event ID.
 Alternatives:
-  - Distributed SQL: cần chứng minh cross-region latency và TCO.
-  - Document/KV: chưa chứng minh invariant qua các object đã chọn.
+  - Distributed SQL: needs proof of cross-region latency and TCO.
+  - Document/KV: atomic multi-object invariants unverified for chosen model.
 Consequences:
-  + Constraint, transaction, index và WAL/backup có công cụ rõ.
-  - Một hot SKU có thể tạo contention; phải benchmark và điều tiết.
-  - Đội chịu trách nhiệm theo dõi pool, lock, replication, backup.
+  + Clear constraints, transactions, indexes, and WAL/backup tooling.
+  - Hot SKUs can contend; must benchmark and throttle.
+  - Team owns monitoring pools, locks, replication, and backups.
 Revisit when:
-  - p95 vượt SLO ở peak dù đã tối ưu, hoặc RPO/RTO thay đổi.
+  - p95 exceeds SLO at peak despite tuning, or RPO/RTO changes.
 Evidence:
-  - Test suite IDs, load report, restore drill ID (cập nhật khi chạy).
+  - Test suite IDs, load report, restore drill ID (updated upon execution).
 Owners:
   - Tech lead, data owner, SRE/DBA, security reviewer.
 ```
 
-**Giá trị của ADR nằm ở giả định và điều kiện xem xét lại**, không ở một điểm số “vĩnh viễn”. Khi số tenant tăng, dataset lớn lên, hoặc triển khai đa vùng trở thành yêu cầu bắt buộc, chạy lại benchmark và xem xét quyết định trên cùng tiêu chí.
+**An ADR's value lies in its assumptions and revisit triggers**, not a permanent score. When tenant counts jump, datasets grow, or multi-region becomes mandatory, re-benchmark and re-evaluate against the same criteria.
 
-## 6. Thiết kế ranh giới Java và giao dịch trước khi viết SQL
+## 6. Designing Java and Transaction Boundaries Before Writing SQL
 
 ```mermaid
 flowchart LR
@@ -238,21 +238,21 @@ flowchart LR
     AD --> DB[(Inventory + Reservation + Outbox)]
     DB --> POLL[Outbox publisher]
     POLL --> BROKER[Event broker]
-    BROKER --> CONSUMER[Order consumer có dedup]
-    UC -. Không gọi HTTP/payment trong DB transaction .-> X[External payment service]
+    BROKER --> CONSUMER[Deduplicating order consumer]
+    UC -. Never call HTTP/payment inside DB tx .-> X[External payment service]
 ```
 
-**Phân vai:**
+**Role separation:**
 
-- **HTTP/controller:** xác thực, lấy tenant từ authorization context, kiểm tra idempotency key và trả status/code; không đưa SQL vào controller.
-- **Application use case:** xác định thao tác giữ hàng và kết quả nghiệp vụ; hiểu trạng thái đang chờ, thất bại có thể retry và commit outcome chưa rõ.
-- **Repository port:** mô tả thao tác từ góc nhìn nghiệp vụ, không cho caller tự quyết định thứ tự của các câu SQL cần atomic.
-- **JDBC adapter:** sở hữu transaction boundary cho một lần giữ hàng, bind parameter, kiểm tra row count, map lỗi kỹ thuật, tạo outbox trong cùng transaction.
-- **Outbox publisher/consumer:** công việc **sau commit** với idempotency; không giữ khóa tồn kho khi chờ broker hoặc dịch vụ bên ngoài.
+- **HTTP/controller:** authenticates, extracts tenant from authorization context, validates idempotency key, and maps HTTP codes; never puts SQL in controllers.
+- **Application use case:** defines reservation intent and business outcomes; handles pending states, retryable failures, and unknown commit outcomes.
+- **Repository port:** expresses business operations without letting callers misorder SQL steps that must be atomic.
+- **JDBC adapter:** owns the transaction boundary per reservation, binds parameters, checks row counts, maps technical errors, and writes the outbox in the same transaction.
+- **Outbox publisher/consumer:** runs **post-commit** with idempotency; never holds stock locks while waiting on brokers or external services.
 
-Với use case nhỏ chỉ có một database, transaction có thể ở repository adapter. Nếu một use case cần nhiều repository cùng transaction, nâng **transaction boundary** lên application service qua một transaction runner/Unit of Work được thiết kế rõ: không để mỗi repository tự lấy connection độc lập rồi tuyên bố atomicity.
+For simple single-DB use cases, the adapter may own the transaction. When a use case spans multiple repositories in one transaction, lift the **transaction boundary** into an application service via a clear transaction runner / Unit of Work—never let separate repositories grab independent connections and claim atomicity.
 
-### 6.1. Hợp đồng ứng dụng minh họa
+### 6.1. Illustrative Application Contract
 
 ```java
 import java.util.UUID;
@@ -270,13 +270,13 @@ public interface ReserveStockUseCase {
 }
 ```
 
-`tenantId` trong command phải do **phía server xác định từ danh tính đã được xác thực và ủy quyền**, không tin nguyên một trường tenant do client gửi. `requestKey` là opaque value có giới hạn chiều dài; không dùng token xác thực, email, tên khách hàng hoặc raw request body làm key.
+`tenantId` in the command must be **resolved server-side from verified identity and authorization**, never blindly copied from client fields. `requestKey` is a length-bounded opaque token; never use auth tokens, emails, customer names, or raw bodies as keys.
 
-Nếu dùng `@Transactional` của Spring, phải xác minh transaction manager thực sự bao phủ mọi SQL trong cùng database/connection. Một annotation trên phương thức tự gọi trong cùng bean, một remote HTTP call hoặc một connection lấy ngoài transaction không tự trở thành cùng giao dịch.
+When using Spring `@Transactional`, confirm the transaction manager wraps all SQL on the same database/connection. Self-invocations within the same bean, remote HTTP calls, and manually opened connections bypass transaction guarantees.
 
-## 7. Thiết kế PostgreSQL schema có bất biến và truy vấn chủ đạo
+## 7. PostgreSQL Schema with Invariants and Key Queries
 
-Schema dưới đây là **mẫu học tập để kiểm thử**; hệ thống production cần thêm metadata audit, quyền DB, chính sách giữ tồn, xử lý hủy/expire, đặt tên migration, dữ liệu phân vùng và quy tắc vận hành.
+The schema below is a **testable learning model**; production systems add audit columns, DB roles, retention policies, cancellation/expiry logic, migration naming, partitioning, and operational metadata.
 
 ```sql
 CREATE TABLE inventory (
@@ -320,23 +320,23 @@ CREATE INDEX idx_reservation_outbox_pending
     WHERE published_at IS NULL;
 ```
 
-### 7.1. Tại sao đặt các ràng buộc này?
+### 7.1. Why These Constraints?
 
-| Bất biến | Cơ chế DB | Cơ chế application đi kèm |
+| Invariant | DB Mechanism | Accompanying Application Mechanism |
 | --- | --- | --- |
-| Không âm tồn kho | `CHECK (available >= 0)` | `UPDATE ... WHERE available >= quantity` |
-| Không âm lượng đã giữ | `CHECK (reserved >= 0)` | Khi hủy, chỉ hoàn lại một lần theo state transition |
-| Không giữ số lượng 0/âm | `CHECK (quantity > 0)` | Validate input trước khi mượn connection |
-| Không có reservation trùng request | `UNIQUE (tenant_id, request_key)` | Cùng key phải so khớp payload |
-| Reservation thuộc inventory tồn tại | FK ghép `(tenant_id, sku)` | Tenant scope từ principal, không tin URL/body |
-| Outbox không trỏ đến reservation lạ | FK ghép `(tenant_id, reservation_id)` | Insert event trong cùng transaction |
-| Chỉ một writer hợp lệ | PostgreSQL row locks/transaction | Một nguồn tồn kho có thẩm quyền; không dual-write mù |
+| Non-negative stock | `CHECK (available >= 0)` | `UPDATE ... WHERE available >= quantity` |
+| Non-negative reserved | `CHECK (reserved >= 0)` | On cancel, release exactly once per state transition |
+| No zero/negative reserve qty | `CHECK (quantity > 0)` | Validate input before borrowing connections |
+| No duplicate request reservations | `UNIQUE (tenant_id, request_key)` | Same key must verify matching payload |
+| Reservation references valid stock | Composite FK `(tenant_id, sku)` | Tenant scope from principal, never URL/body |
+| Outbox references valid reservation | Composite FK `(tenant_id, reservation_id)` | Insert event inside the same transaction |
+| Single authoritative writer | PostgreSQL row locks/transactions | One stock authority; no blind dual-writes |
 
-`UNIQUE` áp ở **database**, không dùng `SELECT` kiểm tra rồi `INSERT` như một cơ chế chống race. Hai request đồng thời có thể cùng đọc “chưa tồn tại”; unique constraint mới phân xử được.
+Enforce `UNIQUE` in the **database**, never `SELECT` then `INSERT` as a race guard. Two concurrent requests can both observe “absent”; only a unique constraint arbitrates safely.
 
-Chỉ có `CHECK (available >= 0)` cũng chưa chứng minh nghiệp vụ hoàn chỉnh; một bug có thể cộng tồn kho hai lần khi hủy. Cần **kiểm thử state transition và đối soát tổng lượng hàng**. Nếu sản phẩm có ràng buộc tổng `available + reserved = initial_stock - fulfilled`, phải định nghĩa sự kiện nhập/xuất/hủy và ledger tồn kho đủ để chứng minh.
+`CHECK (available >= 0)` alone does not prove complete correctness: a buggy cancel handler might restore stock twice. **Test state transitions and reconcile total stock**. When enforcing `available + reserved = initial_stock - fulfilled`, maintain full restock/shipment/cancellation ledgers to prove balance.
 
-### 7.2. Câu lệnh giữ hàng nguyên tử
+### 7.2. Atomic Reservation Statement
 
 ```sql
 UPDATE inventory
@@ -348,37 +348,37 @@ WHERE tenant_id = :tenant_id
   AND available >= :quantity;
 ```
 
-Đoạn trên dùng **named parameters để giải thích**, không chạy trực tiếp trong JDBC `PreparedStatement`: code JDBC sẽ dùng `?` và bind đúng thứ tự.
+This uses **named parameters for clarity**, not verbatim JDBC `PreparedStatement` syntax (which uses positional `?`).
 
-Nếu `UPDATE` ảnh hưởng **1 hàng**, hàng tồn kho đã được thay đổi atomically trong transaction. Nếu **0 hàng**, câu SQL độc lập có thể gặp tình huống hết hàng hoặc không có hàng tương ứng; trong luồng adapter minh họa, `INSERT reservation` có FK tới inventory nên SKU không tồn tại thường bị từ chối sớm bởi FK. Application phải map lỗi theo đúng đường thực thi mà không suy ra nguyên nhân nhạy cảm chỉ từ số hàng. Tại PostgreSQL `READ COMMITTED`, các concurrent `UPDATE` trên cùng hàng phải chờ row lock; sau khi transaction trước kết thúc, điều kiện `available >= quantity` được đánh giá lại trên phiên bản hàng phù hợp. Điều này ngăn hai request cùng trừ đơn vị cuối cùng trong mẫu thiết kế này.
+If `UPDATE` affects **1 row**, stock updated atomically in the transaction. If **0 rows**, the standalone SQL might mean out of stock or missing SKU; in the adapter flow below, `INSERT reservation` runs first and hits its FK to `inventory`, so nonexistent SKUs fail early via FK. Map errors cleanly without leaking sensitive causes solely from row counts. Under PostgreSQL `READ COMMITTED`, concurrent `UPDATE`s on the same row wait on the row lock; once the earlier transaction finishes, `available >= quantity` re-evaluates on the committed row version, preventing two requests from claiming the last unit.
 
-Nếu isolation khác, hoặc có thao tác đọc tổng hợp trên nhiều hàng, cần thêm kiểm tra và retry khi có `40001`. Không dựa vào một lần `SELECT available` trước khi `UPDATE` để quyết định còn hàng khi concurrency cao.
+With stricter isolation or multi-row aggregates, add checks and retry `40001`. Never rely on a pre-`UPDATE` `SELECT available` under high contention.
 
-### 7.3. Phạm vi transaction đúng
+### 7.3. Proper Transaction Scope
 
-Trong **một transaction**:
+Inside **one transaction**:
 
-1. Tạo reservation theo `(tenant_id, request_key)` bằng unique conflict handling.
-2. Nếu request key đã tồn tại, **so sánh payload** và trả kết quả đã ghi; không trừ tồn thêm.
-3. Nếu reservation mới, conditional update inventory; 0 hàng → rollback toàn bộ.
-4. Insert `reservation_outbox` với event ID ổn định đã commit cùng reservation.
-5. Commit; sau commit worker mới đọc outbox và gửi event.
+1. Insert reservation by `(tenant_id, request_key)` with unique conflict handling.
+2. If the key already exists, **compare payloads** and return the stored outcome without deducting stock again.
+3. For a new reservation, conditionally update inventory; 0 rows → roll back everything.
+4. Insert `reservation_outbox` with a stable event ID committed alongside the reservation.
+5. Commit; post-commit workers read the outbox and emit events.
 
-**Không** gọi Kafka, payment API, email hoặc search service **giữa bước 1 và commit**. Một cuộc gọi ngoài DB có thể thành công trong khi PostgreSQL rollback, gây sai lệch không thể giải quyết bằng annotation transaction địa phương.
+**Never** call Kafka, payment APIs, email, or search **between step 1 and commit**. External calls can succeed while PostgreSQL rolls back, creating inconsistencies local transactions cannot fix.
 
-### 7.4. Index là giả thuyết hiệu năng, không phải danh sách thêm cho đủ
+### 7.4. Indexes Are Performance Hypotheses, Not Checklists
 
-- `inventory` đã có B-tree primary key `(tenant_id, sku)` cho conditional update.
-- Unique `(tenant_id, request_key)` hỗ trợ lookup idempotency.
-- Partial index của outbox hỗ trợ lấy hàng chưa publish; workload thực còn cần xét transaction batching và concurrency của publisher.
-- Không thêm index trên `available` chỉ vì query có điều kiện đó: index hiện tại đã định vị một hàng bằng key, còn thêm index có thể tăng chi phí ghi/WAL.
-- Kiểm tra `EXPLAIN (ANALYZE, BUFFERS)` trên workload/dataset thử; một index có lợi cho đọc nhưng làm write chậm hơn có thể không đáng.
+- `inventory` already has B-tree primary key `(tenant_id, sku)` for conditional updates.
+- `UNIQUE (tenant_id, request_key)` speeds up idempotency lookups.
+- The outbox partial index supports polling unpublished rows; production workloads also need batching and publisher concurrency tuning.
+- Never index `available` simply because it appears in `WHERE`: the key already locates one row, and extra indexes add write/WAL overhead.
+- Verify with `EXPLAIN (ANALYZE, BUFFERS)` on test datasets; indexes helping rare reads while slowing writes may not pay off.
 
-Với tenant/SKU nóng, contention hàng tồn kho có thể là giới hạn thực tế ngay cả khi CPU DB chưa cao. Tăng connection pool từ 20 lên 200 không tự giải quyết khóa cùng một hàng; có thể làm queue và tail latency tệ hơn.
+On hot tenant/SKU combinations, row-lock contention limits throughput even when DB CPU looks low. Raising pool size from 20 to 200 will not fix single-row lock contention—it often worsens queueing and tail latency.
 
-## 8. Java/JDBC: transaction, idempotency và outbox trong cùng một adapter
+## 8. Java/JDBC: Transaction, Idempotency, and Outbox in One Adapter
 
-Đoạn dưới dùng Java 17+ và JDBC với PostgreSQL, dựa trên schema ở phần 7. Để bài không phụ thuộc Spring, ví dụ quản lý transaction bằng `Connection` trực tiếp. Trong sản phẩm thật, có thể dùng Spring transaction manager nếu repository và outbox **cùng tham gia transaction**.
+The code below uses Java 17+ and JDBC with PostgreSQL against section 7's schema. To stay framework-agnostic, it manages transactions directly on `Connection`. In real apps, Spring transaction managers work cleanly provided repositories and outboxes **join the same transaction**.
 
 ```java
 import java.sql.Connection;
@@ -432,8 +432,8 @@ public final class ReservationJdbcService implements ReserveStockUseCase {
                 connection.commit();
                 return new ReservationReceipt(insertedId, "RESERVED");
             } catch (SQLException | RuntimeException failure) {
-                // Rollback không chứng minh COMMIT trước đó đã thất bại
-                // khi lỗi mạng làm mất acknowledgement.
+                // Rollback does not prove an earlier COMMIT failed
+                // if a network error dropped the acknowledgement.
                 try {
                     connection.rollback();
                 } catch (SQLException rollbackFailure) {
@@ -442,7 +442,7 @@ public final class ReservationJdbcService implements ReserveStockUseCase {
                 throw failure;
             }
         } catch (SQLException databaseFailure) {
-            // Controller log mã lỗi, không log raw cause rộng rãi.
+            // Controller logs error codes, never raw causes broadly.
             throw new PersistenceFailure(databaseFailure);
         }
     }
@@ -560,102 +560,102 @@ class PersistenceFailure extends RuntimeException {
 }
 ```
 
-### 8.1. Điều gì được đảm bảo bởi ví dụ này?
+### 8.1. What This Example Guarantees
 
-- Unique constraint làm **hai request cùng key** cạnh tranh một bản ghi, nên không tạo hai reservation đã commit với cùng `(tenant_id, request_key)`.
-- Với PostgreSQL `READ COMMITTED` (giả định isolation của connection), khi một request khác cùng key vừa commit thì câu `SELECT` **sau `INSERT ... ON CONFLICT DO NOTHING`** có thể nhìn thấy bản ghi đã commit. Nếu dùng isolation khác, phải xác định lại cách xử lý snapshot/`40001`.
-- Mỗi reservation mới chỉ được commit nếu conditional stock update ảnh hưởng 1 hàng và outbox insert thành công.
-- Một request lặp với cùng key nhưng **khác SKU hoặc số lượng** bị báo conflict, không lấy nhầm kết quả của payload khác.
-- Nếu kho hết hàng thì exception làm rollback transaction vừa tạo reservation; trong thiết kế này **lỗi thiếu hàng không được ghi nhớ như kết quả idempotent cuối cùng**. Retry cùng key có thể thành công sau khi bổ sung tồn kho. Nếu sản phẩm yêu cầu lỗi thiếu hàng cũng phải có cùng kết quả ổn định, phải mở rộng schema/protocol để lưu quyết định thất bại.
-- Event được **lưu trong DB** cùng transaction, chứ không phải đảm bảo đã publish ngay khi API trả thành công.
+- The unique constraint forces **two requests with the same key** to contend on one row, preventing two committed reservations for the same `(tenant_id, request_key)`.
+- Under PostgreSQL `READ COMMITTED` (assumed connection isolation), once a competing request commits, the `SELECT` **after `INSERT ... ON CONFLICT DO NOTHING`** sees the committed record. Under other isolation levels, adjust snapshot/`40001` handling.
+- A new reservation commits only if the conditional stock update affected 1 row and the outbox insert succeeded.
+- Replaying the same key with a **different SKU or quantity** triggers conflict instead of returning another payload's outcome.
+- Insufficient stock throws before commit, rolling back the pending reservation; in this design **out-of-stock errors are not persisted as final idempotent outcomes**, so retrying after restock can succeed. If business requires permanent failure replay, extend the schema/protocol to commit rejected outcomes.
+- Events are **persisted in the DB** in the same transaction, not guaranteed published immediately upon API return.
 
-### 8.2. Những bảo đảm ví dụ *không* tự có
+### 8.2. What This Example Does *Not* Provide Automatically
 
-Đây chưa phải dịch vụ production hoàn chỉnh. Cần bổ sung:
+This is not yet a complete production service. You still need:
 
-- Tenant authorization, quota, rate limit và chính sách giới hạn số lượng theo sản phẩm;
-- Hủy reservation/expire với **state transition idempotent**, hoàn `reserved` và tăng `available` chỉ một lần;
-- Retry **toàn transaction** có giới hạn cho serialization failure/deadlock nếu chính sách nghiệp vụ cho phép;
-- Phân biệt `SQLException` do transient connection, constraint, sai schema và tình trạng commit **UNKNOWN**; không trả mọi lỗi thành “hết hàng”;
-- Giới hạn số connection, statement timeout, transaction timeout và chính sách retry;
-- Xử lý publisher/consumer outbox, DLQ, duplication, delay và replay;
-- Kiểm soát giá trị event payload không chứa PII/secret và quyền xem;
-- Logging/tracing, metrics và cơ chế điều tra request theo ID an toàn.
+- Tenant authorization, quotas, rate limits, and per-SKU quantity caps;
+- Idempotent cancellation/expiry **state transitions** releasing `reserved` and restoring `available` at most once;
+- Bounded **whole-transaction** retries for serialization failures/deadlocks if policy allows;
+- Distinguishing `SQLException`s (transient connections, constraints, schema mismatches, unknown `COMMIT`s) rather than turning every failure into “out of stock”;
+- Connection bounds, statement timeouts, transaction timeouts, and retry budgets;
+- Outbox publisher/consumer handling, DLQs, deduplication, delays, and replays;
+- Payload security preventing PII/secrets in events and controlling access;
+- Logging/tracing, metrics, and safe request lookup by ID.
 
-Đặc biệt, **mất ACK khi `connection.commit()`** khiến client không biết server đã commit chưa. Việc cố `rollback()` sau exception không chứng minh commit đã bị đảo. Client phải **giữ nguyên request key**, có endpoint tra cứu trạng thái theo key và cơ chế đối soát; không tự tạo key mới để “thử lại” một thao tác có side effect.
+Specifically, **losing the ACK on `connection.commit()`** leaves the client unsure whether the server committed. Calling `rollback()` afterward does not prove the commit failed. Clients must **keep the same request key**, use status lookup endpoints, and reconcile—never mint a fresh key to “retry” a side-effecting request.
 
-### 8.3. Giao dịch với broker và consumer
+### 8.3. Interacting with Brokers and Consumers
 
-Worker đọc outbox chưa publish rồi phát event theo giao thức phù hợp. Sau khi broker chấp nhận event, worker đánh dấu `published_at` trong database. Nếu worker chết giữa **publish thành công** và **đánh dấu published**, event có thể được phát lần nữa.
+Workers read unpublished outbox rows and publish them. Once the broker ACKs, the worker sets `published_at` in the DB. If the worker crashes between **publish ACK** and **marking `published_at`**, the event gets published again.
 
-Do đó, consumer cần một **inbox/dedup key** có unique constraint theo `event_id`, và phải ghi record dedup **trong cùng transaction** với thay đổi nghiệp vụ. Điều này hỗ trợ xử lý sự kiện **at-least-once** theo ngữ nghĩa idempotent, không được gọi là exactly-once end-to-end một cách tùy tiện.
+Therefore, consumers need a unique **inbox/dedup key** on `event_id`, inserted **in the same transaction** as their business update. This yields **at-least-once** delivery with idempotent processing—never casually claim “exactly-once end-to-end.”
 
-Với nhiều publisher song song, có thể claim batch bằng row locking như `FOR UPDATE SKIP LOCKED` theo một transaction claim/lease có kiểm soát, hoặc dùng quy trình phát theo từng partition. Không giữ database transaction mở trong toàn bộ thời gian chờ broker network; phải thiết kế claim/lease/retry và timeout hợp lý để tránh trùng hoặc backlog vô hạn.
+With multiple parallel publishers, claim batches via row locking such as `FOR UPDATE SKIP LOCKED` inside controlled claim/lease transactions, or partition publishing streams. Never keep a DB transaction open while waiting on broker network I/O; design claim/lease/retry timeouts carefully to avoid duplicates or unbounded backlogs.
 
-### 8.4. Hợp đồng API tối thiểu
+### 8.4. Minimal API Contract
 
 ```text
 POST /reservations
-Authorization: <được kiểm tra, không log raw>
+Authorization: <verified, never logged raw>
 Idempotency-Key: opaque stable request key
 Body: { "sku": "SKU-42", "quantity": 2 }
 
 201 Created -> { "reservationId": "...", "state": "RESERVED" }
-200 OK      -> cùng kết quả đã commit cho key và payload giống nhau
-409 Conflict -> key trùng nhưng payload khác, hoặc xung đột nghiệp vụ
-409/422      -> hết hàng theo hợp đồng nghiệp vụ đã định
-503/timeout  -> trạng thái commit có thể chưa rõ, tra cứu trước retry
+200 OK      -> stored committed result for identical key and payload
+409 Conflict -> duplicate key with different payload, or business conflict
+409/422      -> out of stock per documented API contract
+503/timeout  -> commit status uncertain; look up before retrying
 
 POST /reservations/lookup
 Body: { "requestKey": "opaque stable request key" }
-  -> chỉ tra cứu trạng thái sau khi xác thực tenant và quyền truy cập
+  -> status lookup only after verifying tenant and access rights
 ```
 
-Đây là hợp đồng minh họa; status `409`/`422` cho hết hàng là quyết định API cần tài liệu hóa. Route `POST /reservations/lookup` chỉ thực hiện truy vấn, dùng body thay vì đưa key vào URL/access log; phải bảo vệ cả body khỏi bị log raw và không cache response tùy tiện. `Idempotency-Key` và request payload có thể xuất hiện ở reverse proxy nếu logging sai; không ghi token, raw body hoặc key có thông tin cá nhân vào metric tags. Mỗi response phải có correlation ID server cấp để điều tra mà không tiết lộ SQL hoặc thông tin kết nối.
+This is an illustrative contract; whether out-of-stock returns `409` or `422` must be documented. `POST /reservations/lookup` queries read-only, passing the key in the body rather than URLs/access logs; protect request bodies from raw logging and do not cache responses carelessly. `Idempotency-Key` and payloads can leak into proxy logs if misconfigured; never tag metrics with tokens, raw bodies, or personal keys. Return server-assigned correlation IDs for investigation without exposing SQL or connection details.
 
-## 9. Thiết kế bộ kiểm thử từ bất biến, không từ số lượng dòng code
+## 9. Designing the Test Suite from Invariants, Not Line Counts
 
-Mỗi rủi ro quan trọng cần có **một hoặc nhiều bằng chứng**:
+Every major risk needs **targeted verification evidence**:
 
-| Rủi ro | Loại kiểm thử phù hợp | Kỳ vọng tối thiểu |
+| Risk | Appropriate Test Type | Minimum Expectation |
 | --- | --- | --- |
-| Input không hợp lệ | Unit test domain/application | Không mượn connection cho số lượng 0/âm, key sai định dạng |
-| SQL/mapper sai | DB integration với PostgreSQL thật | Statement chạy, column types khớp, row count đúng |
-| Oversell khi concurrent | Integration/concurrency test **hai connection thật** | Không bao giờ commit `available < 0` |
-| Retry cùng key | Integration + fault injection | Một reservation và một lần giảm tồn |
-| Cùng key khác payload | Integration/API contract | Conflict; không sửa tồn kho lần thứ hai |
-| Hết hàng | DB integration | Reservation/outbox mới bị rollback, tồn không thay đổi |
-| Broker publish duplicate | Integration với outbox/inbox | Consumer side effect chỉ có hiệu lực một lần |
-| SQLSTATE `40001`/`40P01` | Fault/concurrency tests | Rollback rồi retry **toàn transaction** có giới hạn |
-| Mất ACK `COMMIT` | Fault injection/restart | Kết quả được xác minh bằng request key, không dùng key mới |
-| Cross-tenant data leak | Security integration | Tenant A không đọc/ghi được bản ghi tenant B |
-| Migration v1/v2 | Contract/integration trên nhiều schema | Rolling deploy không phá read/write cũ |
-| Pool cạn/connection leak | Load test + pool metrics | Connection được trả cả ở lỗi; timeout có cảnh báo |
-| Restore backup/WAL | DR drill | Bằng chứng RPO/RTO và bất biến sau restore |
+| Invalid input | Domain/application unit tests | Never acquires DB connections for zero/negative qty or malformed keys |
+| Bad SQL/mappers | Real PostgreSQL DB integration | Statements execute, types align, row counts match |
+| Concurrent oversell | Integration/concurrency with **two real connections** | Never commits `available < 0` |
+| Same-key retries | Integration + fault injection | One reservation and one stock deduction |
+| Same key, different payload | Integration/API contract | Conflict; stock untouched on second call |
+| Out of stock | DB integration | Pending reservation/outbox roll back; stock unchanged |
+| Broker duplicate publish | Outbox/inbox integration | Consumer side effect applies once |
+| `SQLSTATE 40001`/`40P01` | Fault/concurrency tests | Roll back and bounded retry of **whole transaction** |
+| Lost `COMMIT` ACK | Fault injection/restart | State resolved by request key, never a new key |
+| Cross-tenant leak | Security integration | Tenant A cannot read/write Tenant B records |
+| v1/v2 migrations | Multi-schema contract/integration | Rolling deploy never breaks legacy reads/writes |
+| Pool exhaustion / leaks | Load tests + pool metrics | Connections returned on errors too; timeouts alerted |
+| Backup/WAL restore | DR drill | Evidence of RPO/RTO and post-restore invariants |
 
-Unit test **không thể thay** integration test với DBMS thật cho isolation, lock, unique constraint, SQLSTATE hoặc plan. Mock repository trả “đã update 1 hàng” chỉ kiểm tra application có gọi đúng API, không chứng minh cạnh tranh ghi hàng thật.
+Unit tests **cannot replace** real DBMS integration tests for isolation, locks, unique constraints, `SQLSTATE`, or query plans. Mocking a repository to return `1` checks only that Java called a method—not row contention.
 
-### 9.1. Chia nhóm test theo vòng phản hồi
+### 9.1. Grouping Tests by Feedback Loop
 
-| Lớp | Khi chạy | Mục tiêu | Điều không được suy diễn |
+| Tier | When It Runs | Purpose | What Not to Extrapolate |
 | --- | --- | --- | --- |
-| Unit | Mỗi commit/PR | Validation, chính sách trạng thái, mapping domain | Không chứng minh JDBC/SQL đúng |
-| Integration DB | PR/CI theo điều kiện hạ tầng | DDL, constraint, JDBC, transaction/rollback | Không chứng minh peak throughput |
-| Concurrency/fault | CI chuyên biệt hoặc trước release | Race, deadlock, timeout, dedup, unknown commit | Không chứng minh DR chạy trong RTO |
-| Migration compatibility | Mỗi thay đổi schema | App cũ/new ↔ schema cũ/mới, backfill | Không đủ nếu quên worker ngoài HTTP |
-| Performance/capacity | Trước release lớn, theo chu kỳ | Latency, throughput, saturation, regression | Không đồng nghĩa tính đúng nếu thiếu invariant |
-| Security/observability | CI và pre-prod | Quyền tenant, log PII canary, role | Không đảm bảo mọi kênh bên thứ ba đã kiểm tra |
-| Restore/DR drill | Định kỳ và sau đổi topology lớn | Backup có dùng được, mở traffic an toàn | File backup “success” không đủ |
+| Unit | Every commit/PR | Validation, state policies, domain mapping | Does not prove JDBC/SQL accuracy |
+| DB integration | PR/CI per infra | DDL, constraints, JDBC, transactions/rollbacks | Does not prove peak throughput |
+| Concurrency/fault | Dedicated CI or pre-release | Races, deadlocks, timeouts, dedup, unknown commits | Does not prove DR meets RTO |
+| Migration compatibility | Every schema change | Old/new apps ↔ old/new schemas, backfill | Incomplete if non-HTTP workers ignored |
+| Performance/capacity | Pre-major release, periodic | Latency, throughput, saturation, regressions | Meaningless if invariants break |
+| Security/observability | CI & pre-prod | Tenant scope, PII log canaries, roles | Does not automatically audit third-party channels |
+| Restore/DR drill | Periodic & major topology changes | Backup usability, safe traffic opening | “Backup succeeded” log is insufficient |
 
-**Định nghĩa PASS trước khi viết test**, không cập nhật mục tiêu sau khi thấy kết quả. Lưu timestamp, DB version, migration version, commit hash, dataset, số mẫu và môi trường để kết quả có thể tái hiện.
+**Define PASS criteria before writing tests**, never moving goalposts after seeing results. Record timestamps, DB version, migration version, commit hash, dataset, sample counts, and environment for reproducibility.
 
-## 10. Integration test PostgreSQL: fixture và các case quan trọng
+## 10. PostgreSQL Integration Tests: Fixtures and Key Cases
 
-Một test DB đáng tin cần chạy trên PostgreSQL thật cùng major version hoặc topology tương đương production **ở những đặc điểm được kiểm chứng**, không dựa vào H2 để kết luận hành vi lock, JSONB, unique conflict và transaction. Có thể dùng Testcontainers trong CI nếu môi trường có container runtime.
+Reliable DB tests run against real PostgreSQL matching production major version or equivalent topology **on the features under test**—never rely on H2 to infer locking, `JSONB`, unique conflicts, or transactions. Use Testcontainers in CI where container runtimes exist.
 
-### 10.1. Ví dụ khởi tạo datasource Testcontainers
+### 10.1. Testcontainers Datasource Setup
 
-Đoạn dưới thể hiện **phần kết nối test**; test fixture phải chạy migration SQL ở phần 7 (qua tool migration/fixture riêng của bộ test), sau đó tạo tenant/SKU với số lượng biết trước. Không truy cập DB production.
+This sets up the **test connection**; test fixtures must apply section 7's SQL migrations (via your test migration runner/fixture setup) and seed known tenants/SKUs. Never point at production.
 
 ```java
 import javax.sql.DataSource;
@@ -687,20 +687,20 @@ class ReservationDatabaseIT {
         dataSource = ds;
         service = new ReservationJdbcService(ds);
 
-        // Chạy schema migration từ phần 7 và fixture qua DB test.
-        // Không tự động migrate production khi khởi động JUnit.
+        // Apply section 7 schema migrations and seed fixtures on test DB.
+        // Never auto-migrate production from JUnit startup.
     }
 }
 ```
 
-Đây là **khung test, chưa phải bộ test chạy độc lập**: cần dependency JUnit 5/Testcontainers/PostgreSQL JDBC, container runtime và bước tạo schema/fixture. Các version và dependency phải đồng bộ với dự án. Khi viết test thực, áp migration qua công cụ giống production, kiểm tra dữ liệu test đã reset giữa các case và tắt đường gọi broker/payment thật.
+This is a **test skeleton, not a standalone suite**: wire JUnit 5/Testcontainers/PostgreSQL JDBC dependencies, container runtime, and schema/fixture setup. Align versions with your project. Apply migrations with production-aligned tooling, reset data between cases, and disable real broker/payment sinks.
 
-### 10.2. Test idempotency cùng một key
+### 10.2. Same-Key Idempotency Test
 
-Giả sử test fixture đã có:
+Assume the test fixture contains:
 
 ```sql
--- DỮ LIỆU GIẢ, chỉ chạy trong DB test cô lập.
+-- SYNTHETIC DATA, run ONLY in isolated test DB.
 INSERT INTO inventory (tenant_id, sku, available, reserved)
 VALUES (
   '11111111-1111-1111-1111-111111111111',
@@ -708,16 +708,16 @@ VALUES (
 );
 ```
 
-Test theo trình tự:
+Test sequence:
 
-1. Gửi `ReserveStockCommand(tenant, "SKU-42", 3, "request_same_key_001")`.
-2. Gửi **y hệt** lần thứ hai; nhận cùng `reservationId`, state hợp lệ.
-3. Đọc `inventory`: `available = 7`, `reserved = 3`.
-4. Đọc `reservation`: đúng **một** hàng theo `(tenant_id, request_key)`.
-5. Đọc `reservation_outbox`: đúng **một** event của reservation đó.
-6. Gửi cùng key với quantity = 4; phải báo **idempotency conflict**, không đổi `available` và không tạo thêm outbox.
+1. Send `ReserveStockCommand(tenant, "SKU-42", 3, "request_same_key_001")`.
+2. Send **the exact same** command again; get matching `reservationId` and valid state.
+3. Read `inventory`: `available = 7`, `reserved = 3`.
+4. Read `reservation`: exactly **one** row for `(tenant_id, request_key)`.
+5. Read `reservation_outbox`: exactly **one** event for that reservation.
+6. Resend the same key with `quantity = 4`; verify **idempotency conflict**, `available` unchanged, and no new outbox row.
 
-Ví dụ assertion cô đọng:
+Concise assertion snippet:
 
 ```java
 var first = service.reserve(
@@ -731,81 +731,81 @@ assertEquals(first.reservationId(), second.reservationId());
 assertEquals("RESERVED", first.state());
 assertEquals("RESERVED", second.state());
 
-// Các assert DB dưới được triển khai bằng PreparedStatement
-// trên cùng fixture: inventory, reservation count, outbox count.
+// DB assertions below use PreparedStatements against the same fixture:
+// inventory, reservation count, outbox count.
 assertEquals(7L, readAvailable(tenantId, "SKU-42"));
 assertEquals(3L, readReserved(tenantId, "SKU-42"));
 assertEquals(1L, countReservations(tenantId, "request_same_key_001"));
 assertEquals(1L, countOutbox(tenantId, first.reservationId()));
 ```
 
-Đoạn assertion dùng `assertEquals` của JUnit và các helper fixture đã được khai báo rõ là **cần triển khai**. Nó không chứng minh hành vi nếu helper chỉ mock dữ liệu; helper phải truy vấn database thật.
+This snippet uses JUnit `assertEquals` and explicitly calls out **required helper implementations**. Mocks prove nothing—helpers must query the real database.
 
-### 10.3. Test thiếu hàng và rollback
+### 10.3. Insufficient Stock and Rollback Test
 
-Với `available=2`, yêu cầu quantity `3`:
+With `available=2`, request quantity `3`:
 
-- Adapter phải báo lỗi hết hàng theo hợp đồng;
-- `inventory.available` vẫn bằng `2`, `reserved` không tăng;
-- Không có reservation/outbox **đã commit** cho request key đó;
-- Không gửi event ra broker;
-- Một yêu cầu khác với key hợp lệ vẫn xử lý được sau khi tình huống hết hàng kết thúc.
+- Adapter throws the contracted out-of-stock error;
+- `inventory.available` remains `2`, `reserved` does not increase;
+- Zero **committed** reservation/outbox rows exist for that key;
+- Zero events were sent to the broker;
+- Another request with a valid key succeeds afterward.
 
-Lỗi `OutOfStockException` trong mã minh họa được ném **trước commit** nên transaction sẽ rollback. Nếu thiếu hàng xảy ra sau một tác dụng phụ ngoài database thì rollback DB **không đảo được** tác dụng phụ đó; test phải phát hiện bằng fake event sink hoặc broker test.
+`OutOfStockException` in our sample is thrown **before commit**, triggering rollback. If stock shortages happened after an external side effect, DB rollback **would not undo** that effect; tests must catch this via fake event sinks or test brokers.
 
-### 10.4. Test hai request tranh chấp đơn vị cuối cùng
+### 10.4. Two Requests Competing for the Final Unit
 
-Fixture `inventory.available=1`, `reserved=0`. Hai thread gửi **hai request key khác nhau**, mỗi request quantity `1`, dùng **hai connection độc lập**:
+Fixture `inventory.available=1`, `reserved=0`. Two threads submit **two different request keys**, each requesting `1`, over **two independent connections**:
 
 ```text
 T1: INSERT reservation(key-A) -> UPDATE inventory WHERE available >= 1
 T2: INSERT reservation(key-B) -> UPDATE inventory WHERE available >= 1
-T1 hoặc T2: COMMIT
-Transaction còn lại: UPDATE có thể trả 0 -> ROLLBACK
+T1 or T2: COMMIT
+Other transaction: UPDATE returns 0 -> ROLLBACK
 ```
 
-Kết quả kỳ vọng:
+Expected results:
 
-- **Chính xác một** transaction giữ hàng thành công;
-- `available=0` và `reserved=1` sau cả hai đã kết thúc;
-- Đúng một reservation `RESERVED` đã commit và một outbox event tương ứng;
-- Không có negative stock hoặc reservation orphan;
-- Không có exception làm connection bị giữ mãi trong pool.
+- **Exactly one** transaction reserves successfully;
+- `available=0` and `reserved=1` after both finish;
+- Exactly one committed `RESERVED` reservation and matching outbox event;
+- No negative stock or orphaned reservations;
+- No leaked exceptions pinning pool connections.
 
-Để kiểm thử race **đáng tin**, dùng `CountDownLatch`/barrier tại ranh giới transaction, fault injection hook hoặc cơ chế điều khiển lịch phù hợp. Chỉ gọi hai future một lúc rồi `Thread.sleep` không đảm bảo hai SQL thật sự tranh chấp; nên chạy lặp nhiều lịch trên hai connection và ghi lại lịch được kiểm soát.
+To test races **reliably**, use `CountDownLatch`/barriers at transaction boundaries, fault-injection hooks, or controlled scheduling. Simply spawning two futures with `Thread.sleep` does not guarantee true SQL overlap; repeat across multiple controlled two-connection schedules.
 
-### 10.5. Test tenant isolation
+### 10.5. Tenant Isolation Test
 
-Tạo hai tenant có cùng SKU, cùng request key nhưng tồn kho khác nhau. Test:
+Create two tenants sharing the same SKU and request key with differing stock. Verify:
 
-- Tenant A được phép giữ hàng của A, không thay tồn B.
-- Truy vấn của A với `reservationId` thuộc B không trả dữ liệu B.
-- Hai tenant có thể dùng cùng `request_key` vì uniqueness trong **phạm vi tenant**.
-- Ứng dụng xác thực tenant từ principal, không chấp nhận client thay tenant ID trong body để truy cập B.
-- Nếu dùng PostgreSQL Row Level Security, chạy test bằng **đúng DB role và session context** mà production dùng; test bằng superuser/owner có thể bỏ qua RLS theo ngữ nghĩa cấu hình.
+- Tenant A can reserve A's stock without altering B's stock.
+- Tenant A querying with B's `reservationId` never sees B's data.
+- Both tenants can use the same `request_key` since uniqueness is **tenant-scoped**.
+- The app resolves tenants from authenticated principals, rejecting body-supplied tenant overrides targeting B.
+- If using PostgreSQL Row-Level Security, run tests with the **exact production DB role and session context**; superuser/owner connections may bypass RLS depending on configuration.
 
-Trong ví dụ SQL phần 8, mọi câu truy vấn quan trọng đều có `tenant_id`. Đây là **một lớp bảo vệ**, không thay thế authorization middleware và security integration test.
+In section 8's SQL, every key query filters by `tenant_id`. That is **one defense layer**, never replacing authorization middleware and security integration tests.
 
-## 11. Bộ kiểm thử lỗi và giao dịch chưa rõ kết quả
+## 11. Failure and Unknown-Outcome Test Suite
 
-### 11.1. Phân biệt retry an toàn và retry gây tác dụng phụ lặp
+### 11.1. Safe Retries vs. Duplicate-Creating Retries
 
-| Tình huống | Quan sát | Chính sách thực hiện |
+| Situation | Observation | Execution Policy |
 | --- | --- | --- |
-| Hết hàng được xác nhận | `UPDATE` trả 0, transaction rollback | Trả lỗi nghiệp vụ; không tự retry liên tục nếu không có tín hiệu thay đổi tồn |
-| `40001` serialization failure | PostgreSQL abort transaction | Retry **toàn transaction** với cùng request key, giới hạn lần/backoff |
-| `40P01` deadlock | PostgreSQL chọn một transaction làm nạn nhân | Rollback, retry có giới hạn và điều tra thứ tự khóa |
-| Không lấy được connection pool | Acquire timeout, chưa chạy SQL | Backpressure/503; cân nhắc retry theo timeout và load |
-| Mất ACK lúc `COMMIT` | Client không biết commit đã xảy ra không | Tra cứu theo request key; không tự kết luận thất bại |
-| Broker nhận event nhưng publisher chưa ACK | Có thể phát lại event | Consumer inbox dedup theo event ID |
-| Consumer đã gây side effect nhưng chưa ACK | Event đến lại | Quy trình idempotency ở đúng nơi side effect và đối soát |
-| Validation/authorization lỗi | Input/role không hợp lệ | Trả lỗi, **không retry** như lỗi hạ tầng |
+| Confirmed out of stock | `UPDATE` returns 0, tx rolls back | Return business error; never blindly spin-retry without restock signals |
+| `40001` serialization failure | PostgreSQL aborts tx | Retry **whole transaction** with same request key, bounded attempts/backoff |
+| `40P01` deadlock | PostgreSQL aborts victim tx | Roll back, bounded retry, and audit lock ordering |
+| Pool exhausted | Acquire timeout before SQL runs | Backpressure/`503`; weigh retry against remaining deadline and load |
+| Lost ACK on `COMMIT` | Client unsure if commit succeeded | Look up by request key; never assume failure |
+| Broker got event, publisher lost ACK | Event may republish | Consumer inbox deduplicates by event ID |
+| Consumer applied effect, missed ACK | Event redelivered | Idempotent consumer handling at side-effect boundary and reconciliation |
+| Validation/authorization failure | Bad input/role | Return error immediately; **never retry** as transient infra |
 
-**Không retry toàn workflow với request key mới** sau timeout. Trong một race, server có thể đã commit reservation và outbox nhưng HTTP response mất. Key ổn định giúp tra cứu kết quả đã ghi; không thể dùng `SQLException` hoặc độ dài timeout để suy ra chắc chắn transaction chưa commit.
+**Never retry the workflow with a new request key** after a timeout. In a race, the server may have committed the reservation and outbox before the HTTP response dropped. Keeping the key lets you look up stored outcomes; neither `SQLException` nor timeout duration proves the transaction rolled back.
 
-### 11.2. Các điểm fault injection nên kiểm tra
+### 11.2. Fault-Injection Points to Test
 
-Mô hình test:
+Test model:
 
 ```mermaid
 flowchart LR
@@ -817,153 +817,153 @@ flowchart LR
     A -. crash/rollback .-> R[No committed reservation]
     B -. failure .-> R
     C -. failure .-> R
-    D -. mất ACK .-> Q[Commit outcome UNKNOWN]
+    D -. lost ACK .-> Q[Commit outcome UNKNOWN]
     E -. duplicate send .-> F
 ```
 
-| Điểm ngắt | Cách mô phỏng ở môi trường kiểm thử | Điều cần assert |
+| Breakpoint | How to Simulate in Test Env | What to Assert |
 | --- | --- | --- |
-| Sau `INSERT reservation` | Throw exception trước stock update | Không có reservation đã commit |
-| Sau stock update | Throw exception trước outbox | Tồn được rollback, không có event |
-| Sau outbox insert | Kill process/connection trước commit | Cả ba thay đổi rollback hoặc được xác minh theo outcome thực |
-| Trong `COMMIT` | Proxy chặn response hoặc đóng kết nối đúng thời điểm | Tra theo key; không kết luận bằng timeout |
-| Sau commit, trước publish | Dừng outbox publisher | Event còn pending và được gửi khi worker khởi động lại |
-| Sau broker ACK, trước `published_at` | Dừng worker | Duplicate event có thể xuất hiện nhưng side effect không lặp |
-| Sau consumer local commit, trước broker ACK | Cho broker giao lại | Inbox unique bảo vệ xử lý lặp |
-| Trong cancel/release | Hai worker cùng cancel | Chỉ tăng `available` đúng một lần |
+| After `INSERT reservation` | Throw before stock update | Zero committed reservations |
+| After stock update | Throw before outbox | Stock rolled back, zero events |
+| After outbox insert | Drop process/connection pre-commit | All three changes roll back or reconcile cleanly |
+| During `COMMIT` | Proxy blocks response or closes socket at commit | Look up by key; never guess from timeout |
+| Post-commit, pre-publish | Stop outbox publisher | Event stays pending and publishes upon restart |
+| Post-broker ACK, pre-`published_at` | Kill worker | Duplicate event may arrive yet side effect runs once |
+| Post-consumer commit, pre-broker ACK | Force broker redelivery | Inbox unique key blocks duplicate work |
+| During cancel/release | Two workers cancel concurrently | `available` increments exactly once |
 
-**Cần kiểm soát lịch lỗi**, không chỉ thả ngẫu nhiên một process và suy từ kết quả may rủi. Dùng proxy/fault-injection hooks/test fixture, commit barrier và hai connection độc lập để có bằng chứng xác định. Với crash thật của database, thực hiện trong cluster test cô lập và kiểm tra WAL, giao dịch đã xác nhận và khả năng recovery, không thử gián đoạn primary production để kiểm tra một bài học.
+**Control failure schedules deterministically** instead of randomly killing processes and trusting luck. Use proxies, fault-injection hooks, commit barriers, and independent connections. For real database crash testing, use an isolated test cluster inspecting WAL, ACKed transactions, and recovery—never disrupt production primaries for practice.
 
-### 11.3. Tránh nhầm “exactly once” ở nhiều tầng
+### 11.3. Avoiding Multi-Layer “Exactly-Once” Myths
 
-Unique `request_key` đảm bảo **không có hai reservation đã commit cùng key trong tenant** ở nguồn PostgreSQL. Nhưng:
+Unique `request_key` guarantees **at most one committed reservation per key per tenant** in PostgreSQL. Yet:
 
-- Nó không chứng minh HTTP request chỉ chạy một lần;
-- Nó không chứng minh event chỉ phát một lần;
-- Nó không chứng minh consumer chỉ nhận một lần;
-- Nó không chứng minh nhà cung cấp thanh toán không thu tiền lặp;
-- Nó không giải quyết hai request với **hai key khác nhau** muốn giữ cùng hàng — cần conditional stock update;
-- Nó không ngăn một handler cancel buggy cộng lại tồn kho hai lần — cần state transition atomic.
+- It does not guarantee HTTP requests execute once;
+- It does not guarantee events publish once;
+- It does not guarantee consumers receive once;
+- It does not guarantee payment providers charge once;
+- It does not prevent two requests with **different keys** from grabbing the same unit—conditional stock updates handle that;
+- It does not stop a buggy cancel handler from restoring stock twice—atomic state transitions handle that.
 
-Mỗi ranh giới phải ghi rõ **đơn vị idempotency và nơi thực thi**. Không dùng cụm từ “exactly-once end-to-end” khi mới chứng minh unique key ở một bảng.
+Document each boundary's **idempotency unit and enforcement point**. Never write “exactly-once end-to-end” when you have only proven uniqueness on a single table.
 
-## 12. Kiểm thử tiến hóa schema và nhiều phiên bản Java
+## 12. Testing Schema Evolution and Mixed Java Versions
 
-Ứng dụng đang chạy có thể vừa dùng schema `S1`, vừa được nâng lên `S2` trong rolling deployment. Migration cho reservation v2 muốn thêm `expires_at`, trong khi một số worker v1 vẫn chỉ biết `state` và `created_at`.
+Running deployments often span schema `S1` and `S2` concurrently during rollouts. Suppose reservation v2 adds `expires_at` while some v1 workers still know only `state` and `created_at`.
 
-### 12.1. Trình tự mở rộng–chuyển tiếp–rút gọn
+### 12.1. Expand–Transition–Contract Sequence
 
-1. **EXPAND:** thêm `expires_at TIMESTAMPTZ` nullable để v1 còn INSERT được; giữ nguyên các cột cũ.
-2. **DEPLOY writer chuyển tiếp:** app v2 ghi `expires_at`; reader phải hiểu null theo chính sách cũ, không tự xem null là “đã hết hạn”.
-3. **DRAIN writer cũ:** xác minh API pods, background job và consumer cũ đã dừng/được nâng cấp.
-4. **BACKFILL:** xác định cách tính expiry cho reservation cũ từ yêu cầu nghiệp vụ; không tự thêm `created_at + 15 min` nếu hợp đồng cũ không có TTL.
-5. **VALIDATE:** đếm null và lỗi ngữ nghĩa; chỉ thêm constraint khi dữ liệu và mọi writer đang hoạt động thỏa điều kiện.
-6. **SWITCH:** reader mới dùng `expires_at`, quan sát bằng canary; còn khả năng rollback về code chuyển tiếp.
-7. **CONTRACT:** bỏ fallback cũ khi rollback window kết thúc và tất cả consumer/job đã chuyển.
+1. **EXPAND:** add nullable `expires_at TIMESTAMPTZ` so v1 keeps inserting; leave existing columns untouched.
+2. **DEPLOY transitional writer:** app v2 writes `expires_at`; readers interpret `NULL` per legacy rules rather than assuming `NULL` means “expired.”
+3. **DRAIN legacy writers:** verify API pods, background jobs, and old consumers have stopped or upgraded.
+4. **BACKFILL:** compute expirations for old reservations using business rules—never invent `created_at + 15 min` if the old contract had no TTL.
+5. **VALIDATE:** count `NULL`s and invalid semantics; add constraints only once data and all active writers comply.
+6. **SWITCH:** new readers rely on `expires_at`, verified via canary while keeping rollback compatibility to transitional code.
+7. **CONTRACT:** drop legacy fallback paths once the rollback window closes and all consumers/jobs have migrated.
 
-Lưu ý `ALTER TABLE ... ADD COLUMN` có thể cần lock DDL; không mặc định “nullable” đồng nghĩa không cần quan tâm lock. Với PostgreSQL, có thể tách `CHECK ... NOT VALID` và `VALIDATE CONSTRAINT` khi phù hợp. `NOT VALID` **không có nghĩa ghi mới được phép vi phạm constraint**.
+Remember `ALTER TABLE ... ADD COLUMN` acquires DDL locks; never assume nullable columns ignore locks. In PostgreSQL, split `CHECK ... NOT VALID` and `VALIDATE CONSTRAINT` where appropriate. **`NOT VALID` still blocks new writes that violate the constraint**.
 
-### 12.2. Ma trận phiên bản tối thiểu
+### 12.2. Minimum Version Matrix
 
-| Java app | S1: không có `expires_at` | S2: có cột nullable | S3: dữ liệu đã validate và code dùng expiry |
+| Java App | S1: no `expires_at` | S2: nullable column added | S3: validated data & expiry enforced |
 | --- | --- | --- | --- |
-| v1: không đọc/ghi expiry | Hoạt động | Hoạt động nếu chưa thêm constraint chặn writer | Có thể lỗi khi constraint bắt buộc v1 không ghi |
-| v2: biết expiry, xử lý null | Chỉ chạy nếu có schema fallback được thiết kế | Hoạt động | Hoạt động |
-| v3: yêu cầu expiry không null | Không hoạt động | Có thể lỗi hoặc sai nếu còn null | Hoạt động khi gate dữ liệu PASS |
+| v1: ignores expiry | Works | Works until writer-blocking constraints apply | Fails once constraints reject v1 omissions |
+| v2: handles expiry & `NULL` | Only works with designed schema fallback | Works | Works |
+| v3: requires non-null expiry | Fails | Fails or misbehaves if `NULL`s exist | Works once data gate passes |
 
-**Kiểm thử hai chiều:** chạy v1 trên S2; chạy v2 trên S2; tạo dữ liệu bằng v1 rồi đọc bằng v2; tạo dữ liệu bằng v2 rồi đọc bằng v1 trong giai đoạn được phép; rollback v3 về bản hỗ trợ data v3 đã ghi. Không chỉ chạy `Flyway migrate` rồi kiểm tra exit code.
+**Test bidirectionally:** run v1 on S2; run v2 on S2; write via v1 and read via v2; write via v2 and read via v1 during the allowed window; roll v3 back to a version supporting v3-written rows. Never just run `Flyway migrate` and trust exit code `0`.
 
-### 12.3. Migration performance và quyền
+### 12.3. Migration Performance and Privileges
 
-Trước khi thêm index/constraint:
+Before adding indexes or constraints:
 
-- Tìm duplicate/invalid data trong môi trường có quyền, so trên dataset đại diện;
-- Đo lock wait, WAL, replica lag, p95/p99 và transaction age;
-- Nếu dùng `CREATE INDEX CONCURRENTLY`, chạy ngoài transaction block trên PostgreSQL và kiểm tra trạng thái `INVALID` khi lỗi;
-- Có stop/rollback/roll-forward plan theo từng bước; tránh `DROP` cột khi có client cũ;
-- Kiểm tra `GRANT`/RLS, view, role migration và khả năng khôi phục từ backup có schema trước đó;
-- Thống nhất ai chạy migration (pipeline/DBA/worker), không để mọi pod tự phát thay đổi lược đồ.
+- Audit duplicate/invalid rows in an authorized environment on representative datasets;
+- Measure lock waits, WAL, replica lag, p95/p99, and transaction age;
+- When using `CREATE INDEX CONCURRENTLY`, run outside PostgreSQL transaction blocks and check for `INVALID` indexes on failure;
+- Prepare per-step stop/rollback/roll-forward plans; avoid `DROP`ping columns while old clients run;
+- Verify `GRANT`/RLS, views, migration roles, and backup restore compatibility with the prior schema;
+- Assign a single migration owner (pipeline/DBA/coordinator), never letting every pod run migrations ad-hoc.
 
-Nếu một API v2 cần cột mới ở mọi shard, phải kiểm tra schema version của **mọi shard được route** trước khi đưa v2 vào traffic. Một shard chưa migrate có thể làm một phần tenant nhận lỗi dù các shard khác đã thành công.
+If v2 needs a new column across every shard, verify schema versions across **every routed shard** before sending traffic to v2. One unmigrated shard breaks requests for a subset of tenants even if others succeed.
 
-## 13. Kiểm thử hiệu năng và năng lực theo tải thực
+## 13. Realistic Performance and Capacity Testing
 
-Mục tiêu không chỉ “300 req/s trong 1 phút”. Cần chứng minh hệ thống chịu được workload thực **mà vẫn giữ các bất biến**.
+The goal is not merely “300 req/s for 1 minute.” Prove the system handles realistic workloads **while preserving all invariants**.
 
-### 13.1. Mô hình workload đại diện
+### 13.1. Representative Workload Model
 
-| Biến | Cấu hình minh họa |
+| Variable | Illustrative Configuration |
 | --- | --- |
-| Dataset | 100 tenant, 500.000 SKU tổng hợp, dữ liệu có SKU nóng |
-| Tỷ lệ thao tác | 65% reserve, 20% query trạng thái, 10% retry cùng key, 5% cancel |
-| Hot key | 10% SKU nhận 70% request reserve |
-| Arrival rate | 50 → 100 → 200 → 300 request/s, mỗi bước đủ steady-state |
-| Concurrency | Theo arrival model, không dùng một user tuần tự đại diện toàn hệ |
-| Resource | Ghi rõ CPU/memory container, pool size, DB IOPS, latency mạng |
-| Isolation/DB config | PostgreSQL version, `READ COMMITTED` cho flow mẫu, WAL/durability như production |
-| Response | Gồm success, hết hàng, retry conflict, timeout và system failure |
+| Dataset | 100 tenants, 500,000 synthetic SKUs, skewed hot SKUs |
+| Operation mix | 65% reserve, 20% status lookup, 10% same-key retry, 5% cancel |
+| Hot keys | 10% of SKUs receive 70% of reserve requests |
+| Arrival rate | 50 → 100 → 200 → 300 req/s, each step held to steady state |
+| Concurrency | Open arrival model; never represent whole systems with one sequential user |
+| Resources | Document container CPU/RAM, pool size, DB IOPS, network latency |
+| Isolation/DB config | PostgreSQL version, `READ COMMITTED` for sample flow, prod-like WAL/durability |
+| Responses | Track successes, out-of-stock, retry conflicts, timeouts, system failures |
 
-Các tỷ lệ chỉ nhằm **đưa ra một benchmark có thể tái hiện**, không phải điều kiện thực tế của một doanh nghiệp cụ thể. Với SKU nóng, có thể cần đo phân bố `tenant_id, sku` giống sản phẩm thật; phân phối đều ngẫu nhiên thường đánh giá thấp contention.
+These ratios exist to **create a reproducible benchmark**, not to represent any specific business. For hot SKUs, match real `(tenant_id, sku)` skew; uniform random keys severely underestimate lock contention.
 
-### 13.2. Các metric phải thu cùng lúc
+### 13.2. Metrics to Collect Simultaneously
 
-- HTTP: offered vs completed req/s, p50/p95/p99, timeouts, lỗi hệ thống và lỗi nghiệp vụ;
-- Java: CPU/GC, thread queue, Hikari active/idle/pending, acquire/usage duration;
-- PostgreSQL: lock wait, deadlocks, transactions/s, WAL bytes/flush, disk read/write và replica lag;
-- SQL: `pg_stat_statements` theo query ID khi extension được bật, `EXPLAIN (ANALYZE, BUFFERS)` trên test workload có kiểm soát;
-- Domain: số reservation đã commit, inventory negative count, tổng reservation/outbox, duplicate delivery;
-- Background worker: outbox lag, retry, dead letter, consumer inbox dedup;
-- Availability: connection failures, pool timeouts, commit unknown count.
+- HTTP: offered vs. completed req/s, p50/p95/p99, timeouts, system and business errors;
+- Java: CPU/GC, thread queues, Hikari active/idle/pending, acquire/usage durations;
+- PostgreSQL: lock waits, deadlocks, transactions/s, WAL bytes/flush, disk read/write, replica lag;
+- SQL: `pg_stat_statements` by query ID if enabled, `EXPLAIN (ANALYZE, BUFFERS)` on controlled test runs;
+- Domain: committed reservations, negative stock counts (must be 0), reservation/outbox parity, duplicate deliveries;
+- Background workers: outbox lag, retries, dead letters, consumer inbox dedup counts;
+- Availability: connection failures, pool timeouts, unknown commit counts.
 
-Không log raw `requestKey`, tenant ID hoặc SQL bind values vào **metric labels**. Chọn tag ít giá trị như `operation`, `outcome`, `pool_group` và `error_class`; một label theo từng SKU/tenant có thể tạo cardinality lớn và tiết lộ dữ liệu nghiệp vụ.
+Never put raw `requestKey`, tenant IDs, or SQL bind values into **metric labels**. Use low-cardinality tags like `operation`, `outcome`, `pool_group`, and `error_class`; per-SKU or per-tenant tags explode cardinality and leak business data.
 
-### 13.3. Tránh bẫy benchmark
+### 13.3. Avoiding Benchmark Traps
 
-**Coordinated omission:** closed-loop client chậm theo server nên không gửi đủ load trong khoảng server bị nghẽn; phải phân biệt offered arrival rate với completed throughput và dùng công cụ/thiết lập phù hợp để thấy tail latency.
+**Coordinated omission:** closed-loop clients slow down with the server and stop sending full offered load during stalls; separate offered arrival rate from completed throughput and configure tools properly to expose true tail latency.
 
-**Cache lạnh/nóng:** lần đầu có thể tốn I/O hơn; ghi rõ warm-up và reset data. Không so phiên bản A với cache lạnh, B với cache nóng.
+**Warm vs. cold caches:** initial runs incur heavier I/O; record warm-ups and data resets. Never compare Build A cold against Build B warm.
 
-**Chỉ đo success:** nếu request chậm bị timeout và bị loại khỏi latency histogram, p95 có thể “đẹp” trong khi hệ thực tệ hơn.
+**Measuring successes only:** excluding timed-out slow requests from latency histograms makes p95 look artificially “great” while users suffer outages.
 
-**Sai isolation/durability:** không tắt `fsync`, bỏ constraint hay giảm isolation so với production chỉ để đạt benchmark. Số đo đó không kiểm chứng đúng hợp đồng.
+**Relaxing isolation/durability:** never disable `fsync`, drop constraints, or weaken isolation relative to production just to hit benchmark numbers. Those numbers validate the wrong contract.
 
-**Pool lớn che nguyên nhân:** tăng pool có thể làm nhiều transaction cùng chờ row lock, khiến p99 tăng dù throughput không tăng.
+**Oversized pools hiding bottlenecks:** enlarging pools just queues more transactions on row locks, raising p99 without increasing throughput.
 
-### 13.4. Mẫu báo cáo trước/sau tối ưu
+### 13.4. Before/After Optimization Report Template
 
-| Chỉ số ở 300 req/s | Baseline giả định | Sau tối ưu giả định | Cách kết luận |
+| Metric at 300 req/s | Hypothetical Baseline | Hypothetical After Tuning | How to Interpret |
 | --- | ---: | ---: | --- |
-| Completed req/s | 250 | 295 | Cần kiểm tra retry/error và workload không đổi |
-| API p95 | 420 ms | 230 ms | Đạt mục tiêu minh họa 250 ms nếu mẫu đủ |
-| API p99 | 1.200 ms | 500 ms | Còn cần theo dõi tail |
-| Hikari acquire p95 | 140 ms | 20 ms | Pool contention giảm, chưa chứng minh nguyên nhân duy nhất |
-| Deadlock/min | 4 | 0 | Cần đủ thời gian mẫu |
-| Outbox lag p95 | 18 s | 6 s | Cần SLA cho event delivery |
-| Oversell/duplicate commit | 0 | 0 | Bất biến là **hard gate**, không đổi lấy latency |
+| Completed req/s | 250 | 295 | Verify retries/errors and unchanged workload |
+| API p95 | 420 ms | 230 ms | Meets illustrative 250 ms goal if sample valid |
+| API p99 | 1,200 ms | 500 ms | Still monitor tail behavior |
+| Hikari acquire p95 | 140 ms | 20 ms | Pool wait dropped, though not sole proof of cause |
+| Deadlocks/min | 4 | 0 | Requires adequate measurement window |
+| Outbox lag p95 | 18 s | 6 s | Must align with event delivery SLAs |
+| Oversells/duplicate commits | 0 | 0 | Invariant is a **hard gate**, never traded for latency |
 
-Đây là **số liệu giả định**, không phải kết quả test đã chạy. Người học cần thay bằng kết quả thực, báo phương pháp đo, độ dao động, môi trường và cách xác nhận tính đúng đắn. Không tổng hợp p95 từ nhiều instance bằng cách lấy trung bình p95 của mỗi instance; phải gộp histogram hoặc phân phối với trọng số mẫu phù hợp.
+These are **hypothetical numbers**, not measured test runs. Replace them with real results including methodology, variance, environment, and correctness verification. Never average p95 values across multiple instances; merge histograms or sample-weighted distributions properly.
 
-## 14. Bảo mật, phân quyền và an toàn dữ liệu là tiêu chí chấp nhận
+## 14. Security, Authorization, and Data Safety as Acceptance Criteria
 
-Không thể coi một bản thiết kế là hoàn thành nếu transaction đúng nhưng ứng dụng cho phép tenant A xem reservation của tenant B.
+A design is incomplete if transactions are atomic yet Tenant A can read Tenant B's reservations.
 
-### 14.1. Security gate theo từng lớp
+### 14.1. Layered Security Gates
 
-| Lớp | Thiết kế | Bài kiểm tra |
+| Layer | Design | Verification Test |
 | --- | --- | --- |
-| API | Authenticate, authorize, tenant scope từ server | Sửa tenant trong payload không giúp truy cập dữ liệu khác |
-| SQL | `PreparedStatement`, tenant predicate, không nối input vào identifier | Test input chứa quote/SQL syntax không thay query structure |
-| PostgreSQL | App role quyền tối thiểu; migration role tách; RLS nếu có | Đăng nhập bằng đúng role, test denied access |
-| Connection | TLS theo yêu cầu, secret quản lý tập trung, rotation | Secret cũ bị thu hồi, app dùng credential mới |
-| Data | Hạn chế payload outbox, mã hóa backup/retention | Không PII không cần thiết trong outbox, log, test artifact |
-| Observability | Operation/error code có hạn định, low-cardinality labels | Canary giả không xuất hiện ở các kênh bị cấm |
-| Operations | Audit quyền thay schema/restore, xác nhận 2 người nếu cần | Mọi hành động phá dữ liệu có trace quyết định |
+| API | Authenticate, authorize, server-derived tenant scope | Tampering with payload tenant cannot access other data |
+| SQL | `PreparedStatement`, tenant predicate, no dynamic identifiers | Quotes/SQL syntax in inputs cannot alter query structure |
+| PostgreSQL | Least-privilege app role; separate migration role; RLS if used | Log in as app role and verify denied unauthorized access |
+| Connections | TLS where required, centralized secrets, rotation | Revoke old secret and confirm app switches to new secret |
+| Data | Minimal outbox payloads, encrypted backups/retention | Zero unnecessary PII in outboxes, logs, and test artifacts |
+| Observability | Bounded operation/error codes, low-cardinality labels | Synthetic leak canary never appears in forbidden channels |
+| Operations | Audit schema/restore privileges, two-person review if required | Destructive data actions leave explicit decision trails |
 
-Với PostgreSQL Row Level Security, dùng `current_setting(...)`/session context chỉ khi đã thiết kế rõ **cách thiết lập và xóa context theo transaction**. Không tùy tiện đặt tenant ID vào một session pooled rồi quên reset: connection có thể được trả cho request khác. App role và owner/superuser có thể có hành vi bypass RLS theo cấu hình, nên test phải dùng đúng vai trò production.
+With PostgreSQL RLS using `current_setting(...)`/session context, explicitly design **per-transaction context setup and reset**. Never set a tenant ID on a pooled session and forget to clear it—connections get reused across requests. App roles and owners/superusers differ in RLS bypass behavior, so test using the exact production role.
 
-### 14.2. Không dùng log để thay kho audit hoặc để lộ idempotency key
+### 14.2. Never Use Logs as Audit Stores or Expose Idempotency Keys
 
-Log vận hành nên chứa:
+Operational logs should contain:
 
 ```text
 event=reservation_completed
@@ -973,146 +973,146 @@ elapsed_ms=83
 request_id=<opaque server-generated ID>
 ```
 
-Không log raw `Authorization`, `Cookie`, tên/email khách hàng, toàn bộ `ReserveStockCommand`, giá trị `request_key` hoặc SQL/bind values trong kênh truy cập rộng. Log một `record` trong Java sẽ gọi `toString()` và có thể đưa vào những trường không mong muốn; exception `SQLException` có thể chứa tên bảng/constraint/value.
+Never log raw `Authorization`, `Cookie`, customer names/emails, full `ReserveStockCommand` dumps, raw `request_key` values, or SQL bind values in broad-access channels. Logging a Java `record` invokes `toString()`, risking accidental field dumps; `SQLException` messages can expose table/constraint names and values.
 
-Với metrics, dùng `operation=reserve_stock`, `outcome=conflict`/`success`, `error_class=connection`, không gắn `tenant_id`, `sku`, `reservation_id` làm tag nếu không có thiết kế cardinality và phân quyền phù hợp.
+For metrics, stick to `operation=reserve_stock`, `outcome=conflict`/`success`, `error_class=connection`—omit `tenant_id`, `sku`, and `reservation_id` tags unless cardinality and access controls explicitly permit them.
 
-Khi cần correlation theo một sự kiện riêng, dùng `request_id` tại kho log/traces có quyền, kết hợp audit nghiệp vụ được truy vấn theo chính sách. Dữ liệu tổng hợp không nên trở thành bản sao của bảng `reservation`.
+To correlate specific events, store server-side `request_id` in access-controlled logs/traces paired with queryable business audits. Aggregated telemetry should never become a shadow copy of the `reservation` table.
 
-### 14.3. Kiểm thử rò dữ liệu bằng canary
+### 14.3. Leak Testing with Canary Tokens
 
-Trong môi trường test:
+In test environments:
 
-1. Tạo tenant/SKU và token **giả**, có marker như `SYNTHETIC_SECRET_001`.
-2. Thực hiện success, validation error, `23505`, timeout và exception mapping.
-3. Thu application logs, proxy logs, JDBC/ORM logs, PostgreSQL statement/error logs, trace payload và metric labels.
-4. Kiểm tra canary không xuất hiện ở những kênh bị cấm; response không chứa SQLSTATE raw hoặc host DB.
-5. Kiểm tra collector/exporter khi lỗi có ghi lại toàn bộ telemetry payload hay không.
-6. Đổi phiên bản framework/driver/agent thì chạy lại test vì instrumentation có thể thay mặc định.
+1. Seed **synthetic** tenants/SKUs and tokens containing markers like `SYNTHETIC_SECRET_001`.
+2. Exercise successes, validation errors, `23505`, timeouts, and exception mapping.
+3. Collect app logs, proxy logs, JDBC/ORM logs, PostgreSQL statement/error logs, trace payloads, and metric labels.
+4. Assert the canary never appears in disallowed sinks and responses never expose raw `SQLSTATE` or DB hostnames.
+5. Check whether collectors/exporters dump full payloads upon errors.
+6. Re-run whenever upgrading frameworks, drivers, or agents that alter instrumentation defaults.
 
-Với secret thật đã lọt vào log, chỉ sửa code và xóa index chính là **chưa đủ**. Cần rotate/revoke, khoanh vùng archive/backup/export/alert, rà quyền truy cập và xử lý incident theo chính sách.
+If a real secret leaks into logs, fixing code and dropping a log index is **not enough**. Rotate/revoke credentials, quarantine raw logs/archives/backups/exports, audit access, and execute incident response.
 
-## 15. Kế hoạch sao lưu, khôi phục và kiểm tra độ bền
+## 15. Backup, Recovery, and Durability Testing Plans
 
-### 15.1. Phân biệt durability sau commit và RPO của thảm họa
+### 15.1. Post-Commit Durability vs. Disaster RPO
 
-- **Commit durability:** ứng dụng gọi `COMMIT` và nhận phản hồi theo cấu hình database; khả năng tồn tại sau crash/đứt điện phụ thuộc WAL, fsync, storage và replication settings.
-- **RPO DR:** khi mất toàn bộ môi trường/region hoặc bị xóa dữ liệu logic, mức lùi của **điểm có thể phục hồi**; điều này phụ thuộc bản backup, WAL archive, replica và khả năng xác minh.
-- **RTO DR:** thời gian đến khi **API ghi nghiệp vụ an toàn** được mở lại, gồm cô lập, restore, replay, đối soát và canary; không chỉ thời gian database startup.
+- **Commit durability:** application calls `COMMIT` and receives confirmation per DB config; surviving crashes/power loss depends on WAL, `fsync`, storage, and replication settings.
+- **Disaster RPO:** on losing an entire environment/region or logical corruption, how far back the **verified recovery point** sits—governed by backups, WAL archives, replicas, and verification.
+- **Disaster RTO:** elapsed time until **safe business writes** reopen—spanning isolation, restore, replay, reconciliation, and canaries, not merely DB startup time.
 
-Một read replica không tự thay backup: thao tác xóa nhầm, bug ghi sai hoặc mã hóa dữ liệu có thể replicate. Một file backup thành công nhưng chưa thử restore **không chứng minh RPO/RTO**.
+A read replica never replaces backups: accidental deletes, bad writes, and corruptions replicate immediately. An untested backup file **proves neither RPO nor RTO**.
 
-### 15.2. Hồ sơ backup phải biết những gì?
+### 15.2. What Must Backup Metadata Track?
 
-| Metadata / control | Vì sao cần |
+| Metadata / Control | Why Needed |
 | --- | --- |
-| Backup ID, thời gian, loại physical/logical | Chọn đúng nguồn, biết khả năng PITR |
-| Manifest/checksum, kích thước và quyền | Phát hiện thiếu/hỏng file và quản lý backup |
-| PostgreSQL version, extension, tablespace | Khôi phục tương thích |
-| WAL range và timeline, độ liên tục archive | PITR tới thời điểm cụ thể |
-| Encryption key/cert và secret access | Không mất khả năng giải mã khi khẩn cấp |
-| Last restore drill | Bằng chứng thời gian và thao tác khôi phục thực tế |
-| Schema migration version | Cặp app ↔ DB cần deploy sau restore |
-| Recovery owner và các cổng traffic | Không mở write trước khi đối soát |
+| Backup ID, timestamp, physical/logical type | Select right source; know PITR capability |
+| Manifest/checksums, size, permissions | Detect missing/corrupted files; govern access |
+| PostgreSQL version, extensions, tablespaces | Ensure compatible recovery |
+| WAL range, timeline, archive continuity | Enable accurate PITR |
+| Encryption keys/certs & secret access | Avoid losing decryption capability in emergencies |
+| Last restore drill | Evidence of actual restore duration and steps |
+| Schema migration version | Match restored DB to compatible app version |
+| Recovery owner & traffic gates | Prevent opening writes prior to reconciliation |
 
-**Physical base backup + WAL archive đầy đủ** có thể hỗ trợ PITR theo hướng dẫn PostgreSQL. Một `pg_dump` là logical backup và không tự ghép WAL physical thành PITR. Storage snapshot cần đảm bảo snapshot nhất quán của data/WAL/tablespace theo nền tảng sử dụng; không coi bất kỳ snapshot volume nào là database backup hợp lệ.
+**Physical base backups + continuous WAL archives** support PostgreSQL PITR per official docs. Logical `pg_dump` cannot arbitrarily combine with physical WAL for PITR. Storage snapshots require consistent snapshotting across data/WAL/tablespaces per platform—never assume any random volume snapshot is a valid DB backup.
 
-### 15.3. Kịch bản khôi phục có outbox
+### 15.3. Recovery Scenario with Outbox
 
-Giả sử:
+Suppose:
 
 ```text
-13:50    Base backup đã sẵn sàng.
-13:58    Reservation R1 commit, outbox E1 ghi thành công.
-13:59    E1 đã publish; order consumer xử lý.
-14:00    Job lỗi làm sai giá trị available của một số SKU.
-14:02    Dừng writer và bắt đầu PITR về trước job xóa.
+13:50    Base backup ready.
+13:58    Reservation R1 commits, outbox E1 saved.
+13:59    E1 publishes; order consumer processes it.
+14:00    Buggy job corrupts available counts across several SKUs.
+14:02    Stop writers and start PITR before the corrupting job.
 ```
 
-Nếu điểm PITR giữ R1/E1 thì cần xác nhận event có thể bị publish lặp khi worker khởi động lại và **consumer dedup** phải hoạt động. Nếu restore về **trước 13:58**, PostgreSQL sẽ thiếu R1/E1 nhưng broker/order service có thể đã xử lý E1; đó là **sự không nhất quán xuyên hệ thống**, phải đối soát bằng event ID và operation ID.
+If PITR keeps `R1`/`E1`, restarting the worker may republish `E1`, so **consumer deduplication** must hold. If restoring **before 13:58**, PostgreSQL lacks `R1`/`E1` while the broker/order service already processed `E1`—a **cross-system inconsistency** requiring reconciliation by event ID and operation ID.
 
-Không đơn giản phát lại tất cả event của một bảng outbox vừa restore mà bỏ qua tình trạng đã xử lý tại broker. Cần biết watermark/offset và state của consumer, tránh side effect lặp.
+Never blindly replay all restored outbox rows without checking broker/consumer state. Track consumer offsets/watermarks and states to avoid duplicate side effects.
 
-### 15.4. Ma trận đối soát sau restore
+### 15.4. Post-Restore Reconciliation Matrix
 
-| Thành phần | Phép kiểm tra | Gate mở write |
+| Component | Check | Write-Open Gate |
 | --- | --- | --- |
-| PostgreSQL | Schema, role, WAL target, row count, constraint, dữ liệu theo key | PASS |
-| Inventory | Không âm `available/reserved`, tổng tồn theo ledger kho | Không mismatch không giải thích |
-| Reservation | Không duplicate key, trạng thái hợp lệ, idempotency lookup | PASS |
-| Outbox/inbox | Event đã publish, pending, dedup và trạng thái consumer | Có kế hoạch replay đáng tin |
-| Broker/order service | Event ID, reservation ID, thành công/lỗi sau PITR | Không double side effect |
-| Cache/search | Xóa epoch cũ hoặc rebuild theo phiên bản nguồn | Không dùng dữ liệu sai để chốt giao dịch |
-| Secret/permission | Credential được khôi phục hoặc rotate, quyền theo tenant đúng | PASS |
-| Java deployment | App version tương thích schema, connection route đúng | PASS |
+| PostgreSQL | Schema, roles, WAL target, row counts, constraints, key lookups | PASS |
+| Inventory | Non-negative `available`/`reserved`, ledger balance | Zero unexplained mismatches |
+| Reservation | No duplicate keys, valid states, idempotency lookups | PASS |
+| Outbox/inbox | Published, pending, dedup, and consumer states | Credible replay plan |
+| Broker/order service | Event IDs, reservation IDs, post-PITR outcomes | Zero double side effects |
+| Cache/search | Flush stale epochs or rebuild from source | Never transact on stale views |
+| Secrets/privileges | Credentials restored/rotated, tenant permissions intact | PASS |
+| Java deployment | App version compatible with restored schema, routes updated | PASS |
 
-**Không chỉ xem `SELECT 1` hay `/health`.** Chúng xác nhận phần kết nối/process, không chứng minh đúng tồn kho, không mất reservation đã xác nhận, hoặc không còn writer cũ.
+**Never check only `SELECT 1` or `/health`.** Those test connectivity/process liveness, not stock integrity, confirmed reservations, or absence of rogue old writers.
 
-### 15.5. Diễn tập DR
+### 15.5. DR Drills
 
-Thực hành trên cụm **cách ly** với data được bảo vệ:
+Rehearse on an **isolated cluster** with protected data:
 
-1. Giả lập mất primary hoặc một job ghi sai tồn kho trong dữ liệu test.
-2. Giữ nguyên bằng chứng và fence writer cũ, không để hai primary cùng nhận ghi.
-3. Chọn đúng nguồn backup/WAL và recovery target; khởi động cluster mới.
-4. Kiểm tra schema/version, phép đọc, role, giao dịch thử và các invariant.
-5. Đối soát outbox/broker/consumer/cache theo event ID.
-6. Mở read-only, synthetic write canary, rồi tăng write có kiểm soát.
-7. Đo **RPO thực tế**, **RTO thực tế**, số mismatch, số thao tác thủ công và lý do quá mục tiêu.
-8. Ghi runbook corrections và kiểm tra lại backup sau khi hệ thống phục vụ trở lại.
+1. Simulate primary loss or a job corrupting test inventory.
+2. Preserve forensic evidence and fence the old primary so two primaries never accept writes.
+3. Select verified backup/WAL and recovery target; bring up the new cluster.
+4. Check schemas/versions, reads, roles, test transactions, and invariants.
+5. Reconcile outbox, brokers, consumers, and caches by event ID.
+6. Open read-only checks, synthetic write canaries, then ramp writes safely.
+7. Measure **actual RPO**, **actual RTO**, mismatch counts, manual steps, and causes of target misses.
+8. Log runbook fixes and verify backups remain healthy once service resumes.
 
-Một diễn tập “restore thành công” nhưng không thể làm lại một lần trong giờ khẩn cấp, hoặc cần một secret đã mất, là một **kết quả thất bại của khả năng vận hành** dù file dữ liệu hợp lệ.
+A “successful restore” drill that cannot be repeated under incident stress—or depends on a lost secret—is an **operational failure** even if backup bytes were valid.
 
-## 16. Runbook vận hành: từ triệu chứng đến hành động có kiểm soát
+## 16. Operational Runbooks: From Symptoms to Controlled Actions
 
-Runbook cần dễ sử dụng khi người trực nhận alert. Mỗi kịch bản nên nêu: **cách phát hiện, phạm vi tác động, phép kiểm tra an toàn, hành động, điều kiện dừng và người phê duyệt**. Không dùng một script “chữa mọi lỗi” có thể thay dữ liệu khi chưa xác định nguyên nhân.
+Runbooks must be usable under page-out stress. Each scenario needs **detection signals, blast radius, safe read-only checks, actions, stop conditions, and approvers**. Never keep a “fix-all” script that mutates data before root cause is identified.
 
-### 16.1. Trang đầu runbook
+### 16.1. Runbook Front Page
 
 ```text
 SERVICE: Inventory Reservation (Java + PostgreSQL)
 ENVIRONMENT: ...
 OWNER: Application on-call / DB on-call / Incident commander
 PRIMARY SOURCE OF TRUTH: PostgreSQL cluster identity ...
-READ/WRITE ROUTES: service discovery references (không chứa secret)
+READ/WRITE ROUTES: service discovery references (no secrets)
 BUSINESS INVARIANTS:
   - available >= 0
   - reserved >= 0
   - unique (tenant_id, request_key)
   - reservation + inventory + outbox atomic
-  - event consumer idempotent
-SLO: p95 < 250 ms tại tải mục tiêu; error budget ...
-DR: RPO 5 phút; RTO ghi 60 phút (đều là mục tiêu ví dụ)
-DEPENDENCIES: broker, outbox worker, proxy, Redis/search nếu có
-SECURITY: không ghi raw token/customer/payload vào log
-FIRST ACTION: xác nhận loại sự cố, ghi Incident ID, phân công owner
-SAFE MODE: tắt write, ngừng consumer/scheduler theo runbook
+  - idempotent event consumers
+SLO: p95 < 250 ms at target load; error budget ...
+DR: RPO 5 minutes; write RTO 60 minutes (illustrative targets)
+DEPENDENCIES: broker, outbox worker, proxy, Redis/search if present
+SECURITY: never log raw tokens, customers, or payloads
+FIRST ACTION: confirm incident type, log Incident ID, assign owner
+SAFE MODE: disable writes, pause consumers/schedulers per runbook
 ESCALATION: DBA / SRE / business data owner / security
-RECOVERY GATES: G0-G6, bằng chứng và người ký duyệt
+RECOVERY GATES: G0-G6, evidence, and approvers
 ```
 
-Các giá trị `...` phải được điền từ cấu hình vận hành đã được phê duyệt. Không chứa credential, khóa mã hóa, raw connection URL hoặc dữ liệu khách hàng trong runbook. Runbook cần được versioned cùng thay đổi kiến trúc, không phải một trang wiki bị bỏ quên.
+Replace `...` with approved operational configs. Never embed credentials, encryption keys, raw connection URLs, or customer data in runbooks. Version runbooks alongside architecture changes instead of letting them rot on forgotten wikis.
 
-### 16.2. Kiểm tra nhanh nhưng không làm thay đổi dữ liệu
+### 16.2. Fast Read-Only Checks
 
-**Phía ứng dụng:**
+**Application side:**
 
-- API throughput, p50/p95/p99, error/timeout theo `operation`;
-- HikariCP active/idle/pending, acquire duration, connection usage duration;
-- Số thread đang chờ, GC pause, CPU và heap;
-- Tỷ lệ retry theo loại lỗi, số `COMMIT` outcome chưa biết;
-- Outbox backlog và tuổi event chờ lâu nhất.
+- API throughput, p50/p95/p99, errors/timeouts by `operation`;
+- HikariCP active/idle/pending counts, acquire durations, connection usage durations;
+- Blocked threads, GC pauses, CPU, and heap;
+- Retry rates by error class, unknown `COMMIT` outcome counts;
+- Outbox backlog size and oldest pending event age.
 
-**Phía PostgreSQL**, truy vấn quan sát được quyền cho phép:
+**PostgreSQL side**, authorized read-only observation queries:
 
 ```sql
--- Kết nối tới đúng database và đúng role quan sát.
+-- Connect to right database with an observation role.
 SELECT
     pg_is_in_recovery() AS is_standby,
     current_setting('transaction_read_only') AS session_read_only,
     pg_postmaster_start_time() AS started_at;
 
--- Backend, giao dịch dài và blocking chain (không lấy raw query text).
+-- Backends, long transactions, and blocking chains (omit raw query text).
 SELECT
     pid,
     state,
@@ -1125,7 +1125,7 @@ WHERE datname = current_database()
   AND backend_type = 'client backend'
 ORDER BY xact_start NULLS LAST;
 
--- Database counters tích lũy; tính throughput bằng delta theo thời gian.
+-- Cumulative database counters; compute rates via deltas over time.
 SELECT
     xact_commit,
     xact_rollback,
@@ -1137,7 +1137,7 @@ SELECT
 FROM pg_stat_database
 WHERE datname = current_database();
 
--- Backlog outbox theo loại event, không trích payload.
+-- Outbox backlog by event type, omitting payloads.
 SELECT
     event_type,
     count(*) AS pending_events,
@@ -1147,150 +1147,150 @@ WHERE published_at IS NULL
 GROUP BY event_type;
 ```
 
-`pg_stat_database` phần lớn là **counter tích lũy**, không phải số request/s. Để tính rate lấy chênh lệch hai mẫu cùng database chia số giây, kiểm tra reset. `pg_is_in_recovery() = false` không đủ chứng minh node là primary **có thẩm quyền**; cần kiểm tra fencing/HA/route và trạng thái các writer khác.
+Most `pg_stat_database` columns are **cumulative counters**, not requests/sec. Compute rates by dividing deltas across two samples by elapsed seconds, checking `stats_reset`. `pg_is_in_recovery() = false` alone does not prove a node is the **sole authoritative** primary; verify fencing, HA state, routing, and absence of rogue writers.
 
-Nếu có `pg_stat_statements` được bật, ưu tiên xác định mẫu SQL theo `queryid`, total execution time và shared blocks; không tự bật SQL bind logger trên production để điều tra mà có thể phát tán PII.
+With `pg_stat_statements` enabled, inspect SQL shapes by `queryid`, total execution time, and shared blocks; never toggle full SQL bind logging in production where it might leak PII.
 
-### 16.3. Runbook A — API chậm, pool cạn
+### 16.3. Runbook A — Slow API, Pool Exhausted
 
-**Triệu chứng:** p95 API tăng, Hikari pending tăng, acquisition timeout; SQL trung bình có thể vẫn nhanh.
+**Symptoms:** API p95 spikes, Hikari pending climbs, acquisition timeouts rise; average SQL times may still look fast.
 
-1. Đối chiếu thời gian chờ **pool acquire** với thời gian **giữ connection** và transaction duration.
-2. Dùng `pg_stat_activity` phân biệt backend chạy SQL, chờ lock hay `idle in transaction`.
-3. Tìm transaction giữ connection khi gọi HTTP/broker hoặc mapping dữ liệu lớn.
-4. Kiểm tra CPU/I/O/WAL/replica lag; đánh giá có thể DB đã bão hòa.
-5. Nếu có hot SKU, kiểm tra lock contention trên inventory row và retry rate.
-6. Đặt backpressure/rate limit, giảm queue theo chính sách nếu throughput không đáp ứng.
-7. Chỉ tăng pool khi DB còn headroom và phép thử chứng minh mức tăng cải thiện **completed throughput và tail latency**.
+1. Compare **pool acquire** wait times against **connection hold** and transaction durations.
+2. Query `pg_stat_activity` to separate active SQL, lock waits, and `idle in transaction`.
+3. Find transactions holding connections across HTTP/broker calls or huge data mappings.
+4. Check CPU, I/O, WAL, and replica lag to see if DB is saturated.
+5. On hot SKUs, check row-lock contention on `inventory` and retry rates.
+6. Apply backpressure/rate limits and cap queues per policy when overloaded.
+7. Enlarge pools only if DB headroom exists and testing proves larger pools raise **completed throughput and lower tail latency**.
 
-**Dừng thay đổi** nếu error/timeout tăng hoặc invariant bị ảnh hưởng. **Không** tăng pool vô hạn, kill backend hàng loạt hay tắt constraint chỉ để p95 giảm.
+**Halt changes** if errors/timeouts climb or invariants wobble. **Never** enlarge pools endlessly, mass-kill backends, or drop constraints just to push p95 down.
 
-### 16.4. Runbook B — Deadlock, lock wait hoặc serialization failure
+### 16.4. Runbook B — Deadlocks, Lock Waits, or Serialization Failures
 
-**Triệu chứng:** PostgreSQL SQLSTATE `40P01` hoặc `40001` tăng, p99 transaction tăng, reservation retry nhiều.
+**Symptoms:** PostgreSQL `SQLSTATE 40P01` or `40001` spikes, transaction p99 rises, reservation retries climb.
 
-1. Quan sát transaction age, `wait_event_type=Lock`, `pg_blocking_pids` và thứ tự cập nhật dữ liệu.
-2. Phân biệt deadlock thật với lock wait lâu hoặc pool queue.
-3. Kiểm tra tất cả use case cập nhật inventory và reservation có **thứ tự khóa nhất quán** không.
-4. Chỉ retry **toàn transaction** với cùng idempotency key, giới hạn số lần và jitter/backoff.
-5. Nếu hot row là điểm nghẽn cơ bản, xem giảm cạnh tranh, đặt giới hạn concurrency theo SKU hoặc thay mô hình phân bổ quota **mà không làm yếu invariant**.
-6. Ghi regression test với hai connection và lịch khóa có kiểm soát trước khi coi incident đã giải quyết.
+1. Inspect transaction ages, `wait_event_type=Lock`, `pg_blocking_pids`, and data update order.
+2. Distinguish real deadlocks from long lock waits or pool queueing.
+3. Verify every inventory/reservation use case acquires **locks in a consistent order**.
+4. Retry **whole transactions** strictly with the same idempotency key, bounded attempts, and jittered backoff.
+5. If a single hot row bottlenecks throughput, limit per-SKU concurrency or redesign quota partitioning **without weakening invariants**.
+6. Write a two-connection controlled-lock regression test before marking the incident resolved.
 
-**Không tự động gọi `pg_terminate_backend` trên production** chỉ vì một query đang chờ: có thể đang rollback/commit giao dịch quan trọng hoặc cần dữ liệu kiểm toán. Nếu phải terminate, cần quyết định DBA/incident commander, đánh giá tác động và hậu quả commit outcome.
+**Never run `pg_terminate_backend` automatically in production** merely because a query is waiting: it may be committing/rolling back critical work or needed for auditing. Any termination requires DBA/incident-commander approval after weighing impact and commit-outcome ambiguity.
 
-### 16.5. Runbook C — Outbox backlog tăng, event đến trùng
+### 16.5. Runbook C — Growing Outbox Backlog or Duplicate Events
 
-**Triệu chứng:** nhiều `published_at IS NULL`, event age vượt SLA, consumer nhận `StockReserved` lặp.
+**Symptoms:** many `published_at IS NULL` rows, event age breaches SLA, consumers see duplicate `StockReserved`.
 
-1. Xác minh PostgreSQL transaction nguồn đã commit và outbox có event.
-2. Kiểm tra publisher connectivity, broker ACK, retry queue, DLQ và tenant/event routing.
-3. Xác nhận **consumer inbox dedup** còn hoạt động trước khi replay backlog.
-4. Nếu publish đã thành công nhưng update `published_at` thất bại, cho phép **phát lại cùng event ID**, không tạo event ID mới cho cùng sự kiện.
-5. Chạy worker lại với giới hạn concurrency/rate, theo dõi pending age và lỗi.
-6. Đối soát reservation/đơn nhận event trước khi tuyên bố backlog = 0 nghĩa là nghiệp vụ đã hoàn thành.
+1. Verify source PostgreSQL transactions committed and outbox rows exist.
+2. Check publisher connectivity, broker ACKs, retry queues, DLQs, and tenant/event routing.
+3. Confirm **consumer inbox dedup** is active before replaying backlogs.
+4. Where publish succeeded before `published_at` updated, allow **replaying the same event ID**, never generating a new event ID for the same event.
+5. Restart workers with bounded concurrency/rates, watching pending age and error rates.
+6. Reconcile orders/reservations before equating `backlog = 0` with business completion.
 
-**Không sửa `published_at = now()` hàng loạt để xóa cảnh báo** khi chưa xác minh broker/consumer đã nhận; như vậy có thể làm mất thông điệp mà nguồn không còn đường retry.
+**Never bulk-update `published_at = now()` to silence alerts** without confirming broker/consumer receipt; doing so drops messages permanently.
 
-### 16.6. Runbook D — Phát hiện tồn kho âm hoặc reservation sai
+### 16.6. Runbook D — Negative Inventory or Corrupted Reservations Detected
 
-**Triệu chứng:** kiểm tra invariant báo âm, reservation trùng hoặc tồn kho lệch với ledger/các giao dịch bên ngoài.
+**Symptoms:** invariant checks report negative balances, duplicate reservations, or ledger/external mismatches.
 
-1. **Đóng write gate** với phạm vi tenant/SKU bị ảnh hưởng theo mức độ sự cố; ngăn retry gây thêm sai lệch.
-2. Giữ bằng chứng commit, transaction ID, event ID, thời điểm và database snapshot được kiểm soát.
-3. Xác định nguồn sự thật: stock ledger, nhập/xuất/hoàn hàng, reservation events, external order state.
-4. Kiểm tra có writer chạy ngoài repository chuẩn, SQL admin không có tenant predicate hoặc migration làm lệch dữ liệu không.
-5. Đề xuất repair **có kiểm toán, idempotent và được phê duyệt**; không tự chạy `UPDATE inventory SET available = 0` cho mọi hàng âm.
-6. Test repair trên bản sao, đối soát trước/sau, ghi các giao dịch có kết quả chưa rõ.
-7. Chỉ mở canary rồi tăng write khi invariant PASS và không còn writer trái phép.
+1. **Close write gates** scoped to affected tenants/SKUs per severity; stop retries from compounding drift.
+2. Preserve commit evidence, transaction IDs, event IDs, timestamps, and controlled DB snapshots.
+3. Determine source of truth: stock ledgers, restocks/shipments/returns, reservation events, external orders.
+4. Audit for writers bypassing standard repositories, admin SQL lacking tenant filters, or faulty migrations.
+5. Design **audited, idempotent, approved repairs**—never blindly run `UPDATE inventory SET available = 0` across negative rows.
+6. Test repairs on a clone, reconcile before/after, and record ambiguous transactions.
+7. Reopen via canary before full writes only after invariants PASS and unauthorized writers are gone.
 
-Nếu `CHECK` vẫn hợp lệ, một giá trị âm trong bảng thuộc phạm vi constraint cho thấy cần điều tra sâu (ví dụ constraint bị tắt/không áp dụng, lỗi restore, đọc nhầm bảng/cluster). Không kết luận nguyên nhân chỉ từ một dashboard.
+If `CHECK` remains valid while negative values appear, investigate deeply (disabled/unvalidated constraints, bad restores, querying wrong cluster/table). Never assume root cause from one dashboard chart.
 
-### 16.7. Runbook E — Mất kết nối hoặc nghi split-brain
+### 16.7. Runbook E — Connection Loss or Suspected Split-Brain
 
-**Triệu chứng:** nhiều lỗi nhóm SQLSTATE `08xxx`, ứng dụng timeout ở commit, primary không truy cập được hoặc HA failover đang diễn ra.
+**Symptoms:** `SQLSTATE 08xxx` surges, commit timeouts, unreachable primary, or active HA failover.
 
-1. Xác nhận phạm vi và tình trạng primary theo **HA controller có thẩm quyền**, không chỉ một ping.
-2. Tạm dừng các write có thể gây tác dụng phụ nguy hiểm, chặn retry mù với key mới.
-3. **Fence primary cũ** tại routing/network/role/HA phù hợp trước khi cho primary mới nhận write.
-4. Kiểm tra replica/backup/WAL, điểm commit mới nhất có thể xác nhận, mức RPO thực tế.
-5. Làm mới connection pool/route theo kế hoạch; connection đã mở có thể vẫn trỏ primary cũ dù DNS đã đổi.
-6. Tra các request có commit outcome chưa rõ theo request key và outbox/ledger; đánh dấu `NEEDS_RECONCILIATION` nếu chưa thể xác minh.
-7. Chạy recovery gates và canary; chỉ mở write khi chỉ còn **một nguồn ghi có thẩm quyền**.
+1. Confirm primary status via the **authoritative HA controller**, not just a ping.
+2. Pause dangerous writes and block blind retries using fresh keys.
+3. **Fence the old primary** at routing/network/role/HA layers before allowing the new primary to take writes.
+4. Inspect replicas, backups, WAL, confirmed commit points, and actual RPO.
+5. Refresh connection pools and routes intentionally; pooled connections can stay pinned to an old primary despite DNS updates.
+6. Reconcile ambiguous-commit requests via request keys and outboxes/ledgers; flag `NEEDS_RECONCILIATION` where unverified.
+7. Pass recovery gates and canaries; reopen writes only when **exactly one authoritative writer exists**.
 
-Một cluster có thể ping và chạy `SELECT 1` nhưng vẫn **không an toàn** nếu hai writer cùng tồn tại hoặc dữ liệu đã lệch timeline.
+A cluster answering ping and `SELECT 1` is still **unsafe** if dual writers exist or timelines diverged.
 
-### 16.8. Runbook F — Migration lỗi giữa rolling deployment
+### 16.8. Runbook F — Migration Failure During Rolling Deployment
 
-**Triệu chứng:** sau migration một số pod nhận `42703` (undefined column), `23502` (not null) hoặc `23505`, còn pod mới vẫn khỏe.
+**Symptoms:** post-migration, some pods throw `42703` (undefined column), `23502` (not null), or `23505`, while newer pods stay healthy.
 
-1. Dừng rollout/contract migration và xác định schema version ở mọi shard.
-2. Kiểm kê app API, worker và batch version còn đang hoạt động.
-3. Xác định cặp app/schema nào đang không tương thích, có dữ liệu mới đã được ghi chưa.
-4. Giữ schema mở rộng khi phù hợp và roll-forward sang adapter tương thích; **không tự rollback code về bản cần cột đã drop**.
-5. Nếu phải repair/restore, xác minh dữ liệu và side effect sau migration; không dùng PITR như nút undo không mất dữ liệu.
-6. Thêm contract test/canary vào pipeline và chỉ contract khi không còn client cũ.
+1. Halt rollout/contract migration and inspect schema versions across all shards.
+2. Inventory running app APIs, workers, and batch versions.
+3. Identify incompatible app/schema pairs and whether newer-schema data was already written.
+4. Keep expanded schemas where safe and roll forward to compatible adapters; **never blindly roll code back to versions needing dropped columns**.
+5. If repair/restore is required, reconcile post-migration data and side effects—never treat PITR as a lossless undo button.
+6. Add contract tests/canaries to CI and contract only once zero old clients remain.
 
-### 16.9. Runbook G — Bí mật trong logs hoặc trace
+### 16.9. Runbook G — Secrets Found in Logs or Traces
 
-**Triệu chứng:** phát hiện API key, session token, PII hoặc raw SQL bind value trong log, metric tags hoặc trace.
+**Symptoms:** API keys, session tokens, PII, or raw SQL bind values discovered in logs, metric tags, or traces.
 
-1. Dừng nguồn thu/ghi nhạy cảm và không copy lại raw secret vào ticket/chat.
-2. Revoke/rotate credential bị lộ; xác minh ứng dụng hoạt động với bí mật mới.
-3. Khoanh vùng raw logs, collector buffers, archives, backups, exported files và quyền truy cập.
-4. Phối hợp security/legal/owner xử lý theo chính sách; bảo toàn bằng chứng cần thiết.
-5. Thêm test synthetic canary, rà auto-instrumentation và quyền dashboard.
+1. Stop the leaking log/trace source and never copy raw secrets into tickets or chats.
+2. Revoke and rotate exposed credentials; verify apps run cleanly with new secrets.
+3. Quarantine raw logs, collector buffers, archives, backups, exports, and access permissions.
+4. Coordinate with security/legal/owners per incident policy; preserve needed forensics.
+5. Add synthetic leak canaries, review auto-instrumentation, and tighten dashboard access.
 
-**Tắt logger sau khi lộ không thu hồi được token đã phát tán.** Với PII không thể rotate, tập trung hạn chế bản sao, đánh giá tác động và quy trình thông báo khi cần.
+**Silencing loggers after a leak does not revoke already-exfiltrated tokens.** For non-rotatable PII, focus on containing copies, assessing impact, and notification obligations.
 
-## 17. Cổng phê duyệt và kế hoạch đưa hệ thống vào production
+## 17. Approval Gates and Production Rollout Plan
 
-Không kết luận **GO** chỉ vì build xanh hoặc API canary trả `200`. Mỗi gate có owner và **bằng chứng cụ thể**:
+Never declare **GO** merely because builds are green or canary `/health` returns `200`. Every gate has an owner and **explicit evidence**:
 
-| Gate | Bằng chứng PASS | Owner gợi ý | Khi FAIL |
+| Gate | PASS Evidence | Suggested Owner | On FAIL |
 | --- | --- | --- | --- |
-| **G0 — Requirements** | Bất biến, SLO, RPO/RTO, tenant scope được duyệt | Product + domain owner | Chưa chọn công nghệ cuối |
-| **G1 — Technology** | ADR, hard gate, PoC, chi phí và vận hành được review | Tech lead + SRE/DBA | Đo lại hoặc thay ứng viên |
-| **G2 — Schema/transaction** | Constraint, SQL, transaction boundary, idempotency và outbox contract rõ | App/data owner | Sửa thiết kế |
-| **G3 — Correctness** | Unit, integration PostgreSQL, concurrency, fault tests PASS | QA + app owner | Block release |
-| **G4 — Evolution/security** | Migration matrix, role/tenant test, leak canary PASS | App + security + DBA | Block release |
-| **G5 — Performance** | Tải đại diện, throughput/p95/p99 và error budget đạt; invariant còn đúng | Performance + SRE | Tối ưu hoặc điều chỉnh scope có phê duyệt |
-| **G6 — Recovery/operations** | Backup/WAL restore drill, reconciliation, runbook và owner xác nhận | SRE/DBA + nghiệp vụ | Không tuyên bố DR ready |
-| **G7 — Rollout** | Canary/feature flag, giám sát, stop condition và rollback-compatible version | Incident owner + release lead | Không mở traffic ghi rộng |
+| **G0 — Requirements** | Invariants, SLO, RPO/RTO, tenant scope approved | Product + domain owner | Hold final tech selection |
+| **G1 — Technology** | ADR, hard gates, PoC, cost, and ops reviewed | Tech lead + SRE/DBA | Re-measure or swap candidate |
+| **G2 — Schema/transactions** | Constraints, SQL, tx boundaries, idempotency, outbox clear | App/data owner | Revise design |
+| **G3 — Correctness** | Unit, real PostgreSQL integration, concurrency, fault tests PASS | QA + app owner | Block release |
+| **G4 — Evolution/security** | Migration matrix, role/tenant tests, leak canaries PASS | App + security + DBA | Block release |
+| **G5 — Performance** | Representative load, throughput/p95/p99, error budget met; invariants hold | Performance + SRE | Tune or adjust approved scope |
+| **G6 — Recovery/ops** | Backup/WAL restore drill, reconciliation, runbooks, owners signed off | SRE/DBA + business | Never claim DR ready |
+| **G7 — Rollout** | Canary/flags, monitoring, stop conditions, rollback-compatible version | Incident owner + release lead | Keep write traffic gated |
 
-**G3/G4 không được “bù điểm” bằng G5.** Một phương án đạt latency 20 ms nhưng tạo hai reservation từ một key hoặc có thể đọc chéo tenant vẫn không được triển khai.
+**G3/G4 can never be “compensated” by G5.** A 20 ms latency service that creates two reservations for one key or leaks across tenants must never ship.
 
-### 17.1. Progressive rollout
+### 17.1. Progressive Rollout
 
-Một trình tự minh họa:
+Illustrative sequence:
 
-1. **Migration expand:** schema mới tương thích bản Java đang chạy, constraint chưa phá writer cũ; quan sát DDL lock.
-2. **Deploy canary:** số ít instance v2, có request synthetic thuộc tenant test đã kiểm soát.
-3. **Giám sát:** so error/timeout, p95/p99, lock wait, pool pending, outbox lag và invariant trên cả v1/v2.
-4. **Tăng traffic:** theo đợt và trong cửa sổ quan sát đủ đại diện; không gộp sự cố của một version vào số trung bình toàn cụm.
-5. **Ngừng tăng khi vượt ngưỡng:** giữ dữ liệu mới, dừng tác vụ gây side effect nếu bất biến sai; không tự rollback DB bằng PITR.
-6. **Kết thúc rollback window:** chỉ contract/drop field cũ khi toàn bộ API, worker, consumer, report và DR code không còn phụ thuộc.
+1. **Expand migration:** new schema stays compatible with running Java code, constraints do not break legacy writers; monitor DDL locks.
+2. **Canary deploy:** small v2 slice receiving controlled synthetic test-tenant requests.
+3. **Monitor:** track errors/timeouts, p95/p99, lock waits, pool pending, outbox lag, and invariants across v1 and v2.
+4. **Ramp traffic:** step gradually with observation windows; never hide one version's errors inside cluster-wide averages.
+5. **Halt on breach:** preserve new data, pause side-effecting workers if invariants break; never blindly PITR-rollback the DB.
+6. **Close rollback window:** drop/contract legacy fields only once all APIs, workers, consumers, reports, and DR scripts drop dependencies.
 
-**Lowest rollback-compatible version:** sau khi v2 đã tạo dữ liệu có enum/field mới hoặc chỉ ghi cột mới, quay về v1 có thể **không an toàn** dù container v1 vẫn khởi động. Release plan phải ghi rõ version thấp nhất có thể rollback **sau từng pha**, thay vì một nút “rollback previous image”.
+**Lowest rollback-compatible version:** once v2 writes new enums/fields or stops populating old columns, reverting to v1 can be **unsafe** even if v1 containers start up. Release plans must record the lowest safe rollback version **after each phase**, rather than assuming a generic “rollback previous image” button.
 
-### 17.2. Stop condition bắt buộc
+### 17.2. Mandatory Stop Conditions
 
-Đề xuất một số trường hợp **dừng write/canary và escalation**:
+Trigger **write/canary halt and escalation** when:
 
-- Tồn kho âm, reservation trùng, key cùng payload tạo hai hiệu lực;
-- Một request không rõ commit outcome bị tự động thực thi bằng key khác;
-- Consumer gây side effect lặp hoặc ledger/order reconciliation lệch;
-- Tenant A đọc/ghi được dữ liệu tenant B;
-- Đầu vào API ghi dữ liệu nhạy cảm vào log/traces bị cấm;
-- Primary cũ chưa bị fence hoặc có bằng chứng split-brain;
-- p95/p99, lỗi hạ tầng, lock wait/pool pending vượt ngưỡng SLO đã chấp nhận kéo dài;
-- Schema version không tương thích với app đang nhận traffic;
-- Khôi phục DR không đạt RPO/RTO mà chưa có quyết định chấp nhận ngoại lệ.
+- Negative stock, duplicate reservations, or same-key/same-payload double effects appear;
+- Any ambiguous-commit request gets auto-retried with a different key;
+- Consumers emit duplicate side effects or ledger/order reconciliation drifts;
+- Tenant A reads or writes Tenant B data;
+- API inputs leak sensitive values into forbidden logs/traces;
+- Old primary remains unfenced or split-brain evidence appears;
+- Sustained SLO breaches occur on p95/p99, infra errors, lock waits, or pool pending;
+- Schema versions mismatch traffic-receiving app versions;
+- DR drills fail RPO/RTO without an approved exception.
 
-Đừng áp một con số CPU 80% làm tiêu chí duy nhất: database có thể nghẽn do lock khi CPU thấp. Mỗi stop condition phải gắn tín hiệu, ngưỡng thực tế, hành động và người quyết định.
+Never rely on “CPU > 80%” as the sole threshold: a database can deadlock or lock-stall at low CPU. Bind each stop condition to concrete signals, real thresholds, actions, and decision makers.
 
-## 18. Mẫu hồ sơ bàn giao cuối buổi thực hành
+## 18. Final Practice Handoff Dossier Template
 
-Người học hoàn thiện một bảng **evidence ledger**: mỗi tuyên bố phải trỏ tới kết quả kiểm tra hoặc một rủi ro còn mở.
+Learners compile an **evidence ledger**: every claim links either to a test result or an explicitly tracked open risk.
 
 ```text
 PROJECT: Inventory Reservation
@@ -1344,155 +1344,155 @@ DECISION:
   Approver and timestamp:
 ```
 
-**Không điền `PASS` hoặc `GO` chỉ vì bài học có ví dụ code.** Đoạn Java/SQL ở đây là mẫu thiết kế, chưa được thực thi trong hạ tầng cụ thể. Báo cáo thật cần output của CI, load test, fault-injection và restore drill. Nếu chưa thực hiện một phép kiểm tra, ghi `NOT RUN` kèm lý do và owner, không thay bằng nhận xét “có lẽ an toàn”.
+**Never mark `PASS` or `GO` just because this lesson includes sample code.** The Java/SQL here are design templates, not executed production runs. Real dossiers attach CI reports, load tests, fault-injection logs, and restore drills. If any check was skipped, record `NOT RUN` with a reason and owner—never write “probably fine.”
 
-### 18.1. Bảng rủi ro còn lại, ví dụ
+### 18.1. Example Open Risk Register
 
-| ID | Rủi ro | Tác động | Biện pháp | Điều kiện GO |
+| ID | Risk | Impact | Mitigation | GO Condition |
 | --- | --- | --- | --- | --- |
-| R-01 | Hot SKU gây lock contention | p99 tăng, timeout | Load test SKU skew, throttling, đánh giá model | Peak SLO PASS |
-| R-02 | Commit ACK mất và client retry key mới | Duplicate reservation | Contract API stable request key, status lookup | Fault test PASS |
-| R-03 | Outbox phát trùng | Order side effect lặp | Inbox unique, test crash sau publish | Replay test PASS |
-| R-04 | Client cũ không hiểu schema mới | Deployment partial outage | Expand/backfill/contract, matrix v1/v2 | Compatibility test PASS |
-| R-05 | WAL archive thiếu | RPO không đạt | WAL monitoring, restore drill, backup validation | DR owner xác nhận |
-| R-06 | Tenant leak trong query hoặc telemetry | Rò dữ liệu | SQL scope, RLS/role test, log canary | Security gate PASS |
+| R-01 | Hot SKU lock contention | Higher p99, timeouts | Skewed load tests, throttling, model review | Peak SLO PASS |
+| R-02 | Lost commit ACK + client retries new key | Duplicate reservation | Stable API request-key contract, status lookup | Fault test PASS |
+| R-03 | Outbox duplicate delivery | Duplicate order side effects | Unique inbox, post-publish crash tests | Replay test PASS |
+| R-04 | Legacy clients break on new schema | Partial deployment outage | Expand/backfill/contract, v1/v2 matrix | Compatibility test PASS |
+| R-05 | Incomplete WAL archive | RPO missed | WAL monitoring, restore drills, backup validation | DR owner sign-off |
+| R-06 | Tenant leak in queries or telemetry | Data exposure | SQL scoping, RLS/role tests, log canaries | Security gate PASS |
 
-Một rủi ro severity cao không được lặng lẽ chuyển thành “đã giảm thiểu” chỉ vì có tài liệu. **Mitigation hoàn thành** là kết quả được thử, có owner và bằng chứng.
+High-severity risks never silently become “mitigated” merely by writing docs. **Completed mitigation** means tested with an owner and verified evidence.
 
-## 19. Tình huống tổng hợp: hệ thống “xanh” nhưng không an toàn
+## 19. Capstone Scenario: A “Green” System That Is Unsafe
 
-Trong một buổi diễn tập, nhóm nhận được kết quả:
+During a readiness review, a team presents:
 
 ```text
-Deployment: 100% pod healthy
+Deployment: 100% pods healthy
 Migration: success
 Database CPU: 38%
 Completed throughput: 300 req/s
 API p95: 180 ms
 Outbox backlog: 0
 
-Nhưng:
-  - Test cùng key khác payload trả success thay vì conflict.
-  - Một SKU cuối cùng có hai reservation RESERVED đã commit.
-  - Event publisher gửi lặp E42; consumer tạo hai đơn.
-  - Migration thêm NOT NULL làm worker v1 lỗi.
-  - Restore drill mất 25 phút nhưng chưa đối soát dữ liệu payment.
+However:
+  - Same-key different-payload test returned success instead of conflict.
+  - One final SKU unit has two committed RESERVED reservations.
+  - Event publisher emitted E42 twice; consumer created two orders.
+  - Migration added NOT NULL, breaking v1 workers.
+  - Restore drill took 25 minutes yet skipped payment reconciliation.
 ```
 
-**Kết luận:** phải **NO-GO**, mặc dù dashboard hiệu năng và health check rất đẹp. Có ít nhất ba hard gate correctness thất bại; backward compatibility cũng không đạt. Restore nhanh chưa chứng minh đáp ứng RPO và trạng thái business.
+**Verdict:** must be **NO-GO**, despite gleaming performance dashboards and health checks. At least three correctness hard gates failed, and backward compatibility broke. A fast restore means nothing without RPO and business-state reconciliation.
 
-### Phân tích theo từng tầng
+### Layer-by-Layer Diagnosis
 
-1. **Idempotency:** phải có `UNIQUE (tenant_id, request_key)` và so payload. Không chỉ lookup theo key rồi trả kết quả nếu payload khác.
-2. **Oversell:** hai request dùng hai key khác nhau phải cập nhật cùng hàng `inventory` có điều kiện `available >= quantity`, trong transaction và có row-count check; không dựa vào cache value hoặc `SELECT` trước.
-3. **Duplicate event:** outbox publish at-least-once là bình thường; consumer side effect phải có dedup/inbox và ID ổn định.
-4. **Schema evolution:** constraint mới chỉ áp khi tất cả writer/worker cũ đáp ứng; dùng expand + transitional version + backfill/gate.
-5. **Recovery:** sau restore phải đối soát event đã phát, payment/order ngoài DB, dữ liệu mới sau recovery target và xác nhận chỉ một writer có thẩm quyền.
-6. **Release:** đóng gate, sửa từng nguyên nhân, rerun các test tương ứng rồi mới đánh giá lại SLO/capacity.
+1. **Idempotency:** requires `UNIQUE (tenant_id, request_key)` plus payload comparison. Never look up by key and return success when payloads differ.
+2. **Overselling:** two requests with distinct keys must update the same `inventory` row conditionally (`available >= quantity`) inside a transaction with row-count checks—never from cache values or a prior `SELECT`.
+3. **Duplicate events:** at-least-once outbox publishing is expected; consumers need deduplication/inboxes keyed by stable event IDs.
+4. **Schema evolution:** enforce new constraints only after all legacy writers/workers comply; use expand + transitional versions + backfill/gates.
+5. **Recovery:** post-restore, reconcile emitted events, external payments/orders, and post-target writes, confirming only one authoritative writer exists.
+6. **Release:** hold gates, fix each root cause, rerun matching suites, and only then re-evaluate SLOs/capacity.
 
-### Điều gì sẽ thay đổi quyết định?
+### What Would Change the Decision?
 
-Khi suite tích hợp chứng minh không oversell dưới concurrency, idempotency cùng key có kết quả đúng, consumer dedup qua crash, migration v1/v2 tương thích, recovery có đối soát và các chỉ số p95/p99/error vẫn nằm trong mục tiêu ở tải đại diện, hội đồng review có thể **xem xét GO**. Điều đó vẫn là một quyết định vận hành được ghi nhận, không phải kết quả tự động từ một điểm số hoặc một test đơn lẻ.
+Once integration tests prove zero overselling under concurrency, same-key idempotency handles replays/conflicts properly, consumers deduplicate across crashes, v1/v2 migrations stay compatible, recovery includes full reconciliation, and p95/p99/error rates meet targets under representative loads, the review board can **reconsider GO**. Even then, it remains an explicit recorded operational decision—never an automatic outcome from one score or isolated green test.
 
-## 20. Bài tập thực hành và câu hỏi tự kiểm tra
+## 20. Practice Exercises and Self-Check Questions
 
-**Bài 1 — Lựa chọn công nghệ.** Nhóm đưa PostgreSQL, Redis, JPA và Kafka vào một bảng chấm điểm chung rồi chọn công nghệ có tổng điểm cao nhất làm “database”. Cách đánh giá có gì sai? Hãy tách lại các quyết định.
+**Exercise 1 — Technology selection.** A team places PostgreSQL, Redis, JPA, and Kafka into one scoring sheet and picks the highest total score as their “database.” What is wrong with this evaluation? Separate the decisions properly.
 
-**Bài 2 — Hard gate.** Một document store đạt điểm throughput và cost cao nhưng PoC chưa chứng minh reservation + inventory update có thể commit nguyên tử theo data model đã chọn. Có được chọn vì tổng điểm lớn hơn không?
+**Exercise 2 — Hard gates.** A document store scores highest on throughput and cost, yet the PoC fails to show atomic commits across reservations and inventory under the chosen data model. May it be picked based on its higher total score?
 
-**Bài 3 — Chấm điểm có trọng số.** Dùng bảng phần 4, tính lại điểm PostgreSQL và distributed SQL. Nếu trọng số “khả năng phân bố tải” tăng từ 10% lên 30% bằng cách giảm những tiêu chí khác, có thể kết luận lựa chọn sẽ không đổi trước khi tính lại không?
+**Exercise 3 — Weighted scoring.** Using section 4's table, recompute scores for PostgreSQL and distributed SQL. If “load distribution” rises from 10% to 30% (reducing other weights), can you assume the winner stays unchanged without recalculating?
 
-**Bài 4 — Cạnh tranh tồn kho.** Inventory `available=1`, hai request độc lập cùng `SELECT available` được 1 rồi cả hai `UPDATE available = 0`. Vì sao cách này có thể tạo hai reservation? Phương án SQL tốt hơn là gì?
+**Exercise 4 — Inventory race.** `available=1`, and two independent requests both `SELECT available` seeing `1`, then both run `UPDATE available = 0`. Why can this create two reservations? What SQL fixes it?
 
-**Bài 5 — Idempotency.** Hai request cùng `request_key` nhưng payload khác: một giữ 1 đơn vị `SKU-A`, một giữ 3 đơn vị `SKU-B`. Trả reservation cũ không kiểm tra payload có đúng không?
+**Exercise 5 — Idempotency.** Two requests share `request_key` with different payloads: one reserves 1 unit of `SKU-A`, the other reserves 3 units of `SKU-B`. Is returning the old reservation without checking payload valid?
 
-**Bài 6 — Kết quả hết hàng.** Mã ví dụ rollback khi không đủ tồn. Nếu client retry cùng key sau khi kho nhập thêm hàng, hệ thống có thể giữ hàng thành công không? Nếu yêu cầu retry phải luôn trả **cùng một kết quả lỗi trước đó**, thiết kế cần thêm gì?
+**Exercise 6 — Out-of-stock outcome.** The sample code rolls back when stock is insufficient. If a client retries the same key after restocking, can the reservation succeed? What must the design add if retries must always return **the exact prior rejection**?
 
-**Bài 7 — Crash trước commit.** Java đã `INSERT reservation` và trừ tồn kho, nhưng worker chết trước khi insert outbox/commit. Dữ liệu nào được phép tồn tại sau recovery?
+**Exercise 7 — Pre-commit crash.** Java executed `INSERT reservation` and deducted stock, then the worker dies before inserting outbox or committing. What data may exist after recovery?
 
-**Bài 8 — Commit timeout.** Client gửi reserve, `COMMIT` xảy ra ở PostgreSQL nhưng response HTTP mất. Client gửi lại với request key **khác**. Có rủi ro gì? Endpoint nào giúp giải quyết?
+**Exercise 8 — Commit timeout.** A client sends reserve, `COMMIT` finishes in PostgreSQL, yet the HTTP response drops. The client retries with a **different** request key. What is the risk, and which endpoint solves it?
 
-**Bài 9 — Outbox duplicate.** Publisher gửi `StockReserved(E42)` thành công rồi chết trước khi ghi `published_at`. Restart gửi E42 thêm lần nữa. Consumer cần đảm bảo điều gì?
+**Exercise 9 — Outbox duplicates.** Publisher sends `StockReserved(E42)` cleanly and dies before updating `published_at`. Restart republishes `E42`. What must the consumer guarantee?
 
-**Bài 10 — Test với H2.** Unit test H2 pass cho hai concurrent reservations. Có đủ cơ sở nói PostgreSQL production không oversell không? Cần môi trường/test nào?
+**Exercise 10 — Testing with H2.** H2 unit tests pass for two concurrent reservations. Does that prove PostgreSQL production won't oversell? What environment/tests are required?
 
-**Bài 11 — Test flaky do timing.** Một concurrency test chỉ gọi `Thread.sleep(100)` để “cho chắc hai thread chạy cùng lúc”, đôi khi pass, đôi khi fail. Thiết kế test thế nào để kiểm soát lịch chạy?
+**Exercise 11 — Timing-flaky tests.** A concurrency test calls `Thread.sleep(100)` to “make sure threads overlap,” passing sometimes and failing other times. How do you control the schedule deterministically?
 
-**Bài 12 — Schema mới.** Migration thêm `expires_at NOT NULL` ngay khi một số Java worker cũ chưa ghi field này. Điều gì xảy ra? Nêu từng pha an toàn hơn.
+**Exercise 12 — New schema.** A migration adds `expires_at NOT NULL` while some legacy Java workers still omit the field. What happens? List safer phases.
 
-**Bài 13 — Tạo index.** Một query outbox cần index mới. Vì sao phải đo tác động ghi/WAL và không được gọi `CREATE INDEX CONCURRENTLY` trong một transaction block trên PostgreSQL?
+**Exercise 13 — Adding indexes.** An outbox query needs a new index. Why measure write/WAL costs, and why can't `CREATE INDEX CONCURRENTLY` run inside a PostgreSQL transaction block?
 
-**Bài 14 — Metric labels.** Một dashboard phân p95 theo `customer_id` và `sku`, mỗi loại có hàng trăm nghìn giá trị. Có hai loại rủi ro nào? Hãy đề xuất nhóm label thay thế.
+**Exercise 14 — Metric labels.** A dashboard splits p95 by `customer_id` and `sku`, each having hundreds of thousands of values. Name two risks and propose replacement labels.
 
-**Bài 15 — SLO và benchmark.** Sau tối ưu, p95 của **request thành công** giảm từ 400 ms xuống 180 ms, nhưng timeout tăng từ 0,2% lên 4%. Có thể coi tối ưu thành công không?
+**Exercise 15 — SLOs and benchmarks.** After tuning, p95 for **successful requests** drops from 400 ms to 180 ms, while timeouts jump from 0.2% to 4%. Can this optimization be considered successful?
 
-**Bài 16 — Pool cạn.** Hikari active/max = 40/40, pending = 80, PostgreSQL CPU = 25%, nhiều backend chờ `Lock`. Có nên tăng pool lên 160 ngay không? Nên đo gì trước?
+**Exercise 16 — Pool exhaustion.** Hikari active/max = 40/40, pending = 80, PostgreSQL CPU = 25%, and many backends wait on `Lock`. Should you immediately raise pool size to 160? What should you measure first?
 
-**Bài 17 — RPO/RTO.** Backup job hằng ngày báo success, restore demo mất 20 phút. Có thể khẳng định RPO 5 phút và RTO ghi 60 phút đã đạt không? Những phép kiểm chứng còn thiếu?
+**Exercise 17 — RPO/RTO.** Daily backups report success, and a demo restore takes 20 minutes. Does that prove a 5-minute RPO and 60-minute write RTO are met? What checks are missing?
 
-**Bài 18 — PITR và event.** Sau PITR, database không còn reservation R1 nhưng broker đã xử lý event E1 trước thời điểm phục hồi. Có nên tạo R1 bằng key mới và phát E1 lần nữa không?
+**Exercise 18 — PITR and events.** Post-PITR, the DB lacks reservation `R1`, yet the broker already processed `E1` before the recovery point. Should you recreate `R1` with a new key and republish `E1`?
 
-**Bài 19 — Rollback.** Bản Java mới đã chuyển sang chỉ ghi `expires_at` và schema đã drop trường cũ. Có thể rollback container về Java v1 một cách an toàn chỉ bằng lệnh triển khai không?
+**Exercise 19 — Rollbacks.** New Java code writes only `expires_at` and the schema already dropped the old field. Can you safely roll containers back to Java v1 simply by redeploying the old image?
 
-**Bài 20 — Quyết định release.** Load test đạt 300 req/s, p95 dưới 250 ms; nhưng test tenant isolation cho thấy một query thiếu điều kiện tenant. G5 PASS, G4 FAIL. Đội có được tuyên bố GO vì còn lỗi “chỉ ở trường hợp hiếm” không?
+**Exercise 20 — Release decision.** Load tests pass 300 req/s with p95 under 250 ms, yet a tenant-isolation test finds one query missing the tenant filter. G5 passes, G4 fails. May the team declare GO calling it a “rare edge case”?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Bốn lựa chọn không cùng tầng: PostgreSQL là DBMS, JPA là cách Java ánh xạ/truy cập, Redis thường là cache/data store theo mô hình riêng, Kafka là broker/event platform. Phân thành **source of truth**, **Java access layer** và **thành phần phụ trợ** rồi đánh giá theo yêu cầu tương ứng.
-2. **Không.** Atomicity là hard requirement. Phải đổi data model/giao thức, chứng minh bằng test hoặc loại ứng viên.
-3. PostgreSQL `4,40/5`, distributed SQL `3,70/5` theo bảng giả định. Khi trọng số thay đổi, phải tính lại toàn bộ với tổng 100% và bằng chứng thích hợp; không suy kết quả từ bảng cũ.
-4. `SELECT` trước không khóa/không gắn điều kiện cập nhật sẽ dẫn đến check-then-act race. Dùng một `UPDATE ... SET available=available-? WHERE available>=?` trong transaction, kiểm tra affected rows và tạo reservation/outbox cùng commit.
-5. **Không.** Idempotency key phải gắn với payload đã ghi. Cùng key khác payload phải trả conflict theo hợp đồng, không im lặng trả kết quả của giao dịch khác.
-6. **Có thể**, vì lỗi thiếu hàng rollback cả reservation/key. Nếu lỗi cũng cần ổn định qua retry, phải lưu kết quả terminal failure/idempotency record có concurrency control và transaction protocol riêng.
-7. Với một PostgreSQL transaction chưa commit, reservation, inventory update và outbox mới phải cùng rollback; không được có tồn kho đã trừ nhưng reservation không tồn tại. Test phải phân biệt crash trước commit và mất ACK **sau** commit.
-8. Có thể tạo reservation thứ hai hoặc giữ thêm hàng. Dùng **cùng request key** và endpoint status lookup; đối soát kết quả UNKNOWN bằng dữ liệu đã commit trước khi thay key.
-9. Consumer cần unique event/inbox key và ghi dedup **cùng transaction với side effect**, hoặc giao thức idempotent tương đương tại nơi xử lý. Outbox không tự đảm bảo event chỉ được gửi một lần.
-10. **Không.** H2 không chứng minh đúng PostgreSQL row locking/SQLSTATE/JSONB/index semantics. Dùng PostgreSQL thật, nhiều connection, fixture và contention test có kiểm soát.
-11. Dùng latch/barrier hoặc fault injection hook ngay trước SQL/commit, hai connection độc lập, đo thứ tự và assert invariant; không dựa vào ngủ cố định như một bằng chứng.
-12. Writer cũ có thể bị `23502`/not-null violation; thêm cột nullable, nâng writer, backfill đúng nghiệp vụ, validate rồi siết constraint sau khi old writer rời.
-13. Index tăng chi phí insert/update, storage và WAL; `CONCURRENTLY` có quy tắc transaction riêng và có thể để lại index INVALID khi lỗi. Cần migration ngoài transaction, quan sát và cleanup.
-14. Nhãn chứa định danh có thể lộ dữ liệu và gây cardinality/time-series explosion. Dùng `operation`, `outcome`, `pool_group`, `error_class` có số giá trị hữu hạn; request cụ thể tra bằng log/trace có quyền.
-15. **Không đủ để kết luận.** Timeout tăng mạnh có thể làm p95 của success “đẹp giả”. Cần xem SLO/error budget và phân phối request được phát/hoàn tất, đồng thời giữ correctness.
-16. **Không ngay.** Có dấu lock contention, thêm connection có thể tăng chờ. Đo query/transaction duration, blocking PIDs, hot SKU, retry, pool usage và DB IO trước khi chỉnh pool.
-17. **Chưa.** Cần backup manifest/WAL chain, điểm phục hồi thực tế đạt RPO, kiểm tra restore dữ liệu/schema, reconciliation, canary và thời gian đến khi **write an toàn** mở lại.
-18. **Không replay mù.** Dùng operation/event ID ổn định, kiểm tra broker/consumer và trạng thái order; lập repair/reconciliation để không duplicate side effect.
-19. **Không chắc và thường không an toàn.** Code cũ có thể cần cột/enum đã mất hoặc không hiểu dữ liệu mới; cần lowest rollback-compatible version, kế hoạch roll-forward/repair.
-20. **NO-GO.** Tenant isolation là hard security gate; performance pass không bù được quyền truy cập sai. Sửa query/role, chạy lại security test trước khi duyệt.
+1. Those four sit at different layers: PostgreSQL is a DBMS, JPA is a Java ORM/access layer, Redis is typically a cache/store with its own model, and Kafka is an event broker. Separate into **source of truth**, **Java access layer**, and **auxiliary components**, evaluating each on its proper criteria.
+2. **No.** Atomicity is a hard requirement. Redesign the data model/protocol and prove via tests, or eliminate the candidate.
+3. PostgreSQL `4.40/5`, distributed SQL `3.70/5` under the workshop table. Whenever weights change, recompute completely summing to 100% with matching evidence rather than extrapolating from old scores.
+4. Unlocked `SELECT` before non-conditional `UPDATE` causes a check-then-act race. Use `UPDATE ... SET available=available-? WHERE available>=?` in a transaction, check affected rows, and insert reservation/outbox in the same commit.
+5. **No.** Idempotency keys must bind to the stored payload. Same key with different payload must trigger a conflict per contract rather than silently returning another transaction's result.
+6. **Yes**, because out-of-stock rolled back the reservation/key. If failures must stay sticky across retries, persist a terminal failure/idempotency row using dedicated concurrency control and transactional protocols.
+7. Within one uncommitted PostgreSQL transaction, the pending reservation, stock deduction, and outbox must all roll back together; never leave deducted stock without a reservation. Separate pre-commit crashes from **post-commit** lost ACKs in tests.
+8. Risks creating a second reservation or double-reserving stock. Reuse the **same request key** and status-lookup endpoint; reconcile `UNKNOWN` outcomes against committed state before ever switching keys.
+9. Consumers need a unique event/inbox key persisted **in the same transaction as side effects**, or equivalent idempotent handling at the target. Outboxes alone do not guarantee single delivery.
+10. **No.** H2 does not prove PostgreSQL row locking, `SQLSTATE`, `JSONB`, or index semantics. Use real PostgreSQL, multiple connections, fixtures, and controlled contention tests.
+11. Use latches/barriers or fault hooks right before SQL/commit across two independent connections, recording execution order and asserting invariants rather than fixed sleeps.
+12. Old writers hit `23502` not-null violations; add nullable first, upgrade writers, backfill per business rules, validate, then enforce constraints once legacy writers drain.
+13. Indexes raise insert/update, storage, and WAL costs; `CONCURRENTLY` forbids transaction blocks and leaves `INVALID` indexes on failure. Run non-transactionally, monitor, and clean up.
+14. High-cardinality identifiers leak data and cause time-series/cardinality explosion. Use bounded tags like `operation`, `outcome`, `pool_group`, `error_class`; look up individual requests via authorized logs/traces.
+15. **No.** Spiking timeouts distort success-only p95 into a “false green.” Evaluate SLOs/error budgets across all offered/completed requests while maintaining correctness.
+16. **Not immediately.** Lock contention is evident; adding connections worsens lock queueing. Measure query/tx durations, blocking PIDs, hot SKUs, retries, pool usage, and DB I/O before tuning pools.
+17. **No.** Missing manifest/WAL chains, verified RPO recovery points, schema/data restoration checks, reconciliation, canaries, and time until **safe writes** reopen.
+18. **Never replay blindly.** Reconcile stable operation/event IDs against broker/consumer and order state; design targeted repair without duplicating side effects.
+19. **Uncertain and usually unsafe.** Legacy code may expect dropped columns or misunderstand new data; track lowest rollback-compatible versions and roll-forward/repair plans.
+20. **NO-GO.** Tenant isolation is a hard security gate; strong performance never excuses broken access control. Fix the query/role and re-pass security tests before approval.
 
-## 21. Checklist chấp nhận cuối cùng
+## 21. Final Acceptance Checklist
 
-### Lựa chọn công nghệ và thiết kế
+### Technology Selection and Design
 
-- [ ] Yêu cầu, invariant, tải, SLO, RPO/RTO được owner nghiệp vụ xác nhận.
-- [ ] Chia hard requirement và tiêu chí tối ưu, không cho điểm số bù lỗi correctness/security.
-- [ ] Phân biệt source of truth, Java access technology và cache/broker/search phụ trợ.
-- [ ] Có ADR với ứng viên bị loại, điểm giả định, benchmark, chi phí, rủi ro và điều kiện xem lại.
-- [ ] Schema có PK/unique/FK/check, tenant scope, index dựa trên workload và transaction boundary rõ.
-- [ ] Inventory/reservation/outbox commit atomically; không gọi remote side effect trong DB transaction.
-- [ ] Idempotency xử lý cùng key/cùng payload, key khác payload, retry, timeout và kết quả UNKNOWN.
-- [ ] Consumer có dedup phù hợp; event replay/ordering được kiểm soát.
+- [ ] Requirements, invariants, load, SLO, and RPO/RTO signed off by business owners.
+- [ ] Hard requirements separated from scoring criteria; scores never mask correctness or security gaps.
+- [ ] Source of truth, Java access layer, and auxiliary caches/brokers/search evaluated separately.
+- [ ] ADR records rejected options, assumptions, benchmarks, costs, risks, and revisit triggers.
+- [ ] Schema includes PK/unique/FK/check, tenant scope, workload-driven indexes, and clear transaction boundaries.
+- [ ] Inventory/reservation/outbox commit atomically; zero remote side effects inside DB transactions.
+- [ ] Idempotency covers same-key/same-payload, mismatched payloads, retries, timeouts, and `UNKNOWN` outcomes.
+- [ ] Consumers implement deduplication; event replay and ordering are governed.
 
-### Bộ kiểm thử và năng lực
+### Test Suite and Capacity
 
-- [ ] Unit test validation, mapping và state transitions.
-- [ ] PostgreSQL integration test trên DB thật, kiểm tra constraint/SQL/rollback.
-- [ ] Concurrency test nhiều connection chứng minh không oversell, không mất update.
-- [ ] Fault injection tại trước/sau commit, outbox publish, consumer ACK.
-- [ ] Kiểm thử tenant isolation, SQL injection, secret/PII canary, DB role/RLS nếu có.
-- [ ] Migration test v1/v2, data backfill, compatibility và lowest rollback version.
-- [ ] Load test có dataset, hot key, read/write mix, open/closed-loop policy và error outcomes.
-- [ ] p95/p99, completed throughput, timeout, pool/lock/WAL/IO được đo cùng invariant.
-- [ ] Backup/WAL/PITR restore drill cho RPO/RTO, đối soát DB/broker/order và fencing writer.
+- [ ] Unit tests cover validation, mapping, and state transitions.
+- [ ] Real PostgreSQL integration tests verify constraints, SQL, and rollbacks.
+- [ ] Multi-connection concurrency tests prove zero overselling and zero lost updates.
+- [ ] Fault injection covers pre/post-commit, outbox publish, and consumer ACKs.
+- [ ] Security tests verify tenant isolation, SQL injection defense, secret/PII canaries, and DB roles/RLS.
+- [ ] Migration tests verify v1/v2 coexistence, backfills, compatibility, and lowest rollback version.
+- [ ] Load tests specify dataset, hot keys, read/write mix, arrival models, and error outcomes.
+- [ ] p95/p99, completed throughput, timeouts, pool/locks/WAL/IO measured alongside invariants.
+- [ ] Backup/WAL/PITR restore drills verify RPO/RTO, DB/broker/order reconciliation, and writer fencing.
 
-### Vận hành và bàn giao
+### Operations and Handoff
 
-- [ ] Runbook có owner, escalation, điểm chặn write, bước chẩn đoán chỉ đọc và stop condition.
-- [ ] Dashboard theo operation/outcome, không gắn PII hoặc request ID làm metric label.
-- [ ] Alerts bao gồm hiệu năng, lỗi transaction, backlog, replication, capacity và invariant.
-- [ ] Secret rotation, audit quyền, log retention và incident response được mô tả.
-- [ ] Release gates G0–G7 có bằng chứng PASS/FAIL; không tự chuyển GO khi một gate bắt buộc FAIL.
-- [ ] Có kế hoạch rollout canary, thay đổi schema theo pha và cách rollback không mất dữ liệu.
-- [ ] Rủi ro chưa đóng có severity, owner, biện pháp, thời hạn và người chấp thuận rõ.
-- [ ] Tài liệu ADR, test report, load report, DR drill và runbook có version để người kế nhiệm tiếp tục.
+- [ ] Runbooks include owners, escalation, write-halt gates, read-only diagnostics, and stop conditions.
+- [ ] Dashboards break down by operation/outcome without PII or request IDs in metric labels.
+- [ ] Alerts cover latency, transaction errors, backlogs, replication, capacity, and invariants.
+- [ ] Secret rotation, privilege audits, log retention, and incident response are documented.
+- [ ] Release gates G0–G7 carry PASS/FAIL evidence; never force GO when a mandatory gate fails.
+- [ ] Canary rollout, phased schema changes, and lossless rollback paths are ready.
+- [ ] Open risks carry severity, owners, mitigations, due dates, and sign-offs.
+- [ ] ADR, test reports, load reports, DR drills, and runbooks are versioned for future maintainers.
 
-**Ghi nhớ:** Một lựa chọn persistence không hoàn chỉnh khi mới chọn xong PostgreSQL, JPA hay một database khác. **Giải pháp đủ tin cậy** cần chứng minh ba điều cùng lúc: **công nghệ đáp ứng bất biến và ràng buộc nghiệp vụ; bộ kiểm thử có thể bác bỏ các giả định sai; runbook cho phép vận hành, xử lý sự cố và khôi phục một cách an toàn**. Khi thiếu một trong ba, đừng thay bằng tự tin chủ quan hoặc dashboard “xanh”; hãy ghi rõ khoảng trống, thử nghiệm và quyết định có bằng chứng.
+**Key takeaway:** A persistence choice is incomplete when you merely pick PostgreSQL, JPA, or another database. **A trustworthy solution** proves three things together: **the technology satisfies business invariants and constraints; the test suite actively falsifies bad assumptions; and runbooks enable safe operations, incident response, and recovery**. When any one of the three is missing, never substitute overconfidence or “green” dashboards—document the gap, test it, and make evidence-backed decisions.

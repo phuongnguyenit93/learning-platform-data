@@ -1,109 +1,109 @@
-# Quản lý số kết nối và giới hạn số luồng trên mỗi máy chủ
+# Managing Connection Counts and Per-Server Stream Limits
 
-RSocket multiplex nhiều tương tác trên cùng một connection. Một client có thể mở một kết nối TCP hoặc WebSocket lâu dài rồi chạy nhiều request-response, fire-and-forget, request-stream và request-channel trên kết nối đó. Vì vậy, số connection không phản ánh đầy đủ tải của một máy chủ: hai node có cùng 100 connection vẫn có thể chịu tải rất khác nếu một node đang xử lý 200 stream còn node kia xử lý 5.000 stream.
+RSocket multiplexes multiple interactions over a single connection. A client can open a long-lived TCP or WebSocket connection and run many request-response, fire-and-forget, request-stream, and request-channel interactions over that connection. Therefore, connection count does not fully reflect server load: two nodes each holding 100 connections can bear very different loads if one node is processing 200 streams while the other is processing 5,000 streams.
 
-Để cân bằng tải ổn định, hệ thống cần quản lý riêng số connection được chấp nhận, số tương tác đang hoạt động và tốc độ tạo stream. Bài này trình bày cách đặt giới hạn theo từng connection và từng server, kết hợp admission control với RSocket Lease, phân phối connection qua load balancer và vận hành khi server quá tải hoặc cần drain để triển khai.
+For stable load balancing, the system must separately manage accepted connection counts, active interaction counts, and stream creation rates. This lesson explains how to set per-connection and per-server limits, combine admission control with RSocket Lease, distribute connections through a load balancer, and operate when a server is overloaded or needs to drain for deployment.
 
-## 1. Connection và stream là hai đơn vị tải khác nhau
+## 1. Connection and Stream Are Two Different Load Units
 
-Một connection là kênh transport giữa client và server, thường tồn tại lâu. Một stream là một tương tác RSocket được multiplex bên trong connection đó. Mỗi stream có stream ID riêng; các frame của nhiều stream có thể xen kẽ trên cùng transport.
+A connection is the transport channel between client and server, usually long-lived. A stream is an RSocket interaction multiplexed inside that connection. Each stream has its own stream ID; frames from multiple streams can interleave on the same transport.
 
 ```mermaid
 flowchart TD
     C[Client] --> LB[Load balancer]
     LB --> S1[Server A]
     LB --> S2[Server B]
-    subgraph A[Connection tới Server A]
+    subgraph A[Connection to Server A]
         S1 --> A1[Stream 1: request-response]
         S1 --> A2[Stream 3: request-stream]
         S1 --> A3[Stream 5: request-channel]
     end
-    subgraph B[Connection tới Server B]
+    subgraph B[Connection to Server B]
         S2 --> B1[Stream 1: fire-and-forget]
         S2 --> B2[Stream 3: request-stream]
     end
 ```
 
-Một connection có thể không có stream nào trong một khoảng thời gian nhưng vẫn giữ socket, session context, buffer và keepalive. Ngược lại, một connection có thể đang mang nhiều stream dài hạn và tiêu thụ đáng kể CPU, memory, database connection hoặc subscription tới broker.
+A connection may have no streams for a period while still holding a socket, session context, buffers, and keepalives. Conversely, a connection may carry many long-lived streams and consume substantial CPU, memory, database connections, or broker subscriptions.
 
-Do đó cần theo dõi ít nhất ba đại lượng:
+Thus, track at least three quantities:
 
-- **Active connections:** số connection đã được chấp nhận và chưa đóng.
-- **Active streams/interactions:** số tương tác đang chạy tại một thời điểm.
-- **Stream start rate:** số tương tác mới được mở trong một đơn vị thời gian.
+- **Active connections:** number of accepted connections not yet closed.
+- **Active streams/interactions:** number of interactions running at a given point in time.
+- **Stream start rate:** number of new interactions opened per unit of time.
 
-Giới hạn connection bảo vệ tài nguyên transport và session. Giới hạn stream bảo vệ năng lực xử lý ứng dụng. Giới hạn tốc độ mở stream bảo vệ hệ thống khỏi burst và request storm.
+Connection limits protect transport and session resources. Stream limits protect application processing capacity. Stream start rate limits protect the system from bursts and request storms.
 
-## 2. RSocket multiplexing ảnh hưởng đến cân bằng tải
+## 2. How RSocket Multiplexing Affects Load Balancing
 
-Load balancer TCP hoặc WebSocket thường chọn backend khi connection được thiết lập. Sau khi connection đã được định tuyến tới một node, các stream RSocket trên connection đó tiếp tục đi qua cùng connection và cùng node. Load balancer lớp transport không tự phân phối từng stream sang backend khác.
+A TCP or WebSocket load balancer typically chooses a backend when the connection is established. Once a connection is routed to a node, RSocket streams on that connection continue passing through the same connection and node. A transport-layer load balancer does not automatically distribute individual streams to other backends.
 
-Điều này tạo ra một số hệ quả:
+This leads to several consequences:
 
-- Một client mở một connection có thể gửi hàng nghìn stream tới một server duy nhất.
-- Round-robin theo connection không bảo đảm cân bằng theo số stream hoặc chi phí xử lý.
-- Connection tồn tại lâu làm quyết định phân phối ban đầu ảnh hưởng trong thời gian dài.
-- Một node có thể quá tải vì một số connection có stream dài hoặc payload lớn, dù tổng số connection không cao.
+- A client opening one connection can send thousands of streams to a single server.
+- Connection-based round-robin does not guarantee balance in stream count or processing cost.
+- Long-lived connections make initial distribution decisions persist for a long time.
+- A node can become overloaded due to a few connections carrying long streams or large payloads, even when total connection count is low.
 
-Nếu cần phân phối request ở mức ứng dụng, client có thể duy trì một pool gồm nhiều connection tới các node và chọn connection cho từng tương tác. Cách này vẫn giữ multiplexing bên trong mỗi connection nhưng mở thêm cơ hội phân phối tải. Cần đặt giới hạn pool để tránh tạo quá nhiều socket và handshake.
+If application-level request distribution is needed, the client can maintain a pool of multiple connections across nodes and select a connection per interaction. This preserves multiplexing within each connection while creating opportunities to spread load. Cap the pool size to avoid creating too many sockets and handshakes.
 
-## 3. Xác định ngân sách connection cho mỗi server
+## 3. Determining the Connection Budget per Server
 
-Không có một con số connection tối đa phù hợp cho mọi máy chủ. Ngân sách phụ thuộc vào:
+There is no single maximum connection count suitable for every server. The budget depends on:
 
-- Bộ nhớ nền và bộ nhớ trung bình cho mỗi connection/session.
-- Số file descriptor/socket mà hệ điều hành cho phép tiến trình mở.
-- Chi phí TLS, buffer transport, keepalive và metadata/session context.
-- Số stream trung bình trên mỗi connection và thời gian sống của stream.
-- Giới hạn CPU, event loop, database pool, broker consumer và dịch vụ phụ thuộc.
-- Mức dự phòng cần có khi một node khác trong cluster ngừng hoạt động.
+- Baseline memory and average memory per connection/session.
+- Number of file descriptors/sockets the OS allows the process to open.
+- Overhead of TLS, transport buffers, keepalives, and metadata/session contexts.
+- Average stream count per connection and stream lifetime.
+- Limits on CPU, event loops, database pools, broker consumers, and dependent services.
+- Required headroom when another node in the cluster goes down.
 
-Có thể ước lượng giới hạn trên theo nhiều ràng buộc rồi lấy giá trị nhỏ nhất:
+You can estimate an upper bound from multiple constraints and take the minimum value:
 
 \[
 C_{max} \leq \min\left(\frac{M_{budget}}{M_{connection}},\; FD_{available},\; C_{tested}\right)
 \]
 
-Trong đó `M_budget` là phần memory dành cho connection, `M_connection` là mức tiêu thụ đã đo trên mỗi connection, `FD_available` là số socket/file descriptor còn có thể dùng và `C_tested` là mức connection đã kiểm thử tải đạt SLA. Đây chỉ là cách lập ngân sách ban đầu; cần đo trong môi trường gần production và giữ headroom cho spike, reconnect và rolling deployment.
+Where `M_budget` is the memory allocated for connections, `M_connection` is measured memory consumption per connection, `FD_available` is the remaining usable socket/file descriptors, and `C_tested` is the load-tested connection count that meets SLAs. This is only an initial budgeting method; measure in a production-like environment and reserve headroom for spikes, reconnects, and rolling deployments.
 
-Đừng lấy giới hạn tối đa lý thuyết của hệ điều hành làm giới hạn vận hành. Server cần tài nguyên cho request xử lý, GC, buffer và các tác vụ nền khác.
+Never treat the OS theoretical maximum as the operational limit. The server needs resources for request processing, GC, buffers, and background tasks.
 
-## 4. Giới hạn connection ở đâu?
+## 4. Where Should Connections Be Limited?
 
-Nên áp dụng nhiều lớp kiểm soát vì mỗi lớp bảo vệ một phạm vi khác nhau:
+Apply multiple layers of control because each layer protects a different scope:
 
-| Vị trí | Mục tiêu | Cách thực hiện |
-| --- | --- | --- |
-| Load balancer/API gateway | Ngăn một backend nhận quá nhiều connection mới. | Connection cap theo target, health check, slow start và connection draining. |
-| Transport/server acceptor | Giới hạn connection được server nhận hoặc setup được chấp nhận. | Theo dõi connection lifecycle và từ chối setup khi hết capacity. |
-| Application session registry | Giới hạn session theo principal, tenant hoặc loại client. | Admission control sau xác thực và quota theo danh tính. |
-| Client connection pool | Tránh một client tạo quá nhiều socket tới cùng backend. | Pool size, idle timeout, reconnect backoff và connection reuse. |
+| Location | Goal | Implementation |
+|---|---|---|
+| Load balancer/API gateway | Prevent a single backend from receiving too many new connections. | Per-target connection cap, health checks, slow start, and connection draining. |
+| Transport/server acceptor | Cap accepted connections or accepted setups on the server. | Track connection lifecycle and reject setup when out of capacity. |
+| Application session registry | Limit sessions per principal, tenant, or client type. | Post-authentication admission control and identity-based quotas. |
+| Client connection pool | Prevent one client from opening too many sockets to the same backend. | Pool size, idle timeout, reconnect backoff, and connection reuse. |
 
-Giới hạn ở load balancer giúp bảo vệ node trước khi ứng dụng phải tạo session. Giới hạn ở server giúp xử lý trường hợp traffic đi đường khác hoặc gateway không có đủ thông tin. Giới hạn theo principal ngăn một tenant chiếm hết capacity của server.
+Limiting at the load balancer protects the node before the application creates sessions. Limiting at the server covers traffic arriving via other paths or cases where the gateway lacks context. Limiting per principal prevents a single tenant from exhausting server capacity.
 
-## 5. Admission control khi SETUP
+## 5. Admission Control on SETUP
 
-Một connection RSocket bắt đầu bằng `SETUP`. Server có thể kiểm tra capacity và chính sách truy cập trước khi chấp nhận session. Nếu server đã đạt giới hạn connection, nó nên từ chối setup có kiểm soát thay vì chấp nhận thêm rồi để hệ thống thiếu bộ nhớ hoặc thread.
+An RSocket connection begins with `SETUP`. The server can verify capacity and access policies before accepting the session. If the server has reached its connection limit, it should reject setup cleanly rather than accepting more connections and running out of memory or threads.
 
-Một quy trình admission thường gồm:
+An admission flow typically includes:
 
-1. Transport chấp nhận socket mới.
-2. Server nhận frame `SETUP` và đọc thông tin cần thiết.
-3. Xác thực principal và xác định tenant/client class.
-4. Kiểm tra giới hạn connection toàn server và giới hạn theo principal/tenant.
-5. Nếu còn capacity, giữ một connection permit và tạo session context.
-6. Khi connection đóng, giải phóng permit đúng một lần.
-7. Nếu hết capacity, từ chối setup bằng lỗi cấp connection phù hợp, thường là `REJECTED_SETUP`.
+1. Transport accepts a new socket.
+2. Server receives the `SETUP` frame and reads required metadata.
+3. Authenticate principal and determine tenant/client class.
+4. Check server-wide connection limits and per-principal/tenant limits.
+5. If capacity remains, acquire a connection permit and create the session context.
+6. When the connection closes, release the permit exactly once.
+7. If capacity is exhausted, reject setup with an appropriate connection-level error, typically `REJECTED_SETUP`.
 
-`REJECTED_SETUP` biểu thị server từ chối thiết lập connection, ví dụ do server đang bận. Client có thể thử lại sau theo backoff và jitter; không nên retry liên tục vì điều đó làm node quá tải hơn.
+`REJECTED_SETUP` indicates the server refused connection establishment—for instance, because the server is busy. Clients can retry later using backoff and jitter; do not retry continuously, as that further overloads the node.
 
-Đếm connection phải an toàn khi nhiều SETUP đến đồng thời. Một cách đơn giản là dùng atomic counter với thao tác compare-and-set hoặc semaphore. Không dùng chuỗi thao tác `if (active < max) active++` riêng rẽ vì nhiều thread có thể cùng thấy còn slot và cùng vượt giới hạn.
+Connection counting must be safe under concurrent `SETUP` arrivals. A simple approach uses an atomic counter with compare-and-set or a semaphore. Never use separate `if (active < max) active++` steps because multiple threads can simultaneously see an available slot and exceed the limit.
 
-## 6. Quản lý vòng đời connection permit
+## 6. Managing Connection Permit Lifecycle
 
-Mỗi connection được chấp nhận cần sở hữu một permit. Permit phải được giải phóng khi connection đóng, setup thất bại sau khi đã giữ permit hoặc quá trình accept bị cancel. Thao tác release cần idempotent để nhiều đường kết thúc không làm giảm counter nhiều lần.
+Each accepted connection must own one permit. The permit must be released when the connection closes, when setup fails after acquiring a permit, or when acceptance is canceled. Release operations should be idempotent so multiple termination paths never decrement the counter more than once.
 
-Ví dụ một bộ đếm capacity độc lập với transport:
+Example of a transport-independent capacity gate:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -150,28 +150,28 @@ final class ConnectionPermit implements AutoCloseable {
 }
 ```
 
-`ConnectionGate` chỉ quản lý ngân sách trong một JVM. Adapter `SocketAcceptor` hoặc transport lifecycle của ứng dụng cần gọi `tryAcquire()` khi nhận connection và gắn `permit.close()` với sự kiện đóng thật của connection. Nếu setup bị từ chối hoặc bị hủy trước khi hoàn tất, phải release permit ngay. Không giữ permit chỉ dựa trên việc handler `@ConnectMapping` trả về, vì connection có thể tồn tại lâu sau khi setup hoàn tất.
+`ConnectionGate` only manages the budget inside a single JVM. The application's `SocketAcceptor` or transport lifecycle adapter must call `tryAcquire()` when accepting a connection and tie `permit.close()` to the actual connection close event. If setup is rejected or canceled before completion, release the permit immediately. Do not tie permit retention solely to the return of a `@ConnectMapping` handler, since the connection can live long after setup completes.
 
-Trong cluster nhiều node, mỗi instance có gate riêng để bảo vệ chính nó. Nếu cần quota tổng cho một tenant trên toàn cluster, phải dùng bộ đếm dùng chung hoặc phân vùng quota; counter trong JVM không tạo ra giới hạn toàn cục.
+In a multi-node cluster, each instance has its own gate to protect itself. If a cluster-wide total quota for a tenant is required, use a shared counter or partitioned quota; per-JVM counters do not enforce a global limit.
 
-## 7. Giới hạn số stream đồng thời trên mỗi connection
+## 7. Limiting Concurrent Streams per Connection
 
-Một client có thể mở nhiều stream trên cùng connection. Nếu mỗi stream tạo subscription, buffer, truy vấn database hoặc tác vụ nền, server cần giới hạn số tương tác đang hoạt động trên connection đó.
+A client can open many streams over the same connection. If each stream creates subscriptions, buffers, database queries, or background tasks, the server must limit active interactions on that connection.
 
-RSocket multiplexing không đồng nghĩa server phải nhận vô hạn stream. Tuy nhiên, protocol không cung cấp một trường `max-concurrent-streams-per-connection` tổng quát trong `SETUP` để hai bên tự động thương lượng một con số như HTTP/2 setting. Ứng dụng cần triển khai admission control ở tầng server/handler hoặc dùng cơ chế lease cho chính sách cấp quyền mở request.
+RSocket multiplexing does not mean the server must accept unlimited streams. However, the protocol does not provide a generic `max-concurrent-streams-per-connection` field in `SETUP` for peers to automatically negotiate a number like HTTP/2 settings. Applications must implement admission control at the server/handler layer or use leases for request-initiation policies.
 
-Nên phân biệt:
+Distinguish:
 
-- **Active stream limit:** số stream đồng thời đang chạy trên một connection.
-- **Request rate limit:** số request mới được mở trong một khoảng thời gian.
-- **Payload/item limit:** số payload hoặc byte được xử lý trong stream.
-- **Connection limit:** số transport/session đang hoạt động.
+- **Active stream limit:** number of concurrent streams running on one connection.
+- **Request rate limit:** number of new requests opened within a time window.
+- **Payload/item limit:** number of payloads or bytes processed within a stream.
+- **Connection limit:** number of active transports/sessions.
 
-Một request-stream dài hạn chỉ được tính là một stream active, nhưng có thể tiếp tục tiêu thụ tài nguyên trong nhiều phút. Một request-response ngắn cũng chiếm một slot trong lúc xử lý. Đơn vị tính phải được thống nhất trong chính sách.
+A long-lived request-stream counts as only one active stream, yet can keep consuming resources for many minutes. A short request-response also occupies a slot while processing. Units must be consistent across the policy.
 
-## 8. Dùng semaphore để giới hạn stream active
+## 8. Using a Semaphore to Limit Active Streams
 
-Một limiter có thể dùng `Semaphore` để giữ permit từ lúc subscription bắt đầu đến khi publisher kết thúc. `doFinally` được gọi khi complete, error hoặc cancel nên phù hợp để trả permit.
+A limiter can use a `Semaphore` to hold a permit from subscription start until publisher termination. `doFinally` runs on complete, error, or cancel, making it suitable for releasing permits.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -209,15 +209,15 @@ final class StreamLimiter {
 }
 ```
 
-`StreamLimitExceededException` là exception của ứng dụng. Adapter RSocket có thể ánh xạ tình trạng quá tải sang lỗi request-level phù hợp, thường là `REJECTED`, hoặc thành mã lỗi ứng dụng theo hợp đồng riêng. Không biến lỗi quá tải thành response thành công giả.
+`StreamLimitExceededException` is an application exception. The RSocket adapter can map overload to an appropriate request-level error, typically `REJECTED`, or to a contract-defined application error code. Never turn an overload error into a fake success response.
 
-Phạm vi của limiter phụ thuộc vào nơi tạo instance:
+The scope of the limiter depends on where the instance is created:
 
-- Tạo một `StreamLimiter` trong mỗi `ConnectionContext` thì giới hạn áp dụng riêng cho connection đó.
-- Dùng một `StreamLimiter` singleton thì đây là giới hạn toàn server, được chia sẻ giữa các connection.
-- Dùng registry theo principal/tenant thì mỗi key có một ngân sách riêng; cần xóa entry khi principal hết hạn hoặc không còn hoạt động để registry không tăng vô hạn.
+- Creating one `StreamLimiter` inside each `ConnectionContext` scopes the limit to that connection.
+- Using a singleton `StreamLimiter` creates a server-wide limit shared across connections.
+- Using a per-principal/tenant registry gives each key its own budget; remove entries when principals expire or go inactive so the registry does not grow unboundedly.
 
-Ví dụ handler dùng context do ứng dụng quản lý:
+Example handler using an application-managed context:
 
 ```java
 @MessageMapping("orders.watch")
@@ -228,13 +228,13 @@ Flux<OrderEvent> watch(OrderWatch query, ConnectionContext connection) {
 }
 ```
 
-`ConnectionContext` trong ví dụ là kiểu của ứng dụng, được tạo khi connection được chấp nhận và gắn với connection bằng `SocketAcceptor`, interceptor hoặc cơ chế argument resolver riêng. Spring không tự cung cấp một tham số tên `ConnectionContext`; ứng dụng phải ánh xạ request hiện tại tới context đã xác thực của đúng connection.
+`ConnectionContext` in this example is an application type created when the connection is accepted and attached to the connection via a `SocketAcceptor`, interceptor, or custom argument resolver. Spring does not automatically provide a parameter named `ConnectionContext`; the application must map the current request to the authenticated context of the right connection.
 
-Với request-response, permit được giữ đến khi `Mono` hoàn tất hoặc lỗi. Với request-stream/request-channel, permit được giữ suốt vòng đời `Flux`, bao gồm cả khi subscriber cancel. Với fire-and-forget, permit nên được giữ đến khi xử lý nghiệp vụ hoàn tất, không chỉ đến khi server nhận frame.
+For request-response, the permit is held until the `Mono` completes or errors. For request-stream/request-channel, the permit is held for the entire `Flux` lifecycle, including when the subscriber cancels. For fire-and-forget, the permit should be held until business processing finishes, not merely until the server receives the frame.
 
-## 9. Giới hạn theo connection, tenant và toàn server
+## 9. Limits by Connection, Tenant, and Server-Wide
 
-Chỉ có một semaphore toàn server có thể khiến một client chiếm toàn bộ capacity. Chỉ có limiter theo connection lại cho phép một tenant mở nhiều connection để nhân số slot. Thực tế thường cần giới hạn phân cấp:
+A single server-wide semaphore alone can allow one client to consume all capacity. Only having a per-connection limiter lets a tenant open multiple connections to multiply slots. In practice, hierarchical limits are usually needed:
 
 ```mermaid
 flowchart TD
@@ -248,166 +248,166 @@ flowchart TD
     P --> F[Release all acquired permits]
 ```
 
-Các tầng thường dùng:
+Common tiers:
 
-- **Global server limit:** bảo vệ tổng CPU, memory và downstream pools.
-- **Tenant/principal limit:** chia sẻ capacity công bằng giữa các khách hàng.
-- **Per-connection limit:** ngăn một socket mở quá nhiều stream.
-- **Per-route limit:** bảo vệ route tốn tài nguyên như export hoặc truy vấn báo cáo.
+- **Global server limit:** protects total CPU, memory, and downstream pools.
+- **Tenant/principal limit:** shares capacity fairly across customers.
+- **Per-connection limit:** prevents a single socket from opening too many streams.
+- **Per-route limit:** protects resource-intensive routes such as exports or report queries.
 
-Khi cần giữ nhiều permit, hãy acquire theo thứ tự cố định và release tất cả permit đã acquire nếu bước sau thất bại. Nếu không, có thể rò rỉ permit hoặc tạo deadlock do thứ tự acquire không nhất quán.
+When acquiring multiple permits, acquire them in a consistent fixed order and release all already-acquired permits if a subsequent step fails. Otherwise, permits can leak or deadlocks can occur from inconsistent acquisition order.
 
-Đối với stream dài hạn, cân nhắc quota riêng cho stream tương tác và quota khác cho request ngắn. Một stream subscription lâu dài có thể chiếm slot đáng kể nhưng ít CPU; route tính toán nặng có thể cần ít concurrency hơn.
+For long-lived streams, consider separate quotas for interactive streams and short requests. A long-lived stream subscription may occupy a slot for a long time with low CPU; heavy compute routes may require tighter concurrency limits.
 
-## 10. RSocket Lease và giới hạn stream
+## 10. RSocket Lease and Stream Limits
 
-RSocket Lease cho responder quyền kiểm soát số request mà requester được phép bắt đầu trong một khoảng thời gian. Lease mang thời hạn (TTL) và số request được cấp; requester chỉ được mở request khi còn lease hợp lệ.
+RSocket Lease grants the responder control over how many requests a requester is allowed to initiate within a time window. A lease carries a duration (TTL) and a granted request count; the requester may open requests only while holding a valid lease.
 
-Lease hữu ích để điều tiết tốc độ khởi tạo request và báo cho client biết server đang cấp bao nhiêu quyền sử dụng trong một thời gian. Tuy nhiên, lease không phải bộ đếm số stream đang active:
+Lease is useful for throttling request initiation rates and informing the client how much permission the server grants over an interval. However, lease is not an active stream counter:
 
-- Một request-stream được cấp một lượt request nhưng có thể tồn tại rất lâu.
-- Nhiều request đã được bắt đầu trong thời hạn lease có thể vẫn đang hoạt động sau khi TTL hết.
-- Lease không tự giới hạn số connection TCP/WebSocket.
-- Lease không thay thế semaphore hoặc bulkhead bảo vệ tài nguyên đang xử lý.
+- A request-stream consumes one request grant yet can live for a very long time.
+- Requests started within a lease window may still be active after the TTL expires.
+- Lease does not itself limit TCP/WebSocket connection counts.
+- Lease does not replace semaphores or bulkheads protecting processing resources.
 
-Nếu mục tiêu là giới hạn đồng thời, kết hợp Lease với active stream limiter. Nếu mục tiêu là giới hạn số request mỗi phút, Lease hoặc rate limiter có thể phù hợp hơn, tùy yêu cầu và cách client/server triển khai.
+If the goal is concurrency limiting, combine Lease with an active stream limiter. If the goal is limiting requests per minute, Lease or a rate limiter may be more appropriate depending on requirements and client/server implementations.
 
-## 11. Client connection pool và phân phối connection
+## 11. Client Connection Pool and Connection Distribution
 
-Vì load balancer thường chọn backend theo connection, client có thể sử dụng một pool nhỏ các connection lâu dài để phân phối request qua nhiều node. Mỗi connection vẫn multiplex nhiều stream, nhờ đó giảm chi phí handshake so với mở socket mới cho từng request.
+Because load balancers usually choose backends per connection, a client can use a small pool of long-lived connections to spread requests across multiple nodes. Each connection still multiplexes many streams, reducing handshake overhead compared to opening a new socket per request.
 
-Một chiến lược client có thể gồm:
+A client strategy can include:
 
-1. Khám phá danh sách endpoint khỏe từ service discovery hoặc load balancer.
-2. Tạo số connection tối đa cấu hình được cho mỗi client/host.
-3. Chọn connection theo active stream count, pending request count hoặc round-robin có cân nhắc tải.
-4. Không chọn connection đang draining hoặc đã đóng.
-5. Khi connection lỗi, reconnect theo backoff và jitter; cập nhật pool khi node thay đổi trạng thái.
-6. Đặt giới hạn tổng connection của client để không tạo tải ngược lên cluster.
+1. Discover healthy endpoints from service discovery or a load balancer.
+2. Create up to a configurable maximum number of connections per client/host.
+3. Select a connection by active stream count, pending request count, or load-aware round-robin.
+4. Avoid selecting draining or closed connections.
+5. On connection error, reconnect with backoff and jitter; update the pool when node status changes.
+6. Cap the client's total connections to avoid creating excessive load on the cluster.
 
-Không nhất thiết mỗi client phải mở nhiều connection. Với workload nhẹ, một connection có thể đủ. Pool hữu ích khi một connection đơn trở thành điểm nóng hoặc cần phân phối các stream độc lập đến nhiều node. Kích thước pool phải được đo theo số client, số node và ngân sách connection toàn cluster.
+Not every client needs multiple connections. For light workloads, a single connection may suffice. A pool is helpful when a single connection becomes a hotspot or independent streams need distribution across nodes. Pool size must be budgeted against client count, node count, and cluster-wide connection budgets.
 
-## 12. Load balancer, sticky routing và connection resumption
+## 12. Load Balancers, Sticky Routing, and Connection Resumption
 
-RSocket connection resumption cần server tìm được session cũ cùng frame buffer khi client gửi `RESUME`. Nếu session state chỉ nằm trong memory của một instance, kết nối resume phải quay lại instance đó hoặc các node phải chia sẻ session/frame store tương thích.
+RSocket connection resumption requires the server to locate the prior session and frame buffer when the client sends `RESUME`. If session state lives only in one instance's memory, the resuming connection must return to that instance or nodes must share a compatible session/frame store.
 
-Do đó, khi dùng resume:
+Therefore, when using resume:
 
-- Cấu hình sticky routing theo connection/session token nếu session state nằm local.
-- Hoặc dùng kho session/frame state dùng chung nếu implementation hỗ trợ và đã kiểm chứng.
-- Đặt session duration và buffer capacity phù hợp với thời gian gián đoạn cần phục hồi.
-- Nếu resume bị từ chối, tạo session mới và đồng bộ trạng thái nghiệp vụ từ checkpoint.
+- Configure sticky routing by connection/session token if session state is local.
+- Or use a shared session/frame state store if the implementation supports and verifies it.
+- Set session duration and buffer capacity to match the outage duration you intend to recover.
+- If resume is rejected, create a new session and synchronize business state from a checkpoint.
 
-Sticky routing không phải lúc nào cũng cần cho RSocket thường. Nó quan trọng khi các request tiếp theo hoặc resume phải đến đúng instance đang giữ state. Với request độc lập và stateless, phân phối connection mới bằng least-connections hoặc thuật toán phù hợp có thể đủ.
+Sticky routing is not always needed for standard RSocket. It matters when subsequent requests or resumes must reach the exact instance holding state. For independent, stateless requests, distributing new connections via least-connections or an equivalent algorithm may suffice.
 
-## 13. Xử lý khi server chạm giới hạn
+## 13. Handling Server Limit Exhaustion
 
-Khi một giới hạn bị chạm, server cần hành vi rõ ràng thay vì để queue tăng vô hạn:
+When a limit is reached, the server needs explicit behavior rather than letting queues grow without bound:
 
-| Tình huống | Hành vi gợi ý |
-| --- | --- |
-| Đạt connection cap | Từ chối SETUP mới bằng lỗi phù hợp; load balancer ngừng gửi connection mới đến node đó. |
-| Đạt active stream cap | Từ chối request mới bằng `REJECTED` hoặc mã lỗi ứng dụng; không ảnh hưởng stream đang chạy. |
-| Đạt tenant quota | Từ chối hoặc throttle riêng tenant; giữ capacity cho tenant khác. |
-| Downstream pool cạn | Giảm concurrency, timeout hoặc trả lỗi overload; tránh xếp hàng không giới hạn. |
-| Node draining | Ngừng nhận setup mới, cho stream hiện tại hoàn tất trong grace period rồi đóng connection còn lại theo chính sách. |
+| Situation | Recommended Behavior |
+|---|---|
+| Connection cap reached | Reject new `SETUP` with an appropriate error; load balancer stops sending new connections to that node. |
+| Active stream cap reached | Reject new requests with `REJECTED` or an application error code; leave running streams unaffected. |
+| Tenant quota reached | Reject or throttle that specific tenant; preserve capacity for other tenants. |
+| Downstream pool exhausted | Reduce concurrency, time out, or return an overload error; avoid unbounded queuing. |
+| Node draining | Stop accepting new setups, let existing streams finish within the grace period, then close remaining connections per policy. |
 
-Client cần phân biệt lỗi quá tải tạm thời với lỗi validation hoặc authorization. Chỉ lỗi có thể phục hồi mới nên retry; dùng exponential backoff, jitter và giới hạn retry. Retry storm có thể làm server vừa phục hồi lại quá tải.
+Clients must distinguish transient overload errors from validation or authorization errors. Only recoverable errors should be retried; use exponential backoff, jitter, and retry limits. A retry storm can re-overload a recovering server.
 
-## 14. Connection draining và rolling deployment
+## 14. Connection Draining and Rolling Deployments
 
-Vì connection RSocket thường tồn tại lâu, rolling deployment cần một quy trình drain:
+Because RSocket connections are usually long-lived, rolling deployments require a drain process:
 
-1. Đánh dấu node không còn nhận connection mới trong service discovery/load balancer.
-2. Từ chối hoặc ngừng quảng bá endpoint cho client mới.
-3. Giữ các connection hiện tại trong một khoảng grace period.
-4. Cho stream ngắn hoàn tất; với stream dài, gửi tín hiệu ứng dụng yêu cầu client reconnect hoặc chuyển sang checkpoint mới.
-5. Hủy các stream còn lại khi hết grace period và giải phóng session/resource.
-6. Dừng transport server sau khi số connection giảm về mức cho phép.
+1. Mark the node so it no longer receives new connections in service discovery/load balancer.
+2. Reject or stop advertising the endpoint to new clients.
+3. Keep existing connections open for a grace period.
+4. Let short streams complete; for long streams, send an application signal telling clients to reconnect or move to a new checkpoint.
+5. Cancel remaining streams when the grace period expires and release sessions/resources.
+6. Stop the transport server once connection count drops to an acceptable level.
 
-Không đóng socket ngay khi bắt đầu deploy nếu ứng dụng cần bảo toàn stream đang chạy. Ngược lại, không chờ vô hạn vì một stream có thể tồn tại hàng giờ. Cần có deadline và chính sách cho stream không thể hoàn tất.
+Do not close sockets immediately at deployment start if running streams must be preserved. Conversely, do not wait forever because a stream could last for hours. Establish a deadline and a policy for streams that cannot finish in time.
 
-## 15. Cấu hình TCP/WebSocket và proxy timeout
+## 15. TCP/WebSocket Configuration and Proxy Timeouts
 
-Với TCP, load balancer cần hỗ trợ kết nối TCP lâu dài và giữ nguyên luồng byte theo thứ tự. Với WebSocket, reverse proxy cần hỗ trợ HTTP Upgrade, giữ kết nối lâu dài và chuyển tiếp đúng path RSocket.
+For TCP, the load balancer must support long-lived TCP connections and preserve ordered byte streams. For WebSocket, the reverse proxy must support HTTP Upgrade, keep connections open long-term, and forward the proper RSocket path.
 
-Các timeout ở proxy, load balancer, client keepalive và server lifetime cần được cấu hình tương thích. Nếu proxy idle timeout ngắn hơn khoảng keepalive, proxy có thể đóng connection trước khi RSocket kịp phát hiện. Hãy xác định rõ:
+Timeouts across proxies, load balancers, client keepalives, and server lifetimes must be configured compatibly. If the proxy idle timeout is shorter than the keepalive interval, the proxy can drop connections before RSocket notices. Explicitly define:
 
-- TCP connect timeout và handshake timeout.
-- WebSocket upgrade timeout và idle timeout.
+- TCP connect timeout and handshake timeout.
+- WebSocket upgrade timeout and idle timeout.
 - RSocket keepalive interval/max lifetime.
-- Application request timeout và stream idle timeout.
-- Grace period khi drain node.
+- Application request timeout and stream idle timeout.
+- Grace period when draining a node.
 
-Không nhầm timeout request với timeout connection. Một request có thể hết hạn trong khi connection vẫn phục vụ các stream khác.
+Do not confuse request timeout with connection timeout. One request can expire while the connection continues serving other streams.
 
-## 16. Quan sát connection và stream theo từng node
+## 16. Observing Connections and Streams per Node
 
-Để cân bằng tải theo năng lực thực, cần thu thập metric ở cả transport lẫn RSocket/application:
+To balance load according to true capacity, collect metrics at both transport and RSocket/application layers:
 
-| Nhóm metric | Ví dụ |
-| --- | --- |
-| Connection | Active, accepted, rejected, closed, connection churn, thời gian sống trung bình. |
-| Stream | Active stream theo interaction type, stream start rate, duration, cancel/error/complete. |
-| Admission | Số lần chạm connection cap, stream cap, tenant quota và số request bị reject. |
-| Resource | CPU, heap, direct memory, file descriptor, event loop pending task. |
+| Metric Group | Examples |
+|---|---|
+| Connection | Active, accepted, rejected, closed, connection churn, average lifetime. |
+| Stream | Active streams by interaction type, stream start rate, duration, cancel/error/complete. |
+| Admission | Counts of connection cap hits, stream cap hits, tenant quota hits, and rejected requests. |
+| Resource | CPU, heap, direct memory, file descriptors, event-loop pending tasks. |
 | Downstream | Database pool active/pending, broker lag, HTTP connection pool, queue depth. |
-| Load balancing | Connection/stream count theo node, request distribution, node draining và health state. |
+| Load balancing | Connection/stream counts per node, request distribution, node draining, and health state. |
 
-Không chỉ nhìn số connection. Một node có ít connection nhưng nhiều stream dài hoặc nhiều payload lớn vẫn có thể là node nóng. Có thể dùng active stream count, pending downstream work và CPU làm tín hiệu bổ sung cho thuật toán phân phối connection mới.
+Do not look only at connection counts. A node with fewer connections yet many long streams or large payloads can still be a hot node. Active stream count, pending downstream work, and CPU can serve as supplementary signals for distributing new connections.
 
-Tránh dùng connection ID, user ID hoặc token làm metric label vì cardinality tăng không giới hạn. Dùng node, route, interaction type và tenant tier; định danh cụ thể chỉ nên xuất hiện trong log có kiểm soát.
+Avoid using connection IDs, user IDs, or tokens as metric labels because cardinality grows unboundedly. Use node, route, interaction type, and tenant tier; specific identifiers belong in controlled logs.
 
-## 17. Kiểm thử giới hạn connection và stream
+## 17. Testing Connection and Stream Limits
 
-Kiểm thử cần bao gồm tải đồng thời và vòng đời đầy đủ:
+Testing must cover concurrent load and full lifecycles:
 
-- Mở connection đến đúng giới hạn; connection tiếp theo bị từ chối setup.
-- Đóng một connection; permit được giải phóng và connection mới được chấp nhận.
-- Nhiều SETUP đến đồng thời không vượt connection cap do race condition.
-- Một connection đạt stream cap; stream mới bị từ chối nhưng stream hiện tại tiếp tục.
-- Stream complete, error hoặc cancel đều trả permit đúng một lần.
-- Một tenant không thể vượt quota bằng cách mở nhiều connection nếu policy là tenant-wide.
-- Lease hết hạn ngăn request mới nhưng không bị hiểu nhầm là hủy các stream đang chạy.
-- Pool client phân phối connection mới qua các node theo chiến lược đã chọn.
-- Node draining không nhận connection mới nhưng stream hiện tại được xử lý trong grace period.
-- Resume quay lại đúng node hoặc hoạt động qua shared state theo cấu hình.
-- Proxy idle timeout không cắt connection còn keepalive hợp lệ.
-- Load test xác nhận SLA khi một node mất và traffic được phân phối lại.
+- Open connections up to the exact limit; the next connection setup is rejected.
+- Close one connection; the permit is released and a new connection is accepted.
+- Concurrent `SETUP` arrivals never exceed the connection cap due to race conditions.
+- A connection reaches its stream cap; new streams are rejected while existing streams continue.
+- Stream complete, error, and cancel each return the permit exactly once.
+- A tenant cannot exceed its quota by opening multiple connections if the policy is tenant-wide.
+- Expired leases prevent new requests without mistakenly canceling running streams.
+- Client pool distributes new connections across nodes according to the chosen strategy.
+- Draining nodes refuse new connections while existing streams are processed within the grace period.
+- Resume routes back to the right node or works via shared state as configured.
+- Proxy idle timeouts do not sever connections with valid keepalives.
+- Load tests verify SLAs when a node goes down and traffic redistributes.
 
-Với semaphore, test riêng complete/error/cancel bằng `StepVerifier` và kiểm tra số permit còn lại. Với connection gate, dùng test đa luồng để xác nhận active count không bao giờ vượt limit. Với load balancer, chạy kiểm thử tích hợp nhiều node thay vì suy luận từ unit test.
+For semaphores, test complete, error, and cancel separately with `StepVerifier` and check remaining permit counts. For connection gates, use multithreaded tests to confirm active count never exceeds the limit. For load balancers, run multi-node integration tests rather than inferring behavior from unit tests.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-**Chỉ cân bằng theo số connection.** Mỗi connection có thể chứa số stream và mức chi phí rất khác nhau. Theo dõi active stream và downstream load.
+**Balancing solely by connection count.** Each connection can hold vastly different stream counts and costs. Track active streams and downstream load.
 
-**Mở một connection cho mỗi request.** Cách này làm tăng handshake, socket và TLS overhead. Tái sử dụng connection và multiplex stream.
+**Opening one connection per request.** This raises handshake, socket, and TLS overhead. Reuse connections and multiplex streams.
 
-**Cho rằng load balancer phân phối từng stream.** Load balancer TCP/WebSocket thường chọn backend theo connection; các stream trên cùng connection ở lại node đó.
+**Assuming the load balancer distributes individual streams.** TCP/WebSocket load balancers typically select backends per connection; streams on the same connection stay on that node.
 
-**Cho rằng RSocket tự giới hạn active streams theo một con số cấu hình chung.** Cần admission control ở ứng dụng/server hoặc cơ chế lease cho request admission.
+**Assuming RSocket automatically caps active streams to a single global config number.** You need application/server admission control or lease-based request admission.
 
-**Dùng Lease như semaphore.** Lease giới hạn số request được bắt đầu trong TTL, không phải số stream đang hoạt động đồng thời.
+**Using Lease like a semaphore.** Lease limits requests started within a TTL, not concurrently active streams.
 
-**Chỉ giới hạn theo connection.** Một tenant có thể mở nhiều connection để nhân quota. Kết hợp global, tenant, per-connection và per-route limits.
+**Limiting only per connection.** A tenant can open multiple connections to multiply its quota. Combine global, tenant, per-connection, and per-route limits.
 
-**Không release permit khi cancel/error.** Dùng `doFinally` hoặc resource lifecycle tương ứng và làm release idempotent.
+**Failing to release permits on cancel/error.** Use `doFinally` or equivalent resource lifecycles and make releases idempotent.
 
-**Dùng counter cục bộ như quota toàn cluster.** Mỗi instance có counter riêng; dùng shared store hoặc phân vùng quota có chủ đích cho giới hạn toàn cụm.
+**Using local counters as cluster-wide quotas.** Each instance has its own counter; use a shared store or intentional quota partitioning for cluster-wide limits.
 
-**Không drain connection khi deploy.** Connection dài hạn có thể giữ session và stream trên node sắp dừng. Dùng health state, grace period và reconnect policy.
+**Not draining connections on deploy.** Long-lived connections can pin sessions and streams on a terminating node. Use health states, grace periods, and reconnect policies.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- Connection là transport/session; stream là tương tác multiplex bên trong connection. Hai số liệu cần giới hạn riêng.
-- Load balancer TCP/WebSocket thường phân phối connection, không phân phối từng stream trên connection đó.
-- Giới hạn connection dựa trên memory, socket/file descriptor, TLS/session cost và kết quả load test; luôn giữ headroom.
-- Admission control tại SETUP có thể từ chối connection mới bằng `REJECTED_SETUP` khi server hết capacity.
-- Dùng permit theo connection và gắn release với lifecycle đóng thật của connection.
-- Giới hạn stream active bằng semaphore/admission control; giữ permit đến complete, error hoặc cancel.
-- Kết hợp giới hạn global, tenant/principal, connection và route để tránh một client chiếm hết tài nguyên.
-- RSocket Lease giới hạn số request được bắt đầu trong TTL, không thay thế active stream concurrency limit.
-- Client pool có thể phân phối stream qua nhiều connection/node nhưng phải có giới hạn tổng socket.
-- Resume cần sticky routing hoặc shared session/frame state nếu session chỉ lưu tại một instance.
-- Drain node có grace period, dừng nhận connection mới và cho stream hiện tại hoàn tất hoặc reconnect theo checkpoint.
-- Quan sát active connection, active stream, start rate, resource pressure và downstream queue theo từng node.
+- Connection is transport/session; stream is an interaction multiplexed inside the connection. Both metrics need separate limits.
+- TCP/WebSocket load balancers typically distribute connections, not individual streams on those connections.
+- Budget connections based on memory, socket/file descriptors, TLS/session cost, and load test results; always leave headroom.
+- Admission control on `SETUP` can reject new connections with `REJECTED_SETUP` when the server is out of capacity.
+- Use per-connection permits and tie release to actual connection closure lifecycles.
+- Cap active streams with semaphores/admission control; hold permits until complete, error, or cancel.
+- Combine global, tenant/principal, connection, and route limits to stop one client from exhausting resources.
+- RSocket Lease caps requests initiated within a TTL and does not replace active stream concurrency limits.
+- Client pools can spread streams across multiple connections/nodes, but total socket counts must be capped.
+- Resume requires sticky routing or shared session/frame state if sessions reside on a single instance.
+- Drain nodes with a grace period, stop accepting new connections, and let existing streams complete or reconnect from checkpoints.
+- Observe active connections, active streams, start rates, resource pressure, and downstream queues per node.

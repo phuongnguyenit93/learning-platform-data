@@ -1,43 +1,43 @@
-# Đường định tuyến trùng lặp và kiểm chứng số bản sao nhận được
+# Overlapping Routing Paths and Verifying Received Copy Counts
 
-**Chương:** Topology và định tuyến  
-**Phạm vi:** RabbitMQ AMQP 0.9.1; exchange, queue, binding và exchange-to-exchange binding; thực hành bằng Java client hoặc Spring AMQP, kết hợp publisher confirm, consumer acknowledgement, retry, dead-letter, giới hạn tải và kiểm soát lỗi trùng lặp.
+**Chapter:** Topology and Routing  
+**Scope:** RabbitMQ AMQP 0.9.1; exchanges, queues, bindings, and exchange-to-exchange bindings; hands-on with Java client or Spring AMQP, combined with publisher confirms, consumer acknowledgements, retries, dead-lettering, load limits, and duplicate-handling controls.
 
-Một sự kiện `OrderCreated` đi qua RabbitMQ có thể khớp **hai binding trên cùng một queue**, đồng thời đi theo **hai nhánh exchange-to-exchange (E2E)** rồi hội tụ vào queue đó. Một câu hỏi rất thực tế là: *RabbitMQ sẽ đặt một hay nhiều bản sao của message vào queue?* Câu hỏi thứ hai, khó hơn: *nếu consumer in ra cùng một `eventId` hai lần, chắc chắn do hai binding trùng nhau không?*
+An `OrderCreated` event flowing through RabbitMQ may match **two bindings on the same queue**, while also traversing **two exchange-to-exchange (E2E) branches** that converge into that same queue. A very practical question arises: *will RabbitMQ place one or multiple copies of the message into the queue?* A harder second question: *if a consumer prints the same `eventId` twice, was it definitely caused by two overlapping bindings?*
 
-Trong RabbitMQ AMQP 0.9.1, **một lần publish được định tuyến đến mỗi queue đích tối đa một lần**, ngay cả khi có nhiều binding hoặc đường E2E cùng khớp. Tuy nhiên, **mỗi queue đích khác nhau nhận một bản sao riêng** và **những lần publish khác nhau**—kể cả gửi lại cùng event—vẫn là những lần gửi riêng. Ngoài ra, consumer có thể nhận lại một delivery sau lỗi kết nối hoặc chưa ACK. Phân biệt được ba khái niệm này giúp tránh chẩn đoán nhầm khi hệ thống ghi nhận đơn hàng, gửi email hoặc cập nhật tồn kho nhiều lần.
+In RabbitMQ AMQP 0.9.1, **a single publish is routed to each distinct destination queue at most once**, even when multiple bindings or E2E paths match. However, **each distinct destination queue receives its own copy**, and **separate publish calls**—even re-sending the same event—remain separate sends. Moreover, a consumer may receive a redelivery after connection loss or a missing ACK. Separating these three concepts prevents misdiagnosing why a system records orders, sends emails, or updates inventory multiple times.
 
-> **Nguyên tắc xuyên suốt:** đếm theo **lần publish**, **queue đích**, **delivery** và **tác động nghiệp vụ** riêng biệt. “Một bản sao cho mỗi queue trong một lần định tuyến” không phải bảo đảm exactly-once ở tầng nghiệp vụ.
+> **Core Principle:** count **publish attempts**, **destination queues**, **deliveries**, and **business side effects** separately. "One copy per queue for a single routing pass" is not an application-level exactly-once guarantee.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **một publisher publish nhiều lần**, **một publish đi đến nhiều queue**, **một queue có nhiều binding khớp** và **một delivery được giao lại**.
-- Xác định tập queue đích thực tế của direct, topic, fanout exchange và đường exchange-to-exchange.
-- Giải thích tại sao nhiều binding khớp **cùng một queue** không tạo nhiều bản sao từ một lần publish.
-- Phân tích sơ đồ E2E dạng “hình thoi” (diamond) và trường hợp đường đi tạo chu trình.
-- Kiểm chứng số bản sao bằng **messageId/eventId**, trạng thái Ready/Unacked, kiểm tra binding và consumer có kiểm soát.
-- Triển khai bài lab Java AMQP 0.9.1 và topology tương đương trong Spring AMQP.
-- Nhận diện xử lý lặp do **publisher retry**, **consumer redelivery**, **retry/DLX/replay** hoặc do **nhiều ứng dụng subscription khác nhau**.
-- Thiết kế idempotency, publisher confirms, acknowledgements và quan sát đủ để phân biệt lỗi định tuyến với lỗi ứng dụng.
+- Distinguish **a publisher publishing multiple times**, **one publish reaching multiple queues**, **one queue with multiple matching bindings**, and **one delivery being redelivered**.
+- Determine the actual set of destination queues for direct, topic, fanout exchanges, and exchange-to-exchange paths.
+- Explain why multiple matching bindings on **the same queue** do not create multiple copies from one publish.
+- Analyze "diamond" E2E topologies and cyclic routing paths.
+- Verify copy counts using **`messageId`/`eventId`**, Ready/Unacked state, binding inspection, and controlled consumers.
+- Implement the Java AMQP 0.9.1 lab and equivalent topology in Spring AMQP.
+- Identify duplicate processing caused by **publisher retries**, **consumer redeliveries**, **retry/DLX/replay**, or **multiple distinct subscriber applications**.
+- Design idempotency, publisher confirms, acknowledgements, and observability sufficient to separate routing bugs from application bugs.
 
-## 2. Định nghĩa: bản sao, đường đi và lần nhận là ba thứ khác nhau
+## 2. Definitions: Copies, Paths, and Deliveries Are Three Different Things
 
-Giả sử publisher phát sự kiện có `eventId=E-101` vào topic exchange. Hai queue nhận sự kiện đó: `inventory.work` và `audit.events`.
+Suppose a publisher emits an event with `eventId=E-101` to a topic exchange. Two queues receive the event: `inventory.work` and `audit.events`.
 
 ```mermaid
 flowchart LR
     P["Publisher<br/>1 basic.publish<br/>eventId=E-101"] --> X{"Topic exchange"}
-    X -->|"order.created"| A[("inventory.work<br/>1 bản sao")]
-    X -->|"order.*"| B[("audit.events<br/>1 bản sao")]
+    X -->|"order.created"| A[("inventory.work<br/>1 copy")]
+    X -->|"order.*"| B[("audit.events<br/>1 copy")]
     A --> C1["Inventory consumer"]
     B --> C2["Audit consumer"]
 ```
 
-Tại thời điểm định tuyến thành công, **hai queue khác nhau** có thể mỗi queue nhận **một bản sao logic** của sự kiện. Tổng số queue copies là **2**, nhưng publisher chỉ gọi `basic.publish` **một lần**.
+Upon successful routing, **two different queues** each receive **one logical copy** of the event. Total queue copies is **2**, even though the publisher called `basic.publish` **once**.
 
-Ngược lại, nếu một queue có hai binding cùng khớp:
+Conversely, if one queue has two matching bindings:
 
 ```text
 Exchange: orders.events (topic)
@@ -46,36 +46,36 @@ Queue: audit.events
 Binding 1: order.*
 Binding 2: order.created
 
-Publish với routing key: order.created
+Publish with routing key: order.created
 ```
 
-Cả hai binding khớp, nhưng `audit.events` **chỉ có một bản sao cho lần publish này**. RabbitMQ không đặt hai message vào cùng queue chỉ vì có hai binding phù hợp.
+Both bindings match, yet `audit.events` **gets only one copy for this publish**. RabbitMQ does not insert two messages into the same queue merely because two bindings matched.
 
-### 2.1. Từ vựng để đếm chính xác
+### 2.1. Vocabulary for Accurate Counting
 
-| Khái niệm | Đơn vị đếm | Ví dụ | Có luôn bằng nhau không? |
+| Concept | Unit counted | Example | Always equal? |
 |---|---|---|---|
-| **Logical event** | `eventId` / nghiệp vụ | Một đơn hàng được tạo | Không. Một event có thể được publish lại |
-| **Publish attempt** | Một lệnh `basic.publish` | Gửi `E-101` đến exchange | Không. Cùng event có thể có nhiều attempt |
-| **Matched binding** | Một quy tắc routing khớp | `order.*` và `order.created` | Không. Nhiều binding có thể cùng trỏ một queue |
-| **Distinct destination queue** | Tên queue cụ thể | `inventory.work`, `audit.events` | Đếm queue đích, không đếm đường đi |
-| **Queued copy** | Một message của một lần publish được đặt vào queue | Một bản ở `audit.events` | Không nhất thiết bằng số matched bindings |
-| **Delivery** | Một lần broker giao cho consumer | `basic.deliver` / `basic.get-ok` | Một queued copy có thể được giao lại |
-| **Business side effect** | Lần ghi DB/gửi email/trừ tiền | Một dòng xử lý đơn hàng | Ứng dụng phải chống trùng để đúng một lần theo yêu cầu |
+| **Logical event** | `eventId` / business | One order was created | No. One event can be published again |
+| **Publish attempt** | One `basic.publish` call | Sending `E-101` to exchange | No. Same event can have multiple attempts |
+| **Matched binding** | One matching routing rule | `order.*` and `order.created` | No. Multiple bindings can target one queue |
+| **Distinct destination queue** | Concrete queue name | `inventory.work`, `audit.events` | Counts destination queues, not paths |
+| **Queued copy** | One message from one publish placed in a queue | One copy in `audit.events` | Not necessarily equal to matched bindings |
+| **Delivery** | One broker delivery to a consumer | `basic.deliver` / `basic.get-ok` | One queued copy can be redelivered |
+| **Business side effect** | DB write / email / charge | One order processing row | App must deduplicate to achieve once-only business effect as needed |
 
-**Bản chất:** nhiều đường đến cùng một queue không nhân số bản sao của **một lần publish**; nhưng gửi cùng event hai lần có thể tạo hai message riêng, và redelivery có thể khiến **một message** được consumer nhìn thấy nhiều lần.
+**Core truth:** multiple paths to the same queue do not multiply copies of **a single publish**; however, sending the same event twice can create two separate messages, and redelivery can make a consumer see **one message** multiple times.
 
-### 2.2. Quy tắc định tuyến RabbitMQ
+### 2.2. RabbitMQ Routing Rule
 
-Với một lần publish thành công, RabbitMQ xác định **tập queue đích phân biệt** theo topology và routing key. Một queue có thể được tìm thấy qua nhiều đường, nhưng trong một lần định tuyến sẽ chỉ nhận một copy.
+For a successful publish, RabbitMQ determines the **set of distinct destination queues** based on topology and routing key. A queue may be reached via multiple paths, yet within a single routing pass it receives only one copy.
 
-Đây là quy tắc được xác nhận trong [RabbitMQ — Exchange-to-Exchange Bindings](https://www.rabbitmq.com/docs/e2e) và [AMQP 0.9.1 Compatibility and Conformance](https://www.rabbitmq.com/docs/specification).
+This rule is documented in [RabbitMQ — Exchange-to-Exchange Bindings](https://www.rabbitmq.com/docs/e2e) and [AMQP 0.9.1 Compatibility and Conformance](https://www.rabbitmq.com/docs/specification).
 
-**Không suy ngược:** quy tắc trên **không nói** rằng RabbitMQ tự deduplicate theo `messageId` hoặc body. RabbitMQ không mặc định coi hai lần publish có cùng `messageId` là một sự kiện duy nhất.
+**Do not reverse-infer:** the rule above **does not mean** RabbitMQ automatically deduplicates by `messageId` or body. RabbitMQ does not treat two separate publish calls with the same `messageId` as one event by default.
 
-## 3. Trường hợp 1 — Nhiều binding khớp trên cùng một queue
+## 3. Case 1 — Multiple Matching Bindings on the Same Queue
 
-Sử dụng topic exchange `lab.routing.events` và queue `lab.routing.audit`.
+Use topic exchange `lab.routing.events` and queue `lab.routing.audit`.
 
 ```mermaid
 flowchart LR
@@ -84,67 +84,67 @@ flowchart LR
     X -->|"binding: order.created"| Q
 ```
 
-Topic exchange hỗ trợ wildcard:
+Topic exchanges support wildcards:
 
-- `*` khớp **đúng một** phân đoạn routing key.
-- `#` khớp **không hoặc nhiều** phân đoạn.
-- Các phân đoạn được phân tách bằng dấu chấm `.`.
+- `*` matches **exactly one** routing key segment.
+- `#` matches **zero or more** segments.
+- Segments are separated by dots `.`.
 
-Với routing key `order.created`:
+With routing key `order.created`:
 
-| Binding đến cùng queue audit | Có khớp? | Số copy bổ sung |
+| Binding to the same audit queue | Matches? | Additional copies |
 |---|---|---:|
-| `order.*` | Có | Queue audit nhận **tổng cộng 1**, không cộng riêng 1 |
-| `order.created` | Có | Không thêm copy thứ hai |
-| `order.#` (nếu khai báo thêm) | Có | Vẫn không thêm copy thứ ba |
+| `order.*` | Yes | Audit queue receives **1 total**, not +1 separately |
+| `order.created` | Yes | Does not add a second copy |
+| `order.#` (if also declared) | Yes | Still does not add a third copy |
 
-Kết quả: **1 message trong `lab.routing.audit`** cho một lần publish `order.created`, khi queue rỗng trước đó, không có consumer và không có publish khác.
+Result: **1 message in `lab.routing.audit`** for one publish of `order.created`, assuming the queue was previously empty, no consumers are running, and no other publishes occurred.
 
-Điểm quan trọng là RabbitMQ thực hiện routing theo **đích queue**, không thực hiện “mỗi binding khớp = enqueue một lần”.
+The key point is that RabbitMQ routes by **destination queue**, not by "each matching binding = enqueue once".
 
-### 3.1. Bind lại đúng cùng binding có gây trùng không?
+### 3.1. Does Re-Declaring the Exact Same Binding Cause Duplicates?
 
-Nếu một chương trình khai báo lại cùng binding với cùng exchange, queue, routing key và arguments, RabbitMQ không coi đó là một yêu cầu gửi thêm message hay một “subscription lần hai” để queue nhận hai copy. Bind operation tạo/đảm bảo quan hệ định tuyến; **không tự publish message**.
+If a program re-declares the same binding with the same exchange, queue, routing key, and arguments, RabbitMQ does not treat that as a request to send another message or a "second subscription" giving the queue two copies. The bind operation creates/ensures a routing relationship; it **does not publish messages**.
 
-Tuy nhiên, một ứng dụng có thể khởi động **hai consumer riêng** sau khi khai báo topology. Hai consumer không biến một queued copy thành hai copy; họ thường là **competing consumers** trên cùng một queue.
+However, an application might start **two separate consumers** after declaring topology. Two consumers do not turn one queued copy into two copies; they normally act as **competing consumers** on the same queue.
 
-### 3.2. Khi một binding mới làm tăng số copy toàn hệ thống
+### 3.2. When a New Binding Increases System-Wide Copies
 
-Giả sử lúc đầu exchange chỉ có queue audit. Bạn thêm queue `lab.routing.email` và bind key `order.created`.
+Suppose initially the exchange only has the audit queue. You add queue `lab.routing.email` and bind key `order.created`.
 
 ```mermaid
 flowchart LR
-    P["1 lần publish<br/>order.created"] --> X{"Topic exchange"}
-    X -->|"order.* và order.created"| A[("audit<br/>1 copy")]
+    P["1 publish<br/>order.created"] --> X{"Topic exchange"}
+    X -->|"order.* and order.created"| A[("audit<br/>1 copy")]
     X -->|"order.created"| B[("email<br/>1 copy")]
 ```
 
-Bây giờ tổng số copy trên các queue **tăng từ 1 lên 2**, vì số **queue đích phân biệt tăng**. Điều này đúng với pattern publish-subscribe, khi mỗi dịch vụ cần bản riêng của một event.
+Now total copies across queues **increase from 1 to 2**, because the number of **distinct destination queues increased**. This matches the publish-subscribe pattern, where each service needs its own copy of an event.
 
-Không nhầm “hai binding vào cùng queue” với “hai queue có binding cùng key”.
+Do not confuse "two bindings to the same queue" with "two queues binding the same key".
 
-## 4. Trường hợp 2 — Nhiều queue cùng nhận một message
+## 4. Case 2 — Multiple Queues Receiving One Message
 
-Với một direct exchange `orders.direct`, hai queue có thể bind cùng key `order.created`:
+With a direct exchange `orders.direct`, two queues can bind the same key `order.created`:
 
 ```text
 orders.direct ── order.created ──> orders.inventory
              └─ order.created ──> orders.notification
 
-Publish một lần, routingKey=order.created
+Publish once, routingKey=order.created
   → orders.inventory:    1 copy
   → orders.notification: 1 copy
 ```
 
-Đây là **broadcast có chọn lọc theo binding key**, không phải duplication bug. Các queue độc lập có thể có consumer, tuổi backlog, TTL, retry và DLQ khác nhau.
+This is **selective broadcast by binding key**, not a duplication bug. Independent queues can have different consumers, backlog ages, TTLs, retries, and DLQs.
 
-**Ví dụ nghiệp vụ:** sau khi đơn hàng được tạo, kho cần giữ hàng và dịch vụ thông báo cần gửi email. Cả hai nhận cùng event. Nếu mỗi consumer ACK thành công, điều đó biểu thị mỗi **subscription** đã xử lý message thuộc queue của mình; không phải một ứng dụng tự động “xử lý event hai lần”.
+**Business example:** after an order is created, the warehouse must reserve stock and the notification service must send an email. Both receive the same event. When each consumer ACKs successfully, that represents each **subscription** processing its own queue's message; not one app accidentally "processing the event twice".
 
-### 4.1. Fanout không có nghĩa một queue nhận nhiều copy
+### 4.1. Fanout Does Not Mean One Queue Gets Multiple Copies
 
-Fanout exchange bỏ qua routing key và định tuyến message tới các queue được bind. Nếu queue `audit` và queue `notification` cùng bind fanout, mỗi queue nhận một copy. Nếu topology có nhiều đường fanout/E2E về chính queue audit, RabbitMQ vẫn loại các đường trùng về queue đích cho **cùng lần publish**.
+A fanout exchange ignores the routing key and routes messages to all bound queues. If queue `audit` and queue `notification` both bind the fanout exchange, each queue receives one copy. Even if the topology has multiple fanout/E2E paths converging back to `audit`, RabbitMQ still deduplicates paths to each destination queue for **the same publish**.
 
-### 4.2. Hai consumer trên một queue không phải hai subscription độc lập
+### 4.2. Two Consumers on One Queue Are Not Two Independent Subscriptions
 
 ```mermaid
 flowchart LR
@@ -153,26 +153,26 @@ flowchart LR
     Q --> C2["Consumer B"]
 ```
 
-Thông thường một delivery được gửi đến **một consumer tại một thời điểm**; các consumer trên cùng queue cạnh tranh nhận công việc, nhằm tăng throughput. Nếu A bị ngắt trước ACK, message có thể được **redeliver** cho B. Điều đó không có nghĩa exchange tạo hai bản sao ban đầu.
+Normally each delivery goes to **one consumer at a time**; consumers on the same queue compete for work to raise throughput. If A disconnects before ACK, the message may be **redelivered** to B. That does not mean the exchange originally created two copies.
 
-Muốn **inventory và notification đều nhận event**, cần **hai queue riêng**. Muốn chia đều tác vụ của một workload, nhiều consumer trên **một queue** là phù hợp.
+To ensure **both inventory and notification receive the event**, you need **two separate queues**. To split tasks for a single workload, multiple consumers on **one queue** is appropriate.
 
-## 5. Trường hợp 3 — Các đường exchange-to-exchange hội tụ
+## 5. Case 3 — Converging Exchange-to-Exchange Paths
 
-RabbitMQ hỗ trợ binding **exchange → exchange** (E2E) trong AMQP 0.9.1. Đây là phần mở rộng routing của RabbitMQ, không phải publisher phát thêm message mới.
+RabbitMQ supports **exchange → exchange** (E2E) bindings as an AMQP 0.9.1 extension. This is a RabbitMQ routing extension, not the publisher emitting extra messages.
 
-Xét topology:
+Consider this topology:
 
-- Exchange nguồn `lab.routing.primary` kiểu **topic**.
-- Exchange nhánh `lab.routing.branch` kiểu **fanout**.
-- Queue `lab.routing.audit` bind trực tiếp với primary **hai lần** và bind thêm với branch.
-- Queue `lab.routing.fulfillment` bind trực tiếp primary.
-- Queue `lab.routing.metrics` bind với branch.
-- Primary bind tới branch theo key `order.created`.
+- Source exchange `lab.routing.primary` of type **topic**.
+- Branch exchange `lab.routing.branch` of type **fanout**.
+- Queue `lab.routing.audit` binds directly to primary **twice** and also binds to branch.
+- Queue `lab.routing.fulfillment` binds directly to primary.
+- Queue `lab.routing.metrics` binds to branch.
+- Primary binds to branch with key `order.created`.
 
 ```mermaid
 flowchart LR
-    P["Publisher<br/>1 lần publish<br/>order.created"] --> E{"Topic<br/>primary"}
+    P["Publisher<br/>1 publish<br/>order.created"] --> E{"Topic<br/>primary"}
     E -->|"order.*"| A[("audit")]
     E -->|"order.created"| A
     E -->|"order.created"| F[("fulfillment")]
@@ -181,91 +181,91 @@ flowchart LR
     B -->|"fanout"| M[("metrics")]
 ```
 
-**Cùng một queue `audit` được tìm thấy qua ba đường**: direct binding pattern `order.*`, direct binding `order.created` và một đường qua fanout branch. Trong lần publish duy nhất, queue audit **chỉ được thêm một message**.
+**The same `audit` queue is reached via three paths**: direct binding pattern `order.*`, direct binding `order.created`, and a path through the fanout branch. During the single publish, `audit` **receives only one message**.
 
-Bảng kết quả:
+Outcome table:
 
-| Routing key | Queue audit | Queue fulfillment | Queue metrics | Tổng copy vào các queue |
+| Routing key | Queue audit | Queue fulfillment | Queue metrics | Total queue copies |
 |---|---:|---:|---:|---:|
 | `order.created` | 1 | 1 | 1 | **3** |
-| `order.cancelled` | 1 (qua `order.*`) | 0 | 0 | **1** |
+| `order.cancelled` | 1 (via `order.*`) | 0 | 0 | **1** |
 | `order.created.v2` | 0 | 0 | 0 | **0** |
 | `other.created` | 0 | 0 | 0 | **0** |
 
-Bảng giả định ba queue ban đầu rỗng, không có consumer, không có alternate exchange hoặc binding khác, và mỗi dòng tương ứng **một lần publish riêng**.
+The table assumes all three queues are initially empty, no consumers are running, no alternate exchange or other bindings exist, and each row represents **a single separate publish**.
 
-### 5.1. E2E là định tuyến, không phải publish lại
+### 5.1. E2E Is Routing, Not Republishing
 
-Một E2E binding cho phép message đi từ source exchange sang destination exchange. RabbitMQ xử lý chúng như phần của **một quá trình định tuyến tổng thể**. Theo [tài liệu RabbitMQ E2E](https://www.rabbitmq.com/docs/e2e), broker loại đường trùng và phát hiện chu trình khi định tuyến; mỗi queue đích nhận tối đa một copy của publish đó.
+An E2E binding lets messages flow from a source exchange to a destination exchange. RabbitMQ evaluates them as part of **one overall routing pass**. Per the [RabbitMQ E2E documentation](https://www.rabbitmq.com/docs/e2e), the broker deduplicates paths and detects cycles during routing; each destination queue receives at most one copy of that publish.
 
-**Hệ quả vận hành:** metric *incoming publish* của exchange đích trong đường E2E có thể không tăng như khi có publisher publish trực tiếp vào exchange đích. Hãy kiểm tra **destination queue publish/deliver metrics** và binding graph, thay vì chỉ dùng ingress count của exchange trung gian để kết luận đã có/không có message.
+**Operational consequence:** the *incoming publish* metric on the destination exchange in an E2E path may not increment the way direct client publishes to that exchange do. Check **destination queue publish/deliver metrics** and the binding graph, instead of using only an intermediate exchange's ingress count to conclude whether messages arrived.
 
-### 5.2. Có thể tạo chu trình E2E không?
+### 5.2. Can E2E Bindings Form Cycles?
 
-Về mặt topology, có thể có các đường nối exchange tạo vòng. RabbitMQ phát hiện và loại chu trình trong routing để tránh chuyển cùng message vô hạn. Tuy nhiên, **không nên cố ý xây chu trình**:
+Topologically, exchange links can form a loop. RabbitMQ detects and breaks cycles during routing to prevent infinite forwarding of the same message. However, **you should never build cycles intentionally**:
 
-- Gây khó đọc và khó sửa topology.
-- Làm tăng độ phức tạp đánh giá đường định tuyến.
-- Che giấu các binding ngoài ý muốn khi triển khai.
-- Dễ khiến người vận hành kết luận sai về nguồn message.
+- Makes topologies hard to read and modify.
+- Increases route-evaluation complexity.
+- Hides unintended bindings during deployment.
+- Easily misleads operators about where messages originated.
 
-Bài lab này dùng **diamond có hội tụ**, không cần tạo chu trình để chứng minh deduplication theo queue.
+This lab uses a **converging diamond**; no cycle is needed to verify per-queue deduplication.
 
-## 6. Công thức đếm đúng: dựa trên tập queue đích
+## 6. The Exact Counting Formula: Based on the Set of Destination Queues
 
-Với một lần publish `p`, ký hiệu:
+For a publish $p$, let:
 
-- `B(p)`: các binding và E2E path khớp với message.
-- `Q(p)`: **tập các queue đích phân biệt** đạt được qua các path đó.
+- $B(p)$: matching bindings and E2E paths for the message.
+- $Q(p)$: **the set of distinct destination queues** reachable via those paths.
 
-Trong điều kiện mọi destination queue chấp nhận publish, không có thay đổi topology trong lúc thử và không có logic overflow/TTL can thiệp:
-
-\[
-\text{Số bản sao queue của publish }p = |Q(p)|
-\]
-
-**Không phải:**
+Assuming every destination queue accepts the publish, no topology changes occur mid-flight, and no overflow/TTL intervenes:
 
 \[
-\text{Số bản sao queue} = \text{Số binding khớp}
+\text{Queued copies of publish } p = |Q(p)|
 \]
 
-Ví dụ một message có năm đường đi khớp nhưng tất cả hội tụ vào hai queue khác nhau thì **số copy được đưa vào queue là 2**, không phải 5.
+**Not:**
 
-Đây là cách đếm **theo một publish**, không áp dụng trực tiếp để đếm số delivery hoặc số lần xử lý business khi có retry.
+\[
+\text{Queued copies} = \text{Number of matching bindings}
+\]
 
-### 6.1. Không lấy tổng Ready làm bằng chứng duy nhất
+For example, if one message has five matching paths that all converge onto two distinct queues, **the number of copies placed in queues is 2**, not 5.
 
-Số `messages_ready` trong Management UI thay đổi khi:
+This formula counts **per publish**, and does not apply directly to counting deliveries or business executions when retries happen.
 
-- Consumer nhận message → Ready giảm, Unacked có thể tăng.
-- Consumer ACK → Unacked giảm.
-- Message hết TTL, bị purge, overflow hoặc dead-letter.
-- Publisher gửi nhiều message liên tiếp.
-- Message Unacked được requeue sau mất kết nối.
-- Cùng queue đã có message từ lần thử trước.
+### 6.1. Do Not Treat Total Ready as the Sole Proof
 
-Vì vậy, nếu muốn **chứng minh 1 publish → 1 copy/queue**, hãy:
+`messages_ready` in the Management UI changes when:
 
-1. Dùng queue **mới, tên riêng cho lần thử** hoặc xác minh queue rỗng.
-2. **Không chạy consumer** trong giai đoạn đếm Ready.
-3. Dùng **một channel publisher** gửi **một message có `messageId` duy nhất**.
-4. Chờ publisher confirm và kiểm tra mandatory return nếu cần.
-5. Đọc Ready từng queue, rồi **đọc nội dung và `messageId`** để kiểm chứng.
-6. Ghi rõ topology và số binding thực tế, không đoán theo sơ đồ đã định thiết kế.
+- Consumers receive messages → Ready drops, Unacked may rise.
+- Consumers ACK → Unacked drops.
+- Messages expire via TTL, are purged, overflow, or dead-letter.
+- Publishers send multiple messages back-to-back.
+- Unacked messages are requeued after connection loss.
+- The same queue already held messages from earlier tests.
 
-## 7. Bài lab Java: tạo diamond topology và kiểm chứng đúng số copy
+Therefore, to **prove 1 publish → 1 copy/queue**:
 
-Bài thực hành này dùng **RabbitMQ Java client AMQP 0.9.1**. Chương trình tạo exchange/queue với suffix ngẫu nhiên cho **mỗi lần chạy**, không đụng dữ liệu queue cũ. Nó publish hai event và xác minh:
+1. Use **fresh, uniquely named queues per test run** or verify queues are empty.
+2. **Run no consumers** during the Ready-counting step.
+3. Use **one publisher channel** to send **one message with a unique `messageId`**.
+4. Wait for publisher confirm and check mandatory return if applicable.
+5. Read Ready on each queue, then **read the contents and `messageId`** to verify.
+6. Record the actual topology and binding counts rather than guessing from an intended diagram.
 
-- `order.created` xuất hiện **1 lần trong từng queue audit, fulfillment, metrics** dù audit có ba đường routing.
-- `order.cancelled` xuất hiện **1 lần trong audit** và không đi vào hai queue kia.
-- Cả hai event có `messageId` do publisher gắn, cho phép đối chiếu.
-- Không dùng consumer bất đồng bộ trong giai đoạn định tuyến, tránh số Ready thay đổi.
+## 7. Java Lab: Building a Diamond Topology and Verifying Copy Counts
 
-### 7.1. Môi trường thử
+This lab uses the **RabbitMQ Java client for AMQP 0.9.1**. The program creates exchanges/queues with a random suffix for **each run**, avoiding old queue data. It publishes two events and verifies:
 
-Sử dụng RabbitMQ đang chạy ở `localhost:5672` và Java client tương thích. Một broker Docker lab độc lập (chỉ khi cổng còn trống):
+- `order.created` appears **once in each of audit, fulfillment, and metrics**, even though audit has three routing paths.
+- `order.cancelled` appears **once in audit** and does not enter the other two queues.
+- Both events carry publisher-assigned `messageId`s for correlation.
+- No asynchronous consumers run during the routing phase, preventing Ready counts from shifting.
+
+### 7.1. Test Environment
+
+Use RabbitMQ running at `localhost:5672` and a compatible Java client. Standalone Docker lab broker (only if ports are free):
 
 ```bash
 docker run -d --name rabbitmq-routing-lab \
@@ -276,9 +276,9 @@ docker run -d --name rabbitmq-routing-lab \
   rabbitmq:4.4.1-management
 ```
 
-Tài khoản `labuser/labpass` chỉ dành cho máy lab cô lập. Nếu đang có broker khác dùng các cổng này, đổi host port và cập nhật client; không tạo container trùng tên hoặc can thiệp broker dùng chung.
+Account `labuser/labpass` is only for an isolated lab machine. If another broker occupies these ports, change host ports and update the client; do not collide container names or interfere with shared brokers.
 
-Dependency Maven cho Java thuần:
+Maven dependency for plain Java:
 
 ```xml
 <dependency>
@@ -288,9 +288,9 @@ Dependency Maven cho Java thuần:
 </dependency>
 ```
 
-Trong dự án thật, kiểm tra phiên bản client mới và chính sách hỗ trợ tương ứng; không suy rằng RabbitMQ Server 4.x phải ghép với `amqp-client` 4.x.
+In real projects, verify recent client versions and support policies; do not assume RabbitMQ Server 4.x requires `amqp-client` 4.x.
 
-### 7.2. Chương trình đầy đủ
+### 7.2. Complete Program
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -332,7 +332,7 @@ public final class DuplicateRoutesLab {
                      "duplicate-routes-lab-" + runId);
              Channel channel = connection.createChannel()) {
 
-            // Hai exchange đều durable. E2E là routing, không republish.
+            // Both exchanges are durable. E2E is routing, not republishing.
             channel.exchangeDeclare(primary, "topic", true);
             channel.exchangeDeclare(branch, "fanout", true);
 
@@ -340,20 +340,20 @@ public final class DuplicateRoutesLab {
             channel.queueDeclare(fulfillment, true, false, false, null);
             channel.queueDeclare(metrics, true, false, false, null);
 
-            // Hai binding overlap từ primary vào CÙNG queue audit.
+            // Two overlapping bindings from primary to the SAME audit queue.
             channel.queueBind(audit, primary, "order.*");
             channel.queueBind(audit, primary, "order.created");
 
-            // Queue fulfillment nhận đúng một routing key.
+            // Fulfillment queue receives only one routing key.
             channel.queueBind(
                     fulfillment, primary, "order.created");
 
-            // Nhánh fanout cũng dẫn đến audit và metrics.
+            // Fanout branch also leads to audit and metrics.
             channel.queueBind(audit, branch, "");
             channel.queueBind(metrics, branch, "");
 
             // exchangeBind(destination, source, routingKey).
-            // Với topic source, key order.created khớp đúng message.
+            // With topic source, key order.created matches exact messages.
             channel.exchangeBind(
                     branch, primary, "order.created");
 
@@ -369,21 +369,21 @@ public final class DuplicateRoutesLab {
             publish(channel, primary, "order.created", createdId);
             publish(channel, primary, "order.cancelled", cancelledId);
 
-            // Publisher confirm ACK không phải consumer ACK.
-            // Vì mỗi publish đã chờ confirm, kết quả trước khi kiểm tra
-            // queue có cơ sở hơn chỉ gọi basicPublish rồi ngủ.
+            // Publisher confirm ACK is not consumer ACK.
+            // Because each publish waited for confirm, checking queues
+            // afterward is sounder than calling basicPublish and sleeping.
             if (returnCount.get() != 0) {
                 throw new IllegalStateException(
-                        "Có message không được định tuyến");
+                        "Unrouted message detected");
             }
 
-            // Không có consumer => mỗi message vẫn ở Ready.
+            // No consumers => every message stays in Ready.
             expectReady(channel, audit, 2);
             expectReady(channel, fulfillment, 1);
             expectReady(channel, metrics, 1);
 
-            // Đọc/ACK thử đúng các message để kiểm tra ID,
-            // không chỉ dựa vào queue depth.
+            // Read/ACK the exact messages to inspect IDs,
+            // rather than relying solely on queue depth.
             List<String> auditIds = drain(channel, audit, 2);
             List<String> fulfillmentIds =
                     drain(channel, fulfillment, 1);
@@ -401,7 +401,7 @@ public final class DuplicateRoutesLab {
             System.out.println("PASS: audit=2, fulfillment=1, metrics=1");
             System.out.println("Lab topology prefix: " + base);
             System.out.println(
-                    "Chỉ xóa tài nguyên mang prefix này sau khi học xong.");
+                    "Delete only resources with this prefix after finishing.");
         }
     }
 
@@ -425,7 +425,7 @@ public final class DuplicateRoutesLab {
         channel.basicPublish(
                 exchange,
                 routingKey,
-                true,  // mandatory: phát hiện không queue nào nhận
+                true,  // mandatory: detect if no queue receives
                 properties,
                 body.getBytes(StandardCharsets.UTF_8));
 
@@ -459,7 +459,7 @@ public final class DuplicateRoutesLab {
             GetResponse delivery = channel.basicGet(queue, false);
             if (delivery == null) {
                 throw new IllegalStateException(
-                        "Queue thiếu message: " + queue);
+                        "Queue missing message: " + queue);
             }
 
             String messageId =
@@ -485,28 +485,28 @@ public final class DuplicateRoutesLab {
         if (actual != expected) {
             throw new IllegalStateException(
                     "eventId=" + eventId
-                    + " có " + actual
-                    + " copy, expected=" + expected);
+                    + " has " + actual
+                    + " copies, expected=" + expected);
         }
     }
 }
 ```
 
-**Chi tiết đáng chú ý:**
+**Notable details:**
 
-1. `exchangeBind(branch, primary, "order.created")` có thứ tự tham số **destination, source, routing key**. Viết ngược sẽ đảo chiều đường routing.
-2. `audit` có **hai binding trực tiếp** và **một đường gián tiếp** qua branch. Dù vậy `order.created` chỉ hiện diện **một lần** ở audit.
-3. `queueDeclarePassive(...).getMessageCount()` đọc số message đang Ready tại thời điểm gọi. Bài lab dùng queue mới và không consumer để có kết quả dễ dự đoán.
-4. `basicGet(queue, false)` nhận delivery không auto-ACK; `basicAck` được gọi trên **cùng channel** sau khi đọc. Trong ứng dụng thật, phải ACK sau khi side effect đã commit.
-5. `Collections.frequency` đếm **lần xuất hiện của messageId**, nên không làm mất thông tin trùng như khi chuyển sớm sang `Set`.
-6. `eventId`/`messageId` được gắn bởi publisher; RabbitMQ không tự tạo chúng như khóa chống trùng.
-7. Chương trình chỉ xác minh queue delivery của một lab ổn định, **không chứng minh** tính bền vững sau crash, tính exactly-once nghiệp vụ hay hiệu năng tải lớn.
+1. `exchangeBind(branch, primary, "order.created")` takes parameters in order **destination, source, routing key**. Reversing them reverses the routing direction.
+2. `audit` has **two direct bindings** and **one indirect path** via branch. Even so, `order.created` appears **only once** in audit.
+3. `queueDeclarePassive(...).getMessageCount()` reads the Ready message count at call time. The lab uses fresh queues and no consumers for predictable counts.
+4. `basicGet(queue, false)` pulls deliveries without auto-ACK; `basicAck` is called on **the same channel** after reading. In real apps, ACK only after side effects commit.
+5. `Collections.frequency` counts **occurrences of `messageId`**, preserving duplicate counts unlike converting to a `Set` too early.
+6. `eventId`/`messageId` is set by the publisher; RabbitMQ does not generate them as deduplication keys.
+7. The program only verifies queue delivery in a stable lab; it **does not prove** crash persistence, business exactly-once, or high-load performance.
 
-**Giới hạn có chủ ý:** message body là JSON mô phỏng để học routing, không phải contract `OrderCreated` đầy đủ. Khi tích hợp nghiệp vụ, hãy đảm bảo `eventType`, schema version, validation và idempotency theo hợp đồng sự kiện thực tế.
+**Intentional limitation:** the message body is mock JSON for learning routing, not a full `OrderCreated` contract. When integrating business flows, enforce `eventType`, schema version, validation, and idempotency per the actual event contract.
 
-### 7.3. Kết quả mong đợi
+### 7.3. Expected Output
 
-Log các lần publish/consume có thể có thứ tự khác tùy cách bạn mở rộng bài lab, nhưng hai hàng cuối cần là:
+Publish/consume log ordering may vary depending on how you extend the lab, but the final two lines should read:
 
 ```text
 PUBLISHED: order.created id=<created-event-id>
@@ -519,26 +519,26 @@ PASS: audit=2, fulfillment=1, metrics=1
 Lab topology prefix: lab.routing.<run-id>
 ```
 
-Cùng một `created-event-id` xuất hiện ở **ba queue khác nhau** là kết quả **đúng** của routing. Trong `audit`, ID này chỉ xuất hiện **một lần**, dù có ba đường khớp.
+Seeing the same `created-event-id` across **three different queues** is the **correct** routing outcome. Inside `audit`, that ID appears **once**, despite three matching paths.
 
-### 7.4. Vì sao dùng prefix ngẫu nhiên?
+### 7.4. Why Use a Random Prefix?
 
-Queue đã có dữ liệu từ lần thử trước có thể khiến `Ready` tăng và làm kiểm thử sai. Chương trình tạo tên có suffix cho từng run để cô lập.
+Queues holding data from earlier runs raise `Ready` counts and skew tests. The program creates run-specific suffixes for isolation.
 
-Sau khi học xong, những durable exchange/queue tạo ra **vẫn có thể còn trên broker**; hãy chọn đúng prefix được in ra rồi xóa **chỉ các tài nguyên lab này** qua Management UI/CLI. Không dùng `docker compose down -v` trên broker dùng chung vì thao tác đó có thể xóa dữ liệu của các bài khác.
+After finishing, the durable exchanges/queues created **may remain on the broker**; pick the exact printed prefix and delete **only these lab resources** via Management UI/CLI. Never run `docker compose down -v` on a shared broker, as that wipes data from other labs.
 
-Nếu muốn giảm tài nguyên trong lab dài ngày, có thể chuyển topology riêng thành non-durable và thiết kế lifecycle phù hợp, nhưng phải hiểu thay đổi đó ảnh hưởng việc kiểm chứng sau restart.
+To minimize leftover resources in long-running labs, you can make the isolated topology non-durable with proper lifecycle cleanup, understanding that affects restart verification.
 
-## 8. Kiểm chứng độc lập trong RabbitMQ Management UI và CLI
+## 8. Independent Verification in RabbitMQ Management UI and CLI
 
-Trước khi chạy consumer hoặc dùng `basicGet` để drain message, bạn có thể mở RabbitMQ Management UI:
+Before running consumers or calling `basicGet` to drain messages, you can open the RabbitMQ Management UI:
 
-- **Exchanges:** kiểm tra source topic, branch fanout, direct bindings và E2E binding.
-- **Queues and Streams:** xem Ready, Unacked, consumer count của audit/fulfillment/metrics.
-- **Bindings:** kiểm tra **source** và **destination** của E2E, không chỉ tên exchange.
-- **Get messages:** đọc payload/messageId nếu cần; nhớ đây là thao tác consume và có thể ACK/requeue theo tùy chọn UI.
+- **Exchanges:** inspect the topic source, fanout branch, direct bindings, and E2E binding.
+- **Queues and Streams:** check Ready, Unacked, and consumer count for audit/fulfillment/metrics.
+- **Bindings:** check both **source** and **destination** of the E2E binding, not only exchange names.
+- **Get messages:** inspect payloads/`messageId`s if needed; remember this is a consume action and can ACK/requeue depending on UI options.
 
-Các lệnh **chỉ đọc** trên broker lab:
+**Read-only** commands on the lab broker:
 
 ```bash
 rabbitmqctl list_exchanges -p / name type
@@ -548,44 +548,44 @@ rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged consumers
 ```
 
-Nếu broker chạy trong container, thêm `docker exec rabbitmq-routing-lab` trước `rabbitmqctl`. Dấu xuống dòng `\` trong ví dụ dành cho Bash; trên PowerShell viết các lệnh thành một dòng hoặc dùng ký hiệu tiếp dòng phù hợp.
+If the broker runs inside a container, prepend `docker exec rabbitmq-routing-lab` before `rabbitmqctl`. Backslashes `\` above are for Bash line continuation; in PowerShell, write commands on one line or use PowerShell's line continuation.
 
-### 8.1. Kiểm tra lại graph thay vì đếm binding
+### 8.1. Inspect the Graph Instead of Counting Binding Rows
 
-Với topology chuẩn ở Mục 7, danh sách binding ứng với `created` về audit có:
+With the standard topology in Section 7, the bindings relevant to `created` reaching audit are:
 
 - Source `primary` → destination queue `audit`, key `order.*`.
 - Source `primary` → destination queue `audit`, key `order.created`.
 - Source `primary` → destination exchange `branch`, key `order.created`.
-- Source `branch` → destination queue `audit`, routing key bị fanout bỏ qua.
+- Source `branch` → destination queue `audit`, routing key ignored by fanout.
 - Source `primary` → destination queue `fulfillment`, key `order.created`.
 - Source `branch` → destination queue `metrics`.
 
-**Nhiều dòng binding liên quan đến audit không có nghĩa nhiều message sẽ được đặt vào audit**. Hãy tính tập queue đích phân biệt, rồi kiểm chứng messageId.
+**Multiple binding rows mentioning audit do not mean multiple messages will be placed in audit**. Count distinct destination queues, then verify `messageId`s.
 
-### 8.2. Tách giai đoạn “đếm Ready” và “đọc thử message”
+### 8.2. Separate "Counting Ready" from "Reading Sample Messages"
 
-Một quy trình đo đáng tin cậy:
+A reliable measurement sequence:
 
 ```text
-(1) Không consumer, queue mới
-(2) Đọc Ready trước publish: 0 / 0 / 0
-(3) Publish một lần: order.created, id=E1
-(4) Chờ publisher confirm
-(5) Đọc Ready: audit=1, fulfillment=1, metrics=1
-(6) Publish một lần: order.cancelled, id=E2
-(7) Đọc Ready: audit=2, fulfillment=1, metrics=1
-(8) Consume từng queue, ghi eventId và redelivered
-(9) Ack, đọc lại Ready/Unacked
+(1) No consumers, fresh queues
+(2) Read Ready before publish: 0 / 0 / 0
+(3) Publish once: order.created, id=E1
+(4) Wait for publisher confirm
+(5) Read Ready: audit=1, fulfillment=1, metrics=1
+(6) Publish once: order.cancelled, id=E2
+(7) Read Ready: audit=2, fulfillment=1, metrics=1
+(8) Consume each queue, record eventId and redelivered
+(9) Ack, re-read Ready/Unacked
 ```
 
-Nếu ở bước 5 Ready không đúng, **đừng vội kết luận do RabbitMQ vi phạm quy tắc dedup**. Kiểm tra có người đang tiêu thụ message, tên vhost, binding thực tế, route pattern và lỗi publish. Queue depth là một snapshot, không phải bảng lịch sử mọi lần publish.
+If at step 5 Ready counts look wrong, **do not jump to assuming RabbitMQ violated deduplication**. Check whether another consumer is draining messages, verify vhost name, live bindings, route patterns, and publish errors. Queue depth is a snapshot, not a historical table of all publishes.
 
-## 9. Spring AMQP: khai báo topology có đường hội tụ
+## 9. Spring AMQP: Declaring a Topology with Converging Paths
 
-Với Spring Rabbit AMQP 0.9.1, có thể mô tả cùng topology qua `@Bean`. Mẫu dưới tách rõ **các binding trùng đường** và **ba queue đích phân biệt**.
+With Spring Rabbit AMQP 0.9.1, you can define the same topology via `@Bean`s. The sample below clearly separates **overlapping paths** and **three distinct destination queues**.
 
-### 9.1. Bean exchange và queue
+### 9.1. Exchange and Queue Beans
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -676,7 +676,7 @@ public class DuplicateRoutingTopology {
 
     @Bean
     Binding primaryToBranch() {
-        // Trong Spring: destination, destinationType,
+        // In Spring: destination, destinationType,
         // source, routingKey, arguments.
         return new Binding(
                 "lab.routing.branch",
@@ -688,11 +688,11 @@ public class DuplicateRoutingTopology {
 }
 ```
 
-`RabbitAdmin` của Spring AMQP có thể khai báo các bean trên broker khi application kết nối và có quyền phù hợp. RabbitMQ cho phép E2E binding qua AMQP 0.9.1 extension; phải sử dụng broker và client hỗ trợ tính năng này.
+Spring AMQP's `RabbitAdmin` can declare these beans on the broker when the application connects with proper permissions. RabbitMQ enables E2E bindings via an AMQP 0.9.1 extension; both broker and client must support it.
 
-**Lưu ý để lab không chồng lên bài Java:** Spring mẫu dùng **tên cố định**, còn code Java ở Mục 7 dùng suffix ngẫu nhiên. Chúng là **hai phép thử riêng**; không mong Spring tự bind vào những tên có suffix mà Java sinh ra. Trước khi kiểm chứng Spring, hãy chạy trong vhost riêng hoặc làm sạch **chỉ** topology Spring của lab theo quy trình cho phép.
+**Note to keep labs from overlapping with the Java exercise:** the Spring example uses **fixed names**, whereas Section 7's Java code uses a random suffix. They are **two separate tests**; do not expect Spring to bind to the suffixed names generated by Java. Before verifying Spring, run in a separate vhost or clean up **only** the Spring lab topology per allowed procedures.
 
-### 9.2. Publisher Spring
+### 9.2. Spring Publisher
 
 ```java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -729,7 +729,7 @@ public class RoutingPublisher {
 }
 ```
 
-Cấu hình Spring Boot phù hợp AMQP 0.9.1:
+Spring Boot configuration matching AMQP 0.9.1:
 
 ```yaml
 spring:
@@ -737,18 +737,18 @@ spring:
     host: localhost
     port: 5672
     username: labuser
-    # Nạp password qua SPRING_RABBITMQ_PASSWORD
+    # Load password via SPRING_RABBITMQ_PASSWORD
     publisher-confirm-type: correlated
     publisher-returns: true
     template:
       mandatory: true
 ```
 
-Đoạn publisher minh họa gửi **một** message với một `eventId`. Để thực sự khẳng định publish đã được broker xử lý, application cần chờ/nhận kết quả correlated confirm và xử lý return nếu không route. `convertAndSend` không đồng nghĩa consumer đã ACK hoặc nghiệp vụ đã commit.
+The sample publisher sends **one** message with one `eventId`. To genuinely confirm the broker processed the publish, the app must await/handle the correlated confirm result and handle returns if unrouted. `convertAndSend` returning does not mean consumers ACKed or business logic committed.
 
-Tùy phiên bản Spring Boot, tên starter khác nhau: một số dòng Boot 3.x dùng `spring-boot-starter-amqp`, còn Boot 4.2 dành AMQP 0.9.1 dùng `spring-boot-starter-rabbitmq`. Cần tra tài liệu của đúng phiên bản dự án. Không thay starter AMQP 0.9.1 bằng starter AMQP 1.0 rồi giữ nguyên API `RabbitTemplate`.
+Starter names vary by Spring Boot version: some Boot 3.x lines use `spring-boot-starter-amqp`, while Boot 4.2 for AMQP 0.9.1 uses `spring-boot-starter-rabbitmq`. Check the documentation for your exact project version. Never swap an AMQP 0.9.1 starter for an AMQP 1.0 starter while expecting `RabbitTemplate` APIs to remain unchanged.
 
-### 9.3. Ba consumer nhận ba subscription độc lập
+### 9.3. Three Consumers Receiving Three Independent Subscriptions
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -774,54 +774,54 @@ public class RoutingObservers {
 }
 ```
 
-Một lần publish `order.created` có thể tạo ba dòng log với **cùng eventId**, **mỗi dòng từ một queue khác nhau**. Đây là ba ứng dụng/luồng subscription độc lập, không phải ba lần message được enqueue trong cùng audit queue.
+One publish of `order.created` can produce three log lines with the **same `eventId`**, **each from a different queue**. These are three independent subscription applications/streams, not the same message enqueued three times in the audit queue.
 
-Nếu cần đo **Ready**, hãy tạm dừng các listener trước khi publish; nếu chúng đang chạy, message có thể được consume/ACK nhanh đến mức các queue luôn hiển thị Ready=0.
+To measure **Ready**, pause listeners before publishing; if they are running, messages may be consumed/ACKed so fast that queues always show Ready=0.
 
-**Trong production:** không coi việc in log là hoàn thành nghiệp vụ. Các listener cần xử lý lỗi, idempotency và ACK sau khi commit tác động đúng theo semantics của container.
+**In production:** never treat printing a log line as completing business work. Listeners need error handling, idempotency, and ACKs only after committing side effects per container semantics.
 
-## 10. Nguồn trùng thực sự: cùng logical event được publish nhiều lần
+## 10. Real Duplicate Source: Same Logical Event Published Multiple Times
 
-Giả sử publisher sử dụng outbox để phát `E-101` và có kết nối không ổn định:
+Suppose a publisher uses an outbox to emit `E-101` over an unstable network:
 
 ```mermaid
 sequenceDiagram
     participant P as Publisher
     participant B as RabbitMQ
     participant Q as Queue audit
-    P->>B: publish(E-101) lần 1
+    P->>B: publish(E-101) attempt 1
     B->>Q: Route E-101, 1 copy
-    B--xP: Confirm ACK bị mất trên mạng
-    Note over P: Không rõ broker đã nhận chưa
-    P->>B: publish(E-101) lần 2 (retry)
-    B->>Q: Route E-101, 1 copy MỚI
+    B--xP: Confirm ACK lost on network
+    Note over P: Unclear whether broker received it
+    P->>B: publish(E-101) attempt 2 (retry)
+    B->>Q: Route E-101, 1 NEW copy
     B-->>P: Confirm ACK
-    Note over Q: Audit có 2 message mang E-101
+    Note over Q: Audit has 2 messages carrying E-101
 ```
 
-Đây là **hai lần publish**, nên có thể có **hai bản message riêng trong audit queue**, dù mỗi lần publish chỉ có một copy theo mỗi queue.
+These are **two publish calls**, so **two separate messages can sit in the audit queue**, even though each publish produced only one copy per queue.
 
-**RabbitMQ không mặc định deduplicate** hai lần publish theo `messageId`, `correlationId` hoặc nội dung JSON. Muốn chống xử lý trùng, cần idempotency ở phía consumer và chiến lược theo dõi publish.
+**RabbitMQ does not deduplicate by default** across two publish calls sharing `messageId`, `correlationId`, or JSON contents. Preventing duplicate processing requires consumer-side idempotency and publish tracking.
 
-### 10.1. Publisher confirm chưa tạo exactly-once
+### 10.1. Publisher Confirms Do Not Create Exactly-Once
 
-Publisher confirm giải đáp broker đã xử lý publish theo cơ chế xác nhận tương ứng, nhưng trong failure mode, publisher có thể không nhận confirm. Để tránh mất sự kiện, publisher retry; để tránh tác động lặp, consumer phải có idempotency.
+Publisher confirms report whether the broker processed a publish under the corresponding confirmation mechanism, yet in failure modes the publisher might miss the confirm. To prevent losing events, publishers retry; to prevent repeated side effects, consumers must be idempotent.
 
-Một thiết kế thường gặp:
+A common design:
 
-1. Ghi nghiệp vụ và **outbox event** trong cùng giao dịch database.
-2. Relay publish message kèm `eventId` ổn định.
-3. Theo dõi publisher confirm/return; chỉ đánh dấu outbox đã gửi khi có bằng chứng phù hợp.
-4. Nếu confirm không rõ, có thể gửi lại **cùng eventId**.
-5. Consumer ghi dấu đã xử lý `eventId` trong cùng giao dịch với business side effect.
+1. Write business state and an **outbox event** in the same database transaction.
+2. Relay publishes the message with a stable `eventId`.
+3. Track publisher confirms/returns; mark the outbox entry sent only upon appropriate confirmation.
+4. If confirm outcome is uncertain, re-send with the **same `eventId`**.
+5. Consumer records `eventId` as processed in the same transaction as its business side effect.
 
-### 10.2. Hai producer khác nhau cùng phát cùng một event
+### 10.2. Two Different Producers Emitting the Same Event
 
-Nếu hai service cùng phát `OrderCreated` cho cùng order mà không có quy ước ownership, queue có thể nhận hai message có nội dung gần giống nhau. Đây là lỗi **hợp đồng event và kiến trúc**, không liên quan đến binding overlap. Để phân tích, cần tra `producer service`, `eventId`, `orderId` và outbox records.
+If two services both emit `OrderCreated` for the same order without an ownership contract, a queue can receive two nearly identical messages. That is an **event contract and architectural bug**, unrelated to overlapping bindings. To diagnose, check `producer service`, `eventId`, `orderId`, and outbox records.
 
-## 11. Nguồn trùng thực sự: consumer redelivery sau khi chưa ACK
+## 11. Real Duplicate Source: Consumer Redelivery After Missing ACK
 
-Một message đã vào queue có thể được giao lại nếu consumer không ACK trước khi channel/connection mất hoặc chủ động NACK với requeue.
+A message already in a queue can be delivered again if the consumer fails to ACK before the channel/connection drops, or explicitly NACKs with requeue.
 
 ```mermaid
 sequenceDiagram
@@ -831,72 +831,72 @@ sequenceDiagram
     participant C2 as Consumer B
 
     Q->>C1: Deliver E-101, redelivered=false
-    C1->>DB: Ghi tác động nghiệp vụ
-    DB-->>C1: Commit thành công
-    C1--xQ: ACK không tới broker / connection mất
-    Note over Q: Broker có thể requeue delivery chưa ACK
+    C1->>DB: Write business side effect
+    DB-->>C1: Commit succeeded
+    C1--xQ: ACK fails to reach broker / connection lost
+    Note over Q: Broker may requeue unacked delivery
     Q->>C2: Deliver E-101, redelivered=true
-    C2->>DB: Kiểm tra idempotency trước khi ghi
-    DB-->>C2: Event đã xử lý
-    C2-->>Q: ACK (không lặp side effect)
+    C2->>DB: Check idempotency before writing
+    DB-->>C2: Event already processed
+    C2-->>Q: ACK (no repeated side effect)
 ```
 
-**Phân biệt:** trong ví dụ này không cần có hai lần publish hoặc hai queued copies đồng thời. Một queued message được giao **hai lần tại hai thời điểm**.
+**Distinction:** in this example there were not two publishes or two simultaneous queued copies. One queued message was delivered **twice at two different times**.
 
-Các tín hiệu hữu ích:
+Useful diagnostic signals:
 
-| Tín hiệu | Có giúp phân biệt không? | Giới hạn |
+| Signal | Helps distinguish? | Limitation |
 |---|---|---|
-| `eventId` giống nhau | Nhận diện cùng logical event | Có thể xuất hiện ở nhiều queue/attempt |
-| `messageId` giống nhau | Đối chiếu ID do publisher đặt | RabbitMQ không ép uniqueness |
-| `redelivered=true` | Broker đánh dấu delivery từng được giao và requeue | Không phân biệt mọi tình huống lỗi nghiệp vụ hay publish retry |
-| `deliveryTag` | Định danh delivery **trong một channel** | Không phải ID message toàn hệ thống |
-| `consumerTag` | Consumer nhận delivery | Không cho biết publisher có retry hay không |
-| `exchange`/`routingKey` | Giúp truy topology | Không chứng minh một message đã đi qua những exchange trung gian nào |
-| `x-death` | Hữu ích cho một số luồng dead-letter | Không phải lịch sử mọi lần publish/requeue |
+| Identical `eventId` | Identifies the same logical event | Can appear across multiple queues/attempts |
+| Identical `messageId` | Matches publisher-assigned ID | RabbitMQ does not enforce uniqueness |
+| `redelivered=true` | Broker marks deliveries previously delivered and requeued | Does not distinguish all business errors or publish retries |
+| `deliveryTag` | Identifies delivery **within one channel** | Not a system-wide message ID |
+| `consumerTag` | Consumer receiving the delivery | Does not reveal whether publisher retried |
+| `exchange`/`routingKey` | Helps trace topology | Does not prove which intermediate exchanges a message traversed |
+| `x-death` | Useful for certain dead-letter flows | Not a full history of all publishes/requeues |
 
-**Không dùng `deliveryTag` để deduplicate business event**. Tag chỉ có phạm vi channel và có thể thay đổi khi message được giao lại.
+**Never use `deliveryTag` to deduplicate business events**. Tags are channel-scoped and can change when a message is redelivered.
 
-### 11.1. RabbitMQ bật redelivered theo tình huống nào?
+### 11.1. When Does RabbitMQ Set `redelivered`?
 
-Broker đặt cờ `redelivered` khi một message được giao lại do đã từng được giao và requeue. Đây là tín hiệu hữu ích nhưng **không thay thế idempotency**:
+The broker sets `redelivered` when a message is delivered again after having been previously delivered and requeued. It is a helpful clue, yet **does not replace idempotency**:
 
-- Publisher retry tạo message mới có thể có `redelivered=false` dù `eventId` đã xuất hiện trong message trước.
-- Hai queue nhận cùng event độc lập và mỗi queue có initial delivery `redelivered=false`.
-- Không nên xây logic “chỉ kiểm tra trùng khi redelivered=true”; hệ thống vẫn phải xử lý trường hợp publish lại.
+- A publisher retry creates a new message that can have `redelivered=false` even though `eventId` appeared in an earlier message.
+- Two queues receive the same event independently, and each queue's initial delivery has `redelivered=false`.
+- Never build logic that "checks duplicates only when `redelivered=true`"; the system must still handle re-published events.
 
-### 11.2. Multiple consumers không làm queue nhân bản message
+### 11.2. Multiple Consumers Do Not Make a Queue Multiply Messages
 
-Một queue với ba consumer có thể phân phối các message khác nhau cho ba consumer. Nếu một consumer ngắt giữa chừng, delivery chưa ACK có thể được chuyển lại cho consumer còn hoạt động.
+One queue with three consumers distributes different messages across the three consumers. If one consumer drops mid-work, its unacked delivery can be handed over to a surviving consumer.
 
-Vì vậy, biểu đồ log:
+Thus, a log snippet:
 
 ```text
 consumer-A received E-101
 consumer-B received E-101
 ```
 
-không đủ chứng minh exchange đã enqueue hai copy. Phải kiểm tra các mốc ACK, connection reset, `redelivered`, `eventId` và số lần publish.
+does not prove the exchange enqueued two copies. Inspect ACK timestamps, connection resets, `redelivered`, `eventId`, and publish attempt counts.
 
-## 12. Xử lý trùng ở tầng nghiệp vụ: idempotency theo subscription
+## 12. Handling Duplicates at the Business Layer: Per-Subscription Idempotency
 
-Một event hợp lệ có thể cần được xử lý bởi **nhiều dịch vụ**: inventory, notification, audit. Nếu dùng cùng `eventId` để khử trùng **toàn hệ thống**, dịch vụ notification có thể bị đánh dấu “đã xử lý” chỉ vì inventory xử lý trước.
+A valid event may need processing by **multiple services**: inventory, notification, audit. If you use `eventId` alone for **system-wide** deduplication, notification could be marked "already processed" simply because inventory ran first.
 
-**Đơn vị dedup cần chọn theo consumer/subscription và logical event**, ví dụ:
+**The deduplication unit must be scoped by consumer/subscription and logical event**, e.g.:
 
 ```text
 Unique key = (consumer_name, event_id)
 
-(inventory-reserver, E-101)      → 1 lần side effect giữ hàng
-(notification-emailer, E-101)     → 1 lần side effect gửi email
-(audit-recorder, E-101)          → 1 lần ghi log nghiệp vụ
+(inventory-reserver, E-101)      → 1 stock reservation side effect
+(notification-emailer, E-101)    → 1 email sending side effect
+(audit-recorder, E-101)          → 1 business log write
 ```
 
-Ở hệ thống có tenant hoặc nhiều phiên bản workflow, khóa có thể cần thêm `tenantId` hoặc bước xử lý; không tự thêm mọi field vào khóa mà chưa xác định semantics.
+In multi-tenant or multi-step workflow systems, the key may also need `tenantId` or step name; do not add arbitrary fields without defining semantics.
 
-### 12.1. Ví dụ database với unique constraint
+### 12.1. Database Example with a Unique Constraint
 
-Minh họa một bảng lưu event đã xử lý:
+Illustration of a table tracking processed events:
 
 ```sql
 CREATE TABLE processed_events (
@@ -907,18 +907,18 @@ CREATE TABLE processed_events (
 );
 ```
 
-Quy trình xử lý:
+Processing flow:
 
-1. Bắt đầu transaction.
-2. Thử insert `(consumer_name, event_id)` vào `processed_events`.
-3. Nếu khóa đã tồn tại: event đã được xử lý theo policy, không lặp side effect; commit/ACK delivery.
-4. Nếu insert thành công: thực hiện business update **trong cùng transaction**.
-5. Commit transaction; sau đó ACK cho broker.
-6. Nếu transaction thất bại, **không ACK thành công**; để retry theo chính sách.
+1. Start transaction.
+2. Attempt to insert `(consumer_name, event_id)` into `processed_events`.
+3. If the key already exists: event was already processed per policy, skip side effects; commit/ACK delivery.
+4. If insert succeeds: apply business updates **in the same transaction**.
+5. Commit transaction; then ACK to the broker.
+6. If the transaction fails, **do not send a success ACK**; retry per policy.
 
-Cần thiết kế database transaction và xử lý tranh chấp khóa phù hợp hệ CSDL. Với side effect bên ngoài transaction (ví dụ gửi email/API thanh toán), còn cần mô hình outbox, idempotency key ở dịch vụ đích hoặc workflow bảo đảm trạng thái.
+Design database transactions and lock contention handling to suit your DBMS. For side effects outside the database transaction (e.g., sending emails or calling payment APIs), add outbox patterns, idempotency keys at target APIs, or state-tracking workflows.
 
-### 12.2. Mẫu pseudo-code dễ đọc
+### 12.2. Readable Pseudo-Code Pattern
 
 ```java
 void handle(OrderCreated event) {
@@ -932,26 +932,26 @@ void handle(OrderCreated event) {
         }
     });
 
-    // Sau khi transaction commit và tác động đã an toàn:
-    // ACK delivery trên đúng channel đã nhận.
+    // After transaction commits and side effects are durable:
+    // ACK the delivery on the exact channel that received it.
 }
 ```
 
-`insertIfAbsent` là API nghiệp vụ minh họa, không phải method chuẩn của một repository framework cụ thể. Cần cài đặt bằng unique constraint và điều khiển transaction thực sự.
+`insertIfAbsent` is an illustrative business API, not a standard method of a specific repository framework. Implement it using a real unique constraint and transaction control.
 
-**Không ACK trước commit**: crash giữa ACK và commit có thể làm mất công việc. **Không đánh dấu processed rồi commit riêng trước side effect**: crash sau khi đánh dấu nhưng trước khi xử lý sẽ làm event bị bỏ qua sai.
+**Never ACK before commit**: crashing between ACK and commit loses work. **Never mark processed and commit separately before applying side effects**: crashing after marking yet before processing causes the event to be skipped erroneously.
 
-### 12.3. Idempotency không đồng nghĩa “không có retry”
+### 12.3. Idempotency Does Not Mean "No Retries"
 
-Khi publisher/consumer hoạt động trên mạng, retry là chuyện bình thường. Mục tiêu idempotency không phải cấm retry mà là **cho phép retry an toàn**: cùng event được nhận nhiều lần nhưng side effect nghiệp vụ được kiểm soát.
+When publishers/consumers operate over networks, retries are normal. Idempotency is not meant to forbid retries, but to **make retries safe**: the same event may arrive multiple times while business side effects remain controlled.
 
-## 13. Các cơ chế RabbitMQ có thể khiến log trông như có thêm copy
+## 13. RabbitMQ Mechanisms That Can Make Logs Look Like Extra Copies
 
-### 13.1. Dead-letter exchange và retry queue
+### 13.1. Dead-Letter Exchanges and Retry Queues
 
-Message đã vào queue nguồn, sau đó bị reject không requeue, hết TTL hoặc gặp điều kiện dead-letter. Broker route message qua DLX tới queue lỗi hoặc queue retry.
+A message enters a source queue, then gets rejected without requeue, expires via TTL, or meets another dead-letter condition. The broker routes the message via DLX to an error queue or retry queue.
 
-Khi đội vận hành replay message từ DLQ về exchange gốc, một **lần publish mới** có thể diễn ra. Điều này khác với một binding overlap trong lần publish ban đầu.
+When operations replay messages from a DLQ back to the original exchange, a **new publish** occurs. That differs from overlapping bindings during the initial publish.
 
 ```mermaid
 flowchart LR
@@ -960,90 +960,90 @@ flowchart LR
     WORK --> C["Consumer"]
     C -->|"reject/retry policy"| DLX{"orders.dlx"}
     DLX --> ERR[("orders.dlq")]
-    ERR -->|"Replay có chủ ý"| E
+    ERR -->|"Intentional replay"| E
 ```
 
-Nếu replay trước khi kiểm tra event đã xử lý hay chưa, hệ thống có thể tạo business side effect trùng. Một số cấu hình quorum queue at-least-once dead-lettering cũng có thể dẫn tới duplicate ở đích trong failure mode, vì broker retry chuyển message khi chưa xác nhận chắc chắn đích đã nhận.
+Replaying before checking whether an event was already processed can trigger duplicate business side effects. Certain quorum queue at-least-once dead-lettering configurations can also produce duplicates at the destination in failure modes, because the broker retries forwarding until delivery to the target is confirmed.
 
-### 13.2. Alternate exchange
+### 13.2. Alternate Exchanges
 
-Alternate exchange (AE) được dùng khi exchange chính **không route được message đến queue nào**. Nếu primary đã route vào queue audit qua một binding, AE của primary không phải cơ chế “gửi thêm copy vì muốn dự phòng”.
+An Alternate Exchange (AE) is used when a primary exchange **cannot route a message to any queue**. If primary already routed the message to the audit queue via one binding, primary's AE is not a mechanism for "sending an extra backup copy".
 
-Nếu message đến queue parking qua AE, đó là **queue đích phù hợp cuối cùng**, không phải bằng chứng có hai bản sao ở cùng audit queue.
+If a message reaches a parking queue via AE, that is its **final matching destination queue**, not evidence of two copies inside the audit queue.
 
-### 13.3. Consumer tự publish một message mới
+### 13.3. A Consumer Publishing a New Message
 
-Một consumer có thể nhận `OrderCreated`, sau đó phát `InventoryReserved`. Nếu hai event dùng cùng `orderId`, việc log chung ID đơn không có nghĩa RabbitMQ đã nhân đôi `OrderCreated`. Hãy theo dõi **event type** và `eventId` riêng.
+A consumer can receive `OrderCreated` and then emit `InventoryReserved`. If both events carry the same `orderId`, logs sharing an order ID do not mean RabbitMQ duplicated `OrderCreated`. Track **event type** and individual `eventId`s.
 
-### 13.4. Retry interceptor trong Spring
+### 13.4. Spring Retry Interceptor
 
-Spring AMQP có thể retry listener trong ứng dụng trước khi container quyết định ACK/NACK. Cùng một delivery có thể khiến **phương thức xử lý nghiệp vụ được gọi nhiều lần**. Đây là **retry cấp framework**, không phải RabbitMQ enqueue thêm message cho mỗi binding.
+Spring AMQP can retry a listener in-process before the container decides whether to ACK/NACK. A single delivery can cause the **business handler method to execute multiple times**. That is **framework-level retry**, not RabbitMQ enqueuing extra messages per binding.
 
-Cần đo retry attempt, xử lý lỗi và giao dịch thay vì chỉ đếm queue Ready.
+Measure retry attempts, error handling, and transactions instead of counting only queue Ready depth.
 
-## 14. Phân biệt duplicate do routing với duplicate do publish và delivery
+## 14. Distinguishing Routing Duplicates from Publish and Delivery Duplicates
 
-| Quan sát | Khả năng giải thích | Phép kiểm chứng có giá trị |
+| Observation | Likely explanation | Worthwhile verification |
 |---|---|---|
-| Một publish, hai binding vào cùng queue, Ready tăng 1 | Hành vi định tuyến **đúng** | Binding graph, queue Ready, messageId |
-| Một publish, ba queue Ready cùng tăng 1 | Ba subscription nhận một copy mỗi queue | Kiểm tra ba queue đích và eventId |
-| Cùng queue có 2 message cùng eventId, cả hai `redelivered=false` | Hai publish attempts hoặc replay/publisher duplicate | Outbox, publisher logs, sequence/confirm |
-| Một queued message được consumer A rồi B nhìn thấy, B có `redelivered=true` | Redelivery sau ACK mất, requeue hoặc connection failure | Consumer logs, delivery tags, connection events |
-| `basic.return` do mandatory | Không queue nào nhận sau routing | Kiểm tra exchange/binding/AE và returns |
-| Publisher confirm ACK nhưng queue đích không tăng Ready | Có consumer đang ACK, message được route nơi khác, hoặc đã bị TTL/overflow | Snapshot trước/sau, routing graph, consumer/dlq metrics |
-| Fanout event được hai consumer của hai queue khác nhau xử lý | Pub/sub **đúng thiết kế** | Queue name + consumer name + eventId |
-| Listener code chạy lại nhưng không thấy thêm publish | Spring retry interceptor hoặc redelivery | Retry logs, application context, redelivery flag |
-| E2E trung gian ingress metric không tăng | E2E là routing extension, không republish | Queue metrics, source exchange, bindings |
+| One publish, two bindings to same queue, Ready grows by 1 | **Expected** routing behavior | Binding graph, queue Ready, `messageId` |
+| One publish, three queues Ready each grow by 1 | Three subscriptions each received one copy | Check all three destination queues and `eventId` |
+| Same queue holds 2 messages with same `eventId`, both `redelivered=false` | Two publish attempts or replay/publisher duplicate | Outbox, publisher logs, sequence/confirms |
+| One queued message seen by consumer A then B, B sees `redelivered=true` | Redelivery after lost ACK, requeue, or connection drop | Consumer logs, delivery tags, connection events |
+| `basic.return` due to mandatory | No queue received after routing | Inspect exchange/bindings/AE and returns |
+| Publisher confirms ACK yet destination queue Ready doesn't grow | Consumer ACKing fast, routed elsewhere, or dropped by TTL/overflow | Before/after snapshots, routing graph, consumer/DLQ metrics |
+| Fanout event processed by two consumers on two distinct queues | Pub/sub **working as designed** | Queue name + consumer name + `eventId` |
+| Listener code runs again with no new publish | Spring retry interceptor or redelivery | Retry logs, application context, redelivery flag |
+| Intermediate E2E ingress metric doesn't increment | E2E is a routing extension, not republishing | Queue metrics, source exchange, bindings |
 
-**Ưu tiên chẩn đoán:** tìm số **publish attempts**, tập **destination queues**, các **delivery attempts** và số **side effects**. Đừng dùng một số “messages received” gộp tất cả consumer để kết luận broker gửi trùng.
+**Diagnostic priority:** find the count of **publish attempts**, the set of **destination queues**, the **delivery attempts**, and the count of **side effects**. Never combine a single "messages received" count across all consumers to claim the broker duplicated messages.
 
-## 15. Các trường hợp cần đặc biệt chú ý khi đếm
+## 15. Edge Cases to Watch Carefully When Counting
 
-### 15.1. Routing key nhiều phân đoạn
+### 15.1. Multi-Segment Routing Keys
 
-Với topic source:
+With a topic source:
 
 | Routing key | `order.*` | `order.#` | `order.created` |
 |---|---|---|---|
-| `order.created` | Khớp | Khớp | Khớp |
-| `order.cancelled` | Khớp | Khớp | Không |
-| `order.created.v2` | Không | Khớp | Không |
-| `order` | Không | Khớp | Không |
-| `customer.created` | Không | Không | Không |
+| `order.created` | Match | Match | Match |
+| `order.cancelled` | Match | Match | No |
+| `order.created.v2` | No | Match | No |
+| `order` | No | Match | No |
+| `customer.created` | No | No | No |
 
-Nếu ba binding đều trỏ tới **cùng queue**, một publish `order.created` vẫn tạo **một queued copy** ở đó.
+If all three bindings point to **the same queue**, a single publish of `order.created` still produces **one queued copy** there.
 
-### 15.2. Fanout bỏ qua routing key
+### 15.2. Fanout Ignores Routing Keys
 
-Nếu branch là fanout, binding key trên quan hệ branch → queue không chọn lọc theo routing key. Trong ví dụ, **chính E2E binding từ topic primary đến branch** là nơi `order.created` được chọn.
+If `branch` is fanout, binding keys on `branch → queue` do not filter by routing key. In the example, **the E2E binding from topic `primary` to `branch`** is where `order.created` is filtered.
 
-Nếu đổi primary thành fanout nhưng giữ ý định lọc, routing result sẽ khác. Cần kiểm tra **type của từng exchange trên đường đi**, không chỉ nhìn key trong binding.
+Changing `primary` to fanout while expecting filtering will change routing outcomes. Always verify the **type of every exchange along the path**, not just keys written on bindings.
 
-### 15.3. Multiple queues có trùng tên ở vhost khác nhau?
+### 15.3. Multiple Queues with the Same Name in Different Vhosts?
 
-RabbitMQ phân tách namespace theo **vhost**. Queue `orders.work` ở `/app-a` là tài nguyên khác `orders.work` ở `/app-b`. Một publisher connection nằm trong một vhost nhất định và không mặc định route qua vhost khác. Luôn ghi vhost khi đối chiếu topology.
+RabbitMQ isolates namespaces by **vhost**. Queue `orders.work` in `/app-a` is a different resource from `orders.work` in `/app-b`. A publisher connection belongs to one specific vhost and does not route across vhosts by default. Always record the vhost when reconciling topology.
 
-### 15.4. Message TTL, queue max-length và overflow
+### 15.4. Message TTL, Queue Max-Length, and Overflow
 
-Nếu queue có TTL/length limit, một message có thể bị loại hoặc dead-letter trước khi người học đọc Ready. Để kiểm chứng duplicate routing, bắt đầu với **queue lab mới không TTL/overflow**, sau đó mới đưa các policy vào bài nâng cao.
+If a queue has TTL/length limits, a message can be dropped or dead-lettered before you read Ready. To verify routing deduplication, start with **fresh lab queues without TTL/overflow**, then introduce policies in advanced tests.
 
-### 15.5. Thứ tự message giữa các queue
+### 15.5. Message Ordering Across Queues
 
-Một lần publish được route vào nhiều queue không đồng nghĩa consumer ở các queue sẽ **xử lý cùng thời điểm** hoặc theo cùng tiến độ. Nếu nhiều publisher channel gửi đồng thời, thứ tự arrival có thể đan xen; redelivery cũng có thể ảnh hưởng thứ tự quan sát.
+A single publish routed into multiple queues does not mean consumers on those queues will **process simultaneously** or at the same pace. When multiple publisher channels send concurrently, arrival order can interleave; redeliveries can also affect observed order.
 
-Không dùng “dòng log audit đến trước fulfillment” làm bằng chứng sự kiện đã được phát nhiều lần.
+Never treat "audit log arrived before fulfillment" as evidence that the event was emitted multiple times.
 
-### 15.6. Nội dung body giống nhau không đủ để đếm event
+### 15.6. Identical Body Content Is Insufficient for Counting Events
 
-Hai đơn hàng có thể tạo message JSON giống một số trường, hoặc một producer có bug tạo lại payload cũ. Dùng `eventId` ổn định, `messageId`/`correlationId` và dấu vết publish để phân biệt; **không deduplicate dựa trên hash body** khi business semantics chưa cho phép.
+Two orders can produce JSON messages matching on several fields, or a buggy producer might resend an old payload. Use stable `eventId`, `messageId`/`correlationId`, and publish traces to distinguish them; **never deduplicate by body hash** unless business semantics explicitly allow it.
 
-## 16. Bài thực hành tổng hợp theo bước
+## 16. Step-by-Step Comprehensive Lab
 
-**Bối cảnh:** sự kiện `order.created` đi qua topic exchange, queue audit có nhiều binding, thêm E2E branch về chính audit. Nhóm cần biết số copy thật, nguyên nhân xử lý lặp và cách giữ một side effect duy nhất trên mỗi subscription.
+**Context:** an `order.created` event goes through a topic exchange, the audit queue has multiple bindings, plus an E2E branch also pointing back to audit. The team needs to verify true copy counts, causes of duplicate processing, and how to keep a single side effect per subscription.
 
-### Nhiệm vụ A — Dự đoán trước khi chạy
+### Task A — Predict Before Running
 
-Dựa vào sơ đồ Mục 5, điền bảng:
+Based on Section 5's diagram, fill in the table:
 
 | Publish attempt | Routing key | Queue audit | Queue fulfillment | Queue metrics |
 |---|---|---|---|---|
@@ -1051,114 +1051,114 @@ Dựa vào sơ đồ Mục 5, điền bảng:
 | P2 | `order.cancelled` | ? | ? | ? |
 | P3 | `order.created.v2` | ? | ? | ? |
 
-**Đáp án:** P1 = 1/1/1, P2 = 1/0/0, P3 = 0/0/0 nếu không có binding khác. Vì P3 không route đến queue nào, publisher với `mandatory=true` có thể nhận `basic.return`.
+**Answers:** P1 = 1/1/1, P2 = 1/0/0, P3 = 0/0/0 assuming no other bindings. Because P3 routes to no queue, a publisher with `mandatory=true` can receive `basic.return`.
 
-### Nhiệm vụ B — Chạy kiểm chứng không consumer
+### Task B — Run Verification Without Consumers
 
-1. Chạy Java lab trong Mục 7.
-2. Ghi lại tên prefix và `messageId` của từng publish.
-3. Kiểm tra ba queue Ready trước khi chương trình drain (có thể tạm ngắt phần `drain` để xem UI).
-4. Chạy phần consume và in `messageId` từng queue.
-5. Kết luận tổng queued copies của hai publish.
+1. Run the Java lab in Section 7.
+2. Record the prefix and each publish's `messageId`.
+3. Inspect Ready counts across all three queues before draining (temporarily pause `drain` if you want to view in the UI).
+4. Run the consume step and print `messageId` for each queue.
+5. Total the queued copies from the two publishes.
 
-**Kỳ vọng:** tổng là **4 queued copies**: audit=2, fulfillment=1, metrics=1, dù có hơn bốn binding line. Đây là tổng của hai **publish attempts khác nhau**.
+**Expectation:** total is **4 queued copies**: audit=2, fulfillment=1, metrics=1, despite more than four binding lines. This is the sum across two **separate publish attempts**.
 
-### Nhiệm vụ C — Thử nhiều binding trên cùng queue
+### Task C — Test Multiple Bindings on the Same Queue
 
-1. Dùng queue audit mới, bind thêm `order.#` bên cạnh `order.*` và `order.created`.
-2. Publish `order.created` **một lần** với messageId mới.
-3. Kiểm tra Ready và messageId.
-4. Trình bày tại sao số binding khớp tăng nhưng Ready chỉ tăng 1.
+1. Use a fresh audit queue, add binding `order.#` alongside `order.*` and `order.created`.
+2. Publish `order.created` **once** with a new `messageId`.
+3. Check Ready and `messageId`.
+4. Explain why matching binding count grew yet Ready increased by only 1.
 
-### Nhiệm vụ D — Thử nhiều publisher attempts
+### Task D — Test Multiple Publisher Attempts
 
-1. Dùng queue mới và publisher một channel.
-2. Publish **hai lần** cùng body và **cùng eventId**, nhưng gọi `basicPublish` hai lần.
-3. Kiểm tra Ready/IDs ở queue audit.
-4. Ghi nhận không có cơ chế dedup messageId mặc định.
-5. Đưa logic xử lý idempotent vào consumer và kiểm tra business side effect chỉ xảy ra một lần theo khóa subscription + eventId.
+1. Use a fresh queue and a single-channel publisher.
+2. Publish **twice** with the same body and **same `eventId`**, calling `basicPublish` twice.
+3. Inspect Ready/IDs in the audit queue.
+4. Confirm there is no default `messageId` deduplication.
+5. Add idempotent handling in the consumer and verify the business side effect happens once per `(subscription, eventId)` key.
 
-**Điều kiện đạt:** hai lần publish có thể tạo hai message trong một queue; consumer application phải nhận diện cùng logical event để không lặp side effect.
+**Passing criterion:** two publishes can create two messages in one queue; the consumer application must recognize the same logical event to avoid repeating side effects.
 
-### Nhiệm vụ E — Thử redelivery thay vì publish lại
+### Task E — Test Redelivery Instead of Republishing
 
-1. Tạo queue riêng với một message và một consumer manual acknowledgement.
-2. Consumer A nhận message, ghi log `messageId` và `redelivered` nhưng **chưa ACK**.
-3. Ngắt connection A trong lab để broker requeue delivery.
-4. Consumer B nhận lại message, ghi cờ `redelivered`.
-5. Đối chiếu với hai lần publish ở nhiệm vụ D.
+1. Create a dedicated queue with one message and a manual-acknowledgement consumer.
+2. Consumer A receives the message, logs `messageId` and `redelivered`, and **does not ACK**.
+3. Disconnect connection A in the lab so the broker requeues the delivery.
+4. Consumer B receives the message again and logs the `redelivered` flag.
+5. Compare with the two publishes in Task D.
 
-**Điều kiện đạt:** redelivery xuất hiện dù chỉ publish **một lần**; không quy nhầm hiện tượng này cho nhiều binding.
+**Passing criterion:** redelivery occurs even when published **only once**; do not misattribute this symptom to multiple bindings.
 
-### Nhiệm vụ F — Kiểm chứng publisher confirm và mandatory return
+### Task F — Verify Publisher Confirm and Mandatory Return
 
-1. Publish routing key có queue đích, chờ confirm.
-2. Publish routing key không khớp binding với `mandatory=true` và đăng ký return callback.
-3. So sánh confirm ACK và basic.return.
-4. Giải thích vì sao confirm ACK không chứng minh message đi vào queue mong muốn, và vì sao basic.return không cho biết consumer đã xử lý.
+1. Publish a routing key with a destination queue and await confirm.
+2. Publish a routing key matching no binding with `mandatory=true` and a return callback registered.
+3. Compare confirm ACK and `basic.return`.
+4. Explain why confirm ACK does not prove the message entered the expected queue, and why `basic.return` does not indicate consumer processing.
 
-### Nhiệm vụ G — Dọn topology lab
+### Task G — Clean Up Lab Topology
 
-Khi đã chụp lại binding graph và kiểm tra message IDs, xóa **chỉ các queue/exchange mang prefix lab của lần chạy**. Không purge toàn vhost hoặc xóa Docker volume nếu đang có môi trường học chung. Đọc lại danh sách binding/queue sau cleanup.
+Once you have captured the binding graph and verified message IDs, delete **only the queues/exchanges carrying this run's lab prefix**. Never purge the whole vhost or delete Docker volumes on a shared learning environment. Re-list bindings/queues after cleanup.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Một topic queue có ba binding đều khớp `order.created`. Một lần publish tạo bao nhiêu copy trong queue đó?
-2. Một event được route tới bốn queue khác nhau. Tổng queued copies tối đa trong tình huống chúng đều chấp nhận message là bao nhiêu?
-3. E2E binding có tạo ra một lệnh `basicPublish` mới từ phía ứng dụng không?
-4. Nếu topology diamond hội tụ vào cùng queue, RabbitMQ có nhân copy theo số đường đi không?
-5. Hai consumer cùng đọc một queue có nhận mỗi người một copy độc lập của mọi message không?
-6. Vì sao `redelivered=true` có thể xảy ra khi publisher chỉ gửi một lần?
-7. Nếu publisher retry sau khi confirm bị mất, RabbitMQ có mặc định deduplicate theo `messageId` không?
-8. Tại sao nên dùng `Collections.frequency` hoặc đếm ID thay vì chuyển mọi messageId thành Set ngay khi kiểm chứng số bản sao?
-9. Vì sao cần đếm `publish attempts`, `queue copies`, `delivery attempts` và `business side effects` thành bốn metric khác nhau?
-10. Tại sao idempotency nên có scope `(consumer_name, eventId)` trong một hệ thống nhiều subscription?
-11. Khi cùng eventId xuất hiện trong ba queue, đó là lỗi hay là kết quả có chủ đích? Cần xem điều gì?
-12. Nếu RabbitMQ Management UI cho thấy Ready=0, có thể khẳng định message không từng vào queue đó không? Vì sao?
-13. Khi queue có TTL hoặc `drop-head`, phép kiểm chứng copy từ queue depth có thể sai như thế nào?
-14. Vì sao thứ tự log ở các consumer không phải bằng chứng trực tiếp của số path routing?
+1. A topic queue has three bindings all matching `order.created`. How many copies does one publish place into that queue?
+2. An event is routed to four distinct queues. What is the maximum total queued copies assuming all accept the message?
+3. Does an E2E binding issue a new `basicPublish` call from the application?
+4. If a diamond topology converges into the same queue, does RabbitMQ multiply copies by the number of paths?
+5. Do two consumers reading the same queue each receive an independent copy of every message?
+6. Why can `redelivered=true` occur when the publisher sent only once?
+7. If a publisher retries after losing a confirm, does RabbitMQ deduplicate by `messageId` by default?
+8. Why use `Collections.frequency` or ID counting instead of converting all `messageId`s to a `Set` immediately when verifying copy counts?
+9. Why track `publish attempts`, `queue copies`, `delivery attempts`, and `business side effects` as four distinct metrics?
+10. Why should idempotency be scoped to `(consumer_name, eventId)` in a multi-subscription system?
+11. When the same `eventId` appears in three queues, is that a bug or intentional? What should you check?
+12. If RabbitMQ Management UI shows Ready=0, can you conclude the message never entered that queue? Why or why not?
+13. When a queue has TTL or `drop-head`, how can copy verification via queue depth mislead you?
+14. Why is log ordering across consumers not direct evidence of routing path counts?
 
-## 18. Checklist vận hành và kiểm thử
+## 18. Operations and Testing Checklist
 
-- [ ] Đã phân biệt một publish attempt với một logical event.
-- [ ] Có sơ đồ exchange/queue/binding **thực tế**, gồm E2E và vhost.
-- [ ] Đã tính queue đích **phân biệt** thay vì chỉ đếm số binding khớp.
-- [ ] Đã kiểm chứng **một queued copy/queue/publish** trong điều kiện lab ổn định.
-- [ ] Khi cần đếm Ready, đã tắt consumer và dùng queue mới.
-- [ ] Message có `eventId`/`messageId` được producer quản lý, không suy RabbitMQ tự sinh khóa.
-- [ ] Publisher bật confirms và theo dõi returns nếu cần bảo đảm route.
-- [ ] Consumer manual ACK đúng receiving channel và sau khi commit nghiệp vụ.
-- [ ] Xử lý lỗi mạng có retry và chống trùng bằng idempotency.
-- [ ] Đã phân biệt message mới do republish với redelivery của message cũ.
-- [ ] Khi sử dụng fanout hoặc nhiều queue, mỗi subscription có phạm vi idempotency riêng.
-- [ ] Queue TTL, max-length, DLX và retry policy không làm sai phương pháp kiểm chứng.
-- [ ] Logs/metrics ghi queue name, consumer identity, eventId, publish attempt và redelivery flag một cách an toàn.
-- [ ] Không log payload nhạy cảm và không dùng data-dependent ID làm metric labels có cardinality cao.
-- [ ] Khi quan sát E2E, kiểm tra queue metrics thay vì chỉ dựa vào ingress metric của destination exchange.
-- [ ] Đã có phương án replay an toàn và giới hạn tải nếu DLQ tích lũy.
-- [ ] Đã dọn đúng tài nguyên lab, không động vào queue/volume dùng chung.
+- [ ] Distinguished one publish attempt from one logical event.
+- [ ] Captured **actual** exchange/queue/binding diagram, including E2E and vhost.
+- [ ] Counted **distinct** destination queues instead of counting matching bindings.
+- [ ] Verified **one queued copy/queue/publish** under stable lab conditions.
+- [ ] When counting Ready, stopped consumers and used fresh queues.
+- [ ] Messages carry producer-managed `eventId`/`messageId`, without assuming RabbitMQ auto-generates dedup keys.
+- [ ] Publisher enables confirms and monitors returns when route assurance is needed.
+- [ ] Consumer manually ACKs on the exact receiving channel and only after business commit.
+- [ ] Network errors handled with retries and idempotency deduplication.
+- [ ] Distinguished new messages from republishing vs. redeliveries of old messages.
+- [ ] When using fanout or multiple queues, each subscription has its own idempotency scope.
+- [ ] Queue TTL, max-length, DLX, and retry policies do not distort verification methods.
+- [ ] Logs/metrics safely capture queue name, consumer identity, `eventId`, publish attempt, and redelivery flag.
+- [ ] Avoided logging sensitive payloads or using data-dependent IDs as high-cardinality metric labels.
+- [ ] When observing E2E, checked queue metrics instead of relying only on destination exchange ingress metrics.
+- [ ] Prepared safe replay procedures and load limits if DLQs accumulate.
+- [ ] Cleaned up only lab resources without touching shared queues/volumes.
 
-## 19. Tổng kết và tài liệu chính thức
+## 19. Summary and Official Documentation
 
-**Bốn kết luận quan trọng:**
+**Four key conclusions:**
 
-1. **Một lần publish → tối đa một queued copy trong mỗi queue đích**, bất kể số binding khớp hay số đường E2E hội tụ tới queue đó. RabbitMQ loại trùng trong **quá trình định tuyến của chính lần publish**.
-2. **Một lần publish → có thể có nhiều queued copies trên nhiều queue đích**. Đó là cách phân phối event cho các subscription độc lập, không phải lỗi nhân bản message.
-3. **Một logical event → có thể được publish lại hoặc redeliver** sau lỗi mạng, mất confirm, mất ACK, retry/DLQ và replay. Quy tắc routing không bảo đảm business exactly-once.
-4. **Kiểm chứng phải có số liệu:** ghi queue đích, binding graph, messageId/eventId, Ready/Unacked, publish confirm, delivery redelivered và side effect trong database. Idempotency theo subscription là hàng rào cuối cùng chống xử lý lặp.
+1. **One publish → at most one queued copy per distinct destination queue**, regardless of how many bindings match or how many E2E paths converge on that queue. RabbitMQ deduplicates **during the routing pass of that single publish**.
+2. **One publish → can produce multiple queued copies across multiple destination queues**. That is how events are delivered to independent subscriptions, not a message-duplication bug.
+3. **One logical event → can be re-published or redelivered** after network errors, lost confirms, lost ACKs, retry/DLQ, and replays. Routing rules do not guarantee business exactly-once.
+4. **Verification requires numbers:** record destination queues, binding graph, `messageId`/`eventId`, Ready/Unacked, publish confirms, delivery `redelivered` flags, and database side effects. Per-subscription idempotency is the final guard against duplicate processing.
 
-Tài liệu chính thức của RabbitMQ và Spring AMQP:
+Official RabbitMQ and Spring AMQP documentation:
 
-1. [RabbitMQ — Exchange-to-Exchange Bindings](https://www.rabbitmq.com/docs/e2e): nhiều đường routing, loại chu trình và mỗi queue nhận đúng một copy từ một lần publish.
-2. [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): direct/topic/fanout, binding, default exchange và E2E.
-3. [RabbitMQ — AMQP 0.9.1 Compatibility and Conformance](https://www.rabbitmq.com/docs/specification): không giao cùng message nhiều lần vào một queue chỉ vì nhiều binding khớp.
-4. [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): publisher retry, confirm mơ hồ, redelivery và idempotency.
-5. [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): competing consumers, delivery metadata và redelivered flag.
-6. [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): manual ACK, publisher confirms và các tình huống redelivery.
-7. [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): Ready/Unacked, FIFO, thứ tự và giới hạn queue.
-8. [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_bindings`, `list_queues` và kiểm tra topology.
-9. [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): publisher, consumer, E2E binding và channel lifecycle.
-10. [Spring AMQP — Broker Configuration](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): khai báo exchange/queue/binding bằng bean.
-11. [Spring AMQP — Listener/Template Reference](https://docs.spring.io/spring-amqp/reference/): consumer, RabbitTemplate và publisher confirms.
+1. [RabbitMQ — Exchange-to-Exchange Bindings](https://www.rabbitmq.com/docs/e2e): multiple routing paths, cycle elimination, and each queue receiving one copy per publish.
+2. [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): direct/topic/fanout, bindings, default exchange, and E2E.
+3. [RabbitMQ — AMQP 0.9.1 Compatibility and Conformance](https://www.rabbitmq.com/docs/specification): not delivering the same message multiple times to a queue simply for multiple matching bindings.
+4. [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): publisher retries, ambiguous confirms, redelivery, and idempotency.
+5. [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): competing consumers, delivery metadata, and the `redelivered` flag.
+6. [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): manual ACK, publisher confirms, and redelivery scenarios.
+7. [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): Ready/Unacked, FIFO, ordering, and queue limits.
+8. [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_bindings`, `list_queues`, and inspecting topology.
+9. [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): publisher, consumer, E2E bindings, and channel lifecycle.
+10. [Spring AMQP — Broker Configuration](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): declaring exchanges/queues/bindings via beans.
+11. [Spring AMQP — Listener/Template Reference](https://docs.spring.io/spring-amqp/reference/): consumers, `RabbitTemplate`, and publisher confirms.
 
-Hiểu được **phân biệt đường định tuyến trùng lặp với các lần publish/delivery thực sự trùng lặp** giúp bạn thiết kế topology RabbitMQ chính xác, giải thích đúng những gì hệ thống quan sát và xây dựng consumer an toàn khi cần retry, dead-letter hoặc xử lý hàng triệu sự kiện bất đồng bộ.
+Understanding how to **distinguish overlapping routing paths from genuinely duplicate publishes/deliveries** lets you design accurate RabbitMQ topologies, interpret system behavior correctly, and build safe consumers capable of handling retries, dead-lettering, and millions of asynchronous events.

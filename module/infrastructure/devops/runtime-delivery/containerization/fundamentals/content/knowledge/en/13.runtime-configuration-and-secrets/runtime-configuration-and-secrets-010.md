@@ -1,77 +1,77 @@
-# Cấu hình runtime và quản lý thông tin nhạy cảm
+# Runtime Configuration and Sensitive Information Management
 
-## Xác minh cấu hình bắt buộc khi khởi động mà không ghi secret vào log
+## Validating Required Configuration at Startup Without Logging Secrets
 
-Ứng dụng chạy trong container thường nhận cấu hình từ biến môi trường, file được mount, secret manager hoặc hệ thống điều phối. Trước khi nhận traffic, ứng dụng cần xác minh các giá trị bắt buộc đã có, đúng định dạng và có thể sử dụng. Nếu thiếu endpoint, port sai, file secret không đọc được hoặc credential không hợp lệ, ứng dụng nên dừng khởi động với thông báo đủ rõ để vận hành xử lý.
+Applications running in containers typically receive configuration from environment variables, mounted files, secret managers, or orchestration platforms. Before accepting traffic, the application must verify that required values are present, properly formatted, and usable. If an endpoint is missing, a port is invalid, a secret file is unreadable, or credentials are invalid, the application should stop starting with a message clear enough for operations to act on.
 
-Việc xác minh phải bảo vệ giá trị nhạy cảm. Log cần cho biết **khóa cấu hình nào** có vấn đề và **loại lỗi gì**, nhưng không ghi password, token, private key, connection string có credential hoặc nội dung file secret. Không in toàn bộ environment, object cấu hình hay exception có thể chứa giá trị đầu vào.
+Validation must protect sensitive values. Logs should report **which configuration key** has an issue and **what type of error** occurred, without writing passwords, tokens, private keys, credential-bearing connection strings, or secret file contents. Never print the entire environment, configuration objects, or exceptions that might include input values.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Xác minh cấu hình lúc khởi động kết nối trực tiếp với cách container nhận environment, mount secret, báo trạng thái readiness và được restart khi tiến trình thoát.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. Startup configuration validation connects directly to how containers receive environments, mount secrets, report readiness status, and get restarted when processes exit.
 
-### 1. Vì sao cần xác minh cấu hình trước khi phục vụ?
+### 1. Why Validate Configuration Before Serving Traffic?
 
-Ứng dụng có thể khởi chạy tiến trình thành công nhưng vẫn không thể làm việc nếu thiếu cấu hình. Ví dụ:
+An application may launch its process successfully yet still be unable to work if configuration is missing. Examples:
 
-- API không có `DATABASE_HOST` hoặc `DATABASE_URL` nên không thể kết nối database.
-- Worker không có queue endpoint hoặc tên queue cần xử lý.
-- Dịch vụ thanh toán thiếu API token hoặc token file không được mount.
-- Server nhận `PORT=abc` hoặc port nằm ngoài phạm vi hợp lệ.
-- TLS client không tìm thấy certificate/key cần thiết.
-- Hai tùy chọn cấu hình mâu thuẫn, chẳng hạn bật TLS nhưng thiếu đường dẫn certificate.
+- An API lacks `DATABASE_HOST` or `DATABASE_URL` and cannot connect to the database.
+- A worker lacks a queue endpoint or queue name to process.
+- A payment service lacks an API token or its token file was not mounted.
+- A server receives `PORT=abc` or a port outside the valid range.
+- A TLS client cannot find the required certificate/key.
+- Two configuration options conflict, such as enabling TLS without providing a certificate path.
 
-Nếu ứng dụng tiếp tục chạy và chỉ phát hiện lỗi khi nhận request đầu tiên, hệ thống có thể đưa một instance không hoạt động vào load balancer, gây lỗi từng phần và làm chậm quá trình chẩn đoán. Kiểm tra sớm giúp fail fast: phát hiện cấu hình sai trong startup, trả exit code khác `0` và để hệ thống triển khai đánh dấu instance không sẵn sàng.
+If the application continues running and discovers the error only when the first request arrives, the system might place a non-functional instance into the load balancer, causing partial failures and slowing diagnosis. Early checks enable failing fast: catching bad configuration during startup, exiting with a non-zero exit code, and letting the deployment system mark the instance not ready.
 
-Không phải mọi lỗi đều nên làm tiến trình thoát ngay. Cấu hình tĩnh bị thiếu hoặc sai thường là lỗi cần sửa trước khi chạy. Một dependency tạm thời không phản hồi có thể cần retry có giới hạn hoặc để readiness chưa đạt, tùy kiến trúc. Phải phân biệt lỗi cấu hình không thể tự khắc phục với sự cố phụ thuộc có thể hồi phục.
+Not every failure should immediately terminate the process. Missing or invalid static configuration usually requires fixing before running. A temporarily unresponsive dependency may warrant bounded retries or holding readiness false, depending on architecture. Distinguish unrecoverable configuration errors from recoverable dependency outages.
 
-### 2. Phân loại cấu hình trước khi kiểm tra
+### 2. Classifying Configuration Before Checking
 
-Không phải mọi biến đều có cùng mức độ bắt buộc hoặc độ nhạy cảm. Nên lập schema cấu hình rõ ràng:
+Not all variables have the same requirement level or sensitivity. Establish a clear configuration schema:
 
-| Nhóm | Ví dụ | Cách xử lý |
+| Category | Examples | Handling |
 |---|---|---|
-| Bắt buộc, không nhạy cảm | `APP_ENV`, `DATABASE_HOST`, `HTTP_PORT` | Kiểm tra tồn tại, không rỗng, đúng định dạng và phạm vi |
-| Bắt buộc, nhạy cảm | `PAYMENT_API_TOKEN`, `DB_PASSWORD`, private key | Kiểm tra nguồn cung cấp, khả năng đọc và định dạng; không ghi giá trị ra log |
-| Tùy chọn có mặc định | `LOG_LEVEL`, `HTTP_PORT` nếu có default hợp lệ | Áp dụng default có chủ đích, ghi rõ trong tài liệu |
-| Tùy chọn theo tính năng | `SMTP_HOST` khi email được bật | Chỉ bắt buộc khi feature tương ứng được bật |
-| Cấu hình liên kết | `TLS_ENABLED` và certificate path | Kiểm tra điều kiện giữa nhiều trường |
+| Required, non-sensitive | `APP_ENV`, `DATABASE_HOST`, `HTTP_PORT` | Check presence, non-empty, valid format, and range |
+| Required, sensitive | `PAYMENT_API_TOKEN`, `DB_PASSWORD`, private key | Check provisioning source, readability, and format; never log values |
+| Optional with defaults | `LOG_LEVEL`, `HTTP_PORT` if a valid default exists | Apply intentional defaults; document clearly |
+| Feature-conditional | `SMTP_HOST` when email is enabled | Required only when the corresponding feature is enabled |
+| Cross-field configuration | `TLS_ENABLED` and certificate path | Validate conditional constraints across multiple fields |
 
-Nên phân biệt “không được khai báo”, “chuỗi rỗng”, “chỉ có khoảng trắng”, “sai định dạng” và “không thể truy cập nguồn”. Các trạng thái này có cách khắc phục khác nhau.
+Distinguish "unset", "empty string", "whitespace-only", "invalid format", and "source inaccessible". These states have different remedies.
 
-### 3. Quy trình xác minh cấu hình lúc khởi động
+### 3. Startup Configuration Validation Workflow
 
-Một quy trình thực tế có thể chia thành các bước:
+A practical workflow can be divided into steps:
 
-1. **Nạp cấu hình:** đọc defaults, environment, file mount hoặc secret provider theo thứ tự ưu tiên đã định nghĩa.
-2. **Kiểm tra trường bắt buộc:** xác định key thiếu, null, rỗng hoặc chỉ có khoảng trắng.
-3. **Chuẩn hóa có kiểm soát:** xử lý khoảng trắng hoặc chữ hoa/thường chỉ với trường mà schema cho phép; không tự ý biến đổi secret.
-4. **Phân tích kiểu dữ liệu:** parse port, boolean, duration, URI, enum và số lượng theo kiểu cụ thể.
-5. **Kiểm tra ràng buộc:** xác minh range, format, allowlist và quan hệ giữa các trường.
-6. **Kiểm tra secret source:** file tồn tại, đọc được, không rỗng; secret provider trả về dữ liệu theo hợp đồng.
-7. **Kiểm tra dependency cần thiết:** nếu yêu cầu startup phải xác minh kết nối hoặc credential, thực hiện handshake tối thiểu với timeout và log đã làm sạch.
-8. **Công bố trạng thái:** chỉ đánh dấu ứng dụng sẵn sàng khi các kiểm tra bắt buộc đã hoàn tất.
+1. **Load configuration:** read defaults, environment, mounted files, or secret providers according to the defined precedence order.
+2. **Check required fields:** detect keys that are missing, null, empty, or whitespace-only.
+3. **Controlled normalization:** trim whitespace or normalize casing only on fields permitted by the schema; never alter secrets arbitrarily.
+4. **Parse data types:** parse ports, booleans, durations, URIs, enums, and counts into concrete types.
+5. **Validate constraints:** verify ranges, formats, allowlists, and cross-field relationships.
+6. **Verify secret sources:** ensure files exist, are readable, and non-empty; secret providers return data per contract.
+7. **Verify essential dependencies:** if startup requires verifying connectivity or credentials, run a minimal handshake with timeouts and sanitized logs.
+8. **Publish status:** mark the application ready only once required checks complete.
 
 ```mermaid
 flowchart TD
-    A[Container bắt đầu] --> B[Nạp cấu hình và secret source]
-    B --> C{Đủ trường bắt buộc?}
-    C -->|Không| X[Log key + loại lỗi, không có giá trị]
-    X --> E[Thoát với mã lỗi]
-    C -->|Có| D[Parse kiểu và kiểm tra ràng buộc]
-    D --> F{Cấu hình hợp lệ?}
-    F -->|Không| X
-    F -->|Có| G[Kiểm tra secret/dependency cần thiết]
-    G --> H{Kiểm tra thành công?}
-    H -->|Lỗi cấu hình/credential| X
-    H -->|Dependency tạm thời lỗi| R[Retry có giới hạn hoặc chưa Ready]
+    A[Container starts] --> B[Load config and secret sources]
+    B --> C{All required fields present?}
+    C -->|No| X[Log key + error type, without value]
+    X --> E[Exit with error code]
+    C -->|Yes| D[Parse types and check constraints]
+    D --> F{Config valid?}
+    F -->|No| X
+    F -->|Yes| G[Check required secrets/dependencies]
+    G --> H{Checks succeed?}
+    H -->|Config/credential error| X
+    H -->|Transient dependency error| R[Bounded retry or remain Not Ready]
     R --> G
-    H -->|Có| I[Khởi tạo listener và đánh dấu Ready]
+    H -->|Yes| I[Start listener and mark Ready]
 ```
 
-Việc xác minh nên diễn ra trước khi ứng dụng nhận traffic. Với web server, đặt kiểm tra trong giai đoạn khởi tạo application context hoặc trước khi bật listener. Nếu dùng framework có lifecycle riêng, xác định rõ thời điểm validation chạy; một callback sau khi server đã nhận request là quá muộn cho cấu hình bắt buộc.
+Validation should occur before the application accepts traffic. For web servers, run validation during application context initialization or prior to starting the listener. When using frameworks with their own lifecycles, determine exactly when validation runs; a callback after the server already accepts requests is too late for required configuration.
 
-### 4. Fail fast nhưng thông báo phải an toàn
+### 4. Fail Fast, but Keep Error Messages Safe
 
-Khi cấu hình không hợp lệ, thông báo nên chỉ rõ key và nguyên nhân ở mức cần thiết:
+When configuration is invalid, messages should identify the key and cause to the necessary level:
 
 ```text
 startup configuration validation failed
@@ -79,7 +79,7 @@ property=PAYMENT_API_TOKEN
 reason=required value is missing
 ```
 
-Hoặc:
+Or:
 
 ```text
 startup configuration validation failed
@@ -87,7 +87,7 @@ property=HTTP_PORT
 reason=must be an integer between 1 and 65535
 ```
 
-Không ghi nội dung như:
+Never log content such as:
 
 ```text
 PAYMENT_API_TOKEN=sk_live_...
@@ -95,13 +95,13 @@ Database connection failed for jdbc:postgresql://user:password@db/ledger
 Invalid secret value: <entire token>
 ```
 
-Một lỗi tốt cho biết cần sửa biến nào, ở nguồn cấu hình nào và vì sao kiểm tra thất bại, nhưng không phản chiếu dữ liệu đầu vào. Dùng error code ổn định như `CONFIG_REQUIRED_MISSING`, `CONFIG_FORMAT_INVALID`, `SECRET_FILE_UNREADABLE` giúp dashboard và alert phân loại sự cố mà không cần giá trị secret.
+A good error indicates which variable needs fixing, in which configuration source, and why validation failed, without echoing input data. Using stable error codes such as `CONFIG_REQUIRED_MISSING`, `CONFIG_FORMAT_INVALID`, and `SECRET_FILE_UNREADABLE` helps dashboards and alerts categorize incidents without needing secret values.
 
-Nếu ứng dụng ném exception từ thư viện parser hoặc client, hãy xem xét nội dung exception trước khi log. Một số exception có thể chứa URI, header, payload hoặc giá trị bị từ chối. Chỉ log thông tin đã làm sạch; không tự động ghi toàn bộ exception/cause nếu chưa biết nó có chứa secret hay không.
+If the application throws exceptions from parser libraries or clients, inspect exception contents before logging. Some exceptions include URIs, headers, payloads, or rejected values. Log only sanitized information; never automatically log full exceptions/causes without knowing whether they contain secrets.
 
-### 5. Kiểm tra biến bắt buộc trong shell entrypoint
+### 5. Checking Required Variables in a Shell Entrypoint
 
-Một entrypoint script có thể kiểm tra các biến cần thiết trước khi chạy tiến trình chính. Ví dụ:
+An entrypoint script can check required variables before executing the main process. Example:
 
 ```sh
 #!/bin/sh
@@ -112,7 +112,7 @@ fail() {
   exit 78
 }
 
-# Chỉ kiểm tra trạng thái, không in giá trị biến.
+# Check presence only; never print variable values.
 case "${APP_ENV:-}" in
   *[![:space:]]*) ;;
   *) fail "APP_ENV is required" ;;
@@ -148,15 +148,15 @@ fi
 exec /app/server
 ```
 
-Script kiểm tra sự hiện diện và khả năng đọc của file secret, nhưng không dùng `cat`, `echo` hoặc `set -x` để in nội dung. Ứng dụng vẫn cần đọc và xác minh định dạng secret theo giao thức tương ứng. Với port, kiểm tra số và giới hạn hợp lệ trước khi khởi chạy server.
+The script verifies the existence and readability of the secret file without using `cat`, `echo`, or `set -x` to print contents. The application still must read and validate the secret format according to its protocol. For ports, verify numeric digits and valid bounds before launching the server.
 
-`exec` thay thế shell bằng tiến trình ứng dụng để tiến trình chính nhận tín hiệu từ runtime tốt hơn. `set -x` không nên bật trong entrypoint production vì shell có thể ghi lại các lệnh đã mở rộng, bao gồm giá trị secret được truyền qua tham số.
+`exec` replaces the shell with the application process so the main process receives signals cleanly from the runtime. Never enable `set -x` in production entrypoints because the shell can log expanded commands, including secret values passed via arguments.
 
-Không nên dùng cách kiểm tra shell làm nơi duy nhất xác minh toàn bộ cấu hình. Validation ngữ nghĩa như URI, certificate, credential và quan hệ giữa các trường thường nên nằm trong ứng dụng vì ứng dụng hiểu chính xác schema của mình.
+Do not rely on shell checks as the sole validation for all configuration. Semantic validation such as URIs, certificates, credentials, and cross-field constraints usually belongs inside the application, since the application knows its exact schema.
 
-### 6. Ví dụ xác minh cấu hình trong Spring Boot
+### 6. Configuration Validation Example in Spring Boot
 
-Với Spring Boot, có thể tạo một bean eager để kiểm tra cấu hình khi application context khởi tạo. Ví dụ dưới đây đọc các property cần thiết, xác minh URI và port, đồng thời chỉ phát sinh thông báo chứa tên property và loại lỗi:
+With Spring Boot, you can create an eager bean to validate configuration when the application context initializes. The example below reads required properties, validates the URI and port, and emits messages containing only property names and error categories:
 
 ```java
 import java.net.URI;
@@ -174,7 +174,7 @@ public final class StartupConfigurationValidator {
         String databaseUrl = required(environment, "APP_DATABASE_URL");
         validateDatabaseUrl(databaseUrl);
 
-        // Chỉ xác minh có giá trị; không đưa token vào message hoặc log.
+        // Verify presence only; never include the token in messages or logs.
         required(environment, "PAYMENT_API_TOKEN");
 
         String rawPort = environment.getProperty("SERVER_PORT", "8080");
@@ -198,7 +198,7 @@ public final class StartupConfigurationValidator {
                         "Invalid startup configuration: APP_DATABASE_URL has invalid format");
             }
         } catch (IllegalArgumentException ex) {
-            // Không nối ex.getMessage() hoặc value vào lỗi vì chúng có thể chứa URL.
+            // Do not append ex.getMessage() or value to the error as they may contain the URL.
             throw new IllegalStateException(
                     "Invalid startup configuration: APP_DATABASE_URL has invalid format");
         }
@@ -220,26 +220,26 @@ public final class StartupConfigurationValidator {
 }
 ```
 
-Bean này được khởi tạo trong quá trình tạo application context; nếu cấu hình sai, ứng dụng không hoàn tất startup bình thường. Cần bảo đảm bean không bị cấu hình lazy nếu mục tiêu là kiểm tra ngay lúc khởi động.
+This bean is instantiated while building the application context; if configuration is invalid, the application will not complete normal startup. Ensure the bean is not configured as lazy if the goal is immediate startup validation.
 
-Ví dụ chỉ minh họa kiểm tra presence và định dạng cơ bản. `APP_DATABASE_URL` có thể chứa userinfo nếu thiết kế cho phép; trong hệ thống thực tế nên cân nhắc tách host/database name khỏi username/password và lấy credential từ secret provider. Không log giá trị `databaseUrl`, không dùng `toString()` của object cấu hình có chứa secret và không nối giá trị vào exception.
+This example demonstrates basic presence and format checks only. `APP_DATABASE_URL` may contain userinfo if the design permits; in real systems, consider separating host/database name from username/password and retrieving credentials from a secret provider. Never log `databaseUrl`, avoid calling `toString()` on config objects holding secrets, and never append values to exceptions.
 
-Nếu dùng `@ConfigurationProperties` cùng Bean Validation, các thông báo lỗi mặc định của framework có thể hiển thị tên field, rejected value hoặc thông tin binding tùy phiên bản và loại lỗi. Với property nhạy cảm, cần kiểm tra output thực tế, tùy chỉnh message/handler để loại bỏ rejected value và bảo đảm logger không ghi giá trị đầu vào.
+If using `@ConfigurationProperties` with Bean Validation, default framework error messages can display field names, rejected values, or binding details depending on version and error type. For sensitive properties, test actual output, customize messages/handlers to strip rejected values, and ensure loggers do not record input values.
 
-### 7. Xác minh secret file thay vì in secret
+### 7. Validating Secret Files Without Printing Secrets
 
-Trong container, secret thường được mount thành file. Ứng dụng có thể nhận đường dẫn qua biến không nhạy cảm, ví dụ `PAYMENT_TOKEN_FILE=/run/secrets/payment_token`, rồi đọc nội dung file.
+In containers, secrets are commonly mounted as files. The application can receive the path via a non-sensitive variable such as `PAYMENT_TOKEN_FILE=/run/secrets/payment_token`, then read the file contents.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Kiểm tra biến chứa đường dẫn secret file đã được cấu hình.
-2. Kiểm tra file tồn tại và tiến trình có quyền đọc.
-3. Kiểm tra file không rỗng.
-4. Đọc secret vào bộ nhớ theo API phù hợp và kiểm tra định dạng cần thiết.
-5. Không ghi nội dung, một phần nội dung hoặc giá trị đã encode ra log.
-6. Không đưa secret vào `toString()`, exception message, metric label hoặc trace attribute.
+1. Verify the variable holding the secret file path is configured.
+2. Verify the file exists and the process has read permission.
+3. Verify the file is non-empty.
+4. Read the secret into memory via an appropriate API and check required formatting.
+5. Never write the contents, partial contents, or encoded values to logs.
+6. Never include secrets in `toString()`, exception messages, metric labels, or trace attributes.
 
-Ví dụ Java đọc file secret:
+Java example reading a secret file:
 
 ```java
 import java.io.IOException;
@@ -260,27 +260,27 @@ final class SecretFileReader {
             }
             return value;
         } catch (IOException ex) {
-            // Không đưa path có thông tin nhạy cảm hoặc exception message vào log.
+            // Do not log sensitive paths or exception messages.
             throw new IllegalStateException(propertyName + " secret file cannot be read");
         }
     }
 }
 ```
 
-Ví dụ giữ lại newline cuối file nếu secret source tạo file có newline. Với token hoặc password, cần thống nhất định dạng file và cách loại bỏ newline theo hợp đồng của secret provider; không gọi `trim()` một cách tùy tiện nếu khoảng trắng có thể là một phần hợp lệ của secret.
+The example preserves trailing newlines if the secret source writes files with newlines. For tokens or passwords, agree on file formatting and newline stripping per the secret provider's contract; never call `trim()` indiscriminately if whitespace can be a valid part of the secret.
 
-Trong Java, `String` là immutable nên không thể bảo đảm xóa nội dung khỏi bộ nhớ ngay sau khi sử dụng. Nếu yêu cầu bảo mật cao, hạn chế số bản sao, phạm vi và thời gian sống của secret; dùng API hỗ trợ buffer có thể ghi đè khi phù hợp, đồng thời hiểu rằng garbage collector và runtime vẫn ảnh hưởng tới khả năng xóa vật lý.
+In Java, `String` is immutable, so memory erasure immediately after use cannot be guaranteed. Where high security is required, minimize copies, scope, and lifetime of secrets; use APIs supporting overwriteable buffers when appropriate, while understanding that the garbage collector and runtime still affect physical erasure.
 
-### 8. Kiểm tra credential có thực sự hợp lệ
+### 8. Verifying That Credentials Are Actually Valid
 
-Secret có mặt và không rỗng chưa chứng minh credential hợp lệ. Có thể chia validation thành hai cấp:
+A present and non-empty secret does not prove the credential is valid. Validation can be split into two tiers:
 
-- **Local validation:** kiểm tra secret source đọc được, nội dung không rỗng, định dạng đúng theo hợp đồng, certificate parse được hoặc private key khớp certificate.
-- **Remote validation:** thực hiện một request xác thực tối thiểu tới dịch vụ đích để xác nhận credential được chấp nhận và có scope cần thiết.
+- **Local validation:** verify the secret source is readable, non-empty, formatted per contract, certificates parse properly, or private keys match certificates.
+- **Remote validation:** perform a minimal authentication request to the target service to confirm the credential is accepted and holds required scopes.
 
-Remote validation cần timeout, giới hạn retry và phân loại lỗi. HTTP `401`/`403` có thể chỉ ra credential sai hoặc thiếu quyền; timeout/DNS/connect refused có thể là lỗi mạng tạm thời. Không log Authorization header, cookie, request body nhạy cảm, URL query chứa token hoặc response body có thông tin bí mật.
+Remote validation requires timeouts, bounded retries, and error classification. HTTP `401`/`403` may indicate wrong credentials or insufficient permissions; timeout/DNS/connection refused may be transient network errors. Never log `Authorization` headers, cookies, sensitive request bodies, query URLs containing tokens, or response bodies with secret info.
 
-Ví dụ log an toàn:
+Safe log example:
 
 ```text
 event=dependency_credential_check_failed
@@ -289,51 +289,51 @@ property=PAYMENT_API_TOKEN
 reason=authentication_rejected
 ```
 
-Không log request headers hoặc toàn bộ client request/response khi bật wire logging trong production. Nếu SDK có debug mode ghi header, phải tắt hoặc cấu hình redaction trước khi khởi động ứng dụng.
+Do not log request headers or entire client requests/responses by enabling wire logging in production. If an SDK has a debug mode that logs headers, disable it or configure redaction before starting the application.
 
-Nếu dịch vụ bên ngoài đang tạm thời không khả dụng, quyết định giữa fail startup và retry có giới hạn dựa trên yêu cầu vận hành. Không nên tạo vòng lặp retry vô hạn, không backoff hoặc không có cảnh báo vì sẽ gây khó phát hiện lỗi cấu hình dai dẳng.
+If an external service is temporarily unavailable, decide between failing startup and bounded retries based on operational requirements. Avoid infinite retry loops with zero backoff or no alerting, as they make persistent configuration errors hard to spot.
 
-### 9. Phân biệt cấu hình bắt buộc với cấu hình tùy chọn
+### 9. Distinguishing Required and Optional Configuration
 
-Không nên yêu cầu mọi biến môi trường phải có mặt. Một trường chỉ nên bắt buộc khi tính năng hoặc chế độ đang chạy thực sự cần nó.
+Do not require every environment variable to be present. A field should only be required when the active feature or operating mode actually needs it.
 
-Ví dụ:
+Examples:
 
-| Điều kiện | Trường bắt buộc | Trường không cần |
+| Condition | Required Fields | Unneeded Fields |
 |---|---|---|
-| `EMAIL_ENABLED=true` | `SMTP_HOST`, `SMTP_PORT`, `SMTP_CREDENTIAL_FILE` | SMTP settings khi email bị tắt |
-| `TLS_ENABLED=true` | `TLS_CERT_FILE`, `TLS_KEY_FILE` | Certificate path khi TLS không dùng ở ứng dụng đó |
-| `QUEUE_MODE=consumer` | `QUEUE_URL`, `QUEUE_NAME` | Queue settings khi chạy HTTP-only |
-| `STORAGE_BACKEND=s3` | Bucket, region, workload identity/credential source | S3 settings khi dùng local filesystem |
+| `EMAIL_ENABLED=true` | `SMTP_HOST`, `SMTP_PORT`, `SMTP_CREDENTIAL_FILE` | SMTP settings when email is disabled |
+| `TLS_ENABLED=true` | `TLS_CERT_FILE`, `TLS_KEY_FILE` | Certificate paths when TLS is unused in that app |
+| `QUEUE_MODE=consumer` | `QUEUE_URL`, `QUEUE_NAME` | Queue settings when running HTTP-only |
+| `STORAGE_BACKEND=s3` | Bucket, region, workload identity/credential source | S3 settings when using local filesystem |
 
-Validation có điều kiện tránh cấu hình thừa và giảm khả năng một deployment không liên quan bị chặn bởi secret không cần thiết. Tuy nhiên, nếu feature được bật thì phải fail fast khi thiếu trường tương ứng.
+Conditional validation avoids bloated configuration and reduces the risk of an unrelated deployment being blocked by an unneeded secret. However, if a feature is enabled, fail fast if its corresponding fields are missing.
 
-### 10. Kiểm tra kiểu, phạm vi và quan hệ giữa các trường
+### 10. Checking Types, Ranges, and Cross-Field Constraints
 
-Một cấu hình có thể tồn tại nhưng vẫn sai. Các dạng kiểm tra thường gặp:
+A configuration value can exist yet still be invalid. Common checks:
 
-| Kiểu dữ liệu | Ví dụ | Kiểm tra |
+| Data Type | Example | Validation |
 |---|---|---|
-| Port | `HTTP_PORT=8080` | Số nguyên trong `1..65535` |
-| Boolean | `TLS_ENABLED=true` | Chấp nhận danh sách literal rõ ràng như `true/false` |
-| Duration | `REQUEST_TIMEOUT=5s` | Parse theo format được hỗ trợ và giới hạn tối đa |
-| URI | `APP_DATABASE_URL=postgresql://db:5432/app` | Scheme, host, port và path theo yêu cầu |
-| Enum | `LOG_LEVEL=INFO` | Nằm trong allowlist `TRACE/DEBUG/INFO/WARN/ERROR` |
-| File path | `TLS_CERT_FILE=/run/secrets/tls.crt` | Tồn tại, readable và đúng loại file |
-| Cross-field | `TLS_ENABLED=true` | Certificate và key phải cùng có mặt |
+| Port | `HTTP_PORT=8080` | Integer in `1..65535` |
+| Boolean | `TLS_ENABLED=true` | Accept explicit literals such as `true/false` |
+| Duration | `REQUEST_TIMEOUT=5s` | Parse supported format and enforce upper bound |
+| URI | `APP_DATABASE_URL=postgresql://db:5432/app` | Required scheme, host, port, and path |
+| Enum | `LOG_LEVEL=INFO` | Within allowlist `TRACE/DEBUG/INFO/WARN/ERROR` |
+| File path | `TLS_CERT_FILE=/run/secrets/tls.crt` | Exists, readable, and proper file type |
+| Cross-field | `TLS_ENABLED=true` | Both certificate and key must be present |
 
-Không đưa giá trị sai vào log chỉ để giúp debug. Có thể log kiểu mong đợi và tên key:
+Never put invalid values into logs just to aid debugging. Log the expected type and key name:
 
 ```text
 property=HTTP_PORT reason=out_of_range expected=1..65535
 property=TLS_KEY_FILE reason=required_when_TLS_ENABLED
 ```
 
-Với trường có phạm vi giá trị rộng hoặc chứa thông tin nội bộ, tránh ghi cả giá trị vào metric label hay trace attribute. Dùng reason code có số lượng hữu hạn để theo dõi.
+For fields with wide value ranges or internal details, avoid placing values in metric labels or trace attributes. Use a finite set of reason codes for tracking.
 
-### 11. Secret qua Docker environment, file mount và Compose
+### 11. Secrets via Docker Environment, File Mounts, and Compose
 
-Có thể truyền cấu hình không nhạy cảm bằng environment:
+You can pass non-sensitive configuration via environment variables:
 
 ```bash
 docker run -d \
@@ -345,9 +345,9 @@ docker run -d \
   my-company/orders-api:1.0
 ```
 
-Trong ví dụ, environment chứa đường dẫn file; nội dung token nằm trong file mount. Không truyền token trực tiếp qua `-e PAYMENT_API_TOKEN=...` nếu có lựa chọn secret file/provider phù hợp. Environment có thể xuất hiện trong container configuration và được người có quyền Docker daemon đọc qua `docker inspect`; tiến trình cũng có thể đọc environment của chính nó.
+In this example, the environment holds the file path; the token content resides in the mounted file. Do not pass tokens directly via `-e PAYMENT_API_TOKEN=...` if a secret file/provider option is available. Environments can appear in container configuration and be read by anyone with Docker daemon access via `docker inspect`; processes can also read their own environment.
 
-Docker Compose có thể khai báo secret:
+Docker Compose can declare secrets:
 
 ```yaml
 services:
@@ -365,11 +365,11 @@ secrets:
     file: ./secrets/payment_token
 ```
 
-Ứng dụng xác minh `PAYMENT_TOKEN_FILE` tồn tại và đọc được trước khi phục vụ. File nguồn cần được bảo vệ khỏi commit vào Git, backup không kiểm soát hoặc quyền đọc rộng. Cơ chế Compose secrets và mức cô lập phụ thuộc cách triển khai; cần kiểm tra quyền file thực tế trên host và trong container.
+The application verifies `PAYMENT_TOKEN_FILE` exists and is readable before serving traffic. Source files must be protected from Git commits, uncontrolled backups, and broad read permissions. Compose secrets behavior and isolation levels depend on the implementation; verify actual file permissions on the host and inside the container.
 
-### 12. Secret trong Kubernetes
+### 12. Secrets in Kubernetes
 
-Kubernetes có thể cung cấp Secret qua environment variable hoặc volume. Với secret file, mount volume read-only vào đường dẫn được kiểm soát:
+Kubernetes can supply Secrets via environment variables or volumes. For secret files, mount a read-only volume at a controlled path:
 
 ```yaml
 apiVersion: apps/v1
@@ -407,50 +407,50 @@ spec:
                 path: payment_token
 ```
 
-Container cần xác minh file `/run/secrets/payment_token` có tồn tại, readable và không rỗng. Không dùng `cat /run/secrets/payment_token` trong init log hoặc startup log. Kubernetes Secret được biểu diễn dưới dạng base64 trong API object; base64 không phải mã hóa. Cần RBAC giới hạn quyền đọc Secret, bật encryption at rest phù hợp và tránh in manifest có dữ liệu nhạy cảm vào log/CI artifact.
+The container must verify `/run/secrets/payment_token` exists, is readable, and is non-empty. Never run `cat /run/secrets/payment_token` in init logs or startup logs. Kubernetes Secrets are represented as Base64 in API objects; Base64 is not encryption. Use RBAC to restrict Secret read permissions, enable encryption at rest, and avoid printing manifests with sensitive data into logs/CI artifacts.
 
-### 13. Readiness, liveness và startup probe
+### 13. Readiness, Liveness, and Startup Probes
 
-Validation cấu hình bắt buộc và health probe giải quyết các vấn đề khác nhau:
+Required configuration validation and health probes solve different problems:
 
-- **Startup validation:** xác minh cấu hình và dependency cần thiết trước khi ứng dụng bắt đầu phục vụ.
-- **Startup probe:** cho Kubernetes biết ứng dụng có đủ thời gian khởi động hay chưa; tránh liveness probe kết luận ứng dụng chết quá sớm.
-- **Readiness probe:** cho biết instance có thể nhận traffic hay chưa.
-- **Liveness probe:** phát hiện tiến trình đã mắc kẹt hoặc không thể tự phục hồi theo tiêu chí đã chọn.
+- **Startup validation:** verifies required configuration and dependencies before the application starts serving.
+- **Startup probe:** tells Kubernetes whether the application has finished starting up; prevents liveness probes from declaring the app dead prematurely.
+- **Readiness probe:** indicates whether the instance can accept traffic.
+- **Liveness probe:** detects whether the process is deadlocked or unrecoverable by chosen criteria.
 
-Nếu cấu hình bắt buộc bị thiếu, ứng dụng thường nên fail startup và thoát. Nếu cấu hình hợp lệ nhưng database tạm thời chưa sẵn sàng, có thể giữ readiness false hoặc retry theo chính sách. Không nên dùng liveness probe để kiểm tra mọi dependency bên ngoài vì sự cố database có thể khiến Kubernetes restart hàng loạt ứng dụng dù tiến trình vẫn hoạt động.
+If required configuration is missing, the application should usually fail startup and exit. If configuration is valid yet the database is temporarily unavailable, keep readiness false or retry per policy. Do not use liveness probes to check every external dependency, because a database outage could make Kubernetes restart healthy application instances en masse.
 
-Readiness endpoint không nên trả secret, token hoặc nội dung cấu hình. Nó chỉ cần trả trạng thái tổng quát và mã lỗi nội bộ an toàn.
+Readiness endpoints must not return secrets, tokens, or configuration contents. They only need to return overall status and safe internal error codes.
 
-### 14. Tránh ghi secret vào log, trace và telemetry
+### 14. Avoiding Writing Secrets to Logs, Traces, and Telemetry
 
-Secret có thể rò rỉ qua nhiều đường ngoài câu lệnh `print`:
+Secrets can leak through paths beyond `print` statements:
 
-- Log toàn bộ environment hoặc object cấu hình.
-- Shell tracing (`set -x`) làm lộ lệnh sau khi mở rộng biến.
-- Exception message chứa rejected value, URI có userinfo hoặc payload.
-- HTTP client wire logging ghi `Authorization`, cookie hoặc header.
-- APM/tracing ghi request header, query string hoặc span attribute.
-- Metrics label chứa token, username, endpoint có credential hoặc giá trị cấu hình nhạy cảm.
-- CI log ghi command line, build args hoặc nội dung file secret.
-- `docker inspect`, process environment hoặc debug endpoint hiển thị cấu hình runtime.
+- Logging the entire environment or configuration objects.
+- Shell tracing (`set -x`) exposing expanded commands.
+- Exception messages containing rejected values, URIs with userinfo, or payloads.
+- HTTP client wire logging recording `Authorization`, cookies, or headers.
+- APM/tracing recording request headers, query strings, or span attributes.
+- Metric labels containing tokens, usernames, credentialed endpoints, or sensitive config values.
+- CI logs printing command lines, build args, or secret file contents.
+- `docker inspect`, process environments, or debug endpoints displaying runtime configuration.
 
-Các nguyên tắc bảo vệ:
+Protection principles:
 
-1. Log theo allowlist các key không nhạy cảm; không dump toàn bộ environment.
-2. Log tên property, reason code và nguồn cấu hình tổng quát; không log value.
-3. Tắt shell tracing trong môi trường có secret.
-4. Redact header/token ở HTTP client, reverse proxy, APM và log collector.
-5. Không serialize object chứa secret bằng `toString()` hoặc JSON tự động.
-6. Không gắn secret vào metric label, trace baggage hoặc URL query string.
-7. Không log exception thô nếu message/cause có thể chứa đầu vào nhạy cảm.
-8. Bảo vệ quyền đọc log và thời hạn lưu log; secret không được ghi ra thì vẫn cần giới hạn dữ liệu cấu hình nhạy cảm khác.
+1. Log using an allowlist of non-sensitive keys; never dump the entire environment.
+2. Log property names, reason codes, and general configuration source; never log values.
+3. Disable shell tracing in environments handling secrets.
+4. Redact headers/tokens in HTTP clients, reverse proxies, APM, and log collectors.
+5. Never serialize objects containing secrets via automatic `toString()` or JSON.
+6. Never attach secrets to metric labels, trace baggage, or URL query strings.
+7. Never log raw exceptions if messages/causes can hold sensitive inputs.
+8. Protect log read permissions and retention windows; even without secrets, other sensitive config data still requires restriction.
 
-Không nên log hash của secret như cách thay thế. Với secret có entropy thấp hoặc định dạng dễ đoán, hash có thể hỗ trợ dò ngoại tuyến. Nếu cần correlation, dùng một identifier không bí mật do secret manager cấp, không tự tạo fingerprint từ credential.
+Do not log hashes of secrets as a substitute. For low-entropy or predictable secrets, hashes can aid offline guessing. If correlation is needed, use a non-secret identifier issued by the secret manager rather than computing a fingerprint from the credential.
 
-### 15. Log cấu hình an toàn bằng allowlist
+### 15. Logging Configuration Safely Using an Allowlist
 
-Có thể ghi nhận một số cấu hình không nhạy cảm sau khi validation thành công:
+You can record certain non-sensitive configuration once validation passes:
 
 ```text
 event=startup_configuration_validated
@@ -461,16 +461,16 @@ payment_token_configured=true
 database_endpoint_configured=true
 ```
 
-Chỉ ghi trạng thái boolean khi chính sách cho phép; không ghi token, password hoặc URI có credential. Ngay cả hostname nội bộ hoặc tên database cũng có thể là thông tin nhạy cảm trong một số môi trường, vì vậy allowlist cần được chủ sở hữu hệ thống phê duyệt.
+Log boolean status only when policy allows; never log tokens, passwords, or credentialed URIs. Even internal hostnames or database names may be sensitive in some environments, so allowlists should be approved by the system owner.
 
-Ví dụ logger trong Java:
+Logger example in Java:
 
 ```java
 logger.info("Startup configuration validated: app={}, environment={}, tokenConfigured={}",
         "orders-api", appEnvironment, paymentTokenConfigured);
 ```
 
-Không dùng:
+Avoid:
 
 ```java
 logger.info("Runtime configuration: {}", configuration);
@@ -478,54 +478,54 @@ logger.debug("Environment: {}", System.getenv());
 logger.error("Invalid token: {}", token);
 ```
 
-Nếu dùng Lombok `@Data`, Java record hoặc serializer tự động cho object cấu hình có trường secret, phương thức `toString()`/JSON có thể đưa giá trị ra log. Tách secret khỏi object được log hoặc triển khai biểu diễn an toàn chỉ chứa trạng thái cấu hình.
+If using Lombok `@Data`, Java records, or automatic serializers for config objects holding secret fields, `toString()`/JSON can emit values into logs. Separate secrets from logged objects or implement a safe representation containing only configuration status.
 
-### 16. Exit code, restart policy và lỗi cấu hình
+### 16. Exit Codes, Restart Policies, and Configuration Errors
 
-Khi cấu hình bắt buộc thiếu, ứng dụng nên kết thúc với exit code khác `0` để hệ thống giám sát nhận biết startup thất bại. Có thể dùng mã lỗi tổng quát của ứng dụng hoặc quy ước riêng được tài liệu hóa; không dùng exit code để mã hóa giá trị secret hay thông tin chi tiết nhạy cảm.
+When required configuration is missing, the application should terminate with a non-zero exit code so monitoring recognizes startup failure. Use a generic application exit code or a documented convention; never use exit codes to encode secret values or sensitive details.
 
-Nếu container dùng restart policy như `always` hoặc `on-failure`, lỗi cấu hình cố định có thể tạo vòng lặp restart. Vì vậy:
+If containers use restart policies like `always` or `on-failure`, persistent configuration errors can create restart loops. Therefore:
 
-- Ghi log an toàn và rõ key/reason để người vận hành thấy nguyên nhân.
-- Dùng restart backoff của runtime/orchestrator và cảnh báo số lần restart.
-- Không retry vô hạn trong entrypoint với khoảng chờ bằng 0.
-- Phân biệt lỗi cấu hình không hợp lệ với secret manager hoặc dependency tạm thời không truy cập được.
-- Khi secret được cập nhật, xác định ứng dụng có cần restart để đọc lại hay hỗ trợ reload an toàn.
+- Log keys and reasons safely and clearly so operators see the cause.
+- Rely on runtime/orchestrator restart backoff and alert on restart counts.
+- Never retry infinitely inside entrypoints with zero sleep delay.
+- Distinguish invalid configuration errors from temporarily unreachable secret managers or dependencies.
+- When secrets are updated, determine whether the application needs a restart to re-read them or supports safe reloading.
 
-Với secret được mount từ file, một số nền tảng có thể cập nhật nội dung volume theo cơ chế riêng. Ứng dụng không tự động đọc lại file nếu chỉ nạp một lần khi startup. Cần thiết kế reload, rotation và connection refresh có kiểm soát; không giả định mọi secret update đều tự động áp dụng cho tiến trình đang chạy.
+For file-mounted secrets, some platforms update volume contents via their own mechanisms. Applications do not automatically re-read files if they load them only once at startup. Design controlled reloads, rotation, and connection refreshes; never assume every secret update applies automatically to running processes.
 
-### 17. Kiểm thử validation mà không dùng secret thật
+### 17. Testing Validation Without Real Secrets
 
-Validation cần được kiểm thử với dữ liệu giả và tình huống lỗi có kiểm soát:
+Validation must be tested using dummy data and controlled error cases:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 |---|---|
-| Thiếu biến bắt buộc | Startup thất bại, log tên key và reason |
-| Biến chỉ có khoảng trắng | Bị xem là rỗng nếu schema yêu cầu non-blank |
-| Port không phải số | Startup thất bại với thông báo format, không in giá trị |
-| Port ngoài phạm vi | Startup thất bại với thông báo range |
-| Secret file không tồn tại | Startup thất bại với reason file missing/unreadable |
-| Secret file rỗng | Startup thất bại với reason empty |
-| Secret sai định dạng | Startup thất bại với reason format invalid, không in nội dung |
-| Credential bị dịch vụ từ chối | Log dependency, property và reason authentication rejected |
-| Dependency timeout | Retry/readiness theo policy đã định nghĩa |
-| Cấu hình hợp lệ | Startup hoàn tất và readiness đạt |
+| Missing required variable | Startup fails; logs key name and reason |
+| Whitespace-only variable | Treated as empty if schema requires non-blank |
+| Non-numeric port | Startup fails with format message, without printing value |
+| Out-of-range port | Startup fails with range message |
+| Missing secret file | Startup fails with file missing/unreadable reason |
+| Empty secret file | Startup fails with empty reason |
+| Invalid secret format | Startup fails with format invalid reason, without printing content |
+| Credential rejected by service | Logs dependency, property, and authentication rejected reason |
+| Dependency timeout | Retry/readiness follows defined policy |
+| Valid configuration | Startup completes and readiness passes |
 
-Kiểm thử thêm rằng log không chứa giá trị giả đã dùng trong test. Có thể đặt một marker giả dễ nhận biết trong secret test, chạy ứng dụng với cấu hình sai, thu log và xác nhận marker không xuất hiện. Không dùng production token để thử redaction.
+Additionally, test that logs do not contain the dummy values used in tests. Place an easily recognizable dummy marker in test secrets, run the app with invalid configuration, capture logs, and confirm the marker never appears. Never use production tokens to test redaction.
 
-### 18. Checklist triển khai
+### 18. Implementation Checklist
 
-- [ ] Có schema hoặc tài liệu liệt kê cấu hình bắt buộc, tùy chọn và mặc định.
-- [ ] Phân loại trường nhạy cảm và chọn nguồn cấp secret phù hợp.
-- [ ] Kiểm tra non-blank, type, range, format và cross-field trước khi phục vụ.
-- [ ] Kiểm tra file secret tồn tại, readable và không rỗng mà không in nội dung.
-- [ ] Kiểm tra credential từ xa bằng request tối thiểu, timeout và retry có giới hạn nếu cần.
-- [ ] Log tên property và reason code, không log value hoặc exception thô chưa làm sạch.
-- [ ] Tắt `set -x`, tránh `env`, `printenv`, `cat` secret và dump object cấu hình.
-- [ ] Redact header, URL, request/response body và telemetry attribute.
-- [ ] Không lưu secret trong Dockerfile, image layer, label, build arg hoặc CI log.
-- [ ] Chỉ đánh dấu readiness sau khi validation bắt buộc thành công.
-- [ ] Thiết kế restart/backoff và quy trình cập nhật/rotation secret.
-- [ ] Kiểm thử log bằng secret giả để xác nhận không rò rỉ.
+- [ ] Schema or documentation lists required, optional, and default configuration.
+- [ ] Sensitive fields are classified and appropriate secret sources are chosen.
+- [ ] Non-blank, type, range, format, and cross-field constraints are checked before serving.
+- [ ] Secret files are checked for existence, readability, and non-emptiness without printing contents.
+- [ ] Remote credentials are verified via minimal requests with timeouts and bounded retries if needed.
+- [ ] Property names and reason codes are logged; raw values and unsanitized exceptions are not.
+- [ ] `set -x` is disabled; `env`, `printenv`, `cat` on secrets, and dumping config objects are avoided.
+- [ ] Headers, URLs, request/response bodies, and telemetry attributes are redacted.
+- [ ] Secrets are never stored in Dockerfiles, image layers, labels, build args, or CI logs.
+- [ ] Readiness is marked true only after required validation passes.
+- [ ] Restart/backoff behavior and secret update/rotation procedures are designed.
+- [ ] Logs are tested with dummy secrets to confirm zero leakage.
 
-Xác minh cấu hình bắt buộc khi khởi động giúp container thất bại sớm khi thiếu hoặc sai dữ liệu cần thiết, đồng thời ngăn instance chưa sẵn sàng nhận traffic. Cách làm an toàn là kiểm tra sự hiện diện, định dạng, phạm vi, quyền đọc và tính hợp lệ của credential nhưng chỉ ghi tên property cùng reason code vào log. Khi secret được cấp qua file mount hoặc secret provider, không xuất nội dung ra environment dump, exception, trace hay telemetry; nhờ đó đội vận hành có thể chẩn đoán startup mà không biến log thành nơi lưu trữ thông tin xác thực.
+Validating required configuration at startup ensures containers fail early when essential data is missing or wrong, preventing unready instances from receiving traffic. The safe approach verifies presence, format, range, readability, and credential validity while logging only property names and reason codes. When secrets are supplied via file mounts or secret providers, keep contents out of environment dumps, exceptions, traces, and telemetry—allowing operations to diagnose startup issues without turning logs into credential stores.

@@ -1,69 +1,69 @@
-# Cấu trúc manifest với `apiVersion`, `kind`, `metadata`, `spec` và `status`
+# Manifest Structure with `apiVersion`, `kind`, `metadata`, `spec`, and `status`
 
-> **Chương: API và đối tượng.** Trong mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, người học tìm hiểu cách Kubernetes điều phối Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling; sau đó triển khai, cập nhật, giám sát, khắc phục sự cố workload theo **trạng thái mong muốn** và các nguyên tắc vận hành an toàn. Bài này đặt nền tảng để đọc, viết và kiểm tra các đối tượng Kubernetes qua API.
+> **Chapter: API and Objects.** In the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, learners explore how Kubernetes orchestrates Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling; then deploy, update, monitor, and troubleshoot workloads based on **desired state** and safe operational principles. This lesson lays the foundation for reading, writing, and inspecting Kubernetes objects through the API.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện cấu trúc manifest YAML và ý nghĩa của `apiVersion`, `kind`, `metadata`, `spec`, `status`.
-2. Chọn đúng **API group/version** và **kind**, hiểu sự khác nhau giữa tài nguyên có namespace và tài nguyên toàn cụm.
-3. Giải thích cách `metadata.labels`, `metadata.annotations`, `spec.selector` liên kết các đối tượng; phân biệt **trạng thái mong muốn** với **trạng thái quan sát được**.
-4. Đọc ví dụ Deployment và Service, nhận biết các trường do người dùng khai báo và các trường do API server/controller quản lý.
-5. Dùng `kubectl` kiểm tra schema, xác thực manifest, xem thay đổi dự kiến và quan sát trạng thái sau khi áp dụng.
+1. Identify the YAML manifest structure and the meaning of `apiVersion`, `kind`, `metadata`, `spec`, and `status`.
+2. Choose the right **API group/version** and **kind**, and understand the difference between namespaced resources and cluster-scoped resources.
+3. Explain how `metadata.labels`, `metadata.annotations`, and `spec.selector` link objects together; distinguish **desired state** from **observed state**.
+4. Read Deployment and Service examples, recognizing user-declared fields and fields managed by the API server/controller.
+5. Use `kubectl` to inspect schemas, validate manifests, preview planned changes, and observe status after applying.
 
-## 1. Manifest và Kubernetes API object là gì?
+## 1. What Are a Manifest and a Kubernetes API Object?
 
-Kubernetes quản lý hệ thống thông qua **API objects**. Mỗi object đại diện cho một tài nguyên như Pod, Deployment, Service hoặc ConfigMap. **Manifest** là tệp khai báo mô tả object muốn tạo hoặc cập nhật, thông dụng nhất ở định dạng YAML (Kubernetes API cũng làm việc với JSON).
+Kubernetes manages the system through **API objects**. Each object represents a resource such as a Pod, Deployment, Service, or ConfigMap. A **manifest** is a declarative file describing the object you want to create or update, most commonly in YAML format (the Kubernetes API also works with JSON).
 
-Một manifest thường mô tả **trạng thái mong muốn**. Sau khi yêu cầu được chấp nhận, API server lưu đối tượng; các controller, scheduler, kubelet và các thành phần liên quan quan sát rồi thực hiện thay đổi để đưa hệ thống về gần trạng thái đó. Kubernetes không chỉ chạy các dòng YAML theo thứ tự như một script.
+A manifest typically describes the **desired state**. Once the request is accepted, the API server stores the object; controllers, the scheduler, kubelet, and related components observe it and perform changes to bring the system closer to that state. Kubernetes does not simply execute YAML lines sequentially like a script.
 
-Ví dụ khung tổng quát:
+General skeleton example:
 
 ```yaml
-apiVersion: <group/version-hoac-v1>
-kind: <LoaiDoiTuong>
+apiVersion: <group/version-or-v1>
+kind: <ObjectKind>
 metadata:
-  name: <ten-doi-tuong>
-  namespace: <namespace-neu-co>
+  name: <object-name>
+  namespace: <namespace-if-applicable>
   labels:
-    app: <nhan-ung-dung>
+    app: <app-label>
 spec:
-  # Cấu hình mong muốn, nếu loại tài nguyên có trường spec
+  # Desired configuration, if the resource type has a spec field
   ...
 ```
 
-Các giá trị trong dấu `<...>` chỉ là **chỗ điền dữ liệu**, không phải YAML dùng để triển khai. Khung trên không thể áp dụng nguyên xi: cấu trúc bên dưới `spec` phụ thuộc từng `kind`; một số tài nguyên, chẳng hạn ConfigMap, lưu nội dung trong `data` thay vì `spec`.
+Values inside `<...>` are only **placeholders**, not YAML meant for deployment. The skeleton above cannot be applied verbatim: the structure under `spec` depends on each `kind`; some resources, such as ConfigMap, store content in `data` instead of `spec`.
 
-| Trường ở cấp gốc | Công dụng | Ai thường cung cấp/quản lý? |
+| Top-level Field | Purpose | Who Typically Provides/Manages It? |
 |---|---|---|
-| `apiVersion` | Xác định phiên bản API và API group chứa kiểu tài nguyên. | Tác giả manifest chọn theo API được cluster hỗ trợ. |
-| `kind` | Định danh **loại đối tượng** cần tạo, ví dụ `Deployment`, `Service`. | Tác giả manifest. |
-| `metadata` | Định danh, namespace, nhãn, chú thích và một số metadata hệ thống. | Tác giả khai báo `name`, `namespace`, `labels`, `annotations`; API server/controller cấp thêm các trường quản lý vòng đời. |
-| `spec` | Mô tả **mong muốn** của tài nguyên, với cấu trúc riêng theo `kind`. | Người dùng, công cụ triển khai hoặc controller sở hữu các trường cấu hình liên quan. Không phải loại nào cũng có `spec`. |
-| `status` | Phản ánh thông tin **quan sát được**, thường do controller và thành phần vận hành cập nhật. | Kubernetes cập nhật theo tiến trình thực thi; thông thường không khai báo trong manifest ứng dụng. Không phải loại nào cũng có `status`. |
+| `apiVersion` | Specifies the API version and API group containing the resource type. | The manifest author selects according to the API supported by the cluster. |
+| `kind` | Identifies the **object type** to create, e.g., `Deployment`, `Service`. | The manifest author. |
+| `metadata` | Identity, namespace, labels, annotations, and some system metadata. | The author declares `name`, `namespace`, `labels`, `annotations`; the API server/controller supplies additional lifecycle-management fields. |
+| `spec` | Describes the **desired** configuration of the resource, with a structure specific to `kind`. | Users, deployment tools, or controllers owning the relevant configuration fields. Not every type has `spec`. |
+| `status` | Reflects **observed** information, typically updated by controllers and operational components. | Kubernetes updates it according to execution progress; typically not declared in application manifests. Not every type has `status`. |
 
-Không phải manifest nào cũng chứa đủ năm trường. `apiVersion`, `kind` và `metadata` là phần nhận diện quen thuộc của một đối tượng Kubernetes; `spec` và `status` có hay không, chứa những gì, phụ thuộc **schema của tài nguyên**.
+Not every manifest contains all five fields. `apiVersion`, `kind`, and `metadata` are the familiar identifying parts of a Kubernetes object; whether `spec` and `status` exist and what they contain depend on the **resource schema**.
 
-## 2. `apiVersion`: chọn đúng nhóm API và phiên bản
+## 2. `apiVersion`: Choosing the Right API Group and Version
 
-`apiVersion` cho API server biết phải dùng schema nào để diễn giải object. Có hai hình thức phổ biến:
+`apiVersion` tells the API server which schema to use when interpreting the object. There are two common forms:
 
-- **Nhóm API lõi (core group):** ghi trực tiếp `v1`, ví dụ Pod, Service, ConfigMap, Secret.
-- **Nhóm API được đặt tên:** ghi `ten-nhom/phien-ban`, ví dụ `apps/v1` cho Deployment hoặc `batch/v1` cho Job.
+- **Core API group:** written directly as `v1`, e.g., Pod, Service, ConfigMap, Secret.
+- **Named API groups:** written as `group-name/version`, e.g., `apps/v1` for Deployment or `batch/v1` for Job.
 
-| `apiVersion` | `kind` minh họa | Vai trò |
+| `apiVersion` | Illustrative `kind` | Role |
 |---|---|---|
-| `v1` | `Pod`, `Service`, `ConfigMap` | Các tài nguyên thuộc nhóm API lõi. |
-| `apps/v1` | `Deployment`, `StatefulSet`, `DaemonSet` | Các controller quản lý workload. |
-| `batch/v1` | `Job`, `CronJob` | Công việc thực thi hữu hạn hoặc theo lịch. |
-| `networking.k8s.io/v1` | `Ingress`, `NetworkPolicy` | Các tài nguyên liên quan networking. |
-| `rbac.authorization.k8s.io/v1` | `Role`, `RoleBinding` | Phân quyền truy cập API. |
-| `autoscaling/v2` | `HorizontalPodAutoscaler` | Tự động thay đổi số replica dựa trên các metric. |
+| `v1` | `Pod`, `Service`, `ConfigMap` | Resources belonging to the core API group. |
+| `apps/v1` | `Deployment`, `StatefulSet`, `DaemonSet` | Controllers managing workloads. |
+| `batch/v1` | `Job`, `CronJob` | Finite-execution or scheduled tasks. |
+| `networking.k8s.io/v1` | `Ingress`, `NetworkPolicy` | Networking-related resources. |
+| `rbac.authorization.k8s.io/v1` | `Role`, `RoleBinding` | API access authorization. |
+| `autoscaling/v2` | `HorizontalPodAutoscaler` | Automatically adjusts replica counts based on metrics. |
 
-`apiVersion` **không phải** phiên bản cluster, phiên bản ứng dụng hoặc tag container image. Ví dụ Deployment có thể dùng `apiVersion: apps/v1` trong khi container sử dụng `image: nginx:1.27`; hai thông tin này độc lập. Một API version từng được hỗ trợ có thể bị ngừng phục vụ ở các phiên bản Kubernetes mới; đừng sao chép manifest cũ mà không kiểm tra API thực tế.
+`apiVersion` is **not** the cluster version, application version, or container image tag. For example, a Deployment can use `apiVersion: apps/v1` while the container uses `image: nginx:1.27`; these two pieces of information are independent. An API version that was once supported may stop being served in newer Kubernetes versions; do not copy old manifests without checking the actual API.
 
-Khi làm việc với một cluster, có thể truy vấn những gì nó đang phục vụ:
+When working with a cluster, you can query what it serves:
 
 ```bash
 kubectl api-versions
@@ -72,24 +72,24 @@ kubectl api-resources --api-group=apps
 kubectl explain deployment --api-version=apps/v1
 ```
 
-Một số công cụ dùng chữ **GVK** (Group, Version, Kind) để chỉ bộ ba nhận diện schema của đối tượng. Với `apiVersion: v1`, group là chuỗi rỗng (core group). **Kind** là tên loại như `Deployment`, còn **resource name** dùng trong API/`kubectl` thường có dạng số nhiều như `deployments`.
+Some tools use the acronym **GVK** (Group, Version, Kind) to refer to the triplet identifying an object's schema. For `apiVersion: v1`, the group is the empty string (core group). **Kind** is the type name like `Deployment`, while the **resource name** used in the API/`kubectl` is typically plural like `deployments`.
 
-## 3. `kind`: đối tượng nào sẽ được quản lý?
+## 3. `kind`: Which Object Will Be Managed?
 
-`kind` trả lời câu hỏi “Kubernetes đang đọc đối tượng gì?”. Một vài kiểu thường gặp:
+`kind` answers the question "What object is Kubernetes reading?". Some common types:
 
-| `kind` | Được dùng khi |
+| `kind` | Used When |
 |---|---|
-| `Pod` | Mô tả đơn vị chạy một hoặc nhiều container chia sẻ mạng và storage của Pod. |
-| `Deployment` | Quản lý nhiều Pod bản sao, cập nhật và rollback thông qua ReplicaSet. |
-| `Service` | Cung cấp tên/địa chỉ truy cập ổn định để hướng lưu lượng đến các endpoint được chọn. |
-| `ConfigMap` | Lưu dữ liệu cấu hình không bí mật dạng key-value. |
-| `Secret` | Lưu dữ liệu nhạy cảm qua API (cần kết hợp RBAC, chính sách mã hóa và quản trị truy cập thích hợp). |
-| `PersistentVolumeClaim` | Yêu cầu dung lượng lưu trữ theo lớp và thuộc tính được hỗ trợ. |
+| `Pod` | Describing the execution unit of one or more containers sharing Pod networking and storage. |
+| `Deployment` | Managing multiple Pod replicas, updates, and rollbacks through ReplicaSets. |
+| `Service` | Providing a stable access name/address to route traffic to selected endpoints. |
+| `ConfigMap` | Storing non-confidential configuration data in key-value form. |
+| `Secret` | Storing sensitive data via the API (needs to be combined with RBAC, encryption policies, and appropriate access governance). |
+| `PersistentVolumeClaim` | Requesting storage capacity by supported class and attributes. |
 
-Tên `kind` phân biệt chữ hoa/chữ thường theo schema: viết `kind: Deployment`, không viết `kind: deployments`. Cùng một tên gần giống có thể mang ý nghĩa khác nếu khác `apiVersion`; **CustomResourceDefinition (CRD)** còn có thể bổ sung `kind` do nền tảng tự định nghĩa. Vì vậy không đoán cấu trúc `spec` chỉ từ tên gọi.
+The `kind` name is case-sensitive according to the schema: write `kind: Deployment`, not `kind: deployments`. The same or similar name can carry a different meaning under a different `apiVersion`; a **CustomResourceDefinition (CRD)** can also add platform-defined `kind`s. Therefore, do not guess the `spec` structure solely from the name.
 
-## 4. `metadata`: định danh và thông tin đi kèm
+## 4. `metadata`: Identity and Accompanying Information
 
 ```yaml
 metadata:
@@ -103,88 +103,88 @@ metadata:
     example.com/owner-team: platform
 ```
 
-### 4.1 `name`, `namespace` và phạm vi tài nguyên
+### 4.1 `name`, `namespace`, and Resource Scope
 
-- `metadata.name` là tên của object trong phạm vi tương ứng. Với đa số tài nguyên có namespace, đối tượng được phân biệt bởi **loại tài nguyên + namespace + name**; ở cấp API, group cũng góp phần xác định loại tài nguyên. Tên thường phải theo các quy tắc DNS mà từng loại áp dụng.
-- `metadata.namespace` xác định namespace chứa object **nếu đó là tài nguyên namespaced**. Cùng một tên Deployment có thể xuất hiện ở hai namespace khác nhau.
-- Một số tài nguyên có phạm vi **cluster-scoped**, ví dụ `Node`, `Namespace`, `PersistentVolume`, `ClusterRole`; chúng **không thuộc** một namespace và không khai báo `metadata.namespace`.
-- Nếu một tài nguyên namespaced không chỉ định namespace, thao tác `kubectl` thường dùng namespace trong context hiện tại hoặc `default` tùy context; nên đặt namespace rõ ràng khi triển khai cần tính lặp lại.
+- `metadata.name` is the name of the object within its corresponding scope. For most namespaced resources, an object is distinguished by **resource type + namespace + name**; at the API level, the group also contributes to identifying the resource type. Names must typically follow the DNS rules enforced by each type.
+- `metadata.namespace` specifies the namespace containing the object **if it is a namespaced resource**. The same Deployment name can appear in two different namespaces.
+- Some resources are **cluster-scoped**, such as `Node`, `Namespace`, `PersistentVolume`, `ClusterRole`; they **do not belong** to a namespace and do not declare `metadata.namespace`.
+- If a namespaced resource does not specify a namespace, `kubectl` operations typically use the namespace in the current context or `default` depending on the context; explicitly specify the namespace when deployments require repeatability.
 
-`metadata.generateName` cho phép API server sinh một tên khi tạo object bằng thao tác phù hợp, nhưng không phải cách thay thế trực tiếp cho `name` trong quy trình `kubectl apply` khai báo thông thường. Đừng dùng `generateName` nếu bài toán yêu cầu quản lý ổn định một object theo tên.
+`metadata.generateName` allows the API server to generate a name when creating an object via an appropriate operation, but it is not a direct replacement for `name` in standard declarative `kubectl apply` workflows. Do not use `generateName` if the problem requires stably managing an object by name.
 
-### 4.2 `labels` và `annotations` khác nhau ở đâu?
+### 4.2 How Do `labels` and `annotations` Differ?
 
 | `metadata.labels` | `metadata.annotations` |
 |---|---|
-| Cặp key/value ngắn, dùng để **nhóm, lọc và lựa chọn** đối tượng. | Metadata bổ sung dành cho người dùng, công cụ và controller, như ghi chú hoặc thông tin tích hợp. |
-| Có thể được truy vấn qua `-l` và dùng trong `labelSelector`. | Không dùng làm bộ chọn nhãn thông thường. |
-| Ví dụ: `app: web-demo`, `environment: lab`. | Ví dụ: `example.com/owner-team: platform`, mô tả build hoặc tài liệu liên quan. |
+| Short key/value pairs used to **group, filter, and select** objects. | Supplemental metadata for users, tools, and controllers, such as notes or integration info. |
+| Can be queried via `-l` and used in `labelSelector`. | Not used as standard label selectors. |
+| Example: `app: web-demo`, `environment: lab`. | Example: `example.com/owner-team: platform`, build descriptions, or related documentation. |
 
-Trong YAML, giá trị của label và annotation cần phù hợp schema chuỗi; nếu giá trị giống số hoặc boolean, hãy ghi trong dấu nháy khi cần đảm bảo nó được hiểu là chuỗi. Không đưa mật khẩu, token hay khóa bí mật vào labels/annotations vì metadata có thể hiển thị rộng rãi qua API và hệ thống quan sát.
+In YAML, label and annotation values must match the string schema; if a value looks like a number or boolean, enclose it in quotes when needed to ensure it is interpreted as a string. Do not put passwords, tokens, or secret keys in labels/annotations because metadata can be exposed broadly through the API and observability systems.
 
-### 4.3 Metadata do hệ thống sinh
+### 4.3 System-Generated Metadata
 
-Khi chạy `kubectl get ... -o yaml`, bạn có thể thấy các trường **không có trong manifest đã viết**:
+When running `kubectl get ... -o yaml`, you may see fields **that were not in the written manifest**:
 
-| Trường | Ý nghĩa khái quát |
+| Field | General Meaning |
 |---|---|
-| `metadata.uid` | Định danh duy nhất của **lần tồn tại** của object; xóa và tạo lại cùng tên sẽ có UID khác. |
-| `metadata.resourceVersion` | Phiên bản nội bộ dùng cho đồng bộ/watch và kiểm soát cập nhật đồng thời; không phải số phiên bản để người dùng tự tăng. |
-| `metadata.generation` | Thế hệ thể hiện các thay đổi cấu hình mong muốn theo quy tắc của loại tài nguyên; đặc biệt hữu ích khi so với `status.observedGeneration` nếu có. |
-| `metadata.creationTimestamp` | Thời điểm tạo object. |
-| `metadata.managedFields` | Theo dõi việc quản lý/chiếm hữu các trường bởi các field manager trong cơ chế API tương ứng. |
-| `metadata.ownerReferences` | Quan hệ sở hữu giúp garbage collector xử lý tài nguyên phụ thuộc theo các quy tắc Kubernetes. |
-| `metadata.finalizers` | Ngăn việc hoàn tất xóa object cho tới khi quy trình dọn dẹp liên quan được hoàn thành. |
+| `metadata.uid` | Unique identifier of the object's **existence instance**; deleting and recreating with the same name produces a different UID. |
+| `metadata.resourceVersion` | Internal version used for sync/watch and concurrent update control; not a version number for users to increment manually. |
+| `metadata.generation` | Generation representing desired configuration changes according to the resource type's rules; especially useful when compared with `status.observedGeneration` if present. |
+| `metadata.creationTimestamp` | Timestamp when the object was created. |
+| `metadata.managedFields` | Tracks field management/ownership by field managers in the corresponding API mechanism. |
+| `metadata.ownerReferences` | Ownership relationship helping the garbage collector handle dependent resources according to Kubernetes rules. |
+| `metadata.finalizers` | Prevents object deletion from completing until related cleanup workflows are finished. |
 
-Không nên sao chép toàn bộ dữ liệu `kubectl get -o yaml` vào manifest Git: những trường server-managed như `uid`, `resourceVersion`, `managedFields`, `creationTimestamp` và `status` thường không phải phần cấu hình mong muốn để dùng lại.
+You should not copy the entire `kubectl get -o yaml` output into a Git manifest: server-managed fields such as `uid`, `resourceVersion`, `managedFields`, `creationTimestamp`, and `status` are generally not desired configuration to be reused.
 
-## 5. `spec`: mô tả trạng thái mong muốn
+## 5. `spec`: Describing Desired State
 
-Nội dung `spec` là **hợp đồng cấu hình** dành riêng cho từng `kind`:
+The contents of `spec` form the **configuration contract** specific to each `kind`:
 
-- Với **Deployment**, `spec.replicas` định số replica mong muốn, `spec.selector` chọn Pod do Deployment quản lý, `spec.template` là mẫu Pod mà controller tạo. Bên trong `spec.template.spec` mới chứa các trường như `containers`, `volumes`, `serviceAccountName`, các ràng buộc scheduling.
-- Với **Pod**, `spec.containers` mô tả container chạy trong Pod; không có cấu trúc lồng `template` như Deployment.
-- Với **Service**, `spec.selector` chọn Pod có nhãn phù hợp, `spec.ports` mô tả cổng Service và đích, `spec.type` chọn cách phơi bày Service.
-- Với **PersistentVolumeClaim**, `spec.resources.requests.storage`, `spec.accessModes` và `spec.storageClassName` liên quan nhu cầu lưu trữ.
+- For **Deployment**, `spec.replicas` defines the desired replica count, `spec.selector` selects Pods managed by the Deployment, and `spec.template` is the Pod template created by the controller. Inside `spec.template.spec` are fields such as `containers`, `volumes`, `serviceAccountName`, and scheduling constraints.
+- For **Pod**, `spec.containers` describes the containers running in the Pod; there is no nested `template` structure like Deployment.
+- For **Service**, `spec.selector` selects Pods with matching labels, `spec.ports` describes the Service port and target, and `spec.type` chooses how to expose the Service.
+- For **PersistentVolumeClaim**, `spec.resources.requests.storage`, `spec.accessModes`, and `spec.storageClassName` relate to storage requirements.
 
-Không phải mọi trường trong `spec` đều sửa tự do sau khi tạo: một số có tính **immutable** hoặc bị giới hạn cập nhật, ví dụ `spec.selector` của Deployment `apps/v1`. Nếu thay nhãn định danh của ứng dụng, cần đánh giá cả bộ chọn trước khi đổi.
+Not every field in `spec` can be freely modified after creation: some are **immutable** or restricted on update, such as `spec.selector` of an `apps/v1` Deployment. If changing an application's identifying labels, evaluate the selector as well before making the change.
 
-**Cẩn thận với cách đặt trường:** `spec.replicas` của Deployment khác với `spec.template.spec.containers`; nếu để `containers` trực tiếp dưới `Deployment.spec`, manifest sai schema. YAML có thụt lề hợp lệ vẫn có thể không hợp lệ đối với Kubernetes API.
+**Be careful with field placement:** `Deployment`'s `spec.replicas` differs from `spec.template.spec.containers`; placing `containers` directly under `Deployment.spec` makes the manifest invalid against the schema. Validly indented YAML can still be invalid for the Kubernetes API.
 
-## 6. `status`: trạng thái mà hệ thống quan sát được
+## 6. `status`: The State Observed by the System
 
-`status` phản ánh việc Kubernetes **đã thực hiện đến đâu** so với `spec`; nó được cập nhật qua các vòng đối soát và không nhất thiết thay đổi tức thời sau khi `kubectl apply` thành công.
+`status` reflects **how far Kubernetes has progressed** compared to `spec`; it is updated through reconciliation loops and does not necessarily change immediately after `kubectl apply` succeeds.
 
-| Manifest mong muốn (`spec`) | Trạng thái quan sát (`status`) |
+| Desired Manifest (`spec`) | Observed State (`status`) |
 |---|---|
-| `Deployment.spec.replicas: 3` | Deployment có thể báo `status.readyReplicas: 2` trong lúc Pod thứ ba chưa sẵn sàng. |
-| Mẫu Pod `spec.template.spec.containers` chỉ định image mới. | Controller cập nhật ReplicaSet/Pod dần dần; `status.conditions` mô tả tiến trình và lỗi. |
-| Pod có container và cấu hình chạy hợp lệ. | `Pod.status.phase`, `Pod.status.conditions` và `containerStatuses` cho biết thông tin điều hành quan sát được. |
-| PVC yêu cầu dung lượng lưu trữ. | PVC có thể ở `Pending` hoặc `Bound`, tùy tình trạng cấp phát và gắn volume. |
+| `Deployment.spec.replicas: 3` | The Deployment may report `status.readyReplicas: 2` while the third Pod is not yet ready. |
+| Pod template `spec.template.spec.containers` specifies a new image. | The controller updates ReplicaSets/Pods gradually; `status.conditions` describes progress and errors. |
+| Pod has valid containers and runtime configuration. | `Pod.status.phase`, `Pod.status.conditions`, and `containerStatuses` provide observed operational information. |
+| PVC requests storage capacity. | The PVC may be `Pending` or `Bound`, depending on volume provisioning and binding status. |
 
-Nhiều tài nguyên có **status subresource** (`/status`) để thành phần được cấp quyền cập nhật trạng thái độc lập với cấu hình mong muốn. Vì vậy **không nên thêm `status` vào manifest ứng dụng rồi kỳ vọng `kubectl apply` sẽ ép Kubernetes coi object là Ready**. Dữ liệu `status` chỉ có ý nghĩa khi hiểu nguồn cập nhật và thời điểm quan sát.
+Many resources have a **status subresource** (`/status`) so authorized components can update status independently of desired configuration. Therefore, **do not add `status` to an application manifest expecting `kubectl apply` to force Kubernetes to treat the object as Ready**. `status` data is meaningful only when you understand its update source and observation time.
 
-Một số controller dùng `status.observedGeneration` để ghi nhận generation cấu hình mà chúng đã quan sát/xử lý. Nếu `metadata.generation` lớn hơn `status.observedGeneration`, controller có thể chưa bắt kịp thay đổi mới; nhưng **bằng generation không bảo đảm workload đã sẵn sàng** — còn cần xem `conditions`, `readyReplicas` và sức khỏe thật của ứng dụng. Không phải mọi kind đều có trường `observedGeneration`.
+Some controllers use `status.observedGeneration` to record the configuration generation they have observed/processed. If `metadata.generation` is greater than `status.observedGeneration`, the controller may not yet have caught up to the new change; however, **equal generations do not guarantee the workload is ready** — you still need to inspect `conditions`, `readyReplicas`, and actual application health. Not every kind has an `observedGeneration` field.
 
-### Dòng đối soát từ `spec` đến `status`
+### Reconciliation Flow from `spec` to `status`
 
 ```mermaid
 flowchart LR
-    A["Manifest YAML\napiVersion + kind + metadata + spec"] --> B["kubectl / API request"]
+    A["YAML Manifest\napiVersion + kind + metadata + spec"] --> B["kubectl / API request"]
     B --> C["API server\nAuthn/Authz + admission + validation"]
-    C --> D["Lưu object trong etcd"]
+    C --> D["Store object in etcd"]
     D --> E["Controller / scheduler / kubelet"]
-    E --> F["Workload và trạng thái thực tế"]
-    F --> G["Cập nhật status qua API"]
+    E --> F["Workload and actual state"]
+    F --> G["Update status via API"]
     G --> D
-    D -.->|watch và đối soát tiếp| E
+    D -.->|watch and continue reconciling| E
 ```
 
-API server có thể áp dụng **defaulting** và các admission policy khi nhận object, nên dữ liệu đọc lại có thể có thêm giá trị mặc định. Controller liên tục quan sát sự chênh lệch giữa trạng thái mong muốn và thực tế; đây là cơ chế trung tâm của Kubernetes, đồng thời giải thích vì sao vừa `apply` xong chưa chắc Pod hoặc Service đã sẵn sàng phục vụ.
+The API server may apply **defaulting** and admission policies when receiving an object, so reading it back may include additional default values. Controllers continuously watch for differences between desired and actual state; this is the central mechanism of Kubernetes, and it also explains why right after `apply`, Pods or Services are not guaranteed to be ready to serve.
 
-## 7. Ví dụ hoàn chỉnh: một Deployment và một Service
+## 7. Complete Example: One Deployment and One Service
 
-Giả sử namespace `demo` **đã tồn tại** và bạn muốn ứng dụng web chạy hai Pod, truy cập nội bộ qua Service tên `web-demo`. Manifest sau là một tệp `web-demo.yaml` chứa **hai tài liệu YAML**, ngăn cách bằng `---`:
+Assume the `demo` namespace **already exists** and you want a web application running two Pods, accessed internally via a Service named `web-demo`. The following manifest is a `web-demo.yaml` file containing **two YAML documents**, separated by `---`:
 
 ```yaml
 apiVersion: apps/v1
@@ -242,21 +242,21 @@ spec:
       targetPort: http
 ```
 
-Điểm cần đọc đúng:
+Key points to read accurately:
 
-1. Deployment dùng `apps/v1`, Service dùng `v1`: **mỗi tài liệu YAML là một API object** với GVK riêng; hai object được phép cùng tên `web-demo` trong một namespace vì khác loại tài nguyên.
-2. `Deployment.spec.replicas: 2` là số Pod mong muốn; Deployment controller quản lý ReplicaSet và Pod để tiến tới số đó.
-3. `Deployment.spec.selector.matchLabels.app` phải khớp với nhãn `spec.template.metadata.labels.app`; nếu không, Deployment không thể quản lý đúng Pod. Nhãn ở **Deployment.metadata.labels** chỉ gắn lên bản thân Deployment, không tự truyền xuống Pod.
-4. `Service.spec.selector.app` chọn **các Pod** mang `app: web-demo`; nó không dùng `metadata.labels` của Deployment làm bộ chọn trực tiếp.
-5. `containerPort: 80` là thông tin cổng của container; `Service.spec.ports[].port: 80` là cổng Service; `targetPort: http` trỏ đến **cổng có tên `http`** trong Pod. `ClusterIP` cung cấp điểm truy cập nội bộ trong cluster.
-6. `readinessProbe` báo Pod có sẵn sàng nhận lưu lượng hay chưa. Pod chưa Ready thường không được đưa vào tập endpoint sẵn sàng của Service trong cấu hình thông thường.
-7. Không có `status` trong cả hai tài liệu: Kubernetes sẽ tự cập nhật trạng thái thực tế sau khi API chấp nhận yêu cầu.
+1. Deployment uses `apps/v1`, Service uses `v1`: **each YAML document is an API object** with its own GVK; two objects are allowed to share the name `web-demo` in the same namespace because they are different resource types.
+2. `Deployment.spec.replicas: 2` is the desired number of Pods; the Deployment controller manages ReplicaSets and Pods to converge toward that count.
+3. `Deployment.spec.selector.matchLabels.app` must match the `spec.template.metadata.labels.app` label; otherwise, the Deployment cannot properly manage its Pods. Labels in **Deployment.metadata.labels** apply only to the Deployment itself and do not automatically propagate to Pods.
+4. `Service.spec.selector.app` selects **Pods** carrying `app: web-demo`; it does not directly use the Deployment's `metadata.labels` as a selector.
+5. `containerPort: 80` is container port metadata; `Service.spec.ports[].port: 80` is the Service port; `targetPort: http` points to the **port named `http`** in the Pod. `ClusterIP` provides an internal access endpoint within the cluster.
+6. `readinessProbe` reports whether the Pod is ready to receive traffic. Unready Pods are typically excluded from the Service's ready endpoint set under normal configurations.
+7. Neither document contains `status`: Kubernetes will automatically update the observed state after the API accepts the request.
 
-Trong môi trường thật, nên chốt image theo digest, quy định đầy đủ tài nguyên, bảo mật container, chính sách rollout và lựa chọn Storage/Network theo yêu cầu; ví dụ trên ưu tiên minh họa chính xác **vị trí các trường**.
+In real environments, pin images by digest, properly define resources, container security, rollout policies, and Storage/Network choices according to requirements; the example above prioritizes accurately illustrating **field locations**.
 
-### Minh họa thông tin trạng thái được trả về
+### Illustrating Returned Status Information
 
-Giả sử Deployment đã chạy ổn định, một phần kết quả của `kubectl get deployment web-demo -n demo -o yaml` **có thể** giống dưới đây (số liệu và các trường thay đổi theo thời điểm/cluster):
+Suppose the Deployment is running steadily; part of the output of `kubectl get deployment web-demo -n demo -o yaml` **might** look like the following (numbers and fields vary by time/cluster):
 
 ```yaml
 apiVersion: apps/v1
@@ -267,7 +267,7 @@ metadata:
   generation: 1
 spec:
   replicas: 2
-  # ... selector, template và các trường khác ...
+  # ... selector, template, and other fields ...
 status:
   observedGeneration: 1
   replicas: 2
@@ -279,13 +279,13 @@ status:
       reason: MinimumReplicasAvailable
 ```
 
-Đây là **trích đoạn minh họa**, không phải manifest cần áp dụng. Nếu rollout chưa hoàn thành, `status.readyReplicas` có thể nhỏ hơn `spec.replicas`, `observedGeneration` có thể chậm hơn `metadata.generation`, và `conditions` sẽ cho biết các dấu hiệu liên quan. Với Service, status có thể rất ít thông tin khi dùng `ClusterIP`, còn loại `LoadBalancer` có thể được cập nhật `status.loadBalancer` sau khi cấp địa chỉ.
+This is an **illustrative excerpt**, not a manifest to apply. If a rollout is not yet complete, `status.readyReplicas` may be less than `spec.replicas`, `observedGeneration` may lag behind `metadata.generation`, and `conditions` will show relevant indicators. For Services, `status` may contain very little information when using `ClusterIP`, whereas a `LoadBalancer` type may get `status.loadBalancer` updated after an address is provisioned.
 
-## 8. Đọc schema và kiểm tra trước khi triển khai
+## 8. Reading Schemas and Validating Before Deployment
 
-Thao tác bên dưới được chia rõ giữa **kiểm tra** và **thay đổi cluster**. Luôn kiểm tra context đang dùng trước khi áp dụng manifest; ví dụ yêu cầu namespace `demo` tồn tại và bạn có quyền truy cập tương ứng.
+The operations below are clearly separated between **inspection** and **cluster modification**. Always verify the active context before applying manifests; the example requires the `demo` namespace to exist and that you have appropriate access permissions.
 
-**Bước 1 — Xác định cluster/context và schema (chỉ đọc):**
+**Step 1 — Verify cluster/context and schema (read-only):**
 
 ```bash
 kubectl config current-context
@@ -295,43 +295,43 @@ kubectl explain deployment.spec.template.spec.containers --api-version=apps/v1
 kubectl explain service.spec --api-version=v1
 ```
 
-Nếu `kubectl get namespace demo` cho biết namespace chưa tồn tại, hãy **tạo trước khi kiểm tra với API server**, nhưng chỉ trên cluster lab bạn được phép thay đổi:
+If `kubectl get namespace demo` indicates the namespace does not exist yet, **create it before checking against the API server**, but only on a lab cluster you are permitted to modify:
 
 ```bash
 kubectl create namespace demo
 ```
 
-Nếu không có quyền tạo namespace, hãy dùng namespace lab đã được cấp và sửa `metadata.namespace` tương ứng trong cả hai tài liệu YAML.
+If you do not have permission to create a namespace, use an assigned lab namespace and update `metadata.namespace` accordingly in both YAML documents.
 
-**Bước 2 — Kiểm tra manifest cục bộ và thông qua API server:**
+**Step 2 — Validate the manifest locally and via the API server:**
 
 ```bash
-# Kiểm tra tạo object thử ở phía client; không lưu object vào cluster.
+# Client-side dry-run object creation check; does not persist the object to the cluster.
 kubectl apply --dry-run=client -f web-demo.yaml -o yaml
 
-# Kiểm tra qua API server (bao gồm validation/admission tùy môi trường),
-# không lưu thay đổi bền vững; vẫn cần quyền và namespace hợp lệ.
+# Check via the API server (including validation/admission depending on the environment),
+# does not persist changes; still requires valid permissions and namespace.
 kubectl apply --dry-run=server -f web-demo.yaml
 
-# Xem khác biệt dự kiến. Mã thoát 1 có thể chỉ ra có sự khác biệt.
+# Preview planned differences. Exit code 1 may indicate differences exist.
 kubectl diff -f web-demo.yaml
 ```
 
-`--dry-run=client` không thể thay thế toàn bộ kiểm tra của API server, webhook, quota hay chính sách của cluster. `--dry-run=server` có thể thất bại nếu admission webhook không hỗ trợ dry-run hoặc quyền RBAC không đủ; việc dry-run qua API cũng không chứng minh ứng dụng chạy khỏe sau triển khai.
+`--dry-run=client` cannot replace full API server, webhook, quota, or cluster policy checks. `--dry-run=server` may fail if an admission webhook does not support dry-run or RBAC permissions are insufficient; passing a server dry-run also does not prove the application will run healthily after deployment.
 
-**Bước 3 — Chỉ thực hiện trên môi trường lab được phép thay đổi:**
+**Step 3 — Execute only on a lab environment permitted for modification:**
 
 ```bash
-# Tạo/cập nhật hai object được khai báo.
+# Create/update the two declared objects.
 kubectl apply -f web-demo.yaml
 
-# Chờ Deployment rollout theo giới hạn thời gian đã chọn.
+# Wait for the Deployment rollout within the chosen timeout.
 kubectl rollout status deployment/web-demo -n demo --timeout=120s
 ```
 
-`kubectl apply` là thao tác **ghi** có thể thay đổi workload thật; tuyệt đối đối chiếu context/namespace và xem diff trước khi áp dụng trên cluster quan trọng.
+`kubectl apply` is a **write** operation that can alter live workloads; strictly double-check context/namespace and review the diff before applying on important clusters.
 
-**Bước 4 — Quan sát trạng thái sau triển khai (chỉ đọc):**
+**Step 4 — Observe post-deployment status (read-only):**
 
 ```bash
 kubectl get deployment web-demo -n demo -o wide
@@ -342,41 +342,41 @@ kubectl get service web-demo -n demo -o yaml
 kubectl get endpointslices -n demo -l kubernetes.io/service-name=web-demo
 ```
 
-`kubectl get -o yaml` cho thấy **object hiện tại** từ API, gồm các trường mặc định và trạng thái hệ thống; `kubectl describe` tóm tắt trạng thái/sự kiện hỗ trợ chẩn đoán; `EndpointSlice` giúp quan sát endpoint được Service sử dụng. Các lệnh không trực tiếp đo chất lượng phản hồi của ứng dụng nên cần bổ sung kiểm thử phù hợp.
+`kubectl get -o yaml` shows the **current object** from the API, including default fields and system status; `kubectl describe` summarizes status/events to aid diagnostics; `EndpointSlice` helps inspect endpoints used by the Service. These commands do not directly measure application response quality, so supplement them with appropriate testing.
 
-## 9. Các lỗi phổ biến khi viết manifest
+## 9. Common Mistakes When Writing Manifests
 
-| Triệu chứng | Nguyên nhân có thể gặp | Cách kiểm tra/sửa |
+| Symptom | Possible Cause | How to Check/Fix |
 |---|---|---|
-| `no matches for kind ... in version ...` | Sai `kind`, dùng `apiVersion` không được phục vụ, hoặc CRD chưa được cài. | Dùng `kubectl api-resources`, `kubectl api-versions`, đối chiếu GVK tài nguyên. |
-| API báo `unknown field`, `strict decoding error` hoặc lỗi kiểu dữ liệu. | Sai thụt lề, sai vị trí trường (`containers` nhầm cấp), tên field hoặc kiểu giá trị. | `kubectl explain` theo đường dẫn và kiểm tra schema với server-side dry-run. |
-| `namespaces "demo" not found` | Namespace đích chưa tồn tại. | Kiểm tra `kubectl get ns demo`; tạo trong môi trường được phép hoặc đổi namespace đúng. |
-| Deployment có `READY 0/2` dù apply thành công. | Pod chưa Ready, image không kéo được, thiếu tài nguyên, selector/template sai hoặc lỗi ứng dụng. | Kiểm tra `kubectl describe deployment/pod`, Pod events, logs, readiness và quota. |
-| Service tồn tại nhưng không có endpoint sẵn sàng. | `Service.spec.selector` không khớp nhãn Pod, Pod chưa Ready hoặc sai namespace. | So sánh `spec.selector` với nhãn Pod và đọc EndpointSlice. |
-| Sửa `status` trong tệp nhưng không thay đổi tình trạng thật. | `status` do hệ thống quản lý, không phải lệnh buộc Pod trở thành Ready. | Sửa nguyên nhân tại `spec`/hạ tầng/ứng dụng, rồi quan sát controller cập nhật trạng thái. |
-| Cập nhật Deployment bị từ chối vì trường bất biến. | Đổi `spec.selector` sau khi object đã tạo. | Xác định trường immutable và lập kế hoạch thay đổi tài nguyên phù hợp; tránh xóa/tạo lại tùy tiện. |
-| Manifest sao chép từ `get -o yaml` chứa metadata lạ. | Copy cả `uid`, `resourceVersion`, `managedFields`, `status`. | Chỉ giữ các trường cấu hình cần quản lý; để API server cấp lại metadata hệ thống. |
+| `no matches for kind ... in version ...` | Wrong `kind`, unsupported `apiVersion`, or CRD not installed. | Use `kubectl api-resources`, `kubectl api-versions`, and verify the resource GVK. |
+| API reports `unknown field`, `strict decoding error`, or data type error. | Wrong indentation, wrong field placement (`containers` at wrong level), field name, or value type. | Run `kubectl explain` along the path and check schema with server-side dry-run. |
+| `namespaces "demo" not found` | Target namespace does not exist. | Check `kubectl get ns demo`; create in a permitted environment or switch to the right namespace. |
+| Deployment shows `READY 0/2` despite successful apply. | Pods not Ready, image pull failure, insufficient resources, wrong selector/template, or app error. | Check `kubectl describe deployment/pod`, Pod events, logs, readiness, and quota. |
+| Service exists but has no ready endpoints. | `Service.spec.selector` does not match Pod labels, Pods not Ready, or wrong namespace. | Compare `spec.selector` with Pod labels and inspect EndpointSlices. |
+| Editing `status` in the file does not change actual state. | `status` is system-managed, not a command to force Pods Ready. | Fix the root cause in `spec`/infrastructure/application, then observe the controller update status. |
+| Deployment update rejected due to immutable field. | Changing `spec.selector` after the object was created. | Identify immutable fields and plan an appropriate resource change; avoid arbitrary delete/recreate. |
+| Manifest copied from `get -o yaml` contains unfamiliar metadata. | Copied `uid`, `resourceVersion`, `managedFields`, `status`. | Keep only managed configuration fields; let the API server assign system metadata. |
 
-### Quy tắc rà soát nhanh trước khi `apply`
+### Quick Pre-`apply` Checklist
 
-1. **Đúng GVK:** `apiVersion` và `kind` có được API server hỗ trợ và thuộc đúng tài nguyên cần tạo?
-2. **Đúng danh tính:** `metadata.name` và `metadata.namespace` có đúng môi trường, có bỏ namespace với cluster-scoped object?
-3. **Đúng schema:** các khóa trong `spec` có nằm đúng đường dẫn, đúng kiểu và đúng điều kiện cập nhật không?
-4. **Đúng liên kết:** các selector có khớp nhãn Pod/template, tên cổng Service có khớp tên cổng container?
-5. **Đúng quyền và chính sách:** tài khoản thao tác có RBAC phù hợp, request có qua validation/admission/quota không?
-6. **Đúng cách quan sát:** sau triển khai sẽ kiểm tra `status`, conditions, events và sức khỏe ứng dụng bằng gì?
+1. **Correct GVK:** Are `apiVersion` and `kind` supported by the API server and matching the resource to create?
+2. **Correct identity:** Are `metadata.name` and `metadata.namespace` right for the environment, and is namespace omitted for cluster-scoped objects?
+3. **Correct schema:** Are keys under `spec` at the right path, with the right types and update constraints?
+4. **Correct linkage:** Do selectors match Pod/template labels, and do Service port names match container port names?
+5. **Correct permissions and policies:** Does the operating account have appropriate RBAC, and does the request pass validation/admission/quotas?
+6. **Correct observation plan:** After deployment, what will you check for `status`, conditions, events, and application health?
 
-## 10. Câu hỏi tự luyện
+## 10. Self-Study Questions
 
-1. `apiVersion: apps/v1` khác gì `image: nginx:1.27`? Vì sao `Deployment` không khai báo với `apiVersion: v1`?
-2. Trong một Deployment, điểm khác nhau giữa `metadata.labels`, `spec.selector.matchLabels` và `spec.template.metadata.labels` là gì?
-3. Có thể khai báo `status.readyReplicas: 3` để buộc ba Pod sẵn sàng không? Vì sao?
-4. Một Service có `selector: {app: frontend}`, còn các Pod chỉ có `app: backend`. Điều gì xảy ra và cần sửa phần nào?
-5. Vì sao `kubectl apply --dry-run=server` thành công vẫn chưa chứng minh rollout và endpoint ứng dụng hoạt động tốt?
-6. ConfigMap có nhất thiết phải có `spec` và `status` như Deployment không?
+1. How does `apiVersion: apps/v1` differ from `image: nginx:1.27`? Why is a `Deployment` not declared with `apiVersion: v1`?
+2. In a Deployment, what is the difference between `metadata.labels`, `spec.selector.matchLabels`, and `spec.template.metadata.labels`?
+3. Can you declare `status.readyReplicas: 3` to force three Pods to become ready? Why or why not?
+4. A Service has `selector: {app: frontend}`, while Pods only have `app: backend`. What happens and what needs to be fixed?
+5. Why does a successful `kubectl apply --dry-run=server` not prove that rollout and application endpoints work properly?
+6. Must a ConfigMap have `spec` and `status` like a Deployment?
 
-**Gợi ý đáp án:** (1) `apps/v1` là schema API của Deployment, còn `nginx:1.27` là image tag; Deployment thuộc nhóm `apps`. (2) Nhãn trên Deployment định danh chính Deployment; selector chọn Pod; nhãn trên Pod template phải khớp selector. (3) Không, controller cập nhật status theo trạng thái quan sát. (4) Service không chọn được các Pod đó; cần thống nhất nhãn Pod và selector đúng ý đồ. (5) Dry-run kiểm tra yêu cầu API, chưa chạy containers, readiness hay lưu lượng thật. (6) Không: ConfigMap thường dùng `data`/`binaryData` và không có `spec`/`status` như Deployment.
+**Answer Hints:** (1) `apps/v1` is the Deployment's API schema, while `nginx:1.27` is an image tag; Deployment belongs to the `apps` group. (2) Labels on the Deployment identify the Deployment itself; the selector chooses Pods; labels on the Pod template must match the selector. (3) No, controllers update status according to observed state. (4) The Service selects none of those Pods; align Pod labels and the selector with your intent. (5) Dry-run checks the API request, without running containers, readiness, or live traffic. (6) No: ConfigMap typically uses `data`/`binaryData` and does not have `spec`/`status` like Deployment.
 
-## Kết luận
+## Conclusion
 
-Khi đọc một manifest, hãy đi theo thứ tự: **`apiVersion` + `kind` cho biết kiểu API**, **`metadata` cho biết danh tính và các nhãn**, **`spec` khai báo điều mong muốn** nếu kiểu đó hỗ trợ, còn **`status` phản ánh điều Kubernetes quan sát được** nếu kiểu đó cung cấp. Đọc đúng ranh giới này giúp triển khai lặp lại, phân tích chênh lệch giữa cấu hình và thực tế, và vận hành workload an toàn trên Kubernetes.
+When reading a manifest, follow this order: **`apiVersion` + `kind` tell you the API type**, **`metadata` gives the identity and labels**, **`spec` declares what is desired** if the type supports it, and **`status` reflects what Kubernetes observes** if the type provides it. Reading these boundaries accurately enables repeatable deployments, analysis of gaps between configuration and reality, and safe workload operations on Kubernetes.

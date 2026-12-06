@@ -1,14 +1,14 @@
-# Thiết kế ranh giới đối tượng nghiệp vụ thay vì nối mọi bảng thành đồ thị
+# Designing Domain Object Boundaries Instead of Wiring Every Table into a Graph
 
-Một cơ sở dữ liệu quan hệ thường có nhiều bảng liên kết bằng khóa ngoại. Khi chuyển schema sang JPA, cách làm dễ gặp là khai báo `@OneToMany`, `@ManyToOne`, `@OneToOne` hoặc `@ManyToMany` cho **mọi khóa ngoại**, rồi để mỗi entity có thể điều hướng sang hàng loạt entity khác. Kết quả là một đồ thị đối tượng ngày càng lớn: từ khách hàng sang đơn hàng, từ đơn hàng sang sản phẩm, nhà cung cấp, kho, thanh toán và ngược trở lại.
+A relational database typically has many tables linked by foreign keys. When translating a schema to JPA, a common habit is declaring `@OneToMany`, `@ManyToOne`, `@OneToOne`, or `@ManyToMany` for **every foreign key**, letting every entity navigate to dozens of other entities. The result is an ever-growing object graph: from customer to orders, from orders to products, suppliers, warehouses, payments, and back again.
 
-JPA **không bắt buộc** mô hình đối tượng phải chứa một mối liên kết ở cả hai chiều cho mọi quan hệ trong database. Thiết kế tốt bắt đầu từ câu hỏi nghiệp vụ: **những dữ liệu nào phải được kiểm soát và thay đổi cùng nhau để giữ đúng một quy tắc nhất quán?** Câu trả lời giúp xác định **ranh giới aggregate (cụm đối tượng nghiệp vụ)**, trách nhiệm của từng entity và cách tham chiếu tới những aggregate khác.
+JPA **does not require** the object model to contain a bidirectional link for every relationship in the database. Good design starts with a business question: **which data must be controlled and changed together to uphold a consistency rule?** The answer helps define **aggregate boundaries (business object clusters)**, each entity's responsibilities, and how to reference other aggregates.
 
-Bài học thuộc phần **Quan hệ thực thể** này hướng dẫn cách giữ quan hệ JPA ở nơi thực sự cần, dùng định danh để liên kết các phần nghiệp vụ độc lập, và tổ chức truy vấn đọc mà không cần biến toàn bộ schema thành một đồ thị entity.
+This lesson in the **Entity Relationships** section guides how to keep JPA associations only where genuinely needed, use identifiers to link independent business parts, and organize read queries without turning the entire schema into a single entity graph.
 
-## 1. Vì sao không nên ánh xạ mọi foreign key thành quan hệ JPA?
+## 1. Why Should You Not Map Every Foreign Key as a JPA Relationship?
 
-Giả sử hệ thống bán hàng có schema liên kết như sau:
+Suppose a sales system has the following linked schema:
 
 ```mermaid
 flowchart LR
@@ -22,91 +22,91 @@ flowchart LR
     SH --> W["Warehouse"]
 ```
 
-Sơ đồ trên **hợp lý ở mức dữ liệu quan hệ**: nó thể hiện các bảng cần tham chiếu nhau. Nhưng nếu tất cả cạnh đều trở thành trường object trong entity, thậm chí nhiều cạnh được khai báo hai chiều, một dòng code như `customer.getOrders().get(0).getLines().get(0).getProduct().getSupplier()` có thể kéo một chuỗi truy vấn và kết nối các phần nghiệp vụ vốn cần phát triển độc lập.
+The diagram above is **sensible at the relational data level**: it shows which tables need to reference one another. Yet if every edge becomes an object field on entities—and many edges are declared bidirectionally—a line like `customer.getOrders().get(0).getLines().get(0).getProduct().getSupplier()` can trigger a chain of queries and couple business areas that ought to evolve independently.
 
-Các hệ quả thường gặp:
+Common consequences:
 
-- **Đồ thị object phình to:** việc tải một entity vô tình đi qua nhiều quan hệ và materialize dữ liệu không cần thiết.
-- **N+1 query:** duyệt collection và lazy association trong vòng lặp có thể phát thêm nhiều SQL.
-- **Khó kiểm soát transaction:** một luồng cập nhật phải hiểu các entity và vòng đời ở nhiều chức năng khác nhau.
-- **Cascade nguy hiểm:** dùng `CascadeType.ALL` bừa bãi khiến thao tác xóa hoặc lưu một entity ảnh hưởng sang dữ liệu được quản lý bởi nghiệp vụ khác.
-- **Ràng buộc mã nguồn chặt:** sửa bảng/model của catalog có thể buộc thay đổi entity của đơn hàng dù nghiệp vụ đơn hàng chỉ cần mã sản phẩm.
-- **Vấn đề JSON serialization:** API trả entity trực tiếp dễ kích hoạt lazy loading, đệ quy quan hệ hai chiều hoặc rò dữ liệu ngoài ý muốn.
-- **Khó diễn đạt quy tắc nghiệp vụ:** các setter và collection công khai khiến mã ở bất kỳ đâu cũng có thể sửa một phần đồ thị mà không đi qua quy tắc nhất quán.
+- **Bloated object graphs:** loading one entity inadvertently traverses multiple relationships and materializes unneeded data.
+- **N+1 queries:** iterating collections and lazy associations in loops can issue numerous extra SQL queries.
+- **Hard-to-control transactions:** a single update flow must understand entities and lifecycles across disparate features.
+- **Dangerous cascades:** indiscriminately using `CascadeType.ALL` causes deleting or saving one entity to impact data managed by another business area.
+- **Tight source-code coupling:** modifying a catalog table/model can force changes to order entities even though order logic only needs a product ID.
+- **JSON serialization issues:** APIs returning entities directly easily trigger lazy loading, bidirectional relationship recursion, or unintended data leaks.
+- **Difficulty enforcing business rules:** public setters and collections let code anywhere modify part of the graph without passing through consistency rules.
 
-Điểm cần phân biệt: **khóa ngoại trong database biểu diễn toàn vẹn tham chiếu; quan hệ object trong JPA biểu diễn cách mô hình Java điều hướng và quản lý vòng đời**. Hai vai trò liên quan nhưng không bắt buộc có ánh xạ một-một.
+Key distinction: **foreign keys in the database express referential integrity; object relationships in JPA express how the Java model navigates and manages lifecycles**. Both roles are related, yet do not require a one-to-one mapping.
 
-## 2. Ba lớp khái niệm cần tách biệt
+## 2. Three Conceptual Layers to Keep Separate
 
-| Khái niệm | Trả lời câu hỏi gì? | Ví dụ |
+| Concept | What question does it answer? | Example |
 |---|---|---|
-| **Quan hệ trong DB** | Bản ghi nào có thể tham chiếu bản ghi nào và cần constraint nào? | `orders.customer_id` có thể có FK tới `customers.id` |
-| **Quan hệ trong JPA** | Từ object này cần điều hướng sang object nào, fetch/cascade ra sao? | `Order.lines` là `@OneToMany` tới `OrderLine` |
-| **Ranh giới aggregate** | Những object nào phải được thay đổi nhất quán trong một đơn vị nghiệp vụ? | `Order` cùng `OrderLine` tạo thành một aggregate |
+| **DB relationship** | Which record can reference which record, and what constraints are needed? | `orders.customer_id` can have an FK to `customers.id` |
+| **JPA relationship** | From this object, which objects do we need to navigate to, and how should fetch/cascade behave? | `Order.lines` is `@OneToMany` to `OrderLine` |
+| **Aggregate boundary** | Which objects must change consistently within one business unit of work? | `Order` together with `OrderLine` forms an aggregate |
 
 ### 2.1. Entity
 
-Một **entity** có identity và vòng đời. Ví dụ `Order` tồn tại với một ID ổn định dù tên trạng thái, địa chỉ giao hàng hoặc các dòng hàng thay đổi. Trong JPA, entity thường được khai báo `@Entity` và có `@Id`.
+An **entity** has identity and lifecycle. For instance, `Order` exists with a stable ID even as status names, shipping addresses, or order lines change. In JPA, entities are typically annotated with `@Entity` and have `@Id`.
 
-### 2.2. Value object
+### 2.2. Value Object
 
-Một **value object** được xác định chủ yếu bằng giá trị, ví dụ `Money` hoặc `ShippingAddress`. Nếu không có identity và vòng đời riêng, nó có thể là lớp `@Embeddable` hoặc một kiểu Java phù hợp, thay vì entity độc lập.
+A **value object** is defined primarily by its values, such as `Money` or `ShippingAddress`. Without independent identity and lifecycle, it can be an `@Embeddable` class or suitable Java type instead of an independent entity.
 
-### 2.3. Aggregate và aggregate root
+### 2.3. Aggregate and Aggregate Root
 
-**Aggregate** là một nhóm entity/value object được đối xử như **một ranh giới nhất quán nghiệp vụ**. **Aggregate root** là điểm vào để thay đổi các thành viên trong nhóm.
+An **aggregate** is a cluster of entities/value objects treated as **a business consistency boundary**. The **aggregate root** is the entry point for modifying members of the cluster.
 
-Ví dụ:
+Example:
 
-- `Order` là root.
-- `OrderLine` là entity con thuộc đơn hàng; không nên bị tạo hoặc xóa bởi chức năng khác mà không thông qua `Order`.
-- `Customer` có identity và vòng đời riêng; đơn hàng chỉ cần biết `customerId` và có thể lưu snapshot thông tin tại lúc đặt.
-- `Product` thuộc catalog; đơn hàng cần `productId`, số lượng và đơn giá tại thời điểm đặt, không cần sở hữu vòng đời product.
+- `Order` is the root.
+- `OrderLine` is a child entity belonging to the order; it should not be created or deleted by other features bypassing `Order`.
+- `Customer` has its own identity and lifecycle; an order only needs `customerId` and can store snapshot details at order placement time.
+- `Product` belongs to the catalog; an order needs `productId`, quantity, and unit price at ordering time, without owning the product's lifecycle.
 
-**Aggregate không đồng nghĩa với một bảng**, và cũng không đồng nghĩa với một object graph khổng lồ. Một aggregate có thể ánh xạ nhiều bảng; một chức năng nghiệp vụ cũng có thể phải phối hợp nhiều aggregate.
+**An aggregate is not synonymous with one table**, nor is it synonymous with a giant object graph. One aggregate may map to multiple tables; one business operation may also need to coordinate multiple aggregates.
 
-### 2.4. Bounded context
+### 2.4. Bounded Context
 
-**Bounded context** là phạm vi mà một mô hình và ngôn ngữ nghiệp vụ có ý nghĩa nhất quán, ví dụ Ordering, Catalog, Inventory, Payments. Đây là ranh giới khái niệm rộng hơn một aggregate; một bounded context có thể chứa nhiều aggregate.
+A **bounded context** is the scope within which a model and business language hold consistent meaning, such as Ordering, Catalog, Inventory, or Payments. It is a broader conceptual boundary than an aggregate; a bounded context can contain multiple aggregates.
 
-Không nên nhầm: aggregate là **ranh giới nhất quán trong mô hình nghiệp vụ**, bounded context là **ranh giới của mô hình và ngôn ngữ**. Không thể cứ một bảng là một aggregate hoặc một module Java là một bounded context.
+Do not confuse them: an aggregate is a **consistency boundary in the domain model**, while a bounded context is a **model and language boundary**. You cannot equate every table to an aggregate or every Java module to a bounded context.
 
-## 3. Xác định ranh giới bằng bất biến nghiệp vụ
+## 3. Defining Boundaries via Business Invariants
 
-Một **bất biến (invariant)** là quy tắc phải luôn đúng ở thời điểm nghiệp vụ yêu cầu. Hãy liệt kê quy tắc trước khi vẽ quan hệ JPA.
+An **invariant** is a rule that must always hold true at required business points. List these rules before sketching JPA relationships.
 
-Với hệ thống bán hàng:
+For the sales system:
 
-| Quy tắc | Dữ liệu cần kiểm soát cùng nhau | Gợi ý ranh giới |
+| Rule | Data needing joint control | Suggested boundary |
 |---|---|---|
-| Đơn hàng được xác nhận phải có ít nhất một dòng | `Order` và `OrderLine` | Cùng aggregate |
-| Số lượng từng dòng phải lớn hơn 0 | `OrderLine` thuộc một đơn hàng | Kiểm soát qua root |
-| Tổng tiền phải phản ánh các dòng và giá chốt | Dòng hàng và tổng trong cùng đơn | Cùng aggregate hoặc tính theo dòng |
-| Sản phẩm có thể đổi tên/giá sau khi đơn đã đặt | `Product` và `Order` có vòng đời khác nhau | Hai aggregate độc lập; snapshot giá trong đơn |
-| Khách hàng đổi địa chỉ tài khoản không được sửa địa chỉ của đơn cũ | `Customer` và `Order` khác thời điểm hiệu lực | Hai aggregate; snapshot địa chỉ giao |
-| Một sản phẩm được dùng trong nhiều đơn | Product tồn tại độc lập với bất kỳ đơn nào | Không cascade `REMOVE` từ Order sang Product |
-| Trừ tồn kho phải tránh bán vượt số lượng | Inventory cần kiểm soát đồng thời riêng | Aggregate tồn kho hoặc dịch vụ đặt giữ hàng riêng |
+| A confirmed order must have at least one line | `Order` and `OrderLine` | Same aggregate |
+| Each line's quantity must be greater than 0 | `OrderLine` belonging to an order | Controlled through the root |
+| Total must reflect lines and locked-in prices | Lines and totals within the same order | Same aggregate or computed from lines |
+| A product may change name/price after an order is placed | `Product` and `Order` have different lifecycles | Two independent aggregates; snapshot price in order |
+| A customer changing account address must not alter past orders | `Customer` and `Order` differ in effective time | Two aggregates; snapshot shipping address |
+| One product is used across many orders | Product exists independently of any order | Do not cascade `REMOVE` from Order to Product |
+| Inventory deduction must avoid overselling | Inventory needs dedicated concurrency control | Separate inventory aggregate or stock reservation service |
 
-**Câu hỏi then chốt:** khi một nghiệp vụ thay đổi một object, đối tượng nào **bắt buộc phải cùng thay đổi trong cùng transaction nhất quán**?
+**Key question:** when a business action modifies one object, which other objects **must change together within the same consistent transaction**?
 
-Nếu một đối tượng có thể được thay đổi, tra cứu và quản lý độc lập mà không vi phạm bất biến của đối tượng kia, nó thường không cần nằm trong cùng aggregate.
+If an object can be modified, looked up, and managed independently without violating the other object's invariants, it generally does not belong in the same aggregate.
 
-### Không gộp quá nhiều để có “transaction lớn”
+### Do Not Lump Everything Together for a "Big Transaction"
 
-Một giao dịch đặt hàng có thể liên quan đến khách hàng, giá bán, số lượng tồn, thanh toán, vận chuyển. Điều đó không có nghĩa tất cả dữ liệu ấy thuộc một aggregate. Nhiều quy tắc có thể được thực hiện qua quy trình ứng dụng hoặc phối hợp sự kiện; các transaction cần được thiết kế cho từng ranh giới dữ liệu.
+Placing an order may involve customer, selling price, stock quantity, payment, and shipping. That does not mean all of that data belongs in one aggregate. Many rules can be executed via application workflows or event coordination; transactions should be designed per data boundary.
 
-Ngược lại, nếu một bất biến **thực sự** cần cập nhật đồng thời nhiều entity, tách chúng tùy tiện có thể tạo lỗi nhất quán. Ranh giới phải xuất phát từ quy tắc nghiệp vụ, không phải sở thích dùng ít `@OneToMany`.
+Conversely, if an invariant **genuinely** requires updating multiple entities atomically, splitting them arbitrarily can introduce consistency bugs. Boundaries must emerge from business rules, not a personal preference for using fewer `@OneToMany`s.
 
-## 4. Thiết kế ví dụ: Order là aggregate, Customer và Product là tham chiếu ngoài
+## 4. Example Design: Order as Aggregate, Customer and Product as External References
 
-Mô hình đề xuất:
+Proposed model:
 
 ```mermaid
 flowchart LR
     subgraph O["Order aggregate"]
       OR["SalesOrder (root)"]
       OL["OrderLine"]
-      OR -->|"sở hữu vòng đời"| OL
+      OR -->|"owns lifecycle"| OL
     end
     C["Customer aggregate"]
     P["Product aggregate"]
@@ -116,25 +116,25 @@ flowchart LR
     P -.->|"productId"| I
 ```
 
-Các mũi tên nét liền biểu diễn quan hệ object được quản lý trong aggregate. Mũi tên nét đứt diễn đạt **tham chiếu bằng định danh**, không buộc khai báo JPA association.
+Solid arrows denote object relationships managed inside the aggregate. Dashed arrows express **reference by identifier**, without requiring a JPA association declaration.
 
-Đối với một đơn hàng, ta cần:
+For an order, we need:
 
-- `SalesOrder.id`: định danh đơn.
-- `SalesOrder.customerId`: định danh khách hàng; có thể có FK nếu cùng database.
-- `SalesOrder.lines`: các `OrderLine` thuộc vòng đời của đơn.
-- `OrderLine.productId`: định danh sản phẩm độc lập.
-- `OrderLine.unitPrice`: **đơn giá đã chốt** tại lúc đặt hàng; không phụ thuộc product.price thay đổi về sau.
-- `Order.status`: trạng thái được thay đổi qua phương thức nghiệp vụ của root.
-- `@Version`: cơ sở kiểm soát đồng thời khi cập nhật root bằng JPA.
+- `SalesOrder.id`: order identifier.
+- `SalesOrder.customerId`: customer identifier; can have an FK if in the same database.
+- `SalesOrder.lines`: `OrderLine`s belonging to the order's lifecycle.
+- `OrderLine.productId`: independent product identifier.
+- `OrderLine.unitPrice`: **locked-in unit price** at ordering time; unaffected if `product.price` changes later.
+- `Order.status`: status mutated via root domain methods.
+- `@Version`: basis for optimistic concurrency control when updating the root via JPA.
 
-Thiết kế này cho phép vẫn có schema quan hệ với nhiều FK. Điều thay đổi là **API object và trách nhiệm quản lý**, không phải xóa các ràng buộc dữ liệu.
+This design still allows a relational schema with multiple FKs. What changes is **the object API and management responsibility**, not removing data constraints.
 
-## 5. Ánh xạ JPA trong ranh giới Order aggregate
+## 5. JPA Mapping Within the Order Aggregate Boundary
 
-Ví dụ dùng Java 17+, Jakarta Persistence 3.1 và provider hỗ trợ `GenerationType.UUID` (chẳng hạn Hibernate 6). Phần code minh họa quan hệ entity và tính nhất quán; repository/service Spring Data JPA được nêu riêng ở phần sau.
+The example uses Java 17+, Jakarta Persistence 3.1, and a provider supporting `GenerationType.UUID` (such as Hibernate 6). The code illustrates entity relationships and consistency; Spring Data JPA repositories/services are shown in a later section.
 
-### 5.1. Lớp aggregate root `SalesOrder`
+### 5.1. Aggregate Root Class `SalesOrder`
 
 ```java
 package demo.order;
@@ -241,16 +241,16 @@ public enum OrderStatus {
 }
 ```
 
-Những quyết định đáng chú ý:
+Notable decisions:
 
-- **`customerId` là `UUID`, không phải `Customer customer`.** Root không sở hữu vòng đời khách hàng.
-- **`lines` là quan hệ JPA** vì dòng hàng thuộc vòng đời đơn hàng và quy tắc xác nhận đơn.
-- **`cascade = ALL` chỉ nằm trong aggregate**: tạo/xóa đơn ảnh hưởng các dòng thuộc đơn. Không đặt cascade tương tự lên Customer hoặc Product.
-- **`getLines()` trả danh sách không cho chỉnh sửa trực tiếp**. Thay đổi phải qua hành vi của root, chẳng hạn `addLine`.
-- **`@Version` đặt trên root** để hỗ trợ optimistic locking khi root bị cập nhật. Việc chỉ sửa entity con có luôn làm version root thay đổi hay không phụ thuộc cách quản lý/SQL của provider; không mặc định đây là cơ chế khóa thay cho một chiến lược concurrency đã kiểm chứng.
-- **`total()` được tính từ các dòng**, tránh biến tổng và chi tiết thành hai nguồn dữ liệu trái ngược trong ví dụ. Nếu hệ thống lưu tổng để tối ưu, phải quản lý cập nhật cả hai trong cùng invariant.
+- **`customerId` is a `UUID`, not `Customer customer`.** The root does not own the customer's lifecycle.
+- **`lines` is a JPA relationship** because order lines belong to the order's lifecycle and order confirmation rule.
+- **`cascade = ALL` stays strictly inside the aggregate:** creating/deleting an order affects lines belonging to the order. Do not place similar cascades onto Customer or Product.
+- **`getLines()` returns an unmodifiable list.** Changes must pass through root behavior, such as `addLine`.
+- **`@Version` is placed on the root** to support optimistic locking when the root is updated. Whether editing only a child entity increments the root's version depends on provider management/SQL; do not assume this alone replaces a verified concurrency strategy.
+- **`total()` is computed from lines**, avoiding turning totals and line items into conflicting data sources in this example. If a system persists the total for optimization, both must be updated under the same invariant.
 
-### 5.2. Entity con `OrderLine`
+### 5.2. Child Entity `OrderLine`
 
 ```java
 package demo.order;
@@ -324,25 +324,25 @@ public class OrderLine {
 }
 ```
 
-Quan hệ `@ManyToOne` từ `OrderLine` tới `SalesOrder` là **liên kết nội bộ aggregate**, có vai trò thực tế trong ánh xạ FK `order_id`. Field `productId` vẫn là khóa vô hướng vì dòng đơn không chịu trách nhiệm cập nhật vòng đời của sản phẩm.
+The `@ManyToOne` relationship from `OrderLine` to `SalesOrder` is an **internal aggregate link**, serving a practical role in mapping the `order_id` FK. Field `productId` remains a scalar key because an order line is not responsible for updating a product's lifecycle.
 
-`@ManyToOne(fetch = LAZY)` nói với provider tránh tải order ngay khi đọc line trong các tình huống có thể hỗ trợ lazy; nhưng đây vẫn là hint theo đặc tả. Đừng dựa vào việc annotation chắc chắn triệt tiêu mọi SQL. Ngược lại, nếu không cấu hình fetch, nhiều association `@ManyToOne` có mặc định `EAGER` theo JPA, dễ gây tải ngoài ý muốn.
+`@ManyToOne(fetch = LAZY)` tells the provider to avoid loading the order immediately when reading a line where lazy loading is supported; yet per the specification this remains a hint. Do not rely on the annotation strictly eliminating all SQL. Conversely, omitting fetch configuration leaves many `@ManyToOne` associations defaulting to `EAGER` in JPA, easily causing unintended loads.
 
-Một vấn đề thực tế: lớp `OrderLine` nên chỉ được tạo qua root hoặc factory kiểm soát invariant. Constructor được để package-private nhằm biểu đạt ý đó; giới hạn truy cập Java **không phải biện pháp bảo mật DB**, mà là cách tổ chức mã theo sở hữu nghiệp vụ.
+A practical detail: `OrderLine` should only be instantiated via the root or an invariant-enforcing factory. The constructor is package-private to express that intent; Java access modifiers **are not a DB security measure**, rather a way to structure code around domain ownership.
 
-### 5.3. Tại sao có quan hệ hai chiều bên trong aggregate?
+### 5.3. Why Have a Bidirectional Relationship Inside the Aggregate?
 
-`SalesOrder.lines` giúp root nắm tập dòng, còn `OrderLine.order` giúp provider quản lý khóa ngoại. Với mapping `mappedBy = "order"`, phía `OrderLine.order` là **owning side** của quan hệ trong JPA. Vì vậy phương thức `addLine` phải tạo line với `order = this`; chỉ thêm một object child có trường order rỗng vào collection sẽ khiến mapping không nhất quán.
+`SalesOrder.lines` gives the root access to its lines, while `OrderLine.order` lets the provider manage the foreign key. With `mappedBy = "order"`, `OrderLine.order` is the **owning side** of the relationship in JPA. Thus `addLine` must construct the line with `order = this`; merely adding a child object with a null order field into the collection leaves the mapping inconsistent.
 
-Không có quy tắc mọi `@OneToMany` phải hai chiều. Nếu bài toán đơn giản hơn với ánh xạ một chiều hoặc value objects, có thể chọn giải pháp đó. Mục tiêu là giữ biểu diễn nhỏ và phục vụ invariant, chứ không tạo cặp getter trên mọi bảng.
+There is no rule that every `@OneToMany` must be bidirectional. If a problem is simpler with unidirectional mapping or value objects, you can choose that approach. The goal is keeping representations small and serving invariants, not adding getter pairs on every table.
 
-## 6. Schema quan hệ vẫn có foreign key
+## 6. Relational Schemas Still Keep Foreign Keys
 
-Một thiết kế hướng aggregate có thể giữ nguyên constraint để DB bảo vệ dữ liệu. DDL minh họa cho hệ quản trị có kiểu `UUID` như PostgreSQL:
+An aggregate-oriented design can retain constraints so the DB protects data. Illustrative DDL for a DBMS supporting `UUID` such as PostgreSQL:
 
 ```sql
--- Giả sử bảng customers và products đã tồn tại
--- với id kiểu UUID, nếu được quản lý trong cùng DB.
+-- Assume customers and products tables already exist
+-- with UUID id types, if managed in the same DB.
 
 CREATE TABLE orders (
     id         UUID PRIMARY KEY,
@@ -371,17 +371,17 @@ CREATE INDEX ix_order_lines_order
     ON order_lines (order_id);
 ```
 
-**Không khai báo `@ManyToOne Customer` không đồng nghĩa phải xóa FK `orders.customer_id`.** Nếu hai bảng thuộc cùng database và quyền vận hành cho phép, DB có thể kiểm tra tham chiếu ngay cả khi JPA chỉ ánh xạ `customerId` như thuộc tính đơn giản.
+**Omitting `@ManyToOne Customer` does not mean dropping the `orders.customer_id` FK.** If both tables live in the same database and operational ownership allows, the DB can verify references even when JPA maps `customerId` as a simple attribute.
 
-Nếu Customer và Order thuộc **hai database hoặc hai dịch vụ độc lập**, một FK vật lý xuyên database thường không có hoặc không phù hợp; lúc đó cần quy trình xác thực tham chiếu, sự kiện và xử lý nhất quán theo kiến trúc. Đừng ngầm giả định ràng buộc DB luôn tồn tại.
+If Customer and Order belong to **two separate databases or independent services**, a physical cross-database FK typically does not exist or is inappropriate; reference validation workflows, events, and architectural consistency handling are needed instead. Never implicitly assume DB constraints always exist.
 
-Cũng cần quyết định rõ liệu `order_lines.product_id` nên FK tới `products.id` hay không. Nếu Product cùng DB nhưng Catalog có chính sách xóa/sửa đặc biệt, FK có thể phù hợp. Nếu Catalog do dịch vụ riêng sở hữu, ID tham chiếu cần được xử lý bằng contract giữa các dịch vụ.
+Also decide explicitly whether `order_lines.product_id` should have an FK to `products.id`. If Product is in the same DB yet Catalog has special deletion/modification policies, an FK might fit. If Catalog is owned by a separate service, referenced IDs must be governed by inter-service contracts.
 
-## 7. Đặt giao dịch và hành vi tại aggregate root
+## 7. Placing Transactions and Behavior on the Aggregate Root
 
-Tầng application service điều phối các nguồn thông tin rồi yêu cầu aggregate thực hiện hành vi. Không để controller trực tiếp sửa `order.getLines()` hay gán `order.status` tùy ý.
+The application service layer coordinates data sources and then asks the aggregate to perform behavior. Do not let controllers directly mutate `order.getLines()` or assign `order.status` arbitrarily.
 
-Ví dụ với Spring Data JPA:
+Example with Spring Data JPA:
 
 ```java
 package demo.order;
@@ -394,7 +394,7 @@ public interface SalesOrderRepository
 }
 ```
 
-Giả sử một thành phần đáng tin cậy đã xác minh giá bán và quyền đặt hàng, nó chuyển thông tin vào command:
+Suppose a trusted component has verified selling prices and ordering eligibility, passing details into a command:
 
 ```java
 package demo.order;
@@ -445,34 +445,34 @@ public class PlaceOrderService {
 }
 ```
 
-Mỗi `PricedLine` trong ví dụ phải xuất phát từ **quy trình định giá và kiểm tra quyền đáng tin cậy**, không nhận nguyên vẹn giá từ HTTP request của người dùng. Trường hợp giá/chiết khấu có hiệu lực theo thời gian cần lưu snapshot hoặc mã báo giá và chính sách kiểm tra tương ứng.
+Each `PricedLine` in the example must originate from a **trusted pricing and authorization workflow**, never accepting raw prices directly from a user's HTTP request. Where prices/discounts are time-bound, store snapshots or quote codes with matching validation policies.
 
-Service làm ba việc: tạo root, gọi hành vi trong ranh giới root, rồi lưu qua repository. Không có dòng nào sửa Product hoặc Customer khi tạo đơn.
+The service does three things: creates the root, invokes behavior within the root's boundary, and saves via the repository. No line modifies Product or Customer during order creation.
 
-Với một entity mới, `save()` thường đi tới `persist()` theo cơ chế nhận diện mới của Spring Data JPA; quan hệ con được lưu nhờ cascade của aggregate. Các chi tiết SQL có thể phát tại `flush/commit`. `@Transactional` quản lý transaction của nguồn dữ liệu được cấu hình; nó **không tự biến lời gọi tới hệ thống ngoài thành một transaction nguyên tử**.
+For a new entity, `save()` typically routes to `persist()` under Spring Data JPA's new-entity detection; child associations save via aggregate cascade. SQL details may execute at `flush/commit`. `@Transactional` manages the configured datasource's transaction; it **does not automatically turn calls to external systems into an atomic transaction**.
 
-### Kiểm tra tham chiếu đến aggregate khác
+### Checking References to Other Aggregates
 
-Ví dụ muốn bảo đảm khách hàng được phép đặt hàng:
+Suppose you want to ensure a customer is allowed to place an order:
 
-- Tầng application service hỏi `CustomerPolicy` hoặc repository của Customer để xác thực.
-- Nếu dữ liệu cùng DB và yêu cầu toàn vẹn tham chiếu, FK vẫn bảo vệ trường hợp khách hàng không tồn tại.
-- Nếu trạng thái khách hàng có thể thay đổi đồng thời, cần quy định **thời điểm** hiệu lực của quyết định: chấp nhận trạng thái ở lúc bắt đầu yêu cầu, hoặc yêu cầu khóa/điều kiện kiểm tra chặt hơn.
-- Với hệ thống phân tán, kết quả kiểm tra có thể trở nên cũ ngay sau khi gọi. Đó là vấn đề nhất quán và workflow, không giải quyết được chỉ bằng cách khai báo `@ManyToOne`.
+- The application service queries `CustomerPolicy` or the Customer repository to validate.
+- If data shares a DB and referential integrity is desired, the FK still guards against non-existent customers.
+- If customer status can change concurrently, define **when** the decision holds: accept status at request start, or enforce stricter locks/checks.
+- In distributed systems, a check result can become stale immediately after the call. That is a consistency and workflow problem, not solvable merely by declaring `@ManyToOne`.
 
-Một getter `order.getCustomer().isActive()` có vẻ thuận tiện nhưng không tự đảm bảo ràng buộc giao dịch ở hai aggregate hoặc hai dịch vụ.
+A getter `order.getCustomer().isActive()` looks convenient, yet does not automatically enforce transactional guarantees across two aggregates or two services.
 
-## 8. Đọc dữ liệu xuyên ranh giới mà không xây đồ thị entity
+## 8. Reading Data Across Boundaries Without Building an Entity Graph
 
-**Ranh giới ghi và cách đọc không bắt buộc trùng nhau.** Để ghi, ta cần bảo vệ invariant. Để hiển thị, ta có thể cần gộp thông tin từ nhiều bảng/aggregate dưới dạng một **DTO (Data Transfer Object)**.
+**Write boundaries and read models do not have to match.** For writes, we must protect invariants. For display, we may need to combine info from multiple tables/aggregates into a **DTO (Data Transfer Object)**.
 
-Ví dụ màn hình lịch sử đơn cần:
+For example, an order history screen needs:
 
-- Mã đơn, trạng thái, thời điểm đặt.
-- Số tiền và số dòng.
-- Tên khách hàng hiển thị, có thể lấy từ read model hoặc nguồn dữ liệu phù hợp.
+- Order ID, status, creation timestamp.
+- Total amount and line count.
+- Customer display name, fetched from a read model or suitable data source.
 
-Không nên làm theo chuỗi:
+Do not chain calls like:
 
 ```java
 List<Customer> customers = customerRepository.findAll();
@@ -486,11 +486,11 @@ for (Customer customer : customers) {
 }
 ```
 
-Đây là **phản ví dụ**, giả định có một đồ thị entity xuyên nghiệp vụ. Ngoài việc tải dữ liệu không cần thiết, nó dễ gây N+1 và khiến màn hình đọc phụ thuộc vào toàn bộ mapping.
+This is an **anti-pattern**, assuming one cross-domain entity graph. Besides loading unneeded data, it easily triggers N+1 queries and couples read screens to the entire mapping.
 
-### 8.1. JPQL projection chỉ lấy dữ liệu cần hiển thị
+### 8.1. JPQL Projections Fetching Only Display Data
 
-Định nghĩa một record:
+Define a record:
 
 ```java
 package demo.order.read;
@@ -507,7 +507,7 @@ public record OrderOverview(
 ) {}
 ```
 
-Truy vấn:
+Query:
 
 ```java
 List<OrderOverview> rows = em.createQuery(
@@ -526,11 +526,11 @@ List<OrderOverview> rows = em.createQuery(
     .getResultList();
 ```
 
-Query trả DTO, không yêu cầu tải collection `lines` và không bắt buộc có field `Customer customer`. Khi cần tổng tiền hoặc số dòng, có thể xây một projection truy vấn tập hợp tương ứng hoặc dùng read model được duy trì sẵn.
+The query returns DTOs without loading the `lines` collection or requiring a `Customer customer` field. When totals or line counts are needed, build an aggregating projection query or use a pre-maintained read model.
 
-### 8.2. SQL hoặc JDBC join nhiều bảng để dựng read model
+### 8.2. SQL or JDBC Joining Multiple Tables to Build Read Models
 
-Một câu SQL phục vụ danh sách đơn có thể join theo khóa mà **không cần object association trong JPA**:
+A SQL query serving an order list can join on keys **without needing object associations in JPA**:
 
 ```sql
 SELECT
@@ -548,29 +548,29 @@ ORDER BY o.created_at DESC
 LIMIT ? OFFSET ?;
 ```
 
-Ví dụ dùng cú pháp phân trang tương thích PostgreSQL. Đây là **truy vấn đọc dữ liệu**, không phải lý do cần tạo trường object `Order.customer`, `Order.lines.product` hay `Product.supplier`. Với tập dữ liệu lớn, hãy theo dõi query plan, index và tránh OFFSET quá sâu khi cần phân trang keyset.
+This example uses PostgreSQL-compatible pagination syntax. This is a **read query**, not a reason to create object fields `Order.customer`, `Order.lines.product`, or `Product.supplier`. On large datasets, monitor query plans, indexes, and avoid deep OFFSETs when keyset pagination is appropriate.
 
-Sự độc lập của object model không cấm dùng join SQL. Nó giúp lựa chọn SQL theo nhu cầu đọc thay vì bị giới hạn bởi cách điều hướng entity.
+Object model independence does not forbid SQL joins. It frees you to choose SQL tailored to read needs instead of being constrained by entity navigation.
 
-### 8.3. Dùng truy vấn riêng hoặc batch lookup giữa context
+### 8.3. Using Dedicated Queries or Batch Lookups Across Contexts
 
-Nếu màn hình cần tên sản phẩm từ Catalog, có thể lấy danh sách `productId` từ các dòng đơn, gọi API/batch query Catalog một lần, rồi ghép vào DTO. Cách này giảm nguy cơ gọi một request cho mỗi dòng.
+If a screen needs product names from Catalog, gather the `productId` list from order lines, call a Catalog batch query/API once, and merge them into DTOs. This reduces the risk of firing one request per line.
 
-Trong hệ thống nhiều dịch vụ, API composition, read replica hoặc projection cập nhật qua sự kiện có thể phù hợp hơn join xuyên DB. Cần nói rõ dữ liệu trên màn hình có thể **nhất quán cuối cùng (eventual consistency)** hay phải cập nhật ngay.
+In multi-service systems, API composition, read replicas, or event-updated projections can fit better than cross-DB joins. Be explicit about whether screen data can be **eventually consistent** or must reflect immediate updates.
 
-## 9. Fetch strategy cũng phải theo nhu cầu nghiệp vụ
+## 9. Fetch Strategies Must Also Follow Business Needs
 
-Giữ aggregate nhỏ không tự động giải quyết mọi vấn đề hiệu năng. Trong phạm vi aggregate, vẫn phải thiết kế fetch theo luồng xử lý.
+Keeping aggregates small does not automatically solve all performance problems. Within an aggregate boundary, still design fetching per processing flow.
 
-### 9.1. LAZY là điểm xuất phát, không phải bảo đảm
+### 9.1. LAZY Is a Starting Point, Not a Guarantee
 
-`@OneToMany` mặc định `LAZY`, còn `@ManyToOne` và `@OneToOne` thường mặc định `EAGER` theo JPA. Nên khai báo chiến lược rõ ràng khi có lý do, quan sát SQL thực tế và nhớ rằng `LAZY` ở một số loại association là gợi ý tùy khả năng provider.
+`@OneToMany` defaults to `LAZY`, while `@ManyToOne` and `@OneToOne` commonly default to `EAGER` in JPA. Declare strategies intentionally when justified, inspect actual SQL, and remember `LAZY` on certain association types is a hint subject to provider capabilities.
 
-Không nên chữa mọi lỗi lazy loading bằng cách chuyển toàn bộ quan hệ sang `EAGER`. Điều đó thường chỉ dời vấn đề hiệu năng từ chỗ truy cập field sang chỗ tải entity ban đầu.
+Do not fix every lazy loading error by switching all relationships to `EAGER`. That usually just moves the performance problem from field access to initial entity loading.
 
-### 9.2. Chỉ fetch join collection khi cần
+### 9.2. Fetch-Join Collections Only When Needed
 
-Ví dụ đọc **chi tiết một đơn** cùng dòng hàng trong Spring Data JPA:
+Example reading **details of a single order** with its lines in Spring Data JPA:
 
 ```java
 public interface SalesOrderRepository
@@ -586,91 +586,91 @@ public interface SalesOrderRepository
 }
 ```
 
-Cần import thêm `Query`, `Param` và `Optional`. Phương thức này có mục đích rõ ràng: tải một order với các dòng của nó. `DISTINCT` diễn đạt ý định tránh lặp aggregate root khi join ra nhiều dòng.
+Add imports for `Query`, `Param`, and `Optional`. This method has a clear purpose: loading one order with its lines. `DISTINCT` expresses the intent to avoid duplicating the aggregate root when joining across multiple lines.
 
-**Không lấy cùng kiểu query fetch collection rồi phân trang danh sách hàng nghìn order** mà mặc định kết quả vẫn hiệu quả. Collection fetch join với pagination có thể tạo nhân bản hàng và buộc provider xử lý giới hạn trong bộ nhớ hoặc báo lỗi/cảnh báo tùy cấu hình. Với trang danh sách, ưu tiên projection hoặc quy trình hai bước: phân trang ID order trước rồi lấy chi tiết cần thiết cho những ID đó.
+**Do not reuse the same collection fetch-join query to paginate lists of thousands of orders** expecting results to stay efficient. Collection fetch joins with pagination can multiply rows and force the provider to paginate in memory or warn depending on configuration. For list pages, prefer projections or a two-step flow: paginate order IDs first, then load needed details for those IDs.
 
-### 9.3. Tránh giữ entity managed chỉ để render JSON
+### 9.3. Avoid Keeping Entities Managed Just for JSON Rendering
 
-Nếu controller trả thẳng `SalesOrder`, serializer có thể truy cập `lines` khi transaction đã đóng, dẫn đến `LazyInitializationException`, hoặc tự kích hoạt truy vấn nếu phiên còn mở. Với hai chiều `Order`–`OrderLine`, serializer còn có thể lặp vô hạn nếu chưa cấu hình.
+If a controller returns `SalesOrder` directly, the serializer may access `lines` after the transaction closes, throwing `LazyInitializationException`, or fire queries if the session stays open. With bidirectional `Order`–`OrderLine`, the serializer can also loop infinitely if unconfigured.
 
-Hướng dễ kiểm soát hơn là **chuyển sang DTO trong tầng service/query**, quyết định rõ cột/trường cần trả, rồi serialize DTO. Không để hợp đồng API phụ thuộc trực tiếp vào đồ thị JPA.
+A more controllable approach is **mapping to DTOs inside the service/query layer**, explicitly choosing returned columns/fields, and serializing the DTO. Do not tie API contracts directly to the JPA graph.
 
-## 10. Cascade và orphanRemoval phải dừng đúng ranh giới
+## 10. Cascade and orphanRemoval Must Stop at the Right Boundary
 
-Các tùy chọn cascade là cơ chế **lan truyền thao tác persistence**, không phải phép xác nhận “các bảng có quan hệ với nhau”.
+Cascade options are mechanisms for **propagating persistence operations**, not confirmations that "tables are related".
 
-| Liên kết | Cascade hợp lý khi nào? | Cảnh báo |
+| Link | When is cascade reasonable? | Warning |
 |---|---|---|
-| `Order → OrderLine` | Dòng hàng thuộc vòng đời đơn, được tạo/xóa qua root | Có thể dùng `PERSIST` / `REMOVE`, `orphanRemoval` |
-| `Order → Customer` | Thường không cascade | Xóa Order không được xóa Customer |
-| `OrderLine → Product` | Thường không cascade | Xóa dòng đơn không được xóa Product |
-| `Product → Supplier` | Không tự động cascade theo FK | Supplier có lifecycle riêng |
-| `Order → Payment` | Phải phân tích ownership và quy tắc giao dịch | Payment thường có xử lý, audit và trạng thái riêng |
+| `Order → OrderLine` | Order lines belong to order lifecycle, created/deleted via root | Can use `PERSIST` / `REMOVE`, `orphanRemoval` |
+| `Order → Customer` | Usually no cascade | Deleting Order must not delete Customer |
+| `OrderLine → Product` | Usually no cascade | Deleting order line must not delete Product |
+| `Product → Supplier` | Do not auto-cascade based on FK | Supplier has its own lifecycle |
+| `Order → Payment` | Must analyze ownership and transaction rules | Payment typically has separate processing, auditing, and statuses |
 
-Ví dụ sai nguy hiểm:
+Dangerous wrong example:
 
 ```java
 @ManyToOne(cascade = CascadeType.ALL)
 private Customer customer;
 ```
 
-Khi cascade `REMOVE` phát sinh qua quan hệ này, ứng dụng có thể cố xóa cả Customer dù customer còn được nhiều đơn tham chiếu. Database có thể chặn bằng FK, nhưng không nên dựa vào lỗi DB để sửa thiết kế cascade không đúng.
+When `REMOVE` cascades across this link, the app can try deleting the Customer even while many other orders reference that customer. The database may block it via FK, yet you should never rely on DB errors to patch improper cascade design.
 
-`orphanRemoval = true` có nghĩa child bị tách khỏi quan hệ sở hữu có thể bị xóa khi flush. Chỉ dùng khi child **thực sự không có ý nghĩa tồn tại riêng**. Nếu một entity có thể chuyển chủ hoặc được lưu trữ độc lập, cần xem lại.
+`orphanRemoval = true` means a child detached from its owning relationship can be deleted at flush. Use it only when the child **truly has no meaning existing independently**. Re-evaluate if an entity can change owners or be retained independently.
 
-## 11. Transaction là ranh giới nhất quán, không phải ranh giới toàn bộ object graph
+## 11. Transactions Are Consistency Boundaries, Not Whole-Object-Graph Boundaries
 
-Aggregate thường được thiết kế để bảo vệ các bất biến quan trọng trong một transaction. Với Order và các dòng:
+Aggregates are typically designed to protect key invariants within one transaction. For Order and its lines:
 
 ```text
 Begin transaction
-  ├─ Tạo Order
-  ├─ Thêm OrderLine, kiểm tra quantity và giá
-  ├─ Xác nhận Order khi có ít nhất một dòng
-  └─ Ghi Order + OrderLine
+  ├─ Create Order
+  ├─ Add OrderLine, validate quantity and price
+  ├─ Confirm Order when at least one line exists
+  └─ Persist Order + OrderLine
 Commit
 ```
 
-Nếu một transaction thất bại, cả Order và OrderLine được rollback theo transaction database, với điều kiện chúng được ghi qua cùng tài nguyên và transaction manager phù hợp.
+If the transaction fails, both Order and OrderLine roll back via the database transaction, provided they write through the same resource and matching transaction manager.
 
-Nhưng một quy trình đầy đủ hơn có thể là:
+Yet a fuller workflow might be:
 
 ```mermaid
 flowchart LR
-    A["Order: xác nhận đơn"] --> B["Outbox: ghi sự kiện"]
+    A["Order: confirm order"] --> B["Outbox: write event"]
     B --> C["Publisher"]
-    C --> D["Inventory: giữ hàng"]
-    D --> E["Payment: thu tiền"]
-    E --> F["Order: cập nhật trạng thái"]
+    C --> D["Inventory: reserve stock"]
+    D --> E["Payment: capture payment"]
+    E --> F["Order: update status"]
 ```
 
-Ở đây **Order, Inventory, Payment** có thể là ba aggregate/context khác nhau. Nếu chúng nằm ở các dịch vụ hoặc nguồn DB độc lập, `@Transactional` trên một service JPA **không bao trùm** toàn bộ quá trình. Một thiết kế sử dụng event, outbox, saga/process manager hoặc thao tác bù có thể cần thiết.
+Here **Order, Inventory, and Payment** may be three distinct aggregates/contexts. If they live in separate services or independent DB sources, `@Transactional` on a JPA service **does not span** the whole workflow. A design using events, outbox, saga/process managers, or compensating actions may be necessary.
 
-### Khi nào có thể cập nhật nhiều aggregate trong một transaction?
+### When Can Multiple Aggregates Be Updated in One Transaction?
 
-Nếu các aggregate cùng database và một use case có nhu cầu cập nhật chúng nguyên tử, application service **có thể** dùng transaction DB cho nhiều repository. Tuy nhiên, việc đó không bắt buộc sáp nhập chúng thành một object graph; vẫn cần rõ thành phần nào sở hữu từng invariant.
+If aggregates share the same database and a use case requires updating them atomically, an application service **can** span one DB transaction across multiple repositories. Still, that does not require merging them into one object graph; keep clear which component owns each invariant.
 
-Trong một hệ thống phân tán, quy tắc nhất quán phải được thiết kế minh bạch. Không thể thay thế transaction phân tán bằng association JPA.
+In distributed systems, consistency rules must be designed transparently. You cannot substitute JPA associations for distributed transactions.
 
-### Optimistic locking và thay đổi child
+### Optimistic Locking and Child Changes
 
-`@Version` trên `SalesOrder` hữu ích khi nhiều request cạnh tranh cập nhật root, nhưng một số thao tác chỉ thay đổi `OrderLine` có thể không tạo `UPDATE` lên row root theo cách developer tưởng tượng. Nếu bất biến tính tổng, số dòng, hạn mức hoặc trạng thái phụ thuộc vào concurrency:
+`@Version` on `SalesOrder` helps when concurrent requests update the root, yet some operations modifying only `OrderLine` might not trigger an `UPDATE` on the root row the way developers expect. If invariants over totals, line counts, limits, or statuses depend on concurrency:
 
-- Tập trung hành vi sửa child qua root.
-- Xác định chính xác SQL cập nhật version và điều kiện cạnh tranh của provider.
-- Khi cần, dùng chiến lược `OPTIMISTIC_FORCE_INCREMENT` hoặc khóa/điều kiện DB thích hợp trên root, sau khi đánh giá tác động hiệu năng.
-- Với invariant chịu tải đồng thời cao (ví dụ tồn kho), dùng cơ chế concurrency được thiết kế riêng cho aggregate tương ứng.
+- Route child mutations through the root.
+- Verify exact version-update SQL and provider concurrency conditions.
+- Where needed, use `OPTIMISTIC_FORCE_INCREMENT` or suitable DB locks/conditions on the root after evaluating performance impact.
+- For high-concurrency invariants (such as inventory), use concurrency controls tailored to that aggregate.
 
-Đừng giả định “đã có `@Version` đâu đó trong graph” là mọi thay đổi giữa các bảng tự động tuần tự hóa.
+Never assume "having `@Version` somewhere in the graph" automatically serializes all changes across tables.
 
-## 12. Khi nào vẫn nên có quan hệ JPA tới aggregate khác?
+## 12. When Is a JPA Relationship to Another Aggregate Still Worthwhile?
 
-**Tham chiếu ID** là cách rõ ràng để giảm coupling khi không cần điều hướng object. Tuy nhiên, không có quy tắc tuyệt đối rằng mọi quan hệ xuyên aggregate đều cấm ánh xạ JPA.
+**Referencing by ID** is a clean way to reduce coupling when object navigation is unnecessary. Still, there is no absolute rule forbidding every cross-aggregate JPA mapping.
 
-Trong một monolith với cùng database, mapping chỉ đọc hoặc một liên kết `@ManyToOne(fetch = LAZY)` tới aggregate khác có thể giúp đơn giản hóa truy vấn và loại bỏ mã mapping lặp, nếu đội ngũ hiểu rõ fetch/transaction và ownership.
+In a monolith sharing one database, a read-only mapping or a `@ManyToOne(fetch = LAZY)` link to another aggregate can simplify queries and eliminate repetitive mapping code, provided the team understands fetch/transaction behavior and ownership.
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -683,127 +683,127 @@ Ví dụ:
 private Customer customerView;
 ```
 
-Khi đã có field `UUID customerId` cùng ánh xạ tới `customer_id`, liên kết đọc kiểu này phải đặt `insertable = false, updatable = false` để tránh hai mapping đều ghi cùng một cột. Đoạn ví dụ chỉ minh họa **một lựa chọn kỹ thuật có chủ đích**, chưa gồm entity/constructor đầy đủ.
+When a `UUID customerId` field already maps to `customer_id`, a read link like this must set `insertable = false, updatable = false` so two mappings do not both write the same column. This snippet illustrates **an intentional technical trade-off**, omitting the full entity/constructors.
 
-Nếu chọn, cần quy ước:
+If chosen, establish conventions:
 
-- Dùng `customerId` làm tham chiếu/ghi chính.
-- Không đặt `CascadeType.REMOVE`, `CascadeType.ALL` giữa các aggregate độc lập.
-- Không cho domain method của Order sửa state của Customer.
-- Không serialize trực tiếp association ra API.
-- Tránh dereference liên kết ở những luồng đọc danh sách không cần thiết.
-- Kiểm soát quyền truy cập dữ liệu và transaction tại service.
+- Use `customerId` as the primary reference/write field.
+- Do not put `CascadeType.REMOVE` or `CascadeType.ALL` between independent aggregates.
+- Do not allow Order domain methods to mutate Customer state.
+- Do not serialize the association directly to APIs.
+- Avoid dereferencing the link in list-reading flows where unnecessary.
+- Control data access and transactions in services.
 
-Lợi ích khi có liên kết phải đủ rõ để đổi lấy chi phí coupling và khả năng phát sinh SQL. Không thêm association chỉ vì schema có foreign key.
+The benefit of having the association must clearly outweigh the coupling cost and SQL generation risk. Do not add an association merely because the schema has a foreign key.
 
-## 13. Một aggregate quá lớn và quá nhỏ đều gây vấn đề
+## 13. Both Overly Large and Overly Small Aggregates Cause Problems
 
-### 13.1. Aggregate quá lớn
+### 13.1. Overly Large Aggregates
 
-Ví dụ coi `Customer` và toàn bộ Order, Payment, Shipment, Inventory thành một aggregate:
+For example, treating `Customer` plus every Order, Payment, Shipment, and Inventory as a single aggregate:
 
-- Một transaction cập nhật địa chỉ Customer có thể vô tình tải hoặc tác động dữ liệu không liên quan.
-- Nhiều chức năng cùng tranh chấp một root/version.
-- Object graph nhiều cấp khó quan sát và dễ phát sinh N+1.
-- Quy tắc xóa, lưu và audit trở nên mơ hồ.
-- Khó chia module hoặc thay đổi phần Catalog/Inventory độc lập.
+- A transaction updating Customer's address may inadvertently load or lock unrelated data.
+- Multiple features contend on the same root/version.
+- Deep multi-level object graphs are hard to reason about and prone to N+1.
+- Deletion, persistence, and audit rules become ambiguous.
+- Hard to modularize or evolve Catalog/Inventory independently.
 
-Không có lợi ích nhất quán rõ ràng để biện minh cho việc gộp toàn bộ.
+There is no clear consistency benefit justifying bundling everything together.
 
-### 13.2. Aggregate quá nhỏ
+### 13.2. Overly Small Aggregates
 
-Ví dụ biến **mỗi OrderLine thành aggregate root độc lập**, có service cho phép sửa số lượng bất kỳ lúc nào, trong khi Order phải luôn có tổng tiền và trạng thái hợp lệ. Khi đó, cập nhật một dòng có thể vượt qua quy tắc của Order, làm tổng không khớp hoặc thay đổi đơn đã xác nhận.
+For example, making **every OrderLine an independent aggregate root**, with a service letting anyone edit quantities anytime while Order must always maintain valid totals and status. Updating a line could bypass Order's rules, leaving totals mismatched or altering a confirmed order.
 
-Có thể vẫn thiết kế OrderLine độc lập trong các hệ thống có quy trình riêng cho từng dòng, nhưng phải chuyển invariant tương ứng sang một mô hình phù hợp (ví dụ event, kiểm tra nhất quán, tính toán tổng lại). Đừng tách khi không có lý do nghiệp vụ.
+You can still design OrderLine independently in systems with per-line workflows, yet you must relocate corresponding invariants into a suitable model (e.g., events, consistency checks, total recalculation). Do not split without a business reason.
 
-### 13.3. Kích thước aggregate thường nhỏ, nhưng không đếm bằng số entity
+### 13.3. Aggregate Size Is Usually Small, Yet Not Measured by Entity Count
 
-Ranh giới được đánh giá qua **bất biến, vòng đời, tần suất cập nhật và concurrency**, không phải quy tắc “tối đa năm bảng” hay “phải có đúng một entity”.
+Boundaries are evaluated via **invariants, lifecycles, update frequency, and concurrency**, not rules like "at most five tables" or "must be exactly one entity".
 
-Một aggregate có vài chục nghìn children cần xem xét kỹ vì việc tải/sửa toàn bộ root có thể không phù hợp. Ngược lại, một aggregate với hai entity vẫn có thể khó vận hành nếu chúng tranh chấp cập nhật liên tục. Thiết kế phải dựa trên workload và quy tắc thật.
+An aggregate with tens of thousands of children warrants review because loading/modifying the entire root may be unsuitable. Conversely, an aggregate with two entities can still suffer operationally if they contend continuously. Design must reflect real workloads and rules.
 
-## 14. Phân biệt object graph với kế hoạch truy vấn
+## 14. Distinguishing Object Graphs from Query Plans
 
-| Mục tiêu | Cách làm phù hợp |
+| Goal | Suitable approach |
 |---|---|
-| Bảo vệ invariant cùng vòng đời | Aggregate root và hành vi nghiệp vụ |
-| Biểu diễn child thuộc root | Quan hệ JPA có ownership và cascade có chủ đích |
-| Liên kết aggregate độc lập | ID hoặc mapping chỉ đọc có quy ước rõ |
-| Bảo đảm bản ghi tham chiếu hợp lệ cùng DB | Foreign key, unique/check constraint |
-| Liệt kê dữ liệu từ nhiều bảng | DTO projection, JPQL, JDBC/SQL, read model |
-| Tải một aggregate chi tiết | Fetch plan có kiểm soát, query theo ID |
-| Tải danh sách phân trang | Projection/page ID; tránh collection fetch join tràn lan |
-| Tích hợp nhiều dịch vụ | API, event, outbox, saga và consistency policy |
-| Ngăn ghi đè đồng thời | Version/lock/condition trong transaction tương ứng |
+| Protect shared-lifecycle invariants | Aggregate root and domain behavior |
+| Represent children owned by a root | JPA relationships with intentional ownership and cascade |
+| Link independent aggregates | ID or read-only mapping with clear conventions |
+| Enforce valid references within the same DB | Foreign keys, unique/check constraints |
+| List data across multiple tables | DTO projections, JPQL, JDBC/SQL, read models |
+| Load one aggregate in detail | Controlled fetch plan, query by ID |
+| Load paginated lists | Projections/page of IDs; avoid rampant collection fetch joins |
+| Integrate across services | APIs, events, outbox, sagas, and consistency policies |
+| Prevent concurrent overwrites | Versioning/locking/conditions in matching transactions |
 
-**Không nên thiết kế object model chỉ để một màn hình báo cáo viết được `order.getCustomer().getRegion()`.** Nhu cầu báo cáo có thể được đáp ứng bằng một truy vấn đọc phù hợp mà không làm domain model chịu mọi ràng buộc của báo cáo.
+**Do not design an object model just so a reporting screen can write `order.getCustomer().getRegion()`.** Reporting needs can be served by an appropriate read query without saddling the domain model with every reporting constraint.
 
-## 15. Cách chuyển dần từ mô hình “mọi bảng đều liên kết”
+## 15. Gradually Migrating Away from an "Every Table Linked" Model
 
-Trong dự án đã có sẵn một đồ thị JPA lớn, nên cải thiện theo use case thay vì xóa đồng loạt mọi quan hệ.
+In projects that already have a large JPA graph, improve incrementally per use case rather than deleting all relationships at once.
 
-### Bước 1 — Vẽ các luồng cập nhật thực tế
+### Step 1 — Map Real Update Flows
 
-Với từng lệnh nghiệp vụ: tạo đơn, hủy đơn, đổi giá sản phẩm, khóa khách hàng, hoàn tiền... ghi lại entity nào được đọc, entity nào được sửa và bất biến nào phải giữ.
+For each business command—creating an order, cancelling an order, changing product price, blocking a customer, refunding—record which entities are read, which are modified, and which invariants must hold.
 
-### Bước 2 — Xác định điểm sở hữu
+### Step 2 — Identify Ownership Points
 
-Chọn root chịu trách nhiệm thay đổi nhóm dữ liệu. Chẳng hạn Order sở hữu OrderLine, Product sở hữu thông tin Catalog, Payment sở hữu giao dịch và trạng thái thu tiền. Viết các phương thức domain thay cho setter tùy ý.
+Pick roots responsible for mutating clusters of data. For instance, Order owns OrderLine, Product owns Catalog details, Payment owns transactions and capture status. Write domain methods instead of arbitrary setters.
 
-### Bước 3 — Tìm các cạnh object không cần thiết
+### Step 3 — Find Unnecessary Object Edges
 
-Kiểm tra các liên kết `EAGER`, collection hiếm khi dùng, association hai chiều không có use case, cascade xuyên vòng đời độc lập. Những liên kết chỉ phục vụ lookup hoặc hiển thị có thể thay bằng ID và query method.
+Audit `EAGER` links, rarely used collections, bidirectional associations lacking use cases, and cascades crossing independent lifecycles. Links used solely for lookups or display can become IDs and query methods.
 
-### Bước 4 — Tách API đọc khỏi entity graph
+### Step 4 — Decouple Read APIs from the Entity Graph
 
-Thêm DTO cho các endpoint danh sách và báo cáo. Đo số truy vấn, lượng hàng đọc, memory và thời gian phản hồi trước/sau để xác định lợi ích. Tránh truy xuất collection khi không cần.
+Introduce DTOs for list and report endpoints. Measure query counts, rows read, memory, and latency before/after to verify gains. Avoid touching collections needlessly.
 
-### Bước 5 — Giữ nguyên toàn vẹn dữ liệu
+### Step 5 — Preserve Data Integrity
 
-Khi bỏ một association JPA, **không xóa FK trong database theo quán tính**. Kiểm tra mapping cột ID còn tồn tại, migration/schema đúng và các luồng tạo/xóa không phụ thuộc cascade cũ.
+When removing a JPA association, **do not delete database FKs out of habit**. Verify ID column mappings remain, migrations/schemas stay accurate, and creation/deletion flows do not depend on old cascades.
 
-### Bước 6 — Bổ sung kiểm soát concurrency và transaction
+### Step 6 — Add Concurrency and Transaction Controls
 
-Khi chuyển hành vi sửa vào root, kiểm tra version, lock, ranh giới transaction và các thao tác SQL/JDBC ngoài JPA có làm hỏng invariant hay không.
+When moving mutation logic into roots, verify versions, locks, transaction boundaries, and whether non-JPA SQL/JDBC operations can violate invariants.
 
-### Bước 7 — Cắt dần coupling
+### Step 7 — Gradually Cut Coupling
 
-Để Catalog hoặc Payments không import entity Order chỉ để lấy ID, có thể dùng kiểu ID (`UUID`) hoặc một value object định danh tối giản ở contract chung. Tránh tạo dependency vòng giữa package/module.
+So Catalog or Payments do not import the Order entity just for an ID, use raw ID types (`UUID`) or minimal identifier value objects in shared contracts. Avoid circular package/module dependencies.
 
-Một quá trình cải thiện có thể bắt đầu từ **một màn hình bị N+1 hoặc một cascade không an toàn**, sau đó mở rộng khi đã có bằng chứng và ranh giới được hiểu rõ.
+An improvement effort can start from **one screen suffering N+1 or one unsafe cascade**, then expand once evidence and boundaries are clear.
 
-## 16. Những hiểu lầm thường gặp
+## 16. Common Misconceptions
 
-**“Có FK nghĩa là phải có `@ManyToOne`.”** Không. JPA cho phép ánh xạ cột FK thành trường ID thông thường. Database vẫn có thể duy trì FK.
+**"Having an FK means you must have `@ManyToOne`."** No. JPA lets you map FK columns as ordinary ID fields. The database can still maintain the FK.
 
-**“Aggregate là tất cả những gì có thể đi tới được qua getter.”** Không. Aggregate là ranh giới quy tắc nhất quán và sở hữu vòng đời, không phải hình dạng đồ thị điều hướng.
+**"An aggregate is everything reachable through getters."** No. An aggregate is a boundary for consistency rules and lifecycle ownership, not the shape of a navigation graph.
 
-**“Không có association thì không join được.”** Không. JPQL có nhiều cách truy vấn theo điều kiện; SQL/JDBC có thể join trên các cột FK mà không cần quan hệ object.
+**"Without an association you cannot join."** No. JPQL supports various conditional queries; SQL/JDBC can join on FK columns without object relationships.
 
-**“LAZY giải quyết mọi vấn đề của graph lớn.”** Không. Nó có thể trì hoãn truy vấn nhưng không giải quyết coupling, cascade sai hoặc invariant không có owner. Truy cập lặp còn có thể gây N+1.
+**"LAZY solves every large-graph problem."** No. It can defer queries, yet does not fix coupling, wrong cascades, or ownerless invariants. Repeated access can still trigger N+1.
 
-**“Mọi cập nhật liên quan phải nằm trong một transaction JPA duy nhất.”** Không nhất thiết. Có invariant cần transaction nguyên tử; có workflow có thể phối hợp nhiều aggregate qua các bước/sự kiện với nhất quán cuối cùng. Chọn dựa trên yêu cầu nghiệp vụ.
+**"Every related update must sit inside a single JPA transaction."** Not necessarily. Some invariants need atomic transactions; some workflows can coordinate multiple aggregates across steps/events with eventual consistency. Choose based on business requirements.
 
-**“Để controller gọi setter của entity cho nhanh.”** Điều đó dễ vượt qua invariant, đặc biệt nếu child được sửa trực tiếp. Service/aggregate root nên là nơi điều khiển các thay đổi có ý nghĩa nghiệp vụ.
+**"Let controllers call entity setters because it's faster."** That easily bypasses invariants, especially if children are mutated directly. Services/aggregate roots should control meaningful domain mutations.
 
-**“Không nên có hai chiều JPA association trong mọi trường hợp.”** Không tuyệt đối. Trong cùng aggregate, quan hệ hai chiều có thể hữu ích cho ORM và hành vi. Điều quan trọng là giới hạn nó ở ranh giới đúng và đồng bộ owning side.
+**"Bidirectional JPA associations should never be used."** Not absolute. Inside the same aggregate, bidirectional relationships can aid ORM mapping and behavior. What matters is confining them to the right boundary and synchronizing the owning side.
 
-## 17. Bài tập tình huống
+## 17. Case Studies
 
-### Bài 1 — Xác định aggregate
+### Exercise 1 — Identifying Aggregates
 
-Cho sơ đồ gồm `Customer`, `Cart`, `CartItem`, `Product`, `StockBalance`, `Order`, `OrderLine` và `Payment`. Hãy đề xuất root và giải thích vì sao:
+Given a diagram with `Customer`, `Cart`, `CartItem`, `Product`, `StockBalance`, `Order`, `OrderLine`, and `Payment`. Propose roots and explain why:
 
-1. Giỏ hàng không được có dòng số lượng bằng 0.
-2. Giá sản phẩm hôm nay thay đổi không được sửa lại đơn đã xác nhận.
-3. Thanh toán có thể hoàn tiền sau khi đơn đã giao.
-4. Kho có thể được cập nhật bởi nhiều đơn đồng thời.
+1. A cart cannot have a line with quantity 0.
+2. Product price changes today must not alter confirmed orders.
+3. Payments can be refunded after an order is delivered.
+4. Stock can be updated concurrently by multiple orders.
 
-**Gợi ý:** Cart/CartItem, Order/OrderLine, Product, Inventory, Payment là những ứng viên aggregate riêng; ranh giới cuối cùng phụ thuộc invariant và quy trình thật.
+**Hint:** Cart/CartItem, Order/OrderLine, Product, Inventory, and Payment are separate aggregate candidates; final boundaries depend on real invariants and workflows.
 
-### Bài 2 — Tìm cascade nguy hiểm
+### Exercise 2 — Finding Dangerous Cascades
 
-Đánh giá:
+Evaluate:
 
 ```java
 @Entity
@@ -816,44 +816,44 @@ class SalesOrder {
 }
 ```
 
-Hãy giải thích vì sao cascade sang Customer thường không hợp lý, còn cascade sang OrderLine có thể phù hợp nếu line thuộc vòng đời đơn. Xác định owning side và method cần đồng bộ hai phía quan hệ.
+Explain why cascading to Customer is usually inappropriate, while cascading to OrderLine can fit if lines belong to the order's lifecycle. Identify the owning side and methods needed to sync both sides of the relationship.
 
-### Bài 3 — Tách màn hình danh sách khỏi entity graph
+### Exercise 3 — Decoupling a List Endpoint from the Entity Graph
 
-Một endpoint hiển thị 50 đơn gồm `id`, `status`, `createdAt`, `total` đang gọi `findAll()` và duyệt các dòng hàng cùng product để tính tổng.
+An endpoint displaying 50 orders with `id`, `status`, `createdAt`, `total` currently calls `findAll()` and loops through order lines and products to compute totals.
 
-Hãy thiết kế DTO, truy vấn tổng hợp theo `orders`/`order_lines`, chiến lược phân trang và số SQL hợp lý. Giải thích tại sao không cần `OrderLine.product` để tính tổng nếu đơn đã lưu `unitPrice` tại lúc mua.
+Design a DTO, an aggregate query over `orders`/`order_lines`, a pagination strategy, and a reasonable SQL count. Explain why `OrderLine.product` is unnecessary to compute totals if the order already stored `unitPrice` at purchase time.
 
-### Bài 4 — Tính nhất quán giữa Order và Inventory
+### Exercise 4 — Consistency Between Order and Inventory
 
-Giả sử đặt đơn mới cần giảm số lượng tồn. Có hai phương án:
+Suppose placing a new order must deduct stock quantities. Consider two options:
 
-- Cả Order và Inventory nằm trong cùng database.
-- Inventory được quản lý bởi dịch vụ riêng.
+- Both Order and Inventory reside in the same database.
+- Inventory is managed by a separate service.
 
-Với mỗi phương án, xác định cách kiểm tra và cập nhật tồn, rủi ro race condition, ranh giới transaction và cơ chế tránh bán vượt. Giải thích tại sao một field `@ManyToOne Inventory` không giải quyết vấn đề concurrency.
+For each option, determine how to check and update stock, race condition risks, transaction boundaries, and overselling prevention. Explain why a `@ManyToOne Inventory` field does not solve concurrency.
 
-### Bài 5 — Cải thiện một graph cũ
+### Exercise 5 — Refactoring a Legacy Graph
 
-Giả sử `Customer` có `@OneToMany(mappedBy = "customer", fetch = EAGER) List<Order>`, Order có EAGER tới Product và Supplier. Viết kế hoạch cải tiến từng bước:
+Suppose `Customer` has `@OneToMany(mappedBy = "customer", fetch = EAGER) List<Order>`, and Order has EAGER links to Product and Supplier. Write a step-by-step improvement plan:
 
-- Liệt kê use case thật sự cần danh sách order của customer.
-- Chuyển endpoint danh sách sang projection theo `customerId`.
-- Giữ DB constraint trên `orders.customer_id` nếu phù hợp.
-- Bỏ association/cascade không cần thiết sau khi cập nhật callers.
-- Quan sát SQL và hành vi nghiệp vụ sau thay đổi.
+- List use cases that genuinely need a customer's order list.
+- Move list endpoints to projections by `customerId`.
+- Retain DB constraints on `orders.customer_id` if appropriate.
+- Remove unneeded associations/cascades once callers are updated.
+- Observe SQL and business behavior after changes.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. **Vì sao database có foreign key nhưng entity JPA có thể chỉ giữ ID?** Vì FK kiểm tra toàn vẹn tham chiếu, còn association JPA quyết định cách Java điều hướng và quản lý persistence.
-2. **Aggregate root làm gì?** Đóng vai trò điểm vào cho các thay đổi cần bảo vệ invariant của một nhóm entity/value object.
-3. **OrderLine có nên sửa trực tiếp qua repository độc lập không?** Không nên mặc định, nếu thay đổi của line phải tuân thủ trạng thái và quy tắc của Order.
-4. **Có nên cascade `REMOVE` từ Order sang Product?** Thông thường không; Product có vòng đời độc lập và được nhiều đơn tham chiếu.
-5. **Không có `Customer customer` thì lấy tên khách hàng ở màn hình báo cáo bằng cách nào?** Dùng truy vấn đọc theo ID, join SQL, batch lookup hoặc read model phù hợp.
-6. **Vì sao fetch join collection khi phân trang có thể gây vấn đề?** Join nhân số hàng theo children, làm khó áp dụng limit/offset đúng trên các root.
-7. **`@Version` trên root có bảo đảm mọi chỉnh sửa child đều tăng version?** Không nên giả định; cần kiểm tra hành vi provider và thiết kế concurrency cho invariant.
-8. **Bounded context có giống aggregate không?** Không. Context là phạm vi mô hình/ngôn ngữ; bên trong có thể có nhiều aggregate.
-9. **Bỏ object association có đồng nghĩa bỏ FK database?** Không. Có thể giữ ràng buộc dữ liệu trên cột ID.
-10. **Khi nào dùng eventual consistency?** Khi một workflow phối hợp những ranh giới có thể tiến triển độc lập và yêu cầu nghiệp vụ chấp nhận sự đồng bộ qua các bước, thường gặp ở hệ thống nhiều dịch vụ.
+1. **Why might a database have a foreign key while the JPA entity holds only an ID?** Because the FK checks referential integrity, whereas a JPA association governs Java navigation and persistence management.
+2. **What does an aggregate root do?** Acts as the entry point for changes that must protect invariants of a cluster of entities/value objects.
+3. **Should OrderLine be edited directly via an independent repository?** Not by default, if line changes must obey Order's status and rules.
+4. **Should `REMOVE` cascade from Order to Product?** Generally no; Product has an independent lifecycle and is referenced by many orders.
+5. **Without `Customer customer`, how do you retrieve a customer's name on a reporting screen?** Use a read query by ID, SQL join, batch lookup, or suitable read model.
+6. **Why can fetch-joining a collection during pagination cause issues?** Joins multiply rows per child, making SQL limit/offset difficult to apply accurately to roots.
+7. **Does `@Version` on the root guarantee every child edit increments version?** Do not assume so; verify provider behavior and design concurrency for the invariant.
+8. **Is a bounded context the same as an aggregate?** No. A context is a model/language scope; inside it there can be multiple aggregates.
+9. **Does dropping an object association mean dropping the DB FK?** No. You can keep data constraints on the ID column.
+10. **When is eventual consistency used?** When a workflow coordinates boundaries that can progress independently and business requirements accept multi-step synchronization, common in multi-service systems.
 
-**Ghi nhớ:** **Hãy vẽ ranh giới theo nghiệp vụ trước, rồi mới chọn quan hệ JPA.** Dùng association và cascade khi các đối tượng có cùng vòng đời, cần bảo vệ bất biến trong một aggregate. Dùng ID để tham chiếu aggregate độc lập, giữ FK ở database khi thích hợp và xây DTO/query đọc cho nhu cầu hiển thị. Cách này giúp mô hình JPA dễ hiểu, tránh đồ thị đối tượng không kiểm soát và giữ transaction cùng trách nhiệm cập nhật ở đúng nơi.
+**Takeaway:** **Draw boundaries around business rules first, then pick JPA relationships.** Use associations and cascades when objects share a lifecycle and must protect invariants inside an aggregate. Use IDs to reference independent aggregates, keep FKs in the database where appropriate, and build DTOs/read queries for display needs. This keeps the JPA model understandable, avoids uncontrolled object graphs, and places transactions and update responsibilities where they belong.

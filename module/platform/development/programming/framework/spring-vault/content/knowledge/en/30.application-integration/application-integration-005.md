@@ -1,25 +1,25 @@
-# Tích hợp cơ sở dữ liệu với thông tin xác thực động
+# Database Integration with Dynamic Credentials
 
-## 1. Vì sao ứng dụng nên dùng thông tin xác thực động?
+## 1. Why Should Applications Use Dynamic Credentials?
 
-Một ứng dụng Spring Boot thường cần `username` và `password` để kết nối PostgreSQL, MySQL hoặc một cơ sở dữ liệu khác. Nếu dùng cùng một tài khoản tĩnh trong nhiều tháng, việc lộ mật khẩu từ biến môi trường, cấu hình CI/CD, log hay bản sao lưu có thể cho phép truy cập lâu dài. Đổi mật khẩu chung cũng khó vì phải cập nhật đồng bộ nhiều service, pod và connection pool.
+A Spring Boot application typically needs a `username` and `password` to connect to PostgreSQL, MySQL, or another database. Using the same static account for months means password leaks from environment variables, CI/CD configs, logs, or backups can grant long-lived access. Rotating a shared password is also difficult because multiple services, pods, and connection pools must be updated in sync.
 
-**HashiCorp Vault Database secrets engine** cho phép một workload **yêu cầu thông tin xác thực cơ sở dữ liệu được cấp động**. Vault giao tiếp với database thông qua plugin, tạo hoặc quản lý một tài khoản theo role đã cấu hình, trả `username`/`password` và một **lease** có thời gian sử dụng giới hạn. Ứng dụng dùng credential để tạo kết nối; Vault có thể gia hạn lease khi được phép và thu hồi credential khi hết hạn hoặc có yêu cầu revoke.
+**HashiCorp Vault Database secrets engine** lets a workload **request dynamically generated database credentials**. Vault communicates with the database through a plugin, creates or manages an account according to a configured role, and returns `username`/`password` alongside a time-bounded **lease**. The application uses those credentials to open connections; Vault can renew the lease when permitted and revokes the credentials upon expiration or an explicit revoke request.
 
-Trong module **Spring Vault (SPRING_VAULT)**, Java có thể truy cập Vault bằng `VaultTemplate`/`VaultOperations`, xác thực theo workload và policy tối thiểu. Khi tích hợp với Spring Boot, cần hiểu cả hai phía: **lấy và quản lý lease trong Vault** và **quản lý vòng đời connection pool JDBC ở ứng dụng**.
+In the **Spring Vault (SPRING_VAULT)** module, Java accesses Vault via `VaultTemplate`/`VaultOperations`, authenticating with a workload identity and minimal policies. When integrating with Spring Boot, you must understand both sides: **fetching and managing leases in Vault** and **managing the JDBC connection pool lifecycle in the application**.
 
-Bài này thuộc chương **Tích hợp ứng dụng** với chủ đề **Tích hợp cơ sở dữ liệu với thông tin xác thực động**. Mục tiêu:
+This lesson belongs to the **Application Integration** chapter on **Database Integration with Dynamic Credentials**. Objectives:
 
-- Phân biệt Database dynamic credentials với KV secret chứa mật khẩu tĩnh.
-- Cấu hình khái niệm database connection, database role, TTL và policy.
-- Lấy `database/creds/<role>` từ Spring Vault hoặc dùng tích hợp Spring Cloud Vault.
-- Phân biệt vòng đời **Vault auth token**, **database credential lease** và **JDBC connection**.
-- Xử lý cấp mới, gia hạn, hết hạn, thu hồi và chuyển pool khi credential thay đổi.
-- Thiết kế lỗi, metrics, kiểm thử tích hợp và quy trình ứng cứu phù hợp.
+- Distinguish Database dynamic credentials from KV secrets holding static passwords.
+- Configure database connection concepts, database roles, TTLs, and policies.
+- Fetch `database/creds/<role>` from Spring Vault or integrate via Spring Cloud Vault.
+- Distinguish the lifecycles of **Vault auth tokens**, **database credential leases**, and **JDBC connections**.
+- Handle issuance, renewal, expiration, revocation, and pool switching when credentials change.
+- Design error handling, metrics, integration tests, and operational recovery procedures.
 
-## 2. Kiến trúc và các thành phần
+## 2. Architecture and Components
 
-### 2.1. Vault không thay ứng dụng kết nối database
+### 2.1. Vault Does Not Proxy Application Database Queries
 
 ~~~mermaid
 sequenceDiagram
@@ -29,55 +29,55 @@ sequenceDiagram
     participant DB as PostgreSQL
     App->>Vault: GET database/creds/orders-readonly
     Note over App,Vault: TLS + workload Vault token
-    Vault->>DB: Tạo account tạm + gán quyền
-    DB-->>Vault: Account tạo thành công
+    Vault->>DB: Create temporary account + grant privileges
+    DB-->>Vault: Account created
     Vault-->>App: username, password, lease_id, TTL
-    App->>DB: JDBC/TLS login bằng credential tạm
-    DB-->>App: Kết nối hợp lệ
-    Note over App,DB: Hikari pool giữ connection đã tạo
-    App->>Vault: Renew lease trước hạn nếu được phép
-    Vault-->>App: Lease duration mới (nếu gia hạn thành công)
-    Note over Vault,DB: Hết hạn/revoke: Vault chạy logic thu hồi của plugin
+    App->>DB: JDBC/TLS login with temporary credentials
+    DB-->>App: Valid connection
+    Note over App,DB: Hikari pool holds established connections
+    App->>Vault: Renew lease before expiry if allowed
+    Vault-->>App: Updated lease duration (if renewal succeeds)
+    Note over Vault,DB: Expiry/revoke: Vault executes plugin revocation logic
 ~~~
 
-Ứng dụng vẫn gửi SQL qua JDBC như bình thường; Vault **không** đứng giữa mọi câu truy vấn. Vault điều khiển việc **cấp quyền kết nối**, quản lý lease và thực hiện thao tác thu hồi credential với database. Vì vậy tốc độ truy vấn sau khi kết nối chủ yếu chịu ảnh hưởng database, driver, SQL và pool, chứ không đi qua Vault ở mỗi câu lệnh.
+The application still sends SQL over JDBC as usual; Vault **does not** sit in the middle of every query. Vault governs **credential issuance**, manages leases, and executes database revocation logic. Therefore, post-connection query latency depends primarily on the database, driver, SQL, and pool—not on calling Vault for each statement.
 
-### 2.2. Ba loại vòng đời phải phân biệt
+### 2.2. Three Distinct Lifecycles
 
-| Thành phần | Ví dụ | Quyết định điều gì? | Cần quản lý ở đâu? |
+| Component | Example | What does it govern? | Where is it managed? |
 | --- | --- | --- | --- |
-| **Vault authentication token** | Kubernetes/JWT/AppRole login | Workload có được gọi API Vault hay không | Spring Vault session và auth method |
-| **Dynamic credential lease** | `database/creds/orders-readonly/…`, TTL 15 phút | Credential DB có thời gian hợp lệ bao lâu, có thể gia hạn/thu hồi không | Vault Database engine và lease lifecycle |
-| **JDBC connection / pool** | PostgreSQL connection trong HikariCP | Kết nối đang tồn tại, thời gian tái sử dụng, mở kết nối mới bằng credential nào | Driver JDBC/HikariCP/ứng dụng |
+| **Vault authentication token** | Kubernetes/JWT/AppRole login | Whether the workload may call Vault APIs | Spring Vault session and auth method |
+| **Dynamic credential lease** | `database/creds/orders-readonly/…`, 15m TTL | How long DB credentials stay valid and whether they can renew/revoke | Vault Database engine and lease lifecycle |
+| **JDBC connection / pool** | PostgreSQL connections in HikariCP | Existing connections, reuse lifetime, which credentials open new connections | JDBC driver / HikariCP / application |
 
-Ví dụ: Vault token của service có TTL một giờ nhưng credential database có TTL 15 phút. Token hết hạn **không mặc nhiên khiến các kết nối JDBC hiện tại bị đóng**; ngược lại, credential bị revoke có thể làm kết nối mới thất bại dù auth token vẫn hợp lệ. Tùy DB và revocation statements, các session đã mở có thể tiếp tục hoạt động hoặc bị gián đoạn: phải kiểm thử thực tế trên database đang dùng.
+For example, a service's Vault token might have a 1-hour TTL while its database credentials have a 15-minute TTL. Token expiration **does not automatically close existing JDBC connections**; conversely, revoked credentials can cause new connections to fail even while the auth token stays valid. Depending on the database and revocation statements, already-open sessions may keep running or be terminated—test against your target database engine.
 
-**KV secrets engine** chứa một mật khẩu lưu sẵn, có thể phiên bản hóa (KV v2); việc đọc lại KV không tự tạo user database mới. **Database dynamic secrets** tạo/ghi nhận credential theo database role và lease; `lease_id` là phần nhận diện quan trọng trong quy trình gia hạn hoặc thu hồi.
+**KV secrets engine** stores pre-existing passwords, optionally versioned (KV v2); re-reading KV does not create a new database user. **Database dynamic secrets** generate/register credentials per database role and lease; `lease_id` is a key identifier for renewal and revocation.
 
-## 3. Thiết lập Database secrets engine và vai trò database
+## 3. Setting Up the Database Secrets Engine and Roles
 
-Các ví dụ sau dùng PostgreSQL và tên minh họa:
+The examples below use PostgreSQL and illustrative names:
 
 - Mount: `database`
-- Database connection của Vault: `orders-postgres`
-- Role cấp động: `orders-readonly`
-- Bảng ứng dụng được đọc: `public.orders`
+- Vault database connection: `orders-postgres`
+- Dynamic role: `orders-readonly`
+- Table the app may read: `public.orders`
 - Workload: `orders-api`
 
-**Chỉ người quản trị hạ tầng/database** thực hiện provisioning engine và plugin. Ứng dụng không cần quyền tạo hoặc sửa database roles. Credential tài khoản quản trị DB dùng bởi plugin phải được cấp qua kênh bảo mật, không đưa vào source code, ví dụ học tập hay CI logs.
+**Only infrastructure/database administrators** provision the engine and plugin. The application does not need permissions to create or modify database roles. DB admin credentials used by the plugin must be delivered through secure channels—never in source code, tutorial examples, or CI logs.
 
-### 3.1. Bật engine và khai báo kết nối
+### 3.1. Enabling the Engine and Declaring the Connection
 
 ~~~bash
-# Quản trị viên: bật engine tại mount "database" (chỉ khi chưa bật).
+# Administrator: enable the engine at mount "database" (only if not yet enabled).
 vault secrets enable -path=database database
 
-# Kiểm tra các đường dẫn config/roles đã được chuẩn bị.
+# Inspect pre-configured config and roles paths.
 vault list database/config
 vault list database/roles
 ~~~
 
-Để Vault có thể tạo tài khoản PostgreSQL, quản trị viên cần cấu hình database connection thông qua endpoint `database/config/orders-postgres` với plugin tương ứng, connection URL, tài khoản quản trị được cấp quyền tạo/revoke user và `allowed_roles`. Ví dụ cấu trúc khai báo (giá trị mật khẩu được cấp qua cơ chế bí mật khi deploy, **không hardcode vào lệnh này**):
+For Vault to create PostgreSQL accounts, an administrator configures the database connection at `database/config/orders-postgres` with the right plugin, connection URL, an admin account authorized to create/revoke users, and `allowed_roles`. Example payload structure (the password is supplied via secure provisioning mechanisms at deploy time, **never hard-coded into this command**):
 
 ~~~text
 POST /v1/database/config/orders-postgres
@@ -88,15 +88,15 @@ POST /v1/database/config/orders-postgres
   password:       <PROVIDED_SECURELY_AT_PROVISIONING>
 ~~~
 
-Vault Database plugin dùng tài khoản quản trị kết nối trực tiếp tới PostgreSQL để tạo user theo quyền được cấp. Mẫu trên mang tính mô tả cấu trúc API; **cần thiết lập chứng chỉ TLS/CA cho PostgreSQL và sử dụng phương thức cung cấp password bảo mật** trong provisioning thật.
+The Vault Database plugin uses the admin account to connect directly to PostgreSQL and create users with configured privileges. The snippet above illustrates the API shape; **configure TLS/CA trust for PostgreSQL and secure password delivery** in real provisioning.
 
-### 3.2. Database role và câu lệnh cấp quyền
+### 3.2. Database Role and Privilege Statements
 
-Database role `orders-readonly` xác định *cách Vault tạo credential* và *quyền SQL user mới có*. Ví dụ `creation_statements` của PostgreSQL:
+Database role `orders-readonly` defines *how Vault creates credentials* and *what SQL privileges the new user receives*. Example PostgreSQL `creation_statements`:
 
 ~~~sql
--- Template do Vault PostgreSQL plugin render khi cấp credential.
--- Dấu {{...}} là placeholder của plugin, không phải biến Java.
+-- Template rendered by the Vault PostgreSQL plugin when issuing credentials.
+-- {{...}} placeholders belong to the plugin, not Java variables.
 CREATE ROLE "{{name}}" WITH LOGIN PASSWORD '{{password}}'
     VALID UNTIL '{{expiration}}';
 GRANT CONNECT ON DATABASE orders TO "{{name}}";
@@ -104,7 +104,7 @@ GRANT USAGE ON SCHEMA public TO "{{name}}";
 GRANT SELECT ON TABLE public.orders TO "{{name}}";
 ~~~
 
-Cấu hình database role (hình dạng CLI, đường dẫn SQL đọc từ file provisioning được quản trị kiểm soát):
+Configuring the database role (CLI shape; SQL path read from an admin-controlled provisioning file):
 
 ~~~bash
 vault write database/roles/orders-readonly \
@@ -114,13 +114,13 @@ vault write database/roles/orders-readonly \
   max_ttl=1h
 ~~~
 
-Đây là ví dụ cho hệ thống test có plugin hỗ trợ file argument. Cần kiểm chứng cú pháp tạo user, cách quote tên, schema/table privileges và câu lệnh thu hồi theo phiên bản PostgreSQL/Vault đang triển khai. PostgreSQL còn cần xử lý quyền và phụ thuộc object khi drop role; test quy trình revoke trước khi áp dụng vào production.
+This example targets a test setup supporting file arguments. Verify user-creation syntax, identifier quoting, schema/table grants, and revocation statements against your PostgreSQL and Vault versions. PostgreSQL also requires handling privileges and owned objects when dropping roles; test revocation before deploying to production.
 
-**Principle of least privilege:** role đọc đơn thuần không cần `INSERT`, `UPDATE`, `DELETE`, `CREATE`, quyền quản trị database hay quyền đọc mọi schema. Đối với API có nhu cầu ghi, nên tạo database role riêng với grant rõ ràng.
+**Principle of least privilege:** a read-only role does not need `INSERT`, `UPDATE`, `DELETE`, `CREATE`, database admin rights, or access to every schema. For write APIs, define a separate database role with explicit grants.
 
-### 3.3. Policy Vault dành cho workload
+### 3.3. Vault Policy for the Workload
 
-Workload chỉ cần đọc credential thuộc role:
+The workload only needs to read credentials for its role:
 
 ~~~hcl
 # orders-api-database.hcl
@@ -129,24 +129,24 @@ path "database/creds/orders-readonly" {
 }
 ~~~
 
-Quản trị viên áp dụng policy:
+An administrator writes the policy:
 
 ~~~bash
 vault policy write orders-api-database orders-api-database.hcl
 ~~~
 
-Quyền `read` trên `database/creds/orders-readonly` cho phép yêu cầu **credential mới**, không phải đọc lại một tài khoản dùng chung. Không cấp quyền `database/config/*`, `database/roles/*`, `sys/mounts/*` hay token root cho service. Nếu ứng dụng phải chủ động gia hạn hoặc thu hồi lease, chính sách cho các endpoint liên quan cần được cấp **có giới hạn và kiểm tra riêng**, tránh wildcard bao trùm mọi lease.
+The `read` capability on `database/creds/orders-readonly` authorizes requesting **new credentials**, not reading a shared static account. Never grant `database/config/*`, `database/roles/*`, `sys/mounts/*`, or root tokens to a service. If the application must actively renew or revoke leases, grant policies on the corresponding lease endpoints **narrowly and audit separately**—avoid wildcards covering all leases.
 
-## 4. Cấp credential động qua Vault CLI và HTTP API
+## 4. Issuing Dynamic Credentials via Vault CLI and HTTP API
 
-### 4.1. Lấy thông tin xác thực
+### 4.1. Fetching Credentials
 
 ~~~bash
-# Chỉ chạy trong môi trường test có token hợp lệ.
+# Run only in a test environment with a valid token.
 vault read database/creds/orders-readonly
 ~~~
 
-Vault trả về giá trị như sau (đã thay bằng dữ liệu minh họa):
+Vault returns values like the following (illustrative placeholders):
 
 ~~~text
 Key                Value
@@ -158,7 +158,7 @@ username           v-orders-ro-xyz
 password           <SECRET>
 ~~~
 
-API tương ứng là `GET /v1/database/creds/orders-readonly`. JSON phản hồi thường có dạng:
+The corresponding HTTP API is `GET /v1/database/creds/orders-readonly`. The JSON response typically looks like:
 
 ~~~json
 {
@@ -172,11 +172,11 @@ API tương ứng là `GET /v1/database/creds/orders-readonly`. JSON phản hồ
 }
 ~~~
 
-**Lưu ý:** đọc endpoint lần thứ hai có thể phát hành credential **khác**, lease mới và DB user mới. Không coi đây là thao tác `getCurrentPassword()` để lấy lại cùng giá trị. Chương trình phải quản lý đúng lease của tài khoản được pool đang sử dụng.
+**Note:** reading this endpoint a second time issues **different** credentials, a new lease, and a new DB user. Do not treat it as `getCurrentPassword()` returning the same value. Your code must track the exact lease of the account currently used by the pool.
 
-### 4.2. Cách dùng credential
+### 4.2. Using the Credentials
 
-Một ứng dụng Java có thể nhận username/password từ Spring Vault, rồi tạo JDBC `DataSource` dùng TLS:
+A Java application receives username/password from Spring Vault and configures a TLS-enabled JDBC `DataSource`:
 
 ~~~text
 Vault: database/creds/orders-readonly
@@ -191,13 +191,13 @@ Spring DataSource / HikariCP
 JDBC connections -> PostgreSQL
 ~~~
 
-Nếu pool chỉ đọc credential khi khởi động, nó sẽ tiếp tục dùng credential đó khi cần mở thêm kết nối. Nếu lease hết hạn và Vault thu hồi user, tạo connection mới có thể thất bại. Vì vậy **cấu hình datasource một lần không đồng nghĩa hệ thống tự luân chuyển credential**.
+If the pool reads credentials only once at startup, it keeps using those same credentials whenever it opens additional connections. Once the lease expires and Vault revokes the user, opening new connections fails. Thus **configuring a datasource once does not mean the system rotates credentials automatically**.
 
-## 5. Đọc credential bằng Spring Vault
+## 5. Reading Credentials with Spring Vault
 
-Spring Vault có `VaultOperations` để gọi API, còn `VaultTemplate` là một implementation. Ví dụ Java 17+ dưới đây đọc endpoint database và giữ lease metadata.
+Spring Vault offers `VaultOperations` for API calls, implemented by `VaultTemplate`. The Java 17+ example below reads the database endpoint and retains lease metadata.
 
-### 5.1. Cấu trúc dữ liệu an toàn
+### 5.1. Safe Data Structure
 
 ~~~java
 package com.example.orders.security;
@@ -210,9 +210,9 @@ public record LeasedDbCredentials(
         boolean renewable) {}
 ~~~
 
-Trong production, không để record này bị log qua `toString()`, JSON serialize hoặc debug/trace. Dạng `record` chỉ phục vụ học tập; với credential nhạy cảm có thể dùng class chuyên biệt kiểm soát việc hiển thị dữ liệu.
+In production, never let this record get logged via `toString()`, JSON serialization, or debug/trace output. Using `record` here is strictly pedagogical; for sensitive credentials, prefer a dedicated class that redacts its string representation.
 
-### 5.2. Service lấy lease mới
+### 5.2. Service to Issue a New Lease
 
 ~~~java
 package com.example.orders.security;
@@ -276,11 +276,11 @@ public class DatabaseCredentialService {
 }
 ~~~
 
-Ví dụ chỉ mô tả **giai đoạn phát hành**. Không gọi `issue()` cho mỗi HTTP request hoặc mỗi câu SQL: mỗi lần đọc có thể tạo một user và lease mới. Nên dùng **một lease được quản lý cho mỗi generation của connection pool**, theo thiết kế HA và chính sách của hệ thống.
+This example illustrates only the **issuance phase**. Never call `issue()` on every HTTP request or every SQL query: every read can create a brand-new DB user and lease. Use **one managed lease per connection-pool generation**, aligned with your HA design and policy.
 
-Nếu app sử dụng API nâng cao của Spring Vault cho vòng đời lease, hãy gắn chúng vào cơ chế phát hành từ đầu thay vì chạy song song hai bộ quản lý lease.
+If the application uses Spring Vault's higher-level lease lifecycle APIs, wire them into issuance from the start rather than running two competing lease managers.
 
-### 5.3. Khởi tạo một pool từ credential vừa cấp
+### 5.3. Initializing a Pool from Issued Credentials
 
 ~~~java
 import com.zaxxer.hikari.HikariConfig;
@@ -295,22 +295,22 @@ static HikariDataSource newPool(LeasedDbCredentials c) {
     config.setPoolName("orders-readonly-pool");
     config.setMaximumPoolSize(10);
 
-    // Chỉ là giới hạn tuổi connection, không tự gia hạn DB lease.
+    // Connection age limit only; does not renew the DB lease.
     config.setMaxLifetime(300_000L);
 
     return new HikariDataSource(config);
 }
 ~~~
 
-Đoạn mã là một ví dụ về mặt kỹ thuật, không phải hệ thống pool có thể tự vận hành mãi mãi. Driver cần cấu hình trust CA/database TLS theo môi trường; username và password vẫn có thể tồn tại trong cấu hình pool và bộ nhớ JVM.
+This snippet is a technical illustration, not a pool setup that runs forever on its own. The driver needs environment-appropriate CA/database TLS trust configuration, and username/password remain in pool configuration and JVM memory.
 
-**Điểm cốt lõi:** thiết lập `maxLifetime` thấp hơn TTL của lease có thể hạn chế thời gian tái sử dụng connection, nhưng **không tự cập nhật username/password** ở Hikari. Khi credential cũ bị revoke, pool cần được **chuyển sang credential mới** hoặc cần gia hạn lease phù hợp. Kết nối đang hoạt động có thể chưa bị đóng ngay, tùy DB/plugin. Không dùng `maxLifetime` như bằng chứng đã xử lý rotation.
+**Core takeaway:** setting `maxLifetime` shorter than the lease TTL limits how long connections are reused, but **does not update Hikari's username/password**. Once the old credential is revoked, the pool must **switch to new credentials** or renew the existing lease. Open connections may or may not drop immediately depending on the database/plugin. Never cite `maxLifetime` as proof that rotation is handled.
 
-## 6. Tích hợp qua Spring Cloud Vault
+## 6. Integrating via Spring Cloud Vault
 
-Spring Cloud Vault có khả năng đưa secret từ Vault vào Spring Environment khi ứng dụng khởi động. Với backend database, có thể map `username` và `password` thành property của Spring datasource.
+Spring Cloud Vault can load secrets from Vault into Spring `Environment` at startup. With the database backend, it can map `username` and `password` to Spring datasource properties.
 
-Ví dụ minh họa cho ứng dụng Spring Boot có Spring Cloud Vault tương thích, dùng Kubernetes auth:
+Illustrative example for a Spring Boot app with compatible Spring Cloud Vault using Kubernetes auth:
 
 ~~~yaml
 spring:
@@ -336,24 +336,24 @@ spring:
     driver-class-name: org.postgresql.Driver
 ~~~
 
-Đây là mẫu **cấu hình có điều kiện**: thuộc tính, cơ chế import, phiên bản starter và cách bootstrap Vault có thể khác nhau giữa Spring Cloud Vault/Spring Boot releases. Cần xác minh dependencies đang khóa trong dự án; đảm bảo Kubernetes ServiceAccount được Vault auth role cho phép và chứng chỉ TLS của Vault/database được tin cậy.
+This is a **conditional configuration template**: property names, import mechanisms, starter versions, and Vault bootstrap behavior can differ across Spring Cloud Vault and Spring Boot releases. Verify pinned project dependencies, confirm the Kubernetes ServiceAccount is authorized by the Vault auth role, and ensure Vault/database TLS certificates are trusted.
 
-**Cảnh báo về cập nhật runtime:** việc Spring Cloud Vault đọc secret và có cơ chế quản lý lease không đồng nghĩa `HikariDataSource` đang chạy được tự động dựng lại với account mới. Spring Environment property đã cập nhật **không bảo đảm** bean datasource đã khởi tạo sẽ đổi credentials hoặc các kết nối cũ biến mất. Phải kiểm chứng hành vi làm mới property, lease manager và pool ở phiên bản đang dùng; nếu chưa có cơ chế dựng lại pool an toàn, hãy **gia hạn lease để dùng tiếp** hoặc **thực hiện rotation/recreate pool có điều phối**.
+**Runtime update warning:** having Spring Cloud Vault read secrets and manage leases does not mean a running `HikariDataSource` automatically rebuilds itself with a new account. Updating Spring `Environment` properties **does not guarantee** an already-initialized datasource bean switches credentials or retires old connections. Verify property refresh, lease manager, and pool behavior in your exact version; without a safe pool-recreation mechanism, either **renew the lease to keep using it** or **perform coordinated pool rotation/recreation**.
 
-### 6.1. Hai chiến lược quản lý phổ biến
+### 6.1. Two Common Management Strategies
 
-| Chiến lược | Cách hoạt động | Phù hợp khi | Rủi ro cần kiểm tra |
+| Strategy | How it works | Best fit when | Risks to verify |
 | --- | --- | --- | --- |
-| **Giữ credential và renew lease** | Pool tiếp tục dùng account; lease manager renew trước TTL | Job/service dài hạn, database plugin cho renew | Renewal thất bại, bị giới hạn max TTL, Vault/DB sự cố |
-| **Lấy credential mới và thay pool** | Issuer cấp user mới, ứng dụng tạo pool mới, chuyển traffic, nghỉ pool cũ | Chống giữ account quá lâu, có HA và điều phối kết nối | Tài nguyên pool đôi, truy vấn đang chạy, rollback và revoke quá sớm |
+| **Keep credentials and renew lease** | Pool keeps using the account; lease manager renews before TTL | Long-running services/jobs where DB plugin allows renewal | Renewal failure, hitting max TTL, Vault/DB outage |
+| **Issue new credentials and swap pool** | Issuer creates a new user, app builds a new pool, shifts traffic, drains old pool | Avoiding long-lived accounts; HA setups with connection coordination | Dual-pool resource spike, in-flight queries, rollback and premature revocation |
 
-Hai chiến lược có thể kết hợp: renew trong một khoảng thời gian và chủ động rotate khi đạt giới hạn hoặc theo lịch bảo mật. Với mỗi lần cấp credential mới, phải quản lý đúng lease tương ứng; không làm rơi lease cũ trước khi xử lý cleanup.
+Both strategies can be combined: renew up to a limit and proactively rotate at max TTL or on a security schedule. For every newly issued credential, track its exact lease; never drop an old lease before cleanup completes.
 
-## 7. Lease lifecycle: renew, revoke và expiration
+## 7. Lease Lifecycle: Renew, Revoke, and Expiration
 
-### 7.1. Gia hạn một lease
+### 7.1. Renewing a Lease
 
-Nếu phản hồi có `renewable: true`, consumer có thể yêu cầu renew khi còn hợp lệ, trong giới hạn cho phép của role/engine:
+When the response has `renewable: true`, the consumer can request renewal while valid, within role/engine limits:
 
 ~~~http
 POST /v1/sys/leases/renew
@@ -366,9 +366,9 @@ Content-Type: application/json
 }
 ~~~
 
-Vault có quyền giới hạn thời hạn gia hạn thực tế, từ chối nếu đã hết hạn/bị thu hồi hoặc không cho phép theo role. **Không giả định TTL vừa yêu cầu chính là TTL được chấp nhận**: đọc lại thời hạn từ response mới và lên lịch renew tiếp.
+Vault may cap the actual extension, reject expired/revoked leases, or deny renewal per role settings. **Never assume the requested TTL equals the granted TTL**: read the returned duration from the response and schedule the next renewal accordingly.
 
-Ví dụ dùng `VaultOperations` cho một lease đã được quản lý:
+Example using `VaultOperations` on a managed lease:
 
 ~~~java
 VaultResponse renewed = vaultOperations.write(
@@ -382,14 +382,14 @@ if (renewed == null
         || renewed.getLeaseDuration() <= 0L) {
     throw new IllegalStateException("Database lease renewal not confirmed");
 }
-// Ghi lại thời hạn mới; không in leaseId/credential vào log.
+// Record the new duration; never log leaseId or credentials.
 ~~~
 
-Quyền truy cập lease API phải theo policy và danh tính được cấp, không trao quyền quản lý mọi lease một cách rộng rãi cho toàn bộ ứng dụng. Spring Vault còn có các cơ chế **`SecretLeaseContainer`** và Spring Cloud Vault lease lifecycle để theo dõi gia hạn/rotation. Nếu sử dụng chúng, nên để **một** lease manager chịu trách nhiệm thay vì tự thêm scheduler cạnh tranh.
+Access to lease APIs must match least-privilege policies and assigned identities—never grant broad lease-management rights over all leases to an application. Spring Vault also offers **`SecretLeaseContainer`** and Spring Cloud Vault lease lifecycles for tracking renewal/rotation. When using them, keep **one** lease manager in charge rather than adding a competing custom scheduler.
 
-### 7.2. Thu hồi khi không còn sử dụng
+### 7.2. Revoking When No Longer Needed
 
-Khi một generation của pool đã được nghỉ hoàn toàn, có thể chủ động revoke lease phù hợp với phân quyền đã cấp:
+Once an older pool generation is completely drained, you can actively revoke its lease if authorized:
 
 ~~~http
 POST /v1/sys/leases/revoke
@@ -401,120 +401,120 @@ Content-Type: application/json
 }
 ~~~
 
-Trong triển khai thật, quy trình gồm: ngừng nhận truy vấn mới trên pool cũ → chờ hoặc kết thúc các request đang sử dụng theo timeout/SLA → đóng pool cũ → revoke lease cũ khi an toàn. **Không revoke credential đang được active pool sử dụng** rồi hy vọng mọi truy vấn vẫn thành công.
+In production, the sequence is: stop routing new queries to the old pool → wait for or finish in-flight queries within timeout/SLA → close the old pool → revoke the old lease once safe. **Never revoke credentials currently used by an active pool** and hope queries keep succeeding.
 
-### 7.3. Gia hạn có thể không thành công
+### 7.3. Renewal Can Fail
 
-Lease không được bảo đảm có thể renew vô thời hạn: `max_ttl`, cấu hình hệ thống, trạng thái token, chính sách hoặc database plugin có thể chặn. Nếu gần hết thời hạn mà renew thất bại, cần chuẩn bị account/pool thay thế hoặc giảm traffic và báo lỗi có kiểm soát.
+Leases are not guaranteed to renew indefinitely: `max_ttl`, system configuration, token state, policies, or the database plugin can block renewal. If renewal fails near expiration, prepare a replacement account/pool or shed traffic and fail cleanly.
 
-Đừng dùng credential hết hạn như một fallback cho lỗi Vault. Một số connection đang mở có thể tiếp tục hoạt động, nhưng không phải cam kết về tính hợp lệ hoặc bảo mật; việc tiếp tục sử dụng ngoài TTL có thể vi phạm chính sách vận hành.
+Never treat expired credentials as a fallback during Vault outages. Some open connections may keep running, but there is no guarantee of validity or security, and continuing past TTL may violate operational policy.
 
-## 8. Vòng đời HikariCP khi credential thay đổi
+## 8. HikariCP Lifecycle When Credentials Change
 
-Đây là phần dễ bị bỏ sót nhất khi tích hợp database dynamic secrets.
+This is the most commonly overlooked part of database dynamic secret integration.
 
-### 8.1. Kết nối đã mở và kết nối mới là hai chuyện khác nhau
+### 8.1. Existing Connections vs. New Connections
 
-Khi tạo pool, HikariCP sử dụng username/password để **mở JDBC connection**. Pool tái sử dụng những connection đã mở. Sau khi tài khoản được Vault renew hoặc revoke:
+When building a pool, HikariCP uses the username/password to **open JDBC connections** and reuses those connections. After Vault renews or revokes the account:
 
-- **Renew lease:** có thể kéo dài hạn sử dụng của DB user mà pool hiện tại đang dùng, nếu plugin/database hỗ trợ và renewal thành công.
-- **Revoke lease:** các kết nối mới với user đó thường không thể xác thực; session cũ có thể tiếp tục hoặc bị ngắt tùy database và revocation statements.
-- **Cấp username/password mới:** pool hiện tại không mặc nhiên đổi sang user mới chỉ vì Vault Environment có property mới.
-- **Credential rotation:** cần cơ chế cấp pool mới hoặc cập nhật cấu hình datasource đồng bộ với connection lifecycle.
+- **Lease renewed:** extends the validity of the DB user the current pool uses, if the plugin/database supports it and renewal succeeds.
+- **Lease revoked:** new connections with that user generally fail authentication; existing sessions may continue or drop depending on the database and revocation statements.
+- **New username/password issued:** the running pool does not automatically adopt the new user just because Spring `Environment` properties changed.
+- **Credential rotation:** requires building a new pool or updating datasource configuration in sync with connection lifecycles.
 
-### 8.2. Quy trình pool rotation an toàn
+### 8.2. Safe Pool Rotation Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Pool A dùng lease A] --> B{Sắp hết hạn hoặc buộc rotate?}
-    B -- Chưa --> C[Renew lease A và tiếp tục giám sát]
-    B -- Có --> D[Lấy credential mới lease B]
-    D --> E[Tạo Pool B, kiểm tra TLS + SELECT 1]
-    E --> F{Pool B hoạt động?}
-    F -- Không --> G[Giữ A nếu còn lease hợp lệ; cảnh báo]
-    F -- Có --> H[Chuyển request mới sang Pool B]
-    H --> I[Chờ request cũ hoàn tất hoặc timeout]
-    I --> J[Đóng Pool A]
-    J --> K[Revoke lease A theo quy trình]
-    K --> L[Ghi audit và metrics]
+    A[Pool A uses lease A] --> B{Near expiry or forced rotate?}
+    B -- No --> C[Renew lease A and keep monitoring]
+    B -- Yes --> D[Issue new credentials lease B]
+    D --> E[Create Pool B, verify TLS + SELECT 1]
+    E --> F{Pool B healthy?}
+    F -- No --> G[Keep A if lease still valid; alert]
+    F -- Yes --> H[Route new requests to Pool B]
+    H --> I[Drain old requests or timeout]
+    I --> J[Close Pool A]
+    J --> K[Revoke lease A safely]
+    K --> L[Emit audit and metrics]
 ~~~
 
-Sơ đồ chỉ mô tả quy trình logic; để làm thật cần một **routing datasource** hoặc cơ chế lifecycle/rolling deployment phù hợp. Thay `DataSource` bean trong một luồng bất kỳ giữa lúc ứng dụng xử lý transaction có thể làm lỗi các truy vấn đang chạy.
+The diagram shows logical flow; real implementations require a **routing datasource** or compatible lifecycle/rolling deployment mechanism. Swapping a `DataSource` bean mid-transaction from an arbitrary thread can break in-flight queries.
 
-Khi có nhiều Pod, hai phương án thường được cân nhắc:
+In multi-pod deployments, two patterns are common:
 
-- Mỗi Pod/instance có credential/lease và pool riêng, cấp và revoke theo lifecycle của Pod.
-- Dùng cơ chế triển khai cuốn chiếu (rolling restart) để Pod mới nhận credential mới, Pod cũ drain và dừng trước khi lease cũ hết hạn.
+- Each Pod/instance owns its own credentials/lease and pool, provisioned and revoked with the Pod lifecycle.
+- Use rolling restarts so new Pods receive fresh credentials while old Pods drain and stop before their leases expire.
 
-Mỗi phương án đều cần giới hạn số DB role/connection tạo ra, vì rollout nhiều instance cùng lúc có thể gây áp lực cho PostgreSQL và Vault.
+Both patterns must bound the total DB roles/connections created, since rolling out many instances simultaneously can stress PostgreSQL and Vault.
 
-## 9. Xử lý lỗi thực tế
+## 9. Practical Error Handling
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Action |
 | --- | --- | --- |
-| `403` từ `database/creds/...` | Vault token/policy sai hoặc token hết hạn | Kiểm tra auth role/workload policy; không cấp root để chữa tạm |
-| `404` | Sai mount/role hoặc chưa được cấu hình | Kiểm tra provisioning database engine và role |
-| `400/5xx` từ Vault Database | Database plugin lỗi, SQL tạo user thất bại hoặc backend không sẵn sàng | Kiểm tra health, audit, plugin logs; dừng cấp hàng loạt |
-| Hikari báo authentication failed | Credential DB bị revoke/hết hạn, thiếu grant hoặc cấu hình sai | Kiểm tra lease, database role và thời điểm tạo pool |
-| Pool cũ còn chạy rồi đột nhiên lỗi | Lease hết, DB plugin revoke hoặc restart DB | Chuyển pool có kiểm soát; quan sát connection errors |
-| Renew lease thất bại | Lease không renewable, max TTL, policy hoặc Vault lỗi | Cấp credential/pool mới khi được phép, giảm traffic nếu cần |
-| Timeout khi cấp credential | Không biết Vault đã tạo user/lease hay chưa | Đối soát audit/lease, tránh retry vô hạn gây dư user |
-| Database từ chối SELECT | SQL grants của role chưa đầy đủ | Sửa database role/câu lệnh grant, không cấp quyền admin cho app |
+| `403` from `database/creds/...` | Wrong Vault token/policy or expired token | Check auth role and workload policy; never grant root as a workaround |
+| `404` | Wrong mount/role or not yet configured | Verify database engine and role provisioning |
+| `400/5xx` from Vault Database | Plugin error, user-creation SQL failed, or backend down | Inspect health, audit, and plugin logs; halt bulk issuance |
+| Hikari reports authentication failed | DB credential revoked/expired, missing grants, or misconfig | Check lease state, database role, and pool creation time |
+| Old pool ran fine then suddenly fails | Lease expired, plugin revoked user, or DB restarted | Perform controlled pool switch; monitor connection errors |
+| Lease renewal failed | Lease non-renewable, max TTL hit, policy or Vault error | Issue replacement credentials/pool if permitted, shed traffic if needed |
+| Timeout during credential issuance | Unknown whether Vault already created user/lease | Reconcile via audit/leases; avoid infinite retries creating orphan users |
+| Database rejects `SELECT` | Role SQL grants incomplete | Fix database role/grant statements; never grant admin to the app |
 
-### 9.1. Trạng thái không chắc chắn sau timeout
+### 9.1. Uncertain State After a Timeout
 
-Một cuộc gọi `GET database/creds/orders-readonly` có thể **tạo user mới** trước khi kết nối bị ngắt và ứng dụng không nhận được response. Retry ngay có thể phát hành thêm user/lease. Do đó cần:
+A `GET database/creds/orders-readonly` call can **create a new DB user** right before the connection drops and the app misses the response. Immediate retries can mint extra users and leases. Therefore:
 
-1. Giới hạn retry, backoff và số credential phát hành trong một thời gian.
-2. Dùng audit từ Vault/DB để đối soát khi có bất thường.
-3. Theo dõi số lease đang hoạt động và tình trạng cleanup.
-4. Thiết kế quy trình thu hồi những credential bị bỏ quên theo khả năng quan sát thực tế, không đưa một account không rõ nguồn vào pool.
+1. Cap retries, use backoff, and rate-limit issuance over a window.
+2. Reconcile anomalies using Vault and DB audit logs.
+3. Monitor active lease counts and cleanup health.
+4. Design cleanup/revocation for orphaned credentials based on observability, never putting unknown accounts into a pool.
 
-### 9.2. Không log secret và hạn chế bề mặt truy cập
+### 9.2. Keep Secrets Out of Logs and Minimize Exposure
 
-Không ghi `password`, Vault token, request/response chứa secret, SQL chứa mật khẩu hoặc đối tượng `LeasedDbCredentials.toString()`. Chỉ log tên role, trạng thái, loại lỗi, thời gian, request ID hoặc dữ liệu audit đã được phê duyệt.
+Never log `password`, Vault tokens, secret-bearing request/response payloads, password-containing SQL, or `LeasedDbCredentials.toString()`. Log only role names, statuses, error categories, timestamps, request IDs, or approved audit fields.
 
-Dùng TLS cho cả **ứng dụng → Vault** và **ứng dụng → PostgreSQL** với xác minh chứng chỉ đúng cách; bảo vệ tài khoản plugin quản trị DB, tránh cấp mọi quyền cho service. Không mở Actuator endpoint hoặc Spring Environment để lộ password datasource.
+Use TLS for both **application → Vault** and **application → PostgreSQL** with proper certificate verification; protect the plugin's DB admin account and avoid granting broad privileges to the service. Never expose Actuator endpoints or Spring `Environment` dumps that leak datasource passwords.
 
-## 10. Monitoring và năng lực vận hành
+## 10. Monitoring and Operational Readiness
 
-Theo dõi đồng thời Vault, DB và connection pool. Một dashboard ứng dụng có thể bao gồm:
+Monitor Vault, the database, and the connection pool together. An application dashboard might include:
 
-| Metric/sự kiện | Ý nghĩa |
+| Metric / Event | Meaning |
 | --- | --- |
-| `vault_db_credentials_issued_total` | Số lần tạo credential theo role/workload |
-| `vault_db_lease_renew_success_total` | Số lần gia hạn thành công |
-| `vault_db_lease_renew_failure_total` | Gia hạn lỗi, cần cảnh báo trước TTL |
-| `vault_db_lease_seconds_remaining` | Thời gian còn lại của lease đang dùng |
-| `vault_db_pool_rotation_total` | Số lần chuyển pool và kết quả |
-| Hikari active/idle/pending connections | Pool đang hoạt động và mức chờ connection |
-| PostgreSQL authentication failures | Login thất bại do user/TTL/grant |
-| Vault HTTP latency và 4xx/5xx | Phát hiện policy/config/network/backend lỗi |
+| `vault_db_credentials_issued_total` | Credential issuances by role/workload |
+| `vault_db_lease_renew_success_total` | Successful lease renewals |
+| `vault_db_lease_renew_failure_total` | Renewal failures requiring alerts before TTL expires |
+| `vault_db_lease_seconds_remaining` | Remaining lifetime of active lease |
+| `vault_db_pool_rotation_total` | Pool switches and outcomes |
+| Hikari active/idle/pending connections | Pool utilization and connection wait pressure |
+| PostgreSQL authentication failures | Failed logins from user/TTL/grant issues |
+| Vault HTTP latency and 4xx/5xx | Policy, config, network, or backend errors |
 
-Tên metric `vault_db_*` chỉ là **đề xuất do ứng dụng tự định nghĩa**, không khẳng định Vault tự xuất ra những metric này. Đừng gắn password, token hoặc username ngẫu nhiên của mỗi credential vào metric labels vì thông tin nhạy cảm và cardinality lớn.
+The `vault_db_*` metric names are **application-defined suggestions**, not built-in metrics emitted automatically by Vault. Never attach passwords, tokens, or randomized per-credential usernames to metric labels due to sensitivity and high cardinality.
 
-Một số cảnh báo có ích: lease còn rất ngắn mà renew chưa xác nhận; số credential phát hành tăng nhanh khi retry; pool không mở được kết nối mới; Vault Database plugin không kết nối được backend; lượng DB role còn tồn tăng ngoài mức dự kiến.
+Useful alerts: lease nearing expiration without confirmed renewal; spike in credential issuances during retries; pool unable to open new connections; Vault Database plugin failing to reach backend; unexpectedly growing count of leftover DB roles.
 
-## 11. Kiểm thử tích hợp với Vault và PostgreSQL thật
+## 11. Integration Testing with Real Vault and PostgreSQL
 
-Unit test có thể xác minh phân loại lỗi, state machine và mapping response, nhưng cần **integration test cô lập** để đánh giá cách database plugin tạo user, renew, revoke và tương tác với JDBC pool.
+Unit tests verify error classification, state machines, and response mapping, but **isolated integration tests** are essential to validate how the database plugin creates users, renews, revokes, and interacts with JDBC pools.
 
-Một môi trường kiểm thử có thể chạy Vault test cùng PostgreSQL test (chẳng hạn containers có vòng đời rõ ràng), tạo Vault database mount/connection/role test và cấp token theo policy riêng. Không dùng DB production hoặc credential thật trong fixture.
+A test harness can run a test Vault alongside a test PostgreSQL instance (e.g., containers with explicit lifecycles), provisioning a test database mount/connection/role and issuing a policy-scoped token. Never use production databases or real credentials in fixtures.
 
-Những kịch bản quan trọng:
+Key scenarios:
 
-1. **Cấp credential:** đọc `database/creds/orders-readonly`, nhận username/password/lease_id/TTL, đăng nhập JDBC và `SELECT` dữ liệu được phép.
-2. **Least privilege:** thử `INSERT`, `DROP TABLE` hoặc đọc bảng ngoài grants; xác nhận bị từ chối.
-3. **Cấp lại:** đọc endpoint hai lần, kiểm tra lease/user mới, không nhầm credential cũ và mới.
-4. **Renew:** gia hạn khi lease renewable, đọc TTL thực tế từ response và xác minh kết nối mới vẫn dùng được trong khoảng gia hạn.
-5. **Revoke:** đóng pool cũ, thu hồi lease, xác minh kết nối mới bằng credential cũ không còn được chấp nhận theo cơ chế plugin đang dùng.
-6. **Lease hết hạn:** dùng TTL ngắn trong test, kiểm tra lỗi xác thực và cách ứng dụng chuyển/đóng pool.
-7. **Vault token hết hạn:** kiểm tra ứng dụng đăng nhập lại đúng auth method; phân biệt với lease database vẫn còn sống.
-8. **Lỗi Vault/DB:** dừng PostgreSQL hoặc chặn network trong test, xác nhận ứng dụng báo lỗi theo tầng và không log secret.
-9. **Pool rotation:** tạo Pool A, cấp credential mới tạo Pool B, kiểm tra SELECT trên B, chuyển traffic và đóng A an toàn.
-10. **Concurrency:** nhiều Pod/job cùng cấp credential, kiểm tra giới hạn connection/roles và cleanup.
+1. **Issuance:** read `database/creds/orders-readonly`, obtain username/password/lease_id/TTL, connect via JDBC, and `SELECT` permitted rows.
+2. **Least privilege:** attempt `INSERT`, `DROP TABLE`, or reading tables outside grants; confirm rejection.
+3. **Re-issuance:** read the endpoint twice, verify distinct lease/user, and ensure old and new credentials aren't confused.
+4. **Renewal:** renew while renewable, read actual TTL from response, and confirm new connections still succeed during the extended window.
+5. **Revocation:** close the old pool, revoke the lease, and confirm new connections with old credentials fail per plugin behavior.
+6. **Lease expiration:** use a short TTL in test, verify authentication failure and how the app switches or closes the pool.
+7. **Vault token expiration:** verify the app re-authenticates via its auth method, distinct from the still-living database lease.
+8. **Vault/DB outage:** stop PostgreSQL or block network in test, confirm layered error reporting and zero secret logging.
+9. **Pool rotation:** build Pool A, issue new credentials for Pool B, run `SELECT` on B, switch traffic, and safely close A.
+10. **Concurrency:** multiple pods/jobs issuing credentials concurrently; verify connection/role limits and cleanup.
 
-Một test skeleton dùng JUnit 5/AssertJ:
+A JUnit 5 / AssertJ test skeleton:
 
 ~~~java
 @Test
@@ -535,45 +535,45 @@ void issuedDatabaseCredentialsCanReadButNotWrite() throws Exception {
                 .isInstanceOf(java.sql.SQLException.class);
 
     } finally {
-        // Fixture/lease manager dọn lease sau khi pool đã đóng,
-        // theo đúng quyền và quy trình test.
+        // Fixture/lease manager revokes the lease after the pool closes,
+        // following proper permissions and test cleanup rules.
         testLeaseManager.revokeWhenSafe(issued.leaseId());
     }
 }
 ~~~
 
-Đây là **mẫu khung**: `credentialService`, `newPool` và `testLeaseManager` cần fixture tương ứng; bảng `orders` và cấu hình PostgreSQL test phải tồn tại. Không thực thi test phá dữ liệu trên DB thật. Với Postgres, lỗi quyền bên trong transaction có thể làm transaction bị đánh dấu lỗi; nên dùng test connection/transaction riêng khi cần kiểm tra nhiều tình huống.
+This is a **skeleton**: `credentialService`, `newPool`, and `testLeaseManager` require corresponding fixtures; the `orders` table and test PostgreSQL config must exist. Never run destructive tests against a real DB. In PostgreSQL, permission errors inside a transaction mark the transaction as aborted; use separate test connections/transactions when testing multiple cases.
 
-## 12. Bài thực hành: dịch vụ Orders đọc dữ liệu bằng credential động
+## 12. Hands-On Exercise: Orders Service Reading Data with Dynamic Credentials
 
-**Bối cảnh:** `orders-api` dùng Spring Boot để đọc trạng thái đơn hàng từ PostgreSQL. Yêu cầu: không lưu password lâu dài trong repo, chỉ có quyền `SELECT` và cần đổi account mà không làm gián đoạn API.
+**Context:** `orders-api` uses Spring Boot to read order status from PostgreSQL. Requirements: no long-lived passwords stored in the repo, `SELECT`-only access, and rotating accounts without API downtime.
 
-Thực hiện trong môi trường thử nghiệm:
+Steps in a test environment:
 
-1. Thiết lập Vault Database engine, PostgreSQL connection và database role `orders-readonly` với `default_ttl=15m`, `max_ttl=1h`; bảo vệ credential quản trị của plugin.
-2. Tạo Vault policy chỉ `read` trên `database/creds/orders-readonly` và workload auth cho `orders-api`.
-3. Cấu hình Spring Vault client HTTPS và lấy dynamic credential qua `VaultOperations`; xác minh `lease_id` và `lease_duration`.
-4. Dựng Hikari pool với account vừa cấp; thực hiện `SELECT` thành công và thử thao tác ghi để chứng minh least privilege.
-5. Gia hạn lease khi được phép hoặc phát hành credential mới tạo Pool B rồi chuyển traffic và nghỉ Pool A.
-6. Kiểm thử token hết hạn, lease hết hạn, Vault timeout, PostgreSQL downtime và một lần renew thất bại.
-7. Thêm metrics cho số lần cấp credential, trạng thái lease, pool rotation, authentication failures và tỷ lệ lỗi truy vấn.
-8. Đảm bảo không có password/token trong log, dump cấu hình được chia sẻ hoặc metrics labels.
+1. Set up the Vault Database engine, PostgreSQL connection, and database role `orders-readonly` with `default_ttl=15m`, `max_ttl=1h`; secure the plugin's admin credentials.
+2. Create a Vault policy allowing only `read` on `database/creds/orders-readonly` and workload auth for `orders-api`.
+3. Configure an HTTPS Spring Vault client and retrieve dynamic credentials via `VaultOperations`; verify `lease_id` and `lease_duration`.
+4. Build a Hikari pool with the issued account; run a successful `SELECT` and attempt a write to verify least privilege.
+5. Renew the lease when allowed, or issue new credentials for Pool B, shift traffic, and retire Pool A.
+6. Test expired tokens, expired leases, Vault timeouts, PostgreSQL downtime, and a failed renewal.
+7. Add metrics for credential issuance counts, lease state, pool rotation, authentication failures, and query error rates.
+8. Verify no passwords or tokens appear in logs, shared config dumps, or metric labels.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Tại sao một lệnh đọc `database/creds/orders-readonly` có thể tạo tài khoản mới mỗi lần?
-2. Vault authentication token, DB lease và JDBC connection khác nhau ở đâu?
-3. Vì sao cập nhật `spring.datasource.password` trong Environment không tự bảo đảm Hikari pool đổi account?
-4. Khi nào nên renew lease và khi nào nên phát hành credential/pool mới?
-5. Tại sao phải drain pool cũ trước khi revoke lease?
-6. Tại sao phải kiểm thử quyền SELECT/INSERT thực tế trên PostgreSQL?
-7. Nếu Vault timeout sau request cấp credential, có được giả định không user nào được tạo không?
-8. Cần giám sát gì để phát hiện lease sắp hết mà renew không thành công?
+1. Why can reading `database/creds/orders-readonly` create a brand-new account each time?
+2. How do a Vault authentication token, a DB lease, and a JDBC connection differ?
+3. Why does updating `spring.datasource.password` in `Environment` not guarantee the Hikari pool switches accounts?
+4. When should you renew a lease versus issuing new credentials and a new pool?
+5. Why must you drain the old pool before revoking its lease?
+6. Why must you test actual `SELECT`/`INSERT` permissions against PostgreSQL?
+7. If Vault times out after a credential request, can you assume no user was created?
+8. What should you monitor to catch a lease nearing expiration when renewal fails?
 
-## 13. Tổng kết
+## 13. Summary
 
-**Vault Database dynamic credentials** giúp ứng dụng Java lấy username/password theo role và lease có thời hạn, giảm việc giữ mật khẩu database lâu dài. Spring Vault cung cấp `VaultTemplate`/`VaultOperations` để lấy credential và tương tác với Vault; Spring Cloud Vault hỗ trợ đưa secret vào cấu hình Spring tùy phiên bản và cách bootstrap.
+**Vault Database dynamic credentials** let Java applications obtain role-scoped usernames/passwords with bounded leases, eliminating long-lived database passwords. Spring Vault provides `VaultTemplate`/`VaultOperations` to fetch credentials and interact with Vault; Spring Cloud Vault integrates secrets into Spring configuration depending on version and bootstrap mode.
 
-Để tích hợp vận hành an toàn, phải coi **Vault token, database credential lease và JDBC connection pool** là ba vòng đời khác nhau. Thiết kế tốt cần policy theo workload, SQL grants tối thiểu, renew hoặc rotation có điều phối, xử lý timeout và cleanup lease, giám sát Hikari/Vault/DB và kiểm thử tích hợp với PostgreSQL thật.
+For reliable operations, treat the **Vault token, database credential lease, and JDBC connection pool** as three separate lifecycles. A sound design pairs workload-scoped policies, minimal SQL grants, coordinated renewal or pool rotation, timeout handling and lease cleanup, unified Hikari/Vault/DB observability, and integration testing against a real PostgreSQL instance.
 
-**Tham khảo:** [HashiCorp Vault Database Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/databases) và [Spring Cloud Vault Reference](https://docs.spring.io/spring-cloud-vault/reference/). Đối chiếu cú pháp plugin, Spring Boot/Spring Vault và database driver với phiên bản đang triển khai.
+**References:** [HashiCorp Vault Database Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/databases) and [Spring Cloud Vault Reference](https://docs.spring.io/spring-cloud-vault/reference/). Cross-check plugin syntax, Spring Boot/Spring Vault APIs, and database driver settings with your deployed versions.

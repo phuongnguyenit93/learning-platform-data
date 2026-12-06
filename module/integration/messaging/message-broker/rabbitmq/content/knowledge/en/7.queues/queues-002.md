@@ -1,46 +1,46 @@
-# Classic queue, quorum queue và stream: các mô hình lưu trữ khác nhau trong RabbitMQ
+# Classic Queues, Quorum Queues, and Streams: Different Storage Models in RabbitMQ
 
-## 1. Vì sao RabbitMQ có nhiều mô hình lưu trữ?
+## 1. Why Does RabbitMQ Have Multiple Storage Models?
 
-RabbitMQ thường được biết đến qua luồng **publisher → exchange → binding → queue → consumer**. Tuy nhiên, không phải mọi dữ liệu đều có cùng cách sử dụng. Một tác vụ gửi email cần được xử lý rồi kết thúc; một sự kiện thanh toán quan trọng cần chịu lỗi node; còn luồng sự kiện phục vụ phân tích có thể cần **đọc lại lịch sử nhiều lần**.
+RabbitMQ is commonly known for the flow **publisher → exchange → binding → queue → consumer**. However, not all data shares the same usage pattern. An email-sending task needs to be processed once and finished; a critical payment event needs to tolerate node failures; while an analytics event stream may need to **replay history multiple times**.
 
-Ba kiểu tài nguyên phổ biến giải quyết những nhu cầu khác nhau:
+Three common resource types address different needs:
 
-- **Classic queue:** hàng đợi truyền thống cho công việc được giao và xác nhận hoàn tất; lưu trữ chủ yếu tại một node, hỗ trợ nhiều tính năng queue.
-- **Quorum queue:** hàng đợi có dữ liệu được nhân bản và đồng thuận theo **Raft**, thích hợp với công việc quan trọng cần chịu lỗi node trong cụm.
-- **Stream:** nhật ký sự kiện **append-only**, lưu theo offset, cho phép nhiều nhóm consumer đọc lại cùng một dữ liệu mà không xóa message sau khi đã đọc.
+- **Classic queue:** traditional queue for work delivered and acknowledged upon completion; stored primarily on a single node, supporting many classic queue features.
+- **Quorum queue:** queue whose data is replicated and coordinated via **Raft** consensus, suited for critical work that must survive node failures in a cluster.
+- **Stream:** an **append-only** event log stored by offset, allowing multiple consumer groups to reread the same data without deleting messages after reading.
 
-Khác biệt quan trọng nhất không phải kiểu exchange mà là **mô hình lưu trữ và cách tiêu thụ message**. Cùng một direct/topic exchange có thể định tuyến tới các tài nguyên đích thích hợp, nhưng cách lưu, ack, replay và retention phụ thuộc loại queue/stream đã tạo.
+The key distinction is not the exchange type, but the **storage model and how messages are consumed**. The same direct/topic exchange can route to appropriate target resources, yet storage, acknowledgement, replay, and retention depend on the queue/stream type created.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-1. Phân biệt semantics của classic queue, quorum queue và stream.
-2. Dự đoán chuyện gì xảy ra sau consume/ack, restart broker và mất một node.
-3. Hiểu **durable/persistent**, **quorum/majority** và **offset/retention** không đồng nghĩa.
-4. Khai báo các loại tài nguyên bằng Java AMQP Client hoặc Spring AMQP.
-5. Chọn mô hình phù hợp cho work queue, business event và event log, kèm giới hạn tải, retry, dead-letter, bảo mật và giám sát.
+1. Distinguish the semantics of classic queues, quorum queues, and streams.
+2. Predict what happens after consume/ack, broker restarts, and losing a node.
+3. Understand that **durable/persistent**, **quorum/majority**, and **offset/retention** are not synonymous.
+4. Declare each resource type using the Java AMQP Client or Spring AMQP.
+5. Choose the right model for work queues, business events, and event logs, along with load limits, retries, dead-lettering, security, and monitoring.
 
-## 2. So sánh nhanh trước khi đi sâu
+## 2. Quick Comparison Before Diving Deeper
 
-| Tiêu chí | Classic queue | Quorum queue | Stream |
+| Criterion | Classic Queue | Quorum Queue | Stream |
 |---|---|---|---|
-| Bản chất | Queue giao việc, message được lấy khỏi queue sau khi hoàn tất | Queue giao việc có replication/consensus | Log append-only, đọc theo vị trí/offset |
-| Thường chọn khi | Tác vụ đơn giản, tương thích nhiều tính năng queue | Tác vụ/sự kiện nghiệp vụ quan trọng, cần chịu lỗi node | Lượng sự kiện lớn, nhiều nhóm đọc, cần replay |
-| Lưu trữ | Một bản queue hoạt động ở một node; có thể lưu trên đĩa | Nhật ký/định trạng được nhân bản giữa thành viên theo Raft | Các segment dữ liệu append-only; có thể nhân bản giữa các node |
-| Cách hoàn tất | Consumer ack, broker loại message khỏi queue | Consumer ack, trạng thái queue được duy trì theo cơ chế quorum | Đọc **không xóa** record; tiêu thụ dựa trên offset |
-| Đọc lại dữ liệu đã xử lý | Không, trừ khi đã được lưu ở nơi khác | Không, trừ khi đã được lưu ở nơi khác | Có, nếu record vẫn còn theo retention |
-| Khi một node lỗi | Queue nằm trên node lỗi có thể không khả dụng | Có thể tiếp tục nếu quorum còn đủ và bầu được leader | Khả năng đọc/ghi tùy trạng thái leader/replicas và cấu hình replication |
-| Durability | Queue durable + message persistent + confirm theo yêu cầu | Queue luôn có định hướng durable và xác nhận theo quorum | Log lưu bền theo cơ chế stream và chính sách retention |
-| Tính năng nổi bật | TTL, priority, DLX, exclusive/auto-delete khi phù hợp | Raft replication, poison-message handling/delivery-limit, DLX | Offset, replay, independent readers, retention theo tuổi/dung lượng |
-| Chi phí cần tính | Disk/RAM/CPU node giữ queue | Disk, network và consensus của nhiều replica | Disk theo retention, replica, throughput và số consumer đọc |
+| Nature | Task queue; messages are removed from the queue upon completion | Task queue with replication/consensus | Append-only log, read by position/offset |
+| Typically chosen when | Simple tasks, compatibility with many queue features | Critical business tasks/events needing node failure tolerance | High event volume, multiple reader groups, replay required |
+| Storage | An active queue copy on one node; can store on disk | Log/state replicated across members via Raft | Append-only data segments; can be replicated across nodes |
+| Completion | Consumer acks; broker removes message from queue | Consumer acks; queue state maintained under quorum mechanics | Reading **does not delete** records; consumption is offset-based |
+| Reread processed data | No, unless stored elsewhere | No, unless stored elsewhere | Yes, while records remain within retention |
+| When one node fails | A queue hosted on the failed node can become unavailable | Can continue if quorum remains sufficient and a leader can be elected | Read/write availability depends on leader/replica state and replication config |
+| Durability | Durable queue + persistent message + confirm as required | Queue is always durable-oriented and confirmed under quorum | Log durably stored per stream mechanics and retention policies |
+| Notable features | TTL, priority, DLX, exclusive/auto-delete when appropriate | Raft replication, poison-message handling/delivery-limit, DLX | Offsets, replay, independent readers, age/size retention |
+| Costs to factor | Disk/RAM/CPU on the node hosting the queue | Disk, network, and consensus across multiple replicas | Disk per retention, replicas, throughput, and number of readers |
 
-Đây là bảng định hướng, **không phải** cam kết về hiệu năng. Tính năng chính xác còn phụ thuộc phiên bản RabbitMQ, policy và giao thức/SDK sử dụng. Ví dụ quorum queue không đơn giản là classic queue có thêm một vài bản sao; stream cũng không phải queue truyền thống được đặt TTL lâu hơn.
+This is a directional table, **not** a performance guarantee. Exact capabilities also depend on the RabbitMQ version, policies, and protocol/SDK used. For example, a quorum queue is not simply a classic queue with a few extra copies; nor is a stream a traditional queue with a longer TTL.
 
-## 3. Những khái niệm chung cần phân biệt
+## 3. Shared Concepts to Distinguish
 
-### 3.1. Exchange vẫn làm nhiệm vụ định tuyến
+### 3.1. Exchanges Still Handle Routing
 
 ```mermaid
 flowchart LR
@@ -53,26 +53,26 @@ flowchart LR
     S --> SW["Readers: offsets + replay"]
 ```
 
-Publisher gửi message vào exchange với **routing key**; exchange so với **binding** để chọn đích. Đích thuộc loại nào không thay đổi quy tắc exact-match của direct exchange hay wildcard của topic exchange. Song **sau khi message vào đích**, semantics của queue hoặc stream mới quyết định cách lưu và đọc.
+A publisher sends a message to an exchange with a **routing key**; the exchange matches **bindings** to choose targets. The target resource type does not alter the exact-match rule of a direct exchange or the wildcards of a topic exchange. However, **once a message enters the target**, the semantics of the queue or stream govern how it is stored and read.
 
-### 3.2. Ba nghĩa khác nhau của từ “bền vững”
+### 3.2. Three Different Meanings of "Durable / Reliable"
 
-**Durable topology** nghĩa là định nghĩa tài nguyên được duy trì sau restart theo quy tắc RabbitMQ. **Message persistence** là tính chất liên quan đến lưu message, chẳng hạn `deliveryMode=2` với classic queue durable. **High availability** là khả năng tiếp tục phục vụ khi một node bị lỗi, đòi hỏi replication/quorum và hạ tầng phù hợp.
+**Durable topology** means resource definitions persist across restarts per RabbitMQ rules. **Message persistence** is a property related to storing messages, such as `deliveryMode=2` with a durable classic queue. **High availability** is the ability to continue serving when a node fails, requiring replication/quorum and suitable infrastructure.
 
-Một durable classic queue có persistent messages có thể phục hồi qua restart nếu dữ liệu lưu trữ vẫn còn, nhưng **không tự có khả năng tiếp tục phục vụ khi máy giữ queue mất hoàn toàn**. Quorum queue và stream có thể nhân bản dữ liệu; tuy nhiên không mô hình nào bảo đảm an toàn tuyệt đối trước việc mất cả tập replica hoặc mất dữ liệu do vận hành sai.
+A durable classic queue with persistent messages can recover across restarts if its storage data remains intact, but it **cannot automatically keep serving if the machine hosting the queue is lost completely**. Quorum queues and streams can replicate data; however, no model guarantees absolute safety against losing an entire replica set or data loss caused by operational mistakes.
 
-### 3.3. Consumer ack khác offset
+### 3.3. Consumer Ack vs. Offset
 
-- **Queue:** consumer nhận delivery, xử lý và gửi `basic.ack` (hoặc framework ack tương đương). Broker có thể xóa message khỏi queue sau ack. Message chưa ack có thể được giao lại.
-- **Stream:** reader theo dõi **offset** của record trong log. Đọc xong không làm record biến mất; nhóm khác hoặc cùng nhóm có thể đọc lại nếu chưa vượt retention. Cách quản lý/commit offset tùy API và ứng dụng.
+- **Queue:** a consumer receives a delivery, processes it, and sends `basic.ack` (or equivalent framework ack). The broker can delete the message from the queue after ack. Unacked messages can be redelivered.
+- **Stream:** a reader tracks the **offset** of records in the log. Finishing a read does not delete the record; another group or the same group can reread it if it has not passed retention. How offsets are managed/committed depends on the API and application.
 
-**Publisher confirm** là mốc broker xác nhận trách nhiệm nhận publish, không thay thế consumer ack hoặc stream offset. Dù dùng loại nào, message có thể được gửi lặp khi publisher mất mạng trước khi nhận confirm; hệ thống cần định danh sự kiện và xử lý idempotent.
+**Publisher confirm** is the point where the broker acknowledges responsibility for receiving a publish; it does not replace consumer ack or stream offsets. Regardless of type, messages can be duplicated when a publisher loses network before receiving a confirm; the system needs event identifiers and idempotent processing.
 
-## 4. Classic queue: hàng đợi công việc truyền thống
+## 4. Classic Queue: The Traditional Work Queue
 
-### 4.1. Cách lưu trữ và tiêu thụ
+### 4.1. How Storage and Consumption Work
 
-Classic queue phù hợp với mô hình **một công việc được giao cho một worker tại một thời điểm**. Khi nhiều worker cùng consume một classic queue, chúng cạnh tranh nhận message. Sau khi worker xử lý thành công và ack, message không còn trong queue như một record lịch sử để đọc lại.
+Classic queues fit the model of **one task delivered to one worker at a time**. When multiple workers consume the same classic queue, they compete to receive messages. After a worker succeeds and acks, the message no longer remains in the queue as a historical record to reread.
 
 ```mermaid
 sequenceDiagram
@@ -83,99 +83,99 @@ sequenceDiagram
     P->>X: publish(job)
     X->>Q: route
     Q->>W: deliver(job, deliveryTag)
-    W->>W: xử lý công việc
+    W->>W: process job
     W-->>Q: basic.ack(deliveryTag)
-    Note over Q: Message được loại khỏi queue
+    Note over Q: Message removed from queue
 ```
 
-Classic queue dùng cấu trúc lưu trữ của RabbitMQ để quản lý message trên node lưu queue. Broker có thể sử dụng cả RAM và đĩa để tối ưu hoạt động; không suy từ chỉ số RAM rằng message có hoặc không được lưu bền.
+Classic queues use RabbitMQ's queue storage structures on the node hosting the queue. The broker can use both RAM and disk to optimize operations; do not infer from RAM metrics alone whether messages are durably stored.
 
-### 4.2. Durability và giới hạn chịu lỗi
+### 4.2. Durability and Fault-Tolerance Limits
 
-Một cấu hình quan trọng thường gồm:
+A typical setup for critical classic queues includes:
 
 ```text
 Exchange:    jobs.events       durable=true
 Queue:       jobs.classic.q    durable=true, x-queue-type=classic
 Message:     deliveryMode=2    (persistent)
-Publisher:   confirm mode      (xử lý ack/nack/timeout)
-Consumer:    manual ack sau xử lý
+Publisher:   confirm mode      (handle ack/nack/timeout)
+Consumer:    manual ack after processing
 ```
 
-**Durable queue** giữ định nghĩa queue; **persistent message** hỗ trợ phục hồi nội dung sau restart; **publisher confirms** giúp nhận biết message đã được broker chấp nhận theo cơ chế xác nhận. Không một yếu tố riêng lẻ nào bảo đảm end-to-end exactly-once.
+**Durable queue** preserves the queue definition; **persistent message** supports content recovery across restarts; **publisher confirms** indicate the broker has accepted the message under confirm semantics. No single factor guarantees end-to-end exactly-once delivery.
 
-Ở các bản RabbitMQ hiện đại, **classic queue không còn mô hình classic mirrored queues cũ**; không nên dùng hướng dẫn “mirror classic queue bằng policy ha-mode” của các bản cũ để thiết kế HA hiện nay. Nếu cần dữ liệu queue được nhân bản chịu lỗi node, thường xem xét quorum queue.
+In modern RabbitMQ releases, **classic queues no longer use the old classic mirrored queues model**; do not rely on legacy guides about "mirroring classic queues using `ha-mode` policies" to design modern HA. If you need replicated queue data that tolerates node failures, evaluate quorum queues.
 
-### 4.3. Khi nào chọn classic?
+### 4.3. When to Choose Classic?
 
-Classic hợp lý khi:
+Classic is reasonable when:
 
-- Job đơn giản, có thể tạo lại nếu cần, hoặc chấp nhận giới hạn HA của queue.
-- Ứng dụng cần các tính năng cổ điển như **message priority**, **exclusive queue**, **auto-delete** trong ngữ cảnh phù hợp.
-- Có workload nhỏ hoặc yêu cầu tương thích mà quorum queue/stream chưa đáp ứng.
-- Muốn kiểm thử nhanh cơ chế exchange, binding, consumer, ack, TTL và dead-letter.
+- Jobs are simple, recreatable if needed, or the classic queue's HA limits are acceptable.
+- The application requires classic features such as **message priority**, **exclusive queues**, or **auto-delete** in an appropriate context.
+- Workloads are small or have compatibility requirements that quorum queues/streams do not yet cover.
+- You want to quickly test exchanges, bindings, consumers, acks, TTL, and dead-letter mechanics.
 
-Classic không nên là lựa chọn chỉ vì “nhẹ hơn” mà bỏ qua yêu cầu phục hồi khi node giữ queue hỏng. Cần benchmark với message size, confirmation mode, số consumer và mức tồn đọng thật của ứng dụng.
+Classic should not be chosen solely because it feels "lighter" while ignoring recovery requirements when the hosting node fails. Benchmark using your actual message sizes, confirmation modes, consumer counts, and backlog depths.
 
-## 5. Quorum queue: replication và tính sẵn sàng dựa trên Raft
+## 5. Quorum Queue: Raft-Based Replication and Availability
 
-### 5.1. Cơ chế leader, follower và majority
+### 5.1. Leader, Followers, and Majority Mechanics
 
-Quorum queue được thiết kế như một nhóm replica vận hành theo thuật toán **Raft**. Một replica là **leader** xử lý hoạt động logic của queue, các replica còn lại theo dõi và lưu dữ liệu theo cơ chế đồng thuận. Để duy trì hoạt động cần **đa số thành viên có thể phối hợp** (quorum).
+A quorum queue is designed as a replica group operating under the **Raft** algorithm. One replica acts as the **leader** handling logical queue operations, while the remaining replicas follow and store data via consensus. To remain operational, a **majority of members must be able to coordinate** (quorum).
 
 ```mermaid
 flowchart TB
     P["Publisher"] --> L["Node A<br/>Quorum leader"]
     L <-->|"Raft replication"| F1["Node B<br/>Follower"]
     L <-->|"Raft replication"| F2["Node C<br/>Follower"]
-    L --> ACK["Publisher confirm<br/>sau khi đủ điều kiện ghi nhận"]
+    L --> ACK["Publisher confirm<br/>once write conditions met"]
     L --> C["Consumer delivery"]
 ```
 
-Ví dụ một nhóm 3 replica:
+Example with a 3-replica group:
 
 \[
 \text{majority}(3)=\lfloor 3/2 \rfloor + 1 = 2.
 \]
 
-Nếu một node trong nhóm ba replica lỗi, còn **hai thành viên** hoạt động và giao tiếp được thì quorum có thể tiếp tục (sau bầu leader nếu cần). Nếu chỉ còn **một** thành viên, queue không đủ quorum để tiếp tục các hoạt động yêu cầu đồng thuận. **Một RabbitMQ node còn sống không đồng nghĩa quorum queue đang sẵn sàng.**
+If one node in a three-replica group fails, **two members** remain healthy and able to communicate, so quorum can continue (after leader election if needed). If only **one** member remains, the queue lacks quorum to continue consensus-requiring operations. **One living RabbitMQ node does not imply the quorum queue is available.**
 
-Đừng nhầm danh sách broker addresses cho Java Client với membership của quorum queue: nhiều địa chỉ chỉ giúp **mở TCP connection** tới node còn sống; nó không quyết định số replica của queue.
+Do not confuse a list of broker addresses passed to the Java Client with quorum queue membership: multiple addresses only help **open a TCP connection** to a surviving node; they do not determine how many replicas a queue has.
 
-### 5.2. Durability và đặc tính sử dụng
+### 5.2. Durability and Usage Characteristics
 
-Quorum queue là loại queue hướng đến **durable, replicated storage**. Không khai báo quorum queue transient hoặc exclusive như một classic queue tạm thời. Đối với quorum queue, broker lưu message theo cơ chế bền vững của loại queue; **đặt `deliveryMode=1` không biến quorum queue thành queue chỉ dùng RAM**. Publisher confirmations nên được dùng để biết broker đã nhận trách nhiệm theo semantics quorum.
+Quorum queues are designed for **durable, replicated storage**. Do not declare a quorum queue as transient or exclusive like a temporary classic queue. For quorum queues, the broker stores messages under the queue type's durable mechanics; **setting `deliveryMode=1` does not turn a quorum queue into a RAM-only queue**. Publisher confirmations should be used to know when the broker has accepted responsibility under quorum semantics.
 
-Consumer vẫn dùng cơ chế **deliver → xử lý → acknowledgement** và message được loại khỏi tập công việc còn chờ khi ack. Quorum queue **không trở thành replayable event log** chỉ vì có nhiều replica.
+Consumers still use **deliver → process → acknowledgement**, and messages are removed from the pending work set upon ack. Quorum queues **do not become replayable event logs** merely because they have multiple replicas.
 
-Đặc điểm cần cân nhắc:
+Characteristics to consider:
 
-- Ghi và nhân bản qua mạng/đĩa khiến chi phí thường cao hơn một queue chỉ có một bản lưu; đổi lại tăng khả năng chịu lỗi node khi có đủ replica.
-- Tình trạng **leader, followers, quorum** và khả năng node giao tiếp là yếu tố quan trọng; mất leader có thể dẫn tới giai đoạn bầu leader và gián đoạn ngắn.
-- Quorum queue có cơ chế xử lý delivery thất bại lặp lại và **delivery limit/poison-message**; chính sách mặc định và các chi tiết thay đổi theo phiên bản RabbitMQ (ví dụ thế hệ 4.x có default delivery-limit trên quorum queues). Cần kiểm tra cấu hình phiên bản thực tế, DLX và đường dead-letter.
-- Một số tính năng classic như message priority và exclusive/auto-delete queue không tương đương trên quorum queue. Không assume cùng tập tính năng giữa các loại.
+- Writing and replicating across network/disk generally incurs higher overhead than a single-copy queue, in exchange for node fault tolerance when sufficient replicas exist.
+- The health of the **leader, followers, quorum**, and inter-node communication matters; losing the leader triggers leader election and a brief interruption.
+- Quorum queues have built-in handling for repeated failed deliveries and **delivery limit / poison-message** handling; default policies and details vary across RabbitMQ versions (for example, the 4.x generation has a default delivery-limit on quorum queues). Check your actual version's configuration, DLX, and dead-letter path.
+- Some classic features like message priority and exclusive/auto-delete queues do not have equivalents on quorum queues. Do not assume identical feature sets across types.
 
-### 5.3. Khi nào chọn quorum?
+### 5.3. When to Choose Quorum?
 
-Phù hợp với queue xử lý thanh toán, ghi nhận đơn hàng, điều phối nghiệp vụ quan trọng hoặc job không được mất chỉ vì lỗi một node, **nếu hạ tầng có đủ node và vị trí replica phù hợp**. Một quorum queue tạo trên **broker chỉ có một node** vẫn có thể dùng cơ chế quorum với một replica, nhưng **không có khả năng chịu lỗi node** như nhóm 3 replica.
+Suitable for queues handling payments, order recording, critical business orchestration, or jobs that must not be lost due to a single node failure, **provided the infrastructure has enough nodes and proper replica placement**. A quorum queue created on a **single-node broker** can still run quorum mechanics with one replica, but it **has no node fault tolerance** like a 3-replica group.
 
-Không chọn quorum chỉ dựa trên một nhãn “HA”. Cần xác định mức chịu lỗi, chi phí replica, mục tiêu throughput/latency, dung lượng đĩa, khả năng mất quorum và cách ứng dụng retry/idempotent khi publish/ack bị gián đoạn.
+Do not pick quorum solely based on an "HA" label. Define failure tolerance targets, replica costs, throughput/latency goals, disk capacity, quorum-loss behavior, and how the application retries idempotently when publishes/acks are interrupted.
 
-## 6. Stream: nhật ký append-only và đọc lại theo offset
+## 6. Stream: Append-Only Log and Offset-Based Replay
 
-### 6.1. Lưu message khác queue như thế nào?
+### 6.1. How Message Storage Differs from Queues
 
-Một RabbitMQ stream là **log có thứ tự theo offset**, trong đó record mới được **append** vào cuối. Reader có thể bắt đầu từ một offset cụ thể, từ đầu, từ cuối hoặc theo một vị trí mà API hỗ trợ. **Đọc một record không xóa record đó khỏi stream**.
+A RabbitMQ stream is an **offset-ordered log** where new records are **appended** to the end. Readers can start from a specific offset, from the beginning, from the end, or from positions supported by the API. **Reading a record does not delete that record from the stream.**
 
 ```mermaid
 flowchart LR
     P["Event publishers"] --> S[("Stream: orders.events.stream<br/>offset 0,1,2,...N")]
-    S --> A["Analytics reader<br/>đọc offset riêng"]
-    S --> U["Audit reader<br/>đọc offset riêng"]
-    S --> R["Replay reader<br/>đọc lại từ offset cũ"]
+    S --> A["Analytics reader<br/>reads own offset"]
+    S --> U["Audit reader<br/>reads own offset"]
+    S --> R["Replay reader<br/>rereads from old offset"]
 ```
 
-Ví dụ stream `orders.events.stream` có các record:
+Example stream `orders.events.stream` containing records:
 
 ```text
 Offset 101: OrderCreated(ORD-1)
@@ -184,69 +184,69 @@ Offset 103: OrderCreated(ORD-2)
 Offset 104: OrderCancelled(ORD-2)
 ```
 
-Nhóm phân tích có thể đang đọc ở offset 104; nhóm kiểm toán có thể chỉ đọc tới 102. Một nhóm mới muốn tạo lại báo cáo có thể bắt đầu từ offset 101 **nếu dữ liệu đó vẫn được giữ**. Không cần publisher phát lại tất cả message khi log vẫn còn.
+Analytics might be reading at offset 104; audit might only be at 102. A new team rebuilding a report can start from offset 101 **if that data is still retained**. The publisher does not need to resend every message while the log still exists.
 
-### 6.2. Retention khác acknowledgement
+### 6.2. Retention vs. Acknowledgement
 
-Classic/quorum queue thường giải phóng message sau ack. Stream giữ record theo **retention policy**, ví dụ theo thời gian (`x-max-age`) hoặc dung lượng (`x-max-length-bytes`) khi được hỗ trợ. Vì vậy:
+Classic/quorum queues typically free messages after ack. Streams keep records according to a **retention policy**, such as age (`x-max-age`) or size (`x-max-length-bytes`) where supported. Therefore:
 
-- Consumer đã đọc hết stream **không khiến log rỗng**.
-- Nhiều consumer/nhóm reader có thể đọc cùng record mà không cạnh tranh theo semantics queue truyền thống.
-- Một consumer nghỉ lâu hơn retention có thể **không đọc lại được các record quá cũ**; offset đã lưu có thể trỏ tới vùng dữ liệu bị xóa do retention.
-- Dung lượng lưu trữ của stream tăng theo **tốc độ ghi × thời gian lưu giữ** (và hệ số replica/overhead), không giảm ngay chỉ vì consumer xử lý nhanh.
+- A consumer finishing all records in a stream **does not empty the log**.
+- Multiple consumers/reader groups can read the same records without competing under traditional queue semantics.
+- A consumer offline longer than retention may **no longer be able to reread the oldest records**; its saved offset might point to data deleted by retention.
+- Stream storage grows with **write rate × retention duration** (plus replication factor/overhead), and does not immediately shrink just because consumers process quickly.
 
-RabbitMQ stream thường được chia thành các **segment** để phục vụ ghi tuần tự và xóa theo chính sách giữ dữ liệu. Retention theo thời gian/kích thước không nên được diễn giải như message TTL hoặc DLX của classic queue: mục đích và hành vi khác nhau.
+RabbitMQ streams are typically divided into **segments** for sequential writes and policy-based cleanup. Time/size retention should not be interpreted as classic queue message TTL or DLX: their goals and behaviors differ.
 
-### 6.3. Các cách truy cập stream
+### 6.3. Ways to Access Streams
 
-RabbitMQ có thể cho phép thao tác stream qua **AMQP 0-9-1** với giới hạn riêng; ứng dụng muốn khai thác tốt stream nên xem xét **RabbitMQ Stream Protocol** và client chuyên dụng (thường qua cổng `5552` khi được bật/cấu hình) hoặc framework hỗ trợ streams.
+RabbitMQ allows interacting with streams via **AMQP 0-9-1** with certain limitations; applications aiming to leverage streams well should consider the **RabbitMQ Stream Protocol** and dedicated clients (typically on port `5552` when enabled/configured) or frameworks supporting streams.
 
-Native stream client thường cho phép xây dựng producer/consumer, tracking offset và xử lý replay rõ ràng. Stream có thể hỗ trợ các mô hình mở rộng như **super streams/partitioning** khi dùng giao thức/cơ chế phù hợp, nhưng không tự bảo đảm thứ tự tuyệt đối giữa các partition.
+Native stream clients generally provide explicit producer/consumer APIs, offset tracking, and replay handling. Streams can support scaling patterns such as **super streams / partitioning** when using suitable protocols/mechanisms, though they do not automatically guarantee global ordering across partitions.
 
-**Không xem `basic.ack` là cách xóa record khỏi stream.** Khi dùng AMQP 0-9-1, cách consume stream khác queue thường và có yêu cầu riêng về chế độ ack/offset; kiểm tra tài liệu/API đúng phiên bản. Cần thiết kế việc lưu offset, tiến trình đọc và idempotency theo chính sách của ứng dụng.
+**Do not treat `basic.ack` as a way to delete records from a stream.** When consuming streams via AMQP 0-9-1, consumption differs from normal queues and has specific ack/offset requirements; consult version-specific docs/APIs. Design offset storage, reading progress, and idempotency per application policy.
 
-### 6.4. Khi nào chọn stream?
+### 6.4. When to Choose Stream?
 
-Stream phù hợp với event sourcing ở mức lưu event log, audit trail có replay, phân tích luồng, tích hợp nhiều nhóm đọc và xử lý lịch sử. Nó **không tự thay thế cơ sở dữ liệu nguồn sự thật** hoặc bảo đảm lưu dữ liệu vô hạn: retention, backup, phân quyền và cơ chế phục hồi phải được thiết kế.
+Streams fit event-log-level event sourcing, replayable audit trails, stream analytics, multi-reader integration, and historical processing. They **do not automatically replace a source-of-truth database** or guarantee infinite retention: retention, backups, permissions, and recovery procedures must still be designed.
 
-Nếu workload chỉ cần “một job được xử lý một lần rồi biến mất”, dùng stream có thể làm phức tạp offset và lifecycle không cần thiết. Nếu yêu cầu nhiều người đọc lại event, classic/quorum queue đơn thuần không cung cấp cùng semantics replay.
+If a workload simply needs "a job processed once and gone," using a stream adds unnecessary offset and lifecycle complexity. If multiple readers must replay events, plain classic/quorum queues do not provide equivalent replay semantics.
 
-## 7. So sánh vòng đời một message trên ba mô hình
+## 7. Comparing a Message's Lifecycle Across the Three Models
 
-Hãy xem cùng sự kiện `OrderCreated(eventId=evt-1001)` được đưa vào ba loại đích độc lập.
+Consider the same `OrderCreated(eventId=evt-1001)` event sent into three independent targets.
 
-### 7.1. Sau khi publisher gửi
+### 7.1. After the Publisher Sends
 
-1. **Classic:** broker giữ message trong classic queue, có thể lưu persistent nếu queue durable và message yêu cầu persistent.
-2. **Quorum:** message được ghi nhận theo semantics queue Raft/replicas; publisher confirm là tín hiệu broker đã chấp nhận theo cơ chế đó.
-3. **Stream:** record mới được append vào cuối log, nhận offset; consumer có thể dùng offset để biết mình đã đọc tới đâu.
+1. **Classic:** the broker holds the message in the classic queue, possibly persisting it if the queue is durable and the message requests persistence.
+2. **Quorum:** the message is recorded under Raft/replica queue semantics; publisher confirm signals the broker accepted it under that mechanism.
+3. **Stream:** a new record is appended to the end of the log and assigned an offset; consumers can use offsets to track progress.
 
-### 7.2. Sau khi consumer xử lý
+### 7.2. After the Consumer Processes
 
-| Trạng thái | Classic | Quorum | Stream |
+| State | Classic | Quorum | Stream |
 |---|---|---|---|
-| Mới nhận, chưa xử lý | Message chờ giao/đang unacked | Message chờ giao/đang unacked | Record sẵn sàng để reader đọc theo offset |
-| Consumer xử lý thành công | Gửi acknowledgement | Gửi acknowledgement | Reader tiến offset và có thể ghi checkpoint |
-| Sau khi hoàn tất | Message được loại khỏi queue | Message được loại khỏi tập công việc queue | Record vẫn tồn tại cho tới khi bị retention loại |
-| Consumer khác đến muộn | Không thể đọc message đã ack | Không thể đọc message đã ack | Có thể đọc record cũ nếu retention còn giữ |
-| Consumer crash khi đang xử lý | Có thể redeliver delivery chưa ack | Có thể redeliver delivery chưa ack; có cơ chế delivery-limit | Reader thường đọc lại từ vị trí được chọn/đã checkpoint |
-| Muốn xóa dữ liệu lịch sử | Message đã ack không còn; có thể purge queue chưa xử lý | Tương tự, nhưng phải xét vận hành quorum | Điều chỉnh retention/xóa stream có kiểm soát |
+| Newly received, unprocessed | Message awaiting delivery / unacked | Message awaiting delivery / unacked | Record ready for readers by offset |
+| Consumer succeeds | Sends acknowledgement | Sends acknowledgement | Reader advances offset and may checkpoint |
+| Upon completion | Message is removed from queue | Message is removed from queue work set | Record remains until removed by retention |
+| Another consumer arrives late | Cannot read already-acked message | Cannot read already-acked message | Can read old records if within retention |
+| Consumer crashes mid-processing | Unacked delivery can be redelivered | Unacked delivery can be redelivered; subject to delivery limit | Reader typically rereads from chosen/checkpointed position |
+| Want to delete historical data | Acked messages are gone; unprocessed queue can be purged | Similar, though quorum operations apply | Adjust retention / delete stream with care |
 
-**Không nhầm “đã đọc” với “đã xóa”.** Trong queue, ack ảnh hưởng đến lifecycle của message. Trong stream, record được giữ theo retention, nên cùng một event có thể phục vụ nhiều use case phân tích hoặc replay.
+**Do not confuse "read" with "deleted".** In queues, ack affects message lifecycle. In streams, records are retained by policy, allowing the same event to serve multiple analytics or replay use cases.
 
-### 7.3. Về thứ tự message
+### 7.3. Regarding Message Ordering
 
-Một queue có thể giao message theo thứ tự vào queue trong điều kiện đơn giản, nhưng **nhiều consumer, requeue, priority, retry và sự cố** có thể làm thứ tự xử lý nghiệp vụ khác thứ tự publish. Quorum queue cũng không biến việc xử lý song song thành exactly-ordered business processing.
+A queue can deliver messages in enqueue order under simple conditions, but **multiple consumers, requeues, priorities, retries, and failures** can make business processing order differ from publish order. Quorum queues also do not turn parallel processing into strictly ordered business execution.
 
-Stream có thứ tự **theo offset trong từng stream/partition**. Nếu dùng nhiều partition/super stream, không suy ra có một total order tuyệt đối giữa tất cả partition. Khi cần thứ tự theo `orderId`, phải thiết kế khóa phân vùng, consumer assignment và xử lý tuần tự theo khóa thích hợp.
+Streams preserve order **by offset within each stream/partition**. When using multiple partitions/super streams, do not assume total order across all partitions. If ordering by `orderId` is needed, design partitioning keys, consumer assignment, and keyed sequential processing appropriately.
 
-## 8. Java AMQP Client: khai báo classic, quorum và stream
+## 8. Java AMQP Client: Declaring Classic, Quorum, and Stream
 
-RabbitMQ Java Client cho phép khai báo queue bằng `queueDeclare` và truyền `x-queue-type` trong queue arguments. Mỗi queue nên có **tên riêng**, vì **không thể chuyển đổi một queue đã tồn tại từ classic sang quorum/stream chỉ bằng cách khai báo lại cùng tên**.
+RabbitMQ Java Client lets you declare queues with `queueDeclare` and pass `x-queue-type` in queue arguments. Each queue should have its **own name**, because **you cannot convert an existing queue from classic to quorum/stream simply by redeclaring it with the same name**.
 
-### 8.1. Tạo ba tài nguyên trong lab
+### 8.1. Creating the Three Resources in a Lab
 
-Ví dụ dưới đây dùng Java 17+, RabbitMQ Java Client (AMQP 0-9-1) và biến môi trường `RABBITMQ_URI`. Broker/vhost phải có quyền khai báo và hỗ trợ loại queue tương ứng. Stream protocol plugin không nhất thiết được dùng trong đoạn khai báo AMQP này; để tiêu thụ stream bằng native client, môi trường cần bật và mở listener của giao thức stream riêng.
+The example below uses Java 17+, RabbitMQ Java Client (AMQP 0-9-1), and the `RABBITMQ_URI` environment variable. The broker/vhost must grant declaration permissions and support the respective queue types. The stream protocol plugin is not strictly required for this AMQP declaration snippet; to consume streams with a native client, the environment needs the dedicated stream protocol listener enabled and open.
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -259,7 +259,7 @@ public class DeclareStorageModels {
     public static void main(String[] args) throws Exception {
         String uri = System.getenv("RABBITMQ_URI");
         if (uri == null || uri.isBlank()) {
-            throw new IllegalStateException("Thiếu RABBITMQ_URI");
+            throw new IllegalStateException("Missing RABBITMQ_URI");
         }
 
         ConnectionFactory factory = new ConnectionFactory();
@@ -300,24 +300,24 @@ public class DeclareStorageModels {
             channel.queueBind(
                 "lab.audit.events.stream", "lab.storage.x", "events.stream"
             );
-            System.out.println("Đã khai báo ba loại tài nguyên");
+            System.out.println("Declared all three resource types");
         }
     }
 }
 ```
 
-**Giải thích code:**
+**Code explanation:**
 
-- Mỗi lệnh `queueDeclare` tạo/xác minh một tài nguyên với queue type khác nhau trong **cùng vhost**.
-- `durable=true` là điều kiện phù hợp cho quorum queue và stream; chúng không được sử dụng theo mô hình exclusive/auto-delete tạm thời như classic queue.
-- `x-max-length-bytes` và `x-max-age` là ví dụ **retention của stream**, không phải `x-message-ttl` và cũng không phải lời hứa rằng mọi record tồn tại đúng 24 giờ trong mọi thời điểm.
-- Vhost, phiên bản broker và policies có thể tác động đến giá trị mặc định/tính hợp lệ của arguments. Thay đổi immutable arguments trên queue đã tồn tại có thể dẫn đến `PRECONDITION_FAILED`.
+- Each `queueDeclare` creates/verifies a resource with a different queue type in the **same vhost**.
+- `durable=true` is appropriate for quorum queues and streams; they are not used like temporary exclusive/auto-delete classic queues.
+- `x-max-length-bytes` and `x-max-age` are examples of **stream retention**, not `x-message-ttl`, nor a promise that every record stays for exactly 24 hours at every instant.
+- Vhost, broker version, and policies can affect argument defaults/validity. Changing immutable arguments on an existing queue can cause `PRECONDITION_FAILED`.
 
-Trên một node lab, các loại queue có thể khai báo để tìm hiểu API, nhưng **không thể đánh giá khả năng failover quorum** khi chưa có cụm đủ node và replica.
+On a single-node lab, all queue types can be declared to explore the API, but **you cannot evaluate quorum failover** without a cluster with enough nodes and replicas.
 
-### 8.2. Publish một message cho từng đích
+### 8.2. Publishing One Message to Each Target
 
-Đoạn sau có thể đặt bên trong `try` với `Channel` đã tạo, sau khi khai báo topology:
+The following snippet can be placed inside the `try` block with the created `Channel` after topology declaration:
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -346,11 +346,11 @@ channel.basicPublish(
 channel.waitForConfirmsOrDie(10_000);
 ```
 
-Trong ví dụ, cả ba message có cùng body để **so sánh semantics lưu trữ**, nhưng về mặt logic chúng là ba lượt publish khác nhau. Để phát hiện unroutable khi dùng `mandatory=true`, ứng dụng cần thêm `ReturnListener` và ghép kết quả return với confirm/correlation; confirm thành công **không khẳng định** có queue đích nếu routing sai.
+In the example, all three messages share the same body to **compare storage semantics**, though logically they are three separate publishes. To detect unroutable messages when `mandatory=true`, the application must add a `ReturnListener` and correlate returns with confirms/correlation; a successful confirm **does not prove** a destination queue existed if routing was wrong.
 
-Với classic queue, `deliveryMode(2)` hỗ trợ persistent message khi queue durable; với quorum và stream, lưu trữ được quyết định bởi cơ chế của chính loại tài nguyên. Đừng dựa vào việc thay `deliveryMode` thành 1 để bỏ qua lưu bền của quorum/stream.
+For classic queues, `deliveryMode(2)` supports persistent messages when the queue is durable; for quorum and streams, storage durability is determined by the resource type's own mechanics. Do not rely on setting `deliveryMode` to 1 to bypass durable storage on quorum/streams.
 
-### 8.3. Classic/quorum consumer: xử lý rồi ack
+### 8.3. Classic/Quorum Consumer: Process Then Ack
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -365,12 +365,12 @@ channel.basicConsume(
             String json = new String(
                 delivery.getBody(), StandardCharsets.UTF_8
             );
-            // DEMO: trong thực tế phải validate, khử trùng,
-            // commit nghiệp vụ thành công rồi mới ack.
+            // DEMO: in production, validate, deduplicate,
+            // and commit business work before acking.
             System.out.println("Processed: " + json);
             channel.basicAck(tag, false);
         } catch (Exception exception) {
-            // Cần thiết kế DLX/DLQ và retry phù hợp trước khi dùng.
+            // Design proper DLX/DLQ and retries before using.
             channel.basicNack(tag, false, false);
         }
     },
@@ -378,11 +378,11 @@ channel.basicConsume(
 );
 ```
 
-Đổi tên queue thành `lab.jobs.classic.q` để thử trên classic queue. Đoạn code giả định `channel` thuộc một connection đang sống lâu dài; **không đóng connection ngay sau `basicConsume`** khi muốn nhận message. Nếu không có DLX, `basicNack(requeue=false)` có thể khiến message bị loại. Đối với quorum queue, giới hạn redelivery và DLX cũng cần được cấu hình/quan sát để tránh poison-message loop.
+Change the queue name to `lab.jobs.classic.q` to test on the classic queue. The code assumes `channel` belongs to a long-lived open connection; **do not close the connection right after `basicConsume`** when expecting messages. Without a DLX, `basicNack(requeue=false)` can discard the message. For quorum queues, redelivery limits and DLX should also be configured/observed to avoid poison-message loops.
 
-### 8.4. Stream consumer qua AMQP 0-9-1: đọc từ offset
+### 8.4. Stream Consumer via AMQP 0-9-1: Reading from an Offset
 
-RabbitMQ hỗ trợ thao tác stream qua AMQP 0-9-1 với những giới hạn của giao thức. Ví dụ một consumer chọn đọc từ **đầu stream** bằng consumer argument `x-stream-offset`:
+RabbitMQ supports stream operations over AMQP 0-9-1 within protocol limits. Example consumer choosing to read from the **start of the stream** using consumer argument `x-stream-offset`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -390,7 +390,7 @@ import java.util.Map;
 
 channel.basicConsume(
     "lab.audit.events.stream",
-    true, // stream AMQP consume dùng no-ack, không xóa record
+    true, // AMQP stream consume uses no-ack; does not delete records
     Map.of("x-stream-offset", "first"),
     (consumerTag, delivery) -> {
         Object offset = delivery.getProperties().getHeaders()
@@ -404,13 +404,13 @@ channel.basicConsume(
 );
 ```
 
-Đây là **minh họa riêng** cho stream, không chạy đồng thời cùng consumer queue ở đoạn trước trên một `Channel` nếu không thiết kế quản lý channel/thread phù hợp. Để đọc lại, có thể tạo consumer mới ở offset `first` hoặc offset cụ thể mà API hỗ trợ, **miễn record còn trong retention**. Không dùng `basicAck` để “xóa” record stream; cơ chế tiêu thụ và offset khác với queue truyền thống.
+This is a **separate illustration** for streams; do not run it concurrently with the queue consumer above on the same `Channel` without proper channel/thread management. To reread, you can start a new consumer at offset `first` or a specific supported offset, **as long as the records remain within retention**. Do not use `basicAck` to "delete" stream records; consumption and offset mechanics differ from traditional queues.
 
-Với workload stream thực tế, nên sử dụng **RabbitMQ Stream Java Client** hoặc tích hợp stream được hỗ trợ phù hợp để quản lý offset/checkpoint, kết nối stream protocol, batching và throughput. Các lời gọi ở trên minh họa semantics AMQP, không phải mẫu ứng dụng stream throughput cao.
+For real stream workloads, use the **RabbitMQ Stream Java Client** or supported stream integrations to manage offsets/checkpoints, stream protocol connections, batching, and throughput. The calls above illustrate AMQP semantics, not a high-throughput stream application pattern.
 
-## 9. Spring AMQP: biểu diễn queue type bằng bean
+## 9. Spring AMQP: Expressing Queue Types as Beans
 
-Spring AMQP có `QueueBuilder` cho queue topology. Một cấu hình minh họa các loại:
+Spring AMQP provides `QueueBuilder` for queue topology. An example configuration showing the types:
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -455,179 +455,179 @@ public class StorageModelsConfig {
 }
 ```
 
-**Phiên bản thư viện lưu ý:** API `QueueBuilder.stream()` và các thành phần stream đòi hỏi Spring AMQP phiên bản hỗ trợ. Nếu dự án chưa hỗ trợ method tiện ích này, có thể khai báo trực tiếp `x-queue-type=stream` qua arguments thay vì giả định một API mới đã tồn tại. Tránh trộn quyền quản lý topology của ứng dụng với công cụ hạ tầng nếu tổ chức muốn quản lý tập trung.
+**Library version note:** `QueueBuilder.stream()` and stream components require a supporting Spring AMQP version. If your project does not yet support this helper method, declare `x-queue-type=stream` directly via arguments rather than assuming a newer API exists. Avoid mixing application topology management permissions with infrastructure tools if your organization prefers centralized management.
 
-Với classic/quorum, listener có thể dùng `@RabbitListener(queues="lab.jobs.quorum.q")` và `RabbitTemplate` publish theo routing key đã bind. **Spring AMQP stream integration** có container/template dành cho streams; không nên giả định listener queue truyền thống với manual ack có cùng cách hoạt động trên stream. Phải chọn container/consumer protocol đúng mục tiêu và kiểm tra hỗ trợ của phiên bản framework.
+For classic/quorum, listeners can use `@RabbitListener(queues="lab.jobs.quorum.q")` and `RabbitTemplate` publishes to the bound routing key. **Spring AMQP stream integration** provides dedicated containers/templates for streams; do not assume traditional queue listeners with manual ack behave identically on streams. Pick the right container/consumer protocol for your goal and verify framework version support.
 
-### Đưa queue type vào cấu hình deployment
+### Including Queue Type in Deployment Configuration
 
-Không nên đổi `x-queue-type` của một queue đã có dữ liệu mà không có kế hoạch di chuyển. Kiểu lưu trữ là một quyết định topology, không phải tham số message có thể đổi trong `RabbitTemplate.convertAndSend`.
+Do not change `x-queue-type` on a queue that already holds data without a migration plan. Storage type is a topology decision, not a message parameter you can swap in `RabbitTemplate.convertAndSend`.
 
-Nếu dùng Spring Boot, hãy cấu hình rõ vhost, credentials, TLS và publisher confirms; message converter/schema có vai trò độc lập. Spring AMQP `AcknowledgeMode.AUTO` có nghĩa container thường ack sau khi listener xử lý thành công, **không phải** AMQP `autoAck=true` ngay khi broker giao message.
+If using Spring Boot, explicitly configure vhost, credentials, TLS, and publisher confirms; message converters/schemas serve an independent role. Spring AMQP `AcknowledgeMode.AUTO` means the container typically acks after the listener finishes successfully, **not** AMQP `autoAck=true` immediately upon delivery.
 
-## 10. Bài thực hành: cùng một event, ba kết quả khác nhau
+## 10. Hands-On Lab: Same Event, Three Different Outcomes
 
-### 10.1. Chuẩn bị môi trường
+### 10.1. Preparing the Environment
 
-Sử dụng RabbitMQ **lab riêng** có Management UI và vhost tài khoản được phép cấu hình/publish/consume. Với lab local, Management UI thường ở `http://localhost:15672`, còn AMQP client thường dùng port `5672`; stream-native protocol có listener/port riêng khi được bật.
+Use a **dedicated lab RabbitMQ** instance with the Management UI and a vhost/account permitted to configure/publish/consume. For a local lab, the Management UI is usually at `http://localhost:15672` and the AMQP client uses port `5672`; stream-native protocol uses a dedicated listener/port when enabled.
 
-Tạo ba tài nguyên khác tên theo phần 8. Nếu Management UI cho chọn **Type**, chọn `classic`, `quorum`, `stream` tương ứng; với stream, đặt retention có giới hạn. Một số phiên bản hoặc chính sách của broker có thể hạn chế những lựa chọn này; khi đó dùng Java API hoặc môi trường lab hỗ trợ thay vì cố ép đổi loại queue đang có.
+Create the three differently named resources from Section 8. If the Management UI offers a **Type** dropdown, select `classic`, `quorum`, `stream` respectively; for the stream, set bounded retention. Some broker versions or policies may restrict these choices; if so, use the Java API or a supporting lab environment instead of forcing a type change on an existing queue.
 
-**Tuyệt đối không thực hiện purge, delete, restart hoặc failover thử nghiệm trên broker production/cluster dùng chung.**
+**Never perform purge, delete, restart, or failover tests on a production broker or shared cluster.**
 
-### 10.2. Thử nghiệm A — classic queue
+### 10.2. Experiment A — Classic Queue
 
-1. Publish 3 message khác `eventId` với routing key `jobs.classic` vào `lab.storage.x`.
-2. Xem số `Ready` ở `lab.jobs.classic.q`. Nếu không có consumer, dự kiến tăng 3.
-3. Chạy consumer manual ack hoặc **Get messages** có chế độ Ack trên UI lab.
-4. Sau khi ba message được ack thành công, `Ready` về 0 nếu không có message khác.
-5. Tạo consumer mới: không thể đọc lại ba message đã ack bằng thao tác subscribe thông thường.
+1. Publish 3 messages with distinct `eventId` values using routing key `jobs.classic` to `lab.storage.x`.
+2. Inspect `Ready` on `lab.jobs.classic.q`. With no consumer, expect it to increase by 3.
+3. Run a manual-ack consumer or **Get messages** with an Ack mode in the lab UI.
+4. Once all three messages are acked, `Ready` drops to 0 if no other messages arrived.
+5. Start a new consumer: you cannot reread the three acked messages using normal subscription operations.
 
-**Giải thích:** dữ liệu đã xử lý không còn là record lịch sử của queue, nên muốn replay phải có nơi lưu sự kiện khác (stream, DB, object storage...).
+**Explanation:** processed data is no longer retained as a historical record in the queue, so replay requires another event store (stream, DB, object storage...).
 
-### 10.3. Thử nghiệm B — quorum queue
+### 10.3. Experiment B — Quorum Queue
 
-1. Publish 3 message với routing key `jobs.quorum`.
-2. Consumer manual ack và quan sát `Ready`/`Unacked` giảm khi hoàn tất; kết quả cuối cùng cũng không replay được message đã ack như stream.
-3. Quan sát **queue type = quorum**, leader và danh sách replica/thành viên nếu Management UI của phiên bản lab cung cấp.
-4. Nếu có **cluster lab từ ba node** với queue thực sự được nhân bản trên ba thành viên, có thể kiểm thử **một** node mất kết nối theo kịch bản được phê duyệt và xác minh còn quorum. Ghi nhận giai đoạn leader election và khả năng publish/consume tiếp tục.
-5. Không suy từ thí nghiệm trên **một node** rằng quorum queue đã chịu lỗi được một node.
+1. Publish 3 messages with routing key `jobs.quorum`.
+2. Have a manual-ack consumer process them and watch `Ready`/`Unacked` drop on completion; ultimately, acked messages cannot be replayed like in a stream either.
+3. Observe **queue type = quorum**, the leader, and the replica/member list if your lab version's Management UI shows them.
+4. If you have a **three-node lab cluster** with a queue actually replicated across three members, you can test disconnecting **one** node under an approved scenario and verify quorum remains. Note the leader election phase and continued publish/consume capability.
+5. Do not conclude from a **single-node** experiment that a quorum queue already tolerates losing a node.
 
-**Giải thích:** điểm mạnh của quorum là **durable replicated work queue**, không phải khả năng lưu vết sự kiện đã ack để truy vấn lịch sử.
+**Explanation:** quorum's strength is a **durable replicated work queue**, not keeping an acked event log for historical queries.
 
-### 10.4. Thử nghiệm C — stream và replay
+### 10.4. Experiment C — Stream and Replay
 
-1. Publish 3 record với routing key `events.stream` vào `lab.audit.events.stream`.
-2. Mở stream consumer chọn offset `first` để đọc cả ba record; ghi nhận `x-stream-offset` hoặc offset do client cung cấp.
-3. Đóng consumer này, rồi mở một consumer mới cũng bắt đầu từ `first`.
-4. Nếu dữ liệu vẫn còn trong retention, consumer thứ hai có thể **đọc lại cùng ba record** dù consumer thứ nhất đã đọc xong.
-5. Đặt retention ngắn trong **lab riêng** rồi quan sát khi record cũ bị loại theo chính sách. Không suy từ việc consumer đọc xong mà record đã bị xóa.
+1. Publish 3 records with routing key `events.stream` to `lab.audit.events.stream`.
+2. Open a stream consumer starting at offset `first` to read all three records; note `x-stream-offset` or client-provided offsets.
+3. Close this consumer, then open a new consumer also starting at `first`.
+4. As long as data remains within retention, the second consumer can **reread the same three records** even after the first consumer finished reading them.
+5. Set a short retention in a **dedicated lab** and observe old records being removed per policy. Do not assume records are deleted merely because a consumer finished reading.
 
-**Giải thích:** stream phục vụ nhiều người đọc và replay; cần quan sát retention/disk vì record được giữ độc lập với việc đọc.
+**Explanation:** streams serve multiple readers and replay; you must monitor retention/disk because records persist independently of reads.
 
-### 10.5. Bảng ghi kết quả
+### 10.5. Observation Log Table
 
-| Phép kiểm | Classic | Quorum | Stream |
+| Check | Classic | Quorum | Stream |
 |---|---|---|---|
-| Publish vào tài nguyên mới, có message | Có | Có | Có |
-| Sau khi worker đã hoàn tất | Message được ack và loại khỏi queue | Message được ack và loại khỏi queue | Reader tiến offset; record chưa bị xóa |
-| Reader mới có thể đọc lại bản đã xử lý | Không | Không | Có, nếu retention còn |
-| Tự có khả năng chịu lỗi node trên broker 1 node | Không | Không | Không |
-| Có thể phân tích HA khi có đủ replica/node | Classic không có mirrored queue kiểu cũ | Có, dựa trên majority | Có, tùy thiết kế replication và leader |
-| Tài nguyên lưu trữ sau khi đã đọc hết | Giảm theo message ack/cleanup | Giảm theo message ack/cleanup và vận hành log nội bộ | Vẫn giữ log theo retention |
+| Publish to fresh resource, message present | Yes | Yes | Yes |
+| After worker completes | Message acked and removed from queue | Message acked and removed from queue | Reader advances offset; record not deleted |
+| Can a new reader reread processed records? | No | No | Yes, while within retention |
+| Node fault tolerance on a 1-node broker | No | No | No |
+| HA possible with sufficient replicas/nodes | Classic lacks legacy mirrored queues | Yes, based on majority | Yes, depending on replication and leader design |
+| Storage footprint after reading finishes | Shrinks with message ack/cleanup | Shrinks with message ack/cleanup and internal log compaction | Log retained per retention policy |
 
-## 11. Các tình huống lỗi cần thiết kế trước
+## 11. Failure Scenarios to Design For Upfront
 
-| Sự cố | Classic | Quorum | Stream |
+| Failure | Classic | Quorum | Stream |
 |---|---|---|---|
-| Broker restart có lưu dữ liệu | Durable queue + persistent message có thể phục hồi | Dữ liệu phục hồi theo semantics quorum và trạng thái replica | Record được giữ theo lưu trữ stream và retention |
-| Node đang giữ queue bị mất | Queue có thể không sẵn sàng | Có thể phục hồi nếu còn quorum | Tùy leader/replica và điều kiện cluster |
-| Consumer xử lý thành công nhưng ack mất | Có thể redelivery | Có thể redelivery và chịu delivery limit | Reader có thể đọc lại từ checkpoint/offset cũ |
-| Publisher confirm bị mất | Retry có thể tạo message trùng | Retry có thể tạo message trùng | Retry có thể tạo record trùng, trừ cơ chế dedup được sử dụng đúng |
-| Consumer quá chậm | Ready/unacked tăng | Ready/unacked tăng, replication/limits ảnh hưởng | Lag tăng; retention có thể khiến reader mất vùng offset cũ |
-| Message bị lỗi vĩnh viễn | Cần nack/DLX/DLQ và chiến lược retry | Cần DLX/delivery-limit và retry rõ ràng | Cần xử lý lỗi record, skip/side output/dead-letter ở cấp ứng dụng hoặc cơ chế tích hợp phù hợp |
-| Đĩa gần đầy | Có thể kích hoạt resource alarm | Replica ghi dữ liệu chịu áp lực đĩa/mạng | Segment retention và replica chiếm dung lượng; cần cảnh báo |
+| Broker restart with intact storage | Durable queue + persistent message can recover | Data recovers per quorum semantics and replica state | Records kept per stream storage and retention |
+| Node hosting queue is lost | Queue may become unavailable | Can recover if quorum remains | Depends on leader/replicas and cluster state |
+| Consumer succeeds but ack is lost | Can redeliver | Can redeliver and hits delivery limit | Reader can reread from prior checkpoint/offset |
+| Publisher confirm is lost | Retry can produce duplicates | Retry can produce duplicates | Retry can produce duplicate records unless dedup is used properly |
+| Consumer too slow | Ready/unacked grows | Ready/unacked grows; replication/limits affected | Lag grows; retention may age out old offsets before reading |
+| Permanently failing message | Needs nack/DLX/DLQ and retry strategy | Needs DLX/delivery-limit and explicit retry | Needs record error handling, skip/side output/dead-letter at app or integration layer |
+| Disk nearly full | Can trigger resource alarms | Replicas writing data face disk/network pressure | Segment retention and replicas consume space; requires alerting |
 
-**Không đồng nhất độ bền với không có bản trùng.** Dù queue replicated hoặc stream persistent, các thời điểm mất confirm và mất ack/checkpoint vẫn có thể tạo tình huống ứng dụng không biết kết quả cuối cùng. `eventId`, unique constraint, transactional outbox/inbox và phương án replay/retry an toàn vẫn là những kỹ thuật quan trọng.
+**Do not equate durability with duplicate-free delivery.** Even with replicated queues or persistent streams, lost confirms and lost acks/checkpoints can still leave the application uncertain of the outcome. `eventId`, unique constraints, transactional outbox/inbox, and safe replay/retry strategies remain essential techniques.
 
-## 12. Sizing, backpressure và bảo mật
+## 12. Sizing, Backpressure, and Security
 
-### 12.1. Chọn kích thước theo workload thay vì theo nhãn “nhanh”
+### 12.1. Size by Workload Instead of a "Fast" Label
 
-Một ước lượng thô cho lưu trữ stream có thể dùng:
+A rough estimate for stream logical storage can use:
 
 \[
-\text{bytes logic} \approx
-\text{events/giây} \times \text{bytes/event} \times \text{số giây retention}.
+\text{logical bytes} \approx
+\text{events/sec} \times \text{bytes/event} \times \text{retention seconds}.
 \]
 
-Nếu stream được nhân bản nhiều replica, tổng dung lượng vật lý có thể cao hơn nhiều lần, cộng overhead index, segment và cơ chế broker. Đo thực tế mới cho biết con số cần cấp phát.
+If a stream is replicated across multiple replicas, total physical disk usage can be several times higher, plus index, segment, and broker mechanism overhead. Only real measurement tells you what to provision.
 
-Với classic/quorum queue, tốc độ tăng backlog phụ thuộc:
+For classic/quorum queues, backlog growth rate depends on:
 
 \[
 \Delta \text{backlog}
 \approx \text{publish rate} - \text{successful processing rate}.
 \]
 
-Khi publisher nhanh hơn consumer đủ lâu, queue có thể tích tụ message, tiêu thụ disk và gây áp lực bộ nhớ/đĩa. Cần theo dõi `Ready`, `Unacked`, prefetch, số consumer, độ trễ xử lý, publisher confirm latency và giới hạn queue.
+When publishers outpace consumers long enough, queues accumulate messages, consume disk, and put pressure on memory/disk. Monitor `Ready`, `Unacked`, prefetch, consumer count, processing latency, publisher confirm latency, and queue limits.
 
-### 12.2. Cơ chế bảo vệ
+### 12.2. Protective Mechanisms
 
-- **Classic:** cân nhắc `x-message-ttl`, `x-max-length`, overflow policy, DLX, prefetch và consumer concurrency.
-- **Quorum:** thêm chi phí Raft replication, quorum health, delivery limit, dead lettering và cấu hình giới hạn phù hợp với hỗ trợ của phiên bản.
-- **Stream:** quản lý retention `x-max-age`/`x-max-length-bytes`, disk/segment, số replica, số producer/consumer, lag và tần suất replay.
+- **Classic:** consider `x-message-ttl`, `x-max-length`, overflow policies, DLX, prefetch, and consumer concurrency.
+- **Quorum:** also account for Raft replication cost, quorum health, delivery limit, dead-lettering, and limit configurations supported by your version.
+- **Stream:** manage retention `x-max-age`/`x-max-length-bytes`, disk/segments, replica count, producer/consumer counts, lag, and replay frequency.
 
-Không ép mọi loại tài nguyên dùng chung một tập tham số: per-message TTL, priority, ack và dead-letter của queue không tương đương offset/retention của stream.
+Do not force all resource types into one identical parameter set: queue per-message TTL, priority, ack, and dead-lettering are not equivalent to stream offsets/retention.
 
-### 12.3. Bảo mật và vận hành cụm
+### 12.3. Security and Cluster Operations
 
-Tài khoản ứng dụng chỉ nên được cấp quyền `configure`/`write`/`read` cần thiết trên đúng vhost; tách quyền khai báo topology khỏi quyền publish/consume nếu quy trình tổ chức yêu cầu. Dùng TLS cho AMQP hoặc Stream Protocol, quản lý password/certificates qua secrets, tránh ghi nội dung nghiệp vụ nhạy cảm ra log.
+Application accounts should only receive the necessary `configure`/`write`/`read` permissions on the right vhost; separate topology declaration permissions from publish/consume permissions if organizational workflow requires it. Use TLS for AMQP or Stream Protocol, manage passwords/certificates via secrets, and avoid logging sensitive business payloads.
 
-Trong cluster, quan sát tình trạng **leader, replicas, quorum, disk free, memory alarms, connection churn** và network partitions. Nhiều node RabbitMQ không có nghĩa mọi queue tự động được sao chép; xem đúng queue type và số replica của **từng tài nguyên**.
+In clusters, monitor **leader, replicas, quorum, disk free, memory alarms, connection churn**, and network partitions. Multiple RabbitMQ nodes do not mean every queue is automatically replicated; inspect the exact queue type and replica count of **each resource**.
 
-## 13. Hướng dẫn lựa chọn và chuyển đổi mô hình
+## 13. Guide to Choosing and Migrating Models
 
-### 13.1. Chọn theo yêu cầu nghiệp vụ
+### 13.1. Choosing by Business Requirement
 
 ```mermaid
 flowchart TD
-    A["Workload cần RabbitMQ"] --> R{"Phải đọc lại lịch sử<br/>sau khi consumer đã xử lý?"}
-    R -->|Có| S["Xem xét Stream<br/>offset + retention + replay"]
-    R -->|Không| H{"Phải chịu lỗi một node<br/>và có đủ replica/quorum?"}
-    H -->|Có| Q["Xem xét Quorum queue<br/>durable + replicated work queue"]
-    H -->|Không| C["Xem xét Classic queue<br/>work queue đơn giản/feature phù hợp"]
-    S --> O["Kiểm chứng bằng benchmark và failure tests"]
+    A["Workload needs RabbitMQ"] --> R{"Must reread history<br/>after consumers finish?"}
+    R -->|Yes| S["Consider Stream<br/>offset + retention + replay"]
+    R -->|No| H{"Must tolerate single-node loss<br/>with sufficient replicas/quorum?"}
+    H -->|Yes| Q["Consider Quorum queue<br/>durable + replicated work queue"]
+    H -->|No| C["Consider Classic queue<br/>simple work queue / suitable features"]
+    S --> O["Validate with benchmarks and failure tests"]
     Q --> O
     C --> O
 ```
 
-Một số ví dụ:
+Some examples:
 
-| Workload | Lựa chọn ban đầu | Cần xem thêm |
+| Workload | Initial Choice | Additional Considerations |
 |---|---|---|
-| Gửi email thông báo có thể tạo lại | Classic queue | Durable/persistent có cần không, retry/DLQ, consumer concurrency |
-| Xử lý lệnh thanh toán quan trọng | Quorum queue | 3+ node hợp lý, quorum availability, idempotency, confirms, outbox |
-| Audit trail phải đọc lại được | Stream | Retention, backup, quyền truy cập, replay và offset storage |
-| Phân tích sự kiện với nhiều nhóm consumer | Stream | Stream protocol, partitioning, throughput, consumer lag |
-| Queue reply tạm thời gắn với connection | Classic queue | Exclusive/auto-delete và lifecycle |
-| Công việc cần message priority thực sự | Classic queue (nếu phù hợp) | Priority behavior, fairness và giới hạn của loại queue |
+| Sending recreatable notification emails | Classic queue | Whether durable/persistent is needed, retry/DLQ, consumer concurrency |
+| Processing critical payment commands | Quorum queue | 3+ nodes as appropriate, quorum availability, idempotency, confirms, outbox |
+| Audit trail requiring replay | Stream | Retention, backup, access permissions, replay, and offset storage |
+| Event analytics with multiple consumer groups | Stream | Stream protocol, partitioning, throughput, consumer lag |
+| Temporary reply queue tied to a connection | Classic queue | Exclusive/auto-delete and lifecycle |
+| Tasks truly needing message priority | Classic queue (if suitable) | Priority behavior, fairness, and queue type limits |
 
-Không có một loại duy nhất tối ưu cho mọi hệ thống. Trong một module RabbitMQ thực tế, **có thể dùng đồng thời cả ba**: quorum cho command quan trọng, classic cho task tạm và stream cho lịch sử sự kiện.
+No single type is optimal for every system. In a real RabbitMQ module, **all three can coexist**: quorum for critical commands, classic for temporary tasks, and streams for event history.
 
-### 13.2. Migration không phải đổi một argument
+### 13.2. Migration Is Not Changing One Argument
 
-Nếu queue `orders.jobs.q` đã tồn tại với type `classic`, thay `x-queue-type` thành `quorum` trong Java/Spring rồi khai báo lại **không tự di chuyển message**. Thay đổi loại queue có thể tạo `PRECONDITION_FAILED`; cách chuyển cần được thiết kế như một quá trình migration:
+If queue `orders.jobs.q` already exists with type `classic`, changing `x-queue-type` to `quorum` in Java/Spring and redeclaring **does not automatically migrate messages**. Changing queue type can trigger `PRECONDITION_FAILED`; the transition must be designed as a migration process:
 
-1. Xác định message tồn đọng, consumer, binding và chiến lược cutover.
-2. Tạo **tài nguyên mới với tên mới** và đúng queue type/retention/replication.
-3. Triển khai consumer tương thích với kiểu lưu trữ mới và payload/schema.
-4. Chuyển luồng publisher hoặc thêm binding theo kế hoạch; nếu có dual-write/bridge, phải kiểm soát message trùng và thứ tự.
-5. Đối soát backlog, message missing/duplicate và error rate, rồi mới ngừng dùng tài nguyên cũ.
-6. Chỉ xóa queue/stream cũ sau khi đã thỏa chính sách lưu trữ và phục hồi.
+1. Inventory existing backlog, consumers, bindings, and cutover strategy.
+2. Create a **new resource with a new name** and the desired queue type/retention/replication.
+3. Deploy consumers compatible with the new storage model and payload/schema.
+4. Shift publisher routing or add bindings as planned; if using dual-write/bridging, control duplicates and ordering.
+5. Reconcile backlog, missing/duplicate messages, and error rates before retiring the old resource.
+6. Delete the old queue/stream only after retention and recovery criteria are satisfied.
 
-**Chuyển từ queue sang stream** còn là thay đổi semantics của consumer: từ ack/xóa message sang offset/replay và retention. Không nên sửa mỗi thuộc tính `x-queue-type` rồi giữ nguyên toàn bộ logic manual ack.
+**Moving from a queue to a stream** also changes consumer semantics: from ack/remove-message to offset/replay and retention. Do not merely edit `x-queue-type` and leave all manual-ack logic unchanged.
 
-## 14. Tự đánh giá và tổng kết
+## 14. Self-Assessment and Summary
 
-### Câu hỏi kiểm tra
+### Review Questions
 
-1. Tại sao durable classic queue có thể sống sót qua restart nhưng vẫn không tự chịu được việc node giữ queue bị mất hoàn toàn?
-2. Với quorum queue có 3 replica, mất 1 replica có thể tiếp tục hoạt động không? Còn khi chỉ còn 1 replica?
-3. Consumer stream đọc xong record offset 120 có làm record đó biến mất không?
-4. Tại sao hai consumer đọc một queue khác với hai nhóm consumer đọc cùng một stream?
-5. `deliveryMode=1` có biến quorum queue thành bộ nhớ tạm RAM-only không?
-6. Muốn chuyển queue đang có từ classic sang quorum, có thể chỉ đổi argument và deploy lại không?
-7. Tại sao publisher confirms và idempotency vẫn cần thiết ngay cả khi dữ liệu được nhân bản?
+1. Why can a durable classic queue survive a restart yet still fail to survive total loss of the node hosting it?
+2. With a 3-replica quorum queue, can it keep operating if 1 replica is lost? What if only 1 replica remains?
+3. Does a stream consumer reading record offset 120 cause that record to disappear?
+4. Why are two consumers reading one queue different from two consumer groups reading the same stream?
+5. Does `deliveryMode=1` turn a quorum queue into RAM-only temporary storage?
+6. To convert an existing queue from classic to quorum, can you just change the argument and redeploy?
+7. Why are publisher confirms and idempotency still needed even when data is replicated?
 
-**Đáp án ngắn:**
+**Short answers:**
 
-1. Durability hỗ trợ phục hồi khi dữ liệu lưu trữ còn; classic queue không có replication quorum tự động.
-2. Có thể tiếp tục khi còn 2/3 replica khỏe và giao tiếp được; chỉ 1/3 thì mất majority.
-3. Không. Record được giữ tới khi retention loại, nên có thể replay.
-4. Queue chia nhau delivery và ack xóa công việc; stream reader có offset độc lập, đọc không xóa record.
-5. Không. Quorum queue lưu bền theo cơ chế của loại queue.
-6. Không. Cần migration có kiểm soát, tài nguyên mới và kế hoạch cutover.
-7. Confirm/ack có thể thất lạc khi mất kết nối; ứng dụng có thể retry và tạo bản trùng, nên cần `eventId` và xử lý idempotent.
+1. Durability supports recovery when storage data remains intact; classic queues lack automatic quorum replication.
+2. It can continue when 2/3 replicas are healthy and communicating; with only 1/3, majority is lost.
+3. No. Records are kept until retention removes them, enabling replay.
+4. Queues split deliveries and acks delete work; stream readers have independent offsets and reading does not delete records.
+5. No. Quorum queues persist data according to the queue type's mechanics.
+6. No. A controlled migration, new resource, and cutover plan are required.
+7. Confirms/acks can be lost on disconnects; applications can retry and create duplicates, requiring `eventId` and idempotent handling.
 
-**Kết luận:** **Classic queue** là hàng đợi công việc truyền thống; **quorum queue** giữ semantics hàng đợi nhưng bổ sung replication/consensus để chịu lỗi node khi còn majority; **stream** là log append-only cho nhiều người đọc và replay theo offset với retention. Lựa chọn đúng bắt đầu từ câu hỏi *sự kiện cần được xử lý một lần rồi rời queue, cần HA của hàng đợi, hay cần giữ lịch sử để đọc lại?* Sau đó mới điều chỉnh durable/persistence, publisher confirms, consumer acknowledgements, retry/DLQ, backpressure, TLS, sizing và vận hành cluster cho phù hợp.
+**Conclusion:** **Classic queues** are traditional work queues; **quorum queues** retain queue semantics while adding replication/consensus to tolerate node failures while a majority remains; **streams** are append-only logs for multiple readers and offset-based replay with retention. The right choice starts with asking: *should an event be processed once and leave the queue, does the queue need HA, or must history remain readable for replay?* Only then tune durability/persistence, publisher confirms, consumer acknowledgements, retry/DLQ, backpressure, TLS, sizing, and cluster operations to fit.

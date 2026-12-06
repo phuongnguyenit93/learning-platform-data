@@ -1,58 +1,58 @@
-# Thiết kế policy theo nhóm, quyền sở hữu hoặc thuộc tính tài nguyên
+# Designing Policies by Group, Ownership, or Resource Attributes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Phân quyền** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After completing this lesson in the **Authorization** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Phân biệt permission, policy, decision, resource, rule và enforcement trong Backstage Permission Framework.
-2. Thiết kế policy theo nhóm (RBAC), quyền sở hữu entity (ownership/ReBAC) và thuộc tính tài nguyên (ABAC).
-3. Kết hợp Group membership, User identity và metadata Catalog để đưa ra quyết định nhất quán.
-4. Chọn giữa quyết định ALLOW/DENY trực tiếp và CONDITIONAL theo loại permission.
-5. Dùng Catalog conditions có sẵn hoặc tạo custom permission rule để kiểm tra System, annotation, label và thuộc tính nghiệp vụ.
-6. Đảm bảo backend thực thi quyết định, frontend chỉ phản ánh trạng thái quyền và API không bị bỏ ngỏ.
-7. Xây dựng ma trận kiểm thử cho owner, thành viên nhóm, quản trị viên, người ngoài phạm vi và tài nguyên có thuộc tính khác nhau.
+1. Distinguish permission, policy, decision, resource, rule, and enforcement in the Backstage Permission Framework.
+2. Design policies based on groups (RBAC), entity ownership (ownership/ReBAC), and resource attributes (ABAC).
+3. Combine Group membership, User identity, and Catalog metadata to make consistent decisions.
+4. Choose between direct `ALLOW`/`DENY` decisions and `CONDITIONAL` decisions depending on the permission type.
+5. Use built-in Catalog conditions or create custom permission rules to check System, annotations, labels, and business attributes.
+6. Ensure the backend enforces decisions, the frontend only reflects permission status, and APIs are not left open.
+7. Build a test matrix covering owners, group members, administrators, out-of-scope users, and resources with varying attributes.
 
-## 1. Bài toán phân quyền trong developer portal
+## 1. The Authorization Problem in a Developer Portal
 
-Trong **DEVOPS_BACKSTAGE**, Backstage kết hợp Software Catalog, Software Templates và TechDocs thành một cổng tự phục vụ cho lập trình viên. Portal có thể hiển thị hàng nghìn Component, API, System, Resource và tài liệu. Các nhóm sử dụng portal cũng có trách nhiệm khác nhau:
+In **DEVOPS_BACKSTAGE**, Backstage combines Software Catalog, Software Templates, and TechDocs into a self-service portal for developers. The portal can display thousands of Components, APIs, Systems, Resources, and documents. The teams using the portal also have different responsibilities:
 
-- Nhóm Payments quản lý dịch vụ thanh toán.
-- Nhóm Platform quản lý template và hạ tầng dùng chung.
-- Nhóm Security xem các entity có phân loại dữ liệu nhạy cảm.
-- Platform Admin quản trị cấu hình và xử lý sự cố toàn portal.
-- Một lập trình viên có thể xem nhiều dịch vụ, nhưng chỉ được thực hiện một số thao tác trên các dịch vụ mà nhóm mình sở hữu.
+- The Payments team manages payment services.
+- The Platform team manages templates and shared infrastructure.
+- The Security team views entities with sensitive data classifications.
+- Platform Admins administer configurations and handle portal-wide incidents.
+- A developer may be able to view many services, but only perform certain operations on services owned by their team.
 
-Nếu chỉ dùng một quyền chung cho tất cả người dùng, portal không thể bảo vệ các thao tác như xóa entity, quản lý template, chạy workflow đặc quyền hoặc xem tài nguyên giới hạn. Nếu viết kiểm tra quyền riêng lẻ ở từng route, logic dễ bị lệch nhau và khó kiểm toán.
+If only a single shared permission is used for all users, the portal cannot protect operations such as deleting entities, managing templates, running privileged workflows, or viewing restricted resources. If permission checks are written ad-hoc in individual routes, logic easily diverges and becomes hard to audit.
 
-Backstage cung cấp **Permission Framework** để chuẩn hóa việc này. Plugin định nghĩa những hành động có thể được bảo vệ; tổ chức viết policy trung tâm; backend plugin hỏi policy và thực thi quyết định. Policy có thể biểu diễn mô hình RBAC, ABAC, quyền sở hữu hoặc kết hợp chúng.
+Backstage provides the **Permission Framework** to standardize this. Plugins declare the actions that can be protected; organizations write a central policy; plugin backends query the policy and enforce decisions. A policy can express RBAC, ABAC, ownership, or a combination of them.
 
-## 2. Permission Framework gồm những thành phần nào?
+## 2. What Components Make Up the Permission Framework?
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question answered | Example |
 | --- | --- | --- |
-| Permission | Người dùng đang muốn thực hiện hành động nào? | catalog.entity.delete |
-| Policy | Quy tắc tổ chức cho phép hành động trong trường hợp nào? | Chỉ owner hoặc Platform Admin được xóa entity |
-| Subject / Identity | Ai đang thực hiện hành động? | user:default/mai và Group membership |
-| Resource | Hành động tác động lên đối tượng nào? | Component payment-api |
-| Rule | Cách kiểm tra một thuộc tính của resource là gì? | Entity thuộc System commerce |
-| Condition | Rule đã được gắn tham số để tạo điều kiện cụ thể | isEntityOwner với claims của người gọi |
-| Decision | Kết quả đánh giá policy | ALLOW, DENY hoặc CONDITIONAL |
-| Enforcement | Thành phần nào chặn hoặc cho request đi tiếp? | Backend Catalog/Scaffolder plugin |
+| Permission | Which action is the user trying to perform? | `catalog.entity.delete` |
+| Policy | Under which organizational rules is the action allowed? | Only the owner or Platform Admin can delete an entity |
+| Subject / Identity | Who is performing the action? | `user:default/mai` and Group membership |
+| Resource | Which object does the action affect? | Component `payment-api` |
+| Rule | How is an attribute of the resource checked? | Entity belongs to System `commerce` |
+| Condition | A rule bound with parameters to form a specific condition | `isEntityOwner` with the caller's claims |
+| Decision | The result of policy evaluation | `ALLOW`, `DENY`, or `CONDITIONAL` |
+| Enforcement | Which component blocks or allows the request to proceed? | Backend Catalog/Scaffolder plugin |
 
-### 2.1. Permission do plugin định nghĩa
+### 2.1. Permissions Are Defined by Plugins
 
-Permission có tên duy nhất và có thể mang thuộc tính mô tả hành động. Plugin sở hữu permission phải công bố permission đó và tích hợp kiểm tra vào backend. Ví dụ Catalog có các permission cho đọc, tạo, xóa hoặc refresh entity; Scaffolder có permission liên quan tới template, task và action.
+A permission has a unique name and can carry attributes describing the action. The plugin owning the permission must publish it and integrate checks into its backend. For example, Catalog has permissions related to reading, creating, deleting, or refreshing entities; Scaffolder has permissions related to templates, tasks, and actions.
 
-Tên permission phải lấy từ package/API của plugin đang sử dụng. Tổ chức không thể bảo vệ một endpoint bằng cách chỉ tự đặt một chuỗi tên permission nếu backend plugin không gọi Permission Framework để kiểm tra chuỗi đó.
+Specific permission names must be taken from the package/API of the plugin in use. An organization cannot protect an endpoint merely by inventing a permission name string if the backend plugin does not call the Permission Framework to check that string.
 
-### 2.2. Policy quyết định, plugin thực thi
+### 2.2. Policy Decides, Plugin Enforces
 
-Hai trách nhiệm cần tách biệt:
+Two responsibilities must be kept separate:
 
-1. **Decision:** policy nhận permission và identity của người gọi, sau đó trả về quyết định.
-2. **Enforcement:** plugin backend áp dụng quyết định đó trước khi đọc dữ liệu hoặc thực hiện hành động.
+1. **Decision:** the policy receives the permission and the caller's identity, then returns a decision.
+2. **Enforcement:** the plugin backend applies that decision before reading data or performing the action.
 
-Ví dụ, policy nói Mai không được xóa payment-api. Catalog backend phải từ chối request xóa entity đó. Nếu frontend chỉ ẩn nút Delete nhưng route backend không kiểm tra permission, người dùng vẫn có thể gọi API trực tiếp.
+For example, the policy states that Mai cannot delete `payment-api`. The Catalog backend must reject the request to delete that entity. If the frontend merely hides the Delete button while the backend route does not check permissions, users can still call the API directly.
 
 ~~~mermaid
 sequenceDiagram
@@ -60,43 +60,43 @@ sequenceDiagram
     participant P as Plugin Backend
     participant F as Permission Framework
     participant C as Custom Policy
-    U->>P: Gọi API hoặc thực hiện thao tác
-    P->>F: Xin quyết định cho permission
-    F->>C: Gửi permission + identity
+    U->>P: Call API or perform action
+    P->>F: Request decision for permission
+    F->>C: Send permission + identity
     C-->>F: ALLOW / DENY / CONDITIONAL
-    F-->>P: Trả decision
-    P->>P: Enforce decision trên request/resource
-    P-->>U: Kết quả hoặc từ chối
+    F-->>P: Return decision
+    P->>P: Enforce decision on request/resource
+    P-->>U: Result or rejection
 ~~~
 
-Permission Framework không tự động bảo vệ mọi route trong mọi plugin. Chỉ các plugin đã tích hợp permission mới có enforcement tương ứng. Khi triển khai, cần kiểm kê plugin, API và hành động quan trọng để biết chỗ nào đã được bảo vệ.
+The Permission Framework does not automatically protect every route in every plugin. Only plugins that have integrated permissions have corresponding enforcement. During rollout, inventory critical plugins, APIs, and actions to know where protection is already in place.
 
-## 3. Ba mô hình policy thường dùng
+## 3. Three Common Policy Models
 
-RBAC, ownership và ABAC giải quyết các chiều khác nhau. Backstage không ép tổ chức chọn một mô hình duy nhất; policy có thể kết hợp chúng.
+RBAC, ownership, and ABAC address different dimensions. Backstage does not force an organization to pick a single model; a policy can combine them.
 
-### 3.1. RBAC — quyền theo nhóm
+### 3.1. RBAC — Group-Based Permissions
 
-RBAC (Role-Based Access Control) gán quyền cho vai trò, sau đó người dùng nhận vai trò qua membership trong Group.
+RBAC (Role-Based Access Control) assigns permissions to roles, and users receive roles via Group membership.
 
-Ví dụ:
+For example:
 
-| Group | Quyền nghiệp vụ |
+| Group | Business permissions |
 | --- | --- |
-| group:default/platform-admins | Quản trị các chức năng quản lý portal |
-| group:default/payments | Quản lý các Component do Payments sở hữu |
-| group:default/security-reviewers | Xem và kiểm tra tài nguyên có phân loại bảo mật |
-| group:default/template-maintainers | Quản lý template được tổ chức phê duyệt |
+| `group:default/platform-admins` | Administer portal management features |
+| `group:default/payments` | Manage Components owned by Payments |
+| `group:default/security-reviewers` | View and inspect resources with security classifications |
+| `group:default/template-maintainers` | Manage organization-approved templates |
 
-Backstage thường biểu diễn Group membership trong User entity và ownership references của identity. Policy có thể kiểm tra Group reference trong danh sách này.
+Backstage typically represents Group membership in User entities and identity ownership references. The policy can check for Group references in this list.
 
-Ưu điểm của RBAC là dễ giải thích và quản trị theo team. Nhược điểm là một Group có thể quá rộng nếu quyền phụ thuộc từng entity hoặc thuộc tính dữ liệu.
+The advantage of RBAC is that it is easy to explain and administer by team. The drawback is that a Group can be overly broad when access depends on individual entities or data attributes.
 
-### 3.2. Ownership — quyền theo quan hệ sở hữu
+### 3.2. Ownership — Permissions by Ownership Relationship
 
-Ownership kiểm tra người dùng hoặc Group có phải owner của entity hay không.
+Ownership checks whether a user or Group is the owner of an entity.
 
-Ví dụ entity:
+Example entity:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -110,39 +110,39 @@ spec:
   system: commerce
 ~~~
 
-Nếu identity của Mai có ownership reference group:default/payments, policy có thể cho phép Mai thực hiện thao tác dành cho owner trên payment-api.
+If Mai's identity has the ownership reference `group:default/payments`, the policy can allow Mai to perform owner-only operations on `payment-api`.
 
-Ownership hữu ích khi quyền thay đổi theo tài nguyên. Người thuộc Payments được quản lý Component của Payments; người thuộc Platform được quản lý Component của Platform.
+Ownership is useful when permissions vary per resource. People in Payments can manage Payments' Components; people in Platform can manage Platform's Components.
 
-### 3.3. ABAC — quyền theo thuộc tính tài nguyên
+### 3.3. ABAC — Permissions by Resource Attributes
 
-ABAC (Attribute-Based Access Control) dựa trên thuộc tính của subject, resource và đôi khi context.
+ABAC (Attribute-Based Access Control) relies on attributes of the subject, resource, and sometimes context.
 
-Ví dụ:
+For example:
 
-- Chỉ Security Reviewers được đọc entity có annotation phân loại restricted.
-- Người thuộc Platform được thay đổi template có nhãn managed-by: platform.
-- Entity thuộc System commerce chỉ được quản lý bởi owner hoặc nhóm quản trị System.
-- Entity có lifecycle production yêu cầu quyền cao hơn entity experimental.
+- Only Security Reviewers can read entities with a `restricted` data-classification annotation.
+- People in Platform can modify templates labeled `managed-by: platform`.
+- Entities belonging to System `commerce` can only be managed by owners or the System administration group.
+- Entities with lifecycle `production` require higher privileges than `experimental` entities.
 
-Thuộc tính có thể nằm trong metadata, annotation, label, spec hoặc relation của Catalog entity. Cần xác định nguồn nào được phép thay đổi thuộc tính đó và ai chịu trách nhiệm xác thực giá trị.
+Attributes can reside in metadata, annotations, labels, spec, or relations of a Catalog entity. Determine who is allowed to modify those attributes and who is responsible for validating values.
 
-### 3.4. So sánh nhanh
+### 3.4. Quick Comparison
 
-| Mô hình | Dữ liệu chính | Phù hợp với |
+| Model | Primary data | Best suited for |
 | --- | --- | --- |
-| RBAC | Group/role membership | Quyền quản trị chung, quyền theo team |
-| Ownership / ReBAC | Quan hệ User/Group với resource | Owner quản lý tài nguyên mình chịu trách nhiệm |
-| ABAC | Thuộc tính subject/resource/context | Phân loại dữ liệu, System, lifecycle, nhãn nghiệp vụ |
-| Hybrid | Kết hợp các nguồn trên | Portal doanh nghiệp có nhiều loại tài nguyên và mức nhạy cảm |
+| RBAC | Group/role membership | General admin permissions, team-level access |
+| Ownership / ReBAC | User/Group relationship with resources | Owners managing resources they are responsible for |
+| ABAC | Subject/resource/context attributes | Data classification, System, lifecycle, business labels |
+| Hybrid | Combination of the above sources | Enterprise portals with diverse resource types and sensitivity levels |
 
-**Thiết kế thực tế thường là hybrid:** Group Platform Admin có quyền quản trị toàn cục; owner Group có quyền trên entity của họ; thuộc tính classification giới hạn ai được xem dữ liệu nhạy cảm.
+**Practical designs are usually hybrid:** the Platform Admin group has global administrative permissions; owner Groups have permissions on their entities; classification attributes restrict who can view sensitive data.
 
-## 4. Subject: lấy Group membership và ownership từ identity
+## 4. Subject: Getting Group Membership and Ownership from Identity
 
-Policy cần biết ai đang gọi request. Backstage truyền identity tới Permission Framework thông qua PolicyQueryUser. Trong policy module, UserInfoService có thể lấy ownershipEntityRefs từ credentials của người dùng.
+A policy needs to know who is making the request. Backstage passes identity to the Permission Framework via `PolicyQueryUser`. Inside the policy module, `UserInfoService` can retrieve `ownershipEntityRefs` from the user's credentials.
 
-Ví dụ ownership references:
+Example ownership references:
 
 ~~~text
 user:default/mai
@@ -150,9 +150,9 @@ group:default/payments
 group:default/oncall
 ~~~
 
-Danh sách này thường chứa User reference và Group membership được resolver cung cấp. Vì vậy, policy theo nhóm chỉ chính xác nếu luồng authentication đã ánh xạ người đăng nhập về User entity và đồng bộ membership đúng.
+This list typically contains the User reference and Group memberships provided by the resolver. Therefore, a group-based policy is only accurate if the authentication flow maps the signed-in user to a User entity and synchronizes membership properly.
 
-### 4.1. Chuẩn bị User và Group
+### 4.1. Preparing User and Group
 
 User:
 
@@ -186,17 +186,17 @@ spec:
     - user:default/mai
 ~~~
 
-User resolver phải trả đúng entity reference; Org provider hoặc nguồn Catalog phải cập nhật membership. Nếu người dùng vừa chuyển nhóm nhưng token hoặc identity data vẫn chứa Group cũ, policy có thể đánh giá theo membership chưa được cập nhật.
+The user resolver must return the correct entity reference; the Org provider or Catalog source must keep memberships up to date. If a user just switched teams while a token or identity data still holds the old Group, the policy may evaluate against stale membership.
 
-### 4.2. Membership trực tiếp và nhóm cha
+### 4.2. Direct Membership vs. Parent Groups
 
-Không nên giả định membership của Group cha luôn được đưa vào ownership references. Nếu policy dựa trên group:default/engineering, hãy bảo đảm identity thực sự có claim đó theo resolver/provider hiện tại hoặc triển khai logic kế thừa có chủ đích.
+Do not assume parent Group memberships are always included in ownership references. If a policy relies on `group:default/engineering`, ensure the identity actually carries that claim under the current resolver/provider or implement intentional inheritance logic.
 
-Một Group cha có thể là cấu trúc tổ chức; nó không tự động trở thành vai trò quản trị. Hãy quy định rõ Group nào cấp quyền và cách membership được tính.
+A parent Group may be an organizational structure; it does not automatically become an administrative role. Explicitly define which Groups grant permissions and how membership is computed.
 
-### 4.3. Anonymous hoặc thiếu identity
+### 4.3. Anonymous or Missing Identity
 
-Policy phải xử lý trường hợp không có user. Ví dụ, nếu user không tồn tại, ownership references nên được xem là danh sách rỗng. Đừng coi thiếu identity là quyền mặc định.
+The policy must handle the absence of a user. For instance, if no user exists, ownership references should be treated as an empty list. Never treat missing identity as a default permission.
 
 ~~~ts
 const ownershipEntityRefs = user
@@ -204,43 +204,43 @@ const ownershipEntityRefs = user
   : [];
 ~~~
 
-Với thao tác nhạy cảm, người dùng không xác thực phải bị từ chối. Những API công khai cần truy cập anonymous nên có permission và policy riêng, không suy diễn từ việc thiếu credentials.
+For sensitive operations, unauthenticated users must be denied. Public APIs requiring anonymous access should have dedicated permissions and policies rather than inferring access from missing credentials.
 
-## 5. Resource: xác định đối tượng và thuộc tính cần bảo vệ
+## 5. Resource: Identifying Objects and Attributes to Protect
 
-Một permission có thể là hành động không gắn với tài nguyên cụ thể, hoặc hành động trên một resource.
+A permission can be an action not tied to a specific resource, or an action on a resource.
 
-| Loại | Ví dụ | Policy có thể làm gì? |
+| Type | Example | What can the policy do? |
 | --- | --- | --- |
-| Basic permission | Tạo một entity mới | Quyết định trực tiếp theo Group/role |
-| Resource permission | Xóa Component payment-api | Trả condition để Catalog đánh giá owner của entity |
-| Resource permission | Đọc entity thuộc System commerce | Kiểm tra relation hoặc thuộc tính của entity |
+| Basic permission | Create a new entity | Decide directly by Group/role |
+| Resource permission | Delete Component `payment-api` | Return a condition for Catalog to evaluate the entity's owner |
+| Resource permission | Read entities belonging to System `commerce` | Check entity relations or attributes |
 
-### 5.1. Vì sao resource permission cần conditional decision?
+### 5.1. Why Do Resource Permissions Need Conditional Decisions?
 
-Khi người dùng xin quyền xóa một entity, policy biết permission và identity nhưng không nhất thiết có toàn bộ entity để đánh giá spec.owner. Nếu policy phải tự tải mọi entity rồi lọc trong bộ nhớ, nó sẽ tạo coupling với schema và làm tăng chi phí.
+When a user requests permission to delete an entity, the policy knows the permission and identity, but does not necessarily have the full entity to inspect `spec.owner`. If the policy had to load every entity itself and filter in memory, it would introduce schema coupling and increase overhead.
 
-Với CONDITIONAL, policy trả về điều kiện có tham số. Plugin sở hữu resource sẽ áp dụng điều kiện lên tài nguyên thực tế. Plugin có thể chuyển điều kiện thành database query/filter thay vì tải mọi entity rồi kiểm tra từng bản ghi.
+With `CONDITIONAL`, the policy returns parameterized conditions. The plugin owning the resource applies those conditions to real resources. The plugin can translate conditions into database queries/filters instead of loading every entity and checking each record individually.
 
-Điều này giúp policy không phải hiểu toàn bộ cấu trúc dữ liệu của từng plugin.
+This keeps the policy decoupled from every plugin's internal data structures.
 
-### 5.2. Ba loại decision
+### 5.2. Three Decision Types
 
-| Decision | Ý nghĩa | Trường hợp |
+| Decision | Meaning | Case |
 | --- | --- | --- |
-| ALLOW | Cho phép vô điều kiện | User thuộc nhóm Platform Admin được dùng một thao tác toàn cục |
-| DENY | Từ chối vô điều kiện | Không có quyền tạo template |
-| CONDITIONAL | Cho phép nếu resource thỏa condition | Entity phải do User/Group của người gọi sở hữu |
+| `ALLOW` | Unconditional allow | User in Platform Admin group uses a global operation |
+| `DENY` | Unconditional deny | Lacks permission to create templates |
+| `CONDITIONAL` | Allow if resource satisfies condition | Entity must be owned by the caller's User/Group |
 
-CONDITIONAL chỉ dùng được khi permission là resource permission và plugin có thể áp dụng điều kiện cho resource tương ứng. Permission tạo entity thường cần ALLOW hoặc DENY vì resource chưa tồn tại để đánh giá.
+`CONDITIONAL` can only be used when the permission is a resource permission and the plugin can apply conditions to the corresponding resource. Entity creation permissions usually need `ALLOW` or `DENY` because the resource does not exist yet to evaluate.
 
-## 6. Xây dựng policy theo Group và ownership
+## 6. Building a Policy by Group and Ownership
 
-Ví dụ sau minh họa hai quy tắc:
+The following example illustrates two rules:
 
-- Chỉ Group platform-admins được tạo Catalog entity.
-- Khi xóa entity, Platform Admin được phép; người khác phải là owner của entity.
-- Mọi permission khác bị từ chối trong ví dụ tối thiểu này.
+- Only the `platform-admins` Group may create Catalog entities.
+- When deleting an entity, Platform Admins are allowed; others must be the entity's owner.
+- All other permissions are denied in this minimal example.
 
 ~~~ts
 import { UserInfoService } from '@backstage/backend-plugin-api';
@@ -301,24 +301,24 @@ export class CustomPolicy implements PermissionPolicy {
       );
     }
 
-    // Chính sách mẫu dùng deny-by-default cho các permission chưa khai báo.
+    // Sample policy uses deny-by-default for undeclared permissions.
     return { result: AuthorizeResult.DENY };
   }
 }
 ~~~
 
-Đây là ví dụ tập trung vào hai Catalog permission. Trong portal thực tế, policy phải khai báo rõ các permission cần thiết cho Catalog read, refresh, Scaffolder, TechDocs và các plugin khác. Nếu để nhánh cuối luôn DENY, các hành động chưa được thêm vào policy sẽ bị từ chối.
+This example focuses on two Catalog permissions. In a real portal, the policy must explicitly declare necessary permissions for Catalog read, refresh, Scaffolder, TechDocs, and other plugins. If the final branch always returns `DENY`, actions not yet added to the policy will be blocked.
 
-### 6.1. Tại sao create và delete xử lý khác nhau?
+### 6.1. Why Are Create and Delete Handled Differently?
 
-- catalogEntityCreatePermission không có entity đích tại thời điểm kiểm tra. Policy quyết định trực tiếp theo membership của Platform Admin.
-- catalogEntityDeletePermission tác động lên entity có sẵn. Policy có thể trả condition isEntityOwner, để Catalog kiểm tra entity có owner trùng với ownership references của người gọi hay không.
+- `catalogEntityCreatePermission` has no target entity at check time. The policy decides directly based on Platform Admin membership.
+- `catalogEntityDeletePermission` acts on an existing entity. The policy can return the `isEntityOwner` condition so Catalog checks whether the entity's owner matches the caller's ownership references.
 
-Không cố trả condition isEntityOwner cho thao tác tạo entity vì chưa có resource để áp dụng condition.
+Do not attempt to return an `isEntityOwner` condition for entity creation operations because no resource exists yet to apply the condition to.
 
-### 6.2. Policy theo Group cho nhiều hành động
+### 6.2. Group-Based Policies for Multiple Actions
 
-Có thể mở rộng bằng cách định nghĩa danh sách Group theo quyền:
+You can scale by defining Group lists mapped to permissions:
 
 ~~~ts
 const GROUPS = {
@@ -333,34 +333,34 @@ const hasGroup = (
 ) => ownershipRefs.includes(groupRef);
 ~~~
 
-Sau đó map permission cụ thể tới Group tương ứng. Không nên viết quy tắc kiểu “mọi permission có chữ admin đều cho phép” vì tên permission không phải taxonomy vai trò đáng tin cậy.
+Then map specific permissions to the corresponding Groups. Avoid writing rules like “allow every permission containing the word admin” because permission names are not a reliable role taxonomy.
 
-Một bảng policy có thể bắt đầu như sau:
+A policy table might start like this:
 
-| Permission | Group/điều kiện |
+| Permission | Group/condition |
 | --- | --- |
-| Tạo Catalog entity | platform-admins |
-| Xóa entity | Owner hoặc platform-admins |
-| Chỉnh sửa Software Template | template-maintainers |
-| Xem entity phân loại restricted | security-reviewers hoặc owner được phê duyệt |
-| Refresh entity | Owner hoặc platform-admins |
+| Create Catalog entity | `platform-admins` |
+| Delete entity | Owner or `platform-admins` |
+| Edit Software Template | `template-maintainers` |
+| View `restricted`-classified entity | `security-reviewers` or approved owner |
+| Refresh entity | Owner or `platform-admins` |
 
-Tên permission cụ thể cần lấy từ package plugin và phiên bản đang dùng. Bảng là thiết kế nghiệp vụ, không phải danh sách permission có sẵn của mọi Backstage installation.
+Specific permission names must come from the plugin packages and version in use. The table represents a business design, not a built-in permission list for every Backstage installation.
 
-## 7. Dùng Catalog conditions cho thuộc tính tài nguyên
+## 7. Using Catalog Conditions for Resource Attributes
 
-Catalog cung cấp các rule có thể dùng trong conditional decision. Các rule phổ biến:
+Catalog provides rules usable in conditional decisions. Common rules:
 
-| Rule | Tham số | Kiểm tra |
+| Rule | Parameters | Checks |
 | --- | --- | --- |
-| isEntityOwner | claims | Owner của entity có nằm trong ownership references không |
-| hasAnnotation | annotation, value tùy chọn | Entity có annotation phù hợp không |
-| hasLabel | label, value tùy chọn | Entity có label phù hợp không |
-| hasMetadata | key, value tùy chọn | Metadata có key/value phù hợp không |
-| hasSpec | key, value tùy chọn | Spec có key/value phù hợp không |
-| isEntityKind | kinds | Entity có thuộc kind được chỉ định không |
+| `isEntityOwner` | `claims` | Whether the entity's owner is in the ownership references |
+| `hasAnnotation` | `annotation`, optional `value` | Whether the entity has the matching annotation |
+| `hasLabel` | `label`, optional `value` | Whether the entity has the matching label |
+| `hasMetadata` | `key`, optional `value` | Whether metadata has the matching key/value |
+| `hasSpec` | `key`, optional `value` | Whether spec has the matching key/value |
+| `isEntityKind` | `kinds` | Whether the entity belongs to the specified kinds |
 
-Ví dụ chỉ cho phép đọc các entity có classification là public:
+Example allowing reading only entities with classification `public`:
 
 ~~~ts
 return createCatalogConditionalDecision(
@@ -372,7 +372,7 @@ return createCatalogConditionalDecision(
 );
 ~~~
 
-Ví dụ chỉ cho phép truy cập entity có label acme.org/visibility: internal:
+Example allowing access only to entities with label `acme.org/visibility: internal`:
 
 ~~~ts
 return createCatalogConditionalDecision(
@@ -384,45 +384,45 @@ return createCatalogConditionalDecision(
 );
 ~~~
 
-Những điều kiện này được đánh giá trên entity bởi Catalog plugin. Policy chỉ định nghĩa điều kiện; Catalog chịu trách nhiệm áp dụng điều kiện lên dữ liệu.
+These conditions are evaluated on entities by the Catalog plugin. The policy only defines the condition; Catalog is responsible for applying it to the data.
 
-### 7.1. Kết hợp ownership và thuộc tính
+### 7.1. Combining Ownership and Attributes
 
-Một quy tắc nghiệp vụ có thể là:
+A business rule might be:
 
-- Owner được quản lý entity của họ.
-- Security Reviewers được xem entity có classification restricted.
-- Platform Admin được phép thực hiện thao tác quản trị toàn cục.
+- Owners can manage their own entities.
+- Security Reviewers can view entities with classification `restricted`.
+- Platform Admins can perform global administrative operations.
 
-Đây là ba nhánh khác nhau. Cần xác định chính xác chúng được kết hợp bằng AND hay OR:
+These are three different branches. Determine precisely whether they are combined with AND or OR:
 
-- **AND:** mọi điều kiện phải đúng, ví dụ owner và entity thuộc System commerce.
-- **OR:** chỉ cần một điều kiện đúng, ví dụ owner hoặc Platform Admin.
-- **NOT:** loại trừ một nhóm/resource cụ thể, ví dụ không cho phép thao tác trên entity đã đánh dấu frozen.
+- **AND:** all conditions must hold, e.g., owner and entity belongs to System `commerce`.
+- **OR:** only one condition needs to hold, e.g., owner or Platform Admin.
+- **NOT:** excludes a specific group/resource, e.g., disallow operations on entities marked `frozen`.
 
-Permission criteria hỗ trợ biểu thức logic có cấu trúc như allOf, anyOf và not. Khi kết hợp, hãy kiểm tra bằng các trường hợp biên để bảo đảm không vô tình mở rộng quyền.
+Permission criteria support structured logical expressions such as `allOf`, `anyOf`, and `not`. When combining them, test edge cases to ensure permissions are not unintentionally broadened.
 
-### 7.2. Metadata phải có nguồn đáng tin cậy
+### 7.2. Metadata Must Come from a Trusted Source
 
-Nếu policy cho phép mọi entity có annotation classification: public được xem, người có thể sửa descriptor có thể tự thay annotation để mở quyền. Cần kiểm soát ai được sửa thuộc tính này:
+If a policy allows viewing any entity with annotation `classification: public`, anyone able to edit descriptors could alter the annotation to open access. Control who can modify such attributes:
 
-- Dùng pull request review cho metadata nhạy cảm.
-- Đồng bộ classification từ hệ thống có thẩm quyền.
-- Dùng processor hoặc provider kiểm tra giá trị.
-- Không cho phép người dùng tự gán owner/label đặc quyền mà không qua quy trình kiểm soát.
+- Use pull request reviews for sensitive metadata.
+- Sync classifications from an authoritative system.
+- Use processors or providers that validate values.
+- Prevent users from arbitrarily assigning privileged owners/labels without controlled review.
 
-Policy chỉ đáng tin khi dữ liệu nó dựa vào cũng đáng tin.
+A policy is only as trustworthy as the data it relies on.
 
-## 8. Tạo custom permission rule theo System
+## 8. Creating a Custom Permission Rule by System
 
-Giả sử tổ chức muốn cho phép thao tác trên mọi Component thuộc System commerce, bất kể owner là ai. Catalog condition có sẵn có thể chưa có rule đúng với thuộc tính quan hệ mà tổ chức cần. Khi đó có thể tạo custom permission rule.
+Suppose an organization wants to allow operations on any Component belonging to System `commerce`, regardless of owner. Built-in Catalog conditions may not yet provide a rule matching the exact relational attribute needed. In that case, you can create a custom permission rule.
 
-Một rule có hai phần:
+A rule has two parts:
 
-- apply: kiểm tra resource trong bộ nhớ.
-- toQuery: chuyển condition thành filter mà plugin có thể thực thi hiệu quả.
+- `apply`: checks a resource in memory.
+- `toQuery`: converts the condition into a filter that the plugin can execute efficiently.
 
-Ví dụ rule kiểm tra entity có relation partOf tới System được chỉ định:
+Example rule checking whether an entity has a `partOf` relation to a specified System:
 
 ~~~ts
 import type { Entity } from '@backstage/catalog-model';
@@ -458,16 +458,16 @@ export const isInSystemRule = createPermissionRule({
 export const isInSystem = createConditionFactory(isInSystemRule);
 ~~~
 
-Cần bảo đảm hai phần có cùng ngữ nghĩa:
+Ensure both parts have identical semantics:
 
-- apply kiểm tra relation partOf với đúng entity reference.
-- toQuery tạo filter tương đương để Catalog có thể truy vấn.
+- `apply` checks the `partOf` relation against the exact entity reference.
+- `toQuery` builds an equivalent filter so Catalog can query it.
 
-Nếu apply trả true nhưng toQuery lọc ra tập khác, người dùng có thể thấy kết quả list khác với hành động kiểm tra trên một entity cụ thể. Hãy kiểm thử cả hai đường đánh giá.
+If `apply` returns true while `toQuery` filters out a different set, users may see list results that disagree with checks on a single entity. Test both evaluation paths.
 
-### 8.1. Dùng custom rule trong policy
+### 8.1. Using a Custom Rule in a Policy
 
-Ví dụ policy cho phép entity thuộc System commerce:
+Example policy allowing entities belonging to System `commerce`:
 
 ~~~ts
 import { isResourcePermission } from '@backstage/plugin-permission-common';
@@ -486,13 +486,13 @@ if (isResourcePermission(request.permission, 'catalog-entity')) {
 }
 ~~~
 
-Đoạn này minh họa riêng nhánh điều kiện theo System. Nếu muốn owner hoặc System commerce, hãy kết hợp condition owner và isInSystem bằng anyOf trong PermissionCriteria. Nếu muốn owner và System, dùng allOf.
+This snippet illustrates only the System-condition branch. If you want owner OR System `commerce`, combine the owner condition and `isInSystem` using `anyOf` in `PermissionCriteria`. If you want owner AND System, use `allOf`.
 
-Không dùng isInSystem cho permission không có resource type catalog-entity. Hãy kiểm tra loại permission trước bằng isResourcePermission.
+Do not use `isInSystem` for permissions without resource type `catalog-entity`. Check the permission type first with `isResourcePermission`.
 
-### 8.2. Đăng ký rule với Catalog
+### 8.2. Registering the Rule with Catalog
 
-Custom rule phải được cung cấp cho plugin sở hữu resource. Trong các phiên bản hỗ trợ PermissionsRegistryService, có thể đăng ký rule qua backend module nhắm vào Catalog:
+Custom rules must be provided to the plugin owning the resource. In versions supporting `PermissionsRegistryService`, rules can be registered via a backend module targeting Catalog:
 
 ~~~ts
 import {
@@ -517,37 +517,37 @@ export default createBackendModule({
 });
 ~~~
 
-Sau đó đăng ký module trong backend:
+Then register the module in the backend:
 
 ~~~ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('./extensions/catalogPermissionRules'));
 ~~~
 
-PermissionsRegistryService là cơ chế mới và mức hỗ trợ phụ thuộc plugin/version. Nếu plugin vẫn dùng permission integration cũ không hỗ trợ registry extension, phải theo hướng dẫn tương thích của plugin đó; không giả định mọi plugin có thể nhận custom rule bằng cùng một cách.
+`PermissionsRegistryService` is a newer mechanism and support depends on plugin/version. If a plugin still uses legacy permission integration that does not support registry extensions, follow that plugin's compatibility guide; do not assume every plugin accepts custom rules the same way.
 
-## 9. Bật Permission Framework và cài policy module
+## 9. Enabling the Permission Framework and Installing the Policy Module
 
-### 9.1. Bật permission system
+### 9.1. Enabling the Permission System
 
-Trong app-config.yaml:
+In `app-config.yaml`:
 
 ~~~yaml
 permission:
   enabled: true
 ~~~
 
-Backstage cung cấp Permission backend và policy mặc định cho phép tất cả request. Khi dùng custom policy, cần bỏ module allow-all khỏi backend để custom policy thực sự được sử dụng.
+Backstage provides the Permission backend and a default policy allowing all requests. When using a custom policy, remove the allow-all module from the backend so the custom policy actually takes effect.
 
-### 9.2. Tạo permission policy module
+### 9.2. Creating a Permission Policy Module
 
-Từ thư mục gốc Backstage:
+From the Backstage root directory:
 
 ~~~bash
 yarn new --select permission-policy-module
 ~~~
 
-Chọn module ID, ví dụ custom. Scaffold tạo policy class và module wiring. Trong backend cần có Permission backend và custom policy module, ví dụ:
+Choose a module ID, such as `custom`. The scaffold creates a policy class and module wiring. The backend must include the Permission backend and custom policy module, for example:
 
 ~~~ts
 backend.add(import('@backstage/plugin-permission-backend'));
@@ -556,7 +556,7 @@ backend.add(
 );
 ~~~
 
-Nếu backend vẫn đăng ký:
+If the backend still registers:
 
 ~~~ts
 backend.add(
@@ -564,23 +564,23 @@ backend.add(
 );
 ~~~
 
-thì phải gỡ module allow-all khi chuyển sang policy riêng. Không để policy mặc định cho phép tất cả tiếp tục có hiệu lực ngoài ý muốn.
+then remove the allow-all module when switching to your own policy. Do not leave the default allow-all policy active unintentionally.
 
-### 9.3. Identity resolver là prerequisite
+### 9.3. Identity Resolver Is a Prerequisite
 
-Permission policy theo Group cần identity resolver cung cấp membership khi sign-in. Kiểm tra:
+Group-based permission policies require the identity resolver to supply membership at sign-in. Verify:
 
-- Auth Provider xác thực người dùng.
-- Sign-in resolver ánh xạ đúng User entity.
-- User entity có membership đúng.
-- Ownership references được phát ra đúng.
-- UserInfoService trả dữ liệu như mong đợi.
+- Auth Provider authenticates users.
+- Sign-in resolver maps to the right User entity.
+- User entity has accurate memberships.
+- Ownership references are emitted properly.
+- `UserInfoService` returns expected data.
 
-Nếu identity thiếu Group membership, policy RBAC có thể từ chối người đáng lẽ được phép. Nếu membership sai hoặc stale, policy có thể mở quyền cho sai người.
+If identity lacks Group membership, an RBAC policy may deny users who ought to be allowed. If membership is wrong or stale, the policy may grant access to the wrong people.
 
-## 10. Backend phải enforce permission
+## 10. Backend Must Enforce Permissions
 
-Ví dụ backend plugin sử dụng Permissions Service để kiểm tra basic permission trước khi thực hiện hành động:
+Example backend plugin using the Permissions Service to check a basic permission before performing an action:
 
 ~~~ts
 import {
@@ -617,7 +617,7 @@ export default createBackendPlugin({
             );
           }
 
-          // Thực hiện thao tác sau khi permission được cho phép.
+          // Execute operation after permission is granted.
           response.status(204).end();
         });
 
@@ -628,11 +628,11 @@ export default createBackendPlugin({
 });
 ~~~
 
-Đây là ví dụ basic permission: chỉ chấp nhận ALLOW. Nếu permission là resource permission và policy có thể trả CONDITIONAL, plugin cần dùng cơ chế conditional authorization phù hợp, áp dụng condition lên đúng resource và chỉ trả dữ liệu/hành động được phép. Không coi CONDITIONAL là ALLOW vô điều kiện.
+This is a basic permission example: only `ALLOW` is accepted. If the permission is a resource permission and the policy may return `CONDITIONAL`, the plugin must use the appropriate conditional authorization mechanism, apply conditions to the right resource, and return only permitted data/actions. Never treat `CONDITIONAL` as an unconditional `ALLOW`.
 
-### 10.1. Frontend chỉ hỗ trợ trải nghiệm
+### 10.1. Frontend Only Assists User Experience
 
-Frontend có thể dùng RequirePermission hoặc hook usePermission để ẩn/hiện route, nút hoặc nội dung:
+The frontend can use `RequirePermission` or the `usePermission` hook to show/hide routes, buttons, or content:
 
 ~~~tsx
 import { RequirePermission } from '@backstage/plugin-permission-react';
@@ -648,202 +648,202 @@ import { catalogEntityCreatePermission } from '@backstage/plugin-catalog-common/
 />
 ~~~
 
-Cách này giúp người dùng không thấy thao tác họ không thể thực hiện. Tuy nhiên, frontend không phải ranh giới bảo mật. Backend vẫn phải kiểm tra permission trên request thật.
+This prevents users from seeing actions they cannot perform. However, the frontend is not a security boundary. The backend must still check permissions on real requests.
 
-### 10.2. Các hành động nhiều bước
+### 10.2. Multi-Step Actions
 
-Một workflow có thể cần nhiều permission:
+A workflow may require multiple permissions:
 
-1. Người dùng tạo task Scaffolder.
-2. Scaffolder đọc template.
-3. Action tạo repository.
-4. Action gọi API cấp namespace.
-5. Catalog đăng ký entity mới.
+1. User creates a Scaffolder task.
+2. Scaffolder reads the template.
+3. Action creates a repository.
+4. Action calls a namespace-provisioning API.
+5. Catalog registers the new entity.
 
-Cho phép bước đầu không có nghĩa các bước sau tự động được phép. Mỗi plugin/action cần kiểm tra permission phù hợp và hệ thống đích vẫn cần authorization riêng.
+Allowing the first step does not mean subsequent steps are automatically allowed. Each plugin/action must check appropriate permissions, and target systems still require their own authorization.
 
-## 11. Thiết kế policy cho tình huống DEVOPS_BACKSTAGE
+## 11. Designing a Policy for a DEVOPS_BACKSTAGE Scenario
 
-Giả sử portal có các loại tài nguyên và người dùng sau:
+Suppose the portal has the following resources and users:
 
-| Đối tượng | Thuộc tính | Yêu cầu |
+| Object | Attributes | Requirement |
 | --- | --- | --- |
-| Component payment-api | owner = Payments, System = commerce | Payments được quản lý entity; Platform Admin có quyền quản trị |
-| Component identity-service | owner = Platform, lifecycle = production | Platform quản lý; thao tác nhạy cảm cần reviewer |
-| Template spring-service | label = platform-managed | Chỉ Template Maintainers được chỉnh sửa |
-| Entity customer-data | annotation classification = restricted | Security Reviewers và owner được đọc |
-| System commerce | nhiều Component/Resource | quyền quản lý phụ thuộc owner và vai trò quản trị |
+| Component `payment-api` | owner = Payments, System = `commerce` | Payments can manage entity; Platform Admin has administrative privileges |
+| Component `identity-service` | owner = Platform, lifecycle = `production` | Platform manages; sensitive operations require reviewers |
+| Template `spring-service` | label = `platform-managed` | Only Template Maintainers may edit |
+| Entity `customer-data` | annotation classification = `restricted` | Security Reviewers and owner may read |
+| System `commerce` | multiple Components/Resources | Management permissions depend on owner and administrative roles |
 
-### 11.1. Ma trận quyền đề xuất
+### 11.1. Proposed Permission Matrix
 
-| Hành động | Developer | Owner Group | Platform Admin | Security Reviewer |
+| Action | Developer | Owner Group | Platform Admin | Security Reviewer |
 | --- | --- | --- | --- | --- |
-| Xem entity public | Cho phép | Cho phép | Cho phép | Cho phép |
-| Xem entity restricted | Theo policy/được cấp | Cho phép theo phạm vi | Cho phép theo policy | Cho phép |
-| Xóa entity | Từ chối | Chỉ entity mình sở hữu | Cho phép | Từ chối mặc định |
-| Tạo Catalog entity | Từ chối hoặc qua workflow | Theo quy trình | Cho phép | Từ chối |
-| Sửa platform template | Từ chối | Từ chối | Cho phép | Từ chối |
-| Review metadata restricted | Từ chối | Theo phạm vi | Theo policy | Cho phép |
+| View public entity | Allow | Allow | Allow | Allow |
+| View restricted entity | Per policy/grant | Allowed within scope | Allowed per policy | Allow |
+| Delete entity | Deny | Only owned entities | Allow | Deny by default |
+| Create Catalog entity | Deny or via workflow | Per workflow | Allow | Deny |
+| Edit platform template | Deny | Deny | Allow | Deny |
+| Review restricted metadata | Deny | Within scope | Per policy | Allow |
 
-Đây là ma trận nghiệp vụ mẫu. Tổ chức phải xác định permission thực tế mà plugin hỗ trợ và các ngoại lệ cần có.
+This is a sample business matrix. Organizations must verify actual permissions supported by plugins and required exceptions.
 
-### 11.2. Đưa quy tắc thành policy
+### 11.2. Translating Rules into Policy
 
-Có thể diễn đạt policy bằng các câu sau:
+The policy can be expressed with these statements:
 
-- Nếu permission là Catalog entity create, chỉ Platform Admin được phép.
-- Nếu permission là Catalog entity delete, Platform Admin hoặc owner của entity được phép.
-- Nếu permission là read trên entity có classification restricted, yêu cầu Security Reviewer hoặc owner được phê duyệt.
-- Nếu permission liên quan tới sửa template có label platform-managed, yêu cầu Template Maintainers.
-- Nếu không có quy tắc phù hợp, từ chối theo nguyên tắc least privilege.
+- If permission is Catalog entity create, only Platform Admin is allowed.
+- If permission is Catalog entity delete, Platform Admin or the entity's owner is allowed.
+- If permission is read on an entity with classification `restricted`, require Security Reviewer or approved owner.
+- If permission relates to editing a template labeled `platform-managed`, require Template Maintainers.
+- If no rule matches, deny by the principle of least privilege.
 
-Điều quan trọng là quy tắc phải xác định được subject, permission và resource. Không dùng một điều kiện mơ hồ như “người thuộc Engineering được làm mọi thứ”.
+Crucially, rules must clearly specify subject, permission, and resource. Never use a vague condition like “people in Engineering can do everything.”
 
-## 12. Kiểm thử policy theo ma trận
+## 12. Matrix-Based Policy Testing
 
-Policy cần kiểm thử cả decision và enforcement. Một số tình huống tối thiểu:
+A policy must be tested for both decision and enforcement. Minimum scenarios:
 
-| Subject | Resource | Action | Kết quả mong đợi |
+| Subject | Resource | Action | Expected result |
 | --- | --- | --- | --- |
-| Mai thuộc Payments | payment-api owner Payments | Delete | CONDITIONAL, entity được phép |
-| Mai thuộc Payments | identity-service owner Platform | Delete | CONDITIONAL, entity bị từ chối |
-| Platform Admin | identity-service | Delete | ALLOW |
-| Developer không có Group | Catalog create | Create | DENY |
-| Security Reviewer | Entity classification restricted | Read | Cho phép theo policy |
-| Developer thường | Entity classification restricted | Read | Từ chối theo policy |
-| Anonymous | Catalog delete | Delete | Từ chối |
-| Mai sau khi rời Payments | payment-api owner Payments | Delete | Từ chối sau khi identity/membership được cập nhật |
+| Mai in Payments | `payment-api` owner Payments | Delete | CONDITIONAL, entity permitted |
+| Mai in Payments | `identity-service` owner Platform | Delete | CONDITIONAL, entity denied |
+| Platform Admin | `identity-service` | Delete | ALLOW |
+| Developer without Group | Catalog create | Create | DENY |
+| Security Reviewer | Entity classification `restricted` | Read | Allowed per policy |
+| Regular Developer | Entity classification `restricted` | Read | Denied per policy |
+| Anonymous | Catalog delete | Delete | Denied |
+| Mai after leaving Payments | `payment-api` owner Payments | Delete | Denied once identity/membership updates |
 
-### 12.1. Kiểm thử điều kiện và truy vấn
+### 12.1. Testing Conditions and Queries
 
-Với custom rule:
+For custom rules:
 
-- Test apply với entity thuộc System và entity không thuộc System.
-- Test toQuery tạo filter đúng.
-- So sánh tập entity mà query trả về với kết quả apply.
-- Test entity thiếu relation, thiếu annotation hoặc metadata không hợp lệ.
-- Test entity reference có namespace rõ ràng.
+- Test `apply` with entities inside the System and entities outside the System.
+- Test `toQuery` builds the right filter.
+- Compare the entity set returned by the query with `apply` results.
+- Test entities missing relations, missing annotations, or invalid metadata.
+- Test entity references with explicit namespaces.
 
-### 12.2. Kiểm thử đường API trực tiếp
+### 12.2. Testing Direct API Paths
 
-Không chỉ nhấn nút trong UI. Hãy gọi API trực tiếp bằng credentials của:
+Do not just click buttons in the UI. Call APIs directly using credentials for:
 
 - Owner.
-- Người không phải owner.
+- Non-owner.
 - Platform Admin.
-- Anonymous hoặc token hết hạn.
+- Anonymous or expired token.
 
-Xác minh backend từ chối request không được phép, kể cả khi người dùng bỏ qua frontend hoặc tự tạo HTTP request.
+Verify the backend rejects unauthorized requests, even when users bypass the frontend or craft HTTP requests directly.
 
-### 12.3. Kiểm thử thay đổi membership
+### 12.3. Testing Membership Changes
 
-Khi người dùng chuyển Group, kiểm tra:
+When a user switches Groups, verify:
 
-- Org provider đã đồng bộ User/Group chưa.
-- User entity có membership mới chưa.
-- Sign-in resolver và UserInfoService trả ownership references mới chưa.
-- Token/session cũ có còn chứa Group trước đó không.
-- Permission policy có dùng dữ liệu mới khi request được đánh giá không.
+- Org provider has synced User/Group.
+- User entity reflects new memberships.
+- Sign-in resolver and `UserInfoService` return updated ownership references.
+- Old tokens/sessions do not retain previous Groups.
+- Permission policy uses updated data when requests are evaluated.
 
-Quyền bị thu hồi phải được kiểm chứng sau khi thay đổi tổ chức, không chỉ sau lần đăng nhập đầu tiên.
+Revoked permissions must be verified after organizational changes, not only after initial sign-in.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-**Cho phép tất cả ở nhánh mặc định.** Policy mẫu của Backstage có thể bắt đầu với allow-all để kiểm tra wiring. Trong production, nhánh cuối ALLOW sẽ mở mọi permission chưa được xem xét. Dùng deny-by-default hoặc một allowlist có chủ đích.
+**Allowing all in the default branch.** Backstage sample policies may start with allow-all to test wiring. In production, a trailing `ALLOW` opens every unreviewed permission. Use deny-by-default or an intentional allowlist.
 
-**Nghĩ rằng ẩn nút là đủ.** Người dùng có thể gọi API trực tiếp. Backend plugin phải enforce decision.
+**Thinking hiding buttons is enough.** Users can call APIs directly. Plugin backends must enforce decisions.
 
-**Dùng spec.owner như quyền thực thi ở hệ thống ngoài.** Owner trong Catalog là metadata quan hệ sở hữu. Nó không tự cấp quyền Git, cloud, Kubernetes hoặc CI/CD.
+**Using `spec.owner` as execution privilege in external systems.** Owner in Catalog is ownership relationship metadata. It does not automatically grant Git, cloud, Kubernetes, or CI/CD permissions.
 
-**Trả ALLOW cho resource permission mà chưa kiểm tra resource.** Nếu quyết định phụ thuộc owner, System hoặc classification, hãy dùng conditional decision để plugin đánh giá trên resource.
+**Returning `ALLOW` for resource permissions without checking the resource.** If decisions depend on owner, System, or classification, use conditional decisions so the plugin evaluates against resources.
 
-**Dùng conditional cho thao tác tạo resource.** Resource chưa tồn tại nên không thể đánh giá condition trên entity đích. Hãy quyết định trực tiếp dựa trên subject/context.
+**Using conditional for resource creation.** The resource does not exist yet to evaluate conditions on a target entity. Decide directly based on subject/context.
 
-**Dùng membership kế thừa mà không xác định semantics.** Group cha không tự động là ownership claim trong mọi cấu hình. Kiểm tra resolver/provider và dữ liệu identity.
+**Using inherited membership without defining semantics.** Parent Groups are not automatically ownership claims in all setups. Verify resolver/provider and identity data.
 
-**Để người dùng tự sửa thuộc tính quyết định quyền.** Nếu mọi contributor có thể tự gắn annotation classification public hoặc tự đổi owner, policy có thể bị bypass qua dữ liệu nguồn. Phải kiểm soát quy trình thay đổi metadata.
+**Letting users self-edit attributes that govern permissions.** If any contributor can add a `classification: public` annotation or change owners freely, policies can be bypassed via source data. Govern metadata change workflows.
 
-**Tự tải toàn bộ resource trong policy.** Với danh sách lớn, việc đọc từng entity rồi lọc trong bộ nhớ vừa tốn tài nguyên vừa dễ sai. Conditional rule cho phép plugin chuyển điều kiện thành query.
+**Loading all resources in the policy.** For large lists, reading every entity and filtering in memory wastes resources and invites bugs. Conditional rules let plugins translate conditions into queries.
 
-**Bảo vệ không đồng đều giữa các plugin.** Permission Framework chỉ có tác dụng trên plugin đã tích hợp. Kiểm tra endpoint và action nào chưa có permission enforcement.
+**Uneven protection across plugins.** The Permission Framework only protects plugins that integrate it. Check which endpoints and actions still lack permission enforcement.
 
-## 14. Checklist thiết kế policy production
+## 14. Production Policy Design Checklist
 
-- [ ] Liệt kê permission thực tế do từng plugin cung cấp.
-- [ ] Xác định Group/role có thẩm quyền và owner của từng resource.
-- [ ] Chuẩn hóa User/Group entity references và identity resolver.
-- [ ] Xác định thuộc tính resource dùng trong policy và nguồn dữ liệu có thẩm quyền.
-- [ ] Phân loại basic permission và resource permission.
-- [ ] Dùng ALLOW/DENY cho quyền không gắn resource.
-- [ ] Dùng CONDITIONAL cho quyền phụ thuộc resource và plugin có hỗ trợ.
-- [ ] Kết hợp allOf, anyOf, not đúng ngữ nghĩa nghiệp vụ.
-- [ ] Bảo đảm custom rule có apply và toQuery tương đương.
-- [ ] Đăng ký custom rules với plugin sở hữu resource.
-- [ ] Bật Permission Framework và thay allow-all policy bằng custom policy.
-- [ ] Dùng deny-by-default hoặc allowlist có review.
-- [ ] Enforce ở backend; frontend chỉ cải thiện UX.
-- [ ] Kiểm tra quyền trên API trực tiếp.
-- [ ] Kiểm thử anonymous, thiếu Group, Group stale, owner đổi và resource metadata sai.
-- [ ] Không dùng Catalog ownership thay IAM/RBAC của SCM, cloud, Kubernetes hoặc CI/CD.
-- [ ] Có log/audit cho quyết định và thay đổi policy.
-- [ ] Review policy khi thêm plugin, permission hoặc resource attribute mới.
+- [ ] Inventory actual permissions provided by each plugin.
+- [ ] Identify authoritative Groups/roles and resource owners.
+- [ ] Standardize User/Group entity references and the identity resolver.
+- [ ] Identify resource attributes used in policies and their authoritative data sources.
+- [ ] Classify basic permissions vs. resource permissions.
+- [ ] Use `ALLOW`/`DENY` for non-resource permissions.
+- [ ] Use `CONDITIONAL` for resource-dependent permissions supported by plugins.
+- [ ] Combine `allOf`, `anyOf`, `not` matching business semantics.
+- [ ] Ensure custom rules have equivalent `apply` and `toQuery`.
+- [ ] Register custom rules with the resource-owning plugin.
+- [ ] Enable Permission Framework and replace allow-all policy with custom policy.
+- [ ] Use deny-by-default or a reviewed allowlist.
+- [ ] Enforce on the backend; frontend only improves UX.
+- [ ] Test permissions directly against APIs.
+- [ ] Test anonymous, missing Group, stale Group, owner change, and invalid resource metadata.
+- [ ] Do not replace SCM, cloud, Kubernetes, or CI/CD IAM/RBAC with Catalog ownership.
+- [ ] Maintain logs/audits for decisions and policy changes.
+- [ ] Review policies when adding new plugins, permissions, or resource attributes.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-Một tổ chức có ba Group:
+An organization has three Groups:
 
-- platform-admins: quản trị portal.
-- payments: phát triển và sở hữu các Component thanh toán.
-- security-reviewers: xem xét dữ liệu nhạy cảm.
+- `platform-admins`: portal administration.
+- `payments`: develops and owns payment Components.
+- `security-reviewers`: reviews sensitive data.
 
-Catalog có:
+The Catalog contains:
 
-- payment-api, owner là Payments, System là commerce.
-- customer-data, owner là Payments, annotation acme.org/data-classification: restricted.
-- spring-service, Template có label acme.org/managed-by: platform.
+- `payment-api`, owner is Payments, System is `commerce`.
+- `customer-data`, owner is Payments, annotation `acme.org/data-classification: restricted`.
+- `spring-service`, Template with label `acme.org/managed-by: platform`.
 
-Hãy thiết kế policy cho các yêu cầu:
+Design a policy for these requirements:
 
-1. Chỉ Platform Admin được tạo và xóa Location.
-2. Payments được xóa Component mà họ sở hữu.
-3. Platform Admin được xóa mọi Component.
-4. Security Reviewers và owner được đọc customer-data.
-5. Chỉ Template Maintainers hoặc Platform Admin được sửa template spring-service.
-6. Anonymous không được thực hiện thao tác quản trị.
-7. Người dùng không thể có quyền chỉ bằng cách tự sửa annotation trong repository.
+1. Only Platform Admins can create and delete Locations.
+2. Payments can delete Components they own.
+3. Platform Admins can delete any Component.
+4. Security Reviewers and owners can read `customer-data`.
+5. Only Template Maintainers or Platform Admins can edit template `spring-service`.
+6. Anonymous users cannot perform administrative actions.
+7. Users cannot gain access merely by editing an annotation themselves in a repository.
 
-Hãy chỉ ra permission nào là basic, permission nào là resource; rule nào có thể dùng sẵn và rule nào cần tự tạo; backend nào enforce; cách test owner, reviewer, admin và người ngoài nhóm.
+Identify which permissions are basic and which are resource permissions; which rules can be reused from built-ins and which must be created custom; which backend enforces each; and how to test owner, reviewer, admin, and out-of-group users.
 
-**Gợi ý đối chiếu:**
+**Reference hints:**
 
-- Dùng definitive decision cho các thao tác không có resource đích tại thời điểm kiểm tra.
-- Dùng Catalog conditional decision với isEntityOwner cho Component ownership.
-- Dùng hasAnnotation hoặc custom rule cho classification.
-- Dùng Group membership trong ownership references để nhận diện Platform Admin và Security Reviewers.
-- Kiểm soát annotation classification qua quy trình review hoặc nguồn có thẩm quyền.
-- Kiểm tra permission ở backend và gọi API trực tiếp bằng từng loại identity.
-- Quyền deploy hoặc đọc dữ liệu thực tế vẫn cần được enforce ở hệ thống đích.
+- Use definitive decisions for operations without a target resource at check time.
+- Use Catalog conditional decisions with `isEntityOwner` for Component ownership.
+- Use `hasAnnotation` or a custom rule for classification.
+- Use Group membership in ownership references to identify Platform Admins and Security Reviewers.
+- Govern classification annotations via review workflows or authoritative sources.
+- Check permissions on the backend and call APIs directly with each identity type.
+- Actual deployment or data-read permissions must still be enforced in target systems.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Permission mô tả hành động; policy quyết định; plugin backend enforce.
-- RBAC dùng Group membership, ownership dùng quan hệ User/Group với resource, ABAC dùng thuộc tính của subject/resource/context.
-- Backstage có ba loại decision: ALLOW, DENY và CONDITIONAL.
-- Resource permission có thể trả conditional decision để plugin áp dụng rule trên entity.
-- Catalog hỗ trợ conditions như isEntityOwner, hasAnnotation, hasLabel, hasMetadata, hasSpec và isEntityKind.
-- Custom rule cần định nghĩa cả kiểm tra resource (apply) và filter tương ứng (toQuery).
-- Permission tạo resource thường cần quyết định trực tiếp vì resource chưa tồn tại.
-- Identity resolver phải cung cấp Group membership chính xác để policy theo nhóm và ownership hoạt động.
-- Frontend permission check chỉ hỗ trợ giao diện; backend và hệ thống đích vẫn phải thực thi quyền.
-- Dùng deny-by-default, kiểm soát metadata có ảnh hưởng tới quyền và kiểm thử API trực tiếp.
+- Permissions describe actions; policies decide; plugin backends enforce.
+- RBAC uses Group membership, ownership uses User/Group relationships with resources, ABAC uses subject/resource/context attributes.
+- Backstage has three decision types: `ALLOW`, `DENY`, and `CONDITIONAL`.
+- Resource permissions can return conditional decisions so plugins apply rules to entities.
+- Catalog supports conditions such as `isEntityOwner`, `hasAnnotation`, `hasLabel`, `hasMetadata`, `hasSpec`, and `isEntityKind`.
+- Custom rules must define both single-resource evaluation (`apply`) and corresponding filters (`toQuery`).
+- Resource-creation permissions typically need direct decisions because the resource does not exist yet.
+- The identity resolver must provide accurate Group membership for group-based and ownership policies to work.
+- Frontend permission checks only assist UI; backends and target systems must still enforce access.
+- Use deny-by-default, govern security-relevant metadata, and test APIs directly.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Permission Framework Overview](https://backstage.io/docs/permissions/overview/) — kiến trúc tổng thể, policy, plugin và enforcement.
-2. [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/) — permission, policy, resource, rule và conditional decision.
-3. [Backstage — Getting Started](https://backstage.io/docs/permissions/getting-started/) — bật framework, identity resolver và tạo policy module.
-4. [Backstage — Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/) — ALLOW, DENY, CONDITIONAL, ownership và resource type.
-5. [Backstage — Defining Custom Permission Rules](https://backstage.io/docs/permissions/custom-rules/) — createPermissionRule, apply, toQuery và PermissionsRegistryService.
-6. [Backstage — Frontend Integration](https://backstage.io/docs/permissions/frontend-integration/) — RequirePermission và kiểm soát giao diện.
-7. [Backstage — Permissions Service](https://backstage.io/docs/backend-system/core-services/permissions/) — cách backend plugin gọi Permission Framework.
-8. [Backstage — Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/) — identity và ownership references được tạo khi đăng nhập.
+1. [Backstage — Permission Framework Overview](https://backstage.io/docs/permissions/overview/) — overall architecture, policy, plugin, and enforcement.
+2. [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/) — permissions, policies, resources, rules, and conditional decisions.
+3. [Backstage — Getting Started with Permissions](https://backstage.io/docs/permissions/getting-started/) — enabling the framework, identity resolver, and creating a policy module.
+4. [Backstage — Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/) — `ALLOW`, `DENY`, `CONDITIONAL`, ownership, and resource types.
+5. [Backstage — Defining Custom Permission Rules](https://backstage.io/docs/permissions/custom-rules/) — `createPermissionRule`, `apply`, `toQuery`, and `PermissionsRegistryService`.
+6. [Backstage — Frontend Integration](https://backstage.io/docs/permissions/frontend-integration/) — `RequirePermission` and UI gating.
+7. [Backstage — Permissions Service](https://backstage.io/docs/backend-system/core-services/permissions/) — how backend plugins invoke the Permission Framework.
+8. [Backstage — Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/) — identities and ownership references generated at sign-in.

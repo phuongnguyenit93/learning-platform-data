@@ -1,79 +1,79 @@
-# Vô hiệu hóa tính năng bằng feature flag
+# Disabling Features with Feature Flags
 
-Trong quản lý sự cố dịch vụ (*Incident Management*), đôi khi cách giảm tác động nhanh nhất là **ngừng chạy một tính năng gây lỗi** để giữ cho luồng nghiệp vụ quan trọng tiếp tục hoạt động. *Feature flag* là một cơ chế thường được dùng để làm việc này: hệ thống kiểm tra một giá trị cấu hình khi xử lý yêu cầu và quyết định đi vào nhánh chức năng nào, từ đó có thể tắt một phần hành vi mà không cần phát hành lại toàn bộ ứng dụng.
+In service incident management (*Incident Management*), sometimes the fastest way to reduce impact is to **stop running a failing feature** to keep critical business flows operating. A *feature flag* is a mechanism commonly used for this: the system evaluates a configuration value when processing a request and decides which functional branch to take, allowing part of the behavior to be turned off without redeploying the entire application.
 
-Bài học thuộc chương **Giảm thiểu tác động** của module `DEVOPS_INCIDENT_MANAGEMENT`. Việc tắt tính năng phải gắn với đánh giá mức nghiêm trọng, điều phối *Incident Command*, xác minh khôi phục, truyền thông khẩn cấp và xử lý nguyên nhân qua postmortem không đổ lỗi, cải tiến runbook, diễn tập ứng phó. Đây là một **biện pháp giảm thiểu**, không tự động đồng nghĩa đã sửa lỗi tận gốc.
+This lesson belongs to the **Impact Mitigation** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module. Disabling a feature must tie into severity assessment, *Incident Command* coordination, recovery verification, crisis communication, and root-cause remediation through blameless postmortems, runbook improvements, and response drills. It is a **mitigation measure**, not automatically a permanent fix.
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-- Hiểu feature flag và vai trò của *kill switch* trong ứng cứu sự cố.
-- Đánh giá điều kiện tiên quyết để thao tác OFF an toàn, tác động tới từng nhóm người dùng và các phụ thuộc.
-- Tổ chức quy trình quyết định, tắt flag, kiểm chứng hiệu lực, hoàn tác hoặc tiếp tục giảm thiểu nếu biện pháp thất bại.
-- Phân biệt trạng thái cấu hình, trạng thái đang chạy trên các instance và kết quả phục hồi dịch vụ.
-- Ghi quyết định, truyền thông tác động và quản lý vòng đời flag sau sự cố.
+- Understand feature flags and the role of a *kill switch* in incident response.
+- Assess preconditions for a safe OFF operation, impact across user segments, and dependencies.
+- Organize the workflow for deciding, toggling the flag off, verifying effectiveness, rolling back, or continuing mitigation if the measure fails.
+- Distinguish configuration state, active runtime state across instances, and service recovery outcomes.
+- Record decisions, communicate impact, and manage the flag lifecycle after an incident.
 
-## 1. Feature flag là gì và khi nào dùng làm kill switch?
+## 1. What Is a Feature Flag and When Is It Used as a Kill Switch?
 
-**Feature flag** (còn gọi là *feature toggle*) là một điểm ra quyết định trong mã hoặc cấu hình vận hành, điều khiển việc thực thi một hành vi. Thay vì phát hành lại mỗi khi muốn ngừng chức năng, người có quyền có thể đổi giá trị flag trên nền tảng quản lý cấu hình; ứng dụng sẽ dùng giá trị đó khi đánh giá đường xử lý.
+A **feature flag** (also called a *feature toggle*) is a decision point in code or operational configuration that controls whether a behavior executes. Instead of redeploying whenever a function needs to stop, authorized personnel can change the flag value in a configuration management platform; the application uses that value when evaluating the execution path.
 
-Ví dụ: trang chi tiết sản phẩm đang tải thêm đề xuất cá nhân hóa. Khi dịch vụ gợi ý bị chậm và kéo độ trễ trang tăng mạnh, đội trực có thể tắt flag `product.recommendations.enabled` để trang tiếp tục hiển thị sản phẩm, giá và nút mua hàng **mà không gọi dịch vụ gợi ý**.
+Example: a product detail page loads personalized recommendations. When the recommendation service slows down and drives up page latency, the on-call team can turn off the `product.recommendations.enabled` flag so the page continues showing the product, price, and buy button **without calling the recommendation service**.
 
-*Kill switch* là cách dùng flag nhằm **vô hiệu hóa nhanh một nhánh hành vi có nguy cơ gây hại**. Nó có thể là một flag riêng được thiết kế cho ứng cứu, hoặc một release flag đã được chuẩn bị sẵn và thử nghiệm đường OFF.
+A *kill switch* is the use of a flag to **rapidly disable a potentially harmful behavior branch**. It can be a dedicated flag designed for emergency response, or a release flag with a pre-prepared and tested OFF path.
 
-### Các kiểu flag và ý nghĩa trong sự cố
+### Flag Types and Their Relevance During Incidents
 
-| Kiểu flag | Mục đích bình thường | Khả năng dùng khi có sự cố |
+| Flag Type | Normal Purpose | Usability During an Incident |
 |---|---|---|
-| **Release flag** | Bật dần chức năng mới, tách deploy khỏi release | Tắt đường mới, quay về đường đã kiểm chứng khi còn tương thích |
-| **Operational/kill switch** | Ngừng nhanh hành vi hoặc phụ thuộc có rủi ro | Thường phù hợp nhất cho giảm thiểu nếu thiết kế OFF an toàn |
-| **Experiment flag** | Phân chia nhóm A/B, đo thử nghiệm | Có thể đưa nhóm lỗi về nhánh đối chứng, nhưng phải tính tới trạng thái đã sinh |
-| **Permission/entitlement flag** | Gắn quyền tính năng với tài khoản hoặc gói dịch vụ | **Không** tùy tiện tắt hoặc dùng thay cơ chế xác thực/phân quyền; có thể làm sai cam kết và quyền truy cập |
+| **Release flag** | Gradually enable new functionality, decouple deploy from release | Turn off the new path and fall back to the verified path when still compatible |
+| **Operational/kill switch** | Quickly stop risky behavior or dependencies | Often best suited for mitigation if the OFF path is designed safely |
+| **Experiment flag** | Split A/B groups, measure experiments | Can shift failing cohorts to the control branch, but must account for generated state |
+| **Permission/entitlement flag** | Tie feature access to accounts or service tiers | **Do not** toggle arbitrarily or use instead of auth/authorization; may violate commitments and access controls |
 
-**Flag không phải công tắc thần kỳ:** nếu mã ứng dụng không kiểm tra flag tại điểm cần thiết, hoặc khi OFF vẫn gọi phụ thuộc hỏng, đổi flag sẽ không giải quyết sự cố. Flag cũng không tự dừng các tác vụ đã vào hàng đợi, không tự hoàn tác ghi dữ liệu và không bảo đảm các máy khách nhận cấu hình mới ngay lập tức.
+**A flag is not a magic switch:** if application code does not check the flag at the right point, or still calls the broken dependency when OFF, flipping the flag will not resolve the incident. Flags also do not automatically stop tasks already in queues, undo data writes, or guarantee that clients receive the new configuration immediately.
 
-## 2. Điều kiện để một flag thực sự giúp giảm thiểu tác động
+## 2. Conditions for a Flag to Truly Mitigate Impact
 
-Một feature flag nên được thiết kế **trước sự cố** với các đặc tính có thể kiểm chứng:
+A feature flag should be designed **before an incident** with verifiable properties:
 
-1. **Nhánh OFF có hành vi rõ ràng.** Tắt gợi ý vẫn hiển thị sản phẩm; tắt tính năng ghi bổ sung vẫn giữ dữ liệu cốt lõi nhất quán. Không để trạng thái OFF trả lỗi 500 hoặc trỏ sang một nhánh chưa từng thử nghiệm.
-2. **Kiểm soát đúng nơi.** Flag ở backend cần thực sự ngăn lời gọi/ghi dữ liệu nguy hiểm. Chỉ ẩn nút trên giao diện không ngăn được API, ứng dụng cũ hay job nền tiếp tục gọi.
-3. **Không phụ thuộc cứng vào thành phần đang lỗi.** Nếu việc đọc flag cần gọi dịch vụ quản lý flag đang mất kết nối, phải biết hành vi mặc định, cache và thời gian hết hạn. Giá trị mặc định cần chọn theo **an toàn của luồng cụ thể**, không có quy tắc OFF cho mọi chức năng.
-4. **Biết phạm vi tác động.** Có thể tắt toàn cục, theo vùng, tenant, nhóm người dùng, môi trường hoặc từng phần trăm lưu lượng. Các nhóm khác nhau có thể nhận cấu hình khác nhau do quy tắc ưu tiên.
-5. **Có bằng chứng flag đã có hiệu lực.** Hệ thống quan sát được giá trị thực tế ứng dụng đang đánh giá, tỉ lệ thực thi nhánh mới, lỗi và độ trễ của luồng người dùng.
-6. **Quyền đổi cấu hình và nhật ký kiểm toán.** Người trực được cấp quyền phù hợp, mỗi thay đổi ghi lại ai, khi nào, giá trị trước/sau, lý do và sự cố liên quan.
-7. **Có cách thử và bật lại an toàn.** Đường OFF/ON được kiểm thử trong môi trường thích hợp; quy trình tái kích hoạt dùng rollout có kiểm soát nếu tính năng còn rủi ro.
+1. **Clear behavior on the OFF branch.** Turning off recommendations still shows products; turning off secondary writes keeps core data consistent. Never let the OFF state return a 500 error or route into an untested branch.
+2. **Enforced in the right place.** Backend flags must actually prevent the dangerous call or write. Merely hiding a UI button does not stop APIs, old app versions, or background jobs from calling it.
+3. **No hard dependency on the failing component.** If reading a flag requires calling a disconnected flag management service, you must know the fallback default, cache, and expiration behavior. Defaults must be chosen for the **safety of the specific flow**, with no blanket OFF rule for all features.
+4. **Known blast scope.** Ability to disable globally, by region, tenant, user group, environment, or traffic percentage. Different groups may receive different configurations due to precedence rules.
+5. **Evidence the flag took effect.** The system can observe the actual value evaluated by the application, execution rate of the new branch, errors, and user-flow latency.
+6. **Change permissions and audit logs.** On-call responders have appropriate permissions, and each change records who, when, before/after values, reason, and related incident.
+7. **Safe testing and re-enabling.** Both OFF and ON paths are tested in suitable environments; re-activation uses controlled rollout if the feature still carries risk.
 
-### Ba lớp trạng thái phải phân biệt
+### Three State Layers to Distinguish
 
-| Lớp | Câu hỏi xác minh | Ví dụ |
+| Layer | Verification Question | Example |
 |---|---|---|
-| **Cấu hình mong muốn** | Bảng điều khiển ghi flag là OFF chưa? | `product.recommendations.enabled=false` được lưu lúc 10:12 |
-| **Hiệu lực thực tế** | Backend, worker, edge và client đang đánh giá giá trị nào? | 98% request đã đi nhánh OFF; một vùng còn cache cũ |
-| **Tác động người dùng** | Lỗi, độ trễ, số giao dịch thành công và dữ liệu đã cải thiện chưa? | p95 trang sản phẩm giảm, nhưng một nhóm khách hàng vẫn bị lỗi |
+| **Desired config** | Does the control plane show the flag as OFF? | `product.recommendations.enabled=false` saved at 10:12 |
+| **Effective runtime state** | Which value are backends, workers, edge, and clients actually evaluating? | 98% of requests take the OFF branch; one region still has stale cache |
+| **User impact** | Have errors, latency, successful transactions, and data improved? | Product page p95 dropped, but one customer segment still hits errors |
 
-**Thao tác đổi giá trị thành công chỉ chứng minh lớp thứ nhất.** Kết luận “đã giảm thiểu thành công” đòi hỏi đo lớp thứ hai và lớp thứ ba.
+**Successfully toggling the value only proves the first layer.** Concluding "mitigation succeeded" requires measuring the second and third layers.
 
-## 3. Thiết kế nhánh OFF: giảm lỗi mà không phá luồng chính
+## 3. Designing the OFF Branch: Reducing Errors Without Breaking the Core Flow
 
-### Ví dụ mã giả cho tính năng tùy chọn
+### Pseudocode Example for an Optional Feature
 
-Ví dụ Python dưới đây minh họa cách đặt điểm kiểm tra flag tại **backend** trước khi gọi dịch vụ gợi ý. Đây là mã mô tả kiến trúc, không phải đoạn tích hợp trực tiếp với một SDK cụ thể.
+The Python example below illustrates placing a flag check on the **backend** before calling the recommendation service. This is architectural illustrative code, not a direct integration with a specific SDK.
 
 ```python
 def build_product_page(request, feature_flags, catalog, recommender):
-    # Dữ liệu cốt lõi được lấy độc lập với tính năng tùy chọn.
+    # Core data is fetched independently of the optional feature.
     product = catalog.get_product(request.product_id)
 
-    # Flag được đánh giá tại backend, đúng phạm vi tenant.
+    # Flag is evaluated on the backend with the proper tenant scope.
     recommendations_enabled = feature_flags.evaluate(
         "product.recommendations.enabled",
         context={"tenant_id": request.tenant_id},
-        default=False,  # Chỉ an toàn vì gợi ý là tùy chọn.
+        default=False,  # Safe only because recommendations are optional.
     )
 
     recommendations = []
     if recommendations_enabled:
-        # Trong triển khai thật cần timeout, circuit breaker và quan sát lỗi.
+        # In real deployments, timeouts, circuit breakers, and error observability are required.
         recommendations = recommender.for_product(request.product_id)
 
     return render_page(
@@ -82,149 +82,149 @@ def build_product_page(request, feature_flags, catalog, recommender):
     )
 ```
 
-Ở đây, nhánh OFF trả danh sách gợi ý rỗng và **không gọi `recommender`**; chức năng sản phẩm chính vẫn tồn tại. Giá trị `default=False` chỉ phù hợp vì đây là chức năng tùy chọn, và phải được kiểm thử khi SDK hoặc nguồn cấu hình không thể truy cập.
+Here, the OFF branch returns an empty recommendation list and **does not call `recommender`**; core product functionality remains intact. Using `default=False` is appropriate only because this is an optional feature, and it must be tested when the SDK or config source is unreachable.
 
-Không sao chép mặc định này sang các cờ liên quan đến **xác thực, phân quyền, chặn gian lận, kiểm tra tuân thủ hay tính đúng đắn giao dịch**. Với những hành vi đó, lựa chọn khi nguồn flag lỗi phải được phân tích theo mô hình rủi ro và thiết kế an toàn riêng; mất kết nối với dịch vụ flag tuyệt đối không được làm bỏ qua kiểm soát bảo vệ.
+Do not copy this default pattern to flags controlling **authentication, authorization, fraud checks, compliance checks, or transaction correctness**. For those behaviors, fallback behavior when the flag source fails must follow dedicated risk analysis and safe design; losing connection to the flag service must never bypass protective controls.
 
-### Trường hợp OFF vẫn có thể gây lỗi
+### Cases Where OFF Can Still Cause Errors
 
-- Giao diện ẩn nút nhưng backend và tác vụ nền vẫn ghi dữ liệu theo đường mới.
-- Nhánh OFF ít được sử dụng và không tương thích schema/database sau các thay đổi gần đây.
-- Việc tắt luồng ghi làm phát sinh trạng thái “đã nhận yêu cầu” nhưng không có tác vụ nào xử lý.
-- Có người dùng dở dang một phiên giao dịch cũ; thay đổi logic giữa chừng tạo kết quả không nhất quán.
-- Flag SDK dùng dữ liệu cache trong thời gian dài; phiên bản ứng dụng cũ không có điểm kiểm tra.
-- Các flag phụ thuộc hoặc rule ưu tiên ghi đè cấu hình OFF; ví dụ tenant override vẫn bật.
-- OFF làm tăng tải bất thường vào fallback hoặc vùng dự phòng, gây sự cố dây chuyền.
+- The UI hides a button, but the backend and background jobs still write data along the new path.
+- The OFF branch is rarely used and is incompatible with the database/schema after recent changes.
+- Turning off a write flow leaves records in a "request received" state with no task processing them.
+- Users are mid-way through an old transaction session; changing logic mid-flight yields inconsistent results.
+- The flag SDK caches values for a long TTL; older application versions lack the check point.
+- Dependent flags or precedence rules override the OFF setting; e.g., a tenant override stays ON.
+- OFF drives abnormal load into a fallback or standby region, causing a cascading incident.
 
-Do đó, khi đánh giá flag, phải xem cả **đường ON, đường OFF, các tác vụ đang chạy và trạng thái đã được tạo ra**.
+Therefore, when assessing a flag, review the **ON path, OFF path, running tasks, and already-created state**.
 
-## 4. Chọn phạm vi vô hiệu hóa: ít tác động nhất mà vẫn hiệu quả
+## 4. Choosing Disablement Scope: Least Impact While Remaining Effective
 
-Không phải mọi sự cố đều nên tắt flag trên toàn bộ người dùng. Trước khi đổi, cần tìm vùng hoặc nhóm chịu lỗi, nơi feature được thực thi và các quy tắc phân phối cấu hình.
+Not every incident warrants disabling a flag for all users. Before making a change, identify which region or cohort sees errors, where the feature executes, and how configuration precedence rules work.
 
-| Phạm vi | Khi phù hợp | Điểm cần kiểm tra |
+| Scope | When Appropriate | Points to Check |
 |---|---|---|
-| **Một tenant/nhóm** | Lỗi xuất hiện theo dữ liệu hoặc tính năng của nhóm cụ thể | Rule ưu tiên, khả năng định danh đúng nhóm, tính công bằng và thông báo |
-| **Một vùng** | Lỗi hạ tầng/phụ thuộc tập trung tại một region | Định tuyến người dùng xuyên vùng, dữ liệu đồng bộ, job nền |
-| **Một phần trăm lưu lượng** | Muốn kiểm chứng có kiểm soát khi bật lại | Phân nhóm ổn định, session stickiness, lượng mẫu đủ để phát hiện lỗi |
-| **Toàn cục** | Lỗi ảnh hưởng rộng hoặc có nguy cơ gây tổn hại lan rộng | Mất chức năng với tất cả khách hàng, hỗ trợ khách hàng, dịch vụ hạ nguồn |
+| **Single tenant/group** | Errors stem from a specific group's data or feature | Precedence rules, accurate group identification, fairness, and notifications |
+| **Single region** | Infrastructure/dependency errors concentrated in one region | Cross-region user routing, synced data, background jobs |
+| **Percentage of traffic** | Want controlled verification when re-enabling | Stable bucketing, session stickiness, sufficient sample size to detect errors |
+| **Global** | Broad impact or risk of spreading harm | Loss of functionality for all customers, customer support, downstream services |
 
-**Chọn phạm vi nhỏ nhất đủ chặn nguồn gây hại.** Nếu nguy cơ là ghi sai dữ liệu hoặc trừ tiền trùng ở mọi vùng, tắt toàn cục có thể cần thiết dù làm giảm tính sẵn sàng. Ngược lại, một nhánh gợi ý chỉ hỏng tại một vùng có thể được cô lập cục bộ khi rule được kiểm chứng.
+**Choose the smallest scope sufficient to block the source of harm.** If the risk is corrupted writes or double-charging across all regions, global disablement may be necessary even if it lowers availability. Conversely, a recommendation branch failing in only one region can be isolated locally once rules are verified.
 
-Với flag có rollout theo phần trăm, cần hiểu rõ thuật toán phân nhóm ổn định theo người dùng/session. Một thay đổi rule có thể đẩy người dùng giữa các nhánh xử lý, dẫn tới trải nghiệm hoặc trạng thái dở dang; trong luồng giao dịch, tránh thay đổi nhánh giữa chừng khi chưa có chiến lược tương thích.
+For percentage-rollout flags, understand the user/session consistent-bucketing algorithm. Changing a rule can move users between processing branches, causing inconsistent experiences or half-finished states; in transactional flows, avoid switching branches mid-session without a compatibility strategy.
 
-## 5. Quy trình vô hiệu hóa feature flag trong Incident Command
+## 5. Feature Flag Disablement Workflow in Incident Command
 
 ```mermaid
 flowchart TD
-    A["Xác nhận tác động và chức năng nghi gây lỗi"] --> B["Xác minh flag điều khiển đúng nhánh thực thi"]
-    B --> C{"Nhánh OFF an toàn và có thể đo?"}
-    C -->|Có| D["IC thống nhất phạm vi, owner, ngưỡng dừng"]
-    C -->|Chưa| E["Thu thêm bằng chứng hoặc chọn biện pháp giảm thiểu khác"]
+    A["Confirm impact and suspected failing feature"] --> B["Verify flag controls the exact execution branch"]
+    B --> C{"Is the OFF branch safe and measurable?"}
+    C -->|Yes| D["IC locks in scope, owner, stop thresholds"]
+    C -->|Not yet| E["Gather more evidence or pick another mitigation"]
     E --> B
-    D --> F["Ghi trạng thái trước, đổi flag trong hệ thống có audit"]
-    F --> G["Xác minh cấu hình lan tới các điểm đánh giá"]
-    G --> H{"Tác động giảm và dữ liệu vẫn đúng?"}
-    H -->|Chưa| I["Dừng, khôi phục giá trị hoặc chuyển phương án an toàn"]
+    D --> F["Record prior state, toggle flag in audited system"]
+    F --> G["Verify config propagates to evaluation points"]
+    G --> H{"Did impact drop and does data stay correct?"}
+    H -->|Not yet| I["Stop, restore value, or switch to safe option"]
     I --> B
-    H -->|Có| J["Theo dõi, đối soát, truyền thông suy giảm"]
-    J --> K["Điều tra lỗi, kiểm thử sửa chữa, bật lại có kiểm soát"]
-    K --> L["Gỡ workaround, cập nhật runbook và postmortem"]
+    H -->|Yes| J["Monitor, reconcile, communicate degradation"]
+    J --> K["Investigate bug, test fix, re-enable under control"]
+    K --> L["Remove workaround, update runbook and postmortem"]
 ```
 
-### Bước 1 — Xác định tác động và giả thuyết
+### Step 1 — Determine Impact and Hypothesis
 
-Ghi nhận lúc bắt đầu, nhóm người dùng bị ảnh hưởng, chức năng đang lỗi, mức nghiêm trọng theo quy ước SEV của tổ chức, tốc độ lan rộng và tín hiệu đo. Tạo giả thuyết cụ thể: “Lời gọi recommendation service khi bật phiên bản mới làm trang sản phẩm timeout”, thay vì “ứng dụng chậm”.
+Record the start time, affected user segments, failing functions, severity per the organization's SEV conventions, spread rate, and measurement signals. Form a concrete hypothesis: "Calls to the recommendation service when the new version is enabled are causing product page timeouts," rather than "the app is slow."
 
-Đo đường nền trước thay đổi: tỉ lệ lỗi, p95/p99, số yêu cầu gọi phụ thuộc, thời gian hiển thị trang, các luồng mua hàng cốt lõi và hiện trạng backlog nếu có.
+Measure the baseline before making changes: error rate, p95/p99, dependency call count, page load time, core purchase flows, and current backlog if any.
 
-### Bước 2 — Kiểm tra tính phù hợp và tính an toàn của OFF
+### Step 2 — Check Suitability and Safety of OFF
 
-Trước khi bấm nút, người phụ trách kỹ thuật xác nhận:
+Before pressing the button, the technical lead confirms:
 
-1. Flag chính xác, môi trường chính xác và rule đang có hiệu lực; giá trị trước thay đổi được ghi lại.
-2. Điều kiện OFF thực sự ngừng nhánh gây lỗi, bao gồm backend, job nền và các kênh gọi có liên quan; nếu không, giới hạn rõ phần **không** được kiểm soát bởi flag.
-3. Đường OFF đã được kiểm thử với schema, API, định dạng dữ liệu và phiên bản client hiện tại.
-4. Không ngăn thao tác cốt lõi hoặc bỏ qua kiểm soát bảo vệ; nếu buộc phải suy giảm chức năng, biết thông điệp dành cho người dùng.
-5. Có cách đo hiệu lực của thay đổi và tín hiệu bắt buộc dừng/đánh giá lại.
-6. Có đường quay lại giá trị trước nếu thay đổi xấu đi; hiểu rằng bật lại **không hoàn tác dữ liệu** đã ghi hoặc xóa.
+1. Exact flag, exact environment, and active rules; the prior value is recorded.
+2. OFF truly stops the failing branch, including backend, background jobs, and related call channels; otherwise, clearly bound what is **not** controlled by the flag.
+3. The OFF path is tested against the current schema, APIs, data formats, and client versions.
+4. It does not block core operations or bypass protective controls; if functional degradation is necessary, know the user-facing message.
+5. There is a way to measure the change's effect and signals that mandate stopping/re-evaluating.
+6. There is a path back to the previous value if things worsen; understand that re-enabling **does not undo** written or deleted data.
 
-Với sự cố nghiêm trọng, thời gian kiểm tra nên được giới hạn theo mức nguy cấp, nhưng những ràng buộc an toàn dữ liệu và bảo mật thiết yếu vẫn phải được đảm bảo. Nếu OFF chưa từng được thử, cần xem nó là thay đổi có rủi ro, không mặc định là an toàn chỉ vì thao tác đơn giản.
+In severe incidents, check time should be timeboxed to urgency, yet essential data-safety and security constraints must still hold. If OFF has never been tested, treat it as a risky change—never assume safety just because the action is simple.
 
-### Bước 3 — Chốt vai trò và thông tin quyết định
+### Step 3 — Lock In Roles and Decision Details
 
-- **Incident Commander (IC):** điều phối mức ưu tiên, phạm vi vô hiệu hóa, người chịu trách nhiệm, mốc cập nhật và quyết định khi kết quả không đạt kỳ vọng.
-- **Technical lead/on-call:** xác nhận flag, nhánh OFF, phụ thuộc, thực hiện thay đổi và đo trạng thái trước/sau.
-- **Communications lead:** thông báo ảnh hưởng và phần chức năng tạm dừng cho nhóm hỗ trợ và các bên liên quan, đồng thời đặt mốc thông tin tiếp theo.
-- **Chuyên gia nghiệp vụ/dữ liệu/bảo mật (khi cần):** đánh giá các hậu quả khó đảo ngược và cách xử lý dữ liệu tồn.
+- **Incident Commander (IC):** coordinates priorities, disablement scope, owner, update checkpoints, and decisions when outcomes fall short.
+- **Technical lead/on-call:** verifies the flag, OFF path, dependencies, executes the change, and measures before/after states.
+- **Communications lead:** notifies support and stakeholders of impact and paused features, and sets the next update checkpoint.
+- **Business/data/security specialists (when needed):** assess hard-to-reverse consequences and how to handle backlogged data.
 
-Một người có thể kiêm vai trò ở sự cố nhỏ, nhưng cần ghi rõ ai có quyền ra quyết định và ai đã thực hiện thao tác để tránh thay đổi chồng chéo.
+One person may wear multiple hats in a minor incident, but clearly record who holds decision authority and who executed the action to avoid overlapping changes.
 
-### Bước 4 — Ghi trạng thái trước và thực hiện một thay đổi có kiểm soát
+### Step 4 — Record Prior State and Make One Controlled Change
 
-Ghi **tên flag, môi trường, rule, phạm vi, giá trị cũ, giá trị mới, phiên bản cấu hình, thời điểm, người thực hiện và incident ID**. Dùng giao diện/API quản lý flag đã được tổ chức cấp quyền và có audit log. Nếu có chế độ kiểm tra chéo đối với thay đổi toàn cục hoặc rủi ro cao, tuân theo quy trình khẩn cấp.
+Record the **flag name, environment, rule, scope, old value, new value, config version, timestamp, operator, and incident ID**. Use the organization's authorized flag management UI/API with audit logging. If cross-checks apply to global or high-risk changes, follow the emergency procedure.
 
-Chỉ thay một nhóm rule được hiểu rõ mỗi lần nếu điều kiện cho phép, để còn quy kết được hiệu quả. Việc chuyển `enabled=true` thành `false` là bước thực hiện; đừng đánh dấu sự cố đã khôi phục ngay tại đây.
+Change only one well-understood rule group at a time when conditions allow, so effects can be attributed. Flipping `enabled=true` to `false` is the execution step; do not mark the incident recovered at this point.
 
-### Bước 5 — Xác nhận flag có hiệu lực trên đường xử lý
+### Step 5 — Confirm the Flag Takes Effect on the Execution Path
 
-Cần phân biệt **thời điểm lưu cấu hình** và **thời điểm ứng dụng dùng giá trị mới**. Tùy kiến trúc, cấu hình có thể lan qua streaming, polling, cache hoặc bundle trong client; việc lan truyền có thể có độ trễ và không đồng đều.
+Distinguish **when config is saved** from **when the application uses the new value**. Depending on architecture, configuration propagates via streaming, polling, caches, or client bundles; propagation can lag and be uneven.
 
-Kiểm tra bằng các tín hiệu phù hợp:
+Verify using appropriate signals:
 
-- Metric/log không chứa dữ liệu nhạy cảm về số lần đánh giá flag theo biến thể và vùng/phiên bản, với nhãn được giới hạn để tránh cardinality cao.
-- Tần suất gọi dịch vụ bị tắt giảm đúng dự kiến; không chỉ nhìn dashboard của nhà cung cấp flag.
-- Các instance, worker, client và vùng quan trọng đang áp dụng giá trị OFF theo thiết kế.
-- Không có rule riêng hoặc cache cũ tiếp tục để một phần người dùng đi vào nhánh lỗi.
+- Metrics/logs without sensitive data showing flag evaluations by variant and region/version, with bounded labels to avoid high cardinality.
+- Call volume to the disabled service drops as expected; do not look only at the flag vendor's dashboard.
+- Key instances, workers, clients, and regions are applying the OFF value as designed.
+- No specific rule or stale cache continues routing some users into the failing branch.
 
-Nếu không đo trực tiếp biến thể flag, có thể dùng trace được lấy mẫu, luồng thử nghiệm hoặc tỉ lệ gọi phụ thuộc để tăng độ tin cậy; nêu rõ điều gì vẫn chưa được xác minh.
+If direct flag-variant metrics are unavailable, use sampled traces, synthetic test flows, or dependency call rates to build confidence; clearly state what remains unverified.
 
-### Bước 6 — Xác nhận giảm thiểu và xử lý hậu quả còn lại
+### Step 6 — Confirm Mitigation and Handle Remaining Consequences
 
-So sánh chỉ số trước/sau trên cùng tập người dùng và thời gian đủ để quan sát. Kiểm tra **tác động người dùng**: trang tải được, API cốt lõi thành công, tỉ lệ đơn hàng hợp lệ, lỗi hạ nguồn giảm. Đồng thời kiểm tra **dữ liệu và công việc tồn**: hàng đợi, timeout, retry, session đang xử lý, tính đúng đắn các giao dịch đã khởi tạo.
+Compare before/after metrics over the same user set and an adequate observation window. Check **user impact**: pages load, core APIs succeed, valid order rates hold, downstream errors drop. Simultaneously check **data and backlog**: queues, timeouts, retries, in-flight sessions, correctness of initiated transactions.
 
-Nếu lỗi không giảm hoặc phát sinh vấn đề mới, IC quyết định theo ngưỡng dừng đã thống nhất: hoàn tác flag khi **an toàn**, thu hẹp tác động hoặc chuyển sang rollback, rate limiting, circuit breaker, cô lập phụ thuộc. Không cố bật tắt nhiều lần vô kiểm soát làm khó phân tích nguyên nhân và làm người dùng đổi trạng thái liên tục.
+If errors do not drop or new issues arise, the IC decides per agreed stop thresholds: revert the flag when **safe**, narrow impact, or switch to rollback, rate limiting, circuit breaker, or dependency isolation. Avoid toggling the flag back and forth uncontrollably, which obscures root-cause analysis and whipsaws users between states.
 
-Khi dịch vụ chính đã phục hồi nhưng tính năng phụ vẫn OFF, thông báo **đã giảm thiểu/khôi phục có suy giảm**, kèm phần chức năng chưa khả dụng và người theo dõi. Không tuyên bố “đã sửa triệt để” nếu mã nguồn lỗi còn đó.
+When the core service recovers while the secondary feature remains OFF, announce **mitigated/recovered with degradation**, noting unavailable functions and the tracking owner. Do not declare "permanently fixed" while the buggy code remains.
 
-## 6. Minh họa: tắt gợi ý sản phẩm để bảo vệ trang bán hàng
+## 6. Illustration: Disabling Product Recommendations to Protect the Storefront
 
-Tình huống sau **chỉ là giả định đào tạo**; các số liệu là ví dụ để thực hành quy trình, không phải SLO hoặc ngưỡng chuẩn cho mọi hệ thống.
+The following scenario is **purely a training hypothetical**; metrics are examples for practicing the workflow, not SLOs or standard thresholds for every system.
 
-Một bản phát hành mới bật `product.recommendations.enabled` cho toàn bộ người dùng. Recommendation API đôi lúc mất 4–6 giây trả kết quả; ứng dụng đợi đồng bộ nên trang sản phẩm cũng chậm theo. Khách hàng khó thêm hàng vào giỏ, trong khi dữ liệu sản phẩm và tồn kho vẫn đúng.
+A new release turns on `product.recommendations.enabled` for all users. The Recommendation API occasionally takes 4–6 seconds to respond; the app waits synchronously, slowing down the product page as well. Customers struggle to add items to carts, while product and inventory data remain accurate.
 
-| Mốc giả định | Quan sát và thao tác | Cách hiểu |
+| Hypothetical Time | Observation and Action | Interpretation |
 |---|---|---|
-| 10:05 | p95 tải trang sản phẩm tăng từ 450 ms lên 5,2 giây; giảm tỉ lệ thêm hàng vào giỏ | Tác động chức năng chính, cần xử lý |
-| 10:08 | On-call xác nhận trace bị chặn khi chờ Recommendation API; nhánh OFF bỏ qua lời gọi này | Có cơ sở chọn kill switch |
-| 10:10 | IC đồng ý tắt flag toàn cục; kỹ thuật viên lưu trạng thái cũ, đổi ON → OFF và ghi audit | **Đã thực hiện giảm thiểu**, chưa xác nhận hiệu lực |
-| 10:12 | Metrics cho thấy phần lớn lượt tải trang không còn gọi Recommendation API; kiểm tra một vùng còn cache cũ | Xác minh mức độ lan truyền, xử lý nhóm chưa nhận cấu hình |
-| 10:17 | p95 giảm còn 600 ms, thêm hàng vào giỏ ổn định; kiểm tra giá, tồn kho và checkout bình thường | Bằng chứng phục hồi luồng chính; gợi ý vẫn tắt |
-| Sau ổn định | Nhóm sửa timeout/fallback của recommendation, bổ sung test đường OFF và kiểm tra tải | Công việc sửa lỗi lâu dài |
-| Trước bật lại | Canary theo vùng/nhóm nhỏ, đo p95 và lỗi, tăng phạm vi từng bước | Đảm bảo vấn đề cũ không tái xuất hiện |
+| 10:05 | Product page load p95 rises from 450 ms to 5.2 seconds; add-to-cart rate drops | Impact on primary function, requires action |
+| 10:08 | On-call confirms traces block waiting on Recommendation API; OFF branch skips this call | Basis for choosing kill switch |
+| 10:10 | IC approves global flag disable; engineer saves old state, flips ON → OFF, logs audit | **Mitigation executed**, effectiveness not yet verified |
+| 10:12 | Metrics show most page loads no longer call Recommendation API; checking one region with stale cache | Verify propagation, address cohort not yet receiving config |
+| 10:17 | p95 drops to 600 ms, add-to-cart stabilizes; verified pricing, inventory, and checkout normal | Evidence of core-flow recovery; recommendations remain off |
+| Post-stabilization | Team fixes recommendation timeout/fallback, adds OFF-path tests and load tests | Permanent fix work |
+| Before re-enabling | Canary by small region/cohort, measure p95 and errors, expand gradually | Ensure the old issue does not reappear |
 
-**Phân tích:** thay đổi OFF có giá trị vì phần gợi ý là phụ và nhánh OFF đã được kiểm thử. Tuy nhiên, trang sản phẩm nhanh hơn **không đủ** nếu giá, tồn kho, đặt hàng hoặc checkout bị sai. Bên cạnh đó, việc OFF chưa sửa cơ chế timeout đồng bộ; cần sửa để tính năng gợi ý lỗi vẫn không làm hỏng luồng mua hàng.
+**Analysis:** turning OFF was valuable because recommendations are secondary and the OFF path was tested. However, a faster product page is **not enough** if pricing, inventory, ordering, or checkout are wrong. Furthermore, turning OFF did not fix the synchronous timeout mechanism; that must be fixed so a failing recommendation feature cannot break the purchase flow again.
 
-### Nếu flag không có tác dụng thì sao?
+### What If the Flag Has No Effect?
 
-Giả sử bảng điều khiển đã hiển thị OFF nhưng 40% request vẫn gọi Recommendation API. Các giả thuyết cần kiểm tra gồm cache cấu hình, rule ưu tiên theo tenant, bản ứng dụng cũ không kiểm tra flag hoặc lời gọi còn nằm ở đường khác. Thay đổi tiếp cần dựa trên bằng chứng: xác định đúng các điểm đánh giá, cập nhật cấu hình/rule hoặc chọn giải pháp khác như cắt đường gọi tại tầng backend. Không tiếp tục bật/tắt flag liên tục khi chưa biết vì sao có chênh lệch.
+Suppose the console shows OFF, yet 40% of requests still call the Recommendation API. Hypotheses to check include config caching, tenant-level override rules, older app versions not checking the flag, or calls coming from another code path. Subsequent changes must be evidence-based: identify the exact evaluation points, update config/rules, or pick another solution such as cutting the call path at the backend layer. Do not keep toggling the flag back and forth without knowing why the discrepancy exists.
 
-## 7. Một số tình huống phải đặc biệt thận trọng
+## 7. Situations Requiring Special Caution
 
-| Tình huống | Có thể làm gì | Không được bỏ qua |
+| Situation | What Can Be Done | Must Not Be Overlooked |
 |---|---|---|
-| Tính năng gợi ý/trang trí gây timeout | Tắt tính năng tùy chọn, bảo vệ luồng chính | Chỉ số chuyển đổi, cache và tải trang, trải nghiệm suy giảm |
-| Luồng retry thanh toán tạo nguy cơ tính phí trùng | Cô lập nguồn retry hoặc chặn yêu cầu mới khi cần | Idempotency, trạng thái giao dịch đang chờ, đối soát với nhà cung cấp |
-| Tính năng upload mới ghi sai metadata | Ngừng nhánh ghi lỗi, có thể chuyển sang chế độ tạm dừng | File đã tải, metadata đã ghi, task nền, quy trình sửa dữ liệu |
-| Giao diện mới gây lỗi nhưng API vẫn xử lý | Có thể tắt UI rollout để trở về luồng cũ | Client cũ còn mở, server có hỗ trợ đường cũ và schema tương thích không |
-| Cơ chế xác thực/kiểm tra gian lận đang lỗi | Kích hoạt chế độ suy giảm an toàn được thiết kế và phê duyệt | **Không** đơn giản dùng flag để bỏ qua xác thực, phân quyền hoặc kiểm soát bảo mật |
-| Flag hệ thống/SDK không khả dụng | Kiểm tra giá trị cache, TTL và hành vi mặc định đã thiết kế | Tránh suy luận mọi instance đang OFF; không thay đổi mặc định thiếu kiểm chứng |
+| Recommendation/decorative feature causes timeouts | Disable optional feature, protect core flow | Conversion metrics, cache and page load, degraded experience |
+| Payment retry flow risks double-charging | Isolate retry source or block new requests when needed | Idempotency, pending transaction states, provider reconciliation |
+| New upload feature writes corrupted metadata | Stop the buggy write branch, optionally enter paused mode | Uploaded files, already-written metadata, background tasks, data-repair process |
+| New UI fails while API still works | Can disable UI rollout to fall back to old flow | Open old clients, whether server supports old path and schema compatibility |
+| Auth/fraud-check mechanism fails | Activate designed and approved safe degradation mode | **Never** simply use a flag to bypass auth, authorization, or security controls |
+| Flag system/SDK unavailable | Check cached values, TTL, and designed default behavior | Avoid assuming every instance is OFF; do not change defaults without verification |
 
-Với luồng có tác dụng phụ không thể thu hồi như chuyển tiền, xóa dữ liệu, gửi thông báo hàng loạt hoặc đồng bộ bên ngoài, **“OFF” chỉ dừng tương lai** nếu điểm đánh giá nằm đúng trước tác dụng phụ. Tác động đã phát sinh cần kiểm kê và xử lý bù theo quy trình nghiệp vụ.
+For flows with irreversible side effects like fund transfers, data deletion, bulk notifications, or external syncing, **"OFF" only stops future actions** if the check sits directly before the side effect. Impact already generated must be inventoried and compensated per business procedures.
 
-## 8. Runbook mẫu cho thao tác kill switch
+## 8. Sample Runbook for Kill Switch Operations
 
-Một runbook hữu ích cần đủ cụ thể để người trực khác sử dụng khi căng thẳng, nhưng phải dùng **giá trị thực của hệ thống** thay cho ví dụ. Dưới đây là mẫu ghi quyết định, không phải cấu hình có thể chạy trực tiếp.
+A useful runbook must be specific enough for another on-call responder to use under stress, using **real system values** instead of examples. Below is a decision record template, not directly runnable configuration.
 
 ```yaml
 incident_id: "INC-EXAMPLE-105"
@@ -234,104 +234,104 @@ environment: "production"
 action: "disable"
 decision_owner: "Incident Commander"
 executor: "On-call product-page"
-requested_scope: "Tất cả vùng"
-previous_state: "enabled=true; lưu rule và revision trước thay đổi"
+requested_scope: "All regions"
+previous_state: "enabled=true; record rule and revision before change"
 new_state: "enabled=false"
-started_at: "Ghi timestamp có múi giờ tại lúc thao tác"
-reason: "Recommendation API chậm, kéo p95 trang sản phẩm tăng"
+started_at: "Record timestamp with timezone at time of action"
+reason: "Recommendation API slow, driving up product page p95"
 preconditions:
-  - "Nhánh OFF không gọi Recommendation API"
-  - "Giá, tồn kho và checkout hoạt động độc lập"
-  - "Đã xác minh rule và phạm vi tác động"
+  - "OFF branch does not call Recommendation API"
+  - "Pricing, inventory, and checkout operate independently"
+  - "Verified rule and impact scope"
 expected_effect:
-  - "Tần suất gọi Recommendation API giảm"
-  - "p95 trang sản phẩm và tỉ lệ lỗi trở lại mức chấp nhận"
+  - "Call frequency to Recommendation API decreases"
+  - "Product page p95 and error rate return to acceptable levels"
 validation:
-  - "Kiểm tra giá trị thực tế flag theo vùng và phiên bản"
-  - "So sánh metric tải trang và hành trình thêm vào giỏ"
-  - "Xác nhận dữ liệu sản phẩm và checkout đúng"
+  - "Check actual evaluated flag values by region and version"
+  - "Compare page load metrics and add-to-cart journey"
+  - "Confirm product data and checkout are accurate"
 stop_conditions:
-  - "Lỗi trang sản phẩm tăng sau đổi flag"
-  - "Luồng checkout hoặc dữ liệu phát sinh sai lệch"
-backout: "Khôi phục rule cũ sau khi đánh giá an toàn; không bật lại mù quáng"
+  - "Product page errors rise after flag change"
+  - "Checkout flow or data develops discrepancies"
+backout: "Restore old rule after safety assessment; do not re-enable blindly"
 residual_risks:
-  - "Gợi ý sản phẩm chưa khả dụng"
-  - "Một số client có thể dùng cấu hình cũ"
-review_at: "Mốc được thống nhất trong ca trực và bàn giao"
-follow_up: "Sửa timeout/fallback, kiểm thử canary, bật lại có kiểm soát"
+  - "Product recommendations unavailable"
+  - "Some clients may still use stale configuration"
+review_at: "Checkpoint agreed during shift and handoff"
+follow_up: "Fix timeout/fallback, canary test, re-enable under control"
 ```
 
-Ngoài bản ghi này, runbook thực tế nên chỉ rõ **đường dẫn điều khiển flag, quyền cần thiết, thông tin về thứ tự ưu tiên rule, cơ chế cache/TTL, dashboard theo dõi và người có thể quyết định bật lại**. Không đưa token API hoặc thông tin bí mật trực tiếp vào tài liệu runbook.
+Beyond this record, a real runbook should specify **the flag control path, required permissions, rule precedence details, cache/TTL behavior, monitoring dashboards, and who can approve re-enabling**. Never place API tokens or secrets directly in runbook documentation.
 
-## 9. Bật lại tính năng và gỡ flag sau sự cố
+## 9. Re-enabling the Feature and Cleaning Up Flags Post-Incident
 
-Tắt flag chỉ là trạng thái tạm thời trong nhiều tình huống. Giữ flag OFF mãi mãi có thể khiến hành vi sản phẩm phân nhánh khó kiểm thử, khách hàng không được cung cấp chức năng đã cam kết và các nhóm quên vì sao phải giữ trạng thái đó.
+Turning a flag off is only a temporary state in many situations. Leaving a flag OFF forever causes product behavior to branch in hard-to-test ways, deprives customers of committed functionality, and makes teams forget why the state exists.
 
-Quy trình bật lại có kiểm soát:
+Controlled re-enabling process:
 
-1. **Xác minh nguyên nhân và bản sửa:** dùng log/trace/test để xác nhận cơ chế gây lỗi; không chỉ dựa vào việc sự cố đã yên.
-2. **Kiểm thử cả hai nhánh:** ON và OFF với schema hiện tại, client cũ/mới, đường retry, cache, các phụ thuộc và dữ liệu đã được tạo ra.
-3. **Đặt điều kiện chấp nhận:** mức lỗi/độ trễ, độ đúng của dữ liệu, cảnh báo, tốc độ tiêu backlog và ngưỡng dừng theo đặc tính hệ thống.
-4. **Bật trên phạm vi hạn chế:** nhóm canary hoặc vùng có khả năng quan sát tốt; kiểm tra hiệu quả trước khi tăng dần.
-5. **Theo dõi đủ lâu:** đặc biệt với lỗi chỉ xuất hiện sau nhiều giờ hoặc dưới tải lớn. Nếu lỗi cũ quay lại, có phương án tắt flag ngay.
-6. **Đóng vòng lặp:** cập nhật thông tin trạng thái, runbook và postmortem; quyết định giữ flag như kill switch lâu dài hoặc xóa release flag khi không còn cần.
+1. **Verify root cause and fix:** use logs/traces/tests to confirm the failure mechanism; do not rely solely on the incident having quieted down.
+2. **Test both branches:** ON and OFF with current schema, old/new clients, retry paths, caches, dependencies, and already-generated data.
+3. **Set acceptance criteria:** error/latency levels, data correctness, alerts, backlog drain rate, and stop thresholds per system characteristics.
+4. **Enable on a limited scope:** canary cohort or region with strong observability; verify results before ramping up.
+5. **Monitor long enough:** especially for bugs appearing only after hours or under heavy load. Have a plan to flip the flag off immediately if the old failure returns.
+6. **Close the loop:** update status info, runbook, and postmortem; decide whether to keep the flag as a long-term kill switch or delete an expired release flag.
 
-Phân biệt hai loại kết thúc:
+Distinguish two closure paths:
 
-- **Giữ operational kill switch:** nếu flag là công cụ phòng vệ lâu dài có chủ sở hữu, tài liệu, cảnh báo và diễn tập đều đặn.
-- **Gỡ release/experiment flag đã hết vòng đời:** sau khi nhánh cần giữ được xác định và ổn định, loại bỏ code/đường cũ, rule và dashboard thừa một cách có kiểm soát; tránh nợ kỹ thuật từ cờ lâu không dùng.
+- **Keep operational kill switch:** if the flag is a long-term safeguard with an owner, documentation, alerts, and regular drills.
+- **Remove expired release/experiment flag:** once the target branch is confirmed stable, remove old code/paths, rules, and redundant dashboards in a controlled way; avoid technical debt from stale flags.
 
-Trong postmortem không đổ lỗi, cần hỏi: Vì sao lỗi tính năng tùy chọn lại ảnh hưởng luồng chính? Đường OFF có được kiểm thử không? Tại sao đội ứng trực mất thời gian tìm flag? Việc lan truyền có đủ nhanh? Các câu hỏi này dẫn đến hành động cải tiến kiến trúc, khả năng quan sát, tài liệu và diễn tập.
+In the blameless postmortem, ask: Why did an optional feature's failure impact the core flow? Was the OFF path tested? Why did on-call spend time locating the flag? Was propagation fast enough? These questions drive improvements in architecture, observability, documentation, and drills.
 
-## 10. Sai lầm thường gặp
+## 10. Common Mistakes
 
-| Ngộ nhận | Rủi ro | Cách làm đúng |
+| Misconception | Risk | Right Practice |
 |---|---|---|
-| “Dashboard đã ghi OFF, vậy người dùng hết lỗi.” | Các instance/client vẫn dùng cache cũ hoặc nhánh hỏng vẫn chạy. | Đo biến thể được đánh giá, lời gọi phụ thuộc và SLI thực tế. |
-| “Feature flag luôn có thể đảo ngược.” | Dữ liệu và tác dụng phụ trước đó không tự quay lại. | Đánh giá schema, giao dịch, queue, webhook và cách đối soát. |
-| “Ẩn nút trên UI là đủ để ngăn request.” | API, job và client cũ vẫn có thể gọi. | Đặt điểm kiểm soát ở backend hoặc nguồn phát sinh tác dụng phụ. |
-| “Cứ OFF tất cả khi có sự cố.” | Mất chức năng rộng và có thể tắt nhầm kiểm soát quan trọng. | Chọn đúng flag, phạm vi, nhánh OFF và rủi ro nghiệp vụ. |
-| “Mọi flag lỗi kết nối đều nên mặc định OFF.” | Một số hành vi bảo vệ cần fail-closed hoặc thiết kế riêng. | Kiểm thử chiến lược mặc định cho từng luồng, đặc biệt với bảo mật và giao dịch. |
-| “Tắt được rồi thì không cần sửa mã.” | Cùng lỗi tái phát khi bật lại, flag trở thành nợ vận hành. | Giao việc sửa lỗi, xác minh, bật lại có kiểm soát và theo dõi. |
-| “Không cần ghi ai đã đổi flag.” | Thiếu khả năng bàn giao, truy vết và phân tích quyết định. | Ghi audit, lý do, người quyết định, owner và thời điểm đánh giá lại. |
+| "Dashboard shows OFF, so users have no errors." | Instances/clients still use stale cache or failing branch keeps running. | Measure evaluated variants, dependency calls, and actual SLIs. |
+| "Feature flags are always reversible." | Prior data and side effects do not revert on their own. | Evaluate schema, transactions, queues, webhooks, and reconciliation methods. |
+| "Hiding a UI button is enough to stop requests." | APIs, jobs, and old clients can still make calls. | Place control points on the backend or where side effects originate. |
+| "Just turn everything OFF during an incident." | Broad loss of functionality and risk of disabling critical controls. | Pick the right flag, scope, OFF branch, and business risks. |
+| "Every flag failing to connect should default OFF." | Some protective behaviors need fail-closed or custom designs. | Test default strategies per flow, especially for security and transactions. |
+| "Once turned off, no need to fix the code." | Same error recurs upon re-enabling; flag becomes operational debt. | Assign fix work, verify, re-enable under control, and monitor. |
+| "No need to log who changed the flag." | Lacks handoff clarity, traceability, and decision analysis. | Record audit trail, reason, decision-maker, owner, and re-evaluation time. |
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercises
 
-**Tình huống A — Lựa chọn đúng flag.** Sau khi bật tính năng gợi ý, API trang sản phẩm có p95 tăng gấp bốn. Có hai flag: `recommendations.ui_visible` chỉ ẩn khu vực trên web và `recommendations.backend_enabled` ngăn backend gọi dịch vụ gợi ý. Bạn sẽ tắt cờ nào?
+**Scenario A — Choosing the right flag.** After enabling recommendations, product page API p95 quadruples. Two flags exist: `recommendations.ui_visible` only hides the web section and `recommendations.backend_enabled` stops the backend from calling the recommendation service. Which flag will you disable?
 
-*Gợi ý:* Nếu gốc gây chậm nằm ở lời gọi backend, chỉ ẩn giao diện **không đủ**. Nên xác minh và dùng cờ dừng lời gọi ở backend, sau đó đo số request tới Recommendation API và p95 trang. Nếu giao diện còn lưu trạng thái hoặc hiển thị lỗi, có thể cần phối hợp cả hai theo đúng runbook.
+*Hint:* If the slowdown originates in the backend call, hiding only the UI is **not enough**. Verify and use the flag that stops backend calls, then measure requests to Recommendation API and page p95. If the UI also retains state or shows errors, coordinate both per the runbook.
 
-**Tình huống B — Có thể bật lại ngay không?** Sau khi tắt flag retry thanh toán, lỗi 5xx giảm nhưng còn 500 giao dịch trạng thái “đang xử lý” và chưa rõ nhà cung cấp đã ghi nhận thanh toán chưa. Một thành viên đề nghị bật lại retry để giải phóng hàng đợi.
+**Scenario B — Can we re-enable immediately?** After disabling the payment retry flag, 5xx errors drop, but 500 transactions remain in "processing" status and it is unclear whether the provider recorded payment. A team member suggests re-enabling retries to clear the queue.
 
-*Gợi ý:* Chưa đủ điều kiện bật lại. Cần đối soát trạng thái và idempotency trước; replay có thể tạo giao dịch trùng. IC nên yêu cầu người phụ trách nghiệp vụ/thanh toán xác nhận kế hoạch xử lý bù, rồi mới quyết định tái kích hoạt.
+*Hint:* Not ready to re-enable. Reconcile status and idempotency first; replaying could create duplicate charges. The IC should ask the business/payment owner to confirm a compensation plan before deciding to re-activate.
 
-**Tình huống C — OFF không lan truyền.** Bảng điều khiển đã OFF trên production nhưng một vùng còn 15% request đi nhánh ON trong 10 phút. Nhóm trực thấy app ở vùng này dùng cached flag và một số phiên bản chưa được nâng cấp.
+**Scenario C — OFF is not propagating.** The console is OFF in production, yet one region still sends 15% of requests to the ON branch after 10 minutes. On-call sees apps in that region using cached flags and some un-upgraded instances.
 
-*Gợi ý:* Không tuyên bố đã giảm thiểu toàn bộ. Xác định cache TTL, rule và phiên bản code; cân nhắc đường cô lập lưu lượng hoặc phương án ứng cứu khác khi chờ lan truyền không đáp ứng mức nguy cấp. Ghi rõ phần người dùng vẫn chịu tác động trong cập nhật sự cố.
+*Hint:* Do not claim full mitigation. Identify cache TTLs, rules, and code versions; consider traffic isolation or another response option if waiting for propagation does not meet urgency. Clearly note the still-impacted user segment in incident updates.
 
-**Tình huống D — Trạng thái mặc định nguy hiểm.** Một flag điều khiển kiểm tra quyền truy cập có cấu hình mặc định `false` khi không kết nối được dịch vụ flag. Mã ứng dụng hiểu `false` là “bỏ qua kiểm tra quyền”. Đề xuất là dùng cùng mẫu này cho mọi flag vì giúp dịch vụ ít lỗi hơn.
+**Scenario D — Dangerous default state.** A flag controlling access checks defaults to `false` when the flag service is unreachable. Application code interprets `false` as "skip permission check." Someone proposes using this same pattern for all flags because it reduces service errors.
 
-*Gợi ý:* Đây là thiết kế không an toàn. Quyết định khi nguồn flag lỗi phải bảo vệ quyền truy cập theo chính sách của hệ thống; không cho phép default khiến kiểm soát bị bỏ qua. Cần sửa luồng quyền độc lập với kiểu rollout và kiểm thử thất bại của nguồn cấu hình.
+*Hint:* This is an unsafe design. Fallback decisions when the flag source fails must protect access rights according to system policy; never allow defaults to bypass controls. Separate permission flows from rollout patterns and test config-source failures.
 
-## 12. Checklist dùng trong ca trực
+## 12. On-Call Shift Checklist
 
-Trước khi tắt:
+Before disabling:
 
-- [ ] Xác nhận tác động, giả thuyết lỗi và nhánh tính năng do flag điều khiển.
-- [ ] Xác nhận đúng môi trường, tên flag, phạm vi, rule ưu tiên và giá trị hiện tại.
-- [ ] Kiểm tra đường OFF, hệ quả dữ liệu, luồng quan trọng và các thành phần không chịu ảnh hưởng bởi flag.
-- [ ] Có owner, quyền thực hiện, đường quay lui, chỉ số thành công và điều kiện dừng.
+- [ ] Confirm impact, failure hypothesis, and the feature branch controlled by the flag.
+- [ ] Confirm exact environment, flag name, scope, precedence rules, and current value.
+- [ ] Check the OFF path, data consequences, critical flows, and components unaffected by the flag.
+- [ ] Have an owner, execution permissions, backout path, success metrics, and stop conditions.
 
-Sau khi tắt:
+After disabling:
 
-- [ ] Ghi giá trị trước/sau, thời điểm, người thực hiện, lý do và incident ID.
-- [ ] Kiểm tra cấu hình lan truyền tới các điểm đánh giá thực tế.
-- [ ] Xác minh người dùng và dữ liệu an toàn, lỗi/độ trễ/backlog cải thiện.
-- [ ] Truyền thông phần chức năng tạm dừng, mức phục hồi và mốc cập nhật tiếp.
-- [ ] Mở công việc xử lý nguyên nhân, điều kiện bật lại và mốc rà soát flag.
+- [ ] Record before/after values, timestamp, operator, reason, and incident ID.
+- [ ] Verify config propagation to actual evaluation points.
+- [ ] Verify users and data are safe, and errors/latency/backlog improve.
+- [ ] Communicate paused functions, recovery level, and next update checkpoint.
+- [ ] Open work for root-cause remediation, re-enable conditions, and flag review date.
 
-## Ghi nhớ
+## Takeaways
 
-Feature flag là một **công cụ giảm thiểu tác động mạnh khi đã được thiết kế và thử nghiệm cho tình huống OFF**, đặc biệt với tính năng có thể tách khỏi luồng cốt lõi. Quyết định tốt trong Incident Command luôn nối ba câu hỏi: **Tắt đúng hành vi chưa? Hệ thống thực sự nhận cấu hình mới chưa? Người dùng và dữ liệu đã phục hồi an toàn chưa?** Nếu chỉ trả lời được câu đầu tiên, công việc ứng cứu vẫn chưa hoàn tất.
+A feature flag is a **powerful impact-mitigation tool when designed and tested for the OFF scenario**, especially for features decoupled from core flows. Good decisions in Incident Command always connect three questions: **Did we disable the right behavior? Did the system actually receive the new configuration? Have users and data recovered safely?** If you can only answer the first question, the response is not complete.
 
-Sau sự cố, cần sửa nguyên nhân gốc, thử nghiệm bật lại có kiểm soát và đưa bài học vào runbook, postmortem, diễn tập. Một kill switch được vận hành minh bạch giúp giảm thời gian phục hồi; một flag thiếu chủ sở hữu và đường OFF chưa được kiểm chứng có thể trở thành nguồn của sự cố tiếp theo.
+After the incident, fix the root cause, test controlled re-enabling, and fold lessons into runbooks, postmortems, and drills. A transparently operated kill switch cuts recovery time; a flag lacking an owner and a verified OFF path can become the source of the next incident.

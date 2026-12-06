@@ -1,23 +1,23 @@
-# Sao chép token hoặc một cấu trúc từ parser sang generator
+# Copying Tokens or a Structure from Parser to Generator
 
-Jackson Core cho phép chuyển dữ liệu trực tiếp từ `JsonParser` sang `JsonGenerator`. Thay vì đọc toàn bộ JSON thành một object Java hoặc `JsonNode`, ứng dụng có thể lấy token từ nguồn và ghi token tương ứng sang đích.
+Jackson Core allows transferring data directly from `JsonParser` to `JsonGenerator`. Instead of reading an entire JSON document into a Java object or `JsonNode`, the application can pull tokens from a source and write corresponding tokens to a destination.
 
-Hai phương thức quan trọng nhất là:
+The two most important methods are:
 
-- `JsonGenerator.copyCurrentEvent(parser)`: sao chép đúng token mà parser đang đứng tại.
-- `JsonGenerator.copyCurrentStructure(parser)`: sao chép token hiện tại cùng toàn bộ cấu trúc con nếu token đó mở đầu object hoặc array.
+- `JsonGenerator.copyCurrentEvent(parser)`: copies only the exact token the parser is currently positioned at.
+- `JsonGenerator.copyCurrentStructure(parser)`: copies the current token along with its entire child structure if that token opens an object or array.
 
-Cách làm này phù hợp khi chuyển tiếp JSON giữa các nguồn, tách một nhánh dữ liệu, bỏ qua trường không cần thiết hoặc biến đổi một vài giá trị trong tài liệu lớn. Điều quan trọng là hiểu parser đang đứng ở token nào, phương thức sao chép làm parser di chuyển ra sao và generator đang ở trạng thái cấu trúc nào.
+This approach fits forwarding JSON between sources, extracting a data subtree, skipping unneeded fields, or transforming a few values in a large document. The crucial part is understanding which token the parser is on, how the copy method advances the parser, and what structural state the generator is in.
 
-## 1. Parser và generator đảm nhiệm hai chiều khác nhau
+## 1. Parser and Generator Handle Opposite Directions
 
-Trong Jackson Core:
+In Jackson Core:
 
-- `JsonParser` đọc JSON từ nguồn như String, file, byte array hoặc InputStream.
-- `JsonGenerator` ghi JSON ra đích như OutputStream, Writer hoặc một nguồn ký tự khác.
-- `JsonFactory` tạo parser và generator.
+- `JsonParser` reads JSON from a source such as a String, file, byte array, or InputStream.
+- `JsonGenerator` writes JSON to a destination such as an OutputStream, Writer, or another character sink.
+- `JsonFactory` creates parsers and generators.
 
-Luồng sao chép cơ bản:
+Basic copy flow:
 
 ```text
 JSON source
@@ -33,9 +33,9 @@ JsonGenerator
 JSON destination
 ```
 
-Parser và generator hoạt động độc lập. Parser biết token đang đọc; generator biết đang ghi ở root, trong object hay trong array. Khi sao chép, ứng dụng phải giữ cho các thao tác đọc và ghi tương ứng với nhau để tạo ra một tài liệu JSON hợp lệ.
+The parser and generator operate independently. The parser knows which token it is reading; the generator knows whether it is writing at the root, inside an object, or inside an array. When copying, the application must keep reads and writes aligned so that a valid JSON document is produced.
 
-Ví dụ tạo parser và generator:
+Example creating a parser and generator:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -46,17 +46,17 @@ JsonFactory factory = new JsonFactory();
 
 try (JsonParser parser = factory.createParser(inputStream);
      JsonGenerator generator = factory.createGenerator(outputStream)) {
-    // Đọc từ parser và ghi sang generator
+    // Read from parser and write to generator
 }
 ```
 
-Đóng parser/generator bằng try-with-resources giúp giải phóng tài nguyên. Generator thường flush khi đóng; nếu cần dữ liệu được đẩy ra đích trước khi kết thúc, có thể gọi `flush()` sau khi ghi xong.
+Closing the parser and generator with try-with-resources releases resources. The generator normally flushes on close; if data must be pushed to the destination before closing, call `flush()` after finishing writes.
 
-## 2. Sao chép một token bằng copyCurrentEvent()
+## 2. Copying a Single Token with copyCurrentEvent()
 
-`copyCurrentEvent(parser)` ghi token hiện tại của parser sang generator. Phương thức này không tự đọc token kế tiếp cho parser. Ứng dụng vẫn chịu trách nhiệm gọi `nextToken()` để di chuyển.
+`copyCurrentEvent(parser)` writes the parser's current token to the generator. This method does not advance the parser to the next token. The application remains responsible for calling `nextToken()` to move forward.
 
-Ví dụ sao chép toàn bộ token của một tài liệu:
+Example copying every token of a document:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -77,7 +77,7 @@ try (JsonParser parser = factory.createParser(inputStream);
 }
 ```
 
-Nếu nguồn là:
+If the source is:
 
 ```json
 {
@@ -87,37 +87,37 @@ Nếu nguồn là:
 }
 ```
 
-thì generator ghi ra một JSON document có cùng cấu trúc và giá trị:
+then the generator writes a JSON document with the same structure and values:
 
 ```json
 {"id":42,"name":"An","active":true}
 ```
 
-Đầu ra có thể khác khoảng trắng hoặc cách trình bày vì generator chịu trách nhiệm định dạng. Nội dung JSON vẫn tương đương về cấu trúc và giá trị.
+The output may differ in whitespace or formatting because the generator handles formatting. The JSON content remains equivalent in structure and values.
 
-### 2.1. copyCurrentEvent không tự sao chép các token con
+### 2.1. copyCurrentEvent does not copy child tokens automatically
 
-Giả sử parser đang ở `START_OBJECT`. Gọi:
+Suppose the parser is at `START_OBJECT`. Calling:
 
 ```java
 generator.copyCurrentEvent(parser);
 ```
 
-chỉ ghi token `START_OBJECT`. Nó không tự duyệt các field và giá trị bên trong object. Ứng dụng phải tiếp tục đọc rồi sao chép từng token, bao gồm `END_OBJECT`.
+writes only the `START_OBJECT` token. It does not traverse fields and values inside the object. The application must continue reading and copying each token, including `END_OBJECT`.
 
-Tương tự:
+Similarly:
 
-- Sao chép `START_ARRAY` không tự sao chép các phần tử.
-- Sao chép `FIELD_NAME` chỉ ghi tên field, chưa ghi giá trị.
-- Sao chép `VALUE_STRING`, `VALUE_NUMBER_INT`, `VALUE_TRUE` hoặc `VALUE_NULL` ghi một giá trị scalar tương ứng.
+- Copying `START_ARRAY` does not copy the elements.
+- Copying `FIELD_NAME` writes only the field name, not its value.
+- Copying `VALUE_STRING`, `VALUE_NUMBER_INT`, `VALUE_TRUE`, or `VALUE_NULL` writes the corresponding scalar value.
 
-Vì vậy, `copyCurrentEvent()` phù hợp khi muốn kiểm soát từng token hoặc cần biến đổi một phần dữ liệu. Nếu muốn sao chép nguyên một nhánh lồng nhau, `copyCurrentStructure()` thường gọn hơn.
+Therefore, `copyCurrentEvent()` fits cases where you want token-by-token control or need to transform part of the data. If you want to copy an entire nested branch verbatim, `copyCurrentStructure()` is usually cleaner.
 
-## 3. Sao chép toàn bộ cấu trúc bằng copyCurrentStructure()
+## 3. Copying an Entire Structure with copyCurrentStructure()
 
-`copyCurrentStructure(parser)` sao chép token hiện tại và toàn bộ nội dung con nếu token hiện tại là object hoặc array. Nó xử lý đệ quy các field, giá trị và cấu trúc lồng nhau.
+`copyCurrentStructure(parser)` copies the current token and all nested contents if the current token starts an object or array. It recursively handles fields, values, and nested structures.
 
-Ví dụ:
+Example:
 
 ```java
 JsonToken first = parser.nextToken();
@@ -127,9 +127,9 @@ if (first != null) {
 }
 ```
 
-Nếu parser đang ở `START_OBJECT`, generator nhận toàn bộ object, bao gồm mọi object/array lồng nhau và token kết thúc tương ứng. Nếu parser đang ở scalar token, chỉ giá trị scalar đó được sao chép.
+If the parser is at `START_OBJECT`, the generator receives the entire object, including all nested objects/arrays and their matching closing tokens. If the parser is at a scalar token, only that scalar value is copied.
 
-Ví dụ nguồn:
+Example source:
 
 ```json
 {
@@ -140,19 +140,19 @@ Ví dụ nguồn:
 }
 ```
 
-Khi parser đứng tại `START_OBJECT` của root, `copyCurrentStructure(parser)` ghi toàn bộ cây JSON vào generator.
+When the parser stands at the root's `START_OBJECT`, `copyCurrentStructure(parser)` writes the entire JSON tree to the generator.
 
-### 3.1. Vị trí parser sau khi sao chép
+### 3.1. Parser position after copying
 
-Đây là điểm quan trọng khi kết hợp với vòng lặp đọc:
+This is an important detail when combining with a read loop:
 
-- Nếu token hiện tại là scalar, parser vẫn ở token scalar đó.
-- Nếu token hiện tại là `START_OBJECT` hoặc `START_ARRAY`, parser được đưa đến token kết thúc tương ứng (`END_OBJECT` hoặc `END_ARRAY`) sau khi toàn bộ cấu trúc đã được sao chép.
-- Nếu token hiện tại là `FIELD_NAME`, phương thức xử lý cả tên field và giá trị của nó; parser tiến đến value và nếu value là container thì kết thúc tại token đóng container đó.
+- If the current token is a scalar, the parser remains on that scalar token.
+- If the current token is `START_OBJECT` or `START_ARRAY`, the parser advances to the corresponding closing token (`END_OBJECT` or `END_ARRAY`) after the entire structure has been copied.
+- If the current token is `FIELD_NAME`, the method handles both the field name and its value; the parser advances to the value, and if the value is a container, finishes on that container's closing token.
 
-Do parser đã được di chuyển qua cấu trúc con, không gọi thêm `nextToken()` cho từng token bên trong cấu trúc vừa sao chép. Chỉ gọi tiếp để đến token sau cấu trúc đó.
+Because the parser has already moved past the child structure, do not call `nextToken()` for individual tokens inside the copied structure. Only call `nextToken()` to move to whatever follows that structure.
 
-Ví dụ sao chép từng giá trị root khi nguồn có nhiều root value:
+Example copying each root value when the source contains multiple root values:
 
 ```java
 JsonToken token;
@@ -162,13 +162,13 @@ while ((token = parser.nextToken()) != null) {
 }
 ```
 
-Mẫu này có thể hữu ích với luồng chứa nhiều JSON value nối tiếp nhau, nếu định dạng nguồn và cấu hình parser cho phép nhiều root value. Với một JSON document thông thường, chỉ có một root value.
+This pattern can be useful for streams containing consecutive JSON values, if the source format and parser configuration permit multiple root values. For a standard single JSON document, there is only one root value.
 
-## 4. Sao chép một object hoặc array lồng nhau
+## 4. Copying a Nested Object or Array
 
-Có thể dùng `copyCurrentStructure()` để sao chép một nhánh cụ thể trong object ngoài.
+You can use `copyCurrentStructure()` to copy a specific branch inside an outer object.
 
-Ví dụ chỉ muốn giữ trường `payload`:
+For example, keeping only the `payload` field:
 
 ```json
 {
@@ -186,7 +186,7 @@ Ví dụ chỉ muốn giữ trường `payload`:
 }
 ```
 
-Ta đọc object ngoài, ghi tên field cần giữ, sau đó sao chép toàn bộ value của field đó:
+Read the outer object, write the field name to keep, and then copy that field's entire value:
 
 ```java
 try (JsonParser parser = factory.createParser(inputStream);
@@ -218,7 +218,7 @@ try (JsonParser parser = factory.createParser(inputStream);
 }
 ```
 
-Kết quả chỉ còn:
+The output retains only:
 
 ```json
 {
@@ -232,36 +232,36 @@ Kết quả chỉ còn:
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-1. Parser đọc đến tên field.
-2. Nếu là `payload`, generator ghi field name rồi sao chép nguyên cấu trúc value.
-3. Nếu không phải `payload`, parser bỏ qua value; `skipChildren()` xử lý cả object/array lồng nhau.
-4. Sau khi hết field, generator đóng object ngoài.
+1. The parser reads up to the field name.
+2. If it is `payload`, the generator writes the field name and copies the entire value structure.
+3. If it is not `payload`, the parser skips the value; `skipChildren()` handles nested objects/arrays.
+4. Once fields are exhausted, the generator closes the outer object.
 
-Với value scalar không cần `skipChildren()`; parser đang đứng ở scalar và vòng lặp sẽ gọi `nextToken()` để đi tiếp.
+For scalar values, `skipChildren()` is a no-op; the parser stands on the scalar and the loop calls `nextToken()` to advance.
 
-## 5. Phân biệt copyCurrentEvent, copyCurrentStructure và skipChildren
+## 5. Distinguishing copyCurrentEvent, copyCurrentStructure, and skipChildren
 
-Ba phương thức có vai trò khác nhau:
+These three methods have distinct roles:
 
-| Phương thức | Tác động lên generator | Tác động lên parser |
+| Method | Effect on generator | Effect on parser |
 |---|---|---|
-| `copyCurrentEvent(parser)` | Ghi một token hiện tại | Không tự di chuyển parser |
-| `copyCurrentStructure(parser)` | Ghi token hiện tại và toàn bộ value/container con | Tiến qua cấu trúc được sao chép; với container dừng ở token đóng tương ứng |
-| `skipChildren()` | Không ghi gì | Bỏ qua nội dung con của object/array hiện tại |
+| `copyCurrentEvent(parser)` | Writes the single current token | Does not move the parser |
+| `copyCurrentStructure(parser)` | Writes the current token and its entire child value/container | Advances through the copied structure; for containers, stops on the matching closing token |
+| `skipChildren()` | Writes nothing | Skips the child contents of the current object/array |
 
-Ví dụ:
+For example:
 
-- Muốn sao chép từng token và tự kiểm soát: dùng `copyCurrentEvent()`.
-- Muốn sao chép nguyên object/array lồng nhau: dùng `copyCurrentStructure()`.
-- Muốn loại bỏ một nhánh khỏi đầu ra: dùng `skipChildren()` khi parser đang ở đầu container cần bỏ.
+- Want to copy token by token with full control: use `copyCurrentEvent()`.
+- Want to copy an entire nested object/array: use `copyCurrentStructure()`.
+- Want to drop a branch from the output: use `skipChildren()` when the parser is at the start of the container to discard.
 
-Không nhầm `skipChildren()` với sao chép. Phương thức này chỉ di chuyển parser, không tạo dữ liệu trong generator.
+Do not confuse `skipChildren()` with copying. This method only advances the parser; it emits no data into the generator.
 
-## 6. Sao chép và đổi tên field
+## 6. Copying and Renaming a Field
 
-Có thể đổi tên field mà vẫn giữ nguyên cấu trúc value. Đọc tên field từ parser, ghi tên mới sang generator, rồi sao chép value:
+You can rename a field while keeping its value structure intact. Read the field name from the parser, write the new name to the generator, and copy the value:
 
 ```java
 if (parser.nextToken() != JsonToken.START_OBJECT) {
@@ -285,7 +285,7 @@ while (parser.nextToken() == JsonToken.FIELD_NAME) {
 generator.writeEndObject();
 ```
 
-Nguồn:
+Source:
 
 ```json
 {
@@ -294,7 +294,7 @@ Nguồn:
 }
 ```
 
-Đầu ra:
+Output:
 
 ```json
 {
@@ -303,13 +303,13 @@ Nguồn:
 }
 ```
 
-Cấu trúc của value được giữ nguyên dù value là scalar, object hay array. Nếu đổi tên field, cần bảo đảm tên đích không tạo ra key trùng nhau ngoài ý muốn. JSON cho phép một số parser đọc key trùng lặp, nhưng nhiều hệ thống xử lý chúng không nhất quán; tốt nhất là xác định chính sách cho duplicate field.
+The structure of the value is preserved whether the value is a scalar, object, or array. When renaming fields, ensure the target name does not unintentionally create duplicate keys. Some JSON parsers allow reading duplicate keys, yet many systems handle them inconsistently; it is best to define a policy for duplicate fields.
 
-## 7. Sao chép token và biến đổi một giá trị
+## 7. Copying Tokens and Transforming a Value
 
-Nếu chỉ một giá trị cần thay đổi, có thể dùng `copyCurrentEvent()` cho các token còn lại và ghi giá trị đã biến đổi bằng generator.
+If only one value needs to change, you can use `copyCurrentEvent()` for the remaining tokens and write the transformed value via the generator.
 
-Ví dụ đổi giá trị của field `name` thành chữ hoa:
+Example uppercasing the value of the `name` field:
 
 ```java
 while ((token = parser.nextToken()) != null) {
@@ -324,7 +324,7 @@ while ((token = parser.nextToken()) != null) {
 }
 ```
 
-Nguồn:
+Source:
 
 ```json
 {
@@ -333,7 +333,7 @@ Nguồn:
 }
 ```
 
-Đầu ra:
+Output:
 
 ```json
 {
@@ -342,13 +342,13 @@ Nguồn:
 }
 ```
 
-Ví dụ này minh họa cách phối hợp hai cơ chế: token cần đổi được đọc và ghi thủ công; các token khác được sao chép trực tiếp.
+This example illustrates combining both mechanisms: the token to change is read and written manually; other tokens are copied directly.
 
-Nếu JSON có nhiều object lồng nhau cùng chứa field tên `name`, điều kiện trên sẽ đổi tất cả các field có tên đó. Nếu chỉ muốn đổi một đường dẫn cụ thể, cần kiểm tra parsing context/path trước khi ghi.
+If the JSON has multiple nested objects containing a field named `name`, the condition above will transform all fields with that name. If only a specific path should change, check the parsing context/path before writing.
 
-### 7.1. Đổi kiểu giá trị cần ghi đúng token
+### 7.1. Changing a value type requires writing the proper token
 
-Ví dụ chuyển một field số nguyên thành string:
+Example converting an integer field into a string:
 
 ```java
 if (token == JsonToken.VALUE_NUMBER_INT
@@ -359,23 +359,23 @@ if (token == JsonToken.VALUE_NUMBER_INT
 }
 ```
 
-Đầu vào:
+Input:
 
 ```json
 {"code": 123}
 ```
 
-Đầu ra:
+Output:
 
 ```json
 {"code": "123"}
 ```
 
-Việc này làm thay đổi kiểu JSON của field. Chỉ thực hiện khi hợp đồng đích yêu cầu string. Nếu cần bảo toàn kiểu số và độ chính xác, hãy dùng API số phù hợp thay vì đọc mọi số qua `double`.
+This changes the JSON type of the field. Perform this only when the target contract requires a string. When preserving numeric types and precision, use appropriate numeric APIs rather than reading every number through `double`.
 
-## 8. Tự ghi cấu trúc bằng generator khi cần lọc sâu
+## 8. Writing Structure Manually with Generator for Deep Filtering
 
-Khi muốn lọc field trong nhiều cấp, có thể duyệt token thủ công và ghi các token cấu trúc tương ứng. Ví dụ chỉ giữ `id` và `name` bên trong mỗi object của array `users`:
+When filtering fields across multiple nesting levels, you can traverse tokens manually and write the corresponding structural tokens. For example, keeping only `id` and `name` inside each object of the `users` array:
 
 ```java
 if (parser.nextToken() != JsonToken.START_OBJECT) {
@@ -423,13 +423,13 @@ while (parser.nextToken() == JsonToken.FIELD_NAME) {
 generator.writeEndObject();
 ```
 
-Mẫu trên minh họa cách tự quản lý các cặp object/array ở những cấp cần lọc. Với cấu trúc phức tạp hơn, nên tách logic thành hàm xử lý từng object hoặc array để dễ theo dõi parser state và generator context.
+The pattern above illustrates manually managing object/array pairs at the levels being filtered. For more complex structures, split the logic into helper methods per object or array so parser state and generator context stay easy to track.
 
-Khi parser và generator cùng đi qua cấu trúc, mỗi `writeStartObject()` phải có `writeEndObject()`, mỗi `writeStartArray()` phải có `writeEndArray()`. Mỗi field trong object cần có một value hợp lệ. Việc bỏ sót token đóng hoặc ghi value ở sai context sẽ khiến generator báo lỗi hoặc tạo JSON không hợp lệ.
+When parser and generator walk a structure together, every `writeStartObject()` must have a `writeEndObject()`, and every `writeStartArray()` must have a `writeEndArray()`. Every field inside an object needs a valid value. Omitting a closing token or writing a value in the wrong context will cause the generator to error or emit invalid JSON.
 
-## 9. Generator context và cấu trúc đầu ra
+## 9. Generator Context and Output Structure
 
-Generator duy trì trạng thái ghi hiện tại. Có thể kiểm tra bằng:
+The generator maintains its current write state. You can inspect it with:
 
 ```java
 JsonStreamContext context = generator.getOutputContext();
@@ -439,23 +439,23 @@ System.out.println("in array: " + context.inArray());
 System.out.println("current name: " + context.getCurrentName());
 ```
 
-Một số quy tắc cần nhớ:
+Key rules to remember:
 
-- Trong object, sau `writeStartObject()`, cần ghi field name trước khi ghi value.
-- Trong array, có thể ghi value trực tiếp mà không có field name.
-- Sau `writeFieldName()`, cần ghi đúng một value.
-- Sau `writeStartArray()`, cần ghi các phần tử rồi đóng bằng `writeEndArray()`.
-- Sau `writeStartObject()`, cần ghi các field rồi đóng bằng `writeEndObject()`.
+- Inside an object, after `writeStartObject()`, a field name must be written before a value.
+- Inside an array, values can be written directly without field names.
+- After `writeFieldName()`, write exactly one value.
+- After `writeStartArray()`, write elements and close with `writeEndArray()`.
+- After `writeStartObject()`, write fields and close with `writeEndObject()`.
 
-Các phương thức `copyCurrentEvent()` và `copyCurrentStructure()` tự ghi token theo context generator. Nếu generator đang ở sai context, thao tác copy có thể thất bại vì token không hợp lệ tại vị trí đó.
+`copyCurrentEvent()` and `copyCurrentStructure()` write tokens against the generator's context. If the generator is in the wrong context, copying can fail because the token is invalid at that position.
 
-Ví dụ, không thể ghi `FIELD_NAME` trực tiếp ở root mà chưa mở object. Tương tự, không thể ghi `END_ARRAY` khi chưa có array đang mở.
+For instance, you cannot write `FIELD_NAME` directly at the root without opening an object first. Likewise, you cannot write `END_ARRAY` without an open array.
 
-## 10. Sao chép nhiều root value và NDJSON
+## 10. Copying Multiple Root Values and NDJSON
 
-Một JSON document chuẩn có một root value: object, array hoặc scalar. Tuy nhiên, một số định dạng truyền tải như NDJSON (Newline Delimited JSON) chứa nhiều JSON document riêng biệt, mỗi document trên một dòng.
+A standard JSON document has a single root value: object, array, or scalar. However, transport formats such as NDJSON (Newline Delimited JSON) contain multiple distinct JSON documents, one per line.
 
-Ví dụ:
+Example:
 
 ```text
 {"id":1,"name":"An"}
@@ -463,7 +463,7 @@ Ví dụ:
 {"id":3,"name":"Chi"}
 ```
 
-Có thể đọc từng root value rồi sao chép cấu trúc tương ứng:
+You can read each root value and copy its corresponding structure:
 
 ```java
 JsonToken token;
@@ -474,9 +474,9 @@ while ((token = parser.nextToken()) != null) {
 }
 ```
 
-Đoạn này cần được dùng với định dạng đầu ra NDJSON và cấu hình generator phù hợp. `writeRaw('\n')` ghi dấu xuống dòng thô giữa các JSON document; nó không phải một token JSON. Không dùng mẫu này nếu đầu ra phải là một JSON array chuẩn.
+This snippet must be used with an NDJSON output format and an appropriate generator configuration. `writeRaw('\n')` writes a raw newline between JSON documents; it is not a JSON token. Do not use this pattern if the output must be a standard JSON array.
 
-Nếu muốn gom nhiều root value thành một JSON array, hãy tự mở array trước vòng lặp, copy từng cấu trúc, rồi đóng array:
+To collect multiple root values into a single JSON array, open the array before the loop, copy each structure, and then close the array:
 
 ```java
 generator.writeStartArray();
@@ -488,21 +488,21 @@ while (parser.nextToken() != null) {
 generator.writeEndArray();
 ```
 
-Khi nguồn là một JSON document đơn có root object, mẫu trên tạo array có một phần tử object. Chỉ dùng khi đó là chuyển đổi schema mà ứng dụng mong muốn.
+When the source is a single JSON document with a root object, the pattern above produces a one-element array containing that object. Only use it when that schema transformation is intended.
 
-## 11. Sao chép không đồng nghĩa với sao chép byte nguyên vẹn
+## 11. Copying Is Not Byte-for-Byte Identical Copying
 
-Parser và generator làm việc ở cấp cấu trúc JSON token. Vì vậy, copy không bảo đảm byte đầu ra giống hệt byte đầu vào.
+Parser and generator operate at the JSON token structure level. Therefore, copying does not guarantee output bytes identical to input bytes.
 
-Các khác biệt có thể xuất hiện:
+Differences that may appear:
 
-- Khoảng trắng và xuống dòng có thể thay đổi.
-- Pretty printer có thể định dạng lại object/array.
-- Escape của string có thể được ghi theo cách khác nhưng vẫn biểu diễn cùng giá trị.
-- Cách biểu diễn số có thể được chuẩn hóa theo parser/generator và kiểu số được đọc.
-- Encoding đầu ra có thể khác encoding nguồn nếu generator dùng Writer/OutputStream với cấu hình khác.
+- Whitespace and line breaks may change.
+- A pretty printer may reformat objects/arrays.
+- String escaping may be written differently while still representing the same value.
+- Number representation may be normalized according to the parser/generator and numeric type read.
+- Output encoding may differ from source encoding if the generator uses a differently configured Writer/OutputStream.
 
-Ví dụ các JSON sau tương đương về giá trị:
+For example, the following JSON documents are equivalent in value:
 
 ```json
 {"amount":1.0}
@@ -514,26 +514,26 @@ Ví dụ các JSON sau tương đương về giá trị:
 }
 ```
 
-Generator có thể thay đổi khoảng trắng mà không làm thay đổi dữ liệu. Nếu cần bảo toàn chữ ký số, hash hoặc byte payload chính xác, không nên parse rồi generate lại; hãy giữ byte gốc hoặc dùng một cơ chế canonicalization được định nghĩa rõ cho chữ ký.
+The generator may change whitespace without altering the data. When digital signatures, hashes, or exact payload bytes must be preserved, do not parse and re-generate; preserve the original bytes or use a canonicalization mechanism explicitly defined for signing.
 
-### 11.1. Duplicate field và thứ tự field
+### 11.1. Duplicate fields and field ordering
 
-Sao chép token theo thứ tự parser phát ra sẽ giữ thứ tự các field và có thể giữ cả tên field lặp. Tuy nhiên, JSON object thường được xử lý như tập hợp key/value và nhiều thư viện sẽ chọn một giá trị khi có key trùng lặp. Không nên dựa vào duplicate key như một cơ chế dữ liệu.
+Copying tokens in the order emitted by the parser preserves field order and may preserve repeated field names. However, JSON objects are typically treated as key/value maps and many libraries select one value when duplicate keys occur. Do not rely on duplicate keys as a data mechanism.
 
-Nếu cần phát hiện duplicate field, có thể theo dõi tên field trong từng object bằng một Set khi duyệt thủ công, rồi từ chối hoặc xử lý theo chính sách rõ ràng.
+If duplicate fields need to be detected, track field names inside each object using a `Set` during manual traversal, then reject or handle them according to an explicit policy.
 
-## 12. Xử lý lỗi và vòng đời tài nguyên
+## 12. Error Handling and Resource Lifecycle
 
-Một thao tác copy có thể thất bại vì:
+A copy operation can fail because:
 
-- JSON nguồn sai cú pháp.
-- Parser đang không ở token hợp lệ.
-- Generator đang ở context không cho phép token đó.
-- InputStream/OutputStream gặp lỗi I/O.
-- Ứng dụng tự bỏ sót token đóng hoặc field value.
-- Dữ liệu vượt quá giới hạn tài nguyên của parser/generator.
+- Source JSON has syntax errors.
+- The parser is not positioned on a valid token.
+- The generator is in a context that disallows the token.
+- InputStream/OutputStream encounters an I/O error.
+- The application omits a closing token or field value.
+- Data exceeds parser/generator resource limits.
 
-Ví dụ method sao chép một luồng JSON:
+Example method copying a JSON stream:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -560,31 +560,31 @@ private static void copy(
 }
 ```
 
-`JsonProcessingException` là loại lỗi chuyên biệt cho quá trình xử lý JSON. Nếu cần phân biệt nó với lỗi I/O thuần, caller có thể bắt `JsonProcessingException` trước `IOException`; nếu không cần phân loại, khai báo `throws IOException` như ví dụ trên là đủ cho Jackson 2.x.
+`JsonProcessingException` is the specialized exception type for JSON processing. If callers need to distinguish it from pure I/O errors, they can catch `JsonProcessingException` before `IOException`; if no distinction is needed, declaring `throws IOException` as shown above suffices for Jackson 2.x.
 
-Khi parser/generator được tạo trong try-with-resources, chúng được đóng cả khi copy phát sinh exception. Không đóng stream nguồn/đích sớm khi generator vẫn đang ghi dữ liệu.
-## 13. Khi nào nên dùng từng cách?
+When parser and generator are created in try-with-resources, both are closed even if copying throws an exception. Do not close source or destination streams prematurely while the generator is still writing data.
 
-| Nhu cầu | Cách tiếp cận |
+## 13. When to Use Each Approach?
+
+| Need | Approach |
 |---|---|
-| Chuyển tiếp toàn bộ JSON, không thay đổi nội dung | `copyCurrentEvent()` trong vòng lặp token hoặc `copyCurrentStructure()` cho root |
-| Sao chép một object/array lồng nhau | `copyCurrentStructure()` |
-| Chỉ giữ một số field | Duyệt FIELD_NAME, copy value được chọn, `skipChildren()` cho nhánh bị loại |
-| Đổi tên field | Ghi field name mới rồi `copyCurrentStructure()` cho value |
-| Đổi một vài giá trị scalar | Ghi token đã biến đổi, copy token còn lại |
-| Kiểm tra sâu hoặc biến đổi schema lớn | Duyệt thủ công và ghi cấu trúc bằng generator |
-| Bảo toàn byte chính xác | Giữ byte nguồn; không parse/generate lại |
+| Forward entire JSON unchanged | `copyCurrentEvent()` in a token loop or `copyCurrentStructure()` at the root |
+| Copy a nested object/array | `copyCurrentStructure()` |
+| Keep only selected fields | Traverse `FIELD_NAME`, copy chosen values, `skipChildren()` on dropped branches |
+| Rename a field | Write new field name then `copyCurrentStructure()` for the value |
+| Transform a few scalar values | Write transformed token, copy remaining tokens |
+| Deep inspection or major schema transformation | Traverse manually and write structure via generator |
+| Preserve exact bytes | Keep source bytes; do not parse/re-generate |
 
-Nếu mục tiêu chỉ là chuyển tiếp một JSON document, `copyCurrentStructure()` thường ngắn gọn. Nếu cần lọc hoặc biến đổi từng token, `copyCurrentEvent()` và các phương thức ghi thủ công cho quyền kiểm soát cao hơn.
+If the goal is simply forwarding a JSON document, `copyCurrentStructure()` is usually concise. When filtering or transforming individual tokens, `copyCurrentEvent()` and manual write methods offer finer control.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- `JsonParser` đọc token; `JsonGenerator` ghi token.
-- `copyCurrentEvent(parser)` chỉ sao chép token hiện tại và không tự di chuyển parser.
-- `copyCurrentStructure(parser)` sao chép toàn bộ object/array từ vị trí hiện tại; với container, parser kết thúc tại token đóng tương ứng.
-- `skipChildren()` chỉ bỏ qua nhánh trong parser, không ghi nhánh đó ra generator.
-- Khi lọc hoặc đổi tên field, ghi field name trước rồi sao chép value bằng `copyCurrentStructure()`.
-- Mỗi token ghi ra phải phù hợp với generator context; đóng đầy đủ object và array.
-- Copy ở cấp token không bảo toàn byte, khoảng trắng hoặc cách escape nguyên gốc.
-- Dùng parser/generator trong try-with-resources và không đóng tài nguyên trước khi hoàn tất copy.
-
+- `JsonParser` reads tokens; `JsonGenerator` writes tokens.
+- `copyCurrentEvent(parser)` copies only the current token and does not advance the parser.
+- `copyCurrentStructure(parser)` copies an entire object/array from the current position; for containers, the parser finishes on the matching closing token.
+- `skipChildren()` only skips the branch in the parser; it writes nothing to the generator.
+- When filtering or renaming fields, write the field name first and then copy the value with `copyCurrentStructure()`.
+- Every written token must match the generator context; close all objects and arrays properly.
+- Token-level copying does not preserve original bytes, whitespace, or exact escaping.
+- Use parser/generator inside try-with-resources and do not close resources before copying completes.
